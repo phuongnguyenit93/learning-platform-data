@@ -1,47 +1,47 @@
-# Tránh đưa công cụ gỡ lỗi hoặc giao diện quản trị ra mạng ngoài
+# Avoiding Exposing Debugging Tools or Admin Interfaces to External Networks
 
-Trong chương **Bảo mật ứng dụng Compose** của module **DEVOPS_DOCKER_COMPOSE**, một stack có thể vận hành nhiều service, network, volume, healthcheck và biến môi trường. Các thành phần đó tạo điều kiện tái tạo môi trường phát triển và kiểm thử tích hợp, nhưng cũng làm xuất hiện nguy cơ **vô tình công bố cổng của một công cụ chỉ dành cho người vận hành**. Một container chạy Adminer, giao diện quản lý queue, dashboard nội bộ hoặc trình gỡ lỗi từ xa có thể chỉ nhằm phục vụ vài phút chẩn đoán; nếu đặt `ports: ["8080:8080"]`, giao diện ấy có thể bị mở trên các network interface của Docker host.
+In the **Compose Application Security** chapter of the **DEVOPS_DOCKER_COMPOSE** module, a stack may run multiple services, networks, volumes, healthchecks, and environment variables. Those components enable reproducible development and integration testing environments, yet also introduce the risk of **accidentally publishing a port for an operator-only tool**. A container running Adminer, a queue management UI, an internal dashboard, or a remote debugger might only be meant for a few minutes of diagnosis; if configured with `ports: ["8080:8080"]`, that interface may be exposed across the Docker host's network interfaces.
 
-Bài này tập trung vào nguyên tắc **mặc định không publish các service gỡ lỗi/quản trị**, giới hạn chúng vào network thích hợp, chỉ bật khi cần thông qua `profiles`, và khi thật sự phải mở giao diện cho người vận hành thì **bind trên loopback**, dùng đường truy cập được bảo vệ, rồi tắt/xóa cổng sau buổi làm việc. Chúng ta sẽ phân biệt `ports` với `expose`, địa chỉ `127.0.0.1` với `0.0.0.0`, vai trò của Docker network, và giới hạn của từng lớp bảo vệ.
+This lesson focuses on the principle of **not publishing debug/admin services by default**, restricting them to appropriate networks, enabling them only when needed via `profiles`, and—when an operator genuinely needs the UI—**binding to loopback**, using a protected access path, and stopping/removing the port once the session ends. We will distinguish `ports` from `expose`, `127.0.0.1` from `0.0.0.0`, the role of Docker networks, and the limits of each protection layer.
 
-Một lab hoàn chỉnh dùng **Nginx + PostgreSQL + Adminer + Alpine toolbox** để quan sát các cấu hình an toàn và một cấu hình ngoại lệ cho truy cập quản trị cục bộ. Lab có healthcheck PostgreSQL, network riêng, named volume giữ dữ liệu và secret file mẫu. Các cảnh báo quan trọng: **profile không phải firewall**, **loopback không phải cơ chế xác thực**, và **một debug service có quyền truy cập Docker socket có thể cực kỳ nguy hiểm dù không mở cổng**.
+A complete lab uses **Nginx + PostgreSQL + Adminer + an Alpine toolbox** to observe safe configurations alongside a controlled override for local administrative access. The lab includes a PostgreSQL healthcheck, isolated networks, a persistent named volume, and a sample secret file. Critical warnings: **profiles are not firewalls**, **loopback is not an authentication mechanism**, and **a debug service with access to the Docker socket can be extremely dangerous even without any open ports**.
 
-## 1. Phân loại service theo bề mặt truy cập cần thiết
+## 1. Classifying Services by Required Access Surface
 
-Trong một ứng dụng nhiều container, không phải service nào cũng cần được truy cập từ ngoài Docker host.
+In a multi-container application, not every service needs access from outside the Docker host.
 
-| Vai trò | Ví dụ | Nhu cầu truy cập thường gặp | Chính sách mặc định nên cân nhắc |
+| Role | Example | Typical Access Requirement | Recommended Default Policy |
 |---|---|---|---|
-| **Điểm vào công khai** | Reverse proxy, cổng HTTPS được kiểm soát | Client bên ngoài cần truy cập | Chỉ publish cổng cần thiết, có TLS, auth, routing và kiểm soát mạng. |
-| **Ứng dụng nội bộ** | API sau reverse proxy, worker | Các service trên network cần gọi | Không publish host port nếu không cần. |
-| **Cơ sở dữ liệu/broker** | PostgreSQL, Redis, RabbitMQ | API, worker và job nội bộ | Không publish host port mặc định; xác thực và phân quyền riêng. |
-| **Giao diện quản trị** | Adminer, dashboard broker, database console | Người vận hành được ủy quyền, sử dụng không thường xuyên | Không publish theo cấu hình mặc định; bật có chủ đích, truy cập được bảo vệ. |
-| **Công cụ gỡ lỗi** | Toolbox, SQL client, profiler, remote debugger | Developer/ops chẩn đoán một sự cố | Tốt nhất dùng `exec` hoặc container dùng một lần; không publish cổng debug. |
-| **Metrics/log UI** | Giao diện thống kê nội bộ | Monitoring/ops | Xem xét thông tin nhạy cảm, auth và network trước khi mở. |
+| **Public entry point** | Reverse proxy, controlled HTTPS gateway | External clients need access | Publish only required ports; enforce TLS, auth, routing, and network controls. |
+| **Internal application** | API behind reverse proxy, workers | Called by services on internal networks | Do not publish host ports unnecessarily. |
+| **Databases / brokers** | PostgreSQL, Redis, RabbitMQ | API, workers, and internal jobs | Do not publish host ports by default; enforce separate auth and grants. |
+| **Admin interfaces** | Adminer, broker dashboards, DB consoles | Authorized operators, infrequent use | Do not publish in default config; enable intentionally over protected paths. |
+| **Debugging tools** | Toolbox, SQL CLI, profilers, remote debuggers | Developers/ops diagnosing an incident | Prefer `exec` or one-off containers; never publish debug ports. |
+| **Metrics / log UIs** | Internal telemetry dashboards | Monitoring/ops | Review sensitive data exposure, auth, and network access before opening. |
 
-**Nguyên tắc thiết kế:** cho mỗi service, hãy hỏi *ai cần kết nối đến nó, từ đâu, bằng cơ chế nào và trong bao lâu*. Không nên suy luận “container chạy được” có nghĩa “phải có `ports`”. Các container cùng Docker network có thể gọi nhau bằng **tên service và cổng container** mà không cần publish cổng lên host.
+**Design principle:** for every service, ask *who needs to connect to it, from where, by what mechanism, and for how long*. Never equate "the container runs" with "it must have `ports`." Containers sharing a Docker network reach each other using **service names and container ports** without publishing ports on the host.
 
-### Ví dụ một đường truy cập có chủ đích
+### Example of an Intentional Access Path
 
 ```mermaid
 flowchart LR
-    U["Browser / client trên host"] -->|"127.0.0.1:8096"| W["public_web: Nginx"]
+    U["Browser / host client"] -->|"127.0.0.1:8096"| W["public_web: Nginx"]
     W --- FN["frontend_net"]
     D["db: PostgreSQL 5432"] --- BN["backend_net, internal"]
-    A["adminer: 8080, không publish"] --- BN
-    T["toolbox: chẩn đoán, không publish"] --- BN
-    OP["Developer/ops"] -->|"docker compose exec/run qua Engine"| T
-    OP -.->|"Chỉ khi bật override local"| L["127.0.0.1:18080"]
+    A["adminer: 8080, unpublished"] --- BN
+    T["toolbox: diagnostics, unpublished"] --- BN
+    OP["Developer / ops"] -->|"docker compose exec/run via Engine"| T
+    OP -.->|"Only when local override enabled"| L["127.0.0.1:18080"]
     L -.-> A
 ```
 
-Sơ đồ mô tả lab: Nginx là một **web service minh họa** không cần kết nối DB; Adminer và toolbox cùng tham gia network backend với PostgreSQL. Trong một ứng dụng thật, backend API có thể cần kết nối DB, khi đó hãy cấp đúng network cho API — **không đưa toàn bộ công cụ quản trị vào network frontend** theo thói quen.
+The diagram depicts the lab: Nginx is an **illustrative web service** needing no DB connection; Adminer and `toolbox` join the backend network alongside PostgreSQL. In a real application, a backend API needs DB access, so attach only the API to that network—**never place admin tools onto the frontend network** out of habit.
 
-## 2. ports, expose và không khai báo port: ba trường hợp khác nhau
+## 2. `ports`, `expose`, and Omitting Ports: Three Distinct Cases
 
-### 2.1. ports công bố cổng container ra Docker host
+### 2.1. `ports` Publishes a Container Port to the Docker Host
 
-Ví dụ dễ gây nhầm:
+A misleading configuration:
 
 ```yaml
 services:
@@ -51,9 +51,9 @@ services:
       - "18080:8080"
 ```
 
-Với cú pháp ngắn `"18080:8080"` **không nêu host IP**, Docker thường publish cổng 18080 lên các địa chỉ mạng của host theo cấu hình Engine, có thể bao gồm `0.0.0.0` và hành vi IPv6 tùy platform. Nếu Docker host nằm trên LAN/VPS hoặc có rule NAT/firewall phù hợp, giao diện có thể được truy cập từ nơi bạn không dự định.
+With short syntax `"18080:8080"` **omitting a host IP**, Docker normally publishes port 18080 across host network addresses per Engine configuration—potentially including `0.0.0.0` and IPv6 behavior depending on platform. If the Docker host sits on a LAN/VPS or has permissive NAT/firewall rules, the interface may become reachable from unintended locations.
 
-Trong cú pháp `HOST_IP:HOST_PORT:CONTAINER_PORT`:
+In `HOST_IP:HOST_PORT:CONTAINER_PORT` syntax:
 
 ```yaml
 services:
@@ -63,17 +63,17 @@ services:
       - "127.0.0.1:18080:8080"
 ```
 
-- **`127.0.0.1`**: địa chỉ bind phía **Docker host** trong ví dụ này.
-- **`18080`**: cổng được publish trên host.
-- **`8080`**: cổng process Adminer lắng nghe **trong container**.
+- **`127.0.0.1`**: bind address on the **Docker host** in this example.
+- **`18080`**: port published on the host.
+- **`8080`**: port Adminer listens on **inside the container**.
 
-Nhờ chỉ rõ loopback host, mục tiêu là chỉ cho tiến trình trên **chính Docker host** kết nối trực tiếp tới cổng đó, thay vì phát hành lên các interface ngoài. Đây là lựa chọn tốt hơn `"18080:8080"` cho một giao diện quản trị dùng tạm, nhưng **không phải kiểm soát truy cập đầy đủ**: tiến trình không tin cậy trên host, SSH tunnel, proxy hoặc cấu hình routing đặc biệt vẫn có thể tạo đường truy cập.
+Specifying host loopback aims to allow only processes on the **Docker host itself** to connect directly, rather than binding external interfaces. This is far better than `"18080:8080"` for a temporary admin UI, yet **is not complete access control**: untrusted local processes, SSH tunnels, proxies, or special routing configurations can still create access paths.
 
-**Lưu ý tương thích thực tế:** Docker Engine đời cũ, đặc biệt các phiên bản trước **28.0.0**, từng có trường hợp host cùng phân đoạn L2 có thể tiếp cận cổng publish trên localhost. Docker Desktop, remote Engine, IPv6 và chính sách firewall/NAT cũng có khác biệt. Vì vậy, loopback phải đi kèm **phiên bản Engine đã kiểm tra, xác thực, quyền truy cập và xác minh từ một máy bên ngoài** khi mức rủi ro đòi hỏi.
+**Practical compatibility note:** older Docker Engine versions—especially prior to **28.0.0**—had scenarios where hosts on the same L2 segment could reach localhost-published ports. Docker Desktop, remote Engines, IPv6, and firewall/NAT policies also differ. Therefore, loopback binding must be paired with **verified Engine versions, authentication, access controls, and testing from an external host** when risk demands it.
 
-### 2.2. Cú pháp ports dạng dài
+### 2.2. Long `ports` Syntax
 
-Có thể viết rõ ràng hơn:
+Can be written more explicitly:
 
 ```yaml
 services:
@@ -86,11 +86,11 @@ services:
         protocol: tcp
 ```
 
-`target` là cổng container; `published` là cổng host; `host_ip` giới hạn địa chỉ bind và `protocol` là TCP. Nếu backend không hỗ trợ một host IP được chỉ định, Compose có thể báo lỗi; không tự bỏ `host_ip` đi cho lệnh chạy thành công nếu mục tiêu là bảo vệ giao diện.
+`target` is the container port; `published` is the host port; `host_ip` restricts the bind address; and `protocol` is TCP. If the backend does not support a given host IP, Compose may error; never drop `host_ip` just to make the command succeed if the goal is protecting the UI.
 
-Chọn một trong hai cú pháp theo quy ước dự án và kiểm tra output sau khi triển khai. **Không thêm cả hai khai báo `ports`** vì có thể làm phát sinh mapping không mong muốn khi ghép file override.
+Pick one syntax consistently per project conventions and inspect output after deployment. **Avoid mixing both `ports` forms across overrides**, which can produce unwanted mappings after merging.
 
-### 2.3. expose không giống ports
+### 2.3. `expose` Is Not `ports`
 
 ```yaml
 services:
@@ -100,43 +100,43 @@ services:
       - "8080"
 ```
 
-`expose` mô tả cổng container phục vụ kết nối giữa các service/network; **nó không tự publish cổng đó lên Docker host**. Các service cùng một Docker network thường có thể kết nối trực tiếp tới cổng container **ngay cả khi không khai báo `expose`**, nếu process đang lắng nghe và policy mạng cho phép.
+`expose` documents container ports intended for inter-service/network communication; **it does not publish the port on the Docker host**. Services sharing a Docker network can normally reach container ports **even without `expose`**, provided the process is listening and network policy allows.
 
-Vì vậy:
+Therefore:
 
-- `ports` tạo mapping host ↔ container: đây là thao tác cần kiểm soát trước khi mở giao diện quản trị.
-- `expose` không tự mở cổng host; nhưng **không phải firewall** để chặn các container cùng network.
-- Không khai báo `ports`/`expose` cũng không làm service hoàn toàn không thể truy cập: service cùng network vẫn có thể gọi vào cổng container thực tế.
+- `ports` creates a host ↔ container mapping: this must be audited before opening any admin interface.
+- `expose` does not open a host port; however, **it is not a firewall** blocking containers on the same network.
+- Omitting both `ports` and `expose` does not make a service completely unreachable: containers on the same network can still connect to listening container ports.
 
-**Dockerfile `EXPOSE 8080` cũng không tự publish cổng.** Nó là metadata/khai báo ý định của image, không tương đương `ports` trong Compose.
+**Dockerfile `EXPOSE 8080` does not publish ports either.** It is image metadata describing intended ports, not equivalent to Compose `ports`.
 
-### 2.4. Bảng quyết định nhanh
+### 2.4. Quick Decision Table
 
-| Cấu hình service | Có host port publish? | Ai có thể kết nối trong bối cảnh thông thường? |
+| Service Configuration | Host Port Published? | Who Can Connect Typically? |
 |---|---|---|
-| Không có `ports`, cùng network backend | **Không** | Service khác trên backend network nếu có quyền/cấu hình kết nối. |
-| `expose: ["8080"]` | **Không** | Service khác trên network phù hợp; expose không bổ sung auth. |
-| `ports: ["18080:8080"]` | **Có** | Host và có thể máy từ bên ngoài tùy Engine, interface, routing/firewall. |
-| `ports: ["0.0.0.0:18080:8080"]` | **Có** | Các interface IPv4 của Docker host; **không phù hợp** cho admin UI mặc định. |
-| `ports: ["127.0.0.1:18080:8080"]` | **Có, giới hạn loopback IPv4 phía host** | Chủ yếu process trên Docker host, với lưu ý về version, tunnel, proxy và network. |
-| `network_mode: host` | Không dùng cơ chế publish port bridge thông thường | Process chia sẻ network stack host; cần kiểm soát listener ở cấp ứng dụng/host. |
+| No `ports`, on backend network | **No** | Other services on the backend network with proper config/credentials. |
+| `expose: ["8080"]` | **No** | Other services on matching networks; `expose` adds no auth. |
+| `ports: ["18080:8080"]` | **Yes** | Host and potentially external machines depending on Engine, interfaces, and routing/firewall. |
+| `ports: ["0.0.0.0:18080:8080"]` | **Yes** | All IPv4 interfaces on the Docker host; **unsuitable** for default admin UIs. |
+| `ports: ["127.0.0.1:18080:8080"]` | **Yes, limited to host IPv4 loopback** | Primarily processes on the Docker host, subject to version, tunnels, proxies, and network caveats. |
+| `network_mode: host` | Bypasses bridge port publishing | Process shares host network stack; listeners must be restricted at app/host level. |
 
-**Không dùng `network_mode: host` để “né lỗi port” của Adminer/debugger.** Nó bỏ qua một lớp cách ly network của container, và nếu process lắng nghe `0.0.0.0` thì bề mặt truy cập phụ thuộc trực tiếp vào interface của host.
+**Never use `network_mode: host` to "work around" Adminer/debugger port errors.** It bypasses container network isolation, and if the process listens on `0.0.0.0`, exposure depends directly on host interfaces.
 
-## 3. Docker network thu hẹp phạm vi, nhưng không thay xác thực
+## 3. Docker Networks Narrow Reachability, Yet Do Not Replace Auth
 
-Trong Compose, các service trên một **user-defined network** thường phân giải nhau bằng **tên service**, ví dụ:
+In Compose, services on a **user-defined network** normally resolve each other by **service name**, e.g.:
 
 ```text
 adminer → db:5432
 toolbox → adminer:8080
 ```
 
-Không có yêu cầu publish `5432` hoặc `8080` ra Docker host chỉ để các kết nối trên hoạt động.
+Publishing `5432` or `8080` on the Docker host is unnecessary for these connections to work.
 
-### Tách frontend_net và backend_net
+### Separating `frontend_net` and `backend_net`
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -158,19 +158,19 @@ networks:
     internal: true
 ```
 
-`internal: true` yêu cầu Docker tạo một network có tính chất **cách ly khỏi mạng ngoài** theo khả năng backend. Đây là lớp bảo vệ hữu ích cho các service chỉ cần giao tiếp nội bộ; nhưng không phải quy tắc có thể thay thế mọi kiểm soát:
+`internal: true` instructs Docker to create a network **isolated from external networks** per backend support. This is a useful safeguard for services needing only internal communication, yet cannot replace other controls:
 
-- Các service **cùng backend network** vẫn có thể kết nối đến cổng ứng dụng nếu ứng dụng đang lắng nghe.
-- Một container tham gia **cả backend và frontend** có thể trở thành cầu nối logic nếu bị cấu hình hoặc khai thác sai.
-- Container được nối thêm network khác có thể có đường đi ra ngoài qua network đó.
-- Quyền Docker daemon, host và cơ chế network của backend ảnh hưởng mức cách ly thực tế.
-- Nếu có `ports` publish hoặc reverse proxy forward tới Adminer thì phải kiểm tra **đường truy cập đã mở**; đừng chỉ nhìn `internal: true` rồi kết luận không thể truy cập từ ngoài.
+- Services **on the same backend network** can still connect to listening ports on sibling services.
+- A container attached to **both backend and frontend** can become a logical bridge if misconfigured or compromised.
+- A container attached to another network still has outbound paths through that other network.
+- Docker daemon privileges, host settings, and backend drivers affect actual isolation strength.
+- If `ports` are published or a reverse proxy forwards to Adminer, check **those open paths**; never assume `internal: true` guarantees external unreachability.
 
-**Network isolation không phải authentication/authorization.** Nếu một database dùng mật khẩu yếu hoặc Adminer không có lớp bảo vệ ở ingress, một container khác cùng network vẫn có thể tấn công vào giao diện/tài khoản đó. Trong hệ thống thật, dùng tài khoản riêng, quyền tối thiểu, secret store, logging và network policy phù hợp.
+**Network isolation is not authentication or authorization.** If a database uses a weak password or Adminer lacks ingress protection, another container on the same network can still attack that UI or account. In real systems, enforce dedicated accounts, least privilege, secret stores, logging, and network policies.
 
-## 4. Profiles giúp không khởi chạy công cụ, nhưng không phải ranh giới bảo mật
+## 4. Profiles Prevent Auto-Launch, Yet Are Not a Security Boundary
 
-Đối với một công cụ chỉ thỉnh thoảng sử dụng:
+For an occasionally used utility:
 
 ```yaml
 services:
@@ -184,38 +184,38 @@ services:
     command: ["sh", "-c", "sleep 3600"]
 ```
 
-Mặc định `docker compose up -d` trên project sạch không chọn `adminer`/`toolbox`. Khi cần:
+By default, `docker compose up -d` on a clean project skips `adminer` and `toolbox`. When needed:
 
 ```bash
 docker compose --profile admin up -d
 docker compose --profile debug up -d
 ```
 
-Tuy nhiên:
+However:
 
-1. **Profile chỉ lựa chọn service**, không cấp firewall rule hoặc quyền truy cập cho nó.
-2. Một service có profile vẫn có thể khởi động nếu **được nhắm trực tiếp** bằng lệnh như `docker compose up adminer`.
-3. Việc bỏ `--profile admin` ở lần gọi tiếp theo **không tự bảo đảm xóa container Adminer đã tồn tại** từ lần trước.
-4. Nếu service admin có `ports` mở `0.0.0.0`, **bật profile là mở cổng đó** ngay khi container start.
-5. Biến `COMPOSE_PROFILES=admin` trong môi trường CLI hoặc file `.env` có thể làm công cụ được bật mà người chạy không gõ cờ `--profile`. Không đặt biến này vào `environment:` của container rồi tưởng đã bật profile.
+1. **Profiles only select services**; they apply no firewall rules or access control.
+2. A profiled service still launches if **targeted directly**, e.g., `docker compose up adminer`.
+3. Omitting `--profile admin` on a subsequent command **does not automatically remove an Adminer container still running** from earlier.
+4. If an admin service declares `ports` on `0.0.0.0`, **enabling its profile opens that port** as soon as the container starts.
+5. `COMPOSE_PROFILES=admin` in the CLI environment or `.env` activates tools silently without `--profile` flags. Never put `COMPOSE_PROFILES` inside container `environment:` thinking it enables a profile.
 
-**Quy tắc thực hành an toàn:** admin/debug service **không có `ports` trong file Compose mặc định**. Nếu buộc cần host port, tách mapping vào **override chuyên dụng**, dễ review và có hướng dẫn dọn ngay sau phiên chẩn đoán.
+**Safe practice rule:** admin/debug services must have **no `ports` in the default Compose file**. When host port access is strictly required, move that mapping into a **dedicated override** that is easy to review and tear down right after diagnostics.
 
-## 5. Lab: Nginx + PostgreSQL + Adminer + toolbox
+## 5. Lab: Nginx + PostgreSQL + Adminer + Toolbox
 
-Mục tiêu của lab là chứng minh ba hành vi:
+This lab proves three behaviors:
 
-1. `public_web` có cổng HTTP **chỉ trên loopback host** để người học kiểm tra.
-2. `db` chứa dữ liệu bền vững và **không publish port 5432**.
-3. `adminer` và `toolbox` hoạt động **chỉ khi chọn profile**, và Adminer không publish cổng mặc định dù process đang lắng nghe port 8080 bên trong container.
+1. `public_web` exposes HTTP **only on host loopback** for learner verification.
+2. `db` holds persistent data and **does not publish port 5432**.
+3. `adminer` and `toolbox` run **only when selected by profile**, and Adminer publishes no default host port even though it listens on port 8080 inside its container.
 
-Sau đó, một file `compose.admin-local.yaml` sẽ bổ sung **duy nhất mapping `127.0.0.1`** cho Adminer khi muốn truy cập bằng browser trên Docker host.
+Afterward, a `compose.admin-local.yaml` file adds **only a `127.0.0.1` mapping** for Adminer when browser access on the Docker host is desired.
 
-> **Phạm vi lab:** Adminer cho phép người dùng thao tác database qua web và có thể tạo/xóa dữ liệu nếu đăng nhập bằng tài khoản đủ quyền. Chỉ dùng **dữ liệu thử nghiệm**, mật khẩu riêng của lab và một Docker Engine do bạn kiểm soát. Không dùng cùng credential với production. `adminer:latest` thuận tiện để minh họa; môi trường thật nên pin một version/digest được kiểm tra bảo mật, hoặc không triển khai Adminer vào production.
+> **Lab scope:** Adminer lets users operate on databases via the web and create/delete data if logged in with sufficient privileges. Use **only test data**, a lab-specific password, and a Docker Engine you control. Never reuse production credentials. `adminer:latest` is convenient for illustration; real environments should pin security-reviewed versions/digests—or avoid deploying Adminer to production altogether.
 
-### 5.1. Tạo thư mục và password thử nghiệm
+### 5.1. Creating the Directory and Test Password
 
-Cấu trúc:
+Structure:
 
 ```text
 admin-boundary-lab/
@@ -225,18 +225,18 @@ admin-boundary-lab/
     └── db_password.txt
 ```
 
-Chỉ cần tạo `compose.yaml` và file secret trước; `compose.admin-local.yaml` được thêm ở mục 7. Trong Bash/Linux/macOS:
+Create `compose.yaml` and the secret file first; `compose.admin-local.yaml` is added in Section 7. On Bash/Linux/macOS:
 
 ```bash
 mkdir -p secrets
 printf '%s\n' 'only-local-demo-password-123' > secrets/db_password.txt
 ```
 
-Hoặc tạo `secrets/db_password.txt` bằng editor. File phải chứa **chính mật khẩu thử nghiệm**, không phải `POSTGRES_PASSWORD=...`. Không dùng một password đang dùng ở hệ thống thật; không commit file này vào Git. Có thể thêm `secrets/` vào `.gitignore`, nhưng `.gitignore` không tự gỡ file từng bị Git track hay xóa thông tin trong lịch sử.
+Or create `secrets/db_password.txt` in an editor. The file must contain **only the test password itself**, not `POSTGRES_PASSWORD=...`. Never use a real system password and never commit this file to Git. Add `secrets/` to `.gitignore`, remembering `.gitignore` does not untrack already-committed files or scrub history.
 
-Về quyền file: bảo vệ file gốc để những tài khoản không cần thiết trên host không đọc được, nhưng đảm bảo process trong container PostgreSQL **thực sự đọc được mount secret** trên Docker Engine đang sử dụng. File-backed Compose secrets có đặc điểm khác nhau theo hệ điều hành/backend; đừng giả định `uid`/`gid`/`mode` luôn chỉnh được như Docker Swarm secrets. Nếu đặt quyền quá chặt khiến user trong container không đọc được file, cần xử lý ownership/mapping an toàn thay vì mở quyền toàn bộ hệ thống.
+Regarding file permissions: protect the source file from unnecessary host accounts while ensuring the PostgreSQL container process **can actually read the secret mount** on your Docker Engine. File-backed Compose secrets behave differently across OSes/backends; do not assume `uid`/`gid`/`mode` always behave like Docker Swarm secrets. If overly strict permissions block the container user, fix ownership/mapping safely instead of opening permissions system-wide.
 
-### 5.2. File compose.yaml hoàn chỉnh
+### 5.2. Complete `compose.yaml`
 
 ```yaml
 name: admin-boundary-lab
@@ -285,7 +285,7 @@ services:
         condition: service_healthy
     networks:
       - backend_net
-    # Cố ý KHÔNG khai báo ports ở file mặc định.
+    # Intentionally OMITS ports in the default file.
 
   toolbox:
     image: alpine:3.20
@@ -293,7 +293,7 @@ services:
     command: ["sh", "-c", "sleep 3600"]
     networks:
       - backend_net
-    # Không mount Docker socket, không privileged, không secrets.
+    # No Docker socket mount, no privileged, no secrets.
 
 networks:
   frontend_net:
@@ -308,20 +308,20 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Trong lab:
+In this lab:
 
-- `public_web` được publish tại `127.0.0.1:8096` mặc định **trên Docker host** và có healthcheck Nginx. Đây là trang Nginx mặc định, độc lập với DB; mục tiêu là minh họa **một cổng web chủ động được phép mở**.
-- `db` không có `ports`, chỉ nằm trên `backend_net`, dùng `pg_data` lưu PostgreSQL data và file secret qua `POSTGRES_PASSWORD_FILE`.
-- `adminer` có profile `admin`, mặc định không tạo container khi project sạch; khi được bật nó gọi DB theo tên `db` trên `backend_net`.
-- `toolbox` có profile `debug`, không publish port, không nhận password của DB và **không mount `/var/run/docker.sock`**.
-- `backend_net.internal: true` giúp giảm đường kết nối tới mạng ngoài của nhóm backend; không vì thế mà bỏ xác thực DB.
-- `ADMINER_DEFAULT_SERVER: db` chỉ gợi ý hostname DB cho giao diện Adminer, **không tự đăng nhập**, không cấp quyền DB cho bất kỳ ai.
+- `public_web` publishes on `127.0.0.1:8096` by default **on the Docker host** with an Nginx healthcheck. This serves Nginx's default page independently of DB to represent **one intentionally allowed web port**.
+- `db` omits `ports`, attaches only to `backend_net`, uses `pg_data` for PostgreSQL storage, and reads the secret via `POSTGRES_PASSWORD_FILE`.
+- `adminer` carries profile `admin`, is omitted on clean default startup, and when enabled reaches DB via `db` on `backend_net`.
+- `toolbox` carries profile `debug`, publishes no ports, receives no DB password, and **does not mount `/var/run/docker.sock`**.
+- `backend_net.internal: true` restricts external network connectivity for backend services without replacing DB authentication.
+- `ADMINER_DEFAULT_SERVER: db` merely pre-fills the DB hostname in the Adminer UI; **it does not auto-login** or grant DB privileges to anyone.
 
-**Không cần mount `secrets/db_password.txt` vào Adminer.** Người vận hành muốn đăng nhập tự nhập tài khoản `demo_user` và mật khẩu lab trong giao diện khi kết nối, và chỉ làm việc qua đường truy cập được bảo vệ. File secret được cấp **chỉ cho DB** trong ví dụ này.
+**Never mount `secrets/db_password.txt` into Adminer.** Operators logging in must enter `demo_user` and the lab password manually in the UI over a protected access path. The secret file is granted **only to DB** here.
 
-### 5.3. Kiểm tra cấu hình trước khi chạy
+### 5.3. Validate Configuration Before Running
 
-Tại `admin-boundary-lab`:
+In `admin-boundary-lab`:
 
 ```bash
 docker compose version
@@ -331,17 +331,17 @@ docker compose config --profiles
 docker compose config
 ```
 
-Trong output `config`, hãy xác nhận:
+In `config` output, confirm:
 
-1. `public_web` là service duy nhất có mapping host port `8096:80`; host IP phải là `127.0.0.1`.
-2. `db`, `adminer` và `toolbox` **không có mapping `ports`** trong file mặc định.
-3. `adminer` có `profiles: [admin]`, `toolbox` có `profiles: [debug]`.
-4. `backend_net` có thuộc tính `internal: true`.
-5. `db` có healthcheck, named volume `pg_data` và secret `db_password` đúng tên.
+1. `public_web` is the sole service mapping host port `8096:80`, with host IP `127.0.0.1`.
+2. `db`, `adminer`, and `toolbox` **have no `ports` mappings** in the default file.
+3. `adminer` has `profiles: [admin]` and `toolbox` has `profiles: [debug]`.
+4. `backend_net` has `internal: true`.
+5. `db` has its healthcheck, named volume `pg_data`, and secret `db_password`.
 
-**`docker compose config --quiet` chỉ kiểm tra mô hình YAML**, không chứng minh cổng mạng được bind đúng hoặc quyền secret đủ để Postgres start. `docker compose config` của dự án thật có thể chứa environment đã nội suy hoặc đường dẫn nội bộ; không đưa toàn bộ output vào log công khai nếu có dữ liệu nhạy cảm.
+**`docker compose config --quiet` checks only the YAML model**; it does not prove host ports bind cleanly or that secret permissions let Postgres start. In real projects, `docker compose config` may show interpolated variables or internal paths; never paste raw output containing sensitive details into public logs.
 
-### 5.4. Chạy service mặc định
+### 5.4. Start Default Services
 
 ```bash
 docker compose up -d
@@ -349,28 +349,28 @@ docker compose ps --all
 docker compose logs --tail=50 db public_web
 ```
 
-Trên project mới không đặt `COMPOSE_PROFILES`, Compose start **`public_web` và `db`**. `adminer`, `toolbox` không được start.
+On a fresh project without `COMPOSE_PROFILES`, Compose starts **`public_web` and `db`**. `adminer` and `toolbox` do not start.
 
-Kiểm tra web từ **Docker host**:
+Check web from the **Docker host**:
 
 ```bash
 curl -I http://127.0.0.1:8096/
 ```
 
-Bạn sẽ thấy HTTP response của Nginx khi web healthy. Không có trang Adminer ở `127.0.0.1:18080` tại bước này, vì **chưa publish** cổng Adminer.
+You will see Nginx's HTTP response once healthy. Nothing answers at `127.0.0.1:18080` at this stage because Adminer's port is **not published**.
 
-Nếu `COMPOSE_PROFILES` đã được đặt từ một bài trước, hủy biến shell tương ứng trước khi thử mặc định (Bash: `unset COMPOSE_PROFILES`; PowerShell: `Remove-Item Env:COMPOSE_PROFILES`). Cũng nên kiểm tra file `.env` của project có lựa chọn profile nào khác hay không.
+If `COMPOSE_PROFILES` remained set from an earlier exercise, unset it before testing defaults (Bash: `unset COMPOSE_PROFILES`; PowerShell: `Remove-Item Env:COMPOSE_PROFILES`). Also check `.env` for unexpected profile selections.
 
-### 5.5. Bật Adminer nhưng vẫn không mở host port
+### 5.5. Enable Adminer Without Opening a Host Port
 
 ```bash
 docker compose --profile admin up -d
 docker compose --profile admin ps --all
 ```
 
-`adminer` bây giờ có thể chạy và lắng nghe **cổng 8080 bên trong container**, nhưng vì file mặc định không có `ports` nên **không tạo host port mapping** cho giao diện. `db` và `public_web` vẫn được quản lý trong cùng project.
+`adminer` now runs and listens on **container port 8080**, yet because the default file omits `ports`, **no host port mapping exists** for the UI. `db` and `public_web` continue running in the same project.
 
-Có thể chứng minh Adminer truy cập được **từ một container cùng backend network** qua toolbox dùng một lần:
+Verify Adminer is reachable **from a container on the same backend network** using a one-off toolbox run:
 
 ```bash
 docker compose --profile admin --profile debug \
@@ -378,21 +378,21 @@ docker compose --profile admin --profile debug \
   wget -q -O /dev/null http://adminer:8080/
 ```
 
-Lệnh `run --rm` tạo một toolbox container tạm, gọi Adminer theo DNS `adminer` và cổng container 8080 trên backend network rồi xóa toolbox khi xong. `--no-deps` không tự khởi động dependency; vì vậy **phải start Adminer trước**. Khi chỉ cần một câu lệnh chẩn đoán, `run --rm` giúp không phải giữ debug service chạy liên tục.
+`run --rm` creates a temporary toolbox container, requests Adminer via DNS `adminer` on container port 8080 across `backend_net`, and deletes the toolbox container afterward. `--no-deps` skips starting dependencies automatically, so **Adminer must already be running**. For one-off checks, `run --rm` avoids leaving debug containers running permanently.
 
-Nếu cần kiểm tra riêng Postgres trên chính DB container:
+To check Postgres directly inside the DB container:
 
 ```bash
 docker compose exec db pg_isready -h 127.0.0.1 -U demo_user -d demo_db
 ```
 
-Lệnh này chạy *bên trong DB container*, không mở `5432` ra host. `pg_isready` chỉ kiểm tra khả năng chấp nhận kết nối, **không phải xác thực nghiệp vụ đầy đủ**.
+This runs *inside the DB container* without opening `5432` to the host. `pg_isready` checks connection acceptance only, **not full application/query verification**.
 
-**Nếu không truy cập được Adminer qua host ở bước này thì đó là kết quả đúng mong muốn.** Đừng “sửa lỗi” bằng `ports: ["8080:8080"]`; khi thật sự cần giao diện ở host, hãy sử dụng override giới hạn loopback ở mục kế tiếp.
+**If Adminer is unreachable from the host at this point, that is the desired outcome.** Never "fix" it with `ports: ["8080:8080"]`; when host UI access is genuinely needed, use the loopback-restricted override next.
 
-## 6. Tại sao không mount Docker socket vào toolbox?
+## 6. Why Avoid Mounting the Docker Socket Into `toolbox`?
 
-Một đề xuất thường gặp khi debug là:
+A common debugging shortcut is:
 
 ```yaml
 services:
@@ -402,9 +402,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
-Đây là **phản ví dụ không nên triển khai** trong lab. Docker socket thường cho phép gọi Docker API với quyền rất lớn, có thể tạo container mới, mount file từ host, đọc secrets hoặc tác động workload khác. Đặt socket ở dạng `:ro` **không biến Docker API thành read-only authorization**: quyền đọc một socket file không giới hạn loại API request có thể gửi qua kết nối.
+This is an **anti-pattern that must not be deployed** in the lab. The Docker socket normally allows invoking the Docker API with extensive privileges—spawning containers, mounting host files, reading secrets, or impacting sibling workloads. Mounting it `:ro` **does not turn the Docker API into read-only authorization**: filesystem read-only mode on a socket file does not restrict API commands sent over the connection.
 
-Cũng tránh thêm các quyền không cần thiết như:
+Also avoid adding unnecessary privileges such as:
 
 ```yaml
 services:
@@ -413,13 +413,13 @@ services:
     network_mode: host
 ```
 
-Đoạn này cũng là **phản ví dụ**. `privileged: true` mở rộng quyền container rất mạnh; `network_mode: host` làm service chia sẻ network stack host thay vì network bridge tách biệt. Việc gộp chúng với debugger/admin GUI tạo bề mặt tấn công nghiêm trọng.
+This too is an **anti-pattern**. `privileged: true` massively expands container capabilities; `network_mode: host` shares the host network stack instead of isolated bridge networks. Combining these with debuggers or admin GUIs creates a severe attack surface.
 
-**Cách thay thế:** dùng `docker compose logs`, `docker compose exec`, `docker compose run --rm`, `docker inspect` hoặc công cụ giám sát có **quyền tối thiểu** từ phía người vận hành được ủy quyền. Nếu phải có một agent đọc Docker API, hãy dùng cơ chế phân quyền/proxy/socket access được thiết kế có chủ đích, không đưa full daemon socket vào container tiện ích tùy ý.
+**Alternatives:** use `docker compose logs`, `docker compose exec`, `docker compose run --rm`, `docker inspect`, or **least-privilege** monitoring tools invoked by authorized operators. If an agent truly must read the Docker API, use an intentionally designed auth/proxy/socket-access architecture rather than passing the full daemon socket into utility containers.
 
-## 7. Override chỉ dành cho truy cập Adminer ở localhost
+## 7. Override Strictly for Localhost Access to Adminer
 
-Khi người vận hành cần mở Adminer trên browser để thao tác DB thử nghiệm, tạo **file `compose.admin-local.yaml`** bên cạnh `compose.yaml`:
+When an operator needs Adminer in a browser to work with test DB data, create **`compose.admin-local.yaml`** alongside `compose.yaml`:
 
 ```yaml
 services:
@@ -428,9 +428,9 @@ services:
       - "127.0.0.1:${ADMIN_PORT:-18080}:8080"
 ```
 
-File override chỉ bổ sung **một mapping loopback host** cho Adminer. Cấu hình chính **vẫn không publish Adminer**; để bật bản có mapping, người chạy phải **chủ động dùng cả file override và profile admin**.
+This override adds **only a host loopback mapping** for Adminer. The primary config **still omits publishing Adminer**; enabling the mapped version requires **intentionally specifying both the override file and the `admin` profile**.
 
-### 7.1. Kiểm tra mô hình ghép và khởi chạy
+### 7.1. Validate Merged Model and Start
 
 ```bash
 docker compose -f compose.yaml -f compose.admin-local.yaml \
@@ -446,9 +446,9 @@ docker compose -f compose.yaml -f compose.admin-local.yaml \
   --profile admin ps --all
 ```
 
-Trong `config`, xác nhận mapping của **`adminer`** là **`127.0.0.1:18080:8080`**, không phải `0.0.0.0:18080:8080` hay `"18080:8080"`. Nginx vẫn được publish trên `127.0.0.1:8096`, còn PostgreSQL vẫn **không có host port**.
+In `config`, verify **`adminer`**'s mapping is **`127.0.0.1:18080:8080`**, not `0.0.0.0:18080:8080` or `"18080:8080"`. Nginx stays published on `127.0.0.1:8096`, and PostgreSQL still **has no host port**.
 
-Kiểm tra binding Adminer:
+Check Adminer's binding:
 
 ```bash
 docker compose -f compose.yaml -f compose.admin-local.yaml \
@@ -457,101 +457,101 @@ docker compose -f compose.yaml -f compose.admin-local.yaml \
 curl -I http://127.0.0.1:18080/
 ```
 
-`docker compose port adminer 8080` hiển thị mapping host mà Compose/Docker cung cấp cho cổng container. Trong môi trường phù hợp, output có thể là `127.0.0.1:18080`. `curl -I` kiểm tra giao diện đáp ứng HTTP từ **chính Docker host**, chứ **không chứng minh đã có authentication, network firewall hoặc không có đường truy cập khác**.
+`docker compose port adminer 8080` prints the host mapping assigned to container port 8080, expected as `127.0.0.1:18080` in a matching environment. `curl -I` confirms HTTP responsiveness from the **Docker host itself**; it **does not prove authentication, firewalls, or absence of other access paths**.
 
-Nếu dùng Docker Desktop, cổng host do Docker Desktop/VM forward về máy người dùng; kiểm tra hành vi thực tế của bản Desktop đang dùng. Với remote Docker context, `127.0.0.1` của mapping thuộc **Docker host/Engine**, không tự chuyển thành localhost trên laptop chạy Compose CLI.
+On Docker Desktop, host ports are forwarded from the Docker Desktop VM to the user's machine; verify your Desktop version's exact behavior. With a remote Docker context, `127.0.0.1` belongs to the **Docker host/Engine**, not automatically your laptop running the Compose CLI.
 
-### 7.2. Truy cập web UI cho dữ liệu test
+### 7.2. Accessing the Web UI for Test Data
 
-Trên máy chứa điểm publish cổng, mở:
+On the machine holding the published port, open:
 
 ```text
 http://127.0.0.1:18080/
 ```
 
-Dùng server `db`, username `demo_user`, database `demo_db` và password đã lưu trong **file secret lab**. Bạn không cần publish PostgreSQL port 5432 ra host chỉ vì Adminer được truy cập từ browser: **Adminer → db:5432** vẫn đi qua Docker backend network.
+Use server `db`, username `demo_user`, database `demo_db`, and the password stored in the **lab secret file**. PostgreSQL port 5432 never needs publishing on the host just because Adminer is accessed in a browser: **Adminer → db:5432** still travels over the Docker backend network.
 
-**Giao diện Adminer không đồng nghĩa được bảo vệ bởi mật khẩu của chính giao diện:** nó cung cấp màn hình đăng nhập vào database và phụ thuộc vào xác thực/quyền của DB. Nếu để lộ ra ngoài, kẻ khác có thể thử credential, khai thác phiên bản lỗi hoặc tấn công người vận hành. Chỉ sử dụng với dữ liệu demo, không mở ra Internet, không lưu browser password production và đóng giao diện sau khi hoàn tất.
+**Adminer's UI has no separate UI-level password gate of its own:** it presents a database login form relying on DB authentication and permissions. If exposed publicly, attackers can brute-force credentials, exploit vulnerable Adminer builds, or target operators. Use only with demo data, never expose to the Internet, never save production passwords in browsers, and close the UI when done.
 
-### 7.3. Dừng công cụ ngay khi xong
+### 7.3. Stop the Tool Immediately When Finished
 
-Nếu muốn giữ `public_web` và `db` chạy nhưng dừng Adminer:
+To keep `public_web` and `db` running while stopping Adminer:
 
 ```bash
 docker compose -f compose.yaml -f compose.admin-local.yaml \
   --profile admin stop adminer
 ```
 
-Để kiểm tra:
+Verify:
 
 ```bash
 docker compose -f compose.yaml -f compose.admin-local.yaml \
   --profile admin ps --all
 ```
 
-Adminer đã **stopped** sẽ không còn process lắng nghe ở container đó. Khi muốn xóa hẳn container Adminer đã dừng, có thể dùng lệnh `rm` nhắm đích và xác minh project/service đúng:
+Once `adminer` is **stopped**, its container no longer listens. To remove the stopped Adminer container completely, run targeted `rm` after verifying project/service:
 
 ```bash
 docker compose -f compose.yaml -f compose.admin-local.yaml \
   --profile admin rm -f adminer
 ```
 
-**Không coi việc bỏ file override khỏi lệnh hoặc unset `COMPOSE_PROFILES` là cách chắc chắn đóng cổng ngay lập tức.** Nếu container cũ vẫn đang chạy, hãy dừng/xóa nó có chủ đích và kiểm tra runtime. Khi muốn tháo **cả project lab**, dùng `down` ở mục dọn dẹp.
+**Never assume simply dropping the override file from commands or unsetting `COMPOSE_PROFILES` closes an active port immediately.** If the older container is still running, explicitly stop/remove it and check runtime state. To tear down the **entire lab project**, use `down` as shown in cleanup.
 
-## 8. Remote Docker host: đường truy cập quản trị qua SSH tunnel
+## 8. Remote Docker Host: Administrative Access via SSH Tunnel
 
-Với một Docker Engine ở máy chủ từ xa, mapping:
+For a Docker Engine on a remote server, the mapping:
 
 ```yaml
 ports:
   - "127.0.0.1:18080:8080"
 ```
 
-thường chỉ mở trên loopback **máy chủ chạy Docker**, không phải loopback laptop của bạn. Nếu cả máy chủ và tài khoản đều đã có **SSH an toàn**, có thể dùng **SSH local port forwarding** để truy cập Adminer mà không publish nó ra interface ngoài.
+normally binds only the **remote Docker server's loopback**, not your laptop's loopback. If both host and account already have **secure SSH**, you can use **SSH local port forwarding** to reach Adminer without publishing it on external interfaces.
 
-Ví dụ mẫu chạy **trên laptop**:
+Illustrative command run **on your laptop**:
 
 ```bash
 ssh -L 18080:127.0.0.1:18080 operator@docker-host.example
 ```
 
-Khi đường SSH được thiết lập tới đúng Docker host có Adminer đang bind loopback, browser trên laptop mở:
+Once the SSH tunnel connects to the Docker host where Adminer binds loopback, open in your laptop's browser:
 
 ```text
 http://127.0.0.1:18080/
 ```
 
-Giải thích:
+Explanation:
 
-1. `18080` đầu là cổng được mở **trên laptop** cho phiên SSH local forwarding.
-2. `127.0.0.1:18080` sau là điểm đến được nhìn **từ máy SSH server**. Nó phải thực sự là máy có port Adminer đã publish loopback, hoặc có tuyến truy cập đúng.
-3. SSH cung cấp một lớp kiểm soát kết nối và mã hóa đường hầm nếu host key/credentials/policy được cấu hình đúng.
-4. Adminer và database vẫn phải có quyền truy cập phù hợp; **SSH tunnel không sửa thay lỗi authorization của DB hay lỗ hổng trong Adminer**.
-5. Khi dừng SSH tunnel hoặc Adminer, đường truy cập đó không còn hoạt động.
+1. The first `18080` opens **on your laptop** for the SSH local forward.
+2. The trailing `127.0.0.1:18080` is resolved **from the SSH server**. It must be the host where Adminer published loopback (or have a valid route to it).
+3. SSH provides access control and encrypted tunneling when host keys, credentials, and policies are properly configured.
+4. Adminer and the DB still require valid credentials; **an SSH tunnel does not fix DB authorization flaws or Adminer vulnerabilities**.
+5. Stopping the SSH tunnel or Adminer closes the access path.
 
-Đây chỉ là ví dụ; không tự mở SSH server, firewall rule hoặc cấp quyền mới trên máy sản xuất để thực hành. Trong môi trường có bastion/VPN/SSO, tuân theo luồng truy cập của tổ chức.
+This is illustrative only; never enable SSH servers, firewall openings, or new privileges on production hosts just to practice. In environments using bastions/VPNs/SSO, follow organizational access flows.
 
-### Khi SSH tunnel cũng chưa đủ
+### When an SSH Tunnel Is Still Insufficient
 
-Nếu giao diện có khả năng thay đổi dữ liệu sản xuất, đòi hỏi có thể gồm MFA/SSO, tài khoản DB read-only, phê duyệt quyền tạm thời, audit và thời gian truy cập giới hạn. Không nên xem một tunnel tự động làm cho một công cụ chưa được cập nhật bảo mật trở thành an toàn.
+If an admin UI can alter production data, requirements may include MFA/SSO, read-only DB roles, time-bounded privilege elevation, audit trails, and session limits. Never assume a tunnel automatically makes an unpatched admin tool safe.
 
-## 9. Các cổng gỡ lỗi còn nguy hiểm hơn UI thông thường
+## 9. Debugging Ports Are Even More Dangerous Than Typical Admin UIs
 
-Một số công cụ debug có khả năng **đọc bộ nhớ, thay đổi trạng thái process hoặc thực thi mã**. Những cổng này không được thiết kế như API public có authentication mạnh.
+Some debugging interfaces can **inspect memory, alter process state, or execute arbitrary code**. They are not designed as strongly authenticated public APIs.
 
-| Ví dụ công cụ | Cổng thường thấy (tùy cấu hình) | Rủi ro khi expose không kiểm soát |
+| Example Tool | Typical Port (Config-Dependent) | Risk If Exposed Uncontrolled |
 |---|---|---|
-| Node.js Inspector | `9229` | Gỡ lỗi process, quan sát môi trường/biến, có thể thực thi code theo quyền process. |
-| Python debugpy | `5678` | Remote debugging có thể cho phép điều khiển process ở mức sâu. |
-| Java JDWP | `5005` thường được chọn | Khả năng debug JVM, xem dữ liệu và thực thi thao tác dưới quyền tiến trình. |
-| Database admin GUI | `8080`/`8081` hoặc cổng tùy image | Truy cập giao diện quản trị, thử credential hoặc thao tác database. |
-| Metrics/diagnostics endpoint | `9090`/`6060` hoặc cổng tùy ứng dụng | Lộ topology, thông số vận hành, trạng thái nội bộ; đôi khi có endpoint điều khiển. |
+| Node.js Inspector | `9229` | Inspect process/env vars; often enables code execution under process privileges. |
+| Python `debugpy` | `5678` | Remote debugging can grant deep process control. |
+| Java JDWP | `5005` commonly chosen | JVM debugging, inspecting data, executing operations as the process. |
+| Database admin GUI | `8080`/`8081` or image default | Admin UI access, credential guessing, DB manipulation. |
+| Metrics/diagnostics endpoint | `9090`/`6060` or app-defined | Reveals topology, internal state, metrics; sometimes exposes control endpoints. |
 
-Các cổng chỉ là **ví dụ**, không phải hợp đồng rằng mọi framework chạy ở đúng cổng đó.
+Ports listed are **examples**, not guarantees that every framework uses those exact ports.
 
-### Phản ví dụ: remote debugger công khai
+### Anti-Pattern: Public Remote Debugger
 
-Không nên bật một debugger để lắng nghe trên mọi interface rồi publish nguyên cổng ra host/LAN:
+Never configure a debugger to listen on all interfaces and publish its port to the host/LAN:
 
 ```yaml
 services:
@@ -562,39 +562,39 @@ services:
       - "9229:9229"
 ```
 
-Đây là **phản ví dụ**, không phải stack chạy được: chưa có `server.js` và không được dùng mẫu trên làm hướng dẫn phát hành. `--inspect=0.0.0.0` có thể tạo đường remote code execution/debug theo đặc tính của inspector. Bind cổng host ra mạng ngoài còn mở rộng bề mặt rủi ro.
+This is an **anti-pattern**, not a runnable stack (`server.js` does not exist, and this pattern must never be shipped). `--inspect=0.0.0.0` can open remote code execution/debugging per inspector semantics, and publishing on the host widens external exposure.
 
-Cách an toàn hơn khi có nhu cầu hợp lệ:
+Safer approaches when debugging is legitimately needed:
 
-- Ưu tiên `docker compose logs`, trace/metrics đã được kiểm soát, test và CLI debugging.
-- Chỉ bật debug mode **trong môi trường dev được cách ly**, với giới hạn thời gian.
-- Nếu IDE cần attach, thiết kế một đường truy cập **chỉ localhost/tunnel/VPN** và xác minh đúng địa chỉ mà process debug đang lắng nghe **bên trong container**.
-- Không giả định publish host `127.0.0.1` đủ nếu debug agent vẫn lắng nghe `0.0.0.0` trên một Docker network được service khác truy cập.
-- Không cấp secrets production hoặc Docker socket cho debug container.
+- Prefer `docker compose logs`, controlled traces/metrics, tests, and CLI debugging.
+- Enable debug mode **only in isolated dev environments**, strictly time-bounded.
+- If an IDE must attach, route over **localhost/tunnel/VPN only**, and check which address the debug agent binds **inside the container**.
+- Never assume publishing host `127.0.0.1` is enough if the debug agent listens on `0.0.0.0` inside a Docker network reachable by sibling services.
+- Never grant production secrets or the Docker socket to debug containers.
 
-**Chú ý hai lớp địa chỉ bind:** process debugger lắng nghe `127.0.0.1` **bên trong container** có thể không nhận kết nối đi vào địa chỉ IP container qua bridge, dù host port mapping đã được khai báo. Ngược lại, nếu process lắng nghe `0.0.0.0` **bên trong container**, các container cùng network có thể kết nối trực tiếp dù host publish chỉ trên loopback. Cần kiểm tra cả process listener, Docker network và host publication.
+**Note the two bind layers:** a debugger listening on `127.0.0.1` **inside a container** may reject connections arriving at the container's bridge IP even when a host port mapping exists. Conversely, if it listens on `0.0.0.0` **inside the container**, sibling containers on the same network can connect directly even when host publishing is loopback-only. Check both process listeners, Docker networks, and host port bindings.
 
-## 10. Cách kiểm tra những cổng đã thực sự bị publish
+## 10. How to Verify Which Ports Are Actually Published
 
-**Kiểm tra file Compose thôi chưa đủ**, nhất là khi project sử dụng nhiều `-f`, file `.env`, `COMPOSE_PROFILES` hoặc container còn tồn tại từ lần chạy trước.
+**Inspecting a single Compose file is not enough**, especially when projects use multiple `-f` flags, `.env`, `COMPOSE_PROFILES`, or leftover containers from prior runs.
 
-### 10.1. Xác minh cấu hình hiệu lực
+### 10.1. Verify the Effective Configuration
 
 ```bash
 docker compose config --quiet
 docker compose --profile admin --profile debug config
 ```
 
-Với phiên admin-local:
+For the `admin-local` session:
 
 ```bash
 docker compose -f compose.yaml -f compose.admin-local.yaml \
   --profile admin config
 ```
 
-Đọc kỹ toàn bộ `services.<name>.ports` và các `network_mode`. Nếu một service admin/debug có mapping từ host mà không nằm trong danh sách ngoại lệ được phép, đó là điều cần điều tra.
+Read every `services.<name>.ports` and `network_mode`. If any admin/debug service has a host mapping outside your approved allowlist, investigate immediately.
 
-### 10.2. Xác minh container thực tế
+### 10.2. Inspect Actual Running Containers
 
 ```bash
 docker compose --profile admin --profile debug ps --all
@@ -602,7 +602,7 @@ docker compose -f compose.yaml -f compose.admin-local.yaml \
   --profile admin port adminer 8080
 ```
 
-Trong bối cảnh đúng, `ps` thể hiện cổng được publish. Nhưng `ps` là thông tin tổng hợp; khi cần xem chi tiết theo container ID:
+In a clean setup, `ps` summarizes published ports. Yet `ps` is a summary; inspect exact bindings by container ID:
 
 ```bash
 CID="$(docker compose -f compose.yaml -f compose.admin-local.yaml ps -q adminer)"
@@ -611,64 +611,64 @@ docker inspect --format '{{json .NetworkSettings.Ports}}' "$CID"
 docker inspect --format '{{json .HostConfig.PortBindings}}' "$CID"
 ```
 
-Đoạn Bash trên giả định Adminer đang chạy và bạn dùng **đúng Compose project/context**. `NetworkSettings.Ports` thể hiện mapping runtime; `HostConfig.PortBindings` thể hiện bind yêu cầu. Với PowerShell, lấy ID bằng:
+The Bash snippet assumes Adminer is running under the **exact Compose project/context**. `NetworkSettings.Ports` shows runtime mappings; `HostConfig.PortBindings` shows requested host bindings. In PowerShell:
 
 ```powershell
 $cid = docker compose -f compose.yaml -f compose.admin-local.yaml ps -q adminer
 docker inspect --format '{{json .NetworkSettings.Ports}}' $cid
 ```
 
-**Không dựa vào output lý thuyết ở tài liệu để kết luận mạng ngoài có/không có truy cập.** Kiểm tra trên Engine thật; nếu được ủy quyền và có môi trường kiểm thử hợp lệ, dùng một máy khác trên LAN/ngoài host thử kết nối để xác nhận policy. Không mở một lỗ hổng cố ý trong production chỉ để làm bài.
+**Do not rely on theoretical doc outputs to claim external access is blocked.** Check on the live Engine; if authorized in a valid test environment, probe from another machine on the LAN/outside the host to verify policies. Never deliberately open a hole in production just to test.
 
-### 10.3. Phân biệt listener, publish và firewall
+### 10.3. Distinguishing Listener, Publish, and Firewall
 
-Một endpoint có thể không truy cập được từ bên ngoài vì nhiều nguyên nhân:
+An endpoint might be unreachable externally for several reasons:
 
-1. Ứng dụng không lắng nghe trên cổng container.
-2. Container không nằm trên network phù hợp.
-3. Không có `ports` hoặc port bị bind loopback.
-4. Firewall/host routing chặn kết nối.
-5. Reverse proxy, SSH tunnel hoặc network overlay có (hoặc không có) đường forward.
-6. Authentication/application policy từ chối request.
+1. The application is not listening on the container port.
+2. The container is not on the expected network.
+3. No `ports` mapping exists, or it binds loopback.
+4. Host firewall/routing drops the connection.
+5. Reverse proxies, SSH tunnels, or overlays do (or do not) forward to it.
+6. Authentication or app policy rejects the request.
 
-Để kết luận **“Adminer được cách ly theo thiết kế”**, cần chứng minh **không có đường truy cập ngoài được cho phép** và giữ cấu hình đó theo thời gian. “Hiện tại curl trả lỗi” không tự chứng minh không có exposure vì có thể app đang tạm dừng.
+To conclude **"Adminer is isolated by design,"** prove **no unintended external access path exists** and keep that configuration enforced over time. "Curl failed just now" proves nothing if the app merely happened to be stopped.
 
-## 11. Khi có reverse proxy: chỉ route điểm vào cần thiết
+## 11. With a Reverse Proxy: Route Only Intended Entry Points
 
-Một stack production thường có một reverse proxy TLS ở phía trước API/web. Cần phân biệt:
+Production stacks typically place a TLS reverse proxy in front of APIs/web apps. Separate clearly:
 
-- **API/web public:** được công bố qua route cụ thể, có TLS, auth/rate limiting phù hợp.
-- **Admin UI:** **không có route public mặc định**, kể cả container đã nối network với proxy.
-- **Debug endpoint:** không route qua proxy công khai; ưu tiên chỉ phục vụ dev/private operational access.
+- **Public API/web:** exposed on explicit routes with TLS, auth, and rate limiting.
+- **Admin UI:** **no public route by default**, even if the container shares a network with the proxy.
+- **Debug endpoints:** never routed through public proxies; restricted to dev or private operational channels.
 
-Ví dụ ý tưởng, không phải proxy config chạy được:
+Conceptual illustration (not a runnable proxy config):
 
 ```text
 Internet → HTTPS reverse proxy → public API
                   |
-                  +-- (KHÔNG có route /admin cho Adminer)
-                  +-- (KHÔNG route cổng debugger)
+                  +-- (NO /admin route to Adminer)
+                  +-- (NO route to debugger ports)
 ```
 
-Nếu bắt buộc có một admin portal thật sự truy cập từ xa, phải thiết kế nó như một sản phẩm có kiểm soát: access gateway, SSO/MFA, allowlist/VPN, TLS, audit, session timeout và database role tối thiểu. **Không dùng “đổi path từ /admin sang /secret-panel” như biện pháp bảo vệ**; tên đường dẫn khó đoán không thay authentication.
+If a remote admin portal is genuinely mandatory, engineer it as a hardened product: access gateway, SSO/MFA, IP allowlist/VPN, TLS, auditing, session timeouts, and minimal DB roles. **Never rely on "renaming `/admin` to `/secret-panel`" as security**; obscurity does not replace authentication.
 
-Khi cập nhật proxy config, file Compose và DNS cùng lúc, nên kiểm tra **toàn bộ luồng truy cập**. Không thể kết luận an toàn chỉ dựa vào việc container Adminer không có `ports` nếu reverse proxy trên cùng Docker network chủ động forward tới `adminer:8080`.
+When updating proxy configs, Compose files, and DNS together, audit the **entire traffic path**. Having no `ports` on the Adminer container does not make it private if a reverse proxy on the same Docker network actively forwards requests to `adminer:8080`.
 
-## 12. Secrets, dữ liệu bền vững và sự cố quyền truy cập
+## 12. Secrets, Persistent Data, and Access Incidents
 
-### 12.1. Không dùng quyền admin DB cho mọi thành phần
+### 12.1. Never Use DB Admin Credentials Across Every Component
 
-Lab dùng user `demo_user` với quyền cần thiết để dễ học. Ở production, nên tách:
+The lab uses `demo_user` with needed rights for simplicity. In production, separate:
 
-- **Application role:** chỉ quyền đọc/ghi bảng mà app cần.
-- **Migration/admin role:** quyền DDL hoặc quản trị được cấp **theo nhiệm vụ và thời gian**, không dùng liên tục trong API.
-- **Read-only role:** đủ cho phần lớn hoạt động chẩn đoán, giảm tác động của thao tác nhầm hoặc bị xâm nhập.
+- **Application role:** read/write only on tables the app uses.
+- **Migration/admin role:** DDL or admin privileges granted **per task and time window**, never used continuously by the API.
+- **Read-only role:** sufficient for most diagnostics, reducing damage from mistakes or compromises.
 
-Một Adminer không publish cổng vẫn có thể gây tác động nghiêm trọng **nếu người dùng đăng nhập bằng superuser** rồi chạy nhầm lệnh. Network isolation là một lớp, còn quyền DB và quy trình thay đổi mới quyết định giới hạn tác động.
+Even an unpublished Adminer can cause major damage **if operators log in as superuser** and run a wrong statement. Network isolation is one layer; DB roles and change procedures limit actual blast radius.
 
-### 12.2. File secret không phải phép màu mã hóa
+### 12.2. Secret Files Are Not Magic Encryption
 
-Trong lab:
+In the lab:
 
 ```yaml
 secrets:
@@ -676,159 +676,159 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-File `db_password.txt` vẫn tồn tại trên host và cần được bảo vệ bằng quyền truy cập, Git ignore, backup policy và secret management phù hợp. Compose local file-backed secret **không tự biến file nguồn thành vault được mã hóa**.
+`db_password.txt` remains on the host and must be protected via file permissions, Git ignore rules, backup policies, and proper secret management. Local Compose file-backed secrets **do not convert the source file into an encrypted vault**.
 
-- Không đưa password vào `environment: POSTGRES_PASSWORD: ...` nếu có phương án file secret phù hợp và yêu cầu bảo mật.
-- Không ghi credential vào Dockerfile, image layer, Compose log hoặc test report.
-- Không mount secret vào toolbox/debugger chỉ vì chúng “cùng project”.
-- Không in `docker compose config` nguyên văn khi nó có secret value đã nội suy.
-- Khi secret thật từng bị push lên Git, cần **thu hồi/rotate** credential và xử lý lộ dữ liệu theo quy trình, không chỉ thêm `.gitignore`.
+- Avoid `environment: POSTGRES_PASSWORD: ...` when file secrets and security policies apply.
+- Never embed credentials in Dockerfiles, image layers, Compose logs, or test reports.
+- Never mount secrets into `toolbox`/debuggers merely because they are "in the same project."
+- Never print `docker compose config` verbatim if it contains interpolated secret values.
+- If a real secret was ever pushed to Git, **revoke/rotate** the credential and follow exposure procedures rather than merely adding `.gitignore`.
 
-**Một lưu ý PostgreSQL:** đổi nội dung `POSTGRES_PASSWORD_FILE` trong Compose **không tự đổi mật khẩu role của cluster đã khởi tạo và lưu trong `pg_data`**. Với dữ liệu thật, rotation phải thực hiện qua quy trình thay đổi password trong PostgreSQL/secret store có kiểm soát; không xóa named volume để ép DB chạy lại init.
+**PostgreSQL note:** editing `POSTGRES_PASSWORD_FILE` in Compose **does not automatically change the SQL role password of a cluster already initialized in `pg_data`**. For real data, rotation requires a controlled password update inside PostgreSQL and the secret store; never delete named volumes just to re-run init.
 
-### 12.3. Không xóa volume chỉ để đóng giao diện admin
+### 12.3. Never Delete Volumes Just to Close an Admin UI
 
-`docker compose stop adminer` dừng Adminer, không phải xóa PostgreSQL. `docker compose down` theo project bình thường giữ named volume `pg_data`. `down --volumes` có thể xóa PGDATA của project, gây mất dữ liệu.
+`docker compose stop adminer` stops Adminer without touching PostgreSQL. Regular `docker compose down` preserves `pg_data`. `down --volumes` can erase PGDATA and destroy data.
 
-**Không dùng `down --volumes`, `docker system prune -a` hay `docker volume prune` như một cách “đóng cổng admin”.** Dừng/xóa service quản trị hoặc áp lại cấu hình publish đúng là đủ cho mục tiêu giảm exposure; việc dọn dữ liệu là một quyết định riêng và có thể phá hủy thông tin quan trọng.
+**Never run `down --volumes`, `docker system prune -a`, or `docker volume prune` just to "close an admin port."** Stopping/removing the admin service or fixing port mappings achieves exposure reduction; deleting data is a separate, potentially destructive operation.
 
-## 13. CI/CD: tránh mang tool debug/admin sang môi trường không đúng
+## 13. CI/CD: Keep Debug/Admin Tools Out of the Wrong Environments
 
-Một quy trình kiểm thử tích hợp có thể cần PostgreSQL và API nhưng **không cần Adminer**. Nguyên tắc:
+Integration testing pipelines may need PostgreSQL and the API, **without needing Adminer**. Principles:
 
-1. **Service admin/debug nằm sau profile**; file mặc định không publish cổng quản trị.
-2. **Không đặt `COMPOSE_PROFILES=admin,debug` ở môi trường chung** nếu pipeline không thật sự cần các công cụ đó.
-3. Nếu CI cần kiểm tra DB, ưu tiên **one-shot CLI test container** với credential test, không khởi chạy web admin GUI.
-4. **Project name riêng** theo job và giữ nhất quán ở `up`, `ps`, `logs` và `down`.
-5. **Secrets test riêng**, không cho job từ nguồn code không tin cậy nhận password production hoặc Docker socket.
-6. **Không chia sẻ Docker Engine** giữa các job thiếu cách ly quyền nếu pipeline xử lý code không tin cậy.
-7. **Cleanup được bảo đảm chạy** ngay cả khi test fail (ví dụ `finally`/`after_script`/trap).
-8. **Kiểm tra cổng runtime**, không chỉ YAML tĩnh, trước khi kết luận một release không mở admin/debug endpoint.
+1. **Keep admin/debug services behind profiles**; default files publish no admin ports.
+2. **Never set `COMPOSE_PROFILES=admin,debug` globally** in shared CI environments when pipelines do not need those tools.
+3. When CI must inspect DB state, prefer a **one-shot CLI test container** with test credentials instead of launching a web admin GUI.
+4. **Use dedicated project names** per job consistently across `up`, `ps`, `logs`, and `down`.
+5. **Keep test secrets separate**; never hand untrusted PR code production passwords or the Docker socket.
+6. **Never share a Docker Engine** across untrusted jobs without privilege isolation.
+7. **Ensure cleanup runs** even on test failures (e.g., `finally`/`after_script`/traps).
+8. **Verify published ports at runtime**, not solely from static YAML, before concluding a release exposes no admin/debug endpoints.
 
-Mẫu lệnh cho lab CI có project name tách biệt:
+Sample lab CI commands with a dedicated project name:
 
 ```bash
 docker compose -p ci-admin-boundary config --quiet
 docker compose -p ci-admin-boundary up -d
 docker compose -p ci-admin-boundary ps --all
 
-# Chạy bộ integration test có timeout của project ở đây.
-# Không tự bật profile admin/debug nếu test không cần.
+# Run the project's timed integration tests here.
+# Do not enable admin/debug profiles unless tests truly require them.
 
 docker compose -p ci-admin-boundary down
 ```
 
-Đây là **khung thao tác**, không phải file pipeline hoàn chỉnh: muốn cleanup kể cả khi một lệnh lỗi, phải dùng cơ chế teardown của công cụ CI. Nếu job được chạy song song trên **cùng Docker Engine**, project name khác nhau chưa ngăn va chạm cổng `127.0.0.1:8096`; cấp host port riêng, hoặc không publish web port và chạy test từ một container cùng network.
+This is a **command skeleton**, not a full pipeline definition: ensuring cleanup on command errors requires your CI system's teardown hooks. If jobs run concurrently on **the same Docker Engine**, distinct project names do not prevent port collisions on `127.0.0.1:8096`; assign distinct host ports or avoid publishing web ports and run tests from a container on the same network.
 
-### Nâng cao: kiểm soát file override theo môi trường
+### Advanced: Controlling Override Files per Environment
 
-Có thể có:
+You might structure:
 
 ```text
-compose.yaml                 # Không publish admin/debug
-compose.admin-local.yaml     # Chỉ publish Adminer trên 127.0.0.1
-compose.ci.yaml              # Chỉ bổ sung service/test config cần thiết
+compose.yaml                 # Never publishes admin/debug
+compose.admin-local.yaml     # Publishes Adminer only on 127.0.0.1
+compose.ci.yaml              # Adds only needed CI service/test overrides
 ```
 
-Không nên tự động nạp `compose.admin-local.yaml` vào production deployment. Review thứ tự `-f`, biến môi trường và kết quả `docker compose config`. File override được ghép có thể **thêm `ports` ngay cả khi file base không có**; vì vậy scanner chỉ kiểm tra `compose.yaml` là chưa đủ.
+Never load `compose.admin-local.yaml` automatically in production deployments. Audit `-f` ordering, environment variables, and `docker compose config` output. Merged overrides can **inject `ports` even when the base file has none**, so scanning only `compose.yaml` is insufficient.
 
-## 14. Chẩn đoán khi công cụ bất ngờ truy cập được từ ngoài
+## 14. Troubleshooting Unexpected External Exposure
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Adminer truy cập được qua IP public | `ports: "18080:8080"` hoặc mapping `0.0.0.0` từ override, proxy route hoặc host networking. | Xem `config` đã merge, `ps`, inspect port binding và proxy/firewall; dừng admin service trước khi điều tra sâu. |
-| `docker compose up -d` tự chạy Adminer | `COMPOSE_PROFILES=admin` từ shell/`.env`, hoặc container còn từ lần trước. | Kiểm tra biến môi trường CLI, `ps --all` và lịch sử start. |
-| Adminer không mở được từ host khi chỉ bật profile | Không có `ports` — đây **có thể là hành vi an toàn mong muốn**. | Dùng CLI debug nội bộ hoặc override localhost được phê duyệt; không publish tất cả interface. |
-| `curl localhost` thành công từ laptop nhưng Engine từ xa | Có thể port forwarding của Desktop/SSH hoặc Docker context khác dự đoán. | Xác định chính xác Engine, host publish, tunnel/proxy và network path. |
-| Service cùng Docker network gọi được admin dù host không có port | Container-to-container không cần `ports`; `expose` không phải firewall. | Chia network, phân quyền DB và kiểm soát service được nối vào network. |
-| Debug endpoint lộ dữ liệu mặc dù port host chỉ localhost | Process/debugger lắng nghe trên container network, hoặc có proxy/tunnel. | Xem cả listener trong container, network topology và host publication. |
-| PostgreSQL bị truy cập trái phép dù DB không publish port | Container khác cùng network có credential, Adminer bị xâm nhập hoặc chính sách quyền yếu. | Phân đoạn network, cấp role tối thiểu, rotate credential, audit. |
-| `backend_net.internal` không ngăn container egress | Container cũng nối network khác, hoặc backend/runtime có đặc tính riêng. | Xem toàn bộ networks/container, không chỉ một khai báo. |
-| Không thể đọc secret file | File nguồn/UID/GID/file-sharing backend không phù hợp. | Kiểm tra quyền cần thiết cho DB process, không mở quyền rộng hoặc in password. |
-| Adminer tắt nhưng port vẫn bị chiếm | Container khác hoặc bản Adminer từ project/override khác vẫn đang publish. | `docker compose ps --all`, Docker context, inspect port mapping theo container ID. |
-| Bật debug tool khiến host bị kiểm soát | Có Docker socket mount, privileged hoặc host network. | Dừng tool, xem quyền và incident process, loại bỏ cấp quyền không cần thiết. |
-| `down` xong nhưng database dữ liệu vẫn còn | `down` mặc định giữ named volume. | Đây thường là chủ đích; không dùng `--volumes` nếu còn cần dữ liệu. |
+| Adminer reachable via public IP | `ports: "18080:8080"` or `0.0.0.0` from override, proxy route, or host networking. | Check merged `config`, `ps`, inspect port bindings and proxy/firewall; stop admin service before deeper investigation. |
+| `docker compose up -d` starts Adminer automatically | `COMPOSE_PROFILES=admin` in shell/`.env`, or leftover container from prior run. | Check CLI env vars, `ps --all`, and startup history. |
+| Adminer unreachable from host when profile enabled | Omitted `ports`—which **may be the intended secure behavior**. | Use internal CLI debugging or an approved localhost override; never publish on all interfaces. |
+| `curl localhost` works from laptop yet Engine is remote | Desktop/SSH port forwarding or unexpected Docker context. | Confirm exact Engine, host bindings, tunnels/proxies, and network path. |
+| Service on same Docker network reaches admin despite no host port | Container-to-container traffic needs no `ports`; `expose` is not a firewall. | Segment networks, enforce DB grants, and control network membership. |
+| Debug endpoint leaks data despite localhost-only host port | Process/debugger listens on container network, or proxy/tunnel forwards it. | Inspect in-container listeners, network topology, and host port bindings. |
+| Unauthorized DB access despite no published DB port | Sibling container on same network holds credentials, Adminer compromised, or weak auth. | Segment networks, apply least-privilege roles, rotate credentials, audit. |
+| `backend_net.internal` fails to block container egress | Container also joins another network, or backend/runtime specifics. | Inspect all networks attached to the container, not just one declaration. |
+| Cannot read secret file | Source file, UID/GID, or file-sharing backend mismatch. | Fix permissions needed by DB process without broad permissions or logging passwords. |
+| Adminer stopped yet host port still occupied | Another container or Adminer instance from another project/override still runs. | Run `docker compose ps --all`, check Docker context, inspect port bindings by ID. |
+| Enabling debug tool compromises host | Mounted Docker socket, `privileged`, or host network. | Stop tool, trigger incident response/access review, strip unneeded privileges. |
+| Database data remains after `down` | Default `down` retains named volumes. | Usually intentional; never pass `--volumes` if data is needed. |
 
-### Trình tự phản ứng khi phát hiện mở cổng sai
+### Response Sequence When Misconfigured Port Exposure Is Discovered
 
-1. **Khoanh vùng ngay:** service nào, project nào, Docker context nào đang publish cổng? Nếu là giao diện có rủi ro cao, chủ động dừng service hoặc hạn chế ingress theo quy trình vận hành.
-2. **Xác minh mapping runtime:** `docker compose ps --all`, `port`, `docker inspect` và reverse proxy config nếu có.
-3. **Kiểm tra môi trường tạo ra cấu hình:** file override, `COMPOSE_PROFILES`, `--profile`, `-p` và nguồn biến.
-4. **Đánh giá quyền và dấu vết:** tài khoản DB, credential, log truy cập, thay đổi dữ liệu; nếu có dấu hiệu bị truy cập trái phép, xử lý như sự cố an ninh.
-5. **Sửa cấu hình tối thiểu:** bỏ mapping ngoài ý muốn, chỉ để loopback/đường bảo vệ khi thật sự cần; không bật privileged/socket để debug.
-6. **Recreate/dừng đúng service và xác minh lại:** chỉ sửa YAML không tự biến cổng đang publish của container cũ thành an toàn nếu container chưa được cập nhật.
-7. **Bổ sung kiểm tra CI:** xem cấu hình merge và runtime để tránh lặp lại lỗi.
+1. **Contain immediately:** which service, project, and Docker context is publishing the port? If high-risk, stop the service or restrict ingress per runbook.
+2. **Verify runtime bindings:** `docker compose ps --all`, `port`, `docker inspect`, and reverse proxy configs if any.
+3. **Identify what produced the config:** override files, `COMPOSE_PROFILES`, `--profile`, `-p`, and variable sources.
+4. **Assess privileges and logs:** DB accounts, credentials, access logs, data tampering; treat signs of unauthorized access as a security incident.
+5. **Apply minimal config fix:** remove unintended mappings, keep only loopback/protected access if truly required; never add `privileged`/socket to debug.
+6. **Recreate/stop the target service and re-verify:** editing YAML alone does not secure an older container still holding live bindings.
+7. **Add CI checks:** inspect merged configs and runtime bindings to prevent regressions.
 
-## 15. Checklist trước khi chạy một stack Compose
+## 15. Pre-Launch Compose Checklist
 
-| Câu hỏi kiểm tra | Chuẩn mong đợi |
+| Review Question | Expected Standard |
 |---|---|
-| Service nào thật sự cần cổng từ bên ngoài? | Chỉ các điểm vào đã được kiểm soát; không publish DB/admin/debug mặc định. |
-| Mapping `ports` có host IP tường minh không? | Dùng loopback cho quyền truy cập chỉ trên host; kiểm tra cả IPv4/IPv6 và Engine version. |
-| Có service nào đang dùng `network_mode: host`? | Nếu có, phải có lý do/phê duyệt và hiểu listener phía host. |
-| Network frontend/backend được phân tách chưa? | Cấp đúng network cho từng service; không gắn admin vào network public nếu không cần. |
-| `internal: true` đã được hiểu đúng chưa? | Là một lớp cách ly network, không phải auth hay bảo đảm tuyệt đối. |
-| Admin/debug có `profiles` không? | Không chạy trong stack mặc định; vẫn cần không có `ports` ở base. |
-| Có debugger lắng nghe `0.0.0.0` trong container không? | Không để endpoint điều khiển process bị truy cập trái phép qua network/proxy. |
-| Tool có Docker socket hoặc `privileged` không? | Mặc định **không**; nếu buộc cần phải đánh giá quyền và thiết kế giám sát riêng. |
-| Credentials và secret được cấp thế nào? | Chỉ cho service cần, giữ ngoài Git/image/log, dùng role tối thiểu. |
-| Có reverse proxy route đến admin UI không? | Không có route public mặc định; nếu có, cần auth gateway/audit. |
-| Cấu hình đã được merge và container đã chạy đúng chưa? | Kiểm tra `docker compose config`, `ps`, `port`, `inspect` trên đúng context/project. |
-| Cleanup có xóa đúng phạm vi không? | Tắt Adminer/debug sau sử dụng; không xóa volume để đóng cổng. |
+| Which services genuinely need external ports? | Only controlled entry points; never publish DB/admin/debug by default. |
+| Do `ports` mappings specify explicit host IP? | Bind loopback for host-only access; verify IPv4/IPv6 and Engine version. |
+| Does any service use `network_mode: host`? | If yes, require documented approval and understand host listeners. |
+| Are frontend/backend networks separated? | Assign minimal networks per service; keep admin off public networks unless required. |
+| Is `internal: true` properly understood? | One network isolation layer, not auth or an absolute guarantee. |
+| Are admin/debug tools behind `profiles`? | Excluded from default stack; also omit `ports` from the base file. |
+| Does any debugger listen on `0.0.0.0` inside a container? | Never allow process-control endpoints to be reachable over networks/proxies. |
+| Do tools mount the Docker socket or use `privileged`? | **No** by default; any exception needs privilege review and monitoring. |
+| How are credentials and secrets scoped? | Only to services needing them, outside Git/images/logs, least-privilege roles. |
+| Do reverse proxies route to admin UIs? | No public route by default; if mandatory, enforce auth gateway and auditing. |
+| Were merged config and running containers checked? | Verify `docker compose config`, `ps`, `port`, and `docker inspect` on exact context/project. |
+| Is cleanup properly scoped? | Stop Adminer/debug after use; never delete volumes just to close ports. |
 
-## 16. Bài thực hành và câu hỏi tự kiểm tra
+## 16. Practice Exercises and Self-Check Questions
 
-**Bài 1 — Host port mặc định.** So sánh `"18080:8080"` với `"127.0.0.1:18080:8080"`. Mapping nào có nguy cơ mở ra các interface ngoài? Vì sao loopback vẫn chưa thay thế authentication?
+**Exercise 1 — Default host port.** Compare `"18080:8080"` with `"127.0.0.1:18080:8080"`. Which risks opening external interfaces? Why doesn't loopback replace authentication?
 
-**Bài 2 — ports và expose.** Khi xóa `ports` ở Adminer, tại sao `toolbox` trên cùng backend network vẫn có thể gọi `adminer:8080`? Thêm `expose: ["8080"]` có làm cổng mở ra host không?
+**Exercise 2 — `ports` vs. `expose`.** After removing `ports` from Adminer, why can `toolbox` on the same backend network still reach `adminer:8080`? Does adding `expose: ["8080"]` publish a host port?
 
-**Bài 3 — Chạy project mặc định.** Dựng lab mà không bật profile. Dịch vụ nào được start? Vì sao `curl http://127.0.0.1:8096` có thể thành công trong khi `curl http://127.0.0.1:18080` chưa có Adminer để truy cập?
+**Exercise 3 — Default project startup.** Start the lab without enabling profiles. Which services start? Why does `curl http://127.0.0.1:8096` succeed while `curl http://127.0.0.1:18080` has no Adminer to reach?
 
-**Bài 4 — Profile không phải firewall.** Bật `--profile admin` nhưng không thêm override. Điều gì thay đổi về container đang chạy và điều gì **không thay đổi** về host port?
+**Exercise 4 — Profiles are not firewalls.** Enable `--profile admin` without the override file. What changes regarding running containers, and what **does not change** regarding host ports?
 
-**Bài 5 — Debug nội bộ dùng một lần.** Chạy `docker compose --profile admin --profile debug run --rm --no-deps toolbox wget ...`. Tại sao không cần publish cổng Adminer hoặc mount Docker socket?
+**Exercise 5 — One-off internal debugging.** Run `docker compose --profile admin --profile debug run --rm --no-deps toolbox wget ...`. Why isn't publishing Adminer's port or mounting the Docker socket necessary?
 
-**Bài 6 — Override local.** Ghép `compose.admin-local.yaml` và kiểm tra `docker compose config` cùng `docker compose port adminer 8080`. Vì sao phải xác nhận `host_ip=127.0.0.1` thay vì chỉ nhìn đúng số cổng 18080?
+**Exercise 6 — Local override.** Combine `compose.admin-local.yaml` and inspect `docker compose config` plus `docker compose port adminer 8080`. Why verify `host_ip=127.0.0.1` instead of checking only port 18080?
 
-**Bài 7 — Remote Engine.** Compose CLI nằm trên laptop nhưng Docker Engine chạy trên server. `127.0.0.1` trong host port binding thuộc về máy nào? Đường SSH tunnel có điều kiện gì để hoạt động đúng?
+**Exercise 7 — Remote Engine.** Compose CLI runs on your laptop while Docker Engine runs on a remote server. Which machine owns `127.0.0.1` in the host port binding? What does an SSH tunnel require to work properly?
 
-**Bài 8 — Network internal.** Giải thích `backend_net: internal: true` giúp giảm bề mặt truy cập ra sao và vì sao nó không chặn một container khác cùng network gọi DB/Adminer.
+**Exercise 8 — Internal network.** Explain how `backend_net: internal: true` shrinks exposure, and why it does not block another container on the same network from calling DB or Adminer.
 
-**Bài 9 — Docker socket.** Một người đề nghị mount `/var/run/docker.sock:/var/run/docker.sock:ro` vào toolbox để xem log dễ hơn. Vì sao `:ro` không đảm bảo Docker API chỉ có quyền đọc?
+**Exercise 9 — Docker socket.** Someone proposes mounting `/var/run/docker.sock:/var/run/docker.sock:ro` into `toolbox` for easier log viewing. Why doesn't `:ro` restrict the Docker API to read-only operations?
 
-**Bài 10 — Remote debugger.** Nếu Node Inspector chạy ở `0.0.0.0:9229` trong container và port 9229 được publish lên mọi host interface, rủi ro là gì? Nếu chỉ publish host loopback, các container cùng network còn có thể kết nối trực tiếp không?
+**Exercise 10 — Remote debugger.** If Node Inspector listens on `0.0.0.0:9229` inside a container and port 9229 is published on all host interfaces, what is the risk? If published only on host loopback, can sibling containers on the same network still connect directly?
 
-**Bài 11 — Secret scope.** Tại sao secret DB chỉ được cấp cho `db` trong lab? Nếu cần một công cụ quản trị có quyền truy cập database, bạn sẽ cấp role nào và quản lý thời gian truy cập như thế nào?
+**Exercise 11 — Secret scope.** Why is the DB secret granted only to `db` in the lab? If an admin tool genuinely needs database access, what role should it use and how should access duration be managed?
 
-**Bài 12 — Đóng giao diện sau sử dụng.** Sau khi Adminer được bật bằng override localhost, bạn chỉ muốn giữ PostgreSQL và web chạy. Nên dùng lệnh nào? Vì sao không nên dùng `down --volumes`?
+**Exercise 12 — Closing the UI after use.** After enabling Adminer with the localhost override, you want to keep PostgreSQL and web running. Which command should you run? Why avoid `down --volumes`?
 
-**Bài 13 — CI đồng thời.** Hai CI jobs dùng project name khác nhau nhưng cùng host port 8096. Điều gì vẫn có thể xung đột? Bạn thiết kế test container cùng network hoặc cổng động thế nào?
+**Exercise 13 — Concurrent CI.** Two CI jobs use distinct project names yet share host port 8096. What still collides? How do you design containerized tests on a shared network or dynamic ports instead?
 
-**Bài 14 — Reverse proxy và exposure.** Một Adminer không có `ports` nhưng proxy cùng network có route public `/db-admin` đến `adminer:8080`. Có thể coi Adminer đã được cách ly không? Cần kiểm tra những lớp nào?
+**Exercise 14 — Reverse proxy and exposure.** Adminer has no `ports`, yet a proxy on the same network exposes a public `/db-admin` route to `adminer:8080`. Can Adminer be considered isolated? Which layers must be checked?
 
-**Bài 15 — Incident response.** Phát hiện trên production một admin UI bị publish `0.0.0.0:18080` trong nhiều ngày. Hãy sắp xếp các bước khoanh vùng, dừng exposure, kiểm tra log/role, rotation credential và xác minh cấu hình sau sửa.
+**Exercise 15 — Incident response.** An admin UI was discovered published on `0.0.0.0:18080` in production for several days. Order the steps for containment, stopping exposure, auditing logs/roles, rotating credentials, and verifying configuration post-fix.
 
-**Bài 16 — Chính sách phát hành.** Viết checklist review Compose nhiều file: cổng được publish, địa chỉ bind, profiles, network, Docker socket, privileged, secrets, reverse proxy, quyền DB, kiểm tra runtime và cleanup đúng project.
+**Exercise 16 — Release policy.** Write a multi-file Compose review checklist covering published ports, bind addresses, profiles, networks, Docker socket, `privileged`, secrets, reverse proxies, DB privileges, runtime checks, and project-scoped cleanup.
 
-### Dọn lab
+### Cleaning Up the Lab
 
-Nếu đang chạy với override admin-local và đã dùng các profile admin/debug, tại đúng thư mục `admin-boundary-lab`:
+If running with the `admin-local` override and the `admin`/`debug` profiles, from `admin-boundary-lab`:
 
 ```bash
 docker compose -f compose.yaml -f compose.admin-local.yaml \
   --profile admin --profile debug down
 ```
 
-`down` sẽ dừng/xóa container và network thuộc project theo phạm vi lệnh nhưng **giữ named volume `pg_data` mặc định**. Nếu chỉ muốn đóng Adminer mà giữ PostgreSQL/Web hoạt động, dùng `stop adminer` hoặc xóa riêng container đã dừng như mục 7.3, không tháo toàn bộ project.
+`down` stops and removes containers and networks belonging to the project scope while **preserving named volume `pg_data` by default**. If you want to close only Adminer while keeping PostgreSQL and Web running, use `stop adminer` or remove only the stopped container as shown in Section 7.3 instead of tearing down the whole project.
 
-File `secrets/db_password.txt` vẫn nằm trên host sau khi `down`: quản lý/xóa file password thử nghiệm theo chính sách workspace. **Không dùng `down --volumes` chỉ để đóng giao diện quản trị**; thao tác này có thể xóa PGDATA của project.
+`secrets/db_password.txt` remains on the host after `down`: manage or remove the test password file per workspace policy. **Never use `down --volumes` just to close an admin UI**; that can delete project PGDATA.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Không publish admin/debug service mặc định.** Các service trên cùng Docker network có thể kết nối theo tên service và cổng container mà không cần `ports`.
-- **`ports` mở mapping host; `expose` không publish host port.** `"18080:8080"` có nguy cơ bind mọi interface; `"127.0.0.1:18080:8080"` giới hạn loopback phía host nhưng chưa thay xác thực và kiểm tra môi trường.
-- **`profiles` giúp chỉ chạy tool khi cần, không phải firewall.** Bật profile, gọi đích danh service và container còn sót có thể khiến công cụ vẫn chạy; phải kiểm tra `ps`/`port` và dừng sau sử dụng.
-- **Tách frontend/backend network, cân nhắc `internal: true`, không mount Docker socket hoặc bật privileged vô cớ.** Network isolation không thay DB auth, quyền tối thiểu, reverse proxy access policy và secret management.
-- **Giao diện quản trị nên dùng qua đường được bảo vệ** (local loopback, SSH tunnel/VPN/SSO theo yêu cầu) và không route public mặc định. Công cụ gỡ lỗi từ xa có khả năng điều khiển process phải được bảo vệ nghiêm ngặt hơn.
-- **Đọc cả cấu hình đã merge lẫn runtime thực tế** bằng `docker compose config`, `ps`, `port` và `docker inspect` trên đúng Docker context/project; kiểm tra exposure là một phần của CI và quy trình phản ứng sự cố.
-- **Dừng/xóa đúng service, bảo vệ dữ liệu bền vững.** `down` không xóa named volume theo mặc định, còn `down --volumes` có thể làm mất dữ liệu PostgreSQL; không dùng xóa dữ liệu để chữa lỗi mở cổng.
+- **Do not publish admin/debug services by default.** Services on the same Docker network connect by service name and container port without `ports`.
+- **`ports` opens host mappings; `expose` publishes no host port.** `"18080:8080"` risks binding all interfaces; `"127.0.0.1:18080:8080"` restricts to host loopback yet does not replace authentication and environment checks.
+- **`profiles` launch tools on demand, not as a firewall.** Active profiles, direct service targeting, and leftover containers can still run tools; check `ps`/`port` and stop after use.
+- **Separate frontend/backend networks, consider `internal: true`, and avoid mounting the Docker socket or enabling `privileged` arbitrarily.** Network isolation does not replace DB auth, least-privilege roles, reverse proxy access policies, and secret management.
+- **Admin interfaces should use protected paths** (local loopback, SSH tunnels/VPNs/SSO as required) and never have default public routes. Remote debugging tools capable of controlling processes require even stricter protection.
+- **Inspect both merged configs and live runtime state** with `docker compose config`, `ps`, `port`, and `docker inspect` under the exact Docker context/project; exposure checks belong in both CI and incident response.
+- **Stop/remove only the intended service and protect persistent data.** Regular `down` preserves named volumes, whereas `down --volumes` can erase PostgreSQL data; never delete data to fix an exposed port.

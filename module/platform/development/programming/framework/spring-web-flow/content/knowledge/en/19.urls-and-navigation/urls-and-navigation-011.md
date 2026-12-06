@@ -1,45 +1,45 @@
-# Tham số trả về và kiểm soát đích chuyển hướng
+# Return Parameters and Controlling Redirect Targets
 
-Trong chương **URL và điều hướng**, bài này trình bày cách Spring Web Flow nhận tham số từ URL, giữ dữ liệu cần thiết trong flow, và chuyển người dùng đến đúng đích khi quy trình kết thúc hoặc cần mở một flow khác. Ta cũng sẽ xử lý tham số trả về từ hệ thống bên ngoài, kiểm soát redirect target và kiểm thử để tránh lỗi điều hướng, lộ dữ liệu hoặc open redirect.
+In the **URLs and Navigation** chapter, this lesson explains how Spring Web Flow reads parameters from URLs, preserves required data inside a flow, and redirects users to the right destination when a workflow ends or needs to launch another flow. We will also handle return parameters from external systems, control redirect targets, and test to prevent navigation bugs, data exposure, or open redirects.
 
-Spring Web Flow tổ chức hành trình web qua state, event và transition. Một request có thể khởi chạy flow, tiếp tục một flow execution đang tồn tại hoặc gửi event để chuyển state. URL có thể mang dữ liệu đầu vào, nhưng dữ liệu đó cần được kiểm tra trước khi ảnh hưởng đến nghiệp vụ hoặc quyết định redirect. Flow execution key là định danh cho lần thực thi flow; nó không phải mã nghiệp vụ và không nên được dùng thay cho `bookingId`, `orderId` hay token xác nhận.
+Spring Web Flow structures web journeys via states, events, and transitions. A request can launch a flow, resume an existing flow execution, or send an event to change state. URLs can carry input data, yet that data must be validated before influencing business logic or redirect decisions. A flow execution key is an identifier for a flow run; it is not a business identifier and should never replace `bookingId`, `orderId`, or confirmation tokens.
 
-## 1. Phân biệt các loại tham số trên URL
+## 1. Distinguishing Parameter Types on a URL
 
-Trong một ứng dụng nhiều bước, URL và request có thể chứa nhiều loại thông tin:
+In a multi-step application, URLs and requests can carry several kinds of information:
 
-| Loại | Ví dụ | Mục đích |
+| Type | Example | Purpose |
 | --- | --- | --- |
-| Flow ID | `/flows/booking` | Chọn định nghĩa flow cần khởi chạy. |
-| Query parameter nghiệp vụ | `?bookingId=B-1042` | Truyền mã tham chiếu để flow tải dữ liệu nghiệp vụ. |
-| Event parameter | `_eventId_submit` | Yêu cầu flow hiện tại xử lý event `submit`. |
-| Flow execution key | `_flowExecutionKey` | Xác định lần thực thi flow cần tiếp tục. |
-| Redirect parameter | `?result=confirmed` | Chuyển một kết quả hoặc mã tham chiếu đến đích điều hướng tiếp theo. |
+| Flow ID | `/flows/booking` | Selects which flow definition to launch. |
+| Business query parameter | `?bookingId=B-1042` | Passes a reference ID so the flow loads business data. |
+| Event parameter | `_eventId_submit` | Requests the current flow to handle the `submit` event. |
+| Flow execution key | `_flowExecutionKey` | Identifies which flow execution to resume. |
+| Redirect parameter | `?result=confirmed` | Passes an outcome or reference code to the next navigation destination. |
 
-Các loại tham số này có vai trò khác nhau. Không tự ghép `_flowExecutionKey` vào URL để tạo flow mới, không dùng query parameter `result=success` làm bằng chứng thanh toán thành công, và không xem giá trị do trình duyệt gửi là dữ liệu đã được xác thực.
+These parameters serve distinct roles. Never assemble `_flowExecutionKey` manually into a URL to create a new flow, never treat a `result=success` query parameter as proof of payment completion, and never treat browser-submitted values as pre-validated data.
 
-Với JSP, form tiếp tục flow thường gửi execution key cùng event:
+With JSP, a flow continuation form typically submits the execution key along with the event:
 
 ```jsp
 <form method="post">
     <input type="hidden" name="_flowExecutionKey" value="${flowExecutionKey}" />
     <button type="submit" name="_eventId_continue" value="true">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-`_flowExecutionKey` giúp Web Flow tìm đúng execution đang chạy; `_eventId_continue` phát event `continue`. Trong ứng dụng thực tế, nên dùng thẻ hoặc cơ chế render URL của Spring Web Flow để tạo execution URL, tránh tự duy trì các giá trị nội bộ này bằng JavaScript.
+`_flowExecutionKey` lets Web Flow locate the exact running execution; `_eventId_continue` fires the `continue` event. In a real application, use Spring Web Flow's URL rendering tags or mechanisms to build execution URLs instead of manually maintaining these internal values in JavaScript.
 
-## 2. Đọc tham số khởi chạy flow
+## 2. Reading Flow Launch Parameters
 
-Khi người dùng mở một URL khởi chạy flow, các query parameter có thể được đọc qua `requestParameters`. Ví dụ URL chứa `bookingId`:
+When a user opens a flow launch URL, query parameters can be read through `requestParameters`. For example, a URL containing `bookingId`:
 
 ```text
 /booking?bookingId=B-1042
 ```
 
-Flow có thể dùng tham số đó để tải bản ghi:
+The flow can use that parameter to load the record:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -63,15 +63,15 @@ Flow có thể dùng tham số đó để tải bản ghi:
 </flow>
 ```
 
-`requestParameters.bookingId` đọc giá trị từ request hiện tại. Service `findAccessible` trong ví dụ cần kiểm tra cả việc bản ghi tồn tại lẫn người dùng hiện tại có quyền truy cập. Biết một ID không đồng nghĩa có quyền xem hoặc sửa bản ghi đó.
+`requestParameters.bookingId` reads the value from the current request. The `findAccessible` service in this example must verify both that the record exists and that the current user has permission to access it. Knowing an ID does not imply permission to view or edit that record.
 
-Không nên đưa toàn bộ object hoặc dữ liệu nhạy cảm lên query string. URL có thể được lưu trong browser history, access log, analytics, proxy log và đôi khi được gửi trong header `Referer`. Chỉ truyền mã tham chiếu tối thiểu; tải dữ liệu thật qua service có kiểm tra quyền.
+Never place entire objects or sensitive data into query strings. URLs can be stored in browser history, access logs, analytics, proxy logs, and occasionally sent in the `Referer` header. Pass only a minimal reference code; load real data via a permission-checking service.
 
-Nếu tham số bắt buộc bị thiếu hoặc sai định dạng, hãy chuyển đến state thông báo hoặc kết thúc flow theo quy tắc rõ ràng. Không gọi service với `null` rồi để lỗi runtime quyết định hành vi.
+If a required parameter is missing or malformed, transition to an error/notification state or terminate the flow according to explicit rules. Never pass `null` to a service and let a runtime error dictate behavior.
 
-## 3. Phân biệt tham số request với dữ liệu sống trong flow
+## 3. Distinguishing Request Parameters from Flow-Lived Data
 
-`requestParameters` phản ánh request hiện tại. Khi người dùng gửi request tiếp theo, request parameters trước đó không tự động trở thành dữ liệu lâu dài của flow. Nếu cần dùng tham số ở nhiều state, hãy kiểm tra rồi lưu vào scope có vòng đời phù hợp.
+`requestParameters` reflects only the current request. When the user submits the next request, previous request parameters do not automatically persist as long-lived flow data. If a parameter is needed across multiple states, validate it and store it in a scope with an appropriate lifetime.
 
 ```xml
 <on-start>
@@ -82,64 +82,64 @@ Nếu tham số bắt buộc bị thiếu hoặc sai định dạng, hãy chuy�
 </on-start>
 ```
 
-Trong ví dụ này, `bookingId` được sao chép vào `flowScope` để các state sau có thể dùng. Có thể kiểm tra giá trị trước khi gọi service bằng decision state hoặc một service facade nhận và xác thực tham số. Nếu tham số chỉ cần trong request hiện tại, không cần lưu vào `flowScope`.
+In this example, `bookingId` is copied into `flowScope` so later states can use it. You can validate the value before calling the service via a decision state or a service facade that accepts and validates parameters. If a parameter is only needed in the current request, do not store it in `flowScope`.
 
-Chọn scope theo vòng đời:
+Choose scopes by lifecycle:
 
-- `requestScope`: chỉ dùng trong request hiện tại.
-- `flashScope`: thông tin ngắn hạn cần hiển thị qua ranh giới request tiếp theo.
-- `viewScope`: dữ liệu chỉ phục vụ view state hiện tại.
-- `flowScope`: dữ liệu cần tồn tại qua nhiều state của một flow execution.
-- `conversationScope`: dữ liệu cần chia sẻ giữa flow cha và subflow trong cùng conversation.
+- `requestScope`: used only within the current request.
+- `flashScope`: short-lived data to display across the next request boundary.
+- `viewScope`: data serving only the current view state.
+- `flowScope`: data needed across multiple states of a single flow execution.
+- `conversationScope`: data shared between a parent flow and subflows within the same conversation.
 
-Nếu cần trả dữ liệu sau khi flow kết thúc, khai báo output ở end state hoặc lưu dữ liệu bền vững qua service trước khi kết thúc. Không trông chờ `requestParameters` còn tồn tại sau nhiều lần chuyển state.
+If data must be returned after the flow finishes, declare outputs on an `end-state` or persist durable data via a service before terminating. Never expect `requestParameters` to survive multiple state transitions.
 
-## 4. Chuyển hướng đến URL bên ngoài bằng externalRedirect
+## 4. Redirecting to External URLs with `externalRedirect`
 
-Khi flow hoàn tất một nghiệp vụ và cần đưa trình duyệt đến một URL khác, có thể dùng view đặc biệt `externalRedirect:`. Ví dụ kết thúc flow sau khi xác nhận:
+When a flow completes a business task and needs to send the browser to another URL, you can use the special `externalRedirect:` view prefix. Example ending the flow after confirmation:
 
 ```xml
 <end-state id="completed"
            view="externalRedirect:/booking/confirmation?bookingId=#{flowScope.booking.id}" />
 ```
 
-Đích redirect là trang xác nhận của ứng dụng. Biểu thức `#{...}` lấy mã booking từ flow context khi tạo đích chuyển hướng. Nếu cần nhiều query parameter trong XML, ký tự `&` phải được escape thành `&amp;`:
+The redirect destination is the application's confirmation page. The `#{...}` expression reads the booking ID from the flow context when constructing the redirect target. If multiple query parameters are needed in XML, `&` must be escaped as `&amp;`:
 
 ```xml
 <end-state id="completed"
            view="externalRedirect:/booking/confirmation?bookingId=#{flowScope.booking.id}&amp;source=webflow" />
 ```
 
-Chỉ đưa dữ liệu cần thiết vào query string. Nếu giá trị có thể chứa khoảng trắng, dấu `&`, `?`, `#`, dấu tiếng Việt hoặc ký tự đặc biệt, phải mã hóa từng giá trị theo quy tắc URL. Với URL phức tạp, hãy tạo URI bằng một thành phần chuyên trách ở tầng Java thay vì nối chuỗi thủ công. Đảm bảo cú pháp expression template và cách xử lý URL tương thích với phiên bản Spring Web Flow đang dùng.
+Put only necessary data into the query string. If values may contain spaces, `&`, `?`, `#`, accented characters, or special symbols, URL-encode each value. For complex URLs, build the URI using a dedicated Java component rather than manual string concatenation. Ensure expression template syntax and URL handling match the Spring Web Flow version in use.
 
-`externalRedirect:` phù hợp khi cần chuyển trình duyệt đến một URL ngoài flow hiện tại, chẳng hạn trang xác nhận, trang đăng nhập tập trung hoặc hệ thống thanh toán. Với điều hướng giữa các state của cùng flow, dùng transition. Không tạo redirect HTTP chỉ để đi từ một state nội bộ sang state kế tiếp.
+`externalRedirect:` is suitable when redirecting the browser to a URL outside the current flow, such as a confirmation page, centralized login page, or payment gateway. For navigating between states of the same flow, use transitions. Never trigger an HTTP redirect just to move from one internal state to the next.
 
-## 5. Chuyển sang một flow khác bằng flowRedirect
+## 5. Switching to Another Flow with `flowRedirect`
 
-Khi một quy trình hoàn tất và cần bắt đầu một flow độc lập, có thể dùng view đặc biệt `flowRedirect:` để khởi chạy flow đích:
+When one workflow completes and needs to start an independent flow, you can use the special `flowRedirect:` view prefix to launch the target flow:
 
 ```xml
 <end-state id="bookingCompleted"
            view="flowRedirect:bookingSummary?bookingId=#{flowScope.booking.id}" />
 ```
 
-Ở ví dụ này, flow `bookingSummary` được khởi chạy với mã đặt lịch làm tham số đầu vào trên URL. Flow đích đọc `requestParameters.bookingId`, tải bản ghi và kiểm tra quyền truy cập như khi nhận một request khởi chạy bình thường.
+In this example, the `bookingSummary` flow is launched with the booking ID as a URL input parameter. The target flow reads `requestParameters.bookingId`, loads the record, and verifies access permissions just as with any normal launch request.
 
-Flow redirect tạo một lần khởi chạy flow đích; nó không tiếp tục execution cũ. Nếu mục đích là trả kết quả từ subflow về flow cha, hãy dùng `subflow-state` và output mapping. Nếu chỉ muốn chuyển sang state khác trong cùng execution, dùng transition. Phân biệt ba trường hợp này giúp tránh tạo nhiều execution không cần thiết hoặc làm mất dữ liệu đang nằm trong scope.
+A flow redirect creates a new launch of the target flow; it does not continue the old execution. If the goal is to return results from a subflow back to a parent flow, use `subflow-state` and output mappings. If you only want to move to another state in the same execution, use a transition. Distinguishing these three cases avoids creating unnecessary executions or losing scoped data.
 
-Tên flow và URL được đăng ký trong registry phải khớp cấu hình. Nếu flow đích không tồn tại hoặc không được registry tìm thấy, redirect sẽ thất bại. Hãy kiểm thử URL thực tế được `FlowHandlerMapping` ánh xạ, nhất là khi flow nằm trong thư mục con hoặc ứng dụng có context path.
+Flow names and URLs registered in the registry must match configuration. If the target flow does not exist or cannot be found in the registry, the redirect fails. Test actual URLs mapped by `FlowHandlerMapping`, especially when flows live in subdirectories or the application has a context path.
 
-## 6. Kiểm soát redirect target bằng allowlist
+## 6. Controlling Redirect Targets with an Allowlist
 
-Một rủi ro bảo mật phổ biến là lấy trực tiếp URL do trình duyệt gửi rồi chuyển hướng đến đó:
+A common security vulnerability is taking a browser-supplied URL directly and redirecting to it:
 
 ```text
 /booking/finish?returnUrl=https://example-attacker.invalid
 ```
 
-Nếu flow sử dụng `returnUrl` mà không kiểm tra, kẻ tấn công có thể tạo liên kết khiến người dùng bị chuyển đến trang giả mạo. Đây là lỗi open redirect. Người dùng thường tin tưởng domain của ứng dụng trước khi bị đưa đến một trang không đáng tin.
+If a flow uses `returnUrl` without validation, an attacker can craft a link that redirects users to a phishing site. This is an open redirect vulnerability. Users often trust the application's domain before being sent onward to an untrusted site.
 
-Hãy quyết định đích chuyển hướng từ dữ liệu phía máy chủ hoặc ánh xạ một khóa lựa chọn sang danh sách đích cố định. Ví dụ, service chỉ cho phép các đích nội bộ:
+Decide redirect targets from server-side data or map a selection key against a fixed list of permitted destinations. For example, a service allowing only internal destinations:
 
 ```java
 public class RedirectTargetService {
@@ -156,7 +156,7 @@ public class RedirectTargetService {
 }
 ```
 
-Flow nhận một khóa ngắn, gọi service để ánh xạ thành đích được phép:
+The flow receives a short key and calls the service to map it to an allowed destination:
 
 ```xml
 <action-state id="resolveReturnTarget">
@@ -169,21 +169,21 @@ Flow nhận một khóa ngắn, gọi service để ánh xạ thành đích đư
            view="externalRedirect:#{flowScope.returnPath}" />
 ```
 
-Ví dụ này giả định `returnPath` chỉ có thể nhận các đường dẫn cố định do service trả về. Nếu cần chuyển hướng đến domain bên ngoài, hãy dùng allowlist gồm scheme, host và port được phép; kiểm tra URL sau khi parse, chuẩn hóa và xử lý cả trường hợp URL dạng `//host`, user-info, ký tự mã hóa hoặc redirect lồng. Không chỉ kiểm tra bằng `startsWith("https://trusted.example")`, vì cách đó có thể chấp nhận hostname giả mạo như `trusted.example.attacker.invalid`.
+This example assumes `returnPath` can only receive fixed paths returned by the service. If external domains must be supported, enforce an allowlist specifying permitted schemes, hosts, and ports; validate the URL after parsing and normalization, covering `//host`, user-info, encoded characters, and nested redirects. Never rely solely on `startsWith("https://trusted.example")`, as that can accept forged hostnames such as `trusted.example.attacker.invalid`.
 
-Không cho phép redirect đến `javascript:`, `data:` hoặc scheme không cần thiết. Với đường dẫn nội bộ, chuẩn hóa path và ngăn path traversal hoặc các dạng URL có thể thoát khỏi context của ứng dụng. Đích mặc định phải an toàn khi tham số thiếu hoặc không hợp lệ.
+Disallow redirects to `javascript:`, `data:`, or unnecessary schemes. For internal paths, normalize the path and block path traversal or URL forms that could escape the application context. The default fallback target must be safe when parameters are missing or invalid.
 
-## 7. Nhận tham số trả về từ hệ thống bên ngoài
+## 7. Receiving Return Parameters from External Systems
 
-Một quy trình thanh toán thường rời ứng dụng để đến cổng thanh toán rồi quay lại bằng một callback URL. Cổng thanh toán có thể gửi `orderId`, `transactionId`, `status` hoặc chữ ký trong query string/request. Những giá trị này là dữ liệu đầu vào chưa được tin cậy.
+A payment workflow often leaves the application for a payment gateway and returns via a callback URL. The gateway may pass `orderId`, `transactionId`, `status`, or a signature in the query string/request. These values are untrusted inputs.
 
-Ví dụ URL quay về:
+Example return URL:
 
 ```text
 /payment/return?orderId=O-1042&transactionId=T-9081&status=success
 ```
 
-Flow không nên kết thúc thanh toán chỉ vì `status=success`. Thay vào đó, gọi service phía máy chủ để xác minh chữ ký, đối chiếu transaction với order, kiểm tra số tiền và trạng thái giao dịch qua API đáng tin cậy của nhà cung cấp:
+The flow must not finalize payment merely because `status=success`. Instead, call a server-side service to verify the signature, match the transaction to the order, check the amount, and verify transaction status through the provider's trusted API:
 
 ```xml
 <on-start>
@@ -198,75 +198,75 @@ Flow không nên kết thúc thanh toán chỉ vì `status=success`. Thay vào �
 </decision-state>
 ```
 
-`paymentReturnService.verify` là service do ứng dụng định nghĩa. Service cần xác minh chữ ký theo giao thức của nhà cung cấp, kiểm tra transaction chưa được xử lý trước đó và bảo đảm order thuộc người dùng/phiên nghiệp vụ hiện tại. Chỉ khi xác minh thành công mới cập nhật trạng thái đơn hàng. Query parameter `status` có thể dùng để hiển thị hoặc hỗ trợ tra cứu, nhưng không phải bằng chứng xác nhận.
+`paymentReturnService.verify` is an application-defined service. It must verify the signature according to the provider's protocol, confirm the transaction has not already been processed, and ensure the order belongs to the current user/business session. Only after verification succeeds should order status be updated. The `status` query parameter can assist display or lookup, but is never proof of confirmation.
 
-Nếu nhà cung cấp yêu cầu một `returnUrl`, hãy đăng ký URL callback cố định ở phía máy chủ hoặc tạo URL có chữ ký và thời hạn. Không nhận một callback URL tùy ý từ form rồi gửi cho cổng thanh toán. Với luồng thanh toán, cần thêm idempotency để request callback gửi lặp không tạo nhiều lần ghi nhận giao dịch.
+If the provider requires a `returnUrl`, register a fixed callback URL server-side or generate a signed, time-limited URL. Never accept an arbitrary callback URL from a form and forward it to the payment gateway. For payment flows, add idempotency so repeated callback requests do not record the transaction multiple times.
 
-## 8. Phân biệt redirect với forward và transition
+## 8. Distinguishing Redirects from Forwards and Transitions
 
-Các cơ chế điều hướng khác nhau về việc trình duyệt có gửi request mới hay không:
+Navigation mechanisms differ on whether the browser issues a new request:
 
-| Cơ chế | Hành vi | Khi nên dùng |
+| Mechanism | Behavior | When to use |
 | --- | --- | --- |
-| Transition | Web Flow chuyển state trong cùng flow execution theo event. | Điều hướng giữa các bước của cùng quy trình. |
-| Subflow transition | Flow cha gọi flow con, rồi nhận event/output khi flow con kết thúc. | Quy trình con có vòng đời riêng nhưng cần trả kết quả cho cha. |
-| External redirect | Máy chủ trả redirect để trình duyệt mở URL khác. | Chuyển sang URL ngoài flow hoặc domain khác đã được cho phép. |
-| Flow redirect | Khởi chạy một flow khác qua URL của flow registry. | Bắt đầu quy trình độc lập mới. |
-| Forward nội bộ | Máy chủ chuyển xử lý trong cùng request theo cơ chế servlet/view. | Trường hợp tích hợp web truyền thống khi thực sự cần giữ nguyên request. |
+| Transition | Web Flow changes state within the same flow execution on an event. | Navigating between steps of the same workflow. |
+| Subflow transition | Parent flow invokes child flow, then receives events/outputs when child terminates. | Sub-workflow has its own lifecycle but returns results to parent. |
+| External redirect | Server returns a redirect telling the browser to open another URL. | Moving to a URL outside the flow or an allowed external domain. |
+| Flow redirect | Launches another flow via its flow registry URL. | Starting a new independent workflow. |
+| Internal forward | Server transfers processing within the same request via servlet/view mechanisms. | Traditional web integration cases where keeping the exact request is genuinely required. |
 
-Redirect thường làm trình duyệt phát request mới; do đó query parameter có thể xuất hiện trong URL đích và được lưu trong history. Forward không đổi URL trên trình duyệt. Transition nội bộ do Web Flow điều khiển state và execution. Không dùng thuật ngữ “redirect” chung cho mọi hình thức chuyển state, vì cách xử lý dữ liệu và vòng đời khác nhau.
+A redirect normally makes the browser send a new request; thus query parameters can appear in the target URL and remain in history. A forward does not change the browser URL. Internal transitions let Web Flow control states and execution. Do not use the word “redirect” loosely for every state change, as data handling and lifecycles differ.
 
-## 9. Tránh lặp request và redirect loop
+## 9. Avoiding Repeated Requests and Redirect Loops
 
-Điều hướng sai có thể tạo vòng lặp: trang A redirect sang B, B lại redirect về A. Một số nguyên nhân thường gặp:
+Improper navigation can create loops: page A redirects to B, and B redirects back to A. Common causes include:
 
-- URL callback trỏ về chính endpoint đang redirect.
-- Flow đích yêu cầu tham số bắt buộc nhưng URL redirect không truyền tham số đó.
-- Đích redirect yêu cầu đăng nhập, còn logic đăng nhập lại redirect về đích cũ không hợp lệ.
-- Flow kết thúc nhưng view hoặc handler tiếp tục khởi chạy lại flow ban đầu.
-- Request callback được gửi lặp và logic nghiệp vụ lại tạo redirect như thể giao dịch chưa xử lý.
+- A callback URL points back to the same endpoint that issues the redirect.
+- The target flow requires a mandatory parameter that the redirect URL omits.
+- The redirect target requires login, while login logic redirects back to an invalid target.
+- A flow terminates, yet a view or handler keeps relaunching the original flow.
+- A callback request is retried and business logic issues a redirect as if the transaction were still pending.
 
-Để tránh lặp:
+To avoid loops:
 
-1. Vẽ rõ nguồn và đích của từng redirect, bao gồm trường hợp thành công, hủy và lỗi.
-2. Đảm bảo URL đích không kích hoạt lại cùng điều kiện redirect.
-3. Dùng trạng thái nghiệp vụ/idempotency key để xử lý callback gửi nhiều lần.
-4. Có đích fallback an toàn khi tham số trả về thiếu hoặc không hợp lệ.
-5. Ghi log flow ID, state, redirect target đã chuẩn hóa và correlation ID để chẩn đoán; không ghi token hoặc dữ liệu nhạy cảm.
+1. Explicitly map source and destination of every redirect, including success, cancellation, and error cases.
+2. Ensure the destination URL does not re-trigger the exact same redirect condition.
+3. Use business state/idempotency keys to handle callbacks delivered multiple times.
+4. Provide a safe fallback destination when return parameters are missing or invalid.
+5. Log flow ID, state, normalized redirect target, and correlation ID for diagnostics; never log tokens or sensitive data.
 
-Với form POST, cân nhắc hành vi POST/Redirect/GET để tránh trình duyệt gửi lại thao tác khi người dùng refresh. Tuy nhiên, redirect không thay thế idempotency: client, proxy hoặc nhà cung cấp vẫn có thể gửi request lặp.
+With POST forms, consider POST/Redirect/Get behavior to avoid browsers resending operations on refresh. Still, redirects do not replace idempotency: clients, proxies, or external providers can still resend requests.
 
-## 10. Kiểm thử tham số và redirect target
+## 10. Testing Parameters and Redirect Targets
 
-Kiểm thử URL/navigation nên bao phủ cả dữ liệu đầu vào, đích được tạo và hành vi trình duyệt:
+URL/navigation testing should cover input data, generated destinations, and browser behavior:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Flow khởi chạy với `bookingId` hợp lệ | Service tải đúng bản ghi và kiểm tra quyền truy cập. |
-| Thiếu `bookingId` | Flow đi đến state thông báo hoặc fallback đã định nghĩa. |
-| `bookingId` sai định dạng | Không phát sinh lỗi runtime; dữ liệu được từ chối có chủ đích. |
-| Redirect đến trang xác nhận | URL đích đúng path và query parameter cần thiết. |
-| Tham số `destination` nằm ngoài allowlist | Service trả đích fallback an toàn. |
-| Redirect URL chứa ký tự đặc biệt | Query parameter được encode đúng, không bị tách thành tham số ngoài ý muốn. |
-| Callback thanh toán giả mạo `status=success` | Service xác minh thất bại; đơn hàng không được đánh dấu đã thanh toán. |
-| Callback hợp lệ gửi lặp | Giao dịch chỉ được ghi nhận một lần. |
-| Flow redirect sang flow không tồn tại | Test phát hiện registry/URL mapping sai. |
-| Redirect loop | Test hoặc kiểm thử tích hợp xác nhận chuỗi điều hướng kết thúc. |
+| Flow launches with valid `bookingId` | Service loads the right record and checks access permissions. |
+| Missing `bookingId` | Flow moves to defined notification or fallback state. |
+| Malformed `bookingId` | No unhandled runtime crash; data is intentionally rejected. |
+| Redirect to confirmation page | Target URL has expected path and required query parameters. |
+| `destination` parameter outside allowlist | Service returns a safe fallback target. |
+| Redirect URL contains special characters | Query parameters are properly encoded without splitting into unintended params. |
+| Forged payment callback `status=success` | Verification service fails; order is not marked paid. |
+| Valid callback delivered repeatedly | Transaction is recorded only once. |
+| Flow redirect to nonexistent flow | Test catches registry/URL mapping mismatch. |
+| Redirect loop | Test or integration test verifies navigation sequence terminates. |
 
-Trong flow execution test, có thể đặt request parameter vào `MockExternalContext`, khởi chạy flow rồi kiểm tra state và scope. Với redirect, dùng MVC integration test để kiểm tra status code, `Location` header và URL đã encode. Không chỉ assert chuỗi redirect trong unit test của service; cần kiểm tra handler thực sự tạo response như dự kiến.
+In flow execution tests, populate request parameters on `MockExternalContext`, start the flow, and assert states and scopes. For redirects, use MVC integration tests to verify status codes, `Location` headers, and encoded URLs. Do not only assert redirect strings in service unit tests; verify the handler actually produces the expected HTTP response.
 
-Với allowlist, thử các giá trị như `https://trusted.example.attacker.invalid`, `//attacker.invalid`, `javascript:alert(1)`, URL có user-info và path chứa ký tự mã hóa. Tất cả phải bị từ chối hoặc ánh xạ về đích an toàn. Với callback, kiểm thử chữ ký sai, transaction không khớp order, amount không khớp và request trùng.
+For allowlists, test values such as `https://trusted.example.attacker.invalid`, `//attacker.invalid`, `javascript:alert(1)`, URLs with user-info, and paths containing encoded characters. All of them must be rejected or mapped to a safe destination. For callbacks, test invalid signatures, transactions mismatched to orders, mismatched amounts, and duplicate requests.
 
-## 11. Checklist trước khi phát hành flow
+## 11. Pre-Release Checklist for Flows
 
-- Đã phân biệt flow ID, query parameter nghiệp vụ, event parameter và execution key chưa?
-- Tham số URL đã được kiểm tra định dạng, quyền truy cập và trạng thái nghiệp vụ chưa?
-- Dữ liệu cần qua nhiều state đã được lưu vào scope phù hợp chưa?
-- Đã chọn transition, subflow, `flowRedirect:` hay `externalRedirect:` theo đúng mục đích chưa?
-- Redirect target có đến từ server-side allowlist hoặc nguồn tin cậy không?
-- Query parameter đã được encode và không chứa secret hoặc dữ liệu nhạy cảm chưa?
-- Callback từ hệ thống bên ngoài đã được xác minh chữ ký và idempotency chưa?
-- Có đích fallback cho tham số thiếu, sai hoặc flow đích không khả dụng không?
-- Đã kiểm thử `Location` header, URL mapping, redirect loop và request lặp chưa?
+- Have flow IDs, business query parameters, event parameters, and execution keys been clearly separated?
+- Are URL parameters validated for format, access permissions, and business state?
+- Is data needed across multiple states stored in an appropriate scope?
+- Was transition, subflow, `flowRedirect:`, or `externalRedirect:` chosen intentionally for the purpose?
+- Do redirect targets come from a server-side allowlist or trusted source?
+- Are query parameters encoded and free of secrets or sensitive data?
+- Are callbacks from external systems verified for signature and idempotency?
+- Is there a fallback target for missing/invalid parameters or unavailable target flows?
+- Have `Location` headers, URL mappings, redirect loops, and duplicate requests been tested?
 
-Khi những điều kiện này được đáp ứng, URL trở thành giao diện điều hướng có kiểm soát giữa trình duyệt, flow execution và các hệ thống liên quan. Spring Web Flow tiếp tục quản lý state và event của quy trình; service xác thực dữ liệu và quyền truy cập; còn redirect chỉ đưa người dùng đến đích đã được ứng dụng cho phép.
+When these conditions are met, URLs become a controlled navigation interface between the browser, flow executions, and connected systems. Spring Web Flow continues managing workflow states and events; services validate data and permissions; and redirects solely direct users to destinations permitted by the application.

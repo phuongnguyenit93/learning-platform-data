@@ -1,49 +1,49 @@
-# Giới hạn với bulk DML hoặc cập nhật trực tiếp ngoài cơ chế sự kiện
+# Limitations with Bulk DML or Direct Updates Outside the Event Mechanism
 
-Hibernate Envers cung cấp chức năng lưu lịch sử (auditing) cho các entity được đánh dấu `@Audited`. Khi ứng dụng tạo, chỉnh sửa hoặc xóa entity bằng vòng đời persistence bình thường của Hibernate, Envers có thể ghi thêm các dòng lịch sử vào bảng audit và gắn chúng với một revision.
+Hibernate Envers provides history recording (auditing) for entities marked with `@Audited`. When an application creates, modifies, or deletes entities through Hibernate's normal persistence lifecycle, Envers can write additional historical rows into audit tables and associate them with a revision.
 
-Tuy nhiên, có một giới hạn quan trọng: **Envers chủ yếu dựa trên các sự kiện entity của Hibernate, không phải trên mọi thay đổi dữ liệu xảy ra ở database**.
+However, there is an important limitation: **Envers primarily relies on Hibernate entity events, not on every data change occurring in the database**.
 
-Vì vậy, những thao tác sau thường không tạo các revision Envers tương ứng với từng entity bị thay đổi:
+Therefore, the following operations generally do not create Envers revisions for each modified entity:
 
-- Bulk `UPDATE` và `DELETE` bằng HQL/JPQL.
-- `CriteriaUpdate` và `CriteriaDelete` của Jakarta Persistence Criteria API.
-- Spring Data JPA `@Modifying` thực thi bulk JPQL/native DML.
-- Native SQL qua `EntityManager.createNativeQuery(...).executeUpdate()` hoặc Hibernate native query.
-- JDBC trực tiếp, stored procedures, ETL, migration scripts và ứng dụng bên ngoài.
-- Các cơ chế ghi không đi qua cùng hệ thống entity lifecycle events của Hibernate.
+- Bulk `UPDATE` and `DELETE` via HQL/JPQL.
+- `CriteriaUpdate` and `CriteriaDelete` from the Jakarta Persistence Criteria API.
+- Spring Data JPA `@Modifying` executing bulk JPQL/native DML.
+- Native SQL via `EntityManager.createNativeQuery(...).executeUpdate()` or Hibernate native queries.
+- Direct JDBC, stored procedures, ETL, migration scripts, and external applications.
+- Write mechanisms that do not pass through the same Hibernate entity lifecycle event system.
 
-Khi một Product đổi giá từ 100 thành 130 bằng bulk SQL, bảng dữ liệu gốc có thể được cập nhật và transaction commit thành công, nhưng Envers **không biết để lưu trạng thái 130**. Nếu sau đó Product được chỉnh thành 140 bằng ORM thông thường, lịch sử có thể chỉ hiển thị 100 → 140. Việc thiếu revision này không thể được sửa bằng một câu truy vấn `AuditReader` thông minh hơn: dữ liệu về sự kiện ở giữa chưa từng được lưu.
+When a Product changes price from 100 to 130 via bulk SQL, the source table updates and the transaction commits successfully, yet Envers **does not know to record state 130**. If Product is later edited to 140 via normal ORM, history may only show 100 → 140. This missing revision cannot be fixed by a cleverer `AuditReader` query: data about the intermediate event was never saved.
 
-Bài học thuộc chương **Lịch sử với Envers** của module *Data Persistence Relational Access ORM Hibernate*. Nội dung tập trung vào Hibernate ORM 6.x, Jakarta Persistence và Spring Data JPA, làm rõ giới hạn kỹ thuật, rủi ro về tính nhất quán, các phương án thay thế và cách kiểm thử hệ thống có yêu cầu audit đầy đủ.
+This lesson belongs to the **History with Envers** chapter of the *Data Persistence Relational Access ORM Hibernate* module. It focuses on Hibernate ORM 6.x, Jakarta Persistence, and Spring Data JPA, clarifying technical limits, consistency risks, alternative designs, and how to test systems with full audit requirements.
 
-## 1. Mô hình vận hành: Envers ghi lịch sử ở tầng nào?
+## 1. Operating Model: At Which Layer Does Envers Record History?
 
-Với entity được audit, Envers tích hợp vào hệ thống Hibernate event listeners. Khi Hibernate xử lý những thay đổi theo entity lifecycle, Envers nhận thông tin cần thiết để ghi revision và những cột được audit.
+For audited entities, Envers integrates into Hibernate's event listener system. When Hibernate processes changes along the entity lifecycle, Envers receives the data needed to write revisions and audited columns.
 
 ~~~mermaid
 flowchart TD
-    A["Service / repository"] --> B{"Đường ghi dữ liệu"}
+    A["Service / repository"] --> B{"Data write path"}
     B --> C["persist / managed dirty checking / remove"]
     B --> D["HQL, JPQL, Criteria bulk DML"]
-    B --> E["Native SQL, JDBC hoặc external SQL"]
+    B --> E["Native SQL, JDBC or external SQL"]
     C --> F["Hibernate entity events"]
     F --> G["Envers listeners"]
     F --> H["ORM-generated SQL"]
-    G --> I["REVINFO + bảng _AUD"]
+    G --> I["REVINFO + _AUD tables"]
     D --> J["Bulk SQL statements"]
     E --> K["Direct SQL statements"]
-    H --> DB[("Bảng dữ liệu gốc")]
+    H --> DB[("Base data table")]
     J --> DB
     K --> DB
-    I --> AUD[("Bảng lịch sử")]
+    I --> AUD[("History tables")]
 ~~~
 
-Sơ đồ khái quát trên phân biệt rõ **đường thay đổi entity** với **đường thực thi SQL trực tiếp**. Cả hai có thể được thực thi qua Hibernate và cùng dùng Spring transaction, nhưng chúng không phát cùng loại sự kiện.
+This high-level diagram distinguishes **entity-change paths** from **direct SQL execution paths**. Both may be invoked through Hibernate and share a Spring transaction, yet they do not emit the same kinds of events.
 
-### 1.1. Envers không phải trigger trong database
+### 1.1. Envers Is Not a Database Trigger
 
-Một database trigger có thể chạy khi bảng bị `INSERT`/`UPDATE`/`DELETE` bởi bất kỳ writer nào. Trong khi đó Envers nhận các sự kiện từ Hibernate ORM trong JVM. Bảng audit thường có tên `products_AUD` không tự theo dõi bảng `products` chỉ vì cả hai nằm trong cùng database.
+A database trigger can execute whenever a table receives `INSERT`/`UPDATE`/`DELETE` from any writer. Envers, by contrast, receives events from Hibernate ORM inside the JVM. An audit table commonly named `products_AUD` does not automatically monitor `products` simply because both live in the same database.
 
 ~~~text
 Managed entity update
@@ -51,20 +51,20 @@ Managed entity update
     -> Envers audit action + SQL update
 
 Bulk UPDATE products
-    -> SQL trực tiếp
-    -> Không có per-entity Hibernate update event
-    -> Không tự có Envers revision
+    -> Direct SQL
+    -> No per-entity Hibernate update event
+    -> No automatic Envers revision
 ~~~
 
-### 1.2. Không nhầm SQL execution với entity event
+### 1.2. Do Not Confuse SQL Execution with Entity Events
 
-Hibernate có thể tự chuyển HQL bulk query thành SQL, flush pending state trước query hoặc đồng bộ cache regions sau mutation. **Những việc đó không biến bulk query thành một vòng lặp cập nhật từng managed entity.**
+Hibernate can translate a bulk HQL query into SQL, flush pending state before the query, or synchronize cache regions after the mutation. **None of that turns a bulk query into a loop updating individual managed entities.**
 
-Envers cần event phù hợp, entity identity và audited state. Một câu bulk UPDATE có thể ảnh hưởng hàng triệu rows mà Hibernate không tải từng row lên Java để tạo thông tin audit.
+Envers needs the appropriate event, entity identity, and audited state. A single bulk UPDATE can affect millions of rows without Hibernate loading each row into Java to generate audit information.
 
-## 2. Cấu hình một entity được Envers audit
+## 2. Configuring an Entity for Envers Auditing
 
-Ví dụ Product:
+Product example:
 
 ~~~java
 package com.example.catalog;
@@ -122,11 +122,11 @@ public enum ProductStatus {
 }
 ~~~
 
-Mỗi `public` type được đặt trong file Java riêng. Ví dụ giả định mã tạo entity và schema tương ứng đã có trong project.
+Each `public` type is placed in its own Java file. Examples assume the entity code and corresponding schema already exist in the project.
 
-### 2.1. Dependency Hibernate Envers
+### 2.1. Hibernate Envers Dependency
 
-Với Hibernate ORM 6.x, Envers thường được tích hợp qua module `hibernate-envers` cùng phiên bản với `hibernate-core`:
+With Hibernate ORM 6.x, Envers is typically integrated via the `hibernate-envers` module matching `hibernate-core`'s version:
 
 ~~~xml
 <dependency>
@@ -142,13 +142,13 @@ Với Hibernate ORM 6.x, Envers thường được tích hợp qua module `hiber
 </dependency>
 ~~~
 
-Version chỉ mang tính minh họa. Trong Spring Boot nên tuân theo dependency management/BOM phù hợp và không tự trộn các bản Hibernate khác nhau.
+Versions are illustrative only. In Spring Boot, follow the appropriate dependency management/BOM and never mix different Hibernate versions manually.
 
-Envers cần được bootstrap/tích hợp đúng và entity có mapping audit phù hợp. Tuy nhiên, **thêm dependency cùng `@Audited` không làm bulk DML được audit tự động**.
+Envers must be bootstrapped/integrated properly and entities must have valid audit mappings. However, **adding the dependency and `@Audited` does not cause bulk DML to be audited automatically**.
 
-### 2.2. Những bảng audit thường có
+### 2.2. Common Audit Tables
 
-Theo convention mặc định, một mô hình có thể gồm:
+Under default conventions, a model may consist of:
 
 ~~~text
 products
@@ -161,23 +161,23 @@ products_AUD
   id | REV | REVTYPE | name | price | status | ...
 ~~~
 
-Tên bảng/cột phụ thuộc Envers configuration, naming strategy và audit strategy. Một số thuộc tính có thể không được audit; đặc biệt optimistic-locking field `@Version` thường có chính sách không đưa vào audit theo cấu hình Envers mặc định. Không suy luận rằng `_AUD` là bản sao y nguyên tất cả cột của bảng gốc.
+Table/column names depend on Envers configuration, naming strategy, and audit strategy. Certain properties may not be audited; in particular, optimistic-locking `@Version` fields commonly have a policy excluding them from auditing under default Envers config. Do not assume `_AUD` is a verbatim copy of every column in the base table.
 
-### 2.3. Các loại revision
+### 2.3. Revision Types
 
-Envers dùng những loại thay đổi như:
+Envers uses change types such as:
 
-| Loại | Ý nghĩa |
+| Type | Meaning |
 | --- | --- |
-| `RevisionType.ADD` | Entity được tạo |
-| `RevisionType.MOD` | Entity được chỉnh sửa |
-| `RevisionType.DEL` | Entity bị xóa |
+| `RevisionType.ADD` | Entity was created |
+| `RevisionType.MOD` | Entity was modified |
+| `RevisionType.DEL` | Entity was deleted |
 
-Một transaction có nhiều audited changes thường chia sẻ revision metadata tương ứng cho nhóm thay đổi đã được ghi nhận trong transaction. Revision number là mã định danh của lịch sử được ghi, không phải đồng hồ liên tục theo từng entity; ID có thể bị gián đoạn do entities khác, rollback hoặc cách cấp định danh.
+One transaction with multiple audited changes typically shares matching revision metadata for the group of recorded changes in the transaction. Revision numbers are identifiers of recorded history, not a per-entity contiguous counter; IDs can have gaps due to other entities, rollbacks, or identifier allocation.
 
-## 3. Đường cập nhật managed entity bình thường
+## 3. Standard Managed Entity Update Path
 
-Ví dụ service:
+Service example:
 
 ~~~java
 @Service
@@ -202,14 +202,14 @@ public class ProductService {
 }
 ~~~
 
-Khi transaction flush:
+When the transaction flushes:
 
-1. Hibernate biết Product ID và trạng thái đang managed.
-2. Dirty checking xác định thay đổi có cần SQL UPDATE không.
-3. Hệ thống entity lifecycle events xử lý update action.
-4. Envers listener nhận audited entity change.
-5. Audit row được ghi theo revision metadata.
-6. Database SQL UPDATE và audit DML nằm trong transaction theo tích hợp thông thường.
+1. Hibernate knows the Product ID and its managed state.
+2. Dirty checking determines whether the change requires an SQL UPDATE.
+3. The entity lifecycle event system processes the update action.
+4. Envers listeners receive the audited entity change.
+5. An audit row is written alongside revision metadata.
+6. Database SQL UPDATE and audit DML participate in the transaction under standard integration.
 
 ~~~mermaid
 sequenceDiagram
@@ -219,25 +219,25 @@ sequenceDiagram
     participant DB as Database
     S->>H: find(Product, 42)
     H->>DB: SELECT products
-    DB-->>H: Product managed
+    DB-->>H: Managed Product
     S->>H: changePrice(120)
     S->>H: flush / commit
     H->>E: Update event
-    E->>DB: Ghi audit revision
+    E->>DB: Write audit revision
     H->>DB: UPDATE products
-    Note over H,DB: Thứ tự statements thực tế tùy Hibernate action queue
+    Note over H,DB: Actual statement order depends on Hibernate action queue
     H->>DB: COMMIT
 ~~~
 
-Không nên suy ra `product.changePrice(...)` tạo revision ngay tức thì. Nếu giá không đổi, transaction rollback, hoặc ORM không phát update action, revision tương ứng có thể không được tạo.
+Do not infer `product.changePrice(...)` creates a revision immediately. If the price did not change, the transaction rolls back, or the ORM emits no update action, no corresponding revision is created.
 
-### 3.1. Transaction rollback
+### 3.1. Transaction Rollback
 
-Trong cấu hình thông thường, Envers audit DML nằm trong cùng database transaction với những thay đổi ORM tương ứng. Khi transaction rollback, data DML và audit DML trong transaction cũng rollback. Sequence revision IDs có thể vẫn có khoảng trống theo cơ chế cấp số; không dùng khoảng trống ID như bằng chứng thiếu entity audit.
+In a typical configuration, Envers audit DML runs in the same database transaction as the matching ORM changes. When the transaction rolls back, both data DML and audit DML inside the transaction roll back. Sequence revision IDs may still show gaps due to number allocation; do not treat ID gaps as evidence of missing entity audits.
 
-## 4. Bulk HQL/JPQL UPDATE: thay đổi DB nhưng không có Envers MOD
+## 4. Bulk HQL/JPQL UPDATE: Changes DB Without Envers MOD
 
-Ví dụ tăng giá mọi Product ACTIVE:
+Example increasing prices of all ACTIVE Products:
 
 ~~~java
 @Transactional
@@ -255,38 +255,38 @@ public int increaseActivePrices(BigDecimal factor) {
 }
 ~~~
 
-Đây là bulk mutation. Hibernate có thể biến HQL thành một hoặc nhiều SQL statements tùy inheritance mapping và Dialect, nhưng nó **không tải từng Product vào Persistence Context để gọi dirty checking, `@PreUpdate` và Envers listeners**.
+This is a bulk mutation. Hibernate may translate the HQL into one or more SQL statements depending on inheritance mapping and Dialect, yet it **does not load each Product into the Persistence Context to invoke dirty checking, `@PreUpdate`, and Envers listeners**.
 
-Nếu câu query cập nhật 5.000 Products, kết quả `executeUpdate()` có thể báo số affected entities/rows theo semantics của provider, nhưng Envers **không tự tạo 5.000 audit rows**.
+If the query updates 5,000 Products, `executeUpdate()` reports the count of affected entities/rows per provider semantics, while Envers **does not automatically create 5,000 audit rows**.
 
-### 4.1. Hai đường thực thi khác nhau
+### 4.1. Two Distinct Execution Paths
 
 ~~~text
-Đường managed:
+Managed path:
     SELECT Product
       -> Persistence Context
-      -> thay đổi field
+      -> modify field
       -> ORM update action
       -> Envers MOD
       -> SQL UPDATE
 
-Đường bulk:
+Bulk path:
     HQL UPDATE
       -> SQL mutation plan
-      -> SQL UPDATE nhiều rows
-      -> không có từng Product update action
-      -> không có Envers MOD theo từng row
+      -> SQL UPDATE many rows
+      -> no per-Product update action
+      -> no per-row Envers MOD
 ~~~
 
-Hình dạng SQL cuối cùng không xác định rằng Envers đã chạy hay chưa. Một câu UPDATE phát ra từ Hibernate có thể thuộc đường managed hoặc bulk.
+The final SQL statement shape alone does not reveal whether Envers ran. An UPDATE emitted by Hibernate could come from either the managed path or the bulk path.
 
-### 4.2. Không thể sửa bằng một query hint
+### 4.2. Cannot Be Fixed with a Query Hint
 
-Một `@Audited` annotation, query hint hoặc cấu hình SQL logging không tự thêm việc materialize mỗi affected Product và ghi audited state. Nếu nghiệp vụ bắt buộc lịch sử theo từng entity, cần thay đổi **chiến lược ghi dữ liệu**.
+An `@Audited` annotation, query hint, or SQL logging setting will not automatically materialize every affected Product and record its audited state. If the business requires per-entity history, change **the data write strategy**.
 
-## 5. CriteriaUpdate và CriteriaDelete không phải managed entity updates
+## 5. `CriteriaUpdate` and `CriteriaDelete` Are Not Managed Entity Updates
 
-Criteria API mang lại khả năng dựng query có kiểu nhưng **không thay đổi semantics của bulk DML**.
+The Criteria API gives type-safe query construction without **changing bulk DML semantics**.
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -307,9 +307,9 @@ update.where(
 int changed = em.createQuery(update).executeUpdate();
 ~~~
 
-Mặc dù gọi `createCriteriaUpdate(Product.class)`, lệnh này không tạo managed Product cho từng row. Nó không kích hoạt Envers `MOD` cho từng Product bị cập nhật.
+Even though it calls `createCriteriaUpdate(Product.class)`, this command does not instantiate a managed Product for each row. It does not trigger Envers `MOD` for each updated Product.
 
-Tương tự:
+Similarly:
 
 ~~~java
 CriteriaDelete<Product> delete =
@@ -327,25 +327,25 @@ delete.where(
 int deleted = em.createQuery(delete).executeUpdate();
 ~~~
 
-Đây là bulk DELETE, không phải vòng lặp `em.remove(product)`.
+This is a bulk DELETE, not an `em.remove(product)` loop.
 
-### 5.1. So sánh API
+### 5.1. API Comparison
 
-| Thao tác | Đi qua entity lifecycle events? | Envers per-entity revisions? |
+| Operation | Goes Through Entity Lifecycle Events? | Per-Entity Envers Revisions? |
 | --- | --- | --- |
-| `em.persist(entity)` | Có theo lifecycle | Có thể có khi `@Audited` |
-| Managed entity thay đổi rồi flush | Có khi thực sự UPDATE | Có thể có |
-| `em.remove(entity)` | Có theo lifecycle | Có thể có |
-| HQL/JPQL bulk UPDATE | Không cho từng row | **Không** |
-| HQL/JPQL bulk DELETE | Không cho từng row | **Không** |
-| `CriteriaUpdate`/`CriteriaDelete` | Không cho từng row | **Không** |
-| SQL native/JDBC | Không tạo event entity tương ứng | **Không** |
+| `em.persist(entity)` | Yes, per lifecycle | Possibly when `@Audited` |
+| Modify managed entity then flush | Yes, when actually UPDATED | Possibly |
+| `em.remove(entity)` | Yes, per lifecycle | Possibly |
+| HQL/JPQL bulk UPDATE | No per-row | **No** |
+| HQL/JPQL bulk DELETE | No per-row | **No** |
+| `CriteriaUpdate`/`CriteriaDelete` | No per-row | **No** |
+| Native SQL/JDBC | No matching entity events | **No** |
 
-“Có thể” ở các thao tác managed còn phụ thuộc mapping, change detection, event registration, flush và transaction commit.
+"Possibly" for managed operations also depends on mapping, change detection, event registration, flush, and transaction commit.
 
-## 6. Bulk DELETE còn làm thiếu dấu vết xóa
+## 6. Bulk DELETE Also Leaves Deletion Traces Missing
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -358,31 +358,31 @@ public int purgeArchived() {
 }
 ~~~
 
-Sau commit, database có thể không còn các rows đó. Nhưng Envers không tự ghi `RevisionType.DEL` cho từng Product đã bị bulk delete.
+After commit, the database no longer has those rows. Yet Envers does not automatically record `RevisionType.DEL` for each bulk-deleted Product.
 
-Hậu quả:
+Consequences:
 
-- `AuditReader` có thể không có một deletion event thích hợp.
-- Timeline lịch sử không giải thích vì sao entity biến mất.
-- Một phép truy vấn trạng thái lịch sử theo revision sau thời điểm direct delete có thể tiếp tục dựa trên audit row cũ, gây ấn tượng entity còn tồn tại.
-- Không thể biết actor thực hiện deletion từ Envers nếu không có nguồn audit khác.
+- `AuditReader` may lack an appropriate deletion event.
+- The history timeline does not explain why the entity disappeared.
+- Historical state lookups at revisions after the direct delete may keep resolving the old audit row, giving the impression the entity still exists.
+- It is impossible to know from Envers which actor performed the deletion without another audit source.
 
-### 6.1. ORM cascade và callbacks cũng bị bỏ qua
+### 6.1. ORM Cascades and Callbacks Are Also Skipped
 
-Bulk DELETE không tương đương gọi `em.remove` cho từng entity:
+Bulk DELETE is not equivalent to calling `em.remove` on each entity:
 
-- `CascadeType.REMOVE` và `orphanRemoval` không chạy theo từng entity như managed removal.
-- `@PreRemove`/`@PostRemove` không chạy cho từng affected entity.
-- Bean Validation pre-remove groups, nếu cấu hình, không được chạy theo từng entity.
-- Envers không tạo những audit delete events tương ứng.
+- `CascadeType.REMOVE` and `orphanRemoval` do not execute per entity like managed removal.
+- `@PreRemove`/`@PostRemove` do not execute per affected entity.
+- Bean Validation pre-remove groups, if configured, do not execute per entity.
+- Envers does not create corresponding delete audit events.
 
-Nếu DB có `ON DELETE CASCADE`, database có thể xóa các child rows, nhưng điều đó **không tạo Envers DEL revisions cho các child entities**.
+If the DB has `ON DELETE CASCADE`, the database may delete child rows, yet that **does not create Envers DEL revisions for child entities**.
 
-Đồng thời, nếu FK chặn xóa, bulk DELETE có thể thất bại; database constraints vẫn được enforce.
+At the same time, if an FK blocks deletion, bulk DELETE will fail; database constraints are still enforced.
 
-## 7. Native SQL qua EntityManager vẫn nằm ngoài Envers entity events
+## 7. Native SQL via EntityManager Still Bypasses Envers Entity Events
 
-Một câu SQL trực tiếp:
+A direct SQL statement:
 
 ~~~java
 @Transactional
@@ -403,9 +403,9 @@ public int updatePriceNative(
 }
 ~~~
 
-Dù SQL được chạy qua `EntityManager` và trong `@Transactional`, nó không phải một managed entity UPDATE. Không có lý do để Envers tự tạo MOD revision cho Product tương ứng.
+Even when executed through `EntityManager` inside `@Transactional`, this is not a managed entity UPDATE. There is no mechanism for Envers to automatically create a MOD revision for that Product.
 
-Tương tự với Hibernate Session mutation API:
+The same applies to Hibernate Session mutation APIs:
 
 ~~~java
 Session session = em.unwrap(Session.class);
@@ -418,7 +418,7 @@ int changed = session.createMutationQuery(
     .executeUpdate();
 ~~~
 
-và với Spring JDBC:
+and to Spring JDBC:
 
 ~~~java
 jdbcTemplate.update(
@@ -428,18 +428,18 @@ jdbcTemplate.update(
 );
 ~~~
 
-**Điểm quyết định không phải tên API `EntityManager` hay `Session`, mà là có đi qua event-driven entity lifecycle của Hibernate hay không.**
+**The deciding factor is not whether the API is named `EntityManager` or `Session`, but whether it passes through Hibernate's event-driven entity lifecycle.**
 
-### 7.1. Transactional SQL không đồng nghĩa transactional audit
+### 7.1. Transactional SQL Does Not Equal Transactional Auditing
 
-Native SQL vẫn có thể commit hoặc rollback cùng database transaction. Nhưng nếu Envers không được gọi, không có audit row nào để rollback hay commit.
+Native SQL still commits or rolls back with the database transaction. Yet if Envers is never invoked, there are no audit rows to roll back or commit.
 
-- **Atomicity:** một tập SQL operations cùng commit/rollback.
-- **Audit completeness:** mọi thay đổi cần theo dõi đều có bản ghi lịch sử.
+- **Atomicity:** a set of SQL operations commits/rolls back together.
+- **Audit completeness:** every tracked change has a historical record.
 
-Hai thuộc tính khác nhau. Có atomicity không có nghĩa tự động có audit completeness.
+These are two different properties. Having atomicity does not automatically yield audit completeness.
 
-## 8. Spring Data JPA @Modifying: flush/clear không tạo revision
+## 8. Spring Data JPA `@Modifying`: Flush/Clear Does Not Create Revisions
 
 ~~~java
 public interface ProductRepository
@@ -461,14 +461,14 @@ public interface ProductRepository
 }
 ~~~
 
-Với câu lệnh này:
+In this statement:
 
-- `@Modifying` cho biết đây là một modifying query.
-- `flushAutomatically=true` giúp flush những thay đổi pending trước khi chạy bulk SQL theo cơ chế Spring Data.
-- `clearAutomatically=true` clear managed state sau query để tránh một số giá trị cũ trong L1.
-- **Không có flag nào chuyển bulk UPDATE thành audited entity events.**
+- `@Modifying` marks this as a modifying query.
+- `flushAutomatically=true` flushes pending changes before running bulk SQL per Spring Data mechanics.
+- `clearAutomatically=true` clears managed state after the query to avoid certain stale values in L1.
+- **No flag converts a bulk UPDATE into audited entity events.**
 
-Một repository xóa bằng:
+A repository deleting via:
 
 ~~~java
 @Modifying
@@ -478,11 +478,11 @@ int deleteByStatus(
 );
 ~~~
 
-cũng là bulk delete. Cần phân biệt nó với code load entities rồi gọi `delete(entity)`/`remove(entity)` trong cùng transaction. Một số repository method được Spring Data diễn giải thành entity-by-entity operations trong những tình huống nhất định, trong khi JPQL @Modifying delete như trên rõ ràng là bulk. **Đừng suy đoán audit semantics chỉ từ tên repository method; phải biết execution path.**
+is also a bulk delete. Distinguish it from code loading entities and calling `delete(entity)`/`remove(entity)` within the transaction. Certain repository methods are translated by Spring Data into entity-by-entity operations in specific scenarios, whereas the JPQL `@Modifying` delete above is clearly bulk. **Never guess audit semantics from repository method names alone; know the execution path.**
 
-## 9. Các tác nhân ngoài Hibernate không có Envers listener
+## 9. Actors Outside Hibernate Have No Envers Listeners
 
-Ví dụ DBA chạy:
+Suppose a DBA runs:
 
 ~~~sql
 update products
@@ -490,66 +490,66 @@ set price = 170.00
 where id = 42;
 ~~~
 
-Hoặc một ETL process chạy:
+Or an ETL process runs:
 
 ~~~sql
 delete from products
 where status = 'ARCHIVED';
 ~~~
 
-Envers trong JVM ứng dụng không nhận được những per-entity change events này. Các nguồn thay đổi cần chú ý:
+Envers inside the application JVM never receives these per-entity change events. Change sources to watch:
 
 - Database administration scripts.
 - Stored procedures.
-- Triggers thay đổi các bảng khác.
-- Import jobs dùng JDBC hoặc driver native.
+- Triggers modifying other tables.
+- Import jobs using JDBC or native drivers.
 - Flyway/Liquibase data migrations.
-- Legacy application cùng kết nối DB.
-- Microservices dùng database chung.
+- Legacy applications sharing the DB connection.
+- Microservices sharing a database.
 - Custom batch loaders.
 
-Envers không tự biết actor, reason hoặc old/new values của những lệnh này. Nếu hệ thống cần audit từ tất cả writers, nên xem xét cơ chế quan sát ở database như trigger/CDC, hoặc buộc mọi writer đi qua một API/audit boundary chung.
+Envers does not know the actor, reason, or old/new values of these commands. If the system must audit all writers, consider database observation mechanisms like triggers/CDC, or force every writer through a single audited API/boundary.
 
-## 10. Ví dụ thời gian: khoảng trống giữa hai revisions
+## 10. Timeline Example: Gap Between Two Revisions
 
-Giả sử Product ID 42 trải qua ba bước:
+Suppose Product ID 42 goes through three steps:
 
-| Thời điểm | Operation | Giá thật sau commit | Envers record |
+| Time | Operation | Actual DB Price After Commit | Envers Record |
 | --- | --- | ---: | --- |
 | T1 | `em.persist(product)` | 100 | REV 10, ADD, price 100 |
-| T2 | Bulk HQL UPDATE | 130 | **Không có MOD revision** |
+| T2 | Bulk HQL UPDATE | 130 | **No MOD revision** |
 | T3 | Managed entity UPDATE | 140 | REV 12, MOD, price 140 |
 
-REV 10 và REV 12 là các mã giả định để minh họa, không bắt buộc liên tiếp.
+REV 10 and REV 12 are hypothetical illustrative numbers, not necessarily consecutive.
 
-### 10.1. Lịch sử Envers nhìn thấy
+### 10.1. What History Envers Sees
 
 ~~~text
 REV 10: Product 42, price=100
 REV 12: Product 42, price=140
 ~~~
 
-Giá 130 từng tồn tại ở database sau T2 nhưng **không có trong audit timeline**. Nếu một tính năng UI hiển thị “giá thay đổi từ 100 sang 140”, kết luận đó bỏ qua bước thay đổi giá thành 130.
+The price 130 existed in the database after T2 yet **is absent from the audit timeline**. If a UI feature shows "price changed from 100 to 140", that conclusion misses the intermediate change to 130.
 
-### 10.2. Trường hợp bulk DELETE
+### 10.2. Bulk DELETE Case
 
 ~~~text
 T1: Managed INSERT Product 42 -> Envers ADD
-T2: Bulk DELETE Product 42 -> database không còn row
-T3: Không có Envers DEL event cho bulk DELETE
+T2: Bulk DELETE Product 42 -> database no longer has row
+T3: No Envers DEL event for bulk DELETE
 ~~~
 
-Một AuditReader lookup tại revision phù hợp về sau có thể vẫn dựa vào audited state trước khi xóa, vì không có DEL revision để chấm dứt lịch sử entity theo mô hình Envers. Đây là tình huống đặc biệt nguy hiểm khi ứng dụng cần chứng minh “ai xóa record”.
+A later `AuditReader` lookup at a subsequent revision may still rely on the audited state before deletion, because no DEL revision closed the entity's history in Envers's model. This is especially dangerous when the application needs to prove "who deleted the record".
 
-### 10.3. Sửa sau đó không khôi phục lịch sử bị mất
+### 10.3. Subsequent Edits Do Not Recover Lost History
 
-Nếu direct SQL thay giá 100 → 130 → 110, sau đó managed update thành 140, Envers không thể tự suy ra các giá trị 130 và 110 từng tồn tại. Revision mới chỉ phản ánh sự kiện được quan sát tại thời điểm mới.
+If direct SQL changed price 100 → 130 → 110, and later a managed update set it to 140, Envers cannot deduce that 130 and 110 ever existed. The new revision reflects only the event observed at the new point in time.
 
-**Một transition không được ghi lúc xảy ra thường không thể tái tạo trung thực từ state cuối cùng.**
+**A transition unrecorded when it occurred generally cannot be faithfully reconstructed from the final state.**
 
-## 11. Đọc audit bằng AuditReader
+## 11. Reading Audits with AuditReader
 
-Envers cung cấp `AuditReader`:
+Envers provides `AuditReader`:
 
 ~~~java
 import org.hibernate.envers.AuditReader;
@@ -572,9 +572,9 @@ for (Number revision : revisions) {
 }
 ~~~
 
-Nếu Product đi qua kịch bản phần trước, revision list chỉ có những audited changes mà Envers đã nhận. Nó không tự xuất hiện revision cho bulk UPDATE.
+If Product went through the scenario above, the revision list contains only audited changes Envers received. No revision magically appears for the bulk UPDATE.
 
-### 11.1. AuditReader as-of không phải truy vấn database live state
+### 11.1. `AuditReader` As-Of Is Not a Live Database State Query
 
 ~~~java
 Product current =
@@ -584,13 +584,13 @@ Product historical =
         reader.find(Product.class, 42L, revisionNumber);
 ~~~
 
-`current` là entity state theo persistence context/database hiện tại; `historical` được dựng từ audit rows theo revision semantics. Nếu có direct SQL không được audit, hai kết quả có thể khác nhau một cách hợp lệ về cơ chế nhưng **không đáp ứng lời hứa lịch sử đầy đủ** của ứng dụng.
+`current` is the entity state from the current persistence context/database; `historical` is reconstructed from audit rows per revision semantics. When unaudited direct SQL occurs, the two results can legitimately differ by mechanism while **failing the application's promise of complete history**.
 
-`reader.find(...)` với revision không có thay đổi của Product thường dựa vào audit record phù hợp gần nhất ở hoặc trước revision ấy (và các deletion markers nếu có). Nó không tự hỏi database hiện tại rằng “liệu có một SQL update nào chưa được audit giữa hai revisions?”.
+`reader.find(...)` at a revision where Product had no change typically uses the nearest matching audit record at or before that revision (plus deletion markers if present). It does not ask the live database "was there an unaudited SQL update between two revisions?".
 
-## 12. Bulk DML làm managed entities trong L1 bị stale
+## 12. Bulk DML Makes Managed Entities in L1 Stale
 
-Một lỗi khác có thể xuất hiện ngay trong cùng transaction:
+Another bug can appear right inside the same transaction:
 
 ~~~java
 @Transactional
@@ -608,16 +608,16 @@ public void mixedOperation(Long id) {
 
     BigDecimal after = product.getPrice();
 
-    // after có thể vẫn bằng before:
-    // bulk SQL không cập nhật tự động object managed.
+    // after may still equal before:
+    // bulk SQL does not automatically update managed objects.
 }
 ~~~
 
-Persistence Context L1 giữ instance Product và loaded snapshot trước bulk query. SQL cập nhật database nhưng không tự cập nhật Java object managed.
+The L1 Persistence Context holds the Product instance and loaded snapshot from before the bulk query. SQL updated the database without updating the managed Java object.
 
-Nếu sau đó code tiếp tục sửa Product trong cùng context, Hibernate có thể phát UPDATE từ state cũ, dẫn đến lost update hoặc optimistic locking conflict tùy mapping/versioning.
+If code continues modifying Product in the same context, Hibernate may emit an UPDATE from stale state, leading to lost updates or optimistic locking conflicts depending on mapping/versioning.
 
-### 12.1. Flush trước, clear sau khi thật sự cần bulk
+### 12.1. Flush Before, Clear After When Bulk Is Truly Needed
 
 ~~~java
 @Transactional
@@ -638,21 +638,21 @@ public int runBulkAndClear(BigDecimal newPrice) {
 }
 ~~~
 
-- `flush()` đồng bộ pending managed changes trước bulk statement.
-- Bulk mutation cập nhật database.
-- `clear()` detach managed entities để các lần load kế tiếp không dùng L1 state cũ.
+- `flush()` synchronizes pending managed changes before the bulk statement.
+- The bulk mutation updates the database.
+- `clear()` detaches managed entities so subsequent loads do not use stale L1 state.
 
-Nhưng **không có bước nào tự tạo Envers audit rows cho bulk mutation**. Flush có thể audit các managed updates xảy ra trước đó, không biến SQL bulk thành per-entity events.
+However, **none of those steps create Envers audit rows for the bulk mutation**. Flushing may audit earlier managed updates, without turning bulk SQL into per-entity events.
 
-### 12.2. Refresh không khôi phục revision
+### 12.2. Refresh Does Not Restore Revisions
 
 ~~~java
 em.refresh(product);
 ~~~
 
-`refresh` đọc lại state của managed object theo persistence semantics. Nó không ghi lại những transitions đã xảy ra ngoài Envers. Đồng thời refresh có thể ghi đè những thay đổi local chưa flush, nên không dùng mù quáng.
+`refresh` reloads the managed object's state per persistence semantics. It does not record transitions that occurred outside Envers. Moreover, refresh can overwrite local unflushed changes, so never call it blindly.
 
-## 13. @Version và bulk update là vấn đề riêng
+## 13. `@Version` and Bulk Updates Are a Separate Concern
 
 Entity:
 
@@ -661,7 +661,7 @@ Entity:
 private long version;
 ~~~
 
-Managed entity updates thường dùng optimistic locking để kiểm tra version cũ trước khi ghi. Bulk JPQL/HQL UPDATE thông thường **không thực thi optimistic version check như từng managed entity update**.
+Managed entity updates typically use optimistic locking to check the prior version before writing. Standard bulk JPQL/HQL UPDATEs **do not execute optimistic version checks like per-managed-entity updates**.
 
 ~~~java
 em.createQuery(
@@ -673,11 +673,11 @@ em.createQuery(
     .executeUpdate();
 ~~~
 
-Lệnh này không tự mang cùng version predicate/check cho từng Product. Có thể làm L1 state cũ và version column không nhất quán với kỳ vọng application.
+This statement does not automatically carry per-Product version predicates/checks. It can make stale L1 state and the version column inconsistent with application expectations.
 
-### 13.1. Hibernate HQL update versioned
+### 13.1. Hibernate HQL `update versioned`
 
-Hibernate có extension HQL:
+Hibernate has an HQL extension:
 
 ~~~java
 em.createQuery(
@@ -692,9 +692,9 @@ em.createQuery(
     .executeUpdate();
 ~~~
 
-Cơ chế này yêu cầu tăng version khi bulk UPDATE theo khả năng Hibernate/version mapping; nó không phải JPQL chuẩn. Dù có version increment, nó **không phát Envers MOD entity events** cho từng affected row.
+This mechanism increments the version on bulk UPDATE where supported by Hibernate/version mapping; it is not standard JPQL. Even with version increments, it **does not emit Envers MOD entity events** for each affected row.
 
-### 13.2. Native SQL với expected version
+### 13.2. Native SQL with Expected Version
 
 ~~~sql
 update products
@@ -704,60 +704,60 @@ where id = :id
   and version = :expectedVersion;
 ~~~
 
-Kiểm tra affected row count = 1 để xác nhận version chưa đổi. Đây là một optimistic concurrency technique cho direct SQL, **không phải audit history mechanism**.
+Checking affected row count = 1 confirms the version has not changed. This is an optimistic concurrency technique for direct SQL, **not an audit history mechanism**.
 
-Tóm lại:
+In short:
 
-- **Optimistic versioning** kiểm soát một số xung đột ghi đồng thời.
-- **Envers auditing** ghi lịch sử thay đổi entity.
-- Một bulk mutation có thể thực hiện versioning mà vẫn không có Envers revision.
+- **Optimistic versioning** guards against certain concurrent write conflicts.
+- **Envers auditing** records entity change history.
+- A bulk mutation can perform versioning while still producing zero Envers revisions.
 
-## 14. Những tính năng ORM khác cũng bị bulk DML bỏ qua
+## 14. Other ORM Features Also Bypassed by Bulk DML
 
-| Cơ chế | Đường managed entity | Bulk/native DML |
+| Mechanism | Managed Entity Path | Bulk/Native DML |
 | --- | --- | --- |
-| Dirty checking | Có | Không theo từng row |
-| `@PreUpdate`/`@PostUpdate` | Theo lifecycle | Không cho từng row |
-| `@PreRemove`/`@PostRemove` | Theo lifecycle | Không cho từng row |
-| Envers listeners | Có với audited events | Không cho từng row |
-| Jakarta Bean Validation lifecycle | Theo events được cấu hình | Không validate từng entity |
-| `CascadeType.REMOVE`/`orphanRemoval` | Theo mapped removal | Không tự chạy như managed removal |
-| `@Version` optimistic checks | Theo ORM managed updates | Cần tự xử lý/extension |
-| L1 managed state | Theo dõi changes | Có thể stale |
-| Database FK/UNIQUE/CHECK | Vẫn có | **Vẫn có** |
-| DB transaction rollback | Vẫn có | **Vẫn có** nếu cùng transaction |
-| Query/L2 cache invalidation | Theo ORM machinery | Có thể có tùy mutation/synchronization |
-| Envers revision cho mỗi row | Khi event tương ứng được audit | **Không tự có** |
+| Dirty checking | Yes | Not per-row |
+| `@PreUpdate`/`@PostUpdate` | Per lifecycle | Not per-row |
+| `@PreRemove`/`@PostRemove` | Per lifecycle | Not per-row |
+| Envers listeners | Yes for audited events | Not per-row |
+| Jakarta Bean Validation lifecycle | Per configured events | Does not validate each entity |
+| `CascadeType.REMOVE`/`orphanRemoval` | Per mapped removal | Does not run like managed removal |
+| `@Version` optimistic checks | Per ORM managed updates | Must handle manually/via extension |
+| L1 managed state | Tracks changes | Can become stale |
+| Database FK/UNIQUE/CHECK | Enforced | **Still enforced** |
+| DB transaction rollback | Works | **Works** if same transaction |
+| Query/L2 cache invalidation | Per ORM machinery | May occur per mutation/synchronization |
+| Per-row Envers revisions | When matching event audited | **Not automatic** |
 
-Không nhầm việc database constraints và transaction vẫn hoạt động với việc callback/Envers cũng được gọi. Những tính năng này nằm ở các tầng khác nhau.
+Do not confuse database constraints and transactions continuing to work with callbacks/Envers also being invoked. These features operate at different layers.
 
-### 14.1. Database constraint không tự tạo revision
+### 14.1. Database Constraints Do Not Create Revisions
 
-Một `CHECK(price >= 0)` có thể chặn bulk update ghi giá âm. Nhưng nếu bulk update thay 100 thành 130 hợp lệ, database không có lý do tự ghi Envers revision chỉ vì đã kiểm tra constraint thành công.
+A `CHECK(price >= 0)` can block a bulk update writing a negative price. Yet if a bulk update validly changes 100 to 130, the database has no reason to write an Envers revision merely because the constraint passed.
 
-## 15. Cache invalidation cũng không biến bulk SQL thành audited events
+## 15. Cache Invalidation Does Not Turn Bulk SQL into Audited Events
 
-Hibernate có thể tự động đồng bộ hoặc invalidate một số vùng L2/query cache quanh HQL bulk mutations. Native SQL có thể cần mô tả query spaces/synchronization trong một số API.
+Hibernate can automatically synchronize or invalidate certain L2/query cache regions around HQL bulk mutations. Native SQL may need query space/synchronization hints in some APIs.
 
-Dù cache state được cập nhật đúng, Envers vẫn có thể thiếu revision.
+Even when cache state stays consistent, Envers can still lack revisions.
 
-- Cache invalidation trả lời: “dữ liệu được cache có còn hợp lệ không?”
-- Audit event trả lời: “đã có thay đổi nào với entity nào, ở revision nào?”
-- SQL execution trả lời: “database đã chạy statement nào?”
+- Cache invalidation answers: "is cached data still valid?"
+- Audit events answer: "what changed on which entity, at which revision?"
+- SQL execution answers: "which statement did the database run?"
 
-Không dùng cache-hit/miss metrics hoặc SQL logs như bằng chứng trực tiếp về audit completeness.
+Do not use cache hit/miss metrics or SQL logs as direct evidence of audit completeness.
 
-## 16. StatelessSession và các đường ghi tối ưu throughput
+## 16. `StatelessSession` and Throughput-Optimized Write Paths
 
-Trong Hibernate 6.x, `StatelessSession` cung cấp cách thao tác dữ liệu không dùng persistence context/dirty checking như stateful `Session` thông thường. Nó không có cùng entity event model cho mọi operation.
+In Hibernate 6.x, `StatelessSession` provides a way to operate on data without a persistence context/dirty checking like a normal stateful `Session`. It does not share the same entity event model for every operation.
 
-Nếu ứng dụng dùng `StatelessSession` để import hoặc bulk update hiệu năng cao, **không mặc định Envers sẽ ghi revisions giống managed entity update**. Cần kiểm chứng version/framework integration cụ thể hoặc thiết kế audit độc lập.
+If the application uses `StatelessSession` for high-throughput imports or bulk updates, **do not assume Envers will record revisions identically to managed entity updates**. Verify your specific version/framework integration or design independent auditing.
 
-Nguyên tắc rộng hơn: bất kỳ API nào bỏ qua entity lifecycle để đạt throughput cao đều phải được đánh giá lại nếu nghiệp vụ phụ thuộc Envers listeners.
+Broader rule: any API skipping entity lifecycle for throughput must be re-evaluated if business rules rely on Envers listeners.
 
-## 17. Cách 1 — thay đổi từng managed entity để giữ Envers history
+## 17. Option 1 — Modify Managed Entities Individually to Preserve Envers History
 
-Nếu nghiệp vụ yêu cầu lịch sử Product theo Envers `AuditReader`, cách rõ ràng nhất là cập nhật qua managed entities.
+If business rules require Product history via Envers `AuditReader`, the clearest approach is updating via managed entities.
 
 ~~~java
 @Transactional
@@ -784,29 +784,29 @@ public int increasePricesWithEnvers(BigDecimal factor) {
 }
 ~~~
 
-Đoạn này dùng `java.math.RoundingMode`. Quy tắc làm tròn tiền tệ phải phù hợp domain thực tế, không tự chọn HALF_UP cho mọi bài toán.
+This uses `java.math.RoundingMode`. Currency rounding rules must match real domain rules rather than arbitrarily picking `HALF_UP` everywhere.
 
-Với đường managed update:
+With managed updates:
 
-- Hibernate biết entity identity/state.
-- Dirty checking, @Version và callbacks có cơ hội hoạt động.
-- Envers có thể tạo MOD history cho mỗi entity thật sự được cập nhật.
-- Entity DML và audit DML được phối hợp trong transaction.
+- Hibernate knows entity identities and states.
+- Dirty checking, `@Version`, and callbacks get to run.
+- Envers can create MOD history for every entity actually updated.
+- Entity DML and audit DML coordinate inside the transaction.
 
-### 17.1. Chi phí phải chấp nhận
+### 17.1. Costs You Must Accept
 
-So với một câu bulk UPDATE, cách này có thể:
+Compared to one bulk UPDATE, this approach can:
 
-- Load nhiều entity rows vào Java.
-- Tốn RAM và persistence context tracking.
-- Phát nhiều UPDATE statements.
-- Phát thêm audit INSERT statements.
-- Tăng transaction duration và lock contention.
-- Chạm vấn đề N+1 nếu truy cập associations.
+- Load many entity rows into Java.
+- Consume RAM and persistence context tracking.
+- Emit many UPDATE statements.
+- Emit extra audit INSERT statements.
+- Increase transaction duration and lock contention.
+- Hit N+1 issues if accessing associations.
 
-Đây là đánh đổi thực tế giữa tốc độ bulk SQL và yêu cầu lịch sử per-entity.
+This is the practical trade-off between bulk SQL speed and per-entity history requirements.
 
-### 17.2. JDBC batching hỗ trợ một phần
+### 17.2. JDBC Batching Helps Partially
 
 ~~~properties
 hibernate.jdbc.batch_size=50
@@ -814,38 +814,38 @@ hibernate.order_updates=true
 hibernate.order_inserts=true
 ~~~
 
-Batching có thể giảm JDBC round trips cho những statements tương thích, nhưng không biến managed entity updates thành một HQL bulk statement. Envers vẫn thực hiện auditing theo events.
+Batching can reduce JDBC round trips for compatible statements, yet does not turn managed entity updates into one HQL bulk statement. Envers still performs event-based auditing.
 
-Hiệu quả tùy identifier generation, driver, Dialect, ordering và cache/flush strategy. Cần đo thực tế thay vì hứa rằng batching loại bỏ hết chi phí auditing.
+Effectiveness depends on identifier generation, driver, Dialect, ordering, and cache/flush strategy. Measure in practice instead of promising batching eliminates all auditing cost.
 
-### 17.3. Phân lô để tránh Session quá lớn
+### 17.3. Chunking to Prevent Session Bloat
 
-Với nhiều Product, có thể:
+For many Products, you can:
 
-1. Chọn IDs theo keyset/cursor.
-2. Load một tập entity giới hạn.
-3. Thay đổi managed state.
-4. Flush/clear sau batch phù hợp.
-5. Tiếp tục batch tiếp theo.
+1. Select IDs via keyset/cursor.
+2. Load a bounded batch of entities.
+3. Update managed state.
+4. Flush/clear after an appropriate batch size.
+5. Continue to the next batch.
 
-Một transaction rất lớn có thể giữ quá nhiều objects và locks; nhiều transactions nhỏ làm operation tổng thể không còn all-or-nothing. Phải chọn chunk boundaries theo nghiệp vụ. Không tự commit từng batch nếu hợp đồng yêu cầu toàn bộ thay đổi atomic.
+One giant transaction holds too many objects and locks; many small transactions make the overall operation no longer all-or-nothing. Choose chunk boundaries based on business requirements. Do not commit batch-by-batch if the contract requires the entire change to be atomic.
 
-### 17.4. Flush không phải commit
+### 17.4. Flush Is Not Commit
 
-Sau:
+After:
 
 ~~~java
 em.flush();
 em.clear();
 ~~~
 
-audit INSERTs đã flush vẫn có thể rollback khi transaction thất bại. Không coi sự xuất hiện của SQL audit trong log là bằng chứng revision đã được commit.
+flushed audit INSERTs can still roll back if the transaction fails. Never treat seeing audit SQL in logs as proof the revision committed.
 
-## 18. Cách 2 — giữ bulk DML nhưng tạo lịch sử tường minh
+## 18. Option 2 — Keep Bulk DML Yet Write Explicit History
 
-Với hàng triệu rows, update từng entity có thể quá tốn kém. Một giải pháp khác là sử dụng bulk SQL và thiết kế **bảng audit nghiệp vụ riêng** được ghi atomically trong cùng database transaction.
+With millions of rows, updating each entity can be too costly. Another solution is using bulk SQL and designing a **dedicated business audit table** written atomically in the same database transaction.
 
-Ví dụ:
+Example:
 
 ~~~sql
 create table product_price_change_log (
@@ -859,29 +859,29 @@ create table product_price_change_log (
 );
 ~~~
 
-Bảng này **không phải Envers products_AUD**. Nó có contract riêng về actor, before/after values và operation ID.
+This table **is not Envers `products_AUD`**. It has its own contract for actor, before/after values, and operation ID.
 
-### 18.1. Một transaction làm dữ liệu và audit cùng commit
+### 18.1. One Transaction Committing Data and Audit Together
 
 ~~~text
 BEGIN TRANSACTION
-  1. Xác định chính xác tập rows cần sửa.
-  2. Khóa/kiểm soát concurrency theo DBMS.
-  3. Lưu old values và IDs của tập đó.
-  4. UPDATE đúng những IDs đã xác định.
-  5. Ghi audit rows chứa old/new, actor, operation ID.
-  6. Kiểm tra row counts và dữ liệu audit phù hợp.
+  1. Determine the exact set of rows to modify.
+  2. Lock/control concurrency per DBMS.
+  3. Capture old values and IDs of that set.
+  4. UPDATE strictly those identified IDs.
+  5. Write audit rows with old/new, actor, operation ID.
+  6. Verify row counts and audit data consistency.
 COMMIT
 
-Nếu lỗi:
-  ROLLBACK cả database DML và audit DML.
+On error:
+  ROLLBACK both database DML and audit DML.
 ~~~
 
-Đối với transaction có điều kiện phức tạp, dùng stable affected-set (bảng staging/temporary table hoặc cơ chế tương đương) để tránh việc câu SELECT lưu snapshot và câu UPDATE tính toán lại predicate trên một tập rows khác.
+For transactions with complex predicates, use a stable affected-set (staging/temporary table or equivalent) to avoid the snapshot SELECT and the UPDATE evaluating predicates over two different row sets.
 
-### 18.2. Ví dụ một row với optimistic version
+### 18.2. Single-Row Example with Optimistic Version
 
-SQL minh họa ở DBMS hỗ trợ `FOR UPDATE`:
+Illustrative SQL on a DBMS supporting `FOR UPDATE`:
 
 ~~~sql
 begin;
@@ -891,7 +891,7 @@ from products
 where id = :id
 for update;
 
--- Ứng dụng lấy old_price và expected_version từ row đã khóa.
+-- Application captures old_price and expected_version from locked row.
 
 update products
 set price = :new_price,
@@ -899,7 +899,7 @@ set price = :new_price,
 where id = :id
   and version = :expected_version;
 
--- Chỉ tiếp tục nếu affected row count đúng 1.
+-- Proceed only if affected row count equals 1.
 
 insert into product_price_change_log (
     operation_id, product_id, old_price,
@@ -912,11 +912,11 @@ insert into product_price_change_log (
 commit;
 ~~~
 
-Các giá trị old_price/version phải lấy từ snapshot đáng tin cậy trong **cùng transaction**, không lấy tùy ý từ HTTP request. Đây là ví dụ audit table riêng, không phải cơ chế sinh Envers revisions.
+`old_price`/`version` values must come from the trusted snapshot inside **the same transaction**, not arbitrarily from HTTP requests. This illustrates a custom audit table, not a mechanism for generating Envers revisions.
 
-### 18.3. Vì sao copy cùng WHERE chưa chắc đủ?
+### 18.3. Why Copying the Same WHERE Clause May Be Unsafe
 
-Giả sử:
+Suppose:
 
 ~~~sql
 insert into product_price_change_log (...)
@@ -929,102 +929,102 @@ set price = price * :factor
 where status = 'ACTIVE';
 ~~~
 
-Ở `READ COMMITTED` với concurrent writers, tập Product ACTIVE có thể thay đổi giữa hai câu SQL. Một Product vừa được insert hoặc đổi status có thể được UPDATE nhưng không có trong audit snapshot, hoặc ngược lại.
+Under `READ COMMITTED` with concurrent writers, the set of ACTIVE Products can shift between the two SQL statements. A newly inserted or status-changed Product could be UPDATED without appearing in the audit snapshot, or vice versa.
 
-Một giải pháp đúng phải xác định ổn định affected IDs, có locking/isolation phù hợp và thực hiện UPDATE **đúng tập** đã ghi snapshot. Có thể dùng SQL DBMS-specific như CTE, temp tables hoặc câu mutation trả affected rows/values, nhưng cần xác minh cú pháp, concurrency semantics và rollback trên DBMS production.
+A sound solution stably captures affected IDs, uses appropriate locking/isolation, and UPDATEs **the exact same set** snapshotted. DBMS-specific SQL like CTEs, temp tables, or mutation statements returning affected rows/values can be used after verifying syntax, concurrency semantics, and rollback on the production DBMS.
 
-### 18.4. Hai hệ lịch sử không tự hợp nhất
+### 18.4. Two History Systems Do Not Merge Automatically
 
-Nếu managed updates được ghi vào `products_AUD` còn bulk updates vào `product_price_change_log`, ứng dụng có hai nguồn history. Một UI cần timeline thống nhất phải có chiến lược hợp nhất, sắp xếp, correlation IDs và semantics tương thích. Không gọi mọi event trong custom log là “Envers revision”.
+If managed updates go into `products_AUD` while bulk updates go into `product_price_change_log`, the application has two history sources. Any UI needing a unified timeline needs a clear merging, ordering, correlation ID, and compatibility strategy. Do not call events in a custom log "Envers revisions".
 
-## 19. Vì sao không nên INSERT thẳng vào products_AUD?
+## 19. Why Should You Not `INSERT` Directly into `products_AUD`?
 
-Một giải pháp tưởng đơn giản:
+A deceptively simple idea:
 
 ~~~sql
--- KHÔNG dùng như một giải pháp audit production không qua kiểm chứng.
+-- DO NOT use as an unverified production audit solution.
 insert into products_AUD (id, REV, REVTYPE, price, ...)
 values (...);
 ~~~
 
-Rủi ro vì Envers quản lý nhiều thứ hơn một row history:
+This is risky because Envers manages much more than a history row:
 
-- Revision metadata và sequence/identifier allocation.
-- Revision type ADD/MOD/DEL.
-- Audit fields và relationship mappings.
-- Custom revision entity/listeners chứa actor.
-- Modified flags nếu bật.
-- Audit primary keys và foreign keys.
-- Default/Validity audit strategy.
-- Hiệu lực của các audit rows theo revision.
-- Nhiều audited entities thay đổi trong một transaction.
+- Revision metadata and sequence/identifier allocation.
+- `ADD`/`MOD`/`DEL` revision types.
+- Audit fields and relationship mappings.
+- Custom revision entities/listeners holding actor.
+- Modified flags if enabled.
+- Audit primary keys and foreign keys.
+- Default/Validity audit strategy invariants.
+- Audit row validity across revisions.
+- Multiple audited entities changed in one transaction.
 
-### 19.1. DefaultAuditStrategy
+### 19.1. `DefaultAuditStrategy`
 
-Envers thường truy vấn trạng thái tại revision bằng audit row gần nhất phù hợp. Nếu INSERT một row sai revision hoặc thiếu field, kết quả “as-of revision” có thể trả state sai hoặc không còn phù hợp với entity mapping.
+Envers typically queries state at a revision using the latest matching audit row. Inserting a row with the wrong revision or missing fields can cause "as-of revision" queries to return wrong state or fail entity mapping.
 
-### 19.2. ValidityAuditStrategy
+### 19.2. `ValidityAuditStrategy`
 
-Với `ValidityAuditStrategy`, Envers có thể quản lý thông tin điểm bắt đầu và kết thúc hiệu lực revision, ví dụ một cột `REVEND` tùy cấu hình. Khi tạo revision mới, dữ liệu hiệu lực của revision cũ có thể phải được cập nhật.
+With `ValidityAuditStrategy`, Envers manages revision start and end validity, e.g., via a `REVEND` column depending on config. Creating a new revision requires updating the previous revision's validity end.
 
-Nếu chỉ INSERT một audit row mới mà không cập nhật end revision của row trước, các khoảng hiệu lực có thể bị chồng lấp hoặc hỏng. Các queries của Envers sẽ không còn diễn giải timeline chính xác.
+Simply INSERTing a new audit row without closing the prior row's end revision causes overlapping or broken validity intervals. Envers queries will no longer interpret the timeline accurately.
 
-### 19.3. Custom revision metadata
+### 19.3. Custom Revision Metadata
 
-Ví dụ:
+Example:
 
 ~~~java
 @RevisionEntity(MyRevisionListener.class)
 public class MyRevisionEntity {
-    // Revision fields và metadata.
+    // Revision fields and metadata.
 }
 ~~~
 
-Custom listener có thể lưu actor từ security context của application. Một SQL script ngoài JVM không có listener context ấy và không thể tự biết actor nghiệp vụ.
+A custom listener can store the actor from the application's security context. An SQL script outside the JVM lacks that listener context and cannot automatically know the business actor.
 
-**Nếu buộc phải tích hợp direct SQL với Envers schema, đó phải là một integration được thiết kế và kiểm thử theo implementation/version cụ thể**, không phải một INSERT vá lỗi. Thông thường audit table riêng, trigger hoặc CDC có hợp đồng rõ ràng dễ vận hành hơn.
+**If direct SQL must integrate with an Envers schema, it must be a specifically engineered and tested integration for that exact implementation/version**, not a quick-fix INSERT. Usually a separate audit table, trigger, or CDC with a clean contract is easier to operate safely.
 
-## 20. Cách 3 — database triggers để quan sát mọi DML
+## 20. Option 3 — Database Triggers to Observe All DML
 
-Khi có nhiều writers cùng sửa một bảng, database trigger có thể ghi audit bất kể lệnh đến từ Hibernate hay JDBC:
+When multiple writers modify the same table, database triggers can write audits whether commands come from Hibernate or JDBC:
 
 ~~~mermaid
 flowchart TD
     W1["Hibernate managed/bulk"] --> DB[("products")]
-    W2["JDBC hoặc legacy app"] --> DB
+    W2["JDBC or legacy app"] --> DB
     W3["DBA scripts"] --> DB
     DB --> TR["Database trigger"]
-    TR --> H[("History table do DB quản lý")]
+    TR --> H[("DB-managed history table")]
 ~~~
 
-Nếu trigger ghi trong cùng database transaction, khi transaction rollback, history write cũng rollback theo DB semantics.
+If the trigger writes inside the same database transaction, when the transaction rolls back, the history write rolls back per DB semantics.
 
-**Ưu điểm:** bao phủ nhiều write paths hơn Envers; có thể ghi OLD/NEW row values tại DB layer.
+**Advantages:** covers more write paths than Envers; can capture OLD/NEW row values at the DB layer.
 
-**Giới hạn:**
+**Limitations:**
 
-- Cú pháp và behavior phụ thuộc DBMS.
-- Mọi row update có thể tăng write latency.
-- Actor ứng dụng không tự có trong DB session.
-- Connection pool có thể làm session context rò rỉ nếu không reset.
-- Triggers phải được version hóa và kiểm thử.
-- Có thể gây recursion, locking hoặc maintenance complexity.
-- Không tự tạo Envers-compatible revision history.
+- Syntax and behavior depend on the DBMS.
+- Every row update can add write latency.
+- Application actor is not automatically present in the DB session.
+- Connection pools can leak session context if not reset.
+- Triggers must be version-controlled and tested.
+- Can introduce recursion, locking, or maintenance complexity.
+- Does not automatically generate Envers-compatible revision history.
 
-Nếu Envers và trigger cùng ghi hai hệ lịch sử, một managed update có thể xuất hiện ở cả hai. Cần quy tắc deduplication và source-of-truth nếu nghiệp vụ muốn kết quả thống nhất.
+If both Envers and triggers maintain two history systems, one managed update may appear in both. Define deduplication and source-of-truth rules if the business expects unified output.
 
-### 20.1. Actor và correlation ID
+### 20.1. Actor and Correlation ID
 
-Để biết ai sửa, database user dùng chung cho cả ứng dụng thường không đủ. Có thể truyền một trusted actor/operation ID vào DB transaction context theo cơ chế DBMS, nhưng phải:
+To know who edited, a shared database user for the entire app is usually insufficient. You can pass a trusted actor/operation ID into DB transaction context via DBMS mechanisms, provided you:
 
-- Lấy actor từ authenticated server context.
-- Không nhận raw actor tùy ý từ client.
-- Reset session variables khi trả JDBC connection về pool.
-- Đặt policy riêng cho background jobs và DBA actions.
+- Obtain the actor from authenticated server context.
+- Never accept raw arbitrary actors from clients.
+- Reset session variables before returning JDBC connections to the pool.
+- Define clear policies for background jobs and DBA actions.
 
-## 21. Cách 4 — Change Data Capture (CDC)
+## 21. Option 4 — Change Data Capture (CDC)
 
-CDC quan sát database transaction log (ví dụ PostgreSQL WAL hoặc MySQL binlog) để sinh change events.
+CDC reads the database transaction log (e.g., PostgreSQL WAL or MySQL binlog) to emit change events.
 
 ~~~mermaid
 flowchart LR
@@ -1035,38 +1035,38 @@ flowchart LR
     STREAM --> AUDIT["Audit processing"]
 ~~~
 
-CDC có thể quan sát những committed row changes dù writer không dùng Hibernate Envers.
+CDC can observe committed row changes even when writers do not use Hibernate Envers.
 
-**Tuy nhiên CDC không đồng nghĩa Envers:**
+**However, CDC is not equivalent to Envers:**
 
-- Thường bất đồng bộ và có độ trễ.
-- Một raw change event không mặc định chứa business reason/actor.
-- Có thể cần snapshot/backfill cho dữ liệu trước khi bật CDC.
-- Event delivery cần xử lý duplicate/retry.
-- Schema evolution và connector downtime cần quản lý.
-- Không tự ghi `REVINFO`/`_AUD` theo Envers semantics.
-- Nếu log retention không đủ trong outage, có nguy cơ thiếu events.
+- Usually asynchronous with lag.
+- A raw change event does not by default carry business reason/actor.
+- May require snapshots/backfills for data predating CDC enablement.
+- Event delivery must handle duplicates/retries.
+- Schema evolution and connector downtime require management.
+- Does not automatically write `REVINFO`/`_AUD` under Envers semantics.
+- If log retention is too short during an outage, events can be lost.
 
-CDC phù hợp khi yêu cầu là **capture mọi database changes**, không chỉ những entity events trong một JVM.
+CDC fits when the requirement is **capturing all database changes**, not just entity events within one JVM.
 
-## 22. Cách 5 — transactional outbox và domain audit events
+## 22. Option 5 — Transactional Outbox and Domain Audit Events
 
-Đối với audit ở cấp nghiệp vụ, có thể ghi event cùng transaction dữ liệu:
+For business-level auditing, events can be written in the same data transaction:
 
 ~~~text
 Transaction:
-    UPDATE products theo use case
+    UPDATE products per use case
     INSERT outbox(event_id, actor, reason, affected_ids, payload)
     COMMIT
 
-Sau commit:
-    Publisher/CDC đọc outbox
-    Consumer idempotent lưu audit event
+After commit:
+    Publisher/CDC reads outbox
+    Idempotent consumer stores audit event
 ~~~
 
-Lợi ích là event có thể diễn đạt lý do: “áp dụng campaign giảm giá”, “phê duyệt điều chỉnh tồn kho”, “backfill dữ liệu”.
+The benefit is expressing intent: "apply discount campaign", "approve inventory adjustment", "data backfill".
 
-Nhưng một event chỉ ghi:
+Still, an event recording only:
 
 ~~~json
 {
@@ -1076,28 +1076,28 @@ Nhưng một event chỉ ghi:
 }
 ~~~
 
-không đủ để tái tạo **before/after price của từng Product** nếu đó là yêu cầu. Nếu cần per-row history, outbox/audit payload hoặc một bảng staging phải lưu những thông tin đó.
+is not enough to reconstruct **before/after prices of each Product** if that is required. If per-row history is needed, the outbox/audit payload or a staging table must store those details.
 
-Outbox cũng không tự capture SQL được DBA chạy bên ngoài ứng dụng. Nó chỉ bao phủ những write paths được lập trình để ghi outbox events.
+Outbox also does not automatically capture SQL run by DBAs outside the application. It covers only write paths programmed to emit outbox events.
 
-## 23. Chọn giải pháp theo yêu cầu
+## 23. Choosing a Solution by Requirement
 
-| Yêu cầu | Chiến lược phù hợp | Rủi ro phải kiểm soát |
+| Requirement | Suitable Strategy | Risks to Control |
 | --- | --- | --- |
-| Envers `AuditReader` phải cho lịch sử entity đầy đủ | Managed entity operations | Performance, large sessions, transaction size |
-| Vài trăm/thousands entities cần Envers per-row revision | Managed updates + batching/chunking | Memory và commit boundaries |
-| Hàng triệu rows, cần before/after từng row | Bulk SQL + transactional audit log | Concurrency, stable IDs, atomicity |
-| Bất kỳ writer nào vào DB cũng phải được audit | DB trigger hoặc CDC | Actor, schema, latency, cluster operations |
-| Cần reason/actor/correlation ID | Domain audit events hoặc outbox | Event completeness và idempotency |
-| Chỉ cần biết một batch đã chạy | Batch operation log | Không có per-entity history |
-| Muốn một timeline duy nhất từ nhiều cơ chế | Audit aggregation layer có hợp đồng rõ | Dedupe, ordering, source-of-truth |
-| Cần ràng buộc DB luôn đúng | PK/FK/UNIQUE/CHECK + transactions | Không tự tạo Envers history |
+| Envers `AuditReader` must give full entity history | Managed entity operations | Performance, large sessions, transaction size |
+| Hundreds/thousands of entities need Envers per-row revisions | Managed updates + batching/chunking | Memory and commit boundaries |
+| Millions of rows, need per-row before/after | Bulk SQL + transactional audit log | Concurrency, stable IDs, atomicity |
+| Any DB writer must be audited | DB triggers or CDC | Actor, schema, latency, cluster operations |
+| Need reason/actor/correlation ID | Domain audit events or outbox | Event completeness and idempotency |
+| Only need to know a batch ran | Batch operation log | No per-entity history |
+| Want one unified timeline across mechanisms | Audit aggregation layer with clear contract | Deduplication, ordering, source of truth |
+| Need DB constraints always enforced | PK/FK/UNIQUE/CHECK + transactions | Does not create Envers history automatically |
 
-Điểm lựa chọn đầu tiên không phải “công nghệ nào nhanh nhất?” mà là: **phải chứng minh những gì về dữ liệu đã thay đổi?**
+The first choice question is not "which technology is fastest?" but: **what must be proven about the data that changed?**
 
-## 24. Phát hiện khoảng trống giữa lịch sử Envers và database
+## 24. Detecting Gaps Between Envers History and the Database
 
-Một bước reconciliation có thể so sánh current state với latest audited state của entity.
+A reconciliation step can compare current state with an entity's latest audited state.
 
 ~~~java
 AuditReader reader =
@@ -1116,73 +1116,73 @@ if (!revisions.isEmpty()) {
     Product current =
             em.find(Product.class, productId);
 
-    // Đối chiếu audited fields phù hợp.
-    // Cần hiểu chính sách xóa và concurrent writes.
+    // Compare appropriate audited fields.
+    // Account for deletion policy and concurrent writes.
 }
 ~~~
 
-### 24.1. Giới hạn của reconciliation
+### 24.1. Limitations of Reconciliation
 
-- Entity có thể đã bị xóa hợp lệ với DEL revision.
-- Field `@NotAudited` không nên dùng để kết luận audit mismatch.
-- Current object trong L1 có thể stale.
-- Concurrent transactions khiến hai nguồn được đọc ở thời điểm khác nhau.
-- Lazy associations/relations có cách audit riêng.
-- **Nếu dữ liệu từng đi 100 → 130 → 100 bằng direct SQL, current state vẫn bằng latest audited state, nhưng hai transitions đã mất.**
+- An entity may have been validly deleted with a DEL revision.
+- `@NotAudited` fields must not be used to declare an audit mismatch.
+- Current objects in L1 may be stale.
+- Concurrent transactions cause two sources to be read at different points.
+- Lazy associations/relations have their own audit rules.
+- **If data went 100 → 130 → 100 via direct SQL, current state still matches latest audited state, yet two transitions were lost.**
 
-Vì vậy reconciliation là công cụ phát hiện một số sai lệch, **không thể chứng minh toàn bộ lịch sử đã được ghi hoặc tái tạo quá khứ bị thiếu**.
+Thus reconciliation detects certain discrepancies, **without proving full history was captured or recovering missing history**.
 
-### 24.2. Có nên tạo “revision bù”?
+### 24.2. Should You Create "Compensating Revisions"?
 
-Nếu thiếu lịch sử từ một thao tác đã xảy ra, ứng dụng có thể tạo một reconciliation note hoặc audit event **ở thời điểm phát hiện** với mức độ chắc chắn thích hợp.
+If history is missing from an action that already happened, the application can write a reconciliation note or audit event **at detection time** with appropriate confidence metadata.
 
-Không nên giả mạo một Envers revision cũ với timestamps/actor/values mà hệ thống không còn biết. Một event mới mô tả sự cố audit không thay thế được chuỗi thực tế đã mất.
+Do not forge an old Envers revision with timestamps/actors/values the system no longer knows. A new event documenting an audit gap cannot replace the lost actual sequence.
 
-## 25. Quan sát và vận hành
+## 25. Observability and Operations
 
-### 25.1. Hibernate SQL logging
+### 25.1. Hibernate SQL Logging
 
-Trong dev/test:
+In dev/test:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 ~~~
 
-Có thể kiểm tra SQL đối với `products` và audit tables. Managed updates thường phát thêm audit-related DML, còn bulk mutations không tạo per-entity audit inserts.
+You can inspect SQL against `products` and audit tables. Managed updates typically emit extra audit-related DML, while bulk mutations emit no per-entity audit inserts.
 
-Tuy nhiên log ở Hibernate **không thấy** SQL do DBA hoặc ứng dụng khác chạy. Với yêu cầu audit toàn hệ thống, cần database-level observability.
+However, Hibernate logs **do not see** SQL run by DBAs or other apps. For system-wide audit requirements, database-level observability is required.
 
-### 25.2. Metrics và logging khác
+### 25.2. Metrics and Other Logging
 
-Có thể theo dõi:
+Monitor:
 
-- Số rows bị bulk updates/deletes theo operation.
-- Số audit rows sinh tương ứng ở cơ chế đã chọn.
+- Rows affected by bulk updates/deletes per operation.
+- Corresponding audit rows generated by the chosen mechanism.
 - Operation/correlation IDs.
-- Database audit logs hoặc trigger metrics.
-- CDC connector lag và health.
-- Outbox retry/dead-letter queue.
-- Sự khác biệt giữa current state và audited state trong reconciliation.
+- Database audit logs or trigger metrics.
+- CDC connector lag and health.
+- Outbox retry/dead-letter queues.
+- Discrepancies between current state and audited state in reconciliation.
 
-Không dựa vào số lượng audit rows bằng số lượng SQL statements. Một statement có thể đổi hàng nghìn rows, và một revision có thể chứa nhiều audited entity changes.
+Do not assume audit row count equals SQL statement count. One statement can alter thousands of rows, and one revision can cover multiple audited entity changes.
 
-### 25.3. Bảo vệ dữ liệu lịch sử
+### 25.3. Protecting Historical Data
 
-Envers lưu lịch sử nhưng không mặc định cung cấp tính **tamper-proof**:
+Envers stores history, yet does not provide **tamper-proof** guarantees by default:
 
-- DBA có quyền cao có thể sửa/xóa bảng history.
-- Bảng audit có thể chứa thông tin cá nhân/tài chính.
-- Cần retention, encryption, access controls và backup thích hợp.
-- Nếu bắt buộc chống chỉnh sửa, cân nhắc lưu log bất biến, ký/đối chiếu dữ liệu hoặc hạ tầng chuyên dụng phù hợp.
-- Nếu cần xóa dữ liệu theo chính sách bảo mật/riêng tư, phải xét cả audit tables và downstream copies.
+- Privileged DBAs can edit/delete history tables.
+- Audit tables can contain personal/financial data.
+- Appropriate retention, encryption, access controls, and backups are needed.
+- If tamper-resistance is mandatory, consider immutable log storage, signing/reconciliation, or specialized infrastructure.
+- If data must be erased under security/privacy policies, include audit tables and downstream copies.
 
-Không tuyên bố hệ thống đáp ứng compliance chỉ vì entity có `@Audited`.
+Never claim a system is compliant merely because entities have `@Audited`.
 
-## 26. Kiểm thử đường ghi được audit
+## 26. Testing Audited Write Paths
 
-Một unit test trên entity class không chứng minh Envers listeners thực sự ghi DB. Cần integration tests với Hibernate Envers, datasource và transaction boundaries thật.
+A unit test on an entity class does not prove Envers listeners actually write to the DB. You need integration tests with real Hibernate Envers, datasource, and transaction boundaries.
 
-### 26.1. Baseline: managed INSERT và UPDATE
+### 26.1. Baseline: Managed INSERT and UPDATE
 
 ~~~java
 // Transaction A:
@@ -1203,12 +1203,12 @@ product.changePrice(new BigDecimal("120.00"));
 AuditReader reader = AuditReaderFactory.get(em);
 List<Number> revisions =
         reader.getRevisions(Product.class, 42L);
-// Mong đợi có ADD và MOD revisions tương ứng.
+// Expect ADD and MOD revisions accordingly.
 ~~~
 
-Ví dụ là pseudo-flow; mã factory `Product.create` và transaction setup phải được dự án thực thi. Dùng EntityManager mới theo các bước để quan sát state đã commit.
+The example is pseudo-flow; the `Product.create` factory and transaction setup must be implemented in the project. Use a fresh EntityManager across steps to observe committed state.
 
-### 26.2. Bulk UPDATE: DB đổi, revision count không đổi
+### 26.2. Bulk UPDATE: DB Changes, Revision Count Unchanged
 
 ~~~java
 // Transaction D:
@@ -1220,7 +1220,7 @@ int affected = em.createQuery(
     .executeUpdate();
 // Commit D.
 
-// Transaction E, EntityManager mới:
+// Transaction E, fresh EntityManager:
 Product current =
         em.find(Product.class, 42L);
 
@@ -1229,17 +1229,17 @@ List<Number> laterRevisions =
             .getRevisions(Product.class, 42L);
 ~~~
 
-Nếu không có audit mechanism bổ sung:
+Without an extra audit mechanism:
 
-- `current.getPrice()` là 150.
-- Revision list không có revision mới do bulk UPDATE.
-- Latest historical value có thể vẫn là 120.
+- `current.getPrice()` is 150.
+- The revision list has no new revision from the bulk UPDATE.
+- The latest historical value remains 120.
 
-Đây là minh chứng trực tiếp cho giới hạn, tốt hơn chỉ quan sát SQL logs.
+This is a direct demonstration of the limitation, better than merely reading SQL logs.
 
 ### 26.3. Native SQL
 
-Lặp lại với:
+Repeat with:
 
 ~~~java
 em.createNativeQuery(
@@ -1250,7 +1250,7 @@ em.createNativeQuery(
     .executeUpdate();
 ~~~
 
-Kiểm tra database state đổi, còn Envers revisions không tăng vì chính câu SQL này.
+Verify database state changes while Envers revisions do not increase for this SQL statement.
 
 ### 26.4. Bulk DELETE
 
@@ -1262,86 +1262,86 @@ em.createQuery(
     .executeUpdate();
 ~~~
 
-Kiểm tra:
+Check:
 
-- Row bị xóa từ table gốc.
-- Không có Envers DEL revision do bulk DELETE.
-- AuditReader trả trạng thái as-of thế nào.
-- FK/cascade behavior ở DB.
+- Row is deleted from the base table.
+- No Envers DEL revision from the bulk DELETE.
+- What state `AuditReader` returns as-of.
+- DB FK/cascade behavior.
 
-Không chạy test trên database dùng chung hoặc có dữ liệu thật.
+Never run tests on shared databases or real production data.
 
-### 26.5. Test concurrency và L1
+### 26.5. Testing Concurrency and L1
 
-- Load Product trong EntityManager A.
-- Chạy bulk UPDATE ở transaction khác.
-- Đọc lại A để quan sát stale state.
-- Kiểm tra `@Version`, conflicts và flush/clear behavior.
-- Đảm bảo mỗi transaction dùng context phù hợp.
-- Dùng barriers/latches để điều phối thay vì `Thread.sleep` tùy thời gian.
+- Load Product in EntityManager A.
+- Run bulk UPDATE in another transaction.
+- Re-read in A to observe stale state.
+- Test `@Version`, conflicts, and flush/clear behavior.
+- Ensure each transaction uses an appropriate context.
+- Use barriers/latches to coordinate rather than timing-sensitive `Thread.sleep`.
 
-### 26.6. Test custom bulk audit/triggers/CDC
+### 26.6. Testing Custom Bulk Audit/Triggers/CDC
 
-Nếu đã thiết kế cơ chế audit thay thế, kiểm tra:
+If an alternative audit mechanism is built, verify:
 
-1. Every affected row có audit record theo contract.
-2. Before/after values là giá trị thật.
-3. Actor và operation ID đáng tin cậy.
-4. Rollback không để lại history giả.
-5. Retry không tạo duplicate logical events.
-6. Concurrent writers không làm audit mất hoặc thừa rows.
-7. Bulk DELETE và DB cascades có lịch sử đầy đủ.
-8. Schema evolution không làm history reader hỏng.
-9. Audit retention/access control phù hợp.
-10. CDC lag/outbox retries được theo dõi.
+1. Every affected row gets an audit record per contract.
+2. Before/after values are genuine.
+3. Actor and operation ID are reliable.
+4. Rollbacks leave no fake history behind.
+5. Retries do not create duplicate logical events.
+6. Concurrent writers neither lose nor duplicate audit rows.
+7. Bulk DELETE and DB cascades have complete history.
+8. Schema evolution does not break history readers.
+9. Audit retention/access control is appropriate.
+10. CDC lag/outbox retries are monitored.
 
-## 27. Những hiểu nhầm phổ biến
+## 27. Common Misconceptions
 
-| Nhận định | Vì sao sai? |
+| Claim | Why Is It Wrong? |
 | --- | --- |
-| “Có `@Audited` là mọi SQL đều được audit” | Annotation áp lên ORM lifecycle events, không phải SQL ngoài Envers |
-| “HQL UPDATE của Hibernate vẫn gọi Envers” | Bulk HQL bypass per-entity events |
-| “CriteriaUpdate type-safe nên có @PreUpdate” | Query-building type safety không thay event semantics |
-| “@Modifying(clearAutomatically=true) sửa lịch sử” | Chỉ giúp tránh managed state stale |
-| “Flush trước bulk sẽ audit bulk” | Flush audit pending managed changes, không audit SQL mutation kế tiếp |
-| “Refresh sau bulk sẽ tạo revision” | Refresh đọc state, không tái tạo sự kiện quá khứ |
-| “update versioned nghĩa là Envers được gọi” | Version increment không phải audit revision |
-| “DB ON DELETE CASCADE sinh DEL revision cho children” | Database cascade không phát Hibernate entity events |
-| “Có cache invalidation nên Envers cũng xử lý” | Cache và audit là hai cơ chế khác |
-| “Một revision cuối đủ để suy lại mọi thay đổi” | Không có old/new transition records thì không tái tạo được |
-| “Tự INSERT một row vào _AUD là đủ” | Revision strategy, metadata và relations phức tạp |
-| “Latest audited state bằng live state nghĩa là không thiếu gì” | Nhiều transitions có thể đã xảy ra rồi quay về giá cũ |
-| “CDC luôn có actor nghiệp vụ” | Raw DB changes không tự biết authenticated app user |
-| “Audit log nằm trong DB thì bất biến” | Quyền cao có thể sửa/xóa nếu không có bảo vệ riêng |
+| "With `@Audited`, all SQL is audited" | Annotation applies to ORM lifecycle events, not SQL outside Envers |
+| "Hibernate HQL UPDATE still calls Envers" | Bulk HQL bypasses per-entity events |
+| "`CriteriaUpdate` is type-safe so `@PreUpdate` runs" | Query-building type safety does not alter event semantics |
+| "`@Modifying(clearAutomatically=true)` fixes history" | Only helps prevent stale managed state |
+| "Flushing before bulk audits the bulk query" | Flush audits pending managed changes, not the subsequent bulk SQL mutation |
+| "Refreshing after bulk creates a revision" | Refresh reads state; it does not recreate past events |
+| "`update versioned` means Envers is invoked" | Version increment is not an audit revision |
+| "DB `ON DELETE CASCADE` creates DEL revisions for children" | Database cascades do not emit Hibernate entity events |
+| "Cache invalidation means Envers also handles it" | Caching and auditing are two separate mechanisms |
+| "One final revision is enough to deduce all edits" | Without old/new transition records, edits cannot be reconstructed |
+| "Just INSERTing a row into `_AUD` manually is enough" | Revision strategy, metadata, and relationships are complex |
+| "Latest audited state equals live state means nothing is missing" | Multiple transitions could have occurred and reverted to the old price |
+| "CDC always has business actors" | Raw DB changes do not automatically know authenticated app users |
+| "An audit log inside the DB is immutable" | High-privilege accounts can edit/delete without dedicated protections |
 
-## 28. Quy trình chọn write path an toàn
+## 28. Safe Process for Choosing a Write Path
 
-1. **Xác định entity/table có lịch sử cần bảo toàn.**
-2. **Làm rõ granularity:** mỗi entity revision, mỗi DB row change hay một business operation.
-3. **Kiểm tra API mutation:** managed entity hay bulk/native SQL.
-4. **Nếu bắt buộc AuditReader history đầy đủ, ưu tiên managed updates.**
-5. **Nếu cần bulk hiệu năng cao, thiết kế transactional audit table hoặc cơ chế DB-level capture.**
-6. **Đảm bảo before/after state và affected IDs được xác định ổn định dưới concurrency.**
-7. **Không tự INSERT vào _AUD nếu chưa có integration được kiểm thử sâu.**
-8. **Phân biệt cache invalidation, optimistic versioning và audit.**
-9. **Xử lý stale Persistence Context sau bulk DML.**
-10. **Bổ sung DB constraints cho invariants không thể chỉ dựa vào ORM listeners.**
-11. **Giữ actor/reason/operation ID theo nguồn đáng tin cậy.**
-12. **Quy định các đường ghi từ DBA, ETL, migration và external services.**
-13. **Tạo integration tests chứng minh cả database changes và history records.**
-14. **Quan sát gaps, CDC lag, audit storage và quyền truy cập.**
-15. **Đánh giá retention, privacy và khả năng chống chỉnh sửa của history.**
+1. **Identify entities/tables whose history must be preserved.**
+2. **Clarify granularity:** per-entity revision, per-DB-row change, or per-business-operation.
+3. **Inspect mutation API:** managed entity vs. bulk/native SQL.
+4. **If full `AuditReader` history is mandatory, prefer managed updates.**
+5. **If high-throughput bulk is needed, design a transactional audit table or DB-level capture.**
+6. **Ensure before/after state and affected IDs are captured stably under concurrency.**
+7. **Do not manually INSERT into `_AUD` without deeply tested integration.**
+8. **Distinguish cache invalidation, optimistic versioning, and auditing.**
+9. **Handle stale Persistence Contexts after bulk DML.**
+10. **Add DB constraints for invariants that cannot rely on ORM listeners alone.**
+11. **Source actor/reason/operation ID from trusted authorities.**
+12. **Govern write paths from DBAs, ETL, migrations, and external services.**
+13. **Write integration tests proving both database changes and history records.**
+14. **Monitor gaps, CDC lag, audit storage, and access control.**
+15. **Evaluate retention, privacy, and tamper resistance of history.**
 
-## 29. Bài tập thực hành
+## 29. Practice Exercises
 
-### Bài 1 — So sánh hai cách đổi giá
+### Exercise 1 — Comparing Two Ways to Change Price
 
 ~~~java
 Product p = em.find(Product.class, 42L);
 p.changePrice(new BigDecimal("150.00"));
 ~~~
 
-và:
+and:
 
 ~~~java
 em.createQuery(
@@ -1352,61 +1352,61 @@ em.createQuery(
     .executeUpdate();
 ~~~
 
-Đường nào có thể tạo Envers MOD revision và tại sao?
+Which path can create an Envers MOD revision and why?
 
-### Bài 2 — Khoảng trống lịch sử
+### Exercise 2 — History Gap
 
-Product có giá 100 ở REV 10. Bulk UPDATE đặt giá 130. Sau đó một managed UPDATE đặt giá 140 ở REV 12. AuditReader có thể hiển thị những giá nào? Vì sao giá 130 bị thiếu?
+Product had price 100 at REV 10. A bulk UPDATE sets price to 130. Later a managed UPDATE sets price to 140 at REV 12. Which prices can `AuditReader` display? Why is 130 missing?
 
-### Bài 3 — Bulk DELETE
+### Exercise 3 — Bulk DELETE
 
-Một Spring Data repository dùng `@Modifying @Query("delete from Product ...")`. Cần kiểm tra gì nếu nghiệp vụ yêu cầu biết chính xác ai đã xóa từng Product?
+A Spring Data repository uses `@Modifying @Query("delete from Product ...")`. What must be checked if the business requires knowing who deleted each Product?
 
-### Bài 4 — Stale state
+### Exercise 4 — Stale State
 
-Một EntityManager load Product giá 100, bulk UPDATE đặt DB giá 120, rồi Java đọc lại `product.getPrice()`. Vì sao có thể vẫn nhận 100? `clear()` giải quyết vấn đề gì và có giải quyết audit không?
+An EntityManager loads Product priced at 100, a bulk UPDATE sets DB price to 120, then Java reads `product.getPrice()`. Why might it still return 100? What does `clear()` solve, and does it solve auditing?
 
-### Bài 5 — Optimistic locking
+### Exercise 5 — Optimistic Locking
 
-Một HQL `update versioned Product ...` có thể thay đổi version. Nó có đồng nghĩa Envers có MOD revision không? Vì sao?
+An HQL `update versioned Product ...` can change version. Does that imply Envers gets a MOD revision? Why or why not?
 
-### Bài 6 — Triggers
+### Exercise 6 — Triggers
 
-Ba ứng dụng cùng sửa bảng products, chỉ một ứng dụng dùng Hibernate. Nếu mọi UPDATE cần được log, hãy so sánh Envers với database trigger và nêu vấn đề actor/trust.
+Three applications edit the `products` table, only one using Hibernate. If every UPDATE must be logged, compare Envers with database triggers and discuss actor/trust issues.
 
-### Bài 7 — CDC
+### Exercise 7 — CDC
 
-CDC nhận transaction log từ DB. Nó có thể phát hiện DBA SQL changes không? Vì sao một raw CDC event chưa chắc ghi được business reason?
+CDC reads the transaction log from the DB. Can it detect DBA SQL changes? Why might a raw CDC event fail to record business reasons?
 
-### Bài 8 — Bảng audit riêng
+### Exercise 8 — Dedicated Audit Table
 
-Thiết kế bulk price update với bảng `product_price_change_log`. Làm thế nào đảm bảo tập IDs được UPDATE bằng đúng tập đã chụp old values trong một transaction có concurrent writers?
+Design a bulk price update with table `product_price_change_log`. How do you ensure the set of UPDATED IDs matches the exact set whose old values were captured inside a transaction with concurrent writers?
 
-### Bài 9 — Tự ghi products_AUD
+### Exercise 9 — Writing `products_AUD` Manually
 
-Vì sao không nên tự INSERT dòng `products_AUD` chỉ có `REV` và price? Khi bật ValidityAuditStrategy, cần chú ý thêm những hiệu lực nào?
+Why should you not manually INSERT a `products_AUD` row with only `REV` and price? When `ValidityAuditStrategy` is enabled, what extra validity details matter?
 
-### Bài 10 — Reconciliation
+### Exercise 10 — Reconciliation
 
-Latest audited price bằng current price. Có đủ chứng minh không thiếu revision không? Hãy cho ví dụ giá thay đổi rồi quay về giá ban đầu qua direct SQL.
+Latest audited price equals current price. Is that enough to prove no revision is missing? Give an example where price changed and returned to the original price via direct SQL.
 
-### Bài 11 — Audit completeness test
+### Exercise 11 — Audit Completeness Test
 
-Mô tả một integration test tạo Product bằng ORM, bulk UPDATE bằng HQL và sau đó kiểm tra cả bảng dữ liệu gốc lẫn `AuditReader.getRevisions`. Expected results là gì?
+Describe an integration test creating a Product via ORM, bulk UPDATing via HQL, and checking both the base table and `AuditReader.getRevisions`. What are expected results?
 
-### Bài 12 — Đánh đổi hiệu năng
+### Exercise 12 — Performance Trade-Off
 
-Một job cần đổi giá hàng triệu Products. Nếu bắt buộc Envers history cho từng entity, có thể tối ưu managed updates bằng những cơ chế nào? Nếu chuyển sang bulk SQL, những yêu cầu audit mới nào phải thực hiện rõ ràng?
+A job must update prices of millions of Products. If per-entity Envers history is mandatory, what mechanisms optimize managed updates? If switching to bulk SQL, which new audit requirements must be explicitly implemented?
 
-**Gợi ý:** (1) managed event path; (2) 100 và 140, không có 130; (3) DEL revision hoặc audit thay thế; (4) L1 stale, clear không retroactive audit; (5) khác nhau; (6) trigger thấy mọi DB writes, actor cần enrichment; (7) được nhưng không tự có lý do nghiệp vụ; (8) stable staging/lock/isolation; (9) revision metadata/validity ranges; (10) 100 → 130 → 100; (11) live state đổi, Envers revision count không đổi; (12) batching/chunking hoặc transactional explicit audit.
+**Hints:** (1) managed event path; (2) 100 and 140, no 130; (3) DEL revision or alternative audit; (4) stale L1, clear does not retroactively audit; (5) distinct mechanisms; (6) triggers see all DB writes, actor needs enrichment; (7) yes, yet lacks business reason automatically; (8) stable staging/locking/isolation; (9) revision metadata/validity ranges; (10) 100 → 130 → 100; (11) live state changed, Envers revision count unchanged; (12) batching/chunking or explicit transactional audit.
 
-## 30. Tài liệu tham khảo
+## 30. References
 
-- [Hibernate ORM 6.6 User Guide — Envers](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#envers): audited entities, revision metadata, audit strategies và queries.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): bulk DML, persistence context, entity lifecycle, flushing và versioning.
-- [Hibernate ORM 6.6 HQL Reference](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html): UPDATE/DELETE mutation queries và extension `update versioned`.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): JPQL bulk operations, CriteriaUpdate/Delete, lifecycle callbacks và optimistic locking.
-- [Spring Data JPA Reference — Modifying Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html): `@Modifying`, flushAutomatically và clearAutomatically.
-- [Debezium Documentation](https://debezium.io/documentation/): CDC từ transaction logs và event-stream processing.
+- [Hibernate ORM 6.6 User Guide — Envers](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#envers): audited entities, revision metadata, audit strategies, and queries.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): bulk DML, persistence context, entity lifecycle, flushing, and versioning.
+- [Hibernate ORM 6.6 HQL Reference](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html): UPDATE/DELETE mutation queries and `update versioned` extension.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): JPQL bulk operations, CriteriaUpdate/Delete, lifecycle callbacks, and optimistic locking.
+- [Spring Data JPA Reference — Modifying Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html): `@Modifying`, `flushAutomatically`, and `clearAutomatically`.
+- [Debezium Documentation](https://debezium.io/documentation/): CDC from transaction logs and event-stream processing.
 
-**Kết luận:** Envers ghi lịch sử qua **audited entity lifecycle events**, không tự thu thập mọi thay đổi trong database. Bulk HQL/JPQL/Criteria DML, native SQL, JDBC và external writers có thể cập nhật hoặc xóa rows mà không có ADD/MOD/DEL revisions; chúng cũng có thể bỏ qua callbacks, validation và optimistic checks, đồng thời làm Persistence Context stale. Nếu cần lịch sử per-entity theo Envers, hãy dùng managed entity updates và tối ưu batching/chunking. Nếu phải bulk DML quy mô lớn, thiết kế transactional audit hoặc DB triggers/CDC/outbox với contract riêng, kiểm tra actor, affected rows và concurrency. Không vá các khoảng trống bằng cách tự ghi thiếu thông tin vào `_AUD`. Những transitions không được ghi lại tại thời điểm xảy ra thường không thể được tái tạo trung thực chỉ từ state cuối cùng.
+**Conclusion:** Envers records history through **audited entity lifecycle events**, without automatically capturing every change in the database. Bulk HQL/JPQL/Criteria DML, native SQL, JDBC, and external writers can update or delete rows without creating ADD/MOD/DEL revisions; they can also skip callbacks, validation, and optimistic checks while leaving Persistence Contexts stale. If per-entity Envers history is needed, use managed entity updates and tune batching/chunking. If large-scale bulk DML is required, design transactional auditing or DB triggers/CDC/outbox with clear contracts, verifying actor, affected rows, and concurrency. Do not patch gaps by writing incomplete rows into `_AUD`. Transitions unrecorded when they occurred generally cannot be faithfully reconstructed from the final state alone.

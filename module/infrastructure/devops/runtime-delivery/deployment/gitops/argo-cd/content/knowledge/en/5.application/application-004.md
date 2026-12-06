@@ -1,39 +1,39 @@
-# Cấu hình destination bằng tên cluster hoặc địa chỉ API server
+# Configuring Destination Using Cluster Name or API Server Address
 
-`spec.destination` của Application xác định nơi Argo CD đối chiếu và triển khai tài nguyên. Bạn có thể chọn cluster bằng tên đã đăng ký trong Argo CD hoặc bằng địa chỉ Kubernetes API server. Hiểu hai cách tham chiếu này giúp tránh chọn nhầm môi trường, phân biệt lỗi cấu hình với lỗi kết nối và kiểm tra đúng giới hạn của AppProject.
+An Application's `spec.destination` determines where Argo CD reconciles and deploys resources. You can select a cluster either by its registered name in Argo CD or by its Kubernetes API server address. Understanding both reference methods helps avoid targeting the wrong environment, distinguish configuration errors from connectivity errors, and properly verify AppProject limits.
 
-Bài này dùng một cluster lab đã được Argo CD quản lý. Bạn sẽ xác định tên và API URL của cluster, viết destination theo hai cách tương đương và kiểm tra rằng chúng cùng chỉ đến một đích. Các tên context và URL trong ví dụ là dữ liệu minh họa cần thay bằng giá trị thực tế.
+This lesson uses a lab cluster already managed by Argo CD. You will identify the cluster's name and API URL, write the destination in two equivalent ways, and verify they both point to the same target. Context names and URLs in the examples are illustrative data that must be replaced with real values.
 
-## 1. Phân biệt các tên và địa chỉ trước khi cấu hình
+## 1. Distinguish Names and Addresses Before Configuring
 
-Một môi trường thường có nhiều tên chứa chữ “cluster” hoặc “server”, nhưng chúng phục vụ các vai trò khác nhau:
+An environment often has several names containing the words "cluster" or "server," but they serve different roles:
 
-| Giá trị | Ví dụ minh họa | Được dùng ở đâu? |
+| Value | Illustrative example | Where is it used? |
 | --- | --- | --- |
-| Địa chỉ Argo CD API/UI | `argocd.example.com` | CLI đăng nhập vào Argo CD, trình duyệt mở UI |
-| Context trong kubeconfig của bạn | `lab-admin-context` | `kubectl --context ...`, đầu vào cho thao tác đăng ký cluster |
-| Tên cluster Argo CD biết | `lab-east` | `spec.destination.name` |
-| Kubernetes API URL Argo CD biết | `https://k8s-lab.example.com:6443` | `spec.destination.server` |
-| Namespace workload | `gitops-demo` | `spec.destination.namespace` |
+| Argo CD API/UI address | `argocd.example.com` | CLI logging into Argo CD, browser opening UI |
+| Context in your kubeconfig | `lab-admin-context` | `kubectl --context ...`, input for registering a cluster |
+| Cluster name known to Argo CD | `lab-east` | `spec.destination.name` |
+| Kubernetes API URL known to Argo CD | `https://k8s-lab.example.com:6443` | `spec.destination.server` |
+| Workload namespace | `gitops-demo` | `spec.destination.namespace` |
 
-Kubeconfig context kết hợp thông tin cluster, danh tính truy cập và namespace mặc định cho client Kubernetes. Context là cấu hình phía client; tên context trên laptop không tự trở thành tên cluster mà mọi hệ thống cùng biết. [Organizing Cluster Access Using kubeconfig Files](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/)
+A kubeconfig context combines cluster info, access identity, and a default namespace for Kubernetes clients. Context is a client-side setting; a context name on your laptop does not automatically become a cluster name known across every system. [Organizing Cluster Access Using kubeconfig Files](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/)
 
-Ví dụ, context `lab-admin-context` có thể trỏ tới cluster được Argo CD đặt tên `lab-east`. Bạn dùng context để quản trị qua kubectl, nhưng Application chọn `name: lab-east`. Dùng tên sai vẫn sai dù hai tên có vẻ cùng mô tả một môi trường.
+For example, context `lab-admin-context` might point to a cluster Argo CD names `lab-east`. You use the context to administer via kubectl, while the Application selects `name: lab-east`. Using the wrong name still fails even if both names appear to describe the same environment.
 
-Một điểm dễ nhầm khác: cờ CLI toàn cục `--server` chọn **Argo CD server** mà CLI gọi tới; cờ `--dest-server` trong lệnh tạo/sửa Application chọn **Kubernetes API server đích**. Địa chỉ UI Argo CD không được đặt vào `spec.destination.server`.
+Another common mix-up: the global CLI flag `--server` selects the **Argo CD server** that the CLI calls; the `--dest-server` flag in Application create/edit commands selects the **target Kubernetes API server**. The Argo CD UI address must never be placed in `spec.destination.server`.
 
-## 2. Hai cách biểu diễn cùng một cluster đích
+## 2. Two Ways to Represent the Same Target Cluster
 
-Giả sử danh sách cluster của Argo CD có đúng một đăng ký:
+Suppose Argo CD's cluster list has a single registration:
 
 ```text
 SERVER                                      NAME
 https://k8s-lab.example.com:6443              lab-east
 ```
 
-Đây là phần trích minh họa hai cột liên quan, không phải đầu ra bắt buộc giống mọi phiên bản.
+This is an illustrative excerpt showing two relevant columns, not a guaranteed output format across all versions.
 
-### 2.1. Chọn bằng tên đã đăng ký
+### 2.1. Selecting by Registered Name
 
 ```yaml
 spec:
@@ -42,9 +42,9 @@ spec:
     namespace: gitops-demo
 ```
 
-Argo CD tìm cluster có tên `lab-east`, lấy thông tin kết nối của cluster đó rồi sử dụng namespace đã khai báo. Tên này là một tham chiếu tới đăng ký cluster, không phải DNS được truy vấn trực tiếp để tìm Kubernetes API.
+Argo CD looks up the cluster named `lab-east`, retrieves that cluster's connection details, and uses the declared namespace. This name is a reference to the cluster registration, not a DNS name queried directly to locate the Kubernetes API.
 
-### 2.2. Chọn bằng API server URL
+### 2.2. Selecting by API Server URL
 
 ```yaml
 spec:
@@ -53,15 +53,15 @@ spec:
     namespace: gitops-demo
 ```
 
-Argo CD tra cluster theo API URL. Khai báo URL không tự đăng ký một cluster mới, không tạo credentials và không cấp quyền Kubernetes. Hãy dùng URL mà Argo CD đã biết; cùng một cluster có thể có nhiều địa chỉ mạng nhưng không vì vậy mọi địa chỉ đều là khóa tham chiếu thay thế hợp lệ. Cấu trúc destination được mô tả tại [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+Argo CD looks up the cluster by API URL. Declaring a URL does not register a new cluster, create credentials, or grant Kubernetes permissions. Use the exact URL known to Argo CD; a single cluster can have multiple network addresses, which does not make every address a valid interchangeable reference key. Destination structure is described in [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-### 2.3. Chọn đúng một trường định danh cluster
+### 2.3. Choose Exactly One Cluster Identifier Field
 
-Trong một destination của Application, khai báo **một trong hai** `name` hoặc `server`. Cả hai cùng có giá trị gây lỗi; bỏ trống cả hai cũng không cung cấp đủ đích. Không điền hai trường để yêu cầu Argo CD đối chiếu chéo hoặc dùng một trường làm dự phòng.
+In an Application destination, declare **either** `name` **or** `server`. Setting both causes an error; leaving both empty fails to specify a target. Do not fill in both fields to ask Argo CD to cross-check them or use one as a fallback.
 
-Với cách dùng tên, tên không tồn tại hoặc cùng tên khớp nhiều cluster đều khiến Argo CD không phân giải được một đích duy nhất. Đây là hành vi thể hiện trong hàm phân giải destination của mã nguồn chính thức. [Destination resolution trong Argo CD](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/util/argo/argo.go)
+When using `name`, a nonexistent name or a name matching multiple clusters prevents Argo CD from resolving a unique destination. This behavior is implemented in the destination resolution function in the official source code. [Destination resolution in Argo CD](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/util/argo/argo.go)
 
-Ví dụ cấu hình cần sửa:
+Example configuration that needs fixing:
 
 ```yaml
 spec:
@@ -71,86 +71,86 @@ spec:
     namespace: gitops-demo
 ```
 
-Dù tên và URL ở đây có thể mô tả cùng một cluster, Application vẫn cần chọn một cách tham chiếu. Xóa hẳn trường không dùng sẽ làm cấu hình rõ ràng hơn để review.
+Even though the name and URL here describe the same cluster, the Application must still pick one reference method. Removing the unused field makes the configuration clearer to review.
 
-## 3. Xác định cluster Argo CD đang biết
+## 3. Identifying Clusters Known to Argo CD
 
-### 3.1. Xem danh sách trước khi viết YAML
+### 3.1. Check the List Before Writing YAML
 
-Với CLI đã đăng nhập đúng Argo CD server và tài khoản có quyền xem cluster:
+With the CLI logged into the right Argo CD server and an account permitted to view clusters:
 
 ```bash
 argocd cluster list
 ```
 
-Ghi lại tên, server URL và thông tin trạng thái của cluster lab. Không suy ra đích chỉ từ context kubectl hiện tại. Nếu Argo CD server đang đăng nhập khác môi trường bạn mong đợi, một tên quen thuộc có thể tham chiếu một đăng ký hoàn toàn khác. Lệnh hỗ trợ nhiều định dạng xuất nếu bạn cần xem chi tiết. [argocd cluster list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_list/)
+Record the name, server URL, and status of the lab cluster. Do not infer the destination solely from your current kubectl context. If the Argo CD CLI is logged into a different instance than expected, a familiar name could refer to an entirely different registration. The command supports multiple output formats if you need full details. [argocd cluster list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_list/)
 
-Có thể xem một cluster theo tên hoặc URL:
+You can inspect a single cluster by name or URL:
 
 ```bash
 argocd cluster get lab-east
 argocd cluster get https://k8s-lab.example.com:6443
 ```
 
-Chỉ đọc các trường cần xác nhận; không đưa thông tin xác thực hoặc bản xuất chứa dữ liệu nhạy cảm vào tài liệu công khai. Hai truy vấn trên phải mô tả cùng cluster trong tình huống lab. [argocd cluster get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_get/)
+Read only the fields needed for verification; do not put authentication details or exports containing sensitive data into public documentation. Both queries above should describe the same cluster in the lab scenario. [argocd cluster get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_get/)
 
-### 3.2. Nếu cluster chưa được đăng ký
+### 3.2. If the Cluster Is Not Registered Yet
 
-Đăng ký cluster là bước quản trị riêng. Một cách thông thường là sử dụng context kubeconfig:
+Registering a cluster is a separate administrative step. One common method uses a kubeconfig context:
 
 ```bash
 kubectl config get-contexts
 argocd cluster add lab-admin-context --name lab-east
 ```
 
-Lệnh đầu liệt kê các context cục bộ; hãy kiểm tra thông tin context trước khi dùng context đó. [kubectl config get-contexts](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_config/kubectl_config_get-contexts/)
+The first command lists local contexts; verify the context details before using it. [kubectl config get-contexts](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_config/kubectl_config_get-contexts/)
 
-Lệnh `cluster add` có thể cài các tài nguyên và quyền cần thiết trên cluster đích; đây không phải thao tác chỉ thêm một tên hiển thị. Người thực hiện cần quyền thích hợp và phải dùng quy trình đăng ký được đội vận hành chấp nhận. Nếu cluster đã được quản lý, không chạy lại lệnh để thử sửa lỗi destination. [Cluster Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/)
+`cluster add` can install required resources and permissions on the target cluster; it is not merely adding a display name. The operator needs appropriate permissions and must follow the registration procedure accepted by the operations team. If the cluster is already managed, do not re-run the command to try fixing a destination error. [Cluster Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/)
 
-Cờ `--name lab-east` đặt tên đăng ký trong Argo CD. Nếu dùng đăng ký theo namespace hoặc cơ chế xác thực cloud, các lựa chọn và quyền cần được cấu hình theo môi trường. Hãy xem `argocd cluster add --help`; không sao chép thêm cờ cấp quyền rộng khi bài thực hành chỉ cần đọc và chọn một đích đã có. [argocd cluster add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_add/)
+The `--name lab-east` flag sets the registration name in Argo CD. If using namespace-scoped registration or cloud authentication mechanisms, options and permissions must be configured per environment. Check `argocd cluster add --help`; do not copy broad-privilege flags when the exercise only needs to read and pick an existing destination. [argocd cluster add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_add/)
 
-### 3.3. Đăng ký khai báo cũng có tên và server
+### 3.3. Declarative Registrations Also Have Name and Server
 
-Khi quản trị khai báo, thông tin cluster thường nằm trong Kubernetes Secret có nhãn `argocd.argoproj.io/secret-type: cluster` ở namespace Argo CD. Trong dữ liệu Secret, `name` là tên cluster, `server` là API URL và `config` chứa cấu hình kết nối/xác thực. Tên Kubernetes object của Secret không phải mặc nhiên là `destination.name`.
+In declarative management, cluster details typically reside in a Kubernetes Secret labeled `argocd.argoproj.io/secret-type: cluster` in the Argo CD namespace. Inside the Secret data, `name` is the cluster name, `server` is the API URL, and `config` holds connection/authentication configuration. The Secret's Kubernetes object name is not automatically `destination.name`.
 
-Một đăng ký còn có thể giới hạn namespace hoặc phạm vi project. Các giới hạn đó tiếp tục có tác dụng sau khi Application đã tìm được cluster; chọn đúng tên không tự mở rộng quyền. Bài này không yêu cầu xuất toàn bộ Secret hay chép credentials vào manifest Application. [Declarative Setup — Clusters](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters)
+A registration can also restrict namespaces or project scope. Those restrictions still apply after the Application finds the cluster; picking the right name does not widen permissions. This lesson does not require exporting full Secrets or copying credentials into Application manifests. [Declarative Setup — Clusters](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters)
 
-## 4. Chọn tên hay URL trong cấu hình của đội?
+## 4. Choosing Name or URL in Your Team's Configuration
 
-Hai cách chọn cùng một đăng ký sẽ dùng cùng thông tin kết nối và danh tính Kubernetes của đăng ký đó. Chúng không phải hai chế độ cấp quyền khác nhau.
+Both ways of selecting the same registration use the exact same connection settings and Kubernetes identity of that registration. They are not two different authorization modes.
 
-| Tiêu chí review | Theo `name` | Theo `server` |
+| Review criterion | By `name` | By `server` |
 | --- | --- | --- |
-| Đọc ý nghĩa môi trường | Có thể rõ với quy ước như `lab-east`, `prod-west` | Cần biết URL thuộc môi trường nào |
-| Phụ thuộc cấu hình Argo CD | Cần tên đúng và duy nhất | Cần URL đăng ký đúng |
-| Khi đổi tên đăng ký | Cần kiểm tra các Application tham chiếu tên | Không phụ thuộc tên hiển thị nếu URL giữ nguyên |
-| Khi đổi endpoint | Cần kiểm tra lại ánh xạ tên và thông tin đăng ký | Cần cập nhật tham chiếu URL cùng đăng ký và chính sách liên quan |
-| Nguy cơ vận hành | Tên bị tái sử dụng hoặc ánh xạ sai | Sao chép nhầm URL hoặc URL không dùng được từ Argo CD |
+| Readability of environment intent | Can be clear with conventions like `lab-east`, `prod-west` | Requires knowing which environment a URL belongs to |
+| Dependency on Argo CD config | Requires an accurate and unique name | Requires the exact registered URL |
+| When renaming a registration | Must check Applications referencing the name | Independent of display name if URL stays unchanged |
+| When changing endpoint | Must re-verify name mapping and registration info | Must update URL references alongside registration and related policies |
+| Operational risk | Reused names or mis-mapped aliases | Copying wrong URL or URL unusable from Argo CD |
 
-Bảng là cách đánh giá cấu hình để review, không phải bảo đảm thay endpoint tự động thành công. Một alias đọc dễ hơn vẫn cần quy trình quản lý tên. Một URL tường minh vẫn cần mạng, chứng chỉ, credentials và quyền phù hợp.
+This table is an evaluation aid for review, not a guarantee that endpoint changes succeed automatically. A more readable alias still needs a name-management process. An explicit URL still needs working networking, certificates, credentials, and permissions.
 
-Nếu dùng tên, hãy đặt quy ước có môi trường/vùng rõ ràng và xem việc đổi ánh xạ là thay đổi có tác động tới ứng dụng. Nếu dùng URL, nên lấy từ danh sách đăng ký đã kiểm chứng và quản lý đồng bộ với cấu hình cluster. Không chọn một cách chỉ vì muốn vượt qua lỗi project hoặc lỗi TLS.
+If using `name`, adopt a clear environment/region convention and treat remapping as an application-impacting change. If using URLs, pull them from a verified registration list and manage them in sync with cluster configuration. Never pick one method just to bypass a project error or TLS error.
 
-## 5. Địa chỉ API phải dùng được từ phía Argo CD
+## 5. API Address Must Be Reachable from Argo CD
 
-### 5.1. Laptop kết nối được chưa chứng minh controller kết nối được
+### 5.1. Laptop Connectivity Does Not Prove Controller Connectivity
 
-Luồng cần xét gồm:
+Consider the two hops:
 
 ```text
-CLI hoặc trình duyệt của bạn -> Argo CD API
-Argo CD ở cluster quản lý -> Kubernetes API của cluster đích
+Your CLI or browser -> Argo CD API
+Argo CD in management cluster -> Target cluster Kubernetes API
 ```
 
-Hai chặng có đường mạng và chứng chỉ riêng. VPN trên laptop có thể cho phép bạn chạy kubectl, trong khi Pod Argo CD không có route tới endpoint riêng của cluster đích. Tương tự, `localhost` trong kubeconfig lab có thể chỉ đúng API qua một cổng trên laptop, nhưng từ trong Pod nó chỉ trỏ về chính môi trường mạng của Pod.
+Each hop has its own network path and certificates. A VPN on your laptop might let you run kubectl while Argo CD Pods have no route to the target cluster's private endpoint. Likewise, `localhost` in a lab kubeconfig might reach the API through a local port on your laptop, whereas inside a Pod it points only to the Pod's own network namespace.
 
-Nếu destination chọn bằng tên, controller vẫn phải dùng API URL ở đăng ký cluster. Cách dùng tên không giải quyết DNS, firewall hay route sai.
+Even if destination is selected by name, the controller still uses the API URL in the cluster registration. Using a name does not fix bad DNS, firewalls, or routing.
 
-Khi điều tra, đọc thông báo cluster/Application và log phù hợp, rồi kiểm tra kết nối từ môi trường chạy các thành phần Argo CD liên quan. Tài liệu FAQ có hướng dẫn kiểm tra cluster Secret và thử cấu hình kết nối trong môi trường Argo CD. [Argo CD cluster troubleshooting](https://argo-cd.readthedocs.io/en/stable/faq/#argo-cd-is-unable-to-connect-to-my-cluster-how-do-i-troubleshoot-it)
+When investigating, read cluster/Application messages and relevant logs, then test connectivity from the environment running the relevant Argo CD components. The FAQ provides guidance on checking cluster Secrets and testing connectivity from within Argo CD. [Argo CD cluster troubleshooting](https://argo-cd.readthedocs.io/en/stable/faq/#argo-cd-is-unable-to-connect-to-my-cluster-how-do-i-troubleshoot-it)
 
-### 5.2. Cluster tại chỗ có địa chỉ đặc biệt quen thuộc
+### 5.2. The Local Cluster Has a Familiar Special Address
 
-Với cluster đang chạy Argo CD, cấu hình thông thường có đích tại chỗ:
+For the cluster hosting Argo CD itself, standard configuration uses the local target:
 
 ```yaml
 spec:
@@ -159,33 +159,33 @@ spec:
     namespace: gitops-demo
 ```
 
-Địa chỉ này là Kubernetes Service nội bộ của **cluster chạy Argo CD**; nó không có nghĩa “cluster mà kubectl trên máy tôi đang chọn”. Bạn có thể thấy tên `in-cluster` trong danh sách đăng ký. Nếu muốn dùng tên đó, hãy xác nhận nó thực sự có trong instance và được cho phép; quản trị viên có thể tắt cấu hình in-cluster. [Cluster Management — in-cluster](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/#removing-a-cluster)
+This address is the internal Kubernetes Service of the **cluster running Argo CD**; it does not mean "whichever cluster kubectl on my laptop currently points to." You may also see the name `in-cluster` in the registration list. If you want to use that name, verify it actually exists in the instance and is permitted; administrators may disable the in-cluster configuration. [Cluster Management — in-cluster](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/#removing-a-cluster)
 
-Không thay URL của cluster từ xa bằng `kubernetes.default.svc` chỉ vì endpoint từ xa đang lỗi. Điều đó có thể đổi hẳn nơi triển khai sang cluster quản lý.
+Do not replace a remote cluster's URL with `kubernetes.default.svc` just because the remote endpoint is failing. That can switch deployment entirely onto the management cluster.
 
-### 5.3. TLS và credentials thuộc đăng ký kết nối
+### 5.3. TLS and Credentials Belong to Cluster Registration
 
-Nếu lỗi là chứng chỉ không được tin cậy, hostname không khớp hoặc credentials hết hiệu lực, sửa cấu hình kết nối ở nơi quản lý cluster. Application destination không có trường để gắn bearer token hay CA theo từng đoạn YAML đích.
+If the error involves an untrusted certificate, hostname mismatch, or expired credentials, fix the connection configuration where clusters are managed. An Application destination has no fields to attach bearer tokens or CAs per destination block.
 
-Cờ `--insecure` của Argo CD CLI liên quan kiểm tra chứng chỉ trên chặng CLI gọi Argo CD server. Không suy ra thêm cờ đó sẽ sửa việc controller tin cậy chứng chỉ Kubernetes API của cluster đích. Cần phân biệt chặng lỗi trước khi thay cấu hình.
+The `--insecure` flag on the Argo CD CLI relates to certificate verification on the hop where the CLI calls the Argo CD server. Do not assume adding that flag fixes how the controller trusts the target cluster's Kubernetes API certificate. Identify the failing hop before changing configuration.
 
-## 6. Namespace và AppProject vẫn giới hạn nơi triển khai
+## 6. Namespace and AppProject Still Limit Deployment Scope
 
-### 6.1. Namespace Application khác namespace workload
+### 6.1. Application Namespace vs. Workload Namespace
 
-Với Application lưu tại `metadata.namespace: argocd` và destination là `lab-east`/`gitops-demo`:
+With an Application stored at `metadata.namespace: argocd` and destination `lab-east`/`gitops-demo`:
 
-- Object Application tồn tại trong namespace `argocd` trên cluster quản lý.
-- Workload được tạo trên cluster `lab-east`, theo namespace của manifest và cấu hình render/đích.
-- Khi kiểm tra workload bằng kubectl, bạn phải chọn context của `lab-east`, không chỉ thêm `-n gitops-demo` trên một context bất kỳ.
+- The Application object lives in the `argocd` namespace on the management cluster.
+- Workloads are created on cluster `lab-east`, according to manifest namespaces and render/destination settings.
+- When inspecting workloads with kubectl, select the `lab-east` context rather than just passing `-n gitops-demo` on an arbitrary context.
 
-`destination.namespace` bổ sung namespace cho tài nguyên namespaced chưa có namespace trong manifest. Nó không ghi đè mọi `metadata.namespace` đã được render và không giới hạn tài nguyên cluster-scoped vào một namespace. Định nghĩa API nêu rõ hành vi này. [ApplicationDestination API type](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/pkg/apis/application/v1alpha1/types.go)
+`destination.namespace` fills in the namespace for namespaced resources that lack a namespace in their manifests. It does not overwrite every rendered `metadata.namespace` and does not confine cluster-scoped resources to a namespace. The API definition states this behavior explicitly. [ApplicationDestination API type](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/pkg/apis/application/v1alpha1/types.go)
 
-Nếu namespace chưa có, bạn có thể cấp sẵn theo quy trình nền tảng, quản lý manifest Namespace hoặc dùng `CreateNamespace=true` khi phù hợp. Chỉ ghi tên namespace trong destination chưa khiến namespace được tạo ngay khi lưu Application. [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace)
+If the namespace does not exist yet, pre-create it via a platform process, manage a Namespace manifest, or use `CreateNamespace=true` where appropriate. Writing a namespace name in `destination` does not create the namespace when the Application is saved. [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace)
 
-### 6.2. Project cho phép tổ hợp cluster và namespace
+### 6.2. Project Permits Cluster-and-Namespace Combinations
 
-Ví dụ một phần AppProject chỉ cho phép đích lab:
+Example partial AppProject permitting only the lab target:
 
 ```yaml
 spec:
@@ -194,22 +194,22 @@ spec:
       namespace: gitops-demo
 ```
 
-Đây là fragment minh họa để đọc rule, không phải AppProject đầy đủ để apply. Project còn cần nguồn và quyền loại tài nguyên phù hợp. Quy tắc cho phép và từ chối destination được áp dụng cùng nhau; một destination cần được cho phép và không bị rule từ chối chặn. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
+This is an illustrative fragment for reading rules, not a complete AppProject to apply. The project also needs matching source and resource-kind rules. Destination allow and deny rules apply together; a destination must be permitted and not blocked by a deny rule. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
 
-Chọn Application bằng `name: lab-east` vẫn được phân giải về cluster cụ thể trước khi kiểm tra project. Vì vậy một rule dựa trên server của cluster vẫn liên quan; dùng tên không phải đường vòng để bỏ kiểm tra URL hoặc namespace. Mã nguồn kiểm tra project dùng cluster đã phân giải với thông tin tên và server của nó. [AppProject destination permission](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/pkg/apis/application/v1alpha1/app_project_types.go)
+Selecting a target in an Application via `name: lab-east` still resolves to the specific cluster before project evaluation. Thus server-based rules remain relevant; using a name is not a workaround to bypass URL or namespace checks. Project permission checks in source code use the resolved cluster along with its name and server details. [AppProject destination permission](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/pkg/apis/application/v1alpha1/app_project_types.go)
 
-Ngoài project, danh tính Argo CD dùng trên Kubernetes đích vẫn phải đủ quyền. Destination hợp lệ trong project chưa bảo đảm có quyền tạo Deployment, Service, Namespace hay CRD.
+Beyond the project, Argo CD's identity on the target Kubernetes cluster must still have sufficient permissions. A valid destination in the project does not guarantee permission to create Deployments, Services, Namespaces, or CRDs.
 
-## 7. Manifest Application hoàn chỉnh cho lab
+## 7. Complete Lab Application Manifest
 
-Điều kiện của ví dụ:
+Example prerequisites:
 
-1. `lab-east` là tên duy nhất của cluster có API URL minh họa ở trên.
-2. Repository của bạn có `apps/first-web` trên nhánh `main`, chứa workload lab chưa khai báo namespace.
-3. Namespace `gitops-demo` đã được tạo trên cluster đích.
-4. Project `default` hiện cho phép nguồn, cluster/namespace và loại tài nguyên của lab; Argo CD đọc được repository và có quyền trên cluster.
+1. `lab-east` is the unique name of the cluster with the illustrative API URL above.
+2. Your repository has `apps/first-web` on branch `main`, containing lab workloads without explicit namespaces.
+3. Namespace `gitops-demo` has already been created on the target cluster.
+4. Project `default` currently permits the lab's source, cluster/namespace, and resource kinds; Argo CD can read the repository and has cluster permissions.
 
-Thay URL repository rồi lưu thành `first-web-application.yaml`:
+Replace the repository URL and save as `first-web-application.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -228,7 +228,7 @@ spec:
     namespace: gitops-demo
 ```
 
-Ví dụ không bật automated sync để bạn đọc lại đích và diff trước khi triển khai. Nếu chọn URL, thay **toàn bộ phần destination** bằng:
+The example does not enable automated sync so you can review the destination and diff before deploying. To select by URL, replace the **entire destination section** with:
 
 ```yaml
   destination:
@@ -236,60 +236,60 @@ Ví dụ không bật automated sync để bạn đọc lại đích và diff tr
     namespace: gitops-demo
 ```
 
-Hai phiên bản là hai lựa chọn cho cùng Application, không phải hai Application cùng quản lý bộ workload. Khi muốn thử cách tham chiếu còn lại, giữ nguyên cluster vật lý và namespace đã xác minh; đừng tiện thể chuyển sang một môi trường khác.
+These two versions are two choices for the same Application, not two Applications managing the same set of workloads. When testing the other reference method, keep the exact same physical cluster and verified namespace; do not casually switch to another environment.
 
-## 8. Chọn đích qua CLI hoặc UI
+## 8. Selecting Destination via CLI or UI
 
-### 8.1. CLI dùng các cờ destination riêng
+### 8.1. CLI Uses Separate Destination Flags
 
-Nếu bạn muốn tạo Application qua CLI thay vì apply YAML, chọn một trong hai lệnh sau sau khi thay repository và đích thực tế:
+If you want to create the Application via CLI instead of applying YAML, pick one of the two commands after substituting the real repository and destination:
 
 ```bash
 argocd app create first-web --app-namespace argocd --project default --repo https://github.com/your-org/gitops-demo.git --revision main --path apps/first-web --dest-name lab-east --dest-namespace gitops-demo
 ```
 
-Hoặc:
+Or:
 
 ```bash
 argocd app create first-web --app-namespace argocd --project default --repo https://github.com/your-org/gitops-demo.git --revision main --path apps/first-web --dest-server https://k8s-lab.example.com:6443 --dest-namespace gitops-demo
 ```
 
-Không chạy cả hai để tạo hai lần, và không dùng lệnh create như cách đổi đích tùy tiện cho Application đã tồn tại. `--dest-name`, `--dest-server`, `--dest-namespace` tương ứng với các trường đích; `--app-namespace` là namespace lưu Application. [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/)
+Do not run both to create it twice, and do not use `create` to arbitrarily change the destination of an existing Application. `--dest-name`, `--dest-server`, and `--dest-namespace` map to the destination fields; `--app-namespace` is the namespace storing the Application. [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/)
 
-CLI cũng có `argocd app set` để thay các trường này. Nếu cấu hình Application được quản lý từ Git hoặc ApplicationSet, nên sửa nguồn khai báo đang quản lý nó và đọc lại object sau khi controller xử lý. Thay trực tiếp có thể bị nguồn quản lý ghi đè. [argocd app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/)
+The CLI also offers `argocd app set` to modify these fields. If the Application configuration is managed from Git or an ApplicationSet, edit the authoritative declarative source managing it and read the object back after the controller reconciles. Direct edits can be overwritten by the managing source. [argocd app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/)
 
-### 8.2. UI chọn cluster đã có rồi kiểm tra cấu hình lưu
+### 8.2. UI Selects an Existing Cluster—Inspect the Saved Configuration Afterward
 
-Trong phần tạo/sửa Application, chọn cluster đích đã đăng ký và namespace workload. Nhãn và bố cục UI có thể khác theo phiên bản, vì vậy kiểm tra lại phần YAML hoặc chi tiết Application sau khi lưu. Bạn cần biết lựa chọn trong UI đã tạo `name` hay `server`, và giá trị đó đang trỏ về đăng ký nào.
+When creating/editing an Application, select a registered target cluster and workload namespace. UI labels and layout vary across versions, so verify the YAML or Application details after saving. You need to know whether the UI selection generated `name` or `server`, and which registration that value points to.
 
-Đừng chỉ dựa vào tên “production” hoặc màu hiển thị. Đối chiếu cluster, namespace và project với yêu cầu thay đổi trước khi bắt đầu một operation sync.
+Do not rely solely on a label like "production" or UI colors. Cross-check cluster, namespace, and project against the change request before starting a sync operation.
 
-## 9. Thực hành kiểm chứng hai cách tham chiếu
+## 9. Practice: Verifying Both Reference Methods
 
-### Bước 1: Lập bảng ánh xạ của lab
+### Step 1: Build the Lab Mapping Table
 
-Từ thông tin đã được đội vận hành xác nhận, ghi:
+From details confirmed by the operations team, record:
 
-| Thông tin | Giá trị cần ghi |
+| Detail | Value to record |
 | --- | --- |
-| Instance Argo CD | Server/instance bạn đang sử dụng |
-| Cluster đích | Tên Argo CD và API URL tương ứng |
-| Context kiểm tra workload | Context kubectl trỏ đúng cluster đích |
-| Namespace workload | `gitops-demo` hoặc namespace lab được cấp |
-| Project | Project cho phép nguồn và đích |
-| Nguồn quản lý Application | File Git, ApplicationSet hoặc cấu hình lab trực tiếp |
+| Argo CD instance | Server/instance you are using |
+| Target cluster | Argo CD cluster name and corresponding API URL |
+| Context to inspect workloads | kubectl context pointing to the target cluster |
+| Workload namespace | `gitops-demo` or assigned lab namespace |
+| Project | Project allowing source and destination |
+| Application management source | Git file, ApplicationSet, or direct lab config |
 
-Xem project nếu cần kiểm tra rule, với quyền phù hợp:
+Inspect the project if needed to verify rules, with appropriate permissions:
 
 ```bash
 argocd proj get default -o yaml
 ```
 
-Project `default` có thể đã bị giới hạn, nên phải đọc cấu hình thực tế. [argocd proj get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_get/)
+The `default` project may have been restricted, so always read its actual configuration. [argocd proj get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_get/)
 
-### Bước 2: Lưu manifest dùng tên
+### Step 2: Save the Manifest Using Name
 
-Trong lab quản lý Application trực tiếp, chọn context cluster chứa Argo CD. `argo-control-context` dưới đây là chỗ giữ chỗ phải thay:
+In a lab managing the Application directly, select the context of the cluster hosting Argo CD. `argo-control-context` below is a placeholder to replace:
 
 ```bash
 kubectl --context argo-control-context apply --dry-run=server -f first-web-application.yaml
@@ -298,33 +298,33 @@ argocd app get first-web --app-namespace argocd --refresh
 argocd app get first-web --app-namespace argocd -o yaml
 ```
 
-Dry-run của Kubernetes không chứng minh Argo CD kết nối được cluster đích. Sau khi lưu, hãy đọc conditions, destination và kết quả quan sát. Khi workload chưa tồn tại và chưa sync, `OutOfSync` có thể là kết quả bình thường của cấu hình manual; lỗi phân giải destination hoặc kết nối cần được xử lý riêng. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
+Kubernetes dry-run does not prove Argo CD can reach the target cluster. After saving, read conditions, destination, and observed results. When workloads do not exist yet and have not synced, `OutOfSync` can be normal for manual configuration; destination resolution or connection errors must be addressed separately. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
 
-### Bước 3: Thay bằng URL của chính cluster đó
+### Step 3: Switch to the URL of the Same Cluster
 
-Trong cùng file, bỏ `name`, thêm `server` bằng đúng API URL đã ghi ở bước 1; giữ nguyên tên Application, namespace workload, nguồn và project. Review diff rồi apply và đọc lại như bước 2. Với Application do Git quản lý, thực hiện thay đổi qua nguồn Git và quy trình của lab.
+In the same file, remove `name` and add `server` with the exact API URL recorded in Step 1; keep the Application name, workload namespace, source, and project unchanged. Review the diff, apply, and read back as in Step 2. For Git-managed Applications, make the change via the Git source and lab workflow.
 
-Kết quả cần xác nhận: cả hai cấu hình đều phân giải về cùng cluster; project vẫn chấp nhận cùng namespace; không có lỗi do thiếu cluster, trùng tên hoặc cùng khai báo hai trường.
+Results to confirm: both configurations resolve to the same cluster; the project still accepts the same namespace; there are no errors from a missing cluster, duplicate names, or declaring both fields.
 
-Bài tập này kiểm chứng cách chọn đích, chưa phải chứng nhận workload đã chạy. Khi tiếp tục sync, còn cần review manifest/diff, theo dõi operation rồi kiểm tra tài nguyên trên context **cluster đích**. Chỉ nhìn Application lưu thành công chưa đủ.
+This exercise verifies destination selection, not that the workload is already running. When proceeding to sync, also review manifests/diff, monitor the operation, and inspect resources on the **target cluster's** context. Seeing the Application save successfully is not enough.
 
-## 10. Khoanh vùng lỗi theo lớp
+## 10. Isolating Errors by Layer
 
-| Dấu hiệu | Điều cần kiểm tra trước |
+| Symptom | What to check first |
 | --- | --- |
-| Destination có cả name và server | Giữ một trường định danh trong Application |
-| Không tìm thấy tên cluster | Tên đăng ký, instance Argo CD, quyền xem và danh sách cluster |
-| Tên khớp nhiều cluster | Làm rõ ánh xạ; chọn URL chính xác hoặc sửa quy ước tên qua quy trình quản trị |
-| Không tìm được cluster theo URL | URL đăng ký thực tế, scheme/host/port; không chỉ kiểm tra DNS |
-| Project không cho phép đích | Cluster đã phân giải, namespace, rule cho phép/từ chối và phạm vi cluster |
-| DNS, timeout, connection refused | Đường mạng từ Argo CD tới API đích, endpoint, proxy, firewall |
-| Lỗi x509 phía Kubernetes API | CA, hostname/SNI, chứng chỉ và cấu hình TLS của đăng ký cluster |
-| Unauthorized hoặc Forbidden | Phân biệt credentials hết hiệu lực với thiếu quyền Kubernetes |
-| Namespace không tồn tại | Namespace được cấp trước hay cơ chế tạo namespace khi sync |
-| Không thấy Pod ở namespace đã chọn | Context kubectl, namespace thực tế trong manifest render và kết quả operation |
+| Destination has both `name` and `server` | Keep only one identifier field in the Application |
+| Cluster name not found | Registration name, Argo CD instance, view permissions, and cluster list |
+| Name matches multiple clusters | Clarify mapping; choose exact URL or fix naming convention via admin workflow |
+| Cluster not found by URL | Actual registered URL, scheme/host/port; do not check DNS alone |
+| Project does not allow destination | Resolved cluster, namespace, allow/deny rules, and cluster scope |
+| DNS, timeout, connection refused | Network path from Argo CD to target API, endpoint, proxy, firewall |
+| x509 error from Kubernetes API | CA, hostname/SNI, certificate, and TLS config of the cluster registration |
+| Unauthorized or Forbidden | Distinguish expired credentials from missing Kubernetes permissions |
+| Namespace does not exist | Whether namespace is pre-provisioned or created during sync |
+| Pods missing in selected namespace | kubectl context, actual namespace in rendered manifests, and operation result |
 
-Một lỗi repository hoặc render có thể xuất hiện trên cùng Application dù destination đúng. Đọc message cụ thể và lần theo lớp lỗi; không chuyển cluster để thử khắc phục một lỗi thuộc nguồn.
+A repository or render error can appear on the same Application even when the destination is valid. Read the exact message and trace the failing layer; do not switch clusters to try fixing a source error.
 
-Nếu dự định đổi destination sang **cluster khác**, hãy coi đó là một thay đổi triển khai riêng. Cần kiểm tra API/CRD đích, quyền, tài nguyên dùng chung, dữ liệu, traffic và cách xử lý tài nguyên ở đích cũ. Sửa một trường tham chiếu không tự chuyển dữ liệu hay tự xác nhận rằng đích cũ đã được dọn đúng.
+If you intend to change destination to a **different cluster**, treat it as a distinct deployment change. Check target API/CRDs, permissions, shared resources, data, traffic, and cleanup of resources at the old destination. Changing one reference field does not migrate data or confirm the old target was cleaned up properly.
 
-Sau bài này, bạn nên xác định được ba điều từ một Application: cluster được tham chiếu theo tên hay URL; tham chiếu đó phân giải về đăng ký nào; project và kết nối có cho phép làm việc tại namespace đích hay không. Đó là bằng chứng cần có trước khi đưa một lần sync tới cluster thực tế.
+After this lesson, you should be able to determine three things from an Application: whether the cluster is referenced by name or URL; which registration that reference resolves to; and whether the project and connection permit operating in the target namespace. That is the evidence required before sending a sync to a real cluster.

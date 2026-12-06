@@ -1,16 +1,16 @@
-# Đối chiếu phiên bản image với định dạng dữ liệu được khôi phục
+# Aligning Image Versions with Restored Data Formats
 
-Một bản sao lưu dữ liệu chỉ hữu ích khi hệ thống **đọc được và phục vụ đúng dữ liệu sau khi khôi phục**. Với Docker Compose, điều đó đòi hỏi đối chiếu ít nhất hai thứ thường bị nhầm với nhau: **phiên bản phần mềm nằm trong container image** và **định dạng dữ liệu được lưu trong backup hoặc named volume**. Ví dụ, đổi `image: postgres:16-alpine` thành `postgres:17-alpine` rồi chạy `docker compose up -d` **không** tự chuyển một PostgreSQL data directory phiên bản 16 thành định dạng phiên bản 17. Container mới có thể từ chối khởi động vì dữ liệu trên disk thuộc major version khác.
+A data backup is only useful when the system can **read and serve the data accurately after recovery**. With Docker Compose, that requires reconciling at least two things often confused with one another: **the software version inside the container image** and **the data format stored in the backup or named volume**. For example, changing `image: postgres:16-alpine` to `postgres:17-alpine` and running `docker compose up -d` **does not** automatically convert a PostgreSQL version 16 data directory into version 17 format. The new container may refuse to start because the on-disk cluster belongs to a different major version.
 
-Chiều ngược lại cũng có bẫy: bạn lưu một bản dump logic bằng `pg_dump -Fc`, sau đó dùng `pg_restore` quá cũ để đọc archive mới, hoặc khôi phục SQL có extension/collation không tương thích trên image khác. Cả hai trường hợp đều có thể xảy ra dù Compose file hợp lệ, image pull thành công, volume mount đúng và database container có lúc ở trạng thái `running`.
+The reverse trap exists too: you save a logical dump with `pg_dump -Fc`, then use an overly old `pg_restore` to read the newer archive, or restore SQL with incompatible extensions/collations onto a different image. Both failures can occur even when the Compose file is valid, the image pulls cleanly, the volume mounts properly, and the database container briefly shows `running`.
 
-Bài thuộc chương **Sao lưu và phục hồi** của module **DEVOPS_DOCKER_COMPOSE**. Bạn sẽ học cách **ghi nhận phiên bản thực của image, server, client backup tool và định dạng dữ liệu**, chọn chiến lược restore phù hợp, kiểm tra dữ liệu bằng SQL thay vì chỉ nhìn healthcheck, và dùng Compose để dựng **hai project độc lập** phục vụ thử khôi phục an toàn. Mục tiêu phù hợp với việc dựng stack phát triển/kiểm thử tích hợp có thể tái tạo gồm service, network, named volume, environment, secret và healthcheck.
+This lesson belongs to the **Backups and Recovery** chapter of the **DEVOPS_DOCKER_COMPOSE** module. You will learn how to **record actual versions of the image, server, client backup tools, and data formats**, pick the right restore strategy, verify data with SQL instead of trusting healthchecks alone, and use Compose to run **two independent projects** for safe restore testing. This supports building reproducible dev/integration stacks with services, networks, named volumes, environments, secrets, and healthchecks.
 
-> **Nguyên tắc an toàn:** Lab dùng hai database hoàn toàn dành cho thử nghiệm và không đụng dữ liệu production. Không đổi major image trên **volume PostgreSQL thật**, không dùng `down --volumes` để chữa lỗi phiên bản, không sao chép thư mục PGDATA đang hoạt động bằng `cp`/`tar` rồi coi đó là backup hợp lệ. Các lệnh minh họa là tài liệu hướng dẫn, **chưa được chạy Docker runtime trong STEP 4**.
+> **Safety rule:** This lab uses two strictly test-only databases and never touches production data. Never change the major image on a **real PostgreSQL volume**, never use `down --volumes` to “fix” version errors, and never copy an active PGDATA directory with `cp`/`tar` and call it a valid backup. Illustrative commands serve as instructional documentation and **have not been executed against a Docker runtime in STEP 4**.
 
-## 1. Ba lớp phiên bản phải khớp về mặt ngữ nghĩa
+## 1. Three Version Layers That Must Match Semantically
 
-Trong một Compose stack, `image` chỉ mô tả nguồn phần mềm dùng để tạo container, còn named volume giữ dữ liệu **ngoài vòng đời writable layer của container**.
+In a Compose stack, `image` describes the software source used to create the container, while a named volume holds data **outside the container's writable layer lifecycle**.
 
 ```text
                  compose.yaml
@@ -19,11 +19,11 @@ Trong một Compose stack, `image` chỉ mô tả nguồn phần mềm dùng đ�
                   Docker Engine
                         ▼
            ┌────────────────────────┐
-           │ container PostgreSQL    │
-           │ server binary 16.x      │
-           │ pg_dump / pg_restore    │
+           │ PostgreSQL container   │
+           │ server binary 16.x     │
+           │ pg_dump / pg_restore   │
            └────────────┬───────────┘
-                        │ đọc/ghi PGDATA
+                        │ reads/writes PGDATA
                         ▼
            ┌────────────────────────┐
            │ named volume pgdata    │
@@ -31,40 +31,40 @@ Trong một Compose stack, `image` chỉ mô tả nguồn phần mềm dùng đ�
            │ data files + WAL       │
            └────────────────────────┘
 
-               Backup độc lập:
+               Independent backup:
            pg_dump -Fc → archive file
                            │
-                pg_restore tương thích
+                compatible pg_restore
                            ▼
-                    DB đích mới
+                   new target DB
 ```
 
-Ba lớp cần ghi nhận riêng:
+Three layers to record separately:
 
-1. **Image và runtime:** tên/tag image, image ID/digest nếu có, hệ điều hành/architecture, bản PostgreSQL server và các extension thực được cài.
-2. **Dữ liệu vật lý:** PGDATA trong named volume hoặc physical base backup, major version qua `PG_VERSION` và metadata control/WAL phù hợp.
-3. **Dữ liệu logic:** file SQL hoặc archive `pg_dump`, định dạng archive, phiên bản `pg_dump` đã tạo, phiên bản `pg_restore` dùng để đọc, và SQL/extension/role/collation cần có ở đích.
+1. **Image and runtime:** image name/tag, image ID/digest if available, OS/architecture, PostgreSQL server version, and installed extensions.
+2. **Physical data:** PGDATA in a named volume or physical base backup, major version via `PG_VERSION`, and matching control/WAL metadata.
+3. **Logical data:** SQL file or `pg_dump` archive, archive format, `pg_dump` version that created it, `pg_restore` version reading it, and required SQL/extensions/roles/collations at target.
 
-**Đổi image không tự chuyển đổi dữ liệu.** Compose có thể recreate container từ image mới nhưng tiếp tục mount **cùng volume**. Nếu major PostgreSQL thay đổi, server mới thường từ chối đọc cluster cũ; việc sửa `PG_VERSION` bằng tay cũng **không** biến đổi hệ thống file nội bộ, catalog, WAL hay cấu trúc index.
+**Changing an image does not automatically convert data.** Compose can recreate the container from a new image while continuing to mount the **same volume**. If PostgreSQL major version changes, the new server typically refuses to read the old cluster; manually editing `PG_VERSION` **does not** transform internal files, catalogs, WAL, or index structures.
 
-### Câu hỏi cần trả lời trước mọi lần restore
+### Questions to Answer Before Every Restore
 
-| Câu hỏi | Bằng chứng phải có | Tại sao quan trọng? |
+| Question | Required Evidence | Why Does It Matter? |
 | --- | --- | --- |
-| Image đang chạy thật là gì? | `docker inspect` container, image ID và tag/digest đã ghi nhận | File YAML có thể đã sửa nhưng container chưa recreate |
-| Server PostgreSQL thực là phiên bản nào? | `SHOW server_version`, `SHOW server_version_num` | Tag image không thay câu trả lời từ server đang chạy |
-| Volume có định dạng major nào? | `PGDATA/PG_VERSION`, metadata PostgreSQL | Image major mới không đọc được tự động major data cũ |
-| Backup thuộc loại gì? | Physical base backup/PGDATA hay logical SQL/custom archive | Quy tắc tương thích và cách restore khác nhau hoàn toàn |
-| Ai đã tạo dump logic? | `pg_dump --version`, archive header | Client backup quá cũ không phù hợp với server mới |
-| Công cụ đọc archive là bản nào? | `pg_restore --version`, thử `--list` | Công cụ cũ có thể không hiểu archive do bản mới tạo |
-| DB đích đã có dữ liệu chưa? | Inventory/project/volume/schema và phê duyệt ghi | Restore có thể tạo, ghi đè hoặc xóa object |
-| Đích có role, extension, locale phù hợp không? | Catalog/configuration của server đích | Restore đúng file vẫn có thể fail hoặc thay đổi semantics |
+| What image is actually running? | `docker inspect` on container, recorded image ID and tag/digest | YAML may have been edited without recreating the container |
+| What is the actual PostgreSQL server version? | `SHOW server_version`, `SHOW server_version_num` | An image tag does not replace querying the running server |
+| What major format is on the volume? | `PGDATA/PG_VERSION`, PostgreSQL metadata | A newer major image cannot automatically read an older major data dir |
+| What kind of backup is it? | Physical base backup/PGDATA vs. logical SQL/custom archive | Compatibility rules and restore procedures differ completely |
+| Which tool created the logical dump? | `pg_dump --version`, archive header | An overly old client cannot properly handle a newer server |
+| Which tool reads the archive? | `pg_restore --version`, test `--list` | An older tool may fail to understand archives from newer versions |
+| Does target DB already hold data? | Inventory/project/volume/schema and write approval | Restore can create, overwrite, or drop objects |
+| Does target have matching roles, extensions, and locale? | Target server catalog/configuration | Restoring a valid file can still fail or change semantics |
 
-## 2. Phân biệt tag image, image digest, server version và PG_VERSION
+## 2. Distinguishing Image Tags, Image Digests, Server Versions, and `PG_VERSION`
 
-### Image tag là tên tham chiếu, không phải bằng chứng phiên bản đủ mạnh
+### An Image Tag Is a Reference Name, Not Strong Version Proof
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -72,108 +72,108 @@ services:
     image: postgres:16-alpine
 ```
 
-`postgres:16-alpine` nói bạn muốn dòng PostgreSQL **major 16** trên một biến thể Alpine, nhưng tag này có thể được cập nhật theo thời gian để trỏ đến bản minor mới hoặc base image mới. Hai người pull cùng tag ở hai thời điểm có thể có **image ID/digest khác nhau**. Tag `latest` hoặc `postgres:alpine` còn dễ thay đổi major hơn, không thích hợp làm căn cứ phục hồi một volume có dữ liệu bền vững.
+`postgres:16-alpine` expresses that you want the **PostgreSQL major 16** line on an Alpine variant, yet this tag can be updated over time to point to newer minor releases or base images. Two people pulling the same tag at different times may get **different image IDs/digests**. Tags like `latest` or `postgres:alpine` can even jump major versions silently, making them unsuitable as the recovery anchor for persistent volumes.
 
-Trong môi trường cần khả năng tái tạo nghiêm ngặt, dùng tag có chính sách nâng cấp rõ ràng và có thể **pin image digest**, đồng thời lưu manifest/release record được phê duyệt. Pin digest giúp tái lập artifact image, nhưng **không tự chứng minh** extension tương thích hoặc dữ liệu đã restore chính xác.
+In environments demanding strict reproducibility, pair a clear upgrade policy with **pinned image digests** and store approved manifests/release records. Pinning a digest reproduces the exact image artifact, though it **does not automatically prove** extension compatibility or accurate data restore.
 
-### Bốn cách nhìn một phiên bản cụ thể
+### Four Ways to Inspect an Exact Version
 
 ```bash
-# (1) Image container được tạo từ gì? Lấy ID thực từ ps -q db.
+# (1) Which image created the container? Fetch real ID from ps -q db.
 docker compose -p restore-src -f compose.yaml ps -q db
 
-# Thay CONTAINER_ID bằng giá trị đã đọc; không chạy chữ placeholder.
+# Replace CONTAINER_ID with the observed value; do not run literal placeholder.
 docker inspect CONTAINER_ID \
   --format 'configured={{.Config.Image}} image_id={{.Image}}'
 
-# (2) Image trong daemon có metadata gì?
+# (2) What metadata does the daemon hold for the image?
 docker image inspect postgres:16-alpine \
   --format 'os={{.Os}} arch={{.Architecture}} digests={{json .RepoDigests}}'
 
-# (3) Phiên bản binary trong container thật
+# (3) Binary version inside the actual container
 docker compose -p restore-src -f compose.yaml exec -T db \
   postgres --version
 
-# (4) Phiên bản server trả qua SQL
+# (4) Server version reported over SQL
 docker compose -p restore-src -f compose.yaml exec -T db \
   psql -U lab_admin -d appdb \
   -c 'SHOW server_version;'
 ```
 
-`docker inspect .Config.Image` cho biết tên image được lưu khi tạo container; `.Image` là image ID cụ thể. `RepoDigests` có thể rỗng với image build local hoặc khi metadata không có sẵn, nên không được bịa một digest. `ServerVersion` của Docker Engine từ `docker info` **không phải** phiên bản PostgreSQL trong container.
+`docker inspect .Config.Image` reports the image name saved when creating the container; `.Image` is the exact image ID. `RepoDigests` may be empty for locally built images or when metadata is absent, so never fabricate a digest. Docker Engine's `ServerVersion` from `docker info` is **not** the PostgreSQL version inside the container.
 
-Muốn biết dữ liệu vật lý trong cluster hiện có:
+To inspect the physical data format of the existing cluster:
 
 ```bash
 docker compose -p restore-src -f compose.yaml exec -T db \
   cat /var/lib/postgresql/data/PG_VERSION
 ```
 
-Với PostgreSQL 16 mới khởi tạo và mount target đúng như lab bên dưới, kỳ vọng nội dung:
+With a newly initialized PostgreSQL 16 and the mount target used in the lab below, expected content:
 
 ```text
 16
 ```
 
-**Cực kỳ quan trọng:** `PG_VERSION` chỉ là một dấu hiệu nhận biết major data format, **không phải công cụ chuyển đổi version**. Không mở file và sửa `16` thành `17` để “sửa lỗi”. Một restore đáng tin phải làm đúng phương pháp database hỗ trợ.
+**Critically important:** `PG_VERSION` is purely an indicator of the major data format, **not a version conversion tool**. Never open the file and change `16` to `17` to “fix an error.” A reliable restore must follow database-supported procedures.
 
-## 3. Hai nhóm backup có quy tắc tương thích hoàn toàn khác nhau
+## 3. Two Backup Categories with Completely Different Compatibility Rules
 
-| Thuộc tính | Physical backup / PGDATA / WAL | Logical backup qua `pg_dump` |
+| Property | Physical Backup / PGDATA / WAL | Logical Backup via `pg_dump` |
 | --- | --- | --- |
-| Nội dung | Tệp nội bộ của cluster, catalog, WAL theo phương pháp snapshot/base backup | Schema, data, SQL/database objects được dump |
-| Bản chất định dạng | Gắn chặt với PostgreSQL major và môi trường vật lý | Biểu diễn ở mức SQL/archive, dùng cho restore/migration logic |
-| Công cụ thường dùng | `pg_basebackup`, PITR/WAL archive, snapshot storage **nhất quán** | `pg_dump`, `pg_dumpall`, `pg_restore`, `psql` |
-| Cách phục hồi | Tạo/khôi phục data directory cho binary tương thích, replay WAL khi cần | Tạo DB đích rồi chạy SQL hoặc `pg_restore` để xây lại object |
-| Đổi major PostgreSQL | **Không** chỉ gắn PGDATA cũ vào image mới | Thường là một chiến lược chuyển major lên phiên bản mới, cần kiểm tra SQL/extension |
-| Tính nhất quán khi server đang chạy | Phải dùng phương pháp backup/snapshot PostgreSQL hỗ trợ | `pg_dump` tạo snapshot logic nhất quán trong phạm vi DB được dump |
-| Roles / tablespaces toàn cluster | Có thể thuộc physical cluster | Một file `pg_dump` của DB **không tự bao gồm toàn bộ global roles/tablespaces** |
-| Backup chọn một schema | Không phù hợp để trích schema riêng | Có thể dùng `pg_dump -n lab_data`, với lưu ý dependency ngoài schema |
-| Xem trước nội dung | Công cụ PostgreSQL/backup metadata | `pg_restore --list` cho custom/tar/directory archive |
-| Khôi phục thử an toàn | Dùng cluster/volume/host test cô lập | Dùng database mới, project/volume riêng và xác minh SQL |
+| Contents | Cluster internal files, catalogs, WAL per snapshot/base-backup method | Schema, data, SQL/database objects exported |
+| Format nature | Tightly coupled to PostgreSQL major version and physical environment | Represented at SQL/archive level for logical restore/migration |
+| Typical tools | `pg_basebackup`, PITR/WAL archive, **consistent** storage snapshot | `pg_dump`, `pg_dumpall`, `pg_restore`, `psql` |
+| Recovery method | Create/restore data dir for compatible binary; replay WAL if needed | Create target DB, then run SQL or `pg_restore` to rebuild objects |
+| Changing PostgreSQL major | **Cannot** simply attach old PGDATA to a newer image | Common strategy for upgrading to a newer major version; verify SQL/extensions |
+| Consistency while server runs | Must use PostgreSQL-supported backup/snapshot method | `pg_dump` takes a consistent logical snapshot within the dumped DB scope |
+| Cluster-wide roles / tablespaces | Included in physical cluster | Single-DB `pg_dump` file **does not include all global roles/tablespaces** |
+| Selective schema backup | Unsuitable for extracting a single schema | Supports `pg_dump -n lab_data`, minding external dependencies |
+| Previewing contents | PostgreSQL/backup metadata tools | `pg_restore --list` for custom/tar/directory archives |
+| Safe test recovery | Isolated test cluster/volume/host | New database, separate project/volume, SQL verification |
 
-### Physical: tương thích major và yêu cầu nhất quán nghiêm ngặt
+### Physical: Major Compatibility and Strict Consistency Requirements
 
-Đường dẫn `/var/lib/postgresql/data` trong official image PostgreSQL 16 chứa cluster vật lý. Nếu backup là một bản physical hợp lệ của PostgreSQL 16, khôi phục thường cần binary PostgreSQL 16 tương thích, đủ thành phần WAL và điều kiện platform/filesystem/extension phù hợp. Bản minor mới **trong cùng major** thường là hướng cập nhật được PostgreSQL hỗ trợ, nhưng vẫn cần xem release notes và kiểm thử; không xem việc downgrade minor hoặc đổi libc/architecture tùy tiện là an toàn.
+`/var/lib/postgresql/data` in the official PostgreSQL 16 image holds the physical cluster. If a backup is a valid PostgreSQL 16 physical copy, recovery normally requires compatible PostgreSQL 16 binaries, complete WAL components, and matching platform/filesystem/extension conditions. Newer minor releases **within the same major** are generally supported upgrade paths by PostgreSQL, though release notes and testing remain necessary; never assume minor downgrades or switching libc/architecture arbitrarily is safe.
 
-**Không** chạy một lệnh `tar -czf data.tar.gz /var/lib/postgresql/data` trên **database đang hoạt động** và coi đó là physical backup nhất quán. Copy các file trong nhiều thời điểm khác nhau có thể tạo ảnh dữ liệu không phục hồi được. Hãy dùng `pg_basebackup`, WAL archiving/PITR, backup tool PostgreSQL chuyên dụng hoặc snapshot có quy trình nhất quán được database hỗ trợ. Một lần `docker compose stop db` cho phép thao tác cold copy nếu thực sự đã dừng sạch và quy trình được phê duyệt, nhưng vẫn cần xử lý quyền sở hữu, metadata, WAL và xác minh restore.
+**Never** run `tar -czf data.tar.gz /var/lib/postgresql/data` on a **running database** and treat it as a consistent physical backup. Copying files across varying timestamps yields unrecoverable data images. Use `pg_basebackup`, WAL archiving/PITR, dedicated PostgreSQL backup tools, or database-supported consistent snapshots. Stopping the DB cleanly via `docker compose stop db` enables an approved cold copy workflow, though ownership, metadata, WAL, and restore verification still apply.
 
-### Logical: tương thích tool và SQL/DDL mới là trọng tâm
+### Logical: Tool Compatibility and Newer SQL/DDL Take Center Stage
 
-Một bản `pg_dump -Fc` là **custom archive**, không phải thư mục PGDATA. `pg_restore` đọc archive rồi phát SQL hoặc kết nối đến server để tạo lại object/data. Theo hướng nâng cấp thông thường, logical dump từ server cũ có thể được restore trên server mới hơn; **không được mặc định hỗ trợ chiều ngược từ server mới xuống server cũ**.
+A `pg_dump -Fc` output is a **custom archive**, not a PGDATA directory. `pg_restore` reads the archive and issues SQL or connects to the server to rebuild objects/data. Following normal upgrade paths, a logical dump from an older server can restore onto a newer server; **the reverse—from newer server to older server—is not supported by default**.
 
-Quy tắc quan trọng: `pg_dump` **không thể dump một server có major mới hơn chính nó**. Vì vậy dùng `pg_dump` cùng major hoặc mới hơn server nguồn theo ma trận được PostgreSQL hỗ trợ. Với `pg_restore`, phiên bản tool phải hiểu định dạng archive do bản `pg_dump` đã tạo; tool quá cũ có thể báo `unsupported version in file header`.
+Key rule: `pg_dump` **cannot dump a server with a higher major version than itself**. Use a `pg_dump` matching or newer than the source server per PostgreSQL's supported matrix. For `pg_restore`, the tool version must understand the archive format created by `pg_dump`; an older tool can fail with `unsupported version in file header`.
 
-Ngay cả khi tool đọc archive thành công, câu SQL có thể phụ thuộc vào **extension version, role, collation, encoding, privileges, kiểu dữ liệu, object ngoài schema hoặc tính năng PostgreSQL**. Do đó, `pg_restore --list` thành công **chưa phải** bằng chứng restore thành công.
+Even when the tool reads the archive cleanly, SQL statements may depend on **extension versions, roles, collations, encodings, privileges, data types, cross-schema objects, or PostgreSQL features**. Thus, `pg_restore --list` succeeding **is not** proof that restore will succeed.
 
-## 4. Ma trận quyết định image–backup–restore
+## 4. Image–Backup–Restore Decision Matrix
 
-| Nguồn dữ liệu | Đích / công cụ | Đánh giá ban đầu | Hành động an toàn |
+| Data Source | Target / Tool | Initial Assessment | Safe Action |
 | --- | --- | --- | --- |
-| PGDATA major `16` | Image PostgreSQL `16.x` tương thích | Cùng major, thường là đường in-place phù hợp | Xem release notes, backup, test trên clone trước khi đổi minor |
-| PGDATA major `16` | Image PostgreSQL `17.x` mount **cùng volume** | **Không tương thích trực tiếp** | Giữ nguyên volume 16, dùng `pg_upgrade` theo runbook hoặc logical dump → DB 17 **mới** |
-| PGDATA major `17` | Image PostgreSQL `16.x` | **Không hỗ trợ đọc trực tiếp** | Khôi phục bằng backup đúng major hoặc kế hoạch rollback thích hợp |
-| Custom archive do `pg_dump 16` tạo | `pg_restore 16` → server 16 | Lộ trình lab đơn giản | Restore vào DB mới, assert schema/data/permissions |
-| Custom archive do `pg_dump 16` tạo | `pg_restore 17` → server 17 | Hướng nâng major có thể áp dụng | Kiểm tra extension, DDL, locale, integration test |
-| Custom archive do `pg_dump 17` tạo | `pg_restore 16` | Tool cũ có thể không đọc archive hoặc SQL không tương thích | Không coi đây là rollback; dùng backup/phương án chuyển đổi được hỗ trợ |
-| Server nguồn major 17 | `pg_dump 16` | Client backup **quá cũ** | Dùng `pg_dump 17` hoặc client mới hơn được hỗ trợ |
-| Dump SQL plain text | `psql` vào server khác major | Không có rào cản archive header nhưng vẫn có rủi ro SQL | Review DDL/extensions, thử trên DB mới và kiểm chứng kết quả |
-| Bản backup PostgreSQL logical | Image MySQL/MariaDB | **Khác hệ database/định dạng** | Cần giải pháp migration chuyên biệt, không đổi image trực tiếp |
+| PGDATA major `16` | Compatible PostgreSQL `16.x` image | Same major; typically suitable in-place path | Check release notes, back up, test on a clone before minor bump |
+| PGDATA major `16` | PostgreSQL `17.x` image mounting **same volume** | **Directly incompatible** | Keep volume 16 untouched; follow `pg_upgrade` runbook or logical dump → **new** DB 17 |
+| PGDATA major `17` | PostgreSQL `16.x` image | **Direct read unsupported** | Restore from proper-major backup or valid rollback plan |
+| Custom archive from `pg_dump 16` | `pg_restore 16` → server 16 | Simple lab path | Restore to new DB; assert schema/data/permissions |
+| Custom archive from `pg_dump 16` | `pg_restore 17` → server 17 | Viable major-upgrade path | Verify extensions, DDL, locales, integration tests |
+| Custom archive from `pg_dump 17` | `pg_restore 16` | Older tool may fail to read archive or hit SQL incompatibilities | Do not treat as rollback; use supported backup/conversion path |
+| Source server major 17 | `pg_dump 16` | Backup client **too old** | Use `pg_dump 17` or a supported newer client |
+| Plain-text SQL dump | `psql` into different major | No archive header barrier, still carries SQL risks | Review DDL/extensions, test on fresh DB, verify results |
+| Logical PostgreSQL backup | MySQL/MariaDB image | **Different database engine/format** | Needs dedicated migration solution, never direct image swap |
 
-Bảng trên thể hiện **chiều tương thích điển hình**, không phải tuyên bố mọi cặp minor/platform/extension sẽ chạy được. Một quy trình nâng cấp đáng tin phải có **bảng tương thích của sản phẩm và extension đang sử dụng**, release notes, kế hoạch thử restore và rollback.
+This table shows **typical compatibility directions**, not a blanket claim that every minor/platform/extension pair works out of the box. Reliable upgrades require an **application and extension compatibility matrix**, release notes, restore rehearsals, and rollback plans.
 
-### Ba cặp khái niệm rất dễ nhầm
+### Three Pairs of Concepts Easily Confused
 
-1. **Phiên bản image tag ≠ phiên bản server đang chạy.** `compose.yaml` sửa rồi nhưng container chưa recreate vẫn có thể chạy binary cũ.
-2. **Có một named volume ≠ có một physical backup hợp lệ.** Named volume đang được dùng chỉ là nơi dữ liệu sống; cần bản sao nhất quán và nằm ngoài miền lỗi nếu muốn khôi phục khi mất host.
-3. **Archive đọc được ≠ ứng dụng dùng đúng dữ liệu.** Restore có thể thành công về mặt lệnh nhưng thiếu role, extension, index, collation phù hợp, hoặc client đang kết nối nhầm DB/project.
+1. **Image tag version ≠ running server version.** Editing `compose.yaml` without recreating the container leaves the old binary running.
+2. **Having a named volume ≠ having a valid physical backup.** A live named volume is just primary storage; recovery from host loss requires a consistent copy in a separate failure domain.
+3. **Readable archive ≠ application-usable data.** Restore commands can exit 0 while missing roles, extensions, indexes, matching collations, or while clients connect to the wrong DB/project.
 
-## 5. Lab an toàn: hai Compose project và hai volume độc lập
+## 5. Safe Lab: Two Compose Projects and Two Independent Volumes
 
-Chúng ta sẽ dùng **một Compose file** để dựng hai PostgreSQL 16 cluster **riêng biệt trên Docker Engine test**, sau đó dùng stream dump ở máy chạy CLI để chuyển dữ liệu từ source sang target:
+We will use **one Compose file** to run two **separate** PostgreSQL 16 clusters on a test Docker Engine, then stream a dump through the CLI host from source to target:
 
 ```text
-                       Máy chạy Docker CLI
+                       Docker CLI Host
                     backups/lab_data.dump
                        ▲             │
                 pg_dump -Fc          │ pg_restore
@@ -181,38 +181,38 @@ Chúng ta sẽ dùng **một Compose file** để dựng hai PostgreSQL 16 clust
    ┌────────────────────┐      ┌────────────────────┐
    │ project restore-src│      │ project restore-dst│
    │ db: PostgreSQL 16  │      │ db: PostgreSQL 16  │
-   │ pgdata (nguồn)     │      │ pgdata (đích mới)  │
+   │ pgdata (source)    │      │ pgdata (new target)│
    │ isolated network   │      │ isolated network   │
    └────────────────────┘      └────────────────────┘
 
-  Không dùng chung volume; không publish host port.
-  Source không bị ghi đè trong quá trình thử restore.
+  No shared volumes; no published host ports.
+  Source is never overwritten during restore testing.
 ```
 
-**Điều kiện chạy lab:** Docker Compose V2/Engine ở môi trường dành riêng cho học hoặc QA; có thể pull `postgres:16-alpine`; shell Bash/Zsh/WSL2 để giữ nguyên byte của file backup nhị phân khi dùng redirection; có đủ dung lượng tạo hai named volume. Trên Windows PowerShell 5.1, redirection output của chương trình native **có thể làm thay đổi byte nhị phân**; dùng Bash/WSL2 hoặc cơ chế stream binary an toàn của nền tảng thay vì sao chép nguyên các lệnh `>`/`<` ở đây.
+**Lab prerequisites:** Docker Compose V2 / Engine in a dedicated learning or QA environment; ability to pull `postgres:16-alpine`; Bash/Zsh/WSL2 shell to preserve binary bytes during redirection; disk capacity for two named volumes. On Windows PowerShell 5.1, stdout redirection of native programs **can alter binary bytes**; use Bash/WSL2 or a platform-verified binary-safe mechanism instead of copying `>`/`<` commands verbatim there.
 
-### 5.1. Cấu trúc file thực hành
+### 5.1. Lab File Structure
 
 ```text
 image-restore-lab/
 ├── compose.yaml
 ├── backups/
-│   ├── lab_data.dump          # xuất hiện sau pg_dump
-│   └── lab_data.dump.sha256   # xuất hiện sau kiểm tra checksum
+│   ├── lab_data.dump          # appears after pg_dump
+│   └── lab_data.dump.sha256   # appears after checksum generation
 └── secrets/
     └── db_password.txt
 ```
 
-Từ thư mục lab mới, với Bash/Zsh/WSL2:
+From the new lab folder, using Bash/Zsh/WSL2:
 
 ```bash
 mkdir -p backups secrets
 printf 'restore-lab-password-only\n' > secrets/db_password.txt
 ```
 
-**Không commit** password thật hoặc backup chứa dữ liệu thật vào Git. Trong lab, chuỗi mật khẩu cố định này chỉ là ví dụ học tập. Với backup production cần phân loại dữ liệu, mã hóa, giới hạn quyền đọc, retention và kiểm soát bản sao ngoài host.
+**Never commit** real passwords or backups containing real data to Git. In this lab, the fixed password string is strictly an instructional example. Production backups require data classification, encryption, restricted read access, retention, and off-host copy controls.
 
-### 5.2. Viết `compose.yaml` hoàn chỉnh
+### 5.2. Write Complete `compose.yaml`
 
 ```yaml
 services:
@@ -264,19 +264,19 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-**Vì sao cấu hình này phục vụ đúng mục tiêu restore:**
+**Why this configuration fits the restore goal:**
 
-- `db` và `client` đều dùng image PostgreSQL major `16` để tránh client tool không hiểu server/archive của lab.
-- `client` chỉ xuất hiện khi được target rõ; profile `tools` không làm service tự chạy trong `up -d db`.
-- Không có `ports`, nên hai DB của hai project có thể cùng nghe container port `5432` trên **những network riêng** mà không tranh host port.
-- `pgdata` là named volume do **từng project** quản lý. Project `restore-src` và `restore-dst` bình thường tạo `restore-src_pgdata` và `restore-dst_pgdata` riêng; không dùng `external: true` hoặc `volumes.name` cố định.
-- `data_net.internal: true` hỗ trợ mạng chỉ phục vụ trao đổi giữa service trong project. Đây không phải sandbox hoàn chỉnh nếu daemon/credentials có quyền khác.
-- `POSTGRES_PASSWORD_FILE` chỉ dùng để bootstrap credential khi PostgreSQL khởi tạo **cluster mới**; thay file secret trên cluster cũ không tự đổi mật khẩu role.
-- Healthcheck `pg_isready` chỉ kiểm tra server nhận kết nối, **không xác minh bảng đã restore, password app hay dữ liệu đúng**. Bài sẽ dùng SQL assertion riêng.
+- Both `db` and `client` use PostgreSQL major `16` so the client tool understands the lab server and archive.
+- `client` only starts when explicitly targeted; profile `tools` keeps it out of `up -d db`.
+- Without `ports`, two DBs across two projects can both listen on container port `5432` on **separate networks** without host port collisions.
+- `pgdata` is a **per-project** managed named volume. Projects `restore-src` and `restore-dst` normally create distinct `restore-src_pgdata` and `restore-dst_pgdata`; avoid `external: true` or fixed `volumes.name`.
+- `data_net.internal: true` restricts traffic to project services. It is not a full sandbox if daemon/credentials grant broader access.
+- `POSTGRES_PASSWORD_FILE` only bootstraps credentials when PostgreSQL initializes a **new cluster**; modifying the secret file on an existing cluster does not rotate the role's password.
+- Healthcheck `pg_isready` only verifies the server accepts connections—**not that tables restored, app passwords work, or data is accurate**. We run separate SQL assertions below.
 
-**Quan trọng:** `POSTGRES_USER=lab_admin` tạo role bootstrap có quyền quản trị cluster cho lab. Trong môi trường thật cần tách quản trị và role ứng dụng ít quyền, và lưu globals/GRANT theo chiến lược backup phù hợp.
+**Important:** `POSTGRES_USER=lab_admin` creates a bootstrap role with cluster admin privileges for the lab. Real environments should separate administrative and least-privilege application roles, backing up globals/GRANTs appropriately.
 
-### 5.3. Preflight trước khi tạo hai volume
+### 5.3. Preflight Before Creating Two Volumes
 
 ```bash
 docker context show
@@ -286,16 +286,16 @@ docker compose -p restore-dst -f compose.yaml config --quiet
 docker compose ls --all
 ```
 
-Trước khi chạy, xác nhận Docker context/daemon thực sự là **máy lab**, và project names `restore-src`/`restore-dst` chưa thuộc người hay ứng dụng khác trên daemon đó. `config --quiet` kiểm tra mô hình Compose, **không** xác thực quyền sở hữu volume hoặc kết luận môi trường là test.
+Before running, verify the Docker context/daemon is indeed a **lab machine** and that project names `restore-src`/`restore-dst` do not belong to someone else or another workload on that daemon. `config --quiet` checks the Compose model; it **does not** validate volume ownership or prove the environment is test-only.
 
-### 5.4. Dựng source và tạo dữ liệu ví dụ
+### 5.4. Start Source and Create Sample Data
 
 ```bash
 docker compose -p restore-src -f compose.yaml up -d db
 docker compose -p restore-src -f compose.yaml ps -a
 ```
 
-Đợi DB healthy. Sau đó tạo **schema riêng `lab_data`** để bản dump logic của lab không phụ thuộc vào việc restore toàn bộ globals, owner hoặc object trong schema `public`:
+Wait for DB to be healthy. Then create a **dedicated schema `lab_data`** so the lab's logical dump does not depend on restoring cluster globals, owners, or objects in `public`:
 
 ```bash
 docker compose -p restore-src -f compose.yaml exec -T db \
@@ -311,7 +311,7 @@ docker compose -p restore-src -f compose.yaml exec -T db \
   -c "INSERT INTO lab_data.restore_probe (id, marker) VALUES (1, 'source-row-A'), (2, 'source-row-B') ON CONFLICT (id) DO UPDATE SET marker = EXCLUDED.marker;"
 ```
 
-Kiểm tra dữ liệu nguồn:
+Verify source data:
 
 ```bash
 docker compose -p restore-src -f compose.yaml exec -T db \
@@ -319,7 +319,7 @@ docker compose -p restore-src -f compose.yaml exec -T db \
   -c 'SELECT id, marker FROM lab_data.restore_probe ORDER BY id;'
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
  id |    marker
@@ -328,55 +328,55 @@ Kỳ vọng:
   2 | source-row-B
 ```
 
-Đây là **fixture lab**, không phải dữ liệu nhạy cảm. Nếu đang dùng volume cũ, dữ liệu khác có thể tồn tại; không xóa volume chỉ vì test sai tiền điều kiện. Dùng project test mới hoặc xác minh được phép reset dữ liệu thử nghiệm.
+This is a **lab fixture**, not sensitive data. If reusing an old volume, other data may exist; do not delete volumes merely because a test failed a precondition. Use a fresh test project or confirm test data reset is permitted.
 
-## 6. Chụp “hồ sơ phiên bản” trước khi xuất backup
+## 6. Capture a “Version Profile” Before Exporting Backup
 
-Trước khi tạo bản backup, phải lưu metadata đủ để người khác biết **cần binary nào để khôi phục**. Các lệnh sau dùng chính container `db` của `restore-src`:
+Before taking a backup, capture enough metadata so someone else knows **which binaries are needed to restore**. These commands target the `db` container of `restore-src`:
 
 ```bash
-# Phiên bản PostgreSQL server thực
+# Actual PostgreSQL server version
 docker compose -p restore-src -f compose.yaml exec -T db \
   psql -U lab_admin -d appdb -At \
   -c "SELECT current_setting('server_version'), current_setting('server_version_num');"
 
-# Phiên bản công cụ tạo/đọc dump trong container
+# Versions of dump/restore tools inside the container
 docker compose -p restore-src -f compose.yaml exec -T db \
   pg_dump --version
 
 docker compose -p restore-src -f compose.yaml exec -T db \
   pg_restore --version
 
-# Nhận diện format cluster vật lý hiện tại
+# Identify current physical cluster format
 docker compose -p restore-src -f compose.yaml exec -T db \
   cat /var/lib/postgresql/data/PG_VERSION
 ```
 
-Kỳ vọng server và tool đều thuộc dòng `16.x`, còn `PG_VERSION` in `16`. Kiểm tra thêm image ID thật bằng `docker compose ps -q db` rồi `docker inspect` như phần 2. Nếu tag image đã được cập nhật giữa các lần pull, minor version có thể khác nhưng major vẫn là 16 trong lab.
+Expect both server and tools on line `16.x`, and `PG_VERSION` printing `16`. Check the actual image ID via `docker compose ps -q db` followed by `docker inspect` as shown in Section 2. If the tag was updated between pulls, minor versions may differ while major stays 16 in this lab.
 
-### Metadata nên đi kèm backup trong vận hành thật
+### Metadata to Accompany Backups in Real Operations
 
-| Thuộc tính | Ví dụ lab | Có ý nghĩa gì khi restore? |
+| Attribute | Lab Example | Why It Matters on Restore |
 | --- | --- | --- |
-| Thời điểm snapshot | Timestamp lúc dump thành công | Ước tính tuổi dữ liệu/RPO |
-| Nguồn | Docker context + project `restore-src` + DB `appdb` | Tránh restore nhầm DB |
-| Image | `postgres:16-alpine` + image ID/digest | Tái tạo tool/runtime tương thích |
-| PostgreSQL server major/minor | `16.x` / `PG_VERSION=16` | Chọn physical restore hoặc logical migration |
-| Dump tool | `pg_dump 16.x` | Đánh giá archive format và source server compatibility |
-| Archive format | PostgreSQL `custom` | Chọn `pg_restore` thay vì `psql -f` |
-| Phạm vi dump | Schema `lab_data`, không có globals | Biết có cần roles/extension/schema khác |
-| Encoding, locale, collation | Lấy từ catalog/database config | Tác động so sánh/sắp xếp/index |
-| Extensions và phiên bản | `pg_extension` | Đích cần package/extension phù hợp |
-| Hash của backup | SHA-256 file dump | Phát hiện bản copy bị thay đổi |
-| Kết quả restore test | Job ID, DB đích, assertions | Chứng minh bản backup dùng được |
+| Snapshot timestamp | Timestamp when dump succeeded | Estimates data age / RPO |
+| Origin | Docker context + project `restore-src` + DB `appdb` | Prevents restoring into wrong DB |
+| Image | `postgres:16-alpine` + image ID/digest | Reproduces compatible tools/runtime |
+| PostgreSQL server major/minor | `16.x` / `PG_VERSION=16` | Guides physical restore vs. logical migration |
+| Dump tool | `pg_dump 16.x` | Assesses archive format and source compatibility |
+| Archive format | PostgreSQL `custom` | Selects `pg_restore` rather than `psql -f` |
+| Dump scope | Schema `lab_data`, no globals | Indicates if other roles/extensions/schemas are needed |
+| Encoding, locale, collation | Read from catalog/database config | Affects sorting/comparisons/indexes |
+| Extensions and versions | `pg_extension` | Target needs matching packages/extensions |
+| Backup hash | SHA-256 of dump file | Detects altered copies |
+| Restore test outcome | Job ID, target DB, assertions | Proves the backup is usable |
 
-**Không lưu thông tin nhạy cảm** như password hoặc private key trong metadata/report; chỉ lưu các định danh kỹ thuật cần thiết và bảo vệ đường dẫn, log theo chính sách.
+**Never record sensitive values** such as passwords or private keys in metadata or reports; record only technical identifiers and protect paths and logs per policy.
 
-## 7. Xuất logical backup bằng `pg_dump -Fc` và kiểm tra archive
+## 7. Export a Logical Backup via `pg_dump -Fc` and Inspect the Archive
 
-### 7.1. Dump schema lab thành một custom archive
+### 7.1. Dump the Lab Schema into a Custom Archive
 
-Từ thư mục có `compose.yaml`, trong **Bash/Zsh/WSL2**:
+From the folder holding `compose.yaml`, in **Bash/Zsh/WSL2**:
 
 ```bash
 docker compose -p restore-src -f compose.yaml exec -T db \
@@ -385,20 +385,20 @@ docker compose -p restore-src -f compose.yaml exec -T db \
   --no-owner --no-acl > backups/lab_data.dump
 ```
 
-Giải thích từng thành phần:
+Breakdown:
 
-- `exec -T` không cấp pseudo-TTY, để **binary archive không bị biến dạng** khi stream qua stdout.
-- `pg_dump` chạy **bên trong container DB nguồn**, cùng major với server nguồn. Kết nối bằng local Unix socket của image lab; với quy tắc xác thực khác, phải cung cấp credential hợp lệ.
-- `--format=custom` tương đương `-Fc`; đích đọc bằng `pg_restore`, **không** chạy trực tiếp file đó bằng `psql -f`.
-- `--schema=lab_data` chỉ đưa schema này và đối tượng/data phù hợp vào archive. Dependency ngoài schema (extension, role, foreign object…) **có thể không được bao gồm**.
-- `--no-owner --no-acl` giúp lab restore vào role `lab_admin` trên target mới, không yêu cầu các owner/GRANT ở nguồn. **Không dùng tùy chọn này một cách vô thức trên production** nếu quyền sở hữu/ACL phải được bảo toàn.
-- `> backups/lab_data.dump` do **shell máy đang gọi CLI** xử lý. Nếu Docker daemon ở xa, file backup vẫn được ghi ở máy client/runner thực thi redirect, không phải tự động ở host PostgreSQL.
+- `exec -T` disables pseudo-TTY so **the binary archive is not corrupted** when streamed over stdout.
+- `pg_dump` runs **inside the source DB container**, matching the source server's major version. It connects via the lab image's local Unix socket; under stricter auth rules, supply valid credentials.
+- `--format=custom` is equivalent to `-Fc`; target must read it with `pg_restore`, **never** pass it directly to `psql -f`.
+- `--schema=lab_data` exports only this schema and its objects/data. Cross-schema dependencies (extensions, roles, foreign objects…) **may be omitted**.
+- `--no-owner --no-acl` lets the lab restore under `lab_admin` on the new target without requiring source owners or GRANTs. **Do not use these flags thoughtlessly in production** when ownership/ACLs must be preserved.
+- `> backups/lab_data.dump` is handled by the **shell running the CLI**. If the Docker daemon is remote, the backup file lands on the client/runner executing redirection, not automatically on the PostgreSQL host.
 
-**Bẫy quan trọng:** Nếu `pg_dump` lỗi nhưng shell vẫn đã tạo file đích 0 byte hoặc không hoàn chỉnh, **không coi tên file tồn tại là backup thành công**. Cần kiểm tra exit code của lệnh, dung lượng hợp lý, header và tốt nhất là restore thử. Khi viết script CI, bật `set -e`/kiểm soát mã thoát và lưu lỗi trong log bảo vệ mà không làm lộ dữ liệu.
+**Critical trap:** If `pg_dump` fails yet the shell already created a 0-byte or truncated target file, **never treat file existence as a successful backup**. Check the command exit code, reasonable size, header, and ideally test-restore. In CI scripts, enable `set -e` / check exit codes and capture errors in protected logs without leaking data.
 
-### 7.2. Dùng `pg_restore --list` xem metadata
+### 7.2. Inspect Metadata with `pg_restore --list`
 
-Ta có service `client` dùng cùng major 16. Gọi một one-off container và đưa archive qua stdin:
+We have the `client` service on the same major 16. Run a one-off container passing the archive over stdin:
 
 ```bash
 docker compose -p restore-src -f compose.yaml \
@@ -406,7 +406,7 @@ docker compose -p restore-src -f compose.yaml \
   < backups/lab_data.dump
 ```
 
-Đầu ra thông thường có thông tin tương tự:
+Typical output looks similar to:
 
 ```text
 ;
@@ -422,24 +422,24 @@ docker compose -p restore-src -f compose.yaml \
 ; ... TABLE DATA lab_data restore_probe ...
 ```
 
-**Không hard-code toàn bộ output**: version, thời gian, số TOC entries và cách trình bày tùy bản PostgreSQL. Nhưng phải nhận ra **custom format**, phiên bản nguồn/tool và object/table data mong đợi.
+**Do not hardcode the entire output**: versions, timestamps, TOC counts, and formatting vary by PostgreSQL release. Look for **custom format**, source/tool versions, and expected objects/table data.
 
-`pg_restore --list` cho biết archive đủ hợp lệ để đọc **mục lục**; nó **không xác nhận toàn bộ payload không hỏng**, không kết nối target và chưa chứng minh dữ liệu có thể được truy vấn sau restore. Đây là bước preflight tốt, **không thay thế restore drill**.
+`pg_restore --list` confirms the archive is valid enough to read its **table of contents**; it **does not verify the full payload is uncorrupted**, does not connect to target, and does not prove data is queryable after restore. It is a good preflight check, **not a substitute for a restore drill**.
 
-### 7.3. Ghi checksum và xác minh khi chuyển file
+### 7.3. Record and Verify Checksums on Transfer
 
 ```bash
 sha256sum backups/lab_data.dump > backups/lab_data.dump.sha256
 sha256sum -c backups/lab_data.dump.sha256
 ```
 
-Kỳ vọng `OK` nếu file giữ nguyên byte. Khi gửi qua object storage/backup server, tính hash ở nguồn và đối chiếu trên bản nhận để phát hiện thay đổi ngoài ý định. SHA-256 không chứng minh PostgreSQL archive **nhất quán về mặt nghiệp vụ**, và hash nằm cạnh backup **không tự chống sửa đổi ác ý**; cần quyền truy cập, integrity/signature và retention phù hợp.
+Expect `OK` if bytes remained intact. When transferring through object storage or a backup server, compute the hash at source and compare on the received copy to detect unintended changes. SHA-256 does not prove a PostgreSQL archive is **business-consistent**, and a hash file sitting beside the backup **cannot prevent malicious tampering**; enforce access controls, integrity/signatures, and retention.
 
-## 8. Khôi phục sang Compose project và volume **mới**
+## 8. Restore into a **New** Compose Project and Volume
 
-### 8.1. Tạo target tách biệt
+### 8.1. Create an Isolated Target
 
-Để tránh restore đè dữ liệu nguồn, sử dụng **cùng file Compose** nhưng tên project khác:
+To avoid overwriting source data, reuse **the same Compose file** with a different project name:
 
 ```bash
 docker compose -p restore-dst -f compose.yaml up -d db
@@ -447,18 +447,18 @@ docker compose -p restore-src -f compose.yaml ps -a
 docker compose -p restore-dst -f compose.yaml ps -a
 ```
 
-Kỳ vọng hai database đều `healthy` và dùng hai named volume khác nhau. Có thể kiểm tra:
+Expect both databases `healthy` on two distinct named volumes. You can verify:
 
 ```bash
 docker volume inspect restore-src_pgdata
 docker volume inspect restore-dst_pgdata
 ```
 
-Không có `ports` nên chúng không tranh host port `5432`. Mỗi project có network riêng theo project name; source và target **không** tự thấy nhau qua service DNS `db`. Đây là cách tạo môi trường thử restore mà **không sửa/ghi đè source**.
+Without `ports`, they do not collide on host port `5432`. Each project gets its own project-scoped network; source and target **do not** see each other via service DNS `db`. This establishes a restore testbed **without altering or overwriting source**.
 
-**Điểm an toàn:** Trước khi chạy restore, xác nhận project `restore-dst` thuộc lab và target database **chưa chứa dữ liệu cần giữ**. `-p restore-dst` không phải bằng chứng tuyệt đối nếu context/daemon sai hoặc một job khác đã sử dụng project đó.
+**Safety check:** Before restoring, confirm `restore-dst` belongs to the lab and the target database **contains no data needing preservation**. `-p restore-dst` is not absolute protection if pointed at the wrong context/daemon or if another job reused that project name.
 
-### 8.2. Đối chiếu server target và chọn tool tương thích
+### 8.2. Check Target Server and Choose Compatible Tools
 
 ```bash
 docker compose -p restore-dst -f compose.yaml exec -T db \
@@ -471,11 +471,11 @@ docker compose -p restore-dst -f compose.yaml exec -T db \
   pg_restore --version
 ```
 
-Với volume mới và image lab đúng, kỳ vọng target major `16` ở cả binary, archive reader và PGDATA. Nếu `PG_VERSION` khác `16` hoặc target là volume có dữ liệu không rõ nguồn, **không ép restore**, hãy đối chiếu project, mount và inventory.
+With a fresh volume and the right lab image, expect target major `16` across the binary, archive reader, and PGDATA. If `PG_VERSION` is not `16` or the target volume holds unknown data, **do not force restore**; inspect the project, mounts, and inventory.
 
-### 8.3. Restore archive vào database `appdb` đích
+### 8.3. Restore the Archive into Target `appdb`
 
-Vì `POSTGRES_DB: appdb` đã tạo database trống trên target lúc bootstrap, restore schema `lab_data` vào đó:
+Because `POSTGRES_DB: appdb` created an empty database on target during bootstrap, restore schema `lab_data` into it:
 
 ```bash
 docker compose -p restore-dst -f compose.yaml exec -T db \
@@ -484,11 +484,11 @@ docker compose -p restore-dst -f compose.yaml exec -T db \
   < backups/lab_data.dump
 ```
 
-Trong bài lab, đây là lần restore **đầu tiên vào target mới**, nên không cần `--clean`. Lệnh phải trả exit code `0`. `--exit-on-error` giúp dừng sớm khi có lỗi SQL thay vì để log nhiều lỗi rồi trả kết quả khó diễn giải.
+In this lab, this is the **first restore into a fresh target**, so `--clean` is unnecessary. The command must return exit code `0`. `--exit-on-error` stops immediately on SQL errors rather than logging a cascade of errors and returning a confusing status.
 
-**Không chạy lại nguyên lệnh vô điều kiện trên DB đã có schema:** Lần restore thứ hai có thể gặp lỗi object đã tồn tại. `pg_restore --clean --if-exists` sẽ chủ động drop một số object thuộc archive, nguy hiểm nếu target không thực sự disposable. Cách học an toàn nhất là **mỗi lượt restore dùng project/volume đích mới** hoặc chủ động xóa/recreate **database test sở hữu** sau khi xác minh phạm vi.
+**Do not blindly re-run the exact command against a DB that already has the schema:** a second run will error on existing objects. `pg_restore --clean --if-exists` actively drops objects listed in the archive, which is dangerous if the target is not genuinely disposable. The safest practice is **using a fresh target project/volume per restore run**, or explicitly dropping/recreating an **owned test database** after verifying scope.
 
-### 8.4. Kiểm chứng dữ liệu sau restore, không chỉ healthcheck
+### 8.4. Verify Data After Restore, Not Just Healthchecks
 
 ```bash
 docker compose -p restore-dst -f compose.yaml exec -T db \
@@ -500,7 +500,7 @@ docker compose -p restore-dst -f compose.yaml exec -T db \
   -c 'SELECT count(*) AS restored_rows FROM lab_data.restore_probe;'
 ```
 
-Kỳ vọng đúng hai marker `source-row-A` và `source-row-B`, `restored_rows=2`. So sánh với cùng truy vấn từ source:
+Expect exact markers `source-row-A` and `source-row-B`, and `restored_rows=2`. Compare with the same query on source:
 
 ```bash
 docker compose -p restore-src -f compose.yaml exec -T db \
@@ -508,9 +508,9 @@ docker compose -p restore-src -f compose.yaml exec -T db \
   -c 'SELECT id, marker FROM lab_data.restore_probe ORDER BY id;'
 ```
 
-Nếu target chứa hai hàng đúng, đã có **bằng chứng restore được dữ liệu của schema lab**. Tuy nhiên đó vẫn chưa phải phục hồi production đầy đủ: lab không backup toàn bộ cluster, roles, tablespaces, extension dependencies, WAL hoặc ứng dụng. Nếu thực tế có nhiều DB/service/queue, cần một kế hoạch nhất quán giữa các thành phần.
+If target returns both rows accurately, you have **proof that the lab schema's data restored**. Still, that is not full production recovery: the lab did not back up the whole cluster, roles, tablespaces, extension dependencies, WAL, or the application. Real stacks spanning multiple DBs/services/queues need a cross-component consistency plan.
 
-### 8.5. Kiểm chứng persistence của target qua vòng đời container
+### 8.5. Verify Target Persistence Across Container Lifecycle
 
 ```bash
 docker compose -p restore-dst -f compose.yaml down
@@ -522,23 +522,23 @@ docker compose -p restore-dst -f compose.yaml exec -T db \
   -c 'SELECT id, marker FROM lab_data.restore_probe ORDER BY id;'
 ```
 
-Kỳ vọng marker vẫn còn vì named volume không bị xóa bởi `down` thông thường. Thao tác này chứng minh **persistent data trong volume của cùng daemon**, không chứng minh backup đang được giữ ở máy khác hoặc chịu được hỏng ổ cứng.
+Expect markers to remain because named volumes are not deleted by ordinary `down`. This proves **data persistence inside the volume on the same daemon**—not that a backup exists off-host or survives disk failure.
 
-## 9. Khi cần nâng major: logical restore sang PostgreSQL 17 mới
+## 9. When a Major Upgrade Is Needed: Logical Restore to a Fresh PostgreSQL 17
 
-Giả sử mục tiêu là chuyển ứng dụng từ PostgreSQL 16 lên 17. **Không** thay `db.image` trong project `restore-src` thành `postgres:17-alpine` rồi mount **`restore-src_pgdata`** đang lưu cluster 16. PostgreSQL 17 không tự biến directory 16 thành 17; lỗi version mismatch là hành vi bảo vệ dữ liệu đúng.
+Suppose the goal is upgrading the application from PostgreSQL 16 to 17. **Do not** change `db.image` in `restore-src` to `postgres:17-alpine` while mounting **`restore-src_pgdata`** holding a 16 cluster. PostgreSQL 17 will not convert a 16 directory into 17; the version mismatch error is proper data-protection behavior.
 
-### Kịch bản lab nâng major có thể kiểm soát
+### Controlled Major-Upgrade Lab Scenario
 
-1. Giữ nguyên source project `restore-src` với PostgreSQL 16 và volume của nó.
-2. Tạo **bản sao** của `compose.yaml` cho target thử nghiệm, ví dụ `compose.pg17.yaml`.
-3. Trong bản sao, đổi **cả** `db.image` và `client.image` thành `postgres:17-alpine`. Giữ lại network/volume/secret structure nhưng dùng project name **mới** `restore-v17`.
-4. Khởi động database đích mới, kiểm tra `postgres --version` và `PG_VERSION=17`.
-5. Dùng `pg_restore` phiên bản 17 trên target để đọc archive do `pg_dump` 16 tạo.
-6. Kiểm tra schema, row counts, query plan/index behavior, extension/locale/collation và test ứng dụng.
-7. Chỉ cutover sau khi có backup được xác nhận và kế hoạch rollback phù hợp. Không xóa volume 16 trước khi nghiệm thu.
+1. Leave source project `restore-src` untouched on PostgreSQL 16 and its volume.
+2. Create a **copy** of `compose.yaml` for the test target, e.g., `compose.pg17.yaml`.
+3. In the copy, update **both** `db.image` and `client.image` to `postgres:17-alpine`. Keep the network/volume/secret structure, using a **new** project name `restore-v17`.
+4. Start the new target database; verify `postgres --version` and `PG_VERSION=17`.
+5. Use `pg_restore` version 17 on target to read the archive created by `pg_dump` 16.
+6. Check schemas, row counts, query plans/index behavior, extensions/locales/collations, and run application tests.
+7. Cut over only after verified backups and an appropriate rollback plan. Never delete the 16 volume prior to acceptance.
 
-Đoạn thay đổi chỉ minh họa **hai giá trị image** trong bản sao file, không phải Compose file hoàn chỉnh:
+The snippet below shows **only the two changed `image` fields** in the copied file, not a full Compose file:
 
 ```yaml
 services:
@@ -548,7 +548,7 @@ services:
     image: postgres:17-alpine
 ```
 
-Sau khi tạo **`compose.pg17.yaml` hoàn chỉnh** theo cách trên:
+After creating the **complete `compose.pg17.yaml`** as described above:
 
 ```bash
 docker compose -p restore-v17 -f compose.pg17.yaml config --quiet
@@ -566,28 +566,28 @@ docker compose -p restore-v17 -f compose.pg17.yaml exec -T db \
   -c 'SELECT id, marker FROM lab_data.restore_probe ORDER BY id;'
 ```
 
-Trong một hệ đơn giản không dùng extension đặc biệt, restore 16 → 17 vào DB mới là hướng **hợp lý để thử nâng cấp logic**. Nhưng không mặc định mọi schema nghiệp vụ sẽ khôi phục hoàn hảo: object sử dụng extension cũ, hàm nội bộ, locale/collation hoặc behavior thay đổi giữa major có thể cần migration.
+In a simple system without special extensions, restoring 16 → 17 into a new DB is a **sound way to rehearse a logical upgrade**. However, never assume every business schema restores seamlessly: objects using older extensions, internal functions, locales/collations, or behavior changed across major versions may need migrations.
 
-### `pg_upgrade` là một lộ trình khác, không phải thay tag
+### `pg_upgrade` Is a Distinct Path, Not a Tag Swap
 
-PostgreSQL có công cụ `pg_upgrade` để nâng major bằng cách dùng cả old/new binaries và thực hiện kiểm tra/biến đổi phù hợp theo hướng dẫn sản phẩm. Quy trình thực tế còn có kiểm tra extension, phiên bản cluster, nơi lưu data, dung lượng, downtime/cutover và rollback. Nó **khác hoàn toàn** với chạy image mới trực tiếp trên cùng PGDATA cũ. Trong bài này ta chọn **logical dump/restore sang volume mới** vì dễ quan sát và có ranh giới an toàn rõ hơn cho người học.
+PostgreSQL provides `pg_upgrade` for major upgrades using both old and new binaries with required checks and transformations per product documentation. Production upgrades also involve extension checks, cluster versions, data paths, disk space, downtime/cutover, and rollback planning. It is **completely different** from pointing a newer image directly at old PGDATA. In this lesson we choose **logical dump/restore to a fresh volume** because it is easier to observe and gives learners clearer safety boundaries.
 
-Đặc biệt, rollback sau khi ứng dụng **đã ghi dữ liệu lên server 17** không chỉ đơn giản chạy lại PostgreSQL 16 và trỏ vào volume 17. Muốn rollback phải có chiến lược dữ liệu phù hợp: giữ snapshot/backup nguồn, hạn chế writes trong thời điểm cutover, đối soát thay đổi hoặc kế hoạch chuyển đổi ngược được sản phẩm hỗ trợ. Không hứa “đổi tag về 16” là rollback an toàn.
+Specifically, rolling back after the application **has written data to server 17** is not as simple as running PostgreSQL 16 again against the 17 volume. Rollback requires a data strategy: keep source snapshots/backups, limit writes during cutover, reconcile changes, or use a product-supported reverse-migration plan. Never promise “changing the tag back to 16” is a safe rollback.
 
-## 10. Extension, collation, encoding và kiến trúc cũng là dữ liệu tương thích
+## 10. Extensions, Collations, Encodings, and Architecture Are Also Compatibility Data
 
-Ngay cả khi source/target cùng major, có những lớp khác làm khôi phục lỗi hoặc tạo kết quả khác kỳ vọng.
+Even when source and target share the same major version, other layers can break restores or alter behavior.
 
-### Extensions và shared libraries
+### Extensions and Shared Libraries
 
-Một dump có thể chứa `CREATE EXTENSION`, type, function hoặc operator phụ thuộc extension. Ở đích:
+A dump may contain `CREATE EXTENSION`, types, functions, or operators tied to extensions. On target:
 
-- Package extension và shared library có thể **không có** trong image `postgres:16-alpine` mới hoặc custom image.
-- Extension version có thể khác; bản mới có thể cần `ALTER EXTENSION ... UPDATE` theo hướng dẫn tương thích.
-- Extension có thể phụ thuộc vào distro/libc, CPU architecture hoặc PostgreSQL major ABI.
-- Một extension cũ có thể không hỗ trợ major mới, khiến nâng cấp dù đúng định dạng archive vẫn thất bại.
+- Extension packages and shared libraries might be **absent** in a fresh `postgres:16-alpine` or custom image.
+- Extension versions may differ; newer versions might require `ALTER EXTENSION ... UPDATE` per compatibility docs.
+- Extensions may depend on distro/libc, CPU architecture, or the PostgreSQL major ABI.
+- An older extension might not support a newer major version, causing an upgrade to fail despite a valid archive format.
 
-Có thể xem extension nguồn bằng SQL:
+List source extensions with SQL:
 
 ```bash
 docker compose -p restore-src -f compose.yaml exec -T db \
@@ -595,13 +595,13 @@ docker compose -p restore-src -f compose.yaml exec -T db \
   -c 'SELECT extname, extversion FROM pg_extension ORDER BY extname;'
 ```
 
-Lab chỉ dùng PostgreSQL built-ins, nhưng production phải **ghi nhận danh sách extensions** và bảo đảm image đích đã cài đúng version trước khi restore.
+This lab uses only PostgreSQL built-ins, but production must **record the extension list** and ensure the target image installs matching versions before restoring.
 
-### Encoding, locale và collation ảnh hưởng index/sắp xếp
+### Encoding, Locale, and Collation Affect Indexes and Sorting
 
-Giữa Alpine (musl), Debian (glibc) hoặc các phiên bản hệ điều hành, hành vi locale/collation có thể khác. Một database được tạo dưới provider/version collation khác có thể trả thứ tự sắp xếp hay hành vi unique index khác mong đợi. Với physical cluster, PostgreSQL có thể cảnh báo version mismatch; tùy tình huống cần **REINDEX** hoặc refresh collation version theo hướng dẫn, **sau khi kiểm chứng tác động**.
+Across Alpine (musl), Debian (glibc), or different OS releases, locale/collation behavior can vary. A database initialized under a different collation provider or version may produce unexpected sort orders or unique index behavior. On physical clusters, PostgreSQL can warn on collation version mismatches; depending on the case, you may need **`REINDEX`** or refreshing the collation version per docs **after evaluating impact**.
 
-Kiểm tra cấu hình database:
+Inspect database configuration:
 
 ```bash
 docker compose -p restore-src -f compose.yaml exec -T db \
@@ -613,76 +613,76 @@ docker compose -p restore-src -f compose.yaml exec -T db \
   -c "SELECT datname, datcollate, datctype FROM pg_database WHERE datname = 'appdb';"
 ```
 
-Trong hệ thống thực, còn phải xem provider (`libc`/ICU) và collation version ở những PostgreSQL version hỗ trợ, đặc biệt khi thay OS/image variant hay major. **Đừng tự chạy REINDEX hoặc đổi collation trên production** mà chưa có backup, dự báo downtime/locking và quy trình được phê duyệt.
+In real systems, also inspect collation providers (`libc`/ICU) and collation versions on supported PostgreSQL releases, especially when changing OS/image variants or major versions. **Never blindly run `REINDEX` or alter collations in production** without a backup, downtime/locking estimates, and an approved procedure.
 
-### CPU architecture, byte order và image platform
+### CPU Architecture, Endianness, and Image Platform
 
-Image có thể được pull cho `amd64` hoặc `arm64` tùy host và manifest. SQL logical dump thường là chiến lược linh hoạt hơn khi chuyển kiến trúc, nhưng vẫn phải kiểm thử kiểu dữ liệu, extension và mã hóa. **Physical backup không mặc định portable giữa mọi kiến trúc/endianness/ABI**. Việc Docker hỗ trợ multi-architecture images **không** có nghĩa các file PGDATA từ mọi nền tảng đều có thể gắn qua lại.
+Images may be pulled for `amd64` or `arm64` depending on host and manifest. Logical SQL dumps are typically more portable across architectures, though data types, extensions, and encodings still require testing. **Physical backups are not portable across arbitrary architectures, endianness, or ABIs**. Docker supporting multi-architecture images **does not** mean PGDATA files can be swapped freely across platforms.
 
-Nên lưu cả image digest/platform và kết quả `SELECT version()` khi cần restore giữa developer laptop, CI runner và remote production host.
+Record both the image digest/platform and `SELECT version()` output whenever restoring across developer laptops, CI runners, and remote production hosts.
 
-## 11. Lỗi khôi phục thường gặp và cách chẩn đoán
+## 11. Common Restore Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động an toàn |
+| Symptom | Possible Cause | Safe Action |
 | --- | --- | --- |
-| Container PostgreSQL mới không start với volume cũ | PGDATA major 16 nhưng image major 17, hoặc cluster data hỏng | **Không sửa PG_VERSION.** Giữ volume cũ, đối chiếu binary/backup và chọn migration hợp lệ |
-| `database files are incompatible with server` | Physical cluster sai major/format | Restore với cùng major hoặc thực hiện upgrade có kiểm soát |
-| `pg_restore: unsupported version in file header` | `pg_restore` quá cũ hoặc archive hỏng | So version tạo dump/đọc archive, kiểm tra hash, dùng tool tương thích |
-| `pg_dump: server version mismatch` và tool từ chối | `pg_dump` major cũ hơn server | Dùng client `pg_dump` cùng major hoặc mới hơn được hỗ trợ |
-| `pg_restore --list` PASS nhưng restore fail | Lỗi SQL/role/extension/permission/locale hoặc target không sạch | Xem log SQL đầu tiên với `--exit-on-error`, sửa dependency rồi thử trên DB mới |
-| `role "old_owner" does not exist` | Dump có owner/ACL mà target chưa có role | Phục hồi globals/roles hoặc chọn reownership phù hợp **có chủ đích** |
-| `extension ... is not available` | Image target thiếu package/extension phù hợp | Chuẩn bị image đích có extension tương thích trước restore |
-| `schema "lab_data" already exists` | Restore lần hai vào DB chưa dọn hoặc trùng object | Dừng; xác nhận target disposable, dùng DB đích mới hoặc kế hoạch clean rõ ràng |
-| Restore báo hoàn thành nhưng số hàng = 0 | Dump sai DB/schema, dùng `--schema-only` hoặc table filter sai | Xem archive TOC và truy vấn source/target |
-| Source và target cùng thấy dữ liệu sau restore nhưng rồi “lẫn” nhau | Project name, external volume hoặc network bị chia sẻ | So Docker context, `-p`, mount source, volume labels và database identity |
-| `ps` healthy nhưng app báo thiếu table | Healthcheck chỉ dùng `pg_isready`, restore thiếu schema | Assert table/data bằng SQL, chạy integration test |
-| DB mới tự khởi tạo dữ liệu rỗng thay vì đọc backup | Đổi tên volume, path/PGDATA hoặc project/context | Tìm đúng volume/backup và mount metadata, tránh ghi tiếp |
-| Sau đổi `postgres:16-alpine` sang variant khác, index/collation cảnh báo | Locale provider/libc/ICU hoặc extension ABI thay đổi | Kiểm tra release notes/collation version và kế hoạch REINDEX |
-| Dump file có size 0 hoặc truncate | `pg_dump` lỗi, stream bị ngắt hoặc PowerShell làm đổi bytes | Kiểm tra exit code, byte-safe redirection, hash và restore thử |
-| Restore lâu hoặc hết disk | Dữ liệu/index lớn, WAL/temp/space không đủ | Đánh giá capacity và monitoring trước restore, không xóa volume nguồn |
-| `down --volumes` đã xóa nhầm data volume | Cleanup sai project hoặc phạm vi | Dừng thao tác, giữ bằng chứng, dùng backup/incident runbook; không tự chạy prune tiếp |
+| New PostgreSQL container fails to start with old volume | PGDATA major 16 vs. image major 17, or corrupted cluster data | **Never edit `PG_VERSION`.** Keep old volume, compare binaries/backups, pick valid migration |
+| `database files are incompatible with server` | Physical cluster wrong major/format | Restore on matching major or execute a controlled upgrade |
+| `pg_restore: unsupported version in file header` | `pg_restore` too old or corrupt archive | Compare dump/restore tool versions, check hash, use compatible tool |
+| `pg_dump: server version mismatch` and tool aborts | `pg_dump` older major than server | Use `pg_dump` matching or newer supported major |
+| `pg_restore --list` PASSES yet restore fails | SQL/role/extension/permission/locale error or dirty target | Inspect first SQL error via `--exit-on-error`, fix dependency, retry on fresh DB |
+| `role "old_owner" does not exist` | Dump has owner/ACL missing on target | Restore globals/roles or apply **intentional** re-ownership |
+| `extension ... is not available` | Target image lacks required extension package | Build/use target image with matching extension before restore |
+| `schema "lab_data" already exists` | Second restore into uncleaned DB or colliding objects | Stop; confirm target is disposable, use fresh DB or explicit clean plan |
+| Restore finishes yet row count = 0 | Dumped wrong DB/schema, `--schema-only`, or wrong table filter | Inspect archive TOC and query source/target |
+| Source and target see same data then “mix” | Shared project name, external volume, or network | Check Docker context, `-p`, mount sources, volume labels, DB identity |
+| `ps` healthy yet app reports missing tables | Healthcheck only ran `pg_isready`, restore missed schema | Assert tables/data with SQL, run integration tests |
+| New DB initializes empty data instead of reading backup | Changed volume name, PGDATA path, or project/context | Locate proper volume/backup and mount metadata; avoid writing further |
+| Collation/index warnings after switching from `postgres:16-alpine` | Changed locale provider/libc/ICU or extension ABI | Review release notes/collation versions and plan `REINDEX` |
+| Dump file is 0 bytes or truncated | `pg_dump` failed, broken stream, or PowerShell altered bytes | Check exit code, byte-safe redirection, hash, and test restore |
+| Slow restore or out of disk | Large data/indexes, insufficient WAL/temp/space | Assess capacity and monitoring before restore; never delete source volume |
+| `down --volumes` wiped data volume by mistake | Cleanup on wrong project or scope | Halt changes, preserve evidence, follow backup/incident runbook; never prune further |
 
-### Quy trình chẩn đoán theo lớp
+### Layered Diagnostic Flow
 
 ```text
-Archive vật lý hay logic?
+Physical or logical archive?
    │
    ├── PGDATA / physical backup
-   │      ├─ đúng major và binary?
-   │      ├─ backup/snapshot nhất quán + WAL đầy đủ?
-   │      └─ đúng platform / extension / locale?
+   │      ├─ matching major and binary?
+   │      ├─ consistent backup/snapshot + complete WAL?
+   │      └─ matching platform / extensions / locale?
    │
    └── pg_dump custom / SQL
-          ├─ metadata backup, checksum, TOC đọc được?
-          ├─ pg_dump/pg_restore version hiểu archive?
-          ├─ target DB/schema/role/extension phù hợp?
+          ├─ backup metadata, checksum, readable TOC?
+          ├─ pg_dump/pg_restore version supports archive?
+          ├─ target DB/schema/roles/extensions ready?
           └─ restore exit 0 + SQL assertions + app E2E?
 ```
 
-Nếu nghi bản backup không dùng được, **đừng dùng nó để ghi đè database nguồn**. Tạo target clone mới, thu log chẩn đoán theo từng bước và giữ bản backup gốc bất biến.
+If you suspect a backup is unusable, **never use it to overwrite the source database**. Provision a fresh clone target, collect step-by-step diagnostic logs, and keep the original backup immutable.
 
-## 12. Backup RPO/RTO, khả năng tái tạo và giới hạn của image pinning
+## 12. Backup RPO/RTO, Reproducibility, and Limits of Image Pinning
 
-Để khôi phục một Compose stack thực tế, thường cần ít nhất ba nhóm artifact:
+Recovering a real Compose stack generally requires at least three artifact groups:
 
-1. **Ứng dụng và cấu hình:** Compose file/overrides, image digest, biến môi trường không nhạy cảm, mapping ports/networks và thông số startup/healthcheck.
-2. **Dữ liệu:** backup nhất quán của DB, volumes cần thiết, uploads/object storage, thông tin WAL/PITR nếu có, dữ liệu queue hoặc external service theo nhu cầu.
-3. **Định danh và quyền:** secrets, roles, certificates, backup encryption keys, IAM/GRANT và đường phân phối được phê duyệt.
+1. **Application and configuration:** Compose files/overrides, image digests, non-secret env vars, port/network mappings, and startup/healthcheck settings.
+2. **Data:** consistent DB backups, required volumes, uploads/object storage, WAL/PITR data if applicable, and queue or external service data as needed.
+3. **Identity and access:** secrets, roles, certificates, backup encryption keys, IAM/GRANTs, and approved distribution paths.
 
-Backup database nhưng mất encryption key hoặc role/extension không tương thích vẫn có thể khiến restore vô ích. Ngược lại, có đầy đủ Compose file/image nhưng không có bản sao dữ liệu ngoài host cũng không giúp khôi phục khi ổ đĩa chứa PGDATA bị mất.
+Having a database backup without its encryption key or compatible roles/extensions can still make recovery impossible. Conversely, having all Compose files and images without off-host data copies cannot recover from losing the disk holding PGDATA.
 
-### RPO và RTO trong bài toán phiên bản
+### RPO and RTO in the Context of Versions
 
-- **RPO** là mức mất dữ liệu theo thời gian tối đa tổ chức chấp nhận. Một bản `pg_dump` từ hôm qua không tự bao gồm các transaction phát sinh hôm nay. Nếu cần RPO nhỏ hơn, xem WAL archiving/PITR hoặc replication và các yêu cầu consistency tương ứng.
-- **RTO** là thời gian mục tiêu để khôi phục hoạt động. Nó bao gồm tải image đúng, cấp host/volume, dựng network, cấp secrets, restore DB, kiểm tra schema và đưa traffic trở lại. Một lỗi incompatibility giữa image 17 và PGDATA 16 có thể kéo dài RTO dù dữ liệu backup còn nguyên.
-- **Restore drill** trên target cô lập phải đo cả thời gian và chất lượng dữ liệu/app, không chỉ ghi `pg_dump completed` trong dashboard.
+- **RPO** is the maximum data loss in time the organization accepts. Yesterday's `pg_dump` does not contain today's transactions. If a lower RPO is needed, evaluate WAL archiving/PITR or replication along with corresponding consistency requirements.
+- **RTO** is the target time to restore operations. It includes pulling the right image, provisioning host/volumes, building networks, supplying secrets, restoring the DB, verifying schema, and resuming traffic. An incompatibility between image 17 and PGDATA 16 can blow past RTO even when the backup data is intact.
+- **Restore drills** on isolated targets must measure both duration and data/app correctness—not merely show `pg_dump completed` on a dashboard.
 
-### Manifest phiên bản nên đi cùng mỗi lần backup
+### Version Manifest Accompanying Every Backup
 
-Một bản manifest có thể ghi:
+A manifest can record:
 
 ```yaml
-# Minh họa thông tin quản trị, KHÔNG phải một Compose file.
+# Illustrative governance metadata, NOT a Compose file.
 backup_type: postgres-custom-archive
 source_db: appdb
 source_schema: lab_data
@@ -692,129 +692,129 @@ archive_file: lab_data.dump
 restore_test_target_major: 16
 restore_test_result: PASS
 image_reference: postgres:16-alpine
-# Lưu image digest và checksum thực sau khi kiểm tra.
+# Store actual image digest and checksum after verification.
 ```
 
-Giá trị `PASS` chỉ được ghi nếu một restore drill thực tế đã hoàn thành cùng assertions; trong bài này, manifest là **mẫu minh họa**, không phải kết quả chạy Docker. Ở production phải thêm thời điểm, người/job tạo, digest/checksum thật, backup scope, encryption/retention, server settings và kết quả E2E theo quy trình.
+Record `PASS` only after an actual restore drill with assertions finishes; in this lesson, the manifest is an **illustrative template**, not output from running Docker. In production, add timestamps, creator/job ID, real digest/checksum, backup scope, encryption/retention, server settings, and E2E results per procedure.
 
-## 13. Quy trình chuyển image an toàn khi có dữ liệu đang tồn tại
+## 13. Safe Image Transition Workflow When Data Already Exists
 
-Một thay đổi `image:` trên service stateful phải được xem là **thay đổi dữ liệu** chứ không chỉ là thay image ứng dụng:
+Changing `image:` on a stateful service must be treated as a **data change**, not just an application image swap:
 
-1. **Inventory trước thay đổi:** image ID/digest, server version, `PG_VERSION`, volume source/size, extensions, database roles, encoding/locale và dung lượng.
-2. **Xác định phạm vi nâng cấp:** minor cùng major, major mới, đổi distro/platform hoặc extension. Mỗi loại có rủi ro khác nhau.
-3. **Xác định loại backup hợp lệ:** logical archive có thể restore forward, physical backup phải phù hợp binary/major, WAL và platform.
-4. **Bảo toàn nguồn:** giữ backup độc lập và trạng thái nguồn đủ lâu để rollback; không sửa PGDATA trực tiếp hoặc dùng `down --volumes`.
-5. **Tạo target mới:** Compose project/volume riêng cho restore rehearsal; không dùng external volume production.
-6. **Dùng công cụ version phù hợp:** `pg_dump`/`pg_restore`/`pg_upgrade` theo tài liệu sản phẩm và yêu cầu compatibility.
-7. **Kiểm tra không chỉ CLI:** data count/hash logic, constraints, indexes, permissions, extension, app queries và traffic smoke test.
-8. **Cutover có kiểm soát:** quản lý writes, connection draining, replication/catch-up hoặc downtime; ghi RPO/RTO thực.
-9. **Rollback có kế hoạch:** biết bản dữ liệu nào làm nguồn, xử lý writes phát sinh sau cutover; không chỉ đổi tag về version cũ.
-10. **Cleanup sau nghiệm thu:** xóa volume/backup thử nghiệm theo retention và ownership, không prune toàn daemon hoặc xóa nguồn sớm.
+1. **Pre-change inventory:** image ID/digest, server version, `PG_VERSION`, volume source/size, extensions, database roles, encoding/locale, and disk space.
+2. **Define upgrade scope:** minor within same major, new major, distro/platform swap, or extension update. Each carries distinct risks.
+3. **Determine valid backup types:** logical archives can restore forward; physical backups must match binary/major, WAL, and platform.
+4. **Preserve source:** keep independent backups and source state long enough for rollback; never edit PGDATA directly or run `down --volumes`.
+5. **Create a new target:** dedicated Compose project/volume for restore rehearsal; never attach production external volumes.
+6. **Use version-appropriate tools:** `pg_dump`/`pg_restore`/`pg_upgrade` per product docs and compatibility rules.
+7. **Verify beyond CLI exit codes:** data counts/logical hashes, constraints, indexes, permissions, extensions, app queries, and traffic smoke tests.
+8. **Controlled cutover:** manage writes, connection draining, replication catch-up or downtime; record actual RPO/RTO.
+9. **Planned rollback:** know which data copy is authoritative and how post-cutover writes are handled; never just revert the image tag.
+10. **Cleanup after acceptance:** remove test volumes/backups per retention and ownership; never prune the entire daemon or delete source early.
 
-### Một checklist trước khi sửa `image:`
+### Checklist Before Editing `image:`
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to Answer |
 | --- | --- |
-| Image | Tag sẽ đổi minor, major, base distro hay architecture? Digest đã được phê duyệt chưa? |
-| Server | `SELECT version()` và `server_version_num` hiện tại là gì? |
-| Volume | `PG_VERSION` là bao nhiêu, mount đúng PGDATA không? |
-| Extension | Target image có library tương thích, migration script và version yêu cầu không? |
-| Backup | Physical hay logical? Có bản ngoài host, hash và restore drill PASS không? |
-| Tooling | `pg_dump`/`pg_restore`/`pg_upgrade` có đúng major và hỗ trợ luồng chuyển đổi không? |
-| Data | Role, GRANT, encoding, locale, indexes, sequences, schema và global objects đã được tính chưa? |
-| Cutover | Ai chặn writes, ai kiểm tra app E2E, ai cho phép rollback? |
-| Cleanup | Có lệnh nào đụng `down --volumes` hoặc external volume mà không được phép không? |
+| Image | Will the tag change minor, major, base distro, or architecture? Is the digest approved? |
+| Server | What are current `SELECT version()` and `server_version_num`? |
+| Volume | What is `PG_VERSION`, and is the PGDATA mount target exact? |
+| Extensions | Does the target image have compatible libraries, migration scripts, and required versions? |
+| Backup | Physical or logical? Is there an off-host copy, verified hash, and passing restore drill? |
+| Tooling | Are `pg_dump`/`pg_restore`/`pg_upgrade` the right major and supported for this transition? |
+| Data | Are roles, GRANTs, encoding, locale, indexes, sequences, schemas, and globals accounted for? |
+| Cutover | Who stops writes, verifies app E2E, and authorizes rollback? |
+| Cleanup | Do any commands touch `down --volumes` or external volumes without authorization? |
 
-## 14. Kiểm thử CI cho restore mà không chạm dữ liệu thật
+## 14. CI Restore Testing Without Touching Real Data
 
-Một pipeline kiểm thử backup/restore nên:
+A backup/restore test pipeline should:
 
-- Dùng Docker daemon/runner thuộc môi trường test, project name riêng cho mỗi job; không mount PGDATA production hoặc dùng cloud/database credentials production.
-- Pull đúng image/tool version từ registry đã phê duyệt; ghi lại image IDs/digests chứ không chỉ tên `latest`.
-- Dựng source fixture có schema và dữ liệu xác định, chạy `pg_dump` bằng binary tương thích, xác nhận exit code.
-- Tính checksum/kiểm tra archive header, lưu backup tại artifact store được bảo vệ nếu cần kiểm tra nhiều môi trường.
-- Dựng target **mới** trên volume riêng, restore bằng tool đúng version và fail sớm khi SQL lỗi.
-- Assert kết quả bằng SQL và thử luồng ứng dụng dùng database target; kiểm tra role, extension và quyền phù hợp khi scope có chúng.
-- Thử **âm tính**: cố dùng tool quá cũ với bản backup test không tương thích trong sandbox, xác nhận pipeline không báo xanh giả; **không** chạy major mismatch trên PGDATA thật.
-- Lưu bằng chứng không chứa secrets, đo thời gian restore và đối chiếu với RTO/RPO đặt ra.
-- Cleanup chỉ những volume/project do job sở hữu, không dùng `docker volume prune` trên shared daemon.
+- Use a test-environment Docker daemon/runner with a unique project name per job; never mount production PGDATA or use production cloud/DB credentials.
+- Pull approved image/tool versions from the registry; log actual image IDs/digests rather than just `latest`.
+- Spin up a source fixture with deterministic schema and data, run `pg_dump` with a compatible binary, and verify exit codes.
+- Compute checksums, check archive headers, and store backups in a protected artifact store if testing across environments.
+- Spin up a **new** target on a separate volume, restore with the right tool version, and fail fast on SQL errors.
+- Assert results with SQL and exercise an app flow against the target DB; verify roles, extensions, and privileges when in scope.
+- Run a **negative test**: try reading an incompatible test backup with an overly old tool inside a sandbox to confirm the pipeline does not false-pass; **never** test major mismatches on real PGDATA.
+- Save secret-free evidence, measure restore duration, and evaluate against target RTO/RPO.
+- Clean up only job-owned volumes/projects; never run `docker volume prune` on a shared daemon.
 
-### Bộ tiêu chí pass/fail tối thiểu cho lab
+### Minimum Pass/Fail Criteria for the Lab
 
-| ID | Kiểm tra | Điều kiện PASS |
+| ID | Check | PASS Condition |
 | --- | --- | --- |
-| V-01 | Source binary/version | PostgreSQL server major 16 và `PG_VERSION=16` |
-| V-02 | Archive | `pg_dump` exit 0, file không rỗng, `pg_restore --list` đọc được |
-| V-03 | Integrity khi chuyển | Hash SHA-256 của file nhận khớp file nguồn |
-| V-04 | Target isolation | `restore-src_pgdata` và `restore-dst_pgdata` là volume riêng |
-| V-05 | Restore | `pg_restore --exit-on-error` exit 0 trên target mới |
-| V-06 | SQL data | Có đúng 2 marker với đúng ID/giá trị |
-| V-07 | Persistence | `down/up` target giữ nguyên 2 marker |
-| V-08 | Cross-major rehearsal | Target mới 17 đọc archive 16, assertions SQL/app đạt nếu hệ thống hỗ trợ |
-| V-09 | Safety | Source không bị xóa, overwrite hoặc đổi PGDATA major ngoài ý muốn |
+| V-01 | Source binary/version | PostgreSQL server major 16 and `PG_VERSION=16` |
+| V-02 | Archive | `pg_dump` exits 0, non-empty file, `pg_restore --list` readable |
+| V-03 | Transfer integrity | SHA-256 hash of received file matches source file |
+| V-04 | Target isolation | `restore-src_pgdata` and `restore-dst_pgdata` are separate volumes |
+| V-05 | Restore | `pg_restore --exit-on-error` exits 0 on fresh target |
+| V-06 | SQL data | Exactly 2 markers with expected IDs and values |
+| V-07 | Persistence | `down/up` on target preserves both markers |
+| V-08 | Cross-major rehearsal | Fresh target 17 reads archive 16; SQL/app assertions pass if supported |
+| V-09 | Safety | Source never deleted, overwritten, or accidentally changed PGDATA major |
 
-**Phân biệt kết quả:** `docker compose ps` trả `healthy` chỉ phản ánh healthcheck cấu hình; một PostgreSQL 17 mới và rỗng cũng có thể `healthy`, dù **chưa restore dữ liệu**. `pg_restore` exit `0` mới chứng minh tool không báo lỗi; **SQL và application-level verification** mới giúp kết luận dữ liệu dùng được.
+**Distinguishing outcomes:** `docker compose ps` reporting `healthy` reflects only the configured healthcheck; a brand-new, empty PostgreSQL 17 can also report `healthy` even though **no data was restored**. `pg_restore` exiting `0` proves only that the tool threw no errors; **SQL and application-level verification** prove the data is usable.
 
-## 15. Khắc phục những ngộ nhận thường gặp
+## 15. Debunking Common Misconceptions
 
-**“Tôi đã pin `postgres:16-alpine`, chắc chắn restore mọi PGDATA 16 ở mọi máy.”** Chưa chắc. Cùng major là điều kiện rất quan trọng, nhưng architecture/OS/libc/collation/extension, WAL và cách tạo backup vẫn có thể khác. Pin digest và kiểm thử restore trên môi trường tương đương target.
+**“I pinned `postgres:16-alpine`, so I can restore any PGDATA 16 on any machine.”** Not necessarily. Matching major version is critical, yet architecture, OS, libc, collation, extensions, WAL, and backup method can still differ. Pin digests and test restores in a target-equivalent environment.
 
-**“Image mới là 17, tôi chỉ cần sửa `PG_VERSION` từ 16 thành 17.”** Tuyệt đối không. File đó chỉ đánh dấu major; đổi chữ không sửa catalog/WAL/data format. Dùng `pg_upgrade` hoặc logical migration sang cluster 17 mới theo quy trình được hỗ trợ.
+**“The new image is 17; I just need to edit `PG_VERSION` from 16 to 17.”** Never. That file only records the major marker; editing text does not migrate catalogs, WAL, or data formats. Use `pg_upgrade` or a logical migration to a new 17 cluster following supported procedures.
 
-**“Docker named volume đã giữ dữ liệu qua `down`, vậy tôi có backup.”** Không. Volume chỉ giữ dữ liệu khỏi vòng đời container; hỏng disk, xóa nhầm volume hoặc mất host vẫn có thể làm mất dữ liệu. Cần backup độc lập/restore drill.
+**“Docker named volumes survived `down`, so I have a backup.”** No. Volumes only persist data across container lifecycles; disk failure, accidental deletion, or host loss still destroys data. You need independent backups and restore drills.
 
-**“`pg_restore --list` mở được dump là mọi dữ liệu đã an toàn.”** Không. TOC đọc được không kiểm tra toàn payload, quyền, extensions, indexes hoặc ứng dụng. Phải restore thử và đối chiếu dữ liệu.
+**“`pg_restore --list` opened the dump, so all my data is safe.”** No. Reading the TOC does not validate the full payload, privileges, extensions, indexes, or application behavior. Perform an actual restore and verify data.
 
-**“Có thể dùng `pg_dump 15` để dump server 16 rồi restore vào server 17.”** Không theo quy tắc `pg_dump`: client không hỗ trợ dump server có major mới hơn nó. Dùng `pg_dump 16` hoặc phiên bản mới hơn phù hợp.
+**“I can run `pg_dump 15` against server 16 and restore into server 17.”** Not per `pg_dump` rules: clients do not support dumping servers of a higher major version. Use `pg_dump 16` or an appropriate newer version.
 
-**“Dump PostgreSQL 17 chắc chắn restore được vào PostgreSQL 16 nếu tôi dùng `pg_restore 17`.”** Không. Tool đọc được file không có nghĩa SQL và data type của server mới tương thích ngược với server cũ. Rollback major phải có chiến lược rõ.
+**“A PostgreSQL 17 dump is guaranteed to restore into PostgreSQL 16 if I use `pg_restore 17`.”** No. A tool reading the file does not make newer server SQL and data types backward-compatible with an older server. Major rollbacks require an explicit strategy.
 
-**“Source và target cùng container port 5432, chắc chắn xung đột.”** Không khi hai database không publish cùng host port; mỗi container có network namespace riêng, và hai project có network/service DNS riêng.
+**“Source and target both use container port 5432, so they will collide.”** Not when neither database publishes a host port; each container has its own network namespace, and each project has its own network and service DNS.
 
-**“`--no-owner --no-acl` rất tiện, tôi nên luôn bật khi restore production.”** Không. Nó có thể làm mất semantics ownership/GRANT của hệ thật. Chỉ dùng khi đã xác định được sơ đồ phân quyền đích và có bước cấp quyền lại.
+**“`--no-owner --no-acl` is convenient, so I should always enable it in production restores.”** No. It strips real ownership and GRANT semantics. Use it only when target permission architecture is planned and privileges are explicitly re-applied.
 
-**“Tôi có bản dump nhưng không cần ghi lại image/tool version.”** Điều đó làm tăng thời gian điều tra và nguy cơ thử sai khi khôi phục. Backup hữu ích phải đi kèm thông tin nguồn, format, phiên bản và test compatibility.
+**“I have the dump file, so I don't need to record image/tool versions.”** That slows incident investigation and risks trial-and-error during recovery. Useful backups always record origin, format, versions, and compatibility test status.
 
-## 16. Checklist trước khi công bố “đã khôi phục được dữ liệu”
+## 16. Checklist Before Declaring “Data Has Been Restored”
 
-- [ ] Xác nhận đúng Docker context/daemon và project của cả nguồn lẫn đích.
-- [ ] Ghi nhận **image tag, image ID/digest, architecture, PostgreSQL server version** trước khi backup/upgrade.
-- [ ] Phân biệt PGDATA/physical backup với SQL/plain/custom archive.
-- [ ] Đọc `PG_VERSION` trên volume thật khi xử lý physical data; **không sửa file này bằng tay**.
-- [ ] Khi đổi major, không gắn volume PostgreSQL 16 trực tiếp vào image 17 và coi đó là upgrade.
-- [ ] Chọn `pg_dump` không cũ hơn server nguồn; `pg_restore` phải đọc được archive.
-- [ ] Tính đến extension, roles, ACL, schema dependencies, encoding, collation và platform.
-- [ ] Với physical backup, dùng `pg_basebackup`/snapshot nhất quán/WAL đúng phương pháp, không sao chép live PGDATA tùy tiện.
-- [ ] Backup logical có exit code thành công, file được giữ nguyên byte và hash được xác minh.
-- [ ] `pg_restore --list` đọc được mục lục, nhưng vẫn phải có **restore thử** trên target riêng.
-- [ ] Target database/volume là mới hoặc đã được phép ghi đè; không dùng `--clean` trên đích không rõ dữ liệu.
-- [ ] Assert SQL/row count/marker sau restore và kiểm thử ứng dụng sử dụng DB đích.
-- [ ] Khi đổi major/distro, kiểm tra extension ABI và locale/collation/index semantics.
-- [ ] Có bản backup ngoài host và restore drill được đo thời gian, phù hợp mục tiêu RTO/RPO.
-- [ ] Có kế hoạch cutover, kiểm soát writes và rollback dữ liệu sau khi chuyển phiên bản.
-- [ ] Không dùng `down --volumes`/`prune` để chữa container PostgreSQL không start vì version mismatch.
+- [ ] Verified Docker context/daemon and project names for both source and target.
+- [ ] Recorded **image tag, image ID/digest, architecture, and PostgreSQL server version** before backup/upgrade.
+- [ ] Distinguished PGDATA/physical backups from SQL/plain/custom archives.
+- [ ] Read `PG_VERSION` on the real volume when handling physical data; **never edited it manually**.
+- [ ] On major changes, never attached a PostgreSQL 16 volume directly to a 17 image as an “upgrade.”
+- [ ] Selected `pg_dump` no older than the source server; ensured `pg_restore` can read the archive.
+- [ ] Accounted for extensions, roles, ACLs, schema dependencies, encoding, collation, and platform.
+- [ ] For physical backups, used `pg_basebackup`/consistent snapshots/WAL properly—never arbitrary live PGDATA copies.
+- [ ] Logical backup exited cleanly, remained byte-intact, and had its hash verified.
+- [ ] `pg_restore --list` succeeded, followed by a **test restore** on a separate target.
+- [ ] Target database/volume is fresh or authorized for overwrite; never passed `--clean` on unverified targets.
+- [ ] Asserted SQL/row counts/markers post-restore and tested the application against the target DB.
+- [ ] Checked extension ABI and locale/collation/index semantics on major/distro shifts.
+- [ ] Kept off-host backups and measured restore drills against RTO/RPO targets.
+- [ ] Prepared cutover, write controls, and post-version-change data rollback plans.
+- [ ] Never used `down --volumes` or `prune` to “fix” a PostgreSQL container failing to start due to version mismatch.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1:** Image chạy `postgres:17-alpine` nhưng volume chứa `PG_VERSION=16`. Cách sửa nhanh có phải đổi nội dung `PG_VERSION` thành 17 không? **Không.** Phải giữ volume, chọn lại binary 16 tương thích hoặc dùng quy trình nâng major như logical restore/`pg_upgrade`.
+**Q1:** The image runs `postgres:17-alpine`, while the volume contains `PG_VERSION=16`. Is changing `PG_VERSION` to 17 a quick fix? **No.** Preserve the volume, switch back to a compatible 16 binary, or use a major-upgrade process such as logical restore or `pg_upgrade`.
 
-**Câu 2:** Bạn có custom archive tạo bởi `pg_dump 16`. Có thể dùng `pg_restore 15` mà không thử không? **Không nên và có thể thất bại** vì tool cũ không hiểu archive format/SQL mới; chọn tool tương thích, thông thường cùng hoặc mới hơn theo lộ trình được hỗ trợ.
+**Q2:** You have a custom archive created by `pg_dump 16`. Can you blindly use `pg_restore 15` without testing? **No, and it may fail** because older tools may not understand newer archive formats or SQL; pick a compatible tool, typically matching or newer per supported paths.
 
-**Câu 3:** Hai Compose project `restore-src` và `restore-dst` dùng cùng `compose.yaml` với volume logic `pgdata`. Dữ liệu có mặc định chung không? **Không.** Volume managed thường có project prefix riêng; kiểm tra tên/mount thật trước khi tin.
+**Q3:** Two Compose projects `restore-src` and `restore-dst` share `compose.yaml` with logical volume `pgdata`. Is data shared by default? **No.** Managed volumes usually receive project prefixes; verify actual names and mounts rather than assuming.
 
-**Câu 4:** `pg_restore --list` trả exit `0`, nhưng sau restore bảng không có hai marker. Có được gọi là PASS không? **Không.** Metadata đọc được chỉ là preflight; dữ liệu và schema thực phải được assert trên target.
+**Q4:** `pg_restore --list` returns exit `0`, yet after restore the table lacks both markers. Can this be marked PASS? **No.** Readable metadata is only preflight; actual data and schemas must be asserted on target.
 
-**Câu 5:** Dùng `pg_dump -n lab_data` có tự lưu mọi role, tablespace và extension ngoài schema không? **Không.** Dump một schema là phạm vi được chọn, không phải backup toàn cluster; lập inventory và kế hoạch restore dependencies riêng.
+**Q5:** Does `pg_dump -n lab_data` save all cluster roles, tablespaces, and extensions outside the schema? **No.** Dumping one schema is a scoped subset, not a full cluster backup; inventory and restore external dependencies separately.
 
-**Câu 6:** Tại sao file `> backups/lab_data.dump` nằm trên máy chạy CLI khi `docker compose exec -T db pg_dump` trỏ tới remote Engine? **Vì redirection do shell phía client thực hiện**, còn tiến trình `pg_dump` chạy trong container và stream dữ liệu ra stdout.
+**Q6:** Why does `> backups/lab_data.dump` write on the CLI machine when `docker compose exec -T db pg_dump` targets a remote Engine? **Because shell redirection executes on the client host**, while `pg_dump` runs inside the container and streams data over stdout.
 
-**Câu 7:** PostgreSQL target `healthy` có đủ chứng minh backup đã restore xong? **Không.** Healthcheck `pg_isready` có thể thành công ngay trên DB rỗng. Cần inspect log restore, SQL assertions và E2E nghiệp vụ.
+**Q7:** Is a `healthy` target PostgreSQL enough to prove a backup finished restoring? **No.** The `pg_isready` healthcheck succeeds even on an empty DB. Inspect restore logs, SQL assertions, and business E2E checks.
 
-**Câu 8:** Nếu đã restore dữ liệu từ 16 lên 17 và ứng dụng ghi thêm giao dịch trên 17, có thể rollback bằng cách đổi `image` về 16 không? **Không.** Dữ liệu trên major 17 không tự đọc được bởi major 16; cần chiến lược rollback/cutover và đối soát writes.
+**Q8:** If data was restored from 16 to 17 and the app wrote new transactions on 17, can you roll back by setting `image` back to 16? **No.** Major 17 on-disk data cannot be read by major 16; you need a rollback/cutover strategy and write reconciliation.
 
-**Câu 9:** Backup nằm trên cùng ổ cứng với Docker volume; điều gì xảy ra nếu ổ đó hỏng? **Cả dữ liệu chính và backup đều có thể mất.** Cần lưu backup ngoài host/failure domain và diễn tập restore.
+**Q9:** A backup sits on the same hard drive as the Docker volume; what happens if that drive fails? **Both primary data and backup can be lost.** Keep backups off-host / in a separate failure domain and rehearse restores.
 
-**Câu 10:** Bản dump từ PostgreSQL 16 đọc được trên target PostgreSQL 17, nhưng extension target chưa có. Restore có được coi là tương thích không? **Chưa.** Phải chuẩn bị extension version phù hợp và kiểm thử schema/function/index/ứng dụng trên target.
+**Q10:** A PostgreSQL 16 dump reads cleanly on target PostgreSQL 17, yet a target extension is missing. Is the restore compatible? **Not yet.** Prepare the proper extension version and test schemas, functions, indexes, and the application on target.
 
-**Kết luận:** Khôi phục dữ liệu trong Docker Compose không đơn thuần là kéo một image rồi gắn lại named volume. **Phiên bản binary, major định dạng PGDATA, loại backup, công cụ tạo/đọc archive và các dependency dữ liệu** phải được đối chiếu trước khi đưa hệ thống lên. Với PostgreSQL, hãy phân biệt **physical backup cần cluster/binary tương thích** và **logical dump/restore có thể hỗ trợ chuyển major trên một database mới**. Ghi lại image/tool versions và checksum, restore trong Compose project/volume cô lập, xác minh SQL/ứng dụng và chuẩn bị rollback cùng backup ngoài host. **Container healthy không phải bằng chứng dữ liệu đã phục hồi đúng; một restore drill có kết quả kiểm chứng mới là bằng chứng có giá trị.**
+**Conclusion:** Restoring data in Docker Compose is not simply pulling an image and attaching a named volume. **Binary versions, PGDATA major formats, backup types, archive creation/reading tools, and data dependencies** must all be verified before bringing a system up. For PostgreSQL, distinguish **physical backups needing matching clusters/binaries** from **logical dump/restore supporting major upgrades into a fresh database**. Record image/tool versions and checksums, restore into an isolated Compose project/volume, verify SQL/applications, and maintain rollback plans plus off-host backups. **A healthy container is not proof of accurate data recovery; a verified restore drill is the evidence that counts.**

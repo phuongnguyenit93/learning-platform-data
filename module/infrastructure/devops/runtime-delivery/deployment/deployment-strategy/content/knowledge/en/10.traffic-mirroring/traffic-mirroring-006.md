@@ -1,49 +1,49 @@
-# So sánh phản hồi khi có thời gian, dữ liệu hoặc thứ tự xử lý khác nhau
+# Comparing Responses Under Differing Timing, Data, or Processing Order
 
-> **Phạm vi bài học:** Sao chép lưu lượng (Traffic Mirroring / Shadow Traffic) trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn gửi bản sao request production đến phiên bản candidate để so sánh hành vi và phản hồi, xử lý khác biệt do thời gian, dữ liệu và thứ tự xử lý, đồng thời kiểm soát tải, side effect và thông tin nhạy cảm. Trọng tâm là xây dựng phép so sánh có ý nghĩa trên Kubernetes hoặc service mesh trước khi quyết định phát hành.
+> **Lesson scope:** Traffic Mirroring / Shadow Traffic in module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. This lesson guides sending copies of production requests to a candidate version to compare behavior and responses, handling differences caused by timing, data, and processing order while controlling load, side effects, and sensitive information. The focus is building meaningful comparisons on Kubernetes or a service mesh before making a release decision.
 
-## 1. Traffic Mirroring dùng để làm gì?
+## 1. What is Traffic Mirroring used for?
 
-Traffic Mirroring là kỹ thuật sao chép một phần hoặc toàn bộ request đang đi đến phiên bản ổn định (Stable) rồi gửi bản sao đến phiên bản mới (Shadow). Phiên bản Stable tiếp tục xử lý request thật và trả response cho người dùng. Phiên bản Shadow xử lý bản sao để nhóm vận hành quan sát log, metric, lỗi và response của phiên bản mới.
+Traffic Mirroring is a technique that copies a portion or all of the requests going to the stable version (Stable) and sends the copies to a new version (Shadow). Stable continues processing real requests and returning responses to users. Shadow processes the copies so the operations team can observe logs, metrics, errors, and responses of the new version.
 
 ~~~text
-                         ┌── Stable v1 ──> response thật ──> Client
+                         ┌── Stable v1 ──> real response ──> Client
 Client ──> Gateway/Proxy ┤
-                         └── Shadow v2 ──> response chỉ để so sánh
-                                            (không trả về Client)
+                         └── Shadow v2 ──> response for comparison only
+                                            (not returned to Client)
 ~~~
 
-Mục tiêu là kiểm tra v2 bằng hình dạng request và tải gần với production trước khi chuyển traffic. Ví dụ, nhóm nâng cấp API checkout từ v1 lên v2. Thay vì đưa 5% người dùng sang v2 như Canary, proxy có thể tiếp tục gửi 100% request thật đến v1 và sao chép 10% request sang v2. Người dùng vẫn nhận response từ v1; response v2 được lưu để phân tích.
+The goal is testing v2 using request shapes and load close to production before shifting traffic. For instance, a team upgrades a checkout API from v1 to v2. Instead of routing 5% of users to v2 like Canary, the proxy continues sending 100% of real requests to v1 and copies 10% of requests to v2. Users still receive responses from v1; v2 responses are saved for analysis.
 
-Traffic Mirroring đặc biệt hữu ích khi:
+Traffic Mirroring is especially useful when:
 
-- Thay đổi framework, runtime, database driver hoặc cách serialize dữ liệu.
-- Viết lại một API và cần so sánh response của hai phiên bản.
-- Thay đổi query, cache, thuật toán tính giá hoặc bộ lọc tìm kiếm.
-- Kiểm tra khả năng chịu tải và hành vi của candidate dưới request thực tế.
-- Phát hiện các khác biệt chỉ xuất hiện với dữ liệu production, tenant hoặc chuỗi request đặc biệt.
+- Changing frameworks, runtimes, database drivers, or data serialization formats.
+- Rewriting an API and needing to compare responses between the two versions.
+- Changing queries, caching, pricing algorithms, or search filters.
+- Checking load capacity and candidate behavior under real requests.
+- Catching differences that surface only with production data, tenants, or specific request sequences.
 
-**Mirroring không phải Canary.** Canary gửi một phần request thật đến phiên bản mới và response mới có thể đến người dùng. Mirroring gửi bản sao request để kiểm tra; response Shadow bị bỏ qua và không quyết định kết quả request thật. Vì vậy, Mirroring giảm rủi ro tác động trực tiếp đến response người dùng, nhưng không tự chứng minh v2 an toàn để phục vụ production.
+**Mirroring is not Canary.** Canary sends a portion of real requests to the new version and new responses can reach users. Mirroring sends copied requests for testing; Shadow responses are discarded and do not decide real request outcomes. Thus, Mirroring reduces direct risk to user responses, though it does not by itself prove v2 is safe to serve production.
 
-## 2. So sánh Traffic Mirroring với các chiến lược phát hành khác
+## 2. Comparing Traffic Mirroring with other release strategies
 
-| Kỹ thuật | Request thật được xử lý bởi | Response người dùng nhận | Mục tiêu chính | Rủi ro cần kiểm soát |
+| Technique | Real requests handled by | Response received by users | Primary goal | Risks to control |
 | --- | --- | --- | --- | --- |
-| **Traffic Mirroring** | Stable; bản sao được gửi thêm đến Shadow | Stable | So sánh hành vi/response trên request gần thực tế | Tăng tải, duplicate side effect, dữ liệu nhạy cảm |
-| **Canary** | Stable và một tỷ lệ request đến phiên bản mới | Phiên bản đã xử lý request | Đánh giá trải nghiệm người dùng theo từng tỷ lệ | Người dùng thật có thể gặp lỗi v2 |
-| **Blue-Green** | Môi trường đang được route | Môi trường active | Chuyển toàn bộ hoặc phần lớn traffic giữa hai môi trường | Chuyển route, session, dữ liệu và rollback |
-| **Rolling Update** | Các Pod Ready của phiên bản cũ/mới theo selector | Pod xử lý request | Thay Pod dần theo tiến độ rollout | Hai phiên bản cùng phục vụ, tương thích API/schema |
-| **Recreate** | Không có backend trong thời gian thay thế | Có thể gián đoạn | Dừng bản cũ rồi tạo bản mới | Downtime và khả năng phục hồi |
+| **Traffic Mirroring** | Stable; copies are additionally sent to Shadow | Stable | Compare behavior/responses on near-real requests | Increased load, duplicate side effects, sensitive data |
+| **Canary** | Stable and a percentage of requests to the new version | Version that handled the request | Evaluate user experience incrementally | Real users may encounter v2 bugs |
+| **Blue-Green** | Routed environment | Active environment | Shift all or most traffic between two environments | Route switching, sessions, data, and rollback |
+| **Rolling Update** | Ready Pods of old/new versions per selector | Pod handling the request | Gradually replace Pods per rollout progress | Both versions serving concurrently, API/schema compatibility |
+| **Recreate** | No backend during replacement | Possible interruption | Stop old version then create new version | Downtime and recovery capability |
 
-Có thể kết hợp Mirroring với các kỹ thuật khác. Ví dụ, trước khi Canary, nhóm mirror 10% traffic vào v2 để so sánh; sau khi response và nghiệp vụ đạt yêu cầu, bắt đầu Canary 1% rồi tăng dần. Hai giai đoạn có mục tiêu và tiêu chí thành công khác nhau.
+Mirroring can be combined with other techniques. For example, before Canary, the team mirrors 10% of traffic to v2 for comparison; once responses and business logic meet requirements, start Canary at 1% and step up gradually. Both stages have distinct goals and success criteria.
 
-## 3. Điều gì khiến hai response khác nhau?
+## 3. What causes two responses to differ?
 
-So sánh response bằng cách so sánh từng byte thường tạo ra nhiều cảnh báo giả. Hai phiên bản có thể xử lý cùng một request nhưng trả về các giá trị khác nhau do thời gian, dữ liệu, môi trường hoặc thứ tự thực thi. Cần phân biệt **khác biệt kỹ thuật vô hại**, **khác biệt được phép theo contract** và **khác biệt nghiệp vụ cần điều tra**.
+Byte-for-byte response comparison often produces false alarms. Two versions can process the same request yet return different values due to timing, data, environment, or execution order. You must distinguish **harmless technical differences**, **contract-permitted differences**, and **business discrepancies requiring investigation**.
 
-### 3.1. Khác biệt do thời gian
+### 3.1. Timing-induced differences
 
-Ví dụ hai phiên bản trả về:
+Suppose two versions return:
 
 ~~~json
 {
@@ -63,22 +63,22 @@ Ví dụ hai phiên bản trả về:
 }
 ~~~
 
-Khác biệt timestamp có thể đến từ:
+Timestamp differences can stem from:
 
-- Hai backend xử lý request ở hai thời điểm khác nhau vì mirror là bất đồng bộ.
-- Độ chính xác timestamp khác nhau (milliseconds, microseconds, nanoseconds).
-- Clock giữa node/container không đồng bộ hoàn toàn.
-- Một phiên bản dùng UTC, phiên bản kia format theo timezone.
-- Một trường phản ánh thời điểm nhận request, trường khác phản ánh thời điểm ghi DB.
-- Thời gian phụ thuộc dữ liệu hoặc dịch vụ bên ngoài.
+- Two backends processing the request at different times because mirroring is asynchronous.
+- Different timestamp precision (milliseconds, microseconds, nanoseconds).
+- Unsynchronized clocks across nodes/containers.
+- One version using UTC while the other formats with a timezone offset.
+- One field reflecting request arrival time while another reflects DB write time.
+- Time depending on external data or services.
 
-Cần xác định timestamp có ý nghĩa gì trong API contract. Nếu trường chỉ mô tả thời điểm xử lý, có thể so sánh độ lệch trong ngưỡng cho phép. Nếu timestamp quyết định thứ tự giao dịch, thời hạn, hiệu lực coupon hoặc ngày hạch toán, không được loại bỏ nó khỏi phép so sánh một cách tùy tiện.
+Determine what a timestamp means in the API contract. If a field merely describes processing time, compare deltas within an allowed threshold. If a timestamp governs transaction order, expiration, coupon validity, or accounting dates, do not omit it arbitrarily from comparison.
 
-### 3.2. Khác biệt do ID hoặc giá trị sinh tự động
+### 3.2. Differences from auto-generated IDs or values
 
-Một phiên bản có thể sinh UUID mới, request ID, trace ID, số thứ tự hoặc token khác với phiên bản kia. Giá trị khác nhau không nhất thiết là lỗi nếu contract cho phép sinh mới; nhưng ID liên kết giữa các đối tượng hoặc khóa idempotency có thể mang ý nghĩa nghiệp vụ.
+One version may generate a different UUID, request ID, trace ID, sequence number, or token than the other. Differing values are not necessarily bugs if the contract permits fresh generation; however, IDs linking objects or idempotency keys can carry business meaning.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -96,96 +96,96 @@ Ví dụ:
 }
 ~~~
 
-Nếu requestId chỉ là định danh trace, có thể chuẩn hóa hoặc loại khỏi phép so sánh body. Nếu đó là orderId được lưu và dùng để truy vấn, phải so sánh tính duy nhất, khả năng truy xuất và liên kết dữ liệu, không chỉ bỏ qua giá trị.
+If `requestId` is purely a trace identifier, it can be normalized or excluded from body comparison. If it is a persisted `orderId` used for querying, verify uniqueness, retrievability, and data linkage rather than blindly ignoring its value.
 
-### 3.3. Khác biệt do dữ liệu thay đổi giữa hai lần xử lý
+### 3.3. Differences from data changing between two executions
 
-Stable có thể đọc dữ liệu ở thời điểm T1, còn Shadow nhận bản sao sau đó và đọc dữ liệu ở T2. Trong khoảng chênh lệch, một người dùng khác có thể cập nhật hồ sơ, giá, tồn kho hoặc trạng thái đơn hàng.
+Stable may read data at time T1, while Shadow receives the copy slightly later and reads data at T2. In between, another user may update a profile, price, inventory, or order status.
 
-Ví dụ:
+Example:
 
-- Stable thấy tồn kho còn 2 sản phẩm.
-- Một giao dịch khác mua hết hàng.
-- Shadow xử lý muộn và thấy tồn kho bằng 0.
+- Stable sees 2 items left in inventory.
+- Another transaction buys out the remaining stock.
+- Shadow processes slightly later and sees 0 inventory.
 
-Hai response khác nhau có thể đều đúng theo trạng thái dữ liệu mà mỗi phiên bản nhìn thấy. Nếu cần đánh giá logic, phải kiểm soát snapshot hoặc xác định rõ dữ liệu nào là nguồn so sánh.
+Two different responses may both be correct given the data state each version observed. To evaluate logic, control snapshots or explicitly identify which data serves as the comparison baseline.
 
-Các nguồn gây drift dữ liệu gồm:
+Sources of data drift include:
 
-- Database chính thay đổi liên tục.
-- Replica có replication lag.
-- Cache Stable và Shadow không đồng bộ.
-- Feature flag hoặc cấu hình khác nhau.
-- Tenant, quyền truy cập hoặc dữ liệu thử không tương đương.
-- Background job cập nhật state giữa hai lần xử lý.
+- Primary database changing continuously.
+- Replicas experiencing replication lag.
+- Stable and Shadow caches out of sync.
+- Differing feature flags or configurations.
+- Non-equivalent tenants, access rights, or test data.
+- Background jobs mutating state between the two executions.
 
-### 3.4. Khác biệt do thứ tự xử lý
+### 3.4. Differences from processing order
 
-Traffic Mirroring không bảo đảm bản sao được xử lý cùng thời điểm hoặc theo đúng thứ tự với request gốc. Điều này đặc biệt quan trọng với các chuỗi request có quan hệ phụ thuộc:
+Traffic Mirroring does not guarantee copies execute simultaneously or in the exact same order as original requests. This matters especially for dependent request sequences:
 
 ~~~text
-Request A: tạo giỏ hàng
-Request B: thêm sản phẩm
-Request C: thanh toán
+Request A: create cart
+Request B: add item
+Request C: checkout
 ~~~
 
-Nếu Stable nhận A → B → C nhưng Shadow nhận B → A → C, kết quả có thể khác vì trạng thái giỏ hàng chưa tồn tại khi B được xử lý.
+If Stable receives A → B → C while Shadow receives B → A → C, results can differ because the cart state did not exist yet when B ran.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Proxy gửi bản sao bất đồng bộ.
-- Nhiều worker xử lý song song.
-- Retry làm một request xuất hiện nhiều lần.
-- Queue partition hoặc consumer concurrency khác nhau.
-- Request có cùng key nhưng thời điểm đến khác nhau.
-- Event timestamp và processing timestamp không giống nhau.
+- Proxy dispatching copies asynchronously.
+- Multiple workers processing in parallel.
+- Retries causing a request to appear multiple times.
+- Different queue partitions or consumer concurrency.
+- Requests sharing a key arriving at different times.
+- Event timestamps differing from processing timestamps.
 
-Nếu nghiệp vụ phụ thuộc thứ tự, phải có correlation key, sequence number hoặc cơ chế replay giữ thứ tự. Không thể kết luận thuật toán sai chỉ từ một response diff khi thứ tự đầu vào khác nhau.
+If business logic depends on ordering, use correlation keys, sequence numbers, or order-preserving replay. Never conclude an algorithm is buggy purely from a response diff when input ordering differed.
 
-### 3.5. Khác biệt do môi trường và nondeterminism
+### 3.5. Differences from environment and nondeterminism
 
-- Random number hoặc thuật toán sampling.
-- Giá trị phụ thuộc locale, timezone hoặc cấu hình.
-- Database query không có ORDER BY nên thứ tự kết quả không được đảm bảo.
-- Floating-point calculation khác nhau do runtime/CPU hoặc thứ tự phép tính.
-- Cache hit/miss và dữ liệu warm-up.
-- External API trả kết quả khác theo thời gian.
-- Feature flag hoặc secret khác giữa hai môi trường.
+- Random numbers or sampling algorithms.
+- Values dependent on locale, timezone, or configuration.
+- Database queries lacking `ORDER BY`, leaving result ordering non-guaranteed.
+- Floating-point calculation variations across runtimes/CPUs or operation ordering.
+- Cache hits/misses and warm-up state.
+- External APIs returning time-varying outputs.
+- Differing feature flags or secrets between environments.
 
-Cần xác định các yếu tố nào thuộc contract, yếu tố nào chỉ là chi tiết triển khai, và yếu tố nào cần được cố định trong test harness.
+Identify which factors belong to the contract, which are implementation details, and which must be pinned in the test harness.
 
-## 4. Thiết kế phép so sánh response có ý nghĩa
+## 4. Designing meaningful response comparisons
 
-### 4.1. So sánh theo lớp
+### 4.1. Layered comparison
 
-Không nên chỉ có một kết quả PASS/FAIL cho toàn bộ JSON. Nên chia thành các lớp:
+Avoid a single PASS/FAIL verdict for an entire JSON payload. Split checks into layers:
 
-| Lớp so sánh | Nội dung | Ví dụ |
+| Comparison layer | Scope | Example |
 | --- | --- | --- |
-| Transport | HTTP status, timeout, protocol | 200 vs 500 là khác biệt nghiêm trọng |
-| Contract | Field bắt buộc, type, nullability, enum | v2 thiếu field orderStatus |
-| Semantic | Ý nghĩa nghiệp vụ của giá trị | Tổng tiền, trạng thái đơn, quyền truy cập |
-| Structural | Cấu trúc object/array và quan hệ dữ liệu | Thiếu item, duplicate item |
-| Temporal | Timestamp, expiry, duration | Sai timezone hoặc thời điểm hiệu lực |
-| Ordering | Thứ tự item/event/step | Kết quả tìm kiếm hoặc chuỗi sự kiện |
-| Performance | Latency, CPU, memory, downstream calls | p95 v2 cao hơn đáng kể |
-| Side effect | Ghi DB, gửi message, thanh toán, webhook | Bản Shadow tạo giao dịch thật |
+| Transport | HTTP status, timeout, protocol | 200 vs 500 is a critical discrepancy |
+| Contract | Required fields, types, nullability, enums | v2 missing `orderStatus` field |
+| Semantic | Business meaning of values | Total amount, order status, access rights |
+| Structural | Object/array structure and data relationships | Missing item, duplicate item |
+| Temporal | Timestamps, expiry, duration | Wrong timezone or validity window |
+| Ordering | Order of items/events/steps | Search results or event sequence |
+| Performance | Latency, CPU, memory, downstream calls | v2 p95 significantly higher |
+| Side effect | DB writes, message publishes, payments, webhooks | Shadow creates real transactions |
 
-Một response có thể giống cấu trúc nhưng sai ý nghĩa. Ví dụ cả hai trả 200 và cùng field total, nhưng v2 tính tổng tiền thiếu thuế. Ngược lại, hai response có requestId khác nhau nhưng cùng kết quả nghiệp vụ có thể được xem là tương đương.
+A response can match structurally yet fail semantically. For example, both return 200 with a `total` field, yet v2 calculates the total without tax. Conversely, two responses with different `requestId`s but identical business outcomes may be considered equivalent.
 
-### 4.2. Xây dựng bộ quy tắc chuẩn hóa
+### 4.2. Building normalization rules
 
-Trước khi diff, chuẩn hóa các biến động được phép:
+Before diffing, normalize permitted variations:
 
-- Bỏ hoặc thay thế trace ID, request ID và nonce chỉ phục vụ tracing.
-- Chuẩn hóa timestamp về UTC và độ chính xác thống nhất.
-- So sánh timestamp theo tolerance nếu contract cho phép.
-- Chuẩn hóa định dạng số và tiền tệ theo quy tắc nghiệp vụ.
-- Chuẩn hóa thứ tự object key vì thứ tự key trong JSON object không có ý nghĩa.
-- Chỉ sắp xếp array nếu API contract xác định array đó là tập hợp không có thứ tự.
-- Chuẩn hóa whitespace hoặc định dạng text nếu không ảnh hưởng ngữ nghĩa.
+- Strip or replace trace IDs, request IDs, and nonces used strictly for tracing.
+- Normalize timestamps to UTC and consistent precision.
+- Compare timestamps within tolerance if allowed by contract.
+- Normalize numeric and currency formatting per business rules.
+- Normalize object key order since key ordering in JSON objects has no meaning.
+- Sort arrays only when the API contract defines that array as an unordered set.
+- Normalize whitespace or text formatting if semantics are unaffected.
 
-Ví dụ policy:
+Example policy:
 
 ~~~yaml
 comparison:
@@ -209,149 +209,149 @@ comparison:
     - orderId
 ~~~
 
-Đây là cấu hình minh họa cho công cụ diff tự xây dựng, không phải schema chuẩn của Kubernetes hoặc Istio. Mỗi trường cần được service owner xác nhận; không tự động bỏ mọi timestamp, ID hoặc array để làm tỷ lệ tương đồng tăng lên.
+This is an illustrative configuration for a custom diff tool, not a standard Kubernetes or Istio schema. Every rule must be approved by the service owner; do not blindly ignore all timestamps, IDs, or arrays just to inflate match rates.
 
-### 4.3. Không chuẩn hóa quá mức
+### 4.3. Avoid over-normalizing
 
-Nếu bỏ một field vì nó thường thay đổi, có thể che giấu lỗi thật. Ví dụ:
+Ignoring a field simply because it fluctuates can mask real bugs. For instance:
 
-- Bỏ createdAt có thể che lỗi ghi dữ liệu sai ngày.
-- Bỏ orderId có thể che lỗi tạo đơn trùng hoặc liên kết sai.
-- Sắp xếp mọi array có thể che việc thứ tự ưu tiên sản phẩm thay đổi.
-- Dùng tolerance quá lớn cho totalAmount có thể che lỗi tính tiền.
-- Bỏ status có thể che việc v2 trả CONFIRMED thay vì REJECTED.
+- Ignoring `createdAt` can hide wrong-date persistence bugs.
+- Ignoring `orderId` can hide duplicate order creation or broken linkage.
+- Sorting every array can hide broken product priority ordering.
+- Using an overly wide tolerance on `totalAmount` can hide billing calculation bugs.
+- Ignoring `status` can hide v2 returning `CONFIRMED` instead of `REJECTED`.
 
-Mỗi quy tắc ignore/tolerance phải có lý do, owner, phạm vi endpoint và kiểm thử xác nhận rằng nó không làm mất tín hiệu quan trọng.
+Every ignore/tolerance rule must have a rationale, owner, endpoint scope, and tests confirming it does not suppress critical signals.
 
-### 4.4. So sánh array đúng theo contract
+### 4.4. Comparing arrays faithfully to the contract
 
-JSON object không phụ thuộc thứ tự key, nhưng array có thể biểu diễn danh sách có thứ tự. Cần phân biệt:
+JSON objects are key-order independent, whereas arrays can represent ordered lists. Distinguish:
 
-- **Ordered list:** thứ tự là một phần của contract, ví dụ bước xử lý, dòng giao dịch hoặc kết quả được xếp hạng.
-- **Unordered set:** thứ tự không có ý nghĩa, ví dụ tập nhãn hoặc tập quyền.
-- **Multiset:** thứ tự không quan trọng nhưng số lần xuất hiện có ý nghĩa; duplicate vẫn phải phát hiện.
+- **Ordered list:** order is part of the contract, such as workflow steps, transaction lines, or ranked results.
+- **Unordered set:** order carries no meaning, such as tag sets or permission sets.
+- **Multiset:** order does not matter but multiplicity does; duplicates must still be caught.
 
-Nếu array là unordered set, có thể canonicalize bằng business key trước khi diff. Nếu là ordered list, so sánh index và thứ tự. Nếu là multiset, so sánh số lượng mỗi phần tử thay vì chỉ biến thành Set và làm mất duplicate.
+If an array is an unordered set, canonicalize by business key before diffing. If it is an ordered list, compare indices and order. If it is a multiset, compare element counts instead of turning it into a Set and losing duplicates.
 
-## 5. Kiểm soát thời gian khi replay và so sánh
+## 5. Controlling timing during replay and comparison
 
-### 5.1. Ghi lại nhiều mốc thời gian
+### 5.1. Recording multiple timestamps
 
-Mỗi request mirrored nên có các mốc:
+Each mirrored request should record:
 
 - Original received time.
 - Original response time.
 - Shadow dispatch time.
 - Shadow received time.
 - Shadow response time.
-- Data snapshot/version nếu có.
-- Event time và processing time nếu request tạo sự kiện.
+- Data snapshot/version if available.
+- Event time and processing time if the request emits events.
 
-Từ đó có thể tính:
+From these, compute:
 
-\`\`\`
+```
 mirrorDelay = shadowReceivedAt - originalReceivedAt
 stableLatency = originalResponseAt - originalReceivedAt
 shadowLatency = shadowResponseAt - shadowReceivedAt
 responseCompletionDelta = shadowResponseAt - originalResponseAt
-\`\`\`
+```
 
-Không dùng timestamp từ hai node chưa đồng bộ để kết luận độ trễ chính xác tuyệt đối. Với đo latency, ưu tiên monotonic clock trong cùng tiến trình hoặc telemetry đã hiệu chỉnh clock skew. Wall clock hữu ích để đối chiếu timeline giữa hệ thống nhưng có thể lệch.
+Do not use timestamps from two unsynchronized nodes to draw exact latency conclusions. For latency measurement, prefer monotonic clocks within the same process or clock-skew-corrected telemetry. Wall clocks help align timelines across systems but can drift.
 
 ### 5.2. Time-dependent logic
 
-Nếu logic phụ thuộc thời gian, cần xác định thời điểm nào là đầu vào nghiệp vụ:
+When logic depends on time, identify which timestamp is the business input:
 
-- Thời điểm request được tạo ở client.
-- Thời điểm request đến Gateway.
-- Thời điểm backend nhận request.
-- Thời điểm transaction commit.
-- Thời điểm sự kiện có hiệu lực.
+- Time the request was created on the client.
+- Time the request arrived at the Gateway.
+- Time the backend received the request.
+- Time the transaction committed.
+- Effective time of the event.
 
-Một API tính phí trễ hạn có thể cần dùng event time của giao dịch, không phải thời điểm Shadow nhận bản sao muộn hơn. Nếu phiên bản mới dùng processing time thay vì event time, response khác nhau có thể chỉ ra lỗi thiết kế.
+A late-fee calculation API may need the transaction's event time, not the later time Shadow received the copy. If the new version uses processing time instead of event time, differing responses can expose a design flaw.
 
-Trong môi trường test, có thể inject clock hoặc dùng fixed timestamp để kiểm tra logic. Trong production shadow, không nên tự sửa request timestamp nếu trường đó là dữ liệu nghiệp vụ thật; cần giữ nguyên payload và ghi riêng thời điểm mirror nhận request.
+In test environments, inject clocks or use fixed timestamps to verify logic. In production shadowing, do not alter request timestamps if that field is real business data; keep the payload intact and log the mirror receipt time separately.
 
-### 5.3. Tolerance theo ngữ nghĩa
+### 5.3. Semantic tolerances
 
-Không nên áp một ngưỡng chung cho mọi timestamp. Ví dụ:
+Do not apply a single threshold to all timestamps. Example:
 
-| Field | Cách so sánh gợi ý | Lý do |
+| Field | Suggested comparison | Reason |
 | --- | --- | --- |
-| processedAt | Sai lệch trong một khoảng nhỏ | Phản ánh thời điểm backend xử lý |
-| createdAt | Kiểm tra cùng transaction hoặc cùng business event | Có thể là thời điểm nghiệp vụ quan trọng |
-| expiresAt | So sánh theo quy tắc hết hạn và timezone | Sai vài giây có thể làm thay đổi quyền sử dụng |
-| eventSequence | Phải khớp thứ tự/quan hệ | Quyết định thứ tự xử lý |
-| latencyMs | So sánh phân bố p50/p95/p99 | Không nên so từng request đơn lẻ mà bỏ qua tải |
+| `processedAt` | Delta within a small bound | Reflects backend processing instant |
+| `createdAt` | Verify same transaction or business event | May be a critical business timestamp |
+| `expiresAt` | Compare per expiration rules and timezone | A few seconds off can alter access rights |
+| `eventSequence` | Must match order/relationship | Governs processing sequence |
+| `latencyMs` | Compare p50/p95/p99 distributions | Avoid single-request comparisons ignoring load |
 
-## 6. Kiểm soát khác biệt dữ liệu
+## 6. Controlling data differences
 
-### 6.1. Snapshot và data parity
+### 6.1. Snapshots and data parity
 
-Muốn so sánh logic, hai phiên bản cần nhìn thấy dữ liệu tương đương. Có thể sử dụng:
+To compare logic fairly, both versions need equivalent data views. Use:
 
-- Snapshot database nhất quán tại cùng thời điểm.
-- Read replica có watermark hoặc replication lag được đo.
-- Dataset đã ẩn danh và cố định cho test.
-- Fixture tạo từ cùng input và state ban đầu.
-- Bản sao dữ liệu chỉ đọc dành cho Shadow.
-- Version marker hoặc record version để biết dữ liệu đã thay đổi.
+- Point-in-time consistent database snapshots.
+- Read replicas with measured watermarks or replication lag.
+- Fixed anonymized test datasets.
+- Fixtures built from identical inputs and initial state.
+- Read-only data copies dedicated to Shadow.
+- Version markers or record versions showing whether data changed.
 
-Trong production mirroring, Stable và Shadow thường không xử lý đúng cùng một transaction snapshot. Nếu nghiệp vụ cần snapshot isolation, phải thiết kế data fixture hoặc replay chuyên biệt thay vì giả định service mesh sẽ đồng bộ DB.
+In production mirroring, Stable and Shadow normally do not execute against the exact same transaction snapshot. If business logic requires snapshot isolation, design dedicated data fixtures or replay harnesses rather than assuming the service mesh synchronizes databases.
 
 ### 6.2. Read-only shadow
 
-Với các request có side effect, không nên để Shadow thực hiện hành động thật. Các lựa chọn:
+For side-effecting requests, never let Shadow execute real actions. Options:
 
-- Shadow chỉ chạy đến bước tính toán/validation và không commit.
-- Dùng database riêng hoặc schema riêng cho Shadow.
-- Dùng fake/sandbox payment, email, webhook và notification provider.
-- Chặn outbound network tới hệ thống gây side effect.
-- Gắn cờ chế độ shadow trong ứng dụng và từ chối thao tác ghi.
-- Chỉ phát log/metric biểu diễn ý định thay đổi thay vì thực hiện thay đổi.
+- Shadow runs through validation/calculation and skips committing.
+- Use a separate database or schema for Shadow.
+- Use fake/sandbox payment, email, webhook, and notification providers.
+- Block outbound network access to side-effecting systems.
+- Set a shadow-mode flag in the application and reject writes.
+- Emit only logs/metrics representing intended mutations instead of executing them.
 
-Ví dụ request POST tạo đơn hàng được mirror sang v2. Nếu v2 dùng cùng DB và cùng payment gateway, bản sao có thể tạo đơn và thu tiền lần thứ hai. Điều đó có thể xảy ra dù response Shadow bị bỏ qua. Việc không trả response cho client **không có nghĩa không có side effect**.
+For example, a POST order-creation request is mirrored to v2. If v2 shares the DB and payment gateway, the copy can create a second order and charge twice—even though the Shadow response is discarded. Not returning a response to clients **does not mean zero side effects**.
 
-### 6.3. Idempotency và duplicate request
+### 6.3. Idempotency and duplicate requests
 
-Mirroring, retry và queue delivery có thể khiến cùng request được xử lý nhiều lần. Shadow cần:
+Mirroring, retries, and queue delivery can cause the same request to run multiple times. Shadow must:
 
-- Dùng namespace/idempotency key riêng hoặc cơ chế deduplicate an toàn.
-- Không dùng cùng key trên hệ thống thanh toán thật.
-- Tách database, queue và storage.
-- Giới hạn quyền service account.
-- Ghi nhận request đã xử lý để tránh replay lặp ngoài ý muốn.
+- Use separate namespaces/idempotency keys or safe deduplication.
+- Never reuse live keys against real payment systems.
+- Separate databases, queues, and storage.
+- Restrict service account permissions.
+- Track processed requests to avoid unintended duplicate replay.
 
-Nếu mục tiêu là so sánh tính toán, nên tách logic thuần (pure computation) khỏi phần ghi dữ liệu và side effect. Điều này giúp chạy cùng input qua hai implementation mà không tạo ra hai giao dịch thật.
+When the goal is comparing calculations, decouple pure computation logic from persistence and side effects. This allows running identical inputs through two implementations without producing two real transactions.
 
-### 6.4. Dữ liệu nhạy cảm
+### 6.4. Sensitive data
 
-Request production có thể chứa token, thông tin cá nhân, địa chỉ, dữ liệu thanh toán hoặc nội dung riêng tư. Trước khi mirror:
+Production requests can contain tokens, personal details, addresses, payment details, or private content. Before mirroring:
 
-- Xác định loại dữ liệu và quyền được phép sao chép.
-- Mask/tokenize trường nhạy cảm nếu vẫn giữ được ý nghĩa kiểm thử.
-- Mã hóa đường truyền và storage.
-- Giới hạn ai có thể đọc payload, log và response diff.
-- Đặt retention và quy trình xóa dữ liệu.
-- Không ghi token, secret hoặc dữ liệu thanh toán thô vào log.
-- Dùng synthetic/anonymized data khi có thể.
+- Define data categories and permitted copy scope.
+- Mask/tokenize sensitive fields if test validity remains intact.
+- Encrypt transit and storage.
+- Restrict who can read payloads, logs, and response diffs.
+- Set retention and data deletion workflows.
+- Never log raw tokens, secrets, or payment data.
+- Use synthetic/anonymized data wherever possible.
 
-Mask dữ liệu có thể làm thay đổi hành vi ứng dụng; ví dụ email giả có thể bỏ qua nhánh validation thật. Cần đánh giá trade-off và ghi rõ giới hạn của kết quả.
+Masking data can alter application behavior; for example, a fake email may bypass a real validation branch. Assess trade-offs and document result limitations.
 
-## 7. Giữ đúng thứ tự khi so sánh chuỗi request
+## 7. Preserving order when comparing request sequences
 
-### 7.1. Correlation key và sequence number
+### 7.1. Correlation keys and sequence numbers
 
-Với request có quan hệ, cần gắn metadata để ghép đúng cặp:
+For related requests, attach metadata to pair them properly:
 
-- correlationId: nhóm request thuộc cùng một workflow.
-- requestId: định danh từng request.
-- idempotencyKey: chống xử lý lặp theo contract.
-- entityId/aggregateId: đối tượng nghiệp vụ.
-- sequenceNumber/version: thứ tự sự kiện.
-- originalTimestamp: thời điểm nghiệp vụ gốc.
+- `correlationId`: groups requests belonging to one workflow.
+- `requestId`: identifies each individual request.
+- `idempotencyKey`: prevents duplicate execution per contract.
+- `entityId`/`aggregateId`: business entity.
+- `sequenceNumber`/`version`: event order.
+- `originalTimestamp`: original business time.
 
-Ví dụ workflow đơn hàng:
+Example order workflow:
 
 ~~~text
 correlationId = checkout-abc
@@ -361,82 +361,82 @@ correlationId = checkout-abc
   sequence 4: ConfirmOrder
 ~~~
 
-Shadow cần nhận được các request theo cùng quan hệ thứ tự hoặc phải có khả năng buffer và xử lý event theo sequence. Nếu chỉ mirror từng request HTTP độc lập, proxy không tự đảm bảo thứ tự của toàn workflow.
+Shadow must receive requests in the same relative order or be able to buffer and process events by sequence. When mirroring independent HTTP requests, proxies do not automatically preserve ordering across an entire workflow.
 
-### 7.2. Partition theo aggregate
+### 7.2. Partitioning by aggregate
 
-Với event-driven system, có thể partition theo entityId/aggregateId để các event cùng một đối tượng được xử lý tuần tự trong cùng partition. Tuy nhiên, cách partition phải khớp với hệ thống thực tế; thay đổi partition key có thể làm thay đổi thứ tự và concurrency.
+For event-driven systems, partition by `entityId`/`aggregateId` so events for the same entity execute sequentially within the same partition. However, partitioning must match the live system; changing partition keys alters ordering and concurrency.
 
-### 7.3. Phát hiện missing, duplicate và out-of-order
+### 7.3. Detecting missing, duplicate, and out-of-order requests
 
-Không chỉ diff response. Cần thống kê:
+Do not only diff responses. Track statistics for:
 
-- Request gốc không có bản mirror.
-- Bản mirror bị gửi nhiều lần.
-- Shadow xử lý request sau trước request trước.
-- Event bị bỏ qua hoặc xử lý trùng.
-- Request bị timeout trước khi Shadow hoàn tất.
-- Response không ghép được với request gốc.
+- Original requests lacking a mirror copy.
+- Mirrored requests dispatched multiple times.
+- Shadow processing a later request before an earlier one.
+- Skipped or duplicated events.
+- Requests timing out before Shadow finishes.
+- Responses failing to pair with original requests.
 
-Đây là các chỉ số coverage và integrity của phép thử. Nếu thiếu request hoặc thứ tự khác nhau, không nên kết luận hai phiên bản tương đương chỉ từ những response đã ghép được.
+These are coverage and integrity metrics for the test. If requests are missing or reordered, you cannot conclude two versions are equivalent solely from the subset of paired responses.
 
-## 8. Đo lường và phân loại response diff
+## 8. Measuring and classifying response diffs
 
-### 8.1. Ghi nhận từng cặp kết quả
+### 8.1. Recording each comparison pair
 
-Một bản ghi so sánh nên có các trường:
+A comparison record should contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| releaseId | Đợt phát hành đang kiểm tra |
-| originalRequestId | ID request Stable |
-| shadowRequestId | ID request Shadow |
-| correlationId | Workflow hoặc nhóm sự kiện |
-| endpoint/method | API được gọi |
-| stableVersion/shadowVersion | Hai phiên bản |
-| statusStable/statusShadow | HTTP status |
-| latencyStable/latencyShadow | Thời gian xử lý từng backend |
-| payloadHash | Hash payload sau khi chuẩn hóa hoặc policy-approved fingerprint |
-| diffCategory | TIME, DATA, ORDER, CONTRACT, SEMANTIC, PERFORMANCE |
-| diffSeverity | INFO, WARNING, ERROR, CRITICAL |
-| dataVersion/snapshot | Phiên bản dữ liệu dùng để so sánh |
-| mirrorDelay | Độ trễ từ request gốc đến Shadow |
+| `releaseId` | Release under test |
+| `originalRequestId` | Stable request ID |
+| `shadowRequestId` | Shadow request ID |
+| `correlationId` | Workflow or event group |
+| `endpoint`/`method` | Invoked API |
+| `stableVersion`/`shadowVersion` | Both versions |
+| `statusStable`/`statusShadow` | HTTP statuses |
+| `latencyStable`/`latencyShadow` | Processing duration per backend |
+| `payloadHash` | Hash of normalized payload or policy-approved fingerprint |
+| `diffCategory` | TIME, DATA, ORDER, CONTRACT, SEMANTIC, PERFORMANCE |
+| `diffSeverity` | INFO, WARNING, ERROR, CRITICAL |
+| `dataVersion`/`snapshot` | Data version used for comparison |
+| `mirrorDelay` | Delay from original request to Shadow |
 
-Không lưu raw body mặc định nếu body có dữ liệu nhạy cảm. Có thể lưu diff đã mask, hash, field path và metadata đủ để điều tra.
+Do not store raw bodies by default if bodies hold sensitive data. Store masked diffs, hashes, field paths, and metadata sufficient for investigation.
 
-### 8.2. Phân loại mức độ khác biệt
+### 8.2. Classifying discrepancy severity
 
-| Mức | Ví dụ | Hành động |
+| Level | Examples | Action |
 | --- | --- | --- |
-| **INFO** | Trace ID khác, object key order khác | Chuẩn hóa hoặc bỏ qua theo policy |
-| **WARNING** | Timestamp lệch trong tolerance, array không có thứ tự bị đảo | Xác minh contract và rule canonicalization |
-| **ERROR** | Thiếu field, HTTP status khác, latency tăng đáng kể | Điều tra trước khi Canary |
-| **CRITICAL** | Sai tổng tiền, sai quyền truy cập, mất dữ liệu, duplicate side effect | Dừng thử nghiệm, containment và incident process |
+| **INFO** | Different trace ID, different object key order | Normalize or ignore per policy |
+| **WARNING** | Timestamp skew within tolerance, reordered unordered array | Verify contract and canonicalization rules |
+| **ERROR** | Missing field, HTTP status mismatch, notable latency spike | Investigate before Canary |
+| **CRITICAL** | Wrong total amount, wrong access control, data loss, duplicate side effect | Stop test, contain, and run incident process |
 
-Tỷ lệ diff cần được tính trên tập request ghép cặp hợp lệ, đồng thời báo coverage. Nếu chỉ 60% request được mirror hoặc ghép cặp, tỷ lệ tương đồng 99% trên số còn lại không phản ánh đầy đủ chất lượng.
+Diff rates must be computed over validly paired requests alongside coverage reporting. If only 60% of requests were mirrored or paired, a 99% match rate on the remainder does not reflect overall quality.
 
-### 8.3. Metric nên theo dõi
+### 8.3. Metrics to monitor
 
 - mirror attempted / mirror delivered / mirror completed.
-- mirror drop, timeout và queue backlog.
-- response status mismatch.
-- semantic diff rate và contract diff rate.
-- field-level mismatch theo endpoint.
-- missing/duplicate/out-of-order request.
-- latency p50/p95/p99 của Shadow.
-- CPU, memory, connection pool và downstream load.
-- side effect blocked/attempted.
-- coverage theo endpoint, tenant, region và cohort.
+- mirror drops, timeouts, and queue backlog.
+- response status mismatches.
+- semantic diff rate and contract diff rate.
+- field-level mismatches by endpoint.
+- missing/duplicate/out-of-order requests.
+- Shadow p50/p95/p99 latency.
+- CPU, memory, connection pools, and downstream load.
+- side effects blocked/attempted.
+- coverage by endpoint, tenant, region, and cohort.
 
-Không lấy metric mirror error làm metric availability của Stable. Một Shadow lỗi không nhất thiết làm request thật lỗi, nhưng có thể chỉ ra v2 chưa sẵn sàng.
+Never treat mirror error metrics as Stable availability metrics. A Shadow error does not fail real requests, though it signals v2 is not ready.
 
-## 9. Triển khai Traffic Mirroring trên Kubernetes với Istio
+## 9. Implementing Traffic Mirroring on Kubernetes with Istio
 
-Kubernetes Service thuần không có API chuẩn để sao chép request HTTP đến một backend khác. Tính năng mirror thường do service mesh, proxy hoặc API gateway cung cấp. Ví dụ dưới đây dùng Istio VirtualService; cần kiểm tra phiên bản Istio và CRD đã cài.
+Plain Kubernetes Services lack a standard API for copying HTTP requests to another backend. Mirroring is typically provided by a service mesh, proxy, or API gateway. The example below uses Istio `VirtualService`; verify the installed Istio version and CRDs.
 
-### 9.1. Tách Stable và Shadow Service
+### 9.1. Separating Stable and Shadow Services
 
-Giả sử namespace là demo-mirror. Stable v1 có Service checkout-stable; Shadow v2 có Service checkout-shadow. Pod Shadow phải chạy chế độ không tạo side effect và có tài nguyên riêng.
+Assume namespace `demo-mirror`. Stable v1 has Service `checkout-stable`; Shadow v2 has Service `checkout-shadow`. Shadow Pods must run in a non-side-effecting mode with separate resources.
 
 ~~~yaml
 apiVersion: v1
@@ -468,9 +468,9 @@ spec:
       targetPort: 8080
 ~~~
 
-Stable và Shadow có selector riêng để proxy có thể route chính và mirror độc lập. Không để Shadow Service có public ingress nếu không cần; giới hạn truy cập bằng network policy và service identity.
+Stable and Shadow have separate selectors so the proxy can route primary and mirrored traffic independently. Do not expose Shadow Service on public ingress unnecessarily; restrict access via network policies and service identities.
 
-### 9.2. Istio VirtualService mirror 10% request
+### 9.2. Istio VirtualService mirroring 10% of requests
 
 ~~~yaml
 apiVersion: networking.istio.io/v1beta1
@@ -495,17 +495,17 @@ spec:
         value: 10
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Request chính vẫn được route đến checkout-stable.
-- Proxy gửi bản sao theo tỷ lệ mirror đến checkout-shadow.
-- Response từ checkout-shadow không được dùng làm response trả cho client.
-- Tỷ lệ 10% là cấu hình lấy mẫu traffic; cần kiểm tra số request mirror thực tế bằng metric.
-- Mirroring là best-effort theo cơ chế proxy; không giả định mọi bản sao đều được giao hoặc hoàn tất.
+- Primary requests still route to `checkout-stable`.
+- The proxy sends copies per the mirror percentage to `checkout-shadow`.
+- Responses from `checkout-shadow` are not returned to clients.
+- 10% is a traffic sampling setting; verify actual mirrored request counts via metrics.
+- Mirroring is best-effort per proxy mechanics; do not assume every copy is delivered or completed.
 
-Để mirror 100% trong lab, có thể đặt mirrorPercentage.value thành 100 sau khi xác nhận capacity và side effect đã được kiểm soát. Không bắt đầu ở 100% trên production nếu chưa đánh giá tải nhân đôi và downstream.
+To mirror 100% in a lab, set `mirrorPercentage.value` to `100` after confirming capacity and side-effect controls. Never start at 100% in production without assessing doubled load and downstreams.
 
-### 9.3. Kiểm tra cấu hình và endpoint
+### 9.3. Checking configurations and endpoints
 
 ~~~bash
 kubectl -n demo-mirror get pods -l app=checkout,version=v1
@@ -517,83 +517,83 @@ kubectl -n demo-mirror get endpointslices \
 kubectl -n demo-mirror get virtualservice checkout -o yaml
 ~~~
 
-Xác minh:
+Verify:
 
-- Stable và Shadow đều có endpoint Ready.
-- Service selector trỏ đúng version.
-- VirtualService route chính vẫn trỏ Stable.
-- Mirror destination trỏ đúng Shadow.
-- Không có route khác vô tình gửi người dùng thật đến Shadow.
-- Log/metric của Shadow có thể phân biệt request được mirror.
+- Both Stable and Shadow have Ready endpoints.
+- Service selectors target the right versions.
+- VirtualService primary route still targets Stable.
+- Mirror destination targets Shadow.
+- No other route accidentally sends real users to Shadow.
+- Shadow logs/metrics can distinguish mirrored requests.
 
-### 9.4. Giới hạn của ví dụ Istio
+### 9.4. Limitations of the Istio example
 
-Manifest trên minh họa HTTP mirroring cơ bản. Cần bổ sung DestinationRule, TLS, authentication, AuthorizationPolicy, NetworkPolicy, resource limits và traffic policy phù hợp môi trường. Một số phiên bản hoặc proxy có thể thay đổi header/host khi mirror; ứng dụng không nên dựa vào header đó như bằng chứng duy nhất về danh tính request.
+The manifest above illustrates basic HTTP mirroring. You must add `DestinationRule`, TLS, authentication, `AuthorizationPolicy`, `NetworkPolicy`, resource limits, and traffic policies suited to the environment. Some versions or proxies rewrite headers/hosts when mirroring; applications should not rely on those headers as sole proof of request identity.
 
-Istio không tự cô lập DB hoặc side effect. Shadow workload phải được thiết kế và cấu hình an toàn riêng. Nếu cần lọc header/body, redaction hoặc giữ thứ tự request, có thể cần gateway/proxy/filter hoặc replay service chuyên biệt; không phải tính năng nào cũng có trong VirtualService.
+Istio does not isolate DBs or side effects automatically. Shadow workloads must be designed and configured safely on their own. If header/body filtering, redaction, or request-order preservation is needed, a dedicated gateway/proxy/filter or replay service may be required; not every feature exists inside `VirtualService`.
 
-## 10. Thiết kế Shadow để không gây tác động phụ
+## 10. Designing Shadow to prevent side effects
 
-### 10.1. Chế độ shadow trong ứng dụng
+### 10.1. Application shadow mode
 
-Một ứng dụng Shadow có thể nhận cờ cấu hình để:
+A Shadow application can accept configuration flags to:
 
-- Cho phép validation, calculation và serialization.
-- Chặn commit transaction.
-- Không gửi email, SMS, webhook hoặc push notification.
-- Không gọi payment capture/refund thật.
-- Không tạo shipment, reservation hoặc external ticket thật.
-- Ghi kết quả dự kiến vào kho so sánh riêng.
-- Ghi nhận các thao tác ghi đáng lẽ sẽ thực hiện dưới dạng intent/log.
+- Allow validation, calculation, and serialization.
+- Block transaction commits.
+- Suppress emails, SMS, webhooks, or push notifications.
+- Suppress real payment captures/refunds.
+- Suppress real shipments, reservations, or external tickets.
+- Record intended outputs into a separate comparison store.
+- Log intended write operations as intents/logs.
 
-Cờ shadow cần được kiểm thử để đảm bảo mọi đường side effect đều bị chặn. Một flag đặt ở controller nhưng background worker vẫn gửi message có thể chưa đủ.
+Shadow flags must be tested to verify every side-effect path is blocked. Setting a flag only at the controller layer while a background worker still publishes messages is insufficient.
 
-### 10.2. Tách dependency
+### 10.2. Separating dependencies
 
-Ưu tiên:
+Prefer:
 
-- Shadow DB/schema riêng hoặc read-only account.
-- Queue riêng, topic riêng hoặc consumer bị vô hiệu hóa.
-- Cache namespace riêng.
-- Sandbox provider cho payment/email/webhook.
-- Storage bucket riêng.
-- Service account có quyền tối thiểu.
-- Egress policy chỉ cho phép dependency cần thiết.
+- Dedicated Shadow DB/schema or read-only account.
+- Dedicated queues/topics or disabled consumers.
+- Separate cache namespace.
+- Sandbox providers for payments/emails/webhooks.
+- Separate storage bucket.
+- Least-privilege service account.
+- Egress policies permitting only required dependencies.
 
-Nếu Shadow đọc DB production, cần đánh giá tải query và quyền đọc. Nếu dùng read replica, đo replication lag để giải thích data drift.
+If Shadow reads the production DB, evaluate query load and read permissions. If using a read replica, measure replication lag to explain data drift.
 
-### 10.3. Giới hạn tải
+### 10.3. Load limits
 
-Traffic Mirroring tạo thêm request cho Shadow. Nếu Stable nhận 10.000 request/giây và mirror 50%, Shadow có thể nhận khoảng 5.000 request/giây trước khi tính retry, fan-out và request size. Đây là tải bổ sung, không phải chia lại tải của Stable.
+Traffic Mirroring adds requests to Shadow. If Stable receives 10,000 requests/second and mirrors 50%, Shadow can receive roughly 5,000 requests/second before accounting for retries, fan-out, and request sizes. This is additional load, not redistributed load from Stable.
 
-Cần:
+Implement:
 
-- Bắt đầu với tỷ lệ nhỏ.
-- Giới hạn concurrency và queue backlog.
-- Có timeout cho Shadow request.
-- Không retry vô hạn.
-- Áp dụng rate limit/circuit breaker cho dependency.
-- Theo dõi CPU, memory, DB connections và downstream QPS.
-- Giảm hoặc tắt mirroring khi Shadow làm ảnh hưởng Stable.
+- Starting with a small percentage.
+- Capping concurrency and queue backlogs.
+- Setting timeouts for Shadow requests.
+- Avoiding unbounded retries.
+- Applying rate limits/circuit breakers for dependencies.
+- Monitoring CPU, memory, DB connections, and downstream QPS.
+- Lowering or disabling mirroring whenever Shadow impacts Stable.
 
-Không để Shadow dùng hết connection pool, CPU hoặc quota của hệ thống dùng chung. Tách resource requests/limits và quota để kiểm soát blast radius.
+Never let Shadow exhaust connection pools, CPU, or quotas of shared systems. Separate resource requests/limits and quotas to bound blast radius.
 
-## 11. Quy trình phân tích response diff
+## 11. Workflow for analyzing response diffs
 
-Một quy trình so sánh có thể thực hiện theo các bước:
+A comparison workflow can follow these steps:
 
-1. **Capture:** lấy request gốc theo policy, gắn requestId/correlationId và releaseId.
-2. **Mirror:** gửi bản sao đến Shadow, ghi thời điểm dispatch và tỷ lệ mirror.
-3. **Collect:** thu response, latency, log và metadata của cả hai phiên bản.
-4. **Pair:** ghép đúng cặp bằng correlation/request ID; loại bản ghi không ghép được khỏi mẫu so sánh và báo coverage.
-5. **Normalize:** áp dụng rule chuẩn hóa thời gian, ID, số và array theo contract.
-6. **Diff:** so sánh status, schema, semantic field, ordering, latency và side effect.
-7. **Classify:** gắn category và severity; phân biệt khác biệt dự kiến với lỗi.
-8. **Investigate:** kiểm tra data snapshot, request order, config, trace và dependency.
-9. **Decide:** tiếp tục mirror, điều chỉnh rule, sửa v2 hoặc dừng thử nghiệm.
-10. **Release gate:** chỉ chuyển sang Canary/Blue-Green khi guardrail đạt và owner chấp thuận.
+1. **Capture:** take original requests per policy, attaching `requestId`/`correlationId` and `releaseId`.
+2. **Mirror:** send copies to Shadow, recording dispatch time and mirror rate.
+3. **Collect:** gather responses, latencies, logs, and metadata from both versions.
+4. **Pair:** match pairs via correlation/request ID; exclude unpaired records from comparison samples and report coverage.
+5. **Normalize:** apply normalization rules for timing, IDs, numbers, and arrays per contract.
+6. **Diff:** compare statuses, schemas, semantic fields, ordering, latency, and side effects.
+7. **Classify:** assign category and severity; separate expected changes from bugs.
+8. **Investigate:** check data snapshots, request ordering, configs, traces, and dependencies.
+9. **Decide:** continue mirroring, adjust rules, fix v2, or stop testing.
+10. **Release gate:** transition to Canary/Blue-Green only when guardrails pass and owners approve.
 
-### 11.1. Ví dụ một response diff
+### 11.1. Example of a response diff
 
 Stable:
 
@@ -627,177 +627,177 @@ Shadow:
 }
 ~~~
 
-Đánh giá:
+Assessment:
 
-- total: 125.50 và 125.5 có thể tương đương nếu quy tắc decimal/currency cho phép.
-- processedAt: lệch 310 ms; kiểm tra tolerance và ý nghĩa trường.
-- items: thứ tự đảo; nếu API contract quy định thứ tự thì đây là diff, nếu là danh sách không thứ tự thì có thể canonicalize theo SKU.
-- orderId/status/currency: phải khớp vì mang ý nghĩa nghiệp vụ.
+- `total`: `125.50` and `125.5` may be equivalent if decimal/currency rules permit.
+- `processedAt`: 310 ms offset; check tolerance and field semantics.
+- `items`: order flipped; if the API contract enforces ordering this is a diff, whereas if unordered it can be canonicalized by SKU.
+- `orderId`/`status`/`currency`: must match because they carry business meaning.
 
-Không kết luận PASS chỉ vì ba field quan trọng giống nhau. Cần xác minh orderId có đại diện cùng một transaction trong Shadow hay chỉ là bản sao ghi độc lập, và không có side effect nào đã xảy ra.
+Do not conclude PASS just because three key fields match. Verify whether `orderId` represents the same transaction in Shadow or merely an independent write copy, and confirm zero side effects occurred.
 
-### 11.2. Xây dựng diff report
+### 11.2. Building a diff report
 
-Một báo cáo tốt cần tổng hợp:
+A good report summarizes:
 
-| Chỉ số | Ví dụ |
+| Metric | Example |
 | --- | ---: |
-| Request Stable | 100.000 |
-| Mirror attempted | 10.000 |
-| Mirror completed | 9.850 |
-| Pairable responses | 9.800 |
-| Coverage trên mirror attempted | 98,5% |
-| Contract mismatch | 12 |
-| Semantic mismatch | 3 |
-| Time-only difference | 420 |
-| Order-only difference | 85 |
-| Shadow timeout | 150 |
-| Critical side effect blocked | 0 |
+| Stable requests | 100,000 |
+| Mirror attempted | 10,000 |
+| Mirror completed | 9,850 |
+| Pairable responses | 9,800 |
+| Coverage of mirror attempted | 98.5% |
+| Contract mismatches | 12 |
+| Semantic mismatches | 3 |
+| Time-only differences | 420 |
+| Order-only differences | 85 |
+| Shadow timeouts | 150 |
+| Critical side effects blocked | 0 |
 
-Số liệu chỉ minh họa. Cần báo cả mẫu số và tỷ lệ coverage; không dùng riêng tỷ lệ response giống nhau nếu mirror bị drop hoặc không ghép cặp.
+Numbers are illustrative. Report both denominators and coverage rates; never report match rate alone if mirrors were dropped or failed to pair.
 
-## 12. Tiêu chí dừng, tiếp tục và chuyển sang Canary
+## 12. Criteria for stopping, continuing, and moving to Canary
 
-### Tiếp tục Mirroring
+### Continue Mirroring
 
-- Coverage đủ cao và ổn định.
-- Không có semantic/contract diff nghiêm trọng.
-- Timestamp/order diff đã được giải thích bằng contract.
-- Shadow không gây side effect.
-- Tài nguyên và dependency không bị ảnh hưởng.
-- Đủ request đại diện cho endpoint, tenant, region và peak load.
+- Coverage is sufficiently high and stable.
+- Zero critical semantic/contract diffs.
+- Timestamp/order diffs explained by contract.
+- Shadow causes zero side effects.
+- Resources and dependencies remain unaffected.
+- Sufficient requests represent target endpoints, tenants, regions, and peak loads.
 
-### Tạm dừng hoặc giảm tỷ lệ mirror
+### Pause or reduce mirror rate
 
-- Shadow latency tăng và backlog lớn.
-- Mirror delivery giảm hoặc proxy bị quá tải.
-- Metric provider mất dữ liệu.
-- Phát hiện request chứa thông tin nhạy cảm ngoài policy.
-- Có nghi ngờ side effect hoặc dependency dùng chung.
-- Chưa đủ mẫu để kết luận.
+- Shadow latency rises and backlog grows.
+- Mirror delivery drops or proxy overloads.
+- Metric provider drops data.
+- Requests carrying out-of-policy sensitive info are detected.
+- Suspected side effects or shared dependency contention.
+- Insufficient sample size to conclude.
 
-### Dừng thử nghiệm ngay
+### Stop testing immediately
 
-- Shadow thực hiện thanh toán/gửi thông báo/ghi dữ liệu thật ngoài kế hoạch.
-- Phát hiện rò rỉ dữ liệu hoặc quyền truy cập vượt phạm vi.
-- Mirror load làm suy giảm Stable hoặc dependency quan trọng.
-- Response sai nghiêm trọng như tổng tiền, quyền truy cập hoặc trạng thái giao dịch.
-- Request order hoặc duplicate gây side effect không thể kiểm soát.
+- Shadow executes unplanned real payments/notifications/data writes.
+- Data leak or out-of-scope access detected.
+- Mirror load degrades Stable or critical dependencies.
+- Critical response errors such as wrong totals, permissions, or transaction statuses.
+- Request ordering or duplicates cause uncontrollable side effects.
 
-### Chuyển sang Canary
+### Move to Canary
 
-Chỉ nên chuyển khi:
+Transition only when:
 
-- Bộ diff rule được owner phê duyệt.
-- Các semantic/contract mismatch quan trọng đã được xử lý.
-- Tải Shadow đã được đo và có capacity cho traffic thật.
-- Dữ liệu và migration tương thích.
-- Feature flag và rollback đã được thử.
-- Có dashboard/alert theo version.
-- Có guardrail và tỷ lệ Canary khởi đầu phù hợp.
+- Diff rule set approved by owners.
+- Critical semantic/contract mismatches resolved.
+- Shadow load measured and capacity ready for live traffic.
+- Data and migrations compatible.
+- Feature flags and rollback tested.
+- Versioned dashboards/alerts ready.
+- Guardrails and suitable starting Canary percentage configured.
 
-Mirroring không chứng minh latency người dùng của v2 bằng latency shadow trong mọi điều kiện. Proxy dispatch, network path, concurrency và dependency có thể khác; cần đánh giá performance riêng và sau đó Canary với traffic thật.
+Mirroring does not guarantee user-facing latency of v2 equals shadow latency in all conditions. Proxy dispatch, network paths, concurrency, and dependencies can differ; evaluate performance separately and then Canary with live traffic.
 
-## 13. Bài thực hành: so sánh Stable và Shadow
+## 13. Practice: comparing Stable and Shadow
 
-### Mục tiêu
+### Objectives
 
-- Dựng hai backend có version riêng.
-- Mirror request qua Istio.
-- Ghép cặp response theo correlation ID.
-- Chuẩn hóa timestamp, ID và array theo contract.
-- Phân loại diff do thời gian, dữ liệu và thứ tự.
-- Ngăn Shadow tạo side effect.
+- Deploy two versioned backends.
+- Mirror requests via Istio.
+- Pair responses by correlation ID.
+- Normalize timestamps, IDs, and arrays per contract.
+- Classify diffs caused by timing, data, and ordering.
+- Prevent Shadow from causing side effects.
 
-### Điều kiện lab
+### Lab prerequisites
 
-- Kubernetes cluster thử nghiệm có Istio sidecar/gateway và CRD VirtualService.
-- Namespace demo-mirror.
-- Service checkout-stable v1 và checkout-shadow v2.
-- Ứng dụng demo có endpoint version và correlation ID.
-- Kho log/metric hoặc script diff response.
-- Shadow được cấu hình read-only hoặc dùng sandbox.
-- Không mirror request thanh toán thật hoặc payload nhạy cảm trong production.
+- Test Kubernetes cluster with Istio sidecar/gateway and VirtualService CRD.
+- Namespace `demo-mirror`.
+- Services `checkout-stable` v1 and `checkout-shadow` v2.
+- Demo app with versioned endpoints and correlation IDs.
+- Log/metric store or response diff script.
+- Shadow configured read-only or backed by a sandbox.
+- Never mirror real payment requests or sensitive production payloads.
 
-### Thực hành A — Mirror request read-only
+### Lab A — Mirror read-only requests
 
-1. Deploy Stable v1 và Shadow v2.
-2. Xác nhận hai Service có endpoint Ready.
-3. Áp dụng VirtualService mirror 10%.
-4. Gửi một lượng request GET/read-only qua hostname.
-5. Xác nhận client nhận response v1.
-6. Kiểm tra log Shadow nhận bản sao và có correlation ID.
-7. Tăng mirror lên 50% trong lab, theo dõi CPU, latency và downstream.
-8. Giảm tỷ lệ về 0 và xác nhận không còn request mirror mới.
+1. Deploy Stable v1 and Shadow v2.
+2. Confirm both Services have Ready endpoints.
+3. Apply VirtualService mirroring 10%.
+4. Send a batch of GET/read-only requests through the hostname.
+5. Verify clients receive v1 responses.
+6. Check Shadow logs confirming copies arrive with correlation IDs.
+7. Raise mirroring to 50% in the lab; monitor CPU, latency, and downstreams.
+8. Lower rate to 0 and confirm no new mirrored requests arrive.
 
-### Thực hành B — So sánh timestamp và ID
+### Lab B — Compare timestamps and IDs
 
-1. Gửi cùng một input tới Stable và Shadow.
-2. Thu response và lưu thời điểm nhận/xử lý của mỗi backend.
-3. Tạo report diff thô.
-4. Chuẩn hóa requestId/traceId và timestamp theo tolerance đã định.
-5. So sánh lại và xác nhận các field nghiệp vụ vẫn được kiểm tra.
-6. Thử thay đổi một timestamp mang ý nghĩa expiry để xác nhận diff không bị bỏ qua.
+1. Send identical inputs to Stable and Shadow.
+2. Collect responses and record receipt/processing times of each backend.
+3. Generate a raw diff report.
+4. Normalize `requestId`/`traceId` and timestamps within defined tolerances.
+5. Re-compare and verify business fields remain checked.
+6. Test altering an expiry-significant timestamp to confirm diffs are not suppressed.
 
-### Thực hành C — So sánh array và thứ tự request
+### Lab C — Compare arrays and request ordering
 
-1. Gửi workflow CreateCart → AddItem → Checkout.
-2. Mirror các request với cùng correlation ID.
-3. Cố ý delay request đầu hoặc gửi event đảo thứ tự trong môi trường lab.
-4. Quan sát response diff và log sequence.
-5. Bổ sung sequence number/buffer hoặc replay giữ thứ tự.
-6. Xác nhận duplicate và out-of-order được phát hiện riêng.
+1. Send workflow CreateCart → AddItem → Checkout.
+2. Mirror requests with a shared correlation ID.
+3. Intentionally delay the first request or send events out of order in the lab.
+4. Inspect response diffs and sequence logs.
+5. Add sequence numbers/buffering or order-preserving replay.
+6. Confirm duplicates and out-of-order cases are detected separately.
 
-### Thực hành D — Kiểm tra side effect
+### Lab D — Check side effects
 
-1. Gửi request POST tạo đơn giả lập.
-2. Xác nhận Stable ghi vào sandbox của lab.
-3. Kiểm tra Shadow chỉ tính toán/ghi kết quả so sánh, không tạo giao dịch thật.
-4. Cố ý bật một nhánh side effect trong môi trường lab để xác nhận guardrail phát hiện.
-5. Tắt mirroring, thu thập log và kiểm tra không có dữ liệu ngoài dự kiến.
+1. Send a simulated POST order-creation request.
+2. Confirm Stable writes to the lab sandbox.
+3. Verify Shadow only computes/records comparison results without creating real transactions.
+4. Intentionally trigger a side-effect branch in the lab to confirm guardrails detect it.
+5. Disable mirroring, collect logs, and confirm zero unexpected data exists.
 
-### Nhật ký lab
+### Lab log
 
-| Bước | Mirror rate | Request ghép cặp | Semantic diff | Time/order diff | Side effect | Quyết định |
+| Step | Mirror rate | Paired requests | Semantic diffs | Time/order diffs | Side effects | Decision |
 | --- | ---: | ---: | ---: | ---: | --- | --- |
-| Baseline | 0% | — | — | — | Không | Chuẩn bị |
-| Read-only | 10% | Ghi số liệu | Ghi số liệu | Ghi số liệu | Không | Tiếp tục |
-| Increased | 50% | Ghi số liệu | Ghi số liệu | Ghi số liệu | Không | HOLD/PASS |
-| Fault injection | 50% | Ghi số liệu | Có chủ đích | Có chủ đích | Bị chặn | Điều tra |
-| Disabled | 0% | — | — | — | Không | Kết thúc |
+| Baseline | 0% | — | — | — | None | Prepare |
+| Read-only | 10% | Record counts | Record counts | Record counts | None | Proceed |
+| Increased | 50% | Record counts | Record counts | Record counts | None | HOLD/PASS |
+| Fault injection | 50% | Record counts | Intentional | Intentional | Blocked | Investigate |
+| Disabled | 0% | — | — | — | None | Complete |
 
-## 14. Sai lầm thường gặp
+## 14. Common pitfalls
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Coi Mirroring là Canary | Nghĩ rằng response Shadow đã được người dùng trải nghiệm | Phân biệt response path và mục tiêu thử nghiệm |
-| So sánh JSON byte-for-byte | Nhiều cảnh báo giả do ID, timestamp, key order | Normalize theo contract rồi semantic diff |
-| Bỏ qua mọi timestamp | Che lỗi expiry, thời điểm giao dịch hoặc audit | Xác định ý nghĩa từng field |
-| Sort mọi array | Che lỗi thứ tự ưu tiên hoặc workflow | Chỉ canonicalize array unordered theo contract |
-| Dùng chung DB và payment provider | Tạo giao dịch/side effect trùng | Shadow read-only, sandbox và tách dependency |
-| Không gắn correlation ID | Ghép nhầm response hoặc không tìm được cặp | Propagate request/correlation ID |
-| Không kiểm tra data drift | Kết luận sai do Stable/Shadow đọc state khác nhau | Snapshot, watermark và data version |
-| Mirror 100% ngay từ đầu | Tăng tải, làm quá tải dependency | Tăng dần tỷ lệ và đặt giới hạn |
-| Chỉ nhìn response diff | Bỏ sót latency, missing request và side effect | Theo dõi coverage, performance, ordering và data |
-| Log toàn bộ payload | Rò rỉ token và dữ liệu nhạy cảm | Mask, minimize, access control và retention |
-| Xem không có response diff là đủ | Có thể thiếu coverage hoặc request chưa được mirror | Báo sample size, coverage và missing/duplicate |
-| Không kiểm tra request order | Sai khác do workflow được xử lý khác thứ tự | Correlation, sequence và replay policy |
+| Treating Mirroring as Canary | Assuming users experienced Shadow responses | Distinguish response paths and test goals |
+| Byte-for-byte JSON diffing | Many false positives from IDs, timestamps, key order | Normalize per contract then run semantic diff |
+| Ignoring all timestamps | Masks expiry, transaction timing, or audit bugs | Define semantics of every field |
+| Sorting all arrays | Masks priority ordering or workflow bugs | Canonicalize only contract-unordered arrays |
+| Sharing DB and payment providers | Creates duplicate transactions/side effects | Shadow read-only, sandboxes, and separate dependencies |
+| Omitting correlation IDs | Mispairs responses or fails to find pairs | Propagate request/correlation IDs |
+| Ignoring data drift | Misleading conclusions when Stable/Shadow read different states | Snapshots, watermarks, and data versions |
+| Mirroring 100% from the start | Spikes load and overwhelms dependencies | Ramp rates gradually and set caps |
+| Looking only at response diffs | Misses latency, missing requests, and side effects | Monitor coverage, performance, ordering, and data |
+| Logging full payloads | Leaks tokens and sensitive data | Mask, minimize, access-control, and set retention |
+| Treating zero response diffs as sufficient | Coverage may be low or requests unmirrored | Report sample size, coverage, and missing/duplicates |
+| Ignoring request ordering | Discrepancies caused by reordered workflows | Correlation, sequencing, and replay policies |
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge self-check
 
-1. Trong Traffic Mirroring, phiên bản nào trả response cho client?
-2. Vì sao response Shadow có thể khác timestamp dù hai phiên bản chạy cùng logic?
-3. Khi nào được phép sắp xếp array trước khi so sánh?
-4. Vì sao không nên mirror POST thanh toán vào backend dùng chung payment gateway?
-5. Nếu Stable và Shadow đọc DB ở hai thời điểm khác nhau, cần bằng chứng gì để phân biệt data drift với lỗi logic?
-6. Vì sao pause hoặc tắt route mirror không chắc đã dừng mọi request đang xử lý?
-7. Một response có orderId giống nhau nhưng total khác nhau. Có nên bỏ qua vì timestamp lệch không?
-8. Vì sao cần báo coverage cùng tỷ lệ response giống nhau?
-9. Traffic Mirroring có chứng minh performance người dùng của v2 không?
-10. Những điều kiện nào cần đạt trước khi chuyển từ Mirroring sang Canary?
+1. In Traffic Mirroring, which version returns responses to clients?
+2. Why can Shadow responses differ in timestamps even when both versions run identical logic?
+3. When is sorting an array before comparison permitted?
+4. Why should payment POST requests not be mirrored to a backend sharing the payment gateway?
+5. If Stable and Shadow read the DB at different times, what evidence distinguishes data drift from a logic bug?
+6. Why does pausing or disabling a mirror route not guarantee all in-flight requests have stopped?
+7. Two responses share `orderId` but have different `total`s. Should this be ignored because timestamps differ?
+8. Why report coverage alongside the response match rate?
+9. Does Traffic Mirroring prove v2's user-facing performance?
+10. What conditions must be met before transitioning from Mirroring to Canary?
 
-**Gợi ý đối chiếu:** (1) Stable; (2) mirror bất đồng bộ, clock skew và processing time khác nhau; (3) chỉ khi contract xác định array là unordered; (4) bản sao có thể tạo giao dịch thật lần thứ hai; (5) snapshot/version/watermark và timeline dữ liệu; (6) kết nối đang mở hoặc request đã dispatch vẫn có thể hoàn tất; (7) không, total là semantic field cần điều tra; (8) mẫu không ghép được hoặc bị drop có thể làm kết quả tương đồng bị thiên lệch; (9) không hoàn toàn, đường proxy và dependency có thể khác; (10) diff quan trọng đã xử lý, side effect bị chặn, coverage/tải đạt, dữ liệu tương thích, rollback và guardrail sẵn sàng.
+**Reference answers:** (1) Stable; (2) asynchronous mirroring, clock skew, and differing processing durations; (3) only when the contract defines the array as unordered; (4) copies can trigger duplicate real transactions; (5) snapshots/versions/watermarks and data timelines; (6) open connections or already-dispatched requests may still complete; (7) no, `total` is a semantic field requiring investigation; (8) unpaired or dropped samples can skew match rates; (9) not completely, proxy paths and dependencies can differ; (10) critical diffs resolved, side effects blocked, coverage/load verified, data compatible, rollback and guardrails ready.
 
 ---
 
-**Nguyên tắc vận hành:** Traffic Mirroring chỉ có giá trị khi hai response được ghép đúng, khác biệt được đánh giá theo contract và Shadow không tạo side effect ngoài ý muốn. Chuẩn hóa các biến động vô hại nhưng giữ nguyên tín hiệu nghiệp vụ quan trọng; đo coverage, thời gian, dữ liệu và thứ tự để biết chính xác điều gì đã được kiểm chứng trước khi chuyển sang Canary.
+**Operational principle:** Traffic Mirroring is valuable only when response pairs are matched accurately, differences are evaluated against contracts, and Shadow produces zero unintended side effects. Normalize harmless variations while preserving vital business signals; measure coverage, timing, data, and ordering to know precisely what was verified before moving to Canary.

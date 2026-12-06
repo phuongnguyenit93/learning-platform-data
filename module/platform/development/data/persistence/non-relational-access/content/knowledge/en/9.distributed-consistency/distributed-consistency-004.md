@@ -1,25 +1,25 @@
-# Mức xác nhận ghi khác với việc đã đồng bộ mọi bản sao
+# Write Acknowledgment Levels Differ from Synchronizing Every Replica
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **xác nhận ghi** (*write acknowledgement*), **độ bền** (*durability*), **sao chép dữ liệu** (*replication*), **đã áp dụng trên bản sao** (*apply*) và **khả năng đọc thấy dữ liệu mới** (*read visibility*).
-- Giải thích tại sao client nhận `success` **không đồng nghĩa** mọi replica, cache, chỉ mục và mô hình đọc đã chứa phiên bản mới.
-- Lựa chọn và diễn giải write concern, read concern hoặc consistency level của MongoDB, Redis, Cassandra và Neo4j theo yêu cầu nghiệp vụ.
-- Thiết kế đường đọc/ghi Java xử lý replica lag, ghi chưa rõ kết quả sau timeout, retry, idempotency và chuyển đổi leader.
-- Đặt ra tiêu chí đo độ trễ sao chép, kiểm thử lỗi mạng và xác nhận tính đúng đắn trước khi sử dụng dữ liệu ở quyết định quan trọng.
+- Distinguish **write acknowledgement**, **durability**, **replication**, **applied on replica**, and **read visibility**.
+- Explain why a client receiving `success` **does not mean** every replica, cache, index, and read model already holds the new version.
+- Select and interpret write concern, read concern, or consistency levels in MongoDB, Redis, Cassandra, and Neo4j according to business requirements.
+- Design Java read/write paths that handle replica lag, uncertain write outcomes after timeouts, retries, idempotency, and leader failovers.
+- Establish criteria for measuring replication lag, testing network failures, and verifying correctness before using data in critical decisions.
 
-## 1. Bài toán: đã nhận ACK, tại sao đọc lại vẫn thấy dữ liệu cũ?
+## 1. Problem Statement: ACK Received, Why Does a Read Still See Stale Data?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java làm việc với NoSQL theo mô hình document, key-value, wide-column và graph, thường qua MongoDB, Redis, Cassandra hoặc Neo4j. Để đạt khả năng mở rộng và sẵn sàng cao, các hệ này có thể duy trì **nhiều bản sao dữ liệu** trên những node khác nhau.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications work with NoSQL across document, key-value, wide-column, and graph models, typically via MongoDB, Redis, Cassandra, or Neo4j. For scalability and high availability, these systems can maintain **multiple data replicas** across different nodes.
 
-Một ứng dụng bán hàng có hai thao tác:
+An e-commerce application performs two operations:
 
-1. Đánh dấu đơn `o-117` từ `NEW` sang `PAID`.
-2. Sau khi API cập nhật trả thành công, một màn hình khác đọc đơn từ một replica và vẫn thấy `NEW`.
+1. Mark order `o-117` from `NEW` to `PAID`.
+2. After the update API returns success, another screen reads the order from a replica and still sees `NEW`.
 
-Đó không nhất thiết là lỗi driver. Có thể **mức xác nhận mà thao tác ghi yêu cầu thấp hơn mức đồng bộ mà đường đọc cần**.
+That is not necessarily a driver bug. It may simply be that **the acknowledgment level requested by the write is weaker than the synchronization level required by the read path**.
 
 ~~~mermaid
 sequenceDiagram
@@ -27,132 +27,132 @@ sequenceDiagram
     participant P as Primary/Leader
     participant R1 as Replica A
     participant R2 as Replica B
-    App->>P: Ghi status = PAID
-    P->>P: Áp dụng ghi cục bộ
-    P-->>App: ACK theo chính sách ghi
-    Note over App,R2: ACK này chưa chứng minh mọi replica đã bắt kịp
-    App->>R2: Đọc đơn ngay sau ACK
-    R2-->>App: status = NEW (bản cũ)
-    P-->>R1: Sao chép và áp dụng ghi
-    P-->>R2: Sao chép và áp dụng ghi
-    App->>R2: Đọc lại sau khi R2 bắt kịp
+    App->>P: Write status = PAID
+    P->>P: Apply write locally
+    P-->>App: ACK per write policy
+    Note over App,R2: This ACK does not prove all replicas caught up
+    App->>R2: Read order right after ACK
+    R2-->>App: status = NEW (stale copy)
+    P-->>R1: Replicate and apply write
+    P-->>R2: Replicate and apply write
+    App->>R2: Read again after R2 catches up
     R2-->>App: status = PAID
 ~~~
 
-Sơ đồ chỉ minh họa một cấu hình có thể ACK trước khi mọi replica bắt kịp; **không mô tả chính xác thuật toán của tất cả database**. Một hệ khác có thể đợi quorum trước khi ACK, hoặc dùng cơ chế đồng thuận thay vì chỉ truyền thay đổi từ primary sang secondary.
+The diagram illustrates only one configuration that can ACK before all replicas catch up; **it does not literally describe the exact algorithm of all databases**. Another system might wait for a quorum before ACKing, or use a consensus protocol instead of solely shipping changes from primary to secondaries.
 
-Điều cốt lõi là **hợp đồng của ACK phải được đọc cùng chính sách ghi và đọc**, không suy ra chỉ từ HTTP `200 OK` hay sự tồn tại của một bản sao.
+The core point is that **the contract of an ACK must be read alongside both the write policy and read policy**, never inferred merely from HTTP `200 OK` or the existence of a replica.
 
-## 2. Năm mốc riêng biệt trong vòng đời ghi dữ liệu
+## 2. Five Distinct Milestones in the Data Write Lifecycle
 
-Hãy hình dung một thao tác ghi `status = PAID` có các mốc:
+Consider a `status = PAID` write passing through these milestones:
 
-| Mốc | Điều xảy ra | Điều **chưa** thể suy ra |
+| Milestone | What Happens | What Cannot **Yet** Be Inferred |
 | --- | --- | --- |
-| **Received** | Một node nhận request | Dữ liệu đã được lưu thành công |
-| **Local applied/accepted** | Node xử lý thay đổi ở phạm vi cục bộ | Các node khác đã nhận thay đổi |
-| **Durability acknowledgement** | Đạt điều kiện độ bền mà backend/cấu hình yêu cầu | Tất cả replica đã áp dụng, mọi bản sao ngoài hệ đã cập nhật |
-| **Replication acknowledgement** | Đạt số replica hoặc quorum được yêu cầu | Các replica còn lại đều đã bắt kịp |
-| **Read visibility / convergence** | Đường đọc được chỉ định thấy phiên bản mới; có thể dần hội tụ rộng hơn | Một ACK đơn lẻ chứng minh mọi cache, index ngoài hệ và vùng địa lý đều đồng bộ |
+| **Received** | A node receives the request | Data was saved successfully |
+| **Local applied/accepted** | The node processes the change locally | Other nodes received the change |
+| **Durability acknowledgement** | Meets the durability condition required by the backend/config | All replicas applied it, or every external copy updated |
+| **Replication acknowledgement** | Reaches the required number of replicas or quorum | Remaining replicas have caught up |
+| **Read visibility / convergence** | Designated read path observes the new version; may gradually converge further | A single ACK proves every cache, external index, and geographic region is synchronized |
 
-Các mốc không luôn xảy ra theo đúng một thứ tự tuyệt đối: mỗi database có semantics khác nhau về ghi log, commit, apply và phản hồi. Một ACK có thể bao hàm nhiều mốc, nhưng chỉ **trong phạm vi đã cấu hình**.
+Milestones do not always happen in one strict order: each database has distinct semantics for logging, committing, applying, and responding. An ACK can encompass multiple milestones, but only **within its configured scope**.
 
-### 2.1. ACK được cấp tại đâu?
+### 2.1. Where Is the ACK Issued?
 
-Ba mức trực giác phổ biến:
+Three intuitive levels:
 
 ~~~text
-                3 node lưu bản sao: A, B, C
+                3 nodes storing replicas: A, B, C
 
 t0  A = NEW          B = NEW          C = NEW
 t1  A = PAID         B = NEW          C = NEW
-     | ACK 1 node có thể trả ở đây.
+     | A 1-node ACK can return here.
 
 t2  A = PAID         B = PAID         C = NEW
-     | ACK quorum 2/3 có thể trả ở đây.
+     | A 2/3 quorum ACK can return here.
 
 t3  A = PAID         B = PAID         C = PAID
-     | Tất cả 3 bản sao trong ví dụ đã bắt kịp.
+     | All 3 replicas in the example have caught up.
 ~~~
 
-Tại `t2`, có **đa số đã xử lý** nhưng C vẫn cũ. Một client đọc trực tiếp C không có cơ chế ràng buộc thêm vẫn có thể thấy `NEW`. Cũng cần phân biệt “replica đã nhận bản ghi” với “replica đã ghi bền vững hoặc cho phép đọc phiên bản đó”: chi tiết phụ thuộc sản phẩm và chế độ replication.
+At `t2`, a **majority has processed it** while C is still stale. A client reading directly from C without additional constraints can still observe `NEW`. Also distinguish “the replica received the record” from “the replica durably persisted it or exposes that version to reads”: exact details depend on the product and replication mode.
 
-### 2.2. Độ bền không phải độ mới khi đọc
+### 2.2. Durability Is Not Read Freshness
 
-**Durability** hỏi: *Nếu node hoặc tiến trình bị lỗi, dữ liệu được giữ lại theo mức bảo đảm nào?*
+**Durability** asks: *If a node or process fails, to what guaranteed extent is the data retained?*
 
-**Consistency/read visibility** hỏi: *Một phép đọc tại thời điểm cụ thể sẽ quan sát phiên bản nào?*
+**Consistency/read visibility** asks: *Which version will a read at a specific moment observe?*
 
-Một hệ có thể:
+A system can:
 
-- Đã ghi bền vững trên nhiều node nhưng một replica phục vụ đọc chưa áp dụng bản mới.
-- Cho phép đọc rất nhanh từ bộ nhớ trên một node nhưng bản ghi chưa vượt qua mức độ bền cần thiết khi node đó gặp sự cố.
-- Đọc qua một cache hoặc projection ở ngoài cluster và thấy dữ liệu cũ dù write concern của cluster đã thành công.
+- Write durably across multiple nodes while a read-serving replica has not yet applied the new record.
+- Serve ultra-fast in-memory reads on one node while the write has not yet cleared the durability threshold needed if that node crashes.
+- Read from an external cache or projection outside the cluster and observe stale data even though the cluster's write concern succeeded.
 
-Vì vậy không nên dùng từ **“đã đồng bộ”** mà không nói rõ: *đồng bộ đến những node nào, đến giai đoạn nhận hay áp dụng, trong cluster nào, trong bao lâu và với loại đường đọc nào*.
+Therefore, never say **“synchronized”** without specifying: *synchronized to which nodes, up to receipt or apply stage, within which cluster, over what timeframe, and for which read paths*.
 
-### 2.3. Replication factor khác số bản sao đã xác nhận
+### 2.3. Replication Factor Differs from Acknowledged Replicas
 
-**Replication factor (RF)** cho biết hệ thống được thiết kế để duy trì bao nhiêu bản sao của dữ liệu trong phạm vi đã quy định. Nó không phải số bản sao đã ACK cho **một lần ghi cụ thể**.
+**Replication factor (RF)** indicates how many copies of data the system is designed to maintain within a defined scope. It is not the number of replicas that ACKed **a specific write**.
 
-Với RF = 3:
+With RF = 3:
 
-- Mức ACK = 1 không đồng nghĩa chỉ có một replica vĩnh viễn.
-- Mức ACK = 2 không đồng nghĩa replica thứ ba đã nhận bản mới.
-- RF = 3 không chứng minh lúc nào cũng đủ ba node khỏe mạnh.
-- RF = 3 trong một datacenter khác với cấu hình bản sao phân tán trên nhiều datacenter.
+- ACK level = 1 does not mean only one replica exists permanently.
+- ACK level = 2 does not mean the third replica has received the new record.
+- RF = 3 does not prove three healthy nodes are always online.
+- RF = 3 within one datacenter differs from replicas distributed across multiple datacenters.
 
-Ngoài ra, có thể tồn tại Redis cache, search index, event consumer hoặc bảng projection **không phải replica của cùng cơ sở dữ liệu**. ACK của database nguồn không bao hàm các bản sao logic đó.
+Moreover, there may be Redis caches, search indexes, event consumers, or projection tables **that are not replicas of the same database**. An ACK from the source database does not cover those logical copies.
 
-## 3. Write acknowledgement, read consistency và các bảo đảm về thứ tự
+## 3. Write Acknowledgement, Read Consistency, and Ordering Guarantees
 
-### 3.1. Phía ghi: yêu cầu điều kiện hoàn thành
+### 3.1. Write Side: Requiring Completion Conditions
 
-Một **write concern** hoặc **write consistency level** thường diễn đạt: *trước khi trả thành công, hệ cần nhận được phản hồi hoặc đạt điều kiện nào từ nhóm node liên quan?*
+A **write concern** or **write consistency level** typically expresses: *before returning success, what responses or conditions must the system obtain from the relevant node group?*
 
-Yêu cầu mạnh hơn thường tăng số trường hợp phải chờ, tăng độ trễ hoặc làm giảm tính sẵn sàng khi node mất kết nối. Nhưng **không phải các hệ thống có cùng tên `QUORUM` hay `MAJORITY` đều có cùng thuật toán**.
+Stronger requirements usually increase waiting conditions, raise latency, or reduce availability when nodes lose connectivity. Yet **systems sharing the same term `QUORUM` or `MAJORITY` do not necessarily run the same algorithm**.
 
-### 3.2. Phía đọc: chọn node và mức dữ liệu được phép quan sát
+### 3.2. Read Side: Selecting Nodes and Allowed Data Visibility
 
-Đường đọc cũng có hợp đồng:
+Read paths also have a contract:
 
-- Đọc từ primary/leader hay từ replica/follower?
-- Đọc bằng yêu cầu một replica, quorum hay cơ chế bảo đảm riêng?
-- Có cần **read-your-writes** (tự đọc thấy ghi của chính mình) không?
-- Có cần **monotonic reads** (không thấy phiên bản cũ hơn sau khi đã thấy bản mới) không?
-- Có cần **linearizable read** cho quyết định nhạy cảm không?
+- Read from primary/leader or from replica/follower?
+- Read by requiring one replica, a quorum, or a dedicated guarantee mechanism?
+- Is **read-your-writes** (seeing one's own writes) required?
+- Is **monotonic reads** (never seeing an older version after seeing a newer one) required?
+- Is a **linearizable read** needed for sensitive decisions?
 
-Hai request có thể dùng **cùng database**, nhưng một request đọc primary và request kia đọc secondary. Khi đó việc một request thấy `PAID` không bảo đảm request kia cũng thấy `PAID` ngay.
+Two requests may hit **the same database**, yet one reads the primary and the other reads a secondary. In that case, one request observing `PAID` does not guarantee the other immediately sees `PAID`.
 
-### 3.3. Các thuật ngữ dễ bị đánh đồng
+### 3.3. Terms Easily Conflated
 
-| Thuật ngữ | Ý nghĩa ngắn gọn | Không nên hiểu thành |
+| Term | Brief Meaning | Must Not Be Interpreted As |
 | --- | --- | --- |
-| **Eventual consistency** | Khi ngừng thay đổi và các điều kiện hội tụ được đáp ứng, replica có thể đi đến cùng trạng thái | “Chắc chắn đồng bộ trong 1 giây” |
-| **Read-your-writes** | Một phiên/client có cách quan sát chính ghi của mình | Mọi client trên mọi replica đã thấy ngay |
-| **Monotonic reads** | Trong một chuỗi đọc có bảo đảm, sau khi thấy phiên bản mới sẽ không quay lại bản cũ | Mọi đọc ở mọi nơi luôn mới |
-| **Causal consistency** | Giữ thứ tự nhân quả giữa các thao tác/quan sát được liên kết đúng cách | Giao dịch nguyên tử xuyên MongoDB, Redis và Cassandra |
-| **Linearizability** | Thao tác có thể được quan sát như có hiệu lực ở một điểm giữa lúc bắt đầu và kết thúc, phù hợp thứ tự thời gian thực | Tương đương chỉ với “đa số ACK” trong mọi hệ |
-| **Durability** | Dữ liệu tồn tại sau các loại sự cố đã được thiết kế bảo vệ | Replica nào cũng đã phục vụ đọc phiên bản mới |
+| **Eventual consistency** | Once changes stop and convergence conditions hold, replicas can reach the same state | “Guaranteed synced within 1 second” |
+| **Read-your-writes** | A session/client has a way to observe its own writes | All clients on all replicas see it immediately |
+| **Monotonic reads** | Within a guaranteed read sequence, after observing a newer version, reads do not revert to older ones | Every read everywhere is always fresh |
+| **Causal consistency** | Preserves causal order among properly linked operations/observations | Atomic transaction across MongoDB, Redis, and Cassandra |
+| **Linearizability** | Operations can be observed as taking effect at a single point between start and finish, matching real-time order | Equivalent merely to “majority ACK” in every system |
+| **Durability** | Data survives the failure classes it is designed to protect against | Every replica already serves the new version for reads |
 
-**Mức ghi mạnh không tự động tạo mức đọc mạnh.** Cần xét cả write setting, read setting, session/cursor/bookmark, định tuyến node và semantics của engine.
+**A strong write level does not automatically create a strong read level.** You must evaluate write settings, read settings, sessions/cursors/bookmarks, node routing, and engine semantics together.
 
-## 4. MongoDB: `w:1`, `w:"majority"` và việc đọc secondary
+## 4. MongoDB: `w:1`, `w:"majority"`, and Reading Secondaries
 
-MongoDB replica set là ví dụ dễ quan sát về khác biệt giữa ACK và đồng bộ mọi bản sao. Một primary nhận ghi; các secondary sao chép và áp dụng các thay đổi theo cơ chế replica set.
+A MongoDB replica set clearly illustrates the difference between an ACK and synchronizing all replicas. One primary receives writes; secondaries replicate and apply changes via the replica set mechanism.
 
-### 4.1. Các mức write concern cần phân biệt
+### 4.1. Write Concern Levels to Distinguish
 
-| Thiết lập | Hướng hiểu thực tế | Hệ quả |
+| Setting | Practical Interpretation | Consequence |
 | --- | --- | --- |
-| `w:0` | Không chờ xác nhận ghi từ server theo hợp đồng unacknowledged | Client có thể không nhận biết một số lỗi ghi; không phù hợp các bất biến quan trọng |
-| `w:1` | Chờ primary xác nhận thao tác theo cấu hình | Secondary có thể chưa nhận; một số kịch bản failover có rủi ro rollback ghi chưa đủ điều kiện |
-| `w:"majority"` | Chờ điều kiện acknowledgement trên đa số thành viên dữ liệu phù hợp theo semantics replica set | Không yêu cầu **tất cả** secondary đã bắt kịp |
-| `j:true` | Yêu cầu mức xác nhận liên quan đến journal theo cơ chế/cấu hình lưu trữ | Không phải “đồng bộ mọi replica”; cần đọc cùng `w` và các giới hạn cấu hình |
+| `w:0` | Does not wait for server write acknowledgment per unacknowledged contract | Client may miss certain write errors; unsuitable for critical invariants |
+| `w:1` | Waits for primary acknowledgment per configuration | Secondaries may not have received it yet; certain failover scenarios risk rolling back un-majority-committed writes |
+| `w:"majority"` | Waits for acknowledgment conditions on a majority of eligible data-bearing members per replica set semantics | Does not require **all** secondaries to have caught up |
+| `j:true` | Requests journal-related acknowledgment per storage mechanism/configuration | Does not mean “synced to all replicas”; must be read together with `w` and configuration limits |
 
-Độ bền thực tế của `w:"majority"` kết hợp journal phụ thuộc engine và cấu hình (ví dụ cơ chế journaling cho majority). Không nên diễn giải write concern bằng một câu “luôn bất khả mất dữ liệu trong mọi thảm họa” không có phạm vi lỗi và chính sách backup.
+Actual durability of `w:"majority"` combined with journaling depends on the storage engine and configuration (e.g., majority journaling semantics). Do not summarize write concern as “never loses data under any disaster” without failure scope and backup policies.
 
-Ví dụ mong muốn đa số ACK:
+Example requesting majority ACK:
 
 ~~~javascript
 db.orders.updateOne(
@@ -162,31 +162,31 @@ db.orders.updateOne(
 );
 ~~~
 
-Ý định là chỉ coi kết quả ghi thành công khi điều kiện write concern yêu cầu đạt được. Nếu hết thời hạn `wtimeout`, thao tác **có thể đã được primary áp dụng** nhưng chưa đạt xác nhận mong muốn; ứng dụng phải coi kết quả là **chưa rõ** thay vì khẳng định không ghi.
+The intent is to treat the write as successful only when the requested write concern condition is met. If `wtimeout` expires, the operation **may still have been applied on the primary** without reaching the desired acknowledgment; the application must treat the outcome as **uncertain** rather than assuming nothing was written.
 
-`version` trong filter là biện pháp optimistic concurrency, độc lập với write concern. Một thao tác có `w:"majority"` vẫn có thể thực hiện một cập nhật nghiệp vụ sai nếu không bảo vệ điều kiện chuyển trạng thái.
+`version` in the filter is an optimistic concurrency control measure, independent of write concern. An operation with `w:"majority"` can still execute an invalid business update if state-transition preconditions are not protected.
 
-### 4.2. Đọc từ secondary vẫn có thể trễ
+### 4.2. Reading from Secondaries Can Still Lag
 
-Giả sử ghi đạt `w:"majority"` trên replica set có ba bản sao. Một secondary thứ ba chưa áp dụng bản ghi:
+Suppose a write achieves `w:"majority"` on a three-member replica set. A third secondary has not applied the write yet:
 
 ~~~text
 Primary:      status=PAID, version=8
 Secondary A:  status=PAID, version=8
-Secondary B:  status=NEW,  version=7  <-- còn trễ
+Secondary B:  status=NEW,  version=7  <-- still lagging
 ~~~
 
-Ngay sau ACK, một read có `readPreference: secondary` có thể tới Secondary B và thấy bản cũ. **Đa số xác nhận ghi không biến mọi secondary thành nơi đọc mới nhất.**
+Immediately after ACK, a read with `readPreference: secondary` can land on Secondary B and observe the stale version. **Majority write acknowledgment does not turn every secondary into a real-time latest reader.**
 
-Đường đọc còn chịu tác động của **read concern**:
+The read path is also governed by **read concern**:
 
-- `local`: đọc dữ liệu khả dụng trên node đang phục vụ theo semantics của cấp local; không chứng minh dữ liệu đã được majority-committed.
-- `majority`: chỉ trả dữ liệu thỏa điều kiện majority-committed theo semantics MongoDB; **không đồng nghĩa** đọc phiên bản mới nhất theo thời gian thực từ bất kỳ secondary nào.
-- `linearizable`: bảo đảm đặc biệt cho một số thao tác đọc trên primary khi được sử dụng với điều kiện hỗ trợ và cấu hình phù hợp; có chi phí/giới hạn và không phải lựa chọn mặc định cho mọi query.
+- `local`: reads data available on the serving node under local semantics; does not prove the data is majority-committed.
+- `majority`: returns only data satisfying MongoDB's majority-committed condition; **does not mean** reading the real-time latest version from any secondary.
+- `linearizable`: special guarantee for certain primary reads when used under supported conditions and proper configuration; carries cost/limits and is not a default for all queries.
 
-**Read concern** và **read preference** không phải một thứ. Có `readConcern: "majority"` nhưng vẫn định tuyến tới secondary đang trễ thì không thể tự suy ra *read-your-writes*.
+**Read concern** and **read preference** are not the same thing. Having `readConcern: "majority"` while routing to a lagging secondary still does not let you infer *read-your-writes*.
 
-### 4.3. Java Sync Driver: chọn mức ACK cho đường ghi
+### 4.3. Java Sync Driver: Choosing the Write Path ACK Level
 
 ~~~java
 import com.mongodb.WriteConcern;
@@ -218,138 +218,138 @@ final class MongoPaymentWriter {
 }
 ~~~
 
-Ví dụ dùng Java Sync Driver, giả định `_id` là string, `version` kiểu số nguyên và collection được cấu hình với replica set hỗ trợ yêu cầu viết. Trong sản xuất:
+This Java Sync Driver example assumes `_id` is a string, `version` is an integer, and the collection runs on a replica set supporting the write requirement. In production:
 
-1. `matchedCount == 0` có thể do không có đơn, sai tenant hoặc version đã thay đổi; phải phân loại theo API.
-2. Chỉ phản hồi “đã ghi đạt yêu cầu” khi lời gọi thực sự thành công **theo write concern đã chọn**.
-3. Timeout hoặc write concern error có thể mang tính **uncertain outcome**. Không tự sinh ID mới rồi tạo lại đơn.
-4. Không dùng write concern của một collection để ngụ ý Redis cache hoặc các projection khác đã cập nhật.
+1. `matchedCount == 0` may be caused by a missing order, wrong tenant, or changed version; classify per API contract.
+2. Only report “written as required” when the call actually succeeds **under the selected write concern**.
+3. Timeouts or write concern errors can be an **uncertain outcome**. Never generate a new ID and recreate the order blindly.
+4. Never use one collection's write concern to imply Redis cache or other projections have updated.
 
-### 4.4. Read-your-writes và causal session
+### 4.4. Read-Your-Writes and Causal Sessions
 
-MongoDB hỗ trợ **causal consistency** cho một số chuỗi thao tác có session và điều kiện read/write concern thích hợp. Một session có thể giúp một client duy trì ngữ cảnh nhân quả giữa ghi và đọc. Nhưng:
+MongoDB supports **causal consistency** for certain operation sequences with sessions and compatible read/write concerns. A session helps a client maintain causal context between writes and reads. However:
 
-- Phải **dùng đúng session** hoặc truyền ngữ cảnh hợp lệ, không chỉ tạo các connection rời rạc.
-- Đọc qua một secondary có thể phải **đợi replica bắt kịp** điều kiện của session, dẫn đến latency hoặc timeout.
-- Trình tự đọc không tự bao gồm dữ liệu đã được ghi sang Redis, Elasticsearch hay Cassandra.
-- Nếu cần chính sách đọc mạnh hơn, phải xét thêm read preference, read concern và đặc tính thao tác.
+- You must **use the proper session** or pass a valid context, rather than opening unrelated connections.
+- Reading via a secondary may **wait for the replica to catch up** to the session's marker, causing latency or timeouts.
+- Read sequencing does not automatically cover data written to Redis, Elasticsearch, or Cassandra.
+- If stronger read policies are required, also evaluate read preference, read concern, and operation traits.
 
-Ví dụ logic cấp ứng dụng:
+Application-level logic example:
 
 ~~~text
 POST /orders/o-117/pay
-  -> MongoDB write với majority acknowledgement
-  -> API trả orderId + version=8
+  -> MongoDB write with majority acknowledgement
+  -> API returns orderId + version=8
 
 GET /orders/o-117
-  -> đọc qua đường bảo đảm đủ độ mới theo contract
-     (primary hoặc session nhân quả phù hợp)
-  -> không đọc tùy ý một secondary đang trễ rồi kết luận bị mất ghi
+  -> read via a path guaranteeing sufficient freshness per contract
+     (primary or appropriate causal session)
+  -> never read an arbitrary lagging secondary and conclude the write was lost
 ~~~
 
-## 5. Redis: primary ACK, replication bất đồng bộ và `WAIT`
+## 5. Redis: Primary ACK, Asynchronous Replication, and `WAIT`
 
-Redis thường được dùng làm cache, bộ đếm, phiên hoặc một mô hình đọc tốc độ cao. Trong mô hình Redis có replica, **replication từ primary sang replica về cơ bản là bất đồng bộ**. Một lệnh `SET` được xác nhận bởi primary không chứng minh replica đã nhận hoặc lưu bền dữ liệu mới.
+Redis is commonly used as a cache, counter store, session store, or high-speed read model. In replicated Redis setups, **replication from primary to replicas is fundamentally asynchronous**. A `SET` command acknowledged by the primary does not prove replicas have received or durably persisted the new data.
 
-### 5.1. Thành công của `SET` nghĩa là gì?
+### 5.1. What Does `SET` Success Mean?
 
 ~~~redis
 SET order:shop-a:o-117:status PAID
 ~~~
 
-Khi client nhận `OK`, thao tác đã được server xử lý thành công theo semantics lệnh và cấu hình kết nối. Điều đó **không đồng nghĩa**:
+When the client receives `OK`, the server has processed the command according to command semantics and connection settings. That **does not mean**:
 
-- Một Redis replica bất kỳ đã áp dụng lệnh.
-- Dữ liệu đã được fsync lên đĩa trên mọi node.
-- Failover sẽ luôn chọn đúng bản sao đã nhận lệnh mới.
-- MongoDB là nguồn đơn hàng đã thay đổi.
+- Any Redis replica has applied the command.
+- Data has been fsynced to disk on all nodes.
+- Failover will always pick a replica that received the new command.
+- MongoDB, as the source of orders, has changed.
 
-Nếu một ứng dụng dùng Redis làm cache, dữ liệu đúng nhất vẫn có thể là MongoDB hoặc database nguồn khác; `SET` thành công ở Redis chỉ chứng minh trạng thái cache theo hợp đồng của nó.
+If an application uses Redis as a cache, the source of truth may still reside in MongoDB or another database; a successful `SET` in Redis only confirms cache state under its own contract.
 
-### 5.2. `WAIT` đợi bao nhiêu replica đã nhận thay đổi?
+### 5.2. `WAIT` Waits for How Many Replicas Received the Change?
 
-Redis có lệnh `WAIT` để chờ một số replica xác nhận đã xử lý luồng replication đến offset liên quan của các lệnh ghi trước đó trên cùng connection:
+Redis provides the `WAIT` command to wait for a number of replicas to acknowledge processing the replication stream up to the offset of preceding writes on the same connection:
 
 ~~~redis
 SET order:shop-a:o-117:status PAID
 WAIT 1 1000
 ~~~
 
-Trong ví dụ, yêu cầu đợi **ít nhất một replica** báo đã nhận thay đổi theo cơ chế lệnh, tối đa khoảng **1.000 ms**. Kết quả của `WAIT` là **số replica đã xác nhận**, có thể nhỏ hơn số yêu cầu khi hết thời gian. Các lệnh cần được thực thi trong đúng ngữ cảnh kết nối để offset được theo dõi như dự kiến.
+In this example, it waits up to roughly **1,000 ms** for **at least one replica** to report receiving the change under the command's semantics. `WAIT` returns the **count of replicas that acknowledged**, which can be smaller than requested on timeout. Commands must execute in the proper connection context so the offset is tracked as expected.
 
-Điều `WAIT` **không** đảm bảo:
+What `WAIT` **does not** guarantee:
 
-- Dữ liệu đã được fsync bền vững trên tất cả node.
-- Redis đã trở thành cơ sở dữ liệu nhất quán mạnh với transaction đồng thuận.
-- Replica mà client sẽ đọc sau đó nhất định là replica vừa ACK.
-- Hệ thống sẽ không mất một ghi đã ACK trong mọi kịch bản failover.
+- That data was durably fsynced to disk on all nodes.
+- That Redis has become a strongly consistent database with consensus transactions.
+- That the replica the client reads from afterward is necessarily one of the replicas that ACKed.
+- That the system cannot lose an ACKed write under every failover scenario.
 
-Ngay cả khi `WAIT` đạt số replica yêu cầu, **cơ chế failover và persistence của Redis vẫn phải được đánh giá độc lập**. Khi yêu cầu bền vững cao, cần xem AOF/RDB, chính sách fsync, cấu hình replica và phương án sao lưu/khôi phục; đừng dùng riêng `WAIT` làm chứng chỉ không thể mất dữ liệu.
+Even when `WAIT` meets the requested replica count, **Redis failover and persistence mechanisms must still be evaluated independently**. When high durability is required, review AOF/RDB, fsync policies, replica configuration, and backup/recovery plans; never use `WAIT` alone as a zero-data-loss guarantee.
 
-### 5.3. AOF/RDB và sao chép là các trục khác nhau
+### 5.3. AOF/RDB and Replication Are Orthogonal Axes
 
-| Cơ chế | Giúp giải quyết | Không tự giải quyết |
+| Mechanism | What It Helps Address | What It Does Not Solve Alone |
 | --- | --- | --- |
-| AOF | Lưu các thao tác để khôi phục theo chính sách persistence | Mọi replica đã cập nhật, đọc được phiên bản mới tức thời |
-| RDB snapshot | Có ảnh chụp dữ liệu theo thời điểm snapshot | Những ghi sau snapshot chắc chắn còn sau crash |
-| Replication | Tăng khả năng phục vụ và tạo bản sao | ACK primary biến thành commit đồng thuận toàn cluster |
-| `WAIT` | Đợi mức phản hồi replication nhất định | Độ bền fsync và bảo đảm failover tuyệt đối |
-| TTL | Tự hết hạn dữ liệu theo chính sách cache | Đảm bảo bản ghi nghiệp vụ có thẩm quyền tồn tại |
+| AOF | Logs operations for recovery per persistence policy | All replicas updated, immediate reads of latest version |
+| RDB snapshot | Point-in-time data snapshots | Writes after the snapshot surviving a crash |
+| Replication | Increases read capacity and creates replicas | Turning primary ACKs into cluster-wide consensus commits |
+| `WAIT` | Waits for a given replication feedback level | Fsync durability and absolute failover guarantees |
+| TTL | Automatically expires cache entries per policy | Ensuring the authoritative business record exists |
 
-Với cấu hình và phiên bản Redis hỗ trợ những cơ chế chờ persistence bổ sung, cần xem chính xác hợp đồng lệnh và topology trước khi dùng. Không nhập nhằng **ACK replication** với **ACK lưu bền**.
+On Redis configurations and versions supporting additional persistence-waiting mechanisms, consult exact command contracts and topology before use. Never conflate **replication ACK** with **persistence ACK**.
 
-### 5.4. Cache không được quyết định một giao dịch đã hoàn tất
+### 5.4. Cache Must Never Decide Whether a Transaction Completed
 
-Ví dụ hệ bán hàng:
+E-commerce example:
 
 ~~~text
-MongoDB: order PAID (nguồn có thẩm quyền)
-Redis:   order NEW  (cache chưa được invalidated)
+MongoDB: order PAID (authoritative source)
+Redis:   order NEW  (cache not yet invalidated)
 ~~~
 
-Với trang danh sách đơn hàng cho người dùng, dữ liệu cũ trong thời gian ngắn có thể chấp nhận được nếu hợp đồng chỉ yêu cầu gần thời gian thực. Nhưng với endpoint “cho phép xuất hàng nếu đã thanh toán”, **không nên dựa độc quyền vào cache chưa có bảo đảm độ mới**.
+For a user's order list page, brief stale data may be acceptable if the contract only promises near-real-time updates. But for an endpoint checking “allow shipment release if paid”, **never rely solely on a cache without freshness guarantees**.
 
-Giải pháp thường là ghi nguồn trước, phát sự kiện qua outbox/CDC, dùng consumer idempotent để invalidation hoặc cập nhật cache và **đọc nguồn** khi ra quyết định nghiệp vụ quan trọng.
+The typical pattern is to write to the canonical source first, emit events via outbox/CDC, use idempotent consumers to invalidate or update caches, and **read the source** when making critical business decisions.
 
-## 6. Cassandra: `ONE`, `QUORUM`, `ALL` không có nghĩa “mọi nơi đã mới”
+## 6. Cassandra: `ONE`, `QUORUM`, `ALL` Do Not Mean “Everywhere Is Fresh”
 
-Cassandra sử dụng nhiều replica cho một partition theo **replication strategy**, và ứng dụng có thể chọn **consistency level** cho mỗi truy vấn đọc hoặc ghi. Đây là mô hình khác MongoDB replica set nhưng rất phù hợp để phân biệt mức ACK.
+Cassandra stores multiple replicas per partition according to its **replication strategy**, and applications choose a **consistency level** per read or write query. This model differs from a MongoDB replica set and clearly illustrates distinctions among ACK levels.
 
-### 6.1. Ví dụ RF = 3 trên một datacenter
+### 6.1. Example with RF = 3 in a Single Datacenter
 
-Giả sử một partition có ba replica A, B và C:
+Suppose a partition has three replicas A, B, and C:
 
-| Consistency level của WRITE | Điều kiện trực giác với RF=3 | Đánh đổi |
+| WRITE Consistency Level | Intuitive Condition with RF=3 | Trade-off |
 | --- | --- | --- |
-| `ONE` | Một replica đáp ứng điều kiện ghi | Độ trễ/khả năng sẵn sàng thường tốt hơn; ít replica xác nhận hơn |
-| `QUORUM` | Đa số replica: 2/3 | Đợi nhiều replica hơn; không phải toàn bộ |
-| `ALL` | Đợi tất cả 3 replica liên quan | Điều kiện chặt hơn, giảm sẵn sàng nếu một replica không đáp ứng |
-| `LOCAL_QUORUM` | Quorum trong datacenter địa phương | Phụ thuộc RF tại datacenter đó; không nói remote DC đã bắt kịp |
+| `ONE` | One replica satisfies the write condition | Generally better latency/availability; fewer replicas acknowledge |
+| `QUORUM` | Majority of replicas: 2/3 | Waits for more replicas; not all of them |
+| `ALL` | Waits for all 3 involved replicas | Stricter condition; availability drops if one replica is unresponsive |
+| `LOCAL_QUORUM` | Quorum within the local datacenter | Depends on RF in that datacenter; says nothing about remote DCs catching up |
 
-Trong triển khai nhiều datacenter, phải xác định RF **theo từng datacenter**, kiểu replication strategy và sự khác biệt giữa `QUORUM`, `LOCAL_QUORUM`, `EACH_QUORUM`. Ví dụ `LOCAL_QUORUM` không chứng minh các replica ở datacenter xa đã áp dụng bản ghi.
+In multi-datacenter deployments, evaluate RF **per datacenter**, the replication strategy type, and the differences between `QUORUM`, `LOCAL_QUORUM`, and `EACH_QUORUM`. For example, `LOCAL_QUORUM` does not prove replicas in remote datacenters have applied the record.
 
-**Lưu ý:** phép đếm số node ACK ở đây là cách diễn giải mức consistency phổ biến trong Cassandra, không phải cam kết rằng dữ liệu đã được sao lưu ngoài cluster, mọi bảng projection đã đồng bộ hoặc mọi consumer đã đọc thấy giá trị mới.
+**Note:** Counting ACK nodes here is a common intuitive reading of Cassandra consistency levels, not a promise that data is backed up outside the cluster, that projection tables are synced, or that consumers have observed the new value.
 
-### 6.2. Read CL và Write CL phải được cân nhắc cùng nhau
+### 6.2. Read CL and Write CL Must Be Evaluated Together
 
-Với RF = 3, một cách hiểu quen thuộc là chọn `W = QUORUM (2)` và `R = QUORUM (2)` để có **giao nhau giữa tập replica tham gia**. Công thức trực giác:
+With RF = 3, a familiar choice is `W = QUORUM (2)` and `R = QUORUM (2)` to create **overlap between participating replica sets**. The intuitive formula:
 
 \[
 R + W > RF
 \]
 
-Khi các điều kiện của mô hình replica và thao tác được thỏa mãn, điều này giúp tránh một phép đọc chỉ gặp các bản sao hoàn toàn không tham gia ghi.
+When the replica model and operation preconditions hold, this avoids reads touching only replicas that never participated in the write.
 
-Nhưng **không được suy ra tự động rằng mọi thao tác đã tuyến tính hóa theo thời gian thực**:
+However, **never infer automatically that all operations are linearizable in real time**:
 
-- Cassandra thông thường dùng cơ chế đối chiếu phiên bản theo timestamp và các quy tắc giải quyết xung đột; ghi đồng thời hoặc timestamp sai có thể làm kết quả khác kỳ vọng nghiệp vụ.
-- Trạng thái replica, topology, repair, read reconciliation, timeout và loại thao tác ảnh hưởng hành vi cụ thể.
-- Thao tác **lightweight transaction (LWT)** dùng cơ chế điều kiện/đồng thuận riêng, không đồng nghĩa chỉ tăng CL của một regular write.
-- Bảng đọc khác hoặc dữ liệu được sao chép ngoài Cassandra không nằm trong cùng bất biến quorum của partition nguồn.
+- Cassandra commonly reconciles versions using timestamps and conflict-resolution rules; concurrent writes or skewed timestamps can produce results outside business expectations.
+- Replica state, topology, repairs, read reconciliation, timeouts, and operation type all shape actual behavior.
+- **Lightweight transactions (LWT)** use a dedicated conditional/consensus protocol, which is not equivalent to merely raising the CL on a regular write.
+- Other read tables or data copied outside Cassandra do not share the source partition's quorum invariants.
 
-Vì vậy, bất biến kiểu “không được tạo hai đơn có cùng mã” không nên chỉ dựa vào `QUORUM`. Cần dùng khóa/bảng và thao tác có điều kiện phù hợp, kiểm tra `[applied]` của LWT và thiết kế idempotency.
+Thus, an invariant like “never create two orders with the same code” should not rely solely on `QUORUM`. Use appropriate keys/tables, conditional operations, check LWT's `[applied]`, and design idempotency.
 
-### 6.3. CQL theo mẫu truy vấn
+### 6.3. Query-Driven CQL
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -361,7 +361,7 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Lệnh ghi:
+Write command:
 
 ~~~sql
 UPDATE orders_by_id
@@ -371,9 +371,9 @@ WHERE tenant_id = 'shop-a'
 IF version = 7;
 ~~~
 
-`IF version = 7` là một **conditional update (LWT)**, khác với regular update chỉ mang CL `QUORUM`. Khi LWT trả `[applied] = false`, điều kiện không đạt: có thể đã có bản ghi mới hơn. Khi timeout, không được mặc định `[applied] = false` vì kết quả lúc đó có thể chưa rõ.
+`IF version = 7` is a **conditional update (LWT)**, distinct from a regular update carrying `QUORUM`. When LWT returns `[applied] = false`, the condition failed: a newer record may already exist. On timeout, never assume `[applied] = false` because the outcome is uncertain.
 
-### 6.4. Java Driver 4: chọn CL cho từng lời gọi
+### 6.4. Java Driver 4: Choosing CL Per Call
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -406,32 +406,32 @@ final class CassandraOrderReader {
 }
 ~~~
 
-Ví dụ này giả định schema như phần trên và cấu hình RF tại datacenter phù hợp. Trong hệ thống thật cần:
+This example assumes the schema above and compatible RF configuration in the datacenter. In real systems:
 
-- Chọn **read consistency** theo độ mới cần thiết, không chỉ theo chi phí request.
-- Cấu hình request deadline, retry policy và execution profile có kiểm soát.
-- Với write conditional/LWT, dùng thêm **serial consistency** phù hợp để diễn đạt điều kiện của LWT; không áp dụng máy móc regular CL cho mọi thao tác điều kiện.
-- Kiểm tra cả kết quả rỗng, lỗi unavailable/timeout và trường hợp dữ liệu đã được ghi ở một phần replica.
+- Choose **read consistency** by required freshness, not solely by request cost.
+- Configure request deadlines, retry policies, and controlled execution profiles.
+- For conditional/LWT writes, also set an appropriate **serial consistency** to govern the LWT condition; do not mechanically rely on regular CL for conditional operations.
+- Handle empty results, unavailable/timeout errors, and partial-replica writes.
 
-### 6.5. Tại sao `ALL` cũng không đồng nghĩa đồng bộ mọi bản sao của ứng dụng?
+### 6.5. Why Does Even `ALL` Not Mean Every Application Copy Is Synchronized?
 
-Giả sử một ghi Cassandra đạt `ALL` cho partition `orders_by_id`. Điều này không nói rằng:
+Suppose a Cassandra write achieves `ALL` for partition `orders_by_id`. This does not mean:
 
-- Redis cache đã được làm mới.
-- Bảng `orders_by_customer_day` do một consumer cập nhật đã bắt kịp.
-- Kafka consumer xử lý xong sự kiện.
-- Neo4j graph đã cập nhật quan hệ liên quan.
-- Các snapshot backup ngoài cluster đã chứa thay đổi.
+- Redis cache has been refreshed.
+- Table `orders_by_customer_day` updated by a consumer has caught up.
+- Kafka consumers have finished processing the event.
+- Neo4j graph has updated related relationships.
+- Off-cluster backup snapshots contain the change.
 
-Tương tự, một write đạt `LOCAL_QUORUM` không đồng nghĩa mọi datacenter khác đã bắt kịp, ngay cả khi quá trình sao chép thường tiếp tục sau ACK.
+Similarly, a `LOCAL_QUORUM` write does not mean remote datacenters have caught up, even though replication normally continues after the ACK.
 
-## 7. Neo4j: transaction được xác nhận và bookmark cho đọc nhân quả
+## 7. Neo4j: Confirmed Transactions and Bookmarks for Causal Reads
 
-Neo4j có cách triển khai replication, transaction và routing phụ thuộc **phiên bản, edition và topology**. Với cluster, client có thể gửi transaction ghi đến một thành viên phù hợp, sau đó đọc qua những thành viên khác.
+Neo4j's replication, transactions, and routing depend on **version, edition, and topology**. In a cluster, clients can send write transactions to an eligible member and then read through other members.
 
-### 7.1. ACK giao dịch không phải ACK từ mọi nơi đọc
+### 7.1. A Transaction ACK Is Not an ACK from Every Read Location
 
-Một transaction ghi quan hệ:
+A transaction writing a relationship:
 
 ~~~cypher
 MATCH (o:Order {tenantId: $tenantId, uid: $orderId})
@@ -440,137 +440,137 @@ MERGE (o)-[:HAS_SHIPMENT]->(s)
 RETURN o.uid AS orderId;
 ~~~
 
-Khi transaction commit thành công, ứng dụng nhận kết quả theo các bảo đảm của cluster và cấu hình triển khai tương ứng. Điều đó không chứng minh rằng **mọi read replica hoặc consumer bên ngoài** đã áp dụng transaction và có thể trả kết quả mới ngay.
+When the transaction commits successfully, the application receives results under the cluster and deployment guarantees. That does not prove **all read replicas or external consumers** have applied the transaction and can immediately return the new result.
 
-Đặc biệt, nếu ứng dụng dùng **read routing** để giảm tải node phục vụ ghi, một đọc kế tiếp có thể được thực hiện trên thành viên còn trễ.
+In particular, if the application uses **read routing** to offload the write-serving node, a subsequent read may execute on a lagging member.
 
-### 7.2. Bookmark giúp nối mạch nhân quả giữa các session
+### 7.2. Bookmarks Connect Causal Chains Across Sessions
 
-Neo4j Driver hỗ trợ **bookmark**, biểu diễn tiến độ giao dịch được ghi nhận theo contract của driver. Khi session ghi thành công, ứng dụng có thể chuyển bookmark sang một session đọc liên quan để driver/cluster bảo đảm tính thứ tự nhân quả phù hợp hoặc chờ thành viên đọc bắt kịp.
+Neo4j Driver supports **bookmarks**, representing committed transaction progress per the driver contract. After a write session succeeds, the application can pass the bookmark to a related read session so the driver/cluster preserves causal ordering or waits for the reading member to catch up.
 
 ~~~text
 Session A (WRITE)
-  -> CREATE/UPDATE quan hệ
-  -> transaction commit
-  -> nhận bookmark B
+  -> CREATE/UPDATE relationship
+  -> transaction commits
+  -> obtain bookmark B
 
-Session B (READ, truyền bookmark B)
-  -> đợi nơi đọc đáp ứng tiến độ B nếu cần
-  -> đọc quan hệ sau giao dịch A
+Session B (READ, pass bookmark B)
+  -> wait for read location to reach progress B if needed
+  -> read relationship after transaction A
 ~~~
 
-Một bookmark **không tạo ra đồng bộ xuyên MongoDB/Redis/Cassandra**, không bảo đảm đọc tất cả các transaction đồng thời mới nhất nếu chúng không nằm trong quan hệ nhân quả được theo dõi, và không thay thế permission/constraint của graph.
+A bookmark **does not synchronize across MongoDB/Redis/Cassandra**, does not guarantee reading all latest concurrent transactions outside the tracked causal chain, and does not replace graph permissions or constraints.
 
-Với API có yêu cầu read-your-writes, ứng dụng có thể dùng bookmark manager hoặc truyền bookmark theo chuỗi thao tác theo khả năng phiên bản driver. Cần đo khả năng **tăng latency khi reader đợi catch-up**; thời hạn chờ vẫn phải có giới hạn.
+For APIs requiring read-your-writes, applications can use a bookmark manager or pass bookmarks along operation chains per driver version capabilities. Measure potential **latency increases when readers wait to catch up**; wait times must still be bounded.
 
-### 7.3. Constraint và tính nhất quán nghiệp vụ là vấn đề khác
+### 7.3. Constraints and Business Consistency Are Separate Concerns
 
-Một transaction Neo4j được ACK ở mức mong muốn không đồng nghĩa dữ liệu nghiệp vụ chắc chắn hợp lệ. Nếu `Order.uid` phải duy nhất, hãy tạo uniqueness constraint thích hợp. Nếu quan hệ `HAS_SHIPMENT` phải tuân theo trạng thái đơn, cần validation và transaction kết hợp điều kiện. **Độ bền/replication** không thay cho **kiểm soát invariant**.
+A Neo4j transaction ACKed at the desired level does not mean business data is valid. If `Order.uid` must be unique, create an appropriate uniqueness constraint. If `HAS_SHIPMENT` must obey order state rules, combine validation with conditional transaction logic. **Durability/replication** is no substitute for **invariant enforcement**.
 
-## 8. Bốn hệ thống, bốn kiểu bằng chứng về ACK
+## 8. Four Systems, Four Kinds of ACK Evidence
 
-| Công nghệ | Một dạng ACK điển hình | Điều thường còn có thể xảy ra sau ACK | Cách đọc cần suy nghĩ thêm |
+| Technology | Typical ACK Form | What Can Still Happen After ACK | Read Factors Requiring Further Thought |
 | --- | --- | --- | --- |
-| MongoDB | Primary (`w:1`) hoặc majority (`w:"majority"`) xác nhận | Secondary khác chưa áp dụng; cache/projection ngoài cluster trễ | Read preference, read concern, session/causal consistency |
-| Redis | Primary xử lý lệnh; `WAIT` có thể đợi thêm replica | Replication/persistence/failover có giới hạn; cache khác chưa cập nhật | Đọc replica có thể stale; nguồn có thẩm quyền nằm ngoài Redis |
-| Cassandra | `ONE`, `LOCAL_QUORUM`, `QUORUM`, `ALL` theo topology | Replica ngoài scope/remote hoặc bảng đọc ngoài partition chưa cập nhật | Read CL, reconciliation, partition key, LWT khi có điều kiện |
-| Neo4j | Transaction commit theo hợp đồng cluster/edition | Read member chưa bắt kịp, ứng dụng khác chưa đồng bộ | Read routing, bookmark, transaction boundary |
+| MongoDB | Primary (`w:1`) or majority (`w:"majority"`) acknowledgment | Other secondaries have not applied yet; external caches/projections lag | Read preference, read concern, sessions/causal consistency |
+| Redis | Primary processes command; `WAIT` can wait for replicas | Replication/persistence/failover limits; other caches un-updated | Replica reads can be stale; authoritative source may live outside Redis |
+| Cassandra | `ONE`, `LOCAL_QUORUM`, `QUORUM`, `ALL` per topology | Out-of-scope/remote replicas or cross-partition read tables un-updated | Read CL, reconciliation, partition keys, LWT for conditionals |
+| Neo4j | Transaction commit per cluster/edition contract | Read members lagging, other applications out of sync | Read routing, bookmarks, transaction boundaries |
 
-**Không xếp hạng các hệ chỉ bằng chữ `MAJORITY`, `QUORUM` hoặc `ALL`.** Hợp đồng chính xác cần xét thuật toán replication, loại thao tác, phạm vi datacenter, cấu hình persistence, đường đọc và phiên bản sản phẩm.
+**Never rank systems solely by the words `MAJORITY`, `QUORUM`, or `ALL`.** The exact contract depends on replication algorithms, operation types, datacenter scope, persistence settings, read paths, and product versions.
 
-### 8.1. Độ mạnh thường đánh đổi với latency và availability
+### 8.1. Strength Typically Trades Off Against Latency and Availability
 
-Yêu cầu ACK từ nhiều node có thể:
+Requiring ACKs from more nodes can:
 
-- Giảm rủi ro xác nhận quá sớm trước một số loại sự cố.
-- Buộc thao tác chờ node chậm hoặc mạng giữa datacenter.
-- Khi số node khỏe không đủ, trả lỗi/timeout thay vì xác nhận sớm.
-- Tăng tail latency p95/p99 nếu replica có độ trễ không đều.
+- Reduce the risk of acknowledging prematurely before certain failures.
+- Force operations to wait on slow nodes or cross-datacenter networks.
+- Return errors/timeouts rather than confirming early when healthy nodes are insufficient.
+- Raise p95/p99 tail latency if replicas experience uneven lag.
 
-Không nên chọn `ALL` chỉ vì tên nghe “an toàn nhất”. Nếu một replica đang bảo trì khiến mọi ghi quan trọng bị treo, tổn thất về availability có thể vượt lợi ích. Lựa chọn cần xuất phát từ **RPO, RTO, SLO, phạm vi lỗi** và mức chấp nhận dữ liệu cũ của nghiệp vụ.
+Do not pick `ALL` merely because the name sounds “safest”. If one replica under maintenance stalls every critical write, availability losses can outweigh the benefit. Base choices on **RPO, RTO, SLOs, failure scope**, and business tolerance for stale data.
 
-## 9. Khi timeout: kết quả ghi có thể chưa rõ
+## 9. On Timeouts: Write Outcome May Be Unknown
 
-Đây là một trong những rủi ro lớn nhất khi ứng dụng Java truy cập kho dữ liệu phân tán.
+This is one of the biggest risks when Java applications access distributed datastores.
 
 ~~~mermaid
 sequenceDiagram
     participant Client as Java service
     participant DB as Database
     Client->>DB: UPDATE order status=PAID
-    DB->>DB: Áp dụng thay đổi
-    Note over Client,DB: Mạng gián đoạn trước khi ACK về đến client
-    DB--xClient: ACK thất lạc
-    Note over Client: Client nhận timeout, không biết đã ghi hay chưa
+    DB->>DB: Apply change
+    Note over Client,DB: Network disrupted before ACK reaches client
+    DB--xClient: ACK lost
+    Note over Client: Client receives timeout, unsure if write happened
 ~~~
 
-Có ít nhất ba trường hợp:
+There are at least three possibilities:
 
-1. Lệnh chưa đến database: không có thay đổi.
-2. Lệnh đã được một phần hệ thống áp dụng nhưng chưa đạt mức ACK yêu cầu.
-3. Lệnh đã đạt mức ACK/commit yêu cầu, chỉ phản hồi bị thất lạc.
+1. The command never reached the database: no change occurred.
+2. Part of the system applied the command without reaching the required ACK level.
+3. The command reached the required ACK/commit level, and only the response was lost.
 
-Client thường **không thể phân biệt chắc chắn** các trường hợp này chỉ bằng một exception timeout. Vì vậy:
+Clients usually **cannot reliably distinguish** these cases from a timeout exception alone. Therefore:
 
-- **Không** suy ra timeout = database không ghi.
-- **Không** tự sinh một `orderId` mới và tạo lại đơn ngay lập tức.
-- **Không** retry vô hạn một toán tử tăng bộ đếm hoặc phát thông báo thanh toán.
-- Cần truy vấn trạng thái theo ID ổn định, kiểm tra version hoặc tra cứu bảng idempotency.
+- **Do not** infer timeout = database did not write.
+- **Do not** generate a fresh `orderId` and immediately recreate the order.
+- **Do not** blindly retry a counter increment or payment notification indefinitely.
+- Query status by stable ID, inspect versions, or look up an idempotency table.
 
-### 9.1. Idempotency khác write concern
+### 9.1. Idempotency Differs from Write Concern
 
-Write concern hỏi “bao nhiêu phần hệ thống cần ACK để trả thành công”. **Idempotency** hỏi “gửi lại cùng yêu cầu có tạo thêm tác động hay không”.
+Write concern asks “how much of the system must ACK before returning success”. **Idempotency** asks “does resending the same request produce additional side effects”.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /orders/o-117/pay
 Idempotency-Key: pay-shop-a-o-117-v7
 
-Nếu cùng yêu cầu được gửi lại:
-  - Trả về kết quả đã xử lý, nếu đã hoàn tất.
-  - Hoặc trả trạng thái đang xử lý theo hợp đồng.
-  - Không thu tiền lần thứ hai.
+If the same request is resent:
+  - Return the processed result, if already completed.
+  - Or return an in-progress status per contract.
+  - Never charge a second time.
 ~~~
 
-Tùy hệ thống, idempotency key thường cần scope theo tenant, loại thao tác, payload fingerprint và chính sách lưu kết quả đủ bền vững. Một `SET NX` với TTL ngắn trong cache Redis **không tự bảo đảm** tính idempotent bền vững cho nghiệp vụ thanh toán.
+Depending on the system, an idempotency key typically needs scoping by tenant, operation type, payload fingerprint, and sufficiently durable result storage. A short-TTL `SET NX` in Redis cache **does not by itself guarantee** durable idempotency for payment workflows.
 
-### 9.2. Version giúp tránh mất cập nhật
+### 9.2. Versions Prevent Lost Updates
 
-Giả sử đơn ở `version = 7`. Hai request đều muốn thay đổi nó:
+Suppose an order is at `version = 7`. Two requests both want to modify it:
 
 ~~~text
 Request A: WHERE id=o-117 AND version=7
 Request B: WHERE id=o-117 AND version=7
 ~~~
 
-Với thao tác điều kiện nguyên tử phù hợp:
+With an appropriate atomic conditional operation:
 
-- Một yêu cầu có thể cập nhật version thành 8.
-- Yêu cầu còn lại không được âm thầm ghi đè phiên bản 8 bằng snapshot cũ.
-- Ứng dụng đọc lại trạng thái và trả xung đột có nghĩa.
+- One request can update version to 8.
+- The other request must not silently overwrite version 8 using a stale snapshot.
+- The application re-reads state and returns a meaningful conflict.
 
-**Version/conflict detection** không được thay bằng majority ACK. Một thao tác ghi được sao chép đến mọi replica vẫn có thể là **một cập nhật sai nghiệp vụ** nếu người gọi dùng dữ liệu cũ hoặc bỏ kiểm tra điều kiện.
+**Version/conflict detection** cannot be replaced by majority ACKs. A write replicated to every replica can still be **a business-incorrect update** if the caller used stale data or skipped conditional checks.
 
-### 9.3. Retry chỉ an toàn nếu thao tác an toàn
+### 9.3. Retries Are Safe Only When Operations Are Safe
 
-| Loại thao tác | Retry sau timeout | Chú ý |
+| Operation Type | Retry After Timeout | Note |
 | --- | --- | --- |
-| Đọc theo ID | Thường có thể | Deadline tổng, backoff và cấp đọc phù hợp |
-| Ghi cùng ID và cùng payload bằng overwrite xác định | Có thể nếu invariant/idempotency được thiết kế đúng | Không sinh side effect ngoài khác nhau theo lần gọi |
-| MongoDB `$inc` / Redis `INCR` | Không tự động | Có thể cộng hai lần |
-| Tạo bản ghi ID ngẫu nhiên mỗi retry | Không an toàn | Dễ nhân bản thực thể |
-| Cassandra conditional write | Cần xem kết quả và đối soát | Timeout không cho biết `[applied]` |
-| Neo4j transaction callback có retry | Có thể theo khả năng driver | Callback không gửi email/ghi hệ khác không idempotent |
-| Invalidate cache theo một key | Thường có thể | Không tạo lại dữ liệu cũ từ event đến sai thứ tự |
+| Read by ID | Usually safe | Overall deadline, backoff, and appropriate read level |
+| Write same ID and payload via deterministic overwrite | Safe if invariants/idempotency are properly designed | Must not trigger varying external side effects per attempt |
+| MongoDB `$inc` / Redis `INCR` | Not automatically safe | Can increment twice |
+| Creating records with a new random ID per retry | Unsafe | Easily duplicates entities |
+| Cassandra conditional write | Must check outcome and reconcile | Timeout does not reveal `[applied]` |
+| Neo4j retryable transaction callback | Safe within driver rules | Callback must not send emails or write non-idempotent external systems |
+| Cache invalidation by key | Usually safe | Avoid repopulating stale data from out-of-order events |
 
-Một chính sách retry đúng phải có **giới hạn số lần**, **deadline**, **backoff với jitter**, phân loại lỗi có cấu trúc và kiểm soát số request đang chờ để không làm quá tải cluster đang suy yếu.
+A proper retry policy must have **attempt limits**, **deadlines**, **backoff with jitter**, structured error classification, and in-flight request caps to avoid overloading an already degraded cluster.
 
-## 10. Thiết kế hợp đồng nhất quán ở tầng Java
+## 10. Designing Consistency Contracts in the Java Layer
 
-Không nên để mọi use case gọi một method chung `repository.save()` mà không biết ACK ở mức nào. Một thiết kế rõ hơn tách **mục tiêu nghiệp vụ** và **chi tiết adapter**.
+Do not let every use case call a generic `repository.save()` without knowing its ACK level. A clearer design separates **business intent** from **adapter details**.
 
-### 10.1. Diễn đạt mức yêu cầu thay vì phơi ra tên cấu hình của từng driver
+### 10.1. Express Requirement Levels Instead of Exposing Driver Config Names
 
 ~~~java
 import java.util.UUID;
@@ -579,14 +579,14 @@ record TenantId(String value) {}
 record OrderId(UUID value) {}
 
 enum WriteRequirement {
-    LOW_LATENCY,          // Chấp nhận mức ACK thấp hơn theo contract.
-    REPLICATED_DURABLE    // Chờ mức replica/durability đã được quy định.
+    LOW_LATENCY,          // Accepts lower ACK level per contract.
+    REPLICATED_DURABLE    // Waits for defined replica/durability level.
 }
 
 enum ReadRequirement {
-    EVENTUAL_OK,          // Có thể đọc cache/replica trễ.
-    READ_YOUR_WRITES,     // Cần giữ ngữ cảnh ghi trước đó.
-    AUTHORITATIVE         // Ưu tiên nguồn/đường đọc có thẩm quyền.
+    EVENTUAL_OK,          // Can read lagging cache/replica.
+    READ_YOUR_WRITES,     // Must preserve prior write context.
+    AUTHORITATIVE         // Prefers authoritative source/read path.
 }
 
 record WriteReceipt(
@@ -603,11 +603,11 @@ interface OrderConsistencyPort {
 }
 ~~~
 
-`WriteRequirement.REPLICATED_DURABLE` chỉ là **nhãn chính sách ứng dụng**. Mỗi adapter phải định nghĩa chính xác sự ánh xạ của nó (ví dụ MongoDB majority+journal, hoặc consistency level cụ thể trên Cassandra); không được gán nhãn này nếu backend **không cung cấp mức bảo đảm đã định nghĩa**. Redis cache không nên được tuyên bố cung cấp sự bảo đảm tương đương một giao dịch nguồn bền vững chỉ nhờ `WAIT`.
+`WriteRequirement.REPLICATED_DURABLE` is strictly an **application policy label**. Each adapter must define its exact mapping (e.g., MongoDB majority+journal, or a specific Cassandra consistency level); never attach this label if the backend **cannot provide the defined guarantee**. A Redis cache must not be advertised as offering durability equivalent to a canonical transactional store merely because of `WAIT`.
 
-Trường `requirementSatisfied` trong `WriteReceipt` nói điều kiện của **lời gọi ghi** đã đạt, không nói tất cả replica và consumer ngoài hệ đã đồng bộ. Nếu cần thể hiện kết quả ghi chưa rõ, dùng **một loại outcome riêng**, không tạo `WriteReceipt` giả.
+`requirementSatisfied` in `WriteReceipt` states that the **write call's** condition was met, not that all replicas and external consumers are synchronized. To represent an uncertain write result, use **a distinct outcome type**, never fabricate a `WriteReceipt`.
 
-### 10.2. Kết quả thành công, thất bại điều kiện và kết quả chưa rõ
+### 10.2. Representing Success, Conditional Failure, and Uncertain Outcomes
 
 ~~~java
 sealed interface WriteOutcome
@@ -618,152 +618,152 @@ record Conflict(String reason) implements WriteOutcome {}
 record UnknownOutcome(String operationId) implements WriteOutcome {}
 ~~~
 
-Ví dụ:
+Example:
 
-- **Applied:** driver/adapter đã xác nhận thao tác đạt hợp đồng ACK yêu cầu.
-- **Conflict:** một điều kiện cập nhật chắc chắn không đạt, chẳng hạn optimistic locking không khớp.
-- **UnknownOutcome:** timeout/ngắt kết nối khiến ứng dụng không biết ghi đã commit chưa; cần đối soát bằng `operationId` và idempotency key.
+- **Applied:** driver/adapter confirmed the operation met the requested ACK contract.
+- **Conflict:** an update precondition definitely failed, such as optimistic locking mismatch.
+- **UnknownOutcome:** timeout/disconnect leaves the application unsure whether the write committed; must reconcile via `operationId` and idempotency key.
 
-Không gộp `UnknownOutcome` vào `Conflict` hay “not found”. Với nghiệp vụ có thu tiền hoặc cấp phát tồn kho, sai lầm này có thể tạo tác động kép nghiêm trọng.
+Never lump `UnknownOutcome` into `Conflict` or “not found”. For workflows charging money or reserving inventory, that mistake can trigger severe double effects.
 
-### 10.3. Đường đọc sau ghi phải có contract
+### 10.3. Post-Write Read Paths Must Have Contracts
 
-Một service có thể đặt chính sách:
+A service can establish policies like:
 
 ~~~text
 POST /orders/o-117/pay
-  - Ghi vào nguồn có điều kiện và mức ACK phù hợp.
-  - Trả version=8 và operationId.
+  - Conditional write to source with appropriate ACK level.
+  - Return version=8 and operationId.
 
 GET /orders/o-117?consistency=authoritative
-  - Đọc nguồn theo điều kiện có thẩm quyền.
-  - Không đọc cache/projection không bảo đảm version >= 8.
+  - Read source under authoritative conditions.
+  - Do not read caches/projections not guaranteeing version >= 8.
 
 GET /orders/o-117/summary
-  - Có thể đọc Redis nếu chấp nhận trễ vài giây.
-  - Kèm metadata/cache age nếu contract yêu cầu.
+  - May read Redis if a few seconds of lag is acceptable.
+  - Include metadata/cache age if required by contract.
 ~~~
 
-Không nên cho client tự chọn một mức bảo đảm mạnh mà backend không hỗ trợ. Nếu request yêu cầu đọc sau ghi nhưng không có cách truyền session/bookmark/version hoặc định tuyến đọc phù hợp, hệ thống phải **nêu giới hạn hoặc từ chối** thay vì trả kết quả cũ như thể đã bảo đảm.
+Do not let clients request a strong guarantee the backend does not support. If a request requires read-after-write without a way to pass sessions/bookmarks/versions or route reads appropriately, the system must **state the limitation or reject it** rather than returning stale results as if guaranteed.
 
-### 10.4. Việc chọn mức ACK là quyết định của use case
+### 10.4. Choosing ACK Levels Is a Use-Case Decision
 
-| Chức năng | Mức ghi/đọc nên cân nhắc | Lý do |
+| Feature | Write/Read Levels to Consider | Reason |
 | --- | --- | --- |
-| Thanh toán, trừ tồn kho | Ghi có điều kiện và độ bền rõ; đọc nguồn đủ mới | Không được xử lý lặp hoặc quyết định từ bản cũ |
-| Lưu giỏ hàng | Có thể chọn độ trễ thấp hơn tùy RPO và giá trị giỏ hàng | Chấp nhận đánh đổi có kiểm soát |
-| Cache hiển thị tên sản phẩm | Đọc eventual từ Redis | Dữ liệu stale trong thời gian ngắn có thể chấp nhận |
-| Timeline hoạt động | Có thể đọc projection có lag nếu API công bố | Ưu tiên khả năng mở rộng và throughput |
-| Quản trị quyền truy cập | Dựa trên nguồn/chính sách cập nhật quyền đủ mới | Dữ liệu trễ có thể gây rò rỉ |
+| Checkout, inventory deduction | Conditional writes with clear durability; sufficiently fresh source reads | Must never double-process or decide on stale versions |
+| Saving shopping cart | May choose lower latency depending on RPO and cart value | Controlled, deliberate trade-off |
+| Caching product display names | Eventual reads from Redis | Short-lived stale data is acceptable |
+| Activity timeline | May read lagged projections if disclosed by API | Prioritizes scalability and throughput |
+| Access permission management | Rely on sufficiently fresh authoritative source/policy | Stale data can cause security leaks |
 
-Đây là ví dụ về cách đặt câu hỏi, **không phải bảng cấu hình mặc định** cho mọi tổ chức. RPO/RTO, loại dữ liệu, topology và yêu cầu pháp lý mới quyết định mức cụ thể.
+This illustrates how to frame questions, **not a default configuration matrix** for all organizations. RPO/RTO, data type, topology, and compliance requirements dictate actual settings.
 
-## 11. Đo replication lag và kiểm thử lỗi mạng
+## 11. Measuring Replication Lag and Testing Network Failures
 
-### 11.1. Nên quan sát gì?
+### 11.1. What Should Be Observed?
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| **Write acknowledgement latency** p50/p95/p99 | Đo chi phí đạt mức ACK yêu cầu |
-| **Replication/apply lag** theo node/nhóm | Biết replica nào đang chậm bắt kịp |
-| **Read freshness/observed version** | Xác nhận client đọc thấy bản đủ mới |
-| **Write concern / consistency timeout** | Biết số ghi chưa đạt mức ACK trong thời hạn |
-| **Unavailable/quorum errors** | Phát hiện khi không đủ node thỏa điều kiện |
-| **Unknown write outcomes** | Theo dõi số thao tác cần đối soát |
-| **Retry count, retry budget** | Phát hiện retry storm |
-| **Cache/projection lag** | Khác với replication lag của database nguồn |
-| **Failover duration và rollback/reconciliation** | Đánh giá hành vi khi leader/primary thay đổi |
+| **Write acknowledgement latency** p50/p95/p99 | Measures the cost of reaching the requested ACK level |
+| **Replication/apply lag** per node/group | Shows which replicas are falling behind |
+| **Read freshness/observed version** | Verifies clients observe sufficiently fresh copies |
+| **Write concern / consistency timeout** | Tracks writes failing to achieve ACK within deadline |
+| **Unavailable/quorum errors** | Detects when too few nodes meet conditions |
+| **Unknown write outcomes** | Tracks operations requiring reconciliation |
+| **Retry count, retry budget** | Detects retry storms |
+| **Cache/projection lag** | Distinct from source database replication lag |
+| **Failover duration and rollback/reconciliation** | Evaluates behavior during leader/primary transitions |
 
-**Không đo mỗi độ trễ của API rồi kết luận cluster đã đồng bộ.** Một API nhanh có thể vì chỉ đợi primary; một API chậm có thể do node quorum xa hoặc do retry. Cần quan sát **điều kiện acknowledgement đã chọn** và **độ mới ở đường đọc thực tế**.
+**Never measure API latency alone and conclude the cluster is synchronized.** A fast API might just wait for the primary; a slow API might be hitting a distant quorum node or retrying. Observe both the **chosen acknowledgment condition** and **actual read-path freshness**.
 
-### 11.2. Bài kiểm thử mất kết nối
+### 11.2. Disconnect Testing
 
-Trong môi trường thử nghiệm được cấp quyền, chuẩn bị ba loại dữ liệu:
+In an authorized test environment, prepare three operations:
 
-1. Một lệnh **ghi có điều kiện** theo ID và `version`.
-2. Một lệnh **đọc qua primary/leader hoặc mức đọc mạnh được hỗ trợ**.
-3. Một lệnh **đọc qua replica/cache/projection** có thể trễ.
+1. A **conditional write** by ID and `version`.
+2. A **read via primary/leader or supported strong read level**.
+3. A **read via replica/cache/projection** that may lag.
 
-Thực hiện các kịch bản:
+Run these scenarios:
 
-| Kịch bản | Điều cần quan sát | Tiêu chí đạt |
+| Scenario | What to Observe | Pass Criteria |
 | --- | --- | --- |
-| Tách một replica ra khỏi mạng trước ghi | Mức ACK nào vẫn thành công? | Kết quả đúng với mức cấu hình; không báo đồng bộ toàn bộ |
-| Làm chậm một replica | p95/p99 ACK và độ mới đọc | Không hứa latency/độ mới ngoài hợp đồng |
-| Đứt kết nối sau khi server xử lý ghi | Client nhận timeout | Có trạng thái unknown và đối soát idempotent |
-| Đổi primary/leader sau `w:1` hoặc mức tương đương | Bản ghi có thể cần đối soát? | Không giả định ghi yếu luôn bền |
-| Đọc một replica chưa bắt kịp | Có thể nhận bản cũ? | Đường đọc mạnh tránh trả kết quả vi phạm contract |
-| Projection/cache cập nhật trễ | Dữ liệu UI và dữ liệu nghiệp vụ lệch | Use case quan trọng đọc đúng nguồn |
-| Consumer nhận sự kiện hai lần/sai thứ tự | Trạng thái cuối có bị đảo lùi? | Dùng version và xử lý idempotent |
+| Isolate one replica before write | Which ACK levels still succeed? | Behavior matches configured level; does not claim full sync |
+| Throttle one replica | p95/p99 ACK and read freshness | Does not promise latency/freshness outside contract |
+| Drop connection after server processes write | Client receives timeout | Surfaces unknown status and performs idempotent reconciliation |
+| Switch primary/leader after `w:1` or equivalent | Might record require reconciliation? | Never assumes weak writes are always durable |
+| Read from a lagging replica | Can stale version be returned? | Strong read paths avoid violating contract |
+| Projection/cache updates slowly | UI data diverges from business data | Critical use cases read the right source |
+| Consumer receives duplicate or out-of-order events | Does final state regress? | Uses versioning and idempotent processing |
 
-Không gây sự cố trên production chỉ để minh họa. Với MongoDB/Cassandra/Neo4j, kiểm thử phải dùng phiên bản, topology và cấu hình thực tế tương đương hệ dự kiến; mock không thể chứng minh replication/failover behavior.
+Never inject faults in production solely for demonstration. With MongoDB/Cassandra/Neo4j, testing must use realistic versions, topologies, and configurations matching the target deployment; mocks cannot prove replication or failover behavior.
 
-### 11.3. Định nghĩa SLO cho dữ liệu mới
+### 11.3. Defining Freshness SLOs
 
-Một yêu cầu như “dữ liệu phải đồng bộ nhanh” khó kiểm chứng. Nên viết thành hai phần:
+A requirement like “data must sync quickly” is hard to verify. Split it into two parts:
 
 ~~~text
 Acknowledgement SLO:
-  99% write đạt điều kiện ACK được chọn trong ngân sách 500 ms.
+  99% of writes satisfy the selected ACK condition within a 500 ms budget.
 
 Read freshness SLO:
-  99% lượt đọc qua projection nhìn thấy version mới
-  trong vòng 3 giây sau ACK thành công của nguồn.
+  99% of reads via projection observe the new version
+  within 3 seconds after a successful source ACK.
 ~~~
 
-Các ngưỡng trên **chỉ là ví dụ**; phải được hiệu chỉnh theo tải, khu vực địa lý và mức độ ảnh hưởng của dữ liệu cũ. Ngoài p99, nên xác định hành vi khi SLO không đạt: fallback đọc nguồn, trả “đang xử lý”, chặn thao tác nhạy cảm hoặc cảnh báo vận hành.
+These thresholds are **illustrative only**; calibrate them to workload, geography, and the business impact of stale data. Beyond p99, specify behavior when the SLO is breached: fall back to source, return “processing”, block sensitive actions, or alert operations.
 
-## 12. Tình huống tổng hợp: đơn hàng, tồn kho và mô hình đọc
+## 12. Comprehensive Scenario: Orders, Inventory, and Read Models
 
-Một hệ thống thương mại điện tử dùng:
+An e-commerce system uses:
 
-- **MongoDB:** lưu đơn hàng và trạng thái thanh toán có thẩm quyền.
-- **Redis:** cache tóm tắt đơn để giao diện hiển thị nhanh.
-- **Cassandra:** ghi sự kiện theo dõi tiến trình xử lý và các bảng đọc theo thời gian.
-- **Neo4j:** lưu quan hệ giữa đơn, lô hàng và tuyến vận chuyển.
+- **MongoDB:** stores authoritative orders and payment status.
+- **Redis:** caches order summaries for fast UI display.
+- **Cassandra:** records processing progress events and time-based read tables.
+- **Neo4j:** stores relationships among orders, shipments, and delivery routes.
 
-Người dùng vừa thanh toán đơn `o-117`. Sau khi Java service ghi MongoDB và trả `200 OK`, giao diện danh sách đọc Redis vẫn hiển thị `NEW`. Cùng lúc, Neo4j chưa có quan hệ lô hàng; bảng theo dõi Cassandra chưa nhận được sự kiện mới.
+A user just paid order `o-117`. After the Java service writes MongoDB and returns `200 OK`, the list UI reading Redis still shows `NEW`. At the same time, Neo4j lacks the shipment relationship; the Cassandra tracking table has not received the new event yet.
 
-### 12.1. Câu hỏi
+### 12.1. Questions
 
-1. ACK của MongoDB `w:"majority"` chứng minh điều gì? Nó có chứng minh Redis, Cassandra và Neo4j đã đồng bộ không?
-2. Nếu dùng `readPreference: secondary` ngay sau majority write, có thể đọc thấy `NEW` không? Cần thay đổi điều gì nếu API hứa read-your-writes?
-3. Nếu Redis `SET` thành công, `WAIT 1 1000` trả `1`, có thể kết luận dữ liệu Redis bền vững sau mọi failover không?
-4. Với Cassandra RF=3 trong một DC, `ONE` khác `QUORUM` thế nào? `LOCAL_QUORUM` có đảm bảo mọi replica ở datacenter khác đã cập nhật không?
-5. Nếu Java nhận timeout khi ghi nhưng phiên bản MongoDB đã tăng từ 7 lên 8, nên làm gì trước khi retry?
-6. Neo4j bookmark giúp giải quyết điều gì? Tại sao nó không thay thế idempotent consumer cập nhật các hệ khác?
-7. Hãy thiết kế tiêu chí để biết một lần thanh toán đã hoàn tất về mặt nghiệp vụ, tách khỏi trạng thái “mọi mô hình đọc đã hội tụ”.
+1. What does MongoDB's `w:"majority"` ACK prove? Does it prove Redis, Cassandra, and Neo4j are synchronized?
+2. If using `readPreference: secondary` right after a majority write, can reads still see `NEW`? What must change if the API promises read-your-writes?
+3. If Redis `SET` succeeds and `WAIT 1 1000` returns `1`, can we conclude Redis data is durable across every failover?
+4. With Cassandra RF=3 in a single DC, how does `ONE` differ from `QUORUM`? Does `LOCAL_QUORUM` guarantee all replicas in other datacenters have updated?
+5. If Java receives a write timeout while MongoDB already bumped version from 7 to 8, what should happen before retrying?
+6. What does a Neo4j bookmark solve? Why does it not replace idempotent consumers updating the other stores?
+7. Design criteria to know a payment is business-complete, decoupled from “every read model has converged”.
 
-### 12.2. Hướng giải
+### 12.2. Solution Guidance
 
-**Câu 1:** `w:"majority"` đợi điều kiện xác nhận ghi trong MongoDB replica set theo policy; không đợi toàn bộ secondary và không chạm đến Redis/Cassandra/Neo4j. **Một lời gọi ghi thành công là thành công theo hợp đồng của nơi ghi**, không phải một transaction phân tán xuyên mọi thành phần.
+**Question 1:** `w:"majority"` waits for write acknowledgment conditions inside the MongoDB replica set per policy; it does not wait for all secondaries and does not touch Redis/Cassandra/Neo4j. **A successful write call is successful under the write store's contract**, not a distributed transaction across every component.
 
-**Câu 2:** có thể. Secondary chưa bắt kịp vẫn có thể trả bản cũ. Nếu endpoint cần read-your-writes, chọn đường đọc đủ độ mới (ví dụ primary cùng concern/session phù hợp) hoặc dùng causal session với đúng điều kiện và giới hạn thời gian; không đọc tùy ý cache/projection trễ.
+**Question 2:** Yes. A lagging secondary can still return stale versions. If the endpoint requires read-your-writes, choose a sufficiently fresh read path (e.g., primary with compatible concern/session) or use a causal session with proper conditions and deadlines; never arbitrarily read stale caches/projections.
 
-**Câu 3:** không. `WAIT` giúp chờ phản hồi replication theo offset, không chứng minh đã fsync ở mọi node hoặc không thể mất ghi trong mọi sự cố/failover.
+**Question 3:** No. `WAIT` waits for replication acknowledgments up to an offset, not fsync across all nodes or immunity to write loss across all failure/failover modes.
 
-**Câu 4:** RF=3, `ONE` chờ một replica, `QUORUM` chờ đa số hai replica. `LOCAL_QUORUM` chỉ xét datacenter địa phương và RF tại đó; không cho phép kết luận các replica remote đã bắt kịp. Đối với một dữ liệu nguồn cần read consistency, phải cân nhắc kết hợp R và W trong đúng phạm vi.
+**Question 4:** At RF=3, `ONE` waits for one replica while `QUORUM` waits for a majority of two replicas. `LOCAL_QUORUM` covers only the local datacenter and its RF; it does not allow concluding remote replicas caught up. For source data requiring read consistency, evaluate R and W together within the same scope.
 
-**Câu 5:** timeout tạo kết quả chưa rõ. Dùng cùng `operationId`/idempotency key, đọc lại bản ghi nguồn theo ID và kiểm tra trạng thái/version trước khi thực hiện lại. Nếu thanh toán có side effect tới cổng thanh toán, phải tra trạng thái giao dịch qua hợp đồng idempotency của hệ thanh toán chứ không chỉ dựa vào version ở MongoDB.
+**Question 5:** Timeouts yield uncertain outcomes. Using the same `operationId`/idempotency key, re-read the source record by ID and check status/version before acting again. If payment has external gateway side effects, check transaction status through the payment gateway's idempotency contract rather than relying solely on MongoDB version.
 
-**Câu 6:** bookmark giúp nối thứ tự nhân quả giữa các session Neo4j và có thể yêu cầu reader chờ tiến độ transaction cần thiết. Nó không điều khiển Redis hoặc Cassandra và không làm các sự kiện gửi lại trở thành tự động idempotent.
+**Question 6:** Bookmarks link causal ordering across Neo4j sessions and can make readers wait for required transaction progress. They do not control Redis or Cassandra and do not automatically make redelivered events idempotent.
 
-**Câu 7:** trước hết định nghĩa **nguồn bảo vệ bất biến thanh toán** và điều kiện thành công (ví dụ xác nhận từ provider, ghi kết quả và trạng thái đơn có bảo vệ idempotency/version). Khi nguồn đã đạt điều kiện đó, trả kết quả nghiệp vụ tương ứng. Redis/Cassandra/Neo4j có thể được cập nhật sau qua outbox/CDC; theo dõi `projectionLag` và cho phép đọc nguồn để xác minh giao dịch quan trọng. Đừng chuyển trạng thái thanh toán về “chưa thành công” chỉ vì cache còn cũ.
+**Question 7:** First define the **authoritative store protecting payment invariants** and completion criteria (e.g., provider confirmation, recording the result and order status under idempotency/version protection). Once the canonical source satisfies those conditions, return the corresponding business outcome. Redis/Cassandra/Neo4j can update asynchronously via outbox/CDC; monitor `projectionLag` and allow source reads to verify critical transactions. Never revert payment status to “unsuccessful” simply because a cache is stale.
 
-### 12.3. Mở rộng bài tập
+### 12.3. Exercise Extension
 
-Hãy định nghĩa một bảng kiểm tra:
+Define a verification matrix:
 
-| Mẫu truy vấn/lệnh | Nguồn dữ liệu | Mức ACK/độ mới yêu cầu | Hành vi khi replica/projection trễ |
+| Query / Command Pattern | Data Source | Required ACK / Freshness Level | Behavior When Replica / Projection Lags |
 | --- | --- | --- | --- |
-| Thanh toán đơn | Nguồn nghiệp vụ và đối tác thanh toán | Ghi có điều kiện, idempotency và độ bền đã chọn | Không suy ra từ cache; đối soát khi timeout |
-| Xem chi tiết đơn vừa thanh toán | MongoDB hoặc đường đọc đủ mới | Read-your-writes | Đọc nguồn/session nhân quả phù hợp |
-| Xem danh sách đơn trên trang chủ | Redis projection | Eventual trong SLO công bố | Có thể hiển thị trạng thái cũ và cập nhật sau |
-| Báo cáo sự kiện theo giờ | Cassandra bảng đọc | Chấp nhận lag có giới hạn | Ghi nhận độ trễ và watermark |
-| Xem tuyến vận chuyển vừa gán | Neo4j | Causal read theo bookmark nếu cần | Chờ catch-up hoặc báo đang đồng bộ |
+| Pay order | Business source and payment partner | Conditional write, idempotency, and chosen durability | Never infer from cache; reconcile on timeout |
+| View details of just-paid order | MongoDB or sufficiently fresh read path | Read-your-writes | Read canonical source / appropriate causal session |
+| View order list on home page | Redis projection | Eventual within published SLO | May display old status and update later |
+| Hourly event report | Cassandra read table | Tolerates bounded lag | Record lag and watermark |
+| View newly assigned delivery route | Neo4j | Causal read via bookmark if needed | Wait for catch-up or report syncing |
 
-Người học nên tự lựa chọn SLO, timeout, retry budget và cấu hình trên **topology giả định cụ thể**, rồi mô tả thí nghiệm chứng minh từng lời hứa.
+Learners should choose SLOs, timeouts, retry budgets, and settings for a **specific hypothetical topology**, then design experiments proving each promise.
 
-## Kết luận
+## Conclusion
 
-**Mức xác nhận ghi** chỉ trả lời liệu thao tác đã đạt điều kiện ACK mà client và backend yêu cầu hay chưa. Nó **không tự khẳng định mọi bản sao, cache, projection hay hệ thống khác đã áp dụng dữ liệu mới**. MongoDB phân biệt `w:1`/`majority` và read concern; Redis có replication bất đồng bộ và `WAIT` với giới hạn rõ; Cassandra dùng consistency level gắn với RF và topology; Neo4j dùng transaction cùng bookmark để nối mạch đọc nhân quả. Khi viết ứng dụng Java, hãy thiết kế **cả đường ghi lẫn đường đọc**, giữ ID/version và idempotency, phân loại timeout là kết quả có thể chưa rõ, đo replication lag và chỉ tuyên bố mức bảo đảm đã được kiểm chứng trên cấu hình thực tế.
+**A write acknowledgment level** only answers whether the operation met the ACK condition requested by the client and backend. It **does not guarantee that every replica, cache, projection, or external system has applied the new data**. MongoDB distinguishes `w:1`/`majority` and read concerns; Redis has asynchronous replication and `WAIT` with explicit limits; Cassandra uses consistency levels tied to RF and topology; Neo4j pairs transactions with bookmarks for causal read chains. When writing Java applications, design **both write paths and read paths**, preserve IDs/versions and idempotency, classify timeouts as potentially unknown outcomes, measure replication lag, and claim only the guarantee levels verified on real configurations.

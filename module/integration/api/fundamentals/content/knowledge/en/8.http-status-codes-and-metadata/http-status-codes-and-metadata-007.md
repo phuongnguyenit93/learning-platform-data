@@ -1,44 +1,44 @@
-# Phân biệt 401, 403 và 404 trong thiết kế trải nghiệm truy cập
+# Distinguishing 401, 403, and 404 in Access Experience Design
 
-Trong một API tích hợp, mã trạng thái HTTP là một phần của **hợp đồng giao tiếp** giữa hệ thống cung cấp dịch vụ và hệ thống gọi. Khi một yêu cầu không truy cập được dữ liệu, ba mã `401 Unauthorized`, `403 Forbidden` và `404 Not Found` có thể dẫn đến ba hành vi hoàn toàn khác nhau ở ứng dụng khách: yêu cầu đăng nhập, thông báo thiếu quyền, hoặc hiển thị tài nguyên không khả dụng.
+In an integration API, the HTTP status code is part of the **communication contract** between the service provider and the calling system. When a request fails to access data, the three codes `401 Unauthorized`, `403 Forbidden`, and `404 Not Found` can trigger three completely different behaviors in the client application: prompting for login, reporting missing permissions, or displaying that the resource is unavailable.
 
-Bài học thuộc chương **Mã trạng thái HTTP và metadata của phản hồi**, tập trung vào cách chọn mã vừa đúng ngữ nghĩa HTTP, vừa hỗ trợ trải nghiệm nhất quán, không tiết lộ thông tin nhạy cảm. Bối cảnh ví dụ là API quản lý dự án, tài liệu và báo cáo dành cho nhiều tổ chức (multi-tenant).
+This lesson belongs to the **HTTP Status Codes and Response Metadata** chapter, focusing on choosing codes that both conform to HTTP semantics and support a consistent experience without leaking sensitive information. The illustrative context is a multi-tenant API for managing projects, documents, and reports.
 
-## 1. Ba câu hỏi cần tách biệt
+## 1. Three questions to separate
 
-Hãy xét lời gọi `GET /v1/projects/p_204`. Khi server không trả dữ liệu, nguyên nhân có thể là:
+Consider calling `GET /v1/projects/p_204`. When the server does not return data, the cause may be:
 
-1. Người gọi **chưa chứng minh được danh tính**: chưa gửi access token, token sai hoặc hết hạn.
-2. Server **nhận diện được người gọi**, nhưng người đó không được thực hiện thao tác yêu cầu.
-3. Không tìm thấy dự án với ID đó, **hoặc chính sách bảo mật yêu cầu không tiết lộ** liệu dự án có tồn tại hay không.
+1. The caller **has not proven their identity**: missing access token, invalid token, or expired token.
+2. The server **identifies the caller**, yet that caller is not permitted to perform the requested operation.
+3. No project with that ID exists, **or security policy requires not disclosing** whether the project exists.
 
-Ba trường hợp tương ứng với các ý nghĩa chính sau:
+These three cases correspond to the following core meanings:
 
-| Mã HTTP | Câu hỏi mà phản hồi trả lời | Trường hợp điển hình | Hướng xử lý của client |
+| HTTP code | Question the response answers | Typical scenario | Client handling direction |
 |---|---|---|---|
-| `401 Unauthorized` | Đã cung cấp thông tin xác thực hợp lệ cho tài nguyên được bảo vệ chưa? | Không có token, token không hợp lệ, token hết hạn | Xử lý đăng nhập/xác thực lại; có thể làm mới token theo chính sách |
-| `403 Forbidden` | Với danh tính/ngữ cảnh hiện tại, yêu cầu này có được phép không? | Đã đăng nhập nhưng thiếu quyền xuất báo cáo, thiếu vai trò hoặc không đáp ứng chính sách | Giải thích quyền bị hạn chế; hướng dẫn xin quyền nếu phù hợp |
-| `404 Not Found` | Có tài nguyên mà server sẵn sàng biểu lộ tại URI này không? | ID không tồn tại, tài nguyên đã bị xóa, hoặc tài nguyên bị ẩn để tránh lộ sự tồn tại | Hiển thị trạng thái không tìm thấy/không khả dụng; điều hướng về danh sách |
+| `401 Unauthorized` | Were valid authentication credentials supplied for the protected resource? | Missing token, invalid token, expired token | Trigger login/re-authentication; optionally refresh token per policy |
+| `403 Forbidden` | Given the current identity/context, is this request permitted? | Logged in yet lacks report export permission, missing role, or policy fails | Explain restricted permission; guide requesting access if appropriate |
+| `404 Not Found` | Is there a resource the server is willing to expose at this URI? | Nonexistent ID, deleted resource, or hidden resource to avoid revealing existence | Display not found/unavailable state; navigate back to list |
 
-> Tên chuẩn của `401` là **Unauthorized**, nhưng về ngữ nghĩa nó thường chỉ việc **thiếu hoặc thất bại trong xác thực (authentication)**. `403` mới là tín hiệu thường dùng khi **từ chối cấp quyền (authorization)**. Không suy luận từ riêng từ “Unauthorized” rằng đó là lỗi phân quyền.
+> The standard name of `401` is **Unauthorized**, yet semantically it typically indicates **missing or failed authentication**. `403` is the signal commonly used when **authorization is denied**. Do not infer from the word “Unauthorized” alone that it is an authorization error.
 
-Hai khái niệm nền tảng:
+Two foundational concepts:
 
-- **Authentication – xác thực:** “Người gọi là ai và bằng chứng danh tính có hợp lệ không?” Ví dụ kiểm tra bearer token, phiên đăng nhập hoặc mTLS.
-- **Authorization – phân quyền:** “Danh tính này được xem tài nguyên nào và thực hiện thao tác nào, trong ngữ cảnh nào?” Ví dụ vai trò, quyền sở hữu, phạm vi OAuth, tổ chức, trạng thái đối tượng.
+- **Authentication:** “Who is the caller, and is their proof of identity valid?” For example, verifying a bearer token, login session, or mTLS.
+- **Authorization:** “Which resources may this identity view and which actions may it perform, in what context?” For example, roles, ownership, OAuth scopes, organization, or object state.
 
-Một người đăng nhập hợp lệ vẫn có thể gặp `403`; một tài nguyên có thật vẫn có thể được trình bày là `404`.
+A validly logged-in user can still encounter `403`; a real resource can still be presented as `404`.
 
-## 2. Khi nào trả 401: cần xác thực hợp lệ
+## 2. When to return 401: valid authentication required
 
-Trả `401` khi endpoint yêu cầu xác thực nhưng yêu cầu hiện tại chưa có thông tin xác thực hợp lệ. Các tình huống phổ biến gồm:
+Return `401` when an endpoint requires authentication and the current request lacks valid authentication credentials. Common situations include:
 
-- Không gửi `Authorization` đến endpoint được bảo vệ.
-- Gửi bearer token không đúng định dạng, bị thu hồi hoặc không xác minh được.
-- Access token đã hết hạn và chưa được làm mới thành công.
-- Phiên đăng nhập không còn hợp lệ.
+- Not sending `Authorization` to a protected endpoint.
+- Sending a malformed, revoked, or unverifiable bearer token.
+- An access token has expired and has not been successfully refreshed.
+- The login session is no longer valid.
 
-Ví dụ một client gọi thông tin cá nhân mà không gửi token:
+Example where a client requests personal info without sending a token:
 
 ```http
 GET /v1/me HTTP/1.1
@@ -46,7 +46,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Server phản hồi:
+Server responds:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -57,15 +57,15 @@ Cache-Control: no-store
 {
   "error": {
     "code": "AUTHENTICATION_REQUIRED",
-    "message": "Cần xác thực để truy cập tài nguyên này.",
+    "message": "Authentication is required to access this resource.",
     "requestId": "req_a17"
   }
 }
 ```
 
-**Điểm hợp đồng quan trọng:** Theo ngữ nghĩa HTTP, phản hồi `401` phải có ít nhất một **challenge** trong header `WWW-Authenticate`, chỉ ra cách xác thực phù hợp với tài nguyên. Với API dùng bearer token, challenge có thể là `Bearer realm="integration-api"`. `WWW-Authenticate` mô tả cơ chế xác thực; nó không đồng nghĩa server bắt buộc hiển thị một màn hình đăng nhập.
+**Important contract point:** Under HTTP semantics, a `401` response must include at least one **challenge** in the `WWW-Authenticate` header indicating the authentication scheme applicable to the resource. For bearer-token APIs, the challenge may be `Bearer realm="integration-api"`. `WWW-Authenticate` describes the authentication mechanism; it does not mean the server must render a login screen.
 
-Khi bearer token đã gửi nhưng bị từ chối, phản hồi có thể thêm thông tin theo chuẩn Bearer:
+When a bearer token was sent yet rejected, the response may add Bearer standard details:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -73,20 +73,20 @@ WWW-Authenticate: Bearer realm="integration-api", error="invalid_token"
 Cache-Control: no-store
 ```
 
-Thông tin lỗi nên đủ cho client chọn hành động, nhưng tránh phản hồi các chi tiết như chữ ký token sai ở bước nào, cấu hình xác minh nội bộ, hoặc nội dung token. Với yêu cầu hoàn toàn chưa có token, challenge đơn giản thường phù hợp hơn việc lộ chi tiết lỗi.
+Error details should be sufficient for the client to choose an action, yet avoid revealing details such as which signature step failed, internal verification config, or token contents. For requests with no token at all, a simple challenge is usually preferable to exposing error details.
 
-**Trải nghiệm truy cập:** Một ứng dụng có cơ chế refresh token có thể thử làm mới **một lần** khi nhận `401` do token không hợp lệ/hết hạn, rồi gửi lại yêu cầu khi refresh thành công. Nếu refresh thất bại, ứng dụng yêu cầu đăng nhập lại và có thể lưu đường dẫn người dùng đang truy cập nếu an toàn. Không nên lặp vô hạn chuỗi “401 → refresh → gọi lại → 401”.
+**Access experience:** An app with a refresh token flow can attempt a refresh **once** upon receiving `401` due to an invalid/expired token, then retry the request if refresh succeeds. If refresh fails, the app prompts re-login and can save the user's current route if safe. Avoid infinite “401 → refresh → retry → 401” loops.
 
-## 3. Khi nào trả 403: đã hiểu yêu cầu nhưng không cho phép
+## 3. When to return 403: request understood, not permitted
 
-`403 Forbidden` cho biết server hiểu yêu cầu nhưng từ chối thực hiện. Trong API có đăng nhập, mã này thường xuất hiện khi danh tính đã hợp lệ nhưng **thiếu quyền thực hiện hành động**.
+`403 Forbidden` indicates the server understood the request yet refuses to authorize it. In authenticated APIs, this code typically appears when identity is valid yet **lacks permission for the action**.
 
-Ví dụ người dùng có vai trò `viewer` xem được báo cáo nhưng không có quyền xuất dữ liệu:
+Example where a user with role `viewer` can view reports yet cannot export data:
 
 ```http
 POST /v1/reports/r_52/exports HTTP/1.1
 Host: api.example.test
-Authorization: Bearer <access-token-hop-le>
+Authorization: Bearer <valid-access-token>
 Content-Type: application/json
 
 {"format": "csv"}
@@ -100,38 +100,38 @@ Cache-Control: no-store
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSION",
-    "message": "Bạn không có quyền xuất báo cáo.",
+    "message": "You do not have permission to export reports.",
     "requestId": "req_b28"
   }
 }
 ```
 
-Ở đây đăng nhập lại bằng **cùng danh tính và cùng quyền** sẽ không giải quyết vấn đề. UI nên thông báo hành động bị giới hạn, có thể hiển thị nút “Yêu cầu cấp quyền” nếu quy trình quản trị cho phép. Với client tích hợp tự động, nên ghi nhận lỗi phân quyền để người quản trị điều chỉnh quyền/scopes.
+Here, re-logging in with **the exact same identity and permissions** will not fix the problem. The UI should explain the action is restricted and optionally show a “Request access” button if governance workflows allow. Automated integration clients should log the permission failure so an administrator can adjust roles/scopes.
 
-`403` không nhất thiết đòi hỏi người dùng đã đăng nhập: một endpoint có thể từ chối yêu cầu theo chính sách mạng, khu vực, tenant hoặc điều kiện khác mà việc gửi thêm credentials không khắc phục được. Vì vậy, diễn đạt chính xác hơn là **server từ chối thực hiện trong ngữ cảnh hiện tại**, còn “đã xác thực nhưng thiếu quyền” là trường hợp thường gặp.
+`403` does not strictly require the user to be logged in: an endpoint can refuse a request based on network policy, region, tenant, or other conditions that sending additional credentials will not resolve. Hence, a more accurate phrasing is **the server refuses execution in the current context**, while “authenticated yet lacking permission” is the most common case.
 
-Nếu API dùng OAuth 2.0 Bearer và thiếu scope, có thể trả:
+If the API uses OAuth 2.0 Bearer and scopes are insufficient, it may return:
 
 ```http
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="integration-api", error="insufficient_scope"
 ```
 
-Thông tin về scope cần thiết có thể giúp ứng dụng tích hợp sửa cấu hình, **chỉ khi việc tiết lộ scope không vi phạm chính sách bảo mật**. Không nên trả danh sách vai trò, quy tắc kiểm tra quyền hoặc cấu trúc tài nguyên nội bộ chỉ để giải thích `403`.
+Exposing the required scope can help integrating apps fix configuration, **only when revealing the scope does not violate security policy**. Do not return role lists, authorization rules, or internal resource structures just to explain `403`.
 
-## 4. Khi nào trả 404: không tìm thấy hoặc cố ý không tiết lộ
+## 4. When to return 404: not found or intentionally undisclosed
 
-`404 Not Found` không chỉ áp dụng khi ID không tồn tại. HTTP cho phép server dùng `404` để **không xác nhận sự tồn tại của tài nguyên đang bị cấm truy cập**.
+`404 Not Found` applies not only when an ID does not exist. HTTP allows servers to use `404` to **avoid confirming the existence of a forbidden resource**.
 
-Ví dụ một tổ chức A có dự án `p_204`. Người dùng của tổ chức B tự đoán ID và gọi:
+Suppose organization A owns project `p_204`. A user in organization B guesses the ID and calls:
 
 ```http
 GET /v1/projects/p_204 HTTP/1.1
 Host: api.example.test
-Authorization: Bearer <token-cua-to-chuc-B>
+Authorization: Bearer <org-B-token>
 ```
 
-Nếu trả `403` cho ID có thật, nhưng `404` cho ID không có thật, kẻ gọi có thể thử hàng loạt ID và biết dự án nào tồn tại. Với tài nguyên cần bảo vệ danh tính hoặc sự tồn tại, server có thể trả **cùng kiểu `404`** cho cả hai trường hợp:
+If the server returns `403` for real IDs and `404` for nonexistent IDs, a caller can enumerate IDs to discover which projects exist. For resources whose identity or existence must be protected, the server can return **the same `404` pattern** in both cases:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -141,110 +141,110 @@ Cache-Control: no-store
 {
   "error": {
     "code": "RESOURCE_NOT_FOUND",
-    "message": "Không tìm thấy tài nguyên.",
+    "message": "Resource not found.",
     "requestId": "req_c39"
   }
 }
 ```
 
-Ứng dụng khách không thể và **không nên cố suy đoán** liệu đó là tài nguyên thật bị ẩn hay ID không tồn tại. Nếu thiết kế chọn ẩn sự tồn tại, thông báo UI phải giữ trung tính, chẳng hạn “Không tìm thấy hoặc không thể truy cập tài nguyên này”, và điều hướng trở về danh sách mà người dùng được phép xem.
+Client applications cannot and **must not try to guess** whether a response represents a hidden real resource or a nonexistent ID. When design chooses to hide existence, UI messages should remain neutral—such as “Resource not found or inaccessible”—and navigate back to lists the user is permitted to see.
 
-Lựa chọn `403` hay `404` cho một tài nguyên có thật nhưng bị hạn chế tùy thuộc chính sách **khả năng nhìn thấy (visibility)**:
+Choosing `403` vs. `404` for a real yet restricted resource depends on **visibility policy**:
 
-- Nếu người dùng **được phép biết tài nguyên tồn tại** nhưng không được làm hành động cụ thể, `403` thường hữu ích hơn (ví dụ xem tên tài liệu nhưng không được tải bản gốc).
-- Nếu người dùng **không được phép biết tài nguyên tồn tại**, trả `404` giúp che giấu thông tin (ví dụ dự án nội bộ của tenant khác).
-- Nếu URI thực sự không định danh tài nguyên hiện có, trả `404` theo nghĩa thông thường.
+- If the user **is allowed to know the resource exists** yet lacks permission for a specific action, `403` is usually more helpful (e.g., seeing a document title without permission to download the source file).
+- If the user **is not allowed to know the resource exists**, returning `404` hides that information (e.g., an internal project belonging to another tenant).
+- If the URI genuinely does not identify an existing resource, return `404` in the standard sense.
 
-Dùng `404` để che giấu tài nguyên là **một lựa chọn bảo mật có chủ đích**, không phải quy tắc “cứ thiếu quyền thì trả 404”. Việc thay `403` thành `404` cần được mô tả trong hợp đồng API và áp dụng nhất quán.
+Using `404` to conceal resources is **an intentional security choice**, not a rule that “every missing permission returns 404”. Switching `403` to `404` must be documented in the API contract and applied consistently.
 
-## 5. Quy trình ra quyết định theo xác thực, hiển thị và hành động
+## 5. Decision flow by authentication, visibility, and action
 
-Để phân biệt ổn định trong cả backend và client, nên xác định rõ ba lớp chính sách:
+To keep decisions consistent across both backend and client, separate three policy layers:
 
-1. **Yêu cầu xác thực của endpoint:** có cần credentials hợp lệ không?
-2. **Khả năng nhìn thấy tài nguyên:** có thể cho danh tính hiện tại biết đối tượng tồn tại không?
-3. **Quyền thực hiện thao tác:** với đối tượng người dùng được biết, thao tác cụ thể có được phép không?
+1. **Endpoint authentication requirement:** are valid credentials required?
+2. **Resource visibility:** may the current identity know the object exists?
+3. **Action permission:** for a visible object, is the specific operation allowed?
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu API"] --> B{"Endpoint yêu cầu xác thực?"}
-    B -->|Có| C{"Thông tin xác thực hợp lệ?"}
-    C -->|Không| X["401 + WWW-Authenticate"]
-    C -->|Có| D{"Tài nguyên tồn tại và được phép nhìn thấy?"}
-    B -->|Không| D
-    D -->|Không| Y["404 với thông báo trung tính"]
-    D -->|Có| E{"Được phép thực hiện thao tác?"}
-    E -->|Không| Z["403 hoặc 404 nếu phải ẩn sự tồn tại"]
-    E -->|Có| F["Thực thi và trả kết quả tương ứng"]
+    A["Receive API request"] --> B{"Endpoint requires authentication?"}
+    B -->|Yes| C{"Credentials valid?"}
+    C -->|No| X["401 + WWW-Authenticate"]
+    C -->|Yes| D{"Resource exists and is visible?"}
+    B -->|No| D
+    D -->|No| Y["404 with neutral message"]
+    D -->|Yes| E{"Operation permitted?"}
+    E -->|No| Z["403 or 404 if existence must be hidden"]
+    E -->|Yes| F["Execute and return matching result"]
 ```
 
-Sơ đồ là **mẫu quyết định** cho endpoint truy cập tài nguyên; không thay thế quy tắc của từng hệ thống. Ví dụ, nếu việc tiết lộ tài nguyên không an toàn thì tầng kiểm tra “được phép nhìn thấy” phải bao gồm chính sách tenant, quyền sở hữu hoặc ACL trước khi quyết định trả `403`.
+This diagram is a **decision template** for resource-access endpoints; it does not replace system-specific rules. For instance, if revealing a resource is unsafe, the “visible” check must include tenant, ownership, or ACL policies before deciding to return `403`.
 
-Bảng tình huống cho API quản lý dự án:
+Scenario table for a project management API:
 
-| Tình huống | Mã đề xuất | Lý do |
+| Scenario | Recommended code | Rationale |
 |---|---|---|
-| Không có token khi gọi `GET /v1/me` | `401` | Chưa xác thực để biết người gọi là ai |
-| Token hết hạn trên endpoint riêng tư | `401` | Credentials hiện tại không còn hợp lệ |
-| User đã đăng nhập, xem được báo cáo nhưng không có quyền export | `403` | Tài nguyên được nhìn thấy, hành động bị cấm |
-| User thuộc tenant B đoán ID dự án riêng của tenant A | `404` | Không được tiết lộ dự án tenant A có tồn tại |
-| User có quyền truy cập dự án nhưng nhập ID không tồn tại | `404` | Không tìm thấy tài nguyên |
-| User hợp lệ và có đủ quyền cho thao tác | `2xx` phù hợp | Yêu cầu được xử lý thành công |
-| Yêu cầu bị chặn theo chính sách độc lập với việc đăng nhập | Thường `403` | Xác thực bổ sung không thay đổi quyết định từ chối |
+| No token when calling `GET /v1/me` | `401` | Unauthenticated; caller identity unknown |
+| Expired token on private endpoint | `401` | Current credentials are no longer valid |
+| Logged-in user can view report yet lacks export permission | `403` | Resource is visible; action is forbidden |
+| Tenant B user guesses private project ID of Tenant A | `404` | Must not disclose Tenant A's project exists |
+| User with project access enters nonexistent ID | `404` | Resource not found |
+| Valid user with sufficient permissions for action | Appropriate `2xx` | Request processed successfully |
+| Request blocked by policy independent of login | Typically `403` | Additional authentication will not alter refusal |
 
-**Quy tắc thực tế:** Trả cùng mã, header và cấu trúc lỗi cho các trường hợp mà chính sách bảo mật yêu cầu người gọi **không được phân biệt**. Việc khác biệt ở thời gian phản hồi, nội dung `message`, tiêu đề lỗi hoặc hành vi cache cũng có thể làm lộ thông tin nếu kẻ tấn công đo lặp nhiều lần.
+**Practical rule:** Return identical status codes, headers, and error structures across cases that security policy requires callers **not to distinguish**. Differences in response timing, `message` text, error titles, or caching behavior can also leak information under repeated probing.
 
-## 6. Thiết kế hợp đồng phản hồi và trải nghiệm phía client
+## 6. Designing the response contract and client-side experience
 
-Mã HTTP cho client biết **nhóm hành động** cần thực hiện; mã lỗi ứng dụng ổn định giúp phân biệt chi tiết có ích khi không làm lộ thông tin. Một hợp đồng có thể dùng cấu trúc chung:
+HTTP status tells the client the **action category** needed; a stable application error code clarifies useful details without leaking data. A contract may use a shared structure:
 
 ```json
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSION",
-    "message": "Bạn không có quyền thực hiện thao tác này.",
+    "message": "You do not have permission to perform this action.",
     "requestId": "req_b28"
   }
 }
 ```
 
-Trong đó:
+Where:
 
-- HTTP status là tín hiệu chuẩn cho proxy, SDK, ứng dụng web/mobile và hệ thống giám sát.
-- `error.code` là mã máy đọc được, nên ổn định và được tài liệu hóa; không phụ thuộc vào ngôn ngữ hiển thị.
-- `error.message` ngắn gọn, an toàn để hiển thị; client có thể dịch/biên soạn lại theo ngữ cảnh.
-- `requestId` hỗ trợ đối chiếu log, giúp nhóm vận hành tìm nguyên nhân nội bộ mà không cần tiết lộ chi tiết ra bên ngoài.
+- HTTP status is the standard signal for proxies, SDKs, web/mobile apps, and monitoring systems.
+- `error.code` is machine-readable, should be stable and documented, and independent of display language.
+- `error.message` is concise and safe to show; clients can translate or rewrite it contextually.
+- `requestId` aids log correlation, letting operations investigate internal causes without exposing details externally.
 
-Không trả `200 OK` với một payload `{"success": false, "reason": "forbidden"}` cho trường hợp truy cập thất bại: client, cache, middleware và giám sát có thể hiểu nhầm là thành công.
+Never return `200 OK` with a payload like `{"success": false, "reason": "forbidden"}` on access failure: clients, caches, middleware, and monitoring can misinterpret it as success.
 
-### Bảng ánh xạ trạng thái sang hành vi người dùng
+### Status-to-user-behavior mapping table
 
-| HTTP | Trải nghiệm dành cho người dùng | Xử lý của SDK/client tự động | Cần tránh |
+| HTTP | User-facing experience | Automatic SDK/client handling | What to avoid |
 |---|---|---|---|
-| `401` | Yêu cầu đăng nhập lại hoặc báo phiên hết hạn; giữ thao tác đang làm khi an toàn | Có thể refresh token một lần; nếu thất bại thì báo lỗi xác thực | Lặp refresh vô hạn; mặc định hiển thị “Bạn không có quyền” |
-| `403` | “Bạn không có quyền thực hiện thao tác này”; gợi ý xin quyền nếu hợp lệ | Dừng thử lại cùng credentials; báo quyền/scope thiếu khi được phép | Chuyển người dùng về màn hình đăng nhập không cần thiết |
-| `404` | “Không tìm thấy hoặc không thể truy cập tài nguyên”; gợi ý về danh sách | Coi tài nguyên không khả dụng đối với người gọi; kiểm tra URI hoặc luồng đồng bộ | Xác nhận “tài nguyên tồn tại nhưng bị ẩn” |
+| `401` | Prompt re-login or report expired session; preserve in-progress work safely | May refresh token once; if refresh fails, raise auth error | Infinite refresh loops; defaulting to “You lack permission” |
+| `403` | “You do not have permission for this action”; suggest requesting access if valid | Stop retrying with same credentials; surface missing permission/scope if allowed | Sending user back to login screen unnecessarily |
+| `404` | “Resource not found or inaccessible”; suggest returning to list | Treat resource as unavailable to caller; check URI or sync flow | Confirming “resource exists yet is hidden” |
 
-Trong giao diện web, phân biệt lỗi của **toàn trang** (truy cập đường dẫn sâu) với lỗi của **một hành động** (nhấn “Xuất báo cáo” trên trang đang xem). Với lỗi hành động `403`, nên giữ lại dữ liệu/trạng thái trang đang hợp lệ và hiển thị thông báo cạnh thao tác. Với `401`, giữ nội dung chưa gửi hoặc thông tin điều hướng nếu không gây lộ dữ liệu sau đăng xuất.
+In web UIs, distinguish **full-page errors** (navigating to a deep link) from **action errors** (clicking “Export report” on an open page). For a `403` action error, keep the valid page state/data and display the notice near the action. For `401`, preserve unsent input or navigation state only if doing so does not leak data across logouts.
 
-Đối với API dùng token, luồng xử lý đơn giản có thể mô tả như sau:
+For token-based APIs, a simple handling flow looks like:
 
 ```text
-Gửi yêu cầu với access token
-  ├─ 2xx       → dùng dữ liệu
-  ├─ 401       → nếu có cơ chế refresh và chưa thử: refresh rồi thử lại một lần
-  │              nếu không thành công: yêu cầu đăng nhập/xác thực lại
-  ├─ 403       → thông báo thiếu quyền, không tự lặp yêu cầu cùng credentials
-  └─ 404       → hiển thị tài nguyên không khả dụng theo chính sách visibility
+Send request with access token
+  ├─ 2xx       → consume data
+  ├─ 401       → if refresh available and not yet tried: refresh and retry once
+  │              if unsuccessful: prompt login/re-authentication
+  ├─ 403       → report missing permission, do not auto-retry with same credentials
+  └─ 404       → show resource unavailable per visibility policy
 ```
 
-Client không nên tự chuyển `404` thành `403` bằng cách gọi thêm một endpoint “kiểm tra tài nguyên tồn tại không”; cách đó có thể phá vỡ chính sách che giấu dữ liệu.
+Clients should not attempt to turn `404` into `403` by calling another “check if resource exists” endpoint; doing so defeats data-hiding policies.
 
-## 7. Ví dụ triển khai backend: tách visibility khỏi permission
+## 7. Backend implementation example: separating visibility from permission
 
-Giả sử endpoint `GET /v1/documents/:id/download` yêu cầu đăng nhập. Người dùng có thể được phép **nhìn thấy thông tin tài liệu** nhưng thiếu quyền tải file. Ngược lại, nếu tài liệu thuộc tenant khác thì ngay cả việc biết nó tồn tại cũng bị cấm.
+Suppose `GET /v1/documents/:id/download` requires login. A user may be permitted to **see document metadata** yet lack permission to download the file. Conversely, if the document belongs to another tenant, even knowing it exists is forbidden.
 
-Đây là mã giả minh họa thứ tự kiểm tra, không phụ thuộc framework:
+This pseudocode illustrates check ordering, framework-agnostic:
 
 ```javascript
 async function downloadDocument(request) {
@@ -260,7 +260,7 @@ async function downloadDocument(request) {
     });
   }
 
-  // Phương thức truy vấn đã ràng buộc tenant và visibility của principal.
+  // Query method constrains both tenant and visibility for the principal.
   const document = await documentStore.findVisibleTo({
     documentId: request.params.id,
     tenantId: principal.tenantId,
@@ -268,7 +268,7 @@ async function downloadDocument(request) {
   });
 
   if (!document) {
-    // Không phân biệt ID sai với tài liệu thuộc tenant khác.
+    // Do not distinguish invalid ID from document belonging to another tenant.
     return response(404, {
       headers: { "Cache-Control": "no-store" },
       body: errorBody("RESOURCE_NOT_FOUND")
@@ -286,59 +286,59 @@ async function downloadDocument(request) {
 }
 ```
 
-`findVisibleTo` phải kiểm tra theo **danh tính từ thông tin xác thực đáng tin cậy**, không dựa vào `tenantId` hay `userId` do client tự khai trong query/body. Endpoint cần phòng chống **IDOR/BOLA** (truy cập trái phép đối tượng qua ID): không thể chỉ kiểm tra “người dùng đã đăng nhập” rồi đọc bản ghi theo ID.
+`findVisibleTo` must enforce checks using the **identity from trusted authentication credentials**, never trusting a `tenantId` or `userId` supplied directly in query/body parameters. Endpoints must prevent **IDOR/BOLA** (unauthorized object access via ID): never verify only “user is logged in” and then fetch records solely by ID.
 
-Nếu hành động bị cấm đồng thời phải ẩn cả sự tồn tại tài nguyên, backend cần trả `404` tại nhánh chính sách tương ứng. Chính sách này nên được áp dụng nhất quán ở danh sách, truy cập trực tiếp, tìm kiếm, liên kết chia sẻ và endpoint metadata để tránh lộ sự tồn tại qua đường khác.
+If a forbidden action must also conceal the resource's existence, the backend must return `404` in that policy branch. Apply this visibility policy consistently across list views, direct lookups, search, share links, and metadata endpoints so existence never leaks via side channels.
 
-## 8. Metadata HTTP và các rủi ro khi tích hợp
+## 8. HTTP metadata and integration risks
 
-Mã trạng thái là phần nổi; **header và cache policy** quyết định nhiều hành vi thực tế:
+Status codes are just the surface; **headers and cache policies** dictate much of real-world behavior:
 
-**`WWW-Authenticate`.** Với phản hồi `401`, cung cấp challenge phù hợp. Nếu hệ thống có nhiều cơ chế xác thực, tài liệu cần chỉ rõ cơ chế nào chấp nhận ở mỗi endpoint. Nếu dùng OAuth Bearer, có thể dùng `invalid_token` khi token không hợp lệ và `insufficient_scope` với `403` khi an toàn để công khai.
+**`WWW-Authenticate`.** For `401` responses, provide an appropriate challenge. If a system supports multiple authentication mechanisms, document which schemes each endpoint accepts. With OAuth Bearer, `invalid_token` can be used for invalid tokens and `insufficient_scope` on `403` when safe to disclose.
 
-**`Cache-Control`.** `404` có thể được cache theo cơ chế HTTP nếu không bị giới hạn, nên một `404` phụ thuộc quyền của người gọi có nguy cơ trở thành kết quả sai cho người dùng khác hoặc tồn tại quá lâu sau khi quyền thay đổi. Với thông tin truy cập nhạy cảm, đặt chính sách rõ ràng như `Cache-Control: no-store`; chỉ dùng caching có phân tách người dùng/tenant khi đã đánh giá đúng cache key và shared cache.
+**`Cache-Control`.** `404` can be cached under HTTP rules unless restricted, risking a permission-dependent `404` being served erroneously to another user or persisting too long after permissions change. For sensitive access outcomes, set clear policies such as `Cache-Control: no-store`; use per-user/per-tenant caching only after carefully validating cache keys and shared caches.
 
-**Thông tin phục vụ vận hành.** Ghi log nội bộ có cấu trúc gồm `requestId`, endpoint, quyết định xác thực/phân quyền, kết quả kiểm tra visibility và mã HTTP. Không ghi nguyên token, session secret hoặc dữ liệu nhạy cảm. Có thể quan sát số lượng `401` tăng sau khi token hết hạn hàng loạt, `403` tăng sau thay đổi vai trò, hoặc `404` tăng do URL sai; nhưng không suy luận rằng mọi `404` đều là dữ liệu không tồn tại.
+**Operational telemetry.** Emit structured internal logs containing `requestId`, endpoint, authentication/authorization decision, visibility check result, and HTTP code. Never log raw tokens, session secrets, or sensitive data. Spikes in `401` can signal mass token expiration, `403` spikes can follow role changes, and `404` spikes can indicate broken URLs—yet never assume every `404` represents nonexistent data.
 
-**Độ tin cậy và an toàn.** Không tự retry hàng loạt lỗi `403`/`404` như lỗi mạng tạm thời. Giới hạn truy cập, phát hiện dò ID và bảo đảm chính sách che giấu nhất quán trên API gateway, backend và các dịch vụ phía sau. Không để API gateway trả `403` còn backend trả `404` cho cùng một tài nguyên cần che giấu mà không có chủ đích thiết kế.
+**Reliability and safety.** Never mass-retry `403`/`404` errors as if they were transient network faults. Apply rate limits, detect ID enumeration, and keep concealment policies consistent across API gateway, backend, and downstream services. Never let an API gateway return `403` while the backend returns `404` for the same hidden resource unintentionally.
 
-**Phiên bản hợp đồng.** SDK có thể rẽ nhánh theo mã `401`/`403`/`404`, nên thay đổi từ `403` sang `404` có thể ảnh hưởng giao diện, luồng hỗ trợ và tự động hóa. Khi đổi visibility policy, cập nhật tài liệu endpoint, kiểm thử tích hợp và đánh giá tương thích với client hiện có.
+**Contract versioning.** SDKs may branch on `401`/`403`/`404`, so changing `403` to `404` can break UI flows, support workflows, and automation. When changing visibility policy, update endpoint documentation, run integration tests, and assess compatibility with existing clients.
 
-## 9. Kiểm thử các trường hợp biên
+## 9. Testing edge cases
 
-Đừng chỉ kiểm tra payload của ca thành công. Một bộ kiểm thử hợp đồng cho endpoint riêng tư nên bao gồm:
+Do not test only happy-path payloads. A contract test suite for private endpoints should cover:
 
-| Ca kiểm thử | Điều kiện đầu vào | Kết quả cần xác minh |
+| Test case | Input conditions | Verification expected |
 |---|---|---|
-| A. Thiếu xác thực | Endpoint cần token, request không có `Authorization` | `401`, có `WWW-Authenticate` phù hợp |
-| B. Token hết hạn | Access token hết hiệu lực | `401`; client có chính sách refresh đúng và không lặp vô hạn |
-| C. Thiếu quyền thao tác | Danh tính hợp lệ, thấy được tài liệu nhưng không được tải | `403` với mã lỗi an toàn; không chuyển sang màn hình đăng nhập |
-| D. Không tồn tại | ID không có bản ghi | `404` và body trung tính |
-| E. Không được thấy | ID có thật nhưng thuộc tenant khác hoặc nằm ngoài visibility | `404` có bề mặt phản hồi tương đương ca D |
-| F. Đủ quyền | Danh tính hợp lệ, tài nguyên nhìn thấy được, thao tác được phép | `2xx` phù hợp và dữ liệu đúng tenant |
-| G. Truy cập từ cache | Người dùng A và B truy cập cùng URI có quyền khác nhau | Không tái sử dụng trái phép phản hồi có thông tin nhạy cảm |
-| H. Quyền vừa đổi | Quyền vừa được cấp hoặc thu hồi | Trạng thái phản ánh chính sách mới theo thời hạn hiệu lực đã định |
+| A. Unauthenticated | Protected endpoint, request lacks `Authorization` | `401`, with appropriate `WWW-Authenticate` |
+| B. Expired token | Access token past expiration | `401`; client refreshes cleanly without infinite loops |
+| C. Missing action permission | Valid identity, document visible, download forbidden | `403` with safe error code; no redirect to login screen |
+| D. Nonexistent | ID has no record | `404` with neutral body |
+| E. Not visible | Real ID belonging to another tenant or outside visibility | `404` with response surface matching Case D |
+| F. Authorized | Valid identity, resource visible, action allowed | Matching `2xx` and tenant-scoped data |
+| G. Cached access | Users A and B access same URI with different permissions | No unauthorized reuse of sensitive cached responses |
+| H. Permission changed | Permission just granted or revoked | State reflects updated policy within defined validity window |
 
-Trong ca D và E, kiểm tra sự tương đương ở **mã trạng thái, cấu trúc JSON, header công khai, liên kết và hành vi UI**. Nếu rủi ro dò tìm cao, cần xem cả sai khác thời gian phản hồi và cơ chế chống dò quét. Log nội bộ vẫn được phép phân biệt nguyên nhân để xử lý sự cố.
+In Cases D and E, verify equivalence across **status code, JSON structure, public headers, links, and UI behavior**. Where enumeration risk is high, also check timing differences and anti-enumeration controls. Internal logs are still allowed to distinguish the root cause for troubleshooting.
 
-## 10. Những nhầm lẫn dễ tạo lỗi thiết kế
+## 10. Mistakes that easily introduce design bugs
 
-- **Dùng `401` cho mọi lỗi thiếu quyền:** làm client cố đăng nhập lại dù token hoàn toàn hợp lệ. Hãy dành `401` cho yêu cầu cần xác thực hợp lệ.
-- **Dùng `403` cho ID tài nguyên riêng tư của người khác:** có thể xác nhận sự tồn tại của đối tượng. Đánh giá chính sách visibility và cân nhắc `404`.
-- **Dùng `404` cho mọi lỗi phân quyền:** khiến người dùng không biết có thể xin quyền thao tác trên đối tượng mà họ được phép nhìn thấy. Khi được phép tiết lộ, `403` cho trải nghiệm rõ ràng hơn.
-- **Cho body lỗi kể chuyện nội bộ:** ví dụ “Dự án p_204 tồn tại nhưng bạn thuộc tenant B” làm mất tác dụng che giấu của `404`.
-- **Quên `WWW-Authenticate` khi trả `401`:** client và công cụ tích hợp thiếu challenge để hiểu cơ chế xác thực.
-- **Cho cache lưu `404` phụ thuộc người dùng:** có thể gây lỗi sau thay đổi quyền hoặc chia sẻ sai kết quả qua các principal.
-- **Đánh đồng lỗi HTTP với lỗi giao diện:** `401` không tự động buộc mọi ứng dụng mở trang login; `404` cũng không nhất thiết có nghĩa dữ liệu đã bị xóa. UI diễn giải theo hợp đồng API và mức thông tin được phép công bố.
+- **Using `401` for all permission errors:** forces clients to re-authenticate even with a valid token. Reserve `401` for missing/invalid authentication.
+- **Using `403` for private resource IDs belonging to others:** confirms the object exists. Review visibility policy and consider `404`.
+- **Using `404` for all authorization errors:** leaves users unaware they could request access to an object they are permitted to see. When disclosure is allowed, `403` gives a clearer experience.
+- **Letting error bodies narrate internals:** e.g., “Project p_204 exists, but you belong to tenant B” defeats `404` concealment.
+- **Forgetting `WWW-Authenticate` on `401`:** deprives clients and tools of the challenge describing the authentication scheme.
+- **Allowing caches to store user-dependent `404`s:** causes stale errors after permission grants or cross-principal leakage.
+- **Equating HTTP errors directly with UI screens:** `401` does not automatically compel every app to open a login page; `404` does not necessarily mean data was deleted. UIs interpret statuses per API contract and permitted disclosure level.
 
-## 11. Nguyên tắc áp dụng vào thiết kế API
+## 11. Applying these principles to API design
 
-Một hợp đồng API tốt cần nói rõ, theo từng endpoint hoặc nhóm tài nguyên: điều kiện xác thực; khi nào trả `401` và challenge đi kèm; điều kiện cấp quyền dẫn đến `403`; và quy tắc **ẩn sự tồn tại** dẫn đến `404`. Các mã lỗi máy đọc được, hướng xử lý của client và chính sách cache cần nhất quán trên các phiên bản API.
+A well-crafted API contract states clearly, per endpoint or resource group: authentication requirements; when `401` and its challenge are returned; authorization conditions leading to `403`; and **existence-hiding rules** leading to `404`. Machine-readable error codes, client guidance, and cache policies should remain consistent across API versions.
 
-Khi thiết kế một luồng truy cập, đặt ba câu hỏi theo thứ tự: **(1) đã xác thực hợp lệ chưa, (2) có được biết tài nguyên tồn tại không, (3) có được thực hiện thao tác không?**. Cách tách này giúp client đưa người dùng đến đúng hành động, backend giới hạn tiết lộ dữ liệu, đồng thời giữ hợp đồng HTTP rõ ràng cho các hệ thống tích hợp.
+When designing an access flow, ask three questions in order: **(1) Is authentication valid, (2) Is the resource allowed to be seen, (3) Is the action permitted?** Separating these keeps user guidance accurate, limits data exposure on the backend, and maintains a crisp HTTP contract for integrating systems.
 
-### Tài liệu chuẩn để đối chiếu
+### Standards for cross-reference
 
-- **RFC 9110 – HTTP Semantics**, các mục 15.5.2 (401), 15.5.4 (403), 15.5.5 (404) và 11.6 (HTTP Authentication): https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 6750 – OAuth 2.0 Bearer Token Usage**, mục 3 (`WWW-Authenticate` và các lỗi `invalid_token`, `insufficient_scope`): https://www.rfc-editor.org/rfc/rfc6750
-- **RFC 9111 – HTTP Caching** (quy tắc cache và shared cache): https://www.rfc-editor.org/rfc/rfc9111
+- **RFC 9110 – HTTP Semantics**, Sections 15.5.2 (401), 15.5.4 (403), 15.5.5 (404), and 11.6 (HTTP Authentication): https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 6750 – OAuth 2.0 Bearer Token Usage**, Section 3 (`WWW-Authenticate` and `invalid_token`, `insufficient_scope` errors): https://www.rfc-editor.org/rfc/rfc6750
+- **RFC 9111 – HTTP Caching** (caching and shared cache rules): https://www.rfc-editor.org/rfc/rfc9111

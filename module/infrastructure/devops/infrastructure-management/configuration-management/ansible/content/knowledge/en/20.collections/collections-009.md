@@ -1,70 +1,70 @@
-# Đóng gói, phát hành và quản lý phiên bản collection nội bộ
+# Packaging, Publishing, and Versioning Internal Collections
 
-Trong Ansible, một tổ chức thường có nhiều đội cùng vận hành máy chủ, dịch vụ và môi trường. Khi mỗi đội tự sao chép playbook, role hoặc module vào dự án riêng, các bản sửa lỗi dễ bị phân tán, cách cấu hình thiếu nhất quán và việc truy vết phiên bản đang chạy trở nên khó khăn.
+In Ansible, an organization often has multiple teams operating servers, services, and environments. When each team copies playbooks, roles, or modules into separate repositories, bug fixes become fragmented, configurations lose consistency, and tracking which versions are running becomes difficult.
 
-**Collection nội bộ** giúp đóng gói một bộ năng lực Ansible dưới một tên thống nhất, chẳng hạn `acme.platform`, rồi phân phối tới các dự án sử dụng. Cùng một collection có thể chứa **roles, modules, plugins, playbooks, tài liệu và bài kiểm thử**. Đội hạ tầng có thể phát hành phiên bản mới theo quy trình kiểm soát, còn đội sử dụng chủ động chọn phiên bản đã được kiểm thử.
+An **internal collection** packages a set of Ansible capabilities under a unified name, such as `acme.platform`, and distributes them to consuming projects. A single collection can contain **roles, modules, plugins, playbooks, documentation, and tests**. The infrastructure team can release new versions through a controlled process, while consuming teams actively select tested versions.
 
-Bài học thuộc chương **Collections**, tập trung vào vòng đời của một collection nội bộ:
+This lesson belongs to the **Collections** chapter, focusing on the lifecycle of an internal collection:
 
 ```mermaid
 flowchart LR
-    A["Phát triển và kiểm thử"] --> B["Cập nhật phiên bản"]
-    B --> C["Build gói .tar.gz"]
-    C --> D["Kiểm thử gói đã build"]
-    D --> E["Phát hành lên Hub nội bộ"]
-    E --> F["Dự án cài bản được chốt"]
-    F --> G["Triển khai và theo dõi"]
-    G --> H["Sửa lỗi / phát hành bản tiếp theo"]
+    A["Develop and test"] --> B["Bump version"]
+    B --> C["Build .tar.gz package"]
+    C --> D["Test built package"]
+    D --> E["Publish to internal Hub"]
+    E --> F["Projects install pinned version"]
+    F --> G["Deploy and monitor"]
+    G --> H["Fix bugs / release next version"]
     H --> A
 ```
 
-Sau bài học, bạn có thể tạo metadata hợp lệ, build gói collection, đưa gói vào kho riêng có kiểm soát, quản lý tương thích và dependency, khóa phiên bản ở dự án tiêu thụ, đồng thời lập kế hoạch nâng cấp hoặc quay về bản đã chạy ổn định.
+After this lesson, you will be able to create valid metadata, build collection packages, publish them to a controlled private repository, manage compatibility and dependencies, pin versions in consuming projects, and plan upgrades or rollbacks to known stable releases.
 
-## 1. Collection khác role và playbook như thế nào?
+## 1. How Does a Collection Differ from a Role and a Playbook?
 
-Một **playbook** mô tả quy trình thực thi trên tập host. **Role** tổ chức các tác vụ và tài nguyên liên quan đến một trách nhiệm. **Collection** là đơn vị đóng gói và phân phối, có thể chứa nhiều role và nhiều loại plugin.
+A **playbook** describes the execution workflow across a set of hosts. A **role** organizes tasks and resources related to a single responsibility. A **collection** is a packaging and distribution unit that can contain multiple roles and multiple types of plugins.
 
-| Thành phần | Phạm vi chính | Ví dụ |
+| Component | Primary Scope | Example |
 | --- | --- | --- |
-| Playbook | Điều phối các bước trên inventory | Triển khai web rồi chạy hậu kiểm |
-| Role | Đóng gói cấu hình theo nhiệm vụ | Thiết lập Nginx hoặc baseline hệ điều hành |
-| Collection | Phân phối nhóm role, plugin và tài liệu cùng phiên bản | `acme.platform` phiên bản `1.3.0` |
-| Galaxy / Automation Hub | Kho tiếp nhận và phục vụ gói collection | Kho nội bộ chỉ cho phép nhóm được cấp quyền tải và cài |
+| Playbook | Orchestrates steps across an inventory | Deploy web tier then run post-checks |
+| Role | Packages configuration by responsibility | Set up Nginx or OS baseline |
+| Collection | Distributes groups of roles, plugins, and docs under one version | `acme.platform` version `1.3.0` |
+| Galaxy / Automation Hub | Repository receiving and serving collection packages | Internal repository allowing only authorized groups to pull and install |
 
-Trong playbook, tài nguyên của collection thường được gọi bằng **FQCN** (*Fully Qualified Collection Name*):
+In playbooks, collection resources are typically called by **FQCN** (*Fully Qualified Collection Name*):
 
 - Role: `acme.platform.os_baseline`.
 - Module: `acme.platform.validate_config`.
-- Module tích hợp sẵn: `ansible.builtin.template`.
+- Built-in module: `ansible.builtin.template`.
 
-Việc dùng FQCN giúp xác định rõ nguồn gốc module/role, nhất là khi có nhiều collection cùng chứa tên plugin tương tự.
+Using FQCNs clearly identifies the source of a module or role, especially when multiple collections contain similarly named plugins.
 
-**Tình huống sử dụng:** đội hạ tầng phát triển role `os_baseline` và module kiểm tra cấu hình. Thay vì copy mã vào từng dự án, họ phát hành `acme.platform`. Các dự án tự động hóa cấu hình máy chủ Linux có thể cài một bản xác định của collection, sau đó dùng cùng API biến, cùng cách cấu hình và cùng quy trình cập nhật.
+**Usage scenario:** the infrastructure team develops an `os_baseline` role and a configuration validation module. Instead of copying code into every project, they publish `acme.platform`. Linux server automation projects can install a specific version of the collection and share the same variable API, configuration style, and update workflow.
 
-## 2. Thiết kế namespace, tên và cấu trúc repository
+## 2. Designing Namespace, Name, and Repository Structure
 
-Tên collection có dạng:
+Collection names follow the pattern:
 
 ```text
 <namespace>.<collection_name>
 ```
 
-Với ví dụ `acme.platform`:
+For `acme.platform`:
 
-- `acme`: namespace xác định đơn vị sở hữu trong Hub hoặc Galaxy.
-- `platform`: tên collection thể hiện nhóm năng lực cung cấp.
-- `acme.platform`: định danh để tìm và cài collection.
-- `1.3.0`: phiên bản độc lập của collection, không nhất thiết trùng phiên bản Ansible Core.
+- `acme`: namespace identifying the owner in Hub or Galaxy.
+- `platform`: collection name representing the group of capabilities provided.
+- `acme.platform`: identifier used to search for and install the collection.
+- `1.3.0`: independent version of the collection, not necessarily matching the Ansible Core version.
 
-Quy ước dễ quản lý là sử dụng tên viết thường, ngắn gọn, có ý nghĩa và nhất quán giữa repository, metadata, pipeline CI và tài liệu tiêu thụ. Khi dùng kho riêng, namespace phải được cấp quyền cho đội phát hành.
+A maintainable convention is to use lowercase, concise, meaningful names that remain consistent across repositories, metadata, CI pipelines, and consumer documentation. When using a private repository, the publishing team must hold permissions for that namespace.
 
-Bạn có thể khởi tạo bộ khung bằng công cụ Ansible Galaxy:
+You can initialize the skeleton with the Ansible Galaxy tool:
 
 ```bash
 ansible-galaxy collection init acme.platform
 ```
 
-Lệnh này tạo cấu trúc collection cơ bản. Sau khi bổ sung các phần thực sự cần, một repository có thể có dạng:
+This creates a basic collection structure. After adding the components actually needed, a repository can look like:
 
 ```text
 acme/
@@ -86,15 +86,15 @@ acme/
     └── tests/
 ```
 
-**Thư mục gốc collection** là nơi chứa `galaxy.yml`. Khi build, hãy chỉ đến thư mục gốc đó. `plugins/modules` chứa module tùy chỉnh nếu collection cần; một collection chỉ có role vẫn hợp lệ. `README.md` được dùng trong metadata để người tiêu thụ biết cách cài và sử dụng.
+The **collection root directory** is where `galaxy.yml` resides. When building, point to that root directory. `plugins/modules` holds custom modules if the collection needs them; a role-only collection is still valid. `README.md` is referenced in metadata so consumers know how to install and use the collection.
 
-Các thư mục `tests`, `docs` và `CHANGELOG.md` phục vụ việc kiểm tra và theo dõi thay đổi. Không bắt buộc phải triển khai module tùy chỉnh chỉ để sử dụng collection: có thể bắt đầu bằng một hoặc vài role đã có giá trị tái sử dụng.
+`tests`, `docs`, and `CHANGELOG.md` support verification and change tracking. You do not have to implement custom modules just to adopt collections: you can start with one or more reusable roles.
 
-## 3. Khai báo metadata với `galaxy.yml`
+## 3. Declaring Metadata with `galaxy.yml`
 
-`galaxy.yml` là metadata chính để công cụ build biết **tên, phiên bản, thông tin phát hành và các phụ thuộc collection**.
+`galaxy.yml` is the primary metadata telling the build tool the **name, version, release details, and collection dependencies**.
 
-Ví dụ `acme/platform/galaxy.yml`:
+Example `acme/platform/galaxy.yml`:
 
 ```yaml
 ---
@@ -105,7 +105,7 @@ version: 1.3.0
 readme: README.md
 authors:
   - Infrastructure Team
-description: Các role và plugin chuẩn hóa cấu hình hạ tầng nội bộ
+description: Roles and plugins standardizing internal infrastructure configuration
 license:
   - MIT
 tags:
@@ -122,52 +122,52 @@ build_ignore:
   - dist
 ```
 
-**Giải thích các trường quan trọng:**
+**Explanation of key fields:**
 
-| Trường | Tác dụng | Lưu ý |
+| Field | Purpose | Notes |
 | --- | --- | --- |
-| `namespace`, `name` | Tạo định danh `acme.platform` | Phải khớp định danh được đăng ký/quản lý trong Hub |
-| `version` | Xác định phiên bản gói phát hành | Mỗi lần phát hành nên dùng phiên bản mới |
-| `readme` | Trỏ tới tệp hướng dẫn người dùng | Tệp phải tồn tại trong dự án |
-| `authors`, `description`, `tags` | Giúp tìm, nhận diện và quản trị gói | Dùng thông tin thật của tổ chức |
-| `license` | Khai báo giấy phép của nội dung | Ví dụ dùng `MIT` để minh họa; thay bằng giấy phép được tổ chức cho phép |
-| `dependencies` | Khai báo collection khác mà gói phụ thuộc | Dùng ràng buộc phiên bản tương thích |
-| `build_ignore` | Loại đường dẫn không cần đưa vào gói | Tránh đưa file tạm, repo Git hoặc dữ liệu nội bộ không dùng khi chạy |
+| `namespace`, `name` | Forms the `acme.platform` identifier | Must match the identifier registered/governed in the Hub |
+| `version` | Specifies the release package version | Each release should use a new version |
+| `readme` | Points to the user guide file | The file must exist in the project |
+| `authors`, `description`, `tags` | Helps search, identify, and govern the package | Use real organizational details |
+| `license` | Declares the content license | `MIT` is used for illustration; replace with an organization-approved license |
+| `dependencies` | Declares other collections this package depends on | Use compatible version constraints |
+| `build_ignore` | Excludes paths not needed in the built package | Prevents bundling temp files, Git repos, or non-runtime internal data |
 
-Tệp này là metadata của **collection**. Không nhầm `dependencies` trong `galaxy.yml` với `dependencies` trong `roles/<role>/meta/main.yml`:
+This file is **collection** metadata. Do not confuse `dependencies` in `galaxy.yml` with `dependencies` in `roles/<role>/meta/main.yml`:
 
-- `galaxy.yml.dependencies` chỉ ra **collection khác** cần có khi tiêu thụ gói.
-- `roles/<role>/meta/main.yml.dependencies` chỉ ra **role phải được thực thi trước role hiện tại**.
+- `galaxy.yml.dependencies` specifies **other collections** required when consuming the package.
+- `roles/<role>/meta/main.yml.dependencies` specifies **roles that must execute before the current role**.
 
-Collection và role giải quyết hai tầng phụ thuộc khác nhau: phân phối thành phần và thứ tự thực thi tác vụ.
+Collections and roles handle two separate dependency layers: component distribution and task execution ordering.
 
-### 3.1. Khai báo phụ thuộc vào collection bên ngoài
+### 3.1. Declaring Dependencies on External Collections
 
-Nếu `acme.platform` thực sự sử dụng plugin hoặc module của `ansible.posix`, bạn có thể khai báo:
+If `acme.platform` actually uses plugins or modules from `ansible.posix`, declare:
 
 ```yaml
 dependencies:
   ansible.posix: ">=1.5.0,<2.0.0"
 ```
 
-Dãy phiên bản trên chỉ là **ví dụ về ràng buộc**: cần đối chiếu với phiên bản collection và Ansible Core đã kiểm thử trong tổ chức. Nếu không có dependency ngoài, giữ `dependencies: {}`.
+The version range above is only a **constraint example**: align it with the collection and Ansible Core versions tested in your organization. If there are no external dependencies, keep `dependencies: {}`.
 
-Việc khai báo dependency giúp trình cài collection biết thêm những gói cần giải quyết; nó không bảo đảm mọi nguồn cài đều có phiên bản thỏa điều kiện. Kho nội bộ và pipeline vẫn phải xác nhận các gói phụ thuộc có sẵn và được cho phép.
+Declaring dependencies informs the collection installer of additional packages to resolve; it does not guarantee every install source has a version satisfying the constraints. Internal repositories and pipelines must still ensure dependent packages are available and approved.
 
-### 3.2. Khai báo tương thích Ansible Core
+### 3.2. Declaring Ansible Core Compatibility
 
-Collection còn có thể công bố yêu cầu tương thích trong `meta/runtime.yml`:
+A collection can also declare compatibility requirements in `meta/runtime.yml`:
 
 ```yaml
 ---
 requires_ansible: ">=2.16.0"
 ```
 
-Ví dụ này chỉ phù hợp khi các bài kiểm thử của tổ chức xác nhận hỗ trợ Ansible Core 2.16 trở lên. Trước mỗi lần phát hành, cần cân nhắc phiên bản controller thực tế và khả năng tương thích của các plugin. **Không dùng số phiên bản tối thiểu chỉ vì môi trường phát triển đang chạy được**; hãy đặt giới hạn dựa trên hỗ trợ và kiểm thử thực tế.
+This example is appropriate only when organizational tests confirm support for Ansible Core 2.16 and above. Before each release, consider actual controller versions and plugin compatibility. **Do not pick a minimum version merely because it runs on a developer laptop**; set bounds based on actual support and testing.
 
-## 4. Tạo role tối giản có thể kiểm thử độc lập
+## 4. Creating a Minimal, Independently Testable Role
 
-Để minh họa vòng đời đóng gói, ta tạo một role chỉ kiểm tra tham số rồi in thông báo, không thay đổi trạng thái máy. Trong dự án thật, nội dung role có thể gồm `package`, `template`, `service` và các handler phù hợp.
+To illustrate the packaging lifecycle, we create a role that validates a parameter and prints a message without changing machine state. In real projects, role content may include `package`, `template`, `service`, and appropriate handlers.
 
 **`roles/os_baseline/defaults/main.yml`**
 
@@ -180,121 +180,121 @@ baseline_profile: standard
 
 ```yaml
 ---
-- name: Kiểm tra profile cấu hình nền
+- name: Validate baseline configuration profile
   ansible.builtin.assert:
     that:
       - baseline_profile is string
       - baseline_profile | length > 0
-    fail_msg: "baseline_profile phải là một chuỗi không rỗng"
+    fail_msg: "baseline_profile must be a non-empty string"
 
-- name: Công bố profile dự kiến
+- name: Announce target profile
   ansible.builtin.debug:
-    msg: "Áp dụng chuẩn nền với profile {{ baseline_profile }}"
+    msg: "Applying baseline with profile {{ baseline_profile }}"
 ```
 
-Role này có hai đặc điểm quan trọng cho một collection dùng chung:
+This role exhibits two important qualities for a shared collection:
 
-1. Đầu vào `baseline_profile` có giá trị mặc định rõ ràng; người gọi có thể truyền giá trị khác.
-2. Tham số được kiểm tra trước khi sử dụng; nếu sai, lỗi có thông điệp cụ thể.
+1. The `baseline_profile` input has a clear default; callers can override it.
+2. Parameters are validated before use; invalid inputs produce a specific error message.
 
-Sau khi cài collection, một dự án có thể gọi role qua FQCN:
+After installing the collection, a project can call the role via FQCN:
 
-**`verify.yml` của dự án tiêu thụ**
+**`verify.yml` in a consuming project**
 
 ```yaml
 ---
-- name: Kiểm tra role trong collection
+- name: Verify role inside collection
   hosts: localhost
   gather_facts: false
 
   tasks:
-    - name: Sử dụng role baseline từ collection
+    - name: Use baseline role from collection
       ansible.builtin.import_role:
         name: acme.platform.os_baseline
       vars:
         baseline_profile: web
 ```
 
-Kết quả chính phải có thông báo `Áp dụng chuẩn nền với profile web`. Khi collection mở rộng thêm module, lookup plugin hoặc filter plugin, hãy cung cấp ví dụ riêng cho từng API trong README.
+The key output must include `Applying baseline with profile web`. As the collection expands with modules, lookup plugins, or filter plugins, provide separate API examples for each in the README.
 
-## 5. Quy ước quản lý phiên bản nội bộ
+## 5. Internal Versioning Conventions
 
-Các collection thường dùng số phiên bản theo dạng **MAJOR.MINOR.PATCH** (*Semantic Versioning*), ví dụ `1.3.2`.
+Collections typically use **MAJOR.MINOR.PATCH** (*Semantic Versioning*), such as `1.3.2`.
 
-| Kiểu cập nhật | Ví dụ | Khi nào dùng |
+| Update Type | Example | When to Use |
 | --- | --- | --- |
-| PATCH | `1.3.0 → 1.3.1` | Sửa lỗi mà vẫn giữ hợp đồng đầu vào/đầu ra tương thích |
-| MINOR | `1.3.0 → 1.4.0` | Bổ sung tính năng tương thích ngược hoặc thêm role/module mới |
-| MAJOR | `1.3.0 → 2.0.0` | Thay đổi có thể làm playbook sử dụng bản cũ không còn hoạt động |
+| PATCH | `1.3.0 → 1.3.1` | Bug fixes preserving compatible input/output contracts |
+| MINOR | `1.3.0 → 1.4.0` | Backward-compatible features or adding new roles/modules |
+| MAJOR | `1.3.0 → 2.0.0` | Changes that can break playbooks using older versions |
 
-Đây là quy ước phát hành mà đội có thể lựa chọn áp dụng, không có nghĩa công cụ Galaxy tự xác định mức tăng cho bạn.
+This is a release convention teams choose to adopt; Galaxy tooling does not automatically decide the version bump for you.
 
-Ví dụ:
+For example:
 
-- Sửa điều kiện `when` gây bỏ sót một bản phân phối Linux, không đổi tên biến public: thường là PATCH.
-- Thêm role `container_runtime` mà không ảnh hưởng role hiện có: thường là MINOR.
-- Đổi biến bắt buộc từ `baseline_profile` thành `baseline_policy` và bỏ tên cũ: thay đổi phá vỡ tương thích, thường là MAJOR.
+- Fixing a `when` condition that skipped a Linux distro without changing public variable names: typically PATCH.
+- Adding a `container_runtime` role without affecting existing roles: typically MINOR.
+- Renaming a required variable from `baseline_profile` to `baseline_policy` and dropping the old name: a breaking change, typically MAJOR.
 
-Mỗi bản phát hành nên đi kèm **CHANGELOG** ghi thay đổi đáng chú ý, sửa lỗi, yêu cầu nâng cấp và những hành vi bị loại bỏ. Ví dụ:
+Each release should include a **CHANGELOG** documenting notable changes, fixes, upgrade requirements, and deprecated behaviors. For example:
 
 ```markdown
 ## 1.3.1
-- Sửa điều kiện chọn gói cho Ubuntu trong role os_baseline.
-- Không thay đổi tên biến hoặc vai trò public.
+- Fixed package selection condition for Ubuntu in the os_baseline role.
+- No changes to public variable or role names.
 
 ## 1.3.0
-- Thêm role os_baseline.
-- Công bố các biến baseline_profile và mô tả cách sử dụng.
+- Added os_baseline role.
+- Documented baseline_profile variables and usage.
 ```
 
-Khi thay đổi đầu vào, tên role hoặc FQCN công khai, hãy xem đây là thay đổi API của collection, không chỉ là thay đổi nội bộ repository.
+When changing inputs, role names, or public FQCNs, treat them as collection API changes rather than purely internal repository edits.
 
-### 5.1. Phân biệt hai loại phiên bản
+### 5.1. Distinguishing Two Kinds of Versions
 
-- **Phiên bản collection:** `1.3.0` khai báo trong `galaxy.yml`, xác định bản artifact được build và phát hành.
-- **Phiên bản Ansible Core:** ví dụ `2.16.x`, là phiên bản engine/controller chạy playbook.
+- **Collection version:** `1.3.0` declared in `galaxy.yml`, identifying the built and released artifact.
+- **Ansible Core version:** for example `2.16.x`, the version of the engine/controller running playbooks.
 
-Một collection `1.3.0` không nhất thiết đòi Ansible Core `1.3.0`. Tương thích Core nên được mô tả riêng qua `meta/runtime.yml` và ma trận thử nghiệm.
+A `1.3.0` collection does not require Ansible Core `1.3.0`. Core compatibility should be documented separately via `meta/runtime.yml` and a test matrix.
 
-## 6. Build collection thành artifact
+## 6. Building a Collection into an Artifact
 
-Trong ví dụ, giả sử repository đang chứa thư mục `acme/platform/` và bạn đang đứng tại thư mục cha chứa `acme/`.
+In this example, assume the repository contains `acme/platform/` and you are in the parent directory containing `acme/`.
 
-Chạy build:
+Run the build:
 
 ```bash
 ansible-galaxy collection build ./acme/platform --output-path ./dist
 ```
 
-Với `namespace: acme`, `name: platform`, `version: 1.3.0`, đầu ra dự kiến:
+With `namespace: acme`, `name: platform`, `version: 1.3.0`, the expected output is:
 
 ```text
 dist/acme-platform-1.3.0.tar.gz
 ```
 
-Đây là **artifact phân phối** của collection. Tệp `.tar.gz` ghi nhận nội dung và metadata để công cụ Ansible Galaxy cài đặt. Bên trong gói có thông tin manifest phục vụ xác định tài nguyên và phiên bản.
+This is the collection's **distribution artifact**. The `.tar.gz` archive packages content and metadata for Ansible Galaxy installation. Inside the archive is manifest data for identifying resources and versions.
 
-### 6.1. Kiểm tra artifact trước khi phát hành
+### 6.1. Inspecting the Artifact Before Publishing
 
-Trên môi trường Linux/WSL/CI có công cụ `tar`, có thể xem danh sách file trong gói:
+On Linux/WSL/CI environments with `tar`, inspect the file list inside the archive:
 
 ```bash
 tar -tzf ./dist/acme-platform-1.3.0.tar.gz
 ```
 
-Hãy xác nhận:
+Verify that:
 
-- Tên và phiên bản artifact đúng với `galaxy.yml`.
-- Có role, plugin và tài liệu cần thiết để chạy.
-- Không có `.env`, private key, token, file Vault password, log CI, thư mục `.git` hoặc dữ liệu nội bộ không được phép phân phối.
-- Không vô tình loại bỏ template/module cần thiết qua `build_ignore`.
-- Dependency được công bố hợp lý và tương thích với môi trường triển khai.
+- Artifact name and version match `galaxy.yml`.
+- Required roles, plugins, and documentation are present.
+- There are no `.env` files, private keys, tokens, Vault password files, CI logs, `.git` directories, or internal data disallowed from distribution.
+- Needed templates/modules were not accidentally excluded by `build_ignore`.
+- Dependencies are declared sensibly and match deployment environments.
 
-Một cách kiểm chứng hiệu quả hơn là **cài artifact vào môi trường sạch** rồi chạy playbook dùng FQCN, thay vì chỉ chạy playbook trực tiếp trên source tree.
+A stronger verification is **installing the artifact into a clean environment** and running a playbook using FQCNs, rather than only running playbooks directly against the source tree.
 
-### 6.2. Cài artifact vào một thư mục thử nghiệm
+### 6.2. Installing the Artifact into a Test Directory
 
-Các lệnh dưới đây minh họa trên Linux/WSL hoặc runner CI:
+The commands below illustrate usage on Linux/WSL or a CI runner:
 
 ```bash
 ansible-galaxy collection install \
@@ -302,7 +302,7 @@ ansible-galaxy collection install \
   -p ./sandbox/collections
 ```
 
-Ansible đặt collection vào cấu trúc tương tự:
+Ansible places the collection into a layout like:
 
 ```text
 sandbox/
@@ -312,22 +312,22 @@ sandbox/
             └── platform/
 ```
 
-Để Ansible tìm đúng cây cài thử, đặt đường dẫn gốc collections trước khi chạy playbook:
+So Ansible resolves the test install tree, set the collections root path before running the playbook:
 
 ```bash
 ANSIBLE_COLLECTIONS_PATH="$(pwd)/sandbox/collections" \
   ansible-playbook -i localhost, -c local verify.yml
 ```
 
-Điểm cần lưu ý: biến đường dẫn trỏ tới `sandbox/collections`, **không** trỏ trực tiếp vào thư mục `acme/platform`. Ví dụ `verify.yml` được trình bày ở mục 4.
+Important point: the path variable points to `sandbox/collections`, **not** directly to `acme/platform`. The `verify.yml` example was shown in Section 4.
 
-Đây là cách kiểm tra gói đã build hoạt động khi được tiêu thụ bên ngoài repository nguồn.
+This verifies that the built package works when consumed outside the source repository.
 
-## 7. Phát hành vào kho collection nội bộ
+## 7. Publishing to an Internal Collection Repository
 
-Nhiều tổ chức sử dụng **Private Automation Hub** hoặc một dịch vụ Galaxy API nội bộ để quản lý người xuất bản và người tiêu thụ. Công cụ `ansible-galaxy` hỗ trợ cấu hình máy chủ Galaxy có tên thay vì viết lại URL trong mọi lệnh.
+Many organizations use **Private Automation Hub** or an internal Galaxy API service to govern publishers and consumers. `ansible-galaxy` supports configuring named Galaxy servers instead of repeating URLs in every command.
 
-Ví dụ file `ansible.cfg` dùng cho CI hoặc máy quản trị:
+Example `ansible.cfg` for CI or admin workstations:
 
 ```ini
 [galaxy]
@@ -337,11 +337,11 @@ server_list = corp_hub
 url = https://hub.example.invalid/api/galaxy/content/published/
 ```
 
-Địa chỉ `example.invalid` chỉ là **placeholder**. Đường dẫn API thực tế tùy sản phẩm, cấu hình kho và phiên bản Hub đang dùng; kiểm tra URL do quản trị viên kho cung cấp. Trên một số hệ thống có bước upload vào repository trung gian, kiểm duyệt hoặc chuyển artifact sang vùng `published` trước khi người tiêu thụ có thể cài.
+The `example.invalid` address is only a **placeholder**. Actual API paths depend on the product, repository config, and Hub version in use; verify the URL provided by your repository administrator. Some systems involve uploading to a staging repository, approval, or promoting the artifact to `published` before consumers can install it.
 
-**Quản lý xác thực:** đừng commit API token vào `ansible.cfg`. Pipeline CI nên lấy token từ secret store và truyền qua cơ chế bảo mật mà phiên bản `ansible-galaxy`/Hub đang hỗ trợ. Với cấu hình server có tên `corp_hub`, Ansible Galaxy có thể nhận token qua biến môi trường `ANSIBLE_GALAXY_SERVER_CORP_HUB_TOKEN`; hệ thống thực tế cần xác minh cách cấp quyền, tên biến và endpoint được chấp nhận.
+**Managing authentication:** never commit API tokens to `ansible.cfg`. CI pipelines should retrieve tokens from a secret store and pass them through a secure mechanism supported by your `ansible-galaxy`/Hub version. With a server named `corp_hub`, Ansible Galaxy can accept a token via `ANSIBLE_GALAXY_SERVER_CORP_HUB_TOKEN`; verify accepted permissions, variable names, and endpoints for your actual system.
 
-Khi artifact đã đạt tiêu chí phát hành và tài khoản có quyền publish, lệnh minh họa là:
+Once the artifact passes release checks and the account holds publish rights, an illustrative command is:
 
 ```bash
 ansible-galaxy collection publish \
@@ -349,26 +349,26 @@ ansible-galaxy collection publish \
   --server corp_hub
 ```
 
-Lệnh `publish` là thao tác **ghi lên kho**; chỉ chạy trong pipeline hoặc giai đoạn được phép phát hành, sau khi kiểm tra phiên bản, nội dung và quyền truy cập. Bản thân việc `build` thành công không đồng nghĩa artifact đã được phát hành.
+`publish` is a **write operation against the repository**; run it only in an authorized pipeline or release stage after verifying version, content, and permissions. A successful `build` alone does not mean the artifact is published.
 
-Sau khi đẩy, hãy kiểm tra trạng thái import, kiểm duyệt và quyền đọc trên giao diện/API của Hub. Một lệnh publish thành công chưa chắc có nghĩa mọi nhóm tiêu thụ đều nhìn thấy gói ngay lập tức nếu kho có quy trình xét duyệt hoặc đồng bộ.
+After pushing, check import status, approval, and read permissions in the Hub UI/API. A successful publish command does not necessarily mean all consuming teams immediately see the package if the repository enforces an approval or synchronization step.
 
-### 7.1. Phân quyền tối thiểu
+### 7.1. Least-Privilege Access Control
 
-Một mô hình vai trò phù hợp cho kho nội bộ:
+A suitable role model for an internal repository:
 
-| Vai trò | Quyền cần thiết |
+| Role | Required Permissions |
 | --- | --- |
-| Đội phát triển collection | Sửa mã nguồn, mở yêu cầu review, chạy CI |
-| Tài khoản phát hành CI | Upload/publish vào namespace được chỉ định |
-| Đội sử dụng collection | Chỉ đọc/cài các phiên bản được cấp phép |
-| Quản trị Hub | Quản lý namespace, repository, token và chính sách duyệt |
+| Collection development team | Edit source code, open review requests, run CI |
+| CI release account | Upload/publish to designated namespaces |
+| Collection consumers | Read/install approved versions only |
+| Hub administrators | Manage namespaces, repositories, tokens, and approval policies |
 
-Tách token phát hành khỏi token chỉ đọc giúp giảm rủi ro khi một môi trường tiêu thụ bị lộ thông tin. Hạn chế log bí mật bằng cơ chế masking của CI; không đưa token, khóa SSH hay mật khẩu vào repository hoặc artifact.
+Separating publish tokens from read-only tokens reduces blast radius if a consuming environment is compromised. Mask secrets in CI logs; never place tokens, SSH keys, or passwords in repositories or artifacts.
 
-## 8. Dự án tiêu thụ cài và khóa phiên bản
+## 8. Consuming Projects Installing and Pinning Versions
 
-Sau khi collection đã có trong kho, dự án Ansible không nên phụ thuộc vào “bản mới nhất” một cách ngầm định. Hãy khai báo các collection cần thiết trong `requirements.yml`:
+Once a collection is in the repository, Ansible projects should not implicitly rely on "latest." Declare required collections in `requirements.yml`:
 
 ```yaml
 ---
@@ -377,7 +377,7 @@ collections:
     version: "==1.3.0"
 ```
 
-Với `ansible.cfg` đã cấu hình `corp_hub`, cài gói vào đường dẫn dự án:
+With `ansible.cfg` configured for `corp_hub`, install the package into the project path:
 
 ```bash
 ansible-galaxy collection install \
@@ -386,9 +386,9 @@ ansible-galaxy collection install \
   -p ./vendor/collections
 ```
 
-Sau đó cấu hình đường dẫn collection cho controller hoặc runner để playbook tìm các role/plugin đã cài. Với hệ thống dùng CI/Execution Environment, bước cài thường được thực hiện khi xây dựng image hoặc chuẩn bị workspace, thay vì mỗi lần chạy production mới đi tải từ mạng.
+Then configure the collection path for the controller or runner so playbooks resolve the installed roles/plugins. With CI/Execution Environment workflows, installation normally happens during image builds or workspace preparation rather than downloading over the network on every production run.
 
-**Khóa chính xác** `==1.3.0` giúp tái lập cùng mã đã kiểm thử. Có thể dùng khoảng tương thích trong một dự án chủ động cập nhật:
+**Exact pinning** `==1.3.0` reproduces the exact tested code. A compatibility range may be used in a project undergoing active updates:
 
 ```yaml
 ---
@@ -397,178 +397,178 @@ collections:
     version: ">=1.3.0,<2.0.0"
 ```
 
-Tuy nhiên, khoảng này có thể chọn một bản mới hơn trong những lần cài sau. Với môi trường cần tái lập chính xác, hãy lưu một phiên bản đã chốt trong file requirements hoặc cơ chế lock được tổ chức áp dụng.
+However, a range may pull a newer version on subsequent installs. For environments requiring exact reproducibility, record a pinned version in the requirements file or an organization-adopted lock mechanism.
 
-### 8.1. Kiểm tra bản thực tế đã cài
+### 8.1. Checking the Actually Installed Version
 
-Công cụ có thể liệt kê collection và phiên bản đã cài:
+The CLI can list installed collections and versions:
 
 ```bash
 ansible-galaxy collection list acme.platform
 ```
 
-Nếu dùng đường dẫn riêng, hãy kiểm tra cả cấu hình đường dẫn mà controller nhìn thấy. Hai bản của cùng collection có thể tồn tại trong các collection path khác nhau; **thứ tự tìm kiếm** có thể khiến playbook nạp một bản không đúng kỳ vọng.
+When using a custom path, verify the path configuration seen by the controller as well. Two versions of the same collection can exist in different collection paths; **search order** can cause a playbook to load an unexpected version.
 
-Đảm bảo môi trường CI, staging và production sử dụng cùng `requirements.yml`, cùng tập nguồn artifact đáng tin cậy, và quy trình cài được ghi lại. Khi debug, kiểm tra `ansible --version` để biết tệp cấu hình và thông tin đường dẫn đang được sử dụng.
+Ensure CI, staging, and production use the same `requirements.yml`, trusted artifact sources, and documented install procedure. When debugging, check `ansible --version` to see which config file and paths are active.
 
-## 9. Quy trình CI/CD cho một bản phát hành nội bộ
+## 9. CI/CD Pipeline for an Internal Release
 
-Việc gắn nhãn `v1.3.0` trong Git chỉ có ý nghĩa khi nhãn đó tương ứng với một artifact có thể tái tạo, kiểm tra và truy vết.
+Tagging `v1.3.0` in Git is meaningful only when that tag corresponds to a reproducible, tested, and traceable artifact.
 
-Một quy trình đề xuất gồm:
+A recommended pipeline includes:
 
 ```mermaid
 flowchart TD
-    A["Pull request thay đổi role/plugin"] --> B["Review + lint + test"]
-    B --> C{"Các kiểm tra đạt?"}
-    C -- "Không" --> D["Sửa lỗi trong PR"]
+    A["Pull request modifying role/plugin"] --> B["Review + lint + tests"]
+    B --> C{"Checks pass?"}
+    C -- "No" --> D["Fix issues in PR"]
     D --> B
-    C -- "Có" --> E["Chốt version + CHANGELOG"]
-    E --> F["Build artifact một lần"]
-    F --> G["Cài artifact vào môi trường sạch"]
-    G --> H{"Smoke/integration test đạt?"}
-    H -- "Không" --> D
-    H -- "Có" --> I["Duyệt phát hành"]
-    I --> J["Publish vào Hub"]
-    J --> K["Xác minh install + ghi nhận checksum"]
+    C -- "Yes" --> E["Finalize version + CHANGELOG"]
+    E --> F["Build artifact once"]
+    F --> G["Install artifact in clean environment"]
+    G --> H{"Smoke/integration tests pass?"}
+    H -- "No" --> D
+    H -- "Yes" --> I["Approve release"]
+    I --> J["Publish to Hub"]
+    J --> K["Verify install + record checksum"]
 ```
 
-### 9.1. Các bước kiểm thử phù hợp
+### 9.1. Appropriate Testing Steps
 
-Tùy loại nội dung, pipeline có thể chạy:
+Depending on content type, the pipeline may run:
 
-1. **Lint YAML và Ansible:** kiểm tra cấu trúc và lỗi thông thường trong role/playbook.
-2. **Sanity test:** dùng `ansible-test sanity` khi cấu trúc repository và công cụ đã được chuẩn bị theo quy ước Ansible collection.
-3. **Unit test cho plugin:** kiểm chứng logic Python/filter/module nếu có.
-4. **Integration test:** chạy role hoặc plugin trên controller và các môi trường thử nghiệm được hỗ trợ.
-5. **Kiểm tra artifact:** cài tarball mới build vào một thư mục sạch rồi chạy ví dụ sử dụng FQCN.
-6. **Rà soát tương thích:** đối chiếu `requires_ansible`, dependencies, biến đầu vào và tài liệu nâng cấp.
-7. **Quét nội dung phát hành:** tìm secret vô tình đóng gói và xác minh giấy phép, nguồn mã, thay đổi ngoài dự kiến.
+1. **YAML and Ansible linting:** catch structural issues and common errors in roles/playbooks.
+2. **Sanity tests:** run `ansible-test sanity` when the repository layout and tooling follow Ansible collection conventions.
+3. **Plugin unit tests:** verify Python/filter/module logic if present.
+4. **Integration tests:** run roles or plugins on the controller and supported test environments.
+5. **Artifact verification:** install the freshly built tarball into a clean directory and run an example using FQCNs.
+6. **Compatibility review:** check `requires_ansible`, dependencies, input variables, and upgrade documentation.
+7. **Release content scan:** detect accidentally bundled secrets and verify licenses, code origin, and unexpected changes.
 
-Ví dụ lệnh kiểm tra một playbook tiêu thụ đã cài collection:
+Example verification commands for a consuming playbook with the collection installed:
 
 ```bash
 ansible-playbook -i localhost, -c local verify.yml --syntax-check
 ansible-playbook -i localhost, -c local verify.yml --check --diff
 ```
 
-`--check` mô phỏng theo khả năng hỗ trợ của từng module; nó không bảo đảm phát hiện mọi lỗi runtime. Với role thực sự thay đổi hệ thống, hãy kết hợp kiểm thử trên host/VM dùng riêng cho staging.
+`--check` simulates based on each module's support; it does not guarantee catching all runtime errors. For roles that actively modify system state, combine with testing on dedicated staging hosts/VMs.
 
-### 9.2. Artifact và tính truy vết
+### 9.2. Artifacts and Traceability
 
-Một bản phát hành tốt nên có bản ghi gắn kết:
+A well-governed release maintains a linked record:
 
 ```text
 Git commit/tag  ->  galaxy.yml version  ->  collection tarball
                                      ->  checksum
                                      ->  Hub artifact/version
-                                     ->  requirements.yml của dự án sử dụng
+                                     ->  consuming project's requirements.yml
 ```
 
-Ví dụ tạo checksum trên Linux:
+Example generating a checksum on Linux:
 
 ```bash
 sha256sum ./dist/acme-platform-1.3.0.tar.gz
 ```
 
-Checksum giúp phát hiện artifact thay đổi giữa các bước chuyển giao. Nó **không thay thế** kiểm tra nguồn build đáng tin, chữ ký gói (nếu hệ thống hỗ trợ) hoặc quy trình phê duyệt phát hành.
+Checksums detect artifact tampering or corruption between handoff steps. They **do not replace** trusted build provenance, package signing (where supported), or release approval processes.
 
-Nên build **một lần** ở pipeline release rồi giữ đúng artifact đó cho kiểm thử và publish. Build lại từ mã nguồn ở từng môi trường có thể tạo khác biệt ngoài ý muốn do công cụ, dependency hoặc file được đóng gói thay đổi.
+Build **once** in the release pipeline and promote that exact artifact through testing and publishing. Rebuilding from source in separate environments can introduce unintended differences due to changing tools, dependencies, or packaged files.
 
-## 10. Nâng cấp, tương thích ngược và quay về phiên bản trước
+## 10. Upgrading, Backward Compatibility, and Rolling Back
 
-Giả sử có ba dự án đang dùng:
+Suppose three projects consume the collection:
 
-| Dự án | Phiên bản đang chốt | Cách nâng cấp |
+| Project | Pinned Version | Upgrade Approach |
 | --- | --- | --- |
-| Inventory automation | `1.3.0` | Thử `1.3.1` ở CI, chốt lại nếu đạt |
-| Web configuration | `1.2.4` | Đọc các thay đổi từ `1.2.4` đến `1.3.1`, kiểm tra biến và role |
-| Legacy servers | `1.0.8` | Lên kế hoạch tương thích Core, OS và dependency trước khi nhảy phiên bản |
+| Inventory automation | `1.3.0` | Test `1.3.1` in CI, update pin if passing |
+| Web configuration | `1.2.4` | Review changes from `1.2.4` to `1.3.1`, verify variables and roles |
+| Legacy servers | `1.0.8` | Plan Core, OS, and dependency compatibility before jumping versions |
 
-Không buộc tất cả nhóm đổi ngay sang bản mới. Mỗi dự án có thể lên lịch nâng cấp riêng, nhưng cần chính sách hỗ trợ các phiên bản cũ để tránh tồn tại vô hạn những bản chứa lỗi nghiêm trọng.
+You do not need to force every team onto the newest release immediately. Each project can schedule upgrades independently, though support policies for older versions are needed so critical-bug releases do not persist indefinitely.
 
-### 10.1. Nâng cấp an toàn
+### 10.1. Safe Upgrades
 
-Giả sử `1.3.1` sửa lỗi trong role `os_baseline`:
+Suppose `1.3.1` fixes a bug in `os_baseline`:
 
-1. Đọc CHANGELOG và so sánh thay đổi public API.
-2. Kiểm tra ma trận Ansible Core, hệ điều hành, dependency và inventory.
-3. Đổi version đã chốt ở `requirements.yml`.
-4. Cài vào môi trường CI/staging sạch và chạy test.
-5. Chạy `--check --diff` nơi phù hợp, triển khai hạn chế host bằng `--limit` khi đã xác nhận.
-6. Quan sát kết quả vận hành trước khi mở rộng phạm vi.
+1. Read the CHANGELOG and compare public API changes.
+2. Check the Ansible Core, OS, dependency, and inventory compatibility matrix.
+3. Update the pinned version in `requirements.yml`.
+4. Install into a clean CI/staging environment and run tests.
+5. Run `--check --diff` where appropriate, and roll out to a limited host subset with `--limit` once confirmed.
+6. Observe operational behavior before expanding scope.
 
-### 10.2. Quay về bản đã được kiểm chứng
+### 10.2. Rolling Back to a Verified Version
 
-Nếu bản mới gây lỗi, dự án tiêu thụ có thể đổi `requirements.yml` về artifact cũ còn sẵn trên Hub, ví dụ `==1.3.0`, rồi triển khai lại bằng cùng quy trình chuẩn.
+If a new release introduces an error, the consuming project can revert `requirements.yml` to an older artifact still available on the Hub, such as `==1.3.0`, and redeploy through the same standard workflow.
 
-Lưu ý: **quay về phiên bản collection không tự động hoàn nguyên trạng thái máy**. Một role ở `1.3.1` có thể đã thay đổi file cấu hình, database hoặc quyền trên host. Kế hoạch rollback phải xét riêng dữ liệu và trạng thái hệ thống, backup, schema migration và khả năng idempotent của role cũ.
+Note: **rolling back a collection version does not automatically revert machine state**. A `1.3.1` role may have already altered configuration files, databases, or host permissions. Rollback plans must separately address data and system state, backups, schema migrations, and idempotency of the older role.
 
-Đối với lỗi của collection đã phát hành, thông thường nên phát hành một bản sửa mới `1.3.2`; đừng âm thầm thay nội dung của artifact `1.3.1` dưới cùng định danh phiên bản. Việc giữ artifact bất biến giúp truy vết và tái lập chính xác.
+For bugs in an already published collection, normally release a new patch version `1.3.2`; never silently overwrite the contents of `1.3.1` under the same version identifier. Keeping artifacts immutable preserves traceability and exact reproducibility.
 
-## 11. Lỗi thường gặp khi đóng gói và phát hành
+## 11. Common Packaging and Publishing Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Build báo lỗi metadata | Thiếu `galaxy.yml`, version sai dạng hoặc tệp `readme` không tồn tại | Kiểm tra metadata tại đúng thư mục gốc collection |
-| Build thành công nhưng role không được tìm thấy | Gói thiếu `roles/<role>/`, sai FQCN hoặc cài vào collections path khác | Kiểm tra tarball, nơi cài và tên `namespace.collection.role` |
-| Cài từ Hub báo 401/403 | Token không hợp lệ, thiếu quyền đọc/publish hoặc sai endpoint | Đối chiếu cấu hình server, token và phân quyền namespace/repository |
-| Publish bị từ chối vì version trùng | Đã tồn tại artifact cùng namespace/name/version hoặc chính sách không cho ghi đè | Tăng version sau khi xác nhận thay đổi và phát hành artifact mới |
-| Cài collection báo thiếu dependency | Version không tương thích hoặc Hub không có gói phụ thuộc | Kiểm tra `galaxy.yml.dependencies`, kho nguồn và dải phiên bản |
-| Máy CI chạy tốt nhưng máy triển khai lỗi | Khác Ansible Core, hệ điều hành, collection path hay biến | Ghi ma trận hỗ trợ và kiểm thử từ artifact trong môi trường tương ứng |
-| Cài rồi vẫn thấy mã cũ | Controller đang nạp collection ở đường dẫn có ưu tiên cao hơn | Kiểm tra `ansible-galaxy collection list` và đường dẫn thực tế |
-| Tarball lộ file không mong muốn | `build_ignore` thiếu hoặc repository chứa secret/file tạm | Kiểm tra file trước build, quét artifact và thay đổi pipeline |
-| Nâng cấp minor gây lỗi playbook cũ | Thay đổi public API mà không công bố là breaking change | Cập nhật quy tắc Semantic Versioning và bổ sung kiểm thử tương thích |
+| Build reports metadata error | Missing `galaxy.yml`, invalid version format, or missing `readme` file | Check metadata at the exact collection root directory |
+| Build succeeds yet role is not found | Archive lacks `roles/<role>/`, wrong FQCN, or installed to another collections path | Inspect tarball, install location, and `namespace.collection.role` name |
+| Installing from Hub returns 401/403 | Invalid token, missing read/publish permissions, or wrong endpoint | Verify server config, token, and namespace/repository permissions |
+| Publish rejected due to duplicate version | Artifact with same namespace/name/version already exists or overwrite disallowed | Bump version after confirming changes and publish a new artifact |
+| Collection install reports missing dependency | Incompatible version or Hub lacks dependent package | Check `galaxy.yml.dependencies`, repository sources, and version ranges |
+| CI passes yet deployment target fails | Different Ansible Core, OS, collection path, or variables | Document support matrix and test from the artifact in matching environments |
+| Installed new version yet old code runs | Controller loads collection from a higher-priority path | Check `ansible-galaxy collection list` and effective paths |
+| Tarball leaks unwanted files | Missing `build_ignore` or repository contains secrets/temp files | Inspect files before build, scan artifact, and update pipeline |
+| Minor upgrade breaks existing playbook | Public API changed without declaring a breaking change | Enforce Semantic Versioning rules and add compatibility tests |
 
-Khi gỡ lỗi, nên xác định vấn đề nằm ở **nguồn phát hành**, **artifact**, **cài đặt**, **đường dẫn tìm collection** hay **tác vụ runtime**. Đây là các giai đoạn khác nhau nên cách khắc phục cũng khác nhau.
+When debugging, isolate whether the issue lies in the **publishing source**, **artifact**, **installation**, **collection search path**, or **runtime task**. These are separate stages with distinct fixes.
 
-## 12. Bảo mật và quản trị kho collection
+## 12. Security and Collection Repository Governance
 
-Collection có thể chứa mã Python, plugin và task chạy với quyền cao khi vận hành hạ tầng. Vì thế kho nội bộ không chỉ là nơi lưu trữ tarball mà còn là một mắt xích quan trọng trong chuỗi cung ứng phần mềm.
+Collections can contain Python code, plugins, and tasks running with elevated privileges across infrastructure. An internal repository is therefore not merely tarball storage—it is a critical link in your software supply chain.
 
-Một số nguyên tắc nên áp dụng:
+Apply these principles:
 
-- **Review mã nguồn và pipeline phát hành.** Chỉ tài khoản CI được ủy quyền mới có quyền publish vào namespace sản xuất.
-- **Tách bí mật khỏi artifact.** Không đóng gói file khóa, token API, mật khẩu hoặc giá trị `ansible-vault` không phù hợp để phân phối. Dùng secret manager/Vault tại thời điểm chạy.
-- **Chốt dependencies.** Đánh giá collection bên ngoài trước khi thêm vào `galaxy.yml`, biết rõ nguồn tải và ma trận phiên bản đã thử.
-- **Quản lý quyền đọc.** Tổ chức nào hoặc môi trường nào được tải gói nội bộ phải tuân thủ phân quyền của Hub.
-- **Lưu bản phát hành và nguồn tương ứng.** Tag, commit, checksum, changelog và các kết quả kiểm thử giúp điều tra khi có sự cố.
-- **Kiểm thử trên môi trường đại diện.** Vai trò cấu hình máy nhiều OS phải được thử với những họ hệ điều hành và phiên bản Ansible đã cam kết.
-- **Giám sát lỗi sau nâng cấp.** Ghi nhận host, playbook, version collection và thay đổi được áp dụng; dùng `--limit` và chiến lược triển khai theo đợt để giảm phạm vi tác động.
+- **Review source code and release pipelines.** Only authorized CI accounts should have permission to publish to production namespaces.
+- **Separate secrets from artifacts.** Never bundle key files, API tokens, passwords, or inappropriate `ansible-vault` values for distribution. Use a secret manager/Vault at runtime.
+- **Pin dependencies.** Vet external collections before adding them to `galaxy.yml`, tracking download sources and tested version matrices.
+- **Govern read access.** Which teams or environments may pull internal packages should follow Hub permissions.
+- **Retain releases and corresponding sources.** Tags, commits, checksums, changelogs, and test results aid incident investigation.
+- **Test on representative environments.** Roles configuring multiple OSes must be tested against all committed OS families and Ansible versions.
+- **Monitor post-upgrade failures.** Track hosts, playbooks, collection versions, and applied changes; use `--limit` and phased rollouts to contain blast radius.
 
-Trong tổ chức vận hành nhiều máy, cách quản lý này giúp các nhóm tái sử dụng tự động hóa mà vẫn biết **ai đã phát hành bản nào, chạy ở đâu và có thể tái tạo bản đó hay không**.
+In multi-host organizations, this governance lets teams reuse automation while knowing **who released which version, where it runs, and whether that build can be reproduced**.
 
-## 13. Thực hành: từ source tới bản phát hành thử
+## 13. Hands-On: From Source to Trial Release
 
-Giả sử bạn có một Hub nội bộ và quyền thích hợp để thử nghiệm trên namespace dành riêng cho môi trường thử.
+Assume you have an internal Hub and appropriate permissions to test on a dedicated sandbox namespace.
 
-**Bài 1 — Tạo bộ khung.** Khởi tạo `acme.platform` bằng `ansible-galaxy collection init`. Tạo `README.md` và điền `galaxy.yml` với version `0.1.0` cùng mô tả, authors và license thích hợp. Giải thích vai trò của từng trường.
+**Exercise 1 — Create the skeleton.** Initialize `acme.platform` with `ansible-galaxy collection init`. Create `README.md` and populate `galaxy.yml` with version `0.1.0` along with description, authors, and an appropriate license. Explain the role of each field.
 
-**Bài 2 — Đóng gói role.** Tạo role `os_baseline` như mục 4. Viết playbook `verify.yml` dùng `ansible.builtin.import_role` với FQCN `acme.platform.os_baseline` và biến `baseline_profile: web`.
+**Exercise 2 — Package a role.** Create the `os_baseline` role as in Section 4. Write `verify.yml` using `ansible.builtin.import_role` with FQCN `acme.platform.os_baseline` and variable `baseline_profile: web`.
 
-**Bài 3 — Build và kiểm tra gói.** Chạy `ansible-galaxy collection build`. Kiểm tra tarball bằng `tar -tzf`, cài artifact vào thư mục thử nghiệm và chạy `verify.yml`. Đảm bảo role được nạp từ artifact vừa build.
+**Exercise 3 — Build and inspect the package.** Run `ansible-galaxy collection build`. Inspect the tarball with `tar -tzf`, install the artifact into a test directory, and run `verify.yml`. Confirm the role loads from the newly built artifact.
 
-**Bài 4 — Quản lý phiên bản.** Thêm một biến tùy chọn cho role mà không phá vỡ API cũ. Chọn bản nâng phù hợp, cập nhật CHANGELOG, build bản mới và so sánh hai artifact.
+**Exercise 4 — Manage versions.** Add an optional variable to the role without breaking the old API. Choose the appropriate version bump, update the CHANGELOG, build the new release, and compare the two artifacts.
 
-**Bài 5 — Cài qua Hub.** Trên kho thử nghiệm do tổ chức cho phép, cấu hình server có tên, đưa token qua secret manager, publish artifact và cài lại bằng `requirements.yml` đã khóa phiên bản. Xác nhận bản cài có thể được gọi bằng FQCN.
+**Exercise 5 — Install via Hub.** On an organization-authorized test repository, configure a named server, supply the token via a secret manager, publish the artifact, and reinstall using a version-pinned `requirements.yml`. Verify the installed role can be invoked by FQCN.
 
-**Bài 6 — Mô phỏng rollback.** Thay bản cài trong môi trường test từ `0.2.0` về `0.1.0`, chạy lại kiểm thử và giải thích vì sao thao tác này không nhất thiết đảo ngược mọi thay đổi đã xảy ra trên host.
+**Exercise 6 — Simulate rollback.** Switch the test environment from `0.2.0` back to `0.1.0`, re-run tests, and explain why this action does not necessarily reverse all changes already applied to target hosts.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `galaxy.yml` khác `roles/<role>/meta/main.yml` ở điểm nào?
-2. Để role `os_baseline` được gọi qua `acme.platform.os_baseline`, tên namespace và collection phải khai báo ở đâu?
-3. Vì sao cần cài lại từ tarball sạch dù playbook chạy được trên source tree?
-4. Khi nào nên tăng PATCH, MINOR hoặc MAJOR?
-5. Đâu là sự khác biệt giữa quyền publish và quyền chỉ đọc trong Hub nội bộ?
-6. Vì sao cài `>=1.3.0,<2.0.0` khó tái lập chính xác hơn `==1.3.0`?
-7. Tại sao quay về bản collection cũ chưa chắc khôi phục được toàn bộ trạng thái hệ thống?
+1. How does `galaxy.yml` differ from `roles/<role>/meta/main.yml`?
+2. For the `os_baseline` role to be invoked as `acme.platform.os_baseline`, where must the namespace and collection name be declared?
+3. Why is reinstalling from a clean tarball necessary even if a playbook runs on the source tree?
+4. When should PATCH, MINOR, or MAJOR be incremented?
+5. What is the difference between publish permission and read-only permission in an internal Hub?
+6. Why is installing `>=1.3.0,<2.0.0` harder to reproduce exactly than `==1.3.0`?
+7. Why might rolling back to an older collection version fail to restore full system state?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Collection là đơn vị phân phối** role, plugin và tài liệu Ansible theo định danh `namespace.name` và một phiên bản riêng.
-- **`galaxy.yml`** mô tả metadata, dependency và version; **`meta/runtime.yml`** có thể công bố yêu cầu tương thích Ansible Core.
-- **`ansible-galaxy collection build`** tạo artifact `.tar.gz`; hãy kiểm thử artifact sau build và kiểm tra nội dung trước khi publish.
-- **Private Automation Hub/Galaxy API** giúp quản lý phát hành, namespace và quyền tải; thông tin xác thực phải được bảo vệ.
-- **`requirements.yml` với phiên bản đã chốt** giúp dự án tiêu thụ triển khai lặp lại cùng mã đã kiểm thử.
-- **CHANGELOG, test, tag, checksum và chính sách rollback** giúp việc nâng cấp collection nội bộ có thể kiểm chứng và vận hành an toàn.
+- **A collection is the distribution unit** for Ansible roles, plugins, and documentation under a `namespace.name` identifier and an independent version.
+- **`galaxy.yml`** defines metadata, dependencies, and version; **`meta/runtime.yml`** can declare Ansible Core compatibility requirements.
+- **`ansible-galaxy collection build`** produces a `.tar.gz` artifact; test built artifacts and inspect contents before publishing.
+- **Private Automation Hub / Galaxy API** manages publishing, namespaces, and download permissions; authentication credentials must be protected.
+- **`requirements.yml` with pinned versions** enables consuming projects to reproducibly deploy the exact tested code.
+- **CHANGELOG, tests, tags, checksums, and rollback policies** make upgrading internal collections verifiable and operationally safe.

@@ -1,14 +1,14 @@
-# Xóa, thay thế và thêm thuộc tính mà không làm sai cấu trúc
+# Removing, Replacing, and Adding Properties Without Breaking Structure
 
-Jackson Tree Model cho phép ứng dụng đọc JSON thành một cây `JsonNode`, sau đó truy cập và chỉnh sửa từng object, array hoặc giá trị trong cây. Khi cần xóa một field, thay giá trị hiện tại hoặc thêm thuộc tính mới, các thao tác chính thường được thực hiện trên `ObjectNode` và `ArrayNode`.
+The Jackson Tree Model allows an application to read JSON into a `JsonNode` tree, then access and modify individual objects, arrays, or values within the tree. When you need to remove a field, replace an existing value, or add a new property, the main operations are typically performed on `ObjectNode` and `ArrayNode`.
 
-Điều quan trọng là giữ đúng cấu trúc JSON trong suốt quá trình chỉnh sửa. Một object property có thể chứa object, array, string, number, boolean hoặc `null`; việc thay một node bằng sai loại có thể làm thay đổi hợp đồng dữ liệu. Ngoài ra, **field bị xóa, field có giá trị JSON `null` và field không tồn tại là ba trạng thái khác nhau**.
+It is important to preserve valid JSON structure throughout editing. An object property can hold an object, array, string, number, boolean, or `null`; replacing a node with the wrong type can break the data contract. In addition, **a removed field, a field with JSON `null`, and a non-existent field are three distinct states**.
 
-Các ví dụ trong bài sử dụng Jackson 2.x với package `com.fasterxml.jackson`. Tree Model phù hợp khi cần thao tác linh hoạt trên JSON mà không muốn ánh xạ toàn bộ tài liệu vào một POJO cố định.
+The examples in this article use Jackson 2.x with package `com.fasterxml.jackson`. The Tree Model is suitable when flexible manipulation on JSON is needed without mapping the entire document into a fixed POJO.
 
-## 1. Đọc JSON thành cây và nhận diện loại node
+## 1. Reading JSON into a tree and identifying node types
 
-`ObjectMapper.readTree()` đọc JSON thành một đối tượng `JsonNode`. Tùy cấu trúc gốc, node đó có thể là object, array hoặc một giá trị đơn.
+`ObjectMapper.readTree()` reads JSON into a `JsonNode` object. Depending on the root structure, that node can be an object, an array, or a scalar value.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -39,23 +39,23 @@ if (parsed == null || !parsed.isObject()) {
 ObjectNode root = (ObjectNode) parsed;
 ```
 
-`JsonNode` là kiểu cơ sở dùng để đọc và duyệt mọi node. Các node container có API chỉnh sửa riêng:
+`JsonNode` is the base type used for reading and traversing any node. Container nodes have dedicated modification APIs:
 
-| Loại node | Kiểu cụ thể | Cấu trúc |
+| Node kind | Concrete type | Structure |
 |---|---|---|
-| Object | `ObjectNode` | Các cặp tên field và node value |
-| Array | `ArrayNode` | Các node theo thứ tự và index |
-| String | `TextNode` | Một giá trị chuỗi |
-| Number | `NumericNode` | Một giá trị số |
-| Boolean | `BooleanNode` | `true` hoặc `false` |
-| Null | `NullNode` | Giá trị JSON `null` |
-| Thiếu field/path | `MissingNode` khi dùng `path()` | Không phải một giá trị JSON có trong tài liệu |
+| Object | `ObjectNode` | Pairs of field name and value node |
+| Array | `ArrayNode` | Nodes ordered by index |
+| String | `TextNode` | A string value |
+| Number | `NumericNode` | A numeric value |
+| Boolean | `BooleanNode` | `true` or `false` |
+| Null | `NullNode` | JSON `null` value |
+| Missing field/path | `MissingNode` when using `path()` | Not a JSON value present in the document |
 
-`ObjectNode` và `ArrayNode` là các container có thể thay đổi. Các node giá trị như `TextNode`, `IntNode` hoặc `NullNode` được dùng như giá trị; muốn thay giá trị, ứng dụng thay node trong container cha.
+`ObjectNode` and `ArrayNode` are mutable containers. Value nodes such as `TextNode`, `IntNode`, or `NullNode` are used as values; to change a value, the application replaces the node in its parent container.
 
-### 1.1. Kiểm tra loại node trước khi ép kiểu
+### 1.1. Checking node type before casting
 
-Không nên ép một `JsonNode` sang `ObjectNode` hoặc `ArrayNode` khi chưa xác nhận loại:
+Do not cast a `JsonNode` to `ObjectNode` or `ArrayNode` without confirming its type:
 
 ```java
 JsonNode tagsNode = root.get("tags");
@@ -67,11 +67,11 @@ if (tagsNode == null || !tagsNode.isArray()) {
 ArrayNode tags = (ArrayNode) tagsNode;
 ```
 
-Các phương thức như `isObject()`, `isArray()`, `isTextual()`, `isNumber()`, `isBoolean()` và `isNull()` giúp kiểm tra cấu trúc trước khi thực hiện thao tác cụ thể. Việc kiểm tra này đặc biệt quan trọng với JSON đến từ client hoặc hệ thống ngoài.
+Methods such as `isObject()`, `isArray()`, `isTextual()`, `isNumber()`, `isBoolean()`, and `isNull()` help verify structure before performing specific operations. This verification is especially important for JSON coming from clients or external systems.
 
-## 2. Thêm thuộc tính vào `ObjectNode`
+## 2. Adding properties to `ObjectNode`
 
-Để thêm field có giá trị scalar, dùng các phương thức `put()` phù hợp với kiểu dữ liệu:
+To add a field with a scalar value, use the `put()` methods matching the data type:
 
 ```java
 root.put("displayName", "An Nguyen");
@@ -80,7 +80,7 @@ root.put("score", 9.5);
 root.put("verified", true);
 ```
 
-Jackson tạo node JSON tương ứng. Kết quả có dạng:
+Jackson creates the corresponding JSON nodes. The result looks like:
 
 ```json
 {
@@ -91,19 +91,19 @@ Jackson tạo node JSON tương ứng. Kết quả có dạng:
 }
 ```
 
-Một số overload thường dùng:
+Some commonly used overloads:
 
-| Phương thức | Loại JSON được tạo |
+| Method | JSON type created |
 |---|---|
 | `put(String, String)` | String |
-| `put(String, int)` / `put(String, long)` | Number nguyên |
-| `put(String, double)` / `put(String, float)` | Number thập phân |
+| `put(String, int)` / `put(String, long)` | Integer number |
+| `put(String, double)` / `put(String, float)` | Decimal number |
 | `put(String, boolean)` | Boolean |
 | `putNull(String)` | Null |
 
-### 2.1. Thêm object hoặc array lồng nhau
+### 2.1. Adding nested objects or arrays
 
-Khi muốn tạo một object con, dùng `putObject()`:
+When you want to create a child object, use `putObject()`:
 
 ```java
 ObjectNode metadata = root.putObject("metadata");
@@ -111,7 +111,7 @@ metadata.put("source", "import-job");
 metadata.put("version", 2);
 ```
 
-Khi muốn tạo array con, dùng `putArray()`:
+When you want to create a child array, use `putArray()`:
 
 ```java
 ArrayNode labels = root.putArray("labels");
@@ -119,7 +119,7 @@ labels.add("internal");
 labels.add("reviewed");
 ```
 
-JSON được tạo:
+Generated JSON:
 
 ```json
 {
@@ -131,11 +131,11 @@ JSON được tạo:
 }
 ```
 
-Lưu ý: `putObject("metadata")` và `putArray("labels")` tạo container mới tại tên field đó. Nếu field đã tồn tại, giá trị hiện tại sẽ bị thay bằng container mới. Chỉ dùng các phương thức này khi chủ đích là tạo mới hoặc thay thế toàn bộ field; nếu muốn cập nhật object con hiện tại, hãy lấy node hiện có, kiểm tra loại rồi chỉnh sửa node đó.
+Note: `putObject("metadata")` and `putArray("labels")` create a new container at that field name. If the field already exists, its current value will be replaced with the new container. Only use these methods when the intent is creating a new field or replacing the entire field; if you want to update an existing child object, get the existing node, check its type, and then modify that node.
 
-### 2.2. Thêm một `JsonNode` có sẵn
+### 2.2. Adding an existing `JsonNode`
 
-Nếu giá trị đã là một node, dùng `set()`:
+If the value is already a node, use `set()`:
 
 ```java
 ObjectNode preferences = mapper.createObjectNode();
@@ -145,9 +145,9 @@ preferences.put("notifications", true);
 root.set("preferences", preferences);
 ```
 
-`set()` phù hợp với object/array lồng nhau hoặc node đã được tạo bằng `mapper.createObjectNode()`, `mapper.createArrayNode()` hay `mapper.valueToTree(...)`.
+`set()` fits nested objects/arrays or nodes created via `mapper.createObjectNode()`, `mapper.createArrayNode()`, or `mapper.valueToTree(...)`.
 
-Ví dụ chuyển một POJO thành node rồi gắn vào cây:
+Example converting a POJO into a node and attaching it to the tree:
 
 ```java
 UserSummary user = new UserSummary(7L, "An");
@@ -155,25 +155,25 @@ JsonNode userNode = mapper.valueToTree(user);
 root.set("owner", userNode);
 ```
 
-`valueToTree()` chuyển object Java thành cây JSON trong bộ nhớ. Cách này tránh việc tự nối chuỗi JSON và parse lại.
+`valueToTree()` converts a Java object into an in-memory JSON tree. This avoids manually concatenating JSON strings and re-parsing.
 
-## 3. Phân biệt thêm mới và thay thế giá trị hiện có
+## 3. Distinguishing adding new properties and replacing existing values
 
-Trong `ObjectNode`, tên field là duy nhất theo mô hình map. Gọi `put()` hoặc `set()` với tên đã tồn tại sẽ thay value cũ bằng value mới; không tạo thêm một field cùng tên theo ý nghĩa “append”.
+In `ObjectNode`, field names are unique following a map model. Calling `put()` or `set()` with an existing name replaces the old value with the new value; it does not create another field with the same name in an "append" sense.
 
 ```java
 root.put("status", "draft");
 root.put("status", "published");
 ```
 
-Sau hai lệnh, `status` có giá trị `published`.
+After the two calls, `status` has the value `published`.
 
-Có hai API thường gặp:
+There are two common APIs:
 
-- `set(name, node)` gán node mới cho tên field và trả về `ObjectNode`, thuận tiện khi nối thao tác.
-- `replace(name, node)` cũng gán node mới nhưng trả về node cũ, hoặc `null` nếu trước đó field chưa tồn tại.
+- `set(name, node)` assigns the new node to the field name and returns `ObjectNode`, convenient for chaining operations.
+- `replace(name, node)` also assigns the new node, but returns the old node, or `null` if the field did not exist before.
 
-Ví dụ cần giữ lại giá trị cũ:
+Example when needing to retain the old value:
 
 ```java
 import com.fasterxml.jackson.databind.node.TextNode;
@@ -187,7 +187,7 @@ if (previousStatus == null) {
 }
 ```
 
-`replace()` có thể thêm field nếu tên đó chưa tồn tại vì thao tác bên dưới là cập nhật map. Nếu cần phân biệt rõ “chỉ thay field đã có” với “thêm nếu chưa có”, hãy kiểm tra `has()` trước khi gọi.
+`replace()` can still add the field if that name did not yet exist because the underlying operation updates the map. If you need to distinguish "only replace an existing field" from "add if absent", check `has()` before calling.
 
 ```java
 if (!root.has("status")) {
@@ -197,17 +197,17 @@ if (!root.has("status")) {
 root.put("status", "published");
 ```
 
-Không nên hiểu `set()` hoặc `replace()` là thao tác nối thêm field trùng tên. Nếu cần lưu nhiều giá trị cùng loại, cấu trúc phù hợp thường là JSON array.
+Do not interpret `set()` or `replace()` as operations that append duplicate-named fields. If you need to store multiple values of the same kind, the appropriate structure is usually a JSON array.
 
-## 4. Xóa thuộc tính bằng `remove()`
+## 4. Removing properties with `remove()`
 
-`ObjectNode.remove(name)` xóa field theo tên:
+`ObjectNode.remove(name)` deletes a field by name:
 
 ```java
 JsonNode removed = root.remove("internalNote");
 ```
 
-Giá trị trả về là node vừa bị xóa; nếu field không tồn tại, kết quả là `null`. Vì vậy, có thể dùng nó để ghi nhận hoặc kiểm tra việc xóa:
+The return value is the node that was just removed; if the field did not exist, the result is `null`. Therefore, you can use it to log or verify the deletion:
 
 ```java
 JsonNode removed = root.remove("temporaryToken");
@@ -216,7 +216,7 @@ if (removed != null) {
 }
 ```
 
-Xóa nhiều field bằng collection tên:
+Removing multiple fields using a collection of names:
 
 ```java
 import java.util.List;
@@ -224,11 +224,11 @@ import java.util.List;
 root.remove(List.of("debugInfo", "internalNote", "legacyFlag"));
 ```
 
-`remove()` không làm hỏng các field còn lại; nó chỉ bỏ entry tương ứng khỏi object. Nếu field không tồn tại, lệnh xóa không tạo ra field mới và thường không gây lỗi.
+`remove()` does not corrupt the remaining fields; it simply removes the corresponding entry from the object. If the field does not exist, the remove call does not create a new field and generally does not throw an error.
 
-### 4.1. Xóa khác với gán `null`
+### 4.1. Removing differs from assigning `null`
 
-Hai JSON sau có ý nghĩa khác nhau:
+The following two JSON payloads have different meanings:
 
 ```json
 {}
@@ -240,42 +240,42 @@ Hai JSON sau có ý nghĩa khác nhau:
 }
 ```
 
-Để xóa field:
+To remove the field:
 
 ```java
 root.remove("nickname");
 ```
 
-Để giữ field nhưng đặt giá trị JSON null:
+To keep the field but set a JSON null value:
 
 ```java
 root.putNull("nickname");
 ```
 
-Trong API, việc bỏ field có thể mang nghĩa “không cập nhật”, trong khi `null` có thể mang nghĩa “xóa giá trị hiện tại”. Cần theo đúng hợp đồng của endpoint hoặc message.
+In APIs, omitting a field can mean "do not update", whereas `null` can mean "clear current value". Follow the exact contract of the endpoint or message.
 
-### 4.2. Xóa toàn bộ thuộc tính
+### 4.2. Removing all properties
 
-`removeAll()` xóa mọi field của object:
+`removeAll()` deletes every field of the object:
 
 ```java
 root.removeAll();
 ```
 
-Sau lệnh này, object vẫn tồn tại nhưng trở thành `{}`. Đây là thao tác có phạm vi rộng; chỉ dùng khi thật sự muốn làm rỗng object. Nếu chỉ muốn bỏ một vài field, hãy dùng `remove(name)` hoặc `remove(names)` để tránh xóa nhầm dữ liệu.
+After this call, the object still exists but becomes `{}`. This is a broad operation; use it only when you truly want to empty the object. If you only want to drop a few fields, use `remove(name)` or `remove(names)` to avoid deleting data by mistake.
 
-## 5. Phân biệt field không tồn tại, field null và field có giá trị
+## 5. Distinguishing non-existent fields, null fields, and fields with values
 
-Khi chỉnh sửa JSON, cần kiểm tra trạng thái trước khi quyết định xóa hoặc thay thế. `get()`, `path()`, `has()` và `hasNonNull()` có hành vi khác nhau:
+When editing JSON, check the state before deciding to delete or replace. `get()`, `path()`, `has()`, and `hasNonNull()` behave differently:
 
-| API | Field không tồn tại | Field có JSON `null` | Field có giá trị |
+| API | Field does not exist | Field has JSON `null` | Field has a value |
 |---|---|---|---|
-| `get(name)` | Trả `null` Java | Trả `NullNode` | Trả node tương ứng |
-| `path(name)` | Trả `MissingNode` | Trả `NullNode` | Trả node tương ứng |
+| `get(name)` | Returns Java `null` | Returns `NullNode` | Returns corresponding node |
+| `path(name)` | Returns `MissingNode` | Returns `NullNode` | Returns corresponding node |
 | `has(name)` | `false` | `true` | `true` |
 | `hasNonNull(name)` | `false` | `false` | `true` |
 
-Ví dụ:
+For example:
 
 ```java
 if (!root.has("nickname")) {
@@ -287,11 +287,11 @@ if (!root.has("nickname")) {
 }
 ```
 
-Không dùng `get(name) == null` để kiểm tra cả hai trường hợp “không có” và “JSON null”; `get()` trả về một `NullNode` cho field có giá trị JSON null.
+Do not use `get(name) == null` to test for both "absent" and "JSON null"; `get()` returns a `NullNode` for a field with a JSON null value.
 
-## 6. Thay thế một node bằng đúng loại JSON
+## 6. Replacing a node with the right JSON type
 
-Một field có thể là string, number, boolean, object, array hoặc null. Khi thay thế, hãy chọn node phản ánh đúng schema mong muốn.
+A field can be a string, number, boolean, object, array, or null. When replacing, choose a node that reflects the expected schema.
 
 ```java
 root.put("retryCount", 3);                  // number
@@ -310,18 +310,18 @@ history.add("approved");
 root.set("history", history);               // array
 ```
 
-Nếu schema quy định `retryCount` là number, thay nó bằng chuỗi `"3"` có thể làm client khác không đọc được. JSON parser vẫn coi đó là JSON hợp lệ, nhưng hợp đồng kiểu dữ liệu đã bị thay đổi.
+If the schema defines `retryCount` as a number, replacing it with string `"3"` can break other clients reading it. A JSON parser still considers it valid JSON, but the data type contract has been altered.
 
-### 6.1. Tránh biến object/array thành chuỗi JSON
+### 6.1. Avoiding turning objects/arrays into JSON strings
 
-Một lỗi thường gặp là serialize node con thành chuỗi rồi gán chuỗi đó vào field:
+A common mistake is serializing a child node into a string and then assigning that string to the field:
 
 ```java
 String profileJson = mapper.writeValueAsString(profileNode);
-root.put("profile", profileJson); // Sai nếu profile phải là JSON object
+root.put("profile", profileJson); // Wrong if profile must be a JSON object
 ```
 
-Kết quả sẽ là một JSON string chứa ký tự JSON:
+The result will be a JSON string containing JSON characters:
 
 ```json
 {
@@ -329,13 +329,13 @@ Kết quả sẽ là một JSON string chứa ký tự JSON:
 }
 ```
 
-Nếu muốn giữ `profile` là object, gắn trực tiếp node:
+If you want to keep `profile` as an object, attach the node directly:
 
 ```java
 root.set("profile", profileNode);
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -345,11 +345,11 @@ Kết quả:
 }
 ```
 
-Đừng nhầm một chuỗi chứa văn bản JSON với một object JSON thật. Hai dạng này có cấu trúc khác nhau dù khi in ra có thể trông gần giống.
+Do not confuse a string containing JSON text with an actual JSON object. These two forms have different structures even if they look somewhat similar when printed.
 
-## 7. Cập nhật thuộc tính lồng nhau an toàn
+## 7. Updating nested properties safely
 
-Để sửa field ở sâu trong object, cần đi qua từng cấp và xác nhận node cha đúng là object. Ví dụ cập nhật `profile.city`:
+To modify a field deep inside an object, step through each level and confirm the parent node is indeed an object. Example updating `profile.city`:
 
 ```java
 JsonNode profileNode = root.get("profile");
@@ -361,11 +361,11 @@ ObjectNode profile = (ObjectNode) profileNode;
 profile.put("city", "Da Nang");
 ```
 
-Nếu `profile` bị thiếu, có giá trị null hoặc là array/string, code sẽ dừng với lỗi rõ ràng thay vì ép kiểu sai hoặc vô tình thay toàn bộ node.
+If `profile` is missing, null, or an array/string, the code stops with a clear error instead of making a bad cast or accidentally replacing the whole node.
 
-### 7.1. Cập nhật sâu hơn nhiều cấp
+### 7.1. Updating deeper across multiple levels
 
-Giả sử cấu trúc là `customer.address.city`:
+Suppose the structure is `customer.address.city`:
 
 ```java
 JsonNode customerNode = root.get("customer");
@@ -382,11 +382,11 @@ ObjectNode address = (ObjectNode) addressNode;
 address.put("city", "Da Nang");
 ```
 
-Kiểm tra từng cấp giúp xác định chính xác nơi cấu trúc không như mong đợi. Đặc biệt, nếu `address` là array nhưng code giả định object, việc tự tạo object mới và thay thế có thể làm mất dữ liệu cũ.
+Checking each level pinpoints exactly where the structure deviates from expectations. In particular, if `address` is an array while code expects an object, creating a new object and overwriting it could destroy existing data.
 
-### 7.2. Tạo object cha nếu field chưa tồn tại
+### 7.2. Creating parent objects if a field does not exist yet
 
-Đôi khi hợp đồng cho phép tạo `customer` hoặc `address` nếu chưa có. Hãy quy định rõ cách xử lý khi node đang là null hoặc sai kiểu:
+Sometimes the contract allows creating `customer` or `address` if absent. Define clearly how to handle when the node is currently null or wrong-type:
 
 ```java
 JsonNode customerNode = root.get("customer");
@@ -416,11 +416,11 @@ if (addressNode == null || addressNode.isNull()) {
 address.put("city", "Da Nang");
 ```
 
-Code chỉ tạo object mới khi field chưa tồn tại hoặc đang là null. Nếu field đang chứa kiểu khác, nó từ chối thay đổi. Đây là chính sách an toàn khi kiểu node hiện tại có thể mang dữ liệu mà ứng dụng không được phép ghi đè.
+The code only creates a new object when the field does not exist or is null. If the field currently holds another type, it rejects the change. This is a safe policy when the existing node type might carry data the application is not permitted to overwrite.
 
-## 8. Sửa phần tử trong `ArrayNode`
+## 8. Modifying elements in `ArrayNode`
 
-Array dùng index thay vì tên field. Có thể thêm, chèn, thay thế hoặc xóa phần tử:
+Arrays use indices instead of field names. You can add, insert, replace, or remove elements:
 
 ```java
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -428,23 +428,23 @@ import com.fasterxml.jackson.databind.node.TextNode;
 
 ArrayNode tags = (ArrayNode) root.get("tags");
 
-tags.add("tree-model");          // Thêm vào cuối
-tags.insert(0, "java");          // Chèn vào index 0
-tags.set(1, TextNode.valueOf("jackson")); // Thay phần tử tại index 1
-tags.remove(2);                  // Xóa phần tử tại index 2
+tags.add("tree-model");          // Append at the end
+tags.insert(0, "java");          // Insert at index 0
+tags.set(1, TextNode.valueOf("jackson")); // Replace element at index 1
+tags.remove(2);                  // Remove element at index 2
 ```
 
-Các thao tác có ý nghĩa khác nhau:
+Operations have different behaviors:
 
-| API | Hành vi |
+| API | Behavior |
 |---|---|
-| `add(value)` | Thêm phần tử vào cuối array |
-| `insert(index, value)` | Chèn phần tử tại index; các phần tử phía sau dịch sang phải |
-| `set(index, value)` | Thay phần tử hiện có tại index; độ dài array không đổi |
-| `remove(index)` | Xóa phần tử tại index; các phần tử phía sau dịch sang trái |
-| `removeAll()` | Xóa toàn bộ phần tử |
+| `add(value)` | Appends element at the end of the array |
+| `insert(index, value)` | Inserts element at index; subsequent elements shift right |
+| `set(index, value)` | Replaces existing element at index; array length unchanged |
+| `remove(index)` | Removes element at index; subsequent elements shift left |
+| `removeAll()` | Removes all elements |
 
-Trước khi gọi `set()` hoặc `remove(index)`, hãy xác nhận index hợp lệ. `ArrayNode` có `size()` để lấy số phần tử:
+Before calling `set()` or `remove(index)`, confirm the index is valid. `ArrayNode` has `size()` to get the element count:
 
 ```java
 int index = 2;
@@ -455,11 +455,11 @@ if (index < 0 || index >= tags.size()) {
 tags.remove(index);
 ```
 
-Xóa phần tử sẽ làm thay đổi index của những phần tử phía sau. Nếu đang duyệt array bằng index từ đầu đến cuối và xóa phần tử ngay trong vòng lặp, có thể bỏ qua phần tử kế tiếp do nó dịch sang vị trí hiện tại. Có thể duyệt ngược từ cuối về đầu hoặc xây dựng array mới chỉ chứa những phần tử cần giữ.
+Removing an element shifts the indices of subsequent elements. If iterating forward by index through an array and deleting elements inside the loop, the next element may be skipped because it shifts into the current position. You can iterate backward from the end to the start or build a new array containing only the elements to keep.
 
-## 9. Xóa field lồng nhau và xóa phần tử trong array con
+## 9. Removing nested fields and elements inside child arrays
 
-Ví dụ xóa `profile.nickname`:
+Example removing `profile.nickname`:
 
 ```java
 JsonNode profileNode = root.get("profile");
@@ -468,7 +468,7 @@ if (profileNode != null && profileNode.isObject()) {
 }
 ```
 
-Nếu `items` là array các object và cần xóa field `debug` khỏi từng item:
+If `items` is an array of objects and you need to remove the `debug` field from every item:
 
 ```java
 JsonNode itemsNode = root.get("items");
@@ -484,11 +484,11 @@ for (JsonNode item : items) {
 }
 ```
 
-Đoạn code trên bỏ qua phần tử không phải object. Nếu schema yêu cầu mọi phần tử đều là object, nên ném lỗi khi gặp phần tử sai kiểu thay vì âm thầm bỏ qua. Cách xử lý phụ thuộc vào việc JSON đầu vào có được xem là dữ liệu tin cậy hay không.
+The snippet above skips elements that are not objects. If the schema requires every element to be an object, throw an error when encountering a wrong-type element instead of silently skipping. How to handle it depends on whether the input JSON is considered trusted data.
 
-## 10. Làm việc với đường dẫn JSON và `JsonPointer`
+## 10. Working with JSON paths and `JsonPointer`
 
-`JsonNode.at()` hỗ trợ tìm node theo JSON Pointer, ví dụ `/customer/address/city`:
+`JsonNode.at()` supports looking up nodes by JSON Pointer, such as `/customer/address/city`:
 
 ```java
 JsonNode cityNode = root.at("/customer/address/city");
@@ -502,9 +502,9 @@ if (!cityNode.isTextual()) {
 }
 ```
 
-JSON Pointer rất tiện để đọc một vị trí sâu mà không cần viết nhiều lần `get()`. Tuy nhiên, `at()` trả về node được tìm thấy hoặc `MissingNode`; nó không cung cấp thao tác `set` trực tiếp tại đường dẫn. Muốn sửa, ứng dụng vẫn phải tìm parent node, xác nhận parent là `ObjectNode` hoặc `ArrayNode`, rồi thay child tại đó.
+JSON Pointer is very convenient for reading a deep location without writing many `get()` calls. However, `at()` returns the found node or `MissingNode`; it does not provide a direct `set` operation at the path. To modify, the application must still find the parent node, verify the parent is an `ObjectNode` or `ArrayNode`, and replace the child there.
 
-Ví dụ cập nhật field cuối của đường dẫn:
+Example updating the final field of a path:
 
 ```java
 JsonNode addressNode = root.at("/customer/address");
@@ -515,11 +515,11 @@ if (!addressNode.isObject()) {
 ((ObjectNode) addressNode).put("city", "Da Nang");
 ```
 
-Nếu tên field có ký tự `/` hoặc `~`, JSON Pointer yêu cầu escape tương ứng (`~1` cho `/`, `~0` cho `~`). Dùng đường dẫn được tạo/escape đúng quy tắc thay vì nối chuỗi tùy tiện.
+If a field name contains `/` or `~`, JSON Pointer requires corresponding escaping (`~1` for `/`, `~0` for `~`). Use properly constructed/escaped paths instead of arbitrary string concatenation.
 
-## 11. Giữ nguyên cây gốc bằng `deepCopy()`
+## 11. Keeping the original tree intact with `deepCopy()`
 
-Các thao tác trên `ObjectNode` và `ArrayNode` sửa trực tiếp cây đang được tham chiếu. Nếu cần giữ nguyên bản gốc để audit, so sánh hoặc thử biến đổi, hãy tạo bản sao sâu trước:
+Operations on `ObjectNode` and `ArrayNode` mutate the referenced tree directly. If you need to preserve the original for auditing, comparison, or trying transformations, create a deep copy first:
 
 ```java
 ObjectNode original = (ObjectNode) mapper.readTree(json);
@@ -529,26 +529,26 @@ working.remove("internalNote");
 working.put("status", "published");
 ```
 
-`deepCopy()` sao chép các node container lồng nhau để thay đổi trên `working` không làm thay đổi các object/array con trong `original`.
+`deepCopy()` copies nested container nodes so changes on `working` do not mutate child objects/arrays in `original`.
 
-Nếu chỉ gán một biến khác trỏ tới cùng node:
+If you merely assign another variable pointing to the same node:
 
 ```java
 ObjectNode working = original;
 working.remove("internalNote");
 ```
 
-thì `working` và `original` cùng tham chiếu một object. Thay đổi qua biến này cũng nhìn thấy qua biến kia. Đây là nguyên nhân thường gặp khiến dữ liệu gốc bị sửa ngoài ý muốn.
+then `working` and `original` reference the same object. Changes through one variable are visible through the other. This is a common cause of unintended mutation of original data.
 
-## 12. Một quy trình cập nhật JSON hoàn chỉnh
+## 12. A complete JSON update workflow
 
-Giả sử cần xử lý một profile theo các yêu cầu:
+Suppose you need to process a profile with these requirements:
 
-1. Bỏ field nội bộ `debugToken`.
-2. Thay `status` thành `active`.
-3. Cập nhật `profile.city` nếu `profile` là object.
-4. Thêm `metadata.updatedBy`.
-5. Giữ lại cây gốc để so sánh.
+1. Remove internal field `debugToken`.
+2. Change `status` to `active`.
+3. Update `profile.city` if `profile` is an object.
+4. Add `metadata.updatedBy`.
+5. Keep the original tree for comparison.
 
 Code:
 
@@ -603,70 +603,70 @@ public class JsonTreeUpdateExample {
 }
 ```
 
-Kết quả được ghi ra là một JSON object hợp lệ. `debugToken` không còn trong bản cập nhật; `status` là string; `profile` vẫn là object; `metadata` là object con. Cây `original` vẫn giữ `debugToken` vì thao tác được thực hiện trên bản sao sâu.
+The output written is a valid JSON object. `debugToken` is no longer in the updated version; `status` is a string; `profile` remains an object; `metadata` is a child object. The `original` tree still keeps `debugToken` because operations were performed on a deep copy.
 
-## 13. Khi nào nên dùng `set()`, `put()`, `replace()` hay `remove()`?
+## 13. When to use `set()`, `put()`, `replace()`, or `remove()`?
 
-| Nhu cầu | API phù hợp | Ghi chú |
+| Need | Suitable API | Notes |
 |---|---|---|
-| Thêm/thay scalar | `put(name, value)` | Chọn overload đúng kiểu |
-| Đặt JSON null | `putNull(name)` | Giữ field với giá trị null |
-| Thêm/thay object hoặc array node | `set(name, node)` | Không serialize node thành string |
-| Thêm object con mới | `putObject(name)` | Thay nội dung cũ tại tên đó nếu đã tồn tại |
-| Thêm array con mới | `putArray(name)` | Thay nội dung cũ tại tên đó nếu đã tồn tại |
-| Thay node và lấy node cũ | `replace(name, node)` | Trả node trước đó hoặc null nếu chưa có |
-| Xóa một field | `remove(name)` | Trả node đã xóa hoặc null |
-| Xóa nhiều field | `remove(names)` | Truyền danh sách tên field |
-| Xóa mọi field | `removeAll()` | Object còn lại là `{}` |
-| Thêm/chèn phần tử array | `add(value)` / `insert(index, value)` | `insert` làm dịch index phía sau |
-| Thay/xóa phần tử array | `set(index, value)` / `remove(index)` | Kiểm tra index trước khi thao tác |
+| Add/replace scalar | `put(name, value)` | Choose the overload matching the type |
+| Set JSON null | `putNull(name)` | Keeps field with null value |
+| Add/replace object or array node | `set(name, node)` | Do not serialize node to string |
+| Add new child object | `putObject(name)` | Replaces old content at that name if already present |
+| Add new child array | `putArray(name)` | Replaces old content at that name if already present |
+| Replace node and get old node | `replace(name, node)` | Returns previous node or null if absent |
+| Remove a field | `remove(name)` | Returns removed node or null |
+| Remove multiple fields | `remove(names)` | Pass collection of field names |
+| Remove all fields | `removeAll()` | Resulting object is `{}` |
+| Add/insert array element | `add(value)` / `insert(index, value)` | `insert` shifts subsequent indices |
+| Replace/remove array element | `set(index, value)` / `remove(index)` | Check index before operating |
 
-## 14. Những lỗi dễ làm sai cấu trúc JSON
+## 14. Mistakes that easily break JSON structure
 
-### 14.1. Thay object bằng chuỗi
+### 14.1. Replacing an object with a string
 
-Gán `writeValueAsString(child)` bằng `put()` làm node object biến thành JSON string. Dùng `set()` để giữ nguyên cấu trúc node.
+Passing `writeValueAsString(child)` to `put()` turns an object node into a JSON string. Use `set()` to preserve the node structure.
 
-### 14.2. Ghi đè container mà không kiểm tra
+### 14.2. Overwriting a container without checking
 
-`putObject()` và `putArray()` tạo container mới tại field được chỉ định. Nếu field cũ chứa dữ liệu, dữ liệu đó bị thay thế. Khi cần cập nhật, hãy lấy node hiện có và kiểm tra `isObject()`/`isArray()` trước.
+`putObject()` and `putArray()` create a new container at the specified field. If the old field held data, that data is replaced. When an update is intended, get the existing node and check `isObject()`/`isArray()` first.
 
-### 14.3. Nhầm field null với field thiếu
+### 14.3. Confusing a null field with a missing field
 
-`remove()` xóa field; `putNull()` giữ field với JSON null. Hai thao tác có thể mang ý nghĩa nghiệp vụ khác nhau.
+`remove()` deletes a field; `putNull()` keeps the field with JSON null. These two operations can carry different business meanings.
 
-### 14.4. Ép kiểu node khi chưa xác nhận cấu trúc
+### 14.4. Casting a node without verifying structure
 
-Ép `JsonNode` sang `ObjectNode` hoặc `ArrayNode` khi input có thể là kiểu khác sẽ gây `ClassCastException`. Kiểm tra loại trước khi cast.
+Casting `JsonNode` to `ObjectNode` or `ArrayNode` when input might be another type causes `ClassCastException`. Check the type before casting.
 
-### 14.5. Xóa phần tử array trong vòng lặp tiến
+### 14.5. Removing array elements in a forward loop
 
-Khi xóa phần tử, các index phía sau dịch trái. Duyệt tiến và xóa có thể khiến phần tử kế tiếp bị bỏ qua. Duyệt ngược hoặc tạo array mới nếu cần lọc nhiều phần tử.
+When deleting elements, subsequent indices shift left. Iterating forward and deleting can skip the next element. Iterate backward or build a new array if filtering multiple elements.
 
-### 14.6. Sửa cây gốc khi cần giữ dữ liệu ban đầu
+### 14.6. Modifying the original tree when initial data must be kept
 
-Gán biến mới bằng `ObjectNode working = original` không tạo bản sao. Dùng `deepCopy()` nếu cần một cây độc lập.
+Assigning a new variable with `ObjectNode working = original` does not create a copy. Use `deepCopy()` if an independent tree is needed.
 
-### 14.7. Tạo JSON object có field trùng tên bằng cách nối chuỗi
+### 14.7. Creating JSON objects with duplicate fields via string concatenation
 
-Không tự ghép chuỗi JSON để thêm field. JSON có thể bị sai dấu phẩy, escape hoặc có key trùng lặp. Dùng Tree Model để thêm, thay và xóa node rồi để Jackson serialize.
+Do not concatenate JSON strings manually to add fields. JSON may end up with bad commas, broken escaping, or duplicate keys. Use the Tree Model to add, replace, and remove nodes, then let Jackson serialize.
 
-## 15. Kiểm tra kết quả sau khi chỉnh sửa
+## 15. Verifying results after editing
 
-Sau khi hoàn tất các thay đổi, có thể serialize cây thành JSON:
+Once edits are complete, you can serialize the tree to JSON:
 
 ```java
 String output = mapper.writeValueAsString(root);
 ```
 
-Nếu cần dễ đọc:
+If human-readable formatting is needed:
 
 ```java
 String output = mapper.writerWithDefaultPrettyPrinter()
         .writeValueAsString(root);
 ```
 
-Có thể parse lại output để xác nhận đó là JSON hợp lệ và kiểm tra cấu trúc:
+You can re-parse the output to verify it is valid JSON and check its structure:
 
 ```java
 JsonNode reparsed = mapper.readTree(output);
@@ -684,10 +684,10 @@ if (!reparsed.path("profile").path("city").isTextual()) {
 }
 ```
 
-Parse lại giúp kiểm tra cú pháp JSON và các điều kiện cấu trúc cần thiết. Với một hợp đồng phức tạp, nên ánh xạ cây sang DTO hoặc xác thực schema ở bước phù hợp; việc parse thành công không chứng minh mọi quy tắc nghiệp vụ đều đúng.
+Re-parsing helps check JSON syntax and necessary structural conditions. For complex contracts, map the tree to a DTO or validate the schema at the appropriate step; successful parsing does not prove all business rules are satisfied.
 
-## 16. Ghi nhớ khi thao tác trên JSON Tree
+## 16. Takeaways when working on a JSON Tree
 
-`ObjectNode` là nơi thêm, thay thế và xóa thuộc tính của JSON object; `ArrayNode` là nơi chỉnh sửa các phần tử theo index. Dùng `put()` cho scalar, `putNull()` cho JSON null, `set()` cho node con và `remove()` để xóa field. Trước khi cập nhật node lồng nhau, kiểm tra loại node cha và chính sách khi field bị thiếu hoặc null. Dùng `deepCopy()` nếu cần giữ cây gốc không đổi.
+`ObjectNode` is where you add, replace, and remove JSON object properties; `ArrayNode` is where you edit elements by index. Use `put()` for scalars, `putNull()` for JSON null, `set()` for child nodes, and `remove()` to delete fields. Before updating nested nodes, check parent node types and policies for missing or null fields. Use `deepCopy()` if you need to keep the original tree unchanged.
 
-Hãy để Jackson quản lý cấu trúc JSON thay vì tự ghép chuỗi. Khi giữ đúng loại node, phân biệt rõ missing/null và kiểm tra các cấp lồng nhau trước khi chỉnh sửa, ứng dụng có thể biến đổi JSON linh hoạt mà không vô tình làm hỏng hợp đồng dữ liệu.
+Let Jackson manage JSON structure instead of concatenating strings yourself. By preserving proper node types, clearly distinguishing missing/null, and checking nested levels before modifying, an application can transform JSON flexibly without accidentally breaking the data contract.

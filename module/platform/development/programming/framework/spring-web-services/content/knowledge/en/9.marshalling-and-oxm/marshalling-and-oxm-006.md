@@ -1,65 +1,65 @@
-# Giá trị null, phần tử thiếu và trường có giá trị mặc định
+# Null Values, Missing Elements, and Fields with Default Values
 
-Một request SOAP có thể mang trường `note` không xuất hiện, trường `note` xuất hiện nhưng rỗng, hoặc trường `note` chứa `xsi:nil="true"`. Nếu ứng dụng Java đều diễn giải chúng là `null`, hệ thống có thể mất thông tin mà đối tác cố ý gửi. Ngược lại, khi chuyển đối tượng Java thành XML, một property `null` có thể được **bỏ hẳn** hoặc xuất thành **phần tử nil**, tùy hợp đồng XSD và cấu hình JAXB. Đây là nguyên nhân phổ biến của lỗi tương thích trong những thao tác tạo/cập nhật dữ liệu.
+A SOAP request may carry a `note` field that is omitted, a `note` element that is present but empty, or a `note` element carrying `xsi:nil="true"`. If the Java application treats all three identically as `null`, the system can silently lose intent that a partner deliberately sent. Conversely, when converting a Java object to XML, a `null` property may be **omitted entirely** or emitted as a **nil element**, depending on the XSD contract and JAXB configuration. This is a common source of interoperability bugs in create and update operations.
 
-Bài học thuộc chương **Marshalling và OXM** của module **SPRING_WEB_SERVICES**. Module hướng đến phát triển dịch vụ SOAP **contract-first** bằng Spring Web Services (Spring-WS): thiết kế XSD/WSDL, sinh/ánh xạ JAXB, endpoint và SOAP client, rồi xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Trong chuỗi đó, bài này tập trung vào **giá trị thiếu, `null`, rỗng, `xsi:nil`, mặc định (default) và cố định (fixed)** ở cả ba tầng: **XML Schema**, **Java object** và **SOAP message thực tế**.
+This lesson belongs to the **Marshalling and OXM** chapter of the **SPRING_WEB_SERVICES** module. The module focuses on developing **contract-first** SOAP services with Spring Web Services (Spring-WS): designing XSD/WSDL, generating/mapping JAXB models, endpoints and SOAP clients, and handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing. Within that chain, this lesson focuses on **missing, `null`, empty, `xsi:nil`, default, and fixed values** across all three layers: **XML Schema**, **Java objects**, and **actual SOAP messages**.
 
-## 1. Cần phân biệt bốn trạng thái XML
+## 1. Distinguishing Four XML States
 
-Giả sử schema có một phần tử `note` thuộc namespace `urn:example:orders:v1`. Bốn cách biểu diễn cần phân biệt:
+Suppose the schema defines a `note` element in namespace `urn:example:orders:v1`. Four representations must be distinguished:
 
 ~~~xml
-<!-- 1. Vắng mặt: không có thẻ note nào trong request -->
+<!-- 1. Absent: no note tag at all in the request -->
 
-<!-- 2. Có phần tử nhưng nội dung rỗng -->
+<!-- 2. Element present, but with empty content -->
 <ord:note xmlns:ord="urn:example:orders:v1"/>
 
-<!-- 3. Phần tử được đánh dấu nil rõ ràng -->
+<!-- 3. Element explicitly marked nil -->
 <ord:note xmlns:ord="urn:example:orders:v1"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:nil="true"/>
 
-<!-- 4. Có giá trị -->
-<ord:note xmlns:ord="urn:example:orders:v1">Gọi trước khi giao</ord:note>
+<!-- 4. Element with a value -->
+<ord:note xmlns:ord="urn:example:orders:v1">Call before delivery</ord:note>
 ~~~
 
-| Trạng thái | XML instance | Ý nghĩa thường dùng trong hợp đồng | Khả năng biểu diễn trong Java |
+| State | XML Instance | Common Contract Semantics | Possible Java Representation |
 | --- | --- | --- | --- |
-| **Absent** (thiếu) | Không có `note` | Bên gửi không cung cấp trường này | `null`, hoặc property wrapper không tồn tại |
-| **Empty** (rỗng) | `<note/>` hoặc `<note></note>` | Có trường, nhưng chuỗi rỗng | `""` nếu kiểu là `String` |
-| **Nilled** (nil) | `<note xsi:nil="true"/>` | Bên gửi đánh dấu rõ nội dung là nil | `null` kèm trạng thái “phần tử có mặt”, ví dụ qua `JAXBElement` |
-| **Value** (có nội dung) | `<note>abc</note>` | Bên gửi truyền giá trị | `"abc"` hoặc Java type tương ứng |
+| **Absent** (missing) | No `note` element | Sender did not supply this field | `null`, or missing property wrapper |
+| **Empty** | `<note/>` or `<note></note>` | Field provided, empty string | `""` if typed as `String` |
+| **Nilled** (nil) | `<note xsi:nil="true"/>` | Sender explicitly marks content as nil | `null` paired with "element present" state, e.g., via `JAXBElement` |
+| **Value** (has content) | `<note>abc</note>` | Sender passes a value | `"abc"` or the corresponding Java type |
 
-**Không thể tự ý coi bốn trạng thái là như nhau.** Ví dụ ở một API cập nhật:
+**You cannot arbitrarily treat all four states as identical.** For example, in an update API:
 
-- Không có `note`: **không thay đổi** ghi chú đã lưu.
-- `note` rỗng: **đặt ghi chú thành chuỗi rỗng**.
-- `note xsi:nil="true"`: **xóa giá trị ghi chú** hoặc ghi `null` trong cơ sở dữ liệu.
-- `note` có text: **cập nhật ghi chú mới**.
+- `note` absent: **keep** the stored note unchanged.
+- `note` empty: **set the note to an empty string**.
+- `note xsi:nil="true"`: **clear the note** or store `null` in the database.
+- `note` with text: **update with the new note**.
 
-Đây chỉ là **quy ước nghiệp vụ minh họa**. XSD xác định những trạng thái nào hợp lệ, còn ý nghĩa “giữ nguyên”, “xóa” hay “cập nhật” cần được mô tả trong contract nghiệp vụ; SOAP và JAXB không tự quyết định hộ ứng dụng.
+These are **illustrative business conventions only**. The XSD defines which states are syntactically valid, while meanings such as "keep unchanged," "clear," or "update" must be documented in the business contract; SOAP and JAXB do not decide them for the application.
 
-## 2. XSD kiểm soát sự có mặt và khả năng nil bằng hai trục riêng
+## 2. XSD Controls Presence and Nilability Along Two Separate Axes
 
-Hai thuộc tính quan trọng nhất là:
+The two most important attributes are:
 
-- **`minOccurs`**: số lần phần tử phải xuất hiện tối thiểu trong vị trí đang khai báo. Với một phần tử cục bộ trong `xs:sequence`, `minOccurs="0"` cho phép **vắng mặt**; mặc định khi không khai báo thường là `1`.
-- **`nillable`**: cho phép phần tử **đã xuất hiện** được đánh dấu `xsi:nil="true"` hay không. Mặc định là `false`.
+- **`minOccurs`**: minimum number of times the element must appear in its declared position. For a local element inside `xs:sequence`, `minOccurs="0"` permits **absence**; when omitted, the default is typically `1`.
+- **`nillable`**: whether an element that **is present** may be marked `xsi:nil="true"`. The default is `false`.
 
-Chúng **độc lập**: một trường có thể bắt buộc hiện diện nhưng được phép nil, hoặc tùy chọn xuất hiện nhưng cấm nil.
+They are **independent**: a field can be required to appear while allowing nil, or optional to appear while forbidding nil.
 
-| Khai báo XSD | Thiếu phần tử | Có `xsi:nil="true"` | Có giá trị đúng kiểu |
+| XSD Declaration | Element Missing | With `xsi:nil="true"` | With Valid Typed Value |
 | --- | --- | --- | --- |
-| `minOccurs="1" nillable="false"` | Không hợp lệ | Không hợp lệ | Hợp lệ |
-| `minOccurs="0" nillable="false"` | Hợp lệ | Không hợp lệ | Hợp lệ |
-| `minOccurs="1" nillable="true"` | Không hợp lệ | Hợp lệ | Hợp lệ |
-| `minOccurs="0" nillable="true"` | Hợp lệ | Hợp lệ | Hợp lệ |
+| `minOccurs="1" nillable="false"` | Invalid | Invalid | Valid |
+| `minOccurs="0" nillable="false"` | Valid | Invalid | Valid |
+| `minOccurs="1" nillable="true"` | Invalid | Valid | Valid |
+| `minOccurs="0" nillable="true"` | Valid | Valid | Valid |
 
-Ngoài bảng trên, **phần tử rỗng có hợp lệ hay không còn phụ thuộc kiểu dữ liệu**. `<note/>` có thể hợp lệ với `xs:string`, nhưng `<quantity/>` thường không hợp lệ nếu kiểu là `xs:int` và không có default thích hợp. Một thẻ tự đóng `<note/>` **không tương đương** `<note xsi:nil="true"/>`.
+Beyond this table, **whether an empty element is valid depends on its data type**. `<note/>` can be valid for `xs:string`, whereas `<quantity/>` is typically invalid for `xs:int` without a suitable default. A self-closing tag `<note/>` **is not equivalent** to `<note xsi:nil="true"/>`.
 
-### `xsi:nil` là một thuộc tính của instance XML
+### `xsi:nil` Is an XML Instance Attribute
 
-Khai báo schema:
+Schema declaration:
 
 ~~~xml
 <xs:element name="discountCode"
@@ -68,7 +68,7 @@ Khai báo schema:
             nillable="true"/>
 ~~~
 
-Ví dụ instance hợp lệ:
+Valid instance example:
 
 ~~~xml
 <ord:discountCode
@@ -77,20 +77,20 @@ Ví dụ instance hợp lệ:
     xsi:nil="true"/>
 ~~~
 
-Khi `xsi:nil="true"`, phần tử phải **không có nội dung phần tử/text** theo các ràng buộc của XML Schema. Điều này không đồng nghĩa thuộc tính nào khác cũng bị cấm trong mọi trường hợp: với complex type phù hợp, thuộc tính được cho phép vẫn có thể xuất hiện. Tuy vậy, trong payload SOAP nghiệp vụ thông thường, hãy dùng một phần tử nil trống và tránh tự thêm thuộc tính ngoài hợp đồng.
+When `xsi:nil="true"`, the element must have **no element/text content** per XML Schema rules. That does not mean every other attribute is forbidden in all cases: on a compatible complex type, allowed attributes may still appear. Even so, in typical business SOAP payloads, use an empty nil element and avoid adding uncontracted attributes.
 
-Đặt `xsi:nil="true"` lên phần tử không khai báo `nillable="true"` là lỗi XSD. Nếu schema yêu cầu `minOccurs="1"`, việc bỏ hẳn phần tử cũng là lỗi dù phía Java có cho property bằng `null`.
+Setting `xsi:nil="true"` on an element not declared `nillable="true"` is an XSD error. If the schema specifies `minOccurs="1"`, omitting the element altogether is also an error even if Java allows the property to be `null`.
 
-## 3. Ví dụ xuyên suốt: OrderUpdateRequest
+## 3. Running Example: `OrderUpdateRequest`
 
-Một hệ thống SOAP nhận yêu cầu cập nhật đơn hàng. Bốn loại dữ liệu được lựa chọn để minh họa các ràng buộc khác nhau:
+A SOAP service receives order update requests. Four fields are chosen to illustrate different constraints:
 
-1. `orderId` bắt buộc, không nil.
-2. `note` tùy chọn, không nil.
-3. `discountCode` tùy chọn, có thể nil.
-4. `priority` tùy chọn, có **default**; attribute `source` có **default** và `schemaRevision` có **fixed**.
+1. `orderId` required, non-nillable.
+2. `note` optional, non-nillable.
+3. `discountCode` optional, nillable.
+4. `priority` optional with a **default**; attribute `source` has a **default** and `schemaRevision` has **fixed**.
 
-XSD mẫu `orders.xsd`:
+Sample XSD `orders.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -127,9 +127,9 @@ XSD mẫu `orders.xsd`:
 </xs:schema>
 ~~~
 
-Schema này sử dụng **global element** `OrderUpdateRequest` trong namespace `urn:example:orders:v1`; các local elements cũng được qualified nhờ `elementFormDefault="qualified"`. Hai attribute `source` và `schemaRevision` **không tự động được qualified** bởi `elementFormDefault`; ở ví dụ này chúng **không có namespace**, vì `attributeFormDefault` mặc định là unqualified.
+This schema defines a **global element** `OrderUpdateRequest` in namespace `urn:example:orders:v1`; local elements are qualified due to `elementFormDefault="qualified"`. The two attributes `source` and `schemaRevision` **are not automatically qualified** by `elementFormDefault`; in this example they **have no namespace**, since `attributeFormDefault` defaults to unqualified.
 
-Một payload hợp lệ:
+A valid payload:
 
 ~~~xml
 <ord:OrderUpdateRequest
@@ -143,77 +143,77 @@ Một payload hợp lệ:
 </ord:OrderUpdateRequest>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `note` **có mặt**, mang chuỗi rỗng.
-- `discountCode` **có mặt** và nil, khác với việc thiếu hẳn.
-- `priority` **có mặt nhưng rỗng**; theo XML Schema, default `NORMAL` có thể được áp dụng trong giá trị đã chuẩn hóa sau schema validation.
-- `source="MOBILE"` đã có giá trị tường minh nên default `WEB` không thay thế nó.
-- `schemaRevision` không xuất hiện; theo quy tắc default/fixed của attribute trong XML Schema, giá trị cố định `1` có thể được cung cấp trong thông tin sau validation.
+- `note` is **present** and carries an empty string.
+- `discountCode` is **present** and nil, distinct from being absent.
+- `priority` is **present but empty**; per XML Schema, the default `NORMAL` can be supplied in the normalized post-validation value.
+- `source="MOBILE"` has an explicit value, so the default `WEB` does not replace it.
+- `schemaRevision` is omitted; per XML Schema attribute default/fixed rules, the fixed value `1` can be supplied in post-validation infoset information.
 
-Hợp lệ về XSD **không có nghĩa** dữ liệu nghiệp vụ hợp lệ: ứng dụng vẫn cần xác minh người gọi được phép cập nhật đơn `ORD-1024`, mã giảm giá có thể bị xóa hay không, và mức ưu tiên có được phép chỉnh sửa hay không.
+Being XSD-valid **does not mean** the business data is valid: the application must still verify whether the caller is authorized to update order `ORD-1024`, whether the discount code may be cleared, and whether priority may be edited.
 
-## 4. Default của element khác default của attribute
+## 4. Element Defaults Differ from Attribute Defaults
 
-Đây là ranh giới hay bị hiểu sai nhất.
+This is the boundary most frequently misunderstood.
 
-### 4.1. Element default: áp dụng khi phần tử có mặt nhưng rỗng
+### 4.1. Element Default: Applies When the Element Is Present but Empty
 
-Với khai báo:
+With the declaration:
 
 ~~~xml
 <xs:element name="priority" type="ord:PriorityType"
             minOccurs="0" default="NORMAL"/>
 ~~~
 
-Hãy so sánh:
+Compare:
 
-| XML trong `OrderUpdateRequest` | XSD cho phép? | Giá trị mặc định có được xét áp dụng? |
+| XML in `OrderUpdateRequest` | Permitted by XSD? | Is the Default Applied? |
 | --- | --- | --- |
-| **Không có** `priority` | Có, vì `minOccurs="0"` | **Không.** XSD không tự chèn một phần tử bị thiếu |
-| `<ord:priority/>` | Có | **Có.** Element tồn tại nhưng rỗng nên default `NORMAL` được dùng trong xử lý schema |
-| `<ord:priority>NORMAL</ord:priority>` | Có | Không cần áp dụng vì giá trị đã có |
-| `<ord:priority>HIGH</ord:priority>` | Có | Không thay `HIGH` bằng `NORMAL` |
-| `<ord:priority>URGENT</ord:priority>` | Không | Giá trị không thuộc enumeration |
-| `<ord:priority xsi:nil="true"/>` | Không | `priority` không khai báo nillable |
+| **`priority` omitted** | Yes, because `minOccurs="0"` | **No.** XSD does not fabricate a missing element |
+| `<ord:priority/>` | Yes | **Yes.** The element is present but empty, so default `NORMAL` is used in schema processing |
+| `<ord:priority>NORMAL</ord:priority>` | Yes | Not needed because a value is already present |
+| `<ord:priority>HIGH</ord:priority>` | Yes | Does not replace `HIGH` with `NORMAL` |
+| `<ord:priority>URGENT</ord:priority>` | No | Value is outside the enumeration |
+| `<ord:priority xsi:nil="true"/>` | No | `priority` is not declared nillable |
 
-Điểm quan trọng: **`default="NORMAL"` không có nghĩa “nếu người gọi bỏ trường đi thì server tự nhận NORMAL” ở mức XML Schema.** XSD xử lý phần tử rỗng và phần tử thiếu khác nhau. Nếu ứng dụng muốn gán default cho trường **không hiện diện**, hãy định nghĩa rõ chính sách ở service hoặc mapper và kiểm thử bằng input thiếu thật.
+Key point: **`default="NORMAL"` does not mean "if the caller omits the field, the server assumes `NORMAL`" at the XML Schema level.** XSD treats an empty element and a missing element differently. If the application wants a default for an **absent** field, define that policy explicitly in the service or mapper and test with genuinely missing input.
 
-XML Schema mô tả giá trị schema-normalized (sau validation), không nhất thiết thay đổi literal text trong tài liệu XML gốc. Việc đối tượng JAXB cuối cùng có giá trị gì còn phụ thuộc binding, cách unmarshalling và cấu hình schema validation.
+XML Schema defines schema-normalized values (post-validation) rather than necessarily rewriting the literal text in the raw XML document. What value the final JAXB object holds also depends on bindings, unmarshalling behavior, and schema validation setup.
 
-### 4.2. Attribute default: áp dụng khi attribute vắng mặt
+### 4.2. Attribute Default: Applies When the Attribute Is Absent
 
-Với khai báo:
+With the declaration:
 
 ~~~xml
 <xs:attribute name="source" type="xs:string" default="WEB"/>
 ~~~
 
-- `source="MOBILE"` → giá trị `MOBILE`.
-- Không có attribute `source` → giá trị mặc định `WEB` trong kết quả xử lý XSD/PSVI.
-- `source=""` → chuỗi rỗng **đã được cung cấp**, không bị thay bằng `WEB` với kiểu `xs:string` này.
+- `source="MOBILE"` → value `MOBILE`.
+- Attribute `source` omitted → default value `WEB` in XSD/PSVI processing output.
+- `source=""` → empty string **was explicitly provided**, not replaced with `WEB` for this `xs:string` type.
 
-**Khác biệt:** default của **element** được dùng khi element **rỗng nhưng có mặt**; default của **attribute** được dùng khi attribute **không có mặt**. Không chuyển quy tắc của attribute sang element.
+**Difference:** an **element** default applies when the element is **present and empty**; an **attribute** default applies when the attribute is **absent**. Do not apply attribute rules to elements.
 
-### 4.3. `fixed`: giá trị bị ràng buộc, không chỉ là gợi ý mặc định
+### 4.3. `fixed`: A Constrained Value, Not Just a Default Hint
 
-Khai báo:
+Declaration:
 
 ~~~xml
 <xs:attribute name="schemaRevision" type="xs:string" fixed="1"/>
 ~~~
 
-Nếu attribute được cung cấp, giá trị phải là `"1"`. Nếu không có, schema processor có thể cung cấp giá trị cố định trong thông tin sau validation tương tự cách xử lý default cho attribute tùy chọn. `schemaRevision="2"` sẽ vi phạm schema.
+If the attribute is provided, its value must be `"1"`. If omitted, the schema processor can supply the fixed value in post-validation infoset data similarly to an optional attribute default. `schemaRevision="2"` violates the schema.
 
-Với **element** có `fixed`, phần tử hiện diện phải mang giá trị cố định; element rỗng có thể lấy giá trị đó theo quy tắc XML Schema. `fixed` cũng khác default ở chỗ **cấm giá trị khác**. Không khai báo đồng thời `default` và `fixed` trên cùng một element/attribute.
+For an **element** with `fixed`, a present element must carry the fixed value; an empty element may take that value per XML Schema rules. `fixed` also differs from `default` by **forbidding any other value**. Never declare both `default` and `fixed` on the same element or attribute.
 
-### 4.4. `xsi:nil` không phải nút kích hoạt default
+### 4.4. `xsi:nil` Does Not Trigger Defaults
 
-Một element nilled có nghĩa nội dung của nó được đánh dấu là nil; **không xử lý như một element rỗng để gán default**. Ngoài ra, phần tử có fixed value không được nilled theo quy tắc XSD. Nếu muốn có trạng thái “không biết” bên cạnh mức ưu tiên mặc định, thiết kế schema cần mô tả rõ, thay vì lợi dụng `xsi:nil` để kỳ vọng default tự chạy.
+A nilled element means its content is explicitly marked nil; **it is not treated as an empty element to apply a default**. Furthermore, an element with a fixed value cannot be nilled per XSD rules. If you need an "unknown" state alongside a default priority, model it explicitly in the schema instead of abusing `xsi:nil` expecting the default to kick in.
 
-## 5. JAXB/OXM chuyển các trạng thái XML sang Java như thế nào?
+## 5. How JAXB/OXM Maps XML States to Java
 
-**Marshalling** là chuyển object → XML; **unmarshalling** là XML → object. **OXM** (Object/XML Mapping) trong Spring cung cấp các abstraction như `Marshaller`, `Unmarshaller`; `Jaxb2Marshaller` là một implementation dùng JAXB.
+**Marshalling** converts object → XML; **unmarshalling** converts XML → object. **OXM** (Object/XML Mapping) in Spring provides abstractions such as `Marshaller` and `Unmarshaller`; `Jaxb2Marshaller` is an implementation backed by JAXB.
 
 ~~~mermaid
 flowchart LR
@@ -225,73 +225,73 @@ flowchart LR
     XSD -.-> OUT
 ~~~
 
-Java `null` bản thân chỉ nói “reference chưa trỏ tới object”. Nó **không mang sẵn** thông tin XML element có bị thiếu hay đã xuất hiện với `xsi:nil="true"`. Với `String`, một property có thể nhận cả `null` và `""`, nhưng sẽ không biểu diễn được cả ba trạng thái absent/nil/empty nếu không có metadata bổ sung.
+Java `null` alone only means "no object reference." It **does not inherently indicate** whether an XML element was omitted or appeared with `xsi:nil="true"`. For `String`, a property can hold both `null` and `""`, yet still cannot distinguish all three absent/nil/empty states without extra metadata.
 
-### 5.1. Các cách JAXB thường biểu diễn property
+### 5.1. Common Ways JAXB Represents Properties
 
-| Mô hình Java | Thông tin có thể giữ lại | Giới hạn |
+| Java Model | Information Preserved | Limitation |
 | --- | --- | --- |
-| `String note` | `null` so với `""` so với giá trị text | `null` một mình không tách absent và nil |
-| `Integer quantity` | `null` so với một số nguyên | Không tự thể hiện element nil/absent riêng biệt |
-| `int quantity` | Luôn có một giá trị nguyên Java | Không thể biểu diễn null; primitive default `0` có thể che việc thiếu |
-| `JAXBElement<String> discountCode` | Wrapper **có hay không**, `isNil()` và `getValue()` | Phải quản lý đúng QName và element declaration |
-| Optional flags/mô hình riêng trong adapter | Lưu rõ `present`, `nil`, `value` | Cần code ánh xạ và quy ước nghiệp vụ tường minh |
+| `String note` | `null` vs. `""` vs. text value | `null` alone cannot separate absent from nil |
+| `Integer quantity` | `null` vs. an integer | Cannot distinguish nil from absent by itself |
+| `int quantity` | Always holds a Java int | Cannot represent null; primitive default `0` can mask absence |
+| `JAXBElement<String> discountCode` | Wrapper **present or null**, `isNil()`, and `getValue()` | Must manage QName and element declaration properly |
+| Optional flags/custom adapter model | Explicitly tracks `present`, `nil`, `value` | Requires explicit mapping code and business conventions |
 
-**XJC không nhất thiết sinh cùng một hình dạng Java cho mọi XSD.** Chẳng hạn optional+nillable có thể được biểu diễn bằng `JAXBElement<T>` trong nhiều trường hợp; schema, global/local element, external binding và phiên bản công cụ quyết định class thực tế. Luôn đọc generated `ObjectFactory` và annotations thay vì đoán.
+**XJC does not generate the exact same Java shape for every XSD.** For example, optional + nillable is often represented as `JAXBElement<T>`, though the schema, global vs. local declarations, external bindings, and tool version determine the generated class. Always inspect the generated `ObjectFactory` and annotations rather than guessing.
 
-### 5.2. `JAXBElement<T>` giữ được danh tính và trạng thái phần tử
+### 5.2. `JAXBElement<T>` Preserves Element Identity and State
 
-`JAXBElement<T>` chứa:
+`JAXBElement<T>` carries:
 
-- `QName name`: element thuộc namespace/local name nào.
-- `declaredType` và `scope`: loại và phạm vi khai báo element.
-- `value`: giá trị nội dung; có thể `null`.
-- `isNil()`: trạng thái nội dung nil.
+- `QName name`: which namespace/local name the element belongs to.
+- `declaredType` and `scope`: element type and declaration scope.
+- `value`: content value; may be `null`.
+- `isNil()`: nil content state.
 
-Với một generated property kiểu `JAXBElement<String>`, ta có thể kiểm tra:
+With a generated property of type `JAXBElement<String>`, you can inspect:
 
 ~~~java
 JAXBElement<String> code = request.getDiscountCode();
 
 if (code == null) {
-    // Không có wrapper: element không hiện diện theo binding này.
+    // No wrapper: element is absent under this binding.
 } else if (code.isNil()) {
-    // Element đã xuất hiện ở trạng thái xsi:nil="true".
+    // Element was present with xsi:nil="true".
 } else if (code.getValue().isEmpty()) {
-    // Element hiện diện, String có nội dung rỗng.
+    // Element is present with an empty String.
 } else {
-    // Element hiện diện, có text khác rỗng.
+    // Element is present with non-empty text.
     String actualCode = code.getValue();
 }
 ~~~
 
-Đoạn trên chỉ thích hợp khi **generated getter thật sự trả `JAXBElement<String>`** và dữ liệu thỏa hợp đồng. Theo API `JAXBElement`, nếu `getValue()==null` thì `isNil()` là true; với một số complex type, nilled element vẫn có thể giữ các thuộc tính theo quy tắc JAXB. Vì vậy hãy kiểm tra `isNil()` thay vì coi `null` của wrapper và `null` của value là cùng một trạng thái.
+This works only when **the generated getter actually returns `JAXBElement<String>`** and the data conforms to the contract. According to the `JAXBElement` API, if `getValue()==null` then `isNil()` is true; on certain complex types, a nilled element can still retain attributes per JAXB rules. Therefore, check `isNil()` rather than conflating a null wrapper with a null value.
 
-Để tạo thông điệp đầu ra, thường dùng các factory method trong `ObjectFactory` được sinh bởi XJC, thay vì tự tạo `QName` không khớp scope. Mã ý tưởng:
+To construct outbound messages, typically use the factory methods in XJC-generated `ObjectFactory`, rather than manually constructing a `QName` with a mismatched scope. Conceptual code:
 
 ~~~java
-// Chỉ là minh họa. Tên factory phụ thuộc XSD và công cụ XJC.
+// Illustrative only. Exact factory names depend on XSD and XJC.
 ObjectFactory factory = new ObjectFactory();
 
-request.setDiscountCode(null); // Bỏ phần tử (absent).
+request.setDiscountCode(null); // Omit the element (absent).
 
 request.setDiscountCode(
     factory.createOrderUpdateRequestDiscountCode(null)
-); // Phần tử có mặt, nil.
+); // Element present, nil.
 
 request.setDiscountCode(
     factory.createOrderUpdateRequestDiscountCode("")
-); // Phần tử có mặt, chuỗi rỗng.
+); // Element present, empty string.
 ~~~
 
-Factory method giả định chỉ tồn tại nếu XJC sinh ra dạng property đó; không sửa generated class để ép có một phương thức tên cụ thể. Kiểm chứng XML marshal, đặc biệt `xmlns`, `xsi:nil` và thứ tự theo `xs:sequence`.
+The hypothetical factory method exists only if XJC generates that property shape; never hand-edit generated classes to force a specific method name. Verify marshalled XML—especially `xmlns`, `xsi:nil`, and `xs:sequence` order.
 
-### 5.3. `@XmlElement` và các giới hạn của annotation
+### 5.3. `@XmlElement` and Annotation Limitations
 
-Trong Java class do XJC sinh, bạn có thể gặp:
+Inside XJC-generated Java classes, you may see:
 
 ~~~java
-// Các đoạn annotation minh họa, không phải bản sinh cố định.
+// Illustrative annotation snippets, not fixed generated output.
 @XmlElement(name = "orderId", required = true)
 protected String orderId;
 
@@ -302,60 +302,60 @@ protected String note;
 protected PriorityType priority;
 ~~~
 
-`@XmlElement.required` và `nillable` mô tả binding/schema-related metadata. Chúng **không thay thế validator XSD** khi unmarshalling/marshalling. Ví dụ, việc có `required=true` không bảo đảm một setter Java tự ném exception nếu bạn gán `null`.
+`@XmlElement.required` and `nillable` describe binding/schema metadata. They **do not replace an XSD validator** during marshalling/unmarshalling. Having `required=true`, for example, does not cause a Java setter to throw if you pass `null`.
 
-`@XmlElement(defaultValue="NORMAL")` biểu diễn thông tin default của element cho JAXB. Nó **không giống** khởi tạo field Java bằng `= PriorityType.NORMAL`; cũng không bảo đảm mọi cách xử lý input thiếu đều tự tạo ra một phần tử hoặc object Java có giá trị này. Phải kiểm thử XML **vắng mặt** và XML **có thẻ rỗng** riêng.
+`@XmlElement(defaultValue="NORMAL")` captures the element's default metadata for JAXB. It **is not equivalent** to initializing a Java field with `= PriorityType.NORMAL`, nor does it guarantee every absent-input handling path synthesizes an element or Java value. Test **absent** XML and **empty-tag** XML separately.
 
-## 6. Marshalling: Java null tạo ra XML nào?
+## 6. Marshalling: What XML Does Java `null` Produce?
 
-Không thể trả lời chính xác chỉ từ `null`. Cần biết **element declaration + annotation + wrapper + cấu hình marshaller**.
+You cannot answer accurately from `null` alone. You need the **element declaration + annotation + wrapper + marshaller configuration**.
 
-| Property Java trước khi marshal | Binding điển hình | XML thường tạo | Cần kiểm tra |
+| Java Property Before Marshalling | Typical Binding | XML Usually Emitted | What to Verify |
 | --- | --- | --- | --- |
-| `note = null` | Optional, `nillable=false` | Không có `note` | Có đúng quy tắc giữ nguyên dữ liệu không? |
-| `note = ""` | `String` optional | `<note/>` hoặc open/close rỗng | Có khác biệt với absent không? |
-| `discountCode = null` | Property dạng `JAXBElement` | Không có element | Wrapper null có đại diện absent không? |
-| `discountCode` là wrapper, `isNil=true` | Optional và nillable | `<discountCode xsi:nil="true"/>` | XSD có nillable và client hiểu nil không? |
-| `discountCode` là wrapper chứa `""` | String, non-nil | `<discountCode/>` | Không bị đổi thành nil chứ? |
-| `priority = null` | Optional, không nillable | Thường bỏ phần tử | Không được nhầm với default `NORMAL` |
-| `priority = NORMAL` | Enum có giá trị | `<priority>NORMAL</priority>` | Đúng namespace, sequence và lexical enum? |
+| `note = null` | Optional, `nillable=false` | No `note` element | Matches keep-unchanged rule? |
+| `note = ""` | Optional `String` | `<note/>` or empty open/close tag | Distinguished from absent? |
+| `discountCode = null` | `JAXBElement` property | No element emitted | Null wrapper means absent? |
+| `discountCode` wrapper, `isNil=true` | Optional and nillable | `<discountCode xsi:nil="true"/>` | XSD allows nillable and client handles nil? |
+| `discountCode` wrapper holding `""` | String, non-nil | `<discountCode/>` | Not turned into nil? |
+| `priority = null` | Optional, non-nillable | Element usually omitted | Not confused with `NORMAL` default |
+| `priority = NORMAL` | Populated enum | `<priority>NORMAL</priority>` | Valid namespace, sequence, and enum lexical value? |
 
-“Thường” ở bảng là mô hình phổ biến, **không phải cam kết thay cho kiểm thử với JAXB provider thực tế**. Đặc biệt nếu class dùng `@XmlElement(nillable=true)` trực tiếp trên một property nullable, marshaller có thể xuất **nil element** thay vì bỏ. Sự khác biệt giữa property Java dạng `String` và `JAXBElement<String>` rất đáng quan tâm.
+"Usually" in this table reflects common behavior, **not a substitute for testing with your actual JAXB provider**. In particular, if a class places `@XmlElement(nillable=true)` directly on a nullable property, the marshaller may emit a **nil element** instead of omitting it. The difference between a plain `String` property and a `JAXBElement<String>` property is significant.
 
-### Vì sao có thể marshal XML sai XSD dù code Java hợp lệ?
+### How Can Valid Java Code Marshal XSD-Invalid XML?
 
-Hãy xét schema:
+Consider the schema:
 
 ~~~xml
 <xs:element name="orderId" type="xs:string"
             minOccurs="1" nillable="false"/>
 ~~~
 
-Với một generated Java class có setter `setOrderId(null)`, nhiều runtime JAXB **không tự chặn tại thời điểm gán**. Nếu marshaller bỏ `orderId`, XML đầu ra sẽ sai XSD. Vì vậy cần validation khi sinh XML và kiểm thử negative case, nhất là với request gửi cho đối tác có validator chặt.
+With a generated Java class exposing `setOrderId(null)`, many JAXB runtimes **do not block `null` at setter time**. If the marshaller omits `orderId`, the emitted XML violates the XSD. Therefore, validate outbound XML and test negative cases—especially when sending requests to partners running strict validators.
 
-Ngoài ra, **Java default của primitive** có thể che lỗi:
+Additionally, **Java primitive defaults** can hide missing values:
 
 ~~~java
-private int quantity; // Giá trị mặc định của Java là 0.
+private int quantity; // Java default value is 0.
 ~~~
 
-Nếu input thiếu `quantity` và binding dùng primitive, Java object có thể giữ `0` mà không thể biết chắc bên gửi thực sự gửi `0` hay không gửi phần tử. XJC thường có quy tắc dùng wrapper cho primitive tùy chọn, nhưng cần xem lớp được sinh. Đối với API cập nhật theo từng trường, hãy dùng mô hình giữ rõ presence khi cần.
+If incoming XML omits `quantity` and the binding uses a primitive, the Java object holds `0` with no way to tell whether the sender passed `0` or omitted the element. XJC typically uses boxed wrapper types for optional primitives, though you should always inspect the generated class. For field-level update APIs, use a model that explicitly preserves presence when needed.
 
-## 7. Unmarshalling: XML trống, thiếu, nil và default trong Java
+## 7. Unmarshalling: Empty, Missing, Nil, and Default XML in Java
 
-Không nên giả định unmarshalling và schema validation là cùng một thao tác. **Unmarshaller có thể chuyển XML thành object mà không kiểm tra toàn bộ ràng buộc XSD.** Ngược lại, schema validator xác nhận XML hợp schema nhưng không phải công cụ nghiệp vụ hiểu ý nghĩa từng trường.
+Never assume unmarshalling and schema validation are the same step. **An unmarshaller can turn XML into objects without checking all XSD constraints.** Conversely, a schema validator proves XML conforms to the schema, yet has no business awareness of what each field means.
 
-Ví dụ bốn request riêng biệt:
+Four distinct request examples:
 
 ~~~xml
-<!-- A: discountCode vắng mặt -->
+<!-- A: discountCode absent -->
 <ord:OrderUpdateRequest xmlns:ord="urn:example:orders:v1">
     <ord:orderId>ORD-1024</ord:orderId>
 </ord:OrderUpdateRequest>
 ~~~
 
 ~~~xml
-<!-- B: discountCode có mặt nhưng rỗng -->
+<!-- B: discountCode present but empty -->
 <ord:OrderUpdateRequest xmlns:ord="urn:example:orders:v1">
     <ord:orderId>ORD-1024</ord:orderId>
     <ord:discountCode/>
@@ -373,28 +373,28 @@ Ví dụ bốn request riêng biệt:
 ~~~
 
 ~~~xml
-<!-- D: discountCode có giá trị -->
+<!-- D: discountCode with value -->
 <ord:OrderUpdateRequest xmlns:ord="urn:example:orders:v1">
     <ord:orderId>ORD-1024</ord:orderId>
     <ord:discountCode>WELCOME</ord:discountCode>
 </ord:OrderUpdateRequest>
 ~~~
 
-Nếu generated property là `JAXBElement<String>`, một binding phù hợp có thể giữ các trạng thái A/B/C/D. Nếu JAXB dùng property `String` thông thường, trạng thái A và C có thể đều trở thành `null`. Tính đúng đắn của nghiệp vụ phụ thuộc vào việc bạn **chọn binding giữ đủ thông tin cần thiết**.
+If the generated property is `JAXBElement<String>`, a suitable binding preserves all four states A/B/C/D. If JAXB uses a plain `String` property, states A and C may both collapse into `null`. Business correctness depends on **choosing a binding that preserves all necessary information**.
 
-### Giá trị mặc định được áp dụng ở giai đoạn nào?
+### At Which Stage Are Default Values Applied?
 
-Có ba lớp cần phân biệt:
+Distinguish three layers:
 
-1. **XSD schema processing:** quy định default của element/attribute cho giá trị hậu validation (PSVI), với quy tắc khác nhau về absent và empty.
-2. **JAXB binding/runtime:** có thể sử dụng metadata như `@XmlElement(defaultValue)` và cách mapping của provider để gán giá trị Java trong trường hợp được hỗ trợ; hiệu ứng thực tế phụ thuộc cấu hình và kiểu nguồn.
-3. **Business defaulting:** ứng dụng tự quy định, chẳng hạn “nếu request không có priority thì đặt NORMAL” hoặc “nếu thiếu thì giữ priority hiện có”.
+1. **XSD schema processing:** defines element/attribute defaults for post-validation values (PSVI), with distinct rules for absent vs. empty.
+2. **JAXB binding/runtime:** may use metadata like `@XmlElement(defaultValue)` and provider mapping rules to assign Java values in supported cases; actual effects depend on configuration and source type.
+3. **Business defaulting:** application-defined rules such as "if priority is omitted on create, set `NORMAL`" or "if omitted on update, keep existing priority."
 
-Không thay thế (3) bằng kỳ vọng mơ hồ rằng (1) hoặc (2) đã gán mọi default. Điều này đặc biệt nguy hiểm với **partial update**, khi absence có nghĩa “không chỉnh trường này”.
+Never replace (3) with a vague hope that (1) or (2) populated every default. This is especially hazardous in **partial updates**, where absence means "leave this field untouched."
 
-## 8. JAXB validation và Spring OXM
+## 8. JAXB Validation and Spring OXM
 
-Trong Spring, `Jaxb2Marshaller` được dùng cả ở phía SOAP endpoint và SOAP client. Một cấu hình tối thiểu:
+In Spring, `Jaxb2Marshaller` is used on both SOAP endpoints and SOAP clients. A minimal setup:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -414,29 +414,29 @@ public class XmlMappingConfig {
 }
 ~~~
 
-Giả định `org.example.orders.v1` là package JAXB thực sự được sinh từ XSD, và `orders.xsd` có thể được nạp cùng tất cả schema phụ thuộc. `setSchema(...)` đưa schema vào cấu hình JAXB marshaller/unmarshaller của Spring; cần kiểm thử version và luồng gọi cụ thể để xác nhận validation hoạt động đúng như mong muốn. Nếu schema dùng `xs:include`/`xs:import`, phải bảo đảm resolver và đường dẫn import hợp lệ, không mở truy cập tài nguyên không đáng tin cậy.
+Assume `org.example.orders.v1` is the actual XSD-generated JAXB package and `orders.xsd` can be loaded along with all dependent schemas. `setSchema(...)` wires the schema into Spring's JAXB marshaller/unmarshaller configuration; test with your exact version and call flow to confirm validation behaves as expected. If the schema uses `xs:include`/`xs:import`, ensure resolvers and import paths are valid without allowing arbitrary untrusted resource access.
 
-Ở tầng SOAP message, Spring-WS cũng có cơ chế **`PayloadValidatingInterceptor`** để kiểm tra payload request/response theo XSD khi cấu hình. Hai lựa chọn kiểm tra ở **những vị trí khác nhau**; không bật trùng một cách vô thức nếu hiệu năng và thông báo lỗi cần được kiểm soát.
+At the SOAP message layer, Spring-WS also provides **`PayloadValidatingInterceptor`** to validate request/response payloads against an XSD when configured. These two checks sit at **different points**; avoid enabling both redundantly without accounting for performance and error-format consistency.
 
-### XML Schema kiểm tra, JAXB chuyển đổi, service quyết định nghiệp vụ
+### XML Schema Validates, JAXB Converts, Service Decides Business Logic
 
 ~~~mermaid
 flowchart TD
-    A["SOAP Body<br/>XML request"] --> B["Kiểm tra SOAP/WS-Security<br/>theo cấu hình"]
+    A["SOAP Body<br/>XML request"] --> B["SOAP/WS-Security checks<br/>per configuration"]
     B --> C["XSD validation<br/>minOccurs, nillable, default/fixed"]
     C --> D["JAXB unmarshal<br/>Java property / JAXBElement"]
-    D --> E["Adapter chuyển trạng thái<br/>absent / nil / empty / value"]
-    E --> F["Domain logic<br/>giữ nguyên / xóa / cập nhật"]
+    D --> E["Adapter maps state<br/>absent / nil / empty / value"]
+    E --> F["Domain logic<br/>keep / clear / update"]
     F --> G["JAXB marshal response"]
-    G --> H["Kiểm tra XSD outbound<br/>nếu cấu hình"]
+    G --> H["Outbound XSD check<br/>if configured"]
     H --> I["SOAP response / Fault"]
 ~~~
 
-Đây là sơ đồ **trách nhiệm**, không phải cam kết thứ tự interceptor bất biến cho mọi Spring-WS deployment. Trong hệ thống có WS-Security, việc xác minh chữ ký, giải mã, kiểm tra timestamp và chọn thời điểm validation phải được thiết kế theo chính sách bảo mật thực tế.
+This is a **responsibility diagram**, not a promise of an immutable interceptor order for every Spring-WS deployment. In systems using WS-Security, signature verification, decryption, timestamp checks, and validation timing must be designed per the actual security policy.
 
-### Ví dụ ánh xạ update có giữ thông tin trạng thái
+### Example Mapping an Update While Preserving State
 
-Thay vì truyền một `String discountCode` nullable vào domain service và hy vọng nó tự hiểu:
+Instead of passing a nullable `String discountCode` into the domain service and hoping it guesses right:
 
 ~~~java
 public sealed interface FieldUpdate<T>
@@ -448,7 +448,7 @@ public sealed interface FieldUpdate<T>
 }
 ~~~
 
-Đây là ví dụ dùng **Java 17+**; với Java cũ hơn có thể dùng enum + DTO thông thường. Adapter đọc `JAXBElement<String>` và chuyển thành một trong ba ý định:
+This example uses **Java 17+**; on older Java versions, use an enum plus a standard DTO. An adapter reads `JAXBElement<String>` and maps it to one of three intents:
 
 ~~~java
 static FieldUpdate<String> mapDiscount(JAXBElement<String> element) {
@@ -462,36 +462,36 @@ static FieldUpdate<String> mapDiscount(JAXBElement<String> element) {
 }
 ~~~
 
-Ở đây `Set<>("")` có ý nghĩa **đặt chuỗi rỗng**; cần xác định trong nghiệp vụ có cho phép mã giảm giá rỗng hay không. Nếu không, service/validator có thể báo lỗi hợp đồng/nghiệp vụ thay vì lặng lẽ đổi `""` thành nil.
+Here `Set<>("")` means **set to an empty string**; determine in business rules whether an empty discount code is allowed. If not, the service/validator should reject it with a contract/business error instead of silently turning `""` into nil.
 
-**Khi nào nên làm vậy?** Với những operation có ngữ nghĩa partial update hoặc patch, khả năng phân biệt “không gửi”, “xóa” và “đặt giá trị” đặc biệt quan trọng. Với một request đọc dữ liệu đơn giản chỉ yêu cầu toàn bộ trường bắt buộc, mô hình Java có thể đơn giản hơn.
+**When is this worthwhile?** For operations with partial-update or patch semantics, separating "not sent," "clear," and "set value" is especially valuable. For a simple read request where all required fields are mandatory, the Java model can be simpler.
 
-## 9. Giá trị mặc định phía Java không làm đổi hợp đồng XML
+## 9. Java-Side Default Values Do Not Change the XML Contract
 
-Đôi khi developer viết:
+Sometimes developers write:
 
 ~~~java
 private PriorityType priority = PriorityType.NORMAL;
 ~~~
 
-Nếu đây là lớp generated, thay đổi có thể mất sau lần sinh XJC tiếp theo. Ngoài ra, field initializer Java có thể khiến request XML thiếu `priority` được xem như có `NORMAL` ở object ngay khi unmarshal, dù XSD **không tự thêm element bị thiếu**. Điều này có thể được mong muốn ở operation create, nhưng phá vỡ partial update.
+If this is a generated class, the edit will be lost on the next XJC run. Moreover, a Java field initializer can cause XML missing `priority` to appear as `NORMAL` on the unmarshalled object even though the XSD **never inserts missing elements**. That might be desired for a create operation, yet break a partial update.
 
-Tương tự, constructor, builder, Jackson default hoặc database default **không tự động trở thành XML Schema default**. Các tầng mặc định cần được mô tả riêng:
+Likewise, constructors, builders, Jackson defaults, or database defaults **do not automatically become XML Schema defaults**. Document each defaulting layer separately:
 
-| Tầng | Ví dụ | Có tác động vào tài liệu XML ban đầu? |
+| Layer | Example | Modifies Incoming Raw XML? |
 | --- | --- | --- |
-| **XSD element default** | `priority default="NORMAL"` | Dùng cho phần tử có mặt nhưng rỗng trong xử lý schema; không tự thêm phần tử thiếu |
-| **XSD attribute default** | `source default="WEB"` | Giá trị sau xử lý schema khi attribute vắng mặt; không nhất thiết sửa literal input |
-| **JAXB annotation/binding** | `@XmlElement(defaultValue="NORMAL")` | Hướng dẫn mapping của runtime; cần kiểm tra kết quả |
-| **Java initializer** | `priority = NORMAL` | Trạng thái object Java; không thay đổi XSD |
-| **Business default** | “Không gửi priority → NORMAL khi tạo đơn” | Quy tắc nghiệp vụ cần test riêng |
-| **Database default** | Default ở cột lưu trữ | Chỉ có tác dụng ở thao tác lưu phù hợp, không định nghĩa SOAP request |
+| **XSD element default** | `priority default="NORMAL"` | Applies to present-but-empty elements in schema processing; never adds missing elements |
+| **XSD attribute default** | `source default="WEB"` | Post-validation value when attribute is absent; does not rewrite literal input |
+| **JAXB annotation/binding** | `@XmlElement(defaultValue="NORMAL")` | Guides runtime mapping; verify actual output |
+| **Java initializer** | `priority = NORMAL` | Java object state; does not change XSD |
+| **Business default** | "Omitted priority → `NORMAL` on order creation" | Business rule requiring its own tests |
+| **Database default** | Column default | Applies only on persistence operations, does not define SOAP requests |
 
-Để tránh “ngầm hiểu” giữa các hệ thống, với mỗi trường có default cần trả lời: **default xảy ra khi absent, khi empty hay cả hai?**; **xảy ra ở phía client, server hay database?**; **giá trị này có được thể hiện lại trong response không?**
+To prevent implicit mismatches between systems, answer three questions for every field with a default: **does the default apply on absent, empty, or both?**; **does it happen on the client, server, or database?**; **is that value echoed back in the response?**
 
-## 10. SOAP endpoint và SOAP Fault khi nhận dữ liệu thiếu
+## 10. SOAP Endpoints and SOAP Faults on Missing Data
 
-Spring-WS thường chọn endpoint theo QName phần tử gốc của SOAP Body:
+Spring-WS typically routes endpoints by the root QName of the SOAP Body:
 
 ~~~java
 @Endpoint
@@ -507,138 +507,138 @@ public class OrderUpdateEndpoint {
     @ResponsePayload
     public OrderUpdateResponse update(
             @RequestPayload OrderUpdateRequest request) {
-        // Adapter phân biệt absent, nil và empty trước khi gọi domain.
+        // Adapter separates absent, nil, and empty before calling domain.
         return service.applyUpdate(request);
     }
 }
 ~~~
 
-Đoạn trên minh họa endpoint, giả định lớp JAXB `OrderUpdateRequest` và `OrderUpdateResponse`, service, imports và cấu hình Spring-WS đã tồn tại. Không nên đồng nhất **SOAP Body rỗng/thiếu root** với **một trường con optional bị thiếu**: thiếu root có thể khiến endpoint không được dispatch, còn thiếu trường con được đánh giá theo XSD và logic nghiệp vụ.
+This illustrates an endpoint assuming JAXB classes `OrderUpdateRequest` and `OrderUpdateResponse`, service, imports, and Spring-WS config exist. Never equate an **empty SOAP Body / missing root** with a **missing optional child field**: a missing root can prevent endpoint dispatch altogether, whereas a missing child field is evaluated against the XSD and business logic.
 
-Các trường hợp sai cần phân loại:
+Classify invalid inputs cleanly:
 
-| Request | Phân loại lỗi thường thích hợp |
+| Request | Typical Error Classification |
 | --- | --- |
-| Bỏ `orderId` bắt buộc | XSD validation lỗi |
-| `discountCode xsi:nil="true"` với schema cho phép | Không phải lỗi XSD; nghiệp vụ có thể quyết định xóa |
-| `note xsi:nil="true"` khi `nillable=false` | XSD validation lỗi |
-| `priority=URGENT` ngoài enum | XSD validation lỗi |
-| `priority` vắng mặt trong partial update | Hợp schema; ứng dụng định nghĩa giữ nguyên hay dùng default |
-| SOAP Body có root QName không được hỗ trợ | Lỗi dispatch/contract ở tầng SOAP endpoint |
+| Missing required `orderId` | XSD validation error |
+| `discountCode xsi:nil="true"` when permitted by schema | Not an XSD error; business logic may clear the field |
+| `note xsi:nil="true"` when `nillable=false` | XSD validation error |
+| `priority=URGENT` outside enum | XSD validation error |
+| `priority` omitted in partial update | Schema-valid; application defines keep vs. default |
+| SOAP Body has unsupported root QName | Dispatch/contract error at the SOAP endpoint layer |
 
-Với SOAP service, các exception thích hợp có thể được chuyển thành **SOAP Fault** qua Spring-WS exception resolver hoặc interceptor, theo version SOAP và chính sách của hợp đồng. Không trả một stack trace Java hay JSON error body không thuộc giao thức SOAP cho client SOAP.
+In SOAP services, appropriate exceptions should be translated into a **SOAP Fault** via a Spring-WS exception resolver or interceptor according to the SOAP version and contract policy. Never return a raw Java stack trace or a non-SOAP JSON error body to a SOAP client.
 
-**SOAP Fault và lỗi schema không đồng nghĩa:** một request hợp XSD vẫn có thể bị từ chối vì quyền truy cập, nghiệp vụ hoặc WS-Security. Khi báo lỗi, hạn chế chi tiết nội bộ nhưng cung cấp mã lỗi có thể xử lý theo hợp đồng đã thống nhất.
+**SOAP Faults and schema errors are not synonymous:** an XSD-valid request can still be rejected for authorization, business rules, or WS-Security. When reporting faults, withhold internal details while returning structured error codes defined in the agreed contract.
 
-## 11. Kiểm thử từng trạng thái thay vì một happy path
+## 11. Testing Every State Instead of Only One Happy Path
 
-Một test round-trip “marshal rồi unmarshal vẫn bằng nhau” có ích nhưng **không đủ**: nếu cả hai chiều cùng làm mất khác biệt absent/nil, test vẫn có thể xanh. Cần viết test theo **XML input cố định** và khẳng định trạng thái Java, sau đó kiểm tra chiều Java → XML riêng.
+A "marshal then unmarshal equals original" round-trip test is helpful yet **insufficient**: if both directions drop the distinction between absent and nil, the test still passes. Write tests against **fixed XML inputs** asserting Java state, and separately test Java → XML output.
 
-### Ma trận kiểm thử đề xuất
+### Recommended Test Matrix
 
-| Tình huống | XML hoặc Java input | Kết quả kỳ vọng |
+| Scenario | XML or Java Input | Expected Outcome |
 | --- | --- | --- |
-| Trường bắt buộc có giá trị | `<orderId>ORD-1024</orderId>` | PASS XSD; Java có ID |
-| Trường bắt buộc bị thiếu | Không có `orderId` | FAIL XSD khi bật validation |
-| Optional không nil bị thiếu | Không có `note` | PASS; mapper biết absent |
-| Optional không nil rỗng | `<note/>` | PASS nếu `xs:string`; Java giữ `""` |
-| Optional không nil được đánh dấu nil | `<note xsi:nil="true"/>` | FAIL XSD |
-| Optional+nillable bị thiếu | Không có `discountCode` | PASS; wrapper không hiện diện theo binding tương ứng |
-| Optional+nillable rỗng | `<discountCode/>` | PASS; phải phân biệt với nil |
-| Optional+nillable có nil | `<discountCode xsi:nil="true"/>` | PASS; wrapper nil theo binding phù hợp |
-| Optional+nillable có giá trị | `<discountCode>WELCOME</discountCode>` | PASS; Java giữ đúng text |
-| Element default vắng mặt | Không có `priority` | PASS; XSD **không thêm phần tử** |
-| Element default rỗng | `<priority/>` | Default `NORMAL` theo XSD; kiểm tra mapping JAXB thực tế |
-| Element default có giá trị hợp lệ | `<priority>HIGH</priority>` | Giữ `HIGH` |
-| Attribute default vắng mặt | Không có `source` | Default `WEB` trong xử lý schema; kiểm tra JAXB |
-| Attribute fixed sai | `schemaRevision="2"` | FAIL XSD |
-| Sai namespace | `<priority>` không thuộc `urn:example:orders:v1` | FAIL XSD hoặc không map đúng |
+| Required field with value | `<orderId>ORD-1024</orderId>` | PASS XSD; Java receives ID |
+| Required field missing | No `orderId` | FAIL XSD when validation enabled |
+| Optional non-nillable missing | No `note` | PASS; mapper detects absent |
+| Optional non-nillable empty | `<note/>` | PASS if `xs:string`; Java receives `""` |
+| Optional non-nillable marked nil | `<note xsi:nil="true"/>` | FAIL XSD |
+| Optional + nillable missing | No `discountCode` | PASS; wrapper absent per binding |
+| Optional + nillable empty | `<discountCode/>` | PASS; must be distinct from nil |
+| Optional + nillable nil | `<discountCode xsi:nil="true"/>` | PASS; wrapper nil per binding |
+| Optional + nillable with value | `<discountCode>WELCOME</discountCode>` | PASS; Java preserves text |
+| Element with default absent | No `priority` | PASS; XSD **does not add element** |
+| Element with default empty | `<priority/>` | Default `NORMAL` per XSD; verify actual JAXB mapping |
+| Element with default valid value | `<priority>HIGH</priority>` | Preserves `HIGH` |
+| Attribute with default absent | No `source` | Default `WEB` in schema processing; verify JAXB |
+| Attribute with fixed wrong value | `schemaRevision="2"` | FAIL XSD |
+| Wrong namespace | `<priority>` outside `urn:example:orders:v1` | FAIL XSD or fails to map |
 
-### Gợi ý kiểm thử bằng Spring-WS
+### Spring-WS Testing Tips
 
-- **`MockWebServiceClient`** kiểm tra SOAP endpoint nhận XML cố định, trả đúng payload/Fault, đặc biệt khi dữ liệu bắt buộc bị thiếu.
-- **`MockWebServiceServer`** kiểm tra SOAP client dùng `WebServiceTemplate` marshal thành XML có phân biệt absent/nil/empty và xử lý response phù hợp.
-- Với các cấu hình **`Jaxb2Marshaller`**, tạo test riêng cho cả bật và tắt schema validation để xác định rõ hành vi; đừng nhầm một runtime có validation với một runtime chỉ unmarshal.
-- Với XSD có `xs:include`/`xs:import`, chạy test từ artifact đóng gói để chắc chắn resolve được schema dependency.
-- Khi tích hợp với hệ thống .NET, ESB hoặc công cụ SOAP độc lập, dùng chính WSDL/XSD phát hành và các mẫu XML này để xác nhận hai phía diễn giải giống nhau.
+- **`MockWebServiceClient`** verifies the SOAP endpoint receives fixed XML and returns the right payload/Fault, especially when required fields are omitted.
+- **`MockWebServiceServer`** verifies the SOAP client using `WebServiceTemplate` marshals XML distinguishing absent/nil/empty and handles responses cleanly.
+- For **`Jaxb2Marshaller`** setups, write dedicated tests with schema validation both enabled and disabled to verify exact behavior; never confuse a validating runtime with a bare unmarshalling runtime.
+- For XSDs using `xs:include`/`xs:import`, run tests against packaged artifacts to ensure schema dependencies resolve cleanly.
+- When integrating with .NET, ESB, or standalone SOAP tools, test with the published WSDL/XSD and these exact XML samples to confirm both sides interpret them identically.
 
-### Kiểm tra XML theo cấu trúc
+### Inspecting XML Structurally
 
-Không chỉ so sánh string `"<note/>"` với `"<note></note>"`: hai cách viết có thể biểu diễn cùng phần tử rỗng. Cũng đừng coi thay prefix `ord` thành `o` là đổi QName nếu namespace URI giữ nguyên. Hãy kiểm tra bằng parser XML hiểu namespace, XSD validation và assertion về trạng thái nil/element presence.
+Never just string-compare `"<note/>"` against `"<note></note>"`: both represent the same empty element. Nor does changing prefix `ord` to `o` change the QName if the namespace URI stays constant. Assert using namespace-aware XML parsers, XSD validation, and checks on nil/element presence state.
 
-Riêng test chữ ký SOAP cần dùng chuẩn canonicalization và chính sách bảo mật đã chọn; không nên thay việc kiểm tra WS-Security bằng so sánh chuỗi XML.
+SOAP signature tests specifically must follow chosen canonicalization standards and security policies; never replace WS-Security testing with plain XML string comparisons.
 
-## 12. Các bẫy khi thay đổi hợp đồng
+## 12. Pitfalls When Evolving Contracts
 
-Thay đổi một annotation Java không đủ để bảo đảm client cũ còn tương thích. Với contract-first, cần xét **XSD, generated JAXB, WSDL và XML trên dây**.
+Changing a single Java annotation is not enough to keep older clients compatible. In contract-first development, consider **XSD, generated JAXB, WSDL, and wire XML**.
 
-| Thay đổi XSD | Rủi ro | Điều cần làm |
+| XSD Change | Risk | Action Required |
 | --- | --- | --- |
-| `minOccurs="1"` → `0` | Client/server không thống nhất về vắng mặt | Test input thiếu và cơ chế default nghiệp vụ |
-| `nillable="false"` → `true` | Bên nhận cũ có thể không xử lý nil | Test SOAP client cũ và định nghĩa clear semantics |
-| `nillable="true"` → `false` | Payload nil trước đây hợp lệ trở thành lỗi | Đánh giá breaking change |
-| Thêm `default="NORMAL"` | Đầu vào element rỗng có ngữ nghĩa khác | So sánh absent/empty có validation và không validation |
-| Đổi default của attribute | Khi attribute thiếu, thông tin sau validation đổi | Test behavior và config clients |
-| Đổi kiểu `String` → `Integer` | Empty string không còn hợp lệ như trước | Test serialization và xử lý lỗi |
-| Đổi namespace v1 → v2 | QName của payload thay đổi | Cập nhật WSDL, JAXB binding, endpoint mapping, quản lý version |
-| Đổi `fixed` hoặc enum | Các giá trị trước đây được phép có thể bị từ chối | Thử client đã triển khai |
+| `minOccurs="1"` → `0` | Client/server disagree on absence semantics | Test missing inputs and business defaults |
+| `nillable="false"` → `true` | Older receivers may fail to handle nil | Test legacy SOAP clients and define clear semantics |
+| `nillable="true"` → `false` | Previously valid nil payloads become errors | Evaluate as a breaking change |
+| Adding `default="NORMAL"` | Empty element inputs acquire new semantics | Compare absent/empty with and without validation |
+| Changing attribute default | Post-validation value shifts when attribute is omitted | Test client behavior and configurations |
+| Changing type `String` → `Integer` | Empty string is no longer valid | Test serialization and error handling |
+| Changing namespace v1 → v2 | Payload QName changes | Update WSDL, JAXB bindings, endpoint mappings, versioning |
+| Changing `fixed` or enum values | Previously accepted values may now be rejected | Test against deployed clients |
 
-Đặc biệt, **thêm một field optional** chưa chắc luôn an toàn nếu phía nhận dùng schema validation rất chặt hoặc generated bindings không bỏ qua element lạ. Hãy kiểm tra với client thực tế trước khi kết luận là backward-compatible.
+In particular, **adding an optional field** is not automatically safe if receivers run strict schema validation or generated bindings that reject unknown elements. Test with real clients before declaring a change backward-compatible.
 
-## 13. Bảo mật XML và WS-Security khi xử lý null/nil
+## 13. XML Security and WS-Security When Handling Null/Nil
 
-Trạng thái nil và các XML attributes là **dữ liệu từ bên ngoài**, không phải dấu hiệu rằng request đã được xác thực.
+Nil flags and XML attributes are **external untrusted input**, not evidence that a request is authenticated.
 
-- XML parser/unmarshaller phải xử lý input không đáng tin cậy với giới hạn kích thước, số phần tử và cơ chế chống **XXE/DTD hoặc external entities** phù hợp. XSD validation không thay thế các giới hạn tài nguyên này.
-- Với **WS-Security**, SOAP Body có thể nằm trong vùng được ký. Thay `<note/>` thành `<note xsi:nil="true"/>` hoặc thêm phần tử mặc định **sau khi ký** có thể làm chữ ký không còn hợp lệ.
-- Nếu service xác minh chữ ký trước khi unmarshal, cần giữ đúng chuỗi xử lý theo chính sách WS-Security: header, timestamp, token, chữ ký, giải mã và payload validation theo cấu hình.
-- **TLS/mTLS** dùng để bảo vệ/xác thực kết nối, còn WS-Security bảo vệ thông điệp theo chính sách. Chứng chỉ không quyết định ý nghĩa của `null` hoặc `xsi:nil`.
-- Không log toàn bộ SOAP payload chứa dữ liệu nhạy cảm chỉ để debug “thiếu hay nil”. Có thể log tên element, QName, trạng thái presence/nil và mã lỗi đã được lọc, theo chính sách vận hành.
+- XML parsers/unmarshallers must process untrusted input with size bounds, element count limits, and **XXE/DTD or external entity** protections. XSD validation does not replace resource limits.
+- With **WS-Security**, the SOAP Body may lie inside the signed scope. Changing `<note/>` to `<note xsi:nil="true"/>` or injecting default elements **after signing** can invalidate the signature.
+- When a service verifies signatures before unmarshalling, preserve the exact processing order required by the WS-Security policy: headers, timestamps, tokens, signatures, decryption, and payload validation per config.
+- **TLS/mTLS** protects/authenticates the transport connection, while WS-Security protects messages per policy. Certificates do not define the semantics of `null` or `xsi:nil`.
+- Avoid logging full SOAP payloads containing sensitive data solely to debug "missing vs. nil." Log element names, QNames, presence/nil flags, and sanitized error codes per operational policy.
 
-Khi một middleware XML tự điền default hoặc chuẩn hóa lại payload, cần biết liệu nó đang xử lý **thông điệp đã ký** hay chưa ký. Đừng dùng phép biến đổi XML tùy ý để “sửa” chữ ký sai.
+Whenever XML middleware auto-fills defaults or normalizes payloads, know whether it is operating on a **signed** or unsigned message. Never apply arbitrary XML transformations to "fix" a broken signature.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-1. **“Java `null` luôn có nghĩa element không tồn tại.”** Sai: marshaller có thể phát ra `xsi:nil="true"`, tùy binding.
-2. **“`<tag/>` và `<tag xsi:nil="true"/>` giống nhau.”** Sai: một bên có nội dung rỗng, bên kia tuyên bố nil.
-3. **“`minOccurs=0` nghĩa là được phép nil.”** Sai: `minOccurs` chỉ liên quan đến sự có mặt; `nillable` kiểm soát nil.
-4. **“`nillable=true` nghĩa là có thể bỏ phần tử.”** Sai: nếu `minOccurs=1` thì element vẫn phải xuất hiện.
-5. **“Element default sẽ tự thêm phần tử vắng mặt.”** Sai ở mức XSD: element default áp dụng khi phần tử **có mặt và rỗng**.
-6. **“Attribute default chỉ có hiệu lực khi attribute rỗng.”** Sai: attribute default áp dụng khi **attribute vắng mặt**.
-7. **“Có `@XmlElement(required=true)` là đủ validate XML.”** Sai: cần cấu hình schema validation/kiểm thử cụ thể.
-8. **“`JAXBElement<String>` chỉ bọc thêm String, không có lợi ích.”** Sai: wrapper mang QName/scope và trạng thái nil của element.
-9. **“Mọi generated class có cùng annotation.”** Sai: XJC, XSD global/local declarations và custom binding ảnh hưởng mô hình Java.
-10. **“SOAP Fault do JAXB tự tạo khi Java field null.”** Sai: Fault thuộc SOAP stack, exception handling và chính sách service; JAXB chủ yếu ánh xạ XML.
+1. **"Java `null` always means the element is absent."** False: the marshaller may emit `xsi:nil="true"` depending on bindings.
+2. **"`<tag/>` and `<tag xsi:nil="true"/>` are identical."** False: one has empty content, the other asserts nil.
+3. **"`minOccurs=0` means nil is allowed."** False: `minOccurs` only governs presence; `nillable` governs nil.
+4. **"`nillable=true` means the element can be omitted."** False: if `minOccurs=1`, the element must still appear.
+5. **"An element default automatically inserts missing elements."** False at the XSD level: element defaults apply when the element is **present and empty**.
+6. **"Attribute defaults only apply when the attribute is empty."** False: attribute defaults apply when the **attribute is absent**.
+7. **"Having `@XmlElement(required=true)` is enough to validate XML."** False: explicit schema validation and tests are still required.
+8. **"`JAXBElement<String>` just wraps a String with no benefit."** False: the wrapper preserves element QName/scope and nil state.
+9. **"All generated classes share identical annotations."** False: XJC, global/local XSD declarations, and custom bindings shape the Java model.
+10. **"JAXB automatically generates a SOAP Fault when a Java field is null."** False: Faults belong to the SOAP stack, exception handling, and service policy; JAXB primarily maps XML.
 
-## 15. Bài thực hành tự kiểm tra
+## 15. Self-Check Practice
 
-Với XSD `OrderUpdateRequest` ở phần 3:
+Using the `OrderUpdateRequest` XSD from section 3:
 
-1. Tạo bốn request XML thể hiện `discountCode` absent, empty, nil và `"WELCOME"`. Xác nhận cả bốn hợp lệ theo schema.
-2. Thử `note xsi:nil="true"` và giải thích vì sao schema từ chối, dù Java `String note` có thể nhận `null`.
-3. Xóa `orderId`, thử marshal/unmarshal với và không có schema validation. Nêu vì sao một object Java được tạo thành công không chứng minh XML hợp đồng đã đúng.
-4. So sánh `<priority/>`, `<priority>HIGH</priority>` và không có `priority`. Dự đoán XSD default được áp dụng khi nào và kiểm tra object Java thật của JAXB provider đang dùng.
-5. Đưa `source=""` và bỏ `source` khỏi XML. Kiểm tra sự khác nhau với default attribute `WEB`.
-6. Cho `schemaRevision="2"` và giải thích quy tắc `fixed="1"`.
-7. Sinh JAXB classes từ XSD, đọc `ObjectFactory`/`package-info.java` và xác định cách binding cho `discountCode`. Viết adapter phân biệt absent/nil/empty.
-8. Gửi các payload qua `MockWebServiceClient`, cấu hình schema validation ở Spring-WS, kiểm tra response/Fault và cách domain cập nhật đơn hàng.
-9. Thử thay phần tử nil bằng phần tử rỗng **sau khi SOAP Body đã ký** trong một bài test WS-Security; giải thích tác động tới chữ ký và lý do không nên làm vậy.
+1. Write four XML requests showing `discountCode` as absent, empty, nil, and `"WELCOME"`. Verify all four validate against the schema.
+2. Try `note xsi:nil="true"` and explain why the schema rejects it even though Java `String note` accepts `null`.
+3. Remove `orderId`, then marshal/unmarshal with and without schema validation. Explain why successfully instantiating a Java object does not prove the XML satisfies the contract.
+4. Compare `<priority/>`, `<priority>HIGH</priority>`, and omitted `priority`. Predict when the XSD default applies and inspect the actual Java object produced by your JAXB provider.
+5. Test `source=""` versus omitting `source` in the XML. Observe the difference with the `WEB` attribute default.
+6. Set `schemaRevision="2"` and explain the `fixed="1"` rule.
+7. Generate JAXB classes from the XSD, inspect `ObjectFactory`/`package-info.java`, and check how `discountCode` is bound. Write an adapter distinguishing absent/nil/empty.
+8. Send these payloads through `MockWebServiceClient`, configure schema validation in Spring-WS, and check responses/Faults and how the domain updates the order.
+9. Replace a nil element with an empty element **after the SOAP Body is signed** in a WS-Security test; explain the impact on the signature and why you must not do that.
 
-## 16. Nguyên tắc áp dụng trong dự án thực tế
+## 16. Principles for Real-World Projects
 
-Để một hợp đồng SOAP ổn định, cần làm rõ **ba quyết định độc lập** cho từng field:
+For a stable SOAP contract, clarify **three independent decisions** for every field:
 
-| Câu hỏi | Quyết định thuộc tầng nào? |
+| Question | Which Layer Decides? |
 | --- | --- |
-| Element có thể vắng mặt, rỗng hoặc nil không? | **XSD**: `minOccurs`, `nillable`, `type`, `default`/`fixed` |
-| Trạng thái đó được ánh xạ sang Java như thế nào? | **JAXB/XJC và Spring OXM**: property, `JAXBElement`, annotations, validation |
-| Absent, empty, nil có nghĩa gì đối với dữ liệu nghiệp vụ? | **Application/domain contract**: giữ nguyên, xóa, đặt chuỗi rỗng, gán default |
+| Can the element be absent, empty, or nil? | **XSD**: `minOccurs`, `nillable`, `type`, `default`/`fixed` |
+| How is that state mapped to Java? | **JAXB/XJC and Spring OXM**: properties, `JAXBElement`, annotations, validation |
+| What do absent, empty, and nil mean for business data? | **Application/domain contract**: keep unchanged, clear, set empty string, apply default |
 
-**Kết luận:** Trong marshalling và OXM, `null` của Java không đủ để mô tả mọi trạng thái của XML. **Phần tử thiếu**, **phần tử rỗng**, **phần tử nil** và **phần tử có giá trị** cần được thiết kế, ánh xạ và kiểm thử riêng. `minOccurs` và `nillable` kiểm soát hai khía cạnh khác nhau; default của element khác default của attribute; JAXB chuyển đổi dữ liệu nhưng không tự thay thế schema validation hay quy tắc nghiệp vụ. Phân biệt chính xác các tầng này giúp dịch vụ **SPRING_WEB_SERVICES** tránh mất dữ liệu, xử lý đúng SOAP Fault, giữ nguyên tính toàn vẹn WS-Security và tương thích tốt với client doanh nghiệp.
+**Conclusion:** In marshalling and OXM, Java `null` is not enough to express every XML state. **Missing elements**, **empty elements**, **nil elements**, and **populated elements** must be designed, mapped, and tested separately. `minOccurs` and `nillable` govern two different axes; element defaults differ from attribute defaults; JAXB converts data without replacing schema validation or business rules. Separating these layers cleanly keeps **SPRING_WEB_SERVICES** services safe from data loss, ensures proper SOAP Faults, preserves WS-Security integrity, and maintains solid compatibility with enterprise clients.
 
-### Tài liệu chuẩn để đối chiếu
+### Authoritative References
 
-- [W3C XML Schema 1.1 – Structures](https://www.w3.org/TR/xmlschema11-1/): định nghĩa phần tử nilled, value constraint, default/fixed và validation.
-- [Jakarta XML Binding Specification – Binding XML Schema](https://github.com/jakartaee/jaxb-api/blob/main/spec/src/main/asciidoc/ch06-binding_xml_schema.adoc): quy tắc liên hệ XSD element declarations với generated properties/annotations.
-- [Jakarta XML Binding API – JAXBElement](https://javadoc.io/static/jakarta.xml.bind/jakarta.xml.bind-api/3.0.1/jakarta/xml/bind/JAXBElement.html): `getValue()`, `isNil()`, QName và scope.
-- [Jakarta XML Binding API – XmlElement](https://javadoc.io/static/jakarta.xml.bind/jakarta.xml.bind-api/4.0.5/jakarta/xml/bind/annotation/XmlElement.html): `required`, `nillable` và `defaultValue`.
+- [W3C XML Schema 1.1 – Structures](https://www.w3.org/TR/xmlschema11-1/): definitions of nilled elements, value constraints, default/fixed, and validation.
+- [Jakarta XML Binding Specification – Binding XML Schema](https://github.com/jakartaee/jaxb-api/blob/main/spec/src/main/asciidoc/ch06-binding_xml_schema.adoc): rules linking XSD element declarations to generated properties/annotations.
+- [Jakarta XML Binding API – JAXBElement](https://javadoc.io/static/jakarta.xml.bind/jakarta.xml.bind-api/3.0.1/jakarta/xml/bind/JAXBElement.html): `getValue()`, `isNil()`, QName, and scope.
+- [Jakarta XML Binding API – XmlElement](https://javadoc.io/static/jakarta.xml.bind/jakarta.xml.bind-api/4.0.5/jakarta/xml/bind/annotation/XmlElement.html): `required`, `nillable`, and `defaultValue`.

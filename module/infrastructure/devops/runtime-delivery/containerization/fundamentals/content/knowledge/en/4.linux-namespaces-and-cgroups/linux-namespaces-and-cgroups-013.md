@@ -1,171 +1,171 @@
-# Cơ chế cô lập bằng Linux namespaces và cgroups
+# Isolation Mechanisms Using Linux Namespaces and Cgroups
 
-## Những thay đổi khi chia sẻ namespace với host hoặc container khác
+## What Changes When Sharing Namespaces with the Host or Another Container
 
-Linux namespaces tạo các góc nhìn riêng cho tiến trình đối với những tài nguyên như PID, network, mount, IPC, hostname, user và cgroup. Container thường được khởi chạy trong các namespace riêng để giảm sự nhìn thấy và tương tác trực tiếp với host hoặc container khác. Tuy nhiên, trong một số trường hợp, ứng dụng cần chia sẻ một namespace với host hoặc với một container khác. Khi đó, các tiến trình cùng tham gia một không gian tài nguyên và có thể quan sát hoặc sử dụng chung những đối tượng thuộc namespace đó.
+Linux namespaces create separate views for processes over resources such as PIDs, networking, mounts, IPC, hostnames, users, and cgroups. Containers are usually launched inside dedicated namespaces to reduce visibility and direct interaction with the host or other containers. However, in certain cases, an application needs to share a namespace with the host or with another container. When that happens, participating processes share a single resource space and can observe or use objects belonging to that namespace.
 
-Chia sẻ namespace thường được dùng để xây dựng sidecar, công cụ giám sát, debug container, hoặc ứng dụng cần sử dụng network stack của host. Đổi lại, ranh giới cô lập ở phạm vi namespace được chia sẻ sẽ giảm. Một container chia sẻ network namespace có thể dùng chung địa chỉ IP và không gian cổng với container còn lại; container chia sẻ PID namespace có thể quan sát cây tiến trình chung; container chia sẻ mount namespace có thể nhìn thấy cùng cây mount và các thay đổi mount theo propagation.
+Namespace sharing is often used to build sidecars, monitoring tools, debug containers, or applications that need to use the host's network stack. In exchange, the isolation boundary across the shared namespace narrows. A container sharing a network namespace can share IP addresses and port space with its peer; a container sharing a PID namespace can observe the shared process tree; a container sharing a mount namespace can see the same mount tree and mount changes subject to propagation.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách image, runtime, namespaces và cgroups phối hợp để đóng gói, cô lập và vận hành ứng dụng. Hiểu tác động của việc chia sẻ namespace giúp lựa chọn đúng mức cô lập cho từng workload, thiết kế giao tiếp giữa các container và đánh giá rủi ro khi cấp quyền truy cập tới tài nguyên của host.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how images, runtimes, namespaces, and cgroups work together to package, isolate, and operate applications. Understanding the impact of sharing namespaces helps choose the right isolation level per workload, design inter-container communication, and assess risks when granting access to host resources.
 
-### 1. Chia sẻ namespace có nghĩa là gì?
+### 1. What Does Sharing a Namespace Mean?
 
-Một tiến trình Linux luôn thuộc về một namespace cho từng loại tài nguyên có hỗ trợ namespace. Nhiều tiến trình có thể cùng tham gia một namespace. Khi hai container dùng chung một namespace, chúng nhìn thấy cùng góc nhìn đối với loại tài nguyên tương ứng. Điều này không có nghĩa là hai container tự động dùng chung tất cả tài nguyên hoặc cùng một filesystem.
+A Linux process always belongs to a namespace for each namespace-supported resource type. Multiple processes can join the same namespace. When two containers share a namespace, they see the same view for that resource type. This does not mean both containers automatically share all resources or the same filesystem.
 
-Ví dụ:
+For example:
 
-- Chia sẻ **network namespace** làm các tiến trình dùng chung interface, địa chỉ IP, bảng route, socket và không gian cổng.
-- Chia sẻ **PID namespace** làm các tiến trình xuất hiện trong cùng cây PID và có thể quan sát nhau theo quyền được cấp.
-- Chia sẻ **IPC namespace** làm các tiến trình có thể truy cập cùng các đối tượng IPC thuộc namespace đó, chẳng hạn System V IPC và POSIX message queues.
-- Chia sẻ **mount namespace** làm các tiến trình nhìn thấy cùng cây mount. Thao tác mount/unmount có thể ảnh hưởng tới góc nhìn của tiến trình khác trong namespace, tùy quyền và mount propagation.
-- Chia sẻ **UTS namespace** làm các tiến trình dùng chung hostname và NIS domain name.
+- Sharing a **network namespace** causes processes to share interfaces, IP addresses, routing tables, sockets, and port space.
+- Sharing a **PID namespace** causes processes to appear in the same PID tree and observe each other according to granted permissions.
+- Sharing an **IPC namespace** lets processes access the same IPC objects belonging to that namespace, such as System V IPC and POSIX message queues.
+- Sharing a **mount namespace** makes processes see the same mount tree. Mount/unmount operations can affect the view of other processes in the namespace, depending on privileges and mount propagation.
+- Sharing a **UTS namespace** makes processes share the hostname and NIS domain name.
 
-Chia sẻ namespace với host nghĩa là container tham gia namespace mà tiến trình trên host đang sử dụng cho loại tài nguyên đó. Chia sẻ với container khác nghĩa là container mới tham gia namespace hiện có của container đích. Một container có thể dùng namespace host cho network nhưng vẫn có PID namespace riêng; các lựa chọn được cấu hình độc lập theo từng loại namespace.
+Sharing a namespace with the host means the container joins the namespace used by host processes for that resource type. Sharing with another container means the new container joins an existing namespace of the target container. A container can use the host namespace for networking while keeping its own PID namespace; options are configured independently per namespace type.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart TB
     K[Linux kernel]
-    K --> H[Namespace của host]
-    K --> N[Namespace riêng của container A]
+    K --> H[Host namespace]
+    K --> N[Dedicated namespace of container A]
     N --> A[Container A]
-    A --> B[Container B tham gia namespace của A]
-    H --> C[Container C tham gia namespace host]
+    A --> B[Container B joins A's namespace]
+    H --> C[Container C joins host namespace]
 ```
 
-Container B và A cùng nhìn một namespace ở loại tài nguyên được chia sẻ. Container C dùng namespace của host cho loại tài nguyên tương ứng. Những namespace còn lại của B và C vẫn có thể độc lập.
+Container B and A see the same namespace for the shared resource type. Container C uses the host namespace for that resource type. Any unshared namespaces of B and C can remain independent.
 
-### 2. Tác động theo từng loại namespace
+### 2. Impact by Namespace Type
 
-| Namespace | Khi chia sẻ với host | Khi chia sẻ với container khác | Tác động chính cần cân nhắc |
+| Namespace | When Shared with Host | When Shared with Another Container | Key Impacts to Consider |
 |---|---|---|---|
-| PID | Container thấy cây tiến trình của host trong PID namespace được tham gia | Các container thấy tiến trình của nhau trong cùng cây PID | Quan sát tiến trình, tín hiệu, quyền truy cập `/proc`, debug và nguy cơ lộ thông tin tiến trình |
-| Network | Dùng network stack của host: interface, IP, route, socket và port space | Dùng chung IP, interface và port space của container kia | Xung đột cổng, thay đổi route/interface, localhost dùng chung và giảm ranh giới mạng |
-| IPC | Có thể truy cập đối tượng IPC trong namespace của host | Có thể dùng chung shared memory, semaphore và message queue | Rò rỉ dữ liệu IPC, va chạm tên đối tượng và ảnh hưởng lẫn nhau |
-| Mount | Nhìn thấy cây mount của host; mount event có thể lan tùy propagation | Nhìn thấy cùng mount tree của container kia | Truy cập filesystem, mount/unmount ảnh hưởng tiến trình khác và nguy cơ tác động host |
-| UTS | Dùng hostname và domain name của host | Dùng chung hostname/domain name với container kia | Thay đổi hostname có thể ảnh hưởng tất cả tiến trình cùng namespace |
-| User | Dùng ánh xạ UID/GID của host thay vì ánh xạ user namespace riêng | Chia sẻ cùng ánh xạ ID với namespace đích | Quyền root bên trong có thể tương ứng ID đặc quyền trên host nếu không được remap |
-| Cgroup | Nhìn thấy phân cấp cgroup theo namespace của host | Nhìn thấy góc nhìn cgroup của namespace được chia sẻ | Lộ thông tin phân cấp tài nguyên; việc chia sẻ góc nhìn không tự cấp quyền quản trị cgroup |
-| Time | Dùng góc nhìn đồng hồ của namespace được tham gia | Có thể dùng chung các offset thời gian được cấu hình trong namespace | Thay đổi góc nhìn thời gian có thể ảnh hưởng ứng dụng nhạy cảm với clock |
+| PID | Container sees the host's process tree within the joined PID namespace | Containers see each other's processes in the same PID tree | Process observation, signals, `/proc` access, debugging, and process info exposure risk |
+| Network | Uses the host network stack: interfaces, IPs, routes, sockets, and port space | Shares IPs, interfaces, and port space with the peer container | Port conflicts, route/interface changes, shared localhost, and weakened network boundary |
+| IPC | Can access IPC objects in the host namespace | Can share shared memory, semaphores, and message queues | IPC data leakage, object name collisions, and mutual interference |
+| Mount | Sees the host mount tree; mount events may propagate depending on propagation | Sees the same mount tree as the peer container | Filesystem access, mount/unmount affecting other processes, and host impact risk |
+| UTS | Uses the host's hostname and domain name | Shares hostname/domain name with the peer container | Changing hostname can affect all processes in the same namespace |
+| User | Uses the host's UID/GID mapping instead of a separate user namespace mapping | Shares the same ID mapping with the target namespace | Root privileges inside may correspond to privileged host IDs if unmapped |
+| Cgroup | Sees cgroup hierarchy from the host's namespace view | Sees the cgroup view of the shared namespace | Exposes resource hierarchy details; sharing view does not automatically grant cgroup admin rights |
+| Time | Uses the clock view of the joined namespace | Can share time offsets configured in the namespace | Changing clock view can affect clock-sensitive applications |
 
-Tác động thực tế còn phụ thuộc vào user ID, Linux capabilities, quyền filesystem, LSM, seccomp, cấu hình runtime và phiên bản kernel. Việc nhìn thấy một tiến trình hoặc mount không tự động đồng nghĩa có quyền đọc, sửa hoặc kết thúc nó. Tuy nhiên, chia sẻ namespace thường mở rộng khả năng quan sát và tương tác, nên cần đánh giá cùng các quyền bổ sung.
+Actual impact also depends on user IDs, Linux capabilities, filesystem permissions, LSMs, seccomp, runtime settings, and kernel version. Seeing a process or mount does not automatically imply permission to read, modify, or terminate it. However, sharing namespaces generally expands visibility and interaction scope, so it must be evaluated alongside additional privileges.
 
-### 3. Chia sẻ PID namespace
+### 3. Sharing the PID Namespace
 
-PID namespace tạo không gian định danh tiến trình. Khi container có PID namespace riêng, tiến trình đầu tiên thường nhìn thấy mình là PID 1 và cây tiến trình bên trong namespace được tách khỏi host. Nếu dùng PID namespace của host, tiến trình container xuất hiện trong cây PID của host và có thể nhìn thấy nhiều tiến trình host hơn qua `/proc`.
+A PID namespace creates a process identifier space. When a container has its own PID namespace, the first process usually sees itself as PID 1 and the internal process tree is separated from the host. If it uses the host's PID namespace, container processes appear in the host's PID tree and can see more host processes via `/proc`.
 
-Với Docker, có thể dùng:
+With Docker, you can use:
 
 ```bash
-# Tham gia PID namespace của host
+# Join the host's PID namespace
 docker run --rm --pid=host alpine ps -ef
 
-# Tham gia PID namespace của container đang chạy
+# Join a running container's PID namespace
 docker run --rm --pid=container:app-main alpine ps -ef
 ```
 
-Lệnh thứ hai giả định container `app-main` tồn tại và runtime hỗ trợ chia sẻ PID namespace theo cú pháp Docker. Container mới có thể nhìn thấy tiến trình của `app-main` và ngược lại trong namespace chung.
+The second command assumes container `app-main` exists and the runtime supports PID namespace sharing via Docker syntax. The new container can see `app-main`'s processes and vice versa within the shared namespace.
 
-**Lợi ích:** công cụ giám sát hoặc debug có thể quan sát tiến trình của workload mà không cần chạy trong cùng filesystem. Một container phụ trợ có thể kiểm tra trạng thái process, thu thập thông tin hoặc hỗ trợ chẩn đoán.
+**Benefits:** monitoring or debugging tools can inspect workload processes without running in the same filesystem. A companion container can check process status, collect telemetry, or assist diagnostics.
 
-**Đánh đổi:** thông tin tiến trình có thể chứa tên chương trình, command line, trạng thái và metadata nhạy cảm. Tiến trình có đủ quyền có thể gửi tín hiệu tới tiến trình khác; khả năng đó còn phụ thuộc UID/GID, capability như `CAP_KILL`, quy tắc kiểm tra quyền và cơ chế bảo vệ kernel. Khi dùng PID namespace host, công cụ trong container có thể tác động tới tiến trình host nếu được cấp quyền phù hợp.
+**Trade-offs:** process information can contain program names, command lines, states, and sensitive metadata. Sufficiently privileged processes can send signals to other processes; that capability still depends on UID/GID, capabilities such as `CAP_KILL`, permission check rules, and kernel protections. When using the host PID namespace, tools in the container can affect host processes if granted suitable privileges.
 
-Một lưu ý quan trọng là tiến trình PID 1 có hành vi đặc biệt về xử lý tín hiệu và thu hồi tiến trình con. Khi nhiều container dùng chung PID namespace, cần xác định tiến trình nào đóng vai trò init và cách các tiến trình con được thu hồi. Không nên giả định mỗi container có PID 1 độc lập khi chúng cùng tham gia một namespace.
+An important note is that PID 1 has special signal-handling and child-reaping behaviors. When multiple containers share a PID namespace, clarify which process serves as init and how child processes are reaped. Do not assume each container has an independent PID 1 when they share one namespace.
 
-Trong Kubernetes, `shareProcessNamespace: true` ở cấp Pod cho phép các container trong Pod chia sẻ PID namespace theo cấu hình nền tảng. Điều này hữu ích cho sidecar giám sát hoặc hỗ trợ debug, nhưng làm tăng mức quan sát chéo giữa các container. Nếu không bật tùy chọn này, không nên mặc định rằng các container trong Pod nhìn thấy cùng cây PID.
+In Kubernetes, `shareProcessNamespace: true` at the Pod level allows containers in the Pod to share a PID namespace per platform settings. This helps monitoring or debugging sidecars, yet increases cross-container visibility. Unless this option is enabled, do not assume containers in a Pod see the same PID tree.
 
-### 4. Chia sẻ network namespace
+### 4. Sharing the Network Namespace
 
-Network namespace cô lập network stack của tiến trình: thiết bị mạng, địa chỉ IP, bảng route, firewall theo namespace, socket và port space. Khi container dùng network namespace host, nó sử dụng trực tiếp network stack của máy chủ. Container không có interface `eth0` riêng theo kiểu bridge mặc định; địa chỉ IP và cổng được dùng là của host.
+A network namespace isolates a process's network stack: network devices, IP addresses, routing tables, per-namespace firewalls, sockets, and port space. When a container uses the host network namespace, it directly uses the host machine's network stack. The container does not get a separate bridge-style `eth0` interface; the IP addresses and ports used are those of the host.
 
 ```bash
-# Chạy container trong network namespace của host (Linux)
+# Run a container in the host's network namespace (Linux)
 docker run --rm --network host nginx:alpine
 
-# Chạy container chia sẻ network namespace của container khác
+# Run a container sharing another container's network namespace
 docker run --rm --network container:app-main alpine ip addr
 ```
 
-Với `--network host`, nếu ứng dụng lắng nghe cổng 8080 thì cổng đó được mở trên network stack của host. Không cần ánh xạ `-p` theo cách bridge thông thường; port publishing không có tác dụng như khi container có network namespace riêng. Nếu một tiến trình khác trên host đã chiếm cổng, ứng dụng trong container có thể không bind được.
+With `--network host`, if the application listens on port 8080, that port opens on the host's network stack. Standard bridge-style `-p` port mappings are unnecessary; port publishing does not apply the way it does when a container has its own network namespace. If another host process already holds that port, the containerized application may fail to bind.
 
-Khi dùng `--network container:app-main`, hai container dùng chung IP, interface, route và port space của namespace `app-main`. Chúng có thể giao tiếp qua `localhost`, phù hợp cho sidecar proxy, agent hoặc tiến trình phụ trợ cần kết nối trực tiếp tới ứng dụng chính. Cả hai phải phối hợp phân chia cổng để tránh xung đột.
+When using `--network container:app-main`, both containers share the IP, interfaces, routes, and port space of `app-main`'s namespace. They can communicate over `localhost`, fitting sidecar proxies, agents, or helper processes needing direct access to the main application. Both must coordinate port assignments to avoid conflicts.
 
-**Lợi ích:** host networking có thể giảm lớp mạng trung gian trong một số workload cần hiệu năng hoặc truy cập trực tiếp interface host. Chia sẻ network namespace giữa các container giúp sidecar dùng localhost, tránh cấu hình mạng riêng và thuận tiện khi các tiến trình tạo thành một đơn vị dịch vụ.
+**Benefits:** host networking can bypass an intermediate network layer for workloads needing raw throughput or direct host interface access. Sharing a network namespace between containers lets sidecars use localhost, avoids separate network plumbing, and suits processes forming a single service unit.
 
-**Đánh đổi:** container host network mất ranh giới IP riêng, có thể truy cập các dịch vụ đang lắng nghe trên host theo chính sách mạng, và có thể mở cổng trực tiếp trên host. Chia sẻ network namespace với container khác khiến sự cố hoặc cấu hình sai ở một tiến trình có thể ảnh hưởng tất cả tiến trình cùng namespace, chẳng hạn thay đổi route, interface hoặc port binding. Network policy và firewall phải được thiết kế theo namespace chung, không theo giả định mỗi container có địa chỉ riêng.
+**Trade-offs:** a host-networked container loses its separate IP boundary, can reach services listening on host loopback per network policy, and can open ports directly on the host. Sharing a network namespace with another container means a fault or misconfiguration in one process can affect all processes in that namespace, such as altering routes, interfaces, or port bindings. Network policies and firewalls must be designed around the shared namespace rather than assuming each container has a distinct IP.
 
-### 5. Chia sẻ IPC namespace
+### 5. Sharing the IPC Namespace
 
-IPC namespace cô lập một số cơ chế giao tiếp liên tiến trình. Trên Linux, phạm vi này gồm System V IPC identifiers và POSIX message queues; các đối tượng shared memory, semaphore và message queue được tạo trong namespace có thể được tiến trình khác cùng namespace truy cập nếu quyền cho phép.
+An IPC namespace isolates certain inter-process communication mechanisms. On Linux, this scope covers System V IPC identifiers and POSIX message queues; shared memory segments, semaphores, and message queues created in the namespace can be accessed by other processes in the same namespace if permissions allow.
 
-Docker cung cấp các chế độ như:
+Docker provides modes such as:
 
 ```bash
-# Dùng IPC namespace của host
+# Use the host's IPC namespace
 docker run --rm --ipc=host alpine ipcs -a
 
-# Dùng IPC namespace của container khác
+# Use another container's IPC namespace
 docker run --rm --ipc=container:app-main alpine ipcs -a
 ```
 
-Chia sẻ IPC hữu ích khi ứng dụng được thiết kế để trao đổi dữ liệu qua shared memory hoặc semaphore giữa các tiến trình trong nhiều container. Một số workload xử lý dữ liệu lớn có thể dùng shared memory để tránh sao chép dữ liệu nhiều lần.
+Sharing IPC helps when applications are built to exchange data via shared memory or semaphores across processes in multiple containers. Data-intensive workloads may use shared memory to avoid repeated data copying.
 
-Rủi ro gồm đọc hoặc sửa dữ liệu IPC nếu quyền cho phép, va chạm tên đối tượng, tiêu thụ tài nguyên IPC chung và ảnh hưởng đến tính ổn định của ứng dụng khác. Khi dùng IPC host, tiến trình container có thể nhìn thấy đối tượng IPC của workload host. Chỉ bật khi có yêu cầu rõ ràng và cấu hình quyền IPC phù hợp.
+Risks include reading or modifying IPC data when permissions allow, object name collisions, shared IPC resource exhaustion, and affecting other applications' stability. When using host IPC, container processes can see IPC objects of host workloads. Enable only with a clear requirement and proper IPC permission controls.
 
-### 6. Chia sẻ UTS namespace
+### 6. Sharing the UTS Namespace
 
-UTS namespace cô lập hostname và NIS domain name. Mặc định, container có thể được cấp hostname riêng. Nếu container tham gia UTS namespace của host, nó dùng chung hostname/domain name với host. Một thay đổi hostname được thực hiện bởi tiến trình có quyền thích hợp trong namespace đó sẽ được nhìn thấy bởi các tiến trình cùng namespace.
+A UTS namespace isolates the hostname and NIS domain name. By default, a container can be assigned its own hostname. If a container joins the host's UTS namespace, it shares the hostname/domain name with the host. Any hostname change performed by a sufficiently privileged process in that namespace is seen by all processes sharing the namespace.
 
-Docker hỗ trợ chế độ host UTS:
+Docker supports host UTS mode:
 
 ```bash
 docker run --rm --uts=host alpine hostname
 ```
 
-Điều này có thể hữu ích cho một số công cụ quản trị cần đọc hostname thật của host. Phần lớn ứng dụng không cần chia sẻ UTS namespace. Nếu workload được cấp `CAP_SYS_ADMIN` hoặc quyền phù hợp để thay đổi UTS, nó có thể làm thay đổi hostname mà các tiến trình host cùng namespace nhìn thấy. Vì vậy, không cấp quyền thay đổi UTS nếu container chỉ cần đọc thông tin.
+This can be useful for management tools needing to read the host's true hostname. Most applications do not need to share the UTS namespace. If a workload holds `CAP_SYS_ADMIN` or sufficient privileges to modify UTS, it can alter the hostname seen by host processes in the same namespace. Therefore, do not grant privileges to change UTS if the container only needs to read metadata.
 
-### 7. Chia sẻ user namespace
+### 7. Sharing the User Namespace
 
-User namespace ánh xạ UID/GID bên trong namespace sang UID/GID trên host. Một tiến trình có thể thấy UID 0 bên trong user namespace nhưng được ánh xạ thành một UID không đặc quyền ở host. Cơ chế này giúp triển khai rootless container và giảm tác động khi tiến trình bị xâm nhập.
+A user namespace maps UIDs/GIDs inside the namespace to UIDs/GIDs on the host. A process can see UID 0 inside the user namespace while mapping to an unprivileged UID on the host. This enables rootless containers and limits impact if a process is compromised.
 
-Nếu container tham gia user namespace của host hoặc tắt user namespace remapping của daemon, các ID tiến trình sử dụng có thể tương ứng trực tiếp với ID trên host. Khi đó, UID 0 bên trong container có thể là root thật trên host nếu tiến trình cũng có quyền/capability phù hợp. Mức quyền cụ thể phụ thuộc rootful hay rootless daemon, mapping và các capability được cấp.
+If a container joins the host's user namespace or disables daemon user namespace remapping, IDs used by processes can correspond directly to host IDs. In that case, UID 0 inside the container can be real root on the host if the process also holds matching privileges/capabilities. Exact privilege levels depend on rootful vs. rootless daemon mode, mappings, and granted capabilities.
 
-Ví dụ Docker khi daemon bật user namespace remapping:
+Docker example when the daemon enables user namespace remapping:
 
 ```bash
-# Dùng ánh xạ user namespace mặc định của daemon
+# Use the daemon's default user namespace mapping
 docker run --rm alpine id
 
-# Yêu cầu container dùng user namespace của host thay vì mapping mặc định
+# Request the container to use the host's user namespace instead of default mapping
 docker run --rm --userns=host alpine id
 ```
 
-`--userns=host` thay đổi ánh xạ user namespace theo cấu hình Docker; hành vi chính xác phụ thuộc daemon và phiên bản engine. Không dùng tùy chọn này chỉ để tránh sửa quyền file. Hãy kiểm tra UID/GID mapping, quyền volume và quyền của tiến trình trên host trước khi triển khai.
+`--userns=host` overrides user namespace mapping according to Docker configuration; exact behavior depends on the daemon and engine version. Do not use this option merely to avoid fixing file permissions. Check UID/GID mappings, volume permissions, and host process privileges before deploying.
 
-### 8. Chia sẻ cgroup namespace
+### 8. Sharing the Cgroup Namespace
 
-Cgroup namespace kiểm soát góc nhìn của tiến trình đối với phân cấp cgroup. Trong namespace riêng, đường dẫn cgroup mà tiến trình nhìn thấy thường được trình bày tương đối từ gốc cgroup của container. Khi dùng cgroup namespace host, tiến trình có thể nhìn thấy cây cgroup theo góc nhìn của host.
+A cgroup namespace controls a process's view of the cgroup hierarchy. In a private namespace, cgroup paths seen by processes are normally presented relative to the container's cgroup root. When using the host's cgroup namespace, processes can see the cgroup tree from the host perspective.
 
 ```bash
-# Dùng cgroup namespace của host trên nền tảng hỗ trợ
+# Use the host's cgroup namespace on supported platforms
 docker run --rm --cgroupns=host alpine cat /proc/self/cgroup
 
-# Dùng cgroup namespace riêng (nếu runtime/daemon hỗ trợ)
+# Use a private cgroup namespace (if supported by runtime/daemon)
 docker run --rm --cgroupns=private alpine cat /proc/self/cgroup
 ```
 
-Cgroup namespace chủ yếu thay đổi cách nhìn thấy phân cấp cgroup; nó không tự cấp quyền điều khiển mọi cgroup và không thay thế giới hạn tài nguyên. CPU, memory, PID và I/O vẫn được quản lý bằng cgroups và cấu hình runtime. Nếu chia sẻ góc nhìn host, thông tin về workload khác có thể dễ quan sát hơn. Các thao tác thay đổi cgroup vẫn cần quyền thích hợp, delegation và cấu hình kernel tương ứng.
+A cgroup namespace primarily changes how the cgroup hierarchy is viewed; it does not grant permission to control all cgroups and does not replace resource limits. CPU, memory, PIDs, and I/O remain governed by cgroups and runtime configuration. Sharing the host view can make details about other workloads easier to observe. Operations modifying cgroups still require appropriate permissions, delegation, and kernel settings.
 
-### 9. Chia sẻ mount namespace
+### 9. Sharing the Mount Namespace
 
-Khi các tiến trình tham gia cùng mount namespace, chúng nhìn thấy cùng mount tree tại thời điểm đó. Thao tác mount hoặc unmount do một tiến trình thực hiện có thể ảnh hưởng đến góc nhìn của tiến trình còn lại trong namespace. Khả năng thực hiện thao tác phụ thuộc quyền, capability, user namespace, mount options và trạng thái filesystem.
+When processes participate in the same mount namespace, they see the same mount tree at that point in time. Mount or unmount operations executed by one process can affect the view of remaining processes in the namespace. The ability to execute these operations depends on permissions, capabilities, user namespaces, mount options, and filesystem state.
 
-Chia sẻ mount namespace với host có rủi ro cao vì tiến trình container có thể nhìn thấy nhiều đường dẫn host hơn. Nếu tiến trình được cấp `CAP_SYS_ADMIN` cùng điều kiện kernel phù hợp, nó có thể thực hiện mount hoặc thay đổi cây mount trong namespace chung. Những thay đổi đó có thể làm ảnh hưởng dịch vụ host và container khác đang dùng namespace đó.
+Sharing the host's mount namespace carries high risk because container processes can see more host paths. If a process holds `CAP_SYS_ADMIN` along with matching kernel conditions, it can mount or alter the mount tree inside the shared namespace. Such changes can impact host services and other containers sharing that namespace.
 
-Chia sẻ mount namespace với một container khác thường dùng trong các hệ thống quản lý workload hoặc runtime tùy biến. Tuy nhiên, Docker CLI không cung cấp một tùy chọn `--mount=container:...` tương đương `--network=container:...` cho mọi trường hợp; khả năng tham gia mount namespace phụ thuộc runtime, OCI bundle và công cụ quản lý. Trong OCI Runtime Specification, mục `linux.namespaces` có thể chỉ định `path` tới namespace hiện có để runtime tham gia, nếu runtime và cấu hình cho phép.
+Sharing a mount namespace with another container is occasionally used in custom workload managers or runtimes. However, the Docker CLI does not expose a `--mount=container:...` flag analogous to `--network=container:...` for general use; joining a mount namespace depends on the runtime, OCI bundle, and management tools. In the OCI Runtime Specification, the `linux.namespaces` section can specify a `path` to an existing namespace for the runtime to join, if permitted by the runtime and configuration.
 
-Ví dụ về ý tưởng cấu hình OCI (chỉ minh họa phần namespace, không phải file `config.json` hoàn chỉnh):
+Example illustrating the OCI configuration concept (showing only the namespace snippet, not a complete `config.json`):
 
 ```json
 {
@@ -180,59 +180,59 @@ Ví dụ về ý tưởng cấu hình OCI (chỉ minh họa phần namespace, kh
 }
 ```
 
-Đường dẫn `/proc/1234/ns/mnt` là ví dụ; cần thay bằng namespace đích hợp lệ và bảo đảm tiến trình gọi runtime có quyền tham gia. Khi chia sẻ mount namespace, phải xem xét mount propagation, quyền ghi và những filesystem nhạy cảm đang được gắn.
+The `/proc/1234/ns/mnt` path is illustrative; replace it with a valid target namespace and ensure the process invoking the runtime has permission to join. When sharing a mount namespace, account for mount propagation, write permissions, and sensitive mounted filesystems.
 
-### 10. So sánh chia sẻ với host và chia sẻ giữa container
+### 10. Comparing Sharing with the Host vs. Sharing Between Containers
 
-| Khía cạnh | Chia sẻ với host | Chia sẻ với container khác |
+| Aspect | Sharing with the Host | Sharing with Another Container |
 |---|---|---|
-| Phạm vi tài nguyên | Dùng chung tài nguyên thuộc namespace host | Dùng chung tài nguyên thuộc namespace của container đích |
-| Mức tiếp xúc | Có thể mở rộng khả năng quan sát/tương tác tới workload và tài nguyên host | Tập trung vào nhóm container có liên quan |
-| Tình huống thường gặp | Network host, công cụ giám sát/debug host, agent quản trị | Sidecar proxy, agent giám sát, ứng dụng dùng chung network/PID/IPC |
-| Rủi ro chính | Tác động trực tiếp tới host nếu quyền đủ lớn | Lỗi hoặc hành vi không an toàn ở một container có thể ảnh hưởng container cùng namespace |
-| Cách giới hạn | Chỉ bật namespace cần thiết, giới hạn capability và quyền host | Giới hạn container tham gia, phân quyền và phối hợp vòng đời |
+| Resource scope | Shares resources belonging to the host namespace | Shares resources belonging to the target container's namespace |
+| Exposure surface | Can expand observation/interaction to host workloads and resources | Focused on the related group of containers |
+| Common use cases | Host networking, host monitoring/debugging tools, admin agents | Sidecar proxies, monitoring agents, apps sharing network/PID/IPC |
+| Key risks | Direct impact on the host if privileges are broad enough | Bugs or unsafe behavior in one container can affect peer containers in the namespace |
+| Mitigation | Enable only necessary namespaces; restrict capabilities and host privileges | Limit participating containers, enforce least privilege, and coordinate lifecycles |
 
-Không có một chế độ chia sẻ phù hợp cho mọi loại workload. Hãy chọn theo nhu cầu cụ thể của ứng dụng và đánh giá tác động trên từng namespace thay vì dùng một chế độ host chung cho tiện lợi.
+No single sharing mode suits every workload. Choose based on specific application requirements and evaluate impact per namespace rather than using host mode broadly for convenience.
 
-### 11. Ví dụ: sidecar dùng chung network namespace
+### 11. Example: Sidecar Sharing a Network Namespace
 
-Một dịch vụ web có thể chạy trong container `web`, còn một sidecar proxy hoặc agent chạy ở container `metrics-agent`. Sidecar cần gọi endpoint nội bộ của ứng dụng qua `localhost`, hoặc cần quan sát socket của ứng dụng. Hai container có thể dùng chung network namespace:
+A web service can run in container `web`, while a sidecar proxy or agent runs in container `metrics-agent`. The sidecar needs to call the application's internal endpoint over `localhost`, or inspect the application's sockets. Both containers can share a network namespace:
 
 ```bash
-# Khởi chạy container ứng dụng với network namespace riêng
+# Launch the application container with its own network namespace
 docker run -d --name web nginx:alpine
 
-# Khởi chạy sidecar trong network namespace của container web
+# Launch the sidecar inside container web's network namespace
 docker run --rm --name metrics-agent \
   --network container:web \
   alpine sh -c 'ip addr; sleep 300'
 ```
 
-Trong ví dụ, `metrics-agent` dùng chung địa chỉ IP và port space với `web`. Nó có thể kết nối tới dịch vụ đang lắng nghe trên `localhost` trong namespace đó. Nếu sidecar cố bind cùng cổng mà Nginx đang dùng, thao tác sẽ thất bại do xung đột cổng.
+In this example, `metrics-agent` shares the IP address and port space with `web`. It can connect to services listening on `localhost` inside that namespace. If the sidecar attempts to bind the same port Nginx is already using, the operation fails with a port conflict.
 
-Hai container vẫn có filesystem riêng. Nếu sidecar cần đọc file cấu hình hoặc log của `web`, phải cấp volume hoặc bind mount phù hợp. Chia sẻ network namespace không tự chia sẻ filesystem, PID hay IPC namespace. Nếu cần quan sát tiến trình, phải cấu hình chia sẻ PID namespace riêng và xem xét rủi ro tương ứng.
+Both containers still keep separate filesystems. If the sidecar needs to read `web`'s config files or logs, grant an appropriate volume or bind mount. Sharing a network namespace does not automatically share filesystems, PIDs, or IPC namespaces. If process observation is required, configure PID namespace sharing separately and assess the corresponding risks.
 
-### 12. Những câu hỏi cần đặt ra trước khi chia sẻ namespace
+### 12. Questions to Ask Before Sharing a Namespace
 
-1. **Ứng dụng cần chia sẻ chính xác tài nguyên nào?** Chỉ cần localhost, cần thấy tiến trình, dùng chung shared memory hay phải quan sát mount tree?
-2. **Chia sẻ với ai?** Host có nhiều workload quan trọng; container đích có vòng đời và chủ sở hữu rõ ràng không?
-3. **Tiến trình được cấp quyền gì?** Kiểm tra UID/GID, capabilities, `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, `CAP_SYS_PTRACE`, quyền socket và LSM.
-4. **Có thể thay thế bằng giao tiếp rõ ràng hơn không?** Unix socket, TCP, volume, log collector hoặc metrics endpoint có thể giảm nhu cầu chia sẻ namespace.
-5. **Ai chịu trách nhiệm khi namespace chung gặp sự cố?** Một tiến trình có thể chiếm cổng, thay đổi route, tiêu thụ IPC hoặc kết thúc tiến trình khác hay không?
-6. **Có theo dõi được thay đổi không?** Cần log, audit, metric và runbook để xác định container nào đã thay đổi tài nguyên chung.
-7. **Hành vi có ổn định qua restart/recreate không?** Namespace đích phải tồn tại trước khi container tham gia; cần xác định thứ tự khởi chạy và xử lý khi container chủ bị dừng.
+1. **Which exact resource does the application need to share?** Does it only need localhost, process visibility, shared memory, or mount tree access?
+2. **Who is it sharing with?** The host hosts many critical workloads; does the target container have a clear lifecycle and owner?
+3. **What privileges are granted to the process?** Check UID/GID, capabilities, `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, `CAP_SYS_PTRACE`, socket rights, and LSMs.
+4. **Can it be replaced by an explicit communication channel?** Unix sockets, TCP, volumes, log collectors, or metrics endpoints can reduce the need to share namespaces.
+5. **Who is responsible when the shared namespace malfunctions?** Can one process occupy a port, alter routes, exhaust IPC, or terminate another process?
+6. **Can changes be audited?** Ensure logs, audits, metrics, and runbooks identify which container modified a shared resource.
+7. **Is behavior stable across restarts/recreations?** The target namespace must exist before joining containers start; define startup ordering and handling if the owner container stops.
 
-### 13. Nguyên tắc bảo mật và vận hành
+### 13. Security and Operational Principles
 
-- Giữ namespace riêng theo mặc định; chỉ chia sẻ loại namespace mà ứng dụng thực sự cần.
-- Ưu tiên chia sẻ giữa các container có cùng mục đích và cùng ranh giới tin cậy thay vì tham gia namespace host.
-- Không cấp `--privileged` hoặc `CAP_SYS_ADMIN` chỉ để giải quyết một nhu cầu chia sẻ namespace nhỏ; cấp đúng capability tối thiểu nếu cần.
-- Với host network, kiểm soát port binding, firewall và dịch vụ host mà container có thể kết nối.
-- Với host PID, đánh giá thông tin tiến trình bị lộ, quyền gửi tín hiệu và khả năng truy cập `/proc`.
-- Với IPC, kiểm soát quyền đối tượng shared memory/semaphore và tránh để dữ liệu nhạy cảm tồn tại lâu hơn cần thiết.
-- Với mount, giới hạn bind mount, ưu tiên read-only và cấu hình propagation có chủ đích.
-- Với user namespace, xác minh UID/GID mapping trên host và quyền truy cập dữ liệu.
-- Với cgroup namespace, phân biệt góc nhìn cgroup với quyền quản trị và giới hạn tài nguyên thực tế.
-- Ghi rõ namespace được chia sẻ trong cấu hình triển khai, review thay đổi và kiểm thử hành vi khi restart.
+- Keep namespaces isolated by default; share only the namespace types an application truly needs.
+- Prefer sharing among containers sharing the same purpose and trust boundary rather than joining host namespaces.
+- Do not grant `--privileged` or `CAP_SYS_ADMIN` merely to work around a minor namespace sharing need; grant the minimal capability if needed.
+- For host networking, control port bindings, firewalls, and host services reachable by the container.
+- For host PIDs, evaluate exposed process metadata, signal-sending privileges, and `/proc` access.
+- For IPC, control permissions on shared memory/semaphore objects and avoid leaving sensitive data around longer than necessary.
+- For mounts, restrict bind mounts, prefer read-only, and configure propagation deliberately.
+- For user namespaces, verify UID/GID mappings on the host and data access rights.
+- For cgroup namespaces, distinguish the cgroup view from cgroup management rights and actual resource limits.
+- Document shared namespaces in deployment configs, review changes, and test restart behavior.
 
-Chia sẻ namespace là một công cụ kiến trúc hữu ích khi nhiều tiến trình cần phối hợp trên cùng một tài nguyên kernel. Nó cũng làm thay đổi ranh giới cô lập của container. Khi hiểu rõ loại tài nguyên được chia sẻ, phạm vi quan sát, quyền có thể thực hiện và cách các container phụ thuộc vòng đời lẫn nhau, nhóm có thể thiết kế sidecar và công cụ quản trị hiệu quả mà vẫn giữ được mức cô lập phù hợp cho host và workload.
+Namespace sharing is a useful architectural tool when multiple processes need to coordinate on the same kernel resource. It also alters a container's isolation boundary. By clearly understanding which resources are shared, the observation scope, permitted actions, and how container lifecycles depend on one another, teams can build effective sidecars and administrative tools while preserving appropriate isolation for the host and workloads.

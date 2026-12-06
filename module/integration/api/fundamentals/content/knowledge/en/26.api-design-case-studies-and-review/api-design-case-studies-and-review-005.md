@@ -1,79 +1,79 @@
-# Thiết kế quy trình xuất dữ liệu dài với tiến độ và kết quả tải xuống
+# Designing a Long-Running Data Export Workflow with Progress and Downloadable Results
 
-## 1. Tình huống: xuất hàng triệu giao dịch nhưng HTTP không thể chờ vô hạn
+## 1. Scenario: Exporting Millions of Transactions When HTTP Cannot Wait Forever
 
-Một nền tảng thương mại điện tử cung cấp API cho các nhà bán hàng tải lịch sử đơn hàng để đối soát với ERP. Một nhà bán hàng có **15 triệu đơn** cần xuất file CSV theo khoảng thời gian và trạng thái. Nếu làm tất cả trong một request:
+An e-commerce platform provides an API for merchants to download order history for ERP reconciliation. One merchant has **15 million orders** to export as a CSV file by date range and status. Doing everything inside a single request:
 
 ```http
 GET /v1/orders/export?from=2026-01-01&to=2026-12-01 HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-server có thể phải quét nhiều partitions, join dữ liệu và tạo file hàng gigabyte. Reverse proxy, client, load balancer, database và HTTP socket đều có **thời gian chờ hữu hạn**. Một lần mất kết nối không có nghĩa công việc phía server chưa thực hiện; retry có thể gây thêm một lần quét tốn kém.
+forces the server to scan multiple partitions, join data, and produce a multi-gigabyte file. Reverse proxies, clients, load balancers, databases, and HTTP sockets all have **finite timeouts**. A dropped connection does not mean server-side work stopped; retries can trigger additional expensive scans.
 
-Đề xuất tốt hơn là coi **export như một công việc bất đồng bộ có vòng đời**, sau đó tạo **artifact có thể tải**:
+A better design treats **export as an asynchronous job with a lifecycle**, producing a **downloadable artifact**:
 
 ```text
-POST tạo export job     → 202 Accepted + job/operation ID
-GET theo dõi trạng thái → queued / running / succeeded / failed / cancelled
-GET metadata artifact   → kích thước, định dạng, checksum, thời hạn
-GET download endpoint   → tệp bytes hoặc redirect đến URL tải có hạn
-DELETE/cancel (nếu có)  → yêu cầu hủy trước khi hoàn tất
+POST create export job  → 202 Accepted + job/operation ID
+GET monitor status      → queued / running / succeeded / failed / cancelled
+GET artifact metadata   → size, format, checksum, expiration
+GET download endpoint   → file bytes or redirect to time-limited download URL
+DELETE/cancel (if any)  → request cancellation before completion
 ```
 
-Không nên hiểu `202 Accepted` là “file đã sẵn sàng”. Một API trả `202` nhưng không có cách truy xuất trạng thái hoặc kết quả sẽ bắt consumer đoán thời điểm hoàn tất và rất khó xử lý khi có lỗi.
+Do not interpret `202 Accepted` as "file is ready." Returning `202` without a way to check status or fetch results forces consumers to guess completion times and makes error handling very difficult.
 
-Bài này thuộc chương **Tình huống tổng hợp và rà soát hợp đồng API** trong module `INTEGRATION_API_FUNDAMENTALS`, hướng đến thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**: request-response, dữ liệu trao đổi, HTTP statuses, lỗi, versioning và compatibility, đồng thời cân nhắc bảo mật, độ tin cậy, hiệu năng và nhu cầu tích hợp. Các endpoint, identifiers và thời gian trong ví dụ là **giả định phục vụ học tập**, không phải đặc tả của một dịch vụ thật.
+This lesson belongs to the **Comprehensive Case Studies and API Contract Review** chapter in the `INTEGRATION_API_FUNDAMENTALS` module, focusing on designing APIs as **communication contracts between systems**: request–response models, exchanged data, HTTP statuses, errors, versioning and compatibility, alongside security, reliability, performance, and integration requirements. Endpoints, identifiers, and durations here are **hypothetical learning examples**, not specs of a real service.
 
-**Mục tiêu thiết kế:** consumer có thể **yêu cầu một export duy nhất, biết chính xác trạng thái, phát hiện thất bại, tải artifact đúng quyền, khôi phục khi bị ngắt và kiểm chứng dữ liệu có đầy đủ hay không**, kể cả khi xử lý kéo dài hơn lifetime của một kết nối HTTP.
+**Design goal:** consumers can **request a single export, know its exact status, detect failures, download the artifact under proper authorization, recover from interruptions, and verify data completeness**, even when processing outlives an HTTP connection.
 
-## 2. Thu thập yêu cầu trước khi chọn endpoint
+## 2. Gathering Requirements Before Choosing Endpoints
 
-Một bài review phải nêu **business requirements và non-functional requirements** thay vì bắt đầu bằng tên phương thức HTTP:
+A review must state **business requirements and non-functional requirements** before picking HTTP method names:
 
-| Nhóm | Câu hỏi cần làm rõ | Quyết định minh họa |
+| Area | Questions to clarify | Illustrative decision |
 | --- | --- | --- |
-| **Đối tượng xuất** | Orders, invoices hay events? Tenant nào? | Orders của chính merchant đã xác thực. |
-| **Filter** | Khoảng thời gian, trạng thái, trường dữ liệu, timezone? | `createdAt` theo UTC instant, khoảng [from, to). |
-| **Định dạng** | CSV, NDJSON, Parquet, ZIP? | CSV UTF-8 mặc định; NDJSON opt-in nếu được hỗ trợ. |
-| **Khối lượng** | Bao nhiêu rows/bytes, p95/p99 thời gian? | Tối đa theo chính sách quota/cost đã công bố. |
-| **Tính nhất quán** | Snapshot cố định, watermark hay dữ liệu “live”? | Snapshot tại mốc nhận job nếu storage hỗ trợ. |
-| **Tiến độ** | Có biết chính xác tổng số bản ghi? | Phase + counters; percentage chỉ khi mẫu số đáng tin. |
-| **Bảo mật** | Ai được tạo, xem, hủy và tải? | Principal/tenant/resource-level authorization. |
-| **Độ tin cậy** | Client timeout, worker crash, storage outage? | Idempotent submit + durable job + retry/recovery. |
-| **Tải xuống** | Browser, server-to-server, file lớn, resume? | HTTPS, streaming, kiểm Range/HEAD nếu được hỗ trợ. |
-| **Thời hạn** | Job metadata và file còn bao lâu? | Có `expiresAt`/retention policy và trạng thái expired. |
-| **Quan sát** | Người dùng/support biết lỗi ở đâu? | Operation ID, progress phase, stable error code. |
-| **Chi phí** | Có giới hạn jobs/tenant, concurrent downloads? | Quota/rate/concurrency/storage controls. |
+| **Export target** | Orders, invoices, or events? Which tenant? | Orders belonging to the authenticated merchant |
+| **Filters** | Date range, statuses, columns, timezone? | `createdAt` in UTC instants, half-open `[from, to)` |
+| **Format** | CSV, NDJSON, Parquet, ZIP? | UTF-8 CSV by default; NDJSON opt-in if supported |
+| **Volume** | How many rows/bytes, p95/p99 duration? | Capped per published quota/cost policy |
+| **Consistency** | Fixed snapshot, watermark, or "live" data? | Snapshot at job acceptance if storage supports it |
+| **Progress** | Is exact total record count known? | Phase + counters; percentage only when denominator is reliable |
+| **Security** | Who may create, view, cancel, and download? | Principal/tenant/resource-level authorization |
+| **Reliability** | Client timeouts, worker crashes, storage outages? | Idempotent submit + durable job + retry/recovery |
+| **Download** | Browser, server-to-server, large files, resume? | HTTPS, streaming, Range/HEAD checks if supported |
+| **Retention** | How long do job metadata and files remain? | Explicit `expiresAt`/retention policy and expired state |
+| **Observability** | How do users/support locate failures? | Operation ID, progress phase, stable error code |
+| **Cost** | Per-tenant job limits, concurrent downloads? | Quota/rate/concurrency/storage controls |
 
-### 2.1. Phải phân biệt loại export
+### 2.1. Distinguishing export types
 
-Một báo cáo tài chính chính thức có thể đòi **snapshot, totals, checksum và reconciliation**. Một bản xuất tạm để phân tích dữ liệu có thể chấp nhận eventual consistency, estimated count và không cần chứng minh exactly-once record inclusion. Không được dùng một cụm từ “export thành công” cho các mức cam kết rất khác nhau.
+A formal financial report may require **snapshots, totals, checksums, and reconciliation**. An ad-hoc analytics export may tolerate eventual consistency, estimated counts, and no strict exactly-once record proof. Never use one vague phrase "export succeeded" for vastly different commitment levels.
 
-### 2.2. Định nghĩa “hoàn thành” trước khi viết code
+### 2.2. Defining "done" before writing code
 
-Với bài này, `succeeded` nghĩa:
+In this lesson, `succeeded` means:
 
-1. Quy trình đọc dữ liệu theo scope và consistency policy đã kết thúc.
-2. File đã được ghi và **finalize bền vững** ở storage.
-3. Có metadata artifact có thẩm quyền (key, size, digest, format, timestamps).
-4. Download mechanism đã sẵn sàng theo policy cho caller có quyền.
+1. Data extraction per scope and consistency policy has finished.
+2. The file has been written and **durably finalized** in storage.
+3. Authoritative artifact metadata exists (key, size, digest, format, timestamps).
+4. The download mechanism is ready per policy for authorized callers.
 
-Nếu chỉ xử lý xong database query nhưng upload file mới được 80%, **job chưa succeeded**. Nếu download link có thể hết hạn sau thành công, job vẫn có thể thành công nhưng **quyền truy cập artifact/retention** là trạng thái khác.
+If the database query finished yet file upload is only 80% complete, **the job is not succeeded**. If a download link later expires after completion, the job may remain succeeded while **artifact/download access** enters a separate state.
 
-## 3. Phân rã thành ba tài nguyên: export job, progress và artifact
+## 3. Decomposing Into Three Resources: Export Job, Progress, and Artifact
 
-Không nhất thiết tạo ba endpoints tách biệt cho mọi trường, nhưng khái niệm cần rõ:
+You do not always need three separate endpoints for every use case, yet the concepts must remain distinct:
 
-| Khái niệm | Ví dụ ID | Trách nhiệm | Lifetime |
+| Concept | Example ID | Responsibility | Lifetime |
 | --- | --- | --- | --- |
-| **Export job / operation** | `exp_01J...` | Ý định đã nhận, owner, filter, status, lỗi, tiến độ. | Từ accepted đến khi metadata hết retention. |
-| **Artifact / export result** | `art_01J...` | Manifest/tệp hoàn chỉnh: format, checksum, size, row count. | Chỉ tồn tại sau finalize; hết hạn theo policy. |
-| **Download authorization** | Token ngắn hạn hoặc session bearer | Cho phép đọc artifact trong điều kiện cụ thể. | Thường ngắn hơn lifetime metadata/file. |
+| **Export job / operation** | `exp_01J...` | Accepted intent, owner, filters, status, errors, progress | From accepted until metadata retention expires |
+| **Artifact / export result** | `art_01J...` | Finalized manifest/file: format, checksum, size, row count | Exists only after finalization; expires per policy |
+| **Download authorization** | Short-lived token or session bearer | Grants access to artifact bytes under defined conditions | Typically shorter than metadata/file lifetime |
 
-**Sai lầm:** coi `jobId` là một mật khẩu. ID không thay object-level authorization. Ngay cả khi IDs khó đoán, server phải ràng buộc job/artifact với principal, tenant và permissions.
+**Mistake:** treating `jobId` as a secret password. IDs never replace object-level authorization. Even with unguessable IDs, the server must bind jobs and artifacts to principals, tenants, and permissions.
 
-### 3.1. Kiến trúc tham khảo
+### 3.1. Reference architecture
 
 ```mermaid
 flowchart LR
@@ -90,9 +90,9 @@ flowchart LR
     D --> C
 ```
 
-Trong triển khai thực tế, download path có thể là **API stream proxy** hoặc **presigned URL** tới private object storage/CDN được kiểm soát. Sơ đồ không ám chỉ export API được quyền công khai bucket hoặc tin request URL do client tự cung cấp.
+In production, the download path can be an **API stream proxy** or a **presigned URL** to controlled private object storage/CDN. The diagram never implies the export API may make buckets public or trust client-supplied target URLs.
 
-### 3.2. Hợp đồng trách nhiệm giữa các tầng
+### 3.2. Responsibility contract across layers
 
 ```text
 API:
@@ -114,9 +114,9 @@ Consumer:
   download bytes, validate/checkpoint, handle expiry
 ```
 
-## 4. Tạo job: dùng POST với request thể hiện ý định bất biến
+## 4. Job Creation: Use POST with a Request Expressing Immutable Intent
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/export-jobs HTTP/1.1
@@ -141,30 +141,30 @@ Idempotency-Key: erp-closeout-2026-11
 }
 ```
 
-### 4.1. Vì sao POST thay vì GET tạo công việc?
+### 4.1. Why POST instead of GET to create a job?
 
-`GET` theo HTTP semantics là **safe method**, không nên tạo một tác vụ dài tốn tài nguyên với side effect như một ý định mới không được caller biết. `POST` phù hợp để yêu cầu tạo job. Sau đó `GET` đọc job và tải file.
+In HTTP semantics, `GET` is a **safe method** and should not spawn expensive long-running work with side effects unbeknownst to callers. `POST` fits requesting job creation; `GET` then reads job state and downloads the file.
 
-Không có nghĩa mọi `GET` đều không tiêu tài nguyên; đọc dữ liệu vẫn có chi phí. Điều quan trọng là **không lạm dụng GET để “submit” một công việc**, làm proxy/pre-fetcher/crawler có thể vô tình khởi chạy.
+This does not mean `GET` is resource-free; reading data still costs compute. The point is **not abusing GET to "submit" jobs** that proxies, prefetchers, or crawlers might trigger inadvertently.
 
-### 4.2. Filter cần được chuẩn hóa theo contract, không thay ý định
+### 4.2. Normalize filters per contract without changing intent
 
-- `createdFrom` inclusive, `createdBefore` exclusive: [from, before). Hai bounds là **UTC instants**, không dùng local date mơ hồ.
-- `statuses` chỉ nhận những giá trị allowlist; empty list nghĩa gì phải công bố, không tự đổi thành “mọi trạng thái”.
-- `columns` là allowlist trường public, quyền có thể khác giữa merchant/admin; tuyệt đối không nhận SQL expression làm column.
-- Nếu `format="csv"`, thống nhất encoding, delimiter, header, quoting, line endings và escaping.
-- Không nhận `tenantId` trong body làm nguồn xác thực; dataset scope lấy từ principal.
-- Request nên được lưu thành **immutable normalized export specification** để worker không chạy query khác khi settings mặc định thay đổi.
+- `createdFrom` inclusive, `createdBefore` exclusive: `[from, before)`. Both bounds are **UTC instants**, avoiding ambiguous local dates.
+- `statuses` accepts only allowlisted values; document what an empty list means rather than silently expanding to "all statuses."
+- `columns` is an allowlist of public fields with permissions that may differ between merchant and admin; never accept SQL expressions as columns.
+- For `format="csv"`, standardize encoding, delimiter, header row, quoting, line endings, and escaping.
+- Never take `tenantId` from the request body as an auth source; derive dataset scope from the authenticated principal.
+- Persist the request as an **immutable normalized export specification** so workers never run altered queries if defaults change later.
 
-### 4.3. Không nhận arbitrary SQL hoặc URL
+### 4.3. Never accept arbitrary SQL or URLs
 
 ```json
 {"resource":"orders","query":"SELECT * FROM users","callbackUrl":"http://127.0.0.1"}
 ```
 
-Một thiết kế “linh hoạt” cho client gửi SQL raw hoặc địa chỉ bất kỳ thường tạo rủi ro injection, SSRF, data exfiltration và chi phí không giới hạn. Nếu cần một ngôn ngữ filter nâng cao, phải có parser, allowlist, cost estimation và authorization cho từng trường/operation.
+"Flexible" designs letting clients send raw SQL or arbitrary URLs create injection, SSRF, data exfiltration, and unbounded cost risks. Advanced filtering requires a parser, allowlist, cost estimator, and per-field/operation authorization.
 
-## 5. `202 Accepted`: response của việc nhận job, chưa phải result
+## 5. `202 Accepted`: Job Acceptance Response, Not the Result
 
 ```http
 HTTP/1.1 202 Accepted
@@ -183,23 +183,23 @@ X-Request-ID: req-8fd
 }
 ```
 
-**Điều provider cam kết khi trả `202`:** yêu cầu đã được tiếp nhận theo policy và có cách kiểm tra tiếp. `202` là **noncommittal**: HTTP không tự gửi một status mới khi công việc kết thúc. Nếu job chỉ tồn tại trong RAM và có thể mất ngay khi process restart, cần xem lại mức durability đã hứa.
+**What the provider commits when returning `202`:** the request has been accepted per policy and can be tracked further. `202` is **noncommittal**: HTTP does not push a follow-up status when the job finishes. If the job lives only in RAM and vanishes on process restart, the durability commitment fails.
 
-### 5.1. `Location` nên trỏ tới đâu?
+### 5.1. Where should `Location` point?
 
-Ở ví dụ, `Location` trỏ tới **job resource**, không trỏ tới file chưa có. Không có nghĩa `Location` trong mọi `202` buộc phải có hoặc luôn là monitor URL; đây là **lựa chọn contract của API** và cần tài liệu. Có thể trả `statusUrl` trong body để SDK dễ dùng, nhưng nếu trả cả hai phải nhất quán.
+Here, `Location` points to the **job resource**, not a non-existent file. Not every `202` in HTTP must carry `Location` or a monitor URL; this is an **API contract choice** that must be documented. Returning `statusUrl` in the body helps SDKs, provided both match consistently.
 
-### 5.2. Vai trò của `Retry-After`
+### 5.2. Role of `Retry-After`
 
-Header `Retry-After: 5` ở ví dụ là một **gợi ý client đợi tối thiểu theo policy** trước khi kiểm lại; nó không có nghĩa job chắc chắn thành công sau 5 giây. Với responses khác, `Retry-After` có thể là HTTP-date; client cần parse đúng dạng nếu sử dụng.
+`Retry-After: 5` here is a **policy hint suggesting the minimum wait** before polling again; it does not promise the job finishes in 5 seconds. In other responses, `Retry-After` can be an HTTP-date; clients consuming it must parse both formats properly.
 
-### 5.3. `201 Created` có dùng được không?
+### 5.3. Could `201 Created` be used?
 
-Một số API chọn `201` khi **job resource đã được tạo ngay**; nếu contract phân biệt job creation và processing, điều này có thể phù hợp. Tuy nhiên `201` có thể khiến client nhầm business export đã hoàn tất. Bài này **chủ động chọn `202`** để nhấn mạnh async execution; việc chọn status phải dựa trên semantics được công bố và nhất quán với consumers.
+Some APIs return `201` when **the job resource itself is created immediately**; if the contract clearly separates job creation from export completion, that can work. However, `201` can mislead clients into assuming the business export finished. This lesson **intentionally chooses `202`** to emphasize async execution; pick statuses based on published semantics and consumer clarity.
 
-## 6. Mô hình vòng đời: state machine rõ, không chỉ một boolean `done`
+## 6. Lifecycle Model: An Explicit State Machine, Not a Boolean `done`
 
-Một state machine gợi ý:
+Suggested state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -217,21 +217,21 @@ stateDiagram-v2
     cancelled --> expired: metadata retention elapsed
 ```
 
-Đây là **một state model minh họa**, không phải tập trạng thái bắt buộc do HTTP quy định. Provider có thể dùng `cancel_requested` và phân biệt `expired` của artifact với job metadata; quan trọng là định nghĩa rõ mọi observable transitions và guards.
+This is an **illustrative state model**, not a mandatory HTTP enum. Providers may use `cancel_requested` and separate artifact expiry from job metadata expiry; what matters is defining every observable transition and guard.
 
 ### 6.1. State invariants
 
-- `queued`: job đã được ghi bền nhưng chưa xử lý dữ liệu.
-- `running`: worker đang tạo artifact; file tạm/chưa finalize **không được public**.
-- `cancelling`: provider đã nhận yêu cầu hủy, nhưng kết quả cuối **chưa chắc cancelled**.
-- `succeeded`: artifact đã finalize, có manifest hợp lệ và được phép download nếu chưa hết retention.
-- `failed`: một lỗi terminal được ghi lại với error code an toàn; không có “success file” giả.
-- `cancelled`: không còn xử lý business job theo policy; cleanup temporary artifacts theo lịch.
-- `expired`: quyền truy cập theo retention đã chấm dứt; không nên cấp link mới.
+- `queued`: job is durably recorded, not yet extracting data.
+- `running`: worker is building the artifact; temporary/unfinalized files **must never be public**.
+- `cancelling`: provider received the cancel request, yet final outcome is **not guaranteed cancelled**.
+- `succeeded`: artifact is finalized, has a valid manifest, and is downloadable while within retention.
+- `failed`: terminal error recorded with a safe error code; no fake "success file."
+- `cancelled`: business processing stopped per policy; temporary artifacts scheduled for cleanup.
+- `expired`: retention access ended; no new download links may be issued.
 
-### 6.2. Không ghi `succeeded` trước khi file bền vững
+### 6.2. Never record `succeeded` before the file is durable
 
-Một bug nghiêm trọng:
+A severe bug:
 
 ```text
 Worker: set job.status = succeeded
@@ -241,30 +241,30 @@ Client: GET job → succeeded
 Client: GET download → 404
 ```
 
-Trật tự đúng là **write temporary object → finalize/make durable → verify manifest → commit succeeded reference**, với recovery/compensation nếu không thể transaction atomically giữa database và object storage.
+The right sequence is **write temporary object → finalize/make durable → verify manifest → commit succeeded reference**, with recovery/cleanup if database and object storage cannot commit atomically together.
 
-### 6.3. Terminal khác retryable worker attempt
+### 6.3. Terminal failure vs. retryable worker attempt
 
-Worker có thể gặp timeout rồi retry attempt; job chưa chắc `failed` ngay. API có thể giữ `running` và báo retrying phase, hoặc trở lại `queued` theo contract. Chỉ khi retry budget/deadline/policy thất bại mới kết thúc `failed`; client không nên thấy status nhấp nháy tùy ngẫu nhiên từng attempt.
+A worker may time out and retry; the job is not necessarily `failed` yet. The API may keep `running` with a retrying phase or return to `queued` per contract. Only when retry budgets/deadlines/policies exhaust does the job enter `failed`; clients should not observe erratic status flickering across attempts.
 
-## 7. Tiến độ: định nghĩa rõ “đã làm bao nhiêu” và mức độ chắc chắn
+## 7. Progress: Clearly Defining "How Much Is Done" and Confidence Level
 
-Một thiết kế dễ sai là luôn hiển thị “75%” dù provider **không biết tổng dữ liệu cần quét**.
+A common flawed design always displays "75%" even when the provider **does not know the total rows to scan**.
 
-### 7.1. Những phase có thể quan sát
+### 7.1. Observable phases
 
 ```text
 queued
 planning           (validate scope, snapshot/cost)
-extracting         (query và serialize rows)
-uploading          (finalize bytes trong object storage)
+extracting         (query and serialize rows)
+uploading          (finalize bytes in object storage)
 verifying          (digest/manifest/permissions)
 succeeded
 ```
 
-Các phase là **metadata vận hành**, không nên ép business domain phải có đúng ngần ấy states. Consumer có thể hiển thị mô tả thay vì tính toán mỗi phase thành một phần trăm tùy tiện.
+Phases are **operational metadata**; do not force business logic to expose the exact same internal list. Consumers can show descriptive labels instead of fabricating arbitrary percentages per phase.
 
-### 7.2. Tiến độ theo rows
+### 7.2. Row-based progress
 
 ```json
 {
@@ -277,9 +277,9 @@ Các phase là **metadata vận hành**, không nên ép business domain phải 
 }
 ```
 
-Trong ví dụ, `total` chỉ là **ước lượng**; nếu có late-arriving rows, filter thay đổi hoặc count theo hệ ngoài, 325000/1000000 có thể không phản ánh đúng completion percentage. Trả `percent:null` khi không đủ cơ sở là **trung thực hơn** một con số chính xác giả.
+Here, `total` is only an **estimate**; late-arriving rows, filter shifts, or external counts mean 325,000/1,000,000 may not accurately reflect completion. Returning `percent: null` when the denominator is unreliable is **more honest** than faking precision.
 
-### 7.3. Tiến độ theo bytes
+### 7.3. Byte-based progress
 
 ```json
 {
@@ -292,19 +292,19 @@ Trong ví dụ, `total` chỉ là **ước lượng**; nếu có late-arriving r
 }
 ```
 
-Ở đây `percent` chỉ đúng cho **phase upload**, không phải toàn bộ job. Nếu client hiển thị “export 50%” mà không nói “upload 50%”, người dùng có thể hiểu sai khi còn bước verify hoặc query phía sau.
+Here `percent` applies only to the **upload phase**, not the entire job. Displaying "export 50%" instead of "upload 50%" misleads users when verification or post-processing remains.
 
-### 7.4. Quy tắc progress API nên công bố
+### 7.4. Progress API rules to publish
 
-1. `completed` không âm; trong một phase/attempt, nên tăng hoặc có cách giải thích reset.
-2. `total` có thể `null` khi không xác định; `totalAccuracy` là `exact/estimated/unknown`.
-3. Nếu total exact và cùng scope, `completed ≤ total`; counters cho retry attempts phải phân biệt rows processed và rows published.
-4. Không dùng progress của attempts cộng dồn thành row count của artifact khi có replay.
-5. Phần trăm nếu có phải có **mẫu số** và ý nghĩa rõ; không cố tạo 100% trước khi finalize.
-6. `lastUpdatedAt` để client biết tiến độ stale, nhưng stale không tự chứng minh job chết.
-7. `status` terminal có thẩm quyền hơn `percent`: một job failed ở 99% vẫn là failed.
+1. `completed` is non-negative; within a phase/attempt it should advance monotonically or document resets.
+2. `total` may be `null` when unknown; `totalAccuracy` is `exact`, `estimated`, or `unknown`.
+3. When `total` is `exact` within the same scope, `completed ≤ total`; retry attempts must separate processed rows from published rows.
+4. Never sum progress across retried attempts as the artifact's final row count.
+5. Any percentage must have a clear **denominator** and scope; never show 100% before finalization.
+6. `lastUpdatedAt` lets clients detect stale progress, though staleness alone does not prove the job died.
+7. Terminal `status` overrides `percent`: a job failing at 99% is still failed.
 
-## 8. `GET /export-jobs/{id}`: representation vừa cho máy vừa cho người
+## 8. `GET /export-jobs/{id}`: Machine- and Human-Readable Representation
 
 ```http
 GET /v1/export-jobs/exp_01JABC HTTP/1.1
@@ -337,9 +337,9 @@ Cache-Control: private, no-store
 }
 ```
 
-### 8.1. `200` ở monitor không nghĩa business success
+### 8.1. `200` on monitor does not mean business success
 
-`GET` thành công trong việc trả **job representation**, ngay cả khi `status:"failed"`. Ví dụ:
+`GET` succeeded in returning the **job representation**, even when `status: "failed"`. Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -355,21 +355,21 @@ Cache-Control: private, no-store
   "result": null,
   "error": {
     "code": "EXPORT_SOURCE_UNAVAILABLE",
-    "message": "Không thể hoàn tất bản xuất",
+    "message": "Unable to complete export",
     "retryable": true
   }
 }
 ```
 
-`error.retryable:true` ở đây nghĩa **một lần gửi yêu cầu export mới có thể hợp lý**, không khẳng định retry lại job ID cũ sẽ tự chạy lại, và không có nghĩa nên retry ngay không giới hạn. API phải tài liệu hóa `retryable` là gợi ý cho consumer, và quyền quyết định nằm ở policy/quota/reconciliation.
+`error.retryable: true` here means **submitting a new export request may be reasonable**, not that retrying the old job ID will re-run it, nor that clients should retry immediately without limits. Document `retryable` as a hint subject to policy, quotas, and reconciliation.
 
-### 8.2. Không cho client sửa progress
+### 8.2. Never allow clients to mutate progress
 
-`GET` chỉ đọc; caller không được `PATCH job.progress=100` hoặc `status=succeeded`. Các status writes thuộc worker/operation manager có identity riêng. Tách job representation public khỏi DB record còn chứa internal storage key, worker lease và tenant secrets.
+`GET` is read-only; callers must never `PATCH job.progress=100` or `status=succeeded`. Status writes belong strictly to workers/operation managers with dedicated identities. Separating the public job DTO from the DB record also keeps internal storage keys, worker leases, and tenant secrets hidden.
 
-## 9. Polling: interval, conditional GET, backoff và deadline
+## 9. Polling: Intervals, Conditional GET, Backoff, and Deadlines
 
-Consumer có thể poll:
+A consumer polling loop:
 
 ```text
 POST export → 202 + id exp_01JABC
@@ -382,18 +382,18 @@ GET export-job → succeeded
 GET result/download metadata → download
 ```
 
-Một client đúng cần tránh:
+Well-behaved clients avoid:
 
-- Gửi GET mỗi 50 ms cho hàng ngàn jobs gây thundering herd.
-- Dừng sau một lần `503` rồi coi job thất bại business.
-- Gọi lại `POST` mỗi lần chờ vì không lưu job ID.
-- Chờ vô hạn mà không có deadline/cancellation.
-- Retry `401/403` như transient resource errors.
-- Dùng `percentage===100` thay cho `status==="succeeded"`.
+- Polling every 50 ms across thousands of jobs (thundering herd).
+- Treating a single `503` as permanent business failure.
+- Re-calling `POST` on every iteration because they failed to save the job ID.
+- Polling forever with no deadline or cancellation.
+- Retrying `401/403` as transient errors.
+- Using `percentage === 100` instead of `status === "succeeded"`.
 
-### 9.1. Conditional GET và ETag
+### 9.1. Conditional GET and ETag
 
-Nếu provider hỗ trợ validator/revalidation:
+If the provider supports validators/revalidation:
 
 ```http
 GET /v1/export-jobs/exp_01JABC HTTP/1.1
@@ -401,7 +401,7 @@ Authorization: Bearer <access-token>
 If-None-Match: "exp_01JABC-v9"
 ```
 
-Theo HTTP conditional request semantics, khi representation phù hợp vẫn chưa đổi, provider có thể trả:
+Under HTTP conditional request semantics, when the authorized representation is unchanged, the provider may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -409,27 +409,27 @@ ETag: "exp_01JABC-v9"
 Cache-Control: private, no-store
 ```
 
-**`304` không chứa body job mới**, không tương đương `status:"queued"` hay `items:[]`. Nếu dùng `Cache-Control: no-store` như ví dụ, client không nên dựa vào một cache HTTP thông thường để dùng lại representation; ứng dụng có thể có logic lưu state cũ ở memory theo contract, nhưng cần phối hợp **policy caching thực tế**. Một thiết kế tối ưu network hơn có thể dùng `Cache-Control: private, no-cache`, cho phép lưu nhưng yêu cầu revalidate, sau khi đã đánh giá quyền và privacy. Không quảng bá ETag như tối ưu nếu chính policy không cho client lưu state có ích.
+**`304` carries no job body** and does not equal `status: "queued"` or `items: []`. With `Cache-Control: no-store` as shown, standard HTTP caches cannot store the representation; the application might hold prior state in memory per contract, provided it aligns with **actual caching policies**. A network-friendlier choice for authorized views is `Cache-Control: private, no-cache`, allowing storage with mandatory revalidation after privacy review. Never advertise ETag optimization if policy forbids clients from keeping useful state.
 
-### 9.2. Poll frequency phải có giới hạn
+### 9.2. Polling frequency must be bounded
 
-Kết hợp gợi ý server (`Retry-After` hoặc `pollAfterSeconds` nếu contract có), exponential backoff có jitter, max interval, max attempts/total deadline, và rate quota. `429` từ monitor phải được xử lý riêng, không nên kích hoạt nhiều client retry đồng loạt ngay.
+Combine server hints (`Retry-After` or `pollAfterSeconds` if offered), exponential backoff with jitter, max interval caps, attempt/deadline caps, and rate quotas. Handle `429` explicitly so clients never retry in lockstep.
 
-### 9.3. Từ trạng thái client sang UX
+### 9.3. Mapping job status to UX
 
-| Job status | UI/consumer nên làm gì? |
+| Job status | What UI/consumers should do |
 | --- | --- |
-| `queued` | Hiển thị “Đang chờ xử lý”, có thể hủy. |
-| `running` | Hiển thị phase, rows/bytes đã xử lý nếu có ý nghĩa. |
-| `cancelling` | Hiển thị “Đang yêu cầu hủy”, không hứa hủy chắc chắn. |
-| `succeeded` | Đọc manifest và bắt đầu tải theo quyền. |
-| `failed` | Cho biết lỗi và hướng gửi lại/sửa request theo code. |
-| `cancelled` | Thông báo không còn export; không giả có file. |
-| `expired` | Hết hạn, đề nghị tạo job mới nếu người dùng có quyền. |
+| `queued` | Display "Queued", allow cancellation |
+| `running` | Display phase and meaningful rows/bytes processed |
+| `cancelling` | Display "Cancellation requested", do not promise cancelled yet |
+| `succeeded` | Read manifest and start authorized download |
+| `failed` | Show error and guide fixes/resubmission per error code |
+| `cancelled` | Inform user no export exists; do not assume a file exists |
+| `expired` | Expired; suggest creating a new job if authorized |
 
-## 10. Manifest của kết quả: một file tải được phải có bằng chứng
+## 10. Result Manifest: A Downloadable File Needs Verifiable Proof
 
-Sau khi `succeeded`:
+After `succeeded`:
 
 ```http
 GET /v1/export-jobs/exp_01JABC HTTP/1.1
@@ -464,37 +464,37 @@ Authorization: Bearer <access-token>
 }
 ```
 
-`sha256` trong ví dụ là **chuỗi hex 64 ký tự minh họa hình dạng**, không phải SHA-256 thật của file hai gigabyte. Một API production phải trả digest tính từ chính bytes artifact hoặc loại bỏ field nếu không tính/không cam kết; không coi chuỗi trong example là bằng chứng integrity.
+The `sha256` above is a **64-character hex shape placeholder**, not the real digest of a 2-GB file. Production APIs must compute the digest over the exact artifact bytes or omit the field if unverified; never treat an example placeholder as proof.
 
-### 10.1. Metadata phải giải thích được cho consumer
+### 10.1. Metadata must be unambiguous to consumers
 
-- `artifactId` là ID của một kết quả cụ thể; không đồng nhất với job ID.
-- `sizeBytes` là kích thước **bytes artifact hoàn chỉnh**, không phải memory estimate lúc job chạy.
-- `rowCount` là số **data records**; CSV header row có được tính hay không phải công bố (ví dụ không tính).
-- `sha256` là digest của **toàn bộ byte stream có thể tải** (compressed hay uncompressed? định nghĩa rõ). Nếu file được ZIP/gzip, phải nêu digest của representation nào.
-- `expiresAt` là thời gian kết quả bị thu hồi theo retention, **khác** thời hạn presigned URL.
-- `fileName` chỉ là gợi ý trình bày, không phải storage key và không được dùng để kiểm quyền.
+- `artifactId` identifies a specific output, distinct from `jobId`.
+- `sizeBytes` is the **finalized artifact byte length**, not an in-memory runtime estimate.
+- `rowCount` counts **data records**; document whether the CSV header row is excluded (typically excluded).
+- `sha256` hashes the **exact downloadable byte stream** (specify compressed vs. uncompressed if ZIP/gzip applies).
+- `expiresAt` is artifact retention expiry, **distinct** from presigned URL TTL.
+- `fileName` is a presentation hint only, never a storage key or authorization boundary.
 
-### 10.2. Không cam kết row count exact nếu nguồn chưa có snapshot
+### 10.2. Never promise exact source completeness without a snapshot
 
-Nếu query nguồn luôn thay đổi, `rowCount` có thể chính xác cho **artifact đã tạo** nhưng không phản ánh “mọi order tồn tại ở thời điểm consumer tải”. Phải phân biệt **count trong file** với **tính đầy đủ của tập dữ liệu theo snapshot/watermark**.
+When source data mutates continuously, `rowCount` can be exact for the **generated artifact** without matching "all orders existing when the consumer downloads." Distinguish **records written to file** from **dataset completeness at a snapshot/watermark**.
 
-### 10.3. Tải thất bại không nhất thiết làm job failed
+### 10.3. A download failure does not fail the job
 
-Job `succeeded` và artifact bền vững có thể vẫn thành công khi **một client** đang tải bị ngắt mạng. Consumer có thể tải lại/range resume. Không chuyển job về `failed` chỉ vì một download attempt từ một client thất bại. Nếu file bị mất hoặc digest mismatch tại storage, đó lại là sự cố server cần đánh dấu artifact unavailable/corrupt theo policy và cảnh báo.
+A `succeeded` job with a durable artifact stays succeeded if **one client** drops Wi-Fi mid-download. The consumer can retry or resume via Range. Never flip a job to `failed` over a client download drop. Conversely, if storage loses the object or detects checksum corruption, mark the artifact unavailable/corrupt per policy and alert.
 
-## 11. Hai chiến lược download: qua API hay chuyển đến object storage
+## 11. Two Download Strategies: API Streaming vs. Object Storage Redirect
 
-Một artifact lớn có thể được phân phối theo hai mô hình cơ bản:
+Large artifacts are typically served via two models:
 
-| Mô hình | Cách hoạt động | Lợi thế | Chi phí/rủi ro |
+| Model | How it works | Advantages | Costs / risks |
 | --- | --- | --- | --- |
-| **Authenticated API streaming** | Client `GET /export-jobs/{id}/download` kèm bearer; API kiểm quyền và stream bytes từ object storage. | Cùng origin/auth, policy tập trung, audit rõ; dễ thu hồi quyền trước mỗi request. | API proxy chịu bandwidth, open connections, memory/CPU và network egress. |
-| **Short-lived presigned URL** | API kiểm quyền rồi cấp/redirect đến URL giới hạn thời gian để client tải trực tiếp từ private storage/CDN. | Giảm bandwidth qua API, storage có thể tối ưu Range/large objects. | URL là bearer capability tạm thời; nguy cơ leak qua logs/referrer, cache/proxy/CORS, khó thu hồi ngay. |
+| **Authenticated API streaming** | Client calls `GET /export-jobs/{id}/download` with bearer; API authorizes and streams from storage | Same origin/auth, centralized policy, clear audits; instant per-request revocation | API proxy bears bandwidth, open connections, memory/CPU, egress |
+| **Short-lived presigned URL** | API authorizes and issues/redirects to a time-limited URL on private storage/CDN | Offloads API bandwidth; storage optimizes Range/large objects | URL is a temporary bearer capability; leak risks via logs/referrers/cache/CORS; harder immediate revocation |
 
-Có thể kết hợp: job status chứa **download endpoint thuộc API**; endpoint này kiểm quyền khi gọi rồi trả `303 See Other` tới presigned object URL hoặc JSON chứa URL cấp mới. Nhờ vậy không lưu URL ký sẵn dài hạn trong job manifest.
+You can combine them: the job status exposes an **API download endpoint**, which authorizes on each call and returns `303 See Other` to a freshly signed object URL (or JSON with a fresh URL). That avoids storing long-lived signed URLs inside job manifests.
 
-### 11.1. Phương án API streaming
+### 11.1. API streaming approach
 
 ```http
 GET /v1/export-jobs/exp_01JABC/download HTTP/1.1
@@ -511,11 +511,11 @@ Accept-Ranges: bytes
 Cache-Control: private, no-store
 ```
 
-Sau headers là **bytes CSV**, không phải JSON. `Content-Length` là kích thước payload đúng của selected representation nếu được biết. Nếu server stream bằng transfer coding khác hoặc nén theo content negotiation, các headers phải phản ánh **representation thật** và các trường `Content-Encoding`/`Vary` liên quan.
+What follows the headers are **raw CSV bytes**, not JSON. `Content-Length` gives the exact payload size of the selected representation if known. If streaming with transfer coding or compression via content negotiation, headers must accurately reflect **the transmitted representation** and relevant `Content-Encoding`/`Vary` headers.
 
-**Lưu ý:** `Accept-Ranges: bytes` là một lời thông báo hỗ trợ HTTP Range. Chỉ trả header này nếu endpoint thật sự xử lý Range đúng; đừng viết nó trong mock rồi để implementation luôn trả `200` với toàn bộ bytes.
+**Note:** `Accept-Ranges: bytes` advertises HTTP Range support. Emit it only when Range handling actually works; never copy it into mocks while letting the server always dump `200` full bytes.
 
-### 11.2. Phương án redirect tới signed URL
+### 11.2. Redirect to signed URL approach
 
 ```http
 GET /v1/export-jobs/exp_01JABC/download HTTP/1.1
@@ -529,51 +529,51 @@ Cache-Control: no-store
 Referrer-Policy: no-referrer
 ```
 
-URL trên là **minh họa**, không phải URL sử dụng được. `303` cho client tải tài nguyên khác bằng `GET`; cũng có thể thiết kế endpoint trả JSON `{url,expiresAt}` nếu consumer muốn kiểm download target. Không có requirement HTTP chung buộc một API phải dùng `303`.
+The URL above is **illustrative**, not live. `303` instructs clients to fetch the target with `GET`; alternatively, an endpoint can return JSON `{url,expiresAt}` when consumers prefer explicit control. HTTP does not require `303` universally.
 
-### 11.3. Chọn theo consumer
+### 11.3. Choosing by consumer
 
-Đối tác server-to-server muốn tải 20 GiB có thể hưởng lợi từ presigned URL + Range và kiểm digest. Browser UI nhỏ thường dễ dùng API download cùng origin với token/session và tránh lộ URL. Nếu yêu cầu **thu hồi quyền ngay trước mọi chunk**, presigned URL sống vài phút có thể không đáp ứng; API proxy hoặc storage-specific revocation policy phải được đánh giá.
+Server-to-server partners downloading 20 GiB benefit from presigned URLs + Range + digest checks. Small browser UIs often prefer same-origin API downloads aligned with session auth and fewer leaked URLs. If **instant revocation before every chunk** is required, multi-minute presigned URLs may fall short; evaluate API proxies or storage revocation controls.
 
-## 12. Signed URL không phải “link công khai vô hại”
+## 12. Signed URLs Are Not "Harmless Public Links"
 
-Một presigned URL là **bearer capability**: ai có URL trong thời hạn và scope phù hợp có thể tải theo chính sách chữ ký. Tính bảo mật của đường dẫn không nằm ở việc URL có vẻ ngẫu nhiên.
+A presigned URL is a **bearer capability**: anyone holding it within its TTL and scope can download under signature policy. Security never comes from the URL looking random.
 
-### 12.1. Quy tắc cấp URL
+### 12.1. URL issuance rules
 
-1. API xác thực principal và kiểm quyền đọc **job/artifact cụ thể** trong tenant tương ứng.
-2. Kiểm job ở trạng thái đủ để tải, artifact còn retention, storage object tồn tại và manifest hợp lệ.
-3. Cấp URL với **TTL ngắn phù hợp workload**, HTTP method, object key và các restrictions mà storage hỗ trợ.
-4. Không cho client chọn arbitrary bucket/key/object path trong request.
-5. Không log nguyên signature/query string; bảo vệ telemetry, browser history, referrers và support tickets.
-6. Với download lâu, consumer có thể **xin URL mới qua authenticated API** khi URL cũ hết hạn; không yêu cầu tạo lại job.
-7. Không forward API bearer token sang host object storage khác origin nếu không có lý do và policy bảo mật rõ.
+1. API authenticates the principal and checks read permission for that **specific job/artifact** and tenant.
+2. Verify job state is downloadable, artifact is within retention, object exists, and manifest is valid.
+3. Issue URLs with a **short workload-appropriate TTL**, scoped HTTP method, object key, and supported storage restrictions.
+4. Never let clients specify arbitrary buckets, keys, or paths in requests.
+5. Never log raw signatures/query strings; scrub telemetry, browser histories, referrers, and support tickets.
+6. For long downloads, consumers can **request a fresh URL via the authenticated API** upon expiry without re-running the export job.
+7. Never forward API bearer tokens to a third-party object-storage host across origins without explicit security policy.
 
-### 12.2. Job retention và URL TTL là hai đồng hồ khác nhau
+### 12.2. Job retention and URL TTL are two separate clocks
 
 ```text
 Job completed: 2026-11-27 09:04 UTC
-Artifact expires: 2026-12-04 09:04 UTC  (7 ngày; ví dụ)
-Issued presigned URL expires: 2026-11-27 09:19 UTC (15 phút; ví dụ)
+Artifact expires: 2026-12-04 09:04 UTC  (7 days; example)
+Issued presigned URL expires: 2026-11-27 09:19 UTC (15 minutes; example)
 ```
 
-URL hết hạn sau 15 phút **không có nghĩa job thất bại** hoặc file bị xóa. Client gọi lại download endpoint sau khi xác thực để lấy URL mới nếu artifact vẫn còn và quyền chưa bị thu hồi.
+A URL expiring after 15 minutes **does not mean the job failed** or the file was deleted. The client authenticates again and calls the download endpoint for a fresh URL while retention holds and permissions remain valid.
 
-### 12.3. Chữ ký URL không thay object-level authorization khi cấp
+### 12.3. URL signatures never replace object-level authorization at issuance
 
-Nếu API cấp signed URL cho bất kỳ `jobId` mà không kiểm tenant, attacker có thể lấy file của người khác. URL là **cơ chế phân phối** được cấp sau authorization, không thay việc kiểm quyền khi cấp. Cũng không đưa `storageKey` hoặc private bucket name vào public response nếu không cần.
+Issuing a signed URL for any `jobId` without checking tenant ownership lets attackers steal other tenants' exports. The URL is a **delivery mechanism** issued post-authorization, not a substitute for authorization. Also omit internal `storageKey` or private bucket names from public responses unless needed.
 
-### 12.4. CORS, redirect và truyền credential
+### 12.4. CORS, redirects, and credential forwarding
 
-Browser có thể cần CORS phù hợp để đọc bytes trực tiếp từ storage/CDN. Khi dùng `fetch` với redirect, kiểm HTTP client thực tế không gửi `Authorization` của API sang host không tin cậy; thiết kế an toàn là **tách request lấy link (có API credential) khỏi request tải bytes (chỉ dùng presigned URL)**. Không dùng URL từ response của hệ ngoài làm đích gửi access token một cách mù quáng.
+Browsers may need appropriate CORS rules to read bytes directly from storage/CDN. When using `fetch` with redirects, ensure the HTTP client does not leak the API `Authorization` header to untrusted hosts; a clean pattern **separates fetching the link (with API credentials) from fetching the bytes (presigned URL only)**. Never blindly send access tokens to external URLs returned in responses.
 
-### 12.5. Công bố một URL không phải bảo đảm có thể resume
+### 12.5. Issuing a URL does not guarantee resumability
 
-Presigned URL có thể hết hạn giữa download, hoặc object storage/CDN không hỗ trợ resume như client kỳ vọng. Cần kiểm Range support thực tế, thời hạn request, byte offset và validator; khi cần link mới, client phải xác minh **đó vẫn là cùng immutable artifact** trước khi ghép bytes.
+A presigned URL may expire mid-transfer, or storage/CDN may handle Range differently than expected. Verify real Range support, request timeouts, byte offsets, and validators; when fetching a fresh link, clients must verify **it still points to the same immutable artifact** before stitching bytes.
 
-## 13. HTTP download bytes, HEAD, Range, ETag và resume
+## 13. HTTP Byte Downloads: HEAD, Range, ETag, and Resume
 
-Với artifact bất biến, một cơ chế resume hỗ trợ byte ranges có thể hoạt động:
+For immutable artifacts, byte-range resume can work like this:
 
 ```http
 HEAD /v1/export-jobs/exp_01JABC/download HTTP/1.1
@@ -589,11 +589,11 @@ Accept-Ranges: bytes
 Cache-Control: private, no-store
 ```
 
-`HEAD` là HTTP method để lấy metadata tương ứng với `GET` mà không có response content; implementation có thể không cung cấp tất cả fields như GET trong một số trường hợp, và phải xét authorization tương tự. Cần nói rõ nếu download endpoint không hỗ trợ HEAD.
+`HEAD` retrieves headers matching `GET` without response content; implementations may omit certain computed fields in edge cases and must enforce identical authorization. Document clearly if HEAD is unsupported on the download route.
 
-### 13.1. Tải phần tiếp theo
+### 13.1. Downloading the remainder
 
-Client đã lưu 1.048.576 bytes:
+Client already saved 1,048,576 bytes:
 
 ```http
 GET /v1/export-jobs/exp_01JABC/download HTTP/1.1
@@ -602,7 +602,7 @@ Range: bytes=1048576-
 If-Range: "art-01JDEF-rev1"
 ```
 
-Nếu validator còn phù hợp và server hỗ trợ range, response có thể:
+If the validator matches and the server supports Range, it returns:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -613,80 +613,80 @@ ETag: "art-01JDEF-rev1"
 Accept-Ranges: bytes
 ```
 
-**`206 Partial Content` trong trường hợp này là HTTP byte-range response**, không phải “page dữ liệu thứ 2” của endpoint JSON. Nếu `Range` bị bỏ qua, server có thể trả `200` với **toàn bộ file**; client không được ghép 200 bytes vào phần đã lưu như thể đó là 206, vì sẽ tạo file trùng đầu.
+**`206 Partial Content` here is an HTTP byte-range response**, not "JSON page 2." If `Range` is ignored, the server may return `200` with the **entire file**; clients must never append `200` bytes onto a partial file as if it were `206`, which corrupts the file with duplicated headers.
 
-### 13.2. Các trường hợp phải kiểm
+### 13.2. Cases to verify
 
-- `206` có `Content-Range` chính xác và body khớp offset.
-- `200` sau khi gửi `Range` nghĩa client nên xem xét tải lại từ đầu.
-- `416 Range Not Satisfiable` khi range không hợp lệ với selected representation, có thể kèm `Content-Range: bytes */<length>` theo semantics HTTP.
-- `If-Range` đảm bảo chỉ resume khi representation validator khớp; nếu không khớp, server thường trả toàn bộ representation, không ghép sai.
-- `ETag` dùng để so selected representation; **weak ETag** không thích hợp cho `If-Range` theo semantics validator mạnh.
-- Download URL mới không được dẫn sang artifact khác khi client resume.
-- Compression/content coding làm **byte offsets thay đổi**; cần quyết định resume trên representation nào, điều khiển `Accept-Encoding`/content negotiation đúng.
-- Cuối download, so `sizeBytes` và digest trong manifest; nếu mismatch, không nhập dữ liệu như file hợp lệ.
+- `206` has accurate `Content-Range` and body matching the requested offset.
+- `200` in response to `Range` means the client should restart from byte 0.
+- `416 Range Not Satisfiable` when range is out of bounds for the selected representation, optionally with `Content-Range: bytes */<length>` per HTTP semantics.
+- `If-Range` ensures resume happens only if the representation validator matches; otherwise the server generally returns the full representation rather than splicing mismatched files.
+- `ETag` compares the selected representation; **weak ETags** are unsuitable for strong `If-Range` checks.
+- A refreshed download URL must never point to a different artifact when resuming.
+- Compression/content codings alter **byte offsets**; decide which representation supports resume and align `Accept-Encoding`/content negotiation.
+- After download, compare `sizeBytes` and manifest digest; on mismatch, reject the file rather than importing corrupt data.
 
-### 13.3. Tệp immutable làm resume dễ hơn
+### 13.3. Immutable files make resume far safer
 
-Đừng ghi nối vào object public sau khi công bố `succeeded`. Artifact nên immutable trong lifetime; nếu buộc tạo lại, cấp artifact ID/ETag/digest mới và bắt consumer bắt đầu lại hoặc đối chiếu có quy tắc. Một `ETag` object store không nhất thiết luôn là SHA-256 checksum của nội dung; không đánh đồng hai trường nếu provider storage không cam kết.
+Never append to a public object after publishing `succeeded`. Artifacts should be immutable over their lifetime; if regeneration is required, issue a new artifact ID, ETag, and digest so consumers restart or reconcile cleanly. An object store's `ETag` is not always the file's SHA-256; never conflate them unless the storage provider guarantees it.
 
-## 14. Bảo mật và quyền riêng tư của export: rủi ro cao hơn GET từng bản ghi
+## 14. Security and Privacy of Exports: Higher Risk Than Single-Record GETs
 
-Một job có thể gom **hàng triệu bản ghi nhạy cảm** thành một tệp duy nhất. Điều đó khuếch đại hậu quả khi cấp quyền sai.
+A single export job aggregates **millions of sensitive records** into one file, magnifying the blast radius of authorization bugs.
 
-### 14.1. Bốn điểm cần authorization
+### 14.1. Four authorization checkpoints
 
-1. **Khi tạo job:** caller có quyền export loại resource/filter/columns đó không?
-2. **Khi worker đọc dữ liệu:** job bị ràng buộc với tenant/scope/permissions nào; data access có chống cross-tenant leak không?
-3. **Khi GET status/metadata:** caller có được xem tên file, row count, lỗi và progress của job đó không?
-4. **Khi download hoặc cấp URL:** caller hiện có quyền lấy artifact không, và artifact chưa hết hạn/chưa bị thu hồi?
+1. **On job creation:** may the caller export that resource, filter, and columns?
+2. **During worker reads:** which tenant/scope/permissions bind the job, and how is cross-tenant isolation enforced?
+3. **On GET status/metadata:** may the caller view file names, row counts, errors, and progress?
+4. **On download or URL issuance:** is the caller currently permitted to fetch the artifact, and is it unrevoked/unexpired?
 
-Phải quyết định chính sách đối với **quyền bị thu hồi giữa lúc chạy**. Ví dụ: nếu merchant bị khóa sau khi submit, worker có tiếp tục export hay hủy? Nếu URL đã ký còn sống, có cần giải pháp thu hồi tức thời không? Không nên bỏ mặc câu hỏi này cho object storage tự quyết.
+Define a policy for **mid-job permission revocation**. For instance, if a merchant account is suspended after submitting, should workers finish or abort? If signed URLs remain live, is immediate revocation required? Never leave that decision implicitly to object storage.
 
-### 14.2. Tenant isolation không lấy từ payload
+### 14.2. Never take tenant isolation from payload
 
 ```json
 {"resource":"orders","tenantId":"other-tenant","columns":["id","email"]}
 ```
 
-Server không được cho caller chọn dataset của tenant khác bằng body/query. Tenant lấy từ **trusted authentication context**, người dùng muốn export PII phải có field-level permissions. Query trong worker phải mang scope đáng tin, không chạy `SELECT *` rồi lọc rows ở client.
+Servers must never let callers pick another tenant's dataset via body/query params. Derive tenant from **trusted authentication context**, require field-level permissions for PII columns, and push trusted scope into worker queries rather than running `SELECT *` and filtering later.
 
-### 14.3. Hạn chế lộ dữ liệu qua metadata
+### 14.3. Restrict metadata leakage
 
-`rowCount`, tên file, filters và `error.detail` có thể tiết lộ thông tin về tài khoản. Nếu GET status được phép cho người không có quyền export, một total count vẫn có thể là side channel. Dùng object-level auth và chính sách redaction ngay cả với job metadata, không chỉ download bytes.
+`rowCount`, file names, filters, and `error.detail` leak account information. Exposing GET status to users lacking export rights can make `rowCount` a side channel. Apply object-level auth and redaction to job metadata as well as file bytes.
 
-### 14.4. Mã hóa và lưu trữ
+### 14.4. Encryption and storage hygiene
 
-Thực hành thường cần HTTPS/TLS, private storage, encryption at rest, giới hạn IAM service roles, scoped object prefixes, audit downloads, retention lifecycle và tránh bản sao tạm lưu quá lâu trên worker disks. Đừng coi presigned URL tự mã hóa file; nó chỉ kiểm khả năng truy cập theo signature/policy.
+Production setups typically require HTTPS/TLS, private buckets, encryption at rest, least-privilege IAM roles, scoped object prefixes, download audits, retention cleanup, and avoiding lingering temp copies on worker disks. Never assume a presigned URL encrypts files; it only gates access via signature/policy.
 
 ### 14.5. CSV formula injection
 
-Nếu CSV có text do người dùng nhập, các giá trị bắt đầu bằng những ký tự như `=`, `+`, `-` hoặc `@` có thể được ứng dụng bảng tính hiểu là công thức khi mở file. CSV quoting **không nhất thiết vô hiệu hóa** diễn giải công thức. Cần chính sách export CSV an toàn phù hợp ứng dụng mở file (ví dụ encode/prefix theo hướng dẫn bảo mật, nhưng phải đánh giá tác động lên dữ liệu gốc); không trộn các giá trị bị biến đổi với dữ liệu authoritative trong kế toán mà không công bố.
+When CSVs contain user-entered strings, values starting with `=`, `+`, `-`, or `@` may be interpreted as formulas by spreadsheet apps. CSV quoting **does not always neutralize** formula execution. Define a safe CSV export policy appropriate to consumers (e.g., escaping/prefixing per security guidance after weighing data-mutation impact), and never silently alter authoritative accounting values without documenting it.
 
-### 14.6. ZIP và path traversal
+### 14.6. ZIP archives and path traversal
 
-Nếu export thành ZIP nhiều files, tên file bên trong archive không được nhận nguyên từ caller như `../../secret`. Sanitization/allowlist path names, giới hạn kích thước nén/giải nén, số entries và bảo vệ ZIP-slip/ZIP-bomb trong consumers là phần của threat model. Không tùy tiện nhét file của tenant khác vào cùng ZIP.
+For multi-file ZIP exports, entry paths must never come raw from callers like `../../secret`. Sanitize/allowlist archive paths, cap compressed/uncompressed sizes and entry counts, and defend consumers against zip-slip and zip-bombs. Never mix files from different tenants inside one ZIP.
 
-## 15. Snapshot consistency: file hoàn chỉnh chưa chắc đúng tập dữ liệu
+## 15. Snapshot Consistency: A Complete File May Still Hold the Wrong Dataset
 
-Giả sử export lấy đơn theo `createdAt` giữa hai mốc. Trong 30 phút chạy, có đơn mới, đơn bị hủy, trạng thái thay đổi và dữ liệu đến muộn. Hai câu hỏi khác nhau:
+Suppose an export queries orders by `createdAt` between two timestamps. Over a 30-minute run, new orders arrive, orders cancel, statuses flip, and late events ingest. Two distinct questions arise:
 
-- **Artifact integrity:** tệp đã ghi đủ bytes/rows mà worker định xuất chưa?
-- **Dataset correctness:** các rows đó có đúng **tập dữ liệu theo mốc/tiêu chuẩn đã hứa** không?
+- **Artifact integrity:** did the file capture all bytes/rows the worker intended to write?
+- **Dataset correctness:** do those rows match **the promised point-in-time dataset**?
 
-Một file đúng checksum vẫn có thể **thiếu đơn** nếu worker dùng offset pagination trên collection đang bị insert/delete.
+A file with a valid SHA-256 can still **drop orders** if the worker uses offset pagination over a mutating table.
 
-### 15.1. Mô hình dữ liệu lựa chọn
+### 15.1. Data consistency options
 
-| Mô hình | Ý nghĩa | Rủi ro/chi phí |
+| Model | Meaning | Risks / costs |
 | --- | --- | --- |
-| **Live best-effort** | Đọc dữ liệu hiện tại qua nhiều requests, có biến động. | Có thể lặp/bỏ rows; chỉ phù hợp khi contract cho phép. |
-| **Database snapshot/MVCC** | Tập dữ liệu tại snapshot được giữ nhất quán. | Giữ snapshot lâu có thể tốn storage/version retention hoặc timeout. |
-| **As-of/versioned materialization** | Export query trên snapshot/checkpoint có định danh riêng. | Cần storage và pipeline chuẩn bị tập ổn định. |
-| **Watermark + immutable sequence** | Quét các records/events đến một mốc sequence rõ. | Phải xử lý late events/corrections và retention. |
-| **Change feed export** | Xuất thay đổi từ checkpoint A đến B, gồm tombstones. | Phù hợp incremental sync, khác full snapshot. |
+| **Live best-effort** | Reads live data across pages while mutating | Can duplicate/skip rows; valid only if contract permits |
+| **Database snapshot / MVCC** | Holds a consistent dataset view at snapshot time | Long snapshots strain version retention, vacuum, or timeouts |
+| **As-of / versioned materialization** | Queries a named snapshot or checkpoint | Requires pipeline and storage to build stable sets |
+| **Watermark + immutable sequence** | Scans records/events up to a clear sequence mark | Must handle late events, corrections, and retention |
+| **Change feed export** | Exports changes from checkpoint A to B, including tombstones | Suits incremental sync, not full snapshots |
 
-### 15.2. Định nghĩa “as of” chính xác
+### 15.2. Defining "as of" precisely
 
 ```json
 {
@@ -698,15 +698,15 @@ Một file đúng checksum vẫn có thể **thiếu đơn** nếu worker dùng 
 }
 ```
 
-Ở đây watermark có thể đại diện **sequence đã được hệ nguồn commit**, không phải toàn bộ events từng xảy ra ngoài đời trước thời điểm đó. Nếu dữ liệu đến muộn, `capturedAt` chỉ nói thời điểm chọn checkpoint; nó không chứng minh mọi sự kiện thực tế đã được ingest. Hợp đồng phải nêu **authority của sequence**, phạm vi, deletion/tombstone và xử lý corrections.
+Here the watermark may represent the **sequence committed at the source**, not every real-world event that occurred before that wall-clock time. With late-arriving data, `capturedAt` shows when the checkpoint was chosen, not that every real-world order was ingested. Document **sequence authority**, scope, deletes/tombstones, and corrections.
 
-### 15.3. Một bài toán nhiều nguồn
+### 15.3. Multi-source joins
 
-Export Orders + Payments có thể phải join hai services không cùng transaction. Nếu snapshot orders tại 09:00 và payments tại 09:05, một số payments mới có thể không khớp order snapshot. Không hứa “global consistent snapshot” chỉ vì mỗi service có timestamp riêng; cần application-level watermark, event log, materialized read model hoặc đối soát phù hợp.
+Exporting Orders + Payments may span two services outside a shared transaction. If Orders cuts at 09:00 and Payments at 09:05, recent payments may miss their orders. Never promise a "global consistent snapshot" just because each service emits timestamps; use application-level watermarks, event logs, materialized read models, or reconciliation.
 
-## 16. Đọc tập dữ liệu lớn: keyset, checkpoints và bounded memory
+## 16. Reading Large Datasets: Keysets, Checkpoints, and Bounded Memory
 
-### 16.1. Tránh OFFSET sâu nếu collection có thể biến động
+### 16.1. Avoid deep `OFFSET` on mutating collections
 
 ```sql
 SELECT id, created_at, total_minor
@@ -716,9 +716,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1000 OFFSET :offset;
 ```
 
-Nếu insert/delete xảy ra giữa các pages, offsets thay đổi khiến worker có thể bỏ/lặp orders. Offset sâu còn có thể tốn chi phí trên một số query plans. Ngay cả khi có `ORDER BY`, offset **không tự cung cấp snapshot**.
+Concurrent inserts/deletes shift offsets, causing workers to skip or repeat orders. Deep offsets also degrade query plans. Even with `ORDER BY`, offset **never provides snapshot isolation**.
 
-### 16.2. Keyset với total ordering
+### 16.2. Keyset pagination with total ordering
 
 ```sql
 SELECT id, created_at, total_minor
@@ -738,27 +738,27 @@ ORDER BY created_at DESC, id DESC
 LIMIT :batch_size;
 ```
 
-Đây là mẫu **giảm dần** cho `createdAt, id`, cần index phù hợp và kiểm filter/status/auth đầy đủ. Với trạng thái `status` có thể thay đổi trong lúc chạy, keyset không giữ bất biến membership của filter. Nếu cần export đúng tập, phải dùng snapshot/versioned dataset; nếu best-effort thì công bố giới hạn và đối soát.
+This shows a **descending** keyset over `(createdAt, id)`, requiring proper indexes, filters, and authorization checks. When `status` mutates mid-run, keyset alone cannot freeze filter membership. Use snapshots/versioned sets when exact membership is required; otherwise publish best-effort limits and reconcile.
 
-### 16.3. Snapshot lâu không miễn phí
+### 16.3. Long-lived snapshots are not free
 
-Giữ một database transaction sống 45 phút để xuất file có thể làm tăng MVCC version retention, ảnh hưởng vacuum/garbage collection, tăng load và nguy cơ timeout. Cân nhắc materialize danh sách IDs, snapshot replica, partitioned read models hoặc export service chuyên dụng. Chi phí và bảo đảm phụ thuộc database/nguồn dữ liệu thật.
+Holding a database transaction open for 45 minutes swells MVCC version retention, blocks vacuum/GC, increases load, and risks timeouts. Consider materialized ID lists, snapshot replicas, partitioned read models, or dedicated export services. Costs and guarantees depend on the actual database engine.
 
-### 16.4. Checkpoint phải tương ứng với bytes đã commit
+### 16.4. Checkpoints must match durably committed bytes
 
 ```text
 Checkpoint = (snapshotId, lastSortKey, committedPartIds, rowsWritten)
 ```
 
-Nếu worker ghi 100.000 rows vào file tạm rồi crash **trước khi commit multipart upload part**, việc lưu `rowsWritten=100000` có thể khiến recovery **bỏ qua** rows mà bytes chưa bền. Cần ràng buộc checkpoint với chunk đã upload/được xác nhận, và phát hiện duplicate chunks/rows khi retry.
+If a worker buffers 100,000 rows into a local temp file and crashes **before committing the multipart upload part**, saving `rowsWritten=100000` causes recovery to **skip** uncommitted rows. Tie checkpoints strictly to acknowledged uploaded parts and guard against duplicate chunks/rows on retry.
 
-### 16.5. Count trước không chứng minh dataset đầy đủ
+### 16.5. An initial count does not prove dataset completeness
 
-`total=1,000,000` ở lúc bắt đầu không chứng minh worker đã xuất đúng một triệu record theo chính sách snapshot. Nếu filtering thay đổi hoặc có late updates, count và rows có thể lệch. `rowCount` sau finalize nên tính trên records thực ghi; muốn bảo đảm completeness cần consistency model và reconciliation.
+`total=1,000,000` at start does not prove the worker exported one million valid records per snapshot policy. Mutating filters or late updates can diverge counts from rows. Compute final `rowCount` from actually written records; prove completeness through consistency models and reconciliation.
 
-## 17. Idempotency cho submit: retry không khởi chạy hai jobs tốn kém
+## 17. Idempotency on Submit: Retries Must Not Launch Two Expensive Jobs
 
-Client có thể timeout **sau khi API đã ghi job** nhưng trước khi nhận `202`:
+A client can time out **after the API persisted the job** yet before receiving `202`:
 
 ```mermaid
 sequenceDiagram
@@ -775,34 +775,34 @@ sequenceDiagram
     A-->>C: Existing job reference under contract
 ```
 
-### 17.1. Khóa có scope và fingerprint
+### 17.1. Scoped keys and fingerprints
 
 ```text
 (tenantId, principal/scope policy, operation="create-export", key K)
   → canonicalRequestFingerprint, jobId, response semantics
 ```
 
-Fingerprint cần canonicalize các fields **theo định nghĩa contract** (ví dụ thứ tự columns có ý nghĩa trong CSV, còn thứ tự statuses nếu biểu thị tập có thể không). Không tự đổi `columns` order khi nội dung file phải theo thứ tự người dùng yêu cầu. Cùng key/payload khác phải báo conflict; không âm thầm tạo job mới.
+Fingerprints canonicalize fields **per contract meaning** (e.g., `columns` order matters in CSV, whereas `statuses` order may not if representing a set). Never reorder `columns` when output layout depends on user-specified column order. Same key with a different payload must conflict; never silently launch a second job.
 
 ### 17.2. Response replay
 
-Provider có thể replay `202` với cùng `Location` hoặc trả `200` của existing job theo contract đã chọn. Đừng để SDK phải suy từ body tình cờ. TTL idempotency có thể khác artifact retention; công bố điều xảy ra khi key hết hạn.
+Providers can replay `202` with the same `Location` or return `200` for the existing job per contract. Never force SDKs to guess from ad-hoc responses. Idempotency TTL may differ from artifact retention; document what happens once keys expire.
 
-### 17.3. Hai keys khác nhau, cùng filters
+### 17.3. Different keys, identical filters
 
-Có thể là **hai jobs độc lập** do user chủ đích tạo; không nên tự gộp nếu snapshot, quyền, data freshness hoặc billing khác. Nếu muốn dedup/cache export theo fingerprint, phải xác minh identity/tenant/authorization, scope, snapshot version, TTL và audit rõ. Không trả artifact của tenant A cho tenant B vì có request JSON trùng.
+These may represent **two separate user-intended jobs**; do not merge them silently if snapshots, permissions, freshness, or billing differ. If deduplicating/caching exports by fingerprint, verify identity/tenant/authorization, scope, snapshot version, TTL, and auditing — never serve tenant A's artifact to tenant B because their filter JSON matched.
 
-## 18. Job store, queue và transactional outbox
+## 18. Job Store, Queue, and Transactional Outbox
 
-Một thao tác nguy hiểm:
+A hazardous sequence:
 
 ```text
-API ghi job vào DB → trả 202 → publish message lên queue
-                          process crashes trước publish
-Job mãi queued, không worker nào được đánh thức.
+API writes job to DB → returns 202 → publishes message to queue
+                          process crashes before publish
+Job stays queued forever; no worker ever wakes up.
 ```
 
-Nếu job DB và message queue là hai writes không atomic, có thể dùng **Transactional Outbox**:
+When the job DB and message queue cannot commit atomically together, use a **Transactional Outbox**:
 
 ```text
 DB transaction:
@@ -811,13 +811,13 @@ DB transaction:
   COMMIT
 
 Dispatcher:
-  đọc outbox và publish queue với retry
-  ghi nhận trạng thái đã gửi theo chính sách
+  reads outbox and publishes to queue with retries
+  marks dispatched per policy
 ```
 
-Queue có thể phát lại message khi ACK bị mất; worker phải idempotent và bảo vệ ownership bằng lock/lease/version. Outbox xử lý một số lỗi dual-write nhưng không tự bảo đảm exactly-once end-to-end.
+Queues may redeliver messages if ACKs drop; workers must be idempotent and protect ownership with locks/leases/versions. Outbox solves dual-write crashes without guaranteeing end-to-end exactly-once execution on its own.
 
-### 18.1. Schema job và idempotency minh họa
+### 18.1. Illustrative job and idempotency schema
 
 ```sql
 CREATE TABLE export_jobs (
@@ -852,29 +852,29 @@ CREATE TABLE export_idempotency (
 );
 ```
 
-Đây là **schema khái niệm**, không chạy nguyên xi trên mọi DB dialect; thiếu outbox/attempt tables, foreign keys, indexes, constraints, migration/UTC choices và retention. `JSON`/`TIMESTAMP`/lock semantics khác theo database. Các trường progress cần rule về monotonicity và attempts.
+This is a **conceptual schema**, not portable DDL across every DB engine; it omits outbox/attempt tables, foreign keys, indexes, constraints, UTC/migration details, and retention. `JSON`/`TIMESTAMP`/locking semantics vary by database. Progress fields require monotonicity and attempt rules.
 
-### 18.2. Atomicity của idempotency + job
+### 18.2. Atomicity of idempotency + job
 
-Ghi key trước nhưng crash chưa ghi job → key treo; ghi job trước nhưng chưa ghi key → retry tạo job khác. Dùng transaction/unique constraint hoặc recovery state machine để một logical request có thể lookup cùng một job.
+Persisting the key and crashing before creating the job leaves a dangling key; persisting the job without the key lets retries spawn duplicate jobs. Use transactions/unique constraints or a recovery state machine so one logical intent always resolves to one job.
 
-### 18.3. Reconciliation cho jobs bị kẹt
+### 18.3. Reconciling stuck jobs
 
-Khi dispatcher/worker chết, queue có thể không còn owner nhưng job vẫn `running`. Cần monitor lease expiry, heartbeat, worker attempt IDs, requeue có giới hạn và dead-letter/recovery. Đừng để job không đổi status mãi đến khi khách hàng mở ticket.
+If a dispatcher or worker dies, queue visibility may vanish while the job stays `running`. Monitor lease expiries, heartbeats, worker attempt IDs, bounded re-queuing, and dead-letter recovery. Never leave jobs frozen until customers file tickets.
 
-## 19. Worker claiming, leases, fencing và artifact finalization
+## 19. Worker Claiming, Leases, Fencing, and Artifact Finalization
 
-Một queue message có thể được giao lại; hai workers có thể tin mình sở hữu job:
+Queues can redeliver messages so two workers both believe they own the job:
 
 ```text
 Worker A claims version 7
-Worker A chậm, lease hết hạn
+Worker A stalls, lease expires
 Worker B claims version 8
-Worker B hoàn tất và commit artifact B
-Worker A tỉnh lại và cố publish artifact A
+Worker B finishes and commits artifact B
+Worker A wakes up and tries to publish artifact A
 ```
 
-### 19.1. Guard bằng version/lease token
+### 19.1. Guarding with version/lease tokens
 
 ```sql
 UPDATE export_jobs
@@ -886,13 +886,13 @@ WHERE job_id = :job_id
   AND version = :expected_version;
 ```
 
-Đây chỉ là **CAS minh họa**, chưa có lease expiry, owner, fencing token hoặc guards trên các writes sau đó. Production cần tránh stale worker update progress/final state và xóa/ghi đè object của worker mới. Một phương án là **mỗi attempt ghi object key riêng**, chỉ worker thắng conditional commit được liên kết final artifact ID.
+This is **illustrative CAS only**, lacking lease expiry, owner ID, fencing tokens, and guards on later writes. Production must prevent stale workers from updating progress, overwriting final state, or deleting/clobbering the newer worker's object. Have **each attempt write to its own object key**, linking the final artifact ID only inside the winning conditional commit.
 
-### 19.2. Progress nên gắn attempt hoặc committed chunks
+### 19.2. Progress should track attempt or committed chunks
 
-Nếu worker B restart từ đầu, không giữ `completed=900000` từ A như thể đã có 900000 rows trong artifact cuối, trừ khi các chunks/checkpoints đủ bền được tái sử dụng. Có thể báo phase retrying/attempt number, reset counters có giải thích hoặc dựa trên bytes/chunks đã commit.
+If worker B restarts from scratch, never keep `completed=900000` from worker A as if 900,000 rows exist in the final artifact unless durable chunks/checkpoints are actually reused. Report a retrying phase/attempt number, reset counters explicitly, or base progress on committed bytes/chunks.
 
-### 19.3. Thứ tự finalize an toàn
+### 19.3. Safe finalization order
 
 ```text
 Write temporary immutable attempt object
@@ -902,11 +902,11 @@ Write temporary immutable attempt object
 → asynchronously clean abandoned objects
 ```
 
-Nếu upload xong nhưng DB commit thất bại, có thể còn **orphan object** cần reconciliation/cleanup; không nên báo succeeded khi job state vẫn running. Nếu digest mismatch, không cho download artifact lỗi dù metadata “đẹp”.
+If upload succeeds yet the DB commit fails, **orphan objects** remain for cleanup/reconciliation; never report `succeeded` while job state stays `running`. On digest mismatch, block downloading the corrupt file even if metadata looks clean.
 
-## 20. Cancellation: yêu cầu hủy khác hủy thực sự
+## 20. Cancellation: Requesting Cancellation vs. Actually Cancelling
 
-Một API có thể chọn:
+An API may offer:
 
 ```http
 POST /v1/export-jobs/exp_01JABC/cancellation HTTP/1.1
@@ -924,57 +924,57 @@ Content-Type: application/json
 {"id":"exp_01JABC","status":"cancelling"}
 ```
 
-Một lựa chọn khác là `DELETE /export-jobs/{id}` cho một action được định nghĩa rõ; **không có quy tắc chung** mọi cancel phải dùng POST hay DELETE. Cần phân biệt **hủy job đang chạy**, **xóa metadata** và **thu hồi artifact đã thành công**.
+Alternatively, `DELETE /export-jobs/{id}` can represent a clearly defined action; **no universal rule** dictates POST vs. DELETE. Distinguish **cancelling a running job**, **deleting metadata**, and **revoking a succeeded artifact**.
 
 ### 20.1. Cancellation race
 
 ```text
-T1: Client yêu cầu cancel
-T2: Worker đang finalize artifact
-T3: Commit succeeded hoặc cancelled
+T1: Client requests cancel
+T2: Worker is finalizing artifact
+T3: Commits succeeded or cancelled
 ```
 
-Nếu completion “thắng race” trước cancel, có thể job kết thúc `succeeded` theo policy. Đừng trả `cancelled` ngay khi nhận HTTP cancel mà worker vẫn publish file. Client phải poll đến terminal state.
+If completion wins the race before cancel takes effect, the job may finish `succeeded` per policy. Never return `cancelled` immediately on receiving the cancel HTTP call while the worker still publishes a file. Clients must poll until a terminal state.
 
-### 20.2. Worker phải quan sát cancellation
+### 20.2. Workers must observe cancellation
 
-Worker cần kiểm cancel state giữa các batches, trước finalize, propagate abort cho DB/storage khi an toàn, cleanup temp objects, release resources. Nếu query không thể hủy ngay, `cancelling` có thể kéo dài trong giới hạn đã công bố và có operational alerts.
+Workers should check cancel state between batches and before finalization, propagate aborts safely to DB/storage, clean temporary objects, and release resources. If a query cannot cancel instantly, `cancelling` may persist within published limits with operational alerts.
 
-### 20.3. Hủy sau thành công
+### 20.3. Cancelling after completion
 
-Nếu `succeeded` rồi, API có thể trả `409 EXPORT_ALREADY_COMPLETED` cho request cancellation, hoặc cung cấp operation thu hồi artifact riêng. Không âm thầm xóa file đã chia sẻ mà không có quyền, audit, sự khác nhau giữa job result và download capability.
+Once `succeeded`, return `409 EXPORT_ALREADY_COMPLETED` on cancellation, or provide a separate artifact-revocation operation. Never silently delete a shared file without proper permissions, auditing, and distinction between job outcome and download capability.
 
-## 21. Error contract: lỗi request khác lỗi job và lỗi download
+## 21. Error Contract: Request Errors vs. Job Failures vs. Download Errors
 
-Ba lớp lỗi không nên bị gom thành “export failed”:
+Three error classes must never be lumped into "export failed":
 
-1. **Submit/monitor HTTP error:** request không hợp lệ, thiếu quyền, vượt quota, resource không tồn tại.
-2. **Business job terminal failure:** `GET /export-jobs/{id}` có thể trả `200` kèm `status:"failed"` và mã lỗi.
-3. **Download attempt error:** một lần lấy bytes có thể `401/403/404/410/416/429/503` hoặc connection reset; job/artifact vẫn có thể succeeded.
+1. **Submit/monitor HTTP errors:** invalid requests, missing permissions, exceeded quotas, missing resources.
+2. **Business job terminal failure:** `GET /export-jobs/{id}` returns `200` with `status: "failed"` and an error code.
+3. **Download attempt errors:** fetching bytes can hit `401/403/404/410/416/429/503` or connection resets while the job/artifact stays `succeeded`.
 
-### 21.1. Bảng mapping gợi ý
+### 21.1. Suggested mapping table
 
-| Tình huống | Endpoint | HTTP status gợi ý | Client action |
+| Scenario | Endpoint | Suggested HTTP status | Client action |
 | --- | --- | --- | --- |
-| JSON sai cú pháp | `POST /export-jobs` | `400 Bad Request` | Sửa JSON. |
-| Unsupported format | `POST` | `422 Unprocessable Content` theo contract | Chọn định dạng hỗ trợ. |
-| Unsupported Content-Type | `POST` | `415 Unsupported Media Type` | Gửi đúng Content-Type. |
-| Missing/invalid credential | Mọi protected endpoint | `401 Unauthorized` | Auth recovery, không retry vô hạn. |
-| Không có permission export field | `POST` | `403 Forbidden` | Không cố đoán quyền bằng cách đổi filter. |
-| Không được biết job khác tenant tồn tại | `GET job` | `404` hoặc `403` theo privacy policy | Không leak state/job existence. |
-| Filter quá rộng / policy limit | `POST` | `422` hoặc `413` tùy chính sách và ý nghĩa | Thu hẹp phạm vi hoặc chuyển workflow được hỗ trợ. |
-| Cùng idempotency key, payload khác | `POST` | `409 Conflict` | Tạo logical operation mới với key khác khi chủ ý. |
-| Job đã terminal và không cho cancel | `POST cancellation` | `409` | Đọc current state. |
-| Vượt rate/quota | Submit/monitor/download | `429 Too Many Requests` | Backoff theo `Retry-After` nếu có. |
-| Worker queue/storage tạm unavailable | Submit hoặc download | `503 Service Unavailable` | Retry phù hợp, giữ idempotency key. |
-| Artifact hết retention | Download | `410 Gone` nếu công bố và có cơ sở | Tạo export mới hoặc báo hết hạn. |
-| Job ID không tồn tại | Monitor | `404 Not Found` | Không đoán ID. |
-| Range ngoài giới hạn | Download | `416 Range Not Satisfiable` | Kiểm size/ETag rồi resume/restart. |
-| Job đang queued/running | Download | `409 EXPORT_NOT_READY` theo contract | Poll monitor, không đoán file. |
+| Malformed JSON | `POST /export-jobs` | `400 Bad Request` | Fix JSON |
+| Unsupported format | `POST` | `422 Unprocessable Content` per contract | Choose supported format |
+| Unsupported Content-Type | `POST` | `415 Unsupported Media Type` | Send valid Content-Type |
+| Missing/invalid credentials | Any protected endpoint | `401 Unauthorized` | Recover auth; no infinite retry |
+| Missing column/export permission | `POST` | `403 Forbidden` | Do not probe permissions via filter changes |
+| Concealed cross-tenant job | `GET job` | `404` or `403` per privacy policy | Never leak job state/existence |
+| Filter too broad / policy limit | `POST` | `422` or `413` per policy and meaning | Narrow scope or use supported workflow |
+| Same idempotency key, diff payload | `POST` | `409 Conflict` | Start new logical intent with new key if intended |
+| Job terminal, not cancellable | `POST cancellation` | `409` | Read current state |
+| Rate/quota exceeded | Submit/monitor/download | `429 Too Many Requests` | Backoff per `Retry-After` if present |
+| Queue/storage temporarily down | Submit or download | `503 Service Unavailable` | Retry appropriately keeping idempotency key |
+| Artifact retention expired | Download | `410 Gone` if documented and verifiable | Create new export or report expired |
+| Nonexistent job ID | Monitor | `404 Not Found` | Do not enumerate IDs |
+| Out-of-bounds Range | Download | `416 Range Not Satisfiable` | Check size/ETag, then resume/restart |
+| Job still queued/running | Download | `409 EXPORT_NOT_READY` per contract | Poll monitor; do not guess file |
 
-`413 Content Too Large` chủ yếu liên quan request content; nếu server từ chối một **filter gây dataset quá lớn** dù HTTP body nhỏ, `422` hoặc một mã theo resource policy thường diễn đạt rõ hơn. Không dùng `413` chỉ vì export output lớn mà không giải thích semantics.
+`413 Content Too Large` relates primarily to request content; when rejecting a **filter whose output dataset is too large** despite a tiny HTTP body, `422` or a resource-policy code expresses the cause more clearly. Never return `413` solely for large export outputs without explaining semantics.
 
-### 21.2. Problem Details cho lỗi HTTP
+### 21.2. Problem Details for HTTP errors
 
 ```http
 HTTP/1.1 409 Conflict
@@ -984,75 +984,75 @@ X-Request-ID: req-22bd
 
 {
   "type": "https://api.shop.example/problems/export-not-ready",
-  "title": "Kết quả xuất chưa sẵn sàng",
+  "title": "Export result is not ready yet",
   "status": 409,
   "code": "EXPORT_NOT_READY",
   "jobId": "exp_01JABC"
 }
 ```
 
-`type`, `title`, `status` là members theo **RFC 9457**; `code` và `jobId` là application-specific extensions. Không dùng thông điệp `title/detail` đã localize làm machine identifier; client phân nhánh theo HTTP status cùng `type`/`code` ổn định.
+`type`, `title`, and `status` are **RFC 9457** members; `code` and `jobId` are application-specific extensions. Never use localized `title/detail` strings as machine identifiers; branch on HTTP status plus stable `type`/`code`.
 
-### 21.3. Lỗi job nên đủ để khôi phục nhưng không lộ nội bộ
+### 21.3. Job errors should aid recovery without leaking internals
 
 ```json
 {
   "status": "failed",
   "error": {
     "code": "EXPORT_DATA_SOURCE_UNAVAILABLE",
-    "message": "Bản xuất không thể hoàn tất",
+    "message": "Export could not be completed",
     "retryable": true,
     "supportReference": "req-22bd"
   }
 }
 ```
 
-Không đưa raw SQL, bucket key, connection string, stack trace hoặc danh sách record IDs bị lỗi của tenant khác. `retryable` là policy hint: client còn phải xét idempotency, quota, backoff, consistency và mức độ quan trọng của job.
+Never expose raw SQL, bucket keys, connection strings, stack traces, or failing record IDs from other tenants. `retryable` is a policy hint: clients must still factor in idempotency, quotas, backoff, consistency, and job criticality.
 
-### 21.4. Ranh giới auth vs job state
+### 21.4. Boundary between auth and job state
 
-Đừng trả `"failed"` với `error:"invalid token"` trong job body cho caller chưa được xác thực; đó là request authentication failure `401`. Ngược lại, job được tạo hợp lệ rồi gặp storage outage thì `GET job` có thể `200 + status:"failed"`; không dùng `500` cho mọi lần GET về một job failed.
+Never return `"failed"` with `error: "invalid token"` inside a job body to unauthenticated callers; that is a `401` request auth failure. Conversely, when a valid job later hits a storage outage, `GET job` returns `200 + status: "failed"`; do not return `500` on every GET of a failed job.
 
-## 22. Quota, admission control và fairness giữa các tenants
+## 22. Quotas, Admission Control, and Multi-Tenant Fairness
 
-Export có thể ngốn database I/O, CPU serialization, worker slots, object storage và outbound bandwidth. Hệ thống có thể cần giới hạn:
+Exports consume database I/O, serialization CPU, worker slots, object storage, and outbound bandwidth. Systems may need limits on:
 
-- **Số job đồng thời** mỗi tenant và toàn cluster.
-- **Tần suất tạo job** theo principal/tenant/account tier.
-- **Khoảng thời gian tối đa** của filter.
-- **Số rows/bytes dự kiến hoặc thực tế**, query cost và export format.
-- **Thời gian chạy tối đa** và per-phase deadlines.
-- **Số download đồng thời**, bandwidth/connections và egress budget.
-- **Storage footprint** của artifact + temp parts + failed attempts.
-- **Số lần tạo lại** sau expired/failed để ngăn abuse.
+- **Concurrent jobs** per tenant and cluster-wide.
+- **Job submission rate** per principal/tenant/tier.
+- **Maximum filter time range**.
+- **Estimated or actual rows/bytes**, query cost, and export format.
+- **Max execution runtime** and per-phase deadlines.
+- **Concurrent downloads**, bandwidth/connections, and egress budgets.
+- **Storage footprint** of artifacts, temp parts, and failed attempts.
+- **Re-creation frequency** after expiry/failure to curb abuse.
 
-### 22.1. Reject sớm hay queue?
+### 22.1. Reject early or queue?
 
-| Điều kiện | Hành vi hợp lý |
+| Condition | Reasonable behavior |
 | --- | --- |
-| Filter không hợp lệ/không được phép | `400/422/403`, không tạo job. |
-| Đã vượt hard concurrent-job quota | `429` hoặc `409/422` theo contract policy. |
-| Hợp lệ nhưng worker bận | `202 queued` với queue position/estimate nếu có cơ sở. |
-| Hệ thống không thể ghi job bền vững | `503` thay vì trả `202` giả. |
-| Job đang running vượt resource policy | Retryable failure/cancellation theo chính sách, audit rõ. |
+| Invalid or unauthorized filter | `400/422/403`, create no job |
+| Hard concurrent-job quota reached | `429` or `409/422` per contract policy |
+| Valid, yet workers busy | `202 queued` with queue position/ETA if grounded |
+| Cannot persist job durably | `503` instead of a fake `202` |
+| Running job exceeds resource policy | Retryable failure or cancellation per policy, audited |
 
-`Retry-After` có thể được dùng khi provider có thời điểm hợp lý để thử lại; không hứa quota được giải phóng đúng một giây. **Queue fairness** cần tránh một tenant tạo 10.000 jobs chiếm mọi worker slots, làm tenants nhỏ không bao giờ được xử lý.
+`Retry-After` helps when the provider has a reasonable retry window; never promise quota frees up to the exact second. **Queue fairness** must stop one tenant submitting 10,000 jobs from starving smaller tenants.
 
-### 22.2. “Estimated finish time” cần độ tin cậy
+### 22.2. "Estimated finish time" needs honesty
 
-`estimatedCompletionAt` có thể giúp UI, nhưng nên ghi rõ **ước lượng** và có thể thay khi tải hệ thống tăng. Không coi ETA là SLA trừ khi contract thực sự hứa deadline/guarantee và đã có capacity planning.
+`estimatedCompletionAt` aids UIs, provided docs mark it an **estimate** that shifts under load. Never treat an ETA as an SLA unless the contract explicitly guarantees deadlines backed by capacity planning.
 
-### 22.3. Cost authorization riêng với data authorization
+### 22.3. Cost authorization is separate from data authorization
 
-Một user được xem 100 triệu rows không có nghĩa được tự do tạo 100 exports cùng lúc. Permission “read orders” khác permission “export bulk data”, và quotas có thể phụ thuộc account plan/roles. Đừng chỉ dùng một scope `orders:read` để bypass bulk-export limits.
+A user permitted to read 100 million rows is not automatically permitted to launch 100 exports concurrently. Permission to "read orders" differs from "export bulk data", and quotas may tie to tiers/roles. Never let one `orders:read` scope bypass bulk-export caps.
 
-## 23. Định dạng artifact: CSV, NDJSON, Parquet, ZIP và hợp đồng dữ liệu
+## 23. Artifact Formats: CSV, NDJSON, Parquet, ZIP, and Data Contracts
 
-Không đủ để ghi `format:"csv"`; consumer cần biết bytes thực tế và nghĩa các cột.
+Specifying `format: "csv"` alone is insufficient; consumers need exact byte and column semantics.
 
 ### 23.1. CSV
 
-Một contract có thể công bố:
+A contract can specify:
 
 ```text
 Encoding: UTF-8
@@ -1060,34 +1060,34 @@ Header row: yes
 Delimiter: comma (,)
 Quote: double quote (")
 Escape quote: doubled double quote ("")
-Line endings: CRLF (hoặc LF được công bố)
-Column order: đúng theo columns[] yêu cầu, sau allowlist
-Null representation: empty field hay sentinel đã định nghĩa
-Money: totalMinor integer, currency riêng
-Time: RFC 3339 instants, timezone/precision công bố
-Row order: sort key/tie-breaker theo spec
+Line endings: CRLF (or published LF)
+Column order: exact requested columns[], post-allowlist
+Null representation: empty field or defined sentinel
+Money: totalMinor integer, separate currency
+Time: RFC 3339 instants, published timezone/precision
+Row order: sort key/tie-breaker per spec
 ```
 
-Nếu text có dấu phẩy, dấu ngoặc kép, xuống dòng, ký tự Unicode hoặc công thức bảng tính, serializer phải áp quy tắc escaping/CSV injection policy. **CSV không tự mang schema types**: `"000017"` dễ bị spreadsheet tự đọc thành 17; consumer cần import kiểu string cho IDs, hoặc dùng NDJSON/Parquet nếu bài toán đòi giữ kiểu chặt.
+For text with commas, quotes, newlines, Unicode, or spreadsheet formulas, serializers must enforce escaping and CSV-injection rules. **CSV carries no native types**: `"000017"` is easily coerced to `17` by spreadsheets; consumers must import IDs as strings, or use NDJSON/Parquet when strict typing is required.
 
 ### 23.2. NDJSON
 
-`application/x-ndjson` có thể biểu diễn mỗi record bằng một JSON document trên một dòng:
+`application/x-ndjson` represents each record as one JSON document per line:
 
 ```text
 {"id":"ORD-42","totalMinor":125000,"currency":"VND"}
 {"id":"ORD-43","totalMinor":250000,"currency":"VND"}
 ```
 
-NDJSON phù hợp streaming parser, nhưng cần chính sách một record lỗi, encoding/newlines, schema version, item ordering và cách phát hiện truncated file; đừng xem một file có thể parse vài dòng đầu là hoàn chỉnh.
+NDJSON suits streaming parsers, yet requires rules for malformed records, encoding/newlines, schema versions, ordering, and truncated-file detection; never assume a file whose first few lines parse is complete.
 
-### 23.3. Parquet/ZIP
+### 23.3. Parquet / ZIP
 
-Parquet hữu ích cho analytics columnar, nhưng đòi consumer có runtime/codec tương thích và quản lý schema evolution. ZIP giúp gom nhiều files/manifest nhưng phải chống zip-slip, zip-bomb, kiểm checksums theo từng entry khi cần. Với report tài chính, định dạng tiện mở bằng spreadsheet không tự bảo đảm business data correctness.
+Parquet excels for columnar analytics, requiring compatible consumer runtimes/codecs and schema-evolution governance. ZIP bundles multiple files/manifests, requiring zip-slip/zip-bomb defenses and per-entry checksums. For financial reports, spreadsheet convenience never substitutes for business data accuracy.
 
-### 23.4. Manifest là “hợp đồng kiểm chứng”
+### 23.4. Manifest as the "verification contract"
 
-Một manifest có thể chứa:
+A manifest may contain:
 
 ```json
 {
@@ -1103,64 +1103,64 @@ Một manifest có thể chứa:
 }
 ```
 
-Digest ở đây chỉ là ví dụ có **độ dài/cú pháp hex đúng**, không khớp file thật; production phải tính digest sau khi finalize bytes. `sourceConsistency:"snapshot"` chỉ được công bố nếu snapshot được thực thi thật, không vì manifest có field đó.
+This digest only illustrates **valid hex length/syntax**, not a real file hash; production must compute digests after finalizing bytes. Only emit `sourceConsistency: "snapshot"` when genuine snapshots are enforced, never just because the field exists.
 
-## 24. Retention: hết hạn là một phần của hợp đồng, không phải garbage collection bí mật
+## 24. Retention: Expiry Is Part of the Contract, Not Secret Garbage Collection
 
-Một export hoàn tất hôm nay có thể bị tự xóa sau bảy ngày. Consumer cần biết từ lúc nhận job, chứ không chỉ biết khi `GET download` trả `404`.
+An export completed today may expire in seven days. Consumers must learn this upon job creation, not when `GET download` suddenly returns `404`.
 
-### 24.1. Các mốc thời gian khác nhau
+### 24.1. Distinct timestamps
 
 ```text
-requestedAt  → Job được tạo
-startedAt    → Worker bắt đầu attempt
-completedAt  → File hoàn chỉnh và job succeeded
-downloadLinkExpiresAt → Hết hạn một presigned URL được cấp
-artifactExpiresAt     → Hết thời hạn giữ nội dung tệp
-metadataExpiresAt     → Hết thời hạn giữ thông tin job/audit public
+requestedAt  → Job created
+startedAt    → Worker began attempt
+completedAt  → File finalized and job succeeded
+downloadLinkExpiresAt → Expiry of an issued presigned URL
+artifactExpiresAt     → Expiry of stored file contents
+metadataExpiresAt     → Expiry of public job/audit metadata
 ```
 
-Thời hạn của **signed URL** thường ngắn; **artifact retention** dài hơn; **audit logs** có policy riêng. Không dùng một field `expiresAt` mơ hồ để chỉ cả ba.
+**Signed URL TTL** is short; **artifact retention** is longer; **audit logs** have their own rules. Never collapse all three into one ambiguous `expiresAt`.
 
-### 24.2. Hết hạn được biểu diễn thế nào?
+### 24.2. How expiration is represented
 
-Có vài lựa chọn hợp lệ:
+Valid approaches:
 
-- Giữ `GET job` trả `200 + status:"expired"` trong metadata retention; download trả `410 Gone`.
-- Nếu job metadata cũng bị xóa, `GET job` trả `404` theo privacy/retention policy.
-- Với URL đã hết hạn nhưng artifact còn sống, storage có thể trả lỗi chữ ký hết hạn (thường `403`); client cần **xin URL mới qua API**, không tạo job mới.
+- Keep `GET job` returning `200 + status: "expired"` during metadata retention; download returns `410 Gone`.
+- Once job metadata is also purged, `GET job` returns `404` per privacy/retention policy.
+- If a signed URL expires while the artifact still lives, storage returns a signature-expiry error (often `403`); the client **requests a fresh URL via the API**, not a new job.
 
-Không có HTTP status mặc định bắt buộc cho mọi tình huống expired; chọn một policy nhất quán và viết trong contract/SDK.
+No single HTTP status fits every expiry case; choose one consistent policy and document it in contracts and SDKs.
 
-### 24.3. Cleanup phải được giám sát
+### 24.3. Cleanup must be monitored
 
-Xóa artifact bytes, temporary multipart uploads, abandoned attempts, stale output chunks, object indexes và public metadata theo lifecycle policy. Nếu chỉ xóa DB job mà bỏ bucket object, dữ liệu nhạy cảm vẫn lưu. Nếu xóa bytes trước khi hết promised retention do clock skew/queue delay, consumer có thể mất file. Cần kiểm giữa database records và storage inventory.
+Clean up artifact bytes, temporary multipart uploads, abandoned attempts, stale chunks, object indexes, and public metadata per lifecycle policy. Deleting only the DB row leaves sensitive files stranded in buckets. Deleting bytes before promised retention due to clock skew or queue lag causes consumer data loss. Reconcile database records against storage inventory.
 
-### 24.4. Delete theo yêu cầu người dùng
+### 24.4. User-requested deletion
 
-Một API có thể cho người dùng yêu cầu xóa artifact sớm, nhưng phải phân biệt với cancel job đang chạy, kiểm quyền, audit, xử lý presigned URLs đã cấp và storage/CDN caches. Không promise “xóa ngay lập tức” nếu signed capabilities chưa thực sự bị thu hồi và storage lifecycle có độ trễ.
+An API may let users delete artifacts early, distinct from cancelling active jobs, enforcing permissions, auditing, handling live presigned URLs, and clearing CDN/storage caches. Never promise "instant deletion" if issued signed capabilities remain valid or storage lifecycles lag.
 
-## 25. Observability: đo job outcomes chứ không chỉ HTTP 2xx
+## 25. Observability: Measure Job Outcomes, Not Just HTTP 2xx
 
-Metrics `POST /export-jobs` trả nhiều `202` và `GET monitor` nhiều `200` **không chứng minh exports đã thành công**. Cần metrics có nghĩa ở application layer:
+Seeing many `202`s on `POST /export-jobs` and `200`s on `GET monitor` **does not prove exports are succeeding**. Track meaningful application metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `export_jobs_submitted_total` | Số logical jobs được nhận, không tính idempotent replay như job mới. |
-| `export_jobs_succeeded_total` | Số jobs đã finalize artifact. |
-| `export_jobs_failed_total{code}` | Số jobs terminal failed theo category ổn định. |
-| `export_job_duration_seconds` | Phân phối thời gian từ submitted/started đến terminal, nêu điểm đo. |
-| `export_queue_wait_seconds` | Thời gian queued, phát hiện backlog/fairness. |
-| `export_progress_stale_seconds` | Độ lâu không có heartbeat/progress khi running. |
-| `export_artifact_bytes_total` | Bytes output hoàn chỉnh; hữu ích cost/egress. |
-| `export_download_attempts_total{outcome}` | Download thành công, timeout, resume, access denied. |
-| `export_idempotency_replays_total` | Submit retries đã nối lại đúng job. |
-| `export_worker_lease_conflicts_total` | Cảnh báo attempts/fencing races. |
-| `export_orphan_artifacts_total` | Objects thiếu link job/manifest, cần cleanup. |
+| `export_jobs_submitted_total` | Logical jobs accepted, excluding idempotent replays |
+| `export_jobs_succeeded_total` | Jobs with finalized artifacts |
+| `export_jobs_failed_total{code}` | Terminal job failures by stable error category |
+| `export_job_duration_seconds` | Distribution from submitted/started to terminal, clearly defined |
+| `export_queue_wait_seconds` | Time spent queued; reveals backlogs and fairness |
+| `export_progress_stale_seconds` | Age since last heartbeat/progress while running |
+| `export_artifact_bytes_total` | Completed output bytes; useful for cost/egress |
+| `export_download_attempts_total{outcome}` | Download successes, timeouts, resumes, access denials |
+| `export_idempotency_replays_total` | Submit retries cleanly mapped to existing jobs |
+| `export_worker_lease_conflicts_total` | Alerts on attempt/fencing races |
+| `export_orphan_artifacts_total` | Objects missing job/manifest links needing cleanup |
 
-Không gắn `tenantId`, `jobId` hay external IDs raw vào **metric labels** có cardinality không giới hạn. Dùng logs/traces có kiểm soát cho correlation có cardinality lớn.
+Never attach raw `tenantId`, `jobId`, or external IDs as unbounded-cardinality **metric labels**. Use access-controlled logs and traces for high-cardinality correlation.
 
-### 25.1. Structured audit
+### 25.1. Structured auditing
 
 ```text
 timestamp=...
@@ -1175,26 +1175,26 @@ policyVersion=bulk-export-v3
 artifactId=art_01JDEF
 ```
 
-Không log raw bearer, presigned URLs, user PII, whole CSV rows hoặc secret storage keys. Audit có retention và access policy phù hợp; customer support nên dùng request/job reference đã được phân quyền để tra cứu.
+Never log raw bearer tokens, presigned URLs, user PII, CSV rows, or secret storage keys. Apply proper retention and access controls to audits; support should look up via authorized request/job references.
 
-### 25.2. SLO có ngưỡng/điều kiện rõ
+### 25.2. Scoped, conditional SLOs
 
-Ví dụ nội bộ (không phải benchmark chung): “95% exports 100.000 rows ở giờ bình thường hoàn tất trong 5 phút, nếu request nằm trong quota và nguồn dữ liệu sẵn sàng”. Một SLO thực phải phân biệt queue wait, run time, dataset size, format và dependent storage; không hứa cùng deadline cho 100.000 và 100 triệu rows.
+Internal example (not a universal benchmark): "95% of 100,000-row exports during normal hours finish within 5 minutes, provided requests stay within quota and source data is healthy." Real SLOs separate queue wait, runtime, dataset size, format, and storage dependencies — never promising the same deadline for 100,000 and 100 million rows.
 
-### 25.3. Cảnh báo vận hành
+### 25.3. Operational alerts
 
-Cần xem xét alerts cho jobs queued quá lâu, chạy quá deadline, retry nhiều lần, completion không có artifact, checksum mismatch, download 5xx tăng, orphan storage growth, unauthorized download bursts và retention cleanup failures. Một monitor `HTTP 200` xanh không đủ phát hiện pipeline hỏng.
+Alert on jobs queued too long, running past deadlines, excessive retries, completions missing artifacts, checksum mismatches, rising download 5xx, orphan storage growth, unauthorized download bursts, and retention cleanup failures. A green `HTTP 200` monitor never catches a broken pipeline.
 
-## 26. Push progress: webhook/SSE bổ sung polling, không thay vòng đời
+## 26. Push Progress: Webhooks/SSE Supplement Polling, Never Replace Lifecycle
 
-Đối tác tích hợp có thể không muốn poll hàng nghìn jobs. Các lựa chọn:
+Integrators may not want to poll thousands of jobs. Options:
 
-- **Polling:** đơn giản, client kiểm khi muốn; cần backoff/rate limit.
-- **Webhook:** provider gửi event `export.succeeded`/`export.failed` tới endpoint đã đăng ký; cần auth/signature/retry/dedup.
-- **Server-Sent Events (SSE):** streaming progress trên một HTTP connection; tiện UI nhưng reconnect/retention/infra limits cần xét.
-- **WebSocket:** hữu ích khi app có realtime infra, nhưng tăng vận hành; không cần thiết cho mọi export.
+- **Polling:** simple, client-driven; needs backoff and rate limits.
+- **Webhooks:** provider posts `export.succeeded`/`export.failed` to a registered URL; needs auth/signatures/retries/dedup.
+- **Server-Sent Events (SSE):** streams progress over HTTP; handy for UIs, though reconnects, retention, and infra caps matter.
+- **WebSockets:** useful if realtime infra exists, yet adds operational overhead; rarely needed for exports.
 
-### 26.1. Webhook minh họa
+### 26.1. Webhook illustration
 
 ```json
 {
@@ -1207,38 +1207,38 @@ Cần xem xét alerts cho jobs queued quá lâu, chạy quá deadline, retry nhi
 }
 ```
 
-Webhook nên là **tín hiệu**; consumer có thể dùng job ID gọi API để xác minh state hiện tại với authorization. Không đưa bearer download URL sống lâu vào payload event nếu không thực sự cần; tách cấp quyền download.
+Webhooks act as **signals**; consumers call the authorized API with `jobId` to confirm current state. Avoid embedding long-lived bearer download URLs in event payloads; keep download authorization separate.
 
 ### 26.2. Delivery semantics
 
-Webhook có thể được gửi lại khi provider không nhận ACK, có thể đến trễ/out of order. Consumer cần dedup theo `eventId` và so job state/version. HMAC/signature cần gắn raw payload, timestamp/replay window và key rotation đúng thiết kế; chỉ kiểm sender IP không đủ ở nhiều kiến trúc.
+Webhooks can redeliver when ACKs drop, arrive late, or arrive out of order. Consumers deduplicate by `eventId` and check job state/version. HMAC signatures must cover raw payloads, timestamps/replay windows, and key rotation; sender IP checks alone are fragile.
 
-### 26.3. SSE reconnect
+### 26.3. SSE reconnects
 
-Nếu event stream không hỗ trợ replay với `Last-Event-ID` hay equivalent sequence, client có thể mất cập nhật khi đứt mạng. Nhưng **GET job status vẫn phải là nguồn có thẩm quyền**; push là tối ưu UX, không nên là đường duy nhất biết kết quả.
+If event streams lack replay via `Last-Event-ID` or sequence markers, disconnects drop updates. **GET job status must remain the authoritative source**; push enhances UX rather than serving as the sole truth path.
 
-## 27. Bảng hợp đồng endpoints tổng thể
+## 27. Overall Endpoint Contract Summary
 
-| Method & path | Khi nào gọi | Thành công | Lỗi/điểm chú ý |
+| Method & path | When called | Success | Errors / notes |
 | --- | --- | --- | --- |
-| `POST /v1/export-jobs` | Tạo logical export job. | `202` + `Location` + job representation. | `400/401/403/409/422/429/503`; Idempotency-Key. |
-| `GET /v1/export-jobs/{id}` | Poll trạng thái hoặc đọc manifest. | `200` + state/phase/progress/result/error. | `401/403/404`, optional `304` nếu conditional policy. |
-| `POST /v1/export-jobs/{id}/cancellation` | Yêu cầu hủy. | `202` + cancelling, hoặc terminal status theo contract. | `403/404/409`, cancellation race. |
-| `GET /v1/export-jobs/{id}/download` | Lấy file hoặc URL tải. | `200` stream bytes hoặc `303` tới presigned URL. | `403/404/409/410/429/503`; không trả JSON cho success bytes. |
-| `HEAD /v1/export-jobs/{id}/download` | Lấy metadata file/validator nếu hỗ trợ. | `200` headers, không body. | HEAD phải có authorization; optional feature. |
-| `GET .../download` + `Range` | Resume file. | `206` + `Content-Range` nếu range hợp lệ/hỗ trợ. | `200` full file nếu Range không được áp; `416` khi range không thỏa. |
+| `POST /v1/export-jobs` | Create logical export job | `202` + `Location` + job representation | `400/401/403/409/422/429/503`; Idempotency-Key |
+| `GET /v1/export-jobs/{id}` | Poll status or read manifest | `200` + state/phase/progress/result/error | `401/403/404`, optional `304` under conditional policy |
+| `POST /v1/export-jobs/{id}/cancellation` | Request cancellation | `202` + cancelling, or terminal status per contract | `403/404/409`, cancellation race |
+| `GET /v1/export-jobs/{id}/download` | Fetch file or download URL | `200` byte stream or `303` to presigned URL | `403/404/409/410/429/503`; never return JSON for success bytes |
+| `HEAD /v1/export-jobs/{id}/download` | Fetch file metadata/validator if supported | `200` headers, no body | HEAD must enforce authz; optional feature |
+| `GET .../download` + `Range` | Resume file | `206` + `Content-Range` if supported/valid | `200` full file if Range ignored; `416` if unsatisfiable |
 
-### 27.1. Không bắt buộc dùng thêm endpoint `/result`
+### 27.1. A separate `/result` endpoint is not mandatory
 
-Nếu `GET job` đã trả manifest của file, một `GET /export-jobs/{id}/result` riêng có thể là thừa. Tuy vậy, tách result resource hữu ích khi có **nhiều artifacts, nhiều định dạng, partitioned outputs hoặc policy metadata riêng**. Quyết định dựa vào product nhu cầu chứ không theo mẫu URI cố định.
+If `GET job` already carries the manifest, a separate `GET /export-jobs/{id}/result` can be redundant. Separate result resources become useful with **multiple artifacts, multiple formats, partitioned outputs, or distinct metadata policies**. Decide from product needs, not rigid URI templates.
 
-### 27.2. Canonical URI và link relationships
+### 27.2. Canonical URIs and link relations
 
-`Location`, `statusUrl` và `downloadUrl` nếu cùng xuất hiện phải thống nhất; nếu sử dụng `Link` header (`rel="monitor"` hoặc relation phù hợp), tài liệu cần định nghĩa semantics và kiểm client không tự forward credentials ra host khác. `Link` relations không thay authorization.
+`Location`, `statusUrl`, and `downloadUrl` must agree when present; if using `Link` headers (`rel="monitor"` etc.), document semantics and ensure clients never forward credentials cross-origin. `Link` relations never replace authorization.
 
-## 28. Đặc tả OpenAPI 3.1 minh họa quy trình export
+## 28. Illustrative OpenAPI 3.1 Spec for the Export Workflow
 
-Đặc tả sau tập trung vào **hợp đồng công khai** và mô tả một nhóm HTTP interactions tối thiểu. Nó không bao gồm toàn bộ response errors/headers/format variants cho sản xuất; các rules như tenant scope, snapshot, cancellation race và concurrency vẫn cần implementation/tests ngoài schema.
+This spec focuses on the **public contract** and a minimal set of HTTP interactions. It omits full production error envelopes, headers, and format variants; rules like tenant scoping, snapshots, cancellation races, and concurrency still require implementation and tests beyond schemas.
 
 ```yaml
 openapi: 3.1.0
@@ -1246,8 +1246,8 @@ info:
   title: Bulk Orders Export API
   version: 1.0.0
   description: >
-    Bulk export có job lifecycle, tiến độ và artifact tải xuống.
-    HTTP 202 nghĩa job được chấp nhận, không phải hoàn thành.
+    Bulk export with job lifecycle, progress, and downloadable artifact.
+    HTTP 202 means the job was accepted, not completed.
 servers:
   - url: https://api.shop.example/v1
 security:
@@ -1624,23 +1624,23 @@ paths:
           description: Temporarily unavailable
 ```
 
-### 28.1. Những điều schema không tự bảo đảm
+### 28.1. What schemas alone cannot guarantee
 
-OpenAPI mô tả status/fields, nhưng **không tự thực thi** job transaction, idempotency, worker lease, snapshot read, token authorization, presigned URL scope, Range support, checksum hay retention cleanup. Một generator SDK từ file này cũng không thể tự suy toàn bộ retry/polling/cancellation/reconciliation policy.
+OpenAPI describes statuses and fields, yet **cannot enforce** job transactions, idempotency, worker leases, snapshot reads, token authorization, presigned URL scoping, Range behavior, checksums, or retention cleanup. SDK generators also cannot infer retry, polling, cancellation, or reconciliation policies from schemas alone.
 
-### 28.2. OpenAPI 3.1 và nullable
+### 28.2. OpenAPI 3.1 and nullable fields
 
-`progress`, `result` và `error` sử dụng `oneOf` giữa schema object và `type:"null"` để cho phép giá trị null khi chưa có; `type:[integer,"null"]` cho `total`. Generator/OAS dialect support khác nhau theo tool version. Khi build SDK, kiểm serializers/deserializers xử lý **field required nhưng null** khác với **field vắng mặt**.
+`progress`, `result`, and `error` use `oneOf` with `type: "null"` so they can be null when absent; `total` uses `type: [integer, "null"]`. Generator support varies across tool versions. When building SDKs, verify serializers/deserializers distinguish **required-but-null fields** from **omitted fields**.
 
-### 28.3. Điều còn thiếu trong bản demo
+### 28.3. What is omitted from the demo spec
 
-Đặc tả rút gọn chưa thể hiện đầy đủ provider policy về ranges/HEAD/polling caching, cutoff date comparisons, enum extension strategy, request examples/operation links, authorization scopes/field-level permissions, per-tenant quotas, CSV serialization contract, checksum content codings và 5xx error envelopes. Production specification cần hoàn thiện, kèm tests và SDK examples đúng môi trường.
+The condensed spec omits full provider policies on Range/HEAD/polling caches, cutoff comparisons, enum extension strategies, examples/links, authorization scopes/field permissions, per-tenant quotas, CSV serialization rules, checksum content codings, and 5xx envelopes. Complete these for production alongside environment-accurate tests and SDK samples.
 
-## 29. Pseudocode phía provider: nhận job và xử lý an toàn
+## 29. Provider Pseudocode: Accepting Jobs and Processing Safely
 
-Đây là code **minh họa thuật toán**, không phải SDK/framework có các APIs `jobStore`, `storage`, `lease` có sẵn. Những operations được mô tả là atomic/conditional **chỉ có tính chất đó khi implementation thực sự bảo đảm**.
+This code **illustrates the algorithm** rather than using real `jobStore`, `storage`, or `lease` APIs. Operations written as atomic/conditional **only hold those properties if the underlying implementation enforces them**.
 
-### 29.1. API submit
+### 29.1. Submit handler
 
 ```typescript
 async function submitExport(
@@ -1651,15 +1651,15 @@ async function submitExport(
   // 1) Parse / validate JSON + schema / size limits at boundary.
   const request = validateCreateExportRequest(rawBody);
 
-  // 2) Không đọc tenantId từ JSON body.
+  // 2) Never read tenantId from the JSON body.
   const tenantId = trustedPrincipal.tenantId;
   await policies.requireBulkExportPermission(
     trustedPrincipal, request.resource, request.columns
   );
   await quotas.requireCanCreateJob(tenantId);
 
-  // 3) Canonicalize theo các semantics đã công bố.
-  // Column order được bảo toàn vì ảnh hưởng CSV output.
+  // 3) Canonicalize per published semantics.
+  // Column order is preserved because it affects CSV output.
   const normalized = normalizeExportRequest(request);
   const fingerprint = sha256(canonicalEncode(normalized));
 
@@ -1676,11 +1676,11 @@ async function submitExport(
     return problemResponse(409, "IDEMPOTENCY_KEY_REUSED");
   }
 
-  // 5) Publish không phụ thuộc immediate queue success,
-  // vì outbox dispatcher sẽ gửi durable event.
+  // 5) Publishing does not depend on immediate queue success,
+  // as the outbox dispatcher delivers the durable event.
   const job = outcome.job;
   return {
-    status: 202, // Contract demo chọn replay 202 với cùng job.
+    status: 202, // Demo contract replays 202 with the same job.
     headers: {
       Location: "/v1/export-jobs/" + encodeURIComponent(job.id),
       "Retry-After": "5",
@@ -1692,16 +1692,16 @@ async function submitExport(
 }
 ```
 
-Quan trọng: nếu authorization bị thu hồi sau khi tạo job, cần policy rõ cho jobs cũ; tạo/lookup idempotency **không được bypass authorization**. `createOrFindByKey` phải kiểm key scope và fingerprint trong một critical section/transaction có ràng buộc duy nhất, không phải find-then-insert không khóa.
+Important: define clear rules for existing jobs if authorization is revoked post-creation; idempotency lookup/creation **must never bypass authorization**. `createOrFindByKey` must evaluate key scope and fingerprint inside a critical section/transaction with unique constraints, never an unlocked find-then-insert.
 
-### 29.2. Worker tạo artifact
+### 29.2. Worker producing the artifact
 
 ```typescript
 async function processExport(jobId: string) {
   const lease = await jobStore.acquireLeaseWithFencing(jobId);
   if (!lease) return; // Another worker owns it.
 
-  // Mỗi attempt sử dụng object tạm riêng, không ghi đè final artifact.
+  // Each attempt writes to a dedicated temp object, never overwriting final artifacts.
   const upload = await storage.beginPrivateMultipartUpload({
     attemptObjectKey: lease.uniqueAttemptKey
   });
@@ -1717,12 +1717,12 @@ async function processExport(jobId: string) {
       await jobStore.assertLeaseAndNotCancelled(jobId, lease);
       const bytes = serializeBatchSafely(batch, spec.format, spec.columns);
 
-      // Việc upload có backpressure và durable acknowledgments.
+      // Upload enforces backpressure and durable acknowledgments.
       await upload.write(bytes);
       digest.update(bytes);
       committedRows += batch.length;
 
-      // Progress là observation, không phải kết quả cuối.
+      // Progress is an observation, not a final outcome.
       await jobStore.publishProgressIfLeaseCurrent(jobId, lease, {
         phase: "extracting",
         completed: committedRows,
@@ -1745,7 +1745,7 @@ async function processExport(jobId: string) {
       jobId, lease, manifest
     );
     if (!committed) {
-      // Artifact là orphan candidate, scheduled for cleanup.
+      // Artifact is an orphan candidate, scheduled for cleanup.
       await cleanupQueue.schedule(object.privateKey);
     }
   } catch (err) {
@@ -1759,21 +1759,21 @@ async function processExport(jobId: string) {
 }
 ```
 
-**Giới hạn của pseudocode:** thực tế cần kiểm source cursor, snapshot retention, multipart part acknowledgments, progress checkpoint durability, checksum **đúng byte representation**, JSON/CSV newline/quoting, authorization lifecycle, cancellation race, transient vs terminal errors và cleanup idempotency. `committedRows` trong code tăng sau `upload.write`; implementation có buffer thì có thể **chưa thực sự bền**, do đó đừng dùng biến này làm durable restart checkpoint nếu chưa có xác nhận object parts.
+**Limitations of this pseudocode:** production requires verifying source cursors, snapshot retention, multipart acknowledgments, durable progress checkpoints, byte-exact checksums, JSON/CSV quoting/newlines, authorization lifecycles, cancellation races, transient vs. terminal errors, and cleanup idempotency. Incrementing `committedRows` right after `upload.write` may precede buffered flush durability, so never use it as a durable restart checkpoint without confirmed object-part commits.
 
-### 29.3. Không thực hiện job trong request thread
+### 29.3. Never run the export inside the request thread
 
-Ngay cả khi worker được gọi qua một queue, nếu API submit chờ worker làm 40 phút trước khi trả `202` thì thiết kế async mất tác dụng. API nên chỉ chờ **validation, authorization, quota và durable job creation**; work dài chạy độc lập. Thời gian chờ submit vẫn cần SLO và timeout riêng.
+Even with a queue, if the submit endpoint blocks waiting 40 minutes for the worker before returning `202`, async design loses its purpose. The API should wait only for **validation, authorization, quotas, and durable job persistence**; long work executes independently. Submit itself still needs dedicated SLOs and timeouts.
 
-## 30. Consumer pseudocode: submit một lần, theo dõi và tải có kiểm chứng
+## 30. Consumer Pseudocode: Submit Once, Poll, and Download with Verification
 
-Ví dụ sử dụng cú pháp TypeScript gần thực tế; nó **minh họa flow**, chưa phải SDK production hoàn chỉnh. Các operations lưu file, kiểm SHA-256 và quản lý credential cần implementation riêng cho Node/browser/mobile.
+Examples use TypeScript-like syntax to **illustrate the flow**, not a complete production SDK. File persistence, SHA-256 verification, and credential management vary across Node, browser, and mobile runtimes.
 
-### 30.1. Lưu logical intent trước khi submit
+### 30.1. Persist logical intent before submitting
 
 ```typescript
 type ExportIntent = {
-  stableKey: string;    // Persisted trước attempt đầu.
+  stableKey: string;    // Persisted before first attempt.
   request: {
     resource: "orders";
     format: "csv";
@@ -1814,9 +1814,9 @@ async function submitOnce(
 }
 ```
 
-`localJobStore` và `toSafeExportError` là **abstract adapter APIs** do ứng dụng triển khai. Khi submit timeout, caller phải **retry cùng `stableKey` và cùng payload** thay vì tạo key mới; sau `202`, lưu `jobId` bền trước khi dựa vào một session UI có thể bị đóng.
+`localJobStore` and `toSafeExportError` are **abstract application adapters**. On submit timeouts, retry with **the exact same `stableKey` and payload** instead of generating a new key; after `202`, persist `jobId` durably rather than keeping it only in ephemeral UI session memory.
 
-### 30.2. Poll với stop conditions
+### 30.2. Poll with stop conditions
 
 ```typescript
 type JobStatus =
@@ -1842,8 +1842,8 @@ async function waitForExport(
     });
 
     if (response.status === 429 || response.status === 503) {
-      // Production parser phải hỗ trợ Retry-After delta-seconds/HTTP-date,
-      // có total deadline, random jitter, bounds và cancellation.
+      // Production parsers must support Retry-After delta-seconds/HTTP-date,
+      // total deadlines, random jitter, bounds, and cancellation.
       await boundedSleep(delayMs);
       delayMs = Math.min(30000, delayMs * 2);
       continue;
@@ -1874,9 +1874,9 @@ async function waitForExport(
 }
 ```
 
-`boundedSleep` là helper ứng dụng (không phải browser timer được định nghĩa trong ví dụ). Production cần **wall-clock deadline**, `AbortSignal`, jitter, `Retry-After` parser, handle `304` nếu bật conditional GET, token refresh và foreground/background workflow. Khi hết polling budget, job **vẫn có thể đang chạy**; không được tự tạo job mới hoặc ghi job failed.
+`boundedSleep` is an application helper (not a built-in timer). Production code needs **wall-clock deadlines**, `AbortSignal`, jitter, `Retry-After` parsing, `304` handling if conditional GETs are enabled, token refresh, and foreground/background handoffs. Exhausting the polling budget does not mean the job failed; never auto-submit a duplicate job or mark it failed.
 
-### 30.3. Download theo API cùng origin
+### 30.3. Same-origin API download
 
 ```typescript
 async function openDownload(
@@ -1886,7 +1886,7 @@ async function openDownload(
   const apiOrigin = "https://api.shop.example";
   const target = new URL(job.result.downloadUrl, apiOrigin);
 
-  // Không forward bearer token tới URL ngoài API origin.
+  // Never forward bearer tokens to URLs outside the API origin.
   if (target.protocol !== "https:" || target.origin !== apiOrigin) {
     throw new Error("Untrusted download target");
   }
@@ -1904,7 +1904,7 @@ async function openDownload(
     return response;
   }
   if (response.status === 303) {
-    // Need trusted Location validation and separate request with NO
+    // Requires trusted Location validation and a separate request with NO
     // API Authorization header; browser manual redirects may be opaque.
     throw new Error("Use signed URL handoff flow for this client runtime");
   }
@@ -1912,94 +1912,94 @@ async function openDownload(
 }
 ```
 
-**Đặc biệt:** một số browser Fetch manual redirect responses có `opaqueredirect`, không cho JavaScript đọc `Location`. Nếu cần tải trực tiếp từ browser qua signed URL, cân nhắc API endpoint **trả JSON gồm URL cấp mới** (được authorize) hoặc một flow chuyển hướng mà trình duyệt tự xử lý đúng yêu cầu UX; không viết code dựa vào khả năng đọc header mà runtime không cung cấp. Khi fetch signed URL riêng, **không gửi API bearer token** sang storage origin.
+**Note:** browser Fetch `redirect: "manual"` responses become `opaqueredirect`, blocking JavaScript from reading `Location`. For direct browser downloads via signed URLs, prefer an API endpoint returning **JSON with a freshly signed URL** or a browser-native download flow matching UX needs; never depend on headers the runtime blocks. When fetching the signed URL separately, **omit the API bearer token** toward the storage origin.
 
-### 30.4. Không thể so SHA-256 chỉ bằng “file đã tải về”
+### 30.4. Never verify SHA-256 against parsed text instead of raw bytes
 
-Client cần tính digest **trên đúng representation bytes đã cam kết**, không phải trên string CSV sau khi parser normalize newline hay convert encoding. Với Range resume, phải ghép các byte ranges chính xác, dùng strong validator/cùng artifact ID và so final size/digest sau khi hoàn tất. Nếu hash sai, không nhập dữ liệu; báo lỗi và hỗ trợ download lại/đối soát.
+Compute digests over **the exact committed byte representation**, never over re-serialized CSV strings after newline/encoding normalization. With Range resumes, align byte offsets strictly, verify matching strong validators/artifact IDs, and check final size and digest after completion. On mismatch, abort import, report an error, and re-download or reconcile.
 
-## 31. Contract testing: kiểm consumer và provider tại các ranh giới
+## 31. Contract Testing: Verifying Consumer and Provider Boundaries
 
 ### 31.1. Consumer-facing contract scenarios
 
 | Scenario | Provider state | Expected interaction |
 | --- | --- | --- |
-| Submit hợp lệ | Tenant authorized, quota còn | `POST` → `202` + `Location`/ID. |
-| Retry cùng key/payload | Job đã tồn tại | Cùng job ID, replay semantics đúng. |
-| Retry cùng key khác payload | Key đã bound fingerprint | `409` stable code. |
-| Poll khi queued | Job chưa được claim | `200 status:queued`. |
-| Poll khi running | Worker phase extracting | `200 status:running` + progress structure. |
-| Poll khi failed | Job terminal error | `200 status:failed` + error code, no artifact. |
-| Poll khi succeeded | Artifact finalized | `200 status:succeeded` + manifest/download endpoint. |
-| Poll khi cancelled | Cancel hoàn tất | `200 status:cancelled`, không có file. |
-| Download khi running | Artifact chưa có | `409 EXPORT_NOT_READY` theo contract. |
-| Download khi succeeded | Authorized + artifact alive | `200` file bytes hoặc `303` redirect. |
-| Download hết hạn artifact | Artifact retention elapsed | `410` hoặc policy khác được công bố. |
-| Download expired signed link | Artifact vẫn còn | Lấy URL mới qua authenticated API, không submit job mới. |
-| Range download | File immutable + Range supported | `206` valid Content-Range, hoặc `200` full. |
-| Invalid Range | Range ngoài bounds | `416`, client recompute/restart. |
-| Unauthorized job | Other tenant credential | Không tiết lộ job/manifest/bytes. |
-| Quota exceeded | Tenant vượt quota | `429`/`Retry-After` nếu có. |
-| Gateway lỗi | Edge proxy unavailable | Consumer không assume JSON Problem Details. |
+| Valid submit | Tenant authorized, within quota | `POST` → `202` + `Location`/ID |
+| Retry same key/payload | Job already exists | Same job ID, matching replay semantics |
+| Retry same key, diff payload | Key bound to fingerprint | `409` stable error code |
+| Poll while queued | Job unclaimed | `200 status: queued` |
+| Poll while running | Worker extracting | `200 status: running` + progress structure |
+| Poll when failed | Terminal job error | `200 status: failed` + error code, no artifact |
+| Poll when succeeded | Artifact finalized | `200 status: succeeded` + manifest/download endpoint |
+| Poll when cancelled | Cancellation finished | `200 status: cancelled`, no file |
+| Download while running | No artifact yet | `409 EXPORT_NOT_READY` per contract |
+| Download when succeeded | Authorized + alive | `200` file bytes or `303` redirect |
+| Download expired artifact | Retention elapsed | `410` or documented policy |
+| Download expired signed link | Artifact still alive | Request fresh URL via authenticated API, no new job |
+| Range download | Immutable file + Range supported | `206` valid Content-Range, or `200` full |
+| Invalid Range | Out-of-bounds range | `416`, client recomputes/restarts |
+| Unauthorized job | Other tenant's token | Zero job/manifest/byte disclosure |
+| Quota exceeded | Tenant over quota | `429` / `Retry-After` if provided |
+| Gateway failure | Edge proxy unavailable | Consumer never assumes JSON Problem Details |
 
-### 31.2. CDC trên mock khác server thật
+### 31.2. CDC on mocks vs. real servers
 
-Một mock có thể trả `202`, `running`, `succeeded` theo scripts và file giả đúng schema. Nó giúp UI/SDK phát triển sớm, **không chứng minh** queue/job durability, snapshot correctness, worker fencing, object storage authorization, checksum, download resume hay retry sau commit. Provider verification nên chạy các interactions chính trên implementation thật với provider states xác định, sau đó integration/fault/security tests bao phủ phần không thể test qua static mock.
+A static mock can emit scripted `202`, `running`, `succeeded`, and dummy CSVs matching schemas. That accelerates UI/SDK work, yet **cannot prove** queue/job durability, snapshot correctness, worker fencing, storage authorization, checksums, resume behavior, or post-commit retries. Provider verification must run key interactions against real implementations with controlled provider states, backed by integration, fault-injection, and security suites.
 
-### 31.3. OpenAPI không tự xác minh tiến độ
+### 31.3. OpenAPI does not verify progress accuracy
 
-`progress.completed` integer và `percent` trong khoảng 0–100 vẫn có thể sai: backend đếm rows thử rồi retry, phần trăm giảm ngược, job `succeeded` trước upload finalize, hoặc rowCount khác file thực. Cần property/state-machine tests và đối soát manifest.
+An integer `progress.completed` and `0–100` `percent` can still lie: counting rows across failed attempts, percentages going backward, marking `succeeded` pre-upload, or `rowCount` differing from the file. Add property/state-machine tests and manifest reconciliation.
 
-## 32. Kiểm thử concurrency, dữ liệu lớn và fault injection
+## 32. Testing Concurrency, Large Data, and Fault Injection
 
-Các trường hợp sau nhắm vào **sự thật của hệ thống**, không chỉ response shape:
+These cases test **system truth**, not just response shapes:
 
-| Kịch bản | Cách kích hoạt | Bất biến cần giữ |
+| Scenario | How to trigger | Invariant to hold |
 | --- | --- | --- |
-| **Submit lost response** | Commit job rồi cắt kết nối trước `202`. | Retry cùng key nhận cùng job, không nhân jobs. |
-| **Double-submit đồng thời** | 20 `POST` cùng key/payload. | Một logical job; response replay/conflict đúng. |
-| **Key reuse với payload khác** | 2 request khác columns nhưng cùng key. | Không ghép sai intents; `409` theo contract. |
-| **DB commit + queue publisher crash** | Dừng process giữa outbox và publish. | Job vẫn được pickup/reconcile, không kẹt vĩnh viễn. |
-| **Queue redelivery** | Gửi cùng `ExportRequested` nhiều lần. | Không tạo nhiều artifact public đối nghịch. |
-| **Worker lease expires** | Worker A pause, worker B claim. | Worker A không overwrite job/artifact của B. |
-| **Upload incomplete** | Cắt storage network giữa multipart parts. | Không công bố `succeeded`, temp parts được dọn. |
-| **Object uploaded, DB commit fails** | Fail transaction sau finalize. | Không lộ artifact orphan; cleanup/recovery. |
-| **Database snapshot expired** | Kéo dài job qua retention của source snapshot. | Fail/retry theo policy, không lén đổi dataset. |
-| **Concurrent inserts/deletes** | Chỉnh tập orders khi worker quét. | Snapshot mode không duplicate/miss so với tập đã chốt. |
-| **Filter mutation** | Orders đổi status trong lúc xuất. | Dataset membership đúng semantics snapshot/watermark. |
-| **Cancel vs finalize** | Gửi cancel ngay trước commit success. | Một terminal outcome hợp lệ, không hai outcomes. |
-| **Progress attempt reset** | Retry worker sau progress 90%. | Không báo nhầm 99–100% nếu bytes chưa bền. |
-| **Download interrupted** | Mất kết nối khi đã tải 1 MiB. | Resume đúng 206/etag hoặc tải lại, digest cuối đúng. |
-| **Range ignored** | Server trả `200` cho request Range. | Client không nối full file vào phần đã có. |
-| **Artifact changed** | ETag/object ID mới giữa downloads. | Client không ghép hai versions, kiểm digest. |
-| **Signed URL expired** | Đợi quá TTL 15 phút. | Xin URL mới sau authorization, không tạo job mới. |
-| **Permission revoked** | Thu hồi bulk-export role trước download. | Không cấp URL mới; policy với URL còn sống rõ. |
-| **Other tenant** | Token B gọi job/artifact A. | Không thấy job metadata, count, file bytes ngoài quyền. |
-| **CSV injection** | Field text bắt đầu bằng `=HYPERLINK(...)`. | Serializer bảo vệ phù hợp policy, data semantics rõ. |
-| **Large IDs/precision** | `externalOrderId:"000017"`, integer lớn. | Không mất leading zeros hoặc numeric precision. |
-| **Source service outage** | Upstream timeout giữa export. | Retryable/terminal outcome đúng, không báo hoàn tất giả. |
-| **Worker disk full** | Bật quota ở temp filesystem. | Fail/retry có kiểm soát, không corrupt output public. |
-| **Storage quota pressure** | Không còn dung lượng object storage. | Không công bố succeeded trước durable finalization. |
-| **Cleanup/race** | Expire artifact khi client đang tải. | Contract tải/retention rõ; không cấp mới sau expiry. |
-| **Telemetry** | Lỗi xuất nhiều ở tenant A. | Metrics không chứa high-cardinality raw IDs/PII. |
+| **Submit lost response** | Commit job then sever connection pre-`202` | Same-key retry returns same job; no duplicate jobs |
+| **Concurrent double-submit** | 20 concurrent `POST`s, same key/payload | One logical job; proper replay/conflict responses |
+| **Key reuse with diff payload** | 2 requests differing in columns, same key | Intents stay separate; `409` per contract |
+| **DB commit + publisher crash** | Kill process between outbox commit and publish | Job still picked up/reconciled, never permanently stuck |
+| **Queue redelivery** | Deliver same `ExportRequested` repeatedly | Never creates conflicting public artifacts |
+| **Worker lease expiry** | Pause worker A, let worker B claim | A cannot overwrite B's job or artifact |
+| **Incomplete upload** | Cut storage network mid-multipart | Never marked `succeeded`; temp parts cleaned |
+| **Object uploaded, DB commit fails** | Fail DB commit post-upload finalization | No leaked orphan artifact; cleanup/recovery runs |
+| **Source snapshot expired** | Stretch job past source snapshot retention | Fails/retries per policy without silently switching datasets |
+| **Concurrent inserts/deletes** | Mutate orders during scan | Snapshot mode yields zero duplicates/omissions |
+| **Filter mutation** | Orders change status mid-export | Membership honors snapshot/watermark semantics |
+| **Cancel vs. finalize race** | Send cancel right before success commit | Exactly one valid terminal outcome |
+| **Progress attempt reset** | Retry worker after 90% progress | Never fakes 99–100% if bytes are uncommitted |
+| **Interrupted download** | Drop connection after 1 MiB | Clean `206`/ETag resume or restart; final digest matches |
+| **Range ignored** | Server returns `200` on Range request | Client does not splice full file onto partial bytes |
+| **Artifact changed** | New ETag/artifact ID between downloads | Client refuses mixing two versions; checks digest |
+| **Signed URL expired** | Wait past 15-min TTL | Fetches new URL after authz; creates no new job |
+| **Permission revoked** | Revoke bulk-export role pre-download | Refuses new URL; follows policy on live URLs |
+| **Cross-tenant probe** | Token B accesses tenant A's job/artifact | Sees no job metadata, counts, or file bytes |
+| **CSV formula injection** | Text field starts with `=HYPERLINK(...)` | Serializer applies policy cleanly with clear semantics |
+| **Large IDs / precision** | `externalOrderId: "000017"`, huge integers | Leading zeros and numeric precision preserved |
+| **Source service outage** | Upstream timeout mid-export | Proper retryable/terminal error; never fakes completion |
+| **Worker disk full** | Cap temp filesystem quota | Controlled fail/retry; never corrupts public output |
+| **Storage quota pressure** | Exhaust object storage quota | Never reports `succeeded` pre-durable finalization |
+| **Cleanup race** | Artifact expires mid-download | Clear download/retention behavior; blocks new links |
+| **Telemetry** | High error volume in tenant A | Metrics contain zero high-cardinality raw IDs/PII |
 
-### 32.1. Test với dataset có thể đối soát
+### 32.1. Testing with reconcilable datasets
 
-Cho một snapshot cố định gồm 1.003 orders: 10 orders trùng `createdAt`, 2 orders có mã `"00017"` khác tenant, 1 record có CSV quote/newline và 1 record chứa formula-like text. Chạy export với batch size 100, so **tập IDs, row count, column values/units và digest** sau khi parse. Đừng chỉ assert “file có 1.003 dòng” nếu header count, newline inside quoted field và duplicate IDs có thể làm kết quả đánh lừa.
+Create a fixed snapshot of 1,003 orders: 10 sharing `createdAt`, 2 carrying `"00017"` across different tenants, 1 containing CSV quotes/newlines, and 1 containing formula-like text. Export with batch size 100 and compare **the exact ID set, row count, column values/units, and digest** after parsing. Never assert merely "file has 1,003 lines", which breaks on headers, embedded newlines, and duplicate IDs.
 
-### 32.2. Chạy provider tests theo quyền thật
+### 32.2. Run provider tests with realistic permissions
 
-Nếu test harness cho mọi worker quyền đọc toàn bộ tenants, một test export đúng format chưa kiểm isolation. Cần test credentials/authorization path đúng, thêm negative tests và filters ở storage layer. Seed source data rõ ràng; không dùng production PII trong fixtures.
+If the test harness grants workers unrestricted cross-tenant access, format tests miss isolation bugs. Test with realistic scoped credentials, negative probes, and storage-layer filters. Seed synthetic data explicitly; never use production PII in fixtures.
 
-### 32.3. Tránh flaky bằng state setup riêng
+### 32.3. Avoid flakiness via isolated test state
 
-Chạy nhiều jobs/test tenants song song có thể trùng file names, idempotency keys và row counts. Sử dụng unique namespace/IDs cho mỗi test run, stable test clock, isolated object prefix và explicit teardown. Một test hỏng vì storage test fixture bị xóa bởi job khác phải được phân loại **harness failure**, không biến thành proof rằng provider compatibility sai.
+Parallel jobs/tenants can collide on file names, keys, and counts. Isolate each test run with unique namespaces/IDs, deterministic test clocks, isolated object prefixes, and explicit teardown. A failure caused by another job deleting shared test fixtures is a **harness failure**, not proof of a contract bug.
 
-## 33. Non-functional design: throughput, latency, chi phí và recovery
+## 33. Non-Functional Design: Throughput, Latency, Cost, and Recovery
 
-Một API export “đúng chức năng” nhưng làm database production nghẽn 40 phút có thể vẫn là **thiết kế không đạt yêu cầu**.
+A functionally correct export API that stalls the production database for 40 minutes is still **an unacceptable design**.
 
-### 33.1. Đánh giá công suất theo resources thật
+### 33.1. Resource capacity modeling
 
 ```text
 job CPU = serialize rows + encode/escape/compress
@@ -2009,107 +2009,107 @@ total cost = query + compute + temporary parts + artifact retention
              + download retries + observability
 ```
 
-Một export 2 GiB có thể làm tải network >2 GiB do multipart retries, bản sao tạm, replication và số lần download; không tính đơn giản size của một file để suy toàn bộ tài nguyên.
+A 2-GiB export can easily generate >2 GiB of network traffic due to multipart retries, temp copies, replication, and multiple downloads; never size infrastructure from single-file size alone.
 
-### 33.2. Cần backpressure
+### 33.2. Backpressure is essential
 
 ```text
 DB scan (fast) → CSV encoding (medium) → Object upload (slow)
 ```
 
-Nếu worker đọc nhanh hơn storage upload, bộ đệm sẽ tăng. Worker cần **bounded buffers**, streaming-aware serializers, flow control khi write chậm, cancellation và per-worker memory budget. `await write(bytes)` trong pseudocode chỉ hữu ích nếu underlying upload implementation thật sự giới hạn outstanding bytes.
+If workers read faster than storage uploads, buffers blow up. Use **bounded buffers**, streaming serializers, flow control on slow writes, cancellation checks, and per-worker memory budgets. `await write(bytes)` helps only if the upload implementation actually enforces bounded outstanding bytes.
 
-### 33.3. Tách queue theo workload khi cần
+### 33.3. Splitting queues by workload when needed
 
-Một file 50 GiB không nên chiếm hết workers của các exports nhỏ. Có thể phân lớp theo estimated cost, ưu tiên nhỏ/lớn, fair scheduling theo tenant, batch sizing, worker pools riêng, query resource group trên DB và preemption khi phù hợp. Nhưng “ước lượng cost” có thể sai, nên có runtime caps/alerts.
+A 50-GiB export must not starve small exports of all worker slots. Separate lanes by estimated cost, small/large priority, per-tenant fair scheduling, batch sizing, dedicated worker pools, DB resource groups, and preemption if needed. Because cost estimates can be wrong, back them with runtime caps and alerts.
 
-### 33.4. SLO cần có định nghĩa đo lường
+### 33.4. Measurable SLOs
 
-Ví dụ tiêu chí nội bộ:
+Illustrative internal targets:
 
-| SLI/SLO ví dụ | Scope | Lưu ý |
+| Sample SLI / SLO | Scope | Notes |
 | --- | --- | --- |
-| 99% submissions trong 2 giây | POST trong quota, store healthy | Chỉ submit, không bao gồm tạo file. |
-| 95% jobs 100k rows hoàn tất trong 5 phút | CSV, giờ bình thường | Không áp cho mọi dataset size. |
-| 99.9% succeeded artifacts tải được trong retention | Đúng quyền, storage available | Có test probe bảo vệ privacy. |
-| 100% jobs terminal có manifest hoặc error code | Metadata consistency | Không phải bảo đảm không bug. |
-| Orphan objects được cleanup theo policy | Storage reconciliation | Cần đo backlog và age. |
+| 99% of submissions within 2s | POST within quota, healthy store | Covers submission only, not file generation |
+| 95% of 100k-row jobs finish in 5m | CSV, normal hours | Does not apply across all dataset sizes |
+| 99.9% of succeeded artifacts downloadable during retention | Authorized, storage available | Monitored via privacy-safe probes |
+| 100% of terminal jobs have a manifest or error code | Metadata consistency | Not a zero-bug guarantee |
+| Orphan objects cleaned per policy | Storage reconciliation | Measure backlog and age |
 
-Đây là **giá trị minh họa**, không phải chuẩn ngành; đội sản phẩm phải đo baseline và thương lượng SLO với consumers. Không áp SLO vô điều kiện cho data source đang outage hoặc mọi loại export không cùng cost.
+These are **illustrative figures**, not industry norms; measure baselines and negotiate SLOs with consumers. Never apply unconditional SLOs during source outages or across unequal workload classes.
 
-### 33.5. Recovery phải được thiết kế từ đầu
+### 33.5. Design recovery upfront
 
-Một operator cần có khả năng xem job state/history/attempts, xác định stuck lease, retry có kiểm soát, gỡ dead-letter, dọn orphan objects và vô hiệu signed access khi sự cố quyền truy cập. Không để người vận hành phải sửa thủ công `status='succeeded'` chỉ để “có file”, vì như vậy làm sai state invariants.
+Operators need visibility into job state/history/attempts, stuck leases, controlled retries, dead-letter replay, orphan cleanup, and revoking signed access during security incidents. Never force operators to manually flip `status='succeeded'` to "expose a file", which breaks state invariants.
 
-## 34. Design review: so sánh bốn phương án kiến trúc
+## 34. Design Review: Comparing Four Architectural Options
 
-| Phương án | Khi phù hợp | Lợi ích | Giới hạn lớn |
+| Option | When suitable | Benefits | Major limitations |
 | --- | --- | --- | --- |
-| **A. Sync GET streaming** | File nhỏ, tính toán ngắn, client chịu stream, không cần job state. | API đơn giản, không cần queue/retention. | Timeout khó phục hồi, ngắt giữa file, resource coupling. |
-| **B. Async job + API proxy** | Cần auth tập trung, files vừa/lớn, dễ thu hồi quyền theo request. | Job state/progress rõ, stream qua cùng API. | Bandwidth/cost và API connection limits. |
-| **C. Async job + presigned storage download** | Files rất lớn, server-to-server/batch, storage hỗ trợ Range. | Scale egress tốt hơn, giảm tải API. | Signed URL security/TTL/cors/redirect/retention. |
-| **D. Snapshot/export dataset service chuyên dụng** | Quy mô rất lớn, nhiều queries, compliance/reconciliation chặt. | Read replicas/materialized outputs, isolation workload. | Đầu tư vận hành/storage/consistency phức tạp hơn. |
+| **A. Sync GET streaming** | Small files, short compute, stream-capable clients, no job state needed | Simple API; no queue or retention needed | Hard timeout recovery, mid-file drops, resource coupling |
+| **B. Async job + API proxy** | Central auth needed, medium/large files, per-request revocation | Clear job state/progress; same-API streaming | Bandwidth/cost and API connection saturation |
+| **C. Async job + presigned storage download** | Very large files, server-to-server/batch, Range-capable storage | Scales egress well; offloads API servers | Signed URL security, TTL, CORS, redirects, retention |
+| **D. Dedicated snapshot/export dataset service** | Massive scale, heavy queries, strict compliance/reconciliation | Read replicas, materialized outputs, workload isolation | Higher ops, storage, and consistency complexity |
 
-### 34.1. Decision record cho case study
+### 34.1. Decision record for the case study
 
-**Lựa chọn minh họa:** C, với API status/resource có auth, object storage private và signed URL ngắn hạn, kèm khả năng API proxy đối với consumers không hỗ trợ redirect. Lý do: file có thể nhiều gigabyte, cần chịu timeout, tải tiếp, và tránh API gateway phải chở toàn bộ bytes.
+**Illustrative choice:** C, using an authenticated API for status/resources, private object storage, and short-lived signed URLs, paired with an API-proxy fallback for clients unable to follow redirects. Rationale: files reach multiple gigabytes, requiring timeout resilience, resume support, and keeping raw file bytes off the API gateway.
 
-**Điều kiện tiên quyết:** có object-level auth lúc cấp URL, không lộ URL trong logs, size/digest/immutable artifacts, Range + ETag kiểm chứng, policy thu hồi quyền, TTL và retention rõ, source consistency được thiết kế.
+**Prerequisites:** object-level auth on URL issuance, zero URLs in logs, immutable size/digest/artifacts, verified Range + ETag, revocation policy, explicit TTL vs. retention, and engineered source consistency.
 
-**Rủi ro còn lại:** signed URLs sống sau khi permission bị thu hồi, storage outage, worker costs, snapshot lag. Các rủi ro này phải có mitigations và mức chấp nhận business, không bị xóa chỉ vì chọn một ô trong bảng.
+**Residual risks:** signed URLs surviving brief permission revocation, storage outages, worker costs, snapshot lag. Document mitigations and business risk acceptance rather than pretending picking an option eliminates them.
 
-### 34.2. Khi A có thể tốt hơn C?
+### 34.2. When might A beat C?
 
-Nếu chỉ xuất tối đa 5.000 records, response thường xong trong 1–2 giây, không cần lưu artifact, và consumer chỉ có nhu cầu UI tải tức thì, một sync GET có streaming an toàn có thể đủ. Đừng ép mọi API nhỏ vào queue/job store phức tạp mà không có yêu cầu.
+When exporting at most 5,000 rows in 1–2 seconds with no artifact retention needed and UI-only instant download, safe synchronous streaming GET suffices. Never over-engineer small exports into queues and job stores unnecessarily.
 
-### 34.3. Quyết định phải xem cả phương án không làm
+### 34.3. Decisions must include "do not ship" options
 
-Nếu nhóm không thể đảm bảo snapshot consistent cho báo cáo tài chính, công bố rõ giới hạn hoặc dừng feature cho tới khi có pipeline phù hợp; không ra mắt một file “đẹp” nhưng thiếu business records. Nếu signed URLs không thể đáp ứng thu hồi quyền ngay, dùng API proxy hoặc giải pháp khác thay vì giả rằng TTL ngắn giải quyết mọi security requirement.
+If the team cannot ensure consistent snapshots for financial reporting, document the limitation explicitly or hold launch until the pipeline supports it — never ship a "clean" file missing business records. If signed URLs violate instant-revocation requirements, use an API proxy or another mechanism instead of pretending short TTLs fix every security requirement.
 
-## 35. Case study tổng hợp: export 15 triệu đơn cho đối tác ERP
+## 35. Comprehensive Case Study: Exporting 15 Million Orders for an ERP Partner
 
-### 35.1. Tình huống ban đầu
+### 35.1. Initial situation
 
-Merchant A cần xuất tất cả đơn đã xác nhận trong tháng 11 để đối soát tổng doanh thu. Consumer là batch worker ERP, có thể bị restart bất kỳ lúc nào. Hệ nguồn tiếp tục có cập nhật trạng thái, đơn mới và hoạt động của nhiều tenants khác.
+Merchant A needs all confirmed November orders to reconcile total revenue. The consumer is a batch ERP worker subject to restarts anytime. The source system continues receiving new orders, status updates, and multi-tenant traffic.
 
-Thiết kế v0:
+v0 design:
 
 ```text
 GET /orders/export?month=2026-11
-  → Controller chạy COUNT rồi SELECT toàn bộ
-  → ORM load tất cả Order entities vào RAM
-  → Convert CSV trong một HTTP request
-  → Trả 200 + bytes sau 20–45 phút nếu còn kết nối
+  → Controller runs COUNT then SELECT all
+  → ORM loads all Order entities into RAM
+  → Converts CSV in one HTTP request
+  → Returns 200 + bytes after 20–45 minutes if connection survives
 ```
 
-Trong production, có các sự cố:
+Production failures encountered:
 
-1. Gateway timeout ở phút thứ 2 trong khi backend tiếp tục query.
-2. ERP retry GET; nhiều queries lớn chạy song song, tăng DB CPU.
-3. Query sử dụng offset paging và `ORDER BY updatedAt DESC`; một số đơn bị lặp hoặc bỏ khi status thay đổi.
-4. Container thiếu RAM vì materialize triệu records trước serialization.
-5. Controller trả một phần file rồi connection reset, ERP tưởng đó là file đủ vì parse được những dòng đầu.
-6. File CSV có `externalOrderId:"000017"` nhưng spreadsheet importer chuyển thành số 17, làm đối soát không khớp.
-7. Đôi lúc download từ bucket tạm được đặt public để “dễ truy cập”; vô tình tạo rủi ro lộ dữ liệu toàn tenant.
-8. Support chỉ thấy nhiều `HTTP 504`, không biết job có hoàn tất hay không.
+1. Gateway times out at minute 2 while the backend keeps querying.
+2. ERP retries GET; parallel giant queries spike DB CPU.
+3. Query uses offset paging and `ORDER BY updatedAt DESC`; orders duplicate or vanish as statuses change.
+4. Containers OOM materializing millions of entities before serialization.
+5. Controller streams a partial file before connection reset; ERP treats it as complete because initial rows parsed cleanly.
+6. CSV includes `externalOrderId: "000017"`, yet spreadsheet importers coerce it to `17`, breaking reconciliation.
+7. A temporary bucket was briefly made public for "easy access", risking cross-tenant data exposure.
+8. Support sees only `HTTP 504`s with no way to know whether exports succeeded.
 
-Chỉ thêm timeout của gateway lên 1 giờ sẽ **không giải quyết** các lỗi dữ liệu, privacy, retry và resource coupling.
+Merely raising gateway timeouts to 1 hour **will not fix** data integrity, privacy, retry, or resource-coupling bugs.
 
-### 35.2. Thiết kế v1 được đề xuất
+### 35.2. Proposed v1 design
 
-**Hợp đồng submit:** `POST /v1/export-jobs` + `Idempotency-Key` ổn định, filter tháng 11, columns allowlist. Server xác thực tenant A, giới hạn quota, tạo job bền và trả `202` cùng `Location` trong thời gian ngắn.
+**Submit contract:** `POST /v1/export-jobs` + stable `Idempotency-Key`, November filter, column allowlist. Server authenticates tenant A, checks quotas, persists durable job, and returns `202` with `Location` promptly.
 
-**Hợp đồng monitor:** `GET /v1/export-jobs/{jobId}` trả state/phase/progress. `GET` có thể trả `200` dù job `failed`; consumer phân biệt theo body.
+**Monitor contract:** `GET /v1/export-jobs/{jobId}` returns state/phase/progress. `GET` can return `200` even when `failed`; consumers branch on the body.
 
-**Hợp đồng snapshot:** chọn một source watermark có thẩm quyền, hoặc materialize snapshot theo cơ chế hỗ trợ. Không dùng updatedAt offset trên live result set nếu hứa completeness.
+**Snapshot contract:** select an authoritative source watermark or materialize a snapshot per supported mechanism. Never use `updatedAt` + offset over live results while promising completeness.
 
-**Hợp đồng artifact:** chỉ `succeeded` sau finalize; manifest có `rowCount`, `sizeBytes`, `sha256`, `artifactId` và `artifactExpiresAt`; file immutable trong lifetime.
+**Artifact contract:** `succeeded` only post-finalization; manifest includes `rowCount`, `sizeBytes`, `sha256`, `artifactId`, and `artifactExpiresAt`; files remain immutable over their lifetime.
 
-**Hợp đồng download:** authenticated download endpoint cấp short-lived signed URL cho private object; hỗ trợ Range/ETag nếu storage và client được test; không gửi API bearer tới storage host.
+**Download contract:** authenticated download endpoint issues short-lived signed URLs to private objects; supports Range/ETag where storage and clients are tested; never forwards API bearer tokens to storage hosts.
 
-**Hợp đồng phục hồi:** retries submit dùng cùng key; job failures có stable codes; downloads có thể resume/restart, kiểm digest; artifact retention/URL TTL khác nhau.
+**Recovery contract:** submit retries reuse the same key; job failures carry stable codes; downloads resume/restart and verify digests; artifact retention and URL TTL remain distinct.
 
-### 35.3. Timeline thành công
+### 35.3. Success timeline
 
 ```mermaid
 sequenceDiagram
@@ -2137,259 +2137,259 @@ sequenceDiagram
     E->>E: Verify size, digest, rows, source watermark
 ```
 
-Đây là **một nhánh thành công**; production cần xử lý lỗi tại bất kỳ bước nào. Đặc biệt, `303` ở API path không bảo đảm mọi HTTP client tự làm đúng redirect/signed-URL flow; cần test runtime của ERP.
+This shows a **happy path**; production must handle errors at every step. Specifically, `303` on the API path does not guarantee every HTTP client handles redirects and signed URLs safely; test the ERP's actual runtime.
 
-### 35.4. Timeline lỗi mất phản hồi submit
+### 35.4. Lost submit response timeline
 
 ```text
-09:00:00 ERP gửi POST key K, request fingerprint F
-09:00:01 API commit exp_01JABC + outbox
+09:00:00 ERP sends POST key K, request fingerprint F
+09:00:01 API commits exp_01JABC + outbox
 09:00:02 Network drops before ERP gets 202
-09:00:05 ERP retry POST key K, fingerprint F
-09:00:05 API lookup existing exp_01JABC
-09:00:05 API trả 202 + same Location
-09:00:06 ERP lưu jobId, bắt đầu poll
+09:00:05 ERP retries POST key K, fingerprint F
+09:00:05 API looks up existing exp_01JABC
+09:00:05 API returns 202 + same Location
+09:00:06 ERP persists jobId and begins polling
 ```
 
-Nếu ERP tạo key K2 vì nghĩ request đầu chưa nhận, sẽ có nguy cơ job thứ hai; vì thế contract, SDK và consumer persistence đều phải hỗ trợ stable logical key.
+If ERP generated key K2 thinking the first request failed, it risks spawning a duplicate job; contracts, SDKs, and consumer persistence must support stable logical keys.
 
-### 35.5. Timeline worker crash sau upload
+### 35.5. Worker crash post-upload timeline
 
 ```text
-09:04:00 Worker A hoàn tất upload object attempt-A
-09:04:01 Worker A crash trước DB commit succeeded
-09:04:15 Lease hết hạn
-09:04:16 Worker B claim với fencing token mới
-09:04:18 Worker B kiểm checkpoint/resume/restart theo policy
-09:05:00 Worker B finalize attempt-B và commit manifest
-09:05:01 Cleanup queue xóa attempt-A nếu là orphan
+09:04:00 Worker A finishes uploading attempt-A object
+09:04:01 Worker A crashes before DB commit succeeded
+09:04:15 Lease expires
+09:04:16 Worker B claims with new fencing token
+09:04:18 Worker B checks checkpoints/resumes/restarts per policy
+09:05:00 Worker B finalizes attempt-B and commits manifest
+09:05:01 Cleanup queue deletes orphaned attempt-A
 ```
 
-Trong giai đoạn giữa, consumer có thể vẫn thấy `running`/retrying. Không bao giờ trả artifact attempt-A cho consumer chỉ vì object bytes đã tồn tại. Worker A không được phép sau đó overwrite manifest hoặc xóa attempt-B.
+Meanwhile, consumers see `running`/retrying. Never expose `attempt-A` to consumers merely because object bytes exist in storage. Worker A must never later overwrite the manifest or delete `attempt-B`.
 
-### 35.6. Timeline download bị ngắt
+### 35.6. Interrupted download timeline
 
 ```text
-ERP GET signed URL và tải 1048576 bytes
-Connection reset
-ERP lưu artifactId + ETag + bytes offset
-Signed URL hết hạn
-ERP GET authorized /download để lấy link mới
-ERP xác minh artifactId/ETag không đổi
-ERP GET new URL với Range: bytes=1048576-
-Storage trả 206 + Content-Range hợp lệ
-ERP ghép bytes, tính SHA-256 toàn file
-ERP so size/sha256/rowCount và mới bắt đầu import
+ERP GETs signed URL and downloads 1048576 bytes
+Connection resets
+ERP records artifactId + ETag + byte offset
+Signed URL expires
+ERP GETs authorized /download for a fresh link
+ERP verifies artifactId/ETag unchanged
+ERP GETs new URL with Range: bytes=1048576-
+Storage returns 206 + valid Content-Range
+ERP stitches bytes, computes full-file SHA-256
+ERP matches size/sha256/rowCount before starting import
 ```
 
-Nếu response lại `200` full file, ERP phải **tải lại từ đầu hoặc xử lý theo một strategy rõ**, không nối bừa bytes mới vào phần cũ. Nếu artifact ID/ETag thay, không resume xuyên hai objects.
+If the response is `200` full file, ERP must **restart from byte 0 or handle per explicit plan**, never appending new bytes onto partial bytes. If `artifactId`/ETag changed, never resume across distinct objects.
 
-### 35.7. Một điểm cần review sâu: “đủ dữ liệu” nghĩa gì?
+### 35.7. Deep review point: what does "complete data" mean?
 
-Giả sử report tài chính cần trạng thái đơn *as of* cuối tháng; export đọc trạng thái hiện tại vào ngày 27/11 không thể tự biết trạng thái ngày 30/11 trong tương lai. Nếu xuất tháng 11 vào cuối tháng, cần chọn **cutoff cụ thể** (ví dụ 2026-12-01T00:00:00Z) và nguồn hỗ trợ as-of snapshot; nếu đang chạy trước cutoff, contract phải cho biết dataset chưa phải báo cáo khóa sổ. Không lấy timestamp hiện tại rồi tự gọi “month-end snapshot”.
+Suppose finance needs order states *as of* month-end; an export reading live state on Nov 27 cannot predict Nov 30 states. For month-end close, choose an **explicit cutoff** (e.g., `2026-12-01T00:00:00Z`) against an as-of-capable source; if run mid-month, the contract must state it is not a closed-period report. Never label an arbitrary current timestamp a "month-end snapshot."
 
-Khi report phải kết hợp Orders và Payments, cần thiết kế một watermark/canonical ledger hoặc reconciliation đủ tin cậy giữa hai hệ; **checksum file không chứng minh số tiền thu đã được đối soát đúng**.
+When reports combine Orders and Payments, design an authoritative watermark/canonical ledger or reconciliation across both systems; **a file checksum never proves financial figures reconciled accurately**.
 
 ### 35.8. Acceptance criteria
 
-Một nhóm có thể chấp nhận v1 khi:
+A team may accept v1 when:
 
-- Submit đúng quyền trả `202` nhanh và job tồn tại sau restart API.
-- Hai submit cùng key/payload (kể cả concurrent) quy về một job có thẩm quyền.
-- Worker restart, lease expiry và queue duplicate không sinh hai published artifacts cùng job.
-- Trạng thái `succeeded` chỉ xuất hiện với manifest/file đã verify.
-- Snapshot mode cho đúng tập records so với test dataset cố định, không duplicate/missing.
-- Tiến độ phản ánh phases/counters có nghĩa, không “100%” trước finalize.
-- Tenant B không thấy job A, progress, row count, metadata hoặc bytes.
-- Presigned URL không bị log/forward bearer; quyền cấp link được kiểm.
-- Download Range/HEAD/ETag, lỗi `200` full, `206` partial, `416` invalid đều xử lý đúng.
-- Client kiểm size, checksum, total records và có đường phục hồi nếu link hết hạn.
-- TTL/retention cleanup xóa cả temp và final objects đúng policy.
-- Canary/monitor có alerts cho stuck jobs, failed finalization, orphan objects và exports bất thường.
+- Authorized submit returns `202` quickly and jobs survive API restarts.
+- Duplicate same-key/payload submits (including concurrent ones) converge to one authoritative job.
+- Worker restarts, lease expiries, and queue redeliveries never produce two published artifacts for one job.
+- `succeeded` appears only alongside a verified manifest and durable file.
+- Snapshot mode returns the exact expected record set on fixed test data with zero duplicates/omissions.
+- Progress exposes meaningful phases/counters without showing "100%" pre-finalization.
+- Tenant B cannot view tenant A's jobs, progress, row counts, metadata, or bytes.
+- Presigned URLs are never logged and never receive forwarded API bearer tokens; link issuance checks permissions.
+- Download Range/HEAD/ETag, `200` full, `206` partial, and `416` invalid range are handled properly.
+- Clients verify size, checksum, and row counts and recover cleanly when links expire.
+- TTL/retention cleanup deletes both temporary and final objects per policy.
+- Canary/monitoring alerts on stuck jobs, failed finalizations, orphan objects, and abnormal exports.
 
-### 35.9. Quyết định sau review
+### 35.9. Post-review decision
 
-**Go** khi business semantics của snapshot, quyền dữ liệu, state machine, durability, retry, file integrity và giới hạn tải đã được triển khai/kiểm chứng; **No-go** khi chỉ có `202` và mock progress nhưng chưa có cách tạo artifact đúng, hoặc khi không thể chống cross-tenant leak. Một đề xuất cải tiến HTTP status không chữa được sai sót ở source data consistency.
+**Go** once snapshot semantics, data authorization, state machine, durability, retries, file integrity, and download limits are implemented and verified; **No-go** when only `202` and mock progress exist without accurate artifact generation or cross-tenant isolation. Polishing HTTP status codes never fixes broken source data consistency.
 
-## 36. Bài tập vận dụng và tự kiểm tra thiết kế
+## 36. Practical Exercises and Design Self-Check
 
-**Bài 1 — Chọn HTTP method.** Vì sao tạo export job mới qua `POST` thường phù hợp hơn `GET /export?start=true`? Điều này có đồng nghĩa GET luôn rẻ không?
+**Ex 1 — Choosing HTTP method.** Why is `POST` usually better than `GET /export?start=true` for creating export jobs? Does that mean GET is always cheap?
 
-**Bài 2 — `202`.** Provider trả `202 + Location` nhưng worker chưa chạy. Client có được hiển thị “Tải file ngay” không? Điều gì mới chứng minh artifact ready?
+**Ex 2 — `202`.** Provider returns `202 + Location` while the worker hasn't started yet. May the client display "Download file now"? What proves the artifact is ready?
 
-**Bài 3 — `201` hay `202`.** Có trường hợp tạo job trả `201` hợp lý không? Vì sao bài học chọn `202`?
+**Ex 3 — `201` vs. `202`.** Can creating a job legitimately return `201`? Why did this lesson choose `202`?
 
-**Bài 4 — Status.** `GET /export-jobs/exp-1` trả `HTTP 200 {"status":"failed"}`. Request GET thành công hay export thành công?
+**Ex 4 — Status.** `GET /export-jobs/exp-1` returns `HTTP 200 {"status":"failed"}`. Did the GET request succeed or did the export succeed?
 
-**Bài 5 — Progress estimate.** Worker xử lý 325.000 rows, total dự báo một triệu. Có nên cam kết progress 32,5% tổng job không?
+**Ex 5 — Progress estimate.** Worker processed 325,000 rows out of an estimated 1,000,000. Should it report 32.5% overall job completion?
 
-**Bài 6 — Phase percentage.** Upload 50% bytes nhưng còn verify checksum. Có nên dùng 50% này như phần trăm toàn bộ export?
+**Ex 6 — Phase percentage.** Upload is at 50% of bytes, with checksum verification still ahead. Should that 50% be shown as overall export percentage?
 
-**Bài 7 — Terminal state.** Worker ghi `succeeded` trước rồi mới upload file. Bug gì có thể xảy ra?
+**Ex 7 — Terminal state.** A worker sets `succeeded` first and uploads the file afterward. What bug can occur?
 
-**Bài 8 — Idempotency.** API đã ghi job nhưng response `202` bị mất. Consumer nên retry với cùng `Idempotency-Key` hay key mới?
+**Ex 8 — Idempotency.** API persists the job, then the `202` response drops. Should the consumer retry with the same `Idempotency-Key` or a new key?
 
-**Bài 9 — Fingerprint.** Hai submits cùng key nhưng khác thứ tự `columns`, trong CSV thứ tự cột có ý nghĩa. Có nên coi requests là giống nhau?
+**Ex 9 — Fingerprinting.** Two submits share a key with reordered `columns`, where CSV column order matters. Should they be treated as identical requests?
 
-**Bài 10 — Queue gap.** API tạo job và trả `202` nhưng crash trước publish queue. Cơ chế nào giúp tránh job kẹt?
+**Ex 10 — Queue gap.** API creates the job and returns `202`, then crashes before publishing to the queue. What prevents the job from getting stuck?
 
-**Bài 11 — Double worker.** Worker A mất lease, B hoàn tất, A tỉnh lại và cố overwrite file. Chỉ kiểm `status=running` đã đủ chưa?
+**Ex 11 — Double worker.** Worker A loses its lease, B finishes, and A wakes up trying to overwrite the file. Is checking `status=running` enough?
 
-**Bài 12 — Progress crash.** Worker báo 900.000 rows processed nhưng mới upload bền 600.000. Restart có nên resume từ row 900.001 không?
+**Ex 12 — Progress crash.** Worker reported 900,000 rows processed while only 600,000 were durably uploaded. Should restart resume from row 900,001?
 
-**Bài 13 — Cancel race.** User yêu cầu hủy khi worker gần finalize. Có thể outcome cuối vẫn `succeeded` không?
+**Ex 13 — Cancel race.** User requests cancellation right as the worker nears finalization. Can the final outcome still be `succeeded`?
 
-**Bài 14 — Job vs artifact.** Client tải file bị ngắt do Wi-Fi. Có phải job đã `failed`?
+**Ex 14 — Job vs. artifact.** A client's Wi-Fi drops mid-download. Did the job become `failed`?
 
-**Bài 15 — Private download.** Một URL ký sẵn bị gửi nhầm qua chat. Vì sao vẫn là sự cố bảo mật dù không có bearer token?
+**Ex 15 — Private download.** A presigned URL is accidentally pasted into chat. Why is this still a security incident despite lacking a bearer token?
 
-**Bài 16 — Link TTL.** Presigned URL 15 phút hết hạn nhưng artifact retention còn 7 ngày. Client có nên tạo job mới?
+**Ex 16 — Link TTL.** A 15-minute presigned URL expires while artifact retention has 7 days left. Should the client create a new job?
 
-**Bài 17 — BOLA.** Tenant B đoán `jobId` của tenant A và gọi download endpoint. Backend phải kiểm gì?
+**Ex 17 — BOLA.** Tenant B guesses tenant A's `jobId` and calls the download endpoint. What must the backend verify?
 
-**Bài 18 — `206`.** Client gửi `Range: bytes=1048576-` và server trả `200` toàn file. Nếu client nối response vào phần đã tải sẽ ra sao?
+**Ex 18 — `206`.** Client sends `Range: bytes=1048576-` and the server returns `200` with the full file. What happens if the client appends that response to the partial file?
 
-**Bài 19 — `416`.** Client yêu cầu bytes từ offset lớn hơn file size. Vì sao `416` khác lỗi business export?
+**Ex 19 — `416`.** Client requests bytes past the end of the file. Why is `416` distinct from a business export failure?
 
-**Bài 20 — ETag và digest.** Có nên mặc định ETag từ object storage chính là SHA-256 của file không?
+**Ex 20 — ETag and digest.** Should an object store's ETag be assumed to equal the file's SHA-256 digest?
 
-**Bài 21 — Metadata.** `rowCount=1,000,000` trong manifest có chứng minh export đủ mọi record của snapshot chưa?
+**Ex 21 — Metadata.** Does `rowCount=1,000,000` in the manifest prove the export captured every record in the snapshot?
 
-**Bài 22 — Snapshot.** Export dùng `ORDER BY createdAt DESC` và `OFFSET` qua các pages khi dữ liệu bị insert ở đầu. Điều gì có thể xảy ra?
+**Ex 22 — Snapshot.** An export uses `ORDER BY createdAt DESC` with `OFFSET` across pages while rows are inserted at the top. What can happen?
 
-**Bài 23 — Watermark.** Một event xảy ra lúc 08:00 nhưng đến hệ nguồn lúc 09:10; snapshot chọn “đã ingest trước 09:00”. Event đó có được bao gồm không?
+**Ex 23 — Watermark.** An event occurred at 08:00 yet reached the source at 09:10; the snapshot selects "ingested before 09:00." Is that event included?
 
-**Bài 24 — Cross-service.** Report join Orders snapshot 09:00 với Payments snapshot 09:05. Có thể tuyên bố global snapshot nhất quán không?
+**Ex 24 — Cross-service.** A report joins an Orders snapshot at 09:00 with a Payments snapshot at 09:05. Can it claim a globally consistent snapshot?
 
-**Bài 25 — CSV.** Đối tác mở CSV bằng bảng tính và `externalOrderId:"000017"` biến thành 17. Vấn đề thuộc contract nào?
+**Ex 25 — CSV.** Partner opens the CSV in a spreadsheet and `externalOrderId:"000017"` turns into `17`. Which contract area does this involve?
 
-**Bài 26 — CSV injection.** Field tự do bắt đầu bằng công thức spreadsheet. Dùng CSV quotes có luôn vô hiệu hóa không?
+**Ex 26 — CSV injection.** A free-text field starts with a spreadsheet formula. Does CSV quoting always neutralize it?
 
-**Bài 27 — Quota.** Một tenant gửi 10.000 jobs và chiếm worker slots. Vì sao rate-limit POST chưa chắc bảo vệ fairness?
+**Ex 27 — Quotas.** One tenant submits 10,000 jobs and monopolizes worker slots. Why isn't rate-limiting POST alone enough for fairness?
 
-**Bài 28 — Signed URL revoke.** Một user bị thu hồi permission khi signed URL còn 10 phút. Hệ thống có bảo đảm không tải được nữa ngay không?
+**Ex 28 — Signed URL revocation.** A user's permission is revoked while a signed URL has 10 minutes left. Can the system guarantee instant denial by default?
 
-**Bài 29 — Polling.** Client poll job 20 lần/giây, hàng ngàn clients cùng chạy. Hệ quả gì và policy tốt hơn?
+**Ex 29 — Polling.** Thousands of clients poll jobs 20 times per second. What happens, and what policy is better?
 
-**Bài 30 — `304`.** Server trả `304` cho GET job. Nó có nghĩa job thành công hay không đổi? Client cần gì để đọc trạng thái?
+**Ex 30 — `304`.** Server returns `304` on GET job. Does it mean the job succeeded or merely hadn't changed? What does the client need to read status?
 
-**Bài 31 — Webhook.** Provider gửi `export.succeeded` hai lần do ACK mất. Consumer cần gì để tránh xử lý lặp?
+**Ex 31 — Webhooks.** Provider sends `export.succeeded` twice due to a dropped ACK. What does the consumer need to avoid duplicate processing?
 
-**Bài 32 — Lỗi job.** Job status `failed` do source unavailable. Có nên mọi `GET job` trả `503` đến khi job retry được không?
+**Ex 32 — Job failure.** Job status is `failed` due to source unavailability. Should `GET job` keep returning `503` until retried?
 
-**Bài 33 — Retention.** Bucket lifecycle xóa file nhưng DB job vẫn `succeeded` và `expiresAt` chưa tới. Vì sao đây là contract violation?
+**Ex 33 — Retention.** Bucket lifecycle deletes the file while the DB job says `succeeded` and `expiresAt` hasn't passed. Why is this a contract violation?
 
-**Bài 34 — SLO.** “Mọi export xong trong 2 phút” có thể hợp lý cho cả 1000 rows và 100 triệu rows không?
+**Ex 34 — SLOs.** Can "every export completes within 2 minutes" reasonably cover both 1,000 rows and 100 million rows?
 
-**Bài 35 — Thiết kế vừa đủ.** Với file 100 KB tạo trong 200 ms, lúc nào sync GET streaming có thể hợp lý hơn async job?
+**Ex 35 — Right-sized design.** For a 100-KB file generated in 200 ms, when might synchronous streaming GET beat async jobs?
 
-**Bài 36 — Test acceptance.** Vì sao test HTTP 202/200 và JSON schemas không đủ để chứng minh file xuất đúng dữ liệu?
+**Ex 36 — Acceptance testing.** Why are HTTP 202/200 checks and JSON schemas insufficient to prove exported data correctness?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. `POST` diễn đạt ý định tạo một job có side effect/tốn chi phí; `GET` là safe method không nên âm thầm khởi tạo công việc. GET vẫn có thể tốn CPU/DB, không phải free.
-2. Chưa. `202` chỉ accepted. Cần job `succeeded` với manifest/file đã finalize và quyền tải hợp lệ.
-3. Có, nếu trả `201` khi job resource được tạo và contract phân biệt rõ việc tạo job với hoàn thành export. Bài chọn `202` để nhấn mạnh xử lý async.
-4. GET thành công khi đọc job representation; business export failed theo body. Không đồng nhất HTTP status của monitor với job outcome.
-5. Không nếu total estimated và chưa đo cả phases; có thể báo rows đã xử lý, total estimated, `percent:null`.
-6. Không. Đây là upload-phase percent, còn verify/công bố artifact chưa xong.
-7. Client thấy succeeded nhưng download 404/corrupt; state không phản ánh durability. Phải finalize/verify artifact trước conditional success commit.
-8. Cùng key và cùng normalized logical request; lookup/replay job cũ theo idempotency contract.
-9. Không nếu column order quyết định thứ tự CSV; fingerprint phải bảo toàn nghĩa đó và trả conflict cho same key/different intent.
-10. Atomic DB transaction ghi job + outbox event, dispatcher/reconciliation phát lại event bền vững.
-11. Chưa. Cần fencing token/lease version checks trên các writes và immutable per-attempt object keys, không chỉ status.
-12. Không. Checkpoint phải tương ứng với bytes/chunks đã commit bền; restart từ 900001 làm mất rows chưa upload.
-13. Có nếu success commit thắng race theo contract; `cancelling` không hứa cancelled chắc chắn.
-14. Không. Client download attempt failed; job/artifact có thể vẫn succeeded, cần tải lại/resume đúng.
-15. Signed URL là bearer capability trong TTL; người nhận có thể truy cập file nếu không bị hạn chế thêm. Cần bảo vệ URL/redact logs và TTL/policy.
-16. Không. Xin link mới qua authenticated download endpoint nếu artifact còn retention và caller có quyền.
-17. Object-level authorization trên job/artifact, trusted tenant/principal, permissions, retention; ID khó đoán không thay bảo mật.
-18. File bị lặp bytes đầu và digest sai; `200` là full representation, phải tải lại hoặc xử lý đúng kế hoạch, không ghép như `206`.
-19. `416` phản ánh Range request không thỏa trên representation; job business có thể vẫn succeeded, client cần kiểm size/ETag/offset.
-20. Không. ETag không luôn là cryptographic digest; phải có `sha256` độc lập được tính trên bytes cam kết.
-21. Chưa. Đó là số rows trong artifact; completeness còn phụ thuộc đúng snapshot/watermark/filter, missing/duplicate detection và reconciliation.
-22. Inserts/deletes dịch offset, có thể lặp hoặc bỏ rows. Stable ordering không tạo snapshot consistency.
-23. Không nếu watermark định nghĩa theo commit/ingest sequence trước 09:00; event đến muộn phải có reconciliation/change feed riêng.
-24. Không tự động. Hai snapshots khác thời điểm không tạo global consistent cut; cần protocol/ledger/watermark liên hệ.
-25. Định nghĩa opaque ID và export format/consumer import behavior; cần bảo toàn string, có thể chọn typed format hoặc hướng dẫn import đúng.
-26. Không. CSV quoting có thể vẫn bị spreadsheet diễn giải công thức; phải có policy xuất text an toàn và công bố khi biến đổi dữ liệu.
-27. Rate limit tạo jobs không quản trị jobs tồn tại/concurrent workers/storage/DB cost. Cần per-tenant quotas, scheduling fairness và resource caps.
-28. Không mặc định. URL đã cấp có thể còn hoạt động; cần TTL đủ ngắn, revocation/storage policy hoặc API proxy nếu yêu cầu thu hồi tức thì.
-29. Gây thundering herd, quota exhaustion và DB pressure. Dùng server hints, jitter/backoff, polling bounds, optional webhook/SSE.
-30. `304` nghĩa representation chưa thay đổi theo validator; client cần state đã cache phù hợp hoặc policy ứng dụng để tái sử dụng, không suy terminal status.
-31. Dedup theo `eventId` và kiểm job state/version; xử lý side effects idempotently.
-32. Không. `GET job` vẫn có thể trả `200 + status:"failed"`. `503` áp cho request monitor không thể phục vụ, không thay business outcome.
-33. Metadata hứa artifact còn hạn nhưng bytes đã mất; phải đồng bộ lifecycle policy hoặc báo artifact unavailable/corrupt rõ và khắc phục.
-34. Không nên hứa chung; SLO cần scope theo dataset size, format, resource quota, queue wait, source availability và workload.
-35. Khi size/time nhỏ, không cần durability/progress/retry dài hạn, client/infra hỗ trợ streaming và chi phí vận hành async lớn hơn lợi ích.
-36. Mock/schema chỉ kiểm shape và statuses; cần test snapshot/rows/IDs/units, artifact digest/size, idempotency, auth, concurrency, resume và dữ liệu biến động.
+1. `POST` expresses intent to create a costly, side-effecting job; `GET` is a safe method that should not silently initiate work. GET can still consume CPU/DB, so it isn't free.
+2. No. `202` means accepted only. Wait for `succeeded` with a finalized manifest/file and valid download permissions.
+3. Yes, if `201` signals creation of the job resource and the contract clearly distinguishes job creation from export completion. This lesson picks `202` to highlight async execution.
+4. GET succeeded in reading the job representation; the business export failed inside the body. Never conflate monitor HTTP status with job outcome.
+5. Not if `total` is estimated and remaining phases aren't measured; report rows processed, estimated total, and `percent: null`.
+6. No. That is upload-phase percent only; verification and publication remain unfinished.
+7. Clients see `succeeded` yet hit 404/corrupt downloads; state lies about durability. Finalize/verify the artifact before conditionally committing `succeeded`.
+8. The exact same key and normalized logical request; look up/replay the existing job per idempotency contract.
+9. No, because column order determines CSV layout; fingerprints must preserve that meaning and reject same-key/different-intent conflicts.
+10. Atomic DB transaction persisting job + outbox event, with a dispatcher/reconciliation loop reliably publishing events.
+11. No. Fencing tokens/lease version guards on every write plus immutable per-attempt object keys are needed, not status checks alone.
+12. No. Checkpoints must track durably committed bytes/chunks; resuming at 900,001 drops unuploaded rows.
+13. Yes, if the success commit wins the race per contract; `cancelling` never guarantees `cancelled`.
+14. No. One client download attempt failed; the job/artifact remain `succeeded` and can be retried/resumed.
+15. A signed URL acts as a bearer capability during its TTL; recipients can download the file unless further restricted. Protect URLs, redact logs, and tighten TTLs/policies.
+16. No. Request a fresh link from the authenticated download endpoint while artifact retention and permissions remain valid.
+17. Object-level authorization on job/artifact, trusted tenant/principal, permissions, and retention; unguessable IDs never replace security.
+18. The file duplicates leading bytes and fails digest validation; `200` delivers the full representation, so restart or follow explicit plan rather than appending as `206`.
+19. `416` signals an unsatisfiable byte range against the representation; the business export job may still be `succeeded`, and the client should check size/ETag/offsets.
+20. No. Storage ETags are not always cryptographic digests; compute an independent `sha256` over committed bytes.
+21. Not by itself. It reflects rows inside the artifact; completeness also depends on snapshot/watermark/filter fidelity, gap/duplicate checks, and reconciliation.
+22. Inserts/deletes shift offsets, skipping or duplicating rows. Stable ordering does not provide snapshot consistency.
+23. No, if the watermark tracks commit/ingest sequence prior to 09:00; late events require dedicated reconciliation or change feeds.
+24. Not automatically. Two snapshots at different timestamps do not form a globally consistent cut; coordinate via protocols, ledgers, or watermarks.
+25. Opaque ID definitions, export formats, and consumer import handling; preserve strings via typed formats or explicit import rules.
+26. No. CSV quoting alone may still trigger spreadsheet formulas; apply safe text-export rules and document any value transformations.
+27. Rate-limiting job creation does not bound active jobs, worker slots, storage, or DB cost. Add per-tenant concurrency quotas, fair scheduling, and resource caps.
+28. Not by default. Issued URLs can remain valid; use short TTLs, storage revocation policies, or API proxies when instant revocation is required.
+29. Triggers thundering herds, quota exhaustion, and DB load. Use server hints, backoff/jitter, polling caps, and optional webhooks/SSE.
+30. `304` means the representation did not change since that validator; the client uses cached state or app policy, never inferring terminal status from `304` alone.
+31. Deduplicate by `eventId`, check job state/version, and make side effects idempotent.
+32. No. `GET job` still returns `200 + status: "failed"`. `503` applies when the monitor endpoint itself cannot serve, not to reflect business outcomes.
+33. Metadata promised retention remained active while bytes vanished; align lifecycle rules or surface artifact-unavailable errors clearly and remediate.
+34. Never as a blanket promise; scope SLOs by dataset size, format, quotas, queue wait, source availability, and workload.
+35. When files/runtimes are tiny, long-term durability/progress/retry aren't needed, clients/infra handle streaming, and async ops overhead outweighs benefits.
+36. Mocks/schemas verify shapes and codes only; verify snapshot completeness, rows/IDs/units, artifact digest/size, idempotency, auth, concurrency, resume, and mutating data.
 
 </details>
 
-## 37. Checklist rà soát hợp đồng API export trước release
+## 37. Pre-Release Review Checklist for Export API Contracts
 
-1. **Business purpose:** export phục vụ đối soát, backup, báo cáo hay phân tích? Mức độ nhất quán được định nghĩa rõ?
-2. **Resource modeling:** job/operation và artifact/download capability có tách vòng đời và IDs không?
-3. **Submit method:** `POST` thực sự chỉ nhận việc và trả kết quả kịp thời, không giữ request vài chục phút?
-4. **`202` semantics:** consumer hiểu accepted khác succeeded; `Location`/`statusUrl` có thể dùng được?
-5. **Durability:** job + idempotency record + queue/outbox có recovery khi API process crash?
-6. **Immutable spec:** request filter, columns, format, snapshot policy có được lưu cùng job và không đổi lặng lẽ?
-7. **Request validation:** body size, filter range, timestamp bounds, allowed statuses/fields/formats được kiểm?
-8. **Authorization submit:** principal/tenant/scope và field-level export permissions có nguồn đáng tin?
-9. **Idempotency:** key scope/fingerprint/TTL/replay semantics xử lý concurrent requests và lost responses?
-10. **Quota admission:** jobs/tenant, size/time cost, concurrency, storage/egress có limits và fairness?
-11. **Job statuses:** queued/running/cancelling/succeeded/failed/cancelled/expired có transitions/terminal rules?
-12. **Progress:** counters/units/totalAccuracy/phase/percent có nghĩa; unknown total dùng null thay vì đoán?
-13. **Polling:** client có interval hints, backoff/jitter, max polls/deadline, recovery khi app restart?
-14. **Conditional GET:** `ETag`/`304` và `Cache-Control` có phù hợp nhau và scope auth?
-15. **Source consistency:** live/snapshot/watermark/materialized data được định nghĩa chính xác?
-16. **Time boundary:** `createdFrom` inclusive, `createdBefore` exclusive và UTC/timezone semantics được nói rõ?
-17. **Dataset correctness:** source versions, late events, deletes/tombstones, cross-service joins có được xử lý?
-18. **Stable ordering:** keyset comparator, tie-breaker, nullable sort fields và scoped query có test?
-19. **Worker claims:** lease/heartbeat/fencing, duplicate delivery và attempt object names tránh stale writes?
-20. **Checkpoints:** stored progress tương ứng bytes/chunks đã bền, không mất/lặp rows sau restart?
-21. **Cancellation:** request accepted khác terminal; race với completion và cleanup được test?
-22. **Finalize:** chỉ `succeeded` khi object durable và manifest/size/digest đã verify?
-23. **Partial failure:** một download timeout không làm job failed; corruption được báo/khắc phục đúng?
-24. **Manifest:** artifact ID, bytes, rowCount, digest, format, schema version, snapshot scope và TTL rõ?
-25. **Result availability:** job succeeded có download endpoint authorized, không lộ internal object key?
-26. **Download mode:** API proxy hay presigned URL được chọn theo runtime/cost/revocation/UX?
-27. **Signed URL:** TTL/method/object scope, logs/referrer redaction, source authorization và quyền thu hồi có policy?
-28. **Cross-origin:** bearer token không bị forward sang storage, browser CORS/redirect phù hợp?
-29. **HTTP bytes:** Content-Type/Disposition/Length/Encoding, `HEAD`/`Range`/`If-Range`/`206`/`416` nếu hứa?
-30. **Resume:** client kiểm artifact ID/strong ETag, đúng offsets, không nối sai `200` vào file dở?
-31. **Integrity:** SHA-256 theo đúng bytes selected representation; khi mismatch không import?
-32. **CSV/NDJSON:** encoding, delimiters/quotes/newlines/nulls, numeric precision, IDs leading zeros, formula injection rõ?
-33. **Privacy:** tenant/object/field-level auth ở submit, worker read, monitor và download; metadata không leak?
-34. **Retention:** URL TTL, artifact expiry và job/audit retention khác nhau, lifecycle cleanup/reconciliation được giám sát?
-35. **Error contract:** HTTP submit/monitor/download errors khác job terminal error, Problem Details code ổn định?
-36. **Webhook/push:** nếu có events, signature/dedup/out-of-order/reconnect và GET status source of truth?
-37. **Observability:** job states, progress age, queue wait, error codes, orphan objects, download outcomes và audit?
-38. **SLO/limits:** submission latency, job completion by size/tier, download availability, storage/egress budgets?
-39. **Tests:** provider CDC, concurrency, fault injection, snapshot completeness, checksum, range/resume, auth revocation?
-40. **Compatibility:** job/format/status/error schema, SDK generator, unknown enum strategy và version migration được kiểm?
-41. **Supportability:** job ID/request ID và error code giúp truy vết mà không lộ PII/secrets?
-42. **Release decision:** có evidence xác nhận business dataset correctness, security và recovery hay chỉ nhìn HTTP 2xx?
+1. **Business purpose:** is the export for reconciliation, backup, reporting, or analytics? Is consistency clearly defined?
+2. **Resource modeling:** do jobs/operations and artifacts/download capabilities have separate lifecycles and IDs?
+3. **Submit method:** does `POST` only accept work quickly instead of blocking for dozens of minutes?
+4. **`202` semantics:** do consumers distinguish accepted from succeeded, and can they use `Location`/`statusUrl`?
+5. **Durability:** do jobs, idempotency records, and queue/outbox entries survive API process crashes?
+6. **Immutable spec:** are filters, columns, format, and snapshot policy saved with the job so defaults never drift mid-run?
+7. **Request validation:** are body size, filter bounds, timestamp rules, and allowed statuses/fields/formats checked?
+8. **Submit authorization:** do principal/tenant/scope and field-level export rights come from trusted sources?
+9. **Idempotency:** do key scope/fingerprint/TTL/replay rules cover concurrent submits and lost responses?
+10. **Quota admission:** are jobs/tenant, size/time cost, concurrency, and storage/egress capped with fairness?
+11. **Job statuses:** do queued/running/cancelling/succeeded/failed/cancelled/expired have explicit transitions and terminal rules?
+12. **Progress:** are counters/units/totalAccuracy/phase/percent meaningful, using `null` instead of guessing unknown totals?
+13. **Polling:** do clients have interval hints, backoff/jitter, poll/deadline caps, and app-restart recovery?
+14. **Conditional GET:** do `ETag`/`304` and `Cache-Control` align with each other and auth scope?
+15. **Source consistency:** are live, snapshot, watermark, or materialized semantics defined precisely?
+16. **Time boundaries:** are inclusive `createdFrom`, exclusive `createdBefore`, and UTC/timezone rules explicit?
+17. **Dataset correctness:** are source versions, late events, deletes/tombstones, and cross-service joins handled?
+18. **Stable ordering:** are keyset comparators, tie-breakers, nullable sort fields, and scoped queries tested?
+19. **Worker claims:** do leases/heartbeats/fencing, duplicate deliveries, and per-attempt object keys block stale writes?
+20. **Checkpoints:** does stored progress match durably committed bytes/chunks without losing or repeating rows on restart?
+21. **Cancellation:** is request accepted separated from terminal cancelled, with completion races and cleanup tested?
+22. **Finalization:** is `succeeded` committed only after durable object upload and manifest/size/digest verification?
+23. **Partial failures:** do client download drops leave jobs intact, and are corrupt artifacts flagged/recovered?
+24. **Manifest:** are artifact ID, bytes, rowCount, digest, format, schema version, snapshot scope, and TTL clear?
+25. **Result availability:** do succeeded jobs provide authorized download endpoints without leaking internal storage keys?
+26. **Download mode:** was API proxy vs. presigned URL chosen intentionally for runtime, cost, revocation, and UX?
+27. **Signed URLs:** are TTL/method/object scope, log/referrer redaction, source authz, and revocation policies defined?
+28. **Cross-origin:** are bearer tokens prevented from forwarding to storage, with proper browser CORS/redirects?
+29. **HTTP bytes:** do Content-Type/Disposition/Length/Encoding and `HEAD`/`Range`/`If-Range`/`206`/`416` work if advertised?
+30. **Resume:** do clients check artifact ID/strong ETag, align offsets, and avoid appending `200` full responses?
+31. **Integrity:** is SHA-256 computed on exact selected-representation bytes, blocking import on mismatch?
+32. **CSV/NDJSON:** are encoding, delimiters/quotes/newlines/nulls, numeric precision, leading-zero IDs, and formula injection clear?
+33. **Privacy:** are tenant/object/field auth enforced at submit, worker read, monitor, and download with zero metadata leaks?
+34. **Retention:** are URL TTL, artifact expiry, and job/audit retention kept distinct, with cleanup and reconciliation monitored?
+35. **Error contract:** are HTTP submit/monitor/download errors separated from terminal job errors with stable Problem Details codes?
+36. **Webhooks/push:** if present, are signatures, dedup, out-of-order, reconnects, and GET status as source of truth handled?
+37. **Observability:** are job states, progress age, queue wait, error codes, orphan objects, download outcomes, and audits tracked?
+38. **SLOs/limits:** are submission latency, completion by size/tier, download availability, and storage/egress budgets defined?
+39. **Testing:** do tests cover provider CDC, concurrency, fault injection, snapshot completeness, checksums, Range/resume, and auth revocation?
+40. **Compatibility:** are job/format/status/error schemas, SDK generators, unknown enums, and version migrations tested?
+41. **Supportability:** do job IDs, request IDs, and error codes support debugging without exposing PII/secrets?
+42. **Release decision:** is sign-off backed by evidence of dataset correctness, security, and recovery rather than HTTP 2xx alone?
 
-## 38. Tài liệu tham khảo và kết luận
+## 38. References and Conclusion
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `202 Accepted`, `200/201/204/206/303`, `304`, `409/410/416`, Range/Content-Range, conditional requests, `Retry-After` và nguyên tắc an toàn/idempotency của methods.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): validators, private/no-store/no-cache, `Vary` và hành vi cache khi phản hồi chứa dữ liệu nhạy cảm.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): error objects `application/problem+json`, `type`/`status`/`title` và extension codes.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `429 Too Many Requests` và `428 Precondition Required`.
-- [RFC 6266 — Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266): metadata gợi ý tên tệp khi download và yêu cầu an toàn với filenames.
-- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288): mô tả liên kết HTTP theo quan hệ, hữu ích khi API trả monitor/download links.
-- [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): timestamps và offsets để biểu diễn các mốc created/started/completed/expires.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): mô tả request bodies, response statuses, schemas, binary content và security schemes.
-- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): validation schemas và kiểu nullable/union trong OAS 3.1.
-- [Chris Richardson — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox.html): dual-write, durable event publication và yêu cầu consumer idempotency.
-- [OWASP API Security Top 10 (2023)](https://owasp.org/API-Security/editions/2023/en/0x11-t10/): object-level authorization, unrestricted resource consumption, unsafe API consumption và bảo mật dữ liệu.
-- [OWASP CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection): rủi ro text được xử lý như formula trong spreadsheet khi xuất CSV.
-- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): resource authorization, secrets, input validation, error handling và logging.
-- [CloudEvents Specification](https://github.com/cloudevents/spec): một cách biểu diễn event metadata nếu dùng push notifications; không bắt buộc mọi webhook export phải theo CloudEvents.
-- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): đọc mở rộng về snapshots, concurrency, logs, durability, distributed failures và recovery.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `202 Accepted`, `200/201/204/206/303`, `304`, `409/410/416`, Range/Content-Range, conditional requests, `Retry-After`, and safe/idempotent method rules.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): validators, private/no-store/no-cache, `Vary`, and caching behavior for sensitive responses.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json` error objects, `type`/`status`/`title`, and extension codes.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `429 Too Many Requests` and `428 Precondition Required`.
+- [RFC 6266 — Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266): download filename metadata and safety requirements.
+- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288): HTTP link relations for monitor/download links.
+- [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): timestamps and offsets for created/started/completed/expires markers.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): request bodies, response statuses, schemas, binary content, and security schemes.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): validation schemas and nullable/union types in OAS 3.1.
+- [Chris Richardson — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox.html): dual writes, durable event publication, and consumer idempotency.
+- [OWASP API Security Top 10 (2023)](https://owasp.org/API-Security/editions/2023/en/0x11-t10/): object-level authorization, unrestricted resource consumption, unsafe API consumption, and data security.
+- [OWASP CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection): risks of text interpreted as formulas in spreadsheets.
+- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): resource authorization, secrets, input validation, error handling, and logging.
+- [CloudEvents Specification](https://github.com/cloudevents/spec): one option for representing event metadata in push notifications; not mandatory for export webhooks.
+- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): further reading on snapshots, concurrency, logs, durability, distributed failures, and recovery.
 
-**Điểm ghi nhớ:** Export dữ liệu dài không phải một `GET` chạy lâu hơn. Đó là **một giao thức có vòng đời**: `POST` tạo job bền và trả `202`, client theo dõi status/progress có ngữ nghĩa, worker tạo artifact theo scope và consistency được cam kết, `succeeded` chỉ khi file đã finalize và có manifest, sau đó client tải bytes theo quyền với cơ chế resume/integrity phù hợp. **Job success, file availability, quyền tải và một lần download thành công là bốn điều khác nhau.**
+**Key takeaway:** Long-running data exports are not simply slow `GET`s. They are **a lifecycle protocol**: `POST` creates a durable job returning `202`, clients poll meaningful status/progress, workers build artifacts under committed scope and consistency, `succeeded` occurs only after file finalization and manifest creation, and clients download bytes under authorization with proper resume and integrity checks. **Job success, file availability, download authorization, and a single successful download attempt are four distinct things.**
 
-Một bản thiết kế đáng tin phải trả lời được khi **POST response mất, worker bị giao việc trùng, snapshot không nhất quán, user yêu cầu hủy đúng lúc file hoàn thành, presigned URL hết hạn, download bị cắt giữa chừng hoặc quyền tenant bị thu hồi**. Không nên che những tình huống đó dưới một `status:"done"` hay “HTTP 200/202 vẫn xanh”. Hãy giữ rõ state machines, idempotency, security, consistency, artifact integrity, retry/retention và observability trong hợp đồng, rồi xác minh bằng consumer/provider tests, fault injection và đối soát dữ liệu thực.
+A reliable design answers what happens when **a POST response drops, workers receive duplicate deliveries, snapshots drift, users cancel right at finalization, presigned URLs expire, downloads break mid-stream, or tenant permissions are revoked**. Never hide those scenarios behind `"status": "done"` or green HTTP 200/202 metrics. Keep state machines, idempotency, security, consistency, artifact integrity, retry/retention, and observability explicit in the contract — and prove them with consumer/provider tests, fault injection, and real data reconciliation.

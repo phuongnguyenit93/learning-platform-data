@@ -1,133 +1,133 @@
-# Rà soát plugin cộng đồng hoặc plugin nội bộ trước nâng cấp
+# Reviewing Community or Internal Plugins Before Upgrading
 
-## 1. Vì sao phải rà soát plugin trước khi nâng cấp?
+## 1. Why Must Plugins Be Reviewed Before an Upgrade?
 
-Trong module **DEVOPS_BACKSTAGE**, người học xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Portal còn tích hợp plugin DevOps, danh tính và các hệ thống nội bộ. Vì vậy, nâng cấp Backstage không chỉ là thay version của core packages: một thay đổi có thể ảnh hưởng frontend extension, backend API, Catalog processing, permission, cấu hình, dữ liệu và quy trình tự phục vụ.
+In the **DEVOPS_BACKSTAGE** module, learners build a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. The portal also integrates DevOps plugins, identity, and internal systems. Therefore, upgrading Backstage is not just changing core package versions: a single change can impact frontend extensions, backend APIs, Catalog processing, permissions, configuration, data, and self-service workflows.
 
-Plugin cộng đồng có thể được duy trì bên ngoài nhóm Platform; plugin nội bộ có thể phụ thuộc API hoặc service riêng của tổ chức. Cả hai đều có thể ngừng tương thích khi Backstage thay đổi API, backend architecture, package exports hoặc config schema. Một plugin vẫn build được cũng có thể lỗi khi khởi động hoặc trả dữ liệu sai ở runtime.
+Community plugins may be maintained outside the Platform team; internal plugins may depend on organization-specific APIs or services. Both can lose compatibility when Backstage changes APIs, backend architecture, package exports, or config schemas. A plugin that still builds successfully can also fail at startup or return incorrect data at runtime.
 
-Trước khi nâng cấp, cần có quyết định dựa trên bằng chứng:
+Before upgrading, evidence-based decisions are required:
 
-1. Plugin nào đang được sử dụng và quan trọng tới đâu?
-2. Ai chịu trách nhiệm bảo trì plugin?
-3. Plugin có được duy trì, phát hành và hỗ trợ không?
-4. License và chuỗi cung ứng phần mềm có phù hợp không?
-5. Plugin tương thích với Backstage release mục tiêu không?
-6. Frontend/backend architecture có tương thích không?
-7. Config, permission, data contract và migration có thay đổi không?
-8. Có CVE hoặc rủi ro bảo mật nào chưa được xử lý không?
-9. Test nào chứng minh plugin hoạt động sau nâng cấp?
-10. Nếu lỗi, có thể rollback an toàn không?
+1. Which plugins are in use and how critical are they?
+2. Who is responsible for maintaining each plugin?
+3. Is the plugin actively maintained, released, and supported?
+4. Are the license and software supply chain acceptable?
+5. Is the plugin compatible with the target Backstage release?
+6. Are the frontend and backend architectures compatible?
+7. Have config, permissions, data contracts, or migrations changed?
+8. Are there unresolved CVEs or security risks?
+9. Which tests prove the plugin works after the upgrade?
+10. If something fails, can it be rolled back safely?
 
-Bài học này hướng dẫn cách lập inventory, đánh giá plugin cộng đồng và nội bộ, xây dựng compatibility matrix, kiểm tra release notes và dependency graph, thử nâng cấp trong môi trường cô lập, rồi ghi quyết định giữ, nâng cấp, thay thế hoặc loại bỏ plugin.
+This lesson covers how to inventory and evaluate community and internal plugins, build a compatibility matrix, inspect release notes and dependency graphs, test upgrades in an isolated environment, and record decisions to keep, upgrade, replace, or remove a plugin.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Lập danh mục plugin và xác định mức độ quan trọng.
-- Đánh giá sức khỏe dự án, maintainer, license và release cadence.
-- Rà soát dependency, peer dependency và API compatibility.
-- Phân biệt frontend plugin, backend plugin và integration service.
-- Đánh giá thay đổi config, permission, schema và data contract.
-- Kiểm tra CVE, provenance, SBOM và nguồn package.
-- Thiết kế test matrix và upgrade rehearsal.
-- Chọn chiến lược nâng cấp, thay thế hoặc tự duy trì plugin.
-- Xây dựng rollback plan và decision record.
-- Đưa ra kết luận có owner, bằng chứng và điều kiện chấp nhận.
+- Catalog plugins and determine their criticality levels.
+- Assess project health, maintainers, licenses, and release cadences.
+- Review dependencies, peer dependencies, and API compatibility.
+- Distinguish frontend plugins, backend plugins, and integration services.
+- Evaluate changes in config, permissions, schemas, and data contracts.
+- Inspect CVEs, provenance, SBOMs, and package sources.
+- Design a test matrix and upgrade rehearsal.
+- Choose strategies to upgrade, replace, or self-maintain a plugin.
+- Build a rollback plan and decision record.
+- Reach conclusions backed by an owner, evidence, and acceptance criteria.
 
-## 2. Phạm vi plugin cần rà soát
+## 2. Scope of Plugins to Review
 
-### 2.1. Plugin cộng đồng
+### 2.1. Community Plugins
 
-Plugin cộng đồng thường được phát triển công khai, có thể được phát hành qua package registry và có issue tracker/repository riêng. Lợi ích là có thể tái sử dụng công sức của cộng đồng và nhận các cải tiến chung. Rủi ro là lịch phát hành, khả năng phản hồi issue và mức hỗ trợ không nằm hoàn toàn trong quyền kiểm soát của tổ chức.
+Community plugins are usually developed in the open, published via public package registries, and maintain separate issue trackers and repositories. The benefit is reusing community effort and receiving shared improvements. The risk is that release schedules, issue responsiveness, and support levels are not fully within the organization's control.
 
-Cần kiểm tra:
+Verify:
 
-- Repository và package chính thức.
-- Maintainer hiện tại.
-- Release history và changelog.
+- Official repository and package name.
+- Current maintainers.
+- Release history and changelog.
 - Issue/PR backlog.
-- Compatibility statement.
+- Compatibility statements.
 - License.
 - Dependency tree.
 - Security advisories.
-- Quy trình deprecation.
-- Khả năng fork hoặc thay thế nếu dự án ngừng hoạt động.
+- Deprecation processes.
+- Feasibility of forking or replacing if the project becomes unmaintained.
 
-Số lượt tải hoặc số star không chứng minh plugin còn được bảo trì hay tương thích với Backstage release mục tiêu.
+Download counts or GitHub stars do not prove that a plugin is actively maintained or compatible with the target Backstage release.
 
-### 2.2. Plugin nội bộ
+### 2.2. Internal Plugins
 
-Plugin nội bộ có thể nằm trong monorepo Backstage hoặc repository riêng của tổ chức. Nhóm Platform kiểm soát roadmap và source code, nhưng trách nhiệm bảo trì phải được phân công rõ.
+Internal plugins may reside in the Backstage monorepo or in a separate organizational repository. The Platform team controls the roadmap and source code, yet maintenance ownership must be clearly assigned.
 
-Cần kiểm tra:
+Verify:
 
-- Business owner và technical owner.
-- Repository, build pipeline và package publishing.
-- API contract với hệ thống nội bộ.
-- Backstage API mà plugin sử dụng.
-- Team có đủ năng lực duy trì sau upgrade không.
-- Test coverage và staging environment.
-- Secret, service identity và permission.
-- Tài liệu vận hành và incident history.
-- Quy trình hỗ trợ khi owner rời nhóm.
+- Business owner and technical owner.
+- Repository, build pipeline, and package publishing.
+- API contracts with internal services.
+- Backstage APIs consumed by the plugin.
+- Whether the team has capacity to maintain it post-upgrade.
+- Test coverage and staging environment.
+- Secrets, service identities, and permissions.
+- Operational documentation and incident history.
+- Handover process if an owner leaves the team.
 
-Plugin nội bộ không tự động an toàn hơn plugin cộng đồng. Nó vẫn có thể dùng API đã deprecated, dependency dễ tổn thương hoặc quyền truy cập quá rộng.
+An internal plugin is not automatically safer than a community plugin. It can still rely on deprecated APIs, vulnerable dependencies, or overly broad permissions.
 
-### 2.3. Các thành phần cần xem xét
+### 2.3. Components to Inspect
 
-| Thành phần | Ví dụ | Rủi ro khi nâng cấp |
+| Component | Examples | Upgrade Risks |
 |---|---|---|
-| Frontend plugin | Catalog card, CI status tab | Extension/API/UI incompatibility |
-| Backend plugin | Git integration, deployment API | Backend architecture, service API, route |
-| Full-stack plugin | Kubernetes, Scaffolder integration | Contract frontend/backend không khớp |
-| Custom action | Scaffolder action nội bộ | Input/output schema, authorization |
-| Catalog processor/provider | Đồng bộ entity | Entity schema, ingestion behavior |
+| Frontend plugin | Catalog card, CI status tab | Extension/API/UI incompatibilities |
+| Backend plugin | Git integration, deployment API | Backend architecture, service APIs, routes |
+| Full-stack plugin | Kubernetes, Scaffolder integration | Frontend/backend contract mismatch |
+| Custom action | Internal Scaffolder action | Input/output schemas, authorization |
+| Catalog processor/provider | Entity synchronization | Entity schemas, ingestion behavior |
 | TechDocs integration | Generator/publisher | Build runtime, storage, config |
-| Shared library | UI component, API client | Peer dependency và duplicate package |
-| Proxy/integration | Gọi hệ thống ngoài | Endpoint, credential, TLS, network |
+| Shared library | UI components, API clients | Peer dependencies and duplicate packages |
+| Proxy/integration | Calls to external systems | Endpoints, credentials, TLS, network |
 
-Không chỉ kiểm tra package có tên plugin. Cần rà soát tất cả package phụ trợ, custom action, processor, provider, shared library và cấu hình liên quan.
+Do not inspect only packages named as plugins. Review all supporting packages, custom actions, processors, providers, shared libraries, and related configuration.
 
-## 3. Lập inventory và xác định criticality
+## 3. Creating an Inventory and Determining Criticality
 
-### 3.1. Thu thập inventory
+### 3.1. Gathering the Inventory
 
-Tạo danh sách từ package manifests, lockfile, app registration và backend registration. Đối chiếu với plugin thực sự được sử dụng ở production; package tồn tại trong repository chưa chắc đã được mount hoặc có người dùng.
+Compile the list from package manifests, lockfiles, app registration, and backend registration. Cross-check against plugins actually active in production; a package present in the repository is not necessarily mounted or actively used.
 
-Inventory nên có:
+The inventory should include:
 
 - Plugin/package name.
-- Version hiện tại.
-- Nguồn: community, vendor hoặc internal.
+- Current version.
+- Source: community, vendor, or internal.
 - Repository/registry.
 - Frontend/backend/both.
 - Owner.
-- Capability được cung cấp.
-- Entity kind hoặc workflow liên quan.
-- Downstream dependency.
-- Config keys và secrets.
-- Permission scope.
+- Capability provided.
+- Related entity kinds or workflows.
+- Downstream dependencies.
+- Config keys and secrets.
+- Permission scopes.
 - Criticality.
 - Test coverage.
 - Last successful upgrade.
 - Planned target version.
 
-### 3.2. Phân loại criticality
+### 3.2. Classifying Criticality
 
-Có thể dùng bốn mức:
+Four tiers can be used:
 
-| Mức | Ý nghĩa | Ví dụ |
+| Level | Meaning | Examples |
 |---|---|---|
-| Critical | Portal hoặc workflow trọng yếu không thể vận hành nếu plugin lỗi | Identity/auth, catalog core path, provisioning action |
-| High | Nhiều team phụ thuộc, có ảnh hưởng lớn tới developer workflow | Kubernetes, CI/CD, Scaffolder publish |
-| Medium | Có workaround nhưng làm giảm hiệu quả | Dashboard, repository metadata card |
-| Low | Ít người dùng, không ảnh hưởng luồng chính | Plugin thử nghiệm hoặc tiện ích phụ |
+| Critical | Portal or core workflows cannot operate if the plugin fails | Identity/auth, catalog core path, provisioning actions |
+| High | Many teams depend on it; major impact on developer workflows | Kubernetes, CI/CD, Scaffolder publish |
+| Medium | Workaround exists, though efficiency drops | Dashboards, repository metadata cards |
+| Low | Few users; does not affect primary flows | Experimental plugins or minor utilities |
 
-Criticality nên dựa trên impact, số consumer, mức phụ thuộc và khả năng workaround, không chỉ dựa trên tên plugin.
+Criticality should be based on impact, consumer count, dependency depth, and workaround availability—not just the plugin name.
 
-### 3.3. Dependency map
+### 3.3. Dependency Map
 
-Vẽ quan hệ giữa plugin và hệ thống:
+Map relationships between plugins and systems:
 
 ~~~mermaid
 flowchart TD
@@ -145,100 +145,100 @@ flowchart TD
     Portal --> CIPlugin
 ~~~
 
-Dependency map giúp xác định blast radius. Ví dụ thay đổi identity API có thể ảnh hưởng nhiều plugin dù chỉ một package được nâng cấp.
+A dependency map helps determine blast radius. For example, an identity API change can impact multiple plugins even if only one package is upgraded.
 
-### 3.4. Xác định blast radius
+### 3.4. Determining Blast Radius
 
-Với mỗi plugin, hỏi:
+For each plugin, ask:
 
-- Plugin có chạy trong mọi request portal không?
-- Plugin có xử lý entity ingestion không?
-- Plugin có tạo repository hoặc provision resource không?
-- Plugin có quyền đọc secret hoặc workload metadata không?
-- Plugin có thay đổi dữ liệu hoặc gọi API có side effect không?
-- Nếu plugin lỗi, portal còn khởi động không?
-- Có thể disable plugin độc lập không?
-- Có fallback hoặc manual workaround không?
+- Does the plugin execute on every portal request?
+- Does the plugin handle entity ingestion?
+- Does the plugin create repositories or provision resources?
+- Does the plugin have access to read secrets or workload metadata?
+- Does the plugin mutate data or call APIs with side effects?
+- If the plugin fails, can the portal still boot?
+- Can the plugin be disabled independently?
+- Is there a fallback or manual workaround?
 
-Plugin thực hiện side effect cần kiểm tra kỹ hơn plugin chỉ hiển thị dữ liệu.
+Plugins with side effects require deeper verification than read-only display plugins.
 
-## 4. Đánh giá sức khỏe plugin cộng đồng
+## 4. Evaluating Community Plugin Health
 
-### 4.1. Maintainer và ownership
+### 4.1. Maintainers and Ownership
 
-Kiểm tra:
+Check:
 
-- Maintainer chính có hoạt động không.
-- Có nhiều maintainer đủ quyền review/release không.
-- Issue/PR có phản hồi đều không.
-- Có quy trình triage security issue không.
-- Có roadmap hoặc release notes không.
-- Có bus factor quá thấp không.
-- Có hướng dẫn đóng góp và support channel không.
+- Whether primary maintainers are active.
+- Whether multiple maintainers have review and release permissions.
+- Whether issues and PRs receive regular responses.
+- Whether a security issue triage process exists.
+- Whether a roadmap or release notes are published.
+- Whether the bus factor is dangerously low.
+- Whether contribution guidelines and support channels exist.
 
-Không dùng một chỉ số duy nhất như last commit để đánh giá. Một dự án ổn định có thể ít commit vì ít thay đổi; nhưng thiếu phản hồi security hoặc không có release tương thích vẫn là rủi ro.
+Do not rely on a single metric such as last commit date. A stable project may have few commits due to low churn; however, lack of security responsiveness or compatible releases remains a risk.
 
-### 4.2. Release cadence và compatibility
+### 4.2. Release Cadence and Compatibility
 
-Xem:
+Review:
 
-- Lần phát hành gần nhất.
-- Tần suất release.
+- Latest release date.
+- Release frequency.
 - Version support policy.
-- Backstage release range được hỗ trợ.
-- Changelog có nêu breaking changes không.
-- Có migration guide không.
-- Có patch release cho bug/security không.
-- Có package build từ source tương ứng tag không.
+- Supported Backstage release range.
+- Whether changelogs highlight breaking changes.
+- Whether migration guides are provided.
+- Whether patch releases exist for bugs and security fixes.
+- Whether packages are built from source matching release tags.
 
-Một plugin mới phát hành hôm qua chưa chắc tương thích với Backstage release mới nhất. Cần xác minh bằng peer dependency, code và test.
+A plugin released yesterday is not guaranteed to be compatible with the latest Backstage release. Verify via peer dependencies, source code, and tests.
 
-### 4.3. Issue và pull request
+### 4.3. Issues and Pull Requests
 
-Phân tích backlog:
+Analyze the backlog:
 
-- Issue liên quan version mục tiêu.
-- Bug runtime và regression.
-- Security issue.
-- Breaking API change.
-- PR sửa compatibility đã được merge hay chưa.
-- PR tồn đọng có phải bản vá bắt buộc không.
-- Có workaround chính thức không.
+- Issues related to the target version.
+- Runtime bugs and regressions.
+- Security issues.
+- Breaking API changes.
+- Whether compatibility-fix PRs have been merged.
+- Whether open PRs represent mandatory patches.
+- Whether official workarounds exist.
 
-Nếu plugin có nhiều issue mở nhưng maintainer triage tốt, đó có thể là dự án khỏe. Ngược lại, ít issue nhưng không ai phản hồi cũng là tín hiệu rủi ro.
+If a plugin has many open issues yet maintainers actively triage them, it may still be healthy. Conversely, few issues with zero responses is a warning sign.
 
-### 4.4. License và quyền sử dụng
+### 4.4. License and Usage Rights
 
-Xác minh:
+Verify:
 
-- License của package chính.
-- License của dependency kéo theo.
-- Nghĩa vụ attribution/notice.
-- Điều kiện phân phối binary/source.
-- Quyền sửa đổi và fork.
-- Tương thích với policy pháp lý của tổ chức.
+- License of the primary package.
+- Licenses of transitive dependencies.
+- Attribution and notice obligations.
+- Binary/source distribution conditions.
+- Rights to modify and fork.
+- Compatibility with organizational legal policies.
 
-Không suy ra license chỉ từ README hoặc tên package. Đọc LICENSE file và kiểm tra dependency license theo quy trình của tổ chức. Trường hợp license không rõ hoặc có điều khoản không phù hợp cần chuyển Legal/OSS governance review.
+Do not infer the license solely from a README or package name. Read the `LICENSE` file and inspect dependency licenses per organizational procedures. If a license is unclear or contains incompatible terms, escalate to Legal/OSS governance review.
 
-### 4.5. Bus factor và kế hoạch dự phòng
+### 4.5. Bus Factor and Contingency Planning
 
-Nếu chỉ một maintainer biết cách phát hành, dự án có bus factor thấp. Có thể giảm rủi ro bằng:
+If only one maintainer knows how to publish releases, the project has a low bus factor. Mitigate this risk via:
 
-- Internal fork có owner.
-- Pin version và mirror artifact.
-- Tài liệu build/release.
+- An internal fork with a designated owner.
+- Version pinning and artifact mirroring.
+- Build and release documentation.
 - Contract tests.
-- Patch queue được theo dõi.
-- Phương án thay thế.
-- Hợp đồng hỗ trợ nếu cần.
+- A tracked patch queue.
+- Alternative replacements.
+- Commercial support contracts if needed.
 
-Fork tạo thêm trách nhiệm bảo trì; không xem fork là cách loại bỏ rủi ro miễn phí.
+Forking introduces ongoing maintenance responsibility; never treat forking as a zero-cost risk removal.
 
-## 5. Đánh giá plugin nội bộ
+## 5. Evaluating Internal Plugins
 
-### 5.1. Ownership rõ ràng
+### 5.1. Clear Ownership
 
-Mỗi plugin nội bộ cần:
+Every internal plugin requires:
 
 - Product owner.
 - Technical maintainer.
@@ -249,14 +249,14 @@ Mỗi plugin nội bộ cần:
 - Dependency owner.
 - Security contact.
 
-Nếu không có người chịu trách nhiệm, plugin không nên được coi là production-ready chỉ vì code đang chạy.
+Without accountable owners, a plugin should not be considered production-ready merely because its code currently runs.
 
-### 5.2. Source và build reproducibility
+### 5.2. Source and Build Reproducibility
 
-Kiểm tra:
+Verify:
 
-- Source repository được quản lý.
-- Branch protection và code review.
+- Managed source repository.
+- Branch protection and code review.
 - CI pipeline.
 - Lockfile.
 - Build artifact provenance.
@@ -264,96 +264,96 @@ Kiểm tra:
 - SBOM.
 - Test results.
 - Release notes.
-- Artifact registry và retention.
+- Artifact registry and retention.
 
-Có thể build lại cùng source revision và dependency lock để xác minh kết quả tái lập. Nếu build không reproducible, cần biết nguồn khác biệt trước khi upgrade.
+You should be able to rebuild from the same source revision and dependency lock and verify reproducible output. If builds are not reproducible, identify the source of variance before upgrading.
 
-### 5.3. Internal API contract
+### 5.3. Internal API Contracts
 
-Plugin nội bộ thường gọi service riêng. Rà soát:
+Internal plugins typically call internal services. Review:
 
-- Endpoint và API version.
-- Request/response schema.
-- Timeout/retry.
-- Authentication/authorization.
-- Rate limit.
+- Endpoints and API versions.
+- Request/response schemas.
+- Timeouts and retries.
+- Authentication and authorization.
+- Rate limits.
 - Idempotency.
 - Error semantics.
 - Data classification.
-- Deprecation window.
+- Deprecation windows.
 - Consumer compatibility.
 
-Nâng plugin có thể đồng thời thay API client hoặc contract. Nếu backend service cũng đang upgrade, tách thay đổi để biết bên nào gây regression.
+Upgrading a plugin may simultaneously alter API clients or contracts. If the backend service is also upgrading, separate the changes so you know which side caused any regression.
 
 ### 5.4. Testability
 
-Plugin cần tối thiểu:
+At minimum, a plugin needs:
 
-- Unit tests cho business logic.
-- Contract tests cho downstream API.
-- Integration tests cho Backstage API.
+- Unit tests for business logic.
+- Contract tests for downstream APIs.
+- Integration tests for Backstage APIs.
 - Permission tests.
 - Config schema tests.
-- Frontend component/route tests nếu có UI.
-- Smoke test trong app thật.
-- Negative tests cho unauthorized/invalid input.
+- Frontend component/route tests if it has a UI.
+- Smoke tests in a real app.
+- Negative tests for unauthorized or invalid inputs.
 
-Test snapshot UI đơn lẻ không chứng minh plugin backend và downstream integration hoạt động.
+UI snapshot tests alone do not prove that the backend plugin and downstream integrations work.
 
-## 6. Tương thích với Backstage release mục tiêu
+## 6. Compatibility with the Target Backstage Release
 
-### 6.1. Xác định release target
+### 6.1. Defining the Target Release
 
-Ghi lại:
+Record:
 
 - Backstage app baseline.
-- Target release hoặc package set.
+- Target release or package set.
 - Node.js version.
-- Package manager/version.
-- Frontend framework/toolchain theo app.
+- Package manager and version.
+- Frontend framework/toolchain per the app.
 - Backend architecture.
 - Catalog/Scaffolder/TechDocs package versions.
 - Plugin versions.
 - Lockfile.
 
-Backstage packages có thể được phát hành độc lập theo release line. Không giả định tất cả package có cùng version number hoặc mọi package đều phải giống nhau.
+Backstage packages can be released independently along a release line. Do not assume all packages share the exact same version number or must match numerically.
 
-### 6.2. Peer dependencies và package compatibility
+### 6.2. Peer Dependencies and Package Compatibility
 
-Đọc package metadata để xem plugin yêu cầu phiên bản nào của:
+Inspect package metadata to see which versions the plugin requires for:
 
-- @backstage/core-plugin-api.
-- @backstage/catalog-model.
-- @backstage/plugin-catalog-react.
-- @backstage/backend-plugin-api.
-- @backstage/frontend-plugin-api hoặc extension APIs liên quan.
+- `@backstage/core-plugin-api`.
+- `@backstage/catalog-model`.
+- `@backstage/plugin-catalog-react`.
+- `@backstage/backend-plugin-api`.
+- `@backstage/frontend-plugin-api` or related extension APIs.
 - Scaffolder/TechDocs API packages.
 - Shared UI packages.
 
-Danh sách cụ thể phụ thuộc plugin. Chỉ kiểm tra package thực sự được khai báo trong dependencies/peerDependencies của plugin.
+The exact list depends on the plugin. Only inspect packages actually declared in the plugin's `dependencies` or `peerDependencies`.
 
-### 6.3. Compatibility matrix
+### 6.3. Compatibility Matrix
 
-Tạo ma trận:
+Build a matrix:
 
-| Thành phần | Version hiện tại | Version mục tiêu | Compatibility evidence | Trạng thái |
+| Component | Current Version | Target Version | Compatibility Evidence | Status |
 |---|---|---|---|---|
-| Backstage app |  |  | Release notes / build |  |
-| Frontend plugin |  |  | Peer deps / API |  |
-| Backend plugin |  |  | Backend API / startup |  |
-| Shared library |  |  | Peer deps / typecheck |  |
-| Custom action |  |  | Scaffolder contract |  |
-| Catalog provider |  |  | Entity processing test |  |
-| TechDocs integration |  |  | Build/publish test |  |
-| Node/package manager |  |  | Engine support |  |
+| Backstage app | | | Release notes / build | |
+| Frontend plugin | | | Peer deps / API | |
+| Backend plugin | | | Backend API / startup | |
+| Shared library | | | Peer deps / typecheck | |
+| Custom action | | | Scaffolder contract | |
+| Catalog provider | | | Entity processing test | |
+| TechDocs integration | | | Build/publish test | |
+| Node/package manager | | | Engine support | |
 
-Trạng thái nên dùng: PASS, FAIL, UNKNOWN hoặc NOT_APPLICABLE. UNKNOWN không phải PASS; cần có owner và bước xác minh.
+Use statuses: `PASS`, `FAIL`, `UNKNOWN`, or `NOT_APPLICABLE`. `UNKNOWN` is not `PASS`; it requires an owner and verification steps.
 
-### 6.4. Kiểm tra duplicate package
+### 6.4. Checking for Duplicate Packages
 
-Nhiều version của shared Backstage package có thể gây type identity mismatch, bundle tăng hoặc context/API không đồng nhất.
+Multiple versions of shared Backstage packages can cause type identity mismatches, bloated bundles, or inconsistent contexts/APIs.
 
-Dùng package manager để kiểm tra dependency tree. Với Yarn:
+Use the package manager to inspect the dependency tree. With Yarn:
 
 ~~~bash
 yarn why @backstage/core-plugin-api
@@ -361,438 +361,438 @@ yarn why @backstage/backend-plugin-api
 yarn why @backstage/catalog-model
 ~~~
 
-Có thể dùng lệnh kiểm tra version do Backstage CLI của release hiện tại cung cấp. Kiểm tra help của CLI trước khi dùng; command có thể khác theo phiên bản.
+You can use version-checking commands provided by the current release's Backstage CLI. Check CLI help before running; commands may vary across versions.
 
-Không xóa lockfile hoặc chạy dedupe hàng loạt chỉ để làm mất warning. Phân tích package path, peer dependency và compatibility trước khi thay đổi.
+Do not delete the lockfile or run blanket deduplication just to silence warnings. Analyze package paths, peer dependencies, and compatibility before making changes.
 
-## 7. Kiểm tra frontend plugin
+## 7. Reviewing Frontend Plugins
 
-### 7.1. Extension API
+### 7.1. Extension APIs
 
-Frontend plugin có thể sử dụng route, entity page extension, sidebar item, API ref và component extension. Backstage có thể thay đổi cách khai báo extension giữa các release.
+Frontend plugins may use routes, entity page extensions, sidebar items, API refs, and component extensions. Backstage may change how extensions are declared between releases.
 
-Rà soát:
+Review:
 
-- Import path còn tồn tại không.
-- Plugin exports còn tương thích không.
-- Extension point được hỗ trợ không.
-- Route binding đúng không.
-- Entity page tab có đúng kind không.
-- API ref và context có đúng type không.
-- UI component package có peer dependency phù hợp không.
-- Permission integration còn hoạt động không.
+- Whether import paths still exist.
+- Whether plugin exports remain compatible.
+- Whether extension points are supported.
+- Whether route bindings are correct.
+- Whether entity page tabs target the right entity kinds.
+- Whether API refs and contexts have matching types.
+- Whether UI component packages have compatible peer dependencies.
+- Whether permission integration still works.
 
-### 7.2. Build và runtime
+### 7.2. Build and Runtime
 
-Kiểm tra:
+Verify:
 
 - TypeScript typecheck.
-- Lint.
+- Linting.
 - Unit tests.
 - Frontend production build.
-- Browser console.
+- Browser console errors.
 - Route navigation.
-- Loading/error/empty states.
-- Accessibility cơ bản.
-- API request và response handling.
+- Loading, error, and empty states.
+- Basic accessibility.
+- API request and response handling.
 
-Build thành công chỉ chứng minh compile/build pass; cần smoke test trên portal đã chạy.
+A passing build only proves compilation/bundling succeeds; smoke test against a running portal.
 
-### 7.3. API contract với backend
+### 7.3. Backend API Contracts
 
-Nếu frontend plugin gọi backend plugin:
+If the frontend plugin calls a backend plugin:
 
-- Path có thay đổi không.
-- Request/response schema có thay đổi không.
-- Error code semantics có đổi không.
-- Auth header/session propagation có đổi không.
-- Pagination/filter behavior có đổi không.
-- Timeout/retry có đổi không.
+- Have paths changed?
+- Have request/response schemas changed?
+- Have error code semantics changed?
+- Has auth header or session propagation changed?
+- Has pagination/filtering behavior changed?
+- Have timeouts or retries changed?
 
-Frontend và backend nên được nâng theo cặp tương thích. Nếu release yêu cầu deploy đồng thời, ghi rõ thứ tự và thời gian mixed-version được hỗ trợ.
+Frontend and backend should be upgraded in compatible pairs. If a release requires synchronized deployment, document the ordering and supported mixed-version window.
 
-## 8. Kiểm tra backend plugin và kiến trúc backend
+## 8. Reviewing Backend Plugins and Backend Architecture
 
-### 8.1. Backend architecture
+### 8.1. Backend Architecture
 
-Backstage có các cách tổ chức backend plugin theo kiến trúc cũ và backend system mới. Plugin có thể cung cấp package/entry point khác nhau tùy kiến trúc.
+Backstage supports organizing backend plugins under the legacy architecture or the new backend system. Plugins may expose different packages or entry points depending on the architecture.
 
-Rà soát:
+Review:
 
-- Backend app hiện đang dùng architecture nào.
-- Plugin có hỗ trợ architecture đó không.
-- Có migration guide không.
-- Service API cần thiết có sẵn không.
-- Plugin có đăng ký route/feature đúng cách không.
-- Config schema có thay đổi không.
-- Startup order hoặc dependency injection có đổi không.
+- Which architecture the backend app currently uses.
+- Whether the plugin supports that architecture.
+- Whether a migration guide exists.
+- Whether required service APIs are available.
+- Whether the plugin registers routes/features properly.
+- Whether the config schema has changed.
+- Whether startup ordering or dependency injection changed.
 
-Không trộn code đăng ký từ hai architecture trong cùng một app mà không có adapter hoặc migration plan rõ ràng.
+Do not mix registration patterns from both architectures in the same app without an explicit adapter or migration plan.
 
-### 8.2. Router và service API
+### 8.2. Routers and Service APIs
 
-Kiểm tra:
+Check:
 
-- Route mount path.
+- Route mount paths.
 - Auth middleware.
 - Permission checks.
 - Database/service dependencies.
-- Logger/metrics/tracing service.
-- Discovery/config service.
+- Logger, metrics, and tracing services.
+- Discovery and config services.
 - Lifecycle hooks.
 - Shutdown behavior.
 
-Nếu plugin dùng API đã deprecated, lên kế hoạch migrate trước khi API bị loại bỏ. Không bỏ qua warning chỉ vì build vẫn thành công.
+If a plugin uses deprecated APIs, schedule migration before those APIs are removed. Do not ignore warnings just because the build passes.
 
-### 8.3. Runtime verification
+### 8.3. Runtime Verification
 
-Sau upgrade, kiểm tra:
+Post-upgrade, verify:
 
-- Backend startup hoàn tất.
-- Plugin startup record có mặt.
-- Route trả đúng status.
-- Health check không bị suy giảm.
-- External endpoint có thể truy cập.
-- Token/service identity hợp lệ.
-- Log không chứa secret.
-- Permission test đạt.
+- Backend startup completes cleanly.
+- Plugin startup records are present.
+- Routes return expected status codes.
+- Health checks show no degradation.
+- External endpoints are reachable.
+- Tokens and service identities are valid.
+- Logs do not leak secrets.
+- Permission tests pass.
 
-Một backend process chạy không chứng minh plugin được khởi tạo đúng.
+A running backend process alone does not prove every plugin initialized properly.
 
-## 9. Rà soát cấu hình trước upgrade
+## 9. Reviewing Configuration Before Upgrading
 
-### 9.1. Config schema
+### 9.1. Config Schemas
 
-Đọc config schema của plugin version mới. So sánh:
+Read the config schema of the new plugin version. Compare:
 
-- Key được thêm/bỏ/đổi tên.
-- Required field.
-- Default value.
-- Type thay đổi.
-- Secret reference.
-- URL/path format.
-- Environment overlay.
-- Deprecated field.
-- Behavior khi field thiếu.
+- Added, removed, or renamed keys.
+- Required fields.
+- Default values.
+- Type changes.
+- Secret references.
+- URL/path formats.
+- Environment overlays.
+- Deprecated fields.
+- Behavior when fields are omitted.
 
-Config cũ có thể parse được nhưng default mới làm thay đổi hành vi. Kiểm tra cả semantic change, không chỉ YAML syntax.
+Legacy configuration may parse cleanly while new defaults alter runtime behavior. Inspect semantic changes, not just YAML syntax.
 
-### 9.2. Config migration
+### 9.2. Config Migration
 
-Tạo bảng mapping:
+Create a mapping table:
 
-| Config cũ | Config mới | Thay đổi | Migration action | Owner |
+| Old Config | New Config | Change | Migration Action | Owner |
 |---|---|---|---|---|
-|  |  |  |  |  |
+| | | | | |
 
-Nếu key bị loại bỏ, xác định replacement và thời điểm phải xóa. Nếu config mới cần secret, cập nhật secret store và runtime injection trước khi deploy.
+If a key is removed, identify its replacement and removal deadline. If new config requires a secret, provision it in the secret store and verify runtime injection prior to deployment.
 
-### 9.3. Không đưa secret vào diff
+### 9.3. Keep Secrets Out of Diffs
 
-Khi review config:
+When reviewing config:
 
-- Chỉ review secret reference/name.
-- Không copy giá trị secret vào PR.
-- Không in config đầy đủ ra CI log.
-- Không attach HAR hoặc debug dump chứa token.
-- Kiểm tra secret scanner.
-- Xác minh rotation nếu token scope thay đổi.
+- Review secret references/names only.
+- Never copy secret values into PRs.
+- Never print full resolved configs in CI logs.
+- Never attach HAR files or debug dumps containing tokens.
+- Run secret scanners.
+- Verify credential rotation if token scopes changed.
 
-## 10. Rà soát permission và identity
+## 10. Reviewing Permissions and Identity
 
-### 10.1. Permission model
+### 10.1. Permission Model
 
-Plugin có thể dùng Backstage permission framework hoặc tự gọi downstream authorization. Kiểm tra:
+A plugin may use the Backstage permission framework or call downstream authorization directly. Check:
 
-- Permission name/ref có thay đổi không.
-- Resource type có đổi không.
-- Policy evaluator có được gọi không.
-- Frontend hide/show có tương ứng backend enforcement không.
-- Default behavior khi policy chưa cấu hình.
-- Deny-by-default và error handling.
+- Whether permission names or refs changed.
+- Whether resource types changed.
+- Whether policy evaluators are invoked.
+- Whether frontend hide/show aligns with backend enforcement.
+- Default behavior when no policy is configured.
+- Deny-by-default behavior and error handling.
 - Audit events.
 
-Ẩn button ở frontend không thay thế kiểm tra quyền trong backend.
+Hiding a button in the frontend never replaces backend permission enforcement.
 
-### 10.2. Identity mapping
+### 10.2. Identity Mapping
 
-Nếu upgrade ảnh hưởng identity API:
+If the upgrade affects identity APIs:
 
 - User entity mapping.
 - Group membership.
-- Ownership relation.
+- Ownership relations.
 - Token claims.
 - Service identity.
 - Session behavior.
-- Permission cache.
-- Logout/session invalidation.
+- Permission caching.
+- Logout and session invalidation.
 
-Một thay đổi group mapping có thể làm người dùng mất quyền hoặc nhìn thấy dữ liệu không thuộc phạm vi.
+A group mapping change can lock users out or expose data outside their scope.
 
-### 10.3. Negative tests
+### 10.3. Negative Tests
 
-Bên cạnh test user hợp lệ, kiểm tra:
+Alongside valid user tests, test:
 
-- User không thuộc team.
-- User đã bị remove khỏi group.
-- Token hết hạn.
-- Token sai audience.
-- User không có quyền action.
-- Resource ở namespace khác.
-- Anonymous/unauthenticated request.
+- Users outside the authorized team.
+- Users removed from a group.
+- Expired tokens.
+- Wrong-audience tokens.
+- Users lacking action permissions.
+- Resources in another namespace.
+- Anonymous/unauthenticated requests.
 
-Kết quả mong đợi phải là deny an toàn, không lộ dữ liệu hoặc thông tin nội bộ.
+Expected behavior must be a safe denial without leaking data or internal details.
 
-## 11. Data contract, Catalog và migration
+## 11. Data Contracts, Catalog, and Migrations
 
-### 11.1. Catalog entity schema
+### 11.1. Catalog Entity Schemas
 
-Kiểm tra plugin có đọc/ghi:
+Check whether the plugin reads or writes:
 
-- Kind.
-- Namespace.
-- Entity reference.
-- Annotation.
-- Label.
-- Relation.
+- Kinds.
+- Namespaces.
+- Entity references.
+- Annotations.
+- Labels.
+- Relations.
 - Processor metadata.
-- Location reference.
+- Location references.
 
-Một plugin update có thể yêu cầu annotation mới hoặc thay đổi cách resolve entity. Cần kiểm tra cả entity cũ và entity mới.
+A plugin update may require new annotations or change how entities are resolved. Test against both legacy and updated entities.
 
-### 11.2. Catalog processor/provider
+### 11.2. Catalog Processors and Providers
 
-Nếu nâng catalog provider hoặc processor:
+When upgrading a catalog processor or provider:
 
 - Ingestion behavior.
-- Refresh interval.
+- Refresh intervals.
 - Error handling.
-- Entity deletion/orphan behavior.
+- Entity deletion and orphan behavior.
 - Duplicate entity resolution.
 - Ownership mapping.
-- Rate limit.
-- Permission/source trust.
-- Processor order/dependency.
+- Rate limits.
+- Permissions and source trust.
+- Processor ordering and dependencies.
 
-Chạy thử trên catalog fixture hoặc môi trường staging. Không dùng production catalog làm nơi thử migration schema chưa được kiểm chứng.
+Test on catalog fixtures or in staging. Never use the production catalog as a proving ground for unverified schema migrations.
 
-### 11.3. Database migration
+### 11.3. Database Migrations
 
-Backend plugin có thể dùng database riêng hoặc schema chung. Kiểm tra:
+Backend plugins may use dedicated databases or shared schemas. Check:
 
 - Migration files.
-- Migration order.
+- Migration ordering.
 - Backward compatibility.
-- Data backfill.
-- Locking/downtime.
+- Data backfills.
+- Locking and downtime.
 - Rollback support.
 - Backup/PITR.
 - Mixed-version access.
 
-Migration destructive cần quy trình riêng. Có thể dùng expand-contract: thêm schema tương thích, deploy code mới, backfill, chuyển read/write, rồi contract trong release sau.
+Destructive migrations require dedicated procedures. Consider expand-contract: add a compatible schema, deploy new code, backfill, switch reads/writes, and contract in a subsequent release.
 
-### 11.4. Event và API contract
+### 11.4. Event and API Contracts
 
-Nếu plugin phát event hoặc gọi API nội bộ:
+If a plugin emits events or calls internal APIs:
 
-- Version event schema.
+- Event schema versioning.
 - Consumer compatibility.
 - Required/optional fields.
 - Error semantics.
 - Idempotency.
 - Retry behavior.
-- Webhook signature.
+- Webhook signatures.
 - Rate limits.
-- Deprecation window.
+- Deprecation windows.
 
-Không giả định nâng plugin và downstream service cùng lúc là an toàn nếu consumer/producer có thể chạy version khác nhau.
+Do not assume upgrading the plugin and downstream service simultaneously is safe if producers and consumers can run different versions.
 
-## 12. Security và supply chain review
+## 12. Security and Supply Chain Review
 
-### 12.1. Package provenance
+### 12.1. Package Provenance
 
-Xác minh:
+Verify:
 
-- Package lấy từ registry được phê duyệt.
-- Repository/source mapping hợp lý.
-- Version và integrity hash.
-- Maintainer/publisher identity.
-- Build provenance nếu có.
-- Signature/attestation theo policy.
-- SBOM.
-- Dependency lock.
+- Packages come from approved registries.
+- Repository/source mappings are legitimate.
+- Versions and integrity hashes match.
+- Maintainer/publisher identities are trustworthy.
+- Build provenance where available.
+- Signatures/attestations per policy.
+- SBOMs.
+- Dependency lockfiles.
 
-Cẩn trọng với package typosquatting hoặc package name gần giống plugin chính thức. Không cài package chỉ dựa vào kết quả tìm kiếm hoặc tên hiển thị.
+Watch out for typosquatting or package names resembling official plugins. Never install a package based solely on search results or display names.
 
-### 12.2. Vulnerability review
+### 12.2. Vulnerability Review
 
-Kiểm tra:
+Check:
 
-- Direct dependency CVE.
-- Transitive dependency CVE.
-- Severity và exploitability.
+- Direct dependency CVEs.
+- Transitive dependency CVEs.
+- Severity and exploitability.
 - Runtime reachability.
-- Fix version.
-- Workaround.
-- Exposure của backend endpoint.
-- Security advisory của plugin/project.
+- Fixed versions.
+- Workarounds.
+- Exposure of backend endpoints.
+- Project/plugin security advisories.
 
-Không đánh giá CVE chỉ bằng CVSS. Xem plugin có dùng code path dễ tổn thương và service có exposed hay không. Tuy nhiên, critical vulnerability không được bỏ qua chỉ vì chưa thấy exploit.
+Do not assess CVEs by CVSS score alone. Check whether the plugin executes the vulnerable code path and whether the service is exposed. However, never ignore critical vulnerabilities simply because no public exploit is known.
 
-### 12.3. Permissions và secrets
+### 12.3. Permissions and Secrets
 
-Plugin cần quyền tối thiểu:
+Plugins require least privilege:
 
-- Git read thay vì write nếu chỉ hiển thị source.
-- Kubernetes read-only theo namespace nếu chỉ quan sát.
-- CI status read nếu chỉ xem pipeline.
-- Scaffolder publish credential chỉ cấp cho action cần tạo repository.
-- Secret không nằm trong frontend bundle.
-- Token có expiry/rotation và audit.
+- Git read instead of write if only displaying source.
+- Namespace-scoped Kubernetes read-only if only observing workloads.
+- CI status read if only viewing pipelines.
+- Scaffolder publish credentials scoped only to actions creating repositories.
+- No secrets embedded in frontend bundles.
+- Tokens with expiration, rotation, and auditing.
 
-Nếu plugin yêu cầu quyền rộng hơn mục đích, cần đánh giá lại hoặc thay integration.
+If a plugin demands broader permissions than its purpose requires, re-evaluate or replace the integration.
 
-### 12.4. SSRF và outbound requests
+### 12.4. SSRF and Outbound Requests
 
-Plugin nhận URL từ user input hoặc entity metadata có thể tạo SSRF risk. Rà soát:
+Plugins accepting URLs from user input or entity metadata can introduce SSRF risks. Review:
 
-- URL allowlist.
+- URL allowlists.
 - Scheme/host validation.
-- Private IP/metadata endpoint block.
-- Redirect policy.
+- Blocking private IPs and metadata endpoints.
+- Redirect policies.
 - DNS rebinding considerations.
-- Timeout/response size.
-- Egress firewall.
+- Timeouts and response size caps.
+- Egress firewalls.
 - Credential forwarding rules.
 
-Không cho plugin backend fetch URL tùy ý hoặc chuyển tiếp credential tới host không tin cậy.
+Never allow backend plugins to fetch arbitrary URLs or forward credentials to untrusted hosts.
 
-### 12.5. License và security gate
+### 12.5. License and Security Gates
 
-Không promotion plugin nếu:
+Block plugin promotion if:
 
-- License chưa xác định hoặc chưa được chấp thuận.
-- Package provenance đáng ngờ.
-- Critical security finding chưa có phương án.
-- Secret scope vượt mục đích.
-- Không có owner chịu trách nhiệm.
-- Plugin có thể truy cập dữ liệu nhạy cảm mà permission model chưa rõ.
+- The license is unidentified or unapproved.
+- Package provenance is suspicious.
+- Critical security findings lack remediation plans.
+- Secret scopes exceed requirements.
+- No accountable owner exists.
+- The plugin accesses sensitive data without a clear permission model.
 
-## 13. Đánh giá breaking changes và deprecation
+## 13. Evaluating Breaking Changes and Deprecations
 
-### 13.1. Đọc changelog và migration guide
+### 13.1. Reading Changelogs and Migration Guides
 
-Tập trung vào:
+Focus on:
 
 - Removed/renamed exports.
-- API deprecation.
-- Backend architecture migration.
+- API deprecations.
+- Backend architecture migrations.
 - Config key changes.
-- Database migration.
+- Database migrations.
 - Permission changes.
 - Entity schema changes.
 - Node/runtime requirements.
 - Plugin extension changes.
 - Security default changes.
 
-Ghi mỗi thay đổi có thể ảnh hưởng app, không chỉ đọc phần highlights.
+Document every change that could affect the app—not just the highlights section.
 
-### 13.2. Deprecation timeline
+### 13.2. Deprecation Timeline
 
-Lập bảng:
+Maintain a table:
 
-| API/config/package | Deprecated từ | Dự kiến bị loại bỏ | Plugin bị ảnh hưởng | Migration owner |
+| API/Config/Package | Deprecated Since | Planned Removal | Affected Plugins | Migration Owner |
 |---|---|---|---|---|
-|  |  |  |  |  |
+| | | | | |
 
-Ưu tiên migrate API deprecated trước khi nâng tới release loại bỏ nó. Không chờ tới lúc build fail mới bắt đầu tìm replacement.
+Prioritize migrating deprecated APIs before upgrading to the release that removes them. Do not wait until builds break to look for replacements.
 
-### 13.3. Semver không thay thế compatibility testing
+### 13.3. Semver Does Not Replace Compatibility Testing
 
-Semver giúp diễn giải thay đổi dự kiến, nhưng không đảm bảo mọi plugin ecosystem tuân thủ cùng mức. Package nội bộ có thể phát hành version thiếu chính xác; plugin có peer dependency rộng nhưng chưa test target release.
+Semver communicates intended changes, yet not every plugin ecosystem adheres to it with the same rigor. Internal packages may publish imprecise versions; plugins may declare broad peer dependencies without testing against the target release.
 
-Dùng semver như tín hiệu ban đầu, sau đó xác minh bằng source, release notes và test.
+Treat semver as an initial signal, then verify via source inspection, release notes, and tests.
 
-## 14. Thiết kế test matrix trước nâng cấp
+## 14. Designing a Pre-Upgrade Test Matrix
 
-### 14.1. Test theo lớp
+### 14.1. Testing by Layer
 
-| Lớp | Test | Kết quả mong đợi |
+| Layer | Test | Expected Result |
 |---|---|---|
-| Install | Dependency resolution | Không conflict ngoài dự kiến |
-| Build | Frontend/backend build | Build pass |
-| Type | Typecheck | Không có API/type mismatch |
-| Config | Schema validation | Config hợp lệ |
-| Startup | Plugin initialization | Không có startup error |
-| Catalog | Entity/annotation processing | Entity và relation đúng |
-| Frontend | Route/card/tab | Render và navigation đúng |
-| Backend | Plugin API | Status/schema đúng |
-| Auth | Positive/negative tests | Allow/deny đúng |
-| Integration | Downstream contract | Request/response đúng |
-| Data | Migration/backfill | Integrity đạt |
-| Performance | Latency/resource | Trong SLO |
-| Security | Scan/permission | Không có blocker |
-| Recovery | Rollback | Khôi phục theo RTO |
+| Install | Dependency resolution | No unexpected conflicts |
+| Build | Frontend/backend build | Build passes |
+| Type | Typecheck | No API/type mismatches |
+| Config | Schema validation | Config valid |
+| Startup | Plugin initialization | Zero startup errors |
+| Catalog | Entity/annotation processing | Entities and relations accurate |
+| Frontend | Routes/cards/tabs | Render and navigate properly |
+| Backend | Plugin API | Status codes and schemas accurate |
+| Auth | Positive/negative tests | Allow/deny decisions accurate |
+| Integration | Downstream contract | Request/response valid |
+| Data | Migration/backfill | Integrity preserved |
+| Performance | Latency/resources | Within SLOs |
+| Security | Scans/permissions | Zero blockers |
+| Recovery | Rollback | Restores within RTO |
 
-### 14.2. Test fixture
+### 14.2. Test Fixtures
 
-Tạo fixture đại diện:
+Create representative fixtures:
 
-- Entity có annotation đầy đủ.
-- Entity thiếu annotation.
-- Entity owner unresolved.
-- User có quyền.
-- User không có quyền.
-- Downstream endpoint success.
-- Downstream timeout/401/403/429/5xx.
-- Config hợp lệ và config thiếu required field.
-- Dataset trước/sau migration.
+- Entities with complete annotations.
+- Entities missing annotations.
+- Entities with unresolved owners.
+- Authorized users.
+- Unauthorized users.
+- Successful downstream responses.
+- Downstream timeouts and 401/403/429/5xx responses.
+- Valid configs and configs missing required fields.
+- Pre- and post-migration datasets.
 
-Fixture giúp test cùng điều kiện giữa version hiện tại và version mới.
+Fixtures ensure identical test conditions across current and target versions.
 
-### 14.3. Contract tests
+### 14.3. Contract Tests
 
-Contract test xác minh plugin và downstream system hiểu cùng schema/semantics. Có thể kiểm tra:
+Contract tests verify that the plugin and downstream systems agree on schemas and semantics. Cover:
 
-- API response shape.
-- Error code.
+- API response shapes.
+- Error codes.
 - Pagination.
-- Webhook payload.
-- Entity reference.
-- Template input/output.
-- Permission decision.
+- Webhook payloads.
+- Entity references.
+- Template inputs/outputs.
+- Permission decisions.
 - Migration compatibility.
 
-Contract test không thay thế end-to-end test nhưng phát hiện sớm thay đổi API.
+Contract tests do not replace end-to-end tests, but they catch API drift early.
 
-## 15. Quy trình nâng cấp có kiểm soát
+## 15. Controlled Upgrade Workflow
 
-### 15.1. Chuẩn bị
+### 15.1. Preparation
 
-1. Chốt Backstage target release.
-2. Pin Node/package manager.
-3. Tạo branch upgrade riêng.
-4. Lưu baseline package manifest/lockfile.
-5. Inventory plugin và owner.
-6. Đọc release notes/migration guide.
-7. Hoàn thiện compatibility matrix.
-8. Đánh giá security/license.
-9. Chuẩn bị test fixture.
-10. Xác định rollback path.
+1. Lock the Backstage target release.
+2. Pin Node and package manager versions.
+3. Create a dedicated upgrade branch.
+4. Save baseline package manifests and the lockfile.
+5. Inventory plugins and owners.
+6. Read release notes and migration guides.
+7. Complete the compatibility matrix.
+8. Perform security and license reviews.
+9. Prepare test fixtures.
+10. Define the rollback path.
 
-### 15.2. Nâng cấp trong branch
+### 15.2. Upgrading on a Branch
 
-- Nâng Backstage package set theo hướng dẫn của release.
-- Nâng plugin tương thích theo dependency graph.
-- Cập nhật backend registration nếu cần.
-- Cập nhật config schema và environment overlays.
-- Cập nhật custom extension/action.
-- Giữ diff nhỏ và có thể review.
-- Không nâng thêm dependency không liên quan.
+- Upgrade the Backstage package set per the release instructions.
+- Upgrade compatible plugins according to the dependency graph.
+- Update backend registrations if required.
+- Update config schemas and environment overlays.
+- Update custom extensions and actions.
+- Keep diffs focused and reviewable.
+- Avoid upgrading unrelated dependencies.
 
-### 15.3. Validate local/CI
+### 15.3. Local/CI Validation
 
-Chạy các scripts thực tế của repository. Các lệnh thường gặp có thể gồm:
+Run the repository's actual scripts. Common commands include:
 
 ~~~bash
 yarn install --immutable
@@ -802,56 +802,56 @@ yarn tsc
 yarn build:all
 ~~~
 
-Tên script tùy template và package manager. Kiểm tra package scripts trước khi chạy; không giả định mọi Backstage app có đúng các script trên.
+Script names depend on the template and package manager. Inspect `package.json` scripts before running; do not assume every Backstage app has these exact scripts.
 
-### 15.4. Staging rehearsal
+### 15.4. Staging Rehearsal
 
-Triển khai vào staging có cấu hình gần production:
+Deploy to staging with production-like configuration:
 
-- Identity provider test.
-- Catalog fixture/representative data.
+- Test identity provider.
+- Representative catalog fixtures/data.
 - Git integration sandbox.
 - Kubernetes sandbox.
-- TechDocs storage test.
-- Template publish repository thử nghiệm.
-- Permission policy tương đương.
-- Monitoring và alert.
+- Test TechDocs storage.
+- Sandbox template publish repositories.
+- Equivalent permission policies.
+- Monitoring and alerts.
 
-Xác minh workflow end-to-end, không chỉ trang chủ.
+Verify end-to-end workflows, not just the home page.
 
-### 15.5. Canary hoặc phased rollout
+### 15.5. Canary or Phased Rollout
 
-Nếu kiến trúc cho phép, có thể đưa portal mới cho nhóm platform trước hoặc dùng môi trường/canary riêng. Đo:
+If the architecture allows, expose the new portal to the platform team first or use a dedicated canary environment/cohort. Measure:
 
 - Startup errors.
 - Plugin API errors.
-- Auth/permission.
+- Auth and permissions.
 - Catalog processing.
-- Scaffolder success.
-- TechDocs build/publish.
-- Downstream integration.
-- Latency/resource.
+- Scaffolder success rates.
+- TechDocs builds and publishing.
+- Downstream integrations.
+- Latency and resource consumption.
 
-Không mở toàn bộ developer nếu nhóm thử nghiệm chưa xác minh các workflow trọng yếu.
+Do not open access to all developers until the pilot group verifies critical workflows.
 
-## 16. Quyết định giữ, nâng cấp, thay thế hay loại bỏ
+## 16. Deciding to Keep, Upgrade, Replace, or Remove
 
-### 16.1. Decision matrix
+### 16.1. Decision Matrix
 
-| Điều kiện | Quyết định gợi ý |
+| Condition | Recommended Decision |
 |---|---|
 | Maintained, compatible, secure, tests pass | Upgrade |
-| Có breaking change nhưng migration rõ và owner sẵn sàng | Upgrade with migration |
-| Plugin cũ nhưng cần thiết, license phù hợp, có thể fork | Maintain internal fork |
-| Không còn maintainer, có replacement tốt | Replace |
-| Trùng capability với plugin được hỗ trợ tốt hơn | Consolidate |
-| Ít dùng, không critical, không có owner | Deprecate/remove |
-| Security/license blocker không thể giảm thiểu | Reject/remove |
-| Compatibility chưa rõ | Hold pending evidence |
+| Breaking changes exist with clear migration and ready owner | Upgrade with migration |
+| Legacy plugin still critical, license permits forking | Maintain internal fork |
+| Unmaintained with a strong alternative | Replace |
+| Overlaps capabilities with a better-supported plugin | Consolidate |
+| Rarely used, non-critical, no owner | Deprecate/remove |
+| Unmitigable security or license blocker | Reject/remove |
+| Compatibility unclear | Hold pending evidence |
 
-### 16.2. Weighted score hỗ trợ quyết định
+### 16.2. Weighted Scoring to Support Decisions
 
-Có thể chấm điểm 1–5 cho:
+Score 1–5 across:
 
 - Compatibility.
 - Maintenance health.
@@ -862,9 +862,9 @@ Có thể chấm điểm 1–5 cho:
 - Business value.
 - Migration effort.
 
-Ví dụ trọng số:
+Example weights:
 
-| Tiêu chí | Trọng số |
+| Criterion | Weight |
 |---|---:|
 | Compatibility | 20% |
 | Security/supply chain | 20% |
@@ -874,87 +874,87 @@ Ví dụ trọng số:
 | Business value | 10% |
 | Migration effort | 10% |
 
-Điểm tổng:
+Total score:
 
 ~~~text
 weighted_score = sum(criteria_score × criteria_weight)
 ~~~
 
-Score chỉ hỗ trợ so sánh. Một hard gate như license không được chấp thuận, critical vulnerability hoặc không có quyền tối thiểu có thể chặn promotion dù tổng điểm cao.
+Scores assist comparison only. A hard gate—such as an unapproved license, critical vulnerability, or missing least-privilege enforcement—blocks promotion regardless of total score.
 
-### 16.3. UNKNOWN không phải PASS
+### 16.3. UNKNOWN Is Not PASS
 
-Nếu không biết plugin có tương thích hay không:
+If plugin compatibility is unknown:
 
-- Ghi UNKNOWN.
-- Gán owner xác minh.
-- Tạo test hoặc spike.
-- Đặt deadline.
-- Không đưa vào production upgrade cho tới khi hard requirement được xác nhận.
+- Mark it `UNKNOWN`.
+- Assign a verification owner.
+- Create a test or spike.
+- Set a deadline.
+- Exclude from production upgrades until hard requirements are confirmed.
 
-Không biến thiếu bằng chứng thành đánh giá tích cực.
+Never turn lack of evidence into a positive assessment.
 
-## 17. Rollback và recovery plan
+## 17. Rollback and Recovery Plan
 
-### 17.1. Rollback không chỉ là revert package.json
+### 17.1. Rollback Is More Than Reverting `package.json`
 
-Cần giữ:
+Preserve:
 
 - Previous source commit.
 - Previous lockfile.
 - Previous build artifact.
 - Previous config.
-- Plugin registration.
-- Secret reference và credential compatibility.
+- Plugin registrations.
+- Secret references and credential compatibility.
 - Database schema compatibility.
-- Entity/data migration plan.
+- Entity/data migration plans.
 - Runtime image.
-- Deployment manifest.
+- Deployment manifests.
 
-Nếu plugin migration đã thay đổi database hoặc external resource, code rollback có thể không đủ.
+If a plugin migration altered databases or external resources, code rollback alone may be insufficient.
 
-### 17.2. Compatibility window
+### 17.2. Compatibility Window
 
-Nếu old và new Backstage instances chạy song song:
+If old and new Backstage instances run concurrently:
 
-- Xác định schema/contract dùng chung.
-- Không để cả hai cùng chạy destructive migration.
-- Đồng bộ feature/config state.
-- Đảm bảo downstream API hỗ trợ cả hai.
-- Xác định cách xử lý task/session đang chạy.
-- Có route/cutover plan.
+- Identify shared schemas and contracts.
+- Never allow both to execute destructive migrations concurrently.
+- Synchronize feature and config state.
+- Ensure downstream APIs support both versions.
+- Define handling for in-flight tasks and sessions.
+- Prepare a routing/cutover plan.
 
-### 17.3. Rollback gate
+### 17.3. Rollback Gates
 
-Rollback khi:
+Roll back when:
 
-- Portal không khởi động hoặc plugin critical không hoạt động.
-- Authentication/authorization sai.
-- Data exposure hoặc permission regression.
-- Catalog processing sai diện rộng.
-- Template tạo artifact sai hoặc có side effect.
-- TechDocs không thể publish/serve trong SLA.
-- Error/latency vượt guardrail.
-- Không có workaround an toàn.
+- The portal fails to start or a critical plugin fails.
+- Authentication or authorization behaves incorrectly.
+- Data exposure or permission regressions occur.
+- Widespread Catalog processing errors appear.
+- Templates generate invalid artifacts or unintended side effects.
+- TechDocs fails to publish or serve within SLA.
+- Error rates or latency breach guardrails.
+- No safe workaround exists.
 
-### 17.4. Recovery verification
+### 17.4. Recovery Verification
 
-Sau rollback:
+After rollback:
 
-1. Xác minh portal version và package lock.
-2. Kiểm tra plugin startup.
-3. Kiểm tra auth và permission.
-4. Kiểm tra Catalog và entity relations.
-5. Kiểm tra template workflow.
-6. Kiểm tra TechDocs.
-7. Kiểm tra downstream integration.
-8. Kiểm tra data integrity.
-9. Kiểm tra alert và error rate.
-10. Ghi incident/release decision.
+1. Verify portal version and package lock.
+2. Check plugin startup.
+3. Verify auth and permissions.
+4. Check Catalog and entity relations.
+5. Verify template workflows.
+6. Check TechDocs.
+7. Check downstream integrations.
+8. Verify data integrity.
+9. Check alerts and error rates.
+10. Record the incident/release decision.
 
-## 18. Upgrade decision record
+## 18. Upgrade Decision Record
 
-Mỗi plugin cần một decision record có thể review:
+Every plugin requires a reviewable decision record:
 
 ~~~markdown
 # Plugin Upgrade Decision
@@ -1013,186 +1013,185 @@ Mỗi plugin cần một decision record có thể review:
 - Review date:
 ~~~
 
-Không điền "PASS" nếu chỉ đọc README mà chưa kiểm tra dependency, config và test.
+Never mark `PASS` after only reading a README without verifying dependencies, configuration, and tests.
 
-## 19. Bài thực hành: rà soát plugin trước nâng cấp Backstage
+## 19. Hands-On Lab: Reviewing Plugins Before a Backstage Upgrade
 
-### Mục tiêu
+### Objective
 
-Người học chọn một plugin cộng đồng và một plugin nội bộ trong Backstage lab, đánh giá tình trạng bảo trì, compatibility, security, license, ownership và test readiness trước khi nâng cấp Backstage.
+Learners select one community plugin and one internal plugin in a Backstage lab, evaluating maintenance health, compatibility, security, licensing, ownership, and test readiness before upgrading Backstage.
 
-### Chuẩn bị
+### Preparation
 
-- Backstage app sandbox.
-- Một plugin cộng đồng đang được cài.
-- Một plugin nội bộ hoặc plugin mô phỏng trong repository.
-- package.json và lockfile.
-- Plugin repository/changelog/license.
-- Backstage target release đã chọn.
-- CI và staging lab.
-- Test fixture cho Catalog/Identity/Template/TechDocs.
-- Không dùng production secret.
+- Sandbox Backstage app.
+- One installed community plugin.
+- One internal or simulated plugin in the repository.
+- `package.json` and lockfile.
+- Plugin repository, changelog, and license.
+- Selected target Backstage release.
+- CI and staging lab.
+- Test fixtures for Catalog, Identity, Templates, and TechDocs.
+- Do not use production secrets.
 
-### Kịch bản A — Community plugin review
+### Scenario A — Community Plugin Review
 
-1. Xác định package và repository chính thức.
-2. Ghi current version và target version.
-3. Đọc release notes/changelog.
-4. Kiểm tra maintainer, issue và PR backlog.
-5. Xác minh license.
-6. Đọc peerDependencies.
-7. Kiểm tra CVE và dependency tree.
-8. Đọc migration guide.
-9. Chấm compatibility/maintenance/security/ownership.
-10. Đề xuất upgrade, hold, fork, replace hoặc remove.
+1. Identify the official package and repository.
+2. Record current and target versions.
+3. Read release notes and changelogs.
+4. Inspect maintainers, issues, and PR backlog.
+5. Verify the license.
+6. Read `peerDependencies`.
+7. Check CVEs and the dependency tree.
+8. Read migration guides.
+9. Score compatibility, maintenance, security, and ownership.
+10. Recommend upgrade, hold, fork, replace, or remove.
 
-### Kịch bản B — Internal plugin review
+### Scenario B — Internal Plugin Review
 
-1. Xác định owner và backup maintainer.
-2. Kiểm tra source repository và CI.
-3. Kiểm tra package/API dependencies.
-4. Kiểm tra backend architecture.
-5. Rà soát config schema và secret references.
-6. Rà soát downstream API contract.
-7. Kiểm tra permission và service identity.
-8. Xác minh unit/contract/integration tests.
-9. Đánh giá release/build provenance.
-10. Ghi migration và support plan.
+1. Identify the owner and backup maintainer.
+2. Inspect the source repository and CI.
+3. Check package and API dependencies.
+4. Check the backend architecture.
+5. Review config schemas and secret references.
+6. Review downstream API contracts.
+7. Verify permissions and service identities.
+8. Verify unit, contract, and integration tests.
+9. Evaluate release and build provenance.
+10. Document migration and support plans.
 
-### Kịch bản C — Compatibility rehearsal
+### Scenario C — Compatibility Rehearsal
 
-1. Tạo branch upgrade.
-2. Pin target Backstage release.
-3. Cập nhật plugin version theo compatibility evidence.
-4. Cập nhật backend/frontend registration nếu cần.
-5. Cập nhật config.
-6. Chạy install/typecheck/lint/test/build.
-7. Deploy staging.
-8. Chạy Catalog, Template, TechDocs và plugin smoke tests.
-9. Thử negative permission tests.
-10. Đánh giá error/latency và log.
+1. Create an upgrade branch.
+2. Pin the target Backstage release.
+3. Update plugin versions per compatibility evidence.
+4. Update backend/frontend registrations if needed.
+5. Update configuration.
+6. Run install, typecheck, lint, test, and build.
+7. Deploy to staging.
+8. Run smoke tests for Catalog, Templates, TechDocs, and plugins.
+9. Run negative permission tests.
+10. Evaluate errors, latency, and logs.
 
-### Kịch bản D — Quyết định và rollback
+### Scenario D — Decision and Rollback
 
-1. Hoàn thành compatibility matrix.
-2. Xác định hard gates.
-3. Ghi risk và mitigation.
-4. Viết decision record.
-5. Diễn tập rollback source/config/artifact.
-6. Xác minh database/data compatibility.
-7. Chốt owner và approval.
-8. Trình bày quyết định với nhóm Platform.
+1. Complete the compatibility matrix.
+2. Identify hard gates.
+3. Record risks and mitigations.
+4. Write the decision record.
+5. Rehearse rolling back source, config, and artifacts.
+6. Verify database/data compatibility.
+7. Finalize owner and approvals.
+8. Present the decision to the Platform team.
 
-### Bảng kết quả
+### Results Table
 
-| Tiêu chí | Community plugin | Internal plugin |
+| Criterion | Community Plugin | Internal Plugin |
 |---|---|---|
-| Owner/maintainer |  |  |
-| Current/target version |  |  |
-| Backstage compatibility |  |  |
-| Frontend/backend architecture |  |  |
-| Config migration |  |  |
-| Permission/security |  |  |
-| License/provenance |  |  |
-| Test coverage |  |  |
-| Downstream contract |  |  |
-| Rollback readiness |  |  |
-| Decision |  |  |
+| Owner/maintainer | | |
+| Current/target version | | |
+| Backstage compatibility | | |
+| Frontend/backend architecture | | |
+| Config migration | | |
+| Permissions/security | | |
+| License/provenance | | |
+| Test coverage | | |
+| Downstream contracts | | |
+| Rollback readiness | | |
+| Decision | | |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao số lượt tải không đủ để đánh giá plugin cộng đồng?
-- Plugin nội bộ cần owner và backup maintainer vì sao?
-- Peer dependency khác package version đang cài như thế nào?
-- Vì sao lockfile quan trọng khi xác minh dependency?
-- Backend architecture cũ/mới ảnh hưởng plugin ra sao?
-- Vì sao config parse pass chưa đủ chứng minh plugin tương thích?
-- Những permission nào cần kiểm tra trước upgrade?
-- Khi nào nên fork plugin cộng đồng?
-- Khi nào nên thay thế hoặc loại bỏ plugin?
-- Vì sao weighted score không thể vượt qua hard security/license gate?
-- Database migration có thể khiến rollback code thất bại như thế nào?
-- Bằng chứng nào đủ để đánh dấu compatibility PASS?
+- Why are download counts insufficient to evaluate a community plugin?
+- Why does an internal plugin need both an owner and a backup maintainer?
+- How do peer dependencies differ from installed package versions?
+- Why is the lockfile critical when verifying dependencies?
+- How do legacy and new backend architectures affect plugins?
+- Why is passing config parsing insufficient to prove plugin compatibility?
+- Which permissions must be checked before upgrading?
+- When should you fork a community plugin?
+- When should you replace or remove a plugin?
+- Why cannot a weighted score override a hard security or license gate?
+- How can database migrations cause code rollback to fail?
+- What evidence is sufficient to mark compatibility as `PASS`?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Inventory có owner, version và criticality.
-- Có dependency map.
-- Community plugin được đánh giá maintainer, release, license và security.
-- Internal plugin có ownership, CI, contract và support plan.
-- Compatibility matrix có evidence.
-- Config, permission và data migration được rà soát.
-- Test matrix có positive và negative cases.
-- Staging rehearsal hoàn tất.
-- Decision record có quyết định và risk owner.
-- Rollback được diễn tập hoặc có evidence khả thi.
+- Inventory includes owners, versions, and criticality.
+- Dependency map created.
+- Community plugin evaluated for maintainers, releases, license, and security.
+- Internal plugin has ownership, CI, contracts, and support plan.
+- Compatibility matrix includes supporting evidence.
+- Config, permissions, and data migrations reviewed.
+- Test matrix includes positive and negative cases.
+- Staging rehearsal completed.
+- Decision record includes decision and risk owner.
+- Rollback rehearsed or backed by feasibility evidence.
 
-## 20. Troubleshooting khi rà soát plugin
+## 20. Troubleshooting During Plugin Review
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Install conflict | Peer dependency không tương thích | Dependency tree và package metadata |
-| Typecheck lỗi | API/export/type thay đổi | Release notes, import path, package versions |
-| Backend không start | Plugin registration hoặc service API mismatch | Startup log và backend architecture |
-| Frontend route trống | Extension API/registration thay đổi | App route tree và frontend package |
-| Config schema fail | Key/type/required field thay đổi | Plugin config schema và migration guide |
-| Plugin trả 401/403 | Credential/permission thay đổi | Service identity, token scope, policy |
-| Catalog data sai | Processor/provider hoặc entity contract đổi | Fixture, processing status và relations |
-| Template task fail | Custom action/input-output contract | Scaffolder task logs và action schema |
-| TechDocs không publish | Generator/publisher/runtime incompatibility | Build/publish logs và storage permissions |
-| Build pass nhưng runtime fail | Integration/permission/downstream chưa test | Staging smoke và backend logs |
-| Security scan fail | Direct/transitive dependency CVE | SBOM, reachability và fixed version |
-| Rollback fail | Migration/config/artifact không tương thích | Previous artifact, schema và secret state |
+| Install conflict | Incompatible peer dependencies | Dependency tree and package metadata |
+| Typecheck failure | Changed APIs, exports, or types | Release notes, import paths, package versions |
+| Backend fails to start | Plugin registration or service API mismatch | Startup logs and backend architecture |
+| Blank frontend route | Extension API/registration changed | App route tree and frontend packages |
+| Config schema failure | Changed key, type, or required field | Plugin config schema and migration guide |
+| Plugin returns 401/403 | Changed credentials or permissions | Service identity, token scopes, policies |
+| Corrupted Catalog data | Changed processor/provider or entity contract | Fixtures, processing status, relations |
+| Template task fails | Custom action or input/output contract | Scaffolder task logs and action schemas |
+| TechDocs fails to publish | Generator/publisher/runtime incompatibility | Build/publish logs and storage permissions |
+| Build passes, runtime fails | Integration/permission/downstream untested | Staging smoke tests and backend logs |
+| Security scan fails | Direct/transitive dependency CVE | SBOM, reachability, and fixed version |
+| Rollback fails | Migration/config/artifact incompatibility | Previous artifact, schema, and secret state |
 
-## 21. Checklist trước khi phê duyệt plugin upgrade
+## 21. Pre-Approval Checklist for Plugin Upgrades
 
-### Inventory và ownership
+### Inventory and Ownership
 
-- [ ] Plugin/package đã được xác định chính xác.
-- [ ] Source và repository tin cậy.
-- [ ] Current/target version được ghi.
-- [ ] Owner và backup maintainer tồn tại.
-- [ ] Criticality và consumers được xác định.
-- [ ] Downstream dependency được lập bản đồ.
+- [ ] Plugin/package accurately identified.
+- [ ] Source and repository verified as trustworthy.
+- [ ] Current/target versions recorded.
+- [ ] Owner and backup maintainer assigned.
+- [ ] Criticality and consumers identified.
+- [ ] Downstream dependencies mapped.
 
-### Maintenance và trust
+### Maintenance and Trust
 
-- [ ] Maintainer/release cadence được xem xét.
-- [ ] Issue/PR backlog được đánh giá.
-- [ ] License được xác minh.
-- [ ] Package provenance/integrity được kiểm tra.
-- [ ] SBOM/dependency scan có.
-- [ ] Security finding có disposition.
-- [ ] Có kế hoạch khi upstream ngừng duy trì.
+- [ ] Maintainers and release cadence reviewed.
+- [ ] Issue/PR backlog evaluated.
+- [ ] License verified.
+- [ ] Package provenance/integrity checked.
+- [ ] SBOM/dependency scan available.
+- [ ] Security findings dispositioned.
+- [ ] Contingency plan exists if upstream ceases maintenance.
 
 ### Compatibility
 
-- [ ] Backstage target release được pin.
-- [ ] Peer dependencies phù hợp.
-- [ ] Frontend extension API tương thích.
-- [ ] Backend architecture tương thích.
-- [ ] Config schema và migration được review.
-- [ ] Permission/identity behavior được test.
-- [ ] Catalog/Scaffolder/TechDocs contracts được test.
-- [ ] Database/event/data migration có plan.
-- [ ] Không có duplicate dependency ngoài ý muốn.
+- [ ] Backstage target release pinned.
+- [ ] Peer dependencies align.
+- [ ] Frontend extension APIs compatible.
+- [ ] Backend architecture compatible.
+- [ ] Config schemas and migrations reviewed.
+- [ ] Permission/identity behavior tested.
+- [ ] Catalog/Scaffolder/TechDocs contracts tested.
+- [ ] Database/event/data migrations planned.
+- [ ] No unintended duplicate dependencies.
 
-### Validation và recovery
+### Validation and Recovery
 
-- [ ] Install/typecheck/lint/test/build pass.
-- [ ] Positive/negative tests pass.
-- [ ] Staging rehearsal pass.
-- [ ] Performance và error guardrails đạt.
-- [ ] Decision record được review.
-- [ ] Rollback artifact/config/source sẵn sàng.
-- [ ] Data compatibility được xác minh.
-- [ ] Owner và approver xác nhận.
+- [ ] Install, typecheck, lint, test, and build pass.
+- [ ] Positive and negative tests pass.
+- [ ] Staging rehearsal passes.
+- [ ] Performance and error guardrails met.
+- [ ] Decision record reviewed.
+- [ ] Rollback artifacts, config, and source ready.
+- [ ] Data compatibility verified.
+- [ ] Owner and approver confirmed.
 
-## 22. Tự đánh giá
+## 22. Self-Assessment
 
-Người học hoàn thành bài khi có thể đưa ra quyết định có bằng chứng về một plugin cộng đồng và một plugin nội bộ trước khi nâng cấp Backstage. Quyết định phải giải thích rõ compatibility, maintenance, security, license, ownership, migration, test coverage và rollback readiness.
+Learners complete this lesson when they can make evidence-based decisions for one community plugin and one internal plugin prior to a Backstage upgrade. Decisions must clearly explain compatibility, maintenance, security, licensing, ownership, migrations, test coverage, and rollback readiness.
 
-**Sai lầm cần tránh:** chọn plugin chỉ vì phổ biến; coi plugin nội bộ mặc nhiên đáng tin; nâng version mà không đọc peer dependency; bỏ qua lockfile; trộn backend architecture; chỉ kiểm tra compile; không kiểm tra config/permission/data migration; dùng force install để che conflict; bỏ qua license/CVE; và rollback code mà không kiểm tra schema hoặc side effect.
+**Pitfalls to avoid:** choosing a plugin purely by popularity; assuming internal plugins are inherently trustworthy; upgrading versions without reading peer dependencies; ignoring lockfiles; mixing backend architectures; checking compilation alone; skipping config, permission, or data migration checks; using force installs to hide conflicts; ignoring licenses or CVEs; and rolling back code without checking schemas or side effects.
 
-Kết quả cuối cùng là một quy trình rà soát plugin có thể tái sử dụng: biết plugin nào quan trọng, ai chịu trách nhiệm, version mục tiêu có tương thích không, rủi ro nào cần giảm thiểu và bằng chứng nào cho phép nâng cấp an toàn.
-
+The end result is a repeatable plugin review process: knowing which plugins are critical, who owns them, whether target versions are compatible, which risks need mitigation, and what evidence authorizes a safe upgrade.

@@ -1,12 +1,12 @@
-# Phân biệt tuần tự hóa và giải tuần tự hóa dữ liệu
+# Distinguishing Data Serialization and Deserialization
 
-Trong một chương trình Java, dữ liệu thường tồn tại dưới dạng đối tượng, danh sách hoặc các cấu trúc đang được lưu trong bộ nhớ. Khi cần gửi dữ liệu qua HTTP, ghi vào tệp, lưu vào cache hoặc trao đổi với một hệ thống khác, chương trình thường phải chuyển dữ liệu đó sang một định dạng mà hệ thống bên ngoài có thể đọc hoặc truyền đi. Khi nhận dữ liệu, chương trình thực hiện quá trình ngược lại để khôi phục cấu trúc Java có thể sử dụng.
+In a Java program, data typically exists as objects, lists, or structures stored in memory. When the program needs to send data over HTTP, write it to a file, store it in a cache, or exchange it with another system, it usually has to convert that data into a format that external systems can read or transmit. When receiving data, the program performs the reverse process to restore usable Java structures.
 
-Hai quá trình này được gọi là **tuần tự hóa (serialization)** và **giải tuần tự hóa (deserialization)**. Với Jackson, định dạng trao đổi thường gặp nhất là JSON. Tuần tự hóa chuyển dữ liệu Java thành JSON; giải tuần tự hóa đọc JSON và tạo ra đối tượng Java tương ứng.
+These two processes are called **serialization** and **deserialization**. With Jackson, the most common exchange format is JSON. Serialization converts Java data into JSON; deserialization reads JSON and creates the corresponding Java objects.
 
-## 1. Dữ liệu trong bộ nhớ và dữ liệu được trao đổi
+## 1. Data in Memory vs. Exchanged Data
 
-Một đối tượng Java là một cấu trúc tồn tại trong bộ nhớ của tiến trình. Nó có kiểu dữ liệu, các trường, phương thức và có thể tham chiếu đến những đối tượng khác. Ví dụ, một đối tượng `User` có thể chứa mã người dùng, tên và trạng thái hoạt động.
+A Java object is a structure that exists in a process's memory. It has a type, fields, methods, and can reference other objects. For example, a `User` object might contain a user ID, a name, and an active status.
 
 ```java
 public class User {
@@ -49,7 +49,7 @@ public class User {
 }
 ```
 
-Khi chương trình cần gửi đối tượng này cho một dịch vụ khác, nó không thể gửi trực tiếp tham chiếu Java trong bộ nhớ. Hai tiến trình có không gian bộ nhớ riêng và không chia sẻ địa chỉ đối tượng. Chương trình cần một biểu diễn dữ liệu có quy ước chung, chẳng hạn JSON:
+When the program needs to send this object to another service, it cannot directly send the in-memory Java reference. Two processes have separate memory spaces and do not share object addresses. The program needs a data representation with shared conventions, such as JSON:
 
 ```json
 {
@@ -59,13 +59,13 @@ Khi chương trình cần gửi đối tượng này cho một dịch vụ khác
 }
 ```
 
-JSON là văn bản mô tả các giá trị và cấu trúc dữ liệu. Hệ thống nhận có thể phân tích văn bản này mà không cần biết địa chỉ bộ nhớ hoặc cách JVM tổ chức đối tượng ban đầu.
+JSON is text describing values and data structures. The receiving system can parse this text without knowing memory addresses or how the JVM originally organized the object.
 
-## 2. Tuần tự hóa (Serialization)
+## 2. Serialization
 
-**Tuần tự hóa** là quá trình chuyển trạng thái dữ liệu trong chương trình thành một biểu diễn có thể lưu trữ hoặc truyền đi. Với Jackson Databind, đầu vào thường là một đối tượng Java và đầu ra có thể là chuỗi JSON, mảng byte hoặc dữ liệu được ghi vào một luồng.
+**Serialization** is the process of converting in-program data state into a representation that can be stored or transmitted. With Jackson Databind, the input is typically a Java object and the output can be a JSON string, a byte array, or data written to a stream.
 
-Ví dụ, tạo một đối tượng và chuyển nó thành chuỗi JSON:
+For example, creating an object and converting it into a JSON string:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -84,24 +84,24 @@ public class SerializationExample {
 }
 ```
 
-Kết quả JSON tương ứng có dạng:
+The corresponding JSON output looks like:
 
 ```json
 {"id":42,"name":"An","active":true}
 ```
 
-Jackson kiểm tra các thuộc tính mà cấu hình và quy tắc truy cập của nó cho phép tuần tự hóa, sau đó tạo ra biểu diễn JSON. Trong ví dụ JavaBean ở trên, các getter như `getId()`, `getName()` và `isActive()` cung cấp các thuộc tính để Jackson ghi vào JSON.
+Jackson inspects the properties that its configuration and access rules allow to be serialized, then produces the JSON representation. In the JavaBean example above, getters such as `getId()`, `getName()`, and `isActive()` provide the properties for Jackson to write into JSON.
 
-Một số phương thức thường dùng của `ObjectMapper`:
+Some commonly used `ObjectMapper` methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `writeValueAsString(value)` | Tuần tự hóa thành chuỗi JSON. |
-| `writeValueAsBytes(value)` | Tuần tự hóa thành mảng byte UTF-8. |
-| `writeValue(file, value)` | Tuần tự hóa và ghi kết quả vào tệp. |
-| `writeValue(outputStream, value)` | Tuần tự hóa và ghi vào một `OutputStream`. |
+| `writeValueAsString(value)` | Serializes into a JSON string. |
+| `writeValueAsBytes(value)` | Serializes into a UTF-8 byte array. |
+| `writeValue(file, value)` | Serializes and writes the result to a file. |
+| `writeValue(outputStream, value)` | Serializes and writes to an `OutputStream`. |
 
-Ví dụ ghi trực tiếp vào tệp:
+Example writing directly to a file:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -118,13 +118,13 @@ public class WriteJsonFileExample {
 }
 ```
 
-Trong trường hợp này, chương trình không cần tự tạo chuỗi JSON rồi gọi API ghi tệp. Jackson thực hiện việc chuyển đổi và ghi dữ liệu vào đích được cung cấp.
+In this case, the program does not need to generate a JSON string first and then call a file-writing API. Jackson performs the conversion and writes the data to the provided destination.
 
-## 3. Giải tuần tự hóa (Deserialization)
+## 3. Deserialization
 
-**Giải tuần tự hóa** là quá trình đọc một biểu diễn dữ liệu đã được tuần tự hóa và chuyển nó thành cấu trúc mà chương trình có thể thao tác. Với Jackson, đầu vào có thể là chuỗi JSON, tệp, mảng byte hoặc luồng; đầu ra thường là một đối tượng Java thuộc kiểu được yêu cầu.
+**Deserialization** is the process of reading a serialized data representation and converting it into a structure the program can manipulate. With Jackson, the input can be a JSON string, a file, a byte array, or a stream; the output is typically a Java object of the requested type.
 
-Ví dụ đọc chuỗi JSON thành đối tượng `User`:
+Example reading a JSON string into a `User` object:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -151,18 +151,18 @@ public class DeserializationExample {
 }
 ```
 
-Ở lời gọi `readValue(json, User.class)`, đối số `User.class` cho Jackson biết kiểu đối tượng cần tạo. Với JavaBean trong ví dụ, Jackson có thể sử dụng constructor không tham số và các setter để gán giá trị cho thuộc tính. Nếu kiểu đích dùng constructor có tham số, record hoặc một mô hình bất biến, Jackson cần cách tạo đối tượng phù hợp với kiểu đó; khả năng hỗ trợ còn phụ thuộc phiên bản và cấu hình.
+In the call `readValue(json, User.class)`, the `User.class` argument tells Jackson which object type to create. For the JavaBean in the example, Jackson can use the no-argument constructor and setters to assign values to properties. If the target type uses a parameterized constructor, a record, or an immutable model, Jackson needs a way to instantiate that type appropriately; support also depends on the version and configuration.
 
-Một số phương thức giải tuần tự hóa thường dùng:
+Some commonly used deserialization methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `readValue(json, User.class)` | Đọc chuỗi JSON thành một đối tượng có kiểu cụ thể. |
-| `readValue(file, User.class)` | Đọc JSON từ tệp. |
-| `readValue(inputStream, User.class)` | Đọc JSON từ luồng đầu vào. |
-| `readValue(bytes, User.class)` | Đọc JSON từ mảng byte. |
+| `readValue(json, User.class)` | Reads a JSON string into an object of a specific type. |
+| `readValue(file, User.class)` | Reads JSON from a file. |
+| `readValue(inputStream, User.class)` | Reads JSON from an input stream. |
+| `readValue(bytes, User.class)` | Reads JSON from a byte array. |
 
-Ví dụ đọc từ tệp:
+Example reading from a file:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -183,43 +183,43 @@ public class ReadJsonFileExample {
 }
 ```
 
-Jackson phân tích JSON, xác định các trường hoặc thuộc tính tương ứng và tạo đối tượng theo kiểu đích. Nếu JSON sai cú pháp, kiểu giá trị không tương thích hoặc Jackson không thể tạo kiểu đích, thao tác có thể phát sinh ngoại lệ xử lý JSON.
+Jackson parses the JSON, identifies the corresponding fields or properties, and creates an object of the target type. If the JSON is syntactically invalid, the value type is incompatible, or Jackson cannot instantiate the target type, the operation may throw a JSON processing exception.
 
-## 4. So sánh hai quá trình
+## 4. Comparing the Two Processes
 
-Hai quá trình có hướng chuyển đổi ngược nhau, nhưng mỗi quá trình giải quyết một nhiệm vụ riêng.
+The two processes have opposite conversion directions, and each addresses a distinct task.
 
-| Tiêu chí | Tuần tự hóa (Serialization) | Giải tuần tự hóa (Deserialization) |
+| Criterion | Serialization | Deserialization |
 |---|---|---|
-| Hướng chuyển đổi | Đối tượng/cấu trúc Java → JSON hoặc dữ liệu đầu ra | JSON hoặc dữ liệu đầu vào → đối tượng/cấu trúc Java |
-| Đầu vào thường gặp | Object, collection, array hoặc giá trị Java | Chuỗi JSON, tệp, byte array hoặc input stream |
-| Đầu ra thường gặp | JSON string, byte array hoặc dữ liệu được ghi ra đích | Object, collection, array hoặc giá trị Java |
-| Mục đích | Chuẩn bị dữ liệu để truyền, lưu hoặc trao đổi | Đưa dữ liệu nhận được vào dạng chương trình có thể sử dụng |
-| API Jackson tiêu biểu | `writeValueAsString`, `writeValue`, `writeValueAsBytes` | `readValue` |
-| Lỗi thường gặp | Không thể chuyển một giá trị hoặc cấu trúc theo cấu hình hiện tại | JSON sai cú pháp, kiểu không khớp hoặc không tạo được đối tượng đích |
+| Conversion direction | Java object/structure → JSON or output data | JSON or input data → Java object/structure |
+| Common input | Java object, collection, array, or value | JSON string, file, byte array, or input stream |
+| Common output | JSON string, byte array, or data written to a destination | Java object, collection, array, or value |
+| Purpose | Prepare data for transmission, storage, or exchange | Bring received data into a form the program can use |
+| Typical Jackson API | `writeValueAsString`, `writeValue`, `writeValueAsBytes` | `readValue` |
+| Common errors | Unable to convert a value or structure under the current configuration | Malformed JSON, type mismatch, or inability to create the target object |
 
-Có thể hình dung luồng trao đổi dữ liệu như sau:
+You can visualize the data exchange flow as follows:
 
 ```mermaid
 flowchart LR
-    A[Đối tượng Java ở hệ thống gửi] -->|Serialization| B[JSON hoặc byte dữ liệu]
-    B -->|Truyền qua mạng hoặc lưu trữ| C[JSON hoặc byte dữ liệu được nhận]
-    C -->|Deserialization| D[Đối tượng Java ở hệ thống nhận]
+    A[Java object in sending system] -->|Serialization| B[JSON or data bytes]
+    B -->|Transmit over network or store| C[Received JSON or data bytes]
+    C -->|Deserialization| D[Java object in receiving system]
 ```
 
-Ví dụ trong một REST API:
+Example in a REST API:
 
-1. Ứng dụng gửi tạo một đối tượng `User` chứa thông tin cần trả về.
-2. Jackson tuần tự hóa đối tượng thành JSON trong response body.
-3. Dữ liệu JSON được gửi qua HTTP.
-4. Ứng dụng nhận đọc JSON từ request body.
-5. Jackson giải tuần tự hóa JSON thành DTO mà controller hoặc service có thể xử lý.
+1. The sending application creates a `User` object containing the information to return.
+2. Jackson serializes the object into JSON in the response body.
+3. The JSON data is sent over HTTP.
+4. The receiving application reads the JSON from the request body.
+5. Jackson deserializes the JSON into a DTO that a controller or service can process.
 
-Trong Spring Boot, các HTTP message converter thường tích hợp Jackson để thực hiện các bước chuyển đổi này. Vì vậy, khi controller trả về một DTO hoặc nhận DTO từ request body, ứng dụng thường không cần gọi `ObjectMapper` trực tiếp trong từng endpoint.
+In Spring Boot, HTTP message converters typically integrate Jackson to perform these conversion steps. Therefore, when a controller returns a DTO or receives a DTO from the request body, the application usually does not need to call `ObjectMapper` directly in every endpoint.
 
-## 5. Ví dụ thực hiện một vòng chuyển đổi
+## 5. Round-Trip Conversion Example
 
-Một vòng chuyển đổi thường gồm hai bước: tuần tự hóa một đối tượng thành JSON, sau đó giải tuần tự hóa JSON thành một đối tượng mới.
+A round-trip conversion usually consists of two steps: serializing an object into JSON, then deserializing the JSON into a new object.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -231,10 +231,10 @@ public class RoundTripExample {
 
         User original = new User(42L, "An", true);
 
-        // Bước 1: Java object -> JSON
+        // Step 1: Java object -> JSON
         String json = objectMapper.writeValueAsString(original);
 
-        // Bước 2: JSON -> Java object
+        // Step 2: JSON -> Java object
         User restored = objectMapper.readValue(json, User.class);
 
         System.out.println(json);
@@ -243,17 +243,17 @@ public class RoundTripExample {
 }
 ```
 
-`original` và `restored` là hai đối tượng riêng biệt trong bộ nhớ. Chúng có thể chứa các giá trị thuộc tính tương đương, nhưng không phải cùng một đối tượng và không có cùng địa chỉ tham chiếu. Có thể kiểm tra điều này bằng `original == restored`, kết quả là `false` trong ví dụ trên.
+`original` and `restored` are two separate objects in memory. They may hold equivalent property values, but they are not the same object and do not share the same reference address. You can verify this with `original == restored`, which evaluates to `false` in the example above.
 
-Một vòng chuyển đổi cũng không đảm bảo giữ nguyên mọi chi tiết nội bộ của đối tượng. Jackson chuyển đổi các thuộc tính theo quy tắc hiển thị, annotation và cấu hình hiện hành. Những thông tin không được đưa vào JSON sẽ không thể tự xuất hiện trở lại khi giải tuần tự hóa.
+A round-trip conversion also does not guarantee preserving every internal detail of an object. Jackson converts properties according to visibility rules, annotations, and current configuration. Information not included in JSON cannot automatically reappear upon deserialization.
 
-## 6. Jackson quyết định thuộc tính nào được chuyển đổi như thế nào?
+## 6. How Does Jackson Decide Which Properties Are Converted?
 
-Jackson không sao chép toàn bộ vùng nhớ của một đối tượng. Nó ánh xạ các thuộc tính Java sang các giá trị JSON dựa trên quy tắc truy cập, tên thuộc tính, annotation và cấu hình.
+Jackson does not copy an object's entire memory region. It maps Java properties to JSON values based on access rules, property names, annotations, and configuration.
 
-### 6.1. Tên thuộc tính
+### 6.1. Property names
 
-Theo quy ước JavaBean, getter có thể được dùng để nhận diện thuộc tính khi tuần tự hóa và setter có thể được dùng khi giải tuần tự hóa. Có thể đổi tên thuộc tính JSON bằng `@JsonProperty`:
+By JavaBean convention, getters can be used to detect properties during serialization and setters can be used during deserialization. You can rename a JSON property using `@JsonProperty`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -279,11 +279,11 @@ public class Account {
 }
 ```
 
-Khi tuần tự hóa, thuộc tính `id` được biểu diễn bằng tên `account_id`. Khi giải tuần tự hóa, Jackson cũng dùng tên JSON đã khai báo để ánh xạ về thuộc tính tương ứng.
+During serialization, the `id` property is represented under the name `account_id`. During deserialization, Jackson also uses the declared JSON name to map back to the corresponding property.
 
-### 6.2. Bỏ qua thuộc tính
+### 6.2. Ignoring properties
 
-`@JsonIgnore` có thể đánh dấu một thuộc tính cần được Jackson bỏ qua trong quá trình ánh xạ thông thường:
+`@JsonIgnore` can mark a property to be skipped by Jackson during normal mapping:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -315,19 +315,19 @@ public class LoginResponse {
 }
 ```
 
-Với cấu hình mặc định và cách sử dụng thông thường, `internalToken` sẽ không được ghi vào JSON. Khi thiết kế DTO, cần chủ động chọn những dữ liệu thực sự được phép trao đổi; annotation chỉ là một phần của quy tắc ánh xạ.
+With default configuration and typical usage, `internalToken` will not be written to JSON. When designing DTOs, proactively select only the data actually permitted for exchange; annotations are only one part of the mapping rules.
 
-### 6.3. Thuộc tính không có trong JSON và giá trị không khớp kiểu
+### 6.3. Missing properties in JSON and mismatched types
 
-Giả sử JSON chỉ chứa `id` và `name`, trong khi lớp Java có thêm `active`. Kết quả của thuộc tính bị thiếu phụ thuộc vào constructor, kiểu dữ liệu, giá trị mặc định và cấu hình của Jackson. Với JavaBean thông thường, thuộc tính không được gán thường giữ giá trị mặc định của Java, chẳng hạn `false` đối với `boolean` hoặc `0` đối với `int`.
+Suppose JSON only contains `id` and `name`, while the Java class also has `active`. The outcome for the missing property depends on the constructor, data type, default values, and Jackson configuration. For a standard JavaBean, an unassigned property usually retains its Java default value, such as `false` for `boolean` or `0` for `int`.
 
-Ngược lại, nếu JSON cung cấp một chuỗi cho thuộc tính cần số nguyên, Jackson có thể chuyển đổi trong một số trường hợp theo quy tắc coercion, hoặc phát sinh lỗi nếu không thể ánh xạ. Không nên dựa vào việc tự chuyển đổi ngầm để thay thế kiểm tra dữ liệu đầu vào.
+Conversely, if JSON supplies a string for a property expecting an integer, Jackson may convert it in certain cases according to coercion rules, or throw an error if mapping is not possible. You should not rely on implicit conversion to replace input validation.
 
-Các thuộc tính JSON không có thuộc tính tương ứng trong lớp đích cũng chịu ảnh hưởng của cấu hình xử lý thuộc tính không xác định. Nếu cấu hình yêu cầu từ chối thuộc tính không xác định, quá trình giải tuần tự hóa có thể thất bại. Nếu cấu hình bỏ qua chúng, dữ liệu đó sẽ không được lưu vào đối tượng đích.
+JSON properties without a corresponding property in the target class are also governed by the unknown-property handling configuration. If the configuration requires rejecting unknown properties, deserialization may fail. If configured to ignore them, that data will not be stored in the target object.
 
-## 7. Tuần tự hóa collection và kiểu generic
+## 7. Serializing Collections and Generic Types
 
-Jackson cũng có thể tuần tự hóa danh sách, mảng và các cấu trúc lồng nhau. Ví dụ:
+Jackson can also serialize lists, arrays, and nested structures. For example:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -348,9 +348,9 @@ public class CollectionSerializationExample {
 }
 ```
 
-Kết quả là một JSON array chứa hai JSON object.
+The result is a JSON array containing two JSON objects.
 
-Khi giải tuần tự hóa collection generic như `List<User>`, chỉ truyền `List.class` sẽ làm mất thông tin kiểu phần tử do type erasure của Java. Jackson cung cấp `TypeReference` để giữ thông tin kiểu generic tại vị trí gọi:
+When deserializing a generic collection such as `List<User>`, passing only `List.class` loses element type information due to Java's type erasure. Jackson provides `TypeReference` to preserve generic type information at the call site:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -378,52 +378,52 @@ public class CollectionDeserializationExample {
 }
 ```
 
-`TypeReference<List<User>>` cung cấp cho Jackson thông tin về kiểu phần tử cần tạo. Cách này cũng áp dụng cho các kiểu lồng nhau, chẳng hạn `Map<String, List<User>>`.
+`TypeReference<List<User>>` supplies Jackson with information about the element type to instantiate. This approach also applies to nested types, such as `Map<String, List<User>>`.
 
-## 8. Phân biệt JSON serialization của Jackson với Java native serialization
+## 8. Distinguishing Jackson JSON Serialization from Java Native Serialization
 
-Từ serialization còn được dùng cho cơ chế tuần tự hóa nhị phân có sẵn trong Java. Hai cơ chế có mục tiêu tổng quát giống nhau là biểu diễn trạng thái đối tượng để lưu hoặc truyền, nhưng cách hoạt động và định dạng khác nhau.
+The term serialization is also used for Java's built-in binary serialization mechanism. Both mechanisms share the general goal of representing object state for storage or transmission, but their workings and formats differ.
 
-| Tiêu chí | Jackson với JSON | Java native serialization |
+| Criterion | Jackson with JSON | Java native serialization |
 |---|---|---|
-| Biểu diễn | Thường là JSON dạng văn bản hoặc byte mã hóa JSON | Luồng nhị phân theo định dạng serialization của Java |
-| Cách sử dụng phổ biến | API, tích hợp dịch vụ, tệp cấu hình hoặc dữ liệu trao đổi | Một số tình huống Java-to-Java cần cơ chế native |
-| Khả năng đọc bằng công cụ khác | JSON có thể được nhiều ngôn ngữ và công cụ xử lý | Gắn chặt với cơ chế và kiểu dữ liệu Java |
-| Cơ chế chính | Ánh xạ thuộc tính Java sang cấu trúc JSON | Các lớp tham gia cơ chế `Serializable` và object stream |
-| API tiêu biểu | `ObjectMapper.writeValue...` / `readValue...` | `ObjectOutputStream` / `ObjectInputStream` |
+| Representation | Typically text JSON or JSON-encoded bytes | Binary stream in Java serialization format |
+| Common usage | APIs, service integration, configuration files, or exchange data | Certain Java-to-Java scenarios requiring the native mechanism |
+| Readability by other tools | JSON can be processed by many languages and tools | Tightly coupled to Java mechanisms and data types |
+| Main mechanism | Maps Java properties to JSON structures | Classes participating in `Serializable` and object streams |
+| Typical API | `ObjectMapper.writeValue...` / `readValue...` | `ObjectOutputStream` / `ObjectInputStream` |
 
-Sử dụng Jackson để chuyển một đối tượng thành JSON **không yêu cầu** lớp đó phải `implements Serializable`. Ngược lại, việc một lớp triển khai `Serializable` không tự động khiến Jackson chọn một biểu diễn JSON cụ thể. Đây là hai cơ chế riêng biệt.
+Using Jackson to convert an object to JSON **does not require** the class to implement `Serializable`. Conversely, having a class implement `Serializable` does not automatically cause Jackson to choose a specific JSON representation. These are two separate mechanisms.
 
-## 9. Những lỗi và nhầm lẫn thường gặp
+## 9. Common Mistakes and Misconceptions
 
-### 9.1. Truyền sai kiểu đích cho `readValue`
+### 9.1. Passing the wrong target type to `readValue`
 
-Nếu dùng `String.class` làm kiểu đích, Jackson sẽ cố tạo một giá trị chuỗi từ JSON theo quy tắc dành cho chuỗi. Muốn tạo `User`, cần truyền `User.class`; muốn tạo collection generic, cần cung cấp `TypeReference` tương ứng.
+If you pass `String.class` as the target type, Jackson will attempt to create a string value from the JSON according to string rules. To create a `User`, pass `User.class`; to create a generic collection, provide the corresponding `TypeReference`.
 
-### 9.2. Lớp Java không thể được tạo theo cấu hình hiện tại
+### 9.2. Java class cannot be instantiated under the current configuration
 
-Với JavaBean thông thường, một constructor không tham số cùng setter là cách tiếp cận dễ hiểu. Nếu lớp chỉ có constructor có tham số hoặc được thiết kế bất biến, cần khai báo cách Jackson sử dụng constructor/creator phù hợp, chẳng hạn bằng các annotation như `@JsonCreator` và `@JsonProperty`, hoặc dùng kiểu dữ liệu mà phiên bản Jackson đang sử dụng hỗ trợ trực tiếp.
+For a standard JavaBean, a no-argument constructor combined with setters is a straightforward approach. If a class only has a parameterized constructor or is designed to be immutable, you need to declare how Jackson should use the appropriate constructor/creator, for example with annotations like `@JsonCreator` and `@JsonProperty`, or use a data type directly supported by the Jackson version in use.
 
-### 9.3. Nhầm lẫn giữa đối tượng và chuỗi JSON
+### 9.3. Confusing the object with the JSON string
 
-`writeValueAsString(user)` trả về một chuỗi chứa JSON. Bản thân biến `json` vẫn là một đối tượng `String` trong Java. Tương tự, `readValue(json, User.class)` tạo một đối tượng `User`; nó không chỉ đổi kiểu tham chiếu của chuỗi thành `User`.
+`writeValueAsString(user)` returns a string containing JSON. The `json` variable itself is still a Java `String` object. Similarly, `readValue(json, User.class)` creates a `User` object; it does not simply cast the string reference to `User`.
 
-### 9.4. Không xử lý lỗi chuyển đổi
+### 9.4. Not handling conversion errors
 
-Các phương thức của Jackson có thể phát sinh `JsonProcessingException` hoặc `IOException`, tùy overload được gọi. Trong ứng dụng thực tế, cần xử lý lỗi ở ranh giới phù hợp: ví dụ trả lỗi request không hợp lệ từ API, ghi nhận lỗi đọc tệp hoặc xử lý thông điệp không đúng định dạng.
+Jackson methods may throw `JsonProcessingException` or `IOException`, depending on the overload called. In a real application, handle errors at the appropriate boundary: for example, returning a bad-request error from an API, logging a file-read error, or handling malformed messages.
 
-### 9.5. Cấu hình `ObjectMapper` nhiều lần trong lúc đang sử dụng
+### 9.5. Reconfiguring `ObjectMapper` repeatedly while in use
 
-`ObjectMapper` thường được cấu hình một lần rồi tái sử dụng. Hãy hoàn tất việc đăng ký module và cấu hình trước khi chia sẻ mapper cho các thao tác đồng thời. Nếu mỗi nơi cần quy tắc ánh xạ riêng, có thể tạo cấu hình/mapper riêng hoặc dùng `ObjectReader` và `ObjectWriter` phù hợp thay vì thay đổi cấu hình toàn cục trong khi ứng dụng đang xử lý dữ liệu.
+`ObjectMapper` is normally configured once and then reused. Finish registering modules and configuring settings before sharing the mapper across concurrent operations. If different places need distinct mapping rules, create separate configurations/mappers or use appropriate `ObjectReader` and `ObjectWriter` instances instead of mutating global configuration while the application is processing data.
 
-## 10. Lựa chọn và sử dụng đúng hai quá trình
+## 10. Choosing and Using the Two Processes Correctly
 
-Hãy xác định hướng dữ liệu trước khi chọn API:
+Determine the data direction before choosing an API:
 
-- Khi đang có đối tượng Java và cần tạo nội dung để gửi hoặc lưu, sử dụng **tuần tự hóa**, thường là `writeValueAsString`, `writeValueAsBytes` hoặc `writeValue`.
-- Khi đang có JSON nhận từ request, tệp hoặc dịch vụ khác và cần làm việc với kiểu Java, sử dụng **giải tuần tự hóa** bằng `readValue`.
-- Khi làm việc với collection generic, cung cấp đầy đủ kiểu phần tử bằng `TypeReference`.
-- Khi cấu trúc Java và JSON không trùng tên hoặc không cùng hình dạng, dùng annotation, cấu hình hoặc DTO phù hợp để định nghĩa ánh xạ.
-- Khi dữ liệu đến từ bên ngoài, kiểm tra tính hợp lệ và quy tắc nghiệp vụ sau khi phân tích; việc Jackson tạo được đối tượng không đồng nghĩa dữ liệu đã hợp lệ về mặt nghiệp vụ.
+- When you have a Java object and need to produce content to send or store, use **serialization**, typically `writeValueAsString`, `writeValueAsBytes`, or `writeValue`.
+- When you have JSON received from a request, file, or another service and need to work with Java types, use **deserialization** via `readValue`.
+- When working with generic collections, provide full element types with `TypeReference`.
+- When Java and JSON structures differ in names or shapes, use appropriate annotations, configuration, or DTOs to define the mapping.
+- When data comes from external sources, validate correctness and business rules after parsing; Jackson successfully creating an object does not mean the data is valid from a business standpoint.
 
-Hai quá trình thường xuất hiện liền nhau trong giao tiếp giữa các hệ thống. Tuần tự hóa tạo ra biểu diễn dữ liệu có thể trao đổi; giải tuần tự hóa đưa biểu diễn đó trở lại thành cấu trúc mà chương trình nhận có thể sử dụng. Hiểu rõ hướng chuyển đổi, kiểu đầu vào/đầu ra và quy tắc ánh xạ của Jackson giúp lựa chọn API đúng, xử lý lỗi phù hợp và tránh nhầm lẫn giữa JSON với đối tượng Java trong bộ nhớ.
+The two processes often appear back-to-back in inter-system communication. Serialization produces an exchangeable data representation; deserialization turns that representation back into a structure the receiving program can use. Understanding conversion directions, input/output types, and Jackson's mapping rules helps you pick the right API, handle errors properly, and avoid confusing JSON with in-memory Java objects.

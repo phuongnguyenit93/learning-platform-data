@@ -1,88 +1,88 @@
-# Queue depth, số thông điệp đang giao, enqueue, dequeue và tốc độ xử lý
+# Queue Depth, Delivering Messages, Enqueue, Dequeue, and Processing Rate
 
-> **Chương:** Giám sát  
-> **Phạm vi:** Đọc và diễn giải các chỉ số queue của **ActiveMQ Classic** và **Artemis**: số message đang chờ, số message đã dispatch nhưng chưa được xác nhận, bộ đếm enqueue/dequeue và tốc độ xử lý theo thời gian. Bài tập trung vào **đo đúng trạng thái backlog và throughput**, không lặp lại cấu hình producer/consumer hay toàn bộ hệ thống metrics.
+> **Chapter:** Monitoring  
+> **Scope:** Reading and interpreting queue metrics in **ActiveMQ Classic** and **Artemis**: pending message count, dispatched but unacknowledged messages, enqueue/dequeue counters, and processing rates over time. This guide focuses on **accurately measuring backlog and throughput**, without repeating producer/consumer configuration or the entire metrics ecosystem.
 
-Một dashboard hiển thị queue có **12.000 messages** chưa đủ để kết luận hệ thống đang khỏe hay sắp nghẽn. Con số đó có thể là backlog đang chờ consumer, có thể bị chi phối bởi messages đã dispatch nhưng chưa ACK tùy cách provider định nghĩa metric; cũng có thể là queue đang tăng nhanh nhưng consumer vẫn xử lý tốt trong thời gian ngắn. Muốn biết thực chất, phải đọc **nhiều chỉ số cùng nhau và theo chuỗi thời gian**.
+A dashboard showing **12,000 messages** in a queue is not enough to conclude whether the system is healthy or about to stall. That number might be backlog waiting for consumers, might be dominated by messages already dispatched but not yet ACKed depending on how the provider defines the metric, or might reflect a queue growing briefly while consumers are still catching up smoothly. To know what is really happening, you must read **multiple metrics together and as a time series**.
 
-Trong bài này, các khái niệm được chuẩn hóa như sau:
+In this guide, the core concepts are normalized as follows:
 
-- **Queue depth / pending:** số message đang chờ được dispatch tới consumer.
-- **Delivering / in-flight:** số message đã được broker giao cho consumer nhưng broker chưa ghi nhận hoàn tất (ACK/commit).
-- **Enqueue count:** bộ đếm tích lũy số message được thêm vào queue.
-- **Dequeue / acknowledged count:** bộ đếm tích lũy số message được xác nhận/loại khỏi trạng thái chờ theo accounting của broker.
-- **Processing rate:** số message mà ứng dụng hoàn tất xử lý trong một đơn vị thời gian; đây là metric ở **tầng ứng dụng**, cần phân biệt với tốc độ broker dispatch hoặc ACK.
+- **Queue depth / pending:** number of messages waiting to be dispatched to a consumer.
+- **Delivering / in-flight:** number of messages already handed off by the broker to consumers, for which completion (ACK/commit) has not yet been recorded by the broker.
+- **Enqueue count:** cumulative counter of messages added to the queue.
+- **Dequeue / acknowledged count:** cumulative counter of messages acknowledged/removed from pending state according to broker accounting.
+- **Processing rate:** number of messages whose processing the application completes per unit time; this is an **application-layer** metric and must be distinguished from broker dispatch or ACK rates.
 
-Các broker có tên thuộc tính và ranh giới accounting khác nhau. Vì vậy, không dùng tên metric giống nhau để mặc định semantics giống nhau; hãy ánh xạ thành một mô hình quan sát chung nhưng giữ lại metric gốc của provider.
+Different brokers use different attribute names and accounting boundaries. Therefore, do not assume identical semantics from similar metric names; map them into a shared observability model while retaining each provider's native metrics.
 
-## 1. Mô hình trạng thái của một message
+## 1. State model of a message
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Enqueued: Producer gửi
-    Enqueued --> Pending: Broker nhận vào queue
-    Pending --> Delivering: Broker dispatch tới consumer
+    [*] --> Enqueued: Producer sends
+    Enqueued --> Pending: Broker accepts into queue
+    Pending --> Delivering: Broker dispatches to consumer
     Delivering --> Acknowledged: Consumer ACK / transaction commit
-    Delivering --> Pending: Rollback / connection mất
-    Pending --> Expired: TTL hết hạn
-    Pending --> DeadLetter: Vượt giới hạn delivery
+    Delivering --> Pending: Rollback / connection lost
+    Pending --> Expired: TTL expires
+    Pending --> DeadLetter: Delivery limit exceeded
     Acknowledged --> [*]
     Expired --> [*]
     DeadLetter --> [*]
 ```
 
-Một queue thường có ít nhất hai tập trạng thái cần quan sát riêng:
+A queue generally has at least two separate state sets to observe:
 
-1. **Pending messages:** broker giữ message nhưng chưa giao thành công cho consumer.
-2. **Delivering messages:** broker đã dispatch, đang đợi consumer xác nhận. Message vẫn có thể redeliver nếu session rollback, consumer chết hoặc connection mất trước khi ACK được ghi nhận.
+1. **Pending messages:** the broker holds the message and has not yet successfully handed it to a consumer.
+2. **Delivering messages:** the broker has dispatched the message and is waiting for consumer acknowledgment. The message can still be redelivered if the session rolls back, the consumer dies, or the connection drops before ACK is recorded.
 
-Do đó:
+Thus:
 
 \[
 \text{Outstanding} \approx \text{Pending} + \text{Delivering}
 \]
 
-Đây là phép cộng **chỉ dùng khi hai metric là hai tập không giao nhau**. Một số giao diện/adapter có thể báo queue size đã bao gồm một phần trạng thái khác; phải đọc semantics của attribute ở phiên bản broker trước khi cộng. Không cộng máy móc `QueueSize + InFlightCount` nếu `QueueSize` của exporter đã tính in-flight.
+This sum **applies only when the two metrics represent disjoint sets**. Some UIs or adapters report a queue size that already includes another state; read the attribute semantics for your broker version before adding them. Never mechanically add `QueueSize + InFlightCount` if your exporter's `QueueSize` already includes in-flight messages.
 
-### 1.1. Bốn câu hỏi khác nhau từ một dashboard
+### 1.1. Four different questions from one dashboard
 
-| Câu hỏi | Metric chính | Cách đọc |
+| Question | Primary metric | How to read it |
 |---|---|---|
-| Có bao nhiêu message đang chờ? | Pending / queue depth | Backlog chưa dispatch. |
-| Consumer đang giữ bao nhiêu message? | Delivering / in-flight | Work đã rời pending nhưng chưa ACK/commit. |
-| Broker nhận vào và hoàn tất bao nhiêu? | Enqueue/dequeue hoặc added/acknowledged counters | Bộ đếm tích lũy; cần lấy delta theo thời gian. |
-| Ứng dụng thực sự xử lý được bao nhiêu? | Handler success/failed counters và duration | Đo ở tầng nghiệp vụ; không thay bằng dispatch rate. |
+| How many messages are waiting? | Pending / queue depth | Undispatched backlog. |
+| How many messages are consumers holding? | Delivering / in-flight | Work that left pending but is not yet ACKed/committed. |
+| How many did the broker accept and finish? | Enqueue/dequeue or added/acknowledged counters | Cumulative counters; take deltas over time. |
+| How many did the application actually process? | Handler success/failed counters and duration | Measured at the business layer; do not substitute dispatch rate. |
 
-### 1.2. Pending thấp chưa chắc hệ thống khỏe
+### 1.2. Low pending does not guarantee a healthy system
 
-Ví dụ consumer prefetch lớn, broker dispatch hàng nghìn message cho một nhóm consumer nhưng handler bị kẹt ở database. Khi đó:
+For example, with a large consumer prefetch, the broker dispatches thousands of messages to a consumer group whose handlers are stuck on the database. In that state:
 
-- Pending queue có thể giảm rất nhanh.
-- Delivering/in-flight tăng cao.
-- Dequeue/ACK gần như không tăng.
-- Tuổi xử lý và handler latency tăng.
+- Pending queue depth can drop very quickly.
+- Delivering/in-flight climbs high.
+- Dequeue/ACK barely moves.
+- Processing age and handler latency increase.
 
-Nếu chỉ cảnh báo khi pending depth cao, dashboard có thể bỏ sót tình trạng **consumer đã giữ hết message nhưng không xử lý/ACK được**. Ngược lại, in-flight thấp và pending cao có thể cho thấy không có consumer, consumer bị giới hạn hoặc dispatch bị tắc.
+If you alert only on high pending depth, the dashboard can miss the case where **consumers are holding all messages and failing to process/ACK them**. Conversely, low in-flight paired with high pending can indicate missing consumers, throttled consumers, or blocked dispatch.
 
-## 2. Định nghĩa từng metric và cách diễn giải
+## 2. Metric definitions and interpretation
 
-| Metric chuẩn hóa | Loại dữ liệu | Ý nghĩa | Không chứng minh điều gì? |
+| Normalized metric | Data type | Meaning | What it does NOT prove |
 |---|---|---|---|
-| `queue_pending_messages` | Gauge | Số message đang đợi dispatch. | Không cho biết queue tăng nhanh hay chậm nếu chỉ nhìn một thời điểm. |
-| `queue_delivering_messages` | Gauge | Số message đã dispatch, đang chờ ACK/commit. | Không đồng nghĩa consumer đang chạy business code tại đúng thời điểm scrape. |
-| `queue_messages_added_total` | Counter | Tổng số message được thêm vào queue kể từ mốc counter được khởi tạo. | Không phải số message đang nằm trong queue. |
-| `queue_messages_acked_total` | Counter | Tổng số message broker ghi nhận được xác nhận/acknowledged. | Không chứng minh side effect bên ngoài JMS đã exactly-once. |
-| `queue_messages_expired_total` | Counter | Tổng số message hết hạn theo broker accounting. | Không nên gộp vào business processed. |
-| `queue_messages_dead_lettered_total` | Counter (nếu broker/exporter expose) | Tổng số message bị chuyển/kết thúc theo dead-letter policy. | Không phải consumer xử lý thành công. |
-| `queue_consumer_count` | Gauge | Số consumers đang đăng ký trên queue. | Không chứng minh consumers còn healthy hoặc đang xử lý được. |
-| `listener_handler_completed_total` | Counter ứng dụng | Số lần handler hoàn tất logic của nó. | Có thể tăng lại khi message redelivery sau lỗi commit. |
-| `listener_handler_duration_seconds` | Histogram/Timer | Thời gian handler chạy. | Không bao gồm mọi thời gian message chờ trong queue. |
+| `queue_pending_messages` | Gauge | Messages waiting for dispatch. | Does not show whether the queue is growing fast or slow from a single point. |
+| `queue_delivering_messages` | Gauge | Dispatched messages waiting for ACK/commit. | Does not mean consumers are actively running business code at scrape time. |
+| `queue_messages_added_total` | Counter | Total messages added to the queue since counter initialization. | Not the current number of messages in the queue. |
+| `queue_messages_acked_total` | Counter | Total messages recorded as acknowledged by the broker. | Does not prove external side effects outside JMS occurred exactly once. |
+| `queue_messages_expired_total` | Counter | Total expired messages per broker accounting. | Should not be lumped into business processed counts. |
+| `queue_messages_dead_lettered_total` | Counter (if exposed by broker/exporter) | Total messages moved/terminated under dead-letter policy. | Not successful consumer processing. |
+| `queue_consumer_count` | Gauge | Number of consumers registered on the queue. | Does not prove consumers are healthy or able to process. |
+| `listener_handler_completed_total` | App counter | Times the handler completed its logic. | Can increment again on redelivery after a commit failure. |
+| `listener_handler_duration_seconds` | Histogram/Timer | Handler execution duration. | Does not include all time spent waiting in the queue. |
 
-**Gauge và counter khác nhau:** queue depth, in-flight và consumer count có thể tăng/giảm nên là gauge. Enqueue/dequeue/expired là bộ đếm tích lũy nên dùng `rate()`/delta; không lấy giá trị counter hiện tại làm tốc độ.
+**Gauges and counters differ:** queue depth, in-flight, and consumer count can go up or down, so they are gauges. Enqueue/dequeue/expired are cumulative counters, so use `rate()`/deltas; never treat the raw counter value as a rate.
 
-### 2.1. Enqueue count không phải queue depth
+### 2.1. Enqueue count is not queue depth
 
-Giả sử broker đã nhận tổng cộng 100.000 messages kể từ khi queue được tạo:
+Suppose the broker has received 100,000 messages in total since the queue was created:
 
 ```text
 EnqueueCount = 100000
@@ -91,48 +91,48 @@ Pending      =   2500
 Delivering   =    500
 ```
 
-`EnqueueCount=100000` là lịch sử tích lũy. Pending 2.500 và delivering 500 là trạng thái hiện tại. Trong ví dụ này, tổng outstanding xấp xỉ 3.000 nếu hai tập metric tách biệt. Phần chênh lệch giữa enqueue và dequeue **không phải lúc nào cũng bằng pending + delivering**, bởi expired, dead-letter, purge, transfer, scheduled messages và cách broker định nghĩa counters có thể làm phương trình khác đi.
+`EnqueueCount=100000` is cumulative history. Pending 2,500 and delivering 500 represent current state. In this example, total outstanding is roughly 3,000 if the two sets are disjoint. The difference between enqueue and dequeue **does not always equal pending + delivering**, because expirations, dead-lettering, purges, transfers, scheduled messages, and broker-specific counter definitions can change the balance.
 
-### 2.2. Dequeue/ACK không đồng nghĩa nghiệp vụ hoàn tất đúng một lần
+### 2.2. Dequeue/ACK does not mean exactly-once business completion
 
-Broker ghi nhận ACK khi JMS consumer xác nhận message hoặc transaction commit. Nhưng consumer có thể:
+The broker records an ACK when the JMS consumer acknowledges the message or commits its transaction. However, a consumer can:
 
-- Ghi database thành công rồi mất kết nối trước khi commit JMS: message có thể được redeliver.
-- Commit JMS thành công sau khi handler return nhưng side effect được offload sang một task nền: broker coi delivery xong dù task có thể thất bại sau đó.
-- Gặp message poison rồi rollback: delivery count tăng nhưng dequeue/ACK không tăng tương ứng.
+- Commit to the database and lose its connection before committing JMS: the message may be redelivered.
+- Commit JMS after the handler returns while offloading the side effect to a background task: the broker considers delivery complete even if that task later fails.
+- Hit a poison message and roll back: delivery count rises while dequeue/ACK does not increase accordingly.
 
-Vì thế cần tách **broker ACK rate** và **application business success rate**. Với nghiệp vụ thanh toán/đơn hàng, hãy theo dõi thêm business idempotency key, duplicate count và kết quả transaction database.
+Therefore, separate **broker ACK rate** from **application business success rate**. For payment/order workflows, also track business idempotency keys, duplicate counts, and database transaction outcomes.
 
-## 3. ActiveMQ Classic: đọc queue statistics bằng JMX
+## 3. ActiveMQ Classic: reading queue statistics via JMX
 
-Classic cung cấp MBeans cho broker và từng destination. Với queue `orders.in`, ObjectName thường có dạng:
+Classic exposes MBeans for the broker and individual destinations. For queue `orders.in`, the ObjectName typically looks like:
 
 ```text
 org.apache.activemq:type=Broker,brokerName=localhost,
     destinationType=Queue,destinationName=orders.in
 ```
 
-Đây là một ObjectName minh họa; `brokerName` phải khớp instance thực tế và ký tự đặc biệt trong destination cần được escape theo quy tắc JMX ObjectName. Broker cần bật JMX (`useJmx="true"` trong cấu hình broker nếu muốn khai báo tường minh) và cổng quản trị phải được bảo vệ.
+This is an illustrative ObjectName; `brokerName` must match the actual instance, and special characters in destination names must be escaped according to JMX ObjectName rules. The broker must have JMX enabled (`useJmx="true"` in broker config if declared explicitly) and the management port secured.
 
-### 3.1. Những thuộc tính Classic thường dùng
+### 3.1. Commonly used Classic attributes
 
-| QueueViewMBean attribute | Ý nghĩa vận hành | Loại |
+| QueueViewMBean attribute | Operational meaning | Type |
 |---|---|---|
-| `QueueSize` | Số message hiện được báo trong queue; đọc cùng `InFlightCount` để hiểu pending/dispatch theo phiên bản. | Gauge |
-| `InFlightCount` | Message đã dispatch nhưng chưa được xác nhận hoàn tất. | Gauge |
-| `EnqueueCount` | Tổng message enqueue kể từ khi thống kê/queue được khởi tạo. | Counter |
-| `DequeueCount` | Tổng message được dequeue/acknowledged theo accounting của Classic. | Counter |
-| `DispatchCount` | Tổng lượt dispatch tới consumers. Redelivery có thể làm dispatch count tăng thêm. | Counter |
-| `ConsumerCount` | Số consumer đang đăng ký queue. | Gauge |
-| `ExpiredCount` | Tổng message hết hạn được ghi nhận. | Counter |
-| `AverageEnqueueTime` | Thời gian enqueue trung bình theo thống kê provider expose. | Gauge/statistic |
-| `MaxEnqueueTime` | Thời gian enqueue lớn nhất theo thống kê provider expose. | Gauge/statistic |
+| `QueueSize` | Number of messages currently reported in the queue; read alongside `InFlightCount` to interpret pending/dispatched per version. | Gauge |
+| `InFlightCount` | Messages dispatched but not yet confirmed complete. | Gauge |
+| `EnqueueCount` | Total messages enqueued since statistics/queue initialization. | Counter |
+| `DequeueCount` | Total messages dequeued/acknowledged per Classic accounting. | Counter |
+| `DispatchCount` | Total dispatches to consumers. Redeliveries can increment dispatch count further. | Counter |
+| `ConsumerCount` | Number of consumers subscribed to the queue. | Gauge |
+| `ExpiredCount` | Total expired messages recorded. | Counter |
+| `AverageEnqueueTime` | Average enqueue time per provider-exposed statistics. | Gauge/statistic |
+| `MaxEnqueueTime` | Maximum enqueue time per provider-exposed statistics. | Gauge/statistic |
 
-Các thống kê có thể reset khi broker restart, destination được tạo lại hoặc statistics được reset. Phải gắn dữ liệu với **broker identity, destination identity và thời điểm uptime** để không tính delta âm như một tốc độ thật.
+Statistics can reset when the broker restarts, a destination is recreated, or statistics are reset. Attach **broker identity, destination identity, and uptime** to your data so negative deltas are never treated as real rates.
 
-### 3.2. Ví dụ đọc MBean bằng Java JMX
+### 3.2. Example reading MBeans via Java JMX
 
-Đoạn dưới đây kết nối tới **JMX RMI đã được cấu hình riêng** của broker Classic; nó không phải OpenWire URL `tcp://...:61616`. Cần cấu hình JMX remote port, authentication và TLS/firewall theo môi trường. Không mở JMX không xác thực ra Internet.
+The snippet below connects to a **separately configured JMX RMI endpoint** on a Classic broker; it is not the OpenWire URL `tcp://...:61616`. Configure the JMX remote port, authentication, and TLS/firewall for your environment. Never expose unauthenticated JMX to the Internet.
 
 ```java
 import java.util.HashMap;
@@ -151,8 +151,8 @@ public final class ClassicQueueMetrics {
             "service:jmx:rmi:///jndi/rmi://broker-a:1099/jmxrmi";
 
         Map<String, Object> environment = new HashMap<>();
-        // Nạp credential từ secret manager/biến môi trường khi cần.
-        // Không ghi username/password trực tiếp vào source.
+        // Load credentials from secret manager/environment variables as needed.
+        // Never write username/password directly in source code.
 
         JMXServiceURL url = new JMXServiceURL(serviceUrl);
         try (JMXConnector connector =
@@ -186,22 +186,22 @@ public final class ClassicQueueMetrics {
 }
 ```
 
-Đây là chương trình đọc **snapshot**; nó không tính rate vì chỉ lấy một lần. Trong môi trường thật, chạy collector định kỳ và lưu timestamp/counter vào time-series database. Nếu `InstanceNotFoundException` xuất hiện, kiểm tra broker name, queue name, JMX registration và `useJmx`; không kết luận queue không tồn tại chỉ từ ObjectName sai.
+This program reads a **snapshot**; it does not compute rates because it samples only once. In real environments, run a periodic collector and store timestamps/counters in a time-series database. If `InstanceNotFoundException` occurs, check the broker name, queue name, JMX registration, and `useJmx`; do not conclude the queue does not exist solely from a wrong ObjectName.
 
-### 3.3. Broker-level metrics cần đặt cạnh queue metrics
+### 3.3. Broker-level metrics to place next to queue metrics
 
-Classic BrokerView MBean còn có các chỉ số như:
+Classic BrokerView MBean also exposes metrics such as:
 
-- `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage`: áp lực tài nguyên broker.
-- `CurrentConnectionsCount`, `TotalConnectionsCount`: số kết nối hiện tại và tổng lịch sử.
-- `TotalEnqueueCount`, `TotalDequeueCount`: thống kê ở phạm vi broker.
-- `Uptime`/`UptimeMillis`: giúp nhận biết restart và reset counter.
+- `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage`: broker resource pressure.
+- `CurrentConnectionsCount`, `TotalConnectionsCount`: current connections and historical total.
+- `TotalEnqueueCount`, `TotalDequeueCount`: broker-wide statistics.
+- `Uptime`/`UptimeMillis`: helps detect restarts and counter resets.
 
-Queue pending tăng trong khi broker store usage tăng liên tục thường là dấu hiệu backlog persistent tích lũy. Pending thấp nhưng in-flight cao có thể là consumer prefetch lớn/handler bị kẹt. Luôn xem cả **queue, broker và OS/JVM**.
+Rising queue pending combined with steadily rising broker store usage is typically a sign of accumulating persistent backlog. Low pending with high in-flight can point to large consumer prefetch or stuck handlers. Always look at **queue, broker, and OS/JVM** together.
 
-## 4. Artemis: queue metrics và management API
+## 4. Artemis: queue metrics and management API
 
-Artemis expose thống kê queue qua management/JMX. Một ObjectName QueueControl thường có cấu trúc tương tự:
+Artemis exposes queue statistics via management/JMX. A QueueControl ObjectName typically has a structure like:
 
 ```text
 org.apache.activemq.artemis:
@@ -213,157 +213,157 @@ org.apache.activemq.artemis:
   queue="orders.in"
 ```
 
-`broker`, `address`, `routing-type` và `queue` phải khớp topology thực tế; cú pháp ObjectName và các attribute được expose cần đối chiếu phiên bản Artemis đang chạy. Dùng management console hoặc JMX `MBeanInfo` để xác minh thay vì hardcode một ObjectName đoán từ tên queue.
+`broker`, `address`, `routing-type`, and `queue` must match the actual topology; verify ObjectName syntax and exposed attributes against your running Artemis version. Use the management console or JMX `MBeanInfo` to confirm rather than hardcoding a guessed ObjectName from the queue name.
 
-### 4.1. Nhóm metric QueueControl thường cần
+### 4.1. Commonly needed QueueControl metrics
 
-| Artemis QueueControl attribute | Diễn giải | Loại |
+| Artemis QueueControl attribute | Interpretation | Type |
 |---|---|---|
-| `MessageCount` | Số message hiện được quản lý trong queue theo semantics của Artemis. | Gauge |
-| `DeliveringCount` | Số message hiện đang được giao tới consumers và chưa hoàn tất. | Gauge |
-| `MessagesAdded` | Tổng message được thêm vào queue. | Counter |
-| `MessagesAcknowledged` | Tổng message được acknowledged. | Counter |
-| `MessagesExpired` | Tổng message hết hạn. | Counter |
-| `MessagesKilled` | Tổng message bị loại/chuyển theo cơ chế dead-letter/killed của broker. | Counter |
-| `ConsumerCount` | Số consumers trên queue. | Gauge |
-| `ScheduledCount` | Số message đang được schedule để giao trong tương lai. | Gauge |
+| `MessageCount` | Messages currently managed in the queue per Artemis semantics. | Gauge |
+| `DeliveringCount` | Messages currently being delivered to consumers and not yet completed. | Gauge |
+| `MessagesAdded` | Total messages added to the queue. | Counter |
+| `MessagesAcknowledged` | Total messages acknowledged. | Counter |
+| `MessagesExpired` | Total expired messages. | Counter |
+| `MessagesKilled` | Total messages removed/moved via broker dead-letter/killed mechanisms. | Counter |
+| `ConsumerCount` | Number of consumers on the queue. | Gauge |
+| `ScheduledCount` | Number of messages currently scheduled for future delivery. | Gauge |
 
-Các tên attribute có thể khác theo release/management layer. Hãy kiểm tra MBean attribute list hoặc management API của bản broker trước khi viết exporter. `MessageCount` và `DeliveringCount` là hai số liệu riêng trong QueueControl; **đừng cộng hoặc trừ theo một công thức chung nếu exporter/console đã gộp chúng**.
+Attribute names may differ across releases/management layers. Check your broker's MBean attribute list or management API before writing an exporter. `MessageCount` and `DeliveringCount` are two distinct metrics in QueueControl; **do not add or subtract them with a universal formula if an exporter/console already merges them**.
 
-### 4.2. Artemis queue và address không phải một cấp metric
+### 4.2. Artemis queues and addresses are not the same metric level
 
-Artemis tách **address** (định tuyến) và **queue** (nơi giữ message). Một address có thể có nhiều queues, ví dụ multicast subscriptions hoặc nhiều anycast bindings. Vì vậy:
+Artemis separates **address** (routing) and **queue** (message storage). One address can have multiple queues, such as multicast subscriptions or multiple anycast bindings. Therefore:
 
-- Theo dõi `queue="orders.work"` riêng cho từng binding.
-- Với topic multicast, mỗi subscription queue có pending/delivering/ack counters riêng.
-- Tổng ở address có thể không bằng một queue đơn lẻ; khi cộng các queues, tránh đếm cùng logical event nhiều lần nếu topology có fan-out.
-- DLQ và expiry queue là các queues khác; đừng gộp chúng vào backlog xử lý bình thường.
+- Track `queue="orders.work"` per individual binding.
+- For multicast topics, each subscription queue has its own pending/delivering/ack counters.
+- Address totals may not equal any single queue; when summing queues, avoid counting the same logical event multiple times in fan-out topologies.
+- DLQ and expiry queues are separate queues; do not merge them into normal processing backlogs.
 
-### 4.3. Classic và Artemis không có một công thức tên metric duy nhất
+### 4.3. Classic and Artemis do not share one exact metric naming scheme
 
-| Khái niệm chung | Classic JMX | Artemis QueueControl |
+| General concept | Classic JMX | Artemis QueueControl |
 |---|---|---|
-| Pending/depth | `QueueSize` (đọc cùng `InFlightCount`) | `MessageCount` |
+| Pending/depth | `QueueSize` (read alongside `InFlightCount`) | `MessageCount` |
 | Delivering/in-flight | `InFlightCount` | `DeliveringCount` |
 | Enqueue cumulative | `EnqueueCount` | `MessagesAdded` |
 | ACK/dequeue cumulative | `DequeueCount` | `MessagesAcknowledged` |
 | Expired | `ExpiredCount` | `MessagesExpired` |
-| Dead-letter/killed | Theo DLQ/destination statistics; có thể cần đo queue đích | `MessagesKilled`/DLQ metrics theo release |
+| Dead-letter/killed | Per DLQ/destination statistics; may require measuring the target queue | `MessagesKilled`/DLQ metrics per release |
 | Consumer count | `ConsumerCount` | `ConsumerCount` |
 
-Ánh xạ trên là **khái niệm quan sát**. Nếu chuyển exporter giữa hai broker, giữ cả metric gốc và metric chuẩn hóa; ghi rõ cách xử lý expired, DLQ, scheduled, in-flight và reset. Không đặt tên `dequeue_total` cho một metric đã cộng cả expired và DLQ nếu bạn muốn so sánh nó với `MessagesAcknowledged`.
+The mapping above is an **observability concept**. If migrating exporters between the two brokers, keep both native metrics and normalized metrics; document how expired, DLQ, scheduled, in-flight, and resets are handled. Do not name a metric `dequeue_total` if it already sums expired and DLQ counts when you intend to compare it against `MessagesAcknowledged`.
 
-## 5. Tính enqueue rate, dequeue rate và processing rate
+## 5. Calculating enqueue rate, dequeue rate, and processing rate
 
-Các counter là số tích lũy. Muốn có tốc độ, lấy **độ chênh của counter trong một khoảng thời gian**:
+Counters are cumulative values. To get a rate, take the **counter delta over a time interval**:
 
 \[
 \text{rate} = \frac{C(t_2)-C(t_1)}{t_2-t_1}
 \]
 
-Trong đó `C` là một counter không reset trong khoảng đo, `t_2-t_1` tính bằng giây. Đơn vị thường là **messages/second**.
+Where `C` is a counter that did not reset during the interval and `t_2-t_1` is in seconds. The typical unit is **messages/second**.
 
-### 5.1. Ví dụ tính bằng tay
+### 5.1. Manual calculation example
 
-Một queue được scrape hai lần, cách nhau 60 giây:
+A queue is scraped twice, 60 seconds apart:
 
-| Counter | Lần đầu | Sau 60 giây | Delta | Rate |
+| Counter | First read | After 60 seconds | Delta | Rate |
 |---|---:|---:|---:|---:|
-| EnqueueCount | 10.000 | 13.000 | +3.000 | 50 msg/s |
-| DequeueCount / MessagesAcknowledged | 9.000 | 11.400 | +2.400 | 40 msg/s |
-| ExpiredCount | 100 | 130 | +30 | 0,5 msg/s |
+| EnqueueCount | 10,000 | 13,000 | +3,000 | 50 msg/s |
+| DequeueCount / MessagesAcknowledged | 9,000 | 11,400 | +2,400 | 40 msg/s |
+| ExpiredCount | 100 | 130 | +30 | 0.5 msg/s |
 
-Trong cửa sổ này, broker nhận vào khoảng **50 msg/s** và ACK khoảng **40 msg/s**. Nếu các counter cùng phạm vi và không có reset, chuyển queue hoặc loại bỏ khác, backlog có xu hướng tăng khoảng **10 msg/s** (chưa tính expired/killed/transfer theo semantics). Đây là tín hiệu cần kiểm tra capacity consumer.
+In this window, the broker accepted roughly **50 msg/s** and ACKed roughly **40 msg/s**. Assuming counters share the same scope with no resets, queue transfers, or other removals, the backlog tends to grow by roughly **10 msg/s** (excluding expired/killed/transferred per semantics). This signals a need to examine consumer capacity.
 
-Không kết luận queue depth phải tăng đúng 600 messages: còn có in-flight, expiry, DLQ, purge, scheduled messages, transaction rollback và các thao tác khác. Hãy so với **gauge pending/delivering thực tế**.
+Do not conclude queue depth must increase by exactly 600 messages: in-flight counts, expiry, DLQs, purges, scheduled messages, transaction rollbacks, and other operations also apply. Always compare against the **actual pending/delivering gauges**.
 
-### 5.2. Processing rate của ứng dụng khác dequeue rate
+### 5.2. Application processing rate differs from dequeue rate
 
-Giả sử broker ACK 40 messages/s nhưng application chỉ đo được 35 handler completions/s. Có thể do:
+Suppose the broker ACKs 40 messages/s while the application records only 35 handler completions/s. Possible reasons:
 
-- Một phần message được ACK sau khi bị loại theo chính sách hoặc handler xử lý rejection.
-- Handler metric chỉ ghi nhận một nhánh business success, còn broker ACK bao gồm các nhánh hợp lệ khác.
-- Metric ứng dụng bị mất khi process restart hoặc chỉ scrape một instance.
-- Counter handler tăng trước JMS commit, sau đó commit thất bại và message redeliver; cùng message có thể được đếm thành công nhiều lần.
+- Some messages were ACKed after being discarded by policy or handled via rejection logic.
+- The handler metric only tracks one business success branch while broker ACKs cover other valid branches.
+- Application metrics were lost on process restarts or scraped from only one instance.
+- The handler counter incremented before JMS commit, then the commit failed and the message redelivered; the same message can be counted as successful multiple times.
 
-Hãy đặt tên metric chính xác, ví dụ:
+Name metrics accurately, for example:
 
-- `listener_handler_completed_total`: số lần method xử lý hoàn tất theo code.
-- `listener_handler_failed_total`: số lần handler ném lỗi.
-- `business_operations_committed_total`: số nghiệp vụ đã commit theo source of truth (ví dụ DB/outbox).
-- `queue_messages_acked_total`: số message broker xác nhận.
+- `listener_handler_completed_total`: times the processing method finished in code.
+- `listener_handler_failed_total`: times the handler threw an error.
+- `business_operations_committed_total`: business operations committed in the source of truth (e.g., DB/outbox).
+- `queue_messages_acked_total`: messages acknowledged by the broker.
 
-Không gọi `handler_completed_total` là “business exactly-once”. Nếu business transaction đã commit nhưng JMS commit lỗi, handler có thể chạy lại; metric handler có thể tăng hai lần trong khi business operation chỉ được ghi một lần nhờ idempotency.
+Never label `handler_completed_total` as “business exactly-once”. If the business transaction commits but the JMS commit fails, the handler may re-run; the handler metric increments twice while the business operation is recorded once via idempotency.
 
 ### 5.3. Backlog trend
 
-Đặt:
+Let:
 
-- `λ_in`: enqueue rate (message/s).
-- `λ_ack`: broker acknowledged/dequeue rate (message/s).
-- `λ_exp`: expiry rate (message/s).
-- `λ_dlq`: dead-letter/killed rate (message/s), nếu được expose riêng.
+- `λ_in`: enqueue rate (messages/s).
+- `λ_ack`: broker acknowledged/dequeue rate (messages/s).
+- `λ_exp`: expiry rate (messages/s).
+- `λ_dlq`: dead-letter/killed rate (messages/s), if exposed separately.
 
-Một phép ước lượng xu hướng backlog:
+An approximate backlog growth rate:
 
 \[
 \text{net growth} \approx \lambda_{in} - \lambda_{ack}
                               - \lambda_{exp} - \lambda_{dlq}
 \]
 
-**Chỉ dùng công thức này khi các counter có semantics tách biệt và DLQ/expiry không bị tính trong ACK/dequeue đã chọn.** Nếu broker đã tính một loại removal vào dequeue count, trừ thêm lần nữa sẽ đếm hai lần. Trong vận hành, so sánh `deriv(queue_pending_messages[window])` với rate counters để tìm chênh lệch; điều tra những hoạt động không nằm trong phương trình.
+**Use this formula only when the counters have disjoint semantics and DLQ/expiry are not already counted in the chosen ACK/dequeue metric.** If the broker already counts a removal type in dequeue count, subtracting it again double-counts. In operations, compare `deriv(queue_pending_messages[window])` with counter rates to spot discrepancies and investigate activity missing from the equation.
 
-Nếu `λ_in > λ_ack` kéo dài, backlog tăng. Nếu `λ_ack > λ_in` trong một khoảng đủ dài, backlog có thể đang được xử lý giảm. Khi cả hai gần bằng nhau, queue depth có thể ổn định; vẫn phải xem tuổi message và p95/p99 handler latency.
+If `λ_in > λ_ack` persists, the backlog grows. If `λ_ack > λ_in` for long enough, the backlog should drain. When both are nearly equal, queue depth may stabilize, yet you still must inspect message age and p95/p99 handler latency.
 
-### 5.4. Tính thời gian drain ước lượng
+### 5.4. Estimating drain time
 
-Khi backlog hiện tại là `B`, tốc độ đến trung bình `λ_in` và tốc độ ACK `λ_ack`, nếu `λ_ack > λ_in` thì thời gian drain gần đúng:
+When current backlog is `B`, average arrival rate is `λ_in`, and ACK rate is `λ_ack`, if `λ_ack > λ_in`, the approximate drain time is:
 
 \[
 \text{drain ETA} \approx
 \frac{B}{\lambda_{ack}-\lambda_{in}}
 \]
 
-Ví dụ: pending 18.000 messages, arrival 20 msg/s, ACK 80 msg/s:
+Example: 18,000 pending messages, arrival 20 msg/s, ACK 80 msg/s:
 
 \[
-\text{ETA} \approx \frac{18\,000}{80-20}=300\text{ giây}
+\text{ETA} \approx \frac{18\,000}{80-20}=300\text{ seconds}
 \]
 
-Đây là ước lượng khi tải ổn định, không có burst lớn, không đổi concurrency, không thêm retry/expiry và consumer throughput không giảm theo queue depth. Nếu `λ_ack ≤ λ_in` thì không có ETA drain hữu hạn theo mô hình này; tăng consumer capacity hoặc giảm producer rate trước.
+This estimate assumes steady load, no large bursts, no concurrency changes, no added retries/expirations, and consumer throughput not degrading with queue depth. If `λ_ack ≤ λ_in`, there is no finite drain ETA under this model; scale consumer capacity or throttle producers first.
 
-### 5.5. Counter reset và delta âm
+### 5.5. Counter resets and negative deltas
 
-Sau broker restart, queue recreation, management statistics reset hoặc exporter đổi target, counter có thể quay về 0. Khi `C(t_2) < C(t_1)`:
+After a broker restart, queue recreation, management statistics reset, or exporter target change, a counter can return to 0. When `C(t_2) < C(t_1)`:
 
-- Không tính rate âm như throughput thật.
-- Đánh dấu counter reset/restart và bắt đầu một cửa sổ đo mới.
-- Giữ label broker identity và process start/uptime để phân biệt hai instance cùng hostname.
-- Với Prometheus, dùng `rate(counter[5m])` thay vì tự trừ snapshot đơn giản; Prometheus xử lý counter reset trong range vector nếu chuỗi time series có mẫu đủ.
+- Never compute a negative rate as real throughput.
+- Mark a counter reset/restart and start a new measurement window.
+- Keep broker identity and process start/uptime labels to distinguish two instances with the same hostname.
+- With Prometheus, use `rate(counter[5m])` instead of naive snapshot subtraction; Prometheus handles counter resets within a range vector when enough samples exist.
 
-Nếu queue bị xóa rồi tạo lại cùng tên, counter mới không nối tiếp lịch sử queue cũ. Cần lưu queue identity/creation time nếu muốn phân tích chính xác.
+If a queue is deleted and recreated with the same name, the new counters do not continue the old queue's history. Store queue identity/creation time for accurate analysis.
 
-## 6. Đọc backlog cùng tuổi message và số consumer
+## 6. Reading backlog alongside message age and consumer count
 
-Queue depth chỉ là **số lượng**, không nói message đã chờ bao lâu. Một queue có 5.000 messages mới đến trong 10 giây có thể khỏe hơn queue có 50 messages đã chờ 4 giờ.
+Queue depth is only a **count**; it does not tell how long messages have waited. A queue with 5,000 messages arrived in the last 10 seconds can be healthier than a queue with 50 messages waiting 4 hours.
 
-### 6.1. Queue age và enqueue time
+### 6.1. Queue age and enqueue time
 
-Theo dõi ít nhất:
+Track at minimum:
 
-- **Oldest message age:** tuổi của message cũ nhất còn pending.
-- **Age distribution:** p50/p95/p99 thời gian từ lúc enqueue đến khi bắt đầu xử lý.
-- **Handler duration:** thời gian từ lúc handler bắt đầu tới khi hoàn tất.
-- **End-to-end latency:** từ lúc business event được tạo tới lúc business operation commit.
+- **Oldest message age:** age of the oldest message still pending.
+- **Age distribution:** p50/p95/p99 time from enqueue until processing begins.
+- **Handler duration:** time from handler start to completion.
+- **End-to-end latency:** from business event creation to business operation commit.
 
-Classic có thể expose các thống kê như `AverageEnqueueTime`/`MaxEnqueueTime`; tên/đơn vị cần xác minh theo release và MBean. Với Artemis, dùng management metrics phù hợp hoặc thêm timestamp ở ứng dụng để tính age. Một cách portable là producer gắn property `createdAtEpochMs`:
+Classic can expose statistics like `AverageEnqueueTime`/`MaxEnqueueTime`; verify exact names/units for your release and MBeans. With Artemis, use suitable management metrics or add an application timestamp to compute age. A portable approach is having the producer set a `createdAtEpochMs` property:
 
 ```java
 long createdAt = System.currentTimeMillis();
 message.setLongProperty("createdAtEpochMs", createdAt);
 ```
 
-Trong consumer:
+In the consumer:
 
 ```java
 long createdAt = message.getLongProperty("createdAtEpochMs");
@@ -372,36 +372,36 @@ long queueAgeMs = Math.max(0L,
 queueAgeTimer.record(queueAgeMs, TimeUnit.MILLISECONDS);
 ```
 
-Đây là phép đo **business event age** nếu timestamp được tạo lúc event phát sinh; nó bao gồm thời gian trước khi broker enqueue. Nếu muốn đo riêng queue residence time, hãy ghi `enqueuedAt` ở boundary gửi thành công hoặc dùng timestamp enqueue của broker khi provider expose. Đồng hồ giữa hosts cần đồng bộ (NTP) và xử lý clock skew; không lấy timestamp từ client không tin cậy làm bằng chứng tuyệt đối.
+This measures **business event age** if the timestamp is set when the event originates; it includes time before broker enqueue. To measure pure queue residence time, record `enqueuedAt` at the successful send boundary or use the broker's enqueue timestamp when exposed by the provider. Host clocks must be synchronized (NTP) with clock skew handled; never treat timestamps from untrusted clients as absolute truth.
 
-### 6.2. Consumer count không phải processing capacity
+### 6.2. Consumer count is not processing capacity
 
-Consumer count = 10 nhưng throughput vẫn thấp có thể do:
+`ConsumerCount = 10` with low throughput can occur because:
 
-- Consumers đang blocked ở database/HTTP.
-- Prefetch lớn làm in-flight cao, message phân phối lệch.
-- Một số consumer kết nối nhưng không nhận do selector/authorization.
-- Handler chạy tuần tự với một lock/global transaction.
-- Queue có message lớn, paging/disk I/O hoặc serialization chậm.
+- Consumers are blocked on a database or HTTP call.
+- Large prefetch drives high in-flight counts and uneven message distribution.
+- Some consumers are connected but not receiving due to selectors or authorization.
+- Handlers serialize on a global lock or transaction.
+- The queue holds large messages, causing slow paging/disk I/O or serialization.
 
-Do đó cần kết hợp `ConsumerCount` với `DeliveringCount`, ACK rate, handler latency, error rate và resource metrics.
+Always pair `ConsumerCount` with `DeliveringCount`, ACK rate, handler latency, error rate, and resource metrics.
 
-### 6.3. Phân biệt các hình dạng backlog
+### 6.3. Distinguishing backlog patterns
 
-| Pending | Delivering | ACK rate | Dấu hiệu có thể | Kiểm tra |
+| Pending | Delivering | ACK rate | Possible symptom | What to check |
 |---|---|---|---|---|
-| Tăng | Thấp | Thấp | Không có consumer, consumer không dispatch, queue selector/routing sai. | Consumer count, destination binding, ACL, prefetch/dispatch. |
-| Thấp | Cao | Gần 0 | Consumer giữ nhiều message nhưng xử lý/ACK bị kẹt. | Handler latency, DB/HTTP, thread dump, in-flight age. |
-| Tăng | Cao | Tăng nhưng thấp hơn enqueue | Consumer có hoạt động nhưng capacity không theo kịp producer. | Arrival vs ACK rate, concurrency, downstream limits. |
-| Giảm | Thấp | Cao | Queue đang drain bình thường. | Age p95/p99 và business success để xác nhận. |
-| Ổn định | Cao | Xấp xỉ enqueue | Hệ thống có thể đang ở steady state nhưng giữ nhiều in-flight. | Prefetch, consumer fairness, memory và transaction duration. |
-| Thấp | Thấp | Thấp | Có thể queue đang rỗng hoặc producer không gửi. | Enqueue rate, producer count, upstream health. |
+| Rising | Low | Low | No consumers, consumers not receiving, wrong queue selector/routing. | Consumer count, destination bindings, ACLs, prefetch/dispatch. |
+| Low | High | Near 0 | Consumers holding many messages while processing/ACK is stuck. | Handler latency, DB/HTTP, thread dumps, in-flight age. |
+| Rising | High | Rising but below enqueue | Consumers active but capacity cannot keep up with producers. | Arrival vs. ACK rate, concurrency, downstream limits. |
+| Falling | Low | High | Queue draining normally. | Age p95/p99 and business success to confirm. |
+| Stable | High | Roughly equals enqueue | System may be in steady state while holding large in-flight batches. | Prefetch, consumer fairness, memory, and transaction duration. |
+| Low | Low | Low | Queue may be empty or producers are idle. | Enqueue rate, producer count, upstream health. |
 
-## 7. Đo processing rate ở tầng ứng dụng bằng Micrometer
+## 7. Measuring application-layer processing rate with Micrometer
 
-Broker metrics cho biết message đã enqueue/dispatch/ACK. Để biết **method listener thực sự hoàn tất bao nhiêu lần**, instrument handler. Với Spring Boot, Micrometer có thể đăng ký Counter/Timer vào `MeterRegistry`; khi bật Prometheus registry và Actuator, metric được expose qua endpoint scrape được bảo vệ phù hợp.
+Broker metrics show whether messages were enqueued/dispatched/ACKed. To know **how many times the listener method actually completed**, instrument the handler. In Spring Boot, Micrometer registers Counters/Timers into `MeterRegistry`; with the Prometheus registry and Actuator enabled, metrics are exposed via a suitably secured scrape endpoint.
 
-Ví dụ listener Jakarta JMS:
+Jakarta JMS listener example:
 
 ```java
 package lab.monitoring;
@@ -446,11 +446,11 @@ public class MeasuredOrderListener {
         long startedAtNanos = System.nanoTime();
         try {
             orderService.process(payload);
-            // Đếm method return bình thường, chưa khẳng định JMS commit.
+            // Counts normal method return; does not assert JMS commit.
             handlerReturned.increment();
         } catch (RuntimeException failure) {
             handlerFailed.increment();
-            throw failure; // Giữ lỗi để container transaction rollback.
+            throw failure; // Rethrow so container transaction rolls back.
         } finally {
             handlerDuration.record(
                     System.nanoTime() - startedAtNanos,
@@ -460,19 +460,19 @@ public class MeasuredOrderListener {
 }
 ```
 
-`OrderService` là service nghiệp vụ của ứng dụng; method `process` nên idempotent theo business key. Thêm dependency `spring-boot-starter-actuator` và một registry phù hợp (ví dụ Prometheus registry) nếu muốn expose metric ra Prometheus. Ví dụ không tự cấu hình HTTP endpoint hoặc authentication; production cần bảo vệ endpoint metrics.
+`OrderService` is the application's business service; `process` should be idempotent by business key. Add `spring-boot-starter-actuator` and an appropriate registry (such as the Prometheus registry) to expose metrics to Prometheus. This example does not configure HTTP endpoints or authentication itself; production deployments must secure the metrics endpoint.
 
-### 7.1. Ý nghĩa và giới hạn của ba metric ứng dụng
+### 7.1. Meaning and limits of the three application metrics
 
-- `listener.handler.returned` tăng khi method return bình thường. Nó đo **lần gọi handler hoàn tất**, không phải ACK đã commit.
-- `listener.handler.failed` tăng khi handler ném `RuntimeException`. Nếu broker redeliver, một message có thể làm counter tăng nhiều lần.
-- `listener.handler.duration` đo thời gian chạy method. Nó không bao gồm thời gian chờ message trong queue và cũng không bao gồm thời gian broker commit sau khi method return.
+- `listener.handler.returned` increments when the method returns normally. It measures **completed handler invocations**, not committed ACKs.
+- `listener.handler.failed` increments when the handler throws a `RuntimeException`. If the broker redelivers, one message can increment the counter multiple times.
+- `listener.handler.duration` measures method execution time. It excludes time waiting in the queue and time spent by the broker committing after the method returns.
 
-Không đặt tên counter này là `orders_paid_total` nếu nó chỉ đếm method return. Nếu cần business success thực sự, increment/record theo transaction của source of truth (ví dụ outbox record đã commit) hoặc query từ database event log. Cũng không tăng metric success **sau khi handler return** từ một thread khác rồi giả định JMS transaction đã commit.
+Do not name this counter `orders_paid_total` if it only counts method returns. For true business success, increment/record within the source-of-truth transaction (e.g., committed outbox record) or query a database event log. Likewise, do not increment a success metric **after the handler returns** from another thread while assuming the JMS transaction committed.
 
-### 7.2. Đo tuổi message ở handler
+### 7.2. Measuring message age in the handler
 
-Có thể thêm Timer cho queue residence/event age:
+You can add a Timer for queue residence/event age:
 
 ```java
 long createdAt = message.getLongProperty("createdAtEpochMs");
@@ -481,28 +481,28 @@ long ageMs = Math.max(0L,
 queueAge.record(ageMs, TimeUnit.MILLISECONDS);
 ```
 
-Đây là snippet trong một handler nhận `jakarta.jms.Message` và có `Timer queueAge` được inject. Nếu timestamp được tạo ở producer trước khi enqueue, metric là **event age** chứ không phải thời gian chờ thuần trong broker. Khi cần đo queue residence chính xác, dùng timestamp enqueue do broker expose hoặc instrument ở boundary enqueue/dispatch.
+This snippet assumes a handler receiving `jakarta.jms.Message` with an injected `Timer queueAge`. If the timestamp is set by the producer before enqueue, the metric reflects **event age** rather than pure broker wait time. To measure queue residence precisely, use the broker-exposed enqueue timestamp or instrument at enqueue/dispatch boundaries.
 
-## 8. Chuẩn hóa metric và truy vấn Prometheus
+## 8. Metric normalization and Prometheus queries
 
-Classic JMX và Artemis QueueControl có tên attribute khác nhau. Một collector/exporter nên ánh xạ chúng về **hợp đồng metric chuẩn hóa**:
+Classic JMX and Artemis QueueControl use different attribute names. A collector/exporter should map them onto a **normalized metric contract**:
 
-| Metric chuẩn hóa | Classic source | Artemis source | Labels gợi ý |
+| Normalized metric | Classic source | Artemis source | Suggested labels |
 |---|---|---|---|
-| `activemq_queue_pending_messages` | QueueSize sau khi xác minh semantics | MessageCount | cluster, broker, queue |
+| `activemq_queue_pending_messages` | QueueSize after verifying semantics | MessageCount | cluster, broker, queue |
 | `activemq_queue_delivering_messages` | InFlightCount | DeliveringCount | cluster, broker, queue |
 | `activemq_queue_messages_added_total` | EnqueueCount | MessagesAdded | cluster, broker, queue |
-| `activemq_queue_messages_acked_total` | DequeueCount theo accounting đã xác minh | MessagesAcknowledged | cluster, broker, queue |
+| `activemq_queue_messages_acked_total` | DequeueCount per verified accounting | MessagesAcknowledged | cluster, broker, queue |
 | `activemq_queue_messages_expired_total` | ExpiredCount | MessagesExpired | cluster, broker, queue |
 | `activemq_queue_consumer_count` | ConsumerCount | ConsumerCount | cluster, broker, queue |
 | `app_listener_handler_returned_total` | Micrometer app metric | Micrometer app metric | service, queue |
 | `app_listener_handler_failed_total` | Micrometer app metric | Micrometer app metric | service, queue |
 
-Đây là **tên metric chuẩn hóa do hệ thống observability của bạn định nghĩa**, không phải cam kết rằng exporter mặc định tự sinh đúng tên đó. Với Classic, cần xử lý `QueueSize`/`InFlightCount` theo đúng version. Với Artemis, giữ phân biệt address/queue/routing type, đặc biệt các multicast subscription queues.
+These are **normalized metric names defined by your observability system**, not a guarantee that default exporters emit those exact names. For Classic, handle `QueueSize`/`InFlightCount` according to your version. For Artemis, preserve address/queue/routing-type distinctions, especially for multicast subscription queues.
 
-Không thêm labels có cardinality cao như `JMSMessageID`, payload, `businessRequestId`, customer ID hoặc exception message vào time-series metrics. Các trường này thuộc logs/traces; đưa vào label có thể làm Prometheus tăng series không kiểm soát.
+Never add high-cardinality labels like `JMSMessageID`, payload, `businessRequestId`, customer ID, or exception message to time-series metrics. Those belong in logs/traces; putting them in labels can cause unbounded Prometheus series growth.
 
-### 8.1. Recording rules để đọc tốc độ
+### 8.1. Recording rules for rates
 
 ```yaml
 groups:
@@ -526,11 +526,11 @@ groups:
           )
 ```
 
-Recording rule trên giả định collector đã chuẩn hóa labels/counters như bảng. `rate()` xử lý counter reset tốt hơn phép trừ hai snapshot, nhưng cần đủ samples trong cửa sổ và một time series identity ổn định.
+These recording rules assume the collector normalizes labels/counters as shown in the table. `rate()` handles counter resets better than two-snapshot subtraction, but requires enough samples in the window and a stable time-series identity.
 
-### 8.2. Truy vấn PromQL thường dùng
+### 8.2. Common PromQL queries
 
-**Enqueue rate theo queue:**
+**Per-queue enqueue rate:**
 
 ```promql
 sum by (cluster, broker, queue) (
@@ -538,7 +538,7 @@ sum by (cluster, broker, queue) (
 )
 ```
 
-**ACK rate theo queue:**
+**Per-queue ACK rate:**
 
 ```promql
 sum by (cluster, broker, queue) (
@@ -546,19 +546,19 @@ sum by (cluster, broker, queue) (
 )
 ```
 
-**Backlog hiện tại:**
+**Current backlog:**
 
 ```promql
 activemq_queue_pending_messages
 ```
 
-**Tốc độ pending depth tăng (messages/second):**
+**Pending depth growth rate (messages/second):**
 
 ```promql
 deriv(activemq_queue_pending_messages[10m])
 ```
 
-**Tỷ lệ handler failure trên tổng lần handler kết thúc:**
+**Handler failure ratio over total handler completions:**
 
 ```promql
 sum by (service, queue) (
@@ -574,9 +574,9 @@ clamp_min(
 )
 ```
 
-Truy vấn failure ratio chỉ có ý nghĩa nếu hai counters cùng định nghĩa **một lần gọi handler** và cùng labels. Nếu có exception không được instrument, handler crash hoặc process chết trước khi metric được scrape, tỷ lệ có thể thấp hơn thực tế.
+The failure ratio query is meaningful only if both counters describe **one handler invocation** and share the same labels. If uninstrumented exceptions, handler crashes, or process deaths occur before scraping, the observed ratio can underreport reality.
 
-### 8.3. Alert rule: backlog tăng, queue không có consumer, in-flight bị kẹt
+### 8.3. Alert rules: growing backlog, zero consumers, stalled in-flight
 
 ```yaml
 groups:
@@ -588,8 +588,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Queue backlog cao"
-          description: "Pending messages vượt ngưỡng trong 10 phút."
+          summary: "High queue backlog"
+          description: "Pending messages exceeded threshold for 10 minutes."
 
       - alert: ActiveMQQueueBacklogGrowing
         expr: deriv(activemq_queue_pending_messages[10m]) > 10
@@ -597,8 +597,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Queue backlog tăng liên tục"
-          description: "Pending tăng hơn 10 message/giây trong cửa sổ đo."
+          summary: "Queue backlog continuously growing"
+          description: "Pending growing faster than 10 messages/second over the window."
 
       - alert: ActiveMQQueueWithoutConsumer
         expr: |
@@ -609,7 +609,7 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Queue có backlog nhưng không có consumer"
+          summary: "Queue has backlog but no consumers"
 
       - alert: ActiveMQQueueDeliveriesStalled
         expr: |
@@ -620,26 +620,26 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Nhiều message đang giao nhưng ACK rate thấp"
+          summary: "Many messages delivering but low ACK rate"
 ```
 
-Các ngưỡng `10000`, `10 msg/s`, `100 in-flight` và `1 ACK/s` chỉ là **ví dụ cú pháp**. Sizing theo queue, burst, SLA và capacity thật; queue batch lớn có thể bình thường ở 10.000 messages, trong khi queue thanh toán chỉ 100 messages già có thể đã nghiêm trọng.
+The thresholds `10000`, `10 msg/s`, `100 in-flight`, and `1 ACK/s` are **syntax examples only**. Size them based on each queue, bursts, SLAs, and real capacity; a large batch queue may be normal at 10,000 messages, whereas a payment queue with 100 aged messages may already be critical.
 
-### 8.4. Không dùng queue depth làm alert duy nhất
+### 8.4. Do not use queue depth as the only alert
 
-Một bộ cảnh báo có ích nên kết hợp:
+A useful alert suite should combine:
 
-- **Mức tồn:** pending, delivering, scheduled.
-- **Xu hướng:** enqueue rate, ACK rate, pending growth.
-- **Độ già:** oldest message age, p95/p99 queue wait.
-- **Năng lực:** consumer count, handler throughput/duration, downstream saturation.
-- **Lỗi:** rollback/redelivery, expired, DLQ, handler failures, reconnect.
+- **Stock levels:** pending, delivering, scheduled.
+- **Trends:** enqueue rate, ACK rate, pending growth.
+- **Age:** oldest message age, p95/p99 queue wait.
+- **Capacity:** consumer count, handler throughput/duration, downstream saturation.
+- **Errors:** rollbacks/redeliveries, expired, DLQ, handler failures, reconnects.
 
-Alert theo **điều kiện kéo dài** để tránh báo động bởi burst ngắn. Dùng cảnh báo critical khi queue có backlog nhưng không có consumer, hoặc oldest age vượt SLA, thay vì chỉ cảnh báo mọi lần queue depth vượt một con số cố định.
+Alert on **sustained conditions** to avoid false positives from brief bursts. Use critical alerts when a queue has backlog with zero consumers or when oldest age breaches SLA, rather than alerting every time queue depth crosses a static number.
 
-## 9. Ví dụ đọc Artemis QueueControl bằng JMX
+## 9. Example reading Artemis QueueControl via JMX
 
-Đối với Artemis, có thể truy vấn QueueControl MBean tương tự Classic, nhưng ObjectName và attribute thuộc management model của Artemis. Ví dụ:
+For Artemis, you can query the QueueControl MBean similarly to Classic, though the ObjectName and attributes follow the Artemis management model. Example:
 
 ```java
 import java.util.HashMap;
@@ -691,11 +691,11 @@ public final class ArtemisQueueMetrics {
 }
 ```
 
-Đây là ví dụ JMX tổng quát; phải cấu hình JMX connector/port/authentication của Artemis, dùng đúng broker name và xác minh attribute list qua management console hoặc `MBeanInfo`. Nếu JMX của môi trường không expose RMI tại URI ví dụ, dùng management API/console được triển khai ở đó; **không mở cổng quản trị công khai** chỉ để chạy snippet.
+This is a generic JMX example; configure your Artemis JMX connector/port/authentication, use the real broker name, and verify the attribute list via the management console or `MBeanInfo`. If your environment's JMX does not expose RMI at the example URI, use the management API/console deployed there; **never open a public management port** just to run a snippet.
 
-### 9.1. Vì sao cần cả queue metrics lẫn address/topology metrics?
+### 9.1. Why do we need both queue metrics and address/topology metrics?
 
-Artemis có thể có nhiều queue cùng address. Nếu address `orders.events` có ba multicast subscription queues:
+Artemis can have multiple queues under one address. If address `orders.events` has three multicast subscription queues:
 
 ```text
 Address: orders.events
@@ -704,23 +704,23 @@ Address: orders.events
   └── Queue: audit.subscription
 ```
 
-Một event được route tới ba queues, do đó tổng `MessagesAdded` ở ba queue có thể là **ba lần một logical event**. Đây là fan-out đúng theo topology, không phải broker nhân bản lỗi. Dashboard phải giữ label `queue` và `routing_type`; tổng hợp lên address cần nêu rõ đó là **số bản giao tới subscriptions** hay **số logical events được publish**.
+One event routes to all three queues, so the sum of `MessagesAdded` across the three queues can be **three times a single logical event**. This is proper topological fan-out, not erroneous broker duplication. Dashboards must retain `queue` and `routing_type` labels; address-level aggregations must clarify whether they represent **deliveries to subscriptions** or **published logical events**.
 
-Với anycast, nhiều queues/bindings cũng có thể làm message được route theo chính sách phân phối. Đừng cộng số liệu theo address và queue cùng lúc rồi hiển thị như một tổng duy nhất; đó là hai góc nhìn của cùng một luồng.
+With anycast, multiple queues/bindings can also distribute messages according to routing policies. Do not sum address-level and queue-level numbers together into one combined total; they are two perspectives on the same flow.
 
-## 10. Dashboard nên đọc theo thứ tự nào?
+## 10. In what order should a dashboard be read?
 
-Một dashboard cho một queue quan trọng có thể tổ chức thành năm hàng:
+A dashboard for an important queue can be organized into five rows:
 
-| Hàng | Panel | Câu hỏi vận hành |
+| Row | Panels | Operational question |
 |---|---|---|
-| **1. Trạng thái tức thời** | Pending, delivering, scheduled, consumer count | Hiện tại message nằm ở đâu? |
-| **2. Tốc độ** | Enqueue/s, ACK/s, handler completed/s, handler failed/s | Producer và consumer đang chạy ở tốc độ nào? |
-| **3. Độ trễ** | Oldest age, queue wait p95/p99, handler duration p95/p99 | Message phải chờ bao lâu và handler xử lý mất bao lâu? |
-| **4. Độ tin cậy** | Redelivery, expired, DLQ, commit/connection errors | Có message đang thất bại hoặc bị loại không? |
-| **5. Tài nguyên** | Memory/store/temp usage, disk free, JVM heap/GC, consumer downstream pool | Vì sao capacity suy giảm? |
+| **1. Instantaneous state** | Pending, delivering, scheduled, consumer count | Where are messages sitting right now? |
+| **2. Rates** | Enqueue/s, ACK/s, handler completed/s, handler failed/s | How fast are producers and consumers running? |
+| **3. Latency** | Oldest age, queue wait p95/p99, handler duration p95/p99 | How long do messages wait and how long do handlers take? |
+| **4. Reliability** | Redelivery, expired, DLQ, commit/connection errors | Are messages failing or being discarded? |
+| **5. Resources** | Memory/store/temp usage, free disk, JVM heap/GC, consumer downstream pools | Why is capacity degrading? |
 
-**Một snapshot minh họa:**
+**An illustrative snapshot:**
 
 ```text
 orders.in
@@ -734,173 +734,173 @@ orders.in
   DLQ depth                   24
 ```
 
-Đọc snapshot:
+Reading the snapshot:
 
-1. Arrival vượt ACK khoảng 35 msg/s, nên backlog có xu hướng tăng nếu xu hướng giữ nguyên.
-2. 800 in-flight trên 8 consumers là trung bình 100 message/consumer, cần kiểm tra prefetch và consumer xử lý có bị chậm không.
-3. Oldest age 11 phút cho thấy một phần backlog đã vi phạm SLA nếu SLA nhỏ hơn mức này; số lượng 12.000 không tự nói lên điều đó.
-4. DLQ depth 24 là nhánh lỗi riêng, cần theo dõi theo source/error class.
+1. Arrival exceeds ACK by ~35 msg/s, so the backlog will keep growing if the trend holds.
+2. 800 in-flight across 8 consumers averages 100 messages/consumer; check prefetch and whether consumers are slowing down.
+3. Oldest age of 11 minutes shows part of the backlog has already breached SLA if the SLA is shorter; the count of 12,000 alone does not reveal that.
+4. DLQ depth 24 is a separate error branch to investigate by source/error class.
 
-Đây là số giả định để minh họa cách đọc, **không phải ngưỡng khuyến nghị chung**.
+These are hypothetical numbers illustrating how to read the metrics, **not recommended general thresholds**.
 
-### 10.1. Đo message rate và byte rate
+### 10.1. Measuring message rate and byte rate
 
-Hai queue cùng 100 messages/s nhưng payload trung bình 1 KiB và 1 MiB có tải storage/network rất khác. Nếu broker/exporter có metric kích thước hoặc persistent size, theo dõi thêm:
+Two queues both running at 100 messages/s—one with 1 KiB payloads and one with 1 MiB payloads—impose vastly different storage/network loads. If your broker/exporter provides size or persistent-size metrics, track:
 
 \[
 \text{byte rate} \approx \text{message rate} \times
                        \text{average message size}
 \]
 
-Đây chỉ là ước lượng; journal/index/header/encoding và compression làm byte storage khác payload bytes. Queue depth theo **số lượng** cần đặt cạnh store usage, paging, disk I/O và average message size.
+This is only an estimate; journals/indexes/headers/encoding and compression make storage bytes differ from payload bytes. Queue depth by **count** should be viewed alongside store usage, paging, disk I/O, and average message size.
 
-### 10.2. Chọn scrape interval
+### 10.2. Choosing a scrape interval
 
-- Scrape quá thưa có thể bỏ lỡ burst ngắn, spike in-flight hoặc sự cố vài phút.
-- Scrape quá dày làm tăng tải JMX/management, đặc biệt khi broker có hàng nghìn queues.
-- `rate(...[5m])` làm mượt burst nhưng phản ứng chậm hơn cửa sổ 1m.
-- Dùng cửa sổ ngắn cho phát hiện nhanh và cửa sổ dài cho xu hướng; dashboard nên cho phép đổi range.
+- Scraping too infrequently can miss short bursts, in-flight spikes, or multi-minute incidents.
+- Scraping too aggressively increases JMX/management load, especially when a broker has thousands of queues.
+- `rate(...[5m])` smooths bursts but reacts slower than a 1m window.
+- Use shorter windows for fast detection and longer windows for trends; dashboards should allow switching ranges.
 
-Không query hàng nghìn queue MBeans với tần suất rất cao nếu broker management thread đang bận. Chọn queues quan trọng, dùng scrape interval hợp lý và tránh gọi operations nặng (browse/list messages) trong collector metric định kỳ.
+Do not query thousands of queue MBeans at very high frequencies when broker management threads are busy. Select critical queues, choose a sensible scrape interval, and avoid heavy operations (browsing/listing messages) inside periodic metric collectors.
 
-## 11. Runbook: queue depth tăng hoặc throughput giảm
+## 11. Runbook: queue depth rising or throughput dropping
 
-### 11.1. Quy trình chẩn đoán
+### 11.1. Diagnostic workflow
 
-1. **Xác nhận metric đúng queue:** broker, address, queue, routing type và environment labels có đúng không? Có đang cộng topic subscriptions nhiều lần không?
-2. **Đọc pending và delivering cùng lúc:** pending cao/in-flight thấp khác pending thấp/in-flight cao.
-3. **Tính arrival và ACK rate:** lấy counter delta/rate trong cùng cửa sổ; phát hiện counter reset hoặc broker restart.
-4. **Xem consumer count và handler metrics:** consumer có tồn tại, handler duration/error rate có tăng, thread có bị block không?
-5. **Đọc oldest age và p95/p99:** phân biệt backlog mới tăng với message cũ bị kẹt.
-6. **Kiểm tra expiry, redelivery và DLQ:** ACK rate thấp có thể do rollback lặp, poison message hoặc downstream outage.
-7. **Đối chiếu resource metrics:** memory/store/temp, disk free, I/O latency, heap/GC và database pool.
-8. **Khôi phục capacity:** sửa consumer/downstream, tăng concurrency có kiểm soát, giảm producer rate hoặc điều chỉnh routing; không purge queue chỉ để dashboard về 0.
+1. **Confirm the metric targets the right queue:** are broker, address, queue, routing type, and environment labels right? Are topic subscriptions being summed multiple times?
+2. **Read pending and delivering together:** high pending/low in-flight differs from low pending/high in-flight.
+3. **Calculate arrival and ACK rates:** take counter deltas/rates in the same window; watch for counter resets or broker restarts.
+4. **Inspect consumer count and handler metrics:** are consumers present, are handler duration/error rates rising, are threads blocked?
+5. **Read oldest age and p95/p99:** distinguish newly growing backlog from old stuck messages.
+6. **Check expiry, redelivery, and DLQ:** low ACK rates may stem from repeated rollbacks, poison messages, or downstream outages.
+7. **Correlate resource metrics:** memory/store/temp, free disk, I/O latency, heap/GC, and database pools.
+8. **Restore capacity:** fix consumers/downstream systems, increase concurrency carefully, throttle producer rates, or adjust routing; never purge a queue just to zero out a dashboard.
 
-### 11.2. Ma trận triệu chứng
+### 11.2. Symptom matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hành động xác minh |
+| Symptom | Possible causes | Verification actions |
 |---|---|---|
-| Pending tăng, delivering gần 0 | Consumer không đăng ký, selector không match, dispatch/ACL lỗi. | `ConsumerCount`, listener state, selector, routing và broker logs. |
-| Pending giảm, delivering tăng, ACK không tăng | Consumer prefetch/giữ message nhưng handler bị kẹt hoặc session chưa commit. | In-flight age, handler duration, thread dump, downstream latency. |
-| Enqueue rate > ACK rate lâu dài | Producer rate cao hơn capacity consumer. | Backlog slope, consumer throughput, downstream saturation; giảm tải hoặc tăng capacity. |
-| Enqueue rate = 0, pending vẫn cao | Producer ngừng nhưng consumer không drain hoặc queue đang giữ backlog cũ. | Consumer count, ACK rate, oldest age, paused listener. |
-| ACK rate cao nhưng pending không giảm | Producer cũng đang gửi nhanh; hoặc metric scope/counter mapping không đồng nhất. | So arrival rate, pending gauge và labels theo cùng broker/queue. |
-| DispatchCount tăng nhanh, DequeueCount không tăng | Redelivery/dispatch lặp, consumer rollback hoặc mất connection. | Delivery count, redelivered flag, rollback logs, DLQ. |
-| DLQ tăng nhưng source pending giảm | Message bị chuyển khỏi source theo policy; không phải success. | DLQ source metadata, error class, dead-letter counters. |
-| Expired tăng | TTL quá ngắn so với backlog/consumer capacity hoặc consumer offline. | Expiration policy, oldest age, TTL và expiry destination. |
-| Consumer count > 0 nhưng ACK rate = 0 | Consumer tồn tại nhưng handler/DB blocked, transaction treo hoặc message không được ACK. | In-flight, thread dump, DB pool, handler error/latency. |
-| Queue depth nhảy về 0 đột ngột | Broker restart, queue recreation, purge, consumer drain hoặc metric reset. | Uptime, counter reset, management audit, enqueue/dequeue deltas. |
-| Throughput tăng nhưng business success không tăng | ACK/handler return khác business commit; duplicate/rejection/side effect lỗi. | Business outbox/inbox, idempotency, error categories và downstream logs. |
-| Classic/Artemis dashboard lệch nhau | Mapping semantics, in-flight inclusion, address/queue scope hoặc expired/DLQ accounting khác. | Giữ metric gốc, so attribute definitions và test một message lifecycle. |
+| Pending rising, delivering near 0 | No registered consumers, unmatched selectors, dispatch/ACL errors. | `ConsumerCount`, listener state, selectors, routing, and broker logs. |
+| Pending falling, delivering rising, ACK flat | Consumers prefetching/holding messages while handlers stall or sessions fail to commit. | In-flight age, handler duration, thread dumps, downstream latency. |
+| Enqueue rate > ACK rate long term | Producer rate exceeds consumer capacity. | Backlog slope, consumer throughput, downstream saturation; shed load or add capacity. |
+| Enqueue rate = 0, pending still high | Producers stopped, yet consumers are not draining or old backlog remains. | Consumer count, ACK rate, oldest age, paused listeners. |
+| High ACK rate yet pending not dropping | Producers are also sending fast, or metric scopes/counter mappings are inconsistent. | Compare arrival rate, pending gauge, and labels for the same broker/queue. |
+| DispatchCount rising quickly, DequeueCount flat | Repeated redelivery/dispatch, consumer rollbacks, or dropped connections. | Delivery count, redelivered flag, rollback logs, DLQ. |
+| DLQ rising while source pending falls | Messages moved off source per policy; not successful processing. | DLQ source metadata, error class, dead-letter counters. |
+| Expired rising | TTL too short for backlog/consumer capacity or consumers offline. | Expiration policy, oldest age, TTL, and expiry destination. |
+| Consumer count > 0 yet ACK rate = 0 | Consumers exist, but handlers/DB are blocked, tx hung, or messages go unACKed. | In-flight, thread dumps, DB pool, handler errors/latency. |
+| Queue depth suddenly drops to 0 | Broker restart, queue recreation, purge, consumer drain, or metric reset. | Uptime, counter reset, management audit, enqueue/dequeue deltas. |
+| Throughput high yet business success flat | ACK/handler return differs from business commit; duplicates/rejections/side-effect failures. | Business outbox/inbox, idempotency, error categories, and downstream logs. |
+| Classic/Artemis dashboards diverge | Different mapping semantics, in-flight inclusion, address/queue scope, or expired/DLQ accounting. | Keep native metrics, compare attribute definitions, and trace a single message lifecycle. |
 
-### 11.3. Không “chữa” backlog bằng cách purge
+### 11.3. Do not “cure” a backlog by purging
 
-Purge làm queue depth giảm nhưng không xử lý nguyên nhân consumer chậm, routing sai hay database lỗi. Trước thao tác purge, cần biết:
+Purging reduces queue depth without fixing slow consumers, bad routing, or database errors. Before purging, establish:
 
-- Queue nào, broker nào và số message bị tác động.
-- Message có cần lưu audit/replay không.
-- Có DLQ/expiry queue hoặc backup nào giữ bản gốc không.
-- Chủ sở hữu nghiệp vụ đã xác nhận chính sách loại bỏ chưa.
+- Which queue, which broker, and how many messages are affected.
+- Whether messages need to be preserved for audit/replay.
+- Whether a DLQ/expiry queue or backup holds originals.
+- Whether the business owner approved discarding them.
 
-Với production, ưu tiên drain có kiểm soát, pause/rate-limit producer, phục hồi consumers và giữ lại các message lỗi để điều tra. Chỉ purge khi đó là quyết định nghiệp vụ được phê duyệt và có audit.
+In production, favor controlled draining, pausing/rate-limiting producers, restoring consumers, and preserving failed messages for investigation. Purge only as an approved business decision with an audit trail.
 
-## 12. Bài thực hành: đọc một queue qua ba khoảng thời gian
+## 12. Exercise: observing one queue across three intervals
 
-Tạo queue lab `orders.metrics`, bật một producer có thể điều khiển tốc độ và một consumer có thể cố ý thêm delay. Không dùng dữ liệu production.
+Create a lab queue `orders.metrics`, start a producer with controllable rate, and a consumer with configurable artificial delay. Do not use production data.
 
-### 12.1. Kịch bản A — producer nhanh hơn consumer
+### 12.1. Scenario A — producer faster than consumer
 
-Thiết lập producer 100 messages/s, consumer xử lý trung bình 60 messages/s trong 5 phút. Mỗi 30 giây ghi:
+Set the producer to 100 messages/s and consumer processing to an average of 60 messages/s for 5 minutes. Every 30 seconds record:
 
 - Pending, delivering, consumer count.
 - Enqueue/dequeue cumulative counters.
 - Handler completed/failed counters.
 - Oldest message age.
 
-**Kỳ vọng:** enqueue rate gần 100 msg/s, ACK rate gần 60 msg/s; backlog có xu hướng tăng xấp xỉ 40 msg/s trong điều kiện ổn định. Pending/age tăng dần; delivering tùy prefetch.
+**Expected:** enqueue rate near 100 msg/s, ACK rate near 60 msg/s; backlog trends upward at roughly 40 msg/s under steady conditions. Pending/age climb steadily; delivering depends on prefetch.
 
-### 12.2. Kịch bản B — consumer dừng nhưng broker vẫn nhận
+### 12.2. Scenario B — consumer stops while broker keeps receiving
 
-Giữ producer chạy, dừng listener container hoặc tắt consumer. Quan sát:
+Keep the producer running, and stop the listener container or shut down the consumer. Observe:
 
-- Consumer count về 0.
-- Enqueue counter tiếp tục tăng.
-- ACK/dequeue rate gần 0.
-- Pending depth và oldest age tăng.
+- Consumer count drops to 0.
+- Enqueue counter keeps rising.
+- ACK/dequeue rate drops near 0.
+- Pending depth and oldest age rise.
 
-Sau đó bật lại consumer. Theo dõi ACK rate và ETA drain; đừng chỉ nhìn consumer count chuyển từ 0 sang 1 để kết luận backlog đã được xử lý.
+Then restart the consumer. Watch the ACK rate and drain ETA; do not just watch consumer count go from 0 to 1 and conclude the backlog is cleared.
 
-### 12.3. Kịch bản C — consumer giữ message nhưng không ACK
+### 12.3. Scenario C — consumer holds messages without ACKing
 
-Cho handler chờ một downstream giả lập hoặc cố ý giữ transaction lâu. Quan sát:
+Make the handler wait on a simulated downstream service or intentionally hold a transaction open. Observe:
 
-- Pending có thể thấp đi khi message được dispatch.
-- Delivering/in-flight tăng.
-- ACK rate giảm hoặc dừng.
-- Handler duration và oldest in-flight age tăng.
+- Pending may drop as messages are dispatched.
+- Delivering/in-flight increases.
+- ACK rate drops or stops.
+- Handler duration and oldest in-flight age climb.
 
-Kịch bản này chứng minh vì sao **pending depth đơn lẻ không phát hiện được mọi tình trạng tắc nghẽn**. Dừng thử nghiệm bằng cách kết thúc handler/consumer theo quy trình lab; broker có thể redeliver các message chưa ACK.
+This scenario proves why **pending depth alone cannot detect every bottleneck**. End the test by stopping the handler/consumer per lab procedure; the broker may redeliver unACKed messages.
 
-### 12.4. Kịch bản D — redelivery và DLQ
+### 12.4. Scenario D — redelivery and DLQ
 
-Cho một payload poison khiến handler rollback. Theo dõi:
+Send a poison payload causing the handler to roll back. Track:
 
-- Dispatch/delivery attempts tăng.
-- ACK không tăng tương ứng.
-- Redelivery count tăng.
-- Khi broker policy hết attempts, DLQ depth tăng và source queue giảm.
+- Dispatch/delivery attempts rising.
+- ACKs not rising correspondingly.
+- Redelivery counts increasing.
+- Once broker policy exhausts attempts, DLQ depth increases and the source queue decreases.
 
-Đừng ghi nhận DLQ movement là throughput xử lý thành công. Tách counter `dead_lettered` và `acknowledged`; với Classic nếu không có một metric dead-letter counter trực tiếp phù hợp, quan sát queue DLQ và metadata source.
+Never record DLQ movement as successful processing throughput. Separate `dead_lettered` and `acknowledged` counters; in Classic, if no suitable direct dead-letter counter metric exists, monitor the DLQ queue and source metadata.
 
-### 12.5. Bảng ghi kết quả
+### 12.5. Results log table
 
-| Thời điểm | Pending | Delivering | Enqueue rate | ACK rate | Handler p95 | Oldest age |
+| Timestamp | Pending | Delivering | Enqueue rate | ACK rate | Handler p95 | Oldest age |
 |---|---:|---:|---:|---:|---:|---:|
-| T0 — baseline | Đo | Đo | Đo | Đo | Đo | Đo |
-| T1 — producer nhanh | Đo | Đo | Đo | Đo | Đo | Đo |
-| T2 — dừng consumer | Đo | Đo | Đo | Đo | Đo | Đo |
-| T3 — consumer phục hồi | Đo | Đo | Đo | Đo | Đo | Đo |
+| T0 — baseline | Measure | Measure | Measure | Measure | Measure | Measure |
+| T1 — fast producer | Measure | Measure | Measure | Measure | Measure | Measure |
+| T2 — consumer stopped | Measure | Measure | Measure | Measure | Measure | Measure |
+| T3 — consumer recovered | Measure | Measure | Measure | Measure | Measure | Measure |
 
-Không điền số liệu giả định vào báo cáo. Dùng cùng scrape interval, cùng queue identity và ghi lại broker restart/config changes để kết quả so sánh được.
+Do not fill the report with fabricated numbers. Use the same scrape interval and queue identity, and note any broker restarts or config changes so results remain comparable.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**1.** Queue có `QueueSize=0`, `InFlightCount=500`. Có thể kết luận queue đã xử lý xong 500 messages?
+**1.** A queue has `QueueSize=0`, `InFlightCount=500`. Can we conclude the queue finished processing all 500 messages?
 
-**Đáp án:** Không. Các message đang được giao nhưng chưa được ACK/commit. Cần xem consumer progress, transaction và redelivery.
+**Answer:** No. Those messages are currently dispatched and not yet ACKed/committed. Inspect consumer progress, transactions, and redeliveries.
 
-**2.** `EnqueueCount=1.000.000` có nghĩa queue đang có một triệu messages?
+**2.** Does `EnqueueCount=1,000,000` mean the queue currently holds one million messages?
 
-**Đáp án:** Không. Đây là counter tích lũy; queue depth là gauge trạng thái hiện tại.
+**Answer:** No. That is a cumulative counter; queue depth is a gauge of current state.
 
-**3.** `DequeueCount` tăng 100/s có chứng minh ứng dụng business commit 100 operations/s?
+**3.** Does `DequeueCount` rising by 100/s prove the application business-committed 100 operations/s?
 
-**Đáp án:** Không. Nó phản ánh accounting ACK/dequeue ở broker. Side effect DB/HTTP và idempotency phải được instrument riêng.
+**Answer:** No. It reflects broker-side ACK/dequeue accounting. DB/HTTP side effects and idempotency must be instrumented separately.
 
-**4.** Pending giảm từ 5.000 về 0, delivering tăng từ 0 lên 5.000, ACK không tăng. Queue đã drain?
+**4.** Pending drops from 5,000 to 0, delivering jumps from 0 to 5,000, and ACKs do not rise. Has the queue drained?
 
-**Đáp án:** Chưa. Message có thể chỉ được dispatch và đang in-flight. Nếu consumer kẹt, chúng có thể redeliver.
+**Answer:** Not yet. Messages may simply have been dispatched and are sitting in-flight. If consumers are stuck, they may redeliver.
 
-**5.** Enqueue rate 80/s, ACK rate 100/s. Có thể tính ETA drain bằng pending/20?
+**5.** Enqueue rate is 80/s, ACK rate is 100/s. Can we estimate drain ETA as pending/20?
 
-**Đáp án:** Có thể ước lượng khi các rates ổn định và cùng semantics; vẫn phải xét expiry/DLQ/transfer, in-flight, burst và processing capacity.
+**Answer:** You can approximate it when rates are steady and semantics match; still account for expiry/DLQ/transfers, in-flight messages, bursts, and processing capacity.
 
-**6.** Artemis có ba multicast subscription queues và mỗi queue báo 100 `MessagesAdded`. Có phải producer đã publish 300 logical events?
+**6.** Artemis has three multicast subscription queues and each reports 100 `MessagesAdded`. Did the producer publish 300 logical events?
 
-**Đáp án:** Không nhất thiết. Một logical event có thể được route thành ba bản giao tới ba subscription queues. Cần phân biệt publish count ở address với delivery count theo queue.
+**Answer:** Not necessarily. One logical event can route as three deliveries to three subscription queues. Distinguish address-level publish counts from per-queue delivery counts.
 
-**7.** Consumer count tăng gấp đôi nhưng ACK rate không đổi. Có nên tiếp tục tăng concurrency?
+**7.** Consumer count doubled, yet ACK rate stayed flat. Should we keep adding concurrency?
 
-**Đáp án:** Không trước khi tìm bottleneck. Downstream DB, prefetch, lock, CPU, transaction duration hoặc message size có thể giới hạn throughput.
+**Answer:** Not before finding the bottleneck. Downstream DBs, prefetch, locks, CPU, transaction duration, or message size may cap throughput.
 
-**8.** Broker restart làm counter quay về 0. Prometheus hiển thị rate âm trong dashboard tự tính. Sửa thế nào?
+**8.** A broker restart resets counters to 0. Prometheus shows negative rates in a custom calculation. How do you fix it?
 
-**Đáp án:** Dùng counter-aware `rate()`/`increase()` và giữ process/broker identity; không tính delta âm qua ranh giới reset.
+**Answer:** Use counter-aware `rate()`/`increase()` and preserve process/broker identity; never subtract across reset boundaries.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-Để giám sát queue đúng, phải đọc **pending depth, delivering/in-flight, enqueue/dequeue counters và processing rate** cùng nhau. Depth là trạng thái hiện tại; enqueue/dequeue là lịch sử tích lũy; rate là delta theo thời gian; handler metrics mới phản ánh method ứng dụng hoàn tất. Queue age và consumer count giúp giải thích backlog đang già đi hay chỉ tăng do burst.
+To monitor queues properly, read **pending depth, delivering/in-flight, enqueue/dequeue counters, and processing rate** together. Depth is current state; enqueue/dequeue is cumulative history; rates are deltas over time; and handler metrics reflect completed application invocations. Queue age and consumer count clarify whether a backlog is aging or simply riding a burst.
 
-Với **ActiveMQ Classic**, bắt đầu từ QueueViewMBean (`QueueSize`, `InFlightCount`, `EnqueueCount`, `DequeueCount`, `DispatchCount`, `ConsumerCount`). Với **Artemis**, đọc QueueControl (`MessageCount`, `DeliveringCount`, `MessagesAdded`, `MessagesAcknowledged`, `MessagesExpired`, `ConsumerCount`) và giữ đúng address/queue scope. Chuẩn hóa tên metric để so sánh được, nhưng **không xóa khác biệt semantics của từng broker**.
+With **ActiveMQ Classic**, start from QueueViewMBean (`QueueSize`, `InFlightCount`, `EnqueueCount`, `DequeueCount`, `DispatchCount`, `ConsumerCount`). With **Artemis**, read QueueControl (`MessageCount`, `DeliveringCount`, `MessagesAdded`, `MessagesAcknowledged`, `MessagesExpired`, `ConsumerCount`) and keep address/queue scopes clear. Normalize metric names for comparison, but **do not erase semantic differences between brokers**.
 
-Khi pending tăng, hãy tính enqueue rate so với ACK rate, kiểm tra in-flight, age, consumers và resource metrics. Khi dashboard báo queue depth về 0, vẫn phải xác nhận không còn message delivering, không có DLQ/expiry bất thường và business operation thực sự đã commit. Đây là cách biến số liệu broker thành một bức tranh vận hành có thể hành động.
+When pending rises, compare enqueue rate against ACK rate, check in-flight counts, age, consumers, and resource metrics. When a dashboard shows queue depth at 0, still confirm no messages remain delivering, no abnormal DLQ/expiry activity occurred, and business operations actually committed. That turns broker numbers into an actionable operational picture.

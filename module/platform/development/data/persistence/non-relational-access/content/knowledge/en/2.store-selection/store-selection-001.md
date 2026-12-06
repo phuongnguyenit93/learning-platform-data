@@ -1,88 +1,88 @@
-# Xuất phát từ câu hỏi nghiệp vụ và mẫu đọc ghi thay vì tên sản phẩm
+# Starting from Business Questions and Read/Write Patterns Instead of Product Names
 
-## 1. Vì sao phải bắt đầu từ nghiệp vụ?
+## 1. Why Start from the Business Domain?
 
-Khi xây dựng ứng dụng Java, một câu hỏi thường gặp là: *“Nên dùng MongoDB, Redis, Cassandra hay Neo4j?”* Câu hỏi này đến quá sớm. Tên sản phẩm không cho biết dữ liệu sẽ được sử dụng như thế nào, người dùng chờ kết quả bao lâu, điều gì phải đúng ngay sau khi ghi, hoặc hệ thống sẽ xử lý thế nào khi một nút gặp lỗi.
+When building a Java application, a common question is: *"Should we use MongoDB, Redis, Cassandra, or Neo4j?"* This question comes too early. Product names do not tell us how data will be used, how long users can wait for results, what must be correct immediately after a write, or how the system behaves when a node fails.
 
-Một điểm khởi đầu có ích hơn là: **“Người dùng cần làm gì, và để hoàn thành hành động đó, ứng dụng phải đọc hoặc ghi những dữ liệu nào?”** Từ câu trả lời, ta mới xác định được mô hình dữ liệu, chỉ mục, cách phân vùng, giao dịch, mức nhất quán, giới hạn độ trễ và cuối cùng là công nghệ lưu trữ.
+A more useful starting point is: **"What does the user need to do, and to complete that action, what data must the application read or write?"** Only from that answer can we determine the data model, indexes, partitioning strategy, transactions, consistency level, latency limits, and finally the storage technology.
 
-Trong phạm vi **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ta khảo sát cách Java truy cập các kho NoSQL dạng document, key-value, wide-column và graph. Bài này tập trung vào *phương pháp lựa chọn*: biến yêu cầu nghiệp vụ thành các mẫu đọc/ghi có thể đo lường, rồi đối chiếu với đặc tính của từng loại kho. Việc học driver, cấu hình kết nối và thao tác cụ thể sẽ dễ hơn khi đã biết vì sao cần các thao tác đó.
+Within the scope of **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, we examine how Java accesses document, key-value, wide-column, and graph NoSQL stores. This lesson focuses on the *selection methodology*: turning business requirements into measurable read/write patterns, then matching them against the characteristics of each store type. Learning drivers, connection configuration, and specific operations becomes much easier once we know why those operations are needed.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển một yêu cầu nghiệp vụ thành các câu hỏi dữ liệu và mẫu truy cập rõ ràng.
-- Nhận diện thao tác cần tra cứu theo khóa, lọc và sắp xếp, cập nhật nguyên tử, quét theo thời gian hoặc duyệt quan hệ.
-- Phân biệt **ràng buộc bắt buộc** (tính đúng đắn, bảo mật, khả năng khôi phục) với **mục tiêu tối ưu** (độ trễ, thông lượng, chi phí).
-- Hình thành giả thuyết lựa chọn MongoDB, Redis, Cassandra, Neo4j hoặc kho quan hệ, rồi kiểm chứng giả thuyết bằng dữ liệu và phép đo.
+- Translate a business requirement into clear data questions and access patterns.
+- Identify operations that require key lookups, filtering and sorting, atomic updates, time-based scans, or relationship traversals.
+- Distinguish **mandatory constraints** (correctness, security, recoverability) from **optimization goals** (latency, throughput, cost).
+- Form a hypothesis for choosing MongoDB, Redis, Cassandra, Neo4j, or a relational store, and then validate that hypothesis with data and measurements.
 
-## 2. Từ câu hỏi nghiệp vụ đến hợp đồng truy cập dữ liệu
+## 2. From Business Questions to a Data Access Contract
 
-Xét một nền tảng thương mại điện tử có các tính năng: xem sản phẩm, thêm vào giỏ hàng, đặt hàng, theo dõi đơn, ghi nhận sự kiện truy cập và gợi ý sản phẩm từ quan hệ người dùng. Câu “hệ thống cần lưu sản phẩm và đơn hàng” chưa đủ để thiết kế lưu trữ.
+Consider an e-commerce platform with the following features: viewing products, adding items to a cart, placing orders, tracking orders, recording access events, and recommending products based on user relationships. Saying "the system needs to store products and orders" is not enough to design storage.
 
-Hãy hỏi theo từng **hành động nghiệp vụ**:
+Ask questions per **business action**:
 
-1. **Ai** thực hiện hành động và được phép thấy hoặc sửa dữ liệu nào?
-2. **Dữ liệu đầu vào** là gì: mã sản phẩm, mã khách hàng, khoảng thời gian, điều kiện lọc hay một tập quan hệ?
-3. **Kết quả** cần trả về gồm những trường nào, theo thứ tự nào và với giới hạn bao nhiêu bản ghi?
-4. **Thao tác ghi** làm thay đổi một thực thể hay nhiều thực thể? Có quy tắc nào phải giữ đúng đồng thời không?
-5. **Thời điểm phải nhìn thấy thay đổi** là ngay sau khi ghi, sau vài giây, hay có thể trễ lâu hơn?
-6. **Tải và phân bố dữ liệu** ra sao: tần suất đọc/ghi, kích thước mỗi bản ghi, tăng trưởng, truy cập dồn vào vài khóa phổ biến?
-7. **Khi có lỗi** thì điều gì được phép xảy ra: thử lại, đọc dữ liệu cũ, xử lý trùng sự kiện, tạm ngừng chức năng hay từ chối giao dịch?
+1. **Who** performs the action and what data are they allowed to view or modify?
+2. **What is the input data**: product ID, customer ID, time range, filter criteria, or a set of relationships?
+3. **What is the result** to return: which fields, in what order, and with what record limit?
+4. **Does the write operation** modify one entity or multiple entities? Are there rules that must hold simultaneously?
+5. **When must changes become visible**: immediately after the write, after a few seconds, or can they be delayed longer?
+6. **What are the load and data distribution**: read/write frequency, size per record, growth rate, or traffic concentrated on a few popular keys?
+7. **When failures occur**, what is allowed to happen: retry, read stale data, handle duplicate events, pause the feature, or reject the transaction?
 
-Một mẫu truy cập (*access pattern*) có thể mô tả bằng hợp đồng:
+An *access pattern* can be described as a contract:
 
-> **Đầu vào** → **bộ lọc/khóa truy cập** → **thứ tự và giới hạn** → **dữ liệu trả về hoặc thay đổi** → **yêu cầu tính đúng đắn, độ trễ, tải và hành vi khi lỗi**.
+> **Input** → **filter/access key** → **ordering and limit** → **returned or modified data** → **correctness, latency, load, and failure-behavior requirements**.
 
-Ví dụ, “khách hàng xem lịch sử đơn hàng” nên được viết cụ thể hơn:
+For example, "customer views order history" should be written more concretely:
 
-> Với `customerId`, trả tối đa 20 đơn mới nhất của chính khách hàng đó, sắp xếp giảm dần theo `createdAt` và có con trỏ lấy trang tiếp theo. Kết quả chỉ gồm mã đơn, thời gian, tổng tiền và trạng thái. Quyền truy cập phải được xác thực theo khách hàng. Trạng thái vừa cập nhật cần được nhìn thấy trong thời gian phù hợp với cam kết sản phẩm.
+> Given a `customerId`, return at most the 20 most recent orders for that specific customer, sorted descending by `createdAt` with a cursor to fetch the next page. The result includes only order ID, timestamp, total amount, and status. Access permissions must be authenticated against the customer. Newly updated statuses must be visible within a timeframe aligned with the product commitment.
 
-Mô tả trên chỉ ra nhiều quyết định kỹ thuật: cần tra cứu theo `customerId`, cần chỉ mục hỗ trợ thứ tự thời gian, cần giới hạn kết quả, cần phân trang ổn định và cần làm rõ độ mới của dữ liệu. Nếu chỉ ghi “danh sách đơn hàng”, ta dễ tạo truy vấn quét toàn bộ tập dữ liệu rồi mới lọc trong ứng dụng.
+The description above surfaces multiple technical decisions: lookup by `customerId` is needed, an index supporting chronological order is needed, result limiting is needed, stable pagination is needed, and data freshness must be clarified. If we only write "list of orders", we can easily end up with a query that scans the entire dataset and filters in the application.
 
-### 2.1. Bảng mẫu truy cập cho một hệ thống giả định
+### 2.1. Access Pattern Table for a Hypothetical System
 
-Các con số dưới đây chỉ là **giả định để luyện thiết kế**, không phải mức hiệu năng mặc định của bất kỳ cơ sở dữ liệu nào.
+The numbers below are **assumptions for design practice only**, not default performance guarantees of any database.
 
-| Mã | Câu hỏi hoặc hành động nghiệp vụ | Mẫu đọc/ghi chủ đạo | Ràng buộc cần làm rõ |
+| Code | Business Question or Action | Dominant Read/Write Pattern | Constraints to Clarify |
 | --- | --- | --- | --- |
-| P1 | Xem chi tiết sản phẩm | Đọc một đối tượng theo `productId`; sản phẩm phổ biến bị đọc lặp lại nhiều lần | Độ mới của giá/tồn kho, khóa nóng, độ trễ đọc |
-| P2 | Xem 20 đơn mới nhất của khách | Lọc theo `customerId`, sắp theo `createdAt`, phân trang | Quyền truy cập, chỉ mục, cập nhật trạng thái mới nhất |
-| P3 | Thêm một sản phẩm vào giỏ | Đọc–sửa–ghi dữ liệu giỏ theo `customerId`, có thể đặt thời hạn hết hạn | Ghi đồng thời, mất phiên, khôi phục khi lỗi |
-| P4 | Xác nhận đơn và giữ tồn kho | Ghi đơn, kiểm tra và giữ số lượng hàng, chống ghi trùng | **Không bán vượt tồn**, nguyên tử hoặc phối hợp giao dịch |
-| P5 | Ghi nhận lượt truy cập | Ghi nối tiếp sự kiện với lưu lượng lớn, đọc theo người dùng hoặc khoảng thời gian | Dung lượng, thời gian lưu, trễ chấp nhận được, ghi trùng |
-| P6 | Tìm người quen qua nhiều bậc | Bắt đầu từ người dùng, duyệt các cạnh theo hướng và điều kiện | Độ sâu duyệt, độ phân nhánh, quyền riêng tư |
+| P1 | View product details | Read one object by `productId`; popular products are read repeatedly | Price/inventory freshness, hot keys, read latency |
+| P2 | View customer's 20 most recent orders | Filter by `customerId`, sort by `createdAt`, paginate | Access control, index, latest status update |
+| P3 | Add a product to the cart | Read–modify–write cart data by `customerId`, optionally with expiration | Concurrent writes, session loss, failure recovery |
+| P4 | Confirm order and reserve inventory | Write order, check and reserve stock quantity, prevent duplicate writes | **No overselling**, atomicity or transaction coordination |
+| P5 | Record page/access hits | High-throughput append of events, read by user or time range | Storage capacity, retention period, acceptable lag, duplicate writes |
+| P6 | Find connections across multiple hops | Start from a user, traverse edges by direction and conditions | Traversal depth, branching factor, privacy permissions |
 
-Một hệ thống có thể có nhiều mẫu truy cập cùng một thực thể. Ví dụ, “đơn hàng” được tạo theo `orderId`, được liệt kê theo `customerId` và thời gian, được tra cứu để đối soát theo `paymentReference`. **Thiết kế chỉ tối ưu cho cách ghi đơn hàng có thể khiến hai cách đọc còn lại rất đắt.**
+One system can have multiple access patterns against the same entity. For example, an "order" is created by `orderId`, listed by `customerId` and timestamp, and looked up for reconciliation by `paymentReference`. **A design optimized solely for writing orders can make the other two reads very expensive.**
 
-### 2.2. Ghi ra các giả định chưa biết
+### 2.2. Document Unknown Assumptions
 
-Đừng biến ước lượng thành sự thật. Trong tài liệu thiết kế, tách ba nhóm thông tin:
+Do not turn estimates into facts. In design documents, separate three categories of information:
 
-| Loại | Ví dụ | Cách xử lý |
+| Category | Example | How to Handle |
 | --- | --- | --- |
-| Đã xác nhận | Mỗi khách chỉ được xem đơn của chính mình | Đưa vào điều kiện truy vấn và kiểm tra phân quyền |
-| Giả định | 95% lượt xem sản phẩm đọc cùng một tập sản phẩm phổ biến | Đo từ log hoặc dùng dữ liệu thử nghiệm có độ lệch tương ứng |
-| Chưa quyết định | Sau khi trả tiền, trang lịch sử có được chậm cập nhật 3 giây không? | Hỏi chủ sản phẩm; xác định cam kết trước khi chọn phương án nhất quán |
+| Confirmed | Each customer can only view their own orders | Include in query conditions and authorization checks |
+| Assumption | 95% of product views read the same set of popular products | Measure from logs or use test data with corresponding skew |
+| Undecided | After payment, can the history page lag by 3 seconds? | Ask the product owner; define the commitment before choosing a consistency strategy |
 
-Khi có số liệu, hãy ghi rõ khoảng thời gian đo và phân vị độ trễ (`p95`, `p99`) thay vì chỉ ghi “nhanh”. Trung bình thấp vẫn có thể che khuất trải nghiệm tệ của một nhóm người dùng.
+When you have metrics, record the measurement window and latency percentiles (`p95`, `p99`) instead of simply writing "fast". A low average can still hide a poor experience for a subset of users.
 
-## 3. Mẫu đọc quyết định cấu trúc tra cứu
+## 3. Read Patterns Determine Lookup Structures
 
-Kho dữ liệu chỉ trả lời hiệu quả những dạng truy vấn mà mô hình lưu trữ và cơ chế tra cứu của nó hỗ trợ. Để đánh giá một mẫu đọc, tối thiểu phải xác định:
+A data store can only answer query shapes efficiently if its storage model and lookup mechanisms support them. To evaluate a read pattern, you must identify at minimum:
 
-- **Điểm vào**: khóa duy nhất, tập giá trị, thuộc tính cần lọc, khoảng thời gian hay nút bắt đầu trong đồ thị.
-- **Điều kiện lọc**: bằng nhau, nằm trong khoảng, nhiều điều kiện kết hợp hoặc tìm kiếm văn bản.
-- **Sắp xếp và phân trang**: trường nào, tăng hay giảm, giới hạn, con trỏ và cách xử lý bản ghi mới xuất hiện giữa hai lần đọc.
-- **Hình dạng kết quả**: một đối tượng, danh sách ngắn, tập hợp lớn, phép tổng hợp hay một đường đi/tiểu đồ thị.
-- **Mức phân tán**: truy vấn tác động đến một khóa phân vùng, nhiều phân vùng hay toàn bộ tập dữ liệu.
+- **Entry point**: unique key, set of values, attribute to filter, time range, or starting node in a graph.
+- **Filter conditions**: equality, range, multiple combined conditions, or text search.
+- **Sorting and pagination**: which field, ascending or descending, limit, cursor, and how to handle new records appearing between two reads.
+- **Result shape**: single object, short list, large set, aggregation, or a path/subgraph.
+- **Distribution scope**: whether the query touches one partition key, multiple partitions, or the entire dataset.
 
-Ví dụ, `GET /customers/{id}/orders?limit=20` nghe đơn giản, nhưng nếu dữ liệu được phân vùng ngẫu nhiên theo `orderId`, việc tìm đơn theo `customerId` có thể phải hỏi rất nhiều phân vùng. Ngược lại, khi đồng định vị các đơn theo khách hàng, cần tiếp tục cân nhắc khách hàng có lượng đơn bất thường lớn và giới hạn kích thước phân vùng.
+For example, `GET /customers/{id}/orders?limit=20` sounds simple, but if data is randomly partitioned by `orderId`, finding orders by `customerId` may require querying many partitions. Conversely, when co-locating orders by customer, you must also consider customers with unusually large order volumes and partition size limits.
 
-Chỉ mục là một **chi phí có chủ đích**: giúp tăng tốc một số cách đọc nhưng tiêu thụ dung lượng và làm phát sinh thêm công việc lúc ghi. Không nên lập chỉ mục mọi trường “để phòng khi cần”; hãy gắn mỗi chỉ mục với truy vấn cụ thể và đo độ chọn lọc cùng chi phí duy trì.
+An index is an **intentional cost**: it speeds up certain reads but consumes storage space and adds extra work at write time. Do not index every field "just in case"; tie each index to specific queries and measure selectivity alongside maintenance cost.
 
-### Ví dụ: truy vấn lịch sử đơn hàng trên document store
+### Example: Querying Order History on a Document Store
 
-Nếu dùng MongoDB, một thiết kế giả định có thể lưu mỗi đơn hàng thành một document, với các trường `customerId`, `createdAt`, `status`, `totalAmount`. Mẫu đọc P2 gợi ý chỉ mục ghép:
+If using MongoDB, a hypothetical design might store each order as a document with `customerId`, `createdAt`, `status`, and `totalAmount`. Read pattern P2 suggests a compound index:
 
 ```javascript
 db.orders.createIndex({ customerId: 1, createdAt: -1, _id: -1 });
@@ -93,75 +93,75 @@ db.orders.find(
 ).sort({ createdAt: -1, _id: -1 }).limit(20);
 ```
 
-Đây là ví dụ về **sự liên hệ giữa truy vấn và chỉ mục**, chưa phải lời khuyên chọn MongoDB. Trong môi trường thật, cần dùng `explain` để xác minh kế hoạch truy vấn, lượng dữ liệu phải đọc và hiệu quả của chỉ mục. Muốn phân trang qua nhiều lần gọi, dùng cặp `(createdAt, _id)` của bản ghi cuối làm con trỏ và bổ sung điều kiện “nhỏ hơn cặp này” tương ứng với thứ tự giảm dần. Cần xử lý rõ bản ghi có cùng thời điểm tạo và các thay đổi giữa các trang.
+This is an example of the **relationship between a query and an index**, not a recommendation to choose MongoDB. In a real environment, use `explain` to verify the query plan, the amount of data read, and index effectiveness. To paginate across multiple calls, use the `(createdAt, _id)` pair of the last record as a cursor and add a "less than this pair" condition matching the descending order. Records with identical creation timestamps and changes occurring between pages must be handled explicitly.
 
-Nếu yêu cầu nghiệp vụ lại là “liệt kê tất cả đơn đang lỗi trên toàn hệ thống theo mức ưu tiên” thì chỉ mục trên không đủ. Đó là **một mẫu truy cập khác**, cần được khảo sát riêng.
+If the business requirement is instead "list all failed orders across the entire system by priority", the index above is not enough. That is **a different access pattern** and needs to be analyzed separately.
 
-## 4. Mẫu ghi quyết định ranh giới nguyên tử và xử lý lỗi
+## 4. Write Patterns Determine Atomic Boundaries and Error Handling
 
-Mẫu ghi phải mô tả **điều kiện trước khi ghi**, **thay đổi**, **bất biến sau khi ghi** (*invariant*) và **hành vi khi thử lại**.
+A write pattern must describe **preconditions before writing**, **mutations**, **post-write invariants**, and **retry behavior**.
 
-Ví dụ: “Giữ 2 sản phẩm từ tồn kho” có bất biến `availableStock >= 0`. Nếu hai khách đặt mua đồng thời, thao tác “đọc tồn kho → trừ ở Java → ghi lại” có thể gây mất cập nhật nếu thiếu cơ chế đồng bộ. Cần một thao tác cập nhật có điều kiện hoặc giao dịch thích hợp tại nơi giữ tồn kho có thẩm quyền.
+For example: "Reserve 2 units of a product from inventory" has the invariant `availableStock >= 0`. If two customers place orders concurrently, a "read stock → subtract in Java → write back" operation can cause lost updates without synchronization. A conditional update operation or appropriate transaction is required at the authoritative inventory store.
 
-Tương tự, “tạo đơn” thường liên quan nhiều bản ghi: đơn hàng, tồn kho, thanh toán, lịch sử nghiệp vụ. Việc một kho hỗ trợ cập nhật nguyên tử **một đối tượng** không tự động đảm bảo một quy trình qua **nhiều đối tượng và nhiều dịch vụ** được thực hiện nguyên tử.
+Similarly, "create order" often involves multiple records: order, inventory, payment, and business history. The fact that a store supports atomic updates on **a single object** does not automatically guarantee that a workflow spanning **multiple objects and multiple services** executes atomically.
 
-Hãy phân loại yêu cầu ghi:
+Classify write requirements:
 
-| Câu hỏi | Ví dụ | Hệ quả thiết kế |
+| Question | Example | Design Consequence |
 | --- | --- | --- |
-| Thay đổi một đối tượng hay nhiều đối tượng? | Cập nhật trạng thái một đơn so với cập nhật đơn và tồn kho | Xem phạm vi nguyên tử và giao dịch thực tế |
-| Có cần điều kiện kiểm tra–ghi không? | Chỉ trừ kho nếu còn đủ số lượng | Dùng atomic conditional update, giao dịch hoặc cơ chế tương đương |
-| Lệnh có thể được gửi lại không? | Client timeout khi đã tạo đơn | Dùng `idempotencyKey`, ràng buộc duy nhất và lưu kết quả đã xử lý |
-| Có thể chấp nhận cập nhật bất đồng bộ không? | Cập nhật bộ đếm lượt xem | Hàng đợi hoặc ghi theo lô có thể phù hợp |
-| Mất dữ liệu trong sự cố có chấp nhận được không? | Giỏ tạm so với thanh toán đã xác nhận | Xác định yêu cầu độ bền, sao lưu và khôi phục |
+| Mutate one object or multiple objects? | Updating one order's status vs. updating order and inventory | Examine actual atomicity and transaction boundaries |
+| Is a check-and-write condition needed? | Deduct inventory only if sufficient quantity remains | Use atomic conditional update, transaction, or equivalent mechanism |
+| Can the command be re-sent? | Client timeout after the order was already created | Use `idempotencyKey`, unique constraints, and store processed results |
+| Are asynchronous updates acceptable? | Updating view counters | Queues or batch writes may be appropriate |
+| Is data loss during an incident acceptable? | Temporary cart vs. confirmed payment | Define durability, backup, and recovery requirements |
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-- *Atomicity*: một phạm vi thao tác được thực hiện trọn vẹn hoặc không thực hiện.
-- *Consistency*: có thể chỉ tính toàn vẹn nghiệp vụ, hoặc mức nhất quán của các lượt đọc/ghi trong hệ phân tán; phải nói rõ đang dùng nghĩa nào.
-- *Durability*: dữ liệu đã được xác nhận ghi tồn tại qua các loại sự cố theo cam kết của cấu hình và hệ thống.
+- *Atomicity*: a scope of operations is executed completely or not executed at all.
+- *Consistency*: can refer to business data integrity, or the consistency level of reads/writes in a distributed system; always specify which meaning is being used.
+- *Durability*: acknowledged written data survives failures as committed by the configuration and system guarantees.
 
-Một phản hồi thành công từ API không thể được coi là bằng chứng về cả ba tính chất nếu chưa xác định điểm commit, cơ chế xác nhận ghi, cấu hình sao chép và cách xử lý retry.
+A success response from an API cannot be treated as proof of all three properties without defining the commit point, write acknowledgement mechanism, replication configuration, and retry handling.
 
-## 5. Gắn mẫu truy cập với mô hình kho dữ liệu
+## 5. Mapping Access Patterns to Data Store Models
 
-Các tên sản phẩm dưới đây là **ứng viên để kiểm thử**, không phải bảng xếp hạng tuyệt đối.
+The product names below are **candidates for testing**, not an absolute ranking.
 
-| Mô hình / ví dụ | Khi mẫu truy cập gợi ý nên khảo sát | Câu hỏi phải kiểm chứng |
+| Model / Example | When the Access Pattern Suggests Investigating | Questions to Verify |
 | --- | --- | --- |
-| **Document – MongoDB** | Đọc/ghi đối tượng có cấu trúc lồng nhau; thường lấy cả đối tượng; truy vấn theo trường và chỉ mục; schema cần phát triển có kiểm soát | Document có ranh giới phù hợp không? Chỉ mục phục vụ đủ đường đọc không? Giao dịch nhiều document có cần thiết và tốn kém không? |
-| **Key-value – Redis** | Tra theo khóa, dữ liệu tạm, phiên, cache, bộ đếm và thao tác đơn giản cần độ trễ thấp | Có chấp nhận giá trị hết hạn/cũ không? Cần cơ chế lưu bền nào? Cache miss, eviction, hot key và đồng bộ với nguồn chính xử lý ra sao? |
-| **Wide-column – Cassandra** | Lượng ghi lớn, truy cập dự đoán trước theo khóa phân vùng và thứ tự clustering, triển khai phân tán nhiều nút | Khóa phân vùng có phân bố đều không? Truy vấn có được thiết kế quanh partition không? Cần mức nhất quán nào, chịu được tombstone và hoạt động sửa chữa dữ liệu ra sao? |
-| **Graph – Neo4j** | Truy vấn phụ thuộc các mối quan hệ, đường đi hoặc duyệt nhiều bước; cấu trúc quan hệ có ý nghĩa nghiệp vụ | Độ sâu và độ phân nhánh có giới hạn không? Truy vấn bắt đầu từ đâu? Duyệt qua nút bậc rất cao có vượt ngân sách độ trễ không? |
-| **Relational – ví dụ PostgreSQL** | Quan hệ có cấu trúc, giao dịch nhiều bảng và ràng buộc toàn vẹn mạnh; SQL đáp ứng tốt các mẫu đọc/ghi | Có thực sự tồn tại vấn đề cần đổi mô hình lưu trữ không? Chỉ mục, phân vùng hoặc thiết kế lại truy vấn đã giải quyết được chưa? |
+| **Document – MongoDB** | Reading/writing objects with nested structure; often fetching the whole object; querying by fields and indexes; schema needs controlled evolution | Are document boundaries appropriate? Do indexes serve all read paths? Are multi-document transactions needed and costly? |
+| **Key-value – Redis** | Key lookups, ephemeral data, sessions, caches, counters, and simple operations requiring low latency | Are expired/stale values acceptable? What persistence mechanism is needed? How are cache misses, eviction, hot keys, and syncing with the primary source handled? |
+| **Wide-column – Cassandra** | High write volume, predictable access by partition key and clustering order, multi-node distributed deployment | Are partition keys evenly distributed? Are queries designed around partitions? What consistency level is needed, and how does it handle tombstones and data repair? |
+| **Graph – Neo4j** | Queries depend on relationships, paths, or multi-hop traversals; relationship structure carries business meaning | Are traversal depth and branching factor bounded? Where do queries start? Does traversing high-degree nodes exceed the latency budget? |
+| **Relational – e.g., PostgreSQL** | Structured relationships, multi-table transactions, and strong integrity constraints; SQL satisfies read/write patterns well | Is there actually a problem requiring a storage model change? Can indexing, partitioning, or query redesign already solve it? |
 
-Không nên suy diễn rằng document store không có giao dịch, Redis luôn mất dữ liệu, Cassandra luôn nhất quán cuối cùng, hoặc graph database chỉ dùng cho mạng xã hội. Các hệ thống có tính năng, cấu hình và đánh đổi khác nhau; **đúng chức năng phải được kiểm chứng theo phiên bản, cấu hình triển khai và tải cụ thể**.
+Do not assume that document stores lack transactions, Redis always loses data, Cassandra is always eventually consistent, or graph databases are only for social networks. Systems have different features, configurations, and trade-offs; **actual capabilities must be verified against the specific version, deployment configuration, and workload**.
 
-### 5.1. Ba bẫy khi lựa chọn quá sớm
+### 5.1. Three Traps of Premature Selection
 
-**Bẫy 1: Chọn kho trước rồi ép nghiệp vụ khớp với nó.** Chẳng hạn, lưu mọi truy vấn vào một kho key-value có thể buộc ứng dụng tự xây dựng tập chỉ mục và phép kết hợp mà không ai chịu trách nhiệm duy trì nhất quán.
+**Trap 1: Choosing the store first and forcing the business domain to fit it.** For instance, putting every query onto a key-value store can force the application to build its own secondary indexes and joins with no one responsible for maintaining consistency.
 
-**Bẫy 2: Chỉ tối ưu thao tác ghi.** Một hệ thống ghi sự kiện rất nhanh nhưng màn hình tra cứu sự kiện theo người dùng lại phải quét toàn bộ dữ liệu là hệ thống chưa đáp ứng yêu cầu truy cập.
+**Trap 2: Optimizing only write operations.** A system that ingests events very fast, yet requires scanning all data for a per-user lookup screen, does not meet access requirements.
 
-**Bẫy 3: Cho rằng sử dụng nhiều kho luôn tốt hơn.** Mỗi kho mới kéo theo đồng bộ dữ liệu, backup, vận hành, kiểm soát truy cập, quan sát lỗi và khó khăn khi khôi phục. Chỉ tách nhiều kho khi lợi ích đo được vượt chi phí phối hợp.
+**Trap 3: Assuming using multiple stores is always better.** Every new store brings data synchronization, backups, operations, access control, failure observability, and recovery complexity. Split across multiple stores only when measurable benefits outweigh coordination costs.
 
-## 6. Tình huống thiết kế: một nghiệp vụ, nhiều mẫu truy cập
+## 6. Design Scenario: One Business Domain, Multiple Access Patterns
 
-Giả sử nhóm phát triển Java có các yêu cầu sau:
+Suppose a Java development team has the following requirements:
 
-**A. Giỏ hàng theo khách hàng.** Đọc bằng `customerId`, sửa một phần giỏ thường xuyên, dữ liệu có thể hết hạn sau một thời gian. Redis đáng để thử nếu mô hình giỏ cho phép dữ liệu tạm và nhóm đã xác định cách đồng bộ/khôi phục. Nếu mất giỏ sau sự cố là không thể chấp nhận, cần mô hình lưu bền và chính sách phục hồi tương ứng; không thể dùng nhãn “cache” để thay thế quyết định nghiệp vụ.
+**A. Per-customer shopping cart.** Read by `customerId`, partial cart edits occur frequently, and data may expire after some time. Redis is worth testing if the cart model allows ephemeral data and the team has defined synchronization/recovery. If losing a cart after an outage is unacceptable, an appropriate durability model and recovery policy are needed; the label "cache" cannot substitute for a business decision.
 
-**B. Hồ sơ và lịch sử đơn hàng.** Màn hình thường lấy một document đơn hàng với các dòng hàng đã chốt, địa chỉ giao nhận tại thời điểm mua và trạng thái. MongoDB có thể phù hợp cho cách đọc theo đối tượng nếu dữ liệu trong document có vòng đời và kích thước hợp lý. Tuy nhiên, số lượng đơn của khách không nên tăng mãi trong *một* document khách hàng: danh sách đơn cần phân trang và có thể là tập document riêng. Nếu khâu đặt hàng cần ràng buộc nhiều thực thể chặt chẽ, hãy đánh giá giao dịch và cả phương án cơ sở dữ liệu quan hệ.
+**B. Order record and order history.** Screens typically fetch an order document with finalized line items, shipping address at purchase time, and status. MongoDB may fit object-level reads if document data has a bounded lifecycle and size. However, a customer's orders should not grow unboundedly inside *a single* customer document: the order list needs pagination and likely a separate collection of documents. If checkout requires tight multi-entity constraints, evaluate transactions as well as a relational database option.
 
-**C. Chuỗi sự kiện truy cập.** Hệ thống nhận liên tục các sự kiện; phần lớn truy vấn hỏi “các sự kiện gần đây của thiết bị X” hoặc “sự kiện trong ngày D”. Cassandra đáng khảo sát nếu truy vấn có thể mô hình hóa theo khóa phân vùng như `(deviceId, dayBucket)` và cột sắp xếp theo thời gian. Phải dự báo kích thước partition, xử lý sự kiện đến muộn và tránh partition quá nóng. Một truy vấn phân tích tự do trên toàn hệ thống có thể cần pipeline hoặc kho phân tích chuyên biệt.
+**C. Access event stream.** The system continuously receives events; most queries ask for "recent events for device X" or "events on day D". Cassandra is worth investigating if queries can be modeled around a partition key such as `(deviceId, dayBucket)` and a clustering column ordered by time. Partition sizes must be forecasted, late-arriving events handled, and hot partitions avoided. Ad-hoc analytical queries across the whole system may require a pipeline or dedicated analytical store.
 
-**D. Phát hiện các tài khoản liên kết đáng ngờ.** Nếu câu hỏi chính là “từ tài khoản này, tìm những tài khoản chia sẻ thiết bị hoặc phương thức thanh toán trong tối đa ba bước”, Neo4j đáng thử vì cấu trúc quan hệ là trọng tâm. Cần giới hạn độ sâu, số quan hệ được duyệt và kiểm soát quyền truy cập, vì truy vấn từ một nút có rất nhiều cạnh vẫn có thể tốn kém.
+**D. Detecting suspiciously linked accounts.** If the main question is "starting from this account, find accounts sharing a device or payment method within at most three hops", Neo4j is worth testing because relationship structure is central. Traversal depth, traversed relationship types, and access control must be bounded, because traversing from a node with very many edges can still be expensive.
 
-Những kết luận này vẫn chỉ là **giả thuyết kiến trúc**. Tải thật, yêu cầu khôi phục, vận hành và chi phí có thể dẫn tới lựa chọn khác. Không nhất thiết phải triển khai bốn kho trong cùng sản phẩm.
+These conclusions remain **architectural hypotheses**. Real load, recovery requirements, operations, and cost may lead to different choices. It is not necessary to deploy four stores in the same product.
 
-### 6.1. Ví dụ Java: định nghĩa giao kèo nghiệp vụ trước adapter lưu trữ
+### 6.1. Java Example: Defining Business Contracts Before Storage Adapters
 
-Ở tầng ứng dụng, mô tả truy vấn mà nghiệp vụ cần, chưa buộc mã gọi một driver cụ thể:
+At the application layer, describe the queries the business needs without tying calling code to a specific driver:
 
 ```java
 import java.time.Instant;
@@ -177,135 +177,135 @@ record OrderSummary(
 record OrderPage(List<OrderSummary> items, String nextCursor) {}
 
 interface OrderHistoryQuery {
-    // customerId phải được xác thực và kiểm tra quyền ở biên ứng dụng.
+    // customerId must be authenticated and authorized at the application boundary.
     OrderPage latestForCustomer(String customerId, String cursor, int limit);
 }
 
 interface InventoryReservation {
-    // Cài đặt phải đảm bảo không giữ vượt tồn và xử lý yêu cầu lặp.
+    // Implementation must prevent overselling and handle duplicate requests.
     boolean tryReserve(String sku, int quantity, String idempotencyKey);
 }
 ```
 
-`OrderHistoryQuery` nhấn mạnh mẫu **lọc theo khách + lấy mới nhất + phân trang**. `InventoryReservation` nhấn mạnh **ghi có điều kiện + tính lặp an toàn**. Hai nhu cầu có thể dẫn tới cơ chế lưu trữ khác nhau; chính interface không bảo đảm tính nguyên tử hoặc idempotency. Adapter dùng MongoDB, Redis, Cassandra, Neo4j hay SQL phải triển khai đúng hợp đồng và được kiểm thử khi có truy cập đồng thời, timeout và retry.
+`OrderHistoryQuery` emphasizes the **filter by customer + fetch latest + paginate** pattern. `InventoryReservation` emphasizes **conditional write + idempotency**. The two needs may lead to different storage mechanisms; the interface itself does not guarantee atomicity or idempotency. Adapters using MongoDB, Redis, Cassandra, Neo4j, or SQL must implement the contract accurately and be tested under concurrent access, timeouts, and retries.
 
-Ở phía ứng dụng Java, `cursor` cần có định dạng được kiểm soát (có thể mã hóa và ký để tránh chỉnh sửa), `limit` phải được giới hạn, và `customerId` phải được đối chiếu với danh tính đã xác thực. Không được tin rằng có tham số `customerId` thì người dùng được phép xem dữ liệu đó.
+On the Java application side, `cursor` needs a controlled format (which can be encoded and signed to prevent tampering), `limit` must be capped, and `customerId` must be verified against the authenticated identity. Never trust that having a `customerId` parameter means the user is authorized to view that data.
 
-### 6.2. Đọc và ghi cùng dữ liệu nhưng cần hình dạng khác nhau
+### 6.2. Reading and Writing the Same Data with Different Shapes
 
-Đối với một đơn hàng, luồng ghi có thể cần kiểm tra hạn mức, tồn kho và thanh toán; luồng đọc lịch sử chỉ cần 4 trường để hiển thị danh sách. Ta có thể cân nhắc:
+For an order, the write flow may need to check limits, inventory, and payment; the history read flow only needs 4 fields to display a list. We can consider:
 
 ```mermaid
 flowchart LR
-    U[Hành động người dùng] --> S[Dịch vụ Java]
-    S --> W[Ghi: bảo vệ bất biến]
-    W --> D[(Nguồn dữ liệu có thẩm quyền)]
-    D --> P[Đồng bộ có kiểm soát]
-    P --> R[(Mô hình đọc / cache nếu cần)]
-    S --> Q[Đọc: lọc, sắp xếp, phân trang]
+    U[User action] --> S[Java service]
+    S --> W[Write: protect invariants]
+    W --> D[(Authoritative data source)]
+    D --> P[Controlled sync]
+    P --> R[(Read model / cache if needed)]
+    S --> Q[Read: filter, sort, paginate]
     Q --> R
 ```
 
-Sơ đồ mô tả **một phương án tùy chọn**: tách mô hình đọc và ghi khi có lý do rõ ràng. Nếu chỉ một kho đã xử lý tốt cả hai, thêm mô hình đọc riêng có thể không đáng. Nếu tách, phải chỉ rõ dữ liệu nào là nguồn có thẩm quyền, cách phát thay đổi, khả năng đồng bộ lại, độ trễ cập nhật và hành vi khi bản sao chưa kịp cập nhật. Cơ chế outbox cùng xử lý sự kiện lặp an toàn có thể cần thiết trong các luồng phối hợp nhiều hệ thống.
+The diagram depicts **an optional approach**: separating read and write models when there is a clear reason. If a single store already handles both well, adding a separate read model may not be worth it. If separated, you must specify which data is the authoritative source, how changes are emitted, re-synchronization capability, update lag, and behavior when replicas have not caught up. An outbox mechanism along with idempotent event processing may be needed in workflows coordinating multiple systems.
 
-## 7. Đặt các giới hạn đo được trước khi chọn công nghệ
+## 7. Set Measurable Limits Before Choosing Technology
 
-Một kho dữ liệu được xem là phù hợp khi nó đáp ứng **toàn bộ điều kiện bắt buộc** và đạt mục tiêu vận hành với mức chi phí chấp nhận được.
+A data store is considered suitable when it satisfies **all mandatory conditions** and meets operational targets at an acceptable cost.
 
-| Khía cạnh | Câu hỏi kiểm chứng | Ví dụ tiêu chí chấp nhận do nhóm tự đặt |
+| Aspect | Verification Question | Example Acceptance Criteria Set by the Team |
 | --- | --- | --- |
-| Đúng đắn | Có giữ được bất biến khi hai yêu cầu ghi đồng thời? | Không có lần đặt hàng nào làm tồn kho âm trong bài thử cạnh tranh |
-| Độ trễ | Người dùng chờ bao lâu ở tải bình thường và đỉnh? | `p95` đọc lịch sử đơn dưới 100 ms tại tải mục tiêu |
-| Thông lượng | Hệ thống phục vụ bao nhiêu yêu cầu/giây? | Đạt lượng ghi dự báo và mức đỉnh ngắn hạn với headroom đã định |
-| Độ mới của dữ liệu | Sau ghi bao lâu người đọc phải thấy kết quả? | Đọc lại đơn sau xác nhận hiển thị trạng thái đã cam kết |
-| Khả dụng | Mất một nút hoặc lỗi mạng thì hệ thống hành xử ra sao? | Các thao tác được xác định rõ: thành công, từ chối hoặc thử lại an toàn |
-| Phục hồi | Mất vùng lưu trữ, xóa nhầm hoặc lỗi ứng dụng thì mất bao nhiêu dữ liệu? | Có mục tiêu RPO/RTO, backup và lần phục hồi thử nghiệm thành công |
-| Bảo mật | Ai được đọc/ghi, dữ liệu nhạy cảm lưu ở đâu? | Phân quyền, mã hóa, lưu dấu truy cập và thời hạn lưu được xác minh |
-| Vận hành | Đội ngũ có giám sát, nâng cấp và khôi phục được không? | Có metric, cảnh báo, quy trình sự cố và người chịu trách nhiệm |
+| Correctness | Are invariants preserved when two write requests occur concurrently? | No order placement drives stock negative in concurrency tests |
+| Latency | How long do users wait at normal and peak load? | Order history read `p95` under 100 ms at target load |
+| Throughput | How many requests/sec does the system serve? | Meets forecasted write volume and short-term peaks with defined headroom |
+| Data freshness | How soon after a write must readers see the result? | Re-reading an order after confirmation displays the committed status |
+| Availability | How does the system behave when losing a node or hitting a network error? | Operations are clearly defined: succeed, reject, or safely retry |
+| Recovery | How much data is lost on storage failure, accidental deletion, or app bug? | Defined RPO/RTO targets, backups, and successful restore drills |
+| Security | Who can read/write, and where is sensitive data stored? | Authorization, encryption, audit logging, and retention periods verified |
+| Operations | Can the team monitor, upgrade, and recover it? | Metrics, alerts, incident runbooks, and designated owners exist |
 
-Các trị số trong cột ví dụ chỉ nhằm minh họa cách viết tiêu chí; không áp dụng mặc định cho mọi ứng dụng.
+The values in the example column only illustrate how to write criteria; do not apply them by default to every application.
 
-### 7.1. Kiểm tra dữ liệu và tải có tính đại diện
+### 7.1. Testing with Representative Data and Load
 
-Benchmark trên vài nghìn bản ghi phân bố đều không phản ánh hệ thống có hàng trăm triệu bản ghi với vài khách hàng hoặc sản phẩm cực kỳ phổ biến. Bộ dữ liệu thử nghiệm cần mô phỏng:
+Benchmarks on a few thousand uniformly distributed records do not reflect a system with hundreds of millions of records and a few extremely popular customers or products. The test dataset must simulate:
 
-- **Kích thước thực**: số đối tượng, kích thước trung bình và cực đại, số lượng quan hệ/cạnh, tốc độ tăng trưởng và thời gian lưu.
-- **Phân bố không đều**: sản phẩm bán chạy, khóa nóng, khách hàng có lịch sử dài, nút đồ thị nhiều cạnh.
-- **Đọc/ghi hỗn hợp**: thao tác đọc khi nền đang ghi, index đang được cập nhật, có TTL/expire hoặc quá trình compact/garbage collection.
-- **Đường đi lỗi**: timeout sau khi đã ghi, retry trùng, khởi động lại node, replica chậm, mạng gián đoạn, cache miss, hết dung lượng dự phòng.
-- **Đặc điểm truy vấn**: lấy trang đầu và trang sâu, quét theo thời gian, số lần duyệt quan hệ, trường dữ liệu cần trả về.
+- **Realistic scale**: object counts, average and maximum sizes, relationship/edge counts, growth rate, and retention period.
+- **Skewed distribution**: best-selling products, hot keys, customers with long histories, high-degree graph nodes.
+- **Mixed reads/writes**: reads while background writes are running, indexes are updating, TTL/expiration is occurring, or compaction/garbage collection is active.
+- **Failure paths**: timeout after write succeeded, duplicate retries, node restarts, lagging replicas, network interruptions, cache misses, running out of headroom.
+- **Query characteristics**: fetching the first page and deep pages, time-range scans, number of relationship traversals, returned fields.
 
-Với mỗi thử nghiệm, lưu cấu hình máy, sơ đồ triển khai, hệ số sao chép, dữ liệu đầu vào, truy vấn/driver, kết quả `p50/p95/p99`, tốc độ lỗi, mức sử dụng CPU, bộ nhớ, đĩa và mạng. Kết quả không có ngữ cảnh triển khai khó dùng để so sánh.
+For each test, record machine specs, deployment topology, replication factor, input dataset, query/driver, `p50/p95/p99` results, error rate, and CPU, memory, disk, and network utilization. Results without deployment context are difficult to compare.
 
-### 7.2. Chứng minh bằng truy vấn, không chỉ bằng nhãn tính năng
+### 7.2. Prove with Queries, Not Just Feature Labels
 
-Với một ứng viên, thực hiện vòng đánh giá:
+For a candidate, run an evaluation cycle:
 
-1. Viết truy vấn hoặc thao tác ghi thực sự cho từng mẫu P1–P6 phù hợp.
-2. Chỉ ra khóa truy cập, chỉ mục hoặc partition được dùng và các giới hạn về phân trang.
-3. Xem kế hoạch truy vấn, số bản ghi/partition phải quét và các thao tác mạng phát sinh.
-4. Thử với tải và phân bố dữ liệu dự kiến, bao gồm trường hợp bất thường.
-5. Mô phỏng ghi cạnh tranh, timeout, retry, mất kết nối và khôi phục.
-6. Tính cả chi phí vận hành và khả năng đội ngũ duy trì hệ thống.
+1. Write the actual query or write operation for each applicable pattern P1–P6.
+2. Identify the access key, index, or partition used and pagination limitations.
+3. Inspect the query plan, number of records/partitions scanned, and generated network round-trips.
+4. Test with expected load and data distribution, including outlier cases.
+5. Simulate concurrent writes, timeouts, retries, connection drops, and recovery.
+6. Account for operational cost and the team's ability to maintain the system.
 
-Ví dụ, với Cassandra, việc truy vấn nhanh theo `(deviceId, dayBucket)` không chứng minh rằng truy vấn tùy ý “lọc mọi sự kiện có `type = 'ERROR'` trong toàn cụm” cũng nhanh. Với Redis, latency đọc khóa thấp không chứng minh tính bền của dữ liệu đã ghi. Với MongoDB, có thể tạo chỉ mục không đồng nghĩa mọi tổ hợp bộ lọc/sắp xếp đều hiệu quả. Với Neo4j, một truy vấn hai bước trên đồ thị nhỏ không đại diện cho việc duyệt từ nút có hàng triệu quan hệ.
+For example, with Cassandra, fast queries by `(deviceId, dayBucket)` do not prove that an arbitrary query "filter all events with `type = 'ERROR'` across the entire cluster" is also fast. With Redis, low key-read latency does not prove durability of written data. With MongoDB, the ability to create indexes does not mean every filter/sort combination is efficient. With Neo4j, a two-hop query on a small graph does not represent traversing from a node with millions of relationships.
 
-## 8. Lưu quyết định bằng một bản ghi kiến trúc ngắn
+## 8. Record the Decision in a Short Architecture Record
 
-Để tránh quyết định dựa vào sở thích sản phẩm, nhóm có thể tạo *Architecture Decision Record* (ADR) cho từng nhóm dữ liệu quan trọng:
+To avoid decisions based on product preference, the team can create an *Architecture Decision Record* (ADR) for each critical data group:
 
 ```text
-Quyết định: Kho phục vụ lịch sử đơn hàng của khách
+Decision: Store serving customer order history
 
-Nghiệp vụ:
-  - Khách xem 20 đơn mới nhất và mở chi tiết một đơn.
-  - Đơn đã xác nhận không được biến mất sau sự cố trong phạm vi cam kết.
+Business requirements:
+  - Customers view their 20 most recent orders and open details for one order.
+  - Confirmed orders must not disappear after an incident within the committed scope.
 
-Mẫu truy cập:
-  - Q1: customerId -> 20 đơn mới nhất, phân trang theo thời gian + ID.
-  - Q2: orderId -> một đơn; kiểm tra quyền sở hữu.
-  - W1: tạo đơn; W2: thay đổi trạng thái có kiểm soát.
+Access patterns:
+  - Q1: customerId -> 20 most recent orders, paginated by timestamp + ID.
+  - Q2: orderId -> single order; verify ownership.
+  - W1: create order; W2: controlled status transitions.
 
-Bất biến:
-  - Không xem đơn của khách khác.
-  - Không ghi trùng đơn khi API được gọi lại cùng idempotencyKey.
+Invariants:
+  - Cannot view another customer's orders.
+  - Do not write duplicate orders when the API is retried with the same idempotencyKey.
 
-Giả thuyết:
-  - Dùng document theo từng order và chỉ mục cho Q1, Q2.
-  - Đánh giá thêm cơ sở dữ liệu quan hệ nếu giao dịch nhiều thực thể
-    là trung tâm của nghiệp vụ.
+Hypothesis:
+  - Use one document per order and indexes for Q1, Q2.
+  - Also evaluate a relational database if multi-entity transactions
+    are central to the business domain.
 
-Kiểm chứng:
-  - Truy vấn có dùng chỉ mục khi dữ liệu lớn và phân bố lệch?
-  - Tải đọc/ghi hỗn hợp có đạt p95 mục tiêu?
-  - Khi timeout/đứt kết nối, retry có tạo đơn trùng không?
-  - Backup và restore có đáp ứng RPO/RTO?
+Verification:
+  - Do queries use indexes when data is large and skewed?
+  - Does mixed read/write load meet the target p95?
+  - On timeout/disconnect, do retries create duplicate orders?
+  - Do backup and restore meet RPO/RTO?
 
-Quyết định cuối: Chưa chọn cho đến khi có kết quả kiểm chứng.
+Final decision: Not selected until verification results are obtained.
 ```
 
-ADR nên ghi thêm ngày quyết định, chủ sở hữu, phương án đã khảo sát và lý do loại từng phương án. Khi nghiệp vụ thay đổi, cần cập nhật cả mẫu truy cập và quyết định; không chỉ thêm một index hoặc kho mới để đối phó triệu chứng.
+The ADR should also record the decision date, owner, evaluated alternatives, and reasons for rejecting each alternative. When business requirements change, update both the access patterns and the decision; do not merely add an index or a new store to treat symptoms.
 
-## 9. Bài luyện tập: chọn kho cho một tính năng mới
+## 9. Practice Exercise: Choosing a Store for a New Feature
 
-Một ứng dụng Java quản lý vận chuyển yêu cầu ba màn hình:
+A Java shipping management application requires three screens:
 
-- Màn hình A: nhập `shipmentId`, hiển thị trạng thái hiện tại và 10 mốc vận chuyển gần nhất.
-- Màn hình B: nhập `warehouseId` và ngày, liệt kê sự kiện quét kiện hàng theo thứ tự thời gian với khả năng phân trang; thiết bị đẩy sự kiện liên tục.
-- Màn hình C: tìm chuỗi chuyển tiếp từ một kho tới kho khác, có thể đi qua nhiều trạm trung gian, đồng thời loại bỏ các tuyến đang bị khóa.
+- Screen A: enter `shipmentId`, display current status and the 10 most recent shipping milestones.
+- Screen B: enter `warehouseId` and date, list package scan events in chronological order with pagination; devices push events continuously.
+- Screen C: find forwarding chains from one warehouse to another, potentially passing through multiple intermediate hubs, while excluding blocked routes.
 
-**Yêu cầu thực hiện:** Trước khi nhắc tên sản phẩm, hãy viết riêng cho A, B, C: khóa đầu vào, kết quả, bộ lọc, sắp xếp, tần suất đọc/ghi, độ mới cần thiết, bất biến nghiệp vụ và tình huống lỗi. Sau đó đề xuất *tối đa hai ứng viên* cho mỗi màn hình và cách chứng minh tính phù hợp.
+**Instructions:** Before mentioning product names, write separately for A, B, and C: input key, output, filters, sorting, read/write frequency, required freshness, business invariants, and failure scenarios. Then propose *at most two candidates* for each screen and how to prove suitability.
 
-**Gợi ý đối chiếu:**
+**Reference guidance:**
 
-- A chủ yếu là tra cứu theo khóa và tập mốc gần nhất; có thể dùng một nguồn dữ liệu lưu bền cùng cache nếu đo được lợi ích. Phải giải thích trạng thái hiện tại có thể bị cũ đến mức nào.
-- B là bài toán ghi liên tục và đọc theo `warehouseId`/khoảng thời gian; thiết kế partition và retention có thể quan trọng hơn tên kho. Cần thử tải với kho hàng có lưu lượng bất thường cao.
-- C chủ yếu là bài toán quan hệ/đường đi; graph store đáng kiểm thử, nhưng phải đo độ sâu, số cạnh duyệt và hiệu năng khi tuyến có nhiều kết nối.
+- A is primarily a key lookup plus recent milestones; a durable data source plus a cache can be used if the benefit is measured. You must explain how stale the current status is allowed to be.
+- B is a continuous write and read-by-`warehouseId`/time-range problem; partition design and retention may matter more than the store name. Load tests must include warehouses with unusually high traffic.
+- C is primarily a relationship/path problem; a graph store is worth testing, but you must measure depth, traversed edge count, and performance when routes are densely connected.
 
-Không có một tên sản phẩm duy nhất được suy ra từ ba mô tả này. Câu trả lời tốt phải chứng minh mô hình và thao tác thực tế thỏa mãn các ràng buộc đã đặt.
+No single product name can be deduced from these three descriptions alone. A good answer must prove that the model and actual operations satisfy the stated constraints.
 
-## 10. Những điều cần mang sang bước thiết kế tiếp theo
+## 10. What to Carry into the Next Design Step
 
-Trước khi triển khai driver hay repository Java, tài liệu lựa chọn kho nên có đủ: danh sách mẫu đọc/ghi có ưu tiên, đường đi truy vấn chủ đạo, ranh giới tính đúng đắn, cơ chế retry và xử lý trùng, kỳ vọng nhất quán/độ bền, phân bố dữ liệu, chỉ số đo tải, cách khôi phục và lý do chấp nhận đánh đổi vận hành.
+Before implementing a Java driver or repository, the store selection document should cover: a prioritized list of read/write patterns, dominant query paths, correctness boundaries, retry and deduplication mechanisms, consistency/durability expectations, data distribution, load test metrics, recovery strategy, and reasons for accepting operational trade-offs.
 
-**Nguyên tắc trung tâm:** bắt đầu từ *nghiệp vụ hỏi gì và ghi gì*; xác định *hệ thống phải trả lời và bảo vệ điều gì*; sau đó mới chọn *mô hình lưu trữ và sản phẩm có thể chứng minh được các điều đó*. Tên công nghệ là kết quả của quá trình thiết kế, không phải đầu vào thay thế cho quá trình ấy.
+**Core principle:** start from *what the business asks and writes*; define *what the system must answer and protect*; only then choose *a storage model and product capable of proving those guarantees*. A technology name is the output of the design process, not an input that replaces it.

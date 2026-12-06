@@ -1,25 +1,25 @@
-# Bố trí nhiều bản sao và phân tán giữa node hoặc vùng sẵn sàng
+# Placing Multiple Replicas and Distributing Across Nodes or Availability Zones
 
-> **Chương:** Khả dụng và gián đoạn
+> **Chapter:** Availability and Disruptions
 >
-> **Phạm vi:** Thiết kế và vận hành workload Kubernetes có nhiều Pod replica trên các node và vùng sẵn sàng (availability zone). Bài học kết nối Deployment, scheduler, Service/EndpointSlice, topology, PodDisruptionBudget, autoscaling, lưu trữ và quan sát hệ thống để duy trì trạng thái mong muốn khi bảo trì hoặc gặp sự cố hạ tầng.
+> **Scope:** Designing and operating Kubernetes workloads with multiple Pod replicas across nodes and availability zones. This lesson connects Deployments, the scheduler, Services/EndpointSlices, topology, PodDisruptionBudgets, autoscaling, storage, and observability to maintain desired state during maintenance or infrastructure failures.
 
-## 1. Tại sao nhiều replica vẫn có thể gây gián đoạn?
+## 1. Why can multiple replicas still suffer disruptions?
 
-Giả sử dịch vụ **checkout-api** có ba Pod ở trạng thái **Running** và **Ready**. Deployment báo số replica khả dụng đúng bằng mong muốn. Điều đó chưa đủ chứng minh dịch vụ có khả năng chịu lỗi:
+Suppose the **checkout-api** service has three Pods in the **Running** and **Ready** state. The Deployment reports available replicas matching the desired count. That alone does not prove the service is fault-tolerant:
 
-- Nếu cả ba Pod cùng nằm trên một **node**, node này tắt hoặc bị mất kết nối sẽ làm mất cả ba backend.
-- Nếu ba Pod nằm trên ba node nhưng các node ở cùng một **availability zone**, sự cố mạng hoặc nguồn điện của zone có thể làm mất toàn bộ backend.
-- Nếu Pod đã trải trên nhiều zone nhưng **database, bộ lưu trữ, DNS, ingress hoặc đường egress** vẫn có một điểm lỗi chung, người dùng vẫn có thể bị gián đoạn.
-- Nếu Pod phân tán đúng nhưng **khả năng xử lý còn lại** không đủ khi một zone mất, độ trễ và tỷ lệ lỗi vẫn tăng ngay cả khi Service vẫn còn endpoint Ready.
+- If all three Pods land on the same **node**, that node shutting down or losing connectivity takes out all three backends.
+- If the three Pods run on three nodes within the same **availability zone**, a zone-level network or power outage can take out all backends.
+- If Pods are spread across multiple zones but the **database, storage, DNS, ingress, or egress path** still shares a single point of failure, users can still face disruptions.
+- If Pods are properly distributed but **remaining processing capacity** is insufficient when a zone is lost, latency and error rates still rise even while the Service has Ready endpoints.
 
-**High availability (HA)** không chỉ là một con số replica. Cần thiết kế đồng thời: **số bản sao + miền lỗi độc lập + năng lực còn lại + cơ chế chuyển lưu lượng + sự sẵn sàng của các phụ thuộc**.
+**High availability (HA)** is not just a replica number. You must design simultaneously for: **replica count + independent failure domains + remaining capacity + traffic shifting mechanisms + dependency availability**.
 
-### Nhìn qua các miền lỗi
+### Looking Across Failure Domains
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng"] --> LB["Ingress / Gateway / Load Balancer"]
+    U["Users"] --> LB["Ingress / Gateway / Load Balancer"]
     LB --> S["Service checkout-api"]
     S --> A1["Zone A — Node A1 — Pod 1"]
     S --> A2["Zone A — Node A2 — Pod 2"]
@@ -27,72 +27,72 @@ flowchart TD
     S --> B2["Zone B — Node B2 — Pod 4"]
     S --> C1["Zone C — Node C1 — Pod 5"]
     S --> C2["Zone C — Node C2 — Pod 6"]
-    A1 --> DB[("Database / phụ thuộc")]
+    A1 --> DB[("Database / dependencies")]
     B1 --> DB
     C1 --> DB
 ~~~
 
-Sơ đồ minh họa **6 Pod trên 3 zone, 2 Pod/zone**, mỗi Pod ở node khác nhau. Đây là mục tiêu bố trí khi cluster có đủ node, nhãn topology, quyền scheduling và tài nguyên; chỉ đặt **replicas: 6** không tự tạo ra kết quả này.
+The diagram illustrates **6 Pods across 3 zones, 2 Pods per zone**, each Pod on a different node. This placement goal requires a cluster with enough nodes, topology labels, scheduling permissions, and resources; simply setting **replicas: 6** does not produce this outcome automatically.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **node failure**, **zone failure**, bảo trì có kế hoạch và lỗi của dependency.
-2. Chọn số replica theo khả năng chịu lỗi **N−1 node/zone** và nhu cầu lưu lượng.
-3. Cấu hình **topologySpreadConstraints**, **podAntiAffinity** và các điều kiện scheduling liên quan.
-4. Phối hợp **Deployment rolling update**, **readiness**, **PodDisruptionBudget (PDB)** và autoscaling.
-5. Kiểm chứng phân bố, điều tra Pod **Pending**, xử lý khi zone mất và xác nhận SLI của dịch vụ phục hồi.
+1. Distinguish between **node failure**, **zone failure**, planned maintenance, and dependency failures.
+2. Size replica counts for **N−1 node/zone** fault tolerance and traffic demand.
+3. Configure **topologySpreadConstraints**, **podAntiAffinity**, and related scheduling rules.
+4. Coordinate **Deployment rolling updates**, **readiness**, **PodDisruptionBudgets (PDB)**, and autoscaling.
+5. Verify distribution, investigate **Pending** Pods, handle zone loss, and confirm service SLI recovery.
 
-## 2. Miền lỗi (failure domain) và điều kiện thật sự độc lập
+## 2. Failure Domains and Conditions for True Independence
 
-**Failure domain** là phạm vi mà một sự cố có thể làm nhiều thành phần cùng mất khả dụng. Những miền lỗi thường gặp:
+A **failure domain** is the scope within which a single failure can render multiple components unavailable simultaneously. Common failure domains include:
 
-| Miền lỗi | Ví dụ sự cố | Cách giảm rủi ro |
+| Failure Domain | Incident Examples | Mitigation |
 | --- | --- | --- |
-| **Container/Pod** | Process crash, OOMKilled, Pod bị thay thế | Nhiều replica, readiness/liveness phù hợp, Deployment tự tạo lại Pod |
-| **Node** | Host reboot, disk/node pressure, kubelet hoặc NIC lỗi | Replica trải nhiều node, đủ node dự phòng, scheduler và cluster autoscaler |
-| **Rack / failure group** | Mất switch hoặc nguồn điện chung | Nhãn topology theo rack/failure group nếu nền tảng cung cấp |
-| **Availability zone** | Mất kết nối hoặc dịch vụ hạ tầng của một zone | Replica trải nhiều zone, route/ingress và capacity ở zone còn lại |
-| **Region** | Sự cố diện rộng trong region | Kiến trúc nhiều region với dữ liệu, traffic failover và cơ chế vận hành riêng |
-| **Phụ thuộc dùng chung** | Một DB primary, DNS hay egress gateway gặp lỗi | Thiết kế HA tương ứng cho dependency và đường mạng |
+| **Container/Pod** | Process crash, OOMKilled, Pod replacement | Multiple replicas, appropriate readiness/liveness probes, Deployment Pod recreation |
+| **Node** | Host reboot, disk/node pressure, kubelet or NIC failure | Spread replicas across nodes, spare node headroom, scheduler and cluster autoscaler |
+| **Rack / failure group** | Shared switch or power loss | Rack/failure-group topology labels if provided by the platform |
+| **Availability zone** | Loss of connectivity or infrastructure services in a zone | Spread replicas across zones, cross-zone routing/ingress, and capacity in surviving zones |
+| **Region** | Wide-scale outage within a region | Multi-region architecture with dedicated data, traffic failover, and operational procedures |
+| **Shared dependency** | Primary DB, DNS, or egress gateway failure | Corresponding HA design for dependencies and network paths |
 
-**Node** và **zone** là hai tầng khác nhau: ba node trong cùng zone chịu lỗi node tốt hơn một node, nhưng không đủ chống một lần mất cả zone. Một cluster có ba zone nhưng chỉ có **một node thật sự schedulable** trong mỗi zone cũng có thể không đáp ứng được phương án rollout có **maxSurge** hoặc số replica mong muốn khi một node mất.
+**Node** and **zone** are two distinct layers: three nodes in the same zone tolerate node failure better than one node, but cannot withstand losing the entire zone. A cluster with three zones but only **one truly schedulable node** per zone may also fail to accommodate a **maxSurge** rollout or desired replica count when a node is lost.
 
-Nhãn node chuẩn thường dùng:
+Standard node labels commonly used:
 
-- **kubernetes.io/hostname**: phân bố giữa các hostname/node theo topology label.
-- **topology.kubernetes.io/zone**: phân bố giữa các availability zone.
-- **topology.kubernetes.io/region**: phân bố giữa các region khi có hạ tầng phù hợp.
+- **kubernetes.io/hostname**: distributes across hostnames/nodes by topology label.
+- **topology.kubernetes.io/zone**: distributes across availability zones.
+- **topology.kubernetes.io/region**: distributes across regions where infrastructure supports it.
 
-Các nhãn trên phải **tồn tại, đúng và được quản lý nhất quán**. Không tự gắn nhãn zone giả trên các node thực sự cùng miền lỗi chỉ để khiến scheduler cho phép đặt Pod.
+These labels must **exist, be accurate, and be consistently managed**. Never apply fake zone labels to nodes that actually share the same failure domain just to let the scheduler place Pods.
 
-### Trạng thái mong muốn khác với phân bố thực tế
+### Desired State Differs from Actual Distribution
 
-Deployment duy trì số replica mong muốn thông qua ReplicaSet và các controller. **Scheduler quyết định nơi đặt Pod mới** dựa trên điều kiện hiện tại, nhưng không liên tục di chuyển Pod đang chạy chỉ vì topology không cân bằng sau khi một node hoặc zone trở lại. Các Pod có thể tiếp tục nằm lệch cho đến đợt tạo/thay thế Pod tiếp theo hoặc khi có cơ chế tái cân bằng được vận hành có chủ đích.
+A Deployment maintains the desired replica count through ReplicaSets and controllers. The **scheduler decides where to place new Pods** based on current conditions, but it does not continuously move running Pods just because topology becomes unbalanced after a node or zone returns. Pods may remain skewed until the next Pod creation/replacement cycle or an intentional rebalancing operation.
 
-Vì thế, cần giám sát cả:
+Therefore, monitor all of the following:
 
-- **Desired / updated / ready / available replicas** của Deployment.
-- **Số Pod Ready trên mỗi node/zone**, bao gồm phân bố sau rollout, failover, scale-up hoặc scale-down.
-- **SLI phía người dùng**: success/error rate, latency và khả năng hoàn tất hành trình quan trọng.
-- **Năng lực còn lại**: node allocatable, CPU/memory requests, HPA, cluster autoscaler và ngưỡng quá tải.
+- **Desired / updated / ready / available replicas** of the Deployment.
+- **Ready Pods per node/zone**, including distribution after rollouts, failovers, scale-ups, or scale-downs.
+- **User-facing SLIs**: success/error rates, latency, and completion of critical journeys.
+- **Remaining capacity**: node allocatable resources, CPU/memory requests, HPA, cluster autoscaler, and overload thresholds.
 
-## 3. Các chiến lược phân bố replica
+## 3. Replica Distribution Strategies
 
-Kubernetes cung cấp hai cơ chế phổ biến: **topology spread constraints** và **inter-Pod anti-affinity**. Chúng có mục tiêu gần nhau nhưng biểu đạt điều kiện khác nhau.
+Kubernetes provides two common mechanisms: **topology spread constraints** and **inter-Pod anti-affinity**. They share similar goals but express conditions differently.
 
-| Cơ chế | Ý nghĩa | Phù hợp khi |
+| Mechanism | Meaning | Best When |
 | --- | --- | --- |
-| **topologySpreadConstraints** | Cân bằng số Pod có cùng selector giữa các miền topology (node/zone) theo **maxSkew** | Muốn 6 replica trải đều 3 zone hoặc nhiều node |
-| **podAntiAffinity: preferred...** | Ưu tiên đặt xa các Pod có nhãn chọn, có thể chấp nhận cùng miền nếu cần | Muốn phân tán nhưng ưu tiên duy trì khả năng schedule |
-| **podAntiAffinity: required...** | Không đặt Pod mới trên miền có Pod khớp selector | Muốn **không cùng node** một cách nghiêm ngặt, sẵn sàng chấp nhận Pending |
-| **nodeAffinity / nodeSelector** | Chọn nhóm node đủ điều kiện; có thể theo zone, loại node hoặc phần cứng | Ràng buộc nơi Pod được phép chạy |
-| **taints / tolerations** | Loại/cho phép Pod chạy trên một nhóm node | Cô lập node chuyên dụng hoặc quản lý drain/maintenance |
+| **topologySpreadConstraints** | Balances Pods matching a selector across topology domains (node/zone) within **maxSkew** | Spreading 6 replicas evenly across 3 zones or multiple nodes |
+| **podAntiAffinity: preferred...** | Prefers placing away from Pods matching selector, but allows co-location if needed | Seeking spread while prioritizing schedulability |
+| **podAntiAffinity: required...** | Never places a new Pod on a domain that already has a matching Pod | Strictly requiring **no co-location on the same node**, willing to accept Pending |
+| **nodeAffinity / nodeSelector** | Selects eligible node groups by zone, node type, or hardware | Restricting where Pods are allowed to run |
+| **taints / tolerations** | Repels/allows Pods on a group of nodes | Isolating dedicated nodes or managing drain/maintenance |
 
-### 3.1. Topology spread: cân bằng theo số lượng
+### 3.1. Topology Spread: Balancing by Count
 
-Ví dụ Deployment có sáu Pod và cluster có **ba zone đủ điều kiện**. Nếu muốn khoảng cách số Pod giữa zone nhiều nhất và ít nhất không quá một, cấu hình:
+Suppose a Deployment has six Pods and the cluster has **three eligible zones**. To keep the difference in Pod count between the fullest and emptiest zones at most one, configure:
 
 ~~~yaml
 topologySpreadConstraints:
@@ -104,21 +104,21 @@ topologySpreadConstraints:
         app: checkout-api
 ~~~
 
-**Cách hiểu các field:**
+**How to read the fields:**
 
-- **topologyKey**: nhãn node dùng xác định một miền; mọi node đủ điều kiện cần có nhãn chính xác.
-- **labelSelector**: chọn **các Pod cần được tính vào phép cân bằng**; phải khớp nhãn Pod của chính workload. Nếu selector sai, scheduler không thấy số lượng đúng.
-- **maxSkew: 1**: giới hạn mức chênh lệch số Pod khớp selector giữa các miền đủ điều kiện theo cách scheduler tính toán.
-- **whenUnsatisfiable: DoNotSchedule**: không đặt Pod mới nếu việc đặt vi phạm constraint.
-- **whenUnsatisfiable: ScheduleAnyway**: vẫn cho phép đặt khi không thể đạt cân bằng, nhưng scheduler ưu tiên những phương án giúp giảm skew.
+- **topologyKey**: the node label defining a domain; every eligible node must carry the exact label.
+- **labelSelector**: selects **the Pods counted in the balance calculation**; it must match the workload's own Pod labels. If the selector is wrong, the scheduler will not see the right counts.
+- **maxSkew: 1**: caps the allowed difference in matching Pod counts across eligible domains according to scheduler calculation rules.
+- **whenUnsatisfiable: DoNotSchedule**: refuses to place new Pods if placement violates the constraint.
+- **whenUnsatisfiable: ScheduleAnyway**: still allows placement when balance cannot be met, while prioritizing placements that minimize skew.
 
-Với **6 Pod và 3 zone schedulable, đủ capacity**, mục tiêu tự nhiên là **2–2–2**. Nếu chỉ có hai zone đang đủ điều kiện, không được suy ra ràng buộc tự động bảo đảm hiện diện tại zone thứ ba. Các khái niệm **eligible domain**, taint, node affinity, node label và phiên bản Kubernetes ảnh hưởng phép tính; nên kiểm tra kết quả Pod thực tế.
+With **6 Pods and 3 schedulable zones with sufficient capacity**, the natural target is **2–2–2**. If only two zones are currently eligible, do not assume the constraint automatically guarantees presence in the third zone. **Eligible domains**, taints, node affinity, node labels, and Kubernetes version all affect the calculation; always verify actual Pod placement.
 
-Khi yêu cầu phải có đủ một số lượng miền nhất định, một số phiên bản Kubernetes hỗ trợ **minDomains** cùng **DoNotSchedule**. Tuy nhiên ràng buộc này có thể khiến Pod **Pending trong lúc zone hỏng**, thay vì khôi phục lên zone còn lại. Chỉ dùng sau khi xác định rõ mục tiêu là **duy trì phân tán tối thiểu** hay **khôi phục nhanh bằng capacity dự phòng**.
+When a minimum number of domains must be spanned, some Kubernetes versions support **minDomains** alongside **DoNotSchedule**. However, this can leave Pods **Pending during a zone outage** instead of recovering onto surviving zones. Use it only after deciding whether the priority is **maintaining minimum spread** or **fast recovery using spare capacity**.
 
-### 3.2. Phân tán giữa node bằng constraint riêng
+### 3.2. Spreading Across Nodes with a Separate Constraint
 
-Có thể thêm constraint thứ hai với **kubernetes.io/hostname**:
+You can add a second constraint using **kubernetes.io/hostname**:
 
 ~~~yaml
 topologySpreadConstraints:
@@ -136,13 +136,13 @@ topologySpreadConstraints:
         app: checkout-api
 ~~~
 
-Hai constraint cùng áp dụng khi scheduler xét vị trí đặt Pod. Bản minh họa này **giữ ràng buộc zone chặt**, còn **ưu tiên trải Pod giữa node** nhưng vẫn cho phép đặt nhiều Pod trên một node nếu cần để không kẹt capacity. Không nên quảng bá cấu hình trên là bảo đảm một Pod duy nhất trên mỗi node.
+Both constraints apply when the scheduler evaluates Pod placement. This example **keeps the zone constraint strict** while **preferring node-level spread**, still permitting multiple Pods on a node if needed to avoid capacity stalls. Do not advertise this configuration as guaranteeing a single Pod per node.
 
-**Lưu ý quan trọng:** topology spread cân bằng giữa các miền **hiện đủ điều kiện**, không tương đương điều kiện “mỗi node tối đa một Pod”. Nếu một cluster chỉ có một node đủ điều kiện, chỉ dùng maxSkew không tự bảo đảm rằng Pod phải có mặt trên nhiều node.
+**Important note:** topology spread balances across **currently eligible** domains; it is not equivalent to "at most one Pod per node." If a cluster has only one eligible node, `maxSkew` alone cannot force Pods onto multiple nodes.
 
-### 3.3. Pod anti-affinity: một replica trên một node
+### 3.3. Pod Anti-Affinity: One Replica per Node
 
-Khi quy tắc nghiệp vụ yêu cầu không đặt hai replica của cùng dịch vụ trên một node, có thể dùng anti-affinity cứng:
+When business or operational rules forbid placing two replicas of the same service on one node, you can use hard anti-affinity:
 
 ~~~yaml
 affinity:
@@ -154,28 +154,28 @@ affinity:
         topologyKey: kubernetes.io/hostname
 ~~~
 
-Cấu hình này yêu cầu **Pod mới không được đặt lên node đã có một Pod khớp selector**, trong phạm vi scheduler đánh giá. Hệ quả:
+This configuration requires that **a new Pod cannot be placed on a node already running a matching Pod**, within the scheduler's evaluation scope. Consequences:
 
-- Với **3 replica**, cần ít nhất **3 node đủ điều kiện** (và còn đủ CPU/memory/IP/volume).
-- Nếu HPA tăng lên **4 replica** khi chỉ có 3 node phù hợp, Pod thứ tư sẽ **Pending** cho tới khi có node mới phù hợp hoặc cấu hình thay đổi.
-- Trong rollout, nếu muốn tạo **Pod surge trước khi xóa Pod cũ**, có thể cần một node bổ sung tạm thời. Không tính capacity surge sẽ khiến rollout kẹt.
-- **IgnoredDuringExecution** nghĩa là thay đổi topology/label sau khi Pod đã chạy không tự động làm scheduler đuổi hoặc sắp xếp lại các Pod hiện hữu.
+- For **3 replicas**, at least **3 eligible nodes** (with enough CPU, memory, IPs, and volumes) are required.
+- If HPA scales to **4 replicas** when only 3 matching nodes exist, the fourth Pod stays **Pending** until a new eligible node joins or configuration changes.
+- During a rollout, creating a **surge Pod before deleting an old Pod** may require an extra temporary node. Forgetting surge capacity will stall the rollout.
+- **IgnoredDuringExecution** means topology or label changes after a Pod is running do not cause the scheduler to evict or reshuffle existing Pods.
 
-Anti-affinity cứng theo **zone** với nhiều replica thường không phù hợp nếu muốn hơn một Pod mỗi zone: nó có thể giới hạn tối đa một Pod khớp selector trong mỗi zone. Dùng topology spread để biểu diễn phân bố **2–2–2** rõ hơn.
+Hard anti-affinity by **zone** with multiple replicas is usually inappropriate if you want more than one Pod per zone: it restricts matching Pods to at most one per zone. Use topology spread to express a **2–2–2** distribution cleanly.
 
-### Chọn ràng buộc cứng hay mềm?
+### Choosing Hard or Soft Constraints?
 
-Không có một quy tắc áp dụng cho mọi hệ thống:
+No single rule fits every system:
 
-- **Ràng buộc cứng** phù hợp khi cùng failure domain là rủi ro không thể chấp nhận và có đủ node/zone/capacity. Đổi lại có thể làm tăng Pod Pending hoặc kẹt rollout khi hạ tầng suy giảm.
-- **Ràng buộc mềm** phù hợp khi cần tiếp tục phục vụ trên những node còn lại trong tình huống khẩn cấp, đồng thời chấp nhận phân bố tạm thời kém hơn.
-- Nhiều hệ thống kết hợp **zone spread chặt hơn** và **node spread mềm**, hoặc ưu tiên zone/node mềm cùng với capacity dự phòng. Cần thử tình huống mất node/zone để kiểm chứng lựa chọn.
+- **Hard constraints** fit when sharing a failure domain is an unacceptable risk and sufficient nodes, zones, and capacity exist. The trade-off is potential Pending Pods or stalled rollouts when infrastructure degrades.
+- **Soft constraints** fit when continuing service on surviving nodes during emergencies is paramount, accepting temporary imbalance.
+- Many systems combine **stricter zone spread** with **softer node spread**, or soft preferences paired with spare capacity. Always test node/zone loss scenarios to validate your choice.
 
-## 4. Ví dụ thiết kế: Deployment sáu replica trên ba zone
+## 4. Design Example: Six-Replica Deployment Across Three Zones
 
-Giả sử **checkout-api** cần chạy trên ba zone A/B/C. Cluster có ít nhất hai node đủ điều kiện mỗi zone, node có nhãn topology chính xác và còn capacity cho Pod cũng như cho rollout.
+Suppose **checkout-api** needs to run across three zones A/B/C. The cluster has at least two eligible nodes per zone, nodes have accurate topology labels, and capacity is available for both Pods and rollouts.
 
-Tài liệu cấu hình sau minh họa cách phối hợp **replicas**, **topologySpreadConstraints**, **RollingUpdate**, **readiness** và **resource requests**:
+The following configuration illustrates how **replicas**, **topologySpreadConstraints**, **RollingUpdate**, **readiness**, and **resource requests** work together:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -264,62 +264,62 @@ spec:
       targetPort: http
 ~~~
 
-**Đây là cấu hình minh họa**, không phải manifest có thể áp dụng nguyên trạng: registry và endpoint probe là ví dụ, cần thay bằng image đã kiểm thử và đường health check thực của ứng dụng. Pin image bằng digest trong môi trường production và áp dụng qua hệ thống quản lý cấu hình/GitOps của tổ chức.
+**This is an illustrative configuration**, not a ready-to-apply manifest: the registry and probe paths are examples and must be replaced with tested images and real application health endpoints. Pin images by digest in production and apply through your organization's configuration management or GitOps workflow.
 
-**Ý nghĩa vận hành:**
+**Operational significance:**
 
-- **replicas: 6** là số Pod mong muốn. Nếu một Pod mất, ReplicaSet tạo Pod thay thế; việc có node phù hợp để đặt Pod mới phụ thuộc scheduler.
-- **topologySpreadConstraints** cố gắng giữ Pod cân bằng theo zone và node. Với ba zone đủ điều kiện, các Pod mới có thể được sắp xếp hướng tới tỷ lệ **2–2–2**.
-- **maxSurge: 1** cho phép Deployment tạo thêm một Pod trong lúc cập nhật; **maxUnavailable: 1** cho phép thiếu tối đa một Pod theo tính toán khả dụng của rollout. Điều đó cần có tài nguyên bổ sung và không tự bảo đảm đủ throughput khi một zone khác cũng đang lỗi.
-- **readinessProbe** quyết định Pod có sẵn sàng phục vụ qua Service hay không; Pod Running nhưng chưa Ready thường không được đưa vào các endpoint phục vụ lưu lượng thông thường.
-- **startupProbe** cho phép ứng dụng có thời gian khởi động trước khi liveness/readiness có hiệu lực theo cơ chế probe; **livenessProbe** chỉ nên phản ánh tình trạng cần restart, tránh restart hàng loạt khi dependency tạm chậm.
-- **minReadySeconds: 10** yêu cầu Pod mới duy trì Ready đủ thời gian trước khi được tính là Available trong Deployment.
-- **terminationGracePeriodSeconds** tạo khoảng thời gian để process xử lý SIGTERM và ngừng phục vụ có trật tự. Ứng dụng cần tự hỗ trợ drain kết nối, dừng nhận request mới và hoàn tất request đang xử lý trong giới hạn thời gian.
+- **replicas: 6** is the desired Pod count. If a Pod is lost, the ReplicaSet creates a replacement; whether an eligible node exists for it depends on the scheduler.
+- **topologySpreadConstraints** works to balance Pods across zones and nodes. With three eligible zones, new Pods can be scheduled toward a **2–2–2** ratio.
+- **maxSurge: 1** allows the Deployment to create one extra Pod during updates; **maxUnavailable: 1** allows up to one Pod missing from rollout availability calculations. This requires spare resources and does not automatically ensure sufficient throughput if another zone is also failing.
+- **readinessProbe** controls whether a Pod is ready to serve via the Service; Running but unready Pods are normally excluded from traffic endpoints.
+- **startupProbe** gives the application startup time before liveness/readiness take effect per probe rules; **livenessProbe** should only indicate conditions requiring a restart, avoiding mass restarts when a dependency briefly slows down.
+- **minReadySeconds: 10** requires a new Pod to stay Ready long enough before the Deployment counts it as Available.
+- **terminationGracePeriodSeconds** provides time for the process to handle SIGTERM and shut down cleanly. The application itself must drain connections, stop accepting new requests, and finish in-flight requests within the time limit.
 
-Không thể coi **6 Pod** là **6 đơn vị năng lực** nếu mỗi Pod có cấu hình, nhiệt độ tải, dependency hoặc độ trễ zone khác nhau. Hãy đo throughput an toàn và xác định vùng dự phòng bằng load test.
+You cannot treat **6 Pods** as **6 equal units of capacity** if Pods vary in configuration, load warmth, dependencies, or cross-zone latency. Measure safe throughput and reserve headroom through load testing.
 
-## 5. Tính capacity khi một node hoặc cả zone biến mất
+## 5. Calculating Capacity When a Node or Entire Zone Disappears
 
-Đối với workload không có trạng thái cục bộ, số replica cần thiết được xác định từ **tải phải phục vụ sau một lần lỗi**, không chỉ từ tải khi cluster khỏe.
+For stateless workloads without local state, the required replica count is determined by **the load that must be served after a failure**, not just load while the cluster is healthy.
 
-Giả sử:
+Suppose:
 
-- Ứng dụng cần phục vụ **600 request/giây** ở thời điểm tải mục tiêu.
-- Mỗi Pod đã được kiểm thử và có thể xử lý ổn định **100 request/giây** tại mức latency/SLO cho phép.
-- Cluster có **3 zone** và mục tiêu là vẫn phục vụ được tải trên nếu mất **bất kỳ một zone**.
+- The application must serve **600 requests/second** at target load.
+- Each Pod has been tested and can steadily handle **100 requests/second** within acceptable latency/SLO limits.
+- The cluster has **3 zones**, and the goal is to continue serving that load if **any single zone** is lost.
 
-Khi mất một zone trong ba zone và phân bố cân bằng, còn lại khoảng **2/3 số replica**.
+When one of three evenly balanced zones fails, roughly **2/3 of the replicas** remain.
 
 ~~~text
-Số Pod tối thiểu còn hoạt động = ceil(600 / 100) = 6
-Với 3 zone phân bố đều, sau mất 1 zone còn 2/3 tổng số Pod
-Tổng Pod dự kiến trước sự cố >= ceil(6 / (2/3)) = 9
-Phân bố mục tiêu = 3 Pod/zone, còn 6 Pod khi mất 1 zone
+Minimum surviving active Pods = ceil(600 / 100) = 6
+With 3 evenly distributed zones, losing 1 zone leaves 2/3 of total Pods
+Expected pre-incident Pods >= ceil(6 / (2/3)) = 9
+Target distribution = 3 Pods/zone, leaving 6 Pods if 1 zone is lost
 ~~~
 
-Đây là **mô hình năng lực đơn giản**: chỉ đúng khi các Pod có hiệu suất tương đương, lưu lượng được chuyển tới zone còn lại, dependency vẫn đủ khả năng đáp ứng và có headroom cho tác động phụ như retry, connection warm-up hoặc mất cache.
+This is a **simplified capacity model**: it holds only if Pods perform uniformly, traffic shifts cleanly to surviving zones, dependencies can handle the load, and headroom exists for side effects like retries, connection warm-up, or cache misses.
 
-| Cấu hình | Bình thường | Mất một zone | Với tải mục tiêu 600 RPS |
+| Configuration | Normal | One Zone Lost | Against 600 RPS Target Load |
 | --- | --- | --- | --- |
-| **3 Pod / 3 zone** | 1–1–1 | Còn 2 Pod | Chỉ khoảng 200 RPS; không đạt |
-| **6 Pod / 3 zone** | 2–2–2 | Còn 4 Pod | Chỉ khoảng 400 RPS; không đạt |
-| **9 Pod / 3 zone** | 3–3–3 | Còn 6 Pod | Về lý thuyết đạt 600 RPS ở ngưỡng tối đa đã kiểm thử |
-| **12 Pod / 3 zone** | 4–4–4 | Còn 8 Pod | Có thêm dự phòng hơn nếu mỗi Pod chịu 100 RPS |
+| **3 Pods / 3 zones** | 1–1–1 | 2 Pods left | Only ~200 RPS; insufficient |
+| **6 Pods / 3 zones** | 2–2–2 | 4 Pods left | Only ~400 RPS; insufficient |
+| **9 Pods / 3 zones** | 3–3–3 | 6 Pods left | Theoretically meets 600 RPS at tested ceiling |
+| **12 Pods / 3 zones** | 4–4–4 | 8 Pods left | Provides extra headroom if each Pod handles 100 RPS |
 
-Thực tế nên có biên an toàn vì 600 RPS đúng bằng giới hạn kiểm thử của sáu Pod không có nhiều dư địa cho biến động. Cũng cần xem liệu **node ở hai zone còn lại có đủ CPU, memory, Pod IP, ENI, volume và quota** cho việc tạo Pod thay thế hay không. Nếu công suất tăng lên chỉ sau khi Cluster Autoscaler thêm node, thời gian scale-up có thể dài hơn ngưỡng khôi phục cho phép.
+In practice, include a safety margin because 600 RPS right at the tested ceiling of six Pods leaves little room for variance. Also check whether **nodes in the two surviving zones have enough CPU, memory, Pod IPs, ENIs, volumes, and quotas** for replacement Pods. If capacity only increases after Cluster Autoscaler provisions nodes, scale-up time may exceed your recovery threshold.
 
-### Hai loại capacity phải tách
+### Two Types of Capacity to Separate
 
-1. **Capacity phục vụ ngay:** số Pod **đang Ready** ở zone còn lại và đủ năng lực xử lý, không cần đợi Pod mới.
-2. **Capacity khôi phục:** khả năng scheduler tạo thêm Pod trên node sẵn có hoặc sau khi node autoscaler bổ sung node; cần thời gian pull image, startup, readiness và warm-up.
+1. **Immediate serving capacity:** **already-Ready** Pods in surviving zones capable of handling traffic without waiting for new Pods.
+2. **Recovery capacity:** the scheduler's ability to place additional Pods on existing nodes or after a node autoscaler adds nodes; this incurs image pull, startup, readiness, and warm-up time.
 
-Một kế hoạch chịu lỗi zone đáng tin cậy cần xác định rõ **RTO/SLO**: có được phép suy giảm ngắn trong lúc tự mở rộng hay phải duy trì yêu cầu người dùng ngay sau sự cố?
+A reliable zone-fault-tolerance plan must define clear **RTO/SLO** targets: is a brief degradation during autoscaling acceptable, or must user requests stay fully served immediately after failure?
 
-## 6. PodDisruptionBudget và khả dụng khi bảo trì
+## 6. PodDisruptionBudget and Availability During Maintenance
 
-**PodDisruptionBudget (PDB)** đặt ngân sách cho các **voluntary disruption** mà luồng **Eviction API** phải tôn trọng, như drain node theo quy trình thông thường. PDB giúp ngăn bảo trì đồng thời làm giảm quá nhiều replica khỏe mạnh. Nó **không** tạo Pod mới, không thay thế requests/limits, không bảo đảm topology và không chặn được mọi loại gián đoạn.
+**PodDisruptionBudget (PDB)** sets a budget for **voluntary disruptions** respected by the **Eviction API**, such as standard node drains. A PDB prevents concurrent maintenance from removing too many healthy replicas. It **does not** create new Pods, replace requests/limits, guarantee topology, or stop every kind of disruption.
 
-Ví dụ cho Deployment **checkout-api** sáu replica, muốn có ít nhất năm Pod khỏe trong quá trình eviction được kiểm soát:
+Example for a six-replica **checkout-api** Deployment requiring at least five healthy Pods during controlled evictions:
 
 ~~~yaml
 apiVersion: policy/v1
@@ -334,17 +334,17 @@ spec:
       app: checkout-api
 ~~~
 
-Với **6 Pod khỏe** đang được PDB tính là đáp ứng điều kiện, budget thường cho phép **1 lần eviction** ở thời điểm đó. Sau eviction, quá trình bảo trì có thể phải đợi Pod thay thế trở thành Ready trước khi tiếp tục. Nếu đã thiếu một Pod khỏe, số eviction được phép có thể bằng 0 và việc drain bị chặn.
+With **6 healthy Pods** counted by the PDB as meeting criteria, the budget typically allows **1 eviction** at that moment. After an eviction, maintenance may need to wait for the replacement Pod to become Ready before continuing. If one healthy Pod is already missing, allowed evictions may be 0 and drain will block.
 
-**Các giới hạn phải nhớ:**
+**Limitations to remember:**
 
-- PDB **không ngăn node chết bất ngờ**, mất zone, lỗi phần cứng hoặc network partition; đó là **involuntary disruption**.
-- PDB **không phải cơ chế kiểm soát giới hạn unavailable của Deployment rolling update**. Deployment có chính sách rollout riêng; việc scale down hoặc xóa Pod trực tiếp có thể không bị PDB ngăn như Eviction API.
-- PDB quá chặt có thể khiến **drain hoặc cluster autoscaler không thể giải phóng node**, đặc biệt khi anti-affinity cứng và thiếu capacity.
-- PDB không bảo đảm rằng năm Pod còn lại nằm ở **năm node** hay **nhiều zone**; topology phải được giải quyết riêng.
-- Kiểm tra selector để tránh PDB chọn nhầm workload hoặc không chọn Pod nào. PDB cần kiểm soát **đúng tập replica**.
+- A PDB **does not prevent unexpected node death**, zone loss, hardware failures, or network partitions; those are **involuntary disruptions**.
+- A PDB **is not the mechanism controlling unavailable limits during a Deployment rolling update**. Deployments have their own rollout policies; scaling down or directly deleting Pods may not be blocked by a PDB the way the Eviction API is.
+- An overly strict PDB can prevent **drains or the cluster autoscaler from freeing nodes**, especially alongside hard anti-affinity and tight capacity.
+- A PDB does not guarantee the remaining five Pods sit on **five nodes** or **multiple zones**; topology must be configured separately.
+- Verify the selector so the PDB does not match the wrong workload or zero Pods. The PDB must target **the exact replica group**.
 
-Có thể dùng **maxUnavailable** thay cho **minAvailable** tùy chính sách. Tránh thiết kế PDB dựa vào tỷ lệ phần trăm mà không tính toán cách làm tròn cho workload có ít replica; cần xác nhận **disruptionsAllowed** thực tế.
+You can use **maxUnavailable** instead of **minAvailable** depending on policy. Avoid percentage-based PDBs without checking rounding behavior on small-replica workloads; confirm the actual **disruptionsAllowed**.
 
 ~~~bash
 kubectl -n shop get poddisruptionbudgets
@@ -352,40 +352,40 @@ kubectl -n shop describe poddisruptionbudget checkout-api
 kubectl -n shop get pods -l app=checkout-api -o wide
 ~~~
 
-**Bảo trì node:** chỉ thực hiện drain trên node thật khi được phân quyền và đã biết mọi workload bị ảnh hưởng. Lệnh drain có thể tác động tới nhiều ứng dụng và bị PDB chặn; không coi drain là một phép thử vô hại trong production.
+**Node maintenance:** drain real nodes only when authorized and after identifying all affected workloads. A drain command can impact multiple applications and be blocked by PDBs; never treat a drain as a harmless test in production.
 
-## 7. Rolling update, readiness và chuyển lưu lượng khi Pod mất
+## 7. Rolling Updates, Readiness, and Traffic Shifting on Pod Loss
 
-Replica phân tán đúng vẫn có thể gián đoạn nếu Pod mới nhận traffic quá sớm hoặc Pod cũ bị dừng trước khi hoàn tất request đang xử lý.
+Properly distributed replicas can still suffer disruptions if new Pods receive traffic too early or old Pods are terminated before finishing in-flight requests.
 
-### Chuỗi lifecycle cần chú ý
+### Lifecycle Sequence to Watch
 
 ~~~mermaid
 flowchart LR
-    A["Deployment tạo Pod mới"] --> B["Scheduler chọn node/zone"]
-    B --> C["Kubelet pull image và chạy container"]
-    C --> D["Startup / readiness probe đạt"]
-    D --> E["EndpointSlice nhận trạng thái endpoint"]
-    E --> F["Service / LB có thể gửi traffic tới Pod Ready"]
-    F --> G["Pod cũ bắt đầu termination"]
-    G --> H["Endpoint được đánh dấu đang kết thúc"]
-    H --> I["Ứng dụng drain và thoát trước grace period"]
+    A["Deployment creates new Pod"] --> B["Scheduler selects node/zone"]
+    B --> C["Kubelet pulls image and starts container"]
+    C --> D["Startup / readiness probe passes"]
+    D --> E["EndpointSlice receives endpoint status"]
+    E --> F["Service / LB can send traffic to Ready Pod"]
+    F --> G["Old Pod begins termination"]
+    G --> H["Endpoint marked as terminating"]
+    H --> I["Application drains and exits before grace period"]
 ~~~
 
-Thực tế có độ trễ giữa thay đổi readiness/termination và việc các thành phần routing/proxy cập nhật danh sách endpoint. Kết nối đang tồn tại còn phụ thuộc HTTP keep-alive, WebSocket, gRPC, ingress hoặc service mesh. Vì vậy:
+In practice, propagation delays exist between readiness/termination changes and routing/proxy components updating endpoint lists. Existing connections also depend on HTTP keep-alive, WebSocket, gRPC, ingress, or service mesh behavior. Therefore:
 
-- **Readiness** nên phản ánh khả năng phục vụ request thực, tránh cho Pod nhận traffic trước khi ứng dụng warm-up xong.
-- **Liveness** không nên dựa trực tiếp vào mọi dependency bên ngoài; dependency tạm chậm có thể gây restart hàng loạt.
-- **Startup probe** hữu ích khi ứng dụng có cold start kéo dài.
-- **Graceful shutdown** nên ngừng nhận request mới, hoàn tất việc đang xử lý và kiểm soát thời hạn dừng hợp lý.
-- **RollingUpdate** cần maxSurge/maxUnavailable phù hợp và capacity để Pod mới thực sự được đặt lên node.
-- Theo dõi **available replicas** và SLI trong suốt rollout; một rollout thành công về mặt trạng thái Kubernetes chưa chứng minh dịch vụ đạt latency/SLO.
+- **Readiness** should reflect real request-serving ability, keeping traffic away until warm-up finishes.
+- **Liveness** should not depend directly on every external dependency; a brief downstream slowdown can trigger cascading restarts.
+- **Startup probes** help when applications have long cold starts.
+- **Graceful shutdown** should stop accepting new requests, complete in-flight work, and respect a realistic shutdown timeout.
+- **RollingUpdate** needs suitable maxSurge/maxUnavailable values and capacity so new Pods can actually schedule.
+- Monitor **available replicas** and SLIs throughout rollouts; a Kubernetes-successful rollout does not prove the service meets latency/SLO targets.
 
-Khi **node mất đột ngột**, Kubernetes không thể yêu cầu ứng dụng trên node đó đóng kết nối có trật tự. Client cần timeout, retry có giới hạn, circuit breaker và **idempotency** phù hợp. Retry không kiểm soát có thể gây **retry storm** và làm các Pod còn lại quá tải.
+When a **node dies suddenly**, Kubernetes cannot ask applications on that node to close connections cleanly. Clients need timeouts, bounded retries, circuit breakers, and proper **idempotency**. Unbounded retries can trigger a **retry storm** and overload surviving Pods.
 
-### Vai trò của Service và EndpointSlice
+### Role of Service and EndpointSlice
 
-Khi Pod không Ready hoặc bị kết thúc, trạng thái endpoint thay đổi. Service/proxy sử dụng dữ liệu endpoint để định tuyến lưu lượng theo datapath cụ thể. Kiểm tra:
+When a Pod becomes unready or terminates, endpoint conditions change. Services and proxies use endpoint data to route traffic along the specific datapath. Inspect:
 
 ~~~bash
 kubectl -n shop get svc checkout-api -o yaml
@@ -395,43 +395,43 @@ kubectl -n shop get pods -l app=checkout-api -o wide
 kubectl -n shop rollout status deployment/checkout-api
 ~~~
 
-Nếu DNS Service còn phân giải nhưng không còn endpoint Ready, lỗi client có thể là 503, refused hoặc timeout tùy ingress, proxy và CNI. Tìm bằng chứng từ **EndpointSlice** và observability trước khi kết luận lỗi DNS/network.
+If Service DNS resolves but no Ready endpoints exist, client errors may appear as 503, connection refused, or timeouts depending on ingress, proxies, and the CNI. Gather evidence from **EndpointSlices** and observability before blaming DNS or networking.
 
-## 8. Autoscaling và bài toán khôi phục khi thiếu zone
+## 8. Autoscaling and Recovery During Zone Loss
 
-**Horizontal Pod Autoscaler (HPA)** thay đổi replica count dựa trên metric phù hợp; **Cluster Autoscaler** hoặc cơ chế node autoscaler tương đương bổ sung node khi có Pod không thể schedule và có node group/cấu hình hỗ trợ.
+**Horizontal Pod Autoscaler (HPA)** adjusts replica counts based on metrics; **Cluster Autoscaler** or an equivalent node autoscaler adds nodes when Pods cannot be scheduled and node group configurations allow it.
 
-Tổ hợp này hữu ích nhưng không tự bảo đảm HA:
+This combination is helpful but does not automatically guarantee HA:
 
-| Thành phần | Giúp được gì | Không tự giải quyết được gì |
+| Component | What It Helps With | What It Cannot Solve Alone |
 | --- | --- | --- |
-| **HPA** | Tăng replica khi tải/metric vượt mục tiêu | Không bảo đảm node/zone còn đủ chỗ; không sửa dependency chết |
-| **Node autoscaler** | Bổ sung node để đặt Pod Pending trong các giới hạn node group | Không bảo đảm kịp RTO; có thể thiếu quota/IP/node group ở zone còn lại |
-| **Topology spread** | Hướng scheduler cân bằng Pod mới theo node/zone | Không chuyển Pod đang chạy để tái cân bằng ngay |
-| **Pod anti-affinity** | Tránh đặt replica cùng miền lỗi theo quy tắc chọn | Có thể khiến HPA tạo Pod Pending dù còn CPU ở node hiện hữu |
-| **PDB** | Hạn chế eviction tự nguyện qua API phù hợp | Không ngăn mất node/zone hoặc trực tiếp tăng replica |
-| **Readiness + Service** | Chỉ nhận lưu lượng khi Pod được đánh giá sẵn sàng | Không tự bảo đảm throughput hoặc phân tán dependency |
+| **HPA** | Increases replicas when load/metrics exceed target | Cannot guarantee node/zone space; cannot fix broken dependencies |
+| **Node autoscaler** | Adds nodes to place Pending Pods within node group limits | Cannot guarantee meeting RTO; surviving zones may lack quota/IPs/node groups |
+| **Topology spread** | Guides scheduler to balance new Pods across nodes/zones | Cannot immediately move running Pods to rebalance |
+| **Pod anti-affinity** | Prevents co-locating replicas in the same failure domain per selector | Can cause HPA-added Pods to go Pending despite spare CPU on existing nodes |
+| **PDB** | Limits voluntary evictions through compatible APIs | Cannot prevent node/zone loss or directly add replicas |
+| **Readiness + Service** | Directs traffic only to Pods evaluated as ready | Cannot guarantee throughput or dependency distribution |
 
-### Tình huống zone hỏng
+### Zone Outage Scenario
 
-Với sáu replica phân bố **2–2–2**:
+With six replicas distributed **2–2–2**:
 
-1. Zone B không hoạt động; hai Pod ở zone này không tiếp tục xử lý request.
-2. Service/Gateway cần loại các endpoint không thể phục vụ trong thời gian phù hợp; trong giai đoạn phát hiện có thể phát sinh timeout.
-3. Deployment quan sát Pod không khả dụng và thực hiện reconciliation theo cách controller có thể; **việc thay thế có thể phụ thuộc thời gian phát hiện/evict Pod ở node không liên lạc được**.
-4. Scheduler xét các node và zone còn đủ điều kiện. Nếu thiếu capacity hoặc spread constraint quá chặt, Pod mới **Pending**.
-5. Node autoscaler có thể bổ sung node ở zone còn lại nếu nhóm node, quota và topology hỗ trợ.
-6. Ngay cả khi tạo được hai Pod thay thế, cần thời gian pull image, khởi động, đạt Ready, nạp cache và cân bằng traffic.
+1. Zone B goes down; the two Pods in that zone stop processing requests.
+2. Services/Gateways must remove unreachable endpoints within an acceptable time; timeouts may occur during detection.
+3. The Deployment observes unavailable Pods and reconciles as the controller allows; **replacement may wait on detection/eviction timers for Pods on unreachable nodes**.
+4. The scheduler evaluates surviving eligible nodes and zones. If capacity is lacking or spread constraints are too strict, new Pods stay **Pending**.
+5. A node autoscaler can add nodes in surviving zones if node groups, quotas, and topology support it.
+6. Even once two replacement Pods are created, time is still needed for image pulls, startup, readiness, cache warming, and traffic balancing.
 
-Nếu SLO yêu cầu **không suy giảm rõ rệt** khi zone hỏng, phải dự phòng năng lực phục vụ ở **các zone còn lại trước sự cố**. Chỉ trông chờ HPA phản ứng sau khi mất zone thường không đủ.
+If the SLO requires **no noticeable degradation** during a zone outage, serving capacity must be pre-provisioned in **the remaining zones before an incident**. Relying solely on HPA reacting after zone loss is rarely enough.
 
-### Zone phục hồi không có nghĩa tự động phân bố lại ngay
+### Zone Recovery Does Not Immediately Rebalance Pods
 
-Sau khi zone B trở lại, Deployment không tự di chuyển các Pod đang chạy ở A/C chỉ để đạt lại 2–2–2. Xác minh phân bố thực tế và lập kế hoạch **rebalancing** qua rollout có kiểm soát hoặc cơ chế chuyên dụng được quản lý. Cẩn thận với ảnh hưởng của PDB, requests, maxSurge và chính sách scheduling khi tái cân bằng.
+After Zone B returns, the Deployment does not automatically move running Pods out of Zones A and C just to restore a 2–2–2 split. Verify actual placement and plan **rebalancing** via controlled rollouts or managed tooling. Watch out for interactions with PDBs, resource requests, maxSurge, and scheduling policies when rebalancing.
 
-## 9. Những điều kiện có thể làm chính sách phân tán thất bại
+## 9. Conditions That Cause Distribution Policies to Fail
 
-### 9.1. Node label và vùng không như kỳ vọng
+### 9.1. Unexpected Node Labels and Zones
 
 ~~~bash
 kubectl get nodes -L topology.kubernetes.io/zone,kubernetes.io/hostname
@@ -439,11 +439,11 @@ kubectl get nodes --show-labels
 kubectl get nodes -o wide
 ~~~
 
-So sánh node và nhãn với cấu trúc hạ tầng thực. Nếu một nhóm node thiếu **topology.kubernetes.io/zone**, nó có thể không tham gia phép tính spread như mong muốn. Node có thể chưa **Ready**, bị **cordon**, mang **taint NoSchedule** hoặc không đủ **allocatable**; phải kiểm tra cả những điều kiện đó.
+Cross-check nodes and labels against actual infrastructure layout. If a node group lacks **topology.kubernetes.io/zone**, it may not participate in spread calculations as intended. Nodes can also be **NotReady**, **cordoned**, carry a **NoSchedule taint**, or lack **allocatable** resources; check all of those conditions.
 
-### 9.2. Requests/limits và quota
+### 9.2. Requests/Limits and Quotas
 
-Scheduler chủ yếu xét **requests**, không chỉ CPU/memory đang dùng trong snapshot. Một Pod với request 2 CPU có thể Pending khi dashboard hiện CPU usage thấp, vì node không còn đủ **unallocated requested CPU** hoặc có ràng buộc khác.
+The scheduler primarily evaluates **requests**, not just instantaneous CPU/memory usage. A Pod requesting 2 CPU may sit Pending even when dashboards show low CPU utilization, because nodes have no remaining **unallocated requested CPU** or hit other constraints.
 
 ~~~bash
 kubectl -n shop describe pod PENDING_POD
@@ -452,34 +452,34 @@ kubectl -n shop get resourcequota,limitrange
 kubectl -n shop get events --sort-by=.lastTimestamp
 ~~~
 
-Sự kiện **FailedScheduling** có thể chỉ ra insufficient cpu/memory, không hợp topology spread, affinity mismatch, taint chưa toleration, giới hạn Pod IP, PVC hoặc quota. Một nguyên nhân thường gặp sau khi tăng replica là **hard anti-affinity yêu cầu node bổ sung**, trong khi node group không thể scale thêm.
+A **FailedScheduling** event can point to insufficient CPU/memory, unsatisfied topology spread, affinity mismatches, untolerated taints, Pod IP limits, PVCs, or quotas. A common failure after scaling up is **hard anti-affinity demanding an extra node** when the node group cannot scale further.
 
-### 9.3. Volume và scheduling của workload stateful
+### 9.3. Volumes and Stateful Workload Scheduling
 
-Các ví dụ trên tập trung vào stateless workload. Với Pod có **PersistentVolume (PV)**, điều kiện volume có thể khóa Pod vào một zone:
+The examples above focus on stateless workloads. For Pods using a **PersistentVolume (PV)**, volume topology can pin a Pod to a single zone:
 
-- Nhiều loại block volume cloud là **zonal**; PV có node affinity/topology ràng buộc zone.
-- PVC dùng chế độ **ReadWriteOnce** không đương nhiên cho phép nhiều Pod chạy trên nhiều node gắn cùng một volume.
-- **StorageClass volumeBindingMode: WaitForFirstConsumer** có thể giúp provision volume theo quyết định scheduling đầu tiên, nhưng không tự sao chép dữ liệu sang zone khác.
-- **StatefulSet** cung cấp identity và volume riêng cho replica; khả dụng và quorum của database/queue phải dựa trên cơ chế replication, failover và consistency của ứng dụng.
+- Many cloud block volumes are **zonal**; the PV has node affinity/topology tied to that zone.
+- A PVC using **ReadWriteOnce** does not inherently allow multiple Pods across multiple nodes to mount the same volume.
+- **StorageClass volumeBindingMode: WaitForFirstConsumer** helps provision volumes matching initial scheduling decisions, but it does not replicate data across zones.
+- **StatefulSets** provide stable identities and per-replica volumes; database/queue availability and quorum still rely on application-level replication, failover, and consistency mechanisms.
 
-Ba Pod database trên ba zone chưa đủ nếu dữ liệu chỉ tồn tại ở một volume trong một zone. Thiết kế HA cho storage phải tính **RPO/RTO, quorum, backup và thử failover**.
+Three database Pods across three zones are not enough if data resides on a single volume in one zone. Storage HA design must account for **RPO/RTO, quorum, backups, and tested failovers**.
 
-### 9.4. Ingress, DNS và dependency còn tập trung
+### 9.4. Centralized Ingress, DNS, and Dependencies
 
-Pod đã phân tán nhưng có thể vẫn phụ thuộc:
+Pods may be well distributed yet still rely on:
 
-- Một ingress/gateway chỉ chạy trên một node/zone.
-- Một NAT/egress gateway hoặc proxy tập trung vào zone đơn.
-- Một database primary hoặc external API endpoint không có dự phòng.
-- Một đường mạng giữa zone có latency hoặc chính sách NetworkPolicy hạn chế.
-- DNS/Service discovery gặp lỗi khi nhiều client cùng retry.
+- An ingress/gateway running in only one node or zone.
+- A NAT/egress gateway or proxy concentrated in a single zone.
+- A primary database or external API endpoint lacking redundancy.
+- Inter-zone network paths with high latency or restrictive NetworkPolicies.
+- DNS/Service discovery failures when many clients retry simultaneously.
 
-Do đó cần phân tích **đường đi end-to-end** của request và các phụ thuộc dùng chung. Nếu ứng dụng giao tiếp xuyên zone nhiều, xem xét **độ trễ, chi phí traffic và khả năng định tuyến khi mất zone**. Tối ưu ưu tiên cùng zone không được làm mất đường failover sang zone khỏe.
+Analyze the **end-to-end request path** and shared dependencies. If the application communicates heavily across zones, evaluate **latency, cross-zone traffic costs, and routing behavior during zone loss**. Same-zone locality optimizations must never break failover paths to healthy zones.
 
-## 10. Quy trình kiểm tra và xử lý sự cố phân bố replica
+## 10. Troubleshooting and Inspection Workflow for Replica Distribution
 
-### Kiểm tra đầu tiên: đang có bao nhiêu bản sao và chúng nằm ở đâu?
+### First Check: How Many Replicas Exist and Where Are They?
 
 ~~~bash
 kubectl -n shop get deployment checkout-api -o wide
@@ -490,17 +490,17 @@ kubectl -n shop get pdb
 kubectl -n shop get hpa
 ~~~
 
-Dùng cột **NODE** từ lệnh get Pods ghép với nhãn **ZONE** của node để tạo bảng phân bố thật:
+Combine the **NODE** column from `get pods` with each node's **ZONE** label to build the true placement table:
 
-| Zone | Node | Số Pod Ready | Số Pod chưa Ready | Tài nguyên còn có thể cấp |
-| --- | --- | --- | --- | --- |
+| Zone | Nodes | Ready Pods | Non-Ready Pods | Remaining Allocatable Resources |
+| --- | --- | ---: | ---: | --- |
 | zone-a | node-a1, node-a2 | 2 | 0 | CPU/memory/IP |
 | zone-b | node-b1, node-b2 | 2 | 0 | CPU/memory/IP |
 | zone-c | node-c1, node-c2 | 2 | 0 | CPU/memory/IP |
 
-Đây là **bảng mục tiêu minh họa**, không phải kết quả tự động từ các lệnh trên. Cần ghi thêm số Pod theo từng node nếu yêu cầu chống lỗi node, vì hai Pod trong cùng zone vẫn có thể cùng một node.
+This is an **illustrative target table**, not automatic output from the commands above. Also track Pods per node if node-level fault tolerance is required, since two Pods in the same zone could still share one node.
 
-### Khi Pod Pending hoặc rollout đứng yên
+### When Pods Are Pending or Rollouts Stall
 
 ~~~bash
 kubectl -n shop describe deployment checkout-api
@@ -510,43 +510,43 @@ kubectl -n shop get events --sort-by=.lastTimestamp
 kubectl -n shop get pdb checkout-api -o yaml
 ~~~
 
-**Đọc sự kiện rồi mới hành động.** Các nguyên nhân khả dĩ:
+**Read events before acting.** Possible causes:
 
-| Dấu hiệu | Giả thuyết cần kiểm chứng | Hướng xử lý |
+| Signal | Hypothesis to Verify | Remediation |
 | --- | --- | --- |
-| FailedScheduling vì topology spread | Không còn node/zone hợp lệ để thỏa maxSkew | Kiểm tra zone labels, eligible nodes, capacity; cân nhắc soft/hard theo mục tiêu |
-| Pod anti-affinity conflict | Đã có một Pod khớp selector ở các node ứng viên | Bổ sung node hoặc nới ràng buộc có kiểm soát |
-| Insufficient cpu/memory | Requests vượt tài nguyên schedulable | Điều chỉnh capacity/node pool hoặc sizing tài nguyên |
-| Taint chưa toleration | Node còn chỗ nhưng Pod không được phép đặt | Kiểm tra nhóm node, toleration và mục đích cô lập |
-| PVC node affinity conflict | Volume gắn hoặc được tạo tại zone khác | Phân tích PV/PVC, StorageClass và khả năng di chuyển dữ liệu |
-| Rollout có Pod mới không Ready | Startup, readiness, dependency, image pull hoặc app lỗi | Kiểm tra Pod status, logs, events và probe; không chỉ tăng replicas |
-| Drain bị PDB chặn | Không đủ Pod khỏe để cho phép eviction | Chờ phục hồi hoặc tăng capacity; không xóa force nếu chưa đánh giá tác động |
+| FailedScheduling due to topology spread | No valid node/zone can satisfy maxSkew | Inspect zone labels, eligible nodes, capacity; consider soft vs. hard constraints per goals |
+| Pod anti-affinity conflict | Candidate nodes already host a matching Pod | Add nodes or relax constraints in a controlled manner |
+| Insufficient cpu/memory | Requests exceed schedulable resources | Adjust node pool capacity or right-size resource requests |
+| Untolerated taint | Nodes have capacity, but Pods are not permitted | Check node pools, tolerations, and isolation intent |
+| PVC node affinity conflict | Volume is attached or bound in another zone | Analyze PV/PVC, StorageClass, and data migration options |
+| Rollout has non-Ready new Pods | Startup, readiness, dependency, image pull, or app bug | Inspect Pod status, logs, events, and probes; do not just add replicas |
+| Drain blocked by PDB | Insufficient healthy Pods to permit eviction | Wait for recovery or increase capacity; do not force-delete without impact analysis |
 
-### Khi mất một node hoặc một zone
+### When a Node or Zone Fails
 
-1. Xác nhận **ảnh hưởng dịch vụ** qua error rate, p95/p99 latency, throughput, synthetic probe và mức giao dịch thành công.
-2. Xác nhận **Node Ready/NotReady**, Pod Ready và số endpoint mà Service đang phục vụ.
-3. Kiểm tra **mất bao nhiêu replica trên mỗi failure domain** và tải hiện tại của zone còn lại.
-4. Phân biệt **thiếu capacity**, **constraint không thỏa**, **thời gian node eviction**, **readiness không đạt** và **dependency bị mất**.
-5. Chọn cách giảm tác động đã được phê duyệt: tăng capacity vùng còn lại, điều chỉnh chính sách scheduling có mục tiêu, khôi phục dependency hoặc rollback thay đổi gây lỗi.
-6. Quan sát đến khi SLI hồi phục ổn định; sau khi zone trở lại, lên kế hoạch tái cân bằng nếu phân bố vẫn lệch.
+1. Confirm **service impact** via error rate, p95/p99 latency, throughput, synthetic probes, and transaction completion rates.
+2. Verify **Node Ready/NotReady**, Ready Pods, and active Service endpoints.
+3. Determine **how many replicas were lost per failure domain** and current load on surviving zones.
+4. Distinguish between **capacity shortfall**, **unsatisfied constraints**, **node eviction timers**, **failing readiness**, and **lost dependencies**.
+5. Apply approved mitigations: add capacity in surviving zones, targeted scheduling policy adjustments, dependency recovery, or rolling back faulty changes.
+6. Monitor until SLIs stabilize; once the zone recovers, plan rebalancing if placement remains skewed.
 
-**Không nên** xóa force hàng loạt các Pod đang nằm trên node không liên lạc được nếu chưa hiểu rủi ro split-brain và đặc điểm workload stateful. Với các ứng dụng ghi dữ liệu, hai process có thể cùng nghĩ mình đang giữ quyền sở hữu nếu hệ thống fencing/quorum không chính xác.
+**Do not** mass force-delete Pods on unreachable nodes before understanding split-brain risks and stateful workload behavior. For data-writing applications, two processes could simultaneously believe they hold ownership if fencing or quorum is improperly handled.
 
-## 11. Thực hành trên cluster lab: phân bố và gián đoạn có kiểm soát
+## 11. Lab Practice: Controlled Distribution and Disruption
 
-**Điều kiện:** namespace dành riêng cho lab, có quyền tạo Deployment, Service và PDB; cluster có **ít nhất ba node đủ điều kiện** nếu muốn kiểm tra anti-affinity cứng. Nếu muốn xem đa zone thật, cluster phải có node nằm trong **ít nhất hai hoặc ba zone vật lý khác nhau** với nhãn đáng tin cậy. Không gắn nhãn zone giả để coi như đã thử được khả năng chịu lỗi zone.
+**Prerequisites:** a dedicated lab namespace with permissions to create Deployments, Services, and PDBs; a cluster with **at least three eligible nodes** to test hard anti-affinity. To observe true multi-zone behavior, the cluster must have nodes across **at least two or three physical zones** with reliable labels. Do not fake zone labels and treat that as testing zone fault tolerance.
 
-### Phần A — Khởi tạo Deployment và PDB
+### Part A — Initialize Deployment and PDB
 
-Tạo namespace riêng:
+Create an isolated namespace:
 
 ~~~bash
 kubectl create namespace ha-lab
 kubectl get nodes -L topology.kubernetes.io/zone,kubernetes.io/hostname
 ~~~
 
-Lưu manifest dưới tên **ha-web.yml** trên máy thực hành:
+Save the manifest as **ha-web.yml** on your practice machine:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -624,15 +624,15 @@ spec:
       app: ha-web
 ~~~
 
-**Mục đích thiết kế lab:**
+**Lab design rationale:**
 
-- Anti-affinity cứng đảm bảo không đặt hai Pod **ha-web** lên cùng hostname/node trong điều kiện scheduler thông thường.
-- Topology spread dạng **ScheduleAnyway** ưu tiên phân tán theo zone nhưng không làm Pod Pending chỉ vì chưa cân bằng zone.
-- **maxSurge: 1** có thể khiến rollout bản mới kẹt khi chỉ có đúng ba node và anti-affinity cứng. Đây là cơ hội học về mâu thuẫn giữa khả năng rollout và ràng buộc node.
-- **PDB minAvailable: 2** bảo vệ các eviction tự nguyện qua API phù hợp; PDB không bảo vệ thao tác delete Pod trực tiếp.
-- Image **nginx:stable-alpine** dành cho lab; production cần pin version/digest đã kiểm thử. Cluster cần pull được image; nếu bị chặn, thay bằng image nội bộ tương đương.
+- Hard anti-affinity ensures two **ha-web** Pods are not scheduled onto the same hostname/node under normal scheduler behavior.
+- **ScheduleAnyway** topology spread prefers zone distribution without leaving Pods Pending solely due to zone imbalance.
+- **maxSurge: 1** can stall a new rollout when exactly three nodes exist under hard anti-affinity. This illustrates the trade-off between rollout flexibility and node constraints.
+- **PDB minAvailable: 2** protects voluntary evictions via compatible APIs; it does not block direct Pod deletion.
+- Image **nginx:stable-alpine** is for lab use; production requires pinned, tested versions/digests. The cluster must be able to pull the image; if blocked, substitute an equivalent internal image.
 
-Áp dụng và quan sát:
+Apply and observe:
 
 ~~~bash
 kubectl apply -f ha-web.yml
@@ -642,18 +642,18 @@ kubectl -n ha-lab get deployment,svc,pdb
 kubectl get nodes -L topology.kubernetes.io/zone
 ~~~
 
-Nếu ba Pod không Ready hoặc Pending, đọc events và kiểm tra xem cluster thực sự có ít nhất ba node phù hợp. Không nới constraint trước khi ghi được nguyên nhân.
+If three Pods do not become Ready or stay Pending, read events and verify whether the cluster actually has at least three eligible nodes. Do not relax constraints before recording the cause.
 
-### Phần B — Xác minh phân bố và khả dụng
+### Part B — Verify Distribution and Availability
 
-Lập bảng **Pod → node → zone** từ hai lệnh get. Cần trả lời:
+Build a **Pod → node → zone** mapping table from the two `get` commands. Answer:
 
-1. Ba Pod có nằm trên ba node khác nhau không?
-2. Nếu có ba zone, Pod có phân bố một Pod/zone không? Nếu không, zone label/capacity và ưu tiên mềm giải thích thế nào?
-3. Nếu mất một Pod, hai Pod còn lại có đủ năng lực phục vụ lượng request dự kiến không? Đừng dựa vào mỗi trạng thái Ready.
-4. PDB hiển thị **disruptionsAllowed** bao nhiêu khi tất cả Pod đều khỏe?
+1. Are the three Pods running on three distinct nodes?
+2. If three zones exist, are Pods placed one per zone? If not, how do zone labels, capacity, and soft preference explain it?
+3. If one Pod is lost, do the remaining two Pods have enough capacity for expected traffic? Do not rely on Ready status alone.
+4. What **disruptionsAllowed** value does the PDB report when all Pods are healthy?
 
-Để mô phỏng **Pod crash** trong namespace lab, có thể xóa **một Pod được Deployment quản lý**:
+To simulate a **Pod crash** in the lab namespace, delete **one Deployment-managed Pod**:
 
 ~~~bash
 kubectl -n ha-lab get pods -l app=ha-web
@@ -661,11 +661,11 @@ kubectl -n ha-lab delete pod HA_WEB_POD_NAME
 kubectl -n ha-lab get pods -o wide -w
 ~~~
 
-Thay **HA_WEB_POD_NAME** bằng tên một Pod thật. Chỉ thực hiện trong **ha-lab** do bạn quản lý. Đây là **xóa Pod trực tiếp**, không phải mô phỏng đầy đủ lỗi node/zone và **không bị PDB ngăn theo cùng cách Eviction API**. Kỳ vọng ReplicaSet tạo lại Pod trên một node hợp lệ; việc replica mới có Ready ngay hay không phụ thuộc capacity, image, probes và anti-affinity.
+Replace **HA_WEB_POD_NAME** with an actual Pod name. Run this only inside **ha-lab** under your control. This is a **direct Pod deletion**, not a full node/zone failure simulation, and **is not blocked by the PDB the way the Eviction API is**. Expect the ReplicaSet to recreate the Pod on an eligible node; whether the replacement becomes Ready immediately depends on capacity, image availability, probes, and anti-affinity.
 
-### Phần C — Kiểm tra tình huống scale-up vượt capacity
+### Part C — Test Scaling Beyond Capacity
 
-Chỉ trong cluster lab, thử tăng lên **4 replica** nếu có đúng ba node phù hợp:
+Only in the lab cluster, try scaling to **4 replicas** if there are exactly three eligible nodes:
 
 ~~~bash
 kubectl -n ha-lab scale deployment/ha-web --replicas=4
@@ -673,9 +673,9 @@ kubectl -n ha-lab get pods -o wide
 kubectl -n ha-lab get events --sort-by=.lastTimestamp
 ~~~
 
-**Kỳ vọng khi chỉ có ba node eligible:** Pod thứ tư có thể Pending vì anti-affinity cứng; đây là hành vi bảo vệ ràng buộc node, không nhất thiết là lỗi scheduler. Nếu có node thứ tư phù hợp hoặc autoscaler tạo node mới, Pod có thể được đặt bình thường.
+**Expectation with only three eligible nodes:** the fourth Pod may stay Pending due to hard anti-affinity; this is protective constraint enforcement, not a scheduler bug. If a fourth eligible node exists or an autoscaler adds one, the Pod can schedule normally.
 
-Khôi phục số replica mong muốn:
+Restore the desired replica count:
 
 ~~~bash
 kubectl -n ha-lab scale deployment/ha-web --replicas=3
@@ -683,75 +683,75 @@ kubectl -n ha-lab rollout status deployment/ha-web
 kubectl -n ha-lab get pods -o wide
 ~~~
 
-**Không dùng kubectl drain hoặc cordon node đang phục vụ các workload khác** chỉ để làm lab. Muốn diễn tập mất node/zone thật, dùng cluster staging chuyên dụng, phương án hoàn nguyên rõ ràng và phối hợp với đội hạ tầng. Việc tăng/sửa số replica trong lab không chứng minh cluster đã chịu được mất zone.
+**Do not run `kubectl drain` or `cordon` on nodes serving other workloads** just for a lab exercise. To rehearse real node/zone outages, use a dedicated staging cluster with a clear rollback plan in coordination with the infrastructure team. Scaling replicas in a lab does not prove the cluster can survive zone loss.
 
-### Phần D — Báo cáo kết quả
+### Part D — Report Results
 
-| Phép thử | Bằng chứng cần nộp | Kết luận được phép rút ra |
+| Test | Required Evidence | Valid Conclusions |
 | --- | --- | --- |
-| Ba replica Ready | Deployment, Pod status | Controller duy trì số Pod; chưa chứng minh chịu được mất zone |
-| Pod → node → zone | Pod placement và node labels | Mức phân tán theo failure domain |
-| PDB minAvailable=2 | PDB status và disruptionsAllowed | Ngân sách eviction tự nguyện tại thời điểm quan sát |
-| Xóa một Pod lab | Pod cũ kết thúc, Pod mới tạo và Ready | Khả năng reconciliation, không tương đương mất node |
-| Tăng lên bốn replica | Pod placement hoặc FailedScheduling | Ảnh hưởng của anti-affinity và capacity |
-| Khôi phục ba replica | Deployment Ready, không còn Pod Pending ngoài dự kiến | Trở về trạng thái mong muốn |
+| Three Ready replicas | Deployment, Pod status | Controller maintains Pod count; does not prove zone-loss tolerance |
+| Pod → node → zone | Pod placement and node labels | Degree of spread across failure domains |
+| PDB minAvailable=2 | PDB status and disruptionsAllowed | Voluntary eviction budget at the time of observation |
+| Delete one lab Pod | Old Pod terminates, new Pod created and Ready | Reconciliation works; not equivalent to node failure |
+| Scale to four replicas | Pod placement or FailedScheduling | Impact of anti-affinity and capacity |
+| Restore three replicas | Deployment Ready, no unexpected Pending Pods | Return to desired state |
 
-Dọn dẹp **chỉ khi namespace ha-lab được tạo riêng cho bài thực hành và không có tài nguyên khác cần giữ**:
+Clean up **only if the `ha-lab` namespace was created solely for this exercise and holds no other resources to retain**:
 
 ~~~bash
 kubectl delete namespace ha-lab
 ~~~
 
-## 12. Case study: rollout thành công nhưng mất zone vẫn gián đoạn
+## 12. Case Study: Rollout Succeeds, Yet Zone Loss Causes Disruption
 
-Một nhóm triển khai **checkout-api** có **6 replica**, HPA tối đa 12, chia đều mỗi zone 2 Pod. Đội vận hành coi đây là cấu hình chịu lỗi zone. Sau sự cố zone B, người dùng bắt đầu thấy HTTP 503 và p99 tăng mạnh trong vài phút.
+A team deploys **checkout-api** with **6 replicas**, HPA max 12, evenly split at 2 Pods per zone. Operations considers this zone-fault-tolerant. After Zone B fails, users experience HTTP 503 errors and sharp p99 latency spikes for several minutes.
 
-**Quan sát:**
+**Observations:**
 
-- Deployment còn 4 Pod Ready ở zone A/C, nhưng đây chỉ đủ xử lý khoảng 2/3 tải cao điểm.
-- Ingress tiếp tục chuyển lưu lượng tới các endpoint khỏe sau khoảng trễ cập nhật; một số request trong giai đoạn chuyển tiếp bị timeout.
-- HPA yêu cầu thêm Pod, nhưng node ở A/C gần hết **allocatable CPU**; Pod mới Pending.
-- Node autoscaler cần thêm thời gian bổ sung node, và Pod mới phải pull image, khởi động, warm-up.
-- Database replica đọc đang đặt ở zone B, làm tăng độ trễ dependency cho các Pod còn lại.
+- The Deployment retains 4 Ready Pods in Zones A and C, but that only handles about 2/3 of peak load.
+- Ingress shifts traffic to healthy endpoints after update propagation delays; some in-flight requests time out during the transition.
+- HPA requests additional Pods, but nodes in Zones A and C are nearly out of **allocatable CPU**; new Pods stay Pending.
+- The node autoscaler takes extra time to provision nodes, and new Pods must pull images, start up, and warm up.
+- A read-replica database was located in Zone B, increasing dependency latency for the remaining Pods.
 
-**Cách phân tích và cải tiến:**
+**Analysis and Remediation:**
 
-1. Đọc SLI của checkout và timeline để tính tác động thực, không chỉ thời gian Pod NotReady.
-2. Tính lại capacity theo mô hình **N−1 zone**: 6 Pod tổng không đủ nếu tải đỉnh cần 6 Pod sau mất zone.
-3. Tăng dự phòng **sẵn sàng phục vụ** hoặc giảm nhu cầu xử lý mỗi request, đồng thời xác nhận giới hạn node/IP/quota ở A/C.
-4. Kiểm tra topology spread, readiness, thời gian endpoint failover và hành vi retry của client.
-5. Thiết kế lại HA cho database, bảo đảm sau mất zone còn quorum/replica dữ liệu và đường truy cập cần thiết.
-6. Diễn tập lại trong môi trường riêng với tải đại diện, đo **thời gian hồi phục** và xác nhận SLO.
+1. Read checkout SLIs and the timeline to quantify real impact, not just Pod NotReady duration.
+2. Recalculate capacity using the **N−1 zone** model: 6 total Pods are insufficient if peak traffic requires 6 surviving Pods after zone loss.
+3. Add **ready-to-serve headroom** or reduce per-request resource cost, and verify node/IP/quota limits in Zones A and C.
+4. Review topology spread, readiness, endpoint failover timing, and client retry behavior.
+5. Redesign database HA to ensure surviving zones retain quorum/data replicas and accessible network paths.
+6. Re-rehearse in an isolated environment under representative load, measuring **recovery time** and verifying SLO compliance.
 
-Bài học: **số replica và phân bố chỉ giải quyết một phần của availability**. Mục tiêu cuối cùng là người dùng vẫn hoàn tất tác vụ ở ngưỡng chất lượng chấp nhận được khi một miền lỗi biến mất.
+Lesson: **replica count and placement address only part of availability**. The ultimate goal is for users to complete workflows at acceptable quality even when an entire failure domain disappears.
 
-## 13. Sai lầm thường gặp và checklist nghiệm thu
+## 13. Common Mistakes and Acceptance Checklist
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tăng replicas nhưng không xem Pod nằm ở đâu | Tất cả Pod có thể cùng node hoặc zone | Kiểm tra placement thật và cấu hình topology |
-| Tin rằng maxSkew luôn bảo đảm số zone tối thiểu | Scheduler có thể chỉ thấy ít eligible domains | Xác định labels, capacity, điều kiện và yêu cầu minDomains khi phù hợp |
-| Dùng anti-affinity cứng theo zone cho nhiều Pod/zone | Pod Pending dù cluster còn chỗ | Dùng topology spread khi cần cân bằng số lượng |
-| Bỏ qua tài nguyên của maxSurge | Rollout không tạo được Pod mới | Dự phòng capacity cho rolling update và anti-affinity |
-| Xem PDB như biện pháp chống mất node đột ngột | Vẫn mất Pod khi node/zone chết | Thiết kế replica, phân tán và capacity cho involuntary disruption |
-| Đặt PDB quá chặt | Drain/autoscaler bị kẹt | Tính disruptionsAllowed và khả năng tạo replacement |
-| Giữ đủ Pod Ready nhưng không đủ throughput | Latency/5xx tăng khi mất zone | Load test và tính capacity N−1 dựa trên SLO |
-| Chỉ dựa vào HPA sau khi zone mất | Thời gian scale-up có thể vượt RTO | Dự phòng sẵn, kiểm tra node autoscaler và warm-up |
-| Giả định zone trở lại sẽ tự tái cân bằng | Pod vẫn lệch ở zone còn hoạt động | Kiểm tra placement, tái cân bằng có kế hoạch |
-| Phân tán Pod nhưng DB/ingress một điểm lỗi | Dịch vụ vẫn mất khả dụng | Phân tích các phụ thuộc và failover end-to-end |
-| Probe thiếu chính xác, shutdown không graceful | Request thất bại trong rollout hoặc eviction | Cấu hình probe, readiness, termination và client retry phù hợp |
-| Kiểm thử bằng xóa một Pod rồi tuyên bố HA toàn zone | Không tái hiện mất node/network/zone | Diễn tập trong cluster riêng với kịch bản hạ tầng thực tế |
+| Increasing replicas without checking Pod placement | All Pods may land on the same node or zone | Verify real placement and configure topology rules |
+| Assuming maxSkew always guarantees a minimum zone count | Scheduler may see fewer eligible domains | Verify labels, capacity, conditions, and use minDomains when appropriate |
+| Using hard zone anti-affinity with multiple Pods per zone | Pods stay Pending despite cluster headroom | Use topology spread when balancing counts |
+| Ignoring maxSurge resource needs | Rollouts fail to schedule new Pods | Reserve capacity for rolling updates and anti-affinity |
+| Treating PDB as protection against sudden node loss | Pods still drop when nodes/zones fail | Design replicas, distribution, and capacity for involuntary disruptions |
+| Setting an overly strict PDB | Drains and autoscalers get stuck | Calculate disruptionsAllowed and replacement schedulability |
+| Maintaining Ready Pod count without sufficient throughput | Latency and 5xx spike when a zone fails | Load test and size N−1 capacity against SLOs |
+| Relying solely on HPA after zone loss | Scale-up time may exceed RTO | Pre-provision headroom; verify node autoscaler and warm-up times |
+| Assuming zone return automatically rebalances Pods | Pods remain skewed in surviving zones | Inspect placement and run planned rebalancing |
+| Distributing Pods while DB/ingress remains a single point of failure | Service still loses availability | Analyze dependencies and end-to-end failover |
+| Inaccurate probes or non-graceful shutdown | Requests fail during rollouts or evictions | Configure probes, readiness, termination, and proper client retries |
+| Testing by deleting one Pod and claiming full zone HA | Fails to reproduce node/network/zone loss | Rehearse realistic infrastructure scenarios in an isolated cluster |
 
-**Checklist trước khi đưa workload vào production:**
+**Pre-production readiness checklist:**
 
-- **SLO và miền lỗi:** biết rõ cần chịu mất một Pod, node hay zone; có con số RTO/SLO và tải đỉnh.
-- **Replica và capacity:** số Pod còn lại khi mất miền lớn nhất vẫn đủ throughput; có dự phòng để rollout, scale và warm-up.
-- **Topology:** node có nhãn zone/hostname tin cậy; scheduler rải Pod theo đúng constraints; không có Pending bất ngờ.
-- **Disruption control:** PDB được định nghĩa theo nhu cầu bảo trì, rollout có maxSurge/maxUnavailable hợp lý và drain đã có quy trình.
-- **Traffic:** readiness, Service/EndpointSlice, ingress/gateway, graceful shutdown và retry được thử với lỗi thật.
-- **Dependency:** DNS, storage, database, queue, egress và network path không phá vỡ mục tiêu chịu lỗi.
-- **Observability:** dashboard hiển thị SLI, replica theo node/zone, Pending, rollout, HPA, node capacity, sự kiện và alerts có runbook.
-- **Diễn tập:** có kết quả kiểm chứng khi Pod mất, rollout, node không khả dụng và kịch bản zone outage trên môi trường phù hợp.
-- **Vận hành an toàn:** manifest được quản lý theo trạng thái mong muốn, thay đổi có review/rollback, và trách nhiệm từng nhóm rõ ràng.
+- **SLO and failure domains:** know whether you must survive Pod, node, or zone loss; define RTO/SLO targets and peak load.
+- **Replicas and capacity:** surviving Pods after losing the largest domain handle throughput; headroom exists for rollouts, scaling, and warm-up.
+- **Topology:** nodes carry trustworthy zone/hostname labels; scheduler spreads Pods per constraints; no unexpected Pending Pods.
+- **Disruption control:** PDBs match maintenance needs, rollouts use sensible maxSurge/maxUnavailable, and drain procedures are documented.
+- **Traffic:** readiness, Service/EndpointSlices, ingress/gateway, graceful shutdown, and retries are tested against real faults.
+- **Dependencies:** DNS, storage, databases, queues, egress, and network paths do not undermine fault-tolerance goals.
+- **Observability:** dashboards show SLIs, replicas by node/zone, Pending Pods, rollouts, HPA, node capacity, events, and alerts linked to runbooks.
+- **Rehearsals:** verified evidence exists for Pod loss, rollouts, node unavailability, and zone-outage scenarios in appropriate environments.
+- **Safe operations:** manifests are managed declaratively as desired state, changes undergo review/rollback planning, and team ownership is clear.
 
-Bố trí nhiều bản sao trong Kubernetes là **điều kiện cần để tăng khả dụng, nhưng cần kiểm chứng ở đúng miền lỗi**. Khi phối hợp phân bố node/zone, năng lực chịu tải sau mất miền, readiness, PDB, rollout và dependency HA, đội vận hành có thể giảm phạm vi gián đoạn và khôi phục workload một cách có kiểm soát.
+Distributing multiple replicas in Kubernetes is a **necessary foundation for availability, but it must be validated at the right failure domain**. By combining node/zone spread, post-failure load capacity, readiness, PDBs, rollout strategies, and dependency HA, operations teams minimize disruption blast radius and recover workloads safely.

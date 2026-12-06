@@ -1,14 +1,14 @@
-# Bù trừ và khôi phục nghiệp vụ khi không có giao dịch chung giữa các hệ thống
+# Compensation and Business Recovery Without a Shared Cross-System Transaction
 
-Một khách hàng đặt hàng trực tuyến. **Order Service** ghi nhận đơn, **Inventory Service** giữ hàng, **Payment Service** gọi cổng thanh toán và **Shipping Service** tạo vận đơn. Nếu tất cả diễn ra trong một database và một transaction, hệ thống có thể commit hoặc rollback các thay đổi theo ranh giới giao dịch đó. Nhưng ở đây, mỗi hệ thống có database, quyền sở hữu và thời điểm phản hồi riêng. Khi Payment Service đã thu tiền còn Shipping Service lỗi, không có một lệnh **ROLLBACK** duy nhất làm mọi hệ thống trở về đúng trạng thái ban đầu.
+A customer places an online order. **Order Service** records the order, **Inventory Service** reserves stock, **Payment Service** calls the payment gateway, and **Shipping Service** creates a shipment. If all of this happened inside a single database and a single transaction, the system could commit or roll back changes along that transaction boundary. Here, however, each system owns its own database, boundaries, and response timing. When Payment Service has already captured funds and Shipping Service fails, there is no single **ROLLBACK** statement that restores every system cleanly to its prior state.
 
-Trong chương **Thiết kế API tại ranh giới nhiều hệ thống**, thuộc module **INTEGRATION_API_FUNDAMENTALS**, API được xem là **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, HTTP, định dạng dữ liệu tới bảo mật, lỗi, độ tin cậy và hiệu năng. Bài học này tập trung vào câu hỏi thiết kế: **Nếu một quy trình nghiệp vụ đi qua nhiều dịch vụ, phần trước đã thành công nhưng phần sau thất bại hoặc không rõ kết quả, làm thế nào để bù trừ, tiếp tục, đối soát và phục hồi an toàn?**
+In the **Designing APIs at Multi-System Boundaries** chapter of module **INTEGRATION_API_FUNDAMENTALS**, APIs are treated as **communication contracts between systems**, spanning request–response, HTTP, and data formats through security, errors, reliability, and performance. This lesson focuses on a central design question: **When a business workflow spans multiple services and earlier steps succeeded while a later step failed or returned an unknown outcome, how do you compensate, continue, reconcile, and recover safely?**
 
-Mục tiêu không phải gắn một thư viện Saga vào hệ thống rồi coi mọi lỗi đã biến mất. Người thiết kế cần xác định **bất biến nghiệp vụ**, **điểm commit cục bộ**, **hành động nào có thể đảo ngược**, **hành động bù trừ có thể thất bại**, **điều kiện retry**, **bằng chứng hoàn tất** và **trạng thái mà client phải nhìn thấy**.
+The goal is not dropping in a Saga library and assuming all failures vanish. Designers must define **business invariants**, **local commit points**, **reversible vs. non-reversible actions**, **compensations that themselves can fail**, **retry conditions**, **proof of completion**, and **the states clients must observe**.
 
-## 1. Vì sao không có giao dịch chung là một bài toán nghiệp vụ?
+## 1. Why Is the Lack of a Shared Transaction a Business Problem?
 
-Hãy xét một quy trình checkout:
+Consider a checkout workflow:
 
 ~~~mermaid
 flowchart LR
@@ -22,109 +22,109 @@ flowchart LR
     S --> SD[(Shipping DB / Carrier)]
 ~~~
 
-Giả sử:
+Suppose:
 
-1. Order Service tạo đơn **ord_901** ở trạng thái **pending** trong Order DB.
-2. Inventory Service giữ hai sản phẩm **sku_101**, tạo reservation **res_901**.
-3. Payment Service xác nhận khoản thanh toán **pay_901**.
-4. Shipping Service tạo vận đơn; bước này thất bại.
+1. Order Service creates order **ord_901** in **pending** state in Order DB.
+2. Inventory Service holds two units of **sku_101**, creating reservation **res_901**.
+3. Payment Service confirms payment **pay_901**.
+4. Shipping Service attempts to create a shipment; this step fails.
 
-Hai hệ thống đầu đã có những tác động bền vững. Một HTTP **500** ở bước tạo vận đơn **không xóa reservation** và **không hoàn lại tiền**. Trả ngay **“Đơn hàng thất bại”** cho client mà không xử lý phần đã xảy ra có thể khiến khách hàng bị thu tiền nhưng không có đơn hoàn tất; thậm chí retry bừa có thể tạo vận đơn hoặc khoản thu trùng.
+The first two systems now hold durable side effects. An HTTP **500** at shipment creation **does not delete the reservation** and **does not refund the money**. Returning **"Order failed"** directly to the client without resolving prior steps leaves the customer charged for an incomplete order; blind retries can create duplicate shipments or double charges.
 
-### 1.1. Phân biệt các phạm vi giao dịch
+### 1.1. Distinguish Transaction Scopes
 
-| Phạm vi | Cơ chế có thể có | Điều cơ chế **không** tự bảo đảm |
+| Scope | Available Mechanisms | What the Mechanism Does **Not** Automatically Guarantee |
 | --- | --- | --- |
-| **Một transaction trong Order DB** | ACID commit/rollback của các bản ghi thuộc cùng database transaction | Không rollback được Payment Provider |
-| **Một transaction trong Inventory DB** | Cập nhật số lượng/reservation nguyên tử cục bộ | Không tự xác nhận đơn trong Order DB |
-| **HTTP call từ Order sang Payment** | Request, timeout, HTTP response, idempotency theo contract | Không có commit nguyên tử chung với DB của caller |
-| **Thông điệp qua broker** | Producer publish và consumer xử lý theo delivery semantics | Không tự đồng bộ commit tất cả database của producer/consumer |
-| **Workflow đa hệ thống** | Chuỗi local transaction, lệnh bù trừ, trạng thái điều phối, đối soát | Không có tính nguyên tử toàn cục trừ khi có giao thức và hạ tầng chuyên biệt bảo đảm |
+| **Single transaction in Order DB** | ACID commit/rollback of records within that database transaction | Cannot roll back an external Payment Provider |
+| **Single transaction in Inventory DB** | Atomic local updates to quantities/reservations | Does not automatically confirm the order in Order DB |
+| **HTTP call from Order to Payment** | Request, timeout, HTTP response, idempotency per contract | No shared atomic commit with the caller's DB |
+| **Messages over a broker** | Producer publish and consumer delivery semantics | Does not atomically commit producer and consumer DBs together |
+| **Multi-system workflow** | Sequence of local transactions, compensating commands, orchestration state, reconciliation | No global atomicity unless specialized distributed protocols and infrastructure guarantee it |
 
-**Transaction cục bộ thành công** và **workflow nghiệp vụ thành công** là hai mệnh đề khác nhau. Tương tự, một bước HTTP trả **200/201/202** chỉ xác nhận điều được quy định ở bước đó; nó không có nghĩa tất cả bước còn lại đã thành công.
+**Local transaction success** and **business workflow success** are two distinct propositions. Likewise, an HTTP **200/201/202** at one step confirms only what that step's contract defines; it says nothing about the remaining steps.
 
-### 1.2. Từ ACID sang bất biến và tính nhất quán cuối cùng
+### 1.2. From ACID to Invariants and Eventual Consistency
 
-Không có transaction chung không đồng nghĩa chấp nhận dữ liệu tùy tiện. Hệ thống vẫn cần các **bất biến** quan trọng:
+Having no shared transaction does not mean accepting arbitrary data states. Systems still uphold critical **invariants**:
 
-- Một đơn có hiệu lực không được **thu tiền quá số tiền đã được chấp thuận**.
-- Một reservation không được vượt quá số lượng còn có thể bán theo chính sách tồn kho.
-- Với cùng ý định thanh toán, retry không được tạo **hai khoản thu thực tế**.
-- Đơn không được báo **completed** nếu điều kiện giao hàng/thanh toán bắt buộc chưa được xác minh.
-- Mọi khoản tiền đã thu nhưng đơn không thể thực hiện phải được **hoàn, đối soát hoặc chuyển quy trình xử lý ngoại lệ** theo nghiệp vụ.
-- Không được điều chỉnh dữ liệu của tenant hoặc khách hàng khác trong khi bù trừ.
+- A valid order must never **collect more money than authorized**.
+- A reservation must never exceed sellable stock under inventory policy.
+- Retrying the same payment intent must never produce **two real charges**.
+- An order must never report **completed** unless mandatory delivery/payment preconditions are verified.
+- Any captured funds for an unfulfillable order must be **refunded, reconciled, or routed to exception handling** per business rules.
+- Compensating actions must never mutate another tenant's or customer's data.
 
-Các bất biến này có thể được bảo vệ bằng **local transaction**, unique constraint, idempotency, state machine, reservation, đối soát và quy trình bù trừ. Trong khoảng trung gian, các hệ thống có thể đang ở các trạng thái khác nhau; điều cần có là **trạng thái được mô tả rõ, có đường tiến triển và không vi phạm bất biến an toàn**.
+These invariants are protected via **local transactions**, unique constraints, idempotency, state machines, reservations, reconciliation, and compensation workflows. In between steps, systems temporarily hold differing states; what is required is **well-defined intermediate states, clear forward/recovery paths, and zero invariant violations**.
 
-### 1.3. “Không dùng giao dịch chung” không có nghĩa mọi hệ thống đều giống nhau
+### 1.3. "No Shared Transaction" Does Not Mean All Systems Behave Identically
 
-Cơ chế giao dịch phân tán như two-phase commit có thể tồn tại trong một số môi trường, nhưng yêu cầu các bên tham gia hỗ trợ giao thức, có chi phí phối hợp, blocking/availability tradeoff và giới hạn vận hành riêng. Payment Provider, dịch vụ SaaS hoặc API đối tác thường **không** cho caller gộp thay đổi của họ vào cùng transaction database.
+Distributed transaction protocols like two-phase commit exist in certain environments, yet require participant support, introduce coordination overhead, blocking/availability trade-offs, and operational constraints. Payment providers, SaaS tools, and partner APIs typically **do not** let callers enlist their changes inside your database transaction.
 
-Khi không có khả năng commit nguyên tử toàn cục đáng tin cậy, một giải pháp thường dùng là phối hợp **các giao dịch cục bộ** với **hành động khôi phục/bù trừ**. Không hứa có atomicity toàn cục nếu kiến trúc thực tế chỉ có eventual consistency và các bước bù trừ.
+Without reliable global atomic commits, a common pattern coordinates **local transactions** alongside **recovery/compensating actions**. Never promise global atomicity when the underlying architecture only provides eventual consistency and compensation.
 
-## 2. Bù trừ không phải “undo” kỹ thuật
+## 2. Compensation Is Not a Technical "Undo"
 
-**Compensation** là một hành động nghiệp vụ mới nhằm xử lý tác động của bước đã commit trước đó. Nó có thể làm thay đổi trạng thái sang một trạng thái chấp nhận được, **nhưng không xóa lịch sử và không bảo đảm khôi phục chính xác thế giới như trước**.
+**Compensation** is a new business action designed to counteract the effects of a previously committed step. It can transition state into an acceptable outcome, **but it does not erase history or restore the exact prior state of the world**.
 
-Ví dụ một khoản thanh toán đã capture:
+Consider a captured payment:
 
 ~~~text
-T0: Chưa có khoản thu
-T1: Capture 500.000 VND -> SUCCESS
-T2: Tạo vận đơn -> FAILED
-T3: Gửi refund 500.000 VND -> PENDING
-T4: Refund được xác nhận -> SUCCEEDED
+T0: No charge exists
+T1: Capture 500,000 VND -> SUCCESS
+T2: Create shipment -> FAILED
+T3: Submit refund 500,000 VND -> PENDING
+T4: Refund confirmed -> SUCCEEDED
 ~~~
 
-Hành động **refund** tại T3/T4 không phải lệnh rollback của capture T1. Hệ thống thanh toán, sổ cái, phí, thời gian ngân hàng xử lý và bản ghi audit vẫn có thể ghi nhận **cả khoản thu và khoản hoàn**. Nếu refund thất bại, nghĩa vụ cần xử lý **vẫn còn tồn tại**.
+The **refund** at T3/T4 is not a database rollback of T1's capture. Payment networks, ledgers, fees, bank settlement delays, and audit trails may still record **both the capture and the refund**. If the refund fails, the unresolved obligation **still exists**.
 
-### 2.1. Chia hành động theo khả năng đảo ngược
+### 2.1. Classify Actions by Reversibility
 
-| Hành động ban đầu | Cách khôi phục có thể có | Điều cần thận trọng |
+| Original Action | Possible Recovery | Precautions Needed |
 | --- | --- | --- |
-| Giữ tồn kho có thời hạn | **Release reservation** | Không release nhầm reservation đã commit/giao hàng; tránh giải phóng hai lần |
-| Authorization thanh toán chưa capture | **Void/cancel authorization** nếu provider hỗ trợ | Authorization có thể hết hạn hoặc đã được capture ở thời điểm khác |
-| Capture tiền đã hoàn tất | **Refund** có kiểm soát | Refund có thể chậm, lỗi hoặc không hoàn phí; cần đối soát |
-| Tạo đơn draft | Mark **cancelled** hoặc **compensation_pending** | Không xóa audit, không báo cancelled khi tiền chưa xử lý xong |
-| Tạo vận đơn chưa giao carrier | Cancel label/shipment nếu được phép | Một số bước không hủy được sau khi hàng đã bàn giao |
-| Gửi email/thông báo | Gửi thông báo đính chính | Không thể “thu hồi” thông tin người nhận đã đọc |
-| Gửi hàng vật lý | Return/recall hoặc hỗ trợ khách hàng | Không thể rollback trạng thái thế giới vật lý tức thời |
-| Cấp quyền hoặc voucher | Thu hồi/quy đổi hoặc tạo adjustment | Quyền/voucher có thể đã được sử dụng |
+| Timed inventory hold | **Release reservation** | Never mistakenly release committed/shipped stock; prevent double-release |
+| Uncaptured payment authorization | **Void/cancel authorization** if provider supports | Authorizations may expire or already be captured |
+| Completed payment capture | **Controlled refund** | Refunds can be slow, fail, or exclude fees; require reconciliation |
+| Create draft order | Mark **cancelled** or **compensation_pending** | Never delete audits or mark cancelled before money is settled |
+| Create un-handed-over shipment | Cancel label/shipment if allowed | Often uncancellable once handed to carrier |
+| Send email/notification | Send follow-up correction | Cannot "unsend" information already read |
+| Physical shipment dispatch | Return/recall or customer support | Cannot roll back physical world instantly |
+| Grant entitlements or vouchers | Revoke/reverse or apply adjustment | Entitlement/voucher may already be redeemed |
 
-**Tên “compensate” không bảo đảm thao tác làm mọi thứ biến mất.** Trước khi viết workflow, phải phân loại rõ mỗi hành động: hoàn nguyên được, chỉ bù trừ về kinh tế, không thể đảo ngược, hoặc yêu cầu xử lý thủ công.
+**The label "compensate" does not magically erase side effects.** Before coding workflows, classify every action: reversible, financially compensable only, irreversible, or requiring manual handling.
 
-### 2.2. Forward action, compensation và điều kiện tiền đề
+### 2.2. Forward Actions, Compensation, and Preconditions
 
-Một bảng thiết kế thực tế nên có:
+A practical design table maps:
 
-| Bước | Forward action | Điều kiện thành công | Compensation | Điều kiện có thể bù trừ |
+| Step | Forward Action | Success Condition | Compensation | Compensation Precondition |
 | --- | --- | --- | --- | --- |
-| A | Create draft order | Order ID được lưu bền | Cancel draft | Chưa có nghĩa vụ khác chưa xử lý |
-| B | Reserve stock | Reservation ID, trạng thái held | Release stock | Reservation còn held, chưa consumed |
-| C | Authorize payment | Provider authorization ID | Void authorization | Chưa capture/settle theo chính sách |
-| D | Capture payment | Capture ID và xác nhận có thẩm quyền | Refund | Có capture hợp lệ và hoàn được theo policy |
-| E | Create shipment | Shipment ID được xác nhận | Cancel shipment | Shipment chưa bàn giao/không bị carrier từ chối hủy |
+| A | Create draft order | Order ID persisted durably | Cancel draft | No unresolved downstream obligations |
+| B | Reserve stock | Reservation ID, state held | Release stock | Reservation still held, not consumed |
+| C | Authorize payment | Provider authorization ID | Void authorization | Not yet captured/settled per policy |
+| D | Capture payment | Capture ID and authoritative proof | Refund | Valid capture exists and refundable per policy |
+| E | Create shipment | Confirmed shipment ID | Cancel shipment | Not yet handed over / carrier permits cancel |
 
-**Điều kiện tiền đề của compensation là một phần contract.** Nếu release reservation trong khi đơn đã được đóng gói và trừ tồn kho thực, thao tác có thể phá bất biến tồn kho. Nếu refund tiền mà không đối chiếu capture ID, có thể hoàn nhầm hoặc vượt số được hoàn.
+**Compensation preconditions are part of the contract.** Releasing a reservation after an order was packed and deducted from physical stock corrupts inventory invariants. Refunding without verifying capture IDs risks double-refunds or over-refunding.
 
-### 2.3. Bù trừ thường theo thứ tự ngược, nhưng không phải máy móc
+### 2.3. Compensation Often Runs in Reverse Order—Though Never Blindly
 
-Giả sử các bước A → B → C đã commit, D thất bại. Có thể bù trừ **C → B → A**, tức là hủy authorization trước, trả hàng về khả dụng rồi hủy đơn. Đây là cách giảm phụ thuộc khi hậu quả của bước sau dựa vào bước trước.
+Suppose steps A → B → C committed and D fails. Compensating **C → B → A**—voiding payment authorization first, releasing inventory next, then cancelling the order—reduces dependencies when later effects rely on earlier ones.
 
-Nhưng nếu có ràng buộc riêng như **phải chờ xác nhận hoàn tiền trước khi hủy reservation**, hoặc shipment đã được giao cho carrier, thứ tự và điều kiện cần khác. **Đừng gọi compensation ngược theo thứ tự chỉ vì một sơ đồ Saga mẫu**; hãy xác minh bất biến và tính khả thi của từng bước.
+However, specific constraints like **waiting for refund confirmation before freeing reservations**, or a shipment already handed to a carrier, alter ordering and prerequisites. **Do not blindly reverse steps just because a textbook Saga diagram does**; verify invariants and feasibility at each step.
 
-### 2.4. Không “rollback” cả những thành công đã có quyền tồn tại
+### 2.4. Do Not "Roll Back" Valid Completed Partial Outcomes
 
-Một đơn gồm nhiều shipment có thể đã giao thành công một phần và chỉ một shipment thất bại. Có hai mô hình nghiệp vụ khác nhau:
+An order split across multiple shipments may succeed partially while only one shipment fails. Two business models exist:
 
-- **All-or-nothing checkout:** Nếu một phần không thể thực hiện, toàn ý định phải được bù trừ theo hợp đồng.
-- **Partial fulfillment:** Những shipment thành công vẫn được giữ; phần còn lại bị hủy/hoàn tiền tương ứng.
+- **All-or-nothing checkout:** if any part fails, the entire intent must be compensated per contract.
+- **Partial fulfillment:** succeeded shipments stand; only the failed portion is cancelled/refunded proportionally.
 
-Không thể chỉ nhìn HTTP **500** rồi tự chọn “hoàn lại toàn bộ đơn”. Tài liệu API phải công bố có hỗ trợ **partial success**, mức bù trừ, cách tính số tiền và trạng thái cuối theo từng item hay không.
+You cannot infer "refund the entire order" solely from an HTTP **500**. API docs must specify whether **partial success**, partial compensation, amount calculations, and per-item final states apply.
 
-## 3. Saga: phối hợp các local transaction thành một quy trình
+## 3. Sagas: Coordinating Local Transactions into One Workflow
 
-**Saga** là một cách tổ chức workflow qua nhiều local transaction; mỗi bước có trạng thái riêng và có thể được gắn với hành động bù trừ khi cần. Saga không phải một distributed database transaction tự động cung cấp atomic commit trên mọi dịch vụ.
+A **Saga** organizes a workflow across multiple local transactions; each step maintains its own state and pairs with compensating actions where needed. A Saga is not a distributed database transaction providing automatic global atomic commits.
 
 ~~~mermaid
 flowchart LR
@@ -132,28 +132,28 @@ flowchart LR
     B --> C[Payment: authorize/capture]
     C --> D[Shipping: create]
     D --> E[Order: confirmed]
-    C -. nếu bước sau không thể tiếp tục .-> R[Compensation workflow]
-    R --> R1[Refund/void nếu cần]
+    C -. if later step cannot continue .-> R[Compensation workflow]
+    R --> R1[Refund/void if needed]
     R1 --> R2[Release inventory]
     R2 --> R3[Mark order cancelled / recovery]
 ~~~
 
-Không phải mọi hệ thống đều cần đủ bốn bước trên hoặc theo đúng thứ tự. Ví dụ **capture sau khi shipment được chấp thuận** có thể giảm rủi ro phải refund; ngược lại, giữ hàng lâu trước khi thanh toán có thể làm hao hụt tồn kho có thể bán. Lựa chọn thứ tự là **quyết định nghiệp vụ có đánh đổi**, không chỉ quyết định kỹ thuật.
+Not every system needs all four steps or this exact sequence. For instance, **capturing after shipment acceptance** cuts refund risk, whereas holding inventory long before payment reduces sellable stock. Step ordering is a **business trade-off**, not purely a technical choice.
 
-### 3.1. Hai hình thức phối hợp Saga
+### 3.1. Two Saga Coordination Styles
 
-| Tiêu chí | **Orchestration** | **Choreography** |
+| Criterion | **Orchestration** | **Choreography** |
 | --- | --- | --- |
-| Cơ chế | Một coordinator/process manager điều hành bước tiếp theo | Các service phản ứng theo event và tự quyết định hành động liên quan |
-| Nơi biết toàn cảnh | Coordinator giữ saga state và các transition | Phân tán giữa các service, cần correlation và quan sát tốt |
-| Phù hợp | Workflow nhiều bước, điều kiện phức tạp, cần bù trừ có thứ tự và audit | Sự kiện domain đơn giản, các bên ít ràng buộc chéo |
-| Rủi ro | Coordinator thành điểm tập trung cần bền vững và phục hồi | Khó lần theo trạng thái toàn cục, coupling ẩn, event loop/cycle |
-| Compensation | Coordinator phát lệnh bù trừ theo state | Các service phát/nhận event bù trừ và phải điều phối quy tắc |
-| Khả năng mở rộng | Dễ thấy luồng nhưng cần thiết kế throughput/coordinator HA | Giảm điều phối trung tâm nhưng tăng độ phức tạp phân tán |
+| Mechanism | A coordinator/process manager directs next steps | Services react to events and decide local actions independently |
+| Global visibility | Coordinator holds saga state and transitions | Distributed across services; demands strong correlation and observability |
+| Best fit | Multi-step workflows, complex conditions, ordered compensation, audits | Simple domain events, loosely coupled participants |
+| Risks | Coordinator becomes central durability/recovery point | Hard to trace global state, hidden coupling, event loops/cycles |
+| Compensation | Coordinator issues compensating commands per state | Services emit/consume compensating events with aligned rules |
+| Scalability | Clear flow, requires coordinator HA/throughput | Less central coordination, higher distributed complexity |
 
-Hai hướng có thể kết hợp. Ví dụ một **Checkout Orchestrator** điều phối reserve/capture/ship, trong khi các service phát domain event thông báo trạng thái của chúng. Điều quan trọng là có **một nguồn trạng thái đáng tin** cho việc workflow cần làm tiếp và **không có hai coordinator cùng điều khiển một saga mà không có rào chống race**.
+Both patterns can mix: e.g., a **Checkout Orchestrator** directs reserve/capture/ship while services emit domain events broadcasting state changes. What matters is having **one authoritative source deciding next workflow actions** and **preventing two coordinators from racing over the same saga**.
 
-### 3.2. Ví dụ orchestration từng bước
+### 3.2. Step-by-Step Orchestration Example
 
 ~~~mermaid
 sequenceDiagram
@@ -179,9 +179,9 @@ sequenceDiagram
     O-->>C: 200 + recovery_pending
 ~~~
 
-Sơ đồ chỉ minh họa một trường hợp **Shipping trả thất bại được xác minh là không tạo shipment**. Nếu request Shipping **timeout và chưa rõ kết quả**, orchestrator **không được ngay lập tức giả định chưa có vận đơn**: cần kiểm tra shipment theo reference/idempotency key hoặc dùng bước reconcile trước khi tạo lệnh bù trừ tiếp.
+This diagram shows only the case where **Shipping returned a verified failure confirming no shipment was created**. If Shipping **timed out with unknown outcome**, the orchestrator **must not assume no shipment exists**: verify by reference/idempotency key or reconcile before launching compensation.
 
-### 3.3. Ví dụ choreography
+### 3.3. Choreography Example
 
 ~~~text
 OrderCreated
@@ -196,31 +196,31 @@ OrderCreated
   -> Order service: Mark recovery outcome
 ~~~
 
-Một event phải mang **event_id, saga/correlation ID, aggregate ID, tenant context đáng tin và schema/version**, kèm quy tắc dedup. Cần cẩn trọng với event đến **trùng, trễ hoặc sai thứ tự**. Nếu mỗi service tự phát lệnh bù trừ mà không thống nhất state machine, có thể xuất hiện **hai refund** hoặc release reservation khi một nhánh khác đã confirm.
+Events must carry **event_id, saga/correlation ID, aggregate ID, trusted tenant context, and schema/version**, plus deduplication rules. Guard against **duplicate, delayed, or out-of-order** events. If multiple services trigger compensations independently without an aligned state machine, you risk **double refunds** or releasing stock while another branch confirmed.
 
-## 4. State machine: thiết kế rõ “đang làm”, “chưa rõ” và “đang khôi phục”
+## 4. State Machines: Modeling "In Progress," "Unknown," and "Recovering" Explicitly
 
-Điểm yếu của nhiều workflow là chỉ có hai trạng thái **SUCCESS/FAILED**, trong khi thực tế giữa hai trạng thái này có nhiều bước đã commit, chưa nhận phản hồi hoặc đang bù trừ. Một state machine rõ ràng giúp tránh việc đánh dấu đơn **failed** khi tiền vẫn đang bị giữ hoặc giao vận vẫn có thể hoàn tất.
+A common workflow flaw is having only **SUCCESS/FAILED** states, ignoring intermediate committed steps, missing responses, or ongoing compensations. Explicit state machines prevent marking an order **failed** while funds remain held or shipments might still finish.
 
-### 4.1. Phân biệt trạng thái của Saga và trạng thái của từng bước
+### 4.1. Separate Saga State from Per-Step States
 
-Một Saga có thể có:
+A Saga may track:
 
-| Trạng thái Saga | Ý nghĩa | Hành động tiếp theo |
+| Saga State | Meaning | Next Action |
 | --- | --- | --- |
-| **ACCEPTED** | Đã ghi nhận bền vững một intent hợp lệ | Bắt đầu bước nghiệp vụ |
-| **RUNNING** | Đang thực hiện forward actions | Đánh giá bước và điều kiện chuyển tiếp |
-| **WAITING_EXTERNAL** | Đang chờ kết quả từ bên ngoài | Poll/callback/reconciliation theo deadline |
-| **OUTCOME_UNKNOWN** | Một lệnh có thể đã commit nhưng chưa có bằng chứng cuối | Không phát lệnh đối nghịch tùy tiện; tra cứu theo reference |
-| **COMPENSATING** | Đã quyết định dừng đường forward và thực hiện bù trừ | Chạy từng compensation đủ điều kiện |
-| **RECOVERY_PENDING** | Một bù trừ đã nhận nhưng chưa xác nhận hoàn tất | Retry/reconcile với ngân sách và lịch theo dõi |
-| **MANUAL_REVIEW** | Không thể tự khôi phục an toàn | Giao ca vận hành với bằng chứng và thẩm quyền |
-| **SUCCEEDED** | Tất cả điều kiện thành công của quy trình đã đạt | Cung cấp kết quả có thẩm quyền |
-| **CANCELLED_COMPENSATED** | Dừng quy trình và các nghĩa vụ bắt buộc đã được xử lý xong | Ghi nhận trạng thái cuối và audit |
+| **ACCEPTED** | Valid intent durably recorded | Begin business steps |
+| **RUNNING** | Executing forward actions | Evaluate steps and transitions |
+| **WAITING_EXTERNAL** | Awaiting external outcome | Poll/callback/reconcile per deadline |
+| **OUTCOME_UNKNOWN** | Command may have committed without final proof | Do not blindly reverse; query by reference |
+| **COMPENSATING** | Forward path halted; running compensations | Execute eligible compensations |
+| **RECOVERY_PENDING** | Compensation accepted but completion unverified | Retry/reconcile under budget and schedule |
+| **MANUAL_REVIEW** | Cannot safely self-recover | Hand off to operations with evidence and authority |
+| **SUCCEEDED** | All workflow success conditions met | Expose authoritative result |
+| **CANCELLED_COMPENSATED** | Workflow stopped and mandatory obligations resolved | Record terminal state and audit |
 
-Đây là **bộ trạng thái minh họa**; hệ thống thật có thể có tên khác hoặc chia nhỏ hơn. Đặc biệt, **MANUAL_REVIEW** không nên được xem là “đã hủy thành công” nếu còn nghĩa vụ hoàn tiền hoặc giải phóng hàng.
+This is an **illustrative state set**; real systems may rename or refine states. Crucially, **MANUAL_REVIEW** must not masquerade as "cancelled successfully" while refund or stock-release duties remain open.
 
-Trạng thái từng bước cần độc lập:
+Each step maintains independent state:
 
 ~~~json
 {
@@ -254,11 +254,11 @@ Trạng thái từng bước cần độc lập:
 }
 ~~~
 
-JSON trên minh họa **trạng thái nội bộ/được lọc theo quyền**, không phải response mặc định công khai toàn bộ chi tiết payment và hạ tầng. Trạng thái Saga **RECOVERY_PENDING** thể hiện chính xác rằng release đã xong nhưng refund chưa có bằng chứng cuối.
+This JSON illustrates **internal/permission-filtered state**, not a default public payload exposing payment/infrastructure details. Saga status **RECOVERY_PENDING** accurately reflects that release finished while refund still lacks final proof.
 
-### 4.2. Không chuyển trạng thái chỉ dựa vào HTTP status
+### 4.2. Never Transition State Based on HTTP Status Alone
 
-Ví dụ Payment Service gọi provider và nhận:
+Suppose Payment Service calls a provider and receives:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -270,51 +270,51 @@ Content-Type: application/json
 }
 ~~~
 
-**202** cho biết yêu cầu đã được tiếp nhận để xử lý theo hợp đồng, không xác nhận tiền đã được capture. Nếu Orchestrator chuyển ngay Saga sang **payment.captured**, hệ thống có thể tạo shipment khi chưa có khoản thanh toán hợp lệ. Phải chờ **payment status cuối có thẩm quyền** hoặc callback/event được xác minh và đối soát.
+**202** means the request was accepted for processing per contract—not that funds were captured. If the Orchestrator jumps straight to **payment.captured**, it risks shipping without verified payment. Wait for **final authoritative payment status** or verified, reconciled callbacks/events.
 
-Tương tự, một **HTTP 200** của **GET /payments/pay_901** có thể chứa **status: failed**, vì 200 chỉ xác nhận request tra cứu thành công. Điều cần quan sát là cả **transport outcome** và **business outcome**.
+Similarly, an **HTTP 200** from **GET /payments/pay_901** can contain **status: failed**, since 200 only confirms the lookup succeeded. Observe both **transport outcome** and **business outcome**.
 
-### 4.3. Sơ đồ vòng đời khôi phục
+### 4.3. Recovery Lifecycle Diagram
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ACCEPTED
     ACCEPTED --> RUNNING
-    RUNNING --> WAITING_EXTERNAL: Đã phát lệnh, đang chờ
-    WAITING_EXTERNAL --> RUNNING: Có kết quả hợp lệ để tiếp tục
-    WAITING_EXTERNAL --> OUTCOME_UNKNOWN: Quá hạn nhưng chưa biết kết quả
-    OUTCOME_UNKNOWN --> RUNNING: Xác minh bước đã hoàn tất
-    OUTCOME_UNKNOWN --> COMPENSATING: Xác minh không thể tiếp tục
-    RUNNING --> COMPENSATING: Thất bại đã xác định
-    RUNNING --> SUCCEEDED: Đủ điều kiện hoàn tất
-    COMPENSATING --> RECOVERY_PENDING: Bù trừ còn pending
-    RECOVERY_PENDING --> CANCELLED_COMPENSATED: Đã xác nhận mọi nghĩa vụ
-    RECOVERY_PENDING --> MANUAL_REVIEW: Không tự khôi phục được
-    COMPENSATING --> CANCELLED_COMPENSATED: Bù trừ xong
+    RUNNING --> WAITING_EXTERNAL: Command sent, awaiting outcome
+    WAITING_EXTERNAL --> RUNNING: Valid outcome to proceed
+    WAITING_EXTERNAL --> OUTCOME_UNKNOWN: Timed out with unknown outcome
+    OUTCOME_UNKNOWN --> RUNNING: Verified step completed
+    OUTCOME_UNKNOWN --> COMPENSATING: Verified unable to continue
+    RUNNING --> COMPENSATING: Definitive failure
+    RUNNING --> SUCCEEDED: Completion criteria satisfied
+    COMPENSATING --> RECOVERY_PENDING: Compensation still pending
+    RECOVERY_PENDING --> CANCELLED_COMPENSATED: All obligations confirmed
+    RECOVERY_PENDING --> MANUAL_REVIEW: Cannot self-recover
+    COMPENSATING --> CANCELLED_COMPENSATED: Compensation finished
     SUCCEEDED --> [*]
     CANCELLED_COMPENSATED --> [*]
 ~~~
 
-State machine minh họa một nhánh phổ biến, **không bao phủ mọi chuyển tiếp**. Ví dụ từ MANUAL_REVIEW có thể quay lại RECOVERY_PENDING khi nhân viên được ủy quyền khởi động đối soát. Trạng thái **SUCCEEDED** không đồng nghĩa hết mọi nghĩa vụ hậu giao dịch (đổi trả, chargeback hoặc bảo hành).
+This state machine illustrates common paths, **not every possible transition**. For example, `MANUAL_REVIEW` can transition back to `RECOVERY_PENDING` when an authorized operator triggers reconciliation. Terminal **SUCCEEDED** also does not eliminate post-transaction obligations (returns, chargebacks, warranties).
 
-### 4.4. Mọi transition nên có bằng chứng và điều kiện
+### 4.4. Every Transition Requires Evidence and Preconditions
 
-Một transition đáng tin cậy nên chỉ xảy ra khi có:
+A reliable transition executes only when:
 
-- **Saga ID** và **step ID** xác định duy nhất.
-- Trạng thái trước hợp lệ, được so khớp có điều kiện để không có hai worker cùng chuyển tiếp.
-- Bằng chứng bước hoàn tất: response có giá trị cuối, event được xác minh hoặc kết quả tra cứu có thẩm quyền.
-- Tác dụng phụ đã được ghi nhận và thông điệp cần phát tiếp theo đã được lưu đủ bền vững.
-- Quyền và tenant phù hợp với nghiệp vụ đang được thực hiện.
-- Dấu vết thời gian, attempt, nguyên nhân lỗi và event correlation phục vụ đối soát.
+- **Saga ID** and **step ID** are uniquely identified.
+- Prior state matches conditionally so two workers cannot advance concurrently.
+- Completion proof exists: final response, verified event, or authoritative lookup.
+- Side effects are recorded and subsequent outbound messages are durably persisted.
+- Permissions and tenant match the business operation.
+- Timestamps, attempts, error causes, and event correlations are captured for reconciliation.
 
-**Không dùng một boolean “payment_done=true” không có reference/nguồn bằng chứng** để quyết định hoàn tiền.
+**Never use an ungrounded boolean `"payment_done=true"` lacking references/evidence** to authorize refunds.
 
-## 5. Contract API cho một Saga bất đồng bộ
+## 5. API Contract for an Asynchronous Saga
 
-Client không nên phải kết nối trực tiếp với từng service hoặc hiểu database internal step. API có thể cung cấp một giao diện rõ để **gửi intent, tra cứu operation và nhận kết quả cuối**.
+Clients should not connect directly to individual services or understand internal Saga step tables. Expose a clean API to **submit intent, query operation status, and read final outcomes**.
 
-### 5.1. Gửi intent checkout
+### 5.1. Submitting Checkout Intent
 
 ~~~http
 POST /v1/checkouts HTTP/1.1
@@ -331,9 +331,9 @@ Idempotency-Key: checkout-client42-901
 }
 ~~~
 
-Giả định trước: caller có quyền checkout đơn **ord_901** trong tenant đã xác thực; order ở trạng thái có thể checkout; server tự xác minh giá, tồn kho và tổng tiền có thẩm quyền. **Đừng nhận một amount do client tự khai rồi cho phép thu tiền tùy ý**.
+Preconditions: caller is authorized to check out **ord_901** in the verified tenant; order is in a checkout-eligible state; server fetches authoritative prices, stock, and totals itself. **Never accept a client-declared amount and charge it blindly.**
 
-### 5.2. Trả 202 sau khi intent được ghi bền
+### 5.2. Returning 202 Only After Intent Is Durably Persisted
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -354,11 +354,11 @@ Cache-Control: no-store
 }
 ~~~
 
-Ví dụ này giả định hệ thống **đã ghi intent/operation bền vững** trước khi trả 202. Đây là cam kết ứng dụng cần triển khai, **không phải tính năng mà HTTP 202 tự động bảo đảm**. Response 202 không có nghĩa thanh toán và vận chuyển đã hoàn tất.
+This assumes the system **durably persisted the intent/operation** before returning 202. That is an application guarantee to implement, **not something HTTP 202 provides automatically**. 202 never implies payment and shipping finished.
 
-Nếu idempotency key đã được sử dụng cho **cùng intent và cùng phạm vi caller**, API có thể trả lại cùng operation/result theo chính sách. Nếu key trùng nhưng body hoặc ý định khác, phải công bố lỗi như **409 Conflict**, không ghi đè operation cũ.
+If the idempotency key was already used for the **same intent and caller scope**, return the prior operation/result per policy. If reused with a different body or intent, reject with **409 Conflict** without overwriting the existing operation.
 
-### 5.3. Tra cứu kết quả, kể cả khi bù trừ
+### 5.3. Polling Outcomes, Including During Compensation
 
 ~~~http
 GET /v1/operations/op_901 HTTP/1.1
@@ -378,13 +378,13 @@ Cache-Control: no-store
   "phase": "refund_processing",
   "updated_at": "2026-11-27T08:02:00Z",
   "retry_after_seconds": 10,
-  "message": "Đơn không thể tiếp tục và hệ thống đang xác minh việc hoàn tiền."
+  "message": "The order could not continue and the system is verifying the refund."
 }
 ~~~
 
-**200** ở đây là thành công khi **tra cứu operation**, không phải checkout thành công. Client không nên hiển thị “đơn đã hủy và hoàn tiền xong” khi **status: recovery_pending**.
+**200** indicates the **operation lookup** succeeded, not that checkout succeeded. Clients must not show "order cancelled and refunded" while **status: recovery_pending**.
 
-Một kết quả cuối có thể:
+A final compensated result might look like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -403,56 +403,56 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là kết quả giả định **đã xác minh hoàn tiền thành công theo cơ chế provider**. Với một số phương thức thanh toán, “refund succeeded” tại hệ thống provider có thể chưa đồng nghĩa tiền đã về tài khoản khách hàng tại cùng thời điểm; tài liệu cần dùng **đúng định nghĩa outcome và thời hạn thanh toán thực tế**.
+This represents a hypothetical outcome where **refund completion was verified per provider rules**. For certain payment methods, "refund succeeded" at the provider may precede funds landing in the customer's bank account; documentation must reflect **exact outcome definitions and settlement timelines**.
 
-### 5.4. Những response lỗi cần được phân biệt
+### 5.4. Error Responses That Must Be Distinguished
 
-| Tình huống | HTTP status có thể dùng | Hành vi caller nên có |
+| Scenario | Possible HTTP Status | Expected Caller Behavior |
 | --- | --- | --- |
-| Request thiếu trường/JSON sai | 400 | Sửa cú pháp hoặc định dạng |
-| Ý định đúng cú pháp nhưng vi phạm validation | 422 | Sửa input, không retry nguyên dạng |
-| Thiếu authentication | 401 kèm challenge phù hợp | Xác thực lại |
-| Không có quyền với order/operation | 403 hoặc 404 theo policy | Không thử đoán ID; yêu cầu quyền |
-| Order đang checkout bởi intent khác | 409 | Tra cứu trạng thái hiện tại; không tạo payment trùng |
-| Idempotency key trùng khác intent | 409 theo contract ví dụ | Tạo key mới cho ý định nghiệp vụ thực sự khác |
-| Hết quota hoặc request quá dày | 429 | Tôn trọng Retry-After/backoff |
-| Hệ thống không thể nhận intent bền vững | 503 | Không giả định đã hoặc chưa commit chỉ từ timeout |
-| GET operation trả failed/recovery_pending | 200 với business status riêng | Đọc mã/trạng thái; xử lý theo workflow |
+| Missing fields/malformed JSON | 400 | Fix syntax or formatting |
+| Syntactically valid intent violating validation | 422 | Fix input; do not retry verbatim |
+| Missing authentication | 401 with proper challenge | Re-authenticate |
+| Unauthorized for order/operation | 403 or 404 per policy | Do not probe IDs; obtain permissions |
+| Order already checking out under another intent | 409 | Query current state; avoid duplicate payment |
+| Reused idempotency key with different intent | 409 per example contract | Generate a fresh key for genuinely new intents |
+| Quota exceeded or excessive rate | 429 | Respect Retry-After/backoff |
+| System unable to persist intent durably | 503 | Never assume commit/no-commit from timeout alone |
+| GET operation returns failed/recovery_pending | 200 with explicit business status | Read code/state; react per workflow |
 
-HTTP status là một lớp của contract. **Business state** và **error code** là lớp khác; không gộp chúng vào một phép kiểm tra “status nằm trong 2xx”.
+HTTP status is one contract layer. **Business state** and **error codes** are another; never collapse both into a single "is status in 2xx" check.
 
-### 5.5. Hợp đồng retry và retention là bắt buộc
+### 5.5. Retry and Retention Contracts Are Mandatory
 
-Tài liệu của một API có Saga nên công bố:
+Saga-backed API documentation should specify:
 
-- **Idempotency-Key** được yêu cầu hay tùy chọn; phạm vi theo client/tenant/operation.
-- Cùng key và cùng payload được xử lý thế nào; cùng key nhưng payload khác bị từ chối ra sao.
-- Khoảng thời gian giữ idempotency record, cách đối chiếu sau khi hết hạn.
-- Operation ID được lưu bao lâu, trạng thái cuối tồn tại bao lâu và lỗi khi hết thời hạn tra cứu.
-- Client nên poll với tần suất, deadline và backoff thế nào.
-- Khi có timeout/mất response sau POST, client tra cứu hoặc retry ra sao để không tạo intent mới.
-- Cơ chế thông báo kết quả cuối nếu có webhook; webhook lặp/trễ được xử lý ra sao.
-- Hệ thống có thể trả **manual_review/recovery_pending** trong bao lâu và kênh hỗ trợ/đối soát nào được cung cấp.
+- Whether **Idempotency-Key** is required or optional, and its client/tenant/operation scope.
+- How identical key + payload vs. identical key + differing payload are handled.
+- Retention duration for idempotency records and post-expiry reconciliation rules.
+- How long operation IDs and terminal statuses remain queryable, plus post-expiry errors.
+- Polling cadence, deadlines, and backoff guidance.
+- How clients recover from timeouts/lost POST responses without generating duplicate intents.
+- Webhook notification rules (if offered) and duplicate/delayed delivery handling.
+- Expected resolution SLAs for **manual_review/recovery_pending** and support/reconciliation channels.
 
-### 5.6. Không trả trạng thái nội bộ nhạy cảm cho mọi caller
+### 5.6. Do Not Expose Sensitive Internal State to Every Caller
 
-Operation status thường chứa payment reference, địa chỉ nhận hàng và logic provider. Chỉ trả trường cần thiết theo **role và tenant**. Nếu dùng một operation URL dễ đoán như **/v1/operations/op_901**, server vẫn phải **authorization mỗi lần GET**; ID không phải credential. Với shared cache, response chứa trạng thái giao dịch riêng thường nên áp dụng **no-store** hoặc chính sách bảo vệ được kiểm chứng.
+Operation status often contains payment references, shipping addresses, and provider logic. Return only fields permitted by **role and tenant**. Even with opaque URLs like **/v1/operations/op_901**, enforce **authorization on every GET**; IDs are never credentials. For shared caches, private transactional status responses normally require **no-store** or verified isolation policies.
 
-## 6. Timeout và kết quả chưa rõ: vấn đề quan trọng hơn “thử lại”
+## 6. Timeouts and Unknown Outcomes: More Important Than "Just Retry"
 
-Trong hệ thống phân tán, caller có thể không phân biệt được:
+In distributed systems, callers often cannot distinguish:
 
 ~~~text
-Case A: Request chưa đến Payment Provider.
-Case B: Provider nhận request nhưng chưa xử lý.
-Case C: Provider đã capture, response mất trên mạng.
-Case D: Provider trả lỗi sau khi một side effect đã xảy ra một phần.
-Case E: Request được nhận nhưng kết quả cuối đến qua webhook sau timeout.
+Case A: Request never reached the Payment Provider.
+Case B: Provider received request but hasn't processed it yet.
+Case C: Provider captured funds, response dropped on the network.
+Case D: Provider returned error after partial side effect occurred.
+Case E: Request succeeded and final result arrives via delayed webhook after timeout.
 ~~~
 
-Một **HTTP timeout, 502, 503 hoặc 504** không tự nói Case A đã xảy ra. Nếu server “thử capture lần nữa” bằng request ID mới, có nguy cơ thu trùng. Nếu server “refund ngay” khi capture còn chưa rõ, có thể hoàn sai hoặc tạo yêu cầu không có giao dịch gốc.
+An **HTTP timeout, 502, 503, or 504** does not prove Case A happened. "Retrying capture" with a fresh request ID risks double-charging. "Refunding immediately" while capture is uncertain risks improper payouts or failing on non-existent captures.
 
-### 6.1. Trường hợp capture đã commit nhưng response mất
+### 6.1. Capture Committed While Response Was Lost
 
 ~~~mermaid
 sequenceDiagram
@@ -461,82 +461,82 @@ sequenceDiagram
     participant L as Ledger
     O->>P: Capture(pay-intent-901, key capture-901)
     P->>L: Commit charge pay_901
-    L-->>P: COMMIT thành công
-    Note over P,O: Response bị mất hoặc kết nối timeout
+    L-->>P: COMMIT succeeded
+    Note over P,O: Response lost or connection timed out
     O--xP: Timeout, outcome UNKNOWN
     O->>P: Query by key / payment reference
     P-->>O: pay_901 CAPTURED
-    O->>O: Ghi kết quả đã xác minh, quyết định bước tiếp
+    O->>O: Record verified outcome, decide next step
 ~~~
 
-Ở đây hành động đúng là **truy vấn kết quả theo reference/idempotency key được provider hỗ trợ**, đối chiếu webhook/ledger rồi mới quyết định. Không mặc định gửi refund khi chưa biết capture xảy ra hay chưa.
+The proper action is **querying the provider by supported reference/idempotency key**, reconciling webhooks/ledgers, and then deciding. Never blindly submit a refund before verifying whether capture succeeded.
 
-### 6.2. “At-least-once” và idempotency không đồng nghĩa exactly-once
+### 6.2. "At-Least-Once" Plus Idempotency Does Not Equal "Exactly-Once"
 
-Khi request hoặc message có thể được gửi lại, hệ thống thường đạt **at-least-once delivery** hoặc retry có giới hạn. Để tránh tác dụng phụ trùng, cần **idempotency ở bên thực hiện side effect**:
+When requests or messages can be redelivered, systems typically achieve **at-least-once delivery** or bounded retries. Preventing duplicate side effects requires **idempotency at the side-effect-executing receiver**:
 
 ~~~text
-Caller:      gửi capture với stable intent key
-Provider:    kiểm tra key trong scope phù hợp
-Provider:    atomically liên kết key với một kết quả/operation
-Caller:      retry cùng key khi outcome chưa rõ
-Provider:    trả kết quả cùng ý định, không capture thêm
+Caller:      sends capture with stable intent key
+Provider:    validates key within proper scope
+Provider:    atomically binds key to one outcome/operation
+Caller:      retries same key when outcome is unknown
+Provider:    returns outcome for same intent without charging again
 ~~~
 
-Điều này đòi hỏi provider thực sự hỗ trợ contract idempotency và lưu key đủ lâu. Chỉ gửi header **Idempotency-Key** không chứng minh đã có exactly-once effect; nếu bên nhận không thực thi hoặc key hết hạn, retry vẫn có nguy cơ tạo side effect mới.
+This requires the provider to genuinely enforce idempotency and retain keys long enough. Sending an **Idempotency-Key** header alone proves nothing if the receiver ignores it or expires it prematurely.
 
-### 6.3. Một bảng quyết định khi mất kết quả
+### 6.3. Decision Matrix for Lost Outcomes
 
-| Bằng chứng hiện có | Không nên làm | Hành động an toàn hơn |
+| Available Evidence | Do Not Do | Safer Action |
 | --- | --- | --- |
-| Timeout, không có response, không có payment ID | Gửi capture mới với key khác | Dùng reference/key cũ để query hoặc retry đúng contract |
-| Provider xác nhận capture succeeded | Giả định chưa thu tiền | Ghi bằng chứng, quyết định tiếp tục hoặc refund nếu có lý do |
-| Provider xác nhận capture không tồn tại theo cơ chế có thẩm quyền | Đánh dấu đã thu tiền | Quyết định retry sau khi hiểu consistency của truy vấn |
-| Webhook nói succeeded nhưng chưa xác minh chữ ký | Tin event và chuyển trạng thái | Xác minh proof, tenant, ID, amount, currency và liên hệ giao dịch |
-| Kết quả hai nguồn mâu thuẫn | Chọn nguồn có timestamp mới hơn tùy tiện | Đối soát theo nguồn ưu tiên/quy tắc version có thẩm quyền |
-| Refund đang pending | Đánh dấu refunded thành công ngay | Tiếp tục theo dõi/refund reconciliation |
-| Đã hết khả năng retry tự động | Bỏ mặc Saga hoặc gọi thao tác mới không kiểm soát | Chuyển recovery queue/manual review có owner và bằng chứng |
+| Timeout, no response, no payment ID | Send new capture with different key | Query or retry using original reference/key per contract |
+| Provider confirms capture succeeded | Assume unpaid | Record proof; proceed or refund if justified |
+| Provider authoritatively confirms capture absent | Mark paid | Decide retry after accounting for query consistency |
+| Unverified webhook claims succeeded | Trust event and advance state | Verify signature/proof, tenant, ID, amount, currency, and order link |
+| Two sources disagree | Pick newest timestamp arbitrarily | Reconcile using authoritative precedence/version rules |
+| Refund still pending | Mark refunded immediately | Continue monitoring/refund reconciliation |
+| Automated retries exhausted | Abandon Saga or fire uncontrolled retries | Route to recovery queue/manual review with owner and evidence |
 
-### 6.4. Timeout là tín hiệu quan sát, không phải kết luận nghiệp vụ
+### 6.4. Timeouts Are Observation Signals, Not Business Conclusions
 
-Trong hợp đồng API, nên tách:
+In API contracts, separate:
 
-- **transport_timeout**: không nhận đủ response trong deadline.
-- **operation_pending**: hệ thống đã ghi nhận việc nhưng chưa có kết quả.
-- **definitive_failure**: có bằng chứng rằng bước không được thực hiện hoặc bị từ chối theo chính sách.
-- **unknown_outcome**: chưa biết bước đã commit chưa.
-- **compensation_pending**: đã quyết định bù trừ nhưng việc bù trừ chưa xác nhận.
+- **transport_timeout**: response did not arrive within deadline.
+- **operation_pending**: work recorded, outcome not yet available.
+- **definitive_failure**: proof that step did not run or was definitively declined per policy.
+- **unknown_outcome**: uncertain whether step committed.
+- **compensation_pending**: compensation initiated, not yet confirmed.
 
-Nếu chỉ dùng một mã **FAILED** cho tất cả các trường hợp, client và worker có thể retry hoặc hoàn tiền sai.
+Collapsing all five into a single **FAILED** code leads clients and workers into wrong retries or erroneous refunds.
 
-## 7. Ghi trạng thái Saga bền vững và phát lệnh đáng tin cậy
+## 7. Durable Saga Persistence and Reliable Command Dispatch
 
-Một Orchestrator chỉ giữ danh sách bước trong bộ nhớ RAM có thể mất toàn bộ tiến trình khi pod bị restart. Khi khởi động lại, nó có thể **chạy lại từ đầu** dù Payment Provider đã xử lý một số bước. Vì vậy một Saga cần **durable state** và cơ chế đảm bảo mọi bước có thể được **phát lại an toàn** từ trạng thái đã lưu.
+An Orchestrator holding step state only in RAM loses all progress on pod restart. Rebooting may **restart from scratch** even after Payment Provider processed steps. Sagas require **durable state** and safe **replayability** from persisted checkpoints.
 
-### 7.1. Thông tin cần lưu ở Saga log
+### 7.1. What to Store in the Saga Log
 
-| Thuộc tính | Ví dụ | Vì sao quan trọng |
+| Attribute | Example | Why It Matters |
 | --- | --- | --- |
-| **saga_id** | saga_901 | Định danh một workflow |
-| **business_intent_id** | checkout-client42-901 | Ràng buộc một ý định của client |
-| **tenant_id / actor context** | org_sun | Phân vùng và kiểm tra quyền |
-| **aggregate_id** | ord_901 | Liên hệ tài nguyên nghiệp vụ |
-| **saga_state / state_version** | RECOVERY_PENDING / 9 | Chống transition đua và khôi phục |
-| **step_id / attempt / state** | payment.capture / 2 / OUTCOME_UNKNOWN | Biết bước nào cần tra cứu hoặc retry |
-| **external_reference** | pay_901 | Đối soát với provider |
-| **idempotency_key per step** | capture-saga901-v1 | Đảm bảo retry cùng bước không tạo side effect mới |
-| **last_error / retry_after** | PROVIDER_TIMEOUT / timestamp | Lên lịch thử lại, không loop vô hạn |
-| **compensation obligation** | refund 500000 VND | Theo dõi nghĩa vụ còn mở |
-| **created_at / updated_at** | RFC 3339 timestamp | Quan sát thời gian và deadline |
+| **saga_id** | saga_901 | Identifies one workflow instance |
+| **business_intent_id** | checkout-client42-901 | Binds one caller intent |
+| **tenant_id / actor context** | org_sun | Isolation and authorization |
+| **aggregate_id** | ord_901 | Links to business resource |
+| **saga_state / state_version** | RECOVERY_PENDING / 9 | Prevents racing transitions and supports recovery |
+| **step_id / attempt / state** | payment.capture / 2 / OUTCOME_UNKNOWN | Tracks which step needs lookup or retry |
+| **external_reference** | pay_901 | Reconciliation key with provider |
+| **idempotency_key per step** | capture-saga901-v1 | Ensures retries of same step don't duplicate effects |
+| **last_error / retry_after** | PROVIDER_TIMEOUT / timestamp | Schedules retries without infinite tight loops |
+| **compensation obligation** | refund 500000 VND | Tracks open financial/inventory obligations |
+| **created_at / updated_at** | RFC 3339 timestamp | Monitors age and deadlines |
 
-Không nhất thiết lưu nguyên **access token, thẻ thanh toán, private key hoặc payload nhạy cảm** trong Saga log. Chỉ lưu thông tin đủ để phục hồi và đối soát, mã hóa/phân quyền dữ liệu nhạy cảm khi cần.
+Do not store raw **access tokens, payment cards, private keys, or sensitive payloads** in Saga logs. Store only what is needed for recovery and reconciliation, with encryption and access control as needed.
 
-### 7.2. Claim/transition nguyên tử tránh hai worker cùng phát lệnh
+### 7.2. Atomic Claims/Transitions Prevent Dual Worker Dispatch
 
-Giả sử hai worker đồng thời nhìn thấy Saga ở state **PAYMENT_READY** và cùng định gửi capture. Một **SELECT rồi UPDATE** không có khóa/điều kiện có thể để cả hai chạy:
+Suppose two workers simultaneously observe a Saga in **PAYMENT_READY** and prepare to send capture. Unconditional **SELECT then UPDATE** lets both fire:
 
 ~~~sql
--- Minh họa một bước claim có optimistic concurrency.
+-- Illustrative conditional claim using optimistic concurrency.
 UPDATE saga_instances
 SET state = 'CAPTURE_DISPATCH_PENDING',
     version = version + 1
@@ -545,20 +545,20 @@ WHERE saga_id = :saga_id
   AND version = :expected_version;
 ~~~
 
-Chỉ worker nào thấy **đúng một row được cập nhật** mới được coi là đã claim transition. Trong hệ thống có worker lease, còn cần expiry, fencing token hoặc cơ chế tương ứng để tránh worker cũ quay lại sau khi lease hết và phát lệnh không hợp lệ. **Claim không thay thế idempotency của Payment Provider**: message có thể được phát lặp sau crash và transaction commit.
+Only the worker observing **exactly one row updated** owns the transition. With worker leases, pair expiry and fencing tokens to stop stalled workers from waking up late and sending stale commands. **Claims do not replace Payment Provider idempotency**: messages can still redeliver after crashes post-commit.
 
-### 7.3. Transactional outbox giải quyết khe hở “ghi DB rồi publish”
+### 7.3. Transactional Outbox Closes the "DB Write Then Publish" Gap
 
-Một lỗi kinh điển:
+A classic bug:
 
 ~~~text
-1. Order DB COMMIT: Saga chuyển INVENTORY_RESERVED.
-2. Process crash.
-3. Event/command PaymentCaptureRequested chưa được publish.
-4. Saga kẹt mãi, dù DB chứa trạng thái đúng.
+1. Order DB COMMIT: Saga advances to INVENTORY_RESERVED.
+2. Process crashes.
+3. PaymentCaptureRequested event/command never publishes.
+4. Saga hangs forever despite valid DB state.
 ~~~
 
-Nếu service ghi **trạng thái Saga và outbox event** trong **cùng một local database transaction**, sẽ không có trạng thái “DB đã commit transition nhưng không có dấu vết lệnh cần phát” vì crash giữa hai lần ghi ở cùng transaction.
+Persisting **Saga state and outbox events** inside **one local database transaction** prevents committing a transition without leaving a durable record of the outbound command.
 
 ~~~mermaid
 sequenceDiagram
@@ -577,11 +577,11 @@ sequenceDiagram
     W->>W: Dedup + execute with stable key
 ~~~
 
-Outbox giải quyết **atomicity giữa việc lưu state và yêu cầu phát message trong cùng database**. Nó **không cung cấp exactly-once delivery**: relay có thể publish xong nhưng crash trước khi đánh dấu published, khiến message được gửi lại. Vì vậy consumer phải **deduplicate và xử lý idempotent**.
+Outbox provides **atomicity between state persistence and message-dispatch intent within one database**. It **does not deliver exactly-once**: relays can crash after publishing before marking rows sent, causing redeliveries. Consumers must **deduplicate and execute idempotently**.
 
-### 7.4. Inbox cho consumer xử lý trùng
+### 7.4. Consumer Inbox for Handling Duplicates
 
-Một consumer có thể lưu:
+A consumer can persist:
 
 ~~~text
 inbox key:
@@ -594,37 +594,37 @@ inbox record:
   business_result_reference
 ~~~
 
-Với thao tác chỉ tác động tới **cùng một local database**, consumer có thể transactionally ghi inbox + thay đổi nghiệp vụ + outbox phản hồi, giúp giảm rủi ro xử lý trùng. Nếu side effect nằm ở **dịch vụ thanh toán bên ngoài**, inbox local không tự tạo atomicity với provider: vẫn phải dùng stable provider idempotency key và cơ chế query/reconcile.
+For mutations confined to **that same local database**, consumers transactionally record inbox + business mutation + reply outbox, minimizing duplicate processing. When side effects hit **external payment providers**, local inbox records cannot span remote commits: stable provider idempotency keys and query/reconciliation remain essential.
 
-Khi inbox đã ghi **PROCESSING** nhưng worker crash, cần có lease/timeout/claim retry an toàn; không coi mọi message ID đã tồn tại là **đã xử lý nghiệp vụ thành công**. **Dedup delivery** khác với **commit business effect**.
+When an inbox row stays **PROCESSING** across a worker crash, enforce safe lease/timeout/reclaim rules; never assume every existing message ID means **business completion succeeded**. **Delivery deduplication** differs from **business effect commitment**.
 
-### 7.5. Khôi phục sau restart
+### 7.5. Recovery After Restarts
 
-Sau khi worker/coordinator khởi động lại:
+Upon worker/coordinator restart:
 
-1. Quét Saga chưa terminal, hoặc đọc từ scheduler/outbox bền vững.
-2. Kiểm tra **state/version**, quyền của worker và trạng thái lease.
-3. Với step **OUTCOME_UNKNOWN**, query theo reference trước khi phát side effect mới.
-4. Với step **RETRYABLE**, thử lại cùng key theo budget/backoff.
-5. Với compensation **PENDING**, tra cứu kết quả trước rồi mới retry.
-6. Commit transition và phát sự kiện tiếp theo bằng cơ chế nhất quán.
-7. Các trường hợp không thể khôi phục tự động được đưa vào **manual review** kèm bằng chứng và trách nhiệm xử lý.
+1. Scan non-terminal Sagas or read from durable schedulers/outboxes.
+2. Verify **state/version**, worker authorization, and lease state.
+3. For **OUTCOME_UNKNOWN** steps, query references before issuing new side effects.
+4. For **RETRYABLE** steps, retry with the same key within budget/backoff.
+5. For **PENDING** compensations, look up outcomes first before retrying.
+6. Commit transitions and emit next events consistently.
+7. Route unrecoverable cases to **manual review** with evidence and clear ownership.
 
-Một workflow đáng tin phải chứng minh được **restart ở mọi điểm giữa transaction, message publish, HTTP call và response** vẫn không vi phạm những bất biến cốt lõi.
+A reliable workflow proves that **crashes at any point across transactions, publishing, HTTP calls, and responses** uphold core invariants.
 
-## 8. Idempotency cho cả hành động tiến và hành động bù trừ
+## 8. Idempotency for Both Forward Actions and Compensation
 
-Một lỗi thiết kế phổ biến là đặt Idempotency-Key cho **POST checkout** ở gateway nhưng không đặt key ổn định ở **capture, refund, release stock và create shipment**. Khi Saga retry, các service con vẫn có thể tạo tác dụng phụ trùng.
+A common oversight is requiring `Idempotency-Key` on **POST checkout** at the gateway while omitting stable keys on **capture, refund, stock release, and shipment creation**. When Sagas retry, downstream services still duplicate side effects.
 
-### 8.1. Ba lớp idempotency
+### 8.1. Three Layers of Idempotency
 
-| Lớp | Khóa nên đại diện cho | Rủi ro nếu thiếu |
+| Layer | Key Represents | Risk If Missing |
 | --- | --- | --- |
-| **API intent** | Một ý định checkout của caller trong tenant/scope | Client timeout rồi tạo hai Saga |
-| **Saga step** | Một bước cụ thể của một Saga | Worker crash rồi phát cùng lệnh hai lần |
-| **External provider operation** | Một capture/refund/shipment có side effect | Provider thực hiện hành động trùng vì nhiều HTTP call |
+| **API intent** | One caller checkout intent within tenant/scope | Client timeout creates two Sagas |
+| **Saga step** | One specific step of one Saga | Worker crash dispatches same command twice |
+| **External provider operation** | One side-effecting capture/refund/shipment | Provider executes duplicate action across HTTP retries |
 
-Ví dụ key minh họa:
+Illustrative key format:
 
 ~~~text
 Checkout intent: checkout-client42-901
@@ -635,28 +635,28 @@ Release stock:   saga901:inventory:release:1
 Create shipment: saga901:shipping:create:1
 ~~~
 
-Key phải có **scope và tính duy nhất** phù hợp với bên nhận; không dùng một chuỗi có thể va chạm giữa hai tenant hoặc hai provider. Với retry cùng hành động, **không tự sinh key mới theo attempt** nếu điều đó sẽ tạo giao dịch mới ở provider. Nếu business thực sự cần lần refund **thứ hai cho một phần tiền khác**, đó là một **intent mới có ràng buộc số tiền còn được hoàn**, không phải retry bước refund cũ.
+Keys must carry **scope and uniqueness** fitting the receiver; prevent collisions across tenants or providers. When retrying the same action, **never generate a fresh key per attempt** if that creates a new provider transaction. If the business genuinely needs a **second partial refund**, that is a **new intent bounded by remaining refundable amount**, not a retry of the first refund step.
 
-### 8.2. Điều kiện cho một hành động lũy đẳng
+### 8.2. Preconditions for Idempotent Actions
 
-Với **ReleaseReservation(res_901)**, một contract có thể quy định:
+For **ReleaseReservation(res_901)**, a contract may specify:
 
 ~~~text
-Nếu reservation đang HELD:
-  atomically chuyển HELD -> RELEASED và trả kết quả.
+If reservation is HELD:
+  atomically transition HELD -> RELEASED and return outcome.
 
-Nếu reservation đã RELEASED bởi cùng intent:
-  trả trạng thái đã release, không cộng tồn kho lần thứ hai.
+If reservation is already RELEASED by same intent:
+  return already-released status without adding stock twice.
 
-Nếu reservation đã CONSUMED:
-  từ chối release và báo cần quy trình return/adjustment.
+If reservation is CONSUMED:
+  reject release and indicate return/adjustment workflow needed.
 ~~~
 
-**Không implement release bằng cách “inventory.available += quantity” vô điều kiện**. Nếu request đến hai lần, tồn kho sẽ tăng gấp đôi. Tốt hơn là dùng **reservation state transition có điều kiện** và ràng buộc duy nhất.
+**Never implement release as an unconditional `inventory.available += quantity`.** Duplicate calls double available stock. Use **conditional reservation state transitions** and unique constraints instead.
 
-### 8.3. Điều kiện cho refund an toàn
+### 8.3. Conditions for Safe Refunds
 
-Refund phải tham chiếu **capture/payment cụ thể** và số tiền được phép hoàn. Ví dụ:
+Refunds must reference a **specific capture/payment** and eligible amount. Example:
 
 ~~~http
 POST /internal/payments/pay_901/refunds HTTP/1.1
@@ -671,223 +671,223 @@ Content-Type: application/json
 }
 ~~~
 
-Payment Service phải:
+Payment Service must:
 
-- Xác minh caller là service được ủy quyền, saga/tenant/payment reference hợp lệ.
-- Kiểm tra capture tồn tại và số tiền **chưa hoàn** đủ điều kiện.
-- Gắn stable intent key với một refund result/operation.
-- Không hoàn vượt số tiền có thể hoàn khi hai Saga/worker cùng yêu cầu.
-- Trả **pending/unknown/succeeded/failed** đúng semantics provider, không tự suy từ 2xx.
-- Lưu bằng chứng phục vụ đối soát và audit.
+- Verify the caller is an authorized service and saga/tenant/payment references match.
+- Verify the capture exists with sufficient **unrefunded** balance.
+- Bind the stable intent key to one refund result/operation.
+- Prevent over-refunding if two Sagas/workers request concurrently.
+- Return **pending/unknown/succeeded/failed** matching provider semantics—never infer from 2xx.
+- Persist evidence for reconciliation and auditing.
 
-Nếu Payment Provider cho phép refund bất đồng bộ, API **202** cho refund chỉ có nghĩa yêu cầu đã được nhận. Saga không được chuyển thẳng sang **CANCELLED_COMPENSATED** trước khi hoàn tất nghĩa vụ hoàn tiền theo contract.
+When a Payment Provider processes refunds asynchronously, HTTP **202** on refund means only accepted. The Saga must not transition to **CANCELLED_COMPENSATED** before fulfilling the refund obligation per contract.
 
-### 8.4. Retry giống intent và intent mới là hai tình huống khác
+### 8.4. Same-Intent Retry vs. New Intent
 
 ~~~text
 Retry:
-  Cùng saga_id + step + payload semantics + idempotency key.
-  Mục đích: xác minh/hoàn tất cùng một tác vụ.
+  Same saga_id + step + payload semantics + idempotency key.
+  Goal: verify/complete the same task.
 
 New business intent:
-  Có quyết định nghiệp vụ mới và các điều kiện/giới hạn mới.
-  Có key mới, audit riêng, không xóa kết quả intent cũ.
+  New business decision with new conditions/limits.
+  New key, separate audit, never overwrites old intent's outcome.
 ~~~
 
-Tài liệu cần công bố thời hạn lưu key của từng provider. Khi key hết hạn hoặc dữ liệu đã rời hệ thống, không tự giả định retry cũ vẫn an toàn; có thể phải **reconcile bằng resource reference hoặc chuyển manual review**.
+Docs must state each provider's key retention window. Once keys expire or purge, never assume old retries are safe; **reconcile by resource reference or route to manual review**.
 
-## 9. Reservation, TCC và điểm không thể quay lại
+## 9. Reservations, TCC, and Points of No Return
 
-Không phải Saga nào cũng bắt buộc **capture trước rồi refund**. Nếu nghiệp vụ và các provider hỗ trợ, có thể thiết kế các bước chuẩn bị trước khi commit giá trị thật.
+Not every Saga must **capture first and refund later**. When business rules and providers support it, prepare resources before committing final effects.
 
-### 9.1. Reserve–confirm–release
+### 9.1. Reserve–Confirm–Release
 
-Inventory Service thường hỗ trợ:
+Inventory Service commonly supports:
 
 ~~~text
-AVAILABLE -> HELD (reservation có TTL)
+AVAILABLE -> HELD (TTL-bound reservation)
 HELD -> CONSUMED (confirm/capture inventory)
 HELD -> RELEASED (cancel reservation)
-HELD -> EXPIRED (hết TTL theo quy tắc)
+HELD -> EXPIRED (TTL elapsed per policy)
 ~~~
 
-Điểm cốt lõi là reservation có **ID và trạng thái**, không chỉ trừ số tồn kho rồi hy vọng cộng lại đúng sau sự cố. Cần xác định:
+The key point is tracking reservations with **IDs and states**, rather than decrementing stock counts blindly and hoping increments restore them cleanly. Clarify:
 
-- TTL reservation và điều gì xảy ra khi Saga xử lý chậm.
-- Khi confirm và expire xảy ra đồng thời, bước nào thắng theo transaction/constraint.
-- Điều gì xảy ra nếu stock được giải phóng nhưng payment đã capture.
-- Cách xử lý khi cùng một SKU được đặt đồng thời bởi nhiều checkout.
-- Có phân biệt **tồn kho vật lý, tồn kho khả dụng và hàng đã giữ** không.
+- Reservation TTL and what happens if the Saga runs slowly.
+- When confirm and expire race, which wins per transaction/constraint.
+- What happens if stock releases while payment already captured.
+- Concurrency controls when multiple checkouts target the same SKU.
+- Distinctions among **physical stock, available stock, and reserved stock**.
 
-### 9.2. TCC (Try–Confirm–Cancel) so với Saga compensation
+### 9.2. TCC (Try–Confirm–Cancel) vs. Post-Commit Saga Compensation
 
-**Try–Confirm–Cancel** là kiểu phối hợp nơi dịch vụ hỗ trợ **giữ/chuẩn bị**, sau đó **confirm** hoặc **cancel** một tài nguyên đã giữ. Nó không giống việc thực hiện xong side effect rồi mới cố hoàn nguyên bằng một hành động khác.
+**Try–Confirm–Cancel** coordinates services supporting **hold/prepare**, followed by **confirm** or **cancel** on held resources. This differs from executing permanent side effects and undoing them via separate actions afterward.
 
-| Tiêu chí | Try–Confirm–Cancel | Saga compensation sau commit |
+| Criterion | Try–Confirm–Cancel | Post-Commit Saga Compensation |
 | --- | --- | --- |
-| Bước đầu | Try/hold nguồn lực | Thực hiện local business transaction |
-| Bước hoàn tất | Confirm tài nguyên đã giữ | Tiếp tục bước kế tiếp |
-| Khi không tiếp tục | Cancel phần chưa commit cuối | Thực hiện bù trừ cho tác động đã commit |
-| Điều kiện | Các service phải hỗ trợ resource reservation/hold semantics | Có forward và compensation phù hợp |
-| Rủi ro | Hold hết hạn, confirm/cancel race, capacity bị giữ | Compensation có thể thất bại hoặc không đảo ngược hết |
+| First phase | Try/hold resources | Execute local business transaction |
+| Completion phase | Confirm held resources | Advance subsequent steps |
+| On abort | Cancel uncommitted holds | Run compensation for committed effects |
+| Prerequisite | Services support hold/reservation semantics | Valid forward and compensating actions |
+| Risks | Holds expire, confirm/cancel races, tied-up capacity | Compensations can fail or reverse incompletely |
 
-TCC có thể giảm nhu cầu refund nếu payment hỗ trợ **authorize rồi capture khi đủ điều kiện**. Nhưng authorization có thể hết hạn, bị provider từ chối capture hoặc có giới hạn nghiệp vụ; nó **không biến mọi bước thành một transaction nguyên tử**.
+TCC lowers refund frequency when payments support **authorize then capture on eligibility**. Still, authorizations can expire, fail capture, or hit policy limits; TCC **does not turn distributed steps into one atomic transaction**.
 
-### 9.3. Đặt “pivot” ở bước ít đảo ngược nhất
+### 9.3. Place the "Pivot" at the Least Reversible Step
 
-Trong một số workflow có thể phân biệt:
+Workflows often separate into:
 
-- **Các bước chuẩn bị/bù trừ được:** giữ hàng, xác minh giá, tạo draft.
-- **Bước cam kết khó đảo ngược:** capture tiền, giao hàng cho carrier, phát chứng từ không thể thu hồi.
-- **Các bước hoàn tất có thể retry:** ghi nhận trạng thái/đồng bộ thông tin sau khi đã có quyết định chắc chắn.
+- **Preparatory/compensable steps:** stock holds, price checks, draft orders.
+- **Hard-to-reverse pivot step:** capturing funds, handing parcels to carriers, issuing non-revocable certificates.
+- **Retryable completion steps:** recording statuses/syncing records once committed.
 
-Một thiết kế có thể trì hoãn **capture hoặc bàn giao hàng** đến khi các điều kiện cần có đã được xác minh. Tuy nhiên, nếu business yêu cầu thu tiền trước mới bắt đầu chuẩn bị giao hàng, không thể tránh hoàn toàn refund. Phải **chọn điểm cam kết** theo chi phí rủi ro thực tế và công bố trạng thái chuyển tiếp.
+Designs can defer **capture or carrier handover** until prerequisites are verified. Still, if business rules require collecting money before warehouse prep begins, refunds remain unavoidable. **Choose pivot points** based on real risk costs and publish transition states.
 
-### 9.4. Sau điểm không thể quay lại, recovery có thể là “tiếp tục” chứ không phải “hủy”
+### 9.4. Past the Point of No Return, Recovery May Mean "Forward Recovery"
 
-Nếu kiện hàng đã bàn giao cho carrier, lệnh **cancel shipment** có thể bị từ chối. Trạng thái đúng có thể là **shipment_in_transit**, **return_requested**, **return_pending** hoặc **manual_review**, không thể quay về “chưa tạo đơn”.
+Once a parcel reaches the carrier, **cancel shipment** may be rejected. Accurate states become **shipment_in_transit**, **return_requested**, **return_pending**, or **manual_review**—never reverting to "order uncreated."
 
-Nhiều workflow có bước mà sau khi thành công, phương án an toàn nhất là **forward recovery**: sửa lỗi ở bước sau hoặc đối soát để hoàn tất, thay vì cố rollback phần đã trở nên không đảo ngược. Hệ thống phải có chính sách rõ để không tự phát refund và tiếp tục giao hàng theo hai nhánh mâu thuẫn.
+Many workflows have steps beyond which the safest path is **forward recovery**: fixing downstream errors or reconciling to completion instead of rolling back irreversible commitments. Enforce strict rules preventing issuing refunds and shipping simultaneously down conflicting branches.
 
-## 10. Retry, backoff, circuit breaker và dead-letter
+## 10. Retries, Backoff, Circuit Breakers, and Dead-Letter Queues
 
-Một bước thất bại không nhất thiết phải được bù trừ ngay. Cần phân biệt **lỗi có thể thử lại** với **lỗi nghiệp vụ cuối** và **kết quả chưa rõ**:
+A failed step does not always call for immediate compensation. Separate **retryable errors**, **definitive business rejections**, and **unknown outcomes**:
 
-| Loại | Ví dụ | Hành vi thường phù hợp |
+| Category | Examples | Typical Appropriate Action |
 | --- | --- | --- |
-| **Transient transport failure** | 503, connection reset, 429 | Retry có giới hạn/backoff nếu hành động an toàn theo idempotency |
-| **Unknown commit outcome** | Timeout sau khi gửi capture | Query/reconcile hoặc retry cùng key theo contract |
-| **Definitive business rejection** | Không đủ tồn kho; card declined có bằng chứng | Không retry y nguyên; chuyển nhánh xử lý theo nghiệp vụ |
-| **State conflict** | Reservation đã consumed; đơn đã cancelled | Đọc lại trạng thái, áp dụng transition hợp lệ |
-| **Permanent authorization error** | Service account thiếu scope | Sửa cấu hình/quyền; không lặp request vô hạn |
-| **Compensation pending** | Refund nhận 202 | Theo dõi operation/ledger; chưa kết luận đã hoàn tiền |
-| **Compensation rejected** | Refund bị provider từ chối vĩnh viễn | Chuyển đối soát, can thiệp được ủy quyền |
+| **Transient transport failure** | 503, connection reset, 429 | Bounded retry/backoff if idempotent |
+| **Unknown commit outcome** | Timeout after sending capture | Query/reconcile or retry same key per contract |
+| **Definitive business rejection** | Out of stock; evidenced card decline | Do not retry verbatim; branch per business flow |
+| **State conflict** | Reservation consumed; order cancelled | Re-read state, apply legal transition |
+| **Permanent authorization error** | Service account lacks scope | Fix config/permissions; stop endless retries |
+| **Compensation pending** | Refund returned 202 | Monitor operation/ledger; do not mark refunded yet |
+| **Compensation rejected** | Provider permanently rejects refund | Route to reconciliation and authorized intervention |
 
-### 10.1. Ngân sách retry và lịch thử lại
+### 10.1. Retry Budgets and Schedules
 
-Một chính sách retry thường cần:
+A retry policy typically defines:
 
-- Số lần tối đa hoặc **deadline tổng** cho từng bước.
-- **Exponential backoff có jitter**, tôn trọng Retry-After khi có và phù hợp.
-- Giới hạn request đồng thời, rate limit và circuit breaker.
-- Cùng idempotency key cho cùng side effect, không tạo key mới theo attempt.
-- Thời hạn giữ pending/unknown trước khi chuyển đối soát.
-- Cách xử lý khi provider unavailable lâu hơn retention của key.
+- Maximum attempts or **total deadline** per step.
+- **Exponential backoff with jitter**, honoring `Retry-After` when present and fitting.
+- Concurrency caps, rate limits, and circuit breakers.
+- Reusing the exact same idempotency key per side effect, never minting fresh keys per attempt.
+- Escalation threshold for pending/unknown items entering reconciliation.
+- Policy when provider downtime outlasts key retention.
 
-Không nên đặt nhiều lớp **client → gateway → orchestrator → payment service** đều retry vô hạn hoặc có cùng budget độc lập; các lớp có thể **nhân số request lên rất lớn**, gây retry storm. Nên phân định rõ **tầng nào sở hữu retry** và observability theo saga/step.
+Never let **client → gateway → orchestrator → payment service** each retry infinitely or hold independent overlapping budgets; layered retries **multiply requests massively**, triggering retry storms. Assign **retry ownership clearly** and instrument per saga/step.
 
-### 10.2. Dead-letter queue không có nghĩa công việc đã được xử lý
+### 10.2. Dead-Letter Queues Do Not Mean Work Is Finished
 
-Một event bị đẩy vào **DLQ** sau nhiều lần xử lý lỗi vẫn có thể mang **nghĩa vụ nghiệp vụ chưa hoàn tất**. Với yêu cầu hoàn tiền, sự tồn tại của DLQ record không cho phép đánh dấu Saga thành **CANCELLED_COMPENSATED**.
+An event routed to a **DLQ** after repeated failures still carries **unresolved business obligations**. For refunds, a DLQ record must never allow marking a Saga **CANCELLED_COMPENSATED**.
 
-Một DLQ/runbook cần xác định:
+A DLQ/runbook must define:
 
-- Ai nhận thông báo, mức độ ưu tiên và thời hạn xử lý.
-- Dữ liệu tối thiểu để replay: saga ID, step ID, event ID, reference, attempts và lỗi.
-- Cách kiểm tra side effect đã xảy ra trước khi phát lại.
-- Cách redrive không gây trùng hoặc làm đảo thứ tự.
-- Tiêu chí đóng nghĩa vụ và dấu vết quyết định manual override.
+- Who receives alerts, priority, and resolution SLA.
+- Minimal replay metadata: saga ID, step ID, event ID, references, attempts, and error.
+- How to check whether side effects already occurred before replaying.
+- Safe redrive procedures preventing duplicates or state regressions.
+- Criteria for closing obligations and auditing manual overrides.
 
-### 10.3. Không có “chỉ cần retry đủ lâu”
+### 10.3. There Is No "Just Retry Long Enough"
 
-Nếu payment refund bị từ chối do ràng buộc nghiệp vụ, retry 100 lần không sửa được nguyên nhân. Nếu provider đã capture nhưng không hỗ trợ query/idempotency sau khi key hết hạn, retry có thể nguy hiểm. **Hệ thống phải có đường chuyển sang trạng thái có người chịu trách nhiệm** và quy trình đối soát, thay vì giả định mọi lỗi đều tự lành.
+If a refund fails due to a business constraint, 100 retries won't fix it. If a provider captured funds yet lacks lookup/idempotency past key expiry, retrying becomes hazardous. **Systems must route failures to accountable human workflows** and reconciliation rather than assuming every error self-heals.
 
-## 11. Reconciliation: khôi phục dựa trên bằng chứng, không dựa trên giả định
+## 11. Reconciliation: Evidence-Based Recovery, Never Guesswork
 
-**Reconciliation (đối soát)** là quá trình so sánh trạng thái giữa các hệ thống hoặc giữa sổ trạng thái workflow với nguồn có thẩm quyền, phát hiện sai lệch rồi quyết định điều chỉnh an toàn. Nó đặc biệt quan trọng khi response có thể mất, webhook có thể trễ/trùng và side effect không cùng transaction.
+**Reconciliation** compares states across systems—or between workflow state logs and authoritative sources—detects discrepancies, and applies safe adjustments. It is vital when responses drop, webhooks lag/duplicate, and side effects commit independently.
 
-### 11.1. Những câu hỏi đối soát phải trả lời
+### 11.1. Questions Reconciliation Must Answer
 
-Với một Saga checkout chưa terminal:
+For a non-terminal checkout Saga:
 
-1. Trong Order DB, ý định và số tiền/currency được chấp thuận là gì?
-2. Inventory có reservation nào tương ứng và trạng thái **held/consumed/released/expired**?
-3. Provider có **authorization, capture, refund** nào theo stable business reference?
-4. Có shipment nào đã được tạo hoặc bàn giao cho carrier chưa?
-5. Event/callback nào đã nhận, đã xác minh nguồn và đã được xử lý?
-6. Trạng thái ghi trong Saga log có khớp các bằng chứng trên không?
-7. Nghĩa vụ còn mở là gì: giao hàng, void, refund, release hay liên hệ khách hàng?
-8. Hành động tiếp theo có thể gây tác dụng phụ trùng hoặc trái quyền không?
+1. In Order DB, what are the approved intent, amount, and currency?
+2. Does Inventory hold a matching reservation, and is it **held/consumed/released/expired**?
+3. Does the Provider hold an **authorization, capture, or refund** matching the stable business reference?
+4. Was any shipment created or handed over to a carrier?
+5. Which events/callbacks arrived, passed source verification, and ran?
+6. Does Saga log state match all authoritative evidence above?
+7. What obligations stay open: delivery, void, refund, release, or customer outreach?
+8. Could the next action trigger duplicate side effects or violate permissions?
 
-**Không dùng “không thấy webhook” làm bằng chứng chưa capture**. Webhook có thể thất lạc tạm thời, đến muộn hoặc không được gửi khi tích hợp sai. Tương tự, trạng thái “payment_unknown” không được tự tính là số tiền đã hoàn.
+**Never treat "no webhook seen" as proof no capture occurred.** Webhooks drop, lag, or fail due to integration bugs. Likewise, `payment_unknown` must never count as refunded money.
 
-### 11.2. Bảng các nguồn bằng chứng
+### 11.2. Evidence Source Matrix
 
-| Trạng thái cần xác minh | Nguồn có thể dùng | Giới hạn |
+| State to Verify | Usable Sources | Limitations |
 | --- | --- | --- |
-| Order đã tạo | Order DB/contract của Order Service | Không chứng minh Payment Provider đã nhận tiền |
-| Inventory đã reserve | Inventory reservation API/DB | Không chứng minh hàng vật lý đã giao |
-| Payment đã capture | Payment Provider query/ledger và event xác minh | Một event pending/authorized không đồng nghĩa captured |
-| Refund đã thành công | Provider refund state và reconciliation theo kỳ | Thành công kỹ thuật có thể khác thời điểm tiền về ngân hàng |
-| Shipment đã bàn giao | Shipping/Carrier status có thẩm quyền | Label created không đồng nghĩa package shipped |
-| Saga đã hoàn tất | Saga state + bằng chứng các bước | Cần bảo đảm state không được ghi terminal quá sớm |
+| Order created | Order DB/Order Service contract | Does not prove Payment Provider collected money |
+| Inventory reserved | Inventory reservation API/DB | Does not prove physical fulfillment |
+| Payment captured | Payment Provider query/ledger and verified events | Pending/authorized events do not equal captured |
+| Refund succeeded | Provider refund state and periodic settlement reports | Technical success may precede bank deposit timing |
+| Shipment handed over | Authoritative Shipping/Carrier status | Label created does not equal package shipped |
+| Saga completed | Saga state + per-step proof | Guard against premature terminal writes |
 
-Thứ tự ưu tiên nguồn dữ liệu và độ trễ cập nhật phải được **quy định cho từng tích hợp**. Nếu API provider trả eventual consistency và lookup chưa thấy capture ngay sau timeout, **“not found” trong một thời điểm** có thể chưa đủ kết luận request chưa bao giờ xảy ra.
+Source precedence and replication lag must be **explicit per integration**. If a provider query is eventually consistent and shows no capture seconds after a timeout, a single **"not found"** may not prove the request never executed.
 
-### 11.3. Ví dụ đối soát refund sau timeout
+### 11.3. Refund Reconciliation Example After Timeout
 
 ~~~text
 Saga: saga_901
-Expected obligation: refund 500.000 VND cho capture pay_901
+Expected obligation: refund 500,000 VND for capture pay_901
 Local refund command: refund-intent-901
 Provider response: timeout
 Saga state: REFUND_OUTCOME_UNKNOWN
 
 Reconciler:
-  1. Query provider bằng refund-intent-901 / capture reference.
-  2. Nếu provider xác nhận refund succeeded:
-       ghi bằng chứng, mark refund complete.
-  3. Nếu provider trả processing/pending:
-       giữ recovery pending, lên lịch kiểm tra tiếp.
-  4. Nếu provider xác nhận definitive failure:
-       phân loại retryable/permanent theo nguyên nhân.
-  5. Nếu provider không có cách xác minh:
-       không tạo refund mới tùy tiện; chuyển manual review.
+  1. Query provider by refund-intent-901 / capture reference.
+  2. If provider confirms refund succeeded:
+       record evidence, mark refund complete.
+  3. If provider returns processing/pending:
+       keep recovery pending, schedule next check.
+  4. If provider confirms definitive failure:
+       classify retryable/permanent by cause.
+  5. If provider offers no verification path:
+       never issue an arbitrary new refund; escalate to manual review.
 ~~~
 
-Một lệnh refund có thể đã được gửi hai lần qua network, nhưng provider có idempotency theo cùng key giúp cả hai lượt cùng ánh xạ tới một refund intent. Reconciler phải dùng đúng key/scope của bước đã phát, không tự tạo một refund mới mà không biết refund trước đã commit chưa.
+Even if a refund request crossed the network twice, provider idempotency under the same key maps both to one refund intent. Reconcilers must reuse the step's exact key/scope rather than starting a second refund before checking whether the first committed.
 
-### 11.4. Đối soát định kỳ và đối soát theo sự kiện
+### 11.4. Periodic vs. Event-Driven Reconciliation
 
-Có hai cách bổ sung:
+Both complement each other:
 
-- **Theo sự kiện:** khi nhận webhook/event, cập nhật trạng thái dựa trên proof hợp lệ và invariant, rồi đánh thức Saga.
-- **Định kỳ:** quét Saga stuck/unknown, payment/refund pending quá hạn hoặc dữ liệu sai lệch để tự chữa hoặc chuyển xử lý thủ công.
+- **Event-driven:** on verified webhooks/events, verify proof and invariants, update state, and wake the Saga.
+- **Periodic:** sweep stuck/unknown Sagas, overdue pending payments/refunds, and drifted records to self-heal or escalate.
 
-Chỉ dựa vào event có thể bỏ sót trường hợp event không đến; chỉ polling liên tục có thể đắt và chậm. Một thiết kế thường kết hợp hai cách và định nghĩa **deadline, retention và chi phí query provider**. Cần metric cho **tuổi nghĩa vụ chưa hoàn tất**, không chỉ độ dài queue.
+Events alone miss dropped notifications; pure polling is slow and expensive. Combine both with defined **deadlines, retention, and provider query cost limits**. Monitor **oldest unresolved obligation age**, not just queue length.
 
-### 11.5. Manual reconciliation cũng phải có contract
+### 11.5. Manual Reconciliation Needs Its Own Contract
 
-Một nhân viên vận hành không nên được trao một nút **“Mark success”** vô điều kiện. Quy trình thủ công cần:
+Support staff should never get an unconditional **"Mark Success"** button. Manual workflows need:
 
-- Phân quyền theo vai trò và tách nhiệm vụ khi liên quan tiền.
-- Hiển thị các bằng chứng từ nguồn có thẩm quyền, trạng thái trước và số tiền còn phải hoàn.
-- Kiểm tra điều kiện nghiệp vụ trước khi tạo hành động điều chỉnh.
-- Ghi người phê duyệt, lý do, ticket/reference và thời gian.
-- Dùng cùng cơ chế idempotency/conditional transition như hệ thống tự động.
-- Có đường rollback/điều chỉnh nếu kết quả thủ công sai.
+- Role-based permissions and separation of duties for money movements.
+- Display of authoritative source evidence, prior state, and remaining refundable balance.
+- Business precondition validation before executing adjustments.
+- Recording approver, reason, ticket/reference, and timestamp.
+- Same idempotency/conditional transition guards as automated flows.
+- Rollback/adjustment paths if manual intervention errs.
 
-**Manual review là một trạng thái được quản trị, không phải nơi chôn những Saga không thể tự phục hồi.**
+**Manual review is a governed state, not a graveyard for broken Sagas.**
 
-## 12. Đồng thời và cạnh tranh: hai Saga cùng chạm một tài nguyên
+## 12. Concurrency and Contention: Two Sagas Touching One Resource
 
-Khôi phục không chỉ là một chuỗi theo thời gian. Nhiều Saga có thể cùng dùng một **SKU**, một **payment**, một **order** hoặc một **voucher**; đồng thời một worker cũ có thể thức dậy sau khi lease hết hạn.
+Recovery does not happen in isolation. Concurrent Sagas compete over a **SKU**, **payment**, **order**, or **voucher**, while expired workers may wake up mid-flight.
 
-### 12.1. Hai checkout cùng giữ đơn vị tồn kho cuối cùng
+### 12.1. Two Checkouts Competing for the Last Stock Unit
 
-Nếu Inventory Service thực hiện:
+If Inventory Service executes:
 
 ~~~text
 READ available = 1
 Saga A: reserve 1
 Saga B: reserve 1
-WRITE available = 0 từ cả hai luồng
+WRITE available = 0 from both threads
 ~~~
 
-thì cả hai có thể tưởng đã giữ hàng, dẫn tới oversell nếu thiếu transaction/constraint. Cần **reservation nguyên tử cục bộ**, ví dụ dùng row locking, conditional update hoặc cơ chế phù hợp với kho dữ liệu:
+both think they reserved stock, causing overselling without transactions/constraints. Use **atomic local reservations**, e.g. row locks, conditional updates, or store-appropriate primitives:
 
 ~~~sql
--- Minh họa một phần cập nhật nguyên tử cục bộ.
+-- Illustrative partial atomic local update.
 UPDATE inventory
 SET available = available - :quantity,
     reserved = reserved + :quantity
@@ -896,76 +896,76 @@ WHERE tenant_id = :tenant_id
   AND available >= :quantity;
 ~~~
 
-Chỉ khi **số row được cập nhật** đáp ứng kỳ vọng và reservation record được lưu **cùng transaction** mới coi reserve thành công. Cần xử lý invariant khi release/confirm và không cộng lại nhiều lần. Ví dụ SQL chưa bao quát warehouse, lô hàng, nhiều SKU và các ràng buộc phức tạp.
+Confirm reservation only when the **updated row count** matches expectations and the reservation row persists in the **same transaction**. Guard release/confirm invariants so stock is never double-credited. This simplified SQL omits warehouses, batches, multi-SKU carts, and complex constraints.
 
-### 12.2. Hai hành động refund cùng một capture
+### 12.2. Two Refund Commands Against One Capture
 
-Giả sử hai tiến trình cùng thấy capture **500.000 VND** chưa được refund:
-
-~~~text
-Saga A: refund 500.000
-Saga B: refund 500.000
-~~~
-
-Nếu kiểm tra số tiền còn có thể hoàn rồi gửi provider mà không có điều phối hoặc ràng buộc, cả hai có thể cùng phát lệnh. **Idempotency key khác nhau** có thể khiến provider coi đây là hai refund khác nhau.
-
-Payment Service cần bảo vệ **tổng amount đã refund/đang reserve để refund không vượt amount captured**, có ràng buộc transaction/ledger và chính sách xử lý refund pending. Trạng thái pending có thể phải **giữ ngân sách hoàn tiền** cho đến khi kết quả được xác nhận hoặc được release an toàn.
-
-### 12.3. Cancel và confirm xảy ra đồng thời
-
-Một user nhấn hủy trong khi Orchestrator đang confirm order:
+Suppose two processes both see a **500,000 VND** unrefunded capture:
 
 ~~~text
-Worker A: nhận lệnh confirm order
-Worker B: nhận lệnh cancel order
+Saga A: refund 500,000
+Saga B: refund 500,000
 ~~~
 
-Nếu cả hai đọc **status=pending**, rồi ghi **confirmed** và **cancelled** không có điều kiện, trạng thái cuối phụ thuộc thứ tự commit ngẫu nhiên và side effect có thể mâu thuẫn. Cần state machine có transition nguyên tử:
+Without synchronization or constraints, checking refundable balance and calling the provider lets both fire. **Different idempotency keys** make the provider treat them as two separate refunds.
+
+Payment Service must enforce **total refunded + pending-refund amounts never exceed captured amount**, using ledger transactions/constraints and locking pending refund budgets until outcomes settle or release safely.
+
+### 12.3. Cancel and Confirm Happening Concurrently
+
+A user clicks cancel while the Orchestrator confirms the order:
+
+~~~text
+Worker A: receives confirm order command
+Worker B: receives cancel order command
+~~~
+
+If both read **status=pending** and write **confirmed** and **cancelled** unconditionally, final state depends on commit luck while side effects conflict. Enforce atomic state-machine transitions:
 
 ~~~text
 PENDING -> CONFIRMING -> CONFIRMED
 PENDING -> CANCELLING -> CANCELLED_COMPENSATED
-CONFIRMING -> CANCELLING? chỉ nếu policy cho phép và có cơ chế bù trừ
-CONFIRMED -> CANCELLING? có thể cần return/refund workflow riêng
+CONFIRMING -> CANCELLING? only if policy permits and compensation exists
+CONFIRMED -> CANCELLING? likely needs separate return/refund workflow
 ~~~
 
-**Không được đồng thời chạy forward và compensation cho cùng bước mà không có cơ chế đồng bộ/phân xử rõ ràng.** Có thể dùng version column, compare-and-swap, per-order workflow lock hoặc serialized command processing, tùy kiến trúc. Khóa chỉ có ý nghĩa nếu mọi writer liên quan tuân thủ nó.
+**Never execute forward progress and compensation concurrently for the same step without explicit arbitration.** Use version columns, compare-and-swap, per-order workflow locks, or serialized command processing depending on architecture. Locks only work when every writer honors them.
 
-### 12.4. Worker lease, fencing và “zombie worker”
+### 12.4. Worker Leases, Fencing, and "Zombie Workers"
 
-Giả sử worker A claim Saga, gặp pause dài. Lease hết hạn, worker B tiếp tục. Worker A tỉnh lại và phát lệnh capture cũ.
+Suppose Worker A claims a Saga and stalls in a long GC pause. Its lease expires and Worker B takes over. Worker A wakes up and sends an old capture command.
 
-Để giảm nguy cơ:
+Mitigations:
 
-- Mỗi claim có **lease/version/fencing token** nếu storage và downstream hỗ trợ.
-- Transition Saga dùng **expected state/version** trước khi ghi kết quả.
-- Lệnh downstream có **stable step ID/idempotency key** để worker cũ không tạo side effect mới.
-- Các kết quả tới trễ phải được so khớp với **step instance và attempt semantics**, không ghi đè trạng thái mới.
-- Không giữ khóa phân tán rồi giả định khóa ấy tự bảo vệ mọi side effect bên ngoài.
+- Issue a **lease/version/fencing token** per claim where storage and downstreams support it.
+- Guard Saga transitions with **expected state/version** before recording outcomes.
+- Give downstream calls **stable step IDs/idempotency keys** so stale workers cannot produce fresh side effects.
+- Match late results against **step instance and attempt semantics**, never overwriting newer states.
+- Never assume distributed locks alone protect external side effects.
 
-Một fencing token chỉ có hiệu lực nếu **bên nhận thật sự từ chối token cũ**. Nếu provider bên ngoài không hỗ trợ fencing, idempotency và reconciliation vẫn là lớp bảo vệ cần thiết.
+A fencing token works only if **the receiver genuinely rejects stale tokens**. Where external providers lack fencing, idempotency and reconciliation remain indispensable.
 
-### 12.5. Event đến trễ hoặc sai thứ tự
+### 12.5. Delayed or Out-of-Order Events
 
-Một event **PaymentFailed** có thể đến sau **PaymentSucceeded** vì broker, retry hoặc nguồn dữ liệu có độ trễ. Không cập nhật Saga theo luật “event nào đến cuối cùng thì thắng” mà không xem **event ID, provider transaction, sequence/occurred_at có thẩm quyền và state transition**.
+A **PaymentFailed** event can arrive after **PaymentSucceeded** due to broker redeliveries or lagging sources. Never update Sagas using "last event wins" without inspecting **event IDs, provider transaction references, authoritative sequences/`occurred_at`, and valid transitions**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Event A: payment.processing
 Event B: payment.succeeded
-Event A bị redeliver sau B
+Event A redelivered after B
 ~~~
 
-Nếu handler chỉ ghi **payment.status = event.status**, payment có thể bị kéo lùi từ succeeded về processing. Cần **monotonic state transition** nơi thích hợp và cơ chế xử lý các trường hợp đảo ngược hợp lệ như refund/chargeback bằng **event type/trạng thái mới**, không giả vờ capture chưa từng thành công.
+A handler blindly setting `payment.status = event.status` regresses payment from succeeded back to processing. Enforce **monotonic state transitions** where appropriate and represent legitimate post-success reversals like refunds/chargebacks with **distinct event types/states**, never pretending the capture never happened.
 
-## 13. Bảo mật tại ranh giới hệ thống và trong bù trừ
+## 13. Security at System Boundaries and During Compensation
 
-Compensation có thể thực hiện các thao tác nhạy cảm hơn request đầu: **hoàn tiền, giải phóng tồn kho, hủy vận đơn, thu hồi quyền**. Vì vậy các lệnh bù trừ phải được xác thực, phân quyền và ghi audit như hành động nghiệp vụ bình thường.
+Compensation executes operations even more sensitive than initial requests: **refunding money, freeing stock, cancelling shipments, revoking access**. Compensating commands require strict authentication, authorization, and auditing just like normal business actions.
 
-### 13.1. Không tin tenant ID do caller tự khai
+### 13.1. Never Trust Caller-Declared Tenant IDs
 
-Ví dụ client gửi:
+Suppose a client sends:
 
 ~~~http
 POST /v1/checkouts HTTP/1.1
@@ -978,67 +978,67 @@ Content-Type: application/json
 }
 ~~~
 
-Order Service **không được tin trường tenant_id tự khai** để điều phối Saga của org_moon. Phải kiểm tra caller được quyền tác động tới order cụ thể và xác lập **trusted tenant context** từ cơ chế xác thực/ủy quyền. Khi phát lệnh tới Inventory/Payment, identity và scope phải được truyền qua một ranh giới được bảo vệ.
+Order Service **must ignore the self-declared `tenant_id`** and never run Sagas inside `org_moon`. Verify caller permissions over the target order and establish a **trusted tenant context** from auth/authz context. Propagate identity and scopes to Inventory/Payment strictly across protected boundaries.
 
-### 13.2. Quyền của service không thay thế kiểm tra nghiệp vụ
+### 13.2. Service Privileges Do Not Replace Business Checks
 
-Payment Service có thể cho Checkout Orchestrator quyền gọi refund, nhưng vẫn cần kiểm tra:
+Payment Service may grant Checkout Orchestrator permission to call refund, yet must still check:
 
-- Saga thực sự liên quan tới capture ID đó.
-- Tenant/customer và currency của capture khớp.
-- Amount còn đủ để refund.
-- Refund chưa được thực hiện cho cùng intent.
-- Lý do/cấp phê duyệt phù hợp chính sách.
-- Operation không bị vô hiệu hóa do workflow đã chuyển sang trạng thái khác.
+- The Saga genuinely links to that capture ID.
+- Tenant/customer and currency match the capture.
+- Remaining refundable balance suffices.
+- No refund already executed for that intent.
+- Reason/approval level complies with policy.
+- Workflow state hasn't invalidated the operation.
 
-Không cho phép một service có credential rộng **hoàn tiền cho bất kỳ capture ID nào** chỉ vì request được gửi từ mạng nội bộ.
+Never allow an internal service holding broad credentials to **refund arbitrary capture IDs** merely because the call came from an internal network.
 
-### 13.3. Webhook là bằng chứng chỉ khi được xác minh
+### 13.3. Webhooks Are Evidence Only After Verification
 
-Một webhook PaymentSucceeded phải được xác minh theo profile provider: chữ ký/HMAC hoặc cơ chế xác thực được hỗ trợ, raw body/canonicalization, timestamp/replay protection khi có và quan hệ event–transaction. **Chữ ký hợp lệ không tự chứng minh event thuộc đúng order/tenant/số tiền**; vẫn phải đối chiếu các trường này với saga intent và source of truth.
+Verify `PaymentSucceeded` webhooks per provider profile: signatures/HMAC or supported auth, raw body/canonicalization, timestamp/replay checks, and event-to-transaction linkage. **A valid signature alone does not prove an event belongs to the right order, tenant, or amount**; cross-check all fields against the saga intent and authoritative records.
 
-### 13.4. Secret và PII trong Saga log
+### 13.4. Secrets and PII in Saga Logs
 
-Saga log giúp phục hồi nhưng có thể giữ lại thông tin nhạy cảm lâu hơn request thông thường. Nên:
+Saga logs aid recovery yet often outlive normal request logs. Therefore:
 
-- Lưu reference/tokenization thay vì raw thông tin thanh toán và địa chỉ khi có thể.
-- Bảo vệ quyền đọc/ghi ở kho Saga, outbox/inbox và DLQ.
-- Không log Authorization, API key, chữ ký webhook, CVV hoặc access token.
-- Có retention, redaction, encryption và audit theo yêu cầu dữ liệu.
-- Không dùng saga ID, customer ID hoặc payment ID làm metric label độ biến thiên cao.
+- Store references/tokens instead of raw card data and full addresses wherever possible.
+- Restrict read/write permissions on Saga stores, outboxes/inboxes, and DLQs.
+- Never log `Authorization` headers, API keys, webhook secrets, CVVs, or access tokens.
+- Apply retention, redaction, encryption, and auditing per data policies.
+- Avoid putting saga IDs, customer IDs, or payment IDs into high-cardinality metric labels.
 
-Trong tài liệu mẫu, dùng ID/token giả. Một **correlation ID** giúp điều tra nhưng không phải chứng cứ quyền truy cập; API tra cứu operation vẫn cần authorization mỗi lần gọi.
+Documentation samples use dummy IDs/tokens. A **correlation ID** aids debugging without proving authorization; operation lookup APIs still enforce authorization on every call.
 
-### 13.5. Manual override và phân quyền tách nhiệm vụ
+### 13.5. Manual Overrides and Separation of Duties
 
-Một nút “force complete” có thể giúp vận hành thoát một Saga bị kẹt nhưng cũng có thể che khoản tiền còn chưa hoàn. Với hành động không thể phục hồi hoặc có giá trị cao, cần **phê duyệt phù hợp, hiển thị bằng chứng, giới hạn số tiền và audit bất biến**. Không nên cho cùng một người vừa tạo yêu cầu refund, vừa tự xác nhận refund succeeded mà không có bằng chứng provider.
+A "force complete" button rescues stuck Sagas yet can also conceal unrefunded money. For irreversible or high-value actions, require **proper approvals, evidence display, amount limits, and immutable audit logs**. Never allow the same person to request a refund and self-approve marking it succeeded without provider proof.
 
-## 14. Observability: nhìn thấy nghĩa vụ chưa hoàn tất
+## 14. Observability: Seeing Unresolved Obligations
 
-Một API trả 202 đều đặn và có 99,9% HTTP success có thể vẫn có hàng nghìn Saga kẹt ở **REFUND_OUTCOME_UNKNOWN**. Vì vậy observability phải đo cả **transport**, **workflow state** và **business outcome**.
+An API steadily returning 202 with 99.9% HTTP success could still have thousands of Sagas stuck in **REFUND_OUTCOME_UNKNOWN**. Observability must measure **transport**, **workflow state**, and **business outcome** together.
 
-### 14.1. Các chỉ số hữu ích
+### 14.1. Useful Metrics
 
-| Metric/SLI | Câu hỏi |
+| Metric/SLI | Question Answered |
 | --- | --- |
-| **saga_started_total** | Bao nhiêu workflow mới được chấp nhận? |
-| **saga_terminal_success_total** | Bao nhiêu workflow đạt kết quả cuối thành công? |
-| **saga_compensation_started_total** | Bao nhiêu workflow cần bù trừ và vì sao? |
-| **saga_compensation_completed_total** | Bao nhiêu workflow bù trừ thật sự hoàn tất? |
-| **saga_recovery_pending_age** | Nghĩa vụ lâu nhất chưa giải quyết tồn tại bao lâu? |
-| **saga_unknown_outcome_count** | Bao nhiêu bước chưa biết đã commit chưa? |
-| **reconciliation_lag / mismatch_count** | Trạng thái Saga lệch nguồn có thẩm quyền trong bao lâu? |
-| **outbox_backlog_age** | Lệnh/event đã ghi nhưng chưa được publish bao lâu? |
-| **inbox_duplicate_count** | Bao nhiêu message trùng đã được xử lý an toàn? |
-| **payment_refund_pending_amount** | Giá trị nghĩa vụ hoàn tiền còn pending theo currency |
-| **retry_attempts / DLQ depth** | Hệ thống có đang mắc retry storm hoặc lỗi dai dẳng không? |
-| **time_to_terminal_outcome** | Từ 202 tới kết quả cuối mất bao lâu? |
+| **saga_started_total** | How many new workflows were accepted? |
+| **saga_terminal_success_total** | How many workflows reached terminal success? |
+| **saga_compensation_started_total** | How many workflows triggered compensation, and why? |
+| **saga_compensation_completed_total** | How many compensations genuinely finished? |
+| **saga_recovery_pending_age** | How old is the oldest unresolved obligation? |
+| **saga_unknown_outcome_count** | How many steps remain uncertain whether committed? |
+| **reconciliation_lag / mismatch_count** | How long/how often Saga state diverges from authoritative sources? |
+| **outbox_backlog_age** | How long have committed commands/events awaited publishing? |
+| **inbox_duplicate_count** | How many duplicate messages were safely suppressed? |
+| **payment_refund_pending_amount** | Value of pending refund obligations by currency |
+| **retry_attempts / DLQ depth** | Are retry storms or persistent errors occurring? |
+| **time_to_terminal_outcome** | Total time from 202 acceptance to final outcome? |
 
-Không gộp số tiền khác currency vào một số không có đơn vị/điều kiện quy đổi; báo cáo VND và USD cần tách hoặc quy đổi theo chính sách tài chính rõ ràng. Không chỉ đo **queue length**; một job kẹt 2 ngày trong queue chỉ có một phần tử vẫn rất nghiêm trọng.
+Never sum amounts across currencies without units/conversion rules; report VND and USD separately or convert under explicit financial policies. Do not track only **queue length**; a single job stuck for 2 days in a 1-item queue is still severe.
 
-### 14.2. Correlation và trace qua nhiều hệ thống
+### 14.2. Cross-System Correlation and Tracing
 
-Một trace logic minh họa:
+Illustrative logical trace:
 
 ~~~text
 trace_id: trace_abc
@@ -1057,66 +1057,66 @@ span H: reconciliation refund_901 succeeded
 span I: saga cancelled_compensated
 ~~~
 
-Không hứa một distributed trace duy nhất luôn sống xuyên suốt quy trình nhiều ngày; có thể liên kết bằng **saga ID, operation ID, causation ID và business reference** trong logs/spans/events. Cần truyền trace context qua HTTP/message theo hạ tầng, nhưng không để một traceparent do client tự khai trở thành bằng chứng ủy quyền.
+Do not promise one distributed trace survives seamlessly across multi-day workflows; link via **saga ID, operation ID, causation ID, and business references** across logs/spans/events. Propagate trace context per infrastructure standards, without treating caller-supplied `traceparent` headers as authorization proof.
 
-### 14.3. Alert theo tác động nghiệp vụ
+### 14.3. Alert by Business Impact
 
-Một cảnh báo thực tế nên phân biệt:
+Alerts should distinguish:
 
-- **Infrastructure/transient:** một worker restart nhưng Saga được lease lại và tiếp tục.
-- **Service degraded:** provider timeout tăng, latency completion vượt SLO.
-- **Business obligation:** nhiều refund pending quá deadline, payment_unknown không đối soát được.
-- **Integrity/security:** refund vượt amount, capture trùng, cross-tenant access hoặc trạng thái đơn sai bất biến.
+- **Infrastructure/transient:** worker restarted, Saga re-leased and continued.
+- **Service degraded:** provider timeouts rising, completion latency breaching SLO.
+- **Business obligation:** pending refunds past deadline, un-reconciled `payment_unknown`.
+- **Integrity/security:** over-refunds, duplicate captures, cross-tenant access, broken order invariants.
 
-Lỗi **integrity/security** có thể yêu cầu chặn luồng phát hành hoặc cô lập chức năng ngay dù volume nhỏ. Một pod khỏe không làm biến mất nghĩa vụ tiền của khách hàng.
+**Integrity/security** errors may require halting releases or isolating features immediately even at low volume. Healthy pods do not erase customer money obligations.
 
-### 14.4. SLO cần đo kết quả cuối theo cohort
+### 14.4. SLOs Must Measure Cohort Outcomes
 
-Ví dụ:
+Example:
 
 ~~~text
 Checkout completion SLI:
-  Số checkout hợp lệ đã nhận và đạt SUCCEEDED trong 3 phút
-  --------------------------------------------------------
-  Số checkout hợp lệ đã nhận, đã đủ thời gian đánh giá deadline
+  Valid accepted checkouts reaching SUCCEEDED within 3 minutes
+  ------------------------------------------------------------
+  Total valid accepted checkouts eligible for deadline evaluation
 
 Compensation completion SLI:
-  Số workflow cần bù trừ hoàn tất nghĩa vụ trong 30 phút
-  -----------------------------------------------------
-  Số workflow đã vào COMPENSATING và đủ thời gian đánh giá
+  Compensating workflows resolving obligations within 30 minutes
+  --------------------------------------------------------------
+  Total workflows entering COMPENSATING eligible for evaluation
 ~~~
 
-Các ngưỡng 3/30 phút là **ví dụ để minh họa cách định nghĩa**, không phải cam kết áp dụng cho mọi cổng thanh toán. Đối với refund về tài khoản ngân hàng, có thể cần nhiều mốc: provider refund accepted, provider refund settled và thời gian tiền về ngân hàng; không gộp chúng thành một trạng thái mơ hồ.
+These 3/30-minute thresholds are **illustrative definitions**, not universal payment SLAs. Bank refunds may require distinct milestones: provider refund accepted, provider refund settled, and bank posting time—never merge them into one vague status.
 
-## 15. Ma trận sự cố: bước nào lỗi thì trạng thái nào đúng?
+## 15. Failure Matrix: When Step X Fails, Which State Is Right?
 
-Trước khi triển khai một Saga, hãy lập **failure matrix** cho từng bước. Với mỗi lỗi, ghi lại điều đã chắc chắn commit, điều còn nghi ngờ và lệnh khôi phục được phép phát.
+Before building a Saga, map a **failure matrix** per step. Record what definitively committed, what stays ambiguous, and which recovery commands are allowed.
 
-### 15.1. Ví dụ checkout với inventory, payment và shipment
+### 15.1. Checkout Example with Inventory, Payment, and Shipment
 
-| Thời điểm lỗi | Bằng chứng đã có | Không nên kết luận | Hành động ưu tiên |
+| Failure Point | Known Evidence | Must Not Conclude | Priority Action |
 | --- | --- | --- | --- |
-| Trước khi tạo Saga record | Chưa có ACK; có thể chưa ghi | “Chắc chắn chưa ghi” chỉ từ timeout | Query/retry cùng intent key theo contract |
-| Sau Saga commit, trước trả 202 | Operation đã được lưu bền | Client sẽ tự biết operation ID | Retry cùng key, trả cùng operation |
-| Reserve bị từ chối chắc chắn do hết hàng | Chưa có reservation | Payment đã diễn ra | Dừng forward, trả business outcome phù hợp |
-| Reserve timeout | Chưa rõ reservation có tồn tại | Reserve thất bại và có thể tạo cái khác | Query reservation theo key; reconcile |
-| Reserve thành công, capture bị từ chối chắc chắn | Reservation held; chưa capture | Có nghĩa vụ refund | Release reservation, kết thúc khi release xác nhận |
-| Capture timeout | Reservation held; capture unknown | Chưa bị thu tiền | Query payment, giữ trạng thái chưa rõ |
-| Capture confirmed, shipment definitively failed | Đã có capture + reservation | “Rollback” được tiền tức thì | Refund/void theo khả năng; release; theo dõi |
-| Shipment timeout sau capture | Capture có; shipment outcome unknown | Không có shipment | Query shipment trước khi quyết định bù trừ |
-| Refund request trả 202 | Refund được nhận, chưa chắc settled | Khách đã nhận lại tiền | Đánh dấu recovery pending và poll/reconcile |
-| Refund response timeout | Không rõ đã tạo refund chưa | Có thể gửi refund key mới | Query/retry cùng refund key |
-| Release reservation response mất | Không rõ release đã commit | Có thể cộng hàng thêm lần nữa | Query/retry idempotent release theo reservation |
-| Outbox publish thành công rồi process crash | Broker có thể có event | Chỉ phát đúng một lần | Consumer dedup; outbox relay tiếp tục |
-| Worker xử lý xong rồi crash trước ACK broker | Side effect có thể đã commit | Message mới đến là việc mới | Dedup theo message/step, trả cùng kết quả |
-| Lease worker A hết và B takeover | Hai worker có thể cùng chạy | Chỉ B có quyền gây side effect theo mặc định | Conditional transitions + stable downstream idempotency |
-| Một bước bù trừ bị từ chối vĩnh viễn | Nghĩa vụ chưa hoàn tất | Saga đã cancelled_compensated | Manual review/reconciliation với owner |
+| Before Saga record creation | No ACK; may not be persisted | "Definitely didn't write" from timeout alone | Query/retry same intent key per contract |
+| After Saga commit, before returning 202 | Operation durably saved | Client already knows operation ID | Retry same key, return same operation |
+| Reserve definitively rejected (out of stock) | No reservation exists | Payment occurred | Halt forward path, return business outcome |
+| Reserve timeout | Uncertain if reservation exists | Reserve failed so safe to make another | Query reservation by key; reconcile |
+| Reserve succeeded, capture definitively declined | Reservation held; no capture | Refund obligation exists | Release reservation; complete once release verified |
+| Capture timeout | Reservation held; capture unknown | Card wasn't charged | Query payment, retain unknown state |
+| Capture confirmed, shipment definitively failed | Capture + reservation exist | Instant money "rollback" | Refund/void per capability; release; monitor |
+| Shipment timeout after capture | Capture exists; shipment unknown | No shipment exists | Query shipment before compensating |
+| Refund request returns 202 | Refund accepted, not yet settled | Customer already got money | Mark recovery pending and poll/reconcile |
+| Refund response timeout | Uncertain if refund created | Safe to send new refund key | Query/retry with same refund key |
+| Release reservation response lost | Uncertain if release committed | Safe to re-add stock | Query/retry idempotent release on reservation |
+| Outbox published, then process crashes | Broker may hold event | Published exactly once | Consumer dedup; outbox relay resumes |
+| Worker finishes, crashes before broker ACK | Side effect may have committed | Redelivered message is new work | Dedup by message/step, return same outcome |
+| Worker A lease expires, B takes over | Both workers may run | Only B can cause side effects automatically | Conditional transitions + stable downstream idempotency |
+| Compensation permanently rejected | Obligation remains open | Saga is `cancelled_compensated` | Manual review/reconciliation with owner |
 
-**Điểm quan trọng:** Không có hàng nào trong bảng cho phép dùng **status HTTP của một hop** để mặc định xác nhận trạng thái mọi hệ thống còn lại. Kết quả phải gắn với bằng chứng tại ranh giới nghiệp vụ.
+**Crucial point:** Nowhere in this table may a **single hop's HTTP status** dictate state across unrelated systems. Outcomes depend on business-boundary evidence.
 
-### 15.2. Những bất biến cần kiểm thử qua lỗi
+### 15.2. Invariants to Test Across Failures
 
-Giả sử:
+Suppose:
 
 ~~~text
 captured_amount_minor_units = 500000 VND
@@ -1124,21 +1124,21 @@ refunded_success_amount = 0..500000 VND
 refunded_pending_amount = 0..500000 VND
 ~~~
 
-Bất biến minh họa:
+Illustrative invariants:
 
-- **Không hoàn nhiều hơn capture hợp lệ**, kể cả nhiều request refund đồng thời.
-- Không cho cùng một **step intent** capture hai lần do retry.
-- Reservation không thể đồng thời ở hai trạng thái terminal mâu thuẫn **RELEASED** và **CONSUMED** theo cùng bản ghi trạng thái.
-- Một Order không được coi **SUCCEEDED** và **CANCELLED_COMPENSATED** cùng lúc theo một saga version.
-- Nếu payment đã captured mà shipment không thể tiếp tục, hệ thống phải còn **một nghĩa vụ phục hồi được theo dõi** cho tới khi xử lý xong.
-- Không trả trạng thái hoàn tiền thành công nếu chỉ có refund request accepted.
-- Không nhận event/payment/shipment thuộc tenant khác vào Saga hiện tại.
+- **Never refund more than valid captured funds**, even under concurrent refund requests.
+- Never allow one **step intent** to capture twice due to retries.
+- A reservation cannot simultaneously hold conflicting terminal states **RELEASED** and **CONSUMED** in the same state record.
+- An order cannot be both **SUCCEEDED** and **CANCELLED_COMPENSATED** for the same saga version.
+- If payment captured yet shipment cannot proceed, the system must preserve **a tracked recovery obligation** until resolved.
+- Never report refund succeeded merely upon refund request acceptance.
+- Never let events/payments/shipments from another tenant mutate the current Saga.
 
-Với nhiều currency, phải kiểm tra đơn vị của từng phép cộng/so sánh; không cộng số USD với số VND bằng integer thuần.
+For multi-currency flows, verify units before adding/comparing; never add raw USD and VND integers together.
 
-### 15.3. Phân biệt “không thất thoát” và “không có trạng thái trung gian”
+### 15.3. Distinguish "Zero Data Loss" from "Zero Intermediate States"
 
-Một hệ thống Saga có thể có trạng thái:
+A Saga might show:
 
 ~~~text
 Order: cancellation_pending
@@ -1147,11 +1147,11 @@ Payment: refund_processing
 Shipping: not_created
 ~~~
 
-Đây **không nhất thiết là lỗi dữ liệu** nếu nó là trạng thái trung gian được công bố, được giám sát và có deadline phục hồi. Lỗi nghiêm trọng là **mất dấu nghĩa vụ**, thông báo kết quả sai hoặc trạng thái trung gian kéo dài không có owner/đường recovery.
+This **is not a bug** when it is a documented, monitored intermediate state with recovery deadlines. A severe bug is **dropping obligations**, lying about results, or leaving intermediate states stranded forever with no owner or recovery path.
 
-## 16. Pseudocode orchestrator có khả năng khôi phục
+## 16. Recoverable Orchestrator Pseudocode
 
-Ví dụ TypeScript sau mô tả **cấu trúc thuật toán và các guard**, không phải chương trình production có thể chạy độc lập. Các helper như **store**, **inventory**, **payments**, **shipping** phải được triển khai với transaction, authentication, idempotency và contract riêng; không nên sao chép một bản pseudocode rồi tin rằng nó tự giải quyết distributed consistency.
+The TypeScript snippet below demonstrates **control flow structure and guards**, not a standalone production program. Helpers like **store**, **inventory**, **payments**, and **shipping** require real transactions, auth, idempotency, and dedicated contracts; never copy pseudocode expecting automatic distributed consistency.
 
 ~~~typescript
 type StepState =
@@ -1264,25 +1264,25 @@ async function beginCompensationAfterDefinitiveShippingFailure(
 }
 ~~~
 
-### 16.1. Giới hạn cố ý của pseudocode
+### 16.1. Intentional Limitations of the Pseudocode
 
-Đoạn mã chỉ biểu diễn **cách lên lịch lệnh**; nó chưa xử lý:
+This snippet only demonstrates **command scheduling**; it omits:
 
-- Kiểm tra caller/tenant và quyền truy cập.
-- Cơ chế claim/lease/fencing thực tế của outbox relay.
-- Kết quả payment provider và các error semantics.
-- Atomicity/dedup ở service nhận.
-- Retry/backoff và lịch reconcile.
-- Các bước shipment thuộc nhánh không hủy được.
-- Quản lý nhiều payment/refund một phần và nhiều item inventory.
-- Race giữa cancel và confirm.
-- Audit, retention, encryption và manual override.
+- Caller/tenant checks and authorization.
+- Real claim/lease/fencing mechanics in the outbox relay.
+- Payment provider responses and error semantics.
+- Atomicity/deduplication at receiving services.
+- Retries/backoff and reconciliation scheduling.
+- Non-cancellable shipment branches.
+- Multi-payment/partial-refund and multi-item inventory tracking.
+- Cancel vs. confirm races.
+- Auditing, retention, encryption, and manual overrides.
 
-**Một state enum và một lệnh UPDATE đơn thuần không thay thế thiết kế distributed workflow.** Chúng chỉ là nền tảng để thể hiện ranh giới quyết định.
+**A state enum and a bare UPDATE do not replace distributed workflow design.** They merely express decision boundaries.
 
-### 16.2. Guard khi nhận kết quả bất đồng bộ
+### 16.2. Guards When Receiving Asynchronous Outcomes
 
-Giả sử Payment Service gửi một kết quả capture đến chậm:
+Suppose Payment Service delivers a late capture outcome:
 
 ~~~typescript
 type CaptureResult = {
@@ -1328,70 +1328,70 @@ async function onCaptureResult(
 }
 ~~~
 
-Ví dụ chưa đủ để phân xử mọi event đến muộn: trong triển khai thật, trước khi cập nhật capture phải xác minh **trạng thái hiện tại, transition hợp lệ, nguồn bằng chứng và phiên bản event**. Nếu Saga đã vào một nhánh compensation khác, không thể chỉ cập nhật capture rồi gửi **workflow.advance** vô điều kiện. Vì vậy **transitionAndEnqueue** phải enforce luật state machine ở tầng lưu trữ, không chỉ so version.
+This snippet alone cannot arbitrate every delayed event: production code must verify **current state, valid transitions, evidence source, and event version** before updating capture. If the Saga has already entered another compensation branch, updating capture and blindly emitting **workflow.advance** is unsafe. Thus **transitionAndEnqueue** must enforce state machine rules at the storage layer, not just version equality.
 
-## 17. Ma trận kiểm thử lỗi ở đúng ranh giới commit
+## 17. Failure Test Matrix at Exact Commit Boundaries
 
-Kiểm thử một Saga không thể chỉ gọi happy path một lần và xác nhận response JSON. Cần **failure injection ở các cửa sổ quan trọng**, quan sát kết quả của toàn bộ workflow và cả **tác dụng phụ không được xảy ra**.
+Testing a Saga cannot stop at running the happy path once and checking JSON responses. Inject **faults across critical commit windows**, verifying full workflow outcomes and **prohibited side effects**.
 
-| Test ID | Điểm tiêm lỗi | Expected behavior |
+| Test ID | Fault Injection Point | Expected Behavior |
 | --- | --- | --- |
-| **SG-01** | Tất cả service thành công | Saga SUCCEEDED, order state đúng, một capture, một shipment |
-| **SG-02** | Client timeout trước POST 202 | Retry cùng intent key tìm lại cùng Saga hoặc tạo đúng một Saga |
-| **SG-03** | Commit Saga rồi crash trước trả 202 | Intent không mất; client retry nhận cùng operation |
-| **SG-04** | Order DB commit nhưng outbox chưa publish | Relay tiếp tục sau restart, không mất command |
-| **SG-05** | Outbox publish xong rồi crash trước mark published | Command có thể được gửi lại; consumer không gây side effect trùng |
-| **SG-06** | Inventory hết hàng, trả definitive failure | Không capture tiền; trả business outcome đúng |
-| **SG-07** | Reserve thành công, payment declined | Reservation được release, Saga kết thúc theo policy |
-| **SG-08** | Reserve timeout sau commit | Query/retry cùng key, không tạo hai reservation |
-| **SG-09** | Hai Saga giữ SKU cuối cùng | Không oversell, một hoặc cả hai bị từ chối theo dữ liệu thực |
-| **SG-10** | Capture timeout sau provider commit | Reconcile tìm capture cũ, không tạo khoản thu thứ hai |
-| **SG-11** | Payment trả 202 processing | Không tự đánh dấu captured, chờ kết quả |
-| **SG-12** | Provider webhook captured đến hai lần | Dedup và không advance Saga hai lần |
-| **SG-13** | Webhook cũ processing đến sau captured | Không ghi lùi trạng thái terminal |
-| **SG-14** | Shipping definitive failure sau capture | Lên kế hoạch refund + release, theo dõi nghĩa vụ |
-| **SG-15** | Shipping timeout nhưng thực tế tạo shipment | Tra cứu trước khi refund/cancel; không tạo shipment trùng |
-| **SG-16** | Refund request timeout sau commit | Retry/query cùng key, không hoàn hai lần |
-| **SG-17** | Refund trả 202 pending | Saga RECOVERY_PENDING; không nói tiền đã hoàn |
-| **SG-18** | Refund rejected vĩnh viễn | MANUAL_REVIEW có owner/evidence, nghĩa vụ không biến mất |
-| **SG-19** | Release gọi hai lần | Inventory không tăng hai lần, state RELEASED ổn định |
-| **SG-20** | Reservation đã consumed rồi release đến muộn | Không release sai; chuyển nhánh điều chỉnh phù hợp |
-| **SG-21** | Consumer xử lý xong rồi crash trước ACK | Redelivery an toàn, side effect không nhân đôi |
-| **SG-22** | Worker A pause quá lease, B takeover | Fencing/guard và idempotency chặn tác dụng phụ trùng |
-| **SG-23** | User cancel song song với confirm | Chỉ một transition hợp lệ thắng, không có forward/compensation mâu thuẫn |
-| **SG-24** | Service rollback sang build cũ giữa Saga | Có compatibility cho state/event version; không bỏ nghĩa vụ |
-| **SG-25** | Message event schema cũ được replay | Decoder/adapters xử lý đúng hoặc đưa vào remediation có dấu vết |
-| **SG-26** | Payment amount/currency không khớp order | Không đánh dấu completed; cảnh báo integrity và đối soát |
-| **SG-27** | Saga của tenant A gửi request truy cập tenant B | Từ chối, không đọc/ghi/bù trừ dữ liệu ngoài quyền |
-| **SG-28** | Restart toàn bộ orchestrator trong compensation | Đọc saga log, tiếp tục đúng bước với key cũ |
-| **SG-29** | Provider unavailable lâu hơn idempotency retention | Không retry mù, reconcile/manual policy theo contract |
-| **SG-30** | DLQ redrive cùng event nhiều lần | Không tạo side effect trùng; không tự đóng Saga |
-| **SG-31** | Outbox relay chậm hàng giờ | Alert backlog age, intent vẫn bền vững, không mất command |
-| **SG-32** | 20 Saga đồng thời refund cùng capture sai | Không hoàn quá số tiền captured, phát hiện conflict |
-| **SG-33** | Queue consumer cùng xử lý một step song song | Conditional state transition thắng một lần |
-| **SG-34** | Saga đi vào manual review rồi operator retry | Có authorization, audit, stable key và bằng chứng |
-| **SG-35** | Operation GET khi refund pending | HTTP 200 nhưng business status recovery_pending chính xác |
-| **SG-36** | Khách hàng retry checkout với key khác | Chính sách phát hiện double-intent/order lock ngăn thu trùng nếu contract yêu cầu |
+| **SG-01** | All services succeed | Saga SUCCEEDED, accurate order state, one capture, one shipment |
+| **SG-02** | Client times out before POST 202 | Retry with same intent key finds existing Saga or creates exactly one |
+| **SG-03** | Saga commits then crashes before returning 202 | Intent persists; client retry receives same operation |
+| **SG-04** | Order DB commits while outbox hasn't published | Relay resumes after restart; zero lost commands |
+| **SG-05** | Outbox publishes then crashes before marking published | Command redelivers; consumer causes zero duplicate side effects |
+| **SG-06** | Inventory out of stock, definitive rejection | No payment capture; accurate business outcome |
+| **SG-07** | Reserve succeeds, payment declined | Reservation released, Saga finishes per policy |
+| **SG-08** | Reserve times out after commit | Query/retry same key, never creates two reservations |
+| **SG-09** | Two Sagas reserve last SKU unit | No oversell; one or both rejected per real stock |
+| **SG-10** | Capture times out after provider commit | Reconcile finds prior capture; no second charge |
+| **SG-11** | Payment returns 202 processing | Never auto-marks captured; awaits outcome |
+| **SG-12** | Provider captured webhook arrives twice | Deduplicated, never advances Saga twice |
+| **SG-13** | Stale processing webhook arrives after captured | Never regresses terminal state |
+| **SG-14** | Definitive shipping failure after capture | Schedules refund + release, tracks obligation |
+| **SG-15** | Shipping times out yet actually created shipment | Look up before refunding/cancelling; no duplicate shipment |
+| **SG-16** | Refund times out after commit | Retry/query same key; no double refund |
+| **SG-17** | Refund returns 202 pending | Saga RECOVERY_PENDING; never claims money returned |
+| **SG-18** | Refund permanently rejected | MANUAL_REVIEW with owner/evidence; obligation stays open |
+| **SG-19** | Release called twice | Stock does not double-increment; RELEASED state stays stable |
+| **SG-20** | Reservation consumed before late release arrives | Refuses erroneous release; routes to adjustment workflow |
+| **SG-21** | Consumer finishes then crashes before ACK | Safe redelivery; zero duplicated side effects |
+| **SG-22** | Worker A pauses past lease, B takes over | Fencing/guards + idempotency stop duplicate side effects |
+| **SG-23** | User cancels concurrently with confirm | One valid transition wins; no conflicting forward/compensation |
+| **SG-24** | Service rolls back to older build mid-Saga | State/event schema compatibility holds; no dropped obligations |
+| **SG-25** | Older event schema replayed | Decoders/adapters handle cleanly or trace remediation |
+| **SG-26** | Payment amount/currency mismatches order | Never marks completed; triggers integrity alert and reconciliation |
+| **SG-27** | Tenant A Saga attempts accessing tenant B | Denied; zero cross-tenant reads/writes/compensations |
+| **SG-28** | Full orchestrator restart during compensation | Reads saga log, resumes exact step with original key |
+| **SG-29** | Provider unavailable longer than idempotency retention | Stops blind retries; reconciles/escalates per contract |
+| **SG-30** | DLQ redrives same event repeatedly | No duplicate side effects; never auto-closes Saga |
+| **SG-31** | Outbox relay stalls for hours | Alerts on backlog age; intent persists safely without loss |
+| **SG-32** | 20 concurrent Sagas wrongly refund same capture | Never exceeds captured amount; conflicts caught |
+| **SG-33** | Queue consumers process same step concurrently | Conditional state transition succeeds once |
+| **SG-34** | Saga enters manual review then operator retries | Authorized, audited, stable key, evidenced |
+| **SG-35** | GET operation while refund pending | HTTP 200 with accurate `recovery_pending` business status |
+| **SG-36** | Customer retries checkout with a fresh key | Double-intent policy/order lock blocks duplicate charge if contract requires |
 
-### 17.1. Kiểm thử happy path chưa đủ: xác minh âm tính
+### 17.1. Happy-Path Testing Is Not Enough: Verify Negatives
 
-Với mỗi test, cần quan sát **những điều không được xảy ra**:
+Every test must assert **what must not happen**:
 
 ~~~text
-Không có hai capture cho một intent.
-Không có hai refund cho cùng compensation intent.
-Không release reservation đang CONSUMED.
-Không có order SUCCEEDED khi payment chưa được xác minh.
-Không có Saga CANCELLED_COMPENSATED khi refund còn pending.
-Không có event nào của tenant khác cập nhật Saga.
-Không có nghĩa vụ bị mất chỉ vì worker restart hoặc DLQ.
+No two captures for one intent.
+No two refunds for one compensation intent.
+No releasing a CONSUMED reservation.
+No order SUCCEEDED without verified payment.
+No Saga CANCELLED_COMPENSATED while refund stays pending.
+No event from another tenant mutating a Saga.
+No obligations lost across worker restarts or DLQs.
 ~~~
 
-Một test thấy **HTTP 409 đúng** nhưng hệ thống đã gửi capture trước khi trả lỗi vẫn không đạt. Cần kiểm tra dữ liệu tại nguồn có thẩm quyền, inbox/outbox, số side effect và trạng thái cuối sau recovery.
+A test observing the right **HTTP 409** while the system fired a capture beforehand still fails. Assert authoritative source state, inbox/outbox rows, side-effect counts, and post-recovery final states.
 
-### 17.2. Kiểm thử bằng barrier thay vì sleep ngẫu nhiên
+### 17.2. Test with Deterministic Barriers Rather Than Random Sleeps
 
-Hãy đặt các hook ở môi trường test:
+Place test-only hooks at key points:
 
 ~~~text
 pause_after_order_commit
@@ -1404,89 +1404,89 @@ pause_before_worker_ack
 pause_after_worker_lease_expiry
 ~~~
 
-Tại từng hook, test runner chủ động **kill process, cắt network hoặc phát message trùng**, sau đó cho hệ thống tiếp tục và quan sát kết quả. Các hook chỉ dùng trong môi trường có kiểm soát, không đưa vào đường public để bên ngoài điều khiển.
+At each hook, the test runner deliberately **kills processes, severs networks, or injects duplicate messages**, then resumes execution and inspects outcomes. Keep hooks strictly inside controlled test environments—never exposed on public paths.
 
-Một test dựa vào **sleep 500 ms rồi hy vọng crash đúng lúc** sẽ dễ flaky và khó tái hiện. Kết hợp fixture riêng, fake clock, test provider hỗ trợ idempotency và API kiểm tra side effect giúp đánh giá đáng tin hơn.
+Tests relying on **`sleep 500 ms` hoping a crash lands mid-window** are flaky and hard to reproduce. Combine deterministic hooks, fake clocks, idempotent test providers, and side-effect inspection APIs.
 
-### 17.3. Kiểm tra eventual consistency đúng mức cam kết
+### 17.3. Verify Eventual Consistency at the Contracted Level
 
-Nếu contract cho phép refund mất thời gian, test không nên assert **refunded** ngay khi HTTP trả 202. Hãy assert:
+When contracts allow asynchronous refunds, tests should not assert **refunded** immediately upon HTTP 202. Assert:
 
-1. Saga đã vào trạng thái có thể quan sát như **RECOVERY_PENDING**.
-2. Nghĩa vụ hoàn tiền có reference và thời hạn được ghi bền.
-3. Khi provider chuyển sang **succeeded**, Saga cập nhật đến kết quả cuối.
-4. Nếu provider bị lỗi dai dẳng, Saga chuyển manual review và giữ nghĩa vụ.
-5. Không trạng thái trung gian nào bị hiểu là hoàn tất bởi client hoặc báo cáo kế toán.
+1. The Saga entered an observable state such as **RECOVERY_PENDING**.
+2. The refund obligation, reference, and deadline persisted durably.
+3. Once the provider transitions to **succeeded**, the Saga advances to its terminal outcome.
+4. If the provider fails persistently, the Saga routes to manual review preserving the obligation.
+5. No intermediate state is misinterpreted as completed by clients or accounting reports.
 
-Điều này kiểm tra **safety trong khi chờ** và **liveness của quy trình khôi phục**, không đòi mọi hệ thống phải nhất quán tức thời.
+This validates **safety while waiting** and **liveness of recovery**, without demanding impossible instant consistency.
 
-## 18. Quy trình thiết kế một Saga từ bất biến đến cách vận hành
+## 18. Saga Design Process: From Invariants to Operations
 
-Trước khi chọn thư viện workflow hoặc broker, hãy viết **bản đồ quyết định nghiệp vụ**. Một quy trình triển khai có thể đi theo các bước sau:
+Before picking a workflow engine or broker, build a **business decision map**. Follow these steps:
 
-1. **Xác định intent và trạng thái cuối:** người dùng muốn điều gì, khi nào được thông báo thành công, khi nào phải bù trừ?
-2. **Liệt kê các hệ thống sở hữu dữ liệu:** Order, Inventory, Payment, Shipping, CRM, Accounting. Mỗi hệ thống sở hữu transaction nào?
-3. **Xác định bất biến:** không thu trùng, không bán vượt tồn, không báo completed khi chưa xác minh, không hoàn quá số tiền.
-4. **Phân loại side effect:** có thể retry, có thể bù trừ, cần reservation, không thể đảo ngược hoặc cần manual intervention.
-5. **Sắp xếp forward actions** để giảm chi phí compensation; xác định điểm cam kết/pivot và điều kiện thành công từng bước.
-6. **Thiết kế state machine:** running, waiting, unknown, compensating, recovery_pending, terminal và các transition hợp lệ.
-7. **Thiết kế API contract:** 202/operation ID hoặc response đồng bộ đúng semantics, lỗi, idempotency, timeout/retry và quyền tra cứu.
-8. **Thiết kế local transactions:** schema Saga, outbox/inbox, unique constraint, reservation state, conditional transition, lease/fencing nếu cần.
-9. **Thiết kế hợp đồng của từng service:** request key/reference, trạng thái async, query outcome, cancel/refund semantics, thời hạn idempotency.
-10. **Thiết kế đường đối soát:** hệ thống nào là nguồn có thẩm quyền, khi nào poll, khi nào nhận webhook, khi nào manual review.
-11. **Định nghĩa failure matrix:** lỗi trước/sau commit, duplicate/delay/out-of-order, rollback build, crash và timeout.
-12. **Gắn observability và runbook:** alert cho pending quá hạn, reconciliation gap, refund obligation và lỗi bảo mật.
-13. **Thử trong môi trường có kiểm soát:** tiêm lỗi tại từng điểm commit và kiểm tra cả tác dụng phụ không được phép.
-14. **Rollout thận trọng:** kiểm tra tương thích event/state schema với worker cũ; có đường ngừng nhận intent mới nhưng vẫn phục hồi intent đã nhận.
+1. **Define intent and final states:** what does the user want, when is success declared, and when must compensation run?
+2. **List data-owning systems:** Order, Inventory, Payment, Shipping, CRM, Accounting. Which transaction does each own?
+3. **Define invariants:** no double-charging, no overselling, no unverified completions, no over-refunding.
+4. **Classify side effects:** retryable, compensable, requiring holds, irreversible, or manual-only.
+5. **Order forward actions** to minimize compensation cost; place the pivot step and per-step success criteria.
+6. **Design the state machine:** running, waiting, unknown, compensating, recovery_pending, terminal, and guarded transitions.
+7. **Design the API contract:** 202/operation ID or synchronous semantics, errors, idempotency, timeouts/retries, and lookup permissions.
+8. **Design local transactions:** Saga tables, outbox/inbox, unique constraints, reservation states, conditional updates, leases/fencing.
+9. **Design per-service contracts:** keys/references, async statuses, outcome queries, cancel/refund rules, idempotency retention.
+10. **Design reconciliation paths:** authoritative sources, polling vs. webhook triggers, manual review escalation.
+11. **Build the failure matrix:** pre/post-commit faults, duplicates/delays/reordering, build rollbacks, crashes, timeouts.
+12. **Wire observability and runbooks:** alerts for overdue pendings, reconciliation gaps, refund debts, security violations.
+13. **Test in controlled environments:** inject faults at every commit window and assert prohibited side effects.
+14. **Roll out carefully:** verify event/state schema compatibility with older workers; allow halting new intake while recovering existing work.
 
-### 18.1. Bản thiết kế tối thiểu cho từng bước
+### 18.1. Minimal Per-Step Design Sheet
 
-| Câu hỏi thiết kế | Ví dụ với payment capture |
+| Design Question | Example for Payment Capture |
 | --- | --- |
-| Ai sở hữu dữ liệu? | Payment Service/Provider |
-| Input nào xác định intent? | order ID, amount, currency, stable capture key |
-| Bằng chứng thành công? | Capture ID + trạng thái captured từ nguồn có thẩm quyền |
-| Lỗi xác định? | Provider từ chối có kết quả cuối đáng tin |
-| Khi timeout? | OUTCOME_UNKNOWN; query theo key/reference |
-| Side effect được retry không? | Chỉ cùng intent key trong thời hạn provider cho phép |
-| Có compensation không? | Refund theo capture ID, amount và policy |
-| Compensation khi nào được coi xong? | Refund đạt trạng thái cuối theo định nghĩa nghiệp vụ |
-| Event có trùng/sai thứ tự không? | Có thể; dedup/transition guard |
-| Ai xử lý khi kẹt? | Payment reconciliation worker, sau đó manual review |
-| Client nhìn thấy gì? | Operation status và kết quả cuối được lọc theo quyền |
+| Who owns the data? | Payment Service/Provider |
+| What inputs define the intent? | order ID, amount, currency, stable capture key |
+| Proof of success? | Capture ID + captured state from authoritative source |
+| Definitive failure? | Reliable final provider decline |
+| On timeout? | OUTCOME_UNKNOWN; query by key/reference |
+| Is the side effect retryable? | Same intent key only within provider retention |
+| Does compensation exist? | Refund by capture ID, amount, and policy |
+| When is compensation done? | Refund reaches business-defined final state |
+| Can events duplicate/reorder? | Yes; dedup/transition guards |
+| Who handles stuck items? | Payment reconciliation worker, then manual review |
+| What does the client see? | Filtered operation status and final outcome per permissions |
 
-**Một bảng như vậy cho từng bước có giá trị hơn việc chỉ vẽ một sơ đồ A → B → C.** Nó làm lộ các khoảng trống thiết kế như “không có API query outcome”, “không biết refund có thể hủy được không”, hoặc “không có ai chịu trách nhiệm khi compensation thất bại”.
+**Filling this sheet per step beats drawing a simple A → B → C diagram.** It surfaces hidden gaps early—like "no outcome query API," "unclear whether refunds can cancel," or "no owner when compensation fails."
 
-### 18.2. Lưu ý về ranh giới hợp đồng và phiên bản
+### 18.2. Contract Boundaries and Versioning Notes
 
-Mỗi service có thể triển khai code mới khi Saga còn chạy theo hợp đồng cũ. Ví dụ:
+Services deploy new builds while Sagas from older contracts are still in flight:
 
 ~~~text
-Saga bắt đầu với Payment API contract v1
-Payment Service được deploy build mới hỗ trợ v1/v2
-Saga tiếp tục dùng provider reference/key theo v1
-Inventory event schema được bổ sung field tùy chọn
-Outbox chứa message từ trước rollout
+Saga started under Payment API contract v1
+Payment Service deploys new build supporting v1/v2
+Saga continues using v1 provider references/keys
+Inventory event schema adds an optional field
+Outbox contains pre-rollout messages
 ~~~
 
-Không nên thay đổi semantics của một event hoặc cách hiểu step state **ngay giữa Saga đang chạy** nếu worker cũ hoặc dữ liệu lịch sử không đọc được. Cần chiến lược versioning của **workflow state, command/event schema và adapter**, cùng bài test replay outbox/inbox/Saga log từ phiên bản trước. **Phiên bản triển khai** không nhất thiết đồng nghĩa **phiên bản API contract hoặc data schema**.
+Never alter event semantics or step-state interpretations **mid-flight for active Sagas** if older workers or historical records break. Version **workflow states, command/event schemas, and adapters**, and test replaying historical outbox/inbox/Saga rows. **Deployment versions** do not equal **API contract or data schema versions**.
 
-### 18.3. Ngừng nhận intent mới khác với ngừng phục hồi intent cũ
+### 18.3. Halting New Intakes Differs from Halting Recovery
 
-Khi Payment Provider outage, có thể cần:
+During a Payment Provider outage, you may need to:
 
-- Tạm từ chối **checkout mới** hoặc giới hạn khả năng tiếp nhận theo policy.
-- Tiếp tục cho client **GET operation status**.
-- Duy trì worker **reconciliation và compensation** với rate limit an toàn.
-- Cho phép operator được ủy quyền xử lý các nghĩa vụ còn tồn đọng.
+- Temporarily reject **new checkouts** or throttle intake per policy.
+- Keep **GET operation status** available for clients.
+- Keep **reconciliation and compensation** workers running safely within rate limits.
+- Let authorized operators clear remaining obligations.
 
-**Tắt toàn bộ worker** vì muốn “ngừng checkout” có thể khiến refund pending không bao giờ được hoàn tất. Cần tách capability **admission** với **recovery**.
+**Shutting down all workers** to "stop checkouts" strands pending refunds indefinitely. Separate **admission** controls from **recovery** pipelines.
 
-## 19. Bài tập tình huống: đã thu tiền nhưng chưa biết có vận đơn hay không
+## 19. Scenario Exercise: Money Collected Yet Shipment Unconfirmed
 
-Một nền tảng bán lẻ có Order, Inventory, Payment và Shipping Service. Cả bốn service dùng database riêng, gọi nhau qua HTTP/message broker và **không tham gia một distributed transaction chung**.
+A retail platform has Order, Inventory, Payment, and Shipping Services. All four own separate databases, communicate over HTTP/message brokers, and **share no distributed transaction**.
 
-Giả sử:
+Suppose:
 
 ~~~text
 order_id:          ord_901
@@ -1497,141 +1497,141 @@ inventory:         sku_101 x 2
 checkout intent:   checkout-client42-901
 ~~~
 
-### 19.1. Chuỗi sự kiện
+### 19.1. Sequence of Events
 
-| Thời điểm | Sự kiện | Dấu vết có thẩm quyền |
+| Time | Event | Authoritative Trace |
 | --- | --- | --- |
-| T0 | Client POST checkout, dùng Idempotency-Key K | Order Service lưu op_901 và Saga |
-| T1 | Inventory reserve thành công | res_901 ở trạng thái HELD |
-| T2 | Payment capture được gửi với key C1 | Provider xử lý pay_901 |
-| T3 | HTTP từ provider timeout | Saga ghi OUTCOME_UNKNOWN |
-| T4 | Webhook PaymentCaptured tới, chữ ký được xác minh | Provider xác nhận pay_901 captured 500000 VND |
-| T5 | Shipping create gửi với key S1 | Carrier tạo shipment_901 nhưng response bị mất |
-| T6 | Orchestrator nhìn thấy timeout của Shipping | Saga ghi shipment OUTCOME_UNKNOWN |
-| T7 | Một worker cũ định gửi **refund mới với key R2** | Chưa có bằng chứng shipment thực sự thất bại |
-| T8 | Client retry POST checkout bằng **key K mới** | Có nguy cơ tạo intent khác và payment trùng |
-| T9 | Carrier query cho thấy shipment_901 đã tạo | Bằng chứng shipment không thất bại |
-| T10 | Một event PaymentProcessing cũ tới sau PaymentCaptured | Event out-of-order |
+| T0 | Client POSTs checkout with Idempotency-Key K | Order Service persists op_901 and Saga |
+| T1 | Inventory reserve succeeds | res_901 in HELD state |
+| T2 | Payment capture sent with key C1 | Provider processes pay_901 |
+| T3 | Provider HTTP times out | Saga records OUTCOME_UNKNOWN |
+| T4 | PaymentCaptured webhook arrives, signature verified | Provider confirms pay_901 captured 500000 VND |
+| T5 | Shipping create sent with key S1 | Carrier creates shipment_901, response lost |
+| T6 | Orchestrator observes Shipping timeout | Saga marks shipment OUTCOME_UNKNOWN |
+| T7 | Stale worker prepares to send **new refund with key R2** | No proof shipping actually failed |
+| T8 | Client retries POST checkout with **new key K'** | Risks new intent and double payment |
+| T9 | Carrier lookup shows shipment_901 exists | Proof shipment did not fail |
+| T10 | Stale PaymentProcessing event arrives after PaymentCaptured | Out-of-order event |
 
-### 19.2. Câu hỏi phân tích
+### 19.2. Analysis Questions
 
-1. Vì sao timeout ở T3 không chứng minh capture thất bại? Hệ thống phải làm gì trước T4?
-2. Tại T4, điều kiện nào cần kiểm tra ngoài **chữ ký webhook hợp lệ** trước khi chuyển capture sang succeeded?
-3. Tại T6, có nên refund ngay vì Shipping timeout không? Vì sao?
-4. Ở T7, nếu worker tạo refund với key R2 mà không kiểm tra reference cũ, có thể phát sinh vấn đề gì?
-5. Tại T8, làm sao client retry an toàn khi response của POST checkout trước đó có thể mất?
-6. Ở T9, Saga nên chuyển tiếp theo nhánh nào nếu shipment còn hợp lệ và chưa bàn giao? Điều gì thay đổi nếu carrier xác nhận đã giao hàng?
-7. Tại T10, hệ thống cần bảo vệ điều gì khi event cũ đến sau event thành công?
-8. Saga log cần lưu ít nhất những định danh và trạng thái nào để khôi phục sau khi Orchestrator restart?
-9. Hãy thiết kế ba lệnh bù trừ với **precondition, idempotency key và điều kiện terminal**.
-10. Nếu refund đã được phát nhưng còn pending, API GET operation phải trả trạng thái gì cho client?
-11. Hãy chỉ ra ít nhất hai điểm nơi **local transaction + outbox** hữu ích và hai điểm nơi **outbox không đủ**.
-12. Xây dựng một bộ test gồm ít nhất mười ca, trong đó có duplicate event, crash trước/ sau publish, two-worker race, cross-tenant request và refund không thể hoàn tất.
+1. Why doesn't the timeout at T3 prove capture failed? What must happen before T4?
+2. At T4, beyond a **valid webhook signature**, what must be checked before marking capture succeeded?
+3. At T6, should a refund trigger immediately due to the Shipping timeout? Why or why not?
+4. At T7, if the worker sends a refund with key R2 without checking old references, what problems arise?
+5. At T8, how do clients retry safely when an earlier checkout POST response was lost?
+6. At T9, which branch should the Saga follow if the shipment is valid and un-handed-over? What changes if the carrier confirms already delivered?
+7. At T10, what must the system guard against when an older event arrives after success?
+8. Which minimal identifiers and states must the Saga log retain to recover after an Orchestrator restart?
+9. Design three compensating commands with **preconditions, idempotency keys, and terminal criteria**.
+10. While an issued refund remains pending, which status must `GET operation` return to clients?
+11. Identify at least two places where **local transaction + outbox** helps and two where **outbox is insufficient**.
+12. Build a test suite of at least ten cases covering duplicate events, pre/post-publish crashes, two-worker races, cross-tenant requests, and unresolvable refunds.
 
-### 19.3. Hướng giải tham khảo
+### 19.3. Reference Solution Guide
 
-**Câu 1:** Provider có thể đã commit pay_901 rồi mất response; phải giữ OUTCOME_UNKNOWN, query theo stable payment reference/key và/hoặc chờ event xác minh. Không phát capture key mới chỉ vì network timeout.
+**Q1:** Provider may have committed `pay_901` before losing the response; keep `OUTCOME_UNKNOWN`, query by stable payment reference/key, and/or wait for verified events. Never issue a new capture key over a network timeout.
 
-**Câu 2:** Ngoài proof của webhook, cần đối chiếu **provider transaction ID, saga/order reference, tenant, amount/currency, event ID, schema version và trạng thái hiện tại**. Một chữ ký đúng không tự chứng minh event thuộc đúng đơn.
+**Q2:** Beyond webhook proof, verify **provider transaction ID, saga/order reference, tenant, amount/currency, event ID, schema version, and current state**. A valid signature does not automatically prove an event belongs to the right order.
 
-**Câu 3:** Không. Shipping timeout chưa chứng minh không tạo shipment. Phải query theo shipment intent/reference; nếu đã tạo, có thể tiếp tục forward workflow hoặc áp dụng quy trình cancel shipment nếu có lý do khác. Refund trước khi biết shipment tồn tại có thể khiến hệ thống vừa hoàn tiền vừa giao hàng.
+**Q3:** No. A Shipping timeout does not prove no shipment was created. Query by shipment intent/reference; if created, continue the forward workflow or run shipment cancellation if other reasons dictate. Refunding before checking risks both refunding money and shipping goods.
 
-**Câu 4:** Key R2 có thể bị provider coi là một refund intent khác. Cần tạo một **compensation intent có key ổn định** chỉ sau khi xác định bù trừ phù hợp, và retry cùng key; Payment Service kiểm tra tổng số tiền còn được hoàn.
+**Q4:** Key R2 looks like a distinct refund intent to the provider. Create a **stable-keyed compensation intent** only once compensation is justified, and retry using that same key; Payment Service must guard total refundable amount.
 
-**Câu 5:** Client dùng lại **K** và cùng payload theo contract hoặc tra cứu operation bằng reference đã biết. Nếu key K mới được hiểu là intent mới, hệ thống phải có ràng buộc nghiệp vụ chống double checkout nếu không cho phép hai checkout đồng thời trên cùng order.
+**Q5:** Clients reuse **K** with identical payload per contract, or look up the operation via known references. If a new key is treated as a new intent, business uniqueness/order locks must prevent double checkout when concurrent checkouts on one order are disallowed.
 
-**Câu 6:** Nếu shipment_901 hợp lệ, Orchestrator có thể tiếp tục xác nhận order theo rule đã định, không tự bù trừ chỉ vì timeout. Nếu hàng đã giao, **cancel label** không còn là rollback đủ; có thể cần return/đối soát/điều chỉnh theo quy trình hậu giao hàng.
+**Q6:** If `shipment_901` is valid, the Orchestrator can continue confirming the order per rules rather than compensating over a timeout. If already delivered, **label cancellation** is no longer sufficient rollback; use post-delivery return/reconciliation/adjustment workflows.
 
-**Câu 7:** Event PaymentProcessing cũ không được kéo state **CAPTURED** về **PROCESSING**. Dùng event identity, source reference, state transition và sequence/nguồn có thẩm quyền theo contract.
+**Q7:** Stale `PaymentProcessing` must never revert **CAPTURED** back to **PROCESSING**. Enforce event identity, source reference, valid state transitions, and authoritative sequence/source rules per contract.
 
-**Câu 8:** Tối thiểu saga ID, tenant/actor context, order ID, intent key, step IDs, version/state, provider references, retry attempts, outbox/inbox linkage, compensation obligations và timestamps.
+**Q8:** Minimum: saga ID, tenant/actor context, order ID, intent key, step IDs, version/state, provider references, retry attempts, outbox/inbox linkage, compensation obligations, and timestamps.
 
-**Câu 9:** Có thể chọn **release inventory** khi reservation còn HELD, **void authorization** khi chưa capture, và **refund capture** khi đã capture. Mỗi lệnh cần stable key, điều kiện trạng thái và cách xác nhận terminal riêng; nếu không còn điều kiện bù trừ phải chuyển nhánh khác.
+**Q9:** Examples: **release inventory** while reservation is HELD; **void authorization** before capture; **refund capture** after capture. Each needs a stable key, state preconditions, and terminal verification; if preconditions fail, switch branches.
 
-**Câu 10:** **RECOVERY_PENDING/refund_processing**, không báo CANCELLED_COMPENSATED cho tới khi refund thật sự đạt điều kiện hoàn tất đã định nghĩa.
+**Q10:** **RECOVERY_PENDING/refund_processing**; never report `CANCELLED_COMPENSATED` until the refund truly satisfies defined completion criteria.
 
-**Câu 11:** Outbox hữu ích khi lưu saga transition và yêu cầu gửi capture/refund, hoặc khi Inventory Service commit reservation rồi phát **InventoryReserved**. Nhưng outbox **không tự đảm bảo atomic commit với Payment Provider hoặc Carrier**, và cũng không chống trùng side effect nếu consumer thiếu idempotency.
+**Q11:** Outbox helps when persisting a saga transition alongside a capture/refund command, or when Inventory commits a reservation and emits **InventoryReserved**. Outbox **cannot guarantee atomic commits with external Payment Providers or Carriers**, nor stop duplicate side effects if consumers lack idempotency.
 
-**Câu 12:** Có thể chọn SG-03/04/05/08/10/12/13/15/16/18/21/22/27/28/32 từ ma trận; cần kiểm tra cả state cuối, số tiền, inventory, shipment và ranh giới quyền.
+**Q12:** Pick cases like SG-03/04/05/08/10/12/13/15/16/18/21/22/27/28/32 from the matrix; assert final states, monetary amounts, inventory, shipments, and permission boundaries.
 
-### 19.4. Tiêu chí chấm bài
+### 19.4. Grading Criteria
 
-Một lời giải tốt không chỉ nêu “dùng Saga” mà phải:
+A strong answer goes beyond "use a Saga" and must:
 
-- Định nghĩa rõ **bước đã commit**, **bước chưa biết kết quả** và **nghĩa vụ cần xử lý**.
-- Không tự suy thất bại nghiệp vụ từ timeout hay HTTP 202.
-- Có **stable idempotency key** tại từng ranh giới có side effect.
-- Không coi refund/void/release là rollback nguyên tử.
-- Mỗi compensation có precondition, kết quả cuối và đường xử lý khi compensation thất bại.
-- Giữ đúng số tiền, currency, tenant, capture/shipment reference.
-- Có Saga log và outbox/inbox đủ để phục hồi khi crash.
-- Có kiểm tra cạnh tranh, event trùng/trễ và worker lease.
-- Có API trạng thái để client không phải đoán checkout đã hoàn tất hay chưa.
-- Có reconciliation và trách nhiệm vận hành khi workflow không tự khôi phục được.
+- Explicitly define **committed steps**, **unknown-outcome steps**, and **outstanding obligations**.
+- Never infer business failure from timeouts or completion from HTTP 202.
+- Maintain **stable idempotency keys** at every side-effect boundary.
+- Never equate refund/void/release with atomic rollback.
+- Give each compensation preconditions, terminal conditions, and failure handling.
+- Preserve exact amounts, currencies, tenants, and capture/shipment references.
+- Use Saga logs and outbox/inbox records sufficient for crash recovery.
+- Guard against concurrency, duplicate/delayed events, and worker leases.
+- Provide a status API so clients never guess checkout completion.
+- Establish reconciliation and operational accountability for unrecoverable workflows.
 
-## 20. Checklist trước khi triển khai quy trình đa hệ thống
+## 20. Pre-Implementation Checklist for Multi-System Workflows
 
-### 20.1. Hợp đồng và mô hình trạng thái
+### 20.1. Contracts and State Models
 
-- [ ] Mỗi service sở hữu dữ liệu và transaction nào đã được định nghĩa.
-- [ ] Hợp đồng checkout nêu **thế nào là thành công cuối**.
-- [ ] Không dùng 2xx/202 làm bằng chứng mọi service đã hoàn tất.
-- [ ] Có trạng thái **pending, unknown, compensating, recovery_pending và terminal** phù hợp.
-- [ ] Các transition hợp lệ được mô tả bằng state machine, có guard.
-- [ ] Client có operation/status endpoint hoặc cơ chế tra cứu kết quả bền vững.
-- [ ] Idempotency scope/TTL và hành vi key mismatch được công bố.
-- [ ] Phiên bản của API, event, state schema được quản lý khi rollout.
+- [ ] Data and transaction ownership per service are defined.
+- [ ] Checkout contract defines **what constitutes final success**.
+- [ ] 2xx/202 is never treated as proof every service finished.
+- [ ] Appropriate **pending, unknown, compensating, recovery_pending, and terminal** states exist.
+- [ ] Valid transitions are modeled via a guarded state machine.
+- [ ] Clients have an operation/status endpoint or durable outcome lookup.
+- [ ] Idempotency scopes/TTLs and key-mismatch behaviors are published.
+- [ ] API, event, and state schema versions are managed across rollouts.
 
-### 20.2. Bù trừ và an toàn dữ liệu
+### 20.2. Compensation and Data Safety
 
-- [ ] Mỗi forward step có **bằng chứng commit** và reference.
-- [ ] Mỗi compensation có **precondition**, key ổn định, side effect và điều kiện hoàn tất.
-- [ ] Đã nhận diện bước không thể rollback, bước cần refund/return/manual review.
-- [ ] Không hoàn tiền vượt capture hoặc giải phóng tồn kho hai lần.
-- [ ] Không đồng thời confirm và cancel cùng tài nguyên sai state machine.
-- [ ] Timeout không bị xem là chưa commit.
-- [ ] Worker restart không mất ý định hoặc lặp side effect.
-- [ ] Có transaction cục bộ, conditional updates, outbox/inbox và dedup ở các nơi cần.
-- [ ] Có đường query/reconciliation khi event thiếu/trễ/sai thứ tự.
-- [ ] DLQ có owner và không tự biến nghĩa vụ thành resolved.
+- [ ] Every forward step has **commit proof** and references.
+- [ ] Every compensation has **preconditions**, a stable key, side effects, and completion criteria.
+- [ ] Irreversible steps vs. refund/return/manual-review steps are identified.
+- [ ] Never over-refund captures or double-release inventory.
+- [ ] Confirm and cancel cannot run concurrently violating the state machine.
+- [ ] Timeouts are never assumed uncommitted.
+- [ ] Worker restarts neither drop intents nor duplicate side effects.
+- [ ] Local transactions, conditional updates, outboxes/inboxes, and dedup apply where needed.
+- [ ] Query/reconciliation paths cover missing, late, or out-of-order events.
+- [ ] DLQs have owners and never automatically close obligations as resolved.
 
-### 20.3. Vận hành và bảo mật
+### 20.3. Operations and Security
 
-- [ ] Internal commands có service authentication và authorization đủ hẹp.
-- [ ] Tenant, order, payment, reservation references được kiểm tra chéo.
-- [ ] Webhook xác minh nguồn, replay protection và event dedup theo contract.
-- [ ] Saga log, outbox/inbox, DLQ có retention, quyền truy cập và redaction.
-- [ ] Retry budget, backoff/jitter và circuit breaker được sở hữu rõ.
-- [ ] Có cảnh báo **unknown outcome, refund pending quá hạn, outbox lag, reconciliation mismatch**.
-- [ ] Có runbook manual review với audit/phê duyệt phù hợp.
-- [ ] Test có failure injection ở mọi khe commit/publish/ACK và hai worker tranh quyền.
-- [ ] Rollout/rollback code không làm worker cũ hiểu sai Saga/event còn tồn tại.
-- [ ] Không đóng sự cố chỉ vì API pod ready, còn các nghĩa vụ tài chính chưa được đối soát.
+- [ ] Internal commands enforce narrow service authentication and authorization.
+- [ ] Tenant, order, payment, and reservation references are cross-verified.
+- [ ] Webhooks verify source, replay protection, and event deduplication per contract.
+- [ ] Saga logs, outboxes/inboxes, and DLQs enforce retention, access control, and redaction.
+- [ ] Retry budgets, backoff/jitter, and circuit breakers have clear owners.
+- [ ] Alerts exist for **unknown outcomes, overdue pending refunds, outbox lag, and reconciliation mismatches**.
+- [ ] Manual review runbooks exist with appropriate auditing/approvals.
+- [ ] Tests inject faults across every commit/publish/ACK window and racing workers.
+- [ ] Code rollouts/rollbacks never break older workers reading active Sagas/events.
+- [ ] Incidents are never closed solely because API pods are ready while financial obligations remain unreconciled.
 
-## 21. Tổng kết: thiết kế một đường phục hồi, không hứa một rollback không tồn tại
+## 21. Summary: Design Recovery Paths, Never Promise Non-Existent Rollbacks
 
-Khi không có giao dịch chung giữa các hệ thống, điều cần xây không phải là một lệnh “undo” thần kỳ, mà là **một quy trình có trạng thái, bằng chứng và nghĩa vụ phục hồi rõ ràng**.
+Without shared cross-system transactions, what you build is not a magical "undo" command, but **a workflow with explicit states, verifiable evidence, and clear recovery obligations**.
 
-| Điều cần nhớ | Hệ quả thiết kế |
+| Key Takeaway | Design Implication |
 | --- | --- |
-| **Local transaction không có phạm vi toàn cục** | Commit Order DB không đồng nghĩa Payment và Shipping đã commit |
-| **Compensation là hành động nghiệp vụ mới** | Refund/return/void có thể chậm, lỗi hoặc không đảo ngược hoàn toàn |
-| **Saga phối hợp các bước cục bộ** | Cần state machine, durable log, coordinator hoặc event choreography |
-| **Timeout không xác định commit outcome** | Query/reconcile hoặc retry cùng stable key, không tạo intent mới |
-| **Outbox xử lý khe ghi DB–publish** | Vẫn cần inbox, dedup và idempotency phía consumer/provider |
-| **Bù trừ cũng cần bù trừ lỗi của chính nó** | Theo dõi RECOVERY_PENDING, manual review và nghĩa vụ tồn đọng |
-| **Reservation/TCC có thể giảm rủi ro** | Phải xét TTL, confirm/cancel race và điểm commit thực sự |
-| **Nhiều worker có thể chạy đồng thời** | Conditional state transition, fencing và ràng buộc nghiệp vụ |
-| **HTTP 202 không phải kết quả cuối** | Client cần operation ID/status, deadline và error contract |
-| **Observability phải đo kết quả nghiệp vụ** | Theo dõi pending age, reconciliation, completed outcome và side effect |
+| **Local transactions lack global scope** | Order DB commit does not imply Payment or Shipping committed |
+| **Compensation is a new business action** | Refunds/returns/voids can lag, fail, or reverse incompletely |
+| **Sagas coordinate local steps** | Require state machines, durable logs, coordinators or event choreography |
+| **Timeouts do not reveal commit outcomes** | Query/reconcile or retry same stable key; never start a fresh intent |
+| **Outbox bridges DB write and publish** | Still need inboxes, dedup, and consumer/provider idempotency |
+| **Compensation needs recovery for its own failures** | Track `RECOVERY_PENDING`, manual review, and open obligations |
+| **Reservations/TCC reduce risk** | Must handle TTLs, confirm/cancel races, and real commit points |
+| **Multiple workers run concurrently** | Conditional state transitions, fencing, and business constraints |
+| **HTTP 202 is not a final outcome** | Clients need operation IDs/statuses, deadlines, and error contracts |
+| **Observability must measure business outcomes** | Monitor pending age, reconciliation, completed outcomes, and side effects |
 
-Các bước tự kiểm tra trước khi tuyên bố workflow **đã hoàn tất**:
+Self-check questions before declaring a workflow **completed**:
 
-1. **Công việc được chấp nhận** và tất cả bước bắt buộc đã có kết quả có thẩm quyền?
-2. Nếu đường forward không đạt, **mọi nghĩa vụ bù trừ bắt buộc** đã được xác minh kết thúc hay còn pending/unknown?
-3. Có **capture, refund, reservation hoặc shipment trùng** do retry, race hoặc replay không?
-4. Quyền, tenant và reference có khớp xuyên suốt các hệ thống không?
-5. Có bằng chứng/audit đủ để **đối soát sau này** và giải quyết tranh chấp không?
-6. Client đã được thông báo **đúng trạng thái**, không nhầm accepted với succeeded hoặc compensation pending với cancelled?
+1. **Was the work accepted** and do all mandatory steps have authoritative outcomes?
+2. If the forward path failed, have **all mandatory compensating obligations** been verified closed, or are any still pending/unknown?
+3. Did retries, races, or replays cause any **duplicate captures, refunds, reservations, or shipments**?
+4. Do permissions, tenants, and references match across every participating system?
+5. Is there sufficient proof/audit for **future reconciliation** and dispute resolution?
+6. Was the client informed of the **true state**, without confusing accepted with succeeded or compensation pending with cancelled?
 
-**Nguyên tắc cốt lõi:** Trong API đa hệ thống, **an toàn** là không tạo tác dụng phụ sai hoặc làm mất nghĩa vụ; **khả năng phục hồi** là có thể tiếp tục hoặc bù trừ từ mọi điểm crash/timeout; **tính minh bạch** là người dùng và vận hành biết trạng thái nào đã được xác minh, trạng thái nào còn chưa rõ. Thiết kế được cả ba điều này mới tạo ra một hợp đồng tích hợp đáng tin khi không có transaction chung.
+**Core principle:** In cross-system APIs, **safety** means never producing improper side effects or dropping obligations; **recoverability** means resuming or compensating cleanly from any crash or timeout; **transparency** means users and operators know which states are verified and which remain uncertain. Designing all three yields a trustworthy integration contract without a shared transaction.

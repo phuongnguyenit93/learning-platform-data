@@ -1,45 +1,45 @@
-# Callback cho yêu cầu có phiên và không có phiên
+# Session-Aware and Session-Less Callbacks
 
-Trong **SPRING_VAULT**, ứng dụng Java có thể dùng Spring Vault để truy cập HashiCorp Vault bằng **`VaultTemplate`** (đồng bộ) hoặc **`ReactiveVaultTemplate`** (reactive). Hai client đều phải phân biệt những request **cần Vault token** — ví dụ đọc KV secrets, mã hóa bằng Transit, thao tác với PKI — và những request **không yêu cầu phiên xác thực**, chẳng hạn truy vấn thông tin sức khỏe Vault thông qua endpoint cho phép truy cập không cần token.
+In **SPRING_VAULT**, Java applications can use Spring Vault to access HashiCorp Vault via **`VaultTemplate`** (synchronous) or **`ReactiveVaultTemplate`** (reactive). Both clients must distinguish requests that **require a Vault token**—such as reading KV secrets, encrypting with Transit, or working with PKI—from requests that **do not require an authenticated session**, such as querying Vault health via an unauthenticated endpoint.
 
-Đối với API reactive, Spring Vault cung cấp hai callback quan trọng trên `ReactiveVaultOperations`: **`doWithSession(...)`** và **`doWithVault(...)`**. Cả hai nhận một hàm sử dụng `WebClient` để xây dựng yêu cầu HTTP, trả về một `Publisher` như `Mono` hoặc `Flux` để ghép vào reactive pipeline. Khác biệt không chỉ là cú pháp: nó nằm ở **ngữ cảnh phiên, cách cung cấp Vault token, quyền truy cập và nguy cơ rò rỉ header xác thực**.
+For the reactive API, Spring Vault provides two important callbacks on `ReactiveVaultOperations`: **`doWithSession(...)`** and **`doWithVault(...)`**. Both accept a function using `WebClient` to construct an HTTP request and return a `Publisher` such as `Mono` or `Flux` to compose into a reactive pipeline. The difference is not just syntax: it lies in **session context, how Vault tokens are supplied, access permissions, and the risk of leaking authentication headers**.
 
-Bài thuộc chương **API reactive**. Sau khi học, bạn cần phân biệt đúng callback có phiên và không có phiên, dùng callback cho Vault API chưa có convenience method, tích hợp với Reactor và `ReactiveSessionManager`, xử lý lỗi đúng lớp, đồng thời kiểm thử các trường hợp bảo mật và timeout.
+This lesson belongs to the **Reactive API** chapter. After completing it, you should be able to distinguish session-aware and session-less callbacks, use callbacks for Vault APIs lacking convenience methods, integrate with Reactor and `ReactiveSessionManager`, handle errors at the right layer, and test security and timeout scenarios.
 
-## 1. Vì sao ReactiveVaultTemplate có hai loại callback?
+## 1. Why Does ReactiveVaultTemplate Have Two Callback Types?
 
-Spring Vault có các operation bậc cao như `read`, `write`, `opsForKeyValue` và `opsForTransit`. Chúng đủ cho phần lớn tác vụ thường gặp. Tuy nhiên Vault còn nhiều endpoint riêng — một số được gọi để kiểm tra sức khỏe, một số thuộc auth hoặc sys API, một số thuộc secrets engine mở rộng mà phiên bản thư viện chưa có phương thức tương ứng.
+Spring Vault provides high-level operations such as `read`, `write`, `opsForKeyValue`, and `opsForTransit`, which cover most common tasks. However, Vault exposes many specialized endpoints—some for health checks, some under auth or sys APIs, and some for extended secrets engines lacking helper methods in your library version.
 
-**Execute callback** cung cấp một `WebClient` được cấu hình theo Vault endpoint và client infrastructure, từ đó lập request tùy biến mà không cần tự dựng toàn bộ HTTP stack. Spring Vault phân biệt:
+An **execute callback** supplies a `WebClient` configured with the Vault endpoint and client infrastructure, allowing custom requests without rebuilding the entire HTTP stack. Spring Vault distinguishes:
 
-- **`doWithSession`**: sử dụng `WebClient` trong **ngữ cảnh phiên có xác thực**. Thao tác có thể lấy token qua nguồn session được cấu hình và gửi request với header xác thực phù hợp.
-- **`doWithVault`**: sử dụng `WebClient` **không yêu cầu session**, dành cho endpoint được phép gọi mà không có Vault token. Không nên suy ra endpoint bất kỳ trở thành public chỉ vì có callback này.
+- **`doWithSession`**: uses `WebClient` inside an **authenticated session context**. Operations can acquire a token from the configured session source and send requests with the appropriate auth header.
+- **`doWithVault`**: uses `WebClient` **without requiring a session**, meant for endpoints callable without a Vault token. Do not assume any arbitrary endpoint becomes public just because this callback exists.
 
 ```mermaid
 flowchart TD
-    A[ReactiveVaultOperations] --> B{Loại yêu cầu?}
-    B -->|Cần Vault token| C[doWithSession]
-    B -->|Không cần phiên| D[doWithVault]
-    C --> E[WebClient trong ngữ cảnh authenticated]
-    D --> F[WebClient không yêu cầu session]
+    A[ReactiveVaultOperations] --> B{Request type?}
+    B -->|Needs Vault token| C[doWithSession]
+    B -->|No session needed| D[doWithVault]
+    C --> E[WebClient in authenticated context]
+    D --> F[WebClient without session requirement]
     E --> G[VaultEndpoint + API path]
     F --> G
     G --> H[Publisher: Mono / Flux]
     H --> I[Subscriber / WebFlux / StepVerifier]
-    I --> J[HTTP I/O được thực thi]
-    K[ReactiveSessionManager / VaultTokenSupplier] -. cấp token khi cần .-> E
+    I --> J[HTTP I/O executes]
+    K[ReactiveSessionManager / VaultTokenSupplier] -. provides token when needed .-> E
 ```
 
-Điểm phân biệt: hai callback **không** đồng nghĩa với hai Vault cluster khác nhau, cũng không nhất thiết là hai luồng Java riêng. Chúng là hai **ngữ cảnh HTTP** trên client reactive. Một request có phiên vẫn cần Vault policy tương ứng; một request không phiên vẫn có thể nhận `403` nếu endpoint yêu cầu xác thực.
+Key distinction: the two callbacks do **not** represent two different Vault clusters, nor necessarily two separate Java threads. They represent two **HTTP contexts** on the reactive client. A session-aware request still requires the corresponding Vault policy; a session-less request can still receive `403` if the endpoint requires authentication.
 
-## 2. Giao diện và kiểu trả về
+## 2. Interfaces and Return Types
 
-`ReactiveVaultOperations` là API nên được inject vào business service. `ReactiveVaultTemplate` là implementation phổ biến.
+`ReactiveVaultOperations` is the API to inject into business services. `ReactiveVaultTemplate` is the standard implementation.
 
-Các chữ ký API chủ chốt có thể diễn giải như sau:
+The key API signatures can be summarized as:
 
 ```java
-// Rút gọn từ ReactiveVaultOperations, chỉ thể hiện hai callback.
+// Abbreviated from ReactiveVaultOperations, showing only the two callbacks.
 <V, T extends org.reactivestreams.Publisher<V>> T doWithSession(
     java.util.function.Function<
         org.springframework.web.reactive.function.client.WebClient,
@@ -55,23 +55,23 @@ Các chữ ký API chủ chốt có thể diễn giải như sau:
 );
 ```
 
-Ví dụ `WebClient` gọi một endpoint Vault và trả `Mono<VaultResponse>` hoặc `Mono<Integer>`; callback vẫn trả về publisher đó, cho phép dùng `map`, `flatMap`, `timeout`, `retryWhen` hay `onErrorResume` ở lớp ứng dụng.
+For example, `WebClient` calls a Vault endpoint and returns `Mono<VaultResponse>` or `Mono<Integer>`; the callback returns that same publisher, allowing `map`, `flatMap`, `timeout`, `retryWhen`, or `onErrorResume` at the application layer.
 
-| Tiêu chí | `doWithSession(...)` | `doWithVault(...)` |
+| Criterion | `doWithSession(...)` | `doWithVault(...)` |
 | --- | --- | --- |
-| Ngữ cảnh | Authenticated session | Không yêu cầu session |
-| Token | Có thể được gắn qua session/token supplier được cấu hình | Không nên gửi Vault token; dùng client không phiên |
-| Đối tượng gọi | API yêu cầu danh tính và policy Vault | Endpoint public hoặc được thiết kế không cần login |
-| Ví dụ | GET KV v2, thao tác Transit, truy vấn tự thân token nếu được phép | `sys/health` hoặc endpoint hệ thống cho phép gọi không token |
-| Kết quả callback | Publisher như `Mono<T>`/`Flux<T>` | Publisher như `Mono<T>`/`Flux<T>` |
-| Điều không được suy ra | Có token ≠ có mọi quyền KV/Transit/PKI | Không phiên ≠ vô hiệu hóa Vault ACL |
-| Rủi ro nổi bật | Token lộ qua URI tuyệt đối, header, logging | Gọi nhầm API riêng tư rồi hiểu `403` là lỗi Vault |
+| Context | Authenticated session | Does not require a session |
+| Token | Can be attached via configured session/token supplier | Should not send Vault token; uses session-less client |
+| Target endpoints | APIs requiring Vault identity and policy | Public endpoints or endpoints designed to work unauthenticated |
+| Examples | KV v2 GET, Transit operations, token self-lookup if permitted | `sys/health` or system endpoints allowing tokenless calls |
+| Callback return | Publisher such as `Mono<T>`/`Flux<T>` | Publisher such as `Mono<T>`/`Flux<T>` |
+| What NOT to infer | Having a token ≠ having all KV/Transit/PKI permissions | No session ≠ Vault ACLs disabled |
+| Primary risk | Token leaked via absolute URI, headers, or logs | Calling a private API by mistake and misreading `403` as a Vault outage |
 
-**Lưu ý:** callback là nơi tự mô tả request, HTTP method, payload và response mapping. Nó không tự bảo đảm rằng path, method và Vault ACL bạn chọn đúng. Đối với thao tác bậc cao đã có sẵn trong Spring Vault, ưu tiên API chuyên dụng để hạn chế lỗi đường dẫn và response shape.
+**Note:** the callback is where you define the request, HTTP method, payload, and response mapping yourself. It does not guarantee your chosen path, method, and Vault ACL are right. For standard operations already supported by Spring Vault, prefer dedicated APIs to reduce path and response-shape mistakes.
 
-## 3. Reactive session được quản lý như thế nào?
+## 3. How Is the Reactive Session Managed?
 
-Để gọi endpoint được bảo vệ, ứng dụng cần `VaultToken` từ một cơ chế xác thực phù hợp. Trong reactive infrastructure, Spring Vault định nghĩa nguồn token bất đồng bộ qua `VaultTokenSupplier` và quản lý phiên qua `ReactiveSessionManager`, với một implementation có quản lý vòng đời như `ReactiveLifecycleAwareSessionManager`.
+To call protected endpoints, the application needs a `VaultToken` from a suitable auth mechanism. In reactive infrastructure, Spring Vault defines the asynchronous token source via `VaultTokenSupplier` and session management via `ReactiveSessionManager`, with lifecycle-aware implementations like `ReactiveLifecycleAwareSessionManager`.
 
 ```mermaid
 sequenceDiagram
@@ -80,30 +80,30 @@ sequenceDiagram
     participant Session as ReactiveSessionManager
     participant Vault as Vault server
     R->>Ops: doWithSession(callback)
-    Note over Ops: Tạo publisher cho request
-    R->>Ops: Subscribe thông qua WebFlux
-    Ops->>Session: Xin token phiên khi cần
-    alt Cần login hoặc re-login
-        Session->>Vault: Xác thực theo workload
+    Note over Ops: Builds publisher for request
+    R->>Ops: Subscribes via WebFlux
+    Ops->>Session: Request session token when needed
+    alt Login or re-login required
+        Session->>Vault: Authenticate by workload
         Vault-->>Session: Vault token, TTL, policies
     end
-    Session-->>Ops: Token cho request
-    Ops->>Vault: HTTP request có phiên
-    Vault-->>Ops: Data hoặc lỗi
+    Session-->>Ops: Token for request
+    Ops->>Vault: Session-authenticated HTTP request
+    Vault-->>Ops: Data or error
     Ops-->>R: Mono/Flux signal
 ```
 
-Với workload Kubernetes, AppRole, AWS/Azure/GCP, nguồn credential ban đầu có thể nằm trong file JWT, metadata identity hoặc secret được phân phối an toàn. Session manager quản lý **Vault token sau login**, còn nguồn workload credential có quy tắc rotation riêng. Khi token tới hạn, login/renew/re-login phải được thiết kế theo loại token, TTL và implementation; **không tạo một token mới cho mỗi HTTP request nghiệp vụ**.
+With Kubernetes, AppRole, or AWS/Azure/GCP workloads, the initial credential source may come from a JWT file, identity metadata, or securely distributed secrets. The session manager manages the **post-login Vault token**, while the source workload credential follows its own rotation rules. When tokens near expiration, login/renewal/re-login must align with token type, TTL, and implementation; **never mint a new token for every business HTTP request**.
 
-Một lời gọi `doWithSession(...)` không bảo đảm login thành công: nếu token đã hết hiệu lực, Vault unavailable hoặc auth role không còn cho workload đăng nhập, publisher có thể phát `onError`. Ngay cả khi login thành công, thao tác `secret/data/...` vẫn có thể bị `403 permission denied` do policy thiếu capability.
+A `doWithSession(...)` call does not guarantee login succeeds: if a token is expired, Vault is unavailable, or the auth role no longer permits workload login, the publisher may emit `onError`. Even when login succeeds, `secret/data/...` can still fail with `403 permission denied` if the policy lacks capabilities.
 
-### Reactive không có nghĩa tự động gia hạn mọi lease
+### Reactive Does Not Automatically Renew Every Lease
 
-Vault token có TTL, dynamic database credentials có lease/TTL riêng, chứng chỉ PKI có thời hạn riêng. `ReactiveLifecycleAwareSessionManager` phục vụ vòng đời **session token**; nó không tự xoay vòng JDBC credentials hay inject lại secret đã dùng để tạo bean. Khi dùng `SecretLeaseContainer`/listener hoặc cơ chế rotation khác, cần quản lý riêng consumer và xử lý shutdown đúng owner.
+A Vault token has its own TTL, dynamic database credentials have their own lease/TTL, and PKI certificates have their own validity periods. `ReactiveLifecycleAwareSessionManager` manages the **session token** lifecycle; it does not automatically rotate JDBC credentials or re-inject secrets used to construct beans. When using `SecretLeaseContainer`/listeners or another rotation mechanism, manage consumers separately and handle shutdown under the right owner.
 
-## 4. Callback không phiên: kiểm tra trạng thái Vault
+## 4. Session-Less Callback: Checking Vault Status
 
-Một ví dụ an toàn và dễ minh họa cho `doWithVault` là gọi **`GET /v1/sys/health`**. Endpoint này được thiết kế để hệ thống kiểm tra trạng thái Vault mà không cần token (cấu hình proxy/mạng của môi trường vẫn có thể hạn chế truy cập).
+A safe, clear example for `doWithVault` is calling **`GET /v1/sys/health`**. This endpoint is designed to let systems query Vault status without a token (though environment proxy/network rules may still restrict access).
 
 ```java
 import org.springframework.stereotype.Service;
@@ -131,24 +131,24 @@ public class VaultHealthQuery {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `doWithVault` cung cấp `WebClient` không yêu cầu session.
-2. `client.get().uri("sys/health")` mô tả path **tương đối** với Vault endpoint do client quản lý.
-3. `exchangeToMono` cho phép đọc **mã HTTP kể cả non-2xx**, không vội biến mọi trạng thái khác 200 thành exception.
-4. Kết quả `Mono<Integer>` sẽ phát status khi được subscribe; controller/service có thể phân loại health theo chính sách.
+1. `doWithVault` supplies a `WebClient` that requires no session.
+2. `client.get().uri("sys/health")` specifies a path **relative** to the client-managed Vault endpoint.
+3. `exchangeToMono` lets you inspect **HTTP status codes including non-2xx**, rather than turning every non-200 status into an exception.
+4. The resulting `Mono<Integer>` emits the status when subscribed; controllers/services can classify health according to policy.
 
-Vault health endpoint có mã trạng thái mang ý nghĩa đặc thù. Chẳng hạn trong cấu hình mặc định, `200` thường là node active và healthy; `429` có thể là standby; `501` là chưa initialize; `503` là sealed. Có các tình huống standby/performance standby/DR standby khác, và Vault hỗ trợ query parameter thay đổi mã trạng thái. **Không diễn giải “khác 200 = không có Vault token”** hay “standby = JVM phải restart”.
+Vault's health endpoint uses status codes with specific meanings. Under default configuration, `200` typically means an active, healthy node; `429` can mean standby; `501` uninitialized; and `503` sealed. There are also standby, performance standby, and DR standby scenarios, and Vault supports query parameters to customize status codes. **Never interpret "non-200 = missing Vault token"** or "standby = JVM must restart".
 
-### Vì sao dùng exchangeToMono thay vì retrieve?
+### Why Use exchangeToMono Instead of retrieve?
 
-`WebClient.retrieve()` thường biến các trạng thái HTTP lỗi thành publisher lỗi. Với `sys/health`, nhiều trạng thái như `429` hoặc `503` mang thông tin **sức khỏe Vault**, nên chương trình muốn nhìn status để quyết định readiness. `exchangeToMono` phù hợp khi cần chủ động phân loại status. Đối với API đọc KV, lại nên giữ `403` thành lỗi authorization thay vì coi nó là dữ liệu bình thường.
+`WebClient.retrieve()` turns HTTP error statuses into error publishers. For `sys/health`, codes like `429` or `503` carry **Vault health information**, so the program wants to inspect the status code to decide readiness. `exchangeToMono` fits when you intentionally classify status codes. For KV reads, by contrast, keep `403` as an authorization error rather than treating it as normal data.
 
-**Không dùng callback không phiên để thực hiện cấu hình quản trị nhạy cảm** (như initialize/unseal) trong health probe hoặc ứng dụng nghiệp vụ. Những endpoint đó có quy trình và mức bảo mật riêng. `doWithVault` chỉ có nghĩa “không yêu cầu session ở client”, không phải “được phép thao tác mọi endpoint”.
+**Never use a session-less callback to invoke sensitive administrative actions** (like initialize or unseal) inside a health probe or business app. Those endpoints have separate workflows and security controls. `doWithVault` only means "no client session required", not "permitted to call every endpoint".
 
-## 5. Callback có phiên: đọc dữ liệu KV v2
+## 5. Session-Aware Callback: Reading KV v2 Data
 
-Giả sử Vault mount **KV v2** tại `secret/` và ứng dụng được cấp quyền `read` cho `secret/data/apps/orders`. Callback đọc trực tiếp endpoint Vault API có thể viết:
+Suppose Vault mounts **KV v2** at `secret/` and the app has `read` permission on `secret/data/apps/orders`. A callback reading the Vault API endpoint directly can be written as:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -176,13 +176,13 @@ public class OrdersSecretApi {
 }
 ```
 
-Vì `doWithSession` sử dụng session đã cấu hình, yêu cầu có thể nhận Vault token qua `ReactiveSessionManager`. Vault kiểm tra capability tại **đúng API path**. Nếu không có `read`, Vault thường từ chối request với `403`; nếu secret không tồn tại hoặc path sai có thể nhận `404`.
+Because `doWithSession` uses the configured session, the request can obtain a Vault token via `ReactiveSessionManager`. Vault checks capabilities at the **exact API path**. Without `read`, Vault typically rejects with `403`; if the secret does not exist or the path is wrong, you may receive `404`.
 
-**Đừng nhầm response shape:** callback ở ví dụ gửi GET thẳng tới KV v2 API. Trong raw Vault JSON, dữ liệu ứng dụng thường nằm trong `data.data`, còn `data.metadata` chứa version và metadata. `VaultResponse.getData()` của raw response do đó có thể còn chứa lớp `data` bên trong; không mặc định `getData().get("username")` đọc thẳng giá trị. Nếu dùng API KV v2 chuyên dụng của Spring Vault, abstraction có thể xử lý phần bọc này.
+**Do not confuse response shapes:** the example callback sends a direct GET to the KV v2 API. In raw Vault JSON, application data sits inside `data.data`, while `data.metadata` holds versions and metadata. `VaultResponse.getData()` from a raw response therefore still wraps an inner `data` layer; do not assume `getData().get("username")` reads the value directly. Using Spring Vault's dedicated KV v2 API handles this unwrapping automatically.
 
-### Dùng operation bậc cao khi chỉ cần KV
+### Use High-Level Operations When Only KV Is Needed
 
-Đối với thao tác chuẩn, có thể viết ngắn hơn và rõ semantics:
+For standard operations, code can be shorter with clearer semantics:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -221,13 +221,13 @@ public class OrdersConfigService {
 }
 ```
 
-Giả định secret tồn tại và có field `serviceEndpoint` kiểu chuỗi; application dùng Java 17+. Với Spring Vault API KV v2, abstraction chuyên dụng xử lý logical path `apps/orders`, trong khi Vault ACL vẫn cần cho API path `secret/data/apps/orders`. Không log toàn bộ `VaultResponse`, vì có thể chứa username/password.
+This assumes the secret exists and contains a string `serviceEndpoint` field; the application uses Java 17+. With Spring Vault's KV v2 API, the dedicated abstraction handles logical path `apps/orders`, while the Vault ACL still targets API path `secret/data/apps/orders`. Never log the full `VaultResponse`, as it may contain usernames/passwords.
 
-`doWithSession` hữu ích khi cần endpoint tùy biến; **không nên thay tất cả operation chuẩn bằng raw HTTP** nếu Spring Vault đã hỗ trợ typed operations tương ứng.
+`doWithSession` is useful when a custom endpoint is needed; **do not replace all standard operations with raw HTTP** when Spring Vault already provides typed operations.
 
-## 6. Một callback có phiên cho endpoint chưa có API chuyên dụng
+## 6. Session-Aware Callback for an Endpoint Without a Dedicated API
 
-Ví dụ ứng dụng cần gọi một endpoint trong secrets engine tùy chỉnh đã được bật tại `custom/`. Giả sử API nội bộ này hỗ trợ `POST /v1/custom/signed-operation`, body JSON có `input`, trả kết quả với field `signature`. **Đây là endpoint giả định dành cho minh họa, không phải API chuẩn của HashiCorp Vault.**
+Suppose an application needs to call an endpoint on a custom secrets engine enabled at `custom/`. Assume this internal API supports `POST /v1/custom/signed-operation` with a JSON body containing `input`, returning a result with a `signature` field. **This is a hypothetical illustrative endpoint, not a standard HashiCorp Vault API.**
 
 ```java
 import java.util.Map;
@@ -263,23 +263,23 @@ public class CustomVaultOperation {
 }
 ```
 
-API nghiệp vụ thật phải định nghĩa rõ contract, policy path/capability, timeout, response schema và idempotency. Với Vault Transit encryption/signing hoặc PKI đã có operations hỗ trợ, ưu tiên các abstraction `opsForTransit()` hoặc API chuyên biệt phù hợp thay vì tự gọi raw endpoint. Một POST có side effect không thể retry mù chỉ vì HTTP client thấy timeout: server có thể đã thực hiện thao tác nhưng response thất lạc.
+Real business APIs must clearly define contracts, policy paths/capabilities, timeouts, response schemas, and idempotency. For Vault Transit encryption/signing or PKI where operations are supported, prefer `opsForTransit()` or appropriate dedicated APIs rather than hand-crafting raw endpoints. A side-effecting POST cannot be blindly retried simply because the HTTP client timed out: the server may have completed the operation before the response was lost.
 
-### Quyền kiểm tra độc lập với callback
+### Checking Permissions Independently of Callbacks
 
-| Vault operation | Callback có thể dùng | Vault policy mẫu |
+| Vault operation | Applicable callback | Sample Vault policy |
 | --- | --- | --- |
-| `GET secret/data/apps/orders` (KV v2) | `doWithSession` | `read` tại `secret/data/apps/orders` |
-| `POST transit/encrypt/orders` | `doWithSession` | `update` tại `transit/encrypt/orders` |
-| `POST transit/decrypt/orders` | `doWithSession` | `update` tại `transit/decrypt/orders` |
-| `POST pki/issue/orders` | `doWithSession` | `update` tại `pki/issue/orders` |
-| `GET sys/health` | `doWithVault` | Không yêu cầu Vault token ở endpoint mặc định |
+| `GET secret/data/apps/orders` (KV v2) | `doWithSession` | `read` on `secret/data/apps/orders` |
+| `POST transit/encrypt/orders` | `doWithSession` | `update` on `transit/encrypt/orders` |
+| `POST transit/decrypt/orders` | `doWithSession` | `update` on `transit/decrypt/orders` |
+| `POST pki/issue/orders` | `doWithSession` | `update` on `pki/issue/orders` |
+| `GET sys/health` | `doWithVault` | No Vault token required on default endpoint |
 
-Các path Transit/PKI ví dụ giả định engine/key/role đã tồn tại và token thực sự mang policy phù hợp. **Đăng nhập thành công không cấp thêm capability**, và `doWithSession` không tự làm một URL sai trở thành hợp lệ.
+The Transit/PKI example paths assume the engine/key/role already exist and the token actually carries the matching policy. **Successful login does not grant extra capabilities**, and `doWithSession` does not make an invalid URL valid.
 
-## 7. Reactor: khi nào HTTP request thực sự xảy ra?
+## 7. Reactor: When Does the HTTP Request Actually Happen?
 
-Một callback tạo `Mono` hoặc `Flux` để ghép pipeline. Với `WebClient`, network I/O thường bắt đầu khi publisher có **subscription**, chẳng hạn WebFlux controller trả publisher về runtime hoặc test gọi `StepVerifier.create(publisher).verify()`.
+A callback returns a `Mono` or `Flux` for pipeline composition. With `WebClient`, network I/O usually starts when the publisher receives a **subscription**, such as when a WebFlux controller returns the publisher to the runtime or a test calls `StepVerifier.create(publisher).verify()`.
 
 ```java
 Mono<VaultResponse> secretMono = vault.doWithSession(client ->
@@ -289,20 +289,20 @@ Mono<VaultResponse> secretMono = vault.doWithSession(client ->
         .bodyToMono(VaultResponse.class)
 );
 
-// Chưa nên hiểu dòng trên là "đã đọc secret xong".
+// Do not interpret the lines above as "the secret has already been read".
 Mono<String> responseState = secretMono
     .map(response -> response.getData() != null
         ? "DATA_PRESENT" : "EMPTY_DATA")
     .switchIfEmpty(Mono.just("NO_RESPONSE"));
 ```
 
-**Cold publisher:** mỗi lần subscribe vào một chuỗi `WebClient` thông thường có thể tạo HTTP request mới. Không viết một hàm service vừa tự `subscribe()`, vừa trả về publisher để controller lại subscribe: điều đó có thể dẫn đến hai lần gọi Vault.
+**Cold publishers:** each subscription to a typical `WebClient` chain can fire a new HTTP request. Never write a service method that both calls `subscribe()` itself and returns the publisher for a controller to subscribe again: that can trigger duplicate Vault calls.
 
-**Không gọi `block()` trên event-loop của WebFlux.** Việc block có thể làm nghẽn thread xử lý request, giảm thông lượng và gây timeout dây chuyền. Nếu buộc phải tích hợp thư viện blocking legacy, cần tách phần blocking sang scheduler phù hợp và hiểu chi phí tài nguyên, chứ không biến reactive callback thành synchronous method tùy tiện.
+**Never call `block()` on the WebFlux event-loop.** Blocking can stall request-handling threads, degrade throughput, and trigger cascading timeouts. If a legacy blocking library must be integrated, offload the blocking work onto a suitable scheduler and account for resource costs rather than turning reactive callbacks into synchronous methods carelessly.
 
-### flatMap, concatMap và kiểm soát số request
+### flatMap, concatMap, and Limiting Request Counts
 
-Nếu cần đọc nhiều secret, `Flux.fromIterable(paths).flatMap(path -> vault.read(path))` có thể tạo nhiều request đồng thời. Phải giới hạn concurrency khi dữ liệu đầu vào lớn:
+If you need to read many secrets, `Flux.fromIterable(paths).flatMap(path -> vault.read(path))` can spawn many concurrent requests. Bound concurrency when input lists are large:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -317,27 +317,27 @@ Flux<String> status = discoveredPaths.flatMap(
     path -> vault.read(path)
         .map(response -> "PRESENT")
         .switchIfEmpty(Mono.just("MISSING")),
-    4 // concurrency tối đa theo thiết kế ứng dụng
+    4 // maximum concurrency per application design
 );
 ```
 
-Mã trên **chỉ minh họa giới hạn số request**. Trong production không xây đường dẫn secret từ chuỗi người dùng chưa được kiểm soát; các path phải được whitelist theo ứng dụng, role và domain. Với nhiều request có thứ tự cần giữ, cân nhắc `concatMap`, còn nếu có side effect thì cần thêm idempotency và kiểm soát retry.
+The snippet above **only illustrates bounding request counts**. In production, never construct secret paths from uncontrolled user strings; paths must be allowlisted by application, role, and domain. When multiple requests require strict ordering, consider `concatMap`, and if side effects exist, enforce idempotency and retry controls.
 
-## 8. Lỗi HTTP, Reactor và chính sách xử lý
+## 8. HTTP Errors, Reactor, and Handling Policies
 
-Lỗi Vault đi vào reactive pipeline dưới dạng `onError`. Đừng gộp mọi lỗi thành “không có dữ liệu” hoặc trả response thành công rỗng.
+Vault errors enter reactive pipelines as `onError`. Never collapse every error into "no data" or return an empty success response.
 
-| Lỗi | Vị trí | Cách xử lý phù hợp |
+| Error | Location | Appropriate handling |
 | --- | --- | --- |
-| `401`/`403` khi login hoặc lấy session | Authentication và token lifecycle | Kiểm tra nguồn JWT/AppRole/cloud identity, auth role, renew/re-login; không thử root token |
-| `403` khi gọi KV/Transit/PKI | Vault ACL trên secret engine | Kiểm tra Vault token policy, path và capability; retry không sửa được thiếu quyền cố định |
-| `404` khi đọc secret | Path/mount/secret không tồn tại | Chỉ chuyển thành missing nếu tài nguyên **được phép vắng mặt** |
-| `429` hoặc Vault `5xx` | Vault HA/overload/hạ tầng | Có thể retry có giới hạn với backoff và jitter, tùy idempotency |
-| Timeout/DNS/connection reset | Network | Phân loại là tạm thời, giới hạn latency và tổng retry budget |
-| TLS hostname/CA lỗi | Transport/trust | Khắc phục chứng chỉ, không tắt TLS verification |
-| Decode/serialization lỗi | Payload/schema sai | Kiểm tra response contract và version; không log raw secret response |
+| `401`/`403` during login or session acquisition | Authentication and token lifecycle | Check JWT/AppRole/cloud identity source, auth role, renew/re-login; never try root token |
+| `403` when calling KV/Transit/PKI | Vault ACL on secrets engine | Check Vault token policy, path, and capabilities; retries cannot fix missing static permissions |
+| `404` when reading a secret | Non-existent path/mount/secret | Convert to missing only if the resource **is allowed to be absent** |
+| `429` or Vault `5xx` | Vault HA/overload/infrastructure | Bounded retry with backoff and jitter if idempotent |
+| Timeout/DNS/connection reset | Network | Classify as transient; bound latency and total retry budget |
+| TLS hostname/CA error | Transport/trust | Fix certificates; never disable TLS verification |
+| Decode/serialization error | Wrong payload/schema | Inspect response contract and version; never log raw secret responses |
 
-Ví dụ chuyển riêng `404` của một secret **tùy chọn** thành giá trị dự phòng **không nhạy cảm**:
+Example converting only `404` of an **optional** secret into a **non-sensitive** fallback value:
 
 ```java
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -349,18 +349,18 @@ Mono<String> optionalFlag = vault.doWithSession(client ->
             .retrieve()
             .bodyToMono(String.class)
     )
-    .map(rawBody -> "PRESENT") // Không trả raw secret ra API.
+    .map(rawBody -> "PRESENT") // Never return raw secrets from APIs.
     .onErrorResume(
         WebClientResponseException.NotFound.class,
         error -> Mono.just("ABSENT")
     );
 ```
 
-**Không làm như trên cho secret bắt buộc**, như database password hoặc Transit key material. Với dữ liệu bắt buộc, `404`/`403` nên làm thao tác thất bại, cập nhật trạng thái tính năng và phát alert phù hợp. `onErrorResume(error -> Mono.empty())` cho mọi lỗi có thể che mất policy sai, Vault outage và sự cố bảo mật.
+**Do not do this for mandatory secrets**, such as database passwords or Transit key material. For mandatory data, `404`/`403` should fail the operation, update feature status, and emit alerts. A blanket `onErrorResume(error -> Mono.empty())` across all errors can hide broken policies, Vault outages, and security incidents.
 
-### Timeout và retry có giới hạn
+### Bounded Timeouts and Retries
 
-Một pipeline có thể dùng `timeout(Duration)` và `retryWhen(Retry.backoff(...))`, nhưng phải xem xét loại request:
+A pipeline can use `timeout(Duration)` and `retryWhen(Retry.backoff(...))`, depending on request type:
 
 ```java
 import java.time.Duration;
@@ -382,20 +382,20 @@ Mono<Integer> healthCheck = vault.doWithVault(client ->
     );
 ```
 
-Đây là **mẫu kỹ thuật**, filter minh họa **chưa phân loại đầy đủ** các lỗi retryable. Đối với production, chỉ retry khi xác định được lỗi tạm thời (ví dụ timeout, lỗi mạng phù hợp); nếu đã trả một HTTP status `503` làm **giá trị `Integer`**, `retryWhen` sẽ **không** retry vì pipeline không phát `onError`. Muốn retry health status nhất định, cần chuyển status đó thành lỗi có kiểu riêng hoặc xử lý logic dựa trên giá trị.
+This is a **technical template**; the sample filter does **not yet fully classify** retryable errors. In production, retry only confirmed transient errors (such as timeouts or eligible network failures); if an HTTP `503` was returned as an **`Integer` value**, `retryWhen` will **not** retry because the pipeline did not emit `onError`. To retry specific health statuses, convert them to a typed error or handle retry logic based on the value.
 
-Không retry vô hạn POST cấp PKI, ghi KV, hoặc thao tác có side effect sau timeout khi không có idempotency contract. `timeout` ở phía subscriber không phải bằng chứng chắc chắn server đã hủy toàn bộ thao tác.
+Never infinitely retry PKI issuance POSTs, KV writes, or side-effecting operations after timeouts without an idempotency contract. A subscriber-side `timeout` is not proof that the server cancelled the operation.
 
-## 9. An toàn URL và header xác thực
+## 9. URL Safety and Authentication Headers
 
-Đây là ranh giới bảo mật quan trọng nhất khi dùng callback raw `WebClient`.
+This is the most critical security boundary when using raw `WebClient` callbacks.
 
-Spring Vault thường xem API path là **tương đối với `VaultEndpoint`**. API cũng có thể xử lý các URI tuyệt đối. Trong ngữ cảnh **có session**, token/header xác thực có thể được gắn vào request dù đích là URI tuyệt đối. Vì vậy **không** nhận URL/hostname tùy ý từ request người dùng rồi truyền thẳng vào `doWithSession`.
+Spring Vault normally treats API paths as **relative to `VaultEndpoint`**. The API can also handle absolute URIs. In a **session-aware** context, authentication tokens/headers may be attached even when targeting an absolute URI. Therefore, **never** accept arbitrary URLs/hostnames from user requests and pass them directly into `doWithSession`.
 
-### Ví dụ nguy hiểm — không sử dụng
+### Dangerous Example — Do Not Use
 
 ```java
-// KHÔNG LÀM: người dùng có thể điều khiển đích request.
+// DO NOT DO THIS: users can control the request destination.
 // vault.doWithSession(client ->
 //     client.get()
 //         .uri(userSuppliedAbsoluteUrl)
@@ -404,25 +404,25 @@ Spring Vault thường xem API path là **tương đối với `VaultEndpoint`**
 // );
 ```
 
-Một attacker có thể chọn hostname khác để cố làm request chứa `X-Vault-Token` đi ra khỏi Vault. Các biến thể SSRF, redirect và proxy routing phải được coi là nguy cơ an ninh. Sự tồn tại của Vault policy không ngăn một client tự gửi token đến nơi không tin cậy nếu ứng dụng xây URI không an toàn.
+An attacker could pick another hostname to try exfiltrating requests carrying `X-Vault-Token` away from Vault. SSRF, redirects, and proxy routing variants must all be treated as security risks. Having a Vault policy does not stop a client from sending its token to an untrusted host if the application builds URIs unsafely.
 
-**Phương án an toàn:**
+**Safe approach:**
 
-1. Dùng path cố định như `secret/data/apps/orders`, hoặc lựa chọn từ một **whitelist** hữu hạn do server kiểm soát.
-2. Nếu có tenant ID hoặc key động, validate theo domain rồi encode **path segment** đúng cách; không nối raw URL từ input.
-3. Không thêm header `X-Vault-Token` thủ công cho request do `doWithSession` quản lý, trừ khi có yêu cầu đặc biệt đã được xác minh. Tránh vô tình giữ token trong log/tracing.
-4. Không dùng `doWithSession` để gọi AWS metadata, Google identity endpoint hay dịch vụ HTTP tùy ý; những bước lấy workload identity có client/flow xác thực riêng.
-5. Giới hạn egress qua network policy/proxy, TLS truststore/hostname verification và hạn chế redirect nếu phù hợp với hạ tầng.
-6. Không ghi response KV, JWT, `client_token`, `secret_id`, private key hoặc payload Transit nhạy cảm trong `doOnNext`/`doOnError`.
+1. Use fixed paths like `secret/data/apps/orders`, or select from a finite server-controlled **allowlist**.
+2. When tenant IDs or dynamic keys exist, validate against domain rules and encode **path segments** properly; never concatenate raw URLs from input.
+3. Do not manually add `X-Vault-Token` headers to requests managed by `doWithSession` unless for a verified special requirement. Avoid accidentally retaining tokens in logs/traces.
+4. Do not use `doWithSession` to call AWS metadata, Google identity endpoints, or arbitrary HTTP services; workload identity retrieval has dedicated auth clients/flows.
+5. Restrict egress via network policies/proxies, TLS truststores/hostname verification, and disable/limit redirects where appropriate.
+6. Never log KV responses, JWTs, `client_token`, `secret_id`, private keys, or sensitive Transit payloads inside `doOnNext`/`doOnError`.
 
-`doWithVault` không yêu cầu session nên giảm nguy cơ gửi Vault token, nhưng **không** là công cụ chung để thực hiện HTTP bên ngoài. Hãy dùng `WebClient` riêng có cấu hình/allowlist rõ ràng cho dịch vụ bên ngoài.
+`doWithVault` requires no session and thus lowers token-exposure risk, but it is **not** a general-purpose client for external HTTP calls. Use a dedicated `WebClient` with explicit TLS, headers, and allowlists for external services.
 
-## 10. Session callback khác request không phiên ở góc độ quyền
+## 10. Session Callbacks vs. Session-Less Requests from a Permissions Standpoint
 
-Giả sử ứng dụng đã có Kubernetes ServiceAccount, Vault auth role `orders-app` và token policy:
+Suppose an application has a Kubernetes ServiceAccount, Vault auth role `orders-app`, and token policy:
 
 ```hcl
-# Ví dụ policy tối thiểu cho KV v2 và Transit encrypt.
+# Sample minimal policy for KV v2 and Transit encrypt.
 path "secret/data/apps/orders" {
   capabilities = ["read"]
 }
@@ -432,19 +432,19 @@ path "transit/encrypt/orders" {
 }
 ```
 
-Trong tình huống này:
+In this scenario:
 
-- `doWithSession` đọc `secret/data/apps/orders` có thể thành công vì token có `read`.
-- `doWithSession` gọi `transit/encrypt/orders` bằng POST có thể thành công nếu Transit key/engine hợp lệ, vì token có `update`.
-- `doWithSession` gọi `transit/decrypt/orders` sẽ thất bại nếu token không có capability tương ứng — ngay cả khi login thành công.
-- `doWithVault` gọi KV v2 protected path **không tự có token**, nên bị từ chối theo cơ chế Vault.
-- `doWithVault` gọi `sys/health` có thể nhận HTTP status phù hợp dù chưa login.
+- `doWithSession` reading `secret/data/apps/orders` can succeed because the token has `read`.
+- `doWithSession` calling `transit/encrypt/orders` via POST can succeed if the Transit key/engine is valid, because the token has `update`.
+- `doWithSession` calling `transit/decrypt/orders` will fail if the token lacks that capability—even though login succeeded.
+- `doWithVault` calling a protected KV v2 path **carries no token by itself**, so Vault denies it.
+- `doWithVault` calling `sys/health` can receive the expected HTTP status even without logging in.
 
-Khi gặp `403`, trước hết xác định **phase và URL**: credential cloud/Kubernetes, Vault auth endpoint, token renew, hay secret engine. Chỉ khi đã xác nhận login và session hợp lệ mới kết luận nguyên nhân nằm ở ACL của KV/Transit/PKI. Không cấp quyền `root` hoặc `sudo` để khắc phục nhanh một callback chọn sai ngữ cảnh.
+When encountering `403`, first identify the **phase and URL**: cloud/Kubernetes credentials, Vault auth endpoint, token renewal, or secrets engine. Only after confirming login and session validity should you conclude the cause lies in the KV/Transit/PKI ACL. Never grant `root` or `sudo` permissions as a quick fix for picking the wrong callback context.
 
-## 11. WebFlux controller và request scope
+## 11. WebFlux Controllers and Request Scope
 
-Một controller WebFlux thường trả `Mono` do service tạo:
+A WebFlux controller typically returns the `Mono` created by a service:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -472,31 +472,31 @@ class VaultHealthController {
 }
 ```
 
-Đây là **ví dụ định nghĩa trạng thái riêng của ứng dụng**, không phải health indicator hoàn chỉnh cho một Vault cluster HA. `standby` có thể phục vụ hoặc chuyển tiếp request theo topology; cách ánh xạ status Vault sang readiness cần xét `standbyok`, `perfstandbyok`, HA routing và chính sách deployment.
+This is an **illustrative application-specific status mapping**, not a complete health indicator for an HA Vault cluster. A `standby` node may serve or forward requests depending on topology; mapping Vault status to readiness requires considering `standbyok`, `perfstandbyok`, HA routing, and deployment policies.
 
-Không đặt secret data trực tiếp vào response controller hoặc lộ `VaultToken` qua API. Với health endpoint do bạn tự viết, áp dụng hạn chế truy cập/monitoring thích hợp. Không nên gắn một network request đến Vault vào **liveness** mỗi vài giây vì Vault outage tạm thời có thể gây vòng lặp restart Pod; readiness hoặc health cache phù hợp hơn.
+Never put secret data directly into controller responses or expose `VaultToken` via APIs. Apply access controls and monitoring limits to custom health endpoints. Avoid wiring a live network call to Vault into **liveness** probes every few seconds, as a temporary Vault outage could trigger Pod restart loops; readiness checks or cached health state are usually safer.
 
-## 12. Kiểm thử callback có phiên và không có phiên
+## 12. Testing Session-Aware and Session-Less Callbacks
 
-Một unit test cho một `Mono` thuần không chứng minh client đã gắn hay không gắn Vault token. Cần test cả **đường HTTP** và **kết quả policy** trong môi trường được kiểm soát.
+A unit test on a pure `Mono` does not prove whether the client attached or omitted a Vault token. Test both the **HTTP path** and **policy outcomes** in a controlled environment.
 
-| Tình huống | Bố trí test | Kỳ vọng |
+| Scenario | Test setup | Expectation |
 | --- | --- | --- |
-| `doWithVault` với `sys/health` | Vault dev/Testcontainers hoặc mock HTTP response | Nhận status kể cả non-2xx, không cần login |
-| `doWithSession` đọc KV v2 | Vault auth role/token ít quyền + KV v2 fixture | Có phiên hợp lệ thì đọc được đúng path |
-| `doWithVault` đọc KV protected | Cùng fixture nhưng gọi không phiên | Request bị từ chối do thiếu authentication |
-| Session login thất bại | JWT/AppRole test sai hoặc auth mount sai | Publisher phát lỗi; không trả secret hoặc tạo token admin |
-| Có session nhưng thiếu policy | Token thiếu `read` trên `secret/data/...` | Vault từ chối với `403`; phân loại ACL đúng |
-| Health code standby/sealed | Giả lập `429`/`503` bằng server test | `exchangeToMono` giữ nguyên mã để phân loại |
-| URL ngoài Vault | HTTP test server riêng quan sát header | API phải từ chối URL không có trong allowlist; không rò `X-Vault-Token` |
-| Hai subscription | Subscribe cùng một publisher HTTP hai lần | Xác minh số request thực tế và tránh trùng side effect |
-| Timeout/retry | Gây chậm network hoặc trả status/lỗi có kiểm soát | Timeout và retry đúng ngân sách, không retry `403` |
-| Logout/expiry/re-login | Token TTL ngắn hoặc revoke test token | Session lifecycle xử lý đúng; callback không giữ token cũ |
-| Shutdown | Đóng Spring context khi có request đang chờ | Tài nguyên có owner được dừng, không tạo request sau shutdown |
+| `doWithVault` with `sys/health` | Vault dev/Testcontainers or mock HTTP response | Receives status including non-2xx without logging in |
+| `doWithSession` reading KV v2 | Least-privilege Vault auth role/token + KV v2 fixture | With valid session, reads the allowed path |
+| `doWithVault` reading protected KV | Same fixture called without session | Request rejected due to missing authentication |
+| Session login failure | Invalid test JWT/AppRole or wrong auth mount | Publisher emits error; no secret returned or admin token used |
+| Valid session, missing policy | Token lacks `read` on `secret/data/...` | Vault rejects with `403`; classified cleanly as ACL error |
+| Standby/sealed health codes | Simulate `429`/`503` via test server | `exchangeToMono` preserves status code for classification |
+| External non-Vault URL | Separate test HTTP server inspecting headers | API rejects non-allowlisted URLs; zero `X-Vault-Token` leakage |
+| Two subscriptions | Subscribe to the same HTTP publisher twice | Verify actual request count and avoid duplicate side effects |
+| Timeout/retry | Inject network delay or controlled status/errors | Timeouts and retries honor budget; `403` is never retried |
+| Logout/expiry/re-login | Short-TTL token or revoked test token | Session lifecycle handles refresh; callback never holds stale tokens |
+| Shutdown | Close Spring context with pending requests | Owned resources stop cleanly without sending post-shutdown requests |
 
-### StepVerifier kiểm tra kết quả
+### Verifying Results with StepVerifier
 
-Ví dụ kiểm thử service với test double đã kiểm soát nhằm xác minh một luồng xử lý HTTP status thành công. `VaultHealthQuery` được test trong môi trường mà `ReactiveVaultOperations` đã trả kết quả từ test HTTP client.
+Example testing a service with controlled test doubles to verify successful HTTP status handling. `VaultHealthQuery` is tested where `ReactiveVaultOperations` returns results from a test HTTP client.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -521,79 +521,79 @@ class HealthStatusMappingTest {
 }
 ```
 
-Đây chỉ là **unit test phép ánh xạ status**, chưa kiểm tra `doWithVault` hay header. Với integration test, sử dụng Vault được quản lý riêng cho test và một HTTP test server kiểm chứng request. Để khẳng định **không gửi `X-Vault-Token` trong `doWithVault`**, test cần quan sát request thực tế tại server mock; không suy chỉ từ việc method tên “không phiên”. Cấu hình HTTP client/interceptor tùy biến của ứng dụng có thể thêm header ngoài ý muốn.
+This is only a **unit test of status mapping**, not testing `doWithVault` or headers. For integration tests, use a dedicated test Vault and a test HTTP server inspecting outbound requests. To prove **`doWithVault` does not send `X-Vault-Token`**, assert on the actual request received at the mock server rather than inferring from the method name. Custom client HTTP interceptors can inadvertently inject headers.
 
-### Kiểm tra tương tác thật và tránh lộ bí mật
+### Testing Real Interactions Without Leaking Secrets
 
-- Vault dev/root token chỉ dùng để **dựng fixture** (enable KV, auth backend, policy), không dùng làm token của business client.
-- Tạo auth role chỉ có capability cần thiết, ví dụ `read` tại `secret/data/apps/orders`.
-- Kiểm tra request KV được gọi **một lần** với một subscriber theo dự kiến; nếu có retry, xem có request bị lặp hay không.
-- Với test URL tuyệt đối, dùng hostname localhost/server test cô lập; bảo đảm không có egress ra Internet và không đưa token thật vào request.
-- Không ghi full HTTP exchange chứa token/secret vào test report, snapshot file hoặc CI log.
-- Dùng `StepVerifier` để khẳng định `onNext`, `onError` và `onComplete`; dùng test HTTP client thực để xác minh header, path, status.
+- Use Vault dev/root tokens only to **provision fixtures** (enabling KV, auth backends, policies), never as the business client's token.
+- Create auth roles with only required capabilities, e.g., `read` on `secret/data/apps/orders`.
+- Verify KV requests fire **once** per expected subscriber; if retries exist, check for duplicate calls.
+- For absolute URL tests, use isolated localhost/test server hostnames; ensure zero internet egress and never send real tokens.
+- Never write full HTTP exchanges containing tokens/secrets into test reports, snapshot files, or CI logs.
+- Use `StepVerifier` to verify `onNext`, `onError`, and `onComplete`; use a real test HTTP server to verify headers, paths, and status codes.
 
-## 13. Khi nào không cần callback?
+## 13. When Are Callbacks Unnecessary?
 
-Hai callback rất linh hoạt nhưng cũng yêu cầu caller tự gánh trách nhiệm URI, body và error mapping. Ưu tiên abstraction có sẵn nếu phù hợp:
+The two callbacks are flexible, yet they place URI, body, and error-mapping responsibility on the caller. Prefer built-in abstractions whenever they fit:
 
-| Nhu cầu | Ưu tiên |
+| Need | Preferred option |
 | --- | --- |
-| Đọc KV v2 thông thường | `reactiveVaultOperations.opsForKeyValue(..., KV_2).get(...)` |
-| Đọc KV bằng path đơn giản | `reactiveVaultOperations.read(path)` khi path đúng API |
-| Encrypt/decrypt Transit | `reactiveVaultOperations.opsForTransit()` hoặc API Transit liên quan |
-| Các operation `sys` đã có | `reactiveVaultOperations.opsForSys()` |
-| Gọi Vault API chưa được thư viện bọc | `doWithSession` khi cần token hoặc `doWithVault` khi endpoint thực sự không cần phiên |
-| Gọi dịch vụ ngoài Vault | Một `WebClient` riêng có cấu hình TLS, headers và allowlist rõ ràng |
+| Standard KV v2 read | `reactiveVaultOperations.opsForKeyValue(..., KV_2).get(...)` |
+| Simple path KV read | `reactiveVaultOperations.read(path)` when path matches API |
+| Transit encrypt/decrypt | `reactiveVaultOperations.opsForTransit()` or related Transit APIs |
+| Built-in `sys` operations | `reactiveVaultOperations.opsForSys()` |
+| Unwrapped Vault APIs | `doWithSession` when token needed, or `doWithVault` when endpoint truly requires no session |
+| Non-Vault external services | A dedicated `WebClient` with explicit TLS, headers, and allowlists |
 
-Lợi ích của callback là **mở rộng khả năng gọi Vault mà vẫn tái sử dụng HTTP infrastructure**. Không nên dùng nó để bỏ qua chính sách authentication, bypass session manager hoặc tạo đường dẫn API tự do từ input người dùng.
+The benefit of callbacks is **extending Vault API reach while reusing HTTP infrastructure**. Never use them to bypass authentication policies, circumvent the session manager, or build free-form API paths from user input.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-1. **Dùng `doWithVault` để đọc KV/Transit/PKI được bảo vệ.** Không có session nên thường bị `403`.
-2. **Dùng `doWithSession` cho URL người dùng nhập.** Có nguy cơ gửi Vault token đến endpoint ngoài Vault.
-3. **Tự gắn header token bằng chuỗi hardcode.** Vừa rò rỉ secret, vừa phá cơ chế renew/re-login của session manager.
-4. **Tưởng `Mono` đã thực hiện HTTP chỉ vì object được tạo.** HTTP client thường thực thi khi subscribe.
-5. **Tự `subscribe()` trong service rồi trả lại publisher.** Dễ tạo request kép, race và lỗi không được xử lý.
-6. **Gọi `block()` trong WebFlux event-loop.** Nguy cơ nghẽn luồng xử lý.
-7. **Gộp `403`, `404`, timeout thành `Mono.empty()`.** Che giấu lỗi cấu hình, phân quyền và sự cố thực.
-8. **Retry mọi POST không kiểm tra idempotency.** Có thể tạo certificate/credential mới nhiều lần nếu response bị mất.
-9. **Dùng `doOnNext(System.out::println)` trên response Vault.** Dễ lộ nội dung KV, certificate hoặc token.
-10. **Nhầm KV v1/v2 API path.** `secret/data/...` của KV v2 khác logical path dùng với operations API.
-11. **Cho rằng reactive session manager tự rotate mọi secret.** Token, dynamic lease, PKI certificate và KV data có vòng đời riêng.
-12. **Dùng Vault health làm liveness tuyệt đối.** Vault tạm lỗi làm restart-loop không cần thiết.
+1. **Using `doWithVault` to read protected KV/Transit/PKI.** Without a session, requests fail with `403`.
+2. **Using `doWithSession` with user-supplied URLs.** Risks sending the Vault token to endpoints outside Vault.
+3. **Manually attaching hardcoded token headers.** Leaks secrets and breaks session manager renewal/re-login.
+4. **Assuming `Mono` has executed HTTP just because the object was created.** HTTP clients typically execute upon subscription.
+5. **Calling `subscribe()` inside a service and also returning the publisher.** Causes duplicate requests, races, and unhandled errors.
+6. **Calling `block()` inside the WebFlux event-loop.** Risks stalling processing threads.
+7. **Collapsing `403`, `404`, and timeouts into `Mono.empty()`.** Hides misconfiguration, permission denials, and real outages.
+8. **Retrying every POST without checking idempotency.** Can mint duplicate certificates/credentials if responses are lost.
+9. **Using `doOnNext(System.out::println)` on Vault responses.** Easily leaks KV contents, certificates, or tokens.
+10. **Confusing KV v1/v2 API paths.** KV v2's `secret/data/...` differs from the logical path used with typed operations APIs.
+11. **Assuming the reactive session manager rotates every secret.** Tokens, dynamic leases, PKI certificates, and KV data have separate lifecycles.
+12. **Treating Vault health as strict liveness.** Transient Vault blips can trigger unnecessary restart loops.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-**Câu 1.** `doWithSession` và `doWithVault` khác nhau ở đâu?  
-**Trả lời:** Ở ngữ cảnh token/session của `WebClient`; loại có phiên dành cho API cần authentication, loại không phiên dành cho endpoint không yêu cầu Vault session.
+**Question 1.** How do `doWithSession` and `doWithVault` differ?  
+**Answer:** In the token/session context of `WebClient`; session-aware targets APIs requiring authentication, while session-less targets endpoints that do not require a Vault session.
 
-**Câu 2.** Vì sao `doWithVault` có thể đọc `sys/health` nhưng không đọc `secret/data/apps/orders`?  
-**Trả lời:** Endpoint health mặc định có thể gọi không token; KV v2 được Vault ACL bảo vệ và thường cần phiên có token và policy `read`.
+**Question 2.** Why can `doWithVault` read `sys/health` but not `secret/data/apps/orders`?  
+**Answer:** The default health endpoint allows tokenless calls; KV v2 is protected by Vault ACLs and normally requires a session with a token and `read` policy.
 
-**Câu 3.** `Mono<VaultResponse>` được trả từ callback đã là dữ liệu hoàn chỉnh chưa?  
-**Trả lời:** Chưa. Đây là publisher; HTTP I/O thường xảy ra khi subscription thực thi.
+**Question 3.** Is the `Mono<VaultResponse>` returned by a callback already complete data?  
+**Answer:** No. It is a publisher; HTTP I/O typically executes when a subscription occurs.
 
-**Câu 4.** Có session hợp lệ nhưng KV trả `403`, cần renew token ngay?  
-**Trả lời:** Chưa chắc. Nếu token login thành công nhưng thiếu capability/path, cần kiểm tra Vault ACL; renew không tự cấp policy mới.
+**Question 4.** If a valid session exists yet KV returns `403`, should you immediately renew the token?  
+**Answer:** Not necessarily. If the token logged in fine but lacks capabilities/paths, inspect the Vault ACL; renewal does not grant new policies.
 
-**Câu 5.** Có nên dùng `doWithSession` với URL tuyệt đối nhận từ body HTTP của người dùng?  
-**Trả lời:** Không. Session header có thể bị gửi đến hostname không tin cậy; dùng path cố định/allowlist và validate input.
+**Question 5.** Should `doWithSession` accept an absolute URL from a user's HTTP request body?  
+**Answer:** No. Session headers could be sent to an untrusted host; use fixed/allowlisted paths and validate input.
 
-**Câu 6.** Khi `sys/health` trả `429`, pipeline dùng `exchangeToMono` trả Integer 429 thì `retryWhen` có tự retry không?  
-**Trả lời:** Không. Vì giá trị là `onNext`, không phải `onError`; retryWhen phản ứng với lỗi, không với mã status bình thường.
+**Question 6.** When `sys/health` returns `429` and a pipeline using `exchangeToMono` emits Integer 429, will `retryWhen` automatically retry?  
+**Answer:** No. Because the signal is `onNext`, not `onError`; `retryWhen` reacts to errors, not normal emitted values.
 
-**Câu 7.** Tại sao không `block()` trong một controller WebFlux?  
-**Trả lời:** Vì chặn event-loop, giảm thông lượng và tăng nguy cơ timeout; controller nên trả publisher cho runtime quản lý subscription.
+**Question 7.** Why should you avoid `block()` in a WebFlux controller?  
+**Answer:** It blocks the event-loop, cuts throughput, and increases timeout risk; controllers should return publishers so the runtime manages subscriptions.
 
-**Câu 8.** Vì sao nên dùng `opsForKeyValue` thay callback raw khi đọc KV v2?  
-**Trả lời:** Abstraction hỗ trợ logical path/backend version và response mapping phù hợp; callback raw bắt caller tự quản lý URI và cấu trúc response.
+**Question 8.** Why prefer `opsForKeyValue` over raw callbacks when reading KV v2?  
+**Answer:** The abstraction handles logical paths, backend versioning, and response mapping; raw callbacks force callers to manage URIs and nested JSON structures themselves.
 
-**Câu 9.** Renew Vault token có tự gia hạn lease credential database không?  
-**Trả lời:** Không. Token và lease là hai vòng đời khác nhau; cần cơ chế lease/rotation riêng cho secret động.
+**Question 9.** Does renewing a Vault token automatically renew database credential leases?  
+**Answer:** No. Tokens and leases are separate lifecycles; dynamic secrets require dedicated lease/rotation handling.
 
-**Kết luận:** Trong Spring Vault reactive, **`doWithSession`** cho thao tác HTTP nằm trong ngữ cảnh phiên được xác thực, còn **`doWithVault`** cho request không yêu cầu phiên. Cả hai cho phép xây dựng `Mono`/`Flux` để ghép với Reactor, nhưng an toàn và tính đúng đắn vẫn phụ thuộc **path, Vault policy, loại endpoint, quản lý session, lỗi HTTP và kiểm soát URI**. Khi API chuyên dụng đã có sẵn, hãy ưu tiên abstraction đó; dùng callback khi thực sự cần truy cập những endpoint Vault chưa được bọc.
+**Conclusion:** In reactive Spring Vault, **`doWithSession`** executes HTTP operations in an authenticated session context, while **`doWithVault`** sends requests without requiring a session. Both build `Mono`/`Flux` pipelines for Reactor composition, yet safety and correctness still depend on **paths, Vault policies, endpoint types, session management, HTTP error handling, and URI validation**. Prefer dedicated abstractions when available, and reach for callbacks when you genuinely need unwrapped Vault endpoints.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Vault Reference — Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
 - [Spring Vault API — ReactiveVaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html)
@@ -601,4 +601,3 @@ Lợi ích của callback là **mở rộng khả năng gọi Vault mà vẫn t�
 - [Spring Framework — WebClient](https://docs.spring.io/spring-framework/reference/web/webflux-webclient.html)
 - [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/)
 - [HashiCorp Vault API — Health](https://developer.hashicorp.com/vault/api-docs/system/health)
-

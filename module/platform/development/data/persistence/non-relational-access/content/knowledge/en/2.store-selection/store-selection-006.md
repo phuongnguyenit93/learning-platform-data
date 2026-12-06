@@ -1,154 +1,154 @@
-# Ràng buộc triển khai tại chỗ, dịch vụ được quản lý và khả năng di chuyển
+# On-Premises, Managed Services, and Portability Constraints
 
-Việc chọn MongoDB, Redis, Cassandra hay Neo4j mới trả lời một phần câu hỏi “lưu dữ liệu như thế nào?”. Với ứng dụng Java trong môi trường thực tế, nhóm còn phải quyết định **cơ sở dữ liệu chạy ở đâu, ai chịu trách nhiệm vận hành, giới hạn dịch vụ là gì và liệu có thể di chuyển về sau**. Cùng một mô hình document hoặc graph có thể dẫn tới hai phương án triển khai rất khác nhau về mạng, bảo mật, độ sẵn sàng, chi phí và quyền kiểm soát.
+Choosing MongoDB, Redis, Cassandra, or Neo4j only answers part of the question "how should data be stored?". For a Java application in production, the team must also decide **where the database runs, who is responsible for operating it, what service limits apply, and whether migrating later is feasible**. The same document or graph model can lead to two vastly different deployment options in terms of networking, security, availability, cost, and control.
 
-Bài học này thuộc chủ đề **Lựa chọn kho dữ liệu** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Phạm vi tập trung vào các ứng dụng Java truy cập document, key-value, wide-column và graph thông qua MongoDB, Redis, Apache Cassandra và Neo4j; từ đó đưa ra quyết định triển khai có thể kiểm chứng, duy trì tính nhất quán và chuẩn bị đường di chuyển dữ liệu.
+This lesson belongs to the **Store Selection** topic of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. It focuses on Java applications accessing document, key-value, wide-column, and graph models via MongoDB, Redis, Apache Cassandra, and Neo4j, enabling verifiable deployment decisions, consistency preservation, and migration readiness.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tự vận hành tại chỗ**, **tự vận hành trên hạ tầng đám mây** và **dịch vụ cơ sở dữ liệu được quản lý**.
-- Đánh giá các ràng buộc về vị trí dữ liệu, mạng, bảo mật, SLA/SLO, RPO/RTO, phiên bản, mở rộng và tổng chi phí sở hữu.
-- Nhận diện các mức **khả năng di chuyển** của Java API, mô hình dữ liệu, câu truy vấn và quy trình vận hành.
-- Lập kế hoạch di chuyển phù hợp cho MongoDB, Redis, Cassandra hoặc Neo4j mà không giả định tương thích giao thức là tương đương chức năng.
-- Thiết kế ranh giới truy cập trong Java để giảm chi phí thay đổi hạ tầng, đồng thời hiểu những phần vẫn phải thiết kế lại khi đổi hệ quản trị.
+- Distinguish **self-managed on-premises**, **self-managed on cloud infrastructure**, and **managed database services**.
+- Evaluate constraints around data residency, networking, security, SLA/SLO, RPO/RTO, engine versions, scaling, and total cost of ownership.
+- Recognize levels of **portability** across Java APIs, data models, queries, and operational workflows.
+- Plan migrations appropriately for MongoDB, Redis, Cassandra, or Neo4j without assuming protocol compatibility means functional equivalence.
+- Design Java access boundaries to reduce infrastructure change cost while understanding what still must be redesigned when switching engines.
 
-## 1. Ba cách triển khai không đồng nghĩa với ba mô hình dữ liệu
+## 1. Three Deployment Models Do Not Mean Three Data Models
 
-| Phương án | Cơ sở dữ liệu chạy ở đâu? | Ai thường chịu trách nhiệm vận hành engine? | Ví dụ |
+| Option | Where Does the Database Run? | Who Usually Operates the Engine? | Examples |
 | --- | --- | --- | --- |
-| **Tự vận hành tại chỗ (on-premises)** | Máy chủ/cluster tại trung tâm dữ liệu hoặc địa điểm do tổ chức kiểm soát | Nhóm nội bộ hoặc đơn vị được thuê vận hành | MongoDB replica set trên máy chủ nội bộ; cụm Cassandra trong trung tâm dữ liệu |
-| **Tự vận hành trên cloud (self-managed cloud)** | Máy ảo, container hoặc Kubernetes trên hạ tầng cloud | Nhóm triển khai vẫn tự cấu hình, nâng cấp, sao lưu, phục hồi và giám sát engine | Redis chạy trên VM cloud; Neo4j trên cluster do nhóm quản lý |
-| **Dịch vụ được quản lý (managed database/DBaaS)** | Hạ tầng của nhà cung cấp theo gói, vùng và mô hình dịch vụ cụ thể | Nhà cung cấp đảm nhiệm một phần đáng kể việc cấp phát, vận hành, thay thế node, vá lỗi hoặc sao lưu theo hợp đồng | MongoDB Atlas, Neo4j Aura; các dịch vụ Redis/Cassandra được quản lý có mức hỗ trợ khác nhau |
+| **Self-managed on-premises** | Servers/clusters in a datacenter or site controlled by the organization | Internal team or contracted operations team | MongoDB replica set on internal servers; Cassandra cluster in an internal datacenter |
+| **Self-managed on cloud** | VMs, containers, or Kubernetes on cloud infrastructure | Deployment team still handles engine config, upgrades, backups, restores, and monitoring | Redis running on cloud VMs; Neo4j on a team-managed cluster |
+| **Managed service (managed database/DBaaS)** | Provider infrastructure under a specific tier, region, and service model | Provider handles a substantial share of provisioning, operations, node replacement, patching, or backups per contract | MongoDB Atlas, Neo4j Aura; managed Redis/Cassandra services with varying levels of support |
 
-**On-premises nói về vị trí và quyền kiểm soát hạ tầng; managed nói về phân chia trách nhiệm.** Có thể thuê đơn vị vận hành hệ tại chỗ, và cũng có thể tự vận hành toàn bộ database trên cloud. Vì thế không nên dùng “on-prem” như từ đồng nghĩa của “self-managed”, hoặc xem cứ chạy trên cloud là đã có DBaaS.
+**On-premises describes location and infrastructure control; managed describes division of responsibility.** You can hire a team to manage an on-prem deployment, and you can also self-manage a database completely on the cloud. Therefore, do not use "on-prem" as a synonym for "self-managed", or assume running on the cloud automatically means DBaaS.
 
-Ví dụ một ứng dụng Spring Boot dùng MongoDB Java Driver hoặc Spring Data MongoDB có thể kết nối tới MongoDB tự vận hành và MongoDB Atlas mà vẫn dùng mô hình document. Tuy nhiên, chuyển địa chỉ kết nối chỉ là một bước: nhóm còn phải kiểm tra cơ chế xác thực, kết nối TLS, mạng riêng, phiên bản, chức năng sử dụng, cấu hình nhân bản, chỉ mục và dữ liệu tồn tại.
+For example, a Spring Boot application using the MongoDB Java Driver or Spring Data MongoDB can connect to both self-managed MongoDB and MongoDB Atlas while keeping the document model. However, changing the connection string is just one step: the team must still verify authentication, TLS, private networking, versions, features used, replication configuration, indexes, and existing data.
 
-## 2. Phân chia trách nhiệm: không được “ủy thác” cả ứng dụng cho nhà cung cấp
+## 2. Shared Responsibility: You Cannot "Outsource" the Application to a Provider
 
-Một dịch vụ managed thường giảm việc vận hành trực tiếp, nhưng trách nhiệm bảo vệ và sử dụng dữ liệu vẫn được chia sẻ.
+A managed service typically reduces hands-on infrastructure work, yet responsibility for protecting and using data remains shared.
 
-| Công việc | Tự vận hành | Dịch vụ managed: điều cần xác nhận |
+| Task | Self-Managed | Managed Service: What to Confirm |
 | --- | --- | --- |
-| Máy chủ, đĩa, hệ điều hành, thay node lỗi | Nhóm vận hành quản lý | Nhà cung cấp thường quản lý, nhưng phạm vi phụ thuộc gói và hợp đồng |
-| Cài đặt, vá lỗi, nâng cấp phiên bản engine | Nhóm tự lập lịch, thử nghiệm và triển khai | Có thể tự động hoặc theo cửa sổ bảo trì; vẫn phải kiểm tra tương thích ứng dụng |
-| Replication, failover, mở rộng node | Nhóm thiết kế và giám sát | Có thể được tự động hóa; cần biết giới hạn, vùng đặt bản sao, khả năng scale và tác động khi failover |
-| Backup và phục hồi | Nhóm thiết kế lịch, retention và diễn tập restore | Dịch vụ có thể tạo backup; khách hàng vẫn phải chọn chính sách và **thử khôi phục** |
-| Phân quyền người dùng cơ sở dữ liệu | Nhóm ứng dụng và vận hành | Khách hàng vẫn quản lý quyền truy cập, secret và phạm vi tài khoản |
-| Mô hình dữ liệu, khóa, chỉ mục, truy vấn | Nhóm phát triển | Hầu như vẫn do nhóm phát triển chịu trách nhiệm |
-| SLO của ứng dụng, timeout, retry và idempotency | Nhóm phát triển/vận hành | Vẫn do ứng dụng kiểm soát, kể cả khi có SLA của nhà cung cấp |
-| Kiểm toán, lưu giữ/xóa dữ liệu, tuân thủ | Tổ chức sở hữu dữ liệu | Phải đối chiếu cơ chế hỗ trợ với nghĩa vụ của tổ chức và hợp đồng |
+| Servers, disks, OS, failed node replacement | Operations team manages | Provider usually manages, though scope depends on tier and contract |
+| Installation, patching, engine upgrades | Team schedules, tests, and rolls out | May be automatic or via maintenance windows; app compatibility must still be verified |
+| Replication, failover, node scaling | Team designs and monitors | May be automated; check limits, replica placement, scaling capability, and failover impact |
+| Backup and recovery | Team designs schedule, retention, and restore drills | Service may create backups; customer still chooses policy and **tests restores** |
+| Database user permissions | App and ops teams | Customer still manages access roles, secrets, and account scopes |
+| Data model, keys, indexes, queries | Development team | Remains almost entirely the development team's responsibility |
+| App SLOs, timeouts, retries, and idempotency | Dev/ops teams | Still controlled by the application, even when the provider has an SLA |
+| Auditing, retention/deletion, compliance | Data-owning organization | Must align supported features with organizational and contractual obligations |
 
-**SLA** là cam kết dịch vụ của nhà cung cấp theo điều khoản cụ thể; **SLO** là mục tiêu vận hành mà nhóm đặt cho hệ thống của mình. SLA cao không tự động làm API Java có cùng độ sẵn sàng: API còn phụ thuộc DNS, đường truyền, pool kết nối, ứng dụng, cách retry và những hệ thống khác.
+An **SLA** is the provider's service commitment under defined contract terms; an **SLO** is the operational target the team sets for its own system. A high provider SLA does not automatically give your Java API the same availability: the API also depends on DNS, network links, connection pools, application code, retry logic, and other dependencies.
 
 ~~~mermaid
 flowchart TB
-    A["Ứng dụng Java"] --> B["Driver / Spring Data"]
-    B --> C["Mạng, DNS, TLS, xác thực"]
-    C --> D["Cụm database"]
-    D --> E["Dữ liệu, chỉ mục, bản sao, backup"]
-    U["Nhóm phát triển và vận hành"] -.->|"thiết kế dữ liệu, mã, secret, SLO, kiểm thử"| A
-    U -.->|"đánh giá kết nối và quyền"| C
-    P["Nhà cung cấp managed (nếu có)"] -.->|"vận hành theo phạm vi dịch vụ"| D
-    U -.->|"quyết định lưu giữ và xác nhận restore"| E
+    A["Java application"] --> B["Driver / Spring Data"]
+    B --> C["Network, DNS, TLS, auth"]
+    C --> D["Database cluster"]
+    D --> E["Data, indexes, replicas, backups"]
+    U["Dev and ops teams"] -.->|"data design, code, secrets, SLOs, testing"| A
+    U -.->|"evaluate connectivity and permissions"| C
+    P["Managed provider (if any)"] -.->|"operates within service scope"| D
+    U -.->|"decide retention and verify restores"| E
 ~~~
 
-Ngay cả khi nhà cung cấp thay node bị lỗi, ứng dụng vẫn cần **timeout có giới hạn**, quản lý pool, xử lý exception, kiểm soát số lần retry và khả năng chịu failover. Với thao tác ghi, mất phản hồi không đồng nghĩa dữ liệu chưa được ghi; retry cần gắn với cơ chế idempotency thích hợp.
+Even when a provider automatically replaces failed nodes, the application still needs **bounded timeouts**, pool management, exception handling, retry limits, and failover tolerance. For writes, a lost response does not mean data was not written; retries must pair with appropriate idempotency mechanisms.
 
-## 3. Những ràng buộc phải kiểm tra trước khi so sánh giá
+## 3. Constraints to Check Before Comparing Prices
 
-### 3.1. Vị trí dữ liệu, pháp lý và quyền kiểm soát
+### 3.1. Data Residency, Compliance, and Control
 
-Cần xác định dữ liệu gốc, bản sao, backup và log được lưu hoặc xử lý ở **vùng địa lý nào**; ai có quyền truy cập hỗ trợ kỹ thuật; khi chấm dứt hợp đồng có thể xuất và xóa dữ liệu như thế nào. Yêu cầu về cư trú dữ liệu hay ngành nghề có thể loại một phương án ngay từ đầu, dù chi phí và độ trễ của phương án đó hấp dẫn.
+Determine **which geographic regions** store or process primary data, replicas, backups, and logs; who has technical support access; and how data can be exported and deleted upon contract termination. Data residency or industry regulations can disqualify an option immediately, regardless of attractive pricing or latency.
 
-Ví dụ: nếu tổ chức yêu cầu toàn bộ dữ liệu nghiệp vụ và bản sao phục hồi ở một trung tâm dữ liệu đã phê duyệt, một DBaaS không có lựa chọn vùng tương ứng sẽ không đáp ứng yêu cầu. Không thể giải quyết ràng buộc này bằng cách đặt server Java ở đúng vùng nhưng để database hoặc backup ở vùng khác.
+For example, if an organization requires all business data and recovery copies to remain inside an approved datacenter, a DBaaS lacking a matching region option cannot meet the requirement. You cannot satisfy that constraint by placing the Java servers in the approved region while leaving the database or backups elsewhere.
 
-Đừng mặc định “managed” hoặc “on-prem” tự động tuân thủ một bộ quy định. Cần kiểm tra yêu cầu cụ thể, sơ đồ dòng dữ liệu, hợp đồng xử lý dữ liệu, khả năng kiểm toán và phương án hủy dữ liệu.
+Do not assume "managed" or "on-prem" automatically complies with a given regulation. Check specific requirements, data flow diagrams, data processing agreements, auditability, and data destruction procedures.
 
-### 3.2. Kết nối mạng và độ trễ
+### 3.2. Network Connectivity and Latency
 
-- **On-prem:** xem xét mạng nội bộ, phân đoạn mạng, tường lửa, định tuyến, DNS và khả năng kết nối tới site dự phòng.
-- **Managed:** kiểm tra vùng triển khai, kết nối riêng (nếu được hỗ trợ), allowlist, TLS, chứng chỉ, DNS và độ trễ qua mạng giữa ứng dụng và database.
-- **Hybrid:** nếu ứng dụng tại chỗ gọi DBaaS từ xa, đường truyền chuyên dụng hoặc VPN có thể tăng độ ổn định nhưng không xóa được giới hạn vật lý của độ trễ và băng thông.
+- **On-prem:** inspect internal networks, network segmentation, firewalls, routing, DNS, and connectivity to disaster-recovery sites.
+- **Managed:** inspect deployment region, private connectivity (if supported), allowlists, TLS, certificates, DNS, and network latency between app and database.
+- **Hybrid:** if on-prem apps call a remote DBaaS, dedicated links or VPNs can improve stability but cannot erase physical latency and bandwidth limits.
 
-Giả sử một request Java thực hiện 25 lượt gọi database **tuần tự**, mỗi lượt mất thêm 8 ms do vị trí mạng. Chỉ phần chờ bổ sung đã khoảng **25 × 8 = 200 ms**, chưa tính thời gian thực thi truy vấn. Vì vậy cần đo số round-trip, gộp truy vấn hợp lý và đặt ứng dụng gần dữ liệu phù hợp với yêu cầu.
+Suppose a Java request executes 25 **sequential** database calls, each adding 8 ms due to network placement. Waiting overhead alone is roughly **25 × 8 = 200 ms**, before query execution time. Therefore, measure round-trips, consolidate queries reasonably, and place the application near the data as required.
 
-### 3.3. Bảo mật và nhận dạng
+### 3.3. Security and Identity
 
-Kiểm tra cả xác thực ứng dụng với database lẫn kiểm soát ở tầng mạng:
+Verify both application-to-database authentication and network-layer controls:
 
-- Hỗ trợ TLS, quản lý chứng chỉ và xoay vòng credential hoặc token.
-- Cơ chế phân quyền cho người dùng/role/service account và khả năng tích hợp định danh của tổ chức.
-- Mã hóa khi lưu trữ, quản lý khóa (bao gồm khả năng dùng khóa do khách hàng quản lý nếu cần).
-- Tùy chọn private endpoint, network policy và audit log; giới hạn theo từng gói managed.
-- Truy cập của nhân sự vận hành, quy trình hỗ trợ và khả năng thu hồi quyền.
+- TLS support, certificate management, and credential or token rotation.
+- Authorization models for users/roles/service accounts and integration with organizational identity providers.
+- Encryption at rest and key management (including customer-managed keys if required).
+- Private endpoint options, network policies, and audit logs; limits vary by managed tier.
+- Operational staff access, support procedures, and access revocation capabilities.
 
-Đừng đưa secret, URI chứa password hoặc khóa vào Git và log. Dùng secret manager hoặc cơ chế cung cấp bí mật được kiểm soát trong môi trường triển khai.
+Never commit secrets, URIs containing passwords, or keys to Git or print them to logs. Use a secret manager or controlled secret injection mechanism in the deployment environment.
 
-### 3.4. Độ sẵn sàng và phục hồi
+### 3.4. Availability and Recovery
 
-Trước khi chọn kiến trúc, cần định nghĩa:
+Before selecting an architecture, define:
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to Answer |
 | --- | --- |
-| **RPO (Recovery Point Objective)** | Tối đa chấp nhận mất bao nhiêu dữ liệu khi có sự cố? |
-| **RTO (Recovery Time Objective)** | Tối đa chấp nhận mất bao lâu để khôi phục dịch vụ? |
-| **Availability SLO** | Tỷ lệ request phục vụ thành công theo khoảng thời gian nào? |
-| **Durability** | Khi engine xác nhận ghi thành công, dữ liệu được bảo vệ đến mức nào trước mất node/site? |
-| **Failover behavior** | Client cần xử lý gì khi primary/leader hoặc điểm định tuyến thay đổi? |
+| **RPO (Recovery Point Objective)** | What is the maximum acceptable data loss in an incident? |
+| **RTO (Recovery Time Objective)** | What is the maximum acceptable time to restore service? |
+| **Availability SLO** | What percentage of requests must succeed over what time window? |
+| **Durability** | Once the engine acknowledges a write, how well is data protected against node/site loss? |
+| **Failover behavior** | What must clients handle when primary/leader nodes or routing endpoints change? |
 
-Ví dụ, yêu cầu **RPO ≤ 5 phút** và **RTO ≤ 30 phút** là mục tiêu giả định của một hệ thống, **không phải bảo đảm mặc định** của MongoDB, Redis, Cassandra, Neo4j hay một gói managed bất kỳ. Phải kiểm tra sơ đồ replication, cơ chế backup/PITR, thời gian khôi phục thực tế và thử nghiệm lỗi.
+For example, **RPO ≤ 5 minutes** and **RTO ≤ 30 minutes** are hypothetical targets for a system, **not default guarantees** of MongoDB, Redis, Cassandra, Neo4j, or any managed tier. Check replication topology, backup/PITR mechanisms, actual restore times, and run fault tests.
 
-### 3.5. Giới hạn tính năng, quyền điều chỉnh và phiên bản
+### 3.5. Feature Limits, Tuning Control, and Versions
 
-Một dịch vụ managed có thể giới hạn loại chỉ mục, extension/plugin, lệnh quản trị, truy vấn, chức năng transaction, backup, thời gian thực thi, số kết nối, khả năng tùy chỉnh engine hoặc phiên bản. Các giới hạn thay đổi theo nhà cung cấp, gói và thời điểm.
+A managed service may restrict index types, extensions/plugins, admin commands, queries, transaction features, backups, execution timeouts, connection limits, engine tuning parameters, or available versions. Limits vary by provider, tier, and over time.
 
-Đặc biệt, **cung cấp cùng API hay cùng giao thức chưa chứng minh tính tương đương chức năng**. Một dịch vụ được quảng bá “tương thích MongoDB”, “Redis-compatible” hoặc “CQL-compatible” cần được kiểm chứng trên tập lệnh, phiên bản, semantics và tải mà ứng dụng thực sự sử dụng.
+In particular, **exposing the same API or protocol does not prove functional equivalence**. A service advertised as "MongoDB-compatible", "Redis-compatible", or "CQL-compatible" must be verified against the exact commands, versions, semantics, and load your application actually uses.
 
-## 4. Những điểm phải đối chiếu ở từng hệ NoSQL
+## 4. What to Cross-Check Across Each NoSQL System
 
-| Engine/mô hình | Tự vận hành: công việc thường đáng chú ý | Khi dùng managed hoặc dịch vụ tương thích: câu hỏi quan trọng |
+| Engine / Model | Self-Managed: Common Operational Work | Managed or Compatible Service: Key Questions |
 | --- | --- | --- |
-| **MongoDB / document** | Chọn topology replica set/sharding, quản lý index, backup, nâng cấp, dung lượng và write/read concern | Có hỗ trợ đủ aggregation, index, transaction, change streams, read/write concern và phiên bản driver hiện tại không? Quy trình restore/cutover ra sao? |
-| **Redis / key-value** | Chọn persistence RDB/AOF theo nhu cầu, replication/failover, TTL, bộ nhớ/eviction, cluster và bảo vệ key | Có hỗ trợ đúng lệnh, cấu trúc dữ liệu, scripting, pipelining, Pub/Sub, cluster mode, persistence và chính sách eviction đang dùng không? |
-| **Cassandra / wide-column** | Thiết kế token/partition, replication giữa vùng, compaction/repair, capacity, backup, schema và mức consistency | Mức hỗ trợ CQL, consistency level, LWT, TTL, partition/batch, hạn chế DDL và khả năng quản lý hiệu năng khác tự vận hành thế nào? |
-| **Neo4j / graph** | Quản trị database, index/constraint, dung lượng graph, backup, transaction, clustering theo edition | Hỗ trợ Bolt/Cypher, procedure/extension, index, transaction, database/role, backup/export và quy mô traversal theo gói nào? |
+| **MongoDB / document** | Choosing replica set/sharding topology, managing indexes, backups, upgrades, capacity, and write/read concerns | Does it fully support required aggregations, indexes, transactions, change streams, read/write concerns, and current driver version? What are restore/cutover procedures? |
+| **Redis / key-value** | Choosing RDB/AOF persistence per need, replication/failover, TTL, memory/eviction, clustering, and key protection | Does it support the exact commands, data structures, scripting, pipelining, Pub/Sub, cluster mode, persistence, and eviction policies used? |
+| **Cassandra / wide-column** | Designing tokens/partitions, cross-region replication, compaction/repair, capacity, backups, schemas, and consistency levels | How do CQL support, consistency levels, LWT, TTL, partition/batch limits, DDL restrictions, and performance tuning differ from self-managed? |
+| **Neo4j / graph** | Database administration, indexes/constraints, graph sizing, backups, transactions, and edition-specific clustering | Which Bolt/Cypher features, procedures/extensions, indexes, transactions, databases/roles, backup/export, and traversal scales are supported in the tier? |
 
-Đối với MongoDB, **MongoDB Atlas** là một lựa chọn managed thuộc hệ sinh thái MongoDB; một dịch vụ khác chỉ triển khai “MongoDB-compatible API” cần đánh giá riêng. Với Redis, các dịch vụ được quản lý có thể khác nhau về tập lệnh và chế độ cluster. Cassandra tự vận hành và dịch vụ cung cấp CQL có thể cùng dùng một phần driver nhưng khác quyền vận hành và semantics. Neo4j tự vận hành và Neo4j Aura đều gắn với hệ Neo4j, nhưng quyền cài plugin, thao tác admin và tính năng theo gói phải kiểm tra trước; không thể coi mọi dịch vụ graph có Cypher là thay thế tương đương.
+For MongoDB, **MongoDB Atlas** is a managed option from the MongoDB ecosystem; other services offering only a "MongoDB-compatible API" require separate evaluation. For Redis, managed offerings can differ in supported command sets and cluster modes. Self-managed Cassandra and a CQL-providing service may share parts of a driver while differing in operational controls and semantics. Self-managed Neo4j and Neo4j Aura both belong to the Neo4j ecosystem, yet plugin permissions, admin operations, and tier features must be checked upfront; not every graph service speaking Cypher is an equivalent drop-in replacement.
 
-### Tính nhất quán và giao dịch cần kiểm tra như hợp đồng dữ liệu
+### Consistency and Transactions Must Be Verified as Data Contracts
 
-Ví dụ, ứng dụng mong muốn sau khi ghi sẽ đọc lại được thông tin ngay. Yêu cầu đó phải được mô tả thành **hành vi nhất quán mong đợi**, sau đó kiểm tra read/write concern hoặc consistency level, đường đọc và đường ghi, vùng triển khai, cache và chính sách retry. Không nên tin rằng đổi endpoint sang managed là giữ nguyên hành vi quan sát được.
+For example, the application expects to read back information immediately after writing it. That requirement must be expressed as **expected consistency behavior**, then checked against read/write concern or consistency levels, read/write paths, deployment regions, caches, and retry policies. Do not assume pointing an endpoint to a managed service preserves identical observed behavior.
 
-Cũng cần phân biệt transaction nhiều document của MongoDB, thao tác đơn lẻ/MULTI-EXEC trong Redis, khả năng ghi có điều kiện của Cassandra và transaction graph của Neo4j. Cùng từ “transaction” không có nghĩa là cùng mức atomicity, rollback hay phạm vi khi di chuyển qua các engine.
+Also distinguish MongoDB's multi-document transactions, Redis's single-command/MULTI-EXEC semantics, Cassandra's conditional writes, and Neo4j's graph transactions. The same word "transaction" does not imply identical atomicity, rollback, or scope across engines.
 
-## 5. Khả năng di chuyển có nhiều cấp độ
+## 5. Portability Has Multiple Levels
 
-“Có thể di chuyển” phải chỉ rõ **từ hệ nào, sang hệ nào và giữ được điều gì**. Đổi địa chỉ server, đổi nhà cung cấp dùng cùng engine và đổi sang mô hình dữ liệu khác là ba mức công việc khác nhau.
+"Portable" must specify **from which system, to which system, and what is preserved**. Changing server addresses, changing providers using the same engine, and switching to a different data model represent three different magnitudes of work.
 
-| Chiều khả năng di chuyển | Thế nào là đạt? | Vấn đề có thể bị bỏ sót |
+| Portability Dimension | What Counts as Passing? | Commonly Overlooked Issues |
 | --- | --- | --- |
-| **Kết nối/client** | Driver hiện tại kết nối và xác thực được ở đích | URI, DNS/SRV, TLS, truststore, token, pool, timeout, API/phiên bản server |
-| **Câu truy vấn/lệnh** | Những lệnh thực tế chạy với kết quả tương đương | Index, giới hạn lệnh, loại dữ liệu, phiên bản Cypher/CQL, aggregation, cursor |
-| **Ngữ nghĩa dữ liệu** | Kết quả đọc/ghi giữ các bảo đảm nghiệp vụ | TTL, thứ tự, atomicity, consistency, giá trị null, precision thời gian, uniqueness |
-| **Schema/mô hình** | Dữ liệu được ánh xạ đủ và các access pattern vẫn hiệu quả | Partition key, relationship, document embedding, key design, hot key/partition |
-| **Dữ liệu lịch sử** | Export/transfer/import có thể kiểm chứng và khôi phục | Dữ liệu nhiều TB, định dạng backup riêng, downtime, xóa và tái tạo chỉ mục |
-| **Vận hành** | Giám sát, backup, IAM, DR và quy trình sự cố hoạt động | Metrics/alert khác nhau, quyền admin bị hạn chế, SLA, mức hỗ trợ |
-| **Thương mại/hợp đồng** | Có quyền, thời gian và chi phí để rời nền tảng | Egress fee, retention, hợp đồng, công cụ xuất dữ liệu, lịch chấm dứt dịch vụ |
+| **Connectivity / client** | Current driver connects and authenticates at target | URI, DNS/SRV, TLS, truststores, tokens, pools, timeouts, server API/version |
+| **Queries / commands** | Real commands run with equivalent outputs | Indexes, command limits, data types, Cypher/CQL versions, aggregations, cursors |
+| **Data semantics** | Reads/writes preserve business guarantees | TTL, ordering, atomicity, consistency, null handling, time precision, uniqueness |
+| **Schema / model** | Data maps cleanly and access patterns stay efficient | Partition keys, relationships, document embedding, key design, hot keys/partitions |
+| **Historical data** | Export/transfer/import is verifiable and recoverable | Multi-TB datasets, proprietary backup formats, downtime, deletes, index rebuilds |
+| **Operations** | Monitoring, backups, IAM, DR, and incident workflows work | Different metrics/alerts, restricted admin rights, SLAs, support tiers |
+| **Commercial / contractual** | Legal rights, time, and budget exist to leave the platform | Egress fees, retention rules, contracts, export tooling, decommission timelines |
 
-**Khả năng di chuyển ở mức driver không bảo đảm khả năng di chuyển ở mức dữ liệu hoặc nghiệp vụ.** Chẳng hạn, hai đích đều nhận một tập lệnh Redis cơ bản, nhưng nếu khác semantics của TTL, eviction hoặc multi-key operation thì session/cache vẫn có thể hoạt động khác.
+**Driver-level portability does not guarantee data-level or business-level portability.** For instance, two targets might accept the same basic Redis commands, yet differences in TTL semantics, eviction, or multi-key operations can cause sessions or caches to behave differently.
 
-### Ba kịch bản có độ khó khác nhau
+### Three Scenarios of Differing Difficulty
 
-1. **Giữ nguyên engine, chuyển vị trí:** MongoDB tự vận hành chuyển sang dịch vụ MongoDB được quản lý phù hợp phiên bản. Thường giữ được phần lớn mô hình document và API Java, nhưng vẫn cần chuyển dữ liệu, tạo index, cấu hình mạng/bảo mật và kiểm thử behavior.
-2. **Giữ một phần giao thức, đổi triển khai:** Cassandra tự vận hành chuyển sang dịch vụ cung cấp CQL tương thích. Có thể tái sử dụng truy vấn và Java driver ở một phạm vi, nhưng phải kiểm tra DDL, consistency, LWT, throughput và thiết kế partition.
-3. **Đổi engine hoặc mô hình:** Redis session store chuyển sang MongoDB, hoặc Neo4j graph chuyển sang document store. Phải thiết kế lại representation, truy vấn và semantics; thay dependency Java không đủ.
+1. **Same engine, different host:** Self-managed MongoDB moving to a version-compatible managed MongoDB service. Usually retains most of the document model and Java API, yet still requires data migration, index creation, network/security setup, and behavior testing.
+2. **Partial protocol retained, different implementation:** Self-managed Cassandra moving to a CQL-compatible managed service. Queries and the Java driver may be partially reusable, but DDL, consistency, LWT, throughput, and partition design must be verified.
+3. **Different engine or model:** Redis session store moving to MongoDB, or a Neo4j graph moving to a document store. Representation, queries, and semantics must be redesigned; swapping Java dependencies is not enough.
 
-## 6. Thiết kế ứng dụng Java để dễ đổi môi trường
+## 6. Designing Java Applications for Easier Environment Changes
 
-### 6.1. Tách cấu hình môi trường khỏi mã
+### 6.1. Separate Environment Configuration from Code
 
-Với MongoDB Java Driver, Java có thể dùng cùng cách khởi tạo client cho hai môi trường, miễn là đích hỗ trợ đúng driver và các tính năng đang dùng:
+With the MongoDB Java Driver, Java can use the same client initialization pattern across two environments, provided the target supports the driver and required features:
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -157,24 +157,24 @@ import org.bson.Document;
 
 String uri = System.getenv("MONGODB_URI");
 if (uri == null || uri.isBlank()) {
-    throw new IllegalStateException("Thiếu cấu hình MONGODB_URI");
+    throw new IllegalStateException("Missing MONGODB_URI configuration");
 }
 
 try (MongoClient client = MongoClients.create(uri)) {
     client.getDatabase("admin").runCommand(new Document("ping", 1));
-    System.out.println("MongoDB sẵn sàng nhận kết nối");
+    System.out.println("MongoDB is ready for connections");
 }
 ~~~
 
-Ở môi trường local, URI có thể trỏ tới server nội bộ; trong môi trường managed, URI do nhà cung cấp cấp có thể sử dụng cơ chế TLS/DNS hoặc thông tin xác thực khác. **Không hard-code URI thật có mật khẩu**, và không in connection string chứa secret ra log.
+Locally, the URI can point to an internal server; in a managed environment, the provider-issued URI may use different TLS/DNS or authentication mechanisms. **Never hard-code real URIs containing passwords**, and never log connection strings containing secrets.
 
-Đoạn mã kiểm tra khả năng kết nối và phản hồi lệnh **ping**, **chưa chứng minh** CRUD, index, transaction hoặc khả năng phục hồi hoạt động tương đương. Trong dịch vụ chạy lâu, thường tạo **một MongoClient dùng chung cho vòng đời ứng dụng**, đóng khi ứng dụng dừng; không mở/đóng client trên mọi HTTP request.
+This snippet checks connectivity and a **ping** command response; it **does not prove** CRUD, indexes, transactions, or recovery behave identically. In long-running services, typically create **one shared `MongoClient` for the application lifecycle**, closing it on shutdown; do not open and close a client on every HTTP request.
 
-Tương tự, cấu hình endpoint và cơ chế xác thực của **Lettuce/Jedis**, **CqlSession** và **Neo4j Driver** cần đi qua cấu hình môi trường. Những thông số như local datacenter của Cassandra, cluster topology của Redis hoặc routing URI của Neo4j có thể yêu cầu thay cấu hình theo kiểu triển khai; không nên giả định mọi hệ chỉ cần thay host.
+Similarly, endpoint settings and authentication for **Lettuce/Jedis**, **CqlSession**, and the **Neo4j Driver** should come from environment configuration. Settings such as Cassandra's local datacenter, Redis cluster topology, or Neo4j routing URIs may require configuration changes per deployment model; do not assume every store only needs a host swap.
 
-### 6.2. Đặt hợp đồng nghiệp vụ ở ranh giới truy cập
+### 6.2. Place Business Contracts at Access Boundaries
 
-Ví dụ ứng dụng Java lưu session với thời gian sống bắt buộc. Interface nên mô tả nghiệp vụ trước, thay vì lộ lệnh GET/SET của Redis ra mọi service:
+Suppose a Java application stores sessions with a mandatory lifetime. Interfaces should describe business intent first, rather than leaking Redis `GET`/`SET` commands into every service:
 
 ~~~java
 import java.time.Duration;
@@ -187,7 +187,7 @@ public interface SessionStore {
 }
 ~~~
 
-Một adapter đơn giản dùng Spring Data Redis:
+A simple adapter using Spring Data Redis:
 
 ~~~java
 import java.time.Duration;
@@ -204,7 +204,7 @@ public final class RedisSessionStore implements SessionStore {
     @Override
     public void save(String sessionId, String userId, Duration ttl) {
         if (ttl.isZero() || ttl.isNegative()) {
-            throw new IllegalArgumentException("TTL phải dương");
+            throw new IllegalArgumentException("TTL must be positive");
         }
         redis.opsForValue().set("session:" + sessionId, userId, ttl);
     }
@@ -223,131 +223,131 @@ public final class RedisSessionStore implements SessionStore {
 }
 ~~~
 
-Lợi ích là service nghiệp vụ không phụ thuộc trực tiếp vào **RedisTemplate**; có thể thay adapter khi chuyển triển khai hoặc backend. Tuy nhiên **interface không tự tạo ra tính tương đương**. Nếu thay Redis bằng MongoDB, TTL index của MongoDB thường dọn document theo cơ chế nền, không bảo đảm xóa chính xác vào thời điểm hết hạn. Để giữ ngữ nghĩa “session đã hết hạn thì không được truy cập”, adapter mới phải **kiểm tra expiresAt khi đọc**, đồng thời thiết kế index và việc dọn dữ liệu phù hợp. Cũng cần giải quyết tính nguyên tử, race condition và tính duy nhất theo yêu cầu nghiệp vụ.
+The benefit is that business services do not depend directly on **RedisTemplate**; adapters can be swapped when changing deployments or backends. However, **an interface does not create semantic equivalence**. If switching from Redis to MongoDB, MongoDB TTL indexes clean up documents via background sweeps and do not guarantee deletion at the exact expiration second. To preserve "expired sessions cannot be accessed", the new adapter must **check `expiresAt` on read**, alongside designing proper indexes and cleanup. Atomicity, race conditions, and uniqueness must also match business requirements.
 
-Đây là giới hạn quan trọng: interface giúp giới hạn phạm vi sửa mã Java, còn **ngữ nghĩa dữ liệu và kế hoạch chuyển dữ liệu vẫn là công việc riêng**.
+This is a critical boundary: interfaces limit Java code changes, while **data semantics and data migration planning remain separate work**.
 
-### 6.3. Không hạ mọi khả năng xuống “mẫu số chung” một cách máy móc
+### 6.3. Do Not Mechanically Flatten Everything to a "Lowest Common Denominator"
 
-Nếu bài toán cần traversal nhiều hop, có thể chọn Neo4j và dùng Cypher rõ ràng trong adapter; nếu cần đọc chuỗi sự kiện theo device/time, có thể chọn partition và clustering phù hợp trong Cassandra. Cố ép toàn bộ query thành API CRUD chung có thể làm mất lợi thế của engine.
+If a problem requires multi-hop traversal, you can choose Neo4j and write clear Cypher inside an adapter; if you need time-ordered event streams per device, you can choose appropriate partitions and clustering in Cassandra. Forcing all queries into a generic CRUD API can forfeit the engine's core advantages.
 
-Một cách thực tế là tách các hợp đồng nghiệp vụ ổn định như **SessionStore**, **CustomerProfileStore** hoặc **RelationshipQueryService**, cô lập truy vấn đặc thù trong adapter, đồng thời viết **integration test** cho behavior quan trọng thay vì chỉ kiểm tra tên hàm.
+A practical pattern is defining stable business contracts like **SessionStore**, **CustomerProfileStore**, or **RelationshipQueryService**, isolating engine-specific queries inside adapters, and writing **integration tests** for critical behaviors rather than merely checking method signatures.
 
-## 7. Đánh giá chi phí và năng lực vận hành
+## 7. Evaluating Cost and Operational Capability
 
-Giá hạ tầng là một phần của tổng chi phí sở hữu (**TCO**). Tính ít nhất các nhóm sau:
+Infrastructure pricing is only part of Total Cost of Ownership (**TCO**). Account for at least these categories:
 
-| Nhóm chi phí | Tự vận hành | Managed |
+| Cost Category | Self-Managed | Managed |
 | --- | --- | --- |
-| CPU, RAM, disk, IOPS, mạng | Máy chủ hoặc VM, disk, thiết bị mạng và dung lượng dự phòng | Đơn giá instance/tier, storage, throughput và kết nối theo gói |
-| Nhân sự vận hành | Cài đặt, on-call, security patch, nâng cấp, sửa lỗi, capacity | Ít việc hệ thống hơn nhưng vẫn cần DBA/engine knowledge, quản lý cấu hình, truy vấn và sự cố |
-| Backup và DR | Storage backup, truyền bản sao, công cụ và công diễn tập | Giá backup/retention/restore, cross-region nếu có; vẫn phải diễn tập |
-| Độ sẵn sàng | Mua dung lượng dự phòng, nhiều node/site, hệ thống quan sát | Giá tier HA/replica/multi-region, giới hạn SLA và chi phí chuyển vùng |
-| Di chuyển/rời dịch vụ | Công chuyển dữ liệu, đổi hệ thống, thử nghiệm | Có thêm khả năng phát sinh phí xuất dữ liệu/egress hoặc công cụ đặc thù |
+| CPU, RAM, disk, IOPS, network | Servers or VMs, disks, networking gear, and headroom capacity | Instance/tier unit pricing, storage, throughput, and connection tiers |
+| Operational staffing | Provisioning, on-call, security patching, upgrades, fixes, capacity planning | Less OS/infra work, yet still needs DBA/engine knowledge, config tuning, query work, and incident handling |
+| Backup and DR | Backup storage, replica transfers, tooling, and drill effort | Backup/retention/restore pricing, cross-region fees if any; drills still required |
+| Availability | Spare capacity, multi-node/site setup, observability stack | HA/replica/multi-region tier pricing, SLA limits, and transfer costs |
+| Migration / exit | Data transfer labor, system swaps, testing | Potential data egress fees or proprietary tooling dependencies |
 
-Không nên so “một VM nhỏ” với “dịch vụ managed có ba bản sao và backup” rồi kết luận phương án đầu rẻ hơn. Hai phương án phải được đưa về **cùng tải, vùng dữ liệu, mục tiêu RPO/RTO, mức bảo mật và năng lực vận hành** trước khi tính chi phí.
+Do not compare "one small VM" against "a managed service with three replicas and backups" and conclude the former is cheaper. Both options must be normalized to **identical load, data residency, RPO/RTO targets, security level, and operational capability** before comparing costs.
 
-Giá và hạn mức thay đổi theo nhà cung cấp và gói. Khi chọn dịch vụ thật, lập bảng chi phí theo workload đo được: peak connections, request/s, kích thước tài liệu/key/graph, mức tăng dữ liệu, IOPS, backup retention và traffic xuyên vùng.
+Prices and quotas vary by provider and plan. When choosing a real service, model costs from measured workload metrics: peak connections, requests/s, document/key/graph sizes, data growth, IOPS, backup retention, and cross-region traffic.
 
-## 8. Lộ trình di chuyển an toàn giữa môi trường
+## 8. Safe Migration Roadmap Between Environments
 
-Di chuyển cần xem xét **ứng dụng Java + dữ liệu + hành vi nghiệp vụ + vận hành**. Một quy trình thực tế:
+Migration must address **Java application + data + business behavior + operations**. A practical process:
 
-1. **Kiểm kê điểm phụ thuộc.** Ghi lại phiên bản engine/driver, command/Cypher/CQL đang dùng, index, constraint, trigger/procedure, TTL, transaction, consistency, tính năng cluster, giới hạn kết nối và các job định kỳ.
-2. **Xác định bất biến nghiệp vụ.** Ví dụ id phải duy nhất, tiền tệ không bị làm tròn, session hết hạn không dùng lại được, không mất thứ tự sự kiện theo partition, không trả dữ liệu đã bị thu hồi.
-3. **Kiểm tra đích trên workload thật.** Thử query và ghi ở môi trường kiểm thử, chạy integration test cho dữ liệu thường và dữ liệu biên, đo độ trễ p95/p99, throughput và tải lớn.
-4. **Thiết kế chuyển dữ liệu ban đầu.** Chọn backup/restore, export/import, snapshot hoặc công cụ migration phù hợp; xác định cách chuyển schema, index, TTL và relationship.
-5. **Bù thay đổi trong khi di chuyển.** Với hệ đang ghi liên tục, xác định một nguồn dữ liệu chuẩn; cân nhắc CDC hoặc cơ chế đồng bộ thay đổi mà engine hỗ trợ. Dual-write trực tiếp có thể bị ghi một bên thành công, một bên thất bại; cần quản lý idempotency, thứ tự và đối soát.
-6. **Đối soát và diễn tập.** Kiểm đếm theo partition/collection, kiểm tra khóa và dữ liệu mẫu, so sánh kết quả truy vấn nghiệp vụ, transaction/TTL, quyền truy cập, restore và cả trường hợp mất mạng.
-7. **Cutover có điểm quay lui.** Chọn cửa sổ hoặc cơ chế chuyển tuyến, hạn chế ghi khi cần, xác nhận độ trễ đồng bộ bằng 0 hoặc trong mức chấp nhận, đổi endpoint một cách kiểm soát và giám sát lỗi/độ trễ.
-8. **Xác minh và kết thúc.** Theo dõi SLO sau chuyển đổi, bảo vệ đường rollback khi còn khả thi, xử lý backup cũ/secret cũ và hủy tài nguyên theo chính sách lưu giữ.
+1. **Inventory dependencies.** Record engine/driver versions, commands/Cypher/CQL used, indexes, constraints, triggers/procedures, TTL, transactions, consistency, cluster features, connection limits, and scheduled jobs.
+2. **Define business invariants.** For instance, unique IDs, no rounding of monetary amounts, expired sessions cannot be reused, event ordering per partition is preserved, and revoked data is never returned.
+3. **Test target under real workload.** Run queries and writes in a test environment, execute integration tests covering normal and edge cases, and measure p95/p99 latency, throughput, and peak load.
+4. **Design initial data transfer.** Choose backup/restore, export/import, snapshots, or suitable migration tools; plan how schemas, indexes, TTLs, and relationships move.
+5. **Catch up changes during migration.** For continuously written systems, establish one authoritative source; consider CDC or engine-supported change sync. Direct dual-writes can succeed on one side and fail on the other; manage idempotency, ordering, and reconciliation.
+6. **Reconcile and rehearse.** Verify counts per partition/collection, spot-check keys and records, compare business query outputs, transactions/TTL, permissions, restores, and network-drop behavior.
+7. **Cutover with a rollback point.** Pick a cutover window or traffic-routing mechanism, throttle/pause writes if needed, verify sync lag is zero or within tolerance, switch endpoints safely, and monitor errors/latency.
+8. **Verify and close out.** Monitor post-cutover SLOs, preserve rollback capability while viable, clean up old backups/secrets, and decommission resources per retention policy.
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê phụ thuộc và yêu cầu"] --> B["Kiểm thử parity và tải trên đích"]
-    B --> C["Snapshot / export dữ liệu"]
-    C --> D["Bù thay đổi và đối soát"]
-    D --> E{"Đủ dữ liệu, đúng semantics, đạt SLO?"}
-    E -- "Chưa" --> B
-    E -- "Đạt" --> F["Cutover và quan sát"]
-    F --> G{"Sự cố trong thời hạn rollback?"}
-    G -- "Có" --> H["Thực hiện kế hoạch rollback đã diễn tập"]
-    G -- "Không" --> I["Xác minh hoàn tất, dọn tài nguyên"]
+    A["Inventory dependencies and requirements"] --> B["Test parity and load on target"]
+    B --> C["Snapshot / export data"]
+    C --> D["Catch up changes and reconcile"]
+    D --> E{"Data complete, semantics right, SLOs met?"}
+    E -- "Not yet" --> B
+    E -- "Passed" --> F["Cutover and observe"]
+    F --> G{"Incident within rollback window?"}
+    G -- "Yes" --> H["Execute rehearsed rollback plan"]
+    G -- "No" --> I["Verify completion, clean up resources"]
 ~~~
 
-Rollback **không luôn là đổi ngược URI**. Nếu hệ mới đã nhận các thao tác ghi mà hệ cũ chưa có, quay về hệ cũ cần đồng bộ ngược hoặc chấp nhận mất dữ liệu theo RPO đã duyệt. Vì vậy phải xác định khả năng quay lui và thời điểm không thể rollback an toàn **trước** cutover.
+Rollback is **not always swapping the URI back**. If the new system already accepted writes missing from the old system, reverting requires reverse synchronization or accepting data loss within an approved RPO. Therefore, define rollback feasibility and the point of no safe return **before** cutover.
 
-### Ví dụ: di chuyển MongoDB tự vận hành sang MongoDB managed
+### Example: Migrating Self-Managed MongoDB to Managed MongoDB
 
-Giả sử một ứng dụng Java Spring Boot hiện lưu **orders** trong MongoDB replica set tự vận hành và nhóm muốn chuyển sang dịch vụ MongoDB managed. Bảng kiểm cụ thể:
+Suppose a Java Spring Boot application currently stores **orders** in a self-managed MongoDB replica set and wants to move to a managed MongoDB service. Specific checklist:
 
-| Lĩnh vực | Điều kiện cần xác nhận |
+| Area | Conditions to Confirm |
 | --- | --- |
-| **Compatibility** | Phiên bản driver/engine, aggregation, index, transaction, change streams và read/write concern đang dùng hoạt động theo yêu cầu |
-| **Data** | Toàn bộ collection, document, ObjectId, index, validation rule và metadata cần thiết được mang sang; dung lượng phù hợp tier |
-| **Networking** | Ứng dụng truy cập được endpoint mới, DNS/TLS/auth đúng; không phát sinh độ trễ ngoài ngân sách |
-| **Security** | Secret và role được cấp lại đúng quyền tối thiểu, đường truyền/mã hóa đạt yêu cầu |
-| **Consistency** | Tập lệnh ghi/đọc quan trọng giữ ngữ nghĩa; thử failover, timeout, duplicate retry |
-| **Recovery** | Backup, retention, restore và RPO/RTO thực tế được kiểm tra |
-| **Cutover** | Có phương án chuyển nguồn ghi, đối soát trước/sau và kế hoạch rollback |
+| **Compatibility** | Driver/engine versions, aggregations, indexes, transactions, change streams, and read/write concerns behave as required |
+| **Data** | All collections, documents, ObjectIds, indexes, validation rules, and metadata transfer cleanly; storage fits tier limits |
+| **Networking** | Application reaches the new endpoint with valid DNS/TLS/auth; network latency stays within budget |
+| **Security** | Secrets and least-privilege roles are provisioned; encryption in transit and at rest meets policy |
+| **Consistency** | Critical reads/writes preserve semantics; test failovers, timeouts, and duplicate retries |
+| **Recovery** | Backups, retention, restores, and real RPO/RTO are verified |
+| **Cutover** | Plan exists for switching the write authority, pre/post reconciliation, and rollback |
 
-Nếu đích không phải MongoDB thực mà là dịch vụ chỉ cung cấp một phần giao thức MongoDB, danh sách compatibility cần được **kiểm thử sâu hơn**, đặc biệt các lệnh và tính năng nâng cao. Không coi một lần **ping** thành công là chứng cứ đủ.
+If the target is not genuine MongoDB but a service implementing only a subset of the MongoDB protocol, compatibility testing must be **far deeper**, especially for advanced commands and features. Never treat a single passing **ping** as sufficient proof.
 
-## 9. Cách ra quyết định: ràng buộc cứng trước, tiêu chí mềm sau
+## 9. Decision Method: Hard Constraints First, Soft Criteria Second
 
-**Ràng buộc cứng (hard constraints)** là điều kiện “không đáp ứng thì loại”, ví dụ:
+**Hard constraints** are "fail any one and eliminate" rules, for example:
 
-- Dữ liệu và backup phải ở vùng đã được phê duyệt.
-- Mạng production cấm truy cập database qua Internet công cộng.
-- Yêu cầu một tính năng transaction/extension cụ thể mà gói managed không có.
-- Bắt buộc có quy trình xuất dữ liệu và khôi phục độc lập trong thời gian đã xác định.
+- Data and backups must reside in an approved region.
+- Production networks forbid database access over the public Internet.
+- A specific transaction/extension feature is mandatory and absent in the managed tier.
+- Independent data export and recovery within a defined timeframe are required.
 
-Chỉ những phương án **đã qua ràng buộc cứng** mới được chấm theo các tiêu chí mềm như tổng chi phí, mức nhẹ vận hành, thời gian triển khai, hiệu năng, tính linh hoạt và mức phụ thuộc nhà cung cấp.
+Only options that **pass all hard constraints** should be scored on soft criteria such as total cost, operational lightness, time to deploy, performance, flexibility, and vendor lock-in.
 
-| Tiêu chí cần chấm | Bằng chứng nên có | Ví dụ câu hỏi đánh giá |
+| Criterion to Score | Evidence to Gather | Example Evaluation Question |
 | --- | --- | --- |
-| Hiệu năng ứng dụng | Benchmark query Java theo dữ liệu đại diện, p95/p99, số round-trip | Ở tải cao điểm, độ trễ từ app tới DB có vượt ngân sách không? |
-| Độ tin cậy | Kịch bản failover, restore, thử RPO/RTO, availability SLO | Mất một node hoặc cả một vùng thì ứng dụng đáp ứng thế nào? |
-| Tính năng dữ liệu | Test compatibility, truy vấn, consistency, transaction, index | Dịch vụ đích có đúng bảo đảm mà logic nghiệp vụ đang dựa vào không? |
-| Vận hành và bảo mật | Phân chia trách nhiệm, quyền admin, audit, patch, DR | Ai trực đêm, ai cấp quyền, ai khôi phục khi dữ liệu hỏng? |
-| Chi phí và khả năng rời đi | TCO nhiều kỳ, phí sao lưu/network, phương án export | Tăng dữ liệu gấp 5 lần và chuyển nhà cung cấp cần bao nhiêu công? |
+| Application performance | Java query benchmarks on representative data, p95/p99, round-trips | At peak load, does app-to-DB latency stay within budget? |
+| Reliability | Failover drills, restores, RPO/RTO tests, availability SLO | If one node or an entire zone fails, how does the app respond? |
+| Data features | Compatibility tests, queries, consistency, transactions, indexes | Does the target provide the exact guarantees business logic relies on? |
+| Operations and security | Responsibility matrix, admin permissions, audits, patching, DR | Who takes on-call, grants access, and restores corrupted data? |
+| Cost and exitability | Multi-period TCO, backup/network fees, export plan | At 5× data growth or provider switch, how much effort is required? |
 
-**Ví dụ đối chiếu:** một hệ thống Java chạy trong mạng nội bộ cơ sở sản xuất, có yêu cầu vận hành được khi kết nối Internet bị gián đoạn, cần đọc dữ liệu rất gần thiết bị. Một kho dữ liệu tại chỗ có thể là điều kiện bắt buộc. Ngược lại, dịch vụ thương mại có dữ liệu được phép lưu ở vùng cloud đáp ứng yêu cầu, tải tăng đột biến và nhóm nhỏ không đủ nhân sự trực cluster có thể được lợi từ dịch vụ managed. Đây là hai bối cảnh khác nhau; không có một lựa chọn áp dụng cho mọi hệ thống.
+**Contrasting examples:** a Java system running inside a manufacturing plant's local network that must operate during external Internet outages needs very low-latency reads near factory equipment; an on-premises store may be mandatory. Conversely, a commercial service permitted to store data in compliant cloud regions, experiencing spiky traffic with a small team lacking 24/7 cluster ops staffing, may benefit from a managed service. These are two different contexts; no single choice fits every system.
 
-## 10. Các lỗi tư duy dễ dẫn tới quyết định sai
+## 10. Cognitive Traps That Lead to Wrong Decisions
 
-**“Chạy trên cloud nghĩa là không cần DBA.”** Sai. Managed giảm phần việc vận hành engine nhưng vẫn cần thiết kế schema/query/index, giám sát dung lượng, xác định consistency, bảo mật và quản lý phục hồi.
+**"Running on the cloud means no DBA is needed."** False. Managed services reduce engine-ops toil, yet schema/query/index design, capacity monitoring, consistency configuration, security, and recovery management remain necessary.
 
-**“Hỗ trợ driver giống nhau nghĩa là chuyển đổi không có rủi ro.”** Sai. Driver chỉ nói về một phần hợp đồng kết nối; tính năng, query, transaction, backup và vận hành có thể khác.
+**"Same driver support means zero-risk migration."** False. Drivers cover only part of the connection contract; features, queries, transactions, backups, and operations can differ.
 
-**“Có backup tự động thì chắc chắn đạt RTO.”** Sai. RTO còn phụ thuộc thời gian restore, tải dữ liệu, kích hoạt endpoint mới, cập nhật client và kiểm tra ứng dụng. Backup chỉ có giá trị khi đã kiểm chứng restore.
+**"Automatic backups guarantee meeting RTO."** False. RTO also depends on restore duration, data hydration, activating new endpoints, updating clients, and app verification. Backups only count after tested restores.
 
-**“Đặt database ở vùng gần nhất luôn tốt nhất.”** Chưa đủ. Cần xét vị trí dữ liệu, vùng cho phép, replication, HA, phụ thuộc dịch vụ khác và độ trễ end-to-end.
+**"Putting the database in the closest region is always best."** Incomplete. You must consider data residency, permitted regions, replication, HA, other service dependencies, and end-to-end latency.
 
-**“Có thể chuyển Redis sang MongoDB chỉ bằng cách thay repository.”** Sai. Dữ liệu từ key-value sang document, TTL, điều kiện cập nhật, thao tác nguyên tử và hành vi hết hạn có thể phải thiết kế lại.
+**"You can move from Redis to MongoDB just by swapping the repository."** False. Key-value-to-document modeling, TTL, conditional updates, atomic operations, and expiration behavior may require redesign.
 
-**“Tự vận hành luôn rẻ hơn managed.”** Không thể kết luận khi chưa tính HA, backup, on-call, nâng cấp, an ninh, thời gian downtime và chi phí di chuyển.
+**"Self-managed is always cheaper than managed."** You cannot conclude this without accounting for HA, backups, on-call staffing, upgrades, security, downtime, and migration labor.
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercises
 
-**Tình huống 1 — Chọn môi trường.** Một hệ thống Java phục vụ dữ liệu nhạy cảm tại nhà máy, yêu cầu hoạt động liên tục khi mất đường truyền ra ngoài, và chỉ cho phép dữ liệu nằm trong trung tâm dữ liệu tại chỗ. Có nên bắt đầu bằng một DBaaS ở vùng cloud xa không? Những điều kiện nào là ràng buộc cứng?
+**Scenario 1 — Choosing an Environment.** A Java system serves sensitive factory data, must run continuously if external connectivity drops, and mandates that data remain inside an on-premises datacenter. Should the team start with a DBaaS in a distant cloud region? Which conditions are hard constraints?
 
-**Tình huống 2 — Tương thích.** Một service Spring Data MongoDB dùng aggregation và transaction nhiều document. Một nhà cung cấp quảng cáo “MongoDB API compatible”. Nhóm cần kiểm thử gì trước khi chuyển?
+**Scenario 2 — Compatibility.** A Spring Data MongoDB service uses aggregations and multi-document transactions. A vendor advertises "MongoDB API compatible". What must the team test before migrating?
 
-**Tình huống 3 — Cassandra.** Ứng dụng Java dùng CQL truy vấn theo partition key. Khi chuyển từ Cassandra tự vận hành sang dịch vụ CQL managed, phần nào có thể giữ và phần nào bắt buộc đánh giá lại?
+**Scenario 3 — Cassandra.** A Java application uses CQL querying by partition key. When moving from self-managed Cassandra to a managed CQL service, what can stay and what must be re-evaluated?
 
-**Tình huống 4 — Redis.** Ứng dụng lưu session với TTL chính xác về mặt quyền truy cập. Sau khi chuyển session sang MongoDB, dữ liệu hết hạn còn tồn tại trong collection vài phút. Đây có luôn là lỗi? Làm gì để giữ hành vi “session hết hạn không truy cập được”?
+**Scenario 4 — Redis.** An application stores sessions with strict TTL for access control. After moving sessions to MongoDB, expired documents remain in the collection for several minutes. Is this always a bug? How do you preserve "expired sessions cannot be accessed"?
 
-**Tình huống 5 — Rollback.** Trong quá trình chuyển Neo4j sang môi trường khác, đã có 10.000 relationship mới ghi ở đích. Nhóm định đổi URI về cụm cũ ngay khi đích gặp lỗi. Kế hoạch còn thiếu gì?
+**Scenario 5 — Rollback.** While migrating Neo4j to another environment, 10,000 new relationships are written at the target. The team plans to switch the URI back to the old cluster immediately if the target errors. What is missing from this plan?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Phương án DBaaS xa không đáp ứng các điều kiện cứng nêu trong đề. Cần kho dữ liệu vận hành được tại chỗ hoặc kiến trúc có bảo đảm tương đương và được chấp thuận; xác minh backup, mạng, quyền truy cập và dự phòng nội bộ.
-2. Kiểm thử aggregation cụ thể, transaction và độ bảo đảm ghi/đọc, chỉ mục, kiểu dữ liệu, các tùy chọn driver, giới hạn phiên bản, tải, khôi phục và đường cutover. Tên API tương tự chưa đủ.
-3. Có thể giữ một phần CQL, driver và mô hình partition **nếu** đích hỗ trợ; cần kiểm tra LWT, consistency, DDL, hiệu năng phân vùng, backup/restore, IAM, topology, quota và hành vi khi failover.
-4. TTL index của MongoDB không bảo đảm dọn dữ liệu đúng tức thời. Adapter cần kiểm tra thời điểm hết hạn trong mọi thao tác đọc/ủy quyền; quá trình xóa nền có thể diễn ra sau đó.
-5. Cần xác định cách chuyển hoặc phát lại 10.000 relationship mới, thứ tự và idempotency, đối soát dữ liệu, RPO được chấp nhận và thời điểm không thể rollback trực tiếp.
+1. A distant DBaaS fails the stated hard constraints. You need an on-premises-operable store or an approved architecture with equivalent guarantees; verify backups, networking, access control, and local redundancy.
+2. Test specific aggregations, transactions and read/write guarantees, indexes, data types, driver options, version limits, load, recovery, and cutover paths. API name similarity is insufficient.
+3. Parts of CQL, drivers, and partition models can be kept **if** the target supports them; check LWT, consistency, DDL, partition performance, backup/restore, IAM, topology, quotas, and failover behavior.
+4. MongoDB TTL indexes do not guarantee instantaneous deletion. The adapter must check expiration timestamps on every read/authorization check; background cleanup runs asynchronously afterward.
+5. You must specify how to transfer or replay the 10,000 new relationships, ordering and idempotency, data reconciliation, acceptable RPO, and the cutoff point after which direct rollback is impossible.
 
-## Kết luận thực hành
+## Practical Conclusion
 
-Một lựa chọn kho dữ liệu NoSQL tốt cần thỏa **bốn lớp quyết định liên tiếp**: mô hình dữ liệu và access pattern; engine cùng bảo đảm nhất quán/giao dịch; môi trường triển khai và phân chia trách nhiệm; chiến lược di chuyển có thể kiểm chứng. Với Java, hãy tách cấu hình kết nối, tập trung truy vấn đặc thù trong adapter, kiểm thử ngữ nghĩa nghiệp vụ và diễn tập recovery. Chỉ xem một phương án là “có thể di chuyển” khi đã chứng minh được **kết nối, dữ liệu, hành vi, vận hành và đường quay lui** trên chính workload cần phục vụ.
+A sound NoSQL selection satisfies **four consecutive decision layers**: data model and access patterns; engine and consistency/transaction guarantees; deployment environment and responsibility split; and a verifiable migration strategy. With Java, externalize connection configuration, encapsulate engine-specific queries inside adapters, test business semantics, and rehearse recovery. Consider an option "portable" only once **connectivity, data, behavior, operations, and rollback paths** are proven on the real workload.

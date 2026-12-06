@@ -1,53 +1,53 @@
-# So sánh phạm vi Apache Flink và Apache Spark ở mức kiến trúc
+# Architectural Scope Comparison Between Apache Flink and Apache Spark
 
-Một pipeline xử lý dữ liệu có thể phải chuẩn hóa bản ghi từ tệp CSV vào cuối ngày, tổng hợp dữ liệu bán hàng theo giờ hoặc phát hiện bất thường vài giây sau khi sự kiện xuất hiện. Cả **Apache Flink** và **Apache Spark** đều có thể chạy xử lý dữ liệu trên nhiều máy, cung cấp API biến đổi, lọc, kết hợp và tổng hợp dữ liệu. Tuy nhiên, hai hệ thống khác nhau về **mô hình thực thi chủ đạo, cách vận hành trạng thái, cách điều phối công việc và các đánh đổi khi xử lý dòng dữ liệu liên tục**.
+A data processing pipeline may need to normalize CSV records at end of day, aggregate hourly sales, or detect anomalies seconds after an event occurs. Both **Apache Flink** and **Apache Spark** can execute data processing across multiple machines, offering APIs to transform, filter, join, and aggregate data. However, the two systems differ in **primary execution model, state handling, task orchestration, and trade-offs when processing continuous streams**.
 
-Trong mô-đun **DATA_PROCESSING**, người học đã gặp Java Collections, Stream API, batch, streaming, phép join, gom nhóm, điều tiết tải và kiểm chứng kết quả. Bài này thuộc chương **Công cụ xử lý**, tập trung vào câu hỏi kiến trúc: *khi nào nên dùng Flink, khi nào nên dùng Spark và cần kiểm tra điều gì trước khi chọn một trong hai?*
+In the **DATA_PROCESSING** module, learners have encountered Java Collections, the Stream API, batching, streaming, joins, grouping, load throttling, and result verification. This lesson belongs to the **Processing Tools** chapter and focuses on the architectural question: *when should you use Flink, when should you use Spark, and what must you verify before picking either?*
 
-> **Nguyên tắc:** Flink không chỉ dùng cho streaming, còn Spark không chỉ dùng cho batch. Flink xử lý cả dữ liệu hữu hạn (*bounded*) và không giới hạn (*unbounded*). Spark cung cấp cả batch qua Spark SQL/DataFrame và streaming qua **Structured Streaming**. Không có lựa chọn tốt nhất cho mọi tải.
+> **Principle:** Flink is not only for streaming, and Spark is not only for batch. Flink processes both finite (*bounded*) and infinite (*unbounded*) data. Spark provides both batch via Spark SQL/DataFrame and streaming via **Structured Streaming**. No single option is best for every workload.
 
-## 1. Phạm vi cốt lõi của hai hệ thống
+## 1. Core Scope of the Two Systems
 
-| Khía cạnh | Apache Flink | Apache Spark |
+| Aspect | Apache Flink | Apache Spark |
 | --- | --- | --- |
-| Định hướng xử lý | Engine xử lý luồng có trạng thái; hỗ trợ dữ liệu bounded và unbounded trong một mô hình. | Engine tính toán phân tán đa mục đích; mạnh về batch/SQL, đồng thời có Structured Streaming. |
-| Mô hình vận hành thường gặp | Chạy pipeline liên tục, xử lý sự kiện đến và cập nhật state trong thời gian dài. | Thực thi job batch theo DAG/stage; Structured Streaming thường xử lý các **micro-batch** liên tiếp. |
-| API nổi bật | DataStream API, Table API và Flink SQL. | DataFrame/Dataset, Spark SQL, Structured Streaming, RDD API ở cấp thấp. |
-| Trạng thái streaming | Keyed/operator state, timer, checkpoint/savepoint, watermark; state là thành phần trung tâm. | Stateful aggregation/join trong Structured Streaming; state store, watermark và checkpoint query. |
-| Thời gian sự kiện | Event time và watermark là mô hình quan trọng cho xử lý liên tục. | Event time và watermark có trong Structured Streaming, với ngữ nghĩa theo toán tử và chế độ đầu ra. |
-| Lịch trình công việc | Subtask xử lý luồng dữ liệu qua các operator; hỗ trợ batch execution cho nguồn hữu hạn. | Driver lập kế hoạch job, stage và task; micro-batch kích hoạt các lượt xử lý mới trong streaming mặc định. |
-| Tối ưu dữ liệu có cấu trúc | Flink Table/SQL có optimizer và runtime phù hợp dữ liệu bảng hoặc luồng. | Spark SQL có Catalyst optimizer, hỗ trợ các tối ưu thực thi và Adaptive Query Execution cho nhiều truy vấn batch. |
-| Độ trễ | Thường phù hợp với yêu cầu cập nhật liên tục và phản hồi nhanh theo sự kiện. | Batch chú trọng throughput; Structured Streaming có độ trễ tùy trigger, số liệu, state và sink. |
-| Hệ sinh thái phổ biến | Streaming event-time, stateful computation, CDC, enrichment liên tục. | ETL batch lớn, SQL, data lake/lakehouse, phân tích dữ liệu và các thư viện của Spark. |
-| Bảo đảm đầu ra | Phụ thuộc checkpoint, khả năng replay của source và khả năng commit/idempotency của sink. | Phụ thuộc checkpoint, source và sink, output mode cùng ngữ nghĩa ghi; không mặc định exactly-once cho mọi đích. |
+| Processing orientation | Stateful stream processing engine; supports bounded and unbounded data in one model. | General-purpose distributed compute engine; strong in batch/SQL, also includes Structured Streaming. |
+| Typical execution model | Runs continuous pipelines, processing arriving events and updating long-lived state. | Executes batch jobs via DAG/stages; Structured Streaming typically runs consecutive **micro-batches**. |
+| Primary APIs | DataStream API, Table API, and Flink SQL. | DataFrame/Dataset, Spark SQL, Structured Streaming, low-level RDD API. |
+| Streaming state | Keyed/operator state, timers, checkpoints/savepoints, watermarks; state is central. | Stateful aggregations/joins in Structured Streaming; state store, watermarks, and query checkpoints. |
+| Event time | Event time and watermarks are foundational concepts for continuous processing. | Event time and watermarks exist in Structured Streaming, with semantics tied to operators and output modes. |
+| Job scheduling | Subtasks process streams through operators; supports batch execution for bounded sources. | Driver plans jobs, stages, and tasks; micro-batches trigger new processing rounds in default streaming. |
+| Structured data optimization | Flink Table/SQL has optimizers and runtimes suited to tabular or streaming data. | Spark SQL has the Catalyst optimizer, supporting execution optimizations and Adaptive Query Execution for many batch queries. |
+| Latency | Typically suited for continuous updates and fast per-event response. | Batch focuses on throughput; Structured Streaming latency depends on triggers, data, state, and sinks. |
+| Common ecosystem | Event-time streaming, stateful computation, CDC, continuous enrichment. | Large-scale batch ETL, SQL, data lake/lakehouse, analytics, and Spark libraries. |
+| Output guarantees | Depends on checkpoints, source replayability, and sink commit/idempotency capabilities. | Depends on checkpoints, sources and sinks, output modes, and write semantics; not exactly-once for every sink by default. |
 
-Bảng nêu **định hướng kiến trúc**, không khẳng định hệ thống nào luôn nhanh hơn. Thời gian hoàn thành thực tế phụ thuộc số lượng máy, kích thước bản ghi, skew theo key, phép join, thời gian trễ mạng, cấu hình checkpoint, nguồn/đích và phiên bản thư viện.
+This table states **architectural orientation**, not which system is always faster. Actual completion time depends on machine count, record size, key skew, joins, network latency, checkpoint configuration, sources/sinks, and library versions.
 
-## 2. Bounded, unbounded, batch và streaming là các trục khác nhau
+## 2. Bounded, Unbounded, Batch, and Streaming Are Distinct Axes
 
-**Bounded data** là tập dữ liệu có điểm kết thúc được xác định: một tệp CSV, một snapshot bảng hoặc phân vùng dữ liệu của ngày hôm qua.
+**Bounded data** is a dataset with a defined end: a CSV file, a table snapshot, or yesterday's data partition.
 
-**Unbounded data** là nguồn sự kiện tiếp tục xuất hiện: topic Kafka, luồng thay đổi từ CDC hoặc sự kiện tương tác người dùng. Nguồn không có điểm kết thúc tự nhiên, dù ứng dụng vẫn có thể dừng xử lý.
+**Unbounded data** is a continuously arriving event source: a Kafka topic, a CDC change stream, or user interaction events. The source has no natural end, even though an application can stop processing.
 
-**Batch processing** thường xử lý một tập đầu vào hữu hạn và kết thúc sau khi tạo kết quả.
+**Batch processing** typically processes a finite input set and finishes after producing results.
 
-**Streaming processing** xử lý dữ liệu khi dữ liệu đến, thường duy trì trạng thái và tính toán liên tục theo sự kiện hoặc cửa sổ.
+**Streaming processing** processes data as it arrives, often maintaining state and computing continuously by events or windows.
 
-Hai trục này liên quan nhưng không đồng nhất. Một engine streaming có thể đọc nguồn bounded và kết thúc, trong khi một engine có mô hình micro-batch có thể xử lý nguồn unbounded bằng từng lát dữ liệu nhỏ.
+These two axes are related but not identical. A streaming engine can read bounded sources and terminate, while a micro-batch engine can process unbounded sources in small data slices.
 
-| Đầu vào / mục đích | Flink | Spark |
+| Input / Purpose | Flink | Spark |
 | --- | --- | --- |
-| CSV nhiều GB cần xử lý một lần | Có thể dùng batch execution trên nguồn bounded hoặc Table/SQL. | Có thể dùng Spark SQL/DataFrame batch, cấu hình job kết thúc. |
-| Kafka liên tục, cần tổng hợp theo event time | DataStream/Table/SQL với watermark, state, checkpoint. | Structured Streaming với watermark, state store và checkpoint. |
-| Dữ liệu trong bộ nhớ của một tiến trình Java | Thường không cần cluster engine. | Thường không cần cluster engine. |
-| Join dữ liệu nguồn streaming với bảng tra cứu | Cần xác định temporal/lookup/broadcast/join và chiến lược quản lý state. | Có thể dùng stream-static join hoặc các phép join hỗ trợ trong Structured Streaming; kiểm tra giới hạn theo loại join. |
-| Truy vấn tương tác trên dữ liệu lakehouse | Có thể dùng SQL trong phạm vi phù hợp. | Spark SQL thường là lựa chọn phổ biến cho batch SQL/ETL trong hệ sinh thái data lake. |
+| Multi-GB CSV processed once | Can use batch execution on bounded source or Table/SQL. | Can use Spark SQL/DataFrame batch, configured to finish. |
+| Continuous Kafka needing event-time aggregation | DataStream/Table/SQL with watermarks, state, checkpoints. | Structured Streaming with watermarks, state store, and checkpoints. |
+| Data in memory of one Java process | Usually does not need a cluster engine. | Usually does not need a cluster engine. |
+| Joining streaming data with lookup table | Define temporal/lookup/broadcast/join and state management strategy. | Can use stream-static joins or supported Structured Streaming joins; check per-join limits. |
+| Interactive queries on lakehouse data | Can use SQL within suitable scope. | Spark SQL is commonly chosen for batch SQL/ETL in data lake ecosystems. |
 
-**Java Stream API** là cơ chế biến đổi dữ liệu trong ứng dụng Java; gọi `collection.stream()` không tự biến một phép tính thành job phân tán. Với Spark/Flink, code Java thường định nghĩa phép biến đổi; engine mới đảm nhiệm phân phối dữ liệu, lập lịch, trao đổi dữ liệu qua mạng và phục hồi.
+**Java Stream API** is a data transformation mechanism inside a Java app; calling `collection.stream()` does not turn a computation into a distributed job. With Spark/Flink, Java code usually defines transformations; the engine handles data distribution, scheduling, network exchange, and recovery.
 
-## 3. Kiến trúc thực thi Flink: operator, subtask và pipeline liên tục
+## 3. Flink Execution Architecture: Operators, Subtasks, and Continuous Pipelines
 
-Một ứng dụng Flink thường được biểu diễn bằng đồ thị toán tử: source → map/filter → keyBy → window/aggregate → sink. Flink biến đồ thị thành các đơn vị thực thi song song (*subtask*) và truyền bản ghi qua các kết nối dữ liệu.
+A Flink application is typically represented as an operator graph: source → map/filter → keyBy → window/aggregate → sink. Flink turns the graph into parallel execution units (*subtasks*) and streams records across data connections.
 
 ```mermaid
 flowchart LR
@@ -56,32 +56,32 @@ flowchart LR
     F --> K[Partition by key]
     K --> W[Window / Aggregate]
     W --> OUT[(Sink)]
-    JM[JobManager<br/>Điều phối và checkpoint] -. quản lý .-> S
-    JM -. quản lý .-> W
-    TM1[TaskManager A<br/>Task slots / subtasks] -. thực thi .-> F
-    TM2[TaskManager B<br/>Task slots / subtasks] -. thực thi .-> W
-    JM -. ghi checkpoint .-> CP[(Checkpoint storage)]
+    JM[JobManager<br/>Coordination and checkpoints] -. manages .-> S
+    JM -. manages .-> W
+    TM1[TaskManager A<br/>Task slots / subtasks] -. executes .-> F
+    TM2[TaskManager B<br/>Task slots / subtasks] -. executes .-> W
+    JM -. writes checkpoint .-> CP[(Checkpoint storage)]
 ```
 
-Các thành phần chính:
+Main components:
 
-- **JobManager** phụ trách điều phối job, lịch thực thi, khôi phục và phối hợp checkpoint; cấu trúc chi tiết tùy chế độ triển khai.
-- **TaskManager** thực thi các subtask. **Task slot** là cơ chế quản lý tài nguyên để phân bố công việc trên TaskManager; không đồng nghĩa mỗi slot luôn tương ứng với một core CPU hay một thread.
-- **Parallelism** quy định mức song song của một operator/job trong giới hạn tài nguyên. Khi dùng `keyBy`, các sự kiện cùng key được đưa tới cùng phân vùng logic để quản lý state theo key.
-- **Operator chaining** có thể nối một số operator trong cùng task để giảm chi phí trao đổi, trong khi các ranh giới phân vùng/shuffle cần chuyển dữ liệu giữa các subtask.
-- **Checkpoint** định kỳ chụp trạng thái nhất quán để phục hồi; **savepoint** là bản chụp state được quản lý cho các hoạt động như dừng, cập nhật hoặc chuyển đổi job theo quy trình phù hợp.
+- **JobManager** handles job coordination, execution scheduling, recovery, and checkpoint coordination; exact structure varies by deployment mode.
+- **TaskManager** executes subtasks. A **Task slot** is a resource allocation mechanism for sharing work on a TaskManager; one slot does not necessarily map 1:1 to a single CPU core or thread.
+- **Parallelism** defines the concurrency of an operator/job within resource limits. When using `keyBy`, events with the same key route to the same logical partition for per-key state management.
+- **Operator chaining** can fuse multiple operators into one task to reduce exchange overhead, whereas partition/shuffle boundaries transfer data between subtasks.
+- **Checkpoints** periodically capture consistent state for recovery; **savepoints** are managed state snapshots for operations like stopping, upgrading, or migrating jobs under proper procedures.
 
-### Hệ quả đối với pipeline streaming
+### Implications for Streaming Pipelines
 
-Khi dữ liệu tiếp tục đến, job Flink có thể duy trì các operator đang hoạt động lâu dài. Một bản ghi có thể đi qua các bước xử lý ngay khi được nhận, thay vì phải đợi toàn bộ một tập đầu vào được gom thành đợt.
+As data continues arriving, a Flink job keeps operators running long-term. A record can flow through processing steps as soon as it arrives rather than waiting for an entire input set to be batched.
 
-Với tổng hợp theo khóa hoặc cửa sổ, Flink lưu **keyed state** và sử dụng watermark/timer để quyết định khi nào một kết quả event-time có thể được phát ra. Khả năng duy trì state liên tục giúp triển khai nhiều bài toán phức tạp, nhưng làm tăng trách nhiệm quản lý dung lượng state, checkpoint, TTL và xử lý sự kiện đến muộn.
+For key-based or windowed aggregations, Flink maintains **keyed state** and uses watermarks/timers to decide when an event-time result can be emitted. Maintaining continuous state enables complex problems, but adds responsibility for state size management, checkpoints, TTLs, and late-event handling.
 
-**Backpressure** xuất hiện khi toán tử phía sau xử lý chậm hơn tốc độ dữ liệu đi vào. Áp lực này có thể lan ngược lên upstream; cần quan sát độ bận của task, throughput, độ trễ checkpoint và backlog phía nguồn. Backpressure giúp hạn chế dòng chảy tại thời điểm xử lý, nhưng không thay thế thiết kế dung lượng hàng đợi/broker và chính sách giữ dữ liệu.
+**Backpressure** arises when downstream operators process slower than incoming data rates. This pressure can propagate upstream; monitor task busyness, throughput, checkpoint latency, and source backlog. Backpressure throttles flow during processing, but does not replace broker/queue capacity planning and data retention policies.
 
-## 4. Kiến trúc thực thi Spark: driver, executor, DAG, stage và task
+## 4. Spark Execution Architecture: Driver, Executor, DAG, Stages, and Tasks
 
-Spark chia công việc thành những tính toán phân tán. Với batch SQL/DataFrame, một hành động như ghi dữ liệu kích hoạt kế hoạch tính toán; Spark chia công việc thành **job**, các **stage** tách bởi những ranh giới trao đổi dữ liệu (*shuffle*) và nhiều **task** xử lý các phân vùng dữ liệu.
+Spark splits work into distributed computations. For batch SQL/DataFrames, an action such as writing data triggers query planning; Spark divides work into **jobs**, **stages** separated by data exchange boundaries (*shuffles*), and **tasks** operating on data partitions.
 
 ```mermaid
 flowchart TD
@@ -94,158 +94,158 @@ flowchart TD
     E1 <-->|Shuffle data| E2
     E1 --> OUT[(Files / Tables / Sink)]
     E2 --> OUT
-    D -. giám sát tiến độ .-> E1
-    D -. giám sát tiến độ .-> E2
+    D -. monitors progress .-> E1
+    D -. monitors progress .-> E2
 ```
 
-Các khái niệm:
+Concepts:
 
-- **Driver** giữ logic ứng dụng, xây dựng/điều phối việc thực thi và nhận thông tin từ executors.
-- **Cluster manager** cấp phát tài nguyên; Spark hỗ trợ các phương án triển khai như Standalone, YARN và Kubernetes.
-- **Executor** là tiến trình thực thi task và có thể giữ dữ liệu cache/shuffle phục vụ tính toán.
-- **Partition** là phần dữ liệu được xử lý bởi một task tại một stage; lượng phân vùng ảnh hưởng mức song song và độ lớn công việc mỗi task.
-- **Shuffle** tái phân phối dữ liệu giữa các node cho các phép như `groupBy` hoặc join theo khóa; thường là phần tốn CPU, mạng, bộ nhớ và I/O.
+- **Driver** holds application logic, builds/coordinates execution plans, and collects status from executors.
+- **Cluster manager** allocates resources; Spark supports deployment options such as Standalone, YARN, and Kubernetes.
+- **Executor** is a process executing tasks and optionally caching or holding shuffle data.
+- **Partition** is the chunk of data processed by one task in a stage; partition count affects parallelism and per-task workload size.
+- **Shuffle** redistributes data across nodes for operations like `groupBy` or key joins; typically expensive in CPU, network, memory, and I/O.
 
-Ở **Structured Streaming** mặc định, Spark chạy một truy vấn kéo dài nhưng xử lý dữ liệu mới thông qua **các micro-batch liên tiếp**. Kế hoạch tương tự xử lý bảng được áp dụng cho mỗi lượt dữ liệu mới, kết hợp state và checkpoint khi truy vấn có state.
+In default **Structured Streaming**, Spark runs a continuous query by processing new data in **consecutive micro-batches**. Table-like plans apply to each batch of arriving data, integrating state and checkpoints for stateful queries.
 
-Một số phiên bản Spark có những chế độ xử lý streaming khác với phạm vi tính năng riêng; không nên giả định mọi toán tử, connector và bảo đảm đều hoạt động giống micro-batch. Khi xây dựng hệ thống thực tế, phải kiểm tra chính xác phiên bản Spark và chế độ chạy được hỗ trợ.
+Some Spark versions offer alternative streaming execution modes with specific feature scopes; never assume all operators, connectors, and guarantees behave identically to micro-batch. In production, verify the exact Spark version and supported execution mode.
 
-### Vì sao Spark thường phù hợp với ETL và SQL lớn?
+### Why Does Spark Commonly Fit Large ETL and SQL?
 
-Spark SQL/DataFrame cho phép biểu diễn đọc, lọc, chuẩn hóa, join, aggregate và ghi dữ liệu dưới dạng kế hoạch tối ưu được. Với nhiều phép SQL trên tập dữ liệu hữu hạn, hệ thống có thể tận dụng thống kê, tối ưu truy vấn, quản lý partition, AQE khi áp dụng và các định dạng cột như Parquet.
+Spark SQL/DataFrames express reads, filters, normalizations, joins, aggregations, and writes as optimizable plans. For many SQL operations on bounded datasets, the system leverages statistics, query optimization, partition management, AQE where applicable, and columnar formats like Parquet.
 
-Điều này không có nghĩa Flink không chạy batch. Flink cũng có batch execution và Table/SQL, nhưng cần so sánh theo workload, connector, khả năng tối ưu của phiên bản, vận hành hạ tầng và kỹ năng đội ngũ.
+This does not mean Flink cannot run batch jobs. Flink also offers batch execution and Table/SQL, so compare based on workload, connectors, version-specific optimizations, infrastructure operations, and team skills.
 
-## 5. Một bài toán, hai cách tổ chức pipeline
+## 5. One Problem, Two Pipeline Organizations
 
-Giả sử hệ thống nhận:
+Suppose a system receives:
 
-- Sự kiện đơn hàng từ Kafka với `orderId`, `customerId`, `eventTime` và `amount`.
-- Bảng dữ liệu khách hàng để làm giàu thông tin.
-- Yêu cầu tổng hợp tổng số tiền theo khách hàng trong cửa sổ 5 phút.
-- Đồng thời cần một công việc cuối ngày đối soát dữ liệu đã ghi.
+- Order events from Kafka with `orderId`, `customerId`, `eventTime`, and `amount`.
+- A customer table for data enrichment.
+- A requirement to aggregate total amounts per customer in 5-minute windows.
+- Plus an end-of-day job to reconcile written data.
 
-### Phương án với Flink
+### Approach with Flink
 
 ```mermaid
 flowchart LR
-    K[(Kafka orders)] --> R[Đọc luồng]
-    R --> V[Chuẩn hóa / validation]
+    K[(Kafka orders)] --> R[Stream read]
+    R --> V[Normalize / validate]
     V --> T[Timestamp / Watermark]
     T --> J[Join / Enrichment]
     J --> G[Keyed window / aggregate]
-    G --> S[(Sink kết quả)]
-    CP[(Checkpoint state + offsets)] -. phục hồi .-> G
+    G --> S[(Output sink)]
+    CP[(Checkpoint state + offsets)] -. recovers .-> G
 ```
 
-Job Flink có thể chạy liên tục, áp dụng event-time và quản lý keyed state qua các cửa sổ. Nếu source/sink đáp ứng các điều kiện cần thiết, checkpoint giúp phục hồi tiến độ và trạng thái sau lỗi. Job cuối ngày có thể là một batch độc lập, hoặc hệ thống khác đọc kết quả để đối soát.
+A Flink job can run continuously, applying event-time semantics and managing keyed state across windows. If sources/sinks meet required conditions, checkpoints restore progress and state after failures. The end-of-day job can be a separate batch job, or another system can read outputs for reconciliation.
 
-### Phương án với Spark
+### Approach with Spark
 
 ```mermaid
 flowchart LR
     K[(Kafka orders)] --> SS[Structured Streaming]
     SS --> MB[Micro-batch / State store]
     MB --> OUT[(Lakehouse / DB)]
-    OUT --> B[Spark SQL batch cuối ngày]
+    OUT --> B[End-of-day Spark SQL batch]
     B --> A[Join / Aggregate / Reconcile]
-    A --> REP[(Báo cáo đối soát)]
-    C[(Checkpoint query)] -. khôi phục .-> MB
+    A --> REP[(Reconciliation report)]
+    C[(Query checkpoint)] -. recovers .-> MB
 ```
 
-Structured Streaming có thể xử lý sự kiện theo micro-batch và ghi vào bảng đích; batch Spark SQL sau đó đọc dữ liệu đã lưu để thực hiện join, aggregate và đối soát. Nếu nhu cầu streaming cần state, Spark dùng state store và watermark theo phép toán hỗ trợ.
+Structured Streaming can process events in micro-batches and write to target tables; batch Spark SQL later reads stored data to join, aggregate, and reconcile. If streaming requires state, Spark uses state stores and watermarks according to supported operators.
 
-**Hai sơ đồ là các phương án minh họa**, không phải ràng buộc phải kết nối theo cách đó. Trong thực tế, cả Flink lẫn Spark đều có thể kết hợp xử lý batch và streaming. Quyết định chủ yếu nằm ở SLA, chi phí state, cách sử dụng dữ liệu, connector và hạ tầng đã có.
+**These two diagrams are illustrative options**, not rigid mandates. In practice, both Flink and Spark can combine batch and streaming. Decisions hinge mainly on SLAs, state costs, data consumption patterns, connectors, and existing infrastructure.
 
-## 6. Event time, watermark và cửa sổ dữ liệu
+## 6. Event Time, Watermarks, and Data Windows
 
-Hệ thống phân tán nhận sự kiện không nhất thiết theo đúng thứ tự thời gian chúng xảy ra. Sự kiện phát sinh lúc 10:01 có thể đến sau sự kiện 10:04 vì mạng hoặc nguồn phát chậm.
+Distributed systems do not necessarily receive events in the chronological order they occurred. An event generated at 10:01 may arrive after a 10:04 event due to network or producer delays.
 
-- **Event time:** thời điểm sự kiện xảy ra theo trường timestamp trong dữ liệu.
-- **Processing time:** thời điểm hệ thống thực thi xử lý sự kiện.
-- **Watermark:** tín hiệu về tiến triển thời gian sự kiện, cho phép engine ước lượng thời điểm có thể chốt/giải phóng trạng thái của kết quả theo cửa sổ.
+- **Event time:** when the event occurred according to the data timestamp field.
+- **Processing time:** when the system executes processing for the event.
+- **Watermark:** signal of event-time progress allowing the engine to estimate when windowed state can be finalized/released.
 
-Ví dụ cửa sổ tổng tiền 10:00–10:05:
+Example 10:00–10:05 amount window:
 
 ```text
-Sự kiện A: eventTime=10:01, nhận lúc 10:01
-Sự kiện B: eventTime=10:04, nhận lúc 10:04
-Sự kiện C: eventTime=10:02, nhận lúc 10:07 (đến muộn)
+Event A: eventTime=10:01, received at 10:01
+Event B: eventTime=10:04, received at 10:04
+Event C: eventTime=10:02, received at 10:07 (arrives late)
 
-Cửa sổ theo event time: [10:00, 10:05)
-Khi có đủ tín hiệu watermark, hệ thống có thể phát kết quả.
-Xử lý C phụ thuộc chính sách chấp nhận sự kiện muộn.
+Event-time window: [10:00, 10:05)
+Once sufficient watermark progress arrives, the system can emit results.
+Handling C depends on the late-event acceptance policy.
 ```
 
-### Flink xử lý thế nào?
+### How Does Flink Handle It?
 
-Với DataStream, developer thường gán timestamp/watermark, phân vùng theo key và sử dụng các window/operator có state. Flink hỗ trợ timer, keyed state và các cơ chế xử lý sự kiện muộn; chi tiết như allowed lateness và side output phụ thuộc API/window cụ thể.
+With DataStream, developers typically assign timestamps/watermarks, partition by key, and use stateful windows/operators. Flink supports timers, keyed state, and late-event mechanisms; specifics such as allowed lateness and side outputs depend on the exact API/window.
 
-Ở mức kiến trúc, cần xem xét **key cardinality**, chiến lược watermark cho partition nhàn rỗi, giới hạn state và thời điểm cleanup. Nếu không có watermark tiến triển, cửa sổ event-time có thể không phát kết quả đúng lúc hoặc state tồn đọng lâu.
+Architecturally, consider **key cardinality**, watermark strategies for idle partitions, state bounds, and cleanup timing. Without advancing watermarks, event-time windows may fail to emit timely results or retain state indefinitely.
 
-### Spark xử lý thế nào?
+### How Does Spark Handle It?
 
-Structured Streaming cung cấp `withWatermark` kết hợp với các phép aggregate/join phù hợp, cho phép engine xác định giới hạn cho dữ liệu trễ và quản lý state. Các output mode như append/update/complete có ngữ nghĩa khác nhau và phạm vi hỗ trợ tùy toán tử.
+Structured Streaming provides `withWatermark` paired with supported aggregations/joins, letting the engine bound late data and manage state. Output modes like append/update/complete have distinct semantics and operator support scopes.
 
-**Watermark không phải lịch hẹn bảo đảm mọi sự kiện muộn dưới ngưỡng sẽ luôn được nhận hay mọi sự kiện quá ngưỡng luôn bị bỏ theo một thời điểm tuyệt đối.** Cách cập nhật watermark, có nhiều luồng đầu vào, output mode và thời điểm trigger ảnh hưởng kết quả. Cần kiểm chứng bằng dữ liệu đến lệch thứ tự trong môi trường thực.
+**A watermark is not an alarm clock guaranteeing every late event under the threshold is accepted or every event past the threshold is dropped at an exact instant.** How watermarks advance, multiple input streams, output modes, and trigger timing all affect outcomes. Test with out-of-order data in a realistic environment.
 
-## 7. State, checkpoint và khôi phục sau lỗi
+## 7. State, Checkpoints, and Failure Recovery
 
-Một pipeline không lưu trạng thái có thể chỉ map/filter từng bản ghi. Nhưng gom nhóm theo user, window, deduplication hoặc stream-stream join đều có khả năng cần **state** để ghi nhớ những gì đã xảy ra trước đó.
+A stateless pipeline might only map/filter individual records. However, grouping by user, windowing, deduplication, or stream-stream joins typically require **state** to remember prior events.
 
-| Chủ đề | Flink | Spark Structured Streaming |
+| Topic | Flink | Spark Structured Streaming |
 | --- | --- | --- |
-| State | Managed keyed/operator state; có thể dùng các loại state chuyên biệt và timer theo API. | State store cho các toán tử streaming có state; cơ chế và định dạng lưu trữ phụ thuộc phiên bản/cấu hình. |
-| Lưu tiến độ | Checkpoint nhất quán các state của job; có thể liên kết vị trí source và tiến độ sink. | Checkpoint query chứa thông tin cần phục hồi như offset, metadata, commit và state của toán tử. |
-| Phục hồi | Khôi phục state từ checkpoint/savepoint thích hợp và tiếp tục nguồn có thể replay. | Khởi chạy lại query từ checkpoint tương thích và nguồn dữ liệu phù hợp. |
-| Nâng cấp/chuyển đổi | Savepoint và tính tương thích state/operator ID/schema cần được quản lý. | Thay đổi schema state, query plan, output mode hoặc source/sink có thể làm checkpoint không tương thích. |
-| State quá lớn | Áp lực checkpoint, bộ nhớ/đĩa, backend state và thời gian phục hồi. | Áp lực state store, shuffle, thời gian micro-batch và kích thước checkpoint. |
+| State | Managed keyed/operator state; specialized state types and timers via API. | State store for stateful streaming operators; storage mechanism and format depend on version/config. |
+| Progress persistence | Consistent checkpoints of job state; can tie source positions and sink progress. | Query checkpoint containing recovery info such as offsets, metadata, commits, and operator state. |
+| Recovery | Restore state from suitable checkpoint/savepoint and resume from replayable source. | Restart query from compatible checkpoint and suitable data source. |
+| Upgrades/changes | Savepoints and state/operator ID/schema compatibility must be managed. | Changing state schemas, query plans, output modes, or sources/sinks can invalidate checkpoints. |
+| Oversized state | Checkpoint pressure, memory/disk usage, state backend, and recovery time. | State store pressure, shuffles, micro-batch duration, and checkpoint size. |
 
-### Checkpoint khác commit nghiệp vụ
+### Checkpoints Differ from Business Commits
 
-Một checkpoint thành công nói rằng engine đã ghi nhận một trạng thái nhất quán **theo hợp đồng của mình**. Điều đó không tự biến một lời gọi API ngoài hoặc một file tùy ý thành giao dịch nguyên tử.
+A successful checkpoint means the engine recorded consistent state **under its own contract**. It does not automatically turn an external API call or an arbitrary file write into an atomic transaction.
 
-Ví dụ, pipeline ghi bản ghi vào hệ thống thanh toán:
+For instance, a pipeline writing records to a payment system:
 
-1. Gửi yêu cầu ghi, hệ thống đích đã nhận và commit.
-2. Mạng lỗi trước khi engine xác nhận thành công.
-3. Engine phục hồi và có thể gửi lại cùng bản ghi.
+1. Sends write request; target system receives and commits.
+2. Network fails before the engine confirms success.
+3. Engine recovers and may resend the same record.
 
-Nếu sink không bảo đảm giao dịch tương thích hoặc thao tác idempotent, có khả năng **ghi trùng**. Vì vậy, bảo đảm end-to-end phụ thuộc đồng thời vào:
+If the sink lacks compatible transactional guarantees or idempotent operations, **duplicate writes** can occur. Therefore, end-to-end guarantees depend simultaneously on:
 
-- Nguồn có thể replay và lưu/khôi phục vị trí chính xác.
-- State và checkpoint của engine.
-- Sink có semantics tương thích như transactional write, deduplication hoặc idempotency key.
-- Hành vi của side effect bên ngoài, retry và yêu cầu đối soát.
+- Replayable sources with accurate position saving/recovery.
+- Engine state and checkpoints.
+- Sinks with compatible semantics such as transactional writes, deduplication, or idempotency keys.
+- External side-effect behavior, retries, and reconciliation requirements.
 
-Cả Flink và Spark đều có những cơ chế hỗ trợ độ tin cậy, nhưng không nên tuyên bố **exactly-once cho mọi hệ thống đích** mà chưa xem connector và điều kiện triển khai.
+Both Flink and Spark provide reliability mechanisms, but never claim **exactly-once across arbitrary destinations** without verifying connectors and deployment conditions.
 
-## 8. Bài toán join và chi phí giữ trạng thái
+## 8. Join Problems and State Retention Costs
 
-Các dạng join phổ biến trong xử lý dữ liệu:
+Common join patterns in data processing:
 
-| Kiểu join | Ví dụ | Điều cần kiểm soát |
+| Join Type | Example | What to Control |
 | --- | --- | --- |
-| Batch–batch | Join hai bảng dữ liệu bán hàng và khách hàng của ngày hôm qua. | Shuffle, skew key, partition, kích thước bảng, chiến lược join. |
-| Stream–static | Sự kiện đặt hàng join bảng danh mục sản phẩm. | Bảng lookup cập nhật ra sao, cache và tính nhất quán phiên bản. |
-| Stream–stream | Ghép sự kiện đặt hàng với thanh toán đến sau. | Khoảng thời gian join, watermark, sự kiện muộn, dung lượng state và TTL. |
-| Temporal / versioned lookup | Join sự kiện với trạng thái khách hàng đúng tại thời điểm nghiệp vụ. | Khả năng truy cập lịch sử phiên bản và semantics của connector/API. |
+| Batch–batch | Join yesterday's sales and customer tables. | Shuffles, key skew, partitions, table sizes, join strategy. |
+| Stream–static | Order events joined with product catalog table. | How lookup table refreshes, caching, and version consistency. |
+| Stream–stream | Pair order events with later payment events. | Join time bounds, watermarks, late events, state volume, and TTL. |
+| Temporal / versioned lookup | Join event with customer state valid at business event time. | Version history access and connector/API semantics. |
 
-Với batch–batch, Spark SQL và Flink Table/SQL đều có thể chạy join phân tán. Cần đo I/O, shuffle và memory thay vì dựa vào tên framework.
+For batch–batch, Spark SQL and Flink Table/SQL can both execute distributed joins. Measure I/O, shuffles, and memory rather than relying on framework reputation.
 
-Với stream–stream, cả hai đều phải giải bài toán giữ những bản ghi có thể còn được ghép trong tương lai. Nếu không có điều kiện thời gian hoặc chính sách dọn state, lượng dữ liệu cần ghi nhớ có thể tăng mãi. Flink cung cấp các kỹ thuật state/timer phong phú; Structured Streaming cung cấp các phép join có state với những giới hạn và yêu cầu watermark tương ứng. **Không mặc định một cú pháp SQL join sẽ có cùng ngữ nghĩa, trạng thái và khả năng phục hồi trên cả hai hệ thống.**
+For stream–stream, both must retain records that might still match in the future. Without time conditions or state cleanup policies, retained state can grow unboundedly. Flink offers rich state/timer primitives; Structured Streaming offers stateful joins with corresponding watermark bounds and restrictions. **Never assume identical SQL join syntax carries identical semantics, state behavior, and recovery across both systems.**
 
-### Skew và phân vùng khóa
+### Skew and Key Partitioning
 
-Nếu 90% sự kiện thuộc cùng `customerId`, một phân vùng logic có thể thành nút cổ chai, bất kể dùng Flink hay Spark. Tăng số executor/task không nhất thiết chia nhỏ được tất cả công việc liên quan tới một key nóng. Cần thiết kế pre-aggregation, salting khi hợp lý, thay đổi key phân vùng hoặc kiến trúc state.
+If 90% of events share the same `customerId`, one logical partition can become a bottleneck regardless of whether Flink or Spark is used. Adding executors/tasks does not automatically split work tied to a single hot key. Design pre-aggregation, salting where valid, alternative partition keys, or state architecture adjustments.
 
-## 9. Ví dụ Java: minh họa sự khác nhau về cách lập trình
+## 9. Java Examples: Illustrating Programming Style Differences
 
-Để thấy sự khác biệt ở mức lập trình, xét yêu cầu đọc danh sách giao dịch, lọc giá trị âm rồi chuẩn hóa tên khách hàng. Hai ví dụ dưới đây nhấn mạnh phạm vi **batch bounded**, không phải benchmark.
+To see programming differences, consider reading a list of transactions, filtering negative values, and normalizing customer names. These two examples emphasize **bounded batch** scope, not benchmarking.
 
-### 9.1. Flink DataStream trên tập dữ liệu hữu hạn
+### 9.1. Flink DataStream on a Bounded Dataset
 
-Ví dụ dùng DataStream API, chọn chế độ batch cho một nguồn hữu hạn. Mã tối giản, cần dependency Flink phù hợp với phiên bản đang sử dụng:
+Example using the DataStream API in batch mode for a finite source. Minimal code requiring Flink dependencies matching your target version:
 
 ```java
 import java.util.Locale;
@@ -273,11 +273,11 @@ public class FlinkBoundedExample {
 }
 ```
 
-Ví dụ này dùng `fromElements`, không phải connector file/Kafka và không thiết lập keyed state. Mục tiêu là thấy **Flink cũng chạy được nguồn bounded và Job có thể kết thúc**. Khi chuyển sang dữ liệu lớn, phải chọn source/sink và cấu hình parallelism, checkpoint, lưu trữ state thích hợp.
+This example uses `fromElements`, not a file/Kafka connector, and configures no keyed state. The goal is to demonstrate **Flink can also run bounded sources and finish Jobs**. When scaling to large data, select proper sources/sinks and configure parallelism, checkpoints, and state storage.
 
-### 9.2. Spark DataFrame batch
+### 9.2. Spark DataFrame Batch
 
-Spark Java API biểu diễn các phép biến đổi dữ liệu có cấu trúc thành kế hoạch:
+The Spark Java API expresses structured data transformations as plans:
 
 ```java
 import static org.apache.spark.sql.functions.col;
@@ -314,14 +314,14 @@ public class SparkBatchExample {
 }
 ```
 
-Dữ liệu giả định có cột `amount` và `region`; với pipeline thật, nên khai báo schema rõ ràng thay vì dựa lâu dài vào `inferSchema`, đồng thời quy định cách xử lý dòng lỗi và kiểm chứng output. Spark tạo kế hoạch SQL/DataFrame, phân tán các tác vụ và thực thi phép gom nhóm khi cần; tác giả không phải tự tạo `ExecutorService` để phân bổ mỗi bản ghi.
+Data is assumed to have `amount` and `region` columns; in real pipelines, declare schemas explicitly instead of relying long-term on `inferSchema`, and define malformed-row handling and output verification. Spark creates SQL/DataFrame plans, distributes tasks, and executes grouping automatically without requiring developers to build an `ExecutorService` per record.
 
-### 9.3. Phác thảo truy vấn Structured Streaming
+### 9.3. Structured Streaming Query Sketch
 
-Với sự kiện Kafka đã được giải mã thành DataFrame có `eventTime` kiểu timestamp, `customerId` và `amount`, một truy vấn Java có thể tổ chức như sau:
+Given Kafka events decoded into a DataFrame with timestamp `eventTime`, `customerId`, and `amount`, a Java query can be structured as:
 
 ```java
-// Giả định "events" là Dataset<Row> streaming đã có schema phù hợp.
+// Assumes "events" is a streaming Dataset<Row> with an appropriate schema.
 Dataset<Row> totals = events
         .withWatermark("eventTime", "10 minutes")
         .groupBy(
@@ -340,117 +340,116 @@ StreamingQuery query = totals.writeStream()
 query.awaitTermination();
 ```
 
-Đây là **đoạn mã minh họa** nằm trong ứng dụng Spark Structured Streaming đã có `events`, import thích hợp và cơ chế dừng query, không phải chương trình chạy độc lập. `append` cho tổng hợp có watermark phát kết quả khi cửa sổ được coi đã hoàn thành theo ngữ nghĩa của query; độ trễ thực tế phụ thuộc watermark, trigger, tốc độ dữ liệu và tình trạng state. Cần dùng checkpoint storage bền vững và không tái sử dụng bừa bãi đường dẫn checkpoint cho truy vấn có cấu trúc không tương thích.
+This is an **illustrative snippet** inside a Spark Structured Streaming app that already defines `events`, imports, and query shutdown handling, not a standalone program. `append` mode for watermarked aggregations emits results once a window is considered finalized by query semantics; actual latency depends on watermarks, triggers, data rate, and state. Use durable checkpoint storage and never blindly reuse checkpoint paths across incompatible query structures.
 
-Trong Flink, bài toán tương tự có thể tổ chức qua timestamp/watermark, `keyBy`, window và state; khác biệt kiến trúc là cách các operator duy trì và truyền state trong job liên tục. Hai cách đều cần thiết kế xử lý sự kiện muộn và ghi đầu ra đúng.
+In Flink, a similar problem can be built using timestamps/watermarks, `keyBy`, windows, and state; the architectural difference lies in how operators retain and flow state within a continuous job. Both require explicit late-event handling and safe output writes.
 
-## 10. Hiệu năng, độ trễ, tài nguyên và khả năng mở rộng
+## 10. Performance, Latency, Resources, and Scalability
 
-Không có bảng thông số cố định kiểu “Flink nhanh hơn Spark N lần”. So sánh cần thiết lập **cùng một workload** và phép đo phù hợp.
+There is no fixed specification table claiming "Flink is N times faster than Spark". Comparisons require **the same workload** and proper measurements.
 
-| Tiêu chí đo | Cách đo | Vì sao cần |
+| Measurement Criterion | How to Measure | Why Needed |
 | --- | --- | --- |
-| End-to-end latency | Timestamp nguồn → kết quả đã có thể đọc ở sink, thống kê p50/p95/p99. | Phân biệt xử lý gần thời gian thực với batch định kỳ. |
-| Throughput | Số bản ghi/giây hoặc byte/giây tại input và output. | Xác định khả năng bắt kịp nguồn. |
-| Backlog / input lag | Độ trễ đọc Kafka hoặc dữ liệu tồn đọng. | Nhận biết downstream không theo kịp. |
-| Thời gian checkpoint | Khoảng thời gian chụp state/ghi checkpoint và tần suất thất bại. | Đánh giá chi phí phục hồi và sức khỏe pipeline stateful. |
-| Kích thước state | Byte, số key đang hoạt động, tốc độ tăng state. | Dự đoán tài nguyên và thời gian restart. |
-| CPU / memory / disk / network | Tải tài nguyên, spill, shuffle, GC. | Tìm nút thắt và tối ưu chi phí. |
-| Correctness | Số bản ghi được nhận, lọc, ghi, trễ, trùng và kết quả đối soát. | Tránh tối ưu throughput làm sai dữ liệu. |
-| Recovery time | Thời gian từ khi một worker lỗi tới khi kết quả tiếp tục ổn định. | Đánh giá khả năng vận hành sau sự cố. |
+| End-to-end latency | Source timestamp → readable output at sink, p50/p95/p99 stats. | Distinguishes near-real-time processing from periodic batching. |
+| Throughput | Records/second or bytes/second at input and output. | Determines ability to keep pace with sources. |
+| Backlog / input lag | Kafka read lag or queued data volume. | Detects downstream falling behind. |
+| Checkpoint duration | Time to snapshot/persist state and failure frequency. | Assesses recovery cost and stateful pipeline health. |
+| State size | Bytes, active key count, state growth rate. | Predicts resource needs and restart duration. |
+| CPU / memory / disk / network | Resource load, spill, shuffle, GC. | Locates bottlenecks and optimizes cost. |
+| Correctness | Received, filtered, written, late, duplicate counts, and reconciliation totals. | Prevents trading accuracy for raw throughput. |
+| Recovery time | Duration from worker failure until outputs stabilize again. | Evaluates operational resilience after outages. |
 
-Khi benchmark, nên giữ cùng schema, kích thước dữ liệu, phân bố key, định nghĩa phép join, chính sách watermark/late data, tài nguyên cluster và loại sink. Nếu một pipeline có checkpoint và kiểm chứng nghiêm ngặt còn pipeline kia bỏ các bước đó, kết quả latency không còn so sánh công bằng.
+When benchmarking, hold schemas, data sizes, key distributions, join definitions, watermark/late-data policies, cluster resources, and sink types constant. If one pipeline includes checkpoints and strict validation while the other omits them, latency comparisons are no longer fair.
 
-### Điều tiết tải và chi phí vận hành
+### Load Throttling and Operational Cost
 
-- **Flink:** quan sát operator backpressure, nguồn ghi/đọc, mức song song, checkpoint và state backend. Khi sink chậm, pipeline liên tục có thể bị áp lực ngược.
-- **Spark:** quan sát thời gian micro-batch, số input row, scheduling delay, state operator, shuffle và storage. Nếu mỗi micro-batch xử lý chậm hơn lượng dữ liệu mới đến, backlog tăng.
-- **Cả hai:** giới hạn kết nối DB/API, số file nhỏ, kích thước bản ghi, độ lệch phân vùng và khả năng scale của sink mới thường là giới hạn thực tế.
+- **Flink:** monitor operator backpressure, read/write sources, parallelism, checkpoints, and state backends. When a sink slows down, the continuous pipeline can experience backpressure.
+- **Spark:** monitor micro-batch duration, input rows, scheduling delay, state operators, shuffles, and storage. If each micro-batch processes slower than new arrivals, backlog grows.
+- **Both:** DB/API connection limits, small-file counts, record sizes, partition skew, and sink scalability are frequently the true real-world bottlenecks.
 
-## 11. Triển khai, vận hành và nâng cấp
+## 11. Deployment, Operations, and Upgrades
 
-Flink và Spark đều có thể chạy trong hạ tầng quản lý cluster như Kubernetes hoặc môi trường phù hợp khác, nhưng **mô hình vòng đời job** cần thiết kế theo tính chất công việc:
+Both Flink and Spark run on cluster managers such as Kubernetes or similar infrastructure, but **job lifecycle models** must match workload nature:
 
-| Vận hành | Flink job streaming lâu dài | Spark batch / Structured Streaming |
+| Operation | Long-Running Flink Streaming Job | Spark Batch / Structured Streaming |
 | --- | --- | --- |
-| Bắt đầu | Deploy pipeline cùng cấu hình source, sink, checkpoint và state. | Submit batch job hoặc khởi chạy streaming query từ application. |
-| Kết thúc | Bounded job kết thúc; streaming job thường chạy cho đến khi được dừng. | Batch kết thúc; Structured Streaming query thường chạy liên tục đến khi dừng. |
-| Theo dõi | Job status, operator metrics, backpressure, checkpoint/savepoint. | Driver/executor metrics, stage/task, StreamingQueryProgress, checkpoint query. |
-| Cập nhật code | Xem xét state schema, operator ID/UID, restore từ savepoint khi phù hợp. | Xem xét tương thích checkpoint và state schema của Structured Streaming; batch thường dễ triển khai lại hơn vì job hữu hạn. |
-| Phục hồi | Restart strategy và checkpoint phù hợp, source/sink hỗ trợ replay. | Task retry, app retry; Structured Streaming phục hồi từ checkpoint phù hợp. |
-| Quản lý tài nguyên | Parallelism, slots, memory/state backend, checkpoint storage. | Số executor/cores/memory, partition, shuffle, state store và storage. |
+| Start | Deploy pipeline with source, sink, checkpoint, and state configuration. | Submit batch job or launch streaming query from application. |
+| End | Bounded jobs finish; streaming jobs normally run until stopped. | Batch finishes; Structured Streaming queries run continuously until stopped. |
+| Monitoring | Job status, operator metrics, backpressure, checkpoints/savepoints. | Driver/executor metrics, stages/tasks, StreamingQueryProgress, query checkpoints. |
+| Code updates | Manage state schemas, operator IDs/UIDs, restore from savepoints when appropriate. | Manage Structured Streaming checkpoint and state schema compatibility; batch jobs redeploy easily due to bounded runs. |
+| Recovery | Restart strategies and suitable checkpoints; replayable sources/sinks. | Task retries, app retries; Structured Streaming recovers from compatible checkpoints. |
+| Resource management | Parallelism, slots, memory/state backends, checkpoint storage. | Executor counts/cores/memory, partitions, shuffles, state stores, storage. |
 
-Cần tách riêng **khả năng job khởi động lại** với **tính đúng của dữ liệu sau khi khởi động lại**. Ví dụ, một job đã hồi phục về trạng thái RUNNING nhưng sink đã ghi trùng dữ liệu ngoài giao dịch vẫn cần đối soát.
+Separate **job restartability** from **post-restart data correctness**. For example, a job that recovers to RUNNING status may still require reconciliation if a sink wrote duplicates outside a transaction.
 
-Nâng cấp phiên bản lớn cần xem release notes của framework, connector, serializer, state và checkpoint. Không có bảo đảm rằng có thể lấy bất kỳ checkpoint/savepoint cũ nào và mở bằng phiên bản mới.
+Major version upgrades require reviewing framework, connector, serializer, state, and checkpoint release notes. There is no guarantee any arbitrary old checkpoint/savepoint can be opened by a newer version.
 
-## 12. Cách chọn Flink hay Spark cho một yêu cầu cụ thể
+## 12. How to Choose Flink or Spark for a Specific Requirement
 
-Trước khi chọn công cụ, hãy ghi rõ các câu hỏi nghiệp vụ:
+Before selecting a tool, document the business questions:
 
-1. **Nguồn dữ liệu hữu hạn hay liên tục?** Tệp cuối ngày, bảng snapshot hay sự kiện không có điểm kết thúc?
-2. **Yêu cầu độ trễ nào?** Kết quả cần sau vài giây, vài phút, hay hoàn tất vào sáng hôm sau?
-3. **Có state theo key và event time phức tạp không?** Có join hai luồng, timer, deduplication, sự kiện đến muộn, watermark hoặc cửa sổ dài?
-4. **Đội ngũ đã có hạ tầng gì?** Lakehouse, Spark SQL, Flink, Kafka, connector, orchestration, hệ thống observability?
-5. **Nguồn/đích bảo đảm điều gì?** Replay, checkpoint, transaction, idempotency, retry và giới hạn tốc độ?
-6. **Dữ liệu có phân bố lệch không?** Một số key nóng có chiếm phần lớn lưu lượng không?
-7. **Cần vận hành và kiểm chứng ra sao?** SLA, cảnh báo, kiểm thử khôi phục và báo cáo độ đúng của kết quả?
+1. **Are data sources bounded or continuous?** End-of-day files, table snapshots, or unbounded event streams?
+2. **What latency is required?** Results needed in seconds, minutes, or ready by the next morning?
+3. **Is there complex keyed state and event time?** Two-stream joins, timers, deduplication, late events, watermarks, or long windows?
+4. **What infrastructure does the team already run?** Lakehouse, Spark SQL, Flink, Kafka, connectors, orchestration, observability?
+5. **What do sources/sinks guarantee?** Replay, checkpoints, transactions, idempotency, retries, rate limits?
+6. **Is data skewed?** Do a few hot keys dominate traffic?
+7. **What are operational and verification needs?** SLAs, alerting, recovery testing, and result accuracy reporting?
 
-### Bảng quyết định gợi ý
+### Suggested Decision Table
 
-| Tình huống | Hướng ưu tiên thử nghiệm | Lý do |
+| Scenario | Priority PoC Direction | Reason |
 | --- | --- | --- |
-| ETL/SQL cuối ngày trên tập dữ liệu lớn, hạ tầng data lake đã dùng Spark | **Spark batch** | Tận dụng Spark SQL, hệ sinh thái data lake và quy trình batch hiện có. |
-| Luồng sự kiện liên tục với state phức tạp, event-time và yêu cầu độ trễ thấp | **Flink streaming** | Mô hình stateful stream và operator liên tục thường phù hợp để thiết kế/kiểm soát chi tiết. |
-| Truy vấn tổng hợp streaming vừa phải; tổ chức đã vận hành Spark tốt | **Spark Structured Streaming** | Tận dụng DataFrame/SQL và công cụ giám sát Spark; kiểm thử latency/state theo SLA. |
-| Job bounded cần dùng chung biểu thức Table/SQL với hệ thống Flink streaming | **Flink bounded/batch** | Tái sử dụng engine và kỹ năng Flink nếu connector/tính năng đáp ứng. |
-| Xử lý dữ liệu nhỏ trong một ứng dụng Java | **Java Collections/Stream API** | Dễ bảo trì hơn khi chưa có nhu cầu tính toán phân tán. |
-| Bài toán có cả streaming thời gian thực và ETL batch nặng | **Có thể kết hợp Flink + Spark** | Một engine xử lý sự kiện, engine còn lại làm batch/analytics; cần quản lý schema, lineage và chi phí tích hợp. |
+| End-of-day ETL/SQL over large datasets, data lake already uses Spark | **Spark batch** | Leverages Spark SQL, data lake ecosystem, and existing batch workflows. |
+| Continuous event stream with complex state, event time, and low latency requirements | **Flink streaming** | Stateful streaming model and continuous operators often fit granular design/control well. |
+| Moderate streaming aggregations; organization already operates Spark well | **Spark Structured Streaming** | Leverages DataFrame/SQL and Spark monitoring; validate latency/state against SLAs. |
+| Bounded jobs needing shared Table/SQL expressions with Flink streaming | **Flink bounded/batch** | Reuses Flink engine and skills if connectors/features fit. |
+| Small data processing inside a single Java app | **Java Collections/Stream API** | Easier to maintain without distributed compute overhead. |
+| Problem needing both real-time streaming and heavy batch ETL | **Possible Flink + Spark combo** | One engine handles events, the other batch/analytics; manage schemas, lineage, and integration cost. |
 
-Các đề xuất là **điểm xuất phát để làm proof of concept**, không phải quy tắc tuyệt đối. Nếu yêu cầu thực tế khác giả định, lựa chọn có thể đảo ngược.
+These recommendations are **starting points for a proof of concept**, not absolute rules. If real-world requirements diverge from assumptions, choices can flip.
 
-### Proof of concept nên chứng minh gì?
+### What Should a Proof of Concept Prove?
 
-Thử với **cùng một mẫu dữ liệu và cùng quy tắc nghiệp vụ**:
+Test with **the same data sample and the same business rules**:
 
-- Lọc bản ghi không hợp lệ, chuẩn hóa trường, join dữ liệu bổ sung và tính tổng theo cửa sổ.
-- Đưa sự kiện sai thứ tự, trễ, trùng, mất kết nối nguồn và sink chậm.
-- Tạo lỗi worker giữa chừng, khởi động lại và đo số bản ghi bị trùng/mất.
-- Theo dõi latency, throughput, kích thước state, backlog và chi phí hạ tầng.
-- Đối soát đầu ra với kết quả tham chiếu từ một batch nhỏ có thể kiểm chứng.
+- Filter invalid records, normalize fields, join enrichment data, and compute windowed totals.
+- Inject out-of-order, late, and duplicate events, source disconnects, and slow sinks.
+- Crash a worker mid-run, restart, and measure duplicated or lost records.
+- Monitor latency, throughput, state size, backlog, and infrastructure cost.
+- Reconcile output against reference results from a small verifiable batch.
 
-Sau thử nghiệm, ghi lại độ trễ p95/p99, throughput, thời gian khôi phục, điều kiện connector và chất lượng dữ liệu. Đây là bằng chứng đáng tin cậy hơn các khẳng định hiệu năng chung chung.
+After testing, record p95/p99 latency, throughput, recovery time, connector caveats, and data quality. This provides far more reliable evidence than generic performance claims.
 
-## 13. Những nhầm lẫn phổ biến
+## 13. Common Misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Assessment | Explanation |
 | --- | --- | --- |
-| “Spark chỉ làm batch.” | **Sai.** | Spark Structured Streaming xử lý nguồn dữ liệu liên tục; mặc định dựa trên micro-batch. |
-| “Flink chỉ dùng cho streaming.” | **Sai.** | Flink hỗ trợ xử lý bounded/batch và Table/SQL. |
-| “Micro-batch thì không phải streaming.” | **Không chính xác.** | Đó là một mô hình thực thi của streaming, có đánh đổi riêng về latency và scheduling. |
-| “Có watermark thì không thể mất hoặc trễ sự kiện.” | **Sai.** | Watermark là cơ chế tiến triển event-time; ngữ nghĩa sự kiện muộn phụ thuộc operator và chính sách. |
-| “Checkpoint bảo đảm exactly-once trên mọi sink.” | **Sai.** | Nguồn, connector, khả năng replay, commit và idempotency mới quyết định bảo đảm end-to-end. |
-| “Thêm executor/task là mọi join nhanh hơn.” | **Sai.** | Skew, shuffle, source/sink bottleneck, state và tài nguyên giới hạn khả năng mở rộng. |
-| “Một câu SQL cho kết quả như nhau trên mọi engine streaming.” | **Không thể mặc định.** | Khả năng hỗ trợ join, window, state, sự kiện muộn và output mode khác nhau. |
-| “Chọn framework xong là có kiểm chứng kết quả.” | **Sai.** | Cần quy tắc nghiệp vụ, quality checks, đối soát và xử lý lỗi riêng. |
+| "Spark only does batch." | **False.** | Spark Structured Streaming processes continuous sources, defaulting to micro-batch. |
+| "Flink is only for streaming." | **False.** | Flink supports bounded/batch execution and Table/SQL. |
+| "Micro-batch is not streaming." | **Inaccurate.** | It is a streaming execution model with distinct trade-offs in latency and scheduling. |
+| "With watermarks, events cannot be lost or late." | **False.** | Watermarks track event-time progress; late-event semantics depend on operators and policies. |
+| "Checkpoints guarantee exactly-once on every sink." | **False.** | Sources, connectors, replayability, commits, and idempotency determine end-to-end guarantees. |
+| "Adding executors/tasks speeds up every join." | **False.** | Skew, shuffles, source/sink bottlenecks, state, and resources limit scalability. |
+| "One SQL query yields identical results on every streaming engine." | **Cannot be assumed.** | Join support, windows, state, late-event handling, and output modes differ. |
+| "Choosing a framework gives result verification." | **False.** | Business rules, quality checks, reconciliation, and custom error handling remain required. |
 
-## 14. Câu hỏi vận dụng
+## 14. Practice Questions
 
-**Tình huống A.** Một doanh nghiệp nhập dữ liệu hóa đơn một lần mỗi đêm, join với danh mục sản phẩm và viết Parquet ra data lake. Đội ngũ đã vận hành Spark SQL. Công cụ nào có thể là lựa chọn khởi đầu?
+**Scenario A.** An enterprise ingests invoice data once nightly, joins with a product catalog, and writes Parquet to a data lake. The team already runs Spark SQL. Which tool is a sensible initial choice?
 
-**Gợi ý:** Spark batch hợp lý để thử trước nhờ sự phù hợp với SQL/ETL hữu hạn và hạ tầng sẵn có. Không phải vì Flink không thể xử lý batch.
+**Hint:** Spark batch is practical to try first given its fit for bounded SQL/ETL and existing infrastructure — not because Flink cannot run batch.
 
-**Tình huống B.** Hệ thống nhận sự kiện click liên tục, muốn phát hiện chuỗi bất thường theo người dùng trong vài giây và khôi phục state sau restart. Nên xem kỹ khả năng nào?
+**Scenario B.** A system receives continuous click events, wants to detect anomalous user sequences within seconds, and needs state recovery on restart. Which capabilities should be examined closely?
 
-**Gợi ý:** So sánh stateful processing, event-time/timer, latency, checkpoint và vận hành dài hạn. Flink là ứng viên đáng thử; Structured Streaming cũng cần đánh giá theo API và SLA thực tế.
+**Hint:** Compare stateful processing, event-time/timers, latency, checkpoints, and long-term operations. Flink is a strong candidate to test; Structured Streaming should also be evaluated against actual APIs and SLAs.
 
-**Tình huống C.** Cả Flink và Spark đều đã đọc cùng sự kiện Kafka. Hệ thống thanh toán bên ngoài nhận hai yêu cầu cập nhật khi job restart. Đây có chắc là lỗi checkpoint của engine?
+**Scenario C.** Both Flink and Spark read the same Kafka event. An external payment system received two update requests when the job restarted. Is this definitely an engine checkpoint bug?
 
-**Gợi ý:** Chưa đủ căn cứ. Cần kiểm tra connector, thao tác commit của sink và idempotency. Một side effect ngoài giao dịch có thể bị lặp dù engine phục hồi đúng state của chính nó.
+**Hint:** Not necessarily. Inspect the connector, sink commit operations, and idempotency. Non-transactional external side effects can repeat even when the engine restores its own state accurately.
 
-**Tình huống D.** Một stream-stream join giữ state tăng liên tục vì không có quy định thời gian chờ tối đa. Tăng RAM có phải giải pháp căn bản?
+**Scenario D.** A stream-stream join holds ever-growing state because no maximum wait window was specified. Is adding RAM a fundamental fix?
 
-**Gợi ý:** Không. Cần đặt điều kiện join/event-time, watermark hoặc TTL theo nghiệp vụ, giới hạn thời gian giữ state và đối soát bản ghi trễ. Tăng RAM chỉ hoãn lúc cạn tài nguyên.
+**Hint:** No. Define join/event-time bounds, watermarks, or business TTLs, limit state retention, and reconcile late records. Adding RAM merely delays resource exhaustion.
 
-**Ghi nhớ:** Flink và Spark đều là công cụ xử lý dữ liệu phân tán, nhưng **Flink đặt xử lý luồng có trạng thái vào trung tâm kiến trúc**, còn **Spark nổi bật với tính toán batch/SQL phân tán và mở rộng sang Structured Streaming**. Quyết định công cụ phải dựa vào tính bounded/unbounded, SLA độ trễ, state, connector, khả năng phục hồi, chi phí vận hành và tính đúng của kết quả. Đối với DATA_PROCESSING, Java Collections/Stream API vẫn là nền tảng để hiểu các phép biến đổi; Flink hoặc Spark cung cấp cơ chế chạy chúng trên kiến trúc phân tán và quản lý vòng đời thực thi.
-
+**Remember:** Both Flink and Spark are distributed data processing engines, yet **Flink places stateful stream processing at the architectural core**, while **Spark excels at distributed batch/SQL computation and extends into Structured Streaming**. Tool selection must rely on bounded/unbounded nature, latency SLAs, state, connectors, recoverability, operational cost, and result correctness. For DATA_PROCESSING, Java Collections/Stream API remain foundational for understanding transformations; Flink or Spark supply the mechanisms to run them over distributed architectures and manage execution lifecycles.

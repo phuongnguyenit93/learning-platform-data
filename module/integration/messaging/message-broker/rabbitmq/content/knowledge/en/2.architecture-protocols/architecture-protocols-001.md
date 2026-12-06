@@ -1,76 +1,76 @@
-# Tiến trình Erlang, node RabbitMQ và các thành phần bên trong
+# Erlang Processes, RabbitMQ Nodes, and Internal Components
 
-RabbitMQ là message broker phục vụ giao tiếp bất đồng bộ: ứng dụng phát sự kiện (*publisher*) gửi message tới broker, còn ứng dụng nhận (*consumer*) xử lý khi sẵn sàng. Để thiết kế và vận hành RabbitMQ đúng cách, cần hiểu một tầng ít xuất hiện trong mã Java hoặc Spring AMQP: RabbitMQ chạy trên máy ảo Erlang/OTP (BEAM), sử dụng nhiều **tiến trình Erlang** để thực hiện công việc bên trong **node RabbitMQ**.
+RabbitMQ is a message broker for asynchronous communication: an application that emits events (*publisher*) sends messages to the broker, while a receiving application (*consumer*) processes them when ready. To design and operate RabbitMQ properly, it helps to understand a layer that rarely appears in Java or Spring AMQP code: RabbitMQ runs on the Erlang/OTP virtual machine (BEAM), using many **Erlang processes** to carry out work inside a **RabbitMQ node**.
 
-Bài học thuộc phần **Kiến trúc và giao thức**, tập trung vào cấu trúc nội bộ tạo nền tảng cho exchange, queue, binding, routing, publisher confirm, consumer acknowledgement, quorum queue và giới hạn tải. Sau bài này, bạn có thể:
+This lesson belongs to the **Architecture and Protocols** section and focuses on the internal structure that forms the foundation for exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, quorum queues, and load limits. After this lesson, you will be able to:
 
-- Phân biệt tiến trình Erlang với tiến trình hệ điều hành, RabbitMQ node, connection và channel AMQP.
-- Mô tả những thành phần tham gia khi message đi từ publisher qua exchange đến queue và consumer.
-- Giải thích vì sao một RabbitMQ cluster không đồng nghĩa với mọi queue đều có bản sao dự phòng.
-- Dùng các chỉ số và lệnh chẩn đoán để xác định điểm nghẽn hoặc miền lỗi (*failure domain*).
+- Distinguish Erlang processes from OS processes, RabbitMQ nodes, AMQP connections, and AMQP channels.
+- Describe the components involved when a message travels from a publisher through an exchange to a queue and a consumer.
+- Explain why a RabbitMQ cluster does not automatically mean every queue has a standby replica.
+- Use metrics and diagnostic commands to identify bottlenecks or failure domains.
 
-## 1. Phân biệt các đơn vị thường bị nhầm lẫn
+## 1. Distinguishing Commonly Confused Units
 
-Trong RabbitMQ, từ “process”, “node”, “connection” và “queue” nói về những thứ khác nhau:
+In RabbitMQ, the terms “process”, “node”, “connection”, and “queue” refer to different things:
 
-| Khái niệm | Bản chất | Vai trò thực tế |
+| Concept | Nature | Practical Role |
 | --- | --- | --- |
-| **Tiến trình hệ điều hành (OS process)** | Tiến trình do Linux/Windows quản lý, có không gian địa chỉ của riêng nó | Chạy BEAM cùng các ứng dụng RabbitMQ bên trong một node |
-| **Tiến trình Erlang (Erlang process)** | Đơn vị thực thi nhẹ do BEAM lên lịch, có trạng thái và mailbox riêng | Xử lý nhiều hoạt động đồng thời như kết nối, kênh giao thức và các thành phần của queue |
-| **RabbitMQ node** | Một thực thể RabbitMQ đang chạy trên một Erlang runtime, có tên dạng `rabbit@mq1` | Cung cấp dịch vụ broker, lưu trạng thái/tài nguyên và có thể tham gia cluster |
-| **AMQP connection** | Kết nối mạng của client đến broker, thường qua TCP hoặc TLS | Mang một hay nhiều channel của ứng dụng |
-| **AMQP channel** | Kênh logic ghép trên một connection AMQP 0-9-1 | Gửi lệnh khai báo topology, publish, consume, ack và confirm |
-| **Queue** | Tài nguyên logic giữ message chờ giao hoặc được xử lý | Có triển khai nội bộ tùy loại queue; không nên đồng nhất với đúng một Erlang process |
-| **Virtual host (vhost)** | Không gian tên và ranh giới phân quyền logic | Tách exchanges, queues, bindings và quyền truy cập; không phải node hoặc máy ảo riêng |
+| **OS process** | A process managed by Linux/Windows with its own address space | Runs BEAM along with the RabbitMQ applications inside a node |
+| **Erlang process** | A lightweight execution unit scheduled by BEAM with its own state and mailbox | Handles many concurrent activities such as connections, protocol channels, and queue components |
+| **RabbitMQ node** | A running RabbitMQ instance on an Erlang runtime, named like `rabbit@mq1` | Provides broker services, stores state/resources, and can join a cluster |
+| **AMQP connection** | A client network connection to the broker, usually over TCP or TLS | Carries one or more channels of an application |
+| **AMQP channel** | A logical channel multiplexed over an AMQP 0-9-1 connection | Sends topology declaration, publish, consume, ack, and confirm commands |
+| **Queue** | A logical resource holding messages waiting to be delivered or processed | Has an internal implementation depending on queue type; should not be equated with a single Erlang process |
+| **Virtual host (vhost)** | A logical namespace and authorization boundary | Isolates exchanges, queues, bindings, and access permissions; not a separate node or VM |
 
-Một ứng dụng Java có thể mở **một TCP connection và nhiều AMQP channel**. Phía broker có thể dùng nhiều Erlang process để phục vụ chúng, nhưng **không có quy tắc ánh xạ 1:1 cố định** giữa channel, queue và Erlang process trong mọi phiên bản, loại queue hay đường xử lý.
+A Java application may open **one TCP connection and multiple AMQP channels**. On the broker side, multiple Erlang processes may be used to serve them, but **there is no fixed 1:1 mapping rule** between channels, queues, and Erlang processes across all versions, queue types, or execution paths.
 
-## 2. Vì sao RabbitMQ dùng Erlang/OTP và BEAM?
+## 2. Why Does RabbitMQ Use Erlang/OTP and BEAM?
 
-### 2.1. Erlang process hoạt động ra sao?
+### 2.1. How Do Erlang Processes Work?
 
-Mỗi Erlang process có định danh (PID), vùng trạng thái riêng và **mailbox** nhận thông điệp. Tiến trình nhận message, xử lý và cập nhật trạng thái theo vòng lặp. Chúng giao tiếp chủ yếu bằng cách gửi thông điệp; bộ lập lịch của BEAM phân phối nhiều tiến trình Erlang lên các luồng thực thi của runtime.
+Each Erlang process has an identifier (PID), its own isolated state area, and a **mailbox** for receiving messages. A process receives messages, handles them, and updates its state in a loop. They communicate primarily by sending messages; the BEAM scheduler distributes many Erlang processes across the runtime's execution threads.
 
 ```mermaid
 flowchart LR
-    A["Erlang process A"] -->|"Gửi thông điệp"| M["Mailbox của B"]
+    A["Erlang process A"] -->|"Sends message"| M["B's mailbox"]
     M --> B["Erlang process B"]
-    B --> S["Xử lý và cập nhật trạng thái riêng"]
+    B --> S["Processes and updates private state"]
 ```
 
-Các đặc tính đáng chú ý:
+Notable characteristics:
 
-1. **Nhẹ hơn OS process:** BEAM có thể quản lý số lượng rất lớn Erlang process mà không cần tạo một tiến trình hệ điều hành cho từng cái.
-2. **Cách ly trạng thái:** lỗi trong một Erlang process thường có thể được cô lập và xử lý mà không làm toàn bộ runtime dừng ngay lập tức.
-3. **Message passing:** các thành phần nội bộ trao đổi bất đồng bộ thay vì dựa hoàn toàn vào bộ nhớ chia sẻ và khóa giữa mọi tác vụ.
-4. **Lập lịch và thu gom rác:** BEAM phân phối công việc và quản lý bộ nhớ theo mô hình phù hợp với nhiều tác vụ đồng thời; việc có nhiều Erlang process không bảo đảm vô hạn thông lượng.
+1. **Lighter than OS processes:** BEAM can manage a very large number of Erlang processes without creating an OS process for each one.
+2. **State isolation:** a failure in one Erlang process can often be isolated and handled without immediately bringing down the entire runtime.
+3. **Message passing:** internal components exchange messages asynchronously instead of relying entirely on shared memory and locks across all tasks.
+4. **Scheduling and garbage collection:** BEAM distributes work and manages memory using a model well suited to high concurrency; having many Erlang processes does not guarantee unlimited throughput.
 
-**Điểm quan trọng:** message giữa **các Erlang process bên trong broker** không phải là message nghiệp vụ trong **AMQP queue**. Mailbox của một process không thay thế queue lưu trữ bền vững, và việc một Erlang process nhận được thông điệp nội bộ không đồng nghĩa publisher đã nhận confirm.
+**Key point:** messages between **Erlang processes inside the broker** are not business messages inside an **AMQP queue**. A process mailbox does not replace a durable storage queue, and the fact that an Erlang process received an internal message does not mean the publisher received a confirm.
 
-### 2.2. OTP supervision: phát hiện lỗi và khởi động lại
+### 2.2. OTP Supervision: Fault Detection and Restarting
 
-Erlang/OTP cung cấp mô hình *supervisor* để giám sát các process con. Khi một process bị lỗi, thành phần giám sát có thể khởi động lại nó theo chiến lược được cấu hình. Đây là lý do RabbitMQ có khả năng phục hồi trước một số lỗi cục bộ mà không phải khởi động lại toàn bộ hệ thống.
+Erlang/OTP provides a *supervisor* model to monitor child processes. When a process crashes, its supervising component can restart it according to a configured strategy. This is why RabbitMQ can recover from certain localized failures without restarting the entire system.
 
-Tuy nhiên, **restart process không tự động làm message trở nên bền vững**. Khả năng sống sót qua lỗi còn phụ thuộc vào loại queue, việc ghi dữ liệu, publisher confirms, replica và phần cứng. Supervisor cũng không thể bảo vệ hệ thống trước mọi sự cố như mất ổ đĩa hoặc mất đa số thành viên của quorum queue.
+However, **restarting a process does not automatically make messages durable**. Survival across failures also depends on the queue type, disk writes, publisher confirms, replicas, and hardware. Nor can a supervisor protect the system against every failure, such as disk loss or losing a majority of members in a quorum queue.
 
-### 2.3. Erlang process không phải Java thread
+### 2.3. An Erlang Process Is Not a Java Thread
 
-Khi code `@RabbitListener` chạy trong ứng dụng Spring, phương thức listener được gọi trên luồng của **JVM phía consumer**. Các tiến trình Erlang xử lý kết nối, routing và queue chạy trong **BEAM phía broker**. Hai runtime giao tiếp qua giao thức mạng; Spring không trực tiếp tạo hay quản lý Erlang process của RabbitMQ.
+When `@RabbitListener` code runs in a Spring application, the listener method is invoked on a **consumer-side JVM** thread. The Erlang processes handling connections, routing, and queues run inside **BEAM on the broker side**. The two runtimes communicate over a network protocol; Spring does not directly create or manage RabbitMQ's Erlang processes.
 
-## 3. RabbitMQ node chứa gì?
+## 3. What Does a RabbitMQ Node Contain?
 
-Một **RabbitMQ node** là một instance broker chạy trong Erlang runtime, thường được nhận diện bằng tên như `rabbit@mq1`. Node có thể nằm trên máy vật lý, máy ảo hoặc container. Nó mở các cổng/protocol listener, xử lý client, quản lý tài nguyên RabbitMQ, dữ liệu và trao đổi thông tin với các node trong cluster nếu đã cấu hình.
+A **RabbitMQ node** is a broker instance running inside an Erlang runtime, typically identified by a name such as `rabbit@mq1`. A node can reside on a physical machine, virtual machine, or container. It opens ports/protocol listeners, handles clients, manages RabbitMQ resources and data, and exchanges information with other nodes in a cluster when configured.
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng Java / Spring AMQP"] -->|"AMQP 0-9-1 qua TCP/TLS"| LIS
+    APP["Java / Spring AMQP Application"] -->|"AMQP 0-9-1 over TCP/TLS"| LIS
     subgraph NODE["RabbitMQ node: rabbit@mq1 / BEAM"]
-        LIS["Protocol listeners và connection handlers"]
-        CH["Channels / lệnh AMQP"]
-        TOPO["Exchange, binding, vhost, phân quyền"]
+        LIS["Protocol listeners and connection handlers"]
+        CH["Channels / AMQP commands"]
+        TOPO["Exchanges, bindings, vhosts, permissions"]
         Q["Queue engines / delivery"]
-        STORE["Lưu trữ dữ liệu và trạng thái"]
-        OBS["Điều hành, metrics, diagnostics"]
+        STORE["Data and state storage"]
+        OBS["Administration, metrics, diagnostics"]
         LIS --> CH
         CH --> TOPO
         TOPO --> Q
@@ -78,37 +78,37 @@ flowchart TB
         OBS -.-> CH
         OBS -.-> Q
     end
-    NODE <-->|"Phối hợp metadata và queue replication khi có"| OTHER["Node RabbitMQ khác"]
+    NODE <-->|"Coordinates metadata and queue replication when present"| OTHER["Other RabbitMQ node"]
 ```
 
-Sơ đồ trên biểu diễn **vai trò logic**, không khẳng định mỗi ô tương ứng với một process Erlang, một hệ điều hành process hay một thread cụ thể.
+The diagram above illustrates **logical roles**, and does not assert that each box corresponds to a specific Erlang process, OS process, or thread.
 
-| Nhóm thành phần | Nhiệm vụ chính | Điều cần nhớ |
+| Component Group | Primary Responsibility | Key Takeaway |
 | --- | --- | --- |
-| **Listener và protocol handler** | Nhận kết nối, bắt tay protocol, xác thực, xử lý khung lệnh AMQP | AMQP 0-9-1 hoạt động trên connection và channel; TLS bảo vệ đường truyền khi bật |
-| **Channel handling** | Điều phối `basic.publish`, `basic.consume`, `basic.ack`, khai báo exchange/queue/binding | Nhiều channel dùng chung một connection, nhưng channel có trạng thái giao thức riêng |
-| **Exchange và binding** | Dựa trên loại exchange, routing key và điều kiện binding để chọn queue đích | Exchange thực hiện định tuyến logic; exchange **không phải** kho lưu message chờ consumer |
-| **Queue engine** | Nhận message đã route, lưu/đệm, giao cho consumer, theo dõi message chưa ack | Cách lưu trữ và replication khác nhau giữa classic queue và quorum queue |
-| **Metadata và phân quyền** | Quản lý vhost, người dùng, quyền, khai báo tài nguyên, chính sách | Các node trong cluster chia sẻ cấu hình/topology liên quan; dữ liệu message tuân theo loại queue |
-| **Persistence và replication** | Duy trì dữ liệu cần thiết qua restart hoặc lỗi node theo cấu hình | `durable`, persistent message và quorum replication giải quyết các phần khác nhau của độ bền |
-| **Management và diagnostics** | Xuất trạng thái node, connection, channel, queue và metrics | Management UI/plugin là công cụ quan sát, không phải thành phần bắt buộc để routing hoạt động |
+| **Listeners and protocol handlers** | Accepts connections, performs protocol handshake, authenticates, processes AMQP command frames | AMQP 0-9-1 operates over connections and channels; TLS secures transport when enabled |
+| **Channel handling** | Coordinates `basic.publish`, `basic.consume`, `basic.ack`, and exchange/queue/binding declarations | Multiple channels share a connection, but each channel has its own protocol state |
+| **Exchanges and bindings** | Selects target queues based on exchange type, routing key, and binding conditions | Exchanges perform logical routing; an exchange is **not** a storage buffer waiting for consumers |
+| **Queue engine** | Receives routed messages, stores/buffers them, delivers to consumers, tracks unacknowledged messages | Storage and replication mechanisms differ between classic queues and quorum queues |
+| **Metadata and authorization** | Manages vhosts, users, permissions, resource declarations, and policies | Nodes in a cluster share relevant configuration/topology; message data depends on the queue type |
+| **Persistence and replication** | Preserves necessary data across restarts or node failures according to configuration | `durable`, persistent messages, and quorum replication address different aspects of durability |
+| **Management and diagnostics** | Exposes node, connection, channel, queue status, and metrics | The Management UI/plugin is an observability tool, not a required component for routing to work |
 
-### Node khác với cluster
+### A Node Is Not a Cluster
 
-Một node có thể hoạt động độc lập. **Cluster** là nhóm node RabbitMQ phối hợp để cung cấp một broker logic và chia sẻ thông tin tài nguyên. Trong cluster, client thường vẫn **kết nối đến một node cụ thể** thông qua địa chỉ mạng hoặc load balancer.
+A node can operate standalone. A **cluster** is a group of RabbitMQ nodes coordinating to provide a single logical broker and share resource metadata. In a cluster, clients typically still **connect to a specific node** through a network address or load balancer.
 
-Điểm dễ hiểu sai: **thêm node vào cluster không tự động nhân bản mọi message lên mọi node**. Classic queue thông thường có một bản dữ liệu trên một node; quorum queue duy trì các thành viên sao chép bằng cơ chế đồng thuận. Khả năng chịu lỗi của message cần xem **loại queue và vị trí các thành viên**, không chỉ số node của cluster.
+Common misconception: **adding nodes to a cluster does not automatically replicate all messages to every node**. A standard classic queue holds its data on a single node; a quorum queue maintains replicated members using a consensus mechanism. Message fault tolerance requires examining **the queue type and member placement**, not just the number of nodes in the cluster.
 
-Khi triển khai cluster, cần phân biệt thông tin xác thực AMQP của ứng dụng với cơ chế xác thực giữa các Erlang node (chẳng hạn Erlang cookie); đó là hai lớp có mục đích khác nhau. Các kết nối nội bộ cũng cần được bảo vệ và cấu hình mạng phù hợp.
+When deploying a cluster, distinguish between application AMQP credentials and inter-node Erlang authentication mechanisms (such as the Erlang cookie); they are two layers with different purposes. Internal connections also need proper protection and network configuration.
 
-## 4. Message đi qua các thành phần như thế nào?
+## 4. How Does a Message Flow Through Components?
 
-Giả sử hệ thống đặt hàng phát sự kiện `orders.created`; dịch vụ thanh toán nhận sự kiện từ queue `billing.order-created`. Topology có thể là:
+Suppose an order system emits an `orders.created` event, and a billing service receives events from the `billing.order-created` queue. The topology might be:
 
-- Exchange `events` loại `topic`.
-- Binding từ `events` đến `billing.order-created` với binding key `orders.created`.
-- Publisher gửi message bằng routing key `orders.created`.
-- Consumer của dịch vụ thanh toán nhận và xử lý message từ queue.
+- A `topic` exchange named `events`.
+- A binding from `events` to `billing.order-created` with binding key `orders.created`.
+- A publisher sending messages with routing key `orders.created`.
+- A billing service consumer receiving and processing messages from the queue.
 
 ```mermaid
 flowchart LR
@@ -119,68 +119,68 @@ flowchart LR
     CC --> C["Consumer: Billing Service"]
 ```
 
-**Các bước xử lý ở mức khái niệm:**
+**Conceptual processing steps:**
 
-1. Publisher kết nối đến một RabbitMQ node, xác thực và chọn vhost; client mở AMQP channel.
-2. Publisher gửi `basic.publish` kèm exchange, routing key, properties và payload. Broker nhận dữ liệu qua listener/protocol handler.
-3. Broker tra cứu exchange và bindings thuộc **vhost đó**, sau đó tính toán queue đích. Một message có thể được route tới nhiều queue nếu có nhiều binding khớp.
-4. Queue engine tiếp nhận message đã route; cơ chế lưu bền vững và/hoặc sao chép phụ thuộc loại queue cùng thuộc tính message.
-5. Nếu publisher bật **publisher confirms**, broker xác nhận việc publish theo ngữ nghĩa confirm của queue/đường xử lý liên quan. Confirm **không nói rằng consumer đã xử lý xong**.
-6. Broker phân phối message cho consumer đã đăng ký qua consumer channel, tuân theo khả năng nhận và giới hạn prefetch.
-7. Khi consumer xử lý thành công và dùng manual acknowledgement, nó gửi `basic.ack`; broker ghi nhận delivery tương ứng đã được xác nhận. Với Spring AMQP ở chế độ ack tự động của container (`AcknowledgeMode.AUTO`), container thường ack sau khi listener hoàn thành bình thường.
-8. Nếu consumer lỗi hoặc kết nối mất trước khi ack, message có thể được giao lại theo ngữ nghĩa queue và cách cấu hình requeue/retry. Vì vậy consumer cần **idempotency** để chịu được message trùng lặp.
+1. The publisher connects to a RabbitMQ node, authenticates, and selects a vhost; the client opens an AMQP channel.
+2. The publisher sends `basic.publish` with the exchange, routing key, properties, and payload. The broker receives the data via its listener/protocol handler.
+3. The broker looks up the exchange and bindings belonging to **that vhost**, then computes the target queues. A single message can be routed to multiple queues if multiple bindings match.
+4. The queue engine accepts the routed message; durable persistence and/or replication depends on the queue type and message properties.
+5. If the publisher has enabled **publisher confirms**, the broker confirms the publish according to the confirm semantics of the involved queue/processing path. A confirm **does not indicate that a consumer has finished processing**.
+6. The broker distributes messages to registered consumers over the consumer channel, subject to consumer readiness and prefetch limits.
+7. When a consumer processes successfully and uses manual acknowledgement, it sends `basic.ack`; the broker marks the corresponding delivery as acknowledged. With Spring AMQP in container automatic acknowledgement mode (`AcknowledgeMode.AUTO`), the container typically acks after the listener finishes normally.
+8. If the consumer fails or loses its connection before acking, the message may be redelivered according to queue semantics and requeue/retry configuration. Consumers therefore need **idempotency** to tolerate duplicate messages.
 
-Có **hai loại xác nhận độc lập**:
+There are **two independent types of confirmation**:
 
-| Tín hiệu | Ai gửi? | Xác nhận điều gì? | Không bảo đảm điều gì? |
+| Signal | Who Sends It? | What Does It Confirm? | What Does It Not Guarantee? |
 | --- | --- | --- | --- |
-| **Publisher confirm** | Broker → publisher channel | Broker đã xử lý publish tới mức cam kết theo ngữ nghĩa confirm | Consumer đã thực hiện nghiệp vụ hoặc message đã được xử lý đúng một lần |
-| **Consumer acknowledgement (`basic.ack`)** | Consumer → broker channel | Consumer báo delivery đã được xử lý và broker có thể đánh dấu hoàn tất | Mọi hệ thống bên ngoài (DB/API) đã commit thành công nếu ứng dụng ack quá sớm |
+| **Publisher confirm** | Broker → publisher channel | The broker has handled the publish up to its commitment point per confirm semantics | That the consumer executed business logic or that the message was processed exactly once |
+| **Consumer acknowledgement (`basic.ack`)** | Consumer → broker channel | The consumer reports the delivery was processed and the broker may mark it complete | That all external systems (DB/API) committed successfully if the app acked too early |
 
-Nếu không có binding phù hợp, message có thể **không được route đến queue nào**. Cờ `mandatory` cùng cơ chế `basic.return` hỗ trợ phát hiện tình huống không route được; publisher confirm một mình **không** phải tín hiệu chứng minh có consumer hoặc queue đích đã nhận message. Exchange mặc định có tên rỗng (`""`) là một trường hợp đặc biệt: nó định tuyến tới queue bằng routing key trùng tên queue, nhưng publisher vẫn đi qua exchange logic.
+If no binding matches, a message may **not be routed to any queue**. The `mandatory` flag together with `basic.return` helps detect unroutable cases; a publisher confirm alone is **not** proof that a consumer or target queue received the message. The default exchange with an empty name (`""`) is a special case: it routes to a queue using a routing key matching the queue name, yet the publisher still goes through logical exchange routing.
 
-## 5. Queue engine, lưu trữ và miền lỗi
+## 5. Queue Engine, Storage, and Failure Domains
 
-Để hiểu nội bộ node, cần hỏi: **message nằm ở đâu, ai phụ trách delivery và hệ thống làm gì khi node đó hỏng?**
+To understand node internals, ask: **where do messages live, who is responsible for delivery, and what does the system do if that node fails?**
 
-| Khía cạnh | Classic queue | Quorum queue |
+| Aspect | Classic Queue | Quorum Queue |
 | --- | --- | --- |
-| Mô hình lưu message | Dữ liệu của queue thông thường thuộc về một node | Một nhóm thành viên queue trên nhiều node theo cấu hình replication |
-| Cơ chế phối hợp | Không có consensus replication cho từng classic queue mặc định | Dùng thuật toán đồng thuận Raft với leader và followers |
-| Khi node chứa queue hỏng | Queue có thể không sẵn sàng dù các node khác trong cluster vẫn chạy | Có thể tiếp tục phục vụ khi vẫn đủ đa số thành viên và bầu được leader |
-| Đổi lấy khả năng chịu lỗi | Ít chi phí replication hơn, nhưng node lưu dữ liệu là điểm lỗi cần xét | Tốn thêm tài nguyên mạng, CPU và đĩa để sao chép, xác nhận theo quorum |
-| Ứng dụng phù hợp | Hàng đợi có yêu cầu và trade-off phù hợp với một bản lưu | Work queue cần chịu lỗi node và nhất quán qua replication |
+| Message storage model | Queue data normally belongs to a single node | A group of queue members across multiple nodes per replication config |
+| Coordination mechanism | No per-queue consensus replication by default | Uses the Raft consensus algorithm with a leader and followers |
+| When the node hosting the queue fails | The queue may become unavailable even though other cluster nodes remain running | Can continue serving as long as a majority of members remain and a leader can be elected |
+| Fault-tolerance trade-off | Lower replication overhead, but the data-holding node is a failure point to consider | Consumes additional network, CPU, and disk resources for replication and quorum confirmation |
+| Suitable use cases | Queues whose requirements and trade-offs fit a single copy | Work queues needing node fault tolerance and consistency via replication |
 
-Ví dụ, quorum queue có **3 thành viên** trên ba node cần ít nhất **2 thành viên** có thể phối hợp để đạt đa số. Nếu chỉ còn một thành viên khả dụng, queue không thể tiếp tục nhận ghi như khi có quorum, ngay cả khi node còn sống vẫn có BEAM và các Erlang process hoạt động. Đây là **giới hạn của đồng thuận**, không phải lỗi scheduler.
+For example, a quorum queue with **3 members** across three nodes needs at least **2 members** able to coordinate to achieve a majority. If only one member remains available, the queue cannot continue accepting writes as when quorum is intact, even though the surviving node still has BEAM and running Erlang processes. This is a **consensus constraint**, not a scheduler bug.
 
-Phân biệt ba yếu tố khi bàn về độ bền:
+Distinguish three factors when discussing durability:
 
-1. **Durable queue:** định nghĩa queue có thể tồn tại qua broker restart; với classic queue, chỉ khai báo durable thôi chưa đủ để bảo đảm mọi message trong đó bền vững.
-2. **Persistent message:** thuộc tính của message giúp broker xử lý theo đường lưu bền vững phù hợp; vẫn cần xét thời điểm broker xác nhận và rủi ro đĩa/phần cứng.
-3. **Replicated quorum queue:** phân phối dữ liệu giữa các thành viên để tăng khả năng chịu lỗi node; không thay thế backup, xử lý idempotent hay thiết kế phục hồi thảm họa.
+1. **Durable queue:** the queue definition can survive a broker restart; for a classic queue, declaring it durable alone is not enough to guarantee every message inside it is durable.
+2. **Persistent message:** a message property instructing the broker to handle it through the appropriate durable storage path; you must still consider when the broker confirms and disk/hardware risks.
+3. **Replicated quorum queue:** distributes data across members to improve node fault tolerance; it does not replace backups, idempotent processing, or disaster recovery design.
 
-Metadata topology (exchange, queue, binding, policy, vhost...) và **dữ liệu message** không phải cùng một loại trạng thái. Cluster có thể vẫn hiển thị cấu hình queue dù queue đang không thể phục vụ vì thiếu quorum hoặc node giữ dữ liệu không khả dụng.
+Topology metadata (exchanges, queues, bindings, policies, vhosts, etc.) and **message data** are not the same kind of state. A cluster can still display a queue's configuration even while the queue cannot serve traffic due to lack of quorum or its data node being unavailable.
 
-## 6. Mô hình tiến trình ảnh hưởng thế nào đến hiệu năng?
+## 6. How Does the Process Model Affect Performance?
 
-Ưu điểm BEAM là nhiều kết nối và tác vụ có thể được phục vụ đồng thời. Tuy nhiên, mỗi connection, channel, queue và delivery vẫn tiêu thụ tài nguyên. Không thể suy ra “nhiều Erlang process” tương đương “nhiều throughput vô hạn”.
+BEAM's advantage is that many connections and tasks can be served concurrently. However, every connection, channel, queue, and delivery still consumes resources. You cannot infer that “many Erlang processes” equals “infinite throughput”.
 
-| Hiện tượng | Giải thích từ góc nhìn kiến trúc | Hành động kiểm tra |
+| Symptom | Architectural Explanation | Diagnostic Action |
 | --- | --- | --- |
-| Quá nhiều connection ngắn hạn | Lặp lại bắt tay mạng, xác thực và quản lý trạng thái broker | Tái sử dụng connection phù hợp; dùng channel/pool theo khuyến nghị của client library |
-| Một queue quá nóng | Năng lực queue engine, leader, mạng hoặc thiết bị lưu trữ có thể trở thành điểm nghẽn | Quan sát publish/deliver rate, queue leader, CPU, disk I/O; cân nhắc phân vùng workload |
-| `messages_ready` tăng | Message vào nhanh hơn khả năng consumer nhận/xử lý | Kiểm tra số consumer, tốc độ xử lý, prefetch và lỗi downstream |
-| `messages_unacknowledged` tăng | Message đã được giao nhưng đang chờ consumer ack | Kiểm tra listener bị treo, xử lý lâu, prefetch quá cao hoặc ack sai thời điểm |
-| Broker báo memory/disk alarm | RabbitMQ có thể áp dụng flow control hoặc chặn publisher connection để bảo vệ node | Kiểm tra mức RAM/đĩa, tốc độ vào-ra, chính sách giới hạn và kích thước backlog |
-| Quorum queue không sẵn sàng | Thiếu đa số thành viên, leader chưa thể được bầu hoặc kết nối giữa node gặp sự cố | Kiểm tra `cluster_status`, sức khỏe các node và thành viên queue |
+| Too many short-lived connections | Repeated network handshakes, authentication, and broker state management | Reuse connections appropriately; use channels/pools as recommended by your client library |
+| One hot queue | Queue engine capacity, leader, network, or storage device can become a bottleneck | Observe publish/deliver rates, queue leader, CPU, disk I/O; consider partitioning the workload |
+| `messages_ready` increasing | Messages arrive faster than consumers can receive/process them | Check consumer count, processing speed, prefetch, and downstream errors |
+| `messages_unacknowledged` increasing | Messages were delivered and are awaiting consumer ack | Check for hung listeners, slow processing, overly high prefetch, or ack timing bugs |
+| Broker reports memory/disk alarm | RabbitMQ may apply flow control or block publisher connections to protect the node | Check RAM/disk levels, ingress/egress rates, limit policies, and backlog size |
+| Quorum queue unavailable | Missing majority of members, leader cannot be elected, or inter-node connectivity issue | Check `cluster_status`, node health, and queue members |
 
-**Prefetch** giới hạn lượng delivery chưa ack được gửi cho consumer, giúp tránh dồn quá nhiều việc về phía ứng dụng. Prefetch không làm message “biến mất” khỏi queue; message đã phát nhưng chưa ack thuộc nhóm *unacknowledged*. Giới hạn độ dài queue, TTL, dead-letter exchange, retry có kiểm soát và publisher flow control là những cơ chế khác nhau, cần kết hợp theo yêu cầu vận hành.
+**Prefetch** limits the number of unacknowledged deliveries sent to a consumer, helping prevent overloading the application with work. Prefetch does not make messages “disappear” from the queue; delivered but unacknowledged messages remain in the *unacknowledged* state. Queue length limits, TTL, dead-letter exchanges, controlled retries, and publisher flow control are distinct mechanisms that should be combined according to operational requirements.
 
-Một nguyên tắc hữu ích: tránh coi `nack(requeue=true)` liên tục là cơ chế retry hoàn chỉnh. Message độc hại có thể bị giao lại ngay, gây vòng lặp nóng. Dùng retry có giới hạn và dead-letter theo chính sách ứng dụng; với quorum queue, xem xét các cơ chế giới hạn lần giao phù hợp cấu hình.
+A useful rule of thumb: avoid treating continuous `nack(requeue=true)` as a complete retry mechanism. A poison message can be redelivered immediately, causing a tight hot loop. Use bounded retries and dead-lettering according to application policy; with quorum queues, consider appropriate delivery-limit configurations.
 
-## 7. Ví dụ tối thiểu với Spring AMQP
+## 7. Minimal Example with Spring AMQP
 
-Ví dụ sau giúp nối topology của broker với code ứng dụng; các annotation, method Java chạy **ngoài BEAM**, tại JVM của service.
+The following example connects broker topology to application code; Java annotations and methods execute **outside BEAM**, in the service's JVM.
 
 ```java
 @Configuration
@@ -204,7 +204,7 @@ class MessagingTopology {
 }
 ```
 
-Publisher gửi JSON dưới dạng `String` để ví dụ không phụ thuộc cấu hình message converter cho đối tượng Java:
+The publisher sends JSON as a `String` so the example does not depend on configuring a message converter for Java objects:
 
 ```java
 @Service
@@ -221,66 +221,66 @@ class OrderEventPublisher {
 }
 ```
 
-Consumer nhận message từ queue:
+The consumer receives messages from the queue:
 
 ```java
 @Component
 class BillingEventListener {
     @RabbitListener(queues = "billing.order-created")
     public void handle(String eventJson) {
-        // Kiểm tra event ID đã xử lý để tránh ghi nhận giao dịch trùng.
-        // Chỉ trả về thành công sau khi công việc cần thiết đã commit.
+        // Check whether the event ID was already processed to avoid duplicate transactions.
+        // Return success only after the required work has committed.
         processIdempotently(eventJson);
     }
 
     private void processIdempotently(String eventJson) {
-        // Triển khai nghiệp vụ và xử lý lỗi theo yêu cầu ứng dụng.
+        // Implement business logic and error handling per application requirements.
     }
 }
 ```
 
-Để chạy ví dụ, ứng dụng cần dependency Spring AMQP, thông tin kết nối RabbitMQ hợp lệ và các import tương ứng. Spring có thể khai báo topology qua các bean khi được cấu hình phù hợp. **Đây là classic durable queue theo mặc định của cách khai báo trên**, không phải quorum queue. Nếu cần quorum queue, phải khai báo loại queue tương ứng bằng cấu hình/arguments thích hợp và thiết kế số thành viên theo cluster.
+To run this example, the application needs the Spring AMQP dependency, valid RabbitMQ connection details, and the corresponding imports. Spring can declare topology via beans when configured appropriately. **By default, the declaration above creates a classic durable queue**, not a quorum queue. If a quorum queue is required, you must declare the queue type using the appropriate configuration/arguments and size its members for your cluster.
 
-`convertAndSend` hoàn thành không tự chứng minh dữ liệu đã được xử lý bởi consumer. Trong hệ thống yêu cầu độ tin cậy cao, publisher cần cấu hình và theo dõi **publisher confirms**, xử lý unroutable message; consumer cần ack phù hợp, idempotency và kế hoạch retry/dead-letter. Spring listener ở chế độ `AUTO` của container thường ack sau khi phương thức trả về không lỗi; nếu có ngoại lệ, việc reject/requeue phụ thuộc cấu hình container và xử lý lỗi.
+Completion of `convertAndSend` does not by itself prove the data was processed by a consumer. In high-reliability systems, the publisher should configure and track **publisher confirms** and handle unroutable messages; the consumer needs proper acknowledgement, idempotency, and a retry/dead-letter plan. A Spring listener in container `AUTO` mode typically acks after the method returns without error; if an exception is thrown, rejection/requeue behavior depends on container and error-handling configuration.
 
-## 8. Quan sát node và chẩn đoán sự cố
+## 8. Observing Nodes and Troubleshooting
 
-Các lệnh dưới đây chạy tại môi trường có RabbitMQ CLI và quyền phù hợp; tên node, vhost và quyền truy cập phải tương ứng với triển khai thực tế:
+The commands below run in an environment with the RabbitMQ CLI and appropriate permissions; node names, vhosts, and credentials must match your actual deployment:
 
 ```bash
-# Trạng thái của node đang kiểm tra
+# Status of the node being inspected
 rabbitmq-diagnostics status
 
-# Các node của cluster và trạng thái liên quan
+# Cluster nodes and related status
 rabbitmqctl cluster_status
 
-# Các connection cùng số channel đang mở
+# Connections and the number of open channels on each
 rabbitmqctl list_connections name state channels
 
-# Backlog và consumer của từng queue trong vhost mặc định
+# Backlog and consumers per queue in the default vhost
 rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ```
 
-Ví dụ: `messages_ready = 5000`, `messages_unacknowledged = 0`, `consumers = 0` gợi ý queue đang tích backlog vì **không có consumer đăng ký**. Nếu `consumers > 0` và `messages_unacknowledged` cao, điều tra listener, thời gian xử lý, kết nối, prefetch và ACK. Nếu cluster còn node nhưng quorum queue mất khả năng ghi, cần kiểm tra **quorum của chính queue đó**, không dừng ở việc thấy ít nhất một broker process còn chạy.
+For example, `messages_ready = 5000`, `messages_unacknowledged = 0`, `consumers = 0` suggests the queue is accumulating a backlog because **no consumers are registered**. If `consumers > 0` and `messages_unacknowledged` is high, investigate listeners, processing times, connections, prefetch, and ACKs. If cluster nodes are up but a quorum queue loses write availability, check **the quorum of that specific queue** rather than stopping at seeing at least one broker process still running.
 
-Khi dùng giao diện Management (nếu plugin được bật), nên đặt cạnh nhau các chỉ số connection/channel, publish rate, deliver/ack rate, queue depth, unacked deliveries, tài nguyên node và tình trạng replica/leader. Đừng suy từ một số liệu đơn lẻ rằng nguyên nhân nằm ở Erlang process hay logic nghiệp vụ.
+When using the Management UI (if the plugin is enabled), view connection/channel counts, publish rate, deliver/ack rate, queue depth, unacked deliveries, node resources, and replica/leader status side by side. Do not infer from a single metric alone that the cause lies in Erlang processes or business logic.
 
-## 9. Tình huống luyện tư duy kiến trúc
+## 9. Architecture Reasoning Scenarios
 
-**Tình huống A — Node vẫn chạy nhưng consumer không nhận:** Publisher publish thành công tới `events`, tuy nhiên `billing.order-created` không tăng. Cần kiểm tra exchange cùng vhost, routing key, binding và trạng thái unroutable. Nếu publisher confirm đã thành công, điều đó **chưa loại trừ lỗi định tuyến**.
+**Scenario A — Node is running, but the consumer receives nothing:** The publisher successfully publishes to `events`, yet `billing.order-created` does not grow. Check the exchange and vhost, routing key, binding, and unroutable status. Even if publisher confirm succeeded, that **does not rule out a routing error**.
 
-**Tình huống B — Cluster ba node, một node hỏng:** Queue nằm trên node hỏng. Nếu đó là classic queue với một bản dữ liệu, các node còn lại không tự cung cấp bản sao của message. Nếu đó là quorum queue ba thành viên đặt trên ba node và còn đa số khỏe mạnh, queue có thể tiếp tục sau khi leader được bầu/ổn định.
+**Scenario B — Three-node cluster, one node fails:** A queue lives on the failed node. If it is a classic queue with a single data copy, the remaining nodes do not automatically provide copies of its messages. If it is a three-member quorum queue placed across the three nodes and a healthy majority remains, the queue can continue after the leader is elected/stabilized.
 
-**Tình huống C — Consumer ghi DB rồi mất kết nối trước khi ack:** Broker có thể phát lại cùng message. Giải pháp không phải “tăng số Erlang process”; consumer phải kiểm soát tính idempotent, thứ tự commit và acknowledgement.
+**Scenario C — Consumer writes to the DB and loses connection before acking:** The broker may redeliver the same message. The solution is not “increase the number of Erlang processes”; the consumer must control idempotency, commit ordering, and acknowledgement.
 
-**Tình huống D — Nhiều ứng dụng mở hàng nghìn connection:** RabbitMQ tiêu tốn tài nguyên để quản lý connection/protocol state. Cần xem lại chiến lược dùng connection/channel của client và giới hạn tài nguyên trước khi tăng số node.
+**Scenario D — Many applications open thousands of connections:** RabbitMQ spends resources managing connection and protocol state. Review client connection/channel usage strategies and resource limits before adding more nodes.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao Erlang process bên trong BEAM khác với OS process chạy RabbitMQ node? Một AMQP channel có phải một process Erlang không?
-2. Khi broker restart một process xử lý nội bộ, liệu message có chắc chắn còn hay không? Những cấu hình nào quyết định độ bền?
-3. Publisher confirm và `basic.ack` của consumer phản hồi cho **hai phía** nào và bảo đảm điều gì?
-4. Vì sao cluster có ba RabbitMQ node vẫn có thể mất khả năng phục vụ một queue sau khi một node hỏng?
-5. Nếu `messages_ready` và `messages_unacknowledged` cùng tăng, bạn sẽ quan sát thành phần nào trước?
+1. Why are Erlang processes inside BEAM different from the OS process running a RabbitMQ node? Is one AMQP channel always one Erlang process?
+2. When the broker restarts an internal worker process, are messages guaranteed to survive? Which configurations determine durability?
+3. To **which two parties** do publisher confirm and consumer `basic.ack` report back, and what does each guarantee?
+4. Why can a three-node RabbitMQ cluster still lose availability for a queue after a single node fails?
+5. If both `messages_ready` and `messages_unacknowledged` are rising, which components would you inspect first?
 
-**Ghi nhớ:** Erlang/OTP cung cấp cơ chế thực thi đồng thời và giám sát lỗi bên trong RabbitMQ; **node** là đơn vị broker chạy trên BEAM; **connection/channel** là giao diện giao thức với ứng dụng; **exchange/binding** quyết định routing; còn **queue engine, lưu trữ và replication** quyết định cách message được giữ, giao và phục hồi. Hiểu đúng ranh giới này giúp chọn topology, acknowledgement, quorum queue và chiến lược vận hành phù hợp cho hệ thống nhắn tin bất đồng bộ.
+**Takeaway:** Erlang/OTP provides concurrent execution and fault supervision inside RabbitMQ; a **node** is the broker unit running on BEAM; **connections/channels** are the protocol interface with applications; **exchanges/bindings** determine routing; and the **queue engine, storage, and replication** govern how messages are retained, delivered, and recovered. Understanding these boundaries clearly helps you choose the right topology, acknowledgements, quorum queues, and operational strategy for asynchronous messaging systems.

@@ -1,43 +1,43 @@
-# Nhận RSocketRequester trong handler để gọi ngược phía kết nối
+# Receiving RSocketRequester in Handlers to Call Back Connected Peers
 
-RSocket là giao thức hai chiều: sau khi kết nối được thiết lập, cả hai phía đều có thể khởi tạo request. Vì vậy, server không chỉ trả lời request do client gửi đến; server cũng có thể chủ động gọi một route trên client đang kết nối. Trong Spring, các handler `@ConnectMapping` và `@MessageMapping` có thể nhận một tham số `RSocketRequester` đại diện cho chính connection đã mang thông điệp đến handler.
+RSocket is a bidirectional protocol: once a connection is established, either side can initiate requests. Therefore, the server does not merely reply to requests sent by the client; the server can also proactively call a route on a connected client. In Spring, `@ConnectMapping` and `@MessageMapping` handlers can receive an `RSocketRequester` parameter representing the exact connection that delivered the message to the handler.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, khả năng gọi ngược này hữu ích cho ứng dụng realtime như server yêu cầu client làm mới dữ liệu, gửi lệnh đến thiết bị, đăng ký một luồng sự kiện hoặc hỏi trạng thái client. Bài học trình bày cách nhận requester theo connection, gửi request ngược, đăng ký responder ở client và quản lý vòng đời để không gửi nhầm connection hoặc giữ tài nguyên sau khi peer ngắt kết nối.
+In the `INTEGRATION_REALTIME_RSOCKET` module, this callback capability is useful for real-time applications such as the server asking the client to refresh data, sending commands to a device, subscribing to an event stream, or querying client state. This lesson explains how to receive the per-connection requester, send reverse requests, register responders on the client, and manage lifecycles so requests are not sent to the wrong connection or resources retained after a peer disconnects.
 
-## 1. RSocketRequester trong handler là gì?
+## 1. What Is RSocketRequester Inside a Handler?
 
-`RSocketRequester` là API fluent của Spring để gửi request RSocket bằng đối tượng Java và metadata thay vì thao tác trực tiếp với `Payload` và `ByteBuffer`. Nó hoạt động đối xứng: client dùng requester để gọi server, và server có thể dùng requester được cung cấp trong handler để gọi ngược client.
+`RSocketRequester` is Spring's fluent API for sending RSocket requests using Java objects and metadata instead of manipulating `Payload` and `ByteBuffer` directly. It operates symmetrically: the client uses a requester to call the server, and the server can use the requester provided in a handler to call back the client.
 
-Khi Spring inject `RSocketRequester` vào một phương thức handler, requester đó được gắn với connection đã mang request hoặc connection event đến handler. Nó không phải một requester toàn cục, không phải `RSocketRequester.Builder`, và không đại diện cho một địa chỉ server tùy ý.
+When Spring injects `RSocketRequester` into a handler method, that requester is bound to the connection that delivered the current request or connection event to the handler. It is not a global requester, not an `RSocketRequester.Builder`, and does not represent an arbitrary server address.
 
 ```mermaid
 flowchart LR
-    C[Client] <-->|Một RSocket connection| S[Server]
+    C[Client] <-->|Single RSocket connection| S[Server]
     C -->|REQUEST: client -> server| H1[@MessageMapping / @ConnectMapping]
-    H1 -->|RSocketRequester gắn với connection| R[Server-side requester]
+    H1 -->|RSocketRequester bound to connection| R[Server-side requester]
     R -->|REQUEST: server -> client| C
-    C -->|Client responder xử lý route| CH[Client @MessageMapping]
+    C -->|Client responder handles route| CH[Client @MessageMapping]
 ```
 
-Điểm quan trọng là server dùng requester của đúng connection để gọi lại peer tương ứng. Nếu có nhiều client cùng kết nối, mỗi connection có requester riêng và có thể có trạng thái, quyền truy cập, subscription khác nhau.
+The key point is that the server uses the requester of the specific connection to call back the corresponding peer. If many clients connect simultaneously, each connection has its own requester and can have different state, permissions, and subscriptions.
 
-## 2. Vì sao server cần gọi ngược client?
+## 2. Why Does the Server Need to Call Back Clients?
 
-Một số tình huống thực tế:
+Several practical scenarios:
 
-- Server yêu cầu ứng dụng client tải lại cấu hình hoặc refresh cache.
-- Server gửi lệnh điều khiển đến một thiết bị và nhận acknowledgement.
-- Server hỏi client về trạng thái giao diện, phiên làm việc hoặc tài nguyên cục bộ.
-- Server đăng ký một request-stream từ client để nhận telemetry hoặc sự kiện.
-- Hai phía phối hợp một quy trình realtime, trong đó client và server đều có thể khởi tạo request.
+- The server asks a client application to reload configuration or refresh its cache.
+- The server sends a control command to a device and receives an acknowledgement.
+- The server queries the client about UI state, session state, or local resources.
+- The server subscribes to a request-stream from the client to receive telemetry or events.
+- Both sides coordinate a real-time workflow in which either client or server can initiate requests.
 
-Nếu chỉ dùng response của request ban đầu, server bị giới hạn vào thời điểm client gọi trước. Khi server cần gửi lệnh bất kỳ lúc nào trong vòng đời connection, server-side requester là cách tự nhiên hơn.
+If limited strictly to responding to initial client requests, the server is constrained to moments when the client calls first. Whenever the server needs to push commands at any point in the connection lifecycle, a server-side requester is the natural approach.
 
-## 3. Nhận requester trong @ConnectMapping
+## 3. Receiving Requester in @ConnectMapping
 
-`@ConnectMapping` xử lý frame `SETUP` ban đầu và các thông báo `METADATA_PUSH` cấp connection. Spring hỗ trợ tham số `RSocketRequester` trong handler này. Đây là nơi phù hợp để xác thực thông tin setup, tạo session context và đăng ký requester theo connection.
+`@ConnectMapping` handles the initial `SETUP` frame and connection-level `METADATA_PUSH` notifications. Spring supports an `RSocketRequester` parameter in this handler. This is the appropriate place to validate setup information, create session context, and register the requester per connection.
 
-Ví dụ:
+Example:
 
 ```java
 import reactor.core.Disposable;
@@ -72,11 +72,11 @@ class ClientConnectionController {
 }
 ```
 
-Client gửi route `client.connect` trong metadata của `SETUP` và data chứa `ClientHello`. Handler nhận cả payload lẫn requester gắn với connection đó. `Mono<Void>` đại diện cho quá trình xử lý setup; khi Mono hoàn tất thành công, server chấp nhận connection. Nếu Mono phát lỗi, server có thể từ chối setup.
+The client sends the `client.connect` route in `SETUP` metadata and data containing `ClientHello`. The handler receives both the payload and the requester bound to that connection. `Mono<Void>` represents setup processing; when the Mono completes successfully, the server accepts the connection. If the Mono emits an error, the server can reject setup.
 
-Trong ví dụ, `sessions.register(...)` là service của ứng dụng trả về `Mono<ClientSession>` sau khi xác thực và tạo connection ID. Sau khi đăng ký thành công, handler khởi chạy luồng sự kiện ngược và đăng ký cleanup theo connection ID. Các thao tác này được tách khỏi Mono dùng để chấp nhận setup.
+In the example, `sessions.register(...)` is an application service returning `Mono<ClientSession>` after authentication and creating a connection ID. Once registration succeeds, the handler launches the reverse event stream and registers cleanup keyed by connection ID. These actions are decoupled from the Mono used to accept setup.
 
-Phía client gửi setup route và setup data tương ứng:
+On the client side, send the corresponding setup route and setup data:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -88,15 +88,15 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 9898);
 ```
 
-`clientResponder` là `SocketAcceptor` đã đăng ký các handler client ở phần sau. `setupRoute` và `setupData` được mã hóa theo MIME type cùng codec đã cấu hình cho connection.
+`clientResponder` is a `SocketAcceptor` registering client handlers as shown in a later section. `setupRoute` and `setupData` are encoded according to the MIME types and codecs configured for the connection.
 
-`@ConnectMapping` không trả dữ liệu cho client. Nếu cần phản hồi có cấu trúc về một thao tác, hãy dùng request-response hoặc một route nghiệp vụ sau khi connection đã sẵn sàng.
+`@ConnectMapping` does not return data to the client. If you need a structured reply for an operation, use request-response or a business route after the connection is ready.
 
-## 4. Không chặn quá trình SETUP bằng request gọi ngược
+## 4. Do Not Block SETUP with Reverse Requests
 
-Handler `@ConnectMapping` xử lý `SETUP`, và việc xử lý này phải hoàn tất trước khi các request ứng dụng bắt đầu. Vì vậy, không nên chờ một request ngược tới client hoàn tất bên trong chính pipeline dùng để chấp nhận setup. Làm như vậy có thể tạo vòng chờ: server đợi client xử lý request, trong khi client chưa thể bắt đầu các request thông thường cho tới khi setup hoàn tất.
+The `@ConnectMapping` handler processes `SETUP`, and this handling must finish before application requests begin. Therefore, do not wait for a reverse request to the client to finish inside the same pipeline used to accept setup. Doing so can create a deadlock: the server waits for the client to process the request, while the client cannot start normal requests until setup completes.
 
-Spring yêu cầu request khởi tạo từ tham số `RSocketRequester` phải chạy độc lập với thread xử lý `@ConnectMapping`, ví dụ subscribe trên scheduler khác. Một cách tổ chức là lưu requester và khởi chạy công việc theo dõi ở pipeline riêng:
+Spring requires requests initiated from the `RSocketRequester` parameter to run independently of the `@ConnectMapping` processing thread, for example by subscribing on another scheduler. One way to structure this is storing the requester and launching tracking work in a separate pipeline:
 
 ```java
 import reactor.core.Disposable;
@@ -117,13 +117,13 @@ private Disposable startClientEvents(
 }
 ```
 
-`subscribeOn` giúp việc subscribe và request được thực hiện độc lập với thread đang xử lý setup. Subscription được trả về dưới dạng `Disposable` để registry có thể quản lý và hủy khi connection đóng.
+`subscribeOn` ensures subscribing and requesting run independently of the thread handling setup. The subscription is returned as a `Disposable` so the registry can manage and cancel it when the connection closes.
 
-Không gọi `block()` trong handler. Cũng không trả `retrieveMono(...)` hoặc `retrieveFlux(...)` của request ngược làm giá trị hoàn tất của `@ConnectMapping`; việc đó khiến setup phụ thuộc vào một request khác.
+Do not call `block()` inside the handler. Likewise, do not return `retrieveMono(...)` or `retrieveFlux(...)` of a reverse request as the completion value of `@ConnectMapping`; doing so makes setup depend on another request.
 
-## 5. Gửi request-response từ server về client
+## 5. Sending Request-Response from Server to Client
 
-Sau khi có requester của connection, server có thể gọi route mà client đã đăng ký làm responder:
+Once the connection's requester is obtained, the server can call a route the client has registered as a responder:
 
 ```java
 Mono<ClientAck> sendCommand(
@@ -136,21 +136,21 @@ Mono<ClientAck> sendCommand(
 }
 ```
 
-Các bước tương tự như khi client gọi server:
+The steps mirror when a client calls the server:
 
-1. `route(...)` chọn route ở phía peer.
-2. `data(...)` cung cấp payload request.
-3. `retrieveMono(...)` khai báo kiểu response mong đợi.
+1. `route(...)` selects the route on the peer side.
+2. `data(...)` provides the request payload.
+3. `retrieveMono(...)` declares the expected response type.
 
-Ở đây server là requester cho tương tác mới, còn client là responder. RSocket không bắt buộc client chỉ được gửi request và server chỉ được trả response; vai trò requester/responder được xác định theo từng tương tác.
+Here the server is the requester for the new interaction, and the client is the responder. RSocket does not restrict clients to sending requests and servers to sending responses; requester/responder roles are determined per interaction.
 
-Nếu không cần acknowledgement nghiệp vụ, server có thể dùng `.send()` cho Fire-and-Forget. `Mono<Void>` từ `send()` chỉ thể hiện thao tác gửi hoàn tất ở phía requester, không chứng minh client đã xử lý lệnh. Nếu cần kết quả, dùng `retrieveMono` hoặc một stream có acknowledgement.
+If no business acknowledgement is needed, the server can use `.send()` for Fire-and-Forget. `Mono<Void>` from `send()` only indicates the send operation finished on the requester side, not that the client processed the command. If you need a result, use `retrieveMono` or a stream with acknowledgements.
 
-## 6. Client phải đăng ký responder cho route gọi ngược
+## 6. The Client Must Register a Responder for Callback Routes
 
-Server gọi `client.command` chỉ thành công nếu client có responder nhận route đó. Client có thể dùng `@MessageMapping` như server, nhưng phải đăng ký các handler này vào `RSocketConnector` khi tạo connection.
+The server calling `client.command` succeeds only if the client has a responder accepting that route. The client can use `@MessageMapping` just like the server, but must register these handlers on `RSocketConnector` when creating the connection.
 
-Ví dụ handler ở client:
+Example client-side handler:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -174,7 +174,7 @@ class ClientCommandHandler {
 }
 ```
 
-Phía client tạo `SocketAcceptor` từ annotated handler và gắn vào connector:
+On the client side, build a `SocketAcceptor` from annotated handlers and attach it to the connector:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -195,13 +195,13 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 9898);
 ```
 
-`RSocketMessageHandler.responder(...)` tạo responder từ class có `@MessageMapping` hoặc `@ConnectMapping`; `connector.acceptor(...)` đăng ký responder này vào kết nối client. Nếu client dùng Spring context và có sẵn `RSocketMessageHandler` bean, có thể lấy `handler.responder()` thay vì tạo responder thủ công.
+`RSocketMessageHandler.responder(...)` builds a responder from classes with `@MessageMapping` or `@ConnectMapping`; `connector.acceptor(...)` registers that responder on the client connection. If the client uses a Spring context and already has an `RSocketMessageHandler` bean, you can obtain `handler.responder()` instead of creating a responder manually.
 
-Khi cùng một tiến trình vừa là server vừa là client hoặc có nhiều nhóm client handler, cần cấu hình predicate phát hiện handler phù hợp để tránh đăng ký nhầm controller server thành responder client.
+When a single process acts as both server and client, or has multiple groups of client handlers, configure appropriate handler-detection predicates to avoid accidentally registering server controllers as client responders.
 
-## 7. Gọi ngược dạng request-stream
+## 7. Calling Back with Request-Stream
 
-Server cũng có thể mở stream từ client. Ví dụ server đăng ký nhận các sự kiện client phát trong suốt phiên:
+The server can also open a stream from the client. For example, the server subscribes to receive events emitted by the client during the session:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -210,7 +210,7 @@ Flux<ClientEvent> events = requester.route("client.events")
     .retrieveFlux(ClientEvent.class);
 ```
 
-Client responder trả về `Flux`:
+The client responder returns a `Flux`:
 
 ```java
 @MessageMapping("client.events")
@@ -219,15 +219,15 @@ Flux<ClientEvent> events() {
 }
 ```
 
-Đây là request-stream do server khởi tạo: server yêu cầu một nguồn dữ liệu từ client và nhận nhiều payload. Backpressure được truyền qua connection; client không nên phát nhanh hơn demand của server. Khi server không còn cần stream, subscription có thể bị cancel và client cần dừng nguồn sự kiện cùng tài nguyên gắn với stream.
+This is a server-initiated request-stream: the server requests a data source from the client and receives multiple payloads. Backpressure propagates across the connection; the client should not emit faster than the server's demand. When the server no longer needs the stream, the subscription can be cancelled and the client must stop the event source and associated resources.
 
-Nếu cần dữ liệu hai chiều liên tục trong cùng tương tác, có thể dùng request-channel thay vì tạo nhiều request-stream độc lập.
+If continuous bidirectional data is needed within the same interaction, use request-channel instead of opening multiple independent request-streams.
 
-## 8. Nhận requester trong @MessageMapping
+## 8. Receiving Requester in @MessageMapping
 
-Không chỉ `@ConnectMapping`, handler `@MessageMapping` cũng có thể nhận `RSocketRequester`. Requester đó vẫn đại diện cho connection đã mang request hiện tại đến server.
+Not only `@ConnectMapping`, `@MessageMapping` handlers can also receive `RSocketRequester`. That requester still represents the connection that delivered the current request to the server.
 
-Ví dụ handler nhận yêu cầu đăng ký theo dõi đơn hàng, hỏi client về tùy chọn hiển thị rồi tạo stream cập nhật:
+For example, a handler receives a request to watch orders, queries the client for display preferences, and then creates an update stream:
 
 ```java
 @Controller
@@ -251,15 +251,15 @@ class OrderStreamController {
 }
 ```
 
-Trong ví dụ này, request ngược là một phần logic cần thiết trước khi tạo response stream, nên nó được compose trong pipeline trả về của `@MessageMapping`. Cách này khác với `@ConnectMapping`: không có ràng buộc phải hoàn tất `SETUP` trước khi xử lý một request thông thường. Tuy vậy, vẫn cần đặt timeout và xử lý lỗi nếu client không trả lời.
+In this example, the reverse request is a necessary step before building the response stream, so it is composed into the `@MessageMapping` return pipeline. This differs from `@ConnectMapping`: there is no constraint requiring `SETUP` to finish before processing an ordinary request. Still, apply timeouts and error handling in case the client does not respond.
 
-Nếu request ngược chỉ là tác vụ phụ và không quyết định response hiện tại, hãy chạy nó độc lập và quản lý subscription thay vì giữ request của client chờ vô thời hạn.
+If the reverse request is just a side task that does not determine the current response, run it independently and manage its subscription rather than holding the client's request open indefinitely.
 
-## 9. Lưu requester theo connection để gửi về sau
+## 9. Storing Requesters per Connection for Later Calls
 
-Trong một số hệ thống, server cần gửi lệnh đến client tại thời điểm không có request nào từ client đang chạy. Khi đó, có thể lưu requester theo một connection ID trong registry.
+In some systems, the server needs to send commands to a client at a moment when no client request is currently in flight. In that case, the requester can be stored by a connection ID in a registry.
 
-Ví dụ một registry đơn giản:
+Example of a simple registry:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -295,13 +295,13 @@ class ClientSessionRegistry {
 }
 ```
 
-Đây là ví dụ tối giản cho một instance server. Production registry cần xử lý thêm trường hợp nhiều connection cùng một principal, requester bị thay thế, cleanup đồng thời và quyền gửi lệnh. Không nên dùng `clientId` làm key duy nhất nếu một người dùng hoặc thiết bị có thể mở nhiều connection. Tạo connection ID riêng và lưu principal/tenant như thuộc tính của session.
+This is a minimal example for a single server instance. A production registry must also handle multiple connections for the same principal, requester replacement, concurrent cleanup, and command authorization. Do not use `clientId` as the sole key if a user or device can open multiple connections. Generate a dedicated connection ID and store principal/tenant as session attributes.
 
-Nếu hệ thống chạy nhiều server instance, registry trong bộ nhớ chỉ nhìn thấy các connection đang nằm trên instance đó. Một message broker hoặc connection directory có thể giúp định tuyến lệnh đến đúng instance; bản thân `RSocketRequester` không thể serialize để chuyển sang node khác.
+If the system runs multiple server instances, an in-memory registry only sees connections residing on that instance. A message broker or connection directory can help route commands to the right instance; `RSocketRequester` itself cannot be serialized and moved to another node.
 
-## 10. Cleanup khi connection đóng
+## 10. Cleanup When a Connection Closes
 
-Requester được inject chỉ có hiệu lực khi connection tương ứng còn hoạt động. Cần theo dõi `onClose()` của RSocket và gỡ requester cùng các subscription liên quan khi connection kết thúc:
+An injected requester is only valid while its corresponding connection remains active. Watch `onClose()` of the RSocket and remove the requester along with related subscriptions when the connection ends:
 
 ```java
 private void watchConnectionClose(
@@ -315,22 +315,22 @@ private void watchConnectionClose(
 }
 ```
 
-`onClose()` là tín hiệu vòng đời của connection. `doFinally` giúp cleanup khi connection đóng bình thường hoặc kết thúc do lỗi/cancellation ở publisher tương ứng. Trong hệ thống thật, hàm remove nên idempotent và tránh xóa nhầm requester mới nếu cùng một client reconnect với connection ID mới.
+`onClose()` is a connection lifecycle signal. `doFinally` handles cleanup whether the connection closes normally or terminates due to an error or cancellation on the corresponding publisher. In a real system, removal should be idempotent and avoid accidentally deleting a new requester if the same client reconnects with a new connection ID.
 
-`RSocketRequester.rsocket()` trả về underlying `RSocket` khi requester đang bọc một socket đang hoạt động; với requester được tạo theo một số chế độ client khác, phương thức này có thể trả `null`. Trong trường hợp dùng requester được inject vào handler cho connection đến, nó đại diện cho socket của connection đó. Nếu tái sử dụng helper cleanup với requester tự tạo, hãy kiểm tra null trước khi gọi `onClose()`.
+`RSocketRequester.rsocket()` returns the underlying `RSocket` when the requester wraps an active socket; for requesters created under certain other client modes, this method may return `null`. For a requester injected into a handler for an incoming connection, it represents that connection's socket. If reusing a cleanup helper with self-created requesters, check for null before calling `onClose()`.
 
-Khi gỡ session, cần giải phóng:
+When removing a session, release:
 
-- Requester khỏi registry.
-- Subscription request-stream do server mở ngược tới client.
-- Timer, heartbeat ứng dụng và listener gắn với connection.
-- Pending command hoặc queue riêng của phiên theo chính sách nghiệp vụ.
+- The requester from the registry.
+- Request-stream subscriptions opened from the server back to the client.
+- Timers, application heartbeats, and listeners tied to the connection.
+- Pending commands or session-specific queues per business policy.
 
-Không dispose requester của connection khác chỉ vì một client cùng principal đã ngắt kết nối. Mỗi requester có lifecycle riêng.
+Do not dispose another connection's requester simply because a client sharing the same principal disconnected. Each requester has its own lifecycle.
 
-## 11. Quản lý lỗi và timeout của request gọi ngược
+## 11. Managing Errors and Timeouts for Callback Requests
 
-Request ngược có thể thất bại vì client không có route responder, client đóng connection, handler client phát lỗi hoặc timeout. Server nên phân loại lỗi và đặt deadline cho request:
+A reverse request can fail because the client lacks the responder route, the client closes the connection, the client handler emits an error, or a timeout occurs. The server should classify errors and set a deadline on requests:
 
 ```java
 import java.time.Duration;
@@ -351,55 +351,55 @@ Mono<ClientAck> sendCommand(
 }
 ```
 
-Trong ví dụ, server chuyển lỗi transport hoặc timeout thành kết quả nội bộ. Nếu caller cần phân biệt timeout, route không tồn tại và lỗi nghiệp vụ, hãy ánh xạ exception sang các mã lỗi riêng thay vì gom tất cả thành một mã.
+In this example, the server translates transport or timeout errors into an internal outcome. If the caller needs to distinguish timeout, missing route, and business errors, map exceptions to distinct error codes instead of collapsing them all into one code.
 
-`onErrorResume` chỉ nên dùng khi ứng dụng có kết quả fallback hợp lệ. Không nên biến lỗi bảo mật hoặc lỗi giao thức thành thành công giả. Với lệnh có side effect, timeout không chứng minh client chưa thực hiện lệnh; dùng `commandId` và idempotency để xử lý retry an toàn.
+`onErrorResume` should only be used when the application has a valid fallback result. Do not turn security or protocol errors into fake successes. For commands with side effects, a timeout does not prove the client did not execute the command; use `commandId` and idempotency to handle retries safely.
 
-## 12. Bảo mật khi server chủ động gọi client
+## 12. Security When the Server Proactively Calls the Client
 
-Server-side requester có thể gửi lệnh đến client, vì vậy cần ràng buộc requester với danh tính và quyền của connection:
+A server-side requester can send commands to clients, so bind the requester to the connection's identity and permissions:
 
-- Xác thực client khi setup và lưu principal đã được xác minh trong session context.
-- Kiểm tra quyền server được phép gọi route nào trên connection đó.
-- Client cũng phải kiểm tra quyền và tính hợp lệ của từng lệnh; không thực thi mù quáng chỉ vì request đến từ connection RSocket.
-- Không dùng client ID hoặc tenant ID do payload tự khai báo làm bằng chứng danh tính.
-- Giới hạn kích thước payload, tần suất lệnh và số request đồng thời.
-- Không ghi token, dữ liệu cá nhân hoặc payload nhạy cảm vào log khi request lỗi.
+- Authenticate the client during setup and store the verified principal in the session context.
+- Verify which routes the server is permitted to call on that connection.
+- The client must also validate permissions and validity of each command; do not execute blindly just because a request arrived over the RSocket connection.
+- Do not use self-declared client ID or tenant ID from the payload as proof of identity.
+- Bound payload size, command rate, and concurrent requests.
+- Do not log tokens, personal data, or sensitive payloads when requests fail.
 
-Nếu một principal có nhiều connection, cần xác định lệnh gửi đến tất cả connection, connection mới nhất hay một thiết bị cụ thể. Chính sách chọn đích phải rõ ràng và được kiểm tra quyền trước khi gửi.
+If a principal has multiple connections, define whether commands target all connections, the latest connection, or a specific device. Target selection policy must be explicit and authorized before sending.
 
-## 13. Backpressure và giới hạn đồng thời
+## 13. Backpressure and Concurrency Limits
 
-Request ngược dùng cùng các mô hình tương tác RSocket như request-response, request-stream, fire-and-forget và request-channel. Với stream, demand được truyền từ subscriber sang publisher qua connection. Server không nên mở vô hạn stream ngược hoặc tạo quá nhiều request đồng thời cho một client.
+Reverse requests use the same RSocket interaction models: request-response, request-stream, fire-and-forget, and request-channel. With streams, demand propagates from subscriber to publisher across the connection. The server should not open unbounded reverse streams or issue too many concurrent requests to a single client.
 
-Các biện pháp hữu ích:
+Useful measures:
 
-- Giới hạn số request-response đang chờ trên mỗi connection.
-- Dùng `flatMap(..., concurrency)` với concurrency phù hợp khi gọi nhiều client.
-- Dùng `concatMap` nếu lệnh cần giữ thứ tự.
-- Hủy subscription stream khi client rời connection hoặc không còn quyền.
-- Giới hạn queue và thời gian chờ acknowledgement.
+- Bound the number of in-flight request-responses per connection.
+- Use `flatMap(..., concurrency)` with an appropriate concurrency limit when calling multiple clients.
+- Use `concatMap` if commands must preserve order.
+- Cancel stream subscriptions when the client disconnects or loses permission.
+- Bound queues and acknowledgement wait times.
 
-Backpressure điều tiết dữ liệu trong stream; nó không thay thế quota nghiệp vụ theo client hoặc tenant. Nếu cần giới hạn số lệnh mỗi phút, hãy dùng rate limit riêng.
+Backpressure regulates data within a stream; it does not replace per-client or per-tenant business quotas. If you need to cap commands per minute, enforce a dedicated rate limit.
 
-## 14. Kiểm thử gọi ngược qua RSocket
+## 14. Testing Reverse Calls over RSocket
 
-Một kiểm thử tích hợp cần có cả requester và responder. Nếu chỉ tạo `RSocketRequester` phía server mà client không đăng ký route responder, request ngược sẽ không có nơi xử lý.
+An integration test needs both a requester and a responder. If you only create an `RSocketRequester` on the server while the client registers no responder routes, reverse requests will have nowhere to be handled.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-- `@ConnectMapping` nhận đúng requester của connection vừa setup.
-- Server gửi request-response đến route client và nhận `ClientAck`.
-- Server mở request-stream từ client và nhận nhiều event theo demand.
-- Client không đăng ký route thì server nhận lỗi rõ ràng.
-- Handler client phát lỗi hoặc không trả lời đúng timeout.
-- Connection đóng thì requester và subscription được gỡ khỏi registry.
-- Hai connection cùng principal không ghi đè hoặc cleanup nhầm requester của nhau.
-- Client reconnect tạo connection ID mới và registry cập nhật đúng.
-- Lệnh gửi lại với cùng `commandId` không tạo side effect trùng.
-- Client từ chối lệnh không có quyền dù route đã được đăng ký.
+- `@ConnectMapping` receives the requester for the newly set up connection.
+- Server sends a request-response to a client route and receives `ClientAck`.
+- Server opens a request-stream from the client and receives multiple events under demand.
+- If the client has not registered the route, the server receives a clear error.
+- Client handler emits an error or fails to respond within timeout.
+- When the connection closes, the requester and subscriptions are removed from the registry.
+- Two connections sharing the same principal do not overwrite or mistakenly clean up each other's requesters.
+- Client reconnection creates a new connection ID and the registry updates properly.
+- Resending a command with the same `commandId` produces no duplicate side effects.
+- Client rejects unauthorized commands even when the route is registered.
 
-Ví dụ kiểm tra logic tạo request ngược bằng `StepVerifier`:
+Example of testing reverse request creation logic with `StepVerifier`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -411,7 +411,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ServerCommandServiceTest {
 
-    // commandService và connectedClientRequester là fixture của bài kiểm thử.
+    // commandService and connectedClientRequester are test fixtures.
 
     @Test
     void returnsClientAcknowledgement() {
@@ -430,41 +430,41 @@ class ServerCommandServiceTest {
 }
 ```
 
-Test trên giả định `connectedClientRequester` đã được tạo từ kết nối test có client responder thật hoặc test double tương thích. Để xác minh wiring đầy đủ, hãy chạy RSocket server trên TCP/WebSocket test transport, đăng ký responder phía client và gọi route qua connection thực.
+The test above assumes `connectedClientRequester` was created from a test connection with a real client responder or compatible test double. To verify full wiring, run an RSocket server on a test TCP/WebSocket transport, register the client-side responder, and invoke routes over a real connection.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-**Nhầm RSocketRequester với builder.** Tham số trong handler là requester gắn với connection hiện tại; builder dùng để tạo connection đi ra.
+**Confusing RSocketRequester with the builder.** The parameter in a handler is the requester bound to the current connection; the builder is for creating outbound connections.
 
-**Cho rằng server không thể khởi tạo request.** Sau khi connection được thiết lập, hai phía đều có thể là requester hoặc responder cho từng interaction.
+**Assuming the server cannot initiate requests.** Once a connection is established, either side can act as requester or responder for each interaction.
 
-**Không đăng ký responder phía client.** Server gửi route ngược nhưng client không có `@MessageMapping` hoặc acceptor phù hợp nên request thất bại.
+**Forgetting to register a responder on the client.** The server sends a reverse route, but the client has no `@MessageMapping` or appropriate acceptor, causing the request to fail.
 
-**Chờ request ngược trong @ConnectMapping.** Handler này xử lý `SETUP`; request gọi ngược phải chạy độc lập với thread xử lý setup và không được giữ setup chờ response đó.
+**Waiting on reverse requests inside @ConnectMapping.** This handler processes `SETUP`; reverse requests must run independently of the setup thread and must not hold setup waiting for that response.
 
-**Lưu requester thành singleton dùng chung.** Requester thuộc một connection cụ thể. Lưu theo connection ID và quản lý nhiều connection trên cùng principal.
+**Storing the requester as a shared singleton.** A requester belongs to one specific connection. Store by connection ID and manage multiple connections for the same principal.
 
-**Không cleanup khi connection đóng.** Requester và stream ngược có thể giữ subscription hoặc tài nguyên. Theo dõi `onClose()` và hủy các tài nguyên liên quan.
+**Skipping cleanup when the connection closes.** Requesters and reverse streams can hold subscriptions or resources. Watch `onClose()` and dispose related resources.
 
-**Xem Mono<Void> từ send() là acknowledgement.** Nó chỉ cho biết thao tác gửi hoàn tất ở requester; dùng request-response nếu cần kết quả xử lý.
+**Treating Mono<Void> from send() as an acknowledgement.** It only indicates the send operation completed at the requester; use request-response if processing results are needed.
 
-**Retry lệnh sau timeout mà không idempotent.** Client có thể đã thực hiện lệnh nhưng response bị mất. Dùng command ID và cơ chế chống thực thi trùng.
+**Retrying commands after timeout without idempotency.** The client may have executed the command while the response was lost. Use command IDs and deduplication mechanisms.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- `@ConnectMapping` và `@MessageMapping` có thể nhận `RSocketRequester` đại diện cho connection đã mang sự kiện/request đến handler.
-- `RSocketRequester` dùng đối xứng ở client và server; server có thể chủ động gọi route trên client.
-- `@ConnectMapping` xử lý `SETUP` và Metadata Push, trả `void` hoặc `Mono<Void>`; lỗi trong setup có thể khiến connection bị từ chối.
-- Request gọi ngược trong `@ConnectMapping` phải chạy độc lập với thread xử lý setup; không block hoặc chờ response ngược trong pipeline chấp nhận connection.
-- Client phải đăng ký responder bằng `@MessageMapping` và gắn `SocketAcceptor` vào `RSocketConnector`.
-- `retrieveMono`/`retrieveFlux` dùng khi cần response; `send()` chỉ gửi Fire-and-Forget và không xác nhận nghiệp vụ.
-- Lưu requester theo connection ID nếu cần gửi lệnh về sau; không dùng một requester toàn cục cho nhiều client.
-- Theo dõi `requester.rsocket().onClose()` để cleanup requester và subscription gắn với connection.
-- Áp dụng timeout, authorization, backpressure, giới hạn concurrency và idempotency cho các lệnh gọi ngược.
+- `@ConnectMapping` and `@MessageMapping` can receive `RSocketRequester` representing the connection that delivered the event/request to the handler.
+- `RSocketRequester` works symmetrically on client and server; the server can proactively invoke routes on the client.
+- `@ConnectMapping` handles `SETUP` and Metadata Push, returning `void` or `Mono<Void>`; errors during setup can cause the connection to be rejected.
+- Reverse requests initiated in `@ConnectMapping` must run independently of the setup thread; do not block or wait for a reverse response inside the connection-acceptance pipeline.
+- The client must register responders with `@MessageMapping` and attach a `SocketAcceptor` to `RSocketConnector`.
+- Use `retrieveMono`/`retrieveFlux` when responses are needed; `send()` sends Fire-and-Forget and gives no business confirmation.
+- Store requesters by connection ID if commands need to be sent later; do not use a single global requester for multiple clients.
+- Watch `requester.rsocket().onClose()` to clean up requesters and subscriptions bound to the connection.
+- Apply timeouts, authorization, backpressure, concurrency limits, and idempotency to callback commands.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework Reference — Server Requester và RSocketRequester](https://docs.spring.io/spring-framework/reference/rsocket.html)
-- [Spring Framework Reference — Annotated Responders và @ConnectMapping](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework Reference — Server Requester and RSocketRequester](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework Reference — Annotated Responders and @ConnectMapping](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework API — ConnectMapping](https://docs.spring.io/spring-framework/docs/6.0.9/javadoc-api/org/springframework/messaging/rsocket/annotation/ConnectMapping.html)
 - [Spring Boot Reference — Calling RSocket Services with RSocketRequester](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)

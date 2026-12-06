@@ -1,344 +1,344 @@
-# Ước lượng số partition từ lưu lượng và mức song song
+# Estimating Partition Counts from Traffic and Parallelism
 
-## Vì sao phải tính số partition trước khi tạo topic?
+## Why Calculate Partition Counts Before Creating a Topic?
 
-Partition là đơn vị lưu trữ log, replication và phân công xử lý trong Kafka. Số partition ảnh hưởng trực tiếp đến khả năng ghi/đọc song song, số consumer có thể hoạt động đồng thời trong một consumer group, dung lượng metadata và chi phí vận hành của cụm.
+A partition is the unit of log storage, replication, and processing assignment in Kafka. Partition count directly impacts parallel read/write capability, how many consumers can run concurrently in a consumer group, metadata footprint, and cluster operational cost.
 
-Nếu tạo quá ít partition, một số partition có thể phải gánh lưu lượng lớn, consumer group không thể mở rộng đủ số worker và throughput bị giới hạn. Nếu tạo quá nhiều partition, broker phải quản lý thêm log segment, file, replica, metadata và công việc phục hồi; rebalance và khởi động consumer cũng có thể tốn thời gian hơn. Số partition vì vậy cần dựa trên lưu lượng thực tế, mục tiêu xử lý và năng lực đã đo của cụm.
+If too few partitions are created, individual partitions may carry heavy traffic, consumer groups cannot scale out enough workers, and throughput becomes bounded. If too many partitions are created, brokers must manage additional log segments, files, replicas, metadata, and recovery work; rebalances and consumer startups can also take longer. Partition count should therefore be grounded in actual traffic, processing targets, and measured cluster capacity.
 
-Trong module KAFKA, người học cần hiểu topic, partition, offset, producer, consumer group, replication và KRaft để triển khai event streaming bằng Java/Spring Kafka, xử lý retry, ordering và giao dịch, tích hợp Kafka Connect/Streams, rồi giám sát, tối ưu và phục hồi cụm. Ước lượng partition là một quyết định nền tảng kết nối các khái niệm đó với năng lực vận hành.
+In the **KAFKA** module, you need to understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft to build event streaming with Java/Spring Kafka, handle retries, ordering, and transactions, integrate Kafka Connect/Streams, and monitor, tune, and recover clusters. Partition estimation is a foundational decision connecting those concepts to operational capacity.
 
-Không có một con số partition đúng cho mọi topic. Cách đáng tin cậy là đo năng lực của một partition trong cấu hình gần production, tính nhu cầu ghi và đọc, kiểm tra mức song song, sau đó đối chiếu dung lượng lưu trữ và giới hạn broker.
+There is no single right partition count for every topic. The reliable method is to measure single-partition capacity under near-production settings, calculate write and read demand, check parallelism requirements, and then validate storage capacity and broker limits.
 
-## 1. Những dữ liệu cần thu thập
+## 1. Data to Gather First
 
-Trước khi tính toán, hãy mô tả workload thay vì chỉ hỏi “topic cần bao nhiêu partition?”. Tối thiểu cần có các thông tin sau:
+Before doing calculations, characterize the workload rather than simply asking "how many partitions does the topic need?". At minimum, collect the following:
 
-| Dữ liệu | Cần xác định | Vì sao quan trọng |
+| Data Point | What to Determine | Why It Matters |
 |---|---|---|
-| Tốc độ ghi | Record/giây và byte/giây ở mức trung bình, đỉnh và burst | Producer có thể bị giới hạn bởi số record hoặc tổng byte |
-| Kích thước record | Kích thước trung bình, p95/p99 và độ biến động | Record lớn ảnh hưởng batch, network, disk và thời gian xử lý |
-| Mẫu tải | Đỉnh kéo dài bao lâu, có tăng theo giờ/ngày/mùa hay không | Đỉnh ngắn và tải cao liên tục cần cách dự phòng khác nhau |
-| Năng lực partition | Throughput ghi/đọc đo được ở độ trễ mục tiêu | Đây là cơ sở để tính số partition thay vì dùng con số ước đoán |
-| Consumer | Throughput xử lý của một consumer khi được gán một partition | Xác định số partition cần cho mức song song và SLA |
-| Thời gian lưu | Retention theo thời gian/dung lượng và tốc độ dữ liệu trung bình | Xác định dung lượng log và replica |
-| Key và phân bố | Số lượng key, tần suất từng key, độ lệch tải | Nhiều partition không giải quyết được một key quá nóng |
-| Độ bền dữ liệu | Replication factor, `acks`, `min.insync.replicas` | Replication ảnh hưởng network, disk và năng lực ghi |
-| Cụm broker | Số broker, CPU, RAM, disk, network và mức sử dụng hiện tại | Partition/replica phải vừa với tài nguyên và mục tiêu phục hồi |
+| Write rate | Records/sec and bytes/sec at average, peak, and burst levels | Producers can hit either record-count or total-byte limits |
+| Record size | Average, p95/p99 size, and variance | Large records affect batching, network, disk, and processing time |
+| Load pattern | How long peaks last, hourly/daily/seasonal spikes | Short bursts vs. sustained high load require different headroom |
+| Partition capacity | Measured read/write throughput at target latency | Provides the empirical basis instead of guesswork |
+| Consumer | Processing throughput of one consumer assigned one partition | Determines partitions needed for parallelism and SLAs |
+| Retention | Time/size retention and average ingress rate | Determines log and replica storage requirements |
+| Keys and distribution | Key count, per-key frequency, load skew | More partitions cannot solve a single overly hot key |
+| Durability | Replication factor, `acks`, `min.insync.replicas` | Replication impacts network, disk, and write capacity |
+| Broker cluster | Broker count, CPU, RAM, disk, network, and current utilization | Partitions/replicas must fit within resources and recovery targets |
 
-Hãy dùng cả record/giây và MB/giây. Một topic có thể có rất nhiều record nhỏ nhưng ít byte, hoặc ít record rất lớn. Chỉ đo một trong hai có thể dẫn tới ước lượng sai.
+Track both records/sec and MB/sec. A topic may carry huge numbers of tiny records with few bytes, or few very large records. Measuring only one leads to inaccurate estimates.
 
-## 2. Đo năng lực của một partition
+## 2. Measuring Single-Partition Capacity
 
-### 2.1 Không dùng một con số throughput chung cho mọi hệ thống
+### 2.1 Do Not Use One Universal Throughput Number Across Systems
 
-Throughput của partition phụ thuộc kích thước record, số record mỗi batch, compression, số producer, số consumer, cấu hình broker, loại disk, network, replication factor, `acks` và mức cạnh tranh tài nguyên với các topic khác.
+Partition throughput depends on record size, records per batch, compression, producer count, consumer count, broker settings, disk type, network, replication factor, `acks`, and resource contention with other topics.
 
-Vì vậy, hãy benchmark với workload gần thực tế. Một phép đo có ý nghĩa cần giữ các điều kiện quan trọng giống production:
+Therefore, benchmark with a realistic workload. A meaningful measurement must match key production conditions:
 
-- Kích thước record và phân bố kích thước tương tự dữ liệu thật.
-- Key và cách phân bố key phản ánh mức độ lệch tải dự kiến.
-- Producer dùng serializer, compression, batching và acknowledgement dự kiến.
-- Topic có replication factor và cấu hình ISR tương tự môi trường chạy thật.
-- Consumer thực hiện logic xử lý đại diện, bao gồm truy cập database hoặc dịch vụ ngoài nếu chúng nằm trên đường xử lý chính.
-- Đo trong thời gian đủ dài để quan sát disk, network, page cache, GC và độ trễ khi tải ổn định.
+- Record sizes and size distributions similar to real data.
+- Keys and key distribution reflecting expected skew.
+- Producers using expected serializers, compression, batching, and acknowledgments.
+- Topic using production-like replication factor and ISR settings.
+- Consumers executing representative business logic, including database or external service calls if they sit on the main processing path.
+- Run long enough to observe disk, network, page cache, GC, and latency under steady load.
 
-Ghi lại throughput tối đa vẫn đáp ứng p95/p99 latency, tỷ lệ lỗi và consumer lag mục tiêu. Không nên lấy điểm throughput cao nhất trong một thử nghiệm ngắn làm năng lực vận hành an toàn.
+Record the maximum throughput that still satisfies target p95/p99 latency, error rate, and consumer lag. Never use the peak spike throughput from a short burst test as safe operational capacity.
 
-Không chỉ benchmark một partition đơn lẻ rồi nhân kết quả lên toàn cụm. Hãy thử topic có nhiều partition được phân phối trên số broker dự kiến, vì broker, disk và network là tài nguyên dùng chung. Từ thử nghiệm đó, xác định throughput bền vững trung bình trên mỗi partition ở mức tải mà toàn cụm vẫn đáp ứng latency và khả năng phục hồi.
+Do not benchmark a single isolated partition and simply multiply across the cluster. Test a multi-partition topic distributed across the target broker count, because brokers, disks, and networks are shared resources. From that test, determine the sustainable average throughput per partition at a load level where the entire cluster still meets latency and recovery requirements.
 
-### 2.2 Năng lực ghi của một partition
+### 2.2 Write Capacity of a Partition
 
-Gọi:
+Let:
 
-- \(R_{in}\): tốc độ ghi đỉnh dự kiến của topic, tính bằng MB/s.
-- \(W_p\): tốc độ ghi bền vững đo được trên một partition, tính bằng MB/s, với cấu hình replication và độ trễ mục tiêu.
-- \(U_w\): tỷ lệ sử dụng mục tiêu của năng lực đo được, ví dụ 0,7 để giữ khoảng dự phòng.
+- \(R_{in}\): expected peak write rate of the topic, in MB/s.
+- \(W_p\): measured sustainable write rate per partition, in MB/s, under target replication and latency settings.
+- \(U_w\): target utilization ratio of measured capacity, e.g., 0.7 to leave headroom.
 
-Ước lượng partition theo throughput ghi:
+Partition estimate by write throughput:
 
 \[
 P_{write} = \left\lceil \frac{R_{in}}{W_p \times U_w} \right\rceil
 \]
 
-Nếu workload bị giới hạn theo số record thay vì byte, hãy thực hiện phép tính tương tự bằng record/giây:
+If the workload is bounded by record count rather than bytes, perform the same calculation in records/sec:
 
 \[
 P_{write,records} = \left\lceil \frac{RecordsPerSecond}{RecordsPerSecondPerPartition \times U_w} \right\rceil
 \]
 
-Tính cả hai giới hạn và lấy kết quả lớn hơn. Ví dụ, record nhỏ có thể chạm giới hạn record/giây hoặc CPU trước khi đạt giới hạn byte/giây.
+Calculate both bounds and take the larger result. For example, small records may hit per-second record or CPU limits before reaching byte/sec limits.
 
-### 2.3 Năng lực đọc và xử lý của một partition
+### 2.3 Read and Processing Capacity of a Partition
 
-Gọi \(R_{consume}\) là throughput cần xử lý và \(C_p\) là throughput xử lý bền vững của một consumer được gán một partition. Số partition cần cho năng lực đọc được ước lượng:
+Let \(R_{consume}\) be the throughput that must be processed and \(C_p\) be the sustainable processing throughput of one consumer assigned one partition. Partitions needed for read capacity are estimated as:
 
 \[
 P_{read} = \left\lceil \frac{R_{consume}}{C_p \times U_c} \right\rceil
 \]
 
-Trong đó \(U_c\) là mức sử dụng mục tiêu của consumer. Nếu consumer xử lý một record tốn CPU hoặc gọi database, \(C_p\) cần được đo với logic đó; throughput fetch từ Kafka riêng lẻ sẽ không đại diện cho năng lực xử lý nghiệp vụ.
+Where \(U_c\) is the target consumer utilization. If consuming a record involves heavy CPU work or database calls, \(C_p\) must be measured with that logic included; raw Kafka fetch throughput alone does not represent business processing capacity.
 
-Với nhiều consumer group, hãy tính nhu cầu của từng group. Mỗi group có tiến độ và phân công partition riêng, nên group phân tích có thể cần số consumer khác group xử lý đơn hàng. Topic cần đáp ứng group có yêu cầu partition lớn nhất, trong khi tổng tài nguyên đọc phải tính cho tất cả group cùng hoạt động.
+With multiple consumer groups, calculate demand for each group. Each group has its own progress and partition assignment, so an analytics group may need a different number of consumers than an order-processing group. The topic must satisfy the group with the largest partition demand, while total broker read load must account for all active groups combined.
 
-## 3. Tính partition theo mức song song của consumer
+## 3. Sizing Partitions for Consumer Parallelism
 
-Trong một consumer group, một partition tại một thời điểm chỉ được gán cho một consumer. Một consumer có thể nhận nhiều partition, nhưng một partition không được chia cho nhiều consumer trong cùng group để xử lý song song đồng thời.
+Within a single consumer group, one partition is assigned to only one consumer at a time. One consumer can handle multiple partitions, but a single partition cannot be split across multiple consumers in the same group for simultaneous parallel processing.
 
-Do đó:
+Therefore:
 
-- Nếu muốn 12 consumer instance đều có ít nhất một partition đang hoạt động, topic cần tối thiểu 12 partition.
-- Nếu topic có 8 partition nhưng group chạy 12 consumer, tối đa 8 consumer có thể nhận partition; các consumer còn lại sẽ rảnh đối với topic đó.
-- Nếu topic có 24 partition và group chạy 6 consumer, mỗi consumer có thể nhận trung bình khoảng 4 partition, tùy chiến lược assignor và trạng thái cụm.
+- If you want 12 consumer instances to each have at least one active partition, the topic needs at least 12 partitions.
+- If the topic has 8 partitions while the group runs 12 consumers, at most 8 consumers receive partitions; the remaining consumers sit idle for that topic.
+- If the topic has 24 partitions and the group runs 6 consumers, each consumer receives roughly 4 partitions on average, depending on the assignor strategy and cluster state.
 
-Số consumer không phải lúc nào cũng cần bằng số partition. Một consumer có thể xử lý nhiều partition nếu năng lực CPU, bộ nhớ và thời gian xử lý cho phép. Hãy chọn số consumer theo throughput thực đo và mục tiêu triển khai, sau đó đảm bảo số partition đủ để đạt mức song song mong muốn.
+The consumer count does not always need to equal the partition count. One consumer can process multiple partitions if CPU, memory, and processing time allow. Choose consumer count based on measured throughput and deployment targets, then ensure the partition count supports the desired parallelism.
 
-Gọi \(C_{target}\) là số consumer cần hoạt động đồng thời trong group. Khi mỗi consumer cần tối thiểu một partition:
+Let \(C_{target}\) be the number of consumers needed concurrently in the group. When each consumer needs at least one partition:
 
 \[
 P_{parallel} \geq C_{target}
 \]
 
-Nếu một consumer instance có thể xử lý an toàn tối đa \(q\) partition, số instance cần thiết có thể ước lượng bằng:
+If one consumer instance can safely handle at most \(q\) partitions, the required instance count can be estimated as:
 
 \[
 ConsumersNeeded = \left\lceil \frac{P}{q} \right\rceil
 \]
 
-Giá trị \(q\) không phải hằng số của Kafka. Nó phụ thuộc logic xử lý, độ trễ I/O, concurrency trong ứng dụng và cách Spring Kafka quản lý listener container.
+The value \(q\) is not a Kafka constant. It depends on processing logic, I/O latency, application concurrency, and how Spring Kafka manages listener containers.
 
-### 3.1 Số partition giới hạn mức song song, không bảo đảm throughput
+### 3.1 Partition Count Caps Parallelism, Not Guaranteed Throughput
 
-Tăng partition chỉ tạo thêm đơn vị có thể được phân công. Nó không tự làm database xử lý nhanh hơn, không loại bỏ hot key và không bảo đảm producer có thể tăng tốc. Nếu bottleneck nằm ở database, downstream API, CPU hoặc network, thêm partition có thể chỉ làm tăng số luồng cạnh tranh cùng tài nguyên.
+Increasing partitions only creates more assignable units. It does not make a database faster, eliminate hot keys, or guarantee producers can go faster. If the bottleneck lies in a database, downstream API, CPU, or network, adding partitions may simply increase contention on the same shared resource.
 
-Hãy benchmark end-to-end và kiểm tra consumer lag theo partition. Nếu một group đã có đủ consumer nhưng lag vẫn tăng, cần tìm nguyên nhân xử lý chậm hoặc phân bố key không đều trước khi quyết định tăng partition.
+Benchmark end-to-end and monitor consumer lag per partition. If a group already has enough consumers yet lag keeps rising, diagnose slow processing or key skew before deciding to add partitions.
 
-## 4. Kết hợp các nhu cầu để chọn số partition ban đầu
+## 4. Combining Requirements to Choose an Initial Partition Count
 
-Ba giới hạn chính thường gặp là throughput ghi, throughput đọc và mức song song. Có thể xác định số partition cơ sở như sau:
+The three primary bounds are write throughput, read throughput, and parallelism. A baseline partition count can be determined as:
 
 \[
 P_{base} = \max(P_{write}, P_{read}, P_{parallel})
 \]
 
-Nếu có nhiều consumer group, \(P_{read}\) là nhu cầu lớn nhất trong các group, nhưng cần kiểm tra tổng tải đọc đồng thời lên broker. Sau khi tính \(P_{base}\), hãy xem xét tốc độ tăng trưởng và khoảng dự phòng.
+With multiple consumer groups, \(P_{read}\) is the maximum across groups, though total concurrent read load on brokers must still be checked. After computing \(P_{base}\), factor in growth rate and headroom.
 
-Có hai cách đưa dự phòng vào phép tính:
+There are two ways to incorporate headroom:
 
-1. Dùng mức sử dụng mục tiêu \(U_w\), \(U_c\) thấp hơn 1 trong các công thức throughput.
-2. Hoặc tính theo tải đỉnh hiện tại rồi nhân thêm hệ số tăng trưởng/dự phòng.
+1. Use target utilization ratios \(U_w\), \(U_c\) less than 1 in the throughput formulas.
+2. Or size from current peak load and multiply by a growth/headroom factor.
 
-Không nên cộng dự phòng nhiều lần mà không có lý do. Hãy ghi rõ hệ số nào đã nằm trong throughput benchmark và hệ số nào dành cho tăng trưởng trong tương lai.
+Do not stack multiple headroom multipliers unintentionally. Document clearly which factor is already baked into benchmarked throughput and which is reserved for future growth.
 
-Số partition cuối cùng cần là số nguyên. Không có yêu cầu chung rằng số partition phải là lũy thừa của 2. Có thể chọn số thuận tiện cho kế hoạch consumer và phân bố replica, miễn là kết quả benchmark và vận hành đáp ứng yêu cầu.
+The final partition count must be an integer. There is no universal rule requiring partition counts to be powers of 2. Pick a number convenient for consumer scaling and replica placement, as long as benchmarks and operations confirm it meets requirements.
 
-## 5. Ví dụ tính toán cho topic orders
+## 5. Worked Example for an `orders` Topic
 
-Giả sử hệ thống thương mại điện tử cần tạo topic `orders` với yêu cầu sau:
+Suppose an e-commerce system needs to create an `orders` topic with these requirements:
 
-| Thông số | Giá trị giả định |
-|---|---:|
-| Lưu lượng ghi đỉnh | 80 MB/s |
-| Throughput ghi đo được trên một partition | 8 MB/s |
-| Mức sử dụng mục tiêu cho ghi | 70% |
-| Throughput xử lý của một consumer/partition | 6 MB/s |
-| Throughput đọc cần đạt | 60 MB/s |
-| Số consumer mong muốn hoạt động đồng thời | 12 |
-| Tăng trưởng dự kiến trong kỳ kế hoạch | 20% |
+| Parameter | Assumed Value |
+|---|---|
+| Peak write rate | 80 MB/s |
+| Measured write throughput per partition | 8 MB/s |
+| Target write utilization | 70% |
+| Processing throughput of one consumer/partition | 6 MB/s |
+| Required read throughput | 60 MB/s |
+| Desired concurrent consumers | 12 |
+| Projected growth over planning horizon | 20% |
 
-**Bước 1: Tính theo throughput ghi.**
+**Step 1: Calculate by write throughput.**
 
 \[
 P_{write} = \left\lceil \frac{80}{8 \times 0.7} \right\rceil
 = \lceil 14.29 \rceil = 15
 \]
 
-**Bước 2: Tính theo throughput đọc.** Giả sử benchmark cho thấy một consumer xử lý bền vững 6 MB/s với logic nghiệp vụ thực tế và mức sử dụng mục tiêu đã được phản ánh trong con số này:
+**Step 2: Calculate by read throughput.** Assume benchmarks show a consumer sustainably processes 6 MB/s with realistic business logic and target utilization is already reflected in that figure:
 
 \[
 P_{read} = \left\lceil \frac{60}{6} \right\rceil = 10
 \]
 
-**Bước 3: Tính theo mức song song.** Muốn 12 consumer có thể nhận partition:
+**Step 3: Calculate by parallelism.** To allow 12 consumers to each receive a partition:
 
 \[
 P_{parallel} = 12
 \]
 
-**Bước 4: Chọn số partition cơ sở.**
+**Step 4: Choose baseline partition count.**
 
 \[
 P_{base} = \max(15, 10, 12) = 15
 \]
 
-Mức sử dụng 70% ở bước ghi đã chừa năng lực cho biến động quanh tải đỉnh hiện tại. Hệ số 20% tiếp theo dành cho tăng trưởng dự báo trong kỳ kế hoạch.
+The 70% utilization factor in the write step already leaves capacity for fluctuations around current peak load. The next 20% factor accounts for projected growth over the planning period.
 
-**Bước 5: Dự phòng tăng trưởng 20%.**
+**Step 5: Apply 20% growth allowance.**
 
 \[
 P_{planned} = \lceil 15 \times 1.2 \rceil = 18
 \]
 
-Với giả định này, 18 partition là điểm bắt đầu để benchmark lại trên cụm thật. Có thể chọn 18 hoặc một số gần đó theo kế hoạch consumer và replica. Đây chưa phải kết luận cuối cùng: cần kiểm tra lưu lượng key có lệch hay không, tài nguyên broker có đủ hay không và consumer có thực sự đạt throughput đo được khi chạy đồng thời.
+Under these assumptions, 18 partitions is a starting point to re-benchmark on a realistic cluster. You can choose 18 or a nearby convenient count aligned with consumer and replica planning. This is not yet final: verify whether key traffic is skewed, whether broker resources suffice, and whether consumers actually achieve the measured throughput when running concurrently.
 
-Nếu throughput 8 MB/s/partition được đo ở cấu hình replication factor 1 nhưng production dùng replication factor 3, không được dùng nguyên số đó để kết luận. Hãy đo lại với replication, `acks`, ISR và số broker dự kiến vì leader/follower replication tiêu thụ network và disk trên cụm.
+If 8 MB/s/partition was measured with replication factor 1 while production uses replication factor 3, do not rely on that raw number directly. Re-measure with target replication, `acks`, ISR, and broker count, because leader/follower replication consumes cluster network and disk capacity.
 
-## 6. Kiểm tra dung lượng lưu trữ và replication
+## 6. Checking Storage Capacity and Replication
 
-Số partition không trực tiếp quyết định tổng dung lượng dữ liệu, nhưng mỗi partition có log segment và replica riêng. Retention và replication có thể khiến cụm hết disk dù throughput vẫn đáp ứng.
+Partition count does not directly dictate total data volume, yet each partition maintains its own log segments and replicas. Retention and replication can exhaust disk even when throughput stays within limits.
 
-Ước lượng dung lượng log cần cấp phát:
+Estimate required log storage capacity:
 
 \[
 Storage \approx R_{avg} \times RetentionSeconds \times CompressionRatio
 \times ReplicationFactor
 \]
 
-Trong đó:
+Where:
 
-- \(R_{avg}\) là tốc độ dữ liệu trung bình trước nén, tính theo byte/giây.
-- `RetentionSeconds` là thời gian lưu theo giây.
-- `CompressionRatio` là tỷ lệ dung lượng sau nén so với trước nén, ví dụ 0,5 nghĩa là dữ liệu sau nén còn khoảng một nửa.
-- `ReplicationFactor` là số bản sao của mỗi partition.
+- \(R_{avg}\) is the average pre-compression ingress rate, in bytes/second.
+- `RetentionSeconds` is the retention duration in seconds.
+- `CompressionRatio` is the post-compression to pre-compression size ratio, e.g., 0.5 means compressed data is roughly half the original size.
+- `ReplicationFactor` is the number of copies per partition.
 
-Dung lượng đĩa cần cấp phát phải lớn hơn kết quả trên để có chỗ cho segment đang ghi, index, log compaction, phục hồi replica, biến động lưu lượng và ngưỡng disk utilization. Nếu muốn giữ mức sử dụng đĩa tối đa \(U_d\), có thể ước lượng:
+Provisioned disk space must exceed the formula result to accommodate active segments, indexes, log compaction, replica recovery, traffic variance, and disk utilization thresholds. To keep maximum disk utilization below \(U_d\), estimate:
 
 \[
 ProvisionedDisk \geq \frac{Storage}{U_d}
 \]
 
-### 6.1 Ví dụ dung lượng retention
+### 6.1 Retention Storage Example
 
-Giả sử lưu lượng trung bình là 30 MB/s, retention 7 ngày, compression ratio 0,5 và replication factor 3:
+Suppose average ingress is 30 MB/s, retention is 7 days, compression ratio is 0.5, and replication factor is 3:
 
 \[
 RawBytes = 30 \times 604800 = 18,144,000\ MB
 \]
 
-Sau nén, một bản sao cần khoảng 9,072,000 MB, tương đương khoảng 9,07 TB theo đơn vị thập phân. Với replication factor 3, tổng dữ liệu replica khoảng 27,22 TB. Nếu mục tiêu disk utilization tối đa là 70%:
+After compression, one copy takes roughly 9,072,000 MB, or about 9.07 TB in decimal units. With replication factor 3, total replica data is roughly 27.22 TB. With a maximum target disk utilization of 70%:
 
 \[
 ProvisionedDisk \geq \frac{27.22}{0.7} \approx 38.9\ TB
 \]
 
-Đây là ước lượng sơ bộ cho toàn cụm. Khi lập kế hoạch thực tế, cần cộng thêm overhead, dung lượng cho rebalance/replica recovery, phân bố dữ liệu không đều và dung lượng dự phòng khi broker bảo trì hoặc gặp sự cố. Dùng tốc độ trung bình cho retention; dùng tốc độ đỉnh cho throughput và khả năng chịu burst.
+This is a preliminary cluster-wide estimate. In production planning, add overhead, headroom for rebalances/replica recovery, uneven data distribution, and reserve capacity for broker maintenance or failures. Use average ingress for retention storage; use peak ingress for throughput and burst sizing.
 
-### 6.2 Replication làm tăng tài nguyên cụm
+### 6.2 Replication Increases Cluster Resource Consumption
 
-Với replication factor 3, mỗi partition có một leader và hai follower replica. Producer ghi vào leader; follower fetch dữ liệu để theo kịp leader. Replication tăng khả năng chịu lỗi nhưng cũng làm tăng lượng dữ liệu ghi trên disk và traffic nội bộ giữa broker.
+With replication factor 3, each partition has one leader and two follower replicas. Producers write to the leader; followers fetch data to stay caught up with the leader. Replication improves fault tolerance while increasing disk writes and inter-broker network traffic.
 
-Khi benchmark, hãy dùng cấu hình gần production, ví dụ replication factor 3 và `acks=all` nếu đó là yêu cầu độ bền. `min.insync.replicas` cần được đặt phù hợp với replication factor và mục tiêu chấp nhận lỗi. Số partition cần tính dựa trên throughput thực tế của cấu hình đó, không chỉ throughput ghi đơn giản vào một broker.
+When benchmarking, use a production-like configuration—such as replication factor 3 and `acks=all` if durability requires it. `min.insync.replicas` must be aligned with the replication factor and fault-tolerance goal. Partition counts should be based on throughput measured under that configuration, not un-replicated single-broker writes.
 
-## 7. Đối chiếu với số broker và chi phí vận hành
+## 7. Checking Against Broker Count and Operational Overhead
 
-Giả sử topic có \(P\) partition và replication factor \(RF\). Tổng số replica partition của topic xấp xỉ:
+Suppose a topic has \(P\) partitions and replication factor \(RF\). Total partition replicas for the topic are approximately:
 
 \[
 ReplicaCount = P \times RF
 \]
 
-Nếu cụm có \(B\) broker và replica được phân phối tương đối đều, số replica partition trung bình trên mỗi broker xấp xỉ:
+If the cluster has \(B\) brokers and replicas are distributed relatively evenly, average partition replicas per broker are roughly:
 
 \[
 ReplicasPerBroker \approx \frac{P \times RF}{B}
 \]
 
-Đây chỉ là phép chia trung bình. Kafka còn phải phân phối leader, follower, rack và zone theo cấu hình; không nên dùng con số trung bình để bỏ qua chênh lệch tải thực tế.
+This is only an average. Kafka also places leaders, followers, racks, and zones per configuration; do not rely on averages to overlook real load imbalances.
 
-Ví dụ topic có 18 partition, replication factor 3 và cụm 6 broker:
+For example, a topic with 18 partitions, replication factor 3, and a 6-broker cluster:
 
-- Tổng replica partition: \(18 \times 3 = 54\).
-- Trung bình khoảng 9 replica partition trên mỗi broker.
-- Leader của 18 partition được phân phối giữa các broker; một broker có thể giữ nhiều leader và follower của nhiều topic khác.
+- Total partition replicas: \(18 \times 3 = 54\).
+- Average of roughly 9 partition replicas per broker.
+- Leaders for the 18 partitions are distributed across brokers; one broker may hold multiple leaders and followers across many other topics as well.
 
-Một topic có vẻ nhỏ vẫn có thể góp phần tạo ra tổng số partition lớn nếu hệ thống có hàng trăm topic. Hãy tính tổng partition và replica của toàn cụm, không chỉ xem từng topic riêng lẻ.
+A seemingly small topic can still contribute to a large total partition count when a system has hundreds of topics. Always sum partitions and replicas across the entire cluster, not just one topic in isolation.
 
-Mỗi partition làm phát sinh metadata, log segment, index, file handle, hoạt động phục hồi và công việc theo dõi. Nhiều partition nhỏ có thể tạo chi phí đáng kể khi broker khởi động lại, di chuyển replica hoặc controller xử lý thay đổi metadata. Năng lực quản lý partition trên mỗi broker phụ thuộc phiên bản Kafka, tài nguyên, kích thước segment, workload và cách vận hành; không có một giới hạn cố định áp dụng cho mọi cụm.
+Every partition adds metadata, log segments, indexes, file handles, recovery work, and monitoring overhead. Many small partitions can add significant cost during broker restarts, replica moves, or controller metadata updates. Per-broker partition capacity depends on Kafka version, hardware, segment size, workload, and operations; no single fixed limit applies to every cluster.
 
-Khi đánh giá, hãy kiểm tra:
+When evaluating capacity, inspect:
 
-- CPU và thời gian GC của broker/controller.
-- Disk throughput, latency, dung lượng trống và tốc độ phục hồi replica.
-- Network ingress/egress và traffic replication.
-- Số partition/replica và số leader trên từng broker.
-- Số file mở, số log segment và thời gian khởi động/recovery.
-- Thời gian rebalance và ảnh hưởng đến consumer lag.
+- Broker/controller CPU and GC time.
+- Disk throughput, latency, free space, and replica recovery speed.
+- Network ingress/egress and replication traffic.
+- Partition/replica and leader counts per broker.
+- Open file handles, log segment counts, and startup/recovery time.
+- Rebalance duration and consumer lag impact.
 
-## 8. Phân bố key có thể làm sai lệch phép tính
+## 8. Key Distribution Can Skew Calculations
 
-Các công thức throughput thường giả định tải được phân phối tương đối đều. Trong thực tế, producer thường chọn partition theo key. Nếu một key chiếm phần lớn traffic, partition chứa key đó có thể nóng dù tổng số partition lớn.
+Throughput formulas usually assume load is distributed relatively evenly. In practice, producers often choose partitions by key. If a single key accounts for most traffic, the partition holding that key can run hot regardless of how large the total partition count is.
 
-Ví dụ, topic có 24 partition nhưng 40% record đều mang key `tenant-001`. Những record này tiếp tục đi vào một partition theo quy tắc partitioner. Thêm partition có thể cải thiện phân phối các key khác nhưng không tự chia một key thành nhiều partition mà vẫn giữ thứ tự của key đó.
+For example, a topic has 24 partitions, yet 40% of records carry key `tenant-001`. Those records continue going to one partition under the partitioner's rules. Adding partitions may improve distribution for other keys, but it will not split one key across multiple partitions while keeping that key ordered.
 
-Trước khi quyết định số partition:
+Before finalizing partition counts:
 
-1. Đo số lượng key khác nhau và tần suất theo key.
-2. Tính tỷ lệ traffic của các key lớn nhất.
-3. Kiểm tra byte/giây và record/giây theo từng partition trong thử nghiệm.
-4. Xác định key nóng có thể chia nhỏ hay không về mặt nghiệp vụ.
-5. Nếu shard một key, xác nhận ứng dụng có thể chấp nhận mất thứ tự tổng thể giữa các shard.
+1. Measure the number of distinct keys and per-key frequencies.
+2. Compute the traffic share of the largest keys.
+3. Inspect bytes/sec and records/sec per partition during tests.
+4. Determine whether hot keys can be split from a business perspective.
+5. If sharding a key, confirm the application can accept losing total order across shards.
 
-Nếu yêu cầu ordering bắt buộc cho một thực thể nóng, giới hạn throughput của partition chứa thực thể đó là một giới hạn kiến trúc. Cần tối ưu xử lý, payload, batching, downstream hoặc thay đổi cách phân chia nghiệp vụ thay vì chỉ tăng số partition.
+If strict ordering is mandatory for a hot entity, the throughput limit of the single partition holding that entity becomes an architectural constraint. Optimize processing, payloads, batching, downstream systems, or domain partitioning rather than simply adding partitions.
 
-## 9. Quy trình benchmark và hiệu chỉnh
+## 9. Benchmarking and Calibration Process
 
-Ước lượng bằng công thức giúp chọn cấu hình ban đầu. Trước khi đưa vào production, hãy kiểm chứng bằng thử nghiệm có kiểm soát:
+Formula estimates yield an initial configuration. Before going to production, validate with controlled testing:
 
-1. **Tạo topic thử nghiệm** với partition count và replication factor dự kiến.
-2. **Sinh dữ liệu thực tế** về kích thước record, key distribution, tốc độ đỉnh và burst.
-3. **Đo producer**: records/sec, MB/sec, p95/p99 produce latency, error/retry rate và CPU client.
-4. **Đo broker**: CPU, disk latency/throughput, network, request queue, ISR và under-replicated partitions.
-5. **Đo consumer**: throughput xử lý, lag theo partition, thời gian xử lý record, rebalance và lỗi downstream.
-6. **Tăng tải từng bước** để xác định điểm mà latency hoặc lag bắt đầu tăng nhanh.
-7. **Thử lỗi và phục hồi**: dừng một broker, quan sát leader election, replica catch-up, consumer rebalance và thời gian trở lại ổn định.
-8. **Điều chỉnh partition count** hoặc cấu hình producer/consumer rồi chạy lại cùng một workload để so sánh.
+1. **Create a test topic** with the planned partition count and replication factor.
+2. **Generate realistic data** matching record sizes, key distribution, peak rates, and bursts.
+3. **Measure producer metrics**: records/sec, MB/sec, p95/p99 produce latency, error/retry rate, and client CPU.
+4. **Measure broker metrics**: CPU, disk latency/throughput, network, request queues, ISR, and under-replicated partitions.
+5. **Measure consumer metrics**: processing throughput, per-partition lag, record processing time, rebalances, and downstream errors.
+6. **Ramp load incrementally** to find the point where latency or lag starts climbing sharply.
+7. **Test failure and recovery**: stop a broker and observe leader election, replica catch-up, consumer rebalances, and time to stabilize.
+8. **Adjust partition count** or producer/consumer settings and rerun the exact same workload to compare.
 
-Không thay đổi đồng thời quá nhiều biến trong một lượt benchmark. Nếu cùng lúc đổi partition count, compression, batch size và consumer concurrency, sẽ khó xác định yếu tố nào tạo ra khác biệt.
+Do not change too many variables simultaneously in a single benchmark run. Changing partition count, compression, batch size, and consumer concurrency all at once makes it hard to identify which factor caused the observed difference.
 
-### 9.1 Các chỉ số cần quan sát
+### 9.1 Metrics to Observe
 
-| Nhóm | Chỉ số | Dấu hiệu cần chú ý |
+| Category | Metrics | Warning Signs |
 |---|---|---|
-| Producer | Record/byte in rate, produce latency, retry/error | Latency tăng hoặc retry kéo dài khi tải đạt ngưỡng |
-| Partition | Bytes/records in theo partition | Một vài partition nhận tải vượt trội |
-| Consumer | Lag và tốc độ xử lý theo partition | Lag tăng liên tục dù consumer đã ổn định |
-| Broker | CPU, disk latency, network, request queue | Một tài nguyên chạm trần trước các tài nguyên khác |
-| Replication | ISR, under-replicated partitions, replica lag | Replica không theo kịp hoặc ISR co lại |
-| Điều phối | Rebalance duration, partition assignment | Rebalance kéo dài hoặc gây gián đoạn xử lý |
+| Producer | Record/byte in rate, produce latency, retries/errors | Latency rises or retries persist under load |
+| Partition | Bytes/records in per partition | A few partitions absorb disproportionate load |
+| Consumer | Lag and processing rate per partition | Lag climbs steadily despite stable consumers |
+| Broker | CPU, disk latency, network, request queue | One resource hits saturation ahead of others |
+| Replication | ISR, under-replicated partitions, replica lag | Replicas fall behind or ISR shrinks |
+| Coordination | Rebalance duration, partition assignment | Long rebalances or processing interruptions |
 
-Với Kafka, tổng consumer lag của topic có thể che giấu một partition bị nghẽn. Luôn xem lag theo partition và đối chiếu với tốc độ ghi/đọc, key distribution và consumer đang được gán partition đó.
+In Kafka, aggregate topic consumer lag can mask a single congested partition. Always inspect lag per partition and correlate with ingress/egress rates, key distribution, and the consumer assigned to that partition.
 
-## 10. Tăng hoặc giảm số partition sau khi topic đã chạy
+## 10. Increasing or Decreasing Partitions After a Topic Is Live
 
-Tăng partition có thể giúp tăng mức song song và dung lượng phân phối, nhưng cần cân nhắc tác động tới key-to-partition mapping. Với partitioner dựa trên hash và số partition, một số key có thể được định tuyến sang partition khác sau khi tăng số lượng. Record cũ vẫn nằm ở partition cũ; record mới có thể đi vào partition mới. Vì vậy, Kafka không bảo đảm một thứ tự xuyên suốt cho cùng key qua thời điểm thay đổi topology.
+Increasing partitions can add parallelism and distribution capacity, but you must weigh the impact on key-to-partition mapping. With partitioners based on hashes and partition counts, some keys may route to different partitions after the increase. Old records remain in old partitions; new records may enter new partitions. Thus, Kafka does not guarantee continuous ordering for the same key across a topology change.
 
-Kafka không cung cấp thao tác giảm số partition của topic hiện có theo cách thông thường. Nếu tạo quá nhiều partition, hướng xử lý thường là tạo topic mới với số partition phù hợp, chuyển dữ liệu/producer/consumer theo kế hoạch và ngừng topic cũ sau khi đối soát.
+Kafka does not provide a standard operation to decrease the partition count of an existing topic. If too many partitions were created, the typical remedy is to create a new topic with the right partition count, migrate data/producers/consumers according to plan, and retire the old topic after verification.
 
-Trước khi tăng partition, hãy xem xét:
+Before increasing partitions, evaluate:
 
-- Có thực sự thiếu partition hay bottleneck nằm ở downstream, CPU, disk hoặc network?
-- Consumer group có thể tận dụng thêm partition hay số consumer đã đủ?
-- Key nào bị ảnh hưởng khi partitioner ánh xạ lại?
-- Có yêu cầu giữ ordering xuyên suốt quá trình thay đổi không?
-- Broker còn đủ tài nguyên cho replica, file, metadata và recovery không?
+- Are partitions genuinely the bottleneck, or is the bottleneck downstream, CPU, disk, or network?
+- Can the consumer group utilize additional partitions, or are consumers already sufficient?
+- Which keys will remap when the partitioner recalculates?
+- Must ordering be preserved across the transition?
+- Do brokers still have enough capacity for additional replicas, files, metadata, and recovery?
 
-Đối với topic cần ordering nghiêm ngặt theo key, có thể cần tạo topic mới và chuyển đổi theo mốc dữ liệu thay vì tăng partition trực tiếp.
+For topics requiring strict key-based ordering, creating a new topic and cutting over at a clean data boundary may be necessary instead of increasing partitions in place.
 
-## 11. Các sai lầm thường gặp khi sizing
+## 11. Common Sizing Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ dựa vào số consumer hiện tại | Có thể thiếu partition khi cần tăng worker hoặc tăng throughput | Tính thêm throughput và tăng trưởng dự kiến |
-| Dùng throughput tối đa trong benchmark ngắn | Production chạm ngưỡng latency hoặc lag khi tải kéo dài | Dùng năng lực bền vững tại p95/p99 mục tiêu và có headroom |
-| Chỉ đo MB/s, bỏ qua records/s | CPU và overhead mỗi record có thể trở thành bottleneck | Tính cả byte/giây và record/giây |
-| Benchmark không có replication | Ước lượng cao hơn năng lực cụm production | Benchmark với RF, `acks` và ISR dự kiến |
-| Dùng peak để tính retention storage | Có thể cấp phát quá lớn hoặc hiểu sai nhu cầu lưu | Dùng average ingress cho retention, peak cho throughput |
-| Bỏ qua key skew | Một partition nóng dù tổng partition đủ lớn | Đo phân bố key và traffic từng partition |
-| Tăng partition như cách xử lý mọi lag | Tăng chi phí mà không giải quyết bottleneck downstream | Xác định nguyên nhân lag trước khi thay đổi topology |
-| Quên tính tổng partition của toàn cụm | Broker chịu tải metadata/replica cao hơn dự kiến | Tổng hợp partition và replica trên tất cả topic |
+| Sizing solely by current consumer count | Running short on partitions when scaling workers or throughput | Factor in throughput and projected growth |
+| Using peak throughput from a short burst test | Production hits latency or lag limits under sustained load | Use sustainable capacity at target p95/p99 with headroom |
+| Measuring only MB/s and ignoring records/s | CPU and per-record overhead become the bottleneck | Calculate both bytes/sec and records/sec |
+| Benchmarking without replication | Overestimating production cluster capacity | Benchmark with planned RF, `acks`, and ISR |
+| Using peak rate for retention storage | Over-provisioning disk or miscalculating retention needs | Use average ingress for retention, peak for throughput |
+| Ignoring key skew | One hot partition despite plenty of total partitions | Measure key distribution and per-partition traffic |
+| Increasing partitions as a cure-all for lag | Adds overhead without fixing downstream bottlenecks | Diagnose root cause of lag before changing topology |
+| Forgetting cluster-wide total partition count | Brokers face higher metadata/replica load than planned | Sum partitions and replicas across all topics |
 
-## Kết luận
+## Conclusion
 
-Ước lượng partition cần kết hợp ba nhu cầu: throughput ghi, throughput đọc và mức song song của consumer. Hãy đo năng lực bền vững của một partition trong cấu hình gần production, tính số partition theo byte/giây và record/giây, rồi lấy mức lớn nhất cùng với nhu cầu consumer. Sau đó kiểm tra retention, replication, phân bố key, số broker và chi phí quản lý partition.
+Partition sizing combines three demands: write throughput, read throughput, and consumer parallelism. Measure sustainable single-partition capacity under near-production configurations, compute partitions for both bytes/sec and records/sec, and take the maximum alongside consumer needs. Then validate retention, replication, key distribution, broker count, and partition management overhead.
 
-Với hệ thống KAFKA, số partition là quyết định ảnh hưởng lâu dài đến ordering, consumer group, dung lượng và khả năng phục hồi. Bắt đầu bằng một phép tính có giả định rõ ràng, benchmark end-to-end, quan sát lag theo partition và dành khoảng tăng trưởng hợp lý. Khi lưu lượng hoặc kiến trúc thay đổi, hãy đánh giá lại bằng số liệu vận hành và lập kế hoạch chuyển đổi cẩn thận để giữ đúng yêu cầu nghiệp vụ.
+In KAFKA systems, partition count is a long-term decision affecting ordering, consumer groups, storage, and recoverability. Start from calculations with explicit assumptions, benchmark end-to-end, monitor per-partition lag, and reserve reasonable headroom for growth. When traffic or architecture evolves, re-evaluate using operational metrics and plan transitions carefully to preserve business requirements.

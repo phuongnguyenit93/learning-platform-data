@@ -1,55 +1,55 @@
-# Luồng gói tin từ ứng dụng qua network namespace đến mạng ngoài
+# Packet Flow from Application Through Network Namespace to External Network
 
-Trong chương **Mạng container, DNS và công bố dịch vụ**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Để chẩn đoán kết nối container, cần hiểu gói tin đi từ socket của ứng dụng qua network namespace, interface ảo, bridge và routing của host như thế nào trước khi tới mạng ngoài.
+In the **Container Networking, DNS, and Service Publishing** chapter, the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while also practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. To diagnose container connectivity, it is necessary to understand how a packet travels from the application's socket through the network namespace, virtual interfaces, bridge, and host routing before reaching the external network.
 
-Trên Linux, container dùng bridge network thường có một network namespace riêng. Namespace này có interface `lo` và `eth0`, địa chỉ IP, bảng định tuyến, neighbor table và các socket riêng. Một đầu của cặp veth nằm trong namespace container; đầu còn lại nối vào bridge trên host. Host thực hiện chuyển tiếp gói tin và có thể áp dụng NAT, firewall, connection tracking hoặc các chính sách mạng khác.
+On Linux, a container using a bridge network typically has its own network namespace. This namespace has its own `lo` and `eth0` interfaces, IP addresses, routing table, neighbor table, and sockets. One end of the veth pair resides inside the container namespace; the other end connects to a bridge on the host. The host forwards packets and may apply NAT, firewall rules, connection tracking, or other network policies.
 
-Luồng đi ra ngoài và luồng đi vào cổng đã publish có đường đi khác nhau. Nắm được từng chặng giúp xác định lỗi nằm ở ứng dụng, namespace, veth/bridge, routing, NAT, firewall, DNS hay mạng bên ngoài.
+The outbound flow and the inbound flow through a published port follow different paths. Understanding each hop helps pinpoint whether an issue lies in the application, namespace, veth/bridge, routing, NAT, firewall, DNS, or external network.
 
-## 1. Các thành phần trong đường đi của gói tin
+## 1. Components in the Packet Path
 
-Một kết nối từ ứng dụng trong container tới máy chủ Internet có thể đi qua các thành phần sau:
+A connection from an application inside a container to an Internet server can pass through the following components:
 
-1. **Socket của ứng dụng:** ứng dụng gọi `connect()`, `send()` hoặc API mạng tương ứng. Kernel gắn socket với địa chỉ nguồn, cổng nguồn, địa chỉ đích và cổng đích.
-2. **Network namespace của container:** cung cấp interface, địa chỉ IP, route và network stack mà tiến trình trong container nhìn thấy.
-3. **Interface `eth0` của container:** thường là một đầu của cặp virtual Ethernet (veth).
-4. **Đầu veth trên host:** nối namespace container với thiết bị mạng phía host.
-5. **Linux bridge:** chuyển frame giữa các cổng bridge và cung cấp gateway cho subnet container trong mô hình bridge thông thường.
-6. **Routing và firewall trên host:** kernel tra bảng định tuyến, áp dụng các rule lọc và quyết định interface đi ra.
-7. **NAT hoặc định tuyến trực tiếp:** host có thể thay địa chỉ nguồn bằng địa chỉ host (SNAT/MASQUERADE), hoặc định tuyến subnet container trực tiếp nếu mạng được cấu hình như vậy.
-8. **Interface mạng ngoài:** frame được gửi qua NIC của host tới router hoặc gateway bên ngoài.
+1. **Application socket:** The application calls `connect()`, `send()`, or the corresponding networking API. The kernel associates the socket with a source address, source port, destination address, and destination port.
+2. **Container network namespace:** Provides the interfaces, IP addresses, routes, and network stack seen by processes inside the container.
+3. **Container `eth0` interface:** Usually one end of a virtual Ethernet (veth) pair.
+4. **Host-side veth end:** Connects the container namespace to the host-side network device.
+5. **Linux bridge:** Forwards frames between bridge ports and provides the gateway for the container subnet in a typical bridge model.
+6. **Host routing and firewall:** The kernel looks up the routing table, applies filtering rules, and decides the outgoing interface.
+7. **NAT or direct routing:** The host may replace the source address with the host address (SNAT/MASQUERADE), or route the container subnet directly if the network is configured to do so.
+8. **External network interface:** The frame is sent out through the host's NIC to the external router or gateway.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng trong container] --> B[Socket / TCP-IP stack]
+    A[Application in container] --> B[Socket / TCP-IP stack]
     B --> C[Network namespace: eth0]
-    C --> D[Veth peer trên host]
+    C --> D[Host-side veth peer]
     D --> E[Linux bridge]
-    E --> F[Routing / firewall host]
-    F --> G[NAT hoặc route trực tiếp]
+    E --> F[Host routing / firewall]
+    F --> G[NAT or direct route]
     G --> H[Host NIC]
-    H --> I[Router / mạng ngoài]
+    H --> I[Router / external network]
 ```
 
-Sơ đồ là mô hình khái quát của bridge networking trên Linux. Các chi tiết như vị trí rule NAT, backend firewall, userland proxy và cách xử lý IPv6 phụ thuộc phiên bản engine, cấu hình mạng và nền tảng.
+This diagram is a conceptual model of bridge networking on Linux. Details such as NAT rule placement, firewall backend, userland proxy, and IPv6 handling depend on the engine version, network configuration, and platform.
 
-## 2. Network namespace cô lập điều gì?
+## 2. What Does a Network Namespace Isolate?
 
-Network namespace cung cấp một góc nhìn mạng riêng cho nhóm tiến trình. Những thành phần thường được cô lập gồm:
+A network namespace provides a separate network view for a group of processes. Components commonly isolated include:
 
-- Network interfaces và trạng thái interface.
-- Địa chỉ IPv4/IPv6 và bảng định tuyến.
-- Neighbor table (ARP hoặc IPv6 neighbor discovery).
-- Socket và port đang lắng nghe.
-- Một số cấu hình network stack, multicast và firewall liên quan đến namespace.
+- Network interfaces and interface states.
+- IPv4/IPv6 addresses and routing tables.
+- Neighbor tables (ARP or IPv6 neighbor discovery).
+- Sockets and listening ports.
+- Certain network stack, multicast, and firewall configurations associated with the namespace.
 
-Do đó, hai container trong hai network namespace riêng có thể cùng lắng nghe cổng `8080` mà không xung đột. Mỗi container có `127.0.0.1` riêng; địa chỉ loopback trong container không phải loopback của host hoặc container khác.
+As a result, two containers in two separate network namespaces can both listen on port `8080` without conflict. Each container has its own `127.0.0.1`; the loopback address inside a container is not the loopback of the host or of another container.
 
-Ví dụ, ứng dụng bind vào `127.0.0.1:8080` bên trong container chỉ nhận kết nối qua loopback của chính namespace đó. Việc publish `-p 8080:8080` không tự làm ứng dụng bind vào mọi interface. Để nhận kết nối được chuyển tiếp tới interface container, ứng dụng thường cần lắng nghe trên `0.0.0.0:8080` hoặc địa chỉ interface container phù hợp.
+For example, an application binding to `127.0.0.1:8080` inside a container only accepts connections over that namespace's loopback. Publishing `-p 8080:8080` does not automatically make the application bind to all interfaces. To accept connections forwarded to the container interface, the application usually needs to listen on `0.0.0.0:8080` or the appropriate container interface address.
 
-### Quan sát network namespace
+### Observing a Network Namespace
 
-Trong container có công cụ `ip`:
+Inside a container that has the `ip` tool:
 
 ```bash
 ip address
@@ -58,9 +58,9 @@ ip link
 ss -lntup
 ```
 
-Các lệnh trên cho biết interface, địa chỉ, route và socket trong namespace mà lệnh đang chạy. Image tối giản có thể không cài `iproute2` hoặc `ip`; khi đó có thể dùng container chẩn đoán hoặc công cụ trên host.
+These commands show the interfaces, addresses, routes, and sockets inside the namespace where the command is running. Minimal images may not include `iproute2` or `ip`; in that case, you can use a diagnostic container or tools on the host.
 
-Trên host Linux, xem PID của container rồi chạy lệnh trong network namespace đó:
+On a Linux host, check the container's PID and run commands inside that network namespace:
 
 ```bash
 docker inspect -f '{{.State.Pid}}' web
@@ -68,14 +68,14 @@ sudo nsenter -t <container-pid> -n ip address
 sudo nsenter -t <container-pid> -n ip route
 ```
 
-`nsenter -n` chạy lệnh trong network namespace của tiến trình được chỉ định. Cần quyền phù hợp trên host. PID lấy từ Docker phải còn tồn tại; nếu container đã dừng, namespace có thể không còn được giữ theo cách mong đợi.
+`nsenter -n` runs a command inside the network namespace of the specified process. Appropriate privileges on the host are required. The PID retrieved from Docker must still exist; if the container has stopped, the namespace may no longer be retained in the expected way.
 
-## 3. Veth pair kết nối namespace với host
+## 3. Veth Pairs Connect the Namespace to the Host
 
-Virtual Ethernet (veth) thường được tạo thành một cặp interface nối trực tiếp với nhau. Frame gửi vào một đầu sẽ xuất hiện ở đầu còn lại. Một đầu được chuyển vào network namespace container và thường mang tên `eth0`; đầu kia ở host và được gắn vào bridge.
+Virtual Ethernet (veth) is typically created as a pair of interfaces directly connected to each other. A frame sent into one end appears at the other end. One end is moved into the container network namespace and is usually named `eth0`; the other end remains on the host and is attached to a bridge.
 
 ```text
-Network namespace container             Network namespace host
+Container network namespace              Host network namespace
 -----------------------------           -----------------------
 eth0 10.10.0.2/24  <==================>  vethXXXX
                                              |
@@ -83,9 +83,9 @@ eth0 10.10.0.2/24  <==================>  vethXXXX
                                         br-app 10.10.0.1/24
 ```
 
-Veth không tự thực hiện NAT hoặc định tuyến Internet. Nó chỉ tạo liên kết Ethernet ảo giữa hai namespace. Việc frame tiếp tục được bridge chuyển tiếp hay kernel định tuyến phụ thuộc cấu trúc interface, địa chỉ, route và rule trên host.
+Veth does not perform NAT or Internet routing on its own. It only creates a virtual Ethernet link between two namespaces. Whether the frame continues to be forwarded by a bridge or routed by the kernel depends on the interface layout, addresses, routes, and rules on the host.
 
-Kiểm tra interface và bridge trên host:
+Inspect interfaces and bridges on the host:
 
 ```bash
 ip -br link
@@ -94,16 +94,16 @@ bridge link
 bridge fdb show
 ```
 
-`bridge link` cho biết các cổng đang thuộc bridge nào. `bridge fdb show` hiển thị forwarding database, giúp quan sát địa chỉ MAC được học trên các cổng bridge.
+`bridge link` shows which ports belong to which bridge. `bridge fdb show` displays the forwarding database, allowing you to observe MAC addresses learned on the bridge ports.
 
-## 4. Bridge network và gateway của container
+## 4. Bridge Networks and the Container Gateway
 
-Khi tạo bridge network, Docker Engine trên Linux thường tạo một Linux bridge ở host và cấp địa chỉ gateway cho bridge. Container kết nối vào bridge qua veth và nhận địa chỉ IP thuộc subnet của network.
+When creating a bridge network, Docker Engine on Linux typically creates a Linux bridge on the host and assigns a gateway address to the bridge. Containers connect to the bridge via veth and receive an IP address from the network's subnet.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Host Linux
+Linux Host
   br-app: 172.20.0.1/16
       |
       +---- vethA ===== eth0 (container A: 172.20.0.2/16)
@@ -111,120 +111,120 @@ Host Linux
       +---- vethB ===== eth0 (container B: 172.20.0.3/16)
 ```
 
-Container thường có default route trỏ tới địa chỉ bridge:
+A container typically has a default route pointing to the bridge address:
 
 ```bash
 ip route
 ```
 
-Kết quả có thể có dạng:
+Output may look like:
 
 ```text
 default via 172.20.0.1 dev eth0
 172.20.0.0/16 dev eth0 proto kernel scope link src 172.20.0.2
 ```
 
-Khi đích nằm ngoài subnet trực tiếp, container gửi frame tới MAC của gateway. Host bridge nhận frame và kernel xử lý gói IP theo bảng định tuyến. Bridge chủ yếu xử lý lớp 2; routing giữa subnet container và mạng ngoài là chức năng lớp 3 của kernel host.
+When the destination is outside the directly connected subnet, the container sends the frame to the gateway's MAC address. The host bridge receives the frame and the kernel processes the IP packet according to its routing table. The bridge primarily operates at Layer 2; routing between the container subnet and external networks is a Layer 3 function of the host kernel.
 
-Tên bridge và subnet phụ thuộc network được tạo. Docker bridge mặc định thường có tên `docker0`; user-defined bridge có thể tạo bridge riêng với tên như `br-...`. Không nên hard-code tên hoặc subnet vào script chẩn đoán mà không kiểm tra cấu hình thực tế.
+The bridge name and subnet depend on the created network. The default Docker bridge is usually named `docker0`; a user-defined bridge may create a separate bridge with a name like `br-...`. Do not hard-code names or subnets into diagnostic scripts without checking the actual configuration.
 
-## 5. Luồng gói tin đi từ container ra mạng ngoài
+## 5. Outbound Packet Flow from Container to External Network
 
-Giả sử ứng dụng trong container `172.20.0.2` kết nối tới máy chủ `203.0.113.20:443`. Địa chỉ `203.0.113.20` chỉ là địa chỉ minh họa thuộc dải tài liệu, không phải máy chủ Internet thực.
+Suppose an application in container `172.20.0.2` connects to server `203.0.113.20:443`. The address `203.0.113.20` is only an illustrative documentation-range address, not a real Internet server.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant N as Network namespace
-    participant V as Veth / bridge host
+    participant V as Veth / host bridge
     participant K as Host routing + NAT
-    participant R as Router / mạng ngoài
+    participant R as Router / external network
     A->>N: connect(203.0.113.20:443)
-    N->>N: Chọn route qua default gateway
-    N->>V: Frame qua eth0 và veth
-    V->>K: Bridge chuyển frame tới host stack
+    N->>N: Select route via default gateway
+    N->>V: Frame via eth0 and veth
+    V->>K: Bridge forwards frame to host stack
     K->>K: Route, firewall, conntrack
-    K->>K: MASQUERADE/SNAT nếu cấu hình
-    K->>R: Gửi qua host NIC
-    R-->>K: Gói phản hồi
-    K->>K: Conntrack đảo NAT
-    K->>V: Route về bridge/veth
-    V->>N: Gói tới eth0 container
-    N->>A: TCP/IP stack chuyển dữ liệu vào socket
+    K->>K: MASQUERADE/SNAT if configured
+    K->>R: Send via host NIC
+    R-->>K: Response packet
+    K->>K: Conntrack reverses NAT
+    K->>V: Route back to bridge/veth
+    V->>N: Packet arrives at container eth0
+    N->>A: TCP/IP stack delivers data to socket
 ```
 
-### Bước 1: Ứng dụng tạo socket
+### Step 1: The Application Creates a Socket
 
-Ứng dụng yêu cầu kết nối TCP tới `203.0.113.20:443`. Kernel trong network namespace chọn địa chỉ nguồn và cổng nguồn tạm thời, ví dụ `172.20.0.2:43120`.
+The application requests a TCP connection to `203.0.113.20:443`. The kernel inside the network namespace selects a source address and ephemeral source port, such as `172.20.0.2:43120`.
 
-### Bước 2: Tra bảng định tuyến trong container
+### Step 2: Routing Table Lookup Inside the Container
 
-Kernel kiểm tra route để xác định đường đi. Vì đích không thuộc subnet `172.20.0.0/16`, gói được gửi tới default gateway `172.20.0.1` qua `eth0`.
+The kernel checks routes to determine the path. Because the destination is not within the `172.20.0.0/16` subnet, the packet is sent to the default gateway `172.20.0.1` via `eth0`.
 
-### Bước 3: Gửi frame qua veth và bridge
+### Step 3: Sending the Frame Over Veth and Bridge
 
-Container đóng gói gói IP trong frame Ethernet, dùng MAC của gateway làm MAC đích. Frame đi qua `eth0`, xuất hiện ở veth peer trên host và được bridge xử lý.
+The container encapsulates the IP packet in an Ethernet frame using the gateway's MAC address as the destination MAC. The frame leaves through `eth0`, appears at the veth peer on the host, and is handled by the bridge.
 
-### Bước 4: Host định tuyến và áp dụng firewall
+### Step 4: Host Routing and Firewall Evaluation
 
-Gói IP được kernel host xử lý. Host kiểm tra route tới địa chỉ đích và các rule firewall/forwarding. Nếu `net.ipv4.ip_forward` bị tắt hoặc rule FORWARD chặn gói, kết nối có thể không đi tiếp.
+The IP packet is processed by the host kernel. The host checks the route to the destination address and evaluates firewall/forwarding rules. If `net.ipv4.ip_forward` is disabled or a FORWARD rule blocks the packet, the connection cannot proceed.
 
-Kiểm tra trạng thái IPv4 forwarding trên Linux host:
+Check IPv4 forwarding status on the Linux host:
 
 ```bash
 sysctl net.ipv4.ip_forward
 ```
 
-Giá trị `1` cho biết IPv4 forwarding đang bật. Với IPv6, cần kiểm tra cấu hình forwarding tương ứng. Container engine thường tự cấu hình các thiết lập cần thiết cho network mà nó quản lý; không nên bật/tắt thủ công mà không hiểu ảnh hưởng tới toàn host.
+A value of `1` indicates that IPv4 forwarding is enabled. For IPv6, check the corresponding forwarding configuration. The container engine usually configures the required settings for networks it manages; do not enable or disable it manually without understanding the impact across the entire host.
 
-### Bước 5: NAT địa chỉ nguồn nếu dùng masquerading
+### Step 5: Source Address NAT When Using Masquerading
 
-Trong bridge network phổ biến, host có thể dùng SNAT/MASQUERADE để đổi địa chỉ nguồn từ IP riêng của container thành địa chỉ IP của host trên interface đi ra. Ví dụ:
+In common bridge networks, the host may use SNAT/MASQUERADE to translate the source address from the container's private IP to the host's IP address on the outgoing interface. For example:
 
 ```text
-Trước NAT: 172.20.0.2:43120 -> 203.0.113.20:443
-Sau NAT:   198.51.100.10:53001 -> 203.0.113.20:443
+Before NAT: 172.20.0.2:43120 -> 203.0.113.20:443
+After NAT:  198.51.100.10:53001 -> 203.0.113.20:443
 ```
 
-`198.51.100.10` cũng là địa chỉ minh họa. Router bên ngoài chỉ nhìn thấy địa chỉ nguồn đã được NAT. Conntrack lưu trạng thái ánh xạ để gói phản hồi có thể được dịch ngược về địa chỉ container ban đầu.
+`198.51.100.10` is also an illustrative address. External routers only see the NATed source address. Conntrack stores the mapping state so that return packets can be translated back to the original container address.
 
-Không phải mọi mạng container đều bắt buộc NAT. Nếu subnet container được định tuyến trực tiếp qua hạ tầng mạng và router biết route về subnet đó, có thể sử dụng routing không NAT. IPv6 cũng có thể được triển khai theo mô hình định tuyến trực tiếp thay vì masquerading.
+Not every container network requires NAT. If the container subnet is directly routable through the network infrastructure and routers know the route back to that subnet, direct routing without NAT can be used. IPv6 can also be deployed using direct routing rather than masquerading.
 
-### Bước 6: Gửi qua NIC của host
+### Step 6: Sending Through the Host NIC
 
-Sau khi route và NAT được áp dụng, kernel gửi frame qua interface vật lý hoặc interface uplink phù hợp. Router của host chuyển tiếp gói tới mạng đích. Từ thời điểm này, các router trung gian xử lý gói như lưu lượng IP thông thường.
+After routing and NAT are applied, the kernel sends the frame out through the appropriate physical or uplink interface. The host's router forwards the packet toward the destination network. From this point on, intermediate routers handle the packet as normal IP traffic.
 
-## 6. Luồng gói phản hồi quay về container
+## 6. Return Packet Flow Back to the Container
 
-Khi máy chủ ngoài trả lời, gói phản hồi đến địa chỉ host đã được NAT. Conntrack nhận diện gói thuộc kết nối đã thiết lập và thực hiện reverse NAT để khôi phục đích là IP/cổng ban đầu của container.
+When the external server replies, the response packet arrives at the NATed host address. Conntrack recognizes the packet as belonging to an established connection and performs reverse NAT to restore the destination to the container's original IP/port.
 
-Ví dụ:
+For example:
 
 ```text
-Gói phản hồi trước reverse NAT:
+Response packet before reverse NAT:
 203.0.113.20:443 -> 198.51.100.10:53001
 
-Sau reverse NAT:
+After reverse NAT:
 203.0.113.20:443 -> 172.20.0.2:43120
 ```
 
-Sau khi địa chỉ đích được khôi phục, host tra route về subnet bridge, gửi frame tới bridge, qua veth và tới `eth0` trong network namespace. TCP/IP stack của container chuyển dữ liệu tới socket đã mở.
+Once the destination address is restored, the host looks up the route back to the bridge subnet, sends the frame to the bridge, across the veth, and to `eth0` inside the network namespace. The container's TCP/IP stack delivers the data to the open socket.
 
-Nếu conntrack mất trạng thái, rule NAT không khớp hoặc firewall chặn gói phản hồi, kết nối có thể bị timeout dù gói đi ra đã tới được máy chủ đích. Vì vậy, khi điều tra cần xem cả hai chiều, không chỉ kiểm tra SYN hoặc gói request ban đầu.
+If conntrack loses state, NAT rules do not match, or a firewall blocks the return packet, the connection may time out even though outbound packets reached the destination server. Therefore, when investigating, examine both directions rather than checking only the initial SYN or request packet.
 
-## 7. NAT, conntrack và firewall trên host
+## 7. NAT, Conntrack, and Firewall on the Host
 
-Các thành phần này có vai trò khác nhau:
+These components play distinct roles:
 
-- **Routing:** quyết định gói IP cần đi qua interface/gateway nào.
-- **SNAT/MASQUERADE:** thay địa chỉ nguồn để mạng ngoài có thể gửi phản hồi về host.
-- **DNAT:** thay địa chỉ đích, thường dùng để chuyển cổng host đã publish tới IP/cổng container.
-- **Connection tracking (conntrack):** theo dõi trạng thái luồng và lưu thông tin cần thiết để xử lý gói thuộc cùng kết nối, bao gồm reverse NAT.
-- **Firewall:** cho phép hoặc chặn gói theo địa chỉ, cổng, interface, trạng thái kết nối và chính sách khác.
+- **Routing:** Decides which interface/gateway an IP packet should use.
+- **SNAT/MASQUERADE:** Replaces the source address so external networks can send replies back to the host.
+- **DNAT:** Replaces the destination address, commonly used to forward published host ports to a container's IP/port.
+- **Connection tracking (conntrack):** Tracks flow state and stores the information needed to process packets belonging to the same connection, including reverse NAT.
+- **Firewall:** Allows or blocks packets based on address, port, interface, connection state, and other policies.
 
-Docker Engine trên Linux có thể thiết lập rule thông qua iptables hoặc backend nftables tùy phiên bản/cấu hình. Một số hệ thống dùng iptables frontend nhưng rule thực tế được triển khai qua nftables compatibility layer. Không nên giả định mọi host đều có cùng tên chain hoặc cùng thứ tự rule.
+Docker Engine on Linux can set up rules via an iptables or nftables backend depending on version and configuration. Some systems use an iptables frontend whose actual rules are implemented via an nftables compatibility layer. Do not assume every host shares the same chain names or rule ordering.
 
-Kiểm tra rule trên host:
+Inspect rules on the host:
 
 ```bash
 sudo iptables -t nat -S
@@ -232,11 +232,11 @@ sudo iptables -S FORWARD
 sudo nft list ruleset
 ```
 
-Các lệnh có thể yêu cầu quyền root và công cụ tương ứng phải được cài đặt. Không chỉnh sửa trực tiếp hoặc xóa rule do Docker quản lý khi chưa hiểu phụ thuộc; thao tác đó có thể làm mất kết nối của nhiều container.
+These commands may require root privileges and the corresponding tools to be installed. Do not directly edit or delete rules managed by Docker without understanding dependencies; doing so can break connectivity for multiple containers.
 
-## 8. Luồng gói tin đi vào container qua port publishing
+## 8. Inbound Packet Flow Through Port Publishing
 
-Khi chạy:
+When running:
 
 ```bash
 docker run -d \
@@ -245,78 +245,78 @@ docker run -d \
   nginx:alpine
 ```
 
-Docker công bố cổng host `8080` tới cổng `80` của container. Với bridge network trên Linux, việc này thường được thực hiện bằng DNAT rule, có thể kết hợp userland proxy tùy cấu hình.
+Docker publishes host port `8080` to container port `80`. With a bridge network on Linux, this is typically implemented using DNAT rules, optionally combined with a userland proxy depending on configuration.
 
 ```mermaid
 flowchart LR
-    A[Client bên ngoài] --> B[Host NIC:8080]
+    A[External client] --> B[Host NIC:8080]
     B --> C[Firewall / DNAT]
-    C --> D[Routing host]
+    C --> D[Host routing]
     D --> E[Bridge]
     E --> F[Veth peer]
     F --> G[Container eth0:80]
-    G --> H[Socket của Nginx]
+    G --> H[Nginx socket]
 ```
 
-Luồng cơ bản:
+Basic flow:
 
-1. Client gửi gói tới địa chỉ host và cổng `8080`.
-2. Host nhận gói trên interface mạng.
-3. Rule publish port hoặc proxy chuyển tiếp lưu lượng tới IP container và cổng `80`.
-4. Kernel định tuyến gói tới bridge, veth và interface `eth0` của container.
-5. Socket của Nginx nhận kết nối nếu tiến trình đang lắng nghe trên địa chỉ phù hợp.
-6. Gói phản hồi đi ngược qua host; conntrack thực hiện reverse translation khi cần.
+1. The client sends packets to the host address and port `8080`.
+2. The host receives the packet on a network interface.
+3. The port-publishing rule or proxy forwards traffic to the container IP and port `80`.
+4. The kernel routes the packet to the bridge, veth, and container `eth0` interface.
+5. Nginx's socket accepts the connection if the process is listening on the appropriate address.
+6. Response packets travel back through the host; conntrack performs reverse translation when needed.
 
-Nếu chỉ publish trên loopback:
+If published only on loopback:
 
 ```bash
 docker run -d -p 127.0.0.1:8080:80 nginx:alpine
 ```
 
-thì cổng chỉ được bind trên loopback host theo cấu hình Docker tương ứng. Cách này phù hợp cho lab cục bộ và hạn chế khả năng truy cập từ các máy khác. Nếu dùng `-p 8080:80`, cổng thường được publish trên các địa chỉ host rộng hơn; cần xem xét firewall và phạm vi truy cập.
+then the port is bound only on the host loopback according to the corresponding Docker configuration. This is suitable for local labs and restricts access from other machines. Using `-p 8080:80` typically publishes the port on broader host addresses; review firewall and access scope accordingly.
 
-### `EXPOSE` không thay thế port publishing
+### `EXPOSE` Does Not Replace Port Publishing
 
-Chỉ thị `EXPOSE 80` trong Dockerfile là metadata mô tả cổng ứng dụng dự kiến dùng. Nó không tự tạo DNAT rule và không mở cổng host. Muốn truy cập từ host, cần `-p`/`--publish` hoặc `ports` trong Compose. Các container cùng network có thể kết nối trực tiếp tới cổng container qua IP hoặc DNS service mà không cần publish ra host.
+The `EXPOSE 80` instruction in a Dockerfile is metadata describing the port an application intends to use. It does not create DNAT rules and does not open a host port. To access from the host, `-p`/`--publish` or Compose `ports` is required. Containers on the same network can connect directly to the container port via IP or service DNS without publishing to the host.
 
-## 9. DNS trong đường đi kết nối
+## 9. DNS in the Connection Path
 
-Trước khi ứng dụng kết nối tới hostname như `api.example.com`, nó cần phân giải tên thành địa chỉ IP. DNS là một bước hỗ trợ trước khi gói ứng dụng tới đích; nó có luồng socket và packet riêng.
+Before an application connects to a hostname such as `api.example.com`, it must resolve the name to an IP address. DNS is a supporting step before application packets reach the destination; it has its own socket and packet flow.
 
-Trên user-defined bridge network do Docker quản lý, container thường sử dụng DNS resolver tích hợp của Docker tại địa chỉ `127.0.0.11`. Resolver này có thể phân giải tên container/service trong cùng network và chuyển tiếp truy vấn bên ngoài tới DNS server đã cấu hình.
+On a user-defined bridge network managed by Docker, containers typically use Docker's embedded DNS resolver at `127.0.0.11`. This resolver can resolve container/service names on the same network and forward external queries to configured DNS servers.
 
-Kiểm tra resolver trong container:
+Check the resolver inside a container:
 
 ```bash
 cat /etc/resolv.conf
 getent hosts api.example.com
 ```
 
-Nếu `getent` hoặc `nslookup` không có trong image, dùng container chẩn đoán cùng network. Lưu ý `127.0.0.11` là địa chỉ resolver nội bộ Docker trong một số chế độ network; không phải gateway bridge và cũng không phải địa chỉ DNS server trên Internet.
+If `getent` or `nslookup` is not present in the image, use a diagnostic container on the same network. Note that `127.0.0.11` is Docker's internal resolver address in certain network modes; it is neither the bridge gateway nor an Internet DNS server address.
 
-Một kết nối có thể thất bại ở bước DNS dù routing IP hoạt động. Để phân biệt, thử kết nối tới IP đích đã biết trong môi trường kiểm soát và so sánh với kết nối bằng hostname. Không nên cố định IP của dịch vụ động thay cho DNS service discovery.
+A connection can fail at the DNS step even when IP routing works. To distinguish them, try connecting to a known destination IP in a controlled environment and compare with connecting by hostname. Do not hardcode the IP of a dynamic service instead of using DNS service discovery.
 
-## 10. Khác biệt giữa bridge, host và các mô hình network khác
+## 10. Differences Between Bridge, Host, and Other Network Models
 
-Đường đi gói tin phụ thuộc network driver:
+The packet path depends on the network driver:
 
-| Network mode/driver | Đặc điểm đường đi | Lưu ý |
+| Network mode/driver | Packet path characteristics | Notes |
 | --- | --- | --- |
-| Bridge | Namespace container → veth → bridge host → routing/NAT | Mô hình phổ biến trên Linux cho container độc lập |
-| Host | Container dùng network namespace của host | Không có veth/bridge riêng cho container; port dùng chung với host |
-| None | Không cấu hình network interface ngoài loopback | Ứng dụng không có đường mạng ngoài nếu không tự cấu hình thêm |
-| Overlay | Kết nối container qua mạng ảo giữa nhiều host | Có encapsulation và control plane tùy triển khai |
-| Rootless bridge/user-mode | Có thể dùng user-space networking như slirp4netns hoặc pasta | Đường đi và NAT khác bridge rootful truyền thống |
+| Bridge | Container namespace → veth → host bridge → routing/NAT | Common model on Linux for standalone containers |
+| Host | Container shares the host's network namespace | No separate veth/bridge for the container; ports shared with host |
+| None | No network interfaces configured beyond loopback | Application has no external network path unless configured separately |
+| Overlay | Connects containers across a virtual network spanning multiple hosts | Involves encapsulation and a control plane depending on implementation |
+| Rootless bridge/user-mode | May use user-space networking such as slirp4netns or pasta | Packet path and NAT differ from traditional rootful bridge |
 
-Với `--network host` trên Linux, container chia sẻ network namespace của host nên không có đường đi qua veth và bridge riêng. Cổng ứng dụng bind trực tiếp trên host và có thể xung đột với tiến trình khác. Trên Docker Desktop, host networking có giới hạn và hành vi phụ thuộc phiên bản; không nên suy rộng hành vi Linux native sang mọi nền tảng.
+With `--network host` on Linux, the container shares the host's network namespace, so there is no path through a separate veth and bridge. Application ports bind directly on the host and can conflict with other processes. On Docker Desktop, host networking has limitations and behavior depends on version; native Linux behavior should not be generalized to every platform.
 
-Trên macOS và Windows, Docker Desktop thường chạy Docker Engine bên trong Linux VM. Gói tin có thể đi thêm qua lớp ảo hóa và NAT giữa VM với host. Vì vậy, sơ đồ Linux native mô tả đường đi bên trong VM, còn đường ra mạng vật lý của máy phát triển có thêm tầng của nền tảng Desktop.
+On macOS and Windows, Docker Desktop typically runs Docker Engine inside a Linux VM. Packets may pass through an additional virtualization and NAT layer between the VM and the host. Thus, the Linux native diagram describes the path inside the VM, while the path out to the development machine's physical network includes an extra layer from the Desktop platform.
 
-## 11. Quan sát từng chặng của packet path
+## 11. Observing Each Hop of the Packet Path
 
-Chẩn đoán hiệu quả cần quan sát từ trong container ra ngoài, sau đó kiểm tra chiều phản hồi.
+Effective diagnosis requires observing from inside the container outward, then checking the return path.
 
-### Xác định network và địa chỉ container
+### Identify the Container's Networks and Addresses
 
 ```bash
 docker network ls
@@ -324,9 +324,9 @@ docker network inspect app-net
 docker inspect web --format '{{json .NetworkSettings.Networks}}'
 ```
 
-Các lệnh cho biết container thuộc network nào, IP được cấp và gateway. Với nhiều network, container có thể có nhiều interface và route; cần xác định đúng interface được dùng cho đích cần kiểm tra.
+These commands show which networks the container belongs to, assigned IPs, and gateways. With multiple networks, a container may have multiple interfaces and routes; identify the correct interface used for the destination being tested.
 
-### Kiểm tra route và socket trong container
+### Check Routes and Sockets Inside the Container
 
 ```bash
 docker exec web ip address
@@ -334,9 +334,9 @@ docker exec web ip route
 docker exec web ss -lntup
 ```
 
-Nếu image không có công cụ, dùng `nsenter` từ host hoặc container chẩn đoán được gắn vào network tương ứng.
+If the image lacks these tools, use `nsenter` from the host or a diagnostic container attached to the corresponding network.
 
-### Kiểm tra bridge và route trên host
+### Check Bridges and Routes on the Host
 
 ```bash
 ip -br address
@@ -345,11 +345,11 @@ ip route
 ip route get 203.0.113.20
 ```
 
-`ip route get` cho biết kernel host sẽ chọn route/interface nào tới đích minh họa. Nếu kết quả đi qua interface không mong đợi, xem lại routing policy, VPN, route cụ thể và metric.
+`ip route get` shows which route and interface the host kernel will choose for the illustrative destination. If the result goes through an unexpected interface, review routing policies, VPNs, specific routes, and metrics.
 
-### Bắt gói bằng tcpdump
+### Capture Packets with tcpdump
 
-Trên host, có thể bắt gói tại bridge, veth hoặc uplink:
+On the host, you can capture packets on the bridge, veth, or uplink:
 
 ```bash
 sudo tcpdump -ni br-app host 203.0.113.20
@@ -357,60 +357,60 @@ sudo tcpdump -ni <veth-interface> host 203.0.113.20
 sudo tcpdump -ni <uplink-interface> host 203.0.113.20
 ```
 
-Thay tên interface bằng giá trị thực lấy từ `ip link` và `bridge link`. Quan sát cùng một kết nối ở các điểm khác nhau giúp xác định gói dừng ở đâu. Trên uplink sau SNAT, địa chỉ nguồn có thể là IP host; trên bridge/veth, địa chỉ nguồn thường vẫn là IP container.
+Replace the interface names with actual values obtained from `ip link` and `bridge link`. Observing the same connection at different points helps pinpoint where packets stop. On the uplink after SNAT, the source address may be the host IP; on the bridge/veth, the source address is usually still the container IP.
 
-Trong container hoặc network namespace, nếu có quyền và công cụ:
+Inside a container or network namespace, if privileges and tools are available:
 
 ```bash
 sudo nsenter -t <container-pid> -n tcpdump -ni eth0 host 203.0.113.20
 ```
 
-Capture có thể chứa địa chỉ IP, hostname và dữ liệu nhạy cảm. Chỉ bắt gói trong phạm vi được phép, giới hạn thời gian và bảo vệ file capture.
+Captures may contain IP addresses, hostnames, and sensitive data. Only capture packets within authorized scope, limit duration, and protect capture files.
 
-### Kiểm tra conntrack
+### Inspect Conntrack
 
-Trên host Linux có công cụ `conntrack`:
+On a Linux host with the `conntrack` tool:
 
 ```bash
 sudo conntrack -L
 sudo conntrack -L -p tcp
 ```
 
-Có thể lọc theo địa chỉ hoặc cổng tùy phiên bản công cụ. Bảng conntrack giúp xác định kết nối đã được kernel theo dõi và các tuple trước/sau NAT. Không xóa toàn bộ conntrack table để thử sửa một kết nối đơn lẻ trên host đang chạy workload.
+You can filter by address or port depending on tool version. The conntrack table helps verify whether a connection is tracked by the kernel and inspect pre-/post-NAT tuples. Do not flush the entire conntrack table to attempt fixing a single connection on a host running live workloads.
 
-## 12. Quy trình chẩn đoán theo từng điểm kiểm tra
+## 12. Checkpoint-by-Checkpoint Diagnostic Workflow
 
-Khi ứng dụng trong container không truy cập được mạng ngoài, kiểm tra theo thứ tự:
+When an application inside a container cannot reach external networks, check in order:
 
-1. **Ứng dụng:** xác nhận tiến trình đang chạy, hostname/port đích đúng và socket không bị lỗi cấu hình.
-2. **DNS:** phân giải hostname thành IP; so sánh truy vấn DNS với kết nối tới IP đã biết.
-3. **Namespace:** kiểm tra `ip address`, `ip route`, trạng thái `eth0` và default gateway.
-4. **Veth/bridge:** xác nhận cặp veth còn tồn tại, veth host thuộc đúng bridge và bridge có trạng thái hoạt động.
-5. **Host forwarding:** kiểm tra route, `ip_forward` và firewall FORWARD.
-6. **NAT/conntrack:** xác nhận rule masquerade/SNAT hoặc route trực tiếp; kiểm tra trạng thái kết nối.
-7. **Uplink/router:** kiểm tra host có route và gateway ngoài hoạt động, firewall upstream không chặn.
-8. **Chiều phản hồi:** dùng tcpdump ở uplink và bridge để xác định phản hồi có về host và được chuyển tới container hay không.
+1. **Application:** Confirm the process is running, target hostname/port are correct, and sockets are not misconfigured.
+2. **DNS:** Resolve hostname to IP; compare DNS queries against connecting to a known IP.
+3. **Namespace:** Check `ip address`, `ip route`, `eth0` state, and the default gateway.
+4. **Veth/bridge:** Confirm the veth pair exists, the host-side veth belongs to the right bridge, and the bridge is up.
+5. **Host forwarding:** Check routes, `ip_forward`, and firewall FORWARD rules.
+6. **NAT/conntrack:** Confirm masquerade/SNAT rules or direct routing; inspect connection state.
+7. **Uplink/router:** Verify the host has an active route and external gateway, and upstream firewalls are not blocking.
+8. **Return path:** Use tcpdump on the uplink and bridge to determine whether replies return to the host and are delivered to the container.
 
-| Dấu hiệu | Điểm có thể gặp lỗi | Kiểm tra tiếp |
+| Symptom | Possible point of failure | Next check |
 | --- | --- | --- |
-| Không phân giải được hostname nhưng IP truy cập được | DNS resolver hoặc DNS upstream | `/etc/resolv.conf`, truy vấn DNS, network DNS policy |
-| Container không có default route | Cấu hình network namespace | `ip route`, network inspect |
-| Gói xuất hiện ở eth0 nhưng không thấy trên bridge | Veth, link state hoặc kết nối bridge | `ip link`, `bridge link`, tcpdump hai đầu |
-| Gói thấy trên bridge nhưng không ra uplink | Host route, forwarding hoặc firewall | `ip route get`, `ip_forward`, FORWARD rules |
-| Gói ra uplink với IP nguồn container nhưng không có route ngược | NAT thiếu hoặc mạng ngoài chưa có route về subnet | NAT rules, router route, chính sách mạng |
-| Request ra ngoài nhưng response không về | Upstream firewall, route bất đối xứng hoặc đích không phản hồi | Capture uplink, kiểm tra gateway và remote endpoint |
-| Response về uplink nhưng không về container | Conntrack/reverse NAT, firewall hoặc route về bridge | Conntrack table, NAT rules, capture trên bridge |
-| Publish port không truy cập được | Bind address, DNAT/proxy, firewall hoặc app chỉ bind loopback | `docker port`, socket trong container, host firewall |
+| Cannot resolve hostname, but IP is reachable | DNS resolver or upstream DNS | `/etc/resolv.conf`, DNS query, network DNS policy |
+| Container has no default route | Network namespace configuration | `ip route`, network inspect |
+| Packets appear on eth0 but not on bridge | Veth, link state, or bridge attachment | `ip link`, `bridge link`, tcpdump on both ends |
+| Packets seen on bridge but do not leave uplink | Host route, forwarding, or firewall | `ip route get`, `ip_forward`, FORWARD rules |
+| Packets leave uplink with container source IP but no return route | Missing NAT or external network lacks route to subnet | NAT rules, router routes, network policy |
+| Request goes out but no response returns | Upstream firewall, asymmetric routing, or unresponsive target | Uplink capture, check gateway and remote endpoint |
+| Response reaches uplink but not container | Conntrack/reverse NAT, firewall, or route back to bridge | Conntrack table, NAT rules, bridge capture |
+| Published port unreachable | Bind address, DNAT/proxy, firewall, or app only binds loopback | `docker port`, container sockets, host firewall |
 
-## 13. Ví dụ thực hành: quan sát outbound và inbound
+## 13. Practical Example: Observing Outbound and Inbound Traffic
 
-Tạo một network bridge riêng:
+Create a custom bridge network:
 
 ```bash
 docker network create app-net
 ```
 
-Chạy container web có cổng 80 được publish trên loopback host:
+Run a web container with port 80 published on host loopback:
 
 ```bash
 docker run -d \
@@ -420,7 +420,7 @@ docker run -d \
   nginx:alpine
 ```
 
-Chạy container client trong cùng network:
+Run a client container on the same network:
 
 ```bash
 docker run --rm -it \
@@ -428,22 +428,22 @@ docker run --rm -it \
   alpine:3.20 sh
 ```
 
-Trong container client, kiểm tra interface và route:
+Inside the client container, inspect interfaces and routes:
 
 ```sh
 ip address
 ip route
 ```
 
-Nếu image Alpine chưa có công cụ `curl`, có thể cài trong container lab hoặc dùng `wget`:
+If the Alpine image does not have `curl` installed, you can install it in the lab container or use `wget`:
 
 ```sh
 wget -qO- http://web:80
 ```
 
-Tên `web` được phân giải qua DNS nội bộ của user-defined bridge. Kết nối này đi trực tiếp qua network nội bộ giữa các container; không cần publish cổng host để container client truy cập service web.
+The name `web` is resolved via the user-defined bridge's internal DNS. This connection travels directly over the internal network between containers; no host port publishing is needed for the client container to reach the web service.
 
-Từ host, kiểm tra port publishing:
+From the host, test port publishing:
 
 ```bash
 curl -i http://127.0.0.1:8080/
@@ -451,7 +451,7 @@ docker port web
 docker inspect web --format '{{json .NetworkSettings.Ports}}'
 ```
 
-Quan sát network trên host:
+Observe the network on the host:
 
 ```bash
 docker network inspect app-net
@@ -459,48 +459,48 @@ ip -br link
 bridge link
 ```
 
-Nếu muốn quan sát outbound, chạy lệnh kết nối tới một endpoint thử nghiệm được phép từ container client, đồng thời bắt gói trên bridge và uplink. So sánh địa chỉ nguồn trước/sau NAT. Không gửi traffic kiểm thử tới hệ thống không thuộc phạm vi lab.
+To observe outbound traffic, run a command from the client container connecting to an authorized test endpoint while capturing packets on the bridge and uplink. Compare source addresses before and after NAT. Do not send test traffic to systems outside lab scope.
 
-Dọn môi trường:
+Clean up the environment:
 
 ```bash
 docker rm -f web
 docker network rm app-net
 ```
 
-## 14. Những yếu tố có thể làm thay đổi packet path
+## 14. Factors That Can Alter the Packet Path
 
-Sơ đồ bridge cơ bản hữu ích để học, nhưng môi trường thực tế có thể thêm hoặc thay đổi nhiều tầng:
+The basic bridge diagram is useful for learning, but real environments can add or alter multiple layers:
 
-- **Firewall host:** nftables, iptables, firewalld hoặc chính sách bảo mật có thể thêm rule lọc, NAT và forward.
-- **VPN:** route hoặc policy routing có thể đưa lưu lượng container qua interface VPN thay vì uplink mặc định.
-- **Proxy:** ứng dụng có thể kết nối tới HTTP/SOCKS proxy thay vì mở kết nối trực tiếp tới máy chủ đích.
-- **Rootless networking:** user-space network stack hoặc helper như slirp4netns/pasta có thể thay đổi vị trí NAT và cách publish port.
-- **Docker Desktop:** gói tin đi qua Linux VM và lớp mạng của nền tảng desktop.
-- **Overlay network:** gói có thể được encapsulate qua VXLAN hoặc cơ chế tương đương giữa các host.
-- **IPv6:** có thể dùng định tuyến IPv6, NAT66 hoặc chính sách riêng; không mặc định áp dụng nguyên xi các rule IPv4.
-- **Service mesh/eBPF:** proxy sidecar, policy engine hoặc datapath eBPF có thể can thiệp vào luồng trước khi gói tới interface vật lý.
+- **Host firewall:** nftables, iptables, firewalld, or security policies may add filtering, NAT, and forwarding rules.
+- **VPN:** Routes or policy routing may send container traffic through a VPN interface instead of the default uplink.
+- **Proxy:** Applications may connect to an HTTP/SOCKS proxy rather than opening a direct connection to the target server.
+- **Rootless networking:** A user-space network stack or helpers like slirp4netns/pasta can change NAT placement and port publishing behavior.
+- **Docker Desktop:** Packets pass through a Linux VM and the desktop platform's networking layer.
+- **Overlay networks:** Packets may be encapsulated via VXLAN or an equivalent mechanism across hosts.
+- **IPv6:** May use IPv6 routing, NAT66, or separate policies; IPv4 rules do not apply identically by default.
+- **Service mesh/eBPF:** Sidecar proxies, policy engines, or eBPF datapaths may intercept flows before packets reach a physical interface.
 
-Khi sơ đồ thực tế khác mô hình cơ bản, hãy xác định network driver, runtime, backend firewall và các lớp mạng bổ sung trước khi kết luận.
+When an actual topology differs from the basic model, identify the network driver, runtime, firewall backend, and additional network layers before drawing conclusions.
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-**“Container có IP riêng nên tự truy cập được Internet.”** IP riêng chỉ là một phần cấu hình. Cần route, host forwarding, firewall và NAT hoặc route ngược phù hợp.
+**“A container has a private IP, so it automatically reaches the Internet.”** A private IP is only part of the configuration. Routes, host forwarding, firewalls, and appropriate NAT or return routing are also required.
 
-**“Veth thực hiện NAT cho container.”** Veth chỉ nối hai interface Ethernet ảo. NAT do rule của kernel/host hoặc thành phần mạng khác thực hiện.
+**“Veth performs NAT for the container.”** Veth only connects two virtual Ethernet interfaces. NAT is performed by kernel/host rules or another network component.
 
-**“Bridge tự định tuyến mọi gói ra Internet.”** Bridge chuyển frame lớp 2 giữa các cổng. Kernel host cần thực hiện routing lớp 3 để gói đi tới mạng ngoài.
+**“A bridge automatically routes all packets to the Internet.”** A bridge forwards Layer 2 frames between ports. The host kernel must perform Layer 3 routing for packets to reach external networks.
 
-**“`localhost` trong container là localhost của host.”** Mỗi network namespace có loopback riêng. Container chỉ truy cập `127.0.0.1` của chính namespace mình, trừ các trường hợp dùng chung network namespace.
+**“`localhost` inside a container is the host's localhost.”** Each network namespace has its own loopback. A container only accesses `127.0.0.1` in its own namespace, except when sharing a network namespace.
 
-**“`EXPOSE` mở cổng ra host.”** `EXPOSE` là metadata của image. Cần publish port bằng `-p` hoặc Compose `ports` để chuyển tiếp từ host.
+**“`EXPOSE` opens ports on the host.”** `EXPOSE` is image metadata. Port publishing with `-p` or Compose `ports` is required to forward from the host.
 
-**“Publish port nghĩa là ứng dụng chắc chắn nhận được kết nối.”** Ứng dụng phải lắng nghe đúng cổng và địa chỉ trong container; firewall, DNAT/proxy và route cũng phải cho phép lưu lượng.
+**“Publishing a port guarantees the application will receive connections.”** The application must listen on the right port and address inside the container; firewalls, DNAT/proxy, and routes must also permit traffic.
 
-**“Outbound có gói đi ra thì kết nối chắc chắn thành công.”** Gói phản hồi có thể bị chặn hoặc không tìm được đường về. Cần kiểm tra cả hai chiều và trạng thái conntrack.
+**“If outbound packets leave the host, the connection is guaranteed to succeed.”** Return packets can be blocked or lack a return route. Both directions and conntrack state must be checked.
 
-## Kết luận
+## Conclusion
 
-Trong bridge networking trên Linux, gói tin từ ứng dụng đi qua socket và network namespace của container, ra interface `eth0`, qua veth peer và bridge trên host, rồi được kernel định tuyến tới mạng ngoài. Host có thể áp dụng firewall và SNAT/MASQUERADE; conntrack giữ trạng thái để dịch ngược gói phản hồi về IP/cổng của container. Với cổng publish, luồng đi vào thường được DNAT hoặc proxy chuyển từ cổng host tới IP/cổng container.
+In Linux bridge networking, packets from an application travel through the socket and container network namespace, out `eth0`, across the veth peer and bridge on the host, and are routed by the kernel to the external network. The host may apply firewall rules and SNAT/MASQUERADE; conntrack maintains state to reverse-translate return packets back to the container's IP/port. For published ports, inbound traffic is typically DNATed or proxied from the host port to the container IP/port.
 
-Để chẩn đoán, hãy lần theo từng chặng: socket và DNS, địa chỉ/route trong namespace, veth và bridge, forwarding và firewall trên host, NAT/conntrack, uplink và chiều phản hồi. Luôn xác định network driver và nền tảng thực thi vì host mode, rootless, overlay, Docker Desktop hoặc IPv6 có thể tạo packet path khác. Khi hiểu rõ các điểm chuyển tiếp này, người vận hành có thể khoanh vùng lỗi mạng container bằng bằng chứng từ route, interface, rule và packet capture thay vì chỉ dựa vào thông báo timeout của ứng dụng.
+To diagnose issues, trace each hop: socket and DNS, namespace addresses/routes, veth and bridge, host forwarding and firewall, NAT/conntrack, uplink, and the return path. Always identify the network driver and execution platform because host mode, rootless, overlay, Docker Desktop, or IPv6 can create different packet paths. Understanding these forwarding points lets operators isolate container network issues using evidence from routes, interfaces, rules, and packet captures rather than relying solely on application timeout messages.

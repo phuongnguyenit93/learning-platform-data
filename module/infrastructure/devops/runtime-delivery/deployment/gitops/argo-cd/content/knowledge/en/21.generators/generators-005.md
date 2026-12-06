@@ -1,31 +1,31 @@
-# Kết hợp nguồn tham số bằng Matrix generator
+# Combining Parameter Sources with the Matrix Generator
 
-## Mục tiêu và tình huống mở đầu
+## Objective and Opening Scenario
 
-Một nhóm có hai dịch vụ, catalog và orders, cần triển khai vào hai môi trường dev và test. Mỗi dịch vụ có source path riêng; mỗi môi trường có namespace riêng. Nếu ghi từng Application bằng tay, cần bốn bản cấu hình với nhiều trường giống nhau.
+A team has two services, `catalog` and `orders`, that need to be deployed to two environments, `dev` and `test`. Each service has its own source path; each environment has its own namespace. Writing each Application manually requires four configuration files with many repeated fields.
 
-Matrix generator kết hợp các bộ tham số từ hai generator con. Với hai nguồn độc lập, nó tạo các tổ hợp giữa hai tập đầu vào. Template sau đó dùng tham số của cả hai chiều để sinh Application.
+The Matrix generator combines parameter sets from two child generators. With two independent sources, it generates combinations across the two input sets. The template then uses parameters from both dimensions to generate Applications.
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: Git làm nguồn trạng thái mong muốn, ApplicationSet tạo các Application và Argo CD đối soát workload với Kubernetes. Mục tiêu là biểu diễn đúng các tổ hợp được phép, tránh nhân rộng ngoài ý định và giữ rõ nguồn của từng tham số.
+This lesson falls within the scope of DEVOPS_ARGO_CD: Git as the source of desired state, ApplicationSet generating Applications, and Argo CD reconciling workloads against Kubernetes. The goal is to express only permitted combinations, avoid unintended expansion, and keep the origin of every parameter clear.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích Matrix bằng bảng tổ hợp cụ thể.
-- Phân biệt Matrix với hai generator ngang hàng và Merge generator.
-- Viết một ApplicationSet dùng Matrix kết hợp hai List generator.
-- Dự đoán số lượng, tên, source và destination của Application đầu ra.
-- Kết hợp generator có quan hệ phụ thuộc theo đúng thứ tự.
-- Xử lý key trùng và tham số path của nhiều Git generator.
-- Nhận diện giới hạn cấu trúc, quyền và vòng đời.
-- Preview cả tập trước khi áp dụng thay đổi.
+- Explain Matrix using concrete combination tables.
+- Distinguish Matrix from two sibling generators and the Merge generator.
+- Write an ApplicationSet using Matrix to combine two List generators.
+- Predict the count, names, sources, and destinations of output Applications.
+- Combine generators with a dependency relationship in the right order.
+- Handle duplicate keys and path parameters across multiple Git generators.
+- Recognize structural, permission, and lifecycle limits.
+- Preview the entire set before applying changes.
 
-Các kết quả lab là kỳ vọng cần kiểm chứng trên môi trường của người học. Bài không khẳng định đã thực thi các lệnh trên một cluster cụ thể.
+Lab results are expectations to verify in the learner's own environment. This lesson does not claim the commands have been executed on a specific cluster.
 
-## 1. Hiểu Matrix bằng hai tập dữ liệu
+## 1. Understanding Matrix through two datasets
 
-### 1.1. Hai chiều độc lập
+### 1.1. Two independent dimensions
 
-Chiều dịch vụ:
+Service dimension:
 
 ~~~yaml
 - serviceName: catalog
@@ -34,7 +34,7 @@ Chiều dịch vụ:
   sourcePath: apps/orders
 ~~~
 
-Chiều môi trường:
+Environment dimension:
 
 ~~~yaml
 - environment: dev
@@ -43,7 +43,7 @@ Chiều môi trường:
   targetNamespace: matrix-test
 ~~~
 
-Matrix kết hợp thành:
+Matrix combines them into:
 
 | serviceName | sourcePath | environment | targetNamespace |
 |---|---|---|---|
@@ -52,49 +52,49 @@ Matrix kết hợp thành:
 | orders | apps/orders | dev | matrix-dev |
 | orders | apps/orders | test | matrix-test |
 
-Mỗi dòng kết quả có thể trở thành một Application. Template không cần tự chạy hai vòng lặp để tạo cả tập; Matrix tạo các bộ tham số rồi ApplicationSet áp dụng template cho từng bộ.
+Each resulting row can become an Application. The template does not need to run two nested loops to generate the set; Matrix produces the parameter sets and ApplicationSet applies the template to each one.
 
-### 1.2. Công thức số lượng có điều kiện
+### 1.2. Conditional count formula
 
-Khi hai generator độc lập tạo N và M bộ tham số hợp lệ:
+When two independent generators produce N and M valid parameter sets:
 
 ~~~text
-Số tổ hợp tham số dự kiến = N × M
+Expected parameter combinations = N × M
 ~~~
 
-Hai dịch vụ nhân hai môi trường cho bốn tổ hợp. Thêm một dịch vụ làm tăng thêm hai tổ hợp trong ví dụ đó.
+Two services times two environments yield four combinations. Adding one service adds two combinations in that example.
 
-Công thức này chưa chứng minh có bốn Application hợp lệ. Nếu tên trùng, tham số không hợp lệ, template lỗi hoặc generator có điều kiện phụ thuộc, kết quả thực tế cần được kiểm tra riêng.
+This formula does not prove there are four valid Applications. If names collide, parameters are invalid, template rendering fails, or a generator has dependent conditions, actual results must be checked separately.
 
-Đừng gọi Matrix là cơ chế “gộp hai danh sách rồi giữ nguyên số phần tử”. Nó kết hợp các bộ tham số theo tổ hợp, không chỉ nối hai mảng.
+Do not call Matrix a mechanism that "merges two lists while keeping the element count unchanged." It combines parameter sets combinatorially rather than merely concatenating two arrays.
 
-### 1.3. Mỗi tổ hợp phải có ý nghĩa nghiệp vụ
+### 1.3. Every combination must make business sense
 
-Nếu orders chỉ được chạy ở dev còn catalog chạy cả hai môi trường, tích đầy đủ 2 × 2 tạo thêm một tổ hợp không mong muốn.
+If `orders` should only run in `dev` while `catalog` runs in both environments, the full 2 × 2 product creates an unwanted combination.
 
-Khi đó cần thiết kế nguồn dữ liệu hoặc điều kiện chọn sao cho chỉ các cặp được phép được sinh. Không tạo tất cả rồi dựa vào việc sync lỗi để ngăn các tổ hợp không hợp lệ.
+In that case, design the data sources or selection conditions so only permitted pairs are generated. Do not generate everything and rely on sync failures to block invalid combinations.
 
-Một câu hỏi thiết kế quan trọng:
+An important design question:
 
-> Mỗi thành viên ở chiều A có thật sự được phép kết hợp với mọi thành viên ở chiều B không?
+> Is every member in dimension A genuinely allowed to combine with every member in dimension B?
 
-Nếu câu trả lời là không, cần quan hệ phụ thuộc, danh sách cặp được quản lý rõ hoặc cấu trúc khác phù hợp.
+If the answer is no, you need a dependency relationship, an explicitly managed list of pairs, or another appropriate structure.
 
-## 2. Phân biệt Matrix với các cách kết hợp khác
+## 2. Distinguishing Matrix from other combination methods
 
-| Cách khai báo | Ý nghĩa chính | Ví dụ nhu cầu |
+| Declaration style | Main meaning | Example use case |
 |---|---|---|
-| Hai generator ngang hàng | Mỗi generator tạo tập tham số theo khai báo của nó | Hai nhóm ứng dụng hoặc cluster được gom vào một parent |
-| Matrix | Kết hợp đầu ra hai generator con thành tổ hợp | Mỗi dịch vụ trên mỗi môi trường |
-| Merge | Ghép/ghi đè theo merge key và thứ tự của cơ chế Merge | Cấu hình nền cùng ngoại lệ cho một số cluster |
-| Một List chứa sẵn các cặp | Tập kết hợp được liệt kê trực tiếp | Chỉ một số app/environment được phép |
-| Template workload Helm/Kustomize | Render tài nguyên trong một Application | Cấu hình Deployment/Service của từng đơn vị |
+| Two sibling generators | Each generator produces its own parameter set | Two app or cluster groups collected under one parent |
+| Matrix | Combines output of two child generators into combinations | Every service across every environment |
+| Merge | Merges/overrides by `mergeKeys` and Merge precedence | Base configuration with exceptions for certain clusters |
+| A single List of pairs | Combined set listed directly | Only specific app/environment pairs are allowed |
+| Helm/Kustomize workload templating | Renders resources within one Application | Configuring each unit's Deployment/Service |
 
-Hai mục `list` ngang hàng trong `spec.generators` không tự tạo tích Descartes. Muốn Matrix, phải có một generator `matrix` với các generator con của nó.
+Two sibling `list` entries in `spec.generators` do not automatically produce a Cartesian product. For Matrix, you must declare a `matrix` generator containing its child generators.
 
-Merge không phải tên gọi khác của Matrix. Cần hiểu merge key và quy tắc của Merge trước khi chọn nó để biểu diễn override. [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/), [Merge generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Merge/).
+Merge is not another name for Matrix. Understand `mergeKeys` and Merge rules before choosing it to express overrides. [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/), [Merge generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Merge/).
 
-## 3. Đọc cấu trúc Matrix
+## 3. Reading the Matrix structure
 
 ~~~yaml
 spec:
@@ -115,60 +115,60 @@ spec:
                   targetNamespace: matrix-test
 ~~~
 
-Có hai cấp khác nhau:
+There are two distinct levels:
 
-- `spec.generators` chứa Matrix.
-- `matrix.generators` chứa hai generator con.
+- `spec.generators` contains Matrix.
+- `matrix.generators` contains two child generators.
 
-Mỗi phần tử generator con chỉ nên khai báo một loại generator. Không đặt `list` và `git` trong cùng một phần tử rồi kỳ vọng controller tự chọn.
+Each child generator item should declare only one generator type. Do not place both `list` and `git` inside the same item expecting the controller to pick one.
 
-Theo tài liệu hiện tại, Matrix trực tiếp kết hợp hai generator con. Những cấu trúc lồng còn có giới hạn riêng; Kubernetes nhận YAML không có nghĩa controller sẽ sinh tham số thành công.
+Per current documentation, Matrix directly combines two child generators. Nested structures also carry specific limits; Kubernetes accepting the YAML does not mean the controller will generate parameters successfully.
 
-## 4. Thiết kế hợp đồng tham số
+## 4. Designing the parameter contract
 
-### 4.1. Mỗi key nên có một chủ sở hữu rõ ràng
+### 4.1. Every key should have a clear owner
 
-Với bài toán ví dụ:
+For the example problem:
 
-| Key | Nguồn sở hữu | Ý nghĩa |
+| Key | Owning source | Meaning |
 |---|---|---|
-| serviceName | Generator dịch vụ | Thành phần tên Application |
-| sourcePath | Generator dịch vụ | Đường dẫn workload |
-| environment | Generator môi trường | Thành phần tên và phân loại môi trường |
-| targetNamespace | Generator môi trường | Namespace workload |
-| Project | Template cố định | Ranh giới ứng dụng |
-| Repository | Template cố định | Nguồn workload đã duyệt |
-| Server | Template cố định trong lab | Cluster đích |
+| `serviceName` | Service generator | Application name component |
+| `sourcePath` | Service generator | Workload path |
+| `environment` | Environment generator | Name component and environment classification |
+| `targetNamespace` | Environment generator | Workload namespace |
+| Project | Fixed in template | Application boundary |
+| Repository | Fixed in template | Approved workload source |
+| Server | Fixed in template in lab | Target cluster |
 
-Đặt tên key theo ý nghĩa giúp tránh hai nguồn cùng phát `name` hoặc `revision` với nghĩa khác nhau.
+Naming keys by meaning prevents two sources from emitting `name` or `revision` with conflicting meanings.
 
-Nếu dịch vụ và cluster đều có một key name, template có thể không còn rõ đang dùng tên nào. Ưu tiên `serviceName` và `clusterName` trong dữ liệu tự thiết kế, đồng thời hiểu các key tự động của generator.
+If both a service and a cluster have a `name` key, the template may lose clarity over which name is used. Prefer `serviceName` and `clusterName` in self-designed data while understanding each generator's built-in keys.
 
-### 4.2. Tên Application phải phân biệt cả hai chiều
+### 4.2. Application name must distinguish both dimensions
 
 ~~~yaml
 metadata:
   name: '{{ printf "%s-%s" .serviceName .environment | normalize }}'
 ~~~
 
-Nếu tên chỉ là `{{.serviceName}}`, hai môi trường của catalog tạo cùng tên. Matrix đã tạo bốn tổ hợp nhưng template không tạo bốn định danh duy nhất.
+If the name is only `{{.serviceName}}`, both environments for `catalog` produce the same name. Matrix created four combinations, yet the template failed to produce four unique identifiers.
 
-Chuẩn hóa tên giúp đáp ứng quy tắc ký tự, nhưng có thể làm hai chuỗi khác nhau thành cùng tên. Kiểm tra toàn bộ tập sau render, không chỉ từng chuỗi.
+Normalizing names satisfies character rules, but can collapse two distinct strings into the same name. Check the entire rendered set, not only individual strings.
 
-### 4.3. Định danh workload cũng cần không xung đột
+### 4.3. Workload identities must not conflict either
 
-Tên Application khác nhau chưa bảo đảm workload khác nhau. Hai Application có thể trỏ tới cùng cluster, namespace và manifest có cùng tên tài nguyên.
+Different Application names do not guarantee different workloads. Two Applications can point to the same cluster, namespace, and manifests with identical resource names.
 
-Trong lab:
+In the lab:
 
-- Catalog và orders có tên ConfigMap khác nhau.
-- Dev và test có namespace khác nhau.
+- `catalog` and `orders` have different ConfigMap names.
+- `dev` and `test` have different namespaces.
 
-Như vậy, bốn Application không cùng quản lý một ConfigMap duy nhất. Đây là một điều kiện thiết kế, không phải Matrix tự tạo sự cô lập.
+Thus, the four Applications do not fight over a single ConfigMap. This is a design condition, not isolation automatically created by Matrix.
 
-### 4.4. Missing key khác giá trị sai
+### 4.4. Missing key differs from wrong value
 
-Bài dùng:
+The lesson uses:
 
 ~~~yaml
 goTemplate: true
@@ -176,31 +176,31 @@ goTemplateOptions:
   - missingkey=error
 ~~~
 
-Thiếu key được template lookup có thể gây lỗi sớm. Key tồn tại nhưng rỗng, sai kiểu hoặc chứa destination ngoài phạm vi vẫn cần validation.
+A missing key looked up by the template can fail early. A key that exists yet is empty, wrong-typed, or holds an out-of-scope destination still needs validation.
 
-Không fallback project hoặc server về một đích quản trị chỉ để template không báo lỗi. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+Do not fall back `project` or `server` to a management target just to stop the template from erroring. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-## 5. Lab: hai dịch vụ nhân hai môi trường
+## 5. Lab: two services times two environments
 
-### 5.1. Phạm vi và chuẩn bị
+### 5.1. Scope and preparation
 
-Phần đầu có thể thực hiện bằng preview mà chưa tạo parent live.
+The first part can be done via preview without creating a live parent.
 
-Chuẩn bị:
+Prepare:
 
-- Argo CD/CLI hỗ trợ Matrix và Go Template.
-- Argo CD context `lab` đúng server.
-- Nếu áp dụng live: Kubernetes context `platform-lab`, namespace điều khiển `argocd` theo cài đặt.
-- Repository thật thay URL placeholder.
-- AppProject `matrix-lab` cho phép repository, cluster lab và hai namespace.
-- Namespace `matrix-dev`, `matrix-test` được tạo trước khi sync workload.
-- Không có Application lab trùng tên từ một parent khác.
+- Argo CD/CLI supporting Matrix and Go Template.
+- Argo CD context `lab` pointing to the right server.
+- If applying live: Kubernetes context `platform-lab`, control namespace `argocd` per installation.
+- Real repository replacing placeholder URLs.
+- AppProject `matrix-lab` allowing the repository, lab cluster, and both namespaces.
+- Namespaces `matrix-dev`, `matrix-test` created before syncing workloads.
+- No conflicting lab Applications from another parent.
 
-Không cần cấp quyền quản trị cluster cho người học chỉ để preview. Nếu môi trường yêu cầu quyền API cho generate, dùng cơ chế lab đã chuẩn bị và phân biệt lỗi quyền với lỗi template.
+Learners do not need cluster-admin permissions just to preview. If the environment requires API permissions for `generate`, use the prepared lab mechanism and distinguish permission errors from template errors.
 
-### 5.2. Chuẩn bị source workload
+### 5.2. Prepare workload sources
 
-Cấu trúc repository:
+Repository structure:
 
 ~~~text
 apps/
@@ -234,13 +234,13 @@ data:
   purpose: matrix-lab
 ~~~
 
-Hai manifest không ghi namespace. Mỗi Application sử dụng namespace đích theo thiết kế.
+Neither manifest sets a namespace. Each Application applies its designed destination namespace.
 
-Repository và revision phải thực sự tồn tại nếu chuyển từ preview sang triển khai. Matrix không tạo source path hoặc branch giúp người vận hành.
+The repository and revision must actually exist when moving from preview to deployment. Matrix does not create source paths or branches for the operator.
 
-### 5.3. ApplicationSet đầy đủ
+### 5.3. Complete ApplicationSet
 
-Lưu `matrix-lab.yaml`:
+Save `matrix-lab.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -288,9 +288,9 @@ spec:
         namespace: '{{.targetNamespace}}'
 ~~~
 
-Chưa có child auto-sync. Project, repository và server được giữ cố định để tách bài toán kết hợp tham số khỏi bài toán mở rộng quyền.
+Child auto-sync is not enabled yet. Project, repository, and server are kept fixed to separate parameter combination from permission expansion.
 
-`preserveResourcesOnDeletion` là lựa chọn vòng đời cho lab từ lúc tạo mới, không phải cơ chế dừng mọi xóa hoặc thay backup.
+`preserveResourcesOnDeletion` is a lifecycle choice for the lab from initial creation, not a mechanism to block all deletions or replace backups.
 
 ### 5.4. Preview
 
@@ -298,7 +298,7 @@ Chưa có child auto-sync. Project, repository và server được giữ cố đ
 argocd appset generate matrix-lab.yaml --argocd-context lab -o yaml
 ~~~
 
-Kỳ vọng:
+Expected:
 
 | Application | Source path | Destination namespace |
 |---|---|---|
@@ -307,37 +307,37 @@ Kỳ vọng:
 | orders-dev | apps/orders | matrix-dev |
 | orders-test | apps/orders | matrix-test |
 
-Kiểm tra đủ cả bốn cặp, không chỉ số lượng. Mỗi Application phải giữ đúng project, repo, revision và server.
+Inspect all four pairs, not only the count. Every Application must retain the right project, repo, revision, and server.
 
-Generate sử dụng khả năng CLI/server tương ứng và có thể cần kết nối/quyền. Nó không phải bằng chứng mọi workload đã render hoặc sync thành công. [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+`generate` uses corresponding CLI/server capabilities and may require connectivity/permissions. It is not proof that all workloads render or sync cleanly. [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-### 5.5. Thay đổi từng chiều
+### 5.5. Modifying one dimension at a time
 
-Thêm một dịch vụ `billing` với path riêng. Kỳ vọng độc lập 3 × 2 = 6 tổ hợp.
+Add a `billing` service with its own path. Independent expectation: 3 × 2 = 6 combinations.
 
-Khôi phục hai dịch vụ rồi thêm môi trường stage. Kỳ vọng 2 × 3 = 6 tổ hợp, nhưng danh sách Application khác trường hợp trên.
+Restore two services and add a `stage` environment. Expectation: 2 × 3 = 6 combinations, yet the Application list differs from the previous case.
 
-Hai lần cùng count sáu vẫn có tác động khác. Cần xem tên, source và destination, không dùng count làm bằng chứng duy nhất.
+Both yield a count of six yet have different impact. Inspect names, sources, and destinations rather than using count as sole evidence.
 
-### 5.6. Các ca âm
+### 5.6. Negative test cases
 
-| Ca thử trên bản sao | Điều cần phát hiện |
+| Test case on a copy | What to catch |
 |---|---|
-| Bỏ environment khỏi tên | Hai môi trường tạo cùng Application name |
-| Thiếu sourcePath | Missing key khi template đọc |
-| TargetNamespace rỗng | Cần validation; missingkey không đủ |
-| Thêm namespace quản trị | Giá trị có thể render nhưng phải bị policy/ràng buộc chặn |
-| Bỏ hết phần tử một chiều | Tập kết quả cần được giải thích, không tự coi là an toàn |
-| Thêm ba generator con trực tiếp | Không phù hợp giới hạn Matrix được tài liệu mô tả |
-| Hai loại generator trong cùng phần tử | Controller có thể báo lỗi dù YAML được nhận |
-| Thêm key trùng nghĩa khác nhau | Cần kiểm tra mode, kiểu và quy tắc gộp |
-| Cùng tên tài nguyên ở cùng destination | Nguy cơ hai Application tranh quản lý |
+| Drop `environment` from name | Two environments produce the same Application name |
+| Missing `sourcePath` | Missing key error when template reads it |
+| Empty `targetNamespace` | Requires validation; `missingkey` is not enough |
+| Add a management namespace | Value renders but must be blocked by policy/constraints |
+| Empty all elements of one dimension | Resulting set must be explained, not assumed safe |
+| Add three direct child generators | Violates Matrix limit described in docs |
+| Two generator types in one item | Controller may error even though YAML was accepted |
+| Add colliding key with different meanings | Must check mode, types, and merge rules |
+| Same resource name at same destination | Risk of two Applications fighting for ownership |
 
-Không áp dụng các bản lỗi live để biết chúng có lỗi hay không. Preview và validation giúp phát hiện nhiều trường hợp trước đó.
+Do not apply broken configs live just to see if they fail. Preview and validation catch many cases beforehand.
 
-### 5.7. Quan sát live nếu cần
+### 5.7. Live observation if needed
 
-Sau khi project, namespace, source và quyền đã sẵn sàng trên lab:
+Once project, namespaces, sources, and permissions are ready in the lab:
 
 ~~~bash
 kubectl --context platform-lab apply -f matrix-lab.yaml
@@ -347,17 +347,17 @@ kubectl --context platform-lab -n argocd get applicationset matrix-lab -o yaml
 kubectl --context platform-lab -n argocd get applications -l app.kubernetes.io/part-of=matrix-lab
 ~~~
 
-Đọc owner reference và spec child để đối chiếu với preview. Nhãn giúp tìm nhanh, không thay kiểm tra ownership.
+Read child owner references and specs to compare against preview. Labels help quick lookup, not a replacement for verifying ownership.
 
-Vì child chưa auto-sync, có thể quan sát bốn Application mà chưa triển khai ConfigMap. Khi thực hiện sync, chọn đúng ứng dụng lab, xem diff và kiểm tra ConfigMap trong đúng namespace.
+Because children do not have auto-sync enabled, you can observe all four Applications before deploying any ConfigMap. When syncing, pick the right lab Application, inspect the diff, and verify the ConfigMap in the right namespace.
 
-Một Application triển khai thành công không chứng minh ba Application còn lại thành công. Theo dõi từng child và tập chung.
+One Application deploying successfully does not prove the other three succeeded. Track each child and the overall set.
 
-## 6. Matrix với Git và Cluster generator
+## 6. Matrix with Git and Cluster generators
 
-Một nhu cầu thực tế là triển khai mỗi thành phần trong Git tới mỗi cluster được chọn.
+A practical need is deploying every component in Git to every selected cluster.
 
-Đoạn generator minh họa:
+Illustrative generator block:
 
 ~~~yaml
 generators:
@@ -380,7 +380,7 @@ generators:
                     - test
 ~~~
 
-Template có thể sử dụng:
+The template can use:
 
 ~~~yaml
 metadata:
@@ -396,24 +396,24 @@ spec:
     namespace: platform-components
 ~~~
 
-Các đoạn này là cấu trúc minh họa, cần ghép vào ApplicationSet đầy đủ và điều chỉnh quyền/project cho môi trường.
+These snippets are illustrative structure; integrate them into a complete ApplicationSet and adjust permissions/project for the environment.
 
-Ở đây:
+Here:
 
-- Git cung cấp `path` và các trường con.
-- Cluster generator cung cấp tên, server và metadata đăng ký.
-- Matrix kết hợp hai chiều.
-- Template chọn cả component lẫn cluster.
+- Git provides `path` and its subfields.
+- Cluster generator provides name, server, and registration metadata.
+- Matrix combines both dimensions.
+- The template picks up both component and cluster.
 
-Cluster generator dùng đăng ký cluster của Argo CD, không tự đọc mọi context trên máy hoặc nhãn Node remote. Đích cluster và credential phải được chuẩn bị trước. [Cluster generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/).
+Cluster generator uses Argo CD's cluster registrations; it does not read local kubeconfig contexts or remote Node labels. Target clusters and credentials must be prepared beforehand. [Cluster generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/).
 
-Nếu Git có 5 component và selector chọn 8 cluster độc lập, dự kiến có 40 tổ hợp. Một thay đổi glob thành 50 component làm mức tác động tăng mạnh.
+If Git has 5 components and the selector picks 8 independent clusters, 40 combinations are expected. A glob change expanding to 50 components drastically increases impact.
 
-## 7. Khi generator thứ hai phụ thuộc generator thứ nhất
+## 7. When the second generator depends on the first generator
 
-### 7.1. Từ tích độc lập sang lựa chọn theo từng đầu vào
+### 7.1. From independent product to per-input selection
 
-Giả sử mỗi file cấu hình môi trường chứa `environment` và `workloadPath`. Ta chỉ muốn kết hợp nó với cluster cùng nhãn môi trường.
+Suppose each environment config file contains `environment` and `workloadPath`. We only want to pair it with clusters carrying that same environment label.
 
 ~~~yaml
 generators:
@@ -431,7 +431,7 @@ generators:
                 fleet.example.com/enabled: "true"
 ~~~
 
-File dev có thể chứa:
+The dev file might contain:
 
 ~~~json
 {
@@ -440,83 +440,83 @@ File dev có thể chứa:
 }
 ~~~
 
-File test có cấu trúc tương tự. Generator thứ hai sử dụng environment do generator thứ nhất cung cấp để tính selector.
+The test file follows the same structure. The second generator uses `environment` provided by the first generator to evaluate its selector.
 
-### 7.2. Thứ tự có ý nghĩa
+### 7.2. Order matters
 
-Nguồn tạo tham số phải đứng trước nguồn sử dụng nó. Không đảo cluster lên trước rồi vẫn dùng `.environment` chưa được tạo.
+The parameter-producing source must come before the source consuming it. Do not swap `clusters` first while still referencing `.environment` before it is generated.
 
-Cũng không thiết kế hai generator cần tham số của nhau theo vòng tròn. Matrix không phải bộ giải phụ thuộc tùy ý.
+Also do not design two generators needing each other's parameters cyclically. Matrix is not an arbitrary dependency solver.
 
-Với dạng phụ thuộc này, số lượng không nhất thiết là N × M của hai tập cố định:
+With this dependent form, the count is not necessarily N × M of two fixed sets:
 
 ~~~text
-Tổng số tổ hợp = tổng số kết quả phù hợp của chiều thứ hai
-                cho từng bộ tham số chiều thứ nhất.
+Total combinations = sum of matching second-dimension results
+                     for each parameter set from the first dimension.
 ~~~
 
-Ví dụ dev chọn ba cluster, test chọn một cluster thì tổng là bốn, không phải hai nhân tổng bốn thành tám.
+For example, if `dev` selects three clusters and `test` selects one cluster, the total is four, not two times four equals eight.
 
-### 7.3. Cần xét cặp trùng
+### 7.3. Check for duplicate pairs
 
-Nếu hai file đầu vào cùng khai báo environment dev và dẫn tới cùng tên Application, mỗi file có thể chọn lại cùng cluster.
+If two input files both declare `environment: dev` and produce the same Application name, each file can re-select the same clusters.
 
-Tên template phải có đủ thành phần định danh phù hợp với hợp đồng dữ liệu, và nguồn phải ngăn record trùng. Không dựa vào việc môi trường có tên khác nhau trong thư mục nếu template chỉ đọc field environment từ nội dung.
+The template name must include sufficient identifying components matching the data contract, and the source must prevent duplicate records. Do not rely on environments having different directory names if the template only reads the `environment` field from file contents.
 
-## 8. Key trùng, override và sự khác nhau giữa các mode
+## 8. Duplicate keys, overrides, and differences across modes
 
-### 8.1. Không dùng một quy tắc đơn giản cho mọi trường hợp
+### 8.1. Do not apply a single simple rule to every case
 
-Hai generator có thể cùng sinh key `revision`, `name`, `path` hoặc một object lồng.
+Two generators can both emit keys like `revision`, `name`, `path`, or a nested object.
 
-Không nên dạy rằng “nguồn sau luôn thắng” hoặc “mọi key trùng khác giá trị luôn báo lỗi”. Cách gộp phụ thuộc chế độ template, kiểu dữ liệu, cơ chế triển khai và phiên bản.
+Do not teach that "the later source always wins" or "any duplicate key with differing values always errors." Merging behavior depends on template mode, data types, implementation, and version.
 
-Mã nguồn Matrix được tham chiếu tách nhánh Go Template và nhánh kết hợp map chuỗi. Trong nhánh Go Template, việc merge tham số có thứ tự riêng; nhánh còn lại dùng hàm kết hợp chuỗi với kiểm tra xung đột. Khi điều tra, chọn tag đúng bản triển khai. [Mã nguồn Matrix generator](https://github.com/argoproj/argo-cd/blob/master/applicationset/generators/matrix.go).
+The referenced Matrix source separates the Go Template branch from the string-map combining branch. In the Go Template branch, parameter merging follows its own order; the other branch uses a string-combining function with conflict checks. When investigating, check the exact tag matching your deployment. [Matrix generator source](https://github.com/argoproj/argo-cd/blob/master/applicationset/generators/matrix.go).
 
-### 8.2. Override có chủ đích cần ca kiểm tra riêng
+### 8.2. Intentional overrides need dedicated test cases
 
-Tài liệu có ví dụ dùng một nguồn cho giá trị riêng từng stage, nguồn khác cho default chung.
+Documentation shows examples using one source for stage-specific values and another for shared defaults.
 
-Một tình huống đơn giản:
+A simple scenario:
 
 ~~~text
-Nguồn thứ nhất, giá trị riêng:
+First source, specific values:
   environment: dev
   revision: hotfix-lab
 
-Nguồn thứ hai, giá trị nền:
+Second source, base values:
   revision: main
   owner: platform
 ~~~
 
-Với chế độ Go Template và hành vi merge được tài liệu/mã nguồn tương ứng mô tả, giá trị riêng ở nguồn thứ nhất có thể được dùng thay revision nền. Không tự suy ra rằng đổi thứ tự generator vẫn giữ nguyên kết quả.
+With Go Template mode and the merge behavior described in the corresponding docs/source, the specific value from the first source may take precedence over the base `revision`. Do not assume swapping generator order keeps the result identical.
 
-Cần thử cả:
+Test all of:
 
-- Key chỉ có ở nguồn nền.
-- Key có ở cả hai nguồn với chuỗi không rỗng khác nhau.
-- Chuỗi rỗng, null, boolean false hoặc số 0 nếu hợp đồng có dùng.
-- Object/list lồng nếu có.
+- Keys only in the base source.
+- Keys present in both sources with different non-empty strings.
+- Empty strings, null, boolean false, or number 0 if used by the contract.
+- Nested objects/lists if present.
 
-Không mở rộng một kết quả override chuỗi thành bảo đảm cho mọi kiểu và mọi giá trị empty. Nếu chưa cần override, dùng key riêng cho từng nguồn.
+Do not generalize a string override result into a guarantee for every type and empty value. If overrides are not needed yet, use distinct key names per source.
 
-### 8.3. Thứ tự phục vụ cả dependency và precedence
+### 8.3. Order serves both dependency and precedence
 
-Một thiết kế có thể vừa phụ thuộc dữ liệu của nguồn trước vừa có key trùng cần override. Đổi thứ tự để sửa precedence có thể làm hỏng dependency.
+A design might both depend on data from an earlier source and have colliding keys needing override. Swapping order to fix precedence can break the dependency.
 
-Đây là dấu hiệu cần đơn giản hóa hợp đồng dữ liệu hoặc tách tên key. Không giải quyết bằng cách thử đảo thứ tự đến khi preview “đẹp” mà không giải thích quy tắc.
+That is a sign to simplify the data contract or separate key names. Do not solve it by swapping order until preview "looks good" without explaining the rule.
 
-## 9. Hai Git generator và pathParamPrefix
+## 9. Two Git generators and pathParamPrefix
 
-### 9.1. Vấn đề không chỉ nằm ở key do người dùng đặt
+### 9.1. The issue is not limited to user-defined keys
 
-Git generator tự bổ sung tham số liên quan path. Khi Matrix kết hợp hai Git generator, cả hai có thể có các key path cùng tên nhưng mô tả các đường dẫn khác nhau.
+Git generators automatically add path-related parameters. When Matrix combines two Git generators, both can produce identically named `path` keys describing different paths.
 
-Nếu không phân tách, dữ liệu có thể xung đột hoặc một nguồn che dữ liệu nguồn kia theo mode/phiên bản. Dù không có lỗi rõ ràng, template vẫn có thể đọc nhầm đường dẫn.
+Without separation, data can collide or one source can shadow the other depending on mode/version. Even without an explicit error, the template can read the wrong path.
 
-### 9.2. Dùng prefix cho tham số path tự động
+### 9.2. Use a prefix for automatic path parameters
 
-Ví dụ:
+Example:
 
 ~~~yaml
 generators:
@@ -536,185 +536,185 @@ generators:
             pathParamPrefix: target
 ~~~
 
-Nguồn thứ nhất cung cấp appName. Nguồn thứ hai đọc các target dành cho app đó.
+The first source provides `appName`. The second source reads target files for that app.
 
-`pathParamPrefix` giúp tách nhóm tham số path tự động của hai generator. Nó không tự đổi tên mọi key trong nội dung JSON/YAML. Nếu cả hai file đều khai báo `environment` với nghĩa khác nhau, hợp đồng dữ liệu vẫn cần được xử lý.
+`pathParamPrefix` separates the automatic path parameter groups of the two generators. It does not rename keys inside JSON/YAML file contents. If both files declare `environment` with different meanings, the data contract still needs to handle that.
 
-Khi đọc path trong Go Template, đối chiếu cấu trúc object sau prefix theo phiên bản; không chép cú pháp phẳng từ ví dụ engine cũ một cách máy móc. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
+When reading paths in Go Template, verify the prefixed object structure against your version; do not blindly copy flat syntax from legacy engine examples. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
 
-### 9.3. Tên output và số lượng vẫn cần kiểm tra
+### 9.3. Output names and counts still need verification
 
-Hai app, mỗi app có hai target có thể tạo bốn tổ hợp theo quan hệ dữ liệu. Nhưng nếu tên Application chỉ lấy clusterName, hai app cùng target vẫn trùng.
+Two apps each having two targets can yield four combinations per data relationships. Yet if the Application name only uses `clusterName`, two apps sharing a target still collide.
 
-Dùng đủ app và target trong tên, rồi kiểm tra server/namespace và định danh workload. Prefix path giải quyết một nhóm key; nó không giải quyết mọi vấn đề định danh.
+Include both app and target in the name, then check server/namespace and workload identities. `pathParamPrefix` solves one parameter group; it does not solve all identity problems.
 
-## 10. Các giới hạn cấu trúc cần biết
+## 10. Structural limitations to know
 
-Theo tài liệu Matrix hiện tại:
+Per current Matrix documentation:
 
-- Matrix trực tiếp nhận hai generator con.
-- Một phần tử generator không nên đồng thời chứa nhiều loại generator.
-- Template override đặt trên generator con của Matrix không được hỗ trợ như template generator thông thường theo giới hạn được mô tả.
-- Generator kết hợp như Matrix/Merge có giới hạn độ sâu lồng.
-- Nguồn tiêu thụ tham số phải đứng sau nguồn sinh tham số.
-- Không có phụ thuộc vòng giữa hai nguồn.
+- Matrix directly accepts two child generators.
+- A generator item should not simultaneously contain multiple generator types.
+- Template overrides placed on child generators of Matrix are not supported like normal generators per described limits.
+- Combined generators like Matrix/Merge have nesting depth limits.
+- Parameter consumers must follow parameter producers.
+- Circular dependencies between two sources are not supported.
 
-Không đưa ba generator ngang hàng trực tiếp vào `matrix.generators` rồi kỳ vọng nó tự tạo ba chiều.
+Do not place three sibling generators directly under `matrix.generators` expecting a three-dimensional product.
 
-Nếu cần nhiều chiều, có thể phải dùng cấu trúc lồng được hỗ trợ, chuẩn bị inventory tổ hợp trước hoặc tách ApplicationSet. Chọn thiết kế mà người vận hành có thể giải thích số lượng và quyền; không chỉ chọn cách làm CRD nhận file.
+If more dimensions are needed, you may need supported nesting structures, pre-computed combination inventories, or split ApplicationSets. Choose a design where operators can explain counts and permissions, not merely one where the CRD accepts the file.
 
-Một lỗi chỉ xuất hiện ở controller dù Kubernetes đã nhận YAML là điều có thể xảy ra. Validation API và tính hợp lệ của quá trình sinh là hai lớp khác nhau.
+An error surfacing only in the controller even though Kubernetes accepted the YAML is possible. API validation and generation validity are two separate layers.
 
-## 11. Kiểm tra trước khi áp dụng thay đổi Matrix
+## 11. Checks before applying Matrix changes
 
-### 11.1. Báo cáo hai chiều và tập kết quả
+### 11.1. Two-dimensional report and output set
 
-Ghi lại:
-
-~~~text
-Nguồn A:
-  Loại generator, revision và số bộ tham số.
-
-Nguồn B:
-  Loại generator, revision/selector.
-  Độc lập hay phụ thuộc nguồn A?
-
-Hợp đồng key:
-  Key riêng.
-  Key trùng có chủ đích.
-  Quy tắc override đã kiểm chứng.
-
-Kết quả:
-  Số tổ hợp dự kiến và thực tế.
-  Định danh Application duy nhất.
-  Source, project và destination.
-  Thành viên tạo mới/không còn được sinh.
-~~~
-
-Đối với dữ liệu động, ghi thời điểm và inventory liên quan. Một cluster được gắn nhãn sau preview có thể làm tập kết quả thay đổi trước hoặc sau áp dụng.
-
-### 11.2. So baseline, candidate và live
-
-Ba trạng thái cần đối chiếu:
-
-- Đầu ra của khai báo cũ.
-- Đầu ra của đề xuất mới.
-- Application live thực sự thuộc parent.
-
-Không chỉ so file parent. Một dòng mở rộng glob hoặc selector có thể nhân cả chiều còn lại.
-
-Live có thể khác đầu ra do ignore, policy create-only/create-update hoặc ngoại lệ khác. Cần ghi các điều kiện đó trước khi gọi một Application là sẽ được update/delete.
-
-### 11.3. Ngưỡng số lượng không thay danh sách đích
-
-Một gate có thể báo số lượng không vượt ngưỡng nhưng vẫn chuyển một component từ dev sang production.
-
-Kiểm tra cả:
+Record:
 
 ~~~text
-Có project ngoài allowlist không?
-Có cluster/namespace quản trị không?
-Có Application name trùng không?
-Có source revision hoặc repo ngoài ý định không?
-Có resource đích bị nhiều Application cùng quản lý không?
-Có thay đổi auto-sync/prune không?
+Source A:
+  Generator type, revision, and parameter set count.
+
+Source B:
+  Generator type, revision/selector.
+  Independent or dependent on Source A?
+
+Key contract:
+  Unique keys.
+  Intentional overlapping keys.
+  Verified override rules.
+
+Result:
+  Expected and actual combination counts.
+  Unique Application identities.
+  Source, project, and destination.
+  Members newly created / no longer generated.
 ~~~
 
-Matrix tạo tổ hợp tham số; nó không đánh giá đầy đủ ý nghĩa bảo mật của những tổ hợp đó.
+For dynamic data, record timestamp and relevant inventory. A cluster labeled after preview can alter the resulting set before or after apply.
 
-## 12. Quyền và phạm vi tác động
+### 11.2. Compare baseline, candidate, and live
 
-### 12.1. Mỗi nguồn có thể làm tăng tập triển khai
+Three states to compare:
 
-Nếu nguồn A là danh sách app và nguồn B là cluster inventory:
+- Output of the old declaration.
+- Output of the new proposal.
+- Live Applications actually belonging to the parent.
 
-- Thêm một app có thể đưa app đó tới mọi cluster phù hợp.
-- Thêm một cluster có thể đưa mọi app tới cluster đó.
-- Đổi nhãn cluster có thể chuyển môi trường hoặc tập component.
-- Đổi field trong file inventory có thể chuyển source/destination theo template.
+Do not compare only the parent file. One line widening a glob or selector can multiply across the entire other dimension.
 
-Người được sửa một chiều có ảnh hưởng tới các tổ hợp với chiều còn lại. Đây phải là một phần của mô hình review và quyền GitOps.
+Live state can differ from output due to ignores, `create-only`/`create-update` policies, or other exceptions. Record those conditions before stating an Application will be updated/deleted.
 
-### 12.2. Giữ project và đích quản trị dưới kiểm soát
+### 11.3. Count thresholds do not replace destination lists
 
-Không lấy project tùy ý từ dữ liệu người dùng không được giao quyền quản trị. Nếu template project hoặc destination bằng dữ liệu generator, nguồn dữ liệu đó trở thành đầu vào quyền.
+A gate can report count is within threshold while still shifting a component from dev to production.
 
-Tài liệu ApplicationSet cảnh báo cần kiểm soát nguồn, đặc biệt với project được template. [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+Check all of:
 
-AppProject và credential Kubernetes là lớp bảo vệ phía sau, không phải lý do để bỏ review tập tổ hợp trước.
+~~~text
+Any project outside allowlist?
+Any management cluster/namespace?
+Any duplicate Application names?
+Any unintended source revision or repo?
+Any target resource managed by multiple Applications?
+Any changes to auto-sync/prune?
+~~~
 
-### 12.3. Matrix không tạo giao dịch rollout
+Matrix produces parameter combinations; it does not fully evaluate the security meaning of those combinations.
 
-Sinh nhiều Application không tự tạo thứ tự “catalog trước orders” hoặc “dev trước test”. Các Application có quá trình sync riêng theo cơ chế cấu hình.
+## 12. Permissions and blast radius
 
-Nếu cần triển khai tuần tự hoặc theo health, cần một chiến lược được hỗ trợ riêng. Thứ tự dòng trong bảng tổ hợp không phải thứ tự bảo đảm của rollout.
+### 12.1. Either source can expand the deployment set
 
-## 13. Vòng đời khi một chiều thay đổi
+If Source A is an app list and Source B is cluster inventory:
 
-Bỏ một dịch vụ khỏi nguồn A có thể làm mọi tổ hợp của dịch vụ đó không còn được sinh. Bỏ một môi trường khỏi nguồn B có thể ảnh hưởng mọi dịch vụ trong môi trường đó.
+- Adding an app can push that app to every matching cluster.
+- Adding a cluster can push every app to that cluster.
+- Changing cluster labels can switch environments or component sets.
+- Changing an inventory file field can shift source/destination per template.
 
-Nếu một chiều rỗng, tập kết quả của mô hình độc lập có thể rỗng. Phải phân biệt:
+Anyone permitted to edit one dimension affects combinations with the other dimension. This must be part of your GitOps review and authorization model.
 
-- Nguồn thực sự không còn phần tử.
-- Lỗi đọc nguồn.
-- Lỗi template.
-- Selector vô tình quá chặt.
-- Policy controller ngăn một loại thay đổi.
+### 12.2. Keep projects and management targets under control
 
-Không coi output rỗng là một biện pháp tạm dừng vô hại. Nó có thể dẫn tới loại bỏ child nếu policy cho phép.
+Do not take arbitrary projects from unprivileged user data. If templating `project` or `destination` with generator data, that data source becomes a permission input.
 
-Tác động lên workload còn phụ thuộc owner reference, finalizer và preserve policy. Giữ workload khi xóa Application không thay backup hoặc bảo vệ dữ liệu khỏi mọi đường xóa.
+ApplicationSet documentation warns to control data sources, especially with templated projects. [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-Khi kết thúc lab đã áp dụng live, kiểm kê parent cùng tất cả child thực tế, kể cả các phần tử đã thêm trong bài tập. Không xóa namespace dùng chung chỉ để dọn ví dụ.
+AppProject and Kubernetes credentials are downstream guardrails, not a reason to skip reviewing the combination set beforehand.
 
-## 14. Chẩn đoán theo nguồn và bước xử lý
+### 12.3. Matrix does not create rollout transactions
 
-| Triệu chứng | Điều cần kiểm tra |
+Generating multiple Applications does not create an ordering such as "catalog before orders" or "dev before test." Applications reconcile and sync independently per their configured mechanisms.
+
+If sequential or health-gated deployment is required, a separate supported strategy is needed. Row order in the combination table is not a rollout guarantee.
+
+## 13. Lifecycle when one dimension changes
+
+Removing a service from Source A can cause all combinations for that service to stop being generated. Removing an environment from Source B can affect every service in that environment.
+
+If one dimension becomes empty, the independent model's output set can become empty. Distinguish:
+
+- Source genuinely has zero elements.
+- Error reading source.
+- Template error.
+- Selector accidentally too tight.
+- Controller policy blocking a type of change.
+
+Do not treat empty output as a harmless pause mechanism. It can lead to deleting children if policy allows.
+
+Workload impact also depends on owner references, finalizers, and preserve policies. Preserving workloads on Application deletion does not replace backups or protect data from every deletion path.
+
+When finishing a lab applied live, inventory the parent and all live children, including items added in exercises. Do not delete shared namespaces just to clean up an example.
+
+## 14. Diagnostics by source and troubleshooting steps
+
+| Symptom | What to check |
 |---|---|
-| Không có output | Nguồn A/B có dữ liệu không, lỗi đọc có bị che không |
-| Count thấp hơn dự kiến | Dependency/selector lọc theo từng record, tên trùng, generator lỗi |
-| Count tăng mạnh | Glob/selector mở rộng, tích các chiều |
-| Missing key ở generator thứ hai | Thứ tự nguồn, hợp đồng key và cú pháp Go Template |
-| Key trùng cho kết quả bất ngờ | Mode template, precedence, kiểu dữ liệu và phiên bản |
-| Path lấy sai từ hai Git | PathParamPrefix và cấu trúc path sau render |
-| Child template không có tác dụng | Giới hạn template override trong Matrix |
-| Kubernetes nhận nhưng controller lỗi | Giới hạn số generator, một loại mỗi phần tử, độ sâu lồng |
-| Application có nhưng sync lỗi | Project, source workload, destination, credential hoặc admission |
-| Chỉ một app triển khai đúng | Kiểm tra từng tổ hợp, source path và tài nguyên đích |
-| Sửa child bị trả về | Parent/generator đang sở hữu field |
-| Bỏ một phần tử làm nhiều child mất | Phạm vi tích tổ hợp và policy vòng đời |
+| No output | Do Source A/B have data? Is a read error being masked? |
+| Lower count than expected | Per-record dependency/selector filtering, duplicate names, generator error |
+| Sharp count spike | Widened glob/selector, product of dimensions |
+| Missing key in second generator | Source order, key contract, and Go Template syntax |
+| Unexpected duplicate key result | Template mode, precedence, data types, and version |
+| Wrong path from two Git sources | `pathParamPrefix` and rendered path structure |
+| Child template has no effect | Template override restrictions in Matrix |
+| Kubernetes accepts but controller errors | Generator count limit, one type per item, nesting depth |
+| Application exists but sync fails | Project, workload source, destination, credentials, or admission |
+| Only one app deploys cleanly | Check each combination, source path, and target resource |
+| Child edits get reverted | Parent/generator owns the field |
+| Removing one item drops many children | Combination product scope and lifecycle policy |
 
-Một lỗi kết nối dịch vụ Git/SCM không phải bằng chứng tập không còn thành viên. Pipeline phải xử lý lỗi thay vì chuyển mọi output lỗi thành mảng rỗng.
+A Git/SCM service connection error is not evidence that the set has zero members. Pipelines must handle errors instead of turning error outputs into empty arrays.
 
-Khi debug, không in token hoặc toàn bộ Secret đăng ký cluster. Chỉ thu thập tham số cần giải thích kết quả đã được làm sạch.
+When debugging, do not print tokens or full cluster registration Secrets. Collect only sanitized parameters needed to explain the output.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Hai List ngang hàng trong spec.generators có tự tạo 2 × 2 tổ hợp không?
-2. Khi nào công thức N × M áp dụng trực tiếp?
-3. Generator thứ hai phụ thuộc nguồn thứ nhất làm cách đếm thay đổi thế nào?
-4. Vì sao tên Application phải phân biệt cả hai chiều?
-5. Hai Application khác tên có thể cùng quản lý một ConfigMap không?
-6. Vì sao nên dùng serviceName thay vì dùng name cho mọi nguồn?
-7. Key trùng có luôn lỗi hoặc nguồn sau luôn thắng không?
-8. PathParamPrefix có đổi tên mọi key trong nội dung file không?
-9. Tại sao nguồn tiêu thụ tham số phải đứng sau nguồn tạo tham số?
-10. Matrix trực tiếp có nhận ba generator con không?
-11. Thêm một cluster vào inventory có thể ảnh hưởng bao nhiêu ứng dụng?
-12. Vì sao output rỗng không nên được coi là cách dừng rollout?
-13. Preview thành công có bảo đảm mọi tổ hợp được project cho phép không?
-14. Bằng chứng nào cần có trước khi merge thay đổi một chiều dữ liệu?
+1. Do two sibling Lists in `spec.generators` automatically generate 2 × 2 combinations?
+2. When does the N × M formula apply directly?
+3. How does a second generator depending on the first source change how counts are calculated?
+4. Why must Application names distinguish both dimensions?
+5. Can two differently named Applications manage the same ConfigMap?
+6. Why should you use `serviceName` rather than `name` across all sources?
+7. Do duplicate keys always error or does the later source always win?
+8. Does `pathParamPrefix` rename all keys inside file contents?
+9. Why must a parameter-producing source precede a parameter-consuming source?
+10. Does Matrix directly accept three child generators?
+11. How many applications can adding one cluster to inventory affect?
+12. Why should empty output not be treated as a way to pause rollouts?
+13. Does a successful preview guarantee every combination is permitted by the project?
+14. What evidence is needed before merging a change to one data dimension?
 
-Bài thực hành đạt mục tiêu khi người học dự đoán và kiểm chứng được từng tổ hợp, chỉ ra nguồn của các field và giải thích rõ giới hạn về key, số lượng, quyền cùng vòng đời.
+The lab meets its goal when learners predict and verify every combination, identify the source of each field, and clearly explain limits around keys, counts, permissions, and lifecycle.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-Đối chiếu đúng release Argo CD, mode template và kiểu dữ liệu đang dùng. Tài liệu stable hoặc nhánh master có thể cập nhật; các ví dụ override cần được kiểm chứng trên bản triển khai cụ thể.
+Verify against your exact Argo CD release, template mode, and data types. Stable docs or master branch may evolve; override examples must be verified on the specific deployment.
 
-- [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/) và [Merge generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Merge/)
+- [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/) and [Merge generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Merge/)
 - [List generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/)
-- [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/) và [Cluster generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/)
+- [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/) and [Cluster generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/)
 - [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/)
 - [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/)
 - [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/)
-- [Mã nguồn Matrix generator](https://github.com/argoproj/argo-cd/blob/master/applicationset/generators/matrix.go)
+- [Matrix generator source](https://github.com/argoproj/argo-cd/blob/master/applicationset/generators/matrix.go)

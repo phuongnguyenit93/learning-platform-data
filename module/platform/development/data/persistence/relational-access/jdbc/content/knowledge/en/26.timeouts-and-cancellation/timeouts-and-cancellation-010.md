@@ -1,14 +1,14 @@
-# Thử lại sau timeout khi chưa biết kết quả ghi
+# Retrying after a timeout when the write outcome is unknown
 
-Một ứng dụng Java dùng **JDBC** gửi lệnh `INSERT`, `UPDATE` hoặc `DELETE`, nhưng hết thời gian chờ trước khi nhận phản hồi. Câu hỏi khó không chỉ là “có nên thử lại không?”, mà là **“lệnh trước đã được cơ sở dữ liệu thực hiện và commit hay chưa?”**. Nếu câu trả lời chưa rõ, thử lại một thao tác không có cơ chế chống trùng có thể gây trừ kho hai lần, tạo hai đơn hàng hoặc thực hiện lại một khoản thanh toán.
+A Java application using **JDBC** sends an `INSERT`, `UPDATE`, or `DELETE`, but times out before receiving a response. The hard question is not just "should we retry?", but **"did the database already execute and commit the previous command?"**. If the answer is unclear, retrying an operation lacking duplicate protection can deduct inventory twice, create two orders, or process a payment again.
 
-Trong chương **Timeout và hủy**, bài này tập trung vào chiến lược **thử lại sau timeout khi kết quả ghi chưa xác định** (*ambiguous/unknown write outcome*). Ta sẽ phân biệt timeout của `Statement`, mạng và transaction; phân tích ranh giới `commit()`/`rollback()`; thiết kế khóa idempotency và ràng buộc duy nhất; rồi triển khai ví dụ `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` để **xác minh kết quả trước khi quyết định thử lại**.
+In the **Timeouts and Cancellation** chapter, this lesson focuses on strategies for **retrying after a timeout when the write outcome is unknown** (*ambiguous/unknown write outcome*). We will distinguish `Statement`, network, and transaction timeouts; analyze `commit()`/`rollback()` boundaries; design idempotency keys and unique constraints; and implement `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` examples to **verify the outcome before deciding to retry**.
 
-> **Nguyên tắc cốt lõi:** Timeout là thông tin về **việc chờ/nhận phản hồi của ứng dụng hoặc driver**; không tự chứng minh thay đổi chưa xảy ra ở DBMS. Không tự động gửi lại một thao tác ghi có hiệu ứng cộng dồn nếu chưa có idempotency hoặc quy trình đối soát.
+> **Core principle:** A timeout tells you about **the application or driver waiting for / receiving a response**; it does not prove that no change occurred in the DBMS. Never automatically resend a write operation with cumulative effects without idempotency or a reconciliation workflow.
 
-## 1. Vì sao một timeout có thể che giấu một lần ghi thành công?
+## 1. Why can a timeout conceal a successful write?
 
-Giả sử dịch vụ quản lý kho xử lý yêu cầu đặt trước 3 sản phẩm có mã `sku=81`:
+Suppose an inventory service handles a request to reserve 3 units of `sku=81`:
 
 ```sql
 UPDATE inventory
@@ -16,58 +16,58 @@ SET available = available - 3
 WHERE sku = 81 AND available >= 3;
 ```
 
-Có thể xảy ra chuỗi sự kiện:
+The following sequence can occur:
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng Java
-    participant D as JDBC driver / mạng
+    participant A as Java application
+    participant D as JDBC driver / network
     participant B as DBMS
     A->>D: executeUpdate()
     D->>B: UPDATE inventory
-    B->>B: Thực thi UPDATE
-    B--xD: Phản hồi thất lạc hoặc quá chậm
+    B->>B: Execute UPDATE
+    B--xD: Response lost or too slow
     D-->>A: SQLException / timeout
-    Note over A,B: Ứng dụng chưa biết UPDATE đã xảy ra hay chưa
-    A->>D: Gửi lại cùng UPDATE?
-    Note over B: Nếu lần đầu đã commit, có thể trừ tiếp 3 sản phẩm
+    Note over A,B: Application does not know if UPDATE ran
+    A->>D: Resend the same UPDATE?
+    Note over B: If the first one committed, may deduct 3 more units
 ```
 
-Nếu `autoCommit=true`, mỗi statement được commit theo quy tắc hoàn tất lệnh của JDBC/DBMS. Tại thời điểm ứng dụng nhận timeout, thay đổi **có thể đã được commit**, vẫn chưa commit, bị hủy hoặc DB đang xử lý. Gửi lại `UPDATE available = available - 3` một cách mù quáng có thể thực hiện cùng ý định nghiệp vụ hai lần.
+With `autoCommit=true`, each statement commits per JDBC/DBMS statement-completion rules. When the application hits a timeout, the change **may already have committed**, remain uncommitted, have been canceled, or still be executing on the DB. Blindly resending `UPDATE available = available - 3` can apply the same business intent twice.
 
-Với `autoCommit=false`, `executeUpdate()` thành công **chưa đồng nghĩa đã commit**. Ứng dụng thường có cơ hội gọi `rollback()` nếu lỗi xảy ra trước commit; nhưng nếu kết nối bị mất hoặc `commit()` đã được gửi đi mà phản hồi không đến, kết quả giao dịch vẫn có thể **không xác định**.
+With `autoCommit=false`, `executeUpdate()` returning success **does not mean committed**. The application normally gets a chance to call `rollback()` if an error occurs before commit; however, if the connection drops or `commit()` was sent and the reply never arrived, the transaction outcome can still be **unknown**.
 
-### Phân loại các mốc trong vòng đời ghi
+### Classifying milestones in the write lifecycle
 
-| Mốc | Điều ứng dụng biết chắc | Điều chưa thể suy ra |
+| Milestone | What the application knows for sure | What CANNOT be inferred |
 | --- | --- | --- |
-| Chưa gửi câu SQL | Chưa yêu cầu DB thực hiện lệnh này. | Không áp dụng với các tác động khác đã xảy ra trước đó. |
-| `executeUpdate()` trả số hàng thành công, `autoCommit=false` | Driver đã báo thực thi câu SQL thành công trong transaction. | Transaction chắc chắn đã commit. |
-| `executeUpdate()` ném timeout | Ứng dụng không nhận kết quả bình thường của statement. | Lệnh chắc chắn không chạy hoặc chắc chắn đã rollback. |
-| `rollback()` thành công trên transaction chưa commit | Thay đổi giao dịch có tính transactional đã bị hoàn tác. | Các hiệu ứng bên ngoài DB cũng được hoàn tác. |
-| `commit()` trả thành công | DBMS/driver đã xác nhận giao dịch commit. | Không bảo đảm các dịch vụ ngoài DB đã hoàn tất. |
-| `commit()` ném lỗi mất kết nối/timeout | Ứng dụng không có xác nhận commit đáng tin cậy. | Giao dịch chắc chắn thành công hay thất bại. |
-| Nhận lỗi sau khi DB đã commit nhưng trước khi client thấy phản hồi HTTP | DB đã ghi, nhưng người gọi không biết kết quả. | Gửi lại HTTP với khóa mới có an toàn hay không. |
+| SQL not sent yet | The DB has not been asked to run this command. | Does not apply to other side effects from earlier steps. |
+| `executeUpdate()` returns row count, `autoCommit=false` | Driver reported SQL executed successfully inside transaction. | That the transaction definitely committed. |
+| `executeUpdate()` throws timeout | Application did not receive normal statement result. | That the command definitely did not run or rolled back. |
+| `rollback()` succeeds on uncommitted transaction | Transactional DB changes were undone. | That non-DB side effects were also undone. |
+| `commit()` returns success | DBMS/driver confirmed transaction commit. | Does not guarantee external non-DB services completed. |
+| `commit()` throws connection loss/timeout | Application lacks reliable commit confirmation. | That the transaction definitely succeeded or failed. |
+| Error after DB committed yet before HTTP response reached client | DB wrote data, yet caller does not know the outcome. | Whether resending HTTP with a new key is safe. |
 
-**Phân biệt “lệnh ghi thành công” và “ý định nghiệp vụ đã áp dụng đúng một lần”.** Một hệ thống có thể thấy SQL chạy thành công hai lần mà lại vi phạm yêu cầu đặt hàng đúng một lần.
+**Distinguish "write command succeeded" from "business intent applied exactly once".** A system can see SQL succeed twice and thereby violate an exactly-once ordering requirement.
 
-## 2. Các loại timeout và cơ chế hủy trong JDBC
+## 2. Timeout types and cancellation mechanisms in JDBC
 
-| API hoặc tình huống | Phạm vi chủ yếu | Lưu ý khi gặp lỗi |
+| API or situation | Primary scope | Notes on failure |
 | --- | --- | --- |
-| `Statement.setQueryTimeout(int seconds)` | Giới hạn thời gian thực thi statement theo khả năng driver; `0` thông thường nghĩa là không đặt giới hạn. | Khi timeout, driver cố gắng hủy statement; hủy không đồng nghĩa transaction đã rollback. |
-| `Statement.cancel()` | Yêu cầu driver hủy statement đang chạy. | Là **yêu cầu hủy**; không có bảo đảm chung rằng DB chưa thực thi một phần hoặc đã rollback transaction. |
-| `Connection.setNetworkTimeout(Executor, int milliseconds)` | Giới hạn thời gian chờ các thao tác mạng của driver theo hợp đồng/hỗ trợ. | Có thể làm kết nối không còn dùng được; không xác định kết quả commit chỉ từ lỗi mạng. |
-| Timeout chờ mượn connection của pool | Thời gian `DataSource.getConnection()` chờ khi pool thiếu connection. | Nếu chưa mượn được connection để bắt đầu thao tác, bản thân lần mượn thất bại chưa gửi SQL của thao tác đó. |
-| Timeout mở kết nối/login | Thời gian thiết lập kết nối DB. | Khác timeout đang thực thi SQL và timeout commit. |
-| Timeout transaction/lock do DBMS | DBMS chặn hoặc từ chối giao dịch khi vượt giới hạn riêng. | SQLState và ngữ nghĩa rollback phụ thuộc DBMS; cần kiểm tra transaction còn hợp lệ không. |
-| Timeout ở HTTP client/API gateway | Người gọi ngừng đợi phản hồi của service. | Service có thể tiếp tục xử lý và commit sau khi client đã ngắt kết nối. |
+| `Statement.setQueryTimeout(int seconds)` | Bounds statement execution time per driver support; `0` usually means unlimited. | On timeout, driver tries to cancel statement; cancel does not mean transaction rolled back. |
+| `Statement.cancel()` | Asks driver to cancel running statement. | It is a **cancel request**; no general guarantee the DB did not partially execute or rolled back. |
+| `Connection.setNetworkTimeout(Executor, int milliseconds)` | Bounds driver wait time on network operations per contract/support. | May render connection unusable; cannot determine commit outcome from network error alone. |
+| Pool connection borrow timeout | How long `DataSource.getConnection()` waits when pool lacks connections. | If no connection was borrowed to start the operation, that failed borrow sent no SQL for this attempt. |
+| Connect/login timeout | Time to establish DB connection. | Distinct from SQL execution timeout and commit timeout. |
+| DBMS-enforced transaction/lock timeout | DBMS blocks or rejects transaction on its own limits. | SQLState and rollback semantics depend on DBMS; verify whether transaction remains valid. |
+| HTTP client / API gateway timeout | Caller stops waiting for service response. | Service may keep processing and commit after client disconnected. |
 
-`SQLTimeoutException` là lớp con của `SQLTransientException` và `SQLException`. Với query timeout, JDBC driver được kỳ vọng ít nhất **đã cố gắng hủy** statement khi thông báo `SQLTimeoutException`. Tuy nhiên, điều đó **không chứng minh hủy thành công** hoặc toàn bộ transaction đã rollback.
+`SQLTimeoutException` is a subclass of `SQLTransientException` and `SQLException`. For query timeout, the JDBC driver is expected to at least **have attempted to cancel** the statement when raising `SQLTimeoutException`. However, that **does not prove cancellation succeeded** or the entire transaction rolled back.
 
-`SQLTransientException` mang ý nghĩa lỗi có khả năng khắc phục trong một lần thử sau, **không phải giấy phép retry mọi thao tác ghi**. Phải phân biệt khả năng thử lại về mặt kỹ thuật với khả năng **lặp lại an toàn về mặt nghiệp vụ**.
+`SQLTransientException` indicates an error potentially recoverable on a later attempt—**not a license to retry every write operation**. Distinguish technical retriability from **business-safe repeatability**.
 
-### Ví dụ đặt timeout trên PreparedStatement
+### Example setting timeout on PreparedStatement
 
 ```java
 String sql = "UPDATE inventory "
@@ -78,31 +78,31 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setInt(1, 3);
     ps.setLong(2, 81L);
     ps.setInt(3, 3);
-    ps.setQueryTimeout(5); // Giây; phạm vi hỗ trợ do driver quyết định.
+    ps.setQueryTimeout(5); // Seconds; enforcement scope decided by driver.
 
     int changed = ps.executeUpdate();
     if (changed != 1) {
-        throw new SQLException("Không có hàng đủ tồn kho");
+        throw new SQLException("Insufficient stock");
     }
 }
 ```
 
-Đây là đoạn thân phương thức với `connection` do caller quản lý. `setQueryTimeout(5)` không tạo một **deadline toàn bộ** cho các lần retry, không giới hạn mặc định thời gian `commit()` và không thay thế việc kết thúc transaction. Với driver hoặc DBMS không hỗ trợ đầy đủ, thời điểm và ngoại lệ phát sinh có thể khác.
+This is a method body using a caller-managed `connection`. `setQueryTimeout(5)` does not create an **overall deadline** across retries, does not bound `commit()` by default, and does not replace ending the transaction. With drivers or DBMSs lacking full support, timing and thrown exceptions may differ.
 
-## 3. Ba trường hợp retry rất khác nhau
+## 3. Three very different retry cases
 
-### Trường hợp A — thao tác chưa gửi đến DB
+### Case A — Operation never sent to the DB
 
-Ví dụ service không mượn được connection vì pool hết chỗ **trước khi bắt đầu bất kỳ SQL nào của yêu cầu này**. Lúc đó bản thân lần mượn thất bại chưa ghi dữ liệu. Có thể thử lại theo chính sách tải, nhưng phải tránh vòng lặp chờ vô hạn làm hệ thống thêm quá tải. Không áp dụng kết luận này nếu yêu cầu đã có các thao tác ghi khác ở bước trước.
+For instance, a service fails to borrow a connection because the pool is full **before starting any SQL for this request**. That failed borrow itself wrote no data. You may retry per load policy, while avoiding infinite tight wait loops that worsen overload. Do not apply this conclusion if the request already performed other writes in earlier steps.
 
-### Trường hợp B — statement timeout trong transaction chưa commit
+### Case B — Statement timeout inside an uncommitted transaction
 
-Nếu `autoCommit=false` và lỗi xảy ra trước khi gọi `commit()`, ứng dụng nên cố gắng `rollback()` để kết thúc transaction:
+If `autoCommit=false` and failure occurs before calling `commit()`, the application should attempt `rollback()` to end the transaction:
 
 ```java
 connection.setAutoCommit(false);
 try {
-    performSqlWork(connection); // Các câu SQL; CHƯA gọi commit().
+    performSqlWork(connection); // SQL statements; commit() NOT called yet.
 } catch (SQLException failure) {
     try {
         connection.rollback();
@@ -111,35 +111,35 @@ try {
     }
     throw failure;
 }
-// Chỉ chạy đến đây khi các câu SQL thành công.
-// Nếu commit() lỗi, cần ĐỐI SOÁT; không gộp vào catch phía trên.
+// Runs only if SQL statements succeeded.
+// If commit() fails, RECONCILE; do not lump into the catch above.
 connection.commit();
 ```
 
-Đây là **khung minh họa**: `performSqlWork(connection)` đại diện cho các câu SQL do ứng dụng định nghĩa, và caller vẫn phải quản lý vòng đời connection/transaction. Ví dụ thực tế ở mục 6 sẽ xử lý hai mốc chi tiết hơn. Nếu rollback thành công trước bất kỳ commit nào và DBMS hỗ trợ transaction đúng nghĩa, các thay đổi chưa commit của transaction đó đã được hoàn tác. Nếu rollback cũng thất bại do mất kết nối, **không được tuyên bố chắc chắn đã rollback**. Nếu `commit()` đã bắt đầu, rollback sau lỗi commit không thể xác nhận chắc kết quả commit trước đó.
+This is an **illustrative skeleton**: `performSqlWork(connection)` represents application-defined SQL, and the caller still manages connection/transaction lifecycles. The full example in section 6 handles both milestones in detail. If rollback succeeds before any commit on a genuinely transactional DBMS, uncommitted changes of that transaction are undone. If rollback also fails due to connection loss, **never claim rollback succeeded for sure**. Once `commit()` has begun, rolling back after a commit error cannot reliably determine the earlier commit's outcome.
 
-### Trường hợp C — không rõ kết quả của commit
+### Case C — Commit outcome unknown
 
-Ví dụ DBMS đã nhận `COMMIT`, ghi log bền vững và xác nhận nội bộ, nhưng socket bị cắt trước khi driver nhận phản hồi. Java thấy `SQLException`; dữ liệu vẫn có thể đã được commit.
+For instance, the DBMS received `COMMIT`, flushed durable logs, and confirmed internally, but the socket dropped before the driver received the reply. Java sees `SQLException`; data may still have committed.
 
-Trong trường hợp này cần **đối soát trên một kết nối mới** và dùng cùng định danh yêu cầu (*idempotency key*) nếu phải thử lại. Không dựa vào `Connection.isClosed()`, `isValid()`, lỗi timeout hay trạng thái connection cũ để suy ra commit thành công hay thất bại.
+In this case, **reconcile over a fresh connection** and reuse the same request identifier (*idempotency key*) if retrying. Never rely on `Connection.isClosed()`, `isValid()`, timeout exceptions, or old connection state to deduce whether commit succeeded or failed.
 
-## 4. Nền tảng của retry an toàn: idempotency key
+## 4. Foundation of safe retries: idempotency key
 
-**Idempotency** trong bài này có nghĩa: nhiều lần gửi **cùng một ý định nghiệp vụ** với **cùng một khóa yêu cầu** không được tạo thêm hiệu ứng ghi tương ứng. Khóa thường được tạo ở điểm bắt đầu yêu cầu (client/API hoặc hệ thống nhận job) và **được giữ nguyên qua mọi lần retry**.
+**Idempotency** in this lesson means: submitting **the same business intent** multiple times with **the same request key** must not produce duplicate corresponding write effects. The key is typically generated at request origin (client/API or job intake) and **kept unchanged across all retries**.
 
-Một chiến lược cho thao tác trừ tồn kho:
+A strategy for deducting inventory:
 
-1. Sinh `request_id` duy nhất cho ý định “đặt trước 3 sản phẩm mã 81”.
-2. Trong một transaction, **ghi nhận `request_id` vào bảng có ràng buộc `PRIMARY KEY` hoặc `UNIQUE`**.
-3. Chỉ khi ghi nhận khóa mới thành công, thực hiện `UPDATE inventory SET available = available - 3 ...`.
-4. Commit **cả bản ghi yêu cầu và thay đổi tồn kho trong cùng transaction**.
-5. Khi timeout, dùng `request_id` để tra cứu trên nguồn đọc nhất quán; nếu đã có bản ghi hợp lệ nghĩa là giao dịch đã áp dụng, không trừ kho lần hai.
-6. Khi retry và gặp khóa trùng, **đối soát payload**; khóa giống nhau nhưng `sku`/`quantity` khác phải được coi là xung đột, không trả thành công giả.
+1. Generate a unique `request_id` for the intent "reserve 3 units of SKU 81".
+2. Within one transaction, **insert `request_id` into a table with a `PRIMARY KEY` or `UNIQUE` constraint**.
+3. Only when recording the new key succeeds, execute `UPDATE inventory SET available = available - 3 ...`.
+4. Commit **both the request record and the inventory change in the same transaction**.
+5. On timeout, query using `request_id` against a consistent read source; if a valid record exists, the transaction already applied—do not deduct inventory a second time.
+6. When retrying and hitting a duplicate key, **reconcile payload**; the same key with different `sku`/`quantity` must be treated as a conflict rather than returning fake success.
 
-Mấu chốt là **ràng buộc duy nhất được DBMS cưỡng chế**, không phải câu `SELECT` kiểm tra trước rồi `INSERT` mà không có unique key. Hai luồng có thể cùng đọc “chưa có” và cùng ghi nếu DB không ràng buộc. Khi bản ghi đã được commit với cùng khóa, lần `INSERT` thứ hai không thể commit thêm một bản ghi trùng nếu ràng buộc duy nhất vẫn có hiệu lực.
+The crux is a **DBMS-enforced unique constraint**, not a pre-check `SELECT` followed by `INSERT` without a unique key. Two threads can both read "not found" and both write if the DB lacks a constraint. Once committed with the same key, a second `INSERT` cannot commit a duplicate row while the unique constraint holds.
 
-### Lược đồ minh họa
+### Illustrative schema
 
 ```sql
 CREATE TABLE inventory (
@@ -155,13 +155,13 @@ CREATE TABLE inventory_reservations (
 );
 ```
 
-Bảng `inventory_reservations` không đơn thuần là log: nó là **dấu vết giao dịch đã commit** của một yêu cầu đặt trước. Ta quy ước trong bài rằng mỗi hàng được ghi chỉ khi **cùng transaction** đã trừ tồn kho thành công. Bảng sẽ không có hàng cho thao tác trừ kho thất bại đã rollback.
+The `inventory_reservations` table is not merely a log: it is the **committed transaction trace** of a reservation request. By convention in this lesson, each row is persisted only when the **same transaction** succeeded in deducting inventory. The table holds no row for a failed, rolled-back deduction.
 
-Trong hệ thống nhiều tenant, khóa idempotency nên được **đặt trong phạm vi tenant/người dùng** (ví dụ khóa ghép `PRIMARY KEY (tenant_id, request_id)`) và phải kiểm tra quyền truy cập; không cho một khách hàng dùng khóa của khách hàng khác để dò kết quả. Có thể lưu thêm mã hash payload đã chuẩn hóa, loại thao tác và trạng thái để hỗ trợ phát hiện trùng/xung đột ở nhiều workflow khác nhau.
+In multi-tenant systems, idempotency keys should be **scoped per tenant/user** (e.g., composite `PRIMARY KEY (tenant_id, request_id)`) with access control enforced; never allow one customer to probe outcomes using another customer's key. You can also store a canonical payload hash, operation type, and status to detect duplicates/conflicts across workflows.
 
-## 5. Tại sao chỉ SELECT kiểm tra sau timeout vẫn chưa đủ?
+## 5. Why a post-timeout SELECT check alone is still not enough
 
-Giả sử `request_id=abc-123` được gửi từ kết nối A. Kết nối A đang chờ khóa hoặc đã gửi `COMMIT` nhưng phản hồi chưa đến. Kết nối B chạy:
+Suppose `request_id=abc-123` was sent on connection A. Connection A is waiting on a lock or sent `COMMIT` without receiving a reply yet. Connection B runs:
 
 ```sql
 SELECT sku, quantity
@@ -169,26 +169,26 @@ FROM inventory_reservations
 WHERE request_id = ?;
 ```
 
-Nếu B thấy bản ghi đã commit với payload đúng, có thể xác nhận thao tác ghi đã thành công **theo hợp đồng transactional của lược đồ trên**. Nếu B chưa thấy bản ghi, vẫn có nhiều khả năng:
+If B sees a committed row with matching payload, it can confirm the write succeeded **per the transactional contract of the schema above**. If B sees no row yet, several possibilities remain:
 
-- A chưa thực hiện xong transaction; bản ghi chưa commit nên B chưa được nhìn thấy.
-- A đã rollback và thao tác thật sự thất bại.
-- A đã commit nhưng B đọc qua **read replica bị trễ**, hoặc đang dùng một snapshot transaction cũ.
-- Có lỗi mới trong lúc kiểm tra.
+- A has not finished its transaction yet; the row is uncommitted so B cannot see it.
+- A rolled back and the operation genuinely failed.
+- A committed yet B read from a **lagging read replica**, or inside a stale transaction snapshot.
+- A fresh error occurred during the check.
 
-Vì vậy **“không tìm thấy bản ghi” không đồng nghĩa “lần đầu chắc chắn chưa thành công”**. Nếu cần đối soát, ưu tiên truy vấn trên **DB primary hoặc nguồn có tính nhất quán phù hợp**, qua một lần đọc mới, tránh tái sử dụng transaction snapshot cũ. Sau khi kiểm tra mà vẫn không thấy, giữ trạng thái **chưa xác minh** và chỉ cân nhắc thử lại với **cùng `request_id`**, giới hạn số lần, thời gian chờ và có unique constraint.
+Therefore **"no row found" does not equal "the first attempt definitely failed"**. For reconciliation, prefer querying the **primary DB or a suitably consistent source**, using a fresh read rather than reusing an old transaction snapshot. If still unseen after checking, keep status **unverified** and consider retrying only with **the same `request_id`**, bounded attempts, wait limits, and the unique constraint.
 
-Nếu transaction A còn đang chạy, `INSERT` với cùng khóa ở lần thử sau có thể **bị chờ**, bị từ chối vì trùng khóa sau khi A commit, hoặc thành công nếu A rollback. Đây là hành vi mong muốn của cơ chế chống trùng, nhưng có thể phát sinh timeout hoặc lỗi khóa mới; không suy luận từ một lần nhìn thấy `0` hàng rằng khóa đã rảnh.
+If transaction A is still running, a retry `INSERT` with the same key may **wait on a lock**, get rejected for duplicate key once A commits, or succeed if A rolls back. This is the desired protection of deduplication, though it can trigger new lock errors or timeouts; never infer from seeing `0` rows once that the key is free.
 
-## 6. Ví dụ JDBC: thao tác ghi có khóa chống trùng và transaction
+## 6. JDBC example: write operation with deduplication key and transaction
 
-Ví dụ sau tạo một **đơn vị giao dịch** gồm:
+The next example creates a **transactional unit** comprising:
 
-1. `INSERT` một hàng `inventory_reservations` với `request_id` duy nhất.
-2. `UPDATE` trừ tồn kho có điều kiện để không âm.
-3. `commit()` cả hai thay đổi.
+1. `INSERT` an `inventory_reservations` row with a unique `request_id`.
+2. Conditional `UPDATE` deducting stock so it stays non-negative.
+3. `commit()` both changes.
 
-Nếu một thao tác trước `commit` thất bại, cố gắng `rollback`. Nếu **đã gọi `commit` và nhận lỗi**, không coi rollback sau đó là bằng chứng giao dịch chưa thực hiện; kết quả sẽ được kiểm tra bằng một kết nối khác.
+If a step before `commit` fails, attempt `rollback`. If **`commit` was already called and errored**, do not treat a subsequent rollback as proof the transaction did not execute; check the outcome using a separate connection.
 
 ```java
 import java.sql.Connection;
@@ -202,21 +202,21 @@ public final class InventoryReservationService {
     private final DataSource primaryDataSource;
 
     public InventoryReservationService(DataSource primaryDataSource) {
-        // Phải truy cập DB primary/nguồn đọc nhất quán cho đối soát.
+        // Must access primary DB / consistent read source for reconciliation.
         this.primaryDataSource = Objects.requireNonNull(primaryDataSource);
     }
 
     public enum Observation {
-        APPLIED,           // Đã thấy yêu cầu được commit với payload đúng.
-        KEY_CONFLICT,      // Cùng key nhưng payload khác.
-        NOT_YET_CONFIRMED  // Chưa thấy hàng, không đồng nghĩa đã thất bại.
+        APPLIED,           // Committed request observed with matching payload.
+        KEY_CONFLICT,      // Same key but different payload.
+        NOT_YET_CONFIRMED  // Row not seen yet; does not imply failure.
     }
 
     private static void validate(String requestId, long sku, int quantity) {
         if (requestId == null || requestId.isEmpty()
                 || requestId.length() > 80
                 || sku <= 0 || quantity <= 0) {
-            throw new IllegalArgumentException("Yêu cầu đặt kho không hợp lệ");
+            throw new IllegalArgumentException("Invalid reservation request");
         }
     }
 
@@ -224,12 +224,12 @@ public final class InventoryReservationService {
             throws SQLException {
         validate(requestId, sku, quantity);
 
-        // Chỉ kiểm soát transaction trong ví dụ khi không có framework
-        // transaction manager đang sở hữu connection.
+        // Manage transaction in example only when no framework
+        // transaction manager owns the connection.
         try (Connection connection = primaryDataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Ví dụ yêu cầu Connection có autoCommit=true ban đầu");
+                        "Example requires Connection initially with autoCommit=true");
             }
             connection.setAutoCommit(false);
 
@@ -246,7 +246,7 @@ public final class InventoryReservationService {
                     claim.setInt(3, quantity);
                     claim.setQueryTimeout(5);
                     if (claim.executeUpdate() != 1) {
-                        throw new SQLException("Ghi nhận request thất bại");
+                        throw new SQLException("Failed to record request");
                     }
                 }
 
@@ -260,9 +260,9 @@ public final class InventoryReservationService {
                     update.setInt(3, quantity);
                     update.setQueryTimeout(5);
                     if (update.executeUpdate() != 1) {
-                        // Có thể thiếu hàng hoặc không tồn tại SKU;
-                        // cả bản ghi request cũng phải rollback.
-                        throw new SQLException("Không đủ hàng hoặc sai SKU");
+                        // Insufficient stock or missing SKU;
+                        // request claim row must also roll back.
+                        throw new SQLException("Insufficient stock or unknown SKU");
                     }
                 }
 
@@ -279,14 +279,14 @@ public final class InventoryReservationService {
                         failure.addSuppressed(rollbackError);
                     }
                 }
-                // Nếu commit() đã được gọi và lỗi: kết quả chưa chắc chắn.
-                // Không dùng rollback ngay trên connection này như một
-                // phép chứng minh giao dịch chưa được commit.
+                // If commit() was called and failed: outcome is uncertain.
+                // Do not use rollback on this connection as proof
+                // the transaction did not commit.
                 throw failure;
             } finally {
                 if (transactionFinished) {
-                    // Không đổi autoCommit=true nếu còn transaction
-                    // chưa rõ trạng thái: đổi có thể commit ngầm.
+                    // Do not switch to autoCommit=true if an uncertain
+                    // transaction remains: switching may commit implicitly.
                     try {
                         connection.setAutoCommit(true);
                     } catch (SQLException resetError) {
@@ -297,8 +297,8 @@ public final class InventoryReservationService {
                         }
                     }
                 }
-                // Connection.close() sẽ gọi theo hợp đồng pool/driver;
-                // production cần chính sách loại/reset kết nối lỗi.
+                // Connection.close() runs per pool/driver contract;
+                // production needs eviction/reset policy for broken connections.
             }
         }
     }
@@ -309,11 +309,11 @@ public final class InventoryReservationService {
         String sql = "SELECT sku, quantity "
                    + "FROM inventory_reservations WHERE request_id = ?";
 
-        // Mượn connection mới tới primary; không dùng snapshot cũ.
+        // Borrow fresh connection to primary; do not reuse stale snapshot.
         try (Connection connection = primaryDataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Đối soát yêu cầu một lần đọc mới với autoCommit=true");
+                        "Reconciliation requires a fresh read with autoCommit=true");
             }
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 ps.setString(1, requestId);
@@ -334,192 +334,192 @@ public final class InventoryReservationService {
 }
 ```
 
-### Cách sử dụng và quyết định sau lỗi
+### Usage and post-error decision
 
 ```java
 InventoryReservationService service =
         new InventoryReservationService(primaryDataSource);
 
-String requestId = "reserve-2026-001"; // Giữ nguyên qua mọi lần retry.
+String requestId = "reserve-2026-001"; // Keep unchanged across retries.
 long sku = 81L;
 int quantity = 3;
 
 try {
     service.reserveOnce(requestId, sku, quantity);
-    System.out.println("Đã xác nhận đặt hàng trong DB");
+    System.out.println("Reservation confirmed in DB");
 } catch (SQLException failure) {
-    // Ví dụ minh họa nhánh xử lý; không tự retry ngay.
+    // Illustrative handling branch; does not retry automatically.
     InventoryReservationService.Observation seen;
     try {
         seen = service.observe(requestId, sku, quantity);
     } catch (SQLException checkFailure) {
         failure.addSuppressed(checkFailure);
-        throw failure; // Chưa xác minh; không coi là đã thất bại.
+        throw failure; // Unverified; do not treat as failed.
     }
 
     switch (seen) {
         case APPLIED:
-            System.out.println("Lần trước đã commit, không ghi lại");
+            System.out.println("Previous attempt committed; do not write again");
             break;
         case KEY_CONFLICT:
             throw new IllegalStateException(
-                    "Idempotency key đã dùng cho payload khác", failure);
+                    "Idempotency key already used for different payload", failure);
         case NOT_YET_CONFIRMED:
-            // Không kết luận là đã rollback hay chưa hề thực thi.
-            // Trả trạng thái chưa rõ hoặc retry CÙNG key với backoff,
-            // giới hạn lần thử, sau khi phân loại lỗi và kiểm tra tải DB.
+            // Do not conclude rolled back or never executed.
+            // Return unverified status or retry SAME key with backoff,
+            // attempt cap, after error classification and DB load check.
             throw failure;
     }
 }
 ```
 
-**Đây là ví dụ minh họa JDBC, không phải engine retry hoàn chỉnh.** Trạng thái `NOT_YET_CONFIRMED` phải được tầng điều phối xử lý theo chính sách nghiệp vụ; lỗi khi `observe()` cũng cần được bảo toàn và trả về trạng thái chưa xác minh, thay vì đổi thành “chưa ghi”. Mã giả định bảng `inventory` và `inventory_reservations` có đúng cấu trúc đã trình bày, cùng sử dụng transaction tại một DBMS hỗ trợ giao dịch.
+**This is a JDBC illustration, not a complete retry engine.** `NOT_YET_CONFIRMED` must be handled by the orchestration layer per business policy; failures during `observe()` must also be preserved and return an unverified status rather than turning into "unwritten". The code assumes `inventory` and `inventory_reservations` match the schema above in a transactional DBMS.
 
-**Các điểm an toàn trong thiết kế:**
+**Safety properties of this design:**
 
-1. **`request_id` được ghi trước thao tác trừ kho trong cùng transaction.** Nếu key đã commit, lần ghi lại không được đi tiếp đến `UPDATE inventory`; DBMS bảo vệ bằng `PRIMARY KEY`.
-2. Nếu `UPDATE` trả `0`, chương trình rollback **cả key và thay đổi tồn kho**. Ví dụ coi đây là lỗi nghiệp vụ “không đủ hàng/SKU không tồn tại”; ở ứng dụng thật nên tách khỏi lỗi timeout/transient bằng một loại ngoại lệ nghiệp vụ riêng.
-3. `commitAttempted` phân biệt lỗi **trước commit** với lỗi **sau khi bắt đầu gọi commit**. `commit()` ném lỗi không được coi là chắc chắn rollback, ngay cả khi connection bị đóng hoặc mất mạng.
-4. `observe()` chỉ xác nhận `APPLIED` nếu hàng đã commit xuất hiện và `sku`/`quantity` **khớp đúng**. Một request key tái sử dụng với payload khác phải bị từ chối.
-5. Nếu `INSERT` ở lần retry đụng khóa trùng, transaction của lần retry phải được kết thúc/rollback; **sau đó** tra cứu theo key để đối soát. Mã ví dụ `reserveOnce()` đã rollback khi lỗi xảy ra trước `commit`.
-6. `close()` của connection pool **không phải bằng chứng đã rollback thành công**. Phải cấu hình/test pool để rollback hoặc loại bỏ kết nối không còn trạng thái đáng tin, đặc biệt sau network/commit failure.
+1. **`request_id` is inserted before deducting stock inside the same transaction.** If the key already committed, a rerun cannot reach `UPDATE inventory`; the DBMS enforces this via `PRIMARY KEY`.
+2. If `UPDATE` returns `0`, the code rolls back **both the key and any stock changes**. The sample treats this as a business error ("insufficient stock/unknown SKU"); in real applications, distinguish it from timeout/transient errors with a dedicated business exception.
+3. `commitAttempted` separates errors **before commit** from errors **after calling commit**. `commit()` throwing must not be treated as certain rollback, even if the connection closed or network dropped.
+4. `observe()` confirms `APPLIED` only when the committed row appears and `sku`/`quantity` **match exactly**. Reusing a request key with a different payload must be rejected.
+5. If `INSERT` on a retry hits a duplicate key, the retry's transaction must end/roll back; **then** look up by key to reconcile. `reserveOnce()` already rolls back when failure happens before `commit`.
+6. Connection pool `close()` **is not proof of successful rollback**. Configure/test the pool to roll back or discard untrustworthy connections, especially after network/commit failures.
 
-Với giao dịch có ràng buộc khóa duy nhất, một lần retry đồng thời khi giao dịch trước chưa commit có thể **chờ khóa**, bị timeout tiếp hoặc gặp lỗi unique sau khi giao dịch trước commit. Cần backoff có jitter, giới hạn độ đồng thời và không giữ connection khi chờ.
+With unique-key transactions, a concurrent retry while the prior transaction is still uncommitted may **block on a lock**, time out again, or hit a unique violation once the first transaction commits. Use jittered backoff, concurrency caps, and avoid holding connections while waiting.
 
-## 7. Chính sách retry hữu hạn và có đối soát
+## 7. Bounded retry policy with reconciliation
 
-Một thuật toán cấp service có thể mô tả như sau:
+A service-level algorithm can be described as:
 
 ```text
-Đầu vào: requestId cố định + payload đã chuẩn hóa
-giới hạn: số lần thử / tổng deadline / backoff có jitter
+Input: fixed requestId + canonical payload
+limits: max attempts / overall deadline / jittered backoff
 
-Mỗi lần thử:
-    thử giao dịch JDBC với cùng requestId và cùng payload
-    nếu commit được xác nhận → thành công
-    nếu lỗi nghiệp vụ chắc chắn → từ chối theo hợp đồng nghiệp vụ
-    nếu lỗi SQL/timeout hoặc commit chưa rõ:
-        đọc lại bằng Connection mới tới primary
-        nếu có key với payload đúng → xác nhận đã áp dụng
-        nếu có key với payload khác → trả lỗi xung đột
-        nếu chưa thấy / không đọc được:
-            không coi là đã rollback
-            nếu lỗi có thể retry và còn ngân sách:
-                trả Connection, chờ backoff rồi thử LẠI CÙNG key
-            ngược lại:
-                trả trạng thái "chưa xác minh", cần đối soát tiếp
+Each attempt:
+    try JDBC transaction with same requestId and same payload
+    if commit confirmed → succeed
+    if deterministic business error → reject per business contract
+    if SQL/timeout error or uncertain commit:
+        re-read via fresh Connection to primary
+        if key exists with matching payload → confirm already applied
+        if key exists with different payload → return conflict error
+        if not seen / unreadable:
+            do not assume rolled back
+            if error is retriable and budget remains:
+                return Connection, sleep backoff, retry SAME key
+            else:
+                return "unverified" status, queue reconciliation
 ```
 
-Các nguyên tắc quan trọng:
+Key rules:
 
-| Quy tắc | Lý do |
+| Rule | Reason |
 | --- | --- |
-| **Một khóa cho một ý định nghiệp vụ** | Không tạo khóa mới cho mỗi lần retry vì sẽ bỏ qua ràng buộc chống trùng. |
-| **Giữ nguyên payload** | Một key có hai payload khác nhau không phải cùng một yêu cầu. |
-| **Ràng buộc UNIQUE/PRIMARY KEY ở DB** | `SELECT` kiểm tra trước không ngăn được race condition. |
-| **Giữ khóa idempotency đủ lâu** | Xóa bản ghi chống trùng trước khi hết cửa sổ retry có thể khiến yêu cầu cũ được áp dụng lần nữa. |
-| **Không dùng lại connection đã gặp lỗi không rõ transaction** | Trạng thái session, transaction hoặc mạng có thể không đáng tin. |
-| **Đọc từ primary/nguồn nhất quán** | Read replica chậm có thể che giấu commit đã xảy ra. |
-| **Giới hạn số lần và tổng deadline** | Thử lại vô hạn làm tăng nghẽn, đụng khóa, cạn pool và quá tải DB. |
-| **Backoff ngoài transaction/Connection** | Không chiếm connection trong lúc chờ retry. |
-| **Phân loại lỗi và khả năng khôi phục** | Vi phạm dữ liệu cố định, quyền truy cập hay SQL sai cú pháp sẽ không tự hết khi retry. |
-| **Không chỉ dựa vào loại SQLTransientException** | “Có thể thử lại” về driver không đồng nghĩa được phép lặp lại tác động nghiệp vụ. |
-| **Lưu thông tin để điều tra** | Correlation ID, request ID, SQLState, vendor code, mốc commit và trạng thái đối soát hữu ích hơn log SQL nhạy cảm. |
+| **One key per business intent** | Never generate a new key per retry, as that bypasses deduplication. |
+| **Keep payload unchanged** | One key with two different payloads is not the same request. |
+| **DB `UNIQUE`/`PRIMARY KEY` constraint** | A pre-check `SELECT` cannot prevent race conditions. |
+| **Retain idempotency keys long enough** | Purging dedup rows before the retry window closes allows old requests to apply again. |
+| **Never reuse a connection with uncertain transaction error** | Session, transaction, or network state may be untrustworthy. |
+| **Read from primary/consistent source** | Lagging read replicas can hide committed writes. |
+| **Cap attempts and overall deadline** | Infinite retries increase contention, lock waits, pool exhaustion, and DB load. |
+| **Backoff outside transactions/Connections** | Do not occupy a connection while sleeping before retry. |
+| **Classify errors and recoverability** | Deterministic data violations, auth errors, or bad SQL will not heal on retry. |
+| **Do not rely solely on `SQLTransientException`** | "Retriable" at driver level does not mean business side effects may repeat. |
+| **Record investigative metadata** | Correlation ID, request ID, SQLState, vendor code, commit milestone, and reconciliation status are more useful than sensitive SQL logs. |
 
-Một số tình huống phù hợp để retry có điều kiện gồm lỗi kết nối tạm thời, deadlock/serialization failure **sau khi transaction trước đã được xác nhận rollback** hoặc commit chưa rõ nhưng thao tác có idempotency. Không tự động retry lỗi `NOT NULL`/khóa ngoại sai, request key dùng với payload khác hoặc lỗi nghiệp vụ như “không đủ hàng” nếu không có thay đổi trạng thái/ý định mới.
+Situations suited for conditional retry include transient connection failures, deadlocks/serialization failures **once the prior transaction is confirmed rolled back**, or uncertain commits when operations are idempotent. Never auto-retry `NOT NULL`/foreign-key errors, key reuse with altered payload, or business errors like "insufficient stock" without new state/intent.
 
-Nếu phải retry transaction vì serialization failure, retry **toàn bộ transaction** với dữ liệu đầu vào được kiểm tra lại, không chỉ retry câu SQL cuối trong transaction hỏng. Với commit không rõ kết quả, **đối soát trước**; key idempotent bảo vệ ngay cả khi việc đọc lại chưa bắt được bản ghi do transaction trước còn đang chạy.
+When retrying a transaction due to serialization failure, retry **the entire transaction** with revalidated inputs, not merely the last SQL statement in a broken transaction. On uncertain commits, **reconcile first**; the idempotency key still protects even if the re-read missed a row because the earlier transaction is still running.
 
-## 8. Auto-commit và batch làm bài toán khó hơn thế nào?
+## 8. How do auto-commit and batches complicate this?
 
-### Khi autoCommit=true
+### When autoCommit=true
 
-`PreparedStatement.executeUpdate()` có thể tự tạo ranh giới commit cho một statement. Nếu timeout xảy ra sau khi DB đã áp dụng và commit nhưng trước khi Java nhận kết quả, `rollback()` sau đó **không thể hoàn tác transaction đã commit**. Do vậy không dùng `autoCommit=true` cho quy trình cần ghép nhiều SQL và idempotency key thành một lần ghi nguyên tử.
+`PreparedStatement.executeUpdate()` can create an automatic commit boundary per statement. If a timeout occurs after the DB applied and committed yet before Java received the reply, a subsequent `rollback()` **cannot undo an already-committed transaction**. Therefore, never use `autoCommit=true` for flows needing multiple SQL calls and an idempotency key combined into one atomic write.
 
-### Khi autoCommit=false
+### When autoCommit=false
 
-Bạn kiểm soát ranh giới `commit()` rõ hơn:
+You control the `commit()` boundary more clearly:
 
 ```java
 connection.setAutoCommit(false);
-// INSERT request_id và UPDATE dữ liệu nghiệp vụ cùng transaction.
-// Kiểm tra số hàng được báo bởi executeUpdate().
+// INSERT request_id and UPDATE business data in the same transaction.
+// Verify row counts reported by executeUpdate().
 connection.commit();
 ```
 
-Nhưng **mất kết nối khi `commit`** vẫn là trạng thái bất định. Sử dụng `setAutoCommit(false)` không tự giải quyết tất cả timeout; nó cho phép xây thiết kế transactional và đối soát có cơ sở.
+Yet **connection loss during `commit`** remains an indeterminate state. Using `setAutoCommit(false)` does not eliminate all timeouts; it enables building a sound transactional and reconciliation design.
 
-### Khi dùng executeBatch()
+### When using executeBatch()
 
-`BatchUpdateException.getUpdateCounts()` mô tả kết quả từng lệnh mà driver báo cáo, bao gồm `Statement.SUCCESS_NO_INFO` và `Statement.EXECUTE_FAILED` khi thích hợp. **Mảng số đếm không xác nhận những lệnh nào đã được commit**. Nếu batch nhiều lần trong một transaction chưa commit thì rollback thường có thể hoàn tác cả batch; nếu mỗi batch được commit riêng, retry phải có checkpoint và khóa idempotency cho từng chunk hoặc từng hàng tùy nghiệp vụ.
+`BatchUpdateException.getUpdateCounts()` reports per-command results from the driver, including `Statement.SUCCESS_NO_INFO` and `Statement.EXECUTE_FAILED` where applicable. **The counts array does not prove which commands were committed.** If multiple batches run inside one uncommitted transaction, rollback can usually undo the whole batch; if each batch commits separately, retries require checkpoints and idempotency keys per chunk or per row depending on business logic.
 
-## 9. Tránh lặp lại hiệu ứng ngoài cơ sở dữ liệu
+## 9. Avoiding duplicate side effects outside the database
 
-Giả sử transaction ghi đơn hàng rồi ứng dụng **gửi email**, **gọi cổng thanh toán** hoặc **phát sự kiện**. Ngay cả khi dùng idempotency key trong bảng đơn hàng, transaction DB **không bao bọc được** một yêu cầu HTTP hoặc email đã gửi. Sau timeout, gửi lại có thể tạo hiệu ứng bên ngoài hai lần.
+Suppose a transaction writes an order and then the application **sends an email**, **calls a payment gateway**, or **publishes an event**. Even with an idempotency key in the orders table, a DB transaction **cannot wrap** an already-sent HTTP call or email. Resending after a timeout can trigger external side effects twice.
 
-Hai thiết kế thường được cân nhắc:
+Two commonly considered designs:
 
-- **Transactional outbox:** trong cùng transaction DB, ghi dữ liệu nghiệp vụ và một hàng `outbox` với khóa sự kiện duy nhất. Worker đọc sự kiện đã commit rồi gửi ra ngoài. Worker vẫn có thể gửi lặp khi mất phản hồi, nên bên nhận cần dedupe/idempotency hoặc xử lý trùng an toàn.
-- **Idempotency ở hệ thống đích:** nếu API thanh toán hỗ trợ `Idempotency-Key`, dùng **cùng khóa** cho mọi lần retry của cùng khoản thanh toán. Kiểm tra hợp đồng lưu key, thời hạn giữ, cách so sánh payload và chính sách xử lý request đang chạy của nhà cung cấp; không giả định mọi dịch vụ có cùng bảo đảm.
+- **Transactional outbox:** inside the same DB transaction, persist business data and an `outbox` row with a unique event key. A worker reads committed events and dispatches them externally. The worker can still resend on lost responses, so receivers need deduplication/idempotency or duplicate-safe handling.
+- **Target-system idempotency:** if the payment API supports an `Idempotency-Key`, reuse **the same key** across all retries of the same payment. Check the provider's contract for key storage, retention window, payload comparison, and in-flight request handling; do not assume all services offer identical guarantees.
 
-Một câu `UPDATE status='PAID'` được gửi lại có thể tạo ra cùng giá trị cuối, nhưng trigger, log, notification hoặc các thao tác khác vẫn có thể lặp. Vì vậy **“SQL có vẻ idempotent” không đồng nghĩa cả workflow idempotent**.
+Resending an `UPDATE status='PAID'` might produce the same final value, yet triggers, logs, notifications, or other actions can still repeat. Thus **"SQL looks idempotent" does not mean the whole workflow is idempotent**.
 
-## 10. Kiểm thử các thời điểm lỗi khác nhau
+## 10. Testing different failure timings
 
-Để kiểm chứng retry an toàn, hãy thử trên **DBMS, driver và pool** mà hệ thống thực sự dùng. Đừng tạo lỗi chỉ bằng cách đoán `Thread.sleep()` là đủ; có thể dùng công cụ fault injection, proxy mạng thử nghiệm, chặn khóa có kiểm soát và các điểm đồng bộ rõ ràng.
+To verify safe retries, test with the **exact DBMS, driver, and pool** your system uses. Do not simulate failures merely by guessing `Thread.sleep()` suffices; use fault-injection tools, test network proxies, controlled lock blocking, and explicit synchronization points.
 
-| Thời điểm lỗi | Điều cần xác minh |
+| Failure timing | What to verify |
 | --- | --- |
-| Timeout chờ mượn connection, chưa gửi SQL | Không có thay đổi DB từ thao tác chưa bắt đầu; có chính sách backpressure/retry phù hợp. |
-| Timeout khi `INSERT request_id` chưa trả kết quả | Rollback được cố gắng, không commit nửa transaction; lần thử cùng key không nhân đôi tác động. |
-| Timeout khi `UPDATE inventory` đang chờ khóa | Xử lý SQLState/lock timeout đúng, rollback trước khi tái sử dụng kết nối. |
-| Kết nối mất **trước** `commit` và rollback thất bại | Không đánh dấu chắc chắn rollback; đối soát và kiểm tra pool loại kết nối lỗi. |
-| DB đã commit nhưng phản hồi `commit` bị mất | Đọc lại key xác nhận `APPLIED`, không trừ kho lần nữa. |
-| Retry khi giao dịch đầu còn đang chạy | Unique constraint chặn việc cả hai giao dịch cùng commit cho cùng key; không chờ vô hạn. |
-| Cùng key nhưng payload khác | Báo `KEY_CONFLICT`, không trả thành công giả. |
-| Đọc lại qua replica chậm | Không coi hàng chưa xuất hiện là chưa commit; đối soát qua primary/nguồn nhất quán. |
-| Retry vượt ngân sách | Trả trạng thái chưa xác minh và lưu thông tin đối soát, không tiếp tục tạo tải vô hạn. |
-| DB commit xong, sự kiện gửi ra ngoài bị timeout | Kiểm chứng outbox và idempotency ở bên nhận, tránh gửi hai lần có tác động. |
+| Timeout waiting to borrow connection, no SQL sent | No DB mutation from unstarted operation; proper backpressure/retry policy. |
+| Timeout while `INSERT request_id` has not returned | Rollback attempted, no half-transaction committed; retry with same key does not duplicate effect. |
+| Timeout while `UPDATE inventory` waits on lock | SQLState/lock timeout handled properly, rollback before reusing connection. |
+| Connection lost **before** `commit` and rollback fails | Rollback not marked certain; reconcile and verify pool evicts broken connection. |
+| DB committed yet `commit` reply lost | Re-read key confirms `APPLIED`, stock not deducted twice. |
+| Retry while first transaction is still running | Unique constraint prevents both transactions from committing the same key; no infinite wait. |
+| Same key with different payload | Reports `KEY_CONFLICT`, never returns fake success. |
+| Re-read hits lagging replica | Missing row is not treated as uncommitted; reconcile via primary/consistent source. |
+| Retries exhaust budget | Returns unverified status and persists reconciliation info, stops generating unbounded load. |
+| DB commit succeeded, outbound event timed out | Outbox and receiver idempotency prevent duplicate side effects. |
 
-### Quan sát và vận hành
+### Observability and operations
 
-Nên đo **số timeout theo từng loại**, số lỗi kết nối, số giao dịch rollback thành công/thất bại, commit không rõ kết quả, số lần đối soát ra `APPLIED`, số key conflict, tỷ lệ retry và độ trễ từ lúc yêu cầu bắt đầu đến khi được xác nhận. Không ghi toàn bộ dữ liệu thẻ thanh toán, token, nội dung nhạy cảm hoặc SQL đã nội suy tham số vào log.
+Measure **timeout counts by type**, connection errors, rollback successes/failures, uncertain commits, reconciliations yielding `APPLIED`, key conflicts, retry rate, and end-to-end latency until confirmation. Never write full payment card numbers, tokens, sensitive content, or parameter-interpolated SQL to logs.
 
-Khi `commit()` hoặc I/O mạng không xác nhận được, **không đưa connection đó trở lại phục vụ request mới nếu trạng thái không đáng tin**. Cơ chế loại bỏ/khởi tạo lại connection vật lý tùy thư viện pool/driver; cần kiểm tra khả năng đó bằng thử nghiệm thay vì dựa vào `close()` như một phép xác nhận rollback.
+When `commit()` or network I/O cannot be confirmed, **do not return that connection to serve new requests if state is untrustworthy**. Physical connection eviction/recreation depends on the pool/driver library; verify it experimentally rather than trusting `close()` as rollback confirmation.
 
-## 11. Những sai lầm điển hình
+## 11. Typical mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Bắt `SQLTimeoutException` rồi gọi lại `UPDATE balance=balance-?` với key mới. | Có thể trừ tiền/kho hai lần nếu lần đầu đã commit. | Giữ key cũ, dùng unique constraint và đối soát. |
-| Xem `Statement.cancel()` là bằng chứng chưa ghi. | Hủy có thể quá muộn, không thành công hoặc không rollback transaction. | Xác minh transaction và kết quả qua DB. |
-| Cho rằng `executeUpdate() == 1` nghĩa là đã commit. | Nhầm kết quả statement với kết quả transaction. | Chỉ xác nhận sau `commit()` thành công hoặc đối soát dữ liệu đã commit. |
-| `commit()` ném lỗi thì cứ `rollback()` rồi retry ngay. | Rollback không chứng minh commit trước đó chưa xảy ra. | Đối soát bằng key, không reuse connection không rõ trạng thái. |
-| `SELECT` không thấy key rồi tạo **key mới**. | Transaction cũ có thể đang chạy; hai ý định ghi có thể cùng commit. | Retry cùng key dưới ràng buộc duy nhất. |
-| Chỉ dùng `SELECT WHERE request_id=?` trước khi `INSERT`. | Race condition giữa hai request đồng thời. | Đặt `PRIMARY KEY`/`UNIQUE` ở DB. |
-| Dùng read replica để quyết định retry tức thì. | Replication lag che khuất thay đổi đã commit. | Đọc primary/nguồn nhất quán cho đối soát. |
-| Lặp lại cùng key nhưng không kiểm tra payload. | Trả kết quả của yêu cầu khác hoặc che giấu lỗi client. | So sánh payload/tenant/loại thao tác. |
-| Retry không giới hạn trên connection đang mở. | Cạn pool, kéo dài transaction và tăng tranh chấp. | Backoff ngoài Connection, có giới hạn thời gian/lần thử. |
-| Tin rằng transaction JDBC bao bọc email/API ngoài DB. | Side effect có thể bị thực hiện hai lần. | Outbox và idempotency của hệ thống đích. |
+| Catching `SQLTimeoutException` and rerunning `UPDATE balance=balance-?` with a new key. | Can double-deduct funds/stock if first attempt committed. | Reuse old key, enforce unique constraint, and reconcile. |
+| Treating `Statement.cancel()` as proof nothing was written. | Cancel may arrive late, fail, or leave transaction unrolled back. | Verify transaction and outcome via DB. |
+| Assuming `executeUpdate() == 1` means committed. | Confuses statement result with transaction outcome. | Confirm only after successful `commit()` or reconciling committed data. |
+| On `commit()` error, calling `rollback()` and retrying immediately. | Rollback does not prove the earlier commit did not occur. | Reconcile by key; never reuse connection of unknown state. |
+| `SELECT` misses the key, so code generates a **new key**. | Old transaction may still be running; two write intents can both commit. | Retry same key under unique constraint. |
+| Using only `SELECT WHERE request_id=?` before `INSERT`. | Race condition between two concurrent requests. | Enforce `PRIMARY KEY`/`UNIQUE` in DB. |
+| Using a read replica to decide immediate retry. | Replication lag hides committed changes. | Read primary/consistent source for reconciliation. |
+| Reusing the same key without checking payload. | Returns result of a different request or hides client bugs. | Compare payload/tenant/operation type. |
+| Retrying without cap on an open connection. | Exhausts pool, lengthens transactions, increases contention. | Back off outside Connection, with time/attempt bounds. |
+| Believing JDBC transactions wrap email/external APIs. | Side effects can execute twice. | Outbox and target-system idempotency. |
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Một service JDBC nhận yêu cầu **trừ 2 sản phẩm** với `sku=50`. Client gửi `request_id='R-777'`, service mở transaction, ghi request ID vào bảng duy nhất và trừ tồn kho. Lúc gọi `commit()`, mạng bị ngắt. Client timeout rồi gửi lại.
+A JDBC service receives a request to **deduct 2 units** of `sku=50`. The client sends `request_id='R-777'`; the service opens a transaction, inserts the request ID into a unique table, and deducts stock. When calling `commit()`, the network drops. The client times out and resends.
 
-1. Tại sao không thể kết luận lệnh đầu tiên thất bại chỉ vì `commit()` ném `SQLException`?
-2. Client nên gửi lại `request_id='R-777'` hay tạo khóa mới? Vì sao?
-3. Một kết nối mới đọc thấy `R-777` với `sku=50` và `quantity=2`. Có nên thực hiện thêm một `UPDATE inventory SET available = available - 2` không?
-4. Kết nối mới **chưa thấy** `R-777`. Có thể kết luận chắc chắn transaction cũ đã rollback không? Điều gì có thể xảy ra nếu transaction cũ vẫn đang chờ?
-5. Nếu đọc thấy `R-777` nhưng `quantity=3` thì phản hồi nào hợp lý?
-6. Nếu lần đầu đã gửi email xác nhận **ngoài transaction** rồi mất phản hồi, idempotency của bảng inventory có đủ tránh email gửi hai lần không?
+1. Why can you not conclude the first attempt failed just because `commit()` threw `SQLException`?
+2. Should the client resend `request_id='R-777'` or generate a new key? Why?
+3. A fresh connection reads `R-777` with `sku=50` and `quantity=2`. Should it run another `UPDATE inventory SET available = available - 2`?
+4. The fresh connection **does not see** `R-777` yet. Can you conclude for certain the old transaction rolled back? What could happen if the old transaction is still waiting?
+5. If it reads `R-777` with `quantity=3`, what response makes sense?
+6. If the first attempt already sent a confirmation email **outside the transaction** before losing the response, is inventory-table idempotency enough to prevent sending the email twice?
 
-**Đáp án định hướng:**
+**Guided answers:**
 
-1. DB có thể đã commit nhưng phản hồi bị mất trên đường về; lỗi Java không đủ để suy ra trạng thái bền vững của giao dịch.
-2. Dùng **cùng `R-777`** vì đây là cùng một ý định nghiệp vụ. Khóa mới sẽ mất khả năng chống trùng.
-3. Không. Bản ghi đã commit với payload đúng là dấu vết xác nhận thao tác trong thiết kế transactional; trả kết quả thành công đã có.
-4. Không. Giao dịch trước có thể chưa commit hoặc kết nối đọc không nhất quán; retry cùng key có thể chờ, đụng unique constraint hoặc thành công nếu giao dịch trước rollback.
-5. Báo **xung đột idempotency key**; không tự coi hai payload khác nhau là một yêu cầu.
-6. Không. Cần outbox và/hoặc idempotency/dedupe ở bên gửi/nhận email theo hợp đồng hệ thống.
+1. The DB may have committed while the response was lost in transit; a Java exception is not enough to infer durable transaction state.
+2. Use the **same `R-777`** because it represents the same business intent. A new key loses duplicate protection.
+3. No. A committed record with matching payload is the confirmed trace of the operation in this transactional design; return the existing success result.
+4. No. The prior transaction may not have committed yet or the read connection may lack consistency; retrying with the same key may wait, hit the unique constraint, or succeed if the prior transaction rolls back.
+5. Report an **idempotency key conflict**; do not treat two differing payloads as the same request.
+6. No. You need an outbox and/or idempotency/deduplication at the email sender/receiver per system contract.
 
-**Ghi nhớ:** **Timeout không đồng nghĩa rollback**. Hãy phân biệt timeout statement, mạng và commit; dùng transaction JDBC đúng ranh giới; ghi **idempotency key** cùng thay đổi nghiệp vụ dưới `UNIQUE`/`PRIMARY KEY`; khi chưa rõ kết quả, **đối soát bằng kết nối mới đến nguồn nhất quán** rồi mới cân nhắc retry **cùng key**, có backoff và giới hạn. Một phép kiểm tra không thấy bản ghi không chứng minh thao tác cũ chắc chắn thất bại, và transaction DB không tự bao bọc các hiệu ứng bên ngoài.
+**Key takeaway:** **A timeout does not mean rollback.** Distinguish statement, network, and commit timeouts; bound JDBC transactions properly; persist an **idempotency key** alongside business changes under `UNIQUE`/`PRIMARY KEY`; when outcome is unclear, **reconcile over a fresh connection to a consistent source** before considering retrying **the same key**, with backoff and limits. A check finding no row does not prove the old operation definitely failed, and DB transactions do not automatically wrap external side effects.

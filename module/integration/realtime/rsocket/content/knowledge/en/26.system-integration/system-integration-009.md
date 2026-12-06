@@ -1,251 +1,251 @@
-# Chọn giao thức theo nhu cầu thời gian thực, độ bền và hệ sinh thái
+# Choosing a Protocol by Real-Time Needs, Durability, and Ecosystem
 
-Không có một giao thức phù hợp cho mọi kết nối realtime. Một giao diện cộng tác cần hai chiều và phản hồi nhanh; một hệ thống thanh toán cần lưu sự kiện bền vững và đối soát; một mạng cảm biến cần giao thức nhẹ cho thiết bị hạn chế tài nguyên; một đối tác bên ngoài có thể chỉ hỗ trợ webhook hoặc HTTP API. Chọn giao thức chỉ theo độ trễ sẽ bỏ qua các yêu cầu quan trọng như replay, xác nhận xử lý, khả năng tích hợp và chi phí vận hành.
+No single protocol fits every real-time connection. A collaborative UI needs two-way communication and fast responses; a payment system needs durable event storage and reconciliation; a sensor network needs a lightweight protocol for resource-constrained devices; an external partner may support only webhooks or HTTP APIs. Selecting a protocol solely by latency overlooks critical requirements such as replay, processing acknowledgements, interoperability, and operational cost.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, RSocket là một lựa chọn cho giao tiếp reactive hai chiều giữa client và server qua TCP hoặc WebSocket. Bài viết này đặt RSocket cạnh WebSocket, SSE, HTTP/webhook, gRPC, Kafka, AMQP và MQTT để xác định vai trò của từng công nghệ, khi nào nên kết hợp chúng và cách đưa ra quyết định theo yêu cầu thực tế.
+Within the `INTEGRATION_REALTIME_RSOCKET` module, RSocket is one option for reactive bidirectional communication between client and server over TCP or WebSocket. This article places RSocket alongside WebSocket, SSE, HTTP/webhooks, gRPC, Kafka, AMQP, and MQTT to clarify each technology's role, when to combine them, and how to decide based on real requirements.
 
-## 1. Bắt đầu từ yêu cầu nghiệp vụ
+## 1. Start from Business Requirements
 
-Trước khi chọn giao thức, hãy mô tả luồng dữ liệu bằng những câu hỏi cụ thể:
+Before picking a protocol, describe the data flow through concrete questions:
 
-1. **Ai gửi cho ai?** Một client gọi một server, server phát cho nhiều client, hay nhiều producer gửi vào một hệ thống tiêu thụ?
-2. **Có cần hai chiều không?** Client chỉ nhận cập nhật, chỉ gửi lệnh hay vừa gửi vừa nhận liên tục?
-3. **Độ trễ mục tiêu là bao nhiêu?** Cần phản hồi tương tác trong vài chục mili giây, cập nhật trong vài giây hay xử lý nền trong vài phút?
-4. **Có được phép mất dữ liệu không?** Một mẫu telemetry có thể bỏ qua hay một lệnh nghiệp vụ phải được lưu và xử lý?
-5. **Có cần replay không?** Client reconnect có cần đọc lại sự kiện trong thời gian offline không?
-6. **Cần fan-out hay competing consumers?** Mỗi subscriber đều nhận một bản hay nhiều worker chia nhau xử lý?
-7. **Ai kiểm soát hai đầu?** Cả hai service đều do tổ chức quản lý hay một đầu là browser, thiết bị IoT hoặc đối tác bên ngoài?
-8. **Hệ sinh thái hiện có là gì?** Ngôn ngữ, broker, gateway, tracing, schema registry, vận hành và năng lực đội ngũ đang hỗ trợ công nghệ nào?
+1. **Who sends to whom?** Does one client call one server, does a server push to many clients, or do many producers send into a consuming system?
+2. **Is two-way communication required?** Does the client only receive updates, only send commands, or continuously send and receive?
+3. **What is the target latency?** Do you need interactive responses in tens of milliseconds, updates in a few seconds, or background processing in minutes?
+4. **Is data loss acceptable?** Can a telemetry sample be dropped, or must a business command be persisted and processed?
+5. **Is replay needed?** Does a reconnecting client need to read events missed while offline?
+6. **Do you need fan-out or competing consumers?** Does every subscriber get a copy, or do workers split the processing load?
+7. **Who controls both ends?** Are both services managed by your organization, or is one end a browser, IoT device, or external partner?
+8. **What is the existing ecosystem?** What languages, brokers, gateways, tracing, schema registries, operations tooling, and team expertise are already supported?
 
-Một giao thức có thể đáp ứng tốt một số câu hỏi nhưng không đáp ứng tất cả. Ví dụ, RSocket có request-response, stream, channel và flow control, nhưng không tự cung cấp event log bền vững để client offline nhiều giờ rồi replay lịch sử. Kafka có retention và replay, nhưng không phải lựa chọn trực tiếp thay thế một request-response tương tác tới một service.
+A protocol may answer some questions well without answering all of them. For instance, RSocket provides request-response, streams, channels, and flow control, yet does not provide a durable event log so a client offline for hours can replay history. Kafka offers retention and replay, yet is not a direct drop-in replacement for an interactive request-response call to a service.
 
-## 2. Phân biệt giao thức ứng dụng, transport và broker
+## 2. Distinguishing Application Protocols, Transports, and Brokers
 
-Các công nghệ thường được so sánh nằm ở những lớp khác nhau:
+Technologies that are often compared operate at different layers:
 
-| Nhóm | Ví dụ | Trách nhiệm chính |
+| Layer | Examples | Primary responsibility |
 |---|---|---|
-| Giao thức tương tác | RSocket, gRPC | Định nghĩa cách hai ứng dụng trao đổi request, response, stream và flow control. |
-| Transport/framing | TCP, WebSocket, HTTP/2 | Chuyển dữ liệu qua mạng và quản lý kết nối/framing ở tầng thấp hơn. |
-| Giao thức web hướng sự kiện | SSE, webhook | Đưa cập nhật từ server tới client hoặc thông báo tới endpoint HTTP. |
-| Message broker/protocol | Kafka, AMQP, MQTT | Tiếp nhận, định tuyến, lưu giữ hoặc phân phối message giữa producer và consumer. |
+| Interaction protocol | RSocket, gRPC | Defines how two applications exchange requests, responses, streams, and flow control. |
+| Transport/framing | TCP, WebSocket, HTTP/2 | Moves bytes across the network and manages lower-level connections/framing. |
+| Event-driven web protocol | SSE, webhooks | Pushes updates from server to client or delivers notifications to an HTTP endpoint. |
+| Message broker/protocol | Kafka, AMQP, MQTT | Accepts, routes, retains, or distributes messages between producers and consumers. |
 
-WebSocket thường là một transport hai chiều, không tự định nghĩa route nghiệp vụ, retry, replay hoặc acknowledgement xử lý. RSocket có thể chạy trên WebSocket nhưng bổ sung interaction model, stream ID, demand và cancellation. Kafka và RabbitMQ là nền tảng broker có lưu giữ/định tuyến message theo cấu hình; MQTT là giao thức publish/subscribe thường dùng qua broker cho thiết bị và mạng IoT.
+WebSocket is primarily a bidirectional transport; it does not inherently define business routes, retries, replay, or processing acknowledgements. RSocket can run over WebSocket while adding interaction models, stream IDs, demand, and cancellation. Kafka and RabbitMQ are broker platforms that retain/route messages according to configuration; MQTT is a publish/subscribe protocol typically used via a broker for IoT devices and networks.
 
-Không nên so sánh chỉ dựa trên tên giao thức. Hãy so sánh đúng lớp và hợp đồng mà ứng dụng cần.
+Do not compare technologies purely by protocol name. Compare at the right layer against the contract the application needs.
 
-## 3. RSocket: giao tiếp reactive hai chiều giữa các ứng dụng
+## 3. RSocket: Reactive Bidirectional Communication Between Applications
 
-RSocket phù hợp khi hai đầu cần một giao thức tương tác giàu ngữ nghĩa hơn raw WebSocket, đặc biệt trong hệ thống Java/Spring hoặc client hỗ trợ RSocket.
+RSocket fits when both ends need a richer interaction protocol than raw WebSocket, especially in Java/Spring systems or with clients that support RSocket.
 
-RSocket có bốn interaction model:
+RSocket has four interaction models:
 
-| Model | Luồng dữ liệu | Trường hợp điển hình |
+| Model | Data flow | Typical use cases |
 |---|---|---|
-| Request-Response | Một request, tối đa một response | Đọc trạng thái, kiểm tra quyền, truy vấn một kết quả. |
-| Fire-and-Forget | Một chiều, không có response payload | Gửi telemetry hoặc tín hiệu best-effort. |
-| Request-Stream | Một request mở đầu, nhiều response | Theo dõi giá trị cảm biến hoặc trạng thái thay đổi. |
-| Request-Channel | Nhiều payload theo cả hai hướng | Phiên điều khiển, cộng tác hoặc tương tác liên tục. |
+| Request-Response | One request, at most one response | Reading status, checking permissions, querying a single result. |
+| Fire-and-Forget | One-way, no response payload | Sending best-effort telemetry or signals. |
+| Request-Stream | One initial request, many responses | Watching sensor values or state changes. |
+| Request-Channel | Multiple payloads in both directions | Control sessions, collaboration, or continuous interaction. |
 
-Các điểm mạnh:
+Strengths:
 
-- Flow control/backpressure theo demand, giúp consumer điều tiết số payload muốn nhận.
-- Cancellation ở cấp stream để dừng công việc không còn cần thiết.
-- Metadata và routing hỗ trợ tích hợp các handler theo hợp đồng ứng dụng.
-- Có thể chạy qua TCP hoặc WebSocket, phù hợp service-to-service và browser client có RSocket JS.
-- Resume có thể phục hồi logical connection sau gián đoạn ngắn nếu session state và buffer còn hợp lệ.
+- Demand-based flow control/backpressure, letting consumers regulate how many payloads they receive.
+- Stream-level cancellation to stop work that is no longer needed.
+- Metadata and routing supporting handler integration per application contracts.
+- Runs over TCP or WebSocket, fitting both service-to-service calls and browser clients using RSocket JS.
+- Resume can recover a logical connection after brief interruptions while session state and buffers remain valid.
 
-Giới hạn cần hiểu:
+Limitations to understand:
 
-- RSocket không tự lưu event log nghiệp vụ bền vững và không thay thế broker.
-- Resume buffer giữ frame chưa được xác nhận trong cửa sổ phục hồi; nó không phải replay store cho client offline dài hạn.
-- Fire-and-Forget không cung cấp xác nhận nghiệp vụ rằng server đã commit side effect.
-- Cả hai phía cần hỗ trợ RSocket và thống nhất serialization, metadata, authentication và version.
-- Với browser, còn phải xử lý WSS, Origin, proxy Upgrade, CSP và giới hạn Browser WebSocket API.
+- RSocket does not maintain a durable business event log and does not replace a broker.
+- The resume buffer holds unacknowledged frames within a recovery window; it is not a replay store for long-term offline clients.
+- Fire-and-Forget provides no business acknowledgement that the server committed side effects.
+- Both sides must support RSocket and agree on serialization, metadata, authentication, and versioning.
+- For browsers, you must also handle WSS, Origin checks, proxy Upgrades, CSP, and Browser WebSocket API limitations.
 
-Chọn RSocket khi cần tương tác realtime có stream/channel và backpressure giữa các ứng dụng kiểm soát được hợp đồng. Khi yêu cầu chính là lưu sự kiện để consumer đọc lại sau nhiều giờ hoặc nhiều ngày, hãy bổ sung broker hoặc event store.
+Choose RSocket when you need real-time interactions with streams/channels and backpressure between applications whose contracts you control. When the primary requirement is storing events for consumers to read hours or days later, add a broker or event store.
 
-## 4. WebSocket: kênh hai chiều linh hoạt
+## 4. WebSocket: Flexible Bidirectional Channel
 
-WebSocket cung cấp kết nối hai chiều lâu dài giữa browser/native client và server. Nó phù hợp với ứng dụng cần push nhanh và muốn tự định nghĩa message format hoặc đang dùng một hệ sinh thái WebSocket sẵn có.
+WebSocket provides a long-lived bidirectional connection between browsers/native clients and servers. It suits applications needing fast pushes that want to define their own message format or already use an existing WebSocket ecosystem.
 
-Ưu điểm:
+Advantages:
 
-- Browser hỗ trợ trực tiếp qua WebSocket API.
-- Kết nối hai chiều trên một socket.
-- Có thể mang JSON, binary frame hoặc một giao thức ứng dụng khác.
-- Dễ đi qua hạ tầng HTTP nếu proxy hỗ trợ Upgrade.
+- Native browser support via the WebSocket API.
+- Full-duplex connection over a single socket.
+- Can carry JSON, binary frames, or another application protocol.
+- Traverses HTTP infrastructure easily when proxies support Upgrade.
 
-Giới hạn:
+Limitations:
 
-- WebSocket không tự định nghĩa request-response, request-channel, route, demand hay business acknowledgement.
-- Không có replay/history bền vững mặc định.
-- Ứng dụng phải tự thiết kế message ID, correlation, sequencing, retry, deduplication và schema evolution.
-- Browser WebSocket API không cung cấp custom Authorization handshake header hoặc demand-based receive API.
+- WebSocket does not define request-response, request-channel, routing, demand, or business acknowledgements by itself.
+- No built-in durable replay/history.
+- Applications must build their own message IDs, correlation, sequencing, retries, deduplication, and schema evolution.
+- The Browser WebSocket API does not provide custom Authorization handshake headers or a demand-based receive API.
 
-Nếu chỉ cần raw push/pull đơn giản, WebSocket có thể đủ. Nếu cần flow control và interaction model chuẩn hóa, RSocket trên WebSocket có thể giảm lượng giao thức ứng dụng phải tự xây dựng. Hai lựa chọn vẫn cần kiểm soát authentication, Origin, buffer, heartbeat và reconnect.
+If simple raw push/pull suffices, WebSocket may be enough. If standardized flow control and interaction models are needed, running RSocket over WebSocket reduces the amount of custom application-layer protocol code you have to build. Both options still require handling authentication, Origin checks, buffering, heartbeats, and reconnects.
 
-## 5. Server-Sent Events: cập nhật một chiều tới browser
+## 5. Server-Sent Events: One-Way Updates to Browsers
 
-SSE sử dụng HTTP để server gửi một luồng event dạng text tới browser. Đây là lựa chọn đơn giản khi browser chỉ cần nhận cập nhật từ server; client gửi lệnh bằng HTTP request riêng.
+SSE uses HTTP for the server to stream text-based events to a browser. It is a straightforward choice when the browser only needs updates from the server; the client sends commands via separate HTTP requests.
 
-Ưu điểm:
+Advantages:
 
-- Dựa trên HTTP và có thể hoạt động tốt với nhiều proxy/CDN phổ biến.
-- Browser có `EventSource` API và cơ chế reconnect cơ bản.
-- Có thể dùng `id` cho event; browser gửi `Last-Event-ID` khi reconnect nếu server/client path hỗ trợ.
-- Hợp với dashboard, notification feed hoặc trạng thái chỉ đi từ server tới browser.
+- Built on HTTP and works well across many common proxies/CDNs.
+- Browsers have the built-in `EventSource` API with basic automatic reconnection.
+- Supports event `id`; browsers send `Last-Event-ID` on reconnect if the server/client path supports it.
+- Fits dashboards, notification feeds, or status flowing strictly server-to-browser.
 
-Giới hạn:
+Limitations:
 
-- Kênh event là một chiều server → client; client-to-server cần HTTP request riêng.
-- EventSource chuẩn chủ yếu nhận text; binary payload cần encoding hoặc API khác.
-- Không có demand/backpressure theo từng event như Reactive Streams.
-- Replay chỉ hoạt động nếu server giữ lịch sử và thực hiện logic `Last-Event-ID`; header này tự nó không tạo durability.
+- The event channel is unidirectional server → client; client-to-server requires separate HTTP requests.
+- Standard EventSource primarily receives text; binary payloads require encoding or another API.
+- No per-event demand/backpressure like Reactive Streams.
+- Replay works only if the server retains history and implements `Last-Event-ID` logic; the header itself creates no durability.
 
-Chọn SSE khi nhu cầu là server push đơn giản và không cần hai chiều trên cùng một session. Nếu browser cần gửi lệnh liên tục và nhận phản hồi trong cùng phiên, WebSocket/RSocket phù hợp hơn.
+Choose SSE when the requirement is simple server push without needing two-way exchange in the same session. If the browser must send commands continuously and receive responses within one session, WebSocket/RSocket fits better.
 
-## 6. HTTP API và webhook: tương tác theo request hoặc thông báo
+## 6. HTTP APIs and Webhooks: Request-Based Interaction or Notifications
 
-### 6.1. HTTP request-response
+### 6.1. HTTP Request-Response
 
-HTTP API phù hợp với thao tác có điểm bắt đầu/kết thúc rõ ràng, dễ cache, dễ quan sát và được hầu hết hệ sinh thái hỗ trợ. REST/JSON hoặc HTTP API khác thường là lựa chọn mặc định tốt cho truy vấn, cập nhật tài nguyên và tích hợp đối tác.
+HTTP APIs fit operations with clear start and end points, easy caching, straightforward observability, and universal ecosystem support. REST/JSON or other HTTP APIs are usually a strong default for queries, resource updates, and partner integrations.
 
-HTTP không tự trở thành realtime chỉ vì dùng keep-alive. Long polling hoặc streaming response có thể giảm độ trễ cập nhật, nhưng cần cân nhắc timeout proxy, connection usage và khả năng hạ tầng.
+HTTP does not become real-time merely by enabling keep-alive. Long polling or streaming responses can reduce update latency, yet require evaluating proxy timeouts, connection consumption, and infrastructure limits.
 
-### 6.2. Webhook
+### 6.2. Webhooks
 
-Webhook là thông báo từ một hệ thống tới HTTP endpoint của hệ thống khác. Nó phù hợp cho tích hợp bất đồng bộ với đối tác, ví dụ nhà cung cấp thanh toán thông báo trạng thái giao dịch.
+Webhooks deliver notifications from one system to another system's HTTP endpoint. They fit asynchronous partner integrations, such as a payment provider reporting transaction status.
 
-Webhook thường có những đặc điểm:
+Webhooks typically have these characteristics:
 
-- Producer gửi HTTP request khi có event.
-- Receiver trả HTTP status để xác nhận đã nhận ở mức endpoint.
-- Provider có thể retry khi timeout hoặc nhận status lỗi; số lần và khoảng retry phụ thuộc provider.
-- Event có thể đến trùng hoặc không đúng thứ tự.
-- Receiver cần xác minh chữ ký, chống replay, lưu event ID và xử lý idempotent.
+- Producer sends an HTTP request when an event occurs.
+- Receiver returns an HTTP status confirming endpoint-level receipt.
+- Provider may retry on timeouts or error statuses; retry count and intervals depend on the provider.
+- Events can arrive duplicated or out of order.
+- Receiver must verify signatures, guard against replay attacks, store event IDs, and process idempotently.
 
-HTTP `2xx` thường chỉ xác nhận endpoint đã nhận request theo hợp đồng provider; nó không nhất thiết có nghĩa toàn bộ quy trình nghiệp vụ đã hoàn tất. Receiver có thể lưu event vào inbox/outbox rồi trả `2xx`, sau đó xử lý nền.
+An HTTP `2xx` usually confirms only that the endpoint received the request per the provider's contract; it does not necessarily mean the entire business workflow finished. The receiver can store the event in an inbox/outbox, return `2xx`, and process in the background.
 
-Chọn webhook khi cần tích hợp qua ranh giới tổ chức và đối tác đã hỗ trợ callback HTTP. Không dùng webhook làm một stream hai chiều liên tục.
+Choose webhooks when integrating across organizational boundaries and partners already support HTTP callbacks. Do not use webhooks as a continuous bidirectional stream.
 
-## 7. gRPC: RPC có schema và streaming trên HTTP/2
+## 7. gRPC: Schema-First RPC and Streaming Over HTTP/2
 
-gRPC phù hợp với service-to-service khi cần contract rõ ràng, code generation và hỗ trợ nhiều ngôn ngữ. Protocol Buffers định nghĩa service/message; gRPC hỗ trợ unary RPC, server streaming, client streaming và bidirectional streaming.
+gRPC fits service-to-service communication needing strict contracts, code generation, and multi-language support. Protocol Buffers define services and messages; gRPC supports unary RPC, server streaming, client streaming, and bidirectional streaming.
 
-Ưu điểm:
+Advantages:
 
-- Contract có schema và sinh client/server stub.
-- HTTP/2 multiplexing và flow control cho streaming.
-- Hỗ trợ deadline, cancellation, metadata và status code.
-- Hệ sinh thái đa ngôn ngữ và tooling phong phú.
+- Schema-driven contracts and generated client/server stubs.
+- HTTP/2 multiplexing and flow control for streaming.
+- Built-in support for deadlines, cancellation, metadata, and status codes.
+- Rich multi-language ecosystem and tooling.
 
-Giới hạn:
+Limitations:
 
-- gRPC stream không tự có lịch sử bền vững hoặc replay sau khi client offline.
-- Browser thường cần gRPC-Web hoặc gateway; khả năng streaming hai chiều của browser không tương đương native gRPC trong mọi triển khai.
-- Cần quản lý tương thích schema, deadline, load balancing và hạ tầng HTTP/2.
+- gRPC streams have no built-in durable history or replay after a client goes offline.
+- Browsers usually need gRPC-Web or a gateway; browser bidirectional streaming is not equivalent to native gRPC in all setups.
+- Requires managing schema compatibility, deadlines, load balancing, and HTTP/2 infrastructure.
 
-Chọn gRPC khi tổ chức đã dùng protobuf/gRPC rộng rãi, cần contract RPC rõ ràng và client/server phù hợp. Chọn RSocket khi interaction model, channel hai chiều và tích hợp reactive là trọng tâm của hệ thống. Cả hai đều có thể dùng streaming nhưng không thay thế durable messaging.
+Choose gRPC when your organization already uses protobuf/gRPC broadly, wants explicit RPC contracts, and has compatible clients/servers. Choose RSocket when interaction models, bidirectional channels, and reactive integration are central to the system. Both support streaming, yet neither replaces durable messaging.
 
-## 8. Kafka: event log bền vững và replay
+## 8. Kafka: Durable Event Log and Replay
 
-Kafka phù hợp với luồng sự kiện có throughput cao, nhiều consumer độc lập, khả năng lưu giữ và replay theo offset. Producer ghi event vào topic/partition; consumer đọc theo offset và có thể quay lại đọc lịch sử trong thời hạn retention.
+Kafka fits high-throughput event streams, multiple independent consumers, retention, and offset-based replay. Producers append events to topics/partitions; consumers read by offset and can rewind to re-read history within the retention window.
 
-Ưu điểm:
+Advantages:
 
-- Event được lưu bền vững theo cấu hình replication và retention.
-- Consumer có thể đọc lại từ offset hoặc xử lý backlog sau khi offline.
-- Consumer group hỗ trợ chia partition cho nhiều worker; các consumer group khác nhau có thể đọc cùng event log độc lập.
-- Hệ sinh thái cho stream processing, CDC, schema registry và data integration.
+- Events are stored durably per replication and retention configuration.
+- Consumers can replay from offsets or catch up on backlogs after downtime.
+- Consumer groups distribute partitions across workers; separate consumer groups read the same event log independently.
+- Strong ecosystem for stream processing, CDC, schema registries, and data integration.
 
-Giới hạn:
+Limitations:
 
-- Kafka không phải request-response trực tiếp tới một service; cần correlation topic hoặc RPC riêng nếu cần câu trả lời tức thời.
-- Ordering được bảo đảm trong phạm vi partition, không phải tự động trên toàn bộ topic.
-- Consumer có thể xử lý lại event sau crash/rebalance; side effect bên ngoài Kafka cần idempotency.
-- Cần vận hành broker, partition, replication, retention, ACL, schema và consumer lag.
+- Kafka is not direct request-response to a service; a separate correlation topic or RPC is needed if an immediate answer is required.
+- Ordering is guaranteed per partition, not automatically across an entire topic.
+- Consumers may reprocess events after crashes/rebalances; side effects outside Kafka require idempotency.
+- Requires operating brokers, partitions, replication, retention, ACLs, schemas, and consumer lag.
 
-Kafka có thể cung cấp exactly-once semantics trong phạm vi các thao tác Kafka được phối hợp bằng transaction/idempotent producer. Điều đó không tự mở rộng thành exactly-once cho database, HTTP service hoặc thiết bị bên ngoài. Với side effect ngoài Kafka, vẫn cần idempotency, outbox/inbox hoặc cơ chế transaction phù hợp.
+Kafka can provide exactly-once semantics within Kafka operations coordinated via transactions and idempotent producers. That does not automatically extend to exactly-once across external databases, HTTP services, or devices. For side effects outside Kafka, you still need idempotency, outbox/inbox, or appropriate transaction boundaries.
 
-Chọn Kafka khi cần event backbone bền vững, replay, nhiều consumer group và stream processing. Không chọn chỉ vì muốn gửi một request nhỏ tới một service với latency thấp.
+Choose Kafka when you need a durable event backbone, replay, multiple consumer groups, and stream processing. Do not pick it merely to send a small low-latency request to a single service.
 
-## 9. AMQP/RabbitMQ: queue, routing và acknowledgement
+## 9. AMQP/RabbitMQ: Queues, Routing, and Acknowledgements
 
-AMQP, thường gặp qua RabbitMQ, phù hợp với message-oriented integration giữa các service. Producer publish message tới exchange; exchange định tuyến tới queue; consumer nhận và ack/nack theo kết quả xử lý.
+AMQP, commonly encountered via RabbitMQ, fits message-oriented integration between services. Producers publish messages to exchanges; exchanges route them to queues; consumers receive and ack/nack based on processing outcomes.
 
-Ưu điểm:
+Advantages:
 
-- Queue và exchange hỗ trợ routing linh hoạt, fan-out, topic và competing consumers.
-- Message acknowledgement giúp broker biết consumer đã xác nhận xử lý/nhận theo semantics cấu hình.
-- Durable queue, persistent message, publisher confirms và dead-letter exchange có thể hỗ trợ độ bền và xử lý lỗi.
-- Phù hợp công việc nền, tích hợp hệ thống và workload cần tách producer khỏi consumer.
+- Queues and exchanges support flexible routing, fan-out, topics, and competing consumers.
+- Message acknowledgements let the broker know consumers confirmed receipt/processing per configured semantics.
+- Durable queues, persistent messages, publisher confirms, and dead-letter exchanges support durability and error handling.
+- Fits background jobs, system integration, and workloads needing producer-consumer decoupling.
 
-Giới hạn:
+Limitations:
 
-- Độ bền phụ thuộc cấu hình queue/message, replication, confirms và broker topology; không tự có chỉ vì dùng AMQP.
-- Message có thể được giao lại sau crash hoặc ack timeout; consumer phải idempotent.
-- Ordering và fairness phụ thuộc queue, prefetch, concurrency và topology.
-- Không phải giao thức tương tác hai chiều realtime giữa một client và server như RSocket channel.
+- Durability depends on queue/message settings, replication, confirms, and broker topology; it is not automatic merely from using AMQP.
+- Messages can be redelivered after crashes or ack timeouts; consumers must be idempotent.
+- Ordering and fairness depend on queues, prefetch, concurrency, and topology.
+- Not a real-time bidirectional interactive protocol between one client and server like an RSocket channel.
 
-Chọn AMQP/RabbitMQ khi cần queue routing, worker pool, acknowledgement và dead-letter handling. Chọn Kafka khi cần event log/retention/replay nhiều consumer; hai hệ thống có thể bổ sung cho nhau nhưng không có semantics hoàn toàn giống nhau.
+Choose AMQP/RabbitMQ when you need queue routing, worker pools, acknowledgements, and dead-letter handling. Choose Kafka when you need an event log, retention, and multi-consumer replay; the two systems can complement each other, though their semantics differ.
 
-## 10. MQTT: publish/subscribe nhẹ cho IoT
+## 10. MQTT: Lightweight Publish/Subscribe for IoT
 
-MQTT được thiết kế cho thiết bị và mạng có băng thông/tài nguyên hạn chế. Client kết nối broker, publish tới topic và subscribe topic. Broker phân phối message theo subscription.
+MQTT is designed for devices and networks with constrained bandwidth or resources. Clients connect to a broker, publish to topics, and subscribe to topics. The broker distributes messages based on subscriptions.
 
-MQTT có ba mức QoS:
+MQTT has three QoS levels:
 
-| QoS | Hợp đồng giao nhận ở tầng MQTT | Đặc điểm |
+| QoS | Delivery contract at the MQTT layer | Characteristics |
 |---|---|---|
-| 0 | At most once | Không có xác nhận giao nhận; có thể mất message. |
-| 1 | At least once | Có xác nhận; message có thể được giao trùng. |
-| 2 | Exactly once ở phạm vi trao đổi MQTT QoS 2 | Handshake nhiều bước để tránh giao trùng theo protocol. |
+| 0 | At most once | No delivery acknowledgement; messages may be lost. |
+| 1 | At least once | Acknowledged; messages may be delivered more than once. |
+| 2 | Exactly once within MQTT QoS 2 exchange | Multi-step handshake to avoid protocol-level duplicates. |
 
-MQTT còn có retained message và persistent session theo phiên bản/cấu hình broker, giúp subscriber mới nhận trạng thái retained hoặc tiếp tục nhận message phù hợp khi reconnect. Tuy nhiên, các tính năng này không tự biến mọi side effect nghiệp vụ thành exactly-once. Broker retention, session expiry, message expiry, QoS và client storage phải được cấu hình rõ.
+MQTT also provides retained messages and persistent sessions depending on broker version/configuration, helping new subscribers get the retained state or receive queued messages on reconnect. However, these features do not automatically make every business side effect exactly-once. Broker retention, session expiry, message expiry, QoS, and client storage must all be configured explicitly.
 
-Chọn MQTT cho cảm biến, thiết bị IoT, gateway và mạng không ổn định. Không nên dùng MQTT QoS 2 làm bằng chứng rằng một giao dịch database hoặc lệnh actuator chỉ được thực hiện đúng một lần; ứng dụng vẫn cần command ID và idempotency.
+Choose MQTT for sensors, IoT devices, gateways, and unstable networks. Never treat MQTT QoS 2 as proof that a database transaction or actuator command ran only once; applications still need command IDs and idempotency.
 
-## 11. So sánh tổng hợp
+## 11. Summary Comparison
 
-| Công nghệ | Hai chiều | Streaming/fan-out | Durability/replay | Browser/IoT fit | Thường phù hợp nhất |
+| Technology | Bidirectional | Streaming/fan-out | Durability/replay | Browser/IoT fit | Typical best fit |
 |---|---|---|---|---|---|
-| RSocket | Có, gồm Request-Channel | Stream/channel, flow control | Resume ngắn hạn; không phải event log bền vững | Browser qua WebSocket; Java/native tốt | Realtime reactive giữa ứng dụng |
-| WebSocket | Có | Có thể tự xây dựng | Không có mặc định | Browser rất tốt | Kênh hai chiều tùy biến |
-| SSE | Client → server không nằm trên cùng event stream | Server → browser một chiều | Có thể replay nếu server lưu event ID | Browser tốt | Notification/feed một chiều |
-| HTTP API/webhook | Request-response; webhook một chiều theo callback | Streaming tùy API | Phụ thuộc database/queue/provider retry | Rất rộng | API nghiệp vụ và tích hợp đối tác |
-| gRPC | Có streaming hai chiều | Unary và streaming RPC | Không có replay bền vững mặc định | Native tốt; browser qua gRPC-Web/gateway | RPC có schema giữa service |
-| Kafka | Không phải RPC hai chiều trực tiếp | Topic, consumer groups | Event log và replay theo retention | Backend/data platform | Event backbone và stream processing |
-| AMQP/RabbitMQ | Không phải channel tương tác trực tiếp mặc định | Queue, routing, pub/sub | Queue/message durability theo cấu hình | Backend integration | Work queue và routing message |
-| MQTT | Publish/subscribe hai chiều qua broker | Topic fan-out | QoS, retained/persistent session theo cấu hình | IoT rất tốt; browser qua WebSocket nếu broker hỗ trợ | Thiết bị và mạng IoT |
+| RSocket | Yes, including Request-Channel | Streams/channels, flow control | Short-term resume; not a durable event log | Browsers via WebSocket; strong Java/native support | Real-time reactive app-to-app communication |
+| WebSocket | Yes | Custom-built | None by default | Excellent browser support | Custom bidirectional channels |
+| SSE | Client → server is not on the same event stream | Unidirectional server → browser | Replay possible if server stores event IDs | Good browser support | One-way notifications/feeds |
+| HTTP API/webhook | Request-response; webhooks are one-way callbacks | Streaming depends on API | Depends on database/queue/provider retries | Very broad | Business APIs and partner integration |
+| gRPC | Bidirectional streaming | Unary and streaming RPC | No built-in durable replay by default | Strong native; browser via gRPC-Web/gateway | Schema-first RPC between services |
+| Kafka | Not direct bidirectional RPC | Topics, consumer groups | Event log and retention-based replay | Backend/data platforms | Event backbone and stream processing |
+| AMQP/RabbitMQ | Not a direct interactive channel by default | Queues, routing, pub/sub | Queue/message durability per config | Backend integration | Work queues and message routing |
+| MQTT | Bidirectional pub/sub via broker | Topic fan-out | QoS, retained/persistent sessions per config | Excellent for IoT; browser via WebSocket if broker supports it | IoT devices and networks |
 
-Đánh giá latency cần đo theo workload và deployment. Không nên gán một con số cố định cho từng giao thức: TLS, broker topology, payload size, serialization, network hop, queue depth và concurrency có thể ảnh hưởng nhiều hơn bản thân giao thức.
+Latency evaluations must be measured against real workloads and deployments. Never assign a fixed latency number to a protocol: TLS, broker topology, payload size, serialization, network hops, queue depth, and concurrency often matter more than the protocol itself.
 
-## 12. Độ bền là thuộc tính của cả kiến trúc
+## 12. Durability Is a Property of the Whole Architecture
 
-Một giao thức có thể xác nhận frame hoặc message ở một tầng, nhưng nghiệp vụ cần biết side effect đã được commit hay chưa. Cần phân biệt:
+A protocol may acknowledge frames or messages at one layer, yet the business needs to know whether side effects committed. Distinguish:
 
-- **Transport delivery:** byte/frame đã được gửi hoặc peer đã nhận theo semantics giao thức.
-- **Broker acknowledgement:** broker hoặc consumer xác nhận message theo hợp đồng của broker.
-- **Application acceptance:** ứng dụng đã xác thực và lưu yêu cầu để chịu trách nhiệm xử lý.
-- **Business completion:** side effect cuối cùng đã hoàn tất và trạng thái đã được lưu.
+- **Transport delivery:** bytes/frames were sent or received by the peer per protocol semantics.
+- **Broker acknowledgement:** broker or consumer confirmed the message per the broker's contract.
+- **Application acceptance:** the application validated and persisted the request to take responsibility for processing it.
+- **Business completion:** final side effects completed and state was saved.
 
-Các mốc này không tương đương. Ví dụ, RSocket Fire-and-Forget không có business receipt; Kafka consumer commit offset không tự chứng minh một HTTP side effect bên ngoài đã hoàn tất đúng một lần; webhook trả `2xx` không nhất thiết chứng minh quy trình downstream đã kết thúc.
+These milestones are not equivalent. For example, RSocket Fire-and-Forget has no business receipt; a Kafka consumer committing an offset does not prove an external HTTP side effect executed exactly once; a webhook returning `2xx` does not prove downstream workers have finished.
 
-Với command quan trọng, nên dùng:
+For critical commands, use:
 
-1. Command ID/idempotency key ổn định.
-2. Unique constraint và deduplication record ở server.
-3. Transactional Outbox khi cần phát event ra broker sau khi commit database.
-4. Inbox/dedup ở consumer để xử lý event lặp an toàn.
-5. Receipt hoặc status query để client đối soát kết quả.
-6. Retry có backoff, jitter và giới hạn; giữ nguyên command ID qua mọi lần gửi lại.
+1. Stable command ID/idempotency key.
+2. Unique constraints and deduplication records on the server.
+3. Transactional Outbox when emitting events to a broker after a database commit.
+4. Consumer inbox/dedup to handle duplicate events safely.
+5. Receipts or status query endpoints so clients can reconcile outcomes.
+6. Retries with backoff, jitter, and caps; keep the same command ID across all attempts.
 
-Không tuyên bố exactly-once end-to-end nếu chưa xác định ranh giới transaction và side effect. Thông thường, at-least-once delivery kết hợp idempotent processing dễ xây dựng và vận hành hơn.
+Do not claim end-to-end exactly-once without defining transaction and side-effect boundaries. Typically, at-least-once delivery combined with idempotent processing is simpler to build and operate.
 
-## 13. Kiến trúc kết hợp các giao thức
+## 13. Multi-Protocol Architectures
 
-Trong hệ thống lớn, các giao thức thường được dùng ở những ranh giới khác nhau. Ví dụ nền tảng điều khiển thiết bị:
+In large systems, different protocols sit at different boundaries. For example, a device control platform:
 
 ```mermaid
 flowchart LR
@@ -260,60 +260,60 @@ flowchart LR
     Integration --> Core
 ```
 
-Một cách phân chia trách nhiệm:
+One clean division of responsibilities:
 
-- **Browser ↔ edge:** RSocket trên WebSocket cho stream/channel và backpressure; SSE có thể đủ nếu chỉ cần notification một chiều.
-- **Device ↔ broker:** MQTT cho mạng IoT và thiết bị hạn chế tài nguyên.
-- **Backend event backbone:** Kafka cho event cần retention, replay và nhiều consumer group.
-- **Work queue:** RabbitMQ/AMQP cho công việc cần routing, acknowledgement và competing consumers.
-- **Service RPC:** gRPC hoặc RSocket cho tương tác trực tiếp giữa service tùy contract và hệ sinh thái.
-- **Partner integration:** HTTP API/webhook vì đó thường là giao thức đối tác hỗ trợ.
+- **Browser ↔ edge:** RSocket over WebSocket for streams/channels and backpressure; SSE can suffice if only one-way notifications are needed.
+- **Device ↔ broker:** MQTT for IoT networks and constrained devices.
+- **Backend event backbone:** Kafka for events requiring retention, replay, and multiple consumer groups.
+- **Work queues:** RabbitMQ/AMQP for tasks needing routing, acknowledgements, and competing consumers.
+- **Service RPC:** gRPC or RSocket for direct service-to-service calls depending on contracts and ecosystem.
+- **Partner integration:** HTTP API/webhooks because that is usually what external partners support.
 
-Edge service có thể đọc event từ broker rồi phát live feed qua RSocket. Nếu browser mất kết nối lâu, nó có thể lấy snapshot/cursor từ API hoặc event store rồi tiếp tục live stream. Nhờ vậy, RSocket đảm nhiệm tương tác realtime còn broker/event store đảm nhiệm độ bền và replay.
+The edge service can read events from the broker and emit live feeds over RSocket. If a browser disconnects for a long period, it can fetch a snapshot/cursor from an API or event store and then resume the live stream. That way, RSocket handles real-time interaction while the broker/event store handles durability and replay.
 
-## 14. Ma trận quyết định theo tình huống
+## 14. Scenario-Based Decision Matrix
 
-| Tình huống | Lựa chọn khởi đầu | Lý do và điều kiện |
+| Scenario | Starting choice | Rationale and conditions |
 |---|---|---|
-| Dashboard browser chỉ nhận trạng thái | SSE hoặc RSocket/WebSocket | SSE đơn giản nếu một chiều; RSocket khi cần channel/flow control. |
-| Browser và server gửi/nhận liên tục | RSocket trên WSS hoặc WebSocket | Chọn RSocket nếu muốn interaction model và backpressure chuẩn hóa. |
-| Java service gọi một service khác theo contract protobuf | gRPC | Code generation, deadline và streaming RPC. |
-| Service cần truy vấn trạng thái tức thời | HTTP API, gRPC hoặc RSocket Request-Response | Chọn theo ecosystem và yêu cầu reactive/session. |
-| Lưu event để nhiều nhóm đọc lại | Kafka | Retention, offset và consumer group. |
-| Phân phối job nền cho worker | RabbitMQ/AMQP hoặc Kafka | RabbitMQ cho queue/routing; Kafka cho log/replay và nhiều consumer độc lập. |
-| Thiết bị IoT gửi telemetry | MQTT | Lightweight pub/sub, QoS và broker session. |
-| Đối tác gửi thông báo giao dịch | Webhook + durable inbox | Phù hợp HTTP callback; xác minh chữ ký và idempotency. |
-| Lệnh realtime nhưng không được mất | RSocket/HTTP để nhận command + database/outbox/broker | Kênh realtime không thay thế lưu bền vững và đối soát. |
+| Browser dashboard only receives status updates | SSE or RSocket/WebSocket | SSE is simpler for one-way; RSocket when channels/flow control are needed. |
+| Browser and server continuously send/receive | RSocket over WSS or WebSocket | Choose RSocket for standardized interaction models and backpressure. |
+| Java service calls another service under a protobuf contract | gRPC | Code generation, deadlines, and streaming RPC. |
+| Service needs an immediate state query | HTTP API, gRPC, or RSocket Request-Response | Choose by ecosystem and reactive/session requirements. |
+| Persist events for multiple groups to re-read | Kafka | Retention, offsets, and consumer groups. |
+| Distribute background jobs to workers | RabbitMQ/AMQP or Kafka | RabbitMQ for queues/routing; Kafka for logs/replay and independent consumers. |
+| IoT devices send telemetry | MQTT | Lightweight pub/sub, QoS, and broker sessions. |
+| Partner sends transaction notifications | Webhook + durable inbox | Fits HTTP callbacks; verify signatures and idempotency. |
+| Real-time command that must not be lost | RSocket/HTTP to accept command + database/outbox/broker | Real-time channels do not replace durable storage and reconciliation. |
 
-Ma trận này là điểm bắt đầu. Quyết định cuối cùng cần xét phiên bản giao thức, broker hiện có, giới hạn network, yêu cầu bảo mật, khả năng vận hành và tải đo được.
+This matrix is a starting point. Final decisions must factor in protocol versions, existing brokers, network constraints, security requirements, operational maturity, and measured load.
 
-## 15. Cách đánh giá trước khi chốt công nghệ
+## 15. How to Evaluate Before Locking In a Technology
 
-Thay vì chọn theo xu hướng, hãy làm một thử nghiệm nhỏ có thể so sánh:
+Instead of choosing by hype, run a small comparable evaluation:
 
-1. **Định nghĩa workload:** số client đồng thời, message/giây, kích thước payload, số consumer và tỷ lệ burst.
-2. **Đặt SLO:** p50/p95/p99 latency, tỷ lệ mất message cho phép, thời gian phục hồi và thời gian replay.
-3. **Đo flow control:** producer nhanh hơn consumer thì queue/buffer tăng ra sao; cancellation có dừng nguồn không?
-4. **Đo durability:** restart broker/server, mất mạng và reconnect; message nào còn lại, message nào cần replay?
-5. **Kiểm tra semantics:** duplicate, ordering, acknowledgement, timeout và idempotency.
-6. **Kiểm tra ecosystem:** browser support, SDK theo ngôn ngữ, schema tooling, tracing, security và proxy.
-7. **Đo chi phí vận hành:** số broker/cluster, partition/queue, connection, storage, monitoring và kỹ năng trực vận hành.
-8. **Kiểm thử lỗi:** kill process sau commit, cắt kết nối trước response, consumer crash sau side effect và failover node.
+1. **Define the workload:** concurrent clients, messages/second, payload sizes, consumer count, and burst ratios.
+2. **Set SLOs:** p50/p95/p99 latency, allowable message loss rate, recovery time, and replay time.
+3. **Measure flow control:** when producers outpace consumers, how do queues/buffers grow; does cancellation stop the source?
+4. **Measure durability:** restart brokers/servers, drop networks, and reconnect; which messages survive and which require replay?
+5. **Verify semantics:** duplicates, ordering, acknowledgements, timeouts, and idempotency.
+6. **Check ecosystem:** browser support, language SDKs, schema tooling, tracing, security, and proxy compatibility.
+7. **Measure operational cost:** broker/cluster counts, partitions/queues, connections, storage, monitoring, and on-call expertise.
+8. **Test failures:** kill processes after commits, sever connections before responses, crash consumers after side effects, and fail over nodes.
 
-Một benchmark chỉ đo throughput trên localhost thường không đủ. Hãy chạy qua TLS, proxy, broker topology và payload gần với production; đồng thời đo memory, queue depth, CPU, reconnect storm và chi phí replay.
+A localhost throughput benchmark alone is rarely sufficient. Run over TLS, proxies, broker topologies, and production-like payloads while measuring memory, queue depth, CPU, reconnect storms, and replay cost.
 
-## 16. Những sai lầm khi chọn giao thức
+## 16. Mistakes When Choosing Protocols
 
-- **Dùng WebSocket cho mọi thứ:** phải tự xây dựng routing, acknowledgement, sequencing, retry và backpressure ở tầng ứng dụng.
-- **Dùng RSocket như message broker:** Resume không phải retention/replay bền vững cho client offline dài hạn.
-- **Dùng Kafka cho RPC đơn giản:** tăng độ phức tạp khi chỉ cần một response trực tiếp và không cần event log.
-- **Coi MQTT QoS 2 là exactly-once nghiệp vụ:** QoS chỉ mô tả handshake giao nhận MQTT, không bảo vệ side effect ở database hoặc thiết bị ngoài broker.
-- **Coi webhook `2xx` là hoàn tất nghiệp vụ:** nó chỉ xác nhận theo hợp đồng HTTP/provider; worker downstream vẫn có thể chưa xử lý.
-- **Coi gRPC streaming là durable:** stream bị ngắt không tự có cursor hoặc replay.
-- **Bỏ qua hệ sinh thái browser/proxy:** giao thức phù hợp trên service native có thể không dùng được trực tiếp trong browser.
-- **Không có idempotency:** retry sau timeout có thể thực hiện side effect nhiều lần ở bất kỳ giao thức nào.
-- **Chọn nhiều broker mà không có ranh giới trách nhiệm:** làm tăng vận hành và tạo thêm luồng đồng bộ khó kiểm soát.
+- **Using WebSocket for everything:** forces you to reimplement routing, acknowledgements, sequencing, retries, and backpressure in application code.
+- **Using RSocket as a message broker:** Resume is not durable retention/replay for long-term offline clients.
+- **Using Kafka for simple RPC:** adds unnecessary complexity when you only need a direct response and no event log.
+- **Treating MQTT QoS 2 as business exactly-once:** QoS describes only the MQTT delivery handshake, not database or device side effects outside the broker.
+- **Treating webhook `2xx` as business completion:** it confirms only the HTTP/provider callback contract; downstream workers may not have run yet.
+- **Treating gRPC streaming as durable:** interrupted streams do not automatically carry cursors or replay.
+- **Ignoring browser/proxy ecosystems:** a protocol suited to native services may not work directly in browsers.
+- **Skipping idempotency:** retries after timeouts can repeat side effects on any protocol.
+- **Adopting multiple brokers without clear ownership boundaries:** increases operational burden and creates hard-to-control synchronization paths.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Chọn giao thức theo interaction pattern, latency, durability/replay, flow control, loại client và hệ sinh thái đang vận hành. RSocket phù hợp cho giao tiếp reactive hai chiều; WebSocket cho kênh hai chiều tùy biến; SSE cho server push một chiều; HTTP/webhook cho API và tích hợp đối tác; gRPC cho RPC có schema; Kafka cho event log/replay; AMQP cho queue/routing; MQTT cho IoT. Với nghiệp vụ quan trọng, độ bền phải được xây dựng bằng transaction, outbox/inbox, idempotency và trạng thái có thể đối soát. Một kiến trúc tốt thường kết hợp nhiều giao thức, mỗi giao thức đảm nhiệm đúng ranh giới mà nó làm tốt nhất.
+Choose protocols based on interaction patterns, latency, durability/replay, flow control, client types, and operational ecosystems. RSocket fits reactive bidirectional communication; WebSocket fits custom two-way channels; SSE fits one-way server push; HTTP/webhooks fit APIs and partner integration; gRPC fits schema-first RPC; Kafka fits event logs and replay; AMQP fits queues and routing; MQTT fits IoT. For critical business flows, durability must be built with transactions, outbox/inbox, idempotency, and reconcilable state. Strong architectures often combine multiple protocols, assigning each to the boundary where it performs best.

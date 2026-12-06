@@ -1,180 +1,180 @@
-# Mô tả hành động, quyền cần có và giới hạn tác động
+# Describing Actions, Required Permissions, and Impact Bounds
 
-Trong một incident, runbook có thể hướng dẫn “restart payment worker”, “disable feature flag”, “scale thêm replicas”, “drain node” hoặc “fail over database”. Nhưng một động từ ngắn không đủ để một responder thực hiện an toàn. Restart workload nào, ở namespace/region nào, cần quyền gì, ai phê duyệt, có bao nhiêu request bị gián đoạn, thao tác mất bao lâu, điều kiện nào phải dừng và làm sao xác nhận trạng thái sau đó?
+During an incident, a runbook might instruct “restart payment worker”, “disable feature flag”, “scale up replicas”, “drain node”, or “fail over database”. However, a short verb is not enough for a responder to execute safely. Which workload should be restarted, in which namespace/region, what permissions are required, who approves, how many requests are disrupted, how long does the operation take, what conditions require stopping, and how is the state verified afterward?
 
-Một hành động vận hành thiếu giới hạn tác động có thể biến sự cố cục bộ thành outage toàn hệ thống. Một lệnh kubectl delete pods không có selector rõ có thể xóa nhầm workload; một lệnh replay không có idempotency có thể tạo side effect trùng; một failover không kiểm tra replication lag có thể làm mất dữ liệu; một emergency permission không hết hạn có thể trở thành quyền quản trị thường trực.
+An operational action lacking impact bounds can turn a localized incident into a system-wide outage. A `kubectl delete pods` command without a clear selector can delete the wrong workload; a replay command without idempotency can create duplicate side effects; a failover without checking replication lag can cause data loss; an emergency permission without expiry can become permanent administrative privilege.
 
-Runbook tốt phải mô tả hành động theo cách người có thẩm quyền có thể hiểu, kiểm tra, thực hiện và xác minh. Mỗi hành động cần trả lời sáu câu hỏi:
+A good runbook must describe actions so that an authorized person can understand, check, execute, and verify them. Every action needs to answer six questions:
 
-1. **Khi nào** được phép thực hiện?
-2. **Ai** được phép thực hiện và cần approval nào?
-3. **Tác động ở đâu và tới mức nào?**
-4. **Thực hiện thế nào**, với preconditions và guardrails nào?
-5. **Khi nào phải dừng hoặc rollback?**
-6. **Bằng chứng nào xác nhận kết quả?**
+1. **When** is it permitted to execute?
+2. **Who** is permitted to execute and what approval is required?
+3. **Where and how far** does the impact reach?
+4. **How** is it executed, with what preconditions and guardrails?
+5. **When** must it stop or roll back?
+6. **What evidence** confirms the result?
 
-Nguyên tắc xuyên suốt là **quyền hạn phải vừa đủ với hành động, scope phải nhỏ nhất có thể, và tác động phải có giới hạn đo được**. Trong tình huống khẩn cấp, quy trình có thể được rút gọn theo policy, nhưng không được làm mất identity, accountability, audit và safety boundaries.
+The overarching principle is that **permissions must be scoped appropriately to the action, scope must be as small as possible, and impact must have measurable bounds**. In emergencies, processes may be streamlined per policy, but identity, accountability, audit, and safety boundaries must not be lost.
 
-Bài học thuộc chương **Runbook và playbook** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Runbooks and playbooks** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact tiering, and organizing Incident Command to investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Viết action card với trigger, preconditions, expected effect và verification.
-- Mô tả permission, identity, role, scope và approval.
-- Thiết kế giới hạn blast radius theo service, region, tenant, percentage và thời gian.
-- Phân biệt read-only, reversible, disruptive và destructive actions.
-- Áp dụng dry-run, idempotency, concurrency/rate limits và safety gates.
-- Định nghĩa stop conditions, rollback và escalation.
-- Ghi audit trail và xác nhận kết quả sau thao tác.
+- Write an action card with triggers, preconditions, expected effects, and verification.
+- Describe permissions, identity, role, scope, and approvals.
+- Design blast radius bounds by service, region, tenant, percentage, and time.
+- Distinguish read-only, reversible, disruptive, and destructive actions.
+- Apply dry-run, idempotency, concurrency/rate limits, and safety gates.
+- Define stop conditions, rollback, and escalation.
+- Record audit trails and verify results after operations.
 
-## 1. Một action trong runbook phải là hợp đồng vận hành
+## 1. A runbook action must be an operational contract
 
-“Restart service” là một ý tưởng. Action vận hành cần xác định rõ điều kiện, quyền, phạm vi và kết quả.
+“Restart service” is an idea. An operational action needs clearly defined conditions, permissions, scope, and results.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| **Trigger** | Điều gì cho phép xem xét action? | Worker lag vượt ngưỡng trong 10 phút. |
-| **Preconditions** | Điều gì phải đúng trước khi chạy? | Queue đã bounded; in-flight jobs có retry-safe semantics. |
-| **Actor** | Ai thực hiện? | Payment on-call có role payment-operator. |
-| **Permission** | Quyền nào cần thiết? | Restart workload trong namespace payment-prod, không có quyền cluster-admin. |
-| **Approval** | Ai phê duyệt? | Service owner/IC theo severity và policy. |
-| **Scope** | Đối tượng nào bị tác động? | Một worker deployment ở region A. |
-| **Impact bound** | Tác động tối đa cho phép? | Tối đa một replica mỗi lần; giữ tối thiểu N healthy replicas. |
-| **Execution** | Các bước thực hiện? | Inspect → dry-run → restart one replica → observe. |
-| **Stop/rollback** | Khi nào dừng? | Error rate tăng hoặc healthy replicas dưới floor. |
-| **Verification** | Làm sao biết thành công? | Queue age giảm, jobs complete, no duplicate effects. |
-| **Audit** | Ghi lại điều gì? | Actor, approval, target, timestamp, result, evidence. |
+| **Trigger** | What allows considering the action? | Worker lag exceeds threshold for 10 minutes. |
+| **Preconditions** | What must be true before running? | Queue is bounded; in-flight jobs have retry-safe semantics. |
+| **Actor** | Who executes? | Payment on-call with the `payment-operator` role. |
+| **Permission** | What permission is required? | Restart workloads in namespace `payment-prod`, without cluster-admin rights. |
+| **Approval** | Who approves? | Service owner/IC per severity and policy. |
+| **Scope** | Which target is affected? | One worker deployment in region A. |
+| **Impact bound** | Maximum permitted impact? | At most one replica at a time; maintain at least N healthy replicas. |
+| **Execution** | What are the execution steps? | Inspect → dry-run → restart one replica → observe. |
+| **Stop/rollback** | When to stop? | Error rate rises or healthy replicas fall below floor. |
+| **Verification** | How to know it succeeded? | Queue age drops, jobs complete, no duplicate effects. |
+| **Audit** | What to record? | Actor, approval, target, timestamp, result, evidence. |
 
-### 1.1. Viết bằng động từ và đối tượng cụ thể
+### 1.1. Write with specific verbs and targets
 
-Không viết:
+Do not write:
 
 > Restart payment.
 
-Viết:
+Write:
 
-> Restart tối đa một replica của deployment payment-worker tại namespace production của region A, sau khi xác nhận còn ít nhất hai replicas healthy và không có migration/maintenance đang chạy. Giữ concurrency hiện tại; quan sát queue age, job completion và payment error rate trong 5 phút trước khi xem xét replica tiếp theo.
+> Restart at most one replica of the `payment-worker` deployment in the production namespace of region A, after confirming at least two healthy replicas remain and no migration/maintenance is running. Keep current concurrency; observe queue age, job completion, and payment error rate for 5 minutes before considering the next replica.
 
-Tên service, namespace và số lượng trong ví dụ phải được thay bằng giá trị đã xác minh từ môi trường thực tế.
+Service names, namespaces, and counts in examples must be replaced with verified values from the real environment.
 
-### 1.2. Một action, một outcome chính
+### 1.2. One action, one primary outcome
 
-Không gộp “restart worker, scale database, disable retries và replay queue” thành một action duy nhất. Chia thành các bước có decision point và verification riêng. Một bước có thể làm thay đổi điều kiện an toàn của bước kế tiếp.
+Do not bundle “restart worker, scale database, disable retries, and replay queue” into a single action. Split into steps with separate decision points and verifications. One step may alter the safety conditions for the next.
 
-### 1.3. Phân biệt action với rationale
+### 1.3. Distinguish action from rationale
 
-- **Rationale:** vì sao cần thao tác.
-- **Action:** điều gì sẽ được thay đổi.
-- **Guardrail:** giới hạn không được vượt.
-- **Verification:** điều gì chứng minh outcome.
+- **Rationale:** why the operation is needed.
+- **Action:** what will be changed.
+- **Guardrail:** limits that must not be crossed.
+- **Verification:** what proves the outcome.
 
-Người trực cần thấy cả bốn, không phải tự suy ra guardrail từ đoạn giải thích.
+Responders need to see all four, not infer guardrails from an explanatory paragraph.
 
-## 2. Mô tả trigger và preconditions
+## 2. Describing triggers and preconditions
 
-Action không nên được thực hiện chỉ vì một alert phát. Trigger cho biết khi nào hành động có thể được cân nhắc; preconditions cho biết liệu môi trường hiện tại có an toàn để thực hiện không.
+An action should not be executed merely because an alert fired. Triggers indicate when an action may be considered; preconditions indicate whether the current environment is safe to execute it.
 
-### 2.1. Trigger phải gắn với failure mode
+### 2.1. Triggers must tie to a failure mode
 
-Ví dụ:
+Examples:
 
-- Queue oldest age vượt business deadline.
-- Circuit breaker mở liên tục và dependency health đã được xác nhận.
-- Một region mất khả năng phục vụ nhưng region dự phòng có đủ capacity.
-- Error rate tăng sau deployment và canary evidence chỉ ra regression.
-- Credential sắp hết hạn và rotation window đã được xác nhận.
+- Queue oldest age exceeds business deadline.
+- Circuit breaker remains open and dependency health has been confirmed.
+- One region loses serving capability while backup region has sufficient capacity.
+- Error rate increases after deployment and canary evidence indicates regression.
+- Credential is about to expire and rotation window is confirmed.
 
-Không dùng “service unhealthy” nếu không nêu signal, scope và thời gian.
+Do not use “service unhealthy” without specifying signal, scope, and duration.
 
-### 2.2. Preconditions là các điều kiện bắt buộc
+### 2.2. Preconditions are mandatory checks
 
-Ví dụ trước khi restart worker:
+Example before restarting a worker:
 
-- Đã xác định đúng cluster, namespace và deployment.
-- Actor đang dùng identity cá nhân/được cấp riêng.
-- Có đủ healthy capacity để chịu mất một replica.
-- In-flight jobs có cơ chế retry/recovery an toàn.
-- Không có data migration hoặc maintenance conflict.
-- Queue depth/oldest age đã được ghi nhận.
-- Có quyền rollback/stop và người liên hệ nếu verification fail.
+- Correct cluster, namespace, and deployment confirmed.
+- Actor is using an individual/dedicated identity.
+- Sufficient healthy capacity to tolerate losing one replica.
+- In-flight jobs have safe retry/recovery mechanisms.
+- No conflicting data migration or maintenance.
+- Queue depth/oldest age recorded.
+- Rollback/stop permissions and contact available if verification fails.
 
-### 2.3. Phân biệt required và recommended checks
+### 2.3. Distinguish required and recommended checks
 
-| Loại | Ý nghĩa | Nếu không đạt |
+| Type | Meaning | If not met |
 |---|---|---|
-| **Required precondition** | Điều kiện an toàn bắt buộc. | Không thực hiện; escalate. |
-| **Recommended check** | Tăng confidence hoặc giảm rủi ro. | Ghi rõ vì sao bỏ qua và ai chấp nhận. |
-| **Informational** | Context giúp người vận hành hiểu. | Không chặn action. |
+| **Required precondition** | Mandatory safety condition. | Do not execute; escalate. |
+| **Recommended check** | Increases confidence or lowers risk. | Record why skipped and who accepts. |
+| **Informational** | Context helping the operator understand. | Does not block the action. |
 
-Không đặt một safety invariant vào mục “recommended”.
+Do not put a safety invariant in the “recommended” section.
 
-### 2.4. Preconditions có thể hết hiệu lực
+### 2.4. Preconditions can expire
 
-Một dashboard snapshot từ 20 phút trước có thể không còn phản ánh capacity hiện tại. Với điều kiện biến động nhanh, xác minh ngay trước thao tác:
+A dashboard snapshot from 20 minutes ago may no longer reflect current capacity. For rapidly changing conditions, verify right before the operation:
 
 - Healthy replica count.
 - Current leader/primary.
 - Replication lag.
 - Queue depth.
-- Active deployment/maintenance.
-- Feature flag current value.
+- Active deployments/maintenance.
+- Current feature flag value.
 - Current incident owner/approval.
 
-### 2.5. Nếu precondition không thể kiểm tra
+### 2.5. If a precondition cannot be checked
 
-Ghi unknown và dừng action nếu điều kiện đó bảo vệ data integrity, safety hoặc blast radius. Không coi missing telemetry là pass.
+Record unknown and halt the action if that condition protects data integrity, safety, or blast radius. Do not treat missing telemetry as pass.
 
-## 3. Mô tả expected effect và side effects
+## 3. Describing expected effects and side effects
 
-Người thực hiện cần biết action sẽ thay đổi trạng thái nào và điều gì có thể xảy ra ngoài ý muốn.
+The executor needs to know what state the action will change and what unintended effects could occur.
 
 ### 3.1. Expected effect
 
-Viết thành outcome quan sát được:
+Write as observable outcomes:
 
-- Restart một replica, không làm mất toàn bộ worker capacity.
-- Disable một feature ở cohort đã chỉ định.
-- Giảm concurrency xuống mức được duyệt.
-- Drain một queue partition với rate giới hạn.
-- Chuyển traffic một phần sang region dự phòng.
-- Rotate một credential và xác nhận consumer mới authenticate thành công.
+- Restart one replica without losing full worker capacity.
+- Disable a feature for the specified cohort.
+- Reduce concurrency to the approved level.
+- Drain a queue partition at a bounded rate.
+- Shift partial traffic to the backup region.
+- Rotate a credential and confirm new consumers authenticate successfully.
 
-### 3.2. Side effects cần công bố
+### 3.2. Side effects to disclose
 
-- Connection reset hoặc in-flight request fail.
-- Queue backlog tăng tạm thời.
-- Cache cold-start và latency spike.
-- Retry/replay có thể tạo duplicate nếu semantics không idempotent.
-- Failover có thể tăng replication lag hoặc split-brain risk.
-- Disable feature có thể ảnh hưởng revenue/user journey.
-- Credential rotation có thể làm consumer cũ mất quyền.
+- Connection resets or in-flight request failures.
+- Temporary queue backlog growth.
+- Cache cold-start and latency spikes.
+- Retry/replay may create duplicates if semantics are not idempotent.
+- Failover may increase replication lag or split-brain risk.
+- Disabling a feature may impact revenue/user journeys.
+- Credential rotation may cause old consumers to lose access.
 
-### 3.3. Phân biệt expected side effect và stop condition
+### 3.3. Distinguish expected side effect from stop condition
 
-Một transient latency increase có thể nằm trong giới hạn chấp nhận; error budget burn hoặc data mismatch có thể là điều kiện dừng ngay. Runbook phải nêu threshold/decision, không chỉ liệt kê “có thể có side effects”.
+A transient latency increase may fall within acceptable bounds; error budget burn or data mismatch may be an immediate stop condition. The runbook must state thresholds/decisions, not just list “there may be side effects”.
 
-### 3.4. Expected effect không phải lời hứa
+### 3.4. Expected effect is not a promise
 
-Action “scale thêm replicas” không đảm bảo queue sẽ drain nếu bottleneck nằm ở provider quota hoặc database. Ghi rõ outcome trực tiếp của action và các dependency cần theo dõi.
+An action to “scale up replicas” does not guarantee the queue will drain if the bottleneck is provider quota or the database. Clearly state the direct outcome of the action and the dependencies to monitor.
 
-## 4. Phân loại mức độ rủi ro của hành động
+## 4. Classifying action risk levels
 
-Một taxonomy đơn giản giúp chọn permission và approval phù hợp. Tổ chức cần điều chỉnh theo risk policy của mình.
+A simple taxonomy helps choose appropriate permissions and approvals. Organizations must adapt it to their risk policy.
 
-| Class | Mô tả | Ví dụ | Governance gợi ý |
+| Class | Description | Example | Suggested governance |
 |---|---|---|---|
-| **A — Read-only** | Không thay đổi trạng thái hệ thống. | Xem metrics, describe resource, query read replica. | Role đọc có scope; ghi audit khi cần. |
-| **B — Reversible low-impact** | Thay đổi nhỏ, có rollback nhanh. | Restart một replica, chỉnh canary percentage nhỏ. | On-call role, preconditions, giới hạn scope. |
-| **C — Disruptive** | Có thể ảnh hưởng user traffic/data processing. | Failover, disable feature core, drain queue, scale down. | Approval theo policy, IC/service owner, staged execution. |
-| **D — Destructive/high-consequence** | Có thể mất dữ liệu, thay đổi không đảo ngược hoặc mở rộng blast radius lớn. | Delete persistent data, force promote replica có lag, mass replay. | Quy trình chuyên biệt, dual control, explicit authorization, backup/restore proof. |
+| **A — Read-only** | Does not modify system state. | View metrics, describe resources, query read replica. | Scoped read role; audit logged as needed. |
+| **B — Reversible low-impact** | Small change with fast rollback. | Restart one replica, adjust small canary percentage. | On-call role, preconditions, bounded scope. |
+| **C — Disruptive** | Can affect user traffic/data processing. | Failover, disable core feature, drain queue, scale down. | Policy approval, IC/service owner, staged execution. |
+| **D — Destructive/high-consequence** | Can lose data, cause irreversible changes, or create large blast radius. | Delete persistent data, force promote lagging replica, mass replay. | Specialized procedure, dual control, explicit authorization, backup/restore proof. |
 
-### 4.1. Không gán class chỉ theo tên lệnh
+### 4.1. Do not assign class by command name alone
 
-restart có thể là Class B với một stateless replica, nhưng Class C nếu restart toàn bộ payment fleet trong peak. scale có thể tăng capacity an toàn, nhưng scale-down database primary có thể gây outage.
+`restart` may be Class B for one stateless replica, but Class C if restarting the entire payment fleet during peak. `scale` can safely add capacity, whereas scaling down a database primary can cause an outage.
 
-### 4.2. Risk class theo hậu quả và khả năng đảo ngược
+### 4.2. Risk class by consequence and reversibility
 
-Đánh giá:
+Assess:
 
 - Data loss/corruption potential.
 - User/customer impact.
@@ -182,253 +182,253 @@ restart có thể là Class B với một stateless replica, nhưng Class C nế
 - Reversibility.
 - Detection/verification quality.
 - Time pressure.
-- Dependency/common-cause.
+- Dependency/common-cause risks.
 - Regulatory/security obligations.
 
-### 4.3. Khi chưa rõ class
+### 4.3. When class is unclear
 
-Chọn class bảo thủ hơn cho tới khi service owner/risk owner xác nhận. Không tự hạ class để giảm approval burden.
+Choose the more conservative class until the service owner/risk owner confirms. Do not downgrade a class to reduce approval burden.
 
-## 5. Permission: xác định ai được làm gì
+## 5. Permissions: defining who can do what
 
-Runbook phải nêu quyền cụ thể thay vì “cần quyền admin”.
+Runbooks must state specific permissions instead of “requires admin access”.
 
-### 5.1. Mô hình least privilege
+### 5.1. Least privilege model
 
-Permission nên giới hạn theo:
+Permissions should be bounded by:
 
-- **Identity:** người hoặc workload identity cụ thể.
+- **Identity:** specific human or workload identity.
 - **Action:** get/list/patch/restart/scale/failover/replay.
 - **Resource:** deployment, queue, database, feature flag.
-- **Namespace/project/account:** môi trường và ownership boundary.
+- **Namespace/project/account:** environment and ownership boundary.
 - **Region/cluster:** failure domain.
-- **Time:** thời hạn quyền.
+- **Time:** permission duration.
 - **Condition:** incident ID, approved ticket, MFA, device/session posture.
 
 ### 5.2. Role-based access control (RBAC)
 
-Role gom các quyền theo nhiệm vụ:
+Roles group permissions by responsibility:
 
-| Role minh họa | Được phép | Không mặc định được phép |
+| Illustrative role | Permitted | Not permitted by default |
 |---|---|---|
-| incident-observer | Xem dashboard/log đã phân quyền. | Thay đổi production. |
-| service-operator | Restart/scale resource trong service scope. | Cluster-wide admin hoặc xóa persistent data. |
-| queue-operator | Pause/resume queue, inspect backlog. | Mass purge/replay không giới hạn. |
-| database-operator | Read health/replication, thao tác failover theo policy. | Force promote khi chưa kiểm tra data loss risk. |
-| incident-commander | Điều phối và phê duyệt theo delegated authority. | Tự động có mọi technical permissions. |
+| `incident-observer` | View authorized dashboards/logs. | Modifying production. |
+| `service-operator` | Restart/scale resources within service scope. | Cluster-wide admin or deleting persistent data. |
+| `queue-operator` | Pause/resume queues, inspect backlogs. | Unbounded mass purge/replay. |
+| `database-operator` | Read health/replication, run failover per policy. | Force promote without checking data loss risk. |
+| `incident-commander` | Coordinate and approve per delegated authority. | Automatically holding all technical permissions. |
 
-Role names chỉ là ví dụ. Map sang identity provider, cloud IAM, Kubernetes RBAC và policy nội bộ thực tế.
+Role names are examples only. Map them to your real identity provider, cloud IAM, Kubernetes RBAC, and internal policies.
 
 ### 5.3. Attribute-based access control (ABAC)
 
-ABAC có thể thêm điều kiện:
+ABAC can add conditions:
 
-- Incident ID hợp lệ.
-- Severity đủ điều kiện.
-- Actor thuộc on-call rotation.
-- Target resource có label/service ownership đúng.
-- Permission chỉ có hiệu lực trong một khoảng thời gian.
-- Action nằm trong allowlist.
+- Valid Incident ID.
+- Qualifying severity.
+- Actor belongs to on-call rotation.
+- Target resource has matching label/service ownership.
+- Permission valid only for a time window.
+- Action on an allowlist.
 
-### 5.4. Workload identity khác human identity
+### 5.4. Workload identity differs from human identity
 
-Automation nên dùng workload/service identity riêng, scope hẹp và credential rotation. Không nhúng personal token vào script hoặc dùng chung credential giữa các responder.
+Automation should use dedicated workload/service identities with narrow scope and credential rotation. Do not embed personal tokens in scripts or share credentials across responders.
 
-### 5.5. Không chia sẻ tài khoản
+### 5.5. Do not share accounts
 
-Mỗi thao tác cần truy ra actor thực. Shared admin account làm mất accountability và khó điều tra. Dùng individual identity, delegated role hoặc audited break-glass.
+Every operation must trace back to a real actor. Shared admin accounts destroy accountability and hinder investigation. Use individual identities, delegated roles, or audited break-glass.
 
-## 6. Approval và separation of duties
+## 6. Approval and separation of duties
 
-Quyền thực hiện và quyền phê duyệt là hai câu hỏi khác nhau. Người có quyền chạy lệnh không nhất thiết có quyền chấp nhận risk của hành động đó.
+Permission to execute and authority to approve are two different questions. A person with permission to run a command does not necessarily have authority to accept the risk of that action.
 
 ### 6.1. Approval matrix
 
-| Action class | Người thực hiện | Approval gợi ý | Evidence trước khi chạy |
+| Action class | Executor | Suggested approval | Pre-execution evidence |
 |---|---|---|---|
-| A — Read-only | Responder có access phù hợp | Thường không cần approval riêng | Scope và data access. |
-| B — Reversible low-impact | On-call/service operator | Theo runbook hoặc delegated authority | Preconditions, target, rollback. |
-| C — Disruptive | Operator có role chuyên biệt | IC + service owner/incident policy | Impact assessment, capacity, stop criteria. |
-| D — Destructive/high-consequence | Operator được chỉ định | Dual approval/explicit risk authority theo policy | Backup/restore proof, exact target, peer verification. |
+| A — Read-only | Responder with appropriate access | Usually no separate approval | Scope and data access. |
+| B — Reversible low-impact | On-call/service operator | Per runbook or delegated authority | Preconditions, target, rollback. |
+| C — Disruptive | Operator with specialized role | IC + service owner/incident policy | Impact assessment, capacity, stop criteria. |
+| D — Destructive/high-consequence | Designated operator | Dual approval/explicit risk authority per policy | Backup/restore proof, exact target, peer verification. |
 
-Đây là khung tham khảo. Incident severity, regulatory obligations và risk policy có thể yêu cầu approval khác.
+This is a reference framework. Incident severity, regulatory obligations, and risk policies may require different approvals.
 
 ### 6.2. Separation of duties
 
-Với thao tác high-consequence, tách các trách nhiệm:
+For high-consequence operations, separate responsibilities:
 
-- Người đề xuất action.
-- Người xác minh target/preconditions.
-- Người phê duyệt.
-- Người thực hiện.
-- Người xác nhận kết quả.
+- Proposer of the action.
+- Verifier of target/preconditions.
+- Approver.
+- Executor.
+- Outcome verifier.
 
-Một người có thể kiêm nhiều vai trò với action rủi ro thấp. Với destructive action, nên có second-person verification độc lập.
+One person may combine multiple roles for low-risk actions. For destructive actions, there should be independent second-person verification.
 
-### 6.3. Approval phải gắn với scope
+### 6.3. Approval must bind to scope
 
-Approval “đồng ý failover” chưa đủ. Ghi:
+An approval saying “failover approved” is insufficient. Record:
 
-- Primary/target cụ thể.
+- Specific primary/target.
 - Region/cluster/database.
-- Điều kiện replication lag.
+- Replication lag conditions.
 - Data loss tolerance.
 - Expected user impact.
 - Stop/abort conditions.
-- Người chịu trách nhiệm quyết định.
+- Decision owner.
 
-Nếu target hoặc scope thay đổi, approval cũ có thể không còn hợp lệ.
+If the target or scope changes, the old approval may no longer be valid.
 
-### 6.4. Approval khẩn cấp
+### 6.4. Emergency approvals
 
-Trong major incident, có thể dùng delegated authority hoặc emergency approval theo policy. Ghi lại:
+In major incidents, delegated authority or emergency approval may be used per policy. Record:
 
-- Vì sao không thể theo quy trình thường.
-- Ai ra quyết định và căn cứ authority.
-- Action/scope/thời hạn.
-- Người được thông báo.
-- Review sau thao tác.
+- Why standard process could not be followed.
+- Who decided and basis of authority.
+- Action/scope/duration.
+- Who was notified.
+- Post-action review.
 
-Không biến “đang có incident” thành quyền tự do thực hiện mọi thao tác.
+Do not turn “we are in an incident” into free rein to execute any operation.
 
-## 7. Just-in-time access và break-glass
+## 7. Just-in-time access and break-glass
 
-Quyền quản trị dài hạn làm tăng blast radius khi credential bị lộ hoặc thao tác nhầm. JIT cấp quyền trong khoảng thời gian và scope cần thiết; break-glass dành cho tình huống khẩn cấp khi access thường lệ không đáp ứng.
+Standing administrative privileges increase blast radius if credentials are leaked or mistakes occur. JIT grants permissions for the needed time and scope; break-glass is for emergencies when normal access does not suffice.
 
 ### 7.1. JIT access
 
-Một request JIT nên ghi:
+A JIT request should record:
 
 - Incident/ticket reference.
-- Actor và role hiện tại.
-- Permission/resource cụ thể.
-- Lý do và action dự kiến.
+- Actor and current role.
+- Specific permission/resource.
+- Reason and intended action.
 - Approver.
 - Start/end time.
 - MFA/strong authentication.
 - Audit destination.
 - Revocation/expiry behavior.
 
-### 7.2. Thời hạn quyền
+### 7.2. Permission duration
 
-Quyền nên tự hết hạn theo thời gian ngắn nhất đáp ứng nhiệm vụ. Nếu cần gia hạn:
+Permissions should auto-expire in the shortest time needed for the task. If extension is required:
 
-- Nêu lý do.
-- Xác minh incident vẫn active.
-- Xác minh target/scope còn đúng.
-- Approver xác nhận lại.
-- Ghi thời điểm mới.
+- State the reason.
+- Verify the incident is still active.
+- Verify target/scope are still valid.
+- Approver re-confirms.
+- Record the new timestamp.
 
-Không để JIT role thành permanent membership do quên thu hồi.
+Do not let JIT roles become permanent memberships due to forgotten revocation.
 
 ### 7.3. Break-glass controls
 
-- Chỉ dùng khi điều kiện policy được đáp ứng.
-- Identity cá nhân, MFA và strong audit.
-- Scope/permissions tối thiểu cho task.
-- Alert khi quyền được kích hoạt.
-- Ghi command/action history.
-- Expiry/revocation tự động nếu khả thi.
-- Post-use review bắt buộc.
+- Use only when policy conditions are met.
+- Individual identity, MFA, and strong audit.
+- Minimum scope/permissions for the task.
+- Alert when privilege is activated.
+- Record command/action history.
+- Automatic expiry/revocation where feasible.
+- Mandatory post-use review.
 
-### 7.4. Break-glass không bỏ qua safety invariant
+### 7.4. Break-glass does not bypass safety invariants
 
-Nếu thao tác có thể gây data loss, destructive scope hoặc ảnh hưởng diện rộng, vẫn cần các guardrails và authority tương ứng. Emergency access không biến thao tác nguy hiểm thành thao tác an toàn.
+If an operation risks data loss, destructive scope, or broad impact, corresponding guardrails and authority still apply. Emergency access does not turn a dangerous operation into a safe one.
 
-### 7.5. Credential không khả dụng
+### 7.5. Unavailable credentials
 
-Nếu không thể xác thực actor hoặc không có audit trail, dừng thao tác privileged trừ khi có cơ chế emergency được policy phê duyệt và ghi nhận. Không chia sẻ password/token qua chat để tiết kiệm thời gian.
+If the actor cannot authenticate or there is no audit trail, halt privileged operations unless a policy-approved and logged emergency mechanism exists. Do not share passwords/tokens over chat to save time.
 
-## 8. Giới hạn blast radius theo nhiều chiều
+## 8. Bounding blast radius across multiple dimensions
 
-Blast radius là phạm vi tác động khi action gây lỗi hoặc có side effect. Một giới hạn tốt phải cụ thể và có thể kiểm tra.
+Blast radius is the scope of impact when an action fails or has side effects. A good bound must be concrete and verifiable.
 
-### 8.1. Các chiều giới hạn
+### 8.1. Bounding dimensions
 
-| Chiều | Ví dụ giới hạn |
+| Dimension | Example bound |
 |---|---|
-| **Service** | Chỉ payment-worker, không chạm checkout-api. |
-| **Environment** | Chỉ production region A, không áp dụng staging/region khác. |
-| **Region/zone** | Một zone hoặc một region mỗi lần. |
-| **Tenant/customer cohort** | Chỉ allowlist tenant/test cohort. |
-| **Traffic percentage** | Canary tối đa 5% trước checkpoint. |
-| **Resource count** | Một replica/node/partition mỗi lần. |
-| **Data range** | Chỉ records trong time range và status đã xác định. |
-| **Time** | Action window 10 phút; hết hạn phải dừng/review. |
-| **Concurrency/rate** | Tối đa N workers hoặc R operations/s. |
-| **Cost/quota** | Không vượt budget/quota đã duyệt. |
+| **Service** | Only `payment-worker`, do not touch `checkout-api`. |
+| **Environment** | Only production region A, do not apply to staging/other regions. |
+| **Region/zone** | One zone or one region at a time. |
+| **Tenant/customer cohort** | Allowlisted tenant/test cohort only. |
+| **Traffic percentage** | Canary max 5% before checkpoint. |
+| **Resource count** | One replica/node/partition at a time. |
+| **Data range** | Only records in defined time range and status. |
+| **Time** | 10-minute action window; must stop/review at expiry. |
+| **Concurrency/rate** | Max N workers or R operations/s. |
+| **Cost/quota** | Do not exceed approved budget/quota. |
 
-### 8.2. Scope phải có allowlist
+### 8.2. Scope must have an allowlist
 
-Ưu tiên target allowlist được xác minh. Nếu dùng selector/label, kiểm tra:
+Prefer a verified target allowlist. If using selectors/labels, check:
 
-- Selector có khớp đúng resource?
-- Có resource mới vô tình mang cùng label?
-- Namespace/account/region có đúng?
-- Count thực tế có nằm trong bound?
-- Có target ngoài scope bị bao gồm?
+- Does the selector match the exact resources?
+- Could a new resource accidentally carry the same label?
+- Are namespace/account/region correct?
+- Is the actual count within bounds?
+- Are out-of-scope targets included?
 
-### 8.3. Exact target trước wildcard
+### 8.3. Exact targets before wildcards
 
-Các selector rộng như all namespaces, all tenants hoặc all partitions cần approval/guard đặc biệt. Runbook nên bắt đầu từ exact target, sau đó mở rộng từng bước dựa trên evidence.
+Broad selectors like all namespaces, all tenants, or all partitions require special approval/guards. Runbooks should start from exact targets, then expand step by step based on evidence.
 
-### 8.4. Bound phải có số hoặc điều kiện rõ
+### 8.4. Bounds must have explicit numbers or conditions
 
-Không viết:
+Do not write:
 
-> Chỉ tác động một phần nhỏ.
+> Impact only a small portion.
 
-Viết:
+Write:
 
-> Bắt đầu với tối đa một replica tại region A; không tiếp tục nếu healthy replica count thấp hơn floor đã duyệt hoặc checkout SLI giảm quá stop threshold.
+> Start with at most one replica in region A; do not proceed if healthy replica count drops below the approved floor or checkout SLI drops past the stop threshold.
 
-### 8.5. Scope expansion là một decision mới
+### 8.5. Scope expansion is a new decision
 
-Sau mỗi stage:
+After each stage:
 
-- Thu thập verification evidence.
-- So sánh impact với guardrails.
-- IC/owner quyết định tiếp tục, giữ nguyên hoặc rollback.
-- Ghi lại target và approval cho stage kế tiếp.
+- Collect verification evidence.
+- Compare impact against guardrails.
+- IC/owner decides to continue, hold, or roll back.
+- Record target and approval for the next stage.
 
-Không tự động mở rộng chỉ vì bước trước không báo lỗi.
+Do not auto-expand merely because the previous step did not throw an error.
 
-## 9. Time bounds và expiry cho hành động
+## 9. Time bounds and expiry for actions
 
-Một action không có giới hạn thời gian có thể để hệ thống ở trạng thái degraded vô thời hạn.
+An action without time bounds can leave the system in a degraded state indefinitely.
 
-### 9.1. Các loại thời gian
+### 9.1. Types of time bounds
 
-- **Execution timeout:** tối đa bao lâu một lệnh được chạy.
-- **Observation window:** cần quan sát bao lâu trước khi quyết định tiếp.
-- **Action expiry:** khi nào quyền hoặc thay đổi tạm thời hết hiệu lực.
-- **Review checkpoint:** lúc nào owner phải xem xét lại.
-- **Recovery deadline:** business/system deadline cần giữ.
+- **Execution timeout:** maximum time a command is allowed to run.
+- **Observation window:** how long to observe before deciding next steps.
+- **Action expiry:** when temporary permissions or changes expire.
+- **Review checkpoint:** when the owner must re-evaluate.
+- **Recovery deadline:** business/system deadline to preserve.
 
-### 9.2. Ví dụ
+### 9.2. Example
 
-> Giảm worker concurrency xuống mức 20 trong tối đa 30 phút. Quan sát goodput, oldest queue age và provider quota mỗi 5 phút. Nếu queue age tiếp tục tăng trong hai checkpoint liên tiếp hoặc checkout SLI vượt stop threshold, dừng mở rộng và escalate. Sau 30 phút, service owner phải gia hạn có approval hoặc khôi phục giá trị trước đó.
+> Reduce worker concurrency to 20 for at most 30 minutes. Observe goodput, oldest queue age, and provider quota every 5 minutes. If queue age continues rising for two consecutive checkpoints or checkout SLI crosses the stop threshold, stop expanding and escalate. After 30 minutes, the service owner must extend with approval or restore the previous value.
 
-Con số minh họa phải được hiệu chỉnh theo capacity và SLO thực tế.
+Illustrative numbers must be calibrated to real capacity and SLOs.
 
-### 9.3. Không để temporary state không owner
+### 9.3. Do not leave temporary state unowned
 
-Mọi temporary change cần:
+Every temporary change requires:
 
-- Owner vận hành.
-- Giá trị trước thay đổi.
-- Giá trị mới.
+- Operational owner.
+- Previous value.
+- New value.
 - Expiry/review time.
-- Điều kiện restore.
-- Alert nếu expiry bị bỏ lỡ.
+- Restore conditions.
+- Alert if expiry is missed.
 
-## 10. Rate limit, concurrency limit và execution budget
+## 10. Rate limits, concurrency limits, and execution budgets
 
-Hành động tự động hoặc lặp có thể khuếch đại sự cố nếu không có budget.
+Automated or repeated actions can amplify an incident without a budget.
 
 ### 10.1. Rate limit
 
-Giới hạn số thao tác trong một đơn vị thời gian:
+Limits the number of operations per unit of time:
 
 - API calls/s.
 - Queue messages/minute.
@@ -437,16 +437,16 @@ Giới hạn số thao tác trong một đơn vị thời gian:
 
 ### 10.2. Concurrency limit
 
-Giới hạn số thao tác đồng thời:
+Limits simultaneous operations:
 
-- Một node drain tại một thời điểm.
-- Một database failover operation.
-- Tối đa N reconciliation workers.
-- Một region canary trước khi mở rộng.
+- One node drain at a time.
+- One database failover operation.
+- Maximum N reconciliation workers.
+- One region canary before expansion.
 
 ### 10.3. Execution budget
 
-Ghi:
+Record:
 
 - Max attempts.
 - Max duration.
@@ -455,61 +455,61 @@ Ghi:
 - Max rate.
 - Max cost/quota.
 
-### 10.4. Backpressure và queueing
+### 10.4. Backpressure and queueing
 
-Nếu action tạo thêm work, phải biết nơi work được giữ, giới hạn queue và behavior khi đầy. Không chuyển overload từ service này sang service khác mà không giới hạn.
+If an action creates extra work, you must know where work is buffered, queue limits, and behavior when full. Do not shift overload from one service to another without bounds.
 
-### 10.5. Rate limit không thay thế idempotency
+### 10.5. Rate limits do not replace idempotency
 
-Một action replay chạy chậm vẫn có thể tạo duplicate effects nếu chạy lại sau timeout. Cần idempotency key, checkpoint và deduplication semantics.
+A slow replay action can still create duplicate effects if re-run after a timeout. Idempotency keys, checkpoints, and deduplication semantics are needed.
 
-## 11. Dry-run và preview
+## 11. Dry-run and preview
 
-Dry-run cho phép kiểm tra target và dự kiến thay đổi trước khi thực thi. Nó hữu ích nhưng không chứng minh thao tác thật sẽ an toàn.
+Dry-run allows checking targets and expected changes before execution. It is helpful, but does not prove the real operation will be safe.
 
-### 11.1. Dry-run phải cho thấy
+### 11.1. Dry-run must show
 
-- Target/resource được chọn.
-- Số lượng đối tượng.
+- Selected targets/resources.
+- Object counts.
 - Scope/region/tenant.
-- Thay đổi dự kiến.
+- Expected changes.
 - Preconditions pass/fail.
-- Permission/approval được nhận diện.
+- Recognized permissions/approvals.
 - Warnings/side effects.
-- Các target bị loại.
+- Excluded targets.
 
-### 11.2. So sánh preview với actual
+### 11.2. Comparing preview with actual
 
-Sau khi chạy, ghi:
+After running, record:
 
 - Preview timestamp.
 - Actual execution timestamp.
-- Target count dự kiến/thực tế.
-- Config/version thay đổi.
-- Các object không thực hiện được.
+- Expected vs. actual target count.
+- Changed config/version.
+- Objects that failed to apply.
 - Side effects.
 
-Nếu actual scope khác preview, dừng và điều tra.
+If actual scope differs from preview, stop and investigate.
 
-### 11.3. Dry-run không đảm bảo không có side effect
+### 11.3. Dry-run does not guarantee zero side effects
 
-Một số hệ thống chỉ mô phỏng validation, không mô phỏng concurrency, race, quota hoặc dependency behavior. Runbook phải nói rõ giới hạn của dry-run.
+Some systems only simulate validation, not concurrency, races, quotas, or dependency behavior. Runbooks must state the limitations of dry-run.
 
-### 11.4. Không dùng dry-run làm approval
+### 11.4. Do not use dry-run as approval
 
-Preview pass không thay thế người có thẩm quyền phê duyệt action class C/D.
+A passing preview does not replace an authorized approver for Class C/D actions.
 
-## 12. Idempotency và safe retry cho runbook actions
+## 12. Idempotency and safe retry for runbook actions
 
-Responder có thể không biết lệnh đã hoàn thành hay chưa nếu terminal timeout hoặc session disconnect. Chạy lại action không idempotent có thể nhân đôi side effect.
+Responders may not know whether a command completed if a terminal times out or a session disconnects. Re-running a non-idempotent action can double side effects.
 
-### 12.1. Idempotent action
+### 12.1. Idempotent actions
 
-Action idempotent có thể được thực hiện nhiều lần với cùng input mà không làm outcome thay đổi ngoài dự kiến. Ví dụ set feature flag về giá trị cụ thể có thể idempotent nếu target/version được xác định; “increment concurrency by 10” không idempotent nếu chạy lặp.
+An idempotent action can be run multiple times with the same input without altering outcomes unexpectedly. For example, setting a feature flag to a specific value can be idempotent if target/version are specified; “increment concurrency by 10” is not idempotent if repeated.
 
-### 12.2. Ghi execution ID/checkpoint
+### 12.2. Recording execution ID/checkpoint
 
-Với thao tác replay/migration/reconciliation:
+For replay/migration/reconciliation operations:
 
 - Unique execution ID.
 - Stable item/operation key.
@@ -519,88 +519,88 @@ Với thao tác replay/migration/reconciliation:
 - Partial completion state.
 - Resume/abort procedure.
 
-### 12.3. Khi không biết lệnh đã chạy hay chưa
+### 12.3. When uncertain whether a command ran
 
-Không chạy lại ngay. Trước hết:
+Do not re-run immediately. First:
 
-1. Kiểm tra state thực tế.
-2. Tìm audit/execution ID.
-3. Đối chiếu side effects.
-4. Xác định action có idempotent không.
-5. Chỉ retry theo procedure đã duyệt.
+1. Check actual state.
+2. Look up audit/execution ID.
+3. Reconcile side effects.
+4. Determine whether the action is idempotent.
+5. Retry only per approved procedure.
 
-### 12.4. Không coi command exit code là outcome
+### 12.4. Do not treat command exit code as outcome
 
-Lệnh có thể trả timeout trong khi thay đổi đã được áp dụng. Ngược lại, exit code 0 có thể chỉ xác nhận request accepted, không chứng minh service đã healthy.
+A command can return a timeout while the change actually applied. Conversely, exit code 0 may only confirm request accepted, not that the service is healthy.
 
-## 13. Preconditions cho thao tác dữ liệu và database
+## 13. Preconditions for data and database operations
 
-Thao tác dữ liệu có thể không đảo ngược. Permission và impact boundaries phải nghiêm ngặt hơn thao tác stateless.
+Data operations can be irreversible. Permissions and impact boundaries must be stricter than for stateless operations.
 
-### 13.1. Trước failover/promote
+### 13.1. Before failover/promote
 
-- Xác định primary và candidate.
-- Kiểm tra replication lag và last durable commit.
-- Xác nhận quorum/leader state.
-- Đánh giá split-brain risk.
-- Xác định RPO/data-loss tolerance.
-- Kiểm tra client routing và fencing.
-- Có owner/approval theo policy.
-- Có recovery/failback plan.
+- Identify primary and candidate.
+- Check replication lag and last durable commit.
+- Confirm quorum/leader state.
+- Assess split-brain risk.
+- Define RPO/data-loss tolerance.
+- Check client routing and fencing.
+- Obtain owner/approval per policy.
+- Have a recovery/failback plan.
 
-### 13.2. Trước replay/reprocess
+### 13.2. Before replay/reprocess
 
-- Xác định source range/partition.
-- Xác nhận idempotency/deduplication.
-- Ước lượng rate, concurrency và downstream capacity.
-- Kiểm tra poison messages/invalid records.
-- Định nghĩa DLQ/quarantine.
-- Có stop condition và checkpoint.
-- Ghi expected side effects.
+- Define source range/partition.
+- Confirm idempotency/deduplication.
+- Estimate rate, concurrency, and downstream capacity.
+- Check for poison messages/invalid records.
+- Define DLQ/quarantine.
+- Have stop conditions and checkpoints.
+- Record expected side effects.
 
-### 13.3. Trước data correction
+### 13.3. Before data correction
 
-- Có exact query/target range.
+- Have exact query/target range.
 - Preview row count.
-- Backup/snapshot hoặc recovery path đã xác nhận.
-- Peer review query.
-- Transaction boundary rõ.
-- Audit before/after.
-- Approval của data owner.
+- Verified backup/snapshot or recovery path.
+- Peer review of query.
+- Clear transaction boundary.
+- Before/after audit.
+- Data owner approval.
 
-### 13.4. Không đưa lệnh destructive tổng quát vào runbook
+### 13.4. Do not put generic destructive commands in runbooks
 
-Không cung cấp một lệnh DELETE/UPDATE không có filter, không có preview hoặc không có transaction/recovery guard. Nếu phải có thao tác destructive, dùng procedure chuyên biệt, target allowlist, second-person verification và exact change record.
+Do not provide an unfiltered DELETE/UPDATE command, one without a preview, or one without transaction/recovery guards. If a destructive operation is necessary, use a specialized procedure, target allowlist, second-person verification, and an exact change record.
 
-## 14. Stop conditions và abort criteria
+## 14. Stop conditions and abort criteria
 
-Stop condition phải được viết trước khi action bắt đầu. Trong incident, responder không nên tự nghĩ ngưỡng dừng khi hệ thống đã có side effect.
+Stop conditions must be written before the action begins. During an incident, responders should not have to invent stop thresholds after side effects have already occurred.
 
-### 14.1. Các nhóm stop conditions
+### 14.1. Categories of stop conditions
 
-- **Safety:** data integrity/security invariant bị đe dọa.
-- **Scope:** target thực tế vượt allowlist hoặc blast-radius bound.
-- **Capacity:** healthy replicas/headroom xuống dưới floor.
-- **User impact:** SLI/error budget vượt threshold.
-- **Dependency:** provider/quota/replication state không còn đáp ứng precondition.
-- **Observability:** telemetry mất khiến không xác định được tác động.
-- **Time:** action/execution window hết hạn.
-- **Authority:** approval hết hạn hoặc incident owner thay đổi.
+- **Safety:** data integrity/security invariant threatened.
+- **Scope:** actual target exceeds allowlist or blast-radius bound.
+- **Capacity:** healthy replicas/headroom drop below floor.
+- **User impact:** SLI/error budget exceeds threshold.
+- **Dependency:** provider/quota/replication state no longer meets preconditions.
+- **Observability:** lost telemetry makes impact indeterminable.
+- **Time:** action/execution window expires.
+- **Authority:** approval expires or incident owner changes.
 
-### 14.2. Stop phải là một hành động rõ
+### 14.2. Stop must be a clear action
 
-Không chỉ viết “stop if things get worse”. Nêu:
+Do not just write “stop if things get worse”. State:
 
-1. Signal nào kích hoạt stop.
-2. Ai có quyền ra lệnh stop.
-3. Lệnh/biện pháp nào dừng thêm thay đổi.
-4. Hệ thống được giữ ở trạng thái nào.
-5. Ai cần được thông báo.
-6. Điều kiện nào cho phép tiếp tục.
+1. Which signal triggers a stop.
+2. Who has authority to order a stop.
+3. Which command/measure halts further changes.
+4. What state the system is held in.
+5. Who must be notified.
+6. What conditions allow resuming.
 
-### 14.3. Stop không luôn đồng nghĩa rollback
+### 14.3. Stop does not always mean rollback
 
-Nếu rollback có thể làm mất dữ liệu hoặc tạo side effect lớn hơn, stop expansion trước, giữ state an toàn và escalate. Runbook phải phân biệt:
+If rollback risks losing data or causing larger side effects, stop expansion first, hold a safe state, and escalate. Runbooks must distinguish:
 
 - Stop new executions.
 - Pause/disable automation.
@@ -608,48 +608,48 @@ Nếu rollback có thể làm mất dữ liệu hoặc tạo side effect lớn h
 - Restore prior traffic routing.
 - Resume only after approval.
 
-### 14.4. Không bỏ qua stop condition dưới áp lực
+### 14.4. Do not override stop conditions under pressure
 
-Nếu stop condition bị chạm, chỉ tiếp tục khi decision owner có thẩm quyền đánh giá evidence, risk và alternative. Ghi rõ decision và rationale.
+If a stop condition is hit, proceed only when an authorized decision owner evaluates evidence, risk, and alternatives. Clearly record the decision and rationale.
 
-## 15. Rollback và recovery path
+## 15. Rollback and recovery paths
 
-Rollback cần được mô tả trước khi thực hiện action, kể cả khi action có vẻ reversible.
+Rollback must be described before executing an action, even if the action appears reversible.
 
 ### 15.1. Rollback plan
 
-- Trạng thái/config trước thay đổi.
-- Cách restore chính xác.
-- Người có quyền restore.
-- Điều kiện rollback.
-- Side effects có thể còn lại.
+- State/config before the change.
+- Exact restoration method.
+- Who has authority to restore.
+- Rollback conditions.
+- Remaining side effects.
 - Data migration/compatibility constraints.
-- Verification sau rollback.
-- Escalation nếu rollback thất bại.
+- Verification after rollback.
+- Escalation if rollback fails.
 
-### 15.2. Reversible không có nghĩa là không có hậu quả
+### 15.2. Reversible does not mean consequence-free
 
-Tắt feature flag có thể đảo lại nhanh, nhưng các user đã bắt đầu journey có thể ở trạng thái dang dở. Restart service có thể khôi phục process nhưng không tự phục hồi in-flight work. Ghi cả residual effects.
+Toggling off a feature flag can be reversed quickly, but users who already started a journey may be left in an intermediate state. Restarting a service may restore processes without automatically recovering in-flight work. Record residual effects as well.
 
-### 15.3. Roll-forward khi rollback không an toàn
+### 15.3. Roll-forward when rollback is unsafe
 
-Nếu schema migration không tương thích hoặc data đã thay đổi, rollback code có thể làm hỏng state. Runbook cần chỉ ra:
+If a schema migration is incompatible or data has changed, rolling back code may corrupt state. The runbook must indicate:
 
-- Khi nào không được rollback.
-- Forward-fix được duyệt.
+- When rollback is prohibited.
+- Approved forward-fix.
 - Data repair/reconciliation owner.
-- Stop further rollout.
+- Stopping further rollout.
 - Restore/backup decision path.
 
-### 15.4. Verification sau rollback
+### 15.4. Verification after rollback
 
-Không chỉ xác nhận config trở lại giá trị cũ. Kiểm tra user journey, dependency, data state, backlog, telemetry và side effects.
+Do not just confirm config reverted to the old value. Check user journeys, dependencies, data state, backlog, telemetry, and side effects.
 
 ## 16. Post-action verification
 
-Mỗi action phải có expected result và verification riêng. Nếu không xác nhận được, trạng thái là unknown/monitoring, không tự đánh dấu thành công.
+Every action must have its own expected result and verification. If it cannot be verified, the state is unknown/monitoring—do not automatically mark it successful.
 
-### 16.1. Verification theo action type
+### 16.1. Verification by action type
 
 | Action | Verification |
 |---|---|
@@ -661,80 +661,80 @@ Mỗi action phải có expected result và verification riêng. Nếu không x�
 | Failover | Leader/fencing, replication state, read/write path, data consistency, user journey. |
 | Rotate credential | New consumers authenticate, old credential revoked, no hidden stale clients. |
 
-### 16.2. Kiểm tra trước và sau
+### 16.2. Before and after checks
 
-Ghi baseline trước action và snapshot sau action:
+Record pre-action baseline and post-action snapshot:
 
 - Timestamp.
 - Scope/target.
 - Config/version.
 - Metric values.
-- Expected vs actual.
+- Expected vs. actual.
 - Side effects.
 - Remaining work.
 
-### 16.3. Verification phải theo logical outcome
+### 16.3. Verification must follow logical outcomes
 
-Ví dụ payment:
+Payment example:
 
-- Không chỉ kiểm tra HTTP 200.
-- Kiểm tra final payment state.
-- Đối chiếu provider/internal ledger.
-- Kiểm tra duplicate/missing effects.
-- Xác định pending/unknown còn lại.
+- Do not check only HTTP 200.
+- Check final payment state.
+- Reconcile provider/internal ledger.
+- Check for duplicate/missing effects.
+- Identify remaining pending/unknown items.
 
-### 16.4. Ai xác nhận?
+### 16.4. Who verifies?
 
-Action class A/B có thể được operator xác nhận theo policy. Class C/D nên có verifier/service owner hoặc data/security owner phù hợp. Người thực hiện không nên là người duy nhất xác nhận thao tác destructive đã an toàn.
+Class A/B actions may be verified by the operator per policy. Class C/D should have an appropriate verifier/service owner or data/security owner. The executor should not be the sole verifier that a destructive operation is safe.
 
-## 17. Audit trail và evidence
+## 17. Audit trail and evidence
 
-Audit trail phải đủ để tái dựng ai đã làm gì, vào lúc nào, trên target nào, theo authority nào và kết quả ra sao.
+The audit trail must be sufficient to reconstruct who did what, when, on which target, under what authority, and with what outcome.
 
 ### 17.1. Audit fields
 
 - Incident ID/change/ticket.
-- Action ID và version của runbook.
+- Action ID and runbook version.
 - Actor identity/workload identity.
-- Approver và approval timestamp.
+- Approver and approval timestamp.
 - Role/permission/JIT grant reference.
 - Target/scope/selector.
 - Preconditions result.
 - Dry-run/preview output.
 - Command/API request reference.
-- Start/end time và execution ID.
+- Start/end time and execution ID.
 - Result/exit status.
 - Before/after state.
 - Stop/rollback decisions.
 - Evidence links.
 
-### 17.2. Không lưu secret trong audit
+### 17.2. Do not store secrets in audit logs
 
-Ghi credential reference/identity metadata, không ghi password, token, private key hoặc raw sensitive payload. Log phải có access control và retention theo policy.
+Record credential references/identity metadata, not passwords, tokens, private keys, or raw sensitive payloads. Logs must have access control and retention per policy.
 
-### 17.3. Audit phải chống sửa đổi tùy tiện
+### 17.3. Audit must resist tampering
 
-Với action có hậu quả cao, dùng audit source độc lập hoặc append-only theo khả năng nền tảng. Người thực hiện action không nên có quyền xóa history liên quan.
+For high-consequence actions, use an independent or append-only audit source per platform capabilities. The action executor should not have permission to delete related history.
 
-### 17.4. Ghi cả hành động bị hủy
+### 17.4. Record aborted actions too
 
-Attempt bị abort cũng là evidence quan trọng:
+Aborted attempts are also important evidence:
 
-- Preconditions nào fail?
-- Target nào đã preview?
-- Ai dừng và vì sao?
-- Có partial side effect không?
-- Cần follow-up gì?
+- Which preconditions failed?
+- Which targets were previewed?
+- Who stopped and why?
+- Were there partial side effects?
+- What follow-up is needed?
 
-## 18. Mô tả action cho automation và self-service tools
+## 18. Describing actions for automation and self-service tools
 
-Automation có thể thực hiện nhanh hơn con người, nhưng tốc độ làm blast radius tăng nếu thiếu guardrails.
+Automation can act faster than humans, but speed amplifies blast radius if guardrails are missing.
 
 ### 18.1. Automation contract
 
-Mỗi automation cần:
+Every automation needs:
 
-- Input schema và validation.
+- Input schema and validation.
 - Actor/workload identity.
 - Allowed targets.
 - Permission scope.
@@ -748,206 +748,206 @@ Mỗi automation cần:
 
 ### 18.2. Safe defaults
 
-- Default là read-only/preview nếu có thể.
-- Target phải được chọn rõ.
-- Không mặc định all regions/all tenants.
-- Có max count/rate/concurrency.
-- Reject nếu preconditions thiếu hoặc telemetry stale.
-- Reject nếu approval không còn hiệu lực.
-- Không retry destructive operation một cách mù quáng.
+- Default to read-only/preview where possible.
+- Target must be explicitly selected.
+- Do not default to all regions/all tenants.
+- Enforce max count/rate/concurrency.
+- Reject if preconditions are missing or telemetry is stale.
+- Reject if approval is no longer valid.
+- Do not blindly retry destructive operations.
 
 ### 18.3. Interactive confirmation
 
-Trước action class C/D, hiển thị:
+Before Class C/D actions, display:
 
 - Environment/account/region.
-- Exact targets và count.
+- Exact targets and count.
 - Expected change.
 - Impact bound.
 - Approval reference.
 - Stop/rollback summary.
 
-Confirmation phải được gắn với payload/scope đã preview. Nếu payload thay đổi, cần preview/approval lại.
+Confirmation must bind to the previewed payload/scope. If the payload changes, re-preview and re-approve.
 
 ### 18.4. Kill switch
 
-Automation có thể bị dừng độc lập với hệ thống mà nó đang điều khiển. Kiểm tra:
+Automation must be stoppable independently from the system it controls. Check:
 
-- Ai có quyền kích hoạt?
-- Có thể stop queue/worker đang chạy?
-- Partial execution được ghi nhận thế nào?
-- Có thể resume an toàn không?
-- Kill switch có phụ thuộc cùng control plane bị lỗi không?
+- Who has permission to trigger it?
+- Can running queues/workers be stopped?
+- How is partial execution recorded?
+- Can it resume safely?
+- Does the kill switch depend on the same failing control plane?
 
-## 19. Action patterns cho thao tác phổ biến
+## 19. Action patterns for common operations
 
-### 19.1. Restart một replica
+### 19.1. Restart one replica
 
-**Mục đích:** khôi phục một process bị stuck khi service còn đủ capacity.
+**Purpose:** recover a stuck process while the service retains enough capacity.
 
-**Preconditions:** xác minh workload stateless hoặc in-flight work có recovery; healthy replicas trên floor; đúng namespace/region; không có migration.
+**Preconditions:** verify workload is stateless or in-flight work has recovery; healthy replicas above floor; right namespace/region; no migrations.
 
-**Permission:** service operator với quyền patch/restart đúng deployment scope.
+**Permission:** service operator with patch/restart permission scoped to the deployment.
 
-**Impact bound:** một replica mỗi lần; không restart toàn deployment.
+**Impact bound:** one replica at a time; do not restart the entire deployment.
 
-**Stop:** readiness giảm dưới floor, error rate tăng, queue age tăng liên tục.
+**Stop:** readiness drops below floor, error rate increases, queue age continuously grows.
 
-**Verification:** replica ready, traffic phân phối, queue/job completion bình thường.
+**Verification:** replica ready, traffic distributed, queue/job completion normal.
 
-### 19.2. Scale out worker
+### 19.2. Scale out workers
 
-**Mục đích:** tăng processing capacity khi downstream còn headroom.
+**Purpose:** increase processing capacity when downstream still has headroom.
 
-**Preconditions:** provider/database quota đủ; worker không bị bottleneck CPU-independent; queue partitioning cho phép parallelism.
+**Preconditions:** sufficient provider/database quota; worker not CPU-independent bottlenecked; queue partitioning allows parallelism.
 
-**Permission:** scale trong service namespace và min/max đã duyệt.
+**Permission:** scale within service namespace and approved min/max bounds.
 
-**Impact bound:** tăng theo stage; giới hạn max replicas và concurrency.
+**Impact bound:** increase in stages; cap max replicas and concurrency.
 
-**Stop:** downstream saturation, throttling, error rate hoặc cost vượt guard.
+**Stop:** downstream saturation, throttling, error rate, or cost exceeds guard.
 
-**Verification:** goodput tăng, oldest age giảm, downstream giữ SLO.
+**Verification:** goodput rises, oldest age drops, downstream stays within SLO.
 
 ### 19.3. Disable feature flag
 
-**Mục đích:** giảm load hoặc ngăn code path gây impact.
+**Purpose:** reduce load or prevent an impactful code path.
 
-**Preconditions:** xác định exact flag, owner, cohort và fallback behavior.
+**Preconditions:** confirm exact flag, owner, cohort, and fallback behavior.
 
-**Permission:** feature-flag operator; approval theo business criticality.
+**Permission:** feature-flag operator; approval per business criticality.
 
-**Impact bound:** bắt đầu cohort nhỏ hoặc region cụ thể; ghi expiry.
+**Impact bound:** start with a small cohort or specific region; record expiry.
 
-**Stop:** core journey suy giảm hoặc fallback gây data inconsistency.
+**Stop:** core journey degrades or fallback causes data inconsistency.
 
-**Verification:** flag value/scope, user journey, downstream load và residual state.
+**Verification:** flag value/scope, user journey, downstream load, and residual state.
 
 ### 19.4. Pause queue consumer
 
-**Mục đích:** ngăn xử lý tiếp khi downstream không an toàn.
+**Purpose:** prevent further processing when downstream is unsafe.
 
-**Preconditions:** queue durable, backlog capacity đủ, producer behavior hiểu rõ.
+**Preconditions:** queue durable, sufficient backlog capacity, producer behavior understood.
 
-**Permission:** queue operator trên queue/consumer cụ thể.
+**Permission:** queue operator on the specific queue/consumer.
 
-**Impact bound:** một consumer group/partition; không pause toàn bộ event platform.
+**Impact bound:** one consumer group/partition; do not pause the entire event platform.
 
-**Stop/review:** backlog/retention deadline sắp chạm; consumer pause có expiry.
+**Stop/review:** approaching backlog/retention deadline; consumer pause has expiry.
 
-**Verification:** consumption rate về 0 ở scope dự kiến, backlog tăng có giới hạn, producer được theo dõi.
+**Verification:** consumption rate drops to 0 in intended scope, backlog grows within bounds, producers monitored.
 
 ### 19.5. Replay messages
 
-**Mục đích:** xử lý lại message bị bỏ lỡ/failed sau khi nguyên nhân đã được khắc phục.
+**Purpose:** reprocess missed/failed messages after the cause is resolved.
 
 **Preconditions:** source range, checkpoint, idempotency, poison message handling, downstream capacity.
 
-**Permission:** replay operator; approval của service/data owner theo risk.
+**Permission:** replay operator; service/data owner approval per risk.
 
-**Impact bound:** batch nhỏ, rate/concurrency limit, partition allowlist.
+**Impact bound:** small batches, rate/concurrency limits, partition allowlist.
 
-**Stop:** duplicate effect, DLQ tăng, latency/queue age vượt guard.
+**Stop:** duplicate effects, DLQ rises, latency/queue age exceeds guard.
 
-**Verification:** processed count, final state, duplicates, checkpoint và reconciliation.
+**Verification:** processed count, final state, duplicates, checkpoint, and reconciliation.
 
 ### 19.6. Failover region/database
 
-**Mục đích:** chuyển serving/primary role khi failure domain hiện tại không thể đáp ứng.
+**Purpose:** shift serving/primary role when current failure domain cannot serve.
 
 **Preconditions:** candidate health, replication lag, quorum/fencing, capacity, data-loss tolerance, routing readiness.
 
-**Permission:** operator role chuyên biệt và explicit approval.
+**Permission:** specialized operator role and explicit approval.
 
-**Impact bound:** exact service/database/region; không đồng thời promote nhiều candidates.
+**Impact bound:** exact service/database/region; do not promote multiple candidates simultaneously.
 
-**Stop:** split-brain signal, replication state unknown, fencing failure hoặc data-loss risk vượt authority.
+**Stop:** split-brain signal, unknown replication state, fencing failure, or data-loss risk exceeding authority.
 
-**Verification:** single writer, read/write path, consistency, user journey, replication recovery.
+**Verification:** single writer, read/write paths, consistency, user journey, replication recovery.
 
 ### 19.7. Rotate credential
 
-**Mục đích:** thay credential sắp hết hạn hoặc bị nghi ngờ lộ.
+**Purpose:** replace an expiring or suspected compromised credential.
 
-**Preconditions:** inventory consumers, overlap window, secret distribution, rollback/revoke plan.
+**Preconditions:** consumer inventory, overlap window, secret distribution, rollback/revoke plan.
 
-**Permission:** secret manager role theo secret path; không cần broad admin.
+**Permission:** secret manager role scoped to the secret path; no broad admin needed.
 
-**Impact bound:** một credential/service cohort mỗi lần.
+**Impact bound:** one credential/service cohort at a time.
 
-**Stop:** consumer authentication failures vượt guard hoặc secret distribution không đầy đủ.
+**Stop:** consumer authentication failures exceed guard or secret distribution is incomplete.
 
-**Verification:** new credential hoạt động, old credential revoked theo plan, no stale consumers.
+**Verification:** new credential works, old credential revoked per plan, no stale consumers.
 
 ### 19.8. Drain node
 
-**Mục đích:** đưa workload ra khỏi node trước maintenance hoặc khi node có dấu hiệu lỗi.
+**Purpose:** move workloads off a node before maintenance or when a node shows errors.
 
-**Preconditions:** workload distribution, PodDisruptionBudget, spare capacity, stateful volumes và topology constraints đã kiểm tra.
+**Preconditions:** workload distribution, PodDisruptionBudget, spare capacity, stateful volumes, and topology constraints checked.
 
-**Permission:** cluster operator có quyền drain node cụ thể, không cần cluster-admin nếu policy cho phép scope hẹp.
+**Permission:** cluster operator with permission to drain the specific node, without cluster-admin if policy allows narrow scope.
 
-**Impact bound:** một node mỗi lần; không drain đồng thời các node cùng failure domain.
+**Impact bound:** one node at a time; do not simultaneously drain nodes in the same failure domain.
 
-**Stop:** eviction bị block, healthy capacity dưới floor, stateful workload không detach/reattach an toàn.
+**Stop:** eviction blocked, healthy capacity below floor, stateful workload cannot detach/reattach safely.
 
-**Verification:** workload rescheduled, readiness đạt, volume attach đúng, no unexpected disruption.
+**Verification:** workload rescheduled, readiness met, volumes attached properly, no unexpected disruption.
 
-### 19.9. Thay đổi runtime configuration
+### 19.9. Modify runtime configuration
 
-**Mục đích:** điều chỉnh timeout, concurrency, rate hoặc feature behavior.
+**Purpose:** adjust timeout, concurrency, rate, or feature behavior.
 
-**Preconditions:** xác định source of truth, config version, allowed range, precedence và propagation time.
+**Preconditions:** confirm source of truth, config version, allowed range, precedence, and propagation time.
 
-**Permission:** config operator chỉ cho service/keys đã duyệt.
+**Permission:** config operator only for approved service/keys.
 
-**Impact bound:** một key/cohort/region mỗi lần; giá trị nằm trong min/max policy.
+**Impact bound:** one key/cohort/region at a time; values within policy min/max.
 
-**Stop:** config propagation không đồng nhất, metric xấu đi hoặc service không đọc được config.
+**Stop:** inconsistent config propagation, metrics worsen, or service fails to read config.
 
-**Verification:** effective config tại runtime, behavior và rollback value.
+**Verification:** effective config at runtime, behavior, and rollback value.
 
 ### 19.10. Purge/delete data
 
-**Mục đích:** chỉ dùng khi có procedure chuyên biệt cho data cleanup đã được phê duyệt.
+**Purpose:** used only when an approved specialized data cleanup procedure exists.
 
-**Preconditions:** exact dataset/range, retention/legal hold, backup/restore, preview row count, peer-reviewed query và data owner approval.
+**Preconditions:** exact dataset/range, retention/legal hold, backup/restore, preview row count, peer-reviewed query, and data owner approval.
 
-**Permission:** narrowly scoped data operator; destructive permission có thời hạn.
+**Permission:** narrowly scoped data operator; time-bound destructive permission.
 
-**Impact bound:** batch/range allowlist; giới hạn row count; transaction/rollback nếu nền tảng hỗ trợ.
+**Impact bound:** batch/range allowlist; row count cap; transaction/rollback if platform supports.
 
-**Stop:** row count vượt preview, target không đúng, lock/replication lag vượt guard hoặc audit mismatch.
+**Stop:** row count exceeds preview, wrong target, lock/replication lag exceeds guard, or audit mismatch.
 
-**Verification:** before/after counts, integrity constraints, downstream consistency và audit.
+**Verification:** before/after counts, integrity constraints, downstream consistency, and audit.
 
-Không đặt một lệnh purge tổng quát vào runbook response thường ngày. Tách thành procedure có change record và dual control.
+Do not place a generic purge command in routine response runbooks. Separate it into a procedure with a change record and dual control.
 
-## 20. Mẫu action card cho runbook
+## 20. Action card template for runbooks
 
-Một action card nên đứng độc lập đủ để responder thực hiện mà không phải suy diễn từ nhiều trang khác nhau.
+An action card should stand alone enough for a responder to execute without guessing across multiple pages.
 
 ~~~yaml
 action_id: ACT-PAY-RESTART-01
-title: 'Restart tối đa một payment worker replica'
+title: 'Restart at most one payment worker replica'
 purpose:
-  failure_mode: 'Worker process bị stuck, không xử lý jobs dù dependency đã khỏe'
-  expected_effect: 'Khôi phục một worker process mà không làm mất toàn bộ capacity'
+  failure_mode: 'Worker process stuck, not processing jobs despite healthy dependency'
+  expected_effect: 'Recover one worker process without losing full capacity'
 classification:
   risk_class: B
   reversible: true
 trigger:
   signals:
-    - 'Worker heartbeat stale trên ngưỡng đã duyệt'
-    - 'Queue oldest age tăng dù downstream healthy'
+    - 'Worker heartbeat stale above approved threshold'
+    - 'Queue oldest age rising while downstream is healthy'
 preconditions:
   required:
-    - 'Đúng cluster, namespace, region và deployment'
-    - 'Ít nhất hai replicas khác đang healthy'
-    - 'In-flight jobs có retry/idempotency semantics'
-    - 'Không có migration hoặc maintenance conflict'
+    - 'Correct cluster, namespace, region and deployment'
+    - 'At least two other replicas healthy'
+    - 'In-flight jobs have retry/idempotency semantics'
+    - 'No conflicting migration or maintenance'
   recommended:
-    - 'Ghi baseline queue age và completion rate'
+    - 'Record baseline queue age and completion rate'
 permissions:
   actor_role: 'service-operator'
   resource_scope: 'payment-worker deployment, region A'
@@ -956,7 +956,7 @@ permissions:
     - 'restart one replica'
   approval:
     required: true
-    approver: 'payment service owner hoặc IC theo policy'
+    approver: 'payment service owner or IC per policy'
     reference: 'incident ID'
 impact_bounds:
   max_replicas_per_step: 1
@@ -966,16 +966,16 @@ impact_bounds:
   execution_timeout_seconds: 120
   observation_window_seconds: 300
 stop_conditions:
-  - 'Healthy replicas thấp hơn floor'
-  - 'Checkout error rate vượt stop threshold'
-  - 'Queue oldest age tiếp tục tăng trong hai checkpoint'
+  - 'Healthy replicas below floor'
+  - 'Checkout error rate exceeds stop threshold'
+  - 'Queue oldest age keeps rising across two checkpoints'
 rollback:
-  method: 'Stop further restarts; restore previous deployment/config nếu có thay đổi'
+  method: 'Stop further restarts; restore previous deployment/config if changed'
   owner: 'payment service owner'
 verification:
-  - 'Replica readiness và heartbeat trở lại'
-  - 'Job completion rate phục hồi'
-  - 'Không tăng duplicate payment effects'
+  - 'Replica readiness and heartbeat return'
+  - 'Job completion rate recovers'
+  - 'No increase in duplicate payment effects'
 audit:
   required:
     - 'actor'
@@ -987,11 +987,11 @@ audit:
     - 'evidence_link'
 ~~~
 
-Đây là mẫu mô tả, không phải cấu hình automation sẵn sàng chạy. Tên role, target, thresholds và approval phải map với hệ thống thật.
+This is a descriptive template, not a ready-to-run automation config. Role names, targets, thresholds, and approvals must map to the real system.
 
-### 20.1. Những trường không nên bỏ
+### 20.1. Fields not to omit
 
-- Exact target và environment.
+- Exact target and environment.
 - Required preconditions.
 - Permission/action/resource scope.
 - Approval rule.
@@ -1000,55 +1000,55 @@ audit:
 - Verification.
 - Audit.
 
-### 20.2. Tách action card khỏi policy reference
+### 20.2. Separate action cards from policy references
 
-Action card có thể link tới policy chung về JIT, data handling hoặc severity. Nhưng thông tin quyết định trực tiếp việc có được chạy hay không phải xuất hiện ngay trong card, không bắt người trực tìm kiếm trong lúc khẩn cấp.
+An action card can link to general policies on JIT, data handling, or severity. However, information that directly decides whether it may run must appear right inside the card, without forcing the responder to search during an emergency.
 
-## 21. Ví dụ lệnh kiểm tra an toàn và preview
+## 21. Safe inspection and preview command examples
 
-Ví dụ dưới đây minh họa cách tách inspect khỏi mutate. Thay placeholder bằng target đã xác minh; không copy nguyên mẫu vào production.
+The examples below illustrate separating inspection from mutation. Replace placeholders with verified targets; do not copy templates verbatim into production.
 
-### 21.1. Kubernetes: inspect trước khi thay đổi
+### 21.1. Kubernetes: inspect before changing
 
 ~~~bash
-# Read-only: xác minh context và namespace
+# Read-only: verify context and namespace
 kubectl config current-context
 kubectl get namespace payment-prod
 
-# Read-only: xem đúng deployment và replica count
+# Read-only: inspect exact deployment and replica count
 kubectl -n payment-prod get deployment payment-worker
 kubectl -n payment-prod get pods -l app=payment-worker -o wide
 
-# Read-only: kiểm tra disruption budget và events
+# Read-only: check disruption budget and events
 kubectl -n payment-prod get pdb
 kubectl -n payment-prod get events --sort-by=.lastTimestamp
 ~~~
 
-Các lệnh này chỉ là ví dụ. Tên context/namespace/label phải được xác nhận và permission read phải phù hợp.
+These commands are examples only. Context/namespace/label names must be confirmed and read permissions must be appropriate.
 
 ### 21.2. Kubernetes: preview manifest
 
 ~~~bash
-# Preview diff trước khi apply
+# Preview diff before applying
 kubectl diff -n payment-prod -f approved-worker-config.yaml
 
-# Kiểm tra manifest client-side/server-side theo policy cluster
+# Validate manifest client-side/server-side per cluster policy
 kubectl apply --dry-run=server -n payment-prod -f approved-worker-config.yaml
 ~~~
 
-Dry-run server-side kiểm tra một phần validation của API; nó không mô phỏng toàn bộ scheduling, runtime behavior hoặc downstream impact.
+Server-side dry-run checks part of the API validation; it does not simulate full scheduling, runtime behavior, or downstream impact.
 
-### 21.3. Thực hiện có giới hạn
+### 21.3. Bounded execution
 
-Khi runbook cho phép restart một pod cụ thể, target phải được lấy từ danh sách đã xác minh và peer-check. Không dùng wildcard hoặc selector rộng nếu chưa biết số object khớp. Thực hiện một target, quan sát, rồi mới quyết định bước kế tiếp.
+When a runbook allows restarting one specific pod, the target must come from a verified list and undergo a peer check. Do not use wildcards or broad selectors without knowing the number of matching objects. Execute one target, observe, and only then decide the next step.
 
-### 21.4. Không paste secret vào command line
+### 21.4. Do not paste secrets into the command line
 
-Command line có thể xuất hiện trong shell history, process list hoặc audit. Dùng secret manager/workload identity theo policy; không truyền token/password dưới dạng argument hoặc ghi vào incident chat.
+Command lines can appear in shell history, process lists, or audit logs. Use a secret manager/workload identity per policy; do not pass tokens/passwords as arguments or paste them into incident chat.
 
-## 22. Ví dụ thao tác database có guardrails
+## 22. Guardrailed database operation examples
 
-Các ví dụ dưới đây tập trung vào cấu trúc kiểm soát; không thay thế DBA procedure hoặc data change review.
+The examples below focus on control structure; they do not replace DBA procedures or data change reviews.
 
 ### 22.1. Preview row count
 
@@ -1065,9 +1065,9 @@ WHERE state = 'unknown'
 ROLLBACK;
 ~~~
 
-Truy vấn phải được peer review và giới hạn bằng exact range/provider. Bind parameters thay vì ghép chuỗi từ input không tin cậy.
+Queries must be peer-reviewed and bounded by exact range/provider. Bind parameters rather than concatenating strings from untrusted input.
 
-### 22.2. Chỉ đọc trước khi sửa
+### 22.2. Read-only before modifying
 
 ~~~sql
 SELECT
@@ -1079,9 +1079,9 @@ FROM payment_operations
 WHERE operation_id = :approved_operation_id;
 ~~~
 
-### 22.3. Khi cần correction
+### 22.3. When correction is required
 
-Procedure phải xác định:
+The procedure must define:
 
 - Exact rows/keys.
 - Before image.
@@ -1092,9 +1092,9 @@ Procedure phải xác định:
 - Dual review.
 - Audit.
 
-Không đặt câu lệnh UPDATE/DELETE production tổng quát vào playbook nếu chưa có exact approved parameters và procedure chuyên biệt.
+Do not place generic production UPDATE/DELETE statements in playbooks without exact approved parameters and a specialized procedure.
 
-## 23. Decision flow trước khi thực hiện action
+## 23. Decision flow before executing an action
 
 ~~~mermaid
 flowchart TD
@@ -1117,56 +1117,56 @@ flowchart TD
     M -->|No| N["Complete action and hand off"]
 ~~~
 
-### 23.1. Decision không được bỏ qua
+### 23.1. Decisions that must not be skipped
 
-- Trigger/preconditions fail → không chạy.
-- Permission/approval không rõ → không chạy.
-- Preview vượt scope → sửa target và preview lại.
-- Stop condition chạm → dừng và đánh giá.
-- Verification không đạt → không mở rộng scope.
-- Scope expansion → decision/approval mới.
+- Trigger/preconditions fail → do not run.
+- Permission/approval unclear → do not run.
+- Preview exceeds scope → fix target and re-preview.
+- Stop condition hit → stop and evaluate.
+- Verification fails → do not expand scope.
+- Scope expansion → new decision/approval.
 
-### 23.2. Incident Commander không thay thế resource owner
+### 23.2. Incident Commander does not replace resource owner
 
-IC điều phối và có thể có delegated authority. Nhưng service/data/security owner vẫn cần tham gia khi policy yêu cầu quyết định chuyên môn hoặc chấp nhận risk thuộc phạm vi của họ.
+The IC coordinates and may hold delegated authority. However, service/data/security owners still need to participate when policy requires domain decisions or accepting risks within their domain.
 
-## 24. Permission preflight và xử lý access failure
+## 24. Permission preflight and handling access failures
 
-Permission cần được xác minh trước khi action bắt đầu, không phải giữa lúc thao tác đang dở.
+Permissions must be verified before the action starts, not midway through an operation.
 
-### 24.1. Preflight access
+### 24.1. Access preflight
 
-- Actor đăng nhập bằng identity riêng.
-- MFA/session requirements đạt.
-- Current role/permission đúng action.
-- Resource scope khớp target.
-- JIT grant còn hiệu lực.
-- Approval reference hợp lệ.
-- Audit logging hoạt động.
-- Có đường escalation nếu quyền thiếu.
+- Actor logged in with individual identity.
+- MFA/session requirements met.
+- Current role/permission matches the action.
+- Resource scope matches target.
+- JIT grant still valid.
+- Approval reference valid.
+- Audit logging active.
+- Escalation path available if permissions are missing.
 
 ### 24.2. Permission denied
 
-Khi permission bị từ chối:
+When permission is denied:
 
-1. Không thử tài khoản khác hoặc credential dùng chung.
-2. Kiểm tra actor, target và action có đúng scope không.
-3. Xác minh JIT request/approval.
-4. Gọi access owner/incident commander theo escalation path.
-5. Nếu cần quyền khẩn cấp, dùng break-glass policy.
-6. Ghi denial và quyết định tiếp theo.
+1. Do not try another account or shared credentials.
+2. Check whether actor, target, and action are in the right scope.
+3. Verify JIT request/approval.
+4. Call access owner/incident commander per escalation path.
+5. If emergency access is needed, follow the break-glass policy.
+6. Record the denial and next decision.
 
-### 24.3. Không mở rộng quyền để chữa lỗi scope
+### 24.3. Do not broaden permissions to fix a scope error
 
-Nếu role không cho phép target, trước hết xác minh target có đúng service/region không. Không xin cluster-admin chỉ vì một role scoped không thể thao tác vào resource ngoài scope.
+If a role does not permit the target, first verify whether the target belongs to the right service/region. Do not request `cluster-admin` just because a scoped role cannot touch an out-of-scope resource.
 
-### 24.4. Quyền bị thu hồi giữa action
+### 24.4. Permissions revoked mid-action
 
-Không cố tiếp tục bằng session/token khác. Kiểm tra partial execution và state thực tế; ghi nhận thay đổi đã áp dụng hay chưa. Nếu cần tiếp tục, xin grant mới với scope/approval rõ.
+Do not attempt to continue using another session/token. Check partial execution and actual state; record whether changes took effect. If continuation is needed, request a new grant with clear scope/approval.
 
-## 25. Quản lý approval và execution state
+## 25. Managing approval and execution state
 
-Một action có thể đi qua nhiều trạng thái:
+An action can transition through multiple states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -1192,42 +1192,42 @@ stateDiagram-v2
 
 ### 25.1. Approval lifecycle
 
-- Approval có incident ID, action ID và exact scope.
-- Approval có thời hạn.
-- Scope/payload thay đổi thì cần preview và approval lại.
-- Approver phải có authority tương ứng.
-- Execution phải liên kết approval reference.
-- Hủy action phải thu hồi grant không còn cần.
+- Approval includes incident ID, action ID, and exact scope.
+- Approval has an expiry.
+- If scope/payload changes, re-preview and re-approve.
+- Approver must hold corresponding authority.
+- Execution must link to approval reference.
+- Canceling an action must revoke unneeded grants.
 
 ### 25.2. Approval timeout
 
-Nếu approver không phản hồi:
+If the approver does not respond:
 
-- Giữ action ở AwaitingApproval.
-- Escalate tới alternate approver đã định nghĩa.
-- Không tự suy diễn im lặng là đồng ý.
-- Chọn containment khác nằm trong authority hiện có nếu cần.
+- Keep the action in `AwaitingApproval`.
+- Escalate to the defined alternate approver.
+- Do not interpret silence as consent.
+- Choose another containment option within existing authority if needed.
 
-### 25.3. Approval không thay thế precondition
+### 25.3. Approval does not replace preconditions
 
-Approver có thể cho phép một risk đã được đánh giá, nhưng không thể biến một target chưa xác định hoặc telemetry mất thành điều kiện an toàn. Preconditions bắt buộc vẫn phải được kiểm tra.
+An approver can accept an evaluated risk, but cannot turn an unidentified target or missing telemetry into a safe condition. Mandatory preconditions must still be checked.
 
-## 26. Bảo vệ scope trong automation và shell
+## 26. Protecting scope in automation and shell
 
-Các lỗi thường đến từ input rộng, selector không rõ hoặc script lấy target từ biến sai.
+Common errors arise from broad inputs, unclear selectors, or scripts pulling targets from wrong variables.
 
-### 26.1. Validate target
+### 26.1. Validate targets
 
-- Reject empty target.
-- Reject wildcard nếu không có explicit approval.
+- Reject empty targets.
+- Reject wildcards without explicit approval.
 - Allowlist environment/region/resource type.
 - Check resolved target count.
 - Check owner/service labels.
-- Require exact confirmation khi target count vượt bound.
+- Require exact confirmation when target count exceeds bounds.
 
 ### 26.2. Fail closed
 
-Nếu không thể xác định:
+If unable to determine:
 
 - Current context.
 - Environment.
@@ -1236,54 +1236,54 @@ Nếu không thể xác định:
 - Approval state.
 - Permission scope.
 
-thì automation phải dừng, không tự chọn default rộng nhất.
+then automation must stop, never pick the broadest default.
 
-### 26.3. Tránh shell injection và input confusion
+### 26.3. Avoid shell injection and input confusion
 
-- Không ghép input chat/user trực tiếp vào shell command.
-- Validate identifier theo allowlist/format.
-- Dùng argument arrays/structured APIs khi có thể.
-- Không evaluate command text từ ticket.
-- Quote/escape input theo shell cụ thể.
-- Log command metadata mà không log secret.
+- Do not concatenate chat/user input directly into shell commands.
+- Validate identifiers against allowlist/format.
+- Use argument arrays/structured APIs where possible.
+- Do not evaluate command text from tickets.
+- Quote/escape inputs for the specific shell.
+- Log command metadata without logging secrets.
 
-### 26.4. Kiểm tra environment/context
+### 26.4. Check environment/context
 
-Với công cụ multi-cluster/account, in và xác minh context/account/region trước mỗi mutating action. Không dựa vào terminal tab đang mở hoặc context được chọn từ lần thao tác trước.
+For multi-cluster/account tools, print and verify context/account/region before every mutating action. Do not rely on an open terminal tab or context selected from a prior task.
 
-## 27. Tính toán impact bound trước khi chạy
+## 27. Calculating impact bounds before running
 
-Giới hạn tác động cần dựa trên capacity và user impact, không chỉ một con số tùy ý.
+Impact bounds should be based on capacity and user impact, not arbitrary numbers.
 
 ### 27.1. Capacity floor
 
-Nếu có N replicas healthy và action làm mất tối đa k replicas, cần kiểm tra:
+If there are N healthy replicas and an action takes down at most k replicas, verify:
 
-- Remaining capacity có đáp ứng expected load không?
-- Có spare capacity trong failure domain khác không?
-- PodDisruptionBudget/quorum có được giữ?
-- Downstream có chịu được traffic chuyển sang không?
+- Can remaining capacity handle expected load?
+- Is there spare capacity in another failure domain?
+- Are PodDisruptionBudget/quorum preserved?
+- Can downstream absorb shifted traffic?
 
-Không mặc định số replica là đại diện cho throughput; mỗi replica có thể khác capacity.
+Do not assume replica count equals throughput; replicas may vary in capacity.
 
 ### 27.2. Traffic percentage
 
-Canary percentage cần xét:
+Canary percentages must consider:
 
-- Request volume thực tế.
+- Actual request volume.
 - Tenant/region distribution.
 - Error budget.
 - Sample size.
 - Dependency quota.
-- Blast radius nếu config sai.
+- Blast radius if config is wrong.
 
-5% traffic ở một tenant lớn có thể lớn hơn 50% traffic của một tenant nhỏ. Phải mô tả cohort và volume, không chỉ phần trăm.
+5% of traffic on a large tenant may exceed 50% of traffic on a small tenant. Describe cohort and volume, not just percentage.
 
 ### 27.3. Data range
 
-Với replay/correction:
+For replay/correction:
 
-- Start/end timestamp và timezone.
+- Start/end timestamp and timezone.
 - Partition/key range.
 - State filter.
 - Max records.
@@ -1291,13 +1291,13 @@ Với replay/correction:
 - Deduplication key.
 - Expected downstream effects.
 
-### 27.4. Impact estimate có uncertainty
+### 27.4. Impact estimates with uncertainty
 
-Ghi range và giả định. Nếu không ước lượng được, bắt đầu bằng smallest safe batch, đo thực tế rồi mới quyết định mở rộng.
+Record ranges and assumptions. If unable to estimate, start with the smallest safe batch, measure actual impact, and only then decide to expand.
 
 ## 28. Action execution log
 
-Một execution log tối thiểu:
+A minimal execution log:
 
 ~~~text
 Incident ID:
@@ -1320,24 +1320,24 @@ Residual impact:
 Next owner / review:
 ~~~
 
-### 28.1. Ghi cả kết quả ngoài dự kiến
+### 28.1. Record unexpected results too
 
-Nếu action hoàn thành nhưng side effect khác dự kiến, ghi rõ. Đừng chỉ ghi “success” dựa trên exit code.
+If an action completes but side effects differ from expected, document it clearly. Do not just write “success” based on exit code.
 
-### 28.2. Evidence link
+### 28.2. Evidence links
 
-Liên kết tới:
+Link to:
 
 - Audit event.
 - Deployment/config diff.
 - Dashboard/time range.
-- Logs/traces đã mask.
+- Masked logs/traces.
 - Approval record.
 - Before/after snapshots.
 
 ### 28.3. Handoff
 
-Nếu temporary action vẫn đang có hiệu lực, người nhận phải biết:
+If a temporary action remains active, the incoming responder must know:
 
 - Current state/value.
 - Owner.
@@ -1346,135 +1346,135 @@ Nếu temporary action vẫn đang có hiệu lực, người nhận phải bi�
 - Side effects.
 - Review checkpoint.
 
-## 29. Case study: restart worker hay scale out?
+## 29. Case study: restart worker or scale out?
 
-### 29.1. Tình huống
+### 29.1. Situation
 
-Payment worker queue oldest age tăng. Một số pods có heartbeat stale; provider latency cũng tăng. Có đề xuất restart toàn deployment hoặc scale worker gấp đôi.
+Payment worker queue oldest age is increasing. Some pods have stale heartbeats; provider latency is also increasing. Proposals are made to restart the entire deployment or double worker replicas.
 
-**Tín hiệu giả định:**
+**Hypothetical signals:**
 
-| Signal | Giá trị | Ý nghĩa |
+| Signal | Value | Meaning |
 |---|---:|---|
-| Queue oldest age | 9 phút | Đã vượt business target 5 phút. |
-| Healthy worker replicas | 3/6 | Capacity giảm một nửa. |
-| Provider latency p95 | 2,4 giây | Dependency đang chậm. |
-| Provider throttling | 18% | Tăng tải có thể làm tình hình xấu hơn. |
-| Payment unknown operations | 120 | Data outcome cần bảo vệ. |
+| Queue oldest age | 9 minutes | Exceeded 5-minute business target. |
+| Healthy worker replicas | 3/6 | Capacity cut in half. |
+| Provider latency p95 | 2.4 seconds | Dependency is slowing down. |
+| Provider throttling | 18% | Increasing load could worsen the situation. |
+| Payment unknown operations | 120 | Data outcomes must be protected. |
 
-### 29.2. Hai đề xuất ban đầu
+### 29.2. Two initial proposals
 
-**A — Restart toàn bộ worker deployment:** có thể giải phóng process stuck nhưng làm mất toàn bộ processing capacity tạm thời và không xử lý provider throttling.
+**A — Restart entire worker deployment:** may free stuck processes but temporarily eliminates all processing capacity and does not address provider throttling.
 
-**B — Scale worker gấp đôi:** có thể tăng concurrency tới provider đang throttling, làm retry/backlog amplification nặng hơn.
+**B — Double worker scale:** may increase concurrency toward a throttling provider, worsening retry/backlog amplification.
 
-### 29.3. Preflight và decision
+### 29.3. Preflight and decision
 
-| Kiểm tra | Kết quả |
+| Check | Result |
 |---|---|
-| Provider còn headroom? | Không; throttling 18%. |
-| Có thể restart toàn bộ? | Không; healthy capacity đã thấp. |
-| Có một replica stuck đã xác nhận? | Có, hai replicas stale. |
-| In-flight work retry-safe? | Chỉ một subset đã xác nhận. |
-| Có action an toàn hơn? | Pause scheduling cho stale worker, restart từng replica theo giới hạn. |
+| Does provider have headroom? | No; 18% throttling. |
+| Can we restart all replicas? | No; healthy capacity is already low. |
+| Are stuck replicas confirmed? | Yes, two replicas stale. |
+| Is in-flight work retry-safe? | Only a confirmed subset. |
+| Is there a safer action? | Pause scheduling for stale workers, restart one replica at a time within bounds. |
 
-### 29.4. Action được chọn
+### 29.4. Selected action
 
-- Risk class B/C tùy policy vì có thể gián đoạn processing.
+- Risk class B/C per policy as it may disrupt processing.
 - Actor: payment service operator.
-- Approval: service owner/IC theo incident policy.
-- Scope: tối đa một stale replica mỗi lần ở region A.
-- Preconditions: còn tối thiểu hai healthy replicas; in-flight work của target được drain/quarantine.
-- Impact bound: không tăng concurrency; không scale vượt provider budget.
-- Stop: healthy replicas dưới floor, duplicate effect, provider throttling tăng hoặc checkout SLI xấu đi.
-- Verification: heartbeat/readiness, job completion, oldest age, provider throttling và payment reconciliation.
+- Approval: service owner/IC per incident policy.
+- Scope: at most one stale replica at a time in region A.
+- Preconditions: at least two healthy replicas remain; target's in-flight work drained/quarantined.
+- Impact bound: do not increase concurrency; do not scale past provider budget.
+- Stop: healthy replicas below floor, duplicate effects, provider throttling rises, or checkout SLI worsens.
+- Verification: heartbeat/readiness, job completion, oldest age, provider throttling, and payment reconciliation.
 
-### 29.5. Kết quả giả định
+### 29.5. Hypothetical outcome
 
-Sau khi xử lý từng replica:
+After handling one replica at a time:
 
-- Healthy workers trở lại 5/6.
-- Provider throttling giảm khi concurrency giữ nguyên.
-- Queue oldest age bắt đầu giảm.
-- 120 unknown operations được giữ trong reconciliation path, không replay mù.
+- Healthy workers recover to 5/6.
+- Provider throttling drops while concurrency remains steady.
+- Queue oldest age begins declining.
+- The 120 unknown operations remain on the reconciliation path, without blind replay.
 
-Action không tự động kết thúc incident. Cần theo dõi queue drain và final payment outcomes.
+The action does not automatically end the incident. Queue drain and final payment outcomes must still be monitored.
 
-### 29.6. Bài học
+### 29.6. Lessons
 
-- Restart và scale là hai action khác nhau, có impact khác nhau.
-- Thêm capacity không giúp khi bottleneck là dependency quota.
-- Scope từng replica giảm blast radius.
-- Unknown data state phải được bảo vệ trong suốt thao tác.
-- Approval không thay preconditions và post-action verification.
+- Restarting and scaling are two distinct actions with different impacts.
+- Adding capacity does not help when the bottleneck is dependency quota.
+- Per-replica scoping reduces blast radius.
+- Unknown data states must be protected throughout operations.
+- Approval does not replace preconditions and post-action verification.
 
-## 30. Sai lầm thường gặp khi mô tả action và quyền
+## 30. Common mistakes when describing actions and permissions
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better practice |
 |---|---|---|
-| **“Cần quyền admin.”** | Quyền quá rộng, không biết target. | Nêu action/resource/scope/time. |
-| **Không nêu actor.** | Không rõ ai chịu trách nhiệm. | Individual identity và role cụ thể. |
-| **Approval không gắn scope.** | Thực hiện vượt điều đã duyệt. | Approval theo exact target/payload. |
-| **Restart all.** | Blast radius lớn. | Một target mỗi bước, verify rồi mở rộng. |
-| **Wildcard selector.** | Chọn nhầm resource. | Allowlist, preview count, peer-check. |
-| **Không có expiry.** | Temporary change/permission tồn tại lâu. | Expiry, owner và review alert. |
-| **Dry-run được coi là an toàn tuyệt đối.** | Bỏ qua runtime/race/quota. | Nêu dry-run limitations và canary. |
-| **Retry command khi timeout.** | Duplicate side effects. | Check state/execution ID trước retry. |
-| **Exit code 0 nghĩa thành công.** | Business outcome chưa được kiểm tra. | Post-action verification. |
-| **Rollback không có trong card.** | Không biết cách phục hồi. | Viết rollback/forward-fix trước. |
-| **IC có mọi quyền.** | Nhầm coordination với technical authority. | Delegated authority và resource-owner approval. |
-| **Break-glass không audit.** | Không truy được actor/action. | Individual identity, MFA, logging, review. |
-| **Scale để chữa mọi backlog.** | Có thể quá tải downstream. | Kiểm tra bottleneck/quota trước. |
-| **Replay không idempotent.** | Duplicate processing. | Stable key, checkpoint, rate bound. |
-| **Không ghi action bị abort.** | Mất evidence về safety gate. | Ghi denial/stop và partial effects. |
+| **“Needs admin access.”** | Overbroad privilege, target unclear. | Specify action/resource/scope/time. |
+| **Actor omitted.** | Unclear who is accountable. | Specific individual identity and role. |
+| **Approval unbound to scope.** | Executing beyond what was approved. | Bind approval to exact target/payload. |
+| **Restart all.** | Large blast radius. | One target per step, verify then expand. |
+| **Wildcard selector.** | Selecting wrong resources. | Allowlist, preview count, peer-check. |
+| **No expiry.** | Temporary change/permission lingers. | Expiry, owner, and review alert. |
+| **Dry-run treated as absolute safety.** | Misses runtime/race/quota issues. | State dry-run limitations and canary. |
+| **Retrying command on timeout.** | Duplicate side effects. | Check state/execution ID before retry. |
+| **Exit code 0 means success.** | Business outcome unchecked. | Post-action verification. |
+| **Rollback missing from card.** | Unclear how to recover. | Write rollback/forward-fix upfront. |
+| **IC holds all permissions.** | Confusing coordination with technical authority. | Delegated authority and resource-owner approval. |
+| **Break-glass unaudited.** | Unable to trace actor/action. | Individual identity, MFA, logging, review. |
+| **Scaling to fix every backlog.** | May overload downstream. | Check bottleneck/quota first. |
+| **Non-idempotent replay.** | Duplicate processing. | Stable key, checkpoint, rate bound. |
+| **Not logging aborted actions.** | Lost evidence of safety gates. | Record denials/stops and partial effects. |
 
-## 31. Đo lường chất lượng action/runbook
+## 31. Measuring action/runbook quality
 
-Không đo runbook bằng số trang hoặc số bước. Đo khả năng giúp người có thẩm quyền thực hiện đúng, trong scope đã định và xác minh được kết quả.
+Do not measure a runbook by page count or step count. Measure its ability to help an authorized person execute accurately, within defined scope, and verify the result.
 
-| Indicator | Câu hỏi | Cách sử dụng |
+| Indicator | Question | How to use |
 |---|---|---|
-| **Action completeness** | Có trigger, preconditions, permission, impact bound, stop và verification? | Phát hiện action card thiếu trường. |
-| **Permission clarity** | Operator có biết role/scope/approval? | Giảm quyền admin chung và access delay. |
-| **Precondition pass rate** | Bao nhiêu lần action bị chặn bởi precondition? | Tìm drift hoặc thiết kế không phù hợp. |
-| **Scope variance** | Actual target khác preview bao nhiêu? | Phát hiện selector/automation sai. |
-| **Abort rate** | Bao nhiêu action bị dừng bởi safety gate? | Không mặc định là xấu; review xem guard hoạt động đúng. |
-| **Verification completeness** | Có evidence sau action? | Ngăn kết luận dựa trên command result. |
-| **Rollback readiness** | Rollback/forward-fix đã được test? | Đánh giá reversibility thực tế. |
-| **JIT expiry compliance** | Quyền khẩn cấp có bị thu hồi đúng hạn? | Kiểm soát privilege drift. |
-| **Runbook exercise pass** | Người trực thực hiện đúng trong game day? | Kiểm tra operability. |
-| **Action-induced impact** | Side effects do action tạo ra? | Cải thiện guardrails và impact bounds. |
+| **Action completeness** | Are trigger, preconditions, permission, impact bound, stop, and verification present? | Detect action cards missing fields. |
+| **Permission clarity** | Does the operator know role/scope/approval? | Reduce generic admin rights and access delays. |
+| **Precondition pass rate** | How often are actions blocked by preconditions? | Find drift or poor design. |
+| **Scope variance** | How much do actual targets differ from preview? | Detect bad selectors/automation. |
+| **Abort rate** | How many actions are halted by safety gates? | Do not assume bad; review whether guards work. |
+| **Verification completeness** | Is post-action evidence present? | Prevent conclusions based on command exit status. |
+| **Rollback readiness** | Has rollback/forward-fix been tested? | Assess actual reversibility. |
+| **JIT expiry compliance** | Are emergency privileges revoked on time? | Control privilege drift. |
+| **Runbook exercise pass** | Do responders execute accurately in game days? | Check operability. |
+| **Action-induced impact** | Side effects caused by the action? | Improve guardrails and impact bounds. |
 
-### 31.1. Không thưởng cho việc “không abort”
+### 31.1. Do not reward “zero aborts”
 
-Abort có thể là kết quả tốt nếu precondition fail hoặc target sai. Không dùng abort rate thấp làm KPI độc lập; xem cả false abort, missed guard và outcome.
+An abort can be a good outcome if preconditions fail or targets are wrong. Do not use a low abort rate as a standalone KPI; examine false aborts, missed guards, and outcomes together.
 
-### 31.2. Review theo action class
+### 31.2. Review by action class
 
-Class C/D cần review:
+Class C/D require reviewing:
 
-- Approval path.
+- Approval paths.
 - Scope boundaries.
-- Permission/JIT/break-glass.
+- Permissions/JIT/break-glass.
 - Stop/rollback.
 - Independent verification.
 - Audit completeness.
 
-### 31.3. Review sau mỗi lần sử dụng
+### 31.3. Post-use review
 
-Sau action quan trọng, hỏi:
+After an important action, ask:
 
-- Action có đúng target?
-- Permission có đủ và vừa đủ?
-- Preview có khớp actual?
-- Có side effect ngoài dự kiến?
-- Stop conditions có phù hợp?
-- Verification có đủ?
-- Runbook có thiếu bước hoặc tạo delay?
+- Did the action hit the right target?
+- Were permissions sufficient and least-privileged?
+- Did preview match actual?
+- Were there unexpected side effects?
+- Were stop conditions appropriate?
+- Was verification sufficient?
+- Did the runbook miss steps or cause delays?
 
-## 32. Lifecycle của runbook action
+## 32. Lifecycle of a runbook action
 
-Một action cần được quản lý như một control có owner và vòng đời.
+An action should be managed like a control with an owner and lifecycle.
 
 ~~~mermaid
 stateDiagram-v2
@@ -1493,7 +1493,7 @@ stateDiagram-v2
 
 ### 32.1. Ownership
 
-Mỗi action card cần:
+Each action card needs:
 
 - Content owner.
 - Technical approver.
@@ -1503,198 +1503,198 @@ Mỗi action card cần:
 - Next review date.
 - Supported service/version/scope.
 
-### 32.2. Trigger để review
+### 32.2. Triggers for review
 
-- Incident/near miss sử dụng action.
+- Incident/near miss using the action.
 - Service architecture/deployment change.
-- Permission model thay đổi.
-- Dependency/provider contract thay đổi.
+- Permission model changes.
+- Dependency/provider contract changes.
 - Runbook command/API deprecated.
-- Action có unexpected side effect.
-- Owner hoặc on-call model thay đổi.
-- JIT/break-glass policy cập nhật.
+- Action had unexpected side effects.
+- Owner or on-call model changes.
+- JIT/break-glass policy updated.
 
 ### 32.3. Deprecation
 
-Nếu action không còn an toàn:
+If an action is no longer safe:
 
-- Đánh dấu suspended/deprecated.
-- Thông báo on-call và incident commanders.
-- Gỡ khỏi automation menu nếu có.
-- Giữ history và lý do.
-- Cung cấp safe alternative.
-- Re-enable chỉ sau test/approval.
+- Mark suspended/deprecated.
+- Notify on-call and incident commanders.
+- Remove from automation menus if present.
+- Preserve history and reason.
+- Provide a safe alternative.
+- Re-enable only after test/approval.
 
-## 33. Checklist thiết kế action card
+## 33. Action card design checklist
 
-### Nội dung và điều kiện
+### Content and conditions
 
-- [ ] Purpose/failure mode rõ?
-- [ ] Trigger có signal, scope và time window?
-- [ ] Required preconditions phân biệt với recommended checks?
-- [ ] Expected effect và side effects được nêu?
-- [ ] Action class/risk level được xác định?
+- [ ] Purpose/failure mode clear?
+- [ ] Trigger includes signal, scope, and time window?
+- [ ] Required preconditions separated from recommended checks?
+- [ ] Expected effect and side effects stated?
+- [ ] Action class/risk level identified?
 
-### Identity, permission và approval
+### Identity, permissions, and approvals
 
-- [ ] Actor/role rõ?
-- [ ] Resource/action/namespace/region scope tối thiểu?
-- [ ] Human identity và workload identity tách biệt?
-- [ ] Approval gắn với exact target/scope?
-- [ ] JIT/break-glass có expiry và audit?
-- [ ] Separation of duties phù hợp risk?
+- [ ] Actor/role clear?
+- [ ] Resource/action/namespace/region scope minimized?
+- [ ] Human identity and workload identity separated?
+- [ ] Approval bound to exact target/scope?
+- [ ] JIT/break-glass have expiry and audit?
+- [ ] Separation of duties matches risk?
 
-### Blast radius và execution
+### Blast radius and execution
 
-- [ ] Target allowlist/selector được preview?
-- [ ] Có max object/record/region/tenant/percentage?
-- [ ] Có concurrency/rate/time/cost budget?
-- [ ] Dry-run limitations được ghi?
-- [ ] Idempotency/execution ID/checkpoint có phù hợp?
-- [ ] Không dùng wildcard hoặc destructive default?
+- [ ] Target allowlist/selector previewed?
+- [ ] Max object/record/region/tenant/percentage defined?
+- [ ] Concurrency/rate/time/cost budget defined?
+- [ ] Dry-run limitations documented?
+- [ ] Idempotency/execution ID/checkpoint appropriate?
+- [ ] No wildcards or destructive defaults?
 
-### Safety và recovery
+### Safety and recovery
 
-- [ ] Stop/abort conditions đo được?
-- [ ] Rollback/forward-fix được mô tả?
-- [ ] Verification có expected result?
-- [ ] Data/user invariants được bảo vệ?
-- [ ] Side effects và temporary state có owner/expiry?
-- [ ] Audit/evidence được lưu an toàn?
+- [ ] Stop/abort conditions measurable?
+- [ ] Rollback/forward-fix described?
+- [ ] Verification has expected result?
+- [ ] Data/user invariants protected?
+- [ ] Side effects and temporary states have owner/expiry?
+- [ ] Audit/evidence stored securely?
 
 ### Lifecycle
 
-- [ ] Owner/reviewer/tester rõ?
-- [ ] Action đã được exercise?
-- [ ] Version/scope/last-tested date có ghi?
-- [ ] Có review trigger và deprecation path?
+- [ ] Owner/reviewer/tester clear?
+- [ ] Action has been exercised?
+- [ ] Version/scope/last-tested date recorded?
+- [ ] Review trigger and deprecation path exist?
 
-## 34. Bài tập tự kiểm tra và đáp án
+## 34. Self-check exercises and answers
 
-### Bài 1 — Viết lại action
+### Exercise 1 — Rewrite an action
 
-“Restart payment” là chỉ dẫn duy nhất trong runbook. Cần bổ sung gì?
+“Restart payment” is the only instruction in the runbook. What needs to be added?
 
-**Đáp án:** Target deployment/region/namespace, trigger, preconditions, actor/permission/approval, replica limit, stop conditions, rollback và verification.
+**Answer:** Target deployment/region/namespace, trigger, preconditions, actor/permission/approval, replica limit, stop conditions, rollback, and verification.
 
-### Bài 2 — Least privilege
+### Exercise 2 — Least privilege
 
-On-call cần restart một deployment nhưng chỉ được cấp cluster-admin. Thiết kế permission có vấn đề gì?
+On-call needs to restart one deployment but is granted `cluster-admin`. What is wrong with this permission design?
 
-**Đáp án:** Scope quá rộng. Cần role giới hạn resource/action/namespace và thời hạn, theo permission model của nền tảng.
+**Answer:** Scope is too broad. A role limited to resource/action/namespace and duration is needed per the platform's permission model.
 
-### Bài 3 — Approval scope
+### Exercise 3 — Approval scope
 
-Service owner duyệt failover region A. Operator chuyển sang region B vì region A không khả dụng. Approval cũ còn hiệu lực không?
+Service owner approves failover for region A. The operator switches to region B because region A is unavailable. Is the old approval still valid?
 
-**Đáp án:** Không mặc định. Target/scope thay đổi nên phải đánh giá và xin approval phù hợp lại.
+**Answer:** Not by default. Target/scope changed, so re-evaluation and appropriate approval are required.
 
-### Bài 4 — Break-glass
+### Exercise 4 — Break-glass
 
-Một responder dùng tài khoản admin dùng chung để tiết kiệm thời gian. Rủi ro?
+A responder uses a shared admin account to save time. What are the risks?
 
-**Đáp án:** Mất attribution/audit, credential sharing và privilege không kiểm soát. Dùng individual identity, MFA, emergency grant có scope/expiry.
+**Answer:** Loss of attribution/audit, credential sharing, and uncontrolled privilege. Use individual identity, MFA, and scoped/expiring emergency grants.
 
-### Bài 5 — Blast radius
+### Exercise 5 — Blast radius
 
-“Scale thêm một ít” có đủ rõ không?
+Is “Scale up a bit” clear enough?
 
-**Đáp án:** Không. Nêu current/max replicas, region/tenant, concurrency, downstream headroom và stop thresholds.
+**Answer:** No. State current/max replicas, region/tenant, concurrency, downstream headroom, and stop thresholds.
 
-### Bài 6 — Wildcard
+### Exercise 6 — Wildcard
 
-Selector khớp 42 pods thay vì 4 pods dự kiến. Hành động đúng?
+A selector matches 42 pods instead of the expected 4 pods. What is the right action?
 
-**Đáp án:** Không execute. Kiểm tra labels/scope, sửa selector và preview lại; không tiếp tục dựa vào assumption.
+**Answer:** Do not execute. Check labels/scope, fix the selector, and re-preview; do not proceed on assumptions.
 
-### Bài 7 — Dry-run
+### Exercise 7 — Dry-run
 
-Server-side dry-run pass. Có thể kết luận runtime action an toàn không?
+Server-side dry-run passes. Can we conclude the runtime action is safe?
 
-**Đáp án:** Không. Dry-run chỉ kiểm tra một phần validation; cần xem scheduling, capacity, concurrency, dependencies và canary.
+**Answer:** No. Dry-run only checks partial validation; scheduling, capacity, concurrency, dependencies, and canary must still be evaluated.
 
-### Bài 8 — Command timeout
+### Exercise 8 — Command timeout
 
-Command restart timeout nhưng terminal mất kết nối. Có nên chạy lại ngay?
+A restart command times out while the terminal disconnects. Should you re-run immediately?
 
-**Đáp án:** Không. Kiểm tra resource state/audit/execution ID và partial side effects; xác định idempotency trước khi retry.
+**Answer:** No. Check resource state/audit/execution ID and partial side effects; verify idempotency before retrying.
 
-### Bài 9 — Scale out
+### Exercise 9 — Scale out
 
-Queue backlog tăng nhưng provider đang throttling. Có nên scale worker gấp đôi?
+Queue backlog is growing while the provider is throttling. Should you double worker replicas?
 
-**Đáp án:** Không khi chưa kiểm tra downstream headroom. Có thể làm throttling/retries nặng hơn; kiểm tra bottleneck và concurrency budget.
+**Answer:** Not without checking downstream headroom. It may worsen throttling/retries; check bottlenecks and concurrency budgets.
 
-### Bài 10 — Replay
+### Exercise 10 — Replay
 
-Queue replay không có stable key/checkpoint. Rủi ro?
+Queue replay lacks a stable key/checkpoint. What is the risk?
 
-**Đáp án:** Duplicate side effects, mất vị trí xử lý và retry không an toàn. Cần idempotency/deduplication, checkpoint, rate limit và stop condition.
+**Answer:** Duplicate side effects, lost processing position, and unsafe retries. Idempotency/deduplication, checkpoints, rate limits, and stop conditions are required.
 
-### Bài 11 — Database failover
+### Exercise 11 — Database failover
 
-Candidate có replication lag không rõ. Có được force promote không?
+Candidate has unknown replication lag. Can you force promote?
 
-**Đáp án:** Không theo runbook thông thường. Unknown replication state là precondition fail; cần DBA/data authority đánh giá RPO và risk.
+**Answer:** Not under a routine runbook. Unknown replication state is a precondition failure; DBA/data authority must evaluate RPO and risk.
 
-### Bài 12 — Temporary permission
+### Exercise 12 — Temporary permission
 
-JIT access còn hiệu lực sau khi incident kết thúc. Cần làm gì?
+JIT access remains active after the incident ends. What needs to be done?
 
-**Đáp án:** Thu hồi ngay hoặc để expiry policy tự động, xác nhận grant đã revoke và ghi audit.
+**Answer:** Revoke immediately or let expiry policy auto-revoke, verify the grant is revoked, and record the audit.
 
-### Bài 13 — Stop condition
+### Exercise 13 — Stop condition
 
-Healthy replicas xuống dưới floor giữa lúc restart. Operator nên làm gì?
+Healthy replicas drop below the floor mid-restart. What should the operator do?
 
-**Đáp án:** Dừng các bước tiếp theo, giữ trạng thái an toàn, thông báo IC/service owner và đánh giá rollback/recovery.
+**Answer:** Stop further steps, hold a safe state, notify the IC/service owner, and evaluate rollback/recovery.
 
-### Bài 14 — Rollback
+### Exercise 14 — Rollback
 
-Feature flag được bật lại nhưng user journey vẫn lỗi. Đã rollback thành công chưa?
+A feature flag is re-enabled, yet the user journey still fails. Has rollback succeeded?
 
-**Đáp án:** Chưa đủ. Cần kiểm tra effective flag, cache/config propagation, in-flight state, downstream và user journey.
+**Answer:** Not enough. Check effective flag, cache/config propagation, in-flight state, downstream, and user journeys.
 
-### Bài 15 — Audit
+### Exercise 15 — Audit
 
-Runbook ghi “operator executed successfully” nhưng không có target/approval/time. Thiếu gì?
+The runbook records “operator executed successfully” without target/approval/time. What is missing?
 
-**Đáp án:** Actor, action ID/version, incident, approval, exact target, timestamp, preview, before/after, result và evidence.
+**Answer:** Actor, action ID/version, incident, approval, exact target, timestamp, preview, before/after, result, and evidence.
 
-### Bài 16 — Read-only
+### Exercise 16 — Read-only
 
-Một query read-only trả dữ liệu payment có PII. Có thể chia sẻ output vào incident channel không?
+A read-only query returns payment data containing PII. Can the output be shared in the incident channel?
 
-**Đáp án:** Không mặc định. Tuân thủ access/data minimization, mask hoặc aggregate và link tới store có phân quyền.
+**Answer:** Not by default. Follow access/data minimization, mask or aggregate, and link to an access-controlled store.
 
-### Bài 17 — Permission denied
+### Exercise 17 — Permission denied
 
-Operator bị từ chối quyền trên namespace khác. Có nên xin cluster-admin?
+An operator gets permission denied on another namespace. Should they request `cluster-admin`?
 
-**Đáp án:** Không. Xác minh target/ownership; nếu target hợp lệ, xin role scoped/JIT qua approval path.
+**Answer:** No. Verify target/ownership; if the target is valid, request a scoped/JIT role through the approval path.
 
-### Bài 18 — Action class
+### Exercise 18 — Action class
 
-Restart một stateless replica khác gì restart toàn fleet?
+How does restarting one stateless replica differ from restarting the entire fleet?
 
-**Đáp án:** Risk class và blast radius khác. Phân loại theo hậu quả, capacity còn lại, reversibility và scope, không theo tên lệnh.
+**Answer:** Risk class and blast radius differ. Classify by consequence, remaining capacity, reversibility, and scope, not command name.
 
-### Bài 19 — Data cleanup
+### Exercise 19 — Data cleanup
 
-Một lệnh delete có filter theo ngày nhưng chưa preview row count/backup. Có thể đưa vào incident playbook?
+A delete command filters by date but lacks a row count preview or backup. Can it go into an incident playbook?
 
-**Đáp án:** Không như thao tác sẵn sàng chạy. Cần exact range, peer review, preview, backup/restore proof, dual approval và audit.
+**Answer:** Not as a ready-to-run operation. It needs an exact range, peer review, preview, backup/restore proof, dual approval, and audit.
 
-### Bài 20 — Case decision
+### Exercise 20 — Case decision
 
-Worker lag tăng, provider throttling cao, chỉ còn ba replicas healthy. Chọn restart toàn bộ, scale gấp đôi hay xử lý một replica stale có kiểm soát?
+Worker lag is rising, provider throttling is high, only three replicas are healthy. Choose full restart, double scale, or controlled single stale-replica handling?
 
-**Đáp án:** Chưa đủ dữ kiện để chạy ngay. Xác minh in-flight work, capacity floor và exact stale target. Nếu preconditions đạt, xử lý từng replica trong giới hạn, giữ concurrency, có approval/stop/verification; không restart toàn bộ hoặc scale mù.
+**Answer:** Insufficient data to run immediately. Verify in-flight work, capacity floor, and exact stale targets. If preconditions pass, handle one replica at a time within bounds, hold concurrency, with approval/stop/verification; do not full-restart or blindly scale.
 
-## 35. Kết luận
+## 35. Conclusion
 
-**Một action runbook chỉ an toàn khi người thực hiện biết chính xác điều kiện, quyền hạn, target, giới hạn tác động và cách xác minh.** Mô tả trigger/preconditions, expected effect, side effects và risk class; cấp permission theo identity/action/resource/scope/time; gắn approval với đúng target và decision authority.
+**An action runbook is only safe when the executor knows the exact conditions, permissions, targets, impact bounds, and verification methods.** Document triggers/preconditions, expected effects, side effects, and risk class; grant permissions by identity/action/resource/scope/time; bind approvals to exact targets and decision authority.
 
-Giới hạn blast radius theo service, region, tenant, percentage, object count, rate, concurrency, time và cost. Dùng preview/dry-run nhưng hiểu giới hạn của chúng; thiết kế idempotency/checkpoint cho thao tác có thể retry; định nghĩa stop/abort, rollback và post-action verification trước khi chạy. Ghi audit đầy đủ, bảo vệ secret/data và thu hồi quyền khẩn cấp sau khi hoàn tất.
+Bound blast radius by service, region, tenant, percentage, object count, rate, concurrency, time, and cost. Use preview/dry-run while understanding their limits; design idempotency/checkpoints for retryable operations; define stop/abort, rollback, and post-action verification before running. Keep complete audits, protect secrets/data, and revoke emergency permissions upon completion.
 
-Runbook không chỉ là danh sách lệnh. Nó là một **hợp đồng vận hành có giới hạn và trách nhiệm rõ ràng**: ai được làm gì, trong điều kiện nào, trên phạm vi nào, tác động tối đa ra sao và evidence nào cho phép tiếp tục. Khi action card được review, exercise và cập nhật theo thay đổi hệ thống, responder có thể hành động nhanh mà vẫn giữ blast radius trong tầm kiểm soát.
+A runbook is not just a list of commands. It is an **operational contract with clear bounds and accountability**: who may do what, under what conditions, within what scope, up to what maximum impact, and what evidence permits proceeding. When action cards are reviewed, exercised, and updated as systems evolve, responders can act quickly while keeping blast radius under control.

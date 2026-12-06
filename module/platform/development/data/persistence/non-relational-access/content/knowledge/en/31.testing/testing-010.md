@@ -1,115 +1,115 @@
-# Kiểm thử topology cần thiết cho giao dịch hoặc khả năng chịu lỗi
+# Testing Topologies Required for Transactions or Fault Tolerance
 
-Trong một ứng dụng Java dùng NoSQL, kiểm thử một database chạy đơn lẻ thường đủ để xác nhận thao tác CRUD, mapping dữ liệu hoặc truy vấn cơ bản. Nhưng một số cam kết của ứng dụng chỉ tồn tại khi database được triển khai dưới **topology phù hợp**: MongoDB cần replica set hoặc sharded cluster để chạy giao dịch nhiều tài liệu; Redis Sentinel/Cluster mới bộc lộ thay đổi vai trò node và chuyển hướng kết nối; Cassandra phải có nhiều replica mới kiểm tra được consistency level; Neo4j phải có cluster mới kiểm tra được routing và chuyển vai trò ghi.
+In a Java application using NoSQL, testing against a single database instance is often enough to verify basic CRUD operations, data mapping, or simple queries. However, certain application guarantees exist only when the database runs in an **appropriate topology**: MongoDB requires a replica set or sharded cluster to execute multi-document transactions; Redis Sentinel/Cluster exposes node role transitions and connection redirection; Cassandra needs multiple replicas to test consistency levels; Neo4j requires a cluster to test routing and writer role transitions.
 
-Chủ đề này hướng dẫn chọn và kiểm thử topology cho các đường đọc/ghi của Java tới MongoDB, Redis, Cassandra và Neo4j. Trọng tâm là chứng minh các bất biến dữ liệu và hành vi phục hồi khi một node hoặc đường mạng gặp sự cố. Bài viết không giả định rằng cứ khởi chạy nhiều container là đã kiểm thử được khả năng chịu lỗi.
+This topic guides selecting and testing topologies for Java read/write paths to MongoDB, Redis, Cassandra, and Neo4j. The focus is proving data invariants and recovery behavior when a node or network link fails. It does not assume that merely launching multiple containers constitutes fault-tolerance testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt topology đủ để **thực thi một tính năng** với topology đủ để **chứng minh khả năng chịu lỗi**.
-2. Chọn số node, vai trò node, replication factor, consistency level và cấu hình Java driver phù hợp với giả thuyết kiểm thử.
-3. Thiết kế kịch bản giao dịch thành công, rollback, kết quả commit không rõ ràng, failover, mất quorum, chuyển hướng truy vấn và đọc dữ liệu sau khi ghi.
-4. Dựng một bài kiểm thử tích hợp MongoDB với JUnit 5 và Testcontainers, đồng thời phác thảo các bài kiểm thử nhiều node cho Redis, Cassandra và Neo4j.
-5. Viết assertion có thời hạn, thu thập bằng chứng và tách lỗi của ứng dụng khỏi lỗi do môi trường kiểm thử.
+1. Distinguish a topology sufficient to **execute a feature** from a topology sufficient to **prove fault tolerance**.
+2. Choose node counts, node roles, replication factors, consistency levels, and Java driver configurations matching your test hypothesis.
+3. Design scenarios for transaction commit, rollback, ambiguous commit results, failover, quorum loss, query routing, and read-after-write.
+4. Build a MongoDB integration test with JUnit 5 and Testcontainers, and outline multi-node tests for Redis, Cassandra, and Neo4j.
+5. Write time-bounded assertions, gather evidence, and separate application bugs from test-environment failures.
 
-## 2. Topology là một phần của điều kiện kiểm thử
+## 2. Topology Is Part of the Test Preconditions
 
-**Topology** mô tả tập node và quan hệ giữa chúng: số node, vai trò primary/replica hoặc leader/follower, cách bầu chọn, vùng triển khai, replication factor, tuyến kết nối và khả năng nhìn thấy nhau qua mạng. Bên cạnh topology của máy chủ còn có **topology nhìn từ client**: Java driver có biết các node, có tự khám phá primary mới và có định tuyến đúng request hay không?
+**Topology** describes the set of nodes and their relationships: node count, primary/replica or leader/follower roles, election rules, deployment zones, replication factor, network routes, and mutual reachability. Alongside server topology lies **client-observed topology**: does the Java driver know the nodes, rediscover a new primary automatically, and route requests accurately?
 
-Ví dụ, một ca kiểm thử ghi đơn hàng và sự kiện outbox vào hai collection có thể chạy đúng trên MongoDB replica set một node. Kết quả ấy chứng minh đường mã giao dịch hoạt động, nhưng **không** chứng minh ứng dụng tiếp tục phục vụ khi primary ngừng hoạt động. Muốn kiểm thử failover, phải có thêm thành viên đủ điều kiện bầu chọn và một client có khả năng tái khám phá primary.
+For example, a test writing an order and an outbox event into two collections can pass on a single-node MongoDB replica set. That proves the transaction code path works, yet **does not** prove the application continues serving when a primary goes down. To test failover, you need enough voting members to hold an election and a client capable of rediscovering the new primary.
 
-Mỗi bài kiểm thử nên khai báo đủ năm thành phần:
+Every test should explicitly declare five elements:
 
-| Thành phần | Câu hỏi phải trả lời | Ví dụ |
+| Element | Question to answer | Example |
 |---|---|---|
-| Bất biến | Điều gì bắt buộc đúng đối với dữ liệu? | Đã commit đơn hàng thì sự kiện outbox tương ứng phải tồn tại |
-| Topology | Cần tối thiểu những node, vai trò, cấu hình nào? | Replica set MongoDB có ba thành viên mang dữ liệu |
-| Hành động | Ghi/đọc trong điều kiện nào? | Ghi với write concern majority, sau đó đọc lại |
-| Sự cố | Phá vỡ điều kiện nào, vào thời điểm nào? | Cho primary ngừng hoạt động sau khi nhận xác nhận commit |
-| Oracle | Dựa vào bằng chứng nào để kết luận pass/fail? | Dữ liệu duy nhất, trạng thái election, kết quả truy vấn sau khi hội tụ |
+| Invariant | What must hold true for the data? | If an order commits, its corresponding outbox event must exist |
+| Topology | What minimum nodes, roles, and settings are required? | Three-member data-bearing MongoDB replica set |
+| Action | Under what conditions are reads/writes performed? | Write with majority write concern, then read back |
+| Fault | What condition is broken, and at what exact moment? | Shut down primary right after receiving commit acknowledgement |
+| Oracle | What evidence determines pass/fail? | Unique data, election state, query results after convergence |
 
-Không được lấy một trong các dấu hiệu sau làm bằng chứng duy nhất: cổng TCP đã mở, container báo running, có log "started", driver không ném exception, hoặc request retry cuối cùng trả về thành công. Database có thể chưa đạt quorum, chưa hoàn tất bầu chọn, đang phục hồi dữ liệu hoặc client vẫn giữ địa chỉ node cũ.
+Never treat any of the following as standalone proof: an open TCP port, container reporting running, a `"started"` log line, no driver exception thrown, or an eventual retry returning success. The database may lack quorum, still be electing, still be recovering data, or the client may still hold stale node addresses.
 
-## 3. Chọn topology theo điều muốn chứng minh
+## 3. Selecting Topology by What You Want to Prove
 
-| Hệ lưu trữ | Topology tối thiểu cho tính năng | Topology để kiểm thử chịu lỗi | Điều dễ kết luận sai |
+| Storage system | Minimum topology for the feature | Topology for fault-tolerance testing | Common false conclusions |
 |---|---|---|---|
-| **MongoDB** | Replica set **một node** đủ thực thi giao dịch nhiều tài liệu; standalone không đủ | Thường dùng **ba thành viên có dữ liệu và có quyền bầu chọn** để thử mất primary, bầu chọn và majority write | Giao dịch pass trên một node không chứng minh failover |
-| **Redis** | Một node đủ kiểm tra MULTI/EXEC hoặc WATCH trong phạm vi một node | Sentinel: primary, replica và các Sentinel có quorum; Cluster: nhiều primary, thêm replica nếu cần thử promotion | Redis Cluster không tự biến thao tác trên nhiều hash slot thành một giao dịch |
-| **Apache Cassandra** | Một node đủ kiểm tra driver/CQL và mô hình dữ liệu đơn giản | Ít nhất ba node, keyspace có replication factor phù hợp, ví dụ RF=3 để thử QUORUM khi mất một replica; nhiều datacenter nếu kiểm tra LOCAL_QUORUM theo DC | Một node không chứng minh được hành vi quorum; batch không tương đương transaction ACID tổng quát |
-| **Neo4j** | Một server đủ kiểm tra ACID transaction và Cypher | Cluster có nhiều primary (thực hành thường dùng ba primary) để thử writer switch, routing và bookmark | Giao dịch trên một server không chứng minh Java driver theo kịp leader mới |
+| **MongoDB** | **Single-node** replica set suffices for multi-document transactions; standalone does not | Typically **three data-bearing voting members** to test primary loss, elections, and majority writes | Transactions passing on one node do not prove failover |
+| **Redis** | Single instance suffices for `MULTI/EXEC` or `WATCH` on one node | Sentinel: primary, replica, and quorum of Sentinels; Cluster: multiple primaries plus replicas for promotion tests | Redis Cluster does not make cross-slot operations into one transaction |
+| **Apache Cassandra** | Single node suffices for driver/CQL and basic data model checks | At least three nodes with suitable replication factor (e.g., `RF=3`) to test `QUORUM` with one replica down; multiple DCs for per-DC `LOCAL_QUORUM` | One node cannot prove quorum behavior; batches are not general ACID transactions |
+| **Neo4j** | Single server suffices for ACID transactions and Cypher | Cluster with multiple primaries (commonly three) to test writer switch, routing, and bookmarks | Single-server transactions do not prove the Java driver follows leader changes |
 
-Các con số là **topology ví dụ cho mục tiêu kiểm thử**, không phải quy tắc triển khai duy nhất cho mọi phiên bản, tải và yêu cầu vận hành. Với kiểm thử failover thật, phải bảo đảm các node có vai trò và quyền bầu chọn thực sự; chỉ nhân bản container không bảo đảm điều đó.
+These numbers are **illustrative topologies for test goals**, not universal deployment prescriptions across every version, workload, and operational requirement. For real failover tests, ensure nodes have genuine roles and voting rights; merely duplicating containers does not guarantee that.
 
-### 3.1. MongoDB: replica set, transaction và primary election
+### 3.1. MongoDB: Replica Sets, Transactions, and Primary Elections
 
-MongoDB bảo đảm tính nguyên tử cho từng tài liệu. Nếu một nghiệp vụ cần cập nhật nhiều tài liệu/collection cùng giao dịch, hãy chạy trên **replica set hoặc sharded cluster** và dùng **ClientSession**. Trên một MongoDB standalone, ca kiểm thử CRUD có thể pass dù mã giao dịch nhiều tài liệu chưa được xác nhận.
+MongoDB guarantees atomicity at the single-document level. When business logic must update multiple documents or collections transactionally, run on a **replica set or sharded cluster** using **`ClientSession`**. On standalone MongoDB, CRUD tests can pass while multi-document transaction code remains unverified.
 
-Chia hai mức kiểm thử:
+Split testing into two levels:
 
-- **Transaction path**: replica set một node; chèn hai bản ghi cùng transaction, xác nhận commit tạo cả hai và abort không để lại bản ghi nào.
-- **Failover path**: replica set nhiều node, thực hành ba thành viên có dữ liệu; xác nhận primary hiện tại, ghi với mức xác nhận phù hợp, gây step-down hoặc ngắt primary, đợi bầu chọn có giới hạn rồi xác minh dữ liệu sau kết nối lại.
+- **Transaction path:** single-node replica set; insert two records in one transaction, verify commit persists both and abort leaves neither.
+- **Failover path:** multi-node replica set, practically three data-bearing members; identify current primary, write with appropriate acknowledgement, trigger step-down or stop primary, wait boundedly for election, and verify data after reconnection.
 
-Ở mức giao dịch, nên thử cả hai nhóm lỗi: **TransientTransactionError** có thể yêu cầu chạy lại toàn bộ transaction, còn **UnknownTransactionCommitResult** có thể cần thử lại commit hoặc tra cứu trạng thái bằng khóa nghiệp vụ. Không tự chạy lại toàn bộ nghiệp vụ nếu chưa xử lý nguy cơ tạo tác dụng phụ hai lần. Phương thức transaction callback của MongoDB Java driver hỗ trợ retry cho một số lỗi thích hợp, nhưng ứng dụng vẫn phải thiết kế các tác dụng phụ ngoài database sao cho an toàn.
+At the transaction layer, test both error families: **`TransientTransactionError`** may require retrying the entire transaction, whereas **`UnknownTransactionCommitResult`** may require retrying commit or reconciling state via business keys. Never rerun the whole business workflow blindly unless external side effects are protected against duplication. The MongoDB Java driver's transaction callback API handles retries for eligible errors, yet the application must still keep non-database side effects safe.
 
-Chú ý: write concern **majority** trên replica set một node không mô phỏng được durability khi mất primary. Kiểm thử nhiều node phải kiểm tra write concern thực tế, trạng thái replication và điều kiện election.
+Note: **`majority` write concern** on a single-node replica set does not simulate durability across primary loss. Multi-node tests must verify real write concern, replication state, and election conditions.
 
-### 3.2. Redis: không đồng nhất transaction, replication và cluster
+### 3.2. Redis: Do Not Conflate Transactions, Replication, and Clustering
 
-Redis **MULTI/EXEC** nhóm các lệnh để thực thi tuần tự mà không xen lệnh từ client khác trong lúc EXEC. Nó **không** cung cấp rollback tổng quát nếu một lệnh khi thực thi phát sinh lỗi; WATCH giúp kiểm tra điều kiện cập nhật lạc quan. Đây là các tính chất có thể thử trên một instance đơn lẻ.
+Redis **`MULTI/EXEC`** groups commands for sequential execution without interleaving from other clients during `EXEC`. It **does not** provide general rollback if a command raises a runtime error during execution; `WATCH` provides optimistic conditional checks. These properties can be tested on a single instance.
 
-Khả năng chịu lỗi là câu chuyện khác:
+Fault tolerance is a different story:
 
-- **Redis Sentinel** theo dõi một primary và các replica, phát hiện lỗi và thúc đẩy chuyển vai trò. Kiểm thử cần nhiều Sentinel đủ quorum, replica có thể được promotion, và Java client cấu hình chế độ Sentinel (chẳng hạn Lettuce hoặc Jedis) để cập nhật địa chỉ primary.
-- **Redis Cluster** chia key theo hash slot. Thử thao tác nhiều key ở các slot khác nhau phải dự kiến lỗi **CROSSSLOT** đối với các lệnh yêu cầu cùng slot; nếu nghiệp vụ cần nhiều key trong một thao tác, sử dụng hash tag phù hợp, ví dụ **order:{42}:state** và **order:{42}:lock**. Test client phải xử lý chuyển hướng MOVED/ASK.
-- Khi thử **failover của Redis Cluster**, chỉ có nhiều primary là chưa đủ: shard được thử phải có replica có thể tiếp quản và cluster còn điều kiện đạt được trạng thái phục vụ.
+- **Redis Sentinel** monitors a primary and replicas, detects failures, and drives promotion. Tests need enough Sentinels for quorum, promotable replicas, and a Sentinel-aware Java client (such as Lettuce or Jedis) to update primary addresses.
+- **Redis Cluster** partitions keys across hash slots. Multi-key operations across different slots must expect **`CROSSSLOT`** errors on single-slot commands; if business logic requires multiple keys in one operation, use matching hash tags such as **`order:{42}:state`** and **`order:{42}:lock`**. Client tests must verify `MOVED`/`ASK` redirections.
+- When testing **Redis Cluster failover**, multiple primaries alone are insufficient: the tested shard must have a promotable replica and the cluster must remain able to serve.
 
-Replication Redis mặc định là bất đồng bộ. Một write được primary xác nhận có thể chưa đến replica trước khi primary gặp sự cố. Lệnh WAIT xác nhận một số replica đã nhận write ở thời điểm chờ, nhưng **không biến Redis thành hệ thống giao dịch đồng thuận mạnh hoặc bảo đảm durability tuyệt đối**. Vì vậy, acceptance criteria phải nêu rõ mức mất dữ liệu cho phép theo thiết kế.
+Redis replication is asynchronous by default. A write acknowledged by the primary may not reach replicas before the primary fails. `WAIT` confirms that a count of replicas received the write at wait time, yet **does not turn Redis into a consensus-backed transactional store or provide absolute zero-loss durability**. Acceptance criteria must state the allowed data loss per design.
 
-### 3.3. Cassandra: replica và consistency level quyết định kết quả
+### 3.3. Cassandra: Replicas and Consistency Levels Determine Outcomes
 
-Giả sử một datacenter có ba Cassandra node và keyspace đặt **RF=3** theo chiến lược replication phù hợp. Với **QUORUM**, phép đọc/ghi cần phản hồi từ hai trên ba replica. Khi một replica ngừng hoạt động và hai replica còn lại khỏe mạnh, các phép đọc/ghi yêu cầu QUORUM có thể vẫn thành công; mất thêm replica thì không còn đủ quorum. Nếu hệ thống có nhiều datacenter, **LOCAL_QUORUM** tính trên replica của datacenter cục bộ, nên kiểm thử phải tạo đúng topology nhiều DC và cấu hình local DC trong Java driver.
+Suppose one datacenter has three Cassandra nodes and a keyspace with **`RF=3`** under an appropriate replication strategy. With **`QUORUM`**, reads/writes require responses from two of three replicas. When one replica stops and two remain healthy, `QUORUM` requests can still succeed; losing a second replica breaks quorum. With multiple datacenters, **`LOCAL_QUORUM`** counts replicas in the local DC, so tests must build an actual multi-DC topology and configure local DC in the Java driver.
 
-Những kiểm thử nên có:
+Tests to include:
 
-1. Ghi với consistency level yêu cầu, xác nhận đọc lại sau ghi ở consistency level tương ứng.
-2. Dừng một replica và đo tính sẵn sàng của request QUORUM; phục hồi node và theo dõi trạng thái replica.
-3. Dừng đủ số replica để mất quorum; xác nhận driver trả lỗi có thể phân loại, request dừng theo timeout và ứng dụng không ghi nhận kết quả thành công giả.
-4. Nếu dùng **lightweight transaction (LWT)** với điều kiện IF, cho hai writer cạnh tranh cùng partition và xác nhận chỉ một điều kiện thắng. LWT dùng cơ chế đồng thuận theo phạm vi hỗ trợ, khác với batch nhiều partition.
+1. Write at the required consistency level and verify read-back at the corresponding consistency level.
+2. Stop one replica and measure availability of `QUORUM` requests; restore the node and track replica state.
+3. Stop enough replicas to lose quorum; verify the driver throws a classifiable error, requests time out cleanly, and the application never reports false success.
+4. When using **lightweight transactions (LWT)** with `IF` conditions, pit two writers against the same partition and verify only one wins. LWT uses consensus within its supported scope, distinct from multi-partition batches.
 
-**LOGGED BATCH không tạo ra transaction ACID nhiều partition theo nghĩa thông thường**: batch hỗ trợ thực thi và khôi phục các mutation liên quan, nhưng không cung cấp isolation tổng quát như một giao dịch trên MongoDB hoặc Neo4j. Không lấy việc batch trả thành công làm bằng chứng rằng mọi reader sẽ thấy tất cả thay đổi cùng một thời điểm.
+**`LOGGED BATCH` does not create a conventional multi-partition ACID transaction:** batches ensure atomic application/recovery of related mutations, not general isolation like MongoDB or Neo4j transactions. Never treat batch success as proof that all readers see all changes simultaneously.
 
-### 3.4. Neo4j: giao dịch ACID, routing và causal consistency
+### 3.4. Neo4j: ACID Transactions, Routing, and Causal Consistency
 
-Neo4j một server đủ để kiểm thử commit, rollback, ràng buộc và Cypher. Khi ứng dụng phụ thuộc khả năng chuyển primary, cần một **cluster** thực sự để kiểm tra bầu chọn writer, định tuyến đọc/ghi và việc đọc theo sau một lần ghi.
+A single Neo4j server suffices to test commits, rollbacks, constraints, and Cypher. When the application relies on primary failover, a real **cluster** is needed to verify writer election, read/write routing, and reading your own writes afterward.
 
-Với Neo4j Java Driver, URI dạng **neo4j://** cho phép driver sử dụng routing khi được cấu hình và server hỗ trợ; URI **bolt://** thường chỉ định kết nối trực tiếp tới endpoint. Các session và transaction function như **executeWrite**/**executeRead** hỗ trợ mô hình retry do driver quản lý. Ứng dụng phải tránh đặt tác dụng phụ không idempotent bên trong callback có thể chạy lại.
+With the Neo4j Java Driver, **`neo4j://`** URIs enable routing when configured and supported by the server; **`bolt://`** URIs typically target a single endpoint directly. Sessions and transaction functions such as **`executeWrite`**/**`executeRead`** support driver-managed retries. Applications must avoid placing non-idempotent external side effects inside callbacks that may rerun.
 
-Trong kịch bản ghi trên writer cũ rồi chuyển vai trò, phải kiểm tra **bookmark/causal chain** khi kỳ vọng đọc được bản ghi vừa commit ở một session hoặc thành viên khác. Nếu không chuyển bookmark đúng cách, việc đọc từ một bản sao chậm có thể thấy dữ liệu cũ dù transaction ghi đã hoàn tất.
+When writing on an old writer and then switching roles, verify **bookmarks/causal chaining** whenever a subsequent session or member is expected to read the committed record. Without passing bookmarks properly, reads hitting a lagging member can see stale data even after the write transaction finished.
 
-## 4. Thiết kế bài kiểm thử trước khi dựng cluster
+## 4. Designing the Test Before Building the Cluster
 
-Hãy bắt đầu từ **hành vi người dùng**. Ví dụ một dịch vụ Java tiếp nhận đơn hàng: MongoDB lưu đơn hàng và outbox, Redis lưu trạng thái tạm thời, Cassandra lưu chuỗi sự kiện truy vấn, Neo4j lưu quan hệ giữa khách hàng và sản phẩm. Không có giao dịch nguyên tử xuyên cả bốn hệ lưu trữ; mỗi bài kiểm thử cần xác định ranh giới transaction thực tế.
+Start from **user behavior**. For example, a Java service receives orders: MongoDB stores orders and outbox, Redis caches transient state, Cassandra stores queryable event logs, and Neo4j stores customer–product relationships. There is no atomic transaction spanning all four stores; each test must define concrete transaction boundaries.
 
-Một đặc tả kiểm thử có thể viết theo dạng:
+A test specification can be written as:
 
-> **Given** MongoDB replica set có primary và hai secondary, Java driver đã khám phá topology, một orderId chưa tồn tại. **When** ứng dụng ghi đơn hàng cùng outbox với transaction và primary cũ mất kết nối ngay sau lúc commit được gửi đi. **Then** sau khi topology có primary mới, ứng dụng kiểm tra theo orderId và không tạo bản ghi trùng; kết quả giao dịch được phân loại là đã commit, chưa commit hoặc chưa rõ cần đối soát. Mọi lần đợi đều có giới hạn.
+> **Given** a MongoDB replica set with one primary and two secondaries, the Java driver has discovered the topology, and an `orderId` does not yet exist. **When** the application writes the order and outbox inside a transaction and the old primary disconnects right as commit is sent. **Then** once a new primary is elected, the application queries by `orderId` without creating duplicates; the transaction outcome is classified as committed, uncommitted, or unknown requiring reconciliation. Every wait is bounded.
 
-Phân biệt ba lớp assertion:
+Distinguish three assertion layers:
 
-| Lớp | Cần xác minh | Không nên lấy làm bằng chứng thay thế |
+| Layer | What to verify | What must not substitute as proof |
 |---|---|---|
-| **Dữ liệu** | Số bản ghi, khóa duy nhất, phiên bản, giá trị cuối cùng, có/không có partial write | Chỉ thấy response HTTP 200 |
-| **Topology** | Node nào là writer/primary, replica đã đồng bộ, quorum đủ hay thiếu, cluster sẵn sàng | Chỉ thấy container đang chạy |
-| **Ứng dụng** | Driver tự định tuyến lại, timeout có giới hạn, retry đúng loại lỗi, idempotency được giữ | Chỉ thấy thư viện tự retry trong log |
+| **Data** | Record count, unique keys, versions, final values, presence/absence of partial writes | Seeing HTTP 200 alone |
+| **Topology** | Which node is writer/primary, replicas synced, quorum met or lost, cluster ready | Seeing container running alone |
+| **Application** | Driver reroutes automatically, bounded timeouts, retries only eligible errors, idempotency preserved | Seeing library retry logs alone |
 
-Phải chọn **thời điểm gây lỗi**. Dừng primary **trước khi** gửi transaction chủ yếu kiểm tra fail-fast/retry trước commit; dừng **khi commit đang truyền** kiểm tra trạng thái commit không xác định; dừng **sau xác nhận commit** kiểm tra việc giữ dữ liệu đã được xác nhận. Ba trường hợp có ý nghĩa khác nhau và không nên gộp thành một assertion.
+Choose **when the fault is injected**. Stopping the primary **before** sending the transaction mainly tests fail-fast/pre-commit retries; stopping **while commit is in flight** tests unknown commit outcome; stopping **after commit acknowledgement** tests durability of acknowledged data. These three cases mean different things and should not be collapsed into one assertion.
 
-## 5. Thực hành Java: transaction cần replica set ngay cả khi chỉ có một node
+## 5. Java Practice: Transactions Need a Replica Set Even with One Node
 
-Ví dụ sau dùng **JUnit 5**, **Testcontainers MongoDB module** và **MongoDB Java Sync Driver**. Với Testcontainers phiên bản **1.20.x**, lớp MongoDBContainer tạo một MongoDB replica set một node và cung cấp connection string qua getReplicaSetUrl(). Nếu dự án dùng Testcontainers 2.x, cần dùng đúng package/module của phiên bản đó.
+The following example uses **JUnit 5**, the **Testcontainers MongoDB module**, and the **MongoDB Java Sync Driver**. In Testcontainers **1.20.x**, `MongoDBContainer` starts a single-node MongoDB replica set and exposes the connection string via `getReplicaSetUrl()`. If your project uses Testcontainers 2.x, use that version's exact package/module names.
 
 ~~~java
 import static com.mongodb.client.model.Filters.eq;
@@ -179,97 +179,97 @@ class MongoTransactionTopologyIT {
 }
 ~~~
 
-**Kết quả kỳ vọng:** nhánh abort không để lại bản ghi nào; nhánh commit xuất hiện đủ hai bản ghi. ID ngẫu nhiên tách dữ liệu kiểm thử. Bài này có thể chạy trên máy hoặc CI có Docker, và chỉ chứng minh **đường mã transaction và tính nguyên tử trong topology một node**.
+**Expected outcome:** the aborted branch leaves zero records; the committed branch persists both records. Random IDs isolate test data. This test runs locally or in CI with Docker, proving **only the transaction code path and atomicity in a single-node topology**.
 
-Để chuyển sang kiểm thử khả năng chịu lỗi, cần thêm fixture replica set nhiều node, node có tên mạng mà MongoDB driver truy cập được, thao tác gây step-down/kill node có kiểm soát và assertion sau bầu chọn. Không biến bài kiểm thử đơn node ở trên thành "failover test" chỉ bằng cách gọi docker stop: một-node replica set không có thành viên khác để lên primary.
+To advance to fault-tolerance testing, add a multi-node replica set fixture with hostnames reachable by the MongoDB driver, controlled node step-down/kill operations, and post-election assertions. Do not relabel the single-node test above as a "failover test" merely by calling `docker stop`: a single-node replica set has no other member to promote to primary.
 
-### 5.1. Tránh kiểm thử commit không rõ kết quả bằng cách retry mù
+### 5.1. Avoid Testing Ambiguous Commit Results with Blind Retries
 
-Giả sử Java gửi lệnh commit, nhưng kết nối mất trước khi client nhận phản hồi. Có thể transaction đã commit hoặc chưa. Một thiết kế an toàn gồm:
+Suppose Java sends a commit command, but the connection drops before the client receives a reply. The transaction may or may not have committed. A safe design includes:
 
-1. Đặt **orderId hoặc idempotency key** ổn định cho toàn bộ lần thực hiện nghiệp vụ, có unique constraint/index thích hợp.
-2. Phân loại lỗi từ driver: lỗi trước commit khác với kết quả commit không xác định.
-3. Khi retry không chắc chắn, truy vấn dữ liệu theo khóa ổn định và áp dụng quy tắc đối soát; thử lại commit theo hướng dẫn driver khi session còn hợp lệ.
-4. Kiểm tra sau hội tụ rằng **không có hai đơn hàng hoặc hai outbox event cùng khóa nghiệp vụ**. Nếu có hệ thống tiêu thụ sự kiện, consumer cũng phải xử lý trùng lặp theo thiết kế.
+1. Assign a stable **`orderId` or idempotency key** for the entire business execution, backed by an appropriate unique constraint/index.
+2. Classify driver errors: pre-commit errors differ from unknown commit results.
+3. When uncertain on retry, query by the stable key and apply reconciliation rules; retry commit per driver guidance while the session remains valid.
+4. Verify after convergence that **no duplicate orders or duplicate outbox events exist for the same business key**. Downstream event consumers must also handle duplicates per design.
 
-Một transaction database không tự bảo vệ email, HTTP call, message publish hoặc thao tác ngoài database được thực hiện trong callback có thể retry. Những tác dụng phụ đó nên đi qua ranh giới rõ ràng như transactional outbox và consumer idempotent.
+A database transaction does not protect emails, HTTP calls, message publishes, or external actions executed inside a retried callback. Route those side effects through clear boundaries such as transactional outbox and idempotent consumers.
 
-## 6. Bài kiểm thử nhiều node: kịch bản và oracle
+## 6. Multi-Node Tests: Scenarios and Oracles
 
-Không nên đưa tất cả kịch bản vào một bài kiểm thử dài. Mỗi hàng dưới đây là một trường hợp có fixture, hành động và oracle riêng.
+Avoid cramming every scenario into one giant test. Each row below represents a distinct test case with its own fixture, action, and oracle.
 
-| Mã | Fixture | Hành động | Điều kiện pass |
+| Code | Fixture | Action | Pass criteria |
 |---|---|---|---|
-| M1 | MongoDB replica set ba thành viên; Java driver biết các host; write concern majority | Commit bản ghi, dừng primary, đợi bầu chọn, đọc lại qua replica set URI | Dữ liệu đã nhận xác nhận majority vẫn tìm thấy; driver định tuyến được tới primary mới trong thời hạn quy định |
-| M2 | MongoDB replica set nhiều node | Cắt kết nối đúng lúc commit và thử lại theo chính sách ứng dụng | Mỗi business key xuất hiện tối đa một lần; không suy diễn thất bại chỉ từ timeout |
-| R1 | Redis Sentinel có primary, replica và đủ Sentinel cho quorum; Java client Sentinel-aware | Dừng primary rồi tiếp tục thao tác key | Có primary mới; client tự khám phá; thao tác hoàn thành trong thời hạn; dữ liệu mất/giữ đúng chính sách đã công bố |
-| R2 | Redis Cluster có các hash slot phân bố lên nhiều primary | Truy cập key nằm ở slot khác nhau, sau đó thay đổi chủ sở hữu slot hoặc failover | Client xử lý MOVED/ASK; kiểm thử nhiều key cùng slot thành công; lệnh yêu cầu một slot với key khác slot bị từ chối đúng |
-| C1 | Cassandra RF=3 trên ba node trong một DC; local DC cấu hình đúng | Ghi/đọc QUORUM khi một node dừng | Vẫn có đủ hai replica để phục vụ yêu cầu; dữ liệu đọc đúng |
-| C2 | Cùng Cassandra topology, hai replica dừng | Gửi yêu cầu QUORUM với timeout xác định | Request báo thiếu khả dụng/quorum hoặc timeout hợp lệ, không trả thành công giả, không treo vô hạn |
-| N1 | Neo4j cluster có nhiều primary; dùng neo4j:// | Ghi transaction, chuyển writer, tiếp tục ghi/đọc | Java driver định tuyến lại; transaction retry an toàn; dữ liệu nhất quán theo bookmark/causal chain |
+| M1 | Three-member MongoDB replica set; driver reaches all hosts; `majority` write concern | Commit record, stop primary, wait for election, read via replica set URI | Majority-acknowledged data remains present; driver routes to new primary within deadline |
+| M2 | Multi-node MongoDB replica set | Sever connection right at commit and retry per application policy | Each business key appears at most once; never infer failure from timeout alone |
+| R1 | Redis Sentinel with primary, replica, and quorum Sentinels; Sentinel-aware Java client | Stop primary then continue key operations | New primary elected; client rediscovers; ops complete within deadline; data retention/loss matches declared policy |
+| R2 | Redis Cluster with hash slots distributed across multiple primaries | Access keys in different slots, then move slot ownership or fail over | Client handles `MOVED`/`ASK`; same-slot multi-key succeeds; cross-slot single-slot command rejected properly |
+| C1 | Cassandra `RF=3` on three nodes in one DC; local DC configured properly | Read/write `QUORUM` while one node stops | Remaining two replicas suffice; data read back accurately |
+| C2 | Same Cassandra topology, two replicas stopped | Issue `QUORUM` request with explicit timeout | Request reports unavailable/quorum loss or times out cleanly; never reports false success or hangs indefinitely |
+| N1 | Neo4j cluster with multiple primaries; `neo4j://` URI | Write transaction, switch writer, continue reads/writes | Java driver reroutes; transaction retries safely; data consistent via bookmarks/causal chain |
 
-Ở M1, mệnh đề "dữ liệu đã nhận majority write vẫn tồn tại" cần được đánh giá trong điều kiện mạng và cấu hình đúng, với một primary mới được bầu bởi quorum. Ở R1, không thể mặc nhiên đòi hỏi mọi write đã ACK vẫn tồn tại sau failover bất đồng bộ. Ở C2, hệ thống phải **phản hồi lỗi rõ ràng** khi điều kiện không đủ; lỗi có kiểm soát cũng là một kết quả kiểm thử đúng.
+In M1, "majority-acknowledged data survives" must be evaluated under valid network/config conditions with a quorum-elected new primary. In R1, you cannot automatically expect every acknowledged write to survive asynchronous failover. In C2, the system must **return a clear error** when conditions fail; controlled failure is a valid test outcome.
 
-### 6.1. Ví dụ thiết kế failover MongoDB
+### 6.1. MongoDB Failover Test Design Example
 
-Một bài kiểm thử có thể thực hiện theo chuỗi:
+A test can follow this sequence:
 
 ~~~text
-Khởi tạo replica set 3 node
-  -> chờ 1 PRIMARY và 2 SECONDARY khỏe mạnh
-  -> tạo dữ liệu theo orderId với majority write
-  -> ghi nhận tên node PRIMARY hiện tại
-  -> stop/step-down PRIMARY cũ
-  -> thăm dò cho đến khi PRIMARY mới được bầu (có deadline)
-  -> truy vấn bằng replica set connection string
-  -> assert orderId tồn tại đúng một lần
-  -> khôi phục node và xác nhận topology hồi phục
+Initialize 3-node replica set
+  -> wait for 1 healthy PRIMARY and 2 SECONDARIES
+  -> create record by orderId with majority write
+  -> record current PRIMARY node name
+  -> stop/step-down old PRIMARY
+  -> poll until new PRIMARY is elected (with deadline)
+  -> query via replica set connection string
+  -> assert orderId exists exactly once
+  -> restore node and confirm topology heals
 ~~~
 
-Điểm quan trọng là **driver phải dùng replica set connection string có khả năng khám phá thành viên**. Đối với môi trường container, hostname do server quảng bá phải phân giải và truy cập được từ JVM chạy test. Nếu test chạy trên host nhưng replica set chỉ công bố hostname nội bộ Docker, lỗi kết nối sẽ phản ánh fixture sai hơn là lỗi transaction của ứng dụng.
+Crucially, **the driver must use a replica set connection string capable of member discovery**. In container setups, hostnames advertised by servers must resolve and be reachable from the test JVM. If the test runs on the host while the replica set advertises internal Docker hostnames, connection failures reflect a broken fixture rather than an application transaction bug.
 
-### 6.2. Ví dụ thiết kế Cassandra quorum
+### 6.2. Cassandra Quorum Test Design Example
 
-Với RF=3 trong một DC, QUORUM cần hai replica. Nên có ba pha độc lập:
+With `RF=3` in one DC, `QUORUM` needs two replicas. Structure three distinct phases:
 
-| Pha | Replica khỏe | Request CL=QUORUM | Assertion |
+| Phase | Healthy replicas | Request `CL=QUORUM` | Assertion |
 |---|---:|---|---|
-| Bình thường | 3/3 | Ghi rồi đọc | Thành công, giá trị đúng |
-| Mất một node | 2/3 | Ghi rồi đọc | Có thể thành công khi hai replica còn lại sẵn sàng |
-| Mất hai node | 1/3 | Ghi hoặc đọc | Không đủ replica, trả lỗi có giới hạn |
+| Normal | 3/3 | Write then read | Succeeds with exact value |
+| One node lost | 2/3 | Write then read | Succeeds while two remaining replicas are available |
+| Two nodes lost | 1/3 | Write or read | Insufficient replicas; bounded error returned |
 
-Fixture phải xác nhận đúng **replica thực sự phụ trách partition được truy vấn**, chứ không chỉ đếm tổng node của cluster. Với token placement và multi-DC, số node đang chạy trong toàn cluster không phải là số replica đủ điều kiện cho mọi key. Trước khi đọc để đánh giá consistency, kiểm tra schema agreement và trạng thái node ổn định.
+The fixture must verify the **exact replicas responsible for the queried partition**, not merely total cluster node count. With token placement and multi-DC layouts, running node count across the cluster does not equal eligible replicas for every key. Before reading to evaluate consistency, verify schema agreement and stable node states.
 
-### 6.3. Ví dụ thiết kế Redis Cluster và Neo4j routing
+### 6.3. Redis Cluster and Neo4j Routing Test Design Examples
 
-**Redis Cluster:** tạo hai key không có chung hash tag để kiểm chứng lệnh nhiều key có ràng buộc cùng slot bị từ chối; tạo hai key có chung hash tag để kiểm chứng đường mã hợp lệ. Sau đó chuyển quyền sở hữu slot hoặc gây failover của shard có replica, quan sát Java client cập nhật bản đồ slot và xử lý chuyển hướng. Không khẳng định mọi thao tác có thể retry an toàn: các lệnh không idempotent cần được xem xét riêng.
+**Redis Cluster:** create two keys without a shared hash tag to verify same-slot multi-key commands are rejected; create two keys sharing a hash tag to verify the valid path. Then migrate slot ownership or fail over a shard with a replica, observing the Java client refresh its slot map and handle redirections. Do not claim every operation retries safely: non-idempotent commands need separate handling.
 
-**Neo4j:** khởi tạo cluster, dùng URI routing, thực hiện executeWrite và ghi lại bookmark sau commit. Khi writer đổi, khởi tạo session đọc có bookmark phù hợp và kiểm chứng node đọc thấy dữ liệu đã commit. Phải xác nhận giao dịch chỉ tạo một quan hệ/đối tượng theo khóa nghiệp vụ nếu callback có thể chạy lại.
+**Neo4j:** initialize the cluster, connect via routing URI, run `executeWrite`, and capture the post-commit bookmark. When the writer switches, open a read session passing that bookmark and verify the reader observes the committed data. Confirm transactions create only one relationship/entity per business key if callbacks can rerun.
 
-## 7. Tổ chức fixture và failure injection cho CI
+## 7. Organizing Fixtures and Failure Injection for CI
 
-### 7.1. Chuẩn bị và xác nhận trạng thái sẵn sàng
+### 7.1. Provisioning and Readiness Verification
 
-Có thể dùng Testcontainers cho bài kiểm thử đơn node và các container có thể ghép mạng; với topology nhiều node, Docker Compose/Testcontainers Compose hoặc một môi trường CI chuyên dụng thường giúp quản lý địa chỉ node, cấu hình cluster và vòng đời dễ hơn. **Pin phiên bản image** và driver trong CI để giảm biến động; bảo đảm tài nguyên máy đủ cho số node.
+Testcontainers works well for single-node tests and simple networked containers; for multi-node topologies, Docker Compose/Testcontainers Compose or a dedicated CI environment often simplifies node addressing, cluster config, and lifecycle management. **Pin image and driver versions** in CI to reduce variance; ensure host resources match node counts.
 
-| Công nghệ | Tín hiệu readiness cần kiểm tra | Cấu hình Java client cần khớp |
+| Technology | Readiness signals to check | Java client settings to align |
 |---|---|---|
-| MongoDB | rs.status/hello cho biết primary và secondary theo dự kiến; đủ voting majority | Connection string replica set, server selection timeout, read/write concern |
-| Redis Sentinel/Cluster | Sentinel biết primary hoặc cluster_state:ok; các slot/node theo kỳ vọng | Chế độ Sentinel/Cluster, discovery, command timeout, retry policy |
-| Cassandra | Node trạng thái UN, keyspace RF đã tạo, schema agreement | Contact points, local datacenter, consistency level, request timeout |
-| Neo4j | Cluster có writer và các server được phân vai, routing hoạt động | URI neo4j://, authentication, session bookmark, transaction timeout |
+| MongoDB | `rs.status`/`hello` shows expected primary and secondaries; voting majority met | Replica set URI, server selection timeout, read/write concern |
+| Redis Sentinel/Cluster | Sentinels agree on primary or `cluster_state:ok`; expected slots/nodes | Sentinel/Cluster mode, discovery, command timeout, retry policy |
+| Cassandra | Nodes in `UN` state, keyspace RF created, schema agreement | Contact points, local datacenter, consistency level, request timeout |
+| Neo4j | Cluster has writer and assigned server roles, routing active | `neo4j://` URI, authentication, session bookmarks, transaction timeout |
 
-Các lệnh quản trị nên chạy **trong phạm vi fixture** với quyền hạn riêng cho test. Không tùy tiện gây lỗi lên database dùng chung cho người khác. Mỗi ca kiểm thử phải có namespace hoặc khóa dữ liệu riêng, đồng thời biết chính xác container/node nào đang bị tác động.
+Administrative commands should run **within the fixture scope** using test-dedicated credentials. Never inject faults into databases shared with others. Every test case must own an isolated namespace or key range while knowing precisely which container/node is being disrupted.
 
-### 7.2. Failure injection phải đúng với giả thuyết
+### 7.2. Failure Injection Must Match the Hypothesis
 
-Sử dụng sự cố được kiểm soát: dừng tiến trình database, step-down writer, ngắt một liên kết mạng, tăng latency hoặc làm rớt gói tin. **Kill node**, **partition mạng** và **làm chậm request** không tương đương: một node vẫn chạy có thể tiếp tục phục vụ nội bộ khi bị cô lập, trong khi network timeout khiến client không biết commit đã hoàn tất hay chưa.
+Use controlled faults: stop a database process, step down a writer, sever a network link, inject latency, or drop packets. **Killing a node**, **network partitioning**, and **slowing requests** are not equivalent: a running partitioned node may keep serving locally while isolated, whereas a network timeout leaves the client unsure whether a commit finished.
 
-Ghi nhận thời điểm bắt đầu và kết thúc fault, node bị tác động, thời gian bầu chọn, thời gian client phục hồi và mọi exception quan trọng. Đừng chạy các kịch bản phá mạng song song trên cùng cluster vì chúng có thể làm thay đổi tiền điều kiện của nhau.
+Record fault start/end timestamps, affected node, election duration, client recovery time, and key exceptions. Never run concurrent network-breaking scenarios against the same cluster, as they corrupt each other's preconditions.
 
-### 7.3. Đợi trạng thái bằng deadline, không ngủ cố định
+### 7.3. Waiting on States with Deadlines Instead of Fixed Sleeps
 
-Election, replication, schema agreement và client topology refresh là bất đồng bộ. Cách đợi tốt là **poll một điều kiện quan sát được** cho đến deadline rồi thất bại với thông báo chứa trạng thái cuối cùng. Ví dụ dùng Awaitility trong JUnit:
+Elections, replication, schema agreement, and client topology refresh are asynchronous. The right way to wait is to **poll an observable condition** until a deadline and fail reporting the final observed state. Example using Awaitility in JUnit:
 
 ~~~java
 await()
@@ -281,49 +281,49 @@ await()
     });
 ~~~
 
-Đoạn mã minh họa cách viết oracle; topologyProbe và orderRepository là adapter của **fixture kiểm thử**, không phải API sẵn có trong các driver. Giới hạn 45 giây chỉ là ví dụ: chọn deadline theo yêu cầu khả dụng và đặc tính CI, ghi rõ lý do nếu nâng giới hạn.
+This snippet illustrates how to structure the oracle; `topologyProbe` and `orderRepository` are **test fixture** adapters, not built-in driver APIs. The 45-second cap is merely an example: pick deadlines matching availability requirements and CI characteristics, and document reasons if raised.
 
-Nên phân biệt hai thời gian:
+Distinguish two time windows:
 
-- **Thời gian ứng dụng được phép trả lời request**: theo timeout/SLO sản phẩm, thường ngắn hơn thời gian cluster hồi phục.
-- **Thời gian cho fixture hồi phục và hội tụ**: để test quan sát bầu chọn, replication hoặc routing mà không tạo false negative.
+- **Time the application is allowed to take answering a request:** governed by product timeouts/SLOs, usually shorter than cluster recovery time.
+- **Time allowed for the fixture to recover and converge:** lets the test observe elections, replication, or routing without false negatives.
 
-Không được kéo dài timeout request vô hạn chỉ vì cluster cần thời gian để hoàn tất failover.
+Never stretch application request timeouts indefinitely just because the cluster needs time to complete failover.
 
-### 7.4. Dọn dẹp và cô lập dữ liệu
+### 7.4. Cleanup and Data Isolation
 
-Mỗi test nên tạo business key riêng và làm sạch dữ liệu trong khối finally hoặc qua lifecycle của fixture. Khôi phục node đã dừng, reset chính sách chặn mạng và xác nhận cluster sẵn sàng trước ca tiếp theo. Nếu không hồi phục được, **đánh dấu fixture lỗi và dựng mới**; đừng để một ca hỏng kéo theo hàng chục kết quả âm tính giả.
+Each test should generate distinct business keys and clean up inside `finally` or fixture lifecycle hooks. Restart stopped nodes, clear network blocks, and verify cluster health before the next test. If recovery fails, **mark the fixture broken and recreate it**; never let one broken case cause dozens of cascading false negatives.
 
-Phân nhóm chạy CI theo chi phí:
+Split CI runs by cost:
 
-1. **Nhanh:** unit test cho quy tắc retry/idempotency và integration test một node cho query, serialization, CRUD.
-2. **Tích hợp theo tính năng:** MongoDB replica set một node cho transaction; Redis một node cho MULTI/EXEC; Neo4j một server cho ACID; Cassandra topology tối thiểu cho driver.
-3. **Topology/fault suite:** nhiều node, fault injection, mất quorum, election và client routing; chạy ở job riêng có Docker/resource phù hợp.
+1. **Fast:** unit tests for retry/idempotency rules and single-node integration tests for queries, serialization, and CRUD.
+2. **Feature-level integration:** single-node MongoDB replica set for transactions; single-node Redis for `MULTI/EXEC`; single-server Neo4j for ACID; minimal Cassandra topology for driver checks.
+3. **Topology/fault suite:** multi-node, fault injection, quorum loss, elections, and client routing; run in dedicated jobs with suitable Docker/compute resources.
 
-## 8. Các lỗi thiết kế kiểm thử thường gặp
+## 8. Common Test Design Mistakes
 
-| Sai lầm | Vì sao gây hiểu lầm | Cách chỉnh |
+| Mistake | Why it misleads | Correction |
 |---|---|---|
-| Chạy MongoDB standalone rồi kết luận transaction nhiều tài liệu ổn | Không dùng đúng topology hỗ trợ tính năng | Chạy replica set kể cả ở bài integration test một node |
-| Chạy replica set một node và báo "đã kiểm thử failover" | Không có node khác để bầu primary mới | Dùng topology có quorum và thành viên có thể lên primary |
-| Chỉ assert request không lỗi | Không phát hiện mất dữ liệu, duplicate hoặc partial write | Assert dữ liệu qua ID ổn định, version/unique key và ràng buộc nghiệp vụ |
-| Redis Cluster gồm nhiều primary nhưng không có replica | Không có node thay thế khi shard primary ngừng | Thêm replica cho shard cần thử failover |
-| Mặc định MULTI/EXEC có rollback giống database quan hệ | Redis không rollback các lệnh đã thực thi nếu một lệnh gây runtime error | Thử lỗi giữa các lệnh và thiết kế nghiệp vụ bù/idempotency |
-| Dùng một Cassandra node để suy ra hành vi QUORUM/RF=3 | Không có replica thực tế cho fault scenario | Tạo keyspace RF và đủ node, kiểm tra replica placement |
-| Xem logged batch Cassandra như transaction nhiều partition có isolation | Đặc tính batch và transaction khác nhau | Kiểm tra LWT hoặc thiết kế ràng buộc nhất quán phù hợp |
-| Cấu hình Neo4j bolt:// trỏ thẳng writer cũ khi thử failover | Driver có thể không khám phá writer mới theo mục tiêu test | Dùng routing URI và kiểm tra bookmark/transaction retry |
-| Thread.sleep vài giây rồi assert | Thời gian CI và election thay đổi theo tải | Poll theo trạng thái tới deadline, ghi trạng thái khi fail |
-| Retry mọi lỗi và mọi thao tác | Dễ lặp lại hiệu ứng ngoài database hoặc ghi trùng | Phân loại lỗi, dùng idempotency key, retry có giới hạn |
+| Running standalone MongoDB and claiming multi-document transactions work | Does not run on a topology supporting the feature | Run a replica set even for single-node integration tests |
+| Running a 1-node replica set and claiming "failover tested" | No other node exists to elect as primary | Use a topology with quorum and promotable members |
+| Asserting only "request threw no error" | Misses lost data, duplicates, or partial writes | Assert data by stable ID, version/unique key, and business rules |
+| Redis Cluster with multiple primaries and zero replicas | No standby exists when a shard primary stops | Add replicas to shards undergoing failover tests |
+| Assuming `MULTI/EXEC` rolls back like relational SQL | Redis does not roll back earlier commands if one errors at runtime | Test mid-batch errors and design compensation/idempotency |
+| Using one Cassandra node to infer `QUORUM`/`RF=3` behavior | No real replicas exist for fault scenarios | Configure RF and sufficient nodes; verify replica placement |
+| Treating Cassandra logged batch as an isolated multi-partition transaction | Batch and transaction guarantees differ | Test LWT or design matching consistency boundaries |
+| Configuring Neo4j `bolt://` pointing straight at old writer for failover | Driver may not discover the new writer per test intent | Use routing URI and verify bookmarks/transaction retries |
+| `Thread.sleep` for a few seconds then asserting | CI and election times fluctuate under load | Poll on state until deadline; log state on failure |
+| Retrying every error and every operation | Easily repeats external effects or creates duplicates | Classify errors, use idempotency keys, bound retries |
 
-## 9. Bài thực hành tự đánh giá
+## 9. Self-Assessment Practice
 
-**Bài A — MongoDB transaction path:** chuyển một integration test Java từ MongoDB standalone sang MongoDBContainer replica set một node. Viết hai assertion: abort không để lại order/outbox; commit để lại đúng một bản ghi mỗi collection. Ghi rõ vì sao kết quả này chưa nói gì về failover.
+**Exercise A — MongoDB transaction path:** convert a Java integration test from standalone MongoDB to a single-node `MongoDBContainer` replica set. Write two assertions: abort leaves no order/outbox; commit leaves exactly one record in each collection. Document why these results say nothing about failover.
 
-**Bài B — Cassandra quorum:** dựng ba node, RF=3; chứng minh kết quả đọc/ghi QUORUM khi đủ ba node, khi mất một node và khi mất hai node. Báo cáo token/replica của partition đã dùng, exception khi không đủ quorum và thời hạn request.
+**Exercise B — Cassandra quorum:** stand up three nodes with `RF=3`; prove `QUORUM` read/write behavior with all three nodes up, one node down, and two nodes down. Report partition token/replicas used, exceptions on lost quorum, and request deadlines.
 
-**Bài C — Khôi phục sau thay đổi writer:** chọn MongoDB replica set nhiều node, Redis Sentinel hoặc Neo4j cluster. Dùng cùng một Java client được cấu hình khám phá topology để ghi, gây sự cố trên writer và ghi/đọc lại. Báo cáo thời gian gián đoạn quan sát được, kết quả dữ liệu và số lần retry. Nêu rõ hành vi nào là bảo đảm theo thiết kế, hành vi nào chỉ được quan sát trong lần chạy này.
+**Exercise C — Recovery after writer switch:** pick a multi-node MongoDB replica set, Redis Sentinel, or a Neo4j cluster. Using a single Java client configured for topology discovery, perform writes, disrupt the writer, and write/read again. Report observed outage duration, data outcome, and retry counts. State clearly which behaviors are design guarantees versus mere observations from that run.
 
-Mẫu biên bản tối thiểu cho mỗi kịch bản:
+Minimum report template per scenario:
 
 ~~~text
 test_id:
@@ -339,8 +339,8 @@ result: PASS / FAIL / FIXTURE_ERROR
 evidence: test log, database status, trace/metrics, CI run
 ~~~
 
-## 10. Tiêu chí hoàn thành
+## 10. Completion Criteria
 
-Một bộ kiểm thử topology có giá trị khi người đọc có thể trả lời được: **mục tiêu nghiệp vụ là gì, topology nào được dựng, sự cố nào đã xảy ra, bất biến nào được kiểm tra và bằng chứng nào chứng minh kết quả**. Mỗi bài kiểm thử phải thất bại có ý nghĩa khi điều kiện cần bị phá vỡ, đồng thời không đánh đồng lỗi fixture với lỗi tính đúng đắn của ứng dụng.
+A topology test suite is valuable when a reader can answer: **what business goal was tested, what topology was built, what fault occurred, what invariant was checked, and what evidence proved the outcome**. Each test must fail meaningfully when required preconditions break, while never confusing fixture failures with application correctness bugs.
 
-Với module truy cập NoSQL bằng Java, quy tắc thực hành là: dùng topology đơn giản nhất có thể kiểm tra **đúng tính năng đang cần**, sau đó bổ sung fixture nhiều node riêng cho các cam kết về quorum, replication, election, routing và failover. Khi thiết kế như vậy, bộ test giúp phát hiện lỗi giao dịch, lỗi retry và lỗi định tuyến trước khi chúng bộc lộ trong vận hành.
+For Java NoSQL access, the practical rule is: use the simplest topology capable of exercising **the exact feature needed**, then add dedicated multi-node fixtures for guarantees involving quorum, replication, elections, routing, and failover. Designed this way, the suite catches transaction, retry, and routing defects before they surface in operations.

@@ -1,81 +1,81 @@
-# Bảo toàn thứ tự đầu ra khi tác vụ hoàn thành khác thứ tự
+# Preserving Output Order When Tasks Complete Out of Order
 
-> **Chương:** Đồng thời và song song  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp; kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời kiểm soát trạng thái, cửa sổ thời gian, backpressure, lỗi và tính đúng đắn của kết quả.
+> **Chapter:** Concurrency and Parallelism  
+> **Module:** DATA_PROCESSING — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation; combine Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while controlling state, time windows, backpressure, failures, and result correctness.
 
-Một chương trình đọc sáu giao dịch từ file theo thứ tự A, B, C, D, E, F. Để tăng tốc, chương trình gửi mỗi giao dịch cho một worker xử lý: parse JSON, chuẩn hóa khóa, tra bảng tham chiếu, tính số tiền và kiểm tra trạng thái. Worker xử lý B hoàn tất sau 5 ms; worker xử lý A phải gọi một nguồn dữ liệu chậm và hoàn tất sau 100 ms. Nếu mỗi worker tự ghi ngay kết quả khi nó hoàn thành, tập đầu ra có thể bắt đầu bằng B rồi C rồi A, **khác thứ tự dữ liệu gốc**.
+A program reads six transactions from a file in order A, B, C, D, E, F. To speed up execution, it dispatches each transaction to a worker: JSON parsing, key normalization, reference lookup, amount calculation, and status checks. The worker handling B finishes in 5 ms; the worker handling A hits a slow data source and finishes in 100 ms. If each worker writes its result immediately upon completion, the output file could start with B, then C, then A—**different from the original data order**.
 
-Điều này không phải lúc nào cũng sai. Nếu chỉ cần tổng doanh thu, nhiều phép tổng hợp cho phép xử lý song song và kết hợp kết quả mà không cần giữ thứ tự từng giao dịch. Nhưng nếu đầu ra là file đối soát theo thứ tự nguồn, log áp dụng các thao tác cập nhật tuần tự cho một tài khoản, hoặc một consumer phải xác nhận **tiền tố offset liên tục**, thứ tự có thể là một phần của **hợp đồng nghiệp vụ**.
+This is not always wrong. If only total revenue is needed, many aggregations allow parallel processing and unordered merging. Yet if the output is a reconciliation file matching source order, a log applying sequential updates to one account, or a consumer needing to acknowledge a **contiguous offset prefix**, ordering can be part of the **business contract**.
 
-**Ý chính:** chạy song song không bắt buộc công bố kết quả theo thứ tự hoàn thành. Hãy tách **thứ tự xử lý/hoàn thành** khỏi **thứ tự công bố**, gán khóa thứ tự ổn định ngay khi nhận dữ liệu, cho worker xử lý độc lập, rồi hợp nhất theo khóa đó. Đồng thời phải thiết kế cho bản ghi bị lọc, lỗi, retry, timeout và giới hạn bộ nhớ; chỉ dùng `sorted()` hoặc `synchronized` ở cuối không đủ trong mọi trường hợp.
+**Main point:** running in parallel does not force publishing results in completion order. Separate **processing/completion order** from **publication order**, attach a stable ordering key upon intake, let workers process independently, and reassemble by that key. You must also design for filtered records, errors, retries, timeouts, and memory bounds; simply calling `sorted()` or `synchronized` at the end is insufficient in many cases.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt *encounter order*, *submission order*, *start order*, *completion order*, *emission order* và *commit/acknowledgment order*.
-2. Xác định lúc nào cần thứ tự toàn cục, thứ tự theo một khóa hoặc theo một partition; lúc nào không cần thứ tự để tận dụng song song.
-3. Giải thích hành vi của Java Stream API: `parallelStream`, `map`, `toList`, `forEach`, `forEachOrdered`, `unordered`, `sorted` và `findFirst`.
-4. Dùng Java 17 `ExecutorService`, `ExecutorCompletionService`, `Future`, `TreeMap` và sequence index để nhận tác vụ theo thứ tự hoàn thành nhưng xuất kết quả theo thứ tự đầu vào.
-5. Thiết kế **bounded reorder buffer**, kiểm soát head-of-line blocking, backpressure và giới hạn tác vụ đang chờ.
-6. Quy định cách giữ chỗ thứ tự cho bản ghi bị loại, bản ghi lỗi, fan-out một-nhiều, retry và cancellation.
-7. Phối hợp trật tự đầu ra với event time, checkpoint per partition, sink idempotent/transactional và cơ chế phân tán.
-8. Kiểm chứng thứ tự bằng bất biến, fault injection, đối soát số lượng và metric về chỗ trống chưa hoàn tất.
+1. Distinguish *encounter order*, *submission order*, *start order*, *completion order*, *emission order*, and *commit/acknowledgment order*.
+2. Identify when global order, per-key order, or per-partition order is required, and when order can be relaxed for parallelism.
+3. Explain Java Stream API behavior: `parallelStream`, `map`, `toList`, `forEach`, `forEachOrdered`, `unordered`, `sorted`, and `findFirst`.
+4. Use Java 17 `ExecutorService`, `ExecutorCompletionService`, `Future`, `TreeMap`, and sequence indices to collect tasks in completion order while emitting results in input order.
+5. Design a **bounded reorder buffer**, controlling head-of-line blocking, backpressure, and outstanding tasks.
+6. Define ordering placeholders for filtered records, failed records, one-to-many fan-out, retries, and cancellation.
+7. Coordinate output order with event time, per-partition checkpoints, idempotent/transactional sinks, and distributed setups.
+8. Verify ordering using invariants, fault injection, count reconciliation, and gap-age metrics.
 
-## 2. Có nhiều “thứ tự”; phải chọn đúng thứ tự nghiệp vụ
+## 2. There Are Many "Orders"; Pick the Business Order
 
-Một tác vụ có thể có nhiều mốc quan sát khác nhau:
+A task passes through several observable milestones:
 
-| Thứ tự | Cách xác định | Có chắc giống thứ tự input không? |
+| Order | How it is determined | Guaranteed to match input order? |
 | --- | --- | --- |
-| **Encounter order** | Thứ tự được xác định của nguồn, ví dụ vị trí trong `List` | Có nếu nguồn có định nghĩa thứ tự |
-| **Submission order** | Thứ tự đưa công việc vào executor | Có thể theo input nếu code chủ động gửi như vậy |
-| **Start order** | Thứ tự worker thực sự bắt đầu chạy | Không; chịu ảnh hưởng scheduler và thread pool |
-| **Completion order** | Thứ tự tác vụ xử lý xong và trả kết quả | Không; phụ thuộc thời gian xử lý |
-| **Emission order** | Thứ tự một bộ phối hợp công bố kết quả | Có thể bảo toàn input nếu thiết kế bộ sắp lại |
-| **Commit order** | Thứ tự sink xác nhận ghi bền | Không tự động bằng emission order nếu ghi bất đồng bộ |
-| **Acknowledgment order** | Thứ tự hệ thống xác nhận tiến độ nguồn | Phải theo giao thức nguồn và các kết quả đã bền vững |
+| **Encounter order** | Defined by the source, such as position in a `List` | Yes, if the source defines an order |
+| **Submission order** | Order in which work is submitted to an executor | Can match input if code submits sequentially |
+| **Start order** | Order in which workers actually begin running | No; influenced by scheduler and thread pool |
+| **Completion order** | Order in which tasks finish and return results | No; depends on processing duration |
+| **Emission order** | Order in which a coordinator publishes results | Can preserve input order with a reorder buffer |
+| **Commit order** | Order in which the sink confirms durable writes | Does not automatically match emission order with async writes |
+| **Acknowledgment order** | Order in which the system confirms source progress | Must match source protocol and durable results |
 
-Ví dụ:
+Example:
 
 ```text
-Thứ tự input:         A   B   C   D   E
+Input order:          A   B   C   D   E
 Sequence:             0   1   2   3   4
-Thời gian chạy (ms): 90  10  30   5  20
-Completion order:     B   C   D   E   A    (một lịch chạy có thể xảy ra)
-Output yêu cầu:       A   B   C   D   E
+Run time (ms):       90  10  30   5  20
+Completion order:     B   C   D   E   A    (one possible schedule)
+Required output:      A   B   C   D   E
 ```
 
-Không có quy luật chung rằng hoàn thành theo submission order. Ngay cả khi số worker cố định, scheduler hệ điều hành, bộ nhớ đệm, thời gian GC, cache, I/O, retry và phân bố khóa đều có thể làm thứ tự hoàn thành thay đổi qua mỗi lần chạy.
+There is no general rule that completion follows submission order. Even with fixed worker counts, OS scheduling, CPU caches, GC pauses, I/O, retries, and key distribution can shift completion order on every run.
 
-### Encounter order phải thật sự tồn tại
+### Encounter order must genuinely exist
 
-Một `List`, array hoặc nguồn file được đọc tuần tự có thể cung cấp thứ tự encounter rõ ràng. Nhưng duyệt `HashSet` hoặc `HashMap.entrySet()` không cho thứ tự nghiệp vụ đã được bảo đảm. Nếu người dùng đòi đầu ra “theo thời gian sự kiện”, đừng gán index dựa trên thứ tự duyệt ngẫu nhiên của map và gọi đó là thứ tự thời gian.
+A `List`, array, or sequentially read file provides clear encounter order. Traversing a `HashSet` or `HashMap.entrySet()`, however, offers no guaranteed business order. If users demand output "by event time," never assign sequence indices from an arbitrary map traversal and call it chronological order.
 
-Với broker có nhiều partition, offset thường có thứ tự **bên trong từng partition**, không phải thứ tự toàn cục giữa các partition. Một `sequence` lấy từ partition 0 không thể so trực tiếp với sequence của partition 1 mà không có giao thức gộp riêng.
+In a multi-partition broker, offsets are usually ordered **within each partition**, not globally across partitions. A `sequence` from partition 0 cannot be directly compared with partition 1's sequence without a separate merge protocol.
 
-## 3. Khi nào phải bảo toàn thứ tự và khi nào có thể bỏ?
+## 3. When Must Order Be Preserved and When Can It Be Relaxed?
 
-| Công việc | Loại thứ tự thường cần | Lý do |
+| Task | Ordering typically needed | Reason |
 | --- | --- | --- |
-| Chuyển đổi CSV/JSON một-một để xuất file khớp dòng nguồn | Encounter order toàn batch | Dễ đối chiếu từng vị trí đầu vào và đầu ra |
-| Cập nhật số dư của **một tài khoản** bằng lệnh có thứ tự | Thứ tự theo `accountId` và sequence | Một số phép cập nhật không giao hoán |
-| Bản cập nhật trạng thái đơn hàng có revision | Thứ tự theo khóa hoặc resolver revision xác định | Tránh phiên bản cũ ghi đè mới |
-| Tổng `BigDecimal` theo khu vực, chỉ cần kết quả cuối | Không cần thứ tự record khi phép gộp đúng hợp đồng | Tận dụng parallel aggregation |
-| Chọn “event mới nhất” | Thứ tự theo timestamp/sequence + tie-break | Arrival/completion order không quyết định newest |
-| Đọc Kafka-like một partition, commit offset | Tiền tố offset liên tục | Không được ack qua khoảng trống chưa hoàn tất |
-| Tổng hợp event-time window | Thứ tự event time chỉ ở nơi hợp đồng yêu cầu | Watermark/lateness khác completion order |
-| Ghi audit theo đúng thứ tự nguồn | Thứ tự phát **và** commit quan sát được | Chỉ sắp các object trong RAM chưa đủ |
-| Join với bảng tham chiếu | Tùy hợp đồng output | Join một-nhiều có thể có nhiều kết quả trên một record |
-| Thống kê đếm theo key | Có thể không cần encounter order | Group count có thể merge, nhưng source version phải nhất quán |
+| 1-to-1 CSV/JSON transform producing line-aligned file | Batch-wide encounter order | Easy 1-to-1 comparison between input and output positions |
+| Updating **one account's** balance via ordered commands | Order by `accountId` and sequence | Some update commands do not commute |
+| Versioned order status updates | Per-key order or deterministic revision resolver | Prevent older versions overwriting newer ones |
+| Regional `BigDecimal` total, final result only | No record order needed if combiner obeys contract | Leverage parallel aggregation |
+| Picking the "latest event" | Order by timestamp/sequence + tie-breaker | Arrival/completion order does not define newest |
+| Reading a Kafka-like partition, committing offsets | Contiguous offset prefix | Never ack across an unfinished gap |
+| Event-time window aggregation | Event-time order only where contract requires | Watermarks/lateness differ from completion order |
+| Writing an audit log in exact source order | Observable emission **and** commit order | Ordering objects in RAM alone is insufficient |
+| Reference table join | Depends on output contract | 1-to-many joins can yield multiple rows per input |
+| Keyed count statistics | Encounter order often unnecessary | Group counts merge, yet source version must match |
 
-**Không ép toàn bộ hệ thống vào thứ tự toàn cục nếu nghiệp vụ chỉ cần thứ tự theo key.** Chờ một task chậm ở HCM trước khi công bố mọi kết quả của HN có thể giảm throughput mà không mang lại giá trị. Có thể dùng nhiều hàng đợi theo key/partition và giữ thứ tự riêng từng hàng.
+**Never force the entire system into global order when business only needs per-key order.** Waiting for a slow HCM task before emitting any HN results hurts throughput for zero business gain. Use separate per-key/per-partition queues to preserve order independently.
 
-Ngược lại, nếu yêu cầu là một báo cáo duy nhất **sắp theo thời điểm sự kiện toàn cầu**, chỉ giữ thứ tự trong từng partition vẫn chưa đủ; cần định nghĩa tie-break và điều kiện biết khi nào không còn sự kiện thời gian cũ hơn.
+Conversely, if the requirement is a single report **sorted globally by event timestamp**, preserving per-partition order alone is insufficient; you need tie-breakers and a condition telling when no older timestamps can arrive.
 
-## 4. Tính chất của Stream API trên Java 17
+## 4. Stream API Ordering Behavior on Java 17
 
-Java Stream phân biệt nguồn có encounter order và không có encounter order. Một số terminal operation tôn trọng encounter order, một số không bảo đảm thứ tự callback.
+Java Streams distinguish sources with and without encounter order. Some terminal operations respect encounter order, while others make no callback-order guarantees.
 
 ### 4.1. `parallelStream().map(...).toList()`
 
@@ -89,39 +89,39 @@ List<String> output = input.parallelStream()
     .map(value -> value.toUpperCase(Locale.ROOT))
     .toList();
 
-// output là [A, B, C] theo encounter order.
+// output is [A, B, C] in encounter order.
 ```
 
-Nguồn `List` có thứ tự. Với `map` độc lập, Stream implementation có thể xử lý các phần tử ở nhiều thread, nhưng `toList()` của ordered stream tạo kết quả theo encounter order. **Không kết luận rằng callback xử lý A chắc chắn chạy trước B.** Bảo đảm ở đây là thứ tự kết quả, không phải thứ tự thực thi của lambda.
+The `List` source is ordered. With an independent `map`, the Stream runtime may execute elements on multiple threads, yet `toList()` on an ordered stream assembles results in encounter order. **Do not conclude the callback for A ran before B.** The guarantee applies to result order, not lambda execution order.
 
-Trên Java 17, `Stream.toList()` trả list không cho thay đổi cấu trúc. Đây là snapshot kết quả theo API, nhưng nếu các phần tử bên trong là object mutable thì bản thân chúng vẫn có thể bị sửa qua tham chiếu khác.
+In Java 17, `Stream.toList()` returns an unmodifiable list. This is a structural snapshot per the API, though if elements inside are mutable objects, those elements can still be mutated through other references.
 
-### 4.2. `forEach` khác `forEachOrdered`
+### 4.2. `forEach` vs. `forEachOrdered`
 
 ```java
 input.parallelStream().forEach(System.out::println);
-// Có thể in b, c, a; không được dựa vào thứ tự quan sát.
+// May print b, c, a; never rely on observed order.
 
 input.parallelStream().forEachOrdered(System.out::println);
-// Với ordered stream: các callback được thực hiện
-// theo encounter order.
+// On an ordered stream: callbacks execute
+// in encounter order.
 ```
 
-`forEachOrdered` bảo đảm hành động tôn trọng encounter order khi stream có thứ tự. Tuy vậy, nó có thể hạn chế độ song song và tạo **head-of-line blocking** ở giai đoạn phát kết quả; không có nghĩa upstream không chạy song song.
+`forEachOrdered` ensures actions respect encounter order when the stream is ordered. Still, it can constrain parallelism and cause **head-of-line blocking** at emission, though upstream stages may still execute in parallel.
 
-**Quan trọng:** `forEachOrdered` không tự bảo đảm ghi DB/HTTP **bền vững đúng thứ tự** nếu callback chỉ gửi request bất đồng bộ rồi trả về. Khi callback kết thúc, việc ghi remote có thể chưa commit. Hợp đồng phải quy định điểm xác nhận của sink.
+**Important:** `forEachOrdered` does not guarantee **durable ordered** DB/HTTP writes if the callback dispatches an async request and returns immediately. When the callback exits, remote commits may not have happened yet. Contracts must define the sink confirmation point.
 
-### 4.3. `unordered()`, `findFirst()` và `findAny()`
+### 4.3. `unordered()`, `findFirst()`, and `findAny()`
 
 ```java
 var first = input.parallelStream()
-    .findFirst(); // Theo encounter order nếu nguồn ordered.
+    .findFirst(); // Follows encounter order if source is ordered.
 
 var any = input.parallelStream()
-    .findAny();   // Không phải lời hứa phần tử đầu tiên.
+    .findAny();   // Makes no promise to return the first element.
 ```
 
-`unordered()` thể hiện việc **bỏ ràng buộc encounter order** cho phần downstream nơi có thể; nó không phải phép shuffle có chủ ý, nhưng các operation sau không còn phải giữ thứ tự trước đó.
+`unordered()` signals **dropping encounter-order constraints** downstream where possible; it is not an intentional shuffle, yet downstream operations no longer preserve prior order.
 
 ```java
 var values = input.parallelStream()
@@ -130,34 +130,34 @@ var values = input.parallelStream()
     .toList();
 ```
 
-Nếu hợp đồng output yêu cầu thứ tự ban đầu, đừng dùng `unordered()` rồi dựa vào kết quả thử nghiệm tình cờ trùng thứ tự.
+If the output contract requires original ordering, never call `unordered()` and trust test runs that happen to come out ordered by chance.
 
 ### 4.4. `sorted`, `distinct`, `groupingBy`
 
-- `sorted(comparator)` có thể xác lập thứ tự theo comparator. Với ordered stream, phép sort của Stream có bảo đảm **stable** (các phần tử comparator coi là bằng nhau giữ tương quan encounter order); nguồn unordered không được bảo đảm như vậy.
-- `distinct()` trên ordered stream giữ lần xuất hiện đầu của các phần tử bằng nhau theo `equals`, nhưng việc dedup theo event ID/payload/revision phải có logic nghiệp vụ riêng.
-- `Collectors.groupingBy` thường trả một `Map` mà contract **không bảo đảm** thứ tự iteration. Không được gán “thứ tự đầu ra” bằng việc duyệt `entrySet()` của một map không được yêu cầu có thứ tự.
-- `Collectors.toMap` cũng không mặc nhiên tạo `LinkedHashMap`; nếu cần thứ tự theo khóa, hãy sort kết quả hoặc cung cấp map factory và comparator phù hợp.
-- `map`, `filter`, `flatMap` trong pipeline có encounter order phải được hiểu theo hợp đồng stream; side effect và kết quả đã lọc không được coi là một-một theo index nếu không có mapping/decision rõ.
+- `sorted(comparator)` establishes comparator order. On an ordered stream, Stream's sort is **stable** (elements considered equal retain relative encounter order); unordered sources carry no such guarantee.
+- `distinct()` on an ordered stream keeps the first occurrence of elements equal by `equals`, yet dedup by event ID/payload/revision requires dedicated business logic.
+- `Collectors.groupingBy` typically returns a `Map` whose contract **does not guarantee** iteration order. Never define "output order" via `entrySet()` iteration on an unordered map.
+- `Collectors.toMap` does not default to `LinkedHashMap` either; if keyed output order is required, sort results or supply an ordered map factory and comparator.
+- `map`, `filter`, and `flatMap` in ordered pipelines follow stream contracts; side effects and filtered records cannot be assumed 1-to-1 by index without explicit mapping/decisions.
 
-### Khi nào dùng Stream, khi nào cần executor?
+### When to use Streams vs. an executor?
 
-Với biến đổi stateless, hữu hạn, đầu vào `List` và chỉ cần một `List` đầu ra cùng thứ tự, `parallelStream().map(...).toList()` thường là lựa chọn ngắn gọn.
+For stateless, finite transformations from a `List` producing a same-ordered `List`, `parallelStream().map(...).toList()` is often concise.
 
-Nếu cần:
+If you need:
 
-- Điều khiển rõ số task in-flight.
-- Nhận callback theo completion order.
-- Retry từng record.
-- Giới hạn bộ đệm do task chậm.
-- Quản lý timeout, cancellation và công bố tuần tự vào sink.
-- Gắn checkpoint/sequence với nguồn.
+- Explicit control over in-flight task count;
+- Callbacks in completion order;
+- Per-record retries;
+- Bounded buffering around slow tasks;
+- Timeout, cancellation, and sequential sink publication;
+- Integration with source checkpoints/sequences;
 
-thì mô hình worker pool + coordinator/reorder buffer có thể làm chính sách hiển thị rõ hơn. Không tự xây scheduling phức tạp nếu framework hiện có đã cung cấp operator giữ thứ tự đúng ngữ nghĩa.
+then a worker pool + coordinator/reorder buffer makes policies explicit. Never hand-roll complex scheduling if an existing framework already provides semantically sound ordered operators.
 
-## 5. Vì sao dùng `synchronized` để sửa thứ tự thường không đủ?
+## 5. Why `synchronized` Alone Usually Fails to Fix Ordering
 
-Giả sử nhiều task thực hiện:
+Suppose multiple tasks run:
 
 ```java
 synchronized (writer) {
@@ -165,18 +165,18 @@ synchronized (writer) {
 }
 ```
 
-Đồng bộ này có thể ngăn hai thread ghi đồng thời vào cùng writer, nhưng **thread nào lấy lock trước không nhất thiết có index đầu vào nhỏ nhất**. Nếu worker B hoàn tất trước worker A, B vẫn có thể lấy lock trước và ghi ra trước. `synchronized` bảo vệ critical section, không tự tạo trình tự nghiệp vụ.
+Synchronization stops two threads from writing simultaneously, yet **whichever thread acquires the lock first does not necessarily have the lowest input index**. If worker B finishes before A, B grabs the lock and writes first. `synchronized` protects a critical section; it does not enforce business ordering.
 
-Tương tự, `ConcurrentLinkedQueue` bảo đảm một số thao tác queue thread-safe, nhưng nếu worker tự `add(result)` khi xong, thứ tự queue là thứ tự hoàn thành, **không phải** encounter order.
+Similarly, `ConcurrentLinkedQueue` provides thread-safe queue operations, yet if workers `add(result)` upon finishing, queue order reflects completion order, **not** encounter order.
 
-Giải pháp đúng thường tách hai vai trò:
+The right design separates two roles:
 
-- **Workers:** làm những việc có thể song song, trả kết quả cùng một khóa thứ tự.
-- **Coordinator/emitter:** chỉ công bố khi đã có **kết quả terminal của vị trí kế tiếp** cần phát.
+- **Workers:** execute parallelizable work and return results tagged with an ordering key.
+- **Coordinator/emitter:** emits only when the **terminal result for the next expected position** is ready.
 
-## 6. Mô hình sequence và reorder buffer
+## 6. Sequence and Reorder Buffer Pattern
 
-Gán một sequence tăng dần tại ranh giới dữ liệu **đã xác định thứ tự**:
+Assign a monotonically increasing sequence at the boundary where order **is defined**:
 
 ```text
 Input:
@@ -186,18 +186,18 @@ Input:
   sequence 3 -> D
   sequence 4 -> E
 
-Workers hoàn tất:
+Workers finish:
   B(1)  D(3)  C(2)  A(0)  E(4)
 
 Ready buffer:
-  sau B(1): {1:B}, đang chờ 0
-  sau D(3): {1:B, 3:D}, đang chờ 0
-  sau C(2): {1:B, 2:C, 3:D}, đang chờ 0
-  sau A(0): có thể phát 0, 1, 2, 3 liên tiếp
-  sau E(4): phát 4
+  after B(1): {1:B}, waiting for 0
+  after D(3): {1:B, 3:D}, waiting for 0
+  after C(2): {1:B, 2:C, 3:D}, waiting for 0
+  after A(0): can emit 0, 1, 2, 3 consecutively
+  after E(4): emit 4
 ```
 
-Dữ liệu gắn sequence phải tồn tại cùng kết quả:
+The sequence travels alongside the result:
 
 ```java
 record IndexedResult(
@@ -205,72 +205,72 @@ record IndexedResult(
 ) {}
 ```
 
-Khi một worker hoàn thành:
+When a worker completes:
 
-1. Đặt kết quả vào buffer theo `sequence`.
-2. Kiểm tra `sequence` có phải vị trí đang chờ `nextToEmit` không.
-3. Trong khi buffer chứa vị trí `nextToEmit`, lấy ra và phát, rồi tăng `nextToEmit`.
-4. Không phát vị trí lớn hơn khi còn lỗ hổng nhỏ hơn, nếu yêu cầu thứ tự toàn cục.
+1. Insert the result into the buffer keyed by `sequence`.
+2. Check whether `sequence` matches `nextToEmit`.
+3. While the buffer contains `nextToEmit`, remove and emit it, then increment `nextToEmit`.
+4. Never emit higher positions while a lower gap remains, if global order is required.
 
-Đối với dữ liệu hữu hạn có index nguyên liên tiếp, `TreeMap<Long,Result>` hoặc mảng/slot theo index có thể làm buffer. Không dùng `PriorityQueue` mà chỉ lấy phần tử nhỏ nhất rồi phát ngay: nếu phần tử nhỏ nhất **đã hoàn thành** là 1 nhưng sequence 0 chưa xong, không được phát 1.
+For finite data with contiguous integer indices, `TreeMap<Long,Result>` or an indexed ring buffer works well. Never use a `PriorityQueue` and pop the smallest element unconditionally: if the smallest **completed** element is 1 while sequence 0 is still pending, 1 must wait.
 
-### Bất biến cần duy trì
+### Invariant to maintain
 
-Gọi `nextToEmit` là sequence nhỏ nhất chưa công bố:
+Let `nextToEmit` be the smallest unpublished sequence:
 
 \[
 \forall i < \mathrm{nextToEmit},\quad
-i\ \text{đã có quyết định cuối và được phát theo hợp đồng}.
+i\ \text{has reached a final decision and been emitted per contract}.
 \]
 
-Với tập kết quả có sequence tăng, emitter chỉ phát `i` khi mọi `j<i` trong cùng phạm vi đã được xử lý/phân loại và phát trước đó.
+Given monotonically numbered results, the emitter publishes `i` only after every `j<i` in the same scope has been resolved and emitted.
 
-**Có chỗ trống, không có nghĩa dữ liệu bị mất.** Chỗ trống có thể là task chậm, retry hoặc đang chờ commit. Nhưng một chỗ trống không thể bị bỏ qua chỉ vì muốn tăng throughput mà không có quyết định terminal hợp lệ.
+**A gap does not mean lost data.** A gap can represent a slow task, retry, or pending commit. Never skip a gap just to boost throughput without a valid terminal decision.
 
-## 7. Head-of-line blocking và giới hạn bộ đệm
+## 7. Head-of-Line Blocking and Bounded Buffers
 
-Nếu task sequence 0 chậm trong khi 1–999.999 xong, một reorder buffer không giới hạn có thể giữ gần một triệu kết quả chờ số 0. Đây là **head-of-line blocking**: một phần tử sớm làm chậm công bố của toàn đoạn sau.
+If sequence 0 stalls while 1–999,999 finish, an unbounded reorder buffer can hold nearly a million completed results waiting on 0. This is **head-of-line blocking**: one early item stalls downstream publication for everything behind it.
 
-Một thiết kế thường gặp chỉ giới hạn `maxInFlight=100` — số task hiện đang chạy/đợi — nhưng **chưa đủ**. Khi task 1 hoàn tất, scheduler lập tức nạp task mới, còn kết quả 1 được giữ trong buffer. Nếu task 0 tiếp tục chậm, nhiều task mới có thể hoàn tất và buffer vẫn tăng.
+A common mistake is limiting `maxInFlight=100`—currently active/pending tasks—which is **not enough**. When task 1 finishes, the scheduler immediately admits a new task while holding result 1 in the reorder buffer. If task 0 stays slow, newly admitted tasks keep finishing and the buffer still grows.
 
-### Giới hạn đúng: số vị trí đã gửi nhưng chưa phát
+### The right bound: submitted but not yet emitted positions
 
-Với input sequence liên tiếp, hãy giữ:
+For contiguous input sequences, enforce:
 
 \[
 \text{nextToSubmit}-\text{nextToEmit}\le B
 \]
 
-trong đó `B` là số **vị trí chưa được phát tối đa**, bao gồm cả task đang chạy **và** kết quả đã xong nhưng đang chờ.
+where `B` is the **maximum un-emitted window**, covering both running tasks **and** finished results waiting in the buffer.
 
-Bảng đánh đổi:
+Trade-off table:
 
-| Chính sách | Lợi ích | Rủi ro |
+| Policy | Benefit | Risk |
 | --- | --- | --- |
-| Không giới hạn input đã gửi | Dễ tận dụng worker khi một task chậm | Reorder buffer và queue có thể tăng vô hạn |
-| Chỉ giới hạn task đang chạy | Chặn số worker/HTTP request hoạt động | Không chặn số result đã xong đang chờ emit |
-| Giới hạn `submitted - emitted ≤ B` | Giới hạn tổng vị trí outstanding, cả buffered result | Có thể giảm sử dụng CPU khi vướng head-of-line |
-| Tăng B | Tăng độ song song và khả năng che giấu task chậm | Tăng peak RAM, retry pressure và độ trễ kết quả |
-| Giữ thứ tự theo key/partition | Key nóng/chậm ít ảnh hưởng key khác | Không tạo thứ tự toàn cục giữa các key |
-| Bỏ yêu cầu thứ tự nếu không cần | Throughput và latency có thể tốt hơn | Không phù hợp các contract cần thứ tự nguồn |
+| Unbounded submitted inputs | Keeps workers busy during slow tasks | Reorder buffer and queues can grow unboundedly |
+| Bounding active tasks only | Caps active workers/HTTP calls | Does not cap buffered completed results |
+| Bounding `submitted - emitted ≤ B` | Bounds total outstanding positions, including buffered results | Can idle CPU during head-of-line blocking |
+| Increasing B | Increases parallelism and tolerance for slow tasks | Raises peak RAM, retry pressure, and result latency |
+| Per-key/partition ordering | Slow/hot key minimally affects other keys | No global cross-key ordering |
+| Dropping order requirement if unneeded | Better throughput and latency | Unsuitable when contract demands source order |
 
-Nếu `B=3`, ban đầu có thể gửi 0,1,2. Dù 1 và 2 xong, vẫn không gửi 3 khi 0 chưa được phát, vì `nextToSubmit-nextToEmit=3`. Điều này làm chậm nạp thêm nhưng **bảo vệ giới hạn RAM/queue**.
+If `B=3`, initially submit 0, 1, 2. Even if 1 and 2 finish, do not submit 3 while 0 stays un-emitted because `nextToSubmit-nextToEmit=3`. This pauses intake yet **protects RAM/queue bounds**.
 
-Tùy SLA, có thể chuyển một task chậm sang hàng retry **có vị trí giữ chỗ** hoặc dùng per-key ordering. Nhưng không đánh dấu một tác vụ chưa hoàn tất thành success hoặc tự bỏ nó để làm cho con trỏ tăng.
+Depending on SLA, slow tasks can move to a retry queue **keeping their sequence placeholder**, or use per-key ordering. Never mark an unfinished task as succeeded or skip it just to advance the cursor.
 
-## 8. Java 17: nhận theo completion order, xuất theo input order
+## 8. Java 17: Collecting in Completion Order, Emitting in Input Order
 
-Ví dụ hoàn chỉnh sử dụng:
+Complete example using:
 
-- `ExecutorService` và `ExecutorCompletionService` để thực thi tác vụ song song và nhận kết quả **theo thứ tự hoàn tất**, không theo input.
-- Index được gán từ `List` có encounter order ổn định.
-- `TreeMap<Integer,Result>` giữ kết quả đã xong đang chờ vị trí đầu tiên.
-- `nextToSubmit-nextToEmit < maxOutstanding` để giữ giới hạn số vị trí chưa phát.
-- Mỗi bản ghi tạo **một quyết định terminal**: `SUCCESS`, `REJECTED` hoặc `FAILED`. Cả rejected/failed đều chiếm vị trí để con trỏ có thể đi tiếp.
-- Một danh sách kết quả cuối và danh sách giá trị được chấp nhận, **theo input order**.
-- Task chỉ mô phỏng xử lý dữ liệu với độ trễ khác nhau, không ghi DB hoặc state dùng chung.
+- `ExecutorService` and `ExecutorCompletionService` to run tasks concurrently and collect results in **completion order**, not input order.
+- Indices assigned from a `List` with stable encounter order.
+- `TreeMap<Integer,Result>` holding completed results waiting on the head position.
+- `nextToSubmit-nextToEmit < maxOutstanding` bounding un-emitted positions.
+- Every record produces **one terminal decision**: `SUCCESS`, `REJECTED`, or `FAILED`. Rejected/failed items also occupy their index so the cursor advances.
+- A final ordered result list and an accepted values list, both in **input order**.
+- Tasks only simulate processing with varied delays, without writing to DBs or shared state.
 
-Lưu vào `OrderedParallelResultsDemo.java` và chạy bằng Java 17+:
+Save to `OrderedParallelResultsDemo.java` and run on Java 17+:
 
 ```java
 import java.util.ArrayList;
@@ -355,7 +355,7 @@ public class OrderedParallelResultsDemo {
     static Result process(int index, Input input)
         throws InterruptedException {
 
-        // Giả lập việc parse/lookup mất thời gian không đều.
+        // Simulate uneven parse/lookup duration.
         Thread.sleep(input.delayMs());
 
         String normalized = input.raw().strip()
@@ -405,7 +405,7 @@ public class OrderedParallelResultsDemo {
         CompletionService<Result> completions =
             new ExecutorCompletionService<>(pool);
 
-        // Coordinator duy nhất sở hữu ready và counters.
+        // Single coordinator owns ready and counters.
         TreeMap<Integer, Result> ready = new TreeMap<>();
         List<Result> ordered = new ArrayList<>(input.size());
         List<Integer> completionOrder =
@@ -419,8 +419,8 @@ public class OrderedParallelResultsDemo {
 
         try {
             while (nextEmit < input.size()) {
-                // Cửa sổ giới hạn MỌI vị trí chưa emit,
-                // không chỉ giới hạn task đang chạy.
+                // Window bounds ALL un-emitted positions,
+                // not just currently running tasks.
                 while (nextSubmit < input.size()
                         && nextSubmit - nextEmit
                             < maxOutstanding) {
@@ -441,7 +441,7 @@ public class OrderedParallelResultsDemo {
                         "Missing completion");
                 }
 
-                // Nhận tác vụ hoàn tất bất kỳ.
+                // Collect whichever task finishes next.
                 Result result = completions.take().get();
                 inFlight--;
 
@@ -457,7 +457,7 @@ public class OrderedParallelResultsDemo {
                 peakReady = Math.max(
                     peakReady, ready.size());
 
-                // Chỉ phát TIỀN TỐ liên tục theo index.
+                // Emit ONLY contiguous prefix by index.
                 while (true) {
                     Result next = ready.remove(nextEmit);
                     if (next == null) {
@@ -477,10 +477,10 @@ public class OrderedParallelResultsDemo {
             );
         } finally {
             if (normalCompletion) {
-                // Đã nhận toàn bộ N completion.
+                // All N completions already collected.
                 pool.shutdown();
             } else {
-                // Task demo xử lý interrupt hợp tác tại sleep.
+                // Demo tasks handle interrupts cooperatively at sleep.
                 pool.shutdownNow();
             }
         }
@@ -532,8 +532,8 @@ public class OrderedParallelResultsDemo {
         check(result.peakReady() <= 3,
             "Exceeded ready buffer bound");
 
-        // Replay cùng input: thứ tự completion có thể khác,
-        // nhưng thứ tự và quyết định cuối không đổi.
+        // Replay same input: completion order may differ,
+        // yet output order and final decisions do not change.
         Report replay = run(input, 3, 3);
         check(result.ordered().equals(replay.ordered()),
             "Output changed on replay");
@@ -554,7 +554,7 @@ public class OrderedParallelResultsDemo {
 }
 ```
 
-Các dòng kết quả **ổn định** phải bao gồm:
+**Stable** output lines must include:
 
 ```text
 Ordered indices: [0, 1, 2, 3, 4, 5]
@@ -563,55 +563,55 @@ Reconciled: 4 success, 1 rejected, 1 failed
 Ordered output: PASS
 ```
 
-Dòng `Completion order (may vary)` có thể khác nhau tùy hệ điều hành, JVM và lịch thread. Không được đưa một permutation cụ thể thành assertion của bài test; mục tiêu là **đầu ra bảo toàn thứ tự dù completion order thay đổi**.
+The `Completion order (may vary)` line can vary across OS, JVM, and thread schedules. Never assert a specific permutation in tests; the goal is **order-preserving output regardless of changing completion order**.
 
-### 8.1. Vì sao bộ đệm có giới hạn?
+### 8.1. Why is the buffer bounded?
 
-Tại mọi thời điểm, `nextSubmit` là số vị trí đầu vào đã gửi, còn `nextEmit` là số vị trí đầu tiên chưa được công bố. Hai con trỏ cùng tăng đơn điệu.
+At any time, `nextSubmit` is the count of submitted inputs and `nextEmit` is the first unpublished position. Both pointers increase monotonically.
 
-Điều kiện gửi:
+The submission guard:
 
 \[
 \mathrm{nextSubmit}-\mathrm{nextEmit}<B
 \]
 
-trước khi tăng `nextSubmit` bảo đảm sau thao tác gửi:
+before incrementing `nextSubmit` guarantees after submission:
 
 \[
 0 \le \mathrm{nextSubmit}-\mathrm{nextEmit} \le B.
 \]
 
-Mọi task in-flight và mọi result đang chờ đều thuộc đoạn `[nextEmit,nextSubmit)`, nên số result chờ **không thể vượt B** theo thiết kế. Ví dụ tạo `maxOutstanding=3`, tức giới hạn ba vị trí chưa được emit, không chỉ giới hạn ba thread.
+Every in-flight task and buffered result lies within `[nextEmit,nextSubmit)`, so buffered results **cannot exceed B** by design. Setting `maxOutstanding=3` caps un-emitted positions at three, not merely three threads.
 
-`TreeMap` dùng `O(\log B)` cho một số thao tác thêm/xóa. Coordinator không đòi giữ đủ `N` kết quả trong **buffer sắp lại**. Trong chương trình minh họa, `ordered` và `completionOrder` vẫn lưu toàn bộ kết quả để kiểm chứng, nên **tổng bộ nhớ của chương trình** vẫn có thành phần `O(N)`. Để biến thành pipeline thực sự giới hạn RAM, thay hai list ấy bằng sink tuần tự được quản lý commit và chỉ giữ metrics/offset cần thiết.
+`TreeMap` takes `O(\log B)` for insertions/removals. The coordinator does not hold `N` items in the **reorder buffer**. In this demo program, `ordered` and `completionOrder` still accumulate all outputs for verification, keeping **overall program memory** at `O(N)`. To turn this into a truly memory-bounded pipeline, replace those two lists with a sequentially committed sink and retain only metrics/offsets.
 
-### 8.2. Vì sao không cập nhật `nextEmit` từ worker?
+### 8.2. Why not update `nextEmit` from workers?
 
-Nếu các worker tự tăng shared counter khi hoàn thành, worker chỉ biết việc của **chính nó**; nó không biết mọi vị trí nhỏ hơn đã có kết quả hay chưa. Một biến `AtomicInteger` chỉ bảo đảm cập nhật số nguyên an toàn, **không chứng minh thứ tự nghiệp vụ**.
+If workers incremented a shared counter upon completion, each worker knows only **its own** task; it has no idea whether all lower positions are done. An `AtomicInteger` only makes integer increments safe—**it does not prove business ordering**.
 
-Trong ví dụ, một coordinator duy nhất giữ `ready` và `nextEmit`. Workers không chia sẻ accumulator và chỉ trả `Result` bất biến. Đây là một mô hình sở hữu đơn giản giúp tránh race và dễ kiểm chứng.
+In the example, a single coordinator owns `ready` and `nextEmit`. Workers share no accumulators and return immutable `Result`s. This simple ownership model prevents races and simplifies verification.
 
-### 8.3. Tại sao REJECTED/FAILED vẫn phải chiếm vị trí?
+### 8.3. Why must REJECTED/FAILED still occupy a slot?
 
-Giả sử record index 1 bị filter. Nếu worker im lặng không trả gì, emitter chờ index 1 mãi và không phát được index 2.
+Suppose record index 1 is filtered out. If the worker silently returns nothing, the emitter waits on index 1 forever and never emits index 2.
 
-Vì vậy một record phải trả **kết quả terminal có sequence**:
+Every record must therefore return a **sequenced terminal result**:
 
-- `SUCCESS`: có payload cần xuất.
-- `REJECTED`: không xuất payload, nhưng ghi quyết định “bị loại đúng chính sách” cho index ấy.
-- `FAILED`: nếu quy định đây là một quyết định lỗi đã được xử lý/quarantine **thành công về mặt nghiệp vụ vận hành**, có thể tiến con trỏ; nếu lỗi còn pending retry hoặc side output chưa commit, **chưa được coi là terminal**.
+- `SUCCESS`: carries payload to emit.
+- `REJECTED`: emits no payload, yet records the "policy-filtered" decision for that index.
+- `FAILED`: if defined as an error **operationally handled/quarantined**, the cursor can advance; if still pending retry or side output not yet committed, **it is not terminal yet**.
 
-Ví dụ sử dụng `FAILED/INVALID_PAYLOAD` như một quyết định hoàn tất **trong RAM**. Khi chuyển sang streaming thật, kết quả lỗi cần được ghi bền đúng hợp đồng trước khi tiến checkpoint. Đừng đưa mọi exception bất ngờ thành “FAILED rồi bỏ qua”, vì như vậy dễ mất dữ liệu.
+The example treats `FAILED/INVALID_PAYLOAD` as an **in-RAM** terminal decision. In real streaming, error outcomes must persist durably per contract before advancing checkpoints. Never turn unexpected exceptions into "FAILED and skip," which silently drops data.
 
-### 8.4. Executor lifecycle trong Java 17
+### 8.4. Executor lifecycle in Java 17
 
-`ExecutorService` của Java 17 dùng `shutdown`, `shutdownNow` và `awaitTermination` theo ownership; đừng giả định có thể đóng trực tiếp bằng `try-with-resources` như ở các JDK mới hơn. Ví dụ chỉ dùng tác vụ thuần, không có I/O bên ngoài; nhánh lỗi gọi `shutdownNow` để yêu cầu hủy task đang chờ/đang chạy.
+Java 17 `ExecutorService` manages ownership via `shutdown`, `shutdownNow`, and `awaitTermination`; do not assume `try-with-resources` auto-closing from newer JDKs. The demo executes pure tasks with no external I/O; error paths call `shutdownNow` to request canceling pending/running tasks.
 
-**`shutdownNow` không đảm bảo dừng lập tức.** Ở ứng dụng thật phải phối hợp cancellation, interrupt và chờ task đã chấm dứt trước khi xóa scratch hoặc đóng resource task còn dùng. Khi task có side effect ngoài, cần cả fencing/idempotency và không được báo đã rollback chỉ vì worker bị interrupt.
+**`shutdownNow` does not guarantee instant termination.** Real applications must combine cancellation, interruption, and awaiting task termination before deleting scratch files or closing shared resources. When tasks have external side effects, pair with fencing/idempotency and never claim rollback occurred just because a worker was interrupted.
 
-## 9. Ba chiến lược khác nhau với Future
+## 9. Three Different Patterns with `Future`
 
-### 9.1. Gọi `Future.get()` theo thứ tự gửi
+### 9.1. Calling `Future.get()` in submission order
 
 ```java
 List<Future<Result>> futures = new ArrayList<>();
@@ -625,11 +625,11 @@ for (Future<Result> future : futures) {
 }
 ```
 
-**Điểm mạnh:** nếu `futures` được xây theo encounter order, việc gọi `get` tuần tự có thể giữ thứ tự phát, kể cả task hoàn thành không theo thứ tự.
+**Strength:** when `futures` follows encounter order, calling `get` sequentially preserves emission order even if tasks finish out of order.
 
-**Giới hạn:** `get` ở đầu có thể chờ lâu trong khi nhiều kết quả sau đã hoàn tất. Nếu gửi toàn bộ N task cùng lúc, queue và danh sách `Future` có thể tiêu thụ bộ nhớ `O(N)`. Đây là lý do một danh sách Future đơn giản có thể phù hợp batch nhỏ nhưng không đủ cho stream vô hạn.
+**Limitation:** `get` at the head blocks while later tasks finish. Submitting all N tasks at once uses `O(N)` memory for queues and `Future`s. Thus a plain `Future` list fits small batches, not infinite streams.
 
-Các hàm `transform` và `emit` ở snippet minh họa là API do ứng dụng cung cấp, không thuộc class Java mặc định.
+`transform` and `emit` in the snippet are application-supplied methods, not standard Java library APIs.
 
 ### 9.2. `ExecutorCompletionService.take()`
 
@@ -643,9 +643,9 @@ completion.submit(taskB);
 Result firstFinished = completion.take().get();
 ```
 
-`take` trả một future đã hoàn tất, **không hứa là taskA**. Cách này giúp phản ứng nhanh với kết quả sẵn sàng nhưng phải gắn sequence và reorder khi đầu ra có thứ tự.
+`take` returns a completed future, **not necessarily taskA**. This reacts quickly to ready results, yet requires sequence tagging and reordering when ordered output is required.
 
-**Cần giới hạn cả backlog của executor lẫn reorder buffer.** Mỗi lần có một kết quả sẵn sàng không có nghĩa cứ nạp thêm một task mới sẽ giữ được bộ nhớ giới hạn.
+**Bound both executor backlog and the reorder buffer.** Simply submitting one new task each time a result finishes does not bound memory when head-of-line blocking occurs.
 
 ### 9.3. `CompletableFuture.allOf`
 
@@ -661,253 +661,253 @@ List<Result> ordered = futures.stream()
     .toList();
 ```
 
-Nếu `futures` được lưu đúng thứ tự input, duyệt danh sách đó sau `allOf` có thể cho kết quả theo input order. Tuy vậy, đây là một chiến lược **đợi toàn bộ batch**; với số task rất lớn, giữ đủ danh sách Future có thể làm tăng RAM. Khi một future thất bại, `join` có thể ném exception và cần policy cho phần còn lại. Không coi `allOf` là một giải pháp tự động cho retry, sink commit hoặc thứ tự event time.
+If `futures` preserves input order, iterating over that list after `allOf` produces input-ordered results. Still, this is an **entire-batch barrier**; holding huge lists of futures inflates RAM. If one future fails, `join` throws and requires a policy for siblings. Never treat `allOf` as an automatic fix for retries, sink commits, or event-time order.
 
-## 10. Lỗi, retry và timeout: lỗ hổng không thể tự biến mất
+## 10. Failures, Retries, and Timeouts: Gaps Do Not Vanish on Their Own
 
-Một task index 7 có thể chậm do DB; các index 8–20 đã xong. Nếu index 7 ném exception, có ít nhất ba chính sách:
+Task index 7 may stall on a DB call while indices 8–20 finish. If index 7 throws an exception, there are at least three policies:
 
-1. **Fail-fast cả batch:** dừng việc nhận mới, không công bố batch final như đã hoàn thành; cleanup/rollback hoặc giữ output dở theo hợp đồng.
-2. **Retry có giới hạn:** giữ sequence 7 ở trạng thái pending, backoff rồi xử lý lại. Đừng tạo hai attempt cùng có quyền công bố kết quả của sequence 7.
-3. **Quarantine terminal:** nếu lỗi dữ liệu không thể tự khôi phục và policy cho phép, ghi một bản `FAILED`/reason vào side output bền, sau đó cho con trỏ qua 7.
+1. **Fail-fast entire batch:** stop new submissions, refuse to publish the batch as final; clean up/roll back or retain staged partials per contract.
+2. **Bounded retry:** keep sequence 7 pending, apply backoff, and re-run. Never grant two attempts simultaneous authority to publish sequence 7.
+3. **Terminal quarantine:** if a data error is unrecoverable and policy permits, persist a `FAILED`/reason record to a durable side output, then advance the cursor past 7.
 
-**Không được dùng timeout để “ngầm xác nhận success”.** Nếu task vẫn có thể ghi ra sink sau timeout, việc tự bỏ vị trí ấy có thể tạo sự kiện đến muộn hoặc side effect trùng. Cần cancellation hợp tác, fencing token/attempt ID hoặc idempotent sink.
+**Never use timeouts to "implicitly assume success."** If a timed-out task can still write to the sink later, skipping its slot creates late duplicate side effects. Require cooperative cancellation, fencing tokens/attempt IDs, or idempotent sinks.
 
-### Idempotency khi một task được retry
+### Idempotency when a task retries
 
-Với mỗi record, nên có khóa có nghĩa nghiệp vụ như `(tenantId,eventId,revision)` và một `sourcePosition` riêng. Sequence chỉ nói vị trí trong nguồn, không thay thế danh tính logic của sự kiện.
+Every record should carry a business key like `(tenantId,eventId,revision)` alongside `sourcePosition`. Sequence denotes position in the source, not logical event identity.
 
-Ví dụ:
+Example:
 
 ```text
 sourcePosition=(partition=2, offset=105)
 eventId=pay-810, revision=3
-attempt A -> xử lý xong nhưng callback mất
-attempt B -> retry cùng source position
+attempt A -> finished processing, callback lost
+attempt B -> retries same source position
 ```
 
-Coordinator phải phân giải **một kết quả terminal có quyền công bố**, và sink phải có chính sách xử lý duplicate/xung đột khi retry phát cùng tác động. Nếu attempt A đã commit nhưng callback báo timeout, attempt B có thể vẫn cần đọc lại; tác động lặp không được nhân doanh thu.
+The coordinator must resolve **one authoritative terminal result**, and sinks must handle duplicates/conflicts when retries replay effects. If attempt A committed before its callback timed out, attempt B may still re-read it; repeated effects must never multiply revenue.
 
-### Tác vụ sinh ra không có kết quả
+### Tasks producing zero output
 
-Một số phép xử lý chỉ lọc record. Đừng để worker không gửi completion khi filter loại tất cả dữ liệu, vì coordinator sẽ chờ sequence mãi. Có thể trả kết quả terminal với danh sách đầu ra rỗng, reason `FILTERED`.
+Some operations filter records out. Never let a worker skip sending completion when filtering drops everything, or the coordinator waits on that sequence forever. Return a terminal result with an empty output list and reason `FILTERED`.
 
-Tương tự, lỗi parse không làm một record “mất vị trí”; nó chuyển thành terminal failure hoặc pending retry theo policy.
+Likewise, parse failures do not let a record "lose its slot"; they become terminal failures or pending retries per policy.
 
-## 11. Một đầu vào có thể sinh nhiều đầu ra
+## 11. One Input Can Produce Multiple Outputs
 
-`flatMap`, join một-nhiều hoặc tách một record thành nhiều dòng làm phép ánh xạ input index → output trở thành **một-nhiều**.
+`flatMap`, one-to-many joins, or splitting one record into multiple lines turns input index → output into **one-to-many**.
 
-Giả sử:
+Suppose:
 
 ```text
 index 0 -> [a0, a1]
-index 1 -> []            (bị filter)
+index 1 -> []            (filtered)
 index 2 -> [c0]
 index 3 -> [d0, d1, d2]
 ```
 
-Nếu yêu cầu là giữ các nhóm theo input order, output nên là:
+If groups must stay in input order, output should be:
 
 ```text
 a0, a1, c0, d0, d1, d2
 ```
 
-Một thiết kế hợp lệ:
+A valid design:
 
-- Worker trả `Result(index, List<Output>, status)` khi đã hoàn tất **toàn bộ** đầu vào đó.
-- Emitter đợi index tiếp theo rồi phát tất cả phần tử trong list theo **thứ tự nội bộ đã được định nghĩa**.
-- Result có list rỗng vẫn chiếm index và được coi là terminal nếu được phân loại đúng.
-- Nếu một input sinh đầu ra rất lớn, giữ toàn bộ list trước khi phát có thể gây OOM. Khi đó cần **chunk/subsequence** như `(index, subIndex, isLastChunk)`, streaming sub-results có giới hạn và một giao thức xác nhận index đã hoàn tất.
+- Worker returns `Result(index, List<Output>, status)` once **the entire** input is processed.
+- Emitter waits for the next index and emits every item in its list in a **defined internal order**.
+- An empty-list result still occupies its index and counts as terminal when classified properly.
+- If one input explodes into huge outputs, buffering the whole list before emitting risks OOM. Use **chunks/subsequences** like `(index, subIndex, isLastChunk)` with bounded sub-result streaming and an index-completion protocol.
 
-**Thứ tự trong cùng một input cũng cần được định nghĩa.** Một join một-nhiều trả kết quả từ `HashMap`/DB không có `ORDER BY` có thể cho thứ tự con khác nhau. Nếu cần deterministic, sort các match bằng khóa ổn định hoặc tạo `subIndex` từ thứ tự nguồn đã có hợp đồng.
+**Order within one input must also be defined.** A one-to-many join pulling from a `HashMap` or DB without `ORDER BY` can vary child ordering. For determinism, sort matches by a stable key or assign `subIndex` from a contracted source order.
 
-### Giữ thứ tự qua filter
+### Preserving order across filters
 
-Lọc index 1 không có nghĩa ta phải ghi một payload rỗng vào file chính. Emitter có thể ghi **không có dòng dữ liệu** cho index ấy, nhưng vẫn phải ghi nhận việc index 1 đã được xử lý để giải phóng chỗ chờ index 2.
+Filtering out index 1 does not mean writing an empty payload into the main file. The emitter can write **zero data rows** for that index, yet must still record index 1 as resolved so index 2 is released.
 
-Đối soát nên phân biệt `inputRecords`, `successRecords`, `rejectedRecords`, `failedRecords` và `outputRows`. Một input sinh ba dòng sau join **không biến thành ba input records**.
+Reconciliation should distinguish `inputRecords`, `successRecords`, `rejectedRecords`, `failedRecords`, and `outputRows`. One input generating three rows after a join **does not become three input records**.
 
-## 12. Thứ tự theo key, partition và thứ tự toàn cục
+## 12. Per-Key, Per-Partition, and Global Ordering
 
-### 12.1. Thứ tự theo partition
+### 12.1. Per-partition order
 
-Một broker dạng Kafka-like có thứ tự offset trong từng partition. Có thể chạy nhiều partition song song mà vẫn giữ thứ tự theo từng partition:
+A Kafka-like broker preserves offset order within each partition. Multiple partitions can run in parallel while keeping per-partition order:
 
 ```text
 partition 0: 0 → 1 → 2 → 3
 partition 1: 8 → 9 → 10
 
-Thứ tự hợp lệ của toàn hệ thống:
+Valid system-wide output order:
   p0-0, p1-8, p1-9, p0-1, ...
-vì chỉ cần giữ thứ tự trong từng partition.
+since only per-partition order must hold.
 ```
 
-Có thể duy trì `nextEmit` và ready buffer **riêng cho từng partition**, thay vì một global `nextEmit`. Điều này tránh một partition có I/O chậm giữ toàn bộ partition khác.
+Maintain `nextEmit` and a ready buffer **per partition**, rather than one global `nextEmit`. This prevents one slow-I/O partition from stalling every other partition.
 
-### 12.2. Thứ tự theo business key
+### 12.2. Per-business-key order
 
-Nếu mọi cập nhật của một tài khoản phải tuần tự, có thể partition theo `accountId`, điều phối một owner tại một thời điểm cho mỗi key, hoặc giữ sequence theo key. Hai tài khoản khác nhau có thể xử lý và công bố độc lập.
+If updates to one account must serialize, partition by `accountId`, enforce one active owner per key, or track per-key sequences. Different accounts process and publish independently.
 
-Nhưng nếu cùng một `accountId` có sự kiện ở nhiều partition nguồn, chỉ partitioning theo accountId ở downstream có thể cần **repartition/join sequencing**; không tự coi offset từ các partition độc lập là một sequence tài khoản duy nhất.
+However, if the same `accountId` appears across multiple source partitions, downstream partitioning by `accountId` may require **repartition/join sequencing**; never treat offsets from independent partitions as a single per-account sequence.
 
-### 12.3. Thứ tự toàn cục
+### 12.3. Global order
 
-Muốn một báo cáo được sắp theo `eventTime` của mọi partition, cần giải quyết:
+Producing one report sorted by `eventTime` across all partitions requires addressing:
 
-- Đồng hồ sự kiện và timezone/Instant thống nhất.
-- Tie-break như `(eventTime, sourceId, partitionId, offset, eventId)`.
-- Tiến độ của mọi nguồn để biết khi nào an toàn công bố mốc tiếp theo.
-- Late data khi sự kiện có eventTime cũ đến sau đã công bố.
-- Backpressure và bộ nhớ của hàng đợi đợi “mốc toàn cục”.
+- Unified event clocks and timezone/`Instant` normalization.
+- Deterministic tie-breakers such as `(eventTime, sourceId, partitionId, offset, eventId)`.
+- Progress across every source to know when it is safe to emit the next timestamp boundary.
+- Late data when older `eventTime` records arrive after emission.
+- Backpressure and queue memory waiting for the "global watermark."
 
-Chỉ gom kết quả theo **completion order** rồi gọi `sorted` có thể giúp batch hữu hạn sau khi đã thu đủ kết quả, nhưng với streaming vô hạn không biết khi nào đã có đủ sự kiện trước mốc hiện tại. Khi đó event-time **watermark** và late-data policy tham gia quyết định khi nào có thể phát.
+Collecting by **completion order** and calling `sorted` can work on finite batches once all results are gathered, yet on infinite streams you cannot tell when all events before a point have arrived. Event-time **watermarks** and late-data policies then govern emission.
 
-### Không nhầm thứ tự nguồn và thứ tự thời gian
+### Do not confuse source order with timestamp order
 
-Hai event A, B có thể đi vào nguồn theo offset A rồi B nhưng timestamp của B lại sớm hơn A. Bảo toàn **offset order** không tự tạo **event-time order**, và sort theo event time có thể đảo thứ tự lệnh cần áp dụng của một tài khoản. Chọn thứ tự theo **hợp đồng thực sự**, không theo từ “order” chung chung.
+Events A and B may enter the source at offset A then B, while B's timestamp precedes A's. Preserving **offset order** does not produce **event-time order**, and sorting by event time can scramble command order for an account. Pick the ordering defined by **the actual contract**, not a vague notion of "order."
 
-## 13. Phát kết quả theo thứ tự chưa chắc sink commit theo thứ tự
+## 13. Emitting in Order Does Not Mean Sink Commits in Order
 
-Một coordinator có thể gọi `emit(A)` rồi `emit(B)`, nhưng nếu hai hàm chỉ tạo HTTP request bất đồng bộ, server có thể commit B trước A.
+A coordinator may call `emit(A)` then `emit(B)`, yet if both just enqueue async HTTP calls, the server can commit B before A.
 
 ```text
 Coordinator: emit(A) -> enqueue request A
              emit(B) -> enqueue request B
 
-Sink:        commit(B) trước commit(A)
+Sink:        commit(B) before commit(A)
 ```
 
-Nếu sink yêu cầu thứ tự quan sát được, cần đảm bảo **cả commit/publish**:
+If the sink requires observable order, guarantee **commit/publish order too**:
 
-- Với một file writer duy nhất, ghi theo thứ tự và đóng/flush đúng lifecycle.
-- Với một transaction hoặc cơ chế commit log, sắp xếp theo sequence rồi commit theo protocol.
-- Với request RPC, đợi xác nhận của A trước khi công bố B khi hợp đồng đòi một chuỗi tổng thể.
-- Với khả năng dùng concurrent sink, chọn per-key ordering hoặc phiên bản tăng đơn điệu/fencing sao cho một kết quả cũ không ghi đè mới.
-- Với object store nhiều file, dùng manifest/version để người đọc thấy một tập kết quả nhất quán, không dựa vào thời gian upload từng phần.
+- For a single file writer, write sequentially and flush/close per lifecycle.
+- For transactions or commit logs, sort by sequence before committing per protocol.
+- For RPCs, await A's acknowledgment before publishing B when global sequence is mandated.
+- For concurrent sinks, use per-key ordering or monotonic versions/fencing so stale results never overwrite newer ones.
+- For multi-file object stores, use manifests/versions so readers see a consistent set regardless of upload completion order.
 
-Nếu tác động không có thứ tự nghiệp vụ, tránh khóa toàn bộ sink chỉ vì “muốn an toàn”. Sử dụng upsert theo key/version, phép cộng có giao thức idempotent hoặc transactional state tùy yêu cầu.
+When effects have no business ordering requirement, avoid locking the whole sink "just to be safe." Use keyed/versioned upserts, idempotent additions, or transactional state as needed.
 
-## 14. Checkpoint và xác nhận offset theo tiền tố liên tục
+## 14. Checkpoints and Contiguous Prefix Offset Acknowledgments
 
-Bảo toàn thứ tự đầu ra liên hệ trực tiếp với **dừng có kiểm soát và phục hồi**. Một consumer nhận offset 100,101,102,103. Nếu 100,102,103 đã có tác động bền nhưng 101 đang retry, không được xác nhận tiến độ qua 101.
+Output ordering ties directly to **controlled stopping and recovery**. A consumer reads offsets 100, 101, 102, 103. If 100, 102, 103 have durable effects while 101 is retrying, progress cannot advance past 101.
 
 ```text
 Offset:          100    101    102    103
-Tác động bền:     OK    WAIT    OK     OK
+Durable effect:   OK    WAIT    OK     OK
 
-Checkpoint an toàn (next offset): 101
+Safe checkpoint (next offset): 101
 ```
 
-Một thuật toán hợp lý giữ **tiền tố liên tục các vị trí đã được xác nhận**. Reorder buffer xử lý tương tự, nhưng cần phân biệt hai con trỏ:
+A sound algorithm tracks a **contiguous prefix of confirmed positions**. Reorder buffers act similarly, yet distinguish two cursors:
 
-- `nextToEmit`: vị trí đầu chưa được **phát từ coordinator**.
-- `nextToAck`: vị trí đầu chưa có **tác động/decision bền vững tương ứng** và chưa được checkpoint.
+- `nextToEmit`: first position not yet **emitted by the coordinator**.
+- `nextToAck`: first position lacking **durable effect/decision** and not yet checkpointed.
 
-Nếu emitter phát A/B vào queue nhưng sink chưa xác nhận, `nextToEmit` có thể **lớn hơn** `nextToAck`. Không được commit checkpoint theo `nextToEmit` khi chưa có bảo đảm bền vững. Trong Java demo, sink thật không tồn tại nên chưa mô phỏng khác biệt này.
+If the emitter dispatches A/B to an async sink queue before confirmation, `nextToEmit` can **exceed** `nextToAck`. Never commit checkpoints at `nextToEmit` without durable confirmation. In the Java demo, no real sink exists, so this distinction is not modeled.
 
-### Trình tự dừng với in-flight task
+### Shutdown sequence with in-flight tasks
 
-Một quy trình điển hình:
+A typical sequence:
 
-1. Ngừng nhận/schedule input mới.
-2. Đợi các task đang xử lý hoàn tất trong một deadline.
-3. Xác định kết quả terminal của từng vị trí và giải quyết chỗ trống bằng retry/quarantine hoặc để chưa hoàn tất.
-4. Commit các tác động đủ điều kiện và checkpoint tiền tố đã cam kết.
-5. Hủy/bàn giao những task còn lại; restart đọc lại từ điểm đã xác nhận.
-6. Đóng resource do run sở hữu, không xóa checkpoint/state cần replay.
+1. Stop admitting/scheduling new inputs.
+2. Wait for active tasks to finish within a deadline.
+3. Resolve terminal outcomes per slot; settle gaps via retry/quarantine or leave unfinished.
+4. Commit eligible effects and checkpoint the committed prefix.
+5. Cancel/hand off remaining tasks; restart reads from the confirmed point.
+6. Close run-owned resources without deleting checkpoints/state needed for replay.
 
-Với streaming có trạng thái, checkpoint cần nhất quán với keyed/window state, dedup ID và tiến độ nguồn. Chỉ lưu offset nhưng để state tổng tiền cũ có thể làm mất đóng góp; lưu state mới nhưng rollback offset mà không có dedup có thể tạo double count.
+In stateful streaming, checkpoints must stay aligned with keyed/window state, dedup IDs, and source progress. Saving offsets while leaving old monetary totals in state loses contributions; saving new state while rolling back offsets without dedup causes double counting.
 
-## 15. State và phép tổng hợp có thể gộp không theo thứ tự
+## 15. State and Aggregations Mergeable Out of Order
 
-Không phải mọi phép tính đều cần tái lập encounter order trước khi aggregate.
+Not every computation needs encounter order restored before aggregating.
 
-| Phép tổng hợp | Có thể gộp các partial result khác thứ tự không? | Điều kiện |
+| Aggregation | Can merge partial results out of order? | Condition |
 | --- | --- | --- |
-| Đếm số bản ghi | Thường có | Mỗi input đóng góp đúng một lần, không tràn |
-| Tổng `BigDecimal` | Thường có | Cùng đơn vị, phép cộng chính xác, không làm tròn ở các nhánh khác nhau |
-| Trung bình | Có, nếu lưu đủ state | Gộp `(sum,count)`; không lấy trung bình không trọng số của các partition |
-| Min/max | Có với comparator nhất quán | Tie-break hoặc quy tắc khi giá trị bằng nhau |
-| Tập ID duy nhất | Có nếu semantics set phù hợp | Identity, retention và conflict resolution rõ |
-| Chuỗi các thao tác tài khoản | Không nhất thiết | Cần thứ tự nghiệp vụ, nhiều thao tác không giao hoán |
-| “Bản ghi đầu tiên” | Phụ thuộc định nghĩa “đầu tiên” | Encounter order hoặc comparator/sequence có nghĩa |
-| “Bản cập nhật mới nhất” | Không dựa vào completion order | Revision/event time/authority và tie-break |
-| Top-K | Có thể gộp ứng viên khi thuật toán đúng | Comparator tổng thể, tie, correction, đủ state |
-| Nối chuỗi/log theo input | Thường cần thứ tự | Nối A+B khác B+A |
+| Record count | Usually yes | Each input counts once, no overflow |
+| `BigDecimal` sum | Usually yes | Same units, exact addition, no divergent per-branch rounding |
+| Average | Yes, with sufficient state | Merge `(sum,count)`; never average unweighted partition averages |
+| Min/max | Yes with consistent comparator | Tie-breaker or equal-value rule |
+| Set of unique IDs | Yes if set semantics fit | Clear identity, retention, and conflict resolution |
+| Sequence of account operations | Not necessarily | Requires business order; many ops do not commute |
+| "First record" | Depends on "first" definition | Meaningful encounter order or comparator/sequence |
+| "Latest update" | Never based on completion order | Revision/event time/authority and tie-breaker |
+| Top-K | Can merge candidates with right algorithm | Total comparator, ties, corrections, sufficient state |
+| Ordered string/log concat | Usually requires order | Concat A+B differs from B+A |
 
-Một phép toán cần xét cả **tính kết hợp** (*associativity*) và **tính giao hoán** (*commutativity*). Tổng số nguyên chính xác có thể gộp khác thứ tự; nối chuỗi thì không. Phép cộng số thực `double` không kết hợp chính xác do làm tròn IEEE 754, nên thứ tự gộp có thể làm thay đổi vài bit cuối; nếu cần kết quả tài chính chính xác, dùng `BigDecimal` với cùng policy scale/rounding.
+Evaluate both **associativity** and **commutativity**. Exact integer sums merge out of order; string concatenation does not. IEEE 754 `double` addition is not strictly associative, so merge order can alter low-order bits; for exact financials, use `BigDecimal` with uniform scale/rounding policies.
 
-Trong DATA_PROCESSING, điểm tối ưu thường là **để các stage map/filter/normalize độc lập chạy song song**, cho group/aggregate gộp theo tính chất toán học, và chỉ áp ràng buộc thứ tự ở **đúng ranh giới** cần xuất ra một sequence.
+In DATA_PROCESSING, the sweet spot is **running independent map/filter/normalize stages in parallel**, merging groups/aggregates by mathematical rules, and enforcing strict ordering **only at the boundary** where a sequenced output is required.
 
-## 16. Độ phức tạp và tài nguyên khi sắp lại kết quả
+## 16. Complexity and Resources When Reordering Results
 
-Gọi:
+Let:
 
-- `N`: số bản ghi của một batch hữu hạn.
-- `P`: số worker có thể chạy đồng thời.
-- `B`: giới hạn số sequence đã gửi nhưng chưa phát.
-- `R`: số result đã hoàn tất đang nằm trong reorder buffer.
-- `C_i`: chi phí xử lý bản ghi thứ i.
-- `K`: số key hoặc partition cần giữ thứ tự riêng.
-- `F`: số kết quả trung bình sinh từ một input nếu fan-out.
+- `N`: records in a finite batch.
+- `P`: concurrently executing workers.
+- `B`: limit on submitted but un-emitted sequences.
+- `R`: completed results buffered in the reorder buffer.
+- `C_i`: processing cost of record i.
+- `K`: keys or partitions maintaining separate order.
+- `F`: average outputs generated per input under fan-out.
 
-Với `TreeMap` và một kết quả terminal mỗi input:
+With `TreeMap` and one terminal result per input:
 
-- Coordinator nhận và chèn result: tối đa `N` lần, khoảng `O(N log B)` cho các thao tác `TreeMap`.
-- Ready buffer tại mọi thời điểm: `O(B)` result tham chiếu, mỗi result có thể chứa payload với kích thước khác nhau.
-- Số task đã gửi nhưng chưa phát: tối đa `B`, với giả định đúng cửa sổ điều phối của ví dụ.
-- Nếu lưu đủ `ordered` để trả list cuối, bộ nhớ của output vẫn là `O(N)`. Stream sang sink tuần tự có thể tránh thành phần này.
-- Khi fan-out, số dòng output có thể là `E=Σ_i F_i`; nếu một result chứa toàn bộ list đầu ra, RAM còn phụ thuộc **kích thước fan-out lớn nhất**, không chỉ B.
-- Nếu giữ reorder buffer riêng cho K partition/key, tổng bộ nhớ theo tổng các `B_k` của các scope đang hoạt động, không mặc nhiên chỉ là một B.
+- Coordinator inserts/removes up to `N` results: roughly `O(N log B)` for `TreeMap` operations.
+- Ready buffer at any instant: `O(B)` result references, each holding payloads of potentially varying size.
+- Submitted yet un-emitted tasks: at most `B` under the example's window guard.
+- If `ordered` retains all results to return a list, overall memory remains `O(N)`. Streaming directly to a sequential sink avoids this.
+- Under fan-out, output rows reach `E=Σ_i F_i`; if one result holds the entire child list, RAM also depends on **max fan-out size**, not just B.
+- When keeping separate reorder buffers for K partitions/keys, total memory scales with the sum of active `B_k`, not a single B.
 
-Về thời gian thực tế, xử lý song song có thể đạt tăng tốc khi tác vụ độc lập và có tài nguyên đủ, nhưng có giới hạn do:
+In practice, parallel execution speeds up independent tasks when resources suffice, yet hits limits from:
 
-- Một task đầu rất chậm gây **head-of-line blocking**.
-- Số worker `P` và số vị trí `B`.
-- CPU, I/O, DB rate limits, connection pool và GC.
-- Chi phí reorder/serialize/commit tuần tự.
-- Key skew, backpressure, checkpoint và retry.
-- Khả năng phát kết quả theo thứ tự làm phần **serial** chi phối.
+- A slow head task causing **head-of-line blocking**.
+- Worker count `P` and window size `B`.
+- CPU, I/O, DB rate limits, connection pools, and GC.
+- Sequential reorder/serialize/commit overhead.
+- Key skew, backpressure, checkpoints, and retries.
+- Ordered emission making the **serial** tail dominate.
 
-Không dự đoán thời gian chạy chỉ bằng `O(N/P)`: tốc độ còn phụ thuộc độ lệch thời gian từng task, contention và phần phải thực hiện nối tiếp.
+Never predict runtime purely via `O(N/P)`: speed also depends on per-task variance, contention, and serial steps.
 
-### Tham số B nên chọn ra sao?
+### How should parameter B be chosen?
 
-B lớn che giấu được nhiều bất thường ngắn khi task chậm, nhưng tăng RAM, tài nguyên đang giữ và số task có thể bị replay sau crash. B nhỏ giúp dễ kiểm soát và giảm memory, nhưng có thể khiến worker rảnh vì một sequence chưa hoàn tất. Đo các metric `peakReadyResults`, `oldestGapAge`, `inFlight`, `submissionBlockedTime`, `outputLag` và `sinkCommitLatency` để chọn giá trị dựa trên workload.
+Larger B absorbs brief slow-task spikes, yet increases RAM, held resources, and replay scope after crashes. Smaller B is easier to bound and cuts memory, yet can leave workers idle behind a stalled sequence. Monitor `peakReadyResults`, `oldestGapAge`, `inFlight`, `submissionBlockedTime`, `outputLag`, and `sinkCommitLatency` to tune for your workload.
 
-## 17. Kiểm chứng thứ tự và đối soát số lượng
+## 17. Verifying Order and Reconciling Counts
 
-Một suite kiểm thử tốt phải chủ động tạo completion order khác input order, không chỉ chạy tập nhỏ trùng hợp hoàn thành theo thứ tự.
+A good test suite deliberately forces completion order to diverge from input order, rather than testing small datasets that happen to finish in order.
 
-| Trường hợp | Cách thiết lập | Kết quả cần đạt |
+| Case | Setup | Expected result |
 | --- | --- | --- |
-| Một task | N=1, worker=1 | Một kết quả đúng vị trí |
-| Batch rỗng | N=0 | Không chờ mãi, không tạo result giả |
-| Task đầu chậm | index 0 chậm, 1–2 nhanh | Emit 0 trước 1 và 2 |
-| Task giữa chậm | index 1 chậm, 0/2/3 nhanh | Chờ 1 trước khi emit 2 |
-| Completion order thay đổi | Ngẫu nhiên hóa latency | Output vẫn giống thứ tự input |
-| Bounded buffer | B=3, input dài | `submitted - emitted ≤ 3`, peak buffer ≤ 3 |
-| Bằng số worker | `P=B` | Không gửi vượt cửa sổ outstanding |
-| Một bản REJECTED | Filter một input ở giữa | Không tạo payload nhưng con trỏ vẫn tiến |
-| Một bản FAILED terminal | Validation sai và quarantine thành công | Có decision và reason, không treo vị trí sau |
-| Lỗi retry chưa xong | Index 3 pending | Không emit/ack qua 3 |
-| Duplicate completion | Hai attempt trả cùng index | Không phát hai lần; có conflict policy |
-| Timeout/cancel | Một task kéo dài quá deadline | Không gọi nó là success, không xóa resource task còn dùng |
-| One-to-many | Một input sinh 0/3 outputs | Thứ tự group và subIndex đúng |
-| Parallel Stream | Ordered list + `parallelStream().map().toList()` | Kết quả đúng encounter order |
-| `forEach` trên parallel stream | Callback với sleep khác nhau | Không viết test bắt buộc callback theo input order |
-| Map không có thứ tự | `HashMap.entrySet()` | Không suy encounter order nghiệp vụ |
-| Per-key order | HCM chậm, HN nhanh | Mỗi key đúng sequence; không buộc thứ tự toàn cục nếu không yêu cầu |
-| Per-partition checkpoint | Offset 100,102 xong; 101 pending | `nextToAck` không vượt 101 |
-| Crash sau sink trước ack | Sink đã commit, offset chưa tăng | Replay không nhân kết quả nhờ idempotency |
-| Event time đến muộn | Sự kiện cũ đến sau watermark | Late policy rõ, không âm thầm đổi processing time |
-| Distributed retry | Worker cũ và mới cùng chạy một task | Fencing/idempotent sink; chỉ một kết quả có quyền công bố |
-| Thay rule version | Same input, reference snapshot khác | Kết quả có version, không lẫn hai chính sách |
+| Single task | N=1, worker=1 | One result in exact slot |
+| Empty batch | N=0 | Does not hang, emits no bogus results |
+| Slow head task | index 0 slow, 1–2 fast | Emits 0 before 1 and 2 |
+| Slow middle task | index 1 slow, 0/2/3 fast | Waits for 1 before emitting 2 |
+| Varied completion order | Randomized latencies | Output still matches input order |
+| Bounded buffer | B=3, long input | `submitted - emitted ≤ 3`, peak buffer ≤ 3 |
+| Equal to worker count | `P=B` | Never submits past outstanding window |
+| One REJECTED item | Filter middle input | Produces no payload, yet cursor advances |
+| One terminal FAILED item | Invalid input quarantined cleanly | Has decision and reason; never stalls later indices |
+| Pending retry error | Index 3 pending | Never emits or acks past 3 |
+| Duplicate completion | Two attempts return same index | Never emits twice; conflict policy applies |
+| Timeout/cancel | Task exceeds deadline | Never marked success; never deletes still-used resources |
+| One-to-many | Single input yields 0/3 outputs | Group and `subIndex` ordering preserved |
+| Parallel Stream | Ordered list + `parallelStream().map().toList()` | Result preserves encounter order |
+| `forEach` on parallel stream | Callbacks with varied sleep | Never assert callback invocation matches input order |
+| Unordered map | `HashMap.entrySet()` | Never infer business encounter order |
+| Per-key order | HCM slow, HN fast | Each key keeps sequence; no unnecessary global lock |
+| Per-partition checkpoint | Offsets 100,102 done; 101 pending | `nextToAck` does not pass 101 |
+| Crash after sink before ack | Sink committed, offset unchanged | Idempotent replay prevents double output |
+| Late event time | Old event arrives past watermark | Clear late policy; never silently switches to processing time |
+| Distributed retry | Old and new worker run same task | Fencing/idempotent sink; one authoritative output |
+| Rule version shift | Same input, new reference snapshot | Versioned output; never mix two policies |
 
-### Bất biến 1 — Mỗi input có một quyết định terminal
+### Invariant 1 — Every input gets one terminal decision
 
-Với một batch đã phân loại hoàn chỉnh, gồm cả trường hợp filter và lỗi:
+For a completely classified batch, including filtered and failed records:
 
 \[
 N_{\mathrm{input}} =
@@ -916,69 +916,69 @@ N_{\mathrm{rejected}}+
 N_{\mathrm{failed}}.
 \]
 
-Trong ví dụ, `6=4+1+1`. Nếu tác vụ bị hủy giữa chừng, phải có `N_{\mathrm{unprocessed}}` ở báo cáo attempt thay vì tự biến chúng thành failed.
+In the example, `6=4+1+1`. If a batch cancels mid-way, report `N_{\mathrm{unprocessed}}` on the attempt report instead of falsely classifying them as failed.
 
-### Bất biến 2 — Thứ tự công bố không giảm
+### Invariant 2 — Non-decreasing emission order
 
-Với chuỗi kết quả terminal được phát `r_0,r_1,\ldots` có sequence liên tục của batch:
+For an emitted terminal sequence `r_0,r_1,\ldots` with contiguous 0-based batch indices:
 
 \[
 r_i.\mathrm{sequence}=i
 \]
 
-khi xuất đủ một decision cho mỗi input có index 0-based. Nếu chỉ công bố payload của SUCCESS, chỉ yêu cầu sequence của các payload được phát **tăng nghiêm ngặt**, còn các vị trí bị reject/fail đã được giải quyết theo policy.
+when emitting one decision per input. If emitting only `SUCCESS` payloads, emitted payload sequences must be **strictly increasing**, while rejected/failed positions are already settled per policy.
 
-### Bất biến 3 — Bộ đệm không vượt ngân sách
+### Invariant 3 — Buffer stays within budget
 
 \[
 0 \le \mathrm{nextToSubmit}-\mathrm{nextToEmit}\le B.
 \]
 
-Kiểm tra trong các thời điểm gửi task, khi task hoàn tất và sau khi giải phóng nhiều vị trí liên tiếp. Trong môi trường nhiều thread, biến giám sát này phải lấy snapshot nhất quán; không dựa vào hai metric đọc ở hai thời điểm khác nhau.
+Check at submission, completion, and after draining consecutive ready items. In multi-threaded contexts, read this invariant from a consistent snapshot rather than two unsynchronized metrics.
 
-### Bất biến 4 — Thứ tự replay không đổi quyết định nghiệp vụ
+### Invariant 4 — Replay order does not alter business decisions
 
-Với cùng input có thứ tự, rule/reference version cố định và các phép biến đổi độc lập, output terminal theo index phải giống nhau, dù completionOrder thay đổi. Nếu nghiệp vụ có side effect, phải kết hợp idempotency/transaction để bảo đảm **kết quả đã commit** tương đương.
+Given identical ordered input, fixed rule/reference versions, and independent transforms, terminal outputs by index remain identical regardless of `completionOrder`. With side effects, combine idempotency/transactions so **committed results** match.
 
-### Bất biến 5 — Tiền tố acknowledgment bền vững
+### Invariant 5 — Durable acknowledgment prefix
 
-Checkpoint theo offset kế tiếp của một partition chỉ được tăng khi mọi tác động/decision bắt buộc trước vị trí ấy đã bền vững; không suy từ `maxCompletedIndex` hoặc `lastFetchedOffset`.
+A partition's next-offset checkpoint advances only after all mandatory effects/decisions prior to that offset are durable; never infer it from `maxCompletedIndex` or `lastFetchedOffset`.
 
-## 18. Quan sát vận hành và cảnh báo
+## 18. Operational Observability and Alerting
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `next_expected_sequence` | Vị trí đầu tiên chưa được emit |
-| `max_submitted_sequence` | Vị trí lớn nhất đã schedule |
-| `in_flight_tasks` | Số task đang chạy/đợi kết quả |
-| `ready_reorder_buffer_size` | Số result đã xong nhưng chưa phát |
-| `peak_ready_buffer_size` | Đỉnh buffer; kiểm tra giới hạn B |
-| `oldest_gap_age_seconds` | Vị trí sớm nhất đã chờ bao lâu |
-| `submission_blocked_seconds` | Tổng thời gian không nạp thêm do cửa sổ outstanding đầy |
-| `completion_to_emit_latency` | Độ trễ giữa worker hoàn thành và result được phát |
-| `input_to_commit_latency` | Độ trễ end-to-end tới sink committed |
-| `out_of_order_completion_count` | Bao nhiêu lần task hoàn thành khác vị trí đang chờ |
-| `retry_count` và `timeout_count` | Nguồn làm xuất hiện lỗ hổng lâu |
-| `terminal_failure_count` | Bản lỗi đã được quyết định và lưu bền theo hợp đồng |
-| `sink_commit_lag` | Chênh lệch giữa phát và được sink xác nhận |
-| `checkpoint_next_offset` | Vị trí tiếp tục an toàn, theo partition |
-| `partition_skew` và `hot_key_fraction` | Sự lệch tải theo key/partition |
-| `late_event_count` | Event đến muộn do event-time progress |
-| `output_duplicate_prevented_count` | Replay đã được dedup/upsert đúng chính sách |
+| `next_expected_sequence` | Earliest un-emitted position |
+| `max_submitted_sequence` | Highest scheduled position |
+| `in_flight_tasks` | Tasks currently running/awaiting result |
+| `ready_reorder_buffer_size` | Finished results awaiting emission |
+| `peak_ready_buffer_size` | Buffer high-water mark; validates bound B |
+| `oldest_gap_age_seconds` | How long the earliest gap has been waiting |
+| `submission_blocked_seconds` | Time spent paused because outstanding window is full |
+| `completion_to_emit_latency` | Delay between worker completion and result emission |
+| `input_to_commit_latency` | End-to-end latency through sink commit |
+| `out_of_order_completion_count` | How often tasks finish out of expected sequence |
+| `retry_count` and `timeout_count` | Sources of lingering gaps |
+| `terminal_failure_count` | Failed records durably decided per contract |
+| `sink_commit_lag` | Gap between emission and sink confirmation |
+| `checkpoint_next_offset` | Safe resume position per partition |
+| `partition_skew` and `hot_key_fraction` | Load skew by key/partition |
+| `late_event_count` | Late arrivals by event-time progress |
+| `output_duplicate_prevented_count` | Replays absorbed via dedup/upsert policy |
 
-Nếu `next_expected_sequence` đứng lâu, hãy tìm task chậm/lỗi, log theo `sourcePosition`, `eventId`, `attemptId` và worker owner. Không biến `eventId` thành một nhãn metric độ lớn không giới hạn; dùng trace/log có quyền truy cập và retention để điều tra chi tiết.
+If `next_expected_sequence` stalls, inspect the slow/failing task, logging `sourcePosition`, `eventId`, `attemptId`, and worker owner. Never make `eventId` an unbounded metric label; use access-controlled traces/logs with retention for deep investigations.
 
-Một cảnh báo tốt phân biệt:
+Good alerts distinguish:
 
-- **CPU/DB chậm:** nhiều in-flight, latency xử lý cao.
-- **Head-of-line blocking:** nhiều ready result nhưng `nextToEmit` không tăng.
-- **Sink chậm:** emitter đã có đủ kết quả nhưng sink commit lag tăng.
-- **Retry storm:** cùng vị trí có nhiều attempt, timeout nhiều.
-- **Global ordering quá chặt:** một partition giữ tất cả kết quả khác dù chúng độc lập về nghiệp vụ.
+- **Slow CPU/DB:** high in-flight, high processing latency.
+- **Head-of-line blocking:** many ready results while `nextToEmit` stays frozen.
+- **Slow sink:** emitter has results ready, yet sink commit lag climbs.
+- **Retry storm:** repeated attempts and timeouts on the same slot.
+- **Overly strict global ordering:** one partition stalls unrelated keys.
 
-## 19. Bài tập vận dụng
+## 19. Practice Exercises
 
-Một nền tảng thương mại điện tử xử lý batch và stream giao dịch từ bốn partition. Mỗi event có `tenantId`, `eventId`, `revision`, `accountId`, `amount`, `eventTime`, `partitionId` và `offset`. Pipeline:
+An e-commerce platform processes transaction batches and streams from four partitions. Each event carries `tenantId`, `eventId`, `revision`, `accountId`, `amount`, `eventTime`, `partitionId`, and `offset`. Pipeline:
 
 ```text
 source (partition + offset)
@@ -991,29 +991,28 @@ source (partition + offset)
   -> sink + checkpoint
 ```
 
-Do một số phép join chậm, task có thời gian hoàn tất khác nhau. Doanh nghiệp yêu cầu **cập nhật cho cùng account phải có thứ tự revision**, còn thống kê doanh thu giữa các account có thể song song. Dữ liệu lỗi cần quarantine, event đến muộn có thể correction và hệ thống phải resume an toàn sau restart.
+Because some joins are slow, task completion times vary. Business requires **updates for the same account to obey revision order**, whereas revenue stats across accounts can run in parallel. Invalid records require quarantine, late events may trigger corrections, and the system must resume safely on restart.
 
-Hãy giải quyết:
+Solve:
 
-1. Định nghĩa **encounter order**, **event-time order**, **per-account order** và **per-partition offset order** của đầu vào. Giải thích vì sao không thể coi chúng là một thứ tự duy nhất.
-2. Thiết kế cách gán `sourcePosition=(partitionId,offset)`, `businessKey=accountId` và revision/tie-break riêng. Nêu trường hợp cần reorder trước hay sau dedup.
-3. Vẽ sơ đồ worker pool, queue, result buffer, coordinator, sink và checkpoint. Chỉ rõ ai sở hữu mutable state.
-4. Viết Java 17 dùng `ExecutorCompletionService`, `TreeMap` hoặc cấu trúc tương đương để giữ thứ tự trong mỗi partition nhưng cho các partition chạy song song.
-5. Đặt giới hạn `B` cho tổng vị trí outstanding. Chứng minh bound bằng bất biến `nextToSubmit-nextToEmit ≤ B`; so sánh với chỉ giới hạn số task đang chạy.
-6. Giả lập index 10 mất 2 giây trong khi 11–15 hoàn tất trong 20 ms. Quan sát head-of-line blocking, peak ready buffer và worker utilization.
-7. Thiết kế cách xử lý input index 12 bị filter (0 output), index 13 fan-out thành 4 output, index 14 có lỗi validation, index 15 retry ba lần. Không làm con trỏ mắc kẹt hoặc ghi trùng.
-8. Cho biết khi nào `parallelStream().map(...).toList()` đủ; khi nào dùng `forEachOrdered`; khi nào cần coordinator vì sink/API bất đồng bộ.
-9. Thiết kế callback sink có xác nhận bền vững và một `nextToAck` riêng, không lấy `nextToEmit` làm checkpoint nếu sink còn pending.
-10. Thiết kế rollback/idempotency nếu worker A xử lý offset 105, mất callback, worker B retry 105 và worker A bất ngờ ghi muộn.
-11. Nếu yêu cầu sắp theo event time toàn cầu, chỉ ra vai trò watermark, allowed lateness, tie-break, correction và lượng state phải giữ.
-12. Đề xuất ít nhất 12 bài test gồm reorder, filter, failed decision, retry, crash before/after commit, duplicate attempt, per-key order, missing offset, fan-out, bounded buffer và rebalance.
-13. Đề xuất metric và ngưỡng quan sát theo head-of-line age, sink lag, peak ready buffer, retry storm và thông lượng, đồng thời giải thích đánh đổi khi tăng B hoặc giảm số ràng buộc thứ tự.
+1. Define **encounter order**, **event-time order**, **per-account order**, and **per-partition offset order** for the input. Explain why they cannot be collapsed into a single order.
+2. Design assignment of `sourcePosition=(partitionId,offset)`, `businessKey=accountId`, and dedicated revision/tie-breakers. Note cases needing reordering before versus after dedup.
+3. Diagram the worker pool, queues, result buffer, coordinator, sink, and checkpoint. Indicate who owns mutable state.
+4. Write Java 17 using `ExecutorCompletionService`, `TreeMap`, or equivalent to preserve per-partition order while running partitions in parallel.
+5. Set bound `B` on total outstanding positions. Prove the bound via `nextToSubmit-nextToEmit ≤ B`; compare with bounding only active tasks.
+6. Simulate index 10 taking 2 seconds while 11–15 finish in 20 ms. Observe head-of-line blocking, peak ready buffer, and worker utilization.
+7. Design handling for index 12 filtered (0 outputs), index 13 fanning out to 4 outputs, index 14 failing validation, and index 15 retrying three times—without stalling the cursor or writing duplicates.
+8. Identify when `parallelStream().map(...).toList()` suffices, when `forEachOrdered` applies, and when a coordinator is needed due to async sinks/APIs.
+9. Design a sink callback with durable confirmation and a separate `nextToAck`, never using `nextToEmit` as the checkpoint while sink commits are pending.
+10. Design rollback/idempotency when worker A processes offset 105, loses its callback, worker B retries 105, and worker A unexpectedly writes late.
+11. If global event-time sorting is requested, explain watermarks, allowed lateness, tie-breakers, corrections, and state retention.
+12. Propose at least 12 tests covering reordering, filtering, failed decisions, retries, crashes before/after commit, duplicate attempts, per-key order, missing offsets, fan-out, bounded buffers, and rebalances.
+13. Propose metrics and alert thresholds for head-of-line age, sink lag, peak ready buffer, retry storms, and throughput, explaining trade-offs of raising B or relaxing ordering constraints.
 
-**Tiêu chí hoàn thành:** một reviewer phải chỉ ra **thứ tự nào được bảo toàn, ở scope nào, sequence lấy từ đâu, vị trí nào đang chặn, dữ liệu nào được giữ trong buffer, khi nào được phát và khi nào mới được xác nhận bền vững**. Tăng số worker chỉ là tối ưu sau khi đã bảo đảm những bất biến đó.
+**Completion criteria:** a reviewer must be able to point to **which order is preserved, at what scope, where sequences come from, which slot is blocking, what is buffered, when results emit, and when durability is confirmed**. Increasing workers is only an optimization after those invariants hold.
 
-## Ghi nhớ
+## Summary
 
-**Thứ tự hoàn thành tác vụ không phải thứ tự đầu vào và không phải thứ tự commit.** Với Java Collections/Stream API, ordered parallel stream có thể bảo toàn thứ tự kết quả khi collect, nhưng `forEach` và callback I/O không tự bảo đảm thứ tự nghiệp vụ. Với executor bất đồng bộ, cần gắn sequence ổn định, gom kết quả vào reorder buffer và chỉ phát **tiền tố liên tục**.
+**Task completion order is neither input order nor commit order.** With Java Collections/Stream API, ordered parallel streams preserve result order upon collecting, yet `forEach` and async I/O callbacks do not automatically preserve business order. With asynchronous executors, attach stable sequences, collect into a reorder buffer, and emit only a **contiguous prefix**.
 
-Trong DATA_PROCESSING, **giới hạn cả số vị trí đã gửi nhưng chưa phát** để tránh buffer tăng không kiểm soát khi một task chậm; bản ghi bị lọc/lỗi vẫn cần quyết định terminal để không kẹt sequence. Chỉ áp thứ tự toàn cục nếu thực sự cần; ưu tiên thứ tự theo key/partition khi phù hợp, và phân biệt con trỏ **đã phát** với **đã commit/ack** để retry, checkpoint, streaming và xử lý phân tán không làm mất hoặc nhân dữ liệu. **Đúng thứ tự là một hợp đồng xuyên suốt từ nguồn tới kết quả bền vững, không chỉ là một hàm sort ở cuối pipeline.**
-
+In DATA_PROCESSING, **bound total submitted-but-unemitted positions** to prevent unbounded buffer growth behind a slow task; filtered/failed records still need terminal decisions so sequences do not jam. Apply global ordering only when truly needed; prefer per-key/per-partition order where valid, and separate **emitted** from **committed/acked** cursors so retries, checkpoints, streaming, and distributed runs neither lose nor duplicate data. **Correct ordering is an end-to-end contract from source to durable output, not just a sort call at the end of a pipeline.**

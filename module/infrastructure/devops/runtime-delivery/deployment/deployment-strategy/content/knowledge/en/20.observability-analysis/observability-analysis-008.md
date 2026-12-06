@@ -1,251 +1,251 @@
-# Xử lý dữ liệu đến chậm, thiếu nhãn hoặc số mẫu quá nhỏ
+# Handling Late-Arriving Data, Missing Labels, or Insufficient Sample Sizes
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, quan sát và phân tích giúp nhóm quyết định một bản phát hành có an toàn để tiếp tục mở rộng hay cần tạm dừng, điều tra hoặc rollback. Quyết định này chỉ đáng tin khi dữ liệu telemetry đủ mới, có nhãn cần thiết để phân tách đúng phiên bản/region và có đủ mẫu để diễn giải tỷ lệ lỗi, latency hoặc chỉ số nghiệp vụ.
+In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, observability and analysis help teams decide whether a release is safe to expand or must be paused, investigated, or rolled back. Those decisions are trustworthy only when telemetry data is fresh enough, carries the labels required to separate versions/regions accurately, and contains enough samples to interpret error rates, latency, or business metrics.
 
-Ba vấn đề thường làm sai lệch kết luận là **dữ liệu đến chậm**, **thiếu nhãn (label/attribute)** và **số mẫu quá nhỏ**. Dữ liệu đến chậm có thể khiến dashboard tạm thời đánh giá thấp lỗi; thiếu nhãn có thể trộn stable với canary hoặc region này với region khác; số mẫu quá nhỏ khiến một vài request lỗi làm tỷ lệ biến động mạnh hoặc khiến p95/p99 không có ý nghĩa. Các vấn đề có thể xuất hiện cùng lúc: một region ít traffic vừa thiếu mẫu, vừa có log đến muộn, khiến nhóm tưởng canary khỏe hơn thực tế.
+Three issues commonly distort conclusions: **late-arriving data**, **missing labels/attributes**, and **insufficient sample sizes**. Late data causes dashboards to temporarily undercount errors; missing labels mix stable with canary or one region with another; small samples make a handful of failures swing percentages wildly or render p95/p99 meaningless. All three can strike simultaneously: a low-traffic region has both few samples and delayed logs, tricking teams into thinking canary looks healthier than reality.
 
-Bài học này trình bày cách nhận diện và xử lý ba loại vấn đề, bảo toàn ngữ nghĩa của dữ liệu, đánh giá độ đầy đủ trước khi ra quyết định và áp dụng vào rollout Recreate, Rolling Update, Blue-Green hoặc Canary.
+This lesson covers how to detect and handle all three issues, preserve data semantics, evaluate data adequacy before deciding, and apply these practices to Recreate, Rolling Update, Blue-Green, or Canary rollouts.
 
-## 1. Ba câu hỏi trước khi diễn giải dashboard
+## 1. Three Questions Before Interpreting a Dashboard
 
-Trước khi kết luận phiên bản mới tốt hay xấu, hãy kiểm tra:
+Before concluding whether a new version is good or bad, check:
 
-1. **Dữ liệu có đủ mới không?** Sự kiện xảy ra lúc nào, được thu thập lúc nào và đã đến hệ thống phân tích chưa?
-2. **Dữ liệu có phân loại đúng không?** Có đủ `service`, `version`, `region`, `route` hoặc các chiều cần thiết để so sánh đúng nhóm không?
-3. **Có đủ mẫu không?** Tử số, mẫu số và số quan sát có đủ để tỷ lệ hoặc percentile ổn định không?
+1. **Is the data fresh enough?** When did events occur, when were they collected, and have they reached the analytics store yet?
+2. **Is the data categorized properly?** Are `service`, `version`, `region`, `route`, or other required dimensions present to compare groups fairly?
+3. **Are there enough samples?** Are numerators, denominators, and observation counts large enough for stable ratios or percentiles?
 
-Nếu một trong ba câu trả lời chưa đạt, kết quả nên được đánh dấu provisional/insufficient data và điều tra thêm. Không nên coi một biểu đồ trống hoặc một tỷ lệ bằng 0 là bằng chứng hệ thống không có lỗi.
+If any of the three checks fails, mark results as provisional/insufficient data and investigate further. Never treat an empty chart or a 0% rate as proof of zero errors.
 
-## 2. Dữ liệu telemetry đến chậm
+## 2. Late-Arriving Telemetry Data
 
-### 2.1. Phân biệt event time, ingestion time và processing time
+### 2.1. Distinguishing Event Time, Ingestion Time, and Processing Time
 
-Một sự kiện quan sát có thể có nhiều mốc thời gian:
+An observability event carries multiple timestamps:
 
-- **Event time:** thời điểm sự kiện thực sự xảy ra ở ứng dụng hoặc nguồn phát.
-- **Ingestion time:** thời điểm collector, broker hoặc hệ thống telemetry nhận được sự kiện.
-- **Processing time:** thời điểm pipeline xử lý, tổng hợp hoặc ghi dữ liệu vào kho phân tích.
-- **Query time:** thời điểm dashboard hoặc alert đọc dữ liệu.
+- **Event time:** when the event actually occurred in the application or source.
+- **Ingestion time:** when the collector, broker, or telemetry backend received the event.
+- **Processing time:** when the pipeline processed, aggregated, or wrote the data to the store.
+- **Query time:** when the dashboard or alert queried the data.
 
-Ví dụ, một request xảy ra lúc 10:00:03, ứng dụng ghi log tại chỗ nhưng collector bị mất kết nối; log đến backend lúc 10:02:30 và được đưa vào dashboard lúc 10:02:35. Nếu truy vấn chỉ nhìn dữ liệu đã ingest đến 10:01, lỗi của request đó chưa xuất hiện dù nó đã xảy ra.
+For example, a request occurs at 10:00:03, the app logs locally while the collector is disconnected; logs reach the backend at 10:02:30 and appear on the dashboard at 10:02:35. A query inspecting only data ingested by 10:01 will miss that request's failure even though it already happened.
 
-| Trường thời gian | Ví dụ | Dùng để làm gì |
+| Timestamp field | Example | Purpose |
 |---|---|---|
-| `event_timestamp` | 10:00:03 | Xếp sự kiện vào cửa sổ thời gian đã xảy ra |
-| `observed_timestamp` / `ingestion_timestamp` | 10:02:30 | Đo độ trễ thu thập và phát hiện pipeline chậm |
-| `processed_timestamp` | 10:02:32 | Đo thời gian xử lý/đưa vào kho |
-| `query_timestamp` | 10:02:35 | Xác định độ mới tại thời điểm dashboard được xem |
+| `event_timestamp` | 10:00:03 | Place event into the time window when it occurred |
+| `observed_timestamp` / `ingestion_timestamp` | 10:02:30 | Measure collection lag and detect pipeline delays |
+| `processed_timestamp` | 10:02:32 | Measure processing/storage pipeline latency |
+| `query_timestamp` | 10:02:35 | Determine freshness at the moment the dashboard is viewed |
 
-Tên field cụ thể phụ thuộc schema và nền tảng. Điều quan trọng là không ghi đè event time bằng thời điểm ingest nếu mục tiêu là phân tích theo thời điểm nghiệp vụ xảy ra.
+Exact field names depend on schemas and platforms. Critically, never overwrite event time with ingestion time when analyzing by when business events actually occurred.
 
-### 2.2. Nguyên nhân dữ liệu đến muộn
+### 2.2. Causes of Late-Arriving Data
 
-- Agent hoặc collector bị mất kết nối rồi gửi bù dữ liệu đã buffer.
-- Queue/broker có backlog, consumer bị chậm hoặc partition mất cân bằng.
-- Retry và exponential backoff làm batch đến sau batch mới hơn.
-- Ứng dụng gửi telemetry theo batch hoặc chỉ flush khi đóng tiến trình.
-- Đồng hồ máy lệch, timezone không thống nhất hoặc timestamp bị tạo sai.
-- Remote write, network hoặc storage bị throttling.
-- Trace/log được xử lý qua nhiều pipeline có độ trễ khác nhau.
-- Một region có đường truyền đến telemetry backend chậm hơn region khác.
+- Agents or collectors lose connectivity and flush buffered data later.
+- Queues/brokers build backlogs, consumers lag, or partitions skew.
+- Retries and exponential backoff deliver older batches after newer ones.
+- Applications batch telemetry or flush only on process shutdown.
+- Host clock skew, mismatched timezones, or malformed timestamps.
+- Remote writes, networks, or storage undergo throttling.
+- Traces/logs travel through pipelines with differing latencies.
+- One region has slower network paths to the telemetry backend than another.
 
-Không phải mọi dữ liệu đến muộn đều là lỗi của ứng dụng được quan sát. Cần tách độ trễ telemetry khỏi latency của request và khỏi độ trễ nghiệp vụ.
+Not all late data indicates a fault in the observed application. Separate telemetry pipeline lag from request latency and business delays.
 
-## 3. Event-time window, watermark và allowed lateness
+## 3. Event-Time Windows, Watermarks, and Allowed Lateness
 
-Với dữ liệu stream, hệ thống thường gom sự kiện vào các cửa sổ thời gian. Nếu dùng processing time, sự kiện được tính vào cửa sổ khi pipeline nhận nó; nếu dùng event time, sự kiện được tính theo lúc nó thực sự xảy ra.
+In streaming systems, events are grouped into time windows. Processing-time windowing assigns events when the pipeline receives them; event-time windowing assigns events based on when they actually occurred.
 
-**Watermark** là ước lượng của pipeline về mốc event time mà phần lớn sự kiện trước đó đã đến. Watermark không chứng minh rằng sẽ không còn sự kiện muộn; nó là cơ chế cân bằng giữa độ trễ kết quả và khả năng chờ dữ liệu.
+A **watermark** is the pipeline's estimate of the event-time threshold prior to which most events have arrived. Watermarks do not guarantee zero later events; they trade off result latency against completeness.
 
-**Allowed lateness** là khoảng thời gian bổ sung mà hệ thống chấp nhận sự kiện đến sau watermark để cập nhật kết quả cửa sổ. Hành vi sau khi hết allowed lateness phụ thuộc công cụ: có thể bỏ sự kiện, đưa vào side output/dead-letter, hoặc xử lý bằng một luồng cập nhật riêng.
+**Allowed lateness** is the extra grace period during which the system accepts events arriving past the watermark to update window results. Behavior after allowed lateness expires depends on the tool: dropping events, routing to a side output/dead-letter, or triggering a separate reconciliation pass.
 
-Ví dụ, nhóm phân tích error rate theo cửa sổ event-time 5 phút và cho phép dữ liệu đến muộn thêm 2 phút:
+For example, a team analyzes error rates in 5-minute event-time windows with 2 minutes of allowed lateness:
 
-1. Cửa sổ 10:00–10:05 được tạo từ event timestamp.
-2. Watermark vượt 10:05 nhưng hệ thống vẫn giữ cửa sổ trong khoảng allowed lateness.
-3. Log lỗi có event time 10:04:50 đến lúc 10:06:10; kết quả cửa sổ được cập nhật.
-4. Sau khi hết thời gian chấp nhận muộn, sự kiện đến lúc 10:09 có thể không còn cập nhật kết quả chính; cần ghi nhận hoặc xử lý theo chính sách late-data.
+1. The 10:00–10:05 window is populated by event timestamp.
+2. The watermark passes 10:05, yet the system keeps the window open during allowed lateness.
+3. An error log with event time 10:04:50 arrives at 10:06:10; the window result updates.
+4. Once allowed lateness expires, an event arriving at 10:09 may no longer update primary results; capture or handle it via late-data policy.
 
-Không nên chọn allowed lateness quá ngắn khiến nhiều sự kiện hợp lệ bị bỏ, cũng không nên kéo dài vô hạn làm kết quả không bao giờ ổn định. Hãy đo phân bố ingestion delay theo source/region và chọn cửa sổ dựa trên SLO phân tích.
+Avoid setting allowed lateness too short (dropping valid events) or infinitely long (never stabilizing results). Measure ingestion delay distributions per source/region and set windows based on analysis SLAs.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng phát event lúc 10:04:50] --> B[Collector / Queue]
-    B -->|Đến đúng hạn| C[Event-time window 10:00–10:05]
-    B -->|Đến muộn lúc 10:06:10| D{Còn allowed lateness?}
-    D -->|Có| E[Cập nhật kết quả cửa sổ]
-    D -->|Không| F[Late-data side output / audit]
+    A[App emits event at 10:04:50] --> B[Collector / Queue]
+    B -->|On time| C[Event-time window 10:00–10:05]
+    B -->|Arrives late at 10:06:10| D{Within allowed lateness?}
+    D -->|Yes| E[Update window result]
+    D -->|No| F[Late-data side output / audit]
     C --> G[Dashboard provisional/final]
     E --> G
 ```
 
-### 3.1. Dữ liệu đến muộn và out-of-order
+### 3.1. Late and Out-of-Order Data
 
-Out-of-order xảy ra khi sự kiện sau đến trước sự kiện trước. Ví dụ, event version 12 đến backend trước version 11 do retry hoặc queue partition khác nhau. Nếu pipeline chỉ cộng dồn mà không kiểm tra event ID/version, kết quả có thể bị ghi lùi hoặc tính trùng.
+Out-of-order delivery happens when newer events arrive before older ones. For instance, event version 12 reaches the backend before version 11 due to retries or separate queue partitions. Pipelines that simply append without checking event IDs/versions risk rolling state backward or double counting.
 
-Các biện pháp:
+Mitigations:
 
-- Giữ event timestamp và ingestion timestamp riêng.
-- Dùng event ID duy nhất để deduplicate.
-- Dùng sequence/version hoặc commit offset khi thứ tự nghiệp vụ quan trọng.
-- Cho phép cập nhật cửa sổ trong allowed lateness.
-- Đánh dấu kết quả provisional cho đến khi watermark đạt điều kiện.
-- Lưu late event để backfill/recompute khi có giá trị phân tích.
+- Store event timestamp and ingestion timestamp separately.
+- Deduplicate using unique event IDs.
+- Use sequence/version numbers or commit offsets when business order matters.
+- Allow window updates within allowed lateness.
+- Mark results provisional until watermarks clear conditions.
+- Retain late events for backfill/recomputation when analytically valuable.
 
-### 3.2. Deduplication và backfill
+### 3.2. Deduplication and Backfill
 
-Khi collector retry, cùng một event có thể được gửi nhiều lần. Deduplicate theo event ID hoặc khóa tự nhiên phù hợp; không dùng timestamp đơn lẻ làm ID vì nhiều event có thể xảy ra cùng thời điểm.
+When collectors retry, the same event may arrive multiple times. Deduplicate by event ID or a suitable natural key; never use timestamp alone as an ID since multiple events share timestamps.
 
-Backfill cần idempotent. Chạy lại một khoảng thời gian không được cộng trùng số request hoặc số lỗi. Có thể ghi kết quả theo khóa `(window_start, dimensions, aggregation_version)` rồi thay thế/merge theo quy tắc xác định; cần lưu phiên bản pipeline để biết kết quả được tính bằng logic nào.
+Backfills must be idempotent. Replaying a time range must never double-count requests or errors. Write results keyed by `(window_start, dimensions, aggregation_version)` using deterministic replace/merge rules; record pipeline versions so you know which logic produced each result.
 
-Với metric dạng counter, không cộng lại toàn bộ snapshot counter như thể đó là delta. Với histogram hoặc aggregate, phải hiểu dữ liệu là cumulative hay delta và semantics của backend trước khi replay.
+For counter metrics, never re-sum full counter snapshots as deltas. For histograms or aggregates, understand whether data is cumulative or delta and verify backend semantics before replaying.
 
-## 4. Đo và hiển thị độ trễ dữ liệu
+## 4. Measuring and Displaying Data Lag
 
-Một dashboard phân tích rollout nên có chỉ số freshness/completeness riêng, thay vì chỉ hiển thị error rate và latency.
+Rollout analysis dashboards should include dedicated freshness/completeness metrics alongside error rates and latency.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Cách hiểu |
+| Metric | Meaning |
 |---|---|
-| Ingestion lag | `ingestion_timestamp - event_timestamp`; cho biết dữ liệu đến muộn bao lâu |
-| Processing lag | `processed_timestamp - ingestion_timestamp`; cho biết pipeline xử lý chậm bao lâu |
-| Data freshness | Thời điểm event mới nhất đã ingest so với thời gian hiện tại |
-| Event completeness | Tỷ lệ nguồn/partition/batch dự kiến đã gửi dữ liệu |
-| Late-event ratio | Tỷ lệ event đến sau watermark hoặc sau cửa sổ mục tiêu |
-| Dropped event count | Số event bị loại do quá hạn, lỗi schema hoặc queue overflow |
-| Queue lag / oldest message age | Mức tồn đọng ở broker/collector |
-| Clock skew | Chênh lệch đồng hồ giữa nguồn và collector |
+| Ingestion lag | `ingestion_timestamp - event_timestamp`; shows how late data arrives |
+| Processing lag | `processed_timestamp - ingestion_timestamp`; shows pipeline processing delay |
+| Data freshness | Timestamp of the newest ingested event relative to wall-clock time |
+| Event completeness | Share of expected sources/partitions/batches reporting data |
+| Late-event ratio | Share of events arriving past the watermark or target window |
+| Dropped event count | Events dropped due to lateness, schema errors, or queue overflow |
+| Queue lag / oldest message age | Backlog at brokers/collectors |
+| Clock skew | Clock offset between source and collector |
 
-Ví dụ:
+Example:
 
 \[
 IngestionLag = T_{ingestion} - T_{event}
 \]
 
-Theo dõi p50/p95/p99 của ingestion lag theo region, source và telemetry type. Một p95 toàn cầu tốt có thể che giấu một region đang gửi log muộn 10 phút.
+Track p50/p95/p99 ingestion lag by region, source, and telemetry type. A healthy global p95 can hide one region shipping logs 10 minutes late.
 
-### 4.1. Freshness gate trước khi ra quyết định
+### 4.1. Freshness Gate Before Deciding
 
-Trước khi promote Canary hoặc kết luận một bản phát hành khỏe, đặt điều kiện tối thiểu như:
+Before promoting Canary or declaring a release healthy, enforce minimum criteria such as:
 
-- Dữ liệu đến mới nhất không cũ hơn một ngưỡng đã định.
-- Tỷ lệ nguồn telemetry đang gửi dữ liệu đạt mức yêu cầu.
-- Queue lag và late-event ratio nằm trong giới hạn.
-- Không có partition hoặc region quan trọng bị mất dữ liệu.
-- Cửa sổ phân tích đã qua watermark/allowed lateness cần thiết.
+- Newest ingested event is no older than a defined threshold.
+- Share of active telemetry sources meets expectations.
+- Queue lag and late-event ratio stay within bounds.
+- No critical partition or region is dark.
+- Analysis window has cleared required watermarks/allowed lateness.
 
-Nếu freshness gate không đạt, kết quả là **chưa đủ dữ liệu để quyết định**. Có thể giữ nguyên rollout hoặc tạm dừng mở rộng trong khi pipeline khôi phục. Không nên tự động promote vì dashboard chưa thấy lỗi, cũng không nên tự động rollback chỉ vì telemetry backend bị trễ nếu chưa có bằng chứng ứng dụng lỗi; hãy dùng health signal độc lập và quy tắc incident tương ứng.
+If the freshness gate fails, the outcome is **insufficient data to decide**. Hold the rollout or pause expansion while pipelines recover. Never auto-promote just because dashboards show zero errors yet, and never auto-rollback solely because telemetry pipelines lag without proof of app failure; rely on independent health signals and incident policies.
 
-## 5. Nhãn (labels/attributes) bị thiếu
+## 5. Missing Labels (Labels/Attributes)
 
-### 5.1. Nhãn dùng để phân tách dữ liệu
+### 5.1. Labels Separate Data
 
-Trong metric, label là chiều phân loại time series, ví dụ `service`, `version`, `region`, `environment`, `route` hoặc `status_code`. Trong log/trace, thông tin tương đương thường là field hoặc attribute.
+In metrics, labels slice time series—e.g., `service`, `version`, `region`, `environment`, `route`, or `status_code`. In logs/traces, the equivalent metadata lives in fields or attributes.
 
-Khi thiếu `version`, dashboard có thể trộn request stable và canary. Khi thiếu `region`, lỗi ở một vùng có thể bị trung bình hóa vào số liệu toàn cầu. Khi thiếu `route`, một endpoint lỗi nặng có thể bị che bởi các endpoint khỏe.
+Missing `version` mixes stable and canary requests. Missing `region` averages localized failures into global numbers. Missing `route` hides a failing endpoint behind healthy ones.
 
-Không phải nhãn nào cũng cần có ở mọi telemetry type. Cần phân biệt:
+Not every label applies to every telemetry type. Distinguish:
 
-- **Required:** bắt buộc để so sánh hoặc truy vết, ví dụ service và environment.
-- **Optional:** có thể vắng mặt tùy loại event, ví dụ một attribute chỉ tồn tại với request HTTP.
-- **Not applicable:** chiều đó không áp dụng cho sự kiện này.
-- **Unknown/missing:** đáng lẽ có nhưng instrumentation hoặc pipeline không cung cấp được.
+- **Required:** mandatory for comparison or tracing, e.g., service and environment.
+- **Optional:** may be absent depending on event type, e.g., an HTTP-only attribute.
+- **Not applicable:** dimension does not apply to this event.
+- **Unknown/missing:** expected to exist, yet instrumentation or pipeline failed to provide it.
 
-Không gộp `not applicable` và `unknown` thành cùng một ý nghĩa nếu việc phân tích cần phân biệt hai trường hợp.
+Do not collapse `not applicable` and `unknown` into the same bucket if analysis requires telling them apart.
 
-### 5.2. Nguyên nhân thiếu label
+### 5.2. Causes of Missing Labels
 
-- Phiên bản mới đổi tên hoặc quên gắn attribute.
-- Middleware chỉ thêm `version` cho một số route.
-- Collector/processor xóa label do allowlist hoặc relabeling.
-- Resource attribute không được truyền từ process đến exporter.
-- Schema log giữa các phiên bản không đồng nhất.
-- Một số region/cluster dùng agent hoặc config cũ.
-- Sampling hoặc tail-based trace sampling loại bỏ span chứa thông tin cần thiết.
-- Cardinality policy loại bỏ chiều có giá trị không được phép.
+- New version renamed or omitted an attribute.
+- Middleware adds `version` only on certain routes.
+- Collector/processor drops labels via allowlists or relabeling.
+- Resource attributes failed to propagate from process to exporter.
+- Inconsistent log schemas across versions.
+- Certain regions/clusters run outdated agents or configs.
+- Sampling or tail-based trace sampling drops spans carrying needed attributes.
+- Cardinality policies strip dimensions with disallowed values.
 
-### 5.3. Xử lý nhãn thiếu có chủ đích
+### 5.3. Handling Missing Labels Deliberately
 
-Không nên tự động gán mọi giá trị thiếu thành `unknown` mà không kiểm tra nguyên nhân. Cách xử lý phụ thuộc mục đích:
+Do not blindly default all missing values to `unknown` without investigating causes. Handling depends on intent:
 
-1. Nếu label bắt buộc và thiếu do lỗi instrumentation, đánh dấu telemetry không đầy đủ, sửa nguồn phát hoặc collector và không dùng nhóm đó để so sánh release.
-2. Nếu label thực sự không áp dụng, dùng giá trị chuẩn như `not_applicable` hoặc để vắng mặt theo schema đã thống nhất.
-3. Nếu không thể xác định giá trị, dùng bucket `unknown` có giới hạn và theo dõi tỷ lệ missing.
-4. Không suy đoán version hoặc region từ tên Pod nếu mapping có thể thay đổi hoặc không duy nhất.
-5. Không loại bỏ tất cả record thiếu label khỏi dashboard mà không báo cáo số lượng bị loại; điều này có thể tạo selection bias.
+1. If a label is required and missing due to instrumentation bugs, flag telemetry as incomplete, fix the source/collector, and exclude that cohort from release comparisons.
+2. If a label truly does not apply, use a standard marker like `not_applicable` or omit per agreed schema.
+3. If values cannot be resolved, bucket into a bounded `unknown` label and track missing rates.
+4. Never guess version or region from Pod names if mappings can change or collide.
+5. Never silently filter out records missing labels from dashboards without reporting how many were dropped; doing so introduces selection bias.
 
-### 5.4. Label contract và schema version
+### 5.4. Label Contracts and Schema Versioning
 
-Định nghĩa một contract chung cho telemetry:
+Define a shared telemetry contract:
 
-| Attribute/label | Quy định | Ví dụ giá trị hợp lệ |
+| Attribute/label | Requirement | Valid value examples |
 |---|---|---|
 | `service.name` | Required | `checkout-api` |
 | `deployment.environment` | Required | `production`, `staging` |
-| `service.version` | Required cho phân tích rollout | `v1.8.2`, `v1.9.0` |
-| `cloud.region` | Required nếu service chạy đa vùng | `region-a`, `region-b` |
-| `http.route` | Required cho HTTP request metric đã chuẩn hóa | `/orders/{id}` |
-| `http.response.status_code` | Required cho request outcome | `200`, `404`, `500` |
+| `service.version` | Required for rollout analysis | `v1.8.2`, `v1.9.0` |
+| `cloud.region` | Required for multi-region services | `region-a`, `region-b` |
+| `http.route` | Required for standardized HTTP request metrics | `/orders/{id}` |
+| `http.response.status_code` | Required for request outcomes | `200`, `404`, `500` |
 
-Tên attribute cụ thể nên theo semantic convention mà hệ thống đã chọn và được áp dụng nhất quán giữa các service. Khi đổi schema, hỗ trợ song song tên cũ/mới trong thời gian chuyển tiếp hoặc có migration rõ ràng; không để dashboard âm thầm bỏ một chiều phân loại.
+Follow your chosen semantic conventions consistently across services. During schema transitions, support old and new names concurrently or run explicit migrations; never let dashboards silently drop a dimension.
 
-## 6. Kiểm soát cardinality khi bổ sung label
+## 6. Controlling Cardinality When Adding Labels
 
-Thiếu nhãn không có nghĩa là nên thêm mọi thông tin vào metric. Label có cardinality cao như `user_id`, `request_id`, `session_id`, email hoặc URL đầy đủ có thể tạo số lượng time series rất lớn, tăng chi phí lưu trữ và làm query chậm.
+Missing labels do not justify stuffing everything into metrics. High-cardinality labels like `user_id`, `request_id`, `session_id`, emails, or full URLs create massive time series counts, driving up storage costs and slowing queries.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ dùng metric labels cho chiều có tập giá trị hữu hạn và có ích khi aggregate.
-- Chuẩn hóa route thành template như `/orders/{id}`, không dùng path chứa ID thực.
-- Không đưa token, PII, request ID hoặc session ID vào label.
-- Đưa giá trị định danh chi tiết vào log/trace có kiểm soát, không biến thành metric dimension.
-- Đặt cardinality budget cho từng metric và cảnh báo khi số series tăng bất thường.
-- Dùng sampling hoặc exemplars để liên kết metric với trace nếu hệ thống hỗ trợ.
+- Restrict metric labels to finite dimensions useful for aggregation.
+- Normalize routes into templates like `/orders/{id}`, never paths with live IDs.
+- Keep tokens, PII, request IDs, and session IDs out of labels.
+- Put granular identifiers in access-controlled logs/traces rather than metric dimensions.
+- Enforce per-metric cardinality budgets and alert on unexpected series growth.
+- Use sampling or exemplars to link metrics to traces where supported.
 
-Nếu cần phân tích lỗi theo một user cụ thể, hãy dùng trace/log với quyền truy cập phù hợp. Metric nên trả lời câu hỏi tổng hợp như “tỷ lệ lỗi theo version/region/route là bao nhiêu?”.
+To inspect failures for a single user, use access-controlled traces/logs. Metrics should answer aggregate questions like "what is the error rate by version/region/route?"
 
-## 7. Phân tích khi thiếu nhãn
+## 7. Analyzing When Labels Are Missing
 
-Trước khi so sánh stable và canary, hãy đo mức độ thiếu nhãn theo version/region/source:
+Before comparing stable and canary, measure missing label rates by version/region/source:
 
 \[
 MissingRate(label)=\frac{Records\ without\ label}{All\ eligible\ records}\times100\%
 \]
 
-Ví dụ, trong 100.000 request metric, 8.000 record thiếu `service.version`. Missing rate là 8%. Nếu phần lớn 8.000 record này đến từ canary, tỷ lệ lỗi canary có thể bị đánh giá thấp hoặc bị trộn vào nhóm không xác định.
+For example, out of 100,000 request metrics, 8,000 lack `service.version`. The missing rate is 8%. If most of those 8,000 records belong to canary, canary's error rate may be underestimated or dumped into an unknown bucket.
 
-Nên hiển thị:
+Display:
 
-- Tổng số record đủ điều kiện.
-- Số record có label và không có label.
-- Missing rate theo service, version, region, route và collector.
-- Tỷ lệ record bị loại khỏi phép so sánh.
-- Thời điểm bắt đầu thiếu nhãn và phiên bản instrumentation liên quan.
+- Total eligible records.
+- Counts of labeled vs. unlabeled records.
+- Missing rate by service, version, region, route, and collector.
+- Share of records excluded from comparison.
+- Timestamp when labels started missing and associated instrumentation version.
 
-Không chỉ thêm filter `version != unknown` rồi xem kết quả còn lại. Nếu missing rate khác nhau giữa control và treatment, việc loại record có thể làm hai nhóm không còn so sánh công bằng.
+Do not simply add `version != unknown` and inspect the remainder. If missing rates differ between control and treatment, dropping records breaks fair comparison.
 
-## 8. Khi số mẫu quá nhỏ
+## 8. When Sample Sizes Are Too Small
 
-### 8.1. Tỷ lệ dễ dao động khi mẫu số nhỏ
+### 8.1. Percentages Swing Wildly on Small Denominators
 
-Một lỗi trong 10 request tạo error rate 10%; một lỗi trong 1.000 request chỉ tạo 0,1%. Tỷ lệ phần trăm mà không hiển thị số đếm có thể gây hiểu nhầm.
+One error in 10 requests produces a 10% error rate; one error in 1,000 requests produces 0.1%. Showing percentages without counts misleads readers.
 
-Luôn trình bày cả tử số và mẫu số:
+Always present both numerator and denominator:
 
 \[
 ErrorRate=\frac{FailedRequests}{TotalRequests}\times100\%
 \]
 
-Ví dụ, canary có 2 lỗi trên 20 request (10%), stable có 80 lỗi trên 10.000 request (0,8%). Canary có tỷ lệ quan sát cao hơn nhưng chỉ có 20 mẫu; cần xem khoảng tin cậy và tiếp tục thu thập dữ liệu nếu guardrail cứng chưa bị vi phạm.
+For instance, canary has 2 errors in 20 requests (10%), while stable has 80 errors in 10,000 requests (0.8%). Canary's observed rate is higher, yet rests on just 20 samples; inspect confidence intervals and collect more data unless a hard guardrail tripped.
 
-### 8.2. Khoảng tin cậy cho tỷ lệ
+### 8.2. Confidence Intervals for Proportions
 
-Với tỷ lệ nhị phân như success/error, không nên chỉ báo cáo một con số point estimate. Khoảng tin cậy Wilson thường phù hợp hơn xấp xỉ chuẩn đơn giản khi mẫu nhỏ hoặc tỷ lệ gần 0/1.
+For binary outcomes like success/error, do not report only a point estimate. The Wilson score interval is generally better suited than simple normal approximations when samples are small or rates sit near 0 or 1.
 
-Với `x` sự kiện thành công trong `n` quan sát, tỷ lệ ước lượng là `p = x/n`. Khoảng tin cậy cần được tính bằng phương pháp đã chọn và hiển thị cùng cỡ mẫu. Khi `n` nhỏ, khoảng này thường rộng; điều đó thể hiện dữ liệu chưa đủ chính xác.
+Given `x` successes out of `n` observations, the estimated proportion is `p = x/n`. Compute confidence intervals using your chosen method and display alongside sample size. When `n` is small, wide intervals communicate high uncertainty.
 
-Với khoảng tin cậy Wilson hai phía, có thể tính tâm và nửa độ rộng như sau:
+For a two-sided Wilson interval, compute center and half-width as:
 
 \[
 center=\frac{p+z^2/(2n)}{1+z^2/n}
@@ -255,171 +255,171 @@ center=\frac{p+z^2/(2n)}{1+z^2/n}
 halfwidth=\frac{z\sqrt{p(1-p)/n+z^2/(4n^2)}}{1+z^2/n}
 \]
 
-Khoảng tin cậy là `center ± halfwidth`, với `z` là phân vị chuẩn theo mức tin cậy (xấp xỉ 1,96 cho 95%). Khi số đếm rất nhỏ hoặc giả định xấp xỉ không phù hợp, dùng exact binomial interval hoặc phương pháp thống kê phù hợp với thiết kế. Không chọn phương pháp sau khi xem kết quả chỉ để tạo khoảng hẹp hơn.
+The confidence interval is `center ± halfwidth`, where `z` is the standard normal quantile for the confidence level (roughly 1.96 for 95%). When counts are tiny or approximations fail, use exact binomial intervals or methods matching the experiment design. Never switch statistical methods post-hoc just to get narrower intervals.
 
-Nếu quan sát 0 lỗi trong `n` request, không thể kết luận xác suất lỗi bằng 0. Quy tắc gần đúng “rule of three” cho giới hạn trên 95% là:
+Observing 0 errors in `n` requests does not prove zero error probability. The "rule of three" approximates the 95% upper bound as:
 
 \[
 p_{upper}\approx\frac{3}{n}
 \]
 
-Không có lỗi trong 100 request vẫn tương ứng với giới hạn trên xấp xỉ 3%; không có lỗi trong 1.000 request cho giới hạn trên xấp xỉ 0,3%. Vì vậy, một canary ít traffic không thể chứng minh tỷ lệ lỗi cực thấp chỉ bằng việc chưa quan sát thấy lỗi.
+Zero errors in 100 requests still leaves an upper bound around 3%; zero errors in 1,000 requests gives roughly 0.3%. A low-traffic canary cannot prove ultra-low error rates merely from observing zero errors.
 
-### 8.3. Percentile cần đủ số quan sát
+### 8.3. Percentiles Require Enough Observations
 
-Percentile ở đuôi phân phối cần nhiều mẫu hơn tỷ lệ trung bình. Với p99, khoảng 1% quan sát nằm ở phần đuôi. Nếu chỉ có 100 request, p99 gần như phụ thuộc vào một quan sát; nếu có 1.000 request, phần đuôi chỉ có khoảng 10 quan sát. Kết quả p99 trong mẫu nhỏ rất không ổn định.
+Tail percentiles need far larger sample sizes than averages. At p99, ~1% of observations sit in the tail. With 100 requests, p99 hinges on roughly one observation; with 1,000 requests, ~10 observations. Small-sample p99 estimates are highly unstable.
 
-Ước lượng số quan sát ở phần đuôi:
+Estimate tail observations via:
 
 \[
 TailSamples\approx n\times(1-q)
 \]
 
-Trong đó `q` là percentile dưới dạng tỷ lệ, ví dụ p99 thì `q = 0,99`. Muốn có khoảng 100 quan sát ở đuôi p99, cần xấp xỉ 10.000 request trong nhóm và cửa sổ đang phân tích. Đây là quy tắc trực quan, không thay thế tính khoảng tin cậy hoặc kiểm tra histogram.
+Where `q` is the percentile as a fraction, e.g., `q = 0.99` for p99. Obtaining roughly 100 tail observations at p99 requires around 10,000 requests in the analyzed group and window. This is a rule of thumb, not a substitute for confidence intervals or histogram inspection.
 
-Khi tổng hợp latency từ nhiều Pod, hãy cộng/merge histogram bucket rồi tính percentile trên phân phối đã gộp. Không lấy trung bình các giá trị p99 riêng của từng Pod vì percentile không phải đại lượng có thể cộng hoặc trung bình trực tiếp. Với metric summary chỉ xuất quantile đã tính tại từng instance, cần biết giới hạn merge của loại metric đó trước khi dùng để so sánh toàn nhóm.
+When aggregating latency across multiple Pods, sum/merge histogram buckets before computing percentiles on the pooled distribution. Never average per-Pod p99 values since percentiles are non-additive. For Summary metrics emitting pre-computed per-instance quantiles, account for their merge limitations before comparing groups.
 
-Không nên promote Canary chỉ vì p99 hiển thị thấp hơn stable khi canary mới nhận vài chục request. Hãy hiển thị sample count, histogram bucket và khoảng thời gian quan sát.
+Never promote Canary simply because p99 looks lower than stable after only dozens of requests. Display sample counts, histogram buckets, and observation durations.
 
-## 9. Chọn cách xử lý khi mẫu nhỏ
+## 9. Handling Small Sample Sizes
 
-Tùy mục tiêu, có thể:
+Depending on goals, you can:
 
-- **Chờ thêm:** giữ tỷ lệ hiện tại để tích lũy thêm mẫu mà không tăng blast radius.
-- **Tăng có kiểm soát:** tăng canary share nếu guardrail vận hành ổn và cần đạt sample size, nhưng phải tính rủi ro tăng exposure.
-- **Gộp cửa sổ thời gian:** chỉ gộp nếu hành vi và traffic đủ đồng nhất; không trộn giờ cao điểm với thấp điểm khi khác biệt có ý nghĩa.
-- **Gộp region:** chỉ khi cấu hình, population, dependency và traffic có thể so sánh; vẫn giữ phân tích riêng theo region.
-- **Dùng metric sớm hơn:** xem error count, crash, saturation hoặc health signal để phát hiện vấn đề trước khi đủ mẫu nghiệp vụ.
-- **Báo insufficient sample:** không kết luận thắng/thua nếu chưa đạt ngưỡng tối thiểu đã định.
+- **Wait longer:** hold current ratio to accumulate samples without enlarging blast radius.
+- **Expand cautiously:** raise canary weight if operational guardrails look healthy and samples are needed, weighing added exposure risk.
+- **Merge time windows:** only if traffic and behavior are homogeneous; do not mix peak and off-peak hours when differences matter.
+- **Merge regions:** only when configs, populations, dependencies, and traffic are comparable; retain per-region breakdowns.
+- **Use leading metrics:** watch error counts, crashes, saturation, or health signals to catch issues before business outcomes accumulate.
+- **Report insufficient sample:** withhold win/loss verdicts until minimum thresholds are reached.
 
-Không tự động mở rộng canary chỉ để đạt đủ mẫu nếu đang có dấu hiệu lỗi hoặc guardrail gần chạm ngưỡng. An toàn vận hành có quyền ưu tiên cao hơn tốc độ hoàn thành phép đo.
+Never auto-expand canary solely to hit sample targets if error signals or near-threshold guardrails appear. Operational safety takes priority over measurement speed.
 
-## 10. Tránh gộp dữ liệu gây sai lệch
+## 10. Avoid Biased Data Aggregation
 
-Gộp dữ liệu làm tăng sample count nhưng có thể tạo ra kết luận sai nếu nhóm khác nhau về đặc tính.
+Pooling data raises sample counts yet can distort conclusions if groups differ fundamentally.
 
-Ví dụ, canary chủ yếu chạy ở region có latency nền thấp, stable chủ yếu ở region có latency nền cao. Khi gộp toàn cầu, canary có thể trông nhanh hơn dù trong từng region nó chậm hơn. Đây là một dạng Simpson's paradox.
+For example, canary runs mainly in a low-latency region while stable runs mainly in a high-latency region. Pooled globally, canary looks faster even though it is slower inside every individual region. This is an instance of Simpson's paradox.
 
-Khi so sánh:
+When comparing:
 
-- Ghép stable và canary trong cùng region và cùng khoảng thời gian.
-- Giữ các chiều quan trọng như route, client type, region và workload class.
-- Chuẩn hóa theo traffic mix nếu có thay đổi thành phần population.
-- Hiển thị cả kết quả tổng hợp và kết quả phân tầng.
-- Không gộp các phiên bản instrumentation khác schema khi chưa chuẩn hóa.
-- Không trộn event-time window chưa hoàn chỉnh với cửa sổ đã final.
+- Pair stable and canary within the same region and time window.
+- Preserve key dimensions such as route, client type, region, and workload class.
+- Normalize by traffic mix when population composition shifts.
+- Display both aggregate and stratified results.
+- Never pool incompatible instrumentation schemas without normalization.
+- Never mix open provisional event-time windows with finalized windows.
 
-Nếu phải gộp để đủ mẫu, ghi rõ giả định và kiểm tra xem hiệu ứng có đồng nhất giữa các nhóm không.
+If pooling is required for sample size, state assumptions explicitly and verify effects hold consistently across subgroups.
 
-## 11. Kết hợp freshness, label completeness và sample size thành quality gate
+## 11. Combining Freshness, Label Completeness, and Sample Size into a Quality Gate
 
-Một kết quả phân tích chỉ nên dùng cho quyết định rollout khi đạt các điều kiện dữ liệu tối thiểu. Có thể xây dựng gate gồm ba lớp:
+Release decisions should rely on analysis only when minimum data criteria pass. Build a three-layer gate:
 
-| Lớp kiểm tra | Ví dụ điều kiện | Nếu không đạt |
+| Check layer | Example criteria | If failed |
 |---|---|---|
-| Freshness | p95 ingestion lag dưới ngưỡng; watermark đã qua cửa sổ cần phân tích | Đánh dấu provisional, chờ pipeline hoặc xử lý late data |
-| Label completeness | Tỷ lệ thiếu `version`/`region` dưới ngưỡng và không lệch giữa stable/canary | Sửa instrumentation/schema; không so sánh nhóm bị thiếu nhãn |
-| Sample adequacy | Đủ request/user hoặc đủ số quan sát ở tail percentile | Tiếp tục thu thập; báo insufficient sample |
+| Freshness | p95 ingestion lag below threshold; watermark passed target window | Mark provisional, wait for pipeline or process late data |
+| Label completeness | Missing rate for `version`/`region` below threshold and balanced between stable/canary | Fix instrumentation/schema; do not compare unlabeled groups |
+| Sample adequacy | Sufficient requests/users or tail percentile observations | Keep collecting; report insufficient sample |
 
-Ngưỡng cụ thể phụ thuộc SLO và rủi ro. Ví dụ minh họa cho một đợt Canary:
+Exact thresholds depend on SLOs and risk. Illustrative thresholds for a Canary:
 
-- Dữ liệu event mới nhất không cũ quá 2 phút.
-- Ít nhất 99% request có `service.version` và `cloud.region`.
-- Mỗi nhóm có tối thiểu 1.000 request trước khi diễn giải error rate; muốn so sánh p99 ổn định hơn cần số mẫu lớn hơn đáng kể.
-- Không có partition/region mất telemetry.
+- Latest event no older than 2 minutes.
+- At least 99% of requests carry `service.version` and `cloud.region`.
+- Each group has at least 1,000 requests before interpreting error rates; stable p99 comparisons require substantially larger samples.
+- No partition/region has telemetry blackouts.
 
-Các ngưỡng này chỉ là điểm bắt đầu. Với thanh toán hoặc bảo mật, yêu cầu dữ liệu có thể chặt hơn; với một API ít traffic, cần cửa sổ dài hơn hoặc metric khác.
+These are starting points. Payment or security changes require stricter data gates; low-traffic APIs require longer windows or complementary metrics.
 
 ```mermaid
 flowchart TD
-    A[Telemetry đến dashboard] --> B{Freshness đạt?}
-    B -->|Không| C[Provisional / chờ late data]
-    B -->|Có| D{Label completeness đạt?}
-    D -->|Không| E[Sửa schema / loại nhóm không đủ tin cậy]
-    D -->|Có| F{Sample size đạt?}
-    F -->|Không| G[Insufficient sample / tiếp tục quan sát]
-    F -->|Có| H[Phân tích stable vs canary]
-    H --> I{Guardrail và metric đạt?}
-    I -->|Có| J[Promote theo checkpoint]
-    I -->|Không| K[Hold / Pause / Abort theo mức độ]
+    A[Telemetry arrives at dashboard] --> B{Freshness met?}
+    B -->|No| C[Provisional / wait for late data]
+    B -->|Yes| D{Label completeness met?}
+    D -->|No| E[Fix schema / exclude untrusted group]
+    D -->|Yes| F{Sample size met?}
+    F -->|No| G[Insufficient sample / keep observing]
+    F -->|Yes| H[Compare stable vs. canary]
+    H --> I{Guardrails and metrics met?}
+    I -->|Yes| J[Promote per checkpoint]
+    I -->|No| K[Hold / Pause / Abort per severity]
 ```
 
-## 12. Ảnh hưởng đến alert và quyết định rollout
+## 12. Impact on Alerts and Rollout Decisions
 
-Alert phải tính đến độ trễ và cỡ mẫu. Một alert error rate có thể kích hoạt giả nếu chỉ có vài request; ngược lại, dữ liệu đến muộn có thể làm alert không kích hoạt dù lỗi đang xảy ra.
+Alerts must account for lag and sample size. An error-rate alert can false-fire on a handful of requests; conversely, late data can silence alerts during active incidents.
 
-Nên tách:
+Separate:
 
-- **Operational alert:** phát hiện lỗi trực tiếp như Pod crash, health check fail, queue lag, request timeout hoặc dependency saturation. Những tín hiệu này thường không cần chờ phân tích thống kê dài.
-- **Analytical alert:** dựa trên tỷ lệ, percentile hoặc xu hướng trong cửa sổ; cần freshness, sample size và label completeness.
-- **Data pipeline alert:** phát hiện telemetry stale, dropped event, missing label hoặc collector mất kết nối.
+- **Operational alerts:** catch direct faults like Pod crashes, failed health checks, queue lag, timeouts, or dependency saturation. These usually do not wait for lengthy statistical windows.
+- **Analytical alerts:** evaluate rates, percentiles, or windowed trends; require freshness, sample size, and label completeness.
+- **Data pipeline alerts:** detect stale telemetry, dropped events, missing labels, or disconnected collectors.
 
-Với tỷ lệ lỗi, dùng cả error count và denominator; cân nhắc minimum request threshold trước khi đánh giá tỷ lệ. Với traffic thấp, có thể dùng cửa sổ dài hơn hoặc alert theo số lỗi tuyệt đối cho các lỗi nghiêm trọng. Không để minimum sample threshold trì hoãn cảnh báo hard failure như crash loop hoặc lỗi thanh toán đã được xác nhận.
+For error rates, pair error counts with denominators and enforce minimum request thresholds before evaluating percentages. Under low traffic, widen windows or alert on absolute counts for critical faults. Never let minimum sample thresholds delay alerts on confirmed hard failures like crash loops or verified payment errors.
 
-Quyết định rollout có thể theo trạng thái:
+Rollout decisions map to states:
 
-- **Continue/Promote:** quality gate đạt, guardrail ổn định và metric đủ mẫu.
-- **Hold:** dữ liệu còn đến muộn hoặc chưa đủ mẫu; giữ nguyên exposure trong lúc chờ.
-- **Pause:** label thiếu hoặc pipeline bất thường khiến không thể so sánh đáng tin; dừng tăng traffic để sửa dữ liệu.
-- **Abort/Rollback:** có bằng chứng lỗi nghiêm trọng hoặc hard guardrail bị vi phạm; không cần chờ đủ sample size để bảo vệ người dùng.
+- **Continue/Promote:** quality gates pass, guardrails hold, metrics have sufficient samples.
+- **Hold:** data still arriving late or samples insufficient; keep exposure flat while waiting.
+- **Pause:** missing labels or pipeline anomalies prevent reliable comparison; halt traffic increases to fix data.
+- **Abort/Rollback:** evidence of severe faults or breached hard guardrails; protect users without waiting for full samples.
 
-## 13. Ví dụ thực hành: phân tích Canary khi telemetry không hoàn chỉnh
+## 13. Lab: Analyzing Canary with Incomplete Telemetry
 
-Giả sử checkout API triển khai `v2` ở mức 5% traffic tại Region A. Sau 10 phút, dashboard hiển thị:
+Suppose the checkout API deploys `v2` to 5% traffic in Region A. After 10 minutes, the dashboard displays:
 
-| Chỉ số | Stable | Canary |
-|---|---:|---:|
-| Request quan sát được | 20.000 | 120 |
-| Request lỗi | 100 | 3 |
-| Error rate | 0,5% | 2,5% |
-| Record thiếu `service.version` | 0,2% | 12% |
-| p95 ingestion lag | 20 giây | 4 phút |
+| Metric | Stable | Canary |
+|---|---|---|
+| Observed requests | 20,000 | 120 |
+| Failed requests | 100 | 3 |
+| Error rate | 0.5% | 2.5% |
+| Records missing `service.version` | 0.2% | 12% |
+| p95 ingestion lag | 20s | 4m |
 | p99 latency | 420 ms | 390 ms |
 
-Không thể kết luận canary nhanh hơn stable chỉ vì p99 đang hiển thị 390 ms: canary mới có 120 request, phần đuôi p99 gần như không có đủ mẫu; dữ liệu canary cũng đến chậm hơn và 12% record thiếu version.
+You cannot conclude canary is faster than stable simply because p99 shows 390 ms: canary has only 120 requests, leaving the p99 tail severely undersampled; canary data also lags further behind and 12% of records lack version labels.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. **Kiểm tra freshness:** phát hiện p95 ingestion lag canary là 4 phút; cửa sổ 10 phút chưa hoàn chỉnh. Đánh dấu kết quả provisional và kiểm tra queue/collector của Region A.
-2. **Kiểm tra nhãn:** missing `service.version` ở canary là 12%, cao hơn stable. Điều tra instrumentation của `v2` hoặc collector; không gán toàn bộ record thiếu nhãn vào stable.
-3. **Kiểm tra sample:** 120 request chưa đủ để diễn giải p99. Giữ canary ở 5% để thu thập thêm nếu operational guardrail vẫn ổn.
-4. **Kiểm tra lỗi:** 3 lỗi trên 120 request là tín hiệu cần điều tra; xem error type, trace và ảnh hưởng nghiệp vụ. Nếu lỗi thuộc hard guardrail như thanh toán sai hoặc dữ liệu hỏng, abort ngay mà không chờ thêm mẫu.
-5. **Tính lại sau khi dữ liệu hoàn chỉnh:** sau khi collector bắt kịp và nhãn được sửa, chạy lại cửa sổ theo event time, deduplicate và so sánh stable/canary cùng region, cùng route.
-6. **Ra quyết định:** chỉ promote khi freshness, label completeness, sample size và guardrail đều đạt.
+1. **Check freshness:** canary p95 ingestion lag is 4 minutes; the 10-minute window is incomplete. Mark results provisional and inspect Region A's queue/collector.
+2. **Check labels:** canary missing `service.version` is 12%, much higher than stable. Investigate `v2` instrumentation or collector; do not assign unlabeled records to stable.
+3. **Check samples:** 120 requests cannot support p99 interpretation. Hold canary at 5% to gather more samples if operational guardrails remain healthy.
+4. **Inspect errors:** 3 errors out of 120 requests merit investigation; check error types, traces, and business impact. If errors violate hard guardrails like miscalculated payments or corrupted data, abort immediately without waiting for more samples.
+5. **Recompute once complete:** after collectors catch up and labels are fixed, recompute windows by event time, deduplicate, and compare stable/canary within the same region and route.
+6. **Decide:** promote only when freshness, label completeness, sample size, and guardrails all pass.
 
-## 14. Checklist xử lý dữ liệu quan sát không hoàn chỉnh
+## 14. Checklist for Handling Incomplete Observability Data
 
-### Dữ liệu đến chậm
+### Late-Arriving Data
 
-- [ ] Phân biệt event time, ingestion time và processing time.
-- [ ] Đo ingestion lag, processing lag, queue lag và late-event ratio theo source/region.
-- [ ] Có watermark, allowed lateness và chính sách sự kiện quá hạn.
-- [ ] Deduplicate event và backfill theo cách idempotent.
-- [ ] Dashboard phân biệt dữ liệu provisional với dữ liệu đã hoàn chỉnh.
+- [ ] Distinguish event time, ingestion time, and processing time.
+- [ ] Measure ingestion lag, processing lag, queue lag, and late-event ratio by source/region.
+- [ ] Define watermarks, allowed lateness, and late-event policies.
+- [ ] Deduplicate events and execute idempotent backfills.
+- [ ] Dashboards distinguish provisional data from finalized data.
 
-### Nhãn thiếu
+### Missing Labels
 
-- [ ] Có label/attribute contract cho service, version, environment, region và route.
-- [ ] Đo missing rate theo version/region/source.
-- [ ] Phân biệt unknown, missing và not applicable.
-- [ ] Không loại record thiếu nhãn mà không hiển thị số lượng và tác động.
-- [ ] Không dùng ID/PII/high-cardinality value làm metric label.
+- [ ] Maintain a label/attribute contract for service, version, environment, region, and route.
+- [ ] Track missing rates by version/region/source.
+- [ ] Distinguish unknown, missing, and not applicable.
+- [ ] Never drop unlabeled records without displaying counts and impact.
+- [ ] Exclude IDs/PII/high-cardinality values from metric labels.
 
-### Số mẫu nhỏ
+### Small Sample Sizes
 
-- [ ] Hiển thị numerator, denominator và sample count cùng tỷ lệ.
-- [ ] Dùng confidence interval phù hợp cho tỷ lệ và nêu rõ phương pháp.
-- [ ] Không kết luận zero error đồng nghĩa risk bằng 0.
-- [ ] Không diễn giải p95/p99 khi số mẫu phần đuôi quá nhỏ.
-- [ ] Chỉ gộp cửa sổ/region khi population và điều kiện có thể so sánh.
-- [ ] Có minimum sample rule nhưng không trì hoãn hard safety alert.
+- [ ] Display numerator, denominator, and sample count alongside percentages.
+- [ ] Use appropriate confidence intervals for proportions and state the method.
+- [ ] Never equate zero observed errors with zero risk.
+- [ ] Do not interpret p95/p99 when tail sample counts are tiny.
+- [ ] Pool windows/regions only when populations and conditions are comparable.
+- [ ] Enforce minimum sample rules without delaying hard safety alerts.
 
-### Quyết định phát hành
+### Release Decisions
 
-- [ ] Freshness, label completeness và sample adequacy đều có quality gate.
-- [ ] Operational alert tách khỏi analytical alert và pipeline alert.
-- [ ] Có trạng thái Hold/Pause khi dữ liệu chưa đủ tin cậy.
-- [ ] Có thể Abort/Rollback ngay khi hard guardrail bị vi phạm.
-- [ ] Stable và canary được so sánh cùng region, route và cửa sổ event-time.
+- [ ] Freshness, label completeness, and sample adequacy all have quality gates.
+- [ ] Operational alerts are separated from analytical and pipeline alerts.
+- [ ] Hold/Pause states exist when data is untrustworthy.
+- [ ] Abort/Rollback triggers immediately when hard guardrails fail.
+- [ ] Stable and canary are compared across matching regions, routes, and event-time windows.
 
-Dữ liệu quan sát chỉ hỗ trợ quyết định phát hành khi nhóm hiểu được nó xảy ra lúc nào, thuộc phiên bản/vùng nào và có đủ số lượng để diễn giải. Hãy đo freshness, kiểm soát label contract và hiển thị cỡ mẫu cùng khoảng tin cậy; khi một quality gate không đạt, giữ kết quả ở trạng thái chưa đủ tin cậy thay vì biến dữ liệu thiếu thành kết luận chắc chắn.
+Observability data supports release decisions only when teams know when events happened, which version/region produced them, and whether sample sizes support interpretation. Measure freshness, enforce label contracts, and display sample counts with confidence intervals; whenever a quality gate fails, keep conclusions marked untrusted rather than turning missing data into false certainty.

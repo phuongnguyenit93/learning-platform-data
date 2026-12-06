@@ -1,44 +1,44 @@
-# Luồng kết nối RSocket từ ứng dụng trình duyệt qua WebSocket
+# RSocket Connection Flow from a Browser Application over WebSocket
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trình duyệt không cung cấp API TCP socket tùy ý cho JavaScript chạy trong trang web. Khi một ứng dụng web cần giao tiếp RSocket, nó thường dùng WebSocket làm transport. RSocket vẫn giữ nguyên các interaction type, metadata và backpressure; WebSocket chỉ cung cấp kênh hai chiều để mang các frame nhị phân.
+Browsers do not provide an arbitrary TCP socket API to JavaScript running on a web page. When a web application needs to communicate via RSocket, it typically uses WebSocket as the transport. RSocket retains its interaction types, metadata, and backpressure; WebSocket only provides a bidirectional channel to carry binary frames.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao trình duyệt dùng WebSocket thay cho RSocket TCP.
-- Mô tả luồng từ HTTP WebSocket Upgrade đến RSocket SETUP và request đầu tiên.
-- Tạo client browser bằng `rsocket-js` và `rsocket-websocket-client`.
-- Gửi route metadata và payload JSON tương thích với Spring.
-- Cấu hình Spring Boot để cung cấp RSocket qua WebSocket.
-- Phân biệt endpoint WebFlux tích hợp với WebSocket server độc lập.
-- Xử lý WSS, Origin, xác thực, codec và lỗi kết nối.
-- Quản lý stream, demand, cancellation và reconnect trong vòng đời trang web.
+- Explain why browsers use WebSocket instead of RSocket TCP.
+- Describe the flow from HTTP WebSocket Upgrade to RSocket SETUP and the first request.
+- Create a browser client using `rsocket-js` and `rsocket-websocket-client`.
+- Send route metadata and JSON payloads compatible with Spring.
+- Configure Spring Boot to serve RSocket over WebSocket.
+- Distinguish between an embedded WebFlux endpoint and a standalone WebSocket server.
+- Handle WSS, Origin, authentication, codecs, and connection errors.
+- Manage streams, demand, cancellation, and reconnection within the web page lifecycle.
 
-## Vì sao trình duyệt cần WebSocket?
+## Why Does a Browser Need WebSocket?
 
-Ứng dụng Java hoặc Node.js có thể mở TCP socket trực tiếp nếu môi trường cho phép. JavaScript chạy trong trang web bị giới hạn bởi sandbox của trình duyệt và không có API raw TCP socket tổng quát. Vì vậy, browser client cần một transport được trình duyệt hỗ trợ, phổ biến nhất là WebSocket.
+A Java or Node.js application can open a TCP socket directly if the environment allows it. JavaScript running in a web page is restricted by the browser sandbox and has no general-purpose raw TCP socket API. Therefore, a browser client needs a transport supported by the browser, most commonly WebSocket.
 
-RSocket là giao thức ứng dụng có thể chạy trên nhiều byte-stream transport. Khi dùng WebSocket:
+RSocket is an application protocol that can run over multiple byte-stream transports. When using WebSocket:
 
-- Trình duyệt tạo kết nối WebSocket tới một URL `ws://` hoặc `wss://`.
-- WebSocket cung cấp kết nối hai chiều và truyền dữ liệu nhị phân.
-- RSocket JS đóng gói request, response, stream, metadata và control frame vào dữ liệu WebSocket.
-- Server giải mã frame RSocket và chuyển request tới responder hoặc handler Spring.
+- The browser opens a WebSocket connection to a `ws://` or `wss://` URL.
+- WebSocket provides a bidirectional connection and transfers binary data.
+- RSocket JS packs requests, responses, streams, metadata, and control frames into WebSocket data.
+- The server decodes RSocket frames and dispatches requests to a responder or Spring handler.
 
-WebSocket không thay thế RSocket. Nó chỉ là transport. Các mô hình request-response, fire-and-forget, request-stream và request-channel vẫn do RSocket định nghĩa.
+WebSocket does not replace RSocket. It is only the transport. The request-response, fire-and-forget, request-stream, and request-channel models are still defined by RSocket.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Browser WebSocket API | Tạo kết nối hai chiều qua HTTP Upgrade |
-| `rsocket-websocket-client` | Chuyển dữ liệu WebSocket thành transport cho RSocket |
-| `rsocket-core` | Quản lý SETUP, frame, stream và interaction |
-| Spring RSocket | Nhận request, giải mã payload và định tuyến tới `@MessageMapping` |
-| JSON/CBOR codec | Chuyển đổi object ứng dụng thành byte và ngược lại |
+| Browser WebSocket API | Establishes a bidirectional connection via HTTP Upgrade |
+| `rsocket-websocket-client` | Adapts WebSocket data into a transport for RSocket |
+| `rsocket-core` | Manages SETUP, frames, streams, and interactions |
+| Spring RSocket | Receives requests, decodes payloads, and routes to `@MessageMapping` |
+| JSON/CBOR codec | Converts application objects to bytes and vice versa |
 
-## Toàn bộ luồng kết nối
+## Full Connection Flow
 
-Một kết nối từ trang web tới Spring Boot thường trải qua các bước sau:
+A connection from a web page to Spring Boot typically goes through the following steps:
 
 ~~~mermaid
 sequenceDiagram
@@ -48,77 +48,77 @@ sequenceDiagram
     participant H as Spring handler
     B->>W: WebSocket handshake (HTTP Upgrade)
     W-->>B: 101 Switching Protocols
-    Note over B,W: WebSocket đã mở
+    Note over B,W: WebSocket is open
     B->>R: RSocket SETUP (MIME types, keepAlive, lifetime)
-    R->>R: Kiểm tra SETUP và khởi tạo session
+    R->>R: Validate SETUP and initialize session
     B->>R: REQUEST_RESPONSE + route metadata + JSON data
-    R->>H: Decode payload và tìm @MessageMapping
+    R->>H: Decode payload and locate @MessageMapping
     H-->>R: Mono<Response>
     R-->>B: PAYLOAD response
-    Note over B,R: Các request và stream tiếp tục trên cùng kết nối
+    Note over B,R: Further requests and streams continue on the same connection
 ~~~
 
-### Bước 1: ứng dụng chọn endpoint WebSocket
+### Step 1: The application selects the WebSocket endpoint
 
-Client tạo URL chứa host, port và path đã được server cấu hình:
+The client constructs a URL containing the host, port, and path configured on the server:
 
-- `ws://localhost:8080/rsocket` cho môi trường local không TLS.
-- `wss://api.example.com/rsocket` cho môi trường HTTPS có TLS.
+- `ws://localhost:8080/rsocket` for a local environment without TLS.
+- `wss://api.example.com/rsocket` for an HTTPS environment with TLS.
 
-Path là địa chỉ WebSocket endpoint. Nó không phải route RSocket. Ví dụ, `/rsocket` là mapping path ở tầng WebSocket; route `inventory.lookup` là metadata bên trong request RSocket.
+The path is the address of the WebSocket endpoint. It is not the RSocket route. For example, `/rsocket` is the mapping path at the WebSocket layer; the route `inventory.lookup` is metadata inside an RSocket request.
 
-### Bước 2: WebSocket handshake
+### Step 2: WebSocket handshake
 
-Trình duyệt gửi HTTP request với các header Upgrade cần thiết, trong đó có `Origin`, `Sec-WebSocket-Key` và `Sec-WebSocket-Version`. Server hoặc reverse proxy chấp nhận handshake và trả về trạng thái `101 Switching Protocols`.
+The browser sends an HTTP request with the required Upgrade headers, including `Origin`, `Sec-WebSocket-Key`, and `Sec-WebSocket-Version`. The server or reverse proxy accepts the handshake and returns status `101 Switching Protocols`.
 
-Sau đó kết nối chuyển sang WebSocket hai chiều. Với RSocket WebSocket transport, dữ liệu RSocket được gửi dưới dạng binary WebSocket messages. Ứng dụng không tự tạo HTTP request cho từng request-response hoặc từng payload stream.
+The connection then switches to bidirectional WebSocket. With the RSocket WebSocket transport, RSocket data is sent as binary WebSocket messages. The application does not create separate HTTP requests for each request-response or each stream payload.
 
-WebSocket handshake thành công chỉ cho biết transport đã mở. RSocket session vẫn cần được khởi tạo bằng SETUP.
+A successful WebSocket handshake only indicates that the transport is open. The RSocket session still needs to be initialized with SETUP.
 
-### Bước 3: RSocket SETUP
+### Step 3: RSocket SETUP
 
-Client gửi frame SETUP để hai phía thống nhất các tham số kết nối. Các cấu hình quan trọng gồm:
+The client sends a SETUP frame so both sides agree on connection parameters. Important settings include:
 
-- `dataMimeType`: định dạng dữ liệu ứng dụng, ví dụ `application/json`.
-- `metadataMimeType`: định dạng metadata, thường là composite metadata.
-- `keepAlive`: khoảng thời gian giữa các frame KEEPALIVE mà client gửi.
-- `lifetime`: thời gian tối đa client chờ server phản hồi KEEPALIVE trước khi coi server không còn hoạt động.
+- `dataMimeType`: the application data format, such as `application/json`.
+- `metadataMimeType`: the metadata format, typically composite metadata.
+- `keepAlive`: the interval between KEEPALIVE frames sent by the client.
+- `lifetime`: the maximum time the client waits for a server KEEPALIVE response before considering the server inactive.
 
-Server có thể chấp nhận hoặc từ chối SETUP. Chỉ sau khi session được thiết lập, client mới bắt đầu gửi các interaction RSocket.
+The server can accept or reject SETUP. Only after the session is established does the client start sending RSocket interactions.
 
-### Bước 4: gửi request có route và data
+### Step 4: Sending a request with route and data
 
-Một request tới Spring handler thường có:
+A request to a Spring handler typically contains:
 
-- Data: object nghiệp vụ đã serialize, ví dụ JSON `{"sku":"SKU-42"}`.
-- Metadata: route được encode theo routing metadata MIME type.
-- Interaction: request-response, request-stream, fire-and-forget hoặc request-channel.
+- Data: a serialized business object, such as JSON `{"sku":"SKU-42"}`.
+- Metadata: the route encoded according to the routing metadata MIME type.
+- Interaction: request-response, request-stream, fire-and-forget, or request-channel.
 
-Spring giải mã Data, đọc route metadata và gọi method `@MessageMapping` tương ứng.
+Spring decodes the Data, reads the route metadata, and invokes the corresponding `@MessageMapping` method.
 
-### Bước 5: giữ kết nối và xử lý vòng đời
+### Step 5: Keeping the connection alive and handling lifecycle
 
-Một WebSocket có thể mang nhiều stream RSocket đồng thời. Khi một request-response hoàn tất, kết nối WebSocket vẫn mở và các stream khác tiếp tục hoạt động. Ứng dụng nên tái sử dụng session thay vì mở một WebSocket mới cho mỗi thao tác.
+A single WebSocket can carry multiple concurrent RSocket streams. When a request-response completes, the WebSocket connection remains open and other streams continue operating. The application should reuse the session rather than opening a new WebSocket for each operation.
 
-## Cài đặt RSocket JS trong ứng dụng web
+## Installing RSocket JS in a Web Application
 
-RSocket JS cung cấp `RSocketClient` và transport WebSocket. Với API 0.x được tài liệu hướng dẫn, có thể cài các package:
+RSocket JS provides `RSocketClient` and a WebSocket transport. For the documented 0.x API, you can install the packages:
 
 ~~~bash
 npm install rsocket-core rsocket-websocket-client
 ~~~
 
-Tài liệu client hiện hành trên rsocket.io cho ví dụ API 0.x. Repository rsocket-js cũng có nhánh TypeScript viết lại API với các thay đổi đáng kể và các artifact 1.0 alpha được đánh dấu chưa ổn định. Vì vậy:
+The current client documentation on rsocket.io shows 0.x API examples. The rsocket-js repository also has a TypeScript branch that rewrites the API with significant changes, and 1.0 alpha artifacts are marked as unstable. Therefore:
 
-- Chọn một dòng API và khóa phiên bản các package tương thích trong lockfile.
-- Không trộn package 0.x với package 1.0 alpha trong cùng client.
-- Khi nâng cấp, đọc ví dụ của đúng phiên bản và kiểm tra thay đổi import, serializer, transport và reactive API.
+- Choose one API line and lock compatible package versions in the lockfile.
+- Do not mix 0.x packages with 1.0 alpha packages in the same client.
+- When upgrading, read the examples for that exact version and check for changes to imports, serializers, transports, and the reactive API.
 
-Các ví dụ JavaScript trong bài này dùng API 0.x của `rsocket-core` và `rsocket-websocket-client`.
+The JavaScript examples in this lesson use the 0.x API of `rsocket-core` and `rsocket-websocket-client`.
 
-## Tạo RSocket client trong trình duyệt
+## Creating an RSocket Client in the Browser
 
-Ví dụ sau dùng browser-native WebSocket, JSON cho Data và composite metadata cho route:
+The following example uses the browser-native WebSocket, JSON for Data, and composite metadata for the route:
 
 ~~~javascript
 import {
@@ -176,22 +176,22 @@ const client = new RSocketClient({
 const rsocket = await client.connect();
 ~~~
 
-Giải thích cấu hình:
+Configuration explanation:
 
-- `RSocketClient` quản lý giao thức và session RSocket.
-- `RSocketWebsocketClient` tạo transport WebSocket trong trình duyệt.
-- Trình duyệt đã có sẵn WebSocket API nên không cần `wsCreator`. Tùy chọn `wsCreator` thường dùng trong Node.js để cung cấp implementation WebSocket như package `ws`.
-- `BufferEncoders` cung cấp cách encode/decode buffer cho transport của API 0.x.
-- `jsonSerializer` chuyển object thành UTF-8 JSON bytes và ngược lại.
-- `identitySerializer` giữ nguyên composite metadata đã được encode thành buffer.
-- `metadataMimeType` phải thống nhất với server. Composite metadata cho phép route và các entry metadata khác cùng tồn tại.
-- `client.connect()` mở WebSocket và khởi tạo session RSocket.
+- `RSocketClient` manages the RSocket protocol and session.
+- `RSocketWebsocketClient` creates the WebSocket transport in the browser.
+- The browser already provides the WebSocket API, so `wsCreator` is not needed. The `wsCreator` option is typically used in Node.js to supply a WebSocket implementation such as the `ws` package.
+- `BufferEncoders` provides buffer encoding/decoding for the 0.x API transport.
+- `jsonSerializer` converts objects to UTF-8 JSON bytes and vice versa.
+- `identitySerializer` leaves pre-encoded composite metadata buffers untouched.
+- `metadataMimeType` must match the server. Composite metadata allows the route and other metadata entries to coexist.
+- `client.connect()` opens the WebSocket and initializes the RSocket session.
 
-Đoạn code giả định ứng dụng chạy trong browser bundle có hỗ trợ các package RSocket JS 0.x. Nếu dùng TypeScript, hãy dùng type definition tương ứng với đúng phiên bản đã khóa.
+This snippet assumes the application runs in a browser bundle that supports the RSocket JS 0.x packages. If using TypeScript, use the type definitions matching the exact locked version.
 
-## Tạo route metadata và gọi request-response
+## Creating Route Metadata and Calling Request-Response
 
-Spring dùng route metadata để chọn handler. Trong RSocket JS 0.x, có thể encode route vào composite metadata:
+Spring uses route metadata to select a handler. In RSocket JS 0.x, you can encode the route into composite metadata:
 
 ~~~javascript
 function routeMetadata(route) {
@@ -221,24 +221,24 @@ const result = await requestResponse(
 console.log("Inventory response:", result);
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `encodeRoute("inventory.lookup")` tạo nội dung routing metadata.
-- `encodeCompositeMetadata(...)` đóng gói entry route theo định dạng composite.
-- `data` là object JavaScript được JSON serializer chuyển thành byte.
-- `requestResponse()` trả về một `Single`; subscribe để nhận response hoặc lỗi.
+- `encodeRoute("inventory.lookup")` produces the routing metadata content.
+- `encodeCompositeMetadata(...)` packs the route entry in composite format.
+- `data` is a JavaScript object converted into bytes by the JSON serializer.
+- `requestResponse()` returns a `Single`; subscribe to receive the response or error.
 
-Nếu server dùng Spring `@MessageMapping("inventory.lookup")`, route phải khớp chính xác. Route không phải URL path của WebSocket.
+If the server uses Spring `@MessageMapping("inventory.lookup")`, the route must match exactly. The route is not the WebSocket URL path.
 
-## Cấu hình Spring Boot để nhận browser client
+## Configuring Spring Boot to Accept Browser Clients
 
-Spring Boot có thể expose RSocket qua WebSocket theo hai cách: gắn endpoint vào WebFlux server hiện có hoặc chạy một WebSocket server RSocket độc lập.
+Spring Boot can expose RSocket over WebSocket in two ways: attaching an endpoint to an existing WebFlux server or running a standalone RSocket WebSocket server.
 
-### WebFlux tích hợp với HTTP server
+### WebFlux integrated with the HTTP server
 
-Với ứng dụng WebFlux reactive và Reactor Netty, cấu hình mapping path:
+For a reactive WebFlux application with Reactor Netty, configure the mapping path:
 
-Các dependency Maven cần có gồm `spring-boot-starter-rsocket` và `spring-boot-starter-webflux` (để ứng dụng chạy bằng WebFlux server):
+Required Maven dependencies include `spring-boot-starter-rsocket` and `spring-boot-starter-webflux` (so the application runs on a WebFlux server):
 
 ~~~xml
 <dependency>
@@ -262,31 +262,31 @@ spring:
       mapping-path: /rsocket
 ~~~
 
-Các điều kiện:
+Conditions:
 
-- Ứng dụng chạy theo kiểu WebFlux reactive.
-- Có dependency `spring-boot-starter-rsocket` và `spring-boot-starter-webflux` phù hợp.
-- `transport` là `websocket`.
-- `mapping-path` chỉ định path WebSocket trong web server hiện có.
-- Kiểu tích hợp này được Spring Boot hỗ trợ với Reactor Netty.
+- The application runs as reactive WebFlux.
+- Compatible `spring-boot-starter-rsocket` and `spring-boot-starter-webflux` dependencies are present.
+- `transport` is `websocket`.
+- `mapping-path` specifies the WebSocket path on the existing web server.
+- This integration style is supported by Spring Boot with Reactor Netty.
 
-Khi đó browser kết nối tới:
+Then the browser connects to:
 
 ~~~text
 wss://api.example.com/rsocket
 ~~~
 
-Nếu local không dùng TLS:
+If running locally without TLS:
 
 ~~~text
 ws://localhost:8080/rsocket
 ~~~
 
-Cổng 8080 là cổng web server. Không cần khai báo một RSocket port độc lập cho kiểu mapping này.
+Port 8080 is the web server port. You do not need to declare a separate RSocket port for this mapping style.
 
-### WebSocket server RSocket độc lập
+### Standalone RSocket WebSocket server
 
-Nếu muốn một listener riêng:
+If you want a dedicated listener:
 
 ~~~yaml
 spring:
@@ -296,13 +296,13 @@ spring:
       port: 9898
 ~~~
 
-Browser kết nối tới port riêng đó, ví dụ `wss://api.example.com:9898`. Cần cấu hình TLS cho listener, mở port trong firewall/container/network service và bảo đảm endpoint được expose qua proxy phù hợp.
+The browser connects to that dedicated port, for example `wss://api.example.com:9898`. You need to configure TLS for the listener, open the port in the firewall/container/network service, and ensure the endpoint is exposed through an appropriate proxy.
 
-Không nhầm hai chế độ: WebFlux mapping dùng `mapping-path` trên HTTP server; server độc lập dùng port riêng. Nếu cấu hình cả hai mà không hiểu cách auto-configuration lựa chọn, ứng dụng có thể mở endpoint ở nơi khác với URL client đang gọi.
+Do not confuse the two modes: WebFlux mapping uses `mapping-path` on the HTTP server; the standalone server uses a dedicated port. If both are configured without understanding how auto-configuration chooses between them, the application may open the endpoint somewhere other than the URL the client is calling.
 
-## Viết handler Spring nhận request từ browser
+## Writing a Spring Handler to Receive Requests from the Browser
 
-Ví dụ handler request-response:
+Request-response handler example:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -330,9 +330,9 @@ class InventoryController {
 }
 ~~~
 
-Spring nhận route metadata `inventory.lookup`, giải mã JSON Data thành `InventoryRequest`, sau đó gọi handler. Kết quả `Mono<InventoryView>` được encode thành response payload.
+Spring receives the route metadata `inventory.lookup`, decodes the JSON Data into `InventoryRequest`, and then invokes the handler. The `Mono<InventoryView>` result is encoded into the response payload.
 
-Với request-stream, handler có thể trả về `Flux`:
+For request-stream, the handler can return a `Flux`:
 
 ~~~java
 record PriceWatch(String symbol) {}
@@ -344,11 +344,11 @@ Flux<PriceTick> watch(@Payload PriceWatch request) {
 }
 ~~~
 
-Browser gọi route `prices.watch` bằng `requestStream()` và nhận các `PriceTick` theo demand. Spring/Reactor chuyển tín hiệu backpressure và cancellation theo vòng đời stream.
+The browser calls the route `prices.watch` with `requestStream()` and receives `PriceTick` items according to demand. Spring/Reactor propagates backpressure and cancellation signals throughout the stream lifecycle.
 
-Browser và server phải thống nhất:
+Browser and server must agree on:
 
-| Thành phần | Browser | Spring |
+| Component | Browser | Spring |
 |---|---|---|
 | Route | `inventory.lookup` | `@MessageMapping("inventory.lookup")` |
 | Data MIME type | `application/json` | JSON decoder/encoder |
@@ -356,11 +356,11 @@ Browser và server phải thống nhất:
 | Data schema | `{ sku: string }` | `InventoryRequest` |
 | Response schema | `{ sku, available }` | `InventoryView` |
 
-Spring Boot tự cấu hình `RSocketStrategies` và các codec phổ biến khi dùng starter RSocket. Nếu ứng dụng thay đổi codec hoặc MIME type, cần kiểm tra hai phía vẫn tương thích. JSON object ở browser không tự động tương thích với DTO Java nếu tên field hoặc schema khác nhau.
+Spring Boot auto-configures `RSocketStrategies` and common codecs when using the RSocket starter. If the application changes codecs or MIME types, you must verify that both sides remain compatible. A JSON object in the browser is not automatically compatible with a Java DTO if field names or schemas differ.
 
-## Gọi request-stream từ trình duyệt
+## Calling Request-Stream from the Browser
 
-Với request-stream, browser gửi một request ban đầu rồi nhận nhiều payload. Ví dụ theo dõi giá:
+With request-stream, the browser sends an initial request and then receives multiple payloads. Price watching example:
 
 ~~~javascript
 const subscriptionRef = { current: null };
@@ -386,178 +386,178 @@ rsocket.requestStream({
 });
 ~~~
 
-`request(8)` yêu cầu tối đa tám phần tử ban đầu. Mỗi khi xử lý một phần tử, client yêu cầu thêm một phần tử. Đây là demand ở tầng Reactive Streams, không phải số byte hay số WebSocket messages.
+`request(8)` initially requests up to eight items. Each time an item is processed, the client requests one more item. This is demand at the Reactive Streams layer, not the number of bytes or WebSocket messages.
 
-Khi giao diện không còn cần stream, hãy cancel subscription theo API của phiên bản đang dùng. Cancellation giúp server dừng công việc và giải phóng subscription hoặc tài nguyên nguồn nếu handler hỗ trợ cleanup.
+When the UI no longer needs the stream, cancel the subscription according to the API of the version in use. Cancellation helps the server stop work and release upstream subscriptions or resources if the handler supports cleanup.
 
-Không yêu cầu số lượng phần tử cực lớn chỉ để tránh viết logic demand. Với stream dài hạn, hãy xử lý từng phần tử và duy trì demand theo khả năng thực tế của UI.
+Do not request an extremely large number of items just to avoid writing demand logic. For long-lived streams, process item by item and maintain demand according to the actual capacity of the UI.
 
-## Các interaction type browser có thể gọi
+## Interaction Types the Browser Can Call
 
-RSocket JS client có thể gọi các interaction tương tự client Java:
+The RSocket JS client can invoke interactions similar to a Java client:
 
-| API phía browser | Interaction | Khi dùng |
+| Browser-side API | Interaction | When to use |
 |---|---|---|
-| `requestResponse(payload)` | Request-response | Gửi một yêu cầu và nhận một kết quả |
-| `fireAndForget(payload)` | Fire-and-forget | Gửi thông điệp một chiều, không cần response nghiệp vụ |
-| `requestStream(payload)` | Request-stream | Đăng ký nhận nhiều cập nhật từ server |
-| `requestChannel(flowable)` | Request-channel | Gửi và nhận luồng dữ liệu hai chiều |
+| `requestResponse(payload)` | Request-response | Send one request and receive one result |
+| `fireAndForget(payload)` | Fire-and-forget | Send a one-way message without a business response |
+| `requestStream(payload)` | Request-stream | Subscribe to receive multiple updates from the server |
+| `requestChannel(flowable)` | Request-channel | Send and receive bidirectional data streams |
 
-Với request-channel, browser cần cung cấp publisher/Flowable cho chiều request và subscriber cho chiều response. Hai phía đều quản lý demand. Không chuyển một mảng lớn thành một payload duy nhất nếu mục tiêu là gửi từng message theo luồng.
+With request-channel, the browser needs to provide a publisher/Flowable for the request direction and a subscriber for the response direction. Both sides manage demand. Do not convert a large array into a single payload if the goal is to stream messages one by one.
 
-Fire-and-forget không cung cấp acknowledgement nghiệp vụ. Nếu giao diện cần biết server đã ghi nhận lệnh, hãy dùng request-response với receipt hoặc thiết kế trạng thái nghiệp vụ riêng.
+Fire-and-forget does not provide business acknowledgement. If the UI needs to know whether the server recorded a command, use request-response with a receipt or design dedicated business state tracking.
 
-## Xác thực khi kết nối từ trình duyệt
+## Authentication When Connecting from the Browser
 
-WebSocket API của trình duyệt không cho JavaScript tùy ý thêm các HTTP request header như `Authorization` vào constructor `new WebSocket(url)`. Tham số thứ hai của constructor dành cho subprotocol, không phải custom header.
+The browser WebSocket API does not allow JavaScript to arbitrarily add HTTP request headers such as `Authorization` to the `new WebSocket(url)` constructor. The second constructor parameter is for subprotocols, not custom headers.
 
-Các lựa chọn thường gặp:
+Common options include:
 
-- **Cookie phiên:** trình duyệt tự gửi cookie theo domain, path, Secure và SameSite rules. Server phải xác thực cookie và kiểm tra Origin.
-- **RSocket SETUP metadata:** phù hợp khi danh tính gắn với toàn bộ connection/session. Token được gửi trong SETUP metadata theo extension xác thực đã thống nhất.
-- **Request metadata:** phù hợp khi mỗi request có token hoặc principal riêng. Cần dùng composite metadata và MIME type xác thực chuẩn.
-- **Ticket ngắn hạn:** browser lấy một ticket dùng một lần hoặc thời hạn ngắn qua HTTPS, sau đó dùng cơ chế đã thiết kế để xác thực WebSocket/RSocket.
+- **Session cookie:** the browser automatically sends cookies according to domain, path, Secure, and SameSite rules. The server must validate the cookie and verify Origin.
+- **RSocket SETUP metadata:** suitable when identity is tied to the entire connection/session. The token is sent in SETUP metadata according to an agreed authentication extension.
+- **Request metadata:** suitable when each request carries its own token or principal. Requires composite metadata and a standard authentication MIME type.
+- **Short-lived ticket:** the browser obtains a one-time or short-lived ticket over HTTPS, then uses the designed mechanism to authenticate WebSocket/RSocket.
 
-Không đưa access token dài hạn vào query string URL. URL có thể xuất hiện trong access log, proxy log, telemetry hoặc lịch sử công cụ. Không coi route hoặc Origin là bằng chứng xác thực.
+Do not put long-lived access tokens in the URL query string. URLs can appear in access logs, proxy logs, telemetry, or tool history. Do not treat a route or Origin as proof of authentication.
 
-Với cookie authentication, chú ý nguy cơ Cross-Site WebSocket Hijacking. Server/proxy cần allowlist Origin hợp lệ, xác thực phiên và áp dụng authorization cho từng route. Cấu hình CORS cho REST API không tự động chứng minh WebSocket endpoint đã kiểm tra Origin đúng cách.
+With cookie authentication, watch out for Cross-Site WebSocket Hijacking. The server/proxy needs an allowlist of valid Origins, session validation, and per-route authorization. Configuring CORS for REST APIs does not automatically prove that the WebSocket endpoint validates Origin properly.
 
-## WSS, HTTPS và mixed content
+## WSS, HTTPS, and Mixed Content
 
-Nếu trang web được tải bằng HTTPS, browser nên kết nối tới WSS. Một trang HTTPS kết nối tới WS không mã hóa thường bị chặn vì mixed content.
+If a web page is loaded over HTTPS, the browser should connect over WSS. An HTTPS page connecting to unencrypted WS is usually blocked as mixed content.
 
-| Trang web | Endpoint realtime | Kết quả |
+| Web page | Realtime endpoint | Result |
 |---|---|---|
-| HTTP local | `ws://localhost:8080/rsocket` | Phù hợp cho phát triển local |
-| HTTPS production | `wss://api.example.com/rsocket` | Phù hợp cho production |
-| HTTPS production | `ws://api.example.com/rsocket` | Thường bị browser chặn |
-| HTTP production | `wss://api.example.com/rsocket` | Có thể kết nối, nhưng nên dùng HTTPS cho toàn trang |
+| HTTP local | `ws://localhost:8080/rsocket` | Suitable for local development |
+| HTTPS production | `wss://api.example.com/rsocket` | Suitable for production |
+| HTTPS production | `ws://api.example.com/rsocket` | Usually blocked by the browser |
+| HTTP production | `wss://api.example.com/rsocket` | Can connect, but HTTPS should be used for the entire site |
 
-WSS dùng TLS để mã hóa WebSocket handshake và dữ liệu sau khi Upgrade. Certificate phải hợp lệ với hostname, chain phải được browser tin cậy và endpoint cần được cấu hình TLS ở Spring Boot hoặc reverse proxy.
+WSS uses TLS to encrypt the WebSocket handshake and data after Upgrade. The certificate must be valid for the hostname, the chain must be trusted by the browser, and TLS must be configured on Spring Boot or the reverse proxy.
 
-## Origin, CSP và chính sách trình duyệt
+## Origin, CSP, and Browser Policies
 
-Browser gửi header `Origin` trong WebSocket handshake. Server hoặc reverse proxy nên kiểm tra Origin theo allowlist, ví dụ chỉ chấp nhận các domain frontend chính thức.
+The browser sends an `Origin` header during the WebSocket handshake. The server or reverse proxy should validate Origin against an allowlist, for example accepting only official frontend domains.
 
-Cần lưu ý:
+Keep in mind:
 
-- Origin không phải danh tính người dùng; nó chỉ cho biết trang web khởi tạo kết nối.
-- Không cho phép mọi Origin khi endpoint dùng cookie phiên hoặc có quyền truy cập dữ liệu.
-- Cấu hình Content Security Policy với `connect-src` cho phép endpoint `wss://` dự kiến.
-- Kiểm tra chính sách proxy, firewall và gateway có cho phép WebSocket Upgrade hay không.
-- Không để một endpoint public chấp nhận mọi route chỉ vì transport đã mã hóa.
+- Origin is not user identity; it only indicates which web page initiated the connection.
+- Do not allow every Origin when the endpoint uses session cookies or accesses sensitive data.
+- Configure Content Security Policy with `connect-src` allowing the expected `wss://` endpoint.
+- Check whether proxy, firewall, and gateway policies allow WebSocket Upgrade.
+- Do not leave a public endpoint accepting any route just because the transport is encrypted.
 
-CSP là chính sách phía trình duyệt; nó không thay thế kiểm soát truy cập ở server.
+CSP is a browser-side policy; it does not replace server-side access control.
 
-## Backpressure, browser event loop và giao diện
+## Backpressure, Browser Event Loop, and UI
 
-RSocket JS dùng Reactive Streams semantics với demand-driven Flowable trong API 0.x. Tuy nhiên, browser UI có giới hạn riêng:
+RSocket JS uses Reactive Streams semantics with a demand-driven Flowable in the 0.x API. However, browser UIs have their own limitations:
 
-- Một callback xử lý payload quá lâu có thể chặn main thread và làm giao diện giật.
-- Render DOM cho từng event tốc độ cao có thể tốn CPU.
-- Nếu consumer chậm, cần điều tiết demand hoặc gom cập nhật theo batch.
-- Nếu dữ liệu có thể bỏ qua, có thể coalesce trạng thái mới nhất thay vì render mọi mẫu.
-- Nếu dữ liệu không được phép mất, cần thiết kế replay/cursor hoặc lưu bền vững ở server.
+- A callback that takes too long to process a payload can block the main thread and make the UI janky.
+- Rendering the DOM for every high-rate event can be CPU-intensive.
+- If the consumer is slow, throttle demand or batch updates.
+- If data is droppable, coalesce to the latest state instead of rendering every sample.
+- If data must not be lost, design replay/cursors or durable storage on the server.
 
-Không dùng buffer vô hạn ở browser. Giới hạn số phần tử đang chờ, giảm tần suất render và đưa xử lý nặng sang Web Worker khi phù hợp. Web Worker vẫn không tự tạo raw TCP; kết nối vẫn dùng WebSocket transport.
+Do not use unbounded buffers in the browser. Bound pending items, reduce render frequency, and offload heavy processing to a Web Worker when appropriate. A Web Worker still cannot create raw TCP sockets; the connection still uses the WebSocket transport.
 
-## Xử lý mất kết nối và vòng đời trang
+## Handling Disconnections and Page Lifecycle
 
-WebSocket có thể đóng khi người dùng đổi mạng, laptop sleep, tab bị đóng, server restart hoặc proxy hết idle timeout. Ứng dụng nên quản lý trạng thái kết nối rõ ràng:
+A WebSocket can close when the user switches networks, the laptop sleeps, the tab closes, the server restarts, or a proxy hits an idle timeout. Applications should manage connection state explicitly:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DISCONNECTED
     DISCONNECTED --> CONNECTING: open WebSocket
-    CONNECTING --> CONNECTED: WebSocket + RSocket SETUP thành công
+    CONNECTING --> CONNECTED: WebSocket + RSocket SETUP succeeded
     CONNECTING --> DISCONNECTED: handshake/setup error
     CONNECTED --> DISCONNECTED: close/error/timeout
-    DISCONNECTED --> CONNECTING: retry với backoff
-    CONNECTED --> CLOSING: người dùng rời trang
+    DISCONNECTED --> CONNECTING: retry with backoff
+    CONNECTED --> CLOSING: user leaves page
     CLOSING --> [*]
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Hiển thị trạng thái connecting, connected, reconnecting và offline cho người dùng khi cần.
-- Retry với exponential backoff và jitter để nhiều browser không reconnect đồng loạt.
-- Giới hạn số lần thử hoặc dùng circuit breaker khi server đang quá tải.
-- Cancel stream và giải phóng listener khi component hoặc trang không còn dùng.
-- Khi reconnect tạo session mới, khôi phục subscription theo route và cursor nghiệp vụ.
-- Dùng idempotency key cho lệnh có tác dụng phụ vì client có thể không biết server đã xử lý trước khi kết nối mất hay chưa.
+- Show connecting, connected, reconnecting, and offline states to the user when needed.
+- Retry with exponential backoff and jitter so multiple browsers do not reconnect simultaneously.
+- Limit retry attempts or use a circuit breaker when the server is overloaded.
+- Cancel streams and release listeners when a component or page is no longer in use.
+- When reconnecting creates a new session, restore subscriptions by route and business cursor.
+- Use idempotency keys for commands with side effects because the client may not know whether the server processed them before the connection dropped.
 
-Không giả định session resumption luôn được bật hoặc luôn khả dụng trong mọi phiên bản RSocket JS và server. Hãy xác nhận implementation hỗ trợ, cấu hình và giữ được session state. Nếu resume thất bại, ứng dụng cần reconnect và khôi phục trạng thái ở tầng nghiệp vụ.
+Do not assume session resumption is always enabled or available in every RSocket JS and server version. Verify that the implementation supports it, is configured for it, and retains session state. If resume fails, the application needs to reconnect and restore state at the business layer.
 
-## Reverse proxy và triển khai production
+## Reverse Proxies and Production Deployment
 
-Khi WSS đi qua reverse proxy hoặc load balancer, proxy phải hỗ trợ WebSocket Upgrade và giữ kết nối lâu dài.
+When WSS goes through a reverse proxy or load balancer, the proxy must support WebSocket Upgrade and keep long-lived connections open.
 
-Cần kiểm tra:
+Verify that:
 
-- Proxy chuyển tiếp đúng path, ví dụ `/rsocket`.
-- HTTP Upgrade và các header WebSocket cần thiết được giữ nguyên.
-- Idle timeout lớn hơn chu kỳ keepalive và phù hợp với thời gian kết nối dự kiến.
-- Load balancer có giới hạn thời gian sống hoặc giới hạn kết nối phù hợp.
-- Backend TLS hoặc mTLS nếu cần mã hóa đoạn proxy tới service.
-- Origin allowlist được kiểm tra ở lớp thích hợp.
-- Số lượng kết nối đồng thời, buffer và giới hạn request được giám sát.
+- The proxy forwards the exact path, such as `/rsocket`.
+- HTTP Upgrade and required WebSocket headers are preserved.
+- Idle timeout is larger than the keepalive interval and appropriate for expected connection duration.
+- The load balancer has appropriate connection lifetime or connection count limits.
+- Backend TLS or mTLS is configured if encryption is required between proxy and service.
+- The Origin allowlist is checked at the appropriate layer.
+- Concurrent connection count, buffers, and request limits are monitored.
 
-Nếu TLS kết thúc ở proxy, WSS chỉ bảo vệ đoạn browser tới proxy. Đoạn proxy tới Spring Boot có thể là plaintext nếu không cấu hình TLS tiếp.
+If TLS terminates at the proxy, WSS only protects the browser-to-proxy segment. The proxy-to-Spring Boot segment may be plaintext unless TLS is configured further.
 
-## Các lỗi thường gặp
+## Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| WebSocket handshake trả 404 | Sai mapping path hoặc proxy route | Kiểm tra URL và `mapping-path` |
-| Handshake trả 400/426 | Upgrade headers hoặc WebSocket protocol không được proxy hỗ trợ | Kiểm tra cấu hình Upgrade và HTTP version |
-| Browser báo mixed content | Trang HTTPS gọi endpoint WS | Chuyển sang WSS |
-| WebSocket mở nhưng SETUP lỗi | MIME type, serializer hoặc protocol version không tương thích | Kiểm tra `dataMimeType`, `metadataMimeType` và package versions |
-| No handler for destination | Route metadata sai hoặc không phải composite routing entry | Kiểm tra `encodeRoute` và `@MessageMapping` |
-| Metadata malformed | Serializer xử lý lại composite metadata như JSON | Dùng identity serializer cho metadata đã encode |
-| Payload deserialize lỗi | Data MIME type hoặc schema không khớp | Kiểm tra JSON codec và DTO |
-| Kết nối bị đóng sau thời gian im lặng | Keepalive/idle timeout của proxy hoặc server | So sánh keepAlive với proxy idle timeout |
-| Chỉ lỗi ở browser, Node chạy được | Browser policy, Origin, TLS hoặc custom header | Kiểm tra DevTools, certificate và authentication design |
-| Stream tăng bộ nhớ | Không cancel, buffer vô hạn hoặc consumer không theo kịp | Kiểm tra subscription, demand và queue |
+| WebSocket handshake returns 404 | Wrong mapping path or proxy route | Check URL and `mapping-path` |
+| Handshake returns 400/426 | Upgrade headers or WebSocket protocol not supported by proxy | Check Upgrade configuration and HTTP version |
+| Browser reports mixed content | HTTPS page calling a WS endpoint | Switch to WSS |
+| WebSocket opens but SETUP fails | Incompatible MIME type, serializer, or protocol version | Check `dataMimeType`, `metadataMimeType`, and package versions |
+| No handler for destination | Wrong route metadata or not a composite routing entry | Check `encodeRoute` and `@MessageMapping` |
+| Metadata malformed | Serializer re-processed composite metadata as JSON | Use identity serializer for pre-encoded metadata |
+| Payload deserialization error | Mismatched data MIME type or schema | Check JSON codec and DTO |
+| Connection closes after idle period | Proxy or server keepalive/idle timeout | Compare keepAlive with proxy idle timeout |
+| Fails only in browser, works in Node | Browser policy, Origin, TLS, or custom header | Check DevTools, certificate, and authentication design |
+| Stream memory grows | Not cancelling, unbounded buffer, or consumer falling behind | Check subscription, demand, and queue |
 
-## Quy trình kiểm thử end-to-end
+## End-to-End Testing Procedure
 
-Một quy trình kiểm thử thực tế:
+A practical testing procedure:
 
-1. Khởi động Spring Boot với `transport: websocket` và mapping path rõ ràng.
-2. Mở frontend từ origin được phép.
-3. Kiểm tra DevTools Network, lọc theo WS và xác nhận handshake thành công.
-4. Xác nhận browser gửi binary WebSocket messages sau Upgrade.
-5. Tạo RSocket client và chờ `connect()` hoàn tất.
-6. Gửi request-response có route metadata và JSON data.
-7. Kiểm tra handler Spring được gọi và response deserialize đúng.
-8. Mở request-stream, xác nhận demand và cancel hoạt động.
-9. Kiểm tra authentication, Origin allowlist và WSS certificate.
-10. Thử sai path, sai route, token hết hạn, server restart và mạng bị ngắt.
-11. Kiểm tra reconnect có backoff và không tạo nhiều socket trùng.
-12. Đóng trang hoặc component và xác nhận subscription được cleanup.
+1. Start Spring Boot with `transport: websocket` and an explicit mapping path.
+2. Open the frontend from an allowed origin.
+3. Inspect DevTools Network, filter by WS, and confirm the handshake succeeded.
+4. Confirm the browser sends binary WebSocket messages after Upgrade.
+5. Create an RSocket client and wait for `connect()` to complete.
+6. Send a request-response with route metadata and JSON data.
+7. Verify the Spring handler is invoked and the response deserializes properly.
+8. Open a request-stream and verify demand and cancellation work.
+9. Verify authentication, Origin allowlist, and WSS certificate.
+10. Test wrong path, wrong route, expired token, server restart, and network disconnection.
+11. Verify reconnect uses backoff and does not create duplicate sockets.
+12. Close the page or component and verify subscriptions are cleaned up.
 
-DevTools có thể xác nhận WebSocket handshake và frames, nhưng không thay thế integration test xác minh handler, serialization, authorization và vòng đời stream.
+DevTools can confirm the WebSocket handshake and frames, but it does not replace integration tests verifying handlers, serialization, authorization, and stream lifecycle.
 
-## Checklist trước khi đưa browser client vào production
+## Production Readiness Checklist for Browser Clients
 
-1. Browser đang dùng WebSocket transport, không dùng TCP client?
-2. URL endpoint, port và mapping path có khớp server không?
-3. Trang HTTPS có kết nối qua WSS không?
-4. Server có kiểm tra Origin theo allowlist không?
-5. CSP `connect-src` cho phép endpoint cần thiết không?
-6. Data MIME type và metadata MIME type có thống nhất hai phía không?
-7. Route metadata có được encode thành composite metadata đúng chuẩn không?
-8. Token/cookie được xác thực và authorization ở server được kiểm tra chưa?
-9. Browser không phụ thuộc vào custom Authorization header mà WebSocket API không hỗ trợ?
-10. Stream có demand, cancellation và buffer giới hạn không?
-11. Reconnect có backoff, jitter và khôi phục trạng thái nghiệp vụ không?
-12. Proxy hỗ trợ Upgrade và idle timeout phù hợp không?
-13. Package rsocket-js đã khóa phiên bản tương thích và tránh trộn 0.x với alpha chưa?
-14. Integration test đã chạy trong browser thật qua WSS chưa?
+1. Is the browser using the WebSocket transport rather than a TCP client?
+2. Do the endpoint URL, port, and mapping path match the server?
+3. Does an HTTPS page connect over WSS?
+4. Does the server validate Origin against an allowlist?
+5. Does CSP `connect-src` allow the required endpoint?
+6. Do Data MIME type and metadata MIME type match on both sides?
+7. Is route metadata encoded properly as composite metadata?
+8. Are tokens/cookies authenticated and is server-side authorization checked?
+9. Does the browser avoid relying on a custom Authorization header unsupported by the WebSocket API?
+10. Do streams have bounded demand, cancellation, and bounded buffers?
+11. Does reconnect use backoff, jitter, and business state recovery?
+12. Does the proxy support Upgrade and an appropriate idle timeout?
+13. Are `rsocket-js` package versions locked to compatible releases without mixing 0.x and alpha?
+14. Have integration tests been run in a real browser over WSS?
 
-Luồng kết nối RSocket từ browser bắt đầu bằng WebSocket handshake, tiếp tục bằng RSocket SETUP, rồi mới trao đổi request và stream. Khi dùng `rsocket-websocket-client`, cấu hình MIME type và route metadata tương thích với Spring, bảo vệ endpoint bằng WSS và kiểm soát Origin, ứng dụng trình duyệt có thể dùng đầy đủ các interaction model RSocket qua một kết nối hai chiều.
+An RSocket connection flow from a browser begins with a WebSocket handshake, continues with RSocket SETUP, and then exchanges requests and streams. By using `rsocket-websocket-client`, configuring MIME types and route metadata compatible with Spring, protecting the endpoint with WSS, and enforcing Origin checks, a browser application can use the full set of RSocket interaction models over a single bidirectional connection.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket JS: WebSocket Client](https://rsocket.io/guides/rsocket-js/client/rsocket-websocket-client/)
 - [RSocket JS: Client API](https://rsocket.io/guides/rsocket-js/client/)
@@ -566,4 +566,3 @@ Luồng kết nối RSocket từ browser bắt đầu bằng WebSocket handshake
 - [Spring Boot Reference: RSocket server auto-configuration](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)
 - [Spring Framework Reference: RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [RSocket JS GitHub repository and releases](https://github.com/rsocket/rsocket-js)
-

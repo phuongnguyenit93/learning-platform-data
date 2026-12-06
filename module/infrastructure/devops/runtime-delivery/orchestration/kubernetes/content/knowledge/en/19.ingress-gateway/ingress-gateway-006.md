@@ -1,94 +1,94 @@
-# Gateway API và yêu cầu CRD cùng bộ điều khiển hỗ trợ
+# Gateway API and the Requirement for Supporting CRDs and Controllers
 
-> **Chương: Ingress và Gateway.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: nắm cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Trọng tâm là **Gateway API không tự hoạt động chỉ vì YAML có `kind: Gateway`**: cluster phải phục vụ **CRD/API version phù hợp**, có **Gateway controller triển khai các tài nguyên đó**, cùng **dataplane, mạng, quyền và cấu hình** tương ứng.
+> **Chapter: Ingress and Gateway.** This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module: mastering Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practicing deploying, updating, monitoring, and troubleshooting workloads on clusters according to **desired state** and safe operational principles. The key focus is that **Gateway API does not run automatically merely because YAML contains `kind: Gateway`**: the cluster must serve **compatible CRDs/API versions**, run a **Gateway controller implementing those resources**, along with the matching **dataplane, networking, permissions, and configuration**.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Gateway API là tập **API mở rộng thông qua CRD**, không đồng nhất với Ingress API tích hợp sẵn, Service `LoadBalancer` hay một reverse proxy.
-2. Phân biệt trách nhiệm của **Gateway API CRD**, **Gateway controller**, **Gateway dataplane** và các thành phần Kubernetes thông thường như Service, EndpointSlice, CNI và DNS.
-3. Nhận diện `GatewayClass`, `Gateway`, `HTTPRoute` và `ReferenceGrant`; biết phạm vi namespace, quyền sở hữu và luồng tham chiếu.
-4. Kiểm tra bằng `kubectl`: API group/version thực được phục vụ, CRD tồn tại, `GatewayClass.spec.controllerName` phù hợp, trạng thái `Accepted/Programmed/ResolvedRefs` và địa chỉ listener.
-5. Viết manifest mẫu cho HTTP routing tới Service, phân biệt `listener.port`, `HTTPRoute.backendRefs.port` và `Service.targetPort`.
-6. Giải thích cách xử lý **cross-namespace attachment**, `allowedRoutes` và `ReferenceGrant` mà không vô tình mở quyền truy cập trái phép.
-7. Chọn đúng hướng chẩn đoán khi Gateway/HTTPRoute được API chấp nhận nhưng không có địa chỉ, route chưa attach, backend chưa được giải quyết hoặc request trả 404/503/timeout.
-8. Đánh giá rủi ro TLS, exposure, controller-specific features và version compatibility trước khi áp trên cluster production.
+1. Explain that Gateway API is an **extension API via CRDs**, distinct from the built-in Ingress API, `LoadBalancer` Services, or a reverse proxy itself.
+2. Separate the responsibilities of **Gateway API CRDs**, **Gateway controller**, **Gateway dataplane**, and standard Kubernetes components like Service, EndpointSlice, CNI, and DNS.
+3. Identify `GatewayClass`, `Gateway`, `HTTPRoute`, and `ReferenceGrant`; understand namespace scope, ownership, and reference flows.
+4. Inspect with `kubectl`: actual served API groups/versions, CRD presence, matching `GatewayClass.spec.controllerName`, `Accepted/Programmed/ResolvedRefs` states, and listener addresses.
+5. Write sample manifests for HTTP routing to a Service, distinguishing `listener.port`, `HTTPRoute.backendRefs.port`, and `Service.targetPort`.
+6. Explain how to handle **cross-namespace attachment**, `allowedRoutes`, and `ReferenceGrant` without accidentally opening unauthorized access.
+7. Pick the right diagnostic direction when Gateway/HTTPRoute is accepted by the API yet lacks an address, the route fails to attach, backends fail to resolve, or requests return 404/503/timeout.
+8. Evaluate TLS, exposure, controller-specific features, and version compatibility risks before applying to production clusters.
 
-## 1. Gateway API là gì, và vì sao “kubectl apply thành công” chưa đủ?
+## 1. What is Gateway API, and why is "kubectl apply succeeded" not enough?
 
-Kubernetes có nhiều cách đưa lưu lượng vào workload:
+Kubernetes offers several ways to bring traffic to workloads:
 
-- **Service `ClusterIP`**: địa chỉ logic trong cluster, định tuyến tới backend Pod.
-- **Service `NodePort`/`LoadBalancer`**: cung cấp đường L4 ở mức Service; việc cấp load balancer ngoài phụ thuộc tích hợp/provider.
-- **Ingress**: tài nguyên API để khai báo một số quy tắc HTTP/HTTPS; vẫn cần **Ingress controller** tương ứng.
-- **Gateway API**: tập API mở rộng giàu cấu trúc hơn, tách trách nhiệm quản trị lớp hạ tầng và routing ứng dụng, hỗ trợ các loại route và listener theo khả năng triển khai.
+- **`ClusterIP` Service**: logical cluster-internal address routing to backend Pods.
+- **`NodePort`/`LoadBalancer` Service**: provides an L4 path at the Service level; external load balancer provisioning depends on infrastructure/provider integration.
+- **Ingress**: built-in API resource declaring basic HTTP/HTTPS rules; still requires a compatible **Ingress controller**.
+- **Gateway API**: a more structured extension API separating infrastructure governance from application routing, supporting diverse route and listener types per implementation capability.
 
-**Gateway API là đặc tả và các tài nguyên Kubernetes**, không phải một proxy do API server tự chạy. Các tài nguyên cốt lõi thường thuộc API group `gateway.networking.k8s.io`. Chúng được cung cấp bởi **CustomResourceDefinition (CRD)** cài trên cluster. Một **Gateway controller** cụ thể phải theo dõi các đối tượng đó và lập trình hệ thống forwarding/proxy thực tế.
+**Gateway API is a specification and set of Kubernetes resources**, not a proxy executed by the API server. Core resources normally belong to the `gateway.networking.k8s.io` API group. They are provided by **CustomResourceDefinitions (CRDs)** installed on the cluster. A specific **Gateway controller** must watch those objects and program the actual forwarding/proxy system.
 
 ```mermaid
 flowchart TB
-    DEV["Nhóm ứng dụng tạo HTTPRoute"] --> API["Kubernetes API<br/>Gateway API CRDs"]
-    PLATFORM["Nhóm nền tảng tạo GatewayClass/Gateway"] --> API
-    API --> CTRL["Gateway controller<br/>đối soát desired state"]
-    CTRL --> STATUS["Ghi status/conditions"]
-    CTRL --> DP["Gateway dataplane<br/>proxy, listener, LB theo triển khai"]
+    DEV["App team creates HTTPRoute"] --> API["Kubernetes API<br/>Gateway API CRDs"]
+    PLATFORM["Platform team creates GatewayClass/Gateway"] --> API
+    API --> CTRL["Gateway controller<br/>reconciles desired state"]
+    CTRL --> STATUS["Writes status/conditions"]
+    CTRL --> DP["Gateway dataplane<br/>proxy, listener, LB per implementation"]
     EXT["HTTP client"] -->|"DNS/routing/TLS"| DP
     DP -->|"backendRef"| SVC["Service: port"]
     SVC --> EP["EndpointSlice / Pod IP: targetPort"]
     EP --> APP["Application container"]
 ```
 
-**Cần phân biệt hai đường:**
+**Distinguish two paths:**
 
-1. **Control plane:** API nhận YAML → controller đọc tài nguyên → controller đối soát và báo status → cấu hình dataplane.
-2. **Data plane:** client gửi HTTP/TCP → load balancer/proxy thực → Service/backend → Pod ứng dụng.
+1. **Control plane:** API accepts YAML → controller reads resources → controller reconciles and reports status → configures dataplane.
+2. **Data plane:** client sends HTTP/TCP → actual load balancer/proxy → Service/backend → application Pod.
 
-**API server nhận thành công** một `Gateway` chỉ chứng minh schema, RBAC và admission tại thời điểm ghi cho phép object tồn tại. Nó **không chứng minh** controller đã nhận, listener đã được cấu hình, DNS đã trỏ đúng hay backend đã trả lời request.
+**The API server accepting** a `Gateway` proves only that schema, RBAC, and write-time admission allow the object to exist. It **does not prove** a controller picked it up, listeners are configured, DNS points rightly, or backends respond.
 
-### 1.1 Bốn lớp “đã sẵn sàng” khác nhau
+### 1.1 Four different layers of "ready"
 
-| Lớp | Tín hiệu cần tìm | Điều tín hiệu đó chưa bảo đảm |
+| Layer | Signal to look for | What that signal does not guarantee |
 |---|---|---|
-| **API/CRD** | `kubectl api-resources` thấy `gateways`, `httproutes`. | Đã cài một controller hoạt động. |
-| **Controller chấp nhận khai báo** | `GatewayClass`/`Gateway`/`HTTPRoute` có conditions thích hợp, ví dụ `Accepted=True`. | Dataplane đã nhận traffic ngoài. |
-| **Dataplane đã lập trình** | `Gateway.status.conditions` có `Programmed=True` và listener hợp lệ, nếu implementation báo đúng. | DNS/public routing/firewall và TLS ngoài đã hoạt động. |
-| **Request end-to-end** | Client thực tế truy cập hostname/port đúng, backend trả status/response phù hợp. | Tất cả route và backend đều khỏe, hoặc có bảo đảm zero-downtime. |
+| **API/CRD** | `kubectl api-resources` lists `gateways`, `httproutes`. | That a running controller is installed. |
+| **Controller accepts declaration** | `GatewayClass`/`Gateway`/`HTTPRoute` have appropriate conditions, e.g. `Accepted=True`. | That the dataplane receives external traffic. |
+| **Dataplane programmed** | `Gateway.status.conditions` shows `Programmed=True` and valid listeners, if reported accurately by implementation. | That DNS/public routing/firewalls and external TLS work. |
+| **End-to-end request** | Real clients access the right hostname/port and the backend returns expected status/response. | That all routes/backends are healthy or zero-downtime is guaranteed. |
 
-Không đánh đồng `Gateway.status.addresses` với “đã có public IP” trong mọi cluster: controller có thể cung cấp private IP, hostname, địa chỉ trên một mạng nội bộ, hoặc để trống khi đang đợi cấp tài nguyên.
+Never equate `Gateway.status.addresses` with "has a public IP" on every cluster: a controller may report a private IP, hostname, internal network address, or leave it blank while provisioning resources.
 
-## 2. Điều kiện tiên quyết: CRD, version và controller
+## 2. Prerequisites: CRDs, versions, and controllers
 
-### 2.1 Gateway API không phải API tích hợp sẵn trong core cluster
+### 2.1 Gateway API is not a built-in core cluster API
 
-Trong Kubernetes, `Ingress` thuộc API group `networking.k8s.io` được định nghĩa như tài nguyên tích hợp. Ngược lại, các loại `GatewayClass`, `Gateway`, `HTTPRoute`, `ReferenceGrant` thuộc Gateway API cần **CRD** tương ứng để API server hiểu chúng.
+In Kubernetes, `Ingress` in the `networking.k8s.io` API group is defined as a built-in resource. By contrast, `GatewayClass`, `Gateway`, `HTTPRoute`, and `ReferenceGrant` from Gateway API require corresponding **CRDs** for the API server to understand them.
 
-Một cluster Kubernetes mới **không được mặc nhiên coi là có Gateway API CRDs**. Tùy nền tảng:
+A fresh Kubernetes cluster **must not be assumed to have Gateway API CRDs**. Depending on the platform:
 
-- Nhà cung cấp managed Kubernetes hoặc đội platform có thể cài CRD sẵn.
-- Chart/installer của Gateway controller có thể cài CRD theo quy trình riêng.
-- CRD có thể được quản lý **tách biệt** với controller, theo version của Gateway API.
-- Một cluster có CRD nhưng **không có controller**: object có thể được lưu mà không có ai thực thi.
-- Một cluster có controller cài đặt nhưng **không có CRD/version tương thích**: manifest sẽ bị từ chối hoặc controller không đối soát đúng.
+- A managed Kubernetes provider or platform team may preinstall CRDs.
+- A Gateway controller chart/installer may install CRDs via its own workflow.
+- CRDs may be managed **separately** from the controller, tied to a Gateway API version.
+- A cluster may have CRDs yet **no controller**: objects can be saved with nothing enforcing them.
+- A cluster may have a controller installed yet **missing/incompatible CRD versions**: manifests get rejected or the controller fails to reconcile properly.
 
-**Không khuyến nghị** ứng dụng tự cài/ghi đè CRD cluster-scoped trong production. Nâng cấp CRD phải phối hợp với controller đang chạy, API served/storage versions, conversion schema và các route hiện hữu của nhiều namespace.
+Applications are **strongly discouraged** from installing or overwriting cluster-scoped CRDs in production. CRD upgrades must be coordinated with the running controller, served/storage API versions, conversion schemas, and existing routes across namespaces.
 
-### 2.2 Standard và Experimental channel không tương đương
+### 2.2 Standard and Experimental channels are not equivalent
 
-Gateway API có các kênh phát hành như **Standard** và **Experimental**. Nhóm tài nguyên và trường được phục vụ có thể khác nhau giữa các bundle và giữa các bản Gateway API:
+Gateway API releases across channels such as **Standard** and **Experimental**. Available resource kinds and fields vary across bundles and releases:
 
-| Thành phần | Đặc điểm thông thường | Điều cần xác minh |
+| Component | Typical characteristics | What to verify |
 |---|---|---|
-| **GatewayClass, Gateway, HTTPRoute** | Các tài nguyên quan trọng trong bộ Standard hiện đại, thường được phục vụ ở `gateway.networking.k8s.io/v1`. | CRD/version thực, controller có hỗ trợ tính năng mong muốn không. |
-| **ReferenceGrant** | Cho phép một số tham chiếu từ namespace khác; nhiều bản triển khai phục vụ `v1beta1`. | Version đang được CRD phục vụ trước khi viết manifest. |
-| **GRPCRoute, TCPRoute, TLSRoute, UDPRoute và tính năng nâng cao** | Mức ổn định/kênh phát hành và độ hỗ trợ phụ thuộc loại route, phiên bản Gateway API, controller. | Không mặc định mọi kind đều có trong Standard hoặc được controller xử lý. |
-| **HTTPRoute filters, timeouts, retries, mirroring, policy extension** | Có core/extended/implementation-specific features tùy đặc tả và bản phát hành. | Capability thực tế và conformance của controller. |
+| **GatewayClass, Gateway, HTTPRoute** | Core resources in modern Standard channel, usually served at `gateway.networking.k8s.io/v1`. | Actual CRD/version and whether the controller supports desired features. |
+| **ReferenceGrant** | Authorizes certain cross-namespace references; many deployments serve `v1beta1`. | Version actually served by the CRD before authoring manifests. |
+| **GRPCRoute, TCPRoute, TLSRoute, UDPRoute, and advanced features** | Stability/release channel and support depend on route type, Gateway API version, and controller. | Never assume every kind exists in Standard or is implemented by your controller. |
+| **HTTPRoute filters, timeouts, retries, mirroring, policy extensions** | Core/extended/implementation-specific features per spec and release. | Real controller capabilities and conformance. |
 
-**Lưu ý về phiên bản:** Tài liệu và ví dụ trong bài dùng `gateway.networking.k8s.io/v1` cho `GatewayClass`, `Gateway` và `HTTPRoute` trên một cluster phục vụ phiên bản đó. Một cluster cũ có thể chỉ phục vụ `v1beta1` hoặc chưa có CRD. **Không đổi bừa `apiVersion`**: cần đọc đúng schema cho bản đang dùng.
+**Version note:** Docs and examples here use `gateway.networking.k8s.io/v1` for `GatewayClass`, `Gateway`, and `HTTPRoute` on clusters serving that version. Older clusters may serve only `v1beta1` or lack CRDs altogether. **Do not blindly alter `apiVersion`**: inspect the schema for the running version.
 
-Phiên bản Kubernetes **không đủ** để suy ra phiên bản Gateway API: hai vòng đời phát hành độc lập. Tương tự, cùng một version CRD không bảo đảm hai Gateway controller triển khai mọi optional feature như nhau.
+Kubernetes version alone **is not enough** to infer Gateway API version: the two release lifecycles are independent. Likewise, identical CRD versions do not guarantee two Gateway controllers implement every optional feature identically.
 
-### 2.3 Kiểm tra CRD/API group (lệnh chỉ đọc)
+### 2.3 Inspecting CRDs/API groups (read-only commands)
 
 ```bash
 kubectl config current-context
@@ -101,9 +101,9 @@ kubectl get crd \
 kubectl get gatewayclasses
 ```
 
-Nếu các CRD chưa cài, lệnh có thể báo `NotFound`/“the server doesn't have a resource type”. Điều đó là một **blocker triển khai**, không phải lỗi cú pháp HTTPRoute đơn thuần.
+If CRDs are absent, commands return `NotFound` / "the server doesn't have a resource type." That is a **deployment blocker**, not a simple HTTPRoute syntax bug.
 
-Kiểm tra schema được phục vụ nếu API hỗ trợ:
+Inspect served schemas if supported by the API:
 
 ```bash
 kubectl explain gateway.spec --api-version=gateway.networking.k8s.io/v1
@@ -112,44 +112,44 @@ kubectl explain httproute.spec --api-version=gateway.networking.k8s.io/v1
 kubectl explain gatewayclass.spec --api-version=gateway.networking.k8s.io/v1
 ```
 
-Đối với CRD optional:
+For optional CRDs:
 
 ```bash
 kubectl get crd referencegrants.gateway.networking.k8s.io
 kubectl api-resources --api-group=gateway.networking.k8s.io -o wide
 ```
 
-**Cẩn trọng:** `kubectl explain` thành công chỉ cho biết schema hiện diện, không nói controller có hỗ trợ trường đó hay không. Một controller cũng có thể chưa triển khai tính năng optional dù API server chấp nhận YAML.
+**Caution:** `kubectl explain` succeeding proves only that the schema is present, not that your controller implements that field. A controller may leave an optional feature unimplemented even though the API server accepts the YAML.
 
-### 2.4 Các bước xác nhận controller ngoài CRD
+### 2.4 Steps to confirm a controller beyond CRDs
 
-Cần quan sát:
+Verify:
 
-1. `kubectl get gatewayclass -o yaml` và kiểm tra class có `spec.controllerName` đúng cho Gateway controller nào.
-2. `GatewayClass.status.conditions`, đặc biệt `Accepted`, và reason/message nếu không được chấp nhận.
-3. Deployment/DaemonSet hoặc control plane của controller **đang hoạt động** theo tài liệu nhà cung cấp. Tên namespace/pod controller không thống nhất giữa các sản phẩm.
-4. Service/LoadBalancer/proxy dataplane được controller tạo hoặc quản lý theo kiến trúc.
-5. Logs, metrics, events và Gateway/Route conditions phản ánh quá trình reconcile.
-6. Quyền RBAC, certificate/Secret, Service backend, CNI, firewall và DNS có đầy đủ hay không.
+1. `kubectl get gatewayclass -o yaml` and check which Gateway controller owns `spec.controllerName`.
+2. `GatewayClass.status.conditions`, especially `Accepted`, plus reason/message if unaccepted.
+3. Controller Deployments/DaemonSets or control plane **actively running** per vendor docs. Controller namespace/pod names vary across products.
+4. Services/LoadBalancers/proxy dataplanes created or managed by the controller per architecture.
+5. Logs, metrics, events, and Gateway/Route conditions reflecting reconciliation.
+6. Sufficient RBAC, certificates/Secrets, backend Services, CNI, firewalls, and DNS.
 
-**Ví dụ các họ triển khai:** Envoy Gateway, Istio, Cilium, NGINX Gateway Fabric, Traefik và một số cloud Gateway controller. Đây là **những ví dụ để nhận diện loại controller**, không phải bảo đảm bản cài của mỗi sản phẩm đều xử lý mọi Gateway API resource/filter hoặc version. Phải kiểm tra ma trận hỗ trợ của đúng controller/version đang chạy.
+**Implementation family examples:** Envoy Gateway, Istio, Cilium, NGINX Gateway Fabric, Traefik, and various cloud Gateway controllers. These are **examples to recognize controller types**, not a guarantee that every installation of each product handles all Gateway API resources/filters or versions. Check the support matrix for your exact running controller/version.
 
-## 3. Bốn tài nguyên quan trọng và trách nhiệm quản trị
+## 3. Four key resources and governance responsibilities
 
-### 3.1 Bảng phạm vi
+### 3.1 Scope table
 
-| Tài nguyên | Scope | Vai trò chính | Người quản trị điển hình |
+| Resource | Scope | Primary role | Typical administrator |
 |---|---|---|---|
-| **GatewayClass** | Cluster-scoped | Chọn implementation/controller xử lý một họ Gateway, có thể kèm tham số implementation-specific. | Platform/cluster administrator. |
-| **Gateway** | Namespaced | Khai báo điểm nhận traffic, listener hostname/port/protocol/TLS và policy cho phép Route gắn vào. | Infrastructure/network team hoặc nhóm sở hữu gateway. |
-| **HTTPRoute** | Namespaced | Khai báo host/path/header matching, filter và backend forwarding tới Service. | Application/service team. |
-| **ReferenceGrant** | Namespaced, nằm tại namespace **tài nguyên đích** | Cho phép một loại tham chiếu nhất định **từ namespace khác** tới tài nguyên trong namespace này. | Chủ sở hữu tài nguyên đích/platform. |
+| **GatewayClass** | Cluster-scoped | Selects the implementation/controller handling a family of Gateways, optionally with implementation-specific parameters. | Platform/cluster administrator. |
+| **Gateway** | Namespaced | Declares traffic entry points, listener hostname/port/protocol/TLS, and policies allowing Routes to attach. | Infrastructure/network team or gateway-owning team. |
+| **HTTPRoute** | Namespaced | Declares host/path/header matching, filters, and backend forwarding to Services. | Application/service team. |
+| **ReferenceGrant** | Namespaced, placed in the **target resource's** namespace | Permits a specific type of reference **from another namespace** to resources in this namespace. | Target resource/platform owner. |
 
-Các loại route khác như `GRPCRoute` hoặc `TLSRoute` phục vụ giao thức/hành vi khác, phụ thuộc CRD/controller. Bài tập trung vào HTTPRoute để làm rõ điều kiện tiên quyết chung.
+Other route kinds such as `GRPCRoute` or `TLSRoute` serve other protocols/behaviors depending on CRDs/controllers. This lesson focuses on `HTTPRoute` to clarify universal prerequisites.
 
-### 3.2 GatewayClass: chọn ai sẽ đối soát
+### 3.2 GatewayClass: picking who reconciles
 
-Ví dụ mang tính **khái niệm**, không áp dụng vào cluster nếu controller chưa được xác nhận:
+**Conceptual** example—do not apply on a cluster without a confirmed controller:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -160,92 +160,92 @@ spec:
   controllerName: example.net/approved-gateway-controller
 ```
 
-`example.net/approved-gateway-controller` chỉ là **placeholder hợp lệ về ý tưởng**, không phải tên controller thực tế. Một controller thực sẽ công bố **controllerName chính xác** trong tài liệu hoặc tài nguyên GatewayClass đã có.
+`example.net/approved-gateway-controller` is only a **conceptually valid placeholder**, not a real controller name. A real controller publishes its **exact `controllerName`** in its docs or pre-created GatewayClass resources.
 
-Khi Gateway tham chiếu:
+When a Gateway references it:
 
 ```yaml
 spec:
   gatewayClassName: approved-gateway-class
 ```
 
-API server **không suy luận** rằng tên class đó phù hợp chỉ vì tồn tại. Cần controller thực sự chấp nhận class, phù hợp controllerName và hỗ trợ listener/route mong muốn.
+the API server **does not verify** that the class name works simply because it exists. A real controller must accept the class, match `controllerName`, and support the desired listeners/routes.
 
-**Không tạo GatewayClass chỉ để thử** nếu bạn không quản trị controller đó. GatewayClass là tài nguyên cluster-scoped; tạo một class với `controllerName` giả có thể được API chấp nhận nhưng không có controller nào xử lý, khiến các Gateway trỏ vào nó mãi không Programmed.
+**Never create a GatewayClass just to experiment** if you do not manage that controller. GatewayClass is cluster-scoped; creating a class with a fake `controllerName` gets accepted by the API without any controller processing it, leaving Gateways pointing to it stuck un-Programmed.
 
-### 3.3 Gateway: khai báo listener, không phải Pod
+### 3.3 Gateway: declaring listeners, not Pods
 
-`Gateway` mô tả chỗ nhận lưu lượng. Một Gateway có thể có listener HTTP/HTTPS và trong các controller phù hợp có thể hỗ trợ TCP/TLS khác. Các trường thường gặp:
+`Gateway` describes where traffic is received. A Gateway can define HTTP/HTTPS listeners and, with supporting controllers, other TCP/TLS listeners. Common fields:
 
-- `spec.gatewayClassName`: chọn controller thông qua GatewayClass.
-- `spec.listeners[].name`: tên listener, dùng trong `HTTPRoute.parentRefs[].sectionName`.
-- `port` và `protocol`: cổng/giao thức tiếp nhận ở Gateway.
-- `hostname`: giới hạn tên host mà listener có thể chấp nhận.
-- `tls`: cấu hình TLS (chỉ khi giao thức/chế độ hỗ trợ).
-- `allowedRoutes`: các loại Route và namespace được phép attach.
+- `spec.gatewayClassName`: picks the controller via GatewayClass.
+- `spec.listeners[].name`: listener name, used in `HTTPRoute.parentRefs[].sectionName`.
+- `port` and `protocol`: listening port/protocol at the Gateway.
+- `hostname`: restricts hostnames accepted by the listener.
+- `tls`: TLS config (only when supported by protocol/mode).
+- `allowedRoutes`: Route kinds and namespaces permitted to attach.
 
-Một Gateway resource **không đồng nghĩa một Pod hay Service cụ thể**. Controller có thể triển khai nhiều proxy Pod, LB, cấu hình hạ tầng ngoài cluster hoặc phương thức khác.
+A Gateway resource **does not equal a specific Pod or Service**. A controller may deploy proxy Pods, cloud LBs, external infrastructure configs, or other dataplanes.
 
-### 3.4 HTTPRoute: khai báo host/path và Service backend
+### 3.4 HTTPRoute: declaring host/path and backend Service
 
-`HTTPRoute` thường liên kết với Gateway bằng `parentRefs` và các rule định tuyến:
+`HTTPRoute` typically links to a Gateway via `parentRefs` and routing rules:
 
-- `parentRefs.name`: tên Gateway được tham chiếu.
-- `parentRefs.namespace`: chỉ định khi Gateway ở namespace khác với HTTPRoute; nếu bỏ, dùng cùng namespace theo mặc định.
-- `parentRefs.sectionName`: tên listener cụ thể để attach.
-- `hostnames`: hostnames được Route yêu cầu, phải có giao với listener hostname.
-- `rules[].matches[]`: HTTP match như PathPrefix hoặc Exact (tùy schema).
-- `rules[].backendRefs[]`: backend Service name/namespace/port và weight nếu dùng.
+- `parentRefs.name`: referenced Gateway name.
+- `parentRefs.namespace`: specified when the Gateway lives in a different namespace from the HTTPRoute; defaults to the same namespace if omitted.
+- `parentRefs.sectionName`: specific listener name to attach to.
+- `hostnames`: hostnames requested by the Route; must intersect with the listener hostname.
+- `rules[].matches[]`: HTTP matchers such as `PathPrefix` or `Exact` (per schema).
+- `rules[].backendRefs[]`: backend Service name/namespace/port and optional weight.
 
-**Quan trọng về port:** `HTTPRoute.backendRefs.port` là **Service port**, **không** phải port của container. Service tiếp tục map port tới `targetPort` của Pod.
+**Important regarding ports:** `HTTPRoute.backendRefs.port` is the **Service port**, **not** the container port. The Service maps that port to the Pod's `targetPort`.
 
-### 3.5 ReferenceGrant: quyền tham chiếu khác namespace
+### 3.5 ReferenceGrant: cross-namespace reference authorization
 
-Khi một HTTPRoute trong namespace `app-a` muốn tham chiếu tới **Service backend** trong namespace `shared-backend`, cần sự cho phép từ **namespace đích** bằng ReferenceGrant tương ứng.
+When an HTTPRoute in namespace `app-a` wants to reference a **backend Service** in namespace `shared-backend`, permission is required from the **target namespace** via a matching ReferenceGrant.
 
-Nhưng khi HTTPRoute ở namespace khác muốn **attach vào Gateway**, Gateway owner dùng **`allowedRoutes`** để quyết định. Với trường hợp attach này, **không dùng ReferenceGrant thay thế allowedRoutes**. Đây là hai luồng ủy quyền khác nhau:
+However, when an HTTPRoute in another namespace wants to **attach to a Gateway**, the Gateway owner uses **`allowedRoutes`** to decide. For attachment, **do not use ReferenceGrant in place of `allowedRoutes`**. These are two separate authorization flows:
 
-- **Attach Route → Gateway khác namespace:** do `Gateway.spec.listeners[].allowedRoutes.namespaces` kiểm soát.
-- **BackendRef Route → Service khác namespace:** do `ReferenceGrant` ở **namespace của Service đích** kiểm soát.
+- **Route → cross-namespace Gateway attach:** controlled by `Gateway.spec.listeners[].allowedRoutes.namespaces`.
+- **Route `backendRef` → cross-namespace Service:** controlled by `ReferenceGrant` in the **target Service's namespace**.
 
-Không thêm `ReferenceGrant` chỉ vì “HTTPRoute và Gateway khác namespace” nếu Route chỉ attach Gateway; xem đúng loại tham chiếu.
+Do not add a `ReferenceGrant` just because "HTTPRoute and Gateway are in different namespaces" if the Route only attaches to the Gateway; check the exact reference type.
 
-## 4. Từ YAML tới một HTTP request: các bước phải cùng thành công
+## 4. From YAML to an HTTP request: steps that must all succeed
 
 ```mermaid
 flowchart LR
-    U["Client: GET /api<br/>Host: demo.gateway.example.test"] --> DNS["DNS / IP của Gateway"]
+    U["Client: GET /api<br/>Host: demo.gateway.example.test"] --> DNS["Gateway DNS / IP"]
     DNS --> L["Gateway dataplane listener:80"]
     C["GatewayClass<br/>controllerName"] --> G["Gateway: listener http"]
     G --> R["HTTPRoute parentRef + host/path"]
-    C -. "Gateway controller đối soát" .-> L
-    R -. "Controller lập trình route" .-> L
-    L -->|"Đã match"| S["Service web:8080"]
+    C -. "Gateway controller reconciles" .-> L
+    R -. "Controller programs route" .-> L
+    L -->|"Matched"| S["Service web:8080"]
     S -->|"targetPort http"| P["Pod web:80 (Ready)"]
 ```
 
-Những bước cần kiểm tra:
+Steps to verify:
 
-1. **API:** CRD hiểu `GatewayClass/Gateway/HTTPRoute` đúng version.
-2. **Class:** GatewayClass được controller hỗ trợ chấp nhận.
-3. **Gateway:** Listener hợp lệ, route kind/namespace được phép, dataplane được lập trình.
-4. **Route:** parentRef trỏ đúng Gateway/listener, hostname giao nhau, route được chấp nhận.
-5. **Refs:** backend Service tồn tại, port đúng, tham chiếu qua namespace đã được cho phép.
-6. **Backend:** Service có EndpointSlice Ready, Pod chạy ứng dụng thực nghe `targetPort`.
-7. **Network:** Client đi tới đúng Gateway address/hostname, firewall/LB/NAT/TLS không cản.
-8. **HTTP:** Host, path, method, filter và ứng dụng trả kết quả mong muốn.
+1. **API:** CRDs understand `GatewayClass/Gateway/HTTPRoute` at the right version.
+2. **Class:** GatewayClass is accepted by a supporting controller.
+3. **Gateway:** Listener is valid, route kind/namespace permitted, dataplane programmed.
+4. **Route:** `parentRef` targets the right Gateway/listener, hostnames intersect, route is accepted.
+5. **Refs:** backend Service exists, port is right, cross-namespace references are authorized.
+6. **Backend:** Service has Ready EndpointSlices, Pods run the real app listening on `targetPort`.
+7. **Network:** Clients reach the right Gateway address/hostname without firewall/LB/NAT/TLS blocks.
+8. **HTTP:** Host, path, method, filters, and application return the expected result.
 
-**Một lỗi phổ biến:** `kubectl get httproute` có object nhưng `HTTPRoute.status.parents` không có entry/condition đúng controller. Route **chưa chắc được controller theo dõi**. Đọc cả GatewayClass, Gateway và Route status, thay vì chỉ nhìn object tồn tại.
+**A common mistake:** `kubectl get httproute` shows the object while `HTTPRoute.status.parents` has no entry/condition for the right controller. The Route **may not even be watched by any controller**. Inspect GatewayClass, Gateway, and Route status rather than checking only object existence.
 
-## 5. Manifest lab: Gateway và HTTPRoute tối giản
+## 5. Lab manifest: minimal Gateway and HTTPRoute
 
-**Phạm vi:** cluster lab có Gateway API CRD `v1` và **Gateway controller/class đã được đội platform phê duyệt**. Ví dụ dưới đây không tự cài CRD hoặc controller và **không chứa GatewayClass giả để áp**.
+**Scope:** lab cluster with Gateway API `v1` CRDs and a **platform-approved Gateway controller/class**. Examples below do not install CRDs or controllers and **contain no fake GatewayClass to apply**.
 
-**Cảnh báo hạ tầng:** Tạo Gateway có thể khiến controller cấp một load balancer thật, thậm chí public IP, tùy class. Trước khi apply, xác nhận class dành cho **lab/internal traffic**, chính sách exposure, chi phí, quota và quyền. Nếu không có class phù hợp, dừng ở đọc manifest và thảo luận trạng thái; không tự cấp public gateway production.
+**Infrastructure warning:** Creating a Gateway can cause the controller to provision a real load balancer, potentially with a public IP depending on the class. Before applying, confirm the class is meant for **lab/internal traffic**, plus exposure policy, cost, quotas, and permissions. If no suitable class exists, stop at reading manifests and analyzing status; never provision a production public gateway.
 
-### 5.1 Chuẩn bị namespace và chọn class
+### 5.1 Prepare namespace and select class
 
-Lệnh chỉ đọc:
+Read-only commands:
 
 ```bash
 kubectl config current-context
@@ -256,18 +256,18 @@ kubectl auth can-i create gateways.gateway.networking.k8s.io -n gateway-lab
 kubectl auth can-i create httproutes.gateway.networking.k8s.io -n gateway-lab
 ```
 
-Nếu namespace `gateway-lab` chưa có và bạn có quyền tạo trên **cluster lab**, mới chạy:
+Only if namespace `gateway-lab` does not exist and you have creation rights on the **lab cluster**, run:
 
 ```bash
-# Lệnh GHI, chỉ trên cluster lab được cấp quyền:
+# WRITE command, only on an authorized lab cluster:
 kubectl create namespace gateway-lab
 ```
 
-Chọn một GatewayClass **đang Accepted**, đúng controller và đã được phép tạo Gateway trong lab. Ghi chính xác tên class và thay placeholder `REPLACE_WITH_APPROVED_GATEWAY_CLASS` trong manifest phía dưới. Nếu không có GatewayClass, **không** sáng tác tên class tùy ý.
+Choose an **Accepted** GatewayClass with the right controller that is permitted for lab Gateways. Note the exact class name and replace `REPLACE_WITH_APPROVED_GATEWAY_CLASS` in the manifests below. If no GatewayClass exists, **do not** invent a class name.
 
-### 5.2 Tạo backend Deployment và Service
+### 5.2 Create backend Deployment and Service
 
-Lưu vào `gateway-demo-backend.yaml`:
+Save to `gateway-demo-backend.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -323,11 +323,11 @@ spec:
       protocol: TCP
 ```
 
-Nginx trong ví dụ thường trả trang mặc định ở TCP/80. Đây là **lab minh họa**; production cần image digest đã duyệt, cách chạy non-root, Pod Security, TLS và các policy phù hợp. Nếu cluster chặn image/port vì security policy, dùng image được nền tảng cho phép thay vì tắt chính sách production.
+Nginx in this example serves its default page on TCP/80. This is an **illustrative lab**; production requires pinned image digests, non-root execution, Pod Security, TLS, and appropriate policies. If the cluster blocks the image/port via security policies, use a platform-approved image instead of disabling production policies.
 
-### 5.3 Tạo Gateway HTTP listener
+### 5.3 Create Gateway HTTP listener
 
-Lưu vào `gateway-demo.yaml`:
+Save to `gateway-demo.yaml`:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -349,18 +349,18 @@ spec:
           from: Same
 ```
 
-Giải thích:
+Explanation:
 
-- `gatewayClassName` phải **trùng tên GatewayClass thật** trong cluster, không để nguyên placeholder khi apply.
-- `listeners[].name: http` định danh listener để HTTPRoute dùng `sectionName: http`.
-- `port: 80` là port **Gateway listener** phía client; không phải Service port.
-- `hostname: demo.gateway.example.test` là **tên miền .test dành cho bài lab**; Kubernetes không tự đăng ký DNS công cộng cho nó.
-- `allowedRoutes.namespaces.from: Same` chỉ cho phép HTTPRoute cùng namespace Gateway attach vào listener này; đây là mặc định hẹp, dễ kiểm soát.
-- Controller quyết định cách tạo proxy/LB phù hợp với GatewayClass; Gateway resource không tự tạo public IP.
+- `gatewayClassName` must **match a real GatewayClass name** in the cluster; do not leave the placeholder when applying.
+- `listeners[].name: http` names the listener so HTTPRoute can reference `sectionName: http`.
+- `port: 80` is the client-facing **Gateway listener** port; not the Service port.
+- `hostname: demo.gateway.example.test` is a **`.test` lab domain**; Kubernetes does not register public DNS for it.
+- `allowedRoutes.namespaces.from: Same` permits only HTTPRoutes in the Gateway's own namespace to attach; this is a narrow, easy-to-control default.
+- The controller determines how to provision the proxy/LB per GatewayClass; the Gateway resource does not invent a public IP by itself.
 
-### 5.4 Tạo HTTPRoute trỏ tới Service port 8080
+### 5.4 Create HTTPRoute pointing to Service port 8080
 
-Lưu vào `gateway-demo-route.yaml`:
+Save to `gateway-demo-route.yaml`:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -384,21 +384,21 @@ spec:
           port: 8080
 ```
 
-HTTPRoute này yêu cầu listener `http` của Gateway nhận HTTP requests đến host `demo.gateway.example.test` và chuyển path bắt đầu bằng `/` tới **Service `web`, port 8080**. Service sau đó chuyển tới **PodIP:80** theo named targetPort `http`.
+This HTTPRoute instructs the Gateway's `http` listener to accept HTTP requests for `demo.gateway.example.test` and forward paths starting with `/` to **Service `web`, port 8080**. The Service then forwards to **PodIP:80** via named targetPort `http`.
 
-| Lớp | Ví dụ | Ý nghĩa |
+| Layer | Example | Meaning |
 |---|---|---|
-| Client/Gateway listener | `demo.gateway.example.test:80` | Cổng nhận request của Gateway. |
-| HTTPRoute parentRef | `demo-gateway`, `sectionName: http` | Gắn vào đúng listener. |
-| HTTPRoute backendRef | `name: web`, `port: 8080` | Tham chiếu **Service port**. |
-| Service targetPort | `http` | Trỏ đến named port của Pod, ở đây TCP/80. |
-| Pod containerPort | 80 | Metadata cổng; ứng dụng Nginx thật phải lắng nghe TCP/80. |
+| Client/Gateway listener | `demo.gateway.example.test:80` | Gateway's incoming request port. |
+| HTTPRoute `parentRef` | `demo-gateway`, `sectionName: http` | Attaches to the exact listener. |
+| HTTPRoute `backendRef` | `name: web`, `port: 8080` | References the **Service port**. |
+| Service `targetPort` | `http` | Maps to the Pod's named port, here TCP/80. |
+| Pod `containerPort` | 80 | Port metadata; the real Nginx app must listen on TCP/80. |
 
-**Lưu ý:** nếu Service chưa tồn tại hoặc backendRef port dùng `80` trong khi Service chỉ khai báo `8080`, route có thể bị đánh dấu `ResolvedRefs=False` hoặc chuyển traffic lỗi tùy controller. Không sửa `containerPort` để “đổi” HTTPRoute port.
+**Note:** if the Service doesn't exist yet or `backendRef` port uses `80` while the Service declares only `8080`, the route may be marked `ResolvedRefs=False` or fail forwarding depending on the controller. Never alter `containerPort` trying to "match" the HTTPRoute port.
 
-## 6. Kiểm tra việc Gateway API thực sự hoạt động
+## 6. Verifying that Gateway API actually works
 
-### 6.1 Kiểm tra API/CRD và schema trước khi áp dụng
+### 6.1 Check API/CRD and schema before applying
 
 ```bash
 kubectl api-resources --api-group=gateway.networking.k8s.io
@@ -407,9 +407,9 @@ kubectl explain httproute.spec --api-version=gateway.networking.k8s.io/v1
 kubectl get gatewayclass REPLACE_WITH_APPROVED_GATEWAY_CLASS -o yaml
 ```
 
-Tên placeholder ở dòng cuối **phải thay bằng class thật**. Nếu CRD không được phục vụ hoặc class chưa Accepted, dừng và trao đổi đội platform. Không chạy lệnh cài cluster-scoped CRD tự phát để chữa lỗi.
+The placeholder on the last line **must be replaced with a real class**. If CRDs are not served or the class is not Accepted, stop and consult the platform team. Do not run ad-hoc cluster-scoped CRD installs to fix it.
 
-### 6.2 Server dry-run và apply có kiểm soát
+### 6.2 Server dry-run and controlled apply
 
 ```bash
 kubectl apply --dry-run=server -f gateway-demo-backend.yaml
@@ -420,18 +420,18 @@ kubectl diff -f gateway-demo-backend.yaml
 kubectl diff -f gateway-demo.yaml
 kubectl diff -f gateway-demo-route.yaml
 
-# Lệnh GHI, chỉ khi cluster/class/namespace lab đã được duyệt:
+# WRITE commands, only once cluster/class/lab namespace are approved:
 kubectl apply -f gateway-demo-backend.yaml
 kubectl rollout status deployment/web -n gateway-lab --timeout=180s
 kubectl apply -f gateway-demo.yaml
 kubectl apply -f gateway-demo-route.yaml
 ```
 
-**Server dry-run** chỉ xác nhận API/admission ở thời điểm kiểm tra; không kiểm tra DNS ngoài, dataplane provision, TLS hoặc ứng dụng end-to-end. `kubectl diff` có thể trả exit code 1 khi có khác biệt dự kiến.
+**Server dry-run** validates only API/admission at check time; it does not verify external DNS, dataplane provisioning, TLS, or end-to-end app behavior. `kubectl diff` normally returns exit code 1 when changes are detected.
 
-Một Route có thể được tạo **trước** backend Service/Gateway rồi tạm thời `ResolvedRefs=False`; ở lab ta triển khai backend trước để quy trình rõ ràng, không phải do API bắt buộc tuyệt đối theo thứ tự đó.
+A Route can be created **before** its backend Service/Gateway and temporarily report `ResolvedRefs=False`; in the lab we deploy the backend first for a clear sequence, not because the API strictly enforces that order.
 
-### 6.3 Đọc trạng thái class, Gateway và HTTPRoute
+### 6.3 Inspect status of class, Gateway, and HTTPRoute
 
 ```bash
 kubectl get gatewayclasses
@@ -450,71 +450,71 @@ kubectl get endpointslices -n gateway-lab \
 kubectl get pods -n gateway-lab -l app=gateway-demo-web -o wide
 ```
 
-Ở các tài nguyên Gateway API, đừng chỉ đọc `metadata.creationTimestamp`. Chú ý:
+With Gateway API resources, do not inspect only `metadata.creationTimestamp`. Check:
 
-- `GatewayClass.status.conditions`: class có được controller chấp nhận không, reason/message gì?
-- `Gateway.status.conditions`: `Accepted`, `Programmed` tùy schema/controller; địa chỉ đã được công bố chưa?
-- `Gateway.status.listeners[]`: listener nào, condition `Accepted/ResolvedRefs/Programmed/Conflicted` hoặc tương ứng, số route attach?
-- `HTTPRoute.status.parents[]`: **controllerName**, parentRef và conditions `Accepted/ResolvedRefs`.
-- `conditions[].observedGeneration`: condition có phản ánh bản spec mới nhất không?
-- `EndpointSlice.endpoints[].conditions.ready`: backend Pod đã Ready chưa?
+- `GatewayClass.status.conditions`: was the class accepted by the controller, and what are reason/message?
+- `Gateway.status.conditions`: `Accepted`, `Programmed` per schema/controller; has an address been published?
+- `Gateway.status.listeners[]`: which listener, `Accepted/ResolvedRefs/Programmed/Conflicted` conditions or equivalents, attached route count?
+- `HTTPRoute.status.parents[]`: **`controllerName`**, `parentRef`, and `Accepted/ResolvedRefs` conditions.
+- `conditions[].observedGeneration`: do conditions reflect the latest spec revision?
+- `EndpointSlice.endpoints[].conditions.ready`: are backend Pods Ready?
 
-**Quan trọng:** các điều kiện chỉ có giá trị khi thuộc **controller bạn định dùng** và cập nhật cho đúng generation. Một route có thể có nhiều `status.parents` khi attach nhiều Gateway; đừng trộn kết quả của các parent/controller khác nhau.
+**Important:** conditions only matter when reported by the **controller you intend to use** and updated for the right generation. A route can have multiple `status.parents` entries when attached to multiple Gateways; never mix results across different parents/controllers.
 
-### 6.4 Test request HTTP đúng Host và đúng Gateway address
+### 6.4 Test HTTP request with the right Host and Gateway address
 
-Sau khi Gateway được controller lập trình và **có địa chỉ thực** trong `status.addresses`, trước hết xác nhận địa chỉ đó có route từ **client lab được phép** tới listener port 80.
+Once the Gateway is programmed by the controller and **has a real address** in `status.addresses`, first confirm the address is routable from an **authorized lab client** to listener port 80.
 
-Với địa chỉ là **IPv4** và client có thể truy cập:
+With a reachable **IPv4** address from the client:
 
 ```bash
-# Thay <gateway-ip> bằng IP thật lấy từ Gateway.status.addresses.
-# Tham số --resolve buộc curl dùng IP này nhưng gửi Host đúng.
+# Replace <gateway-ip> with the real IP from Gateway.status.addresses.
+# --resolve forces curl to use this IP while sending the right Host.
 curl -v --connect-timeout 5 \
   --resolve demo.gateway.example.test:80:<gateway-ip> \
   http://demo.gateway.example.test/
 ```
 
-Hoặc với endpoint đã có DNS được triển khai bởi đội platform:
+Or with an endpoint whose DNS was already set up by the platform team:
 
 ```bash
 curl -v --connect-timeout 5 http://demo.gateway.example.test/
 ```
 
-**Chú ý:** `.test` là domain thử nghiệm, không có bản ghi DNS public tự động. Dòng `curl` thứ hai chỉ hoạt động nếu **môi trường lab đã cấu hình DNS phù hợp**, ví dụ resolver riêng hoặc bản ghi test đã được duyệt. Nếu Gateway báo hostname thay vì IP, hãy dùng DNS nội bộ hoặc công cụ được platform cung cấp; `--resolve` với placeholder IP không áp trực tiếp cho hostname chưa được phân giải.
+**Note:** `.test` is a testing domain with no automatic public DNS record. The second `curl` works only if the **lab environment configured matching DNS**, such as a private resolver or approved test record. If Gateway reports a hostname rather than an IP, use internal DNS or platform-provided tooling; `--resolve` with an unresolved placeholder IP does not apply directly.
 
-Kết quả HTTP cần diễn giải:
+Interpreting HTTP outcomes:
 
-- **200 và trang Nginx demo:** đường listener → route → backend hoạt động cho request đó.
-- **404:** request có thể đã tới Gateway/proxy nhưng **không match host/path/listener**, hoặc do ứng dụng trả 404. Xem response headers và logs.
-- **503:** route có thể match nhưng backend/EndpointSlice không khả dụng, hoặc là lỗi proxy/application. Đọc conditions và logs.
-- **Timeout:** có thể do DNS, LB/firewall, gateway listener, route mạng hoặc backend; cần khoanh bằng từng tầng.
-- **TLS/certificate error:** chỉ khi dùng HTTPS; không áp vào listener HTTP mẫu này.
+- **200 and demo Nginx page:** listener → route → backend path works for that request.
+- **404:** request likely reached Gateway/proxy yet **did not match host/path/listener**, or the app itself returned 404. Inspect response headers and logs.
+- **503:** route likely matched yet backend/EndpointSlice is unavailable, or proxy/app errored. Inspect conditions and logs.
+- **Timeout:** could be DNS, LB/firewall, gateway listener, network route, or backend; isolate layer by layer.
+- **TLS/certificate error:** applies to HTTPS only, not this HTTP listener sample.
 
-Không đánh giá Gateway bằng `curl http://<gateway-ip>/` mà **không gửi Host đúng** trong trường hợp listener giới hạn hostname; request có thể bị từ chối/404 dù Gateway vận hành bình thường.
+Never judge a Gateway by running `curl http://<gateway-ip>/` **without sending the right Host** when the listener restricts hostname; requests may be rejected/404 even when the Gateway operates normally.
 
-### 6.5 Khi không có Gateway address
+### 6.5 When there is no Gateway address
 
-Một số controller cấp địa chỉ sau khi tạo LB; một số yêu cầu cấu hình hạ tầng riêng hoặc chỉ expose trong mạng nội bộ. Nếu `status.addresses` trống:
+Some controllers assign an address after provisioning an LB; others require separate infra config or expose only on an internal network. If `status.addresses` is empty:
 
-1. Kiểm tra GatewayClass Accepted và Gateway conditions.
-2. Xem controller logs/events bằng quyền được cấp và các tài nguyên LB/proxy do controller quản lý.
-3. Đọc tài liệu của đúng implementation: Gateway có cần Service `LoadBalancer`, địa chỉ tĩnh hay cấu hình class parameters không?
-4. Xem quota, IAM, cloud integration, firewall và IP pool.
-5. **Không tự chỉ định một IP bất kỳ vào Gateway.status**; status do controller quản lý.
+1. Check GatewayClass Accepted and Gateway conditions.
+2. Inspect controller logs/events per permissions and any LB/proxy resources managed by the controller.
+3. Read the exact implementation's docs: does the Gateway need a `LoadBalancer` Service, static IP, or class parameters?
+4. Check quotas, IAM, cloud integration, firewalls, and IP pools.
+5. **Never manually patch an arbitrary IP into `Gateway.status`**; status is managed by the controller.
 
-Nếu không được quyền xem controller, báo đội platform cùng các conditions/status và namespace, **không tự cài controller thứ hai có cùng controllerName**.
+If you lack permission to view the controller, report conditions/status and namespace to the platform team; **never install a second controller with the same `controllerName`**.
 
-## 7. HTTPS, TLS và certificate: controller không tự phát chứng chỉ
+## 7. HTTPS, TLS, and certificates: the controller does not issue certs automatically
 
-Gateway API có thể khai báo HTTPS listener và TLS termination, nhưng:
+Gateway API can declare HTTPS listeners and TLS termination, yet:
 
-- Cần **controller hỗ trợ HTTPS/TLS mode** được khai báo.
-- Cần chứng chỉ/key hợp lệ trong **Kubernetes Secret** hoặc nguồn được implementation hỗ trợ.
-- Secret phải ở phạm vi namespace cho phép, quyền đọc được kiểm soát; tham chiếu khác namespace cần cơ chế ủy quyền phù hợp.
-- Gateway API **không tự làm ACME/cấp certificate** chỉ vì `protocol: HTTPS`; có thể cần cert-manager hoặc nền tảng cấp chứng chỉ riêng.
+- A **controller supporting HTTPS/TLS mode** as declared is required.
+- A valid certificate/key in a **Kubernetes Secret** or implementation-supported store is required.
+- The Secret must be in an allowed namespace scope with controlled read access; cross-namespace references need proper authorization mechanisms.
+- Gateway API **does not run ACME/issue certificates** automatically just because `protocol: HTTPS` is set; cert-manager or a separate certificate platform may be needed.
 
-Ví dụ trích đoạn `Gateway.spec.listeners` (chỉ thay trong môi trường có sẵn Secret `gateway-lab-tls` và controller phù hợp):
+Example `Gateway.spec.listeners` snippet (apply only in an environment with Secret `gateway-lab-tls` and a compatible controller):
 
 ```yaml
 spec:
@@ -535,32 +535,32 @@ spec:
           from: Same
 ```
 
-Đoạn này **không phải manifest Gateway đầy đủ**; khi dùng phải có `apiVersion`, `kind`, `metadata` và `spec.gatewayClassName`. HTTPRoute muốn attach vào listener mới phải trỏ đúng `sectionName: https` hoặc khai báo parent hợp lệ tương ứng.
+This snippet **is not a full Gateway manifest**; using it requires `apiVersion`, `kind`, `metadata`, and `spec.gatewayClassName`. An HTTPRoute wishing to attach to the new listener must specify `sectionName: https` or matching parent criteria.
 
-### 7.1 Những bẫy TLS
+### 7.1 TLS pitfalls
 
-| Vấn đề | Hậu quả | Kiểm tra |
+| Issue | Consequence | Check |
 |---|---|---|
-| Secret TLS không tồn tại hoặc sai namespace | Listener có thể `ResolvedRefs=False` hoặc không Programmed. | Secret metadata, `certificateRefs`, Gateway status. |
-| Chứng chỉ hết hạn/sai tên | TLS verification trên client thất bại. | SAN, expiry, SNI và certificate chain bằng công cụ an toàn. |
-| Gateway chỉ có HTTP listener | Gọi `https://...:443` không hoạt động. | `Gateway.spec.listeners`, dataplane addresses/ports. |
-| Listener hostname khác HTTPRoute hostnames | Route không attach/match như dự kiến. | Gateway listener hostname, HTTPRoute hostname, route status. |
-| TLS Secret chứa private key bị ghi log/chia sẻ | Rò rỉ credential nhạy cảm. | RBAC, audit, không dùng `kubectl get secret -o yaml` trong ticket. |
-| Nhiều listener/route chồng lấn hostname | Conflict hoặc chọn route theo quy tắc precedence. | Gateway listener conditions, route matches và controller docs. |
+| TLS Secret missing or wrong namespace | Listener may report `ResolvedRefs=False` or fail to become Programmed. | Secret metadata, `certificateRefs`, Gateway status. |
+| Expired/wrong-name certificate | Client TLS verification fails. | SAN, expiry, SNI, and certificate chain using safe tools. |
+| Gateway has HTTP listener only | Calling `https://...:443` fails. | `Gateway.spec.listeners`, dataplane addresses/ports. |
+| Listener hostname differs from HTTPRoute hostnames | Route fails to attach/match as expected. | Gateway listener hostname, HTTPRoute hostname, route status. |
+| TLS Secret private key logged/shared | Sensitive credential leak. | RBAC, audit, never paste `kubectl get secret -o yaml` into tickets. |
+| Multiple listeners/routes overlap hostname | Conflict or selection via precedence rules. | Gateway listener conditions, route matches, controller docs. |
 
-**Không** đưa ví dụ giá trị private key thật vào Git hoặc chat. Khi cần kiểm tra Secret tồn tại, dùng metadata, RBAC và phương thức kiểm thử TLS được phê duyệt; base64 không phải mã hóa bảo mật.
+**Never** commit real private key values into Git or paste them in chat. When checking whether a Secret exists, use metadata, RBAC, and approved TLS probing tools; Base64 is not secure encryption.
 
-## 8. Multi-tenant: allowedRoutes và ReferenceGrant là hai lớp quyền khác nhau
+## 8. Multi-tenancy: allowedRoutes and ReferenceGrant are two distinct permission layers
 
-Một thiết kế hay gặp:
+A common design:
 
-- Nhóm platform sở hữu `Gateway` trong namespace `edge-gateway`.
-- Nhóm sản phẩm sở hữu `HTTPRoute` và backend `Service` trong namespace `app-a`.
-- Nhiều nhóm có thể dùng cùng một gateway, nhưng **không được tự chiếm hostname hoặc truy cập backend nhạy cảm**.
+- The platform team owns `Gateway` in namespace `edge-gateway`.
+- Product teams own `HTTPRoute` and backend `Service` in namespace `app-a`.
+- Multiple teams share one gateway, yet **must not hijack hostnames or reach sensitive backends arbitrarily**.
 
-### 8.1 Cho phép HTTPRoute namespace khác attach Gateway
+### 8.1 Allowing HTTPRoutes in another namespace to attach to a Gateway
 
-Gateway ở `edge-gateway` có thể khai báo listener:
+A Gateway in `edge-gateway` can declare a listener:
 
 ```yaml
 listeners:
@@ -577,7 +577,7 @@ listeners:
             gateway-access: shared
 ```
 
-Sau đó HTTPRoute tại `app-a` tham chiếu:
+Then an HTTPRoute in `app-a` references it:
 
 ```yaml
 spec:
@@ -587,15 +587,15 @@ spec:
       sectionName: http
 ```
 
-Điều kiện attach: namespace `app-a` có nhãn `gateway-access=shared` và Gateway listener cho phép HTTPRoute; controller phải hỗ trợ/gắn route đúng. **Không** cần ReferenceGrant **chỉ để HTTPRoute attach Gateway** trong trường hợp này.
+Attachment requirement: namespace `app-a` carries label `gateway-access=shared` and the Gateway listener allows HTTPRoute; the controller must support/bind the route. **No** ReferenceGrant is needed **just for an HTTPRoute to attach to a Gateway** here.
 
-**Rủi ro:** nếu người dùng tự thay nhãn namespace hay tự tạo Route trên hostname nhạy cảm, họ có thể gây xung đột/chiếm đường traffic. Nhãn namespace cấp quyền attach nên được platform quản trị, kết hợp review hostnames, RBAC/admission và policy của controller. Không chọn `allowedRoutes.namespaces.from: All` một cách mặc định trên gateway chung.
+**Risk:** if users can arbitrarily edit namespace labels or create Routes on sensitive hostnames, they could cause collisions or hijack traffic. Namespace attachment labels should be platform-governed, paired with hostname reviews, RBAC/admission, and controller policies. Avoid defaulting to `allowedRoutes.namespaces.from: All` on shared gateways.
 
-### 8.2 Cho phép HTTPRoute tham chiếu Service backend khác namespace
+### 8.2 Allowing HTTPRoute to reference a Service backend in another namespace
 
-Giả sử HTTPRoute ở `app-a` muốn dùng backend Service `shared-api` tại `shared-backend`.
+Suppose an HTTPRoute in `app-a` wants to use backend Service `shared-api` in `shared-backend`.
 
-Trong **namespace đích `shared-backend`**, chủ sở hữu Service có thể tạo ReferenceGrant minh họa (API version cần xác nhận theo CRD):
+In the **target namespace `shared-backend`**, the Service owner can create an illustrative ReferenceGrant (check CRD for exact API version):
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1beta1
@@ -614,7 +614,7 @@ spec:
       name: shared-api
 ```
 
-HTTPRoute trong `app-a` tham chiếu:
+HTTPRoute in `app-a` references:
 
 ```yaml
 rules:
@@ -624,79 +624,79 @@ rules:
         port: 8080
 ```
 
-**Các điều kiện bắt buộc khác:** Service `shared-api` phải tồn tại, có **port 8080**, backend Ready, Route được phép attach vào Gateway và controller thực thi loại backend ref này. ReferenceGrant không tự tạo Service hay kết nối mạng, cũng không thay Gateway `allowedRoutes`.
+**Other mandatory conditions:** Service `shared-api` must exist, expose **port 8080**, have Ready backends, the Route must be permitted to attach to the Gateway, and the controller must enforce this backendRef type. ReferenceGrant does not create Services or network connectivity, nor replace Gateway `allowedRoutes`.
 
-**Giới hạn bảo mật:** Grant chỉ nên cho phép đúng loại nguồn/namespace và loại/tên đích cần thiết. Việc một `ReferenceGrant` cho phép tham chiếu tới Service không có nghĩa cấp quyền Kubernetes API `get secrets` hay quyền ứng dụng gọi backend đã được xử lý; RBAC, NetworkPolicy và authentication vẫn cần riêng.
+**Security boundary:** The grant should permit only the exact source group/namespace and target kind/name needed. A `ReferenceGrant` permitting a Service reference does not grant Kubernetes API `get secrets` or application-level call rights; RBAC, NetworkPolicy, and authentication are still needed separately.
 
-### 8.3 Namespace của TLS certificate Secret
+### 8.3 Namespace of the TLS certificate Secret
 
-Certificate reference của Gateway tới Secret trong **cùng namespace Gateway** là trường hợp thông dụng, ít bất ngờ. Nếu thiết kế muốn cross-namespace Secret, cần xem API reference policy và **ReferenceGrant từ namespace Secret đích** (khi được hỗ trợ), cùng mô hình quyền của controller; không mặc định Gateway ở `edge-gateway` được đọc mọi Secret trong `app-a`.
+Gateway certificate references to a Secret in the **same namespace as the Gateway** are the common, least-surprising setup. If a design needs cross-namespace Secrets, check the API reference policy and **ReferenceGrant in the target Secret's namespace** (when supported), along with controller permissions; never assume a Gateway in `edge-gateway` can read arbitrary Secrets in `app-a`.
 
-## 9. So sánh Ingress với Gateway API để chọn đúng công cụ
+## 9. Comparing Ingress vs. Gateway API to pick the right tool
 
-| Khía cạnh | Ingress | Gateway API |
+| Aspect | Ingress | Gateway API |
 |---|---|---|
-| API resource | `networking.k8s.io/v1, kind: Ingress` có sẵn theo Kubernetes version. | CRD thuộc `gateway.networking.k8s.io` phải được cài. |
-| Thành phần thực thi | Ingress controller. | Gateway controller và dataplane tương ứng. |
-| Mô hình tách vai trò | `IngressClass` + Ingress; thường nhiều hành vi qua annotation/controller-specific config. | `GatewayClass` (class), `Gateway` (listener/infra), `HTTPRoute` (routing), `ReferenceGrant` (ủy quyền tham chiếu). |
-| Routing HTTP | Host/path phổ biến, TLS theo controller. | Khai báo listener/parentRefs/host/path/filter có mô hình tách biệt rõ hơn. |
-| Giao thức/route nâng cao | Chủ yếu HTTP/HTTPS theo API tích hợp; mở rộng qua controller. | Nhiều Route kinds theo CRD/phiên bản/controller, không phải luôn có sẵn. |
-| Phạm vi hỗ trợ | Controller Ingress nào cũng khác ở annotations/features. | Cần đọc **Gateway API conformance**, core/extended feature và controller docs. |
-| Multi-tenancy | Có thể làm qua namespace/RBAC và quy ước của controller. | `allowedRoutes` và `ReferenceGrant` làm rõ một phần quyền liên kết. |
-| Đường triển khai | Không cần cài Ingress CRD, **vẫn cần Ingress controller**. | **Cần cả CRD lẫn Gateway controller** (và dataplane hạ tầng). |
+| API resource | `networking.k8s.io/v1, kind: Ingress` built in per Kubernetes version. | CRDs in `gateway.networking.k8s.io` must be installed. |
+| Enforcing component | Ingress controller. | Gateway controller and corresponding dataplane. |
+| Role separation model | `IngressClass` + Ingress; often relies on annotations/controller-specific configs. | `GatewayClass` (class), `Gateway` (listener/infra), `HTTPRoute` (routing), `ReferenceGrant` (reference authorization). |
+| HTTP routing | Common host/path, TLS per controller. | Clearer separation across listener/`parentRefs`/host/path/filters. |
+| Advanced protocols/routes | Mainly HTTP/HTTPS in core API; extended via controller. | Multiple Route kinds per CRD/version/controller; not always available. |
+| Support scope | Each Ingress controller differs in annotations/features. | Must read **Gateway API conformance**, core/extended features, and controller docs. |
+| Multi-tenancy | Achievable via namespaces/RBAC and controller conventions. | `allowedRoutes` and `ReferenceGrant` formalize part of linking permissions. |
+| Deployment path | No Ingress CRD install needed, **still needs an Ingress controller**. | **Needs both CRDs and a Gateway controller** (plus infrastructure dataplane). |
 
-Không phải cluster nào dùng Ingress cũng cần di chuyển sang Gateway API ngay. Khi thay controller/Ingress bằng Gateway API, phải lập kế hoạch chuyển host/path/TLS, chính sách auth, rewrites, rate limits và annotations cũ; không chuyển thẳng YAML rồi giả định tính năng tương đương.
+Not every cluster using Ingress needs to migrate to Gateway API immediately. When replacing Ingress/controllers with Gateway API, plan migration of hosts/paths/TLS, auth policies, rewrites, rate limits, and old annotations; never translate YAML blindly assuming feature parity.
 
-## 10. Chẩn đoán trạng thái theo CRD → controller → dataplane → backend
+## 10. Diagnosing state across CRD → controller → dataplane → backend
 
-### 10.1 Condition nào cần đọc?
+### 10.1 Which conditions should you read?
 
-Gateway API dùng **status conditions** để controller diễn đạt quá trình đối soát. Một condition thường có:
+Gateway API uses **status conditions** for controllers to report reconciliation state. A condition typically has:
 
-- `type`: loại điều kiện (ví dụ `Accepted`, `Programmed`, `ResolvedRefs`).
+- `type`: condition type (e.g., `Accepted`, `Programmed`, `ResolvedRefs`).
 - `status`: `True/False/Unknown`.
-- `reason`: mã lý do theo API/controller.
-- `message`: diễn giải ngắn để debug.
-- `observedGeneration`: thế hệ spec mà condition phản ánh.
-- `lastTransitionTime`: thời điểm trạng thái thay đổi.
+- `reason`: short programmatic code per API/controller.
+- `message`: human-readable summary for debugging.
+- `observedGeneration`: spec generation reflected by the condition.
+- `lastTransitionTime`: when the condition status last changed.
 
-Không suy luận rằng condition chưa xuất hiện = `True`. Nếu generation của object mới hơn observedGeneration trong status, controller có thể **chưa xử lý thay đổi mới**.
+Never infer that an absent condition means `True`. If an object's `generation` exceeds `observedGeneration` in status, the controller **may not have processed the latest edit yet**.
 
-| Đối tượng | Condition/trường nên đọc | Lỗi gợi ý |
+| Object | Conditions/fields to read | Suggested failure area |
 |---|---|---|
-| `GatewayClass` | `status.conditions[type=Accepted]` | Không controller nào chấp nhận class, controllerName không khớp hoặc class parameters bị từ chối. |
-| `Gateway` | `Accepted`, `Programmed`, `status.addresses` | Class/listener hợp lệ nhưng LB/proxy chưa lập trình hay chưa có địa chỉ. |
-| `Gateway.status.listeners[]` | `Accepted`, `ResolvedRefs`, `Programmed`, `Conflicted` và `attachedRoutes` khi có | Listener lỗi TLS ref, port/hostname conflict hoặc không route nào attach. |
-| `HTTPRoute.status.parents[]` | `parentRef`, `controllerName`, `Accepted`, `ResolvedRefs` | Parent/listener không cho phép, host không giao, backendRef sai hoặc chưa được cấp quyền cross-ns. |
-| `Service/EndpointSlice` | Selector, Service port, endpoint Ready | Không có Pod backend hoặc target port sai. |
-| `Pod` | `Ready`, events, app logs | Image/probe/listener/resources ứng dụng lỗi. |
+| `GatewayClass` | `status.conditions[type=Accepted]` | No controller accepts the class, `controllerName` mismatch, or class parameters rejected. |
+| `Gateway` | `Accepted`, `Programmed`, `status.addresses` | Class/listener valid yet LB/proxy unprogrammed or no address assigned. |
+| `Gateway.status.listeners[]` | `Accepted`, `ResolvedRefs`, `Programmed`, `Conflicted`, and `attachedRoutes` where present | Listener TLS ref error, port/hostname conflict, or zero routes attached. |
+| `HTTPRoute.status.parents[]` | `parentRef`, `controllerName`, `Accepted`, `ResolvedRefs` | Parent/listener disallowed, non-intersecting host, wrong `backendRef`, or missing cross-ns grant. |
+| `Service/EndpointSlice` | Selector, Service port, Ready endpoints | No backend Pods or wrong target port. |
+| `Pod` | `Ready`, events, app logs | App image/probe/listener/resource failures. |
 
-Tùy controller/version, tập conditions có thể khác và có thời gian trễ. Dùng **cả reason/message và controller documentation**, không chỉ một cột tóm tắt của `kubectl get`.
+Depending on controller/version, available conditions and lag vary. Use **both `reason`/`message` and controller docs**, not just a single summary column in `kubectl get`.
 
-### 10.2 Bảng lỗi điển hình
+### 10.2 Typical failure table
 
-| Triệu chứng | Tầng nên kiểm tra đầu tiên | Hành động phù hợp |
+| Symptom | First layer to inspect | Appropriate action |
 |---|---|---|
-| `no matches for kind "Gateway"` | CRD/API version. | Kiểm tra `api-resources`/CRD, hỏi platform về cài đặt tương thích; không tự chọn API version tùy tiện. |
-| `HTTPRoute` được tạo, không có status parent | Controller chưa reconcile, class không đúng, route chưa được watch hoặc RBAC. | GatewayClass/controller logs theo quyền, parentRef, generation. |
-| GatewayClass `Accepted=False/Unknown` | `spec.controllerName` hoặc controller chưa phù hợp. | Chọn class thực đã được platform cung cấp. |
-| Gateway `Accepted=True` nhưng `Programmed=False` | LB/proxy/listener/hạ tầng chưa được cấu hình. | Gateway conditions, provider quotas, networking, controller logs/events. |
-| Gateway có địa chỉ nhưng client timeout | DNS, firewall/LB, route tới listener, TLS hoặc dataplane. | Test IP/port/Host đúng từ mạng client được phép. |
-| HTTPRoute `Accepted=False` | Gateway/listener không match, `allowedRoutes` từ chối, host/kind không hợp lệ. | ParentRefs, sectionName, hostname intersection, listener policy. |
-| HTTPRoute `ResolvedRefs=False` | Backend Service/port không tồn tại hoặc ReferenceGrant thiếu. | So backendRefs với Service port, namespace và grants ở namespace đích. |
-| HTTP 404 từ Gateway | Không có route host/path match hoặc app tự trả 404. | Host header, listener hostname, route rules, response headers/logs. |
-| HTTP 503 từ Gateway | Backend không Ready, không có endpoint, targetPort sai hoặc lỗi proxy. | Service selector, EndpointSlice, app listener, route status. |
-| Secret TLS không tồn tại | `certificateRefs` không resolve. | Gateway listener status, Secret metadata trong đúng namespace. |
-| Chứng chỉ sai hostname/hết hạn | TLS verification thất bại. | SNI, SAN, hạn chứng chỉ, chain, cert manager theo quyền. |
-| Route cross-namespace không attach | `allowedRoutes.namespaces` không cho phép. | Gateway listener policy, namespace labels, route parentRefs. |
-| Route tới Service khác namespace bị từ chối | ReferenceGrant thiếu/sai namespace/type. | Grant trong namespace của Service, from/to group-kind-name đúng. |
-| Gateway có CRD nhưng không có controller | Object không có reconciliation/dataplane. | Class Accepted/Programmed, controller implementation thực. |
-| `kubectl port-forward svc/web` được nhưng Gateway lỗi | Port-forward bỏ qua Gateway proxy/route. | Test trực tiếp Gateway hostname/address và conditions. |
-| Service web Ready nhưng Gateway 404 | HTTP host/path/listener/route vấn đề. | HTTPRoute accepted, host header, Gateway listener. |
-| Route đã Programmed theo controller nhưng traffic vẫn lỗi | Status không chứng minh đường mạng bên ngoài hoặc app response. | DNS/firewall/LB, HTTP test và end-to-end monitoring. |
-| Trùng hostname giữa nhiều Route | Conflict/precedence và quyền chủ sở hữu hostname. | Route match/attached status, controller docs, tenancy policy. |
+| `no matches for kind "Gateway"` | CRD/API version. | Check `api-resources`/CRDs, consult platform on compatible install; do not guess API versions. |
+| `HTTPRoute` created, no parent status | Controller not reconciling, wrong class, route unwatched, or RBAC. | GatewayClass/controller logs per permissions, `parentRef`, generation. |
+| GatewayClass `Accepted=False/Unknown` | `spec.controllerName` or controller mismatch. | Pick the official class provided by platform. |
+| Gateway `Accepted=True` yet `Programmed=False` | LB/proxy/listener/infra unconfigured. | Gateway conditions, provider quotas, networking, controller logs/events. |
+| Gateway has address yet client times out | DNS, firewall/LB, route to listener, TLS, or dataplane. | Test exact IP/port/Host from an authorized client network. |
+| HTTPRoute `Accepted=False` | Gateway/listener mismatch, `allowedRoutes` rejected, invalid host/kind. | `ParentRefs`, `sectionName`, hostname intersection, listener policy. |
+| HTTPRoute `ResolvedRefs=False` | Missing backend Service/port or missing ReferenceGrant. | Compare `backendRefs` with Service port, namespace, and grants in target namespace. |
+| HTTP 404 from Gateway | No host/path route match or app returned 404. | Host header, listener hostname, route rules, response headers/logs. |
+| HTTP 503 from Gateway | Unready backends, no endpoints, wrong `targetPort`, or proxy error. | Service selector, EndpointSlice, app listener, route status. |
+| TLS Secret missing | `certificateRefs` fails to resolve. | Gateway listener status, Secret metadata in exact namespace. |
+| Cert wrong hostname/expired | TLS verification failed. | SNI, SAN, cert expiry, chain, cert manager per permissions. |
+| Cross-namespace route fails to attach | `allowedRoutes.namespaces` disallows it. | Gateway listener policy, namespace labels, route `parentRefs`. |
+| Route to cross-namespace Service rejected | ReferenceGrant missing/wrong namespace/type. | Grant in Service's namespace, exact from/to group-kind-name. |
+| Gateway has CRDs yet no controller | Objects have no reconciliation/dataplane. | Class `Accepted`/`Programmed`, actual controller implementation. |
+| `kubectl port-forward svc/web` works yet Gateway fails | Port-forward bypasses Gateway proxy/route. | Test Gateway hostname/address and conditions directly. |
+| Web Service Ready yet Gateway 404 | HTTP host/path/listener/route issue. | HTTPRoute accepted, Host header, Gateway listener. |
+| Route Programmed per controller yet traffic fails | Status does not prove external network or app responses. | DNS/firewall/LB, HTTP test, and end-to-end monitoring. |
+| Duplicate hostname across Routes | Conflict/precedence and hostname ownership. | Route match/attached status, controller docs, tenancy policy. |
 
-### 10.3 Runbook quan sát an toàn
+### 10.3 Safe observation runbook
 
 ```bash
 kubectl config current-context
@@ -713,187 +713,187 @@ kubectl get pods -n gateway-lab -l app=gateway-demo-web -o wide
 kubectl get events -n gateway-lab --sort-by=.metadata.creationTimestamp
 ```
 
-**Không cần truy cập payload bí mật** để kiểm tra Gateway HTTP lab. Với HTTPS, tránh dùng `kubectl get secret -o yaml` rồi chia sẻ output; metadata và phép kiểm tra chứng chỉ an toàn đủ cho nhiều bước debug.
+**You do not need to access secret payloads** to verify the HTTP Gateway lab. For HTTPS, avoid sharing `kubectl get secret -o yaml` outputs; metadata and safe certificate probes suffice for most debugging.
 
-Nhiều Gateway controller cung cấp Prometheus metrics, access log hoặc admin endpoint. Tên lệnh và định dạng **không thống nhất**; chỉ theo dõi controller mà cluster thực sự cài. Không ép một debug tool của Envoy dùng cho mọi implementation.
+Many Gateway controllers expose Prometheus metrics, access logs, or admin endpoints. Command names and formats **are not uniform**; check only the controller actually installed on your cluster. Never try using an Envoy-specific debug tool on every implementation.
 
-### 10.4 Quy trình phân loại lỗi tám bước
+### 10.4 Eight-step failure triage workflow
 
-1. **Cluster đúng chưa?** Current context, namespace, manifest/source GitOps có đúng không?
-2. **API có CRD/version không?** GatewayClass/Gateway/HTTPRoute kinds có được phục vụ?
-3. **Controller nào chịu trách nhiệm?** GatewayClass `controllerName` và `Accepted`?
-4. **Gateway được lập trình chưa?** Listener, addresses, `Programmed`, TLS refs và controller events?
-5. **Route có attach không?** `parentRefs`/`sectionName`, `allowedRoutes`, hostname giao nhau và `Accepted`?
-6. **Refs đã resolve chưa?** Backend Service name/port, ReferenceGrant, `ResolvedRefs`?
-7. **Backend và network khỏe không?** Service/EndpointSlice Ready, Pod listener, CNI/NetworkPolicy, LB/firewall?
-8. **Client gửi request đúng không?** DNS, IP, Host header/SNI, protocol/port, path, HTTP status và application log?
+1. **Right cluster?** Current context, namespace, manifest/GitOps source accurate?
+2. **Does API have CRDs/versions?** Are `GatewayClass`/`Gateway`/`HTTPRoute` kinds served?
+3. **Which controller is responsible?** GatewayClass `controllerName` and `Accepted`?
+4. **Is Gateway programmed?** Listeners, addresses, `Programmed`, TLS refs, and controller events?
+5. **Did Route attach?** `parentRefs`/`sectionName`, `allowedRoutes`, intersecting hostname, and `Accepted`?
+6. **Did Refs resolve?** Backend Service name/port, ReferenceGrant, `ResolvedRefs`?
+7. **Are backend and network healthy?** Ready Service/EndpointSlice, Pod listener, CNI/NetworkPolicy, LB/firewall?
+8. **Did client send the right request?** DNS, IP, Host header/SNI, protocol/port, path, HTTP status, and application logs?
 
-Không khắc phục lỗi “CRD chưa có” bằng restart Nginx, cũng không khắc phục “HTTPRoute thiếu ReferenceGrant” bằng mở toàn bộ NetworkPolicy. Phân biệt đúng lớp giảm rủi ro cho workload khác.
+Never fix a "missing CRDs" error by restarting Nginx, nor fix "HTTPRoute missing ReferenceGrant" by opening all NetworkPolicies. Isolating the exact layer minimizes risk to other workloads.
 
-## 11. Vận hành production: quyền, vòng đời và nâng cấp
+## 11. Production operations: permissions, lifecycle, and upgrades
 
-### 11.1 Phân quyền nhiều tầng
+### 11.1 Multi-tier authorization
 
-Một mô hình thường gặp:
+A common model:
 
-- **Platform team:** cài Gateway API CRD/controller, quản lý GatewayClass và những Gateway hạ tầng chia sẻ.
-- **Gateway owner:** quản lý listener, domain, TLS certificateRefs, namespace nào được phép attach.
-- **Application owner:** tạo HTTPRoute trỏ tới Service của họ, sửa path/match/filters trong quyền được duyệt.
-- **Backend owner:** dùng ReferenceGrant để cho phép tham chiếu Service/Secret từ namespace khác khi có lý do chính đáng.
-- **Security/SRE:** quản lý RBAC, namespace labels, certificate, metrics, audit, quota, exposure và rollback.
+- **Platform team:** installs Gateway API CRDs/controllers, manages GatewayClasses and shared infrastructure Gateways.
+- **Gateway owner:** manages listeners, domains, TLS `certificateRefs`, and which namespaces may attach.
+- **Application owner:** creates HTTPRoutes targeting their Services, editing paths/matches/filters within approved permissions.
+- **Backend owner:** uses ReferenceGrant to authorize Service/Secret references from other namespaces when justified.
+- **Security/SRE:** governs RBAC, namespace labels, certificates, metrics, audits, quotas, exposure, and rollbacks.
 
-Một người có quyền tạo HTTPRoute trong namespace của họ **không nên mặc nhiên** được chọn mọi hostname trên một Gateway public. `allowedRoutes`, namespace policy, hostname ownership, admission và review phải phối hợp. Tương tự, quyền sửa Service/Pod có thể khiến traffic ứng dụng đổi dù Gateway/Route không thay.
+A user authorized to create HTTPRoutes in their namespace **must not automatically** be able to claim arbitrary hostnames on a public Gateway. `allowedRoutes`, namespace policies, hostname ownership, admission, and reviews must work together. Likewise, permissions to edit Services/Pods can alter app traffic even when Gateway/Route stay untouched.
 
-### 11.2 CRD và controller phải được nâng cấp theo cặp
+### 11.2 CRDs and controllers must be upgraded as a pair
 
-Trước khi nâng Gateway API version hoặc đổi implementation:
+Before upgrading Gateway API versions or switching implementations:
 
-1. **Kiểm kê:** GatewayClass, Gateway, HTTPRoute, ReferenceGrant, các Route kinds khác và các tính năng extended/controller-specific đang dùng.
-2. **Đối chiếu ma trận tương thích:** Gateway API release, CRD versions served/storage, Kubernetes version, Gateway controller và dataplane.
-3. **Đọc migration notes:** field thay đổi, deprecated API version, conformance profile và default behavior.
-4. **Thử trên staging:** đảm bảo mọi conditions, listener, TLS, cross-ns attachment và backend routing vẫn hoạt động.
-5. **Quản lý thứ tự nâng cấp:** theo tài liệu controller cụ thể, tránh cài CRD mới vào cluster mà controller cũ không đọc được.
-6. **Có rollback:** Helm/GitOps manifest, controller/chart, CRD conversion/storage plan, cert và route ownership.
-7. **Quan sát:** tỷ lệ 4xx/5xx, TLS failures, route Programmed/Accepted, LB target health và DNS.
-8. **Không xóa CRD để “làm sạch”**: xóa CRD có thể làm mất **toàn bộ custom resources** thuộc kind đó trên cluster, ảnh hưởng nhiều nhóm.
+1. **Inventory:** GatewayClasses, Gateways, HTTPRoutes, ReferenceGrants, other Route kinds, and extended/controller-specific features in use.
+2. **Cross-check compatibility matrices:** Gateway API release, served/stored CRD versions, Kubernetes version, Gateway controller, and dataplane.
+3. **Read migration notes:** changed fields, deprecated API versions, conformance profiles, and default behaviors.
+4. **Test in staging:** verify all conditions, listeners, TLS, cross-ns attachment, and backend routing keep working.
+5. **Manage upgrade order:** follow exact controller docs to avoid installing newer CRDs that an older controller cannot parse.
+6. **Prepare rollback:** Helm/GitOps manifests, controller/chart, CRD conversion/storage plan, certs, and route ownership.
+7. **Observe:** 4xx/5xx rates, TLS failures, route Programmed/Accepted, LB target health, and DNS.
+8. **Never delete CRDs to "clean up"**: deleting a CRD deletes **all custom resources** of that kind cluster-wide, impacting multiple teams.
 
-**Quan trọng:** xóa controller không đồng nghĩa chỉ tắt một Deployment; Gateway dataplane/LB có thể bị thay đổi hoặc trở nên unmanaged theo cách cài đặt. Ngược lại, cài lại controller không phải bảo đảm tự khôi phục ngay địa chỉ/route cũ nếu resources hoặc secrets đã bị xóa.
+**Important:** deleting a controller is not merely stopping a Deployment; Gateway dataplanes/LBs may be altered or orphaned depending on installation mode. Conversely, reinstalling a controller does not guarantee automatic recovery of old addresses/routes if resources or secrets were deleted.
 
-### 11.3 Conformance và khả năng hỗ trợ controller
+### 11.3 Conformance and controller support
 
-Gateway API định nghĩa những capability **Core**, **Extended** hoặc tùy implementation theo phiên bản đặc tả. Một controller có thể đạt conformance cho một nhóm tính năng nhưng không phải mọi kind/feature.
+Gateway API defines **Core**, **Extended**, or implementation-specific capabilities per spec version. A controller may pass conformance for one feature set without supporting every kind/feature.
 
-Ví dụ cần xác nhận riêng: HTTP header modification, redirect, URL rewrite, request mirroring, backend TLS policy, weighted routing, GRPCRoute, TCPRoute, TLSRoute và extension filters. Không áp manifest có filter chỉ vì `Gateway API CRD` chấp nhận. Route có thể bị condition `Accepted=False` hoặc `ResolvedRefs=False` nếu không được hỗ trợ.
+Capabilities requiring explicit verification: HTTP header modification, redirects, URL rewrites, request mirroring, backend TLS policy, weighted routing, `GRPCRoute`, `TCPRoute`, `TLSRoute`, and extension filters. Do not apply a manifest using a filter merely because the `Gateway API CRD` accepts it. The Route may show `Accepted=False` or `ResolvedRefs=False` if unsupported.
 
-Đối với ứng dụng cần chức năng L7 nâng cao (JWT auth, WAF, rate limiting, canary header matching, observability), phải đọc controller docs/policy CRDs cụ thể. Gateway API không tự bảo đảm mọi giải pháp L7 có cùng API hoặc hành vi.
+For apps requiring advanced L7 features (JWT auth, WAF, rate limiting, canary header matching, observability), check exact controller docs/policy CRDs. Gateway API does not guarantee identical APIs or behaviors for every L7 solution.
 
-### 11.4 TLS, DNS và exposure là ba bài toán riêng
+### 11.4 TLS, DNS, and exposure are three separate problems
 
-- **Gateway HTTPS listener:** khai báo nơi terminate TLS và certificateRefs.
-- **Certificate provisioning:** cert-manager/cấp nội bộ/cloud process; phải có quyền, renewal, secret và giám sát expiry.
-- **External DNS:** DNS record cần trỏ tới Gateway address/hostname đúng; Gateway API không tự đăng ký DNS trừ khi có automation tích hợp.
-- **Network access:** firewall, LoadBalancer type (public/private), VPN và security group phải cho phép nguồn phù hợp.
-- **Backend auth:** chỉ mở gateway không tự bảo đảm service phía sau được bảo vệ khỏi truy cập không mong muốn.
+- **Gateway HTTPS listener:** declares where TLS terminates and `certificateRefs`.
+- **Certificate provisioning:** cert-manager/internal PKI/cloud workflow; needs permissions, renewal, secrets, and expiry monitoring.
+- **External DNS:** DNS records must point to the right Gateway address/hostname; Gateway API does not register DNS automatically unless an integration is deployed.
+- **Network access:** firewalls, LoadBalancer type (public/private), VPNs, and security groups must allow intended sources.
+- **Backend auth:** opening a gateway does not protect backend services from unauthorized calls.
 
-Không tắt TLS verification ở client để che lỗi hostname/certificate; xác nhận SAN/SNI/chain và cách phát hành chứng chỉ đúng.
+Never disable client TLS verification to hide hostname/certificate errors; verify SAN/SNI/chain and proper certificate issuance.
 
-## 12. Bài tập tình huống
+## 12. Scenario exercises
 
-### Tình huống A — Cluster chấp nhận Ingress nhưng không hiểu Gateway
+### Scenario A — Cluster accepts Ingress yet does not recognize Gateway
 
-Một nhóm có Ingress hoạt động nhưng `kubectl apply -f gateway-demo.yaml` báo `no matches for kind Gateway`.
+A team has working Ingresses, yet `kubectl apply -f gateway-demo.yaml` fails with `no matches for kind Gateway`.
 
-**Câu hỏi:** Vì sao Ingress controller đang chạy không giải quyết lỗi này? Đội nào cần xử lý?
+**Question:** Why doesn't the running Ingress controller solve this? Which team handles it?
 
-**Gợi ý:** Ingress resource tích hợp và Ingress controller không tự cài Gateway API CRDs hoặc triển khai Gateway controller. Kiểm tra API group/CRD, đề nghị platform cung cấp bộ CRD và controller tương thích.
+**Hint:** Built-in Ingress resources and Ingress controllers do not automatically install Gateway API CRDs or deploy a Gateway controller. Inspect API groups/CRDs and ask the platform team to provide compatible CRDs and a controller.
 
-### Tình huống B — Gateway object có nhưng không có address
+### Scenario B — Gateway object exists yet has no address
 
-GatewayClass được tạo với một `controllerName` do nhóm tự nghĩ, API nhận YAML, nhưng Gateway không có status `Programmed`.
+A GatewayClass was created with a team-invented `controllerName`; the API accepted the YAML, yet the Gateway lacks `Programmed` status.
 
-**Câu hỏi:** Đã bảo đảm điều kiện tiên quyết nào và còn thiếu gì?
+**Question:** Which prerequisite was satisfied and what is missing?
 
-**Gợi ý:** API/CRD đã nhận object, nhưng chưa có controller chấp nhận class và cấu hình dataplane. Chọn GatewayClass chính thức được platform quản lý thay vì tự tạo class giả.
+**Hint:** The API/CRD accepted the object, yet no controller accepted the class or configured a dataplane. Use an official GatewayClass managed by the platform instead of inventing a dummy class.
 
-### Tình huống C — Route có parentRef nhưng không attach
+### Scenario C — Route has parentRef yet fails to attach
 
-Gateway `shared-gateway` ở namespace `edge-gateway`, HTTPRoute ở `app-a`. Gateway listener dùng `allowedRoutes.namespaces.from: Same`.
+Gateway `shared-gateway` lives in `edge-gateway`; HTTPRoute lives in `app-a`. The Gateway listener uses `allowedRoutes.namespaces.from: Same`.
 
-**Câu hỏi:** Vì sao Route có thể `Accepted=False` và cần sửa ở đâu?
+**Question:** Why can the Route show `Accepted=False` and where should the fix occur?
 
-**Gợi ý:** Listener chỉ nhận Route cùng namespace Gateway. Gateway owner phải cho namespace `app-a` attach có kiểm soát, ví dụ Selector được platform quản lý. Không dùng ReferenceGrant để thay listener allowedRoutes.
+**Hint:** The listener accepts Routes only from the Gateway's namespace. The Gateway owner must allow `app-a` to attach in a controlled way, such as via a platform-managed Selector. Never use ReferenceGrant to replace listener `allowedRoutes`.
 
-### Tình huống D — Route attach nhưng backend Ref không hợp lệ
+### Scenario D — Route attaches yet backendRef is invalid
 
-HTTPRoute ở `app-a` backendRef tới Service `shared-api` trong `shared-backend`, nhưng `ResolvedRefs=False` dù Service tồn tại và đúng port.
+HTTPRoute in `app-a` has `backendRef` to Service `shared-api` in `shared-backend`, yet reports `ResolvedRefs=False` even though the Service exists with the right port.
 
-**Câu hỏi:** Cần tài nguyên nào, tạo ở đâu và ai nên sở hữu?
+**Question:** Which resource is needed, where must it be created, and who should own it?
 
-**Gợi ý:** ReferenceGrant trong **namespace shared-backend** cho phép HTTPRoute từ `app-a` tham chiếu Service `shared-api`, do owner backend cấp theo nhu cầu.
+**Hint:** A ReferenceGrant in **namespace `shared-backend`** allowing HTTPRoutes from `app-a` to reference Service `shared-api`, granted by the backend owner as justified.
 
-### Tình huống E — HTTP 404 dù Gateway có địa chỉ
+### Scenario E — HTTP 404 even though Gateway has an address
 
-Client gọi thẳng `http://<gateway-ip>/`; listener và HTTPRoute yêu cầu hostname `demo.gateway.example.test`.
+A client calls `http://<gateway-ip>/` directly; the listener and HTTPRoute require hostname `demo.gateway.example.test`.
 
-**Câu hỏi:** Có phải Gateway không hoạt động?
+**Question:** Is the Gateway broken?
 
-**Gợi ý:** Request có thể thiếu Host header đúng nên không match. Thử với `curl --resolve` hoặc Host header theo đường mạng lab, đọc HTTPRoute.status và response log trước khi sửa Gateway.
+**Hint:** The request likely lacks the matching Host header so it fails to match. Test with `curl --resolve` or Host header over the lab network, and inspect `HTTPRoute.status` and response logs before editing the Gateway.
 
-### Tình huống F — HTTPRoute port 80 nhưng Service chỉ có 8080
+### Scenario F — HTTPRoute port 80 while Service exposes 8080
 
-Một người nhập `backendRefs.port: 80` vì Nginx container nghe 80, trong khi Service khai báo `port: 8080, targetPort: http`.
+Someone enters `backendRefs.port: 80` because the Nginx container listens on 80, while the Service declares `port: 8080, targetPort: http`.
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** Where is the mistake?
 
-**Gợi ý:** HTTPRoute backendRefs dùng **Service port**, không dùng containerPort. Cần 8080; Service tự map tới Pod TCP/80.
+**Hint:** HTTPRoute `backendRefs` uses the **Service port**, not `containerPort`. It needs `8080`; the Service maps that to Pod TCP/80.
 
-### Tình huống G — HTTPS listener chưa có chứng chỉ
+### Scenario G — HTTPS listener has no certificate yet
 
-Gateway `https:443` đã khai báo `certificateRefs.name: gateway-lab-tls` nhưng Secret chưa tồn tại.
+Gateway `https:443` declares `certificateRefs.name: gateway-lab-tls`, yet the Secret does not exist yet.
 
-**Câu hỏi:** Controller có tự xin certificate không? Cần quan sát gì?
+**Question:** Does the controller issue a certificate automatically? What should you inspect?
 
-**Gợi ý:** Không tự xin theo đặc tả. Kiểm tra Secret lifecycle, TLS configuration, Gateway listener `ResolvedRefs/Programmed` và công cụ phát hành chứng chỉ được tổ chức quản lý.
+**Hint:** It does not issue automatically per spec. Check Secret lifecycle, TLS config, Gateway listener `ResolvedRefs/Programmed`, and the organization's certificate issuance tooling.
 
-### Tình huống H — Gateway controller được nâng cấp, route cũ trả 503
+### Scenario H — Gateway controller upgraded, old route returns 503
 
-Sau upgrade controller, CRD vẫn có, GatewayClass Accepted, Gateway Programmed nhưng client nhận 503.
+After a controller upgrade, CRDs remain, GatewayClass is Accepted, Gateway is Programmed, yet clients receive 503.
 
-**Câu hỏi:** Những tín hiệu nào cho thấy vấn đề ở backend hoặc tính năng controller?
+**Question:** Which signals reveal whether the issue is in the backend or controller capabilities?
 
-**Gợi ý:** HTTPRoute parent conditions/ResolvedRefs, Service/EndpointSlice Ready, controller logs, route filters compatibility, backend port và request trace. Không suy rằng `Programmed=True` bảo đảm mọi response HTTP.
+**Hint:** HTTPRoute parent conditions/`ResolvedRefs`, Ready Service/EndpointSlices, controller logs, route filter compatibility, backend port, and request traces. Never assume `Programmed=True` guarantees every HTTP response succeeds.
 
-### Tình huống I — Nhiều nhóm cùng dùng Gateway
+### Scenario I — Multiple teams sharing a Gateway
 
-Một nhóm muốn mọi namespace có thể attach bất kỳ HTTPRoute vào Gateway public và tự chọn hostname.
+A team wants every namespace to be able to attach any HTTPRoute to the public Gateway and pick any hostname.
 
-**Câu hỏi:** Rủi ro gì và policy nào cần xây dựng?
+**Question:** What are the risks and what policies are needed?
 
-**Gợi ý:** Hostname/route hijack, quyền truy cập backend và xung đột với hệ thống khác. Hạn chế namespace qua allowedRoutes, quản trị namespace labels, phân quyền Route và review quyền sở hữu domain.
+**Hint:** Hostname/route hijacking, unauthorized backend access, and conflicts with other systems. Restrict namespaces via `allowedRoutes`, govern namespace labels, enforce Route permissions, and review domain ownership.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Vì sao `Gateway` không phải object được Kubernetes core API mặc nhiên hiểu?
-2. `Ingress` và Gateway API khác nhau ở yêu cầu CRD thế nào?
-3. CRD, controller và dataplane giải quyết ba chức năng nào khác nhau?
-4. Việc `kubectl apply` HTTPRoute thành công có bảo đảm request HTTP chạy chưa? Vì sao?
-5. `GatewayClass.spec.controllerName` có vai trò gì?
-6. Tại sao không tạo GatewayClass với controllerName tự đặt khi không có implementation?
-7. `GatewayClass` là cluster-scoped hay namespaced?
-8. `Gateway`, `HTTPRoute` và `ReferenceGrant` có phạm vi gì?
-9. Vì sao `Gateway.status.addresses` có thể trống dù Gateway object đã tồn tại?
-10. `Gateway.spec.listeners[].name` liên hệ với `HTTPRoute.parentRefs[].sectionName` ra sao?
-11. `HTTPRoute.backendRefs.port` trỏ Service port hay containerPort?
-12. Gateway listener hostname và HTTPRoute hostnames cần có quan hệ gì để route nhận request?
-13. Khi Route attach Gateway khác namespace, quyền attach được kiểm soát ở đâu?
-14. Khi Route backendRef Service khác namespace, ReferenceGrant phải đặt trong namespace nào?
-15. `ReferenceGrant` có tự cho phép mọi Route attach Gateway không?
-16. `Accepted=True` khác `Programmed=True` ở điểm nào?
-17. Conditions `ResolvedRefs=False` gợi ý điều gì?
-18. `observedGeneration` trong condition có ý nghĩa gì khi debug?
-19. Gateway API có tự cấp certificate TLS hoặc đăng ký DNS public không?
-20. Vì sao sử dụng IP Gateway mà không gửi Host đúng có thể ra 404?
-21. Vì sao `kubectl port-forward svc/web` được vẫn không chứng minh Gateway route hoạt động?
-22. Khi nào `Gateway API Standard CRD` chưa đủ cho nhu cầu GRPCRoute/TCPRoute/filter?
-23. Tại sao cần ma trận tương thích của Gateway controller khi nâng cấp CRD?
-24. Xóa CRD Gateway API có rủi ro gì đối với toàn cluster?
-25. Trước khi dùng một GatewayClass trên lab, cần kiểm tra vấn đề exposure/chi phí/bảo mật nào?
+1. Why isn't `Gateway` recognized natively by the core Kubernetes API?
+2. How do `Ingress` and Gateway API differ in CRD requirements?
+3. What three separate roles do CRD, controller, and dataplane fulfill?
+4. Does `kubectl apply` succeeding on an HTTPRoute guarantee HTTP requests work? Why?
+5. What is the role of `GatewayClass.spec.controllerName`?
+6. Why shouldn't you create a GatewayClass with a made-up `controllerName` when no implementation exists?
+7. Is `GatewayClass` cluster-scoped or namespaced?
+8. What scopes do `Gateway`, `HTTPRoute`, and `ReferenceGrant` have?
+9. Why might `Gateway.status.addresses` be empty even when the Gateway object exists?
+10. How does `Gateway.spec.listeners[].name` relate to `HTTPRoute.parentRefs[].sectionName`?
+11. Does `HTTPRoute.backendRefs.port` target the Service port or `containerPort`?
+12. What relationship must Gateway listener hostname and HTTPRoute hostnames have for the route to accept requests?
+13. When a Route attaches to a Gateway in another namespace, where is attachment permission controlled?
+14. When a Route's `backendRef` points to a Service in another namespace, in which namespace must the ReferenceGrant live?
+15. Does `ReferenceGrant` automatically allow arbitrary Routes to attach to a Gateway?
+16. How does `Accepted=True` differ from `Programmed=True`?
+17. What does `ResolvedRefs=False` suggest?
+18. What does `observedGeneration` inside a condition signify when debugging?
+19. Does Gateway API automatically issue TLS certificates or register public DNS?
+20. Why can hitting a Gateway IP without sending the right Host return 404?
+21. Why does `kubectl port-forward svc/web` succeeding still not prove the Gateway route works?
+22. When are `Gateway API Standard CRDs` insufficient for `GRPCRoute`/`TCPRoute`/filters?
+23. Why is a Gateway controller compatibility matrix needed before upgrading CRDs?
+24. What cluster-wide risk comes from deleting Gateway API CRDs?
+25. Before using a GatewayClass in a lab, what exposure/cost/security questions must be checked?
 
-**Gợi ý đáp án:** (1) Là custom resource từ CRD. (2) Ingress có API tích hợp, Gateway API CRD phải cài. (3) API schema/lưu object; controller đối soát; dataplane xử lý traffic. (4) Không; cần controller, programmed gateway, route/backend và network. (5) Chọn implementation/controller chịu trách nhiệm class. (6) Không có ai reconcile. (7) Cluster-scoped. (8) Namespaced. (9) Chưa provision LB/address hoặc implementation đặc thù. (10) Chọn đúng listener. (11) Service port. (12) Có giao nhau và đúng Host. (13) Gateway `allowedRoutes`. (14) Namespace Service đích. (15) Không. (16) Chấp nhận spec vs đã cấu hình dataplane. (17) Backend/certificate/ref không tồn tại, sai port hoặc thiếu grant. (18) Controller đã quan sát spec thế hệ nào. (19) Không theo mặc định. (20) Route/listener hostname không match. (21) Bỏ qua Gateway proxy. (22) Hỗ trợ CRD/channel/controller-specific khác nhau. (23) Tránh mất feature hoặc invalid config. (24) Mất custom resources tương ứng. (25) Class được phép, LB public/private, quota, identity, firewall, policy và controller ownership.
+**Answer hints:** (1) It is a custom resource defined by a CRD. (2) Ingress has a built-in API; Gateway API CRDs must be installed. (3) API schema/storage; controller reconciliation; dataplane traffic handling. (4) No; requires controller, programmed gateway, valid route/backend, and networking. (5) Selects the implementation/controller owning the class. (6) Nothing reconciles it. (7) Cluster-scoped. (8) Namespaced. (9) LB/address not yet provisioned or implementation-specific behavior. (10) Selects the exact listener. (11) Service port. (12) Must intersect and match the Host. (13) Gateway `allowedRoutes`. (14) Target Service's namespace. (15) No. (16) Spec accepted vs. dataplane configured. (17) Missing backend/certificate/ref, wrong port, or missing grant. (18) Which spec generation the controller observed. (19) Not by default. (20) Route/listener hostname mismatch. (21) Bypasses the Gateway proxy. (22) CRD/channel/controller-specific support varies. (23) Avoids breaking features or creating invalid configs. (24) Deletes all corresponding custom resources. (25) Approved class, public/private LB, quotas, identity, firewalls, policies, and controller ownership.
 
-## Tài liệu tham khảo
+## References
 
-- [Kubernetes: Gateway API](https://kubernetes.io/docs/concepts/services-networking/gateway/) — bối cảnh Gateway API và vai trò controller.
-- [Gateway API: Overview](https://gateway-api.sigs.k8s.io/) — tài liệu chính thức, API, guides và release.
-- [Gateway API: API Overview](https://gateway-api.sigs.k8s.io/concepts/api-overview/) — GatewayClass, Gateway, Route và ReferenceGrant.
-- [Gateway API: Getting Started](https://gateway-api.sigs.k8s.io/guides/) — hướng dẫn triển khai và tùy chọn controller.
-- [Gateway API: Specification](https://gateway-api.sigs.k8s.io/reference/spec/) — schema và conditions theo phiên bản.
-- [Gateway API: Conformance](https://gateway-api.sigs.k8s.io/concepts/conformance/) — profile/capability core, extended và mức hỗ trợ thực tế.
-- [Kubernetes: Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/) — Ingress resource và yêu cầu ingress controller.
-- [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/) — Service backend, port và load balancing.
-- [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — tập backend và điều kiện sẵn sàng.
-- [Kubernetes: Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/) — cơ chế API extension, CRD và vòng đời custom resources.
+- [Kubernetes: Gateway API](https://kubernetes.io/docs/concepts/services-networking/gateway/) — Gateway API context and controller role.
+- [Gateway API: Overview](https://gateway-api.sigs.k8s.io/) — official docs, APIs, guides, and releases.
+- [Gateway API: API Overview](https://gateway-api.sigs.k8s.io/concepts/api-overview/) — GatewayClass, Gateway, Route, and ReferenceGrant.
+- [Gateway API: Getting Started](https://gateway-api.sigs.k8s.io/guides/) — deployment guides and controller options.
+- [Gateway API: Specification](https://gateway-api.sigs.k8s.io/reference/spec/) — schemas and conditions by version.
+- [Gateway API: Conformance](https://gateway-api.sigs.k8s.io/concepts/conformance/) — core/extended profiles/capabilities and real support levels.
+- [Kubernetes: Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/) — Ingress resource and ingress controller requirement.
+- [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/) — backend Services, ports, and load balancing.
+- [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — backend sets and readiness conditions.
+- [Kubernetes: Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/) — API extension mechanism, CRDs, and custom resource lifecycle.
 
-## Kết luận
+## Conclusion
 
-**Gateway API là một mô hình API khai báo, không phải một proxy có sẵn trong Kubernetes.** Để routing hoạt động, cluster phải **cài đúng CRD/version**, có **Gateway controller chấp nhận GatewayClass**, và controller phải **lập trình dataplane** cho Gateway/listener/HTTPRoute. Sau đó đường dữ liệu còn phụ thuộc **Gateway address, DNS, LB/firewall, TLS, Service, EndpointSlice, readiness và ứng dụng**. Với nhiều namespace, `allowedRoutes` quyết định Route nào được attach Gateway, còn `ReferenceGrant` quyết định những tham chiếu cross-namespace phù hợp tới tài nguyên đích. Khi vận hành, hãy kiểm tra **CRD → GatewayClass controllerName/Accepted → Gateway listener/Programmed → HTTPRoute parent/ResolvedRefs → Service/Pod Ready → request thực**, thay vì coi kết quả `kubectl apply` là bằng chứng đã xuất bản dịch vụ.
+**Gateway API is a declarative API model, not a built-in proxy inside Kubernetes.** For routing to work, the cluster must **have the right CRDs/versions installed**, run a **Gateway controller accepting the GatewayClass**, and the controller must **program the dataplane** for the Gateway/listeners/HTTPRoutes. Beyond that, the data path still depends on **Gateway address, DNS, LB/firewall, TLS, Service, EndpointSlice, readiness, and the application**. Across multiple namespaces, `allowedRoutes` determines which Routes may attach to a Gateway, while `ReferenceGrant` authorizes eligible cross-namespace references to target resources. In operations, verify **CRD → GatewayClass `controllerName`/`Accepted` → Gateway listener/`Programmed` → HTTPRoute parent/`ResolvedRefs` → Service/Pod Ready → real request**, rather than treating `kubectl apply` output as proof that a service is published.

@@ -1,24 +1,24 @@
-# Dùng content selector để giới hạn một phần nội dung
+# Using Content Selectors to Restrict a Portion of Content
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Objectives and Use Cases
 
-Trong Sonatype Nexus Repository, quyền repository thông thường có thể áp dụng trên toàn repository. Khi nhiều team chia sẻ một repository, tổ chức đôi khi cần giới hạn một nhóm chỉ truy cập một phần nội dung, ví dụ Maven namespace, package npm hoặc một đường dẫn Raw.
+In Sonatype Nexus Repository, standard repository permissions apply across an entire repository. When multiple teams share one repository, an organization sometimes needs to restrict a group to accessing only a subset of content—such as a Maven namespace, an npm package, or a Raw path.
 
-**Content selector** mô tả tập nội dung bằng biểu thức điều kiện, sau đó được dùng trong privilege phù hợp để giới hạn những hành động được cấp trên phần nội dung đó. Trong Nexus Repository 3, cơ chế này thường được cấu hình bằng Content Selector và privilege loại Repository Content Selector. Cú pháp selector, thuộc tính và action hỗ trợ phụ thuộc Nexus version/edition.
+A **content selector** describes a subset of content using a conditional expression, which is then used in an appropriate privilege to limit the actions granted on that content. In Nexus Repository 3, this mechanism is typically configured with a Content Selector and a Repository Content Selector privilege. Selector syntax, attributes, and supported actions depend on Nexus version/edition.
 
-Ví dụ mục tiêu:
-- Team Payments chỉ đọc Maven artifact dưới namespace com/acme/payments.
-- Team Mobile chỉ truy cập một package npm được chỉ định.
-- Publisher chỉ thao tác trên khu vực Raw dành cho team.
-- Auditor đọc một phạm vi artifact để đối soát release.
+Target examples:
+- The Payments team reads only Maven artifacts under the `com/acme/payments` namespace.
+- The Mobile team accesses only a designated npm package.
+- A publisher operates only on the Raw area assigned to their team.
+- An auditor reads a slice of artifacts for release reconciliation.
 
-Bài này hướng dẫn xây selector, gắn vào privilege, ánh xạ privilege qua role và xác minh quyền hiệu lực. Nội dung thuộc chương **Phân quyền** của module Sonatype Nexus Repository, nơi quản lý repository, artifact, quyền truy cập và workflow phát hành.
+This lesson guides you through building selectors, attaching them to privileges, mapping privileges via roles, and verifying effective permissions. It belongs to the **Authorization** chapter of the Sonatype Nexus Repository module, covering repositories, artifacts, access control, and release workflows.
 
-> **Phạm vi:** Ví dụ minh họa Nexus Repository 3. Vị trí menu, loại selector, thuộc tính, action và hành vi theo repository format thay đổi theo version/edition. Hãy kiểm tra tài liệu của instance thực tế và thử ở repository sandbox trước production.
+> **Scope:** Examples illustrate Nexus Repository 3. Menu locations, selector types, attributes, actions, and behaviors per repository format vary by version/edition. Check documentation for your actual instance and test in a sandbox repository before production.
 
-## 2. Content selector hoạt động ở đâu?
+## 2. Where Do Content Selectors Operate?
 
-Content selector là biểu thức lọc nội dung repository theo thuộc tính mà Nexus cung cấp cho selector engine. Selector không phải user, role hay repository; nó xác định **nội dung nào** được privilege áp dụng.
+A content selector is an expression that filters repository content based on attributes Nexus exposes to the selector engine. A selector is not a user, role, or repository; it defines **which content** a privilege applies to.
 
 ```mermaid
 flowchart TD
@@ -31,104 +31,104 @@ flowchart TD
     A --> X["Repository content"]
 ```
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| User/group | Ai đang truy cập? | LDAP group payments-readers |
-| Role | User nhận tập quyền nào? | role-payments-read |
-| Repository | Quyền nằm trên repository nào? | maven-hosted |
-| Content selector | Nội dung nào được chọn? | Path thuộc namespace Payments |
-| Action | Được làm gì? | Browse hoặc read nếu hỗ trợ |
+| User/group | Who is accessing? | LDAP group payments-readers |
+| Role | What permission set does the user receive? | role-payments-read |
+| Repository | Which repository do permissions apply to? | maven-hosted |
+| Content selector | Which content is selected? | Paths under the Payments namespace |
+| Action | What are they allowed to do? | Browse or read if supported |
 
-Không nhầm selector với một chính sách deny. Selector xác định phạm vi mà privilege cụ thể áp dụng. Khi selector không match, privilege đó không cấp quyền cho nội dung ấy; user vẫn có thể có quyền từ role khác, privilege rộng hơn hoặc anonymous access.
+Do not confuse a selector with a deny policy. A selector defines the scope to which a specific privilege applies. When the selector does not match, that privilege simply does not grant permission for that content; the user may still have permissions from another role, a broader privilege, or anonymous access.
 
-## 3. Khi nào nên dùng content selector?
+## 3. When Should Content Selectors Be Used?
 
-| Nhu cầu | Ví dụ scope | Cần kiểm tra |
+| Need | Example Scope | What to Check |
 | --- | --- | --- |
-| Giới hạn Maven group | com/acme/payments | Path layout và metadata Maven |
-| Giới hạn Raw folder | payments/releases/ | Path mà selector nhìn thấy |
-| Giới hạn npm package | Một package name/namespace | Thuộc tính npm được hỗ trợ |
-| Chỉ cho đọc một vùng | Namespace của team | Browse/read action |
-| Giới hạn publish/delete | Vùng nội dung được quản lý | Add/edit/delete semantics |
+| Restrict Maven group | com/acme/payments | Path layout and Maven metadata |
+| Restrict Raw folder | payments/releases/ | Path as seen by selector |
+| Restrict npm package | A package name/namespace | Supported npm attributes |
+| Allow reading only one area | Team's namespace | Browse/read actions |
+| Restrict publish/delete | Managed content area | Add/edit/delete semantics |
 
-Không dùng selector làm giải pháp duy nhất khi cần cô lập dữ liệu mạnh, kiểm soát secret, tách blob store/retention/backup hoặc ngăn mọi hình thức truy cập API/quản trị ngoài phạm vi selector hỗ trợ. Nếu yêu cầu là ranh giới tin cậy cứng, cân nhắc repository riêng, role riêng và biện pháp cô lập khác.
+Do not use selectors as the sole solution when strong data isolation, secret control, separated blob stores/retention/backups, or blocking all API/administrative access beyond selector support is required. If the requirement is a hard trust boundary, consider separate repositories, separate roles, and other isolation controls.
 
-## 4. Hiểu selector expression và thuộc tính
+## 4. Understanding Selector Expressions and Attributes
 
-Nexus Content Selector sử dụng CSEL (Content Selector Expression Language) trong các phiên bản hỗ trợ. Cấu trúc và tập thuộc tính được phép phụ thuộc version. Hai thuộc tính thường gặp trong ví dụ là:
-- format: định dạng repository, ví dụ maven2 hoặc raw.
-- path: đường dẫn content mà selector engine đánh giá.
+Nexus Content Selectors use CSEL (Content Selector Expression Language) in supported versions. Structure and allowed attributes depend on version. Two common attributes in examples are:
+- `format`: repository format, e.g., `maven2` or `raw`.
+- `path`: content path evaluated by the selector engine.
 
-Biểu thức Maven minh họa:
+Illustrative Maven expression:
 
 ```text
 format == "maven2" and path =^ "/com/acme/payments/"
 ```
 
-Biểu thức này chọn nội dung thuộc format Maven2 và path bắt đầu bằng namespace Payments. Hãy xác nhận operator, thuộc tính và path representation trong CSEL documentation của Nexus version thực tế.
+This expression selects content of format `maven2` whose path starts with the Payments namespace. Verify operators, attributes, and path representation in the CSEL documentation for your actual Nexus version.
 
-### 4.1. Toán tử
+### 4.1. Operators
 
-Một số toán tử thường gặp trong biểu thức:
-- ==: so sánh bằng.
-- !=: so sánh khác.
-- =^: kiểm tra tiền tố.
-- =$: kiểm tra hậu tố.
-- =~: so khớp regular expression.
+Some common operators in expressions:
+- `==`: exact equality.
+- `!=`: inequality.
+- `=^`: prefix match ("starts with").
+- `=$`: suffix match ("ends with").
+- `=~`: regular expression match.
 
-Tập toán tử và cú pháp cần được xác minh trong tài liệu phiên bản. Ưu tiên biểu thức đơn giản, dễ review; tránh regex phức tạp nếu path prefix đáp ứng nhu cầu.
+Available operators and syntax must be verified in your version's documentation. Prefer simple, easy-to-review expressions; avoid complex regex if a path prefix meets the need.
 
-Ví dụ Raw path:
+Raw path example:
 
 ```text
 format == "raw" and path =^ "/payments/releases/"
 ```
 
-Ví dụ kết hợp điều kiện:
+Combined condition example:
 
 ```text
 format == "maven2" and path =^ "/com/acme/payments/" and path =$ ".pom"
 ```
 
-Đây là ví dụ tư duy lọc. Xác minh path có dấu slash đầu/cuối hay không, cách biểu diễn asset/component và cách Nexus đánh giá extension trong format tương ứng.
+These illustrate filtering logic. Verify whether paths have leading/trailing slashes, how assets/components are represented, and how Nexus evaluates extensions in the corresponding format.
 
-### 4.2. Path cần được kiểm tra thực tế
+### 4.2. Paths Must Be Tested in Practice
 
-Đừng suy luận path chỉ từ cách package hiện trong UI. Một artifact có thể có component coordinates, asset path, metadata, checksum và nhiều asset thuộc cùng component. Hãy tạo artifact test, xem path/attributes mà selector engine sử dụng và thử biểu thức trên các mẫu đó.
+Do not infer paths solely from how packages appear in the UI. An artifact may have component coordinates, asset paths, metadata, checksums, and multiple assets under the same component. Create test artifacts, inspect the paths/attributes the selector engine uses, and test expressions on those samples.
 
-## 5. Thiết kế selector an toàn, dễ bảo trì
+## 5. Designing Safe, Maintainable Selectors
 
-| Tên selector | Mục đích |
+| Selector Name | Purpose |
 | --- | --- |
-| sel-maven-payments | Maven namespace Payments |
-| sel-raw-payments-releases | Raw path release Payments |
-| sel-npm-acme-ui | Package npm được duyệt nếu hỗ trợ |
-| sel-audit-approved-artifacts | Phạm vi artifact dành cho audit |
+| sel-maven-payments | Payments Maven namespace |
+| sel-raw-payments-releases | Payments Raw release path |
+| sel-npm-acme-ui | Approved npm package if supported |
+| sel-audit-approved-artifacts | Artifact scope for audits |
 
-Nguyên tắc:
-1. Scope rõ, chỉ bao gồm format và path cần thiết.
-2. Tránh wildcard quá rộng.
-3. Có owner cho từng selector.
-4. Tránh duplicate expression cho cùng mục đích.
-5. Lưu expression, lý do, owner và ngày thay đổi trong quy trình quản trị.
-6. Có positive và negative test, gồm path tiền tố gần giống.
+Principles:
+1. Clear scope, including only necessary formats and paths.
+2. Avoid overly broad wildcards.
+3. Assign an owner to each selector.
+4. Avoid duplicate expressions for the same purpose.
+5. Record the expression, rationale, owner, and change date in governance processes.
+6. Include positive and negative tests, including similar prefix paths.
 
-Không xem tên selector như biện pháp bảo mật. Điều kiện thực thi nằm trong biểu thức và privilege được gán.
+Do not treat a selector's name as a security control. Enforcement resides in the expression and assigned privileges.
 
-## 6. Tạo content selector trong Nexus
+## 6. Creating a Content Selector in Nexus
 
-Tên menu có thể thay đổi theo version. Trong UI quản trị, tìm khu vực Security/Content Selectors hoặc mục tương ứng.
+Menu names may vary by version. In the admin UI, locate the Security/Content Selectors section or equivalent.
 
-Quy trình:
-1. Đăng nhập bằng tài khoản quản trị được phân công.
-2. Mở chức năng Content Selectors.
-3. Tạo selector với tên rõ nghĩa.
-4. Nhập biểu thức CSEL.
-5. Lưu selector.
-6. Dùng chức năng preview/test nếu phiên bản có.
-7. Kiểm tra selector match artifact dự kiến và loại trừ artifact ngoài phạm vi.
+Workflow:
+1. Log in with an assigned administrator account.
+2. Open the Content Selectors feature.
+3. Create a selector with a meaningful name.
+4. Enter the CSEL expression.
+5. Save the selector.
+6. Use the preview/test feature if available in your version.
+7. Verify the selector matches intended artifacts and excludes out-of-scope artifacts.
 
-Ví dụ:
+Example:
 
 ```text
 Name: sel-maven-payments
@@ -136,7 +136,7 @@ Expression:
 format == "maven2" and path =^ "/com/acme/payments/"
 ```
 
-Ví dụ Raw:
+Raw example:
 
 ```text
 Name: sel-raw-payments-releases
@@ -144,62 +144,62 @@ Expression:
 format == "raw" and path =^ "/payments/releases/"
 ```
 
-Tên và expression chỉ mang tính minh họa. Không gắn selector vào role production trước khi kiểm tra path thực tế và negative cases.
+Names and expressions are illustrative. Do not attach a selector to a production role before verifying actual paths and negative cases.
 
-### 6.1. Test selector
+### 6.1. Testing Selectors
 
-| Artifact path | Kết quả mong đợi |
+| Artifact Path | Expected Result |
 | --- | --- |
 | /com/acme/payments/api/2.1/api-2.1.pom | Match |
 | /com/acme/payments/common/2.1/common-2.1.jar | Match |
-| /com/acme/mobile/app/2.1/app-2.1.pom | Không match |
-| /com/acme/payments-old/api/2.1/api.pom | Không match nếu cần ranh giới chính xác |
-| /com/acme/payments | Kiểm tra edge case không có slash cuối |
+| /com/acme/mobile/app/2.1/app-2.1.pom | No match |
+| /com/acme/payments-old/api/2.1/api.pom | No match if strict boundary needed |
+| /com/acme/payments | Check edge case without trailing slash |
 
-Prefix /com/acme/payments/ giúp tránh match nhầm /com/acme/payments-old/ trong ví dụ. Vẫn cần kiểm tra representation và path normalization trong Nexus version.
+The prefix `/com/acme/payments/` helps avoid accidentally matching `/com/acme/payments-old/` in this example. Still verify path representation and normalization in your Nexus version.
 
-## 7. Tạo Repository Content Selector privilege
+## 7. Creating a Repository Content Selector Privilege
 
-Tạo selector chưa tự cấp quyền. Cần tạo privilege sử dụng selector đó.
+Creating a selector does not grant permissions on its own. You must create a privilege using that selector.
 
-Trong khu vực Security/Privileges, chọn loại Repository Content Selector nếu version/edition có hỗ trợ. Cấu hình theo các trường UI yêu cầu, thường gồm:
-- Tên privilege.
+Under Security/Privileges, choose the Repository Content Selector type if supported by your version/edition. Configure the required UI fields, typically including:
+- Privilege name.
 - Repository format.
-- Repository cụ thể.
+- Specific repository.
 - Content selector.
-- Action được cấp.
+- Granted actions.
 
-Ví dụ ý định:
+Illustrative example:
 
 ```text
 Privilege: priv-maven-payments-read
 Format: Maven2
 Repository: maven-hosted
 Selector: sel-maven-payments
-Action: browse + read (nếu UI/version cung cấp)
+Action: browse + read (if provided by UI/version)
 ```
 
-Action cụ thể phụ thuộc Nexus version và loại privilege. Không giả định mọi format hỗ trợ cùng action, hoặc read luôn bao gồm browse. Đọc mô tả action trong UI/tài liệu và kiểm tra bằng client thực tế.
+Specific actions depend on Nexus version and privilege type. Do not assume every format supports the same actions, or that read always includes browse. Read action descriptions in the UI/documentation and verify with a real client.
 
-### 7.1. Browse và read
+### 7.1. Browse and Read
 
-Trong nhiều cấu hình Nexus, browse cho phép liệt kê/duyệt nội dung, còn read cho phép lấy nội dung. User chỉ có browse có thể thấy artifact nhưng không download; user chỉ có read có thể không browse theo cách mong muốn. Ngữ nghĩa phụ thuộc version/format.
+In many Nexus configurations, `browse` allows listing/navigating content, while `read` allows retrieving content. A user with only `browse` may see artifacts without being able to download them; a user with only `read` may not browse as expected. Semantics depend on version/format.
 
-Nếu use case cần cả tìm kiếm/duyệt và tải, kiểm tra:
-- Mở trang repository/browse.
-- Tìm component.
-- Download POM/JAR hoặc file cần dùng.
-- Dùng Maven/client thực tế restore từ repository.
+If the use case requires both search/browse and download, test:
+- Opening the repository/browse page.
+- Searching for the component.
+- Downloading the POM/JAR or needed file.
+- Using Maven/the real client to restore from the repository.
 
-Không cấp browse/read toàn repository chỉ để chữa lỗi UI nếu điều đó mở rộng phạm vi quá yêu cầu.
+Do not grant repository-wide browse/read just to fix a UI error if that expands scope beyond requirements.
 
-### 7.2. Action ghi và xóa
+### 7.2. Write and Delete Actions
 
-Nếu UI cho phép action add, edit hoặc delete trên content selector, chỉ cấp sau khi xác minh semantics theo format/version. Với publisher, kiểm tra privilege client upload cần và phạm vi delete có thể tác động. Selector hẹp vẫn gây tác động lớn nếu expression quá rộng.
+If the UI allows `add`, `edit`, or `delete` actions on a content selector, grant them only after verifying semantics for your format/version. For publishers, verify the upload privileges the client needs and the potential impact of delete. Even a narrow selector has large impact if the expression is too broad.
 
-## 8. Ánh xạ privilege vào role và user/group
+## 8. Mapping Privileges to Roles and Users/Groups
 
-Sau khi tạo privilege, đưa nó vào role phù hợp. Ví dụ:
+After creating the privilege, add it to an appropriate role. Example:
 
 ```text
 Role: role-payments-reader
@@ -210,85 +210,85 @@ LDAP group:
   - payments-readers
 ```
 
-CI publisher có thể cần một role riêng với quyền read dependency từ nguồn được duyệt và upload vào hosted repository Payments. Không cần quyền quản trị realm, tạo repository hoặc xóa asset team khác.
+A CI publisher may need a separate role with permission to read dependencies from approved sources and upload to the Payments hosted repository. It does not need permissions to manage realms, create repositories, or delete other teams' assets.
 
-Quy trình:
-1. Tạo role có tên và owner rõ.
-2. Thêm đúng content selector privileges.
-3. Gán role cho user/group hoặc identity mapping được hỗ trợ.
-4. Đăng nhập bằng test identity.
-5. Kiểm tra hành động được phép và bị từ chối.
-6. Kiểm tra effective permissions, gồm role khác mà user nhận.
+Workflow:
+1. Create a role with a clear name and owner.
+2. Add the exact content selector privileges.
+3. Assign the role to a user/group or supported identity mapping.
+4. Log in with a test identity.
+5. Verify allowed and denied actions.
+6. Inspect effective permissions, including other roles the user receives.
 
-Không gắn selector privilege vào role vốn đã có browse/read toàn repository rồi kết luận user đã bị giới hạn.
+Do not attach a selector privilege to a role that already has repository-wide browse/read and then conclude the user is restricted.
 
-## 9. Quyền cộng dồn và tránh mở rộng ngoài ý muốn
+## 9. Additive Permissions and Avoiding Unintended Expansion
 
-Nexus có thể cấp quyền từ direct user roles, LDAP/SSO group mapping, local roles, built-in roles và anonymous access.
+Nexus can grant permissions from direct user roles, LDAP/SSO group mappings, local roles, built-in roles, and anonymous access.
 
-Ví dụ:
-- Role A: read chỉ namespace com/acme/payments.
-- Role B: read toàn bộ maven-hosted.
-- User nhận cả A và B.
+Example:
+- Role A: read only the `com/acme/payments` namespace.
+- Role B: read the entire `maven-hosted` repository.
+- User receives both A and B.
 
-User vẫn có thể đọc toàn repository nhờ Role B. Selector ở Role A không phủ định privilege rộng ở Role B.
+The user can still read the whole repository via Role B. The selector in Role A does not negate the broad privilege in Role B.
 
-| Nguồn quyền | Câu hỏi |
+| Permission Source | Question |
 | --- | --- |
-| User trực tiếp | Có role gán thẳng nào không? |
-| LDAP/AD group | Có group rộng hoặc nested group không? |
-| Local role | Có role cũ chưa thu hồi? |
-| Built-in role | Có quyền mặc định/quản trị bao quát? |
-| Anonymous | Request không login có read được không? |
-| Repository privilege | Có browse/read toàn repository không? |
-| Selector privilege | Selector và action đúng scope không? |
+| Direct user | Are there any directly assigned roles? |
+| LDAP/AD group | Are there broad groups or nested groups? |
+| Local role | Are there unrevoked legacy roles? |
+| Built-in role | Are there broad default/admin permissions? |
+| Anonymous | Can unauthenticated requests read? |
+| Repository privilege | Is there repository-wide browse/read? |
+| Selector privilege | Are the selector and actions properly scoped? |
 
-Content selector không phải deny rule áp lên mọi quyền khác. Khi cần cô lập mạnh, loại bỏ privilege rộng và cân nhắc repository riêng.
+A content selector is not a deny rule overlaid on top of other permissions. When strong isolation is needed, remove broad privileges and consider separate repositories.
 
-## 10. Kiểm thử quyền từ góc nhìn client
+## 10. Testing Permissions from the Client Perspective
 
-### 10.1. Positive tests
+### 10.1. Positive Tests
 
-Tài khoản payments-reader cần:
-- Truy cập đúng repository.
-- Browse namespace Payments nếu có browse.
-- Download artifact được chọn.
-- Restore dependency cần thiết qua Maven/client.
-- Không cần quyền admin.
+The `payments-reader` account should:
+- Access the right repository.
+- Browse the Payments namespace if browse is granted.
+- Download selected artifacts.
+- Restore needed dependencies via Maven/client.
+- Require no admin permissions.
 
-### 10.2. Negative tests
+### 10.2. Negative Tests
 
-Cùng identity cần bị từ chối với namespace Mobile, namespace Payments-Old ngoài scope, repository khác, upload/delete khi chỉ có read và thao tác quản trị.
+The same identity must be denied for the Mobile namespace, out-of-scope `Payments-Old` namespace, other repositories, upload/delete when read-only, and administrative actions.
 
-Không chỉ test giao diện web. Maven, npm, NuGet, Docker hoặc HTTP client gọi endpoint khác nhau. Kiểm tra protocol thực tế mà user sử dụng.
+Do not test only the web UI. Maven, npm, NuGet, Docker, or HTTP clients call different endpoints. Test the actual protocols users use.
 
-| Identity | Artifact Payments | Artifact Mobile | Upload Payments | Admin repository |
+| Identity | Payments Artifacts | Mobile Artifacts | Upload Payments | Admin Repository |
 | --- | --- | --- | --- | --- |
 | payments-reader | Allow read | Deny | Deny | Deny |
-| payments-publisher | Allow read theo scope | Deny | Allow theo policy | Deny |
+| payments-publisher | Allow read per scope | Deny | Allow per policy | Deny |
 | mobile-reader | Deny | Allow read | Deny | Deny |
-| nexus-admin | Theo quyền admin | Theo quyền admin | Theo quyền admin | Allow theo phân công |
+| nexus-admin | Per admin permissions | Per admin permissions | Per admin permissions | Allow per assignment |
 
-Đây là kết quả mong muốn; phải xác nhận bằng test sau khi gán tất cả role/group.
+These are desired outcomes; confirm them via tests after assigning all roles/groups.
 
-## 11. Ví dụ theo repository format
+## 11. Examples by Repository Format
 
 ### 11.1. Maven
 
-Maven group path thường biểu diễn groupId với dấu chấm chuyển thành slash:
+Maven group paths typically represent `groupId` with dots converted to slashes:
 
 ```text
 com.acme.payments:payment-api:2.7.1
 com/acme/payments/payment-api/2.7.1/payment-api-2.7.1.jar
 ```
 
-Selector path prefix có thể khoanh namespace:
+A path prefix selector can isolate the namespace:
 
 ```text
 format == "maven2" and path =^ "/com/acme/payments/"
 ```
 
-Kiểm cả POM, JAR, sources, javadoc, checksum và metadata cần thiết. Selector chỉ match một extension có thể làm Maven resolution thiếu asset.
+Check POMs, JARs, sources, javadoc, checksums, and required metadata. A selector matching only one extension can cause Maven resolution to miss assets.
 
 ### 11.2. Raw
 
@@ -296,107 +296,106 @@ Kiểm cả POM, JAR, sources, javadoc, checksum và metadata cần thiết. Sel
 format == "raw" and path =^ "/payments/releases/"
 ```
 
-Test binary, checksum, SBOM và manifest trong path; xác nhận selector không vô tình bao gồm payments-dev.
+Test binaries, checksums, SBOMs, and manifests in the path; verify the selector does not inadvertently include `payments-dev`.
 
-### 11.3. npm và format khác
+### 11.3. npm and Other Formats
 
-Cấu trúc package và thuộc tính selector khác theo format. Không giả định npm name được biểu diễn giống Maven group path hoặc Raw path. Xác minh thuộc tính CSEL hỗ trợ cho npm/NuGet/Docker trong Nexus version và test trên repository type tương ứng.
+Package structures and selector attributes vary by format. Do not assume npm names are represented like Maven group paths or Raw paths. Verify supported CSEL attributes for npm/NuGet/Docker in your Nexus version and test on the corresponding repository type.
 
-Nếu biểu thức không thể mô tả chính xác namespace package, cân nhắc repository riêng thay vì regex phức tạp khó audit.
+If an expression cannot accurately describe a package namespace, consider separate repositories instead of complex, hard-to-audit regexes.
 
-## 12. Quản lý thay đổi selector
+## 12. Managing Selector Changes
 
-Selector là một phần của chính sách truy cập. Thay đổi expression có thể mở rộng hoặc thu hẹp dữ liệu mà user được xem/sửa.
+Selectors are part of your access policy. Changing an expression can expand or narrow the data users can view/modify.
 
-Quy trình:
-1. Tạo ticket nêu nhu cầu, owner và repository.
-2. Lưu expression hiện tại và expression đề xuất.
+Workflow:
+1. Create a ticket stating the need, owner, and repository.
+2. Record the current expression and proposed expression.
 3. Review positive/negative test cases.
-4. Thử trên staging/sandbox.
-5. Kiểm tra role nào đang dùng selector.
-6. Áp dụng qua change control.
-7. Xác minh effective permissions.
-8. Lưu audit record và rollback plan.
+4. Test in staging/sandbox.
+5. Check which roles use the selector.
+6. Apply through change control.
+7. Verify effective permissions.
+8. Save audit records and a rollback plan.
 
-Không đổi selector dùng chung mà chưa đánh giá các role/privilege phụ thuộc; một thay đổi có thể ảnh hưởng nhiều team.
+Do not modify a shared selector without evaluating dependent roles/privileges; one change can affect multiple teams.
 
-## 13. Chẩn đoán lỗi content selector
+## 13. Diagnosing Content Selector Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 | --- | --- | --- |
-| User không thấy artifact cần thiết | Selector quá hẹp/sai path | Inspect path/attributes, test expression |
-| User thấy ngoài scope | Privilege rộng khác hoặc expression rộng | Effective roles, anonymous, group mapping |
-| Browse được nhưng download 403 | Thiếu read action/privilege | Browse/read action và request |
-| Download được nhưng UI không browse | Thiếu browse action | Browse privilege theo version |
-| Maven thiếu POM/JAR | Selector không match mọi asset | Path extension, metadata, checksum |
-| Invalid expression | Sai cú pháp/operator/attribute | CSEL docs, quotes, parentheses |
-| Selector Raw chạy nhưng npm không | Format attributes/path khác | Format-specific support |
-| User mới vẫn có quyền cũ | Session/cache hoặc membership chưa cập nhật | Re-login, cache/session, role mapping |
-| Publisher upload 403 | Thiếu action/selector hoặc path ngoài scope | Upload action, hosted repository, effective role |
-| User xóa ngoài ý muốn | Role khác có delete rộng | Effective privileges và membership |
+| User does not see needed artifacts | Selector too narrow/wrong path | Inspect paths/attributes, test expression |
+| User sees out-of-scope items | Another broad privilege or broad expression | Effective roles, anonymous, group mapping |
+| Can browse but download returns 403 | Missing read action/privilege | Browse/read actions and request |
+| Can download but UI browse fails | Missing browse action | Browse privilege per version |
+| Maven missing POM/JAR | Selector does not match all assets | Path extensions, metadata, checksums |
+| Invalid expression | Syntax/operator/attribute error | CSEL docs, quotes, parentheses |
+| Raw selector works but npm fails | Different format attributes/paths | Format-specific support |
+| User still has old permissions | Unupdated session/cache or membership | Re-login, cache/session, role mapping |
+| Publisher upload 403 | Missing action/selector or out-of-scope path | Upload action, hosted repo, effective roles |
+| User deletes unexpectedly | Another role has broad delete | Effective privileges and memberships |
 
 Runbook:
-1. Ghi principal, repository, request URL/path, method và HTTP status.
-2. Xác định artifact thuộc format/repository nào.
-3. Kiểm expression và path/attributes thực tế.
-4. Kiểm privilege: repository, format, selector và action.
-5. Kiểm mọi role, group, direct assignment và anonymous access.
-6. So sánh positive/negative tests.
-7. Kiểm session/cache khi group mapping thay đổi.
-8. Điều chỉnh selector/role ở staging.
-9. Re-test browse/read/write/delete bằng test identity.
-10. Lưu kết quả và cập nhật runbook/owner.
+1. Record principal, repository, request URL/path, method, and HTTP status.
+2. Identify which format/repository the artifact belongs to.
+3. Inspect the expression and actual paths/attributes.
+4. Inspect privilege: repository, format, selector, and actions.
+5. Check all roles, groups, direct assignments, and anonymous access.
+6. Compare positive/negative tests.
+7. Check sessions/caches when group mappings change.
+8. Adjust selector/roles in staging.
+9. Retest browse/read/write/delete with test identities.
+10. Record results and update the runbook/owner.
 
-## 14. Tình huống thực hành
+## 14. Practice Scenarios
 
-**Tình huống A.** Team Payments dùng Maven hosted chung, chỉ nên đọc com.acme.payments.
+**Scenario A.** Team Payments shares a Maven hosted repository and should only read `com.acme.payments`.
 
-**Đáp án:** Tạo selector giới hạn format Maven và path namespace; tạo Repository Content Selector privilege với repository/action phù hợp; gắn role reader; kiểm POM/JAR Payments đọc được và Mobile bị từ chối. Xác nhận không còn role read toàn repository.
+**Answer:** Create a selector restricting Maven format and the namespace path; create a Repository Content Selector privilege with the appropriate repository/actions; attach to a reader role; verify Payments POM/JAR are readable and Mobile is denied. Confirm no repository-wide read role remains.
 
-**Tình huống B.** User có selector Payments nhưng vẫn đọc Mobile.
+**Scenario B.** A user has the Payments selector yet can still read Mobile.
 
-**Đáp án:** Có thể user nhận privilege browse/read toàn repository từ role khác, LDAP group hoặc anonymous access. Kiểm effective permissions, không chỉ selector riêng.
+**Answer:** The user may receive repository-wide browse/read privileges from another role, an LDAP group, or anonymous access. Check effective permissions, not just the selector alone.
 
-**Tình huống C.** User browse package nhưng Maven restore nhận 403.
+**Scenario C.** A user can browse packages, but Maven restore returns 403.
 
-**Đáp án:** Kiểm read action và request POM/JAR/checksum/metadata. Browse và read có thể là action riêng; test Maven client theo Nexus version.
+**Answer:** Check the `read` action and requests for POM/JAR/checksums/metadata. Browse and read may be separate actions; test the Maven client for your Nexus version.
 
-**Tình huống D.** Prefix /com/acme/payments cũng match payments-old.
+**Scenario D.** Prefix `/com/acme/payments` also matches `payments-old`.
 
-**Đáp án:** Giới hạn ranh giới path bằng slash cuối nếu representation phù hợp, ví dụ /com/acme/payments/; test cả edge case.
+**Answer:** Enforce path boundaries with a trailing slash if the representation suits it, e.g., `/com/acme/payments/`; test edge cases as well.
 
-**Tình huống E.** CI publisher upload ngoài namespace.
+**Scenario E.** A CI publisher uploads outside its namespace.
 
-**Đáp án:** Kiểm privilege add/upload có selector đúng repository và identity có quyền rộng nào khác không. Test upload path được phép lẫn bị cấm.
+**Answer:** Check whether the add/upload privilege has the selector on the right repository and whether the identity holds any other broad permissions. Test allowed and forbidden upload paths.
 
-**Tình huống F.** Nhiều team mất quyền sau khi sửa expression.
+**Scenario F.** Multiple teams lose access after an expression edit.
 
-**Đáp án:** Xác định role/privilege tái sử dụng selector, so expression cũ/mới, rollback theo change record và test từng nhóm.
+**Answer:** Identify roles/privileges reusing the selector, compare old/new expressions, roll back per the change record, and test each team.
 
-**Tình huống G.** Selector Maven không dùng nguyên trạng cho npm.
+**Scenario G.** A Maven selector cannot be reused as-is for npm.
 
-**Đáp án:** Path/attributes phụ thuộc format. Dùng selector hỗ trợ cho format/version hoặc tách repository; không copy expression chỉ đổi chuỗi format mà không test.
+**Answer:** Paths/attributes depend on format. Use a selector supported for that format/version or split repositories; do not copy an expression and only swap the format string without testing.
 
-## 15. Checklist nghiệm thu
+## 15. Acceptance Checklist
 
-- [ ] Xác định Nexus version/edition và khả năng content selector.
-- [ ] Xác định repository format và path/attributes selector engine đánh giá.
-- [ ] Expression có owner, tên rõ và scope tối thiểu.
-- [ ] Có positive và negative tests, gồm path tiền tố gần giống.
-- [ ] Tạo đúng Repository Content Selector privilege.
-- [ ] Chọn đúng repository, selector và action theo version.
-- [ ] Gắn privilege vào role chuyên biệt; không cấp quyền rộng ngoài ý muốn.
-- [ ] Kiểm LDAP group, local role, built-in role và anonymous access.
-- [ ] Kiểm effective permissions bằng test identities.
-- [ ] Test browse/read và upload/delete nếu được dùng.
-- [ ] Test bằng package client/API thực tế, không chỉ UI.
-- [ ] Thay đổi selector có review, staging test, audit và rollback.
-- [ ] Có runbook cho 403, thiếu metadata và expression mismatch.
-- [ ] Cân nhắc repository riêng nếu cần ranh giới cô lập mạnh hơn.
+- [ ] Nexus version/edition and content selector capabilities identified.
+- [ ] Repository format and paths/attributes evaluated by the selector engine identified.
+- [ ] Expression has an owner, clear name, and minimal scope.
+- [ ] Positive and negative tests exist, including similar prefix paths.
+- [ ] Correct Repository Content Selector privilege created.
+- [ ] Correct repository, selector, and actions chosen per version.
+- [ ] Privilege attached to a dedicated role; no unintended broad permissions granted.
+- [ ] LDAP groups, local roles, built-in roles, and anonymous access checked.
+- [ ] Effective permissions verified using test identities.
+- [ ] Browse/read and upload/delete tested if used.
+- [ ] Tested with real package clients/APIs, not just the UI.
+- [ ] Selector changes include review, staging tests, audit, and rollback.
+- [ ] Runbook exists for 403, missing metadata, and expression mismatches.
+- [ ] Separate repositories considered if stronger isolation boundaries are required.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Content selector giúp thu hẹp phạm vi nội dung mà một privilege Nexus áp dụng, thường bằng biểu thức CSEL dựa trên format và path/thuộc tính được hỗ trợ. Để giới hạn truy cập, cần tạo selector, tạo Repository Content Selector privilege với repository/action phù hợp, rồi gán privilege qua role cho user/group.
+Content selectors narrow the scope of content to which a Nexus privilege applies, typically using CSEL expressions based on format and supported paths/attributes. To restrict access, create a selector, create a Repository Content Selector privilege with the appropriate repository/actions, and assign that privilege to users/groups via a role.
 
-Selector không tự tạo quyền và cũng không phủ định quyền rộng từ role khác. Phải kiểm effective permissions, anonymous access và group mapping; thử cả truy cập được phép lẫn bị từ chối bằng client thực tế. Khi path, format, action hoặc version khác nhau, xác minh tài liệu và thử trong sandbox. Nếu cần cô lập dữ liệu mạnh, cân nhắc repository riêng thay vì dựa riêng vào một biểu thức selector.
-
+Selectors do not create permissions on their own and do not negate broad permissions from other roles. Always inspect effective permissions, anonymous access, and group mappings; test both allowed and denied access using real clients. When paths, formats, actions, or versions differ, verify documentation and test in a sandbox. If strong data isolation is required, consider separate repositories rather than relying solely on a selector expression.

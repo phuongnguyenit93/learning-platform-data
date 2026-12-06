@@ -1,128 +1,128 @@
-# Giữ nguyên nguyên nhân lỗi mà không đưa secret vào thông báo
+# Preserving Error Causes Without Leaking Secrets in Messages
 
-Trong chương **Lỗi và khả năng phục hồi**, một lỗi khi ứng dụng Java truy cập HashiCorp Vault thường đi qua nhiều lớp: HTTP client, Spring Vault, service nghiệp vụ, controller, logger, tracing và hệ thống giám sát. Nếu xử lý không cẩn thận, ngoại lệ có thể bị **mất nguyên nhân gốc**, khiến khó xác định vì sao workload không đăng nhập được hoặc vì sao một secret không được đọc. Ngược lại, việc ném hoặc ghi log nguyên ngoại lệ cũng có nguy cơ làm lộ **Vault token, SecretID, private key, API key, request body hoặc response body**.
+In the **Errors and Resilience** chapter, an error when a Java application accesses HashiCorp Vault traverses multiple layers: HTTP client, Spring Vault, business service, controller, logger, tracing, and monitoring. Handled carelessly, an exception can **lose its root cause**, making it hard to tell why a workload failed to authenticate or why a secret could not be read. Conversely, throwing or logging raw exceptions risks leaking **Vault tokens, SecretIDs, private keys, API keys, request bodies, or response bodies**.
 
-Mục tiêu của bài là thiết kế cơ chế **giữ quan hệ nhân quả cho chẩn đoán nội bộ** đồng thời **chỉ công bố thông tin lỗi an toàn** ở các ranh giới: thông báo cho người dùng, HTTP response, log, metrics, tracing, job report và cảnh báo. Ví dụ sử dụng **SPRING_VAULT** với `VaultOperations`/`VaultTemplate`, xác thực workload và KV v2; cùng quy tắc có thể áp dụng cho Transit encryption, PKI và vòng đời token/lease.
+The goal of this lesson is to design a mechanism that **preserves causality for internal diagnostics** while **exposing only safe error details** across boundaries: user messages, HTTP responses, logs, metrics, traces, job reports, and alerts. Examples use **SPRING_VAULT** with `VaultOperations`/`VaultTemplate`, workload authentication, and KV v2; the same rules apply to Transit encryption, PKI, and token/lease lifecycles.
 
-Bạn sẽ học cách:
+You will learn how to:
 
-1. Phân biệt *nguyên nhân lỗi* với *thông tin được phép hiển thị*.
-2. Bọc một ngoại lệ mà vẫn giữ `Throwable cause`, không ghép `cause.getMessage()` vào thông báo.
-3. Phân loại lỗi để xử lý retry, phân quyền và lỗi dữ liệu mà không suy đoán từ chuỗi thông báo.
-4. Xuất HTTP Problem Details và log có mã lỗi/mã tham chiếu theo **allowlist**.
-5. Kiểm thử việc bảo toàn cause và ngăn secret lọt qua các kênh quan sát.
+1. Separate *error causes* from *information permitted for display*.
+2. Wrap an exception while preserving `Throwable cause` without concatenating `cause.getMessage()` into the message.
+3. Classify errors to handle retries, permissions, and data failures without guessing from message strings.
+4. Emit HTTP Problem Details and logs containing error codes/reference IDs using an **allowlist**.
+5. Test cause preservation and prevent secrets from escaping through observability channels.
 
-## 1. Một ngoại lệ có những loại thông tin nào?
+## 1. What Information Can an Exception Carry?
 
-Giả sử service `orders` đọc `secret/data/orders/config` bằng Spring Vault. Token hết hạn hoặc policy thiếu quyền khiến Vault trả lỗi; ở tầng Java, một ngoại lệ có thể mang:
+Suppose the `orders` service reads `secret/data/orders/config` with Spring Vault. An expired token or missing policy permission causes Vault to return an error; in Java, an exception can carry:
 
-| Dữ liệu | Ví dụ | Có thể đưa ra HTTP/log thường? |
+| Data | Example | Safe for Standard HTTP / Logs? |
 | --- | --- | --- |
-| Loại lỗi đã phân loại | `VAULT_ACCESS_DENIED`, `VAULT_UNAVAILABLE` | Có, nếu mã này nằm trong danh sách an toàn |
-| Tên thao tác nội bộ đã định nghĩa trước | `ORDERS_CONFIG_READ` | Có, nếu được duyệt về mức tiết lộ |
-| Mã tham chiếu sinh ngẫu nhiên | `7c41...` | Có, giúp đối chiếu sự cố |
-| HTTP status **từ Vault** | `403`, `429`, `503` | Có thể ghi ở telemetry nội bộ, không nhất thiết trả nguyên trạng |
-| Loại exception | `ResourceAccessException`, `VaultException` | Có thể ghi tên lớp đã lọc để chẩn đoán |
-| `exception.getMessage()` | Có thể chứa URL, body lỗi, dữ liệu đầu vào | **Không** mặc định |
-| `cause` và `stack trace` | Có thể chứa toàn bộ message của các lớp bên dưới | **Không** mặc định |
-| Token, SecretID, khóa riêng, plaintext | Dữ liệu xác thực hoặc nghiệp vụ nhạy cảm | Không |
-| Nội dung `RestClientResponseException.getResponseBodyAsString()` | Toàn bộ response server | Không, trừ hệ thống điều tra có kiểm soát rõ ràng |
+| Classified error category | `VAULT_ACCESS_DENIED`, `VAULT_UNAVAILABLE` | Yes, if the code is on an allowlist |
+| Predefined internal operation name | `ORDERS_CONFIG_READ` | Yes, if approved for disclosure level |
+| Randomly generated reference ID | `7c41...` | Yes, aids incident correlation |
+| HTTP status **from Vault** | `403`, `429`, `503` | May be recorded in internal telemetry; not necessarily returned verbatim |
+| Exception class | `ResourceAccessException`, `VaultException` | Filtered class name may be recorded for diagnostics |
+| `exception.getMessage()` | May contain URLs, error bodies, input values | **No** by default |
+| `cause` and `stack trace` | May contain full messages from underlying layers | **No** by default |
+| Token, SecretID, private key, plaintext | Sensitive authentication or business data | No |
+| `RestClientResponseException.getResponseBodyAsString()` | Full server response | No, except in strictly controlled forensic systems |
 
-Một URL Vault có thể vô tình chứa namespace, tên tài nguyên, tham số query hoặc dữ liệu do caller đưa vào; **không coi việc log toàn bộ URL là an toàn**. Ngay cả khi Vault thường không trả plaintext secret trong thông báo lỗi, proxy, plugin tùy biến, ngoại lệ do ứng dụng tạo và tầng HTTP khác vẫn có thể đưa dữ liệu nhạy cảm vào `message`.
+A Vault URL can inadvertently include namespaces, resource names, query parameters, or caller-supplied inputs; **do not assume logging full URLs is safe**. Even though Vault normally omits plaintext secrets from error messages, proxies, custom plugins, app-created exceptions, and HTTP layers can still embed sensitive data in `message`.
 
-### Giữ cause khác với hiển thị cause
+### Preserving `cause` Is Different from Exposing `cause`
 
-Đoạn mã sau bảo toàn thông tin điều tra:
+The code below preserves investigative detail:
 
 ~~~java
 throw new SafeVaultAccessException(
         VaultFailureKind.VAULT_UNAVAILABLE,
         "ORDERS_CONFIG_READ",
         referenceId,
-        originalException); // Giữ nguyên cause trong đối tượng nội bộ.
+        originalException); // Preserves cause inside the internal object.
 ~~~
 
-Tuy nhiên, nếu ở lớp trên lại gọi:
+However, if a higher layer later executes:
 
 ~~~java
-log.error("Không thể đọc Vault", exception);
+log.error("Failed to read Vault", exception);
 ~~~
 
-SLF4J/logging backend thông thường sẽ ghi **toàn bộ stack trace và chuỗi cause**, trong đó có thể xuất hiện dữ liệu nhạy cảm. Vì vậy, **chỉ giữ nguyên cause trong object không đủ để chống lộ secret**. Phải kiểm soát mọi điểm serialize, xuất/log và truyền exception ra ngoài.
+SLF4J and standard logging backends will print **the full stack trace and cause chain**, where sensitive data may appear. Therefore, **merely preserving `cause` on the object is not enough to prevent secret leaks**. You must control every point where exceptions are serialized, logged, or propagated outward.
 
-## 2. Những cách xử lý gây lỗi bảo mật hoặc mất nguyên nhân
+## 2. Patterns That Cause Security Leaks or Lose Root Causes
 
-### Ghép message của exception gốc
+### Concatenating the Original Exception Message
 
 ~~~java
-// KHÔNG NÊN: có nguy cơ đưa dữ liệu từ Vault/HTTP body vào message mới.
+// DO NOT DO THIS: risks copying Vault/HTTP body data into the new message.
 throw new IllegalStateException(
-        "Đọc Vault thất bại: " + originalException.getMessage(),
+        "Vault read failed: " + originalException.getMessage(),
         originalException);
 ~~~
 
-Ví dụ trên **giữ cause** nhưng message công khai không an toàn. Lệnh `getMessage()` không có hợp đồng bảo đảm sẽ lọc secret; cú pháp tạo chuỗi với `e`, `e.toString()` hay `String.format("%s", e)` có cùng rủi ro.
+This example **preserves `cause`**, yet produces an unsafe public message. `getMessage()` carries no guarantee of secret filtering; string formatting with `e`, `e.toString()`, or `String.format("%s", e)` shares the same risk.
 
-### Mất chuỗi nguyên nhân
+### Dropping the Cause Chain
 
 ~~~java
-// KHÔNG NÊN: không còn nguyên nhân gốc để phân biệt timeout và 403.
-throw new IllegalStateException("Không thể đọc cấu hình");
+// DO NOT DO THIS: loses root cause needed to distinguish timeout vs. 403.
+throw new IllegalStateException("Unable to load configuration");
 ~~~
 
-Code này tuy không làm lộ message gốc nhưng bỏ mất loại lỗi, nơi phát sinh và stack trace cho điều tra nội bộ.
+Although this avoids leaking the original message, it discards the failure type, origin, and stack trace needed for internal investigation.
 
-### Trả raw error hoặc in stack trace ra bên ngoài
+### Returning Raw Errors or Printing Stack Traces Externally
 
 ~~~java
-// KHÔNG NÊN: raw exception/response body không phải dữ liệu API công khai.
+// DO NOT DO THIS: raw exceptions/response bodies are not public API data.
 return ResponseEntity.internalServerError()
         .body(originalException.toString());
 ~~~
 
-Tương tự, tránh trả trực tiếp `Throwable` qua JSON serializer, bật `include-stacktrace=always` trên endpoint lỗi công khai, gắn `exception.message` vào distributed tracing hoặc gửi full stack trace sang kênh cảnh báo không được bảo vệ.
+Similarly, avoid serializing `Throwable` directly to JSON, enabling `include-stacktrace=always` on public error endpoints, attaching `exception.message` to distributed traces, or sending full stack traces to unprotected alert channels.
 
-**Nguyên tắc thiết kế:** Giữ exception nội bộ để hệ thống có bằng chứng về thất bại; tạo **một biểu diễn lỗi khác** dành cho người dùng và hệ thống quan sát thông thường.
+**Design principle:** Keep the internal exception so the system retains proof of failure; build **a separate error representation** for end users and routine observability systems.
 
-## 3. Thiết kế ba lớp của lỗi an toàn
+## 3. Three-Layer Design for Safe Errors
 
 ~~~mermaid
 flowchart TD
-    A[Vault HTTP/TLS/Auth lỗi] --> B[Spring Vault exception]
-    B --> C[Adapter/service phân loại lỗi]
-    C --> D[SafeVaultAccessException với cause gốc]
+    A[Vault HTTP/TLS/Auth failure] --> B[Spring Vault exception]
+    B --> C[Failure-classifying adapter/service]
+    C --> D[SafeVaultAccessException with original cause]
     D --> E[HTTP boundary]
     D --> F[Log/metrics/tracing boundary]
-    E --> G[Public code, thông báo cố định, reference ID]
-    F --> H[Code, operation ID, reference ID, status/class đã lọc]
-    D --> I[Điều tra nội bộ theo quyền]
-    I --> J[Kiểm soát truy cập và redaction trước khi xuất]
+    E --> G[Public code, fixed message, reference ID]
+    F --> H[Code, operation ID, reference ID, filtered status/class]
+    D --> I[Authorized internal investigation]
+    I --> J[Access control and redaction before export]
 ~~~
 
-Ba lớp này có trách nhiệm khác nhau:
+These three layers have distinct duties:
 
-- **Lớp truy cập Vault** nắm thao tác cụ thể, gọi Vault và phát hiện kết quả bất thường. Lớp này giữ exception nguyên gốc làm cause khi cần bọc.
-- **Lớp lỗi ứng dụng** gắn mã phân loại và ID tham chiếu an toàn. Nó không xây message từ dữ liệu tự do do Vault/HTTP trả về.
-- **Lớp trình bày/quan sát** chỉ đọc các trường đã định nghĩa được phép công bố. Nó **không** tự động serialize cause hoặc gọi `log.error(..., exception)`.
+- **Vault access layer** knows the exact operation, calls Vault, and detects anomalous results. It retains the original exception as `cause` when wrapping.
+- **Application error layer** attaches a classification code and safe reference ID. It never builds messages from free-form text returned by Vault/HTTP.
+- **Presentation/observability layer** reads only explicitly approved fields. It **never** auto-serializes `cause` or calls `log.error(..., exception)`.
 
-Trong tài liệu này, chúng ta coi `reference ID` là chuỗi định danh sinh ngẫu nhiên cho từng lỗi. Nếu hệ thống đã có trace ID tương thích và được kiểm tra không chứa dữ liệu nhạy cảm, có thể dùng trace ID thay thế. Mã tham chiếu không phải Vault token, lease ID hay secret value.
+In this lesson, `reference ID` is a randomly generated identifier per failure. If your system already has a compatible trace ID verified to contain no sensitive data, you can reuse that trace ID instead. A reference ID is never a Vault token, lease ID, or secret value.
 
-### Bảng phân loại lỗi gợi ý
+### Suggested Error Classification Table
 
-| Mã lỗi nội bộ | Nguyên nhân điển hình | Hướng xử lý | Thông điệp cho bên gọi |
+| Internal Error Code | Typical Cause | Handling | Message to Caller |
 | --- | --- | --- | --- |
-| `VAULT_ACCESS_DENIED` | Token không hợp lệ, policy thiếu quyền, workload auth sai | Kiểm tra auth và ACL; không retry mù | Thông điệp dependency chung |
-| `SECRET_NOT_FOUND` | KV path không tồn tại hoặc secret đã bị xóa | Kiểm tra cấu hình/path; không tự tạo giá trị giả | Thông điệp dependency chung |
-| `VAULT_UNAVAILABLE` | Timeout, kết nối TLS/HTTP lỗi, Vault tạm không sẵn sàng | Retry có giới hạn, cảnh báo và circuit breaker | Dịch vụ tạm thời chưa sẵn sàng |
-| `VAULT_THROTTLED` | HTTP 429/rate limit | Backoff theo policy và hạn mức | Dịch vụ tạm thời chưa sẵn sàng |
-| `INVALID_VAULT_RESPONSE` | Dữ liệu thành công thiếu trường bắt buộc | Báo lỗi hợp đồng dữ liệu; không dùng secret rỗng | Lỗi xử lý nội bộ |
-| `UNEXPECTED_VAULT_FAILURE` | Exception chưa được phân loại | Bảo toàn cause, theo dõi để cải tiến classifier | Lỗi xử lý nội bộ |
+| `VAULT_ACCESS_DENIED` | Invalid token, missing policy, wrong workload auth | Inspect auth and ACLs; no blind retry | Generic dependency error |
+| `SECRET_NOT_FOUND` | KV path missing or secret deleted | Inspect config/path; never fabricate dummy values | Generic dependency error |
+| `VAULT_UNAVAILABLE` | Timeout, TLS/HTTP connection error, Vault temporarily unavailable | Bounded retry, alerts, and circuit breaker | Service temporarily unavailable |
+| `VAULT_THROTTLED` | HTTP 429 / rate limit | Backoff per policy and quotas | Service temporarily unavailable |
+| `INVALID_VAULT_RESPONSE` | Successful response missing required fields | Report data contract error; never use empty secret | Internal processing error |
+| `UNEXPECTED_VAULT_FAILURE` | Unclassified exception | Preserve cause; monitor to improve classifier | Internal processing error |
 
-Đây là **mã do ứng dụng tự định nghĩa**, không phải danh sách lỗi mặc định do Spring Vault phát ra. Cần giới hạn tập giá trị bằng `enum` thay vì lấy nguyên văn error string từ server.
+These are **application-defined codes**, not a default list emitted by Spring Vault. Constrain values with an `enum` rather than copying raw error strings from the server.
 
-## 4. Hiện thực exception giữ cause nhưng message an toàn
+## 4. Implementing an Exception That Keeps `cause` with a Safe Message
 
-Trước hết, định nghĩa loại lỗi. Tên `enum` có thể được ghi log hoặc ánh xạ sang mã lỗi công khai theo chính sách:
+First, define the failure categories. `enum` names can be logged or mapped to public error codes per policy:
 
 ~~~java
 public enum VaultFailureKind {
@@ -135,7 +135,7 @@ public enum VaultFailureKind {
 }
 ~~~
 
-Tiếp theo, tạo exception chỉ nhận **operation ID cố định** và **reference ID đã kiểm soát**. `getCause()` vẫn giữ đúng đối tượng lỗi gốc:
+Next, create an exception accepting only a **fixed operation ID** and a **controlled reference ID**. `getCause()` still retains the original error object:
 
 ~~~java
 import java.util.Objects;
@@ -152,8 +152,8 @@ public final class SafeVaultAccessException extends RuntimeException {
             String referenceId,
             Throwable originalCause) {
 
-        // String này chỉ gồm dữ liệu nội bộ có kiểm soát;
-        // tuyệt đối không dùng originalCause.getMessage().
+        // This string contains only controlled internal metadata;
+        // never include originalCause.getMessage().
         super("Vault operation failed; reference=" + referenceId,
                 originalCause);
 
@@ -176,12 +176,12 @@ public final class SafeVaultAccessException extends RuntimeException {
 }
 ~~~
 
-Trong ví dụ này, lời gọi constructor phải do lớp đáng tin cậy thực hiện với `operation` là một hằng số, `referenceId` sinh từ UUID hoặc trace ID đã được xác minh. **Không truyền operation/raw path/ref từ request người dùng vào exception** nếu chưa được ánh xạ sang danh sách giá trị cho phép.
+In this example, constructor calls must originate from trusted code with `operation` as a constant and `referenceId` generated from a UUID or verified trace ID. **Never pass user-supplied operations, raw paths, or references into the exception** unless mapped to an allowlist.
 
-Khi lỗi gốc tồn tại:
+When an original error exists:
 
 ~~~java
-Throwable original = new IllegalStateException("lỗi gốc chỉ dành cho nội bộ");
+Throwable original = new IllegalStateException("internal-only root cause");
 SafeVaultAccessException wrapped = new SafeVaultAccessException(
         VaultFailureKind.UNEXPECTED_VAULT_FAILURE,
         "ORDERS_CONFIG_READ",
@@ -189,16 +189,16 @@ SafeVaultAccessException wrapped = new SafeVaultAccessException(
         original);
 
 assert wrapped.getCause() == original;
-assert !wrapped.getMessage().contains("lỗi gốc");
+assert !wrapped.getMessage().contains("internal-only");
 ~~~
 
-Hai điều kiện trên mô tả hai yêu cầu **độc lập**: điều tra nội bộ còn nguyên `cause`; thông báo của exception bọc chỉ chứa thông tin đã được duyệt.
+Those two assertions express two **independent** requirements: internal debugging preserves `cause`, while the wrapper's message contains only approved details.
 
-> **Cảnh báo về ranh giới:** Dù `wrapped.getMessage()` an toàn, `wrapped.printStackTrace()` vẫn in các cause kèm message gốc. Cấu hình serializer, logger, APM và error-reporting phải tuân đúng ranh giới an toàn; bản thân lớp exception không thể ép các thành phần bên ngoài tự redaction.
+> **Boundary warning:** Even when `wrapped.getMessage()` is safe, `wrapped.printStackTrace()` still prints nested causes with their original messages. Serializers, loggers, APMs, and error reporters must enforce security boundaries; an exception class alone cannot force external frameworks to redact.
 
-## 5. Đọc KV v2 trong Spring Vault và bọc lỗi đúng cách
+## 5. Reading KV v2 in Spring Vault and Wrapping Errors Properly
 
-Ví dụ sau dùng Java 17+, Spring Vault `VaultOperations` và KV v2 `secret/`. Ứng dụng giả định đã cấu hình Vault endpoint, TLS trust, workload authentication và policy `read` cho `secret/data/orders/config`. Nó **chỉ trả secret khi dữ liệu hợp lệ**; exception không bao gồm nội dung API key.
+The following example uses Java 17+, Spring Vault `VaultOperations`, and KV v2 `secret/`. It assumes Vault endpoint, TLS trust, workload authentication, and `read` policy on `secret/data/orders/config` are already configured. It **returns the secret only when valid**; exceptions never contain the API key value.
 
 ~~~java
 import java.util.Map;
@@ -229,8 +229,8 @@ public class OrdersSecretReader {
         try {
             response = kv.get("orders/config");
         } catch (RestClientResponseException ex) {
-            // Khi HTTP status có thể truy cập bằng loại exception này,
-            // chỉ dùng mã số; không đọc response body hoặc message.
+            // When HTTP status is accessible via this exception type,
+            // use only the status code; never read response body or message.
             int status = ex.getStatusCode().value();
             VaultFailureKind kind = switch (status) {
                 case 401, 403 -> VaultFailureKind.VAULT_ACCESS_DENIED;
@@ -244,21 +244,21 @@ public class OrdersSecretReader {
                     kind, OPERATION, referenceId, ex);
 
         } catch (ResourceAccessException ex) {
-            // Thường liên quan I/O, kết nối hoặc timeout.
+            // Typically relates to I/O, connectivity, or timeouts.
             throw new SafeVaultAccessException(
                     VaultFailureKind.VAULT_UNAVAILABLE,
                     OPERATION, referenceId, ex);
 
         } catch (RuntimeException ex) {
-            // Spring Vault cũng có thể bọc lỗi dưới các loại
-            // exception khác, chẳng hạn VaultException.
-            // Không suy ra status bằng cách parse ex.getMessage().
+            // Spring Vault may also wrap failures in other exception
+            // types such as VaultException.
+            // Never infer status by parsing ex.getMessage().
             throw new SafeVaultAccessException(
                     VaultFailureKind.UNEXPECTED_VAULT_FAILURE,
                     OPERATION, referenceId, ex);
         }
 
-        // Lỗi dữ liệu cũng cần báo an toàn, không log toàn response.
+        // Data errors must also be reported safely without logging the whole response.
         if (response == null) {
             throw new SafeVaultAccessException(
                     VaultFailureKind.SECRET_NOT_FOUND,
@@ -276,19 +276,19 @@ public class OrdersSecretReader {
 }
 ~~~
 
-Trong ví dụ, mọi lỗi truy cập được bọc cùng kiểu exception an toàn. Quan trọng là `throw new SafeVaultAccessException(..., ex)` **không đánh mất loại, stack trace và cause của exception gốc**. Nếu server trả body lỗi chứa secret hoặc path nhạy cảm, dữ liệu đó có thể còn nằm trong `ex` để điều tra với quyền phù hợp nhưng **không bị ghép vào message của exception bọc**.
+In this example, all access failures are wrapped in the same safe exception type. Crucially, `throw new SafeVaultAccessException(..., ex)` **never loses the original exception's type, stack trace, or cause**. If the server returned an error body containing a secret or sensitive path, that detail remains inside `ex` for authorized investigation, **not concatenated into the wrapper's message**.
 
-Các lớp exception thực tế thay đổi theo phiên bản Spring Vault và HTTP transport. Chẳng hạn, lỗi từ `VaultTemplate` có thể xuất hiện dưới `VaultException` thay vì `RestClientResponseException`; nhánh cuối vẫn giữ nguyên cause mà không đoán lỗi dựa vào text. Nếu cần phân biệt HTTP status của ngoại lệ đã bọc, chỉ trích xuất qua API kiểu dữ liệu đáng tin cậy và kiểm thử với client/version đang dùng; không viết classifier bằng biểu thức regex trên `getMessage()`.
+Actual exception classes vary by Spring Vault version and HTTP transport. For instance, `VaultTemplate` errors may arrive as `VaultException` instead of `RestClientResponseException`; the final catch branch preserves `cause` without guessing from text. If you need HTTP statuses from wrapped exceptions, extract them only through typed APIs verified against your client/version—never write regex classifiers over `getMessage()`.
 
-**Chú ý HTTP 404:** một đường dẫn KV v2 sai mount, namespace không phù hợp hoặc key không tồn tại đều có thể xuất hiện như “không tìm thấy”. Không trả thẳng “secret X không tồn tại” cho bên gọi công khai vì câu đó tiết lộ cấu trúc Vault; log nội bộ vẫn chỉ chứa `OPERATION` cố định.
+**Note on HTTP 404:** a wrong KV v2 mount, wrong namespace, or missing key can all look like "not found". Never return `"secret X does not exist"` directly to public callers because that discloses Vault structure; internal logs likewise record only the fixed `OPERATION`.
 
-### Vì sao không bắt `Throwable` hoặc bỏ qua nguyên nhân?
+### Why Not Catch `Throwable` or Ignore the Cause?
 
-Không cần bắt `Throwable` trong service để xử lý lỗi thông thường: nó bao gồm các lỗi JVM nghiêm trọng như `OutOfMemoryError`. Hãy bắt những ngoại lệ từ client phù hợp và một fallback `RuntimeException` khi cần thiết. Không chuyển mọi lỗi thành giá trị `null` hoặc chuỗi secret mặc định, vì điều đó có thể khiến ứng dụng chạy tiếp với trạng thái thiếu quyền hoặc bí mật sai.
+Services do not need to catch `Throwable` for normal error handling: `Throwable` includes fatal JVM errors such as `OutOfMemoryError`. Catch the appropriate client exceptions plus a `RuntimeException` fallback when needed. Never turn errors into `null` or default secret strings, which can let the app keep running without permissions or with bogus secrets.
 
-## 6. HTTP boundary: công bố Problem Details an toàn
+## 6. HTTP Boundary: Exposing Safe Problem Details
 
-Với Spring Framework 6 và Spring Boot, `ProblemDetail` phù hợp để trả lỗi theo định dạng `application/problem+json`. Controller advice dưới đây phân biệt **dependency tạm không sẵn sàng** với lỗi xử lý nội bộ, nhưng không đưa message/cause gốc ra bên ngoài:
+With Spring Framework 6 and Spring Boot, `ProblemDetail` is well suited for `application/problem+json` error responses. The controller advice below separates **temporarily unavailable dependency** from internal errors without exposing original messages or causes:
 
 ~~~java
 import org.slf4j.Logger;
@@ -316,16 +316,16 @@ public class VaultFailureAdvice {
                 : HttpStatus.INTERNAL_SERVER_ERROR;
 
         ProblemDetail problem = ProblemDetail.forStatus(status);
-        problem.setTitle("Không thể hoàn tất yêu cầu");
+        problem.setTitle("Unable to complete request");
         problem.setDetail(temporarilyUnavailable
-                ? "Dịch vụ tạm thời chưa sẵn sàng."
-                : "Dịch vụ không thể xử lý yêu cầu.");
+                ? "Service is temporarily unavailable."
+                : "Service could not process the request.");
         problem.setProperty("code", temporarilyUnavailable
                 ? "DEPENDENCY_UNAVAILABLE"
                 : "INTERNAL_DEPENDENCY_ERROR");
         problem.setProperty("referenceId", ex.referenceId());
 
-        // Chỉ log các trường đã kiểm soát, không truyền ex làm tham số log.
+        // Log only controlled fields; never pass ex as a Throwable argument.
         log.warn("vault_failure operation={} kind={} referenceId={}",
                 ex.operation(), ex.kind(), ex.referenceId());
 
@@ -334,24 +334,24 @@ public class VaultFailureAdvice {
 }
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
   "type": "about:blank",
-  "title": "Không thể hoàn tất yêu cầu",
+  "title": "Unable to complete request",
   "status": 503,
-  "detail": "Dịch vụ tạm thời chưa sẵn sàng.",
+  "detail": "Service is temporarily unavailable.",
   "code": "DEPENDENCY_UNAVAILABLE",
   "referenceId": "7f1269b1-92c6-4bc0-a722-071d1cba5fa4"
 }
 ~~~
 
-Mã `referenceId` cho phép đội vận hành tìm bản ghi tương ứng. Bên gọi không cần biết mount `secret/`, auth method, policy, nguyên nhân phân quyền, URL Vault hay loại exception từ SDK.
+`referenceId` lets operations locate the matching log record. Callers do not need to know the `secret/` mount, auth method, policy, authorization cause, Vault URL, or SDK exception class.
 
-**Không trả nguyên HTTP status 403 của Vault thành 403 cho người dùng** chỉ vì dependency không có quyền đọc. `403` ở phía Vault là lỗi **quyền của backend/workload**, không nhất thiết là người dùng HTTP đã bị từ chối theo nghiệp vụ. Nếu gộp hai điều này, client bên ngoài có thể đưa ra quyết định sai hoặc biết thêm về cấu hình Vault. Lỗi 503 chỉ nên dùng khi dependency thực sự tạm unavailable; sai policy/config thường là lỗi máy chủ cần sửa vận hành, không nên retry từ phía client công khai.
+**Do not forward Vault's HTTP 403 straight as a 403 to end users** just because the dependency lacked read permission. A Vault `403` is a **backend/workload permission error**, not necessarily an end-user business authorization denial. Conflating the two can mislead external clients or leak Vault configuration details. Return 503 only when the dependency is genuinely temporarily unavailable; policy/config mistakes are server-side issues requiring operational fixes, not public client retries.
 
-Để giảm rủi ro Spring Boot tự xuất message/stacktrace ở đường lỗi chưa được advice xử lý, có thể giới hạn cấu hình lỗi mặc định:
+To reduce the risk of Spring Boot leaking messages/stacktraces on unhandled error paths, lock down default error settings:
 
 ~~~yaml
 server:
@@ -361,20 +361,20 @@ server:
     include-binding-errors: never
 ~~~
 
-Các lựa chọn này hỗ trợ hạn chế nội dung trên endpoint lỗi mặc định. Chúng **không** tự bảo vệ custom controller/advice, logger, tracing, message broker, audit sink hoặc thư viện báo lỗi khác; mọi kênh vẫn cần review.
+These options restrict default error endpoints. They do **not** automatically protect custom controllers/advice, loggers, tracing, message brokers, audit sinks, or third-party error reporters; review every channel.
 
-## 7. Logging và tracing mà vẫn giữ được khả năng điều tra
+## 7. Logging and Tracing While Preserving Investigative Detail
 
-### Log an toàn theo allowlist
+### Safe Allowlist Logging
 
-Nên ghi những trường đã được kiểm soát:
+Log only controlled fields:
 
 ~~~java
 log.warn("vault_failure operation={} kind={} ref={}",
         ex.operation(), ex.kind(), ex.referenceId());
 ~~~
 
-Khi thật sự cần thêm thông tin về loại cause trong khu vực log nội bộ, chỉ lấy **class name**:
+When internal logs genuinely need extra cause information, record only the **class name**:
 
 ~~~java
 Throwable cause = ex.getCause();
@@ -386,22 +386,22 @@ log.warn("vault_failure kind={} ref={} causeClass={}",
         ex.kind(), ex.referenceId(), causeClass);
 ~~~
 
-Tránh những cách ghi log sau:
+Avoid these logging patterns:
 
 ~~~java
-// KHÔNG NÊN:
-log.error("Vault failed", ex);                      // In full stack/cause.
-log.error("Vault failed: {}", ex.getMessage());     // Có thể lộ dữ liệu.
-log.error("Cause: {}", ex.getCause());              // Có thể gọi toString().
-log.error("Payload: {}", requestBody);              // Secret trong request.
-log.error("Response: {}", vaultResponse.getData()); // Secret trong response.
+// DO NOT DO THIS:
+log.error("Vault failed", ex);                      // Prints full stack/cause.
+log.error("Vault failed: {}", ex.getMessage());     // May leak data.
+log.error("Cause: {}", ex.getCause());              // May invoke toString().
+log.error("Payload: {}", requestBody);              // Secret in request.
+log.error("Response: {}", vaultResponse.getData()); // Secret in response.
 ~~~
 
-Một số backend SLF4J nhận tham số `Throwable` ở vị trí cuối và tự hiểu đó là exception cần in stack trace, kể cả khi đặt placeholder. Vì vậy, **không truyền nguyên Throwable vào lời gọi log thường**. Quy tắc tương tự áp dụng cho `System.err.println(ex)`, `printStackTrace()`, log của interceptors, `@ControllerAdvice`, message queue dead-letter và exception reporter.
+Many SLF4J backends treat a trailing `Throwable` argument as an exception whose stack trace should be printed, even when placeholders are used. Therefore, **never pass a raw `Throwable` into routine log calls**. The same rule applies to `System.err.println(ex)`, `printStackTrace()`, interceptor logs, `@ControllerAdvice`, dead-letter queues, and exception reporters.
 
-### Metrics và distributed tracing
+### Metrics and Distributed Tracing
 
-Với Micrometer/Prometheus, metric nên có label giới hạn cardinality và được duyệt:
+With Micrometer/Prometheus, keep metric labels bounded in cardinality and allowlisted:
 
 ~~~text
 vault_operation_failures_total{
@@ -410,77 +410,77 @@ vault_operation_failures_total{
 }
 ~~~
 
-Không gắn `token`, `secret value`, `role_id`, `secret_id`, URL đầy đủ, request payload hoặc `exception.message` vào metric label. Một `referenceId` riêng cho mỗi sự cố cũng **không phù hợp làm label Prometheus** do cardinality quá cao; giữ ID trong log/traces phù hợp.
+Never attach `token`, `secret value`, `role_id`, `secret_id`, full URLs, request payloads, or `exception.message` to metric labels. A per-incident `referenceId` is also **unsuitable as a Prometheus label** due to unbounded cardinality; keep IDs in logs/traces instead.
 
-Với OpenTelemetry/APM, việc gọi `span.recordException(ex)` hoặc để framework tự record lỗi có thể ghi các attribute như `exception.message` và `exception.stacktrace`. Khi cần chống lộ bí mật, phải cấu hình instrumentation/exporter để **không tự xuất các trường đó** hoặc xử lý qua chính sách redaction đã kiểm thử, rồi chỉ record mã lỗi/cause class đã lọc. Không giả định công cụ tracing mặc định an toàn.
+With OpenTelemetry/APM, calling `span.recordException(ex)` or letting frameworks auto-record errors can emit attributes like `exception.message` and `exception.stacktrace`. To prevent leaks, configure instrumentation/exporters **not to emit those attributes automatically**, or enforce tested redaction rules, recording only filtered error codes and cause classes. Never assume tracing tools are safe by default.
 
-### Debug có kiểm soát
+### Controlled Debugging
 
-Việc **bảo toàn cause** vẫn có ích: đội vận hành có thể phân biệt nguyên nhân mạng, TLS, Vault auth, role/policy và hợp đồng API. Nếu tổ chức cần lưu full stack trace để điều tra sự cố nghiêm trọng, nên dùng kênh chẩn đoán có quyền truy cập riêng, retention ngắn, cơ chế redaction được thử nghiệm và quy trình phê duyệt; không bật “debug logging toàn bộ” trên production. Chính cause có thể mang thông tin nhạy cảm, nên ngay cả kho log nội bộ cũng không mặc nhiên được phép lưu thô.
+**Preserving `cause`** remains valuable: operations can separate network, TLS, Vault auth, role/policy, and API contract errors. When an organization needs full stack traces to investigate severe incidents, use a restricted diagnostic channel with tight access control, short retention, tested redaction, and approval workflows—never turn on "log everything at debug" in production. Because `cause` itself can hold sensitive text, even internal log stores should not persist it raw without controls.
 
-## 8. Retry và khả năng phục hồi dựa trên loại lỗi, không dựa vào message
+## 8. Retries and Resilience Based on Error Kind, Not Message Strings
 
-Lỗi Vault cần được phân loại để tránh retry vô hạn hoặc làm sự cố nặng hơn:
+Classify Vault errors to avoid infinite retries or worsening outages:
 
-| Loại lỗi | Có retry? | Giải thích |
+| Error Type | Retry? | Explanation |
 | --- | --- | --- |
-| Lỗi auth/403, policy thiếu quyền | Không retry cùng credential liên tục | Cần sửa role/policy hoặc tái xác thực theo cơ chế token phù hợp |
-| Lỗi 404 do secret bắt buộc không tồn tại | Không retry nhanh vô hạn | Cần sửa path/provision dữ liệu |
-| 429/rate limit | Có thể retry có giới hạn | Backoff/jitter; tôn trọng `Retry-After` nếu server/client cung cấp và phù hợp |
-| Timeout hoặc kết nối gián đoạn | Có thể retry có giới hạn với thao tác đọc | Cần timeout/deadline, tránh request storm |
-| 5xx Vault | Có thể retry ngắn hạn | Kết hợp circuit breaker, cảnh báo và giới hạn song song |
-| Response hợp lệ HTTP nhưng thiếu trường bắt buộc | Không retry tùy tiện | Kiểm tra version/engine/schema, không dùng giá trị giả |
-| Lỗi chưa phân loại | Không tự động retry | Bảo toàn cause và điều tra để bổ sung classifier có bằng chứng |
+| Auth error / 403, missing policy permission | Do not keep retrying with same credentials | Fix role/policy or re-authenticate via proper token flow |
+| 404 from missing mandatory secret | Do not fast-retry infinitely | Fix path or provision data |
+| 429 / rate limit | Bounded retry allowed | Backoff/jitter; honor `Retry-After` if provided and appropriate |
+| Timeout or interrupted connection | Bounded retry allowed for reads | Enforce timeouts/deadlines, avoid request storms |
+| Vault 5xx | Short-term retry allowed | Combine circuit breaker, alerts, and concurrency caps |
+| Valid HTTP response missing required fields | Do not retry arbitrarily | Check version/engine/schema; never use dummy values |
+| Unclassified error | Do not auto-retry | Preserve cause and investigate to expand classifier with evidence |
 
-Đối với KV read chỉ đọc, retry thường ít rủi ro hơn so với request cấp PKI certificate, tạo SSH certificate hoặc Transit rewrap/rotate. Một request thay đổi trạng thái đã **thành công ở Vault nhưng mất response** có thể sinh tác dụng phụ lần nữa khi retry. Phải xác minh tính idempotent và hợp đồng cụ thể của từng endpoint trước khi áp dụng cùng chính sách retry.
+For read-only KV calls, retries are typically low risk compared to issuing PKI certificates, creating SSH certificates, or Transit rewrap/rotate. A state-changing request that **succeeded in Vault before losing the response** can trigger duplicate side effects if retried. Verify idempotency and endpoint contracts before sharing retry policies.
 
-**Circuit breaker không thay thế quản lý token.** Nếu token hết hạn, policy bị rút hoặc AppRole/Kubernetes auth không hoạt động, breaker có thể giúp hạn chế lưu lượng nhưng không sửa được lỗi phân quyền. Spring Vault session manager và bộ phận vận hành auth phải xử lý đúng nguồn phát sinh.
+**Circuit breakers do not replace token management.** If a token expired, a policy was revoked, or AppRole/Kubernetes auth broke, a breaker curbs traffic yet cannot fix authorization. Spring Vault's session manager and auth operators must resolve the root cause.
 
-### Không dùng secret cũ vượt giới hạn cho phép
+### Never Use Stale Secrets Beyond Permitted Bounds
 
-Một số ứng dụng cache secret để tiếp tục vận hành khi Vault mất mạng. Điều này chỉ phù hợp nếu từng loại dữ liệu có **chính sách độ mới và thời hạn rõ ràng**. Không được lặng lẽ dùng credential đã bị thu hồi, lease đã hết hạn hoặc X.509 certificate quá `Not After`. Khi fail, có thể giữ cấu hình cũ **còn hợp lệ** trong thời gian giới hạn đã được duyệt; hết hạn thì fail closed và báo sự cố.
+Some apps cache secrets to keep running during Vault disconnects. That is safe only if each data type has an **explicit freshness and expiration policy**. Never silently keep using revoked credentials, expired leases, or X.509 certificates past `Not After`. During failures, you may keep **still-valid** cached config for a pre-approved window; once expired, fail closed and alert.
 
-## 9. Các tình huống thực tế ở KV, Transit, PKI và token
+## 9. Real-World Scenarios Across KV, Transit, PKI, and Tokens
 
-### KV v2: bí mật thiếu hoặc lỗi phân quyền
+### KV v2: Missing Secret vs. Permission Failure
 
-Ứng dụng gọi `GET /v1/secret/data/orders/config`. Nếu dữ liệu không tồn tại, với API mức cao có thể nhận `null`; nếu policy thiếu `read`, có thể nhận exception. Cả hai không được trả raw error string cho frontend; mặt khác không nên gộp chúng thành một lỗi “không có secret” ở tầng nội bộ vì hướng xử lý hoàn toàn khác nhau.
+An app calls `GET /v1/secret/data/orders/config`. If absent, high-level APIs may return `null`; if policy lacks `read`, an exception is thrown. Neither should expose raw error strings to the frontend; equally, do not collapse both into a single "missing secret" error internally because their remediations differ completely.
 
-### Transit: plaintext và ciphertext dễ lộ qua exception/log
+### Transit: Plaintext and Ciphertext Can Leak via Exceptions/Logs
 
-Gọi `transit/encrypt/orders-key` có `plaintext` là Base64 của dữ liệu cần mã hóa. **Base64 không che giấu plaintext**. Tránh log request body, đầu vào, response ciphertext nếu nó bị quy định là dữ liệu nhạy cảm, cũng như message của exception khi server/plugin có thể phản chiếu tham số request. Mã lỗi công khai nên là `DEPENDENCY_UNAVAILABLE` hoặc `INTERNAL_DEPENDENCY_ERROR`, còn nội bộ ghi `TRANSIT_ENCRYPT` và loại lỗi.
+Calling `transit/encrypt/orders-key` sends Base64-encoded `plaintext`. **Base64 does not hide plaintext.** Avoid logging request bodies, inputs, response ciphertexts if classified as sensitive, or exception messages when servers/plugins reflect request parameters. Public codes should stay `DEPENDENCY_UNAVAILABLE` or `INTERNAL_DEPENDENCY_ERROR`, while internal logs record `TRANSIT_ENCRYPT` and failure kind.
 
-### PKI: private key trong response cấp chứng thư
+### PKI: Private Keys Inside Issuance Responses
 
-`pki/issue/<role>` có thể trả `private_key` cùng chứng thư và chain. Lỗi ở bước lưu/cập nhật TLS không được làm cho logger in cả `CertificateBundle` hoặc response map. Với request PKI dùng CSR, CSR và DN/SAN có thể chứa định danh nội bộ; nên chỉ log alias role được duyệt và mã tham chiếu.
+`pki/issue/<role>` can return `private_key` alongside the certificate and chain. Failures while saving/updating TLS state must never cause a logger to dump the entire `CertificateBundle` or response map. For CSR-based PKI requests, CSRs and DN/SANs can reveal internal identifiers; log only approved role aliases and reference IDs.
 
-### Workload authentication: phân biệt credentials với lỗi cấu hình
+### Workload Authentication: Separating Credentials from Config Errors
 
-AppRole dùng `role_id`/`secret_id`, Kubernetes auth dùng service-account JWT. Nếu login thất bại, không log hai giá trị xác thực hay raw body request. Giữ cause để phân biệt timeout TLS, role không tồn tại, JWT không được chấp nhận hoặc policy không phù hợp. Ngay cả sự kiện login thành công cũng không nên log Vault token nhận về.
+AppRole uses `role_id`/`secret_id`, and Kubernetes auth uses service-account JWTs. When login fails, never log those credentials or raw request bodies. Keep `cause` to separate TLS timeouts, nonexistent roles, rejected JWTs, or policy mismatches. Even successful login events must never log the issued Vault token.
 
-### Lease: token renewal và secret lease là hai vòng đời
+### Leases: Token Renewal and Secret Leases Are Separate Lifecycles
 
-Một lỗi renew token không đồng nghĩa DB credential lease cũng thất bại hoặc ngược lại. Gắn `operation` khác nhau như `VAULT_TOKEN_RENEW` và `DATABASE_LEASE_RENEW` để tìm đúng cơ chế hỏng. Không đính kèm raw token/lease ID vào message công khai; lease ID có thể chứa path/danh tính nội bộ.
+A token renewal error does not automatically mean DB credential leases failed, and vice versa. Assign distinct `operation` labels such as `VAULT_TOKEN_RENEW` and `DATABASE_LEASE_RENEW` to pinpoint the broken mechanism. Never embed raw tokens or lease IDs in public messages; lease IDs can contain internal paths/identities.
 
-## 10. Kiểm thử khả năng giữ cause và chống rò rỉ secret
+## 10. Testing Cause Preservation and Secret Leak Prevention
 
-Để kiểm thử, dùng **chuỗi sentinel giả** có hình dạng dễ phát hiện, ví dụ `SENSITIVE_TEST_VALUE_NEVER_LOG`. Không dùng token thật khi làm test logging, HTTP hoặc tracing. Có thể dùng Vault dev/test instance hoặc HTTP server giả lập tương thích Vault để trả về response lỗi chứa sentinel.
+For testing, use an easily recognizable **fake sentinel string**, such as `SENSITIVE_TEST_VALUE_NEVER_LOG`. Never use real tokens when testing logging, HTTP responses, or tracing. Use a dev/test Vault instance or a Vault-compatible mock HTTP server returning error bodies containing the sentinel.
 
-| Trường hợp | Thiết lập | Điều kiện PASS |
+| Case | Setup | Pass Condition |
 | --- | --- | --- |
-| Giữ cause | Giả lập `RuntimeException` gốc, gọi adapter | Exception bọc có `getCause() == original` |
-| Không ghép message | Cause chứa sentinel | `SafeVaultAccessException.getMessage()` không chứa sentinel |
-| HTTP không lộ | Cause/body Vault chứa sentinel | Body `ProblemDetail` chỉ có mã công khai, câu cố định và reference ID |
-| Log không lộ | Ghi nhận log khi lời gọi thất bại | Log không chứa sentinel, request body, token hoặc raw exception message |
-| Trace không lộ | Bật instrumentation và exporter test | Không có `exception.message`/`stacktrace` chứa sentinel |
-| Quyền bị từ chối | HTTP lỗi Vault 403 hoặc VaultException tương ứng | Không trả 403 của dependency như lỗi authorization của caller một cách máy móc |
-| Vault tạm ngừng | Timeout, lỗi kết nối, 429, 5xx | Mã lỗi nội bộ phù hợp, retry/breaker có giới hạn, không in raw cause |
-| KV không tồn tại | Response `null` hoặc 404 theo client | Không dùng secret mặc định; lỗi an toàn, có reference ID |
-| Dữ liệu malformed | Body thành công thiếu `apiKey` | Báo `INVALID_VAULT_RESPONSE`, không log response |
-| Lỗi từ Transit/PKI | Giả lập request/response chứa plaintext hoặc private key giả | Không có secret trên HTTP/log/traces của đường lỗi |
-| Unhandled error | Một exception khác lọt khỏi adapter | Global handler vẫn không hiển thị stacktrace hoặc raw message |
+| Cause preserved | Throw mock original `RuntimeException`, call adapter | Wrapper has `getCause() == original` |
+| Message not concatenated | Cause contains sentinel | `SafeVaultAccessException.getMessage()` omits sentinel |
+| HTTP safe | Vault cause/body contains sentinel | `ProblemDetail` body contains only public code, fixed text, and reference ID |
+| Logs safe | Capture logs when call fails | Logs contain no sentinel, request body, token, or raw exception message |
+| Traces safe | Enable test instrumentation and exporter | No `exception.message`/`stacktrace` contains sentinel |
+| Permission denied | Vault HTTP 403 or matching `VaultException` | Dependency 403 is not mechanically returned as caller authorization 403 |
+| Vault temporarily down | Timeout, connection error, 429, 5xx | Accurate internal code, bounded retry/breaker, no raw cause printed |
+| KV missing | `null` or 404 per client | No default secret used; safe error with reference ID |
+| Malformed data | Success body missing `apiKey` | Reports `INVALID_VAULT_RESPONSE`, never logs response |
+| Transit/PKI error | Simulate request/response with dummy plaintext or private key | Zero secrets in HTTP/logs/traces on error path |
+| Unhandled error | Another exception escapes adapter | Global handler still hides stack traces and raw messages |
 
-Ví dụ assertion về nguyên tắc:
+Illustrative principle assertion:
 
 ~~~java
 String sentinel = "SENSITIVE_TEST_VALUE_NEVER_LOG";
@@ -492,53 +492,53 @@ SafeVaultAccessException wrapped = new SafeVaultAccessException(
         original);
 
 if (wrapped.getCause() != original) {
-    throw new AssertionError("Đã mất nguyên nhân gốc");
+    throw new AssertionError("Original root cause was lost");
 }
 if (wrapped.getMessage().contains(sentinel)) {
-    throw new AssertionError("Message của wrapper đã lộ secret");
+    throw new AssertionError("Wrapper message leaked secret");
 }
-// Ở test tích hợp, assert thêm HTTP body, captured logs và trace exports
-// đều KHÔNG chứa sentinel. Không kiểm tra chỉ mỗi getMessage().
+// In integration tests, also assert that HTTP body, captured logs, and
+// trace exports do NOT contain the sentinel. Never test getMessage() alone.
 ~~~
 
-Test bảo mật cần chạy qua **đúng serializer, logger và instrumentation production đang sử dụng**. Chỉ mock `SafeVaultAccessException` và kiểm tra message của nó không thể chứng minh framework sẽ không tự ghi cause stack trace. Nếu thay logging library, APM agent hay cấu hình Spring Boot, phải kiểm tra lại ranh giới.
+Security tests must run through **the exact serializer, logger, and instrumentation used in production**. Simply mocking `SafeVaultAccessException` and checking its message cannot prove a framework won't print cause stack traces. Whenever you change logging libraries, APM agents, or Spring Boot settings, re-verify the boundary.
 
-## 11. Checklist review code và vận hành
+## 11. Code Review and Operations Checklist
 
-- [ ] Các message lỗi được xây từ chuỗi cố định, `enum` và ID đã kiểm soát; không chứa `getMessage()` từ nguồn không tin cậy.
-- [ ] Khi bọc lỗi, dùng constructor nhận `Throwable cause`; không phá mất nguyên nhân của lỗi I/O, auth hoặc Vault operation.
-- [ ] `@RestControllerAdvice` chỉ trả mã lỗi, thông điệp công khai và reference ID; không serialize trực tiếp Throwable.
-- [ ] Logger không nhận Throwable, raw request/response, token, private key hoặc secret value ở các luồng thông thường.
-- [ ] Trace/metric/audit sink không xuất `exception.message`, stack trace hay raw URL có tham số bí mật.
-- [ ] Mã `operation` nằm trong allowlist và phân biệt KV, auth, lease, Transit, PKI.
-- [ ] Retry có giới hạn chỉ cho lỗi phù hợp, đã xem xét idempotency của từng Vault endpoint.
-- [ ] Không chuyển lỗi thiếu secret/quyền thành secret mặc định hoặc credential cũ hết hạn.
-- [ ] Test dùng sentinel kiểm tra đồng thời cause, HTTP, log, tracing và failure fallback.
-- [ ] Người vận hành có cách đối chiếu reference ID với audit/trace an toàn mà không cần tiết lộ secret cho người dùng.
+- [ ] Error messages are built from fixed strings, `enum`s, and controlled IDs; never include `getMessage()` from untrusted sources.
+- [ ] When wrapping errors, use constructors accepting `Throwable cause`; never discard root causes of I/O, auth, or Vault operations.
+- [ ] `@RestControllerAdvice` returns only error codes, public messages, and reference IDs; never serializes `Throwable` directly.
+- [ ] Loggers never receive `Throwable`, raw requests/responses, tokens, private keys, or secret values on routine paths.
+- [ ] Trace/metric/audit sinks never emit `exception.message`, stack traces, or raw URLs containing secret parameters.
+- [ ] `operation` codes belong to an allowlist distinguishing KV, auth, leases, Transit, and PKI.
+- [ ] Bounded retries apply only to eligible errors, accounting for each Vault endpoint's idempotency.
+- [ ] Missing secret / permission errors never fall back to default secrets or expired credentials.
+- [ ] Sentinel tests verify cause preservation, HTTP responses, logs, traces, and failure fallbacks together.
+- [ ] Operators have a safe way to correlate reference IDs with audits/traces without exposing secrets to end users.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Có hai yêu cầu cùng đúng: **giữ nguyên nguyên nhân lỗi** để phục vụ phân loại và điều tra; **không đưa dữ liệu nhạy cảm từ lỗi gốc ra kênh công khai**. Trong Spring Vault, cách làm thực tế là bọc exception với `cause` nguyên vẹn, thêm loại lỗi và mã tham chiếu có kiểm soát, sau đó chặn việc serialize/log/tracing toàn bộ cause ở các ranh giới.
+Two requirements are simultaneously true: **preserve the error cause** for classification and investigation; **never expose sensitive data from the original error on public channels**. In Spring Vault, the practical approach is wrapping exceptions with the original `cause` intact, attaching a controlled error category and reference ID, and blocking full cause serialization/logging/tracing at external boundaries.
 
-Không có quy tắc “chỉ cần không gọi `getMessage()` là đủ”: logger mặc định, APM và serializer vẫn có thể đọc cause. Bảo đảm an toàn bằng **allowlist các trường được phép xuất, phân quyền chẩn đoán, kiểm thử với sentinel và giám sát toàn bộ luồng lỗi**.
+There is no rule saying "just avoid calling `getMessage()` and you are safe": default loggers, APMs, and serializers can still inspect `cause`. Guarantee safety via **an allowlist of exportable fields, access-controlled diagnostics, sentinel tests, and end-to-end monitoring of all error paths**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `throw new IllegalStateException("Lỗi Vault: " + ex.getMessage(), ex)` vẫn có thể làm lộ secret dù đã giữ cause?
-2. Cách nào cho phép giữ `Throwable` gốc nhưng không lộ response body Vault qua HTTP?
-3. Vì sao `log.error("Vault failed", wrapped)` có thể nguy hiểm dù `wrapped.getMessage()` chỉ chứa reference ID?
-4. Khi Spring Vault trả lỗi do policy 403, HTTP API bên ngoài có nhất thiết phải trả 403 cho người dùng không? Tại sao?
-5. Có nên retry `pki/issue/<role>` sau timeout giống thao tác `GET` KV không? Những điều kiện nào cần kiểm tra?
-6. Một test chỉ assert `wrapped.getMessage()` không chứa sentinel đã đủ chứng minh hệ thống không rò rỉ secret chưa?
-7. Trong Spring Vault, bạn nên lưu loại thông tin nào vào metrics, logs và traces để giữ khả năng điều tra mà không làm tăng rủi ro lộ dữ liệu?
+1. Why can `throw new IllegalStateException("Vault error: " + ex.getMessage(), ex)` still leak secrets even though it preserves `cause`?
+2. How can you retain the original `Throwable` without leaking Vault response bodies over HTTP?
+3. Why can `log.error("Vault failed", wrapped)` be dangerous even if `wrapped.getMessage()` contains only a reference ID?
+4. When Spring Vault fails due to a 403 policy error, should the external HTTP API necessarily return 403 to users? Why or why not?
+5. Should `pki/issue/<role>` be retried after a timeout the same way as a KV `GET`? Which conditions must be checked?
+6. Is a test asserting only that `wrapped.getMessage()` omits a sentinel sufficient to prove the system leaks no secrets?
+7. In Spring Vault, what information should you record in metrics, logs, and traces to preserve debuggability without increasing leak risk?
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Vault — VaultTemplate và truy cập Vault](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
-- [Spring Vault — Vault client và xác thực](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
-- [Spring Vault — Secrets engines và KV](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
-- [Spring Framework — Exception handling trong Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-exceptionhandler.html)
+- [Spring Vault — VaultTemplate and Accessing Vault](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
+- [Spring Vault — Vault Client and Authentication](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
+- [Spring Vault — Secrets Engines and KV](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
+- [Spring Framework — Exception Handling in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-exceptionhandler.html)
 - [Spring Framework — Problem Details](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html)
 - [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies)
-- [HashiCorp Vault — Audit devices](https://developer.hashicorp.com/vault/docs/audit)
-- [HashiCorp Vault — Lease, revoke và renew](https://developer.hashicorp.com/vault/docs/concepts/lease)
+- [HashiCorp Vault — Audit Devices](https://developer.hashicorp.com/vault/docs/audit)
+- [HashiCorp Vault — Lease, Revoke, and Renew](https://developer.hashicorp.com/vault/docs/concepts/lease)

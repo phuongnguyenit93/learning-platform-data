@@ -1,60 +1,60 @@
-# Phân biệt truy vấn, cập nhật và thao tác quản trị dữ liệu trong JDBC
+# Distinguishing Queries, Updates, and Administrative Operations in JDBC
 
-Khi bắt đầu lập trình **JDBC (Java Database Connectivity)** để truy cập cơ sở dữ liệu quan hệ từ Java, người học thường thấy nhiều câu lệnh SQL đều được gửi qua `Statement` hoặc `PreparedStatement`. Tuy nhiên, không phải câu SQL nào cũng có cùng mục đích hoặc cùng kiểu kết quả.
+When starting to program with **JDBC (Java Database Connectivity)** to access a relational database from Java, learners often notice many SQL statements are sent through `Statement` or `PreparedStatement`. However, not every SQL statement has the same purpose or the same result shape.
 
-- **Truy vấn** thường lấy dữ liệu để chương trình đọc và xử lý.
-- **Cập nhật dữ liệu** thêm, sửa hoặc xóa bản ghi đã lưu.
-- **Quản trị cấu trúc, quyền và phiên giao dịch** thay đổi cách cơ sở dữ liệu được tổ chức, truy cập hoặc vận hành.
+- **Queries** typically retrieve data for the program to read and process.
+- **Data updates** insert, modify, or delete stored records.
+- **Schema, privilege, and transaction administration** alters how the database is structured, accessed, or operated.
 
-Phân biệt các nhóm này giúp chọn đúng phương thức JDBC, xử lý đúng kết quả trả về, quản lý transaction, cấp quyền phù hợp và tránh thực thi nhầm một thao tác ảnh hưởng dữ liệu.
+Distinguishing these categories helps you pick the right JDBC method, handle returned results properly, manage transactions, grant appropriate privileges, and avoid accidentally running a data-altering operation.
 
-## 1. Ba câu hỏi cần trả lời trước khi gửi SQL
+## 1. Three Questions to Answer Before Sending SQL
 
-Trước khi viết mã JDBC, hãy tự hỏi:
+Before writing JDBC code, ask yourself:
 
-1. **Mục đích của SQL là gì?** Đọc dữ liệu, thay đổi các hàng, hay thay đổi cấu trúc/quyền?
-2. **Kết quả mà driver trả về là gì?** Một tập hàng (`ResultSet`), một số lượng hàng bị tác động (update count), hay không có kết quả?
-3. **Có tác động lâu dài hoặc cần transaction không?** Câu lệnh có làm thay đổi dữ liệu, tạo/xóa đối tượng, khóa tài nguyên hoặc yêu cầu commit/rollback?
+1. **What is the SQL's purpose?** Reading data, modifying rows, or changing structure/permissions?
+2. **What result does the driver return?** A set of rows (`ResultSet`), an affected row count (update count), or no result?
+3. **Does it have lasting side effects or require a transaction?** Does the statement mutate data, create/drop objects, acquire locks, or require commit/rollback?
 
-Hai câu hỏi đầu liên quan chặt chẽ nhưng **không đồng nhất**. Ví dụ, câu `UPDATE ... RETURNING` trên một số cơ sở dữ liệu vừa sửa dữ liệu vừa trả về các hàng. Vì vậy, không thể chọn phương thức JDBC chỉ dựa vào việc câu SQL có chữ `UPDATE` hay `SELECT`.
+The first two questions are closely related, yet **not identical**. For instance, `UPDATE ... RETURNING` in some databases both modifies data and returns rows. Therefore, you cannot choose a JDBC method solely by checking whether the SQL starts with `UPDATE` or `SELECT`.
 
-### Sơ đồ định hướng
+### Orientation Flowchart
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng cần thao tác SQL] --> B{Mục đích chính?}
-    B -->|Đọc dữ liệu| C[SELECT và truy vấn tương tự]
-    B -->|Thay đổi bản ghi| D[INSERT / UPDATE / DELETE / MERGE]
-    B -->|Quản lý cấu trúc hoặc quyền| E[CREATE / ALTER / DROP / GRANT / REVOKE]
-    C --> F{Có ResultSet?}
+    A[Application needs a SQL operation] --> B{Primary purpose?}
+    B -->|Read data| C[SELECT and similar queries]
+    B -->|Modify records| D[INSERT / UPDATE / DELETE / MERGE]
+    B -->|Manage structure or privileges| E[CREATE / ALTER / DROP / GRANT / REVOKE]
+    C --> F{Has ResultSet?}
     D --> F
     E --> F
-    F -->|Có| G[Đọc và đóng ResultSet]
-    F -->|Không, có update count| H[Kiểm tra số lượng tác động]
-    F -->|Không có kết quả| I[Kiểm tra thành công hoặc SQLException]
+    F -->|Yes| G[Read and close ResultSet]
+    F -->|No, has update count| H[Check affected count]
+    F -->|No result| I[Check success or SQLException]
 ```
 
-Sơ đồ mô tả **kiểu kết quả JDBC**, không khẳng định rằng mọi câu SQL thuộc một nhóm luôn đi vào cùng một nhánh.
+This diagram illustrates **JDBC result types**, not a rule that every SQL statement in a group always takes the same branch.
 
-## 2. Nhận biết các nhóm lệnh SQL
+## 2. Recognizing SQL Statement Categories
 
-Có nhiều cách phân loại SQL trong giáo trình. Phổ biến nhất là:
+Textbooks categorize SQL in various ways. The most common is:
 
-| Nhóm | Mục đích | Câu lệnh điển hình | Ví dụ |
+| Group | Purpose | Typical Statements | Example |
 | --- | --- | --- | --- |
-| **Truy vấn (DQL)** | Đọc hoặc tìm kiếm dữ liệu. | `SELECT` | `SELECT id, name FROM products` |
-| **Thay đổi dữ liệu (DML)** | Thêm, cập nhật, xóa hàng. | `INSERT`, `UPDATE`, `DELETE`, `MERGE` | `UPDATE products SET stock = 8 WHERE id = 10` |
-| **Định nghĩa dữ liệu (DDL)** | Tạo, sửa, xóa cấu trúc đối tượng. | `CREATE`, `ALTER`, `DROP`, `TRUNCATE` | `CREATE TABLE products (...)` |
-| **Điều khiển quyền (DCL)** | Cấp, thu hồi quyền truy cập. | `GRANT`, `REVOKE` | `GRANT SELECT ON products TO report_user` |
-| **Điều khiển giao dịch (TCL)** | Xác nhận, hủy, điều phối transaction. | `COMMIT`, `ROLLBACK`, `SAVEPOINT` | `ROLLBACK` |
+| **Query (DQL)** | Read or search data. | `SELECT` | `SELECT id, name FROM products` |
+| **Data Manipulation (DML)** | Insert, update, delete rows. | `INSERT`, `UPDATE`, `DELETE`, `MERGE` | `UPDATE products SET stock = 8 WHERE id = 10` |
+| **Data Definition (DDL)** | Create, alter, drop object structures. | `CREATE`, `ALTER`, `DROP`, `TRUNCATE` | `CREATE TABLE products (...)` |
+| **Data Control (DCL)** | Grant or revoke access privileges. | `GRANT`, `REVOKE` | `GRANT SELECT ON products TO report_user` |
+| **Transaction Control (TCL)** | Confirm, undo, coordinate transactions. | `COMMIT`, `ROLLBACK`, `SAVEPOINT` | `ROLLBACK` |
 
-Chữ **DQL, DML, DDL, DCL, TCL** là các tên phân loại mang tính giảng dạy. Một số tài liệu tính `SELECT` là một phần DML; một số hệ quản trị cung cấp thêm nhóm lệnh hoặc cú pháp riêng. Khi viết JDBC, điều quyết định vẫn là **chức năng của câu SQL và hợp đồng kết quả của JDBC driver**.
+The acronyms **DQL, DML, DDL, DCL, TCL** are pedagogical labels. Some references group `SELECT` under DML; some DBMSs add extra categories or syntax. When writing JDBC, what actually decides your code is **the SQL statement's function and the JDBC driver's result contract**.
 
-Trong bài này, “thao tác quản trị dữ liệu” chủ yếu bao gồm DDL, DCL và các thao tác điều khiển giao dịch. Quản trị cơ sở dữ liệu thực tế còn có sao lưu, phân tích thống kê, bảo trì, quản lý người dùng hoặc replication; nhiều thao tác đó cần công cụ riêng hoặc cú pháp phụ thuộc hệ quản trị.
+In this lesson, "administrative operations" primarily cover DDL, DCL, and transaction control statements. Real database administration also includes backups, statistics analysis, maintenance, user management, and replication; many of those require dedicated tools or DBMS-specific syntax.
 
-## 3. Truy vấn: đọc dữ liệu và xử lý `ResultSet`
+## 3. Queries: Reading Data and Handling `ResultSet`
 
-Truy vấn phổ biến nhất là `SELECT`:
+The most common query is `SELECT`:
 
 ```sql
 SELECT id, name, price, stock
@@ -63,9 +63,9 @@ WHERE stock > 0
 ORDER BY name;
 ```
 
-Kết quả thường là một bảng logic gồm cột và hàng. JDBC biểu diễn tập hàng này bằng `java.sql.ResultSet`.
+The result is typically a logical table of columns and rows. JDBC represents this row set via `java.sql.ResultSet`.
 
-### Dùng `executeQuery()` cho câu lệnh trả về một `ResultSet`
+### Using `executeQuery()` for Statements Returning a `ResultSet`
 
 ```java
 import java.sql.Connection;
@@ -104,49 +104,49 @@ public final class ProductQueries {
 }
 ```
 
-Đoạn ví dụ dùng **Java 15 trở lên** vì cú pháp text block (`"""`); với Java cũ hơn, có thể ghép chuỗi SQL bình thường. Bảng `products` và các cột phải tồn tại, driver kết nối phải hỗ trợ các kiểu SQL được sử dụng.
+This example uses **Java 15 or newer** for text blocks (`"""`); on older Java versions, use regular concatenated strings. The `products` table and columns must exist, and the driver must support the SQL types used.
 
-Cách đọc `ResultSet`:
+How to read a `ResultSet`:
 
-1. Gọi `statement.executeQuery()` để gửi SQL và nhận `ResultSet`.
-2. Gọi `rows.next()` để di chuyển đến hàng tiếp theo; trả về `false` khi hết hàng.
-3. Dùng `getLong()`, `getString()`, `getBigDecimal()` hoặc phương thức phù hợp để lấy giá trị từng cột.
-4. Đóng `ResultSet`, `PreparedStatement` và `Connection` đúng vòng đời bằng `try-with-resources`.
+1. Call `statement.executeQuery()` to send the SQL and receive a `ResultSet`.
+2. Call `rows.next()` to advance to the next row; it returns `false` when no rows remain.
+3. Use `getLong()`, `getString()`, `getBigDecimal()`, or matching getters to retrieve each column's value.
+4. Close `ResultSet`, `PreparedStatement`, and `Connection` properly using `try-with-resources`.
 
-**Kết quả rỗng vẫn là truy vấn thành công.** Nếu không có sản phẩm nào còn hàng, vòng `while (rows.next())` không chạy. Không nên nhầm tình huống trả về 0 hàng với lỗi SQL.
+**An empty result is still a successful query.** If no products are in stock, the `while (rows.next())` loop simply does not execute. Do not confuse returning 0 rows with a SQL error.
 
-### Truy vấn không nhất thiết là vô hại
+### Queries Are Not Necessarily Harmless
 
-`SELECT` thường không sửa hàng, nhưng có ngoại lệ phụ thuộc database:
+`SELECT` usually does not modify rows, but database-dependent exceptions exist:
 
-- `SELECT ... FOR UPDATE` có thể khóa các hàng được đọc trong phạm vi transaction.
-- Một hàm được gọi trong `SELECT` có thể có tác dụng phụ nếu hệ quản trị cho phép.
-- `SELECT` tiêu tốn CPU, I/O, bộ nhớ và có thể tạo tải đáng kể dù không thay đổi dữ liệu.
+- `SELECT ... FOR UPDATE` can lock read rows for the duration of a transaction.
+- A function called inside `SELECT` may have side effects if permitted by the DBMS.
+- `SELECT` consumes CPU, I/O, and memory and can create significant load even without modifying data.
 
-Hãy đánh giá cả **quyền truy cập, transaction và tài nguyên** khi thiết kế truy vấn.
+Always evaluate **permissions, transactions, and resources** when designing queries.
 
-## 4. Cập nhật dữ liệu: thêm, sửa, xóa hàng
+## 4. Data Updates: Inserting, Modifying, and Deleting Rows
 
-Đối với nhiều lệnh DML thông thường, chương trình cần biết có bao nhiêu hàng bị tác động:
+For ordinary DML statements, the program needs to know how many rows were affected:
 
 ```sql
--- Thêm một sản phẩm
+-- Insert a product
 INSERT INTO products (id, name, price, stock)
 VALUES (101, 'Bàn phím', 450000, 15);
 
--- Cập nhật lượng tồn kho
+-- Update stock quantity
 UPDATE products
 SET stock = 12
 WHERE id = 101;
 
--- Xóa một sản phẩm
+-- Delete a product
 DELETE FROM products
 WHERE id = 101;
 ```
 
-Ba lệnh này thay đổi trạng thái lưu trữ. Trong JDBC, chúng thường được gửi bằng `executeUpdate()`.
+These three commands change stored state. In JDBC, they are typically sent via `executeUpdate()`.
 
-### Dùng `executeUpdate()` và kiểm tra update count
+### Using `executeUpdate()` and Checking the Update Count
 
 ```java
 import java.sql.Connection;
@@ -168,7 +168,7 @@ public final class InventoryUpdates {
 
             if (affectedRows > 1) {
                 throw new SQLException(
-                        "Có nhiều hàng được cập nhật hơn dự kiến: " + affectedRows
+                        "More rows updated than expected: " + affectedRows
                 );
             }
 
@@ -178,19 +178,19 @@ public final class InventoryUpdates {
 }
 ```
 
-Điều kiện `stock > 0` cho phép database cập nhật tồn kho trong một câu lệnh nguyên tử ở cấp câu lệnh SQL; ứng dụng không cần đọc số lượng trước rồi mới trừ bằng hai thao tác tách biệt. Kết quả:
+The `stock > 0` condition lets the database decrement stock in a statement that is atomic at the SQL statement level; the application does not need to read stock first and subtract in two separate steps. Outcomes:
 
-- `1`: một hàng phù hợp đã được cập nhật.
-- `0`: không có hàng phù hợp với cả `id` và `stock > 0`.
-- `> 1`: với thiết kế `id` là khóa duy nhất, đây là dấu hiệu có vấn đề cần điều tra.
+- `1`: one matching row was updated.
+- `0`: no row matched both `id` and `stock > 0`.
+- `> 1`: if `id` is designed as a unique key, this signals a problem needing investigation.
 
-`executeUpdate()` trả về **`int`**, thường là số hàng bị tác động bởi lệnh DML; đối với SQL không trả về tập hàng, chẳng hạn một số lệnh DDL, JDBC quy định có thể trả về `0`. Với update count, chi tiết “hàng khớp điều kiện” hay “hàng thực sự đổi giá trị” cũng có thể phụ thuộc database/driver, nên kiểm tra tài liệu hệ quản trị khi cần diễn giải tuyệt đối.
+`executeUpdate()` returns an **`int`**, normally the row count affected by a DML command; for SQL statements returning nothing (such as some DDL commands), JDBC specifies it can return `0`. With update counts, whether the count reflects "rows matching the condition" vs. "rows whose values actually changed" can also depend on the database/driver, so check your DBMS documentation when exact semantics matter.
 
-Nếu ứng dụng có khả năng tác động trên 2.147.483.647 hàng, `executeLargeUpdate()` trả về `long` (JDBC 4.2 trở lên), tránh giới hạn của `int`. Trong tác vụ thông thường, `executeUpdate()` là đủ.
+If an operation could affect more than 2,147,483,647 rows, `executeLargeUpdate()` returns a `long` (JDBC 4.2+), avoiding `int` overflow. For typical tasks, `executeUpdate()` is sufficient.
 
-### Ví dụ `INSERT` và lấy khóa được sinh
+### Example: `INSERT` and Retrieving Generated Keys
 
-Nhiều bảng có cột khóa chính được tạo tự động bởi cơ sở dữ liệu. JDBC cho phép yêu cầu driver cung cấp khóa:
+Many tables have primary key columns automatically generated by the database. JDBC lets you request the generated keys from the driver:
 
 ```java
 import java.sql.Connection;
@@ -212,7 +212,7 @@ public final class ProductInserts {
 
             int affected = statement.executeUpdate();
             if (affected != 1) {
-                throw new SQLException("INSERT không tạo đúng một hàng");
+                throw new SQLException("INSERT did not create exactly one row");
             }
 
             try (ResultSet keys = statement.getGeneratedKeys()) {
@@ -223,24 +223,24 @@ public final class ProductInserts {
 }
 ```
 
-Ví dụ này giả định bảng `products` có cột `id` tự sinh và driver hỗ trợ lấy khóa. `getGeneratedKeys()` có thể trả về tập hàng không chứa khóa hoặc không được hỗ trợ tùy driver/câu SQL; ứng dụng cần quy ước xử lý rõ ràng thay vì luôn giả định có khóa.
+This example assumes the `products` table has an auto-generated `id` column and the driver supports returning keys. `getGeneratedKeys()` may return an empty row set or be unsupported depending on the driver and SQL statement; applications should define explicit fallback handling rather than blindly assuming a key is always returned.
 
-### `UPDATE`/`DELETE` cần `WHERE` khi chỉ tác động một phần dữ liệu
+### `UPDATE`/`DELETE` Need `WHERE` When Targeting Partial Data
 
-So sánh:
+Compare:
 
 ```sql
 UPDATE products SET stock = 0 WHERE id = 101;
 
--- Lệnh này sẽ tác động đến mọi hàng nếu không có điều kiện hạn chế:
+-- This statement affects every row because there is no filter condition:
 UPDATE products SET stock = 0;
 ```
 
-Vì lệnh DML có khả năng thay đổi nhiều hàng, hãy xác định điều kiện `WHERE` và số hàng kỳ vọng. Với câu lệnh cập nhật quan trọng, cần transaction và quy trình kiểm tra phù hợp.
+Because DML statements can affect many rows, always verify the `WHERE` predicate and expected row count. Important updates also need transactions and appropriate verification checks.
 
-## 5. Thao tác định nghĩa dữ liệu (DDL)
+## 5. Data Definition Operations (DDL)
 
-DDL làm thay đổi **schema** hoặc các đối tượng của cơ sở dữ liệu: bảng, cột, chỉ mục, ràng buộc, view và những đối tượng khác tùy hệ quản trị.
+DDL modifies the database **schema** or objects: tables, columns, indexes, constraints, views, and other DBMS-specific objects.
 
 ```sql
 CREATE TABLE products (
@@ -256,11 +256,11 @@ ADD COLUMN sku VARCHAR(50);
 DROP TABLE products;
 ```
 
-`CREATE TABLE` tạo bảng mới; `ALTER TABLE` sửa cấu trúc; `DROP TABLE` xóa đối tượng và có thể làm mất dữ liệu liên quan. Ví dụ trên chỉ minh họa cú pháp, **không được chạy tuần tự lên một database đang chứa dữ liệu cần giữ**, vì lệnh cuối xóa bảng.
+`CREATE TABLE` creates a new table; `ALTER TABLE` modifies structure; `DROP TABLE` removes the object and can discard associated data. The snippet above only illustrates syntax—**do not run it sequentially against a database holding data you want to keep**, because the final command drops the table.
 
-### Gọi DDL bằng JDBC
+### Running DDL via JDBC
 
-Các lệnh DDL không trả về hàng có thể thực thi qua `Statement.executeUpdate(...)`:
+DDL commands that return no rows can be executed via `Statement.executeUpdate(...)`:
 
 ```java
 import java.sql.Connection;
@@ -284,34 +284,34 @@ public final class SchemaChanges {
 }
 ```
 
-Trước khi thực hiện, tài khoản cần có quyền tương ứng và bảng `audit_events` chưa tồn tại. Đối với DDL không trả về số hàng bị ảnh hưởng, `executeUpdate()` thường trả `0`; **`0` không phải là “tạo 0 bảng” hoặc bằng chứng thao tác thất bại**. Nếu việc thực thi thất bại, JDBC thường ném `SQLException`.
+Before running this, the account must have the necessary privileges and `audit_events` must not already exist. For DDL that returns no affected row count, `executeUpdate()` normally returns `0`; **`0` does not mean "0 tables created" or that the operation failed**. If execution fails, JDBC normally throws `SQLException`.
 
-DDL phụ thuộc sâu vào hệ quản trị:
+DDL is heavily DBMS-dependent:
 
-- `CREATE INDEX`, `TRUNCATE`, `ALTER COLUMN` và các kiểu dữ liệu có thể khác nhau.
-- Một số database cho phép rollback nhiều thao tác DDL; một số lệnh hoặc hệ quản trị lại **implicit commit** hay không hỗ trợ transaction tương tự DML.
-- Lệnh thay đổi schema có thể chiếm khóa, làm chậm truy vấn đang chạy hoặc làm thay đổi cách ứng dụng hoạt động.
+- `CREATE INDEX`, `TRUNCATE`, `ALTER COLUMN`, and data types can differ.
+- Some databases allow rolling back many DDL operations; certain commands or DBMSs perform an **implicit commit** or do not support transactions on DDL the same way as DML.
+- Schema changes can acquire locks, slow down running queries, or break active application assumptions.
 
-Vì vậy, thay đổi schema trong ứng dụng thực tế thường được thực hiện qua quy trình **database migration** có phiên bản, kiểm soát và đánh giá tác động, thay vì tự chạy `DROP`/`ALTER` trong đường đi của một request.
+Consequently, production schema changes are typically managed through versioned, audited **database migration** workflows rather than executing `DROP`/`ALTER` inside request-handling paths.
 
-## 6. Quản lý quyền truy cập và điều khiển giao dịch
+## 6. Access Control and Transaction Control
 
-### 6.1. DCL: cấp và thu hồi quyền
+### 6.1. DCL: Granting and Revoking Privileges
 
-Ví dụ phổ biến:
+Common example:
 
 ```sql
 GRANT SELECT ON products TO report_user;
 REVOKE SELECT ON products FROM report_user;
 ```
 
-Câu lệnh này thay đổi **ai được phép thực hiện thao tác nào** với đối tượng database. Tên role, cú pháp `GRANT`/`REVOKE`, quyền được hỗ trợ và các điều kiện áp dụng khác nhau giữa các hệ quản trị. Tài khoản chỉ có quyền đọc thông thường sẽ không thể tùy ý cấp quyền cho người khác.
+These commands change **who is allowed to perform which operations** on database objects. Role names, `GRANT`/`REVOKE` syntax, supported privileges, and rules differ across DBMSs. A read-only account cannot arbitrarily grant privileges to others.
 
-Nguyên tắc nên dùng là **least privilege**: tài khoản chỉ đọc chỉ cần `SELECT`; tài khoản nghiệp vụ có thể cần `INSERT`/`UPDATE`/`DELETE`; tài khoản migration mới cần quyền sửa schema. Không sử dụng tài khoản quản trị toàn quyền cho mọi lời gọi JDBC nếu không cần.
+Follow the **least privilege** principle: read-only accounts only need `SELECT`; application service accounts need only required `INSERT`/`UPDATE`/`DELETE`; migration accounts hold schema-modification privileges. Avoid using full admin credentials for everyday JDBC application calls unless strictly required.
 
-### 6.2. TCL: transaction điều phối nhiều lệnh dữ liệu
+### 6.2. TCL: Transactions Coordinating Multiple Data Commands
 
-Ví dụ chuyển hàng từ kho A sang kho B cần cập nhật đồng thời hai số lượng tồn kho. Nếu chỉ một lệnh thành công, dữ liệu có thể sai. Trong JDBC, transaction thường được quản lý bằng **phương thức của `Connection`** thay vì gửi chuỗi SQL `COMMIT`/`ROLLBACK` trực tiếp.
+Consider transferring stock from warehouse A to warehouse B, which requires updating two inventory counts together. If only one update succeeds, data becomes inconsistent. In JDBC, transactions are usually managed through **`Connection` methods** rather than sending raw `COMMIT`/`ROLLBACK` SQL strings directly.
 
 ```java
 import java.sql.Connection;
@@ -326,7 +326,7 @@ public final class TransferStock {
             throws SQLException {
 
         if (quantity <= 0 || fromProductId == toProductId) {
-            throw new IllegalArgumentException("Giao dịch chuyển không hợp lệ");
+            throw new IllegalArgumentException("Invalid transfer transaction");
         }
 
         try (Connection connection =
@@ -346,7 +346,7 @@ public final class TransferStock {
                 }
 
                 if (sourceRows != 1) {
-                    throw new SQLException("Không đủ hàng ở nguồn hoặc không tìm thấy");
+                    throw new SQLException("Insufficient stock at source or product not found");
                 }
 
                 int destinationRows;
@@ -358,7 +358,7 @@ public final class TransferStock {
                 }
 
                 if (destinationRows != 1) {
-                    throw new SQLException("Không tìm thấy điểm nhận");
+                    throw new SQLException("Destination product not found");
                 }
 
                 connection.commit();
@@ -375,40 +375,40 @@ public final class TransferStock {
 }
 ```
 
-Ví dụ giả định `products.id` là khóa duy nhất, các cột và bảng tồn tại, database hỗ trợ transaction; cần cấu hình transaction isolation phù hợp với bài toán thực tế. Hai câu `UPDATE` dùng chung một `Connection` và chỉ được `commit()` nếu cả hai thành công; khi gặp `SQLException`, chương trình thử `rollback()` để hủy những cập nhật chưa commit.
+This example assumes `products.id` is unique, tables and columns exist, and the database supports transactions; production scenarios also need an appropriate transaction isolation level. Both `UPDATE` commands share one `Connection` and call `commit()` only if both succeed; on `SQLException`, the code attempts `rollback()` to undo uncommitted updates.
 
-Với transaction JDBC:
+Key rules for JDBC transactions:
 
-- Mặc định, kết nối JDBC mới thường ở chế độ `autoCommit = true`: mỗi câu lệnh được commit tự động theo quy tắc JDBC.
-- `setAutoCommit(false)` cho phép ứng dụng chủ động nhóm nhiều lệnh vào một transaction.
-- `commit()` xác nhận thay đổi; `rollback()` hủy thay đổi chưa commit trong transaction.
-- `setSavepoint()` cùng `rollback(savepoint)` có thể hỗ trợ rollback một phần nếu database và driver cho phép.
-- Không giả định rằng đóng connection khi transaction chưa kết thúc sẽ luôn rollback theo cách mong muốn; xử lý commit/rollback rõ ràng.
-- Khi dùng connection pool, phải kiểm soát trạng thái transaction của connection trước khi trả về pool; thư viện pool thường có logic reset trạng thái, nhưng ứng dụng vẫn chịu trách nhiệm kết thúc transaction hợp lệ.
+- By default, a new JDBC connection has `autoCommit = true`: each statement commits automatically under JDBC rules.
+- `setAutoCommit(false)` lets the application explicitly group multiple statements into one transaction.
+- `commit()` confirms changes; `rollback()` discards uncommitted changes in the transaction.
+- `setSavepoint()` and `rollback(savepoint)` support partial rollbacks when allowed by the database and driver.
+- Never assume closing a connection with an open transaction always rolls back as desired; handle commit/rollback explicitly.
+- When using a connection pool, manage connection transaction state before returning it to the pool; pool libraries often reset state, yet the application remains responsible for properly concluding transactions.
 
-Với DDL hoặc lệnh quản trị riêng, phải kiểm tra tài liệu database về tính transactional; không áp dụng máy móc quy tắc của DML.
+For DDL or vendor-specific admin commands, check database documentation on transactional behavior rather than blindly applying DML rules.
 
-## 7. Chọn phương thức thực thi SQL trong JDBC
+## 7. Choosing the Right SQL Execution Method in JDBC
 
-Đây là bảng đối chiếu quan trọng:
+Here is an important reference table:
 
-| API JDBC | Kiểu kết quả hợp đồng | Thường dùng cho |
+| JDBC API | Contract Return Type | Typically Used For |
 | --- | --- | --- |
-| `executeQuery()` | Một `ResultSet`. | `SELECT` hoặc câu SQL được driver hỗ trợ trả về một tập hàng. |
-| `executeUpdate()` | `int` update count hoặc `0` nếu câu lệnh không trả về update count. | `INSERT`, `UPDATE`, `DELETE` thông thường; nhiều lệnh DDL. |
-| `executeLargeUpdate()` | `long` update count. | Câu lệnh cập nhật có thể ảnh hưởng lượng hàng vượt giới hạn `int`. |
-| `execute()` | `boolean` cho biết **kết quả đầu tiên** là `ResultSet` hay không. | SQL không biết trước kiểu kết quả; stored procedure hoặc câu lệnh có nhiều loại kết quả. |
-| `executeBatch()` | Mảng `int[]` chứa update count/trạng thái theo từng lệnh. | Nhiều thao tác ghi được gom batch; không dùng để lấy từng `ResultSet` theo cách truy vấn thường. |
+| `executeQuery()` | A `ResultSet`. | `SELECT` or SQL supported by the driver to return a row set. |
+| `executeUpdate()` | `int` update count, or `0` if the statement returns no update count. | Standard `INSERT`, `UPDATE`, `DELETE`; many DDL commands. |
+| `executeLargeUpdate()` | `long` update count. | Updates that may affect more rows than `int` can hold. |
+| `execute()` | `boolean` indicating whether the **first result** is a `ResultSet`. | SQL with unknown result shape upfront; stored procedures or multi-result statements. |
+| `executeBatch()` | `int[]` array of update counts/statuses per batched command. | Batched write operations; not used for reading individual `ResultSet`s like regular queries. |
 
-### Điều `execute()` trả về dễ gây nhầm
+### Why `execute()` Return Values Are Easily Misunderstood
 
-`execute()` **không trả về “true nếu SQL thành công”**:
+`execute()` **does not return "true if the SQL succeeded"**:
 
-- `true` nghĩa là **kết quả đầu tiên** là `ResultSet`.
-- `false` nghĩa là kết quả đầu tiên là **update count hoặc không có kết quả**.
-- SQL lỗi thường được báo qua `SQLException`.
+- `true` means the **first result** is a `ResultSet`.
+- `false` means the first result is an **update count or there is no result**.
+- SQL errors are normally reported via `SQLException`.
 
-Ví dụ khi chưa biết câu SQL được driver trả về theo dạng nào:
+Example when you do not know ahead of time what result shape the driver returns:
 
 ```java
 import java.sql.Connection;
@@ -427,13 +427,13 @@ public final class GenericExecution {
                 if (hasResultSet) {
                     try (ResultSet result = statement.getResultSet()) {
                         while (result.next()) {
-                            // Xử lý từng hàng theo metadata/khuôn dạng mong đợi.
+                            // Process each row per expected metadata/format.
                         }
                     }
                 } else {
                     int updateCount = statement.getUpdateCount();
                     if (updateCount == -1) {
-                        break; // Không còn kết quả nào.
+                        break; // No more results.
                     }
 
                     System.out.println("Update count: " + updateCount);
@@ -446,11 +446,11 @@ public final class GenericExecution {
 }
 ```
 
-Lưu ý: phương thức minh họa nhận `sql` từ mã gọi. **Không truyền SQL thô ghép từ đầu vào không tin cậy** vào `Statement`. Đối với giá trị nhập từ người dùng, ưu tiên `PreparedStatement` với placeholder `?`. Việc xử lý nhiều kết quả cũng phải tuân theo khả năng driver và hợp đồng của câu lệnh/procedure.
+Note: this illustrative method accepts `sql` from the caller. **Never pass raw SQL built from untrusted input** into `Statement`. For user-supplied values, prefer `PreparedStatement` with `?` placeholders. Handling multiple results must also follow driver capabilities and the statement/procedure contract.
 
-### Khi cú pháp SQL vừa sửa dữ liệu vừa trả về hàng
+### When SQL Syntax Both Modifies Data and Returns Rows
 
-Một số database có cú pháp như PostgreSQL:
+Some databases support syntax like PostgreSQL's:
 
 ```sql
 UPDATE products
@@ -459,15 +459,15 @@ WHERE id = 101 AND stock > 0
 RETURNING id, stock;
 ```
 
-Đây là **DML thay đổi dữ liệu** nhưng có **kết quả dạng hàng**. Theo kiểu kết quả mà driver hỗ trợ, có thể cần `executeQuery()` hoặc `execute()` để đọc `ResultSet`, thay vì gọi `executeUpdate()` như lệnh `UPDATE` thông thường. Cú pháp `RETURNING` và cách driver xử lý không đồng nhất giữa các hệ cơ sở dữ liệu.
+This is **data-modifying DML** that produces a **row-based result**. Depending on how the driver supports the result shape, you may need `executeQuery()` or `execute()` to read the `ResultSet`, rather than calling `executeUpdate()` like a plain `UPDATE`. `RETURNING` syntax and driver handling vary across database systems.
 
-Tương tự, stored procedure có thể trả về nhiều result set, update count hoặc tham số output. Với trường hợp đó, `CallableStatement`, `execute()` và API duyệt nhiều kết quả thường phù hợp hơn.
+Similarly, a stored procedure can return multiple result sets, update counts, or output parameters. In those cases, `CallableStatement`, `execute()`, and multi-result iteration APIs are typically appropriate.
 
-**Nguyên tắc chọn API:** xem câu SQL thực sự trả về **hàng**, **số lượng tác động**, hay **nhiều loại kết quả**, chứ không chỉ nhìn từ khóa đầu tiên.
+**Rule of thumb for picking the API:** look at what the SQL statement actually returns—**rows**, **an affected count**, or **multiple result types**—rather than looking solely at the first keyword.
 
-## 8. Ví dụ hoàn chỉnh từ kết nối đến truy vấn và cập nhật
+## 8. Complete Example from Connection to Query and Update
 
-Giả sử ứng dụng sử dụng một database có bảng:
+Suppose the application uses a database with this table:
 
 ```sql
 CREATE TABLE products (
@@ -478,15 +478,15 @@ CREATE TABLE products (
 );
 ```
 
-Chuẩn bị JDBC driver ở runtime classpath và các biến môi trường:
+Ensure the JDBC driver is on the runtime classpath and set the environment variables:
 
 ```text
 JDBC_URL=jdbc:postgresql://localhost:5432/appdb
 DB_USER=app_user
-DB_PASSWORD=<mật khẩu được cấp qua cấu hình môi trường>
+DB_PASSWORD=<password supplied via environment configuration>
 ```
 
-Ví dụ chương trình Java 11+ sử dụng `PreparedStatement` để phân biệt thao tác đọc và thao tác ghi:
+Java 11+ example using `PreparedStatement` to distinguish read and write operations:
 
 ```java
 import java.sql.Connection;
@@ -503,7 +503,7 @@ public final class JdbcReadWriteDemo {
         String password = System.getenv("DB_PASSWORD");
 
         if (isBlank(url) || isBlank(user) || password == null) {
-            System.err.println("Thiếu JDBC_URL, DB_USER hoặc DB_PASSWORD");
+            System.err.println("Missing JDBC_URL, DB_USER, or DB_PASSWORD");
             return;
         }
 
@@ -512,12 +512,12 @@ public final class JdbcReadWriteDemo {
 
             showProduct(connection, 101L);
             boolean sold = sellOne(connection, 101L);
-            System.out.println("Bán một đơn vị thành công: " + sold);
+            System.out.println("Sold one unit successfully: " + sold);
             showProduct(connection, 101L);
 
         } catch (SQLException error) {
             System.err.printf(
-                    "JDBC lỗi: SQLState=%s, vendorCode=%d%n",
+                    "JDBC error: SQLState=%s, vendorCode=%d%n",
                     error.getSQLState(), error.getErrorCode()
             );
         }
@@ -534,11 +534,11 @@ public final class JdbcReadWriteDemo {
             try (ResultSet rows = statement.executeQuery()) {
                 if (rows.next()) {
                     System.out.printf(
-                            "%s còn %d sản phẩm%n",
+                            "%s has %d units remaining%n",
                             rows.getString("name"), rows.getInt("stock")
                     );
                 } else {
-                    System.out.println("Không có sản phẩm với id=" + id);
+                    System.out.println("No product found with id=" + id);
                 }
             }
         }
@@ -563,30 +563,30 @@ public final class JdbcReadWriteDemo {
 }
 ```
 
-Chương trình thực hiện:
+The program performs these steps:
 
-1. Mở một `Connection` đến database qua `DriverManager`.
-2. Chạy `SELECT` bằng `executeQuery()` và đọc từng hàng từ `ResultSet`.
-3. Chạy `UPDATE` bằng `executeUpdate()` rồi diễn giải số hàng bị ảnh hưởng.
-4. Chạy lại `SELECT` để quan sát trạng thái mới.
-5. Tự động đóng các tài nguyên JDBC với `try-with-resources`.
+1. Opens a `Connection` to the database via `DriverManager`.
+2. Runs `SELECT` via `executeQuery()` and reads the row from `ResultSet`.
+3. Runs `UPDATE` via `executeUpdate()` and interprets the affected row count.
+4. Runs `SELECT` again to observe the updated state.
+5. Automatically closes JDBC resources with `try-with-resources`.
 
-Ví dụ giả định đã có bản ghi `id = 101` với `stock > 0`. Đường đi của chương trình không tự tạo dữ liệu mẫu, không đòi quyền thay đổi schema và **sẽ thực sự sửa dữ liệu tồn kho** nếu điều kiện đúng. Hãy thử trên database dành riêng cho học tập.
+This example assumes a record `id = 101` with `stock > 0` already exists. The program does not seed sample data, does not require schema-modification privileges, and **will actually modify stock data** if the condition matches. Test it on a dedicated learning database.
 
-Với `autoCommit` mặc định, câu `UPDATE` thường được commit tự động. Nếu cần phối hợp nhiều thao tác ghi không được phép tách rời, phải chuyển sang transaction quản lý thủ công như phần trước. Hai lần `SELECT` ở đây chỉ minh họa cách dùng JDBC, không tự bảo đảm kết quả không đổi trước các thao tác đồng thời từ kết nối khác.
+With default `autoCommit`, the `UPDATE` usually commits automatically. If you need to coordinate multiple writes that must not be split, switch to an explicitly managed transaction as shown earlier. The two `SELECT` calls here merely demonstrate JDBC usage; they do not by themselves prevent concurrent updates from another connection in between.
 
-## 9. Bảo mật, quyền hạn và lỗi thường gặp
+## 9. Security, Permissions, and Common Errors
 
-### Tránh SQL injection
+### Preventing SQL Injection
 
-Đây là cách nguy hiểm khi ghép dữ liệu người dùng trực tiếp vào SQL:
+Here is the dangerous approach of concatenating user data directly into SQL:
 
 ```java
-// Không sử dụng với đầu vào không tin cậy:
+// Never use with untrusted input:
 String sql = "SELECT * FROM products WHERE name = '" + userInput + "'";
 ```
 
-Kẻ tấn công có thể chèn cú pháp SQL khiến điều kiện truy vấn sai lệch hoặc gây hành vi ngoài dự kiến. Thay vào đó:
+An attacker can inject SQL syntax that alters the query predicate or causes unintended behavior. Instead:
 
 ```java
 String sql = "SELECT id, name FROM products WHERE name = ?";
@@ -603,61 +603,61 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Placeholder `?` dành cho **giá trị dữ liệu** (literal/parameter), không thể dùng tùy ý để thay thế tên bảng, tên cột, từ khóa SQL hay câu DDL hoàn chỉnh. Tên đối tượng động cần được lấy từ danh sách cho phép rõ ràng và ghép đúng quy tắc identifier của hệ quản trị; không đưa chuỗi tùy ý của người dùng vào tên bảng hoặc cột.
+The `?` placeholder is for **data values** (literals/parameters) and cannot arbitrarily substitute for table names, column names, SQL keywords, or full DDL statements. Dynamic object names must come from an explicit allowlist and follow the DBMS's identifier rules; never interpolate arbitrary user strings into table or column names.
 
-### Tài khoản JDBC cần được phân quyền đúng
+### JDBC Accounts Need Proper Privilege Separation
 
-| Loại tác vụ | Ví dụ quyền cần có | Lưu ý |
+| Task Type | Example Required Privileges | Notes |
 | --- | --- | --- |
-| Báo cáo chỉ đọc | `SELECT` trên bảng/view thích hợp. | Không cấp quyền sửa bảng nếu không cần. |
-| Nghiệp vụ ghi | `INSERT`, `UPDATE` hoặc `DELETE` ở phạm vi cần thiết. | Hạn chế cả đối tượng và thao tác. |
-| Migration | Quyền `CREATE`/`ALTER`/`DROP` thích hợp. | Tách khỏi tài khoản runtime thông thường khi có thể. |
-| Quản trị quyền | Quyền cấp/thu hồi role/privilege theo hệ DB. | Kiểm soát chặt, cần audit khi phù hợp. |
+| Read-only reports | `SELECT` on relevant tables/views. | Do not grant table-modification privileges unnecessarily. |
+| Write business logic | `INSERT`, `UPDATE`, or `DELETE` within required scope. | Restrict both target objects and operations. |
+| Migrations | Appropriate `CREATE`/`ALTER`/`DROP` privileges. | Separate from ordinary runtime accounts whenever possible. |
+| Privilege administration | Role/privilege grant and revoke rights per DB system. | Strictly controlled; audit when appropriate. |
 
-### Lỗi JDBC có thể xuất hiện ở mọi nhóm thao tác
+### JDBC Errors Can Occur Across Every Category
 
-- **Truy vấn:** bảng/cột không tồn tại, không có quyền `SELECT`, SQL sai cú pháp, timeout, lỗi chuyển kiểu dữ liệu.
-- **Cập nhật:** vi phạm khóa chính/khóa ngoại, vi phạm `NOT NULL`/`CHECK`, không có quyền ghi, deadlock hoặc lỗi transaction.
-- **DDL:** đối tượng đã tồn tại, phụ thuộc đối tượng, thiếu quyền quản trị hoặc cú pháp không được database hỗ trợ.
-- **DCL:** thiếu quyền cấp quyền hoặc role/người dùng không tồn tại.
-- **TCL:** thao tác trên transaction không hợp lệ, transaction đã bị đánh dấu thất bại hoặc kết nối bị đứt.
+- **Queries:** missing table/column, lacking `SELECT` privilege, SQL syntax errors, timeouts, type conversion failures.
+- **Updates:** primary/foreign key violations, `NOT NULL`/`CHECK` violations, lacking write privileges, deadlocks, or transaction errors.
+- **DDL:** object already exists, dependent objects exist, insufficient admin privileges, or unsupported syntax.
+- **DCL:** missing grant privileges or nonexistent role/user.
+- **TCL:** invalid transaction state, transaction marked failed, or dropped connection.
 
-Cả `executeQuery()` và `executeUpdate()` đều có thể ném `SQLException`. Nên xem `error.getSQLState()`, `error.getErrorCode()` và tài liệu database khi cần chẩn đoán; không tự mặc định mọi mã lỗi đều giống nhau giữa PostgreSQL, MySQL, Oracle, SQL Server và các driver khác.
+Both `executeQuery()` and `executeUpdate()` can throw `SQLException`. Inspect `error.getSQLState()`, `error.getErrorCode()`, and database documentation when diagnosing issues; never assume error codes are identical across PostgreSQL, MySQL, Oracle, SQL Server, and other drivers.
 
-## 10. Bảng ghi nhớ chọn cách xử lý
+## 10. Quick Reference Table for Choosing Handling Approaches
 
-| Yêu cầu nghiệp vụ | Ví dụ SQL | Kết quả thường mong đợi | Cách gọi JDBC điển hình |
+| Business Requirement | Example SQL | Expected Result Shape | Typical JDBC Call |
 | --- | --- | --- | --- |
-| Tìm sản phẩm theo ID | `SELECT ... WHERE id = ?` | 0 hoặc 1 hàng. | `executeQuery()`, đọc `ResultSet`. |
-| Lấy danh sách sản phẩm | `SELECT ... ORDER BY ...` | 0 đến nhiều hàng. | `executeQuery()`, lặp `ResultSet.next()`. |
-| Thêm sản phẩm | `INSERT INTO ... VALUES (?, ...)` | Số hàng được thêm, có thể kèm khóa sinh. | `executeUpdate()` và tùy chọn `getGeneratedKeys()`. |
-| Trừ số lượng tồn | `UPDATE ... WHERE ...` | Update count. | `executeUpdate()`, kiểm tra số hàng. |
-| Xóa bản ghi | `DELETE ... WHERE ...` | Update count. | `executeUpdate()`. |
-| Tạo bảng | `CREATE TABLE ...` | Không có tập hàng thông thường. | `executeUpdate()` hoặc `execute()` tùy driver. |
-| Cấp quyền | `GRANT ...` | Thường không trả về tập hàng. | Theo tài liệu driver; `execute()` phù hợp khi chưa chắc loại kết quả. |
-| Hoàn tất transaction | `COMMIT`/`ROLLBACK` | Xác nhận/hủy thay đổi. | `Connection.commit()`/`rollback()`. |
-| Cập nhật và trả về hàng | `UPDATE ... RETURNING ...` | Tập hàng do driver hỗ trợ. | `executeQuery()` hoặc `execute()` tùy driver. |
-| Thủ tục trả nhiều kết quả | `CALL ...` hoặc cú pháp riêng. | Nhiều update count/result set/output. | `CallableStatement.execute()` và xử lý các kết quả. |
+| Find product by ID | `SELECT ... WHERE id = ?` | 0 or 1 row. | `executeQuery()`, read `ResultSet`. |
+| List products | `SELECT ... ORDER BY ...` | 0 to many rows. | `executeQuery()`, loop `ResultSet.next()`. |
+| Insert product | `INSERT INTO ... VALUES (?, ...)` | Inserted row count, optionally with generated key. | `executeUpdate()` and optionally `getGeneratedKeys()`. |
+| Deduct stock | `UPDATE ... WHERE ...` | Update count. | `executeUpdate()`, check row count. |
+| Delete record | `DELETE ... WHERE ...` | Update count. | `executeUpdate()`. |
+| Create table | `CREATE TABLE ...` | Normally no row set. | `executeUpdate()` or `execute()` depending on driver. |
+| Grant privileges | `GRANT ...` | Normally does not return a row set. | Per driver docs; `execute()` fits when result type is uncertain. |
+| Finish transaction | `COMMIT`/`ROLLBACK` | Confirm/undo changes. | `Connection.commit()`/`rollback()`. |
+| Update and return rows | `UPDATE ... RETURNING ...` | Row set if supported by driver. | `executeQuery()` or `execute()` depending on driver. |
+| Procedure returning multiple results | `CALL ...` or vendor syntax. | Multiple update counts/result sets/outputs. | `CallableStatement.execute()` and process all results. |
 
-Khi một API không phù hợp với kiểu kết quả do lệnh SQL trả về, JDBC driver có thể ném `SQLException`. Không có quy tắc “mọi `SELECT` đều luôn an toàn” hoặc “mọi `UPDATE` đều chỉ trả về số hàng” áp dụng cho mọi hệ quản trị.
+When an API does not match the result shape returned by a SQL statement, the JDBC driver may throw `SQLException`. No universal rule such as "every `SELECT` is always side-effect-free" or "every `UPDATE` returns only a row count" holds across every DBMS.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. **Phân loại lệnh:** cho các câu `SELECT * FROM products`, `DELETE FROM products WHERE id = 5`, `ALTER TABLE products ADD COLUMN sku VARCHAR(50)`, `GRANT SELECT ON products TO report_user` và `ROLLBACK`. Hãy chỉ ra mục đích của mỗi câu theo DQL/DML/DDL/DCL/TCL.
-2. **Đoán kết quả:** `SELECT` không có hàng khớp điều kiện sẽ khiến `ResultSet.next()` trả về gì? `UPDATE products SET stock = 5 WHERE id = -1` có thể trả update count bao nhiêu?
-3. **Chọn JDBC API:** viết phương thức đọc `name` theo `id` bằng `executeQuery()` và phương thức đổi `price` theo `id` bằng `executeUpdate()`. Sử dụng `PreparedStatement` cho toàn bộ tham số.
-4. **Thử transaction:** dùng hai câu `UPDATE` trên cùng `Connection` với `autoCommit(false)`. Cố tình làm câu thứ hai lỗi, gọi `rollback()` và kiểm tra dữ liệu vẫn giữ nguyên.
-5. **Kiểm tra rủi ro DDL:** giải thích vì sao `DROP TABLE products` không nên chạy trong API xử lý đơn hàng, và ai nên có quyền thực hiện thay đổi schema.
-6. **Đọc kết quả lạ:** phân tích vì sao `execute()` trả `false` chưa đủ để khẳng định SQL thất bại. Hãy kiểm tra `getUpdateCount()` và `getMoreResults()` trong trường hợp cần xử lý nhiều kết quả.
+1. **Classify commands:** given `SELECT * FROM products`, `DELETE FROM products WHERE id = 5`, `ALTER TABLE products ADD COLUMN sku VARCHAR(50)`, `GRANT SELECT ON products TO report_user`, and `ROLLBACK`, state each statement's purpose under DQL/DML/DDL/DCL/TCL.
+2. **Predict results:** what does `ResultSet.next()` return for a `SELECT` with no matching rows? What update count might `UPDATE products SET stock = 5 WHERE id = -1` return?
+3. **Choose JDBC APIs:** write a method reading `name` by `id` via `executeQuery()` and a method updating `price` by `id` via `executeUpdate()`. Use `PreparedStatement` for all parameters.
+4. **Test transactions:** execute two `UPDATE` statements on the same `Connection` with `autoCommit(false)`. Intentionally make the second fail, call `rollback()`, and verify the data remains unchanged.
+5. **Assess DDL risk:** explain why `DROP TABLE products` should never run inside an order-processing API, and who should hold schema-change privileges.
+6. **Read unusual results:** analyze why `execute()` returning `false` does not prove the SQL failed. Inspect `getUpdateCount()` and `getMoreResults()` for handling multiple results.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**`executeQuery()` và `executeUpdate()` khác nhau thế nào?** Phương thức đầu mong đợi một `ResultSet`, phương thức sau mong đợi update count hoặc không có tập hàng. **`execute()` trả `true` có nghĩa SQL thành công không?** Không; nó có nghĩa kết quả đầu tiên là `ResultSet`. **Câu `SELECT` có luôn không ảnh hưởng hệ thống không?** Không; nó có thể tiêu tốn tài nguyên, lấy lock hoặc gọi hàm có tác dụng phụ tùy cơ sở dữ liệu.
+**How do `executeQuery()` and `executeUpdate()` differ?** The former expects a `ResultSet`; the latter expects an update count or no row set. **Does `execute()` returning `true` mean the SQL succeeded?** No; it means the first result is a `ResultSet`. **Is a `SELECT` query always free of system impact?** No; it can consume resources, acquire locks, or invoke functions with side effects depending on the database.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Phân loại SQL theo **mục đích**: đọc dữ liệu (truy vấn), sửa hàng (DML), quản lý cấu trúc (DDL), quyền (DCL) và transaction (TCL).
-- Phân loại **kiểu kết quả JDBC** riêng: `ResultSet`, update count hoặc không có kết quả; một số lệnh có thể tạo nhiều loại kết quả.
-- `executeQuery()` thường dùng khi lệnh trả về hàng; `executeUpdate()` thường dùng cho DML và một số DDL; `execute()` dùng khi cần xử lý các kiểu kết quả linh hoạt.
-- Dùng `PreparedStatement` và tham số `?` cho giá trị từ bên ngoài; kiểm tra update count, đóng tài nguyên và xử lý `SQLException` đúng cách.
-- Thao tác ghi cần cân nhắc transaction; thay đổi schema và phân quyền cần tài khoản phù hợp, kiểm soát tác động và hiểu quy tắc riêng của database.
+- Classify SQL by **purpose**: reading data (queries), modifying rows (DML), managing structure (DDL), privileges (DCL), and transactions (TCL).
+- Classify **JDBC result shapes** separately: `ResultSet`, update count, or no result; some statements produce multiple result types.
+- `executeQuery()` is normally used when statements return rows; `executeUpdate()` is normally used for DML and some DDL; `execute()` handles flexible or multi-result cases.
+- Use `PreparedStatement` and `?` parameters for external values; check update counts, close resources, and handle `SQLException` properly.
+- Write operations require transaction awareness; schema changes and privilege grants require appropriate accounts, impact control, and understanding of DBMS-specific rules.

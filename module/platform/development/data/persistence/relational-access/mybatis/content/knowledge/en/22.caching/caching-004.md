@@ -1,50 +1,50 @@
-# Ảnh hưởng của việc sửa đối tượng nhận từ cache cục bộ
+# Effects of Modifying Objects Returned from Local Cache
 
-Với `localCacheScope=SESSION`, MyBatis có thể trả lại chính đối tượng Java đã trả về ở một lần truy vấn trước trong cùng `SqlSession`. Nếu ứng dụng sửa đối tượng đó, lần truy vấn tiếp theo có thể nhận dữ liệu đã sửa trong bộ nhớ, mặc dù cơ sở dữ liệu chưa hề được cập nhật.
+With `localCacheScope=SESSION`, MyBatis can return the exact same Java object previously returned by an earlier query in the same `SqlSession`. If the application mutates that object, the next query may receive the in-memory modified data even though the database has never been updated.
 
-Hiện tượng này thường xuất hiện khi code dùng trực tiếp bean do mapper trả về để tính giá khuyến mãi, che thông tin nhạy cảm hoặc điều chỉnh dữ liệu cho màn hình. Nó ảnh hưởng cả bean đơn lẻ, danh sách và các đối tượng lồng nhau. Hiểu cơ chế chia sẻ tham chiếu giúp giữ SQL, trạng thái Java và ranh giới giao dịch nhất quán trong ứng dụng MyBatis.
+This phenomenon commonly occurs when code directly uses beans returned by a mapper to compute promotional prices, mask sensitive information, or adjust data for display. It affects single beans, lists, and nested objects alike. Understanding reference sharing helps keep SQL, Java state, and transaction boundaries consistent in a MyBatis application.
 
-## 1. Từ kết quả SQL đến đối tượng được dùng lại
+## 1. From SQL Result to Reused Object
 
-Cache cục bộ thuộc executor gắn với một `SqlSession`. Với phạm vi `SESSION` mặc định, kết quả truy vấn có thể được giữ lại cho những lần gọi phù hợp tiếp theo trong session đó.
+The local cache belongs to the executor bound to a `SqlSession`. With the default `SESSION` scope, query results can be retained for subsequent matching calls in that session.
 
-Khóa cache có các thành phần như ID của mapped statement, SQL thực tế, tham số, thông tin phân trang và môi trường khi được cấu hình. Điều đó có nghĩa là “cùng sản phẩm” chưa đủ để bảo đảm tái sử dụng. Ta cần cùng truy vấn và các thành phần khóa tương ứng.
+The cache key includes components such as the mapped statement ID, actual SQL, parameters, pagination information, and environment when configured. This means “same product” is not enough to guarantee reuse. You need the same query and matching key components.
 
-Ví dụ với cùng statement và cùng tham số:
+Example with the same statement and parameters:
 
 ```java
 Product first = mapper.findById(10L);
 Product second = mapper.findById(10L);
 ```
 
-Nếu hai lời gọi chạy trong cùng session, sử dụng `localCacheScope=SESSION`, không có thao tác xóa cache ở giữa và không bị một đường xử lý cache khác chi phối, `first` và `second` có thể là hai biến cùng trỏ tới một đối tượng.
+If both calls run in the same session, use `localCacheScope=SESSION`, have no cache-clearing operation in between, and are not governed by another cache path, `first` and `second` can be two variables pointing to the same object.
 
 ```text
 first --------------------+
                           |
                           v
-                    Product trong bộ nhớ
+                    Product in memory
                           ^
                           |
 second -------------------+
 
-Cache cục bộ giữ kết quả có chứa tham chiếu tới Product này.
+The local cache holds a result containing a reference to this Product.
 ```
 
-Cache cục bộ không tự tạo một bản sao độc lập mỗi lần trả kết quả. Vì vậy:
+The local cache does not automatically create an independent copy each time it returns a result. Therefore:
 
 ```java
-first.setName("Tên dùng riêng cho màn hình");
+first.setName("Name used only for display");
 
 System.out.println(second.getName());
-// Có thể in: Tên dùng riêng cho màn hình
+// May print: Name used only for display
 ```
 
-Đây là hiệu ứng chia sẻ đối tượng trong bộ nhớ. Nó không chứng minh có lệnh ghi dữ liệu nào được thực hiện.
+This is an effect of in-memory object sharing. It does not prove any write statement was executed.
 
-## 2. Ví dụ tối thiểu, tách riêng cache cục bộ
+## 2. Minimal Example Isolating the Local Cache
 
-Để tránh nhầm với cache cấp hai, ví dụ dùng statement có `useCache=false` và không khai báo `<cache/>` ở mapper. Cấu hình phạm vi cục bộ được đặt rõ ràng:
+To avoid confusion with the second-level cache, the example uses statements with `useCache=false` and does not declare `<cache/>` on the mapper. The local scope is configured explicitly:
 
 ```xml
 <settings>
@@ -52,7 +52,7 @@ System.out.println(second.getName());
 </settings>
 ```
 
-### 2.1. Bảng dữ liệu
+### 2.1. Data Table
 
 ```sql
 CREATE TABLE product (
@@ -65,7 +65,7 @@ INSERT INTO product(id, name, price)
 VALUES (10, 'Ban phim', 350000.00);
 ```
 
-### 2.2. Bean và mapper
+### 2.2. Bean and Mapper
 
 ```java
 package example.product;
@@ -156,11 +156,11 @@ public interface ProductMapper {
 </mapper>
 ```
 
-`useCache=false` kiểm soát cache cấp hai của statement. Nó không ngăn MyBatis sử dụng cache cục bộ.
+`useCache=false` controls the statement's second-level cache. It does not prevent MyBatis from using the local cache.
 
-### 2.3. Sửa bean rồi đọc lại
+### 2.3. Modifying a Bean Then Reading Again
 
-Đoạn code sau giả định `sqlSessionFactory` đã được tạo với cấu hình và mapper trên:
+The following snippet assumes `sqlSessionFactory` has been created with the configuration and mapper above:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -173,18 +173,18 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 
     Product second = mapper.findById(10L);
 
-    System.out.println(first == second); // true trong thiết lập này.
+    System.out.println(first == second); // true in this setup.
     System.out.println(second.getPrice()); // 299000.00
 }
 ```
 
-Trong thiết lập của ví dụ, chỉ truy vấn đầu tiên cần chạy SQL. Lần thứ hai dùng kết quả cục bộ đang chứa đối tượng đã sửa.
+In this example setup, only the first query needs to run SQL. The second call uses the local result containing the modified object.
 
-Dữ liệu trong bảng vẫn là `350000.00`, vì không có lời gọi `updatePrice`. Có thể xác minh bằng một truy vấn JDBC trực tiếp hoặc bằng một `SqlSession` mới sau khi kết thúc session trên. Cần tránh có giao dịch khác sửa cùng dữ liệu trong lúc thử nghiệm.
+The data in the table remains `350000.00` because `updatePrice` was never called. This can be verified with a direct JDBC query or a new `SqlSession` after the session above ends. Avoid having other transactions modify the same data during the test.
 
-## 3. Sửa đối tượng không phải dirty checking
+## 3. Modifying Objects Is Not Dirty Checking
 
-MyBatis ánh xạ dữ liệu và thực thi SQL do ứng dụng chỉ định. Nó không mặc định theo dõi mọi thuộc tính bean để tự sinh lệnh ghi khi commit.
+MyBatis maps data and executes SQL specified by the application. It does not track every bean property by default to automatically generate write statements on commit.
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -196,9 +196,9 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Nếu không có code nào khác thực hiện lệnh ghi, đoạn này không đổi giá trong bảng `product`. `commit()` không tự chuyển thay đổi của bean thành câu `UPDATE`.
+If no other code runs a write statement, this snippet does not change the price in the `product` table. `commit()` does not automatically turn bean mutations into an `UPDATE` statement.
 
-Muốn ghi dữ liệu, phải thực thi mapped statement:
+To write data, you must execute a mapped statement:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -209,12 +209,12 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Cũng cần phân biệt hai loại rollback:
+Also distinguish two types of rollback:
 
-- Rollback giao dịch cơ sở dữ liệu hủy các thay đổi SQL chưa commit theo khả năng của cơ sở dữ liệu.
-- Rollback không chạy ngược các setter mà ứng dụng đã gọi trên những đối tượng Java đang được giữ ở nơi khác.
+- Database transaction rollback undoes uncommitted SQL changes as supported by the database.
+- Rollback does not undo setter calls that the application already invoked on Java objects held elsewhere.
 
-Ví dụ:
+Example:
 
 ```java
 Product product;
@@ -222,47 +222,47 @@ Product product;
 try (SqlSession session = sqlSessionFactory.openSession()) {
     ProductMapper mapper = session.getMapper(ProductMapper.class);
     product = mapper.findById(10L);
-    product.setName("Tên tạm trong Java");
+    product.setName("Temporary name in Java");
 
     session.rollback();
 }
 
-System.out.println(product.getName()); // Vẫn là Tên tạm trong Java.
+System.out.println(product.getName()); // Still Temporary name in Java.
 ```
 
-Cache cục bộ được xóa trong đường xử lý rollback, nhưng tham chiếu `product` vẫn tồn tại. Xóa một mục cache không đồng nghĩa biến đổi ngược đối tượng mà code khác đang cầm.
+The local cache is cleared during the rollback path, but the `product` reference still exists. Clearing a cache entry does not mean reverting objects held by other code.
 
-## 4. Tác động lên danh sách và đồ thị đối tượng
+## 4. Impact on Lists and Object Graphs
 
-### 4.1. Sửa phần tử trong danh sách
+### 4.1. Modifying Elements Inside a List
 
 ```java
 List<Product> products = mapper.findAll();
-products.get(0).setName("Tên đã định dạng");
+products.get(0).setName("Formatted name");
 
 List<Product> again = mapper.findAll();
 System.out.println(again.get(0).getName());
 ```
 
-Với cách trả `List<Product>` thông thường trong thiết lập ví dụ, cache cục bộ có thể tái sử dụng danh sách kết quả và những bean bên trong. Lần đọc lại có thể thấy tên đã định dạng.
+With the regular `List<Product>` return in this example setup, the local cache can reuse the result list and the beans inside it. Reading again can observe the formatted name.
 
-Ngay cả khi ứng dụng tạo một danh sách mới, các phần tử vẫn có thể dùng chung:
+Even if the application creates a new list, the elements can still be shared:
 
 ```java
 List<Product> original = mapper.findAll();
 List<Product> copiedList = new ArrayList<>(original);
 
-copiedList.get(0).setName("Đã đổi trên phần tử dùng chung");
+copiedList.get(0).setName("Changed on shared element");
 
 System.out.println(original.get(0).getName());
-// Đã đổi trên phần tử dùng chung
+// Changed on shared element
 ```
 
-`new ArrayList<>(original)` sao chép cấu trúc danh sách, không sao chép từng `Product`.
+`new ArrayList<>(original)` copies the list structure, not each `Product`.
 
-### 4.2. Sửa cấu trúc danh sách
+### 4.2. Modifying List Structure
 
-Với một mapper trả danh sách được MyBatis dùng trực tiếp, việc sắp xếp, thêm hoặc xóa phần tử có thể tác động tới danh sách kết quả được dùng lại:
+With a mapper returning a list used directly by MyBatis, sorting, adding, or removing elements can affect the reused result list:
 
 ```java
 List<Product> products = mapper.findAll();
@@ -272,13 +272,13 @@ products.sort(Comparator.comparing(Product::getName));
 List<Product> again = mapper.findAll();
 ```
 
-Không nên mặc định `again` phản ánh đúng tập hàng và thứ tự `ORDER BY` ban đầu. Trong trường hợp này, kết quả cục bộ có thể đã bị lọc và sắp xếp trong bộ nhớ.
+Do not assume `again` reflects the original row set and `ORDER BY` ordering. In this case, the local result may have been filtered and sorted in memory.
 
-Chi tiết lớp collection còn phụ thuộc kiểu trả về, bước chuyển đổi của mapper hoặc các interceptor. Không dựa vào giả định mọi kiểu collection đều giữ cùng tham chiếu. Nguyên tắc thiết kế an toàn là coi kết quả mapper như dữ liệu không được tùy tiện biến đổi để phục vụ một nhánh xử lý khác.
+Collection class details also depend on return types, mapper conversion steps, or interceptors. Do not rely on assuming every collection type keeps the same reference. A safe design principle is to treat mapper results as data not to be arbitrarily mutated to serve another processing branch.
 
-### 4.3. Đối tượng lồng nhau
+### 4.3. Nested Objects
 
-Giả sử `Order` có `Customer` và `List<OrderLine>`. Những thay đổi sau đều có thể ảnh hưởng người dùng cùng đồ thị đối tượng:
+Suppose `Order` has `Customer` and `List<OrderLine>`. The following changes can all affect consumers sharing the object graph:
 
 ```java
 order.getCustomer().setEmail("***");
@@ -286,13 +286,13 @@ order.getLines().get(0).setQuantity(0);
 order.getLines().clear();
 ```
 
-Sao chép riêng `Order` nhưng tiếp tục gán cùng `customer` hoặc cùng `lines` là sao chép nông. Nó chưa cô lập các đối tượng có thể thay đổi ở bên trong.
+Copying only `Order` while still assigning the same `customer` or `lines` is a shallow copy. It does not isolate the mutable objects inside.
 
-Khi thiết kế bản sao hoặc DTO, phải xác định rõ độ sâu của dữ liệu cần độc lập. Không nhất thiết sao chép toàn bộ đồ thị nếu nhu cầu chỉ là trả vài trường ra giao diện; một mô hình đầu ra nhỏ thường rõ ràng hơn.
+When designing copies or DTOs, explicitly determine the depth of data that needs independence. Copying the entire graph is unnecessary if only a few fields need to be returned to the UI; a small output model is usually clearer.
 
-## 5. Rủi ro nghiệp vụ thường gặp
+## 5. Common Business Risks
 
-### 5.1. Tính giá hiển thị làm thay đổi giá nguồn
+### 5.1. Computing Display Price Alters Source Price
 
 ```java
 Product product = mapper.findById(id);
@@ -301,40 +301,40 @@ product.setPrice(product.getPrice().multiply(new BigDecimal("0.90")));
 Product usedForValidation = mapper.findById(id);
 ```
 
-Nếu hai lời gọi dùng cùng session và cùng khóa cache, bước kiểm tra sau có thể nhìn thấy giá đã giảm. Khi code tiếp tục áp dụng mức giảm lần nữa, mức giảm có thể bị tính chồng.
+If both calls share the same session and cache key, the subsequent validation step can see the discounted price. If code applies the discount again, the discount can stack.
 
-Cách sửa thích hợp là giữ giá gốc trong đối tượng đọc và tạo giá hiển thị ở DTO riêng, thay vì gán đè lên nguồn dữ liệu dùng chung.
+The proper fix is to keep the original price in the read object and produce the display price in a separate DTO, instead of overwriting the shared source data.
 
-### 5.2. Che dữ liệu trước khi trả response
+### 5.2. Masking Data Before Returning a Response
 
 ```java
 Customer customer = mapper.findCustomer(id);
 customer.setEmail(maskEmail(customer.getEmail()));
 ```
 
-Nếu trong cùng đơn vị công việc còn có nhánh gửi thông báo, ghi nhật ký nghiệp vụ hoặc kiểm tra quyền dùng đối tượng đó, chúng có thể nhận email đã che. Việc thay đổi để trình bày đã lan sang xử lý nghiệp vụ.
+If within the same unit of work another branch sends notifications, logs business events, or checks permissions using that object, it may receive the masked email. A presentation change has leaked into business processing.
 
-Nên ánh xạ sang response chứa email đã che. Dữ liệu gốc phục vụ nghiệp vụ vẫn được giữ nguyên trong phạm vi công việc.
+Instead, map to a response containing the masked email. The original data for business logic remains intact throughout the unit of work.
 
-### 5.3. Tạo giá trị tạm rồi vô tình ghi lại
+### 5.3. Creating a Temporary Value and Accidentally Persisting It
 
-Sửa đối tượng không tự ghi vào cơ sở dữ liệu, nhưng đối tượng bị sửa có thể được đưa vào một lệnh ghi sau đó:
+Mutating an object does not automatically write to the database, yet the mutated object can be passed into a later write statement:
 
 ```java
 Product product = mapper.findById(id);
 product.setPrice(displayPrice);
 
-// Nhiều bước xử lý khác...
+// Many other processing steps...
 mapper.updatePrice(product.getId(), product.getPrice());
 ```
 
-Lúc này giá hiển thị thực sự được truyền vào SQL. Nguyên nhân là luồng dữ liệu của ứng dụng, không phải MyBatis tự dirty checking.
+At that point, the display price is actually passed into SQL. The cause is the application's data flow, not MyBatis automatic dirty checking.
 
-Tách command cập nhật khỏi bean đọc giúp người đọc code thấy rõ trường nào được phép ghi và giá trị đến từ đâu.
+Separating update commands from read beans helps code readers clearly see which fields are allowed to be written and where values come from.
 
-## 6. Cách xử lý ưu tiên: chuyển sang mô hình đầu ra riêng
+## 6. Preferred Approach: Convert to a Dedicated Output Model
 
-Một cách đơn giản là tạo DTO chỉ chứa dữ liệu cần trả về. Ví dụ dưới đây dùng `record`, phù hợp khi dự án sử dụng Java hỗ trợ record:
+A simple approach is creating a DTO containing only the data to return. The example below uses `record`, suitable when the project uses a Java version supporting records:
 
 ```java
 public record ProductView(
@@ -358,17 +358,17 @@ ProductView view = new ProductView(
         displayPrice);
 ```
 
-Code không sửa bean nguồn. `String` và `BigDecimal` là các kiểu bất biến, nên dùng lại các giá trị đó trong DTO không tạo rủi ro setter trên chính giá trị.
+The code does not modify the source bean. `String` and `BigDecimal` are immutable types, so reusing those values in the DTO introduces no setter risk on the values themselves.
 
-Nếu DTO chứa collection hoặc bean có thể thay đổi, `record` không tự cung cấp tính bất biến sâu. Ví dụ một trường `List<OrderLine>` vẫn có thể chứa các `OrderLine` có setter. Hãy ánh xạ phần tử sang kiểu bất biến phù hợp, đồng thời sao chép hoặc bảo vệ collection nếu cần.
+If a DTO contains collections or mutable beans, `record` does not automatically provide deep immutability. For example, a `List<OrderLine>` field can still hold `OrderLine` instances with setters. Map elements to an appropriate immutable type, and copy or protect the collection if needed.
 
-`Collections.unmodifiableList(source)` chỉ tạo lớp nhìn không cho phép sửa cấu trúc qua lớp nhìn đó. Nó không sao chép nguồn và không ngăn việc sửa từng phần tử. `List.copyOf(source)` tạo danh sách không cho sửa cấu trúc nhưng vẫn giữ tham chiếu tới các phần tử. Cả hai đều chưa thay thế việc thiết kế phần tử bất biến.
+`Collections.unmodifiableList(source)` only creates a view that forbids structural modification through that view. It does not copy the source and does not prevent mutating individual elements. `List.copyOf(source)` creates a structurally unmodifiable list yet still holds references to the elements. Neither replaces designing immutable elements.
 
-Với dự án chưa dùng record, có thể sử dụng class DTO có trường `final`, constructor và getter. Điều quyết định là cách quản lý dữ liệu có thể thay đổi, không phải cú pháp khai báo.
+For projects not yet using records, a DTO class with `final` fields, a constructor, and getters can be used. What matters is how mutable data is managed, not the declaration syntax.
 
-## 7. Khi thực sự cần một bean có thể sửa độc lập
+## 7. When an Independently Mutable Bean Is Actually Needed
 
-Nếu nghiệp vụ cần chỉnh sửa trên một bản nháp, hãy tạo bản sao tường minh:
+If business logic needs to edit a draft, create an explicit copy:
 
 ```java
 static Product copyProduct(Product source) {
@@ -387,9 +387,9 @@ Product draft = copyProduct(loaded);
 draft.setPrice(new BigDecimal("299000.00"));
 ```
 
-Trong ví dụ này, sao chép các trường là đủ vì `long`, `String` và `BigDecimal` không tạo một đồ thị bean lồng nhau có thể sửa. Nếu thêm `Date`, mảng, collection hoặc bean con có setter, cần đánh giá lại cách sao chép.
+In this example, copying the fields suffices because `long`, `String`, and `BigDecimal` do not form a mutable nested bean graph. If `Date`, arrays, collections, or mutable child beans are added, re-evaluate how copying is done.
 
-Đối với danh sách:
+For lists:
 
 ```java
 List<Product> loaded = mapper.findAll();
@@ -398,31 +398,31 @@ List<Product> drafts = loaded.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 
 drafts.sort(Comparator.comparing(Product::getName));
-drafts.get(0).setName("Tên trên bản nháp");
+drafts.get(0).setName("Draft name");
 ```
 
-`MyService` ở đây là lớp chứa phương thức `copyProduct`. Danh sách mới có các bean mới, nên thay đổi cấu trúc hoặc các trường được sao chép không tác động danh sách nguồn trong ví dụ.
+Here `MyService` is the class containing `copyProduct`. The new list has new beans, so structural changes or changes to the copied fields do not affect the source list in the example.
 
-Không cần dùng tuần tự hóa để sao chép mọi đối tượng. Ánh xạ tường minh giúp nhìn thấy trường nào được mang sang, trường nào được tính lại và nơi nào còn chia sẻ tham chiếu.
+You do not need serialization to copy every object. Explicit mapping makes it visible which fields are carried over, which are recomputed, and where references are still shared.
 
-## 8. Xóa cache hoặc đổi phạm vi có giải quyết được không?
+## 8. Can Clearing Cache or Changing Scope Solve It?
 
-### 8.1. `clearCache()` làm mới lần đọc, không sửa đối tượng cũ
+### 8.1. `clearCache()` Refreshes Reads, Not Old Objects
 
 ```java
 Product first = mapper.findById(10L);
-first.setName("Tên tạm");
+first.setName("Temporary name");
 
 session.clearCache();
 
 Product fresh = mapper.findById(10L);
 ```
 
-Trong ví dụ đã tách khỏi cache cấp hai, lần đọc sau `clearCache()` chạy SQL và ánh xạ đối tượng mới. `first` vẫn giữ tên tạm; `fresh` phản ánh dữ liệu đọc được từ cơ sở dữ liệu theo giao dịch hiện hành.
+In this example isolated from the second-level cache, the read after `clearCache()` runs SQL and maps a new object. `first` retains the temporary name; `fresh` reflects the data read from the database under the current transaction.
 
-Không nên rải `clearCache()` khắp service để sửa việc dùng chung đối tượng. Điều đó che mờ quyền sở hữu dữ liệu, làm tăng số lượt SQL và có thể không giải quyết các tham chiếu đã lan sang nơi khác.
+Avoid scattering `clearCache()` throughout services to fix object sharing. Doing so obscures data ownership, increases SQL round trips, and may fail to resolve references already leaked elsewhere.
 
-Nếu mapper có cache cấp hai, `clearCache()` chỉ xóa cache cục bộ. Lần đọc tiếp theo vẫn có thể lấy từ cấp hai. Vì vậy, nó không phải cam kết “đọc lại chắc chắn đi đến cơ sở dữ liệu”.
+If the mapper has a second-level cache, `clearCache()` only clears the local cache. The next read can still come from the second-level cache. Therefore, it is not a guarantee that “re-reading definitely hits the database.”
 
 ### 8.2. `localCacheScope=STATEMENT`
 
@@ -432,26 +432,26 @@ Nếu mapper có cache cấp hai, `clearCache()` chỉ xóa cache cục bộ. L�
 </settings>
 ```
 
-Với phạm vi này, các lời gọi statement độc lập không tái sử dụng kết quả cục bộ của nhau như ở `SESSION`. Trong ví dụ không dùng cache cấp hai, gọi lại `findById` sẽ truy vấn lại và tạo kết quả mới theo ánh xạ thông thường.
+With this scope, independent statement calls do not reuse each other's local results as in `SESSION`. In the example without second-level cache, calling `findById` again queries again and creates a new result via normal mapping.
 
-Tuy nhiên:
+However:
 
-- Các biến đã cùng trỏ tới một đối tượng vẫn cùng thấy thay đổi trên đối tượng đó.
-- Sao chép nông vẫn chia sẻ các phần tử hoặc bean con.
-- Cache cấp hai vẫn cần được đánh giá riêng nếu đang bật.
-- Số lượt truy vấn có thể tăng, đặc biệt ở luồng gọi mapper lặp lại.
+- Variables already pointing to the same object still see changes to that object.
+- Shallow copies still share elements or child beans.
+- Second-level cache still needs separate evaluation if enabled.
+- Query counts may increase, especially in flows with repeated mapper calls.
 
-Đây là lựa chọn phạm vi cache để cân bằng hành vi và hiệu năng, không thay thế việc thiết kế mô hình dữ liệu đúng mục đích.
+This is a cache scope choice to balance behavior and performance, not a substitute for designing purpose-built data models.
 
-### 8.3. Lệnh ghi, commit và rollback
+### 8.3. Writes, Commit, and Rollback
 
-Các đường xử lý ghi qua executor, `commit`, `rollback` và đóng session thường làm cache cục bộ bị xóa. Nhưng chúng không hoàn nguyên hay làm bất biến những bean đã trả về.
+Write paths through the executor, `commit`, `rollback`, and closing the session typically cause the local cache to be cleared. Yet they do not revert or make immutable the beans already returned.
 
-Không gọi `commit()` chỉ để tạo ra một đối tượng mới: commit có ý nghĩa giao dịch và có thể xác nhận những thay đổi SQL khác. Nếu chỉ cần một bản nháp độc lập, hãy tạo bản sao; nếu cần kiểm soát cache, dùng cơ chế cache phù hợp với vòng đời giao dịch.
+Do not call `commit()` just to get a fresh object: commit carries transactional semantics and may confirm other SQL changes. If you just need an independent draft, make a copy; if you need cache control, use cache mechanisms aligned with the transaction lifecycle.
 
-## 9. Khi dùng MyBatis với Spring
+## 9. When Using MyBatis with Spring
 
-Mapper bean thường được dùng lâu dài, nhưng `SqlSession` thực tế được MyBatis-Spring quản lý theo ngữ cảnh thực thi và giao dịch. Hai lời gọi mapper trong cùng giao dịch có thể dùng chung session, vì vậy cũng có thể gặp chia sẻ đối tượng qua cache cục bộ.
+Mapper beans are usually long-lived, while the actual `SqlSession` is managed by MyBatis-Spring according to execution context and transaction. Two mapper calls within the same transaction can share a session, and thus can also encounter object sharing via the local cache.
 
 ```java
 @Service
@@ -478,19 +478,19 @@ public class ProductService {
 }
 ```
 
-DTO được tạo ngay trong service giúp giới hạn nơi đối tượng mapper được dùng và tránh biến đổi nó cho mục đích hiển thị.
+Creating the DTO right in the service limits where the mapper object is used and avoids mutating it for display purposes.
 
-`@Transactional(readOnly=true)` không khóa các setter của JavaBean. Code vẫn có thể thay đổi bean trong bộ nhớ. Cờ này cũng không biến MyBatis thành cơ chế tự theo dõi thay đổi đối tượng.
+`@Transactional(readOnly = true)` does not lock JavaBean setters. Code can still mutate the bean in memory. This flag also does not turn MyBatis into an automatic object-change tracker.
 
-Khi mapper được gọi ngoài giao dịch, các lời gọi riêng lẻ thường không dùng chung session. Việc hiện tượng không xuất hiện ở một màn hình không chứng minh toàn bộ hệ thống không có rủi ro; phạm vi giao dịch khác nhau có thể tạo hành vi khác nhau.
+When a mapper is called outside a transaction, individual calls generally do not share a session. The fact that the symptom does not appear on one screen does not prove the whole system is free of risk; different transaction boundaries can yield different behavior.
 
-Không chia sẻ một `SqlSession` tự mở giữa nhiều luồng. `SqlSessionTemplate` được thiết kế để quản lý việc truy cập session trong tích hợp Spring, nhưng điều đó không làm các bean kết quả có setter trở thành đối tượng an toàn khi sửa đồng thời.
+Do not share a manually opened `SqlSession` across multiple threads. `SqlSessionTemplate` is designed to manage session access in Spring integration, yet that does not make result beans with setters safe for concurrent mutation.
 
-## 10. Kiểm chứng bằng kiểm thử tích hợp
+## 10. Verifying with Integration Tests
 
-Một phép kiểm tra có ích cần quan sát đồng thời ba thứ: tham chiếu Java, số lượt SQL và giá trị thật trong cơ sở dữ liệu. Chỉ kiểm tra giá trị ở lần gọi mapper thứ hai sẽ dễ nhầm trạng thái bộ nhớ với trạng thái đã lưu.
+A useful test should observe three things simultaneously: Java references, SQL execution counts, and actual database values. Checking only the value returned by the second mapper call makes it easy to confuse in-memory state with persisted state.
 
-Ví dụ JUnit 5 sau dùng mapper và cấu hình không có cache cấp hai ở trên. Dữ liệu được chuẩn bị với `id=10`, giá `350000.00`, không có tiến trình khác cập nhật:
+The following JUnit 5 example uses the mapper and configuration without second-level cache above. Data is prepared with `id=10`, price `350000.00`, and no other process updating it:
 
 ```java
 @Test
@@ -520,30 +520,30 @@ void changingReturnedBeanDoesNotUpdateDatabase() {
 }
 ```
 
-Các import JUnit dùng `org.junit.jupiter.api.Test` và các phương thức trong `org.junit.jupiter.api.Assertions`. So sánh `BigDecimal` bằng `compareTo` giúp tập trung vào giá trị số, tránh phụ thuộc số chữ số thập phân do trình điều khiển trả về.
+JUnit imports use `org.junit.jupiter.api.Test` and assertions in `org.junit.jupiter.api.Assertions`. Comparing `BigDecimal` with `compareTo` focuses on numeric value, avoiding dependence on the decimal scale returned by the driver.
 
-Có thể bổ sung các tình huống sau theo rủi ro của ứng dụng:
+Additional scenarios can be added based on application risks:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Sửa bean rồi gọi lại cùng statement | Cùng tham chiếu và dữ liệu trong bộ nhớ đã đổi ở phạm vi `SESSION` |
-| Sửa bean rồi đọc bằng session mới | Cơ sở dữ liệu giữ giá trị cũ nếu chưa có SQL ghi |
-| Sửa bean rồi gọi `commit()` mà không ghi | Không phát sinh `UPDATE` tự động |
-| Rollback sau khi sửa bean | Dữ liệu SQL không đổi; bean mà code còn giữ vẫn chứa giá trị đã sửa |
-| Chỉ sao chép danh sách bằng `new ArrayList<>(source)` | Bean phần tử vẫn dùng chung |
-| Ánh xạ sang DTO độc lập | Biến đổi dữ liệu hiển thị không làm đổi bean nguồn |
-| Chuyển sang `STATEMENT`, bỏ qua cấp hai | Hai lời gọi độc lập không dùng lại kết quả cục bộ |
-| Có lệnh ghi ở giữa hai lần đọc | Cache cục bộ bị xóa và kết quả được nạp lại theo cấu hình |
+| Mutate bean then call same statement again | Same reference and in-memory data changed under `SESSION` scope |
+| Mutate bean then read with a new session | Database retains old value if no write SQL ran |
+| Mutate bean then call `commit()` without writing | No automatic `UPDATE` is generated |
+| Rollback after mutating bean | SQL data is unchanged; bean still held by code keeps modified value |
+| Copy only list with `new ArrayList<>(source)` | Element beans are still shared |
+| Map to an independent DTO | Transforming display data does not alter source bean |
+| Switch to `STATEMENT`, bypass second-level cache | Two independent calls do not reuse local result |
+| Write statement between two reads | Local cache is cleared and result is reloaded per configuration |
 
-Khi đo SQL, đếm thao tác thực sự qua JDBC hoặc quan sát log phù hợp. Tránh suy ra cache hit chỉ vì lời gọi thứ hai chạy nhanh.
+When measuring SQL, count actual operations via JDBC or inspect appropriate logs. Avoid inferring a cache hit merely because the second call runs fast.
 
-## 11. Quy tắc áp dụng trong code hằng ngày
+## 11. Daily Coding Rules to Apply
 
-- Coi kết quả mapper là dữ liệu nguồn của đơn vị công việc; tạo DTO hoặc bản nháp khi cần biến đổi.
-- Tách dữ liệu đọc, dữ liệu hiển thị và tham số cập nhật khi chúng có mục đích khác nhau.
-- Với collection, phân biệt rõ sao chép danh sách và sao chép từng phần tử.
-- Với đồ thị đối tượng, kiểm tra bean con và các trường mutable trước khi khẳng định bản sao đã độc lập.
-- Dùng `clearCache()` hoặc `STATEMENT` để giải quyết nhu cầu phạm vi cache cụ thể, đồng thời kiểm tra tác động tới SQL và cache cấp hai.
-- Giữ session và giao dịch có vòng đời phù hợp, không kéo dài chỉ để tăng khả năng tái sử dụng cache.
+- Treat mapper results as source data for the unit of work; create a DTO or draft when transformations are needed.
+- Separate read data, display data, and update parameters when they serve different purposes.
+- For collections, clearly distinguish copying the list from copying each element.
+- For object graphs, check child beans and mutable fields before claiming a copy is independent.
+- Use `clearCache()` or `STATEMENT` to address specific cache-scope needs while checking impacts on SQL and second-level cache.
+- Keep sessions and transactions appropriately scoped; do not prolong them just to increase cache reuse.
 
-Điểm cần giữ vững là một thay đổi trên đối tượng Java, một mục cache bị xóa và một câu SQL được commit là ba sự kiện khác nhau. Khi code thể hiện rõ sự khác biệt đó, việc tận dụng cache cục bộ sẽ ít gây bất ngờ hơn và hành vi đọc/ghi dễ kiểm chứng hơn.
+The core takeaway is that a change to a Java object, a cleared cache entry, and a committed SQL statement are three distinct events. When code clearly reflects that distinction, leveraging the local cache produces fewer surprises and read/write behavior is easier to verify.

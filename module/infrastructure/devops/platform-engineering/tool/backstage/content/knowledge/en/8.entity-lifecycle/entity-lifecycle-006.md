@@ -1,37 +1,37 @@
-# Quản lý orphaned entity và chính sách khi nguồn bị loại bỏ
+# Managing Orphaned Entities and Policies When Sources Are Removed
 
-## 1. Vì sao entity có thể trở thành orphan?
+## 1. Why Can an Entity Become Orphaned?
 
-Trong module **DEVOPS_BACKSTAGE**, Software Catalog tập hợp metadata về Component, API, System, Resource, User và Group từ nhiều nguồn như Git repository, GitHub discovery, LDAP hoặc hệ thống nội bộ. Các nguồn này liên tục thay đổi: repository có thể bị xóa, file `catalog-info.yaml` có thể được di chuyển, location có thể bị unregister, provider có thể bị gỡ khỏi backend hoặc một entity con không còn được nguồn cha phát ra.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog aggregates metadata about Components, APIs, Systems, Resources, Users, and Groups from many sources such as Git repositories, GitHub discovery, LDAP, or internal systems. These sources constantly change: a repository may be deleted, a `catalog-info.yaml` file may be moved, a location may be unregistered, a provider may be removed from the backend, or a child entity may stop being emitted by a parent source.
 
-Catalog cần xử lý những thay đổi đó để tránh giữ lại entity đã mất nguồn gốc. Một entity còn tồn tại trong database nhưng không còn được nguồn nào quản lý hoặc tham chiếu theo luồng ingestion có thể trở thành **orphaned entity**. Nếu không có chính sách phù hợp, portal có thể hiển thị dịch vụ đã ngừng tồn tại; ngược lại, xóa quá sớm có thể làm mất metadata mà một nguồn khác vẫn cần.
+The Catalog must handle those changes to avoid keeping entities that have lost their origin. An entity still existing in the database that is no longer managed or referenced by any source in the ingestion flow can become an **orphaned entity**. Without an appropriate policy, the portal may show services that no longer exist; conversely, deleting too aggressively can lose metadata another source still needs.
 
-Trong bài này, chúng ta sẽ tìm hiểu:
+In this lesson, we will explore:
 
-- Vòng đời entity từ lúc được đăng ký tới khi processing, stitching và lưu trữ.
-- Quan hệ giữa Location, Entity Provider và entity được phát ra.
-- Cách Catalog nhận biết entity orphan và annotation `backstage.io/orphan`.
-- Sự khác nhau giữa `catalog.orphanStrategy` và `catalog.orphanProviderStrategy`.
-- Tác động của unregister Location, thay đổi discovery filter, xóa repository và gỡ provider.
-- Cách chọn chính sách giữ/xóa dữ liệu, kiểm tra ảnh hưởng và xử lý an toàn.
+- The entity lifecycle from registration through processing, stitching, and persistence.
+- The relationship between Locations, Entity Providers, and emitted entities.
+- How the Catalog detects orphaned entities and the `backstage.io/orphan` annotation.
+- The difference between `catalog.orphanStrategy` and `catalog.orphanProviderStrategy`.
+- The impact of unregistering a Location, changing discovery filters, deleting repositories, and removing providers.
+- How to choose retention/deletion policies, assess impact, and handle removals safely.
 
-## 2. Vòng đời của entity trong Catalog
+## 2. Entity Lifecycle in the Catalog
 
-Một entity thường đi qua các giai đoạn sau:
+An entity typically passes through the following stages:
 
 ~~~mermaid
 flowchart TD
-    SRC["Nguồn dữ liệu<br/>Git, LDAP, API nội bộ"]
-    LOC["Location hoặc Entity Provider"]
-    ING["Ingestion<br/>Đưa entity vào Catalog"]
-    PROC["Processing<br/>Policy và processors"]
-    STITCH["Stitching<br/>Relations và trạng thái cuối"]
+    SRC["Data source<br/>Git, LDAP, internal API"]
+    LOC["Location or Entity Provider"]
+    ING["Ingestion<br/>Bring entity into Catalog"]
+    PROC["Processing<br/>Policies and processors"]
+    STITCH["Stitching<br/>Relations and final state"]
     DB["Catalog database"]
     READ["Catalog API / Portal"]
-    CHANGE["Nguồn thay đổi hoặc bị gỡ"]
+    CHANGE["Source changed or removed"]
     ORPHAN["Orphan detection"]
-    KEEP["Giữ entity<br/>backstage.io/orphan=true"]
-    DELETE["Xóa entity theo policy"]
+    KEEP["Keep entity<br/>backstage.io/orphan=true"]
+    DELETE["Delete entity per policy"]
     SRC --> LOC --> ING --> PROC --> STITCH --> DB --> READ
     CHANGE --> LOC
     LOC --> ORPHAN
@@ -40,31 +40,31 @@ flowchart TD
     KEEP --> DB
 ~~~
 
-### 2.1. Đăng ký nguồn
+### 2.1. Registering Sources
 
-Catalog cần biết nơi lấy entity. Một nguồn có thể là:
+The Catalog needs to know where to fetch entities. A source can be:
 
-- **Static Location:** khai báo trong `catalog.locations` của app-config.
-- **Registered Location:** được đăng ký qua Catalog API hoặc giao diện import.
-- **Entity Provider:** module backend lấy dữ liệu từ một hệ thống ngoài và đưa entity vào bucket mà provider quản lý.
+- **Static Location:** declared in `catalog.locations` of `app-config`.
+- **Registered Location:** registered via the Catalog API or import UI.
+- **Entity Provider:** a backend module fetching data from an external system and placing entities into a bucket managed by the provider.
 
-Location thường trỏ tới descriptor như `catalog-info.yaml`. Entity provider có thể tự tạo entity từ dữ liệu API mà không cần file descriptor trong repository.
+Locations typically point to descriptors such as `catalog-info.yaml`. Entity providers can generate entities directly from API data without needing descriptor files in repositories.
 
-### 2.2. Processing và stitching
+### 2.2. Processing and Stitching
 
-Khi nhận được entity, Catalog chạy processing pipeline để chuẩn hóa dữ liệu, kiểm tra policy, chạy processor, tạo quan hệ và phát hiện các vấn đề. Sau đó stitching tổng hợp entity cùng relations và lỗi processing để tạo bản ghi được API/UI sử dụng.
+Upon receiving an entity, the Catalog runs the processing pipeline to normalize data, enforce policies, run processors, emit relations, and detect issues. Stitching then combines the entity with relations and processing errors to produce the record used by the API/UI.
 
-Một entity có thể được cập nhật nhiều lần khi nguồn thay đổi. Processing/stitching cũng có thể chạy lại mà không có thay đổi ở repository, ví dụ khi cấu hình processor thay đổi.
+An entity can be updated many times as the source changes. Processing/stitching may also re-run without repository changes, such as when processor configuration changes.
 
-### 2.3. Entity có nguồn quản lý
+### 2.3. Entities Have a Managing Source
 
-Catalog không chỉ lưu nội dung YAML; nó còn theo dõi nguồn đã phát ra entity. Thông tin nguồn gốc này giúp Catalog biết entity còn được quản lý hay không khi Location hoặc provider thay đổi.
+The Catalog does not store YAML content alone; it also tracks the source that emitted the entity. This provenance helps the Catalog know whether an entity is still managed when Locations or providers change.
 
-Điểm cần phân biệt: `spec.owner` trong entity mô tả **nhóm chịu trách nhiệm về phần mềm**. Đây là quan hệ nghiệp vụ trong Catalog, không phải bằng chứng rằng entity còn được một Location hoặc Entity Provider quản lý. Một Component có owner hợp lệ vẫn có thể trở thành orphan nếu nguồn ingestion của nó biến mất.
+Key distinction: `spec.owner` on an entity describes **the team responsible for the software**. This is a business relationship inside the Catalog, not proof that the entity is still managed by a Location or Entity Provider. A Component with a valid owner can still become orphaned if its ingestion source disappears.
 
-## 3. Orphaned entity là gì?
+## 3. What Is an Orphaned Entity?
 
-Một entity được xem là orphan khi nó không còn parent/source nào trong Catalog giữ nó trong luồng quản lý. Tình huống phổ biến là một Location không còn phát ra entity con trước đây, hoặc nguồn cha bị gỡ. Catalog đánh dấu entity bằng annotation:
+An entity is considered orphaned when no parent/source in the Catalog keeps it within a management flow anymore. A common scenario is a Location no longer emitting a previously emitted child entity, or the parent source being removed. The Catalog marks the entity with the annotation:
 
 ~~~yaml
 metadata:
@@ -72,11 +72,11 @@ metadata:
     backstage.io/orphan: 'true'
 ~~~
 
-Annotation này là tín hiệu trạng thái do Catalog tạo trong entity đã xử lý. Người viết descriptor không nên tự thêm annotation này để điều khiển lifecycle. Nếu entity có nguồn hợp lệ trở lại, Catalog có thể xử lý lại và bỏ trạng thái orphan tương ứng.
+This annotation is a status signal generated by the Catalog on processed entities. Descriptor authors should not manually add this annotation to control the lifecycle. If the entity regains a valid source, the Catalog can reprocess it and clear the orphan state accordingly.
 
-### 3.1. Orphan không đồng nghĩa với entity thiếu owner
+### 3.1. Orphaned Does Not Mean Missing an Owner
 
-Ví dụ một Component:
+Example Component:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -89,98 +89,98 @@ spec:
   owner: group:default/team-payments
 ~~~
 
-Component có owner, nhưng nếu Location cung cấp descriptor bị unregister và không còn nguồn nào khác phát ra Component đó, entity vẫn có thể trở thành orphan. Owner là trách nhiệm nghiệp vụ; parent/source là mối liên hệ trong quá trình ingestion.
+The Component has an owner, yet if the Location supplying the descriptor is unregistered and no other source emits that Component, the entity can still become orphaned. Ownership is business responsibility; parent/source is an ingestion pipeline relationship.
 
-### 3.2. Một entity có thể còn nguồn khác
+### 3.2. An Entity Can Have Other Sources
 
-Nếu cùng EntityRef được nhiều nguồn hợp lệ cung cấp hoặc có nhiều parent/source cùng tham chiếu, việc một nguồn biến mất không nhất thiết làm entity orphan ngay. Catalog phải xét các nguồn còn lại trước khi loại bỏ entity. Vì vậy, trước khi gỡ một Location/provider, cần xác định entity nào chỉ được nguồn đó quản lý và entity nào còn được nguồn khác giữ.
+If the same EntityRef is provided by multiple valid sources or referenced by multiple parents/sources, one source disappearing does not necessarily make the entity orphaned immediately. The Catalog must evaluate remaining sources before removing the entity. Therefore, before removing a Location/provider, identify which entities are managed exclusively by that source and which are still retained by other sources.
 
-## 4. Chính sách `catalog.orphanStrategy`
+## 4. The `catalog.orphanStrategy` Policy
 
-`catalog.orphanStrategy` điều khiển cách Catalog xử lý entity orphan phát sinh từ quá trình xử lý nguồn/location. Hai lựa chọn phổ biến:
+`catalog.orphanStrategy` controls how the Catalog handles orphaned entities arising from source/location processing. Two common options:
 
-| Giá trị | Hành vi | Khi phù hợp |
+| Value | Behavior | When Appropriate |
 | --- | --- | --- |
-| `delete` | Xóa entity orphan khỏi Catalog | Muốn Catalog phản ánh sát các nguồn đang được quản lý; đây là mặc định |
-| `keep` | Giữ entity và đánh dấu orphan | Cần thời gian rà soát, phục hồi hoặc di chuyển nguồn trước khi xóa |
+| `delete` | Deletes orphaned entities from the Catalog | Want the Catalog to closely mirror actively managed sources; this is the default |
+| `keep` | Retains the entity and marks it as orphan | Need time to review, restore, or migrate sources before deletion |
 
-Ví dụ cấu hình mặc định:
+Default configuration example:
 
 ~~~yaml
 catalog:
   orphanStrategy: delete
 ~~~
 
-Để giữ lại entity orphan:
+To retain orphaned entities:
 
 ~~~yaml
 catalog:
   orphanStrategy: keep
 ~~~
 
-Với `keep`, entity còn xuất hiện trong Catalog nhưng có annotation `backstage.io/orphan: 'true'`. Điều này cho phép đội platform tìm và xử lý thủ công, nhưng cũng có nghĩa Catalog có thể giữ metadata đã cũ. Cần có quy trình rà soát orphan định kỳ thay vì bật keep rồi quên theo dõi.
+With `keep`, the entity stays in the Catalog with the `backstage.io/orphan: 'true'` annotation. This lets platform teams find and handle them manually, though it also means the Catalog may hold stale metadata. Establish a periodic orphan review process instead of enabling `keep` and forgetting to monitor.
 
-### 4.1. Khi nào dùng delete?
+### 4.1. When to Use `delete`?
 
-Chọn `delete` khi:
+Choose `delete` when:
 
-- Nguồn là authoritative và việc biến mất khỏi nguồn đồng nghĩa entity không còn hợp lệ.
-- Repository bị xóa hoặc file descriptor bị loại bỏ theo quy trình đã được phê duyệt.
-- Tổ chức muốn tránh entity cũ tích tụ trong Catalog.
-- Có thể phục hồi bằng cách đăng ký lại nguồn khi cần.
+- The source is authoritative and disappearing from the source means the entity is no longer valid.
+- The repository was deleted or the descriptor file was removed through an approved workflow.
+- The organization wants to avoid stale entities accumulating in the Catalog.
+- Recovery is straightforward by re-registering the source when needed.
 
-### 4.2. Khi nào dùng keep?
+### 4.2. When to Use `keep`?
 
-Chọn `keep` khi:
+Choose `keep` when:
 
-- Đang di chuyển repository hoặc thay đổi cấu trúc location.
-- Provider đang được thay thế bằng provider mới.
-- Nguồn có thể gián đoạn tạm thời và chưa đủ căn cứ để xóa entity.
-- Cần giữ lại thông tin để owner kiểm tra, xác nhận ngừng dịch vụ hoặc thực hiện migration.
+- Migrating repositories or restructuring locations.
+- Replacing a provider with a new provider.
+- Sources may experience temporary outages that do not justify deleting entities.
+- You need to preserve information for owners to inspect, confirm service retirement, or execute migrations.
 
-Không nên dùng keep để che giấu lỗi discovery kéo dài. Nếu provider không thể truy cập GitHub do token hết hạn, việc giữ các entity cũ có thể làm Catalog trông bình thường dù dữ liệu đã stale.
+Do not use `keep` to mask prolonged discovery failures. If a provider cannot access GitHub due to an expired token, keeping old entities can make the Catalog look normal even though the data is stale.
 
-## 5. Chính sách `catalog.orphanProviderStrategy`
+## 5. The `catalog.orphanProviderStrategy` Policy
 
-Entity Provider quản lý entity theo bucket riêng. Khi provider bị gỡ khỏi cấu hình backend, Catalog cần quyết định phải làm gì với các entity mà provider đó từng cung cấp. Chính sách này được điều khiển bởi `catalog.orphanProviderStrategy`.
+An Entity Provider manages entities in its own bucket. When a provider is removed from backend configuration, the Catalog must decide what to do with the entities previously supplied by that provider. This policy is controlled by `catalog.orphanProviderStrategy`.
 
-| Giá trị | Hành vi khi provider bị loại bỏ | Khi phù hợp |
+| Value | Behavior When Provider Is Removed | When Appropriate |
 | --- | --- | --- |
-| `delete` | Xóa các entity thuộc provider không còn được quản lý | Provider là nguồn authoritative và dữ liệu của nó không còn cần thiết |
-| `keep` | Giữ entity do provider cũ cung cấp | Đang thay provider, tạm dừng tích hợp hoặc cần chuyển dữ liệu |
+| `delete` | Deletes entities belonging to the unmanaged provider | The provider is the authoritative source and its data is no longer needed |
+| `keep` | Retains entities supplied by the old provider | Switching providers, pausing integrations, or migrating data |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 catalog:
   orphanProviderStrategy: delete
 ~~~
 
-Hoặc giữ entity khi provider bị gỡ:
+Or keep entities when a provider is removed:
 
 ~~~yaml
 catalog:
   orphanProviderStrategy: keep
 ~~~
 
-### 5.1. Phân biệt hai orphan strategy
+### 5.1. Distinguishing the Two Orphan Strategies
 
-| Câu hỏi | `orphanStrategy` | `orphanProviderStrategy` |
+| Question | `orphanStrategy` | `orphanProviderStrategy` |
 | --- | --- | --- |
-| Đối tượng điều khiển | Entity orphan trong processing/location graph | Entity do provider quản lý khi provider bị gỡ |
-| Tác nhân thường gặp | Location không còn phát ra entity con | Entity provider bị loại khỏi backend |
-| Mục tiêu | Quyết định giữ hay xóa entity orphan | Quyết định giữ hay xóa entity mồ côi khỏi provider |
-| Cấu hình | `catalog.orphanStrategy` | `catalog.orphanProviderStrategy` |
+| Target controlled | Orphaned entities in the processing/location graph | Provider-managed entities when the provider is removed |
+| Typical trigger | Location stops emitting a child entity | Entity provider is removed from the backend |
+| Purpose | Decide whether to keep or delete orphaned entities | Decide whether to keep or delete entities orphaned from a provider |
+| Configuration | `catalog.orphanStrategy` | `catalog.orphanProviderStrategy` |
 
-Không nên xem hai khóa là một. Một hệ thống có thể chọn `orphanStrategy: delete` để dọn entity không còn parent từ Location, đồng thời `orphanProviderStrategy: keep` để bảo toàn dữ liệu khi gỡ một provider trong giai đoạn migration.
+Do not treat these two keys as identical. A system may set `orphanStrategy: delete` to clean up entities lacking a Location parent, while using `orphanProviderStrategy: keep` to preserve data when removing a provider during migration.
 
-## 6. Điều gì xảy ra khi Location bị unregister?
+## 6. What Happens When a Location Is Unregistered?
 
-Location đại diện cho một nguồn hoặc vị trí chứa descriptor. Một Location có thể phát ra một entity hoặc nhiều entity, ví dụ một file `catalog-info.yaml` có thể khai báo Component, API và Resource.
+A Location represents a source or path containing descriptors. One Location can emit a single entity or multiple entities—for example, a `catalog-info.yaml` file can declare a Component, an API, and a Resource.
 
-Khi Location bị unregister, Catalog loại bỏ Location đó khỏi danh sách nguồn được quản lý. Các entity chỉ được Location đó phát ra có thể trở thành orphan; `orphanStrategy` quyết định giữ hay xóa chúng.
+When a Location is unregistered, the Catalog removes that Location from the list of managed sources. Entities emitted solely by that Location can become orphaned; `orphanStrategy` decides whether to keep or delete them.
 
-Ví dụ đăng ký một location bằng API:
+Example registering a location via the API:
 
 ~~~http
 POST /api/catalog/locations
@@ -192,19 +192,19 @@ Content-Type: application/json
 }
 ~~~
 
-Khi cần gỡ location, dùng ID mà API trả về:
+When removing the location, use the ID returned by the API:
 
 ~~~http
 DELETE /api/catalog/locations/{locationId}
 ~~~
 
-Không nên tự suy ra `locationId` từ tên repository hoặc EntityRef. Hãy lấy ID thực tế từ response hoặc Catalog API. Việc unregister Location khác với xóa một entity theo UID: unregister thay đổi nguồn quản lý, còn xóa entity là thao tác trên bản ghi Catalog.
+Do not guess `locationId` from the repository name or EntityRef. Retrieve the actual ID from the response or Catalog API. Unregistering a Location differs from deleting an entity by UID: unregistering changes the managing source, whereas deleting an entity operates on a Catalog record.
 
-### 6.1. Static Location bị loại khỏi cấu hình
+### 6.1. Static Location Removed from Configuration
 
-Nếu location được khai báo trong `catalog.locations`, việc xóa mục đó khỏi app-config sẽ khiến Catalog không còn đăng ký location sau khi backend nạp lại cấu hình. Entity chỉ có nguồn từ location đó sẽ được xử lý theo orphan policy.
+If a location is declared in `catalog.locations`, removing that entry from `app-config` stops the Catalog from registering the location after the backend reloads configuration. Entities sourced solely from that location will be handled according to the orphan policy.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 catalog:
@@ -215,34 +215,34 @@ catalog:
       target: https://github.com/acme/checkout-service/blob/main/catalog-info.yaml
 ~~~
 
-Nếu bỏ mục `payment-service`, các entity chỉ được location này cung cấp có thể trở thành orphan. Trước khi thay đổi cấu hình production, cần xác minh chúng có được provider/location khác quản lý hay không.
+If the `payment-service` entry is removed, entities supplied solely by this location can become orphaned. Before changing production config, verify whether they are managed by any other provider/location.
 
-### 6.2. Repository hoặc file descriptor biến mất
+### 6.2. Repository or Descriptor File Disappears
 
-Nếu GitHub provider không còn phát hiện repository hoặc descriptor:
+If the GitHub provider stops discovering a repository or descriptor:
 
-- Provider có thể loại entity khỏi bucket của mình tùy theo kết quả discovery/mutation.
-- Nếu entity đến từ Location riêng, việc location không còn hợp lệ có thể làm entity mất parent.
-- Catalog áp dụng cơ chế removal phù hợp với nguồn quản lý; không nên mặc định mọi trường hợp đều đi qua cùng một orphan strategy.
+- The provider may remove the entity from its bucket depending on discovery/mutation results.
+- If the entity came from a separate Location, the location becoming invalid may cause the entity to lose its parent.
+- The Catalog applies the removal mechanism suited to the managing source; do not assume every case passes through the same orphan strategy.
 
-Đặc biệt, repository tạm thời không truy cập được do rate limit, lỗi mạng hoặc credential hết hạn không nên bị hiểu ngay là repository đã bị xóa. Provider cần xử lý lỗi và retry/backoff phù hợp để tránh biến sự cố kết nối ngắn hạn thành thay đổi dữ liệu ngoài ý muốn.
+In particular, a repository being temporarily unreachable due to rate limits, network errors, or expired credentials must not be immediately interpreted as repository deletion. Providers need proper error handling and retry/backoff to prevent transient connectivity glitches from causing unintended data changes.
 
-## 7. Điều gì xảy ra khi Entity Provider bị loại bỏ?
+## 7. What Happens When an Entity Provider Is Removed?
 
-Provider quản lý một tập entity thông qua bucket của chính nó. Khi backend khởi tạo provider, provider có thể gửi snapshot hoặc cập nhật delta để Catalog biết tập entity hiện tại.
+A provider manages a set of entities through its own bucket. When the backend initializes the provider, the provider can send a snapshot or delta updates so the Catalog knows the current entity set.
 
-### 7.1. Full mutation và delta mutation
+### 7.1. Full Mutations and Delta Mutations
 
-Entity provider có thể cập nhật bucket theo hai kiểu:
+An entity provider can update its bucket in two ways:
 
-| Kiểu mutation | Ý nghĩa | Cách dùng |
+| Mutation Type | Meaning | Usage |
 | --- | --- | --- |
-| `full` | Cung cấp snapshot đầy đủ của tập entity do provider quản lý | Dùng khi provider có thể liệt kê toàn bộ kết quả hiện tại |
-| `delta` | Thêm/cập nhật và loại bỏ một phần entity so với trạng thái trước | Dùng khi nguồn hỗ trợ đồng bộ tăng dần |
+| `full` | Supplies a complete snapshot of the entity set managed by the provider | Use when the provider can list all current results |
+| `delta` | Adds/updates and removes a subset of entities relative to the previous state | Use when the source supports incremental synchronization |
 
-Với full mutation, tập entity gửi lên đại diện cho trạng thái hiện tại của provider; entity trước đây có trong bucket nhưng không còn xuất hiện sẽ được xem là đã bị loại khỏi tập do provider quản lý. Với delta mutation, provider cần chỉ rõ các thay đổi thêm/cập nhật và loại bỏ.
+With a full mutation, the submitted entity set represents the provider's current state; entities previously in the bucket that no longer appear are treated as removed from the provider-managed set. With a delta mutation, the provider must explicitly specify additions/updates and removals.
 
-Ví dụ minh họa ý tưởng:
+Conceptual illustrative example:
 
 ~~~ts
 await connection.applyMutation({
@@ -260,26 +260,26 @@ await connection.applyMutation({
 });
 ~~~
 
-Đây là ví dụ khái niệm về snapshot; tên kiểu và import cần đối chiếu với API của phiên bản Catalog backend đang cài. Khi provider gửi snapshot tiếp theo mà không còn `checkoutComponent`, Catalog có thể loại entity khỏi bucket của provider đó. Nếu entity còn được nguồn khác quản lý, nó không nên bị xóa chỉ vì một provider không còn cung cấp nó.
+This is a conceptual snapshot example; verify exact type names and imports against the installed Catalog backend version's API. When the provider sends the next snapshot without `checkoutComponent`, the Catalog can remove the entity from that provider's bucket. If the entity is still managed by another source, it should not be deleted merely because one provider stopped providing it.
 
-### 7.2. Gỡ provider khỏi backend
+### 7.2. Removing a Provider from the Backend
 
-Nếu xóa module provider khỏi `packages/backend/src/index.ts` hoặc không còn cấu hình để provider được khởi tạo, Catalog nhận biết provider không còn hoạt động và áp dụng `orphanProviderStrategy` cho dữ liệu provider-owned tương ứng.
+If you remove a provider module from `packages/backend/src/index.ts` or stop configuring it so the provider is no longer initialized, the Catalog detects that the provider is no longer active and applies `orphanProviderStrategy` to the corresponding provider-owned data.
 
-Ví dụ backend nạp GitHub provider:
+Example backend loading the GitHub provider:
 
 ~~~ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-github'));
 ~~~
 
-Nếu module GitHub discovery bị gỡ, các entity do provider đó quản lý sẽ chịu tác động của provider removal policy. Vì vậy, thao tác xóa package hoặc dòng `backend.add(...)` trong production có thể làm thay đổi nội dung Catalog sau khi backend khởi động lại.
+If the GitHub discovery module is removed, entities managed by that provider are subject to the provider removal policy. Therefore, removing the package or `backend.add(...)` line in production can alter Catalog contents upon backend restart.
 
-### 7.3. Tạm dừng provider mà vẫn giữ entity
+### 7.3. Pausing a Provider While Retaining Entities
 
-Nếu chỉ muốn tạm ngừng discovery nhưng vẫn giữ dữ liệu hiện có, tài liệu Backstage khuyến nghị không vội gỡ provider khỏi backend. Có thể giữ provider được đăng ký và đặt lịch chạy rất thưa, hoặc vô hiệu hóa tác vụ theo cách provider hỗ trợ, đồng thời cấu hình chiến lược giữ dữ liệu phù hợp.
+If you only want to pause discovery temporarily while preserving existing data, Backstage documentation recommends not hastily removing the provider from the backend. You can keep the provider registered with a very infrequent schedule, or disable the task as supported by the provider, while configuring an appropriate retention strategy.
 
-Ví dụ minh họa lịch rất dài:
+Example illustrating a very long interval:
 
 ~~~yaml
 catalog:
@@ -295,132 +295,132 @@ catalog:
   orphanProviderStrategy: keep
 ~~~
 
-Đây chỉ là cách minh họa ý tưởng giữ provider đã đăng ký trong khi giảm tần suất đồng bộ; hãy kiểm tra duration và schema scheduler của phiên bản đang dùng. Nếu mục tiêu là migration, nên có kế hoạch thay thế provider và xác minh bucket mới trước khi bỏ provider cũ.
+This merely illustrates the idea of keeping a provider registered while reducing sync frequency; verify duration formats and scheduler schemas for your running version. If the goal is migration, plan the provider replacement and verify the new bucket before removing the old provider.
 
-## 8. Tác động khi thay đổi phạm vi discovery
+## 8. Impact of Changing Discovery Scope
 
-Thay đổi filter của provider có thể khiến một số repository không còn nằm trong phạm vi quét. Ví dụ:
+Changing a provider's filters can exclude certain repositories from the scan scope. For example:
 
-- Thêm `filters.repository` chỉ nhận repository bắt đầu bằng `platform-`.
-- Bỏ topic `backstage-catalog` khỏi repository.
-- Chuyển descriptor từ root sang thư mục khác nhưng chưa cập nhật `catalogPath`.
-- Đổi branch chính từ `master` sang `main`.
-- Đặt `allowArchived: false` khiến repository archived không còn được phát hiện.
+- Adding `filters.repository` to accept only repositories starting with `platform-`.
+- Removing the `backstage-catalog` topic from a repository.
+- Moving a descriptor from the root to another directory without updating `catalogPath`.
+- Changing the default branch from `master` to `main`.
+- Setting `allowArchived: false`, causing archived repositories to stop being discovered.
 
-Các thay đổi đó không chỉ ảnh hưởng tới discovery mới; chúng còn ảnh hưởng tới tập entity hiện được provider quản lý. Nếu provider dùng full snapshot, entity không còn nằm trong kết quả có thể bị loại khỏi bucket. Vì thế, trước khi áp dụng filter mới, cần xem nó sẽ loại những repository/entity nào.
+Such changes affect not only new discovery; they also affect the existing set of entities managed by the provider. If the provider uses full snapshots, entities excluded from results may be removed from the bucket. Thus, before applying a new filter, review which repositories/entities it will exclude.
 
-### 8.1. Mô phỏng phạm vi trước khi triển khai
+### 8.1. Simulating Scope Before Rollout
 
-Nên lập danh sách repository hiện có và kết quả sau filter:
+List existing repositories and their expected filter outcomes:
 
-| Repository | Branch | Topic | Archived | Kết quả dự kiến |
+| Repository | Branch | Topic | Archived | Expected Result |
 | --- | --- | --- | --- | --- |
-| `platform-api` | `main` | `backstage-catalog` | Không | Giữ |
-| `payments-service` | `main` | `backstage-catalog` | Không | Giữ |
-| `experiments-2025` | `main` | `experiments` | Không | Loại theo topic |
-| `old-checkout` | `main` | `backstage-catalog` | Có | Loại nếu không cho archived |
-| `customer-service` | `develop` | `backstage-catalog` | Không | Loại nếu chỉ quét main |
+| `platform-api` | `main` | `backstage-catalog` | No | Keep |
+| `payments-service` | `main` | `backstage-catalog` | No | Keep |
+| `experiments-2025` | `main` | `experiments` | No | Excluded by topic |
+| `old-checkout` | `main` | `backstage-catalog` | Yes | Excluded if archived disallowed |
+| `customer-service` | `develop` | `backstage-catalog` | No | Excluded if only scanning main |
 
-Nếu `old-checkout` bị loại nhưng entity vẫn cần để tra cứu lịch sử, hãy cân nhắc chuyển sang nguồn quản lý lưu trữ hoặc giữ entity theo quy trình có owner xác nhận. Đừng dựa hoàn toàn vào `orphanProviderStrategy: keep` để biến Catalog thành kho lưu trữ lâu dài.
+If `old-checkout` is excluded yet its entity is still needed for historical lookup, consider moving it to an archival source or retaining it through an owner-confirmed workflow. Do not rely purely on `orphanProviderStrategy: keep` to turn the Catalog into a long-term archive.
 
-### 8.2. Quy trình thay provider không mất dữ liệu
+### 8.2. Zero-Data-Loss Provider Migration Workflow
 
-Khi chuyển từ provider A sang provider B:
+When migrating from provider A to provider B:
 
-1. Đảm bảo provider B có thể đọc cùng nguồn hoặc nguồn thay thế.
-2. Chuẩn hóa EntityRef để provider B phát ra đúng `kind`, `namespace`, `name` như dữ liệu hiện tại.
-3. Cài và chạy provider B trong khi provider A vẫn còn hoạt động, nếu kiến trúc cho phép.
-4. Xác nhận các entity cần thiết đã được provider B quản lý và relations được xử lý đầy đủ.
-5. Chuyển lịch hoặc webhook sang provider B.
-6. Chỉ gỡ provider A sau khi kiểm tra entity coverage và cấu hình `orphanProviderStrategy`.
-7. Theo dõi orphan, duplicate/conflict và processing errors sau migration.
+1. Ensure provider B can read the same source or replacement source.
+2. Standardize EntityRefs so provider B emits the exact `kind`, `namespace`, and `name` as current data.
+3. Install and run provider B while provider A remains active, if the architecture permits.
+4. Verify required entities are managed by provider B and relations are fully processed.
+5. Switch schedules or webhooks over to provider B.
+6. Remove provider A only after verifying entity coverage and configuring `orphanProviderStrategy`.
+7. Monitor orphans, duplicates/conflicts, and processing errors after migration.
 
-Tránh để hai provider cùng phát một EntityRef với dữ liệu mâu thuẫn. Nếu cần overlap trong giai đoạn chuyển đổi, phải xác định nguồn authoritative và quy tắc đồng bộ rõ ràng.
+Avoid having two providers simultaneously emit the same EntityRef with conflicting data. If overlap is needed during transition, establish clear authoritative sources and sync rules.
 
-## 9. Xóa entity thủ công và readonly mode
+## 9. Manual Entity Deletion and Readonly Mode
 
-Catalog API có endpoint thao tác với entity theo UID, nhưng cần phân biệt xóa bản ghi với gỡ nguồn quản lý.
+The Catalog API exposes an endpoint for operating on an entity by UID, but record deletion must be distinguished from removing the managing source.
 
 ~~~http
 DELETE /api/catalog/entities/by-uid/{uid}
 ~~~
 
-Thao tác này phù hợp với một số trường hợp dọn entity orphan hoặc xử lý quản trị đã xác minh. Nếu entity vẫn được Location hoặc provider quản lý, nó có thể xuất hiện trở lại sau processing/discovery tiếp theo. Muốn ngừng quản lý entity, cần xử lý Location hoặc provider sở hữu nguồn.
+This action suits certain orphaned-entity cleanup or verified administrative cases. If the entity is still managed by a Location or provider, it may reappear after the next processing/discovery cycle. To stop managing an entity, address the owning Location or provider.
 
-Nếu Catalog được dùng như bản mirror của hệ thống nguồn authoritative và không muốn người dùng tự đăng ký/gỡ location qua API, có thể bật:
+If the Catalog acts as a mirror of authoritative source systems and you do not want users manually registering/removing locations via the API, you can enable:
 
 ~~~yaml
 catalog:
   readonly: true
 ~~~
 
-Readonly mode vô hiệu hóa các thao tác đăng ký và xóa Location qua Catalog API. Nó không phải chính sách orphan và không ngăn provider đồng bộ dữ liệu từ nguồn. Cần kiểm tra ảnh hưởng đến plugin import hoặc workflow có sử dụng location registration trước khi bật.
+Readonly mode disables Location registration and deletion operations through the Catalog API. It is not an orphan policy and does not prevent providers from syncing data from sources. Check the impact on import plugins or workflows using location registration before enabling it.
 
-## 10. Chọn chính sách phù hợp
+## 10. Choosing the Right Policy
 
-| Tình huống | Chiến lược đề xuất | Lý do |
+| Scenario | Recommended Strategy | Rationale |
 | --- | --- | --- |
-| Repository bị xóa theo quy trình ngừng dịch vụ | `orphanStrategy: delete` hoặc provider removal theo nguồn | Catalog phản ánh trạng thái hiện tại |
-| Di chuyển descriptor sang repository mới | Tạm giữ orphan trong thời gian migration | Tránh mất entity khi nguồn mới chưa ổn định |
-| Gỡ một provider đã thay thế bằng provider mới | `orphanProviderStrategy: keep` trong giai đoạn chuyển tiếp | Giữ dữ liệu nếu bucket mới chưa hoàn toàn xác minh |
-| Nguồn authoritative cần mirror chính xác | Delete theo policy đã kiểm thử | Loại dữ liệu không còn được nguồn quản lý |
-| Nguồn ngoài mất kết nối tạm thời | Giữ provider, retry/backoff và điều tra | Không biến lỗi mạng thành xóa hàng loạt |
-| Entity cần giữ để kiểm toán hoặc tra cứu lịch sử | Lưu vào hệ thống lưu trữ phù hợp hoặc nguồn archive | Catalog không phải kho audit bất biến |
-| Portal cho phép người dùng import location | Chỉ bật readonly khi workflow import không còn cần API mutation | Tránh vô hiệu hóa thao tác người dùng đang sử dụng |
+| Repository deleted per service retirement workflow | `orphanStrategy: delete` or source-driven provider removal | Catalog reflects current state |
+| Moving descriptor to a new repository | Temporarily keep orphans during migration | Avoid losing entities while the new source stabilizes |
+| Removing a provider replaced by a new provider | `orphanProviderStrategy: keep` during transition | Preserve data if the new bucket is not yet fully verified |
+| Authoritative source requires exact mirroring | Delete per tested policy | Purge data no longer managed by the source |
+| External source temporarily disconnected | Keep provider, retry/backoff, and investigate | Do not turn network errors into mass deletions |
+| Entity needed for audit or historical lookup | Store in a proper archival system or archive source | Catalog is not an immutable audit store |
+| Portal allows users to import locations | Enable readonly only when import workflows no longer require API mutations | Avoid breaking user workflows |
 
-Một chính sách an toàn thường là:
+A safe baseline policy is typically:
 
-- Production dùng `delete` khi nguồn authoritative đã xác nhận entity không còn tồn tại.
-- Migration dùng `keep` tạm thời và có thời hạn rà soát.
-- Lỗi truy cập nguồn được xử lý bằng retry, alert và giữ provider hoạt động, không chủ động gỡ provider.
-- Trước khi xóa hàng loạt, thống kê entity bị ảnh hưởng theo provider/location và xác minh owner.
+- Production uses `delete` once authoritative sources confirm entities no longer exist.
+- Migrations use `keep` temporarily with a review deadline.
+- Source access errors are handled with retries, alerts, and keeping the provider active—not proactively removing the provider.
+- Before bulk deletions, tally affected entities by provider/location and verify with owners.
 
-## 11. Theo dõi orphan và quy trình vận hành
+## 11. Monitoring Orphans and Operational Workflows
 
-Nên theo dõi ít nhất các thông tin sau:
+Track at least the following metrics/signals:
 
-| Chỉ số/tín hiệu | Ý nghĩa |
+| Metric/Signal | Meaning |
 | --- | --- |
-| Số entity có annotation `backstage.io/orphan: 'true'` | Số entity đang được giữ lại dù mất parent/source |
-| Số Location đang hoạt động | Phạm vi nguồn descriptor hiện được đăng ký |
-| Số entity theo provider | Quy mô dữ liệu mỗi provider đang quản lý |
-| Provider last run, duration và lỗi | Provider có đồng bộ đúng cadence và hoàn tất không |
-| Số entity bị thêm/cập nhật/loại bỏ | Tác động thực tế của một lượt discovery |
-| Processing errors | Entity nào không thể xử lý hoặc vi phạm policy |
-| Số entity bị xóa sau thay đổi config | Tác động của việc gỡ location/provider hoặc đổi filter |
+| Count of entities with `backstage.io/orphan: 'true'` | Entities retained despite losing parent/source |
+| Active Location count | Scope of currently registered descriptor sources |
+| Entity count per provider | Data volume managed by each provider |
+| Provider last run, duration, and errors | Whether providers sync on cadence and complete cleanly |
+| Entities added/updated/removed | Actual impact of a discovery pass |
+| Processing errors | Which entities fail processing or violate policies |
+| Entities deleted after config changes | Impact of removing locations/providers or changing filters |
 
-Một quy trình xử lý orphan có thể gồm:
+An orphan-handling workflow may include:
 
-1. Lọc entity có annotation `backstage.io/orphan: 'true'`.
-2. Xác định nguồn trước đây: Location, provider ID, repository hoặc hệ thống đồng bộ.
-3. Kiểm tra thay đổi gần nhất: location bị unregister, filter đổi, provider bị gỡ hay parent descriptor thay đổi.
-4. Liên hệ owner trong Catalog để xác nhận entity còn được dùng hay đã ngừng.
-5. Nếu entity cần tồn tại, khôi phục nguồn hoặc chuyển sang provider/location mới.
-6. Nếu entity đã ngừng, để policy xóa hoặc thực hiện cleanup theo quy trình quản trị.
-7. Ghi nhận nguyên nhân và theo dõi xem entity có xuất hiện lại không.
+1. Filter entities annotated with `backstage.io/orphan: 'true'`.
+2. Identify the prior source: Location, provider ID, repository, or sync system.
+3. Check recent changes: unregistered location, filter update, removed provider, or modified parent descriptor.
+4. Contact the Catalog owner to confirm whether the entity is still active or retired.
+5. If the entity must remain, restore the source or migrate to a new provider/location.
+6. If the entity is retired, let the deletion policy apply or clean up per governance procedures.
+7. Document the root cause and monitor to ensure the entity does not unexpectedly reappear.
 
-Đặc biệt, cần phân biệt orphan do nguồn thực sự bị loại bỏ với orphan phát sinh từ lỗi cấu hình hoặc gián đoạn hệ thống. Ví dụ, một token GitHub hết hạn có thể làm discovery thất bại; đây là sự cố tích hợp, không phải tín hiệu đáng tin cậy để xóa hàng loạt entity.
+In particular, distinguish orphans caused by genuine source removal from orphans caused by misconfiguration or system outages. For instance, an expired GitHub token can break discovery; that is an integration outage, not a reliable signal to mass-delete entities.
 
-## 12. Bài thực hành định hướng
+## 12. Guided Exercise
 
-Giả sử DEVOPS_BACKSTAGE đang ingest các repository `payment-service`, `checkout-service` và `customer-service` từ GitHub provider. Nhóm quyết định chuyển discovery sang GitHub App mới và loại repository archived khỏi phạm vi.
+Suppose `DEVOPS_BACKSTAGE` currently ingests repositories `payment-service`, `checkout-service`, and `customer-service` from a GitHub provider. The team decides to switch discovery to a new GitHub App and exclude archived repositories from scope.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định Location hoặc provider đang quản lý từng entity và phân biệt metadata owner với source parent.
-2. Ghi lại danh sách entity được provider hiện tại phát ra trước khi đổi filter.
-3. Thêm provider mới với cùng organization và catalogPath, bảo đảm phát ra cùng EntityRef.
-4. So sánh snapshot entity của provider mới với Catalog hiện tại.
-5. Cấu hình `orphanProviderStrategy: keep` trong giai đoạn migration.
-6. Chuyển sang provider mới, sau đó gỡ provider cũ khi đã xác minh dữ liệu.
-7. Kiểm tra annotation `backstage.io/orphan` và xác định entity nào còn được nguồn khác quản lý.
-8. Chuyển chiến lược về `delete` sau khi owner xác nhận các entity orphan không còn cần thiết.
-9. Thử unregister một Location trong môi trường thử nghiệm và quan sát `orphanStrategy`.
-10. Ghi lại quy trình rollback nếu số entity bị orphan/xóa vượt ngưỡng dự kiến.
+1. Identify the Location or provider managing each entity, and distinguish owner metadata from the source parent.
+2. Record the list of entities emitted by the current provider before modifying filters.
+3. Add the new provider with the same organization and `catalogPath`, ensuring identical EntityRefs are emitted.
+4. Compare the new provider's entity snapshot against the current Catalog.
+5. Configure `orphanProviderStrategy: keep` during the migration phase.
+6. Switch to the new provider, then remove the old provider after verifying data.
+7. Inspect the `backstage.io/orphan` annotation and identify which entities remain managed by other sources.
+8. Switch the strategy back to `delete` after owners confirm orphaned entities are no longer needed.
+9. Practice unregistering a Location in a test environment and observe `orphanStrategy`.
+10. Document a rollback procedure in case the number of orphaned/deleted entities exceeds expected thresholds.
 
-**Kết quả mong đợi:** người học giải thích được nguồn nào sở hữu entity, khi nào entity trở thành orphan, phân biệt hai orphan strategy, dự đoán tác động của unregister Location hoặc gỡ provider, và thiết kế quy trình migration không làm mất metadata ngoài ý muốn.
+**Expected outcome:** Learners can explain which source owns an entity, when an entity becomes orphaned, distinguish the two orphan strategies, predict the impact of unregistering a Location or removing a provider, and design a migration workflow without unintended metadata loss.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)
 - [Backstage – Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/)

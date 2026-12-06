@@ -1,50 +1,50 @@
-# Điều tiết theo nhu cầu (backpressure) và vấn đề bên nhận chậm
+# Demand-Based Flow Control (Backpressure) and the Slow Consumer Problem
 
-Trong một hệ thống realtime, bên gửi có thể tạo dữ liệu nhanh hơn khả năng xử lý của bên nhận. Nếu cứ tiếp tục đẩy dữ liệu, các phần tử sẽ tích tụ trong hàng đợi, độ trễ tăng dần và bộ nhớ có thể cạn. **Backpressure** là cơ chế để bên tiêu thụ báo cho bên sản xuất biết nó có thể nhận thêm bao nhiêu dữ liệu, từ đó điều tiết tốc độ phát theo nhu cầu thực tế.
+In a realtime system, a sender can produce data faster than a receiver can process it. If it keeps pushing data, items accumulate in queues, latency gradually increases, and memory can be exhausted. **Backpressure** is the mechanism by which a consumer informs a producer how much more data it can receive, thereby throttling the emission rate according to actual demand.
 
-RSocket xây dựng flow control ở cấp stream và kết hợp với mô hình Reactive Streams. Trong Java, `Mono` và `Flux` của Reactor cho phép ứng dụng thể hiện demand, xử lý từng phần tử, giới hạn prefetch và hủy luồng. Hiểu rõ cơ chế này giúp thiết kế dịch vụ realtime ổn định khi client chậm, mạng có độ trễ hoặc nguồn sự kiện phát liên tục.
+RSocket builds flow control at the stream level and combines it with the Reactive Streams model. In Java, Reactor's `Mono` and `Flux` allow applications to express demand, process items individually, limit prefetch, and cancel streams. Understanding this mechanism helps design realtime services that remain stable when clients are slow, networks have latency, or event sources emit continuously.
 
-## 1. Vấn đề khi bên nhận xử lý chậm
+## 1. The Slow Consumer Problem
 
-Giả sử server phát 5.000 sự kiện mỗi giây, trong khi client chỉ xử lý được 500 sự kiện mỗi giây. Nếu server gửi liên tục mà không có cơ chế điều tiết, chênh lệch 4.500 sự kiện mỗi giây sẽ tích tụ ở một hoặc nhiều hàng đợi.
+Suppose a server emits 5,000 events per second, while a client can only process 500 events per second. If the server sends continuously without a throttling mechanism, a difference of 4,500 events per second will accumulate in one or more queues.
 
 ```text
-Producer: 5.000 events/s
+Producer: 5,000 events/s
        |
        v
   Network / queues  ----->  Consumer: 500 events/s
        |
-       +-- backlog tăng khoảng 4.500 events/s
+       +-- backlog grows by ~4,500 events/s
 ```
 
-Hệ quả thường gặp:
+Common consequences:
 
-- **Tăng bộ nhớ:** các phần tử chưa xử lý nằm trong buffer, queue hoặc object graph đang chờ.
-- **Tăng độ trễ:** một sự kiện mới phải chờ các sự kiện cũ được xử lý trước.
-- **Cạn tài nguyên:** buffer không giới hạn có thể gây `OutOfMemoryError`; nhiều stream chậm có thể làm cạn thread, connection hoặc pool.
-- **Phản hồi dây chuyền:** dịch vụ phía sau chậm khiến queue phía trước tăng, làm các request khác cũng bị trễ.
-- **Mất dữ liệu hoặc lỗi:** nếu buffer có giới hạn, hệ thống phải có chính sách khi đầy; nếu không, có thể phát sinh overflow hoặc drop không mong muốn.
+- **Increased memory usage:** unprocessed items sit in buffers, queues, or pending object graphs.
+- **Increased latency:** a new event must wait for older events to be processed first.
+- **Resource exhaustion:** unbounded buffers can cause `OutOfMemoryError`; many slow streams can exhaust threads, connections, or pools.
+- **Cascading effects:** a slow downstream service causes upstream queues to grow, delaying other requests as well.
+- **Data loss or errors:** if a buffer is bounded, the system must have a policy when full; otherwise, unexpected overflow or drops can occur.
 
-Vấn đề không chỉ nằm ở tốc độ mạng. Client có thể nhận bytes nhanh nhưng xử lý JSON, ghi database, gọi API phụ hoặc cập nhật giao diện chậm. Backpressure cần phản ánh khả năng tiêu thụ ở tầng ứng dụng, bên cạnh điều tiết byte của TCP.
+The issue does not lie solely in network speed. A client can receive bytes quickly yet be slow at parsing JSON, writing to a database, calling downstream APIs, or updating the UI. Backpressure must reflect application-layer consumption capacity, alongside TCP byte-level flow control.
 
-## 2. Backpressure trong Reactive Streams
+## 2. Backpressure in Reactive Streams
 
-Reactive Streams định nghĩa cách một subscriber báo nhu cầu dữ liệu với publisher. Ba thành phần cốt lõi là:
+Reactive Streams defines how a subscriber signals data demand to a publisher. The three core components are:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `Publisher<T>` | Phát các phần tử, hoặc kết thúc bằng hoàn tất/lỗi. Trong Reactor, `Flux<T>` có thể phát nhiều phần tử. |
-| `Subscriber<T>` | Nhận tín hiệu `onSubscribe`, `onNext`, `onError` và `onComplete`. |
-| `Subscription` | Kết nối subscriber với publisher; cung cấp `request(n)` để cấp demand và `cancel()` để hủy. |
+| `Publisher<T>` | Emits items, or terminates with completion/error. In Reactor, `Flux<T>` can emit multiple items. |
+| `Subscriber<T>` | Receives `onSubscribe`, `onNext`, `onError`, and `onComplete` signals. |
+| `Subscription` | Connects a subscriber to a publisher; provides `request(n)` to grant demand and `cancel()` to cancel. |
 
-Trình tự cơ bản:
+Basic sequence:
 
-1. Subscriber đăng ký với publisher.
-2. Publisher gọi `onSubscribe(subscription)`.
-3. Subscriber gọi `request(n)` để cho phép phát tối đa `n` phần tử bổ sung.
-4. Publisher phát các phần tử qua `onNext` trong giới hạn demand.
-5. Subscriber có thể yêu cầu thêm khi xử lý xong một phần, hoặc hủy bằng `cancel()`.
-6. Luồng kết thúc bằng `onComplete()` hoặc `onError(error)`.
+1. The subscriber subscribes to the publisher.
+2. The publisher calls `onSubscribe(subscription)`.
+3. The subscriber calls `request(n)` to allow emitting up to `n` additional items.
+4. The publisher emits items via `onNext` within the demand limit.
+5. The subscriber can request more when it finishes processing a portion, or cancel via `cancel()`.
+6. The stream terminates with `onComplete()` or `onError(error)`.
 
 ```text
 Subscriber                         Publisher
@@ -62,13 +62,13 @@ Subscriber                         Publisher
     |<----------- onNext(E) -----------|
 ```
 
-`request(n)` mang ý nghĩa cấp thêm `n` phần tử, không phải đặt tổng demand thành `n`. Mỗi lần publisher phát một phần tử, một đơn vị demand được tiêu thụ. `request(Long.MAX_VALUE)` biểu thị demand không giới hạn. `request(0)` hoặc số âm không hợp lệ theo Reactive Streams.
+`request(n)` means granting `n` additional items, not setting total demand to `n`. Each time the publisher emits an item, one unit of demand is consumed. `request(Long.MAX_VALUE)` represents unbounded demand. `request(0)` or negative numbers are invalid according to Reactive Streams.
 
-Điểm quan trọng là publisher tuân thủ demand của subscriber. Subscriber chậm xử lý có thể tạm thời không yêu cầu thêm; publisher phải chờ demand mới trước khi phát phần tử tiếp theo. Đây là cách backpressure truyền ngược từ consumer về producer.
+The key point is that the publisher respects the subscriber's demand. A slow-processing subscriber can temporarily refrain from requesting more; the publisher must wait for new demand before emitting the next item. This is how backpressure propagates backward from consumer to producer.
 
-## 3. RSocket flow control: initial N và REQUEST_N
+## 3. RSocket Flow Control: Initial N and REQUEST_N
 
-RSocket đưa demand vào wire protocol để hai peer điều tiết dữ liệu qua TCP hoặc WebSocket. Với request-stream, requester gửi frame `REQUEST_STREAM` chứa **initial request N**, tức số payload ban đầu mà nó sẵn sàng nhận. Khi cần thêm, requester gửi frame `REQUEST_N` để cấp thêm demand.
+RSocket brings demand into the wire protocol so two peers can regulate data over TCP or WebSocket. With request-stream, the requester sends a `REQUEST_STREAM` frame containing **initial request N**, which is the initial number of payloads it is ready to receive. When it needs more, the requester sends a `REQUEST_N` frame to grant additional demand.
 
 ```text
 Requester (Client)                         Responder (Server)
@@ -88,69 +88,69 @@ Requester (Client)                         Responder (Server)
        |<------------------------------------------|
 ```
 
-Các quy tắc chính:
+Key rules:
 
-- Initial N trong `REQUEST_STREAM` phải là số dương và đếm số payload response, không đếm byte.
-- `REQUEST_N(n)` cấp thêm `n` payload cho stream hiện tại; `n` phải dương.
-- Mỗi frame `PAYLOAD` mang cờ `NEXT` tiêu thụ một đơn vị demand.
-- Demand được quản lý riêng theo từng stream ID. Một stream không thể dùng demand của stream khác.
-- `REQUEST_N` và các `PAYLOAD` liên quan giữ nguyên stream ID của request-stream ban đầu.
-- Khi requester không còn cần dữ liệu, nó có thể hủy stream; runtime truyền cancellation bằng frame `CANCEL` khi tương tác còn hoạt động.
+- Initial N in `REQUEST_STREAM` must be a positive number and counts response payloads, not bytes.
+- `REQUEST_N(n)` grants `n` additional payloads for the current stream; `n` must be positive.
+- Each `PAYLOAD` frame carrying the `NEXT` flag consumes one unit of demand.
+- Demand is managed independently per stream ID. One stream cannot use another stream's demand.
+- `REQUEST_N` and related `PAYLOAD` frames retain the stream ID of the original request-stream.
+- When the requester no longer needs data, it can cancel the stream; the runtime propagates cancellation with a `CANCEL` frame while the interaction is still active.
 
-RSocket request-response chỉ có tối đa một response nên không cần cấp demand nhiều lần như request-stream. Request-channel có dữ liệu theo hai chiều; mỗi hướng phát cần tuân thủ demand do peer tương ứng cấp. Dù kiểu tương tác khác nhau, nguyên tắc vẫn là không phát payload vượt quá quyền nhận đã được cấp.
+RSocket request-response has at most one response, so it does not need repeated demand grants like request-stream. Request-channel has bidirectional data; each sending direction must respect the demand granted by the corresponding peer. Regardless of interaction type, the principle remains never emitting payloads beyond the granted receiving allowance.
 
-## 4. Backpressure theo phần tử và flow control theo byte
+## 4. Item-Based Backpressure vs. Byte-Based Flow Control
 
-Không nên nhầm backpressure của Reactive Streams/RSocket với flow control của TCP:
+Reactive Streams/RSocket backpressure should not be confused with TCP flow control:
 
-| Cơ chế | Điều tiết theo | Phạm vi |
+| Mechanism | Regulated by | Scope |
 |---|---|---|
-| Reactive Streams `request(n)` | Số phần tử | Publisher và subscriber trong pipeline ứng dụng. |
-| RSocket initial N / `REQUEST_N` | Số payload | Một stream RSocket cụ thể. |
-| TCP receive window | Số byte có thể nhận | Kết nối TCP giữa hai endpoint. |
-| Congestion control | Tình trạng tắc nghẽn và tốc độ truyền byte | Đường truyền mạng. |
+| Reactive Streams `request(n)` | Number of items | Publisher and subscriber in an application pipeline. |
+| RSocket initial N / `REQUEST_N` | Number of payloads | A specific RSocket stream. |
+| TCP receive window | Number of receivable bytes | TCP connection between two endpoints. |
+| Congestion control | Network congestion and byte transmission rate | Network path. |
 
-Ví dụ, một payload chứa ảnh 5 MB và một payload chứa chuỗi ngắn đều tiêu thụ một đơn vị demand của RSocket. Vì vậy, demand theo phần tử không giới hạn trực tiếp kích thước byte. Ứng dụng vẫn cần giới hạn kích thước payload, giới hạn số phần tử đang xử lý và quan sát buffer ở các tầng.
+For example, a payload containing a 5 MB image and a payload containing a short string both consume one unit of RSocket demand. Therefore, item-based demand does not directly limit byte size. Applications still need to limit payload size, limit in-flight items, and observe buffers across layers.
 
-TCP có thể giảm tốc độ gửi khi cửa sổ nhận thu hẹp, nhưng điều đó không thay thế backpressure ở tầng ứng dụng. Một client có thể đọc bytes từ socket rất nhanh, đưa chúng vào queue, rồi xử lý chậm ở worker thread. Từ góc nhìn TCP, bytes đã được nhận; từ góc nhìn ứng dụng, backlog vẫn tiếp tục tăng.
+TCP can slow down sending when the receive window shrinks, but that does not replace application-layer backpressure. A client can read bytes from a socket very quickly, put them into a queue, and process them slowly on worker threads. From TCP's perspective, the bytes have been received; from the application's perspective, the backlog continues to grow.
 
-## 5. Nhận diện nơi gây nghẽn
+## 5. Identifying Where Bottlenecks Occur
 
-Khi một client bị chậm, cần xác định điểm nghẽn nằm ở đâu trước khi chọn chính sách:
+When a client is slow, you must identify where the bottleneck lies before choosing a policy:
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Demand không tăng hoặc stream tạm dừng | Subscriber đang xử lý chậm hoặc downstream chưa yêu cầu thêm. | Theo dõi `doOnRequest`, thời gian xử lý mỗi phần tử và trạng thái subscriber. |
-| Queue tăng liên tục | Producer không backpressure-aware hoặc buffer được cấu hình quá lớn. | Theo dõi queue depth, số phần tử đang chờ và overflow. |
-| CPU cao ở client | Mapping, giải mã, tính toán hoặc callback đồng bộ quá nặng. | Profile CPU, đo thời gian `onNext`, kiểm tra operator tốn CPU. |
-| Event loop bị chặn | Có thao tác blocking trong pipeline chạy trên event loop. | Kiểm tra thread dump, log cảnh báo blocking và vị trí gọi `block()`/JDBC đồng bộ. |
-| Độ trễ tăng dù queue nhỏ | Gọi dịch vụ phụ chậm, lock contention hoặc database chậm. | Đo latency từng bước và trace qua các dịch vụ. |
-| Chỉ một stream chậm | Consumer hoặc nguồn của stream đó có vấn đề riêng. | Phân tích demand và metric theo stream, không chỉ theo connection. |
+| Demand does not increase or stream pauses | Subscriber is processing slowly or downstream has not requested more. | Monitor `doOnRequest`, per-item processing time, and subscriber state. |
+| Queue grows continuously | Producer is not backpressure-aware or buffer is configured too large. | Monitor queue depth, pending item count, and overflow. |
+| High CPU on client | Heavy mapping, decoding, computation, or synchronous callbacks. | Profile CPU, measure `onNext` duration, inspect CPU-intensive operators. |
+| Event loop blocked | Blocking operation in a pipeline running on the event loop. | Inspect thread dumps, blocking warning logs, and calls to `block()` / synchronous JDBC. |
+| Latency increases despite small queue | Slow downstream service calls, lock contention, or slow database. | Measure per-step latency and trace across services. |
+| Only one stream is slow | That specific stream's consumer or source has an isolated issue. | Analyze demand and metrics per stream, not only per connection. |
 
-Các tín hiệu hữu ích gồm: số phần tử được yêu cầu, số phần tử phát ra, queue depth, số phần tử bị drop, số lần overflow, thời gian xử lý mỗi phần tử, độ trễ đầu-cuối, số stream đang hoạt động và số lần cancellation. Không cần ghi toàn bộ payload vào log; metadata có thể chứa token hoặc thông tin nhạy cảm.
+Useful signals include: requested item count, emitted item count, queue depth, dropped item count, overflow count, per-item processing time, end-to-end latency, active stream count, and cancellation count. There is no need to log full payloads; metadata may contain tokens or sensitive information.
 
-## 6. Chiến lược xử lý bên nhận chậm
+## 6. Strategies for Handling Slow Consumers
 
-Không có một chính sách duy nhất phù hợp cho mọi loại dữ liệu. Hãy chọn theo yêu cầu về tính đầy đủ, độ mới và độ trễ.
+There is no single policy suitable for every data type. Choose according to requirements for completeness, freshness, and latency.
 
-| Chiến lược | Khi phù hợp | Đánh đổi |
+| Strategy | When Appropriate | Trade-off |
 |---|---|---|
-| Propagate demand | Nguồn có thể dừng/chậm phát theo demand. | Tăng độ trễ của producer nhưng giữ được dữ liệu và giới hạn backlog. |
-| Bounded buffer | Cần hấp thụ các đợt tăng tải ngắn. | Khi buffer đầy phải chọn drop, reject hoặc lỗi; buffer lớn làm tăng latency. |
-| Drop | Dữ liệu cũ hoặc một số sự kiện có thể bỏ qua. | Có thể mất sự kiện; cần metric hoặc thông báo drop. |
-| Keep latest | Chỉ cần trạng thái mới nhất, như giá hiển thị hoặc vị trí hiện tại. | Bỏ qua các trạng thái trung gian. |
-| Sample/throttle | Chỉ cần quan sát theo chu kỳ. | Không nhận mọi mẫu. |
-| Batch/window | Có thể xử lý nhiều phần tử cùng lúc. | Chờ đủ batch hoặc hết cửa sổ làm tăng độ trễ. |
-| Reject/load shed | Hệ thống phải bảo vệ tài nguyên khi quá tải. | Caller cần xử lý từ chối và có thể retry có kiểm soát. |
-| Persist and replay | Sự kiện không được mất, cần đọc lại sau gián đoạn. | Cần lưu trữ bền vững, offset, retention và cơ chế xác nhận. |
+| Propagate demand | Source can pause/slow emission according to demand. | Increases producer latency but preserves data and bounds backlog. |
+| Bounded buffer | Need to absorb short load spikes. | When buffer is full, must drop, reject, or error; large buffers increase latency. |
+| Drop | Old data or some events can be skipped. | Events may be lost; requires drop metrics or notifications. |
+| Keep latest | Only latest state is needed, such as display price or current position. | Intermediate states are skipped. |
+| Sample/throttle | Only periodic observation is needed. | Not every sample is received. |
+| Batch/window | Multiple items can be processed together. | Waiting for a full batch or window end increases latency. |
+| Reject/load shed | System must protect resources under overload. | Callers need to handle rejections and optionally retry with control. |
+| Persist and replay | Events must not be lost and need to be re-read after interruption. | Requires durable storage, offsets, retention, and acknowledgment mechanisms. |
 
-Ví dụ: màn hình giá realtime thường ưu tiên giá mới nhất; bỏ qua các tick trung gian có thể chấp nhận được. Với giao dịch hoặc audit event, drop có thể không chấp nhận được; nên lưu sự kiện bền vững và cho consumer đọc lại theo offset.
+For example, a realtime price ticker typically prioritizes the latest price; skipping intermediate ticks may be acceptable. For transactions or audit events, dropping may be unacceptable; events should be persisted durably and read back by consumers via offsets.
 
-## 7. Các operator backpressure trong Reactor
+## 7. Backpressure Operators in Reactor
 
-Reactor cung cấp operator để điều tiết demand hoặc xử lý khi downstream không theo kịp.
+Reactor provides operators to regulate demand or handle situations where downstream cannot keep up.
 
-### Giới hạn demand upstream bằng limitRate
+### Limiting Upstream Demand with limitRate
 
 ```java
 Flux<Quote> quotes = quoteService.stream("ACME")
@@ -158,9 +158,9 @@ Flux<Quote> quotes = quoteService.stream("ACME")
     .map(this::enrichQuote);
 ```
 
-`limitRate(64)` chia demand thành các đợt nhỏ hơn khi truyền lên upstream. Điều này giúp tránh yêu cầu một lượng lớn phần tử cùng lúc. Giá trị `64` là tham số điều tiết trong pipeline; không nên hiểu rằng mỗi frame wire chắc chắn sẽ là `REQUEST_N(n=64)`, vì runtime và các operator có thể gộp hoặc chia demand.
+`limitRate(64)` splits demand into smaller batches when propagating upstream. This helps avoid requesting a huge number of items at once. The value `64` is a throttling parameter inside the pipeline; do not assume every wire frame will necessarily be `REQUEST_N(n=64)`, as the runtime and operators may coalesce or split demand.
 
-### Buffer có giới hạn
+### Bounded Buffer
 
 ```java
 Flux<Event> buffered = hotEvents.onBackpressureBuffer(
@@ -170,11 +170,11 @@ Flux<Event> buffered = hotEvents.onBackpressureBuffer(
 );
 ```
 
-Ví dụ này giữ tối đa 256 phần tử chờ và bỏ phần tử cũ nhất khi buffer đầy. Hãy dùng chính sách này chỉ khi dữ liệu cũ có thể bị thay thế bởi dữ liệu mới. Nếu cần bảo toàn mọi sự kiện, chọn cách lưu trữ bền vững hoặc báo lỗi overflow để caller xử lý.
+This example keeps up to 256 pending items and drops the oldest item when the buffer is full. Use this policy only when older data can be replaced by newer data. If every event must be preserved, choose durable storage or signal an overflow error for the caller to handle.
 
-Các operator `onBackpressureBuffer` thường yêu cầu upstream không giới hạn để hấp thụ dữ liệu vào buffer, do đó chúng có thể làm yếu backpressure truyền ngược tới nguồn. Buffer có giới hạn và overflow strategy là bắt buộc khi dùng với nguồn phát nhanh.
+`onBackpressureBuffer` operators typically request unbounded demand from upstream to absorb data into the buffer, so they can weaken backpressure propagation back to the source. A bounded buffer and an overflow strategy are mandatory when used with fast-emitting sources.
 
-### Drop hoặc giữ giá trị mới nhất
+### Drop or Keep Latest Value
 
 ```java
 Flux<Event> dropping = hotEvents
@@ -184,32 +184,32 @@ Flux<PriceSnapshot> latest = priceSnapshots
     .onBackpressureLatest();
 ```
 
-`onBackpressureDrop` bỏ phần tử đến khi downstream chưa có demand; callback có thể ghi nhận số lượng bị bỏ. `onBackpressureLatest` giữ lại giá trị mới nhất trong lúc downstream chưa sẵn sàng. Hai operator phù hợp với dữ liệu trạng thái, telemetry hoặc giao diện, khi giá trị mới có thể thay thế giá trị cũ.
+`onBackpressureDrop` drops incoming items while downstream has no demand; the callback can record the drop count. `onBackpressureLatest` retains the latest value while downstream is not yet ready. Both operators suit state data, telemetry, or UI updates where newer values can replace older ones.
 
-### Báo lỗi khi không theo kịp
+### Error When Unable to Keep Up
 
 ```java
 Flux<Event> guarded = hotEvents.onBackpressureError();
 ```
 
-Chính sách này biến tình trạng không có demand thành lỗi thay vì tích lũy vô hạn. Nó phù hợp khi hệ thống muốn phát hiện quá tải sớm và yêu cầu caller khởi tạo lại, giảm tải hoặc chuyển sang nguồn lưu trữ.
+This policy turns a lack-of-demand situation into an error instead of accumulating indefinitely. It is appropriate when the system wants to detect overload early and require the caller to reinitialize, reduce load, or switch to a stored source.
 
-## 8. Giới hạn concurrency và prefetch
+## 8. Limiting Concurrency and Prefetch
 
-Một pipeline có thể tạo backlog ngay cả khi nguồn và subscriber đều reactive, nếu các operator cho phép quá nhiều tác vụ đồng thời hoặc prefetch quá lớn.
+A pipeline can still build up a backlog even when both source and subscriber are reactive, if operators allow too many concurrent tasks or too large a prefetch.
 
 ```java
 Flux<EnrichedQuote> enriched = quoteService.stream("ACME")
     .flatMap(
         quote -> enrichmentService.enrich(quote),
-        8,   // concurrency: tối đa 8 tác vụ đang hoạt động
-        16   // prefetch: số phần tử lấy trước cho mỗi inner publisher
+        8,   // concurrency: at most 8 active tasks
+        16   // prefetch: number of items prefetched per inner publisher
     );
 ```
 
-`flatMap` cho phép xử lý bất đồng bộ song song. Giới hạn `concurrency` giúp kiểm soát số tác vụ đang chạy; `prefetch` giới hạn số phần tử được yêu cầu trước ở mỗi inner publisher. Nếu thứ tự đầu ra phải giống thứ tự đầu vào, cân nhắc `concatMap`, đổi lại các tác vụ được xử lý tuần tự và có thể tăng latency.
+`flatMap` enables concurrent asynchronous processing. Limiting `concurrency` controls the number of running tasks; `prefetch` limits the number of items pre-requested from each inner publisher. If output order must match input order, consider `concatMap`, at the cost of sequential processing and potentially higher latency.
 
-`publishOn` cũng có hàng đợi prefetch riêng:
+`publishOn` also has its own prefetch queue:
 
 ```java
 Flux<QuoteView> views = quoteService.stream("ACME")
@@ -217,13 +217,13 @@ Flux<QuoteView> views = quoteService.stream("ACME")
     .map(this::calculateView);
 ```
 
-Scheduler giúp tách công việc downstream khỏi thread phát tín hiệu upstream, nhưng bản thân nó không làm công việc nhanh hơn. Mỗi lần chuyển scheduler có thể thêm queue và độ trễ; cần giới hạn prefetch và đo tải thực tế.
+A scheduler decouples downstream work from the upstream signaling thread, but does not by itself make the work faster. Each scheduler switch can add a queue and latency; prefetch must be bounded and actual load measured.
 
-Không chạy JDBC đồng bộ, gọi HTTP blocking hoặc `Thread.sleep()` trên event loop của RSocket. Nếu phải tích hợp thư viện blocking, cô lập phần đó trên scheduler phù hợp như `Schedulers.boundedElastic()` hoặc chuyển sang driver reactive.
+Do not run synchronous JDBC, blocking HTTP calls, or `Thread.sleep()` on the RSocket event loop. If blocking libraries must be integrated, isolate that work on an appropriate scheduler such as `Schedulers.boundedElastic()` or switch to reactive drivers.
 
-## 9. Tích hợp backpressure trong Spring RSocket
+## 9. Integrating Backpressure in Spring RSocket
 
-Ở phía server, handler request-stream nên trả `Flux<T>` để framework gắn demand của peer với publisher:
+On the server side, a request-stream handler should return `Flux<T>` so the framework binds peer demand to the publisher:
 
 ```java
 @Controller
@@ -243,9 +243,9 @@ public class EventController {
 }
 ```
 
-Không gọi `subscribe()` bên trong handler. Nếu tự subscribe, framework không còn kiểm soát đầy đủ demand, lỗi và cancellation theo vòng đời stream của client.
+Do not call `subscribe()` inside the handler. Self-subscribing causes the framework to lose full control over demand, errors, and cancellation tied to the client stream lifecycle.
 
-Ở client, requester trả về `Flux`:
+On the client side, the requester returns a `Flux`:
 
 ```java
 Flux<Event> events = requester
@@ -255,15 +255,15 @@ Flux<Event> events = requester
     .limitRate(32);
 ```
 
-Khi subscriber yêu cầu dữ liệu, Reactor truyền demand qua pipeline và RSocket runtime quản lý initial request N/`REQUEST_N`. Nếu downstream chậm, demand mới có thể được cấp chậm lại; responder phải chờ demand trước khi phát thêm payload. Các operator buffer/drop ở client có thể thay đổi lượng demand mà requester truyền lên remote peer, nên cần chọn chính sách có chủ đích.
+When the subscriber requests data, Reactor propagates demand through the pipeline and the RSocket runtime manages initial request N / `REQUEST_N`. If downstream is slow, new demand may be granted more slowly; the responder must wait for demand before emitting additional payloads. Buffer/drop operators on the client can alter the amount of demand the requester sends to the remote peer, so choose policies deliberately.
 
-Với request-channel, cả client và server đều có thể phát dữ liệu. Hãy kiểm soát demand cho từng hướng và giới hạn buffer riêng cho từng nguồn. Đừng giả định backpressure ở chiều server-to-client tự động bảo vệ queue ở chiều client-to-server.
+With request-channel, both client and server can emit data. Control demand for each direction and bound buffers separately for each source. Do not assume backpressure in the server-to-client direction automatically protects queues in the client-to-server direction.
 
-## 10. Ví dụ chọn chính sách theo loại dữ liệu
+## 10. Examples of Choosing Policies by Data Type
 
-### Giá thị trường: ưu tiên trạng thái mới nhất
+### Market Prices: Prioritizing the Latest State
 
-Một bảng giá trên giao diện thường không cần render mọi tick. Nếu client đang bận, giá mới có thể thay thế giá cũ:
+A price board in a UI usually does not need to render every tick. If the client is busy, a newer price can replace an older price:
 
 ```java
 Flux<PriceSnapshot> uiPrices = marketFeed
@@ -272,24 +272,24 @@ Flux<PriceSnapshot> uiPrices = marketFeed
     .map(this::toDisplayModel);
 ```
 
-Prefetch nhỏ giúp hạn chế số phần tử chờ ở ranh giới scheduler; `onBackpressureLatest` giữ trạng thái mới nhất khi downstream không theo kịp. Cần đánh giá lại nếu mỗi tick có ý nghĩa nghiệp vụ riêng.
+A small prefetch limits the number of items waiting at the scheduler boundary; `onBackpressureLatest` retains the latest state when downstream cannot keep up. Re-evaluate if every individual tick has distinct business significance.
 
-### Audit event: bảo toàn và đọc lại
+### Audit Events: Preserving and Replaying
 
-Với audit event, drop không phù hợp. Nguồn nên ghi sự kiện vào log bền vững hoặc message store, sau đó consumer đọc theo offset và chỉ xác nhận sau khi xử lý:
+For audit events, dropping is unsuitable. The source should write events to a durable log or message store, after which consumers read by offset and acknowledge only after processing:
 
 ```text
 Event producer -> durable log -> RSocket stream -> consumer
                                      |
-                                     +-> demand chậm: đọc chậm theo offset
-                                     +-> reconnect: tiếp tục từ offset đã xác nhận
+                                     +-> slow demand: read slowly by offset
+                                     +-> reconnect: resume from acknowledged offset
 ```
 
-RSocket backpressure điều tiết số payload đang được gửi, nhưng không tự cung cấp tính bền vững, replay hay exactly-once cho nghiệp vụ. Các thuộc tính đó cần được xây dựng ở tầng lưu trữ và giao thức ứng dụng.
+RSocket backpressure throttles the number of payloads in flight, but does not by itself provide durability, replay, or business-level exactly-once guarantees. Those properties must be built at the storage and application-protocol layers.
 
-## 11. Cancellation và giải phóng tài nguyên
+## 11. Cancellation and Resource Release
 
-Khi client đóng màn hình hoặc không còn quan tâm tới stream, nó nên hủy subscription. Với `Flux`, có thể giới hạn số phần tử bằng `take` hoặc giữ `Disposable` khi tự subscribe:
+When a client closes a screen or is no longer interested in a stream, it should cancel its subscription. With `Flux`, you can bound the item count using `take` or retain a `Disposable` when subscribing manually:
 
 ```java
 Flux<Event> firstHundred = requester
@@ -299,13 +299,13 @@ Flux<Event> firstHundred = requester
     .take(100);
 ```
 
-`take(100)` hoàn tất downstream sau tối đa 100 phần tử và hủy upstream. RSocket runtime có thể gửi `CANCEL` để responder dừng việc phát dữ liệu. Phía server nên dùng publisher và API hỗ trợ cancellation, đồng thời giải phóng tài nguyên trong `doFinally` hoặc operator quản lý tài nguyên phù hợp.
+`take(100)` completes downstream after at most 100 items and cancels upstream. The RSocket runtime can send `CANCEL` so the responder stops emitting data. The server side should use publishers and APIs that support cancellation, and release resources in `doFinally` or an appropriate resource-management operator.
 
-Cancellation không phải rollback. Nếu server đã ghi dữ liệu hoặc gọi dịch vụ phụ có side effect, hủy stream không tự động đảo ngược hành động đó. Với thao tác cần tính nhất quán, hãy dùng transaction, idempotency key hoặc quy trình bù trừ phù hợp.
+Cancellation is not a rollback. If the server has already written data or called a downstream service with side effects, canceling the stream does not automatically undo that action. For operations requiring consistency, use transactions, idempotency keys, or appropriate compensating workflows.
 
-## 12. Kiểm thử và quan sát backpressure
+## 12. Testing and Observing Backpressure
 
-`StepVerifier` cho phép điều khiển demand và xác minh publisher không phát vượt quá lượng phần tử được yêu cầu:
+`StepVerifier` allows controlling demand and verifying that a publisher does not emit more items than requested:
 
 ```java
 Flux<Integer> source = Flux.range(1, 5);
@@ -318,9 +318,9 @@ StepVerifier.create(source, 0)
     .verifyComplete();
 ```
 
-Đây là kiểm thử ở tầng Reactive Streams. Để xác minh wire flow control, cần kiểm thử tích hợp requester-responder hoặc quan sát frame: initial N trong `REQUEST_STREAM`, các lần `REQUEST_N`, số `PAYLOAD` có `NEXT`, và frame terminal.
+This tests at the Reactive Streams layer. To verify wire flow control, you need requester-responder integration tests or frame observation: initial N in `REQUEST_STREAM`, `REQUEST_N` frames, `PAYLOAD` frames with `NEXT`, and terminal frames.
 
-Có thể gắn hook để quan sát pipeline:
+Hooks can be attached to observe the pipeline:
 
 ```java
 Flux<Event> observed = eventService.stream()
@@ -330,46 +330,46 @@ Flux<Event> observed = eventService.stream()
     .doFinally(signal -> metrics.recordTermination(signal));
 ```
 
-Theo dõi tối thiểu các metric sau:
+Track at least the following metrics:
 
-- Demand được yêu cầu và số payload đã phát/nhận.
-- Queue depth, buffer occupancy và số lần overflow.
-- Số phần tử bị drop hoặc thay thế bởi giá trị mới nhất.
-- Thời gian xử lý mỗi phần tử và độ trễ đầu-cuối.
-- Số stream hoạt động, số lần hủy và lỗi theo stream.
-- CPU, heap, GC, event-loop utilization và tình trạng các connection pool.
+- Requested demand and emitted/received payloads.
+- Queue depth, buffer occupancy, and overflow count.
+- Items dropped or replaced by the latest value.
+- Per-item processing time and end-to-end latency.
+- Active stream count, cancellation count, and errors per stream.
+- CPU, heap, GC, event-loop utilization, and connection pool health.
 
-Khi điều tra sự cố, phân tích theo stream ID để xác định stream nào bị chậm. Một connection có thể multiplex nhiều stream với tốc độ tiêu thụ khác nhau; số liệu tổng theo connection có thể che khuất một consumer đang bị nghẽn.
+When investigating incidents, break down by stream ID to identify which stream is slow. A single connection can multiplex multiple streams with different consumption rates; connection-wide aggregates can hide a bottlenecked consumer.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Cách làm hoặc giả định sai | Hệ quả | Cách xử lý |
+| Mistake or False Assumption | Consequence | Fix |
 |---|---|---|
-| Dùng buffer không giới hạn để tránh mất dữ liệu. | Backlog tăng đến khi cạn heap. | Dùng buffer có giới hạn và chính sách overflow rõ ràng; nếu cần bảo toàn dữ liệu, lưu bền vững. |
-| Nghĩ `REQUEST_N(n)` là số byte. | Điều tiết sai lượng dữ liệu. | Demand RSocket đếm payload; giới hạn thêm kích thước payload ở tầng ứng dụng. |
-| Nghĩ TCP flow control thay thế backpressure. | Bytes có thể đã được đưa vào queue ứng dụng dù TCP đã nhận thành công. | Điều tiết theo demand ở tầng Reactive Streams/RSocket và giám sát queue ứng dụng. |
-| Dùng drop cho giao dịch hoặc audit event. | Mất dữ liệu nghiệp vụ. | Dùng durable log, offset, replay và xác nhận sau xử lý. |
-| Dùng `onBackpressureLatest` cho sự kiện cần đầy đủ lịch sử. | Chỉ còn trạng thái mới nhất, mất các chuyển đổi trung gian. | Chọn chính sách theo semantics của dữ liệu. |
-| Đặt prefetch/concurrency quá lớn. | Queue và số tác vụ đồng thời tăng, gây áp lực lên heap hoặc dịch vụ phụ. | Giới hạn `flatMap` concurrency, prefetch và scheduler queue. |
-| Block event loop. | Nhiều stream trên cùng event loop bị chậm. | Giữ pipeline non-blocking hoặc cô lập API blocking trên scheduler phù hợp. |
-| Tự subscribe trong handler. | Mất kiểm soát demand, lỗi và cancellation của framework. | Trả `Flux`/`Mono` cho Spring quản lý. |
-| Không đo overflow và dropped count. | Sự cố mất dữ liệu bị phát hiện muộn. | Xuất metric, cảnh báo và log nguyên nhân overflow. |
+| Using an unbounded buffer to avoid losing data. | Backlog grows until heap is exhausted. | Use a bounded buffer with an explicit overflow policy; if data must be preserved, persist durably. |
+| Thinking `REQUEST_N(n)` is a byte count. | Incorrect data throttling. | RSocket demand counts payloads; additionally limit payload size at the application layer. |
+| Thinking TCP flow control replaces backpressure. | Bytes may already be queued in the application even when TCP receives them successfully. | Throttle by demand at the Reactive Streams/RSocket layer and monitor application queues. |
+| Using drop for transactions or audit events. | Business data loss. | Use durable logs, offsets, replay, and post-processing acknowledgment. |
+| Using `onBackpressureLatest` for events needing full history. | Only the latest state remains; intermediate transitions are lost. | Choose a policy matching data semantics. |
+| Setting prefetch/concurrency too high. | Queues and concurrent tasks grow, pressuring heap or downstream services. | Limit `flatMap` concurrency, prefetch, and scheduler queues. |
+| Blocking the event loop. | Multiple streams on the same event loop slow down. | Keep pipelines non-blocking or isolate blocking APIs on an appropriate scheduler. |
+| Self-subscribing inside a handler. | Framework loses control over demand, errors, and cancellation. | Return `Flux`/`Mono` for Spring to manage. |
+| Not measuring overflow and dropped counts. | Data loss issues are detected late. | Export metrics, alert, and log overflow causes. |
 
-## 14. Quy trình chẩn đoán bên nhận chậm
+## 14. Slow Consumer Diagnostic Procedure
 
-Khi stream RSocket tăng latency hoặc tiêu thụ bộ nhớ bất thường, hãy kiểm tra theo thứ tự:
+When an RSocket stream shows rising latency or abnormal memory consumption, check in order:
 
-1. Xác định stream ID và kiểu tương tác (`REQUEST_STREAM` hay `REQUEST_CHANNEL`).
-2. Đọc initial N và các frame `REQUEST_N`; xác định requester có đang cấp demand hay không.
-3. Đếm `PAYLOAD` có `NEXT` để biết demand đang được tiêu thụ ra sao.
-4. Đo thời gian xử lý mỗi phần tử ở subscriber và các bước downstream.
-5. Kiểm tra queue do `publishOn`, `flatMap`, buffer và nguồn hot tạo ra; xác định giới hạn và overflow strategy.
-6. Kiểm tra thread dump để tìm blocking trên event loop hoặc scheduler dùng chung.
-7. Xem xét chính sách dữ liệu: có thể drop, giữ latest, batch, reject hay phải persist/replay?
-8. Xác minh cancellation được truyền đến publisher phía server và tài nguyên được giải phóng.
+1. Identify the stream ID and interaction type (`REQUEST_STREAM` or `REQUEST_CHANNEL`).
+2. Inspect initial N and `REQUEST_N` frames; determine whether the requester is granting demand.
+3. Count `PAYLOAD` frames with `NEXT` to see how demand is being consumed.
+4. Measure per-item processing time at the subscriber and downstream steps.
+5. Check queues created by `publishOn`, `flatMap`, buffers, and hot sources; identify bounds and overflow strategies.
+6. Inspect thread dumps to find blocking on the event loop or shared schedulers.
+7. Review the data policy: can items be dropped, kept as latest, batched, rejected, or must they be persisted/replayed?
+8. Verify cancellation propagates to the server-side publisher and resources are released.
 
-Một stream không phát thêm payload chưa chắc là lỗi transport. Nếu demand đã về `0`, responder cần chờ `REQUEST_N` mới. Ngược lại, nếu demand vẫn còn nhưng không có payload, hãy kiểm tra nguồn dữ liệu, xử lý nghiệp vụ, queue và kết nối.
+A stream that stops emitting payloads is not necessarily a transport error. If demand has reached `0`, the responder must wait for a new `REQUEST_N`. Conversely, if demand remains available yet no payloads arrive, check the data source, business processing, queues, and connection.
 
-## Kết luận
+## Conclusion
 
-Backpressure giúp producer điều chỉnh lượng dữ liệu theo khả năng tiêu thụ của receiver. Reactive Streams thể hiện nhu cầu bằng `Subscription.request(n)`; RSocket truyền demand của stream qua initial N và `REQUEST_N`, trong khi TCP điều tiết byte ở tầng vận chuyển. Khi receiver chậm, hãy xác định nơi backlog hình thành rồi chọn chính sách phù hợp: truyền demand ngược, buffer có giới hạn, drop/keep latest, batch, reject hoặc persist/replay. Với Spring RSocket, trả `Flux` từ handler, kiểm soát concurrency/prefetch, tránh blocking event loop và xử lý cancellation. Cách thiết kế này giúp hệ thống realtime giữ được giới hạn tài nguyên và độ trễ có thể dự đoán khi tải thay đổi.
+Backpressure helps producers adjust data volume to the receiver's consumption capacity. Reactive Streams expresses demand with `Subscription.request(n)`; RSocket propagates stream demand via initial N and `REQUEST_N`, while TCP regulates bytes at the transport layer. When a receiver is slow, locate where the backlog forms and choose an appropriate policy: propagate demand backward, use bounded buffers, drop/keep latest, batch, reject, or persist/replay. With Spring RSocket, return `Flux` from handlers, control concurrency/prefetch, avoid blocking the event loop, and handle cancellation. This design keeps realtime systems within resource bounds and maintains predictable latency under changing load.

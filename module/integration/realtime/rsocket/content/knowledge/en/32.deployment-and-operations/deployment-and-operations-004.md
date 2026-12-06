@@ -1,49 +1,49 @@
-# Cấu hình TLS, quản lý chứng chỉ và thay đổi thông tin bí mật
+# Configuring TLS, Certificate Management, and Rotating Secrets
 
-RSocket tạo các kết nối có thể tồn tại lâu và mang nhiều loại tương tác: request-response, fire-and-forget, request-stream và request-channel. Vì vậy, bảo vệ kết nối ngay từ lớp truyền tải là yêu cầu vận hành cơ bản. TLS mã hóa dữ liệu trên đường truyền, xác thực máy chủ và, khi cần, xác thực cả client bằng mutual TLS (mTLS). Chứng chỉ và khóa riêng phải được cấp phát, phân phối, xoay vòng và thu hồi như những tài sản vận hành có vòng đời rõ ràng.
+RSocket creates connections that can live for a long time and carry multiple interaction types: request-response, fire-and-forget, request-stream, and request-channel. Therefore, protecting connections starting at the transport layer is a foundational operational requirement. TLS encrypts data in transit, authenticates the server, and, when needed, authenticates the client as well using mutual TLS (mTLS). Certificates and private keys must be provisioned, distributed, rotated, and revoked as operational assets with clear lifecycles.
 
-Bài học này tập trung vào dịch vụ Java/Spring Boot sử dụng RSocket qua TCP hoặc WebSocket. Hai kiểu truyền tải có điểm kết thúc TLS khác nhau, nhưng đều cần quản lý CA tin cậy, kiểm tra tên máy chủ, bảo vệ khóa riêng, xử lý thay chứng chỉ và kiểm thử các trường hợp lỗi. TLS bảo vệ kênh truyền; ứng dụng vẫn phải xác thực người dùng, phân quyền route và bảo vệ metadata hoặc token ở cấp giao thức.
+This lesson focuses on Java/Spring Boot services using RSocket over TCP or WebSocket. The two transport types have different TLS termination points, yet both require managing trusted CAs, verifying hostnames, protecting private keys, handling certificate replacement, and testing failure cases. TLS protects the transport channel; the application must still authenticate users, authorize routes, and protect metadata or tokens at the protocol level.
 
-## 1. TLS nằm ở đâu trong kết nối RSocket?
+## 1. Where Does TLS Sit in an RSocket Connection?
 
-TLS thiết lập một kênh mã hóa trước khi RSocket trao đổi frame. Trong quá trình handshake, hai bên thương lượng phiên bản TLS và bộ thuật toán mật mã, xác thực chứng chỉ theo cấu hình, sau đó tạo khóa phiên. Với TLS một chiều thông thường, client xác thực chứng chỉ của server. Với mTLS, server cũng yêu cầu và xác thực chứng chỉ của client.
+TLS establishes an encrypted channel before RSocket exchanges frames. During the handshake, both sides negotiate the TLS version and cipher suite, validate certificates per configuration, and derive session keys. With standard one-way TLS, the client verifies the server's certificate. With mTLS, the server also requests and verifies the client's certificate.
 
-| Kiểu truyền tải | Điểm kết thúc TLS | Điều cần chú ý khi vận hành |
+| Transport Type | TLS Termination Point | Operational Considerations |
 | --- | --- | --- |
-| RSocket TCP | TLS bao quanh kết nối TCP trước khi trao đổi frame RSocket | Cấu hình TLS trực tiếp cho TCP client/server hoặc tại thiết bị kết thúc TLS; load balancer phải hỗ trợ TCP pass-through nếu TLS kết thúc ở ứng dụng |
-| RSocket WebSocket qua `wss://` | TLS bảo vệ kết nối HTTPS/WebSocket và handshake HTTP Upgrade | Chứng chỉ thường được cấu hình ở web server hoặc ingress; cần giữ đúng đường dẫn WebSocket, Upgrade, timeout và chính sách proxy |
+| RSocket TCP | TLS wraps the TCP connection before RSocket frames are exchanged | Configure TLS directly on TCP client/server or at a TLS-terminating device; load balancers must support TCP pass-through if TLS terminates at the application |
+| RSocket WebSocket over `wss://` | TLS protects the HTTPS/WebSocket connection and the HTTP Upgrade handshake | Certificates are typically configured at the web server or ingress; preserve the WebSocket path, Upgrade, timeouts, and proxy policy |
 
-Với TCP, client kết nối tới một endpoint RSocket TCP được bảo vệ bằng TLS. Không có HTTP handshake ở lớp ngoài. Với WSS, client bắt đầu bằng HTTPS, sau đó nâng cấp kết nối thành WebSocket; RSocket frame được truyền bên trong WebSocket. Nếu ingress kết thúc TLS, đoạn từ ingress tới ứng dụng có thể tiếp tục dùng TLS hoặc nằm trong mạng riêng được kiểm soát. Không nên mặc định rằng TLS ở ingress đồng nghĩa toàn bộ đường truyền nội bộ đã được mã hóa.
+With TCP, the client connects to a TLS-protected RSocket TCP endpoint. There is no outer HTTP handshake. With WSS, the client starts with HTTPS and then upgrades the connection to WebSocket; RSocket frames are carried inside WebSocket. If the ingress terminates TLS, the hop from ingress to application may continue using TLS or reside inside a controlled private network. Do not assume that TLS at the ingress automatically means the entire internal network path is encrypted.
 
-Sơ đồ dưới đây mô tả hai đường đi thường gặp:
+The diagram below illustrates the two common paths:
 
 ```mermaid
 flowchart LR
     C1[RSocket client] -->|TCP + TLS| S1[RSocket server]
     C2[RSocket client] -->|HTTPS handshake + WebSocket Upgrade| I[Ingress / Web server]
-    I -->|WebSocket nội bộ hoặc TLS tiếp| S2[RSocket handler]
+    I -->|Internal WebSocket or re-encrypted TLS| S2[RSocket handler]
 ```
 
-Chọn điểm kết thúc TLS theo ranh giới tin cậy. Kết thúc tại ứng dụng giúp ứng dụng trực tiếp kiểm soát chứng chỉ và có thể xác thực mTLS. Kết thúc tại ingress tập trung việc cấp chứng chỉ và cấu hình TLS, nhưng danh tính client từ chứng chỉ chỉ được ứng dụng sử dụng nếu proxy truyền thông tin đã xác thực qua một kênh nội bộ tin cậy. Khi proxy và backend cùng xác thực lẫn nhau bằng TLS, cần cấu hình rõ cả hai chiều.
+Choose the TLS termination point based on trust boundaries. Terminating at the application gives the application direct control over certificates and enables mTLS verification. Terminating at the ingress centralizes certificate issuance and TLS configuration, but client identity from a certificate is only usable by the application if the proxy forwards the authenticated identity over a trusted internal channel. When both the proxy and backend authenticate each other with TLS, configure both directions explicitly.
 
-## 2. Phân biệt keystore và truststore
+## 2. Distinguishing Keystore and Truststore
 
-Hai kho này có mục đích khác nhau:
+These two stores serve different purposes:
 
-| Kho | Nội dung chính | Bên thường sử dụng |
+| Store | Primary Contents | Typically Used By |
 | --- | --- | --- |
-| Keystore | Khóa riêng và chuỗi chứng chỉ tương ứng với danh tính của chính endpoint | Server trình chứng chỉ của mình; client trình chứng chỉ client khi dùng mTLS |
-| Truststore | Chứng chỉ CA hoặc chứng chỉ được tin cậy để xác minh peer | Client xác minh server; server xác minh client trong mTLS |
+| Keystore | Private key and corresponding certificate chain representing the endpoint's own identity | Server presenting its certificate; client presenting a client certificate when using mTLS |
+| Truststore | CA certificates or trusted certificates used to verify peers | Client verifying server; server verifying client in mTLS |
 
-Keystore của server phải chứa khóa riêng khớp với chứng chỉ leaf và chuỗi intermediate cần gửi cho peer. Truststore thường chứa CA gốc hoặc CA nội bộ được phép phát hành chứng chỉ cho peer. Không đưa khóa riêng vào truststore. Không dùng trust-all hoặc bỏ qua xác minh chứng chỉ để khắc phục lỗi môi trường; cách đó biến TLS thành kênh mã hóa mà không còn xác thực danh tính.
+The server keystore must contain the private key matching the leaf certificate and the intermediate chain to send to the peer. The truststore typically contains root CAs or internal CAs authorized to issue peer certificates. Never put private keys in a truststore. Never use a trust-all setting or disable certificate verification to work around environment errors; doing so reduces TLS to an encrypted channel without identity verification.
 
-Ưu tiên định dạng PKCS#12 (`.p12` hoặc `.pfx`) cho hệ thống Java hiện đại. JKS vẫn xuất hiện trong hệ thống cũ nhưng không nên tạo thêm nếu không có lý do tương thích. Bảo vệ cả file kho, mật khẩu kho và bản sao lưu. Mật khẩu keystore chỉ là một lớp bảo vệ dữ liệu tại chỗ; quyền đọc file, quyền truy cập secret manager và quyền chạy tiến trình vẫn phải được giới hạn.
+Prefer the PKCS#12 format (`.p12` or `.pfx`) for modern Java systems. JKS still appears in legacy systems, but new ones should not be created without a compatibility reason. Protect the store file, store password, and backups. A keystore password is only one layer of data-at-rest protection; file permissions, secret manager access, and process execution privileges must still be restricted.
 
-Một số lệnh `keytool` minh họa cho quy trình chuẩn bị kho:
+A few `keytool` commands illustrating store preparation:
 
 ```bash
-# Tạo cặp khóa và CSR ban đầu cho môi trường thử nghiệm.
-# Môi trường production nên nhận chứng chỉ từ CA được tổ chức phê duyệt.
+# Generate a key pair and initial CSR for testing environments.
+# Production environments should obtain certificates from an organization-approved CA.
 keytool -genkeypair \
   -alias rsocket-server \
   -keyalg RSA -keysize 3072 \
@@ -53,26 +53,26 @@ keytool -genkeypair \
   -ext "SAN=dns:rsocket.example.com" \
   -validity 90
 
-# Tạo truststore và nhập CA được dùng để xác minh peer.
+# Create a truststore and import the CA used to verify peers.
 keytool -importcert \
   -alias internal-ca-2026 \
   -file internal-ca.pem \
   -storetype PKCS12 \
   -keystore truststore.p12
 
-# Kiểm tra alias, thời hạn và chuỗi chứng chỉ trong kho.
+# Inspect aliases, validity dates, and certificate chains in the store.
 keytool -list -v -storetype PKCS12 -keystore server.p12
 ```
 
-Lệnh tạo cặp khóa ở trên chỉ minh họa thao tác kho. Trong thực tế, hãy tạo CSR, gửi tới CA nội bộ hoặc CA công khai đã được phê duyệt, nhận chứng chỉ có SAN phù hợp, rồi nhập chứng chỉ leaf và intermediate theo đúng chuỗi. Không dùng chứng chỉ tự ký tạo nhanh làm danh tính production nếu chưa có quy trình tin cậy và phân phối trust anchor được quản lý.
+The key pair generation command above only demonstrates store operations. In practice, generate a CSR, submit it to an approved internal or public CA, receive a certificate with the appropriate SAN, and import the leaf and intermediate certificates in the proper chain order. Do not use quickly generated self-signed certificates as production identities without a managed trust and trust-anchor distribution process.
 
-Chứng chỉ server cần có Subject Alternative Name (SAN) chứa DNS name hoặc địa chỉ IP mà client thực sự dùng để kết nối. Không dựa vào Common Name (CN) để thay thế SAN. Kiểm tra Extended Key Usage phù hợp (`serverAuth` cho server, `clientAuth` cho client) và bảo đảm server gửi đủ intermediate certificate. Một chứng chỉ hợp lệ về chữ ký nhưng thiếu SAN, sai mục đích sử dụng hoặc thiếu intermediate vẫn có thể khiến handshake thất bại.
+Server certificates must include a Subject Alternative Name (SAN) containing the DNS name or IP address the client actually uses to connect. Do not rely on Common Name (CN) in place of SAN. Verify the appropriate Extended Key Usage (`serverAuth` for servers, `clientAuth` for clients) and ensure the server sends all intermediate certificates. A certificate with a valid signature can still fail the handshake if it lacks SANs, has the wrong key usage, or omits intermediates.
 
-## 3. Bật TLS cho RSocket TCP
+## 3. Enabling TLS for RSocket TCP
 
-Với RSocket TCP chạy trên Reactor Netty, có thể cấu hình `SslContext` cho `TcpServer` và `TcpClient`, rồi truyền transport đã cấu hình vào RSocket server hoặc connector. Ví dụ dưới đây minh họa cấu trúc cấu hình; đường dẫn file, mật khẩu và cách nạp secret cần lấy từ môi trường triển khai.
+With RSocket TCP running on Reactor Netty, you can configure an `SslContext` on `TcpServer` and `TcpClient`, then pass the configured transport into the RSocket server or connector. The examples below illustrate configuration structure; file paths, passwords, and secret loading must come from the deployment environment.
 
-### 3.1. TLS một chiều ở server
+### 3.1. One-Way TLS on the Server
 
 ```java
 SslContext serverContext = SslContextBuilder
@@ -89,11 +89,11 @@ RSocketServer.create()
     .block();
 ```
 
-Server trình chứng chỉ và chứng minh quyền sở hữu khóa riêng trong handshake. Chỉ cho phép các phiên bản TLS còn được chính sách bảo mật của tổ chức hỗ trợ; ví dụ trên giới hạn ở TLS 1.2 và 1.3. Phiên bản Netty/Reactor Netty, provider TLS và cấu hình triển khai có thể ảnh hưởng API cụ thể, vì vậy cần đối chiếu với phiên bản thư viện đang dùng.
+The server presents its certificate and proves possession of the private key during the handshake. Only enable TLS versions still permitted by your organization's security policy; the example above restricts to TLS 1.2 and 1.3. Netty/Reactor Netty versions, TLS providers, and deployment settings can affect exact APIs, so verify against the library version in use.
 
-### 3.2. TLS ở client và xác minh hostname
+### 3.2. Client TLS and Hostname Verification
 
-Client cần tin cậy CA phát hành chứng chỉ server và phải xác minh endpoint mà nó kết nối. Chỉ xác minh chuỗi chứng chỉ mà không xác minh hostname vẫn có thể cho phép kết nối tới một server khác có chứng chỉ do cùng CA phát hành.
+The client must trust the CA that issued the server certificate and verify the endpoint it connects to. Verifying only the certificate chain without hostname verification can still allow connecting to a different server holding a certificate issued by the same CA.
 
 ```java
 SslContext clientContext = SslContextBuilder
@@ -117,13 +117,13 @@ RSocket client = RSocketConnector.create()
     .block();
 ```
 
-`HTTPS` ở đây là tên thuật toán kiểm tra endpoint mà JSSE sử dụng; nó có thể được dùng để xác minh hostname cho một kênh TLS TCP không chạy HTTP. Cấu hình cụ thể phụ thuộc phiên bản Reactor Netty và cách tạo `SSLEngine`. Hãy kiểm tra bằng một chứng chỉ có SAN sai hostname để chắc chắn client từ chối kết nối. Không suy luận rằng hostname verification đã bật chỉ vì client đã nạp truststore thành công.
+`HTTPS` here is the endpoint identification algorithm name used by JSSE; it can be used to enforce hostname verification for a non-HTTP TCP TLS channel. Exact configuration depends on the Reactor Netty version and how `SSLEngine` is constructed. Test with a certificate whose SAN does not match the hostname to confirm the client rejects the connection. Do not infer that hostname verification is enabled just because the client loaded the truststore successfully.
 
-Nếu kết nối bằng DNS name, chứng chỉ phải có SAN DNS khớp tên đó. Nếu kết nối trực tiếp bằng IP, chứng chỉ phải có SAN dạng IP tương ứng. Khi dùng proxy hoặc service discovery, xác định hostname mà TLS client thực sự xác minh và giữ SNI phù hợp với endpoint đó.
+If connecting by DNS name, the certificate must have a matching DNS SAN. If connecting directly by IP, the certificate must have a matching IP SAN. When using a proxy or service discovery, determine which hostname the TLS client actually verifies and keep SNI aligned with that endpoint.
 
-## 4. Bật TLS cho RSocket qua WebSocket (`wss://`)
+## 4. Enabling TLS for RSocket over WebSocket (`wss://`)
 
-Với WebSocket, TLS thường được cấu hình tại HTTP server hoặc ingress đang phục vụ endpoint WebSocket. Ví dụ cấu hình Spring Boot với transport WebSocket:
+With WebSocket, TLS is typically configured at the HTTP server or ingress serving the WebSocket endpoint. Example Spring Boot configuration with the WebSocket transport:
 
 ```yaml
 spring:
@@ -141,9 +141,9 @@ server:
     key-store-password: ${RSOCKET_KEYSTORE_PASSWORD}
 ```
 
-Đây là ví dụ cho ứng dụng Spring Boot có embedded web server xử lý TLS. Tên thuộc tính và khả năng cấu hình mTLS có thể thay đổi theo phiên bản Spring Boot, web server và cách triển khai RSocket. Nếu TLS kết thúc ở ingress, chứng chỉ phải được cấu hình tại ingress; ứng dụng cần được bảo vệ bằng TLS nội bộ hoặc một ranh giới mạng và xác thực proxy phù hợp. Không cấu hình hai nơi một cách máy móc khi ingress đã là điểm kết thúc TLS.
+This is an example for a Spring Boot application whose embedded web server handles TLS. Property names and mTLS capabilities may vary depending on the Spring Boot version, web server, and RSocket deployment model. If TLS terminates at the ingress, certificates must be configured at the ingress; the application must be protected by internal TLS or an appropriate network boundary and proxy authentication. Do not blindly configure TLS in two places when the ingress is already the TLS termination point.
 
-Client kết nối bằng URI `wss` tới đúng mapping path:
+The client connects via a `wss` URI to the exact mapping path:
 
 ```java
 URI endpoint = URI.create("wss://rsocket.example.com/rsocket");
@@ -153,15 +153,15 @@ RSocket client = RSocketConnector.create()
     .block();
 ```
 
-Client WebSocket cũng phải dùng truststore/SSL context tương ứng với thư viện WebSocket transport đang sử dụng và giữ hostname verification. Không dùng tùy chọn bỏ qua xác minh hostname trong cấu hình production. Nếu WSS đi qua reverse proxy, xác nhận proxy cho phép HTTP Upgrade, chuyển tiếp đúng `Host` và đường dẫn, không buffer hoặc đóng kết nối lâu dài ngoài ý muốn, và có idle timeout phù hợp với keepalive của RSocket.
+The WebSocket client must also use the truststore/SSL context matching its WebSocket transport library and keep hostname verification enabled. Do not use options that skip hostname verification in production configurations. If WSS passes through a reverse proxy, verify the proxy allows HTTP Upgrade, forwards the right `Host` and path, does not buffer or unexpectedly close long-lived connections, and has idle timeouts compatible with RSocket keepalives.
 
-Một phép thử WebSocket Upgrade thành công chỉ xác nhận lớp WebSocket. Nó chưa chứng minh RSocket SETUP, metadata, route hay các interaction model hoạt động. Cần thêm smoke test bằng RSocket client thực để kiểm tra handshake giao thức và ít nhất một request có ý nghĩa.
+A successful WebSocket Upgrade test only confirms the WebSocket layer. It does not prove RSocket SETUP, metadata, routes, or interaction models work. Add a smoke test using a real RSocket client to verify the protocol handshake and at least one meaningful request.
 
-## 5. Mutual TLS và danh tính client
+## 5. Mutual TLS and Client Identity
 
-Trong mTLS, server yêu cầu client trình chứng chỉ. Server kiểm tra chuỗi chứng chỉ client theo truststore riêng, thời hạn, mục đích sử dụng và chính sách thu hồi nếu hệ thống có triển khai CRL hoặc OCSP. Client đồng thời xác minh chứng chỉ server như trong TLS một chiều.
+In mTLS, the server requires the client to present a certificate. The server validates the client certificate chain against its own truststore, validity dates, key usage, and revocation policy if CRL or OCSP is deployed. Simultaneously, the client verifies the server certificate just as in one-way TLS.
 
-Ví dụ cấu hình mTLS cho RSocket TCP bằng Netty:
+Example mTLS configuration for RSocket TCP with Netty:
 
 ```java
 SslContext serverMtlsContext = SslContextBuilder
@@ -179,90 +179,90 @@ SslContext clientMtlsContext = SslContextBuilder
     .build();
 ```
 
-Server có `ClientAuth.REQUIRE` sẽ từ chối client không cung cấp chứng chỉ hợp lệ. Chế độ `OPTIONAL` chỉ phù hợp khi có lý do nghiệp vụ rõ ràng và ứng dụng xử lý an toàn trường hợp không có chứng chỉ. Không nhầm lẫn `OPTIONAL` với việc xác thực client bắt buộc.
+A server configured with `ClientAuth.REQUIRE` rejects clients that fail to supply a valid certificate. `OPTIONAL` mode is only appropriate when there is a clear business reason and the application safely handles missing certificates. Do not confuse `OPTIONAL` with mandatory client authentication.
 
-Khi handshake thành công, lớp TLS có danh tính peer từ chứng chỉ client. Ứng dụng cần ánh xạ danh tính đó sang principal hoặc định danh workload ổn định, ví dụ dựa trên SAN URI/DNS theo quy ước của tổ chức. Tránh dùng chuỗi CN tự do làm khóa phân quyền. Phân quyền tiếp tục được thực hiện ở tầng ứng dụng: client nào được gọi route nào, được gửi loại metadata nào và được truy cập tài nguyên nào.
+Once the handshake succeeds, the TLS layer holds the peer identity from the client certificate. The application must map that identity to a principal or stable workload identifier, for example based on a SAN URI/DNS following organizational conventions. Avoid using free-form CN strings as authorization keys. Authorization still happens at the application layer: which client can call which route, send which metadata types, and access which resources.
 
-TLS không tự động biến mọi trường trong chứng chỉ thành `Principal` của Spring Security. Cần tích hợp thông tin peer certificate từ transport hoặc web server vào security context theo cách được framework hỗ trợ. Với WSS kết thúc TLS ở ingress, backend không nhìn thấy TLS session gốc. Nếu ingress chuyển danh tính qua header, phải xóa header do client gửi từ bên ngoài, chỉ cho ingress tin cậy ghi header đó, bảo vệ đường ingress-backend và xác minh nguồn gửi. Nếu không bảo đảm được các điều kiện này, không dùng header đó làm bằng chứng danh tính.
+TLS does not automatically turn every certificate field into a Spring Security `Principal`. Peer certificate information from the transport or web server must be integrated into the security context in a framework-supported way. With WSS where TLS terminates at the ingress, the backend does not see the original TLS session. If the ingress forwards identity via a header, external client-supplied headers must be stripped, only trusted ingresses may set that header, the ingress-backend path must be protected, and the sender must be verified. If these conditions cannot be guaranteed, do not use that header as identity proof.
 
-Chứng chỉ xác thực workload không thay thế token hoặc cơ chế xác thực người dùng khi một kết nối được dùng bởi nhiều người dùng cuối. Một kết nối mTLS thường chứng minh danh tính ứng dụng hoặc thiết bị sở hữu khóa riêng; danh tính người dùng có thể cần được truyền trong metadata và xác minh riêng. Không đưa private key hoặc mật khẩu vào RSocket metadata.
+Workload identity certificates do not replace user tokens or user authentication mechanisms when a single connection serves multiple end users. An mTLS connection typically proves the identity of the application or device holding the private key; end-user identity may need to be passed in metadata and verified separately. Never place private keys or passwords inside RSocket metadata.
 
-## 6. Quản lý secret và khóa riêng
+## 6. Managing Secrets and Private Keys
 
-Secret trong bài toán này gồm private key, mật khẩu keystore/truststore, thông tin truy cập secret manager, token hoặc credential ứng dụng và đôi khi là tài liệu CA nội bộ. Chứng chỉ public không phải bí mật, nhưng tính toàn vẹn và nguồn phát hành của nó vẫn phải được kiểm soát.
+Secrets in this context include private keys, keystore/truststore passwords, secret manager credentials, application tokens or credentials, and sometimes internal CA materials. Public certificates are not secret, though their integrity and issuing source must still be controlled.
 
-Các nguyên tắc vận hành cần áp dụng:
+Operational principles to apply:
 
-- Lưu private key và mật khẩu trong secret manager hoặc cơ chế secret của nền tảng triển khai đã được phê duyệt. Dùng workload identity hoặc cơ chế cấp quyền tương đương để ứng dụng lấy đúng secret cần thiết.
-- Không commit file `.p12`, `.pfx`, private key, mật khẩu hay token vào Git; không đưa chúng vào Docker image, artifact build, log, trace, exception message hoặc ticket không được bảo vệ.
-- Cấp quyền tối thiểu: chỉ tiến trình cần dùng mới đọc được secret; mount read-only khi phù hợp; giới hạn người có quyền đọc, tải xuống, sao lưu và xoay vòng.
-- Tách môi trường development, staging và production. Không tái sử dụng private key hoặc mật khẩu giữa các môi trường.
-- Mã hóa secret khi lưu trữ và truyền tải; bật audit log cho thao tác đọc, tạo, thay và thu hồi secret. Có quy trình xử lý khi secret bị lộ.
-- Không truyền mật khẩu qua command line nếu hệ điều hành hoặc công cụ có thể ghi lại process arguments. Ưu tiên cơ chế secret file, file descriptor hoặc tích hợp secret manager được hỗ trợ.
-- Không ghi toàn bộ cấu hình TLS hoặc nội dung secret ra log khi khởi động. Log alias, phiên bản secret hoặc fingerprint chứng chỉ ở mức cần thiết để chẩn đoán.
+- Store private keys and passwords in an approved secret manager or deployment platform secret mechanism. Use workload identity or equivalent authorization so the application retrieves only the secrets it needs.
+- Never commit `.p12`, `.pfx`, private keys, passwords, or tokens to Git; never embed them in Docker images, build artifacts, logs, traces, exception messages, or unprotected tickets.
+- Apply least privilege: only the process that needs a secret may read it; mount read-only when appropriate; restrict who can read, download, back up, and rotate secrets.
+- Separate development, staging, and production environments. Never reuse private keys or passwords across environments.
+- Encrypt secrets at rest and in transit; enable audit logging for read, create, update, and revoke operations. Have an incident procedure if a secret is compromised.
+- Never pass passwords via command-line arguments if the OS or tooling can record process arguments. Prefer secret files, file descriptors, or supported secret manager integrations.
+- Do not dump full TLS configurations or secret contents to logs on startup. Log aliases, secret versions, or certificate fingerprints only as needed for diagnostics.
 
-Biến môi trường tiện cho cấu hình, nhưng có giới hạn: giá trị thường được kế thừa khi tiến trình khởi động và không tự thay đổi trong tiến trình đang chạy. Nếu secret được cập nhật trong secret manager nhưng ứng dụng chỉ đọc biến môi trường lúc startup, ứng dụng vẫn dùng giá trị cũ cho đến khi restart. Secret volume được nền tảng cập nhật cũng không bảo đảm ứng dụng tự nạp lại file. Phải có cơ chế reload được kiểm thử hoặc rolling restart có kiểm soát.
+Environment variables are convenient for configuration, but have limitations: values are typically inherited at process startup and do not automatically update inside a running process. If a secret is updated in the secret manager while the application only reads environment variables at startup, the application continues using the old value until restarted. Secret volumes updated by the platform also do not guarantee the application reloads files automatically. There must be a tested reload mechanism or a controlled rolling restart.
 
-Tách vòng đời secret khỏi vòng đời chứng chỉ khi có thể. Ví dụ, mật khẩu keystore có thể được xoay vòng riêng; token ứng dụng nên hỗ trợ giai đoạn hai credential cùng hợp lệ; private key cần được thay khi có lịch xoay vòng hoặc dấu hiệu bị lộ. Mọi thao tác xoay vòng cần ghi nhận phiên bản, thời điểm, chủ thể thực hiện và kết quả xác minh.
+Decouple secret lifecycles from certificate lifecycles where possible. For example, keystore passwords can be rotated independently; application tokens should support overlapping validity windows for two credentials; private keys must be replaced on schedule or upon suspected compromise. Every rotation must record the version, timestamp, operator, and verification result.
 
-## 7. Xoay vòng chứng chỉ mà không gây gián đoạn
+## 7. Rotating Certificates Without Downtime
 
-RSocket thường giữ kết nối lâu. Chứng chỉ được xác minh trong TLS handshake; một kết nối đã thiết lập không tự động kiểm tra chứng chỉ mới khi file trên đĩa được thay. Vì vậy, thay file chứng chỉ chưa đủ để bảo đảm mọi kết nối đang chạy đã dùng danh tính mới. Cần phối hợp truststore, server, client và quá trình reconnect.
+RSocket often maintains long-lived connections. Certificates are verified during the TLS handshake; an already-established connection does not automatically recheck a new certificate when files on disk change. Therefore, replacing certificate files alone does not guarantee running connections are using the new identity. Truststores, servers, clients, and reconnect workflows must all be coordinated.
 
-### 7.1. Xoay vòng chứng chỉ leaf cùng CA
+### 7.1. Rotating a Leaf Certificate Under the Same CA
 
-Khi chứng chỉ mới được cùng CA phát hành và client đã tin CA đó, quy trình thường gồm:
+When the new certificate is issued by the same CA and clients already trust that CA, the workflow typically involves:
 
-1. Tạo private key mới và CSR; nhận chứng chỉ mới với SAN, EKU và thời hạn đúng. Kiểm tra chuỗi intermediate và private key khớp public key trong chứng chỉ.
-2. Đưa chứng chỉ và private key mới vào secret manager dưới một phiên bản mới. Kiểm tra quyền đọc, định dạng và mật khẩu bằng một tiến trình kiểm tra độc lập.
-3. Cập nhật server theo rolling deployment hoặc cơ chế reload TLS đã được hỗ trợ. Mỗi instance mới phải vượt readiness check trước khi instance cũ ngừng nhận kết nối mới.
-4. Tạo kết nối RSocket mới từ client và xác minh chứng chỉ mới ở endpoint. Theo dõi handshake failure, reconnect, lỗi SETUP và lưu lượng thực tế.
-5. Drain kết nối cũ theo thời gian cho phép. Client phải có retry với backoff và jitter; server cần ngừng nhận kết nối mới trước khi đóng các kết nối cũ theo thời hạn drain.
-6. Sau khi xác nhận không còn instance hoặc kết nối cần chứng chỉ cũ, thu hồi hoặc ngừng sử dụng chứng chỉ cũ theo chính sách CA.
+1. Generate a new private key and CSR; obtain the new certificate with the right SAN, EKU, and validity. Verify the intermediate chain and that the private key matches the certificate's public key.
+2. Push the new certificate and private key to the secret manager as a new version. Verify read permissions, format, and password with an independent check process.
+3. Update servers via a rolling deployment or a supported TLS reload mechanism. Each new instance must pass readiness checks before old instances stop accepting new connections.
+4. Open new RSocket connections from clients and verify the new certificate at the endpoint. Monitor handshake failures, reconnects, SETUP errors, and live traffic.
+5. Drain old connections within the allowed window. Clients must retry with backoff and jitter; the server must stop accepting new connections before closing old ones at the drain deadline.
+6. After confirming no instances or connections still depend on the old certificate, revoke or retire the old certificate per CA policy.
 
-### 7.2. Xoay vòng CA
+### 7.2. Rotating a CA
 
-Thay CA có rủi ro cao hơn vì peer phải tin CA mới trước khi nhận chứng chỉ mới. Dùng giai đoạn tin cậy chồng lấp:
+Replacing a CA carries higher risk because peers must trust the new CA before receiving new certificates. Use an overlapping trust phase:
 
 ```mermaid
 flowchart TD
-    A[Phát hành CA hoặc chain mới] --> B[Phân phối trust bundle chứa CA cũ và mới]
-    B --> C[Xác nhận toàn bộ client/server đã nạp bundle mới]
-    C --> D[Triển khai chứng chỉ leaf do CA mới ký]
-    D --> E[Reconnect và xác minh handshake trên mọi luồng]
-    E --> F[Drain kết nối cũ và quan sát ổn định]
-    F --> G[Gỡ CA cũ khỏi trust bundle]
+    A[Issue new CA or chain] --> B[Distribute trust bundle containing old and new CAs]
+    B --> C[Confirm all clients and servers loaded the new bundle]
+    C --> D[Deploy leaf certificates signed by the new CA]
+    D --> E[Reconnect and verify handshakes across all flows]
+    E --> F[Drain old connections and observe stability]
+    F --> G[Remove old CA from trust bundle]
 ```
 
-Không gỡ CA cũ khỏi truststore trước khi tất cả endpoint đã chuyển sang chain mới và các kết nối cũ đã được xử lý. Trong giai đoạn chồng lấp, truststore có thể chứa cả CA cũ và mới; chính sách cấp chứng chỉ vẫn phải giới hạn CA nào được phép phát hành danh tính cho từng dịch vụ.
+Do not remove the old CA from truststores before all endpoints have moved to the new chain and old connections have been handled. During the overlap window, the truststore can hold both old and new CAs; issuance policies must still restrict which CAs are authorized to issue identities for each service.
 
-### 7.3. Xoay vòng chứng chỉ client mTLS
+### 7.3. Rotating mTLS Client Certificates
 
-Với mTLS, server phải tin CA mới phát hành chứng chỉ client trước khi client chuyển sang chứng chỉ đó. Cập nhật trust bundle ở server trước, sau đó xoay chứng chỉ client theo từng nhóm workload. Xác minh principal/SAN mới vẫn ánh xạ đúng quyền. Khi toàn bộ client đã chuyển và kết nối cũ đã được drain, gỡ CA hoặc chứng chỉ cũ khỏi trust policy. Nếu một client có thể giữ kết nối lâu, đặt giới hạn tuổi kết nối hoặc có lịch reconnect để hoàn tất việc chuyển đổi.
+With mTLS, the server must trust the new CA issuing client certificates before clients switch to those certificates. Update the server trust bundle first, then rotate client certificates by workload group. Verify that the new principal/SAN still maps to the expected permissions. Once all clients have migrated and old connections have drained, remove the old CA or certificate from the trust policy. If a client can hold connections for a long time, set a maximum connection age or schedule reconnects to complete the transition.
 
-### 7.4. Triển khai không downtime
+### 7.4. Zero-Downtime Deployment
 
-Một quy trình an toàn cần có các điều kiện sau:
+A safe procedure requires these conditions:
 
-- Có ít nhất một instance sẵn sàng phục vụ trong suốt rolling update; readiness phản ánh khả năng nhận kết nối RSocket thực tế.
-- Có thể ngừng nhận kết nối mới ở instance cũ, cho phép request đang xử lý hoàn tất trong khoảng drain đã định, rồi đóng kết nối còn lại theo deadline.
-- Client xử lý `onClose`, lỗi transport và timeout; tạo kết nối lại với exponential backoff và jitter để tránh thundering herd.
-- Các interaction đang chạy có chính sách phục hồi rõ ràng. Request-response có thể retry nếu thao tác idempotent; stream hoặc channel có thể cần resume/checkpoint ở tầng ứng dụng. Không giả định reconnect sẽ tự khôi phục mọi frame hoặc side effect đã gửi.
-- Giữ tương thích trong thời gian chuyển tiếp: trust bundle cũ/mới cùng tồn tại, endpoint mới sẵn sàng trước khi endpoint cũ bị loại bỏ.
-- Theo dõi lỗi TLS, số kết nối, số lần reconnect, tỷ lệ request thành công và độ trễ trong suốt rollout. Có điều kiện dừng hoặc rollback nếu các chỉ số vượt ngưỡng vận hành.
+- At least one instance remains ready to serve throughout the rolling update; readiness reflects actual ability to accept RSocket connections.
+- Old instances can stop accepting new connections, allow in-flight requests to finish within a defined drain window, and close remaining connections at the deadline.
+- Clients handle `onClose`, transport errors, and timeouts; reconnect using exponential backoff and jitter to avoid a thundering herd.
+- In-flight interactions have clear recovery policies. Request-response calls can retry if idempotent; streams or channels may need application-level resume/checkpointing. Do not assume reconnecting automatically restores every frame or side effect already sent.
+- Maintain compatibility during transitions: old/new trust bundles coexist, and new endpoints are ready before old ones are removed.
+- Monitor TLS errors, connection counts, reconnect counts, request success rates, and latency throughout the rollout. Define pause or rollback criteria if metrics breach operational thresholds.
 
-Với WSS, ingress có thể hỗ trợ reload chứng chỉ mà không restart backend, nhưng kết nối WebSocket đang mở vẫn dùng TLS session cũ. Nếu cần bảo đảm tất cả kết nối chuyển sang chứng chỉ mới, phải drain hoặc đóng các WebSocket cũ có kiểm soát. Với TCP TLS kết thúc trực tiếp ở ứng dụng, kiểm tra xem thư viện và cách quản lý listener có hỗ trợ reload `SslContext` hay không. Nếu không, rolling replacement thường dễ kiểm soát hơn việc sửa file tại chỗ.
+With WSS, an ingress may support reloading certificates without restarting the backend, yet open WebSocket connections still use the old TLS session. If you must guarantee all connections switch to the new certificate, drain or close old WebSockets in a controlled manner. With TCP TLS terminating directly at the application, check whether the library and listener management support reloading `SslContext`. If not, rolling replacement is usually easier to control than mutating files in place.
 
-## 8. Kiểm tra chứng chỉ và kết nối từ môi trường vận hành
+## 8. Verifying Certificates and Connections from the Operations Environment
 
-Kiểm tra file chứng chỉ trước khi deploy:
+Inspect certificate files before deploying:
 
 ```bash
 openssl x509 -in server.crt -noout \
   -subject -issuer -dates -ext subjectAltName -ext extendedKeyUsage
 ```
 
-Kiểm tra TLS handshake tới endpoint TCP:
+Verify the TLS handshake to a TCP endpoint:
 
 ```bash
 openssl s_client \
@@ -273,7 +273,7 @@ openssl s_client \
   -showcerts
 ```
 
-Đối với mTLS, thêm chứng chỉ và private key client đã được cấp:
+For mTLS, add the provisioned client certificate and private key:
 
 ```bash
 openssl s_client \
@@ -285,60 +285,60 @@ openssl s_client \
   -verify_return_error
 ```
 
-Có thể ép thử từng phiên bản TLS bằng `-tls1_2` hoặc `-tls1_3` để xác nhận chính sách tương thích. `openssl s_client` kiểm tra TLS handshake và chuỗi chứng chỉ; nó không gửi RSocket SETUP hay kiểm tra route. Sau bước này, cần smoke test bằng RSocket client thật.
+You can force individual TLS versions with `-tls1_2` or `-tls1_3` to confirm compatibility policies. `openssl s_client` checks the TLS handshake and certificate chain; it does not send RSocket SETUP or verify routes. Follow this step with a smoke test using a real RSocket client.
 
-Với WSS, dùng công cụ WebSocket để xác nhận DNS, TLS và HTTP Upgrade tới đúng path, rồi dùng RSocket client để kiểm tra giao thức. Một công cụ WebSocket thuần có thể không tạo RSocket frame hợp lệ. Nếu TLS kết thúc ở ingress, chạy kiểm tra cả public endpoint và kết nối ingress-backend theo đúng mô hình tin cậy.
+For WSS, use a WebSocket tool to verify DNS, TLS, and HTTP Upgrade on the exact path, then use an RSocket client to verify the protocol. A plain WebSocket tool may not construct valid RSocket frames. If TLS terminates at the ingress, test both the public endpoint and the ingress-to-backend connection according to the trust model.
 
-## 9. Ma trận kiểm thử bảo mật và vận hành
+## 9. Security and Operational Test Matrix
 
-Không chỉ kiểm tra trường hợp thành công. Các bài kiểm thử âm xác nhận hệ thống thực sự từ chối danh tính hoặc cấu hình không hợp lệ.
+Do not test only the happy path. Negative tests confirm the system genuinely rejects invalid identities or misconfigurations.
 
-| Trường hợp | Kết quả mong đợi | Lớp cần kiểm tra |
+| Case | Expected Outcome | Layer to Verify |
 | --- | --- | --- |
-| Chứng chỉ server hợp lệ, đúng SAN và CA tin cậy | TLS handshake thành công | TCP TLS hoặc WSS |
-| Chứng chỉ server do CA không tin cậy phát hành | Client từ chối handshake | Truststore phía client |
-| Hostname không khớp SAN | Client từ chối kết nối | Endpoint identification / hostname verification |
-| Chứng chỉ hết hạn hoặc chưa có hiệu lực | Handshake thất bại | Kiểm tra thời gian hệ thống và validity |
-| Thiếu intermediate certificate | Client không xây dựng được chain và từ chối theo chính sách | Cấu hình chain tại server/proxy |
-| Client không gửi chứng chỉ trong mTLS bắt buộc | Server từ chối handshake | `ClientAuth.REQUIRE` hoặc cấu hình tương đương |
-| Client gửi chứng chỉ do CA không được phép phát hành | Server từ chối handshake | Truststore và trust policy phía server |
-| Chứng chỉ client sai EKU hoặc danh tính không được ánh xạ | Bị từ chối theo chính sách xác thực/phân quyền | TLS validation và application security |
-| Xoay vòng CA trong giai đoạn chồng lấp | Cả chứng chỉ cũ và mới hoạt động trong cửa sổ chuyển đổi | Trust bundle và rollout |
-| Xóa CA cũ sau khi chuyển đổi | Chứng chỉ cũ bị từ chối; chứng chỉ mới vẫn hoạt động | Truststore sau rollout |
-| Instance restart hoặc kết nối bị đóng khi rollout | Client reconnect có backoff; request được xử lý theo chính sách retry | Lifecycle và resilience của RSocket |
-| WebSocket Upgrade sai path hoặc proxy không chuyển tiếp Upgrade | Kết nối WSS thất bại rõ ràng | Ingress, web server và mapping path |
+| Valid server certificate, matching SAN, trusted CA | TLS handshake succeeds | TCP TLS or WSS |
+| Server certificate issued by untrusted CA | Client rejects handshake | Client truststore |
+| Hostname does not match SAN | Client rejects connection | Endpoint identification / hostname verification |
+| Certificate expired or not yet valid | Handshake fails | System clock and validity check |
+| Missing intermediate certificate | Client fails to build chain and rejects per policy | Server/proxy chain configuration |
+| Client sends no certificate under required mTLS | Server rejects handshake | `ClientAuth.REQUIRE` or equivalent |
+| Client sends certificate issued by disallowed CA | Server rejects handshake | Server truststore and trust policy |
+| Client certificate has wrong EKU or unmapped identity | Rejected per authentication/authorization policy | TLS validation and application security |
+| CA rotation during overlap phase | Both old and new certificates work in transition window | Trust bundle and rollout |
+| Old CA removed after migration | Old certificates rejected; new certificates work | Post-rollout truststore |
+| Instance restart or connection closed during rollout | Client reconnects with backoff; requests follow retry policy | RSocket lifecycle and resilience |
+| WebSocket Upgrade wrong path or proxy strips Upgrade | WSS connection fails clearly | Ingress, web server, and mapping path |
 
-Kiểm thử tích hợp nên bao gồm cả TCP TLS và WSS nếu production sử dụng cả hai. Với mỗi kiểu transport, xác minh RSocket SETUP, request-response, fire-and-forget, stream/channel cần thiết, xử lý `onClose`, timeout và reconnect. Kiểm tra rằng lỗi TLS được phân biệt với lỗi xác thực route hoặc lỗi nghiệp vụ để vận hành có thể chẩn đoán đúng nguyên nhân.
+Integration tests should cover both TCP TLS and WSS if production uses both. For each transport type, verify RSocket SETUP, request-response, fire-and-forget, needed stream/channel flows, `onClose` handling, timeouts, and reconnects. Confirm TLS errors are distinguishable from route authentication or business errors so operations can diagnose root causes accurately.
 
-## 10. Giám sát và xử lý sự cố
+## 10. Monitoring and Troubleshooting
 
-Theo dõi các tín hiệu sau, gắn nhãn theo endpoint, transport và phiên bản chứng chỉ ở mức không tiết lộ bí mật:
+Track these signals, labeled by endpoint, transport, and certificate version without exposing secrets:
 
-- Số handshake TLS thành công/thất bại, nguyên nhân lỗi và phiên bản TLS được thương lượng.
-- Số kết nối RSocket đang hoạt động, kết nối mới, kết nối bị đóng, reconnect và thời gian drain.
-- Thời gian còn lại tới ngày hết hạn của chứng chỉ server và client; cảnh báo trước hạn theo SLA của tổ chức.
-- Tỷ lệ SETUP thành công, lỗi route, timeout, request thất bại và độ trễ theo interaction model.
-- Phiên bản secret/certificate đang được từng instance sử dụng, thời điểm reload và kết quả reload.
+- Successful/failed TLS handshakes, failure reasons, and negotiated TLS versions.
+- Active RSocket connections, new connections, closed connections, reconnects, and drain duration.
+- Remaining time until expiration for server and client certificates; alert ahead of expiry per organizational SLA.
+- SETUP success rate, route errors, timeouts, failed requests, and latency by interaction model.
+- Secret/certificate version active on each instance, reload timestamps, and reload outcomes.
 
-Khi handshake thất bại, kiểm tra theo thứ tự: thời gian hệ thống; DNS và hostname client thực sự kết nối; SAN và thời hạn chứng chỉ; issuer và chuỗi intermediate; truststore đang được tiến trình nạp; EKU; chính sách mTLS; phiên bản TLS và cipher được phép; sau cùng là cấu hình proxy hoặc load balancer. Không khắc phục bằng cách tắt xác minh chứng chỉ. Thu thập log TLS ở mức phù hợp, tránh bật trace nhạy cảm kéo dài hoặc ghi private key, password, token.
+When a handshake fails, check in order: system clock; DNS and the actual hostname the client connects to; SAN and certificate validity; issuer and intermediate chain; truststore loaded by the process; EKU; mTLS policy; permitted TLS versions and ciphers; and finally proxy or load balancer configuration. Never work around errors by disabling certificate verification. Collect TLS logs at an appropriate level, avoiding prolonged sensitive tracing or logging private keys, passwords, or tokens.
 
-Một số dấu hiệu và hướng kiểm tra:
+Common symptoms and checks:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| `PKIX path building failed` | Thiếu CA tin cậy hoặc thiếu intermediate | Kiểm tra chain server gửi và truststore client đang dùng |
-| Hostname verification failed | SAN không khớp DNS/IP client dùng | Cấp lại chứng chỉ với SAN đúng; kiểm tra SNI và service discovery |
-| `bad_certificate` hoặc handshake alert liên quan client certificate | Client không gửi chứng chỉ, chain không tin cậy hoặc chứng chỉ sai mục đích | Kiểm tra key manager, client certificate, trust policy và EKU |
-| Chỉ một số instance handshake thất bại sau rollout | Instance dùng secret/trust bundle khác phiên bản hoặc chưa reload | Đối chiếu fingerprint/secret version và trạng thái rollout từng instance |
-| Kết nối cũ vẫn hoạt động sau khi thay file chứng chỉ | TLS session đã được thiết lập trước khi thay file | Chủ động drain/reconnect theo kế hoạch xoay vòng |
-| WSS lỗi 400/404/502 hoặc đóng sớm | Sai mapping path, Upgrade không được proxy, timeout hoặc backend không sẵn sàng | Kiểm tra HTTP Upgrade, route, timeout và health của backend |
+| `PKIX path building failed` | Missing trusted CA or missing intermediate | Inspect chain sent by server and truststore used by client |
+| Hostname verification failed | SAN does not match DNS/IP used by client | Reissue certificate with correct SAN; verify SNI and service discovery |
+| `bad_certificate` or client certificate handshake alert | Client sent no certificate, untrusted chain, or wrong EKU | Check key manager, client certificate, trust policy, and EKU |
+| Only some instances fail handshakes after rollout | Instances use different secret/trust bundle versions or did not reload | Compare certificate fingerprints/secret versions and rollout status per instance |
+| Old connections stay alive after replacing certificate files | TLS session was established before file replacement | Actively drain/reconnect per rotation plan |
+| WSS 400/404/502 errors or early close | Wrong mapping path, Upgrade not proxied, timeout, or unhealthy backend | Check HTTP Upgrade, routes, timeouts, and backend health |
 
-## 11. Runbook ngắn cho một lần thay chứng chỉ
+## 11. Short Runbook for a Certificate Rotation
 
-Trước khi thay, người vận hành xác nhận chứng chỉ mới có SAN/EKU/thời hạn đúng, chain đầy đủ, private key khớp và secret đã được phân phối tới đúng workload. Nếu thay CA, xác nhận trust bundle mới đã có mặt ở toàn bộ peer trước khi chuyển leaf certificate.
+Before rotating, operators confirm the new certificate has valid SAN/EKU/dates, a complete chain, matching private key, and that the secret has been distributed to the target workloads. If rotating a CA, confirm the new trust bundle is present on all peers before switching leaf certificates.
 
-Trong rollout, thay từng nhóm instance, chờ readiness, mở kết nối RSocket mới và xác minh handshake cùng một request nghiệp vụ. Theo dõi handshake failure, reconnect, request error và latency. Chỉ tiếp tục nhóm tiếp theo khi các chỉ số nằm trong ngưỡng đã định. Khi có lỗi, dừng rollout, giữ trust bundle chồng lấp và quay lại phiên bản chứng chỉ/secret trước đó nếu chứng chỉ cũ vẫn hợp lệ.
+During rollout, update instances in batches, wait for readiness, open a new RSocket connection, and verify both the handshake and a business request. Monitor handshake failures, reconnects, request errors, and latency. Proceed to the next batch only when metrics stay within defined thresholds. On error, pause the rollout, retain the overlapping trust bundle, and roll back to the previous certificate/secret version if the old certificate is still valid.
 
-Sau rollout, xác minh tất cả instance đang dùng fingerprint hoặc phiên bản chứng chỉ mới; drain kết nối cũ theo thời hạn; kiểm tra lại bằng client production-like; sau đó mới thu hồi chứng chỉ hoặc gỡ CA cũ. Ghi lại thời điểm, phiên bản trước/sau, người thực hiện, kết quả kiểm thử và mọi ngoại lệ cần theo dõi.
+After rollout, verify all instances use the new certificate fingerprint or version; drain old connections by the deadline; re-verify with a production-like client; only then revoke the old certificate or remove the old CA. Record the timestamp, old/new versions, operator, test results, and any exceptions to monitor.
 
-TLS, chứng chỉ và secret là một phần của vòng đời kết nối RSocket. Cấu hình đúng chỉ là điểm bắt đầu: hệ thống cần xác minh danh tính ở cả hai phía khi phù hợp, kiểm soát quyền truy cập private key, triển khai trust bundle có giai đoạn chồng lấp, drain các kết nối dài hạn và kiểm thử cả tình huống bị từ chối. Khi các bước này được đưa vào quy trình release và runbook, việc thay chứng chỉ có thể diễn ra có kiểm soát mà không làm gián đoạn dịch vụ realtime.
+TLS, certificates, and secrets are part of the RSocket connection lifecycle. Correct configuration is only the starting point: the system must verify identity on both sides where appropriate, control access to private keys, roll out trust bundles with an overlap phase, drain long-lived connections, and test rejection scenarios. When these steps are embedded into release workflows and runbooks, certificate rotation can proceed smoothly without disrupting realtime services.

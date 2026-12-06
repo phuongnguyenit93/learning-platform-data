@@ -1,10 +1,10 @@
-# Expose-Headers để client đọc ETag, Location và metadata
+# Expose-Headers for Reading ETag, Location, and Metadata on the Client
 
-> **Module:** `INTEGRATION_API_REST` — chương **API trên trình duyệt**. Bài học thiết kế hợp đồng REST cho JavaScript `fetch()` khi frontend và API ở **khác origin**: dùng `Access-Control-Expose-Headers` để đọc `ETag`, `Location`, metadata phân trang, giới hạn tốc độ và truy vết; tích hợp Java/Spring, kiểm tra điều kiện HTTP, bảo mật và kiểm thử thực tế.
+> **Module:** `INTEGRATION_API_REST` — **Browser APIs** chapter. This lesson covers designing REST contracts for JavaScript `fetch()` when frontend and API live on **different origins**: using `Access-Control-Expose-Headers` to read `ETag`, `Location`, pagination metadata, rate limits, and tracing; integrating Java/Spring, conditional HTTP checks, security, and practical testing.
 
-## 1. Vấn đề: DevTools thấy header, `fetch()` trả `null`
+## 1. The Problem: DevTools Shows the Header, `fetch()` Returns `null`
 
-Ứng dụng tại `https://app.example.test` tạo đơn qua API `https://api.example.test`:
+An app at `https://app.example.test` creates an order via an API at `https://api.example.test`:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -17,7 +17,7 @@ Accept: application/json
 {"productId":"p_17","quantity":2}
 ~~~
 
-API trả:
+The API responds:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -29,7 +29,7 @@ Content-Type: application/json
 {"id":"ord_42","quantity":2,"status":"DRAFT"}
 ~~~
 
-Frontend đọc JSON được nhưng:
+The frontend reads the JSON body fine, yet:
 
 ~~~javascript
 const response = await fetch(
@@ -41,84 +41,84 @@ console.log(response.headers.get("Location")); // null
 console.log(response.headers.get("ETag"));     // null
 ~~~
 
-**Hai header vẫn có thể nằm trong Network panel và trong HTTP response thật.** JavaScript chạy ở origin khác chỉ nhìn thấy tập header mà Fetch/CORS cho phép đọc. `Access-Control-Allow-Origin` cho phép browser chia sẻ **response** với frontend, nhưng **không tự mở quyền đọc mọi response header**.
+**Both headers can still appear in the Network panel and in the actual HTTP response.** JavaScript running on another origin sees only the subset of headers that Fetch/CORS allows it to read. `Access-Control-Allow-Origin` lets the browser share the **response** with the frontend, yet **does not automatically unlock reading every response header**.
 
-Giải pháp là công bố rõ các tên header cần đọc:
+The solution is to declare the needed header names explicitly:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 Access-Control-Expose-Headers: ETag, Location, X-Request-Id
 ~~~
 
-Sau đó `response.headers.get("ETag")` có thể trả `"ord_42-v1"` và `get("Location")` trả `/v1/orders/ord_42` nếu các header thực sự có mặt. **Expose-Headers chỉ làm header nhìn thấy được; nó không tạo ra header thiếu, cũng không cấp quyền truy cập tài nguyên.**
+Then `response.headers.get("ETag")` can return `"ord_42-v1"` and `get("Location")` returns `/v1/orders/ord_42` when those headers are present. **`Expose-Headers` only makes headers visible; it neither generates missing headers nor grants resource access.**
 
-**Mục tiêu:** phân biệt header response CORS-safelisted và header cần expose, hiểu preflight/credentials, dùng `ETag`/`If-Match` và `Location` đúng HTTP, cấu hình Spring Boot và viết kiểm thử chứng minh JavaScript đọc được metadata an toàn.
+**Objectives:** distinguish CORS-safelisted response headers from headers requiring exposure, understand preflight/credentials, use `ETag`/`If-Match` and `Location` according to HTTP, configure Spring Boot, and write tests proving JavaScript reads metadata safely.
 
-## 2. Ba tầng khác nhau: HTTP, CORS và mã JavaScript
+## 2. Three Independent Layers: HTTP, CORS, and JavaScript
 
 ~~~mermaid
 sequenceDiagram
     participant JS as Browser JS (app.example.test)
     participant B as Fetch/CORS enforcement
     participant API as REST API (api.example.test)
-    JS->>B: fetch POST JSON + Authorization
+    JS->>B: fetch JSON POST + Authorization
     B->>API: OPTIONS preflight
     API-->>B: Allow-Origin / Methods / Headers
     B->>API: POST /v1/orders
     API-->>B: 201 + Location + ETag + Expose-Headers
-    B-->>JS: Response, chỉ header được phép đọc
+    B-->>JS: Response, only permitted headers readable
     JS->>JS: headers.get("ETag"), headers.get("Location")
 ~~~
 
-Ba điều kiện độc lập:
+Three independent conditions:
 
-1. **HTTP server thực sự gửi header** `ETag`, `Location` hoặc `Link` trong response của endpoint.
-2. **CORS cho phép đọc response** bằng `Access-Control-Allow-Origin` (và `Access-Control-Allow-Credentials` nếu `credentials: "include"`).
-3. **Header không thuộc danh sách mặc định** phải được liệt kê trong `Access-Control-Expose-Headers` để JavaScript đọc qua `Headers.get()`.
+1. **The HTTP server actually emits** `ETag`, `Location`, or `Link` in the endpoint's response.
+2. **CORS permits reading the response** via `Access-Control-Allow-Origin` (and `Access-Control-Allow-Credentials` when `credentials: "include"`).
+3. **Non-default headers** must be listed in `Access-Control-Expose-Headers` for JavaScript to read them via `Headers.get()`.
 
-Nếu điều kiện 2 sai, `fetch` thường thất bại ở mức CORS/network và JavaScript **không nhận Response bình thường để đọc**. Nếu điều kiện 2 đúng nhưng điều kiện 3 thiếu, response/status/body có thể đọc được, còn `headers.get("ETag")` trả `null`.
+If condition 2 fails, `fetch` typically fails at the CORS/network level and JavaScript **never receives a normal `Response` to inspect**. If condition 2 passes yet condition 3 is missing, response/status/body are readable while `headers.get("ETag")` returns `null`.
 
-CORS là cơ chế **browser thực thi**. Java `HttpClient`, curl hoặc service-to-service client có thể đọc header trực tiếp mà không cần `Expose-Headers`. Ngược lại, `Access-Control-Expose-Headers` **không bảo vệ API khỏi curl**: mọi request vẫn cần authentication, authorization và kiểm tenant/owner trên server.
+CORS is enforced **by the browser**. Java `HttpClient`, `curl`, or service-to-service clients can read headers directly without `Expose-Headers`. Conversely, `Access-Control-Expose-Headers` **does not protect an API from `curl`**: every request still needs server-side authentication, authorization, and tenant/owner checks.
 
-### 2.1. Các response header đã được expose mặc định
+### 2.1. Response Headers Exposed by Default
 
-Đối với CORS response thành công, Fetch có một số **CORS-safelisted response header names**:
+For successful CORS responses, Fetch defines a set of **CORS-safelisted response header names**:
 
-| Đọc được mặc định | Ví dụ |
+| Readable by Default | Example |
 |---|---|
 | `Cache-Control` | `private, no-cache` |
 | `Content-Language` | `vi` |
-| `Content-Length` | `431` (nếu response có header này) |
+| `Content-Length` | `431` (when present on the response) |
 | `Content-Type` | `application/json` |
 | `Expires` | HTTP-date |
 | `Last-Modified` | HTTP-date |
 | `Pragma` | `no-cache` |
 
-**Không thuộc danh sách mặc định:** `ETag`, `Location`, `Link`, `Content-Disposition`, `Retry-After`, `WWW-Authenticate`, `X-Request-Id` và các header quota/RateLimit của ứng dụng. Muốn đọc chúng qua JS cross-origin, hãy expose tên cụ thể **và bảo đảm header đó tồn tại**.
+**Not in the default list:** `ETag`, `Location`, `Link`, `Content-Disposition`, `Retry-After`, `WWW-Authenticate`, `X-Request-Id`, and application quota/`RateLimit` headers. To read them from cross-origin JS, expose their exact names **and ensure the header is actually sent**.
 
-Tên header **không phân biệt chữ hoa/chữ thường**: `headers.get("etag")` và `headers.get("ETag")` tương đương. Giá trị `null` có thể do header không gửi, bị proxy gỡ, hoặc bị CORS che; không suy đoán chỉ từ `null`.
+Header names are **case-insensitive**: `headers.get("etag")` and `headers.get("ETag")` are equivalent. A `null` return value can mean the header was never sent, was stripped by a proxy, or was hidden by CORS; do not guess from `null` alone.
 
-### 2.2. Header không thể đọc chỉ bằng expose
+### 2.2. Headers That Cannot Be Read Simply by Exposing Them
 
-`Set-Cookie` là **forbidden response-header name** trong Fetch: JavaScript không thể đọc nó từ `Response.headers`, kể cả khi viết `Access-Control-Expose-Headers: Set-Cookie`. Cookie cần được quản lý theo cơ chế cookie của trình duyệt, với `HttpOnly`, `Secure` và `SameSite` phù hợp; không đổi sang trả raw session token trong custom response header chỉ để JavaScript đọc được.
+`Set-Cookie` is a **forbidden response-header name** in Fetch: JavaScript cannot read it from `Response.headers`, even if you write `Access-Control-Expose-Headers: Set-Cookie`. Cookies must be managed via the browser's cookie mechanism with appropriate `HttpOnly`, `Secure`, and `SameSite` flags; never switch to returning raw session tokens in custom response headers just so JavaScript can read them.
 
-Tương tự, `Access-Control-Expose-Headers` không làm lộ `Location` của **một redirect trung gian** khi `fetch` tự động follow, và cũng không phá được chế độ `opaque`/`opaqueredirect`. Những trường hợp đó có chính sách Fetch riêng (mục 8).
+Similarly, `Access-Control-Expose-Headers` does not reveal `Location` from an **intermediate redirect** when `fetch` follows redirects automatically, nor does it bypass `opaque`/`opaqueredirect` modes. Those cases have separate Fetch rules (section 8).
 
-## 3. Chọn header nào để expose theo hợp đồng REST?
+## 3. Which Headers Should Be Exposed Under a REST Contract?
 
-| Header | Có ích cho browser client | Điều kiện an toàn |
+| Header | Useful to Browser Clients | Safety Conditions |
 |---|---|---|
-| `ETag` | Revalidation, optimistic concurrency với `If-Match` | Validator đúng representation, không dùng làm ID bí mật |
-| `Location` | Sau `201 Created` để biết URI resource, hoặc `202` cho operation monitor | URI do server kiểm soát; không copy credential sang đích khác |
-| `Link` | Phân trang cursor, liên kết `rel="next"`/`rel="prev"` | URI không mang token, quan hệ link được tài liệu hóa |
-| `Retry-After` | Điều tiết sau `429`/`503` hoặc polling có hướng dẫn | Browser tự quyết định retry có ngân sách |
-| `X-Request-Id` / `Trace-Id` | Báo lỗi, liên hệ support | ID đã được kiểm soát; không chứa bí mật/PII |
-| `Content-Disposition` | Tên file tải về gợi ý | Sanitize tên file; không tin metadata làm path ghi file |
-| `RateLimit-Limit`, `RateLimit-Remaining` | Hiển thị quota theo contract ứng dụng | Chỉ expose quota đúng chủ thể; không coi là căn cứ cấp quyền |
+| `ETag` | Revalidation, optimistic concurrency with `If-Match` | Validator of the representation, not a secret ID |
+| `Location` | After `201 Created` for resource URI, or `202` for operation monitor | Server-controlled URI; never copy credentials to another destination |
+| `Link` | Cursor pagination, `rel="next"`/`rel="prev"` links | URIs contain no tokens; link relations are documented |
+| `Retry-After` | Backoff after `429`/`503` or guided polling | Browser/client applies bounded retries |
+| `X-Request-Id` / `Trace-Id` | Error reporting, support correlation | Controlled ID; contains no secrets/PII |
+| `Content-Disposition` | Suggested download filename | Sanitize filenames; never trust metadata as a filesystem write path |
+| `RateLimit-Limit`, `RateLimit-Remaining` | Display quota per app contract | Expose only the caller's own quota; never treat as authorization |
 
-**Expose ít nhất cần thiết.** Metadata cũng có thể nhạy cảm: số lần gọi còn lại, operation identifier, `Link` mang cursor hoặc phiên bản resource có thể tiết lộ mô hình nội bộ. Không tự động expose mọi custom header chỉ vì chúng có trong response server.
+**Expose the minimum necessary.** Metadata can also be sensitive: remaining call counts, operation identifiers, `Link` cursors, or resource versions can disclose internal models. Do not blindly expose every custom header merely because the server emits it.
 
-### 3.1. Ví dụ `201 Created`: `Location` và `ETag`
+### 3.1. Example `201 Created`: `Location` and `ETag`
 
 ~~~http
 HTTP/1.1 201 Created
@@ -132,9 +132,9 @@ Cache-Control: private, no-store
 {"id":"ord_42","status":"DRAFT","quantity":2}
 ~~~
 
-`Location` của `201` **chỉ URI tài nguyên vừa tạo**, không phải chỉ dẫn chuyển hướng như `302`/`303`. `ETag` có thể định danh phiên bản representation mới được tạo; nó **không phải** một mã xác thực hoặc khóa duy nhất để bypass quyền.
+`Location` on `201` **identifies the newly created resource URI**, not a redirect instruction like `302`/`303`. `ETag` can identify the newly created representation version; it is **not** an auth token or a key that bypasses permissions.
 
-### 3.2. Ví dụ GET và cập nhật có điều kiện
+### 3.2. Example GET and Conditional Update
 
 ~~~http
 GET /v1/orders/ord_42 HTTP/1.1
@@ -150,10 +150,10 @@ Access-Control-Expose-Headers: ETag
 ETag: "ord_42-v1"
 Content-Type: application/json
 
-{"id":"ord_42","status":"DRAFT","deliveryNote":"Giao buổi tối"}
+{"id":"ord_42","status":"DRAFT","deliveryNote":"Deliver in the evening"}
 ~~~
 
-Client lưu **nguyên giá trị ETag bao gồm dấu nháy**; khi cập nhật:
+The client stores **the full ETag value including quotes**; when updating:
 
 ~~~http
 PATCH /v1/orders/ord_42 HTTP/1.1
@@ -162,12 +162,12 @@ Authorization: Bearer <access-token>
 Content-Type: application/merge-patch+json
 If-Match: "ord_42-v1"
 
-{"deliveryNote":"Giao sau 19 giờ"}
+{"deliveryNote":"Deliver after 19:00"}
 ~~~
 
-Nếu representation hiện tại đã đổi, server trả `412 Precondition Failed` và không ghi đè; nếu endpoint bắt buộc precondition nhưng thiếu, có thể trả `428 Precondition Required`. `If-Match` dùng **strong comparison**: ETag dạng `W/"..."` (weak) không thích hợp để chứng minh match cho conditional write. ETag cũng không thay quyền ghi hoặc kiểm tenant trong service.
+If the current representation has changed, the server returns `412 Precondition Failed` without overwriting; if the endpoint requires a precondition and none was sent, it may return `428 Precondition Required`. `If-Match` uses **strong comparison**: weak ETags (`W/"..."`) are unsuitable for proving matches on conditional writes. Nor do ETags replace write permissions or tenant checks in the service.
 
-### 3.3. `Link`, `Retry-After` và phân trang
+### 3.3. `Link`, `Retry-After`, and Pagination
 
 ~~~http
 HTTP/1.1 200 OK
@@ -179,25 +179,25 @@ Content-Type: application/json
 {"items":[{"id":"ord_42"}]}
 ~~~
 
-`response.headers.get("Link")` trả chuỗi header, **không tự parse `rel` hoặc cursor**. Client cần parser đúng cú pháp Link header hoặc dùng JSON links đã thống nhất. Cursor có thể mang thông tin theo tenant và thời hạn; không viết token/secret vào URI. Khi API trả `429` với `Retry-After: 5`, expose header đó nếu ứng dụng browser cần đọc để quyết định thời gian retry.
+`response.headers.get("Link")` returns the raw header string; **it does not parse `rel` or cursors automatically**. The client needs a compliant `Link`-header parser or agreed JSON links. Cursors can carry tenant-scoped state and expirations; never embed tokens/secrets in URIs. When an API returns `429` with `Retry-After: 5`, expose that header if the browser app needs to read it to schedule retries.
 
-## 4. `Expose-Headers` khác `Allow-Headers` và các CORS header khác thế nào?
+## 4. How `Expose-Headers` Differs from `Allow-Headers` and Other CORS Headers
 
-| Header CORS | Hướng và chức năng |
+| CORS Header | Direction and Role |
 |---|---|
-| `Access-Control-Allow-Origin` | **Response:** frontend origin nào được đọc response |
-| `Access-Control-Allow-Credentials` | **Response:** có cho browser chia sẻ response khi request ở `credentials: "include"` không |
-| `Access-Control-Allow-Methods` | **Preflight response:** method nào được phép trong yêu cầu cross-origin tiếp theo |
-| `Access-Control-Allow-Headers` | **Preflight response:** request header nào frontend được gửi, ví dụ `If-Match` |
-| `Access-Control-Expose-Headers` | **Actual response:** response header nào JavaScript được đọc, ví dụ `ETag` |
-| `Access-Control-Max-Age` | **Preflight response:** cho cache kết quả preflight bao lâu theo giới hạn browser |
-| `Vary: Origin` | **HTTP caching:** phân biệt các response thay đổi theo request `Origin` |
+| `Access-Control-Allow-Origin` | **Response:** which frontend origin may read the response |
+| `Access-Control-Allow-Credentials` | **Response:** whether the browser may share the response when `credentials: "include"` |
+| `Access-Control-Allow-Methods` | **Preflight response:** which methods are allowed in the subsequent cross-origin request |
+| `Access-Control-Allow-Headers` | **Preflight response:** which request headers the frontend may send, e.g., `If-Match` |
+| `Access-Control-Expose-Headers` | **Actual response:** which response headers JavaScript may read, e.g., `ETag` |
+| `Access-Control-Max-Age` | **Preflight response:** how long to cache the preflight result within browser limits |
+| `Vary: Origin` | **HTTP caching:** distinguishes responses that vary by request `Origin` |
 
-**Đây là hai hướng dữ liệu khác nhau:** muốn **gửi** `If-Match` thì khai trong `Access-Control-Allow-Headers`; muốn **đọc** `ETag` thì khai trong `Access-Control-Expose-Headers`. Thêm `ETag` vào Allow-Headers không giúp `response.headers.get("ETag")`.
+**These are two opposite directions:** to **send** `If-Match`, list it in `Access-Control-Allow-Headers`; to **read** `ETag`, list it in `Access-Control-Expose-Headers`. Putting `ETag` in `Allow-Headers` does nothing for `response.headers.get("ETag")`.
 
-### 4.1. Ví dụ preflight và actual response
+### 4.1. Preflight and Actual Response Example
 
-Với `POST application/json` và `Authorization` do frontend gửi, browser thường thực hiện preflight:
+For a JSON `POST` with `Authorization` sent by the frontend, the browser typically sends a preflight:
 
 ~~~http
 OPTIONS /v1/orders HTTP/1.1
@@ -207,7 +207,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Server có thể trả:
+The server can reply:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -218,36 +218,36 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-Sau preflight thành công, browser mới gửi POST thực tế và nhận `201` với:
+After the preflight succeeds, the browser sends the actual `POST` and receives `201` with:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 Access-Control-Expose-Headers: ETag, Location, Link, X-Request-Id
 ~~~
 
-**Không cần chờ preflight để expose header:** GET đơn giản không có header tùy biến có thể không preflight, nhưng vẫn cần `Access-Control-Expose-Headers` trên response nếu frontend muốn đọc `ETag`. Thông thường đặt Expose-Headers ở **actual response**, không trông chờ khai báo nó chỉ trong preflight.
+**Exposing headers does not wait for a preflight:** a simple `GET` with no custom headers may skip preflight, yet still needs `Access-Control-Expose-Headers` on its response if the frontend wants to read `ETag`. Always place `Expose-Headers` on the **actual response** rather than expecting it to be declared only in preflight.
 
-Khi frontend gửi `PATCH` với `If-Match` hoặc `If-None-Match`, các header này cũng không thuộc danh sách request header CORS-safelisted; browser sẽ preflight trừ khi có cache preflight hợp lệ. Server phải cho phép cả method `PATCH` lẫn những request header theo contract.
+When the frontend sends `PATCH` with `If-Match` or `If-None-Match`, those headers are not CORS-safelisted request headers either; the browser will preflight unless a valid preflight cache entry applies. The server must permit both `PATCH` and the request headers per the contract.
 
-### 4.2. `Access-Control-Expose-Headers: *` có bẫy
+### 4.2. The Trap of `Access-Control-Expose-Headers: *`
 
 ~~~http
 Access-Control-Expose-Headers: *
 ~~~
 
-Theo quy tắc Fetch, `*` có nghĩa wildcard **chỉ đối với request không có credentials mode `include`**. Với `fetch(..., {credentials:"include"})`, nó được hiểu như **tên header literal `*`**, chứ không expose mọi header.
+Under Fetch rules, `*` acts as a wildcard **only for requests without credentials mode `include`**. With `fetch(..., {credentials:"include"})`, it is interpreted as the **literal header name `*`**, rather than exposing all headers.
 
-Vì vậy **ưu tiên danh sách tường minh**:
+Therefore, **prefer an explicit list**:
 
 ~~~http
 Access-Control-Expose-Headers: ETag, Location, Link, Retry-After, X-Request-Id
 ~~~
 
-Danh sách cố định giúp audit trường nào đáng công bố, nhất quán với OpenAPI và tránh lỗi khi ứng dụng chuyển từ Bearer-only sang session cookie. Ngay cả wildcard hợp lệ cũng **không** làm `Set-Cookie` đọc được qua JS.
+A fixed list makes auditing exposed fields straightforward, aligns with OpenAPI, and prevents breakage if the app switches from Bearer-only to session cookies. Even where valid, the wildcard **never** makes `Set-Cookie` readable from JS.
 
-### 4.3. Cookie/session và `credentials: "include"`
+### 4.3. Cookies/Sessions and `credentials: "include"`
 
-Với một app dùng cookie cho request cross-origin, cần đồng thời:
+For an app using cookies on cross-origin requests, all of the following are needed together:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
@@ -255,13 +255,13 @@ Access-Control-Allow-Credentials: true
 Access-Control-Expose-Headers: ETag, Location
 ~~~
 
-Browser dùng `fetch(url, {credentials:"include"})` để gửi cookie phù hợp. `Access-Control-Allow-Origin: *` **không hợp lệ khi dùng credential mode include**. Các cookie cross-site có thể cần `SameSite=None; Secure`, nhưng chính sách chặn third-party cookies của browser vẫn có thể ngăn gửi cookie; `Expose-Headers` không thay các quy tắc đó.
+Browsers use `fetch(url, {credentials:"include"})` to attach eligible cookies. `Access-Control-Allow-Origin: *` **is invalid with credentials mode `include`**. Cross-site cookies may require `SameSite=None; Secure`, yet browser third-party cookie blocking can still prevent cookies from being sent; `Expose-Headers` does not override those rules.
 
-Với session/cookie, phải có **CSRF protection** cho thao tác thay đổi state, kể cả đã cấu hình CORS. CORS **không phải authentication, authorization hoặc biện pháp chống CSRF toàn diện**. Bearer token do JS thêm thủ công sẽ gây preflight do `Authorization`, và cần kiểm audience/scope trên server; không lưu token dễ bị XSS vào storage không phù hợp.
+With sessions/cookies, **CSRF protection** is required on state-changing operations even with CORS configured. CORS **is not authentication, authorization, or complete CSRF protection**. Manually attached Bearer tokens trigger preflights due to `Authorization` and require server-side audience/scope checks; never store tokens exposed to XSS in unsafe storage.
 
-## 5. Java/Spring Boot: cấu hình CORS ở một nơi đáng tin
+## 5. Java/Spring Boot: Configuring CORS in One Trusted Place
 
-Ví dụ Spring Boot 3.x, Spring MVC/Spring Security 6, Java 17: API chỉ nhận Bearer token ở `https://api.example.test` từ frontend `https://app.example.test`. Chọn origin cụ thể, allowed methods/headers đúng API, và expose đúng metadata cần đọc.
+Example in Spring Boot 3.x, Spring MVC/Spring Security 6, Java 17: the API at `https://api.example.test` accepts only Bearer tokens from frontend `https://app.example.test`. Choose explicit origins, API-aligned allowed methods/headers, and expose only needed metadata.
 
 ~~~java
 import java.util.List;
@@ -291,7 +291,7 @@ class ApiSecurityConfiguration {
             "ETag", "Location", "Link", "Retry-After",
             "X-Request-Id", "Content-Disposition"));
         cors.setMaxAge(600L);
-        // Ví dụ chỉ dùng Bearer; không bật allowCredentials.
+        // Bearer-only example; allowCredentials is not enabled.
 
         UrlBasedCorsConfigurationSource source =
             new UrlBasedCorsConfigurationSource();
@@ -315,13 +315,13 @@ class ApiSecurityConfiguration {
 }
 ~~~
 
-**Cảnh báo:** chỉ vô hiệu CSRF ở đây vì giả định API **stateless, chỉ nhận Bearer ở Authorization**, không dùng cookie/session để xác thực browser. Nếu hệ thống nhận cookie auth, giữ/cấu hình CSRF và `setAllowCredentials(true)` với allowed origins tường minh; không áp dụng máy móc cấu hình trên. OAuth2 Resource Server còn cần cấu hình issuer/JWK validation và kiểm audience phù hợp, không chỉ `.authenticated()`.
+**Warning:** CSRF is disabled here solely because the API is assumed **stateless and Bearer-only via `Authorization`**, without browser cookie/session authentication. If the system accepts cookie auth, keep/configure CSRF and `setAllowCredentials(true)` with explicit allowed origins; never copy this snippet blindly. OAuth2 Resource Server also requires issuer/JWK validation and proper audience checks, not `.authenticated()` alone.
 
-Spring Security sử dụng cấu hình CORS để xử lý preflight **trước** bước xác thực trong filter chain. Preflight thường không có Bearer token; nếu bị security trả 401 trước CORS, browser có thể báo lỗi CORS thay vì tiến tới request thực. Không đặt wildcard `allowedOrigins` khi bật credentials, không phản chiếu mọi `Origin` nhận được như một allowlist, và không để gateway thêm cấu hình CORS mâu thuẫn với Spring.
+Spring Security uses the CORS configuration to handle preflights **before** authentication in the filter chain. Preflights usually carry no Bearer token; if security returns `401` before CORS, the browser reports a CORS error instead of proceeding to the actual request. Never configure wildcard `allowedOrigins` alongside credentials, never echo arbitrary `Origin` headers as an allowlist, and never let a gateway inject conflicting CORS rules alongside Spring.
 
-Với Spring WebFlux, có thể cấu hình CORS qua `CorsWebFilter`/`WebFluxConfigurer` hoặc Spring Security reactive integration tương ứng; không dùng nguyên `SecurityFilterChain` servlet MVC cho ứng dụng reactive `SecurityWebFilterChain`. Hợp đồng header HTTP vẫn giống nhau.
+With Spring WebFlux, configure CORS via `CorsWebFilter`/`WebFluxConfigurer` or the reactive Spring Security integration; do not use servlet MVC `SecurityFilterChain` in a reactive `SecurityWebFilterChain` app. The HTTP header contract remains the same.
 
-### 5.1. Controller gửi header nghiệp vụ; CORS layer expose header
+### 5.1. Controllers Emit Business Headers; the CORS Layer Exposes Them
 
 ~~~java
 import jakarta.validation.Valid;
@@ -377,19 +377,19 @@ interface OrderService {
 }
 ~~~
 
-Controller xác định `Location` và `ETag` của **resource đã được phép truy cập**. CORS filter thêm `Access-Control-Expose-Headers`; controller không cần tự đặt nó ở từng method. `OrderService` là abstraction phải hiện thực với kiểm principal/tenant, validate số lượng và transaction. `@PreAuthorize` chỉ hoạt động khi method security được bật và **không thay kiểm object-level authorization**.
+The controller sets `Location` and `ETag` for the **authorized resource**. The CORS filter adds `Access-Control-Expose-Headers`; the controller does not need to set it per handler method. `OrderService` is an abstraction that must be implemented with principal/tenant verification, quantity validation, and transactions. `@PreAuthorize` requires method security to be enabled and **does not replace object-level authorization**.
 
-Đây là example về expose header, không phải triển khai `PATCH` hoàn chỉnh: cần endpoint riêng kiểm `If-Match` với strong ETag và xử lý đồng thời an toàn ở database. ETag cũng phải nhất quán với representation thực sự mà API trả; tránh tạo ETag không phản ánh thay đổi nội dung khi dùng nó làm cơ chế chống lost update.
+This illustrates exposing headers, not a complete `PATCH` implementation: a dedicated endpoint checking `If-Match` with strong ETags and safe database concurrency is required. ETags must also stay consistent with the actual representation returned by the API; avoid generating ETags that ignore content changes when using them for lost-update prevention.
 
-### 5.2. Đừng quên response lỗi và hạ tầng trung gian
+### 5.2. Do Not Forget Error Responses and Intermediary Infrastructure
 
-Nếu client cần đọc `Retry-After` khi bị `429`, `X-Request-Id` khi `500`, hoặc `WWW-Authenticate` khi `401`, response lỗi cũng cần CORS hợp lệ và Expose-Headers phù hợp. Kiểm tra cả những lỗi do **Spring Security filter, reverse proxy, gateway, CDN** phát ra: một response không qua ứng dụng Spring có thể không mang CORS headers. Không trả thông tin nhạy cảm trong `WWW-Authenticate`/metadata; chỉ expose khi có nhu cầu cụ thể.
+If clients need to read `Retry-After` on `429`, `X-Request-Id` on `500`, or `WWW-Authenticate` on `401`, error responses also need valid CORS headers and matching `Expose-Headers`. Check errors emitted by **Spring Security filters, reverse proxies, gateways, and CDNs**: responses bypassing the Spring app may lack CORS headers. Never expose sensitive details in `WWW-Authenticate`/metadata; expose only when genuinely needed.
 
-Với nhiều origin được chọn động từ danh sách tin cậy, phản hồi cần `Vary: Origin` (và preflight cần phân biệt request method/headers nếu cache liên quan). Tránh để CDN cache response của tenant A rồi trả cho tenant B; `Cache-Control` và cache key theo quyền quan trọng hơn việc chỉ có `Vary`.
+When dynamically choosing among multiple trusted origins, responses need `Vary: Origin` (and preflights need requested method/headers in `Vary` where caching applies). Ensure a CDN does not cache tenant A's response and serve it to tenant B; `Cache-Control` and permission-aware cache keys matter more than `Vary` alone.
 
-## 6. Frontend `fetch()`: đọc `Location`, `ETag` và cập nhật an toàn
+## 6. Frontend `fetch()`: Reading `Location`, `ETag`, and Updating Safely
 
-Ví dụ này dùng Bearer token lấy từ cơ chế đăng nhập đáng tin, được giữ trong bộ nhớ ứng dụng. Request dùng `credentials:"omit"` để không gửi cookie browser, đúng mô hình Bearer-only ở mục 5:
+This example uses a Bearer token obtained from a trusted login flow and kept in application memory. Requests use `credentials:"omit"` so browser cookies are not sent, matching the Bearer-only model in section 5:
 
 ~~~javascript
 const API = new URL("https://api.example.test");
@@ -458,18 +458,18 @@ async function changeDeliveryNote(token, resource, etag, note) {
 }
 ~~~
 
-**Điểm cần nhớ:** giá trị ETag có thể gồm dấu nháy; đừng tước dấu nháy rồi gửi `If-Match` sai cú pháp. Client cần xử lý 412 bằng tải lại dữ liệu và giải quyết conflict; không retry PATCH liên tục bằng cách bỏ precondition. `redirect:"error"` ngăn tự follow redirect không mong đợi trong luồng ghi, nhưng không thay validation URL khi client dùng `Location` để tạo request mới.
+**Key points:** ETag values may include quotes; never strip quotes and send malformed `If-Match` values. Clients must handle `412` by reloading and resolving conflicts rather than blindly retrying `PATCH` without the precondition. `redirect:"error"` prevents unexpected redirect following during writes, though it does not replace URL validation when the client uses `Location` to issue subsequent requests.
 
-Trong ví dụ, `Location` được resolve tương đối theo `response.url`, không ghép chuỗi bằng tay. Nếu API thật trả URI hợp lệ ở origin khác (như upload session hoặc signed download), cần **policy riêng**: không mặc nhiên chuyển Bearer token hoặc cookie của API sang origin khác.
+Here, `Location` is resolved relative to `response.url` rather than concatenated manually. If a real API legitimately returns a URI on another origin (such as an upload session or signed download), enforce a **separate policy**: never blindly forward the API's Bearer token or cookies to another origin.
 
-## 7. Conditional requests, `304` và lưu đệm: hiểu giới hạn của ETag
+## 7. Conditional Requests, `304`, and Caching: Understanding ETag Limits
 
-`ETag` là HTTP validator của một representation. Expose nó giúp frontend dùng **hai nhóm tính năng khác nhau**:
+`ETag` is an HTTP validator for a representation. Exposing it enables **two distinct feature families** for frontends:
 
-1. **Đọc lại có điều kiện** bằng `If-None-Match` cho GET/HEAD, tránh gửi lại nội dung không đổi khi cache/revalidation phù hợp.
-2. **Ghi có điều kiện** bằng `If-Match` trên PUT/PATCH/DELETE, tránh lost update khi nhiều client cùng sửa.
+1. **Conditional reads** with `If-None-Match` on `GET`/`HEAD`, avoiding resending unchanged payloads when caching/revalidation applies.
+2. **Conditional writes** with `If-Match` on `PUT`/`PATCH`/`DELETE`, preventing lost updates under concurrent edits.
 
-Ví dụ request đọc có điều kiện:
+Example conditional read request:
 
 ~~~http
 GET /v1/orders/ord_42 HTTP/1.1
@@ -478,7 +478,7 @@ Authorization: Bearer <access-token>
 If-None-Match: "ord_42-v1"
 ~~~
 
-Nếu không thay đổi, server có thể trả:
+If unchanged, the server may return:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -488,50 +488,50 @@ ETag: "ord_42-v1"
 Cache-Control: private, no-cache
 ~~~
 
-`304` **không có body representation**. Trong một số luồng dùng cache của trình duyệt, browser có thể revalidate bằng 304 ở tầng mạng nhưng trả cho `fetch()` response đã ghép từ cache với status hiển thị là 200. Vì vậy không viết client luôn chờ thấy `304` để biết cache hoạt động; kiểm hành vi thực và cache policy. Ngoài ra, `Cache-Control: no-store` (như ví dụ bảo mật ở mục 5) ngăn lưu cache, nhưng vẫn có thể dùng ETag cho **optimistic concurrency**.
+`304` **carries no representation body**. In some browser caching flows, the browser may revalidate with `304` on the wire yet hand `fetch()` a cached response synthesized as status `200`. Thus do not write client logic expecting to observe `304` directly to verify caching; inspect real wire behavior and cache policies. Furthermore, `Cache-Control: no-store` (as in section 5's security example) disables caching, yet `ETag` can still support **optimistic concurrency**.
 
-Nếu frontend tự gửi `If-None-Match`/`If-Match`, những request headers đó cần được cho phép qua CORS preflight. Expose ETag không đồng nghĩa tự cho phép gửi precondition. Cả `GET` lẫn `PATCH` vẫn phải kiểm object-level authorization; validator không phải capability cấp quyền.
+If the frontend explicitly sends `If-None-Match`/`If-Match`, those request headers must be allowed through CORS preflight. Exposing `ETag` does not automatically authorize sending precondition headers. Both `GET` and `PATCH` must still enforce object-level authorization; a validator is not an authorization capability.
 
-### 7.1. ETag cho dữ liệu cá nhân
+### 7.1. ETags for Personal Data
 
-Tránh đặt `userId`, email hoặc token vào ETag. Với representation khác nhau theo quyền, không dùng chung một ETag sai phạm vi; cache được chia sẻ cần xác định khóa cache và `Cache-Control` đúng. `Vary: Origin` chỉ nói response CORS khác theo origin, **không** bảo vệ dữ liệu giữa hai user cùng origin frontend.
+Avoid embedding `userId`, email, or tokens inside an `ETag`. When representations differ by permissions, never reuse an `ETag` out of scope; shared caches need proper cache keys and `Cache-Control`. `Vary: Origin` only states that CORS responses vary by origin; it **does not** isolate data between two users sharing the same frontend origin.
 
-### 7.2. `HEAD` hữu ích cho metadata
+### 7.2. `HEAD` Is Useful for Metadata
 
-`HEAD /v1/orders/ord_42` có thể trả `ETag`, `Last-Modified` và những header phù hợp mà không có body. Với cross-origin, `ETag` vẫn cần expose. Server không nên tự dùng GET tạo body lớn chỉ để frontend đọc một header nếu có endpoint HEAD hoặc metadata API hiệu quả.
+`HEAD /v1/orders/ord_42` can return `ETag`, `Last-Modified`, and relevant headers without a body. Cross-origin, `ETag` still needs exposure. Servers should avoid generating huge `GET` bodies merely for the frontend to inspect one header when a `HEAD` or metadata endpoint suffices.
 
-## 8. `Location` của redirect không phải `Location` của `201`
+## 8. Redirect `Location` Is Not `201` `Location`
 
-Đây là lỗi thiết kế client phổ biến:
+This is a common client design mistake:
 
-| Kết quả | Ý nghĩa đối với browser |
+| Outcome | Browser Behavior |
 |---|---|
-| `201 Created` + `Location` | Response tạo resource; JS đọc được Location **nếu expose** |
-| `202 Accepted` + `Location` | Có thể chỉ URI operation monitor; client poll theo contract |
-| `302 Found` / `303 See Other` / `307` / `308` | **Redirect**; Fetch quyết định có follow theo `redirect` mode |
-| `fetch(..., {redirect:"follow"})` | Thường nhận **response cuối**; không tự thấy Location của hop trung gian |
-| `fetch(..., {redirect:"manual"})` cross-origin | Có thể nhận `opaqueredirect`: status 0, headers không đọc được |
+| `201 Created` + `Location` | Resource-creation response; JS reads `Location` **if exposed** |
+| `202 Accepted` + `Location` | Can point to an operation-monitor URI; client polls per contract |
+| `302 Found` / `303 See Other` / `307` / `308` | **Redirect**; Fetch decides whether to follow per `redirect` mode |
+| `fetch(..., {redirect:"follow"})` | Usually receives the **final response**; does not expose intermediate hop `Location`s |
+| `fetch(..., {redirect:"manual"})` cross-origin | Can yield `opaqueredirect`: status `0`, unreadable headers |
 
-`Access-Control-Expose-Headers: Location` **không mở khóa Location của redirect trung gian** nếu browser đã follow hoặc đã tạo filtered response `opaqueredirect`. Không dùng `redirect:"manual"` như thủ thuật vượt chính sách CORS.
+`Access-Control-Expose-Headers: Location` **does not unlock `Location` from an intermediate redirect** when the browser followed it or produced an `opaqueredirect` filtered response. Never use `redirect:"manual"` as a trick to bypass CORS policies.
 
-Nếu backend muốn frontend nhận URI resource, hãy trả **201/202 cùng Location trên response cuối được phép đọc**, hoặc body chứa link có contract rõ. Với redirect tới CDN/signed URL, phải áp chính sách origin và credential riêng; không tự gửi Bearer token của API sang URI mới. URI Location không đáng tin chỉ vì nó do response trả về nếu gateway hoặc server có thể bị cấu hình sai.
+If the backend wants the frontend to receive a resource URI, return **`201`/`202` with `Location` on the readable final response**, or a body containing a documented link. For redirects to CDNs/signed URLs, apply separate origin and credential policies; never forward API Bearer tokens automatically to new URIs. Never trust a `Location` URI blindly if a gateway or server could be misconfigured.
 
-## 9. Bảo mật và vận hành: expose metadata không có nghĩa mở quyền
+## 9. Security and Operations: Exposing Metadata Does Not Open Access
 
-- **Allowlist origin, không phản chiếu vô điều kiện:** chỉ chấp nhận frontend được phép; với credential mode include, origin phải cụ thể và `Access-Control-Allow-Credentials: true`. Không dùng `*` tùy tiện để “sửa CORS”.
-- **Phân quyền ở server:** `GET`/`POST`/`PATCH` phải xác minh principal, scope, tenant và object; CORS chỉ quản lý browser đọc response. Chặn BOLA/IDOR ngay cả khi metadata có trong header.
-- **Bảo vệ response/header:** không đưa refresh token, mật khẩu, private key, signed URL dài hạn vào `Location`/`Link`/custom headers. Header cũng xuất hiện trong log/proxy/tracing.
-- **Cache:** response riêng tư nên có `Cache-Control: private`/`no-store` phù hợp; proxy/CDN cần tránh cache lẫn tenant. `Vary: Origin` khi CORS response thay đổi theo Origin.
-- **Preflight không phải login:** `OPTIONS` thường không mang Bearer. Xử lý CORS trước auth nhưng chỉ cho method/header đúng hợp đồng; request thực vẫn được xác thực.
-- **Lỗi và rate limit:** với `401/403/429/503`, đừng để gateway/exception handler trả response thiếu CORS khiến browser chỉ thấy “CORS error”; expose `Retry-After`/`X-Request-Id` khi an toàn và hữu ích.
-- **Cookie và CSRF:** `Access-Control-Expose-Headers` không cho đọc `Set-Cookie`; cross-site session cookie có thể bị chính sách browser chặn, và cookie-auth mutations vẫn cần CSRF protection.
-- **Thông tin hiệu năng:** nếu cần đọc chi tiết Resource Timing từ cross-origin, đó còn liên quan `Timing-Allow-Origin`, **không** được giải quyết chỉ bằng Expose-Headers.
+- **Origin allowlist, no blind reflection:** accept only permitted frontends; with credentials mode `include`, use an exact origin and `Access-Control-Allow-Credentials: true`. Never use `*` carelessly to "fix CORS."
+- **Server-side authorization:** `GET`/`POST`/`PATCH` must verify principal, scopes, tenant, and object ownership; CORS only governs browser response reading. Prevent BOLA/IDOR even when metadata appears in headers.
+- **Protect responses/headers:** never place refresh tokens, passwords, private keys, or long-lived signed URLs in `Location`/`Link`/custom headers. Headers also surface in logs, proxies, and traces.
+- **Caching:** private responses should carry appropriate `Cache-Control: private`/`no-store`; proxies/CDNs must avoid cross-tenant cache mixing. Use `Vary: Origin` when CORS responses vary by `Origin`.
+- **Preflight is not login:** `OPTIONS` normally carries no Bearer token. Process CORS before auth while allowing only contract methods/headers; actual requests remain authenticated.
+- **Errors and rate limits:** on `401`/`403`/`429`/`503`, prevent gateways or exception handlers from dropping CORS headers and turning errors into opaque "CORS errors"; expose `Retry-After`/`X-Request-Id` when safe and useful.
+- **Cookies and CSRF:** `Access-Control-Expose-Headers` never unlocks `Set-Cookie`; cross-site session cookies may be blocked by browser policies, and cookie-authenticated mutations still need CSRF protection.
+- **Timing metadata:** reading detailed cross-origin Resource Timing involves `Timing-Allow-Origin`, which `Expose-Headers` alone does **not** solve.
 
-Mục tiêu là có **metadata vừa đủ phục vụ nghiệp vụ**. Không nên expose “tất cả header” hoặc vô hiệu CORS khi frontend gặp `null`; hãy sửa đúng tầng và kiểm tra với một trình duyệt thực.
+Aim for **just enough metadata for the business flow**. Never expose "all headers" or disable CORS when a frontend encounters `null`; fix the right layer and verify in a real browser.
 
-## 10. OpenAPI 3.1: tài liệu hóa header mà client phụ thuộc
+## 10. OpenAPI 3.1: Documenting Headers Clients Depend On
 
-OpenAPI mô tả response headers trong `responses.*.headers`; `Access-Control-Expose-Headers` là **cấu hình cross-origin ở runtime**, không tự phát sinh chỉ nhờ khai báo schema. Ví dụ:
+OpenAPI documents response headers under `responses.*.headers`; `Access-Control-Expose-Headers` is a **runtime cross-origin setting** and is not automatically enabled merely by declaring a schema. Example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -539,7 +539,7 @@ info: {title: Orders API, version: 1.0.0}
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create order
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -548,19 +548,19 @@ paths:
             schema: {$ref: '#/components/schemas/NewOrder'}
       responses:
         '201':
-          description: Tạo thành công
+          description: Created successfully
           headers:
             Location:
               required: true
               schema: {type: string, format: uri-reference}
             ETag:
-              description: Strong entity tag của representation mới
+              description: Strong entity tag of the new representation
               schema: {type: string}
             X-Request-Id:
               schema: {type: string}
-        '400': {description: Body không hợp lệ}
-        '401': {description: Chưa xác thực}
-        '403': {description: Thiếu quyền}
+        '400': {description: Invalid body}
+        '401': {description: Unauthenticated}
+        '403': {description: Forbidden}
   /v1/orders/{id}:
     get:
       security: [{bearerAuth: []}]
@@ -571,14 +571,14 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Đơn hàng
+          description: Order
           headers:
             ETag:
               schema: {type: string}
-        '304': {description: Không đổi khi có If-None-Match}
-        '404': {description: Không tìm thấy hoặc không công bố}
+        '304': {description: Unchanged for If-None-Match}
+        '404': {description: Not found or not disclosed}
     patch:
-      summary: Sửa đơn khi If-Match hợp lệ
+      summary: Update order when If-Match is valid
       security: [{bearerAuth: []}]
       parameters:
         - in: path
@@ -596,12 +596,12 @@ paths:
             schema: {type: object}
       responses:
         '200':
-          description: Cập nhật thành công
+          description: Updated successfully
           headers:
             ETag:
               schema: {type: string}
-        '412': {description: ETag không còn khớp}
-        '428': {description: Thiếu precondition}
+        '412': {description: ETag no longer matches}
+        '428': {description: Missing precondition}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
@@ -614,24 +614,22 @@ components:
         quantity: {type: integer, minimum: 1}
 ~~~
 
-**Cần đồng bộ ba nơi:** Spring controller phát `Location/ETag`; Spring CORS config expose chúng; OpenAPI công bố client có thể trông đợi chúng ở response nào. Nếu API cung cấp `Link`/`Retry-After` thì khai báo ở response tương ứng. Tài liệu nên ghi frontend origins được hỗ trợ và cách xử lý credential/preflight, nhưng đừng coi OpenAPI là một CORS enforcement engine.
+**Keep three places synchronized:** the Spring controller emits `Location`/`ETag`; Spring CORS config exposes them; OpenAPI documents which responses clients can expect them on. If the API emits `Link`/`Retry-After`, declare them on the corresponding responses. Documentation should note supported frontend origins and credential/preflight rules, without treating OpenAPI as a CORS enforcement engine.
 
-## 11. Kiểm thử: server gửi đúng chưa đủ, browser phải đọc được
+## 11. Testing: Server Emission Alone Is Not Enough; Browsers Must Read It
 
-Kiểm thử ở **hai tầng**:
+Test at **two layers**:
 
-- **Spring MockMvc/integration test:** xác minh CORS config nhận đúng `Origin`, preflight, actual response có `ETag`/`Location` và `Access-Control-Expose-Headers`.
-- **Browser E2E:** mở frontend ở origin khác, gọi `fetch()` thật, kiểm `headers.get(...)`. Một test HTTP thuần không mô phỏng hoàn toàn **filtered response headers** của browser.
+- **Spring `MockMvc`/integration tests:** verify CORS configuration accepts the right `Origin` and preflight, and that actual responses include `ETag`/`Location` and `Access-Control-Expose-Headers`.
+- **Browser E2E:** open a frontend on a different origin, call real `fetch()`, and assert `headers.get(...)`. Pure HTTP tests do not fully simulate browser **filtered response headers**.
 
-### 11.1. Ví dụ kiểm tra preflight và actual response bằng MockMvc
+### 11.1. Example MockMvc Checks for Preflight and Actual Responses
 
 ~~~java
-// Trong @SpringBootTest + @AutoConfigureMockMvc;
-// import static MockMvcRequestBuilders.*;
-// import static MockMvcResultMatchers.*;
-// import static SecurityMockMvcRequestPostProcessors.jwt;
-// import static org.hamcrest.Matchers.containsString;
-// Fixture OrderService trả đơn ord_42 có version 1.
+// Inside @SpringBootTest + @AutoConfigureMockMvc;
+// static imports from MockMvcRequestBuilders.*, MockMvcResultMatchers.*,
+// SecurityMockMvcRequestPostProcessors.jwt, and org.hamcrest.Matchers.containsString.
+// Fixture OrderService returns order ord_42 with version 1.
 
 mockMvc.perform(options("/v1/orders")
         .header("Origin", "https://app.example.test")
@@ -657,13 +655,13 @@ mockMvc.perform(get("/v1/orders/ord_42")
         "Access-Control-Allow-Origin", "https://app.example.test"));
 ~~~
 
-Khi test `POST 201`, assert cả `Location`, `ETag` và expose list chứa hai tên này. Khi test PATCH với `If-Match`, assert preflight cho phép `PATCH` và `If-Match`. Nếu test slice không nạp đúng `SecurityFilterChain`/CORS source, test có thể sai dù production config đúng; cần ít nhất một test với cấu hình thực.
+When testing `POST` `201`, assert `Location`, `ETag`, and that the expose list contains both names. When testing `PATCH` with `If-Match`, assert preflight permits `PATCH` and `If-Match`. If a test slice omits the real `SecurityFilterChain`/CORS source, tests can pass or fail misleadingly relative to production; maintain at least one test with real configuration.
 
-Test **origin không được phép**: gửi `Origin: https://untrusted.example` và xác nhận không có `Access-Control-Allow-Origin` cho origin đó; HTTP status của preflight tùy runtime, không được dựa vào việc server trả 403 như cơ chế authentication. Test Bearer thiếu/không đủ scope để bảo đảm browser vẫn nhận response lỗi có CORS header đúng, nhưng không lộ dữ liệu riêng tư.
+Test **disallowed origins**: send `Origin: https://untrusted.example` and verify no `Access-Control-Allow-Origin` is returned for it; preflight HTTP status depends on runtime and should not be treated as `403` authentication. Test missing/under-scoped Bearer tokens to confirm browsers receive error responses with valid CORS headers without leaking private data.
 
-### 11.2. Kiểm tra quyền đọc header thật trong trình duyệt
+### 11.2. Verifying Real Header Readability in the Browser
 
-Ví dụ đoạn kiểm tra chạy trong trang test tại `https://app.example.test` (token thử nghiệm, không dùng credential thật):
+Example check running inside a test page at `https://app.example.test` (test token, no real credentials):
 
 ~~~javascript
 const r = await fetch("https://api.example.test/v1/orders/ord_42", {
@@ -682,67 +680,67 @@ console.assert(r.headers.get("ETag") !== null);
 console.assert(r.headers.get("Set-Cookie") === null);
 ~~~
 
-Chạy test tương tự khi **bỏ ETag khỏi Expose-Headers** (trên mock server response) nhưng vẫn trả ETag thật: JS phải thấy `null` cho ETag, dù DevTools Network cho thấy header có mặt. Khi bỏ `Access-Control-Allow-Origin` hoặc dùng origin không được cho phép, `fetch` có thể **reject** thay vì trả một response với `status=403` cho JS. Đó là khác biệt quan trọng giữa kiểm thử ở browser và việc chỉ xem raw HTTP.
+Run the same test after **removing `ETag` from `Expose-Headers`** (on a mock server response) while still sending the real `ETag`: JS must see `null` for `ETag` even though DevTools Network shows the header present. When removing `Access-Control-Allow-Origin` or using a disallowed origin, `fetch` can **reject** rather than handing JS a `status=403` response. That is a crucial difference between browser testing and inspecting raw HTTP.
 
-### 11.3. Ma trận kiểm thử tối thiểu
+### 11.3. Minimum Test Matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| `201` có `Location`/`ETag` và expose đúng | Browser đọc được cả hai |
-| `200 GET` có ETag nhưng quên expose | JS nhận `null` cho ETag |
-| `200` chỉ cần `Content-Type` | JS đọc được mà không cần expose |
-| `OPTIONS` với `Authorization`/`Content-Type` | Allow-Origin/Methods/Headers đúng |
-| `PATCH` gửi `If-Match` | Preflight cho header, 412 khi stale |
-| Origin ngoài allowlist | CORS không cho frontend đọc response |
-| `credentials:"include"` và `Expose-Headers: *` | Không coi wildcard là danh sách mọi header |
-| `Set-Cookie` xuất hiện trong raw response | `headers.get("Set-Cookie")` vẫn `null` |
-| `429 Retry-After` hoặc `500 X-Request-Id` | Header được expose nếu response và contract yêu cầu |
-| `302`/`303` auto-follow | Không giả định đọc được Location của hop trung gian |
-| `redirect:"manual"` cross-origin | Không vượt được `opaqueredirect` |
-| Proxy/CDN thay đổi `Origin`/cache | Không trộn metadata hoặc dữ liệu giữa caller |
+| `201` with `Location`/`ETag` properly exposed | Browser reads both |
+| `200 GET` with `ETag` omitted from expose | JS gets `null` for `ETag` |
+| `200` needing only `Content-Type` | JS reads it without exposing |
+| `OPTIONS` with `Authorization`/`Content-Type` | Proper `Allow-Origin`/`Methods`/`Headers` |
+| `PATCH` sending `If-Match` | Preflight permits header, `412` when stale |
+| Origin outside allowlist | CORS blocks frontend from reading response |
+| `credentials:"include"` and `Expose-Headers: *` | Wildcard is not treated as exposing every header |
+| `Set-Cookie` present in raw response | `headers.get("Set-Cookie")` remains `null` |
+| `429 Retry-After` or `500 X-Request-Id` | Header exposed when response and contract require it |
+| `302`/`303` auto-follow | Do not assume intermediate hop `Location` is readable |
+| `redirect:"manual"` cross-origin | Cannot bypass `opaqueredirect` |
+| Proxy/CDN modifying `Origin`/cache | Metadata or payloads not mixed across callers |
 
-Các test quan trọng nhất nên chạy bằng **browser thật** ít nhất trên hai origin khác nhau; có thể dùng Playwright hoặc framework E2E tương đương. Không dùng `mode:"no-cors"` để “sửa” lỗi: Fetch sẽ cho một **opaque response**, thường không đọc được status/header/body như API cần.
+Run critical tests in a **real browser** across at least two distinct origins using Playwright or an equivalent E2E framework. Never use `mode:"no-cors"` to "fix" errors: Fetch yields an **opaque response**, generally blocking status/header/body access needed by APIs.
 
-## 12. Chẩn đoán lỗi phổ biến
+## 12. Common Troubleshooting
 
-| Triệu chứng | Kiểm tra theo thứ tự |
+| Symptom | Check in Order |
 |---|---|
-| Network panel có ETag, JS nhận `null` | Response có `Access-Control-Expose-Headers: ETag` không? CORS thực sự thành công không? |
-| `fetch()` reject do CORS | `Origin` có được allow? Có preflight `OPTIONS`? `Authorization`/`If-Match` có trong Allow-Headers không? |
-| 401 ở preflight | CORS filter có chạy trước authentication không? Preflight thường không mang token |
-| Có `Allow-Headers: ETag` nhưng JS vẫn đọc không được | Đang nhầm **request** header với **response** header; cần Expose-Headers |
-| Dùng `Expose-Headers: *` vẫn không đọc được | `credentials:"include"` làm wildcard trở thành tên literal; liệt kê tên cụ thể |
-| POST 201 đọc được body, không thấy Location | Controller/gateway có gửi `Location` không? Nếu có, expose nó; phân biệt với redirect |
-| Gặp `response.type="opaqueredirect"` | Không thể đọc redirect Location bằng expose; thay giao thức/redirect mode phù hợp |
-| ETag từ cache không đúng kỳ vọng | Kiểm `no-store/no-cache`, revalidation và khác biệt representation theo user |
-| Response lỗi chỉ báo “CORS error” | Proxy/Security/exception path có thêm CORS headers như response thành công không? |
-| Java HttpClient đọc ETag được, browser không | Khác biệt do browser Fetch/CORS filter, không phải server không gửi ETag |
+| Network panel shows `ETag`, JS gets `null` | Does the response have `Access-Control-Expose-Headers: ETag`? Did CORS actually succeed? |
+| `fetch()` rejects due to CORS | Is `Origin` allowed? Was there an `OPTIONS` preflight? Are `Authorization`/`If-Match` in `Allow-Headers`? |
+| `401` on preflight | Does the CORS filter run before authentication? Preflights normally carry no token |
+| `Allow-Headers: ETag` set, yet JS still cannot read it | Confusing **request** headers with **response** headers; needs `Expose-Headers` |
+| `Expose-Headers: *` still unreadable | `credentials:"include"` makes `*` a literal name; list explicit header names |
+| `POST` `201` reads body, `Location` missing | Did controller/gateway send `Location`? If so, expose it; distinguish from redirects |
+| Got `response.type="opaqueredirect"` | Cannot read redirect `Location` via expose; use appropriate protocol/redirect mode |
+| `ETag` from cache unexpected | Check `no-store`/`no-cache`, revalidation, and per-user representation differences |
+| Error responses report only "CORS error" | Do proxy/Security/exception paths emit CORS headers like success responses? |
+| Java `HttpClient` reads `ETag`, browser does not | Browser Fetch/CORS filtering difference, not a missing server header |
 
-Khi debug, so sánh **request Origin**, raw response header, preflight (nếu có), response cuối cùng sau redirect và kết quả `Response.headers` của JS. Không sửa bừa bằng `Access-Control-Allow-Origin: *` hay tắt bảo mật.
+When debugging, compare **request `Origin`**, raw response headers, preflight (if any), final response after redirects, and JS `Response.headers`. Never fix hastily with `Access-Control-Allow-Origin: *` or by disabling security.
 
-## 13. Bài thực hành: quản lý đơn và phân trang từ frontend
+## 13. Hands-On Exercise: Order Management and Pagination from Frontend
 
-**Bối cảnh:** frontend `https://portal.example.test` dùng token Bearer gọi `https://orders.example.test`. API có `POST /v1/orders` trả 201 + Location/ETag, `GET /v1/orders/{id}` trả 200 + ETag, `PATCH` dùng If-Match, `GET /v1/orders` trả Link để phân trang, và `429` có Retry-After. Frontend thấy các header trong DevTools nhưng `headers.get(...)` trả null.
+**Context:** frontend `https://portal.example.test` uses a Bearer token to call `https://orders.example.test`. The API has `POST /v1/orders` returning `201` + `Location`/`ETag`, `GET /v1/orders/{id}` returning `200` + `ETag`, `PATCH` using `If-Match`, `GET /v1/orders` returning `Link` for pagination, and `429` with `Retry-After`. The frontend sees these headers in DevTools, yet `headers.get(...)` returns `null`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết HTTP response `201` với `Access-Control-Allow-Origin` và `Access-Control-Expose-Headers` đủ để đọc Location/ETag; giữ Content-Type và Location đúng REST.
-2. Viết `OPTIONS` preflight cho POST JSON có Authorization và PATCH có If-Match; giải thích tại sao `If-Match` nằm ở Allow-Headers còn `ETag` ở Expose-Headers.
-3. Cấu hình Spring MVC `CorsConfigurationSource` chỉ cho `https://portal.example.test`, cho phép đúng methods/headers và expose `ETag, Location, Link, Retry-After`.
-4. Viết `fetch()` tạo đơn, resolve Location tương đối, lưu ETag nguyên chuỗi và PATCH có `If-Match`. Xử lý 412 bằng tải lại dữ liệu, **không** bỏ precondition.
-5. Bổ sung `GET` phân trang dùng Link; nếu Link chứa cursor riêng tư, chỉ phát cho caller có quyền.
-6. Thiết kế browser test xác nhận header đọc được khi expose, bị che khi không expose, và không thể đọc `Set-Cookie`.
-7. Mở rộng cho session-cookie authentication: mô tả `credentials:"include"`, Allow-Credentials, origin cụ thể, CSRF và giới hạn `Expose-Headers: *`.
-8. Viết test cho 429/500 xuất phát từ proxy, để frontend vẫn nhận được metadata cần thiết mà không lộ nội dung nhạy cảm.
+1. Write a `201` HTTP response with `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers` sufficient to read `Location`/`ETag`, preserving REST-compliant `Content-Type` and `Location`.
+2. Write `OPTIONS` preflights for JSON `POST` with `Authorization` and `PATCH` with `If-Match`; explain why `If-Match` belongs in `Allow-Headers` while `ETag` belongs in `Expose-Headers`.
+3. Configure Spring MVC `CorsConfigurationSource` solely for `https://portal.example.test`, permitting exact methods/headers and exposing `ETag, Location, Link, Retry-After`.
+4. Write `fetch()` to create an order, resolve relative `Location`, store the quoted `ETag`, and `PATCH` with `If-Match`. Handle `412` by reloading data—**without** dropping the precondition.
+5. Add paginated `GET` using `Link`; if `Link` contains private cursors, emit them only for authorized callers.
+6. Design a browser test verifying headers are readable when exposed, hidden when unexposed, and that `Set-Cookie` is never readable.
+7. Extend for session-cookie authentication: describe `credentials:"include"`, `Allow-Credentials`, exact origin, CSRF, and the limit on `Expose-Headers: *`.
+8. Write tests for proxy-originated `429`/`500` responses so the frontend still receives needed metadata without leaking sensitive contents.
 
-**Gợi ý tự kiểm:** không dùng wildcard để né kiểm quyền; không nhầm 201 Location với 302 redirect; không coi ETag là token; không chỉ test raw HTTP mà bỏ qua filtered headers của browser.
+**Self-check hints:** never use wildcards to bypass permission checks; do not confuse `201` `Location` with `302` redirects; never treat `ETag` as a token; do not test only raw HTTP while ignoring browser-filtered headers.
 
-## 14. Tổng kết
+## 14. Summary
 
-- `Access-Control-Expose-Headers` **cho JavaScript cross-origin đọc thêm response headers** ngoài nhóm CORS-safelisted; nó không sinh ETag/Location và không cho gửi request headers.
-- `Access-Control-Allow-Headers` xử lý `Authorization`, `If-Match` và request headers ở preflight; `Access-Control-Allow-Origin` và credential policy quyết định browser có đọc được response hay không.
-- `ETag` phục vụ conditional GET/If-Match; `Location` trên 201/202 chỉ URI tài nguyên/operation, **không phải redirect tự động**.
-- Dùng **allowlist origin** và expose tên header cụ thể; `*` không hoạt động như wildcard với `credentials:"include"`, còn `Set-Cookie` luôn bị Fetch che khỏi `Response.headers`.
-- Đồng bộ **Spring controller, CORS/security config, OpenAPI, MockMvc và browser E2E**; bảo vệ tenant, cache, signed URLs và error metadata ở mọi tầng.
+- `Access-Control-Expose-Headers` **lets cross-origin JavaScript read additional response headers** beyond the CORS-safelisted defaults; it neither generates `ETag`/`Location` nor permits sending request headers.
+- `Access-Control-Allow-Headers` governs `Authorization`, `If-Match`, and request headers during preflight; `Access-Control-Allow-Origin` and credential policies decide whether the browser lets JS read the response.
+- `ETag` supports conditional `GET`/`If-Match`; `Location` on `201`/`202` points to a resource/operation URI, **not an automatic redirect**.
+- Use an **origin allowlist** and explicit exposed header names; `*` does not act as a wildcard with `credentials:"include"`, and `Set-Cookie` is always hidden from `Response.headers` by Fetch.
+- Align **Spring controllers, CORS/security config, OpenAPI, `MockMvc`, and browser E2E tests**; protect tenants, caches, signed URLs, and error metadata across every layer.
 
-Một API REST hữu ích cho frontend không chỉ có JSON body đúng: nó còn phải công bố **metadata HTTP đúng chỗ, đúng quyền và đọc được theo quy tắc Fetch/CORS**, sau đó chứng minh hành vi ấy trong trình duyệt thật.
+A REST API that serves frontends well needs more than a valid JSON body: it must publish **HTTP metadata in the right place, with proper permissions, readable under Fetch/CORS rules**, and then prove that behavior in a real browser.

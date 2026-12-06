@@ -1,54 +1,54 @@
-# Definitions và phạm vi dữ liệu được xuất, nhập trong RabbitMQ
+# Definitions and the Scope of Exported/Imported Data in RabbitMQ
 
-## 1. Mục tiêu bài học và bối cảnh
+## 1. Lesson Objectives and Context
 
-Trong chương **Cấu hình và chính sách** thuộc module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, chúng ta xây dựng hệ thống nhắn tin bất đồng bộ dựa trên exchange, queue, binding và routing; sử dụng Java/Spring AMQP để gửi nhận; đồng thời cần bảo đảm publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+In the **Configuration and Policies** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module, we build asynchronous messaging systems based on exchanges, queues, bindings, and routing; use Java/Spring AMQP to send and receive; and ensure publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-Khi di chuyển từ môi trường **development → staging → production**, hoặc khi triển khai một RabbitMQ cluster mới, nhóm vận hành cần khôi phục nhanh **cấu trúc logic** đã được cấu hình. RabbitMQ cung cấp cơ chế **Definitions Export/Import** để xuất và nhập các định nghĩa dưới dạng JSON.
+When promoting from **development → staging → production**, or when standing up a new RabbitMQ cluster, the operations team needs to quickly restore the configured **logical structure**. RabbitMQ provides **Definitions Export/Import** to export and import definitions in JSON format.
 
-Điểm cần nhớ ngay từ đầu:
+Key point to remember upfront:
 
-> **Definitions là metadata về RabbitMQ, không phải bản sao toàn bộ dữ liệu đang nằm trong queue hoặc stream.** Import definitions có thể tái tạo tên queue, exchange, binding, policy và quyền, nhưng **không đưa các message cũ trở lại**.
+> **Definitions are RabbitMQ metadata, not a backup of all data sitting inside queues or streams.** Importing definitions can recreate queue names, exchanges, bindings, policies, and permissions, **but does not bring old messages back**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích thành phần nào được lưu trong definitions và thành phần nào **không** được lưu.
-2. Phân biệt **export/import toàn cluster** với **export/import theo virtual host (vhost)**.
-3. Sử dụng `rabbitmqctl`, `rabbitmqadmin v2`, Management UI và HTTP API để thao tác với definitions.
-4. Đọc được cấu trúc JSON chứa `vhosts`, `users`, `permissions`, `queues`, `exchanges`, `bindings`, `policies` và runtime parameters.
-5. Hiểu import thường **merge** vào cấu hình có sẵn, không tương đương với xóa mọi thứ rồi phục hồi một snapshot.
-6. Biết những hạn chế về xung đột queue/exchange immutable, import một phần, khai báo các loại classic/quorum/stream và tương thích phiên bản.
-7. Bảo vệ password hashes, quyền truy cập, tham số có thể chứa secret và tránh đẩy bản export production lên Git công khai.
-8. Thiết kế bài kiểm tra phục hồi **topology**, kiểm tra riêng phương án backup **message data**, và phân chia trách nhiệm cho IaC/Spring Boot.
+1. Explain which components are stored in definitions and which are **not** stored.
+2. Distinguish **cluster-wide export/import** from **virtual host (vhost) export/import**.
+3. Use `rabbitmqctl`, `rabbitmqadmin v2`, the Management UI, and the HTTP API to work with definitions.
+4. Read the JSON structure containing `vhosts`, `users`, `permissions`, `queues`, `exchanges`, `bindings`, `policies`, and runtime parameters.
+5. Understand that import typically **merges** into existing configuration rather than wiping everything and restoring a snapshot.
+6. Recognize limitations around immutable queue/exchange conflicts, partial imports, classic/quorum/stream declarations, and version compatibility.
+7. Protect password hashes, permissions, and parameters that may contain secrets, and avoid pushing production exports to public Git repositories.
+8. Design **topology** recovery tests, separately test **message data** backups, and divide responsibilities between IaC and Spring Boot.
 
-### 1.1. Tình huống thực tế
+### 1.1. Practical Scenario
 
-Một dịch vụ đơn hàng sử dụng:
+An order service uses:
 
-- Vhost `/shop` để cô lập tài nguyên và quyền truy cập.
-- Exchange `shop.events` loại `topic`.
-- Quorum queue `shop.orders.work` để xử lý nghiệp vụ quan trọng.
-- Binding `orders.created` từ exchange tới queue.
-- Policy giới hạn TTL/dead-letter theo SLA.
-- Tài khoản dịch vụ `order-worker` với quyền tối thiểu.
+- Vhost `/shop` to isolate resources and access permissions.
+- `topic` exchange `shop.events`.
+- Quorum queue `shop.orders.work` to process critical business workflows.
+- Binding `orders.created` from the exchange to the queue.
+- A policy limiting TTL/dead-lettering according to SLA.
+- Service account `order-worker` with least-privilege permissions.
 
-Giả sử queue đang chứa **12.000 messages chưa xử lý**. Nếu export definitions rồi import vào cluster trống:
+Suppose the queue currently holds **12,000 unprocessed messages**. If you export definitions and import them into an empty cluster:
 
-- Có thể khôi phục **tên và thuộc tính** của queue, exchange, binding, vhost và quyền được đưa vào bản export.
-- **Không** khôi phục 12.000 message nói trên.
-- **Không** khôi phục trạng thái xử lý in-flight/ack của consumer từ cluster cũ.
-- Muốn bảo toàn message đang tồn tại phải có **chiến lược dữ liệu/DR riêng**, không chỉ import JSON.
+- You can restore the **names and properties** of the queues, exchanges, bindings, vhosts, and permissions included in the export.
+- You **do not** restore those 12,000 messages.
+- You **do not** restore in-flight/ack consumer processing state from the old cluster.
+- Preserving existing messages requires a **separate data/DR strategy**, not just importing JSON.
 
-## 2. Definitions là gì?
+## 2. What Are Definitions?
 
-RabbitMQ lưu metadata/schema trong cơ sở dữ liệu nội bộ của broker. Những metadata này mô tả **những đối tượng hệ thống phải có** và **cách chúng liên kết**, khác với message payload hoặc nội dung được ghi trong queue.
+RabbitMQ stores metadata/schema in the broker's internal database. This metadata describes **which system objects must exist** and **how they are connected**, distinct from message payloads or content stored in queues.
 
 ```text
 RabbitMQ cluster
 ├── Metadata / Definitions
 │   ├── Virtual hosts
 │   ├── Users, tags, permissions, topic permissions
-│   ├── Queues / Streams (định nghĩa, thuộc tính và arguments)
+│   ├── Queues / Streams (definitions, attributes, and arguments)
 │   ├── Exchanges (type, durable, arguments)
 │   ├── Bindings (source, destination, routing key, arguments)
 │   ├── Policies, operator policies
@@ -56,7 +56,7 @@ RabbitMQ cluster
 │
 ├── Message data
 │   ├── Classic queue messages
-│   ├── Quorum queue messages / log
+│   ├── Quorum queue messages / logs
 │   └── Stream segment data
 │
 └── Node / runtime configuration
@@ -66,57 +66,57 @@ RabbitMQ cluster
     └── Metrics, consumers, unacked deliveries
 ```
 
-**Definitions export chỉ tập trung vào phần metadata.** Node configuration và message data cần cách quản lý/backup khác.
+**Definitions export focuses solely on metadata.** Node configuration and message data require separate management and backup strategies.
 
-Trong cluster, RabbitMQ sao chép definitions giữa các node theo cơ chế metadata của broker. Về nguyên tắc, export từ một node có thể nhận được topology của **toàn cluster**, không chỉ những queue leader đang chạy tại node đó.
+In a cluster, RabbitMQ replicates definitions across nodes using the broker's metadata mechanism. In principle, exporting from one node retrieves the topology of the **entire cluster**, not just queues whose leader runs on that node.
 
-### 2.1. Bảng phạm vi dữ liệu
+### 2.1. Data Scope Table
 
-| Thành phần | Definitions JSON? | Ghi chú |
+| Component | Included in Definitions JSON? | Notes |
 | --- | --- | --- |
-| Vhosts | **Có** trong bản export toàn cluster | Tên vhost, metadata liên quan theo định dạng phiên bản |
-| RabbitMQ users và tags | **Có** | Có thể chứa **password hash**, không phải bản export công khai |
-| Permissions | **Có** | Configure/write/read theo user và vhost |
-| Topic permissions | **Có** | Quyền theo routing topic nếu được cấu hình |
-| Exchanges | **Có** | Tên, loại, durability, arguments; không chứa message |
-| Queues/quorum/streams | **Có, phần định nghĩa** | Tên, durable, auto-delete, arguments như `x-queue-type` |
-| Bindings | **Có** | Source/destination/routing key/binding arguments |
-| Policies / operator policies | **Có** khi nằm trong phạm vi export | Quy tắc cấu hình queue/exchange và guardrail |
-| Runtime/global parameters | **Có** theo phạm vi/định dạng | Có thể chứa Shovel/Federation connection details và secret |
-| Message body/properties trong queue | **Không** | Không thể khôi phục backlog bằng import definitions |
-| Message đang `Unacked` | **Không** | Không có trạng thái delivery đang xử lý |
-| Consumer registrations / connections / channels | **Không** | Đây là trạng thái runtime, client phải kết nối/subscribe lại |
-| Publisher confirm đang chờ | **Không** | Producer cần outbox/retry/idempotency |
-| Stream message segments / dữ liệu lịch sử | **Không** | Cần chiến lược backup/replication dữ liệu riêng |
-| Consumer offset/checkpoint của ứng dụng | **Không được coi là được bảo đảm phục hồi** | Quản lý bằng ứng dụng/stream tracking và quy trình DR chuyên biệt |
-| `rabbitmq.conf` / `advanced.config` | **Không** | Đây là cấu hình node, nằm ngoài definitions JSON |
-| TLS certificates / private keys | **Không mặc nhiên** | Nếu đã nhúng secret trong runtime parameter, bản export vẫn có thể chứa secret |
-| Erlang cookie, node name, enabled plugins | **Không** | Phải provision riêng trên cluster đích |
-| Metrics, DLQ depth, queue Ready/Unacked | **Không** | Không phải snapshot vận hành |
+| Vhosts | **Yes** in cluster-wide export | Vhost names and related metadata per version format |
+| RabbitMQ users and tags | **Yes** | May contain **password hashes**; not suitable for public export |
+| Permissions | **Yes** | Configure/write/read per user and vhost |
+| Topic permissions | **Yes** | Routing topic permissions if configured |
+| Exchanges | **Yes** | Name, type, durability, arguments; contains no messages |
+| Queues/quorum/streams | **Yes, definition only** | Name, durable, auto-delete, arguments such as `x-queue-type` |
+| Bindings | **Yes** | Source/destination/routing key/binding arguments |
+| Policies / operator policies | **Yes** when within export scope | Queue/exchange configuration rules and guardrails |
+| Runtime/global parameters | **Yes** depending on scope/format | May contain Shovel/Federation connection details and secrets |
+| Message body/properties in queues | **No** | Backlog cannot be restored via definitions import |
+| `Unacked` messages | **No** | In-flight delivery state is not preserved |
+| Consumer registrations / connections / channels | **No** | Runtime state; clients must reconnect/resubscribe |
+| Pending publisher confirms | **No** | Producers need outbox/retry/idempotency |
+| Stream message segments / historical data | **No** | Requires a separate data backup/replication strategy |
+| Application consumer offsets/checkpoints | **Cannot be assumed to be restored** | Managed by application/stream tracking and dedicated DR procedures |
+| `rabbitmq.conf` / `advanced.config` | **No** | Node configuration, outside definitions JSON |
+| TLS certificates / private keys | **Not by default** | If secrets are embedded in runtime parameters, the export may still include secrets |
+| Erlang cookie, node name, enabled plugins | **No** | Must be provisioned separately on the target cluster |
+| Metrics, DLQ depth, queue Ready/Unacked | **No** | Not an operational snapshot |
 
-**Phân biệt thêm:** Một dead-letter queue (DLQ) là **queue bình thường** về mặt topology. Definitions có thể giữ định nghĩa DLQ và bindings, **không** giữ số message đã dead-letter nằm trong DLQ ấy.
+**Further distinction:** A dead-letter queue (DLQ) is a **normal queue** in terms of topology. Definitions preserve the DLQ definition and bindings, **not** the dead-lettered messages sitting inside that DLQ.
 
-### 2.2. Vì sao definitions không phải bản backup đầy đủ?
+### 2.2. Why Are Definitions Not a Complete Backup?
 
-Hai nguồn dữ liệu thay đổi ở nhịp khác nhau:
+The two data sources change at different cadences:
 
-- **Topology:** thường thay đổi khi deploy, cập nhật policy, tạo vhost hoặc cấp quyền.
-- **Message data:** liên tục được publish, deliver, ack, requeue, dead-letter, expire hoặc ghi thêm vào stream.
+- **Topology:** typically changes during deployments, policy updates, vhost creation, or permission grants.
+- **Message data:** is continuously published, delivered, acked, requeued, dead-lettered, expired, or appended to streams.
 
-Bản JSON definitions có thể giúp dựng lại một cluster với **cấu trúc logic tương tự**, nhưng không bảo đảm:
+A definitions JSON file helps rebuild a cluster with a **similar logical structure**, but does not guarantee:
 
-- Có những event đã được publish trước khi cluster cũ hỏng.
-- Worker tiếp tục từ cùng delivery tag, offset hay trạng thái processing.
-- Các side effect DB được đồng bộ với thời điểm khôi phục queue.
-- Broker node mới dùng đúng cấu hình memory alarm, disk alarm, TLS hoặc plugin.
+- Events published before the old cluster failed are still present.
+- Workers resume from the same delivery tag, offset, or processing state.
+- Database side effects stay synchronized with the point of queue recovery.
+- New broker nodes have the exact same memory alarms, disk alarms, TLS, or plugins.
 
-Với workload quan trọng, cần phối hợp **durable queues/streams, replication, publisher confirms, consumer ack, idempotent consumer, transactional outbox** và kế hoạch disaster recovery riêng.
+For critical workloads, combine **durable queues/streams, replication, publisher confirms, consumer acks, idempotent consumers, transactional outbox**, and a dedicated disaster recovery plan.
 
-## 3. Nội dung của file definitions JSON
+## 3. Contents of a Definitions JSON File
 
-### 3.1. Ví dụ dạng toàn cluster
+### 3.1. Cluster-Wide Example
 
-Một bản definitions toàn cluster có các mảng định nghĩa cho từng loại resource. Ví dụ **giản lược**, có chủ đích bỏ user/password và những trường metadata phụ:
+A cluster-wide definitions file contains arrays defining each resource type. Below is a **simplified** example that intentionally omits user/password fields and minor metadata fields:
 
 ```json
 {
@@ -178,16 +178,16 @@ Một bản definitions toàn cluster có các mảng định nghĩa cho từng 
 }
 ```
 
-**Chú ý:**
+**Notes:**
 
-- Đây là mẫu học thuật thể hiện **định nghĩa topology**, không phải bản export nguyên vẹn từ một phiên bản cụ thể. Bản xuất thực tế có thể có thêm `rabbit_version`, `rabbitmq_version`, metadata vhost và các section khác.
-- `"x-queue-type": "quorum"` là queue argument dùng để tạo loại queue thích hợp; import không đổi một classic queue có sẵn thành quorum tại chỗ.
-- `message-ttl` trong `policies[].definition` dùng khóa policy, khác với queue argument `x-message-ttl` nằm trong `queues[].arguments`.
-- `vhost` trong các section cluster-wide là **phạm vi tên**, không phải thay cho tên exchange/queue.
-- Với queue quorum, môi trường đích phải có broker/cluster đáp ứng điều kiện queue type/replica; một node có thể tạo queue nhưng không mang lại HA thực sự.
-- Không nên đặt một “mẫu JSON” đã được cắt tay vào production mà **không thử import trước**, vì quy tắc xác thực fields, plugin và phiên bản có thể khác nhau.
+- This is a learning sample illustrating **topology definitions**, not a verbatim export from a specific version. Real exports may include `rabbit_version`, `rabbitmq_version`, vhost metadata, and other sections.
+- `"x-queue-type": "quorum"` is a queue argument for creating the appropriate queue type; importing does not convert an existing classic queue into quorum in place.
+- `message-ttl` inside `policies[].definition` uses the policy key, unlike the queue argument `x-message-ttl` inside `queues[].arguments`.
+- `vhost` in cluster-wide sections specifies the **namespace scope**, not an exchange/queue name substitute.
+- For quorum queues, the target environment must have a broker/cluster meeting queue type/replica requirements; a single node can create the queue without providing real HA.
+- Do not put a hand-edited JSON template directly into production **without test-importing it first**, as field validation rules, plugins, and versions may differ.
 
-### 3.2. Các section có liên quan đến bảo mật
+### 3.2. Security-Related Sections
 
 ```json
 {
@@ -211,18 +211,18 @@ Một bản definitions toàn cluster có các mảng định nghĩa cho từng 
 }
 ```
 
-Ví dụ **cố ý che hash** và không được dùng làm file import thật. Giá trị hash và thuật toán thực tế do bản export trả về; không gán thủ công một hash giả rồi cố import.
+This example **intentionally redacts the hash** and must not be used as a real import file. Actual hashes and algorithms are produced by an export; never fabricate a fake hash and try to import it.
 
-Trong RabbitMQ:
+In RabbitMQ:
 
-- User record có thể chứa **password hash** và thuật toán hash; hash **vẫn là dữ liệu nhạy cảm**, cần bảo vệ như credential material.
-- Permission regex có thể cấp quyền rất rộng, ví dụ `".*"`; không import tràn lan quyền administrator từ production sang dev.
-- Runtime parameters của dynamic Shovel/Federation hoặc plugin khác có thể chứa URI/credential hay endpoint nội bộ; phải kiểm tra trước khi đưa ra khỏi môi trường.
-- **Không cần in mật khẩu rõ ra file definitions** để thực hiện export.
+- User records can contain a **password hash** and hashing algorithm; hashes **remain sensitive data** and must be protected like credential material.
+- Permission regexes can grant very broad access, such as `".*"`; never blindly import administrator permissions from production into dev.
+- Runtime parameters for dynamic Shovel/Federation or other plugins may contain URIs/credentials or internal endpoints; inspect before moving them out of an environment.
+- **Plaintext passwords do not need to be written into definitions files** to perform an export.
 
-### 3.3. Mối liên hệ với Spring AMQP
+### 3.3. Relationship with Spring AMQP
 
-Spring Boot có thể khai báo `Exchange`, `Queue` và `Binding` bằng Spring Beans rồi để `RabbitAdmin` khai báo khi kết nối:
+Spring Boot can declare `Exchange`, `Queue`, and `Binding` as Spring Beans and let `RabbitAdmin` declare them on connection:
 
 ```java
 @Bean
@@ -245,71 +245,71 @@ public Binding orderBinding(Queue orders, TopicExchange events) {
 }
 ```
 
-**Definitions import** và **RabbitAdmin declaration** đều có thể ảnh hưởng topology, nhưng chúng không phải hai nguồn tự động đồng bộ. Nếu hai bên khai báo cùng queue khác type/arguments, AMQP `queue.declare` có thể báo `PRECONDITION_FAILED - inequivalent arg` hoặc import giữ lại object cũ tùy đường import.
+Both **definitions import** and **RabbitAdmin declarations** can affect topology, and they do not automatically synchronize with each other. If both sides declare the same queue with different types/arguments, AMQP `queue.declare` may raise `PRECONDITION_FAILED - inequivalent arg`, or import may keep the old object depending on the import path.
 
-Hệ thống nên quy định **ai sở hữu topology**: broker provisioning/IaC, definitions versioned, hay Spring application. Không để các nguồn liên tục ghi đè nhau mà không có quy trình thay đổi.
+A system should define **who owns topology**: broker provisioning/IaC, versioned definitions, or the Spring application. Do not let multiple sources continually overwrite one another without a change process.
 
-## 4. Export definitions toàn cluster
+## 4. Cluster-Wide Definitions Export
 
-Các cách xuất definitions được RabbitMQ hỗ trợ:
+Ways RabbitMQ supports exporting definitions:
 
-| Cách | Phụ thuộc Management plugin? | Phạm vi thường dùng |
+| Method | Depends on Management Plugin? | Common Scope |
 | --- | --- | --- |
-| `rabbitmqctl export_definitions` | **Không** | Snapshot schema của cluster qua CLI Erlang |
-| `rabbitmqadmin v2 definitions export` | **Có**, dùng HTTP API | Automation và export có transformations |
-| `GET /api/definitions` | **Có** | HTTP API export toàn cluster |
-| Management UI → Overview / Definitions | **Có** | Thao tác thủ công cho lab và backup nhỏ |
+| `rabbitmqctl export_definitions` | **No** | Cluster schema snapshot via Erlang CLI |
+| `rabbitmqadmin v2 definitions export` | **Yes**, uses HTTP API | Automation and exports with transformations |
+| `GET /api/definitions` | **Yes** | Cluster-wide HTTP API export |
+| Management UI → Overview / Definitions | **Yes** | Manual actions for labs and small backups |
 
 ### 4.1. `rabbitmqctl`
 
-Trên broker node hoặc nơi có CLI đủ quyền truy cập node:
+On a broker node or where the CLI has sufficient access to the node:
 
 ```bash
-# Đường dẫn sau là trên máy thực thi rabbitmqctl.
+# The path below is on the machine running rabbitmqctl.
 rabbitmqctl export_definitions /secure/backups/rabbitmq-defs.json
 
-# Khôi phục topology khi đã kiểm tra file/cluster đích:
+# Restore topology once the file and target cluster have been verified:
 rabbitmqctl import_definitions /secure/backups/rabbitmq-defs.json
 ```
 
-`rabbitmqctl` làm việc với broker qua cơ chế CLI nội bộ, **không cần bật management plugin**. Nó vẫn yêu cầu đủ quyền truy cập node/RabbitMQ CLI, môi trường và xác thực tương ứng (ví dụ Erlang cookie), không phải ai cũng có thể chạy từ laptop tùy ý.
+`rabbitmqctl` interacts with the broker via internal CLI mechanisms and **does not require the management plugin**. It still requires sufficient access to the node/RabbitMQ CLI, environment, and authentication (e.g. Erlang cookie)—it is not something anyone can run arbitrarily from a laptop.
 
-PowerShell trên máy có RabbitMQ CLI:
+PowerShell on a machine with RabbitMQ CLI:
 
 ```powershell
 rabbitmqctl.bat export_definitions C:\backups\rabbitmq-defs.json
 
-# Chỉ chạy import sau khi đã review file và kiểm tra môi trường đích:
+# Only run import after reviewing the file and checking the target environment:
 rabbitmqctl.bat import_definitions C:\backups\rabbitmq-defs.json
 ```
 
-Bản export là JSON metadata **tại thời điểm đọc**. Không xem thao tác export trên một node đang hoạt động là transaction bao trùm tất cả message/data hoặc một cơ chế khóa publishers/consumers.
+An export is a JSON metadata snapshot **at read time**. Do not treat exporting on a live node as a transaction covering all message data or as a lock on publishers/consumers.
 
 ### 4.2. `rabbitmqadmin v2`
 
-`rabbitmqadmin v2` là CLI dùng **RabbitMQ Management HTTP API**:
+`rabbitmqadmin v2` is a CLI using the **RabbitMQ Management HTTP API**:
 
 ```bash
-# Export toàn cluster vào file.
+# Export entire cluster to a file.
 rabbitmqadmin definitions export --file ./rabbitmq.cluster.definitions.json
 
-# Hoặc in ra stdout; chỉ dùng nếu đã kiểm soát rò rỉ dữ liệu log/terminal.
+# Or print to stdout; use only if log/terminal data leakage is controlled.
 rabbitmqadmin definitions export --stdout
 
-# Import definitions từ file (chỉ trên môi trường đã được duyệt).
+# Import definitions from a file (only on an approved environment).
 rabbitmqadmin definitions import --file ./rabbitmq.cluster.definitions.json
 ```
 
-Lệnh yêu cầu management plugin/API hoạt động và một tài khoản có quyền phù hợp. Cách cung cấp host, vhost và credentials có thể qua cấu hình CLI hoặc environment theo phiên bản; dùng `rabbitmqadmin help` để xác minh flags. **Đừng hardcode password** vào lệnh được lưu trong shell history hoặc pipeline log.
+This command requires the management plugin/API to be running and an account with appropriate permissions. How host, vhost, and credentials are supplied can vary via CLI config or environment depending on version; use `rabbitmqadmin help` to verify flags. **Do not hardcode passwords** in commands saved to shell history or pipeline logs.
 
-**Đừng nhầm cú pháp:** `rabbitmqadmin v2 definitions export --file ...` khác một số cú pháp của `rabbitmqadmin` đời cũ (v1). Pin CLI version trong automation hoặc kiểm tra `rabbitmqadmin definitions export --help` trên môi trường thực tế.
+**Do not confuse syntax:** `rabbitmqadmin v2 definitions export --file ...` differs from legacy `rabbitmqadmin` (v1) syntax. Pin the CLI version in automation or check `rabbitmqadmin definitions export --help` in the actual environment.
 
-### 4.3. HTTP API toàn cluster
+### 4.3. Cluster-Wide HTTP API
 
-Với Management HTTP API, dùng:
+With the Management HTTP API, use:
 
 ```bash
-# Ví dụ cho môi trường lab: thay BASE_URL và dùng credential được quản lý an toàn.
+# Example for lab environments: replace BASE_URL and use securely managed credentials.
 # /api/definitions: cluster-wide export
 curl --fail --silent --show-error \
   --user "$RABBIT_USER:$RABBIT_PASSWORD" \
@@ -317,7 +317,7 @@ curl --fail --silent --show-error \
   "$BASE_URL/api/definitions" \
   -o rabbitmq.cluster.definitions.json
 
-# /api/definitions: cluster-wide import; nguy cơ thay đổi metadata thật.
+# /api/definitions: cluster-wide import; risk of modifying live metadata.
 curl --fail --silent --show-error \
   --user "$RABBIT_USER:$RABBIT_PASSWORD" \
   -H 'Content-Type: application/json' \
@@ -326,13 +326,13 @@ curl --fail --silent --show-error \
   "$BASE_URL/api/definitions"
 ```
 
-Trong production, `BASE_URL` nên là **HTTPS endpoint** của RabbitMQ Management API; tránh truyền password qua HTTP plaintext. Biến môi trường giúp ví dụ dễ đọc nhưng vẫn cần quản lý secret an toàn và tránh in lệnh đã expand trong CI logs. Đặt quyền file export hạn chế, không gửi nội dung file ra log.
+In production, `BASE_URL` should be an **HTTPS endpoint** for the RabbitMQ Management API; avoid sending passwords over plaintext HTTP. Environment variables make examples readable, but secrets still must be managed securely without printing expanded commands in CI logs. Restrict permissions on exported files and never log file contents.
 
-`GET /api/definitions` lấy metadata **toàn cluster** theo quyền của người thực hiện. Phạm vi export này không chỉ là các queue của một ứng dụng; nó có thể kèm users, permissions và nhiều vhosts.
+`GET /api/definitions` retrieves **cluster-wide** metadata according to the caller's permissions. This export scope goes beyond one application's queues; it may include users, permissions, and multiple vhosts.
 
-## 5. Export/import theo virtual host: khác với toàn cluster
+## 5. Virtual Host Export/Import: Different from Cluster-Wide
 
-Một cluster thường phục vụ nhiều ứng dụng/tenant thông qua các vhost:
+A cluster often serves multiple applications/tenants through vhosts:
 
 ```text
 RabbitMQ cluster
@@ -346,19 +346,19 @@ RabbitMQ cluster
     └── sandbox.testing.queue
 ```
 
-Khi chỉ muốn seed topology cho `/shop`, không cần đưa toàn bộ dữ liệu vhost khác và mọi user của cluster vào file đích.
+When you only want to seed topology for `/shop`, you do not need to carry other vhosts' data and every cluster user into the target file.
 
-### 5.1. Endpoint vhost-specific
+### 5.1. Vhost-Specific Endpoint
 
 ```bash
-# / trong URL phải percent-encode thành %2F.
-# Export vhost /shop: tên slash đầu tiên được encode thành %2F.
+# / in the URL must be percent-encoded as %2F.
+# Export vhost /shop: the leading slash is encoded as %2F.
 curl --fail --silent --show-error \
   --user "$RABBIT_USER:$RABBIT_PASSWORD" \
   "$BASE_URL/api/definitions/%2Fshop" \
   -o shop.vhost.definitions.json
 
-# Import vào vhost /staging-shop (PHẢI tồn tại sẵn):
+# Import into vhost /staging-shop (MUST already exist):
 curl --fail --silent --show-error \
   --user "$RABBIT_USER:$RABBIT_PASSWORD" \
   -H 'Content-Type: application/json' \
@@ -367,137 +367,137 @@ curl --fail --silent --show-error \
   "$BASE_URL/api/definitions/%2Fstaging-shop"
 ```
 
-**Các điểm quan trọng:**
+**Important points:**
 
-1. `/api/definitions/{vhost}` là format **vhost-specific**, không giống `/api/definitions` toàn cluster.
-2. Bản export vhost-specific không gắn cố định tên vhost nguồn theo cách của cluster-wide definitions; nó có thể import vào **vhost đích khác**.
-3. Tài khoản/vhost đích, plugin và quyền cần được provision/kiểm tra theo hướng dẫn phiên bản trước khi import.
-4. Không POST file **cluster-wide** lên endpoint **vhost-specific** và ngược lại; RabbitMQ yêu cầu đúng format.
-5. Nếu vhost tên là dấu gạch chéo `/`, path segment phải encode thành `%2F`; với `/shop` là `%2Fshop`. Kiểm tra proxy/gateway có giữ đúng encoded path hay không.
+1. `/api/definitions/{vhost}` uses a **vhost-specific** format, different from cluster-wide `/api/definitions`.
+2. A vhost-specific export does not bind the source vhost name the way cluster-wide definitions do; it can be imported into **a different target vhost**.
+3. The target account/vhost, plugins, and permissions must be provisioned/verified per version documentation before importing.
+4. Do not POST a **cluster-wide** file to a **vhost-specific** endpoint or vice versa; RabbitMQ requires the matching format.
+5. If a vhost name is a slash `/` (or starts with one), the path segment must encode `/` as `%2F`; `/shop` becomes `%2Fshop`. Verify whether proxies/gateways preserve encoded paths accurately.
 
-Ví dụ `rabbitmqadmin v2`:
+`rabbitmqadmin v2` example:
 
 ```bash
-# Export chỉ /shop:
+# Export only /shop:
 rabbitmqadmin --vhost "/shop" definitions export_from_vhost \
   --file ./shop.vhost.definitions.json
 
-# Import bản vhost-specific vào /staging-shop đã tạo:
+# Import vhost-specific file into existing /staging-shop:
 rabbitmqadmin --vhost "/staging-shop" definitions import_into_vhost \
   --file ./shop.vhost.definitions.json
 ```
 
-Lệnh chỉ xử lý đối tượng trong phạm vi vhost được chọn theo semantics của CLI/API, **không chuyển message backlog từ source sang target**.
+This command only processes objects within the selected vhost per CLI/API semantics and **does not move message backlogs from source to target**.
 
-### 5.2. Export vhost cụ thể có xuất toàn bộ users không?
+### 5.2. Does a Vhost-Specific Export Include All Users?
 
-Không. RabbitMQ sẽ loại bỏ thông tin không thuộc phạm vi hoặc không liên quan, bao gồm dữ liệu các vhost khác và users không có quyền với vhost đích theo cách export hiện hành. Dù vậy, file vẫn có thể chứa **user records/password hashes** hoặc phần quyền có liên quan.
+No. RabbitMQ omits out-of-scope or unrelated information, including other vhosts' data and users without permissions on the target vhost under current export behavior. Even so, the file may still contain **user records/password hashes** or related permissions.
 
-Khi mục tiêu chỉ là topology, nên **lọc bỏ section nhạy cảm** và để một hệ thống quản lý danh tính/secret tạo user, permissions cho môi trường đích. Không dùng giả định “vhost-only thì file chắc chắn không có secret”.
+When the goal is topology only, **strip sensitive sections** and let an identity/secret management system provision users and permissions in the target environment. Never assume "vhost-only means the file definitely has no secrets."
 
-### 5.3. Khi nào dùng cluster-wide, khi nào dùng vhost-only?
+### 5.3. When to Use Cluster-Wide vs. Vhost-Only?
 
-| Bài toán | Lựa chọn | Lý do |
+| Use Case | Choice | Reason |
 | --- | --- | --- |
-| Dựng lại toàn bộ schema của một cluster mới | Export/import toàn cluster | Cần vhost, users, permissions, policies, objects nhiều vhost |
-| Chuyển riêng ứng dụng `order-service` sang vhost staging | Vhost-specific | Tránh kéo theo topology tenant khác |
-| Di chuyển 500.000 messages đang tồn tại | **Không đủ với cả hai** | Definitions không có message data |
-| Backup user/permissions toàn cluster | Cluster-wide với kiểm soát secret | Vhost-specific có thể bỏ sót users ngoài phạm vi |
-| Chia sẻ topology demo cho đội phát triển | Vhost-only và scrub secret, hoặc JSON tối thiểu | Giảm phạm vi/phơi lộ |
-| Tạo một QA cluster chạy cùng cấu hình plugin/TLS | Definitions **cộng** node provisioning | JSON không tái tạo plugin, TLS, cookie hoặc listener config |
+| Rebuild the entire schema of a new cluster | Cluster-wide export/import | Needs vhosts, users, permissions, policies, and objects across vhosts |
+| Move only `order-service` to a staging vhost | Vhost-specific | Avoids pulling in other tenants' topologies |
+| Migrate 500,000 existing messages | **Neither is sufficient** | Definitions contain no message data |
+| Back up cluster-wide users/permissions | Cluster-wide with secret controls | Vhost-specific may omit users outside its scope |
+| Share demo topology with developers | Vhost-only with secrets scrubbed, or minimal JSON | Reduces scope and exposure |
+| Build a QA cluster with identical plugin/TLS config | Definitions **plus** node provisioning | JSON does not recreate plugins, TLS, cookie, or listener config |
 
-## 6. Import là **merge**, không phải restore ảnh chụp nguyên trạng
+## 6. Import Is a **Merge**, Not a Clean-Slate Snapshot Restore
 
-Một nhầm lẫn rất phổ biến: import file `definitions.json` sẽ “trả broker về đúng trạng thái cũ và xóa những gì không có trong file”. **Không đúng** với hành vi import thông thường.
+A very common misconception: importing `definitions.json` "resets the broker to the exact old state and deletes anything missing from the file." That is **incorrect** for standard import behavior.
 
-RabbitMQ Management HTTP API quy định:
+According to the RabbitMQ Management HTTP API:
 
-- Các object đã tồn tại nhưng **không nằm trong file** **không bị xóa tự động**.
-- Các object dạng **immutable** đã có mà định nghĩa xung đột (ví dụ queue/exchange/binding theo quy tắc API) có thể được giữ nguyên, không sửa tại chỗ.
-- Các object dạng **mutable** có thể được cập nhật/ghi đè bằng giá trị từ file.
-- Nếu import gặp lỗi, hệ thống có thể ở trạng thái **đã áp dụng một phần** chứ không rollback toàn bộ.
+- Existing objects **not present in the file** are **not deleted automatically**.
+- Conflicting **immutable** existing objects (such as queues/exchanges/bindings per API rules) may be left unchanged rather than altered in place.
+- **Mutable** objects can be updated/overwritten with values from the file.
+- If an import encounters an error, the system may be left **partially applied** rather than rolled back completely.
 
-### 6.1. Ví dụ dễ hiểu
+### 6.1. Clear Example
 
 ```text
-Cluster đích trước import:
+Target cluster before import:
   queue A (classic)
   queue B (quorum)
   policy ttl-60s
 
-File definitions:
-  queue A (quorum)       <-- xung đột type: immutable
-  queue C (classic)      <-- chưa có
+Definitions file:
+  queue A (quorum)       <-- type conflict: immutable
+  queue C (classic)      <-- does not exist yet
   policy ttl-120s        <-- mutable policy
 
-Cluster đích sau import (phải kiểm chứng thực tế):
-  queue A vẫn classic    <-- import không biến classic thành quorum
-  queue B vẫn tồn tại    <-- không có trong file nhưng không bị xóa
-  queue C có thể được tạo
-  policy có thể được cập nhật
+Target cluster after import (must be verified in practice):
+  queue A stays classic  <-- import does not turn classic into quorum
+  queue B still exists   <-- absent from file, but not deleted
+  queue C can be created
+  policy can be updated
 ```
 
-**Không dùng import để migration loại queue** hoặc để “dọn sạch queue thừa”. Nếu cần chuyển classic → quorum → stream, tạo **queue mới**, cập nhật binding/routing, drain/backfill message theo kế hoạch và kiểm thử idempotency.
+**Do not use import to migrate queue types** or to "clean up leftover queues." To move from classic → quorum → stream, create a **new queue**, update bindings/routing, drain/backfill messages per plan, and test idempotency.
 
-**Lưu ý phân biệt kênh thay đổi:** RabbitMQ `queue.declare` từ Java/Spring AMQP có thể trả `PRECONDITION_FAILED` khi tham số của queue tồn tại không tương đương. HTTP definitions import có semantics xử lý xung đột riêng; không suy rằng hai cơ chế phản ứng giống nhau.
+**Note on distinguishing change channels:** RabbitMQ `queue.declare` from Java/Spring AMQP can return `PRECONDITION_FAILED` when an existing queue's parameters are inequivalent. HTTP definitions import has its own conflict handling semantics; do not assume the two mechanisms react identically.
 
-### 6.2. Import lúc node khởi động
+### 6.2. Importing at Node Startup
 
-RabbitMQ hiện đại cho phép nạp definitions trực tiếp từ file cục bộ hoặc HTTPS ngay trong quá trình khởi động node. Tài liệu chính thức cho biết **boot-time import không ghi đè các đối tượng đã có**; dùng cách này chủ yếu để **seed schema**.
+Modern RabbitMQ allows loading definitions directly from a local file or HTTPS during node startup. Official documentation states that **boot-time import does not overwrite existing objects**; use this primarily for **schema seeding**.
 
-Trong cluster có nhiều node, nếu mỗi node cùng import file lớn lúc boot, sẽ phát sinh công việc lặp; có thể chọn import **sau khi cluster đã hình thành** cho topology lớn.
+In a multi-node cluster, if every node imports a large file at boot, redundant work occurs; for large topologies, you may choose to import **after the cluster has formed**.
 
-**Vì có nhiều cơ chế import** (`rabbitmqctl`, HTTP API, boot-time), **hãy kiểm tra tài liệu đúng phiên bản và test thực tế** trước khi dựa vào tính idempotent, overwrite hoặc conflict behavior. Không thiết kế “schema sync” bằng cách chạy import lặp vô hạn và hy vọng nó luôn sửa mọi khác biệt.
+**Because multiple import mechanisms exist** (`rabbitmqctl`, HTTP API, boot-time), **check documentation for your exact version and test in practice** before relying on idempotency, overwrite, or conflict behavior. Do not design "schema sync" by running imports in an infinite loop hoping it always fixes every discrepancy.
 
-## 7. Nạp definitions tự động khi RabbitMQ khởi động
+## 7. Automatically Loading Definitions at RabbitMQ Startup
 
-### 7.1. Từ file cục bộ
+### 7.1. From Local File
 
-Ví dụ trong `rabbitmq.conf` của broker (đây là **cấu hình node**, không phải nội dung definitions JSON):
+Example in the broker's `rabbitmq.conf` (this is **node configuration**, not definitions JSON content):
 
 ```ini
-# RabbitMQ hiện đại: import definitions không yêu cầu management plugin.
+# Modern RabbitMQ: importing definitions does not require the management plugin.
 definitions.import_backend = local_filesystem
 definitions.local.path = /etc/rabbitmq/definitions.json
 
-# Có thể giảm import lặp nếu file không đổi.
+# Can reduce repeated imports if the file has not changed.
 definitions.skip_if_unchanged = true
 ```
 
-Cần đảm bảo:
+Ensure that:
 
-- File được mount vào **đúng container/node** trước khi RabbitMQ khởi động.
-- User chạy RabbitMQ có quyền đọc file.
-- JSON hợp lệ, plugin cần dùng đã được bật.
-- Vhost, queue type và policy được phiên bản RabbitMQ hỗ trợ.
-- File được versioned/kiểm soát cập nhật; dữ liệu nhạy cảm được quản lý an toàn.
+- The file is mounted into the **exact container/node** before RabbitMQ starts.
+- The user running RabbitMQ has read permission on the file.
+- The JSON is valid and required plugins are enabled.
+- Vhosts, queue types, and policies are supported by that RabbitMQ version.
+- The file is versioned/change-controlled, and sensitive data is securely managed.
 
-Khi dùng Docker/Kubernetes, `ConfigMap` chỉ phù hợp cho JSON **đã loại bỏ secret**. Nếu definitions còn users/password hashes, URI có credential hoặc dữ liệu nhạy cảm, dùng kênh secret/volume phù hợp và RBAC chặt.
+With Docker/Kubernetes, a `ConfigMap` is appropriate only for JSON **with secrets removed**. If definitions still include users/password hashes, credential-bearing URIs, or sensitive data, use a secret/volume channel with strict RBAC.
 
-### 7.2. Từ HTTPS
+### 7.2. From HTTPS
 
 ```ini
 definitions.import_backend = https
 definitions.https.url = https://config.example.internal/rabbitmq/definitions.json
 
-# Dùng TLS verification và CA nội bộ phù hợp.
+# Use TLS verification and the appropriate internal CA.
 definitions.tls.verify = verify_peer
 definitions.tls.cacertfile = /etc/rabbitmq/ca.pem
 ```
 
-Cấu hình cần điều chỉnh theo RabbitMQ release và chính sách TLS. **Không tắt kiểm tra certificate** chỉ để khởi động nhanh; definitions có thể chứa mật khẩu hash, quyền và thông tin định tuyến nhạy cảm, nên phải bảo vệ cả đường truyền lẫn endpoint cung cấp file.
+Settings must be adjusted for the RabbitMQ release and TLS policy. **Do not disable certificate verification** just to boot faster; definitions can contain password hashes, permissions, and sensitive routing details, so both transport and hosting endpoint must be protected.
 
-### 7.3. Khi dùng definitions để seed node mới
+### 7.3. When Using Definitions to Seed a Fresh Node
 
-Đặc biệt lưu ý: nếu node **chưa được khởi tạo** và import definitions lúc boot, RabbitMQ có thể **không tự tạo default vhost và default guest user**. Nếu không có người dùng/permission được seed phù hợp, ứng dụng sẽ không thể kết nối.
+Pay special attention: if a node **is uninitialized** and imports definitions at boot, RabbitMQ may **skip creating the default vhost and default `guest` user**. Without properly seeded users/permissions, applications will fail to connect.
 
-Trong production, nên tạo **user riêng có credential duy nhất và quyền tối thiểu** qua quy trình provisioning/secret manager; không dựa vào account `guest` mặc định. Tránh đưa bản export prod chứa user admin thật sang staging.
+In production, create **dedicated users with unique credentials and least-privilege permissions** via provisioning/secret manager; never rely on the default `guest` account. Avoid copying production exports containing real admin users into staging.
 
-## 8. Export và transformation: chuẩn hóa file trước khi chia sẻ
+## 8. Export and Transformations: Sanitizing Files Before Sharing
 
-`rabbitmqadmin v2` hỗ trợ các phép biến đổi (`--transformations`) khi export. Đây là bước hữu ích để tách một bản snapshot vận hành thành **bản topology an toàn hơn để commit/version**.
+`rabbitmqadmin v2` supports transformations (`--transformations`) on export. This is a useful step to turn an operational snapshot into a **safer topology file for committing/versioning**.
 
-### 8.1. Loại bỏ users và permissions
+### 8.1. Excluding Users and Permissions
 
 ```bash
 rabbitmqadmin definitions export --stdout \
@@ -505,9 +505,9 @@ rabbitmqadmin definitions export --stdout \
   > definitions.topology-only.json
 ```
 
-Bản file này vẫn có thể chứa runtime parameters hoặc thông tin môi trường khác. Nếu mục tiêu là chia sẻ công khai, hãy tiếp tục rà soát mọi section và các giá trị arguments.
+This file may still contain runtime parameters or other environment-specific details. If the goal is public sharing, inspect every section and argument value further.
 
-### 8.2. Ẩn danh user
+### 8.2. Obfuscating Users
 
 ```bash
 rabbitmqadmin definitions export \
@@ -515,45 +515,45 @@ rabbitmqadmin definitions export \
   --transformations obfuscate_usernames
 ```
 
-Transformation làm mờ username và password, đồng thời chỉnh references trong permissions nhất quán. Tuy nhiên:
+This transformation obfuscates usernames and passwords while updating references in permissions consistently. However:
 
-- Đây là **giảm rủi ro rò rỉ**, không phải chứng nhận rằng toàn file không có secret.
-- Runtime parameters, endpoint, tên hệ thống nội bộ và policy names vẫn có thể lộ thông tin.
-- Đừng import bản obfuscated vào production như một bản phục hồi user thực.
+- This **reduces leakage risk**, not a guarantee that the entire file contains no secrets.
+- Runtime parameters, endpoints, internal system names, and policy names can still reveal information.
+- Never import an obfuscated file into production as a real user recovery file.
 
-### 8.3. Loại runtime parameters và legacy policy
+### 8.3. Excluding Runtime Parameters and Legacy Policies
 
 ```bash
-# Loại bỏ runtime parameters, ví dụ Shovel/Federation connection details.
+# Exclude runtime parameters, e.g. Shovel/Federation connection details.
 rabbitmqadmin definitions export --file ./defs-no-parameters.json \
   --transformations exclude_runtime_parameters
 
-# Migration từ classic mirrored queues đời cũ: strip keys và xóa policy rỗng.
+# Migrating from legacy classic mirrored queues: strip keys and remove empty policies.
 rabbitmqadmin definitions export --file ./defs-migrated.json \
   --transformations strip_cmq_keys_from_policies,drop_empty_policies
 ```
 
-Legacy classic queue mirroring `ha-mode`/`ha-sync-mode` không còn là hướng cấu hình hợp lệ trên các bản RabbitMQ 4.x. Nếu khôi phục bản export từ RabbitMQ 3.13, không nên import mù quáng các policy cũ; đối chiếu release notes, feature flags, queue types và xác minh topology sau import.
+Legacy classic queue mirroring (`ha-mode`/`ha-sync-mode`) is no longer valid in RabbitMQ 4.x releases. When restoring an export from RabbitMQ 3.13, never blindly import old policies; check release notes, feature flags, queue types, and verify topology after import.
 
-### 8.4. Review file an toàn
+### 8.4. Safe File Review
 
-Trước khi commit definitions vào repository:
+Before committing definitions to a repository:
 
-1. Kiểm tra section `users`, `permissions`, `parameters` và `global_parameters`.
-2. Tìm các khóa `password`, `password_hash`, `uri`, `token`, `secret`, `username`, `certificate`, `private_key` (có thể nằm sâu trong JSON).
-3. Loại bỏ những vhosts, exchanges, queues hoặc policy của tenant không liên quan.
-4. Loại thông tin môi trường đặc thù (hostname nội bộ, federation upstream, shovel endpoint).
-5. Đặt quyền file và secret scanning trong CI; không in toàn JSON ra stdout của pipeline.
-6. Review diff của queue types, durability, bindings, DLX, TTL, retention, priorities, permissions.
-7. Lưu cùng **broker version/CLI version và provenance** trong tài liệu vận hành, không cần nhúng metadata riêng trái schema vào file dùng import.
+1. Check `users`, `permissions`, `parameters`, and `global_parameters` sections.
+2. Search for keys like `password`, `password_hash`, `uri`, `token`, `secret`, `username`, `certificate`, `private_key` (which may be deeply nested in JSON).
+3. Remove vhosts, exchanges, queues, or policies belonging to unrelated tenants.
+4. Remove environment-specific details (internal hostnames, federation upstreams, shovel endpoints).
+5. Enforce file permissions and secret scanning in CI; never print full JSON to pipeline stdout.
+6. Review diffs for queue types, durability, bindings, DLX, TTL, retention, priorities, and permissions.
+7. Record the **broker version/CLI version and provenance** in operational docs rather than embedding non-schema custom metadata inside an importable file.
 
-Nếu lỡ công khai một bản chứa credential hoặc hash, không chỉ xóa Git commit. Cần đánh giá mức độ phơi lộ, **xoay vòng credential**, rà soát log/access và xử lý theo quy trình bảo mật.
+If a file containing credentials or hashes is accidentally exposed, do not merely delete the Git commit. Assess exposure, **rotate credentials**, audit logs/access, and follow security incident procedures.
 
-## 9. Definitions, policies và queue arguments
+## 9. Definitions, Policies, and Queue Arguments
 
-### 9.1. Đừng nhầm queue arguments với policy
+### 9.1. Do Not Confuse Queue Arguments with Policies
 
-Trong definitions:
+In definitions:
 
 ```json
 {
@@ -584,25 +584,25 @@ Trong definitions:
 }
 ```
 
-Queue arguments gắn với lúc khai báo đối tượng, còn policy là lớp quy tắc có thể áp dụng động cho những queue/exchange khớp pattern theo tính năng được hỗ trợ.
+Queue arguments are tied to object declaration, whereas policies are a rule layer dynamically applied to matching queues/exchanges for supported features.
 
-| Thuộc tính | Đặt ở đâu? | Cần lưu ý khi import |
+| Attribute | Where Is It Placed? | Import Considerations |
 | --- | --- | --- |
-| `x-queue-type` | Queue argument hoặc Default Queue Type của vhost khi khai báo | Loại queue là **immutable**, không đổi classic ↔ quorum ↔ stream bằng import |
-| `x-message-ttl` | Queue argument | Có thể xung đột/ưu tiên hơn user policy |
-| `message-ttl` | Policy definition | Dễ thay đổi qua policy, tuân thủ precedence |
-| `x-dead-letter-exchange` | Queue argument | Muốn thay động nên cân nhắc policy |
-| `dead-letter-exchange` | Policy definition | Cần exchange đích, bindings và quyền |
-| `x-delivery-limit` | Quorum queue argument | Xem phiên bản broker và khả năng cấu hình |
-| `x-max-age` | Stream queue argument | Không có nghĩa là message TTL kiểu classic |
-| `max-age` | Stream policy nếu broker hỗ trợ | Retention khác với ack của consumer |
-| `x-max-priority` | Classic queue lúc khai báo | Không áp dụng cho quorum/stream theo kiểu classic |
+| `x-queue-type` | Queue argument or vhost Default Queue Type at declaration | Queue type is **immutable**; cannot switch classic ↔ quorum ↔ stream via import |
+| `x-message-ttl` | Queue argument | May conflict with or take precedence over user policy |
+| `message-ttl` | Policy definition | Easily updated via policy, subject to precedence |
+| `x-dead-letter-exchange` | Queue argument | Consider a policy if dynamic updates are desired |
+| `dead-letter-exchange` | Policy definition | Requires target exchange, bindings, and permissions |
+| `x-delivery-limit` | Quorum queue argument | Check broker version and configuration support |
+| `x-max-age` | Stream queue argument | Not equivalent to classic message TTL |
+| `max-age` | Stream policy if supported by broker | Retention differs from consumer ack |
+| `x-max-priority` | Classic queue at declaration | Does not apply to quorum/stream in classic style |
 
-Khi user policy và queue declaration cùng nêu một giới hạn, **client-provided x-argument thường được ưu tiên hơn user policy**. Operator policy là guardrail cấp quản trị và có quy tắc precedence riêng; với nhiều giới hạn số, ngưỡng nhỏ hơn được áp dụng. Hãy kiểm chứng “effective policy” sau import, không chỉ đọc mỗi JSON.
+When a user policy and queue declaration specify the same limit, **client-provided `x-arguments` usually take precedence over user policies**. Operator policies act as administrative guardrails with separate precedence rules; for many numeric limits, the smaller threshold applies. Verify the "effective policy" after import rather than just reading the JSON.
 
-### 9.2. Thứ tự dependencies khi dựng topology
+### 9.2. Dependency Order When Building Topology
 
-Khi import một tập definitions có dependency:
+When importing a definitions file with dependencies:
 
 ```mermaid
 flowchart LR
@@ -612,76 +612,76 @@ flowchart LR
     E --> B["Bindings"]
     Q --> B
     E --> DLX["Dead-letter exchange"]
-    DLX --> DLQ["DLQ binding và DLQ"]
+    DLX --> DLQ["DLQ binding and DLQ"]
     Q --> POL["Policies / queue arguments"]
 ```
 
-RabbitMQ import toàn file có cơ chế xử lý các loại object, nhưng **người vận hành vẫn phải xác nhận mọi dependency tồn tại** sau import. Những queue có `x-dead-letter-exchange` trỏ tới exchange không được import, hoặc `binding` trỏ tới queue thiếu do plugin/type failure, có thể để lại topology không hoàn chỉnh.
+RabbitMQ handles object types across the file during import, but **operators must still verify all dependencies exist** afterward. Queues with `x-dead-letter-exchange` pointing to an unimported exchange, or a `binding` pointing to a queue that failed due to a missing plugin/type, can leave topology incomplete.
 
-Với Spring Boot, nếu app tự declare topology cùng lúc startup, có thể gặp race giữa `RabbitAdmin` và import. Nên hoàn tất provisioning trước khi khởi động publisher/consumer cần topology hoặc có readiness gate kiểm tra trạng thái thật.
+With Spring Boot, if the app declares topology at startup simultaneously, a race condition can occur between `RabbitAdmin` and import. Provisioning should finish before starting publishers/consumers that rely on topology, or a readiness gate should verify real broker state.
 
-## 10. Những khác biệt theo phiên bản RabbitMQ
+## 10. Differences Across RabbitMQ Versions
 
-### 10.1. Queue types và migration
+### 10.1. Queue Types and Migration
 
-Trên RabbitMQ 4.x:
+On RabbitMQ 4.x:
 
-- Classic queue vẫn tồn tại nhưng không có classic queue mirroring cũ.
-- Quorum queue cần các điều kiện về replica/cluster; có delivery-limit behavior phụ thuộc version.
-- Stream là loại queue có retention và replay, không thể biến classic queue hiện hữu thành stream bằng JSON import.
-- Các plugin và exchange types tùy biến phải sẵn sàng trước khi nhập definitions chứa chúng.
-- Những argument/policy bị bỏ hoặc đổi semantics giữa các release phải được kiểm tra trước migration.
+- Classic queues still exist, but legacy classic queue mirroring is gone.
+- Quorum queues have replica/cluster requirements; delivery-limit behavior depends on version.
+- Streams are a queue type with retention and replay; an existing classic queue cannot become a stream via JSON import.
+- Custom plugins and exchange types must be ready before importing definitions that reference them.
+- Arguments/policies deprecated or semantically changed between releases must be checked prior to migration.
 
-Nếu mục tiêu chuyển từ RabbitMQ 3.13 sang 4.x, nên dùng transformations phù hợp, review queue types và chạy thử trên cluster staging có cùng release đích.
+When migrating from RabbitMQ 3.13 to 4.x, use appropriate transformations, review queue types, and test-run on a staging cluster matching the target release.
 
-### 10.2. Không bảo đảm compatible hai chiều tuyệt đối
+### 10.2. Full Bidirectional Compatibility Is Not Guaranteed
 
-Một file export từ RabbitMQ mới không nhất thiết import được vào broker cũ: object types, fields, feature flags hoặc plugin-specific parameters có thể khác. Ngược lại, file đời cũ có policy không còn hỗ trợ.
+An export from a newer RabbitMQ release is not guaranteed to import cleanly into an older broker: object types, fields, feature flags, or plugin-specific parameters may differ. Conversely, older exports may contain unsupported policies.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Ghi nhận version của broker nguồn, đích và CLI.
-2. Export file cần thiết; lưu bản gốc trong kho backup an toàn.
-3. Tạo bản **đã chuẩn hóa** cho môi trường đích.
-4. Test import trên staging **trống** có cùng version/plugin với đích.
-5. Xác minh topology, permissions và các phép publish/consume thật.
-6. Đọc diff và xử lý từng xung đột trước khi nhập production.
-7. Có rollback/runbook; không mặc định import thất bại sẽ rollback toàn bộ thay đổi.
+1. Record source broker, target broker, and CLI versions.
+2. Export needed files; store the original in a secure backup location.
+3. Produce a **sanitized/normalized** version for the target environment.
+4. Test import on an **empty** staging cluster matching the target version/plugins.
+5. Verify topology, permissions, and real publish/consume operations.
+6. Inspect diffs and resolve every conflict before importing into production.
+7. Maintain a rollback/runbook; do not assume a failed import rolls back all changes automatically.
 
-## 11. Quy trình backup và restore topology có kiểm soát
+## 11. Controlled Topology Backup and Restore Workflow
 
-### 11.1. Runbook đề xuất
+### 11.1. Recommended Runbook
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê broker, version, vhosts, plugins, queue types"] --> B["Export cluster-wide/vhost-specific definitions"]
-    B --> C["Lưu bản gốc có quyền hạn chế"]
-    C --> D["Tạo bản đã scrub secret và chuẩn hóa version"]
-    D --> E["Review diff / policy / queue arguments"]
-    E --> F["Import thử vào cluster staging trống"]
-    F --> G{"Topology và behavior pass?"}
-    G -- "Không" --> H["Sửa schema/plugin/migration plan rồi test lại"]
+    A["Inventory broker, version, vhosts, plugins, queue types"] --> B["Export cluster-wide/vhost-specific definitions"]
+    B --> C["Store original with restricted permissions"]
+    C --> D["Create secret-scrubbed and version-normalized copy"]
+    D --> E["Review diff / policies / queue arguments"]
+    E --> F["Test import on empty staging cluster"]
+    F --> G{"Topology and behavior pass?"}
+    G -- "No" --> H["Fix schema/plugins/migration plan and retest"]
     H --> F
-    G -- "Có" --> I["Backup cấu hình/dữ liệu và lập change window"]
-    I --> J["Import vào cluster đích"]
-    J --> K["Kiểm tra object counts, bindings, permissions và publish/consume"]
-    K --> L["Bật app traffic; monitor confirms, unacked, DLQ, errors"]
+    G -- "Yes" --> I["Back up config/data and schedule change window"]
+    I --> J["Import into target cluster"]
+    J --> K["Verify object counts, bindings, permissions, and publish/consume"]
+    K --> L["Enable app traffic; monitor confirms, unacked, DLQ, errors"]
 ```
 
-**Trước import production:**
+**Before production import:**
 
-- Có snapshot definitions hiện tại của cluster đích để đối chiếu, nhưng không giả định có thể đảo ngược mọi thay đổi chỉ bằng import file cũ.
-- Có danh sách queue/streams đang tồn tại và backlog, vì import không di chuyển hay bảo tồn payload.
-- Có plan nếu import cập nhật mutable policy hoặc permission gây thay đổi xử lý message.
-- Có kế hoạch bảo mật cho tài khoản admin/CI chạy lệnh import.
+- Have a snapshot of the target cluster's current definitions for comparison, without assuming you can revert every change merely by re-importing the old file.
+- List existing queues/streams and backlogs, because import does not move or preserve payloads.
+- Plan for any mutable policy or permission updates that alter message processing.
+- Secure the admin/CI account executing the import.
 
-### 11.2. Mẫu kiểm tra JSON bằng công cụ chỉ đọc
+### 11.2. Read-Only JSON Inspection Patterns
 
 ```bash
-# Validate JSON syntax, KHÔNG thực hiện import:
+# Validate JSON syntax, DO NOT run import:
 jq empty ./definitions.json
 
-# Thống kê object counts, KHÔNG in secrets:
+# Summarize object counts, DO NOT print secrets:
 jq '{
   vhosts: (.vhosts // [] | length),
   users: (.users // [] | length),
@@ -692,197 +692,196 @@ jq '{
   parameters: (.parameters // [] | length)
 }' ./definitions.json
 
-# Kiểm tra queue types và vhost (không bao gồm message):
+# Check queue types and vhost (contains no messages):
 jq -r '.queues[]? | [.vhost, .name, (.arguments["x-queue-type"] // "DQT")] | @tsv' \
   ./definitions.json
 ```
 
-Chú ý `"DQT"` ở trên chỉ là **nhãn cảnh báo chưa khai báo `x-queue-type`**, không phải khẳng định broker hiện đang dùng loại queue nào. Muốn biết loại queue thực tế phải kiểm tra broker/vhost Default Queue Type và object hiện có.
+Note that `"DQT"` above is only a **label flagging that `x-queue-type` was not explicitly declared**, not a statement of which queue type the broker is actually using. To know the actual queue type, check the broker/vhost Default Queue Type and existing objects.
 
-PowerShell có thể dùng `ConvertFrom-Json` để đọc file mà không chạy import, nhưng với file lớn và các field phức tạp hãy kiểm soát memory và không dump toàn bộ dữ liệu nhạy cảm.
+PowerShell can use `ConvertFrom-Json` to inspect a file without importing, though for large files and complex fields you should manage memory and avoid dumping sensitive data.
 
-### 11.3. So sánh topology sau import
+### 11.3. Comparing Topology After Import
 
-Đề xuất kiểm tra:
+Recommended checks:
 
-- Vhost names, users và permission scope.
-- Queue names, `durable`, queue type classic/quorum/stream, arguments.
-- Exchange names, types, durability, internal flag.
-- Bindings: source, destination, destination type, routing key và arguments.
-- Policies/operator policies và effective policy; runtime parameters được phép tồn tại.
-- Import logs, warnings/errors và objects không tạo được.
-- Test publish với `mandatory=true` + publisher confirms; có route tới queue dự kiến.
-- Test consumer ack/nack/DLX trong vhost đích nếu có tác động.
-- Kiểm tra topology không bị trùng giữa app `RabbitAdmin` và provisioning.
+- Vhost names, users, and permission scopes.
+- Queue names, `durable`, queue type (classic/quorum/stream), and arguments.
+- Exchange names, types, durability, and internal flag.
+- Bindings: source, destination, destination type, routing key, and arguments.
+- Policies/operator policies and effective policy; allowed runtime parameters.
+- Import logs, warnings/errors, and any objects that failed creation.
+- Test publish with `mandatory=true` + publisher confirms; confirm routing to expected queues.
+- Test consumer ack/nack/DLX in the target vhost if impacted.
+- Ensure topology is not duplicated between app `RabbitAdmin` and provisioning.
 
-**So sánh JSON dạng string trực tiếp** có thể báo diff giả do thứ tự arrays/fields; nên canonicalize/sort theo tên object, vhost và category, kiểm tra semantics. Đồng thời có một phép integration test gửi **message thử mới** để xác nhận exchange-binding-queue hoạt động; không có cách test “khôi phục các message cũ” chỉ từ definitions.
+**Raw string JSON comparison** can produce false diffs due to array/field ordering; canonicalize/sort by object name, vhost, and category, and verify semantics. Also run an integration test sending a **new test message** to verify exchange-binding-queue operation; there is no way to test "restoring old messages" from definitions alone.
 
-## 12. Test lab: khôi phục topology vào cluster trống
+## 12. Test Lab: Restoring Topology to an Empty Cluster
 
-### 12.1. Mục tiêu
+### 12.1. Objective
 
-Chứng minh rằng import definitions khôi phục **metadata**, nhưng **không khôi phục message backlog**.
+Prove that importing definitions restores **metadata**, **not message backlogs**.
 
-**Môi trường:** hai RabbitMQ instance/cluster dùng cho test (SOURCE và TARGET), cùng phiên bản và plugin. Không làm bài lab này trên production.
+**Environment:** two RabbitMQ instances/clusters for testing (SOURCE and TARGET), same version and plugins. Never run this lab on production.
 
-### 12.2. Các bước
+### 12.2. Steps
 
-1. Tại SOURCE, tạo vhost `/lab`, exchange `lab.events` kiểu topic, queue `lab.orders` durable, binding `orders.#`.
-2. Tạo policy `lab-ttl` trong vhost `/lab` để áp dụng TTL cho queue phù hợp, hoặc giữ policy riêng biệt để dễ quan sát.
-3. Tạo user test với quyền vừa đủ, tránh account admin thật.
-4. Publish 3 messages có ID `LAB-1`, `LAB-2`, `LAB-3` vào `lab.orders`, **không start consumer**.
-5. Xác minh tại SOURCE có 3 messages ở trạng thái Ready.
-6. Export definitions toàn cluster hoặc của vhost `/lab`, lưu file ở nơi có quyền hạn chế.
-7. Đọc JSON: xác nhận `queues`, `exchanges`, `bindings`, policy và `vhost` thuộc format phù hợp; tìm xem có `LAB-1`/body không.
-8. Tạo TARGET trống cùng version, cung cấp plugin và tạo vhost đích nếu import vhost-specific.
-9. Import definitions vào TARGET; kiểm tra queue/exchange/binding/policy tồn tại.
-10. Kiểm tra **Ready=0, Unacked=0** trên queue mới nếu không có producer nào gửi dữ liệu tới TARGET. Các message LAB-1..3 vẫn chỉ nằm ở SOURCE.
-11. Publish `LAB-4` vào exchange trên TARGET, xác minh queue trên TARGET nhận message theo binding.
-12. Xác nhận người dùng/permission được import đúng phạm vi (hoặc được provision riêng nếu file đã scrub).
+1. On SOURCE, create vhost `/lab`, topic exchange `lab.events`, durable queue `lab.orders`, and binding `orders.#`.
+2. Create policy `lab-ttl` in vhost `/lab` to apply a TTL to matching queues, or keep a separate policy for easy observation.
+3. Create a test user with minimal required permissions, avoiding real admin accounts.
+4. Publish 3 messages with IDs `LAB-1`, `LAB-2`, `LAB-3` to `lab.orders`, **without starting a consumer**.
+5. Verify on SOURCE that 3 messages are in Ready state.
+6. Export definitions cluster-wide or for vhost `/lab`, saving the file with restricted permissions.
+7. Inspect the JSON: confirm `queues`, `exchanges`, `bindings`, policies, and `vhost` match expected format; check whether `LAB-1`/bodies appear.
+8. Create an empty TARGET with the same version, enable plugins, and create the target vhost if doing a vhost-specific import.
+9. Import definitions into TARGET; verify queues/exchanges/bindings/policies exist.
+10. Verify **Ready=0, Unacked=0** on the new queue if no producer is sending to TARGET. Messages LAB-1..3 still exist only on SOURCE.
+11. Publish `LAB-4` to the exchange on TARGET and verify the TARGET queue receives the message per the binding.
+12. Verify users/permissions were imported within the right scope (or provisioned separately if the file was scrubbed).
 
-**Kết luận test:** Metadata có thể tái tạo; message payload không nằm trong definitions. Nếu cần di chuyển message, phải xây hoặc chọn **phương án dữ liệu riêng** (backup/restore offline theo ràng buộc node identity, shovel/bridge/re-publish với confirms và deduplication, stream replication/DR nếu phù hợp).
+**Test conclusion:** Metadata can be rebuilt; message payloads are not in definitions. Moving messages requires building or choosing a **separate data strategy** (offline backup/restore subject to node identity constraints, shovel/bridge/re-publish with confirms and deduplication, or stream replication/DR as appropriate).
 
-### 12.3. Thử merge và xung đột
+### 12.3. Testing Merge and Conflicts
 
-Trong môi trường TARGET test:
+In the TARGET test environment:
 
-1. Thêm queue `lab.extra` không nằm trong file definitions.
-2. Import lại cùng file.
-3. Kiểm tra `lab.extra` **vẫn tồn tại**; import không phải lệnh prune tất cả object thừa.
-4. Tạo một queue cùng tên nhưng type/arguments khác trong một thử nghiệm **cô lập**.
-5. Import file và quan sát behavior, log errors/warnings.
-6. Xác nhận import không tự chuyển queue type; đối chiếu với `PRECONDITION_FAILED` nếu Spring app redeclare qua AMQP.
-7. Cố tình tạo file chứa một định nghĩa invalid trong test để xem import có thể **partial apply** và tìm phương án cleanup/reconcile.
+1. Add queue `lab.extra` not present in the definitions file.
+2. Re-import the same file.
+3. Verify `lab.extra` **still exists**; import is not a command that prunes extra objects.
+4. Create a queue with the same name but different type/arguments in an **isolated** experiment.
+5. Import the file and observe behavior, log errors/warnings.
+6. Verify import does not convert queue types; compare with `PRECONDITION_FAILED` if a Spring app redeclares via AMQP.
+7. Intentionally test a file with one invalid definition in the lab to observe **partial apply** behavior and plan cleanup/reconciliation.
 
-Không xóa queue có dữ liệu thực để cố cho file import “pass”. Mọi thao tác destructive chỉ làm trong lab đã cô lập.
+Never delete queues with real data just to make an import "pass." All destructive actions must stay strictly inside an isolated lab.
 
-## 13. Phân biệt Definitions Export với các cơ chế khác
+## 13. Distinguishing Definitions Export from Other Mechanisms
 
-| Công cụ / cơ chế | Giải quyết vấn đề gì? | Có khôi phục message cũ? | Điều cần lưu ý |
+| Tool / Mechanism | What Problem Does It Solve? | Restores Old Messages? | Things to Note |
 | --- | --- | --- | --- |
-| Definitions JSON export/import | Backup/seed schema: vhosts, topology, users, policies... | **Không** | Import merge, không phải full state restore |
-| `rabbitmq.conf` / IaC provisioning | Cấu hình node, plugin, TLS, cluster policy, vận hành | **Không** | Cần kết hợp với definitions hoặc app declarations |
-| Spring `RabbitAdmin` / `Declarables` | App tự declare exchange/queue/binding | **Không** | Có thể xung đột queue type/arguments |
-| Node data directory backup | Dữ liệu disk của node (definitions và message stores) | **Có thể**, theo runbook và ràng buộc phục hồi | Không sao chép tùy tiện từ node đang chạy; node identity/version quan trọng |
-| Quorum/stream replication | Chịu lỗi node theo quorum/replica | Bảo vệ dữ liệu theo replica/majority, **không phải backup độc lập** | Không cứu mọi sự cố logic/xóa nhầm |
-| Shovel/Federation/re-publish | Chuyển/nhân dòng message giữa broker | Có thể di chuyển message với điều kiện cụ thể | Thận trọng duplicate, acknowledgements, ordering |
-| Transactional outbox/inbox | Phục hồi sự kiện nghiệp vụ và chống xử lý trùng | Phục hồi từ nguồn DB nếu còn dữ liệu | Cần vận hành dispatcher, retry và dedupe |
-| Backup ứng dụng/DB | Lưu dữ liệu nghiệp vụ ở hệ thống sở hữu | Không trực tiếp backup RabbitMQ queue | Cần đối soát ranh giới broker ↔ DB |
+| Definitions JSON export/import | Schema backup/seeding: vhosts, topology, users, policies... | **No** | Import merges; not a full state restore |
+| `rabbitmq.conf` / IaC provisioning | Node configuration, plugins, TLS, cluster policies, operations | **No** | Must be combined with definitions or app declarations |
+| Spring `RabbitAdmin` / `Declarables` | App self-declares exchanges/queues/bindings | **No** | Can conflict on queue type/arguments |
+| Node data directory backup | Node disk data (definitions and message stores) | **Possible**, per runbook and recovery constraints | Never copy arbitrarily from a running node; node identity/version matter |
+| Quorum/stream replication | Survive node failures via quorum/replicas | Protects data via replicas/majority, **not an independent backup** | Does not protect against logical errors or accidental deletion |
+| Shovel/Federation/re-publish | Move/replicate messages across brokers | Can move messages under specific conditions | Watch for duplicates, acknowledgements, ordering |
+| Transactional outbox/inbox | Recover business events and prevent duplicate processing | Recovers from DB source if data remains | Requires operating dispatcher, retries, and deduplication |
+| Application/DB backup | Stores business data in owning system | Does not directly back up RabbitMQ queues | Must reconcile broker ↔ DB boundaries |
 
-### 13.1. Message backup không đơn giản là copy thư mục khi node chạy
+### 13.1. Message Backup Is Not Simply Copying a Folder While the Node Runs
 
-RabbitMQ lưu message data ở những vùng dữ liệu riêng tùy classic/quorum/stream, gắn với node và topology. Backup disk ở thời điểm broker đang ghi có thể tạo snapshot không nhất quán.
+RabbitMQ stores message data in separate areas depending on classic/quorum/stream, tied to node and topology. Disk backups taken while the broker is actively writing can yield an inconsistent snapshot.
 
-Hướng dẫn backup/restore chính thức có ràng buộc chặt về **node name**, cluster membership, trạng thái node khi backup và đặc biệt quorum/streams. Nên ưu tiên thiết kế DR phù hợp thay vì sao chép thủ công một thư mục từ node A sang node B và coi đó là restore hợp lệ.
+Official backup/restore guides have strict constraints regarding **node name**, cluster membership, node state during backup, and especially quorum/streams. Prefer designing proper DR rather than manually copying a directory from node A to node B and treating it as a valid restore.
 
-Trong bất kỳ trường hợp nào, **đừng hiểu import definitions là restore của message store**.
+Under no circumstances should **importing definitions be treated as restoring the message store**.
 
-## 14. Bảo mật và quản trị quyền
+## 14. Security and Permission Governance
 
-### 14.1. Vòng đời của file export
+### 14.1. Lifecycle of Export Files
 
-- Lưu file dưới quyền đọc của người/quy trình thực sự cần; dùng storage encryption at rest.
-- Không đưa bản export production chứa hashes hoặc runtime secret lên repository, ticket công khai hoặc kênh chat không kiểm soát.
-- Tránh giữ bản dump lâu hơn retention policy; xóa an toàn các bản tạm sau khi test.
-- Bảo vệ Management API bằng HTTPS và firewall/network policy; hạn chế RBAC của tài khoản export/import.
-- Tách tài khoản **chỉ đọc/backup** và tài khoản **có quyền import/update** nếu hệ thống phân quyền cho phép.
-- Log ai đã export/import, từ môi trường nào, checksum của artifact và kết quả verification, không log toàn nội dung file.
-- Có secret scanner và review cho file chuẩn bị chia sẻ.
+- Store files readable only by people/processes that genuinely need them; use storage encryption at rest.
+- Never place production exports containing hashes or runtime secrets into repositories, public tickets, or uncontrolled chat channels.
+- Avoid keeping dumps longer than retention policy; securely delete temporary copies after testing.
+- Protect the Management API with HTTPS and firewall/network policies; restrict RBAC for export/import accounts.
+- Separate **read-only/backup** accounts from **import/update** accounts where your authorization model permits.
+- Log who exported/imported, from which environment, artifact checksum, and verification result—never log full file contents.
+- Run secret scanning and review files prepared for sharing.
 
-### 14.2. Những điều “không xuất password rõ” vẫn chưa đủ an toàn
+### 14.2. "No Plaintext Passwords Exported" Is Still Not Safe Enough
 
-Việc export password hash **không biến file thành dữ liệu công khai**. Hash có thể là đối tượng của tấn công offline; user names, tags và permission regex cũng để lộ cấu trúc quyền. Ngoài ra runtime parameters có thể mang endpoint hoặc secret được khai báo từ trước.
+Exporting password hashes **does not make the file public-safe**. Hashes can be attacked offline; usernames, tags, and permission regexes also reveal authorization structures. Furthermore, runtime parameters may carry previously configured endpoints or secrets.
 
-Với mục tiêu backup để phục hồi **user authentication**, cần lưu bản export gốc được mã hóa/quản lý bí mật. Với mục tiêu seed **topology**, nên dùng bản đã loại bỏ credentials và provision user bằng secret manager.
+For backups aimed at restoring **user authentication**, store the original export encrypted/secret-managed. For seeding **topology**, use a file with credentials stripped and provision users via a secret manager.
 
-### 14.3. Import là thay đổi có quyền cao
+### 14.3. Import Is a High-Privilege Operation
 
-Import cluster-wide có thể tạo/sửa metadata trên **nhiều vhost**, thay đổi users/permissions/policies. Phải coi nó là **change management operation** có review, approval, audit và rollback plan. Một lỗi policy hoặc permission có thể gây thay đổi hành vi consumer dù message payload không bị import.
+Cluster-wide import can create/modify metadata across **multiple vhosts** and change users/permissions/policies. Treat it as a **change management operation** with review, approval, audit, and a rollback plan. A faulty policy or permission can alter consumer behavior even though message payloads are not imported.
 
-## 15. Các lỗi thường gặp
+## 15. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Import thành công nhưng queue trống | Definitions không chứa messages | Dùng DR/message migration riêng; không mặc định dữ liệu phải có |
-| Import xong queue cũ “thừa” vẫn còn | Import merge, không prune | Quản lý xóa theo quy trình riêng, kiểm tra backlog trước khi xóa |
-| Queue classic không biến thành quorum | Queue type immutable | Tạo queue mới và chuyển lưu lượng/dữ liệu có kiểm soát |
-| Spring Boot `RabbitAdmin` báo `PRECONDITION_FAILED` | Queue/exchange hiện có khác arguments/type | Đối chiếu definitions và Bean declarations, không xóa bừa queue |
-| Export vhost-only rồi POST vào `/api/definitions` | Sai định dạng cluster-wide vs vhost-specific | Dùng endpoint `/api/definitions/{vhost}` phù hợp |
-| API trả 401/403 | Sai quyền/credential hoặc vhost | Kiểm tra account, tags/permissions, RBAC |
-| API 404 với vhost `/` | Sai encode dấu slash | Dùng `%2F` trong path |
-| Boot import không tạo default guest/vhost | Node trống nhập definitions không gồm chúng | Seed user/vhost theo mô hình bảo mật phù hợp |
-| Import chỉ áp dụng một phần | File có object invalid hoặc plugin thiếu | Kiểm tra log/import result, reconcile từng object |
-| Plugin-specific exchange/parameter không tạo được | Plugin/tính năng đích không có | Bật/cấu hình plugin trước import, kiểm tra version |
-| Legacy `ha-mode` gây lỗi trên RabbitMQ 4.x | Policy mirror cũ không được hỗ trợ | Transform `strip_cmq_keys_from_policies,drop_empty_policies` |
-| Giao diện Spring nói đã gửi nhưng queue không có message | Import topology không bảo đảm runtime routing | Kiểm tra exchange/bindings, publisher confirms và mandatory returns |
-| Thấy hash/URI nhạy cảm trong JSON | Definitions có user hashes/runtime params | Secret-scrub, rotate nếu đã lộ, bảo vệ file |
-| Policy cập nhật không hiệu lực | Hardcoded x-arguments thắng user policy hoặc không match pattern | Xem effective policy, pattern/priority và operator policy |
-| Node mới không kết nối được với cluster | Definitions không gồm Erlang cookie/cluster configs | Provision node config/cookie/TLS riêng |
-| Message tồn tại ở SOURCE nhưng không tới TARGET | Không có message migration | Dùng message transfer/DR đã kiểm thử, xác nhận không mất/không trùng |
-| CLI `rabbitmqadmin` báo subcommand không tồn tại | Dùng v1/v2 sai cú pháp | Pin version, dùng `help` cho release đang cài |
-| Thay đổi file nhưng boot import không chạy | `definitions.skip_if_unchanged` hoặc path/mount sai | Xem file checksum, config và import logs |
-| HTTP import dùng một vhost khác nguồn | Format vhost-specific có thể map sang vhost khác | Xác nhận target vhost, quyền, resource names và routing |
+| Import succeeds, but queues are empty | Definitions do not contain messages | Use separate DR/message migration; do not assume data must appear |
+| Old "extra" queues remain after import | Import merges rather than prunes | Manage deletion via separate workflow; check backlog before deleting |
+| Classic queue did not become quorum | Queue type is immutable | Create a new queue and migrate traffic/data cleanly |
+| Spring Boot `RabbitAdmin` reports `PRECONDITION_FAILED` | Existing queue/exchange has different arguments/type | Compare definitions and Bean declarations; do not delete queues recklessly |
+| Exported vhost-only and POSTed to `/api/definitions` | Mismatched cluster-wide vs. vhost-specific format | Use the matching `/api/definitions/{vhost}` endpoint |
+| API returns 401/403 | Wrong permissions/credentials or vhost | Check account, tags/permissions, RBAC |
+| API returns 404 for vhost `/` | Slash not encoded properly | Use `%2F` in the URL path |
+| Boot import did not create default guest/vhost | Empty node imported definitions omitting them | Seed users/vhosts per security model |
+| Import only partially applied | File contains an invalid object or missing plugin | Check logs/import result and reconcile objects individually |
+| Plugin-specific exchange/parameter failed to create | Plugin/feature missing on target | Enable/configure plugin before import; check versions |
+| Legacy `ha-mode` causes errors on RabbitMQ 4.x | Old mirroring policy unsupported | Transform with `strip_cmq_keys_from_policies,drop_empty_policies` |
+| Spring logs send success, but queue has no message | Topology import does not guarantee runtime routing | Check exchanges/bindings, publisher confirms, and mandatory returns |
+| Sensitive hashes/URIs seen in JSON | Definitions include user hashes/runtime params | Secret-scrub, rotate if exposed, protect files |
+| Updated policy has no effect | Hardcoded `x-arguments` win over user policy or pattern doesn't match | Inspect effective policy, pattern/priority, and operator policy |
+| New node cannot join cluster | Definitions omit Erlang cookie/cluster configs | Provision node config/cookie/TLS separately |
+| Messages exist on SOURCE but not TARGET | No message migration was performed | Use tested message transfer/DR; verify no loss or duplicates |
+| CLI `rabbitmqadmin` reports unknown subcommand | Mixing v1/v2 syntax | Pin version, check `help` for installed release |
+| File changed, but boot import did not run | `definitions.skip_if_unchanged` or wrong path/mount | Check file checksum, config, and import logs |
+| HTTP import uses a different vhost than source | Vhost-specific format can map to another vhost | Confirm target vhost, permissions, resource names, and routing |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **Definitions là gì?** — Schema/topology metadata của RabbitMQ, gồm vhost, users, queues, exchanges, bindings, permissions, policies và parameters.
-2. **Definitions có chứa message payload đang trong quorum queue không?** — Không.
-3. **Export toàn cluster từ một node có chỉ gồm topology của node ấy không?** — Không; definitions là cluster-wide metadata được sao chép giữa các node.
-4. **`rabbitmqctl export_definitions` có cần Management plugin?** — Không.
-5. **`rabbitmqadmin definitions export` có cần Management plugin?** — Có, vì dùng Management HTTP API.
-6. **Sự khác biệt chính giữa `GET /api/definitions` và `GET /api/definitions/%2Fshop`?** — Một cái là toàn cluster; cái còn lại theo vhost đã chọn, khác phạm vi/định dạng.
-7. **File vhost-only có được import vào vhost tên khác không?** — Có, theo endpoint vhost-specific và điều kiện phù hợp.
-8. **Import toàn cluster có tự xóa queue không có trong file không?** — Không, import thông thường là merge.
-9. **Import có đổi classic queue hiện có thành quorum bằng cách sửa `x-queue-type` không?** — Không.
-10. **HTTP import gặp lỗi ở cuối có luôn rollback toàn bộ object đã tạo trước đó không?** — Không; tài liệu cảnh báo có thể partial apply.
-11. **Password hashes trong bản export có phải dữ liệu công khai không?** — Không, cần bảo mật.
-12. **Nếu export chỉ một vhost thì users có thể xuất hiện không?** — Có thể có user records liên quan; cần rà soát, không giả định an toàn.
-13. **`rabbitmq.conf`, TLS key và Erlang cookie có nằm trong definitions JSON không?** — Không mặc nhiên; phải provision node riêng.
-14. **Vì sao import topology thành công vẫn cần publish/consume thử?** — Để xác nhận bindings, permissions, queue types, policies và plugin thực sự vận hành.
-15. **Có thể dùng definitions thay node data backup cho toàn bộ message stores không?** — Không.
-16. **Khi RabbitMQ 3.13 export có classic mirror policy, cần chú ý gì nếu import 4.x?** — Các key như `ha-mode` không còn hợp lệ; cần transform/migration.
-17. **Tại sao nên có hai bản export gốc và đã scrub?** — Bản gốc cho backup bảo mật; bản scrub để chia sẻ/version topology mà giảm rủi ro lộ secret.
-18. **Trong cluster mới, replica count/quorum safety có được bảo đảm chỉ bằng khai báo queue?** — Không; cần cluster/replica/majority phù hợp.
-19. **Import vhost-only có khôi phục users không thuộc vhost đó?** — Không; phạm vi xuất nhập có thể loại bỏ users không liên quan.
-20. **Quy trình rollback an toàn sau import lỗi là gì?** — Xác minh phần đã áp dụng, reconcile/migrate từng object, dùng runbook/backup; không mặc định import file cũ sẽ tự xóa mọi thay đổi mới.
+1. **What are definitions?** — RabbitMQ schema/topology metadata, including vhosts, users, queues, exchanges, bindings, permissions, policies, and parameters.
+2. **Do definitions contain message payloads sitting in a quorum queue?** — No.
+3. **Does a cluster-wide export from one node include only that node's topology?** — No; definitions are cluster-wide metadata replicated across nodes.
+4. **Does `rabbitmqctl export_definitions` require the Management plugin?** — No.
+5. **Does `rabbitmqadmin definitions export` require the Management plugin?** — Yes, because it uses the Management HTTP API.
+6. **What is the main difference between `GET /api/definitions` and `GET /api/definitions/%2Fshop`?** — One is cluster-wide; the other is scoped to the selected vhost, with a different scope and format.
+7. **Can a vhost-only file be imported into a differently named vhost?** — Yes, using the vhost-specific endpoint under appropriate conditions.
+8. **Does cluster-wide import automatically delete queues absent from the file?** — No, normal import is a merge.
+9. **Does import convert an existing classic queue to quorum by changing `x-queue-type`?** — No.
+10. **If an HTTP import fails near the end, does it always roll back all previously created objects?** — No; documentation warns that partial application can occur.
+11. **Are password hashes in an export public-safe data?** — No, they must be kept confidential.
+12. **If exporting only one vhost, can users still appear?** — Related user records may be included; inspect carefully rather than assuming safety.
+13. **Are `rabbitmq.conf`, TLS keys, and the Erlang cookie inside definitions JSON?** — Not by default; node configuration must be provisioned separately.
+14. **Why is a test publish/consume still needed even when topology import succeeds?** — To confirm bindings, permissions, queue types, policies, and plugins actually work end-to-end.
+15. **Can definitions replace node data backups for message stores?** — No.
+16. **When a RabbitMQ 3.13 export has classic mirroring policies, what must be watched when importing into 4.x?** — Keys such as `ha-mode` are no longer valid; transformation/migration is required.
+17. **Why maintain both original and scrubbed exports?** — The original is for secure backup; the scrubbed version is for sharing/versioning topology while reducing secret exposure risk.
+18. **In a new cluster, are replica count and quorum safety guaranteed solely by declaring the queue?** — No; proper cluster topology, replica count, and majority availability are required.
+19. **Does a vhost-only import restore users that do not belong to that vhost?** — No; export/import scope can omit unrelated users.
+20. **What is a safe rollback process after a failed import?** — Inspect what was applied, reconcile/migrate objects individually using a runbook/backup; do not assume importing an old file automatically removes new changes.
 
-## 17. Checklist vận hành
+## 17. Operational Checklist
 
-- [ ] Xác định rõ mục tiêu: seed topology, backup schema, migrate một vhost hay cần DR cả message.
-- [ ] Ghi nhận phiên bản RabbitMQ, plugin và CLI của nguồn/đích.
-- [ ] Chọn đúng phạm vi **cluster-wide** hoặc **vhost-specific** và format import tương ứng.
-- [ ] Chạy export bằng tài khoản đủ quyền và bảo vệ credentials/HTTPS.
-- [ ] Lưu bản gốc trong kho backup được mã hóa và hạn chế truy cập.
-- [ ] Rà soát `users`, `password_hash`, `permissions`, runtime/global parameters.
-- [ ] Có bản đã scrub/transform khi cần chia sẻ giữa môi trường.
-- [ ] Review queue types, DLX, TTL, retention, policies/operator policies và bindings.
-- [ ] Không dùng definitions để phục hồi message backlog.
-- [ ] Test import trên broker trống cùng release/plugin của đích.
-- [ ] Test lại trên broker có objects tồn tại để hiểu merge/conflict/partial import.
-- [ ] Kiểm tra node config (TLS, plugins, Erlang cookie, alarms) qua quy trình khác.
-- [ ] Đảm bảo publisher/consumer không chạy trước khi topology sẵn sàng.
-- [ ] Sau import, kiểm tra thực tế metadata và thử publish/consume/ack/return.
-- [ ] Có kế hoạch idempotency/outbox/message DR riêng nếu yêu cầu phục hồi event.
-- [ ] Ghi log thay đổi, checksum file và người thực hiện; theo dõi sau deploy.
-- [ ] Chỉ xóa các queue/stream cũ sau khi xác minh backlog và phê duyệt.
+- [ ] Clearly identify the goal: seed topology, back up schema, migrate a vhost, or DR including messages.
+- [ ] Record RabbitMQ, plugin, and CLI versions for both source and target.
+- [ ] Choose the right scope (**cluster-wide** or **vhost-specific**) and matching import format.
+- [ ] Run exports using a properly scoped account while protecting credentials/HTTPS.
+- [ ] Store the original export in encrypted storage with restricted access.
+- [ ] Inspect `users`, `password_hash`, `permissions`, and runtime/global parameters.
+- [ ] Produce a scrubbed/transformed copy when sharing across environments.
+- [ ] Review queue types, DLX, TTL, retention, policies/operator policies, and bindings.
+- [ ] Do not rely on definitions to recover message backlogs.
+- [ ] Test import on an empty broker with the target's exact release/plugins.
+- [ ] Test again on a broker with existing objects to verify merge/conflict/partial-import behavior.
+- [ ] Handle node config (TLS, plugins, Erlang cookie, alarms) via separate procedures.
+- [ ] Ensure publishers/consumers do not start before topology is ready.
+- [ ] After import, verify live metadata and test publish/consume/ack/return.
+- [ ] Maintain separate idempotency/outbox/message DR plans if event recovery is required.
+- [ ] Log the change, file checksum, and operator; monitor post-deployment.
+- [ ] Delete old queues/streams only after verifying backlogs and obtaining approval.
 
-## 18. Kết luận
+## 18. Conclusion
 
-RabbitMQ **Definitions Export/Import** là công cụ quan trọng để version hóa và khôi phục **cấu trúc logic** của broker: virtual hosts, người dùng/quyền, queue, exchanges, bindings, policies và runtime parameters. Nó hữu ích trong CI/CD, môi trường test, seed cluster mới và backup schema.
+RabbitMQ **Definitions Export/Import** is an essential tool for versioning and restoring a broker's **logical structure**: virtual hosts, users/permissions, queues, exchanges, bindings, policies, and runtime parameters. It is valuable in CI/CD, test environments, seeding new clusters, and schema backups.
 
-Tuy nhiên, definitions **không chứa message payload, queue backlog, consumer in-flight state hay cấu hình node**. Import thông thường là **merge**, có thể có xung đột immutable/mutable và không bảo đảm rollback toàn bộ nếu lỗi. Bởi vậy, không dùng JSON definitions thay thế kế hoạch backup message, replication, outbox và kiểm thử phục hồi end-to-end.
+However, definitions **do not contain message payloads, queue backlogs, consumer in-flight state, or node configuration**. Standard imports are **merges**, subject to immutable/mutable conflicts, and do not guarantee full rollback on error. Therefore, never treat definitions JSON as a replacement for message backups, replication, outbox patterns, and end-to-end recovery testing.
 
-Một quy trình đáng tin cậy cần kết hợp **export đúng phạm vi → bảo vệ dữ liệu nhạy cảm → chuẩn hóa phiên bản → import thử → xác minh topology và thử publish/consume → triển khai có giám sát**, đồng thời quản lý message data/DR như một bài toán độc lập.
+A reliable workflow combines **properly scoped export → sensitive data protection → version normalization → test import → topology verification and publish/consume testing → monitored rollout**, while managing message data/DR as an independent problem.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Schema Definition Export and Import](https://www.rabbitmq.com/docs/definitions): phạm vi definitions, export/import, transformations và boot-time import.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): `GET/POST /api/definitions` và `/api/definitions/{vhost}`, merge/conflict/partial import.
-- [RabbitMQ — rabbitmqadmin v2](https://www.rabbitmq.com/docs/management-cli): CLI export/import, vhost-specific và transformations.
-- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): phân biệt schema và message stores, ràng buộc restore.
-- [RabbitMQ — Configuration](https://www.rabbitmq.com/docs/configure): `rabbitmq.conf` và node configuration ngoài definitions.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): user/operator policy, precedence và key semantics.
-- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): namespace, default queue type và phạm vi quản trị.
-- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): user permissions và credential security.
-- [Spring AMQP — RabbitAdmin / Declarables](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): khai báo topology tại ứng dụng và rủi ro khi redeclare.
-
+- [RabbitMQ — Schema Definition Export and Import](https://www.rabbitmq.com/docs/definitions): definitions scope, export/import, transformations, and boot-time import.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): `GET/POST /api/definitions` and `/api/definitions/{vhost}`, merge/conflict/partial import.
+- [RabbitMQ — rabbitmqadmin v2](https://www.rabbitmq.com/docs/management-cli): CLI export/import, vhost-specific operations, and transformations.
+- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): distinguishing schema from message stores, restore constraints.
+- [RabbitMQ — Configuration](https://www.rabbitmq.com/docs/configure): `rabbitmq.conf` and node configuration outside definitions.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): user/operator policies, precedence, and key semantics.
+- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): namespaces, default queue type, and management scope.
+- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): user permissions and credential security.
+- [Spring AMQP — RabbitAdmin / Declarables](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): application-level topology declaration and redeclaration risks.

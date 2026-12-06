@@ -1,53 +1,53 @@
-# Thiết kế cân bằng tải, kiểm tra sẵn sàng và dữ liệu dùng chung
+# Designing Load Balancing, Readiness Checks, and Shared Data
 
-Nexus Repository là một dịch vụ hạ tầng quan trọng trong chuỗi build và phát hành. Maven, npm, Docker và các công cụ CI/CD cần truy cập kho artifact để tải dependency, lấy image hoặc xuất bản phiên bản mới. Khi Nexus không sẵn sàng, pipeline có thể dừng dù mã nguồn và máy build vẫn hoạt động bình thường. Vì vậy, thiết kế tính sẵn sàng phải xem xét đồng thời đường đi của request, trạng thái từng node và khả năng truy cập dữ liệu mà các node cùng sử dụng.
+Nexus Repository is a critical infrastructure service in the build and release pipeline. Maven, npm, Docker, and CI/CD tools need access to the artifact repository to download dependencies, pull images, or publish new releases. When Nexus is unavailable, pipelines can stall even when source code and build machines are functioning normally. Therefore, availability design must examine the request path, individual node health, and accessibility of the data shared by the nodes.
 
-Trong bài này, **tính sẵn sàng** là khả năng cung cấp đúng thao tác mà client cần trong khoảng thời gian cam kết. Một node trả lời được HTTP chưa chắc đã phục vụ được thao tác publish; một cụm có nhiều node cũng chưa chắc còn hoạt động nếu tất cả phụ thuộc vào cùng một PostgreSQL hoặc blob store đang gặp sự cố.
+In this lesson, **availability** means the ability to deliver the exact operations clients require within the committed timeframe. A node responding to HTTP may still be unable to handle publish operations; a multi-node cluster may still go offline if all nodes depend on the same failing PostgreSQL database or blob store.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt triển khai một node với cụm Nexus Repository High Availability (HA).
-- Giải thích vai trò của load balancer, PostgreSQL dùng chung và blob storage dùng chung.
-- Chọn endpoint kiểm tra phù hợp cho lưu lượng đọc và ghi.
-- Xây dựng quy trình theo dõi, loại node lỗi khỏi pool và kiểm chứng khả năng phục hồi.
-- Nhận diện các điểm lỗi chung mà cân bằng tải ở tầng ứng dụng không thể khắc phục.
+- Distinguish a single-node deployment from a Nexus Repository High Availability (HA) cluster.
+- Explain the roles of the load balancer, shared PostgreSQL, and shared blob storage.
+- Select appropriate check endpoints for read and write traffic.
+- Establish procedures to monitor, remove failed nodes from the pool, and verify recovery.
+- Identify shared failure points that application-layer load balancing cannot resolve.
 
-## 1. Xác định mục tiêu sẵn sàng
+## 1. Defining Availability Objectives
 
-Trước khi chọn số node hoặc thuật toán cân bằng tải, hãy xác định các thao tác mà hệ thống phải duy trì:
+Before choosing node counts or load-balancing algorithms, identify the operations the system must sustain:
 
-| Luồng sử dụng | Ví dụ trong Nexus | Điều cần duy trì |
+| Usage flow | Nexus example | What must be sustained |
 |---|---|---|
-| Tải artifact | Maven tải dependency, npm cài package, Docker pull image | Client nhận được artifact đúng và trong thời gian chấp nhận được |
-| Xuất bản artifact | Maven deploy, npm publish, Docker push | Request ghi hoàn tất và artifact có thể được đọc lại |
-| Truy cập proxy/group | CI lấy dependency qua group repository có thành viên proxy | Artifact đã cache vẫn có thể được phân phối; cache miss cần truy cập được upstream |
-| Quản trị | REST API, giao diện quản trị, tác vụ nền | Quản trị viên xem được trạng thái và thực hiện thao tác cần thiết |
+| Artifact download | Maven downloading dependencies, npm installing packages, Docker pulling images | Clients receive the right artifact within an acceptable time |
+| Artifact publish | Maven deploy, npm publish, Docker push | Write requests complete and artifacts can be read back |
+| Proxy/group access | CI fetching dependencies through a group repository containing proxy members | Cached artifacts remain servable; cache misses can reach upstream |
+| Administration | REST API, admin UI, background tasks | Administrators can inspect status and perform required tasks |
 
-Không nên gộp tất cả vào một chỉ số “HTTP 200”. Một hệ thống có thể vẫn phục vụ tải artifact nhưng đang ở chế độ chỉ đọc; cũng có thể trả lời request nhanh với artifact đã cache trong khi không thể lấy package mới từ upstream.
+Do not lump everything into a single "HTTP 200" metric. A system may still serve artifact downloads while stuck in read-only mode; it may also answer requests quickly for cached artifacts while unable to fetch new packages from upstream.
 
-Hãy định nghĩa các chỉ số dịch vụ (SLI) từ góc nhìn client, chẳng hạn tỷ lệ request tải thành công, tỷ lệ publish thành công, độ trễ p95/p99 và tỷ lệ pipeline thất bại do không truy cập được Nexus. Sau đó đặt mục tiêu dịch vụ (SLO) dựa trên yêu cầu thực tế của tổ chức. Cần đo riêng luồng đọc và luồng ghi vì hai luồng có điều kiện sẵn sàng khác nhau.
+Define service level indicators (SLIs) from the client's perspective, such as download success rate, publish success rate, p95/p99 latency, and pipeline failure rate caused by Nexus unavailability. Then set service level objectives (SLOs) based on actual organizational requirements. Measure read and write flows separately because they have different availability conditions.
 
-## 2. Chọn mô hình triển khai
+## 2. Selecting a Deployment Model
 
-### 2.1. Một node
+### 2.1. Single Node
 
-Triển khai một node phù hợp với môi trường thử nghiệm, nhóm nhỏ hoặc dịch vụ có thể chấp nhận thời gian khôi phục sau sự cố. Cấu hình đơn giản hơn và ít thành phần hạ tầng hơn, nhưng node ứng dụng trở thành điểm lỗi đơn: khi máy chủ, JVM hoặc dịch vụ Nexus dừng, client không còn endpoint khác để sử dụng.
+A single-node deployment suits testing environments, small teams, or services that can tolerate post-incident recovery time. Configuration is simpler and involves fewer infrastructure components, but the application node becomes a single point of failure: when the host, JVM, or Nexus service stops, clients have no alternate endpoint.
 
-Sao lưu giúp khôi phục dữ liệu sau sự cố, nhưng không tự tạo ra khả năng tiếp tục phục vụ trong lúc node đang hỏng. Nếu yêu cầu nghiệp vụ đòi hỏi thời gian gián đoạn ngắn, cần đánh giá mô hình HA và cả tính sẵn sàng của database, storage, load balancer cùng mạng kết nối.
+Backups help restore data after an incident, but do not provide continuity while the node is down. If business requirements demand short downtime, evaluate an HA model along with the availability of the database, storage, load balancer, and network connectivity.
 
-### 2.2. Cụm High Availability
+### 2.2. High Availability Cluster
 
-Nexus Repository HA triển khai nhiều node ứng dụng cùng hoạt động phía sau một application load balancer. Các node cùng truy cập một PostgreSQL bên ngoài và cùng sử dụng blob storage. Khi một node ngừng phục vụ, load balancer có thể chuyển request mới đến node còn khỏe.
+Nexus Repository HA runs multiple active application nodes behind an application load balancer. The nodes access a single external PostgreSQL database and share blob storage. When a node stops serving, the load balancer can route new requests to healthy nodes.
 
-HA là tính năng yêu cầu entitlement/license phù hợp của Nexus Repository. Bảng tính năng hiện hành liệt kê HA ở các tier Pro, Pro+ và Enterprise; cần xác nhận edition và quyền sử dụng của môi trường trước khi thiết kế. Không nên mặc định Community Edition có thể chạy cụm HA.
+HA is a feature requiring the appropriate Nexus Repository entitlement/license. The current feature matrix lists HA in Pro, Pro+, and Enterprise tiers; confirm your environment's edition and license entitlement before designing. Do not assume Community Edition can run an HA cluster.
 
-Kiến trúc khái quát:
+Architectural overview:
 
 ```mermaid
 flowchart TB
-    C[Developer và CI/CD clients]
+    C[Developers and CI/CD clients]
     LB[Application Load Balancer]
-    subgraph APP[Cụm Nexus Repository trong cùng data center]
+    subgraph APP[Nexus Repository cluster in the same data center]
         N1[Nexus node A]
         N2[Nexus node B]
         N3[Nexus node C]
@@ -66,37 +66,37 @@ flowchart TB
     N3 --> BS
 ```
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-- **Load balancer** cung cấp một địa chỉ ổn định cho client, kiểm tra node và phân phối request đến node đủ điều kiện phục vụ.
-- **Nexus nodes** xử lý giao thức Maven, npm, Docker và các định dạng repository khác. Các node phải chạy cùng phiên bản và cùng cấu hình Nexus theo yêu cầu triển khai HA.
-- **PostgreSQL bên ngoài** lưu metadata và trạng thái quản lý mà các node cần nhìn thấy thống nhất. HA của Nexus yêu cầu database bên ngoài; không dùng embedded H2 làm database cho cụm HA.
-- **Blob storage dùng chung** chứa nội dung artifact. Mọi node đang hoạt động phải truy cập được cùng blob store với độ trễ thấp.
+- **Load balancer** provides a stable address for clients, checks nodes, and distributes requests to eligible nodes.
+- **Nexus nodes** handle Maven, npm, Docker, and other repository formats. Nodes must run the same version and identical Nexus configuration per HA deployment requirements.
+- **External PostgreSQL** stores metadata and management state that all nodes must see consistently. Nexus HA requires an external database; do not use embedded H2 as the database for an HA cluster.
+- **Shared blob storage** holds artifact content. Every active node must access the same blob store with low latency.
 
-Tài liệu Sonatype yêu cầu tối thiểu hai node cho HA và khuyến nghị đặt mỗi node trên máy chủ riêng để một sự cố phần cứng không làm mất nhiều node cùng lúc. Các node HA phải được triển khai trong cùng một data center. Không kéo một cụm HA qua nhiều data center hoặc region vì độ trễ database và tương tác dữ liệu có thể gây vấn đề; nhu cầu phân phối đa vùng nên được thiết kế bằng mô hình federation hoặc disaster recovery phù hợp.
+Sonatype documentation requires at least two nodes for HA and recommends placing each node on a separate server so a hardware failure does not take out multiple nodes at once. HA nodes must be deployed within the same data center. Do not stretch an HA cluster across multiple data centers or regions, as database latency and data interactions can cause issues; multi-region distribution needs should be designed using appropriate federation or disaster recovery models.
 
-HA chỉ tăng khả năng chịu lỗi ở những thành phần đã được dự phòng. Nếu load balancer, PostgreSQL, blob storage hoặc kết nối mạng chung vẫn là điểm lỗi đơn thì cụm nhiều node vẫn có thể ngừng hoạt động hoàn toàn.
+HA only increases fault tolerance for components that are made redundant. If the load balancer, PostgreSQL, blob storage, or shared network connectivity remains a single point of failure, a multi-node cluster can still experience complete downtime.
 
-## 3. Thiết kế cân bằng tải
+## 3. Load Balancing Design
 
-### 3.1. Luồng request
+### 3.1. Request Flow
 
-Client nên dùng một hostname ổn định, ví dụ `nexus.example.internal`. DNS trỏ hostname đến load balancer; load balancer chuyển request đến các node Nexus đang ở trạng thái sẵn sàng. Cách này giúp cấu hình Maven, npm, Docker và CI/CD không phải thay đổi khi một node được bảo trì hoặc thay thế.
+Clients should use a stable hostname, such as `nexus.example.internal`. DNS points the hostname to the load balancer; the load balancer forwards requests to ready Nexus nodes. This ensures Maven, npm, Docker, and CI/CD configurations do not need to change when a node undergoes maintenance or replacement.
 
-Có thể dùng HAProxy, NGINX, Apache HTTP Server hoặc dịch vụ load balancer của cloud. Công cụ cụ thể phụ thuộc nền tảng, nhưng cần giải quyết các việc sau:
+You can use HAProxy, NGINX, Apache HTTP Server, or a cloud load-balancer service. The specific tool depends on the platform, but it must handle the following:
 
-1. **Phân phối request:** chọn thuật toán như round-robin hoặc least-connections dựa trên đặc điểm tải. Round-robin phù hợp khi các node có năng lực tương đương và request tương đối đồng đều; least-connections có thể hữu ích khi thời gian truyền artifact chênh lệch lớn. Cần đo thực tế thay vì mặc định một thuật toán luôn tốt hơn.
-2. **Kiểm tra node:** gửi health probe trực tiếp đến từng node và ngừng gửi request mới đến node không đạt điều kiện.
-3. **Giữ nguyên ngữ nghĩa HTTP:** chuyển đúng method, path, header và thông tin HTTPS cần thiết. Nếu kết thúc TLS tại load balancer, cấu hình proxy header và URL công khai sao cho Nexus tạo URL nhất quán.
-4. **Cho phép truyền artifact lớn:** đặt timeout, idle timeout và giới hạn kích thước request phù hợp với các gói Maven, npm hoặc Docker layer. Một timeout quá ngắn có thể làm hỏng upload/download dài dù node vẫn khỏe.
-5. **Rút node khỏi pool có kiểm soát:** trước khi dừng hoặc nâng cấp node, đánh dấu node ngừng nhận request mới, chờ các request đang chạy hoàn tất trong giới hạn vận hành, rồi mới dừng dịch vụ.
-6. **Dự phòng chính load balancer:** nếu chỉ có một load balancer mà không có cơ chế dự phòng, nó trở thành điểm lỗi đơn mới.
+1. **Request distribution:** choose an algorithm such as round-robin or least-connections based on traffic characteristics. Round-robin works well when nodes have equal capacity and requests are relatively uniform; least-connections can help when artifact transfer times vary widely. Measure in practice rather than assuming one algorithm is always superior.
+2. **Node probing:** send health probes directly to each node and stop routing new requests to nodes failing the check.
+3. **Preserving HTTP semantics:** forward the exact method, path, headers, and required HTTPS information. If terminating TLS at the load balancer, configure proxy headers and the public URL so Nexus generates consistent URLs.
+4. **Supporting large artifact transfers:** set timeouts, idle timeouts, and request size limits appropriate for Maven packages, npm tarballs, or Docker layers. Too short a timeout can break long uploads/downloads even when the node is healthy.
+5. **Controlled node draining:** before stopping or upgrading a node, mark it to stop receiving new requests, wait for in-flight requests to finish within operational limits, and then stop the service.
+6. **Redundancy for the load balancer itself:** if there is only a single load balancer without redundancy, it becomes the new single point of failure.
 
-Với Docker, cần kiểm tra kỹ cách ánh xạ hostname, port và repository qua reverse proxy. Nhiều Docker repository có thể cần cấu hình reverse proxy bên ngoài theo hướng dẫn triển khai Docker của Nexus; không nên áp dụng một quy tắc rewrite URL chung cho mọi định dạng.
+For Docker, carefully verify how hostnames, ports, and repositories map through the reverse proxy. Multiple Docker repositories may require external reverse proxy configuration per Nexus's Docker deployment guide; do not apply a single generic URL rewrite rule across all formats.
 
-### 3.2. Ví dụ cấu hình health check ở load balancer
+### 3.2. Example Load Balancer Health Check Configuration
 
-Đoạn HAProxy sau chỉ minh họa cách kiểm tra khả năng phục vụ đọc. Địa chỉ node, port, thuật toán, chu kỳ kiểm tra và ngưỡng loại node cần được điều chỉnh theo môi trường:
+The following HAProxy snippet illustrates how to check read readiness. Node addresses, ports, algorithm, check intervals, and node removal thresholds must be tuned to your environment:
 
 ```haproxy
 backend nexus_read_nodes
@@ -107,186 +107,186 @@ backend nexus_read_nodes
     server nexus02 10.20.0.12:8081 check inter 5s fall 3 rise 2
 ```
 
-Nếu pool này nhận cả request publish và yêu cầu node phải cho phép ghi, có thể kiểm tra `/service/rest/v1/status/writable` thay cho `/service/rest/v1/status`. Điều kiện kiểm tra phải khớp với mục tiêu của pool: node chỉ đọc có thể vẫn phù hợp cho tải artifact, nhưng không phù hợp để nhận publish.
+If this pool also receives publish requests and requires nodes to accept writes, probe `/service/rest/v1/status/writable` instead of `/service/rest/v1/status`. The check condition must match the pool's purpose: a read-only node may still serve artifact downloads, but is unsuitable for receiving publishes.
 
-Không sao chép nguyên cấu hình minh họa vào production mà chưa kiểm tra phiên bản HAProxy, TLS, proxy header, timeout, Docker routing, giới hạn upload và hành vi khi drain node. Health check cần được thử trực tiếp trên từng node trước khi bật chuyển traffic tự động.
+Do not copy the illustrative configuration straight into production without checking HAProxy version, TLS, proxy headers, timeouts, Docker routing, upload limits, and node drain behavior. Health checks should be tested directly against each node before enabling automated traffic shifting.
 
-## 4. Kiểm tra sẵn sàng và sức khỏe
+## 4. Readiness and Health Checks
 
-Ba khái niệm thường bị nhầm lẫn:
+Three concepts are frequently confused:
 
-- **Liveness** trả lời câu hỏi tiến trình còn hoạt động và có thể tiếp tục chạy hay không. Nếu liveness thất bại liên tục, nền tảng có thể khởi động lại tiến trình. Không nên dùng lỗi tạm thời của database hoặc blob storage làm lý do tự động restart tất cả node.
-- **Readiness** trả lời câu hỏi node có nên nhận request mới hay không. Readiness phải phản ánh loại request mà node được giao xử lý, ví dụ chỉ đọc hoặc đọc và ghi.
-- **Deep health/diagnostics** cung cấp thông tin chi tiết về các kiểm tra hệ thống để quản trị viên điều tra nguyên nhân. Một cảnh báo chẩn đoán không phải lúc nào cũng đồng nghĩa node cần bị loại khỏi mọi luồng traffic.
+- **Liveness** answers whether the process is still running and able to continue executing. If liveness fails repeatedly, the platform may restart the process. Do not use transient database or blob storage errors as a trigger to automatically restart all nodes.
+- **Readiness** answers whether a node should receive new requests. Readiness must reflect the type of traffic the node is assigned to handle, such as read-only or read-and-write.
+- **Deep health/diagnostics** provide detailed system check information for administrators investigating root causes. A diagnostic warning does not always mean a node must be pulled from all traffic.
 
-Nexus Repository cung cấp các Status API sau cho self-hosted deployment:
+Nexus Repository provides the following Status APIs for self-hosted deployments:
 
-| Endpoint | Ý nghĩa | Mã phản hồi được tài liệu mô tả | Cách sử dụng |
+| Endpoint | Meaning | Documented response codes | Usage |
 |---|---|---|---|
-| `GET /service/rest/v1/status` | Kiểm tra instance có thể phục vụ request đọc | `200` nếu phục vụ được đọc; `503` nếu không | Readiness cho luồng tải artifact |
-| `GET /service/rest/v1/status/writable` | Kiểm tra instance có thể phục vụ cả đọc và ghi, tức không ở chế độ read-only | `200` nếu phục vụ được đọc/ghi; `503` nếu không | Readiness cho luồng publish artifact |
-| `GET /service/rest/v1/status/check` | Trả về kết quả các system status checks | Đọc nội dung JSON để xem từng check | Chẩn đoán và giám sát chi tiết |
+| `GET /service/rest/v1/status` | Checks if the instance can serve read requests | `200` if able to serve reads; `503` if not | Readiness for artifact download traffic |
+| `GET /service/rest/v1/status/writable` | Checks if the instance can serve both reads and writes, i.e., not in read-only mode | `200` if able to serve reads/writes; `503` if not | Readiness for artifact publish traffic |
+| `GET /service/rest/v1/status/check` | Returns results of system status checks | Parse JSON payload to inspect each check | Diagnostics and detailed monitoring |
 
-Từ Nexus Repository 3.81 trở đi, endpoint kiểm tra hệ thống là `/service/rest/v1/status/check`. Các phiên bản trước 3.81 dùng `/service/metrics/healthcheck`; endpoint cũ đã được thay thế trong tài liệu hiện hành. Luôn đối chiếu API theo đúng phiên bản đang triển khai.
+From Nexus Repository 3.81 onward, the system check endpoint is `/service/rest/v1/status/check`. Versions prior to 3.81 used `/service/metrics/healthcheck`; the older endpoint has been replaced in current documentation. Always verify APIs against the exact deployed version.
 
-Ví dụ kiểm tra từ máy có thể truy cập Nexus:
+Example checks from a host with access to Nexus:
 
 ```bash
-# Kiểm tra khả năng phục vụ đọc
+# Check read availability
 curl -sS -o /dev/null -w '%{http_code}\n' \
   http://nexus01:8081/service/rest/v1/status
 
-# Kiểm tra khả năng phục vụ đọc và ghi
+# Check read and write availability
 curl -sS -o /dev/null -w '%{http_code}\n' \
   http://nexus01:8081/service/rest/v1/status/writable
 
-# Lấy kết quả các kiểm tra hệ thống để chẩn đoán
+# Retrieve system status check results for diagnostics
 curl -sS \
   http://nexus01:8081/service/rest/v1/status/check
 ```
 
-Hai lệnh đầu phù hợp để kiểm tra mã HTTP của endpoint. Lệnh thứ ba trả về dữ liệu JSON về từng status check; cần đọc trạng thái `healthy`, thông điệp và chi tiết của từng mục thay vì chỉ dựa vào việc request HTTP có kết nối được hay không.
+The first two commands are suited for checking HTTP status codes. The third command returns JSON data for each status check; inspect the `healthy` status, message, and details of each item rather than relying solely on whether the HTTP request connects.
 
-**Giới hạn quan trọng:** Sonatype nêu rõ các Status API chỉ phản ánh trạng thái nội bộ của Nexus. Chúng yêu cầu port truy cập được và Java đang chạy, nhưng không thay thế kiểm tra phần cứng, không xác nhận external database có thể kết nối và không xác nhận ổ đĩa/blob storage có thể truy cập. Vì vậy, hệ thống giám sát cần có probe riêng cho PostgreSQL, blob storage, dung lượng đĩa, filesystem, network, DNS và TLS.
+**Critical limitation:** Sonatype explicitly notes that Status APIs only reflect Nexus's internal state. They require an accessible port and running Java, but do not replace hardware checks, do not verify external database connectivity, and do not confirm disk/blob storage accessibility. Therefore, your monitoring system needs separate probes for PostgreSQL, blob storage, disk capacity, filesystems, networking, DNS, and TLS.
 
-Trong giao diện Nexus, quản trị viên có thể xem Status/Status Checks và trạng thái từng node trong cụm HA. Một số kiểm tra hữu ích gồm Blob Stores Ready, Read-Only Detector, Transactions, File Descriptors và Thread Deadlock Detector. Trạng thái giao diện có thể mất vài phút để cập nhật sau khi sự cố được khắc phục, nên cần kết hợp với log, metric và probe bên ngoài.
+In the Nexus UI, administrators can view Status/Status Checks and the status of each node in an HA cluster. Useful checks include Blob Stores Ready, Read-Only Detector, Transactions, File Descriptors, and Thread Deadlock Detector. UI status may take several minutes to update after an issue is resolved, so combine it with logs, metrics, and external probes.
 
-Đừng nhầm **System Status Checks** với **Repository Health Check (RHC)**. RHC phân tích rủi ro bảo mật của các thành phần trong proxy repository, chẳng hạn lỗ hổng và cảnh báo license; nó không phải endpoint đo khả năng phục vụ request của node.
+Do not confuse **System Status Checks** with **Repository Health Check (RHC)**. RHC analyzes security risks of components in proxy repositories, such as vulnerabilities and license alerts; it is not an endpoint measuring a node's ability to serve requests.
 
-## 5. Thiết kế dữ liệu dùng chung
+## 5. Shared Data Design
 
-Trong cụm HA, các node phải nhìn thấy cùng một trạng thái artifact. Hai nhóm dữ liệu dùng chung quan trọng nhất là metadata trong PostgreSQL và nội dung artifact trong blob storage.
+In an HA cluster, nodes must observe the exact same artifact state. The two most important shared data groups are metadata in PostgreSQL and artifact content in blob storage.
 
-### 5.1. PostgreSQL dùng chung
+### 5.1. Shared PostgreSQL
 
-PostgreSQL lưu metadata và trạng thái quản lý để các node biết repository, component, asset và cấu hình tương ứng. Tất cả node Nexus trong cụm kết nối đến cùng external PostgreSQL theo cấu hình được Sonatype hỗ trợ.
+PostgreSQL stores metadata and management state so nodes know repositories, components, assets, and corresponding configurations. All Nexus nodes in the cluster connect to the same external PostgreSQL instance in a Sonatype-supported configuration.
 
-Database phải có hiệu năng và kết nối độ trễ thấp. Khi tăng số node ứng dụng, số request và kết nối đến database cũng có thể tăng; database, connection pool, IOPS và mạng có thể trở thành nút thắt. Vì vậy, thêm node Nexus không đồng nghĩa năng lực toàn hệ thống tăng tuyến tính.
+The database must provide high performance and low-latency connectivity. As application node count grows, request and connection counts to the database can also rise; the database, connection pool, IOPS, and network can become bottlenecks. Therefore, adding Nexus nodes does not linearly scale overall system capacity.
 
-Thiết kế HA cho PostgreSQL phải tuân theo topology được hỗ trợ. Không giả định Nexus hỗ trợ PostgreSQL active/active multi-primary; tài liệu yêu cầu hệ thống Nexus không chạy trên một cụm PostgreSQL active/active. Có thể sử dụng dịch vụ PostgreSQL được quản lý hoặc kiến trúc primary/standby có failover theo hướng dẫn và ma trận hỗ trợ của Sonatype.
+PostgreSQL HA design must follow supported topologies. Do not assume Nexus supports active/active multi-primary PostgreSQL; documentation specifies that Nexus systems must not run on an active/active PostgreSQL cluster. Managed PostgreSQL services or primary/standby architectures with failover may be used according to Sonatype guidance and support matrices.
 
-### 5.2. Blob storage dùng chung
+### 5.2. Shared Blob Storage
 
-Blob store chứa bytes thực tế của artifact, ví dụ JAR, npm package, Docker layer và các file metadata đi kèm. Trong HA, blob storage phải ở vị trí dùng chung mà tất cả node đang hoạt động truy cập được. Tùy nền tảng và phiên bản, lựa chọn có thể là object storage hoặc network storage được hỗ trợ.
+The blob store holds the actual bytes of artifacts, such as JARs, npm packages, Docker layers, and associated metadata files. In HA, blob storage must reside in a shared location accessible by all active nodes. Depending on the platform and version, options may be supported object storage or network storage.
 
-Các yêu cầu thiết kế chính:
+Key design requirements:
 
-- Mỗi node phải truy cập cùng blob store và cùng nội dung artifact.
-- Đường truyền từ node đến storage cần ổn định, có độ trễ và thông lượng phù hợp với tải.
-- Quyền truy cập, credential, encryption và network policy phải nhất quán giữa các node.
-- Theo dõi lỗi đọc/ghi, latency, quota, dung lượng và trạng thái sẵn sàng của storage.
-- Khi di chuyển blob store hiện hữu sang vị trí dùng chung, thực hiện theo quy trình Sonatype. Tài liệu yêu cầu chuyển instance sang read-only trong bước di chuyển để tránh làm hỏng tính nhất quán database trong quá trình chuyển dữ liệu.
+- Every node must access the same blob store and the same artifact content.
+- Network paths from nodes to storage must be stable, with latency and throughput matched to load.
+- Permissions, credentials, encryption, and network policies must be consistent across nodes.
+- Monitor read/write errors, latency, quotas, capacity, and storage availability.
+- When migrating an existing blob store to a shared location, follow Sonatype procedures. Documentation requires switching the instance to read-only during migration to avoid corrupting database consistency while moving data.
 
-Không tạo một bản blob store độc lập trên từng node rồi kỳ vọng load balancer tự đồng bộ nội dung. Nếu node A ghi artifact vào disk riêng của A, request tiếp theo được chuyển đến node B có thể không tìm thấy bytes tương ứng. Cụm HA cần storage dùng chung theo đúng thiết kế, không phải các bản sao cục bộ không có cơ chế đồng bộ được hỗ trợ.
+Never create an independent blob store on each node and expect the load balancer to synchronize content automatically. If node A writes an artifact to A's local disk, a subsequent request routed to node B will not find the corresponding bytes. An HA cluster requires shared storage by design, not local copies without a supported synchronization mechanism.
 
-### 5.3. Dữ liệu cục bộ theo node
+### 5.3. Per-Node Local Data
 
-Mỗi node vẫn có thư mục dữ liệu cục bộ phục vụ vận hành, chẳng hạn log và file tạm theo cách triển khai. Log của từng node cần được thu thập theo node để điều tra lỗi. Không nên tùy tiện dùng chung toàn bộ thư mục dữ liệu của Nexus giữa nhiều node; chỉ chia sẻ những thành phần mà kiến trúc HA và tài liệu Sonatype yêu cầu chia sẻ.
+Each node still maintains a local data directory for operational purposes, such as logs and temporary files depending on deployment method. Logs from each node should be collected per node for troubleshooting. Do not arbitrarily share the entire Nexus data directory across multiple nodes; share only the components required by the HA architecture and Sonatype documentation.
 
-Có thể phân biệt như sau:
+They can be distinguished as follows:
 
-| Thành phần | Phạm vi | Mục đích |
+| Component | Scope | Purpose |
 |---|---|---|
-| PostgreSQL | Dùng chung | Metadata và trạng thái quản lý |
-| Blob storage | Dùng chung | Nội dung artifact |
-| Cấu hình Nexus | Đồng nhất trên mọi node | Bảo đảm node có cùng phiên bản và hành vi |
-| Log, file tạm và dữ liệu vận hành riêng | Theo từng node | Chẩn đoán và vận hành node |
+| PostgreSQL | Shared | Metadata and management state |
+| Blob storage | Shared | Artifact content |
+| Nexus configuration | Identical across all nodes | Ensures nodes share the same version and behavior |
+| Logs, temporary files, and node-specific runtime data | Per node | Diagnostics and node operation |
 
-### 5.4. Tính nhất quán và sao lưu
+### 5.4. Consistency and Backups
 
-Database và blob storage có quan hệ với nhau: metadata tham chiếu đến nội dung artifact. Sao lưu riêng database hoặc riêng blob store có thể tạo ra trạng thái không đồng bộ khi khôi phục. Kế hoạch backup/restore phải tuân theo quy trình nhất quán của Sonatype, ghi rõ thứ tự, điểm khôi phục, RPO và RTO, đồng thời lưu bản sao ở vị trí độc lập với hạ tầng production.
+The database and blob storage are interdependent: metadata references artifact content. Backing up only the database or only the blob store can create an out-of-sync state upon recovery. Backup/restore plans must follow Sonatype consistency procedures, specifying order, recovery point, RPO, and RTO, while storing copies in a location independent of production infrastructure.
 
-HA không thay thế backup. HA giúp tiếp tục phục vụ khi một số thành phần dự phòng bị lỗi; backup giúp khôi phục sau xóa nhầm, hỏng dữ liệu hoặc thảm họa vượt quá phạm vi cụm. Cần diễn tập restore định kỳ và xác minh cả khả năng tìm kiếm metadata lẫn tải được bytes của artifact sau khôi phục.
+HA does not replace backups. HA maintains service when redundant components fail; backups recover from accidental deletion, data corruption, or disasters exceeding cluster scope. Rehearse restores regularly and verify both metadata searchability and downloading artifact bytes after recovery.
 
-## 6. Giám sát và xử lý sự cố
+## 6. Monitoring and Incident Response
 
-Giám sát cần nhìn được cả request đầu cuối và từng dependency. Một dashboard vận hành hữu ích nên kết hợp:
+Monitoring must observe both end-to-end requests and each dependency. A useful operational dashboard should combine:
 
-| Lớp | Chỉ số hoặc tín hiệu nên theo dõi | Dấu hiệu cần điều tra |
+| Layer | Metrics or signals to track | Signs requiring investigation |
 |---|---|---|
-| Client và CI/CD | Tỷ lệ tải/publish thành công, lỗi theo định dạng, thời gian hoàn tất pipeline | Nhiều pipeline lỗi cùng lúc hoặc chỉ một định dạng bị ảnh hưởng |
-| Load balancer | Số node healthy, request rate, active connections, latency, 4xx/5xx, timeout | Node liên tục bị loại/đưa lại vào pool, request timeout tăng |
-| Nexus node | CPU, heap, GC, thread, file descriptors, log lỗi, Status Checks | JVM quá tải, deadlock, transaction retry tăng, node read-only |
-| PostgreSQL | Connection usage, query latency, CPU, IOPS, lock, replication/failover state | Tất cả node chậm cùng lúc hoặc lỗi ghi metadata |
-| Blob storage | Read/write latency, error rate, quota, capacity, network throughput | Download/upload lỗi dù node vẫn báo sẵn sàng |
-| Network | Packet loss, DNS, TLS certificate, băng thông giữa node và dependency | Lỗi chập chờn hoặc chỉ xảy ra ở một subnet/zone |
+| Client and CI/CD | Download/publish success rate, errors by format, pipeline completion time | Multiple pipelines failing simultaneously or a single format affected |
+| Load balancer | Healthy node count, request rate, active connections, latency, 4xx/5xx, timeouts | Nodes flapping in/out of the pool, rising request timeouts |
+| Nexus node | CPU, heap, GC, threads, file descriptors, error logs, Status Checks | JVM overload, deadlock, rising transaction retries, read-only node |
+| PostgreSQL | Connection usage, query latency, CPU, IOPS, locks, replication/failover state | All nodes slowing simultaneously or metadata write errors |
+| Blob storage | Read/write latency, error rate, quota, capacity, network throughput | Downloads/uploads failing even though nodes report ready |
+| Network | Packet loss, DNS, TLS certificates, bandwidth between nodes and dependencies | Intermittent failures or isolated to a single subnet/zone |
 
-Nên đặt cảnh báo theo ngưỡng SLO và baseline tải. Ví dụ, cảnh báo khi tỷ lệ publish thất bại vượt mục tiêu trong một cửa sổ thời gian, khi không còn node healthy, khi PostgreSQL gần cạn connection hoặc khi blob store không còn đủ dung lượng. Không dùng một ngưỡng CPU đơn lẻ để kết luận Nexus đã mất sẵn sàng.
+Set alerts based on SLO thresholds and traffic baselines. For example, alert when publish failure rate exceeds target over a time window, when zero healthy nodes remain, when PostgreSQL nears connection exhaustion, or when the blob store runs low on space. Never use a single CPU threshold to conclude Nexus has lost availability.
 
-### 6.1. Phân tích theo phạm vi lỗi
+### 6.1. Failure-Scope Analysis
 
-| Triệu chứng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First checks | Remediation |
 |---|---|---|
-| Một node trả `503`, node khác vẫn hoạt động | Probe trực tiếp node lỗi, log Nexus, CPU/heap và kết nối từ node đến DB/blob store | Đưa node lỗi khỏi pool; sửa nguyên nhân, kiểm tra Status Checks rồi mới đưa lại vào pool |
-| Tất cả node cùng chậm hoặc lỗi | PostgreSQL, blob storage, network dùng chung và load balancer | Xác định dependency chung bị nghẽn; tăng node ứng dụng không giải quyết được lỗi của dependency |
-| Tải artifact được nhưng publish thất bại | `/status/writable`, chế độ read-only, quyền repository và trạng thái PostgreSQL/blob store | Xác minh quyền ghi và dependency trước khi khôi phục luồng publish |
-| Proxy repository lỗi khi lấy package mới | Kết nối từ Nexus đến upstream, DNS, TLS, remote rate limit và cache | Artifact đã cache có thể vẫn tải được; cache miss cần upstream hoạt động hoặc phương án nguồn thay thế |
-| Docker pull/push lỗi qua proxy | Hostname/port mapping, reverse proxy, TLS, timeout và giới hạn request | Kiểm tra cấu hình Docker riêng cho từng repository và đường truyền layer lớn |
-| Node khỏe nhưng artifact không đọc được | Blob Stores Ready, storage permission, object/network storage và metadata liên quan | Điều tra storage và tính nhất quán; không chỉ restart node hoặc chỉnh load balancer |
+| One node returns `503`, others remain operational | Probe failing node directly, Nexus logs, CPU/heap, and node-to-DB/blob store connectivity | Drain failing node from pool; fix root cause, verify Status Checks before returning it to pool |
+| All nodes slow or failing together | PostgreSQL, blob storage, shared network, and load balancer | Identify the bottlenecked shared dependency; adding application nodes will not fix a dependency failure |
+| Downloads succeed but publishes fail | `/status/writable`, read-only mode, repository permissions, and PostgreSQL/blob store status | Verify write permissions and dependencies before restoring publish traffic |
+| Proxy repository fails fetching new packages | Connectivity from Nexus to upstream, DNS, TLS, remote rate limits, and cache | Cached artifacts may still download; cache misses require working upstream or an alternate source |
+| Docker pull/push fails through proxy | Hostname/port mapping, reverse proxy, TLS, timeouts, and request limits | Check per-repository Docker configuration and large layer transfer paths |
+| Node healthy but artifacts unreadable | Blob Stores Ready, storage permissions, object/network storage, and related metadata | Investigate storage and consistency; do not merely restart nodes or tweak load balancer |
 
-Khi một node lỗi, thao tác an toàn thường là xác nhận node đó thực sự lỗi, rút node khỏi pool, giữ lại log và thông tin chẩn đoán, sau đó sửa hoặc thay node. Khi node đã khởi động lại, xác minh phiên bản, cấu hình, kết nối PostgreSQL, blob store và Status Checks trước khi nhận traffic. Tránh restart đồng loạt các node khi nguyên nhân có thể nằm ở dependency dùng chung.
+When a node fails, the safe action is usually to confirm it is genuinely failing, drain it from the pool, preserve logs and diagnostics, and then repair or replace it. Once the node restarts, verify version, configuration, PostgreSQL connectivity, blob store access, and Status Checks before admitting traffic. Avoid restarting all nodes simultaneously when the root cause may lie in a shared dependency.
 
-## 7. Ví dụ: giữ pipeline hoạt động khi một node dừng
+## 7. Example: Keeping Pipelines Running When a Node Stops
 
-Giả sử tổ chức có hai node Nexus trong cùng một data center, một PostgreSQL ngoài và một blob store dùng chung. CI/CD truy cập `nexus.example.internal` thông qua load balancer. Pipeline đọc dependency từ group repository và publish bản build mới vào hosted repository.
+Suppose an organization runs two Nexus nodes in the same data center, one external PostgreSQL database, and one shared blob store. CI/CD accesses `nexus.example.internal` through a load balancer. Pipelines read dependencies from a group repository and publish new builds to a hosted repository.
 
-Quy trình vận hành:
+Operational flow:
 
-1. Load balancer kiểm tra từng node bằng endpoint phù hợp. Vì pipeline vừa tải vừa publish, readiness cho pool cần phản ánh khả năng đọc và ghi.
-2. Node A dừng đột ngột. Probe của load balancer thất bại theo ngưỡng đã cấu hình và node A bị loại khỏi pool.
-3. Request mới được chuyển đến node B. Vì node B dùng cùng PostgreSQL và blob storage, nó có thể truy cập metadata và artifact chung.
-4. Pipeline tiếp tục nếu node B và các dependency dùng chung còn đủ năng lực. Một số request đang truyền qua node A có thể thất bại và cần client retry theo chính sách phù hợp.
-5. Quản trị viên kiểm tra log của node A, nguyên nhân dừng và trạng thái database/storage. Sau khi sửa, node A được khởi động lại và kiểm tra trực tiếp trước khi đưa vào pool.
+1. The load balancer probes each node using the appropriate endpoint. Because pipelines both download and publish, pool readiness must reflect both read and write capability.
+2. Node A stops abruptly. Load balancer probes fail past the configured threshold, and Node A is removed from the pool.
+3. New requests are routed to Node B. Because Node B uses the same PostgreSQL and blob storage, it can access shared metadata and artifacts.
+4. Pipelines continue if Node B and shared dependencies have sufficient capacity. Some in-flight requests through Node A may fail and require client retries per policy.
+5. Administrators inspect Node A's logs, root cause of the stop, and database/storage status. After remediation, Node A is restarted and checked directly before being returned to the pool.
 
-Nếu PostgreSQL hoặc blob storage dùng chung bị lỗi, cả hai node có thể cùng mất khả năng phục vụ. Load balancer không thể tạo metadata hoặc artifact thay cho dependency đó. Đây là lý do kiến trúc HA phải dự phòng và giám sát từng lớp, đồng thời diễn tập kịch bản lỗi database và storage riêng biệt trong môi trường kiểm thử.
+If the shared PostgreSQL or blob storage fails, both nodes can lose the ability to serve simultaneously. The load balancer cannot synthesize metadata or artifacts on behalf of that dependency. This is why an HA architecture must provide redundancy and monitoring at every layer, and why database and storage failure scenarios must be rehearsed separately in a test environment.
 
-## 8. Thực hành kiểm chứng HA
+## 8. Hands-On HA Verification
 
-Thực hiện bài tập trong môi trường staging có cấu hình tương tự production. Không mô phỏng lỗi bằng cách dừng database hoặc xóa dữ liệu trong môi trường production.
+Perform this exercise in a staging environment configured similarly to production. Never simulate failures by stopping the database or deleting data in production.
 
-### Bước 1: Ghi nhận baseline
+### Step 1: Record Baseline
 
-- Gọi trực tiếp `/service/rest/v1/status` và `/service/rest/v1/status/writable` trên từng node.
-- Gọi `/service/rest/v1/status/check` và lưu kết quả JSON.
-- Tải một artifact Maven, một package npm và một Docker image đại diện qua hostname của load balancer.
-- Publish một artifact kiểm thử vào hosted repository, sau đó tải lại và xác minh checksum.
-- Ghi nhận latency, tỷ lệ thành công và trạng thái từng node.
+- Call `/service/rest/v1/status` and `/service/rest/v1/status/writable` directly on each node.
+- Call `/service/rest/v1/status/check` and save the JSON output.
+- Download a representative Maven artifact, npm package, and Docker image via the load balancer hostname.
+- Publish a test artifact to a hosted repository, then download it again and verify its checksum.
+- Record latency, success rate, and the status of each node.
 
-### Bước 2: Kiểm tra failover của node
+### Step 2: Test Node Failover
 
-- Drain node A khỏi pool theo quy trình vận hành.
-- Dừng node A trong staging.
-- Lặp lại các thao tác tải và publish qua hostname chung.
-- Xác minh request mới được xử lý bởi node còn lại và dữ liệu vừa publish vẫn có thể đọc được.
-- Khởi động node A, kiểm tra trạng thái và đưa lại vào pool sau khi đạt điều kiện readiness.
+- Drain Node A from the pool following operational procedures.
+- Stop Node A in staging.
+- Repeat download and publish operations through the shared hostname.
+- Confirm new requests are served by the remaining node and newly published data remains readable.
+- Start Node A, verify status, and return it to the pool after readiness conditions pass.
 
-### Bước 3: Kiểm tra dependency và khôi phục
+### Step 3: Test Dependencies and Recovery
 
-- Trong một lần thử riêng, mô phỏng lỗi kết nối PostgreSQL hoặc blob storage theo cách an toàn của môi trường staging.
-- Quan sát sự khác biệt giữa probe của Nexus, probe dependency và cảnh báo trên dashboard.
-- Xác minh hệ thống không tự động restart hàng loạt node khi dependency dùng chung bị lỗi.
-- Thực hiện một bài diễn tập restore từ backup và xác minh artifact có thể tải được sau khôi phục.
+- In a separate test, simulate a PostgreSQL or blob storage connectivity failure using a method safe for staging.
+- Observe the difference between Nexus probes, dependency probes, and dashboard alerts.
+- Confirm the system does not trigger mass restarts of all nodes when a shared dependency fails.
+- Perform a backup restore drill and verify artifacts are downloadable after recovery.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Client dùng một hostname ổn định và không cần đổi cấu hình khi một node được drain.
-- Load balancer ngừng gửi request mới đến node không đạt readiness.
-- Luồng đọc và luồng ghi được kiểm tra theo điều kiện riêng.
-- PostgreSQL và blob storage có health monitoring độc lập.
-- Artifact được tải lại và checksum khớp sau khi node failover hoặc sau bài diễn tập restore.
-- Nhóm vận hành ghi lại thời gian phát hiện, thời gian khôi phục, dữ liệu có thể mất và hành động cần cải thiện.
+- Clients use a single stable hostname and require no configuration changes when a node is drained.
+- The load balancer stops sending new requests to nodes failing readiness checks.
+- Read and write flows are checked against separate conditions.
+- PostgreSQL and blob storage have independent health monitoring.
+- Artifacts re-download with matching checksums after node failover or a restore drill.
+- Operations documents detection time, recovery time, potential data loss, and follow-up improvements.
 
-## 9. Nguyên tắc thiết kế cần ghi nhớ
+## 9. Design Principles to Remember
 
-- Xác định riêng yêu cầu sẵn sàng cho tải artifact và publish artifact.
-- HA của Nexus cần license phù hợp, load balancer, ít nhất hai node, external PostgreSQL và blob storage dùng chung theo tài liệu Sonatype.
-- Các node phải đồng nhất phiên bản/cấu hình và có kết nối độ trễ thấp đến database, storage.
-- Dùng `/status` cho khả năng đọc, `/status/writable` cho khả năng đọc/ghi; dùng `/status/check` để xem chẩn đoán chi tiết.
-- Status API không thay thế monitoring cho PostgreSQL, blob storage, filesystem và network.
-- Cân bằng tải chỉ phân phối request; nó không sửa được điểm lỗi chung hoặc dữ liệu không nhất quán.
-- HA và backup phục vụ hai mục tiêu khác nhau. Cần cả failover test lẫn restore test.
+- Define availability requirements separately for artifact downloads and artifact publishes.
+- Nexus HA requires the appropriate license, a load balancer, at least two nodes, external PostgreSQL, and shared blob storage per Sonatype documentation.
+- Nodes must have uniform versions/configurations and low-latency connectivity to the database and storage.
+- Use `/status` for read readiness, `/status/writable` for read/write readiness; use `/status/check` for detailed diagnostics.
+- Status APIs do not replace monitoring for PostgreSQL, blob storage, filesystems, and networking.
+- Load balancing only distributes requests; it cannot fix shared points of failure or inconsistent data.
+- HA and backups serve two different goals. Both failover tests and restore tests are required.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype: High Availability Deployment](https://help.sonatype.com/en/high-availability-deployment.html)
 - [Sonatype: Requirements for High Availability](https://help.sonatype.com/en/system-requirements-for-high-availability-deployments.html)

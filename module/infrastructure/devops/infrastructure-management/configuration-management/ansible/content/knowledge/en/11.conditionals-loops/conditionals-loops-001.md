@@ -1,73 +1,73 @@
-# Viết `when` bằng biểu thức trả về boolean trong Ansible
+# Writing `when` with Boolean Expressions in Ansible
 
-## 1. Vì sao điều kiện `when` quan trọng?
+## 1. Why Does the `when` Condition Matter?
 
-Ansible tự động hóa cấu hình nhiều máy từ inventory, kết nối, playbook, module và các biến Jinja2. Khi cùng một playbook chạy trên nhiều hệ điều hành, môi trường hoặc phiên bản ứng dụng, không phải task nào cũng nên thực hiện trên mọi host. Từ khóa **`when`** giúp quyết định **có chạy một task cho host hoặc phần tử vòng lặp hiện tại hay không**.
+Ansible automates the configuration of multiple machines using inventory, connections, playbooks, modules, and Jinja2 variables. When the same playbook runs across multiple operating systems, environments, or application versions, not every task should execute on every host. The **`when`** keyword helps decide **whether to run a task for the current host or loop item**.
 
-Ví dụ: chỉ cài gói bằng APT trên máy thuộc họ Debian; chỉ tạo file cấu hình của một tính năng khi tính năng đó bật; chỉ xử lý một phần tử danh sách nếu phần tử có trạng thái phù hợp.
+For example: only install packages with APT on Debian-family machines; only create a feature's configuration file when that feature is enabled; only process a list item if the item has the appropriate state.
 
-Để dùng `when` an toàn, phải hiểu một nguyên tắc:
+To use `when` safely, you must understand one principle:
 
-> **Biểu thức của `when` cần được đánh giá thành giá trị đúng/sai (boolean) trong ngữ cảnh của task.** Khi đúng, Ansible thực thi task; khi sai, task bị bỏ qua (`skipped`).
+> **The `when` expression must evaluate to a true/false (boolean) value in the task's context.** When true, Ansible executes the task; when false, the task is skipped (`skipped`).
 
-`when` **không phải** lệnh shell `if` và không trực tiếp sửa hệ thống. Nó quyết định có gọi module hay không. Module sau đó vẫn phải được thiết kế đúng trạng thái mong muốn (*idempotence*), có quyền phù hợp và được kiểm tra khi chạy trên nhiều host.
+`when` is **not** a shell `if` statement and does not directly modify the system. It decides whether to invoke the module. The module itself must still be designed for the desired state (*idempotence*), have appropriate permissions, and be verified when running across multiple hosts.
 
-### Ba phạm vi thường gặp
+### Three Common Scopes
 
-| Phạm vi | Câu hỏi mà điều kiện trả lời | Ví dụ |
+| Scope | Question the condition answers | Example |
 |---|---|---|
-| Theo host | Host này có đặc điểm phù hợp không? | Họ OS là `Debian` |
-| Theo cấu hình | Biến/feature flag có cho phép task chạy không? | `web_feature_enabled` là true |
-| Theo phần tử loop | Phần tử hiện tại có cần xử lý không? | `item.enabled` là true |
+| Per host | Does this host have matching characteristics? | OS family is `Debian` |
+| Per configuration | Does the variable/feature flag allow the task to run? | `web_feature_enabled` is true |
+| Per loop item | Does the current item need to be processed? | `item.enabled` is true |
 
-Bài này tập trung vào **viết biểu thức boolean** cho `when`, kể cả so sánh, toán tử logic, biến thiếu, kiểu dữ liệu, facts và điều kiện trong vòng lặp. Đây là nền tảng để tổ chức playbook/roles có thể tái sử dụng mà không tùy tiện thay đổi các máy không thuộc phạm vi nghiệp vụ.
+This lesson focuses on **writing boolean expressions** for `when`, including comparisons, logical operators, missing variables, data types, facts, and conditionals in loops. This is the foundation for organizing reusable playbooks/roles without arbitrarily modifying machines outside the intended scope.
 
-## 2. Cú pháp cơ bản: viết biểu thức trực tiếp, không bọc `{{ }}`
+## 2. Basic Syntax: Write Expressions Directly, Without Wrapping in `{{ }}`
 
-Một task minh họa:
+An illustrative task:
 
 ~~~yaml
 ---
-- name: Minh họa điều kiện boolean
+- name: Demonstrate boolean condition
   hosts: web
   gather_facts: false
   vars:
     maintenance_enabled: true
   tasks:
-    - name: Thông báo khi bảo trì được bật
+    - name: Notify when maintenance is enabled
       ansible.builtin.debug:
-        msg: "Host {{ inventory_hostname }} đang ở chế độ bảo trì"
+        msg: "Host {{ inventory_hostname }} is in maintenance mode"
       when: maintenance_enabled
 ~~~
 
-`when: maintenance_enabled` là một **biểu thức điều kiện**. Do biến được khai báo boolean `true`, task `debug` chạy. Nếu đổi thành `false`, task bị bỏ qua.
+`when: maintenance_enabled` is a **conditional expression**. Because the variable is declared as boolean `true`, the `debug` task runs. If changed to `false`, the task is skipped.
 
-Cần phân biệt vị trí dùng Jinja2:
+Distinguish where Jinja2 delimiters are used:
 
 ~~~yaml
-- name: Cú pháp đúng
+- name: Correct syntax
   ansible.builtin.debug:
-    msg: "Môi trường hiện tại: {{ environment_name }}"
+    msg: "Current environment: {{ environment_name }}"
   when: environment_name == 'production'
 ~~~
 
-- Trong `msg`, `{{ environment_name }}` là **nội suy giá trị vào chuỗi**.
-- Trong `when`, viết **trực tiếp** `environment_name == 'production'` vì Ansible tự đánh giá biểu thức.
+- Inside `msg`, `{{ environment_name }}` is **value interpolation into a string**.
+- Inside `when`, write `environment_name == 'production'` **directly** because Ansible evaluates the expression itself.
 
-Tránh cách viết:
+Avoid writing:
 
 ~~~yaml
-# Không nên: bọc toàn bộ biểu thức trong {{ }}
+# Avoid: wrapping the entire expression in {{ }}
 when: "{{ environment_name == 'production' }}"
 ~~~
 
-Cách viết này có thể dẫn đến cảnh báo về điều kiện có dấu Jinja2 template và gây nhập nhằng kiểu dữ liệu. Với `when`, hãy viết biểu thức, **không render biểu thức thành chuỗi rồi đưa lại vào điều kiện**.
+This style can trigger warnings about Jinja2 template delimiters in conditionals and cause data type ambiguity. With `when`, write an expression—**do not render the expression into a string and pass it back into the condition**.
 
-Một phép so sánh như `environment_name == 'production'` tự cho kết quả boolean. Không cần thêm `== true` để “biến nó thành boolean”.
+A comparison like `environment_name == 'production'` already yields a boolean result. There is no need to append `== true` to "turn it into a boolean".
 
-## 3. Các kiểu giá trị: true, false, chuỗi, số và dữ liệu rỗng
+## 3. Value Types: true, false, Strings, Numbers, and Empty Data
 
-Một trong những lỗi phổ biến nhất là nhầm giá trị có tính *truthy/falsy* với boolean khai báo tường minh.
+One of the most common mistakes is confusing *truthy/falsy* values with an explicitly declared boolean.
 
 ~~~yaml
 vars:
@@ -79,319 +79,319 @@ vars:
   feature_text: "false"
 ~~~
 
-`feature_enabled` có kiểu boolean và bằng false. `feature_text` lại là **chuỗi văn bản** gồm các ký tự `f-a-l-s-e`, không phải boolean false. `retry_count` là số 0, còn `allowed_hosts` là danh sách rỗng.
+`feature_enabled` has a boolean type and equals false. `feature_text`, however, is a **text string** consisting of the characters `f-a-l-s-e`, not a boolean false. `retry_count` is the number 0, and `allowed_hosts` is an empty list.
 
-| Giá trị YAML | Kiểu thường nhận được | Điều nên làm |
+| YAML Value | Commonly Received Type | Recommended Action |
 |---|---|---|
-| `enabled: true` | Boolean | Dùng trực tiếp `when: enabled` |
-| `enabled: false` | Boolean | `when: enabled` sẽ không chạy |
-| `enabled: "false"` | String | Chuẩn hóa/kiểm tra kiểu; không dựa vào truthiness chuỗi |
-| `retries: 0` | Integer | So sánh theo ý nghĩa, ví dụ `retries > 0` |
-| `items: []` | List | Kiểm tra độ dài hoặc nội dung trước khi dùng |
-| `setting: null` | None/null | Xác định null hợp lệ hay phải báo lỗi |
-| Không có khai báo `setting` | Undefined | Dùng `is defined`, `default` hoặc `assert` |
+| `enabled: true` | Boolean | Use `when: enabled` directly |
+| `enabled: false` | Boolean | `when: enabled` will not run |
+| `enabled: "false"` | String | Normalize/check type; do not rely on string truthiness |
+| `retries: 0` | Integer | Compare meaningfully, e.g. `retries > 0` |
+| `items: []` | List | Check length or content before using |
+| `setting: null` | None/null | Decide whether null is valid or should raise an error |
+| Undeclared `setting` | Undefined | Use `is defined`, `default`, or `assert` |
 
-### Khi nào dùng filter `bool`?
+### When to Use the `bool` Filter?
 
-Nếu nguồn đầu vào có thể biểu diễn một cờ dưới dạng chuỗi, có thể viết:
+If an input source might represent a flag as a string, you can write:
 
 ~~~yaml
-- name: Bật tính năng khi cấu hình yêu cầu
+- name: Enable feature when configuration requests it
   ansible.builtin.debug:
-    msg: "Đã bật tính năng"
+    msg: "Feature is enabled"
   when: feature_enabled | default(false) | bool
 ~~~
 
-`default(false)` bảo đảm trường hợp **chưa khai báo** được hiểu là tắt; `bool` chuyển những giá trị boolean hoặc cách biểu diễn mà filter hỗ trợ về kiểu boolean. Tuy nhiên, không phải chuỗi tùy ý nào cũng có cách diễn giải rõ ràng. Với biến quan trọng, nên chuẩn hóa và **xác thực đầu vào** ở đầu play/role thay vì chấp nhận mọi chuỗi.
+`default(false)` ensures the **undeclared** case is treated as disabled; `bool` converts boolean values or representations supported by the filter to a boolean type. However, not every arbitrary string has a clear interpretation. For critical variables, it is better to normalize and **validate inputs** at the beginning of the play/role instead of accepting arbitrary strings.
 
-Đặc biệt:
+Specifically:
 
-- Đừng dùng `default(true, true)` cho cờ bảo mật nếu giá trị false cần được tôn trọng.
-- Đừng gán `"false"` rồi mặc định mọi phép kiểm tra sẽ hiểu chính xác như YAML `false`.
-- Đừng biến một cấu hình bắt buộc thành `false` chỉ để playbook chạy qua bước thiếu biến; hãy báo lỗi nếu thiếu dữ liệu phải có.
+- Do not use `default(true, true)` for security flags if an explicit false value must be respected.
+- Do not assign `"false"` and assume every check will interpret it identically to YAML `false`.
+- Do not turn a required configuration into `false` just so the playbook passes a missing-variable step; fail with an error if required data is missing.
 
-## 4. Phép so sánh trả về boolean
+## 4. Comparisons Returning Booleans
 
-Một biểu thức so sánh là lựa chọn trực tiếp và dễ đọc nhất khi có hai giá trị cụ thể:
+A comparison expression is the most direct and readable choice when comparing specific values:
 
-| Toán tử / test | Ví dụ trong `when` | Ý nghĩa |
+| Operator / Test | Example in `when` | Meaning |
 |---|---|---|
-| `==` | `environment_name == 'production'` | Hai giá trị bằng nhau |
-| `!=` | `environment_name != 'production'` | Hai giá trị khác nhau |
-| `>` / `>=` | `replica_count >= 2` | Giá trị lớn hơn / lớn hơn hoặc bằng |
-| `<` / `<=` | `retry_count < 5` | Giá trị nhỏ hơn / nhỏ hơn hoặc bằng |
-| `in` | `environment_name in ['staging', 'production']` | Giá trị thuộc tập cho phép |
-| `not in` | `environment_name not in ['development', 'test']` | Giá trị không thuộc tập |
-| `is defined` | `db_host is defined` | Biến tồn tại trong ngữ cảnh |
-| `is undefined` | `db_host is undefined` | Biến chưa tồn tại |
-| `is none` | `db_host is none` | Biến đã có giá trị null/None |
-| `is string` | `environment_name is string` | Giá trị là chuỗi |
-| `is integer` | `replica_count is integer` | Giá trị là số nguyên theo test |
+| `==` | `environment_name == 'production'` | Two values are equal |
+| `!=` | `environment_name != 'production'` | Two values are different |
+| `>` / `>=` | `replica_count >= 2` | Value is greater than / greater than or equal to |
+| `<` / `<=` | `retry_count < 5` | Value is less than / less than or equal to |
+| `in` | `environment_name in ['staging', 'production']` | Value is in the allowed set |
+| `not in` | `environment_name not in ['development', 'test']` | Value is not in the set |
+| `is defined` | `db_host is defined` | Variable exists in context |
+| `is undefined` | `db_host is undefined` | Variable does not exist yet |
+| `is none` | `db_host is none` | Variable has a null/None value |
+| `is string` | `environment_name is string` | Value is a string |
+| `is integer` | `replica_count is integer` | Value is an integer according to the test |
 
-Ví dụ chọn task theo môi trường:
+Example of selecting a task by environment:
 
 ~~~yaml
-- name: In thông báo chỉ khi ở staging hoặc production
+- name: Print message only in staging or production
   ansible.builtin.debug:
-    msg: "Đây là môi trường có quy trình phát hành"
+    msg: "This is an environment with a release workflow"
   when: environment_name in ['staging', 'production']
 ~~~
 
-Ví dụ so sánh số:
+Example of numeric comparison:
 
 ~~~yaml
-- name: Kiểm tra số lượng bản sao
+- name: Check replica count
   ansible.builtin.debug:
-    msg: "Ứng dụng chạy nhiều hơn một bản sao"
+    msg: "Application runs more than one replica"
   when: replica_count > 1
 ~~~
 
-So sánh số chỉ đúng khi `replica_count` có kiểu phù hợp. Một biến CLI khai báo bằng `-e 'replica_count=3'` có thể là chuỗi; so sánh `'3' > 1` không phải phép so sánh số hợp lệ. Đối với dữ liệu cấu hình quan trọng, nên yêu cầu đúng kiểu bằng `assert`, hoặc có bước chuẩn hóa kèm kiểm tra hợp lệ.
+Numeric comparisons only work properly when `replica_count` has the right type. A CLI variable passed via `-e 'replica_count=3'` may be a string; comparing `'3' > 1` is not a valid numeric comparison. For critical configuration data, enforce the right type with `assert` or add a normalization step with validation.
 
-### Dùng `groups` và `group_names` đúng ý nghĩa
+### Using `groups` and `group_names` Appropriately
 
-`group_names` là danh sách nhóm của host hiện tại từ inventory:
+`group_names` is the list of groups the current host belongs to from the inventory:
 
 ~~~yaml
-- name: Chỉ thông báo trên host thuộc nhóm canary
+- name: Only notify on hosts in the canary group
   ansible.builtin.debug:
-    msg: "Máy canary: {{ inventory_hostname }}"
+    msg: "Canary machine: {{ inventory_hostname }}"
   when: "'canary' in group_names"
 ~~~
 
-Biểu thức có cặp nháy kép bên ngoài vì **toàn bộ giá trị YAML bắt đầu bằng dấu nháy đơn của chuỗi `'canary'`**; Ansible sau đó đánh giá biểu thức `'canary' in group_names`. Có thể viết điều kiện theo cách này để tránh parser YAML hiểu nhầm các ký tự đầu câu.
+The expression has outer double quotes because **the entire YAML value starts with the single quote of the string `'canary'`**; Ansible then evaluates the expression `'canary' in group_names`. Writing conditions this way prevents the YAML parser from misinterpreting leading characters.
 
-Nếu muốn kiểm tra host có nằm trong danh sách thành viên của nhóm:
+If you want to check whether the host is in a group's member list:
 
 ~~~yaml
-- name: Kiểm tra thành viên nhóm canary
+- name: Check canary group membership
   ansible.builtin.debug:
-    msg: "Đã chọn máy thuộc nhóm canary"
+    msg: "Selected a host belonging to the canary group"
   when: inventory_hostname in (groups.get('canary', []))
 ~~~
 
-`groups.get('canary', [])` giúp tránh lỗi khi nhóm canary không được định nghĩa trong inventory. Nhưng nếu nhóm phải tồn tại theo hợp đồng triển khai, nên kiểm tra và báo lỗi rõ ràng thay vì chỉ bỏ qua tác vụ.
+`groups.get('canary', [])` avoids errors when the canary group is not defined in the inventory. However, if the group must exist according to the deployment contract, check and fail explicitly instead of silently skipping the task.
 
-## 5. Ghép điều kiện bằng `and`, `or`, `not`
+## 5. Combining Conditions with `and`, `or`, `not`
 
-Khi một tác vụ chỉ nên chạy nếu **nhiều tiêu chí** đồng thời đúng:
+When a task should only run if **multiple criteria** are simultaneously true:
 
 ~~~yaml
-- name: Bật bước triển khai cho production đã được phê duyệt
+- name: Enable deployment step for approved production
   ansible.builtin.debug:
-    msg: "Có thể tiếp tục bước triển khai"
+    msg: "Can proceed with the deployment step"
   when: environment_name == 'production' and deployment_approved | bool
 ~~~
 
-Điều kiện trên chỉ đúng khi đang ở production **và** `deployment_approved` là true. Trong hệ thống thật, điều kiện phê duyệt phải lấy từ nguồn kiểm soát đáng tin cậy; một biến tự đặt không thay thế cơ chế cấp quyền hoặc phê duyệt vận hành.
+The condition above is only true when in production **and** `deployment_approved` is true. In real systems, the approval condition must come from a trusted control source; a self-set variable does not replace authorization or operational approval mechanisms.
 
-### Dạng danh sách `when`: các mục được kết hợp bằng AND
+### List Form of `when`: Items Combined with AND
 
 ~~~yaml
-- name: Chỉ chạy với cấu hình production hợp lệ
+- name: Only run with valid production configuration
   ansible.builtin.debug:
-    msg: "Các điều kiện đều đúng"
+    msg: "All conditions are true"
   when:
     - environment_name == 'production'
     - deployment_approved | default(false) | bool
     - maintenance_window_open | default(false) | bool
 ~~~
 
-**Tất cả** các mục của danh sách `when` phải đúng. Cách viết nhiều dòng dễ đọc, dễ bảo trì, thích hợp cho điều kiện đơn giản và có thể dùng chung trong role.
+**All** items in the `when` list must be true. This multi-line style is readable, maintainable, suitable for simple conditions, and reusable across roles.
 
-### Dùng OR khi chỉ cần một trong các điều kiện đúng
+### Using OR When Only One Condition Needs to Be True
 
 ~~~yaml
-- name: Hiển thị nếu đang ở staging hoặc production
+- name: Display if in staging or production
   ansible.builtin.debug:
-    msg: "Môi trường được kiểm soát"
+    msg: "Controlled environment"
   when: environment_name == 'staging' or environment_name == 'production'
 ~~~
 
-Hoặc ngắn hơn:
+Or more concisely:
 
 ~~~yaml
 when: environment_name in ['staging', 'production']
 ~~~
 
-**Lưu ý:** Hai mục riêng trong danh sách `when` không có nghĩa là OR:
+**Note:** Two separate items in a `when` list do not mean OR:
 
 ~~~yaml
-# Sai ý định nếu muốn staging HOẶC production
+# Wrong intent if you want staging OR production
 when:
   - environment_name == 'staging'
   - environment_name == 'production'
 ~~~
 
-Một biến `environment_name` không thể đồng thời bằng cả hai chuỗi này, nên task luôn bị bỏ qua.
+A single `environment_name` variable cannot simultaneously equal both strings, so the task is always skipped.
 
-### `not` và dấu ngoặc
+### `not` and Parentheses
 
 ~~~yaml
-- name: Bỏ qua thao tác trong chế độ bảo trì
+- name: Skip operation during maintenance mode
   ansible.builtin.debug:
-    msg: "Máy đang sẵn sàng để nhận tác vụ"
+    msg: "Machine is ready to accept tasks"
   when: not (maintenance_enabled | default(false) | bool)
 ~~~
 
-Khi kết hợp phức tạp, dùng dấu ngoặc để người đọc không phải đoán thứ tự ưu tiên:
+For complex combinations, use parentheses so readers do not have to guess operator precedence:
 
 ~~~yaml
-- name: Điều kiện có nhóm OR và AND
+- name: Condition grouping OR and AND
   ansible.builtin.debug:
-    msg: "Môi trường và tính năng phù hợp"
+    msg: "Environment and feature match"
   when: (environment_name in ['staging', 'production']) and (feature_enabled | default(false) | bool)
 ~~~
 
-Đây là cách tốt để tránh biểu thức đổi ý nghĩa khi thêm `and`/`or` về sau.
+This is a good practice to prevent the expression from changing meaning when more `and`/`or` clauses are added later.
 
-## 6. Biến chưa được định nghĩa: tránh lỗi hoặc bỏ qua âm thầm
+## 6. Undefined Variables: Avoiding Errors or Silent Skips
 
-Một tình huống phổ biến khi dùng Jinja2 là biến chưa có giá trị ở inventory, group_vars, host_vars hoặc role defaults.
+A common scenario when using Jinja2 is a variable that has no value in inventory, `group_vars`, `host_vars`, or role defaults.
 
-### 6.1. Biến tùy chọn: đặt mặc định tường minh
+### 6.1. Optional Variables: Set an Explicit Default
 
 ~~~yaml
-- name: Chỉ chạy nếu tùy chọn gửi thông báo được bật
+- name: Only run if notification option is enabled
   ansible.builtin.debug:
-    msg: "Sẽ gửi thông báo"
+    msg: "Will send notification"
   when: send_notification | default(false) | bool
 ~~~
 
-Trong ví dụ này, thiếu `send_notification` có ý nghĩa **không bật**; `default(false)` là lựa chọn hợp lệ.
+In this example, missing `send_notification` means **disabled**; `default(false)` is a valid choice.
 
-### 6.2. Biến bắt buộc: kiểm tra trước khi dùng
+### 6.2. Required Variables: Validate Before Use
 
-Giả sử `deployment_target` bắt buộc được khai báo chính xác. Không nên viết:
+Suppose `deployment_target` must be explicitly declared. Do not write:
 
 ~~~yaml
-# Không phù hợp nếu deployment_target là biến bắt buộc
+# Inappropriate if deployment_target is a required variable
 when: deployment_target | default('production') == 'production'
 ~~~
 
-Vì thiếu biến có thể khiến Ansible mặc định sang production, là hành vi rủi ro. Thay vào đó, kiểm tra ở đầu play:
+Because a missing variable could cause Ansible to default to production, which is risky behavior. Instead, validate at the start of the play:
 
 ~~~yaml
-- name: Xác nhận đã cung cấp deployment_target
+- name: Confirm deployment_target is provided
   ansible.builtin.assert:
     that:
       - deployment_target is defined
-    fail_msg: "Thiếu deployment_target"
+    fail_msg: "Missing deployment_target"
 
-- name: Xác nhận môi trường nằm trong danh sách cho phép
+- name: Confirm environment is in the allowed list
   ansible.builtin.assert:
     that:
       - deployment_target in ['development', 'staging', 'production']
-    fail_msg: "deployment_target không hợp lệ"
+    fail_msg: "Invalid deployment_target"
 ~~~
 
-Khi hai task trên thành công, các task sau có thể dùng `deployment_target` với kỳ vọng kiểu/giá trị hợp lý. Nếu giá trị có thể là đối tượng thay vì chuỗi, cần kiểm tra kiểu trước khi so sánh.
+Once the two tasks above succeed, subsequent tasks can use `deployment_target` with reasonable type/value expectations. If the value could be an object instead of a string, check its type before comparing.
 
-### 6.3. `is defined` không đồng nghĩa “được bật”
+### 6.3. `is defined` Does Not Mean "Enabled"
 
 ~~~yaml
 vars:
   feature_enabled: false
 ~~~
 
-Với dữ liệu đó:
+With that data:
 
-| Biểu thức | Kết quả | Giải thích |
+| Expression | Result | Explanation |
 |---|---|---|
-| `feature_enabled is defined` | true | Biến đã tồn tại |
-| `feature_enabled is undefined` | false | Biến không bị thiếu |
-| `feature_enabled == false` | true | Giá trị là false |
-| `feature_enabled \| default(false) \| bool` | false | Tính năng đang tắt |
+| `feature_enabled is defined` | true | The variable exists |
+| `feature_enabled is undefined` | false | The variable is not missing |
+| `feature_enabled == false` | true | The value is false |
+| `feature_enabled \| default(false) \| bool` | false | The feature is disabled |
 
-Nếu cần bật tính năng, **không** dùng:
+If you want to gate on a feature being enabled, **do not** use:
 
 ~~~yaml
 when: feature_enabled is defined
 ~~~
 
-Điều kiện này vẫn đúng khi `feature_enabled: false`. Dùng:
+This condition still evaluates to true when `feature_enabled: false`. Use:
 
 ~~~yaml
 when: feature_enabled | default(false) | bool
 ~~~
 
-Với các giá trị `0`, danh sách rỗng, chuỗi rỗng hoặc `null`, hãy xác định rõ cách xử lý: **đã được khai báo** là một trạng thái khác với **có giá trị truthy**.
+For values such as `0`, empty lists, empty strings, or `null`, clearly define how they are handled: **being declared** is a different state from **having a truthy value**.
 
-### 6.4. Dùng `is defined` trước khi truy cập biến tùy chọn
+### 6.4. Use `is defined` Before Accessing Optional Variables
 
 ~~~yaml
-- name: Chỉ thao tác nếu cấu hình app_domain đã có và hợp lệ
+- name: Only act if app_domain is configured and valid
   ansible.builtin.debug:
-    msg: "Ứng dụng có domain được cấu hình"
+    msg: "Application has a configured domain"
   when:
     - app_domain is defined
     - app_domain is string
     - app_domain | length > 0
 ~~~
 
-Điều kiện dạng danh sách cho thấy các yêu cầu. Đối với dữ liệu không tin cậy hoặc bắt buộc, nên dùng `ansible.builtin.assert` để xác minh kiểu và nội dung rồi mới gọi các task sử dụng biến. Một điều kiện `when` sai chỉ làm task bị bỏ qua, không nhất thiết báo lỗi cấu hình.
+The list-form condition makes the requirements clear. For untrusted or required data, use `ansible.builtin.assert` to verify type and content before calling tasks that use the variable. A false `when` condition merely skips the task and does not necessarily report a configuration error.
 
-## 7. Dùng facts trong `when`
+## 7. Using Facts in `when`
 
-Ansible có thể thu thập thông tin máy đích qua `gather_facts`. Khi cần rẽ nhánh theo hệ điều hành, điều kiện có thể viết:
+Ansible can collect target machine information via `gather_facts`. When branching by operating system, the condition can be written as:
 
 ~~~yaml
 ---
-- name: Cài Nginx trên máy thuộc họ Debian
+- name: Install Nginx on Debian-family machines
   hosts: web
   gather_facts: true
   become: true
   tasks:
-    - name: Cài Nginx bằng APT
+    - name: Install Nginx with APT
       ansible.builtin.apt:
         name: nginx
         state: present
       when: ansible_facts['os_family'] == 'Debian'
 ~~~
 
-Ví dụ giả định máy đích có runtime Python và quyền quản trị phù hợp. `gather_facts: true` giúp thu thập OS facts khi quá trình gather hoạt động và đủ thông tin. Với máy thuộc họ khác, task APT bị `skipped` chứ không tự chuyển sang trình quản lý gói phù hợp.
+The example assumes the target machine has a suitable Python runtime and administrative privileges. `gather_facts: true` collects OS facts when fact gathering works and provides sufficient information. On machines of other families, the APT task is `skipped` rather than automatically switching to another package manager.
 
-**Điểm cần nhớ:** `when` theo facts chỉ đúng nếu fact tương ứng tồn tại và đủ tin cậy. Khi `gather_facts: false`, fact có thể thiếu hoặc còn trong cache từ lần chạy trước. Vì vậy, nếu phải phân biệt hệ điều hành, hãy đảm bảo thu thập và kiểm tra đủ dữ liệu trước.
+**Point to remember:** `when` using facts only works accurately if the corresponding fact exists and is trustworthy. When `gather_facts: false`, facts may be missing or stale in cache from a previous run. Therefore, if you must distinguish operating systems, ensure facts are gathered and verified beforehand.
 
-### Cần một nhánh khác cho hệ điều hành khác
+### Needing Another Branch for Another Operating System
 
 ~~~yaml
-- name: Cài Nginx trên Debian
+- name: Install Nginx on Debian
   ansible.builtin.apt:
     name: nginx
     state: present
   when: ansible_facts['os_family'] == 'Debian'
 
-- name: Cài Nginx trên hệ thống RedHat sử dụng DNF
+- name: Install Nginx on RedHat systems using DNF
   ansible.builtin.dnf:
     name: nginx
     state: present
   when: ansible_facts['os_family'] == 'RedHat'
 ~~~
 
-Các ví dụ này không bảo đảm gói `nginx` có trong mọi repository hoặc mọi hệ điều hành; đó là trách nhiệm của cấu hình môi trường.
+These examples do not guarantee the `nginx` package is available in every repository or every operating system; that is the responsibility of environment configuration.
 
-Nếu ứng dụng **chỉ** hỗ trợ Debian/RedHat, nên thêm một task kiểm tra các hệ điều hành được chấp nhận:
+If the application **only** supports Debian/RedHat, add a task to validate accepted operating systems:
 
 ~~~yaml
-- name: Xác minh họ hệ điều hành được hỗ trợ
+- name: Verify supported OS family
   ansible.builtin.assert:
     that:
       - ansible_facts['os_family'] in ['Debian', 'RedHat']
-    fail_msg: "Họ hệ điều hành không được hỗ trợ"
+    fail_msg: "Unsupported OS family"
 ~~~
 
-Không kiểm tra trường hợp không hỗ trợ có thể khiến cả hai task cài gói bị bỏ qua và playbook vẫn báo `failed=0`, trong khi mục tiêu cài dịch vụ chưa đạt.
+Failing to check unsupported cases can cause both package installation tasks to be skipped and the playbook to report `failed=0`, while the goal of installing the service remains unmet.
 
-## 8. `when` trong `loop`: đánh giá riêng cho từng phần tử
+## 8. `when` in `loop`: Evaluated Separately for Each Item
 
-Trong một task có `loop`, Ansible đánh giá điều kiện `when` **đối với từng giá trị hiện tại của `item`**. Đây là cách phổ biến để lọc những phần tử cần thao tác mà không viết nhiều task giống nhau.
+In a task with `loop`, Ansible evaluates the `when` condition **for each current value of `item`**. This is a common way to filter items that need processing without writing multiple identical tasks.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 ---
-- name: Chỉ thông báo những thành phần đang được bật
+- name: Only notify enabled components
   hosts: web
   gather_facts: false
   vars:
@@ -403,78 +403,78 @@ Ví dụ:
       - name: worker
         enabled: true
   tasks:
-    - name: Thông báo từng thành phần được bật
+    - name: Notify each enabled component
       ansible.builtin.debug:
-        msg: "Thành phần {{ item.name }} được phép cấu hình"
+        msg: "Component {{ item.name }} is allowed to be configured"
       loop: "{{ components }}"
       when: item.enabled | bool
       loop_control:
         label: "{{ item.name }}"
 ~~~
 
-Kết quả logic:
+Logical result:
 
-| Phần tử | Giá trị `item.enabled` | Task |
+| Item | `item.enabled` value | Task |
 |---|---|---|
-| frontend | true | Chạy |
-| metrics | false | Bị bỏ qua |
-| worker | true | Chạy |
+| frontend | true | Runs |
+| metrics | false | Skipped |
+| worker | true | Runs |
 
-`loop_control.label` giúp log dễ đọc hơn: thay vì in toàn bộ dictionary, hiển thị tên thành phần. Đây chủ yếu là thay đổi cách **trình bày output**, không phải cơ chế che dữ liệu bí mật. Nếu `item` chứa secret, hãy bảo vệ nội dung bằng phương thức phù hợp như `no_log`.
+`loop_control.label` makes logs easier to read: instead of printing the entire dictionary, it displays the component name. This is primarily a change in **output presentation**, not a mechanism to mask secrets. If `item` contains secrets, protect the contents using an appropriate method such as `no_log`.
 
-### Dữ liệu phần tử có trường tùy chọn
+### Item Data with Optional Fields
 
-Nếu một phần tử không có khóa `enabled`, truy cập `item.enabled` trực tiếp có thể gây lỗi. Có thể cho phép mặc định không bật:
+If an item lacks the `enabled` key, accessing `item.enabled` directly can cause an error. You can allow a default of disabled:
 
 ~~~yaml
-- name: Chỉ xử lý thành phần có cờ enabled
+- name: Only process components with enabled flag
   ansible.builtin.debug:
-    msg: "Bật {{ item.name }}"
+    msg: "Enable {{ item.name }}"
   loop: "{{ components }}"
   when: item.enabled | default(false) | bool
   loop_control:
     label: "{{ item.name }}"
 ~~~
 
-Quy tắc “không có `enabled` thì tắt” phải phù hợp yêu cầu nghiệp vụ. Với một danh sách thành phần bắt buộc có metadata đầy đủ, tốt hơn là kiểm tra schema và báo lỗi nếu thiếu `enabled` thay vì âm thầm bỏ qua.
+The rule "missing `enabled` means disabled" must match business requirements. For a list of components required to have complete metadata, it is better to validate the schema and fail if `enabled` is missing rather than silently skipping.
 
-### `when` không loại phần tử khỏi chính danh sách
+### `when` Does Not Remove Items from the List Itself
 
-Khi chạy task trong loop, phần tử không thỏa điều kiện thường sinh kết quả `skipped`. Nó **không bị xóa khỏi danh sách đầu vào**.
+When running a task in a loop, items not matching the condition normally produce a `skipped` result. They are **not removed from the input list**.
 
-Nếu muốn tạo một danh sách lọc để dùng lại ở nhiều task, có thể sử dụng biểu thức Jinja2 hoặc filter phù hợp:
+If you want to create a filtered list to reuse across multiple tasks, you can use a Jinja2 expression or appropriate filter:
 
 ~~~yaml
-- name: Lấy danh sách những thành phần được bật
+- name: Get list of enabled components
   ansible.builtin.set_fact:
     enabled_components: >-
       {{ components | selectattr('enabled', 'equalto', true) | list }}
 ~~~
 
-Ví dụ dùng `selectattr` khi **mọi phần tử đều có khóa `enabled` dạng boolean**. Nếu một phần tử thiếu khóa hoặc dùng chuỗi `"true"`, cần chuẩn hóa dữ liệu trước. Tùy yêu cầu, dùng loop với `when` là đủ; đừng tạo thêm biến trung gian nếu không có lợi ích.
+The example uses `selectattr` when **every item has a boolean `enabled` key**. If any item is missing the key or uses a string `"true"`, the data must be normalized first. Depending on requirements, using `loop` with `when` is sufficient; avoid creating intermediate variables if they bring no benefit.
 
-## 9. Đọc `skipped`, `register` và kết quả vòng lặp
+## 9. Reading `skipped`, `register`, and Loop Results
 
-Khi điều kiện sai, task không thực thi module; Ansible có thể hiển thị:
+When the condition is false, the task does not execute the module; Ansible may display:
 
 ~~~text
 skipping: [web01.example.internal]
 ~~~
 
-Đối với loop, output có thể gồm từng phần tử được chạy hoặc bị skip. Phần `PLAY RECAP` có trường `skipped`, nhưng đây **không phải chứng nhận hệ thống đã đúng trạng thái mong muốn**. Task bị skip vì thiếu điều kiện cần vẫn có thể để ứng dụng chưa được cấu hình.
+For a loop, output may show individual items run or skipped. `PLAY RECAP` includes a `skipped` field, but this is **not proof that the system is in the desired state**. Tasks skipped due to missing prerequisites can still leave the application unconfigured.
 
-### Task có `register` nhưng bị skip
+### A Task with `register` That Gets Skipped
 
-Ví dụ:
+Example:
 
 ~~~yaml
-- name: Kiểm tra trạng thái Nginx nếu được yêu cầu
+- name: Check Nginx status if requested
   ansible.builtin.command: systemctl is-active nginx
   register: nginx_probe
   changed_when: false
   when: run_nginx_probe | default(false) | bool
 
-- name: Hiển thị kết quả nếu thực sự đã kiểm tra thành công
+- name: Display result if actually checked successfully
   ansible.builtin.debug:
     msg: "Nginx: {{ nginx_probe.stdout }}"
   when:
@@ -483,14 +483,14 @@ Ví dụ:
     - nginx_probe is succeeded
 ~~~
 
-Ngay cả khi task đầu bị skip, biến `register` có thể được tạo thành một kết quả **mang trạng thái skipped**, chứ không chứa đầy đủ `stdout` như một lệnh đã chạy. Đừng chỉ viết `nginx_probe is defined` rồi giả định lệnh đã hoàn thành. Ví dụ này chỉ phù hợp trên hệ thống dùng systemd và có công cụ `systemctl`.
+Even when the first task is skipped, the `register` variable may still be created as a result **carrying a skipped status**, without containing full fields like `stdout` as a run command would. Do not simply write `nginx_probe is defined` and assume the command completed. This example is only appropriate on systems using systemd and having the `systemctl` tool.
 
-### `register` với loop
+### `register` with `loop`
 
 ~~~yaml
-- name: Kiểm tra nhiều tên service minh họa
+- name: Check multiple sample service names
   ansible.builtin.debug:
-    msg: "Cần kiểm tra {{ item }}"
+    msg: "Need to check {{ item }}"
   loop:
     - nginx
     - ssh
@@ -498,92 +498,92 @@ Ngay cả khi task đầu bị skip, biến `register` có thể được tạo 
   register: service_debug
 ~~~
 
-Với task dạng loop, `service_debug.results` chứa các kết quả theo phần tử, trong đó có thể có trạng thái `skipped`. Đây là tập dữ liệu khác với một `register` của task đơn. Khi viết điều kiện dùng kết quả loop, hãy xem cấu trúc thực tế, không tự giả định một trường `stdout` ở cấp ngoài luôn tồn tại.
+For a looped task, `service_debug.results` holds per-item results, which may include `skipped` statuses. This is a different data structure from a single-task `register`. When writing conditions that consume loop results, inspect the actual structure rather than assuming a top-level `stdout` field always exists.
 
-## 10. `when` ở block, role và các tác vụ động
+## 10. `when` on Blocks, Roles, and Dynamic Tasks
 
-Ngoài task đơn, có thể đặt `when` ở một `block` để áp điều kiện chung cho các task bên trong:
+Beyond single tasks, you can place `when` on a `block` to apply a shared condition to the tasks inside:
 
 ~~~yaml
-- name: Chỉ cấu hình ứng dụng khi đã bật
+- name: Only configure application when enabled
   block:
-    - name: Tạo thư mục ứng dụng
+    - name: Create application directory
       ansible.builtin.file:
         path: /opt/catalog
         state: directory
         mode: "0755"
 
-    - name: Hiển thị thông báo
+    - name: Display message
       ansible.builtin.debug:
-        msg: "Đã chuẩn bị thư mục ứng dụng"
+        msg: "Application directory prepared"
   when: app_enabled | default(false) | bool
   become: true
 ~~~
 
-Điều kiện ở block được áp dụng cho các task của block; nó không tạo một câu lệnh `if` chạy trên máy đích. Trong Ansible, điều kiện gắn với block có thể được đánh giá cho các task riêng trong block, đặc biệt quan trọng nếu một task làm thay đổi biến mà task sau sử dụng.
+A condition on a block is applied to the tasks within the block; it does not create an `if` statement running on the target machine. In Ansible, conditions attached to a block can be evaluated for individual tasks inside the block, which is especially important if one task modifies a variable used by a later task.
 
-Có thể gặp `when` ở role, `include_tasks` và `import_tasks`. Cần chú ý:
+You may encounter `when` on roles, `include_tasks`, and `import_tasks`. Keep in mind:
 
-- `include_tasks` là cơ chế đưa task vào **động**; điều kiện trên include thường quyết định việc đưa nội dung vào tại thời điểm include.
-- `import_tasks` là cơ chế **tĩnh**; điều kiện gắn trên import được áp vào các task được import và có thể được đánh giá khi các task đó thực thi.
-- Với role và các lệnh include/import, cách truyền điều kiện có thể ảnh hưởng nhiều task, nên đọc kỹ cú pháp và kiểm tra kết quả thực tế khi tái sử dụng code.
+- `include_tasks` is a **dynamic** task inclusion mechanism; a condition on include typically determines whether the content is included at include time.
+- `import_tasks` is a **static** mechanism; a condition on import is applied to the imported tasks and can be evaluated when those tasks execute.
+- With roles and include/import statements, how conditions propagate can affect many tasks, so read the syntax carefully and verify actual behavior when reusing code.
 
-Ví dụ tối giản minh họa include động:
+Minimal example illustrating dynamic include:
 
 ~~~yaml
-- name: Nạp nhóm task cấu hình tùy chọn
+- name: Load optional configuration task group
   ansible.builtin.include_tasks: optional-feature.yml
   when: optional_feature_enabled | default(false) | bool
 ~~~
 
-Ở đây `optional-feature.yml` phải là tệp task có sẵn tại vị trí Ansible tìm kiếm; đây là minh họa cú pháp, không yêu cầu tạo tệp đó trong bài học.
+Here `optional-feature.yml` must be an existing task file in a location Ansible searches; this is a syntax illustration and does not require creating that file in this lesson.
 
-**Lưu ý quan trọng:** `when` ở cấp task không ngăn mọi hoạt động của playbook. Nếu `gather_facts` đang bật, Ansible có thể đã kết nối và thu thập facts trước khi đi đến task. `when` cũng không thay thế giới hạn host bằng `hosts:` và `--limit`, hoặc quy tắc phân quyền SSH/`become`.
+**Important note:** `when` at the task level does not prevent all playbook activity. If `gather_facts` is enabled, Ansible may have already connected and gathered facts before reaching the task. Nor does `when` replace limiting hosts with `hosts:` and `--limit`, or SSH/`become` access rules.
 
-## 11. Những lỗi thường gặp khi viết điều kiện
+## 11. Common Mistakes When Writing Conditionals
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Cảnh báo về Jinja2 delimiters ở `when` | Viết `when: "{{ condition }}"` | Viết biểu thức trực tiếp `when: condition` |
-| Task chạy khi cờ được đặt false | Kiểm tra `flag is defined` thay vì giá trị | Dùng `when: flag \| default(false) \| bool` |
-| Task bị skip cả staging lẫn production | Viết hai mục trong danh sách `when` tưởng là OR | Dùng `or` hoặc phép `in` |
-| Biểu thức báo undefined | Biến hoặc fact chưa tồn tại | Dùng `is defined`/`default` cho dữ liệu tùy chọn; `assert` cho dữ liệu bắt buộc |
-| So sánh số báo lỗi kiểu dữ liệu | Dùng chuỗi từ CLI/vars thay vì số | Khai báo kiểu đúng và kiểm tra trước khi so sánh |
-| Task chạy nhầm host | Đặt điều kiện nhưng chọn sai inventory/host group | Kiểm tra `ansible-inventory --graph`, `--limit` và `--list-hosts` |
-| Task bị skip nhưng phải chạy | OS fact cũ/thiếu, biến sai giá trị, điều kiện AND quá chặt | Kiểm tra dữ liệu, làm mới facts và xem log skipped |
-| Loop lỗi với `item.enabled` | Phần tử thiếu khóa `enabled` | Kiểm tra schema hoặc `default(false)` nếu hợp đồng cho phép |
-| Dùng `register` sau một task skipped bị lỗi | Giả định result có `stdout` dù task không chạy | Kiểm tra `is defined` và `is not skipped` |
-| `failed=0` nhưng thiếu cấu hình | Các task quan trọng bị skip hoặc điều kiện sai | Bổ sung `assert`/hậu kiểm trạng thái mong muốn |
+| Warning about Jinja2 delimiters in `when` | Writing `when: "{{ condition }}"` | Write the expression directly: `when: condition` |
+| Task runs when flag is set to false | Checking `flag is defined` instead of its value | Use `when: flag \| default(false) \| bool` |
+| Task skips both staging and production | Writing two items in a `when` list expecting OR | Use `or` or the `in` operator |
+| Expression reports undefined | Variable or fact does not exist | Use `is defined`/`default` for optional data; `assert` for required data |
+| Numeric comparison reports type error | Using a string from CLI/vars instead of a number | Declare the right type and validate before comparing |
+| Task runs on wrong host | Condition set, but wrong inventory/host group selected | Check `ansible-inventory --graph`, `--limit`, and `--list-hosts` |
+| Task is skipped when it should run | Stale/missing OS fact, wrong variable value, overly strict AND | Inspect data, refresh facts, and review skipped logs |
+| Loop fails on `item.enabled` | Item is missing the `enabled` key | Validate schema or use `default(false)` if the contract allows |
+| Using `register` after a skipped task fails | Assuming result has `stdout` even though task did not run | Check `is defined` and `is not skipped` |
+| `failed=0` but configuration is missing | Critical tasks were skipped or condition was wrong | Add `assert`/post-checks for the desired state |
 
-### Trình tự chẩn đoán thực tế
+### Practical Troubleshooting Sequence
 
-1. Xác định đúng host/nhóm được chọn bằng inventory và `--list-hosts`.
-2. Kiểm tra giá trị biến đầu vào hoặc facts, chỉ in dữ liệu **không nhạy cảm**.
-3. Xem biểu thức cuối cùng trả true hay false trên **host cụ thể**.
-4. Kiểm tra kiểu boolean/number/string, các giá trị null hoặc chưa định nghĩa.
-5. Với loop, xác định `item` cụ thể nào đang bị skipped và tại sao.
-6. Sau khi điều chỉnh, chạy lại trên phạm vi nhỏ và xác minh tài nguyên sau khi thực thi.
+1. Confirm the right hosts/groups are selected using inventory and `--list-hosts`.
+2. Inspect input variable values or facts, printing only **non-sensitive** data.
+3. Check whether the final expression evaluates to true or false on the **specific host**.
+4. Check boolean/number/string types, null values, or undefined variables.
+5. For loops, identify which specific `item` is being skipped and why.
+6. After adjusting, rerun on a small scope and verify the resource after execution.
 
-Một task debug giúp làm rõ điều kiện:
+A debug task that clarifies the condition:
 
 ~~~yaml
-- name: Giải thích lý do bật tính năng
+- name: Explain why feature is enabled
   ansible.builtin.debug:
     msg:
       - "Host: {{ inventory_hostname }}"
       - "Feature enabled: {{ feature_enabled | default(false) | bool }}"
-      - "Môi trường: {{ environment_name | default('chua_khai_bao') }}"
+      - "Environment: {{ environment_name | default('undeclared') }}"
 ~~~
 
-Đây chỉ là **chẩn đoán** các giá trị không bí mật. Không hiển thị password, token hoặc secret trong debug/log; dùng Vault hoặc secret manager phù hợp và hạn chế output nhạy cảm.
+This is strictly for **diagnosing** non-secret values. Do not display passwords, tokens, or secrets in debug/logs; use Vault or an appropriate secrets manager and restrict sensitive output.
 
-## 12. Thực hành kết hợp điều kiện, biến và vòng lặp
+## 12. Practice Combining Conditionals, Variables, and Loops
 
-Giả sử nhóm vận hành quản lý ba thành phần ứng dụng trên hai máy web. Chỉ những thành phần có `enabled: true` mới được tạo thư mục, và riêng tác vụ cấu hình web chỉ chạy trên Debian. Playbook ví dụ:
+Suppose the operations team manages three application components across two web hosts. Only components with `enabled: true` get directories created, and the web configuration step specifically runs only on Debian. Example playbook:
 
 ~~~yaml
 ---
-- name: Minh họa when theo host và loop
+- name: Demonstrate when per host and per loop item
   hosts: web
   gather_facts: true
   become: true
@@ -596,13 +596,13 @@ Giả sử nhóm vận hành quản lý ba thành phần ứng dụng trên hai 
       - name: worker
         enabled: true
   tasks:
-    - name: Xác minh OS facts cần thiết
+    - name: Verify required OS facts
       ansible.builtin.assert:
         that:
           - "'os_family' in (ansible_facts | default({}))"
-        fail_msg: "Thiếu os_family, kiểm tra thu thập facts"
+        fail_msg: "Missing os_family, check fact gathering"
 
-    - name: Tạo thư mục cho thành phần được bật
+    - name: Create directories for enabled components
       ansible.builtin.file:
         path: "/opt/catalog/{{ item.name }}"
         state: directory
@@ -612,38 +612,38 @@ Giả sử nhóm vận hành quản lý ba thành phần ứng dụng trên hai 
       loop_control:
         label: "{{ item.name }}"
 
-    - name: Thông báo bước dành riêng cho Debian
+    - name: Announce Debian-specific step
       ansible.builtin.debug:
-        msg: "Máy {{ inventory_hostname }} thuộc Debian family"
+        msg: "Host {{ inventory_hostname }} belongs to Debian family"
       when: ansible_facts['os_family'] == 'Debian'
 ~~~
 
-Điều kiện của task tạo thư mục được đánh giá cho **từng phần tử**: `frontend` và `worker` được xử lý, `metrics` bị skipped. Trong khi đó, điều kiện OS của task cuối được đánh giá theo **host hiện tại**. Task `file` có khả năng idempotent khi thư mục đã ở trạng thái khai báo, nhưng chỉ chạy khi điều kiện bật. Việc đặt `become: true` yêu cầu tài khoản có quyền phù hợp để tạo thư mục dưới `/opt`.
+The directory-creation task's condition is evaluated **per item**: `frontend` and `worker` are processed, `metrics` is skipped. Meanwhile, the OS condition of the last task is evaluated **per current host**. The `file` task is idempotent when the directory is already in the declared state, yet runs only when the condition holds. Setting `become: true` requires an account with sufficient privileges to create directories under `/opt`.
 
-Playbook trên **không tự xác minh** rằng ứng dụng thực sự hoạt động hoặc rằng máy không được chọn không bị ảnh hưởng bởi thao tác bên ngoài; cần bổ sung kiểm tra trạng thái theo yêu cầu thực tế. Tên nhóm `web`, SSH user và inventory cần được cấu hình trước trong môi trường được phép.
+The playbook above **does not by itself verify** that the application actually works or that unselected machines were not affected by external operations; add state checks according to real requirements. The group name `web`, SSH user, and inventory must be pre-configured in an authorized environment.
 
-### Xác minh trước khi chạy
+### Pre-Run Verification
 
 ~~~bash
-# Xem phạm vi host được chọn, không chạy task
+# View selected host scope without running tasks
 ansible-playbook -i inventory.ini components.yml \
   --limit 'web01.example.internal' --list-hosts
 
-# Kiểm tra cấu trúc/cú pháp có thể đánh giá sớm
+# Check structure/syntax that can be evaluated early
 ansible-playbook -i inventory.ini components.yml --syntax-check
 
-# Xem thay đổi dự kiến ở một host (theo khả năng module)
+# Preview expected changes on a single host (depending on module support)
 ansible-playbook -i inventory.ini components.yml \
   --limit 'web01.example.internal' --check --diff
 ~~~
 
-`--list-hosts` cho biết host thuộc play, **không dự đoán task nào sẽ chạy qua `when`**. `--syntax-check` không bảo đảm các biến runtime đều tồn tại hoặc kiểu đúng. `--check` có giới hạn theo từng module và không phải chứng nhận rằng run thật an toàn. Sau khi chạy thật, cần đọc recap, chú ý các task `skipped` và kiểm tra thư mục/trạng thái ứng dụng.
+`--list-hosts` shows which hosts belong to the play, **not which tasks will run via `when`**. `--syntax-check` does not guarantee runtime variables exist or have valid types. `--check` has module-specific limitations and does not certify that a real run is safe. After a real run, read the recap, pay attention to `skipped` tasks, and verify directories/application state.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao trong `when` thường viết `when: app_enabled` thay vì `when: "{{ app_enabled }}"`?
-2. `when: feature_enabled is defined` có chạy khi `feature_enabled: false` không? Vì sao?
-3. Hai cách dưới đây có giống nhau không?
+1. Why do we usually write `when: app_enabled` instead of `when: "{{ app_enabled }}"`?
+2. Does `when: feature_enabled is defined` run when `feature_enabled: false`? Why?
+3. Are the two forms below identical?
 
    ~~~yaml
    when:
@@ -655,21 +655,21 @@ ansible-playbook -i inventory.ini components.yml \
    when: environment_name in ['staging', 'production']
    ~~~
 
-4. Tại sao `when: item.enabled | default(false) | bool` được dùng trong loop mà không phải chỉ đánh giá một lần cho toàn bộ danh sách?
-5. Nếu `gather_facts: false` mà playbook dùng `ansible_facts['os_family']`, điều gì có thể xảy ra? Làm thế nào tránh dùng facts cũ?
-6. Task bị skipped nhưng `PLAY RECAP` có `failed=0`. Điều này đã chứng minh trạng thái mong muốn được đáp ứng chưa?
-7. Khi `retry_count` được truyền dưới dạng chuỗi `"3"`, tại sao cần kiểm tra/chuẩn hóa kiểu trước khi so sánh `retry_count > 1`?
-8. `when` có thay thế được `--limit` hoặc phân quyền `sudo` không?
+4. Why is `when: item.enabled | default(false) | bool` used inside a loop rather than evaluated once for the entire list?
+5. If `gather_facts: false` and a playbook uses `ansible_facts['os_family']`, what can happen? How do you avoid using stale facts?
+6. A task is skipped, yet `PLAY RECAP` reports `failed=0`. Does this prove the desired state has been achieved?
+7. When `retry_count` is passed as the string `"3"`, why is it necessary to check/normalize its type before comparing `retry_count > 1`?
+8. Can `when` replace `--limit` or `sudo` privileges?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. `when` được Ansible tự đánh giá như biểu thức điều kiện; không cần nội suy `{{ }}`.
-2. Có; `is defined` chỉ kiểm tra biến tồn tại, không kiểm tra giá trị có true.
-3. Không; danh sách `when` là AND, trong khi phép `in` ở ví dụ là điều kiện OR theo hai giá trị.
-4. Vì `when` trong loop được đánh giá cho từng `item`, cho phép bỏ qua riêng những phần tử không bật.
-5. Fact có thể thiếu hoặc được nạp từ cache cũ; cần thu thập/kiểm tra facts đủ mới trước khi ra quyết định.
-6. Chưa; phải biết lý do skip và hậu kiểm yêu cầu thực.
-7. So sánh chuỗi với số có thể sai hoặc báo lỗi; nên khai báo kiểu đúng và xác nhận dữ liệu.
-8. Không; `when` chỉ quyết định có thực thi task theo điều kiện, không mở/đóng quyền truy cập hay thay thế kiểm soát phạm vi host.
+1. `when` is evaluated directly by Ansible as a conditional expression; `{{ }}` interpolation is not needed.
+2. Yes; `is defined` only checks that the variable exists, not whether its value is true.
+3. No; a `when` list represents AND, whereas the `in` expression in the example acts as an OR condition across two values.
+4. Because `when` inside a loop is evaluated for each `item`, allowing individual disabled items to be skipped.
+5. The fact may be missing or loaded from stale cache; gather/validate sufficiently fresh facts before making decisions.
+6. Not yet; you must know why it was skipped and perform post-checks on actual requirements.
+7. Comparing a string with a number can produce wrong results or errors; declare the proper type and validate the data.
+8. No; `when` only decides whether to execute a task conditionally—it does not grant/revoke access rights or replace host scope controls.
 
-**Ghi nhớ:** Viết `when` bằng một biểu thức logic rõ ràng, ưu tiên dữ liệu đúng kiểu và dùng `and`/`or`/`not` hoặc danh sách điều kiện đúng mục đích. Nếu một biến/fact bắt buộc bị thiếu, **báo lỗi sớm** thay vì làm task quan trọng bị skip âm thầm; luôn kiểm tra trạng thái hệ thống sau khi playbook chạy.
+**Takeaway:** Write `when` with a clear logical expression, prefer properly typed data, and use `and`/`or`/`not` or condition lists for their intended purpose. If a required variable or fact is missing, **fail early** instead of letting a critical task be silently skipped; always verify system state after the playbook runs.

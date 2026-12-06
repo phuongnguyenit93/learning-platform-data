@@ -1,20 +1,20 @@
-# Mô tả path, operation, parameter, request và response bằng OpenAPI
+# Describing Paths, Operations, Parameters, Requests, and Responses with OpenAPI
 
-## 1. Từ một API đang chạy đến một hợp đồng có thể đọc và kiểm chứng
+## 1. From a Running API to a Readable and Verifiable Contract
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, người học xây dựng tư duy **API là hợp đồng giao tiếp giữa các hệ thống**: từ request–response, dữ liệu và HTTP đến lỗi, phiên bản, khả năng tương thích, bảo mật, độ tin cậy và hiệu năng. Để hợp đồng ấy không chỉ nằm trong code hoặc lời truyền miệng, cần mô tả nó ở dạng có cấu trúc.
+In the **INTEGRATION_API_FUNDAMENTALS** module, learners build the mindset of treating an **API as a communication contract between systems**: from request–response, data, and HTTP to errors, versioning, compatibility, security, reliability, and performance. So that the contract does not live only in code or word of mouth, it must be described in a structured form.
 
-**OpenAPI Specification (OAS)** là một cách tiêu chuẩn hóa bản mô tả giao diện HTTP API. Một tài liệu OpenAPI có thể cho người tích hợp biết:
+**OpenAPI Specification (OAS)** is a standardized way to describe an HTTP API interface. An OpenAPI document tells integrators:
 
-- API có **đường dẫn (path)** nào và dùng phương thức HTTP nào?
-- Một **operation** nhằm thực hiện việc gì, có tên định danh ra sao?
-- Người gọi gửi **path/query/header/cookie parameters** ở vị trí và định dạng nào?
-- Request có **body** không, nhận media type gì và phải đúng schema nào?
-- Server có thể trả những **HTTP status**, response body, response headers nào?
-- Endpoint nào cần xác thực và security scheme được mô tả thế nào?
-- Các schema, parameters và responses nào có thể dùng lại qua **components**?
+- Which **paths** the API exposes and which HTTP methods they use?
+- What a given **operation** is meant to do, and what identifier names it?
+- Where callers send **path/query/header/cookie parameters** and in what format?
+- Whether a request has a **body**, which media types it accepts, and which schema it must satisfy?
+- Which **HTTP statuses**, response bodies, and response headers the server may return?
+- Which endpoints require authentication and how security schemes are described?
+- Which schemas, parameters, and responses can be reused via **components**?
 
-Ví dụ một API tạo đơn:
+Example of an order-creation API request:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -29,26 +29,26 @@ Idempotency-Key: order-ORD-81-create
 }
 ~~~
 
-Một câu “POST /v1/orders tạo đơn” là chưa đủ. Consumer còn cần biết **customerId có bắt buộc không, quantity nhỏ nhất là mấy, đơn được tạo có ID nào, response 201 hay 202, Location trỏ về đâu, retry có tạo trùng không và lỗi trả ở định dạng nào**.
+A single sentence saying "`POST /v1/orders` creates an order" is not enough. Consumers also need to know **whether `customerId` is required, the minimum `quantity`, what ID the created order receives, whether the response is `201` or `202`, where `Location` points, whether retries cause duplicates, and what format errors take**.
 
-OpenAPI giúp đưa các câu trả lời **có thể máy đọc** vào tài liệu, nhưng **không tự bảo đảm server triển khai đúng**. Đặc tả phải được nối với kiểm thử, validation và quy trình đồng bộ tài liệu–runtime.
+OpenAPI helps embed **machine-readable** answers into documentation, yet **does not guarantee the server implements them faithfully**. Specifications must connect to tests, validation, and documentation–runtime synchronization processes.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Nhận diện cây cấu trúc OpenAPI: `openapi`, `info`, `servers`, `paths`, `components`.
-2. Mô tả **path template** và operation cho GET, POST, PUT, PATCH, DELETE.
-3. Định nghĩa và phân biệt **path/query/header/cookie parameters**.
-4. Viết `requestBody`, `content`, `schema` và các ví dụ hợp lệ.
-5. Mô tả **response status, body, media type, response headers** và lỗi theo Problem Details.
-6. Tái sử dụng models/parameters/responses qua `$ref` mà vẫn giữ semantics rõ.
-7. Tài liệu hóa **authentication, pagination, concurrency, idempotency và async operation** đúng vị trí.
-8. Kiểm tra đặc tả bằng validator, review hướng consumer và contract tests.
+1. Navigate the OpenAPI structure tree: `openapi`, `info`, `servers`, `paths`, `components`.
+2. Describe **path templates** and operations for GET, POST, PUT, PATCH, and DELETE.
+3. Define and distinguish **path/query/header/cookie parameters**.
+4. Author `requestBody`, `content`, `schema`, and valid examples.
+5. Document **response statuses, bodies, media types, response headers**, and Problem Details errors.
+6. Reuse models/parameters/responses via `$ref` while keeping semantics clear.
+7. Document **authentication, pagination, concurrency, idempotency, and async operations** in the right places.
+8. Verify specifications using validators, consumer-focused reviews, and contract tests.
 
-## 2. Bản đồ cấu trúc của một tài liệu OpenAPI
+## 2. Structural Map of an OpenAPI Document
 
-Một OpenAPI document có các khối chính:
+An OpenAPI document consists of these main blocks:
 
 ~~~mermaid
 flowchart TD
@@ -67,7 +67,7 @@ flowchart TD
     E --> N["securitySchemes"]
 ~~~
 
-### 2.1. Tài liệu tối thiểu
+### 2.1. Minimal Document
 
 ~~~yaml
 openapi: 3.1.0
@@ -77,48 +77,48 @@ info:
 paths: {}
 ~~~
 
-Đây là **skeleton hợp lệ về cấu trúc lõi** nhưng chưa mô tả endpoint nào. Một API sẵn sàng tích hợp cần nhiều thông tin hơn.
+This is a **structurally valid skeleton** that does not yet describe any endpoints. An integration-ready API needs far more detail.
 
-Ý nghĩa:
+Meaning:
 
-- `openapi`: phiên bản **OpenAPI Specification** mà document tuân theo.
-- `info.title`: tên API cho người đọc.
-- `info.version`: phiên bản **document/API được tác giả công bố**, không phải HTTP protocol version và không bắt buộc bằng `openapi`.
-- `paths`: tập các đường dẫn và operations.
+- `openapi`: the **OpenAPI Specification** version this document conforms to.
+- `info.title`: API name for human readers.
+- `info.version`: version of the **document/API published by the author**, not the HTTP protocol version and not required to match `openapi`.
+- `paths`: collection of paths and operations.
 
-**`openapi: 3.1.0` khác `info.version: 1.0.0`.** Một mô tả API phiên bản v2 vẫn có thể dùng OpenAPI 3.1.
+**`openapi: 3.1.0` differs from `info.version: 1.0.0`.** A v2 API description can still be authored in OpenAPI 3.1.
 
-### 2.2. Các thành phần và câu hỏi chúng trả lời
+### 2.2. Components and the Questions They Answer
 
-| Khối | Câu hỏi | Ví dụ |
+| Block | Question | Example |
 | --- | --- | --- |
-| `info` | API là gì, phiên bản nào? | `title: Orders API` |
-| `servers` | Base URL ở đâu? | `https://api.example.com` |
-| `paths` | Có tài nguyên và URI template nào? | `/v1/orders/{orderId}` |
-| Operation | Dùng method gì, mục đích gì? | `get:`, `post:` |
-| `parameters` | Giá trị nằm ở URI/query/header/cookie? | `orderId`, `limit` |
-| `requestBody` | Body có cấu trúc gì? | JSON tạo đơn |
-| `responses` | Trả status/header/body nào? | `200`, `201`, `400`, `404` |
-| `components.schemas` | Models nào dùng lại? | `Order`, `CreateOrderRequest` |
-| `components.securitySchemes` | Hình thức xác thực nào? | HTTP bearer |
-| `security` | Operation cần cơ chế xác thực nào? | `bearerAuth: []` |
+| `info` | What is the API, which version? | `title: Orders API` |
+| `servers` | Where is the base URL? | `https://api.example.com` |
+| `paths` | Which resources and URI templates exist? | `/v1/orders/{orderId}` |
+| Operation | Which method, what purpose? | `get:`, `post:` |
+| `parameters` | Are values in URI/query/header/cookie? | `orderId`, `limit` |
+| `requestBody` | What structure does the body have? | JSON for creating an order |
+| `responses` | Which status/headers/body are returned? | `200`, `201`, `400`, `404` |
+| `components.schemas` | Which models are reused? | `Order`, `CreateOrderRequest` |
+| `components.securitySchemes` | Which authentication mechanisms apply? | HTTP bearer |
+| `security` | Which auth mechanism does an operation require? | `bearerAuth: []` |
 
-OpenAPI là **bản mô tả giao diện**, không phải file cấu hình để tự tạo database, triển khai API gateway hoặc cấp quyền thật.
+OpenAPI is an **interface description**, not a configuration file that auto-creates databases, deploys API gateways, or enforces real permissions.
 
-### 2.3. Chọn OpenAPI 3.1 làm trục ví dụ
+### 2.3. Using OpenAPI 3.1 as the Example Baseline
 
-Bài này dùng **OpenAPI 3.1.x** để mô tả schema theo mô hình JSON Schema hiện đại, đặc biệt khi cần giá trị `null`:
+This lesson uses **OpenAPI 3.1.x** to model schemas under modern JSON Schema semantics, especially when `null` values are needed:
 
 ~~~yaml
 deliveryNote:
   type: [string, "null"]
 ~~~
 
-Nếu nhóm đang dùng OpenAPI 3.0.x, cách thể hiện nullable và một số quy tắc schema khác; cần điều chỉnh theo **phiên bản OAS và toolchain** thật, không chỉ copy YAML.
+If your team uses OpenAPI 3.0.x, nullable representation and several schema rules differ; adapt to your real **OAS version and toolchain** instead of copying YAML blindly.
 
-## 3. Khai báo thông tin API và base server
+## 3. Declaring API Info and Base Servers
 
-### 3.1. `info` dành cho người tích hợp
+### 3.1. `info` for Integrators
 
 ~~~yaml
 openapi: 3.1.0
@@ -126,9 +126,9 @@ info:
   title: Orders API
   version: 1.0.0
   description: >
-    HTTP API phục vụ tạo, tra cứu và cập nhật đơn hàng.
-    Các thao tác ghi cần tuân thủ authorization và quy tắc
-    concurrency/idempotency đã được mô tả cho từng operation.
+    HTTP API for creating, retrieving, and updating orders.
+    Write operations must follow the authorization and
+    concurrency/idempotency rules documented per operation.
   contact:
     name: API Integration Team
     url: https://developer.example.com/support
@@ -143,11 +143,11 @@ servers:
 paths: {}
 ~~~
 
-Các domain `example.com` trong bài chỉ là **địa chỉ minh họa**, không phải endpoint đang hoạt động.
+Domains using `example.com` here are **illustrative addresses**, not active endpoints.
 
-### 3.2. Server URL và path ghép thế nào?
+### 3.2. How Server URLs and Paths Combine
 
-Với:
+Given:
 
 ~~~yaml
 servers:
@@ -160,36 +160,36 @@ paths:
           description: Collection returned
 ~~~
 
-Target URI là:
+The target URI is:
 
 ~~~text
 https://api.example.com/v1/orders
 ~~~
 
-Không đưa domain đầy đủ vào key của `paths` như:
+Do not put full domains inside `paths` keys like:
 
 ~~~yaml
 paths:
-  https://api.example.com/v1/orders:  # Không phải cách mô tả thông thường
+  https://api.example.com/v1/orders:  # Not standard OpenAPI structure
 ~~~
 
-`paths` chứa **đường dẫn tương đối theo server URL**, bắt đầu bằng dấu `/`. Server URL có thể chứa base path; phải kiểm tra việc ghép để tránh `/v1/v1/...` hoặc thiếu slash.
+`paths` holds **paths relative to the server URL**, starting with `/`. Server URLs may include a base path; verify concatenation to avoid `/v1/v1/...` or missing slashes.
 
-### 3.3. Server ở nhiều cấp
+### 3.3. Servers at Multiple Levels
 
-OpenAPI cho phép khai báo `servers` ở cấp document, path và operation theo mô hình tương ứng. Điều này hữu ích khi một operation dùng host khác, nhưng:
+OpenAPI allows `servers` declarations at document, path, and operation levels. This helps when a specific operation uses a different host, though:
 
-- Không lạm dụng để trộn nhiều API domain không liên quan trong một document khó đọc.
-- Khi code generation, kiểm tra tool hỗ trợ operation-level servers đầy đủ.
-- Bảo đảm các URL được công bố đúng môi trường và không lộ private internal hosts không dành cho consumer.
+- Avoid mixing unrelated API domains into one unreadable document.
+- When generating code, verify tooling fully supports operation-level servers.
+- Ensure published URLs match the right environments and never expose private internal hosts not meant for consumers.
 
-Thông thường nên bắt đầu từ **một base server rõ ràng**, chỉ dùng override khi cần.
+Normally, start from **one clear base server** and override only when necessary.
 
-## 4. `paths` và URI template: đặt đúng tài nguyên đích
+## 4. `paths` and URI Templates: Targeting the Right Resource
 
-### 4.1. Path Item là gì?
+### 4.1. What Is a Path Item?
 
-Trong OpenAPI, một key như `/v1/orders/{orderId}` được gọi là **path template**. Object bên dưới là **Path Item**, nơi đặt operations và các parameters có thể dùng chung.
+In OpenAPI, a key like `/v1/orders/{orderId}` is a **path template**. The object beneath it is a **Path Item**, containing operations and shared parameters.
 
 ~~~yaml
 paths:
@@ -208,11 +208,11 @@ paths:
           description: Order deleted or no longer linked
 ~~~
 
-Đoạn này minh họa hình dạng Path Item; **chưa hoàn chỉnh** vì path template `{orderId}` phải có parameter tương ứng `in: path` với `required: true`.
+This snippet shows the shape of a Path Item; it is **incomplete** because the `{orderId}` template variable must have a matching `in: path` parameter with `required: true`.
 
-### 4.2. Path template là một phần đường dẫn
+### 4.2. Path Templates Cover the Path Portion Only
 
-Hợp lệ và phổ biến:
+Valid and common:
 
 ~~~text
 /v1/orders
@@ -221,14 +221,14 @@ Hợp lệ và phổ biến:
 /v1/orders/{orderId}/items/{itemId}
 ~~~
 
-Không dùng query string trong key `paths`:
+Never put query strings inside `paths` keys:
 
 ~~~yaml
 paths:
-  /v1/orders?status=paid:  # Sai ý tưởng: query phải mô tả bằng parameters
+  /v1/orders?status=paid:  # Wrong approach: query params belong in parameters
 ~~~
 
-Thay vào đó, dùng:
+Instead, use:
 
 ~~~yaml
 paths:
@@ -244,7 +244,7 @@ paths:
           description: Matching orders returned
 ~~~
 
-### 4.3. Path template phải ánh xạ sang parameter
+### 4.3. Path Templates Must Map to Parameters
 
 ~~~yaml
 paths:
@@ -263,50 +263,50 @@ paths:
           description: Order found
 ~~~
 
-Các dấu ngoặc nhọn trong path template không phải code. Chúng biểu thị **biến đường dẫn** cần được thay bằng giá trị thực khi gọi API.
+Curly braces in path templates are not code. They mark **path variables** to be substituted with real values when calling the API.
 
-### 4.4. Tên tham số phải khớp chính xác
+### 4.4. Parameter Names Must Match Exactly
 
-Nếu URI là:
+If the URI is:
 
 ~~~text
 /v1/orders/{orderId}
 ~~~
 
-thì phải khai báo parameter `name: orderId`, không phải `orderID` hoặc `id`.
+you must declare `name: orderId`, not `orderID` or `id`.
 
-Với `in: path`:
+For `in: path`:
 
-- `required` **bắt buộc là `true`**.
-- Giá trị phải được serialize/percent-encode phù hợp khi tạo URI.
-- Không dựa trên URL text để suy người gọi có quyền trên tài nguyên.
-- Nếu identifier có ký tự đặc biệt, cần nêu định dạng và chính sách encoding.
+- `required` **must be `true`**.
+- Values must be properly serialized/percent-encoded when building URIs.
+- Never infer caller authorization from URL text alone.
+- If identifiers allow special characters, specify allowed formats and encoding policies.
 
-### 4.5. Nhiều path templates có thể nhập nhằng
+### 4.5. Multiple Path Templates Can Be Ambiguous
 
-Ví dụ:
+Example:
 
 ~~~text
 /v1/orders/{orderId}
 /v1/orders/me
 ~~~
 
-Một literal path như `/v1/orders/me` cần được phân biệt khỏi placeholder `{orderId}`. OpenAPI có quy tắc matching ưu tiên đường dẫn cụ thể, nhưng **API gateway/framework đang triển khai vẫn phải route đúng**.
+A literal path like `/v1/orders/me` must be distinguishable from the `{orderId}` placeholder. OpenAPI matching favors concrete literal paths, yet **the live API gateway/framework must still route them properly**.
 
-Tránh hai template khác nhau nhưng cùng dạng:
+Avoid templates that share the same shape:
 
 ~~~text
 /v1/orders/{orderId}
 /v1/orders/{id}
 ~~~
 
-vì chúng không thể được phân biệt một cách rõ ràng chỉ dựa trên URL.
+since they cannot be unambiguously distinguished from the URL alone.
 
-## 5. Operation: method HTTP gắn với một Path Item
+## 5. Operations: HTTP Methods Bound to a Path Item
 
-Trong một Path Item, mỗi property method như `get`, `post`, `put`, `patch` hoặc `delete` mô tả một **operation** cụ thể.
+Within a Path Item, each method property such as `get`, `post`, `put`, `patch`, or `delete` defines a specific **operation**.
 
-### 5.1. Cùng path, nhiều operation
+### 5.1. Same Path, Multiple Operations
 
 ~~~yaml
 paths:
@@ -325,27 +325,27 @@ paths:
           description: Order created
 ~~~
 
-GET và POST **chia sẻ path nhưng không chia sẻ ngữ nghĩa**:
+GET and POST **share a path, not semantics**:
 
-- GET `/v1/orders`: đọc danh sách theo quy tắc lọc/phân trang.
-- POST `/v1/orders`: yêu cầu tạo đơn mới.
+- GET `/v1/orders`: reads a list according to filtering/pagination rules.
+- POST `/v1/orders`: requests creating a new order.
 
-Không gộp mọi HTTP method vào một câu “endpoint /orders” mà bỏ qua **operation semantics**.
+Do not lump every HTTP method into one vague "`/orders` endpoint" description while ignoring **operation semantics**.
 
-### 5.2. Method và request body
+### 5.2. Methods and Request Bodies
 
-| Method | Ý định thường thấy | Nơi dữ liệu chính thường nằm |
+| Method | Typical intent | Where primary data usually lives |
 | --- | --- | --- |
-| GET | Đọc collection/resource | Path/query, request headers |
-| HEAD | Đọc metadata response | Path/query, request headers |
-| POST | Tạo resource hoặc gửi command | `requestBody` thường có |
-| PUT | Đặt/thay thế trạng thái tại URI | `requestBody` thường có |
-| PATCH | Cập nhật một phần theo patch format | `requestBody` thường có |
-| DELETE | Loại bỏ liên kết/tài nguyên theo semantics API | Path/headers, body không nên mặc định |
+| GET | Read collection/resource | Path/query, request headers |
+| HEAD | Read response metadata | Path/query, request headers |
+| POST | Create resource or send command | Usually `requestBody` |
+| PUT | Set/replace state at URI | Usually `requestBody` |
+| PATCH | Partial update per patch format | Usually `requestBody` |
+| DELETE | Remove link/resource per API semantics | Path/headers; avoid assuming body |
 
-Với GET/HEAD/DELETE, **không nên tự thiết kế request body để truyền filter hoặc business command như thể mọi client/proxy đều hiểu**. HTTP và OpenAPI có những hạn chế/semantics riêng đối với body của một số method; các API tích hợp thông thường nên dùng path/query cho GET và operation POST rõ ràng cho command cần body.
+For GET/HEAD/DELETE, **do not design request bodies to pass filters or business commands assuming all clients and proxies support them**. HTTP and OpenAPI impose constraints and semantics around bodies on certain methods; standard integration APIs should use path/query for GET and explicit POST operations for commands needing a body.
 
-### 5.3. Mô tả hành vi thay vì chỉ đổi tên method
+### 5.3. Describe Behavior Instead of Restating the Method Name
 
 ~~~yaml
 paths:
@@ -362,11 +362,11 @@ paths:
           description: Order not found or not visible
 ~~~
 
-`summary` giúp người đọc quét nhanh. `description` giải thích điều kiện và ý nghĩa mà chỉ riêng HTTP method không thể diễn tả.
+`summary` helps readers scan quickly. `description` explains conditions and meanings that an HTTP method alone cannot convey.
 
-## 6. `operationId`, `summary`, `description` và `tags`
+## 6. `operationId`, `summary`, `description`, and `tags`
 
-### 6.1. `operationId` là định danh duy nhất của operation trong tài liệu
+### 6.1. `operationId` Uniquely Identifies an Operation in the Document
 
 ~~~yaml
 get:
@@ -380,29 +380,29 @@ get:
       description: Order returned
 ~~~
 
-`operationId` thường được dùng để:
+`operationId` is commonly used to:
 
-- Sinh tên hàm trong SDK.
-- Tìm operation trong documentation.
-- Liên kết contract tests và code.
-- So sánh thay đổi giữa các phiên bản đặc tả.
+- Generate function/method names in SDKs.
+- Locate operations in documentation.
+- Link contract tests and code.
+- Compare changes across specification versions.
 
-Nó cần **duy nhất trong toàn OpenAPI document**. Tránh:
+It must be **unique across the entire OpenAPI document**. Avoid:
 
 ~~~text
 GET /v1/orders      -> operationId: orders
 POST /v1/orders     -> operationId: orders
 ~~~
 
-Vì code generator hoặc tooling có thể tạo tên hàm trùng.
+Because code generators or tools may produce colliding function names.
 
-### 6.2. Đổi operationId có thể ảnh hưởng SDK
+### 6.2. Renaming `operationId` Can Affect SDKs
 
-Nếu server vẫn giữ cùng HTTP URI/method nhưng đổi `operationId: getOrder` thành `findOrderById`, HTTP callers tự viết có thể không bị ảnh hưởng. Nhưng người dùng **SDK sinh lại từ OpenAPI** có thể bị đổi tên hàm công khai.
+If the server keeps the same HTTP URI and method yet renames `operationId: getOrder` to `findOrderById`, hand-written HTTP callers are unaffected. However, consumers **regenerating SDKs from OpenAPI** face public method renames.
 
-Vì vậy nên xem `operationId` là một phần của **tooling contract** khi có khách hàng phụ thuộc generated clients.
+Treat `operationId` as part of the **tooling contract** whenever customers rely on generated clients.
 
-### 6.3. `tags` nhóm operations để dễ tìm
+### 6.3. `tags` Group Operations for Discovery
 
 ~~~yaml
 tags:
@@ -420,29 +420,29 @@ paths:
           description: OK
 ~~~
 
-Tags phục vụ **tổ chức tài liệu và tooling**, không tự đại diện cho authorization scope.
+Tags serve **documentation and tooling organization** and do not represent authorization scopes.
 
-## 7. Parameters: bốn vị trí có thể khai báo
+## 7. Parameters: Four Declared Locations
 
-OpenAPI `Parameter Object` dùng hai trường đặc biệt:
+The OpenAPI `Parameter Object` centers on two fields:
 
 ~~~yaml
 name: limit
 in: query
 ~~~
 
-`in` cho biết **vị trí**:
+`in` specifies the **location**:
 
-| `in` | Vị trí trong HTTP request | Ví dụ |
+| `in` | Location in HTTP request | Example |
 | --- | --- | --- |
 | `path` | URI path template | `/orders/{orderId}` |
 | `query` | Query string | `?limit=20` |
 | `header` | HTTP request header | `If-Match: "order-v8"` |
-| `cookie` | Cookie trong request | `session=...` |
+| `cookie` | Request cookie | `session=...` |
 
-### 7.1. Parameter không phải request body
+### 7.1. Parameters Are Not the Request Body
 
-Sai ý tưởng:
+Wrong approach:
 
 ~~~yaml
 parameters:
@@ -450,24 +450,24 @@ parameters:
     in: body
 ~~~
 
-OpenAPI 3.x **không có `in: body`** trong Parameter Object. JSON body phải được mô tả bằng `requestBody.content`.
+OpenAPI 3.x **has no `in: body`** in Parameter Object. JSON bodies must be modeled using `requestBody.content`.
 
-### 7.2. `required` và vị trí
+### 7.2. `required` and Location
 
-- Path parameter: `required: true` là bắt buộc.
-- Query/header/cookie parameters: `required` mặc định `false` nếu không đặt.
-- Nếu một query parameter quan trọng thực sự bắt buộc, đặt `required: true`.
-- Nếu server còn có default khi parameter thiếu, mô tả rõ **hành vi runtime**, không chỉ schema annotation.
+- Path parameters: `required: true` is mandatory.
+- Query/header/cookie parameters: `required` defaults to `false` if omitted.
+- If a critical query parameter is genuinely mandatory, set `required: true`.
+- If the server applies a default when omitted, document **runtime behavior** explicitly, not just the schema annotation.
 
-### 7.3. Parameter schema khác parameter content
+### 7.3. Parameter `schema` vs Parameter `content`
 
-Một Parameter Object có thể dùng `schema` hoặc `content` để mô tả giá trị, theo các điều kiện của OAS; **không dùng cả hai đồng thời trong cùng parameter**.
+A Parameter Object may use either `schema` or `content` to describe its value under OAS rules; **never use both simultaneously on the same parameter**.
 
-Với đa số ID, limit, status filter hoặc If-Match, `schema` là cách rõ ràng và tương thích tooling.
+For most IDs, limits, status filters, or `If-Match`, `schema` is the clearest and most tool-compatible option.
 
-### 7.4. Đặt parameter ở Path Item hay operation?
+### 7.4. Placing Parameters at Path Item vs Operation Level
 
-Khi hai operations chia sẻ `{orderId}`:
+When two operations share `{orderId}`:
 
 ~~~yaml
 paths:
@@ -488,13 +488,13 @@ paths:
           description: Updated
 ~~~
 
-Path-level parameters áp dụng cho các operations dưới Path Item. Operation-level parameters có thể **override** một parameter ở path-level cùng cặp `(name, in)` nhưng không “xóa” một path-level parameter đã khai báo.
+Path-level parameters apply to all operations under that Path Item. Operation-level parameters can **override** a path-level parameter with the same `(name, in)` pair, though they cannot "remove" a declared path-level parameter.
 
-Không khai báo trùng `name + in` trong cùng danh sách parameter; cần tránh ambiguity cho tools.
+Never duplicate `(name, in)` pairs in the same parameter list to avoid tooling ambiguity.
 
-## 8. Path parameter: ID rõ ràng, bắt buộc và không phải bằng chứng quyền
+## 8. Path Parameters: Clear IDs, Mandatory, and Not Proof of Access
 
-### 8.1. Ví dụ đầy đủ
+### 8.1. Complete Example
 
 ~~~yaml
 paths:
@@ -518,31 +518,31 @@ paths:
           description: Order not found or not visible
 ~~~
 
-### 8.2. Không gắn ý nghĩa bảo mật vào tên ID
+### 8.2. Do Not Attach Security Assumptions to ID Formatting
 
-Một ID có format `ORD-81` vẫn là **input do client chỉ định**. Server phải kiểm tra:
+An ID shaped like `ORD-81` is still **client-supplied input**. The server must verify:
 
-- Resource có tồn tại hay không.
-- Resource thuộc tenant nào.
-- Caller có quyền thực hiện operation trên resource không.
-- Có cần tránh tiết lộ sự tồn tại của resource bằng response 404 không.
+- Whether the resource exists.
+- Which tenant owns the resource.
+- Whether the caller has permission to perform the operation on that resource.
+- Whether resource existence should be hidden with a `404` response.
 
-OpenAPI mô tả `orderId` có kiểu string; nó **không thực thi BOLA/tenant isolation** cho server.
+OpenAPI describes `orderId` as a string; it **does not enforce BOLA or tenant isolation** for the server.
 
-### 8.3. Path vs query
+### 8.3. Path vs Query
 
-Hướng thiết kế điển hình:
+Typical design pattern:
 
 ~~~text
-GET /v1/orders/ORD-81    -> một tài nguyên xác định
-GET /v1/orders?status=paid&limit=20 -> truy vấn collection
+GET /v1/orders/ORD-81    -> a specific resource
+GET /v1/orders?status=paid&limit=20 -> collection query
 ~~~
 
-Không có quy tắc máy móc rằng mọi identifier phải ở path, nhưng URI structure và contract nên phản ánh **resource identity** so với **filter/pagination của collection**.
+There is no mechanical rule that every identifier must live in the path, yet URI structure and contracts should distinguish **resource identity** from **collection filtering/pagination**.
 
-## 9. Query parameter: lọc, sắp xếp và phân trang
+## 9. Query Parameters: Filtering, Sorting, and Pagination
 
-### 9.1. Mô tả một collection query
+### 9.1. Describing a Collection Query
 
 ~~~yaml
 paths:
@@ -578,43 +578,43 @@ paths:
           description: Orders returned
 ~~~
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /v1/orders?status=processing&limit=20&cursor=eyJwYWdlIjoyfQ HTTP/1.1
 Host: api.example.com
 ~~~
 
-Các giá trị cursor chỉ là minh họa. **Không được coi client có thể decode, chỉnh hoặc tự tạo cursor** nếu hợp đồng quy định opaque cursor.
+Cursor values are illustrative only. **Clients must never assume they can decode, edit, or forge cursors** if the contract defines opaque cursors.
 
-### 9.2. Query optional và default của server
+### 9.2. Optional Queries and Server Defaults
 
-`limit` không nằm trong `required` và có `default: 20`. Nhưng default trong JSON Schema **không tự bắt buộc server áp 20**; ứng dụng phải triển khai và kiểm thử.
+`limit` is not in `required` and declares `default: 20`. However, `default` in JSON Schema **does not force the server to apply 20**; the application must implement and test it.
 
-Một hợp đồng nên nói rõ:
+A contract should state clearly:
 
-> Nếu `limit` bị bỏ qua, server dùng 20; giá trị lớn hơn 100 bị từ chối.
+> If `limit` is omitted, the server uses 20; values greater than 100 are rejected.
 
-Nếu server chọn **clamp về 100** thay vì từ chối, đó là một hành vi khác cần mô tả, không tự suy từ `maximum: 100`.
+If the server chooses to **clamp to 100** instead of rejecting, document that behavior explicitly rather than assuming readers infer it from `maximum: 100`.
 
-### 9.3. Query filter không thay thế authorization
+### 9.3. Query Filters Do Not Replace Authorization
 
 ~~~http
 GET /v1/orders?tenantId=TENANT-B HTTP/1.1
 Authorization: Bearer <redacted>
 ~~~
 
-Ngay cả khi `tenantId` là query parameter được tài liệu hóa, server phải kiểm tra quyền truy cập tenant; không được coi một filter do caller gửi là bằng chứng thuộc tenant đó.
+Even if `tenantId` is a documented query parameter, the server must verify tenant access; never treat a caller-supplied filter as proof of belonging to that tenant.
 
-### 9.4. Query có giá trị lặp hoặc array
+### 9.4. Repeated Values or Array Query Parameters
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/orders?status=created&status=processing HTTP/1.1
 ~~~
 
-Có thể mô tả serialization:
+Serialization can be described as:
 
 ~~~yaml
 - name: status
@@ -628,11 +628,11 @@ Có thể mô tả serialization:
       enum: [created, processing, completed, cancelled]
 ~~~
 
-Với `style: form` và `explode: true`, một array query parameter có thể serialize thành **nhiều key cùng tên**. Tài liệu phải thống nhất với behavior của server/framework và SDK.
+With `style: form` and `explode: true`, an array query parameter serializes as **multiple keys with the same name**. Docs must match actual server/framework and SDK behavior.
 
-## 10. Header parameter: metadata của request
+## 10. Header Parameters: Request Metadata
 
-### 10.1. If-Match cho cập nhật có điều kiện
+### 10.1. `If-Match` for Conditional Updates
 
 ~~~yaml
 paths:
@@ -666,14 +666,14 @@ PATCH /v1/orders/ORD-81 HTTP/1.1
 If-Match: "order-v8"
 Content-Type: application/merge-patch+json
 
-{"deliveryNote":"Giao buổi sáng"}
+{"deliveryNote":"Morning delivery"}
 ~~~
 
-Nếu representation đã thay đổi, server có thể trả `412 Precondition Failed`. Điều này giải quyết **lost update**, không phải cơ chế chống retry POST trùng nói chung.
+If the representation changed, the server can return `412 Precondition Failed`. This prevents **lost updates**, not general duplicate POST retries.
 
-### 10.2. Không mô tả Authorization như header parameter thông thường
+### 10.2. Do Not Describe `Authorization` as a Regular Header Parameter
 
-Sai ý tưởng cho bearer auth:
+Wrong approach for bearer auth:
 
 ~~~yaml
 parameters:
@@ -683,11 +683,11 @@ parameters:
       type: string
 ~~~
 
-Với OpenAPI, cơ chế bearer/OAuth2/API key nên được mô tả bằng **`components.securitySchemes` và `security`**, không dùng một Parameter Object `Authorization` thường thay thế cho mô hình xác thực.
+In OpenAPI, bearer/OAuth2/API key mechanisms belong in **`components.securitySchemes` and `security`**, not as a regular `Authorization` Parameter Object substituting for the auth model.
 
-Các header chuẩn như `Accept`, `Content-Type` và `Authorization` có cách mô tả riêng trong OAS; khai báo chúng như header parameters có thể bị bỏ qua theo semantics OpenAPI.
+Standard headers like `Accept`, `Content-Type`, and `Authorization` have dedicated mechanisms in OAS; declaring them as regular header parameters can be ignored per OpenAPI semantics.
 
-### 10.3. Header idempotency của ứng dụng
+### 10.3. Application Idempotency Headers
 
 ~~~yaml
 - name: Idempotency-Key
@@ -703,13 +703,13 @@ Các header chuẩn như `Accept`, `Content-Type` và `Authorization` có cách 
   example: order-create-ORD-81-a1
 ~~~
 
-**Chỉ mô tả tên/kiểu header chưa đủ**. Cần ghi rõ scope, retention, cách xử lý cùng key–khác payload, kết quả retry khi operation còn đang xử lý và có cho tra cứu result qua ID không.
+**Describing only the header name and type is insufficient.** Document scope, retention, same-key/different-payload handling, retries while processing, and whether results can be looked up by ID.
 
-Không log token hoặc giá trị bí mật vào examples. `Idempotency-Key` **không phải credential**, nhưng vẫn có thể chứa định danh nghiệp vụ cần kiểm soát logging.
+Never log tokens or secret values in examples. `Idempotency-Key` is **not a credential**, yet it may contain business identifiers whose logging should be controlled.
 
-## 11. Cookie parameter và giới hạn khi dùng cookie
+## 11. Cookie Parameters and Their Limits
 
-Một Cookie parameter có thể được mô tả:
+A Cookie parameter can be declared as:
 
 ~~~yaml
 parameters:
@@ -722,40 +722,40 @@ parameters:
       enum: [vi, en]
 ~~~
 
-Request HTTP có thể chứa:
+An HTTP request may contain:
 
 ~~~http
 GET /v1/catalog HTTP/1.1
 Cookie: localePreference=vi
 ~~~
 
-Nhưng:
+However:
 
-- Cookie chứa **session/authentication** không nên được mô tả như một string parameter thông thường rồi coi như đã giải quyết xác thực.
-- Nếu cookie là một credential, dùng **security scheme** phù hợp, ví dụ API key `in: cookie` khi đó là cách xác thực thực tế của API.
-- Cookie dễ bị tự động gửi theo bối cảnh browser; API dùng cookie-based authentication cần xem xét **CSRF và chính sách SameSite/Origin** theo threat model.
-- Không ghi giá trị cookie phiên vào OpenAPI examples, logs hoặc diagnostic response.
+- Cookies carrying **session/authentication** should not be described as plain string parameters and assumed to cover auth.
+- If a cookie is a credential, use an appropriate **security scheme**, such as API key `in: cookie` when that matches real API auth.
+- Cookies are sent automatically by browsers; APIs using cookie-based authentication must address **CSRF and SameSite/Origin policies** per their threat model.
+- Never place real session cookie values in OpenAPI examples, logs, or diagnostic responses.
 
-### 11.1. Khi không nên dùng cookie parameter
+### 11.1. When to Avoid Cookie Parameters
 
-Đối với machine-to-machine integration, query/header và bearer/client credential schemes thường dễ minh bạch hơn một preference cookie phụ thuộc browser state. Tuy nhiên việc chọn cơ chế phải dựa trên hệ sinh thái, không chỉ vì OpenAPI cho phép `in: cookie`.
+For machine-to-machine integrations, query/header parameters and bearer/client-credential schemes are usually clearer than browser-state preference cookies. Choose mechanisms based on ecosystem fit, not merely because OpenAPI permits `in: cookie`.
 
-## 12. Serialization: `style`, `explode` và định dạng thực tế trên wire
+## 12. Serialization: `style`, `explode`, and Wire Formatting
 
-Một schema `type: array` chưa đủ để biết client nên truyền array **như thế nào trong URI**.
+A schema `type: array` alone does not tell clients **how to pass the array in a URI**.
 
-### 12.1. Các kiểu thường gặp
+### 12.1. Common Styles
 
-| Vị trí | Style thường dùng | Ví dụ ý tưởng |
+| Location | Common style | Conceptual example |
 | --- | --- | --- |
-| Path | `simple` | `/orders/ORD-81`; array có thể thành dấu phẩy theo quy tắc |
-| Query | `form` | `?status=created&status=processing` hoặc `?status=created,processing` |
-| Header | `simple` | Giá trị header có serialization tương ứng |
-| Cookie | `form` | Cookie theo serialization phù hợp |
+| Path | `simple` | `/orders/ORD-81`; arrays may become comma-separated per rules |
+| Query | `form` | `?status=created&status=processing` or `?status=created,processing` |
+| Header | `simple` | Header value serialized accordingly |
+| Cookie | `form` | Cookie serialized appropriately |
 
-Với `style: form`, `explode` mặc định `true` theo quy tắc OAS; với nhiều style khác, mặc định `false`. Nên ghi tường minh ở những trường có nguy cơ tooling hiểu khác, nhất là array/object.
+With `style: form`, `explode` defaults to `true` per OAS rules; for many other styles, it defaults to `false`. Declare it explicitly wherever tools might disagree, especially for arrays and objects.
 
-### 12.2. Ví dụ cùng một array, hai cách
+### 12.2. Same Array, Two Representations
 
 ~~~yaml
 - name: status
@@ -773,7 +773,7 @@ Request:
 GET /v1/orders?status=created&status=processing HTTP/1.1
 ~~~
 
-Đổi thành:
+Changed to:
 
 ~~~yaml
 style: form
@@ -786,27 +786,27 @@ Request:
 GET /v1/orders?status=created,processing HTTP/1.1
 ~~~
 
-**Không sửa `explode` chỉ vì thích cách URL ngắn hơn** nếu server và các client cũ đang dùng định dạng còn lại. Serialization là một phần của contract.
+**Do not change `explode` merely for shorter URLs** if the server and legacy clients rely on the other format. Serialization is part of the contract.
 
-### 12.3. Object query parameter và deepObject
+### 12.3. Object Query Parameters and `deepObject`
 
-Một số API biểu diễn filter object:
+Some APIs express filter objects:
 
 ~~~text
 ?filter[status]=processing&filter[priority]=high
 ~~~
 
-OpenAPI có `style: deepObject` cho query object trong phạm vi được đặc tả. Với object lồng nhiều cấp hoặc array của object phức tạp, các serialization có thể **không được mọi tool hỗ trợ nhất quán**; tốt hơn cân nhắc các query parameters phẳng, hoặc operation POST truy vấn nếu độ phức tạp thực sự cần body.
+OpenAPI offers `style: deepObject` for query objects within spec limits. For deeply nested objects or arrays of complex objects, serialization may **lack consistent tool support**; consider flat query parameters or a POST query operation if complexity truly calls for a body.
 
-### 12.4. Percent-encoding và dữ liệu nhạy cảm
+### 12.4. Percent-Encoding and Sensitive Data
 
-Không xây URL bằng nối string không encode. Query/path được ghi trong logs, lịch sử browser và có thể trong referrer theo chính sách. **Không đưa access token, secret, số thẻ hoặc PII không cần thiết vào query** chỉ vì khai báo query parameters dễ hơn.
+Never build URLs by unencoded string concatenation. Query strings and paths are recorded in logs, browser histories, and potentially referrers depending on policy. **Never put access tokens, secrets, card numbers, or unnecessary PII in query parameters** just because query parameters are easy to declare.
 
-## 13. `requestBody`: biểu diễn body của request
+## 13. `requestBody`: Representing the Request Body
 
-Trong OpenAPI 3.x, body được mô tả dưới `requestBody` của operation.
+In OpenAPI 3.x, request bodies are defined under an operation's `requestBody`.
 
-### 13.1. Tạo đơn bằng JSON
+### 13.1. Creating an Order with JSON
 
 ~~~yaml
 paths:
@@ -843,16 +843,16 @@ paths:
           description: Order created
 ~~~
 
-**Hai cấp `required` mang nghĩa khác nhau**:
+**Two levels of `required` mean different things**:
 
-- `requestBody.required: true`: operation yêu cầu có request body.
-- `schema.required: [customerId, items]`: trong object JSON body, phải có hai properties này.
+- `requestBody.required: true`: the operation requires a request body.
+- `schema.required: [customerId, items]`: inside the JSON body object, these two properties must be present.
 
-Không nhầm hai cơ chế.
+Do not confuse the two mechanisms.
 
-### 13.2. HTTP `Content-Type` và media type trong `content`
+### 13.2. HTTP `Content-Type` and Media Types in `content`
 
-Với:
+Given:
 
 ~~~yaml
 requestBody:
@@ -862,21 +862,21 @@ requestBody:
         type: object
 ~~~
 
-server nói rằng request body được mô tả với media type `application/json`. Trên wire, client phải gửi `Content-Type: application/json` tương ứng.
+the server states that the request body is described with media type `application/json`. On the wire, clients must send the matching `Content-Type: application/json`.
 
-Nếu endpoint hỗ trợ **nhiều media types**, mô tả từng loại. Không mặc định `application/json` có thể parse file binary hoặc form upload.
+If an endpoint supports **multiple media types**, document each one. Do not assume `application/json` handles binary files or form uploads.
 
-### 13.3. Body không phải một “parameter body”
+### 13.3. A Body Is Not a "Body Parameter"
 
-Không thể đưa object JSON nhiều trường vào một `Parameter Object` `in: body`. Đây là một điểm khác biệt dễ mắc khi đọc các đặc tả API cũ hoặc thư viện nội bộ không theo OAS 3.x.
+You cannot place a multi-field JSON object into a `Parameter Object` with `in: body`. This is a frequent pitfall when reading older specs or non-OAS 3.x libraries.
 
-### 13.4. Request body optional nhưng operation vẫn có điều kiện
+### 13.4. Optional Request Bodies with Operation Conditions
 
-Một số operations không cần body. Khi mô tả body optional, phải giải thích **khi thiếu body thì operation làm gì**. Không dùng `requestBody.required: false` để che việc API thực tế yêu cầu một trường bắt buộc trong hầu hết tình huống.
+Some operations need no body. When marking a body optional, explain **what the operation does when the body is omitted**. Never set `requestBody.required: false` to disguise the fact that the API actually requires a field in almost every case.
 
-## 14. Nhiều media types: JSON, Merge Patch và multipart
+## 14. Multiple Media Types: JSON, Merge Patch, and Multipart
 
-### 14.1. PATCH với JSON Merge Patch
+### 14.1. PATCH with JSON Merge Patch
 
 ~~~yaml
 paths:
@@ -893,15 +893,15 @@ paths:
                 deliveryNote:
                   type: [string, "null"]
             example:
-              deliveryNote: Giao sau 18 giờ
+              deliveryNote: Deliver after 6 PM
       responses:
         '200':
           description: Updated representation
 ~~~
 
-Với **JSON Merge Patch**, một property mang `null` có nghĩa **xóa member** trong target JSON object, chứ không phải luôn đặt literal null. Nếu có semantics nghiệp vụ đặc biệt, phải document rõ.
+Under **JSON Merge Patch**, a property set to `null` means **delete that member** from the target JSON object, not necessarily storing literal `null`. If special business semantics apply, document them explicitly.
 
-### 14.2. JSON Patch mô tả document khác
+### 14.2. JSON Patch Describes a Different Document
 
 ~~~yaml
 requestBody:
@@ -923,12 +923,12 @@ requestBody:
       example:
         - op: replace
           path: /deliveryNote
-          value: Giao sau 18 giờ
+          value: Deliver after 6 PM
 ~~~
 
-Đây là schema **rút gọn để minh họa**, chưa mã hóa các ràng buộc khác nhau của từng operation JSON Patch (ví dụ `from` bắt buộc với move/copy). Một đặc tả production nên dùng schema thích hợp hoặc mô tả constraints chính xác.
+This schema is **abbreviated for illustration** and does not encode per-operation JSON Patch rules (such as `from` being required for `move`/`copy`). Production specs should use proper schemas or state exact constraints.
 
-### 14.3. Upload bằng multipart/form-data
+### 14.3. Uploads with `multipart/form-data`
 
 ~~~yaml
 requestBody:
@@ -946,15 +946,15 @@ requestBody:
             type: string
 ~~~
 
-OpenAPI 3.1 và JSON Schema toolchains có thể diễn giải biểu diễn dữ liệu nhị phân khác nhau; cần xác minh hỗ trợ của parser/generator đang dùng. Đừng copy một schema upload mà chưa test request thực tế với client library.
+OpenAPI 3.1 and JSON Schema toolchains may interpret binary representations differently; verify support in your parser/generator. Never copy an upload schema without testing real requests through your client library.
 
-### 14.4. Khác media type có thể khác semantics
+### 14.4. Different Media Types Can Mean Different Semantics
 
-Một `PATCH` với `application/merge-patch+json` không mặc nhiên tương đương `PATCH` với `application/json-patch+json`. Server cần chọn parser/validation theo `Content-Type`; lỗi không hỗ trợ media type có thể dùng `415 Unsupported Media Type` theo hợp đồng.
+A `PATCH` with `application/merge-patch+json` is not automatically equivalent to `PATCH` with `application/json-patch+json`. The server must select parsers and validation based on `Content-Type`; unsupported media types can return `415 Unsupported Media Type` per the contract.
 
-## 15. Schema của request: type, required, constraints và ý nghĩa
+## 15. Request Schemas: Types, Requiredness, Constraints, and Meaning
 
-### 15.1. Mô hình input nên có ràng buộc đủ rõ
+### 15.1. Input Models Need Clear Constraints
 
 ~~~yaml
 type: object
@@ -982,16 +982,16 @@ properties:
 additionalProperties: false
 ~~~
 
-Giới hạn giúp consumer biết **đầu vào hợp lệ**, giúp server tránh nhận payload quá lớn, nhưng:
+Bounds tell consumers **what input is valid** and help protect the server from oversized payloads, yet:
 
-- Schema validation không thay authorization.
-- Giới hạn JSON không thay body size limit tại gateway.
-- `maximum: 999` không thay ràng buộc tồn kho thực tế.
-- `customerId` là input, phải kiểm tra quan hệ caller–customer.
+- Schema validation does not replace authorization.
+- JSON bounds do not replace gateway body size limits.
+- `maximum: 999` does not replace real inventory checks.
+- `customerId` is user input; the server must verify caller–customer ownership.
 
-### 15.2. Required và nullable là hai điều kiện riêng
+### 15.2. Required and Nullable Are Two Separate Conditions
 
-Trong OpenAPI 3.1:
+In OpenAPI 3.1:
 
 ~~~yaml
 type: object
@@ -1005,16 +1005,16 @@ properties:
     type: [string, "null"]
 ~~~
 
-Điều này cho phép `deliveryNote` **vắng mặt**, là string hoặc là `null`. Nếu cần field luôn hiện diện dù giá trị null, phải thêm `deliveryNote` vào `required`.
+This allows `deliveryNote` to be **absent**, a string, or `null`. If the field must always be present even when null, add `deliveryNote` to `required`.
 
-| Trạng thái schema | Missing | Null |
+| Schema state | Missing | Null |
 | --- | --- | --- |
-| Optional, string | Hợp lệ | Không hợp lệ |
-| Optional, string/null | Hợp lệ | Hợp lệ |
-| Required, string | Không hợp lệ | Không hợp lệ |
-| Required, string/null | Không hợp lệ | Hợp lệ |
+| Optional, string | Valid | Invalid |
+| Optional, string/null | Valid | Valid |
+| Required, string | Invalid | Invalid |
+| Required, string/null | Invalid | Valid |
 
-### 15.3. `default` trong schema không bảo đảm server áp giá trị
+### 15.3. `default` in Schemas Does Not Guarantee Server Application
 
 ~~~yaml
 limit:
@@ -1022,11 +1022,11 @@ limit:
   default: 20
 ~~~
 
-`default` là annotation theo JSON Schema, không bắt validator tự biến omitted value thành 20. Tài liệu nên diễn giải rõ runtime policy và kiểm thử server thật.
+`default` is a JSON Schema annotation and does not force validators to transform omitted values into `20`. Document the actual runtime policy and test the live server.
 
-Tương tự, `example` giúp người đọc hình dung; nó không mặc nhiên là input để server chấp nhận mọi lúc.
+Similarly, `example` helps readers visualize data; it is not guaranteed to be accepted by the server at runtime in all states.
 
-### 15.4. Pattern, format và validation
+### 15.4. Pattern, Format, and Validation
 
 ~~~yaml
 customerId:
@@ -1037,13 +1037,13 @@ createdAt:
   format: date-time
 ~~~
 
-Trong JSON Schema, `format` có thể hoạt động như **annotation** hoặc được validator kiểm tra tùy dialect/config. Nếu server bắt buộc validate timestamp, phải xác minh runtime thật làm vậy, không chỉ có `format: date-time` trong mô tả.
+In JSON Schema, `format` may act as an **annotation** or an enforced assertion depending on dialect and validator config. If the server must strictly validate timestamps, verify the live runtime enforces it rather than trusting `format: date-time` alone.
 
-Đừng dùng regex quá phức tạp khiến client và server khác engine hiểu khác nhau; ưu tiên ID contract rõ, dài tối đa hợp lý và validation thống nhất.
+Avoid overly complex regexes that different client/server regex engines interpret differently; favor clear ID contracts, reasonable max lengths, and consistent validation.
 
-## 16. Tách request schema và response schema
+## 16. Separating Request Schemas and Response Schemas
 
-Một resource có thể có các field:
+A resource may have these fields:
 
 ~~~json
 {
@@ -1055,7 +1055,7 @@ Một resource có thể có các field:
 }
 ~~~
 
-Không nên cho client gửi cả `id`, `status` và `createdAt` như thể chúng có quyền tự tạo trạng thái/định danh. Thay vì dùng một schema cho mọi thứ:
+Clients should not submit `id`, `status`, or `createdAt` as if they controlled server-assigned identifiers and state. Instead of reusing one schema everywhere:
 
 ~~~yaml
 components:
@@ -1102,18 +1102,18 @@ components:
           minimum: 1
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Request chỉ có field **caller được phép đặt**.
-- Response thể hiện **trạng thái server quản lý**.
-- Tránh mass assignment khi backend bind thẳng request vào entity database.
-- Dễ tiến hóa output mà không vô tình mở thêm input.
+- Requests contain only fields **the caller is allowed to set**.
+- Responses express **server-managed state**.
+- Prevents mass assignment when backends bind requests directly to database entities.
+- Makes evolving outputs easier without accidentally opening new inputs.
 
-Không mặc định một field có `readOnly` hoặc `writeOnly` trong schema là đủ thay thế **server-side authorization và validation**; các keyword ấy hỗ trợ mô tả, nhưng runtime vẫn phải thực thi.
+Never assume `readOnly` or `writeOnly` in a schema replaces **server-side authorization and validation**; those keywords aid description, while runtime must enforce rules.
 
-## 17. Ví dụ ở ba cấp: schema, media type và parameter
+## 17. Examples at Three Levels: Schema, Media Type, and Parameter
 
-### 17.1. Ví dụ là để minh họa hợp đồng, không thay validation
+### 17.1. Examples Illustrate the Contract, Not Replace Validation
 
 ~~~yaml
 properties:
@@ -1124,9 +1124,9 @@ properties:
     examples: [2, 5]
 ~~~
 
-OpenAPI 3.1 dùng mô hình JSON Schema hiện đại, trong đó `examples` của **Schema Object** có thể là một array các giá trị minh họa. Nhưng validation vẫn dựa vào `type/minimum/maximum`, không dựa vào việc giá trị có xuất hiện trong examples hay không.
+OpenAPI 3.1 uses modern JSON Schema where **Schema Object** `examples` is an array of illustrative values. Yet validation relies on `type/minimum/maximum`, not on whether an input matches one of the examples.
 
-### 17.2. Ví dụ cho toàn body ở Media Type Object
+### 17.2. Whole-Body Examples at the Media Type Object Level
 
 ~~~yaml
 requestBody:
@@ -1152,9 +1152,9 @@ requestBody:
                 quantity: 5
 ~~~
 
-Ở đây `examples` là **map của Example Objects** theo OpenAPI Media Type Object, khác với mảng `examples` trong JSON Schema.
+Here `examples` is a **map of Example Objects** on the OpenAPI Media Type Object, distinct from the `examples` array in JSON Schema.
 
-### 17.3. Ví dụ của parameter
+### 17.3. Parameter Examples
 
 ~~~yaml
 - name: orderId
@@ -1165,24 +1165,24 @@ requestBody:
   example: ORD-81
 ~~~
 
-Với một parameter, `example` ở cấp Parameter Object giúp biểu thị giá trị trên wire. Không dùng nhiều chỗ khai báo examples mâu thuẫn nhau rồi mong công cụ tự hiểu ví dụ nào là chuẩn.
+For parameters, `example` at the Parameter Object level shows the wire value. Avoid declaring conflicting examples in multiple places and expecting tools to pick the right one.
 
-### 17.4. Ví dụ nên đại diện cho tình huống thực
+### 17.4. Examples Should Represent Realistic Scenarios
 
-Ví dụ chất lượng cần cho thấy:
+Quality examples show:
 
-- ID và enum có format hợp lệ.
-- Giá trị số có đơn vị, ví dụ `amountMinor` và `currency`.
-- Trường optional, nullable thể hiện đúng ngữ nghĩa.
-- Request thành công và request bị từ chối theo chính sách.
-- Response headers phù hợp status/body.
-- Không đưa API key thật, access token, cookie phiên hoặc PII của người thật.
+- Validly formatted IDs and enums.
+- Numeric values with units, such as `amountMinor` and `currency`.
+- Optional and nullable fields behaving semantically.
+- Both accepted requests and policy-rejected requests.
+- Response headers aligned with status and body.
+- No real API keys, access tokens, session cookies, or real people's PII.
 
-Đặc biệt, nếu document có JSON schema yêu cầu `quantity >= 1` mà example lại cho `quantity: 0`, client SDK và người đọc sẽ nhận thông tin mâu thuẫn.
+In particular, if the JSON schema requires `quantity >= 1` while an example uses `quantity: 0`, client SDKs and readers receive contradictory signals.
 
-## 18. `responses`: map mã HTTP sang hợp đồng kết quả
+## 18. `responses`: Mapping HTTP Codes to Outcome Contracts
 
-Trong mỗi operation, `responses` mô tả những response có thể xuất hiện.
+Within each operation, `responses` documents possible responses.
 
 ~~~yaml
 post:
@@ -1202,9 +1202,9 @@ post:
       description: Semantically invalid order input
 ~~~
 
-### 18.1. Vì sao mã status thường được quote?
+### 18.1. Why Are Status Codes Usually Quoted?
 
-Trong YAML, cách viết:
+In YAML, writing:
 
 ~~~yaml
 responses:
@@ -1212,20 +1212,20 @@ responses:
     description: OK
 ~~~
 
-rõ ràng hơn vì key của OpenAPI Response Object là **string** biểu diễn status code. Dùng dấu nháy giúp tránh những khác biệt parser YAML và giữ document nhất quán.
+is clearer because OpenAPI Response Object keys are **strings** representing status codes. Quoting prevents YAML parser quirks and keeps documents consistent.
 
-### 18.2. `description` là bắt buộc trong Response Object
+### 18.2. `description` Is Required in Response Objects
 
-Một response:
+A response:
 
 ~~~yaml
 '200':
   description: Order returned
 ~~~
 
-cần `description`; không chỉ có `content` mà bỏ nó. Mô tả nên nêu **ý nghĩa nghiệp vụ**, không chỉ lặp “Successful response”.
+requires `description`; never supply `content` without it. Descriptions should state **business meaning**, not just repeat "Successful response."
 
-### 18.3. `default` response không phải giá trị mặc định của dữ liệu
+### 18.3. `default` Response Is Not a Data Default Value
 
 ~~~yaml
 responses:
@@ -1235,23 +1235,23 @@ responses:
     description: Unexpected error response
 ~~~
 
-`default` ở **Responses Object** có nghĩa mô tả response fallback cho các status không liệt kê; nó **không liên quan** keyword `default` trong JSON Schema. Nên mô tả rõ các status có ý nghĩa đặc biệt (ví dụ 201/202/204/409/412/429) thay vì gom hết vào `default`.
+In a **Responses Object**, `default` describes a fallback response for unlisted status codes; it is **unrelated** to JSON Schema's `default` keyword. Document specific meaningful statuses (`201/202/204/409/412/429`) instead of dumping everything into `default`.
 
-### 18.4. Không hứa status chỉ vì đã đưa vào tài liệu
+### 18.4. Do Not Promise a Status Merely by Writing It Down
 
-Nếu handler trả 200 nhưng OpenAPI mô tả 201, các code generator, SDK và contract tests có thể hiểu sai. Tài liệu phải đi cùng implementation, và test cần xác minh **status/headers/body thực tế**.
+If the handler returns `200` while OpenAPI documents `201`, code generators, SDKs, and contract tests break or mislead. Docs must track implementation, and tests must verify **real statuses, headers, and bodies**.
 
-## 19. 200, 201, 202, 204 và 304: cùng “thành công” nhưng hợp đồng khác
+## 19. `200`, `201`, `202`, `204`, and `304`: All "Success," Different Contracts
 
-| Status | Ý nghĩa điển hình | Body và metadata thường cần |
+| Status | Typical meaning | Expected body and metadata |
 | --- | --- | --- |
-| **200 OK** | Đọc/trả kết quả thành công | Body theo schema đã công bố, nếu có |
-| **201 Created** | Tài nguyên được tạo thành công | `Location` có thể trỏ tới tài nguyên mới; body tùy contract |
-| **202 Accepted** | Request được nhận để xử lý, **chưa hoàn tất** | Operation ID/status URL và cách tra cứu |
-| **204 No Content** | Thành công và không có response body | **Không khai báo JSON body cho 204** |
-| **304 Not Modified** | Conditional GET/HEAD: representation không đổi theo validator | **Không có response body**; dùng metadata revalidation |
+| **200 OK** | Read/action succeeded with result | Body matching published schema, if applicable |
+| **201 Created** | Resource created successfully | `Location` may point to new resource; body per contract |
+| **202 Accepted** | Request accepted for processing, **not finished** | Operation ID/status URL and lookup instructions |
+| **204 No Content** | Succeeded with no response body | **Do not declare a JSON body for 204** |
+| **304 Not Modified** | Conditional GET/HEAD: representation unchanged | **No response body**; relies on revalidation metadata |
 
-### 19.1. 200 với body
+### 19.1. `200` with Body
 
 ~~~yaml
 '200':
@@ -1262,7 +1262,7 @@ Nếu handler trả 200 nhưng OpenAPI mô tả 201, các code generator, SDK v�
         $ref: '#/components/schemas/Order'
 ~~~
 
-### 19.2. 201 tạo resource mới
+### 19.2. `201` Creating a New Resource
 
 ~~~yaml
 '201':
@@ -1278,7 +1278,7 @@ Nếu handler trả 200 nhưng OpenAPI mô tả 201, các code generator, SDK v�
         $ref: '#/components/schemas/Order'
 ~~~
 
-Response HTTP:
+HTTP response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -1288,9 +1288,9 @@ Content-Type: application/json
 {"id":"ORD-81","status":"created"}
 ~~~
 
-Body ở trên chỉ là ví dụ rút gọn; nó phải **thực sự khớp schema Order** mà API công bố. Không dùng ví dụ có field thiếu trong tài liệu production.
+The body above is abbreviated for illustration; in practice it must **actually match the published `Order` schema**. Avoid examples missing required fields in production docs.
 
-### 19.3. 202: chưa thể kết luận nghiệp vụ đã hoàn tất
+### 19.3. `202`: Cannot Yet Conclude Business Completion
 
 ~~~yaml
 '202':
@@ -1308,7 +1308,7 @@ Body ở trên chỉ là ví dụ rút gọn; nó phải **thực sự khớp sc
         $ref: '#/components/schemas/OperationStatus'
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -1318,16 +1318,16 @@ Content-Type: application/json
 {"operationId":"OP-81","state":"queued"}
 ~~~
 
-**202 không có nghĩa đã tạo xong resource đích.** Client cần biết khi nào GET operation status, liệu operation có thể bị hủy hay không, và xử lý lỗi cuối thế nào.
+**`202` does not mean the target resource is finished.** Clients must know when to GET the operation status, whether the operation can be cancelled, and how to handle eventual failure.
 
-### 19.4. 204 không có JSON body
+### 19.4. `204` Has No JSON Body
 
 ~~~yaml
 '204':
   description: Order cancellation completed with no response body
 ~~~
 
-Không mô tả:
+Do not document:
 
 ~~~yaml
 '204':
@@ -1338,9 +1338,9 @@ Không mô tả:
         type: object
 ~~~
 
-vì 204 có ngữ nghĩa **không có message content**. Nếu cần trả object kết quả, dùng status khác thích hợp theo contract.
+because `204` semantically has **no message content**. If you need to return a result object, choose an appropriate status code per contract.
 
-### 19.5. 304 không phải một body rỗng thay cho 200
+### 19.5. `304` Is Not an Empty Body Substituting for `200`
 
 Conditional GET:
 
@@ -1352,15 +1352,15 @@ HTTP/1.1 304 Not Modified
 ETag: "order-v8"
 ~~~
 
-304 không mang representation body. Client/cache có thể sử dụng body đã lưu theo cache/conditional request semantics. Khi tài nguyên cá nhân nhạy cảm, cần chính sách cache và authorization phù hợp, không chỉ thêm ETag.
+`304` carries no representation body. Clients/caches reuse stored representations under HTTP caching and conditional request semantics. For sensitive personal data, proper cache policies and authorization checks are required—not just adding an ETag.
 
-## 20. Mô tả response error bằng Problem Details
+## 20. Describing Error Responses with Problem Details
 
-Một API tốt cần cho consumer **xử lý lỗi có cấu trúc**, thay vì parse chuỗi tiếng Anh từ body.
+A well-designed API lets consumers **handle errors programmatically**, rather than parsing English prose strings from bodies.
 
 ### 20.1. Problem Details
 
-Với media type `application/problem+json`, có thể dùng mô hình Problem Details:
+With media type `application/problem+json`, you can use the Problem Details model:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -1379,13 +1379,13 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Trong đó:
+Here:
 
-- `type`, `title`, `status`, `detail`, `instance` thuộc mô hình Problem Details.
-- `code` và `errors` là **extensions của ứng dụng**, không bắt buộc theo Problem Details.
-- `pointer` là đường dẫn để xác định field lỗi theo convention mà API cần mô tả rõ.
+- `type`, `title`, `status`, `detail`, and `instance` belong to the Problem Details model.
+- `code` and `errors` are **application extensions**, optional under Problem Details.
+- `pointer` identifies the failing field per a convention the API should document clearly.
 
-### 20.2. Mô tả schema
+### 20.2. Describing the Schema
 
 ~~~yaml
 components:
@@ -1410,9 +1410,9 @@ components:
       additionalProperties: true
 ~~~
 
-Đây là schema rút gọn. `additionalProperties:true` cho phép mở rộng lỗi theo hợp đồng; nếu consumer cần cấu trúc cụ thể của `errors` thì định nghĩa thêm schema riêng. **Không bắt consumer xử lý bằng cách so sánh nguyên văn `title` hoặc `detail`** vì câu chữ có thể đổi.
+This is an abbreviated schema. `additionalProperties: true` allows error extensions per contract; if consumers depend on a concrete `errors` structure, define a dedicated schema for it. **Never require consumers to branch by matching exact `title` or `detail` text**, as wording may change.
 
-### 20.3. Response lỗi trong operation
+### 20.3. Error Response in an Operation
 
 ~~~yaml
 '422':
@@ -1430,36 +1430,36 @@ components:
             code: INVALID_ORDER
 ~~~
 
-### 20.4. 400, 401, 403, 404, 409, 412, 415, 422, 429 và 5xx
+### 20.4. `400`, `401`, `403`, `404`, `409`, `412`, `415`, `422`, `429`, and `5xx`
 
-| Status | Tình huống tiêu biểu | Consumer nên hiểu |
+| Status | Typical scenario | How consumers should interpret |
 | --- | --- | --- |
-| **400** | JSON cú pháp sai, query malformed | Sửa request |
-| **401** | Không có/không hợp lệ credential | Cần xác thực hợp lệ |
-| **403** | Đã xác thực nhưng không được thực hiện | Không retry mù |
-| **404** | Resource không có hoặc bị giấu tồn tại theo policy | Không suy quyền từ ID |
-| **409** | Conflict trạng thái, key reuse không tương thích | Kiểm tra trạng thái/current operation |
-| **412** | `If-Match`/precondition không thỏa | Đọc lại phiên bản, quyết định lại |
-| **415** | `Content-Type` không được hỗ trợ | Gửi đúng media type |
-| **422** | Nội dung có cấu trúc đúng nhưng không hợp lệ về ngữ nghĩa | Sửa field hoặc điều kiện nghiệp vụ |
-| **429** | Vượt rate limit | Chờ theo policy/`Retry-After` |
-| **500/502/503/504** | Lỗi server, gateway hoặc downstream | Không suy chắc business side effect chưa commit |
+| **400** | Malformed JSON, invalid query syntax | Fix the request |
+| **401** | Missing or invalid credential | Valid authentication needed |
+| **403** | Authenticated yet forbidden | Do not blindly retry |
+| **404** | Resource missing or existence hidden by policy | Do not infer permissions from ID |
+| **409** | State conflict, incompatible key reuse | Check state / current operation |
+| **412** | `If-Match`/precondition failed | Re-read resource version and decide |
+| **415** | Unsupported `Content-Type` | Send a supported media type |
+| **422** | Structurally valid yet semantically invalid | Fix fields or business conditions |
+| **429** | Rate limit exceeded | Wait per policy/`Retry-After` |
+| **500/502/503/504** | Server, gateway, or downstream failure | Never assume business side effects did not commit |
 
-Không cần mô tả **mọi status trong bảng cho mọi operation** nếu operation thực tế không thể trả; tài liệu nên chính xác với hành vi runtime thay vì liệt kê status cho đẹp.
+Do not list **every status in this table on every operation** if the operation cannot actually emit them; keep documentation faithful to runtime behavior rather than padding status lists.
 
-### 20.5. Không đưa secret vào lỗi và examples
+### 20.5. Never Expose Secrets in Errors or Examples
 
-Không phản hồi:
+Do not return:
 
 ~~~json
 {"error":"Token eyJ... invalid for user private@example.com"}
 ~~~
 
-Chỉ trả reason/code có kiểm soát, request ID/operation ID khi phù hợp. Dữ liệu nhạy cảm để trong hệ thống điều tra có quyền truy cập riêng, không chép vào response công khai.
+Return only controlled reasons/codes and request/operation IDs where appropriate. Store sensitive diagnostics in restricted internal logging systems rather than copying them into public responses.
 
-## 21. Response headers là một phần của hợp đồng
+## 21. Response Headers Are Part of the Contract
 
-### 21.1. Mô tả `Location`, `ETag` và `Retry-After`
+### 21.1. Documenting `Location`, `ETag`, and `Retry-After`
 
 ~~~yaml
 responses:
@@ -1491,11 +1491,11 @@ responses:
           $ref: '#/components/schemas/Problem'
 ~~~
 
-`Retry-After` trong HTTP có thể là **số giây hoặc HTTP date**, không chỉ integer giây. Nếu chỉ dùng `type: integer` có thể mô tả sai các dạng server thực sự trả.
+`Retry-After` in HTTP can be **integer seconds or an HTTP-date**, not strictly an integer. Typing it as `type: integer` alone can misrepresent valid server responses.
 
-### 21.2. `Content-Type` được mô tả bằng `content`
+### 21.2. `Content-Type` Is Described via `content`
 
-Không cần định nghĩa:
+Do not define:
 
 ~~~yaml
 headers:
@@ -1504,17 +1504,17 @@ headers:
       type: string
 ~~~
 
-để biểu thị response JSON; OAS dùng `response.content` với media type `application/json`. Các header chuẩn `Content-Type` có vị trí mô tả riêng theo semantics của OAS.
+to declare a JSON response; OAS models it via `response.content` with media type `application/json`. Standard `Content-Type` headers have their own dedicated placement under OAS semantics.
 
-### 21.3. Correlation headers
+### 21.3. Correlation Headers
 
-Một API có thể thêm header:
+An API may include:
 
 ~~~http
 X-Request-Id: REQ-81
 ~~~
 
-Và mô tả:
+And document it as:
 
 ~~~yaml
 headers:
@@ -1524,13 +1524,13 @@ headers:
       type: string
 ~~~
 
-Không coi request ID là access token hoặc bằng chứng đã commit; nó chỉ là **metadata hỗ trợ điều tra**. Nếu API trả cả `operationId` ở body, ghi rõ vai trò khác nhau của hai ID.
+Never treat a request ID as an access token or proof of commit; it is **diagnostic metadata for tracing**. If the API also returns `operationId` in the body, clarify the distinct roles of the two IDs.
 
-## 22. Response collection: items, phân trang và metadata
+## 22. Collection Responses: Items, Pagination, and Metadata
 
-### 22.1. Không chỉ trả mảng trần nếu cần cursor
+### 22.1. Avoid Returning Bare Arrays When Cursors Are Needed
 
-Một response danh sách có thể là:
+A list response might look like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1551,7 +1551,7 @@ Content-Type: application/json
 }
 ~~~
 
-Một schema:
+Schema:
 
 ~~~yaml
 OrderPage:
@@ -1570,27 +1570,27 @@ OrderPage:
           type: [string, "null"]
 ~~~
 
-`nextCursor:null` khác với việc không có `page`. Nếu dùng null nghĩa là “không còn trang tiếp”, hãy document và giữ nhất quán.
+`nextCursor: null` differs from omitting `page`. If `null` means "no further pages," document and enforce it consistently.
 
-### 22.2. Query params phải khớp pagination response
+### 22.2. Query Params Must Align with Pagination Responses
 
-Nếu client gọi `?limit=20&cursor=...`, server cần công bố:
+When clients call `?limit=20&cursor=...`, the server must publish:
 
-- `limit` được áp dụng trước hay sau permission filtering?
-- `cursor` có opaque, hết hạn hoặc gắn tenant/filter không?
-- Thứ tự sort nào bảo đảm?
-- Nếu dữ liệu thay đổi giữa các trang, có thể gặp duplicate/missing không?
-- Mã lỗi khi cursor không hợp lệ hoặc hết hạn.
+- Is `limit` applied before or after permission filtering?
+- Is `cursor` opaque, expiring, or bound to tenant/filter?
+- Which sort order is guaranteed?
+- If underlying data changes between pages, can duplicates or omissions happen?
+- Which error code applies to invalid or expired cursors?
 
-OpenAPI có thể diễn đạt **shape**, nhưng những bảo đảm thứ tự/consistency thường phải nằm trong `description` và contract tests.
+OpenAPI expresses **shape**, while ordering and consistency guarantees usually live in `description` and contract tests.
 
-### 22.3. Filter response theo authorization
+### 22.3. Filter Responses by Authorization
 
-Không mô tả rằng API sẽ trả mọi đơn của hệ thống chỉ vì `GET /v1/orders` có `200`. Description nên nói rõ **chỉ những đơn caller có quyền xem**. Schema của response không thay thế row/field-level authorization.
+Do not claim an API returns every order in the system simply because `GET /v1/orders` returns `200`. The description should clearly state **only orders the caller is permitted to view**. Response schemas do not replace row- and field-level authorization.
 
-## 23. `securitySchemes` và `security`: xác thực đúng vị trí
+## 23. `securitySchemes` and `security`: Authentication in the Right Place
 
-### 23.1. Khai báo HTTP bearer
+### 23.1. Declaring HTTP Bearer
 
 ~~~yaml
 components:
@@ -1603,9 +1603,9 @@ security:
   - bearerAuth: []
 ~~~
 
-`bearerFormat: JWT` là **gợi ý tài liệu**, không phải bằng chứng server xác minh JWT hay validator tự kiểm tra chữ ký. Server phải xác thực token, issuer/audience/time/scope theo policy thực tế.
+`bearerFormat: JWT` is a **documentation hint**, not proof that the server verifies JWTs or that validators check signatures. The server must validate tokens, issuers, audiences, expiry, and scopes per real policy.
 
-### 23.2. Security ở cấp operation
+### 23.2. Operation-Level Security
 
 ~~~yaml
 paths:
@@ -1618,9 +1618,9 @@ paths:
           description: Authorized order returned
 ~~~
 
-Một operation có thể override khai báo `security` cấp root. Nếu operation thực sự **public**, có thể đặt `security: []` để loại requirement kế thừa. Nhưng đừng quên phân quyền thực tế nếu endpoint vẫn có dữ liệu nhạy cảm.
+An operation can override root-level `security`. If an endpoint is truly **public**, set `security: []` to clear the inherited requirement. Still enforce real authorization checks if the endpoint handles any sensitive data.
 
-### 23.3. Mô hình OR và AND trong Security Requirement Object
+### 23.3. OR and AND Models in Security Requirement Objects
 
 ~~~yaml
 security:
@@ -1628,7 +1628,7 @@ security:
   - apiKeyAuth: []
 ~~~
 
-Hai object trong danh sách thường biểu thị **một trong các lựa chọn** (OR).
+Two objects in the array express **alternatives** (OR).
 
 ~~~yaml
 security:
@@ -1636,9 +1636,9 @@ security:
     secondFactorScheme: []
 ~~~
 
-Hai schemes trong **cùng một object** biểu thị **phải thỏa cả hai** (AND), với giả định schemes được định nghĩa và được hỗ trợ. Không nhầm hai hình thức vì tooling/code generator có thể hiểu khác hẳn requirement.
+Two schemes inside **the same object** express **both required** (AND), assuming both schemes are defined and supported. Never confuse the two forms, as tooling and code generators interpret them completely differently.
 
-### 23.4. API key trong header
+### 23.4. API Key in Header
 
 ~~~yaml
 components:
@@ -1649,20 +1649,20 @@ components:
       name: X-API-Key
 ~~~
 
-Vì `X-API-Key` là credential, không nên khai báo như một `parameters` thông thường và nghĩ đã đủ mô tả authentication.
+Because `X-API-Key` is a credential, do not define it as an ordinary `parameters` entry and assume authentication is modeled properly.
 
-### 23.5. OAuth2 scopes và quyền trên resource
+### 23.5. OAuth2 Scopes and Resource Permissions
 
-OpenAPI có thể mô tả OAuth2 flows/scopes, nhưng:
+OpenAPI can describe OAuth2 flows and scopes, yet:
 
-- Scope `orders:read` không tự chứng minh caller được đọc **ORD-81**.
-- Server vẫn cần object/tenant-level authorization.
-- Scope rộng không thay kiểm tra ownership/business policy.
-- Lỗi 401/403, token expiry và rotation thuộc runtime/security contract cần ghi riêng.
+- The `orders:read` scope does not automatically entitle a caller to read **ORD-81**.
+- The server still needs object- and tenant-level authorization.
+- Broad scopes do not substitute for ownership and business policy checks.
+- `401/403` errors, token expiry, and rotation belong in separate runtime/security contracts.
 
-## 24. `components` và `$ref`: tái sử dụng có kiểm soát
+## 24. `components` and `$ref`: Controlled Reuse
 
-### 24.1. Các nhóm components thường dùng
+### 24.1. Common Component Groups
 
 ~~~yaml
 components:
@@ -1692,25 +1692,25 @@ components:
       scheme: bearer
 ~~~
 
-Đây là ví dụ **hình dạng components**, không phải thiết kế request đúng nhất vì `CreateOrder` ở đây tham chiếu `Order` để đơn giản hóa cú pháp. Trong API thật nên tách `CreateOrderRequest` và `Order` như phần 16.
+This example demonstrates **component shapes**, not optimal request design—since `CreateOrder` references `Order` only to keep the syntax brief. Real APIs should separate `CreateOrderRequest` and `Order` as shown in Section 16.
 
-### 24.2. `$ref` là JSON Reference, không phải tên class
+### 24.2. `$ref` Is a JSON Reference, Not a Class Name
 
 ~~~yaml
 $ref: '#/components/schemas/Order'
 ~~~
 
-Đường dẫn này trỏ tới object `Order` trong cùng document. Các chuỗi trong `#/components/...` phải tồn tại và đúng loại object mà vị trí tham chiếu yêu cầu.
+This pointer targets the `Order` object inside the same document. Paths under `#/components/...` must exist and match the object type expected at the reference site.
 
-Lỗi phổ biến:
+Common mistake:
 
 ~~~yaml
-$ref: '#/components/schema/Order'   # Sai: schema thay vì schemas
+$ref: '#/components/schema/Order'   # Wrong: schema instead of schemas
 ~~~
 
-hoặc tham chiếu tới object được đặt tên khác.
+or pointing to an object with a different name.
 
-### 24.3. Dùng chung parameter
+### 24.3. Reusing Parameters
 
 ~~~yaml
 components:
@@ -1732,9 +1732,9 @@ paths:
           description: Found
 ~~~
 
-Giữ một source-of-truth giúp tránh GET gọi parameter `orderId` là string nhưng PATCH lại hiểu integer.
+Keeping a single source of truth avoids GET treating `orderId` as a string while PATCH treats it as an integer.
 
-### 24.4. Dùng chung error responses
+### 24.4. Reusing Error Responses
 
 ~~~yaml
 components:
@@ -1753,30 +1753,30 @@ paths:
           $ref: '#/components/responses/Unauthorized'
 ~~~
 
-Tái sử dụng giúp consistency, nhưng **đừng dùng một response generic để che mất lỗi đặc thù của từng operation** như 409 khi trạng thái order conflict hoặc 412 cho ETag.
+Reuse brings consistency, yet **do not hide operation-specific failures behind one generic response**, such as `409` on order state conflict or `412` on ETag mismatch.
 
-### 24.5. Reference cycles và mở rộng models
+### 24.5. Reference Cycles and Extending Models
 
-Một schema có thể có reference lồng hoặc đệ quy hợp lệ theo JSON Schema, nhưng generator không phải lúc nào hỗ trợ như nhau. Cần:
+Schemas can validly contain nested or recursive references under JSON Schema, though code generators do not support them uniformly. Make sure to:
 
-- Kiểm tra refs resolve được.
-- Tránh cycle ngoài ý muốn khi dùng DTOs.
-- Kiểm tra tool có hỗ trợ `allOf`/`oneOf`/`anyOf`/discriminator` phù hợp.
-- Không dùng composition phức tạp chỉ để giảm số dòng YAML.
+- Verify all `$ref`s resolve cleanly.
+- Avoid unintended cycles in DTOs.
+- Test whether your tooling handles `allOf`/`oneOf`/`anyOf`/`discriminator` cleanly.
+- Avoid over-complicated composition solely to shave off YAML lines.
 
-**Mục tiêu là hợp đồng dễ hiểu và dùng được**, không phải tối đa hóa số lượng `$ref`.
+**The goal is an understandable, usable contract**, not maximizing `$ref` count.
 
-## 25. Ví dụ OpenAPI 3.1 xuyên suốt: Orders API
+## 25. End-to-End OpenAPI 3.1 Example: Orders API
 
-Phần này ghép các khái niệm vừa học thành một **document mô tả API tương đối hoàn chỉnh**. Đặc tả minh họa:
+This section brings the concepts together into a **reasonably complete API description document**. The spec illustrates:
 
-- `GET /v1/orders`: liệt kê các đơn caller được quyền xem, có phân trang.
-- `POST /v1/orders`: tạo đơn, yêu cầu JSON body và Idempotency-Key.
-- `GET /v1/orders/{orderId}`: tra cứu một đơn theo ID.
-- `PATCH /v1/orders/{orderId}`: đổi ghi chú giao hàng qua JSON Merge Patch và `If-Match`.
-- `GET /v1/order-operations/{operationId}`: tra cứu tác vụ tạo đơn chưa hoàn tất.
+- `GET /v1/orders`: lists orders the caller is authorized to view, paginated.
+- `POST /v1/orders`: creates an order, requiring a JSON body and `Idempotency-Key`.
+- `GET /v1/orders/{orderId}`: retrieves one order by ID.
+- `PATCH /v1/orders/{orderId}`: updates the delivery note via JSON Merge Patch and `If-Match`.
+- `GET /v1/order-operations/{operationId}`: polls an in-progress order creation operation.
 
-### 25.1. Đặc tả mẫu
+### 25.1. Sample Specification
 
 ~~~yaml
 openapi: 3.1.0
@@ -1784,8 +1784,8 @@ info:
   title: Orders API
   version: 1.0.0
   description: >
-    API quản lý đơn hàng minh họa cho hợp đồng tích hợp.
-    Mọi tài nguyên đều phải được kiểm tra quyền và tenant ở server.
+    Illustrative order management API for integration contracts.
+    All resources must enforce permissions and tenant isolation on the server.
 
 servers:
   - url: https://api.example.com
@@ -1938,7 +1938,7 @@ paths:
             examples:
               updateNote:
                 value:
-                  deliveryNote: Giao sau 18 giờ
+                  deliveryNote: Deliver after 6 PM
               removeNote:
                 value:
                   deliveryNote: null
@@ -2224,40 +2224,40 @@ components:
             $ref: '#/components/schemas/Problem'
 ~~~
 
-### 25.2. Cách đọc đặc tả từ trên xuống
+### 25.2. Reading the Specification Top to Bottom
 
-Để hiểu `POST /v1/orders`, đi theo thứ tự:
+To understand `POST /v1/orders`, follow this sequence:
 
 1. `servers`: base URL `https://api.example.com`.
-2. `paths./v1/orders.post`: operation tạo đơn.
-3. `security`: cần bearer authentication theo yêu cầu cấp document.
-4. `parameters`: header `Idempotency-Key` bắt buộc.
-5. `requestBody.content.application/json`: JSON input đúng `CreateOrderRequest`.
-6. `responses.'201'`: tạo xong, có Order JSON và `Location`.
-7. `responses.'202'`: được nhận để xử lý, có `OrderOperation` và status URL.
-8. `responses.4xx`: dùng Problem Details theo từng loại lỗi.
+2. `paths./v1/orders.post`: order creation operation.
+3. `security`: requires bearer authentication per document-level requirement.
+4. `parameters`: required `Idempotency-Key` header.
+5. `requestBody.content.application/json`: JSON input matching `CreateOrderRequest`.
+6. `responses.'201'`: created synchronously, returns `Order` JSON and `Location`.
+7. `responses.'202'`: accepted for async processing, returns `OrderOperation` and status URL.
+8. `responses.4xx`: Problem Details matching each failure category.
 
-Đây là **hợp đồng diễn đạt ý định**, cần kiểm thử xác minh thực tế server thực thi theo đúng các rules được mô tả.
+This is a **contract expressing intent**; testing must confirm the live server executes these rules faithfully.
 
-### 25.3. Chỗ cần bổ sung cho production
+### 25.3. What Needs Adding for Production
 
-Mẫu trên vẫn cố ý bỏ một số yêu cầu tùy hệ thống:
+This sample intentionally omits system-specific requirements:
 
-- Các response 429/5xx và retry semantics chi tiết.
-- Order cancellation/DELETE policy.
-- SLO, timeout, reconciliation và TTL của idempotency key.
-- Mô hình scope OAuth2, field-level authorization.
-- Versioning, deprecation, compatibility policy.
-- Audit events cho thao tác nhạy cảm.
-- Phân loại cache/no-store theo dữ liệu.
+- Detailed `429/5xx` responses and retry semantics.
+- Order cancellation / `DELETE` policy.
+- SLOs, timeouts, reconciliation, and `Idempotency-Key` TTL.
+- OAuth2 scope models and field-level authorization.
+- Versioning, deprecation, and compatibility policies.
+- Audit events for sensitive operations.
+- Cache/`no-store` classifications per data sensitivity.
 
-**Ví dụ dài không có nghĩa có thể đưa lên production ngay.** Phải kiểm tra schema, references, permissions, failure behavior và contract tests trong bối cảnh triển khai.
+**A long example is not automatically production-ready.** Validate schemas, references, permissions, failure behavior, and contract tests in your real deployment context.
 
-## 26. Từ OpenAPI đến một chu kỳ request–response thực tế
+## 26. From OpenAPI to a Real Request–Response Cycle
 
-### 26.1. Bước 1: Client tra operation
+### 26.1. Step 1: Client Looks Up the Operation
 
-Trong document:
+In the document:
 
 ~~~text
 POST /v1/orders
@@ -2267,7 +2267,7 @@ security = bearerAuth
 header = Idempotency-Key
 ~~~
 
-Client chuẩn bị:
+The client prepares:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -2283,24 +2283,24 @@ Accept: application/json
 }
 ~~~
 
-### 26.2. Bước 2: Server xác thực và validate
+### 26.2. Step 2: Server Authenticates and Validates
 
-Server phải thực thi những bước mà file YAML **không thể tự thực thi**:
+The server executes steps that a YAML file **cannot perform on its own**:
 
 ~~~text
-1. Kiểm tra Bearer credential thực tế
-2. Xác định tenant/client và quyền create order
-3. Kiểm tra Content-Type, parse JSON
+1. Verify actual Bearer credential
+2. Resolve tenant/client and order-creation permissions
+3. Check Content-Type, parse JSON
 4. Validate CreateOrderRequest schema
-5. Kiểm tra customerId và quantity với nghiệp vụ
-6. Claim/check Idempotency-Key trong trusted scope
-7. Ghi transaction/operation state có độ bền phù hợp
-8. Tạo response đúng status/schema/headers
+5. Validate customerId and quantity against business rules
+6. Claim/check Idempotency-Key inside trusted scope
+7. Persist transaction/operation state with proper durability
+8. Build response matching status/schema/headers
 ~~~
 
-Không cho rằng `schema.required` đủ bảo vệ quyền khách hàng hay uniqueness của payment operation.
+Never assume `schema.required` protects customer permissions or payment operation uniqueness.
 
-### 26.3. Bước 3A: Đơn được tạo ngay
+### 26.3. Step 3A: Order Created Synchronously
 
 ~~~http
 HTTP/1.1 201 Created
@@ -2317,9 +2317,9 @@ Content-Type: application/json
 }
 ~~~
 
-Client biết ID tài nguyên và representation. Có thể tiếp tục GET hoặc PATCH bằng ETag nếu được cấp quyền.
+The client receives the resource ID and representation, and can continue with GET or conditional PATCH using the ETag if permitted.
 
-### 26.4. Bước 3B: Server chuyển xử lý nền
+### 26.4. Step 3B: Server Offloads to Background Processing
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -2332,7 +2332,7 @@ Content-Type: application/json
 }
 ~~~
 
-Client không được coi 202 là “đơn đã được tạo”. Phải GET operation status:
+The client must not treat `202` as "order created." It must GET the operation status:
 
 ~~~http
 GET /v1/order-operations/OP-81 HTTP/1.1
@@ -2349,7 +2349,7 @@ Content-Type: application/json
 }
 ~~~
 
-### 26.5. Bước 3C: Validation error
+### 26.5. Step 3C: Validation Error
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -2363,144 +2363,144 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Response này khác 401/403/409/412 về nguyên nhân và cách khắc phục**. Người tích hợp phải dựa trên status/mã lỗi có cấu trúc và mô tả contract, không chỉ hiện một thông báo “API failed”.
+**This response differs from `401/403/409/412` in cause and remediation.** Integrators must rely on structured statuses, codes, and contract descriptions rather than displaying a generic "API failed" alert.
 
-## 27. OpenAPI mô tả shape; business semantics cần văn bản và kiểm thử
+## 27. OpenAPI Describes Shape; Business Semantics Require Prose and Tests
 
-### 27.1. Những điều schema diễn đạt tốt
+### 27.1. What Schemas Express Well
 
-| Chủ đề | Công cụ OAS |
+| Topic | OAS construct |
 | --- | --- |
-| URI template và method | `paths`, `get`/`post`/`patch` |
-| Tên/id của operation | `operationId` |
+| URI templates and methods | `paths`, `get`/`post`/`patch` |
+| Operation name/ID | `operationId` |
 | Path/query/header/cookie | `parameters` |
-| JSON body, media type | `requestBody.content` |
-| Properties required, type, enum, ranges | JSON Schema |
-| Các response statuses/body/headers | `responses` |
+| JSON body, media types | `requestBody.content` |
+| Required properties, types, enums, ranges | JSON Schema |
+| Response statuses/bodies/headers | `responses` |
 | Authentication schemes | `securitySchemes`, `security` |
-| Tái sử dụng models | `components`, `$ref` |
+| Model reuse | `components`, `$ref` |
 
-### 27.2. Những điều cần description, examples và contract tests
+### 27.2. What Needs Descriptions, Examples, and Contract Tests
 
-| Chủ đề | Cần mô tả thêm |
+| Topic | What to document further |
 | --- | --- |
-| Phân quyền theo tài nguyên | Tenant ownership, policy, field-level rules |
-| Lũy đẳng khi retry | Scope/key TTL, same-key conflict, commit result |
-| Phân trang | Thứ tự ổn định, cursor expiry, consistency |
-| Trạng thái 202 | Completion, failure, polling và reconciliation |
-| Null/default | Omitted khác null, runtime default và update semantics |
-| Retry/timeout | Khi nào retry, 5xx sau commit, status lookup |
-| Cache | Freshness, biến thể, quyền đọc, read-after-write |
-| Phát triển phiên bản | Enum mới, deprecation, backward compatibility |
-| Giao dịch đa hệ thống | Partial success, compensation và confirmation |
+| Resource-level authorization | Tenant ownership, policy, field-level rules |
+| Retry idempotency | Scope/key TTL, same-key conflict, commit outcomes |
+| Pagination | Stable sort order, cursor expiry, consistency |
+| `202` state handling | Completion, failure, polling, and reconciliation |
+| Null/default | Omitted vs null, runtime defaults, update semantics |
+| Retries/timeouts | When to retry, `5xx` after commit, status lookup |
+| Caching | Freshness, variants, read permissions, read-after-write |
+| Version evolution | New enums, deprecation, backward compatibility |
+| Multi-system transactions | Partial success, compensation, confirmation |
 
-Ví dụ `quantity: integer, minimum: 1` không giải thích liệu kho có đủ hàng; `status: completed` không giải thích hoàn tất **đơn hàng** hay hoàn tất **thanh toán**. Những ngữ nghĩa ấy cần tên field/mã rõ ràng và tài liệu nghiệp vụ.
+For example, `quantity: integer, minimum: 1` does not explain whether inventory exists; `status: completed` does not specify whether the **order** completed or **payment** completed. Those semantics need explicit field/code naming and domain documentation.
 
-### 27.3. Viết description có thể kiểm chứng
+### 27.3. Writing Verifiable Descriptions
 
-Mơ hồ:
+Vague:
 
-> “Tạo đơn và trả kết quả khi thành công.”
+> "Creates an order and returns the result on success."
 
-Cụ thể hơn:
+Specific:
 
-> “POST tạo một đơn trong phạm vi tenant đã xác thực. Cùng Idempotency-Key và cùng ý định không tạo đơn thứ hai trong cửa sổ đã công bố. Nếu xử lý hoàn tất, trả 201 và Location của đơn; nếu đã tiếp nhận bền vững nhưng chưa hoàn tất, trả 202 và operation status URL. Response 409 báo xung đột trạng thái hoặc dùng lại key với nội dung khác.”
+> "POST creates an order within the authenticated tenant's scope. Using the same Idempotency-Key and intent does not create a second order within the published retention window. When synchronous processing finishes, returns `201` with the order's Location; when durably accepted for async completion, returns `202` with the operation status URL. Response `409` indicates a state conflict or reusing a key with different content."
 
-Description tốt giúp consumer viết retry logic đúng **trước khi integration tests chạy**.
+Clear descriptions allow consumers to write accurate retry logic **before integration tests even begin**.
 
-## 28. Chu trình xây dựng đặc tả: design-first và code-first
+## 28. Specification Lifecycle: Design-First and Code-First
 
-### 28.1. Design-first
+### 28.1. Design-First
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu tích hợp"] --> B["OpenAPI draft"]
-    B --> C["Review contract"]
-    C --> D["Mock / SDK / Test"]
-    D --> E["Triển khai server"]
+    A["Integration requirements"] --> B["OpenAPI draft"]
+    B --> C["Contract review"]
+    C --> D["Mock / SDK / Tests"]
+    D --> E["Server implementation"]
     E --> F["Conformance tests"]
     F --> G["Publish docs"]
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Consumer review paths, parameters và responses trước khi viết server.
-- Có thể sinh mock/SDK sớm.
-- Dễ phát hiện endpoint không rõ trạng thái hoặc thiếu lỗi 409/412.
+- Consumers review paths, parameters, and responses before server code is written.
+- Mocks and SDKs can be generated early.
+- Ambiguous states or missing `409/412` error contracts surface early.
 
-Nhược điểm: nếu nhóm không giữ đặc tả và code đồng bộ, document vẫn có thể **drift** so với runtime.
+Disadvantage: if the team fails to keep spec and code synchronized, the document **drifts** from runtime behavior.
 
-### 28.2. Code-first
+### 28.2. Code-First
 
 ~~~mermaid
 flowchart LR
-    A["Triển khai controllers / models"] --> B["Generate OpenAPI"]
+    A["Implement controllers / models"] --> B["Generate OpenAPI"]
     B --> C["Review generated contract"]
-    C --> D["Correct annotations & examples"]
+    C --> D["Fix annotations & examples"]
     D --> E["Contract tests"]
     E --> F["Publish docs"]
 ~~~
 
-Ưu điểm: mô tả cấu trúc có thể được suy ra từ code đã triển khai. Rủi ro:
+Advantage: structural descriptions can be derived from implemented code. Risks:
 
-- Generator có thể không biết business semantics.
-- Một số error responses hoặc header không được annotate.
-- Nullable/default có thể khác runtime validation.
-- Endpoint nội bộ không nên công bố có thể bị sinh nhầm.
+- Generators may miss business semantics.
+- Error responses or headers may lack annotations.
+- Nullable/default metadata may differ from runtime validation.
+- Internal endpoints not meant for publication can be emitted accidentally.
 
-**Không có phương án tự động tốt tuyệt đối.** Cần review contract như một artifact có chủ sở hữu và test để phát hiện drift.
+**No automated approach is foolproof.** Treat the contract as an owned artifact and test continuously to detect drift.
 
-### 28.3. Một vòng thay đổi nên gồm
+### 28.3. A Change Cycle Should Include
 
-1. Đề xuất thay đổi operation/parameter/schema.
-2. So sánh với contract đã công bố.
-3. Đánh giá consumer compatibility.
-4. Cập nhật OpenAPI, examples và error responses.
-5. Chạy validation/spec lint và generated SDK smoke test nếu dùng.
-6. Chạy contract tests kiểm chứng server.
-7. Publish/version docs và release notes.
+1. Proposing changes to operations/parameters/schemas.
+2. Diffing against the published contract.
+3. Assessing consumer compatibility.
+4. Updating OpenAPI, examples, and error responses.
+5. Running spec validation/linting and generated SDK smoke tests if used.
+6. Running contract tests verifying the server.
+7. Publishing/versioning docs and release notes.
 
-Đừng cập nhật YAML sau release nhiều tuần; consumer có thể đã viết integration dựa trên tài liệu sai.
+Do not update YAML weeks after release; consumers may already be integrating against stale docs.
 
-## 29. Các lớp kiểm tra một OpenAPI document
+## 29. Verification Layers for an OpenAPI Document
 
-Không nên coi “YAML parse được” là đồng nghĩa “API contract đã đúng”. Có ít nhất năm lớp kiểm tra độc lập.
+Never equate "valid YAML" with "accurate API contract." There are at least five independent verification layers.
 
-### 29.1. Lớp 1 — YAML/JSON syntax
+### 29.1. Layer 1 — YAML/JSON Syntax
 
-Ví dụ lỗi YAML:
+Example YAML mistake:
 
 ~~~yaml
 paths:
   /v1/orders:
-  get:              # Sai mức indent: get không thuộc path item
+  get:              # Wrong indentation: get is not nested under the path item
     responses:
       '200':
         description: OK
 ~~~
 
-YAML này có thể vẫn parse nhưng **cây object không đúng như ý tác giả**. Cần xem parsed tree, không chỉ đếm dấu cách.
+This YAML may still parse cleanly while producing an **object tree different from the author's intent**. Inspect the parsed tree, not just indentation visually.
 
-### 29.2. Lớp 2 — Cấu trúc và tính hợp lệ của OpenAPI
+### 29.2. Layer 2 — OpenAPI Structure and Validity
 
-Kiểm tra:
+Verify:
 
-- `openapi` có phiên bản được toolchain hỗ trợ.
-- `info` có các trường bắt buộc.
-- `paths` chứa path đúng dạng.
-- Mỗi operation có `responses`.
-- Mỗi Response Object có `description`.
-- Mọi path template variable đều có parameter tương ứng.
-- Path parameters khai báo `in: path, required: true`.
-- Các `$ref` đều resolve đến object đúng loại.
-- `operationId` không trùng.
-- Các loại parameter serialization/media types đúng cấu trúc.
+- `openapi` matches a toolchain-supported version.
+- `info` contains required fields.
+- `paths` uses properly formatted path templates.
+- Every operation defines `responses`.
+- Every Response Object has `description`.
+- Every path template variable has a matching parameter.
+- Path parameters specify `in: path, required: true`.
+- All `$ref`s resolve to targets of the proper object type.
+- `operationId` values have no duplicates.
+- Parameter serialization and media types are structurally valid.
 
-**Validator OpenAPI** giúp phát hiện lớp lỗi này, nhưng không thể tự biết một enum mới có gây double charge hoặc bỏ qua quyền truy cập hay không.
+**An OpenAPI validator** catches this layer of errors, yet cannot know whether a new enum value triggers double charges or bypasses authorization.
 
-### 29.3. Lớp 3 — JSON Schema của payload
+### 29.3. Layer 3 — Payload JSON Schema
 
-Kiểm tra examples:
+Inspect examples:
 
 ~~~json
 {
@@ -2509,93 +2509,93 @@ Kiểm tra examples:
 }
 ~~~
 
-Nếu schema quy định `minimum: 1` cho quantity, example trên **không hợp lệ**. Test phải phát hiện; không chỉ render docs đẹp.
+If the schema specifies `minimum: 1` for quantity, this example is **invalid**. Tests must catch this rather than merely rendering clean docs.
 
-Tương tự:
+Similarly:
 
-- Response thực tế có đầy đủ `required` fields không?
-- Server có trả literal null khi schema chỉ cho string không?
-- Các enum đầu ra có nằm trong tập được hỗ trợ không?
-- Các fields `additionalProperties:false` có thực sự được xử lý như mô tả không?
-- Validator và serializer có khác nhau ở default/format không?
+- Do live responses include all `required` fields?
+- Does the server emit literal `null` when the schema permits only `string`?
+- Do output enums stay within the documented set?
+- Are `additionalProperties: false` objects enforced as described?
+- Do validator and serializer disagree on `default` or `format`?
 
-### 29.4. Lớp 4 — Protocol contract
+### 29.4. Layer 4 — Protocol Contract
 
-Không chỉ validate body. Kiểm tra:
+Do not validate bodies alone. Verify:
 
-| Kiểm tra | Ví dụ |
+| Check | Example |
 | --- | --- |
-| HTTP status | POST tạo xong trả `201`, chưa xong có thể `202` |
-| Headers | `Location` có khi trả tài nguyên/operation URL theo contract |
-| Media type | Response lỗi mang `application/problem+json` |
-| Empty body | `204`, `304` không mang JSON representation body |
-| Cache validators | `ETag` đúng với representation |
-| Request serialization | Query array `explode` đúng trên wire |
-| Authentication | 401/403 và WWW-Authenticate phù hợp |
-| Concurrency | `If-Match` không khớp trả 412 |
+| HTTP status | Synchronous POST creation returns `201`; async returns `202` |
+| Headers | `Location` carries resource/operation URI per contract |
+| Media type | Error responses carry `application/problem+json` |
+| Empty bodies | `204`, `304` carry no JSON representation body |
+| Cache validators | `ETag` matches the representation |
+| Request serialization | Query array `explode` matches wire format |
+| Authentication | `401/403` and `WWW-Authenticate` match scheme |
+| Concurrency | Mismatched `If-Match` returns `412` |
 
-### 29.5. Lớp 5 — Hành vi nghiệp vụ và độ tin cậy
+### 29.5. Layer 5 — Business Behavior and Reliability
 
-Test những việc OpenAPI chỉ có thể **mô tả bằng description**:
+Test what OpenAPI can only **describe in prose**:
 
-- Caller không đọc được order thuộc tenant khác.
-- Retry cùng Idempotency-Key không tạo hai order operations.
-- Client không tự suy 504 = chưa commit.
-- Cursor không lộ dữ liệu ngoài quyền.
-- 202 có operation status thực sự, không chỉ hàng đợi RAM mất khi restart.
-- PATCH JSON Merge Patch null xóa member đúng semantics.
-- Khi status/state mới xuất hiện, client không thực hiện hành động nguy hiểm dựa trên default sai.
+- Callers cannot read orders from other tenants.
+- Retrying with the same `Idempotency-Key` never creates two order operations.
+- Clients do not treat `504` as "uncommitted."
+- Cursors never leak unauthorized data.
+- `202` operations have durable state, not volatile in-memory queues lost on restart.
+- PATCH JSON Merge Patch `null` deletes members per spec semantics.
+- When new states appear, clients do not take dangerous actions via faulty defaults.
 
-**Chất lượng của một OpenAPI artifact phải được đo bằng khả năng triển khai tích hợp chính xác**, không chỉ số lỗi lint bằng 0.
+**The quality of an OpenAPI artifact is measured by how accurately integrations can be built against it**, not simply having zero lint errors.
 
-## 30. Phát triển hợp đồng OpenAPI mà không làm hỏng consumer
+## 30. Evolving an OpenAPI Contract Without Breaking Consumers
 
-### 30.1. Các thay đổi thường cần xem xét
+### 30.1. Changes That Require Careful Review
 
-| Thay đổi | Nguy cơ |
+| Change | Risk |
 | --- | --- |
-| Bỏ một path/method | Client cũ mất operation |
-| Đổi `operationId` | Generated SDK bị đổi tên hàm |
-| Đổi tên path parameter | SDK/mapping và route template có thể hỏng |
-| Biến query optional thành required | Client cũ bị 400 |
-| Đổi query serialization `explode` | Client/server parse lệch |
-| Đổi `application/json` thành media type khác | 415 hoặc client không parse được |
-| Thêm required request property | Client cũ gửi body thiếu field |
-| Response bắt đầu cho phép null | Client cũ có thể crash/logic sai |
-| Thêm enum value ở response | Closed enum SDK có thể lỗi |
-| Đổi response 200 thành 202 | Client cũ có thể tưởng đã hoàn tất |
-| Bỏ response header `Location` | Client mất đường tra cứu resource |
-| Đổi `public`/`private`/`no-store` | Rủi ro dữ liệu riêng tư và cache |
-| Đổi default của query/field input | Cùng request có hành vi khác |
-| Đổi 409 thành 200 cho cùng tình huống | Retry conflict handling có thể sai |
+| Removing a path/method | Old clients lose the operation |
+| Renaming `operationId` | Generated SDK method names change |
+| Renaming a path parameter | SDKs/mappings and route templates may break |
+| Turning optional query into required | Old clients receive `400` |
+| Changing query serialization `explode` | Client and server parse inconsistently |
+| Replacing `application/json` with another media type | `415` or client parse failures |
+| Adding a required request property | Old clients omit the field |
+| Allowing `null` in a response field | Old clients may crash or misbranch |
+| Adding an enum value in responses | Closed-enum SDKs may fail |
+| Changing `200` to `202` | Old clients assume immediate completion |
+| Removing `Location` response header | Clients lose resource lookup URI |
+| Changing `public`/`private`/`no-store` | Privacy and caching risks |
+| Changing query or input field defaults | Identical requests behave differently |
+| Changing `409` to `200` for the same case | Retry conflict handling may break |
 
-### 30.2. Không chỉ so schema
+### 30.2. Do Not Compare Schemas Alone
 
-Một commit chỉ sửa:
+A commit modifying only:
 
 ~~~yaml
 description: >
   Omitted notifyCustomer now means false instead of true.
 ~~~
 
-có thể là **breaking semantic change** dù không đổi structure của requestBody.
+can be a **breaking semantic change** even though `requestBody` structure did not change.
 
-Ngược lại, thêm một optional response field thường ít rủi ro hơn nếu consumer tuân thủ tolerant reader phù hợp; nhưng vẫn phải xem xét field có chứa dữ liệu nhạy cảm hoặc làm response từ public thành personalized hay không.
+Conversely, adding an optional response field is lower risk if consumers follow tolerant-reader patterns—though you must still verify whether the field contains sensitive data or turns a public response into a personalized one.
 
-### 30.3. Phiên bản tài liệu và phiên bản đường dẫn
+### 30.3. Document Version vs Path Version
 
-`info.version: 1.1.0` có thể mô tả phiên bản mới của tài liệu API. Nó **không tự tạo endpoint `/v1.1/orders`** và không bắt server deploy phiên bản mới.
+`info.version: 1.1.0` can mark a new revision of the API specification. It **does not create a `/v1.1/orders` endpoint** or deploy a new server version.
 
-Quyết định phát `/v2/...`, thay đổi media type hoặc dùng capability phải theo chính sách versioning đã công bố. Quan trọng nhất là người tiêu dùng biết:
+Decisions to introduce `/v2/...`, media-type versioning, or capabilities must follow published versioning policies. Above all, consumers need to know:
 
-- Khi nào tính tương thích bị thay đổi.
-- Các phiên bản có thể cùng tồn tại trong bao lâu.
-- Cách chuyển đổi request/response.
-- Có cần đổi SDK hoặc hành vi retry không.
+- When compatibility changes.
+- How long versions coexist.
+- How to migrate requests and responses.
+- Whether SDKs or retry logic must change.
 
-### 30.4. Contract diff, SDK và consumer-driven tests
+### 30.4. Contract Diffs, SDKs, and Consumer-Driven Tests
 
-Một pipeline có thể:
+A pipeline might run:
 
 ~~~text
 Change OpenAPI
@@ -2611,43 +2611,43 @@ Change OpenAPI
 Review + publish versioned documentation
 ~~~
 
-Diff giúp chỉ ra **khả năng breaking change**, không thể chứng minh mọi consumer sẽ dùng API đúng. Đặc biệt, logic nghiệp vụ như tính phí, đổi quyền hoặc trạng thái chờ đối soát cần test riêng.
+Diffs flag **potential breaking changes**, yet cannot prove all consumers use the API properly. Business logic like pricing, authorization shifts, or reconciliation states still requires dedicated scenario tests.
 
-## 31. Các lỗi mô tả OpenAPI thường gặp
+## 31. Common OpenAPI Authoring Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đưa domain đầy đủ vào `paths` | URI được ghép sai | Dùng `servers` và path bắt đầu `/` |
-| Đưa `?limit=10` vào path key | Query không thành Parameter Object | Dùng `parameters: in: query` |
-| Thiếu parameter cho `{orderId}` | Path template không hoàn chỉnh | Khai báo `in:path`, `required:true` |
-| Khai báo path parameter optional | Trái quy tắc OAS | Required phải true |
-| Đặt body thành `parameters in:body` | Không thuộc OAS 3.x | Dùng `requestBody` |
-| Đặt bearer token thành header parameter thông thường | Không mô hình hóa authentication đúng | Dùng `securitySchemes` |
-| Quên `responses` ở operation | Thiếu contract output | Khai báo status map |
-| Thiếu `description` ở response | Response Object không hợp lệ | Ghi mô tả kết quả |
-| Dùng 204 kèm JSON body | Mâu thuẫn HTTP semantics | Bỏ content hoặc đổi status |
-| Dùng 202 như thể operation đã commit xong | Client quyết định sai | Có operation status resource |
-| Dùng `Content-Type` trong response headers để mô tả JSON | Sai chỗ trong OAS | Dùng `responses.content` |
-| Dùng schema default như auto-fill | Runtime không áp giá trị | Mô tả/test hành vi server |
-| Nhầm required với non-null | SDK/validation hiểu sai | Định nghĩa presence và type riêng |
-| Thêm response enum mà không test SDK cũ | Deserialize hoặc logic lỗi | Unknown-safe policy và contract test |
-| Nhầm JSON Merge Patch với JSON Patch | Null/array bị xử lý sai | Media type và schema đúng |
-| Chỉ định `format: date-time` rồi tin mọi runtime validate | Dữ liệu invalid lọt qua | Kiểm tra validator mode |
-| Reuse cùng schema request/response bừa bãi | Mass-assignment/field exposure | Tách input và output models |
-| Đặt `$ref` sai đường dẫn | Tool không resolve | Validate references |
-| Trùng `operationId` | SDK method collision | Đặt ID duy nhất và ổn định |
-| Query array không quy định `style/explode` khi cần | SDK gửi định dạng khác server | Ghi serialization rõ |
-| Dùng một lỗi 500 cho mọi validation/authz | Client không biết cách khắc phục | Trả status/Problem Details hợp lý |
-| Đặt toàn bộ response là `default` | Mất ý nghĩa 201/202/409/412 | Mô tả status cụ thể |
-| Cho rằng OpenAPI thực thi quyền/TTL/idempotency | Server vẫn lỗi khi runtime không theo | Contract tests và runtime enforcement |
-| Đưa token thật vào examples | Rò credential | Chỉ dùng placeholder giả |
-| Đổi tài liệu nhưng không cập nhật SDK/mock/test | Drift và tích hợp sai | CI/review gắn với contract |
+| Putting full domain in `paths` | Malformed combined URIs | Use `servers` and `/` relative paths |
+| Putting `?limit=10` in path keys | Query fails to become a Parameter Object | Use `parameters` with `in: query` |
+| Missing parameter for `{orderId}` | Incomplete path template | Declare `in: path`, `required: true` |
+| Marking path parameter optional | Violates OAS rules | Must set `required: true` |
+| Defining body as `parameters in: body` | Invalid in OAS 3.x | Use `requestBody` |
+| Modeling bearer token as ordinary header param | Fails to model auth properly | Use `securitySchemes` |
+| Omitting `responses` on an operation | Incomplete output contract | Declare status code map |
+| Omitting `description` on a response | Invalid Response Object | Document the outcome |
+| Using `204` with a JSON body | Violates HTTP semantics | Remove content or pick another status |
+| Treating `202` as committed completion | Clients act prematurely | Provide operation status resource |
+| Putting `Content-Type` in response headers for JSON | Wrong OAS placement | Use `responses.content` |
+| Treating schema `default` as auto-fill | Runtime ignores omitted defaults | Document/test server behavior |
+| Confusing `required` with non-null | SDKs/validators misinterpret | Specify presence and type separately |
+| Adding response enums without testing old SDKs | Deserialization or logic failures | Unknown-safe policies and contract tests |
+| Confusing JSON Merge Patch and JSON Patch | `null` and arrays misprocessed | Match media type and schema |
+| Relying on `format: date-time` for validation | Invalid dates slip past | Verify validator runtime mode |
+| Reusing one schema for requests and responses | Mass assignment / data exposure | Separate input and output models |
+| Wrong `$ref` path | Tools fail to resolve | Validate references |
+| Duplicate `operationId` | SDK method collisions | Use unique, stable IDs |
+| Query arrays missing `style/explode` | SDK sends unexpected wire format | Document serialization explicitly |
+| Returning `500` for validation/authz | Clients cannot recover properly | Return accurate status/Problem Details |
+| Putting all responses under `default` | Obscures `201/202/409/412` | Document concrete statuses |
+| Assuming OpenAPI enforces auth/TTL/idempotency | Runtime fails silently | Contract tests and runtime enforcement |
+| Putting real tokens in examples | Credential leakage | Use synthetic placeholders only |
+| Updating docs without SDK/mock/tests | Drift and broken integrations | Tie CI/reviews to the contract |
 
-## 32. Bài tập thực hành có gợi ý lời giải
+## 32. Practice Exercises with Hints
 
-### Bài 1 — Path template thiếu parameter
+### Exercise 1 — Path Template Missing Parameter
 
-Cho:
+Given:
 
 ~~~yaml
 paths:
@@ -2658,47 +2658,47 @@ paths:
           description: Found
 ~~~
 
-Thiếu gì?
+What is missing?
 
-**Gợi ý:** Cần `orderId` là parameter `in: path`, `required: true`, schema type. Có thể đặt ở Path Item hoặc operation.
+**Hint:** Define `orderId` as a parameter with `in: path`, `required: true`, and a schema type, placed at either Path Item or operation level.
 
-### Bài 2 — Đặt query vào path
+### Exercise 2 — Query String in Path Key
 
-Một người viết `paths: /v1/orders?status=created`. Hãy sửa.
+Someone wrote `paths: /v1/orders?status=created`. Fix it.
 
-**Gợi ý:** Giữ `/v1/orders` trong `paths`; khai báo `status` với `in: query`, schema enum/filter.
+**Hint:** Keep `/v1/orders` under `paths`; declare `status` with `in: query` and an enum/filter schema.
 
-### Bài 3 — Hai operations cùng operationId
+### Exercise 3 — Two Operations Sharing an `operationId`
 
-GET và POST `/v1/orders` đều có `operationId: orders`. Vì sao rủi ro?
+Both GET and POST `/v1/orders` use `operationId: orders`. Why is this risky?
 
-**Gợi ý:** OperationId cần duy nhất, tool sinh SDK có thể tạo tên hàm trùng. Dùng `listOrders` và `createOrder`.
+**Hint:** `operationId` must be unique; SDK generators can emit colliding method names. Use `listOrders` and `createOrder`.
 
-### Bài 4 — Body bằng Parameter Object
+### Exercise 4 — Body Declared via Parameter Object
 
-Một đặc tả `POST` dùng `in: body` để khai báo JSON. Đúng OAS 3.1 không?
+A `POST` spec uses `in: body` for JSON. Is this valid in OAS 3.1?
 
-**Gợi ý:** Không. Dùng `requestBody.required` và `content.application/json.schema`.
+**Hint:** No. Use `requestBody.required` and `content.application/json.schema`.
 
-### Bài 5 — Hai cấp required
+### Exercise 5 — Two Levels of `required`
 
-`requestBody.required:true` nhưng schema không có `required:[customerId]`. Server có phải nhận customerId không?
+`requestBody.required: true` is set, yet the schema omits `required: [customerId]`. Must the server receive `customerId`?
 
-**Gợi ý:** Không suy được. `requestBody.required` yêu cầu body; `schema.required` yêu cầu property. Cần cả hai nếu ý định là body và customerId đều bắt buộc.
+**Hint:** Cannot be inferred as required. `requestBody.required` requires the body itself; `schema.required` requires the property. Specify both if both are mandatory.
 
-### Bài 6 — 201 hay 202?
+### Exercise 6 — `201` or `202`?
 
-Order API trả khi job mới được enqueue nhưng chưa có order ID. Nên mô tả 201 hay 202?
+The Orders API responds once a job is enqueued, before an order ID exists. Should it document `201` or `202`?
 
-**Gợi ý:** 202 thường phù hợp nếu đã chấp nhận nhưng chưa hoàn tất. Cần Location/status operation, không khẳng định đã tạo order.
+**Hint:** `202` fits accepted-but-incomplete work. Provide `Location`/status operation lookup and never claim the order is already created.
 
-### Bài 7 — 204 có JSON
+### Exercise 7 — `204` with JSON
 
-Một `DELETE` mô tả `'204': content: application/json` với body `{"deleted":true}`. Có mâu thuẫn không?
+A `DELETE` documents `'204': content: application/json` with body `{"deleted":true}`. Is there a contradiction?
 
-**Gợi ý:** Có. 204 không có body; hoặc bỏ body, hoặc dùng status phù hợp khi cần trả representation.
+**Hint:** Yes. `204` has no body; either drop the body or switch to an appropriate status when returning a representation.
 
-### Bài 8 — Lỗi response không có description
+### Exercise 8 — Error Response Missing Description
 
 ~~~yaml
 responses:
@@ -2709,117 +2709,117 @@ responses:
           type: object
 ~~~
 
-Thiếu gì?
+What is missing?
 
-**Gợi ý:** Response Object cần `description`; nên tái sử dụng Problem schema và mô tả semantics 404.
+**Hint:** Response Objects require `description`; also reuse a `Problem` schema and explain `404` visibility semantics.
 
-### Bài 9 — Authorization là một header parameter?
+### Exercise 9 — `Authorization` as a Header Parameter?
 
-Đặc tả mô tả bearer token bằng `parameters: in:header, name:Authorization`. Có nên làm vậy?
+A spec documents bearer tokens via `parameters: in: header, name: Authorization`. Is this good practice?
 
-**Gợi ý:** Không nên. Dùng `components.securitySchemes` với HTTP bearer và `security`.
+**Hint:** No. Model authentication with `components.securitySchemes` (HTTP bearer) and `security`.
 
-### Bài 10 — Query array
+### Exercise 10 — Query Array Serialization
 
-Server mong `?status=created&status=processing` nhưng client sinh `?status=created,processing`. Lỗi ở đâu?
+The server expects `?status=created&status=processing` while the generated client sends `?status=created,processing`. Where is the mismatch?
 
-**Gợi ý:** Contract serialization `style: form`, `explode` và SDK behavior không khớp. Ghi rõ và test request thực tế.
+**Hint:** `style: form`, `explode` serialization contract, and SDK behavior disagree. Specify explicitly and test live requests.
 
-### Bài 11 — Trường nullable
+### Exercise 11 — Nullable Field
 
-Schema có `deliveryNote.type: [string,"null"]` nhưng không ở `required`. Body bỏ `deliveryNote` có hợp lệ không?
+A schema defines `deliveryNote.type: [string, "null"]` without listing it in `required`. Is a body omitting `deliveryNote` valid?
 
-**Gợi ý:** Có, theo hai ràng buộc ấy. Nullable và required là hai thuộc tính độc lập.
+**Hint:** Yes, under those two constraints. Nullability and requiredness are independent properties.
 
-### Bài 12 — Default trong schema
+### Exercise 12 — Schema `default`
 
-Query `limit` có `default:20` nhưng server dùng 100 khi bỏ qua. Đây là vấn đề gì?
+Query parameter `limit` has `default: 20`, yet the server defaults to `100` when omitted. What is the issue?
 
-**Gợi ý:** Document và runtime drift; default annotation không tự thi hành. Cần sửa runtime hoặc contract để cùng semantics.
+**Hint:** Document and runtime drift; `default` annotations do not self-execute. Align runtime or contract so semantics match.
 
-### Bài 13 — ETag header
+### Exercise 13 — ETag Header
 
-Một PATCH yêu cầu tránh lost update. Nên mô tả `If-Match` ở đâu và mã HTTP nào khi precondition thất bại?
+A `PATCH` operation needs lost-update protection. Where should `If-Match` be documented, and what HTTP code applies when the precondition fails?
 
-**Gợi ý:** Header parameter trong operation, `required:true` nếu chính sách buộc dùng, và `412 Precondition Failed` khi validator không khớp.
+**Hint:** Header parameter on the operation, `required: true` if policy mandates it, and `412 Precondition Failed` on validator mismatch.
 
-### Bài 14 — Hai schema cho request/response
+### Exercise 14 — Separate Request/Response Schemas
 
-Order response có `id`, `status`, `createdAt`. Có nên cho client gửi cả ba trong `CreateOrderRequest` không?
+Order responses include `id`, `status`, and `createdAt`. Should clients be allowed to send all three in `CreateOrderRequest`?
 
-**Gợi ý:** Không mặc định; tách server-managed fields khỏi input, tránh mass assignment.
+**Hint:** Not by default; separate server-managed fields from client input to prevent mass assignment.
 
-### Bài 15 — Response mới và SDK cũ
+### Exercise 15 — New Response Value and Legacy SDKs
 
-Server thêm `awaiting_review` vào status enum. JSON vẫn hợp lệ nhưng SDK cũ có enum đóng. Có rủi ro không?
+The server adds `awaiting_review` to the `status` enum. JSON remains valid, yet an old SDK uses a closed enum. Is there risk?
 
-**Gợi ý:** Có. Old consumer có thể không deserialize hoặc xử lý sai; đánh giá backward compatibility và unknown-safe handling.
+**Hint:** Yes. Old consumers may fail to deserialize or mis-handle the state; evaluate backward compatibility and unknown-safe handling.
 
-### Bài 16 — Content-Type
+### Exercise 16 — `Content-Type`
 
-Client gửi `Content-Type: application/json` nhưng server chỉ nhận `application/merge-patch+json` cho PATCH. Điều gì cần mô tả?
+A client sends `Content-Type: application/json`, while the server accepts only `application/merge-patch+json` on PATCH. What must be documented?
 
-**Gợi ý:** RequestBody phải có đúng media type; runtime có thể trả 415 theo contract. Không mặc định JSON thường có semantics Merge Patch.
+**Hint:** `requestBody` must specify the exact media type; runtime may return `415` per contract. Never assume plain JSON carries Merge Patch semantics.
 
-### Bài 17 — Scope và resource authorization
+### Exercise 17 — Scopes and Resource Authorization
 
-OpenAPI có `security: [{bearerAuth: []}]`. Có đủ để bảo đảm user A không đọc đơn của user B?
+OpenAPI declares `security: [{bearerAuth: []}]`. Does this ensure User A cannot read User B's order?
 
-**Gợi ý:** Không. Security scheme mô tả cách xác thực; server phải kiểm tra object/tenant-level authorization.
+**Hint:** No. Security schemes describe authentication; the server must still enforce object- and tenant-level authorization.
 
-### Bài 18 — Idempotency header
+### Exercise 18 — Idempotency Header
 
-Một endpoint khai báo `Idempotency-Key` là required. Có tự bảo đảm POST không tạo hai đơn khi retry không?
+An endpoint marks `Idempotency-Key` required. Does that guarantee POST will not duplicate orders on retry?
 
-**Gợi ý:** Không. Server còn phải claim key nguyên tử, scope, lưu result/operation, xử lý concurrent duplicates và downstream.
+**Hint:** No. The server must atomically claim keys, enforce scoping, store results/operations, handle concurrent duplicates, and protect downstream effects.
 
-### Bài 19 — Cùng API, nhiều clients
+### Exercise 19 — One API, Many Clients
 
-Nhóm phát triển đổi `operationId: getOrder` thành `retrieveOrder`, giữ method/URI. Ai có thể bị ảnh hưởng?
+The team renames `operationId: getOrder` to `retrieveOrder`, keeping method and URI intact. Who can break?
 
-**Gợi ý:** Người dùng generated SDK có thể phải đổi tên hàm; HTTP callers tự viết có thể không bị ảnh hưởng. Cần review tooling compatibility.
+**Hint:** Users of generated SDKs may experience public method renames; hand-coded HTTP callers are typically unaffected. Review tooling compatibility.
 
-### Bài 20 — Example sai schema
+### Exercise 20 — Example Violating Schema
 
-Body example có `quantity:0` nhưng schema yêu cầu `minimum:1`. Có nên giữ example để “minh họa lỗi” trong requestBody examples thành công?
+A body example shows `quantity: 0` while the schema requires `minimum: 1`. Should it remain in successful `requestBody` examples to "illustrate an error"?
 
-**Gợi ý:** Không nên. Examples ở request thành công phải hợp lệ; ví dụ lỗi nên đặt trong bài kiểm thử/error use case và ghi rõ là invalid.
+**Hint:** No. Successful request examples must be valid; place invalid payloads in negative test suites/error guides and label them clearly as invalid.
 
-## 33. Checklist trước khi phát hành tài liệu OpenAPI
+## 33. Pre-Release Checklist for OpenAPI Specifications
 
-- [ ] Chọn **OpenAPI version** phù hợp toolchain và phân biệt với `info.version`.
-- [ ] Có `info.title`, `info.version` và `servers` đúng môi trường.
-- [ ] Key của `paths` là URI path template bắt đầu `/`, không nhúng query string.
-- [ ] Mỗi path variable có **parameter đúng tên, `in:path` và `required:true`**.
-- [ ] Mỗi HTTP operation có **`operationId` duy nhất**, `summary` và description có ích.
-- [ ] Phân biệt GET/POST/PUT/PATCH/DELETE theo **ngữ nghĩa HTTP**.
-- [ ] Query parameters mô tả filters/sort/limit/cursor và **default runtime** rõ.
-- [ ] Query array/object có serialization `style/explode` rõ khi cần.
-- [ ] Không đưa body vào `Parameter Object in:body`; dùng **`requestBody`**.
-- [ ] RequestBody có `required`, `content`, media type và schema đúng.
-- [ ] Chỉ rõ khi nhận `application/json`, `application/merge-patch+json`, `application/json-patch+json` hoặc multipart.
-- [ ] Request models chỉ chứa fields caller được phép gửi; không mở mass assignment.
-- [ ] JSON Schema thể hiện đúng **required, nullable, enum, min/max, array cardinality và additionalProperties**.
-- [ ] Không coi schema `default` và `format` là bảo đảm runtime tự áp/validate trong mọi tool.
-- [ ] Examples là dữ liệu giả **khớp schema**, không chứa credentials hoặc PII thật.
-- [ ] Mỗi operation có `responses`; mỗi Response Object có `description`.
-- [ ] Mô tả **status khác nhau theo kết quả**: 200/201/202/204/304, không gom tất cả thành 200.
-- [ ] 204 và 304 không khai báo JSON response body.
-- [ ] 201/202 có `Location`/operation ID khi cần và có hành vi tra cứu rõ.
-- [ ] Các lỗi quan trọng có **status và schema có cấu trúc**; dùng Problem Details khi thích hợp.
-- [ ] 401/403/404/409/412/422/429 được phân biệt theo tình huống thực tế.
-- [ ] Response headers `ETag`, `Location`, `Retry-After`, request correlation được document khi dùng.
-- [ ] `Content-Type` và `Authorization` không bị mô tả sai như header parameter thường.
-- [ ] Auth scheme dùng **`securitySchemes` và `security`**, có phân biệt security toàn API và từng operation.
-- [ ] Server kiểm tra **tenant/resource authorization**, không coi OpenAPI security scheme là đủ.
-- [ ] Các `$ref` trong `components` resolve đúng; không có parameter trùng không rõ nghĩa.
-- [ ] Có mô tả **cache, retry, timeout, idempotency, pagination và async status** khi tác động consumer.
-- [ ] Review **compatibility** khi đổi enum, default, required, URI, serialization, media type hoặc operationId.
-- [ ] Có validation/lint cho OpenAPI và kiểm tra examples với schema.
-- [ ] Có protocol contract tests cho status, headers và body.
-- [ ] Có business/security tests cho permission, concurrency, partial failure và retry.
-- [ ] Document được phát hành cùng code/SDK/mock đúng phiên bản, có quy trình tránh drift.
+- [ ] Choose an **OpenAPI version** compatible with your toolchain and distinguish it from `info.version`.
+- [ ] Populate `info.title`, `info.version`, and environment-accurate `servers`.
+- [ ] Keys under `paths` are URI path templates starting with `/`, without embedded query strings.
+- [ ] Every path variable has a matching **parameter with `in: path` and `required: true`**.
+- [ ] Every HTTP operation has a **unique `operationId`**, clear `summary`, and helpful `description`.
+- [ ] Distinguish GET/POST/PUT/PATCH/DELETE per **HTTP semantics**.
+- [ ] Query parameters document filters/sorting/limit/cursor and actual **runtime defaults**.
+- [ ] Query arrays/objects specify `style/explode` serialization explicitly when needed.
+- [ ] Never model bodies as `Parameter Object in: body`; use **`requestBody`**.
+- [ ] `requestBody` defines `required`, `content`, media types, and accurate schemas.
+- [ ] Specify explicitly when `application/json`, `application/merge-patch+json`, `application/json-patch+json`, or multipart are accepted.
+- [ ] Request models accept only caller-editable fields; prevent mass assignment.
+- [ ] JSON Schemas accurately capture **required, nullable, enums, min/max, array cardinality, and additionalProperties**.
+- [ ] Never assume schema `default` or `format` self-executes/validates in every tool.
+- [ ] Examples use synthetic **schema-valid data**, free of real credentials or PII.
+- [ ] Every operation declares `responses`; every Response Object has a `description`.
+- [ ] Document **distinct statuses per outcome**: `200/201/202/204/304`, rather than collapsing everything into `200`.
+- [ ] `204` and `304` declare no JSON response body.
+- [ ] `201/202` declare `Location`/operation IDs where needed with clear lookup flows.
+- [ ] Key errors have **structured statuses and schemas**; use Problem Details where appropriate.
+- [ ] `401/403/404/409/412/422/429` are clearly differentiated per real scenario.
+- [ ] Response headers (`ETag`, `Location`, `Retry-After`, request correlation) are documented where used.
+- [ ] `Content-Type` and `Authorization` are not mis-modeled as ordinary header parameters.
+- [ ] Auth uses **`securitySchemes` and `security`**, distinguishing root defaults from operation overrides.
+- [ ] Server enforces **tenant/resource authorization**, never relying on OpenAPI security schemes alone.
+- [ ] `$ref` pointers in `components` resolve cleanly; no ambiguous duplicate parameters.
+- [ ] Document **caching, retries, timeouts, idempotency, pagination, and async statuses** wherever consumers are affected.
+- [ ] Review **compatibility** before altering enums, defaults, requiredness, URIs, serialization, media types, or `operationId`.
+- [ ] Run OpenAPI validation/linting and validate examples against schemas.
+- [ ] Run protocol contract tests verifying statuses, headers, and bodies.
+- [ ] Run business/security tests verifying permissions, concurrency, partial failures, and retries.
+- [ ] Release docs in lockstep with matching code/SDK/mock versions under a drift-prevention process.
 
 ---
 
-**Ghi nhớ:** Với OpenAPI, **`paths` xác định URI template**, mỗi **operation** gắn method với một hành vi cụ thể, **`parameters` xác định dữ liệu ở path/query/header/cookie**, **`requestBody` mô tả nội dung và media type gửi lên**, còn **`responses` xác định status, headers và body server có thể trả**. `components` và `$ref` giúp tái sử dụng hợp đồng, trong khi `securitySchemes`/`security` cho biết cơ chế xác thực. Nhưng đặc tả không tự thi hành phân quyền, idempotency, độ tin cậy hoặc ràng buộc nghiệp vụ. Một API có tài liệu tốt là API mà **client có thể viết request đúng, hiểu response/lỗi chính xác, xử lý retry an toàn và kiểm chứng được hành vi triển khai so với hợp đồng**.
+**Key Takeaway:** In OpenAPI, **`paths` defines URI templates**, each **operation** binds an HTTP method to specific behavior, **`parameters` describes path/query/header/cookie inputs**, **`requestBody` defines payload schemas and media types**, and **`responses` specifies returned statuses, headers, and bodies**. `components` and `$ref` enable controlled contract reuse, while `securitySchemes`/`security` describe authentication mechanisms. Yet specifications do not enforce authorization, idempotency, reliability, or business rules by themselves. Well-documented APIs enable **clients to construct valid requests, interpret responses and errors accurately, retry safely, and verify live behavior against the contract**.

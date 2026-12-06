@@ -1,8 +1,8 @@
-# Toán tử cập nhật trường, mảng và cập nhật có điều kiện
+# Field, Array, and Conditional Update Operators
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java học cách đọc/ghi MongoDB, Redis, Cassandra và Neo4j theo mô hình dữ liệu của từng kho. Ở chương **MongoDB căn bản**, điểm quan trọng là MongoDB lưu thông tin trong **document BSON** và cho phép sửa một phần document bằng các **update operators**, thay vì luôn phải lấy toàn bộ object ra, chỉnh sửa trong bộ nhớ Java rồi ghi đè.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications learn how to read and write MongoDB, Redis, Cassandra, and Neo4j according to each store's data model. In the **MongoDB Foundations** chapter, a key point is that MongoDB stores data in **BSON documents** and allows partial document modifications using **update operators**, rather than always fetching the full object, mutating it in Java memory, and overwriting it.
 
-Một đơn hàng có thể chứa trạng thái, số phiên bản, tổng tiền và danh sách mặt hàng:
+An order document might contain status, version number, total amount, and a list of items:
 
 ~~~javascript
 {
@@ -26,18 +26,18 @@ Một đơn hàng có thể chứa trạng thái, số phiên bản, tổng ti�
 }
 ~~~
 
-Các nhu cầu phổ biến bao gồm: đổi `status`, sửa `shipping.city`, tăng `version`, thêm một tag, xóa mặt hàng, tăng số lượng của **đúng phần tử** trong `items` và chỉ cho phép cập nhật khi trạng thái/phiên bản còn đúng. Nếu chọn sai update operator, ứng dụng có thể **xóa nhầm field lồng nhau, nhân đôi phần tử, làm mất cập nhật của request đồng thời, hoặc trả thành công dù không có bản ghi nào được sửa**.
+Common requirements include changing `status`, editing `shipping.city`, incrementing `version`, adding a tag, removing an item, incrementing the quantity of the **exact matching element** in `items`, and allowing updates only when status and version still match. Choosing the wrong update operator can **accidentally wipe nested fields, duplicate array elements, lose updates from concurrent requests, or report success even when no record changed**.
 
-Mục tiêu của bài là biết thiết kế update *có điều kiện và có thể kiểm chứng* bằng MongoDB Java Sync Driver, nhận diện những trường hợp cần transaction hoặc idempotency, và viết kiểm thử chứng minh thao tác đúng dưới cạnh tranh đồng thời.
+The goal of this lesson is to design *conditional and verifiable* updates using the MongoDB Java Sync Driver, identify when transactions or idempotency are needed, and write tests proving correctness under concurrency.
 
-## 1. Phân biệt cập nhật một phần và thay thế document
+## 1. Distinguishing Partial Updates from Document Replacement
 
-MongoDB có hai kiểu thao tác cần được tách rõ:
+MongoDB has two distinct operation styles that must be kept separate:
 
-- **Update**: sửa một số field bằng tài liệu chứa toán tử như `$set`, `$inc`, `$push`. Những field không nhắc tới thường được giữ nguyên.
-- **Replacement**: thay toàn bộ document bằng nội dung mới (trừ quy tắc định danh `_id`). Nếu object Java thiếu các field đang tồn tại, replacement có thể làm mất các field đó.
+- **Update**: modifies selected fields using an operator document such as `$set`, `$inc`, or `$push`. Unmentioned fields are generally preserved.
+- **Replacement**: replaces the entire document with new content (subject to `_id` identity rules). If the Java object omits existing fields, replacement removes those fields.
 
-Ví dụ muốn đổi thành phố giao hàng mà vẫn giữ `addressLine`:
+For example, changing only the shipping city while keeping `addressLine`:
 
 ~~~javascript
 db.orders.updateOne(
@@ -46,7 +46,7 @@ db.orders.updateOne(
 );
 ~~~
 
-Khác biệt với thao tác:
+Contrast that with:
 
 ~~~javascript
 db.orders.updateOne(
@@ -55,13 +55,13 @@ db.orders.updateOne(
 );
 ~~~
 
-Ở trường hợp thứ hai, **toàn bộ object `shipping` được thay bằng object mới**, nên `shipping.addressLine` biến mất. Dấu chấm trong đường dẫn field tạo khác biệt lớn về ý nghĩa nghiệp vụ.
+In the second case, **the entire `shipping` object is replaced with a new object**, causing `shipping.addressLine` to disappear. The dot in the field path makes a major difference in business semantics.
 
-Thao tác replacement thực sự có API như `replaceOne(filter, replacement)`. Không nên dùng `replaceOne` cho một DTO chỉ chứa những field client vừa gửi lên, trừ khi hợp đồng rõ ràng cho phép thay toàn bộ aggregate và có kiểm soát version.
+Actual replacement uses APIs such as `replaceOne(filter, replacement)`. Never pass a DTO containing only client-submitted fields to `replaceOne` unless the contract explicitly permits replacing the entire aggregate and enforces version control.
 
-### 1.1. Atomicity của một document
+### 1.1. Single-Document Atomicity
 
-Một thao tác ghi cập nhật **một document** trong MongoDB là nguyên tử ở mức document, kể cả khi thay đổi nhiều field của document đó. Ví dụ:
+A write operation updating **one document** in MongoDB is atomic at the document level, even when modifying multiple fields on that document. For example:
 
 ~~~javascript
 db.orders.updateOne(
@@ -74,40 +74,40 @@ db.orders.updateOne(
 );
 ~~~
 
-Ba thay đổi trong cùng một lệnh không bị quan sát như ba trạng thái cập nhật riêng lẻ của document. Tuy nhiên **nguyên tử trong một document** không có nghĩa một workflow gồm update MongoDB, ghi Redis và gửi email cũng nguyên tử. `updateMany` có thể áp dụng một update nguyên tử cho **từng document**, nhưng toàn bộ tập nhiều document không được bảo đảm nguyên tử như một transaction đa document.
+The three changes in this single command cannot be observed as three separate partial states on that document. However, **single-document atomicity** does not mean a workflow combining a MongoDB update, a Redis write, and an email is atomic. `updateMany` applies an atomic update to **each matching document individually**, yet the multi-document set as a whole does not automatically execute inside a multi-document transaction.
 
-### 1.2. Không được nhầm đọc–sửa–ghi tại Java với cập nhật nguyên tử
+### 1.2. Never Confuse Read–Modify–Write in Java with an Atomic Update
 
 ~~~text
-Client A: đọc quantity = 2
-Client B: đọc quantity = 2
-Client A: sửa Java object thành 3 rồi replaceOne
-Client B: sửa Java object thành 3 rồi replaceOne
+Client A: reads quantity = 2
+Client B: reads quantity = 2
+Client A: sets Java object to 3 and calls replaceOne
+Client B: sets Java object to 3 and calls replaceOne
 
-Kết quả: quantity = 3 thay vì 4 -> lost update
+Outcome: quantity = 3 instead of 4 -> lost update
 ~~~
 
-Nếu nghiệp vụ chỉ cần tăng số lượng, dùng `$inc` trực tiếp trong MongoDB có thể tránh read–modify–write race trên một field của một document. Nếu cập nhật phụ thuộc nhiều điều kiện nghiệp vụ, đặt điều kiện vào **filter của lệnh update** và xử lý riêng khi điều kiện không còn đúng.
+When business logic only needs to increment a quantity, using `$inc` directly in MongoDB avoids a read–modify–write race on that field within a single document. When updates depend on multiple business predicates, place those predicates in the **update filter** and handle non-matching conditions explicitly.
 
-## 2. Các phương thức cập nhật MongoDB và kết quả trả về
+## 2. MongoDB Update Methods and Return Values
 
-| Phương thức | Phạm vi/đặc tính | Khi nên dùng |
-| --- | --- | --- |
-| `updateOne(filter, update)` | Tối đa một document khớp được cập nhật | Sửa một aggregate theo khóa |
-| `updateMany(filter, update)` | Cập nhật nhiều document khớp; từng document nguyên tử riêng | Bổ sung field/default, tác vụ quản trị có kế hoạch |
-| `replaceOne(filter, replacement)` | Thay nội dung một document bằng replacement | Thay thế toàn bộ aggregate với version/contract |
-| `findOneAndUpdate(filter, update, options)` | Trả document trước hoặc sau update theo tùy chọn | Muốn xem trạng thái sau một thao tác update thành công |
-| `bulkWrite(models, options)` | Gửi nhiều write model trong một đợt | Tối ưu round trip; không đồng nghĩa transaction nhiều document |
-| **Update bằng aggregation pipeline** | Tính toán field mới từ giá trị hiện hữu bằng pipeline stage được hỗ trợ | Cập nhật giá trị phụ thuộc biểu thức trên cùng document |
+| Method | Scope / Behavior | When to Use |
+|---|---|---|
+| `updateOne(filter, update)` | At most one matching document is updated | Updating a single aggregate by key |
+| `updateMany(filter, update)` | Updates all matching documents; each document individually atomic | Backfilling fields/defaults, planned administrative tasks |
+| `replaceOne(filter, replacement)` | Replaces a document's contents with `replacement` | Full aggregate replacement with version/contract |
+| `findOneAndUpdate(filter, update, options)` | Returns the document before or after the update per options | When you need the post-update state of one atomic update |
+| `bulkWrite(models, options)` | Sends multiple write models in one batch | Reducing round trips; not a multi-document transaction |
+| **Aggregation pipeline update** | Computes new field values from existing fields using supported pipeline stages | Updating fields via expressions over the same document |
 
-Với `updateOne`/`updateMany`, Java Sync Driver nhận **`UpdateResult`**. Các chỉ số quan trọng:
+For `updateOne`/`updateMany`, the Java Sync Driver returns an **`UpdateResult`**. Important accessors:
 
-- `getMatchedCount()`: số document khớp filter.
-- `getModifiedCount()`: số document thực sự thay đổi, khi kết quả acknowledged và số liệu được cung cấp.
-- `getUpsertedId()`: định danh document mới nếu `upsert` được bật và tạo document.
-- `wasAcknowledged()`: liệu thao tác nhận acknowledgement theo write concern; không được đọc các số liệu như thể có ACK nếu dùng unacknowledged write.
+- `getMatchedCount()`: number of documents matching the filter.
+- `getModifiedCount()`: number of documents actually modified, when acknowledged and metrics are available.
+- `getUpsertedId()`: identifier of the newly inserted document if `upsert` was enabled and created a document.
+- `wasAcknowledged()`: whether the operation received acknowledgement per write concern; never read counts as acknowledged if using unacknowledged writes.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -116,7 +116,7 @@ import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.UpdateResult;
 import org.bson.Document;
 
-// orders được khởi tạo ở application scope.
+// orders is initialized at application scope.
 MongoCollection<Document> orders = database.getCollection("orders");
 
 UpdateResult result = orders.updateOne(
@@ -133,9 +133,9 @@ System.out.println("matched=" + result.getMatchedCount());
 System.out.println("modified=" + result.getModifiedCount());
 ~~~
 
-Nếu `status` đã bằng `NEW`, kết quả có thể là `matchedCount=1`, `modifiedCount=0`: **document có tồn tại nhưng update không làm đổi giá trị**. Nếu `matchedCount=0`, có thể không có document với ID/tenant tương ứng hoặc điều kiện nghiệp vụ không khớp; không suy ngay rằng truy vấn đã được xử lý thành công.
+If `status` was already `NEW`, the result may be `matchedCount=1`, `modifiedCount=0`: **the document exists, but the update made no change**. If `matchedCount=0`, either no document matched the ID/tenant or a business predicate failed; do not assume the request succeeded.
 
-Khi cần document sau update, dùng:
+When you need the document after the update:
 
 ~~~java
 import com.mongodb.client.model.FindOneAndUpdateOptions;
@@ -149,57 +149,57 @@ Document updated = orders.findOneAndUpdate(
 );
 
 if (updated == null) {
-    // Không có document khớp filter.
+    // No document matched the filter.
 } else {
-    // Trả trạng thái sau cập nhật.
+    // Use the post-update state.
 }
 ~~~
 
-Phương thức này khác với `findOneAndUpdate` mặc định trả document **trước update**. Nếu không cần lấy toàn bộ document sau khi sửa, `updateOne` kèm `UpdateResult` thường đơn giản hơn.
+This differs from `findOneAndUpdate`'s default, which returns the document **before the update**. If you do not need the full document returned afterward, `updateOne` with `UpdateResult` is simpler.
 
-## 3. Các toán tử cập nhật trường thường gặp
+## 3. Common Field Update Operators
 
-| Toán tử | Ý nghĩa | Minh họa | Lưu ý |
-| --- | --- | --- | --- |
-| `$set` | Gán field bằng giá trị mới, tạo field nếu chưa tồn tại | `{$set: {status: "PAID"}}` | Cập nhật object cha có thể thay cả object lồng |
-| `$unset` | Xóa field khỏi document | `{$unset: {couponCode: ""}}` | Không đồng nhất với gán `null` |
-| `$inc` | Cộng số vào field số | `{$inc: {version: 1}}` | Trường null/không phải số có thể lỗi; trường thiếu có thể được tạo |
-| `$mul` | Nhân giá trị số | `{$mul: {score: 1.2}}` | Không phù hợp trực tiếp cho tiền yêu cầu decimal chính xác |
-| `$min` | Chỉ đổi nếu giá trị mới nhỏ hơn theo BSON comparison | `{$min: {lowestPrice: 20}}` | Cần hiểu kiểu số và thứ tự so sánh |
-| `$max` | Chỉ đổi nếu giá trị mới lớn hơn | `{$max: {highestPrice: 50}}` | Không phải một phép max xuyên document |
-| `$rename` | Đổi tên field | `{$rename: {oldName: "newName"}}` | Kiểm tra field đích đã có và tương thích schema |
-| `$currentDate` | Đặt field theo thời gian server hoặc timestamp type | `{$currentDate: {updatedAt: true}}` | Múi giờ/độ phân giải theo kiểu BSON và server |
-| `$setOnInsert` | Gán field **chỉ khi upsert tạo document mới** | `{$setOnInsert: {createdAt: ...}}` | Không chạy trên document đã khớp |
+| Operator | Meaning | Example | Notes |
+|---|---|---|---|
+| `$set` | Sets a field to a new value, creating it if absent | `{$set: {status: "PAID"}}` | Setting a parent object replaces the whole nested object |
+| `$unset` | Removes a field from the document | `{$unset: {couponCode: ""}}` | Not equivalent to setting `null` |
+| `$inc` | Adds a numeric delta to a numeric field | `{$inc: {version: 1}}` | Fails on null/non-numeric fields; creates missing fields |
+| `$mul` | Multiplies a numeric value | `{$mul: {score: 1.2}}` | Unsuitable directly for money requiring exact decimal math |
+| `$min` | Updates only if the new value is smaller under BSON comparison | `{$min: {lowestPrice: 20}}` | Watch numeric types and comparison order |
+| `$max` | Updates only if the new value is larger | `{$max: {highestPrice: 50}}` | Not a cross-document maximum |
+| `$rename` | Renames a field | `{$rename: {oldName: "newName"}}` | Check whether the target field exists and matches schema |
+| `$currentDate` | Sets a field to server time as Date or Timestamp | `{$currentDate: {updatedAt: true}}` | Timezone/resolution depends on BSON type and server |
+| `$setOnInsert` | Sets fields **only when an upsert inserts a new document** | `{$setOnInsert: {createdAt: ...}}` | Does not run on matched existing documents |
 
-### 3.1. `$set` và `$unset`: ba trạng thái khác nhau
+### 3.1. `$set` vs. `$unset`: Three Distinct States
 
-Giả sử:
+Suppose:
 
 ~~~javascript
 { _id: "order-91", couponCode: "SALE10" }
 ~~~
 
-Hai lệnh sau **không có cùng kết quả**:
+These two commands **do not produce the same document**:
 
 ~~~javascript
 db.orders.updateOne(
   { _id: "order-91" },
   { $set: { couponCode: null } }
 );
-// Document tồn tại với couponCode: null.
+// Document remains with couponCode: null.
 
 db.orders.updateOne(
   { _id: "order-91" },
   { $unset: { couponCode: "" } }
 );
-// Field couponCode không còn tồn tại.
+// Field couponCode no longer exists.
 ~~~
 
-MongoDB phân biệt **field vắng mặt**, **BSON null** và **chuỗi rỗng**. Nếu API PATCH cho phép người dùng “không gửi couponCode” hoặc “yêu cầu xóa couponCode”, DTO Java phải biểu diễn được hai ý định riêng, không dùng một getter nullable để đồng thời đại diện cả hai.
+MongoDB distinguishes **absent field**, **BSON null**, and **empty string**. If a PATCH API lets callers "omit couponCode" or "request deleting couponCode," Java DTOs must represent those two intents separately rather than collapsing both into one nullable getter.
 
-### 3.2. `$inc` và kiểu số BSON
+### 3.2. `$inc` and BSON Numeric Types
 
-MongoDB có BSON Int32, Int64, Double và Decimal128. Java `int`/`long` thường ánh xạ về các kiểu nguyên tương ứng, còn tiền tệ thường nên dùng Decimal128 hoặc nguyên đơn vị nhỏ nhất theo chính sách scale.
+MongoDB supports BSON Int32, Int64, Double, and Decimal128. Java `int`/`long` map to corresponding integer types, while monetary amounts should generally use `Decimal128` or integer minor units per scale policy.
 
 ~~~javascript
 db.orders.updateOne(
@@ -208,20 +208,20 @@ db.orders.updateOne(
 );
 ~~~
 
-`$inc` tăng một field **trong cùng lệnh nguyên tử**, nhưng:
+`$inc` updates the field **within the same atomic command**, yet:
 
-- Nếu field chưa có, MongoDB có thể tạo field với số tăng tương ứng; đây có thể che lỗi dữ liệu nếu `version` bắt buộc.
-- Nếu field chứa `null` hoặc String không phải số, update có thể lỗi.
-- Đối với tiền, không chuyển `BigDecimal` sang `double` chỉ để dùng `$inc`; cần biết miền và decimal representation.
-- Một lần `$inc` đã thực hiện nhưng client mất ACK **không được lặp mù quáng** nếu lặp sẽ nhân hiệu ứng; cần idempotency hoặc protocol đủ điều kiện.
+- If the field is absent, MongoDB creates it with the increment value; this can mask data bugs when `version` is supposed to be mandatory.
+- If the field holds `null` or a non-numeric String, the update fails.
+- For money, never convert `BigDecimal` to `double` just to use `$inc`; track domain bounds and decimal representations.
+- Once `$inc` runs on the server and the client loses the ACK, **never blindly replay it** if replaying multiplies the effect; use idempotency or conditional protocols.
 
-Nếu muốn bảo đảm chỉ tăng khi `version` hiện hữu, có thể thêm điều kiện kiểu `$type`/giá trị mong muốn vào filter hoặc dùng CAS với version cụ thể.
+To ensure you increment only when `version` exists, include `$type` or an explicit expected version in the filter (e.g., CAS).
 
-### 3.3. `$min`/`$max` không phải validation nghiệp vụ
+### 3.3. `$min`/`$max` Are Not Business Validation
 
-`$max` có thể giữ giá trị cao nhất từng quan sát, `$min` có thể giữ giá thấp nhất, nhưng không tự xác nhận dữ liệu hợp lệ hay bảo đảm thứ tự toàn hệ. Nếu cùng field có lúc String, lúc Number, BSON comparison có thể không giống cách so sánh theo nghiệp vụ. Nên quy định schema/validator và kiểm tra kiểu trước khi dùng.
+`$max` keeps the highest observed value and `$min` keeps the lowest, yet neither validates business constraints nor ensures system-wide ordering. If a field mixes String and Number across records, BSON type comparison order may diverge from business intent. Enforce schemas/validators and verify types first.
 
-### 3.4. Cập nhật nhiều trường cùng lúc
+### 3.4. Updating Multiple Fields Together
 
 ~~~java
 import com.mongodb.client.model.Updates;
@@ -237,11 +237,11 @@ var update = Updates.combine(
 orders.updateOne(Filters.eq("_id", "order-91"), update);
 ~~~
 
-Các field được thay đổi cùng một thao tác update trên document. `new Date()` lấy đồng hồ phía **ứng dụng**, có thể khác đồng hồ server; nếu cần timestamp theo server, hãy dùng `Updates.currentDate("paidAt")` hoặc logic thời gian được quy định rõ. Không sử dụng thời gian sửa cuối cùng như bằng chứng duy nhất để giải quyết mọi xung đột.
+All fields are modified in one document update. `new Date()` uses the **application clock**, which can drift from server clocks; if you need server-assigned time, use `Updates.currentDate("paidAt")` or an explicit time policy. Never use last-modified timestamps alone to resolve concurrent conflicts.
 
-## 4. Cập nhật field lồng nhau bằng đường dẫn dấu chấm
+## 4. Updating Nested Fields with Dotted Paths
 
-Trong BSON document, field có thể là object:
+In a BSON document, a field can be a nested object:
 
 ~~~javascript
 {
@@ -254,7 +254,7 @@ Trong BSON document, field có thể là object:
 }
 ~~~
 
-Sửa một field bên trong:
+Modifying a nested field:
 
 ~~~javascript
 db.orders.updateOne(
@@ -272,24 +272,24 @@ orders.updateOne(
 );
 ~~~
 
-Nếu cập nhật `shipping` bằng một object mới chỉ chứa `city`, mọi field con cũ không còn trong object thay thế. Đặc biệt khi client chỉ gửi một phần địa chỉ, đừng map DTO ấy thành `Updates.set("shipping", addressDto)` mà chưa quyết định rõ **PATCH hay PUT**.
+Setting `shipping` to a new object containing only `city` wipes out every sibling subfield. When a client sends only a partial address, never map that DTO to `Updates.set("shipping", addressDto)` without first deciding **PATCH vs. PUT** semantics.
 
-### 4.1. Khóa field động từ người dùng
+### 4.1. Dynamic Field Keys from Users
 
-Không nối trực tiếp key không tin cậy vào đường field:
+Never concatenate untrusted keys into field paths:
 
 ~~~java
-// Nguy hiểm nếu client tự điều khiển fieldName.
+// Dangerous if the client controls fieldName.
 Updates.set("metadata." + fieldName, rawValue);
 ~~~
 
-Một key chứa dấu `.` hoặc bắt đầu bằng `$` có thể gây ngữ nghĩa đường dẫn khác mong muốn, gây lỗi hoặc tạo hành vi khó truy vấn tùy thao tác/phiên bản. Có thể đặt **allowlist** field, kiểm tra độ dài, escape hoặc dùng biểu diễn thay thế cho metadata tùy ý. Không để client cập nhật `tenantId`, `_id`, `version` hoặc trường audit chỉ vì nó gửi một tên field hợp lệ về mặt cú pháp.
+A key containing `.` or starting with `$` can alter path traversal semantics, cause errors, or create unqueryable fields depending on operation and server version. Use a field **allowlist**, enforce length limits, or use an alternative structure for arbitrary metadata. Never let clients update `tenantId`, `_id`, `version`, or audit fields simply by sending a syntactically valid key.
 
-**`_id`** là định danh bất biến của document sau khi insert; không dùng `$set` hay `$rename` để đổi `_id`. Nếu cần đổi ID nghiệp vụ, phải thiết kế migration/transaction ở lớp nghiệp vụ, không xem như thao tác đổi tên field thông thường.
+**`_id`** is immutable once inserted; never attempt `$set` or `$rename` to change `_id`. If a business ID must change, implement a business-level migration/transaction rather than treating it as a field rename.
 
-## 5. Cập nhật có điều kiện: filter là một phần của bảo vệ bất biến
+## 5. Conditional Updates: Filters Are Part of Invariant Protection
 
-Điểm mạnh của `updateOne` là **điều kiện lọc và phép sửa trên một document được đánh giá trong cùng thao tác nguyên tử**. Ví dụ chỉ cho phép chuyển đơn từ `NEW` sang `PAID`:
+A major strength of `updateOne` is that **the filter predicate and mutations are evaluated atomically on the single document**. For example, permitting `NEW → PAID` only:
 
 ~~~javascript
 db.orders.updateOne(
@@ -306,24 +306,24 @@ db.orders.updateOne(
 );
 ~~~
 
-Nếu một request khác đã chuyển đơn sang `CANCELLED` trước, filter `status: "NEW"` không còn khớp, vì vậy lệnh không sửa document. Đây là cách tránh mẫu lỗi:
+If another request already moved the order to `CANCELLED`, the `status: "NEW"` filter no longer matches, so the update makes no change. This prevents the classic bug:
 
 ~~~text
 1. SELECT/read status = NEW
-2. xử lý lâu trong Java
-3. update status = PAID mà không đặt điều kiện
-=> ghi đè trạng thái CANCELLED do request khác vừa cập nhật.
+2. perform slow work in Java
+3. update status = PAID unconditionally
+=> overwrites CANCELLED set by a concurrent request.
 ~~~
 
-### 5.1. Optimistic concurrency control bằng version
+### 5.1. Optimistic Concurrency Control with `version`
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Đọc document kèm `version`.
-2. Tính cập nhật mới và kiểm tra business rule.
-3. Ghi với filter gồm `_id`, `tenantId` và `version == expected`.
-4. Trong cùng lệnh, sửa các field và tăng `version`.
-5. Nếu filter không khớp, đọc lại để phân biệt **NotFound**, **không còn đủ điều kiện nghiệp vụ** và **VersionConflict**.
+1. Read the document along with `version`.
+2. Compute changes and validate business rules.
+3. Write with a filter containing `_id`, `tenantId`, and `version == expected`.
+4. In the same command, update fields and increment `version`.
+5. If the filter fails to match, re-read to distinguish **NotFound**, **business precondition no longer met**, and **VersionConflict**.
 
 ~~~java
 import com.mongodb.client.model.Filters;
@@ -345,27 +345,27 @@ UpdateResult result = orders.updateOne(
 );
 
 if (result.getMatchedCount() == 1L) {
-    // Đã cập nhật một document đáp ứng toàn bộ điều kiện.
+    // Updated one document satisfying every condition.
 } else {
-    // Đọc lại nếu cần phân loại NotFound, changed-version,
-    // status không còn NEW hoặc request đã xử lý trước đó.
+    // Re-read if needed to distinguish NotFound, changed-version,
+    // non-NEW status, or an already-completed request.
 }
 ~~~
 
-`orderId`, `tenantId` và `expectedVersion` là input đã được xác thực/đọc từ nguồn phù hợp. **Không tự retry chỉ bằng cách sửa `expectedVersion` thành giá trị mới mà bỏ qua kiểm tra nghiệp vụ**: ví dụ đơn đã thanh toán có thể không được hủy.
+`orderId`, `tenantId`, and `expectedVersion` are validated/authenticated inputs. **Never auto-retry simply by fetching the new `expectedVersion` and skipping business checks**: for example, an order already paid may not be eligible for cancellation.
 
-### 5.2. Trừ tồn kho có điều kiện để không âm
+### 5.2. Conditional Inventory Deduction to Prevent Negative Stock
 
-Giả sử một document inventory:
+Suppose an inventory document looks like:
 
 ~~~javascript
 { _id: "SKU-01", tenantId: "shop-a", available: NumberLong(5) }
 ~~~
 
-Muốn giữ chỗ `quantity = 3`, dùng điều kiện kiểm tra còn đủ lượng và sửa trong một write:
+To reserve `quantity = 3`, check remaining stock and deduct in one write:
 
 ~~~java
-long quantity = 3L;  // Phải validate quantity > 0 và giới hạn miền giá trị.
+long quantity = 3L;  // Validate quantity > 0 and range bounds first.
 
 UpdateResult reserved = inventory.updateOne(
     Filters.and(
@@ -377,25 +377,25 @@ UpdateResult reserved = inventory.updateOne(
 );
 
 if (reserved.getMatchedCount() == 1L) {
-    // Một thao tác trừ có điều kiện đã được áp dụng.
+    // Conditional deduction applied.
 } else {
-    // SKU không tồn tại, tenant sai hoặc không đủ hàng.
+    // Missing SKU, wrong tenant, or insufficient stock.
 }
 ~~~
 
-Với hai request cùng tranh món cuối, **chỉ request có điều kiện đủ tại thời điểm áp dụng** được trừ theo phép cập nhật nguyên tử trên document. Tuy nhiên nếu client timeout sau khi server đã trừ, **không lặp cùng lệnh trừ vô điều kiện lần nữa**: có thể trừ hai lần. Khi nghiệp vụ phải bảo đảm “mỗi đơn chỉ giữ chỗ một lần”, cần operation ID/dedupe được bảo vệ trong cùng ranh giới phù hợp.
+When two requests race for the last unit, **only the request whose condition holds at execution time** deducts stock under single-document atomicity. Still, if a client times out after the server already deducted stock, **never replay the same unconditional deduction**: it could deduct twice. When business rules require "reserve at most once per order," enforce a deduplicated operation ID within an appropriate atomic boundary.
 
-Điều kiện đơn document chỉ bảo vệ một SKU trong ví dụ; giỏ hàng nhiều SKU hoặc quyết định đơn hàng ở collection khác có thể cần transaction nhiều document hoặc một quy trình phân bổ/đối soát riêng.
+Single-document guards protect one SKU in this example; multi-SKU carts or order creation in a separate collection may require multi-document transactions or dedicated allocation/reconciliation workflows.
 
-### 5.3. Dùng `$expr` hay pipeline khi tính toán phụ thuộc field
+### 5.3. Using `$expr` or Pipelines When Logic Depends on Multiple Fields
 
-Khi điều kiện phụ thuộc **hai field trong cùng document** hoặc giá trị tính toán, MongoDB có `$expr` cho filter và **aggregation pipeline update** cho biểu thức đặt field. Tuy nhiên không nên dùng công thức phức tạp chỉ để thay một `$inc` đơn giản; phép tính cần được kiểm thử về kiểu số, `null`/missing field, overflow và phiên bản server.
+When conditions compare **two fields in the same document** or computed values, MongoDB supports `$expr` in filters and **aggregation pipeline updates** for computed assignments. Avoid complex formulas when a simple `$inc` suffices; test expressions thoroughly against numeric types, `null`/missing fields, overflow, and server versions.
 
-Ví dụ ý tưởng giữ điều kiện `reserved + requested <= capacity` có thể đặt trong `$expr` để không làm phép kiểm tra tại Java trước rồi cập nhật thiếu điều kiện. Cần xác định rõ kiểu Decimal128/Long và bất biến trong database, không giả định một lần đọc trước update cung cấp snapshot bất biến.
+For instance, enforcing `reserved + requested <= capacity` can live inside `$expr` instead of checking in Java and issuing an unguarded update. Verify `Decimal128`/`Long` types and database invariants rather than assuming a prior read gives an immutable snapshot.
 
-## 6. Cập nhật mảng: chọn operator theo ý nghĩa collection
+## 6. Updating Arrays: Choose Operators by Collection Semantics
 
-Giả sử document có:
+Suppose a document has:
 
 ~~~javascript
 {
@@ -408,42 +408,42 @@ Giả sử document có:
 }
 ~~~
 
-MongoDB có nhiều toán tử dành cho mảng. Không nên dùng `$set` cả mảng khi chỉ muốn thêm hoặc xóa một phần tử, vì nó có thể **ghi đè những phần tử request khác vừa thêm** trong thời gian giữa đọc và ghi.
+MongoDB provides specialized array operators. Avoid `$set` on the entire array when merely adding or removing one element, as doing so can **overwrite elements concurrently added by another request** between read and write.
 
-| Toán tử | Hành vi | Tình huống |
-| --- | --- | --- |
-| `$push` | Thêm phần tử, cho phép trùng | Nhật ký hoặc danh sách có ngữ nghĩa thứ tự |
-| `$push` + `$each` | Thêm nhiều phần tử trong một update | Thêm batch nhỏ |
-| `$push` + `$position`/`$sort`/`$slice` | Chèn, sắp, giữ số lượng phần tử | Danh sách top-N/giới hạn mảng |
-| `$addToSet` | Chỉ thêm nếu chưa có giá trị bằng theo ngữ nghĩa BSON | Tags hoặc tập giá trị không muốn trùng |
-| `$pull` | Loại **mọi phần tử** khớp điều kiện | Xóa tag hoặc tất cả item đúng predicate |
-| `$pullAll` | Loại mọi phần tử có giá trị nằm trong danh sách đã cho | Loại nhiều tag cụ thể |
-| `$pop` | Loại đầu hoặc cuối mảng | Cấu trúc queue/list nhỏ |
-| `$set: {"array.$": ...}` | Sửa phần tử **đầu tiên khớp query** theo positional operator | Chỉnh một item được tìm bằng điều kiện |
-| `$[]` | Tác động lên **mọi phần tử** mảng | Cập nhật hàng loạt phần tử trong một document |
-| `$[identifier]` + `arrayFilters` | Tác động lên những phần tử khớp bộ lọc riêng | Sửa các item có điều kiện trên field con |
+| Operator | Behavior | Use Case |
+|---|---|---|
+| `$push` | Appends an element, allowing duplicates | Logs or ordered lists |
+| `$push` + `$each` | Appends multiple elements in one update | Small batch additions |
+| `$push` + `$position`/`$sort`/`$slice` | Inserts, sorts, and caps array length | Top-N or bounded arrays |
+| `$addToSet` | Appends only if no equal value exists per BSON equality | Tags or deduplicated value sets |
+| `$pull` | Removes **every element** matching a condition | Removing a tag or all items matching a predicate |
+| `$pullAll` | Removes all elements matching any value in a given list | Removing multiple specific tags |
+| `$pop` | Removes first or last element | Small queue/stack structures |
+| `$set: {"array.$": ...}` | Updates the **first element matching the query** via positional operator | Editing one item matched by filter |
+| `$[]` | Applies update to **all elements** of an array | Bulk-updating elements inside one document |
+| `$[identifier]` + `arrayFilters` | Updates only elements matching a specific filter | Editing items meeting subfield criteria |
 
-### 6.1. `$push` và `$addToSet` không tương đương
+### 6.1. `$push` and `$addToSet` Are Not Equivalent
 
 ~~~javascript
 db.orders.updateOne(
   { _id: "order-91" },
   { $push: { tags: "vip" } }
 );
-// "vip" có thể xuất hiện lần thứ hai.
+// "vip" can now appear twice.
 
 db.orders.updateOne(
   { _id: "order-91" },
   { $addToSet: { tags: "vip" } }
 );
-// Không thêm thêm "vip" nếu đã có một giá trị bằng theo so sánh BSON.
+// Does not add "vip" if an equal BSON value is already present.
 ~~~
 
-`$addToSet` **không dọn những giá trị trùng đã tồn tại** trước đó, chỉ kiểm tra khi thêm. Với mảng document, tính bằng nhau dựa trên BSON document (kể cả cấu trúc và thứ tự field trong trường hợp so sánh document); nó không tự hiểu “hai OrderItem cùng `sku` là một”. Nếu nghiệp vụ định danh item bằng `sku`, hãy mô hình hóa hoặc đặt điều kiện phù hợp thay vì dùng `$addToSet` trên toàn object rồi mong duy nhất theo một field.
+`$addToSet` **does not clean up pre-existing duplicates**; it only checks upon insertion. For arrays of documents, equality compares the full BSON document (including structure and field order); it does not treat "two `OrderItem` objects with the same `sku`" as equal. When items are keyed by `sku`, model or guard accordingly instead of calling `$addToSet` on whole objects expecting SKU uniqueness.
 
-### 6.2. `$push` kèm `$each`, `$sort` và `$slice`
+### 6.2. `$push` with `$each`, `$sort`, and `$slice`
 
-Để giữ tối đa 5 sự kiện mới nhất theo trường `at` trong một mảng nhỏ:
+Keeping at most the 5 latest events ordered by `at` in a small array:
 
 ~~~javascript
 db.orders.updateOne(
@@ -463,9 +463,9 @@ db.orders.updateOne(
 );
 ~~~
 
-`$sort: {at: -1}` sắp giảm dần, `$slice: 5` giữ tối đa 5 phần tử theo thứ tự sau sắp. Đây là một **cửa sổ nhỏ**, không phải event log bền vững đầy đủ: những event ngoài top 5 sẽ bị loại khỏi document. Nếu sự kiện là audit gốc, hãy lưu nó vào nguồn log thích hợp, không cho top-N thay thế bản ghi đầy đủ.
+`$sort: {at: -1}` sorts descending and `$slice: 5` retains at most 5 elements after sorting. This is a **small sliding window**, not a durable full audit log: events beyond the top 5 are evicted from the document. Store authoritative audit events in a dedicated collection/log rather than letting top-N replace complete history.
 
-Trong Java, các toán tử cơ bản có builder:
+In Java, basic array builders include:
 
 ~~~java
 import com.mongodb.client.model.Updates;
@@ -481,9 +481,9 @@ orders.updateOne(
 );
 ~~~
 
-Hai lệnh Java chỉ minh họa API; chạy chúng liên tiếp là **hai thao tác riêng**. Nếu cần cập nhật nhiều trường của cùng document nguyên tử, dùng `Updates.combine(...)` trong **một** `updateOne`.
+These two Java statements illustrate the API; calling them back-to-back issues **two separate operations**. To update multiple fields of one document atomically, combine them with `Updates.combine(...)` inside **one** `updateOne`.
 
-### 6.3. `$pull`, `$pullAll` và `$pop`
+### 6.3. `$pull`, `$pullAll`, and `$pop`
 
 ~~~javascript
 db.orders.updateOne(
@@ -502,17 +502,17 @@ db.orders.updateOne(
 );
 ~~~
 
-`$pull` xóa **mọi phần tử** khớp, không chỉ phần tử đầu tiên. Nếu nhiều item cùng `sku` nhưng khác biến thể/giá, lệnh trên có thể xóa hết; hãy chọn khóa item ổn định hoặc điều kiện đủ chi tiết.
+`$pull` removes **all matching elements**, not just the first match. If multiple items share `sku` with different variants or prices, the command above removes all of them; use a unique item key or sufficiently specific predicates.
 
-`$pop: {tags: 1}` xóa phần tử cuối; `$pop: {tags: -1}` xóa phần tử đầu. Nếu muốn xóa một tag theo giá trị, dùng `$pull` thay vì `$pop`.
+`$pop: {tags: 1}` removes the last element; `$pop: {tags: -1}` removes the first. To remove a tag by value, use `$pull` rather than `$pop`.
 
-### 6.4. `$unset` trên phần tử mảng không làm mảng ngắn lại
+### 6.4. `$unset` on an Array Element Does Not Shrink the Array
 
-Khi dùng `$unset` với positional path như `"items.$"`, MongoDB có thể thay phần tử bằng `null` để giữ vị trí thay vì rút ngắn mảng. Vì thế **để loại hẳn phần tử khỏi mảng theo điều kiện nên dùng `$pull`**; đừng trông chờ `$unset` hoạt động như Java `List.remove()`.
+Using `$unset` with a positional path like `"items.$"` replaces that element with `null` to preserve array positions rather than shortening the array. Always use **`$pull` to remove array elements by condition**; never expect `$unset` to behave like Java's `List.remove()`.
 
-## 7. Positional operator `$`: sửa phần tử đầu tiên thỏa điều kiện
+## 7. Positional Operator `$`: Updating the First Matching Element
 
-Giả sử cần tăng số lượng mặt hàng `SKU-01` mà **không thay cả mảng `items`**. Toán tử vị trí `$` chỉ đến **phần tử đầu tiên của mảng được điều kiện query khớp**:
+Suppose you want to increment the quantity of `SKU-01` **without replacing the entire `items` array**. The positional `$` operator refers to the **first array element matched by the query condition**:
 
 ~~~javascript
 db.orders.updateOne(
@@ -529,11 +529,11 @@ db.orders.updateOne(
 );
 ~~~
 
-Ý nghĩa: chỉ sửa `quantity` của phần tử `items` đầu tiên khớp `sku = "SKU-01"`, đồng thời tăng version của document. Dù `items` có hai phần tử cùng `sku` (tức dữ liệu có thể đã sai bất biến), phép cập nhật chỉ sửa **phần tử đầu tiên khớp**, không tự bảo đảm “đơn hàng chỉ có một item cho mỗi SKU”.
+Meaning: increments `quantity` only on the first `items` element with `sku = "SKU-01"`, while incrementing the document's `version`. Even if `items` accidentally contains two entries with the same `sku` (an invariant violation), this updates only the **first match**—it does not enforce "at most one item per SKU."
 
-### 7.1. Khi có nhiều điều kiện thuộc cùng một phần tử, dùng `$elemMatch`
+### 7.1. When Multiple Predicates Apply to the Same Element, Use `$elemMatch`
 
-Giả sử muốn giảm quantity một đơn vị **chỉ khi item đúng SKU còn ít nhất một đơn vị**:
+Suppose you want to decrement quantity by 1 **only if the matching SKU still has at least 1 unit**:
 
 ~~~javascript
 db.orders.updateOne(
@@ -556,7 +556,7 @@ db.orders.updateOne(
 );
 ~~~
 
-`$elemMatch` ràng buộc `sku` và `quantity` lên **cùng một phần tử**. Nếu viết hai điều kiện như `"items.sku": "SKU-01"` và `"items.quantity": {$gte: 1}` mà không dùng `$elemMatch`, chúng có thể được thỏa bởi **hai phần tử khác nhau** trong cùng mảng, dẫn tới cập nhật sai đối tượng.
+`$elemMatch` binds `sku` and `quantity` to **the same array element**. Writing `"items.sku": "SKU-01"` and `"items.quantity": {$gte: 1}` without `$elemMatch` allows **two different elements** in `items` to satisfy the two conditions independently, updating the wrong element.
 
 Java Sync Driver:
 
@@ -580,24 +580,24 @@ var update = Updates.combine(
 
 var result = orders.updateOne(filter, update);
 if (result.getMatchedCount() == 0L) {
-    // Không có document hoặc không có item khớp và đủ quantity.
-    // Không suy ra ngay rằng order không tồn tại.
+    // Missing document, or no item matched with sufficient quantity.
+    // Do not assume the order itself is missing.
 }
 ~~~
 
-Đây là **bảo vệ có điều kiện trên một document**: nếu lượng của item bị request khác sửa trước, điều kiện được đánh giá lại tại thời điểm update. Tuy nhiên nó chưa xử lý việc một item trùng SKU có nhiều bản sao trong mảng, việc trừ từ nhiều SKU khác nhau hoặc logic đặt hàng xuyên nhiều document.
+This provides a **single-document conditional guard**: if another request altered the item's quantity first, the condition is re-evaluated at write time. It does not, however, guard against duplicate SKUs in the array, deducting across multiple SKUs, or cross-document order workflows.
 
-### 7.2. Những giới hạn của positional `$`
+### 7.2. Limitations of Positional `$`
 
-- **Chỉ phần tử khớp đầu tiên** được cập nhật. Muốn nhiều phần tử, xem `$[]` và `$[identifier]`.
-- Query phải chứa điều kiện đủ để xác định phần tử mảng được tham chiếu; không dùng `$` như một vị trí “mặc định” không có điều kiện.
-- Trên những đường dẫn mảng lồng nhau hoặc query với nhiều mảng, các hạn chế của positional `$` có thể khiến kết quả không như mong đợi; dùng filtered positional operators hoặc thiết kế khác và kiểm thử với dữ liệu thật.
-- Không trông chờ `$` trong một **upsert insert mới** khi chưa có mảng tương ứng để khớp.
-- Không dùng positional `$` và `$unset` để loại phần tử khỏi mảng; `$pull` phù hợp hơn cho xóa theo điều kiện.
+- **Only the first matching element** is updated. For multiple elements, see `$[]` and `$[identifier]`.
+- The query must include a condition identifying the array element; never use `$` without a matching array query predicate.
+- With nested arrays or queries matching multiple arrays, positional `$` limitations can yield unexpected behavior; use filtered positional operators or redesign the structure and test against real data.
+- Do not expect `$` to work in an **upsert insert branch** when no array exists yet to match.
+- Never pair positional `$` with `$unset` to delete an array element; use `$pull` for conditional removal.
 
-## 8. `$[]` và `$[identifier]`: cập nhật nhiều phần tử trong một mảng
+## 8. `$[]` and `$[identifier]`: Updating Multiple Array Elements
 
-Khi nghiệp vụ cần áp dụng cùng thay đổi lên **mọi phần tử của một mảng**, MongoDB dùng toán tử all-positional `$[]`:
+When business logic needs to apply the same change to **every element in an array**, MongoDB provides the all-positional `$[]` operator:
 
 ~~~javascript
 db.orders.updateOne(
@@ -606,11 +606,11 @@ db.orders.updateOne(
 );
 ~~~
 
-Mọi phần tử hiện có trong `items` sẽ nhận field `reviewed = false`. Đây vẫn là **một update nguyên tử trên document**, nhưng nếu mảng rất lớn, thao tác có thể gây chi phí ghi và contention đáng kể.
+Every existing element in `items` receives `reviewed = false`. This remains **one atomic single-document update**, though on huge arrays it incurs significant write and contention costs.
 
-### 8.1. `arrayFilters` chỉ sửa các phần tử phù hợp
+### 8.1. `arrayFilters` Updates Only Qualifying Elements
 
-Muốn đánh dấu mọi item có SKU trong danh sách cụ thể:
+Flagging all items whose SKU belongs to a given list:
 
 ~~~javascript
 db.orders.updateOne(
@@ -624,7 +624,7 @@ db.orders.updateOne(
 );
 ~~~
 
-`item` là **identifier** tùy đặt cho phần tử mảng. `arrayFilters` quyết định những phần tử nào nhận cập nhật; không phải tên field thực trong document. Identifier cần theo quy tắc đặt tên được MongoDB hỗ trợ (ví dụ bắt đầu bằng chữ thường và chứa ký tự chữ/số phù hợp).
+`item` is an arbitrary **identifier** naming the array element. `arrayFilters` selects which elements receive the update; it is not a stored field name in the document. Identifiers must follow MongoDB's naming rules (for example, starting with a lowercase letter and containing valid alphanumeric characters).
 
 Java Sync Driver:
 
@@ -652,11 +652,11 @@ var result = orders.updateOne(
 );
 ~~~
 
-Điều kiện `"items.sku" = sku` nằm trong **filter document** giúp yêu cầu có ít nhất một item phù hợp. Nhưng `arrayFilters` mới quyết định các phần tử nhận thay đổi. Nếu chỉ lọc theo `_id` mà không kiểm tra mảng, có thể `matchedCount = 1` trong khi không phần tử nào khớp; điều đó thường dẫn đến `modifiedCount = 0`. Cũng cần nhớ **modifiedCount = 0** khi giá trị đã đúng sẵn, không nhất thiết là lỗi.
+Putting `"items.sku" = sku` in the **query filter** requires at least one matching item in the document. `arrayFilters` still determines which elements actually get updated. If you filter only by `_id` without checking the array, you may get `matchedCount = 1` while zero elements match, resulting in `modifiedCount = 0`. Also remember **`modifiedCount = 0`** occurs when the field already had the target value—it is not necessarily an error.
 
-### 8.2. Kết hợp nhiều cấp mảng có điều kiện
+### 8.2. Combining Conditional Nested Array Levels
 
-Ví dụ đơn hàng chứa các gói hàng, mỗi gói chứa danh sách items. Có thể dùng filtered positional operator ở nhiều cấp với identifiers khác nhau nếu server/đường dẫn hỗ trợ:
+Suppose an order contains packages, and each package contains items. You can use filtered positional operators across multiple levels with distinct identifiers where supported:
 
 ~~~javascript
 db.orders.updateOne(
@@ -675,24 +675,24 @@ db.orders.updateOne(
 );
 ~~~
 
-Nếu nhiều phần tử cùng thỏa điều kiện, **tất cả phần tử khớp trong phạm vi đã mô tả** có thể được cập nhật. Không dùng ví dụ để thay cho kiểm thử logic với dữ liệu có mảng lồng nhau, mảng rỗng, field thiếu hoặc các phần tử khác kiểu. Array filters cũng có **các toán tử bị hạn chế** theo MongoDB; chẳng hạn `$expr` không phải biểu thức được phép trực tiếp trong `arrayFilters`. Nếu cần tính toán phức tạp, cân nhắc thay cách biểu diễn hoặc pipeline update thích hợp.
+When multiple elements satisfy the conditions, **all matching elements within the specified path** are updated. Never rely on examples alone instead of testing with nested arrays, empty arrays, missing fields, and mixed element types. Array filters also restrict **allowed operators**—for example, `$expr` is not directly allowed inside `arrayFilters`. For complex calculations, reconsider the data model or use an appropriate pipeline update.
 
-### 8.3. Khi nào nên tách mảng thành collection riêng?
+### 8.3. When Should an Array Become a Separate Collection?
 
-Mảng lồng document là thuận tiện khi số phần tử có giới hạn và thường được đọc/ghi cùng aggregate. Nhưng nếu `items`, `events` hoặc `comments` tăng vô hạn:
+Embedded arrays work well when bounded and commonly read/written alongside the aggregate. When `items`, `events`, or `comments` grow without bound:
 
-- MongoDB có **giới hạn document BSON 16 MiB**.
-- Update nhiều phần tử có thể tạo contention trên **cùng một document** dù mỗi request quan tâm một item khác nhau.
-- Cập nhật/sắp xếp mảng lớn gây I/O và tăng kích thước dữ liệu/index, nhất là với multikey indexes.
-- Query phân trang từng item hoặc ghi đồng thời cho từng item trở nên kém phù hợp.
+- MongoDB enforces the **16 MiB BSON document limit**.
+- Updating elements creates write contention on **the same document** even when requests target unrelated items.
+- Updating/sorting huge arrays increases I/O and index maintenance costs, especially with multikey indexes.
+- Paginating individual items or updating items concurrently scales poorly.
 
-Khi có những dấu hiệu này, nên cân nhắc collection riêng cho item/event, lưu tham chiếu và thiết kế index/transaction theo access pattern. Không giữ một mảng khổng lồ chỉ vì MongoDB cho phép document lồng nhau.
+When these symptoms appear, split items/events into a separate collection, store references, and design indexes/transactions for the access pattern. Never keep a giant array just because MongoDB allows nested documents.
 
-## 9. Upsert và `$setOnInsert`: tạo nếu chưa có, cập nhật nếu đã có
+## 9. Upsert and `$setOnInsert`: Create If Absent, Update If Present
 
-`upsert` là kết hợp update + insert: nếu **có document khớp filter**, server áp dụng update; nếu **không có**, server có thể tạo document mới theo filter/update và điều kiện hỗ trợ. Nó hữu ích cho dữ liệu cấu hình, projection hoặc đối tượng được xác định bằng khóa nghiệp vụ, nhưng dễ gây **trùng bản ghi khi nhiều writer cùng upsert** nếu không có ràng buộc duy nhất phù hợp.
+`upsert` combines update + insert: if **a matching document exists**, the server applies the update; if **none exists**, the server may create a new document from the filter/update under supported rules. It works well for configuration data, projections, or entities keyed by business identity, yet risks **duplicate records when concurrent writers upsert** without proper unique constraints.
 
-Ví dụ tạo bản ghi tồn kho mặc định theo `(tenantId, sku)`:
+Example initializing a default inventory record keyed by `(tenantId, sku)`:
 
 ~~~javascript
 db.inventory.createIndex(
@@ -713,7 +713,7 @@ db.inventory.updateOne(
 );
 ~~~
 
-Khi đã có bản ghi, `$setOnInsert` **không ghi đè** `available` hay `createdAt`. Khi chưa có, database tạo record và áp dụng các field dành cho insert. Trường được khởi tạo từ equality filter có thể xuất hiện trong document mới theo quy tắc upsert của MongoDB; phải kiểm thử khi filter chứa toán tử phức tạp, thay vì suy hình dạng document từ mọi query.
+When the record already exists, `$setOnInsert` **does not overwrite** `available` or `createdAt`. When absent, the database creates the record and populates the insert-only fields. Fields from simple equality filters may be included in the newly created document per MongoDB's upsert rules; always test complex filter operators instead of assuming how fields will be materialized.
 
 Java:
 
@@ -737,36 +737,36 @@ var result = inventory.updateOne(
 );
 
 if (result.getUpsertedId() != null) {
-    // Lệnh đã insert document mới.
+    // Command inserted a new document.
 } else if (result.getMatchedCount() == 1L) {
-    // Lệnh khớp document tồn tại.
+    // Command matched an existing document.
 }
 ~~~
 
-**Không dùng `$set` và `$setOnInsert` trên cùng một đường field trong một update** nếu chúng gây xung đột đường cập nhật. Chọn rõ field nào chỉ gán lúc tạo và field nào cập nhật ở cả hai nhánh.
+**Never target the same field path with both `$set` and `$setOnInsert` in a single update**, as conflicting update paths fail. Decide clearly which fields are insert-only and which update on both branches.
 
-### 9.1. Upsert không tự giải quyết race uniqueness
+### 9.1. Upsert Does Not Eliminate Uniqueness Races by Itself
 
-Nếu hai request cùng thấy “chưa có record” và đều upsert theo khóa logic, một số tình huống có thể dẫn đến **duplicate key error** hoặc bị xử lý theo các quy tắc cạnh tranh của MongoDB. Unique index phù hợp là nền tảng để tránh hai bản ghi trùng định danh; nhưng service vẫn cần **phân loại DuplicateKeyException**, đọc lại theo key và so sánh ý định.
+If two requests concurrently observe "no record yet" and both upsert on a logical key, concurrency can trigger a **duplicate key error** or follow MongoDB's retry/conflict rules. A proper unique index is essential to prevent duplicate logical records, and the service must still **catch `DuplicateKeyException`**, re-read by key, and compare intent.
 
-Đừng viết `catch duplicateKey -> return success` cho mọi trường hợp. Có thể một client khác đã tạo record với **dữ liệu hoặc operation ID khác**. Khi đó cần Conflict hoặc quy trình đối soát, không tự ghi nhận một quyết định chưa hề được chính command thực hiện.
+Never write `catch duplicateKey -> return success` indiscriminately. Another client may have created the record with **different data or a different operation ID**. Return a conflict or run reconciliation rather than claiming success for an unexecuted command.
 
-Upsert trên filter không có trường định danh ổn định hoặc không có index có thể vừa tốn kém vừa khó bảo vệ tính duy nhất. Nên chọn trường equality/unique được kiểm chứng để target đúng document.
+Upserting on filters without stable identity fields or indexes is both expensive and unsafe for uniqueness. Target documents via verified equality/unique keys.
 
-### 9.2. Thận trọng với upsert làm tăng số lượng ngoài ý muốn
+### 9.2. Beware of Unintentional Increments with Upsert
 
-Ví dụ service muốn tăng số lượng SKU nếu đã có, tạo mới với mặc định nếu chưa có. Nếu lệnh được retry sau timeout hoặc nhiều writer cạnh tranh, `$inc` có thể tăng thêm lần nữa khi document đã được insert trước đó. Một UPSERT thành công ở lần thử đầu nhưng mất ACK không phải bằng chứng chưa tạo. Với nghiệp vụ quan trọng, dùng **operation ID và decision record** hoặc thiết kế command idempotent thay vì lặp update không có giới hạn.
+Suppose a service tries to increment a SKU count if present or initialize it if absent. If retried after a timeout or raced by another writer, `$inc` can increment a second time after the document was already inserted. An initial upsert whose ACK was lost is not proof nothing was created. For critical business counters, use **operation IDs and decision records** or idempotent command designs instead of unbounded update retries.
 
-## 10. Aggregation pipeline update: tính giá trị mới từ field hiện có
+## 10. Aggregation Pipeline Updates: Computing New Values from Existing Fields
 
-MongoDB có thể nhận **pipeline** làm update argument ở những phiên bản hỗ trợ, cho phép dùng biểu thức aggregation để tính field mới từ giá trị trong cùng document. Khác với document update truyền thống:
+MongoDB supports **update pipelines** in supported server versions, letting you use aggregation expressions to compute field values from existing fields on the same document. Unlike classic operator updates:
 
 ~~~javascript
-// Update kiểu operator: tăng một lượng cố định.
+// Operator-style update: increment by a fixed amount.
 { $inc: { quantity: 2 } }
 ~~~
 
-Trong pipeline, `$set` là một **stage** và expression có thể tham chiếu field bằng chuỗi bắt đầu `$`:
+Inside a pipeline, `$set` is a **stage** whose expressions can reference fields via `$`-prefixed strings:
 
 ~~~javascript
 db.orders.updateOne(
@@ -790,9 +790,9 @@ db.orders.updateOne(
 );
 ~~~
 
-Tổng tiền và version được tính từ giá trị hiện tại của document khi update được áp dụng. Điều kiện `version: 7` vẫn giúp tránh lost update từ hai client cùng đọc version cũ. Tuy nhiên cần kiểm tra **kiểu BSON** (`total` là Decimal128, `version` là Int64), field thiếu/null và miền số; không dùng pipeline để âm thầm chuyển tiền qua Double.
+`total` and `version` are calculated from the document's current values at update time. The `version: 7` filter still guards against lost updates from stale reads. Verify **BSON types** (`total` as Decimal128, `version` as Int64), missing/null handling, and numeric bounds; never let a pipeline silently convert money into `Double`.
 
-Java Sync Driver có overload `updateOne(filter, List<? extends Bson> updatePipeline)`:
+Java Sync Driver provides `updateOne(filter, List<? extends Bson> updatePipeline)`:
 
 ~~~java
 import org.bson.Document;
@@ -820,17 +820,17 @@ orders.updateOne(
 );
 ~~~
 
-Pipeline update chỉ hỗ trợ **tập stage được MongoDB cho phép cho update** (không phải mọi stage aggregation). Hãy xác minh theo phiên bản server/driver. Nếu muốn gán một chuỗi literal bắt đầu bằng `$` trong pipeline, cần dùng cơ chế như `$literal` khi thích hợp, tránh để MongoDB hiểu đó là tham chiếu field.
+Update pipelines permit only a **MongoDB-supported subset of update pipeline stages** (not every aggregation stage). Check your server/driver documentation. To assign a literal string starting with `$` inside a pipeline, wrap it with `$literal` where appropriate so MongoDB does not treat it as a field path.
 
-### 10.1. Khi nào không nên dùng pipeline?
+### 10.1. When Not to Use an Update Pipeline
 
-Nếu chỉ cần `$set` field hoặc `$inc` một lượng cố định, update operator truyền thống đơn giản hơn, ít khả năng nhầm expression, dễ đọc và có thể tối ưu tốt. Pipeline phù hợp khi field mới là **biểu thức phụ thuộc giá trị hiện có**, ví dụ tính lại field tổng hợp trong một document, chuẩn hóa một giá trị hoặc cập nhật dựa trên nhiều field.
+When a simple `$set` or fixed `$inc` suffices, traditional update operators are simpler, less prone to expression errors, easier to read, and potentially better optimized. Pipelines shine when new values are **expressions of existing fields**—recomputing a derived field on the same document, normalizing values, or updating conditionally across multiple fields.
 
-Không mở rộng pipeline thành một “transaction” bên ngoài document. Nếu tổng tiền phụ thuộc vào dữ liệu nằm ở collection khác hoặc ở Redis/Cassandra, cần thiết kế ranh giới quyết định và nhất quán khác.
+Never treat a pipeline as a cross-document "transaction." If totals depend on data in another collection or in Redis/Cassandra, establish appropriate decision and consistency boundaries.
 
-## 11. Kết hợp cập nhật field và mảng theo một điều kiện nghiệp vụ
+## 11. Combining Field and Array Updates Under One Business Condition
 
-Một thao tác phổ biến là đổi trạng thái đơn từ `NEW` sang `PACKING`, đồng thời cập nhật `version`, `updatedAt` và đánh dấu các item cần đóng gói.
+A frequent pattern is transitioning an order from `NEW` to `PACKING` while incrementing `version`, refreshing `updatedAt`, and marking all items as requiring packing:
 
 ~~~javascript
 db.orders.updateOne(
@@ -851,11 +851,11 @@ db.orders.updateOne(
 );
 ~~~
 
-Nếu filter không khớp, **toàn bộ thao tác không áp dụng cho document**. Nếu khớp, field trạng thái, các item và version được cập nhật nguyên tử **trong document đó**. Nếu `items` không phải một mảng hợp lệ hoặc field cần thiết bị sai kiểu, MongoDB có thể báo lỗi; validation/schema migration phải bảo đảm dữ liệu đầu vào hợp lệ trước khi chạy lệnh.
+If the filter fails, **none of the updates apply**. If it matches, status, array items, and version update atomically **within that document**. If `items` is not a valid array or a field has the wrong type, MongoDB can error; validation and schema migrations must keep data consistent beforehand.
 
-Việc có nhiều toán tử trong một lệnh không thay thế **quy tắc chuyển trạng thái** của nghiệp vụ. Ví dụ không được cho `CANCELLED -> PACKING` chỉ bằng cách nới filter thành `_id`.
+Combining multiple operators in one command does not replace **business state-transition rules**. Never allow `CANCELLED -> PACKING` by weakening the filter to `_id` alone.
 
-### 11.1. Dùng `matchedCount` để quyết định xử lý tiếp
+### 11.1. Branching on `matchedCount`
 
 ~~~java
 var result = orders.updateOne(
@@ -877,17 +877,17 @@ if (!result.wasAcknowledged()) {
     throw new IllegalStateException("Write was not acknowledged");
 }
 if (result.getMatchedCount() == 1L) {
-    // Chuyển trạng thái đã được xác nhận theo write policy.
+    // Transition confirmed per write policy.
 } else {
-    // Đọc lại từ nguồn có thẩm quyền, phân loại NotFound/Conflict/Idempotent.
+    // Re-read from authoritative source; classify NotFound/Conflict/Idempotent.
 }
 ~~~
 
-Ở đây nên dùng **một write có điều kiện** thay vì `findOne` rồi `updateOne` chỉ có `_id`. Cả hai cách có thể đọc cùng dữ liệu trước khi một người cập nhật; chỉ trường hợp có predicate tại thời điểm ghi mới bảo vệ được race.
+Prefer **a single conditional write** over `findOne` followed by `updateOne` keyed only on `_id`. Both can start from the same read, yet only guarding the write itself prevents concurrent races.
 
-## 12. Java Repository: ánh xạ kết quả thành tình huống có nghĩa
+## 12. Java Repository: Mapping Results into Meaningful Outcomes
 
-Một repository nên truyền điều kiện một cách tường minh. Ví dụ DTO đầu vào:
+A clean repository exposes preconditions explicitly. Example command and outcome types:
 
 ~~~java
 record ChangeStatus(
@@ -903,7 +903,7 @@ enum WriteOutcome {
 }
 ~~~
 
-Adapter có thể trả:
+Adapter implementation:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -944,85 +944,85 @@ final class MongoOrderWriter {
 }
 ~~~
 
-`NOT_APPLIED` là kết quả **của điều kiện ghi**, chưa phải “order không tồn tại”. Service cần tra lại khi cần phân biệt:
+`NOT_APPLIED` reflects **the write preconditions**, not necessarily "order missing." The service can re-read when distinguishing:
 
-- `NotFound`: không có order trong tenant.
-- `VersionConflict`: có order nhưng version đã đổi.
-- `BusinessConflict`: trạng thái không còn cho phép chuyển.
-- `AlreadyDone`: có bằng chứng lệnh **cùng operationId** đã commit.
+- `NotFound`: no order exists in that tenant.
+- `VersionConflict`: order exists, but version moved.
+- `BusinessConflict`: order status no longer permits the transition.
+- `AlreadyDone`: evidence shows a command with the **same `operationId`** already committed.
 
-Đoạn adapter không bắt mọi exception MongoDB rồi chuyển thành `NOT_APPLIED`. Timeout, không kết nối được, lỗi xác thực, lỗi codec hoặc duplicate key trong workflow khác phải đi theo **đường lỗi riêng**. Nếu caller yêu cầu update idempotent, cần thêm operation ID/decision ledger; ví dụ trên chỉ thể hiện OCC.
+Notice the adapter does not catch all MongoDB exceptions and convert them into `NOT_APPLIED`. Timeouts, connection errors, authentication errors, codec failures, and duplicate keys belong on **separate error paths**. If callers require idempotent updates, add an `operationId`/decision ledger; this snippet demonstrates OCC only.
 
-### 12.1. Chọn đúng phương thức theo dữ liệu cần trả
+### 12.1. Choosing the Right Method for the Return Requirement
 
-Nếu chỉ cần biết lệnh có khớp không, dùng `updateOne` và kiểm tra `UpdateResult`. Nếu cần DTO sau update từ **chính thao tác nguyên tử**, `findOneAndUpdate(... ReturnDocument.AFTER)` phù hợp. Không gọi `findOne` riêng rồi giả định đó chắc chắn là trạng thái ngay sau update: một writer khác có thể sửa document giữa hai lệnh.
+When you only need to know whether the filter matched, use `updateOne` and check `UpdateResult`. When you need the post-update DTO directly from **the same atomic operation**, use `findOneAndUpdate(... ReturnDocument.AFTER)`. Never run a separate `findOne` afterward assuming it reflects the exact post-update state—another writer could modify the document in between.
 
-Nếu cần update nhiều document nhưng muốn **all-or-nothing**, phải đánh giá MongoDB multi-document transaction (phạm vi/giới hạn, session, read/write concerns, latency và khả năng retry). `updateMany` hay `bulkWrite` một mình không thay thế transaction.
+If multiple documents must update **all-or-nothing**, evaluate MongoDB multi-document transactions (scope, limits, sessions, read/write concerns, latency, and retry rules). Neither `updateMany` nor `bulkWrite` replaces transactions.
 
-## 13. Retry, idempotency và kết quả ghi không xác định
+## 13. Retries, Idempotency, and Indeterminate Write Outcomes
 
-Trong ứng dụng phân tán, kết quả ghi không chỉ là “updated” hoặc “không updated”. Nếu client nhận timeout **sau khi server đã thực thi update**, thao tác có thể đã được commit; client không thể suy ra điều ngược lại chỉ vì chưa thấy ACK.
+In distributed systems, write outcomes are not strictly "updated" or "not updated." If a client times out **after the server already applied the update**, the write may have committed; the client cannot infer non-execution just from a missing ACK.
 
 ~~~text
 Java                  MongoDB
  |  $inc quantity +1      |
  | ---------------------> |
- |                        | đã tăng thành công
+ |                        | incremented successfully
  |       ACK              |
- | <----- X mất mạng ---- |
+ | <----- X network lost -|
  |
- | Timeout, gửi lại cùng $inc?
- |                        | có nguy cơ tăng thêm lần nữa
+ | Timeout, resend same $inc?
+ |                        | risks incrementing a second time
 ~~~
 
-Phân biệt ba trường hợp:
+Separate three cases:
 
-| Kết quả | Bằng chứng | Cách xử lý |
-| --- | --- | --- |
-| **Update đã xác nhận** | `UpdateResult` acknowledged, điều kiện khớp | Trả kết quả theo write policy |
-| **Điều kiện không khớp** | `matchedCount=0` trong một kết quả hợp lệ | Đọc lại, phân loại NotFound/Conflict/AlreadyDone |
-| **Outcome chưa xác định** | Network timeout, mất phản hồi ở thời điểm có thể đã ghi | Không tự gắn thành NotFound hay Rejected; đối soát theo operation ID |
+| Outcome | Evidence | How to Handle |
+|---|---|---|
+| **Confirmed update** | Acknowledged `UpdateResult`, filter matched | Return success per write policy |
+| **Precondition not met** | `matchedCount=0` in a valid response | Re-read; classify NotFound/Conflict/AlreadyDone |
+| **Unknown outcome** | Network timeout, lost response when server may have written | Never translate to NotFound or Rejected; reconcile by operation ID |
 
-### 13.1. Retryable writes có phạm vi nhất định
+### 13.1. Retryable Writes Have a Bounded Scope
 
-MongoDB Java Driver hỗ trợ **retryable writes** cho một số thao tác và topology phù hợp. Nó có thể xử lý những lỗi tạm thời ở tầng driver, nhưng không phải mọi update hay mọi workflow đều được tự động retry. Đặc biệt, logic nghiệp vụ gồm:
+The MongoDB Java Driver supports **retryable writes** for eligible operations and topologies. It handles transient driver-layer failures, not every update or multi-step workflow. Specifically, a business workflow spanning:
 
 ~~~text
 1. update MongoDB
-2. ghi Redis
+2. write Redis
 3. publish event
-4. gọi dịch vụ thanh toán
+4. call payment provider
 ~~~
 
-không trở thành idempotent chỉ vì Java Driver MongoDB bật retry. Khi service tạo lại `orderId` và gửi yêu cầu mới sau timeout, driver không thể tự biết hai yêu cầu cùng đại diện một ý định nghiệp vụ.
+does not become idempotent merely because MongoDB driver retries are enabled. If a service generates a fresh `orderId` and retries after a timeout, the driver has no way to know both requests express the same business intent.
 
-**Nguyên tắc:** với update có tác động cộng dồn như `$inc`, `$push`, hoặc tạo record thanh toán, hãy dùng một **operationId/idempotency key** bất biến qua các lần thử, kèm cơ chế lưu quyết định trong ranh giới có thể bảo vệ tính duy nhất/atomicity.
+**Rule:** for cumulative updates like `$inc`, `$push`, or payment records, carry an immutable **`operationId`/idempotency key** across retries and persist the decision inside a uniqueness/atomicity boundary.
 
-### 13.2. Đọc lại bằng version không thay thế operation ID
+### 13.2. Re-Reading `version` Does Not Replace `operationId`
 
-Nếu `$inc` version từ 7 lên 8 và client timeout, lần đọc sau thấy version 8. Có thể do:
+If `$inc` increments `version` from 7 to 8 and the client times out, a subsequent read shows version 8. That could mean:
 
-1. Chính request vừa rồi đã thành công.
-2. Một request khác đã tăng version.
-3. Có nhiều thao tác khác đã diễn ra khiến version hiện tại khác.
+1. Your own request succeeded.
+2. Another request incremented `version`.
+3. Multiple other updates moved `version` past 7.
 
-Vì vậy **version mới không đủ chứng minh lệnh trước đã commit**. Một order/payment command nên lưu `operationId` cùng bản ghi quyết định theo cách có thể tra cứu. Với command đã được quyết định, retry cùng ID phải trả lại cùng kết quả, không tự tạo một quyết định mới.
+Thus **a newer `version` does not prove your prior command committed**. Order/payment commands should record `operationId` alongside the decision record so it can be queried cleanly. Once decided, retries carrying the same `operationId` replay the stored decision instead of executing anew.
 
-### 13.3. Không retry mọi conflict đến vô hạn
+### 13.3. Never Retry Conflicts Indefinitely
 
-Một ứng dụng có thể được thiết kế để:
+An application can be designed so that:
 
-- Khi `version` không khớp: **đọc lại**, kiểm tra rule, thử thêm tối đa một số lần hữu hạn nếu invariant vẫn cho phép.
-- Khi `status` đã trở thành `PAID`: không cố đổi sang `CANCELLED` nếu luật cấm; trả business conflict.
-- Khi lệnh vừa được xác nhận bằng operation ID: trả kết quả cũ, **không ghi lại**.
-- Khi MongoDB không sẵn sàng: retry có giới hạn/deadline, tránh retry storm; không biến lỗi mạng thành 404.
-- Khi kết quả commit không rõ: trả trạng thái `INDETERMINATE`/cơ chế tra cứu, không tuyên bố không thành công.
+- On `version` mismatch: **re-read**, re-check business rules, and retry at most a bounded number of times if invariants still allow.
+- When `status` is already `PAID`: do not retry moving to `CANCELLED` if forbidden; return business conflict.
+- When the command is confirmed via `operationId`: return the existing outcome **without writing again**.
+- When MongoDB is unavailable: retry within a deadline/budget to avoid retry storms; never turn network failures into 404.
+- When commit status is ambiguous: return `INDETERMINATE`/status-lookup guidance rather than falsely claiming failure.
 
-Nếu driver cũng có retry riêng, budget tổng ở tầng service và gateway cần tính đến số attempts thực tế bên dưới. Không nên bọc mọi lệnh `updateOne` trong ba vòng retry lồng nhau.
+Because the driver itself also performs retries, total latency budgets at the service and gateway layers must account for underlying attempts. Never wrap every `updateOne` in three nested retry loops.
 
-## 14. Index, hiệu năng và giới hạn của mô hình cập nhật
+## 14. Indexes, Performance, and Limits of the Update Model
 
-Điều kiện update có tốt đến đâu về logic cũng cần **đường tìm kiếm hiệu quả**. Ví dụ:
+No matter how sound the update conditions are logically, they still need an **efficient lookup path**. For example:
 
 ~~~javascript
 db.orders.updateOne(
@@ -1035,38 +1035,38 @@ db.orders.updateOne(
 );
 ~~~
 
-Nếu có hàng triệu document khớp, `updateOne` chỉ sửa **một document khớp**, không có nghĩa “đúng đơn hàng mà người dùng mong muốn”. Để update một aggregate, nên dùng **khóa duy nhất** (ví dụ `_id` hoặc cặp `tenantId/orderId` có unique constraint) và điều kiện nghiệp vụ đi kèm.
+If millions of documents match, `updateOne` modifies **only one matching document**—not necessarily "the specific order the user intended." To update a specific aggregate, target a **unique key** (such as `_id` or unique `(tenantId, orderId)`) alongside business predicates.
 
-### 14.1. Chỉ mục hỗ trợ tìm document, không thay tính đúng đắn
+### 14.1. Indexes Aid Lookup, Not Correctness
 
-| Trường hợp | Thiết kế phù hợp | Rủi ro nếu bỏ qua |
-| --- | --- | --- |
-| Sửa một order theo `_id` | Index `_id` mặc định, thêm tenant vào filter để kiểm soát quyền | Thiếu tenant filter có thể sửa dữ liệu tenant khác |
-| Tìm theo `(tenantId, orderId)` | Unique compound index nếu đó là khóa logic | Upsert đồng thời có thể tạo trùng |
-| Update nhiều order theo status/ngày | Index theo filter thật; xem `explain` và số document khớp | `updateMany` quét/làm thay đổi quá nhiều document |
-| Sửa array item theo `items.sku` | Multikey index có thể giúp tìm document chứa SKU | Không làm thao tác sửa **bên trong mảng lớn** trở nên miễn phí |
-| Cập nhật một khóa nóng | Tối ưu aggregate, giảm contention hoặc đổi mô hình dữ liệu | Nhiều request tranh một document gây latency lớn |
-| Sharded collection | Filter cần hỗ trợ định tuyến theo shard key khi cần targeted write | Query có thể fan-out hoặc có các hạn chế ghi/upsert theo topology |
+| Case | Suitable Design | Risk If Ignored |
+|---|---|---|
+| Updating one order by `_id` | Default `_id` index + `tenantId` in filter for access control | Missing `tenantId` filter can modify another tenant's data |
+| Lookup by `(tenantId, orderId)` | Unique compound index if logical key | Concurrent upserts can create duplicates |
+| Bulk-updating orders by status/date | Index matching filter; check `explain` and matched volume | `updateMany` scans or mutates too many documents |
+| Updating array items by `items.sku` | Multikey index can locate documents containing SKU | Does not make mutating **huge arrays** free |
+| Updating a hot key | Optimize aggregate boundaries, cut contention, or remodel | Many requests contending on one document spike latency |
+| Sharded collection | Filter supports shard-key routing for targeted writes | Queries fan out or violate topology write/upsert constraints |
 
-Đừng thêm index chỉ vì một update có field trong filter; index tốn storage và **chi phí duy trì mỗi lần ghi**. Phải đo workload gồm đọc và ghi. Index trên array là **multikey index**; nếu có nhiều phần tử, kích thước index có thể tăng đáng kể, và việc update array có thể đòi hỏi cập nhật nhiều index entries.
+Do not create indexes indiscriminately for every update field; indexes consume storage and **write-maintenance overhead**. Measure combined read/write workloads. Indexing an array creates a **multikey index**; large arrays bloat index size and cause array updates to rewrite many index entries.
 
-Trong MongoDB sharded cluster, điều kiện target shard, quy tắc unique index và upsert có các hạn chế phụ thuộc version/server topology. Hãy đối chiếu cấu hình thật; không suy rằng một lệnh update theo `_id` luôn chạy giống hệt giữa single replica set và sharded deployment.
+In a MongoDB sharded cluster, shard targeting, unique index rules, and upsert constraints depend on server version and topology. Verify against your live setup rather than assuming an update by `_id` behaves identically across a single replica set and a sharded cluster.
 
-### 14.2. Mảng lớn và update quá thường xuyên
+### 14.2. Huge Arrays and Overly Frequent Updates
 
-Nếu mọi request thêm event vào `orders.events`, kích thước document sẽ tăng dần, đồng thời tất cả request cùng ghi vào **một document**. Khi số event lớn, cần cân nhắc:
+If every request appends an event into `orders.events`, document size grows steadily while every request contends on **one document**. As event volume scales, consider:
 
-1. Tách event thành collection riêng với `orderId` và sequence/event ID.
-2. Giữ trong Order chỉ các trạng thái **aggregate** cần đọc thường xuyên.
-3. Dùng top-N array/summary nếu đó chỉ là cache hiển thị, **không thay thế event log có thẩm quyền**.
-4. Đặt giới hạn số phần tử, kích thước và tần suất update; cảnh báo trước khi chạm giới hạn BSON.
-5. Đo p95/p99 write latency, write conflicts, index cost và kích thước document.
+1. Moving events into a separate collection keyed by `orderId` and sequence/event ID.
+2. Keeping only frequently read **aggregate state** inside the Order document.
+3. Using top-N arrays/summaries purely as display caches, **never replacing the authoritative event log**.
+4. Enforcing element count, byte size, and update rate limits; alerting well before approaching BSON limits.
+5. Monitoring p95/p99 write latency, write conflicts, index costs, and document size.
 
-Không phải vì `$push` là atomic mà mọi thiết kế “append vô hạn vào một array” đều mở rộng tuyến tính theo số request.
+Just because `$push` is atomic does not mean "append infinitely to one array" scales linearly with traffic.
 
-## 15. Validation, bảo mật và phạm vi được cập nhật
+## 15. Validation, Security, and Update Scope
 
-MongoDB update operators là **cơ chế sửa dữ liệu**, không tự xác thực toàn bộ ý định nghiệp vụ của client. Một API:
+MongoDB update operators are **data-modification primitives**; they do not validate client business intent on their own. An API payload like:
 
 ~~~json
 {
@@ -1075,25 +1075,25 @@ MongoDB update operators là **cơ chế sửa dữ liệu**, không tự xác t
 }
 ~~~
 
-không nên được chuyển mù quáng thành `Updates.set(field, value)`. Nếu client có quyền chọn tên field, nó có thể thử sửa `tenantId`, `version`, field quản trị hoặc dữ liệu giá/tiền mà server phải tính.
+must never be blindly passed to `Updates.set(field, value)`. If clients choose arbitrary field names, they can attempt to modify `tenantId`, `version`, admin flags, or server-computed monetary totals.
 
-### 15.1. Allowlist field và ngữ nghĩa PATCH
+### 15.1. Field Allowlists and PATCH Semantics
 
-Lớp service nên:
+The service layer should:
 
-- **Xác thực actor và tenant**, lấy tenant từ ngữ cảnh đáng tin cậy.
-- Chỉ cho phép cập nhật những field được công bố; từ chối field lạ.
-- Phân biệt **field không có trong request** với **yêu cầu gán null** và **yêu cầu xóa field**.
-- Kiểm tra kiểu, miền giá trị, độ dài String, dạng UUID, Decimal128, scale, enum và kích thước array.
-- Bảo vệ invariant trong **filter + update nguyên tử**, thay vì chỉ validate trên snapshot đọc trước.
-- Không cho client chỉnh `version` trực tiếp; version phải được server tăng theo quy tắc.
-- Với audit fields như `updatedAt`, dùng chính sách thời gian server/client được định nghĩa, tránh người dùng tùy ý ghi đè.
+- **Authenticate the actor and tenant**, taking tenant from trusted context.
+- Allow updating only published fields; reject unknown fields.
+- Separate **omitted fields** from **set to null** and **unset/remove**.
+- Validate types, value ranges, string lengths, UUID formats, `Decimal128`, scale, enums, and array bounds.
+- Enforce invariants in **atomic filter + update**, not solely on a prior read snapshot.
+- Prevent clients from setting `version` directly; the server increments `version` per rules.
+- Apply defined server/client policies for audit fields like `updatedAt` so users cannot spoof them.
 
-### 15.2. Collection-level schema validation
+### 15.2. Collection-Level Schema Validation
 
-MongoDB hỗ trợ collection validators, bao gồm những ràng buộc kiểu/shape theo `$jsonSchema` trong phạm vi tính năng hỗ trợ. Validator có thể từ chối update tạo document không hợp lệ, nhưng **không thay thế** kiểm tra authorization hay ràng buộc nghiệp vụ xuyên nhiều document.
+MongoDB supports collection validators, including `$jsonSchema` type and shape constraints within supported feature bounds. Validators reject malformed updates at storage time, yet **cannot replace** authorization checks or multi-document invariants.
 
-Ví dụ minh họa một phần schema:
+Illustrative partial schema:
 
 ~~~javascript
 db.runCommand({
@@ -1113,64 +1113,64 @@ db.runCommand({
 });
 ~~~
 
-Đoạn lệnh phục vụ **môi trường học tập** và giả định collection đã tồn tại; không chạy trực tiếp trên production khi chưa kiểm tra dữ liệu cũ, tác động của validator và quyền thay đổi schema. Kiểu `long` đòi hỏi field version lưu dạng BSON Int64; nếu bản cũ lưu Int32, validator có thể làm lộ dữ liệu không tương thích cần migration.
+This snippet is for **learning environments** and assumes the collection exists; never run it straight on production without auditing legacy data, validator impact, and schema-change permissions. Specifying `long` requires `version` to be BSON Int64; if older records store Int32, validation can surface incompatibilities needing migration.
 
-Validator bảo vệ shape, nhưng không tự chứng minh transition `PAID -> CANCELLED` là hợp lệ. Các trạng thái chuyển cần được kiểm tra ở service và/hoặc điều kiện update.
+Validators check shape—they do not enforce that `PAID -> CANCELLED` is illegal. State transitions must be enforced in service logic and/or conditional update filters.
 
-## 16. Xử lý lỗi và kết quả API
+## 16. Error Handling and API Outcomes
 
-Một lệnh `updateOne` có thể kết thúc theo nhiều cách:
+An `updateOne` call can end in several ways:
 
-| Tình huống | Dấu hiệu | Hành vi đề xuất |
-| --- | --- | --- |
-| Update khớp và thay đổi dữ liệu | `matchedCount=1` và `modifiedCount=1` khi đã ACK | Trả kết quả đã cập nhật |
-| Update khớp nhưng không thay đổi | `matchedCount=1`, `modifiedCount=0` | Có thể là no-op/idempotent set; không đồng nhất với NotFound |
-| Filter không khớp | `matchedCount=0` | Đọc lại để phân loại NotFound/VersionConflict/BusinessConflict |
-| Upsert đã insert | `upsertedId != null` | Trả trạng thái tạo mới khi hợp đồng cho phép |
-| Vi phạm unique index | Duplicate key exception | Đối soát ID/operationId; không tự coi mọi duplicate là thành công |
-| Kiểu dữ liệu sai, array path sai, validator từ chối | Exception từ MongoDB | Báo lỗi dữ liệu/schema hoặc request sai; không retry mù quáng |
-| Timeout/mất kết nối sau gửi write | Exception/tín hiệu không có ACK đáng tin cậy | Đối soát kết quả, dùng idempotency/operation ID |
-| Không đủ điều kiện ghi theo write concern | Write concern error/exception | Không tuyên bố durable success; xác minh theo hợp đồng |
-| Thiếu quyền | Authentication/authorization error | Chặn và xử lý quyền; không retry tự động |
+| Situation | Signal | Recommended Handling |
+|---|---|---|
+| Matched and modified | `matchedCount=1` and `modifiedCount=1` (acknowledged) | Return updated result |
+| Matched with no content change | `matchedCount=1`, `modifiedCount=0` | Likely no-op/idempotent set; do not equate with NotFound |
+| Filter did not match | `matchedCount=0` | Re-read to classify NotFound/VersionConflict/BusinessConflict |
+| Upsert inserted | `upsertedId != null` | Return created status when contract permits |
+| Unique index violated | Duplicate key exception | Reconcile by ID/`operationId`; do not treat all duplicates as success |
+| Wrong type, bad array path, validator rejection | MongoDB exception | Return data/schema or bad-request error; never blindly retry |
+| Timeout/disconnect after sending write | Exception/missing reliable ACK | Reconcile outcome via idempotency/operation ID |
+| Write concern unmet | Write concern error/exception | Do not declare durable success; verify per contract |
+| Insufficient privileges | AuthN/AuthZ error | Fail and fix permissions; never auto-retry |
 
-HTTP response phụ thuộc API:
+HTTP responses depend on API design:
 
-- `200 OK` hoặc `204 No Content` khi update được xác nhận và không cần trả body.
-- `404 Not Found` khi **đã xác minh** document không tồn tại hoặc không thể truy cập theo scope; không dùng 404 cho MongoDB timeout.
-- `409 Conflict` cho business conflict; `412 Precondition Failed` phù hợp khi dùng `If-Match`/ETag cho OCC theo HTTP.
-- `400 Bad Request` hoặc lỗi validation thích hợp khi input sai kiểu/miền.
-- `503 Service Unavailable` hay 5xx phù hợp cho lỗi hạ tầng; với kết quả ghi mơ hồ phải có cơ chế tra cứu operation ID thay vì kết luận thành công/thất bại vô căn cứ.
+- `200 OK` or `204 No Content` when the update is confirmed and no body is required.
+- `404 Not Found` when **verified** that the document does not exist or is outside the caller's tenant scope; never return 404 for MongoDB timeouts.
+- `409 Conflict` for business conflicts; `412 Precondition Failed` fits HTTP `If-Match`/ETag OCC workflows.
+- `400 Bad Request` or appropriate validation error for invalid types/ranges.
+- `503 Service Unavailable` or 5xx for infrastructure errors; on ambiguous write outcomes, provide operation-ID lookup rather than guessing success or failure.
 
-Một `UpdateResult` là kết quả của **database operation**; nó không tự đảm bảo email đã gửi, Redis cache đã làm mới hay Cassandra/Neo4j projection đã đồng bộ. Những phần đó cần cơ chế event/outbox và idempotent consumer khi ứng dụng yêu cầu.
+An `UpdateResult` reflects only the **database operation**; it does not mean emails were sent, Redis caches refreshed, or Cassandra/Neo4j projections updated. Those require outbox/event pipelines and idempotent consumers.
 
-## 17. Kiểm thử cập nhật trường, mảng và concurrency
+## 17. Testing Field, Array, and Concurrency Updates
 
-Một bộ kiểm thử đáng tin cậy cần chạy với **MongoDB server và Java driver đúng cấu hình dự kiến**, không chỉ mock `UpdateResult`. Các bài toán quan trọng:
+A trustworthy test suite runs against a **real MongoDB server and configured Java driver**, not merely mocking `UpdateResult`. Essential scenarios:
 
-| Ca kiểm thử | Dữ liệu/điều kiện | Kết quả đúng |
-| --- | --- | --- |
-| `$set` nested path | `shipping` có cả city/addressLine | Chỉ city đổi, addressLine giữ nguyên |
-| `$set` toàn object | Gán `shipping = {city}` | Các field con ngoài object mới không còn; test xác nhận đây là ý định |
-| `$unset` so với null | Field coupon có/không có | Phân biệt `containsKey` với giá trị `null` |
-| `$inc` trên số | version Int64 | Tăng đúng một lần, giữ kiểu số mong đợi |
-| `$inc` trên null/String | Field sai kiểu | Có lỗi hoặc bị chặn bởi validation, không âm thầm cho kết quả sai |
-| `$push` | Tag đã có | Có thể xuất hiện trùng |
-| `$addToSet` | Tag đã có | Không thêm bản sao mới, không tự dọn trùng lịch sử |
-| `$pull` | Hai phần tử cùng SKU | Xóa **tất cả** phần tử khớp, nếu đó đúng ý định |
-| `$elemMatch` + `$` | Nhiều item khác quantity | Chỉ giảm phần tử có đúng SKU và đủ quantity |
-| `$[]` | Array nhiều item | Mọi phần tử được cập nhật |
-| `$[identifier]` | Item A/B cùng document | Chỉ các item khớp `arrayFilters` được sửa |
-| `arrayFilters` không khớp | Document tồn tại nhưng không item phù hợp | Không nhầm `matchedCount` với số phần tử đã cập nhật |
-| `upsert` đồng thời | Hai writer cùng tạo khóa logic | Unique index bảo vệ không trùng; exception được phân loại |
-| OCC concurrent | Hai writer dùng version 7 | Chỉ một cập nhật có điều kiện thắng; request thua không ghi đè |
-| Read–modify–write không có filter | Hai writer ghi theo dữ liệu cũ | Test chứng minh nguy cơ lost update |
-| Ghi sau timeout | Cắt ACK sau khi DB có thể ghi | Không nhân đôi `$inc`/`$push` nhờ idempotency |
-| Validator và key lạ | Sai schema, tên field ngoài allowlist | Bị từ chối rõ ràng |
-| Đọc qua secondary | Read preference cho phép lag | Không giả định luôn thấy update mới ngay |
+| Test Case | Data / Conditions | Correct Outcome |
+|---|---|---|
+| `$set` nested path | `shipping` has both city and addressLine | Only city changes; addressLine stays intact |
+| `$set` whole object | Assign `shipping = {city}` | Sibling subfields outside new object vanish; test confirms intent |
+| `$unset` vs. null | Coupon present/absent | `containsKey` distinguishes explicit `null` from missing |
+| `$inc` on number | Int64 `version` | Increments once, preserves expected numeric type |
+| `$inc` on null/String | Mistyped field | Fails or blocked by validation; never silently produces bad output |
+| `$push` | Existing tag | Duplicate can appear |
+| `$addToSet` | Existing tag | No duplicate added; existing historical duplicates untouched |
+| `$pull` | Two elements with same SKU | Removes **all** matching elements if intended |
+| `$elemMatch` + `$` | Multiple items with different quantities | Decrements only the item with matching SKU and enough quantity |
+| `$[]` | Array with multiple items | Every element updated |
+| `$[identifier]` | Items A and B in same document | Only elements matching `arrayFilters` modified |
+| Unmatched `arrayFilters` | Document exists, no matching array element | `matchedCount` is not mistaken for updated element count |
+| Concurrent `upsert` | Two writers create same logical key | Unique index blocks duplicates; exceptions classified properly |
+| Concurrent OCC | Two writers both submit version 7 | Only one conditional update wins; loser does not overwrite |
+| Unguarded read–modify–write | Two writers write from stale reads | Test demonstrates lost update hazard |
+| Post-timeout write | Cut ACK after DB may have written | Idempotency prevents double `$inc`/`$push` |
+| Validator and unknown keys | Invalid schema or non-allowlisted field name | Cleanly rejected |
+| Secondary read | Read preference allows lag | Never assumes new updates are immediately visible |
 
-### 17.1. Thử hai client tranh một version
+### 17.1. Testing Two Threads Competing for One Version
 
-Pseudocode Java minh họa dùng hai luồng cùng bắt đầu với `expectedVersion=7`:
+Illustrative Java pseudocode launching two threads targeting `expectedVersion=7`:
 
 ~~~java
 import java.util.concurrent.Callable;
@@ -1179,7 +1179,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-// Trước test: seed order-91 với status=NEW, version=7L.
+// Before test: seed order-91 with status=NEW, version=7L.
 CountDownLatch start = new CountDownLatch(1);
 ExecutorService executor = Executors.newFixedThreadPool(2);
 
@@ -1210,22 +1210,22 @@ try {
 }
 ~~~
 
-Nếu test đúng dữ liệu khởi tạo, chỉ một trong hai lệnh có thể khớp `version=7` và `status=NEW`; lệnh còn lại thấy điều kiện đã thay đổi. Test này **không mô phỏng** replica failover, ambiguous commit hay side effect ngoài MongoDB. Để kiểm chứng các tình huống đó phải có integration/fault-injection test với replica set/sharded cluster tương ứng, timeout và quy trình idempotency.
+With proper initial state, only one thread matches `version=7` and `status=NEW`; the other sees the changed state. This test **does not simulate** replica failovers, ambiguous commits, or external side effects. Verify those with integration/fault-injection tests on replica sets/sharded clusters, timeouts, and idempotency flows.
 
-### 17.2. Assertions nên đánh giá dữ liệu, không chỉ kết quả lệnh
+### 17.2. Assertions Should Verify Stored Data, Not Just Command Counts
 
-Sau mỗi test, đọc lại document và xác nhận:
+After each test, re-read the document and assert:
 
-- `status` chỉ thay theo transition cho phép, `version` tăng đúng và không bỏ cập nhật hợp lệ.
-- `items` có số phần tử và SKU đúng, không có `null` do dùng sai `$unset`, không vô tình xóa nhiều item.
-- Tổng tiền là Decimal128/số nguyên có scale đúng; không chuyển sang Double.
-- Dữ liệu tenant khác không thay đổi; field audit không bị client ghi đè.
-- Chạy lệnh lần hai theo idempotency contract không tạo event/payment/array item thứ hai.
-- Với upsert, unique index thực sự có trên collection và hai writer không tạo bản ghi trùng.
+- `status` moved only through legal transitions, `version` incremented properly, and valid updates were not lost.
+- `items` has exact element counts and SKUs, with no `null` gaps from misused `$unset` and no unintended mass deletions.
+- Totals remain `Decimal128`/integer minor units with exact scale—never downgraded to `Double`.
+- Other tenants' records remain untouched, and audit fields were not overwritten by clients.
+- Replaying the command under the idempotency contract creates no duplicate events, payments, or array elements.
+- For upserts, the unique index actually exists on the collection and two concurrent writers produce no duplicates.
 
-## 18. Bài tập vận dụng: API quản lý đơn hàng
+## 18. Practice Exercise: Order Management API
 
-Thiết kế ba endpoint Java dùng MongoDB làm nguồn của đơn hàng:
+Design three Java endpoints backed by MongoDB as the order source of truth:
 
 ~~~text
 PATCH  /orders/{id}/shipping
@@ -1233,35 +1233,35 @@ POST   /orders/{id}/items/{sku}/increase
 POST   /orders/{id}/confirm
 ~~~
 
-Điều kiện nghiệp vụ: cùng một `tenantId` chỉ có một đơn theo ID; đơn `NEW` mới được sửa giỏ hàng; xác nhận chuyển trạng thái sang `PAID` chỉ khi tổng tiền và các mặt hàng hợp lệ; mọi update quan trọng phải chống lost update và không nhân đôi sau retry.
+Business rules: within one `tenantId`, only one order exists per ID; only `NEW` orders can edit cart items; confirming to `PAID` requires valid totals and line items; all critical updates must prevent lost updates and avoid duplicating effects on retry.
 
-**Yêu cầu thực hiện:**
+**Requirements:**
 
-1. Tạo document mẫu có `version = 7L`, `shipping` gồm ba field, `tags`, `items` có hai item và `total` Decimal128. Kiểm tra phép `$set: {"shipping.city": ...}` so với `$set: {shipping: {...}}`.
-2. Viết `updateOne` có filter `_id`/`tenantId`/`status=NEW`/`version=7` để sửa địa chỉ và tăng version trong một thao tác; giải thích ý nghĩa `matchedCount=0` và `modifiedCount=0`.
-3. Dùng `$push`, `$addToSet`, `$pull` để thêm/xóa tag; thử mảng có tag trùng trước đó và nêu kết quả của từng operator.
-4. Dùng `$elemMatch` cùng `items.$.quantity` để giảm một item nếu còn lượng; tạo hai item có quantity khác nhau để kiểm chứng điều kiện thuộc đúng phần tử.
-5. Dùng `$[item]` và `arrayFilters` đánh dấu các item có `sku` thuộc một danh sách. Thử trường hợp không item nào khớp và giải thích `matchedCount` khác `modifiedCount`.
-6. Tạo inventory bằng `upsert` và `$setOnInsert`; thêm unique index theo `(tenantId, sku)`; thử hai client cùng upsert và xử lý duplicate key theo dữ liệu hiện có.
-7. Viết cập nhật pipeline tính `total` mới từ giá trị cũ mà không đổi qua `double`. Xác minh kiểu BSON và số chữ số sau round-trip.
-8. Thiết kế API confirm có `operationId`, so sánh OCC version, phân loại `Committed`/`Conflict`/`Indeterminate` khi ACK mất, và không gửi email trong vòng retry có thể thực thi lại.
-9. Chạy thử hai luồng cùng cập nhật version 7; kiểm tra chỉ một winner và dữ liệu tenant khác giữ nguyên.
-10. Đo latency và số document/index entries phải đọc của update có điều kiện với collection lớn; giải thích khi nào nên tách `items` sang collection khác.
+1. Create a sample document with `version = 7L`, three `shipping` fields, `tags`, two `items`, and `Decimal128` `total`. Compare `$set: {"shipping.city": ...}` vs. `$set: {shipping: {...}}`.
+2. Write `updateOne` filtering `_id`/`tenantId`/`status=NEW`/`version=7` to update the address and increment version in one call; explain `matchedCount=0` vs. `modifiedCount=0`.
+3. Use `$push`, `$addToSet`, and `$pull` to add/remove tags; test with an array containing pre-existing duplicate tags and state what each operator does.
+4. Use `$elemMatch` with `items.$.quantity` to decrement an item if enough quantity remains; test with two items of differing quantities to prove the guard binds to the right element.
+5. Use `$[item]` and `arrayFilters` to flag items whose `sku` is in a target list. Test when zero items match and explain why `matchedCount` differs from `modifiedCount`.
+6. Create inventory via `upsert` and `$setOnInsert` backed by a unique index on `(tenantId, sku)`; test two concurrent upserts and handle duplicate keys against stored records.
+7. Write a pipeline update computing a new `total` from the previous total without passing through `double`. Verify BSON type and scale after round-trip.
+8. Design the confirm API with `operationId`, comparing OCC versions, classifying `Committed`/`Conflict`/`Indeterminate` on lost ACKs, and keeping email sending out of retryable loops.
+9. Run two concurrent threads updating version 7; verify exactly one winner and confirm other tenants remain unchanged.
+10. Measure latency and examined keys/documents for conditional updates on a large collection; explain when `items` should move to a separate collection.
 
-Đáp án tốt không chỉ chạy được một lệnh update, mà còn chứng minh **đúng document**, **đúng phần tử mảng**, **đúng điều kiện tại thời điểm ghi** và **đúng hành vi khi xung đột/mất phản hồi**.
+A strong solution does more than execute one update command—it proves **the right document**, **the right array element**, **the right conditions at write time**, and **safe behavior under conflicts and lost responses**.
 
-## 19. Quy tắc ghi nhớ
+## 19. Rules to Remember
 
-Để cập nhật an toàn trong MongoDB, trước tiên xác định **đơn vị dữ liệu và bất biến nghiệp vụ**, sau đó dùng **toán tử phù hợp**: `$set`/`$unset` cho field, `$inc` cho thay đổi số có điều kiện, `$push`/`$addToSet`/`$pull` cho mảng, `$`/`$[]`/`$[identifier]` cho phần tử mảng và `$setOnInsert` cho nhánh insert của upsert.
+To update safely in MongoDB, first identify the **data unit and business invariants**, then pick the **matching operator**: `$set`/`$unset` for fields, `$inc` for conditional numeric changes, `$push`/`$addToSet`/`$pull` for arrays, `$`/`$[]`/`$[identifier]` for array elements, and `$setOnInsert` for upsert creation.
 
-Đối với concurrent updates, **đặt điều kiện trong filter của chính thao tác ghi**, thường gồm định danh, tenant, trạng thái và version. Đọc lại khi filter không khớp để phân biệt NotFound với Conflict; không chuyển timeout thành NotFound và không lặp non-idempotent updates mà chưa có bằng chứng an toàn.
+For concurrent updates, **embed preconditions inside the write's filter**, typically combining identifier, tenant, status, and version. Re-read when filters fail to distinguish `NotFound` from `Conflict`; never turn timeouts into `NotFound`, and never replay non-idempotent updates without safety proof.
 
-Trong ứng dụng Java dùng MongoDB cùng Redis, Cassandra và Neo4j, một update nguyên tử trên **một MongoDB document** chỉ xác nhận thay đổi ở phạm vi đó. Đồng bộ cache, read model và graph cần cơ chế sự kiện/idempotency riêng; khi update vượt qua nhiều document hoặc kho dữ liệu, phải đánh giá transaction hay workflow có thể phục hồi. **Một thao tác cập nhật tốt không chỉ sửa đúng giá trị mà còn bảo vệ được ý nghĩa của dữ liệu dưới cạnh tranh đồng thời và lỗi phân tán.**
+In Java applications pairing MongoDB with Redis, Cassandra, and Neo4j, an atomic single-document update confirms changes **only within that MongoDB document**. Cache, read-model, and graph synchronization require dedicated event/outbox and idempotency mechanisms; when updates span multiple documents or stores, evaluate transactions or recoverable workflows. **A well-designed update does more than change a value—it preserves data integrity under concurrency and distributed failures.**
 
-### Tài liệu chính thức để đối chiếu cú pháp theo phiên bản
+### Official References for Version-Specific Syntax
 
-- [MongoDB — Atomicity and Transactions](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/): ranh giới nguyên tử và điều kiện khi ghi đồng thời.
-- [MongoDB — Update Operators](https://www.mongodb.com/docs/manual/reference/operator/update/): các toán tử field, array và hành vi cập nhật.
-- [MongoDB — Positional Operator `$`](https://www.mongodb.com/docs/manual/reference/operator/update/positional/): phần tử đầu tiên khớp query.
-- [MongoDB — Filtered Positional Operator `$[identifier]`](https://www.mongodb.com/docs/manual/reference/operator/update/positional-filtered/): `arrayFilters` và giới hạn.
-- [MongoDB Java Sync Driver — Updates Builders](https://www.mongodb.com/docs/drivers/java/sync/current/builders/updates/): ví dụ `Filters`/`Updates` trong Java.
+- [MongoDB — Atomicity and Transactions](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/): atomicity boundaries and concurrency behavior.
+- [MongoDB — Update Operators](https://www.mongodb.com/docs/manual/reference/operator/update/): field/array operators and update behavior.
+- [MongoDB — Positional Operator `$`](https://www.mongodb.com/docs/manual/reference/operator/update/positional/): first element matching the query.
+- [MongoDB — Filtered Positional Operator `$[identifier]`](https://www.mongodb.com/docs/manual/reference/operator/update/positional-filtered/): `arrayFilters` and restrictions.
+- [MongoDB Java Sync Driver — Updates Builders](https://www.mongodb.com/docs/drivers/java/sync/current/builders/updates/): `Filters`/`Updates` usage in Java.

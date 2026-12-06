@@ -1,27 +1,27 @@
-# Phân trang offset, page number và đánh đổi hiệu năng
+# Offset Pagination, Page Numbers, and Performance Trade-offs
 
-> **Chương:** Truy vấn tập hợp  
-> **Module:** `INTEGRATION_API_REST` — học cách thiết kế REST API dựa trên resource, URI, HTTP methods, status codes và hợp đồng dữ liệu rõ ràng; thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** Collection Queries  
+> **Module:** `INTEGRATION_API_REST` — learn to design REST APIs based on resources, URIs, HTTP methods, status codes, and clear data contracts; practice pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring or equivalent technologies.
 
-Khi một API trả danh sách đơn hàng, việc lấy toàn bộ một triệu bản ghi trong một response vừa tốn tài nguyên vừa gây trải nghiệm kém. **Phân trang (pagination)** chia kết quả truy vấn tập hợp thành các phần nhỏ để client duyệt dần. Hai dạng dễ dùng nhất là **offset/limit** và **page number/page size**. Chúng có giao diện khác nhau nhưng phần lớn đều dựa trên cùng một thao tác: **bỏ qua một số bản ghi đầu tiên trong tập đã sắp xếp, sau đó lấy một số bản ghi giới hạn**.
+When an API returns a list of orders, returning one million records in a single response wastes resources and causes a poor experience. **Pagination** splits collection query results into smaller chunks so clients can traverse them gradually. Two intuitive styles are **offset/limit** and **page number/page size**. They expose different interfaces, yet most rely on the same underlying operation: **skip a leading number of records in a sorted set, then take a bounded number of records**.
 
-Phân trang không đơn thuần là thêm `LIMIT` vào SQL. API phải quy định thứ tự ổn định, cách chuyển đổi chỉ số trang, giới hạn kích thước, bộ lọc, số liệu tổng, hành vi khi danh sách thay đổi và chi phí của việc bỏ qua những hàng rất sâu. Bài học này phân tích những đánh đổi đó theo một hợp đồng REST cụ thể.
+Pagination is not merely appending `LIMIT` to SQL. The API must specify deterministic ordering, page-index conversion, size caps, filters, total counts, behavior when lists mutate, and the cost of skipping deep rows. This lesson analyzes those trade-offs under a concrete REST contract.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả và thiết kế hai hợp đồng `offset/limit` và `page/size`, kể cả quy ước trang đánh số từ 0 hay 1.
-2. Tính `OFFSET`, số trang, trang cuối và số phần tử còn lại; giải thích các trường hợp rỗng hoặc vượt giới hạn.
-3. Thiết kế thứ tự tổng xác định bằng `ORDER BY` và khóa phụ duy nhất.
-4. Nhận diện trùng lặp và bỏ sót khi tập dữ liệu bị chèn/xóa/sửa giữa các request phân trang.
-5. Giải thích vì sao truy vấn offset sâu và `COUNT(*)` có thể làm tăng latency/chi phí, kể cả khi đã có index.
-6. Triển khai phân trang trong Spring Data JPA với `PageRequest`, `Page` và `Slice`, đảm bảo filter/authorization nhất quán.
-7. Xác định lúc nên chuyển sang keyset/cursor pagination, đồng thời viết contract và test cho dữ liệu biến động.
+1. Describe and design both `offset/limit` and `page/size` contracts, including 0-based vs. 1-based page indexing.
+2. Calculate `OFFSET`, page counts, the last page, and remaining item counts; explain empty and out-of-bounds cases.
+3. Design deterministic total ordering with `ORDER BY` and a unique secondary key.
+4. Identify duplicate and skipped items when a dataset undergoes inserts, deletes, or updates between paginated requests.
+5. Explain why deep offset queries and `COUNT(*)` increase latency and cost even when indexes exist.
+6. Implement pagination in Spring Data JPA using `PageRequest`, `Page`, and `Slice`, keeping filters and authorization consistent.
+7. Recognize when to switch to keyset/cursor pagination, and write contracts and tests for mutating datasets.
 
-## 1. Tài nguyên tập hợp và ý nghĩa của một trang
+## 1. Collection resources and what a page means
 
-Giả sử backend quản lý đơn hàng theo từng tenant và hỗ trợ truy vấn:
+Suppose a backend manages orders per tenant and supports:
 
 ```http
 GET /api/orders?status=PAID&sort=-createdAt&page=3&size=20 HTTP/1.1
@@ -29,7 +29,7 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Client muốn xem **trang 3**, mỗi trang **20 đơn**, chỉ các đơn có trạng thái `PAID`, mới nhất trước. Một response minh họa:
+The client wants **page 3**, **20 orders** per page, only `PAID` orders, newest first. An illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -55,42 +55,42 @@ Cache-Control: private, no-store
 }
 ```
 
-Ví dụ rút gọn `items` chỉ hiển thị **một** phần tử cho dễ đọc, **không mô tả số lượng thực tế của trang 3**. Với 127 bản ghi cố định và `size=20`, trang 3 bình thường có 20 phần tử.
+For brevity, `items` displays only **one** element, **not the actual item count of page 3**. With 127 static records and `size=20`, page 3 normally contains 20 items.
 
-Cần phân biệt:
+Distinguish these terms:
 
-- **Collection resource:** `/api/orders` là tập đơn hàng có thể lọc, sắp xếp và phân trang.
-- **Item resource:** `/api/orders/801` là một đơn hàng cụ thể; định danh item không phải vị trí trong danh sách.
-- **Page:** một đoạn của **tập kết quả sau khi áp filter, authorization và sort**.
-- **Snapshot:** ảnh chụp nhất quán của tập dữ liệu tại một thời điểm. Phân trang offset thông thường **không tự tạo snapshot xuyên nhiều request**.
+- **Collection resource:** `/api/orders` is the set of orders that can be filtered, sorted, and paginated.
+- **Item resource:** `/api/orders/801` is a specific order; an item's identifier is not its list position.
+- **Page:** a slice of the **result set after applying filters, authorization, and sorting**.
+- **Snapshot:** a consistent point-in-time capture of the dataset. Standard offset pagination **does not automatically create a snapshot across multiple requests**.
 
-Ở mỗi request, thứ tự xử lý logic là:
+On each request, the logical processing order is:
 
 ```mermaid
 flowchart LR
-    A["Tập đơn hàng"] --> B["Giới hạn quyền xem<br/>theo tenant/user"]
-    B --> C["Lọc<br/>status, date, search"]
-    C --> D["Sắp xếp có quy tắc<br/>createdAt DESC, id DESC"]
-    D --> E["OFFSET rồi LIMIT<br/>hoặc page → offset"]
+    A["Order collection"] --> B["Restrict visibility<br/>by tenant/user"]
+    B --> C["Filter<br/>status, date, search"]
+    C --> D["Deterministic sort<br/>createdAt DESC, id DESC"]
+    D --> E["OFFSET then LIMIT<br/>or page → offset"]
     E --> F["items + pagination metadata"]
 ```
 
-Thứ tự thực thi vật lý của database có thể được tối ưu lại; sơ đồ chỉ nói **ngữ nghĩa**. Đặc biệt, điều kiện phân quyền phải áp cho cả truy vấn lấy dữ liệu và truy vấn đếm, không chỉ loại bỏ bản ghi sau khi đã phân trang.
+Physical database execution order may be optimized; the diagram illustrates **semantics**. In particular, authorization predicates must apply to both the data query and the count query, never filtering records out only after paginating.
 
-## 2. Offset/limit: chọn vị trí bắt đầu bằng số hàng
+## 2. Offset/limit: selecting the starting position by row count
 
-Hợp đồng đơn giản:
+A straightforward contract:
 
 ```http
 GET /api/orders?status=PAID&offset=40&limit=20 HTTP/1.1
 Accept: application/json
 ```
 
-- `offset=40`: bỏ qua **40 hàng đầu tiên** trong tập kết quả đã sắp xếp.
-- `limit=20`: trả tối đa **20 hàng tiếp theo**.
-- Vị trí đầu tiên có index logic `0`; vì vậy `offset=0` bắt đầu từ bản ghi đầu của tập kết quả.
+- `offset=40`: skip the **first 40 rows** in the sorted result set.
+- `limit=20`: return at most the **next 20 rows**.
+- The first item has logical index `0`; thus `offset=0` starts from the first record of the result set.
 
-Ví dụ với PostgreSQL và nhiều hệ quản trị hỗ trợ cú pháp tương tự:
+Example in PostgreSQL and many databases with similar syntax:
 
 ```sql
 SELECT id, created_at, status, total_minor
@@ -101,103 +101,103 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Đặt giá trị `limit`/`offset` bằng **tham số đã kiểm tra**, không nối trực tiếp input vào SQL. `ORDER BY` phải có quy ước cố định/allowlist thay vì chấp nhận một chuỗi SQL tùy ý từ client.
+Pass `limit`/`offset` as **validated bind parameters**, never concatenating raw input into SQL. `ORDER BY` must follow a fixed/allowlisted convention rather than accepting an arbitrary SQL string from the client.
 
-### Một ví dụ tính tay
+### A worked-by-hand example
 
-Giả sử sau lọc có 12 đơn với thứ tự:
+Suppose filtering yields 12 orders in sequence:
 
 ```text
-Thứ tự:  A B C D E F G H I J K L
-Vị trí:  0 1 2 3 4 5 6 7 8 9 10 11
+Order:    A B C D E F G H I J K L
+Position: 0 1 2 3 4 5 6 7 8 9 10 11
 
-offset=0, limit=5  → A B C D E
-offset=5, limit=5  → F G H I J
-offset=10,limit=5  → K L
-offset=15,limit=5  → []  (hết dữ liệu tại thời điểm truy vấn)
+offset=0,  limit=5 → A B C D E
+offset=5,  limit=5 → F G H I J
+offset=10, limit=5 → K L
+offset=15, limit=5 → []  (no more data at query time)
 ```
 
-**Ưu điểm:** dễ dùng cho nút “xem thêm”, các client muốn chọn số hàng đã bỏ qua, hoặc API nội bộ có tập dữ liệu vừa phải. **Hạn chế:** offset lớn khiến database có thể phải đi qua/bỏ nhiều entry trước khi lấy một trang; thay đổi dữ liệu ở phía trước khiến offset chỉ đến những bản ghi khác ở request kế tiếp.
+**Pros:** easy for "Load more" buttons, clients choosing exact skip counts, or internal APIs with moderate datasets. **Limitations:** large offsets force the database to walk/skip many entries before fetching a page; mutations ahead of the cursor shift which records an offset points to on the next request.
 
-Không nên mô tả `offset` như “ID của bản ghi đầu tiên” hoặc “cursor bền vững”: nó chỉ là **vị trí trong kết quả tại thời điểm truy vấn**.
+Do not describe `offset` as "the ID of the first record" or a "durable cursor": it is purely **a positional index at query execution time**.
 
-## 3. Page number/page size: chọn trang thay vì vị trí
+## 3. Page number/page size: selecting a page instead of a row index
 
-Một API phục vụ giao diện số trang thường dùng:
+An API serving numbered-page UIs typically uses:
 
 ```http
 GET /api/orders?status=PAID&page=3&size=20 HTTP/1.1
 Accept: application/json
 ```
 
-Nếu **API quy ước page đánh số từ 1**, công thức là:
+If **the API specifies 1-based page numbering**, the formula is:
 
 \[
 \text{offset}=(\text{page}-1)\times\text{size}
 \]
 
-Do đó `page=3` và `size=20` tương đương `offset=40` và `limit=20`.
+Therefore `page=3` and `size=20` correspond to `offset=40` and `limit=20`.
 
-Nếu **API quy ước page đánh số từ 0**:
+If **the API specifies 0-based page numbering**:
 
 \[
 \text{offset}=\text{page}\times\text{size}
 \]
 
-Khi đó `page=2&size=20` mới tương đương offset 40. Hai quy ước đều hợp lệ nếu công khai rõ và dùng nhất quán. Spring Data `PageRequest.of(page, size)` sử dụng **chỉ số trang 0-based**, trong khi nhiều API bên ngoài chọn **1-based** cho người dùng dễ hiểu.
+Then `page=2&size=20` corresponds to offset 40. Both conventions are valid when published explicitly and applied consistently. Spring Data `PageRequest.of(page, size)` uses **0-based page indexes**, whereas many external APIs choose **1-based** for human clarity.
 
-| Công việc | API 1-based | API 0-based |
+| Task | 1-based API | 0-based API |
 | --- | --- | --- |
-| Trang đầu | `page=1` | `page=0` |
-| Trang thứ ba | `page=3` | `page=2` |
-| Offset trang thứ ba khi size=20 | 40 | 40 |
-| Truyền trực tiếp vào Spring `PageRequest.of` | Chuyển `page - 1` | Giữ nguyên `page` |
-| Truyền số trang không hợp lệ | `page=0` hoặc âm | `page` âm |
+| First page | `page=1` | `page=0` |
+| Third page | `page=3` | `page=2` |
+| Third-page offset when size=20 | 40 | 40 |
+| Passing to Spring `PageRequest.of` | Convert `page - 1` | Keep `page` as-is |
+| Invalid page numbers | `page=0` or negative | Negative `page` |
 
-**Đừng thay đổi quy ước giữa các endpoint** như `/orders` dùng 1-based còn `/products` dùng 0-based mà không có chủ ý. Đây là lỗi contract dễ gây **off-by-one**, nhất là khi client tự dựng liên kết Next/Previous.
+**Never switch conventions between endpoints** such as `/orders` 1-based and `/products` 0-based unintentionally. That contract discrepancy causes **off-by-one** bugs, especially when clients construct Next/Previous links themselves.
 
-### Tổng số trang
+### Total pages
 
-Với `totalElements=N` và `size=S>0`:
+With `totalElements=N` and `size=S>0`:
 
 \[
 \text{totalPages}=\left\lceil\frac{N}{S}\right\rceil
 \]
 
-Cho **127** đơn, `size=20`:
+For **127** orders and `size=20`:
 
-- Trang 1: phần tử 1–20.
-- Trang 3: phần tử 41–60.
-- Trang 6: phần tử 101–120.
-- Trang 7: phần tử 121–127, có **7** đơn.
-- Tổng số trang: \(\lceil127/20\rceil=7\).
+- Page 1: items 1–20.
+- Page 3: items 41–60.
+- Page 6: items 101–120.
+- Page 7: items 121–127, containing **7** orders.
+- Total pages: \(\lceil127/20\rceil=7\).
 
-Với **0** phần tử, thường chọn `totalPages=0` và `items=[]`, dù client vẫn có thể request `page=1` theo quy ước 1-based. Không nên đặt số trang cuối là 1 khi không hề có trang chứa dữ liệu, trừ khi hợp đồng cố ý xác định cách khác.
+With **0** items, APIs normally return `totalPages=0` and `items=[]`, even though clients may still request `page=1` under 1-based conventions. Avoid setting `totalPages=1` when zero pages actually hold data, unless the contract deliberately specifies otherwise.
 
-## 4. Offset và page number thực chất khác nhau ở đâu?
+## 4. How do offset and page number actually differ?
 
-Cả hai thường dùng cùng câu lệnh `LIMIT/OFFSET` sau khi chuyển đổi tham số. Vì vậy **đổi tên từ offset sang page không giúp truy vấn nhanh hơn**.
+Both generally execute the exact same `LIMIT/OFFSET` query after parameter conversion. Consequently, **renaming `offset` to `page` does not make queries faster**.
 
-| Tiêu chí | Offset/limit | Page/size |
+| Criterion | Offset/limit | Page/size |
 | --- | --- | --- |
-| Cách client chỉ định | Số hàng bỏ qua + lượng cần lấy. | Số trang + kích thước mỗi trang. |
-| Dễ triển khai nút “xem thêm” | Có, khi offset tăng bằng số hàng đã đọc hoặc theo quy tắc của API. | Có, khi page tăng 1. |
-| Dễ hiển thị “Trang 3/7” | Phải quy đổi và biết total. | Tự nhiên, nhưng vẫn cần total. |
-| Nhảy trực tiếp tới trang bất kỳ | Theo offset tính trước. | Theo page; server tự quy đổi. |
-| Ảnh hưởng khi thêm/xóa bản ghi trước vị trí hiện tại | Có. | Có, vì cơ chế lấy dữ liệu tương đương. |
-| Chi phí deep pagination | Có thể cao. | Có thể cao như offset tương ứng. |
-| Khả năng có count/total | Không bắt buộc. | Thường được mong đợi nhưng không bắt buộc. |
-| Mức dễ dùng của API | Thấp hơn cho phân trang số. | Cao hơn cho UI danh sách có số trang. |
+| How clients specify position | Rows to skip + rows to fetch. | Page number + size per page. |
+| Ease of implementing "Load more" | Easy by incrementing offset by rows read or API rules. | Easy by incrementing page by 1. |
+| Ease of displaying "Page 3 of 7" | Requires conversion and knowing total. | Natural, though still requires total. |
+| Jumping directly to any page | Via precomputed offset. | Via page number; server converts. |
+| Impact of inserts/deletes before current position | Affected. | Affected, because underlying retrieval is equivalent. |
+| Deep pagination cost | Can be high. | Equally high as the corresponding offset. |
+| Availability of count/total | Optional. | Often expected, though optional. |
+| API ergonomics | Lower for numbered pagination. | Higher for numbered list UIs. |
 
-Có thể cung cấp cả hai kiểu ở các endpoint khác nhau nếu mục tiêu khác nhau; nếu cùng một endpoint chấp nhận đồng thời `page` và `offset`, phải quy định độ ưu tiên hoặc từ chối vì nhập nhằng. Cách đơn giản là **chọn một hợp đồng chính**.
+You can offer both styles on different endpoints if goals differ; if a single endpoint accepts both `page` and `offset`, define precedence or reject ambiguity. The cleanest choice is **picking one primary contract**.
 
-## 5. Điều kiện tiên quyết: thứ tự phải xác định
+## 5. Prerequisite: deterministic ordering
 
-Nếu truy vấn có `LIMIT/OFFSET` **không có `ORDER BY`**, database không có nghĩa vụ trả hàng theo thứ tự ổn định. Một lần chạy có thể lấy tập bản ghi khác sau khi plan, index hoặc thống kê thay đổi.
+If a query uses `LIMIT/OFFSET` **without `ORDER BY`**, the database has no obligation to return rows in a consistent order. Successive runs can return different records whenever plans, indexes, or statistics shift.
 
-Ngay cả `ORDER BY created_at DESC` vẫn chưa đủ nếu nhiều bản ghi có cùng timestamp. Giả sử ba đơn đều được tạo lúc `10:00:00`; database có thể hoán đổi thứ tự của chúng giữa các request, khiến chúng bị trùng hoặc bỏ qua ở ranh giới trang.
+Even `ORDER BY created_at DESC` is insufficient if multiple rows share the same timestamp. Suppose three orders are created at `10:00:00`; the database can swap them between requests, duplicating or skipping them across page boundaries.
 
-Cách tốt hơn:
+Better:
 
 ```sql
 SELECT id, created_at, status
@@ -207,48 +207,48 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size OFFSET :offset;
 ```
 
-Ở đây `id` là **khóa phân biệt duy nhất**, tạo thứ tự đầy đủ trong nhóm có cùng `created_at`.
+Here `id` serves as a **unique tie-breaker**, establishing a total order within groups sharing `created_at`.
 
-### Thứ tự cần thỏa yêu cầu gì?
+### Requirements for ordering
 
-- **Xác định được (deterministic):** một tập dữ liệu không đổi, cùng filter và sort sẽ trả cùng thứ tự.
-- **Có tie-breaker duy nhất:** ví dụ `createdAt DESC, id DESC`, trừ khi khóa chính khác bảo đảm duy nhất.
-- **Rõ xử lý NULL:** nếu field sort cho phép `NULL`, quy định `NULLS FIRST/LAST` hoặc biểu thức tương đương theo hệ quản trị.
-- **Rõ collation:** sort theo tên có thể khác với locale/collation. Phải công bố ngữ nghĩa nếu ảnh hưởng trải nghiệm.
-- **Có allowlist field:** `sort=-createdAt` là biểu diễn hợp đồng, được ánh xạ vào cột cho phép, không đưa thẳng vào SQL.
-- **Tương thích index khi cần:** sắp xếp trên biểu thức không có index có thể yêu cầu sort lớn trước khi lấy trang.
+- **Deterministic:** on an unchanging dataset, identical filters and sorts yield identical order.
+- **Unique tie-breaker:** e.g., `createdAt DESC, id DESC`, unless another primary sort key is already guaranteed unique.
+- **Explicit NULL handling:** if a sort field allows `NULL`, define `NULLS FIRST/LAST` or the DBMS-equivalent expression.
+- **Explicit collation:** name sorting can differ across locales/collations. Publish semantics if they affect UX.
+- **Field allowlist:** `sort=-createdAt` is a contract expression mapped to approved columns, never interpolated directly into SQL.
+- **Index compatibility when needed:** sorting on unindexed expressions may trigger huge sorts before slicing pages.
 
-Lưu ý quan trọng: thứ tự ổn định **chỉ tránh bất định khi các hàng không đổi**. Nó **không ngăn bản ghi mới được chèn, xóa hoặc thay đổi trường sort** giữa hai request; vấn đề đó cần xử lý riêng.
+Important note: deterministic ordering **only eliminates non-determinism when rows stay unchanged**. It **does not prevent new inserts, deletes, or sort-field updates** between two requests; that problem requires separate handling.
 
-## 6. Trùng và bỏ sót khi dữ liệu thay đổi giữa các trang
+## 6. Duplicates and skips when data changes between pages
 
-Đây là giới hạn lớn của offset-based pagination trong danh sách “sống” như đơn hàng, feed bài đăng hoặc log.
+This is the major limitation of offset-based pagination on "live" lists such as orders, feeds, or logs.
 
-### Trường hợp chèn thêm bản ghi ở đầu
+### Case of inserting a record at the front
 
-Danh sách ban đầu mới nhất trước:
+Initial list, newest first:
 
 ```text
 A B C D E F
 ```
 
-Client lấy trang 1 với `size=2`, nhận **A B**. Trước khi client lấy trang 2, có bản ghi mới **X** được chèn lên đầu:
+The client fetches page 1 with `size=2` and receives **A B**. Before the client fetches page 2, a new record **X** is inserted at the front:
 
 ```text
 X A B C D E F
 ```
 
-Trang 2 dùng `OFFSET 2 LIMIT 2` trả **B C**. **B bị lặp** vì vị trí của nó dịch từ 1 sang 2.
+Page 2 runs `OFFSET 2 LIMIT 2` and returns **B C**. **B is duplicated** because its position shifted from 1 to 2.
 
-### Trường hợp xóa bản ghi ở đầu
+### Case of deleting a record at the front
 
-Client đã đọc **A B**. Trước trang 2, **A** bị xóa:
+The client has read **A B**. Before page 2, **A** is deleted:
 
 ```text
 B C D E F
 ```
 
-Trang 2 với `OFFSET 2 LIMIT 2` trả **D E**. **C bị bỏ sót** vì dữ liệu đã dịch lên phía trước.
+Page 2 with `OFFSET 2 LIMIT 2` returns **D E**. **C is skipped** because the data shifted forward.
 
 ```mermaid
 sequenceDiagram
@@ -259,27 +259,27 @@ sequenceDiagram
     A->>DB: ORDER BY ... LIMIT 2 OFFSET 0
     DB-->>A: A, B
     A-->>C: items=[A,B]
-    Note over DB: Có bản ghi X mới ở đầu danh sách
+    Note over DB: New record X inserted at top of list
     C->>A: GET ?page=2&size=2
     A->>DB: ORDER BY ... LIMIT 2 OFFSET 2
     DB-->>A: B, C
-    A-->>C: items=[B,C] (B xuất hiện lại)
+    A-->>C: items=[B,C] (B appears again)
 ```
 
-**Quan trọng:** đây không phải lỗi ngẫu nhiên của Spring Data hay database; đó là hệ quả trực tiếp của việc chọn **vị trí thay vì định danh/ranh giới thứ tự** trong tập dữ liệu biến động.
+**Important:** this is not a random bug in Spring Data or the database; it is a direct consequence of addressing by **positional index rather than identity/order boundaries** on a mutating dataset.
 
-### Có thể làm gì?
+### What can be done?
 
-1. **Chấp nhận tính “live”** đối với danh sách thông thường, đồng thời ghi nhận những thay đổi có thể gây trùng/bỏ sót. UI có thể deduplicate bằng ID, nhưng việc này **không bảo đảm** không bỏ sót.
-2. **Dùng keyset/cursor pagination** cho luồng cuộn liên tục, tập dữ liệu lớn và cập nhật thường xuyên. Nó duyệt tiếp từ khóa sort cuối cùng thay vì số vị trí.
-3. **Sử dụng snapshot nhất quán** nếu nghiệp vụ cần duyệt chính xác tập bản ghi tại một thời điểm: token snapshot, materialized result hoặc export job. Điều này tăng chi phí lưu trạng thái, thời gian giữ dữ liệu và thiết kế vòng đời snapshot.
-4. **Định nghĩa phạm vi truy vấn bất biến**, ví dụ `createdBefore=<cutoff>` khi tất cả bản ghi cần duyệt đã có thời điểm tạo tin cậy và không sửa field sort; vẫn cần cân nhắc xóa/sửa dữ liệu.
+1. **Accept "live" semantics** for ordinary lists while documenting that mutations can cause duplicates/skips. UIs can deduplicate by ID, though that **does not prevent** skips.
+2. **Use keyset/cursor pagination** for continuous scrolling, large datasets, and frequent updates. It continues from the last sort key rather than a positional offset.
+3. **Use a consistent snapshot** if business rules demand traversing an exact point-in-time set: snapshot tokens, materialized results, or export jobs. This adds state storage, retention duration, and snapshot lifecycle design.
+4. **Define an immutable query boundary**, e.g., `createdBefore=<cutoff>` when all records carry reliable server-assigned timestamps and sort fields do not mutate; deletions/updates still need consideration.
 
-Một transaction isolation/snapshot chỉ bao phủ **một request** không tự cung cấp snapshot chung cho nhiều request HTTP độc lập. Không nên mở transaction database kéo dài qua thời gian người dùng lật trang chỉ để giữ snapshot; nó có thể giữ tài nguyên và làm tăng gánh nặng lưu phiên bản.
+Transaction isolation/snapshots covering only **a single request** do not provide a shared snapshot across independent HTTP requests. Never hold a database transaction open across user page turns just to preserve a snapshot; it ties up connections and increases version-retention overhead.
 
-## 7. Deep pagination: vì sao offset lớn có thể chậm?
+## 7. Deep pagination: why large offsets can be slow
 
-Câu lệnh minh họa:
+Illustrative statement:
 
 ```sql
 SELECT id, created_at, status, total_minor
@@ -289,39 +289,39 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 99980;
 ```
 
-Đây là trang **5000** trong API 1-based (`(5000 - 1) × 20 = 99980`). Để trả 20 hàng, nhiều execution plan phải lần qua hoặc sắp xếp lượng lớn hàng đáp ứng filter trước khi bỏ 99.980 hàng đầu.
+This is page **5000** in a 1-based API (`(5000 - 1) × 20 = 99980`). To return 20 rows, many execution plans must scan or sort large numbers of matching rows before discarding the first 99,980.
 
-**Ngay cả khi có index đúng**, database thường vẫn cần đi qua nhiều index entry bị bỏ qua; index giúp tránh một số kiểu sort/full scan nhưng không làm việc “nhảy đến hàng thứ 99.981” thành truy cập theo khóa O(1). Chi phí cụ thể phụ thuộc DB engine, statistics, plan, index-only scan, join, visibility check, dữ liệu trên đĩa và cache; **không khẳng định mọi truy vấn OFFSET có độ phức tạp hay thời gian tuyến tính giống nhau**.
+**Even with the right index**, databases typically still walk through many skipped index entries; an index avoids some sorts/full scans, yet does not turn "jump to row 99,981" into an O(1) key lookup. Actual cost depends on DB engine, statistics, plan, index-only scans, joins, visibility checks, disk layout, and cache; **do not claim every OFFSET query has identical linear complexity or latency**.
 
-### Cần đo những gì?
+### What should be measured?
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| p50/p95/p99 latency theo độ sâu trang | Nhận diện trang sâu chậm hơn trang đầu và biến động latency. |
-| Rows scanned / rows returned | Bao nhiêu bản ghi bị kiểm tra hoặc bỏ qua so với 20 bản ghi trả về. |
-| Index usage / sort method | Plan có dùng index phục vụ filter + order không? Có sort lớn hoặc spill đĩa không? |
-| Disk I/O, CPU, buffer hits | Phân biệt nghẽn đọc đĩa với sắp xếp, CPU hoặc contention. |
-| Count-query latency | Thời gian truy vấn đếm tách khỏi thời gian lấy items. |
-| Tải đồng thời | 100 request đến trang 5000 có thể gây ảnh hưởng rộng hơn một request đơn lẻ. |
+| p50/p95/p99 latency by page depth | Detect deep pages slowing down relative to page 1 and latency variance. |
+| Rows scanned / rows returned | How many rows are examined or skipped versus the 20 returned. |
+| Index usage / sort method | Does the plan use an index for filter + order? Are there large sorts or disk spills? |
+| Disk I/O, CPU, buffer hits | Distinguish disk-read bottlenecks from sorting, CPU, or contention. |
+| Count-query latency | Separate count query time from item retrieval time. |
+| Concurrent load | 100 concurrent requests to page 5000 have far wider impact than a single request. |
 
-Dùng `EXPLAIN`/`EXPLAIN ANALYZE` hoặc công cụ phân tích execution plan của DB với dữ liệu đại diện trong môi trường kiểm soát. `EXPLAIN ANALYZE` thực thi truy vấn trên nhiều hệ quản trị; với truy vấn có side effect phải đặc biệt cẩn trọng. Ở đây bài toán là `SELECT`.
+Use `EXPLAIN`/`EXPLAIN ANALYZE` or your DB's execution-plan analyzer on representative data in a controlled environment. `EXPLAIN ANALYZE` actually executes queries on many DBMSs; be extra careful with side-effecting statements. Here the query is a `SELECT`.
 
-### Thiết kế index minh họa
+### Illustrative index design
 
-Cho filter `tenant_id` và `status`, sort `created_at DESC, id DESC`:
+For filters `tenant_id` and `status`, sorted by `created_at DESC, id DESC`:
 
 ```sql
 CREATE INDEX idx_orders_tenant_status_created_id
 ON orders (tenant_id, status, created_at DESC, id DESC);
 ```
 
-Index này **có thể** giúp DB lọc theo tenant/status rồi đọc theo thứ tự mong muốn, tùy DB và truy vấn. Nếu chỉ filter `tenant_id` mà không filter `status`, thứ tự index trên có thể không còn tối ưu cho query đó; cần đo từng access pattern thay vì tạo một index cho mọi trường hợp.
+This index **can** let the DB filter by tenant/status and read in desired order, depending on the DB and query. If filtering by `tenant_id` without `status`, this index order may no longer be optimal; measure each access pattern rather than building one index for everything.
 
-Index cũng có chi phí: tăng dung lượng, làm write chậm hơn, cần thống kê/bảo trì. Việc thêm index không giải quyết bản chất dịch vị trí khi dữ liệu bị chèn/xóa.
+Indexes also carry costs: increased storage, slower writes, and statistics/maintenance overhead. Adding indexes does not fix positional shifting when rows are inserted or deleted.
 
-## 8. Truy vấn COUNT(*) và metadata tổng số
+## 8. COUNT(*) queries and total metadata
 
-Nhiều giao diện muốn hiển thị “Trang 3 trên 7” hoặc “127 kết quả”. Để làm vậy, API thường cần thêm truy vấn:
+Many UIs want to display "Page 3 of 7" or "127 results". To do so, the API often needs an extra query:
 
 ```sql
 SELECT COUNT(*)
@@ -330,18 +330,18 @@ WHERE tenant_id = :tenant_id
   AND status = :status;
 ```
 
-**Điều kiện của count phải tương ứng với điều kiện lấy items**: cùng tenant authorization, cùng filter, cùng ngữ nghĩa loại bản ghi mềm/xóa, và cùng quyết định về bản ghi có thể hiển thị. Nếu query items dùng join nhiều-nhiều còn count đếm các hàng join, `COUNT(*)` có thể **đếm trùng resource**. Cần xem có phải `COUNT(DISTINCT orders.id)` hoặc một cách truy vấn khác phù hợp.
+**Count predicates must match item-query predicates**: identical tenant authorization, identical filters, identical soft-delete exclusions, and identical visibility rules. If the item query joins a many-to-many table while count counts joined rows, `COUNT(*)` can **overcount resources**. Check whether `COUNT(DISTINCT orders.id)` or an alternative query structure is needed.
 
-### Vì sao count có thể đắt?
+### Why can count be expensive?
 
-- Một số database/plan phải đọc nhiều index/row version để có kết quả chính xác với filter hiện tại.
-- Join, filter phức tạp, quyền truy cập theo tenant và search full-text khiến count không rẻ.
-- Query lấy 20 hàng có thể dùng index và dừng sớm; query count vẫn phải xét **tất cả bản ghi khớp**.
-- Truy vấn items và count chạy thành **hai statement** có thể nhìn thấy tập dữ liệu khác nhau trong môi trường cập nhật liên tục, tùy mức isolation. Vì vậy `items` và `totalElements` không nhất thiết đại diện một snapshot chung.
+- Some databases/plans must inspect many index/row versions to compute an exact count matching current filters.
+- Joins, complex filters, tenant permissions, and full-text search make counts non-trivial.
+- The 20-row item query can stop early via an index; the count query must evaluate **every matching record**.
+- Item and count queries running as **two separate statements** can observe slightly different datasets under concurrent updates, depending on isolation level. Thus `items` and `totalElements` do not strictly reflect one shared snapshot.
 
-### Khi nào không cần total?
+### When is total unnecessary?
 
-Đối với nút “Load more”, client thường chỉ cần biết có trang kế tiếp. Có thể chọn **Slice**: lấy `size + 1` hàng để xác định `hasNext` rồi chỉ trả tối đa `size` hàng. Khi đó response không cần `totalElements`/`totalPages`.
+For a "Load more" button, clients usually only need to know if a next page exists. Choose **Slice**: fetch `size + 1` rows to determine `hasNext`, returning at most `size` rows. The response then omits `totalElements`/`totalPages`.
 
 ```json
 {
@@ -354,48 +354,48 @@ WHERE tenant_id = :tenant_id
 }
 ```
 
-Đây là ví dụ minh họa rút gọn, không phản ánh số lượng phần tử ở một trang thực tế.
+This is a condensed illustrative example, not reflecting actual item count on a real page.
 
-Các lựa chọn thiết kế khác:
+Other design options:
 
-| Cách cung cấp total | Ưu điểm | Hạn chế |
+| Total strategy | Pros | Limitations |
 | --- | --- | --- |
-| Chính xác mỗi request | UI có thể hiển thị số trang/đếm đầy đủ. | Count có thể đắt và không đồng nhất với items nếu thay đổi giữa hai query. |
-| Chỉ trả `hasNext` | Giảm nhu cầu count, hợp với infinite scroll. | Không thể nhảy chính xác đến “trang cuối” chỉ bằng metadata đó. |
-| Ước lượng tổng | Ít chi phí hơn trong một số workload lớn. | Phải ghi là `estimatedTotal`, không giả danh con số chính xác. |
-| Cache total có thời hạn | Giảm số lần count lặp. | Số có thể cũ; phải quy định `asOf`/TTL và quy tắc invalidation. |
-| Trả total theo yêu cầu, ví dụ `includeTotal=true` | Client tự chọn đổi latency lấy metadata. | Tăng nhánh logic, cache key và hợp đồng cần kiểm thử. |
+| Exact on every request | UI can show full page counts/totals. | Count can be expensive and out of sync with `items` if data changes between the two queries. |
+| Return `hasNext` only | Avoids count overhead, fits infinite scroll. | Cannot jump directly to "last page" from metadata alone. |
+| Estimated total | Lower cost on some large workloads. | Must be labeled `estimatedTotal`, never masquerading as exact. |
+| Cached total with TTL | Reduces repeated count queries. | Value can be stale; must specify `asOf`/TTL and invalidation rules. |
+| On-demand total, e.g., `includeTotal=true` | Clients choose latency vs. metadata trade-off. | Adds logic branches, cache keys, and contract test surface. |
 
-Đừng đoán `hasNext` chỉ bằng việc “trang hiện tại có đủ 20 hàng”; có thể vừa đúng 20 hàng cuối. Cách chắc chắn hơn là lấy dư **một** hàng, hoặc dùng `total` đáng tin cậy nếu đã có.
+Do not infer `hasNext` merely from "current page has 20 items"; those might be the exact last 20 items. Fetching **one** extra row—or using a reliable `total` if already computed—is definitive.
 
-## 9. Thiết kế contract HTTP cho danh sách
+## 9. Designing the HTTP contract for lists
 
-Một API có thể chọn:
+An API might choose:
 
 ```http
 GET /api/orders?status=PAID&page=1&size=20&sort=-createdAt HTTP/1.1
 Accept: application/json
 ```
 
-Gợi ý hợp đồng:
+Suggested contract:
 
-| Thành phần | Chính sách minh họa | Lý do |
+| Element | Illustrative policy | Reason |
 | --- | --- | --- |
-| `page` | Mặc định 1; số nguyên dương; **1-based**. | Dễ hiểu cho UI có số trang. |
-| `size` | Mặc định 20, min 1, max 100. | Tránh request quá lớn/tiêu tốn bộ nhớ. |
-| `sort` | Chỉ cho phép các field công bố, ví dụ `-createdAt`, `totalMinor`; thêm `id` làm tie-breaker. | An toàn, thứ tự xác định, kiểm soát query plan. |
-| Filter | `status`, `createdFrom`, `createdTo` và quyền tenant. | Giữ tập kết quả có ý nghĩa; authorization phải áp trước limit. |
-| Unknown parameter | Có thể từ chối hoặc bỏ qua theo contract đã thống nhất. | Tránh client tưởng một filter được áp dụng nhưng thực tế bị bỏ qua. |
-| Trang vượt cuối | `200 OK` với `items: []` và metadata phản ánh hiện trạng. | Page query hợp lệ nhưng không còn phần tử; hợp đồng nhất quán. |
-| Tham số sai/không hợp lệ | `400 Bad Request` với Problem Details và mã lỗi. | Giải thích client sửa `page`/`size`. |
-| Offset/trang quá sâu | Có thể giới hạn bằng `400` kèm `PAGINATION_TOO_DEEP` theo contract. | Bảo vệ backend trước scan bỏ hàng quá lớn. |
-| Response | `items` + `page`/`size`/`hasNext`; `total` có thể tùy chọn. | Phù hợp cách client điều hướng. |
+| `page` | Default 1; positive integer; **1-based**. | Intuitive for numbered-page UIs. |
+| `size` | Default 20, min 1, max 100. | Prevents oversized requests and memory pressure. |
+| `sort` | Only published fields, e.g., `-createdAt`, `totalMinor`; append `id` tie-breaker. | Safe, deterministic ordering, controllable query plans. |
+| Filter | `status`, `createdFrom`, `createdTo`, and tenant scope. | Meaningful result set; authorization applied before limit. |
+| Unknown parameters | Reject or ignore per agreed contract. | Prevents clients thinking an ignored filter was applied. |
+| Page beyond end | `200 OK` with `items: []` and consistent metadata. | Valid page query with no remaining items; consistent contract. |
+| Invalid/bad parameters | `400 Bad Request` with Problem Details and error code. | Explains how client should fix `page`/`size`. |
+| Deep offset/page | Optionally reject with `400` and `PAGINATION_TOO_DEEP` per contract. | Protects backend from scanning/skipping excessive rows. |
+| Response | `items` + `page`/`size`/`hasNext`; `total` optional. | Fits client navigation needs. |
 
-`416 Range Not Satisfiable` không phải mã mặc định cho `?page=999`: nó thuộc ngữ nghĩa HTTP Range header; một trang query rỗng là trường hợp khác. Cũng không nên trả `404` chỉ vì **trang vượt số trang** nếu collection resource vẫn tồn tại; hãy chọn contract cụ thể và tài liệu hóa.
+`416 Range Not Satisfiable` is not the default code for `?page=999`: it belongs to HTTP `Range` header semantics, whereas an empty query page is different. Likewise, do not return `404` merely because **page exceeds total pages** when the collection resource itself exists; pick a concrete contract and document it.
 
-### Links và điều hướng
+### Links and navigation
 
-Ngoài metadata trong body, server có thể cung cấp `Link` header:
+Alongside body metadata, servers can include `Link` headers:
 
 ```http
 HTTP/1.1 200 OK
@@ -404,17 +404,17 @@ Link: </api/orders?status=PAID&page=4&size=20&sort=-createdAt>; rel="next"
 Link: </api/orders?status=PAID&page=2&size=20&sort=-createdAt>; rel="prev"
 ```
 
-Ví dụ là phản hồi cho trang 3 khi cả trang trước và sau đều tồn tại. Khi dựng link, server phải **giữ nguyên filter/sort hợp lệ** và URL-encode tham số đúng cách. Client nên theo link đã cung cấp nếu contract định nghĩa navigation links, không tự xây URL làm mất filter.
+This illustrates a response for page 3 when both previous and next pages exist. When constructing links, the server must **preserve valid filters/sorts** and URL-encode parameters properly. Clients should follow provided links when the contract defines navigation links, rather than assembling URLs manually and dropping filters.
 
-Các response danh sách theo tenant có thể chứa dữ liệu nhạy cảm: cân nhắc `Cache-Control: private` hoặc `no-store` theo chính sách. Cache key phải tính các query parameters và phạm vi phân quyền; đừng cache chung kết quả người A để trả cho người B. Nếu dùng ETag cho collection, validator phải phản ánh representation **của đúng trang/filter/sort và quyền truy cập**, và dữ liệu mới có thể làm ETag thay đổi thường xuyên.
+Tenant-scoped list responses may carry sensitive data: consider `Cache-Control: private` or `no-store` per policy. Cache keys must include query parameters and authorization scope; never serve User A's cached list to User B. If using ETags for collections, validators must reflect the representation **for the exact page/filter/sort and access scope**, noting that frequent inserts invalidate ETags often.
 
-## 10. Java/Spring Data JPA: từ page 1-based tới PageRequest
+## 10. Java/Spring Data JPA: from 1-based page to PageRequest
 
-Trong Spring Data, `PageRequest.of(index, size, sort)` nhận **index 0-based**. Ví dụ API công khai 1-based sẽ chuyển từ `page=1` sang `PageRequest.of(0, ...)`.
+In Spring Data, `PageRequest.of(index, size, sort)` takes a **0-based index**. A 1-based public API therefore converts `page=1` to `PageRequest.of(0, ...)`.
 
-Đây là ví dụ Spring Boot 3 / Spring Data JPA, chủ đích đơn giản hóa DTO và authentication; ứng dụng thật cần áp đủ quyền truy cập từ security context, schema dữ liệu, giới hạn DB và log.
+This is a Spring Boot 3 / Spring Data JPA example, intentionally simplifying DTOs and authentication; production apps need full security-context authorization, DB schemas, query bounds, and logging.
 
-### Entity và repository minh họa
+### Illustrative entity and repository
 
 ```java
 import jakarta.persistence.*;
@@ -456,9 +456,9 @@ interface OrderRepository extends JpaRepository<OrderEntity, Long> {
 }
 ```
 
-Mỗi query phải có **tenant scope đúng từ authentication context**. Không tin `tenantId` trong query string do client tự gửi khi client không có quyền xem tenant đó.
+Every query must carry **an accurate tenant scope from the authentication context**. Never trust a client-sent `tenantId` query parameter when the caller lacks permission for that tenant.
 
-### DTO và response
+### DTOs and response
 
 ```java
 import java.time.Instant;
@@ -483,7 +483,7 @@ record OrderPageResponse(
 ) {}
 ```
 
-### Service và Controller
+### Service and Controller
 
 ```java
 import org.springframework.data.domain.*;
@@ -496,7 +496,7 @@ import jakarta.validation.constraints.Min;
 
 @Service
 class OrderQueryService {
-    private static final long MAX_OFFSET = 100_000L; // API policy minh họa
+    private static final long MAX_OFFSET = 100_000L; // Illustrative API policy
     private final OrderRepository repository;
 
     OrderQueryService(OrderRepository repository) {
@@ -504,13 +504,13 @@ class OrderQueryService {
     }
 
     OrderPageResponse findPaidOrders(long tenantId, int page, int size) {
-        // page đã được kiểm tra >= 1 ở HTTP boundary.
+        // page has been validated >= 1 at the HTTP boundary.
         long offset = (long) (page - 1) * size;
         if (offset > MAX_OFFSET) {
             throw new PaginationTooDeepException();
         }
 
-        // Tie-breaker ID bảo đảm thứ tự xác định khi trùng createdAt.
+        // ID tie-breaker ensures deterministic ordering when createdAt ties.
         Sort order = Sort.by(
             Sort.Order.desc("createdAt"),
             Sort.Order.desc("id")
@@ -555,13 +555,13 @@ class OrderQueryController {
             @RequestParam(defaultValue = "20")
               @Min(1) @Max(100) int size,
             java.security.Principal principal) {
-        // Minh họa: resolver phải xác minh principal rồi trả tenant hợp lệ.
+        // Illustrative: resolver must verify principal then return valid tenant.
         long tenantId = resolveAuthorizedTenant(principal);
         return ResponseEntity.ok(service.findPaidOrders(tenantId, page, size));
     }
 
     private long resolveAuthorizedTenant(java.security.Principal principal) {
-        // Placeholder tích hợp authz: tuyệt đối không lấy tenant từ input tùy ý.
+        // Authz integration placeholder: never read tenant from arbitrary input.
         throw new UnsupportedOperationException(
             "Connect to the application's tenant identity resolver"
         );
@@ -569,17 +569,17 @@ class OrderQueryController {
 }
 ```
 
-Ví dụ cố ý để `resolveAuthorizedTenant` là **điểm tích hợp chưa hoàn thiện** thay vì bịa cơ chế phân quyền. Muốn chạy ứng dụng cần thay placeholder bằng dịch vụ lấy tenant từ token/session đã xác minh, thêm imports cần thiết, bean/configuration và mapper lỗi. `PaginationTooDeepException` nên được ánh xạ thành `400 Bad Request` hoặc mã contract phù hợp với Problem Details.
+The example intentionally leaves `resolveAuthorizedTenant` as an **unimplemented integration point** instead of inventing an authorization mechanism. To run the app, replace the placeholder with a service deriving tenant from verified tokens/sessions, add missing imports, beans/configs, and error mappers. `PaginationTooDeepException` should map to `400 Bad Request` or a contract status via Problem Details.
 
-**Điểm chính:** chỉ số trang từ client là 1-based, Spring Data là 0-based. `Page<OrderEntity>` biểu diễn trang chứa items và metadata total; dưới JPA, nó **có thể kích hoạt truy vấn count** và cần được kiểm tra với SQL thực tế.
+**Key point:** client page indexes are 1-based, while Spring Data is 0-based. `Page<OrderEntity>` models a page containing items and total metadata; under JPA, it **can trigger a count query** and should be inspected against actual SQL logs.
 
-Nếu cho client tự chọn sort, đừng truyền tên property tùy ý vào `Sort.by(userInput)`. Xây bảng **allowlist** các trường, ánh xạ alias công khai sang property thực, rồi luôn bổ sung khóa duy nhất. Sorting động có thể ảnh hưởng SQL và performance ngay cả khi không gây injection trực tiếp.
+If clients can choose sorting, never pass raw user strings into `Sort.by(userInput)`. Maintain an **allowlist** of fields, map public aliases to real properties, and always append a unique tie-breaker. Dynamic sorting impacts SQL and performance even when not directly causing SQL injection.
 
-## 11. Page và Slice trong Spring Data: có cần total không?
+## 11. Page vs. Slice in Spring Data: do you need total?
 
-`Page<T>` cung cấp `getTotalElements()`, `getTotalPages()` và các hàm `hasNext()`, `hasPrevious()`. Với Spring Data JPA, query lấy page có thể cần **count query** để xác định totals. Với query phức tạp có join và projection, count query có thể yêu cầu cấu hình cụ thể hoặc thiết kế lại.
+`Page<T>` provides `getTotalElements()`, `getTotalPages()`, `hasNext()`, and `hasPrevious()`. Under Spring Data JPA, fetching a `Page` may require a **count query** to determine totals. Complex queries with joins and projections may need explicit count query configuration or redesign.
 
-`Slice<T>` chủ yếu cung cấp **nội dung, vị trí và hasNext**; nó không cần bảo đảm total count. Một repository có thể khai báo method riêng:
+`Slice<T>` mainly provides **content, position, and `hasNext`**; it makes no guarantee of a total count. A repository can declare a dedicated method:
 
 ```java
 import org.springframework.data.domain.*;
@@ -597,36 +597,36 @@ interface OrderSliceRepository extends JpaRepository<OrderEntity, Long> {
 }
 ```
 
-Các imports `org.springframework.data.jpa.repository.Query` và `org.springframework.data.repository.query.Param` cần có trong file Java thực tế. `Slice` thường lấy tối đa thêm một hàng để biết có trang sau, nhưng **cần kiểm tra hành vi thực tế của phiên bản Spring Data và truy vấn cụ thể**.
+Imports `org.springframework.data.jpa.repository.Query` and `org.springframework.data.repository.query.Param` are required in a real Java file. `Slice` typically fetches up to one extra row to determine if a next page exists, though **you should verify the exact behavior of your Spring Data version and query**.
 
-| Khả năng | Page | Slice |
+| Capability | Page | Slice |
 | --- | --- | --- |
-| Trả items của trang hiện tại | Có | Có |
-| Biết có trang kế tiếp | Có | Có |
-| Biết tổng bản ghi / tổng trang | Có | Không có contract total |
-| Phù hợp UI chọn trang số 1,2,3…N | Thường phù hợp hơn | Kém phù hợp nếu UI cần biết N |
-| Tránh count query | Không bảo đảm; thường vẫn cần count | Thường thuận lợi hơn |
-| Giải quyết deep offset | Không | Không; `Slice` vẫn có thể dùng `Pageable` offset |
+| Returns current page items | Yes | Yes |
+| Knows whether next page exists | Yes | Yes |
+| Knows total records / total pages | Yes | No total in contract |
+| Suits numbered-page UIs 1, 2, 3…N | Usually better | Less suited if UI must display N |
+| Avoids count query | Not guaranteed; typically needs count | Typically avoids count |
+| Solves deep offset | No | No; `Slice` can still use offset `Pageable` |
 
-**Quan trọng:** chuyển từ `Page` sang `Slice` **có thể giảm chi phí COUNT**, nhưng **không khắc phục OFFSET sâu** và **không loại trừ trùng/bỏ sót khi dữ liệu biến động**. Mỗi vấn đề có nguyên nhân riêng.
+**Important:** switching from `Page` to `Slice` **can eliminate COUNT overhead**, yet **does not fix deep OFFSET** and **does not eliminate duplicates/skips when data mutates**. Each problem has a distinct root cause.
 
-## 12. Khi offset không còn phù hợp: keyset/cursor pagination
+## 12. When offset no longer fits: keyset/cursor pagination
 
-Nếu khách hàng cần cuộn qua feed hàng triệu bản ghi có sự kiện mới liên tục, **keyset pagination** thường phù hợp hơn. Thay vì hỏi “bỏ qua 99.980 hàng”, client hỏi “lấy 20 hàng đứng sau item cuối cùng tôi đã nhận theo thứ tự này”.
+If users scroll through feeds of millions of records with continuous new events, **keyset pagination** is usually more suitable. Instead of asking "skip 99,980 rows", the client asks "fetch 20 rows following the last item I received in this order".
 
-Giả sử sort:
+Suppose the sort is:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Client đã nhận item cuối cùng có:
+The client received a last item with:
 
 ```json
 {"createdAt":"2026-11-18T10:00:00Z","id":900}
 ```
 
-Trang kế tiếp có thể truy vấn:
+The next page can query:
 
 ```sql
 SELECT id, created_at, status
@@ -638,7 +638,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size;
 ```
 
-Cú pháp so sánh tuple dùng được ở một số DB như PostgreSQL; với DB khác có thể biểu diễn rõ:
+Tuple comparison syntax works in some DBs like PostgreSQL; other DBs can express it explicitly:
 
 ```sql
 AND (
@@ -647,60 +647,60 @@ AND (
 )
 ```
 
-Điều kiện `<` khớp với thứ tự **giảm dần** của cả hai trường. Nếu sort theo nhiều trường có chiều tăng/giảm khác nhau, toán tử và điều kiện seek phải được thiết kế tương ứng.
+The `<` condition matches **descending** order on both fields. If sorting across multiple fields with mixed ascending/descending directions, operators and seek predicates must be tailored accordingly.
 
-### Offset và keyset theo nhu cầu
+### Offset vs. keyset by requirement
 
-| Tiêu chí | Offset/page | Keyset/cursor |
+| Criterion | Offset/page | Keyset/cursor |
 | --- | --- | --- |
-| Nhảy trực tiếp đến trang 5000 | Dễ biểu diễn, nhưng truy vấn có thể rất đắt. | Không thuận tiện; thường duyệt tuần tự. |
-| Tải sâu | Có thể phải bỏ qua nhiều hàng. | Thường dùng index để tìm tiếp sau khóa, tránh skip số lượng lớn. |
-| Chèn mới ở đầu giữa hai lần đọc | Có thể trùng/bỏ sót do vị trí dịch. | Với khóa sort ổn định và điều kiện seek đúng, thường tránh hiện tượng dịch vị trí. |
-| Xóa bản ghi đã đọc | Có thể làm offset thay đổi. | Thường tiếp tục theo khóa cuối, không phụ thuộc vị trí hàng bị xóa. |
-| Field sort của bản ghi thay đổi | Có nguy cơ trùng/bỏ sót. | Vẫn có nguy cơ nếu khóa sort **không bất biến**; cần thiết kế thêm. |
-| Total pages và số trang bất kỳ | Tự nhiên hơn. | Không tự có; cần count riêng nếu cần. |
-| Thiết kế client | Đơn giản `page/size`. | Phải giữ cursor/next token và điều kiện filter/sort. |
+| Jumping directly to page 5000 | Easy to express, though queries can be very expensive. | Inconvenient; primarily sequential traversal. |
+| Deep loading | Often skips many rows. | Typically uses an index to seek past the key, avoiding massive skips. |
+| Head inserts between reads | Can duplicate/skip due to positional shift. | With stable sort keys and proper seek predicates, typically avoids positional shifting. |
+| Deleting previously read rows | Can shift offsets. | Typically resumes from last key regardless of deleted row positions. |
+| Sort field mutated on a row | Risk of duplicates/skips. | **Still carries risk** if sort keys are **mutable**; needs extra design. |
+| Total pages and arbitrary page numbers | More natural. | Not inherent; requires separate count if needed. |
+| Client design | Simple `page/size`. | Must track cursor/next token and filter/sort context. |
 
-Cursor nên là **token opaque** chứa (hoặc tham chiếu tới) khóa seek, sort/filter, phạm vi người dùng/tenant, version và thời hạn nếu cần. Nếu token cho client tự sửa được, phải bảo vệ tính toàn vẹn và authorization; nhiều hệ thống ký token hoặc dùng server-side state. Không đưa thông tin nhạy cảm thô vào token có thể bị đọc.
+A cursor should be an **opaque token** containing (or referencing) seek keys, sort/filter context, user/tenant scope, version, and expiration if needed. If tokens are client-mutable, protect integrity and authorization; many systems sign tokens or use server-side state. Never place raw sensitive information in readable tokens.
 
-Keyset **không tự động là snapshot**. Nếu record thay đổi khóa sắp xếp hoặc bị xóa trong lúc duyệt, cần hiểu yêu cầu nghiệp vụ và xác định liệu có chấp nhận dữ liệu mới/đã sửa hay phải dùng snapshot/export job.
+Keyset **is not automatically a snapshot**. If a record's sort key changes or it is deleted during traversal, understand business requirements and decide whether new/edited items are acceptable or a snapshot/export job is required.
 
-## 13. Đánh đổi: API cho dashboard, infinite scroll và export
+## 13. Trade-offs: APIs for dashboards, infinite scroll, and exports
 
-| Use case | Gợi ý mặc định | Lý do |
+| Use case | Default recommendation | Reason |
 | --- | --- | --- |
-| Bảng quản trị vài nghìn bản ghi có filter, người dùng chọn trang 1–20. | `page/size`, sort xác định, `Page` khi thật sự cần total. | Dễ tích hợp UI số trang và nhảy trang. |
-| Nút “Tải thêm” trong danh sách vừa, không cần biết trang cuối. | `offset/limit` hoặc `Slice`. | Contract đơn giản, có `hasNext`, giảm count nếu không cần. |
-| News feed, hoạt động gần thời gian thực, nhiều triệu bản ghi. | Keyset/cursor với khóa sort ổn định. | Tránh chi phí skip sâu, giảm trùng/bỏ sót do insert đầu. |
-| Xuất tất cả đơn hàng cho đối soát. | **Export job/snapshot** hoặc xử lý batch có checkpoint. | Cần completeness nhất quán, retry/resume và không quá tải API tương tác. |
-| Danh sách tìm kiếm phức tạp nhiều filter và total lớn. | Phân trang phù hợp khả năng search engine, đánh giá count estimate và giới hạn deep page. | Count/sort có thể rất đắt; không phải lúc nào relational offset cũng tốt. |
-| Danh sách theo tenant cần kiểm soát quyền. | Bất kỳ phương án nào, nhưng filter authorization là điều kiện bắt buộc. | Không để pagination làm lộ số lượng/tài nguyên tenant khác. |
+| Admin table of a few thousand rows with filters, user picks pages 1–20 | `page/size`, deterministic sort, `Page` when total is truly needed. | Easy integration with numbered-page UIs and page jumping. |
+| "Load more" button in a medium list without needing last page | `offset/limit` or `Slice`. | Simple contract, provides `hasNext`, avoids unneeded count. |
+| News feed, near-real-time activity, millions of records | Keyset/cursor with stable sort keys. | Avoids deep-skip cost, minimizes duplicates/skips from head inserts. |
+| Exporting all orders for reconciliation | **Export job/snapshot** or checkpointed batch processing. | Needs consistent completeness, retry/resume, and avoids overloading interactive APIs. |
+| Complex search list with many filters and huge totals | Search-engine-aligned pagination, evaluate estimated counts and cap deep pages. | Counts/sorts can be very costly; relational offset is not always ideal. |
+| Tenant-scoped lists requiring access control | Any option, with mandatory authorization filtering. | Prevent pagination from leaking other tenants' counts or resources. |
 
-Lựa chọn không chỉ dựa trên số lượng bản ghi. **Tần suất chèn/xóa, nhu cầu nhảy trang, yêu cầu nhất quán và kiểu truy vấn** có thể quan trọng hơn tổng dữ liệu.
+The choice does not depend solely on row count. **Insert/delete rates, page-jumping needs, consistency requirements, and query shapes** often outweigh total data volume.
 
-### Đánh đổi giữa chức năng và chi phí
+### Feature vs. cost trade-offs
 
-- **Page number + exact total:** hữu ích cho UI quản lý nhưng count query có thể tốn tiền/latency.
-- **Slice + hasNext:** nhẹ hơn khi không cần trang cuối, nhưng chưa giải quyết offset sâu.
-- **Keyset/cursor:** tốt cho duyệt tuần tự, nhưng phức tạp hơn cho sort động và yêu cầu “nhảy đến trang N”.
-- **Snapshot/export:** đạt độ đầy đủ nhất quán cho báo cáo quan trọng nhưng tốn storage, lifecycle và thời gian chuẩn bị.
+- **Page number + exact total:** helpful for management UIs, yet count queries add cost and latency.
+- **Slice + hasNext:** lighter when last page is unneeded, yet does not solve deep offsets.
+- **Keyset/cursor:** great for sequential traversal, yet more complex for dynamic sorts and "jump to page N".
+- **Snapshot/export:** achieves consistent completeness for critical reports, at the cost of storage, lifecycle, and preparation time.
 
-Không có một kiểu phân trang tốt nhất cho tất cả endpoint. Hãy chọn dựa trên **mục tiêu truy vấn và SLO**: ví dụ p95 dưới 300 ms cho 95% yêu cầu danh sách tương tác ở dữ liệu/tải đại diện, còn export có thể được xử lý bất đồng bộ.
+No single pagination style wins for every endpoint. Choose based on **query goals and SLOs**: for example, p95 under 300 ms for 95% of interactive list requests under representative data/load, while offloading exports asynchronously.
 
-## 14. Bảo mật, cache, validation và lỗi hợp đồng
+## 14. Security, caching, validation, and contract errors
 
-### 14.1 Validation tham số
+### 14.1 Parameter validation
 
-Các ví dụ API thường cần từ chối:
+Example APIs normally must reject:
 
-- `page=0` hoặc `page=-3` trong API 1-based.
-- `size=0`, `size=-10`, `size=100000` vượt chính sách.
-- `offset=-1` hoặc `offset` không phải số nguyên.
-- Phép tính `page×size` vượt phạm vi số được hỗ trợ hoặc vượt ngưỡng deep pagination của dịch vụ.
-- `sort` là field không nằm trong allowlist hoặc tổ hợp sort không được hỗ trợ.
-- Bộ lọc ngày không hợp lệ, ví dụ `createdFrom` sau `createdTo`, theo contract.
+- `page=0` or `page=-3` in a 1-based API.
+- `size=0`, `size=-10`, `size=100000` exceeding policy.
+- `offset=-1` or non-integer `offset`.
+- `page×size` overflowing supported numeric bounds or exceeding the service's deep-pagination cap.
+- `sort` naming a field outside the allowlist or an unsupported sort combination.
+- Invalid date filters, e.g., `createdFrom` after `createdTo`, per contract.
 
-Ví dụ Problem Details:
+Problem Details example:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -718,11 +718,11 @@ Content-Type: application/problem+json
 }
 ```
 
-Một `page` hợp lệ nhưng nằm sau trang cuối thường trả `200 OK` với mảng rỗng như đã quy định; phân biệt điều đó với **tham số sai** và **trang bị từ chối vì vượt ngưỡng sâu**.
+A valid `page` past the last page normally returns `200 OK` with an empty array as defined; distinguish that from **invalid parameters** and **pages rejected for exceeding depth caps**.
 
-### 14.2 Tenant isolation và không tiết lộ metadata
+### 14.2 Tenant isolation and avoiding metadata leaks
 
-Một truy vấn như sau là sai về phạm vi bảo mật nếu client có thể tự chọn `tenantId`:
+A query like this breaks security boundaries if clients can choose `tenantId` freely:
 
 ```sql
 SELECT * FROM orders
@@ -731,123 +731,123 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size OFFSET :offset;
 ```
 
-Phải lấy tenant scope từ **thông tin xác thực/ủy quyền đã xác minh**, hoặc kiểm tra quyền truy vấn tenant cụ thể trước khi thực hiện. `totalElements` cũng có thể làm lộ số bản ghi của người khác nếu count không áp cùng điều kiện. Tên file export, Link header và metadata cũng là dữ liệu cần kiểm soát.
+Derive tenant scope from **verified authentication/authorization context**, or check permission on the specific tenant before executing. `totalElements` can also leak another tenant's record count if count omits the same predicates. Export filenames, `Link` headers, and metadata must likewise be guarded.
 
-### 14.3 Cache và GET
+### 14.3 Caching and GET
 
-`GET` phân trang là thao tác đọc; có thể sử dụng HTTP caching nếu dữ liệu và mô hình quyền cho phép. Nhưng một trang `page=1` với sort mới nhất có thể đổi sau mỗi đơn hàng được thêm, nên TTL và invalidation cần phù hợp. ETag cho toàn trang không nhất thiết là ETag cho từng order.
+Paginated `GET` is a read operation; HTTP caching can be used if data and permission models permit. However, `page=1` sorted newest first changes on every new order, so TTLs and invalidation must fit. A page ETag is not an ETag for individual orders.
 
-Với danh sách đơn hàng cá nhân, `Cache-Control: private, no-store` là lựa chọn bảo thủ; với catalog công khai ít thay đổi, có thể chọn `public`/TTL/ETag có điều kiện. Cache key phải phân biệt filter, sort, page/offset, size, vùng quyền truy cập và representation.
+For personal order lists, `Cache-Control: private, no-store` is a conservative default; for rarely changing public catalogs, `public`/TTL/conditional ETags may work. Cache keys must distinguish filter, sort, page/offset, size, access scope, and representation.
 
-### 14.4 Thứ tự mặc định rõ ràng
+### 14.4 Clear default ordering
 
-Nếu API không công bố sort, client có thể tưởng kết quả “theo thứ tự tạo” trong khi database trả thứ tự khác. **Bắt buộc có default sort được định nghĩa** trong contract, ví dụ mới nhất trước theo `createdAt DESC,id DESC`. Nếu cho sort theo giá, bổ sung tie-breaker `id` và index/plan phù hợp với kiểu lọc đó.
+If an API omits default sort from its contract, clients may assume "creation order" while the database returns arbitrary order. **A default sort must be defined** in the contract, e.g., newest first via `createdAt DESC,id DESC`. If sorting by price is permitted, append the `id` tie-breaker and ensure matching indexes/plans.
 
-## 15. Kiểm thử API phân trang và kiểm tra performance
+## 15. Testing paginated APIs and verifying performance
 
-Không chỉ unit test công thức offset. Cần kiểm tra **hợp đồng HTTP, kết quả SQL, tương tác đồng thời và tải thực**.
+Do not stop at unit-testing offset arithmetic. Verify **HTTP contracts, SQL results, concurrent interactions, and realistic load**.
 
-| Test | Chuẩn bị | Kỳ vọng |
+| Test | Setup | Expected |
 | --- | --- | --- |
-| T01 — trang đầu | 127 đơn, `page=1,size=20`. | 20 items đúng sort; metadata 1-based, offset thực 0. |
-| T02 — trang thứ ba | 127 đơn, `page=3,size=20`. | Items vị trí 41–60 sau filter/sort; không trùng trong tập tĩnh. |
-| T03 — trang cuối | 127 đơn, `page=7,size=20`. | 7 items, `hasNext=false`, `totalPages=7`. |
-| T04 — vượt trang cuối | 127 đơn, `page=8,size=20`. | `200` và `items=[]` theo contract; metadata nhất quán. |
-| T05 — collection rỗng | Không có đơn hợp lệ. | `items=[]`, `totalElements=0`, `totalPages=0`. |
-| T06 — số trang không hợp lệ | `page=0` hoặc âm ở API 1-based. | `400` và `code` ổn định. |
-| T07 — size sai | `size=0` hoặc `size=101` với max 100. | `400`, không truy vấn toàn bộ dữ liệu. |
-| T08 — trùng timestamp | Nhiều đơn có `createdAt` giống nhau. | Thứ tự cuối cùng xác định theo `id`; không lệ thuộc plan. |
-| T09 — filter + pagination | `status=PAID`, nhiều đơn trạng thái khác. | `items` và `totalElements` chỉ gồm đơn hợp lệ. |
-| T10 — tenant isolation | Hai tenant có ID/order giống kiểu dữ liệu. | Tenant A không thấy items hoặc total của B. |
-| T11 — insert giữa hai request | Đọc trang 1, insert bản ghi mới ở đầu, đọc trang 2. | Tài liệu hóa khả năng lặp/đổi vị trí; nếu yêu cầu không trùng phải dùng cơ chế khác. |
-| T12 — delete giữa hai request | Đọc trang 1, xóa bản ghi đầu, đọc trang 2. | Tài liệu hóa nguy cơ bỏ sót; không tuyên bố consistency vượt khả năng. |
-| T13 — page deep | `page=5000,size=20` hoặc ngưỡng thực tế. | Đúng chính sách giới hạn; không để query phá SLO của hệ thống. |
-| T14 — query count | Bộ lọc có join/soft delete. | Đếm đúng số **resource**, không đếm hàng join bị trùng. |
-| T15 — Slice | Tập kết quả có đúng 20 rồi 21 bản ghi. | `hasNext` đúng ở cả biên; không cần total. |
-| T16 — sort không hợp lệ | `sort=privateField` hoặc tên field không hỗ trợ. | `400`; không đưa vào SQL tùy ý. |
-| T17 — cache | Hai URL filter/page khác nhau, hai principal khác nhau. | Không trả nhầm cache giữa các query/user. |
-| T18 — response link | Có next/prev với filter đang áp dụng. | Link giữ đúng trạng thái query và encode URL hợp lệ. |
+| T01 — first page | 127 orders, `page=1,size=20`. | 20 items properly sorted; 1-based metadata, effective offset 0. |
+| T02 — third page | 127 orders, `page=3,size=20`. | Items 41–60 after filter/sort; no duplicates on static set. |
+| T03 — last page | 127 orders, `page=7,size=20`. | 7 items, `hasNext=false`, `totalPages=7`. |
+| T04 — past last page | 127 orders, `page=8,size=20`. | `200` and `items=[]` per contract; consistent metadata. |
+| T05 — empty collection | Zero valid orders. | `items=[]`, `totalElements=0`, `totalPages=0`. |
+| T06 — invalid page number | `page=0` or negative in 1-based API. | `400` and stable `code`. |
+| T07 — invalid size | `size=0` or `size=101` when max is 100. | `400`, does not query full dataset. |
+| T08 — tied timestamps | Multiple orders sharing `createdAt`. | Final order deterministic via `id`; independent of query plan. |
+| T09 — filter + pagination | `status=PAID`, orders in other statuses present. | `items` and `totalElements` include only matching orders. |
+| T10 — tenant isolation | Two tenants with matching data shapes. | Tenant A never sees B's items or total. |
+| T11 — insert between requests | Read page 1, insert new item at top, read page 2. | Document possible duplicate/shift; use another mechanism if zero-duplicate is required. |
+| T12 — delete between requests | Read page 1, delete first item, read page 2. | Document skip risk; do not claim consistency beyond capability. |
+| T13 — deep page | `page=5000,size=20` or configured threshold. | Enforces cap policy; prevents query from breaking SLO. |
+| T14 — count query | Filters with joins/soft delete. | Counts exact **resources**, not duplicated joined rows. |
+| T15 — Slice | Result set of exact 20 then 21 items. | `hasNext` accurate at both boundaries; no total needed. |
+| T16 — invalid sort | `sort=privateField` or unsupported field name. | `400`; never interpolated into SQL. |
+| T17 — cache | Distinct filter/page URLs, distinct principals. | Never serves wrong cached response across queries/users. |
+| T18 — response links | Next/prev links with active filters. | Links preserve query state and valid URL encoding. |
 
-### Kiểm chứng hiệu năng
+### Performance verification
 
-Chạy trên dữ liệu gần với production về số bản ghi và phân bố tenant/filter:
+Run against production-like row counts and tenant/filter distributions:
 
-1. Chuẩn bị dữ liệu lớn, bao gồm tenant nhỏ và tenant lớn, nhiều timestamp trùng nhau, đủ hàng để có trang sâu.
-2. Đo cùng kích thước trang ở `page=1`, `page=20`, `page=500` và `page=5000` nếu trong phạm vi được phép.
-3. Bật log/trace SQL để phân biệt thời gian query items, count, serialize và network.
-4. So `EXPLAIN/EXPLAIN ANALYZE`, index scan, sort, row count, CPU, I/O và latency khi có nhiều truy vấn đồng thời.
-5. Thử `Page` và `Slice` cho endpoint không cần total; quan sát giảm count và xem deep offset có còn chậm không.
-6. Thử keyset với cùng filter/sort nếu cần duyệt sâu; so latency và tính đúng khi chèn/xóa.
-7. Ghi điều kiện test và giới hạn kết luận (cache nóng/lạnh, DB phiên bản nào, số tenant, size, concurrent clients).
+1. Prepare large data including small and large tenants, numerous tied timestamps, and enough rows for deep pages.
+2. Measure the same page size at `page=1`, `page=20`, `page=500`, and `page=5000` if permitted.
+3. Enable SQL logging/tracing to separate item-query, count-query, serialization, and network time.
+4. Compare `EXPLAIN/EXPLAIN ANALYZE`, index scans, sorts, row counts, CPU, I/O, and latency under concurrent queries.
+5. Compare `Page` vs. `Slice` on endpoints not needing totals; observe reduced count work and check whether deep offsets remain slow.
+6. Test keyset with identical filters/sorts if deep traversal is needed; compare latency and correctness under inserts/deletes.
+7. Record test conditions and scope of conclusions (warm/cold cache, DB version, tenant count, sizes, concurrent clients).
 
-Không đưa ra kết luận chỉ từ vài query trên bảng 100 hàng. SQL plan có thể thay đổi khi tập dữ liệu lớn lên hoặc khi pattern filter khác đi.
+Do not draw performance conclusions from a few queries on a 100-row table. SQL query plans shift as datasets grow or filter patterns change.
 
-## 16. Bài thực hành: chọn API phân trang cho danh sách sản phẩm
+## 16. Practice exercise: choosing pagination for a product catalog
 
-Bạn đang thiết kế `GET /api/products` cho ứng dụng thương mại điện tử. Người dùng có thể lọc theo `category`, khoảng giá, sort theo giá/tên/thời điểm cập nhật, xem bảng quản trị với số trang, hoặc cuộn vô hạn trong app mobile. Catalog có **2 triệu sản phẩm**, khoảng **10.000 sản phẩm mới/cập nhật mỗi ngày**, và nhiều sản phẩm cùng giá.
+You are designing `GET /api/products` for an e-commerce app. Users can filter by `category`, price range, sort by price/name/update time, browse a numbered admin table, or infinitely scroll in a mobile app. The catalog holds **2 million products**, with roughly **10,000 new/updated products per day**, and many products share the same price.
 
-### Phần A — Thiết kế hợp đồng offset và page number
+### Part A — Designing the offset and page-number contract
 
-1. Chọn convention `page` 0-based hay 1-based, mặc định `size`, kích thước tối đa và sort mặc định.
-2. Với `totalElements=263` và `size=25`, tính `totalPages`, `offset` của trang thứ 5 trong API 1-based và số phần tử ở trang cuối.
-3. Định nghĩa response cho collection rỗng, trang hợp lệ vượt cuối, `size=0` và sort field chưa hỗ trợ.
-4. Định nghĩa Link header next/prev giữ đủ filter, sort, page/size.
-5. Thảo luận liệu API có cần `totalElements` chính xác mỗi request hay có thể chỉ có `hasNext`.
+1. Choose 0-based or 1-based `page`, default `size`, max size, and default sort.
+2. With `totalElements=263` and `size=25`, compute `totalPages`, the `offset` of page 5 in a 1-based API, and the item count on the last page.
+3. Define responses for an empty collection, valid page past the end, `size=0`, and unsupported sort field.
+4. Define `Link` headers for next/prev preserving all filters, sort, and page/size.
+5. Discuss whether the API needs exact `totalElements` on every request or can return `hasNext` only.
 
-### Phần B — Phân tích hiệu năng
+### Part B — Performance analysis
 
-Giả sử client request trang **8000**, `size=25`, filter category và sort theo giá tăng dần. Hãy:
+Suppose a client requests page **8000**, `size=25`, filtering by category and sorting by ascending price. Do the following:
 
-1. Tính offset.
-2. Đề xuất `ORDER BY price ASC,id ASC` để xử lý nhiều sản phẩm cùng giá.
-3. Viết SQL `LIMIT/OFFSET` theo filter và sort, đề xuất index phù hợp với access pattern.
-4. Giải thích những chi phí có thể xuất hiện dù index tồn tại.
-5. Đề xuất cách dùng `EXPLAIN` và số liệu p95 để xác nhận nhận định, không dự đoán tốc độ chỉ bằng lý thuyết.
+1. Compute the offset.
+2. Propose `ORDER BY price ASC,id ASC` to handle products with identical prices.
+3. Write parameterized `LIMIT/OFFSET` SQL with the filter and sort, and propose an index matching the access pattern.
+4. Explain costs that can still arise even when the index exists.
+5. Describe how to use `EXPLAIN` and p95 metrics to verify claims rather than guessing speed theoretically.
 
-### Phần C — Đổi sang keyset cho mobile
+### Part C — Switching to keyset for mobile
 
-Thiết kế endpoint sử dụng `cursor` thay cho `page`. Cursor chứa giá và ID của sản phẩm cuối; tìm trang kế tiếp theo `(price,id) > (:last_price,:last_id)` với sort tăng dần. Thêm chính sách cho trường hợp giá sản phẩm đổi trong lúc duyệt và cho cursor thuộc filter/category khác.
+Design an endpoint using `cursor` instead of `page`. The cursor stores the price and ID of the last product; query the next page using `(price,id) > (:last_price,:last_id)` for ascending sort. Add policies for product prices changing mid-traversal and for cursors sent with a different filter/category.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- Với 263 bản ghi, size 25: \(\lceil 263/25\rceil = 11\) trang; offset trang 5 là \((5-1)\times 25=100\); trang 11 còn **13** bản ghi.
-- Trang 8000, size 25, API 1-based: offset \((8000-1)\times25=199975\).
-- `ORDER BY price ASC,id ASC` bảo đảm tie-breaker, nhưng giá thay đổi vẫn có thể dịch bản ghi qua vị trí/cursor.
-- Với filter `category_id`, index minh họa `(category_id, price ASC, id ASC)` có thể hỗ trợ thứ tự; cần đo thực tế và kiểm tra các filter phụ.
-- Đối với mobile feed, keyset/cursor thường tốt hơn offset sâu; phải giữ điều kiện filter/sort nhất quán với token, xử lý thay đổi khóa sort và xác minh quyền của client.
-- Nếu report cần duyệt **đầy đủ chính xác tập sản phẩm tại một thời điểm**, xem xét snapshot/export thay vì chỉ đổi từ offset sang cursor.
+- For 263 records, size 25: \(\lceil 263/25\rceil = 11\) pages; page 5 offset is \((5-1)\times 25=100\); page 11 has **13** records.
+- Page 8000, size 25, 1-based API: offset \((8000-1)\times25=199975\).
+- `ORDER BY price ASC,id ASC` guarantees tie-breaking, though price updates can still shift items across positions/cursors.
+- With `category_id` filtering, an illustrative index `(category_id, price ASC, id ASC)` can support the order; measure in practice and verify secondary filters.
+- For mobile feeds, keyset/cursor usually outperforms deep offset; keep filter/sort consistent with the token, handle mutable sort keys, and verify client permissions.
+- If a report needs an **exact complete product set at one point in time**, consider snapshot/export rather than merely switching from offset to cursor.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không `ORDER BY` nhưng dùng `LIMIT/OFFSET`. | Thứ tự có thể đổi giữa các request. | Định nghĩa sort mặc định và tie-breaker duy nhất. |
-| `ORDER BY created_at` mà không có khóa phụ. | Nhiều timestamp bằng nhau có thể đổi thứ tự. | Thêm `id`/unique key cùng chiều sort phù hợp. |
-| Nhầm page 1-based với `PageRequest` 0-based. | Lệch trang đầu và mọi trang tiếp theo. | Chuyển `page - 1` rõ ràng ở API boundary. |
-| Nghĩ page number nhanh hơn offset. | Deep page vẫn phải skip nhiều hàng. | Hiểu page là dạng biểu diễn của offset. |
-| Cho `size` rất lớn hoặc không giới hạn. | Tăng DB load, memory, serialization và network. | Mặc định và giới hạn max; validation chuẩn. |
-| Dùng `Slice` rồi tuyên bố deep pagination đã được giải quyết. | Chỉ giảm count, offset vẫn sâu. | Chuyển keyset/cursor khi cần. |
-| Đếm bằng join mà không tránh trùng ID. | `totalElements` sai, số trang hiển thị sai. | Kiểm tra cardinality, count distinct hoặc query phù hợp. |
-| Count không áp tenant filter. | Lộ số lượng tài nguyên của tenant khác. | Áp cùng authorization/filter vào items và count. |
-| Coi pagination luôn nhất quán khi có insert/delete. | Lặp/bỏ sót bản ghi. | Công bố tính live, dùng keyset/snapshot theo yêu cầu. |
-| Cho sort field tùy ý. | Query chậm khó dự đoán, có thể lộ field không mong muốn. | Allowlist + map alias + index/test. |
-| Mặc định `404` hoặc `416` cho mọi trang vượt cuối. | Phá hợp đồng và nhầm ngữ nghĩa HTTP. | `200` với mảng rỗng hoặc chính sách rõ, phân biệt input sai. |
-| Cache page 1 riêng tư như dữ liệu công khai. | Rò rỉ dữ liệu và sai freshness. | Scope cache theo auth/query, đặt Cache-Control phù hợp. |
+| Using `LIMIT/OFFSET` without `ORDER BY`. | Ordering can shift between requests. | Define default sort and a unique tie-breaker. |
+| `ORDER BY created_at` without a secondary key. | Identical timestamps can swap order. | Add `id`/unique key with matching direction. |
+| Confusing 1-based pages with 0-based `PageRequest`. | Off-by-one on first and all subsequent pages. | Explicitly convert `page - 1` at the API boundary. |
+| Thinking page numbers are faster than offsets. | Deep pages still skip just as many rows. | Recognize page is simply a wrapper over offset. |
+| Allowing huge or unbounded `size`. | High DB load, memory, serialization, and network costs. | Set defaults, max caps, and strict validation. |
+| Using `Slice` and claiming deep pagination is solved. | Only skips COUNT; offset remains deep. | Switch to keyset/cursor when required. |
+| Counting across joins without deduplicating IDs. | Wrong `totalElements` and wrong page count. | Check cardinality, use count distinct or better queries. |
+| Omitting tenant filter from count. | Leaks resource counts of other tenants. | Apply identical authorization/filters to items and count. |
+| Assuming pagination stays consistent under inserts/deletes. | Duplicated or skipped records. | Publish live semantics, use keyset/snapshots as needed. |
+| Allowing arbitrary sort fields. | Unpredictable slow queries, possible field exposure. | Allowlist + alias map + index/tests. |
+| Returning `404` or `416` by default for pages past the end. | Breaks contracts and misuses HTTP semantics. | Return `200` with empty array or explicit policy, separate from bad inputs. |
+| Caching private page 1 as public data. | Data leakage and stale freshness. | Scope caches by auth/query, set proper `Cache-Control`. |
 
-## 18. Checklist áp dụng cho endpoint danh sách
+## 18. Checklist for list endpoints
 
-- [ ] Tên query parameters và quy ước `page`/`offset` được thống nhất; biết trang bắt đầu từ 0 hay 1.
-- [ ] Mặc định, min/max `size` và chính sách giới hạn deep pagination được công bố.
-- [ ] Filter và authorization áp dụng trước limit, nhất quán giữa items và count.
-- [ ] Sort có thứ tự xác định, tie-breaker duy nhất, xử lý NULL/collation khi cần.
-- [ ] Các trang đầu/cuối/rỗng/vượt cuối có response theo contract và test.
-- [ ] API định nghĩa có cần `totalElements`/`totalPages` hay chỉ cần `hasNext`.
-- [ ] Đã đo latency count và page sâu trên dữ liệu/tải đại diện, kiểm tra index/plan.
-- [ ] Client hiểu khả năng trùng/bỏ sót khi collection thay đổi giữa requests.
-- [ ] Đã cân nhắc keyset/cursor hoặc snapshot khi yêu cầu duyệt sâu và nhất quán.
-- [ ] Link next/prev giữ nguyên filter, sort, size, và giới hạn quyền truy cập.
-- [ ] Problem Details và OpenAPI mô tả tham số sai/không hỗ trợ và giới hạn.
-- [ ] Đã kiểm tra cache/ETag cho dữ liệu theo tenant và trạng thái cập nhật thường xuyên.
-- [ ] Có integration tests cho sorting, security, concurrent changes và performance bottleneck.
+- [ ] Query parameter names and `page`/`offset` conventions are agreed; 0-based vs. 1-based is clear.
+- [ ] Defaults, min/max `size`, and deep pagination cap policies are published.
+- [ ] Filters and authorization apply before limit, consistently across items and count.
+- [ ] Sort is deterministic with a unique tie-breaker and explicit NULL/collation handling when needed.
+- [ ] First, last, empty, and past-end pages return contract-compliant responses and have tests.
+- [ ] API decides whether `totalElements`/`totalPages` are required or `hasNext` suffices.
+- [ ] Measured count and deep-page latency on representative data/load; verified indexes and query plans.
+- [ ] Clients understand duplicate/skip risks when the collection mutates between requests.
+- [ ] Considered keyset/cursor or snapshots when deep traversal and consistency are required.
+- [ ] Next/prev links preserve filters, sort, size, and access boundaries.
+- [ ] Problem Details and OpenAPI document invalid/unsupported parameters and bounds.
+- [ ] Verified caching/ETags for tenant-scoped data and frequent updates.
+- [ ] Wrote integration tests covering sorting, security, concurrent mutations, and performance bottlenecks.
 
-**Điểm cốt lõi:** `offset/limit` và `page/size` chủ yếu khác nhau về **cách client diễn đạt vị trí**, không khác nhau về bản chất bỏ qua hàng. Khi collection nhỏ và tương đối ổn định, chúng đơn giản và hiệu quả. Khi tập dữ liệu lớn hoặc thay đổi liên tục, chi phí của offset sâu và hiện tượng dịch vị trí khiến keyset/cursor, snapshot hoặc export job đáng cân nhắc. Một API phân trang tốt phải nói rõ **thứ tự, tính nhất quán, chi phí và hợp đồng xử lý của client**.
+**Core takeaway:** `offset/limit` and `page/size` differ mainly in **how clients express position**, not in the underlying row-skipping mechanic. For small, relatively stable collections, they are simple and effective. When datasets are large or continuously mutating, deep-offset costs and positional shifting make keyset/cursor, snapshots, or export jobs worth considering. A well-designed pagination API explicitly states **ordering, consistency guarantees, costs, and client handling contracts**.

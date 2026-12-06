@@ -1,20 +1,20 @@
-# Phân chia partition cho thành viên trong consumer group
+# Partition Assignment to Consumer Group Members
 
-Một consumer group có thể gồm nhiều consumer instance cùng đọc một hoặc nhiều topic. Kafka phân chia các partition mà group đăng ký cho những thành viên đang hoạt động. Mỗi partition tại một thời điểm chỉ được giao cho tối đa một member trong cùng group, nhờ đó các member có thể xử lý song song mà không cùng đọc một partition theo cơ chế group assignment thông thường.
+A consumer group can consist of multiple consumer instances reading one or more topics together. Kafka distributes the partitions subscribed by the group among its active members. At any given time, each partition is assigned to at most one member within the same group, allowing members to process in parallel without reading the same partition simultaneously under the standard group assignment mechanism.
 
-Việc phân chia partition ảnh hưởng trực tiếp đến khả năng song song, mức cân bằng tải, ordering và thời gian gián đoạn khi group rebalance. Muốn thiết kế group hợp lý, cần hiểu vai trò của group coordinator, group leader, partition assignor, các chiến lược Range/RoundRobin/Sticky và cách Kafka chuyển assignment khi member tham gia hoặc rời nhóm.
+Partition assignment directly affects parallelism, load balance, ordering, and interruption time during group rebalances. Designing an effective group requires understanding the roles of the group coordinator, group leader, partition assignor, the Range/RoundRobin/Sticky strategies, and how Kafka transfers assignments when members join or leave the group.
 
-## 1. Partition assignment là gì?
+## 1. What Is Partition Assignment?
 
-Giả sử topic `orders.events` có sáu partition và Payment Service chạy ba consumer instance với cùng `group.id=payment-service`. Kafka cần giao sáu partition cho ba member. Một assignment cân bằng có thể là:
+Suppose topic `orders.events` has six partitions and the Payment Service runs three consumer instances with the same `group.id=payment-service`. Kafka needs to assign the six partitions across the three members. A balanced assignment could look like:
 
-| Consumer member | Partition được giao |
+| Consumer member | Assigned partitions |
 |---|---|
 | `payment-1` | 0, 1 |
 | `payment-2` | 2, 3 |
 | `payment-3` | 4, 5 |
 
-Các member cùng group chia nhau công việc đọc topic. Nếu Reporting Service dùng group ID khác, group đó nhận assignment độc lập và vẫn đọc được toàn bộ sáu partition.
+Members of the same group share the work of reading the topic. If the Reporting Service uses a different group ID, that group receives an independent assignment and still reads all six partitions.
 
 ```mermaid
 flowchart TD
@@ -32,45 +32,45 @@ flowchart TD
     P5 --> C3
 ```
 
-Assignment được thực hiện riêng cho từng consumer group. Vì vậy, hai group đọc cùng topic không chia partition với nhau. Ví dụ Payment Service và Reporting Service đều có thể nhận mọi event từ `orders.events`, miễn là chúng dùng hai group ID khác nhau.
+Assignments are performed independently per consumer group. Therefore, two groups reading the same topic do not share partitions with each other. For example, both the Payment Service and the Reporting Service can receive every event from `orders.events`, provided they use different group IDs.
 
-## 2. Những quy tắc cơ bản của assignment
+## 2. Fundamental Assignment Rules
 
-### Một partition chỉ có một owner trong cùng group
+### One Partition Has Only One Owner Within the Same Group
 
-Với group assignment tự động, một partition tại một thời điểm được gán cho tối đa một member trong group. Một consumer có thể nhận nhiều partition; số partition không bắt buộc bằng số consumer.
+With automatic group assignment, a partition is assigned to at most one member in the group at a time. A consumer can receive multiple partitions; the partition count does not have to match the consumer count.
 
-Nếu topic có sáu partition và group có tám member cùng subscribe topic đó, tối đa sáu member có thể nhận partition; hai member còn lại không có partition để đọc. Thêm consumer vượt quá số partition không làm tăng khả năng đọc song song của topic đó.
+If a topic has six partitions and a group has eight members subscribed to that topic, at most six members can receive partitions; the remaining two members will have no partitions to read. Adding consumers beyond the partition count does not increase parallel reading capacity for that topic.
 
-### Một consumer có thể sở hữu nhiều partition
+### One Consumer Can Own Multiple Partitions
 
-Ví dụ topic có tám partition nhưng chỉ có hai member. Mỗi member có thể được giao bốn partition. Consumer poll các partition được giao và quản lý offset riêng cho từng topic-partition.
+For example, a topic has eight partitions but only two members. Each member can be assigned four partitions. The consumer polls its assigned partitions and manages offsets separately for each topic-partition.
 
-### Assignment phụ thuộc subscription
+### Assignment Depends on Subscriptions
 
-Consumer chỉ có thể nhận partition của topic mà nó đăng ký. Nếu các member trong group subscribe tập topic khác nhau, assignor phải phân chia partition sao cho member chỉ nhận partition thuộc subscription của mình. Khả năng cân bằng phụ thuộc tập subscription của các member và chiến lược assignor.
+A consumer can only receive partitions of topics it subscribes to. If members in a group subscribe to different sets of topics, the assignor must distribute partitions so that each member only receives partitions belonging to its subscriptions. Overall balance depends on the members' subscription sets and the assignor strategy.
 
-### Assignment không phải partition leadership
+### Assignment Is Not Partition Leadership
 
-Partition assignment quyết định **consumer member nào đọc partition** trong một group. Partition leader quyết định **broker nào phục vụ produce/fetch** cho partition. Đây là hai khái niệm khác nhau:
+Partition assignment determines **which consumer member reads a partition** within a group. Partition leadership determines **which broker serves produce/fetch requests** for a partition. These are two distinct concepts:
 
-- Group assignor giao partition cho consumer member.
-- Kafka broker leader phục vụ đọc/ghi dữ liệu của partition.
-- Consumer được giao partition vẫn kết nối đến broker đang phục vụ partition theo metadata của Kafka.
+- The group assignor assigns partitions to consumer members.
+- The Kafka broker leader serves reads and writes for the partition.
+- A consumer assigned a partition still connects to the broker serving that partition according to Kafka metadata.
 
-## 3. Các vai trò trong quá trình phân chia partition
+## 3. Roles in the Partition Assignment Process
 
-Trong consumer group theo giao thức classic, có ba vai trò cần phân biệt:
+In the classic consumer group protocol, three roles must be distinguished:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Group coordinator | Broker quản lý trạng thái group, heartbeat, thành viên, rebalance và offset commit |
-| Group leader | Một consumer member được chọn trong group; nhận subscription metadata và tính assignment theo assignor |
-| Partition assignor | Thuật toán quyết định partition nào được giao cho member nào |
+| Group coordinator | Broker managing group state, heartbeats, membership, rebalances, and offset commits |
+| Group leader | A consumer member elected within the group; receives subscription metadata and computes assignments using the assignor |
+| Partition assignor | Algorithm determining which partition is assigned to which member |
 
-Group coordinator được xác định dựa trên `group.id` và partition tương ứng trong topic nội bộ `__consumer_offsets`. Consumer gửi các yêu cầu tham gia group, heartbeat và commit offset tới coordinator. Coordinator điều phối các bước của giao thức group.
+The group coordinator is determined based on `group.id` and the corresponding partition in the internal `__consumer_offsets` topic. Consumers send group join requests, heartbeats, and offset commits to the coordinator. The coordinator orchestrates the steps of the group protocol.
 
-Trong giao thức classic, một member được chọn làm group leader. Member này nhận thông tin subscription của các thành viên và chạy partition assignor để tạo assignment. Kết quả được gửi lại coordinator rồi coordinator phân phối assignment cho từng member. Group leader ở đây là consumer instance, không phải KRaft controller và cũng không phải partition leader của topic.
+In the classic protocol, one member is elected as the group leader. This member receives the subscription information of all members and runs the partition assignor to compute the assignment. The result is sent back to the coordinator, which then distributes the assignment to each member. The group leader here is a consumer instance, not the KRaft controller and not a topic partition leader.
 
 ```mermaid
 sequenceDiagram
@@ -80,161 +80,161 @@ sequenceDiagram
     participant L as Group leader member
     C1->>G: JoinGroup + subscription
     C2->>G: JoinGroup + subscription
-    G-->>C1: Chọn group leader
+    G-->>C1: Elect group leader
     G-->>L: Member subscriptions
-    L->>L: Chạy partition assignor
+    L->>L: Run partition assignor
     L->>G: SyncGroup + assignments
-    G-->>C1: Assignment của member 1
-    G-->>C2: Assignment của member 2
+    G-->>C1: Member 1 assignment
+    G-->>C2: Member 2 assignment
     C1->>G: Heartbeat
     C2->>G: Heartbeat
 ```
 
-Chi tiết này mô tả giao thức classic. Kafka có giao thức consumer group mới trong các phiên bản mới hơn; với giao thức mới, một số công việc assignment được chuyển về phía broker. Phần lựa chọn assignor và hành vi cụ thể cần căn cứ phiên bản broker/client đang sử dụng.
+These details describe the classic protocol. Kafka introduces a new consumer group protocol in newer versions; with the new protocol, part of the assignment work moves to the broker side. Specific assignor selection and behavior should be verified against the broker/client versions in use.
 
-## 4. RangeAssignor: chia theo từng topic thành các dải partition
+## 4. RangeAssignor: Splitting Each Topic into Partition Ranges
 
-`RangeAssignor` chia partition của từng topic thành các dải liên tiếp cho các member theo thứ tự. Nếu số partition không chia hết cho số consumer, một số member đầu danh sách nhận thêm một partition.
+`RangeAssignor` divides each topic's partitions into contiguous ranges across members in order. If the partition count is not evenly divisible by the consumer count, the first few members in the list receive one extra partition.
 
-Ví dụ topic `orders.events` có bảy partition và ba consumer:
+For example, topic `orders.events` has seven partitions and three consumers:
 
-| Member | Partition |
+| Member | Partitions |
 |---|---|
 | Consumer A | 0, 1, 2 |
 | Consumer B | 3, 4 |
 | Consumer C | 5, 6 |
 
-RangeAssignor dễ hiểu và tạo các dải partition liên tiếp. Tuy nhiên, khi group subscribe nhiều topic, thuật toán chia từng topic riêng biệt nên tải tổng giữa các member có thể không cân bằng.
+RangeAssignor is easy to understand and produces contiguous partition ranges. However, when a group subscribes to multiple topics, the algorithm partitions each topic individually, so total load across members can become unbalanced.
 
-Ví dụ có hai topic, mỗi topic ba partition; cả hai consumer đều subscribe cả hai topic:
+For example, with two topics of three partitions each and two consumers subscribed to both topics:
 
 | Topic | Consumer A | Consumer B |
 |---|---|---|
 | `orders.events` | 0, 1 | 2 |
 | `payments.events` | 0, 1 | 2 |
-| Tổng partition | 4 | 2 |
+| Total partitions | 4 | 2 |
 
-Mỗi topic được chia khá đều, nhưng tổng số partition trên Consumer A gấp đôi Consumer B. Đây là một trường hợp RangeAssignor có thể tạo độ lệch khi nhiều topic cùng tham gia group.
+Each topic is split fairly evenly, yet Consumer A receives twice as many partitions in total as Consumer B. This is a common case where RangeAssignor can introduce skew when multiple topics participate in the same group.
 
-## 5. RoundRobinAssignor: luân phiên trên tập partition
+## 5. RoundRobinAssignor: Alternating Across the Partition List
 
-`RoundRobinAssignor` sắp xếp các topic/partition và luân phiên giao partition cho các member có subscribe topic tương ứng. Khi các member có cùng subscription, cách chia này thường tạo tổng số partition đồng đều hơn giữa các member so với RangeAssignor.
+`RoundRobinAssignor` sorts the topic-partitions and assigns them in round-robin order to members subscribed to the corresponding topic. When all members share the same subscription, this approach generally produces a more uniform total partition count across members than RangeAssignor.
 
-Với hai topic, mỗi topic có ba partition và hai member cùng subscribe cả hai topic, assignment minh họa có thể là:
+With two topics of three partitions each and two members subscribed to both topics, an illustrative assignment could be:
 
-| Member | Partition được giao |
+| Member | Assigned partitions |
 |---|---|
 | Consumer A | `orders.events-0`, `orders.events-2`, `payments.events-1` |
 | Consumer B | `orders.events-1`, `payments.events-0`, `payments.events-2` |
 
-Mỗi member nhận ba partition. Assignment thực tế phụ thuộc thứ tự topic, partition và member trong group; bảng chỉ minh họa nguyên tắc luân phiên.
+Each member receives three partitions. Actual assignments depend on topic, partition, and member ordering in the group; the table illustrates the round-robin principle.
 
-Khi subscription khác nhau, assignor chỉ giao partition cho member có đăng ký topic tương ứng. Vì thế, không phải mọi trường hợp RoundRobin đều tạo số partition bằng nhau tuyệt đối.
+When subscriptions differ, the assignor only assigns partitions to members subscribed to the respective topic. Thus, RoundRobin does not guarantee an identical partition count in every scenario.
 
-## 6. StickyAssignor: cân bằng nhưng hạn chế di chuyển partition
+## 6. StickyAssignor: Balancing While Minimizing Partition Movement
 
-Khi một member mới tham gia hoặc một member rời group, Kafka cần tính lại assignment. Nếu thuật toán phân chia lại toàn bộ partition một cách thiếu ổn định, nhiều partition có thể bị chuyển sang consumer khác dù không cần thiết. Điều này làm tăng chi phí revoke/assign, khởi tạo state và xử lý lại dữ liệu chưa commit.
+When a new member joins or a member leaves the group, Kafka must recompute the assignment. If the algorithm reassigns partitions arbitrarily without stability, many partitions may move to different consumers unnecessarily. This increases revoke/assign overhead, state re-initialization, and reprocessing of uncommitted records.
 
-`StickyAssignor` hướng đến hai mục tiêu:
+`StickyAssignor` aims for two goals:
 
-1. Giữ assignment cân bằng giữa các member theo điều kiện subscription.
-2. Giảm số partition phải chuyển owner so với assignment trước đó.
+1. Keep assignments balanced across members within subscription constraints.
+2. Minimize the number of partitions changing owners compared to the previous assignment.
 
-Ví dụ ban đầu:
+Initial example:
 
-| Member | Assignment ban đầu |
+| Member | Initial assignment |
 |---|---|
 | Consumer A | 0, 1, 2 |
 | Consumer B | 3, 4, 5 |
 
-Consumer C tham gia. Một assignment mới có thể là:
+Consumer C joins. A new assignment might look like:
 
-| Member | Assignment sau khi thêm C |
+| Member | Assignment after adding C |
 |---|---|
 | Consumer A | 0, 1 |
 | Consumer B | 3, 4 |
 | Consumer C | 2, 5 |
 
-Chỉ hai partition chuyển owner sang Consumer C; các partition còn lại giữ member cũ. Mục tiêu là giảm chuyển dịch không cần thiết, không phải cam kết tuyệt đối rằng assignment chỉ thay đổi đúng một partition trong mọi tình huống.
+Only two partitions change ownership to Consumer C; the remaining partitions stay with their previous owners. The goal is to reduce unnecessary movement, not an absolute guarantee that only a single partition changes in every situation.
 
-## 7. CooperativeStickyAssignor và cooperative rebalance
+## 7. CooperativeStickyAssignor and Cooperative Rebalancing
 
-Trong eager rebalance, group thường thu hồi toàn bộ assignment hiện tại trước khi phân phối assignment mới. Trong thời gian rebalance, consumer có thể tạm ngừng đọc partition, làm tăng thời gian gián đoạn.
+In an eager rebalance, the group typically revokes all current assignments before distributing the new assignment. During the rebalance, consumers may pause reading partitions, increasing interruption time.
 
-Cooperative rebalance cho phép thu hồi từng phần. `CooperativeStickyAssignor` kết hợp tính chất sticky với giao thức cooperative: chỉ những partition cần chuyển owner mới được revoke trong một vòng rebalance; các partition vẫn thuộc member cũ có thể tiếp tục được giữ.
+Cooperative rebalancing allows partial revocation. `CooperativeStickyAssignor` combines stickiness with the cooperative protocol: only partitions that need to change owners are revoked during a rebalance round; partitions remaining with their existing member can continue to be retained.
 
-Ví dụ group có sáu partition và ba consumer, sau đó thêm consumer thứ tư:
+For example, a group has six partitions and three consumers, and then a fourth consumer joins:
 
 ```mermaid
 flowchart TD
-    A[Assignment hiện tại: C1 0,1; C2 2,3; C3 4,5] --> B[Consumer C4 tham gia]
-    B --> C[Group tính assignment mới]
-    C --> D[Revoke các partition cần chuyển]
-    D --> E[Member cũ giữ partition không đổi]
-    E --> F[Assign partition đã revoke cho member mới]
-    F --> G[Group ổn định với bốn member]
+    A[Current assignment: C1 0,1; C2 2,3; C3 4,5] --> B[Consumer C4 joins]
+    B --> C[Group computes new assignment]
+    C --> D[Revoke partitions that must move]
+    D --> E[Existing members keep unchanged partitions]
+    E --> F[Assign revoked partitions to new member]
+    F --> G[Group stabilizes with four members]
 ```
 
-Cooperative rebalance có thể cần nhiều vòng để hoàn tất việc chuyển partition, vì một partition phải được revoke từ owner cũ trước khi giao cho owner mới. Vì vậy, trạng thái assignment có thể thay đổi theo từng bước. Ưu điểm là giảm số partition bị dừng đọc cùng lúc.
+Cooperative rebalancing may take multiple rounds to complete partition transfers because a partition must be revoked from its previous owner before being assigned to the new owner. As a result, assignment state can change incrementally. The benefit is reducing how many partitions stop reading simultaneously.
 
-Khi dùng `CooperativeStickyAssignor`, listener xử lý revoke phải hoàn tất công việc cần thiết trước khi partition được giao cho member khác. Không được tiếp tục xử lý một partition sau khi đã nhường ownership.
+When using `CooperativeStickyAssignor`, the revoke listener must finish any required work before a partition is assigned to another member. Never continue processing a partition after relinquishing ownership.
 
-## 8. Rebalance xảy ra khi nào?
+## 8. When Does a Rebalance Occur?
 
-Rebalance là quá trình group điều chỉnh assignment để phản ánh thành viên và subscription hiện tại. Các nguyên nhân phổ biến:
+A rebalance is the process by which a group adjusts assignments to reflect current membership and subscriptions. Common triggers include:
 
-- Consumer mới tham gia group.
-- Consumer đóng hoặc rời group một cách chủ động.
-- Consumer mất heartbeat hoặc vượt thời gian session timeout.
-- Consumer không gọi `poll()` trong thời gian vượt `max.poll.interval.ms` theo giao thức classic.
-- Subscription topic thay đổi.
-- Số partition của topic thay đổi.
-- Coordinator hoặc một phần hạ tầng group thay đổi khiến group cần tái đồng bộ.
+- A new consumer joins the group.
+- A consumer closes or leaves the group gracefully.
+- A consumer misses heartbeats or exceeds the session timeout.
+- A consumer fails to call `poll()` within `max.poll.interval.ms` under the classic protocol.
+- Topic subscriptions change.
+- Topic partition count changes.
+- The coordinator or part of the group infrastructure changes, requiring the group to resynchronize.
 
-Trong eager rebalance, member thường revoke toàn bộ partition rồi nhận assignment mới. Trong cooperative rebalance, member chỉ revoke phần partition cần chuyển. Dù dùng chiến lược nào, ứng dụng cần chuẩn bị cho việc partition được giao lại và xử lý an toàn với record đang chạy dở.
+In an eager rebalance, members typically revoke all partitions and then receive a new assignment. In a cooperative rebalance, members revoke only the partitions that must move. Regardless of strategy, applications must be prepared for partitions to be reassigned and handle in-flight records safely.
 
-### Rebalance listener
+### Rebalance Listener
 
-Java Kafka Consumer cung cấp `ConsumerRebalanceListener` với các callback chính:
+The Java Kafka Consumer provides `ConsumerRebalanceListener` with these main callbacks:
 
-| Callback | Thời điểm | Công việc thường làm |
+| Callback | Timing | Typical actions |
 |---|---|---|
-| `onPartitionsRevoked` | Trước khi partition bị thu hồi | Hoàn tất xử lý đang dở, commit offset phù hợp, flush state |
-| `onPartitionsAssigned` | Khi partition mới được giao | Khởi tạo state, seek nếu có chính sách offset riêng |
-| `onPartitionsLost` | Khi member đã mất quyền sở hữu partition | Dọn tài nguyên; tránh commit offset như thể vẫn còn ownership |
+| `onPartitionsRevoked` | Before partitions are revoked | Complete in-flight work, commit appropriate offsets, flush state |
+| `onPartitionsAssigned` | When new partitions are assigned | Initialize state, seek if custom offset policy applies |
+| `onPartitionsLost` | When the member has already lost partition ownership | Clean up resources; avoid committing offsets as if ownership remained |
 
-Callback và thứ tự gọi có thể khác theo protocol/assignor. `onPartitionsLost` đặc biệt hữu ích khi member phát hiện quyền sở hữu đã mất và không thể thực hiện các thao tác như trong một revoke có kiểm soát.
+Callbacks and invocation order can vary by protocol and assignor. `onPartitionsLost` is especially useful when a member detects that ownership is already lost and cannot perform operations as in a controlled revocation.
 
-Ví dụ đăng ký listener với Java Consumer:
+Example registering a listener with Java Consumer:
 
 ```java
 consumer.subscribe(List.of("orders.events"), new ConsumerRebalanceListener() {
     @Override
     public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
-        // Hoàn tất hoặc dừng xử lý đang dở cho các partition sắp nhường.
-        // Commit các offset đã xử lý an toàn và flush state nếu cần.
+        // Complete or stop in-flight processing for partitions about to be relinquished.
+        // Commit safely processed offsets and flush state if needed.
         checkpointStore.flush(partitions);
     }
 
     @Override
     public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
-        // Khởi tạo state cho partition vừa nhận; không giả định assignment cố định.
+        // Initialize state for newly assigned partitions; do not assume fixed assignments.
         checkpointStore.initialize(partitions);
     }
 
     @Override
     public void onPartitionsLost(Collection<TopicPartition> partitions) {
-        // Ownership đã mất: dọn state cục bộ, không commit như thể còn sở hữu.
+        // Ownership lost: discard local state, do not commit as if still owning.
         checkpointStore.discard(partitions);
     }
 });
 ```
 
-`checkpointStore` là thành phần minh họa của ứng dụng, không phải API Kafka. Trong code thực tế, chỉ commit offset đã xử lý xong và thuộc các partition đang revoke; với cooperative rebalance, không commit hoặc dừng xử lý các partition vẫn đang được giữ.
+`checkpointStore` is an illustrative application component, not a Kafka API. In real code, only commit offsets that have finished processing and belong to the partitions being revoked; with cooperative rebalancing, do not commit or halt processing for partitions still retained.
 
-## 9. Cấu hình assignor trong Java Consumer
+## 9. Configuring an Assignor in Java Consumer
 
-Ví dụ cấu hình consumer dùng `CooperativeStickyAssignor`:
+Example configuring a consumer to use `CooperativeStickyAssignor`:
 
 ```java
 import java.util.List;
@@ -259,11 +259,11 @@ KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props);
 consumer.subscribe(List.of("orders.events"));
 ```
 
-Trong một group, các member cần tương thích về giao thức và chiến lược assignment. Khi triển khai thay đổi assignor trên một hệ thống đang chạy, cần xem quy trình rolling upgrade và compatibility của phiên bản Kafka client; không nên đổi assignor tùy tiện giữa các instance đang hoạt động.
+Within a group, members must be compatible in protocol and assignment strategy. When rolling out an assignor change on a live system, review the rolling upgrade procedure and Kafka client version compatibility; never change the assignor arbitrarily across active instances.
 
-### Cấu hình trong Spring Boot
+### Configuration in Spring Boot
 
-Có thể cấu hình assignor qua consumer properties:
+You can configure the assignor through consumer properties:
 
 ```yaml
 spring:
@@ -277,7 +277,7 @@ spring:
         partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ```
 
-Với `@KafkaListener`, Spring Kafka quản lý consumer container và việc subscribe. Thuộc tính `concurrency` tạo nhiều consumer instance/container trong cùng listener group (với cùng group ID), sau đó Kafka phân chia partition giữa các member:
+With `@KafkaListener`, Spring Kafka manages the consumer container and subscription. The `concurrency` attribute creates multiple consumer instances/containers in the same listener group (with the same group ID), and Kafka distributes partitions among the members:
 
 ```java
 @KafkaListener(
@@ -290,15 +290,15 @@ public void handle(String event) {
 }
 ```
 
-Nếu topic có ba partition, concurrency bằng ba có thể cho phép ba consumer instance cùng nhận partition. Nếu concurrency lớn hơn số partition có thể được giao, một số consumer sẽ idle. Nếu nhiều listener/container dùng cùng group ID và subscription, chúng cùng tham gia một assignment chung.
+If the topic has three partitions, a concurrency of three allows all three consumer instances to receive partitions. If concurrency exceeds the assignable partition count, some consumers remain idle. If multiple listeners/containers use the same group ID and subscription, they participate in a shared assignment.
 
-## 10. Static membership: giảm rebalance khi instance khởi động lại
+## 10. Static Membership: Reducing Rebalances on Instance Restarts
 
-Mặc định, consumer group nhận biết member thông qua membership động. Khi một consumer tạm thời dừng và khởi động lại, group có thể thực hiện rebalance. Với ứng dụng triển khai rolling restart hoặc có thời gian khởi động ngắn, điều này có thể tạo rebalance không cần thiết.
+By default, a consumer group tracks members via dynamic membership. When a consumer temporarily stops and restarts, the group may trigger a rebalance. For applications undergoing rolling restarts or brief restarts, this can create unnecessary rebalances.
 
-Static membership cho phép cấu hình `group.instance.id` ổn định cho một logical consumer instance. Khi instance khởi động lại với cùng ID trong khoảng thời gian phù hợp, Kafka có thể nhận diện nó là member cũ và giảm việc thay đổi assignment.
+Static membership allows configuring a stable `group.instance.id` for a logical consumer instance. When the instance restarts with the same ID within the configured window, Kafka can recognize it as the previous member and avoid changing assignments.
 
-Ví dụ:
+Example:
 
 ```properties
 group.id=payment-service
@@ -306,33 +306,33 @@ group.instance.id=payment-worker-1
 session.timeout.ms=45000
 ```
 
-Mỗi member đang hoạt động trong cùng group phải có `group.instance.id` duy nhất. Nếu hai instance đồng thời dùng cùng ID, một instance có thể bị fenced hoặc bị loại khỏi group. Không dùng cùng một giá trị cho mọi replica của Deployment; hãy tạo ID ổn định và duy nhất theo từng replica.
+Every active member in the same group must have a unique `group.instance.id`. If two instances simultaneously use the same ID, one instance may be fenced or removed from the group. Do not use the same value for every replica of a Deployment; generate a stable, unique ID per replica.
 
-Static membership không loại bỏ mọi rebalance. Thay đổi partition, subscription, member ID, timeout hoặc trạng thái coordinator vẫn có thể yêu cầu group điều chỉnh assignment. Nó chủ yếu giảm churn do member tạm thời rời group rồi quay lại với cùng identity.
+Static membership does not eliminate all rebalances. Changes to partitions, subscriptions, member IDs, timeouts, or coordinator state can still require the group to adjust assignments. It mainly reduces churn caused by a member temporarily leaving and rejoining with the same identity.
 
-## 11. Số consumer, số partition và khả năng song song
+## 11. Consumer Count, Partition Count, and Parallelism
 
-Với một topic mà mọi member trong group đều subscribe đầy đủ, số consumer có partition được giao tối đa bằng số partition của topic. Tuy nhiên, điều đó không có nghĩa cứ tăng partition hoặc consumer là throughput sẽ tăng tuyến tính.
+For a topic where all members in the group subscribe fully, the maximum number of consumers with assigned partitions equals the topic's partition count. However, this does not mean that simply increasing partitions or consumers scales throughput linearly.
 
-| Partition | Consumer member | Hệ quả |
+| Partitions | Consumer members | Consequence |
 |---:|---:|---|
-| 6 | 1 | Một consumer xử lý cả sáu partition |
-| 6 | 3 | Có thể giao khoảng hai partition mỗi consumer |
-| 6 | 6 | Mỗi consumer có thể nhận một partition |
-| 6 | 8 | Hai consumer không có partition |
-| 12 | 6 | Có thể giao khoảng hai partition mỗi consumer |
+| 6 | 1 | One consumer processes all six partitions |
+| 6 | 3 | About two partitions can be assigned per consumer |
+| 6 | 6 | Each consumer can receive one partition |
+| 6 | 8 | Two consumers have no partitions |
+| 12 | 6 | About two partitions can be assigned per consumer |
 
-Hiệu năng thực tế còn phụ thuộc tốc độ xử lý record, downstream database/API, số thread xử lý, batch size, network và consumer lag. Nếu một partition có key nóng, consumer sở hữu partition đó có thể quá tải trong khi các member khác còn nhàn rỗi.
+Actual throughput also depends on record processing speed, downstream databases/APIs, worker thread count, batch size, network, and consumer lag. If one partition has a hot key, the consumer owning that partition can become overloaded while other members remain idle.
 
-Tăng partition có thể tăng song song nhưng cũng ảnh hưởng ordering theo key khi partitioner ánh xạ key vào số partition mới. Cần chọn partition count dựa trên throughput, số consumer dự kiến, phân phối key và yêu cầu ordering.
+Increasing partitions can increase parallelism, but it also affects key-based ordering when the partitioner maps keys onto the new partition count. Choose the partition count based on throughput, expected consumer count, key distribution, and ordering requirements.
 
-### Một consumer nhận nhiều partition nhưng xử lý thế nào?
+### How Does a Consumer Handle Receiving Multiple Partitions?
 
-Một consumer có thể poll record từ nhiều partition. Nếu ứng dụng chuyển record sang worker thread để xử lý bất đồng bộ, cần giữ thứ tự và quản lý offset cẩn thận. Consumer chỉ nên commit offset khi các record trước đó trong partition đã được xử lý theo chính sách. Nếu xử lý song song không kiểm soát, offset có thể tiến vượt qua record còn đang chạy, gây mất xử lý khi restart.
+A consumer can poll records from multiple partitions. If the application hands records off to worker threads for asynchronous processing, it must preserve order and manage offsets carefully. The consumer should only commit offsets once preceding records in the partition have been processed according to policy. Uncontrolled parallel processing can advance offsets past still-running records, causing missed processing on restart.
 
-## 12. Quan sát assignment và trạng thái group
+## 12. Observing Assignments and Group State
 
-Kafka CLI hỗ trợ xem member và partition assignment:
+The Kafka CLI supports inspecting members and partition assignments:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -343,7 +343,7 @@ kafka-consumer-groups.sh \
   --verbose
 ```
 
-Lệnh có thể hiển thị member ID, client ID, host và các partition được giao tùy phiên bản. Để xem offset và lag:
+The command can display member ID, client ID, host, and assigned partitions depending on version. To inspect offsets and lag:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -352,56 +352,56 @@ kafka-consumer-groups.sh \
   --group payment-service
 ```
 
-Những thông tin cần quan sát:
+Key details to observe:
 
-| Thông tin | Ý nghĩa |
+| Metric / Field | Meaning |
 |---|---|
-| Member ID / client ID | Nhận diện consumer member và client instance |
-| Host | Máy hoặc container đang chạy consumer |
-| Assignment | Các topic-partition member đang sở hữu |
-| Current offset | Offset đã commit của group |
-| Log end offset | Vị trí cuối của partition tại thời điểm truy vấn |
-| Lag | Khoảng cách giữa log end offset và current offset theo cách công cụ tính |
-| Rebalance rate | Tần suất group phải phân chia lại partition |
+| Member ID / client ID | Identifies the consumer member and client instance |
+| Host | Machine or container running the consumer |
+| Assignment | Topic-partitions currently owned by the member |
+| Current offset | Committed offset of the group |
+| Log end offset | End position of the partition at query time |
+| Lag | Difference between log end offset and current offset as computed by the tool |
+| Rebalance rate | Frequency at which the group redistributes partitions |
 
-Nếu group thường xuyên rebalance, hãy kiểm tra heartbeat, session timeout, `max.poll.interval.ms`, thời gian xử lý trong mỗi poll, lỗi deserialization và việc container bị restart. Lag cao chỉ ra consumer đang tụt lại; nó không tự chứng minh assignor mất cân bằng. Cần đối chiếu số partition mỗi member, throughput xử lý và downstream latency.
+If the group rebalances frequently, check heartbeats, session timeout, `max.poll.interval.ms`, processing time per poll, deserialization errors, and container restarts. High lag indicates the consumer is falling behind; it does not by itself prove an unbalanced assignor. Compare partition counts per member, processing throughput, and downstream latency.
 
-## 13. Các lưu ý về giao thức consumer mới
+## 13. Notes on the New Consumer Group Protocol
 
-Giao thức classic sử dụng group leader member để tính assignment với các assignor phía client như Range, RoundRobin, Sticky hoặc CooperativeSticky. Kafka có giao thức consumer group mới nhằm chuyển một số trách nhiệm assignment và điều phối sang broker, đồng thời hỗ trợ rebalance incremental tốt hơn.
+The classic protocol relies on a group leader member to compute assignments using client-side assignors such as Range, RoundRobin, Sticky, or CooperativeSticky. Kafka introduces a new consumer group protocol to shift part of the assignment and coordination responsibilities to the broker, while providing smoother incremental rebalancing.
 
-Trong các phiên bản Kafka mới có hỗ trợ giao thức này, cấu hình `group.protocol` và assignor phía broker có thể ảnh hưởng cách assignment được tính. Không nên sao chép cấu hình của giao thức classic sang cluster mới mà không kiểm tra phiên bản broker, client và tài liệu tương ứng. Khi nâng cấp, cần lập kế hoạch tương thích giữa các member để tránh một group có cấu hình protocol không thống nhất.
+In newer Kafka versions supporting this protocol, `group.protocol` and broker-side assignors can determine how assignments are computed. Do not copy classic protocol configurations directly onto a newer cluster without checking the broker version, client version, and relevant documentation. During upgrades, plan compatibility across members to prevent mixed protocol configurations within a group.
 
-## 14. Những lỗi thường gặp khi thiết kế consumer group
+## 14. Common Mistakes When Designing Consumer Groups
 
-- **Dùng cùng `group.id` cho hai dịch vụ cần nhận toàn bộ event:** hai dịch vụ sẽ chia partition với nhau; hãy dùng group ID riêng.
-- **Tăng consumer nhiều hơn partition:** member dư sẽ không có partition, không tăng song song của topic.
-- **Cho rằng mỗi consumer chỉ nhận một partition:** một member có thể nhận nhiều partition.
-- **Nhầm group leader với partition leader hoặc KRaft controller:** đây là các vai trò khác nhau.
-- **Chọn assignor mà không xem subscription:** các member subscribe khác nhau có thể tạo assignment không cân bằng.
-- **Không xử lý revoke callback:** ứng dụng có thể mất công việc đang dở hoặc commit offset sai khi partition chuyển owner.
-- **Dùng cooperative assignor nhưng vẫn xử lý partition đã revoke:** có thể gây xử lý trùng hoặc cạnh tranh ownership.
-- **Đặt `group.instance.id` giống nhau cho nhiều replica:** member có thể bị fencing hoặc rời group ngoài ý muốn.
-- **Chỉ tăng concurrency để xử lý lag:** nếu downstream là nút thắt hoặc partition không đủ, tăng consumer không giải quyết được nguyên nhân.
-- **Không kiểm tra compatibility khi đổi assignor/protocol:** các member có thể không tham gia group ổn định.
+- **Using the same `group.id` for two services that each need all events:** the two services will split partitions; use separate group IDs.
+- **Scaling consumers past the partition count:** excess members receive no partitions and do not increase topic parallelism.
+- **Assuming each consumer receives only one partition:** a member can receive multiple partitions.
+- **Confusing the group leader with a partition leader or KRaft controller:** these are distinct roles.
+- **Choosing an assignor without checking subscriptions:** members with different subscriptions can result in skewed assignments.
+- **Ignoring revoke callbacks:** the application may lose in-flight work or commit wrong offsets when partitions change owners.
+- **Using a cooperative assignor while continuing to process revoked partitions:** can cause duplicate processing or ownership races.
+- **Setting the same `group.instance.id` for multiple replicas:** members can be fenced or unexpectedly evicted from the group.
+- **Increasing concurrency alone to fix lag:** if downstream is the bottleneck or partitions are insufficient, adding consumers does not address the root cause.
+- **Not checking compatibility when changing assignor/protocol:** members may fail to join the group stably.
 
-## 15. Bài thực hành: so sánh các chiến lược assignment
+## 15. Hands-On Exercise: Comparing Assignment Strategies
 
-Tạo topic `orders.events` có sáu partition và chạy ba consumer trong cùng group `payment-service`.
+Create topic `orders.events` with six partitions and run three consumers in the same group `payment-service`.
 
-1. Cấu hình `RangeAssignor`, khởi động ba consumer và dùng CLI xem assignment.
-2. Dừng một consumer, quan sát rebalance và cách partition được giao lại.
-3. Khởi động lại đủ ba consumer, đổi sang `RoundRobinAssignor` trong môi trường lab và so sánh phân phối.
-4. Thử thêm topic `payments.events` có ba partition, cho tất cả consumer subscribe cả hai topic; quan sát sự khác biệt giữa Range và RoundRobin.
-5. Thử `StickyAssignor`, thêm hoặc bỏ một member và ghi lại số partition bị chuyển owner.
-6. Thử `CooperativeStickyAssignor`, quan sát callback revoke/assign và thời gian group trở lại trạng thái ổn định.
-7. Cấu hình `group.instance.id` duy nhất cho từng member, restart một instance và quan sát hành vi static membership.
-8. Tăng concurrency vượt số partition và xác định consumer nào không được giao partition.
+1. Configure `RangeAssignor`, start the three consumers, and inspect assignments with the CLI.
+2. Stop one consumer, observe the rebalance, and see how partitions are reassigned.
+3. Restart all three consumers, switch to `RoundRobinAssignor` in the lab environment, and compare the distribution.
+4. Try adding topic `payments.events` with three partitions, have all consumers subscribe to both topics, and observe the difference between Range and RoundRobin.
+5. Try `StickyAssignor`, add or remove a member, and record how many partitions change ownership.
+6. Try `CooperativeStickyAssignor`, observe the revoke/assign callbacks and how fast the group stabilizes.
+7. Configure a unique `group.instance.id` for each member, restart one instance, and observe static membership behavior.
+8. Increase concurrency beyond the partition count and identify which consumer receives no partitions.
 
-Chỉ thay assignor khi toàn bộ member trong group được cấu hình tương thích. Thực hiện thí nghiệm trên môi trường local/lab, không đổi đồng loạt cấu hình consumer group production khi chưa có kế hoạch rolling upgrade.
+Only change the assignor when all members in the group are configured compatibly. Run experiments in a local/lab environment; never change production consumer group configurations all at once without a rolling upgrade plan.
 
-## 16. Tổng kết
+## 16. Summary
 
-Partition assignment quyết định consumer member nào chịu trách nhiệm đọc từng partition trong một group. Group coordinator quản lý membership và offset; với giao thức classic, group leader cùng partition assignor tính assignment; các chiến lược Range, RoundRobin, Sticky và CooperativeSticky tạo ra những cách cân bằng và chuyển partition khác nhau.
+Partition assignment determines which consumer member is responsible for reading each partition in a group. The group coordinator manages membership and offsets; under the classic protocol, the group leader works with the partition assignor to compute assignments; strategies like Range, RoundRobin, Sticky, and CooperativeSticky produce different balance characteristics and partition movement patterns.
 
-Khi thiết kế group, hãy chọn số partition phù hợp với mức song song, dùng group ID riêng cho từng ứng dụng cần đọc độc lập, chọn assignor phù hợp với số topic và yêu cầu giảm rebalance, đồng thời xử lý đúng callback revoke/assign. Theo dõi assignment, lag và rebalance rate sẽ giúp phát hiện sớm tình trạng mất cân bằng hoặc group không ổn định.
+When designing a group, select a partition count matching desired parallelism, use separate group IDs for applications requiring independent consumption, choose an assignor suited to your topic count and rebalance reduction goals, and properly implement revoke/assign callbacks. Monitoring assignments, lag, and rebalance rates helps detect imbalance or group instability early.

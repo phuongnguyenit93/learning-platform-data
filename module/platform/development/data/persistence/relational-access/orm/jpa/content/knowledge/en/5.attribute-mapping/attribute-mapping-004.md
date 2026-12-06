@@ -1,27 +1,27 @@
-# Phân biệt trường không lưu với @Transient và từ khóa transient trong JPA
+# Distinguishing Non-Persistent Fields, `@Transient`, and the `transient` Keyword in JPA
 
-Khi viết một entity Java, không phải thuộc tính nào của đối tượng cũng cần tương ứng với cột trong cơ sở dữ liệu. Một `Customer` có thể có `firstName`, `lastName` được lưu bền vững, đồng thời có `fullName` tính toán để hiển thị, `temporaryNote` phục vụ một màn hình, hoặc `verificationCode` chỉ có giá trị trong lúc xử lý. Nếu không phân biệt rõ, JPA có thể cố ánh xạ thuộc tính không mong muốn thành cột, hoặc ứng dụng có thể nhầm một dữ liệu tạm đã được lưu lại.
+When writing a Java entity, not every attribute of an object needs to correspond to a column in the database. A `Customer` may have `firstName` and `lastName` stored persistently, while also having a computed `fullName` for display, a `temporaryNote` for a single screen, or a `verificationCode` that is only meaningful during processing. Without a clear distinction, JPA may attempt to map an unwanted attribute to a column, or the application might mistakenly assume temporary data was saved.
 
-Trong chương **Ánh xạ thuộc tính** của chủ đề **Data Persistence Relational Access ORM JPA**, cần phân biệt ba khái niệm:
+In the **Attribute Mapping** chapter of **Data Persistence Relational Access ORM JPA**, three concepts must be distinguished:
 
-1. **Trường hoặc thuộc tính không lưu (non-persistent attribute)**: cách gọi theo **kết quả ánh xạ JPA**. Nó không tham gia lưu/đọc trạng thái entity từ bảng.
-2. **`@Transient`**: annotation của JPA, viết đầy đủ là `jakarta.persistence.Transient`, để chỉ rõ một field hoặc property **không thuộc ánh xạ persistence**.
-3. **`transient`**: từ khóa của **ngôn ngữ Java**, chủ yếu liên quan đến cơ chế **Java Object Serialization**. Khi JPA ánh xạ theo field, field khai báo bằng từ khóa này cũng được loại khỏi ánh xạ mặc định.
+1. **Non-persistent field or attribute**: named after the **JPA mapping outcome**. It does not participate in saving/reading entity state from a table.
+2. **`@Transient`**: a JPA annotation, written in full as `jakarta.persistence.Transient`, explicitly marking a field or property as **not belonging to the persistence mapping**.
+3. **`transient`**: a **Java language keyword**, primarily related to **Java Object Serialization**. When JPA uses field access, a field declared with this keyword is also excluded from default mapping.
 
-Điểm quan trọng: **`@Transient` và `transient` không phải một cơ chế duy nhất**. Một cái là quy tắc metadata của ORM, một cái là modifier của Java; tác động của chúng đến database, Java serialization và JSON có thể khác nhau.
+Key point: **`@Transient` and `transient` are not a single unified mechanism**. One is an ORM metadata rule, and the other is a Java modifier; their effects on the database, Java serialization, and JSON can differ.
 
-## 1. “Trường không lưu” có nghĩa gì?
+## 1. What Does "Non-Persistent Field" Mean?
 
-Một **persistent attribute** là thuộc tính JPA coi là một phần trạng thái cần lưu trong cơ sở dữ liệu. Nó thường được ánh xạ thành cột với `@Column`, thành khóa chính với `@Id`, hoặc thành một quan hệ với `@ManyToOne`, `@OneToMany` và các annotation khác.
+A **persistent attribute** is an attribute that JPA treats as part of the state to be saved in the database. It is usually mapped to a column with `@Column`, to a primary key with `@Id`, or to a relationship with `@ManyToOne`, `@OneToMany`, and other annotations.
 
-Một **non-persistent attribute** là dữ liệu tồn tại trên đối tượng Java nhưng không được JPA xem là trạng thái cần lưu. Nó có thể là:
+A **non-persistent attribute** is data present on the Java object that JPA does not treat as state to be saved. It may be:
 
-- Giá trị hiển thị được tính từ các cột đã lưu, như họ tên đầy đủ.
-- Kết quả xử lý tạm, như nhãn gợi ý, cờ trạng thái của một lần kiểm tra.
-- Thông tin chỉ phục vụ tầng giao diện hoặc một thao tác đơn lẻ.
-- Dữ liệu cache tính toán được tạo lại khi cần.
+- A display value computed from saved columns, such as a full name.
+- A temporary processing result, such as a hint label or a check-status flag.
+- Information serving only the UI layer or a single operation.
+- Computed cache data recreated when needed.
 
-Ví dụ bảng dữ liệu:
+Example table:
 
 ```sql
 CREATE TABLE customers (
@@ -31,34 +31,34 @@ CREATE TABLE customers (
 );
 ```
 
-Trong Java, entity có thể mang cả dữ liệu lưu và dữ liệu không lưu:
+In Java, an entity can hold both persistent and non-persistent data:
 
 ```text
 Customer object
   id               = 10             -> customers.id
   firstName        = "Nguyễn"       -> customers.first_name
   lastName         = "An"           -> customers.last_name
-  fullName         = "Nguyễn An"    -> tính từ firstName và lastName
-  temporaryNote    = "Đã xem"       -> chỉ tồn tại trong bộ nhớ
+  fullName         = "Nguyễn An"    -> computed from firstName and lastName
+  temporaryNote    = "Viewed"       -> exists only in memory
 ```
 
-Nếu JPA chỉ ánh xạ `id`, `firstName` và `lastName`, thì bảng **không cần cột** `full_name` hoặc `temporary_note`. Sau khi đóng persistence context và đọc lại entity từ database, dữ liệu tạm không được phục hồi từ bảng; còn họ tên đầy đủ có thể được tính lại từ hai cột.
+If JPA only maps `id`, `firstName`, and `lastName`, then the table **does not need columns** `full_name` or `temporary_note`. After closing the persistence context and reloading the entity from the database, the temporary data is not restored from the table; meanwhile, the full name can be recomputed from the two columns.
 
-“Không lưu” ở đây nói về **JPA/database**. Thuộc tính đó vẫn có thể hiện diện trong bộ nhớ, tham gia logic nghiệp vụ, được ghi log hoặc được thư viện khác serialize; muốn ngăn các hành vi đó cần cơ chế tương ứng.
+"Non-persistent" here refers to **JPA/database**. Such an attribute can still reside in memory, participate in business logic, be logged, or be serialized by other libraries; preventing those behaviors requires corresponding mechanisms.
 
-## 2. @Transient: khai báo thuộc tính không được JPA persist
+## 2. `@Transient`: Declaring an Attribute Not Persisted by JPA
 
-`@Transient` thuộc package `jakarta.persistence`:
+`@Transient` belongs to the `jakarta.persistence` package:
 
 ```java
 import jakarta.persistence.Transient;
 ```
 
-Nó cho phép đánh dấu một field hoặc JavaBean property là **không bền vững** theo mô hình ánh xạ JPA. Tùy chiến lược truy cập, annotation được đặt trên field hoặc getter tương ứng.
+It marks a field or JavaBean property as **non-persistent** in the JPA mapping model. Depending on the access strategy, the annotation is placed on the corresponding field or getter.
 
-### 2.1. Ví dụ entity dùng field access
+### 2.1. Entity Example Using Field Access
 
-Khi `@Id` được đặt trên **field**, entity thường sử dụng **field access**: JPA đọc/ghi trạng thái qua field và tìm annotation ánh xạ tại field.
+When `@Id` is placed on a **field**, the entity typically uses **field access**: JPA reads/writes state via fields and looks for mapping annotations on fields.
 
 ```java
 import jakarta.persistence.Column;
@@ -86,7 +86,7 @@ public class Customer {
     private String temporaryNote;
 
     protected Customer() {
-        // JPA yêu cầu constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public Customer(String firstName, String lastName) {
@@ -120,50 +120,50 @@ public class Customer {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `id`, `firstName` và `lastName` là trạng thái được ánh xạ, có giá trị trong các cột database.
-- `temporaryNote` được ghi chú `@Transient` nên không có cột tương ứng, không được JPA lưu hoặc tải.
-- `getFullName()` là **phương thức tính toán**, không có field `fullName` tương ứng. Với field access, JPA không tự tạo mapping chỉ vì có một getter này.
-- `@Transient` không làm trường biến mất khỏi đối tượng Java; mã vẫn được phép gọi `getTemporaryNote()` và `setTemporaryNote()` trong thời gian đối tượng tồn tại.
+- `id`, `firstName`, and `lastName` are mapped state, stored in database columns.
+- `temporaryNote` is annotated with `@Transient`, so it has no corresponding column and is neither saved nor loaded by JPA.
+- `getFullName()` is a **computed method** with no corresponding `fullName` field. Under field access, JPA does not create a mapping merely because this getter exists.
+- `@Transient` does not remove the field from the Java object; code is still allowed to call `getTemporaryNote()` and `setTemporaryNote()` during the object's lifetime.
 
-Câu SQL mà provider thực thi khi lưu một entity mới sẽ có ý nghĩa tương tự:
+The SQL executed by the provider when saving a new entity will have a meaning similar to:
 
 ```sql
 INSERT INTO customers (first_name, last_name)
 VALUES ('Nguyễn', 'An');
 ```
 
-Không có `temporary_note` trong SQL, và cũng không có cột cho `getFullName()`. SQL thực tế thường dùng tham số và phụ thuộc provider, chiến lược cấp khóa cùng cấu hình.
+There is no `temporary_note` in the SQL, nor is there a column for `getFullName()`. Actual SQL typically uses parameters and depends on the provider, key generation strategy, and configuration.
 
-### 2.2. Thay đổi @Transient không gây UPDATE
+### 2.2. Modifying `@Transient` Does Not Trigger an UPDATE
 
-Giả sử một `Customer` đang được JPA quản lý:
+Suppose a `Customer` is currently managed by JPA:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 10L);
 
-customer.setTemporaryNote("Đã xác thực hiển thị");
+customer.setTemporaryNote("Verified for display");
 
-// Chỉ riêng thay đổi temporaryNote không tạo ra UPDATE
-// cho trường này, vì nó không thuộc trạng thái persistent.
+// Modifying temporaryNote alone does not generate an UPDATE
+// for this field, because it is not part of persistent state.
 ```
 
-JPA thực hiện dirty checking đối với trạng thái **được ánh xạ**. Vì vậy, thay đổi một field `@Transient` không đủ để phát sinh SQL `UPDATE`. Nếu cùng lúc sửa `firstName`, JPA vẫn có thể cập nhật các cột được ánh xạ theo quy tắc flush/transaction.
+JPA performs dirty checking on **mapped state**. Therefore, modifying a `@Transient` field is not enough to trigger a SQL `UPDATE`. If `firstName` is modified at the same time, JPA can still update the mapped columns according to flush/transaction rules.
 
-Khi gọi `entityManager.clear()` hoặc đóng manager, đối tượng Java cũ có thể vẫn còn `temporaryNote` trong bộ nhớ nếu mã vẫn giữ tham chiếu. Nhưng khi một context mới tải lại `Customer` từ database, JPA không lấy `temporaryNote` từ bảng; nó có giá trị khởi tạo mặc định hoặc giá trị do constructor/callback/logic ứng dụng thiết lập. Không nên dựa vào `merge()` để duy trì dữ liệu `@Transient`: hợp đồng `merge` tập trung vào trạng thái persistent được ánh xạ.
+When `entityManager.clear()` is called or the manager is closed, the old Java object may still hold `temporaryNote` in memory if code keeps a reference to it. However, when a new context reloads `Customer` from the database, JPA does not retrieve `temporaryNote` from the table; it gets its default initial value or whatever value is set by constructors/callbacks/application logic. Do not rely on `merge()` to preserve `@Transient` data: the `merge` contract focuses on mapped persistent state.
 
-## 3. Từ khóa transient trong Java
+## 3. The `transient` Keyword in Java
 
-`transient` là modifier của Java được đặt trước **field**:
+`transient` is a Java modifier placed before a **field**:
 
 ```java
 private transient String oneTimeCode;
 ```
 
-Mục đích cốt lõi của nó là đánh dấu field để cơ chế **Java serialization mặc định** không ghi giá trị vào luồng object khi lớp được serialize qua `ObjectOutputStream`. Khi đọc object trở lại, field này nhận giá trị mặc định của kiểu (ví dụ `null` cho reference, `0` cho `int`, `false` cho `boolean`), trừ khi lớp có logic serialization/khôi phục tùy biến.
+Its core purpose is to mark the field so the **default Java serialization mechanism** does not write its value to the object stream when the class is serialized via `ObjectOutputStream`. When the object is read back, this field receives the type's default value (e.g., `null` for references, `0` for `int`, `false` for `boolean`), unless the class implements custom serialization/deserialization logic.
 
-`transient` có thể xuất hiện trong một class Java bình thường, không liên quan JPA:
+`transient` can appear in an ordinary Java class unrelated to JPA:
 
 ```java
 import java.io.Serializable;
@@ -189,13 +189,13 @@ public class LoginSession implements Serializable {
 }
 ```
 
-Nếu serialize một `LoginSession` bằng Java Object Serialization rồi deserialize bằng cơ chế mặc định, `username` được khôi phục còn `oneTimeCode` thường là `null`.
+If a `LoginSession` is serialized with Java Object Serialization and deserialized with the default mechanism, `username` is restored while `oneTimeCode` is typically `null`.
 
-Lưu ý: `transient` không xóa dữ liệu nhạy cảm khỏi bộ nhớ, log, JSON, HTTP response, database hoặc các cơ chế serialization tùy biến. Nó **không phải giải pháp bảo mật tổng quát**.
+Note: `transient` does not scrub sensitive data from memory, logs, JSON, HTTP responses, databases, or custom serialization mechanisms. It is **not a general-purpose security solution**.
 
-### 3.1. transient ảnh hưởng thế nào đến JPA?
+### 3.1. How Does `transient` Affect JPA?
 
-Với **field access**, JPA không ánh xạ các field Java được khai báo `transient`. Ví dụ:
+With **field access**, JPA does not map Java fields declared `transient`. Example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -215,39 +215,39 @@ public class SessionRecord {
 }
 ```
 
-Vì `@Id` đặt trên field nên `localCacheKey` bị loại khỏi persistence mapping mặc định, dù không có annotation `@Transient`. Khi dùng Java Object Serialization mặc định, `localCacheKey` cũng bị bỏ qua. Như vậy, cùng một field có thể mang **hai hệ quả**:
+Because `@Id` is placed on a field, `localCacheKey` is excluded from the default persistence mapping, even without the `@Transient` annotation. When using default Java Object Serialization, `localCacheKey` is also skipped. Thus, a single field can carry **two effects**:
 
-1. Không được JPA lưu khi entity dùng field access.
-2. Không được Java serialization mặc định ghi lại.
+1. Not persisted by JPA when the entity uses field access.
+2. Not recorded by default Java serialization.
 
-Tuy nhiên, **kết luận “cứ có từ khóa transient thì JPA sẽ không persist” không đúng cho mọi chiến lược truy cập**. Khi entity dùng **property access**, JPA ánh xạ các getter/setter thay vì các backing field; một backing field `transient` vẫn có thể được lưu thông qua property của nó nếu property đó không được loại khỏi mapping.
+However, **the conclusion "whenever the `transient` keyword is present, JPA will not persist it" is false across all access strategies**. When an entity uses **property access**, JPA maps getters/setters rather than backing fields; a `transient` backing field can still be persisted through its property if that property is not excluded from the mapping.
 
-## 4. Bảng phân biệt @Transient, transient và trường không lưu
+## 4. Comparison Table: `@Transient`, `transient`, and Non-Persistent Fields
 
-Bảng sau giả định entity sử dụng **field access**, không có `@Access` override trên thuộc tính; cột “Java serialization” nói về serialization mặc định khi class có `implements Serializable`:
+The following table assumes the entity uses **field access**, with no `@Access` override on the attribute; the "Java serialization" column refers to default serialization when the class `implements Serializable`:
 
-| Khai báo | JPA lưu vào database? | Java Object Serialization ghi field? | Ghi chú |
+| Declaration | Does JPA Save to Database? | Does Java Object Serialization Write the Field? | Notes |
 | --- | --- | --- | --- |
-| `private String note;` | Có theo ánh xạ mặc định. | Có, nếu object được serialize hợp lệ. | Field persistent bình thường. |
-| `@Transient private String note;` | **Không**. | **Có** theo mặc định. | Chỉ loại khỏi JPA persistence; không mặc nhiên loại khỏi serialization. |
-| `private transient String note;` | **Không** khi dùng field access. | **Không**. | Modifier Java và quy tắc field mapping của JPA. |
-| `@Transient private transient String note;` | **Không**. | **Không**. | Thường dư thừa ở field access; có thể làm rõ ý định của lập trình viên. |
-| `private static String note;` | **Không**. | **Không** dưới dạng instance field. | `static` là dữ liệu thuộc lớp, không phải persistent instance field. |
-| `@Column(insertable = false, updatable = false) private String note;` | **Có mapping**, vẫn có thể được đọc từ database. | Có theo mặc định. | Chỉ điều khiển việc ghi cột qua INSERT/UPDATE do mapping này tạo ra. |
-| `@JsonIgnore private String note;` | **Có**, nếu không có chỉ thị JPA loại bỏ. | Không do `@JsonIgnore` quyết định. | `@JsonIgnore` của Jackson điều khiển JSON, không điều khiển JPA. |
+| `private String note;` | Yes, per default mapping. | Yes, if object is validly serialized. | Normal persistent field. |
+| `@Transient private String note;` | **No**. | **Yes** by default. | Excludes only from JPA persistence; does not inherently exclude from serialization. |
+| `private transient String note;` | **No** when using field access. | **No**. | Java modifier and JPA field mapping rule. |
+| `@Transient private transient String note;` | **No**. | **No**. | Often redundant under field access; can clarify developer intent. |
+| `private static String note;` | **No**. | **No** as an instance field. | `static` is class-level data, not a persistent instance field. |
+| `@Column(insertable = false, updatable = false) private String note;` | **Has mapping**, can still be read from database. | Yes by default. | Only controls writing the column via INSERT/UPDATE generated by this mapping. |
+| `@JsonIgnore private String note;` | **Yes**, unless a JPA directive excludes it. | Not governed by `@JsonIgnore`. | Jackson's `@JsonIgnore` controls JSON, not JPA. |
 
-“Trường không lưu” là **nhóm kết quả** rộng hơn hai cú pháp `@Transient`/`transient`. Chẳng hạn, với field access, một giá trị chỉ được tính trong getter không có backing field persistent cũng không được lưu. Ngược lại, một field có `@Column` với `insertable = false` vẫn là **mapped attribute** và có thể đọc dữ liệu từ cột.
+"Non-persistent field" is a broader **outcome category** than the two syntaxes `@Transient`/`transient`. For instance, under field access, a value only computed inside a getter with no persistent backing field is also not persisted. Conversely, a field with `@Column` and `insertable = false` is still a **mapped attribute** and can read data from the column.
 
-## 5. Mấu chốt: field access và property access quyết định đặt @Transient ở đâu
+## 5. Key Point: Field Access vs. Property Access Determines Where to Place `@Transient`
 
-JPA hỗ trợ hai kiểu truy cập chính:
+JPA supports two primary access types:
 
-- **Field access**: JPA truy cập field; `@Id` và annotation ánh xạ đặt ở field.
-- **Property access**: JPA truy cập JavaBean property qua getter/setter; `@Id` và annotation ánh xạ đặt ở getter.
+- **Field access**: JPA accesses fields; `@Id` and mapping annotations are placed on fields.
+- **Property access**: JPA accesses JavaBean properties via getters/setters; `@Id` and mapping annotations are placed on getters.
 
-Có thể chọn tường minh bằng `@Access(AccessType.FIELD)` hoặc `@Access(AccessType.PROPERTY)`. Nếu không chỉ định, vị trí `@Id` thường quyết định kiểu truy cập mặc định của entity. Trộn annotation ở field và getter mà không cấu hình `@Access` rõ ràng có thể gây mapping không như mong muốn hoặc hành vi không xác định theo đặc tả.
+You can select this explicitly using `@Access(AccessType.FIELD)` or `@Access(AccessType.PROPERTY)`. If unspecified, the location of `@Id` typically determines the entity's default access type. Mixing annotations on fields and getters without clear `@Access` configuration can cause unintended mappings or undefined behavior per the specification.
 
-### 5.1. Field access: annotation ở field
+### 5.1. Field Access: Annotations on Fields
 
 ```java
 @Entity
@@ -267,13 +267,13 @@ public class Product {
 }
 ```
 
-Ở đây `@Transient` đúng chỗ vì JPA đang đọc metadata trên field. Một phương thức `getDisplayBadge()` chỉ dùng để truy cập giá trị trong Java.
+Here `@Transient` is in the right place because JPA reads metadata on fields. A `getDisplayBadge()` method is only used to access the value in Java.
 
-Nếu cố đặt `@Transient` **chỉ ở getter** trong khi field vẫn được JPA xét ánh xạ theo field access, annotation đó không bảo đảm loại field ra khỏi persistence mapping. Cần chú thích đúng điểm truy cập đang được sử dụng.
+If you attempt to place `@Transient` **only on the getter** while the field is still considered for mapping by JPA under field access, that annotation does not guarantee excluding the field from the persistence mapping. Annotate the access point actually being used.
 
-### 5.2. Property access: annotation ở getter
+### 5.2. Property Access: Annotations on Getters
 
-Xét một entity dùng property access rõ ràng:
+Consider an entity explicitly using property access:
 
 ```java
 import jakarta.persistence.Access;
@@ -316,11 +316,11 @@ public class PriceQuote {
 
     @Transient
     public String getDisplayLabel() {
-        return productCode == null ? "" : "Sản phẩm: " + productCode;
+        return productCode == null ? "" : "Product: " + productCode;
     }
 
-    // Phương thức này có getter và setter nên tạo một property
-    // có thể được JPA xem xét ánh xạ dù backing field là transient.
+    // This method has both getter and setter, creating a property
+    // that JPA may consider mapping even though the backing field is transient.
     public String getCachedLabel() {
         return cachedLabel;
     }
@@ -331,7 +331,7 @@ public class PriceQuote {
 }
 ```
 
-Trong ví dụ, `getDisplayLabel()` được đánh dấu `@Transient` trên **getter**, nên JPA loại property hiển thị này khỏi mapping. Nhưng `cachedLabel` được khai báo bằng từ khóa Java `transient` trên backing field **không đủ** để loại `getCachedLabel()` khỏi property mapping. Vì entity dùng property access, nếu không muốn JPA lưu `cachedLabel`, phải đánh dấu getter tương ứng:
+In this example, `getDisplayLabel()` is marked `@Transient` on the **getter**, so JPA excludes this display property from the mapping. However, `cachedLabel` declared with the Java `transient` keyword on the backing field is **not enough** to exclude `getCachedLabel()` from property mapping. Because the entity uses property access, if you do not want JPA to persist `cachedLabel`, you must annotate the corresponding getter:
 
 ```java
 @Transient
@@ -340,13 +340,13 @@ public String getCachedLabel() {
 }
 ```
 
-Sau khi bổ sung annotation này, `cachedLabel` vừa bị loại khỏi JPA mapping qua `@Transient` trên getter, vừa bị bỏ qua bởi Java Object Serialization mặc định vì backing field dùng `transient`.
+After adding this annotation, `cachedLabel` is both excluded from JPA mapping via `@Transient` on the getter and ignored by default Java Object Serialization because the backing field uses `transient`.
 
-**Quy tắc thực hành:** xác định access type trước, rồi đặt `@Transient` trên thành phần mà JPA ánh xạ. Đối với property access, một backing field dùng `transient` không thay thế việc chú thích getter.
+**Practical rule:** determine the access type first, then place `@Transient` on the element that JPA maps. Under property access, a `transient` backing field does not replace annotating the getter.
 
-### 5.3. Nếu getter chỉ dùng để tính toán thì sao?
+### 5.3. What If a Getter Is Only Used for Computation?
 
-Với **field access**, getter tính toán không có backing field persistent thường không phải một persistent attribute:
+With **field access**, a computed getter without a persistent backing field is usually not a persistent attribute:
 
 ```java
 @Entity
@@ -364,13 +364,13 @@ public class Invoice {
 }
 ```
 
-JPA không ánh xạ riêng `getTotal()` theo quy tắc field access; nó làm việc với `subtotal` và `tax`. Việc thêm `@Transient` trên getter trong trường hợp này thường không cần thiết cho mapping.
+JPA does not separately map `getTotal()` under field access rules; it works with `subtotal` and `tax`. Adding `@Transient` on the getter in this case is usually unnecessary for the mapping.
 
-Với **property access**, một getter có dạng JavaBean property có thể được xem xét như thuộc tính persistent, nên cần đánh dấu `@Transient` cho những giá trị chỉ nhằm hiển thị hoặc tính toán. Đây là điểm gây bất ngờ khi đổi từ field access sang property access mà giữ nguyên các getter tiện ích.
+With **property access**, a getter shaped like a JavaBean property may be considered a persistent attribute, so `@Transient` must be placed on getters intended solely for display or computation. This often catches developers by surprise when switching from field access to property access while keeping utility getters.
 
-## 6. @Transient không đồng nghĩa với “không serialize”
+## 6. `@Transient` Does Not Mean "Do Not Serialize"
 
-Một lỗi phổ biến là xem `@Transient` như từ khóa Java `transient`. Thực tế, hai cơ chế hoạt động ở hai tầng khác nhau:
+A common mistake is treating `@Transient` like the Java `transient` keyword. In reality, the two mechanisms operate at two different layers:
 
 ```text
                Java object
@@ -379,14 +379,14 @@ Một lỗi phổ biến là xem `@Transient` như từ khóa Java `transient`. 
     JPA persistence      Java Serialization
      (database)             (object stream)
           |                       |
- @Transient: bỏ qua       @Transient: không phải
- khi ánh xạ                quy tắc loại field
+ @Transient: ignored      @Transient: not a
+ during mapping            field-exclusion rule
           |                       |
  transient field:          transient field:
- bỏ qua ở field access     bỏ qua theo mặc định
+ ignored in field access   ignored by default
 ```
 
-Ví dụ một entity có khả năng Java serialization:
+Example of a Java-serializable entity:
 
 ```java
 import java.io.Serializable;
@@ -425,76 +425,76 @@ public class CustomerSession implements Serializable {
 }
 ```
 
-Với field access của entity này:
+Under field access for this entity:
 
-| Thuộc tính | Trong database qua JPA | Trong Java serialization mặc định |
+| Attribute | In Database via JPA | In Default Java Serialization |
 | --- | --- | --- |
-| `id` | Có | Có |
-| `uiMessage` với `@Transient` | Không | **Có** |
-| `temporaryToken` với `transient` | Không | **Không** |
+| `id` | Yes | Yes |
+| `uiMessage` with `@Transient` | No | **Yes** |
+| `temporaryToken` with `transient` | No | **No** |
 
-Nếu dùng `ObjectOutputStream` lưu object rồi `ObjectInputStream` phục hồi, `uiMessage` có thể được phục hồi còn `temporaryToken` thường nhận `null`. Điều này đúng theo cơ chế serialization mặc định, với giả định lớp sử dụng serialization hợp lệ và không tùy biến `writeObject`/`readObject`.
+If you save the object using `ObjectOutputStream` and restore it with `ObjectInputStream`, `uiMessage` can be restored while `temporaryToken` usually becomes `null`. This holds under default serialization, assuming the class uses valid serialization and does not customize `writeObject`/`readObject`.
 
-**Không nhầm Java Object Serialization với JSON.** Jackson, Gson và thư viện JSON khác có quy tắc riêng, có thể chịu ảnh hưởng của getter, cấu hình field visibility và annotation. Muốn điều khiển JSON với Jackson, thường dùng `@JsonIgnore`, `@JsonProperty` hoặc DTO riêng. `@Transient` không phải cơ chế bảo đảm giá trị sẽ biến mất khỏi JSON response. Ngược lại, `@JsonIgnore` cũng không khiến JPA bỏ một cột.
+**Do not confuse Java Object Serialization with JSON.** Jackson, Gson, and other JSON libraries have their own rules, which may be affected by getters, field visibility settings, and annotations. To control JSON with Jackson, you normally use `@JsonIgnore`, `@JsonProperty`, or a dedicated DTO. `@Transient` is not a mechanism that guarantees a value disappears from JSON responses. Conversely, `@JsonIgnore` does not cause JPA to ignore a column either.
 
-## 7. “Không được JPA cập nhật” không giống “không được JPA lưu”
+## 7. "Not Updated by JPA" Is Not the Same as "Not Persisted by JPA"
 
-Một field ánh xạ read-only ở phía JPA vẫn là field persistent. Ví dụ:
+A field mapped as read-only on the JPA side is still a persistent field. Example:
 
 ```java
 @Column(name = "created_by", insertable = false, updatable = false)
 private String createdBy;
 ```
 
-JPA biết field `createdBy` gắn với cột `created_by` và có thể đọc nó từ database. Các cờ `insertable = false` và `updatable = false` chỉ yêu cầu provider không đưa cột đó vào những câu SQL INSERT/UPDATE tạo ra từ **mapping này**. Giá trị vẫn là một phần trạng thái được ánh xạ, và có thể được database hoặc một tác nhân khác cập nhật.
+JPA knows the `createdBy` field binds to the `created_by` column and can read it from the database. The `insertable = false` and `updatable = false` flags only instruct the provider not to include that column in SQL INSERT/UPDATE statements generated from **this mapping**. The value remains part of mapped state and may be updated by the database or another actor.
 
-So sánh:
+Comparison:
 
 ```java
-// Có mapping đến cột; không do mapping này ghi cột.
+// Mapped to a column; not written to the column by this mapping.
 @Column(name = "created_by", insertable = false, updatable = false)
 private String createdBy;
 
-// Không có mapping đến cột.
+// Not mapped to a column.
 @Transient
 private String displayCreatedBy;
 ```
 
-Cũng không nên coi `@Basic(fetch = FetchType.LAZY)` là “không lưu”. Cấu hình lazy chỉ yêu cầu chiến lược tải trì hoãn theo khả năng provider; thuộc tính vẫn thuộc mô hình persistence. Tương tự, thuộc tính tính toán bằng `@Formula` của Hibernate (API đặc thù provider) vẫn được ánh xạ để đọc kết quả SQL, khác với `@Transient`.
+Nor should `@Basic(fetch = FetchType.LAZY)` be treated as "non-persistent". Lazy configuration only requests a deferred loading strategy subject to provider capability; the attribute remains part of the persistence model. Similarly, an attribute computed via Hibernate's `@Formula` (a provider-specific API) is still mapped to read a SQL result, unlike `@Transient`.
 
-## 8. Khi nào nên dùng từng cách?
+## 8. When Should Each Approach Be Used?
 
-| Nhu cầu | Cách diễn đạt phù hợp | Lý do |
+| Requirement | Appropriate Expression | Reason |
 | --- | --- | --- |
-| Giá trị UI tạm không lưu database, vẫn có thể tham gia serialization khác. | `@Transient` ở đúng field/getter. | Thể hiện ý định JPA một cách trực tiếp. |
-| Cache tạm trong một entity dùng field access, cũng không muốn Java serialization mặc định ghi lại. | `private transient ...`. | Loại khỏi default field mapping và Java Object Serialization. |
-| Entity dùng property access, getter chỉ tạo nhãn hiển thị. | `@Transient` trên getter. | Loại property ra khỏi JPA mapping. |
-| Entity dùng property access, backing field dùng Java `transient` nhưng có getter/setter. | `@Transient` trên getter nếu không muốn lưu property. | Modifier trên field không đủ loại property khỏi JPA. |
-| Giá trị tính từ nhiều field trong entity dùng field access, không có field riêng. | Getter tính toán; không nhất thiết cần `@Transient`. | Getter không được ánh xạ tự động theo field access. |
-| Cột do database hoặc trigger quản lý, ứng dụng chỉ đọc. | Mapping `@Column(insertable = false, updatable = false)` khi thích hợp. | Vẫn đọc từ database, khác với không persist. |
-| Không muốn thuộc tính xuất hiện trong JSON API. | DTO hoặc annotation JSON tương ứng, ví dụ Jackson `@JsonIgnore`. | Kiểm soát format đầu ra, không phải JPA mapping. |
-| Không muốn giá trị nằm trong Java serialized stream. | Java `transient` hoặc cơ chế serialization tùy biến. | `@Transient` không điều khiển Java serialization. |
+| Temporary UI value not saved to DB, may still participate in other serialization. | `@Transient` on the proper field/getter. | Expresses JPA intent directly. |
+| Temporary cache in a field-access entity, also excluded from default Java serialization. | `private transient ...`. | Excludes from both default field mapping and Java Object Serialization. |
+| Property-access entity, getter only generates a display label. | `@Transient` on the getter. | Excludes the property from JPA mapping. |
+| Property-access entity, backing field uses Java `transient` yet has getter/setter. | `@Transient` on the getter if property should not be persisted. | Modifier on field is insufficient to exclude property from JPA. |
+| Value computed from multiple fields in a field-access entity, no separate field. | Computed getter; `@Transient` not strictly required. | Getters are not automatically mapped under field access. |
+| Column managed by database or trigger, application only reads it. | `@Column(insertable = false, updatable = false)` mapping when appropriate. | Still read from database, unlike non-persistent. |
+| Do not want attribute appearing in JSON API. | DTO or corresponding JSON annotation, e.g., Jackson `@JsonIgnore`. | Controls output format, not JPA mapping. |
+| Do not want value included in Java serialized stream. | Java `transient` or custom serialization mechanism. | `@Transient` does not govern Java serialization. |
 
-Nếu một thuộc tính hoàn toàn phục vụ DTO/response và không thuộc mô hình domain, cân nhắc đặt nó trong **DTO** thay vì trộn nhiều trường UI vào entity. Entity có thể giữ getter tính toán đơn giản, nhưng việc thêm trạng thái tạm phức tạp vào entity khiến vòng đời dữ liệu khó hiểu hơn.
+If an attribute purely serves a DTO/response and does not belong to the domain model, consider placing it in a **DTO** rather than mixing numerous UI fields into the entity. Entities can keep simple computed getters, whereas adding complex temporary state to an entity makes the data lifecycle harder to understand.
 
-## 9. Tác động với persist, find, merge và vòng đời entity
+## 9. Impact on `persist`, `find`, `merge`, and Entity Lifecycle
 
-Cơ chế “không lưu” có thể quan sát qua những thao tác JPA phổ biến.
+The "non-persistent" mechanism can be observed across common JPA operations.
 
-### 9.1. Khi persist()
+### 9.1. During `persist()`
 
-Giả sử một customer mới có note tạm:
+Suppose a new customer has a temporary note:
 
 ```java
 Customer customer = new Customer("Nguyễn", "An");
-customer.setTemporaryNote("Khách đã chọn trong màn hình");
+customer.setTemporaryNote("Customer selected on screen");
 
 entityManager.persist(customer);
 ```
 
-Provider chỉ lưu dữ liệu thuộc mapping. `temporaryNote` vẫn tồn tại trong object hiện tại nhưng không được ghi xuống cột tương ứng vì không có mapping. Với strategy IDENTITY, SQL INSERT có thể chạy trước commit để lấy khóa chính; điều đó không làm field tạm trở thành persistent.
+The provider only saves mapped data. `temporaryNote` still exists in the current object, but is not written to any column because it has no mapping. With the `IDENTITY` strategy, the SQL INSERT may run before commit to fetch the primary key; that does not make the temporary field persistent.
 
-### 9.2. Khi find()
+### 9.2. During `find()`
 
 ```java
 Customer loaded = entityManager.find(Customer.class, customerId);
@@ -502,23 +502,23 @@ String fullName = loaded.getFullName();
 String note = loaded.getTemporaryNote();
 ```
 
-`fullName` có thể được tính từ những field đã tải. `note` không được phục hồi từ database: nếu không có logic thiết lập khác, nó có thể là `null`. Không nên thiết kế nghiệp vụ giả định các field tạm sẽ có giá trị sau khi đọc lại entity.
+`fullName` can be computed from loaded fields. `note` is not restored from the database: unless other setup logic runs, it may be `null`. Do not design business logic assuming temporary fields will have values after reloading the entity.
 
-### 9.3. Khi merge()
+### 9.3. During `merge()`
 
 ```java
 Customer managed = entityManager.merge(detachedCustomer);
 ```
 
-`merge()` trả về một instance managed theo hợp đồng JPA, có thể không cùng tham chiếu với `detachedCustomer`. Các field không persistent như `temporaryNote` không phải trạng thái JPA bảo đảm sao chép/đồng bộ. Nếu dữ liệu tạm cần đi qua nhiều tầng hoặc nhiều transaction, hãy vận chuyển nó rõ ràng bằng DTO, tham số phương thức hoặc trạng thái nghiệp vụ được thiết kế riêng.
+`merge()` returns a managed instance per the JPA contract, which may not be the same reference as `detachedCustomer`. Non-persistent fields like `temporaryNote` are not state that JPA guarantees to copy/synchronize. If temporary data must cross layers or transactions, pass it explicitly via DTOs, method parameters, or dedicated persistent business state.
 
-### 9.4. Khi dirty checking
+### 9.4. During Dirty Checking
 
-Thay đổi `@Transient` không được xem là thay đổi cột database. Nếu entity có cả field tạm và field persistent, ORM chỉ đồng bộ trạng thái được ánh xạ khi flush. Điều này giúp tránh SQL không cần thiết cho dữ liệu trình bày, nhưng cũng có nghĩa **không thể dùng một field @Transient để lưu thông tin mà nghiệp vụ bắt buộc phải tồn tại sau commit**.
+Modifying `@Transient` is not considered a database column change. If an entity has both temporary fields and persistent fields, the ORM only synchronizes mapped state on flush. This avoids unnecessary SQL for presentation data, but also means **a `@Transient` field cannot be used to store information that business rules require to survive after commit**.
 
-### 9.5. Lifecycle callback có thể khởi tạo dữ liệu tạm
+### 9.5. Lifecycle Callbacks Can Initialize Temporary Data
 
-Nếu giá trị tạm phụ thuộc dữ liệu được tải, có thể tính động trong getter. Với một phép tính tốn chi phí hơn, một số ứng dụng dùng callback JPA như `@PostLoad` để điền trường `@Transient`:
+If a temporary value depends on loaded data, it can be computed dynamically in a getter. For a more expensive computation, some applications use a JPA callback such as `@PostLoad` to populate a `@Transient` field:
 
 ```java
 import jakarta.persistence.PostLoad;
@@ -533,25 +533,25 @@ private void afterLoad() {
 }
 ```
 
-Đây là đoạn minh họa đặt **bên trong entity dùng field access** như `Customer` ở trên. Nếu `firstName` hoặc `lastName` thay đổi sau khi callback chạy, cache cần được cập nhật lại; `@PostLoad` không có nghĩa giá trị này tự động tính lại sau mọi setter. Khi việc tính toán rẻ, một getter dẫn xuất trực tiếp thường dễ bảo trì hơn.
+This snippet is illustrated **inside an entity using field access** like `Customer` above. If `firstName` or `lastName` changes after the callback runs, the cache must be updated again; `@PostLoad` does not mean this value automatically recalculates after every setter. When computation is cheap, a direct derived getter is usually easier to maintain.
 
-## 10. Những lỗi thường gặp khi sử dụng Transient
+## 10. Common Mistakes When Using Transient
 
-### Lỗi 1 — Import sai annotation
+### Mistake 1 — Importing the Wrong Annotation
 
-Tên `Transient` có thể xuất hiện trong nhiều thư viện:
+The name `Transient` appears in multiple libraries:
 
 ```java
-// Dùng cho Jakarta Persistence:
+// For Jakarta Persistence:
 import jakarta.persistence.Transient;
 
-// Annotation khác, thuộc Spring Data mapping:
+// Different annotation, belongs to Spring Data mapping:
 import org.springframework.data.annotation.Transient;
 ```
 
-Trong một dự án JPA, hãy dùng **`jakarta.persistence.Transient`** (hoặc `javax.persistence.Transient` với codebase JPA phiên bản cũ) để diễn đạt mapping JPA. `org.springframework.data.annotation.Transient` phục vụ cơ chế mapping của Spring Data và không nên coi nó là vật thay thế mặc nhiên cho annotation JPA. Luôn kiểm tra package import trước khi kết luận field đã bị loại khỏi persistence.
+In a JPA project, use **`jakarta.persistence.Transient`** (or `javax.persistence.Transient` for legacy JPA codebases) to express JPA mapping. `org.springframework.data.annotation.Transient` serves Spring Data's own mapping mechanism and should not be assumed to be a drop-in replacement for the JPA annotation. Always verify the package import before concluding a field is excluded from persistence.
 
-### Lỗi 2 — Đặt @Transient ở getter nhưng entity dùng field access
+### Mistake 2 — Placing `@Transient` on a Getter When the Entity Uses Field Access
 
 ```java
 @Entity
@@ -561,34 +561,34 @@ public class UserProfile {
 
     private String previewText;
 
-    @Transient // Không phải vị trí ánh xạ theo field access.
+    @Transient // Not the mapped location under field access.
     public String getPreviewText() {
         return previewText;
     }
 }
 ```
 
-Ở ví dụ trên, `previewText` vẫn là field được JPA xem xét ánh xạ theo field access. Cách thể hiện đúng là đặt `@Transient` ở **field**, hoặc cấu hình lại access type một cách có chủ đích.
+In the example above, `previewText` is still a field JPA considers for mapping under field access. The right way is to place `@Transient` on the **field**, or intentionally reconfigure the access type.
 
-### Lỗi 3 — Nghĩ transient field luôn loại được property trong property access
+### Mistake 3 — Thinking a `transient` Field Always Excludes a Property Under Property Access
 
-Khi `@Id` đặt ở getter hoặc entity khai báo `@Access(PROPERTY)`, JPA sẽ nhìn vào các property. Backing field mang Java `transient` có thể có getter/setter được ánh xạ như bình thường. Nếu cần bỏ property, dùng `@Transient` trên getter.
+When `@Id` is on a getter or the entity declares `@Access(PROPERTY)`, JPA looks at properties. A backing field carrying Java `transient` may have a getter/setter that gets mapped as usual. To exclude the property, place `@Transient` on the getter.
 
-### Lỗi 4 — Nghĩ @Transient bảo đảm ẩn dữ liệu nhạy cảm
+### Mistake 4 — Thinking `@Transient` Guarantees Hiding Sensitive Data
 
-`@Transient` chỉ là chỉ thị JPA. Nó không ngăn một getter được Jackson xuất ra JSON, không ngăn Java serialization mặc định, không che log và không làm giá trị biến mất khỏi heap. Thông tin nhạy cảm cần được quản lý bằng thiết kế dữ liệu, kiểm soát quyền truy cập, cấu hình serialization và chính sách lưu trữ phù hợp.
+`@Transient` is only a JPA directive. It does not prevent a getter from being exported to JSON by Jackson, does not prevent default Java serialization, does not mask logs, and does not remove the value from the heap. Sensitive information must be managed via data design, access control, serialization configuration, and proper storage policies.
 
-### Lỗi 5 — Dùng @Column(insertable=false, updatable=false) để mô phỏng @Transient
+### Mistake 5 — Using `@Column(insertable=false, updatable=false)` to Simulate `@Transient`
 
-`@Column` với hai cờ `false` vẫn duy trì mapping và có thể đọc cột; field `@Transient` không có mapping cột. Hai lựa chọn phục vụ hai mục đích khác nhau.
+`@Column` with both flags set to `false` still maintains a mapping and can read the column; a `@Transient` field has no column mapping. These two options serve two different purposes.
 
-### Lỗi 6 — Dựa vào field không lưu để lưu trạng thái nhiều request
+### Mistake 6 — Relying on a Non-Persistent Field to Hold Multi-Request State
 
-Một field `@Transient` có thể còn giá trị trong object hiện tại, nhưng sau khi ứng dụng tải lại entity, giá trị đó không được JPA khôi phục từ bảng. Nếu trạng thái cần bền vững qua request hoặc restart, hãy lưu nó theo mô hình persistent thích hợp, hoặc thiết kế nơi lưu riêng như session storage theo yêu cầu nghiệp vụ.
+A `@Transient` field may hold a value in the current object, but once the application reloads the entity, that value is not restored by JPA from the table. If state must persist across requests or restarts, store it using an appropriate persistent model or design a dedicated store such as session storage per business requirements.
 
-## 11. Ví dụ áp dụng: giỏ hàng và giá trị trình bày
+## 11. Applied Example: Shopping Cart and Presentation Values
 
-Giả sử hệ thống bán hàng có entity `CartItem` cần lưu số lượng và đơn giá, nhưng màn hình cũng muốn hiển thị tổng tiền cùng thông điệp giảm giá tạm:
+Suppose an e-commerce system has a `CartItem` entity that needs to persist quantity and unit price, while the screen also wants to display line total and a temporary discount message:
 
 ```java
 import java.math.BigDecimal;
@@ -639,42 +639,42 @@ public class CartItem {
 }
 ```
 
-Tại đây:
+Here:
 
-- `quantity` và `unitPrice` phải được lưu vì là dữ liệu nghiệp vụ của giỏ hàng.
-- `getLineTotal()` là phép tính dẫn xuất, được thực hiện từ giá trị đã lưu; với field access không cần thêm cột `line_total`.
-- `promotionHint` là thông điệp tạm được tạo ở tầng nghiệp vụ hoặc hiển thị, không cần xuất hiện trong bảng `cart_items`.
+- `quantity` and `unitPrice` must be saved because they are core cart business data.
+- `getLineTotal()` is a derived calculation computed from saved values; under field access there is no need to add a `line_total` column.
+- `promotionHint` is a temporary message generated at the business or presentation layer, and does not need to appear in the `cart_items` table.
 
-Nếu hệ thống cần **đóng băng mức giảm giá hoặc tổng tiền tại thời điểm đặt hàng**, những giá trị lịch sử đó có thể phải trở thành dữ liệu persistent trên **đơn hàng** và không còn là trường chỉ tính tạm. Việc dùng `@Transient` là quyết định về lưu trữ; nó phải phản ánh đúng yêu cầu nghiệp vụ.
+If the system needs to **freeze the discount rate or total amount at the time of placing an order**, those historical values may need to become persistent data on the **order** and cease to be temporary computed fields. Using `@Transient` is a storage decision; it must accurately reflect business requirements.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Entity có `@Id` trên field và khai báo `private transient String temp;`. JPA có tạo cột `temp` không?**
+**1. An entity has `@Id` on a field and declares `private transient String temp;`. Will JPA create a `temp` column?**
 
-Không, với field access mặc định, Java `transient` loại field khỏi mapping JPA. Java Object Serialization mặc định cũng bỏ field này.
+No, with default field access, Java `transient` excludes the field from JPA mapping. Default Java Object Serialization also skips this field.
 
-**2. Field dùng `@Transient` có được serialize bằng `ObjectOutputStream` không?**
+**2. Can a field using `@Transient` be serialized by `ObjectOutputStream`?**
 
-Có thể có. `@Transient` không phải modifier Java. Khi class triển khai `Serializable` và field đáp ứng quy tắc serialization mặc định, giá trị field vẫn được serialize trừ khi có cấu hình/tùy biến khác.
+Potentially yes. `@Transient` is not a Java modifier. When the class implements `Serializable` and the field meets default serialization rules, its value is still serialized unless other configuration/customization prevents it.
 
-**3. Entity dùng property access, backing field là `private transient String label;` nhưng có `getLabel()` và `setLabel()`. Đã chắc chắn không được JPA lưu chưa?**
+**3. An entity uses property access, the backing field is `private transient String label;`, and it has `getLabel()` and `setLabel()`. Is it guaranteed not to be persisted by JPA?**
 
-Chưa. Property vẫn có thể là persistent; dùng `@Transient` trên getter để loại khỏi JPA mapping.
+Not yet. The property can still be persistent; place `@Transient` on the getter to exclude it from JPA mapping.
 
-**4. `@Column(updatable = false)` có khiến field thành non-persistent không?**
+**4. Does `@Column(updatable = false)` make a field non-persistent?**
 
-Không. Field vẫn được ánh xạ và đọc; thuộc tính `updatable` điều chỉnh cách provider ghi SQL UPDATE qua mapping đó.
+No. The field is still mapped and read; the `updatable` attribute adjusts how the provider generates SQL UPDATEs via that mapping.
 
-**5. Với field access, tại sao một getter `getFullName()` không cần `@Transient`?**
+**5. With field access, why does a `getFullName()` getter not require `@Transient`?**
 
-Vì JPA ánh xạ field, không tự ánh xạ từng getter. Nếu không có field persistent riêng cho `fullName`, getter tính toán không tạo cột.
+Because JPA maps fields, not every getter automatically. If there is no separate persistent field for `fullName`, a computed getter does not create a column.
 
-**6. Dùng `@Transient` đã đủ bảo đảm một secret không lộ qua JSON API chưa?**
+**6. Is using `@Transient` enough to ensure a secret is not exposed through a JSON API?**
 
-Chưa. Cần thiết kế response/DTO và cấu hình JSON serialization riêng; annotation JPA chỉ điều khiển mapping database.
+No. You need separate response/DTO design and JSON serialization configuration; JPA annotations only govern database mapping.
 
-## 13. Ghi nhớ cốt lõi
+## 13. Core Takeaways
 
-**Trường không lưu** là kết quả của việc một thuộc tính không tham gia persistence mapping. **`@Transient`** là cách diễn đạt trực tiếp của JPA để loại một field/property khỏi mapping. **`transient`** là từ khóa Java dùng để loại field khỏi Java Object Serialization mặc định; với **field access** nó còn làm field không được JPA persist, nhưng với **property access** không thể thay thế `@Transient` trên getter.
+A **non-persistent field** is the outcome of an attribute not participating in persistence mapping. **`@Transient`** is JPA's direct way of expressing that a field/property is excluded from mapping. **`transient`** is a Java keyword used to exclude a field from default Java Object Serialization; with **field access** it also prevents JPA from persisting the field, whereas with **property access** it cannot replace `@Transient` on the getter.
 
-Để sử dụng đúng, hãy luôn trả lời ba câu hỏi: **Entity đang dùng field access hay property access? Dữ liệu có cần tồn tại trong database không? Nó có cần xuất hiện trong Java serialization hoặc JSON không?** Khi phân biệt được ba phạm vi đó, việc ánh xạ thuộc tính sẽ rõ ràng và ít bất ngờ hơn khi ứng dụng phát triển.
+To use them properly, always answer three questions: **Is the entity using field access or property access? Does the data need to exist in the database? Should it appear in Java serialization or JSON?** Once those three scopes are clearly separated, attribute mapping becomes straightforward and yields fewer surprises as the application evolves.

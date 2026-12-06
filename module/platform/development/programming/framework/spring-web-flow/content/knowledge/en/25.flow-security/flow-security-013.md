@@ -1,35 +1,35 @@
-# Kiểm soát redirect, biểu thức và dữ liệu hiển thị
+# Controlling Redirects, Expressions, and Rendered Data
 
-Trong chương **Bảo vệ flow**, bài này tập trung vào ba ranh giới dễ tạo lỗ hổng trong ứng dụng Spring Web Flow: URL chuyển hướng do request điều khiển, biểu thức được đánh giá trong flow và dữ liệu được render ra view. Một flow nhiều bước có thể giữ trạng thái qua nhiều request, nhận dữ liệu từ trình duyệt hoặc hệ thống ngoài, rồi dùng dữ liệu đó để gọi service và tạo trang HTML. Mỗi bước cần xác định dữ liệu nào đáng tin, ai được phép thực hiện hành động và dữ liệu nào phải được mã hóa trước khi hiển thị.
+In the **Flow Security** chapter, this lesson focuses on three boundaries prone to vulnerabilities in Spring Web Flow applications: request-controlled redirect URLs, expressions evaluated within the flow, and data rendered to views. A multi-step flow can retain state across requests, receive inputs from browsers or external systems, and use that data to invoke services and generate HTML pages. Every step must define which data is trusted, who is authorized to perform actions, and what data must be encoded before rendering.
 
-Spring Web Flow mô hình hóa hành trình bằng state, event, transition và subflow; Spring MVC tiếp nhận request và render view. Cấu hình flow XML và biểu thức SpEL là mã cấu hình phía máy chủ, còn query parameter, form field, callback và dữ liệu người dùng là đầu vào không đáng tin cậy. Không để đầu vào đó tự quyết định nơi redirect, nội dung biểu thức cần chạy hoặc HTML được đưa thẳng vào trang.
+Spring Web Flow models journeys with states, events, transitions, and subflows; Spring MVC handles requests and view rendering. Flow XML definitions and SpEL expressions are server-side configuration code, whereas query parameters, form fields, callbacks, and user inputs are untrusted input. Never let untrusted input dictate where redirects go, what expression code executes, or what raw HTML is injected into pages.
 
-## 1. Xác định ranh giới tin cậy của một flow
+## 1. Identifying the Trust Boundaries of a Flow
 
-Một quy trình đặt lịch có thể nhận `bookingId` từ URL, nhận tên và ghi chú từ form, gọi service kiểm tra quyền, rồi hiển thị thông tin đặt lịch. Có thể phân loại dữ liệu theo nguồn:
+A booking workflow may receive `bookingId` from the URL, receive guest name and notes from a form, call a service to check permissions, and display booking details. Data can be classified by source:
 
-| Dữ liệu | Nguồn | Cách xử lý |
+| Data | Source | How to Handle |
 | --- | --- | --- |
-| Flow definition và SpEL trong XML | Mã ứng dụng được triển khai | Review như mã nguồn; giới hạn bean và quyền mà biểu thức có thể gọi. |
-| Query parameter và form field | Trình duyệt | Xem là dữ liệu không đáng tin; kiểm tra kiểu, kích thước, định dạng và quy tắc nghiệp vụ. |
-| Callback từ hệ thống ngoài | Nhà cung cấp hoặc client bên ngoài | Xác minh chữ ký/trạng thái qua service; không tin riêng tham số `status`. |
-| Dữ liệu trong flow scope | Được giữ qua nhiều state của execution | Kiểm soát vòng đời, quyền truy cập và nội dung được lưu; dữ liệu đã lưu không mặc nhiên an toàn. |
-| Nội dung hiển thị trong view | Model, request hoặc service | Encode theo ngữ cảnh HTML/attribute/URL/JavaScript trước khi render. |
-| Redirect target | Cấu hình hoặc lựa chọn từ request | Chỉ dùng đích được server cho phép; không redirect trực tiếp đến URL tùy ý. |
+| Flow definitions and SpEL in XML | Deployed application code | Review like source code; restrict beans and permissions expressions can invoke. |
+| Query parameters and form fields | Browser | Treat as untrusted data; validate type, size, format, and business rules. |
+| Callbacks from external systems | External providers or clients | Verify signatures/status via service; never trust a standalone `status` parameter. |
+| Data in flow scope | Retained across multiple execution states | Control lifecycle, access rights, and stored content; stored data is not automatically safe. |
+| Content displayed in views | Model, request, or service | Encode according to HTML/attribute/URL/JavaScript context before rendering. |
+| Redirect targets | Configuration or request selection | Use only server-approved destinations; never redirect directly to arbitrary URLs. |
 
-Một nguyên tắc xuyên suốt là **kiểm tra tại nơi dữ liệu được sử dụng**. Việc một giá trị đã được lưu trong `flowScope` không chứng minh nó hợp lệ; nó có thể bắt nguồn từ request trước đó. Tương tự, việc người dùng đã đi qua một view state không chứng minh họ có quyền thực hiện hành động ở state kế tiếp.
+An overarching principle is **validate where data is consumed**. The fact that a value is already stored in `flowScope` does not prove it is valid; it may have originated from an earlier request. Similarly, passing through one view state does not prove the user has permission to execute an action in the next state.
 
-## 2. Kiểm soát redirect target bằng allowlist
+## 2. Controlling Redirect Targets with an Allowlist
 
-Lỗ hổng open redirect xuất hiện khi ứng dụng nhận một URL từ request rồi chuyển trình duyệt đến URL đó mà không xác thực. Ví dụ:
+An open redirect vulnerability occurs when an application takes a URL from a request and redirects the browser to it without validation. Example:
 
 ```text
 /booking/complete?returnUrl=https://fake-login.example.invalid
 ```
 
-Nếu flow dùng trực tiếp `requestParameters.returnUrl`, kẻ tấn công có thể tạo một liên kết mang domain đáng tin của ứng dụng nhưng đưa người dùng đến trang giả mạo sau khi họ nhấn vào.
+If the flow uses `requestParameters.returnUrl` directly, an attacker can craft a link bearing the application's trusted domain that sends users to a phishing site once clicked.
 
-Hãy ánh xạ một khóa lựa chọn thành các đích do server quản lý:
+Map a selection key to server-managed destinations instead:
 
 ```java
 public class RedirectTargetService {
@@ -45,7 +45,7 @@ public class RedirectTargetService {
 }
 ```
 
-Flow chỉ nhận một khóa như `summary` hoặc `home`, sau đó dùng đích đã được ánh xạ:
+The flow accepts only a key such as `summary` or `home`, then uses the mapped destination:
 
 ```xml
 <action-state id="resolveReturnTarget">
@@ -58,13 +58,13 @@ Flow chỉ nhận một khóa như `summary` hoặc `home`, sau đó dùng đíc
            view="externalRedirect:#{flowScope.returnPath}" />
 ```
 
-Trong ví dụ này, `returnPath` chỉ nhận đường dẫn nội bộ từ map cố định. Nếu nghiệp vụ cần redirect đến domain ngoài, hãy parse URI và kiểm tra scheme, host, port theo allowlist chính xác. Cần từ chối URL dạng `//host`, scheme như `javascript:` hoặc `data:`, user-info, hostname giả mạo và các dạng mã hóa có thể làm sai kết quả kiểm tra. Không dùng phép kiểm tra chuỗi đơn giản như `startsWith("https://trusted.example")` để xác thực hostname.
+In this example, `returnPath` only accepts internal paths from a fixed map. If business requirements demand redirecting to an external domain, parse the URI and check scheme, host, and port against an exact allowlist. Reject protocol-relative URLs like `//host`, dangerous schemes like `javascript:` or `data:`, user-info segments, spoofed hostnames, and encodings that could skew validation. Never use naive string checks like `startsWith("https://trusted.example")` to validate hostnames.
 
-Với đường dẫn nội bộ, chuẩn hóa path và bảo đảm đích nằm trong phạm vi được phép. Nếu tham số thiếu hoặc sai, dùng đích fallback an toàn. Không đưa trực tiếp `returnUrl` của người dùng vào `externalRedirect:` hay `flowRedirect:`.
+For internal paths, normalize the path and verify the destination stays within allowed bounds. If the parameter is missing or invalid, use a safe fallback target. Never feed a user-supplied `returnUrl` directly into `externalRedirect:` or `flowRedirect:`.
 
-## 3. Tách dữ liệu khỏi biểu thức SpEL
+## 3. Separating Data from SpEL Expressions
 
-Spring Web Flow sử dụng biểu thức để đọc scope, gọi bean và quyết định transition. Ví dụ hợp lệ là biểu thức được viết sẵn trong flow definition:
+Spring Web Flow uses expressions to read scopes, invoke beans, and decide transitions. A valid example is an expression statically written in the flow definition:
 
 ```xml
 <decision-state id="checkBooking">
@@ -74,17 +74,17 @@ Spring Web Flow sử dụng biểu thức để đọc scope, gọi bean và quy
 </decision-state>
 ```
 
-`bookingAccessService` là bean do ứng dụng kiểm soát; biểu thức gọi một phương thức hẹp để kiểm tra quyền. Request chỉ cung cấp `bookingId` như một giá trị đầu vào. Không biến request thành một phần của mã biểu thức.
+`bookingAccessService` is an application-controlled bean; the expression calls a narrow method to check permissions. The request supplies only `bookingId` as an input value. Never turn request input into part of expression code.
 
-**Không bao giờ đánh giá chuỗi do người dùng gửi như một biểu thức SpEL.** Tránh các cách làm như:
+**Never evaluate a user-submitted string as a SpEL expression.** Avoid practices such as:
 
 ```java
-// Không an toàn: dữ liệu người dùng bị coi như mã biểu thức.
+// Unsafe: user data is treated as expression code.
 Expression expression = parser.parseExpression(request.getParameter("rule"));
 Object result = expression.getValue(evaluationContext);
 ```
 
-Khi người dùng có thể kiểm soát chuỗi biểu thức, họ có thể truy cập thuộc tính hoặc gọi phương thức ngoài dự kiến tùy cấu hình evaluation context. Thay vào đó, nhận một mã lựa chọn có tập giá trị cố định rồi ánh xạ sang hành vi được phép:
+When users can control an expression string, they may access properties or invoke unintended methods depending on the evaluation context configuration. Instead, accept a selection code with a fixed set of values and map it to permitted behavior:
 
 ```java
 public enum BookingAction {
@@ -100,13 +100,13 @@ public BookingAction parseAction(String value) {
 }
 ```
 
-Nếu ứng dụng có chức năng cho quản trị viên cấu hình điều kiện, hãy định nghĩa một DSL giới hạn hoặc một bộ điều kiện kiểu dữ liệu cụ thể; không cho phép người dùng cuối gửi SpEL tùy ý. Cấu hình biểu thức được lưu trong database cũng cần được xem là đầu vào có rủi ro nếu người có quyền sửa dữ liệu không đồng thời được phép thực thi mã.
+If an application lets administrators configure conditions, define a constrained DSL or typed condition model; never allow end users to submit arbitrary SpEL. Expression configurations stored in a database must also be treated as high-risk input if users allowed to edit data are not simultaneously authorized to execute code.
 
-## 4. Giới hạn bean và phương thức mà flow có thể gọi
+## 4. Restricting Beans and Methods a Flow Can Call
 
-Biểu thức flow thường gọi bean bằng tên, chẳng hạn `bookingService.confirm(...)`. Chỉ đưa vào context các bean cần thiết và cung cấp phương thức có trách nhiệm hẹp. Không tạo một bean tiện ích có quyền truy cập toàn bộ application context, filesystem, shell hoặc các chức năng quản trị rồi cho flow gọi tùy ý.
+Flow expressions typically call beans by name, such as `bookingService.confirm(...)`. Expose only necessary beans to the context and keep methods narrowly scoped. Never create a utility bean with access to the entire application context, filesystem, shell, or administrative operations and let flows invoke it freely.
 
-Ví dụ service nên kiểm tra quyền ở phía máy chủ:
+Example service enforcing server-side authorization:
 
 ```java
 public class BookingService {
@@ -116,7 +116,7 @@ public class BookingService {
                 .orElseThrow(BookingNotFoundException::new);
 
         if (!authorizationService.canConfirm(actor, booking)) {
-            throw new AccessDeniedException("Không có quyền xác nhận lịch đặt.");
+            throw new AccessDeniedException("Not authorized to confirm booking.");
         }
 
         return confirmationService.confirm(booking);
@@ -124,30 +124,30 @@ public class BookingService {
 }
 ```
 
-Flow có thể gọi phương thức này ở action state, nhưng service vẫn phải xác thực quyền và trạng thái nghiệp vụ. Không nhận `actorId` do request gửi để thay thế principal đã xác thực. Không dựa vào việc nút **Xác nhận** bị ẩn trong view để bảo vệ hành động; người dùng có thể gửi request trực tiếp.
+The flow may invoke this method in an action state, yet the service must still validate permissions and business state. Never accept a request-supplied `actorId` in place of the authenticated principal. Never rely on the **Confirm** button being hidden in the view to protect an action; users can send requests directly.
 
-Các phương thức được gọi từ SpEL nên có kiểu tham số rõ ràng, kiểm tra đầu vào, trả kết quả miền nghiệp vụ và không tạo side effect ngoài dự kiến khi chỉ dùng để kiểm tra điều kiện. Tránh gọi một phương thức thay đổi dữ liệu bên trong `decision-state` hoặc biểu thức dùng cho render, vì biểu thức có thể được đánh giá ở thời điểm khó dự đoán và làm hành vi thay đổi theo cách khó kiểm thử.
+Methods invoked from SpEL should have explicit parameter types, validate inputs, return domain results, and avoid unexpected side effects when used solely for condition checks. Avoid calling data-mutating methods inside `decision-state` or rendering expressions, since expressions may be evaluated at unpredictable times and cause hard-to-test behavior changes.
 
-## 5. Bảo vệ dữ liệu trong scope và flow execution
+## 5. Protecting Data in Scopes and Flow Executions
 
-`flowScope` giữ dữ liệu qua nhiều state trong một flow execution; `conversationScope` có thể chia sẻ dữ liệu giữa flow cha và subflow. Dữ liệu nằm trong scope thường được lưu theo cơ chế execution/session của ứng dụng. Điều đó không có nghĩa dữ liệu đã được mã hóa, có quyền truy cập đúng hoặc được phép giữ vô thời hạn.
+`flowScope` retains data across states in a flow execution; `conversationScope` can share data between parent flows and subflows. Data stored in scopes is typically managed by the application's execution/session mechanism. That does not automatically mean the data is encrypted, properly access-controlled, or safe to retain indefinitely.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ lưu những trường cần cho các bước tiếp theo; ưu tiên ID hoặc DTO nhỏ thay vì entity lớn chứa nhiều thuộc tính.
-- Không lưu mật khẩu, mã OTP, access token, refresh token hoặc dữ liệu thanh toán nhạy cảm trong flow scope lâu hơn nhu cầu.
-- Không đưa dữ liệu bí mật vào query string, hidden field hoặc output hiển thị cho trình duyệt.
-- Kiểm tra quyền sở hữu và quyền thực hiện lại ở service tại mỗi thao tác nhạy cảm; không giả định execution key là quyền truy cập.
-- Xác định hành vi khi session hết hạn, flow execution cũ được gửi lại hoặc người dùng mở nhiều tab.
-- Không ghi toàn bộ flow scope hoặc request parameter vào log để debug.
+- Store only fields needed for upcoming steps; prefer IDs or compact DTOs over large entities with many attributes.
+- Never store passwords, OTP codes, access tokens, refresh tokens, or sensitive payment data in flow scope longer than necessary.
+- Never place secrets in query strings, hidden fields, or browser-rendered output.
+- Re-check ownership and execution permissions in services at every sensitive action; never assume an execution key equals access permission.
+- Define behavior for session expiration, resubmitted stale flow executions, and multi-tab usage.
+- Never dump entire flow scopes or request parameters into debug logs.
 
-Flow execution key dùng để tiếp tục một lần thực thi cụ thể. Nó không phải CSRF token, không phải access token và không thay thế xác thực/ủy quyền. Bảo vệ cookie session bằng cấu hình phù hợp như `HttpOnly`, `Secure` khi dùng HTTPS và `SameSite` theo nhu cầu ứng dụng; dùng session management của Spring Security để xử lý session fixation và đăng xuất.
+The flow execution key resumes a specific execution. It is not a CSRF token, not an access token, and does not replace authentication/authorization. Protect session cookies with appropriate flags such as `HttpOnly`, `Secure` over HTTPS, and `SameSite` per app needs; use Spring Security session management to handle session fixation and logout.
 
-## 6. Bảo vệ request thay đổi trạng thái bằng CSRF
+## 6. Protecting State-Changing Requests with CSRF
 
-Các event như `confirm`, `cancel`, `delete` hoặc `pay` làm thay đổi trạng thái nghiệp vụ. Chúng nên được gửi bằng POST và được bảo vệ bằng CSRF token khi ứng dụng dùng Spring Security. Không dùng GET để thực hiện thao tác thay đổi dữ liệu.
+Events such as `confirm`, `cancel`, `delete`, or `pay` mutate business state. They must be sent via POST and protected by CSRF tokens when using Spring Security. Never use GET to perform data-modifying operations.
 
-Ví dụ form JSP với Spring Security taglib:
+Example JSP form with Spring Security taglib:
 
 ```jsp
 <%@ taglib prefix="sec" uri="http://www.springframework.org/security/tags" %>
@@ -156,24 +156,24 @@ Ví dụ form JSP với Spring Security taglib:
     <input type="hidden" name="_flowExecutionKey" value="${flowExecutionKey}" />
     <sec:csrfInput />
     <button type="submit" name="_eventId_confirm" value="true">
-        Xác nhận
+        Confirm
     </button>
 </form>
 ```
 
-Thẻ `csrfInput` render token theo cấu hình Spring Security. Nếu ứng dụng dùng cơ chế render form khác, bảo đảm token được gửi cùng request theo tên parameter/header mà CSRF filter đang cấu hình. Kiểm tra request thực tế qua Spring MVC và Spring Web Flow để chắc chắn filter chain không bỏ qua endpoint flow ngoài dự kiến.
+The `csrfInput` tag renders the token per Spring Security configuration. If your app uses another form rendering mechanism, ensure tokens travel with requests under the exact parameter/header name expected by the CSRF filter. Test real requests through Spring MVC and Spring Web Flow to ensure the filter chain does not unexpectedly bypass flow endpoints.
 
-Không tắt CSRF chỉ để làm cho event của flow chạy được. Hãy xác định đúng phương thức HTTP, token, matcher và thứ tự filter. Với callback từ cổng thanh toán hoặc webhook server-to-server, xác thực chữ ký và giao thức callback theo nhà cung cấp; không áp dụng ngoại lệ CSRF rộng cho toàn bộ endpoint.
+Never disable CSRF just to get a flow event working. Fix the HTTP method, token, matchers, and filter ordering instead. For payment gateway callbacks or server-to-server webhooks, verify provider signatures and callback protocols; never apply broad CSRF exemptions across all endpoints.
 
-## 7. Encode dữ liệu trước khi hiển thị
+## 7. Encoding Data Before Rendering
 
-Cross-site scripting (XSS) xảy ra khi dữ liệu không đáng tin được render như HTML hoặc JavaScript có thể thực thi. Ví dụ người dùng nhập ghi chú:
+Cross-site scripting (XSS) occurs when untrusted data is rendered as executable HTML or JavaScript. For example, a user enters a note:
 
 ```text
 <img src=x onerror=alert(1)>
 ```
 
-Nếu view in chuỗi đó như HTML thô, trình duyệt có thể thực thi event handler. Hãy encode theo đúng ngữ cảnh:
+If the view prints that string as raw HTML, the browser can execute the event handler. Encode according to context:
 
 ```jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
@@ -183,56 +183,56 @@ Nếu view in chuỗi đó như HTML thô, trình duyệt có thể thực thi e
 </p>
 ```
 
-`c:out` mặc định escape các ký tự XML/HTML cơ bản khi xuất nội dung. Với giá trị nằm trong HTML attribute, URL hoặc JavaScript, cần encoding dành riêng cho ngữ cảnh đó; không dùng HTML escaping như giải pháp chung cho mọi ngữ cảnh. Ưu tiên đặt dữ liệu vào text node, tránh tạo inline JavaScript từ dữ liệu động và dùng thư viện encoder phù hợp như OWASP Java Encoder khi cần.
+`c:out` escapes basic XML/HTML characters by default when outputting content. For values placed inside HTML attributes, URLs, or JavaScript, use encoding specific to that context; never treat HTML escaping as a universal solution for all contexts. Prefer placing data in text nodes, avoid generating inline JavaScript from dynamic data, and use appropriate encoder libraries such as OWASP Java Encoder when needed.
 
-Không render dữ liệu người dùng bằng cơ chế xuất HTML thô, chẳng hạn `escapeXml="false"`, `innerHTML` hoặc template mode không escape, trừ khi nội dung đã được sanitize bằng một bộ lọc HTML allowlist chuyên dụng. Nếu ứng dụng cho phép rich text, xác định rõ các thẻ/attribute được phép, loại bỏ script, event handler, URL scheme nguy hiểm và kiểm thử payload thực tế.
+Never render user data via raw HTML output features such as `escapeXml="false"`, `innerHTML`, or unescaped template modes unless the content has been sanitized by a dedicated allowlist HTML sanitizer. If rich text is permitted, explicitly define allowed tags/attributes, strip scripts, event handlers, and dangerous URL schemes, and test with real payloads.
 
-## 8. Bảo vệ URL và dữ liệu hiển thị khỏi rò rỉ
+## 8. Protecting URLs and Displayed Data from Leaks
 
-Query string có thể xuất hiện trong browser history, access log, proxy log, analytics và header `Referer`. Không truyền mật khẩu, OTP, token, số thẻ hoặc thông tin cá nhân nhạy cảm qua URL. Với redirect sau khi hoàn tất, chỉ truyền mã tham chiếu không nhạy cảm và tải dữ liệu qua service có kiểm tra quyền.
+Query strings can appear in browser history, access logs, proxy logs, analytics, and `Referer` headers. Never pass passwords, OTPs, tokens, card numbers, or sensitive personal data through URLs. For post-completion redirects, pass only non-sensitive reference IDs and load data through a permission-checking service.
 
-Khi hiển thị dữ liệu lỗi hoặc trạng thái flow:
+When displaying error details or flow status:
 
-- Không đưa stack trace, tên lớp nội bộ, SQL, đường dẫn filesystem hoặc thông tin cấu hình vào view.
-- Không hiển thị token hoặc giá trị của hidden field trong thông báo lỗi.
-- Dùng message code và thông báo thân thiện; ghi chi tiết kỹ thuật vào log có kiểm soát.
-- Đặt `Cache-Control: no-store` cho trang chứa dữ liệu nhạy cảm nếu phù hợp với chính sách ứng dụng.
-- Dùng HTTPS cho toàn bộ session và redirect liên quan đến thông tin xác thực.
+- Never expose stack traces, internal class names, SQL, filesystem paths, or configuration details in views.
+- Never display tokens or hidden field values inside error messages.
+- Use message codes and friendly messages; write technical details to controlled logs.
+- Set `Cache-Control: no-store` on pages containing sensitive data when appropriate for app policy.
+- Use HTTPS for all sessions and redirects involving credentials.
 
-Thông báo lỗi nên giúp người dùng biết cần làm gì tiếp theo mà không tiết lộ liệu một tài khoản, đơn hàng hoặc tài nguyên riêng tư có tồn tại hay không nếu điều đó tạo rủi ro dò quét.
+Error messages should tell users what to do next without revealing whether an account, order, or private resource exists if doing so poses an enumeration risk.
 
-## 9. Kiểm thử bảo mật cho flow
+## 9. Security Testing for Flows
 
-Kiểm thử cần bao phủ cả đường đi bình thường lẫn request được tạo thủ công:
+Tests must cover both normal flows and manually crafted requests:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| `returnUrl` là domain ngoài allowlist | Flow dùng đích fallback an toàn; không redirect đến domain do người dùng chọn. |
-| `returnUrl` dạng `//attacker.example` hoặc `javascript:` | Bị từ chối. |
-| Request gửi chuỗi SpEL tùy ý | Chuỗi được coi là dữ liệu; không được parse/evaluate. |
-| Request sửa `bookingId` sang tài nguyên người khác | Service từ chối truy cập; không lộ dữ liệu. |
-| Gửi event thay đổi trạng thái mà thiếu CSRF token | Spring Security từ chối request theo cấu hình. |
-| Gửi GET đến endpoint thực hiện xác nhận | Không thực hiện side effect. |
-| Ghi chú chứa thẻ HTML/script | Nội dung được encode hoặc sanitize theo chính sách; không thực thi trong trình duyệt. |
-| Session hết hạn hoặc execution key cũ | Người dùng nhận hành vi hết hạn an toàn; không truy cập dữ liệu cũ. |
-| Callback thanh toán giả mạo `success` | Không xác nhận thanh toán nếu chữ ký/trạng thái không hợp lệ. |
-| Lỗi service hoặc exception | View không hiển thị stack trace, token hoặc dữ liệu nhạy cảm. |
+| `returnUrl` points to domain outside allowlist | Flow uses safe fallback destination; never redirects to user-chosen domain. |
+| `returnUrl` like `//attacker.example` or `javascript:` | Rejected. |
+| Request submits arbitrary SpEL string | Treated as plain data; never parsed/evaluated. |
+| Request swaps `bookingId` to another user's resource | Service denies access; no data leaked. |
+| State-changing event sent without CSRF token | Spring Security rejects request per config. |
+| GET sent to confirmation endpoint | No side effect occurs. |
+| Note contains HTML/script tags | Content encoded or sanitized per policy; never executes in browser. |
+| Expired session or stale execution key | User receives safe expiration handling; cannot access stale data. |
+| Payment callback forges `success` | Payment not confirmed if signature/status invalid. |
+| Service error or exception | View exposes no stack trace, token, or sensitive data. |
 
-Với redirect, kiểm tra cả status code và `Location` header bằng MVC integration test. Với CSRF, kiểm thử request thiếu, sai và đúng token. Với authorization, thử thay ID trong request bằng ID thuộc người dùng khác. Với XSS, dùng payload trong field hiển thị và xác nhận trình duyệt coi nó là text, không tạo phần tử hoặc chạy script.
+For redirects, check both status codes and `Location` headers in MVC integration tests. For CSRF, test missing, invalid, and valid tokens. For authorization, swap the request ID for another user's ID. For XSS, submit payloads in displayed fields and verify the browser renders them as text without creating elements or running scripts.
 
-Kiểm thử thêm trường hợp người dùng mở hai tab hoặc gửi lại event `confirm`. Service cần bảo đảm trạng thái nghiệp vụ hợp lệ và idempotency cho thao tác có side effect; việc một flow execution hợp lệ không đảm bảo request không bị lặp.
+Also test scenarios where a user opens two tabs or resubmits the `confirm` event. Services must enforce valid business state and idempotency for operations with side effects; a valid flow execution alone does not prevent duplicate requests.
 
-## 10. Checklist trước khi đưa flow vào môi trường thật
+## 10. Pre-Production Checklist
 
-- Redirect target đến từ allowlist phía máy chủ và có fallback an toàn.
-- Request parameter không được ghép thành SpEL hoặc mã thực thi.
-- Bean được gọi từ expression context có phạm vi nhỏ và phương thức kiểm tra đầu vào rõ ràng.
-- Service kiểm tra quyền trên mỗi thao tác nhạy cảm; không dựa vào trạng thái giao diện.
-- Flow scope chỉ giữ dữ liệu cần thiết và không giữ bí mật quá lâu.
-- Execution key không được xem là CSRF token hoặc bằng chứng ủy quyền.
-- Event thay đổi dữ liệu dùng POST và được bảo vệ bằng CSRF theo cấu hình Spring Security.
-- Dữ liệu hiển thị được encode theo ngữ cảnh; rich text được sanitize bằng allowlist.
-- URL và log không chứa token hoặc dữ liệu cá nhân nhạy cảm.
-- Kiểm thử open redirect, expression injection, IDOR, CSRF, XSS, session expiry và request lặp.
+- Redirect targets come from a server-side allowlist with a safe fallback.
+- Request parameters are never concatenated into SpEL or executable code.
+- Beans callable from expression contexts have narrow scope and explicit input validation.
+- Services check permissions at every sensitive operation rather than relying on UI state.
+- Flow scope holds only essential data and never retains secrets unnecessarily.
+- Execution keys are never treated as CSRF tokens or authorization proof.
+- Data-modifying events use POST and are CSRF-protected per Spring Security config.
+- Displayed data is contextually encoded; rich text is sanitized via an allowlist.
+- URLs and logs contain no tokens or sensitive personal data.
+- Tested for open redirect, expression injection, IDOR, CSRF, XSS, session expiry, and duplicate requests.
 
-Khi các ranh giới này được bảo vệ, Spring Web Flow có thể điều phối hành trình nhiều bước mà không để dữ liệu đầu vào tự quyết định mã biểu thức, đích redirect hoặc nội dung HTML thực thi. Flow chịu trách nhiệm state và transition; service xác thực quyền và nghiệp vụ; view hiển thị dữ liệu đã được kiểm soát và encode đúng ngữ cảnh.
+When these boundaries are protected, Spring Web Flow can orchestrate multi-step journeys without letting untrusted input dictate expression code, redirect targets, or executable HTML content. The flow handles states and transitions; services verify permissions and business logic; views display validated and contextually encoded data.

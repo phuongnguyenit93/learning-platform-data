@@ -1,50 +1,50 @@
-# Đo thời gian mượn kết nối, thực thi và ánh xạ kết quả trong JDBC
+# Measuring Connection Borrow, Execution, and Result Mapping Time in JDBC
 
-## 1. Vì sao cần tách thời gian trong một lời gọi JDBC?
+## 1. Why Break Down the Time Within a JDBC Call?
 
-Một API Java dùng JDBC có thể mất 500 ms để trả về dữ liệu, nhưng điều đó **không có nghĩa câu SQL chạy trên database trong 500 ms**. Độ trễ quan sát từ ứng dụng có thể đến từ nhiều đoạn:
+A Java API using JDBC may take 500 ms to return data, yet that **does not mean the SQL statement ran on the database for 500 ms**. The latency observed from the application can come from multiple segments:
 
-1. **Mượn kết nối (connection acquisition):** chờ pool cấp một `Connection` hoặc tạo kết nối vật lý khi không có pool.
-2. **Chuẩn bị và gửi truy vấn:** tạo `PreparedStatement`, gắn tham số, gửi lệnh và nhận phản hồi đầu tiên.
-3. **Lấy dữ liệu (fetch/iteration):** JDBC driver đọc các hàng từ server, đợi mạng và di chuyển con trỏ `ResultSet`.
-4. **Đọc cột và ánh xạ (mapping):** chuyển kiểu dữ liệu JDBC thành kiểu Java, tạo DTO/entity, thêm vào collection.
-5. **Đóng tài nguyên và xử lý tiếp:** đóng `ResultSet`/statement, trả kết nối về pool, xử lý nghiệp vụ hoặc tạo HTTP response.
+1. **Connection acquisition (borrowing):** waiting for the pool to provide a `Connection`, or creating a physical connection when no pool is used.
+2. **Query preparation and submission:** creating a `PreparedStatement`, binding parameters, sending the command, and receiving the initial response.
+3. **Data retrieval (fetch/iteration):** the JDBC driver reading rows from the server, waiting on the network, and advancing the `ResultSet` cursor.
+4. **Column reading and mapping:** converting JDBC data types to Java types, instantiating DTOs/entities, and adding them to a collection.
+5. **Resource cleanup and follow-up processing:** closing the `ResultSet`/statement, returning the connection to the pool, running business logic, or building the HTTP response.
 
 ~~~mermaid
 flowchart LR
-    A[API nhận request] --> B[DataSource.getConnection]
+    A[API receives request] --> B[DataSource.getConnection]
     B --> C[prepare + bind + execute]
     C --> D[ResultSet.next]
-    D --> E[getXXX + tạo DTO]
+    D --> E[getXXX + create DTO]
     E --> D
-    E --> F[close + trả Connection]
-    F --> G[Trả response]
+    E --> F[close + return Connection]
+    F --> G[Return response]
 ~~~
 
-Trong **JDBC (Java Database Connectivity)**, `Connection`, `PreparedStatement` và `ResultSet` là các API chuẩn để Java tương tác với cơ sở dữ liệu quan hệ. Driver và hệ quản trị cơ sở dữ liệu quyết định bao nhiêu công việc thực hiện ở mỗi lời gọi, nên đo từng đoạn có ý nghĩa thực tế hơn việc đặt đồng hồ quanh duy nhất `executeQuery()`.
+In **JDBC (Java Database Connectivity)**, `Connection`, `PreparedStatement`, and `ResultSet` are the standard APIs for Java to interact with a relational database. The driver and the database management system decide how much work happens in each call, so measuring individual segments is more practical than placing a timer around `executeQuery()` alone.
 
-**Mục tiêu:** Xây dựng phép đo có thể lặp lại để xác định thời gian đang mất ở kết nối, thực thi câu lệnh hay đọc/ánh xạ kết quả, rồi dùng bằng chứng để chọn bước tối ưu tiếp theo.
+**Goal:** Build a repeatable measurement to determine whether time is being lost on connections, statement execution, or reading/mapping results, and then use that evidence to choose the next optimization step.
 
-## 2. Những mốc thời gian và chỉ số cần thu thập
+## 2. Timestamps and Metrics to Collect
 
-| Chỉ số | Bắt đầu | Kết thúc | Diễn giải |
+| Metric | Start | End | Interpretation |
 | --- | --- | --- | --- |
-| **Borrow time** | Ngay trước `DataSource.getConnection()` | Ngay sau khi lấy được `Connection` | Thời gian ứng dụng đợi kết nối, bao gồm đợi pool và có thể bao gồm tạo kết nối mới. |
-| **Execute-call time** | Trước `prepareStatement`, bind tham số và `executeQuery` | Ngay khi `executeQuery()` trả `ResultSet` | Thời gian thiết lập và thực hiện lời gọi SQL ban đầu; không bảo đảm đã tải hết hàng. |
-| **Time to first row** | Ngay trước chuẩn bị/thực thi SQL | Sau `next()` đầu tiên trả về một hàng | Độ trễ từ bắt đầu câu SQL đến lúc ứng dụng thấy hàng đầu tiên. |
-| **Next/fetch time** | Trước mỗi `ResultSet.next()` | Sau mỗi `ResultSet.next()` | Tổng thời gian tiến con trỏ; có thể chứa đợi mạng và giải mã dữ liệu. |
-| **Read + mapping time** | Trước `getLong`, `getString`, tạo đối tượng | Sau khi thêm đối tượng kết quả | Thời gian đọc cột, chuyển kiểu, cấp phát đối tượng và phần ánh xạ của ứng dụng. |
-| **End-to-end JDBC time** | Trước khi mượn kết nối | Sau khi đóng toàn bộ tài nguyên JDBC | Độ trễ trọn đoạn truy cập dữ liệu, bao gồm khoảng trống và chi phí đóng tài nguyên. |
+| **Borrow time** | Immediately before `DataSource.getConnection()` | Immediately after obtaining `Connection` | Time the application waits for a connection, including pool wait and possibly creating a new connection. |
+| **Execute-call time** | Before `prepareStatement`, parameter binding, and `executeQuery` | Immediately when `executeQuery()` returns `ResultSet` | Time to set up and perform the initial SQL call; does not guarantee all rows have been downloaded. |
+| **Time to first row** | Immediately before SQL preparation/execution | After the first `next()` returns a row | Latency from the start of the SQL call until the application sees the first row. |
+| **Next/fetch time** | Before each `ResultSet.next()` | After each `ResultSet.next()` | Total time advancing the cursor; may include network waits and data decoding. |
+| **Read + mapping time** | Before `getLong`, `getString`, and object creation | After adding the result object | Time spent reading columns, converting types, allocating objects, and application mapping. |
+| **End-to-end JDBC time** | Before borrowing the connection | After closing all JDBC resources | Latency across the entire data-access span, including gaps and resource-closing cost. |
 
-Lưu ý ba điểm:
+Keep three points in mind:
 
-- **Thời gian thực thi SQL trên server khác với thời gian `executeQuery()` ở client.** Thời gian ở client còn phụ thuộc gửi/nhận mạng, driver và cách fetch. Muốn xem riêng server, cần dữ liệu từ công cụ theo dõi DBMS hoặc execution plan thực tế.
-- **Không tồn tại ranh giới fetch/mapping hoàn toàn thống nhất giữa mọi driver.** Một số driver lấy trước nhiều hàng khi `executeQuery()`; một số lấy theo lô khi `next()`; đọc cột qua `getXXX()` cũng có thể kích hoạt giải mã hoặc tải dữ liệu. Vì vậy, tên chỉ số “Next/fetch” và “Read + mapping” mô tả **đoạn lời gọi quan sát được** chứ không cam kết phân rã tuyệt đối thời gian CPU, database và mạng.
-- **Thời gian mượn kết nối không đồng nghĩa thời gian tạo kết nối vật lý.** Nếu pool đang có kết nối rảnh, `getConnection()` có thể trả rất nhanh; nếu pool hết chỗ, phép đo chủ yếu phản ánh thời gian chờ.
+- **SQL execution time on the server differs from `executeQuery()` time on the client.** Client-side time also depends on network send/receive, the driver, and how fetching works. To inspect the server side in isolation, you need data from DBMS monitoring tools or the actual execution plan.
+- **There is no completely uniform fetch/mapping boundary across all drivers.** Some drivers prefetch many rows during `executeQuery()`; others fetch in batches during `next()`; reading a column via `getXXX()` can also trigger decoding or data loading. Therefore, the metric names "Next/fetch" and "Read + mapping" describe **observable call spans** rather than guaranteeing a strict separation of CPU, database, and network time.
+- **Connection borrow time does not equal physical connection creation time.** If the pool has idle connections, `getConnection()` can return very quickly; if the pool is exhausted, the measurement primarily reflects wait time.
 
-### 2.1. Dùng đồng hồ nào?
+### 2.1. Which Clock Should You Use?
 
-Trong cùng một tiến trình Java, dùng `System.nanoTime()` để tính **khoảng thời gian**:
+Within the same Java process, use `System.nanoTime()` to compute **elapsed intervals**:
 
 ~~~java
 long started = System.nanoTime();
@@ -53,11 +53,11 @@ long elapsedNanos = System.nanoTime() - started;
 double elapsedMillis = elapsedNanos / 1_000_000.0;
 ~~~
 
-`System.nanoTime()` dành cho đo elapsed time và không bị thay đổi bởi việc điều chỉnh đồng hồ hệ thống như `System.currentTimeMillis()`. Nó **không bảo đảm phép đo chính xác đến từng nanosecond**: độ phân giải thực tế còn phụ thuộc nền tảng và bản thân việc đọc đồng hồ có chi phí. Không dùng giá trị `nanoTime()` như timestamp để so giữa các máy; khi cần mốc log theo ngày giờ, sử dụng đồng hồ wall-clock riêng.
+`System.nanoTime()` is designed for measuring elapsed time and is unaffected by system clock adjustments like `System.currentTimeMillis()`. It **does not guarantee nanosecond-accurate measurements**: actual resolution depends on the platform, and reading the clock itself has overhead. Do not use `nanoTime()` values as timestamps to compare across machines; when date-time log timestamps are needed, use a separate wall-clock timer.
 
-## 3. Ví dụ Java: đo từng giai đoạn của một truy vấn
+## 3. Java Example: Measuring Each Stage of a Query
 
-Giả sử hệ thống có bảng `app_user(id, name)` và `DataSource` đã được cấu hình đúng với driver JDBC. Ví dụ dưới đây dùng **Java 17+**, chỉ import API chuẩn Java/JDBC và nhận `DataSource` từ ứng dụng; bạn không cần chọn một pool cụ thể để dùng phép đo.
+Suppose the system has a table `app_user(id, name)` and `DataSource` is properly configured with a JDBC driver. The example below uses **Java 17+**, imports only standard Java/JDBC APIs, and accepts a `DataSource` from the application; you do not need to choose a specific pool to use this measurement.
 
 ~~~java
 import javax.sql.DataSource;
@@ -76,7 +76,7 @@ public final class JdbcStageTimer {
     public record Metrics(
             long borrowNanos,
             long executeNanos,
-            long firstRowNanos,  // -1 nếu truy vấn không có hàng nào
+            long firstRowNanos,  // -1 if the query returns no rows
             long nextNanos,
             long mappingNanos,
             long totalNanos,
@@ -106,7 +106,7 @@ public final class JdbcStageTimer {
         try (Connection connection = dataSource.getConnection()) {
             borrowNanos = System.nanoTime() - totalStarted;
 
-            // Bao gồm prepare, bind và execute trong thời gian gọi SQL.
+            // Include prepare, bind, and execute in the SQL call duration.
             long queryStarted = System.nanoTime();
 
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -140,7 +140,7 @@ public final class JdbcStageTimer {
                     }
                 }
             }
-        } // Đã đóng ResultSet, PreparedStatement và Connection.
+        } // ResultSet, PreparedStatement, and Connection are closed.
 
         long totalNanos = System.nanoTime() - totalStarted;
         Metrics metrics = new Metrics(
@@ -161,7 +161,7 @@ public final class JdbcStageTimer {
 }
 ~~~
 
-Cách sử dụng khi đã có `dataSource`:
+Usage once `dataSource` is available:
 
 ~~~java
 JdbcStageTimer.Observation observation =
@@ -183,78 +183,78 @@ System.out.printf(
         JdbcStageTimer.millis(m.totalNanos()));
 ~~~
 
-**Cách hiểu và giới hạn của ví dụ:**
+**How to interpret and limits of the example:**
 
-- `borrowNanos` chỉ đo `getConnection()`; nó không tính thời gian xây dựng `DataSource` hay khởi động pool.
-- `executeNanos` đo cả tạo statement, bind tham số và gọi `executeQuery()`; trong ví dụ này, không tách từng bước nhỏ vì mục tiêu là phân biệt ba nhóm nguyên nhân chính.
-- `firstRowNanos` tính **từ lúc bắt đầu câu SQL**, nên có thể bao gồm phần `executeNanos`. Đây là **chỉ số chồng lấn**, không cộng nó với các giai đoạn khác để ra tổng.
-- `nextNanos` tính cả lần `next()` cuối cùng trả về `false`. Giá trị này bao gồm chi phí duyệt con trỏ và fetch tùy driver.
-- `mappingNanos` bao gồm `getXXX()`, tạo `UserRow` và thêm vào `ArrayList`. Phần `List.copyOf(rows)` chạy sau khi kết thúc đo `totalNanos`, vì đây là thao tác tạo kết quả trả về của ví dụ. Nếu muốn đo toàn bộ repository method, đặt đồng hồ ở tầng gọi bao trùm cả thao tác này.
-- `totalNanos` gồm thời gian đóng tài nguyên do `try-with-resources` thực hiện. Tổng của các stage đo chi tiết có thể nhỏ hơn `totalNanos` do các đoạn chưa được bấm giờ.
-- Ví dụ trả về mọi hàng khớp khoảng ID đã chỉ định. Trên dữ liệu lớn, nên giới hạn phạm vi theo nghiệp vụ hoặc dùng phân trang ở server; tránh tải không giới hạn chỉ để benchmark.
+- `borrowNanos` only measures `getConnection()`; it does not include building the `DataSource` or starting the pool.
+- `executeNanos` measures statement creation, parameter binding, and calling `executeQuery()`; in this example, these sub-steps are not split because the goal is to distinguish the three main cause groups.
+- `firstRowNanos` is measured **from the start of the SQL call**, so it can include `executeNanos`. This is an **overlapping metric**; do not add it to the other stages to get a total.
+- `nextNanos` includes the final `next()` call that returns `false`. This value covers cursor traversal and driver-dependent fetching.
+- `mappingNanos` covers `getXXX()`, instantiating `UserRow`, and adding to the `ArrayList`. `List.copyOf(rows)` runs after `totalNanos` finishes measuring because it constructs the example's return value. If you want to measure the entire repository method, place the timer at the caller layer wrapping that operation as well.
+- `totalNanos` includes the resource-closing time performed by `try-with-resources`. The sum of the detailed measured stages may be smaller than `totalNanos` due to untimed segments.
+- The example returns every row matching the specified ID range. On large datasets, restrict the range by business requirements or use server-side pagination; avoid unbounded loads just to benchmark.
 
-**Lưu ý về lỗi:** Đoạn mã minh họa trả exception cho người gọi; nếu `getConnection()` hoặc `executeQuery()` thất bại, nó chưa xuất bản một mẫu metrics thành công. Ở production, đặt instrumentation trong `try/finally` để ghi cả thời gian thất bại và phân loại `outcome` phù hợp, trong khi vẫn đóng tài nguyên và giữ nguyên exception.
+**Note on errors:** The sample code propagates exceptions to the caller; if `getConnection()` or `executeQuery()` fails, it does not publish a successful metrics sample. In production, place instrumentation inside `try/finally` to record failure durations and classify the appropriate `outcome`, while still closing resources and preserving the exception.
 
-## 4. Đọc kết quả phép đo mà không nhầm lẫn
+## 4. Reading Measurement Results Without Confusion
 
-Giả sử một lần chạy cho ra các số **minh họa**:
+Suppose a run yields the following **illustrative** numbers:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 | --- | ---: |
-| Mượn kết nối | 3 ms |
+| Borrow connection | 3 ms |
 | Prepare/bind/execute | 6 ms |
-| Thời gian đến hàng đầu tiên | 15 ms |
-| Tổng thời gian gọi `ResultSet.next()` | 24 ms |
-| Đọc cột và ánh xạ | 8 ms |
-| Tổng JDBC tính cả đóng tài nguyên | 44 ms |
-| Số hàng | 500 |
+| Time to first row | 15 ms |
+| Total `ResultSet.next()` call time | 24 ms |
+| Column read and mapping | 8 ms |
+| Total JDBC including resource cleanup | 44 ms |
+| Row count | 500 |
 
-Từ số liệu đó có thể nói:
+From those numbers, you can say:
 
-- Pool cấp kết nối trong 3 ms ở **lần đo này**; không có dấu hiệu chờ lớn trong riêng mẫu đó.
-- Phần gọi `executeQuery()` mất 6 ms, nhưng truy vấn và tải hàng **chưa chắc đã kết thúc** ở thời điểm trả `ResultSet`.
-- `next()` cộng dồn 24 ms; đây là hướng điều tra quan trọng nếu truy vấn trả nhiều hàng hoặc driver fetch theo lô.
-- `firstRow=15 ms` đo từ lúc bắt đầu câu SQL, **đã bao gồm `execute=6 ms`** nên không cộng thêm 15 ms vào tổng.
-- 8 ms ánh xạ cho 500 hàng là quan sát trong bối cảnh dữ liệu này. Nếu số hàng tăng gấp nhiều lần thì tổng thời gian ánh xạ cũng có thể tăng dù mỗi hàng xử lý nhanh.
+- The pool granted a connection in 3 ms in **this run**; there is no sign of heavy waiting in this single sample.
+- Calling `executeQuery()` took 6 ms, but query execution and row retrieval **may not have finished** when `ResultSet` was returned.
+- `next()` accumulated 24 ms; this is an important direction to investigate if the query returns many rows or the driver fetches in batches.
+- `firstRow=15 ms` is measured from the start of the SQL call and **already includes `execute=6 ms`**, so do not add 15 ms to the total.
+- 8 ms of mapping for 500 rows is an observation for this data context. If the row count multiplies several times, total mapping time may also grow even if each row is fast to process.
 
-**Cảnh báo về tổng thời gian:** `borrow + execute + next + mapping` chỉ là gần đúng của những đoạn đã bấm giờ, còn `firstRow` chồng lên `execute` và `next`. Không cộng tất cả cột rồi kết luận stopwatch sai. Nếu tổng dao động, trước hết xem các khoảng thời gian chưa được đo, số hàng thực tế và tác động của garbage collection/luồng khác.
+**Warning about summing durations:** `borrow + execute + next + mapping` is only an approximation of the timed segments, while `firstRow` overlaps with `execute` and `next`. Do not sum every column and conclude the stopwatch is broken. If the total fluctuates, first examine untimed intervals, actual row counts, and interference from garbage collection or other threads.
 
-### 4.1. Phân biệt độ trễ và lưu lượng
+### 4.1. Distinguishing Latency and Throughput
 
-Hai truy vấn có cùng 50 ms nhưng một truy vấn trả 2 hàng, truy vấn kia trả 10.000 hàng thì tính chất hiệu năng khác nhau. Bên cạnh latency, ghi **row count**, kích thước dữ liệu (nếu có thể đo một cách an toàn), loại tác vụ và số truy vấn cho mỗi request.
+Two queries with the same 50 ms duration where one returns 2 rows and the other returns 10,000 rows have different performance characteristics. Alongside latency, record **row count**, payload size (if safely measurable), operation type, and query count per request.
 
-Tham số chẩn đoán hữu ích:
+Useful diagnostic metrics:
 
 ~~~text
-mapping_time_per_row ≈ mappingNanos / rowCount  (nếu rowCount > 0)
-next_time_per_row    ≈ nextNanos / rowCount     (ước lượng thô)
-queries_per_request  = số lần gọi truy vấn của một request
-rows_per_request     = tổng số hàng xử lý của request
+mapping_time_per_row ≈ mappingNanos / rowCount  (if rowCount > 0)
+next_time_per_row    ≈ nextNanos / rowCount     (rough estimate)
+queries_per_request  = number of query calls in one request
+rows_per_request     = total rows processed by the request
 ~~~
 
-Phép chia theo số hàng chỉ giúp so sánh workload tương tự; nó **không biến next time thành chính xác “thời gian mạng trên mỗi hàng”**. Một `next()` có thể lấy cả lô hàng còn nhiều lần kế tiếp chỉ đọc buffer.
+Dividing by row count only helps compare similar workloads; it **does not turn next time into exact "network time per row"**. One `next()` call might fetch an entire batch of rows while subsequent calls merely read from a buffer.
 
-## 5. Đo trong môi trường có connection pool
+## 5. Measuring in a Connection Pool Environment
 
-`DataSource.getConnection()` của một pool (ví dụ HikariCP) thường trả về một **logical/proxy connection**. Khi gọi `close()`, ứng dụng thông thường trả connection cho pool để tái sử dụng. Cần tách ba khái niệm:
+`DataSource.getConnection()` on a pool (for example, HikariCP) typically returns a **logical/proxy connection**. Calling `close()` normally returns the connection to the pool for reuse. Separate three concepts:
 
-| Phép đo | Ý nghĩa |
+| Measurement | Meaning |
 | --- | --- |
-| **Acquire/borrow latency** | Request chờ đến khi `getConnection()` trả về, kể cả chờ pool. |
-| **Connection usage/hold time** | Khoảng thời gian từ lúc mượn cho đến lúc trả kết nối, gồm SQL, mapping và thao tác Java khi còn giữ `Connection`. |
-| **Physical connection creation** | Thời gian TCP/TLS/xác thực và khởi tạo session DB khi pool thực sự tạo connection mới. |
+| **Acquire/borrow latency** | The request waits until `getConnection()` returns, including waiting in the pool. |
+| **Connection usage/hold time** | The interval from borrowing until returning the connection, including SQL, mapping, and Java work while still holding `Connection`. |
+| **Physical connection creation** | TCP/TLS/authentication and DB session initialization time when the pool actually creates a new connection. |
 
-Một borrow time cao có thể do pool hết kết nối rảnh, connection bị giữ quá lâu, truy vấn tốn thời gian hoặc DB chấp nhận kết nối mới chậm. Chỉ nhìn một con số không phân biệt được các nguyên nhân trên.
+A high borrow time may result from the pool running out of idle connections, connections being held too long, expensive queries, or the DB accepting new connections slowly. Looking at a single number cannot distinguish among these causes.
 
-Khi quan sát pool, theo dõi thêm các chỉ số do **pool thực tế cung cấp**: tổng kết nối, active, idle, số luồng đang pending, timeout khi mượn và thời gian giữ kết nối. Kiểm tra tên metric trong phiên bản thư viện/registry đang dùng; không giả định mọi pool phát ra cùng tên.
+When observing a pool, also track the metrics exposed by the **actual pool**: total connections, active, idle, pending threads, borrow timeouts, and connection hold time. Check the metric names in the specific library/registry version you use; do not assume every pool emits the same names.
 
-Nếu request vừa thực hiện I/O bên ngoài vừa giữ connection, usage time có thể cao dù execute time ngắn. Giải pháp có thể là **rút ngắn phạm vi giữ `Connection`**, không nhất thiết phải tăng kích thước pool. Việc tăng pool quá mức còn có thể tăng áp lực lên DB server.
+If a request performs external I/O while holding a connection, usage time may be high even when execute time is short. The fix may be **shortening the scope for which `Connection` is held**, rather than necessarily increasing the pool size. Over-sizing the pool can also increase pressure on the DB server.
 
-## 6. Thu thập nhiều mẫu với Micrometer hoặc OpenTelemetry
+## 6. Collecting Multiple Samples with Micrometer or OpenTelemetry
 
-Bấm giờ bằng `System.nanoTime()` phù hợp khi phân tích cục bộ. Để theo dõi lâu dài, cần chuyển kết quả sang **timer/histogram** hoặc **trace span** có gắn nhãn hữu ích.
+Timing with `System.nanoTime()` is suitable for local analysis. For ongoing monitoring, convert results into a **timer/histogram** or **trace span** with useful tags.
 
-Ví dụ một wrapper dùng Micrometer, giả sử `Timer` đã được đăng ký trước và dùng lại:
+Example of a wrapper using Micrometer, assuming `Timer` has already been registered and is reused:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -276,94 +276,94 @@ public static Connection borrowMeasured(
 }
 ~~~
 
-Wrapper ghi lại cả lần mượn thất bại; tuy nhiên, nếu muốn biết tỉ lệ lỗi, nên ghi thêm counter/tag `outcome=success|failure` ở tầng instrumentation tương ứng. Một `Timer` có thể được tạo ở lúc cấu hình ứng dụng và tái sử dụng; không cần xây metric mới trong từng request.
+The wrapper records failed borrows as well; however, if you want to know the error rate, also record a counter or an `outcome=success|failure` tag at the appropriate instrumentation layer. A `Timer` can be created during application configuration and reused; there is no need to build a new metric on every request.
 
-Với trace, có thể dùng các span mang tên tác vụ như `db.borrow`, `db.execute`, `db.iterate`, `db.map` để thấy đường đi của một request. Nếu hệ thống đã bật tự động instrumentation cho JDBC hoặc pool, **kiểm tra các span/metric có sẵn trước**, tránh đo trùng làm tăng overhead và khó hiểu số liệu.
+With tracing, you can use spans named after logical operations such as `db.borrow`, `db.execute`, `db.iterate`, and `db.map` to see a request's path. If the system already enables automatic instrumentation for JDBC or the pool, **check existing spans/metrics first** to avoid duplicate measurement that adds overhead and confuses the data.
 
-Các nhãn nên có số lượng giá trị hữu hạn: tên **tác vụ logic** (`findUsers`, `loadOrders`), pool, loại DBMS, kết quả thành công/lỗi, môi trường. **Không dùng nguyên câu SQL chứa dữ liệu, literal ID, username, URL kèm secret hay request ID làm label**; chúng làm tăng cardinality, phí lưu trữ và có thể lộ dữ liệu.
+Tags should have bounded cardinality: **logical operation** name (`findUsers`, `loadOrders`), pool, DBMS type, success/failure outcome, and environment. **Do not use raw SQL strings containing data, literal IDs, usernames, URLs with secrets, or request IDs as labels**; they explode cardinality, waste storage, and can leak sensitive data.
 
-### 6.1. Vì sao phải xem p50, p95, p99?
+### 6.1. Why Check p50, p95, and p99?
 
-Một con số trung bình che được các request cực chậm. Với mỗi loại thao tác, nên xem:
+An average hides extremely slow requests. For each operation type, inspect:
 
-- **p50 (median):** một nửa số mẫu nhanh hơn hoặc bằng giá trị này.
-- **p95:** khoảng 95% số mẫu nhanh hơn hoặc bằng giá trị này; 5% còn lại chậm hơn.
-- **p99:** gần nhóm chậm nhất, hữu ích để nhận biết timeout/pool contention bất thường.
+- **p50 (median):** half of the samples are faster than or equal to this value.
+- **p95:** roughly 95% of the samples are faster than or equal to this value; the remaining 5% are slower.
+- **p99:** near the slowest tail, useful for spotting abnormal timeouts or pool contention.
 
-Lưu ý số liệu percentile cần **đủ mẫu trong khoảng quan sát**, cách xuất histogram được thiết lập phù hợp, và tập request có tính chất tương đồng. Không kết luận từ p99 của một nhóm chỉ có vài mẫu. Ghi cùng số mẫu, tỉ lệ lỗi, throughput và phân bố row count để tránh diễn giải sai.
+Note that percentile figures require **enough samples within the observation window**, properly configured histogram export, and a homogeneous group of requests. Do not draw conclusions from the p99 of a group with only a handful of samples. Record sample count, error rate, throughput, and row count distribution together to avoid misinterpretation.
 
-## 7. Quy trình benchmark giúp kết quả đáng tin
+## 7. A Benchmark Process That Produces Reliable Results
 
-Một quy trình có thể lặp lại gồm các bước:
+A repeatable process consists of these steps:
 
-1. **Chọn workload đại diện.** Cố định phiên bản Java, driver, database, schema/index, dữ liệu và tham số SQL; tách tác vụ trả ít hàng và nhiều hàng.
-2. **Khởi động trước khi đo.** Cho JIT, class loading và pool khởi tạo trong một giai đoạn warm-up. Nếu mục tiêu là hiệu năng khởi động lạnh, hãy đo riêng cold-start.
-3. **Giữ ổn định cấu hình.** Ghi pool size, query timeout, fetch size, transaction mode, cấu hình TLS, số request đồng thời và mức tải cơ sở dữ liệu.
-4. **Thu thập nhiều mẫu.** Đo theo từng loại query, ở nhiều mức concurrency, cùng tỉ lệ lỗi; xuất latency histogram/p50/p95/p99, không chỉ một kết quả đẹp nhất.
-5. **So sánh có kiểm soát.** Chỉ đổi **một yếu tố mỗi lần**, chẳng hạn fetch size, giới hạn số hàng hoặc cách map; đo lại với cùng workload.
-6. **Đối chiếu với phía database.** Nếu execute/fetch lớn, xem query plan, scan, lock wait, I/O, buffer cache và các chỉ số server tương ứng.
-7. **Kiểm tra tác động end-to-end.** Một tối ưu giảm mapping time nhưng tăng memory allocation, khiến GC tăng và p99 request xấu đi, chưa chắc là cải thiện toàn hệ thống.
+1. **Choose a representative workload.** Fix the Java version, driver, database, schema/indexes, data, and SQL parameters; separate low-row-count and high-row-count operations.
+2. **Warm up before measuring.** Let JIT, class loading, and the pool initialize during a warm-up phase. If your target is cold-start performance, measure cold start separately.
+3. **Keep configuration stable.** Record pool size, query timeout, fetch size, transaction mode, TLS configuration, concurrent requests, and database load level.
+4. **Collect multiple samples.** Measure per query type, across concurrency levels, alongside error rates; export latency histograms or p50/p95/p99, not just a single best run.
+5. **Compare in a controlled manner.** Change **only one factor at a time**, such as fetch size, row limit, or mapping approach; re-measure with the same workload.
+6. **Cross-reference with the database side.** If execute/fetch is high, inspect the query plan, scans, lock waits, I/O, buffer cache, and corresponding server metrics.
+7. **Verify end-to-end impact.** An optimization that cuts mapping time but increases memory allocation—causing more GC and hurting request p99—may not be an overall system improvement.
 
-**Warm cache và cold cache:** Truy vấn đầu tiên có thể chậm vì buffer cache, page cache, statement compilation hoặc connection setup. Chỉ so sánh kết quả của hai môi trường khi đã ghi điều kiện cache rõ ràng. Không trộn kết quả cold-start với steady-state rồi dùng một giá trị trung bình.
+**Warm cache vs. cold cache:** The first query may be slow due to buffer cache, page cache, statement compilation, or connection setup. Only compare results across two environments when cache conditions are explicitly recorded. Do not mix cold-start and steady-state results into a single average.
 
-**Kiểm soát tính công bằng:** Nếu so sánh hai driver, dùng cùng phiên bản database, cùng JDK, workload, cấu hình fetch/pool/TLS và điều kiện cache. Khác biệt hiệu năng của một bản driver không tự động áp dụng cho các bản hay loại truy vấn khác.
+**Control fairness:** If comparing two drivers, use the same database version, JDK, workload, fetch/pool/TLS configuration, and cache state. A performance difference in one driver version does not automatically generalize to other versions or query types.
 
-## 8. Diễn giải các dạng kết quả thường gặp
+## 8. Interpreting Common Result Patterns
 
-| Quan sát | Giả thuyết cần kiểm tra | Hướng điều tra có căn cứ |
+| Observation | Hypothesis to Test | Evidence-Based Investigation |
 | --- | --- | --- |
-| **Borrow p95 cao**, execute thấp | Pool chờ vì hết kết nối rảnh; giữ connection lâu; tạo connection mới chậm. | Quan sát active/idle/pending, timeout, hold time; kiểm tra ranh giới transaction và DB connection limit. |
-| **Execute-call cao** | Query plan tốn kém, chờ lock, network round-trip hoặc server trả kết quả đầu muộn. | Dùng DB tracing/query statistics, kiểm tra execution plan và lock wait; thử query chỉ trả một ít hàng. |
-| **Execute thấp nhưng next/fetch cao** | Server/driver truyền dữ liệu theo lô, mạng chậm, hàng nhiều hoặc fetch size chưa phù hợp. | Đếm hàng/bytes, thử fetch size với cùng workload, quan sát mạng và thời gian nhận từng lô. |
-| **Mapping cao theo số hàng** | Chuyển kiểu, khởi tạo object, reflection, format ngày/giờ, giải mã LOB/JSON hoặc GC. | Profile CPU/allocation; kiểm tra cách gọi `getXXX()`, DTO và số trường được đọc. |
-| **Total cao hơn nhiều tổng các đoạn** | Có nhiều chi phí chưa bấm giờ: close, transaction, logic khác, log đồng bộ, GC hoặc thread scheduling. | Bổ sung timer riêng cho khoảng còn thiếu; kiểm tra traces/profiler. |
-| **Latency một request cao nhưng từng query ngắn** | Nhiều lời gọi JDBC tuần tự (mẫu N+1), xử lý nghiệp vụ/serialization hoặc gọi dịch vụ khác. | Đếm queries/request; đo repository method và request end-to-end. |
-| **Chỉ p99 tăng khi concurrency cao** | Pool contention, DB saturation, GC hoặc lock khi tải tăng. | Tăng tải theo bước, đối chiếu queue/pending, CPU, lock, throughput và lỗi timeout. |
+| **High borrow p95**, low execute | Pool waiting because idle connections are exhausted; connections held too long; slow new connection creation. | Inspect active/idle/pending, timeouts, hold time; check transaction boundaries and DB connection limits. |
+| **High execute-call** | Expensive query plan, lock waits, network round-trip, or server returning the first result late. | Use DB tracing/query statistics, check execution plans and lock waits; test a query returning only a few rows. |
+| **Low execute but high next/fetch** | Server/driver transferring rows in batches, slow network, many rows, or unsuitable fetch size. | Count rows/bytes, test fetch sizes under the same workload, observe network and per-batch arrival times. |
+| **Mapping scales up with row count** | Type conversions, object allocation, reflection, date/time formatting, LOB/JSON decoding, or GC. | Profile CPU/allocations; review `getXXX()` calls, DTOs, and number of fields read. |
+| **Total much higher than sum of stages** | Significant untimed cost: close, transactions, other logic, synchronous logging, GC, or thread scheduling. | Add separate timers for missing intervals; inspect traces/profiler. |
+| **High single-request latency but each query is short** | Many sequential JDBC calls (N+1 pattern), business logic/serialization, or external service calls. | Count queries/request; measure the repository method and end-to-end request. |
+| **Only p99 spikes under high concurrency** | Pool contention, DB saturation, GC, or locking as load rises. | Ramp load in steps, correlate queue/pending, CPU, locks, throughput, and timeout errors. |
 
-Không sửa bằng cách tăng `maximumPoolSize` hoặc tăng `fetchSize` theo cảm tính: một thay đổi có thể đẩy nghẽn từ ứng dụng sang DB server, tăng RAM hoặc làm một nhóm truy vấn khác chậm đi.
+Do not fix issues by guessing higher `maximumPoolSize` or `fetchSize`: a single change can shift the bottleneck from the application to the DB server, increase RAM usage, or slow down a different group of queries.
 
-## 9. Fetch size, lượng dữ liệu và cách ánh xạ
+## 9. Fetch Size, Data Volume, and Mapping Strategy
 
-`PreparedStatement.setFetchSize(int)` cung cấp **gợi ý** về số hàng driver nên lấy trong một lần tương tác, nhưng hành vi thực tế phụ thuộc driver, DBMS, transaction và thuộc tính connection. Không giả định gọi `setFetchSize(100)` sẽ luôn làm driver lấy chính xác 100 hàng mỗi round-trip.
+`PreparedStatement.setFetchSize(int)` gives a **hint** for how many rows the driver should fetch in one interaction, but actual behavior depends on the driver, DBMS, transaction, and connection properties. Do not assume calling `setFetchSize(100)` guarantees the driver will always fetch exactly 100 rows per round-trip.
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
-    ps.setFetchSize(100); // Gợi ý; cần xác minh trên driver thực tế.
+    ps.setFetchSize(100); // Hint; verify on the actual driver.
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Đọc và xử lý từng hàng.
+            // Read and process each row.
         }
     }
 }
 ~~~
 
-Một số lựa chọn ảnh hưởng cả fetch và mapping:
+Several choices affect both fetch and mapping:
 
-- **Chỉ SELECT các cột cần thiết**, thay vì `SELECT *`. Ít bytes trên mạng và ít giá trị cần chuyển kiểu.
-- **Dùng phân trang/giới hạn ở server** theo cú pháp DBMS khi nghiệp vụ chỉ cần một phần kết quả.
-- **Tránh tạo nhiều đối tượng trung gian** hoặc dùng reflection nặng trong vòng lặp lớn khi profiler cho thấy đó là nút thắt.
-- **Xử lý dữ liệu theo luồng** khi cần duyệt lượng hàng lớn và driver hỗ trợ; hiểu rõ việc `ResultSet` và transaction có thể phải giữ mở suốt thời gian xử lý.
-- **Cẩn trọng với LOB và giá trị lớn**: thời gian đọc `getBytes()`, `getBinaryStream()` hoặc chuyển đổi JSON có thể chứa I/O và cấp phát lớn; không gọi tất cả là “CPU mapping”.
-- **Giữ fetch size, kiểu ResultSet và transaction mode nhất quán** giữa các lượt benchmark; một số driver có cách streaming khác nhau khi auto-commit bật/tắt.
+- **SELECT only the needed columns**, instead of `SELECT *`. Fewer bytes on the network and fewer values to convert.
+- **Use server-side pagination/limits** with DBMS-appropriate syntax when business logic only needs a subset of results.
+- **Avoid creating many intermediate objects** or using heavy reflection in large loops when a profiler confirms it is a bottleneck.
+- **Stream data** when iterating large row sets and supported by the driver; understand that `ResultSet` and the transaction may stay open for the entire processing duration.
+- **Be careful with LOBs and large values:** reading `getBytes()`, `getBinaryStream()`, or parsing JSON can involve I/O and large allocations; do not label all of it "CPU mapping".
+- **Keep fetch size, ResultSet type, and transaction mode consistent** across benchmark runs; some drivers behave differently with streaming depending on whether auto-commit is enabled or disabled.
 
-Ví dụ, nếu 200.000 hàng được kéo về ứng dụng chỉ để đếm chúng, nên cân nhắc có thể dùng `SELECT COUNT(*)` (theo đúng điều kiện nghiệp vụ) thay vì tối ưu vòng lặp Java. Đo đạc có mục tiêu để biết **lượng dữ liệu cần truyền** cũng quan trọng như tốc độ của mapper.
+For example, if 200,000 rows are pulled into the application solely to count them, consider whether `SELECT COUNT(*)` (matching business conditions) can be used instead of optimizing the Java loop. Measuring deliberately to understand **how much data actually needs to be transferred** is just as important as mapper speed.
 
-## 10. Những lỗi đo đạc dễ gây kết luận sai
+## 10. Measurement Mistakes That Lead to Wrong Conclusions
 
-### 10.1. Chỉ đo `executeQuery()`
+### 10.1. Measuring Only `executeQuery()`
 
 ~~~java
 long start = System.nanoTime();
 ResultSet rs = ps.executeQuery();
 long sqlMillis = (System.nanoTime() - start) / 1_000_000;
-// Đọc hàng ở nơi khác mà không đo.
+// Rows are read elsewhere without being timed.
 ~~~
 
-Đoạn này chỉ phản ánh thời gian trả về `ResultSet`. Với driver fetch dần, phần lớn thời gian truy vấn có thể xuất hiện ở `rs.next()`/`rs.getXXX()`. Cách khắc phục là bấm giờ đến khi **đã đọc xong kết quả**, rồi tách nhỏ nếu cần.
+This snippet only reflects the time to return the `ResultSet`. With drivers that fetch lazily, most query time can show up in `rs.next()`/`rs.getXXX()`. The fix is to keep the timer running until **results have been fully read**, then break it down further if needed.
 
-### 10.2. Đo mỗi hàng nhưng quên chi phí instrumentation
+### 10.2. Timing Every Row While Forgetting Instrumentation Overhead
 
-Hai lần gọi `nanoTime()`, cập nhật biến đếm và ghi log trong từng hàng có thể làm sai phép đo khi mapping cực nhanh. Để khảo sát ban đầu, đo **toàn bộ vòng lặp**:
+Two `nanoTime()` calls, updating counters, and logging on every row can skew measurements when mapping is very fast. For initial investigation, time the **entire loop**:
 
 ~~~java
 long started = System.nanoTime();
@@ -375,33 +375,33 @@ while (rs.next()) {
 long iterationAndMappingNanos = System.nanoTime() - started;
 ~~~
 
-Sau khi phát hiện vòng lặp đáng kể, mới bật đo chi tiết `next` và `mapping` trên **một tỉ lệ request nhỏ** để xác định thành phần. Không log từng hàng ở production. Các phép đo chi tiết cũng khiến dữ liệu không hoàn toàn tương đương với request không được đo.
+Only after confirming the loop is significant should you enable detailed `next` and `mapping` timing on a **small percentage of requests** to pinpoint the component. Never log every row in production. Fine-grained timing also makes instrumented requests not strictly equivalent to uninstrumented ones.
 
-### 10.3. Không đo hoặc không đóng khi xảy ra exception
+### 10.3. Failing to Measure or Close When Exceptions Occur
 
-Một lời gọi `getConnection()` timeout có thể tạo ra **mẫu chậm quan trọng nhất**, nhưng cách viết chỉ ghi metric trên nhánh thành công sẽ bỏ mất nó. Dùng `try/finally` để record thời gian đã trôi qua và phân loại lỗi; dùng `try-with-resources` để đóng đúng `ResultSet`, `Statement` và `Connection`. Nếu bỏ sót `close()`, pool có thể cạn kết nối và làm méo toàn bộ lần benchmark sau.
+A `getConnection()` call that times out can produce the **most important slow sample**, yet code that records metrics only on the success path misses it. Use `try/finally` to record elapsed time and classify failures; use `try-with-resources` to properly close `ResultSet`, `Statement`, and `Connection`. Missing `close()` can exhaust the pool and distort every subsequent benchmark run.
 
-### 10.4. Đổ mọi độ trễ cho JDBC driver
+### 10.4. Blaming the JDBC Driver for All Latency
 
-`executeQuery()` chạy lâu có thể do **lock wait**, SQL thiếu index hoặc server quá tải. `getConnection()` lâu có thể do pool hết chỗ vì ứng dụng giữ transaction dài. `getString()` chậm có thể do chuyển dữ liệu lớn hoặc GC. Driver chỉ là **một thành phần** trong đường đi; xem cả số liệu DBMS, pool, JVM và mạng trước khi kết luận thay driver.
+Slow `executeQuery()` can stem from **lock waits**, SQL missing an index, or an overloaded server. Slow `getConnection()` can come from pool exhaustion caused by long transactions in the application. Slow `getString()` can be due to large data transfers or GC. The driver is only **one component** on the path; examine DBMS, pool, JVM, and network metrics before concluding you need to swap drivers.
 
-### 10.5. Đo thời gian SQL nhưng bỏ qua transaction và request
+### 10.5. Measuring SQL Time While Ignoring Transactions and Requests
 
-Một request có thể thực hiện 100 truy vấn nhỏ. Nếu mỗi truy vấn 2 ms, tổng JDBC đã có thể lớn dù từng câu không chậm. Khi cần tối ưu API, bổ sung timer bao quanh **toàn bộ repository/service/request** và ghi số truy vấn trên mỗi request. Nếu truy vấn nằm trong transaction dài, cần đo cả thời gian giữ connection và lock để hiểu áp lực lên hệ thống.
+A single request might execute 100 small queries. At 2 ms each, total JDBC time can be large even though no individual statement looks slow. When optimizing an API, add timers around the **entire repository/service/request** and record query count per request. If queries run inside a long transaction, measure connection hold time and locks as well to understand system pressure.
 
-## 11. Bài thực hành: tìm nguyên nhân khi request tăng từ 70 lên 400 ms
+## 11. Practice Exercise: Finding Why a Request Jumped from 70 to 400 ms
 
-Giả sử tác vụ `loadCustomers` trước đây mất 70 ms nhưng giờ mất 400 ms ở tải cao. Bạn có thể làm như sau:
+Suppose the `loadCustomers` operation used to take 70 ms but now takes 400 ms under high load. You can proceed as follows:
 
-1. **Tạo baseline:** thu thập tối thiểu tên tác vụ, số hàng, borrow/execute/next/map/total time, số truy vấn cho mỗi request và số mẫu, theo cùng phạm vi dữ liệu.
-2. **Đo ở tải thấp và tải cao:** giữ nguyên SQL, dữ liệu, DBMS, driver, JDK và cấu hình, chỉ tăng số request đồng thời; quan sát p50/p95 và tỉ lệ timeout.
-3. **Nếu borrow tăng mạnh:** đối chiếu pool pending/active/hold time; kiểm tra nơi giữ connection vượt quá thời gian truy cập DB.
-4. **Nếu execute tăng:** đối chiếu với lock, query plan, server CPU/I/O và execution time ở DBMS.
-5. **Nếu next/map tăng:** so số hàng và bytes; xác minh có sự tăng dữ liệu/truyền tải, thay đổi fetch size hoặc cách đọc cột không.
-6. **Thử một thay đổi duy nhất:** ví dụ giảm số cột trả về hoặc rút ngắn thời gian giữ connection; đo lại p95, throughput, error rate, GC và kết quả nghiệp vụ.
-7. **Ghi quyết định:** lưu metric trước/sau, phiên bản driver, pool config, SQL/query ID, DB version và điều kiện benchmark để có thể tái hiện.
+1. **Establish a baseline:** collect at minimum operation name, row count, borrow/execute/next/map/total times, queries per request, and sample count over the same data range.
+2. **Measure at low and high load:** keep SQL, data, DBMS, driver, JDK, and configuration unchanged, increasing only concurrent requests; observe p50/p95 and timeout rate.
+3. **If borrow spikes:** correlate pool pending/active/hold time; check where connections are held beyond DB access time.
+4. **If execute rises:** correlate with locks, query plans, server CPU/I/O, and DBMS execution time.
+5. **If next/map rises:** compare row counts and bytes; verify whether data/transfer volume grew, fetch size changed, or column reading changed.
+6. **Test a single change:** for instance, reduce returned columns or shorten connection hold time; re-measure p95, throughput, error rate, GC, and business output.
+7. **Document the decision:** save before/after metrics, driver version, pool config, SQL/query ID, DB version, and benchmark conditions so results are reproducible.
 
-Một báo cáo tối thiểu có thể có cấu trúc:
+A minimal report can follow this structure:
 
 ~~~text
 operation=loadCustomers
@@ -421,17 +421,17 @@ timeout_count=...
 notes=...
 ~~~
 
-Các giá trị là chỗ trống để điền bằng số liệu thu được; không tự suy ra percentile từ một lần đo hay cộng các percentile của từng giai đoạn để thành “p95 tổng”.
+The values are placeholders to fill with collected data; never extrapolate a percentile from a single run or sum per-stage percentiles to claim a "total p95".
 
-## 12. Checklist trước khi kết luận về hiệu năng JDBC
+## 12. Checklist Before Drawing Conclusions on JDBC Performance
 
-- [ ] Đo từ **trước `getConnection()`** đến **sau khi đọc hết kết quả**, có đo tổng trọn đoạn JDBC.
-- [ ] Tách ít nhất **borrow**, **prepare/execute**, **ResultSet iteration** và **mapping**; biết ranh giới nào phụ thuộc driver.
-- [ ] Đếm **số hàng**, số truy vấn/request và có chỉ số timeout/lỗi.
-- [ ] Dùng `System.nanoTime()` cho elapsed time, có warm-up và lấy đủ mẫu.
-- [ ] Xem p50/p95/p99 trong **cùng loại workload**, kiểm tra pool, JVM và DBMS.
-- [ ] So sánh ở môi trường/cấu hình gần production; hiểu rõ cache và concurrency.
-- [ ] Bảo toàn cleanup trong mọi nhánh, không làm lộ SQL chứa secret hay dữ liệu người dùng khi xuất metric.
-- [ ] Xác minh lại hiệu năng **end-to-end** sau tối ưu, kể cả lỗi và sử dụng tài nguyên.
+- [ ] Measured from **before `getConnection()`** until **after all results are read**, including total end-to-end JDBC duration.
+- [ ] Separated at least **borrow**, **prepare/execute**, **ResultSet iteration**, and **mapping**; understood which boundaries depend on the driver.
+- [ ] Counted **row count**, queries per request, and tracked timeout/error metrics.
+- [ ] Used `System.nanoTime()` for elapsed time, included warm-up, and collected enough samples.
+- [ ] Evaluated p50/p95/p99 within the **same workload type**, inspecting pool, JVM, and DBMS.
+- [ ] Compared in an environment/configuration close to production; accounted for cache state and concurrency.
+- [ ] Preserved cleanup on all branches, without exposing SQL containing secrets or user data in exported metrics.
+- [ ] Re-verified **end-to-end** performance after optimization, including errors and resource usage.
 
-**Ghi nhớ:** Muốn tối ưu JDBC có căn cứ, hãy đo **thời gian lấy kết nối**, **thời gian gọi câu SQL**, **thời gian duyệt/tải hàng** và **thời gian đọc/ánh xạ kết quả** như các giai đoạn khác nhau. Sau đó đối chiếu với pool, database, JVM và mạng. Các giai đoạn quan sát được chỉ ra **điều gì đang chậm trong ứng dụng**; để khẳng định nguyên nhân gốc, cần thêm bằng chứng từ thành phần liên quan.
+**Key takeaway:** To optimize JDBC based on evidence, measure **connection acquisition time**, **SQL call time**, **row iteration/fetch time**, and **result read/mapping time** as distinct phases. Then cross-reference them with the pool, database, JVM, and network. Observed stages show **what is slow in the application**; confirming the root cause requires corroborating evidence from the corresponding component.

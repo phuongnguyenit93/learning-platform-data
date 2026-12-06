@@ -1,31 +1,31 @@
-# Cấp cấu hình cùng bí mật, thiết lập tài nguyên và probe phù hợp
+# Supplying Configuration and Secrets, Setting Resources, and Configuring Probes
 
-> **Chương:** Thực hành tổng hợp
+> **Chapter:** Hands-on Lab
 >
-> **Bối cảnh:** Triển khai một ứng dụng HTTP nhỏ lên Kubernetes bằng Deployment và Service; cấp cấu hình qua ConfigMap, dữ liệu nhạy cảm qua Secret, định nghĩa CPU/memory/ephemeral-storage requests và limits, rồi dùng startup, readiness và liveness probes để điều khiển thời điểm nhận lưu lượng và phát hiện tiến trình hỏng. Bài thực hành chú trọng **trạng thái mong muốn**, khả năng kiểm chứng, RBAC, bảo mật và xử lý sự cố an toàn.
+> **Context:** Deploy a small HTTP application on Kubernetes using a Deployment and Service; provide configuration via ConfigMap, sensitive data via Secret, define CPU/memory/ephemeral-storage requests and limits, and use startup, readiness, and liveness probes to control traffic eligibility and detect broken processes. This lab emphasizes **desired state**, verifiability, RBAC, security, and safe troubleshooting.
 
-## 1. Đề bài và kết quả cần đạt
+## 1. Problem Statement and Target Outcomes
 
-Nhóm phát triển cần đưa một dịch vụ **checkout-demo** lên cluster. Dịch vụ có ba yêu cầu vận hành:
+The development team needs to deploy a **checkout-demo** service onto a cluster. The service has three operational requirements:
 
-1. Tên ứng dụng và thông báo hiển thị phải lấy từ **ConfigMap**, có thể đổi cấu hình không nhạy cảm mà không phải build lại container image.
-2. Một giá trị **API_TOKEN** minh họa phải được cấp qua **Secret**, không hard-code vào image hoặc lưu trong nguồn ứng dụng. Bài lab **không sử dụng khóa thật**.
-3. Pod chỉ nhận traffic khi đã khởi động, đọc được cấu hình hợp lệ và có token; đồng thời scheduler biết tài nguyên cần thiết và kubelet có giới hạn để tránh container dùng tài nguyên vô hạn.
+1. The application name and display message must come from a **ConfigMap**, allowing non-sensitive configuration changes without rebuilding the container image.
+2. An illustrative **API_TOKEN** value must be supplied via a **Secret**, never hardcoded into the image or stored in application source code. This lab **does not use real credentials**.
+3. Pods only receive traffic once started, reading valid configuration, and holding a token; simultaneously, the scheduler needs resource requirements and kubelet needs limits to prevent unbounded container resource usage.
 
-Ứng dụng sẽ giả lập một tình huống rất thực tế: **tiến trình vẫn sống nhưng tạm thời chưa sẵn sàng phục vụ**. Chúng ta sẽ chỉnh cấu hình thành **mode = blocked**, quan sát readiness chuyển False, Service không còn backend đủ điều kiện, trong khi container **không bị restart chỉ vì readiness thất bại**. Khi cấu hình trở lại **mode = ready**, các Pod có thể phục vụ trở lại.
+The app simulates a realistic scenario: **the process is alive but temporarily unready to serve**. We will switch configuration to **mode = blocked**, observe readiness transition to False, watch the Service lose eligible endpoints while containers **do not restart merely because readiness failed**. When configuration returns to **mode = ready**, the Pods resume serving.
 
-### Kỹ năng đạt được
+### Skills Gained
 
-Sau bài này, bạn có thể:
+After this lab, you will be able to:
 
-- Chọn đúng **ConfigMap/Secret**, **environment variable** hay **projected volume** cho mỗi loại cấu hình.
-- Giải thích vì sao thay ConfigMap/Secret **không nhất thiết** làm environment variable trong container đang chạy đổi theo.
-- Cấu hình **startupProbe, readinessProbe, livenessProbe** theo đúng mục tiêu, tránh vòng restart không cần thiết.
-- Chọn requests và limits cho **CPU, memory, ephemeral-storage**, đọc điều kiện **Pending, OOMKilled, DiskPressure**.
-- Triển khai nhiều bản sao qua **Deployment**, cho **Service** chọn Pod Ready và quan sát **EndpointSlice**.
-- Kiểm chứng từ cả **kubectl**, luồng request HTTP và tình trạng controller; thực hiện rollback cấu hình và dọn lab trong phạm vi an toàn.
+- Choose appropriately between **ConfigMap/Secret**, **environment variables**, or **projected volumes** for each configuration type.
+- Explain why modifying a ConfigMap/Secret **does not necessarily** update environment variables inside already-running containers.
+- Configure **startupProbe, readinessProbe, and livenessProbe** for their distinct purposes, avoiding unnecessary restart loops.
+- Select requests and limits for **CPU, memory, and ephemeral-storage**, and interpret **Pending, OOMKilled, and DiskPressure** conditions.
+- Deploy multiple replicas via a **Deployment**, have a **Service** select Ready Pods, and inspect **EndpointSlices**.
+- Verify via **kubectl**, HTTP request flows, and controller status; perform config rollbacks and clean up the lab safely.
 
-### Sơ đồ luồng thực hành
+### Lab Flow Diagram
 
 ~~~mermaid
 flowchart LR
@@ -43,15 +43,15 @@ flowchart LR
     SV --> P2
 ~~~
 
-**Ranh giới quan trọng:** ConfigMap và Secret cấp dữ liệu cho workload; probes tạo ra tín hiệu cho kubelet; Kubernetes controllers và Service/EndpointSlice sử dụng trạng thái đó. Không có một thành phần duy nhất tự đảm nhiệm tất cả.
+**Key boundary:** ConfigMaps and Secrets supply data to workloads; probes generate signals for kubelet; Kubernetes controllers and Service/EndpointSlice act on that status. No single component handles all of these responsibilities.
 
-## 2. Điều kiện trước khi thực hành và giới hạn an toàn
+## 2. Prerequisites and Safety Boundaries
 
-**Môi trường phù hợp:** cluster lab hoặc staging; một namespace riêng không chứa workload của người khác. Có **kubectl** đúng context, quyền tạo namespace hoặc một namespace đã được giao riêng, cùng quyền tạo ConfigMap, Secret, Deployment, Service và Pod trong phạm vi lab.
+**Suitable environment:** a lab or staging cluster; an isolated namespace containing no one else's workloads. You need **kubectl** configured to the right context, permissions to create a namespace or an already-assigned dedicated namespace, plus permissions to create ConfigMaps, Secrets, Deployments, Services, and Pods within the lab scope.
 
-Không áp dụng trực tiếp cấu hình này vào production. **Python HTTP server trong ví dụ chỉ là mã dạy học**, không thay thế app server production, quy trình TLS, authentication hay kiểm thử hiệu năng.
+Do not apply these configurations directly to production. **The Python HTTP server in the example is purely instructional code** and does not replace a production app server, TLS termination, authentication, or performance testing.
 
-### Kiểm tra context và quyền
+### Verifying Context and Permissions
 
 ~~~bash
 kubectl config current-context
@@ -63,81 +63,81 @@ kubectl auth can-i create secrets -n config-probe-lab
 kubectl auth can-i create services -n config-probe-lab
 ~~~
 
-Các câu lệnh **kubectl auth can-i** chỉ kiểm tra quyền; kết quả có thể khác trước khi namespace được tạo. Nếu không có quyền tạo namespace, **chỉ sử dụng namespace riêng do đội platform cấp** sau khi điều chỉnh đồng nhất các tên namespace trong manifest/lệnh; không yêu cầu cluster-admin cho bài lab.
+These **kubectl auth can-i** checks only inspect permissions; results may differ before the namespace exists. If you lack permission to create namespaces, **use only a dedicated namespace provisioned by the platform team** after consistently updating namespace names across manifests and commands; `cluster-admin` is not required for this lab.
 
-### Quy tắc bảo vệ dữ liệu
+### Data Protection Rules
 
-- **API_TOKEN chỉ là giá trị giả**, chẳng hạn **LAB_ONLY_NOT_A_REAL_SECRET**. Không đưa token thật vào bản mẫu, lịch sử shell hoặc repository.
-- Không dùng **kubectl get secret -o yaml** để trình chiếu hoặc chép vào báo cáo; trường **data** được base64 hóa, **không phải mã hóa bảo mật**.
-- Không in toàn bộ biến môi trường bằng **env** hay **printenv** vì có thể vô tình hiển thị token.
-- Thực hành thay đổi readiness **chỉ trong namespace lab**; đừng sửa ConfigMap/Secret của dịch vụ đang phục vụ người dùng.
-- Không thử làm đầy disk, ép OOM hoặc chặn CNI trên node dùng chung. Những kịch bản đó sẽ được phân tích bằng tín hiệu và ví dụ, không phá hạ tầng thật.
+- **API_TOKEN is a dummy placeholder**, such as **LAB_ONLY_NOT_A_REAL_SECRET**. Never put real tokens into templates, shell history, or repositories.
+- Do not run **kubectl get secret -o yaml** during demos or paste it into reports; the **data** field is base64-encoded, **not encrypted security**.
+- Do not dump all environment variables via **env** or **printenv** because doing so may inadvertently expose tokens.
+- Practice readiness toggles **only inside the lab namespace**; never alter ConfigMaps or Secrets of user-facing services.
+- Do not attempt to fill disks, force OOMs, or block CNI on shared nodes. Those scenarios are analyzed via signals and examples rather than breaking real infrastructure.
 
-### Tài nguyên cần có
+### Required Resources
 
-Chart hoặc operator **không bắt buộc** cho bài này. Dùng các manifest Kubernetes chuẩn để người học thấy rõ cơ chế bên dưới. Hai Pod Python minh họa có request mỗi Pod **100m CPU, 64Mi memory, 32Mi ephemeral-storage**. Cần thêm tài nguyên cho hệ thống, image, Pod client thử nghiệm và khả năng rollout có **maxSurge = 1**; không suy ra chỉ cần 128Mi RAM cho cả node.
+Helm charts or operators are **not required** for this lab. Standard Kubernetes manifests are used so learners clearly see the underlying mechanics. Each illustrative Python Pod requests **100m CPU, 64Mi memory, 32Mi ephemeral-storage**. Additional capacity is needed for system components, images, the test client Pod, and rollouts with **maxSurge = 1**; do not assume 128Mi RAM total is enough for the whole node.
 
-**Các file ở máy thực hành:** **lab-stack.yaml**, **lab-settings-v2.yaml**, **lab-settings-blocked.yaml** và **lab-secret-v2.yaml** (file cuối dùng khi muốn thử rotation Secret giả). Chỉ **lab-stack.yaml** là bộ manifest khởi tạo đầy đủ.
+**Files on the lab machine:** **lab-stack.yaml**, **lab-settings-v2.yaml**, **lab-settings-blocked.yaml**, and **lab-secret-v2.yaml** (the last file is for optional dummy Secret rotation). Only **lab-stack.yaml** contains the full initial stack manifest.
 
-## 3. Chọn ConfigMap, Secret và cách đưa vào container
+## 3. Choosing ConfigMap, Secret, and Injection Methods
 
-### 3.1. ConfigMap cho dữ liệu không nhạy cảm
+### 3.1. ConfigMap for Non-Sensitive Data
 
-ConfigMap phù hợp với **tên ứng dụng, feature flag, địa chỉ không bí mật, cấu hình log, file JSON/INI/YAML** mà ứng dụng có thể đọc.
+ConfigMaps suit **application names, feature flags, non-secret endpoints, logging settings, and JSON/INI/YAML config files** read by applications.
 
-Có hai cách phổ biến:
+Two common injection methods exist:
 
-| Phương thức | Cách dùng | Cập nhật khi resource thay đổi |
+| Method | How it is used | Updates when resource changes |
 | --- | --- | --- |
-| **configMapKeyRef / envFrom** | Ánh xạ một hoặc nhiều key thành environment variables khi tạo container | **Không tự cập nhật** giá trị trong process đang chạy; cần tạo container/Pod mới để lấy giá trị mới |
-| **ConfigMap volume projection** | Mount key thành file trong container | Kubelet có thể làm mới file **sau một khoảng trễ**; ứng dụng phải đọc lại hoặc hỗ trợ reload mới nhìn thấy nội dung mới |
+| **configMapKeyRef / envFrom** | Maps one or more keys into environment variables at container creation | **Does not auto-update** values inside running processes; new containers/Pods are required for new values |
+| **ConfigMap volume projection** | Mounts keys as files inside the container | Kubelet can refresh files **after a sync delay**; the app must re-read or support reload to see new content |
 
-Lưu ý:
+Notes:
 
-- **Không dùng subPath** nếu kỳ vọng file ConfigMap/Secret được cập nhật tự động: mount qua **subPath** không nhận thay đổi projected volume theo cơ chế thông thường.
-- Một ConfigMap hoặc Secret được đánh dấu **immutable: true** không cho sửa trường data theo cách thường; cần version/replace và cập nhật tham chiếu, không thể dựa vào hot update.
-- ConfigMap không bảo mật thông tin nhạy cảm; dữ liệu nằm trong Kubernetes API/etcd theo quyền truy cập tương ứng.
-- Thay đổi file projected volume **không khiến ứng dụng tự reload** nếu ứng dụng chỉ đọc file lúc start. Trong lab này, HTTP handler đọc file ở **mỗi request** để dễ quan sát.
-- Với resource bị xóa, key không tồn tại hoặc tham chiếu sai, hành vi khởi tạo/mount Pod phụ thuộc **optional** và kiểu tham chiếu; cần đọc Pod Events thay vì suy đoán.
+- **Do not use subPath** if you expect ConfigMap/Secret files to update automatically: `subPath` mounts do not receive projected volume updates through the standard mechanism.
+- A ConfigMap or Secret marked **immutable: true** cannot have its `data` field edited normally; you must version/replace it and update references rather than relying on hot updates.
+- ConfigMaps do not secure sensitive information; data resides in the Kubernetes API/etcd subject to corresponding access controls.
+- Updating a projected volume file **does not force an app to reload** if it reads the file only once at startup. In this lab, the HTTP handler reads the file on **every request** for clear observation.
+- When a resource is deleted, a key is missing, or a reference is invalid, Pod startup/mount behavior depends on **optional** and the reference type; read Pod Events instead of guessing.
 
-### 3.2. Secret cho dữ liệu cần bảo vệ
+### 3.2. Secret for Data Requiring Protection
 
-Secret là API resource chuyên lưu dữ liệu nhạy cảm ở cấp Kubernetes, ví dụ token, mật khẩu hoặc chứng chỉ. **Secret không mặc nhiên là một hệ thống quản lý bí mật đầy đủ**.
+Secret is the Kubernetes API resource designed to hold sensitive data such as tokens, passwords, or certificates. **A Secret is not by itself a complete secret management system.**
 
-| Mục tiêu | Cách tiếp cận | Rủi ro nếu làm sai |
+| Goal | Approach | Risk if done wrong |
 | --- | --- | --- |
-| Token ở runtime | **secretKeyRef** hoặc projected Secret volume | In giá trị ra log, truyền qua CLI/shell history |
-| Tự động cấp/luân chuyển credential | Secret manager + workload identity / secret operator theo chính sách | Token tồn tại quá lâu, thiếu quyền thu hồi |
-| Hạn chế người đọc | Kubernetes RBAC, giới hạn namespace và ServiceAccount | Quyền **get/list secrets** quá rộng |
-| Bảo vệ khi lưu | Encryption at rest/KMS khi được cấu hình và kiểm chứng | Tưởng base64 là encryption |
-| Token đang được process sử dụng | Ứng dụng hỗ trợ reload hoặc restart có kiểm soát | Thay Secret nhưng process vẫn dùng token cũ |
+| Runtime token | **secretKeyRef** or projected Secret volume | Logging values, passing via CLI/shell history |
+| Automated credential issuance/rotation | Secret manager + workload identity / secret operator per policy | Long-lived tokens, inability to revoke |
+| Restricting readers | Kubernetes RBAC, namespace and ServiceAccount scoping | Overly broad **get/list secrets** permissions |
+| Storage protection | Encryption at rest / KMS when configured and verified | Mistaking base64 for encryption |
+| Token in active process | App reload support or controlled restart | Secret updated while process still uses old token |
 
-**Secret qua environment variable** được đọc khi container khởi tạo. Thay Secret sau đó **không cập nhật biến môi trường của container đang chạy**. Với projected Secret volume không dùng subPath, file có thể được kubelet làm mới, nhưng ứng dụng vẫn cần reload file và một chiến lược chuyển đổi credential tương thích.
+**Secrets injected via environment variables** are read when the container starts. Updating the Secret afterward **does not update environment variables in running containers**. With a projected Secret volume without `subPath`, kubelet can refresh the file, though the app still needs to reload it alongside a compatible credential transition strategy.
 
-**Không đặt token thật trực tiếp trong file values, ConfigMap, image, lệnh --from-literal hoặc manifest commit vào Git.** Manifest bài lab dùng giá trị giả để có thể chạy độc lập. Trong production, dùng công cụ quản lý Secret được phê duyệt và không lưu plain value trong nguồn.
+**Never place real tokens directly in values files, ConfigMaps, images, `--from-literal` commands, or manifests committed to Git.** Lab manifests use dummy values so they run standalone. In production, use an approved secret management tool and keep plaintext values out of source control.
 
-### 3.3. Vì sao không hard-code cấu hình vào image?
+### 3.3. Why Not Hardcode Configuration into Images?
 
-Một image đã build nên giữ **artifact ứng dụng** tương đối bất biến: cùng digest có thể được dùng giữa staging và production, còn cấu hình được cấp từ môi trường theo quyền. Điều đó giúp quản lý release, audit và rollback. Tuy nhiên mọi cấu hình phải có **contract**: tên key, kiểu dữ liệu, default, bắt buộc/optional, tác động khi đổi và chiến lược reload.
+A built image should remain a relatively immutable **application artifact**: the same digest can move from staging to production while configuration is supplied per environment with proper access controls. This supports release governance, auditing, and rollbacks. However, every configuration item needs a **contract**: key name, data type, default, required/optional status, impact on change, and reload strategy.
 
-ConfigMap chứa file **app.py** trong lab chỉ nhằm tạo môi trường học đơn giản. **Ứng dụng production nên được build thành image đã kiểm thử, pin digest và có kiểm soát nguồn gốc**, không phân phối code runtime bằng ConfigMap như giải pháp phát hành chính.
+Putting **app.py** inside a ConfigMap in this lab merely simplifies the learning setup. **Production apps must be built into tested, digest-pinned images with provenance controls**, not distributed as runtime code in ConfigMaps as a primary release mechanism.
 
-## 4. Requests, limits và điều kiện để Pod chạy ổn định
+## 4. Requests, Limits, and Conditions for Stable Pods
 
-### 4.1. Request phục vụ scheduling; limit điều tiết runtime
+### 4.1. Requests Guide Scheduling; Limits Constrain Runtime
 
-| Tài nguyên | Request | Limit / cơ chế áp dụng | Rủi ro vận hành |
+| Resource | Request | Limit / enforcement mechanism | Operational risk |
 | --- | --- | --- | --- |
-| **CPU** | Scheduler xét CPU đã yêu cầu so với Node Allocatable; mức chia sẻ CPU tương ứng | CPU quota có thể gây **throttling** khi vượt limit theo cgroup/runtime | p95/p99 latency tăng dù Pod vẫn Ready |
-| **Memory** | Scheduler xét memory request; ảnh hưởng QoS/eviction | Memory limit được cgroup thực thi, vượt có thể gây **OOMKilled** | Container restart và mất endpoint |
-| **Ephemeral-storage** | Scheduler tính local ephemeral-storage request theo hỗ trợ | Kubelet có thể **evict Pod** khi vượt hạn mức đo được | Pod Failed/Evicted, dữ liệu emptyDir mất |
-| **Pod count / other resources** | Giới hạn theo node/cluster và resources mở rộng | Theo cơ chế resource/driver tương ứng | Pod Pending dù CPU/memory nhìn có vẻ trống |
+| **CPU** | Scheduler compares requested CPU against Node Allocatable; sets proportional CPU shares | CPU quota can cause **throttling** above limit via cgroups/runtime | Elevated p95/p99 latency even while Pod stays Ready |
+| **Memory** | Scheduler checks memory request; affects QoS/eviction | Memory limit enforced by cgroup; exceeding can trigger **OOMKilled** | Container restarts and lost endpoints |
+| **Ephemeral-storage** | Scheduler accounts for local ephemeral-storage requests where supported | Kubelet may **evict the Pod** when measured usage exceeds limits | Pod Failed/Evicted, `emptyDir` data lost |
+| **Pod count / other resources** | Node/cluster caps and extended resources | Per respective resource/driver mechanism | Pod Pending despite CPU/memory appearing free |
 
-**Scheduler chủ yếu dựa trên request, không dựa trên snapshot CPU/memory usage**. Một node có CPU usage thấp vẫn có thể từ chối Pod nếu các requests đã chiếm Node Allocatable hoặc topology/taint/quota không phù hợp.
+**The scheduler primarily uses requests, not live CPU/memory usage snapshots.** A node with low live CPU usage can still reject a Pod if existing requests saturate Node Allocatable or if topology/taints/quotas conflict.
 
-### 4.2. Cách chọn điểm bắt đầu
+### 4.2. Choosing a Starting Point
 
-Ví dụ mỗi Python Pod trong lab:
+Example for each Python Pod in the lab:
 
 ~~~yaml
 resources:
@@ -151,19 +151,19 @@ resources:
     ephemeral-storage: "128Mi"
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **100m CPU** tương đương request 0,1 CPU core theo đơn vị Kubernetes.
-- **500m CPU** là quota tương ứng 0,5 core theo cách runtime/cgroup áp dụng; có thể bị throttling khi tải CPU cao, không phải “nửa CPU vật lý cố định”.
-- **64Mi memory request** và **128Mi limit** là giả định học tập, không phải sizing cho ứng dụng nghiệp vụ thật.
-- **32Mi ephemeral-storage request** dành cho dữ liệu local ephemeral theo cơ chế Kubernetes, không bao gồm bản image cache trên node như một phần quota riêng của Pod.
-- Vì memory request nhỏ hơn limit và CPU request nhỏ hơn limit, Pod thường thuộc **QoS Burstable** nếu không có trường hợp đặc biệt khác; không phải Guaranteed.
+- **100m CPU** represents a request for 0.1 CPU core in Kubernetes units.
+- **500m CPU** is a quota corresponding to 0.5 core as enforced by the runtime/cgroup; heavy CPU load can cause throttling, and it does not mean "half a dedicated physical core."
+- **64Mi memory request** and **128Mi limit** are learning assumptions, not sizing for real business workloads.
+- **32Mi ephemeral-storage request** covers local ephemeral data per Kubernetes accounting and does not include the node's shared image cache as part of the Pod's dedicated quota.
+- Because memory request is below limit and CPU request is below limit, the Pod generally falls into **QoS Burstable** unless special conditions apply; it is not Guaranteed.
 
-**Trong production:** xác định resource từ metrics/benchmark trên cùng loại workload, tách cold-start khỏi steady-state, kiểm tra p95/p99 latency, GC/runtime overhead, memory peak, HPA signals và tải sau mất node/zone. Nếu thiếu CPU/memory, không tăng limit vô hạn mà chưa biết nguyên nhân.
+**In production:** derive resources from metrics and benchmarks on the same workload type, separating cold-start from steady-state, and check p95/p99 latency, GC/runtime overhead, memory peaks, HPA signals, and post-node/zone-loss load. Never raise limits indefinitely without understanding the root cause of resource exhaustion.
 
-### 4.3. ResourceQuota, LimitRange và Node Allocatable
+### 4.3. ResourceQuota, LimitRange, and Node Allocatable
 
-Namespace có **ResourceQuota** hoặc **LimitRange** có thể yêu cầu khai báo requests/limits, chặn Pod vượt quota hoặc điền default khác. Vì vậy, khi một Pod Pending, kiểm tra cả:
+Namespaces with **ResourceQuota** or **LimitRange** may mandate requests/limits, reject Pods exceeding quota, or inject different defaults. Thus, when a Pod is Pending, also check:
 
 ~~~bash
 kubectl -n config-probe-lab get resourcequota,limitrange
@@ -171,41 +171,41 @@ kubectl get nodes -o wide
 kubectl describe node NODE_NAME
 ~~~
 
-Thay **NODE_NAME** bằng tên node phù hợp. **kubectl top** (khi metrics-server khả dụng) cho CPU/memory usage, không thay thế thông tin **Allocated resources** trong **describe node** hoặc dự báo capacity khi rollout thêm Pod.
+Replace **NODE_NAME** with the actual node name. **kubectl top** (when metrics-server is available) shows current CPU/memory usage and does not replace **Allocated resources** in **describe node** or capacity planning during rollouts.
 
-## 5. Ba loại probe: startup, readiness, liveness
+## 5. Three Probe Types: Startup, Readiness, and Liveness
 
-Ba probe có cơ chế và hậu quả khác nhau. Chúng không nên cùng kiểm tra một dependency bên ngoài theo một cách không cân nhắc.
+The three probes have different mechanisms and consequences. They should not all blindly test an external dependency in the same way.
 
-| Probe | Câu hỏi | Khi thất bại | Cách chọn |
+| Probe | Question | On failure | How to configure |
 | --- | --- | --- | --- |
-| **startupProbe** | Ứng dụng **đã hoàn tất quá trình khởi động** để những probe khác có ý nghĩa chưa? | Khi vượt ngưỡng thất bại, kubelet có thể **restart container** | Dành ngân sách đủ cho cold start thực tế |
-| **readinessProbe** | Pod **có nên nhận lưu lượng Service mới lúc này** không? | Container vẫn chạy; Pod chuyển **NotReady** và endpoint không được chọn để phục vụ theo cơ chế Service thông thường | Kiểm tra khả năng phục vụ request thực, kể cả phụ thuộc thiết yếu nếu có |
-| **livenessProbe** | Tiến trình **đã bị kẹt hoặc rơi vào trạng thái phải restart** chưa? | Sau ngưỡng thất bại, kubelet **restart container** | Tránh cho restart khi lỗi chỉ là tạm thời ở dependency ngoài |
+| **startupProbe** | Has the app **finished starting up** so other probes are meaningful? | Above failure threshold, kubelet may **restart the container** | Allocate enough budget for actual cold start |
+| **readinessProbe** | Should the Pod **receive new Service traffic right now**? | Container keeps running; Pod becomes **NotReady** and endpoint is excluded from normal Service routing | Check ability to serve real requests, including critical dependencies if applicable |
+| **livenessProbe** | Is the process **wedged or in a state requiring restart**? | Above failure threshold, kubelet **restarts the container** | Avoid restarting on transient external dependency blips |
 
-### Luồng khi Pod khởi động
+### Pod Startup Flow
 
 ~~~mermaid
 flowchart TD
-    A["Container process bắt đầu"] --> B{"startupProbe đạt?"}
-    B -->|Chưa, còn ngân sách thử| B
-    B -->|Quá ngưỡng| R["Kubelet restart container"]
+    A["Container process starts"] --> B{"startupProbe succeeds?"}
+    B -->|No, retry budget left| B
+    B -->|Threshold exceeded| R["Kubelet restarts container"]
     R --> A
-    B -->|Đạt| C["Kích hoạt đánh giá readiness và liveness"]
-    C --> D{"readinessProbe đạt?"}
-    D -->|Có| E["Pod Ready; có thể vào Service endpoint"]
-    D -->|Không| F["Pod NotReady; không nhận Service traffic mới thông thường"]
+    B -->|Yes| C["Enable readiness and liveness evaluation"]
+    C --> D{"readinessProbe succeeds?"}
+    D -->|Yes| E["Pod Ready; eligible for Service endpoints"]
+    D -->|No| F["Pod NotReady; excluded from normal new Service traffic"]
     F --> D
-    E --> G{"livenessProbe thất bại quá ngưỡng?"}
-    G -->|Có| R
-    G -->|Không| D
+    E --> G{"livenessProbe fails past threshold?"}
+    G -->|Yes| R
+    G -->|No| D
 ~~~
 
-Đây là sơ đồ hành vi logic; kubelet thực hiện probe theo chu kỳ và các trạng thái còn phụ thuộc thời gian đồng bộ EndpointSlice, datapath và các container khác trong Pod. Readiness False **không tự cắt ngay mọi kết nối đã tồn tại** hoặc bảo đảm mọi proxy đã ngừng gửi traffic ngay lập tức.
+This is a logical behavior diagram; kubelet probes periodically and states also depend on EndpointSlice propagation, datapath sync, and other containers in the Pod. Readiness False **does not automatically sever all existing connections** or guarantee every proxy stops sending traffic instantaneously.
 
-### Chọn ngưỡng hợp lý
+### Choosing Sensible Thresholds
 
-Ở lab:
+In the lab:
 
 ~~~yaml
 startupProbe:
@@ -233,21 +233,21 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-- **Startup budget** xấp xỉ **15 × 2 = 30 giây** dành cho ứng dụng khởi động, ngoài các chi tiết scheduling/runtime. Lab giả lập **6 giây warm-up**, đủ nằm trong ngân sách này trên cluster bình thường.
-- **Readiness** kiểm tra thường xuyên vì nó điều khiển nhận traffic. Liveness chậm hơn để tránh restart trên một trục trặc thoáng qua.
-- **timeoutSeconds** phải phản ánh độ trễ handler kiểm tra, không đặt quá nhỏ so với đặc điểm I/O của ứng dụng thật.
-- Chọn **failureThreshold** và **successThreshold** dựa trên tải và mức flap; liveness/startup có quy tắc ngưỡng riêng. Chỉ dùng các field được API phiên bản hiện tại hỗ trợ.
-- Không dùng endpoint có side effect, không ghi database và không chiếm lock lâu trong probe handler.
+- **Startup budget** is approximately **15 × 2 = 30 seconds** for app startup, aside from scheduling/runtime overhead. The lab simulates a **6-second warm-up**, comfortably fitting within this budget on a normal cluster.
+- **Readiness** checks frequently because it governs traffic routing. Liveness runs slower to avoid restarting on brief hiccups.
+- **timeoutSeconds** must reflect probe handler latency and should not be set smaller than real I/O behavior.
+- Choose **failureThreshold** and **successThreshold** based on load and flapping behavior; liveness/startup have specific threshold rules. Only use fields supported by your API version.
+- Do not put side effects, database writes, or long-held locks inside probe handlers.
 
-### Phân biệt lỗi phụ thuộc
+### Distinguishing Dependency Failures
 
-Nếu database bên ngoài tạm unavailable, ứng dụng có thể cần **readiness=False** để không nhận thêm traffic, nhưng **liveness** thường vẫn phải True nếu process còn hoạt động và đang retry kết nối. Nếu mọi replica restart liên tục chỉ vì database chậm, hệ thống có thể trở nên khó phục hồi hơn.
+If an external database is temporarily unavailable, the app may need **readiness=False** to stop receiving new traffic, while **liveness** usually stays True if the process is healthy and retrying connections. Restarting every replica continuously just because the database is slow can make recovery harder.
 
-Ngược lại, readiness cũng không nên tự động False chỉ vì một dependency phụ ít quan trọng (ví dụ analytics hoặc gửi email) bị lỗi nếu checkout vẫn có thể xử lý an toàn theo chế độ giảm chức năng. **Hợp đồng readiness phải dựa trên khả năng phục vụ endpoint quan trọng**.
+Conversely, readiness should not automatically turn False just because a non-critical dependency (such as analytics or email delivery) fails if checkout can still operate safely in degraded mode. **The readiness contract must reflect the ability to serve critical endpoints.**
 
-## 6. Chuẩn bị manifest lab hoàn chỉnh
+## 6. Preparing the Complete Lab Manifest
 
-Tạo một file **lab-stack.yaml** trên máy thực hành với đúng nội dung sau. File có **5 tài nguyên**: ConfigMap cấu hình, Secret giả, ConfigMap mã HTTP thử nghiệm, Deployment và Service. Namespace được tạo ở bước tiếp theo.
+Create a file **lab-stack.yaml** on the lab machine with the exact content below. It contains **5 resources**: configuration ConfigMap, dummy Secret, test HTTP code ConfigMap, Deployment, and Service. The Namespace is created in the next step.
 
 ### 6.1. File lab-stack.yaml
 
@@ -464,55 +464,55 @@ spec:
       protocol: TCP
 ~~~
 
-### 6.2. Tại sao manifest chọn các cấu hình này?
+### 6.2. Why Were These Settings Chosen?
 
-| Đoạn manifest | Ý nghĩa |
+| Manifest section | Meaning |
 | --- | --- |
-| **ConfigMap lab-settings.APP_NAME** | Cấp một biến môi trường tại lúc khởi tạo container |
-| **ConfigMap lab-settings.app.ini** | Mount file cấu hình; Python đọc lại mỗi request để thể hiện projection update |
-| **Secret lab-credentials.API_TOKEN** | Giả lập bí mật bắt buộc để readiness thành True |
-| **ConfigMap lab-code.app.py** | Tạo ứng dụng HTTP có ba endpoint probe mà không cần build image riêng cho lab |
-| **replicas: 2** | Hai Pod giúp quan sát Deployment/Service và khả năng thay Pod |
-| **minReadySeconds: 5** | Pod phải Ready ổn định đủ thời gian trước khi được tính Available cho Deployment |
-| **maxSurge: 1, maxUnavailable: 0** | Khi rollout, cố tạo Pod mới trước khi giảm số Pod available; cần tài nguyên cho Pod surge |
-| **runAsNonRoot / drop ALL / RuntimeDefault** | Giảm đặc quyền của process thử nghiệm; cần môi trường hỗ trợ Linux security context |
-| **readOnlyRootFilesystem: true** | Ngăn ghi lên root filesystem container; dùng emptyDir riêng cho /tmp |
-| **startupProbe** | Cho Python warm-up 6 giây mà không bị liveness/readiness kiểm tra quá sớm |
-| **readinessProbe** | Chỉ Ready nếu **mode=ready** và API_TOKEN tồn tại |
-| **livenessProbe** | Kiểm tra HTTP server vẫn đáp ứng, không phụ thuộc mode của cấu hình |
-| **Service port 80 → Pod port 8080** | Cho client gọi tên **lab-api** mà không cần biết Pod IP |
+| **ConfigMap lab-settings.APP_NAME** | Supplies an environment variable at container startup |
+| **ConfigMap lab-settings.app.ini** | Mounts a config file; Python re-reads it on every request to show projection updates |
+| **Secret lab-credentials.API_TOKEN** | Simulates a secret required for readiness to become True |
+| **ConfigMap lab-code.app.py** | Creates an HTTP app with three probe endpoints without needing a custom lab image build |
+| **replicas: 2** | Two Pods allow observing Deployment/Service and Pod replacement |
+| **minReadySeconds: 5** | Pods must remain Ready long enough before counting as Available for the Deployment |
+| **maxSurge: 1, maxUnavailable: 0** | On rollout, creates a new Pod before removing available Pods; requires capacity for the surge Pod |
+| **runAsNonRoot / drop ALL / RuntimeDefault** | Reduces privileges of the test process; requires an environment supporting Linux security contexts |
+| **readOnlyRootFilesystem: true** | Blocks writes to the container root filesystem; uses a dedicated `emptyDir` for `/tmp` |
+| **startupProbe** | Gives Python a 6-second warm-up without premature liveness/readiness checks |
+| **readinessProbe** | Only Ready when **mode=ready** and `API_TOKEN` is present |
+| **livenessProbe** | Verifies the HTTP server still responds, independent of config `mode` |
+| **Service port 80 → Pod port 8080** | Allows clients to call **lab-api** without knowing Pod IPs |
 
-**Vì sao dùng ConfigMap cho app.py chỉ trong lab?** Đây là cách tạo endpoint chạy được với Python standard library, không cần build/push image riêng. Khi triển khai thật, image phải có version/digest rõ, có kiểm thử, provenance và quy trình release. Một ConfigMap chứa mã Python không phải công cụ phát hành ứng dụng an toàn mặc định.
+**Why use a ConfigMap for `app.py` only in the lab?** It lets us run endpoints with the Python standard library without building/pushing a custom image. In real deployments, images must have explicit versions/digests, testing, provenance, and a proper release pipeline. A ConfigMap holding Python source code is not a safe default application delivery mechanism.
 
-### 6.3. Các điểm chưa phải production-ready
+### 6.3. Gaps Relative to Production-Ready
 
-- Ứng dụng không có TLS, authentication, logging/metrics chuẩn, tracing hoặc cơ chế graceful shutdown của dịch vụ thật.
-- Health handler cố tình đơn giản và chưa kiểm tra dependency thật. Trong production, hãy xác định rõ khi nào phụ thuộc là thiết yếu.
-- **Secret giả** nằm trong manifest chỉ để demo. Tuyệt đối không dùng cấu trúc chứa plaintext credential thật trong Git.
-- Không đặt HPA, PDB, Ingress hay NetworkPolicy trong lab để tập trung vào ConfigMap/Secret/resources/probes. Ở môi trường production cần đánh giá từng thành phần theo SLO và môi trường.
-- Một cluster chạy hệ điều hành hoặc chế độ quản lý không tương thích với các securityContext được khai báo có thể từ chối Pod. Khi đó kiểm tra chính sách cluster thay vì âm thầm bỏ kiểm soát bảo mật.
+- The application lacks TLS, authentication, standard structured logging/metrics, tracing, or production graceful shutdown.
+- Health handlers are intentionally simple and check no real dependencies. In production, clearly define which dependencies are critical.
+- **The dummy Secret** sits in the manifest solely for demonstration. Never use structures containing real plaintext credentials in Git.
+- HPA, PDB, Ingress, and NetworkPolicy are omitted to keep focus on ConfigMap/Secret/resources/probes. In production, evaluate each based on SLOs and environment requirements.
+- Clusters running incompatible OS or management modes with these `securityContext` settings may reject the Pods. Inspect cluster policies instead of silently stripping security controls.
 
-## 7. Triển khai và kiểm tra trạng thái đầu tiên
+## 7. Deploying and Inspecting Initial State
 
-### Bước 1 — Tạo namespace riêng
+### Step 1 — Create a Dedicated Namespace
 
 ~~~bash
 kubectl create namespace config-probe-lab
 kubectl get namespace config-probe-lab
 ~~~
 
-Nếu namespace đã tồn tại, **đừng tiếp tục xóa/dọn namespace đó** trước khi kiểm tra chủ sở hữu. Khi dùng namespace khác do platform cấp, thay **mọi giá trị namespace** trong file/lệnh; không chỉ sửa cờ **-n**.
+If the namespace already exists, **do not delete or clean it up** before verifying ownership. When using a platform-provisioned namespace, update **every namespace reference** in files and commands, not just the **-n** flag.
 
-### Bước 2 — Validate trước khi tạo resource
+### Step 2 — Validate Before Creating Resources
 
 ~~~bash
 kubectl apply --dry-run=client -f lab-stack.yaml
 kubectl apply --dry-run=server -f lab-stack.yaml
 ~~~
 
-**Client dry-run** có giá trị kiểm tra cú pháp/shape trong giới hạn công cụ; **server dry-run** có thể kiểm tra API schema/admission với cluster đích và cần quyền RBAC. Không phải mọi admission webhook đều cho phép dry-run; môi trường thử nghiệm vẫn cần tuân thủ quyền và an toàn.
+**Client dry-run** checks syntax/shape within client limits; **server dry-run** validates API schema and admission against the target cluster and requires RBAC permissions. Not every admission webhook supports dry-run; test environments still need proper permissions and safety checks.
 
-### Bước 3 — Apply trạng thái mong muốn
+### Step 3 — Apply Desired State
 
 ~~~bash
 kubectl apply -f lab-stack.yaml
@@ -522,9 +522,9 @@ kubectl -n config-probe-lab get endpointslices \
   -l kubernetes.io/service-name=lab-api -o wide
 ~~~
 
-**Kỳ vọng:** Deployment có hai Pod Ready, số Available đạt hai khi đã qua minReadySeconds và EndpointSlice có backend phù hợp. Nếu image chưa có trên node, phải đợi pull; kết quả phụ thuộc registry, node capacity và quyền của cluster.
+**Expected:** The Deployment has two Ready Pods, Available reaches two after `minReadySeconds`, and the EndpointSlice lists matching backends. If the image is not yet cached on nodes, wait for the pull; timing depends on registry speed, node capacity, and cluster permissions.
 
-### Bước 4 — Kiểm tra riêng từng loại cấu hình
+### Step 4 — Inspect Each Configuration Type Individually
 
 ~~~bash
 kubectl -n config-probe-lab get configmap lab-settings
@@ -533,9 +533,9 @@ kubectl -n config-probe-lab describe deployment lab-api
 kubectl -n config-probe-lab get pods -l app=lab-api -o wide
 ~~~
 
-**describe Secret** thường hiển thị tên key và kích thước dữ liệu mà không in giá trị; đây là cách minh họa tồn tại của Secret an toàn hơn việc xuất toàn bộ YAML. Tránh gửi output chứa metadata nhạy cảm vào hệ thống không được phân quyền.
+**describe Secret** typically displays key names and byte sizes without printing values; this demonstrates Secret existence more safely than dumping raw YAML. Avoid sending sensitive metadata to unauthorized systems.
 
-### Bước 5 — Đọc status Pod và probe
+### Step 5 — Check Pod Status and Probes
 
 ~~~bash
 kubectl -n config-probe-lab get pods -l app=lab-api
@@ -544,13 +544,13 @@ kubectl -n config-probe-lab get events --sort-by=.lastTimestamp
 kubectl -n config-probe-lab logs deployment/lab-api -c api --tail=40
 ~~~
 
-Ngay khi Python chưa mở cổng trong sáu giây đầu, startupProbe có thể báo lỗi tạm thời. Khi khởi động xong, endpoint **/startupz** trả 200, rồi readiness/liveness bắt đầu hoạt động. Nếu Pod vẫn không Ready, đọc **describe Pod** để thấy probe failed, missing Secret/ConfigMap, scheduling hoặc image pull errors.
+During the first six seconds before Python opens the port, `startupProbe` may log transient failures. Once started, **/startupz** returns 200, and readiness/liveness begin operating. If Pods remain unready, check **describe Pod** for probe failures, missing Secret/ConfigMap, scheduling issues, or image pull errors.
 
-**Không kết luận từ một dòng warning startupProbe** khi container cuối cùng Ready ổn định; mục tiêu là các probe hoạt động theo ngưỡng mà không restart không cần thiết.
+**Do not jump to conclusions from a single startupProbe warning line** if the container ultimately stabilizes as Ready; the goal is for probes to operate within thresholds without unnecessary restarts.
 
-## 8. Kiểm thử từ một Pod client trong cùng namespace
+## 8. Testing from a Client Pod in the Same Namespace
 
-Để tránh phụ thuộc vào truy cập từ máy cá nhân qua NodePort/Ingress, tạo một Pod client rất nhỏ chỉ dùng trong namespace lab:
+To avoid depending on host access via NodePort/Ingress, create a tiny client Pod solely inside the lab namespace:
 
 ~~~bash
 kubectl -n config-probe-lab run lab-client \
@@ -562,24 +562,24 @@ kubectl -n config-probe-lab wait \
   --for=condition=Ready pod/lab-client --timeout=120s
 ~~~
 
-Nếu image BusyBox bị chặn bởi registry hoặc Pod không schedule được, đọc Events; dùng image debug đã được tổ chức phê duyệt thay vì sửa bảo mật cluster.
+If the BusyBox image is blocked by registry policy or the Pod cannot schedule, inspect Events; use an organization-approved debug image instead of weakening cluster security.
 
-### Gọi Service theo DNS
+### Calling the Service by DNS
 
 ~~~bash
 kubectl -n config-probe-lab exec lab-client -- \
   wget -qO- http://lab-api/
 ~~~
 
-Kỳ vọng body có dạng:
+Expected body looks like:
 
 ~~~text
 app=checkout-lab; message=Hello from ConfigMap v1
 ~~~
 
-Từ một Pod ở cùng namespace, tên rút gọn **lab-api** được resolver mở rộng theo cấu hình DNS Pod để tìm Service. Có thể gọi FQDN **lab-api.config-probe-lab.svc.cluster.local** nếu cluster dùng domain **cluster.local**; cluster domain có thể được cấu hình khác.
+From a Pod in the same namespace, the short name **lab-api** is expanded by the Pod's DNS resolver to locate the Service. You can also call the FQDN **lab-api.config-probe-lab.svc.cluster.local** if the cluster uses **cluster.local**; the cluster domain may be configured differently.
 
-### Đối chiếu Service với endpoint
+### Cross-Checking Service and Endpoints
 
 ~~~bash
 kubectl -n config-probe-lab get service lab-api -o yaml
@@ -588,11 +588,11 @@ kubectl -n config-probe-lab get endpointslices \
 kubectl -n config-probe-lab get pods -l app=lab-api -o wide
 ~~~
 
-**Service có ClusterIP không có nghĩa đã có backend khỏe.** EndpointSlice mô tả các Pod endpoint và điều kiện của chúng; khi readiness thất bại, những endpoint đó không được chọn cho lưu lượng mới theo đường Service thông thường.
+**Having a ClusterIP on a Service does not mean healthy backends exist.** EndpointSlices describe Pod endpoints and their conditions; when readiness fails, those endpoints are excluded from new normal Service traffic.
 
-### Kiểm tra trực tiếp đường probe của một Pod
+### Testing a Pod's Probe Endpoints Directly
 
-Lấy IP một Pod từ **kubectl get pods -o wide**. Từ Pod client, có thể dùng:
+Grab one Pod IP from **kubectl get pods -o wide**. From the client Pod, run:
 
 ~~~bash
 kubectl -n config-probe-lab exec lab-client -- \
@@ -605,13 +605,13 @@ kubectl -n config-probe-lab exec lab-client -- \
   wget -qO- http://POD_IP:8080/readyz
 ~~~
 
-**POD_IP** là placeholder cần thay. Việc gọi trực tiếp Pod IP phục vụ so sánh, nhưng có thể bị chặn bởi NetworkPolicy hoặc cơ chế datapath của cluster. Nếu service DNS hoạt động mà direct IP không hoạt động, xác định chính sách mạng và topology trước khi quy cho probe.
+**POD_IP** is a placeholder to replace. Calling a Pod IP directly helps isolate issues, though it may be blocked by NetworkPolicies or cluster datapath behavior. If Service DNS works while direct IP fails, inspect network policies and topology before blaming probes.
 
-## 9. Thí nghiệm 1 — ConfigMap volume đổi, env chưa đổi
+## 9. Experiment 1 — ConfigMap Volume Updates, Env Vars Do Not
 
-Đây là phần quan trọng nhất để phân biệt **env injection** và **mounted file**.
+This is the key experiment distinguishing **env injection** from **mounted files**.
 
-### Bước 1 — Tạo file lab-settings-v2.yaml
+### Step 1 — Create `lab-settings-v2.yaml`
 
 ~~~yaml
 apiVersion: v1
@@ -627,44 +627,44 @@ data:
     message = Message updated via ConfigMap volume
 ~~~
 
-Áp dụng:
+Apply:
 
 ~~~bash
 kubectl apply -f lab-settings-v2.yaml
 kubectl -n config-probe-lab get configmap lab-settings
 ~~~
 
-### Bước 2 — Đợi file được projected, thử lại
+### Step 2 — Wait for Volume Projection, Then Retry
 
 ~~~bash
 kubectl -n config-probe-lab exec lab-client -- \
   wget -qO- http://lab-api/
 ~~~
 
-Trong một khoảng thời gian ngắn, kết quả từ các Pod có thể chưa đồng nhất vì **kubelet cập nhật projected volume theo chu kỳ**, có độ trễ cache/sync và hai Pod chạy trên node khác nhau. Lặp lại phép thử một cách vừa phải, quan sát log/event hoặc xem file sau khi cập nhật. Không giả định thay đổi có hiệu lực ngay khi API server xác nhận ConfigMap được sửa.
+For a short window, responses across Pods may look inconsistent because **kubelet refreshes projected volumes periodically**, subject to cache/sync delays and the two Pods running on different nodes. Repeat the test moderately, watch logs/events, or check the file after updating. Do not assume changes take effect the instant the API server acknowledges the ConfigMap edit.
 
-Khi projection đã tới Pod:
+Once projection reaches the Pods:
 
 ~~~text
 app=checkout-lab; message=Message updated via ConfigMap volume
 ~~~
 
-**Giải thích:** Python đọc **app.ini** từ mounted volume mỗi request, nên thấy thông báo mới. Nhưng **APP_NAME** được đưa vào environment lúc khởi tạo container, nên process đang chạy vẫn giữ giá trị **checkout-lab**. Thay ConfigMap **không tự tạo Deployment revision mới**, vì Pod template chưa đổi.
+**Explanation:** Python reads **app.ini** from the mounted volume on each request, so it sees the new message. However, **APP_NAME** was injected into the environment when the container started, so the running process retains **checkout-lab**. Editing a ConfigMap **does not automatically create a new Deployment revision** because the Pod template did not change.
 
-### Bước 3 — Kiểm tra giá trị env không nhạy cảm
+### Step 3 — Inspect Non-Sensitive Env Var
 
-Với một Pod được Deployment quản lý, có thể đọc **duy nhất APP_NAME** mà không in toàn bộ environment:
+On a Pod managed by the Deployment, you can print **only APP_NAME** without dumping the whole environment:
 
 ~~~bash
 kubectl -n config-probe-lab exec deployment/lab-api -- \
   python -c 'import os; print(os.getenv("APP_NAME"))'
 ~~~
 
-Lệnh **exec deployment/...** có thể chọn một trong các Pod; kết quả chỉ phản ánh Pod được chọn. Nếu vừa xảy ra rollout hoặc có Pod ở nhiều version, kiểm tra Pod name cụ thể.
+Running **exec deployment/...** picks one of the Pods; output reflects only that selected Pod. During a rollout or when multiple Pod versions coexist, target a specific Pod name.
 
-**Không chạy printenv hay env không lọc** trong lab này vì container cũng có **API_TOKEN**.
+**Do not run unfiltered `printenv` or `env`** in this lab because the container also holds **API_TOKEN**.
 
-### Bước 4 — Restart Deployment có kiểm soát để env cập nhật
+### Step 4 — Controlled Deployment Restart to Refresh Env
 
 ~~~bash
 kubectl -n config-probe-lab rollout restart deployment/lab-api
@@ -674,19 +674,19 @@ kubectl -n config-probe-lab exec lab-client -- \
   wget -qO- http://lab-api/
 ~~~
 
-Kỳ vọng sau rollout hoàn tất:
+Expected after rollout finishes:
 
 ~~~text
 app=checkout-lab-v2; message=Message updated via ConfigMap volume
 ~~~
 
-**Bài học:** restart/rollout mới làm các container nhận lại env từ ConfigMap. Trong production nên quản lý việc kích hoạt rollout bằng **thay đổi Pod template có version, checksum annotation hoặc GitOps/controller có chủ đích**, không phụ thuộc vào người nhớ chạy restart thủ công. Đảm bảo capacity cho **maxSurge=1**, readiness và minReadySeconds khi rollout.
+**Takeaway:** only a restart/rollout makes containers re-read environment variables from a ConfigMap. In production, trigger rollouts intentionally using **versioned Pod template changes, checksum annotations, or a deliberate GitOps/controller workflow**, rather than relying on someone remembering to run a manual restart. Ensure capacity for **maxSurge=1**, readiness, and `minReadySeconds` during rollouts.
 
-## 10. Thí nghiệm 2 — Readiness False nhưng liveness vẫn True
+## 10. Experiment 2 — Readiness False While Liveness Remains True
 
-Mục tiêu là chứng minh khác biệt giữa **“ứng dụng còn sống”** và **“ứng dụng sẵn sàng nhận request”**.
+The goal is to prove the difference between **"application is alive"** and **"application is ready to serve requests"**.
 
-### Bước 1 — Tạo file lab-settings-blocked.yaml
+### Step 1 — Create `lab-settings-blocked.yaml`
 
 ~~~yaml
 apiVersion: v1
@@ -702,16 +702,16 @@ data:
     message = Temporarily unavailable in lab
 ~~~
 
-### Bước 2 — Chuyển mode thành blocked
+### Step 2 — Switch Mode to Blocked
 
 ~~~bash
 kubectl apply -f lab-settings-blocked.yaml
 kubectl -n config-probe-lab get pods -l app=lab-api -w
 ~~~
 
-**Theo dõi và thoát lệnh -w** sau khi thu đủ bằng chứng. Vì file projected có thể cập nhật trễ, trạng thái không đổi tức thì. Khi cả hai Pod đã thấy **mode=blocked**, endpoint **/readyz** trả HTTP 503, dẫn đến readinessProbe thất bại sau ngưỡng cấu hình và Pod chuyển NotReady.
+**Watch and exit `-w`** once you have collected sufficient evidence. Because projected files update with a delay, status does not flip instantaneously. Once both Pods see **mode=blocked**, **/readyz** returns HTTP 503, causing `readinessProbe` to fail past its threshold and Pods to turn NotReady.
 
-### Bước 3 — Xác nhận Service không còn backend Ready
+### Step 3 — Confirm the Service Has No Ready Backends
 
 ~~~bash
 kubectl -n config-probe-lab get deployment lab-api
@@ -723,34 +723,34 @@ kubectl -n config-probe-lab get endpointslices \
 kubectl -n config-probe-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Thử từ client:
+Test from the client:
 
 ~~~bash
 kubectl -n config-probe-lab exec lab-client -- \
   wget -qO- http://lab-api/
 ~~~
 
-**Kỳ vọng:** request qua Service thất bại khi không còn endpoint sẵn sàng. Thông báo có thể là connection refused, timeout hoặc lỗi từ datapath/proxy; **không có một HTTP status cố định do Service phải trả**.
+**Expected:** requests via the Service fail when no ready endpoints remain. The error may be connection refused, timeout, or a dataplane/proxy error; **there is no single fixed HTTP status code the Service must return**.
 
-### Bước 4 — Phân biệt với liveness
+### Step 4 — Contrast with Liveness
 
-Dù các Pod bị đánh dấu **NotReady**, endpoint **/healthz** của tiến trình vẫn trả 200. Dùng một Pod IP thực đã ghi:
+Even though Pods are marked **NotReady**, the process's **/healthz** endpoint still returns 200. Using a recorded real Pod IP:
 
 ~~~bash
 kubectl -n config-probe-lab exec lab-client -- \
   wget -qO- http://POD_IP:8080/healthz
 ~~~
 
-Đọc restart count:
+Check restart count:
 
 ~~~bash
 kubectl -n config-probe-lab get pods -l app=lab-api \
   -o custom-columns='POD:.metadata.name,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount'
 ~~~
 
-Không kỳ vọng restart count tăng **chỉ vì mode=blocked**. Nếu count tăng, đọc container lastState, Events và logs để tìm nguyên nhân khác. Tự động restart Pod trong lúc một phụ thuộc tạm lỗi có thể làm tăng tải và kéo dài khôi phục.
+Do not expect restart count to increase **merely because mode=blocked**. If restarts increase, inspect container `lastState`, Events, and logs for another cause. Automatically restarting Pods while an external dependency is degraded can amplify load and prolong recovery.
 
-### Bước 5 — Khôi phục cấu hình ready
+### Step 5 — Restore Ready Configuration
 
 ~~~bash
 kubectl apply -f lab-settings-v2.yaml
@@ -762,15 +762,15 @@ kubectl -n config-probe-lab exec lab-client -- \
   wget -qO- http://lab-api/
 ~~~
 
-Sau khi projected volume cập nhật, **mode=ready** trở lại, Pod Ready và Service có endpoint khỏe. Lưu ý **kubectl rollout status** không phải phép kiểm tra duy nhất cho thay đổi ConfigMap không làm đổi Pod template/revision; trong thí nghiệm này **kubectl wait Pod Ready** và EndpointSlice phù hợp hơn.
+Once the projected volume updates, **mode=ready** takes effect, Pods return to Ready, and the Service regains healthy endpoints. Note that **kubectl rollout status** is not the appropriate check for ConfigMap updates that do not change the Pod template/revision; **kubectl wait Pod Ready** and EndpointSlices are better suited here.
 
-**Bài học:** readiness điều khiển **tư cách tham gia phục vụ**, liveness điều khiển **restart container**, startup bảo vệ **giai đoạn khởi động**. Không dùng liveness để “thử khắc phục” mọi lỗi dependency.
+**Takeaway:** readiness controls **serving eligibility**, liveness controls **container restarts**, and startup protects **the initialization phase**. Do not use liveness to "try fixing" dependency errors.
 
-## 11. Thí nghiệm 3 — Luân chuyển Secret giả và chiến lược cập nhật Pod
+## 11. Experiment 3 — Dummy Secret Rotation and Pod Update Strategy
 
-Trong sản phẩm thực, Secret nên đến từ một hệ thống quản lý bí mật với khả năng rotation, audit, phân tách quyền và phân phối an toàn. Thí nghiệm này chỉ dùng **token placeholder**, không phải phương pháp tạo/lưu credential thật.
+In real products, Secrets should come from a secret management system supporting rotation, auditing, access separation, and secure distribution. This experiment uses only a **placeholder token**, not a method for creating or storing real credentials.
 
-### Bước 1 — Tạo file lab-secret-v2.yaml
+### Step 1 — Create `lab-secret-v2.yaml`
 
 ~~~yaml
 apiVersion: v1
@@ -783,18 +783,18 @@ stringData:
   API_TOKEN: "LAB_ONLY_FAKE_TOKEN_V2"
 ~~~
 
-**stringData** thuận tiện để viết demo nhưng là dữ liệu cleartext ở đầu vào và được chuyển thành dữ liệu Secret khi gửi API. Không lưu credential thật theo cách này trong repository, ticket hoặc terminal log. Với **server-side apply**, trường **stringData** có các hạn chế tương tác/ownership; dùng hệ thống secret management theo chuẩn của tổ chức.
+**stringData** is convenient for demos, but it is cleartext input converted into Secret data upon API submission. Never store real credentials this way in repositories, tickets, or terminal logs. With **server-side apply**, **stringData** has interaction/ownership caveats; use your organization's standard secret management workflow.
 
-### Bước 2 — Cập nhật Secret trong namespace lab
+### Step 2 — Update the Secret in the Lab Namespace
 
 ~~~bash
 kubectl apply -f lab-secret-v2.yaml
 kubectl -n config-probe-lab describe secret lab-credentials
 ~~~
 
-Lệnh trên thay đổi API object Secret. **Các container đang chạy vẫn có giá trị API_TOKEN cũ** trong environment. Bởi ứng dụng demo chỉ kiểm tra token **có tồn tại** mà không hiển thị hoặc dùng giá trị token, kết quả HTTP trước/sau cập nhật **không thể chứng minh token đã được luân chuyển thành công**. Không thêm endpoint công khai để lộ token chỉ nhằm kiểm thử.
+This modifies the Secret API object. **Running containers still hold the old API_TOKEN value** in their environment. Because the demo app only checks that the token **exists** rather than displaying or using its value, HTTP output before and after the update **cannot prove the token rotated successfully**. Do not add a public endpoint exposing tokens just for testing.
 
-### Bước 3 — Làm mới process qua Deployment rollout
+### Step 3 — Refresh Processes via Deployment Rollout
 
 ~~~bash
 kubectl -n config-probe-lab rollout restart deployment/lab-api
@@ -805,56 +805,56 @@ kubectl -n config-probe-lab get endpointslices \
   -l kubernetes.io/service-name=lab-api
 ~~~
 
-Các container mới được khởi tạo sẽ đọc lại Secret đã cập nhật theo tham chiếu **secretKeyRef**. Xác nhận bằng Pod start time, rollout và cơ chế kiểm tra credential với **dịch vụ test được cấp phép** nếu có; **không in token để đối chiếu**. Trong production, rotation còn cần thời gian credential cũ/mới cùng hợp lệ, readiness thực, rollback và khả năng thu hồi credential cũ sau khi toàn bộ workload đã chuyển đổi.
+Newly created containers read the updated Secret via **secretKeyRef**. Verify via Pod start times, rollout status, and credential checks against an **authorized test service** if available; **do not print tokens to verify**. In production, rotation also requires an overlap window where both old and new credentials remain valid, real readiness checks, rollback plans, and revoking the old credential only after all workloads have transitioned.
 
-### Secret volume và subPath
+### Secret Volumes and subPath
 
-Nếu thay vì env, Secret được mount qua volume không dùng **subPath**, kubelet có thể cập nhật file về sau. Ứng dụng phải đọc lại file hoặc có cơ chế reload. Nếu dùng **subPath**, không dựa vào khả năng hot projection. Trường hợp nào cũng cần xem consistency, quyền đọc, rotation window và thông báo lỗi khi Secret/secret manager không khả dụng.
+If instead of env vars, a Secret is mounted as a volume without **subPath**, kubelet can refresh the file later. The app must still re-read the file or implement a reload mechanism. If using **subPath**, do not rely on hot projection. In either case, consider consistency, read permissions, rotation windows, and error reporting when the Secret or secret manager is unavailable.
 
-### Vì sao không tự động xóa token cũ ngay?
+### Why Not Immediately Revoke the Old Token?
 
-Với hai replica có rolling update, một giai đoạn sẽ có **Pod cũ và Pod mới** chạy song song. Nếu token cũ bị thu hồi trước khi Pod cũ hoàn tất, các request đang xử lý có thể lỗi. Để tránh:
+With two replicas undergoing a rolling update, there is a period where **old and new Pods** run side by side. If the old token is revoked before old Pods terminate, in-flight requests will fail. To avoid this:
 
-1. Phát hành token mới và bảo đảm phía dịch vụ phụ thuộc chấp nhận token mới.
-2. Cập nhật Secret qua kênh được quản trị.
-3. Rollout có kiểm soát, xác nhận Pod mới Ready và request thành công.
-4. Đảm bảo toàn bộ replica đã rời token cũ.
-5. Thu hồi token cũ theo chính sách, kiểm tra logs/metrics và cập nhật audit trail.
+1. Issue the new token and ensure the downstream service accepts it.
+2. Update the Secret through a governed channel.
+3. Perform a controlled rollout, confirming new Pods are Ready and requests succeed.
+4. Ensure all replicas have stopped using the old token.
+5. Revoke the old token per policy, verify logs/metrics, and update the audit trail.
 
-Nếu credential là token không thể dùng song song, thiết kế rotation cần quy trình riêng hoặc khả năng chấp nhận một cửa sổ gián đoạn; không suy đoán một lệnh **kubectl apply** là đủ.
+If the credential cannot support overlapping validity, rotation design requires a dedicated workflow or an accepted maintenance window; do not assume one **kubectl apply** is sufficient.
 
-## 12. Nâng độ khó: chọn requests/limits và probe theo workload thực
+## 12. Going Deeper: Sizing Requests/Limits and Probes for Real Workloads
 
-Mẫu lab dùng giá trị nhỏ để tiết kiệm capacity. Với ứng dụng thật, cần phân tích:
+The lab uses small values to save capacity. For real applications, analyze:
 
-### 12.1. Tính từ hành vi tải
+### 12.1. Sizing from Load Behavior
 
-Giả sử backend có ba giai đoạn:
+Consider three lifecycle phases of a backend:
 
-| Giai đoạn | Ví dụ đặc trưng | Ảnh hưởng đến cấu hình |
+| Phase | Typical example | Configuration impact |
 | --- | --- | --- |
-| **Cold start** | Tải class, nạp cache, khởi tạo connection pool | Startup budget và readiness sau warm-up |
-| **Steady state** | Request bình thường; CPU/memory ổn định | Requests phù hợp, giới hạn dựa trên load test |
-| **Burst / failover** | Nhiều request khi mất một replica/node/zone | Headroom, HPA, giới hạn CPU, maxSurge và ngưỡng latency |
+| **Cold start** | Loading classes, warming caches, opening connection pools | Startup budget and readiness after warm-up |
+| **Steady state** | Normal traffic; stable CPU/memory | Baseline requests, limits informed by load tests |
+| **Burst / failover** | Traffic surge when a replica/node/zone is lost | Headroom, HPA, CPU limits, `maxSurge`, and latency thresholds |
 
-Requests quá thấp có thể cho phép scheduler **overcommit** tài nguyên so với mức dùng thực, dẫn tới contention. Limits quá thấp có thể tạo CPU throttling hoặc OOMKilled. Requests quá cao làm Pod Pending hoặc tăng chi phí dù ứng dụng dùng ít. Cần điều chỉnh theo metrics, load test và SLO, không sao chép giá trị từ bài lab vào production.
+Requests set too low let the scheduler **overcommit** resources relative to real usage, causing contention. Limits set too low trigger CPU throttling or OOMKilled. Requests set too high leave Pods Pending or waste money when utilization is low. Tune using metrics, load tests, and SLOs rather than copying lab numbers into production.
 
-### 12.2. CPU limit và throttling
+### 12.2. CPU Limits and Throttling
 
-Khi một process muốn dùng nhiều CPU hơn quota trong chu kỳ CFS, cgroup có thể bị **CPU throttling**. Pod vẫn có thể Running/Ready nhưng request processing chậm, nhất là với workload latency-sensitive.
+When a process tries to consume more CPU than its quota within a CFS period, the cgroup can experience **CPU throttling**. Pods may remain Running/Ready while request processing slows down, especially for latency-sensitive workloads.
 
-Chỉ số cần phối hợp:
+Correlate these metrics:
 
-- CPU usage theo core và so với request/limit.
-- CFS throttling periods/time khi runtime/metrics có hỗ trợ.
-- Request queue, p95/p99 latency, timeout và 5xx.
-- HPA metric và số Pod đang Ready.
+- CPU usage in cores compared against requests/limits.
+- CFS throttling periods/time where runtime/metrics expose them.
+- Request queues, p95/p99 latency, timeouts, and 5xx rates.
+- HPA metrics and Ready Pod counts.
 
-Không suy luận từ **một counter throttling** rằng toàn bộ dịch vụ suy giảm; so với SLI và phương án sizing. Một số tổ chức chọn không áp CPU limit cho workload cụ thể nhưng vẫn đặt requests và policy khác; quyết định phải xét multi-tenancy, fairness và yêu cầu platform.
+Do not conclude the entire service is degraded from **a single throttling counter**; correlate with SLIs and sizing guidelines. Some organizations omit CPU limits for certain workloads while keeping requests and other policies; that decision depends on multi-tenancy, fairness, and platform constraints.
 
-### 12.3. Memory limit và OOMKilled
+### 12.3. Memory Limits and OOMKilled
 
-Memory limit nhỏ hơn working set/peak thực có thể dẫn tới kernel OOM kill ở cgroup container. Khi đó livenessProbe không phải nguyên nhân trực tiếp. Kiểm tra:
+A memory limit below actual working set/peak usage can trigger a kernel OOM kill in the container cgroup. In that case, `livenessProbe` is not the primary cause. Inspect:
 
 ~~~bash
 kubectl -n config-probe-lab describe pod POD_NAME
@@ -862,44 +862,44 @@ kubectl -n config-probe-lab get pod POD_NAME -o yaml
 kubectl -n config-probe-lab logs POD_NAME -c api --previous --tail=100
 ~~~
 
-Nếu container có **lastState.terminated.reason = OOMKilled**, phân tích memory usage, leak, cấu hình runtime và peak. **--previous** chỉ hữu dụng khi có instance container trước và log còn được giữ; không phải mọi lần restart đều còn đầy đủ lịch sử.
+If the container shows **lastState.terminated.reason = OOMKilled**, analyze memory usage, leaks, runtime configuration, and peaks. **--previous** is only helpful when a prior container instance existed and its logs are retained; not every restart preserves full history.
 
-### 12.4. Ephemeral-storage và DiskPressure
+### 12.4. Ephemeral-Storage and DiskPressure
 
-Container image, logs, writable layer và emptyDir có lifecycle khác nhau. Trong manifest, **readOnlyRootFilesystem** và emptyDir nhỏ giúp hạn chế một số dạng ghi tạm, nhưng log vẫn tiêu thụ storage được node quản lý. Khi gặp **DiskPressure** hoặc Pod **Evicted**, kiểm tra **nodefs/imagefs/containerfs**, bytes/inodes, volume mountpoint và kubelet events; không tự xóa thư mục runtime/volume trên node.
+Container images, logs, writable layers, and `emptyDir` have distinct lifecycles. In the manifest, **readOnlyRootFilesystem** and a small `emptyDir` bound certain temporary writes, yet logs still consume node-managed storage. When facing **DiskPressure** or Pod **Evicted**, inspect **nodefs/imagefs/containerfs**, bytes/inodes, volume mountpoints, and kubelet events; do not manually delete runtime or volume directories on nodes.
 
-### 12.5. Startup budget cho ứng dụng chậm
+### 12.5. Startup Budgets for Slow Applications
 
-Với JVM, ứng dụng nạp model hoặc migration schema, startup có thể dài hơn nhiều so với Python demo. Nếu startupProbe quá gắt:
+For JVMs, apps loading ML models, or schema migrations, startup can take far longer than the Python demo. If `startupProbe` is too aggressive:
 
-- Kubelet có thể restart container trước khi ứng dụng hoàn tất khởi động.
-- Pod trở thành vòng CrashLoopBackOff do probe failure, dù ứng dụng có thể đã lên được nếu được chờ đủ lâu.
-- Số replica Available giảm trong rollout, Service mất backend và Deployment có thể không tiến triển.
+- Kubelet can restart the container before initialization completes.
+- The Pod enters a CrashLoopBackOff due to probe failures even though it would have succeeded if given enough time.
+- Available replicas drop during rollout, the Service loses backends, and the Deployment stalls.
 
-Cần đo cold-start trong điều kiện tài nguyên thật và đặt **failureThreshold × periodSeconds** theo ngân sách hợp lý, cộng thêm độ trễ probe và biến động runtime. Không tăng vô hạn: startup thật sự kẹt vẫn cần được phát hiện.
+Measure cold-start under realistic resource constraints and set **failureThreshold × periodSeconds** to a reasonable budget, adding margin for probe latency and runtime variance. Do not increase it indefinitely: genuinely hung startups still need to be detected.
 
-## 13. Chuỗi kiểm tra khi có sự cố
+## 13. Troubleshooting Sequence
 
-Thay vì thay toàn bộ probes, requests và Secret cùng lúc, dùng thứ tự giúp thu hẹp nguyên nhân.
+Instead of changing all probes, requests, and Secrets at once, follow an ordered path to narrow down the root cause.
 
 ~~~mermaid
 flowchart TD
-    A["Workload chưa phục vụ"] --> B{"Pod đã được schedule?"}
-    B -->|Chưa| C["FailedScheduling: request, quota, taint, topology"]
-    B -->|Rồi| D{"Container đã khởi tạo?"}
-    D -->|Chưa| E["ImagePullBackOff / ConfigMap / Secret / volume errors"]
-    D -->|Rồi| F{"startupProbe đạt?"}
-    F -->|Không| G["Cold start, port/bind, timeout, startup budget"]
-    F -->|Có| H{"readinessProbe đạt?"}
-    H -->|Không| I["Mode/config/secret/dependency và HTTP response"]
-    H -->|Có| J{"Service có endpoint và client gọi được?"}
-    J -->|Không| K["Service selector, EndpointSlice, DNS, NetworkPolicy"]
-    J -->|Có| L["Đo HTTP SLI, latency và throughput"]
-    F --> M{"Container restart?"}
-    M -->|Có| N["lastState, OOMKilled, liveness, process exit"]
+    A["Workload not serving"] --> B{"Was the Pod scheduled?"}
+    B -->|No| C["FailedScheduling: requests, quota, taint, topology"]
+    B -->|Yes| D{"Were containers created?"}
+    D -->|No| E["ImagePullBackOff / ConfigMap / Secret / volume errors"]
+    D -->|Yes| F{"Did startupProbe pass?"}
+    F -->|No| G["Cold start, port/bind, timeout, startup budget"]
+    F -->|Yes| H{"Did readinessProbe pass?"}
+    H -->|No| I["Mode/config/secret/dependency and HTTP response"]
+    H -->|Yes| J{"Does Service have endpoints and can clients reach it?"}
+    J -->|No| K["Service selector, EndpointSlice, DNS, NetworkPolicy"]
+    J -->|Yes| L["Measure HTTP SLI, latency, and throughput"]
+    F --> M{"Did container restart?"}
+    M -->|Yes| N["lastState, OOMKilled, liveness, process exit"]
 ~~~
 
-### 13.1. Lệnh kiểm tra ban đầu
+### 13.1. Initial Inspection Commands
 
 ~~~bash
 kubectl -n config-probe-lab get deploy,svc,pods -o wide
@@ -910,90 +910,90 @@ kubectl -n config-probe-lab get endpointslices \
 kubectl -n config-probe-lab logs deployment/lab-api --tail=50
 ~~~
 
-Chỉ chạy lệnh trên namespace lab. Nếu lỗi xảy ra trên một Pod cụ thể, **chọn đúng Pod name và container** khi đọc logs/events để đối chiếu mốc thời gian; đọc log một Deployment có nhiều replica có thể không cho toàn bộ bằng chứng.
+Run commands only against the lab namespace. If an issue occurs on a specific Pod, **specify that exact Pod name and container** when reading logs/events to align timestamps; reading logs from a multi-replica Deployment may hide part of the evidence.
 
-### 13.2. Ma trận triệu chứng → giả thuyết
+### 13.2. Symptom → Hypothesis Matrix
 
-| Triệu chứng | Nguyên nhân ưu tiên | Bằng chứng |
+| Symptom | Top candidate causes | Evidence |
 | --- | --- | --- |
-| **Pending** | CPU/memory/ephemeral-storage requests, quota, taint, topology | Pod Events, Node Allocatable |
-| **CreateContainerConfigError** | Tham chiếu ConfigMap/Secret key sai hoặc thiếu | Describe Pod, env refs, namespace/key |
-| **ContainerCreating kéo dài** | Image, volume, CNI sandbox hoặc runtime | Pod Events, node conditions |
-| **ImagePullBackOff** | Registry, tag, credentials, DNS/TLS/egress, disk | Events và runtime messages |
-| **Startup probe failed** | Ứng dụng chưa listen, sai port/path, budget ngắn | Events, logs, thời gian start |
-| **Readiness False, container không restart** | Chưa đủ điều kiện phục vụ; lab mode=blocked | /readyz response, Pod Ready, EndpointSlice |
-| **Liveness failed rồi restart** | Process không phản hồi/health path sai, timeout gắt | Events và restartCount |
-| **OOMKilled** | Memory limit và footprint, leak/peak | lastState, metrics, kernel/runtime |
-| **CPU cao, p99 chậm** | CPU throttling, thiếu capacity, ứng dụng nóng | CPU metrics, throttling, HTTP SLI |
-| **Service DNS có IP nhưng timeout** | Không có backend Ready hoặc network policy/CNI | EndpointSlice, Service selector, direct Pod IP |
-| **ConfigMap đã đổi nhưng APP_NAME cũ** | Env vars giữ giá trị lúc container tạo | ConfigMap new value, Pod start time, env key |
-| **Secret đã đổi nhưng app vẫn dùng token cũ** | secretKeyRef qua env, chưa rollout/reload | Secret rotation timeline, Pod recreation, test auth an toàn |
-| **Ứng dụng có log “started” nhưng 503** | /readyz 503, không nhất thiết liveness lỗi | Đọc config mode và condition, không in secrets |
+| **Pending** | CPU/memory/ephemeral-storage requests, quota, taints, topology | Pod Events, Node Allocatable |
+| **CreateContainerConfigError** | Missing or misspelled ConfigMap/Secret key reference | Describe Pod, env refs, namespace/key |
+| **Stuck in ContainerCreating** | Image, volume, CNI sandbox, or runtime | Pod Events, node conditions |
+| **ImagePullBackOff** | Registry, tag, credentials, DNS/TLS/egress, disk | Events and runtime messages |
+| **Startup probe failed** | App not listening, wrong port/path, insufficient budget | Events, logs, start time |
+| **Readiness False, container not restarting** | Unmet serving condition; lab `mode=blocked` | `/readyz` response, Pod Ready, EndpointSlice |
+| **Liveness failed followed by restart** | Process hung, wrong health path, tight timeout | Events and `restartCount` |
+| **OOMKilled** | Memory limit vs. footprint, leak/peak | `lastState`, metrics, kernel/runtime |
+| **High CPU, slow p99** | CPU throttling, lack of capacity, hot application | CPU metrics, throttling, HTTP SLI |
+| **Service DNS has IP but times out** | No Ready backends or NetworkPolicy/CNI | EndpointSlice, Service selector, direct Pod IP |
+| **ConfigMap changed but APP_NAME is stale** | Env vars snapshot values at container creation | New ConfigMap value, Pod start time, env key |
+| **Secret changed but app uses old token** | `secretKeyRef` via env without rollout/reload | Secret rotation timeline, Pod recreation, safe auth check |
+| **App logs "started" yet returns 503** | `/readyz` returning 503, not necessarily liveness failure | Read config mode and conditions; do not print secrets |
 
-### 13.3. Cách ra quyết định
+### 13.3. Decision Guidelines
 
-- Nếu **Pod chưa start**, sửa manifest reference/quota/image trước khi chỉnh probe.
-- Nếu **startup fail**, kiểm tra server có bind **0.0.0.0:8080** và thời gian warm-up; không chỉ tăng failureThreshold theo cảm tính.
-- Nếu **readiness fail**, kiểm tra điều kiện ứng dụng và tác động tới Service. Không sửa thành endpoint luôn trả 200 chỉ để biến Pod thành Ready.
-- Nếu **liveness fail**, xác định process có bị kẹt thật hay chỉ dependency bên ngoài lỗi; không restart hàng loạt để che sự cố.
-- Nếu **saturation**, đo metrics và SLO, xác minh request/limit/HPA/Node Allocatable trước khi scale.
-- Nếu **Secret/ConfigMap update không có hiệu lực**, phân biệt env snapshot với volume projection, ứng dụng reload và Pod rollout.
+- If **Pods have not started**, fix manifest references, quotas, or images before tuning probes.
+- If **startup fails**, verify the server binds **0.0.0.0:8080** and check warm-up duration; do not blindly increase `failureThreshold`.
+- If **readiness fails**, inspect application conditions and Service impact. Never change the endpoint to always return 200 just to turn Pods Ready.
+- If **liveness fails**, determine whether the process is truly stuck or merely encountering an external dependency outage; avoid mass restarts that mask the real issue.
+- On **saturation**, measure metrics and SLOs, and verify requests/limits/HPA/Node Allocatable before scaling.
+- When **Secret/ConfigMap updates do not take effect**, distinguish env snapshots from volume projections, app reload logic, and Pod rollouts.
 
-## 14. Góc nhìn an toàn: ServiceAccount, RBAC, Secret và bảo trì
+## 14. Security Perspective: ServiceAccount, RBAC, Secrets, and Maintenance
 
-### 14.1. ServiceAccount token có cần thiết không?
+### 14.1. Is a ServiceAccount Token Needed?
 
-Python demo **không gọi Kubernetes API**, vì vậy Pod đặt:
+The Python demo **does not call the Kubernetes API**, so the Pod specifies:
 
 ~~~yaml
 automountServiceAccountToken: false
 ~~~
 
-Điều này tránh tự động mount token ServiceAccount vào Pod theo cấu hình này, giảm một con đường lộ credential. Nó **không ngăn** các cơ chế khác cấp quyền cloud nếu được cấu hình; phải xét workload identity, node identity, IAM và network access theo nền tảng.
+This prevents automatically mounting a ServiceAccount token into the Pod under this configuration, reducing one credential-exposure vector. It **does not block** other cloud credential mechanisms if configured; also evaluate workload identity, node identity, IAM, and network access at the platform level.
 
-### 14.2. Phân quyền Secret
+### 14.2. Secret Access Control
 
-RBAC Kubernetes áp dụng cho API resource Secret, nhưng một Pod có quyền mount Secret theo PodSpec và quyền deploy Pod trong namespace cũng có thể tiếp cận dữ liệu Secret thông qua workload được tạo. Vì vậy, **quyền tạo Pod/Deployment trong namespace có Secret** cần được xem xét theo blast radius, không chỉ quyền **get secrets**.
+Kubernetes RBAC governs the Secret API resource, yet anyone with permission to deploy Pods mounting a Secret in a namespace can access that Secret's data through the created workload. Therefore, **permission to create Pods/Deployments in a namespace holding Secrets** must be evaluated as part of blast radius, not only **get secrets** permissions.
 
-Với production:
+In production:
 
-- Phân nhóm workload theo namespace và security boundary hợp lý.
-- Dùng secret manager/workload identity và quyền tối thiểu; tránh chia sẻ token giữa nhiều dịch vụ.
-- Không đưa Secret vào ConfigMap, log, image layer hoặc Helm values không được bảo vệ.
-- Cấu hình **encryption at rest** khi nền tảng hỗ trợ và kiểm tra quyền truy cập key.
-- Kiểm toán thao tác thay đổi/đọc Secret phù hợp chính sách.
-- Tách quyền tạo/cập nhật Secret và quyền vận hành ứng dụng nếu mô hình bảo mật yêu cầu.
+- Group workloads by namespace and appropriate security boundaries.
+- Use secret managers/workload identity with least privilege; avoid sharing tokens across services.
+- Never place Secrets into ConfigMaps, logs, image layers, or unprotected Helm values.
+- Enable **encryption at rest** where supported by the platform and audit key access.
+- Audit Secret reads and modifications according to policy.
+- Separate Secret creation/update permissions from application operator permissions if required by your security model.
 
-### 14.3. An toàn trong rollout và gián đoạn
+### 14.3. Rollout and Disruption Safety
 
-Deployment dùng hai replica, **maxUnavailable:0**, **maxSurge:1** để ưu tiên duy trì số Pod Available trong rollout bình thường. Nhưng:
+The Deployment uses two replicas with **maxUnavailable: 0** and **maxSurge: 1** to prioritize maintaining Available Pods during normal rollouts. However:
 
-- Node/zone chết bất ngờ vẫn có thể làm mất cả hai replica nếu phân bố không phù hợp.
-- Cluster cần capacity cho Pod surge; nếu không, rollout có thể Pending.
-- Readiness probe sai có thể đưa Pod chưa phục vụ được vào Service.
-- PodDisruptionBudget giúp hạn chế một số **voluntary disruptions** qua Eviction API, không bảo vệ mọi lần Pod bị xóa hoặc node chết.
-- Với kết nối dài, gRPC hoặc transaction, cần **graceful termination, connection draining và retry/idempotency** phù hợp; Python lab chưa triển khai đầy đủ.
+- Sudden Node/zone loss can still take out both replicas if placement is not spread properly.
+- The cluster must have capacity for the surge Pod; otherwise, rollouts may remain Pending.
+- A flawed readiness probe can admit unready Pods into the Service.
+- PodDisruptionBudgets help limit certain **voluntary disruptions** via the Eviction API, but do not protect against all Pod deletions or node crashes.
+- Long-lived connections, gRPC, or transactions require **graceful termination, connection draining, and retries/idempotency**; the Python lab does not fully implement these.
 
-Nếu ứng dụng phục vụ dữ liệu bền vững, backup/PVC/database và kế hoạch khôi phục là trách nhiệm riêng, không được suy ra từ việc Deployment có nhiều replica.
+For stateful workloads holding durable data, backups/PVCs/databases and recovery plans are separate responsibilities and cannot be inferred from having multiple Deployment replicas.
 
-## 15. Bảng kết quả dự kiến để người học tự đối chiếu
+## 15. Expected Results Table for Self-Verification
 
-Ghi kết quả thực tế, không chỉ đánh dấu lệnh chạy “thành công”.
+Record actual observed results rather than merely marking commands as "succeeded."
 
-| Bước thử | Desired state | Quan sát mong đợi | Kết luận kỹ thuật |
+| Step | Desired state | Expected observation | Technical takeaway |
 | --- | --- | --- | --- |
-| Apply lab-stack | Deployment 2 replica | 2 Pod Ready, Service có endpoint | Controller và probes hoạt động |
-| Gọi Service | / trả HTTP 200 | app=checkout-lab; message v1 | DNS/Service/Pod pipeline hoạt động |
-| Đổi sang ConfigMap v2 | APP_NAME v2, app.ini v2 | message v2, **APP_NAME còn v1** trước restart | Volume projection khác env snapshot |
-| Rollout restart | Pod tạo lại từ template | APP_NAME v2, message v2 | Env được nạp lại khi container mới khởi tạo |
-| Đổi ConfigMap blocked | mode=blocked | Pod NotReady, EndpointSlice không còn backend Ready | Readiness kiểm soát traffic |
-| Thử /healthz direct | HTTP 200 | Restart count không tăng do riêng readiness | Liveness khác readiness |
-| Khôi phục ready | mode=ready | Pod Ready, Service trả HTTP 200 | Khả năng phục hồi không cần restart |
-| Cập nhật Secret giả | Token mới trong Secret object | Container cũ không tự nhận env mới | Cần reload/rollout có kiểm soát |
-| Rollout sau Secret change | Container mới | Deployment Ready trở lại | Cơ chế cập nhật Pod hoạt động; không tự chứng minh auth token mới |
-| Cleanup | Không còn tài nguyên lab | Namespace đã xóa nếu do mình tạo | Không ảnh hưởng workload khác |
+| Apply lab-stack | Deployment 2 replicas | 2 Ready Pods, Service has endpoints | Controllers and probes work |
+| Call Service | `/` returns HTTP 200 | `app=checkout-lab; message v1` | DNS/Service/Pod pipeline works |
+| Switch to ConfigMap v2 | `APP_NAME` v2, `app.ini` v2 | `message` v2, **`APP_NAME` still v1** before restart | Volume projection differs from env snapshot |
+| Rollout restart | Pods recreated from template | `APP_NAME` v2, `message` v2 | Env vars reload when new containers start |
+| Switch ConfigMap blocked | `mode=blocked` | Pods NotReady, EndpointSlice has no Ready backends | Readiness controls traffic |
+| Direct `/healthz` check | HTTP 200 | Restart count does not increase from readiness alone | Liveness differs from readiness |
+| Restore ready | `mode=ready` | Pods Ready, Service returns HTTP 200 | Recovers without restarting |
+| Update dummy Secret | New token in Secret object | Old containers do not receive new env automatically | Controlled reload/rollout needed |
+| Rollout after Secret change | New containers | Deployment returns Ready | Pod update works; does not by itself prove auth with new token |
+| Cleanup | No lab resources left | Namespace deleted if self-created | Other workloads unaffected |
 
-### Mẫu ghi nhận bằng chứng
+### Evidence Log Template
 
 ~~~text
 Environment/context:
@@ -1005,111 +1005,111 @@ Desired/Ready/Available replicas:
 Pod names + node + start time:
 EndpointSlice ready endpoints:
 Client request -> status/body:
-Restart count trước/sau readiness failure:
-Secret rotation timeline (không ghi giá trị token):
-Events nổi bật:
-Kết luận và giải thích:
+Restart count before/after readiness failure:
+Secret rotation timeline (do NOT record token values):
+Notable events:
+Conclusion and explanation:
 ~~~
 
-**Không đưa Secret value vào bảng bằng chứng.** Việc lưu request/response cũng chỉ dùng nội dung không nhạy cảm của ứng dụng lab; trong production cần lọc PII và token.
+**Never include Secret values in evidence tables.** Request/response logs should likewise contain only non-sensitive lab output; in production, scrub PII and tokens.
 
-## 16. Case study: cập nhật cấu hình thành công nhưng dịch vụ mất backend
+## 16. Case Study: Config Update Succeeds Yet Service Loses Backends
 
-Một nhóm triển khai **checkout-api** có ba replica và dùng ConfigMap để điều khiển trạng thái kết nối database. Khi phát hành cấu hình mới, người vận hành thay ConfigMap, nhưng:
+A team runs **checkout-api** with three replicas and uses a ConfigMap to control database connection settings. During a configuration release, the operator updates the ConfigMap, resulting in:
 
-- **Readiness** đọc một file mới và chuyển False do thiếu một tham số bắt buộc.
-- **Liveness** cũng kiểm tra kết nối database, nên khi database chậm nó bắt đầu fail và restart container hàng loạt.
-- Biến môi trường từ ConfigMap được thay trong API nhưng tiến trình cũ vẫn dùng cấu hình trước đó; các Pod trả kết quả không đồng nhất.
-- Service còn DNS/ClusterIP nhưng số endpoint Ready giảm về 0, tạo HTTP 503 ở ingress.
+- **Readiness** reads a newly mounted file and turns False due to a missing required parameter.
+- **Liveness** also checks the database connection, so when the database slows down it fails and triggers mass container restarts.
+- Environment variables from the ConfigMap were updated in the API, but older processes still hold prior settings; Pods return inconsistent responses.
+- The Service keeps its DNS/ClusterIP, yet Ready endpoints drop to 0, causing HTTP 503s at ingress.
 
-### Điều tra theo lớp
+### Layered Investigation
 
-1. Kiểm tra **kubectl get Deployment/Pod/EndpointSlice**: số replica tồn tại nhưng Ready thấp.
-2. Đọc **Pod Events**: readiness failed hay liveness failed? Có OOMKilled hoặc image pull problem không?
-3. Đối chiếu phương thức cấp cấu hình: **env snapshot** hay **volume projection**; ứng dụng có reload không?
-4. Kiểm tra **kubelet probe budget**: startup đủ, liveness có đang phụ thuộc vào database chung và tạo restart storm không?
-5. Xem **kubectl rollout history** và GitOps manifest: cấu hình mới có tạo Pod template revision hay chỉ sửa ConfigMap?
-6. Chọn mitigation phù hợp: khôi phục ConfigMap/Secret key đúng, giảm điều kiện liveness không phù hợp, rollout có kiểm soát để đồng bộ env; không gỡ mọi probe để làm Pod Ready giả.
-7. Xác minh **HTTP SLI, số endpoint Ready, database latency và restart count** trở lại ổn định.
+1. Run **kubectl get Deployment/Pod/EndpointSlice**: replicas exist, but Ready count is low.
+2. Read **Pod Events**: did readiness fail or liveness fail? Are there OOMKilled or image pull issues?
+3. Check injection method: **env snapshot** vs. **volume projection**; does the app reload?
+4. Check **kubelet probe budgets**: is startup sufficient, and is liveness coupled to a shared database causing a restart storm?
+5. Inspect **kubectl rollout history** and GitOps manifests: did the update create a new Pod template revision or only edit the ConfigMap?
+6. Apply proper mitigation: restore valid ConfigMap/Secret keys, decouple inappropriate liveness checks, and perform a controlled rollout to sync env vars; never strip all probes just to fake Ready Pods.
+7. Verify **HTTP SLIs, Ready endpoint count, database latency, and restart count** stabilize.
 
-### Hậu kiểm
+### Postmortem Actions
 
-- Định nghĩa schema và validation cho cấu hình bắt buộc; không apply file sai format vào production.
-- Thiết lập **checksum/version annotation** trên Pod template hoặc cơ chế reload chuyên dụng đã kiểm thử.
-- Đặt rõ **liveness không phụ thuộc mù quáng vào dependency ngoài**, readiness phản ánh khả năng phục vụ.
-- Kiểm tra resource requests/limits và capacity cho rolling update, HPA, node failure.
-- Bổ sung cảnh báo **endpoint Ready = 0**, HTTP 5xx, Deployment unavailable và probe failures với runbook liên kết.
-- Dùng deployment staging hoặc canary để phát hiện cấu hình lỗi trước khi ảnh hưởng toàn bộ replica.
+- Define schemas and validation for required configuration; block malformed files from production.
+- Add **checksum/version annotations** to Pod templates or use a tested dedicated reload mechanism.
+- Enforce that **liveness does not blindly depend on external dependencies**, while readiness reflects ability to serve.
+- Verify resource requests/limits and capacity for rolling updates, HPA, and node failures.
+- Add alerts for **Ready endpoints = 0**, HTTP 5xx, Deployment unavailability, and probe failures linked to runbooks.
+- Use staging or canary deployments to catch bad configurations before impacting all replicas.
 
-Sự cố này minh họa rằng **ConfigMap update hợp lệ ở API không đồng nghĩa ứng dụng đã áp dụng cấu hình đúng và phục vụ thành công**.
+This incident demonstrates that **a valid ConfigMap API update does not mean the application has applied the config properly and is serving successfully**.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách làm phù hợp |
+| Pitfall | Consequence | Proper practice |
 | --- | --- | --- |
-| Đặt token thật vào ConfigMap hoặc Git YAML | Lộ credential, khó kiểm soát truy cập | Secret manager + Kubernetes Secret references, RBAC, encryption |
-| Tưởng base64 trong Secret là encryption | Hiểu sai rủi ro lộ dữ liệu | Bảo vệ at rest/in transit và quyền đọc |
-| Dùng **envFrom** rồi chờ thay ConfigMap tự cập nhật biến env | Process dùng cấu hình cũ | Rollout/restart hoặc chuyển sang reload từ volume khi phù hợp |
-| Mount file qua **subPath** rồi chờ hot update | File không được làm mới như expected | Mount projected volume thông thường và ứng dụng reload |
-| Không kiểm tra key bắt buộc của ConfigMap/Secret | Pod không start/không Ready | Validate schema, kiểm tra Events và reference |
-| Dùng readiness làm liveness | Restart liên tục khi dependency lỗi | Tách khả năng nhận request khỏi sức khỏe process |
-| Không có startupProbe cho app cold start dài | Bị liveness kill trước khi startup hoàn tất | Đo thời gian khởi động và đặt startup budget |
-| Đặt readiness luôn trả 200 | Service có backend không phục vụ được | Readiness dựa trên khả năng xử lý request thật |
-| Chọn liveness timeout quá ngắn | Restart do node tạm chậm | Chọn ngưỡng theo latency và điều kiện thực |
-| Đặt memory limit quá thấp | OOMKilled và giảm backend | Đo working set/peak, phân tích memory |
-| Đặt CPU limit quá chặt | CPU throttling làm latency xấu | So CPU throttle với SLI, sizing và policy |
-| Đặt requests quá thấp | Node overcommit, Pod bị tranh chấp tài nguyên | Đo và đặt request thực tế |
-| Đặt requests quá cao | Pending dù node usage thấp | Đọc Allocatable và requests đã đặt |
-| Xem Pod Running là đủ | Pod có thể NotReady và không vào EndpointSlice | Kiểm tra Ready/Available và Service endpoints |
-| Chỉ xem HTTP qua Service khi bị NotReady | Không tách được ứng dụng còn sống hay Service hết backend | Thử direct Pod IP/probe và đọc EndpointSlice |
-| Cập nhật Secret rồi thu hồi token cũ ngay | Pod đang chạy vẫn dùng token cũ và có thể lỗi | Rotation window + rollout + kiểm chứng |
-| Restart mọi Pod production để thử probe | Gây gián đoạn không cần thiết | Test trong namespace riêng và quan sát có kiểm soát |
-| Chỉ kiểm tra kubectl rollout status | Không chứng minh SLO hoặc consistency | HTTP synthetic, metrics và kiểm chứng business flow |
+| Putting real tokens in ConfigMaps or Git YAML | Credential exposure, weak access control | Secret manager + Kubernetes Secret refs, RBAC, encryption |
+| Assuming base64 in Secrets is encryption | Misjudging data exposure risk | Protect at rest/in transit and restrict read access |
+| Using **envFrom** and expecting ConfigMap edits to update env vars | Processes retain stale config | Rollout/restart or switch to volume reload when appropriate |
+| Mounting via **subPath** and expecting hot updates | Files never refresh as expected | Mount normal projected volumes with app reload support |
+| Skipping checks on required ConfigMap/Secret keys | Pods fail to start or stay unready | Validate schemas, check Events and references |
+| Using readiness checks as liveness checks | Continuous restarts on dependency faults | Separate traffic eligibility from process health |
+| Omitting `startupProbe` for slow cold-start apps | Liveness kills Pod before startup finishes | Measure startup time and set startup budget |
+| Hardcoding readiness to always return 200 | Service routes to broken backends | Base readiness on real request-handling capability |
+| Setting liveness timeout too short | Restarts during brief node slowdowns | Size timeouts to realistic latency and conditions |
+| Setting memory limit too low | OOMKilled and reduced backend capacity | Measure working set/peak and analyze memory usage |
+| Setting CPU limit too tight | CPU throttling degrades latency | Compare CPU throttling with SLIs, sizing, and policy |
+| Setting requests too low | Node overcommit and resource contention | Measure and set realistic requests |
+| Setting requests too high | Pending Pods despite low node usage | Check Allocatable and existing requests |
+| Treating Pod `Running` as sufficient | Pods may be NotReady and absent from EndpointSlice | Check Ready/Available and Service endpoints |
+| Only testing HTTP via Service when NotReady | Cannot tell if process is alive vs. Service out of backends | Test direct Pod IP/probes and read EndpointSlice |
+| Updating Secret and revoking old token immediately | Running Pods still using old token fail | Overlap window + rollout + verification |
+| Restarting all production Pods to test probes | Unnecessary service disruption | Test in an isolated namespace with controlled observation |
+| Checking only `kubectl rollout status` | Does not verify SLOs or consistency | Check synthetic HTTP, metrics, and business flows |
 
-## 18. Checklist hoàn thành bài thực hành
+## 18. Lab Completion Checklist
 
-**Cấu hình và Secret**
+**Configuration and Secrets**
 
-- Đã phân biệt dữ liệu **không bí mật** và **bí mật**, không đưa token thật vào nguồn hoặc log.
-- ConfigMap cấp được một env var và một file; đã chứng minh cập nhật projected volume có thể khác cập nhật env.
-- Secret được tham chiếu bằng **secretKeyRef**, Pod không phải có quyền đọc Kubernetes API để truy xuất Secret thông qua kubelet.
-- Biết khi nào phải dùng rollout/reload để cấp giá trị Secret mới và cách giữ rotation an toàn.
+- Distinguished **non-sensitive** from **sensitive** data without placing real tokens in source or logs.
+- ConfigMap supplied both an env var and a mounted file; verified projected volume updates differ from env updates.
+- Secret referenced via **secretKeyRef** so Pods do not need Kubernetes API permissions to fetch Secrets via kubelet.
+- Understand when a rollout/reload is required to deliver new Secret values and how to rotate safely.
 
-**Tài nguyên và scheduler**
+**Resources and Scheduler**
 
-- Deployment có CPU/memory/ephemeral-storage **requests và limits** hợp lý cho lab.
-- Hiểu requests ảnh hưởng scheduling, còn limits ảnh hưởng throttling/OOM/eviction theo từng tài nguyên.
-- Biết xem Node Allocatable, namespace quota và FailedScheduling trước khi tăng giới hạn.
-- Hiểu vì sao cần capacity cho **hai replica + maxSurge** và ranh giới của autoscaling.
+- Deployment defines sensible lab CPU/memory/ephemeral-storage **requests and limits**.
+- Understand how requests affect scheduling while limits govern throttling/OOM/eviction per resource.
+- Know how to inspect Node Allocatable, namespace quotas, and `FailedScheduling` before increasing limits.
+- Understand why capacity is needed for **two replicas + maxSurge** and the boundaries of autoscaling.
 
-**Probe và Service**
+**Probes and Service**
 
-- StartupProbe không restart app trong warm-up hợp lệ.
-- ReadinessProbe chuyển NotReady khi cấu hình mode=blocked và trở lại Ready khi cấu hình được khôi phục.
-- LivenessProbe tiếp tục thành công khi process sống; readiness failure đơn độc không bắt buộc restart container.
-- Đã xem EndpointSlice và thử request từ Pod client, không chỉ nhìn Pod Running.
-- Đã hiểu việc chuyển endpoints có độ trễ và không tự xử lý mọi kết nối đang tồn tại.
+- `startupProbe` prevents restarts during valid warm-up.
+- `readinessProbe` transitions Pods to NotReady when `mode=blocked` and back to Ready upon restoration.
+- `livenessProbe` continues passing while the process is alive; readiness failure alone does not restart containers.
+- Inspected EndpointSlices and sent requests from a client Pod rather than merely checking `Pod Running`.
+- Understand that endpoint updates propagate with latency and do not immediately terminate existing connections.
 
-**Vận hành an toàn**
+**Safe Operations**
 
-- Đã có output/bằng chứng cho từng thí nghiệm và giải thích đúng nguyên nhân.
-- Đã thực hành thay đổi trong namespace riêng, không chỉnh sửa workload của người khác.
-- Đã kiểm tra không in API_TOKEN ra log/báo cáo.
-- Đã khôi phục readiness và kiểm chứng request thành công trước khi kết thúc.
-- Đã ghi cách vận dụng vào production: image bất biến, secret manager, GitOps/versioned config, SLO, graceful shutdown, RBAC và backup khi có dữ liệu bền vững.
+- Collected outputs/evidence for each experiment and explained root causes accurately.
+- Practiced changes inside a dedicated namespace without touching others' workloads.
+- Verified `API_TOKEN` was never printed to logs or reports.
+- Restored readiness and verified successful requests before concluding.
+- Noted production practices: immutable images, secret managers, GitOps/versioned config, SLOs, graceful shutdown, RBAC, and backups for durable data.
 
-### Dọn dẹp lab
+### Lab Cleanup
 
-Khi đã hoàn tất, **chỉ xóa namespace nếu bạn là người đã tạo riêng namespace đó cho bài lab và xác nhận không còn tài nguyên cần giữ**:
+Once complete, **delete the namespace only if you created it specifically for this lab and confirmed no needed resources remain**:
 
 ~~~bash
 kubectl -n config-probe-lab get all
 kubectl -n config-probe-lab get configmaps,secrets
 
-# Chỉ chạy khi chắc chắn toàn bộ namespace thuộc lab:
+# Run only when certain the entire namespace belongs to the lab:
 kubectl delete namespace config-probe-lab
 ~~~
 
-Lệnh **kubectl get all** không liệt kê mọi loại resource (ví dụ ConfigMap, Secret, PVC hoặc CRD/CR), nên có lệnh bổ sung ở trên và cần hiểu quyền sở hữu namespace trước khi xóa. Các file YAML trên máy thực hành chỉ là artifact học tập; dọn hoặc lưu chúng theo quy định nội bộ, **không đưa Secret thật vào repository**.
+**kubectl get all** does not list every resource type (such as ConfigMaps, Secrets, PVCs, or CRDs/CRs), so the extra command above is included and namespace ownership must be verified before deletion. YAML files on your lab machine are learning artifacts; clean up or store them per internal guidelines, and **never commit real Secrets to a repository**.
 
-**Kết luận:** một workload Kubernetes đáng tin cậy không chỉ cần chạy được container. Nó phải nhận **cấu hình đúng và bí mật an toàn**, có **requests/limits** phù hợp để được schedule và vận hành ổn định, đồng thời dùng **startup/readiness/liveness probes** để phản ánh chính xác lúc nào khởi động xong, lúc nào nhận traffic và lúc nào thực sự cần restart. Khi kiểm chứng cả trạng thái API, EndpointSlice, HTTP response và hành vi rollout, người vận hành có thể đưa ứng dụng về trạng thái mong muốn một cách an toàn, thay vì chỉ làm cho Pod có màu xanh.
+**Conclusion:** A reliable Kubernetes workload requires more than just a running container. It must receive **accurate configuration and secure secrets**, define appropriate **requests/limits** for stable scheduling and runtime operation, and use **startup/readiness/liveness probes** to accurately signal initialization, traffic readiness, and genuine restart conditions. By verifying API state, EndpointSlices, HTTP responses, and rollout behavior together, operators can steer applications to desired state safely rather than merely chasing green Pods.

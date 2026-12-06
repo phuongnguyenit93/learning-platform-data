@@ -1,19 +1,19 @@
-# Đọc schema, tài liệu resource và data source của provider
+# Reading Provider Schemas, Resource Documentation, and Data Source Documentation
 
-## 1. Vì sao cần đọc schema và tài liệu provider?
+## 1. Why Read Provider Schemas and Documentation?
 
-Terraform Core không tự biết mọi thuộc tính của máy ảo, mạng, cơ sở dữ liệu hay dịch vụ đám mây. Provider cung cấp các resource và data source cùng schema mô tả cách sử dụng chúng. Khi viết cấu hình, người vận hành cần biết thuộc tính nào bắt buộc, thuộc tính nào tùy chọn, giá trị nào do provider tính toán, khối lồng nhau có hình dạng ra sao và thay đổi nào có thể làm tài nguyên bị thay thế.
+Terraform Core does not inherently know every attribute of virtual machines, networks, databases, or cloud services. Providers supply resources and data sources along with schemas describing how to use them. When authoring configuration, operators need to know which attributes are required, which are optional, which values are computed by the provider, what nested blocks look like, and which changes can trigger resource replacement.
 
-Hai nguồn thông tin bổ sung cho nhau:
+Two sources of information complement each other:
 
-- **Tài liệu provider trên Terraform Registry** giải thích ý nghĩa thuộc tính, ví dụ cấu hình, hành vi riêng của dịch vụ, lưu ý về vòng đời và các trường hợp sử dụng.
-- **Provider schema** là mô tả có cấu trúc mà plugin cung cấp cho Terraform. Có thể truy vấn schema bằng lệnh `terraform providers schema -json` để xem tên resource/data source, kiểu dữ liệu và các cờ như `required`, `optional`, `computed`.
+- **Provider documentation on Terraform Registry** explains attribute meanings, configuration examples, service-specific behaviors, lifecycle notes, and usage scenarios.
+- **Provider schema** is the structured description exposed by the plugin to Terraform. You can query the schema using `terraform providers schema -json` to inspect resource/data source names, data types, and flags such as `required`, `optional`, and `computed`.
 
-Đọc tài liệu giúp hiểu cách sử dụng một thành phần trong thực tế; đọc schema giúp xác nhận cấu trúc mà provider hiện tại công bố. Kết hợp cả hai giúp tránh đoán tên thuộc tính, truyền sai kiểu hoặc dùng tài liệu của một phiên bản provider khác với phiên bản đang cài.
+Reading documentation helps you understand how a component works in practice; reading the schema confirms the exact structure advertised by the current provider. Combining both prevents guessing attribute names, passing wrong types, or relying on documentation from a provider version different from the installed one.
 
-## 2. Xác định provider và phiên bản đang sử dụng
+## 2. Identifying the Active Provider and Version
 
-Trước khi tra cứu resource hoặc data source, hãy xác định provider source và phiên bản mà cấu hình thực sự yêu cầu. Ví dụ:
+Before looking up a resource or data source, determine the exact provider source and version required by your configuration. For example:
 
 ```hcl
 terraform {
@@ -26,42 +26,42 @@ terraform {
 }
 ```
 
-Trong ví dụ, `aws` là local name, còn `hashicorp/aws` là source address. Ràng buộc `~> 5.0` cho phép Terraform chọn một phiên bản phù hợp trong nhánh 5.x theo quy tắc pessimistic constraint. Phiên bản cụ thể đã được chọn và thông tin checksum được ghi trong `.terraform.lock.hcl`.
+In this example, `aws` is the local name, while `hashicorp/aws` is the source address. The constraint `~> 5.0` lets Terraform select a matching version in the 5.x branch under pessimistic constraint rules. The exact selected version and checksum details are recorded in `.terraform.lock.hcl`.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 terraform init
 terraform providers
 ```
 
-`terraform init` tải provider theo requirement và lock file. `terraform providers` hiển thị provider requirement của cấu hình và các module, giúp xác định module nào đang sử dụng provider nào.
+`terraform init` downloads providers according to requirements and the lock file. `terraform providers` prints provider requirements for the configuration and modules, showing which module uses which provider.
 
-Khi tra cứu tài liệu trên Registry, hãy chọn đúng provider source và phiên bản tương ứng với cấu hình. Nếu lock file đang chọn một phiên bản 5.x, tài liệu của phiên bản 6.x có thể mô tả thuộc tính hoặc hành vi khác. Trang tài liệu gắn nhãn `latest` không phải lúc nào cũng phù hợp với phiên bản đang triển khai.
+When checking documentation on the Registry, select the exact provider source and version matching your configuration. If the lock file selects a 5.x version, documentation for version 6.x may describe different attributes or behavior. Pages labeled `latest` are not always valid for the deployed version.
 
-## 3. Tìm đúng resource hoặc data source trên Registry
+## 3. Finding the Right Resource or Data Source on the Registry
 
-Provider Registry thường tổ chức tài liệu theo provider, phiên bản và loại thành phần. Với một provider, phần tài liệu thường tách thành:
+A Provider Registry typically organizes documentation by provider, version, and component kind. Within a provider, documentation is usually split into:
 
-- **Resources**: các loại tài nguyên mà Terraform có thể tạo, đọc, cập nhật hoặc xóa theo vòng đời do provider triển khai.
-- **Data Sources**: các loại truy vấn để đọc thông tin về tài nguyên hoặc dữ liệu có sẵn.
+- **Resources**: resource types Terraform can create, read, update, or delete following the lifecycle implemented by the provider.
+- **Data Sources**: query types used to read information about existing resources or available data.
 
-Ví dụ với AWS provider, `aws_instance` là resource đại diện cho máy ảo EC2, còn `aws_ami` là data source có thể truy vấn một Amazon Machine Image phù hợp với điều kiện lọc.
+For example, with the AWS provider, `aws_instance` is a resource representing an EC2 virtual machine, while `aws_ami` is a data source that queries an Amazon Machine Image matching filter criteria.
 
-Khi tìm một thành phần, cần kiểm tra đủ các thông tin sau:
+When looking up a component, verify all of the following:
 
-1. **Tên đầy đủ:** xác định đúng loại, ví dụ `aws_instance` hay `aws_ami`.
-2. **Phiên bản provider:** bảo đảm trang tài liệu tương ứng với phiên bản đã khóa hoặc phiên bản được cho phép.
-3. **Loại thành phần:** phân biệt resource và data source; tên có thể gần giống nhau nhưng mục đích và cách khai báo khác nhau.
-4. **Arguments Reference:** xem các thuộc tính đầu vào, kiểu dữ liệu, thuộc tính bắt buộc và khối lồng nhau.
-5. **Attributes Reference:** xem các giá trị provider trả về sau khi tạo hoặc truy vấn.
-6. **Ví dụ và ghi chú:** xem cách kết hợp thuộc tính, các điều kiện đặc biệt, hành vi thay thế và các giới hạn của dịch vụ.
+1. **Full name:** confirm the exact type, such as `aws_instance` vs. `aws_ami`.
+2. **Provider version:** ensure the documentation page matches your locked or allowed version.
+3. **Component kind:** distinguish resources from data sources; names can look similar yet serve different purposes and syntaxes.
+4. **Arguments Reference:** inspect input arguments, data types, required attributes, and nested blocks.
+5. **Attributes Reference:** inspect values returned by the provider after creation or query.
+6. **Examples and notes:** check how attributes combine, special conditions, replacement behavior, and service limits.
 
-Không nên sao chép một ví dụ từ kết quả tìm kiếm mà chưa xác nhận phiên bản và ngữ cảnh. Một đoạn HCL có thể hợp lệ với phiên bản provider mới nhưng không hợp lệ với phiên bản mà dự án đang sử dụng.
+Do not copy an example from search results without confirming its version and context. An HCL snippet may be valid on a newer provider version yet invalid on the version your project uses.
 
-## 4. Hiểu cấu trúc tài liệu resource
+## 4. Understanding Resource Documentation Structure
 
-Tài liệu resource thường mô tả khối HCL dùng để khai báo một tài nguyên do Terraform quản lý. Ví dụ:
+Resource documentation typically describes the HCL block used to declare a Terraform-managed resource. For example:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -75,21 +75,21 @@ resource "aws_instance" "web" {
 }
 ```
 
-Khi đọc tài liệu của `aws_instance`, hãy tìm hiểu các nhóm thông tin:
+When reading the `aws_instance` documentation, examine these information sections:
 
-- **Required arguments:** thuộc tính phải có để resource được cấu hình hợp lệ, ví dụ AMI hoặc loại instance tùy schema của phiên bản provider.
-- **Optional arguments:** thuộc tính người dùng có thể cung cấp để thay đổi hành vi, chẳng hạn thẻ hoặc thiết lập giám sát.
-- **Nested blocks:** khối cấu hình con như `root_block_device`, `network_interface` hoặc `ebs_block_device`, mỗi khối có tập thuộc tính và quy tắc riêng.
-- **Attributes Reference:** giá trị có thể tham chiếu sau khi provider tạo hoặc đọc tài nguyên, ví dụ ID, địa chỉ IP hoặc DNS name.
-- **Import:** hướng dẫn đưa tài nguyên đã tồn tại vào state nếu resource hỗ trợ import.
-- **Lifecycle và replacement notes:** điều kiện khiến thay đổi được cập nhật tại chỗ hay buộc phải thay thế resource.
-- **Timeouts và các ghi chú khác:** giới hạn thời gian chờ, hành vi đặc thù hoặc yêu cầu của API nền tảng.
+- **Required arguments:** attributes that must be provided for the resource to be valid, such as AMI or instance type depending on the provider version's schema.
+- **Optional arguments:** attributes users can supply to customize behavior, such as tags or monitoring settings.
+- **Nested blocks:** sub-blocks such as `root_block_device`, `network_interface`, or `ebs_block_device`, each with its own attributes and rules.
+- **Attributes Reference:** values referencable after the provider creates or reads the resource, such as ID, IP address, or DNS name.
+- **Import:** instructions for importing existing resources into state if the resource supports import.
+- **Lifecycle and replacement notes:** conditions deciding whether a change updates in-place or forces resource replacement.
+- **Timeouts and other notes:** timeout limits, special behavior, or platform API requirements.
 
-Đặc biệt chú ý cách tài liệu mô tả thay đổi thuộc tính. Có thuộc tính thay đổi tại chỗ; có thuộc tính khi thay đổi sẽ buộc Terraform hủy rồi tạo lại tài nguyên. Kế hoạch `terraform plan` là nơi xác nhận tác động cụ thể trong cấu hình và state hiện tại.
+Pay special attention to how documentation describes attribute changes. Some attributes update in-place; changing others forces Terraform to destroy and recreate the resource. `terraform plan` is where concrete impact on your current configuration and state is confirmed.
 
-## 5. Hiểu cấu trúc tài liệu data source
+## 5. Understanding Data Source Documentation Structure
 
-Data source dùng để truy vấn thông tin từ provider. Cú pháp HCL sử dụng khối `data`:
+Data sources query information from a provider. HCL syntax uses a `data` block:
 
 ```hcl
 data "aws_ami" "ubuntu" {
@@ -103,7 +103,7 @@ data "aws_ami" "ubuntu" {
 }
 ```
 
-Data source này truy vấn AMI theo chủ sở hữu và bộ lọc tên. Resource khác có thể tham chiếu kết quả:
+This data source queries an AMI by owner and name filter. Other resources can reference the result:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -112,59 +112,59 @@ resource "aws_instance" "web" {
 }
 ```
 
-Khi đọc tài liệu data source, cần phân biệt:
+When reading data source documentation, distinguish:
 
-- **Arguments:** điều kiện hoặc tham số dùng để tìm dữ liệu, ví dụ `owners`, `most_recent` và các khối `filter`.
-- **Attributes Reference:** thông tin trả về sau khi truy vấn, ví dụ `id`, `name`, `architecture` hoặc `root_device_type` tùy data source.
-- **Thời điểm đọc:** data source có thể được đọc trong quá trình plan nếu các đối số đã biết, hoặc bị trì hoãn đến apply nếu phụ thuộc vào giá trị chưa xác định trước khi tạo tài nguyên.
-- **Tác động:** data source đọc thông tin; nó không tạo và quản lý vòng đời đối tượng được truy vấn như resource.
+- **Arguments:** criteria or parameters used to look up data, such as `owners`, `most_recent`, and `filter` blocks.
+- **Attributes Reference:** data returned after querying, such as `id`, `name`, `architecture`, or `root_device_type` depending on the data source.
+- **Read timing:** a data source may be read during `plan` if arguments are already known, or deferred until `apply` if it depends on values unknown before resource creation.
+- **Effect:** a data source reads information; it does not create or manage the lifecycle of the queried object like a resource does.
 
-Không dùng data source thay cho resource khi mục tiêu là tạo hoặc quản lý vòng đời tài nguyên. Ngược lại, nếu tài nguyên đã tồn tại và chỉ cần tra cứu thuộc tính, data source có thể phù hợp hơn là khai báo một resource mới.
+Do not use a data source in place of a resource when the goal is creating or managing a resource's lifecycle. Conversely, if a resource already exists and you only need to look up its attributes, a data source may be more appropriate than declaring a new resource.
 
-## 6. Các cờ thuộc tính thường gặp trong schema
+## 6. Common Attribute Flags in Schemas
 
-Provider schema mô tả thuộc tính bằng các cờ cho biết cách cấu hình và cách provider xử lý giá trị. Các cờ thường gặp gồm:
+Provider schemas annotate attributes with flags indicating how they are configured and how the provider handles values. Common flags include:
 
-| Cờ | Ý nghĩa | Cách hiểu khi viết HCL |
+| Flag | Meaning | How to Interpret in HCL |
 | --- | --- | --- |
-| `required` | Thuộc tính bắt buộc | Phải cung cấp giá trị theo schema |
-| `optional` | Thuộc tính tùy chọn | Có thể bỏ qua; provider có thể dùng mặc định hoặc hành vi riêng |
-| `computed` | Giá trị do provider tính toán hoặc trả về | Thường không cần và không thể tự đặt như một input thông thường |
-| `sensitive` | Giá trị nhạy cảm | Terraform hạn chế hiển thị trong một số đầu ra, nhưng state vẫn cần được bảo vệ |
-| `deprecated` | Thuộc tính đã bị đánh dấu lỗi thời | Nên xem tài liệu để tìm cách thay thế và kế hoạch di chuyển |
+| `required` | Required attribute | Must provide a value per schema |
+| `optional` | Optional attribute | Can be omitted; provider may apply a default or specific behavior |
+| `computed` | Value computed or returned by provider | Usually does not need—and cannot be—set as a normal user input |
+| `sensitive` | Sensitive value | Terraform limits display in some outputs, though state must still be protected |
+| `deprecated` | Attribute marked obsolete | Check documentation for replacements and migration plans |
 
-Một thuộc tính có thể vừa `optional` vừa `computed`. Điều này thường có nghĩa người dùng có thể cung cấp giá trị, nhưng nếu bỏ qua thì provider có thể chọn hoặc tính toán giá trị. Không nên suy ra mọi thuộc tính `optional` đều có một giá trị mặc định cố định; cần đọc mô tả của provider.
+An attribute can be both `optional` and `computed`. This usually means the user can supply a value, yet if omitted, the provider can choose or compute one. Never assume every `optional` attribute has a fixed default value; read the provider's description.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```hcl
 resource "example_service" "app" {
-  # required: người dùng phải cung cấp
+  # required: user must supply
   name = "catalog"
 
-  # optional: người dùng có thể bỏ qua
+  # optional: user may omit
   description = "Service for catalog API"
 
-  # computed: do provider trả về, không gán trong cấu hình
+  # computed: returned by provider, not assigned in configuration
   # endpoint = ...
 }
 ```
 
-Phần chú thích chỉ minh họa cách đọc cờ. Không phải tên thuộc tính hoặc schema thực của một provider cụ thể.
+The comments only illustrate how to read flags. They do not represent actual attribute names or a real schema of a specific provider.
 
-## 7. Hiểu block lồng nhau và kiểu dữ liệu
+## 7. Understanding Nested Blocks and Data Types
 
-Schema không chỉ mô tả thuộc tính đơn. Resource và data source có thể chứa nested block hoặc thuộc tính có kiểu phức hợp. Ví dụ một resource máy ảo có thể có block cấu hình ổ đĩa gốc, interface mạng và các tùy chọn metadata.
+Schemas describe more than simple scalar attributes. Resources and data sources can contain nested blocks or attributes with complex types. For example, a virtual machine resource may have blocks configuring the root disk, network interfaces, and metadata options.
 
-Khi đọc nested block, hãy tìm:
+When reading nested blocks, look for:
 
-- Tên block con và mục đích của nó.
-- `nesting_mode` hoặc cách tài liệu cho biết block có thể xuất hiện một lần, nhiều lần hay theo dạng tập hợp.
-- Số lượng tối thiểu/tối đa nếu được quy định.
-- Các thuộc tính bên trong block và cờ `required`, `optional`, `computed` của chúng.
-- Khác biệt giữa block con và thuộc tính object/list/map.
+- The sub-block name and its purpose.
+- `nesting_mode` or how documentation indicates whether the block can appear once, multiple times, or as a set.
+- Minimum/maximum counts if specified.
+- Attributes inside the block and their `required`, `optional`, and `computed` flags.
+- Differences between sub-blocks and `object`/`list`/`map` attributes.
 
-Ví dụ HCL minh họa một block lồng nhau:
+HCL example illustrating a nested block:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -179,50 +179,50 @@ resource "aws_instance" "web" {
 }
 ```
 
-`root_block_device` là một nested block theo schema của AWS provider; bên trong có các thuộc tính cấu hình ổ đĩa. Không thể thay block này bằng một thuộc tính tùy ý có cùng tên. Cần xem chính xác tài liệu của phiên bản provider vì số lần xuất hiện và tập thuộc tính có thể khác theo resource và phiên bản.
+`root_block_device` is a nested block in the AWS provider schema; inside are disk configuration attributes. You cannot arbitrarily replace this block with an attribute of the same name. Consult documentation for the exact provider version because occurrence limits and attribute sets can vary across resources and versions.
 
-## 8. Xuất schema của provider bằng Terraform CLI
+## 8. Exporting Provider Schemas with Terraform CLI
 
-Terraform có lệnh `terraform providers schema -json` để xuất schema của các provider mà cấu hình hiện tại yêu cầu dưới dạng JSON. Trước tiên, khởi tạo thư mục để provider đã được cài:
+Terraform includes `terraform providers schema -json` to export the schemas of providers required by the current configuration as JSON. First initialize the directory so providers are installed:
 
 ```bash
 terraform init
 terraform providers schema -json > provider-schema.json
 ```
 
-Lệnh này đọc schema từ plugin đã cài và xuất mô tả có cấu trúc. File JSON thường chứa khóa `provider_schemas`, bên dưới là các provider được định danh bằng source address, ví dụ `registry.terraform.io/hashicorp/aws`.
+This command reads schemas from installed plugins and outputs a structured description. The JSON file typically contains the `provider_schemas` key, under which providers are keyed by source address, such as `registry.terraform.io/hashicorp/aws`.
 
-Trong từng provider schema, những phần quan trọng gồm:
+Inside each provider schema, key sections include:
 
-- `provider`: schema của khối cấu hình provider.
-- `resource_schemas`: schema của từng loại resource.
-- `data_source_schemas`: schema của từng loại data source.
+- `provider`: schema of the provider configuration block.
+- `resource_schemas`: schemas for each resource type.
+- `data_source_schemas`: schemas for each data source type.
 
-Mỗi resource hoặc data source có thể chứa `version` và `block`. Bên trong `block`, `attributes` mô tả thuộc tính; `block_types` mô tả nested block. Kiểu dữ liệu được biểu diễn bằng cấu trúc JSON của Terraform, không phải lúc nào cũng là một chuỗi đơn giản.
+Each resource or data source may contain `version` and `block`. Inside `block`, `attributes` describes attributes; `block_types` describes nested blocks. Data types are represented using Terraform's JSON type structure, not always a simple string.
 
-Lệnh này chỉ xuất schema của các provider liên quan đến cấu hình đã khởi tạo. Nó không tải danh sách mọi provider có trên Registry và cũng không phải tài liệu giải thích hành vi dịch vụ. Muốn tra cứu provider khác, cần thêm provider vào cấu hình và khởi tạo phù hợp.
+This command exports schemas only for providers relevant to the initialized configuration. It does not fetch a list of every provider on the Registry and is not documentation explaining service behavior. To inspect another provider, add it to configuration and initialize appropriately.
 
-## 9. Tra cứu schema cụ thể bằng jq
+## 9. Querying Specific Schemas with `jq`
 
-Nếu đã lưu `provider-schema.json`, có thể dùng `jq` để đọc cấu trúc. Ví dụ liệt kê tên resource của AWS provider:
+Once `provider-schema.json` is saved, you can use `jq` to inspect its structure. For example, list resource names of the AWS provider:
 
 ```bash
 jq -r '.provider_schemas["registry.terraform.io/hashicorp/aws"].resource_schemas | keys[]' provider-schema.json
 ```
 
-Liệt kê tên data source:
+List data source names:
 
 ```bash
 jq -r '.provider_schemas["registry.terraform.io/hashicorp/aws"].data_source_schemas | keys[]' provider-schema.json
 ```
 
-Xem cờ và kiểu của các thuộc tính trong schema `aws_instance`:
+Inspect flags and types of attributes in the `aws_instance` schema:
 
 ```bash
 jq '.provider_schemas["registry.terraform.io/hashicorp/aws"].resource_schemas.aws_instance.block.attributes' provider-schema.json
 ```
 
-Chỉ xem tên và các cờ cơ bản:
+Show only attribute names and basic flags:
 
 ```bash
 jq '
@@ -240,66 +240,66 @@ jq '
 ' provider-schema.json
 ```
 
-Xem các nested block của resource:
+Inspect nested blocks of a resource:
 
 ```bash
 jq '.provider_schemas["registry.terraform.io/hashicorp/aws"].resource_schemas.aws_instance.block.block_types' provider-schema.json
 ```
 
-Xem schema của data source `aws_ami`:
+Inspect the schema of data source `aws_ami`:
 
 ```bash
 jq '.provider_schemas["registry.terraform.io/hashicorp/aws"].data_source_schemas.aws_ami.block' provider-schema.json
 ```
 
-Các lệnh trên giả định provider source address và tên resource/data source tồn tại trong phiên bản đã cài. Nếu `jq` báo không tìm thấy khóa, hãy kiểm tra source address, tên thành phần và xem provider đã được khởi tạo trong thư mục cấu hình chưa.
+These commands assume the provider source address and resource/data source names exist in the installed version. If `jq` reports a missing key, verify the source address, component name, and whether the provider has been initialized in the configuration directory.
 
-## 10. Quy trình đọc tài liệu và schema trước khi viết cấu hình
+## 10. Workflow for Reading Documentation and Schemas Before Writing Configuration
 
-Một quy trình có thể lặp lại khi sử dụng resource hoặc data source mới:
+A repeatable workflow when adopting a new resource or data source:
 
-1. **Xác định mục tiêu:** cần tạo/quản lý tài nguyên hay chỉ truy vấn thông tin đã có?
-2. **Tìm đúng provider:** xác định source address và local name trong `required_providers`.
-3. **Kiểm tra phiên bản:** đọc `.terraform.lock.hcl` và chọn đúng phiên bản tài liệu trên Registry.
-4. **Tìm đúng thành phần:** mở trang resource hoặc data source theo tên chính xác.
-5. **Đọc arguments:** phân biệt trường bắt buộc, tùy chọn, computed và nested block.
-6. **Đọc attributes:** xác định giá trị nào có thể tham chiếu từ resource khác hoặc output.
-7. **Đọc ghi chú vòng đời:** nhận diện thuộc tính buộc thay thế, import, timeout, điều kiện xóa và các giới hạn.
-8. **Kiểm tra schema JSON:** dùng `terraform providers schema -json` để xác nhận tên, kiểu và cờ thuộc tính của plugin đã cài.
-9. **Viết cấu hình tối thiểu:** chỉ khai báo thuộc tính cần thiết, dùng kiểu dữ liệu đúng và tham chiếu rõ ràng.
-10. **Xác thực và lập kế hoạch:** chạy `terraform fmt`, `terraform validate` và `terraform plan`; đọc kỹ các thao tác tạo, cập nhật, thay thế hoặc xóa.
+1. **Clarify the goal:** do you need to create/manage a resource or only query existing information?
+2. **Locate the right provider:** verify source address and local name in `required_providers`.
+3. **Check the version:** read `.terraform.lock.hcl` and pick the matching documentation version on the Registry.
+4. **Find the exact component:** open the resource or data source page by its exact name.
+5. **Read arguments:** distinguish required fields, optional fields, computed fields, and nested blocks.
+6. **Read attributes:** identify which values can be referenced from other resources or outputs.
+7. **Read lifecycle notes:** recognize force-replacement attributes, import support, timeouts, deletion conditions, and limits.
+8. **Inspect JSON schema:** use `terraform providers schema -json` to confirm names, types, and flags from the installed plugin.
+9. **Write minimal configuration:** declare only required/needed attributes, use valid types, and write clear references.
+10. **Validate and plan:** run `terraform fmt`, `terraform validate`, and `terraform plan`; carefully inspect create, update, replace, or delete actions.
 
-Nếu tài liệu và schema có vẻ không khớp, trước tiên kiểm tra xem hai nguồn có cùng phiên bản provider hay không. Schema cho biết cấu trúc plugin hiện tại công bố; tài liệu giải thích ý nghĩa và hành vi. Không nên giải quyết mâu thuẫn bằng cách đoán thuộc tính.
+If documentation and schema appear to disagree, first check whether both refer to the same provider version. The schema reflects the exact structure advertised by the installed plugin; documentation explains meaning and behavior. Never resolve discrepancies by guessing attributes.
 
-## 11. Phân biệt schema, state và plan
+## 11. Distinguishing Schema, State, and Plan
 
-Ba khái niệm này thường bị nhầm lẫn:
+These three concepts are often confused:
 
-| Thành phần | Mô tả | Trả lời câu hỏi |
+| Component | Description | Question Answered |
 | --- | --- | --- |
-| Provider schema | Mô tả cấu trúc resource/data source mà plugin hỗ trợ | Có thể khai báo những thuộc tính và block nào? |
-| State | Ghi nhận ánh xạ và dữ liệu Terraform quản lý cho các resource instance | Terraform đang quản lý những đối tượng nào và lưu giá trị nào? |
-| Plan | Kết quả so sánh cấu hình, state và thông tin provider tại thời điểm lập kế hoạch | Lần chạy này sẽ thay đổi những gì? |
+| Provider schema | Describes resource/data source structure supported by the plugin | Which attributes and blocks can be declared? |
+| State | Records mappings and data Terraform manages for resource instances | Which objects is Terraform managing and what values are stored? |
+| Plan | Result of comparing configuration, state, and provider info at planning time | What will this run change? |
 
-Schema không cho biết một tài nguyên cụ thể đang có trạng thái gì trong tài khoản. State không phải danh sách đầy đủ mọi thuộc tính mà provider hỗ trợ. Plan không thay thế tài liệu resource vì nó chỉ thể hiện tác động của cấu hình và state hiện tại.
+The schema does not show what state a specific resource currently has in an account. State is not an exhaustive list of every attribute a provider supports. A plan does not replace resource documentation because it only reflects the impact of the current configuration and state.
 
-Nếu muốn biết một thuộc tính có hợp lệ trong phiên bản provider đang dùng, hãy đọc tài liệu đúng phiên bản và schema. Nếu muốn biết Terraform quản lý tài nguyên cụ thể nào, xem state. Nếu muốn biết thay đổi có tác động ra sao, xem plan.
+To know whether an attribute is valid in the active provider version, read the matching version's documentation and schema. To know which concrete resources Terraform manages, inspect state. To know the impact of a change, inspect the plan.
 
-## 12. Lỗi thường gặp khi đọc tài liệu provider
+## 12. Common Mistakes When Reading Provider Documentation
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| Đọc tài liệu `latest` nhưng dự án khóa phiên bản cũ | Thuộc tính hoặc hành vi không tồn tại trong phiên bản đang cài | Chuyển tài liệu sang đúng phiên bản provider |
-| Nhầm resource với data source | Cấu hình tạo mới trong khi chỉ muốn truy vấn, hoặc ngược lại | Xác định mục tiêu và xem đúng nhóm tài liệu |
-| Gán giá trị cho thuộc tính `computed` | Terraform báo thuộc tính không được cấu hình hoặc cấu hình không hợp lệ | Xem Attributes Reference và để provider trả giá trị |
-| Bỏ qua nested block | Thiếu cấu hình cần thiết hoặc dùng sai cấu trúc HCL | Đọc block types và ví dụ của resource |
-| Cho rằng `optional` luôn có default cố định | Hiểu sai giá trị provider sẽ chọn khi bỏ qua | Đọc mô tả thuộc tính và kiểm tra plan |
-| Cho rằng `sensitive` mã hóa state | Giá trị bí mật vẫn có thể nằm trong state hoặc plan | Bảo vệ backend, log, artifact và quyền đọc state |
-| Không kiểm tra provider source address | Tra cứu nhầm provider có tên resource tương tự | Xác nhận source address trong `required_providers` |
-| Dùng schema của cấu hình khác | Không tìm thấy provider hoặc resource mong muốn | Chạy lệnh trong đúng root module đã init |
+| Reading `latest` docs while project locks an older version | Attributes or behaviors do not exist in the installed version | Switch docs to the exact provider version |
+| Confusing resource with data source | Configuration creates new resources when only querying was wanted, or vice versa | Clarify goal and consult the right documentation section |
+| Assigning a value to a `computed` attribute | Terraform reports the attribute cannot be configured or invalid configuration | Check Attributes Reference and let the provider return the value |
+| Overlooking nested blocks | Missing required configuration or using invalid HCL structure | Read block types and resource examples |
+| Assuming `optional` always has a fixed default | Misunderstanding what value the provider picks when omitted | Read attribute descriptions and inspect the plan |
+| Assuming `sensitive` encrypts state | Secret values may still reside in state or plan | Protect backend, logs, artifacts, and state read permissions |
+| Failing to check provider source address | Looking up the wrong provider with similar resource names | Verify source address in `required_providers` |
+| Using schema from another configuration | Desired provider or resource is missing | Run commands inside the initialized root module |
 
-## 13. Kết luận
+## 13. Conclusion
 
-Tài liệu provider trên Registry giải thích cách sử dụng resource và data source, còn schema cung cấp mô tả có cấu trúc về thuộc tính, kiểu dữ liệu, nested block và các cờ `required`, `optional`, `computed`, `sensitive`. Khi tra cứu, cần chọn đúng provider source và phiên bản đang dùng, phân biệt phần arguments với attributes, và hiểu tác động vòng đời của từng thuộc tính.
+Provider documentation on the Registry explains how to use resources and data sources, while the schema provides a structured definition of attributes, data types, nested blocks, and `required`, `optional`, `computed`, and `sensitive` flags. When looking things up, select the exact active provider source and version, distinguish arguments from attributes, and understand the lifecycle impact of each attribute.
 
-Lệnh `terraform providers schema -json` giúp kiểm tra schema của plugin đã cài và có thể kết hợp với `jq` để tra cứu nhanh. Dùng schema cùng tài liệu, state và plan giúp viết cấu hình chính xác hơn, hiểu được giá trị provider trả về và dự đoán tác động trước khi thay đổi hạ tầng.
+`terraform providers schema -json` lets you inspect the schema of installed plugins and can be paired with `jq` for quick lookups. Using schemas alongside documentation, state, and plans enables writing accurate configurations, understanding provider-returned values, and predicting impact before altering infrastructure.

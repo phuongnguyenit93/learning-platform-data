@@ -1,207 +1,207 @@
-# Đánh giá một dịch vụ mẫu và lập hồ sơ lựa chọn chiến lược triển khai
+# Evaluating a Sample Service and Creating a Deployment Strategy Decision Dossier
 
-> **Chương:** Thực hành tổng hợp  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Capstone Practice  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — compares Recreate, Rolling Update, Blue-Green, and Canary deployment strategies based on downtime, resource, and risk requirements. Learners practice traffic shifting, health checks, release observability, data compatibility assurance, and rollback on Kubernetes or the cloud.
 
-## Mục tiêu capstone
+## Capstone Objectives
 
-Capstone này yêu cầu người học đánh giá một dịch vụ mẫu từ yêu cầu kinh doanh đến kiến trúc, dữ liệu, hạ tầng, vận hành và khả năng phục hồi. Kết quả cuối cùng là một **Deployment Strategy Decision Dossier** có lập luận và bằng chứng, không chỉ là lựa chọn tên chiến lược.
+This capstone requires learners to evaluate a sample service from business requirements to architecture, data, infrastructure, operations, and recoverability. The final outcome is a **Deployment Strategy Decision Dossier** backed by reasoning and evidence, not merely selecting a strategy name.
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners can:
 
-1. Thu thập và phân loại yêu cầu về downtime, SLO, tải, dữ liệu, bảo mật, chi phí và khả năng vận hành.
-2. Mô tả topology của dịch vụ và xác định những thành phần tham gia vào release.
-3. So sánh Recreate, Rolling Update, Blue-Green và Canary trên cùng một bộ giả định.
-4. Tính capacity headroom, peak resource và ảnh hưởng của hai version cùng chạy.
-5. Đánh giá tương thích API, database schema, event, cache, session và protocol.
-6. Chọn chiến lược chính, chiến lược dự phòng và giải thích các điều kiện làm thay đổi quyết định.
-7. Thiết kế health gate, traffic shift, observability, pause, rollback và forward recovery.
-8. Tạo runbook có thể thực hiện trong môi trường lab cô lập.
-9. Xây dựng kế hoạch kiểm thử và lưu evidence để người khác review, tái hiện.
-10. Trình bày quyết định trước hội đồng kỹ thuật và bảo vệ trade-off bằng dữ liệu.
+1. Gather and classify requirements for downtime, SLO, load, data, security, cost, and operability.
+2. Describe the service topology and identify components involved in the release.
+3. Compare Recreate, Rolling Update, Blue-Green, and Canary under the same set of assumptions.
+4. Calculate capacity headroom, peak resources, and the impact of running two versions concurrently.
+5. Assess API, database schema, event, cache, session, and protocol compatibility.
+6. Select a primary strategy, a fallback strategy, and explain conditions that would change the decision.
+7. Design health gates, traffic shifting, observability, pause, rollback, and forward recovery.
+8. Create a runbook executable in an isolated lab environment.
+9. Build a test plan and store evidence for peer review and reproduction.
+10. Present the decision to a technical review board and defend trade-offs with data.
 
-## 1. Nhiệm vụ tổng thể
+## 1. Overall Mission
 
-Bạn là kỹ sư DevOps/SRE phụ trách release cho Catalog API, một dịch vụ hỗ trợ ứng dụng thương mại điện tử tra cứu và cập nhật thông tin sản phẩm. Nhóm phát triển chuẩn bị phát hành phiên bản v2. Dịch vụ hiện đang chạy ổn định, nhưng bản mới thay đổi một số trường dữ liệu, cập nhật cách tạo cache key và bổ sung event cho hệ thống tìm kiếm.
+You are the DevOps/SRE engineer responsible for releases of Catalog API, a service supporting an e-commerce application for looking up and updating product information. The development team is preparing to release version v2. The service is currently running stably, but the new version modifies several data fields, updates cache key generation, and adds events for the search system.
 
-Nhiệm vụ của bạn:
+Your mission:
 
-- Đánh giá bốn chiến lược triển khai.
-- Chọn một chiến lược phù hợp nhất với yêu cầu của dịch vụ.
-- Chỉ ra các điều kiện khiến chiến lược đã chọn không còn an toàn.
-- Thiết kế kế hoạch release, health gate, quan sát, pause và rollback.
-- Chứng minh dữ liệu vẫn tương thích trong khoảng thời gian hai version cùng chạy.
-- Lập hồ sơ quyết định đủ rõ để một kỹ sư khác thực hiện và review.
+- Evaluate the four deployment strategies.
+- Choose the strategy best suited to the service's requirements.
+- Identify conditions under which the chosen strategy is no longer safe.
+- Design a release plan, health gates, observability, pause, and rollback.
+- Prove that data remains compatible during the window when both versions run concurrently.
+- Produce a decision dossier clear enough for another engineer to execute and review.
 
-Không có một đáp án duy nhất cho mọi tổ chức. Điểm số phụ thuộc vào việc bạn sử dụng đúng giả định, chứng minh được trade-off, nhận diện rủi ro và xây dựng đường phục hồi khả thi.
+There is no single answer for every organization. Grading depends on applying the assumptions correctly, proving trade-offs, identifying risks, and building a viable recovery path.
 
-## 2. Hồ sơ dịch vụ mẫu: Catalog API
+## 2. Sample Service Profile: Catalog API
 
-### 2.1. Bối cảnh kinh doanh
+### 2.1. Business Context
 
-Catalog API phục vụ trang danh sách sản phẩm, trang chi tiết, tìm kiếm và một số thao tác cập nhật catalog. Dịch vụ được gọi bởi web/mobile backend và các service nội bộ.
+Catalog API serves the product listing page, product detail page, search, and several catalog update operations. The service is called by web/mobile backends and internal services.
 
-Thông tin giả định cho bài tập:
+Assumed parameters for the exercise:
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 |---|---|
 | Service | Catalog API |
-| Release | v1 hiện tại, v2 candidate |
-| Runtime | Container stateless trên Kubernetes hoặc nền tảng cloud tương đương |
-| Production topology | Một region, hai availability zones |
-| API replicas | 6 Pod ở giờ bình thường |
-| Peak traffic | 1.200 request/giây |
-| Average traffic | 250 request/giây |
-| SLO availability | 99,95% theo tháng |
-| Latency objective | p95 dưới 250 ms cho request đọc |
-| Error budget gate | Không vượt 0,1% lỗi ứng dụng trong cửa sổ quan sát |
-| Database | PostgreSQL managed, dùng chung bởi API và worker |
-| Cache | Redis managed |
-| Async processing | Queue/topic cho event cập nhật search index |
-| Release cadence | Một đến hai lần mỗi tuần |
-| Rollback objective | Khôi phục khả năng phục vụ trong 10 phút |
-| Downtime tolerance | Tối đa 30 giây cho release thông thường |
-| Data retention | Catalog và audit history phải được bảo toàn |
+| Release | Current v1, candidate v2 |
+| Runtime | Stateless container on Kubernetes or an equivalent cloud platform |
+| Production topology | One region, two availability zones |
+| API replicas | 6 Pods during normal hours |
+| Peak traffic | 1,200 requests/second |
+| Average traffic | 250 requests/second |
+| SLO availability | 99.95% monthly |
+| Latency objective | p95 under 250 ms for read requests |
+| Error budget gate | Must not exceed 0.1% application errors within the observation window |
+| Database | Managed PostgreSQL, shared by API and worker |
+| Cache | Managed Redis |
+| Async processing | Queue/topic for search index update events |
+| Release cadence | Once or twice per week |
+| Rollback objective | Restore serving capability within 10 minutes |
+| Downtime tolerance | Maximum 30 seconds for routine releases |
+| Data retention | Catalog and audit history must be preserved |
 
-Các con số trên là giả định của capstone, không phải benchmark hoặc cam kết của một nhà cung cấp cloud. Khi dùng môi trường thực tế, thay bằng số liệu đo và SLO đã được phê duyệt.
+The figures above are capstone assumptions, not benchmarks or commitments from any cloud provider. In a real environment, replace them with measured metrics and approved SLOs.
 
-### 2.2. Thành phần và luồng dữ liệu
+### 2.2. Components and Data Flow
 
-Catalog API gồm:
+Catalog API consists of:
 
-- **HTTP API:** đọc và cập nhật product.
-- **PostgreSQL:** lưu product, category và audit record.
-- **Redis:** cache product detail và category lookup.
-- **Event producer:** phát event khi product thay đổi.
-- **Search worker:** đọc event và cập nhật search index.
-- **Gateway/Ingress:** định tuyến request tới API.
-- **Observability:** metrics, logs, traces, dashboards và alert.
-- **CI/CD:** build image, scan, ký artifact, deploy và ghi release record.
+- **HTTP API:** reads and updates products.
+- **PostgreSQL:** stores products, categories, and audit records.
+- **Redis:** caches product details and category lookups.
+- **Event producer:** emits events when products change.
+- **Search worker:** consumes events and updates the search index.
+- **Gateway/Ingress:** routes requests to the API.
+- **Observability:** metrics, logs, traces, dashboards, and alerts.
+- **CI/CD:** builds images, scans, signs artifacts, deploys, and records release entries.
 
-Luồng cập nhật điển hình:
+Typical update flow:
 
-1. Client gửi yêu cầu cập nhật product.
-2. API xác thực và kiểm tra request.
-3. API ghi transaction vào PostgreSQL.
-4. API phát event thông qua outbox hoặc cơ chế bảo đảm publish phù hợp.
-5. Search worker xử lý event và cập nhật index.
-6. Cache được invalidate hoặc refresh theo policy.
-7. Client đọc lại product từ API.
+1. Client sends a product update request.
+2. API authenticates and validates the request.
+3. API writes a transaction to PostgreSQL.
+4. API emits an event via an outbox or an appropriate guaranteed-publishing mechanism.
+5. Search worker processes the event and updates the index.
+6. Cache is invalidated or refreshed according to policy.
+7. Client reads the updated product from the API.
 
-Lưu ý: PostgreSQL, Redis và queue là dependency dùng chung. Chạy hai version API cùng lúc có thể làm tăng connection, tạo cache key khác nhau hoặc phát payload mà worker cũ chưa hiểu.
+Note: PostgreSQL, Redis, and the queue are shared dependencies. Running two API versions concurrently can increase connections, produce different cache keys, or emit payloads that older workers do not yet understand.
 
-### 2.3. Thay đổi trong v2
+### 2.3. Changes in v2
 
-Candidate v2 có các thay đổi:
+Candidate v2 includes the following changes:
 
-- Thêm field **normalized_name** để phục vụ tìm kiếm.
-- Thêm trạng thái **visibility** với một giá trị mới.
-- Event **ProductUpdated** có thêm field và metadata version.
-- Cache key chuyển từ prefix **catalog:v1:** sang **catalog:v2:**.
-- API có thêm endpoint đọc dữ liệu theo filter mới.
-- Một số response field cũ vẫn được giữ trong giai đoạn đầu.
-- Search worker sẽ được cập nhật ở một release riêng sau API.
+- Adds the **normalized_name** field to support search.
+- Adds a **visibility** status with a new value.
+- **ProductUpdated** event includes additional fields and version metadata.
+- Cache key changes from prefix **catalog:v1:** to **catalog:v2:**.
+- API adds an endpoint to read data with new filters.
+- Some legacy response fields are retained during the initial phase.
+- Search worker will be updated in a separate release after the API.
 
-Những thay đổi này tạo rủi ro mixed-version. Trong rollout, API v1 và v2 có thể cùng chạy; worker v1 có thể tiếp tục nhận event; dữ liệu do v2 ghi có thể được v1 đọc lại.
+These changes introduce mixed-version risks. During rollout, API v1 and v2 may run concurrently; worker v1 may continue receiving events; data written by v2 may be read back by v1.
 
-### 2.4. Giả định hạ tầng
+### 2.4. Infrastructure Assumptions
 
-- Kubernetes hỗ trợ Deployment, Service, readiness/liveness probe và PodDisruptionBudget.
-- Gateway có thể chuyển traffic giữa backend theo cơ chế được cấu hình.
-- Có thể tạo namespace lab riêng và database/schema test.
-- Image được pin bằng digest.
-- Stable và candidate có thể cùng chạy trong một khoảng thời gian nếu đủ quota.
-- PostgreSQL và Redis không được nhân đôi tự động theo mỗi API version.
-- Mọi thao tác thực hành chỉ chạy trong lab; không chạy lệnh phá hủy trên production.
+- Kubernetes supports Deployments, Services, readiness/liveness probes, and PodDisruptionBudgets.
+- Gateway can shift traffic between backends using a configured mechanism.
+- A dedicated lab namespace and test database/schema can be created.
+- Images are pinned by digest.
+- Stable and candidate can run concurrently for a period if quota is sufficient.
+- PostgreSQL and Redis are not automatically duplicated per API version.
+- All hands-on actions run only in the lab; never run destructive commands on production.
 
-Nếu nền tảng không hỗ trợ weighted routing native, người học phải ghi rõ cách mô phỏng và giới hạn của nó.
+If the platform does not support native weighted routing, learners must document how to simulate it and its limitations.
 
-## 3. Phân tích yêu cầu trước khi chọn chiến lược
+## 3. Requirements Analysis Before Strategy Selection
 
-Không chọn chiến lược chỉ dựa trên mong muốn "zero downtime". Hãy chuyển yêu cầu thành điều kiện có thể đo.
+Do not select a strategy based solely on a desire for "zero downtime." Translate requirements into measurable conditions.
 
-### 3.1. Yêu cầu chức năng và vận hành
+### 3.1. Functional and Operational Requirements
 
-| Nhóm | Yêu cầu | Cách xác minh |
+| Category | Requirement | Verification Method |
 |---|---|---|
-| Availability | Release không gây downtime vượt 30 giây | Synthetic request và availability timeline |
-| Latency | p95 đọc dưới 250 ms | Dashboard theo version |
-| Errors | Lỗi ứng dụng dưới 0,1% trong gate window | Error rate theo version |
-| Capacity | Stable vẫn chịu peak khi candidate bị loại | Load test và headroom |
-| Data | Không mất product/audit record | Query invariant/checksum |
-| Events | Không mất hoặc xử lý trùng event | Event ID, outbox và deduplication |
-| Compatibility | v1 và v2 coexist an toàn | Mixed-version contract test |
-| Rollback | Khôi phục trong 10 phút | Rehearsal có đo thời gian |
-| Security | Chỉ deploy artifact đã verify | Digest, signature, provenance policy |
-| Observability | Có thể phân biệt stable/candidate | Release/version labels |
-| Cost | Peak overlap nằm trong budget | Resource/cost estimate |
-| Audit | Mọi promotion/rollback có người và thời điểm | Release record |
+| Availability | Release does not cause downtime exceeding 30 seconds | Synthetic requests and availability timeline |
+| Latency | Read p95 under 250 ms | Per-version dashboard |
+| Errors | Application errors under 0.1% during the gate window | Per-version error rate |
+| Capacity | Stable can still handle peak load if candidate is removed | Load test and headroom |
+| Data | No loss of product/audit records | Invariant/checksum queries |
+| Events | No lost or duplicate-processed events | Event ID, outbox, and deduplication |
+| Compatibility | v1 and v2 coexist safely | Mixed-version contract tests |
+| Rollback | Recovery within 10 minutes | Timed rehearsal |
+| Security | Deploy only verified artifacts | Digest, signature, provenance policy |
+| Observability | Able to distinguish stable/candidate | Release/version labels |
+| Cost | Peak overlap stays within budget | Resource/cost estimate |
+| Audit | Every promotion/rollback records actor and timestamp | Release record |
 
-### 3.2. Phân biệt yêu cầu bắt buộc và mong muốn
+### 3.2. Distinguishing Mandatory and Desired Requirements
 
-Đánh dấu từng điều kiện:
+Label each condition:
 
-- **Must:** không đạt thì release không được tiếp tục.
-- **Should:** cần đạt, ngoại lệ phải có owner và lý do.
-- **Could:** cải thiện nếu ngân sách và nền tảng cho phép.
+- **Must:** if unmet, the release must not proceed.
+- **Should:** expected to be met; exceptions require an owner and justification.
+- **Could:** improvements if budget and platform permit.
 
-Ví dụ:
-- Data integrity là Must.
-- Có actual traffic share theo version là Must nếu chọn Canary.
-- Giữ hai full environment warm có thể là Should vì tăng chi phí.
-- Tự động phân tích anomaly nâng cao có thể là Could nếu vẫn có gate thủ công đáng tin cậy.
+For example:
+- Data integrity is a Must.
+- Per-version actual traffic share visibility is a Must if Canary is chosen.
+- Keeping two full warm environments may be a Should because it increases cost.
+- Automated advanced anomaly analysis may be a Could if reliable manual gates remain in place.
 
-### 3.3. Phát hiện điều kiện loại trừ
+### 3.3. Identifying Disqualifying Conditions
 
-Một số yêu cầu có thể loại trừ chiến lược trước khi chấm điểm:
+Some requirements can disqualify a strategy before scoring:
 
-- Nếu không thể chạy hai version đồng thời và downtime được chấp nhận, Recreate có thể là lựa chọn thực tế.
-- Nếu cần traffic split theo request nhưng gateway không hỗ trợ và không có router khác, Canary theo weight không khả thi.
-- Nếu database v2 ghi format mà v1 không đọc được, mọi chiến lược có mixed-version window đều cần thay đổi thứ tự migration hoặc compatibility trước.
-- Nếu capacity không đủ cho hai environment, Blue-Green full footprint có thể vượt budget.
-- Nếu không thể xác minh candidate health theo version, không nên tự động promotion theo metric tổng.
+- If two versions cannot run concurrently and downtime is acceptable, Recreate may be a practical choice.
+- If per-request traffic splitting is required but the gateway does not support it and no alternative router exists, weight-based Canary is not feasible.
+- If v2 writes a database format that v1 cannot read, any strategy with a mixed-version window requires changing migration ordering or adding compatibility first.
+- If capacity is insufficient for two environments, full-footprint Blue-Green may exceed budget.
+- If candidate health cannot be verified per version, automated promotion based on aggregate metrics should not be used.
 
-Ghi rõ điều kiện loại trừ trong dossier; đừng che giấu bằng điểm số.
+Document disqualifying conditions explicitly in the dossier; do not mask them with scores.
 
-## 4. Lập baseline trước release
+## 4. Establishing a Pre-Release Baseline
 
-### 4.1. Baseline cần đo
+### 4.1. Baseline Measurements Required
 
-Trước khi deploy candidate, thu thập ít nhất một cửa sổ baseline đại diện:
+Before deploying the candidate, collect at least one representative baseline window:
 
-- Request rate và traffic mix.
-- Error rate theo endpoint.
+- Request rate and traffic mix.
+- Error rate per endpoint.
 - p50/p95/p99 latency.
-- CPU/memory và restart.
-- Database connection, query latency, lock và saturation.
-- Redis hit/miss, latency và eviction.
-- Queue age/lag, retry và DLQ.
+- CPU/memory and restarts.
+- Database connections, query latency, locks, and saturation.
+- Redis hit/miss, latency, and evictions.
+- Queue age/lag, retries, and DLQ.
 - Search indexing delay.
 - Business success rate.
-- Actual active replica và capacity headroom.
+- Actual active replicas and capacity headroom.
 
-### 4.2. Baseline manifest
+### 4.2. Baseline Manifest
 
-Ghi nhận:
+Record:
 
-| Metadata | Giá trị cần lưu |
+| Metadata | Value to Record |
 |---|---|
-| Release ID | Mã release duy nhất |
-| Stable image | Registry URI và digest |
-| Config revision | ID/version của cấu hình |
-| Schema version | Migration hiện tại |
-| Event schema | Version producer/consumer |
+| Release ID | Unique release identifier |
+| Stable image | Registry URI and digest |
+| Config revision | Configuration ID/version |
+| Schema version | Current migration |
+| Event schema | Producer/consumer version |
 | Gateway revision | Route/controller revision |
-| Feature flags | Snapshot revision và scope |
+| Feature flags | Snapshot revision and scope |
 | Dataset | Fixture version/seed |
 | Traffic profile | Request mix, RPS, duration |
 | Cluster | Version, region, node pool |
-| Dependency | PostgreSQL/Redis/queue version hoặc tier |
-| Start time | Timestamp và timezone |
+| Dependency | PostgreSQL/Redis/queue version or tier |
+| Start time | Timestamp and timezone |
 
-Không lưu secret value hoặc dữ liệu cá nhân thô trong manifest.
+Do not store secret values or raw personal data in the manifest.
 
-### 4.3. Ví dụ Run Manifest
+### 4.3. Example Run Manifest
 
 ```yaml
 run:
@@ -222,71 +222,71 @@ run:
   environment: lab-catalog-capstone
 ```
 
-Digest và ID là dữ liệu giả lập. Khi thực hành, dùng digest thật được build và verify trong lab.
+Digests and IDs are placeholder data. When practicing, use real digests built and verified in the lab.
 
-## 5. Phân tích capacity và chi phí
+## 5. Capacity and Cost Analysis
 
-### 5.1. Tính capacity baseline
+### 5.1. Calculating Baseline Capacity
 
-Giả sử 6 API Pod có thể phục vụ peak 1.200 RPS khi p95 vẫn trong SLO. Trong thực tế, cần xác minh bằng load test và không mặc định tải phân phối đều.
+Assume 6 API Pods can serve a peak of 1,200 RPS while keeping p95 within SLO. In practice, verify this with load testing and do not assume traffic distributes evenly.
 
-Tính request load trung bình trên mỗi Pod theo giả định phân phối đều:
+Calculate average request load per Pod under an even distribution assumption:
 
 \[
 1200 / 6 = 200 \text{ RPS/Pod}
 \]
 
-Nếu cần giữ stable đủ sức chịu toàn peak khi candidate bị loại, stable fleet phải có capacity tối thiểu tương đương 1.200 RPS, cộng headroom theo chính sách của tổ chức.
+If stable must retain enough capacity to handle full peak load when the candidate is removed, the stable fleet must have a minimum capacity equivalent to 1,200 RPS, plus headroom per organizational policy.
 
-Không lấy tổng capacity lý thuyết làm capacity an toàn nếu database hoặc Redis đã bão hòa trước API.
+Do not treat theoretical aggregate capacity as safe capacity if the database or Redis saturates before the API.
 
-### 5.2. Capacity trong Rolling Update
+### 5.2. Capacity During Rolling Update
 
-Rolling Update có thể chạy thêm Pod theo **maxSurge**. Nếu 6 replica và **maxSurge: 2**, trong giai đoạn overlap có thể cần tối đa 8 Pod, tùy controller và trạng thái rollout.
+Rolling Update may run additional Pods according to **maxSurge**. With 6 replicas and **maxSurge: 2**, up to 8 Pods may run during the overlap phase, depending on the controller and rollout state.
 
-Tính:
-- CPU/memory request và limit của 8 Pod.
-- Database connection pool tổng của 8 Pod.
-- Redis connection tổng.
-- Tổng concurrent request.
-- HPA min/max và quota.
-- Node capacity để schedule Pod surge.
+Calculate:
+- CPU/memory requests and limits for 8 Pods.
+- Total database connection pool across 8 Pods.
+- Total Redis connections.
+- Total concurrent requests.
+- HPA min/max and quotas.
+- Node capacity to schedule surge Pods.
 
-Nếu mỗi Pod có pool tối đa 40 connection, upper bound cấu hình là 320 connection khi 8 Pod cùng đạt pool max. Đây là upper bound theo cấu hình, không phải dự báo connection thực tế. So sánh với connection budget của PostgreSQL và các workload khác.
+If each Pod has a max pool of 40 connections, the configured upper bound is 320 connections when all 8 Pods hit pool max simultaneously. This is a configuration upper bound, not a forecast of actual connections. Compare this against the PostgreSQL connection budget and other workloads.
 
-### 5.3. Capacity trong Blue-Green
+### 5.3. Capacity During Blue-Green
 
-Blue-Green có thể giữ 6 Pod Blue và 6 Pod Green cùng chạy, tổng 12 Pod trước cutover hoặc trong rollback window.
+Blue-Green may keep 6 Blue Pods and 6 Green Pods running concurrently, totaling 12 Pods before cutover or during the rollback window.
 
-Tính:
-- Peak CPU/memory của cả hai fleet.
-- Connection pool của cả hai.
+Calculate:
+- Peak CPU/memory of both fleets.
+- Connection pools of both fleets.
 - Cache warm-up.
-- Traffic test tới Green.
-- Chi phí giữ Green warm.
-- Capacity khi Blue phải nhận lại toàn bộ traffic sau rollback.
+- Test traffic to Green.
+- Cost of keeping Green warm.
+- Capacity when Blue must absorb all traffic again after rollback.
 
-Nếu database shared, Blue-Green không nhân đôi database capacity nhưng cả hai API version có thể cùng tiêu thụ connection và query throughput.
+If the database is shared, Blue-Green does not double database capacity, yet both API versions can consume connections and query throughput concurrently.
 
-### 5.4. Capacity trong Canary
+### 5.4. Capacity During Canary
 
-Canary thường cần candidate footprint nhỏ hơn full Blue-Green, nhưng traffic share không đồng nghĩa instance share.
+Canary typically requires a smaller candidate footprint than full Blue-Green, but traffic share does not equal instance share.
 
-Ví dụ candidate nhận 10% request:
-- Candidate vẫn có thể cần ít nhất một Pod.
-- Một số endpoint nặng có thể chiếm phần lớn tài nguyên.
-- Sticky session hoặc long-lived connection có thể làm traffic share lệch.
-- Candidate có thể tạo connection pool tối thiểu dù chỉ nhận ít request.
+For example, if the candidate receives 10% of requests:
+- The candidate may still need at least one Pod.
+- Heavy endpoints may consume a disproportionate share of resources.
+- Sticky sessions or long-lived connections may skew traffic share.
+- The candidate may open a minimum connection pool even when receiving few requests.
 
-Đo actual request share và resource consumption theo version thay vì suy ra số Pod từ phần trăm routing.
+Measure actual request share and resource consumption per version instead of inferring Pod count from routing percentage.
 
-### 5.5. Resource worksheet
+### 5.5. Resource Worksheet
 
-Điền bảng sau cho mỗi chiến lược:
+Complete the following table for each strategy:
 
 | Resource | Baseline | Recreate peak | Rolling peak | Blue-Green peak | Canary peak |
 |---|---:|---:|---:|---:|---:|
-| API Pod | 6 | | | | |
+| API Pods | 6 | | | | |
 | CPU request | | | | | |
 | Memory request | | | | | |
 | DB connections | | | | | |
@@ -296,219 +296,219 @@ Ví dụ candidate nhận 10% request:
 | Gateway/backend resources | | | | | |
 | Estimated cost | | | | | |
 
-Không điền bằng phỏng đoán nếu có thể đo. Nếu dùng giả định, đánh dấu là estimate và nêu cách kiểm chứng.
+Do not fill in by guessing if measurement is possible. When using assumptions, mark them as estimates and state how to verify them.
 
-## 6. So sánh bốn chiến lược trên cùng dịch vụ
+## 6. Comparing the Four Strategies on the Same Service
 
 ### 6.1. Recreate
 
-**Cách thực hiện:** dừng v1, triển khai v2, đợi readiness rồi mở traffic.
+**Execution:** stop v1, deploy v2, wait for readiness, then reopen traffic.
 
-Ưu điểm:
-- Cách vận hành tương đối đơn giản.
-- Không phải duy trì hai fleet ứng dụng lâu.
-- Không có thời gian API v1/v2 cùng phục vụ nếu trình tự dừng trước tạo sau được thực hiện đúng.
-- Có thể phù hợp khi thay đổi không tương thích và có maintenance window.
+Pros:
+- Relatively simple to operate.
+- Does not require maintaining two application fleets for long.
+- No window where API v1 and v2 serve concurrently if stop-before-create ordering is executed properly.
+- May fit incompatible changes when a maintenance window is available.
 
-Nhược điểm:
-- Có khoảng trống phục vụ request.
-- Request đang xử lý có thể bị gián đoạn.
-- Client retry có thể tạo duplicate nếu thao tác không idempotent.
-- Rollback cần triển khai lại v1 và kiểm tra state v2 đã ghi.
-- Không phù hợp với downtime tolerance rất thấp.
+Cons:
+- Creates a gap in request serving.
+- In-flight requests may be interrupted.
+- Client retries may create duplicates if operations are not idempotent.
+- Rollback requires redeploying v1 and inspecting state written by v2.
+- Unsuitable for very low downtime tolerance.
 
-Rủi ro riêng:
-- Database migration đã chạy nhưng v2 không khởi động.
-- API tạm không có endpoint Ready.
-- Client retry làm tăng tải sau khi service trở lại.
-- Worker/queue vẫn tiếp tục xử lý event theo version cũ.
+Specific risks:
+- Database migration ran, but v2 fails to start.
+- API temporarily has no Ready endpoints.
+- Client retries cause a load spike after the service returns.
+- Workers/queues continue processing events under the old version.
 
 ### 6.2. Rolling Update
 
-**Cách thực hiện:** thay Pod v1 bằng v2 từng bước, giữ Service và controller quản lý replicas.
+**Execution:** replace v1 Pods with v2 incrementally, keeping the Service and controller managing replicas.
 
-Ưu điểm:
-- Giảm hoặc tránh downtime nếu readiness, capacity và app compatibility đúng.
-- Không cần hai môi trường đầy đủ.
-- Dễ dùng với Deployment stateless.
-- Có controller progress và rollout history.
+Pros:
+- Reduces or avoids downtime if readiness, capacity, and app compatibility are configured properly.
+- Does not require two full environments.
+- Easy to use with stateless Deployments.
+- Provides controller progress tracking and rollout history.
 
-Nhược điểm:
-- Hai version cùng tồn tại trong thời gian rollout.
-- Cần version compatibility cho database, cache, event và API.
-- Pod surge làm tăng resource/connection.
-- Rollout có thể bị kẹt nếu candidate không Ready.
-- Traffic share không nhất thiết theo phần trăm chính xác.
+Cons:
+- Two versions coexist during rollout.
+- Requires version compatibility across database, cache, events, and API.
+- Pod surge increases resource and connection usage.
+- Rollout can stall if candidate Pods fail to become Ready.
+- Traffic share does not necessarily match an exact percentage.
 
-Rủi ro riêng:
-- v2 ghi data v1 không đọc được.
-- Worker v1 nhận event v2.
-- HPA scale và surge cùng lúc vượt quota.
-- Pod Ready nhưng business operation lỗi.
+Specific risks:
+- v2 writes data that v1 cannot read.
+- Worker v1 receives v2 events.
+- HPA scaling and surge occur simultaneously, exceeding quotas.
+- Pods become Ready while business operations fail.
 
 ### 6.3. Blue-Green
 
-**Cách thực hiện:** triển khai Green riêng, test, sau đó chuyển route từ Blue sang Green; giữ Blue cho rollback.
+**Execution:** deploy Green separately, test it, then switch routes from Blue to Green; keep Blue for rollback.
 
-Ưu điểm:
-- Green có thể được kiểm thử trước khi nhận user traffic.
-- Cutover có thể nhanh nếu routing primitive phù hợp.
-- Có môi trường Blue sẵn để chuyển lại.
-- Dễ phân biệt resource và release version.
+Pros:
+- Green can be tested before receiving user traffic.
+- Cutover can be fast if suitable routing primitives are available.
+- Blue environment remains ready to switch back to.
+- Easy to distinguish resources and release versions.
 
-Nhược điểm:
-- Có thể gần gấp đôi application capacity trong overlap.
-- Cần routing/cutover mechanism rõ.
-- Database, cache và event state vẫn có thể dùng chung.
-- Route switch không đảo ngược side effect đã commit.
-- Nếu Green ghi data không tương thích, chuyển về Blue có thể làm lỗi tăng.
+Cons:
+- May nearly double application capacity during overlap.
+- Requires a clear routing/cutover mechanism.
+- Database, cache, and event state may still be shared.
+- Switching routes does not reverse committed side effects.
+- If Green writes incompatible data, switching back to Blue can increase errors.
 
-Rủi ro riêng:
-- Blue và Green cùng ghi dữ liệu không có single-writer.
-- Cache namespace khác nhau tạo cache miss.
-- Cutover route chưa hội tụ đồng đều.
-- Giữ Blue quá lâu gây chi phí nhưng xóa sớm làm mất đường rollback.
+Specific risks:
+- Blue and Green write data concurrently without single-writer coordination.
+- Separate cache namespaces cause cache misses.
+- Cutover routes do not converge uniformly.
+- Keeping Blue too long incurs cost, while deleting it early removes the rollback path.
 
 ### 6.4. Canary
 
-**Cách thực hiện:** candidate nhận một phần traffic hoặc cohort nhỏ, sau đó tăng dần khi các health gate đạt.
+**Execution:** candidate receives a small portion of traffic or a small cohort, then increases gradually as health gates pass.
 
-Ưu điểm:
-- Giới hạn blast radius ban đầu.
-- Có thể quan sát candidate với traffic thật.
-- Có thể pause hoặc đưa weight về 0 khi guardrail fail.
-- Phù hợp với release cần giảm rủi ro regression.
+Pros:
+- Limits initial blast radius.
+- Allows observing candidate under real traffic.
+- Can pause or set weight to 0 when guardrails fail.
+- Suitable for releases requiring regression risk reduction.
 
-Nhược điểm:
-- Cần routing/cohort capability.
-- Cần telemetry theo version và đủ sample.
-- Tăng độ phức tạp phân tích.
-- Stable và candidate cùng chạy nên vẫn có mixed-version risk.
-- Actual traffic share có thể khác configured weight.
+Cons:
+- Requires routing/cohort capability.
+- Requires per-version telemetry and sufficient sample size.
+- Increases analytical complexity.
+- Stable and candidate run concurrently, so mixed-version risk still exists.
+- Actual traffic share may differ from configured weight.
 
-Rủi ro riêng:
-- Candidate chỉ nhận sample không đại diện.
-- Error rate tổng che lỗi candidate.
-- Long-lived connection giữ backend cũ.
-- Candidate đã ghi dữ liệu trước khi rollback route.
+Specific risks:
+- Candidate receives an unrepresentative sample.
+- Aggregate error rate masks candidate errors.
+- Long-lived connections remain pinned to the old backend.
+- Candidate writes data before route rollback occurs.
 
-### 6.5. Bảng so sánh tổng hợp
+### 6.5. Summary Comparison Table
 
-| Tiêu chí | Recreate | Rolling Update | Blue-Green | Canary |
+| Criterion | Recreate | Rolling Update | Blue-Green | Canary |
 |---|---|---|---|---|
-| Downtime | Có thể có downtime | Thường thấp nếu cấu hình đúng | Có thể rất thấp khi cutover tốt | Thường thấp |
-| Peak resource | Thấp hơn khi không overlap | Tăng theo surge | Thường cao nhất | Tăng theo candidate footprint |
-| Blast radius | Có thể toàn dịch vụ khi switch | Tăng dần theo Pod | Có thể toàn traffic khi cutover | Giới hạn theo cohort/weight |
-| Mixed-version window | Thấp hoặc không có ở API tier | Có | Có | Có |
-| Routing complexity | Thấp | Thấp-vừa | Vừa-cao | Cao |
-| Rollback code | Redeploy v1 | Rollout về revision trước | Route về Blue | Candidate weight về 0 |
-| Data rollback | Không tự động | Không tự động | Không tự động | Không tự động |
-| Observability cần có | Availability timeline | Version-aware health | Blue/Green health và route | Version-aware metrics và sample |
-| Phù hợp | Maintenance window | Stateless, backward-compatible | Cần cutover rõ, đủ capacity | Cần giảm blast radius và có telemetry |
+| Downtime | May incur downtime | Typically low if configured properly | Can be very low with clean cutover | Typically low |
+| Peak resource | Lower without overlap | Increases by surge | Typically highest | Increases by candidate footprint |
+| Blast radius | Potentially entire service on switch | Incremental per Pod | Potentially all traffic at cutover | Limited by cohort/weight |
+| Mixed-version window | Low or none at API tier | Yes | Yes | Yes |
+| Routing complexity | Low | Low–moderate | Moderate–high | High |
+| Code rollback | Redeploy v1 | Roll back to previous revision | Route back to Blue | Set candidate weight to 0 |
+| Data rollback | Not automatic | Not automatic | Not automatic | Not automatic |
+| Required observability | Availability timeline | Version-aware health | Blue/Green health and routing | Version-aware metrics and sample size |
+| Best suited for | Maintenance windows | Stateless, backward-compatible | Clear cutover needed, sufficient capacity | Blast radius reduction with telemetry |
 
-Không dùng bảng này như xếp hạng cố định. Điểm thực tế phụ thuộc controller, gateway, dữ liệu, tải, quota và năng lực vận hành.
+Do not treat this table as a fixed ranking. Actual suitability depends on the controller, gateway, data, load, quotas, and operational capability.
 
-## 7. Thiết kế tương thích dữ liệu trước rollout
+## 7. Designing Pre-Rollout Data Compatibility
 
-### 7.1. Database expand-contract
+### 7.1. Database Expand-Contract
 
-Với field **normalized_name**, kế hoạch có thể là:
+For the **normalized_name** field, the plan can be:
 
-1. Migration expand: thêm column nullable và index phù hợp.
-2. Deploy code tương thích: v1 không lỗi khi column tồn tại; v2 đọc được cả record cũ và mới.
-3. Backfill: tính normalized name cho record cũ theo batch có checkpoint.
-4. Chuyển writer: v2 ghi field mới sau khi consumer/reader cần thiết đã tương thích.
-5. Xác minh: so số record, null count, checksum và business invariant.
-6. Contract: chỉ đặt NOT NULL hoặc bỏ field cũ sau rollback window và khi không còn v1 phụ thuộc.
+1. Expand migration: add a nullable column and appropriate index.
+2. Deploy compatible code: v1 does not fail when the column exists; v2 can read both old and new records.
+3. Backfill: compute normalized names for existing records in checkpointed batches.
+4. Switch writers: v2 writes the new field after required consumers/readers are compatible.
+5. Verify: compare record counts, null counts, checksums, and business invariants.
+6. Contract: apply NOT NULL or drop old fields only after the rollback window closes and no v1 dependencies remain.
 
-Không chạy migration destructive trước khi xác minh mọi version đang hoạt động.
+Do not run destructive migrations before verifying all active versions.
 
-### 7.2. Event schema compatibility
+### 7.2. Event Schema Compatibility
 
-V2 thêm metadata version vào **ProductUpdated**. Cần:
-- Consumer v1 bỏ qua field không biết nếu schema contract cho phép.
-- Producer không gửi enum/value mới mà consumer v1 xử lý sai.
-- Có schema registry hoặc contract test nếu phù hợp.
-- Event có ID và idempotency key.
-- Outbox/retry không làm mất event.
-- DLQ và replay được kiểm soát.
+v2 adds version metadata to **ProductUpdated**. Requirements:
+- Consumer v1 ignores unknown fields if allowed by the schema contract.
+- Producer must not send new enums/values that consumer v1 mishandles.
+- Use a schema registry or contract tests where appropriate.
+- Events carry an ID and idempotency key.
+- Outbox/retries must not drop events.
+- DLQ and replay are controlled.
 
-Nếu worker chưa được cập nhật, hãy giữ payload tương thích hoặc phát hành worker tương thích trước khi bật producer behavior mới.
+If the worker has not been updated yet, keep the payload compatible or release a compatible worker before enabling new producer behavior.
 
-### 7.3. Cache migration
+### 7.3. Cache Migration
 
-Prefix mới **catalog:v2:** cần có kế hoạch:
-- v2 có thể đọc cache v1 hay luôn fallback database?
-- Có thể warm cache mới trước traffic không?
-- Cache miss có làm database vượt capacity?
-- v1 có tiếp tục ghi cache cũ không?
-- Khi nào được xóa namespace cũ?
-- Rollback có đọc được cache/state hiện tại không?
+The new **catalog:v2:** prefix requires a plan:
+- Can v2 read v1 cache entries or always fall back to the database?
+- Can the new cache be warmed before receiving traffic?
+- Will cache misses push the database beyond capacity?
+- Will v1 continue writing to the old cache?
+- When can the old namespace be deleted?
+- Can rollback read current cache/state?
 
-Một lựa chọn là dual-read trong thời gian chuyển đổi, nhưng cần tránh stale data và cache stampede.
+One option is dual-read during the transition period, while avoiding stale data and cache stampedes.
 
-### 7.4. Session và API contract
+### 7.4. Session and API Contract
 
-Xác nhận:
-- Response v2 giữ các field v1 consumer đang dùng.
-- API client cũ vẫn hoạt động.
-- Pagination/cursor không đổi semantics ngoài kế hoạch.
-- Session/token format tương thích.
-- Feature flag mặc định an toàn.
-- Error response và retry semantics không gây duplicate update.
+Confirm:
+- v2 responses retain fields still used by v1 consumers.
+- Legacy API clients continue working.
+- Pagination/cursor semantics do not change unexpectedly.
+- Session/token formats remain compatible.
+- Feature flags have safe defaults.
+- Error responses and retry semantics do not cause duplicate updates.
 
-### 7.5. Compatibility matrix cần đính kèm
+### 7.5. Compatibility Matrix to Attach
 
-| Producer/Writer | Consumer/Reader | Kết quả | Evidence |
+| Producer/Writer | Consumer/Reader | Result | Evidence |
 |---|---|---|---|
-| API v1 | Schema expand | | |
-| API v2 | Schema expand | | |
+| API v1 | Expanded schema | | |
+| API v2 | Expanded schema | | |
 | API v2 event | Worker v1 | | |
 | API v2 event | Worker v2 | | |
 | Cache v1 value | API v2 | | |
 | Cache v2 value | API v1 | | |
-| Data do v2 ghi | API v1 rollback | | |
+| Data written by v2 | API v1 rollback | | |
 
-Nếu một tổ hợp không tương thích, hãy thay đổi thứ tự release hoặc giữ feature chưa bật cho đến khi compatibility đạt.
+If any combination is incompatible, change the release order or keep the feature disabled until compatibility is achieved.
 
-## 8. Chấm điểm lựa chọn chiến lược
+## 8. Scoring Strategy Selection
 
-### 8.1. Xác định tiêu chí và trọng số
+### 8.1. Defining Criteria and Weights
 
-Ví dụ trọng số cho Catalog API:
+Example weights for Catalog API:
 
-| Tiêu chí | Trọng số | Câu hỏi |
+| Criterion | Weight | Question |
 |---|---:|---|
-| Availability/downtime | 25% | Có đáp ứng downtime tolerance? |
-| Data compatibility/rollback | 20% | Có bảo vệ state và đường phục hồi? |
-| Blast radius | 15% | Có giới hạn ảnh hưởng khi candidate lỗi? |
-| Capacity/cost | 15% | Có nằm trong resource/cost budget? |
-| Operational complexity | 10% | Đội ngũ có vận hành được? |
-| Observability/control | 10% | Có đủ dữ liệu để quyết định? |
-| Release speed | 5% | Có đạt thời gian release cần thiết? |
-| **Tổng** | **100%** | |
+| Availability/downtime | 25% | Does it meet the downtime tolerance? |
+| Data compatibility/rollback | 20% | Does it protect state and the recovery path? |
+| Blast radius | 15% | Does it limit impact if the candidate fails? |
+| Capacity/cost | 15% | Does it fit within the resource/cost budget? |
+| Operational complexity | 10% | Can the team operate it reliably? |
+| Observability/control | 10% | Is there sufficient data to make decisions? |
+| Release speed | 5% | Does it meet required release times? |
+| **Total** | **100%** | |
 
-Trọng số là ví dụ. Người học có thể điều chỉnh nhưng phải giải thích vì sao. Không thay trọng số sau khi xem điểm để ép một chiến lược thắng.
+Weights are illustrative. Learners may adjust them but must justify why. Do not alter weights after seeing scores to force a particular strategy to win.
 
-### 8.2. Thang điểm
+### 8.2. Rating Scale
 
-Dùng thang 1–5:
+Use a 1–5 scale:
 
-| Điểm | Ý nghĩa |
+| Rating | Meaning |
 |---:|---|
-| 1 | Không đáp ứng hoặc rủi ro không thể chấp nhận |
-| 2 | Đáp ứng yếu, cần thay đổi lớn hoặc exception |
-| 3 | Đáp ứng một phần, có mitigation rõ |
-| 4 | Đáp ứng tốt, còn rủi ro kiểm soát được |
-| 5 | Đáp ứng rất tốt với evidence phù hợp |
+| 1 | Does not meet requirement or unacceptable risk |
+| 2 | Weakly meets requirement; needs major changes or exceptions |
+| 3 | Partially meets requirement with clear mitigations |
+| 4 | Meets requirement well with controllable residual risk |
+| 5 | Meets requirement very well with supporting evidence |
 
-Điểm cao nghĩa là tốt hơn theo tiêu chí. Với tiêu chí complexity, điểm 5 nghĩa là dễ vận hành hơn.
+Higher scores are better for each criterion. For complexity/simplicity, a score of 5 means easier to operate.
 
-### 8.3. Bảng chấm điểm mẫu
+### 8.3. Sample Scoring Table
 
-Bảng dưới đây là ví dụ minh họa để học cách lập luận, không phải kết quả đo của Catalog API. Người học phải tự chấm sau khi hoàn thành capacity, compatibility và routing assessment.
+The table below is an illustrative example to teach reasoning, not measured results for Catalog API. Learners must score independently after completing capacity, compatibility, and routing assessments.
 
-| Tiêu chí | Trọng số | Recreate | Rolling | Blue-Green | Canary |
+| Criterion | Weight | Recreate | Rolling | Blue-Green | Canary |
 |---|---:|---:|---:|---:|---:|
 | Availability | 25 | 1 | 4 | 5 | 5 |
 | Data compatibility/rollback | 20 | 2 | 3 | 3 | 3 |
@@ -518,45 +518,45 @@ Bảng dưới đây là ví dụ minh họa để học cách lập luận, kh�
 | Observability/control | 10 | 2 | 3 | 4 | 5 |
 | Release speed | 5 | 4 | 4 | 4 | 3 |
 
-Tính điểm tổng có trọng số:
+Compute the weighted total score:
 
 \[
 Score = \sum_{i=1}^{n} Weight_i \times \frac{Rating_i}{5}
 \]
 
-Với trọng số dạng phần trăm, chia tổng cho 100 để đưa điểm về thang 1–5. Có thể tính bằng spreadsheet hoặc bảng tính.
+With percentage weights, divide the sum by 100 to normalize to a 1–5 scale. A spreadsheet or calculation table can be used.
 
-Không để điểm tổng che điều kiện Must. Nếu một chiến lược không đạt downtime requirement hoặc không có đường rollback dữ liệu, chiến lược đó có thể bị loại dù điểm tổng cao.
+Do not let a total score override a Must requirement. If a strategy fails the downtime requirement or lacks a data rollback path, it can be disqualified despite a high total score.
 
-### 8.4. Sensitivity analysis
+### 8.4. Sensitivity Analysis
 
-Thử thay đổi giả định:
-- Nếu downtime tolerance tăng từ 30 giây lên 10 phút, lựa chọn có đổi không?
-- Nếu quota không đủ chạy Blue và Green cùng lúc, điểm Blue-Green thay đổi thế nào?
-- Nếu gateway không hỗ trợ traffic split, Canary có còn khả thi không?
-- Nếu v1 không đọc được dữ liệu v2 ghi, điều kiện nào phải sửa trước?
-- Nếu peak traffic tăng gấp đôi, stable có đủ capacity khi rollback không?
-- Nếu release cadence tăng lên mỗi ngày, chi phí vận hành chiến lược nào trở nên đáng kể?
+Test changing assumptions:
+- If downtime tolerance increases from 30 seconds to 10 minutes, does the choice change?
+- If quota is insufficient to run Blue and Green concurrently, how does Blue-Green's score change?
+- If the gateway does not support traffic splitting, is Canary still viable?
+- If v1 cannot read data written by v2, what condition must be fixed first?
+- If peak traffic doubles, does stable have enough capacity during rollback?
+- If release cadence increases to daily, which strategy's operational cost becomes significant?
 
-Một quyết định tốt nêu rõ vùng giả định mà nó còn đúng.
+A sound decision explicitly states the envelope of assumptions under which it remains valid.
 
-## 9. Mẫu hồ sơ quyết định
+## 9. Decision Dossier Template
 
-Dossier cần đủ thông tin để reviewer có thể hiểu, phản biện và thực hiện quyết định.
+The dossier must contain enough information for a reviewer to understand, challenge, and execute the decision.
 
-### 9.1. Decision summary
+### 9.1. Decision Summary
 
-Điền:
-- Service và release.
-- Chiến lược chính được chọn.
-- Chiến lược dự phòng.
-- Hai hoặc ba lý do quan trọng nhất.
-- Điều kiện Must.
-- Rủi ro còn lại.
-- Người sở hữu quyết định.
-- Ngày review và thời hạn hiệu lực.
+Fill in:
+- Service and release.
+- Selected primary strategy.
+- Fallback strategy.
+- Two or three most important reasons.
+- Must conditions.
+- Residual risks.
+- Decision owner.
+- Review date and validity period.
 
-### 9.2. Requirement register
+### 9.2. Requirement Register
 
 | ID | Requirement | Must/Should/Could | Metric/threshold | Owner | Evidence |
 |---|---|---|---|---|---|
@@ -569,9 +569,9 @@ Dossier cần đủ thông tin để reviewer có thể hiểu, phản biện v�
 | R-07 | Cost | Should | | | |
 | R-08 | Auditability | Should | | | |
 
-### 9.3. Architecture and dependency map
+### 9.3. Architecture and Dependency Map
 
-Đính kèm:
+Attach:
 - Component diagram.
 - Request flow.
 - Event flow.
@@ -579,156 +579,156 @@ Dossier cần đủ thông tin để reviewer có thể hiểu, phản biện v�
 - Database/schema ownership.
 - Routing control point.
 - Observability path.
-- External dependency và quota.
+- External dependencies and quotas.
 
-### 9.4. Strategy comparison
+### 9.4. Strategy Comparison
 
-Với từng chiến lược, ghi:
-- Cách triển khai cụ thể trên nền tảng đã chọn.
-- Downtime và traffic behavior.
+For each strategy, document:
+- Specific implementation on the chosen platform.
+- Downtime and traffic behavior.
 - Peak resource/cost.
 - Mixed-version window.
 - Data compatibility.
-- Health gate.
+- Health gates.
 - Rollback steps.
-- Rủi ro và mitigation.
-- Điều kiện loại trừ.
+- Risks and mitigations.
+- Disqualifying conditions.
 
-### 9.5. Decision rationale
+### 9.5. Decision Rationale
 
-Trả lời:
-1. Vì sao chiến lược được chọn đáp ứng Must?
-2. Vì sao các lựa chọn còn lại kém phù hợp hơn trong giả định hiện tại?
-3. Rủi ro nào vẫn tồn tại?
-4. Bằng chứng nào cần thu trước production?
-5. Giả định nào nếu thay đổi sẽ làm quyết định đổi?
+Answer:
+1. Why does the chosen strategy satisfy all Must requirements?
+2. Why are the remaining options less suitable under current assumptions?
+3. What risks remain?
+4. What evidence must be gathered before production?
+5. Which changed assumptions would alter the decision?
 
-## 10. Kế hoạch release mẫu theo giai đoạn
+## 10. Phased Sample Release Plan
 
-Một release plan nên định nghĩa gate trước khi thực thi.
+A release plan should define gates before execution.
 
-### Giai đoạn A — Prepare
+### Phase A — Prepare
 
-- Chốt source commit và artifact digest.
-- Verify signature, provenance, SBOM và vulnerability policy.
-- Review config và feature flag.
-- Hoàn tất expand migration.
-- Xác nhận v1/v2 compatibility.
-- Kiểm tra quota và capacity.
-- Xác minh backup/restore hoặc recovery point.
-- Kiểm tra dashboard và alert.
-- Xác định release owner và incident contact.
+- Lock down source commit and artifact digest.
+- Verify signature, provenance, SBOM, and vulnerability policy.
+- Review configuration and feature flags.
+- Complete expand migration.
+- Confirm v1/v2 compatibility.
+- Check quotas and capacity.
+- Verify backup/restore or recovery points.
+- Check dashboards and alerts.
+- Identify release owner and incident contact.
 
-**Gate A:** không còn blocker về artifact, data compatibility, capacity hoặc observability.
+**Gate A:** no remaining blockers on artifacts, data compatibility, capacity, or observability.
 
-### Giai đoạn B — Deploy candidate
+### Phase B — Deploy Candidate
 
-- Deploy candidate theo strategy.
-- Chờ readiness/startup health.
-- Chạy smoke test và contract test.
-- Kiểm tra dependency access và permissions.
-- Xác minh image digest thực tế.
-- Không tăng traffic khi candidate chưa đạt health gate.
+- Deploy candidate according to the strategy.
+- Wait for readiness/startup health.
+- Run smoke tests and contract tests.
+- Check dependency access and permissions.
+- Verify actual image digest.
+- Do not increase traffic until the candidate passes health gates.
 
-**Gate B:** candidate healthy và đúng artifact/config đã phê duyệt.
+**Gate B:** candidate is healthy and running the approved artifact/config.
 
-### Giai đoạn C — Observe
+### Phase C — Observe
 
-Theo dõi:
-- Error rate theo version.
+Monitor:
+- Per-version error rate.
 - p95/p99 latency.
-- Request/traffic share thực tế.
+- Actual request/traffic share.
 - Database/Redis saturation.
-- Queue lag/retry/DLQ.
-- Business invariant.
-- Pod restart/readiness.
+- Queue lag/retries/DLQ.
+- Business invariants.
+- Pod restarts/readiness.
 - Resource headroom.
 - Data compatibility.
 
-**Gate C:** đủ sample và observation window; mọi metric Must nằm trong threshold.
+**Gate C:** sufficient samples and observation window completed; all Must metrics are within thresholds.
 
-### Giai đoạn D — Promote hoặc rollback
+### Phase D — Promote or Rollback
 
-Nếu đạt:
-- Tăng traffic hoặc hoàn tất rollout theo từng bước.
-- Xác minh stable/candidate version distribution.
-- Giữ rollback artifact và config.
-- Theo dõi sau promotion.
+If passed:
+- Increase traffic or complete rollout step by step.
+- Verify stable/candidate version distribution.
+- Retain rollback artifacts and configs.
+- Monitor post-promotion.
 
-Nếu fail:
+If failed:
 - Pause.
-- Giảm candidate exposure hoặc rollback theo runbook.
-- Kiểm tra in-flight connection/event.
-- Xác minh dữ liệu và side effect.
-- Ghi incident/release record.
+- Reduce candidate exposure or roll back per runbook.
+- Inspect in-flight connections/events.
+- Verify data and side effects.
+- Log incident/release record.
 
-### Giai đoạn E — Close
+### Phase E — Close
 
-- Xác nhận không còn traffic mới tới version đã retire.
-- Drain connection và worker cũ.
-- Hoàn tất backfill.
-- Chỉ contract schema sau rollback window.
-- Dọn tài nguyên candidate theo retention.
-- Lưu evidence, timeline và lessons learned.
+- Confirm no new traffic reaches the retired version.
+- Drain old connections and workers.
+- Complete backfill.
+- Contract schema only after the rollback window closes.
+- Clean up candidate resources per retention policy.
+- Archive evidence, timeline, and lessons learned.
 
-## 11. Health gate và điều kiện dừng
+## 11. Health Gates and Stop Conditions
 
-### 11.1. Ví dụ gate
+### 11.1. Gate Examples
 
-Các threshold sau là ví dụ của capstone, cần hiệu chỉnh bằng baseline và SLO thật:
+The following thresholds are capstone examples and must be calibrated using real baselines and SLOs:
 
-| Signal | Điều kiện tiếp tục | Điều kiện pause/rollback |
+| Signal | Proceed Condition | Pause/Rollback Condition |
 |---|---|---|
-| Candidate error rate | Dưới 0,1% và không xấu hơn baseline đáng kể | Vượt 0,1% trong sample đủ lớn |
-| p95 latency | Dưới 250 ms | Vượt SLO liên tục |
-| Readiness | Tất cả candidate replica Ready | Readiness fail hoặc restart loop |
-| DB saturation | Connection/query latency trong budget | Pool/lock/latency vượt threshold |
-| Redis | Hit rate và latency gần baseline | Miss storm hoặc eviction bất thường |
-| Queue | Lag/retry ổn định | DLQ/age tăng liên tục |
-| Data integrity | Invariant/checksum đạt | Missing/duplicate/corrupt record |
-| Capacity | Stable có đủ headroom rollback | Stable không thể nhận lại full traffic |
-| Routing | Actual share gần desired sau convergence | Route chưa hội tụ hoặc sai backend |
+| Candidate error rate | Below 0.1% and not significantly worse than baseline | Exceeds 0.1% over a sufficiently large sample |
+| p95 latency | Below 250 ms | Continuously exceeds SLO |
+| Readiness | All candidate replicas Ready | Readiness fails or restart loop |
+| DB saturation | Connections/query latency within budget | Pool/locks/latency exceed thresholds |
+| Redis | Hit rate and latency near baseline | Miss storm or abnormal evictions |
+| Queue | Lag/retries stable | DLQ/age rising continuously |
+| Data integrity | Invariants/checksums pass | Missing/duplicate/corrupt records |
+| Capacity | Stable has sufficient rollback headroom | Stable cannot absorb full traffic back |
+| Routing | Actual share close to desired after convergence | Route fails to converge or hits wrong backend |
 
-### 11.2. Minimum sample và observation window
+### 11.2. Minimum Sample and Observation Window
 
-Không quyết định promotion chỉ dựa trên một timer. Xác định:
+Do not decide promotion based solely on a timer. Define:
 - Minimum request count.
-- Minimum successful business operation.
+- Minimum successful business operations.
 - Observation window.
-- Tải đại diện theo endpoint/tenant.
-- Thời gian đủ để quan sát scheduled/background work.
-- Độ trễ của metrics pipeline.
+- Representative load across endpoints/tenants.
+- Time sufficient to observe scheduled/background work.
+- Metrics pipeline ingestion latency.
 
-Nếu candidate chỉ nhận 10 request, error rate bằng 0 không đủ để chứng minh an toàn.
+If the candidate only received 10 requests, a zero error rate is insufficient to prove safety.
 
-### 11.3. Guardrail cứng và mềm
+### 11.3. Hard and Soft Guardrails
 
-- **Hard guardrail:** vi phạm là dừng exposure hoặc rollback ngay theo runbook.
-- **Soft guardrail:** cần pause, phân tích và quyết định bởi release owner.
-- **Informational signal:** ghi nhận nhưng không tự động dừng.
+- **Hard guardrail:** violation triggers immediate exposure halt or rollback per runbook.
+- **Soft guardrail:** requires pause, analysis, and decision by the release owner.
+- **Informational signal:** logged but does not automatically halt.
 
-Ví dụ data corruption, authorization bypass và duplicate financial side effect là hard guardrail. Một mức latency tăng nhỏ nhưng còn trong SLO có thể là soft guardrail tùy chính sách.
+For example, data corruption, authorization bypass, and duplicate financial side effects are hard guardrails. A slight latency increase still within SLO may be a soft guardrail depending on policy.
 
-## 12. Runbook thực hành trong lab
+## 12. Hands-On Lab Runbook
 
-### 12.1. Chuẩn bị môi trường
+### 12.1. Environment Preparation
 
-- Namespace riêng, ví dụ **lab-catalog-capstone**.
-- Stable và candidate image digest.
-- Database/schema test.
-- Redis namespace/prefix test.
-- Queue/topic test.
-- Gateway route riêng.
-- Synthetic fixture.
+- Dedicated namespace, e.g., **lab-catalog-capstone**.
+- Stable and candidate image digests.
+- Test database/schema.
+- Test Redis namespace/prefix.
+- Test queue/topic.
+- Dedicated gateway route.
+- Synthetic fixtures.
 - Traffic generator.
-- Dashboard và log filter.
-- ResourceQuota và cleanup TTL.
+- Dashboards and log filters.
+- ResourceQuota and cleanup TTL.
 
-Không dùng production secret hoặc customer data.
+Do not use production secrets or customer data.
 
-### 12.2. Kiểm tra trước khi chạy
+### 12.2. Pre-Run Verification
 
-Các lệnh sau là ví dụ read-only:
+The following commands are read-only examples:
 
 ```bash
 kubectl get namespace lab-catalog-capstone
@@ -736,171 +736,171 @@ kubectl get deployment,service,pods -n lab-catalog-capstone
 kubectl get events -n lab-catalog-capstone --sort-by=.lastTimestamp
 ```
 
-Xác minh:
-- Namespace đúng.
-- Artifact digest đúng.
-- Stable Ready.
-- Dependency test reachable.
-- Dashboard nhận telemetry.
-- Traffic generator đang idle.
-- ResourceQuota đủ cho scenario.
+Verify:
+- Correct namespace.
+- Correct artifact digests.
+- Stable is Ready.
+- Test dependencies are reachable.
+- Dashboard is receiving telemetry.
+- Traffic generator is idle.
+- ResourceQuota is sufficient for the scenario.
 
-### 12.3. Thực hiện strategy
+### 12.3. Executing the Strategy
 
-Người học chạy ít nhất một chiến lược end-to-end và mô phỏng thêm hai chiến lược ở mức phù hợp với lab. Với mỗi lần chạy, lưu:
-- Start/end timestamp.
+Learners run at least one strategy end-to-end and simulate two additional strategies at a level appropriate to the lab. For each run, record:
+- Start/end timestamps.
 - Release ID.
 - Image digest.
 - Config/schema version.
 - Desired/actual traffic share.
-- Error/latency.
-- Peak resource.
-- Decision gate.
-- Pause/rollback event.
-- Data validation result.
+- Errors/latency.
+- Peak resources.
+- Decision gate outcomes.
+- Pause/rollback events.
+- Data validation results.
 
 ### 12.4. Cleanup
 
-Sau thực hành:
-- Dừng traffic generator.
-- Đưa route về stable hoặc trạng thái an toàn.
-- Xác nhận không còn candidate traffic.
-- Lưu evidence.
-- Reset schema/fixture theo đúng run ID.
-- Xóa namespace/resource test khi hoàn tất.
-- Xác minh không còn queue, bucket prefix, DNS hoặc external resource sót lại.
+After practicing:
+- Stop the traffic generator.
+- Return routes to stable or a safe state.
+- Confirm no remaining candidate traffic.
+- Save evidence.
+- Reset schema/fixtures by run ID.
+- Delete test namespaces/resources upon completion.
+- Verify no stray queues, bucket prefixes, DNS records, or external resources remain.
 
-Cleanup không được xóa log/evidence cần review.
+Cleanup must not delete logs/evidence needed for review.
 
-## 13. Kế hoạch rollback chi tiết
+## 13. Detailed Rollback Plan
 
-### 13.1. Rollback trigger
+### 13.1. Rollback Triggers
 
-Định nghĩa trigger cụ thể:
-- Candidate vượt error/latency hard gate.
-- Data integrity check fail.
-- Queue DLQ tăng vượt ngưỡng.
-- Candidate không Ready trong deadline.
-- Dependency saturation đe dọa stable.
-- Security/provenance verification fail.
-- Release owner tuyên bố incident.
+Define explicit triggers:
+- Candidate breaches error/latency hard gates.
+- Data integrity check fails.
+- Queue DLQ increases above threshold.
+- Candidate fails to become Ready by deadline.
+- Dependency saturation threatens stable.
+- Security/provenance verification fails.
+- Release owner declares an incident.
 
-### 13.2. Rollback sequence
+### 13.2. Rollback Sequence
 
 1. Pause promotion.
-2. Dừng tăng traffic/candidate replica.
-3. Nếu an toàn, đưa traffic mới về stable.
-4. Kiểm tra route convergence và connection đang mở.
-5. Dừng producer/feature behavior gây dữ liệu không tương thích.
-6. Kiểm tra event in-flight, retry và DLQ.
-7. Xác minh database schema/data state.
-8. Chọn rollback image, compatibility patch hoặc forward fix.
-9. Chạy smoke test và business invariant.
-10. Đo recovery time và xác nhận SLO.
-11. Ghi release/incident record.
+2. Stop increasing traffic/candidate replicas.
+3. If safe, route new traffic back to stable.
+4. Check route convergence and open connections.
+5. Disable producer/feature behaviors causing incompatible data.
+6. Inspect in-flight events, retries, and DLQ.
+7. Verify database schema/data state.
+8. Choose image rollback, compatibility patch, or forward fix.
+9. Run smoke tests and business invariants.
+10. Measure recovery time and confirm SLOs.
+11. Log release/incident record.
 
-Không xóa candidate trước khi xác định có cần giữ evidence hay không.
+Do not delete the candidate before determining whether evidence needs to be preserved.
 
-### 13.3. Rollback code và rollback data
+### 13.3. Code Rollback and Data Rollback
 
-Rollback code có thể chỉ đổi image hoặc route. Rollback data có thể cần:
-- Restore snapshot.
-- Reverse migration nếu an toàn.
+Code rollback may only change an image or route. Data rollback may require:
+- Restoring a snapshot.
+- Reversing a migration if safe.
 - Backfill/repair.
-- Replay event.
-- Deduplicate.
-- Compensation transaction.
+- Event replay.
+- Deduplication.
+- Compensation transactions.
 - Forward fix.
 
-Không giả định database migration có thể rollback chỉ vì tool tạo migration có lệnh down. Một số thay đổi mất dữ liệu hoặc không thể đảo ngược.
+Do not assume a database migration can be rolled back simply because the migration tool generates a down command. Some changes lose data or are irreversible.
 
-### 13.4. Recovery objectives
+### 13.4. Recovery Objectives
 
-Đo:
-- **Time to detect:** từ lỗi đầu tiên tới khi phát hiện.
-- **Time to decide:** từ phát hiện tới quyết định pause/rollback.
-- **Time to route:** thời gian traffic mới ngừng vào candidate.
-- **Time to recover:** tới khi service đạt SLO trở lại.
-- **Data recovery time:** thời gian xác minh/sửa dữ liệu.
-- **Rollback success rate:** số lần rehearsal thành công trên tổng số lần.
+Measure:
+- **Time to detect:** from first error to detection.
+- **Time to decide:** from detection to pause/rollback decision.
+- **Time to route:** time until new traffic stops hitting candidate.
+- **Time to recover:** until the service meets SLOs again.
+- **Data recovery time:** time to verify/repair data.
+- **Rollback success rate:** successful rehearsals out of total attempts.
 
-## 14. Deliverables cần nộp
+## 14. Required Deliverables
 
-Hồ sơ capstone phải bao gồm các deliverable sau:
+The capstone dossier must include the following deliverables:
 
-| Deliverable | Nội dung tối thiểu | Định dạng gợi ý |
+| Deliverable | Minimum Content | Suggested Format |
 |---|---|---|
-| D1. Service assessment | Bối cảnh, workload, SLO, topology, dependency | Markdown/PDF |
-| D2. Requirement register | Must/Should/Could, metric và owner | Bảng |
-| D3. Strategy comparison | Bốn chiến lược, downtime/resource/risk | Bảng + diễn giải |
+| D1. Service assessment | Context, workload, SLO, topology, dependencies | Markdown/PDF |
+| D2. Requirement register | Must/Should/Could, metrics, and owners | Table |
+| D3. Strategy comparison | Four strategies, downtime/resources/risk | Table + narrative |
 | D4. Capacity worksheet | Baseline, peak overlap, connection budget, cost | Spreadsheet |
-| D5. Compatibility matrix | API, schema, event, cache, session | Bảng |
-| D6. Decision dossier | Chiến lược chính/dự phòng, rationale, assumptions | ADR/Markdown |
+| D5. Compatibility matrix | API, schema, event, cache, session | Table |
+| D6. Decision dossier | Primary/fallback strategy, rationale, assumptions | ADR/Markdown |
 | D7. Release plan | Prepare, deploy, observe, promote, close | Runbook |
-| D8. Health gates | Metric, threshold, sample/window, action | Bảng/policy |
-| D9. Rollback plan | Trigger, sequence, data recovery, RTO | Runbook |
-| D10. Evidence bundle | Timeline, metrics, logs/traces, test result, digest | Folder/links |
+| D8. Health gates | Metrics, thresholds, sample/window, actions | Table/policy |
+| D9. Rollback plan | Triggers, sequence, data recovery, RTO | Runbook |
+| D10. Evidence bundle | Timeline, metrics, logs/traces, test results, digests | Folder/links |
 | D11. Reproduction guide | IaC revision, seed, traffic profile, reset | README/runbook |
-| D12. Presentation | Quyết định và phản biện trade-off | 8–12 slides |
+| D12. Presentation | Decision and trade-off defense | 8–12 slides |
 
-Nếu không có khả năng chạy cloud/Kubernetes thật, có thể nộp lab mô phỏng. Phải ghi rõ phần nào là measured, simulated hoặc assumed.
+If running real cloud/Kubernetes is not feasible, a simulated lab may be submitted. You must clearly mark what is measured, simulated, or assumed.
 
-## 15. Rubric chấm điểm
+## 15. Grading Rubric
 
-Tổng điểm 100:
+Total 100 points:
 
-| Hạng mục | Điểm | Tiêu chí đạt |
+| Category | Points | Passing Criteria |
 |---|---:|---|
-| Requirement analysis | 10 | Yêu cầu đo được, có Must/Should/Could |
-| Architecture understanding | 10 | Đúng topology, dependency và shared state |
-| Strategy comparison | 15 | So sánh đủ bốn chiến lược trên cùng giả định |
-| Capacity/cost analysis | 10 | Có peak overlap và dependency budget |
-| Data compatibility | 15 | Có matrix, migration order và event/cache/session |
-| Decision rationale | 10 | Chọn strategy có lập luận và sensitivity analysis |
-| Release/health gates | 10 | Có threshold, sample và action rõ |
-| Rollback/recovery | 10 | Có code/data recovery và rehearsal |
-| Evidence/reproducibility | 5 | Artifact, config, dataset và timeline có thể truy vết |
-| Presentation | 5 | Trình bày rõ và trả lời phản biện |
-| **Tổng** | **100** | |
+| Requirement analysis | 10 | Measurable requirements with Must/Should/Could |
+| Architecture understanding | 10 | Accurate topology, dependencies, and shared state |
+| Strategy comparison | 15 | All four strategies compared under consistent assumptions |
+| Capacity/cost analysis | 10 | Includes peak overlap and dependency budgets |
+| Data compatibility | 15 | Includes matrix, migration ordering, and event/cache/session |
+| Decision rationale | 10 | Well-reasoned strategy selection and sensitivity analysis |
+| Release/health gates | 10 | Clear thresholds, sample sizes, and actions |
+| Rollback/recovery | 10 | Includes code/data recovery and rehearsal |
+| Evidence/reproducibility | 5 | Traceable artifacts, configs, datasets, and timelines |
+| Presentation | 5 | Clear presentation and defense against questions |
+| **Total** | **100** | |
 
-### 15.1. Mức đánh giá
+### 15.1. Evaluation Tiers
 
-- **90–100: Xuất sắc.** Quyết định có bằng chứng, kiểm soát mixed-version và rollback dữ liệu rõ; người khác có thể thực hiện.
-- **80–89: Tốt.** Phân tích đầy đủ, còn một số giả định hoặc evidence cần bổ sung.
-- **65–79: Đạt.** Có lựa chọn hợp lý nhưng thiếu chiều sâu ở capacity, compatibility hoặc recovery.
-- **Dưới 65: Chưa đạt.** Lựa chọn chưa gắn với yêu cầu hoặc không có runbook/evidence đáng tin.
+- **90–100: Excellent.** Evidence-backed decision, clear mixed-version control, and data rollback; another engineer can execute it.
+- **80–89: Good.** Complete analysis with a few assumptions or evidence items needing supplementation.
+- **65–79: Pass.** Reasonable choice but lacks depth in capacity, compatibility, or recovery.
+- **Below 65: Fail.** Choice is not tied to requirements or lacks credible runbooks/evidence.
 
-### 15.2. Điều kiện không đạt bắt buộc
+### 15.2. Mandatory Failing Conditions
 
-Dù tổng điểm cao, capstone chưa đạt nếu:
-- Không pin artifact identity.
-- Không có data compatibility assessment.
-- Không xác định được stable/candidate và actual traffic.
-- Không có rollback hoặc forward recovery plan.
-- Dùng production data/secret trong lab không được phép.
-- Kết luận dựa vào giả định nhưng trình bày như số đo thực tế.
-- Không chứng minh được release có thể dừng khi hard guardrail vi phạm.
+Even with a high total score, the capstone fails if:
+- Artifact identity is not pinned.
+- No data compatibility assessment is provided.
+- Stable/candidate and actual traffic cannot be distinguished.
+- No rollback or forward recovery plan exists.
+- Production data/secrets are used in an unauthorized lab.
+- Conclusions rely on assumptions presented as measured facts.
+- It fails to prove the release can halt when hard guardrails are violated.
 
-## 16. Câu hỏi phản biện trong buổi bảo vệ
+## 16. Defense Review Board Questions
 
-Hội đồng có thể hỏi:
+The review board may ask:
 
-1. Nếu candidate chỉ nhận 5% traffic nhưng lỗi 20% request, dashboard tổng sẽ thể hiện điều gì?
-2. Nếu route weight về 0 nhưng HTTP/2 connection cũ còn mở, khi nào candidate thực sự ngừng nhận request?
-3. Nếu v2 đã ghi normalized_name và v1 không đọc được, bạn có rollback image ngay không? Vì sao?
-4. Nếu Blue-Green cần 12 Pod nhưng quota chỉ đủ 8, bạn thay đổi thiết kế thế nào?
-5. Nếu database connection budget không đủ cho cả hai fleet, chiến lược nào ít rủi ro hơn?
-6. Nếu worker v1 không hiểu event v2, thứ tự phát hành API và worker cần thay đổi ra sao?
-7. Nếu health check pass nhưng business invariant fail, gate nào phải thắng?
-8. Nếu scanner hoặc signature verifier không truy cập được trong release, policy fail-open hay fail-closed?
-9. Nếu candidate lỗi chỉ với một tenant có dữ liệu cũ, bạn chọn sample và reproduction thế nào?
-10. Khi nào nên dùng forward fix thay vì rollback?
-11. Nếu traffic thấp không đạt minimum sample, có được promote theo timer không?
-12. Điều kiện nào cho phép xóa Blue hoặc đóng rollback window?
+1. If the candidate receives only 5% of traffic yet errors on 20% of requests, what will the aggregate dashboard show?
+2. If route weight is set to 0 but existing HTTP/2 connections remain open, when does the candidate truly stop receiving requests?
+3. If v2 has already written `normalized_name` and v1 cannot read it, would you roll back the image immediately? Why or why not?
+4. If Blue-Green requires 12 Pods but quota only allows 8, how do you revise the design?
+5. If the database connection budget cannot support two full fleets, which strategy carries less risk?
+6. If worker v1 does not understand v2 events, how should API and worker release ordering change?
+7. If health checks pass but business invariants fail, which gate must win?
+8. If the scanner or signature verifier is unreachable during release, should policy fail-open or fail-closed?
+9. If the candidate fails only for a tenant with legacy data, how do you choose your sample and reproduction approach?
+10. When should you use a forward fix instead of a rollback?
+11. If low traffic fails to reach the minimum sample size, can you promote based on a timer?
+12. What conditions permit deleting Blue or closing the rollback window?
 
-Câu trả lời cần nêu evidence, trade-off và điều kiện dừng; tránh trả lời chỉ bằng tên công cụ.
+Answers must cite evidence, trade-offs, and stop conditions; avoid answering with tool names alone.
 
-## 17. Mẫu Decision Record có thể điền
+## 17. Fillable Decision Record Template
 
 ```text
 DECISION ID:
@@ -990,77 +990,76 @@ OWNER:
 - Security:
 ```
 
-## 18. Ví dụ một kết luận có lập luận
+## 18. Example of a Reasoned Conclusion
 
-Một dossier có thể kết luận Canary là chiến lược chính cho HTTP API nếu:
-- Gateway hỗ trợ routing có trọng số và actual traffic share đo được.
-- Candidate có metrics theo version.
-- Sample đủ lớn và traffic đại diện.
-- Stable có đủ capacity nhận lại toàn bộ traffic.
-- v1/v2 tương thích với schema expand và event contract.
-- Có thể pause/rollback route nhanh.
-- Data integrity được kiểm tra sau candidate writes.
+A dossier might conclude Canary is the primary strategy for an HTTP API if:
+- The gateway supports weighted routing and actual traffic share is measurable.
+- The candidate emits per-version metrics.
+- Sample size is sufficient and traffic is representative.
+- Stable has enough capacity to absorb full traffic back.
+- v1/v2 are compatible with the expanded schema and event contracts.
+- Routes can be paused/rolled back quickly.
+- Data integrity is verified after candidate writes.
 
-Rolling Update có thể là lựa chọn phù hợp hơn nếu tổ chức ưu tiên đơn giản hóa vận hành, candidate tương thích ngược, controller health đủ mạnh và không cần kiểm soát traffic theo phần trăm.
+Rolling Update may be a better fit if the organization prioritizes operational simplicity, the candidate is backward-compatible, controller health checks are strong enough, and percentage-based traffic control is unnecessary.
 
-Blue-Green có thể thắng khi cần test Green riêng trước cutover, capacity overlap đủ và shared state có chiến lược tương thích. Recreate có thể phù hợp cho workload có maintenance window và không thể chạy hai version song song.
+Blue-Green may win when Green must be tested independently before cutover, overlap capacity is sufficient, and shared state has a compatibility strategy. Recreate may suit workloads with a maintenance window where running two versions concurrently is not possible.
 
-Ví dụ kết luận không phải đáp án mẫu bắt buộc. Người học phải dùng dữ liệu của lab và điều kiện nền tảng để xác định chiến lược.
+This example conclusion is not a mandatory model answer. Learners must use lab data and platform conditions to determine the strategy.
 
-## 19. Tiêu chí hoàn thành capstone
+## 19. Capstone Completion Criteria
 
-Capstone hoàn thành khi reviewer có thể trả lời "có" cho các câu hỏi:
+The capstone is complete when a reviewer can answer "yes" to the following questions:
 
-- Tôi hiểu service làm gì và thành phần nào bị ảnh hưởng bởi release.
-- Tôi biết requirement nào là bắt buộc và đo bằng cách nào.
-- Tôi thấy đủ bốn chiến lược được so sánh trên cùng giả định.
-- Tôi hiểu resource peak và dependency impact của phương án được chọn.
-- Tôi thấy version compatibility được chứng minh cho khoảng coexistence.
-- Tôi biết ai/điều gì quyết định promotion.
-- Tôi biết metric nào khiến release pause hoặc rollback.
-- Tôi biết cách khôi phục code và dữ liệu.
-- Tôi có thể tái hiện bài thực hành từ artifact/config/dataset/traffic manifest.
-- Tôi biết các giả định và giới hạn của kết quả.
+- Do I understand what the service does and which components are affected by the release?
+- Do I know which requirements are mandatory and how they are measured?
+- Do I see all four strategies compared under consistent assumptions?
+- Do I understand the peak resource usage and dependency impact of the chosen approach?
+- Do I see version compatibility proven for the coexistence window?
+- Do I know who/what decides promotion?
+- Do I know which metrics trigger a release pause or rollback?
+- Do I know how to recover both code and data?
+- Can I reproduce the exercise from the artifact/config/dataset/traffic manifest?
+- Do I know the assumptions and limitations of the results?
 
-Nếu một câu trả lời còn thiếu evidence, ghi rõ là open item và gán owner/deadline. Không biến open item thành kết luận đã được xác minh.
+If any answer lacks evidence, mark it clearly as an open item and assign an owner/deadline. Do not turn open items into verified conclusions.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Vì sao capstone phải bắt đầu từ yêu cầu và topology thay vì chọn ngay Canary hoặc Blue-Green?
+**Question 1.** Why must the capstone begin with requirements and topology instead of immediately choosing Canary or Blue-Green?
 
-*Gợi ý trả lời:* Chiến lược chỉ có ý nghĩa khi biết workload, downtime, state, routing, capacity và khả năng vận hành. Cùng một tên chiến lược có thể có rủi ro khác nhau giữa hai dịch vụ.
+*Answer hint:* A strategy only makes sense once workload, downtime, state, routing, capacity, and operational capability are known. The same strategy name can carry different risks across two services.
 
-**Câu 2.** Tại sao một chiến lược có điểm tổng cao vẫn có thể bị loại?
+**Question 2.** Why can a strategy with a high total score still be disqualified?
 
-*Gợi ý trả lời:* Must requirement hoặc hard constraint không đạt là điều kiện loại trừ. Điểm tổng không được bù cho data loss, downtime vượt ngưỡng hoặc thiếu đường rollback.
+*Answer hint:* Unmet Must requirements or hard constraints are disqualifying conditions. Total score must not compensate for data loss, excessive downtime, or a missing rollback path.
 
-**Câu 3.** Traffic weight 10% có đồng nghĩa candidate dùng 10% resource không?
+**Question 3.** Does a 10% traffic weight mean the candidate uses 10% of resources?
 
-*Gợi ý trả lời:* Không. Instance tối thiểu, connection pool, request mix, concurrency, duration và sticky session làm resource share khác traffic share.
+*Answer hint:* No. Minimum instance counts, connection pools, request mix, concurrency, duration, and sticky sessions make resource share differ from traffic share.
 
-**Câu 4.** Khi nào rollback route không đủ?
+**Question 4.** When is rolling back the route insufficient?
 
-*Gợi ý trả lời:* Khi candidate đã ghi dữ liệu, phát event, thay cache/session hoặc tạo side effect mà version cũ không hiểu hoặc không thể đảo ngược.
+*Answer hint:* When the candidate has written data, emitted events, altered cache/session state, or created side effects that the old version cannot understand or reverse.
 
-**Câu 5.** Vì sao cần kiểm tra producer/consumer compatibility trước khi bật event mới?
+**Question 5.** Why check producer/consumer compatibility before enabling new events?
 
-*Gợi ý trả lời:* Producer mới có thể phát field/enum/semantics mà consumer cũ không xử lý an toàn; lỗi có thể tích lũy trong queue hoặc tạo dữ liệu sai.
+*Answer hint:* A new producer can emit fields, enums, or semantics that an older consumer cannot handle safely; errors can accumulate in the queue or corrupt data.
 
-**Câu 6.** Health gate nên dùng metric tổng hay metric theo version?
+**Question 6.** Should health gates use aggregate metrics or per-version metrics?
 
-*Gợi ý trả lời:* Cần metric theo version để không che regression của candidate. Metric tổng vẫn hữu ích để xem tác động toàn dịch vụ và SLO.
+*Answer hint:* Per-version metrics are needed so stable traffic does not mask candidate regressions. Aggregate metrics remain useful for viewing overall service impact and SLOs.
 
-**Câu 7.** Điều gì phải xảy ra trước khi contract schema cũ?
+**Question 7.** What must happen before contracting an old schema?
 
-*Gợi ý trả lời:* Không còn consumer/connection/job cũ, backfill và invariant đạt, rollback window đã đóng và data owner phê duyệt.
+*Answer hint:* No old consumers/connections/jobs remain, backfill and invariants pass, the rollback window has closed, and the data owner approves.
 
-**Câu 8.** Làm sao phân biệt measured result với assumption trong dossier?
+**Question 8.** How should measured results be distinguished from assumptions in the dossier?
 
-*Gợi ý trả lời:* Gắn nguồn, timestamp, phương pháp đo và run ID cho số đo; đánh dấu estimate/assumption, nêu cách kiểm chứng và không trình bày như kết quả thực nghiệm.
+*Answer hint:* Attach source, timestamp, measurement method, and run ID to measured values; label estimates/assumptions, state how to verify them, and never present them as experimental results.
 
-## Kết luận
+## Conclusion
 
-Một hồ sơ lựa chọn chiến lược triển khai tốt bắt đầu từ yêu cầu đo được và topology thực tế. Nó so sánh Recreate, Rolling Update, Blue-Green và Canary trên cùng workload, tính đến downtime, peak resource, blast radius, routing, mixed-version compatibility, observability và khả năng phục hồi dữ liệu.
+A solid deployment strategy decision dossier starts with measurable requirements and real topology. It compares Recreate, Rolling Update, Blue-Green, and Canary on the same workload, accounting for downtime, peak resources, blast radius, routing, mixed-version compatibility, observability, and data recoverability.
 
-Capstone yêu cầu người học đưa ra một quyết định có điều kiện, không áp dụng một chiến lược như công thức chung. Hãy pin artifact và cấu hình, kiểm tra schema/event/cache/session, xác định health gate và minimum sample, diễn tập pause/rollback/forward recovery, rồi lưu evidence theo release ID. Quyết định chỉ có thể được phê duyệt khi các điều kiện bắt buộc đạt và reviewer có thể tái hiện hoặc kiểm chứng các luận điểm quan trọng.
-
+The capstone asks learners to make a conditional decision rather than applying any strategy as a universal formula. Pin artifacts and configs, verify schema/event/cache/session compatibility, define health gates and minimum samples, rehearse pause/rollback/forward recovery, and store evidence by release ID. A decision can only be approved when mandatory conditions are met and reviewers can reproduce or verify its key claims.

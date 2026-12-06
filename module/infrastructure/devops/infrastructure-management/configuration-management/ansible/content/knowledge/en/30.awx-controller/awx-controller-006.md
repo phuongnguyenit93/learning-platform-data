@@ -1,87 +1,87 @@
-# Nhận đầu vào qua survey hoặc biến được cho phép lúc chạy
+# Accepting Inputs via Surveys or Allowed Launch-Time Variables
 
-Trong Ansible AWX và Automation Controller, cùng một **Job Template** có thể được sử dụng để triển khai nhiều lần với các đầu vào khác nhau: mã phiên bản cần phát hành, khu vực staging, cờ xác nhận thay đổi hoặc tham số cấu hình. Nếu sửa trực tiếp playbook hay inventory sau mỗi lần chạy, đội vận hành dễ tạo khác biệt khó kiểm soát giữa các môi trường. **Survey** và **Prompt on Launch** giúp nhận đầu vào tại thời điểm khởi chạy (*launch time*), trong khi playbook, project, inventory, credentials và execution environment có thể được quản lý nhất quán.
+In Ansible AWX and Automation Controller, the same **Job Template** can be reused across many deployments with varying inputs: a release tag to deploy, a staging region, a confirmation flag, or configuration parameters. Editing playbooks or inventories directly before every run causes hard-to-track drift across environments. **Surveys** and **Prompt on Launch** capture inputs at *launch time*, while playbooks, projects, inventories, credentials, and execution environments stay consistently governed.
 
-Điểm quan trọng của bài học thuộc chương **AWX và Controller** là phân biệt:
+A key goal of this lesson in the **AWX and Controller** chapter is distinguishing:
 
-- **Survey:** form có câu hỏi và tên biến định sẵn để người chạy điền hoặc chọn. Đây là hợp đồng đầu vào có cấu trúc, dễ hướng dẫn và giới hạn.
-- **Prompt on Launch → Variables:** cho phép người chạy cung cấp **extra variables** bổ sung lúc khởi chạy, với phạm vi linh hoạt hơn và cần được quản trị cẩn thận.
-- **Quyền khởi chạy và quyền sử dụng tài nguyên:** được quyết định bởi quyền của AWX/Controller, inventory, credential, project, job template và chính sách triển khai; **không phải do tên survey hay tên biến tự cấp quyền**.
+- **Survey:** a structured form with questions and predefined variable names for the operator to fill in or pick. This provides a clear, guided, constrained input contract.
+- **Prompt on Launch → Variables:** lets the launcher supply additional **extra variables** at launch time, offering broader flexibility that requires careful governance.
+- **Launch and resource permissions:** determined by AWX/Controller permissions, inventories, credentials, projects, job templates, and deployment policies; **never granted by survey names or variable names themselves**.
 
-Bài hướng dẫn xây một Job Template staging đơn giản, thiết kế survey, xác nhận cơ chế cho phép biến khi gọi API, dùng `ansible.builtin.assert` kiểm tra dữ liệu trong playbook và kiểm soát rủi ro khi vận hành nhiều host. Các bước mô tả giao diện phổ biến; tên trường có thể khác đôi chút giữa AWX và từng phiên bản Automation Controller.
+This guide builds a simple staging Job Template, designs a survey, verifies how variables are permitted via API calls, uses `ansible.builtin.assert` to validate data inside the playbook, and manages risks when operating across multiple hosts. The steps describe common UI behavior; exact field names may vary slightly between AWX and Automation Controller versions.
 
-## 1. Job Template nhận những đầu vào nào?
+## 1. Which inputs does a Job Template receive?
 
-Một Job Template thường kết hợp nhiều nguồn:
+A Job Template typically combines several sources:
 
-| Nguồn | Vai trò | Có nên để người khởi chạy thay đổi không? |
+| Source | Role | Should the launcher be allowed to change it? |
 | --- | --- | --- |
-| **Project / Playbook / revision** | Xác định mã tự động hóa cần chạy. | Thường chọn trước, đổi qua review; branch override chỉ mở khi thật sự cần. |
-| **Inventory** | Xác định các host và nhóm host có thể được nhắm đến. | Nên cố định cho job nhạy cảm; mở Prompt on Launch khi đã có ràng buộc quyền. |
-| **Credentials** | Cấp SSH/API/secret cho job. | Không nên mở rộng tùy tiện; người chạy phải có quyền sử dụng credential hợp lệ. |
-| **Execution Environment** | Chứa Ansible, collections và dependencies phía controller. | Nên chọn bản image đã kiểm thử cho job. |
-| **Template variables / inventory variables** | Cấu hình mặc định của Ansible. | Cần hiểu độ ưu tiên và khả năng bị override. |
-| **Survey answers** | Đầu vào được định nghĩa bằng câu hỏi và tên biến. | Phù hợp để cho phép lựa chọn đã được thiết kế trước. |
-| **Extra variables được Prompt on Launch cho phép** | Giá trị truyền khi khởi chạy ngoài những câu hỏi survey. | Chỉ bật khi người dùng thực sự cần quyền thay đổi biến ngoài survey. |
-| **Limit / Tags / Job Type / Verbosity…** | Điều chỉnh phạm vi và cách chạy theo từng trường có Prompt on Launch. | Xem xét từng trường riêng; không coi tất cả là biến `extra_vars`. |
+| **Project / Playbook / revision** | Identifies the automation code to execute. | Usually fixed and changed via review; branch override only when truly needed. |
+| **Inventory** | Identifies target hosts and host groups. | Fix for sensitive jobs; enable Prompt on Launch only with strict permission bounds. |
+| **Credentials** | Provides SSH/API/secrets to the job. | Avoid opening freely; launcher must hold valid credential usage rights. |
+| **Execution Environment** | Supplies Ansible, collections, and controller dependencies. | Pin a tested image for the job. |
+| **Template variables / inventory variables** | Default Ansible configuration. | Understand precedence and override exposure. |
+| **Survey answers** | Inputs defined via questions and variable names. | Ideal for curated, pre-designed choices. |
+| **Extra variables allowed by Prompt on Launch** | Values supplied at launch outside survey questions. | Enable only when operators genuinely need to pass non-survey variables. |
+| **Limit / Tags / Job Type / Verbosity…** | Adjusts scope and execution mode per Prompt on Launch field. | Review each prompt individually; do not conflate them with `extra_vars`. |
 
-**Inventory, credential, project và limit không phải các biến survey chỉ vì chúng cùng xuất hiện ở màn hình Launch.** Chúng là những tùy chọn khởi chạy với quyền và quy tắc cho phép riêng của Job Template. Một survey hỏi `target_environment` không tự làm AWX chuyển inventory sang production; sự thay đổi inventory phải đến từ cấu hình job hoặc trường inventory được cho phép lúc chạy.
+**Inventory, credentials, project, and limit are not survey variables merely because they appear on the Launch screen.** They are launch options governed by their own Job Template permissions and prompt rules. A survey question asking `target_environment` does not automatically switch AWX's inventory to production; changing the inventory must come from job configuration or an allowed launch-time inventory prompt.
 
-### Dòng dữ liệu từ người chạy đến playbook
+### Data flow from launcher to playbook
 
 ```mermaid
 flowchart TD
     A["Job Template: project, playbook,<br/>inventory, EE, credentials"] --> D["Launch job"]
-    B["Survey: các câu hỏi có tên biến"] --> E["extra_vars được chấp nhận"]
-    C["Prompt on Launch: Variables<br/>(nếu được bật)"] --> E
+    B["Survey: questions mapped to variable names"] --> E["Accepted extra_vars"]
+    C["Prompt on Launch: Variables<br/>(if enabled)"] --> E
     E --> D
-    D --> F["Ansible playbook chạy trong EE"]
-    F --> G["assert: kiểm tra input"]
-    G -->|Hợp lệ| H["Thực thi task trên inventory được chọn"]
-    G -->|Không hợp lệ| I["Job fail trước thay đổi"]
+    D --> F["Ansible playbook runs in EE"]
+    F --> G["assert: validate input"]
+    G -->|Valid| H["Execute tasks on selected inventory"]
+    G -->|Invalid| I["Job fails before changes"]
 ```
 
-AWX/Controller xác định những giá trị được phép nhận lúc khởi chạy; Ansible sau đó đánh giá và sử dụng giá trị theo quy tắc **variable precedence**. Đây là hai lớp kiểm soát khác nhau.
+AWX/Controller decides which values are accepted at launch time; Ansible then evaluates and uses them according to **variable precedence**. These are two separate control layers.
 
-## 2. Phân biệt survey với Prompt on Launch → Variables
+## 2. Comparing Surveys with Prompt on Launch → Variables
 
-| Tiêu chí | Survey | Prompt on Launch cho Variables |
+| Criterion | Survey | Prompt on Launch for Variables |
 | --- | --- | --- |
-| Cách nhập | Các câu hỏi có nhãn, mô tả, kiểu và lựa chọn. | Vùng nhập extra variables/YAML hoặc giá trị truyền qua API và công cụ gọi job. |
-| Tên biến được dự kiến | Mỗi câu hỏi gắn với một `variable` cụ thể, ví dụ `release_id`. | Có thể truyền các tên biến khác tùy cấu hình template và phiên bản nền tảng. |
-| Trải nghiệm người dùng | Dễ hướng dẫn, thuận tiện cho người vận hành không muốn sửa YAML. | Linh hoạt nhưng dễ gõ sai và khó review nếu không có hợp đồng đầu vào. |
-| Giới hạn sẵn có | Required, kiểu câu hỏi, danh sách lựa chọn, độ dài/giá trị tối thiểu-tối đa tùy kiểu. | Không tự có ràng buộc theo từng key như một câu hỏi survey. |
-| Tác động với Ansible | Câu trả lời trở thành biến đầu vào ở mức extra vars. | Giá trị được chấp nhận cũng trở thành extra vars. |
-| Rủi ro | Người dùng vẫn có thể nhập dữ liệu không phù hợp nghiệp vụ; password có thể lộ nếu task in ra. | Có thể override các biến ngoài dự kiến và thay đổi hành vi playbook khi được mở quá rộng. |
+| Input format | Questions with labels, descriptions, types, and choices. | Freeform extra variables/YAML box, or values passed via API/automation tools. |
+| Expected variable names | Each question binds to one specific `variable`, e.g., `release_id`. | Can pass arbitrary variable names depending on template config and platform version. |
+| User experience | Guided and friendly for operators who do not want to edit YAML. | Flexible yet typo-prone and harder to review without an input contract. |
+| Built-in constraints | Required flag, question type, choice lists, min/max length or value depending on type. | No per-key schema constraints like a survey question. |
+| Impact on Ansible | Answers become input variables at extra-vars precedence. | Accepted values also become extra vars. |
+| Risks | Users can still submit business-invalid data; passwords may leak if tasks print them. | Can override unexpected variables and alter playbook behavior if left too broad. |
 
-**Quy tắc quan trọng:** Khi survey được bật, các biến **được định nghĩa bởi survey** có thể được cung cấp cho Job Template như đầu vào launch, kể cả khi không bật **Prompt on Launch cho Variables**. Việc cho phép những biến khảo sát **không đồng nghĩa cho phép tùy ý mọi tên extra var**. Với các biến nằm ngoài survey, quyền nhận chúng phụ thuộc cờ Prompt on Launch cho Variables và cấu hình Controller.
+**Important rule:** When a survey is enabled, variables **defined by the survey** can be passed to the Job Template as launch inputs even when **Prompt on Launch for Variables** is off. Allowing survey variables **does not mean allowing arbitrary extra var names**. Whether non-survey variables are accepted depends on the Prompt on Launch for Variables flag and Controller settings.
 
-Khi gọi API launch, một trường gửi lên nhưng **không được Job Template cho phép** có thể bị bỏ qua, thay vì được áp dụng. Phải đọc phản hồi launch (bao gồm `ignored_fields` nếu có), inspect job và thử nghiệm trên phiên bản đang dùng; **không được mặc định rằng HTTP thành công nghĩa là mọi input đã được chấp nhận**.
+When launching via API, a submitted field that is **not permitted by the Job Template** may be ignored rather than applied. Always inspect the launch response (including `ignored_fields` if present), inspect the job, and test on your running version; **never assume HTTP success means every input was accepted**.
 
-### Survey là form nhập liệu, không phải hệ thống phân quyền
+### A survey is an input form, not an access control system
 
-Một câu hỏi `deployment_environment` có lựa chọn `staging` không tự hạn chế quyền truy cập vào máy production nếu Job Template lại dùng inventory và credential production. Ngược lại, một người có quyền launch job staging không tự được phép sử dụng credential hoặc inventory production chỉ bằng cách nhập chuỗi `production` vào survey.
+A `deployment_environment` question offering `staging` does not restrict access to production hosts if the Job Template itself uses a production inventory and credentials. Conversely, an operator allowed to launch a staging job cannot gain access to production credentials or inventory simply by typing `production` into a survey field.
 
-Phân quyền thật cần thiết lập trên **organization/team/user, role và quyền đối với Job Template, Inventory, Credentials, Project**, cùng những điều kiện approval/CI phù hợp. Danh sách lựa chọn survey giúp giảm sai sót giao diện, **không thay thế RBAC, policy của hệ thống và kiểm tra đầu vào trong playbook**.
+Real access control must be configured on **organizations/teams/users, roles, and permissions on Job Templates, Inventories, Credentials, and Projects**, alongside proper approval/CI gates. Survey choice lists reduce UI mistakes; **they do not replace RBAC, system policy, or playbook input validation**.
 
-## 3. Kịch bản: triển khai file thông báo trên staging
+## 3. Scenario: deploying a notice file on staging
 
-Giả sử đội vận hành muốn có một job dùng chung để ghi một file thông báo công khai lên các máy lab/staging. Người chạy được phép chọn **mã release** và **khu vực thử nghiệm**, nhưng không được dùng job này để chuyển sang production.
+Suppose an operations team wants a shared job to write a public notice file onto lab/staging machines. Operators may choose the **release ID** and **test region**, yet must not use this job to target production.
 
-Cấu hình Job Template sẽ cố định:
+The Job Template configuration locks down:
 
-- **Project:** repository Ansible được quản lý qua Git và đã review.
+- **Project:** Git-managed and reviewed Ansible repository.
 - **Playbook:** `site.yml`.
-- **Inventory:** nhóm host staging do quản trị viên cấu hình.
-- **Credential:** tài khoản SSH chỉ đủ quyền trên staging.
-- **Execution Environment:** image Ansible và dependencies đã kiểm thử.
+- **Inventory:** staging host group configured by an administrator.
+- **Credential:** SSH account scoped strictly to staging.
+- **Execution Environment:** tested Ansible image and dependencies.
 - **Survey:** `release_id`, `deploy_region`.
-- **Prompt on Launch → Variables:** **tắt** để hạn chế những biến ngoài survey.
-- **Prompt on Launch → Inventory/Credentials:** **tắt** trong ví dụ nhằm tránh chuyển target hoặc credential ngoài phạm vi.
+- **Prompt on Launch → Variables:** **disabled** to block non-survey variables.
+- **Prompt on Launch → Inventory/Credentials:** **disabled** in this example to prevent switching targets or credentials out of scope.
 
-Job này chỉ dùng file trong `/var/tmp` và không chứa secret. Với ứng dụng thật, có thể thay phần task bằng role deploy đã kiểm chứng; cơ chế nhận và kiểm tra đầu vào tương tự.
+This job only writes to `/var/tmp` and holds no secrets. In real applications, replace the task with a verified deployment role; the input capture and validation pattern stays the same.
 
-### 3.1. Inventory dành cho staging
+### 3.1. Staging inventory
 
 **`inventory.ini`**:
 
@@ -91,15 +91,15 @@ stg-app-01.example.internal ansible_user=automation
 stg-app-02.example.internal ansible_user=automation
 ```
 
-Tên host và user chỉ minh họa; hãy dùng máy thử nghiệm mà bạn được phép quản trị. Nếu sử dụng inventory động trong AWX, nhóm `staging` vẫn cần được xác nhận bằng dữ liệu đồng bộ thực, không suy ra từ một chuỗi người dùng nhập.
+Hostnames and users are illustrative; use test hosts you are authorized to manage. If using dynamic inventory in AWX, the `staging` group must still be verified via actual synced data, never derived from a user-supplied string.
 
-### 3.2. Playbook chấp nhận input có kiểm soát
+### 3.2. Playbook accepting controlled inputs
 
 **`site.yml`**:
 
 ```yaml
 ---
-- name: Thử nghiệm survey AWX trên nhóm staging
+- name: Test AWX survey on staging group
   hosts: staging
   gather_facts: false
   serial: 1
@@ -110,23 +110,23 @@ Tên host và user chỉ minh họa; hãy dùng máy thử nghiệm mà bạn đ
       - hn
 
   pre_tasks:
-    - name: Xác nhận release ID được truyền đúng định dạng
+    - name: Verify release ID format
       ansible.builtin.assert:
         that:
           - release_id is defined
           - release_id is string
           - release_id is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$')
-        fail_msg: "release_id phải là chuỗi 1–40 ký tự an toàn"
+        fail_msg: "release_id must be a safe string of 1–40 characters"
 
-    - name: Giới hạn khu vực staging được phép chọn
+    - name: Restrict allowed staging regions
       ansible.builtin.assert:
         that:
           - deploy_region is defined
           - deploy_region in allowed_regions
-        fail_msg: "deploy_region chỉ được là hcm hoặc hn"
+        fail_msg: "deploy_region must be hcm or hn"
 
   tasks:
-    - name: Tạo file thông báo công khai theo input đã duyệt
+    - name: Write public notice file from validated inputs
       ansible.builtin.copy:
         dest: /var/tmp/awx-survey-demo.txt
         content: |
@@ -136,97 +136,97 @@ Tên host và user chỉ minh họa; hãy dùng máy thử nghiệm mà bạn đ
         mode: "0644"
 ```
 
-Các test `assert` chạy **trước khi ghi file**, giúp từ chối giá trị không hợp lệ ngay cả khi job bị gọi qua API, webhook hoặc một cách không đi qua giao diện survey. Regex giới hạn ký tự của `release_id` để tránh ký tự điều khiển, khoảng trắng và dấu phân cách đường dẫn; `deploy_region` dùng allowlist.
+The `assert` checks execute **before writing the file**, rejecting invalid values even when the job is triggered via API, webhook, or outside the survey UI. The regex constrains `release_id` characters to avoid control characters, spaces, and path separators; `deploy_region` enforces an allowlist.
 
-**Đừng nhầm assert với ranh giới ủy quyền.** `allowed_regions` là một biến Ansible trong ví dụ; nếu một job được phép nhận **extra vars tùy ý**, người chạy có thể cố override cả biến này. Đối với thao tác nhạy cảm, quyền thực tế phải được giới hạn bằng inventory, credential, RBAC, Job Template, approval và policy ngoài playbook. Không xây bảo mật production chỉ dựa trên một biến playbook có thể bị override.
+**Do not mistake `assert` for an authorization boundary.** `allowed_regions` is an Ansible variable in this example; if a job permits **arbitrary extra vars**, a launcher could try overriding that variable too. For sensitive actions, actual authority must be enforced by inventory, credentials, RBAC, Job Template settings, approvals, and policies outside the playbook. Never build production security solely on an overridable playbook variable.
 
-Ví dụ chỉ dùng nội dung công khai. Với mật khẩu, private key hay API token, phải dùng credential/secret manager hoặc Ansible Vault, đồng thời tránh `debug` và thiết lập `no_log: true` phù hợp.
+This example writes only public data. For passwords, private keys, or API tokens, use credentials/secret managers or Ansible Vault, avoid `debug`, and apply `no_log: true` properly.
 
-### 3.3. Chạy thử trước khi tạo Job Template
+### 3.3. Pre-testing before creating the Job Template
 
-Trên máy điều khiển có Ansible, inventory và SSH hợp lệ:
+On a control machine with valid Ansible, inventory, and SSH:
 
 ```bash
-# Phân tích playbook mà không thay đổi host
+# Parse playbook without modifying hosts
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Xác nhận nhóm host nhận tác vụ
+# Confirm target host group
 ansible-playbook -i inventory.ini site.yml --list-hosts
 
-# Dự báo thay đổi với input được cho phép
+# Preview changes with permitted inputs
 ansible-playbook -i inventory.ini site.yml \
   -e release_id=2026.12.01-rc1 \
   -e deploy_region=hcm \
   --check --diff \
   --limit stg-app-01.example.internal
 
-# Chạy thật trên một host staging sau khi kiểm tra
+# Run for real on one staging host after checks
 ansible-playbook -i inventory.ini site.yml \
   -e release_id=2026.12.01-rc1 \
   -e deploy_region=hcm \
   --limit stg-app-01.example.internal
 ```
 
-`-e`/`--extra-vars` ở lệnh CLI là đầu vào mức ưu tiên cao. Thử nghiệm này giúp biết playbook xử lý biến đúng **nhưng không chứng minh AWX đã cấu hình survey hoặc quyền launch đúng**; phải kiểm thử lại qua Job Template thực tế. `--check --diff` có giới hạn theo module và có thể in thông tin nhạy cảm nếu dùng với dữ liệu khác.
+CLI `-e`/`--extra-vars` holds highest precedence. This local run verifies the playbook handles variables properly, **yet does not prove AWX has configured the survey or launch permissions accurately**; you must re-test through the actual Job Template. `--check --diff` has module limitations and can print sensitive info if run against sensitive data.
 
-## 4. Thiết kế survey trong Job Template
+## 4. Designing the survey in the Job Template
 
-Sau khi tạo Project, Inventory, Credential và Execution Environment, tạo một Job Template trỏ vào `site.yml` rồi mở phần **Survey** (hoặc trình soạn survey tương đương của phiên bản Controller). Bật survey và định nghĩa câu hỏi có tên biến rõ ràng:
+After creating the Project, Inventory, Credential, and Execution Environment, create a Job Template pointing to `site.yml`, open the **Survey** section (or equivalent Controller survey editor), enable surveys, and define questions with clear variable names:
 
-| Thuộc tính | Câu hỏi 1 | Câu hỏi 2 |
+| Property | Question 1 | Question 2 |
 | --- | --- | --- |
-| Prompt hiển thị | “Mã release cần kiểm tra?” | “Khu vực staging?” |
-| Description | Ví dụ `2026.12.01-rc1`, không chứa khoảng trắng. | Chọn khu vực được vận hành cho job này. |
+| Prompt label | "Release ID to verify?" | "Staging region?" |
+| Description | Example `2026.12.01-rc1`, no spaces. | Select the target region for this job. |
 | Variable | `release_id` | `deploy_region` |
 | Type | **Text** | **Multiple Choice (single select)** |
-| Required | Có | Có |
-| Default | Không đặt hoặc giá trị được review. | `hcm` nếu phù hợp chính sách. |
-| Options/ràng buộc | Độ dài 1–40 ký tự, nếu phiên bản UI hỗ trợ giới hạn này. | `hcm` và `hn`, mỗi lựa chọn một dòng trong phần choices. |
+| Required | Yes | Yes |
+| Default | None, or a reviewed value. | `hcm` if aligned with policy. |
+| Options / constraints | Length 1–40 chars, if UI version supports limits. | `hcm` and `hn`, one choice per line. |
 
-Các kiểu câu hỏi survey thường gồm text, textarea, password, lựa chọn một/nhiều giá trị và những kiểu số tùy phiên bản. Không mặc định mọi kiểu cho ra cùng loại dữ liệu Python/YAML: ví dụ multi-select có thể là danh sách, còn chuỗi `"false"` không giống boolean `false`.
+Survey question types commonly include text, textarea, password, single/multiple select, and numeric types depending on version. Do not assume every type produces the same Python/YAML type: multi-select can yield a list, while the string `"false"` differs from boolean `false`.
 
-**Tại sao chọn tên biến rõ ràng?** Tên `release_id`/`deploy_region` nói trực tiếp ý nghĩa nghiệp vụ; dễ xem log và viết `assert`. Không dùng tên chung như `config` hoặc `env` nếu nó dễ đè lên biến quan trọng đã được role hoặc inventory sử dụng.
+**Why pick clear variable names?** Names like `release_id`/`deploy_region` directly state business intent, making logs readable and `assert` checks clear. Avoid generic names like `config` or `env` that can easily collide with variables already used by roles or inventories.
 
-### Bắt buộc, mặc định và giá trị trống
+### Required fields, defaults, and empty values
 
-Với survey, điều kiện `Required` giúp giảm thao tác thiếu đầu vào ở UI, nhưng **không nên dựa hoàn toàn vào form**. Tùy kiểu câu hỏi và phiên bản Controller, một giá trị tùy chọn không được điền có thể không được truyền hoặc có thể có biểu diễn rỗng riêng; playbook cần chủ động xác định chính sách cho **undefined**, chuỗi rỗng, `null` và giá trị mặc định.
+With surveys, `Required` reduces missing-input mistakes in the UI, yet **you should not rely solely on the form**. Depending on question type and Controller version, an omitted optional field may be unset or carry an empty representation; the playbook should explicitly define behavior for **undefined**, empty strings, `null`, and defaults.
 
-Nếu đầu vào là bắt buộc theo nghiệp vụ, hãy đánh dấu **Required** trong survey **và** kiểm tra trong playbook bằng `assert`. Nếu đầu vào tùy chọn, dùng `default` có chủ đích và kiểm thử trường hợp bị bỏ trống. Với secret, không đặt default là giá trị nhạy cảm trong survey hoặc mã nguồn.
+If an input is mandatory for business logic, mark it **Required** in the survey **and** enforce it in the playbook via `assert`. If optional, use `default` intentionally and test blank-input cases. For secrets, never put sensitive defaults in surveys or source code.
 
-### Không tự coi choices là danh sách kiểm soát quyền
+### Never treat choices as an access-control list
 
-Lựa chọn `hcm`/`hn` giúp người dùng không phải gõ tự do. Nhưng nếu quyền sử dụng tài nguyên AWX được cấu hình quá rộng, một API client hoặc một người có quyền sửa Job Template có thể thay điều kiện nhập. Vì vậy, **ràng buộc quan trọng phải được bảo vệ ở lớp cấp quyền và môi trường chạy**, rồi kiểm tra thêm bằng code. Survey không phải tường lửa giữa staging và production.
+Choices `hcm`/`hn` prevent operators from typing arbitrary strings in the UI. Yet if AWX resource permissions are overly broad, an API client or anyone permitted to edit the Job Template could change input constraints. Therefore, **critical boundaries must be enforced by permissions and the execution environment**, then reinforced in code. Surveys are not a firewall between staging and production.
 
-## 5. Cơ chế cho phép nhận extra vars khi khởi chạy
+## 5. How extra vars are permitted at launch time
 
-Đầu vào survey và extra vars cuối cùng đều đến với Ansible dưới dạng biến có thể sử dụng như `{{ release_id }}`. Nhưng Controller không cho phép mọi biến truyền tới Job Template theo cùng một cách.
+Survey inputs and extra vars both arrive in Ansible as variables usable via `{{ release_id }}`. However, Controller does not accept all variables passed to a Job Template in the same way.
 
-### Trường hợp A — Chỉ có survey, không mở Prompt on Launch cho Variables
+### Case A — Survey enabled, Prompt on Launch for Variables disabled
 
-Giả sử survey định nghĩa `release_id` và `deploy_region`, còn **Prompt on Launch → Variables = off**.
+Suppose the survey defines `release_id` and `deploy_region`, while **Prompt on Launch → Variables = off**.
 
-- Người chạy có thể trả lời các câu hỏi survey đã bật.
-- API launch có thể được cung cấp các biến trùng tên survey theo cơ chế nền tảng.
-- Một biến tùy ý như `ansible_become`, `target_inventory` hoặc `allowed_regions` **không tự được chấp nhận** chỉ vì người dùng có quyền Launch.
-- Cần đọc kết quả API và job details để biết trường nào thực sự được chấp nhận; không dựa vào giả định.
+- Operators can answer the enabled survey questions.
+- API launches can pass variables matching survey variable names per platform rules.
+- Arbitrary variables such as `ansible_become`, `target_inventory`, or `allowed_regions` are **not automatically accepted** just because the caller holds Launch rights.
+- Read the API response and job details to confirm which fields were accepted; never rely on assumptions.
 
-Đây là cấu hình được khuyến nghị cho bài lab vì yêu cầu đầu vào hẹp và có thể mô tả bằng câu hỏi.
+This is the recommended setup for the lab because required inputs are narrow and neatly modeled as questions.
 
-### Trường hợp B — Bật Prompt on Launch cho Variables
+### Case B — Prompt on Launch for Variables enabled
 
-Khi bật **Variables** trong Prompt on Launch, người khởi chạy có thể đưa thêm extra vars mà không nhất thiết đi qua danh sách câu hỏi survey. Tính năng này có ích cho playbook tổng quát hoặc quy trình được quản lý bởi operator tin cậy nhưng làm tăng vùng cần kiểm soát.
+When **Variables** is enabled under Prompt on Launch, callers can supply extra vars outside the survey list. This helps with general-purpose playbooks or workflows run by trusted operators, yet widens the control surface.
 
-Ví dụ một người có thể gửi biến `allowed_regions` hoặc một biến role chưa từng dự kiến công khai. **Extra vars của Ansible có độ ưu tiên rất cao**, nên chúng có thể ghi đè biến trong play, role defaults, group_vars hoặc host_vars. Vì vậy:
+For example, a caller could pass `allowed_regions` or an internal role variable never meant to be public. **Ansible extra vars carry very high precedence**, overriding play, role defaults, `group_vars`, and `host_vars`. Consequently:
 
-1. Không bật biến tùy ý cho một template production chỉ vì muốn tiết kiệm thời gian tạo survey.
-2. Xác định hợp đồng biến đầu vào và phân loại biến nào có thể override.
-3. Phân quyền Launch/Modify phù hợp; chỉ những người hoặc service account được phê duyệt mới có quyền dùng job nhạy cảm.
-4. Hạn chế và kiểm tra **Inventory**, **Credentials**, **Limit** và quyền truy cập target riêng biệt.
-5. Dùng assert/validation hoặc một policy gate được kiểm soát ngoài extra vars đối với tham số nguy hiểm.
+1. Never turn on arbitrary variables on a production template merely to save time creating survey questions.
+2. Define an input variable contract and classify which variables may be overridden.
+3. Grant Launch/Modify permissions carefully; only approved users or service accounts should run sensitive jobs.
+4. Restrict and verify **Inventory**, **Credentials**, **Limit**, and target access independently.
+5. Use assert/validation or a policy gate outside extra vars for dangerous parameters.
 
-### Độ ưu tiên biến là yếu tố bảo mật và độ đúng
+### Variable precedence affects both security and correctness
 
-Giả sử inventory khai báo:
+Suppose inventory declares:
 
 ```yaml
 ---
@@ -234,45 +234,45 @@ release_id: "2026.11.30.1"
 deploy_region: hcm
 ```
 
-Nếu survey truyền `release_id: "2026.12.01-rc1"`, Ansible dùng giá trị extra var đã được Controller chấp nhận thay vì giá trị inventory. Đây là hành vi đúng của **variable precedence**, không phải lỗi AWX.
+If the survey passes `release_id: "2026.12.01-rc1"`, Ansible uses the Controller-accepted extra var rather than the inventory value. This is expected **variable precedence**, not an AWX bug.
 
-Vì extra vars có thể override nhiều loại biến, nên **đừng đặt một biến mang ý nghĩa phân quyền như `is_production_admin` rồi nghĩ rằng nó bất biến** nếu người dùng có thể đưa extra vars cùng tên. Quyền thật phải nằm ở Controller, credential store, inventory được quản trị và quy trình phê duyệt chứ không chỉ ở biểu thức Jinja2.
+Because extra vars override almost everything, **never define an authorization-like variable such as `is_production_admin` and treat it as immutable** if callers can supply extra vars of the same name. Real authority must live in Controller, the credential store, governed inventories, and approval processes—not merely a Jinja2 expression.
 
-## 6. Khởi chạy từ UI và quan sát kết quả
+## 6. Launching from the UI and observing results
 
-Sau khi bật survey, lưu Job Template và dùng nút **Launch** (hoặc hành động khởi chạy tương đương), người vận hành thực hiện:
+After enabling the survey, saving the Job Template, and clicking **Launch** (or equivalent launch action), the operator:
 
-1. Xác nhận tên Job Template, **Inventory**, **Project/Playbook**, Credential và Execution Environment.
-2. Nhập `release_id = 2026.12.01-rc1`, chọn `deploy_region = hcm`.
-3. Review những trường Prompt on Launch khác **nếu template có bật**.
-4. Khởi chạy và kiểm tra job ID, inventory/host summary, input được nhận và trạng thái `successful`/`failed`.
-5. Xem log của `assert`, task `copy`, recap và bằng chứng kiểm tra file trên host staging.
-6. Chạy lại cùng giá trị trên cùng host để quan sát idempotency đối với file được quản lý.
+1. Confirms Job Template name, **Inventory**, **Project/Playbook**, Credential, and Execution Environment.
+2. Enters `release_id = 2026.12.01-rc1` and picks `deploy_region = hcm`.
+3. Reviews any other Prompt on Launch fields **if enabled on the template**.
+4. Launches and checks the job ID, inventory/host summary, received inputs, and `successful`/`failed` status.
+5. Inspects logs for `assert`, `copy`, recap, and verification evidence on the staging host.
+6. Re-runs with identical values on the same host to observe idempotency for the managed file.
 
-**Không suy ra “successful” nghĩa là đã triển khai đúng production, đúng phiên bản hoặc đúng dữ liệu chỉ vì job trả exit code 0.** Việc đọc và xác minh trạng thái thực tế vẫn cần thiết, đặc biệt với dịch vụ, ứng dụng và dữ liệu nhạy cảm.
+**Never infer from "successful" that production is deployed, or that the exact right version and data are live simply because the job exited 0.** Reading and verifying real target state remains mandatory, especially for services, applications, and sensitive data.
 
-### Nên để ý gì trong phần job details?
+### What to inspect in job details
 
-- Job thực sự dùng **revision** project nào và **execution environment** nào?
-- Inventory và giới hạn host có đúng scope staging không?
-- Những câu trả lời survey nào đã thành giá trị đầu vào?
-- Có lỗi `assert`, host `unreachable`, task `skipped` hoặc `failed` không?
-- Có thay đổi dự kiến hay không, và lần chạy lại có `changed=0` cho tài nguyên đã hội tụ không?
+- Which project **revision** and **execution environment** did the job actually use?
+- Were the inventory and host limit scoped accurately to staging?
+- Which survey answers became effective input values?
+- Were there any `assert` failures, `unreachable` hosts, `skipped` tasks, or `failed` tasks?
+- Did expected changes occur, and did the second run yield `changed=0` for converged resources?
 
-Không nên in toàn bộ `hostvars` hoặc `extra_vars` ra job stdout để debug vì chúng có thể chứa secret hoặc dữ liệu nhạy cảm. Chỉ in thông tin không nhạy cảm và cần thiết.
+Do not dump entire `hostvars` or `extra_vars` to job stdout for debugging, as they may contain secrets or sensitive data. Log only necessary non-sensitive fields.
 
-## 7. Khởi chạy bằng API: cùng quy tắc cho phép input
+## 7. Launching via API: the same input permission rules apply
 
-AWX và Controller thường cung cấp REST API v2. Với một Job Template có ID là `42`, endpoint thường có dạng:
+AWX and Controller typically expose REST API v2. For a Job Template with ID `42`, endpoints generally look like:
 
 ```text
 GET  /api/v2/job_templates/42/launch/
 POST /api/v2/job_templates/42/launch/
 ```
 
-**GET** giúp kiểm tra thông tin khởi chạy, các trường có thể hoặc cần prompt và yêu cầu credential/password tại thời điểm đó. Phản hồi phụ thuộc phiên bản Controller và cấu hình Job Template. **POST** tạo một job từ template với những giá trị được phép.
+**GET** inspects launch metadata, which fields can or must be prompted, and current credential/password requirements. Responses depend on Controller version and Job Template settings. **POST** spawns a job from the template with accepted values.
 
-Ví dụ **payload minh họa** cho POST (biến `extra_vars` được biểu diễn thành chuỗi JSON được escape, định dạng được AWX API hỗ trợ):
+Illustrative **POST payload** (`extra_vars` formatted as an escaped JSON string, supported by the AWX API):
 
 ```json
 {
@@ -280,13 +280,13 @@ Ví dụ **payload minh họa** cho POST (biến `extra_vars` được biểu di
 }
 ```
 
-Đây là ví dụ nội dung request, **không phải lời khuyên đưa credential vào file JSON trong Git**. Client phải xác thực tới Controller bằng token hoặc credential do tổ chức cấp quyền, truyền qua cơ chế an toàn. Một số SDK/phiên bản API có thể chuẩn hóa dữ liệu theo cách khác; xem schema của endpoint đang triển khai và thử trên staging.
+This is a request payload example, **not advice to store credentials in Git JSON files**. Clients must authenticate to Controller using organization-issued tokens or credentials over secure channels. Some SDKs/API versions serialize data differently; check your deployed endpoint schema and test on staging.
 
-Với cấu hình survey như bài lab, API caller chỉ nên gửi hai biến được công khai. Nếu gửi thêm `allowed_regions` khi **Prompt on Launch cho Variables đã tắt**, không được tin rằng giá trị đó sẽ áp dụng. Hãy xem trường `ignored_fields` hoặc thông tin tương đương trong phản hồi (khi API cung cấp), đồng thời kiểm tra job input thực tế.
+With the lab's survey config, the API caller should submit only the two published variables. If it also sends `allowed_regions` while **Prompt on Launch for Variables is off**, never assume that value takes effect. Inspect `ignored_fields` or equivalent fields in the response (when provided by the API) alongside actual job inputs.
 
-### HTTP thành công không xác nhận mọi trường được dùng
+### HTTP success does not mean all fields were applied
 
-Một client gửi:
+Suppose a client sends:
 
 ```json
 {
@@ -294,45 +294,45 @@ Một client gửi:
 }
 ```
 
-Trong ví dụ, `unexpected_override` **không được định nghĩa trong survey**. Nếu template không bật Prompt on Launch cho Variables, Controller có thể bỏ qua hoặc từ chối đầu vào không được cho phép tùy trường/phiên bản; client cần xử lý tình huống này rõ ràng và không tiếp tục triển khai dựa trên giả định rằng biến đã vào Ansible.
+Here, `unexpected_override` is **not defined in the survey**. If Prompt on Launch for Variables is disabled, Controller may ignore or reject unauthorized inputs depending on field/version; the client must handle this explicitly and never proceed assuming the variable reached Ansible.
 
-Một quy trình gọi API đáng tin:
+A reliable API launch flow:
 
-1. Xác định đúng Job Template ID và kiểm tra thông tin launch đã công bố.
-2. Chuẩn bị payload chỉ với những biến mà template cho phép.
-3. Gửi request bằng một danh tính được cấp quyền Launch.
-4. Kiểm tra response, mọi cảnh báo/trường bị bỏ qua và job ID thực tế.
-5. Theo dõi trạng thái job tới khi kết thúc, kiểm tra host results và hậu điều kiện.
-6. Ghi audit trail của quyết định triển khai mà không lưu secret ở dạng rõ.
+1. Identify the exact Job Template ID and inspect published launch requirements.
+2. Build the payload containing only variables allowed by the template.
+3. Submit the request using an identity granted Launch permission.
+4. Inspect the response, any warnings/ignored fields, and the created job ID.
+5. Poll job status until terminal, checking host results and post-conditions.
+6. Write an audit trail of the deployment decision without storing plaintext secrets.
 
-Cần phân biệt HTTP 200/201/202 do endpoint trả về với trạng thái cuối cùng của Ansible job. **Một request tạo job thành công không đồng nghĩa playbook đã chạy thành công.**
+Distinguish HTTP 200/201/202 from the endpoint against the final Ansible job status. **A successful job-creation request does not mean the playbook succeeded.**
 
-## 8. Validate ở nhiều lớp: UI, controller, playbook và hạ tầng
+## 8. Multi-layer validation: UI, controller, playbook, and infrastructure
 
-Các câu trả lời survey đi vào luồng tự động hóa; nếu chúng ảnh hưởng tới tên file, image tag, địa chỉ host, câu lệnh hoặc API request, phải đánh giá dữ liệu như **đầu vào bên ngoài**, kể cả khi người nhập có tài khoản nội bộ.
+Survey answers enter the automation pipeline; if they influence filenames, image tags, host addresses, commands, or API calls, treat them as **untrusted external input**, even from internal accounts.
 
-| Lớp | Ví dụ kiểm soát | Giới hạn |
+| Layer | Control example | Limitation |
 | --- | --- | --- |
-| **Survey UI** | Text, required, lựa chọn `hcm`/`hn`, độ dài. | Không phải cơ chế cấp quyền; không thay thế validation runtime. |
-| **Controller Launch** | Chỉ chấp nhận các trường survey/Prompt on Launch được bật; RBAC cho Job Template. | Không biết mọi điều kiện nghiệp vụ bên trong playbook. |
-| **Playbook** | `ansible.builtin.assert` kiểm tra kiểu, regex, allowlist. | Nếu người chạy có thể override cả biến guard, không thể dùng guard như ranh giới quyền. |
-| **Inventory & Credentials** | Cố định inventory staging và account chỉ có quyền staging. | Cần quản trị quyền sửa template/inventory, không chỉ quyền launch. |
-| **Hệ thống triển khai** | Approval, maintenance window, canary, audit và rollback. | Không thể thay bằng một giá trị bool do survey cung cấp. |
-| **Managed node** | SSH/`become`, quyền filesystem, network policy. | Host phải có quyền và trạng thái phù hợp; UI không bảo đảm. |
+| **Survey UI** | Text, required, choices `hcm`/`hn`, length bounds. | Not an access control mechanism; does not replace runtime validation. |
+| **Controller Launch** | Accepts only enabled survey/Prompt on Launch fields; Job Template RBAC. | Unaware of internal playbook business rules. |
+| **Playbook** | `ansible.builtin.assert` checks types, regex, allowlists. | If callers can override guard variables too, guards cannot act as privilege boundaries. |
+| **Inventory & Credentials** | Lock staging inventory and staging-only accounts. | Must govern template/inventory edit permissions, not just launch rights. |
+| **Deployment process** | Approvals, maintenance windows, canary, auditing, rollback. | Cannot be replaced by a boolean survey answer. |
+| **Managed node** | SSH/`become`, filesystem permissions, network policy. | Hosts must enforce proper permissions and state; UI offers no guarantee. |
 
-### Không dùng giá trị survey làm câu lệnh shell chưa kiểm soát
+### Never pass survey values into unchecked shell commands
 
-Ví dụ **không nên dùng**:
+Example **to avoid**:
 
 ```yaml
-- name: Ví dụ nguy hiểm, không sử dụng
+- name: Dangerous example, do not use
   ansible.builtin.shell: "deploy-tool --release {{ release_id }}"
 ```
 
-Đưa input trực tiếp vào chuỗi shell có nguy cơ diễn giải ký tự đặc biệt hoặc thực hiện tác động ngoài ý muốn. Nên dùng module Ansible khai báo trạng thái, tham số được tách rõ ràng, hoặc `ansible.builtin.command` với `argv` khi bắt buộc gọi một chương trình ngoài:
+Interpolating input directly into shell strings risks metacharacter interpretation or unintended commands. Prefer declarative Ansible modules, clearly separated arguments, or `ansible.builtin.command` with `argv` when calling external binaries is unavoidable:
 
 ```yaml
-- name: Minh họa cách truyền tham số không qua shell
+- name: Illustrative argument passing without a shell
   ansible.builtin.command:
     argv:
       - /usr/local/bin/deploy-tool
@@ -341,87 +341,87 @@ Ví dụ **không nên dùng**:
   changed_when: false
 ```
 
-Lệnh trên **chỉ minh họa cấu trúc argv**, không phải task deployment hoàn chỉnh: `deploy-tool` phải tồn tại và `changed_when: false` chỉ phù hợp nếu đó là thao tác không làm thay đổi hệ thống. Nếu chương trình thực sự triển khai hoặc sửa tài nguyên, phải khai báo đúng `changed_when` và có cơ chế kiểm chứng; không che thay đổi bằng `false` để làm đẹp kết quả.
+This snippet **only illustrates `argv` structure**, not a full deployment task: `deploy-tool` must exist, and `changed_when: false` applies only if the command truly makes no system changes. If the binary actually deploys or modifies resources, declare accurate `changed_when` logic and verification; never mask real changes with `false` to prettify results.
 
-Dù dùng `argv`, giá trị vẫn cần được kiểm tra theo hợp đồng nghiệp vụ và chỉ được phép nhắm đến các tài nguyên hợp lệ.
+Even with `argv`, inputs still need validation against business contracts and must target only authorized resources.
 
-### Không coi survey password là secret manager
+### Never treat a survey password field as a secret manager
 
-Survey có thể có kiểu **Password**, hiển thị dưới dạng được che theo khả năng của UI. Nhưng khi giá trị đi vào playbook, một task có thể vô tình ghi nó vào log, file, command arguments hoặc kết quả lỗi. Với credential lâu dài hoặc production secret, ưu tiên **Controller Credentials**, secret management integration và Ansible Vault theo chính sách; dùng `no_log: true` ở tác vụ cần bảo vệ đầu ra.
+Surveys offer a **Password** type that masks input in the UI. Yet once passed into a playbook, a task can still accidentally print it to logs, files, command arguments, or error tracebacks. For long-lived credentials or production secrets, prefer **Controller Credentials**, secret management integrations, and Ansible Vault per policy; set `no_log: true` on tasks requiring output protection.
 
-Không nhập bí mật vào phần mô tả câu hỏi, default, tên job, nhãn release hoặc Git commit message. Lựa chọn kiểu Password chỉ làm thay đổi cách nhận/hiển thị; **không cấp quyền truy cập cũng không bảo đảm mọi downstream log đều đã được che**.
+Never enter secrets in question descriptions, defaults, job names, release labels, or Git commit messages. Choosing the Password type alters input masking/storage; **it neither grants authorization nor guarantees all downstream logs are redacted**.
 
-## 9. Survey cho workflow và sự khác biệt với Job Template
+## 9. Workflow surveys and differences from Job Templates
 
-Một số hệ thống dùng **Workflow Job Template** để nối nhiều job: kiểm tra đầu vào, build, deploy staging, approval và triển khai production. Workflow có thể cũng cho phép survey hoặc extra vars ở thời điểm launch, nhưng **quy tắc truyền biến giữa các node**, Prompt on Launch ở từng template con, credentials và phạm vi inventory cần được kiểm tra trên phiên bản Controller đang dùng.
+Some systems use **Workflow Job Templates** to chain jobs: input validation, build, staging deploy, approval, and production rollout. Workflows can also expose surveys or extra vars at launch, yet **variable propagation across nodes**, child template Prompt on Launch settings, credentials, and inventory scopes must be verified on your running Controller version.
 
-Không giả định rằng một survey ở workflow tự động cho phép tất cả node nhận mọi extra var hoặc rằng một node staging có quyền triển khai production. Nên thiết kế hợp đồng rõ cho từng bước:
+Never assume a workflow-level survey automatically passes every extra var to all child nodes, or that a staging node gains production deploy privileges. Design explicit contracts per step:
 
-- Node **validate** kiểm tra input và bảo đảm release/target có trong danh sách được phê duyệt.
-- Node **staging** chỉ có inventory/credential staging.
-- Node **approval** yêu cầu người được cấp quyền xác nhận trước thay đổi nhạy cảm.
-- Node **production** dùng job template/inventory/credential production riêng, có policy và audit.
+- **Validate** node checks inputs and confirms the release/target appears on an approved list.
+- **Staging** node holds only staging inventory/credentials.
+- **Approval** node requires authorized human confirmation before sensitive changes.
+- **Production** node uses dedicated production job templates/inventories/credentials with policy and auditing.
 
-Khi chia sẻ biến từ workflow xuống job, kiểm tra **thực tế giá trị đã được chấp nhận và độ ưu tiên của nó**, không suy diễn dựa vào tên survey hay trường người dùng nhìn thấy.
+When passing variables from a workflow down to jobs, verify **what values were actually received and their precedence**, rather than guessing from survey labels or UI fields.
 
-## 10. Kiểm thử tình huống đầu vào và quyền truy cập
+## 10. Testing input cases and access permissions
 
-Một bộ kiểm thử đầu vào có thể được lập trước khi công khai Job Template:
+Build an input test suite before publishing a Job Template:
 
-| Ca thử | Input/điều kiện | Kỳ vọng |
+| Test case | Input / condition | Expected outcome |
 | --- | --- | --- |
-| **Hợp lệ** | `release_id=2026.12.01-rc1`, `deploy_region=hcm`. | Survey chấp nhận; `assert` pass; chạy trong inventory staging. |
-| **Thiếu bắt buộc** | Không điền `release_id`. | UI yêu cầu nhập; nếu vẫn tới runtime, `assert` phải fail trước khi ghi file. |
-| **Sai định dạng** | `release_id=../production`. | Regex từ chối, không chạy task ghi file. |
-| **Ngoài allowlist** | `deploy_region=prod`. | Câu hỏi choice không cho chọn; nếu lọt runtime, `assert` fail. |
-| **Biến ngoài survey** | Gửi `unexpected_override=yes` trong API khi Variables Prompt on Launch tắt. | Không được áp dụng; kiểm tra phản hồi và job input. |
-| **Variables Prompt on Launch bật** | Gửi một biến ngoài survey bằng tài khoản được phép. | Kiểm tra input có được chấp nhận không và ảnh hưởng của extra vars precedence. |
-| **Sai quyền** | Người không có quyền Launch Job Template. | Controller không cho khởi chạy job, độc lập với dữ liệu survey. |
-| **Tài nguyên không được phép** | Thử thay inventory/credential production khi các Prompt on Launch này tắt. | Không được đổi resource của job bằng input launch; xác nhận phản hồi. |
-| **Host lỗi** | SSH không kết nối được tới host staging. | Job báo `unreachable`; không đánh dấu là triển khai thành công. |
-| **Chạy lại** | Cùng release, region và inventory. | Task `copy` thường `changed=0` nếu file đã đúng và không có tác động bên ngoài. |
+| **Valid** | `release_id=2026.12.01-rc1`, `deploy_region=hcm`. | Survey accepts; `assert` passes; runs against staging inventory. |
+| **Missing required** | Omit `release_id`. | UI prompts for input; if reaching runtime, `assert` fails before writing file. |
+| **Invalid format** | `release_id=../production`. | Regex rejects; file-writing task does not run. |
+| **Outside allowlist** | `deploy_region=prod`. | Choice question disallows it; if reaching runtime, `assert` fails. |
+| **Non-survey variable** | Send `unexpected_override=yes` via API with Variables Prompt on Launch off. | Not applied; inspect response and job input. |
+| **Variables Prompt on Launch on** | Submit non-survey variable with an authorized account. | Verify whether accepted and inspect extra-vars precedence impact. |
+| **Unauthorized user** | User lacking Launch permission on Job Template. | Controller blocks job creation, regardless of survey data. |
+| **Disallowed resource** | Attempt swapping to production inventory/credential while those prompts are off. | Cannot alter job resources via launch input; verify response. |
+| **Host error** | SSH unreachable on staging host. | Job reports `unreachable`; do not mark deployment successful. |
+| **Re-run** | Same release, region, and inventory. | `copy` task typically reports `changed=0` if file is already intact and unchanged externally. |
 
-Để kiểm thử API, hãy dùng **Controller staging**, tài khoản test và credential test, không dùng secret production. Cần xem kết quả ở cả API response và trạng thái job/host; không chỉ nhìn trạng thái request được chấp nhận.
+For API tests, use a **staging Controller**, test accounts, and test credentials—never production secrets. Inspect both the API response and job/host outcomes, not merely whether the launch HTTP request succeeded.
 
-## 11. Xử lý lỗi thường gặp
+## 11. Troubleshooting common errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Resolution |
 | --- | --- | --- |
-| Khi Launch không xuất hiện survey | Survey chưa được bật, không có câu hỏi, hoặc Job Template chưa được lưu đúng. | Kiểm tra cấu hình Survey của đúng template và phiên bản UI. |
-| Playbook báo `release_id is undefined` | Tên `variable` không khớp, câu hỏi tùy chọn bỏ trống hoặc survey chưa được kích hoạt. | So tên biến, Required và kết quả input đã nhận; thêm validation. |
-| API gửi biến nhưng job không sử dụng | Key ngoài survey, Prompt on Launch cho Variables chưa bật, trường bị bỏ qua hoặc thứ tự biến khác. | Xem launch config, `ignored_fields`/response và job extra vars đã chấp nhận. |
-| Biến inventory bị override ngoài dự kiến | Survey hoặc extra vars có độ ưu tiên cao hơn biến thông thường. | Đổi tên, thu hẹp quyền nhập, không cho arbitrary variables nếu không cần. |
-| UI survey có lựa chọn hợp lệ nhưng job chạy trên host sai | Inventory, Limit hoặc Credential của template sai/cho prompt quá rộng. | Khóa inventory/credentials cho job, review nhóm host bằng `--list-hosts` và RBAC. |
-| Job báo successful nhưng file không đúng | Task bị skip, sai `hosts`/`when`, sai đường dẫn hoặc test hậu điều kiện chưa có. | Thêm `stat`/`slurp`/`assert` hoặc test nghiệp vụ phù hợp. |
-| Mật khẩu nhập qua survey xuất hiện ở log | Task in biến, lỗi module hoặc command arguments làm lộ giá trị. | Thu hồi/luân chuyển secret bị lộ, sửa task, dùng credential store và `no_log`. |
-| Job được tạo nhưng không thể chạy | Thiếu credential, host unreachable, EE thiếu collection hoặc quyền thực thi. | Kiểm tra project sync, EE, inventory, SSH/`become` và quyền job. |
-| Workflow survey có giá trị nhưng node khác không nhận | Cơ chế truyền extra vars, job template con hoặc policy prompt khác nhau. | Kiểm tra dữ liệu từng node và hợp đồng biến trong workflow. |
+| Survey does not appear at Launch | Survey disabled, contains no questions, or Job Template unsaved. | Check Survey configuration on the exact template and UI version. |
+| Playbook reports `release_id is undefined` | `variable` name mismatch, blank optional question, or survey inactive. | Compare variable names, Required flags, and received job inputs; add validation. |
+| API sends variable yet job ignores it | Non-survey key, Variables Prompt on Launch disabled, ignored field, or precedence. | Inspect launch config, `ignored_fields`/response, and accepted job extra vars. |
+| Inventory variable overridden unexpectedly | Survey or extra vars hold higher precedence than normal variables. | Rename, narrow input permissions, disable arbitrary variables if unneeded. |
+| Survey choices valid yet job hits wrong hosts | Template Inventory, Limit, or Credentials misconfigured or over-prompted. | Lock template inventory/credentials; review hosts with `--list-hosts` and RBAC. |
+| Job reports successful yet file is wrong | Task skipped, wrong `hosts`/`when`, wrong path, or missing post-condition check. | Add `stat`/`slurp`/`assert` or appropriate business checks. |
+| Survey password appears in logs | Task prints variable, module error, or command args leak value. | Revoke/rotate exposed secret, fix task, use credential store and `no_log`. |
+| Job created yet cannot run | Missing credentials, unreachable host, EE missing collection, or runtime permissions. | Check project sync, EE, inventory, SSH/`become`, and job permissions. |
+| Workflow survey populated yet child node misses it | Extra-vars propagation rules, child template settings, or prompt policies differ. | Inspect per-node data and workflow variable contract. |
 
-### Quan sát theo đúng nguyên nhân
+### Isolate the exact layer
 
-Sự cố có thể nằm ở bốn tầng: **UI khảo sát**, **API/permission khi launch**, **variable precedence trong Ansible**, hoặc **trạng thái trên managed node**. Hãy cô lập tầng lỗi trước khi thay đổi survey hoặc mở rộng quyền. Bật Prompt on Launch cho mọi field thường **không phải cách sửa thích hợp** khi nguyên nhân là sai key, thiếu credentials hay lỗi playbook.
+Failures can occur across four layers: **survey UI**, **launch API/permissions**, **Ansible variable precedence**, or **managed-node state**. Isolate the failing layer before tweaking survey definitions or loosening permissions. Enabling Prompt on Launch on every field is **rarely the right fix** when the true cause is a typoed key, missing credential, or playbook bug.
 
-## 12. Checklist đưa Job Template có survey vào vận hành
+## 12. Checklist before putting a survey-enabled Job Template into operation
 
-- [ ] Project, Git revision, Playbook và Execution Environment đã được review.
-- [ ] Inventory và Credential có phạm vi đúng môi trường, không cấp quyền rộng hơn mức cần thiết.
-- [ ] Người được phép Launch và Modify được phân quyền theo vai trò thực tế.
-- [ ] Survey chỉ hỏi những thông tin người vận hành được phép điều chỉnh.
-- [ ] Tên biến survey rõ ràng, không vô tình ghi đè biến điều khiển quan trọng.
-- [ ] Type, Required, choices, default và giới hạn đầu vào đã được kiểm tra.
-- [ ] Khi không cần biến tùy ý, **Prompt on Launch cho Variables được tắt**.
-- [ ] Những Prompt on Launch khác (inventory, credentials, limit, branch…) được xem xét riêng.
-- [ ] Playbook dùng `assert`/allowlist/regex và từ chối input sai trước task thay đổi.
-- [ ] Không đưa input trực tiếp vào shell command; không cho user tự quyết định phạm vi production chỉ bằng biến survey.
-- [ ] Secret dùng Credential/Vault/secret manager theo chính sách; log và task được bảo vệ.
-- [ ] API client kiểm tra trường bị bỏ qua, job ID, kết quả job và hậu điều kiện.
-- [ ] Đã thử ca hợp lệ, ca thiếu, sai kiểu, sai quyền, biến ngoài survey và host unreachable.
-- [ ] Đã xác minh trạng thái thực trên một host staging và lần chạy lại có idempotent trong phạm vi quản lý.
-- [ ] Có audit trail, cơ chế approval và quy trình rollback phù hợp nếu triển khai ứng dụng thật.
+- [ ] Project, Git revision, Playbook, and Execution Environment have been reviewed.
+- [ ] Inventory and Credentials are scoped to the right environment with least privilege.
+- [ ] Launch and Modify permissions are assigned via RBAC according to real roles.
+- [ ] Survey prompts only for parameters operators are authorized to adjust.
+- [ ] Survey variable names are explicit and do not accidentally shadow control variables.
+- [ ] Type, Required, choices, defaults, and input limits are verified.
+- [ ] When arbitrary variables are unneeded, **Prompt on Launch for Variables is disabled**.
+- [ ] Other Prompt on Launch options (inventory, credentials, limit, branch…) are reviewed individually.
+- [ ] Playbook enforces `assert`/allowlists/regex and rejects bad input before state changes.
+- [ ] Inputs are never interpolated directly into shell commands; users cannot pick production solely via a survey variable.
+- [ ] Secrets use Credentials/Vault/secret managers per policy; logs and tasks are protected.
+- [ ] API clients inspect ignored fields, job IDs, job outcomes, and post-conditions.
+- [ ] Tested valid, missing, wrong-type, unauthorized, non-survey variable, and unreachable-host cases.
+- [ ] Verified real state on a staging host and confirmed idempotency on re-run within managed scope.
+- [ ] Audit trail, approval gates, and rollback procedures exist for real application deployments.
 
-**Điểm cần nhớ:** Survey cung cấp một hợp đồng đầu vào có câu hỏi rõ ràng; Prompt on Launch cho Variables mở thêm khả năng truyền extra vars tại thời điểm chạy; Controller quyết định **đầu vào nào được nhận**, còn Ansible xử lý **độ ưu tiên và hành vi của biến**. Cả hai cơ chế không thay thế phân quyền tài nguyên, quản lý bí mật và kiểm chứng trạng thái. Với các lớp kiểm soát đúng vị trí, đội DevOps có thể tái sử dụng Job Template để cấu hình nhiều máy nhất quán mà vẫn giữ được khả năng review, giới hạn rủi ro và theo dõi từng lần thực thi.
+**Key takeaway:** Surveys provide a clear, question-based input contract; Prompt on Launch for Variables adds flexibility to pass extra vars at run time; Controller decides **which inputs are accepted**, while Ansible handles **variable precedence and behavior**. Neither mechanism replaces resource access control, secret management, or state verification. With controls in place at each layer, DevOps teams can safely reuse Job Templates across many hosts while keeping reviews, risk bounds, and per-run traceability intact.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [AWX User Guide — Job Templates, Surveys and Prompt on Launch](https://ansible.readthedocs.io/projects/awx/en/latest/userguide/job_templates.html)
 - [AWX User Guide — Job details and launching jobs](https://ansible.readthedocs.io/projects/awx/en/latest/userguide/jobs.html)

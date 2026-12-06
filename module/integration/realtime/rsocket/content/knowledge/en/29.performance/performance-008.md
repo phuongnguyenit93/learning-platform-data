@@ -1,31 +1,31 @@
-# Phân biệt điểm nghẽn mạng, CPU, GC, event loop và dịch vụ phụ thuộc
+# Distinguishing Network, CPU, GC, Event Loop, and Downstream Dependency Bottlenecks
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi một request RSocket phản hồi chậm, nguyên nhân có thể nằm trên đường truyền, trong code Java, ở bộ thu gom rác, tại event loop hoặc ở một dịch vụ mà handler gọi tiếp. Các nguyên nhân này có thể tạo ra cùng một triệu chứng là latency tăng, nhưng cách xác minh và xử lý rất khác nhau.
+When an RSocket request responds slowly, the root cause may lie on the network path, in Java code, in the garbage collector, on the event loop, or in a downstream service called by the handler. All of these can produce the same symptom—elevated latency—yet their verification and remediation differ sharply.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đường đi của một request RSocket từ client tới handler và dependency.
-- Phân biệt dấu hiệu của network bottleneck, CPU saturation, GC pause, event-loop starvation và downstream latency.
-- Kết hợp latency, throughput, CPU, GC, thread dump, event-loop metrics và distributed trace.
-- Dùng JFR, `jcmd`, GC log và Reactor Netty metrics để thu thập bằng chứng.
-- Offload blocking I/O và CPU-heavy work khỏi event loop đúng cách.
-- Tránh tăng thread, connection hoặc heap khi chưa xác định nguyên nhân.
-- Lập quy trình điều tra hiệu năng có thể lặp lại và kiểm chứng sau khi sửa.
+- Trace the path of an RSocket request from client to handler and dependencies.
+- Distinguish symptoms of network bottlenecks, CPU saturation, GC pauses, event-loop starvation, and downstream latency.
+- Correlate latency, throughput, CPU, GC, thread dumps, event-loop metrics, and distributed traces.
+- Use JFR, `jcmd`, GC logs, and Reactor Netty metrics to gather evidence.
+- Offload blocking I/O and CPU-heavy work off the event loop properly.
+- Avoid blindly increasing threads, connections, or heap before identifying the cause.
+- Establish a repeatable performance investigation workflow and verify fixes afterward.
 
-## Đường đi của một request RSocket
+## Path of an RSocket Request
 
-Một request-response có thể đi qua nhiều chặng:
+A request-response interaction can pass through several stages:
 
 ~~~mermaid
 flowchart LR
     C[Client] --> N[Network / TCP / WebSocket]
     N --> E[Server event loop]
-    E --> D[Decode data và metadata]
+    E --> D[Decode data and metadata]
     D --> H[Spring handler]
     H --> X[CPU / business logic]
-    X --> G[GC và memory allocation]
+    X --> G[GC and memory allocation]
     X --> S[Downstream service / DB]
     S --> H
     H --> E
@@ -33,143 +33,143 @@ flowchart LR
     N --> C
 ~~~
 
-Tổng thời gian client quan sát có thể bao gồm:
+Total client-observed time can include:
 
-- Thời gian truyền request và response qua mạng.
-- Thời gian chờ event loop hoặc queue.
-- Thời gian decode/encode payload và metadata.
-- Thời gian xử lý nghiệp vụ trên CPU.
-- Thời gian dừng ứng dụng do GC hoặc safepoint.
-- Thời gian chờ database, cache, HTTP/RSocket service khác hoặc connection pool.
+- Network transit time for request and response.
+- Event-loop or queue wait time.
+- Payload and metadata decode/encode time.
+- Business logic execution on CPU.
+- Application stalls from GC pauses or safepoints.
+- Waiting on databases, caches, other HTTP/RSocket services, or connection pools.
 
-Một phép đo ở handler chỉ bao phủ một phần đường đi. Vì vậy, cần đo ở nhiều ranh giới để biết thời gian bị tiêu tốn ở đâu.
+A measurement inside the handler covers only part of this path. Therefore, measure across multiple boundaries to locate where time is spent.
 
-### Không nhầm các triệu chứng
+### Do Not Confuse Symptoms
 
-| Dấu hiệu | Có thể gợi ý | Cần xác minh |
+| Symptom | Possible indication | What to verify |
 |---|---|---|
-| Client latency cao, server handler latency thấp | Mạng, proxy, client hoặc serialization | RTT, retransmit, trace phía client/server |
-| CPU process liên tục cao, một số method chiếm nhiều sample | CPU saturation | JFR execution samples, CPU profile |
-| Latency tăng thành từng đợt trùng với GC pause | GC hoặc safepoint | GC log, JFR GC events |
-| Event loop pending tasks tăng, nhiều connection cùng chậm | Event loop bị quá tải hoặc bị block | Thread dump, event-loop metrics |
-| CPU/event loop bình thường nhưng thời gian chờ database/service tăng | Dependency bottleneck | Distributed trace, query/remote-service metrics |
-| Throughput không tăng dù concurrency tăng, queue và latency tăng | Một tài nguyên đã bão hòa | CPU, pool wait, event loop, network, dependency |
+| High client latency, low server handler latency | Network, proxy, client, or serialization | RTT, retransmits, client/server traces |
+| Consistently high process CPU, hot methods in samples | CPU saturation | JFR execution samples, CPU profile |
+| Periodic latency spikes matching GC pauses | GC or safepoints | GC logs, JFR GC events |
+| Rising event-loop pending tasks, many connections slow simultaneously | Event loop overloaded or blocked | Thread dumps, event-loop metrics |
+| Normal CPU/event loop while database/service wait climbs | Dependency bottleneck | Distributed traces, query/remote-service metrics |
+| Throughput flat despite higher concurrency; queues and latency grow | A resource is saturated | CPU, pool wait, event loop, network, dependencies |
 
-Không kết luận chỉ từ một metric. Ví dụ CPU cao có thể do ứng dụng xử lý dữ liệu nặng hoặc do GC; latency cao có thể do mạng hoặc do handler chờ database. Hãy đối chiếu nhiều tín hiệu cùng thời điểm.
+Never conclude from a single metric. High CPU might reflect heavy data processing or GC; high latency might stem from network issues or handlers waiting on a database. Cross-check multiple signals at the same timestamp.
 
-## Thiết lập baseline trước khi tối ưu
+## Establishing a Baseline Before Optimizing
 
-Trước khi thay đổi code hoặc cấu hình, ghi lại trạng thái hiện tại trong cùng một kịch bản tải:
+Before changing code or settings, capture current behavior under a consistent load scenario:
 
-- Request rate và số client đồng thời.
-- p50, p95, p99 latency của request-response.
-- Time-to-first-item và thời lượng của request-stream.
-- Throughput payload inbound/outbound và kích thước payload.
-- Error, timeout, retry và cancellation rate.
-- Số connection và active stream.
-- CPU process/container, heap, direct memory, GC pause và thread.
-- Event loop pending tasks và thời gian chờ dependency.
+- Request rate and concurrent client count.
+- Request-response p50, p95, and p99 latency.
+- Request-stream time-to-first-item and duration.
+- Inbound/outbound payload throughput and payload sizes.
+- Error, timeout, retry, and cancellation rates.
+- Connection and active stream counts.
+- Process/container CPU, heap, direct memory, GC pauses, and threads.
+- Event-loop pending tasks and dependency wait times.
 
-Giữ ổn định dữ liệu đầu vào, số client, thời gian warm-up và thời gian đo. Nếu đổi nhiều biến cùng lúc, sẽ khó biết thay đổi nào thực sự cải thiện kết quả.
+Keep inputs, client counts, warm-up duration, and measurement windows steady. Changing multiple variables at once makes it hard to identify which change actually improved results.
 
-Với RSocket, connection có thể multiplex nhiều stream. Một connection đang mở không chứng minh handler có thể xử lý thêm request. Cũng không nên so sánh hai lần đo nếu một lần dùng request-response còn lần kia dùng request-stream dài hạn.
+With RSocket, a connection can multiplex many streams. An open connection does not prove the handler can accept more requests. Similarly, do not compare two runs if one uses request-response and the other uses long-lived request-stream.
 
-## Điểm nghẽn mạng (network bottleneck)
+## Network Bottleneck
 
-### Dấu hiệu thường gặp
+### Common Symptoms
 
-Network bottleneck xảy ra khi dữ liệu mất nhiều thời gian trên đường truyền hoặc link không đáp ứng được lưu lượng. Một số dấu hiệu:
+A network bottleneck occurs when data spends excessive time in transit or links cannot keep up with traffic. Indicators include:
 
-- Client latency cao nhưng server handler xử lý nhanh.
-- RTT tăng, packet retransmission hoặc packet loss xuất hiện.
-- Throughput đạt gần giới hạn băng thông của interface hoặc đường truyền.
-- Connection reset, timeout hoặc WebSocket/TCP reconnect tăng.
-- Latency tăng theo kích thước payload.
-- Các service ở xa region hoặc đi qua nhiều proxy chậm hơn rõ rệt.
+- High client latency while server handlers finish quickly.
+- Rising RTT, packet retransmissions, or packet loss.
+- Throughput nearing interface or link bandwidth limits.
+- Increasing connection resets, timeouts, or WebSocket/TCP reconnects.
+- Latency scaling proportionally with payload size.
+- Cross-region services or multi-proxy paths running noticeably slower.
 
-RSocket multiplex nhiều stream trên một TCP connection, nhưng TCP vẫn là byte stream có thứ tự. Packet loss có thể làm chậm dữ liệu phía sau trên cùng connection, kể cả khi các stream RSocket khác không liên quan về nghiệp vụ. Multiplexing ở tầng RSocket không loại bỏ TCP head-of-line blocking.
+RSocket multiplexes many streams over one TCP connection, yet TCP remains an ordered byte stream. Packet loss can stall subsequent data on the same connection, even across unrelated business streams. RSocket-layer multiplexing does not eliminate TCP head-of-line blocking.
 
-### Cách xác minh
+### How to Verify
 
-1. Đo RTT giữa client và server trong cùng thời điểm có vấn đề.
-2. Kiểm tra packet retransmission, dropped packets, socket send/receive queue và network interface errors.
-3. So sánh request nhỏ và request lớn để xem latency tăng theo số byte hay không.
-4. So sánh client cùng region với client ở region xa.
-5. Kiểm tra proxy, load balancer, NAT, firewall và TLS termination.
-6. Kiểm tra DNS/TLS handshake nếu thời gian chậm xảy ra chủ yếu lúc mở connection mới.
+1. Measure RTT between client and server during the incident window.
+2. Check packet retransmissions, dropped packets, socket send/receive queues, and network interface errors.
+3. Compare small vs. large requests to see if latency scales with byte count.
+4. Compare same-region clients against cross-region clients.
+5. Inspect proxies, load balancers, NATs, firewalls, and TLS termination.
+6. Check DNS/TLS handshakes if slowness occurs mostly when opening new connections.
 
-Trên Linux, có thể xem thông tin TCP của socket bằng:
+On Linux, inspect socket TCP statistics with:
 
 ~~~bash
 ss -ti dst 10.0.2.15
 ~~~
 
-Lệnh này giúp xem RTT, retransmission và một số thông tin TCP nếu kernel cung cấp. Có thể dùng `ping` hoặc `mtr` để khảo sát đường đi, nhưng ICMP có thể bị giới hạn hoặc ưu tiên khác với traffic ứng dụng. Kết quả ping không thay thế phép đo trên connection RSocket thật.
+This displays RTT, retransmissions, and TCP metrics exposed by the kernel. `ping` or `mtr` can probe the path, though ICMP may be rate-limited or prioritized differently from application traffic. Ping results do not replace measurements on live RSocket connections.
 
-Trên Windows, có thể bắt đầu bằng:
+On Windows, you can start with:
 
 ~~~powershell
 Get-NetTCPConnection -State Established
 netstat -s
 ~~~
 
-Các công cụ hệ điều hành chỉ cung cấp góc nhìn socket/network. Hãy ghép chúng với client-side latency và server-side handler latency.
+OS tools only provide a socket/network view. Correlate them with client-side latency and server-side handler latency.
 
-### Hướng xử lý
+### Remediation Approaches
 
-- Giảm payload không cần thiết và tránh serialize dữ liệu thừa.
-- Nén khi payload đủ lớn và chi phí CPU nén/giải nén thấp hơn chi phí mạng.
-- Đặt client/service gần nhau hơn nếu RTT là nguyên nhân chính.
-- Kiểm tra MTU, proxy timeout, socket buffer và network policy theo bằng chứng.
-- Dùng stream để truyền dữ liệu theo phần thay vì gom một payload quá lớn.
-- Giới hạn tốc độ gửi và tôn trọng backpressure khi consumer không theo kịp.
+- Trim unnecessary payload fields and avoid serializing redundant data.
+- Compress when payloads are large enough that compression CPU is lower than network savings.
+- Co-locate clients and services closer together when RTT dominates.
+- Verify MTU, proxy timeouts, socket buffers, and network policies based on evidence.
+- Use streaming to transfer data incrementally rather than buffering one oversized payload.
+- Limit send rates and respect backpressure when consumers fall behind.
 
-Không tăng số event loop để chữa RTT cao. Event loop không thể làm packet đi qua mạng nhanh hơn.
+Do not increase event-loop threads to fix high RTT. More event loops cannot make packets cross the network faster.
 
-## Điểm nghẽn CPU (CPU saturation)
+## CPU Saturation
 
-### Dấu hiệu thường gặp
+### Common Symptoms
 
-- CPU process hoặc container gần giới hạn trong thời gian latency tăng.
-- Throughput không tăng dù thêm client đồng thời.
-- Runnable threads và CPU run queue tăng.
-- JFR cho thấy một số method chiếm nhiều execution samples.
-- CPU time cao ở JSON/CBOR codec, compression, encryption, validation, mapping hoặc thuật toán nghiệp vụ.
-- p95/p99 tăng cùng CPU utilization; GC có thể là nguyên nhân phụ nếu allocation rate cao.
+- Process or container CPU near its limit while latency climbs.
+- Throughput stalls despite adding concurrent clients.
+- Runnable threads and CPU run queues grow.
+- JFR highlights specific methods dominating execution samples.
+- High CPU time inside JSON/CBOR codecs, compression, encryption, validation, mapping, or business algorithms.
+- p95/p99 climb alongside CPU utilization; GC may appear as a secondary effect if allocation rates are high.
 
-CPU cao không đồng nghĩa event loop bị block. Một tác vụ tính toán dài có thể chiếm CPU; một lời gọi blocking có thể làm event loop đứng chờ trong khi CPU lại thấp.
+High CPU does not equal a blocked event loop. Long computations burn CPU; blocking calls leave the event loop waiting while CPU can stay low.
 
-### Cách xác minh
+### How to Verify
 
-Dùng JFR để lấy execution profile trong khoảng thời gian có tải đại diện. JFR ghi nhận execution samples, thread state, allocation và các sự kiện JVM; xem recording bằng Java Mission Control hoặc công cụ JFR.
+Use JFR to capture an execution profile during representative load. JFR records execution samples, thread states, allocations, and JVM events; inspect recordings in Java Mission Control or JFR CLI tools.
 
-Có thể bắt đầu recording từ JVM đang chạy:
+Start a recording on a running JVM:
 
 ~~~bash
 jcmd <pid> JFR.start name=RSocketProfile settings=profile duration=2m filename=rsocket-profile.jfr
 ~~~
 
-Sau khi recording hoàn tất:
+Once the recording completes:
 
 ~~~bash
 jfr summary rsocket-profile.jfr
 jfr print --events jdk.ExecutionSample rsocket-profile.jfr
 ~~~
 
-Đọc các stack trace được sample nhiều nhất. Một method xuất hiện nhiều trong execution samples có thể là CPU hotspot, nhưng cần xem tổng thể và kiểm tra nó có thực sự nằm trên critical path của request hay không.
+Inspect the most frequently sampled stack traces. A method appearing heavily in execution samples may be a CPU hotspot, though verify the broader context and whether it sits on the request's critical path.
 
-Nếu chạy trong container, kiểm tra cả CPU limit và CPU throttling. Một process có thể không dùng hết CPU của host nhưng vẫn bị giới hạn bởi quota của container.
+In containers, check both CPU limits and CPU throttling. A process may use only part of host CPU yet still be throttled by its container quota.
 
-### Hướng xử lý
+### Remediation Approaches
 
-- Giảm công việc lặp lại, copy dữ liệu và chuyển đổi object không cần thiết.
-- Chọn codec phù hợp; đo riêng thời gian encode/decode với payload lớn.
-- Cache kết quả tính toán phù hợp và có chính sách invalidation rõ ràng.
-- Dùng thuật toán có độ phức tạp thấp hơn nếu profile cho thấy hotspot.
-- Giới hạn concurrency của tác vụ CPU-heavy để tránh oversubscription.
-- Đưa tác vụ tính toán dài ra khỏi event loop và dùng scheduler có giới hạn.
+- Eliminate duplicate work, data copying, and unnecessary object conversions.
+- Pick suitable codecs; measure encode/decode time separately for large payloads.
+- Cache expensive computations appropriately with explicit invalidation policies.
+- Use lower-complexity algorithms if profiling exposes algorithmic hotspots.
+- Cap concurrency of CPU-heavy tasks to prevent oversubscription.
+- Offload long computations off the event loop onto bounded schedulers.
 
-Với tác vụ CPU-bound, có thể dùng scheduler dành cho xử lý song song:
+For CPU-bound work, use the scheduler designed for parallel computation:
 
 ~~~java
 import reactor.core.scheduler.Schedulers;
@@ -180,107 +180,107 @@ Mono<Report> buildReport(ReportRequest request) {
 }
 ~~~
 
-Đây là ví dụ khi `build()` thực sự là phép tính CPU-bound và chạy đồng bộ. Nếu tác vụ là I/O blocking, `Schedulers.parallel()` không phải lựa chọn phù hợp.
+This applies when `build()` is genuinely CPU-bound and synchronous. If the task performs blocking I/O, `Schedulers.parallel()` is not appropriate.
 
-## Điểm nghẽn GC và bộ nhớ
+## GC and Memory Bottlenecks
 
-### GC ảnh hưởng tới latency như thế nào?
+### How GC Affects Latency
 
-Java tạo object cho payload, DTO, collection, buffer wrapper và các bước xử lý nghiệp vụ. Khi tốc độ allocation cao, GC phải làm việc thường xuyên hơn. Một số pha GC hoặc safepoint có thể tạm dừng application threads; pause dài thường xuất hiện thành spike latency.
+Java allocates objects for payloads, DTOs, collections, buffer wrappers, and business processing. High allocation rates force GC to run more often. Certain GC phases or safepoints pause application threads; long pauses show up as latency spikes.
 
-Dấu hiệu cần chú ý:
+Signs to watch:
 
-- p99 tăng trùng thời điểm GC pause hoặc safepoint.
-- GC time tăng so với thời gian chạy ứng dụng.
-- Allocation rate cao, nhiều object sống ngắn.
-- Heap sau GC vẫn tăng qua nhiều chu kỳ.
-- Old generation tăng liên tục hoặc xuất hiện Full GC.
-- CPU tăng ở các thread GC trong khi throughput giảm.
+- p99 spikes aligning with GC pauses or safepoints.
+- GC time rising relative to application uptime.
+- High allocation rates with many short-lived objects.
+- Post-GC heap usage creeping upward across cycles.
+- Old generation growing steadily or Full GCs occurring.
+- GC thread CPU climbing while application throughput drops.
 
-Heap sử dụng cao một mình chưa đủ để kết luận GC là bottleneck. Một heap lớn có thể được sử dụng ổn định với pause ngắn. Hãy xem pause duration, tần suất, allocation rate và xu hướng heap sau GC.
+High heap usage alone does not prove GC is the bottleneck. A large heap can operate steadily with short pauses. Inspect pause duration, frequency, allocation rate, and post-GC heap trend.
 
-### Bật GC và safepoint log
+### Enabling GC and Safepoint Logs
 
-Với JDK hiện đại, dùng Unified JVM Logging:
+On modern JDKs, use Unified JVM Logging:
 
 ~~~bash
 -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags
 ~~~
 
-Log giúp xem loại GC, thời gian pause, nguyên nhân collection, dung lượng heap trước/sau và thời gian ở safepoint. Cú pháp tag và level có thể điều chỉnh theo nhu cầu; tránh bật trace quá chi tiết liên tục nếu chưa cần.
+Logs reveal GC type, pause durations, collection causes, heap before/after sizes, and time spent at safepoints. Tag and level syntax can be tuned as needed; avoid leaving overly verbose trace logging enabled permanently without reason.
 
-Có thể xem thêm metric JVM do Spring Boot Actuator/Micrometer cung cấp:
+You can also inspect JVM metrics exposed by Spring Boot Actuator/Micrometer:
 
-- Heap và non-heap usage.
-- Buffer pool, bao gồm direct buffer nếu runtime hỗ trợ.
-- GC count và GC time.
-- Thread count.
-- CPU và process metrics.
+- Heap and non-heap usage.
+- Buffer pools, including direct buffers where supported by the runtime.
+- GC count and GC time.
+- Thread counts.
+- CPU and process metrics.
 
-### Phân biệt heap với direct memory
+### Distinguishing Heap from Direct Memory
 
-Reactor Netty/Netty thường dùng pooled byte buffers và direct memory cho I/O. Vì vậy:
+Reactor Netty/Netty commonly uses pooled byte buffers and direct memory for I/O. Consequently:
 
-- Heap thấp không có nghĩa tổng memory thấp.
-- Direct memory tăng không nhất thiết là GC heap pause.
-- Buffer bị giữ quá lâu có thể làm direct memory tăng.
-- Payload lớn hoặc buffer leak có thể gây áp lực ngoài heap.
+- Low heap does not guarantee low total memory.
+- Rising direct memory does not necessarily trigger heap GC pauses.
+- Buffers held too long can grow direct memory.
+- Large payloads or buffer leaks can create off-heap memory pressure.
 
-Theo dõi cả heap, direct memory và allocator metrics. Nếu nghi ngờ leak buffer, dùng leak detection hoặc công cụ profiling theo hướng dẫn của Netty trong môi trường kiểm thử trước khi bật chế độ tốn chi phí ở production.
+Monitor heap, direct memory, and allocator metrics together. If a buffer leak is suspected, enable Netty leak detection or profiling in test environments before turning on costly modes in production.
 
-### Hướng xử lý
+### Remediation Approaches
 
-- Giảm allocation không cần thiết trong đường xử lý nóng.
-- Tránh tạo nhiều bản sao payload lớn.
-- Dùng streaming/backpressure thay vì gom dữ liệu lớn vào collection.
-- Kiểm tra object sống lâu, cache không giới hạn và buffer không được giải phóng.
-- Chọn heap size và GC collector sau khi có dữ liệu pause, throughput và memory footprint.
-- Không tăng heap một cách tự động: heap lớn hơn có thể làm tăng thời gian collection hoặc che khuất memory leak.
+- Reduce unnecessary allocations on hot paths.
+- Avoid creating multiple copies of large payloads.
+- Use streaming/backpressure instead of collecting large datasets into lists.
+- Audit long-lived objects, unbounded caches, and unreleased buffers.
+- Tune heap size and GC collector only after capturing pause, throughput, and footprint data.
+- Never raise heap size automatically: larger heaps can lengthen collections or mask memory leaks.
 
-GC tuning là bước sau khi đã biết allocation và pause là nguyên nhân chính. Trước hết hãy giảm allocation và xác định object nào thực sự cần tồn tại.
+GC tuning comes after confirming allocation and pauses are the primary culprit. First cut allocations and identify which objects genuinely need to remain live.
 
-## Điểm nghẽn event loop
+## Event-Loop Bottleneck
 
-### Event loop làm gì?
+### What the Event Loop Does
 
-Reactor Netty dùng event loop để xử lý I/O và callback ngắn. Một nhóm event loop có thể phục vụ nhiều connection; thread không nên bị giữ lâu bởi blocking I/O hoặc phép tính nặng.
+Reactor Netty uses event loops to handle I/O and short callbacks. A small group of event-loop threads serves many connections; threads must not be held up by blocking I/O or heavy computation.
 
-Reactor Netty mặc định dùng Event Loop Group chia sẻ giữa các server và client trong cùng JVM. Số worker thread mặc định dựa trên số processor runtime nhìn thấy, với mức tối thiểu được quy định bởi implementation. Vì tài nguyên được chia sẻ, một đoạn code blocking trên event loop có thể ảnh hưởng nhiều connection và nhiều stream.
+Reactor Netty defaults to a shared Event Loop Group across servers and clients within the same JVM. Default worker counts scale with visible runtime processors, subject to an implementation minimum. Because the resource is shared, blocking code on an event loop can impact numerous connections and streams.
 
-### Dấu hiệu event loop bị nghẽn
+### Signs of Event-Loop Starvation
 
-- Nhiều connection cùng tăng latency trong cùng thời điểm.
-- Event-loop pending tasks tăng.
-- Callback và response bị trễ dù CPU không nhất thiết đạt 100%.
-- Thread dump cho thấy event-loop thread đang chờ JDBC, file I/O, monitor lock hoặc lời gọi blocking.
-- Một handler gọi `block()`, `Thread.sleep()`, `Future.get()` hoặc API đồng bộ trên thread xử lý I/O.
-- Stream có consumer chậm hoặc callback làm quá nhiều công việc trên event loop.
+- Many connections see rising latency at the exact same time.
+- Event-loop pending tasks climb.
+- Callbacks and responses stall even when CPU is well below 100%.
+- Thread dumps show event-loop threads waiting on JDBC, file I/O, monitor locks, or blocking calls.
+- A handler invokes `block()`, `Thread.sleep()`, `Future.get()`, or synchronous APIs on an I/O thread.
+- Streams have slow consumers or callbacks doing excessive work on the event loop.
 
-Reactor Netty có metric:
+Reactor Netty exposes the metric:
 
 ```text
 reactor.netty.eventloop.pending.tasks
 ```
 
-Metric này là gauge số task đang chờ xử lý trên event loop. Khi dùng Reactor Netty builder trực tiếp, bật Micrometer integration bằng `.metrics(true)` và cấu hình registry phù hợp. Với Spring Boot auto-configured transport, kiểm tra instrumentation của đúng phiên bản thay vì giả định metric đã tự xuất hiện.
+This gauge tracks tasks waiting on the event loop. When using Reactor Netty builders directly, enable Micrometer integration with `.metrics(true)` and configure an appropriate registry. With Spring Boot auto-configured transports, check instrumentation behavior for your exact version instead of assuming metrics appear automatically.
 
-### Kiểm tra thread dump
+### Inspecting Thread Dumps
 
-Có thể lấy thread dump từ JVM đang chạy:
+Capture thread dumps from a running JVM:
 
 ~~~bash
 jcmd <pid> Thread.print
 ~~~
 
-Nên thu thập vài thread dump cách nhau một khoảng ngắn trong lúc lỗi đang xảy ra. Một stack trace đơn lẻ chỉ là ảnh chụp tại một thời điểm; cùng một event-loop thread liên tục nằm trong JDBC driver, file I/O hoặc lock qua nhiều lần dump là bằng chứng mạnh hơn.
+Take multiple thread dumps spaced shortly apart during an incident. A single stack trace is only a point-in-time snapshot; seeing the same event-loop thread repeatedly stuck in a JDBC driver, file I/O, or lock across dumps is far stronger evidence.
 
-Tìm các thread có tên liên quan tới Reactor Netty/Netty event loop, ví dụ tên chứa `reactor-tcp-nio`, `reactor-http-nio` hoặc `nioEventLoop` tùy phiên bản và cấu hình.
+Look for threads named after Reactor Netty/Netty event loops, such as names containing `reactor-tcp-nio`, `reactor-http-nio`, or `nioEventLoop`, depending on version and configuration.
 
-Nếu stack trace của event-loop thread nằm trong JDBC driver, file I/O, `block()`, lock contention hoặc một method tính toán lâu, đó là bằng chứng mạnh cho thấy event loop đang bị giữ. Một thread ở trạng thái RUNNABLE chưa chắc là CPU hotspot; hãy đối chiếu JFR và CPU profile.
+Seeing an event-loop thread inside a JDBC driver, file I/O, `block()`, lock contention, or a long-running method strongly indicates the event loop is blocked. A `RUNNABLE` thread is not necessarily a CPU hotspot; cross-check with JFR and CPU profiles.
 
-### Offload blocking I/O đúng cách
+### Offloading Blocking I/O Properly
 
-Nếu phải gọi API blocking, bọc lời gọi bằng `Mono.fromCallable` và chuyển subscription sang bounded elastic scheduler:
+If a blocking API must be called, wrap it in `Mono.fromCallable` and shift subscription onto the bounded elastic scheduler:
 
 ~~~java
 import reactor.core.scheduler.Schedulers;
@@ -291,58 +291,58 @@ Mono<Customer> loadCustomer(String id) {
 }
 ~~~
 
-Đặt scheduler tại nguồn blocking. Không gọi blocking method trước khi tạo publisher:
+Place the scheduler at the blocking source. Never invoke the blocking method before building the publisher:
 
 ~~~java
-// Sai: lời gọi blocking xảy ra ngay khi method được gọi.
+// Wrong: blocking call happens immediately when the method is invoked.
 Mono<Customer> wrong(String id) {
     Customer customer = blockingCustomerRepository.findById(id);
     return Mono.just(customer);
 }
 ~~~
 
-Nếu thư viện có API reactive/non-blocking, ưu tiên dùng API đó. Bounded elastic có giới hạn tài nguyên; không biến nó thành nơi chạy mọi công việc và không tạo scheduler mới cho từng request.
+If a library offers a reactive/non-blocking API, prefer it. `boundedElastic` is resource-bounded; do not dump all work onto it and do not create a new scheduler per request.
 
-Trong môi trường phát triển/kiểm thử, có thể cân nhắc BlockHound để phát hiện một số lời gọi blocking trên thread được đánh dấu non-blocking. Đây là công cụ hỗ trợ phát hiện sớm; nó không thay thế thread dump và kiểm thử tải trên transport thật.
+In dev/test environments, consider BlockHound to detect certain blocking calls on threads marked non-blocking. It serves as an early detection aid, not a substitute for thread dumps and load tests over real transports.
 
-Với CPU-heavy work, dùng scheduler CPU-bound như `Schedulers.parallel()` hoặc một scheduler riêng có giới hạn. Không dùng bounded elastic như giải pháp mặc định cho phép tính CPU.
+For CPU-heavy work, use a CPU-bound scheduler such as `Schedulers.parallel()` or a bounded custom scheduler. Do not treat `boundedElastic` as the default for CPU computations.
 
-### Không tăng event loop trước khi tìm nguyên nhân
+### Do Not Add Event Loops Before Finding the Root Cause
 
-Tăng số event loop có thể giúp khi số worker hiện tại thực sự không đáp ứng tải I/O, nhưng cũng làm tăng context switching và cạnh tranh CPU. Nếu nguyên nhân là blocking call, thêm event loop chỉ tạo thêm thread có thể bị block.
+Adding event-loop threads can help when existing workers are genuinely saturated with I/O, yet also increases context switching and CPU contention. If the root cause is blocking calls, extra event loops merely provide more threads to block.
 
-Trước khi tùy chỉnh `LoopResources`, hãy xác minh pending tasks, thread dump, CPU, connection count và số core được cấp cho process. Khi dùng custom resources, phải quản lý dispose theo vòng đời ứng dụng và tránh vô tình tạo nhiều group không cần thiết.
+Before customizing `LoopResources`, inspect pending tasks, thread dumps, CPU, connection counts, and allocated cores. When using custom resources, manage disposal with the application lifecycle and avoid accidentally creating redundant groups.
 
-## Điểm nghẽn ở dịch vụ phụ thuộc
+## Downstream Dependency Bottlenecks
 
-Một handler RSocket có thể chỉ mất vài mili giây để xử lý, nhưng phải chờ database, cache, HTTP service, RSocket service khác hoặc message broker.
+An RSocket handler might take only milliseconds itself while spending most of its time waiting on a database, cache, HTTP service, another RSocket service, or a message broker.
 
-### Dấu hiệu
+### Symptoms
 
-- CPU và event loop của service hiện tại tương đối bình thường.
-- Server handler latency tăng cùng downstream latency.
-- Distributed trace có một span dependency chiếm phần lớn thời gian.
-- Connection pool có nhiều request chờ acquire.
-- Retry tăng, timeout tăng hoặc circuit breaker thường xuyên mở.
-- Queue depth và consumer lag tăng.
-- Một dependency cụ thể chậm hơn các dependency còn lại.
+- Current service's CPU and event loop look relatively normal.
+- Server handler latency climbs in lockstep with downstream latency.
+- Distributed traces show a dependency span dominating total duration.
+- Connection pools show requests waiting to acquire connections.
+- Retries, timeouts, or open circuit breakers rise.
+- Queue depth and consumer lag climb.
+- One specific dependency runs slower than others.
 
-### Tách thời gian từng dependency
+### Separating Dependency Timings
 
-Đo riêng:
+Measure separately:
 
-- Thời gian chờ connection pool.
-- Thời gian connect/TLS nếu tạo connection mới.
-- Thời gian request tới dependency và nhận response.
-- Thời gian query database.
-- Thời gian retry và backoff.
-- Thời gian xử lý sau khi nhận kết quả.
+- Connection pool acquisition wait time.
+- Connect/TLS time when establishing new connections.
+- Time to send the request to the dependency and receive the response.
+- Database query time.
+- Retry and backoff time.
+- Post-response processing time.
 
-Không gộp thời gian chờ connection pool vào thời gian server xử lý remote request mà không ghi rõ. Nếu connection pool cạn, request có thể chưa hề được gửi đi.
+Do not fold connection pool wait time into remote server processing time without noting it. If a pool is exhausted, the request may not even have been sent yet.
 
-### Ví dụ đo outbound RSocket call
+### Example Measuring an Outbound RSocket Call
 
-Đo latency ở ranh giới gọi service từ xa:
+Measure latency at the remote-call boundary:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -389,45 +389,45 @@ class PricingClient {
 }
 ~~~
 
-Timer đo thời gian từ lúc publisher được subscribe tới terminal signal. Nó bao gồm thời gian chờ response trên RSocket call, nhưng không tự tách riêng network, remote handler và remote dependency. Muốn tách các chặng, cần trace ở cả hai service hoặc thêm instrumentation ở server handler.
+This timer measures from publisher subscription to terminal signal. It includes waiting for the remote RSocket call's response, without automatically splitting network time, remote handler time, and remote dependencies. Splitting those segments requires tracing across both services or server-side handler instrumentation.
 
-Không đặt URL động, user ID, request ID hoặc exception message vào metric tag. Dùng trace/span để tra cứu từng request cụ thể.
+Never place dynamic URLs, user IDs, request IDs, or exception messages into metric tags. Use traces/spans to inspect individual requests.
 
-### Hướng xử lý
+### Remediation Approaches
 
-- Tối ưu query và index nếu database là bottleneck.
-- Điều chỉnh pool size theo capacity thực tế của dependency, không tăng vô hạn.
-- Dùng timeout theo SLA và deadline tổng thể của request.
-- Retry có giới hạn, backoff và jitter; không retry lỗi không thể phục hồi.
-- Dùng circuit breaker/bulkhead để cô lập dependency chậm.
-- Cache dữ liệu phù hợp và đặt TTL/invalidation rõ ràng.
-- Giới hạn concurrency và queue để tránh tạo backlog vô hạn.
-- Trả trạng thái bất đồng bộ/job ID khi nghiệp vụ quá dài thay vì giữ request mở không giới hạn.
+- Optimize queries and indexes if the database is the bottleneck.
+- Size pools to actual dependency capacity rather than increasing them indefinitely.
+- Enforce SLA-aligned timeouts and overall request deadlines.
+- Use bounded retries with backoff and jitter; do not retry non-recoverable errors.
+- Apply circuit breakers/bulkheads to isolate slow dependencies.
+- Cache suitable data with explicit TTL/invalidation rules.
+- Bound concurrency and queues to avoid unbounded backlogs.
+- Return an async status/job ID for long-running business work instead of holding requests open indefinitely.
 
-Retry có thể khuếch đại sự cố. Nếu dependency đã quá tải, nhiều caller retry đồng thời có thể làm tải tăng thêm. Theo dõi retry rate cùng dependency latency và error rate.
+Retries can amplify incidents. If a dependency is already overloaded, concurrent caller retries drive load even higher. Monitor retry rates alongside dependency latency and error rates.
 
-## Metric và công cụ nên kết hợp
+## Combining Metrics and Tools
 
-Spring Boot Actuator/Micrometer có thể cung cấp các metric nền tảng của JVM và process, như CPU, GC, heap, thread và buffer pool. Reactor Netty cung cấp metric transport khi instrumentation được bật và tích hợp đúng registry.
+Spring Boot Actuator/Micrometer exposes baseline JVM and process metrics such as CPU, GC, heap, threads, and buffer pools. Reactor Netty exposes transport metrics when instrumentation is enabled and wired to a registry.
 
-| Nhóm | Metric/bằng chứng | Công cụ |
+| Area | Metrics/evidence | Tools |
 |---|---|---|
-| Network | RTT, retransmit, reset, bytes, socket queue | `ss`, `netstat`, packet capture, network telemetry |
-| CPU | Process/container CPU, execution samples, runnable threads | JFR, profiler, container metrics |
-| GC | Pause duration, GC count/time, allocation, heap after GC | GC log, JFR, Actuator |
-| Event loop | Pending tasks, thread stack, callback delay | Reactor Netty metrics, `jcmd Thread.print`, JFR |
-| Dependency | Client span, pool wait, query time, retries | Distributed tracing, dependency metrics |
-| Memory ngoài heap | Direct buffer usage, allocator metrics | Micrometer, Reactor Netty/Netty metrics |
+| Network | RTT, retransmits, resets, bytes, socket queues | `ss`, `netstat`, packet capture, network telemetry |
+| CPU | Process/container CPU, execution samples, runnable threads | JFR, profilers, container metrics |
+| GC | Pause duration, GC count/time, allocations, post-GC heap | GC logs, JFR, Actuator |
+| Event loop | Pending tasks, thread stacks, callback delays | Reactor Netty metrics, `jcmd Thread.print`, JFR |
+| Dependencies | Client spans, pool wait, query time, retries | Distributed tracing, dependency metrics |
+| Off-heap memory | Direct buffer usage, allocator metrics | Micrometer, Reactor Netty/Netty metrics |
 
-Một số metric Reactor Netty hữu ích tùy transport/version:
+Useful Reactor Netty metrics depending on transport/version:
 
-- `reactor.netty.eventloop.pending.tasks`: số task đang chờ event loop.
-- `reactor.netty.bytebuf.allocator.active.direct.memory`: direct memory đang được allocator sử dụng ở các phiên bản có metric này.
-- Metric connection provider/pending acquire: thời gian hoặc số yêu cầu đang chờ lấy connection khi có connection pool.
+- `reactor.netty.eventloop.pending.tasks`: tasks queued on the event loop.
+- `reactor.netty.bytebuf.allocator.active.direct.memory`: direct memory currently used by the allocator in versions providing this meter.
+- Connection provider/pending acquire metrics: wait time or requests waiting for connections when pooling is active.
 
-Tên và sự hiện diện của meter phụ thuộc phiên bản Reactor Netty và transport. Kiểm tra danh sách meter thực tế qua registry thay vì copy tên từ tài liệu của phiên bản khác.
+Exact meter names and availability depend on Reactor Netty version and transport. Inspect the live registry meter list rather than copying names from another version's docs.
 
-Ví dụ bật metrics cho TCP client/server Reactor Netty trực tiếp:
+Example enabling metrics directly on Reactor Netty TCP client/server:
 
 ~~~java
 import reactor.netty.tcp.TcpClient;
@@ -442,83 +442,83 @@ TcpServer server = TcpServer.create()
     .metrics(true);
 ~~~
 
-Ví dụ minh họa API Reactor Netty trực tiếp. Trong ứng dụng Spring Boot dùng RSocket auto-configuration, không thay transport hoặc tạo server/client riêng chỉ để bật metric. Hãy kiểm tra cách phiên bản Spring Boot/RSocket đang dùng cấu hình Reactor Netty và Micrometer.
+This illustrates the direct Reactor Netty API. In a Spring Boot application using RSocket auto-configuration, do not replace transports or spin up separate servers/clients solely to enable metrics. Check how your Spring Boot/RSocket version configures Reactor Netty and Micrometer.
 
-## Quy trình chẩn đoán theo thứ tự
+## Ordered Diagnostic Workflow
 
-Dùng cùng một request ID trong log/trace để so sánh thời gian client, server handler và dependency.
+Use a shared request ID across logs and traces to compare client, server handler, and dependency timings.
 
 ~~~mermaid
 flowchart TD
-    A[Latency tăng] --> B{Server handler cũng chậm?}
-    B -->|Không| C[Kiểm tra network, proxy, client, serialization]
-    B -->|Có| D{CPU process/container cao?}
-    D -->|Có| E[JFR CPU profile, kiểm tra GC và throttling]
-    D -->|Không| F{GC pause trùng spike?}
-    F -->|Có| G[Đọc GC log, allocation và heap sau GC]
-    F -->|Không| H{Event loop pending hoặc thread bị block?}
-    H -->|Có| I[Thread dump, tìm blocking call và lock]
-    H -->|Không| J{Downstream span chậm?}
-    J -->|Có| K[Đo pool, query, remote latency và retry]
-    J -->|Không| L[Kiểm tra queue, codec, lock và các ranh giới chưa instrument]
+    A[Latency rises] --> B{Is server handler also slow?}
+    B -->|No| C[Check network, proxy, client, serialization]
+    B -->|Yes| D{Is process/container CPU high?}
+    D -->|Yes| E[JFR CPU profile, check GC and throttling]
+    D -->|No| F{Do GC pauses match spikes?}
+    F -->|Yes| G[Inspect GC logs, allocations, and post-GC heap]
+    F -->|No| H{Event-loop pending tasks or blocked threads?}
+    H -->|Yes| I[Thread dump, locate blocking calls and locks]
+    H -->|No| J{Is a downstream span slow?}
+    J -->|Yes| K[Measure pool, query, remote latency, and retries]
+    J -->|No| L[Inspect queues, codecs, locks, and uninstrumented boundaries]
 ~~~
 
-Thực hiện theo trình tự:
+Follow in order:
 
-1. Xác nhận triệu chứng bằng p95/p99, throughput, error rate và active streams.
-2. So sánh client end-to-end latency với server handler latency.
-3. Nếu server handler thấp, kiểm tra network, proxy, client và encode/decode.
-4. Nếu handler cao, kiểm tra CPU, GC và event loop.
-5. Đọc trace để xác định dependency nào chiếm thời gian.
-6. Thu JFR, GC log hoặc thread dump trong cửa sổ có vấn đề.
-7. Đưa ra một giả thuyết có thể kiểm chứng.
-8. Thay đổi một yếu tố, chạy lại cùng kịch bản tải và so sánh.
-9. Theo dõi error, memory, throughput và saturation sau thay đổi để chắc rằng bottleneck không chỉ chuyển sang nơi khác.
+1. Confirm symptoms via p95/p99, throughput, error rate, and active streams.
+2. Compare client end-to-end latency against server handler latency.
+3. If server handler latency is low, inspect network, proxies, clients, and encode/decode.
+4. If handler latency is high, inspect CPU, GC, and the event loop.
+5. Inspect traces to identify which dependency consumes time.
+6. Capture JFR, GC logs, or thread dumps during the problem window.
+7. Formulate a testable hypothesis.
+8. Change one variable, rerun the exact load scenario, and compare.
+9. Monitor errors, memory, throughput, and saturation afterward to confirm the bottleneck did not merely shift elsewhere.
 
-## Tình huống thực tế: request p99 tăng từ 80 ms lên 900 ms
+## Practical Scenario: Request p99 Jumps from 80 ms to 900 ms
 
-Giả sử dashboard cho thấy p99 request-response tăng lên 900 ms. Đừng vội tăng connection hoặc event-loop threads.
+Suppose dashboards show request-response p99 jumped to 900 ms. Resist immediately raising connections or event-loop threads.
 
-| Bằng chứng quan sát | Kết luận tạm thời | Bước tiếp theo |
+| Observed evidence | Provisional conclusion | Next step |
 |---|---|---|
-| Client p99 900 ms, server handler p99 40 ms | Phần chậm nằm ngoài handler | Kiểm tra RTT, proxy, serialization và client |
-| Server handler p99 900 ms, CPU 95%, JFR cho thấy JSON mapping chiếm nhiều sample | CPU hotspot | Tối ưu codec/mapping và đo lại |
-| p99 tăng đúng lúc GC pause 700 ms | GC/safepoint có liên quan | Kiểm tra allocation và heap sau GC |
-| CPU 35%, event-loop pending tasks tăng, thread dump có JDBC call trên event loop | Event loop bị blocking | Offload blocking I/O hoặc chuyển sang driver reactive |
-| Handler span 850 ms, database span 820 ms | Database là dependency bottleneck | Kiểm tra query plan, lock, pool và index |
-| Database span thấp nhưng chờ acquire connection 500 ms | Connection pool bị bão hòa | Kiểm tra pool size, connection leak và concurrency |
+| Client p99 900 ms, server handler p99 40 ms | Delay lies outside the handler | Check RTT, proxies, serialization, and client |
+| Server handler p99 900 ms, CPU 95%, JFR shows JSON mapping dominating samples | CPU hotspot | Optimize codec/mapping and re-measure |
+| p99 spikes align with 700 ms GC pauses | GC/safepoints involved | Inspect allocations and post-GC heap |
+| CPU 35%, event-loop pending tasks climbing, thread dump shows JDBC call on event loop | Blocked event loop | Offload blocking I/O or adopt a reactive driver |
+| Handler span 850 ms, database span 820 ms | Database is the dependency bottleneck | Check query plans, locks, pool, and indexes |
+| Database span low yet pool acquire wait is 500 ms | Connection pool saturated | Check pool size, connection leaks, and concurrency |
 
-Đây là các giả thuyết chẩn đoán. Cần xác minh bằng trace, profile và số đo cùng thời điểm trước khi thay đổi cấu hình.
+These are diagnostic hypotheses. Verify with concurrent traces, profiles, and metrics before changing configuration.
 
-## Những cách xử lý dễ làm tình hình tệ hơn
+## Fixes That Often Make Things Worse
 
-- **Tăng event loop để chữa blocking:** event loop mới vẫn có thể bị block và làm CPU/context switching tăng.
-- **Tăng heap để chữa mọi latency spike:** nếu nguyên nhân là allocation churn hoặc leak, vấn đề chỉ bị trì hoãn.
-- **Tăng connection pool vô hạn:** có thể làm database nhận nhiều truy vấn đồng thời hơn khả năng phục vụ.
-- **Retry ngay lập tức:** khuếch đại tải khi dependency đang quá tải.
-- **Gom stream thành List:** tăng heap và allocation, làm mất lợi ích backpressure.
-- **Đưa blocking I/O vào `map`:** callback có thể chạy trên event-loop thread.
-- **Đo trung bình thay p95/p99:** che khuất nhóm request chậm.
-- **Đổi nhiều tham số cùng lúc:** không biết thay đổi nào tạo ra kết quả.
+- **Adding event loops to fix blocking:** new event loops will also block while raising CPU and context switching.
+- **Enlarging heap for every latency spike:** if caused by allocation churn or leaks, the problem is only delayed.
+- **Increasing connection pools without bounds:** can overwhelm the database with more concurrent queries than it can serve.
+- **Retrying immediately:** amplifies load against an already overloaded dependency.
+- **Collecting streams into Lists:** inflates heap and allocations, forfeiting backpressure benefits.
+- **Putting blocking I/O inside `map`:** callbacks can execute on event-loop threads.
+- **Measuring averages instead of p95/p99:** hides slow request groups.
+- **Changing multiple parameters at once:** obscures which change produced the effect.
 
-## Checklist trước khi kết luận bottleneck
+## Checklist Before Concluding a Bottleneck
 
-1. Đã phân biệt client end-to-end latency với server handler latency chưa?
-2. Đã đo request rate, payload size và throughput cùng thời điểm chưa?
-3. RTT, retransmission và network queue có bất thường không?
-4. CPU process/container có bị saturation hoặc throttling không?
-5. JFR có chỉ ra method CPU-heavy hoặc allocation hotspot không?
-6. GC pause và safepoint có trùng thời điểm latency spike không?
-7. Heap sau GC và direct memory có xu hướng bất thường không?
-8. Event-loop pending tasks có tăng không?
-9. Thread dump có blocking call hoặc lock contention trên event loop không?
-10. Dependency span, pool wait, query latency và retry rate có tăng không?
-11. Đã kiểm tra queue/backpressure và active stream chưa?
-12. Sau khi sửa, đã chạy lại đúng kịch bản tải và kiểm tra bottleneck mới chưa?
+1. Have client end-to-end latency and server handler latency been separated?
+2. Were request rate, payload size, and throughput measured at the same time?
+3. Are RTT, retransmissions, and network queues abnormal?
+4. Is process/container CPU saturated or throttled?
+5. Does JFR point to CPU-heavy methods or allocation hotspots?
+6. Do GC pauses and safepoints coincide with latency spikes?
+7. Are post-GC heap and direct memory trending abnormally?
+8. Are event-loop pending tasks increasing?
+9. Do thread dumps show blocking calls or lock contention on the event loop?
+10. Are dependency spans, pool waits, query latencies, or retry rates rising?
+11. Have queues/backpressure and active streams been inspected?
+12. After fixing, was the exact load scenario rerun to verify no new bottleneck emerged?
 
-Một request RSocket chậm không đồng nghĩa mạng chậm. Hãy tách đường đi thành các chặng và đối chiếu latency với CPU, GC, event loop và dependency. Dùng JFR để tìm hotspot, GC log để xác minh pause, thread dump và event-loop metrics để tìm blocking, còn trace để xác định dependency. Chỉ tối ưu sau khi bằng chứng chỉ ra một nguyên nhân cụ thể; sau đó chạy lại cùng tải để xác nhận latency cải thiện mà không chuyển áp lực sang thành phần khác.
+A slow RSocket request does not imply a slow network. Break the path into stages and correlate latency with CPU, GC, event loops, and dependencies. Use JFR for hotspots, GC logs for pauses, thread dumps and event-loop metrics for blocking, and traces for dependencies. Optimize only after evidence points to a specific cause; then rerun the identical load to verify latency improves without shifting pressure onto another component.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference: Metrics and Micrometer](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Reactor Netty Reference Guide: TCP, event loop and metrics](https://docs.spring.io/projectreactor/reactor-netty/docs/current/reference/html/index.html)
@@ -529,4 +529,3 @@ Một request RSocket chậm không đồng nghĩa mạng chậm. Hãy tách đ�
 - [Oracle Java Flight Recorder and Java Mission Control](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html)
 - [Micrometer Reference: JVM metrics and instrumentation](https://docs.micrometer.io/micrometer/reference/)
 - [Project Reactor BlockHound](https://github.com/reactor/BlockHound)
-

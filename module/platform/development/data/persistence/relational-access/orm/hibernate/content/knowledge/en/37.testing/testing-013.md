@@ -1,8 +1,8 @@
-# Đối soát kết quả qua SQL độc lập khi cần kiểm chứng ràng buộc thực tế trong Hibernate ORM
+# Cross-Checking Results via Independent SQL When Real Constraints Must Be Verified in Hibernate ORM
 
-## 1. Vì sao cần kiểm tra database bằng một câu SQL độc lập?
+## 1. Why Inspect the Database with an Independent SQL Query?
 
-Một service tạo đơn hàng:
+An order-creation service:
 
 ~~~java
 PurchaseOrder order = orderService.create(command);
@@ -10,21 +10,21 @@ assertNotNull(order.getId());
 assertEquals("DRAFT", order.getStatus());
 ~~~
 
-Test pass. Nhưng điều đó mới cho biết object Java có ID và trạng thái như kỳ vọng. Nó chưa chứng minh:
+passes its test. Yet that only shows the Java object holds the expected ID and status. It does not prove:
 
-- Row đã thực sự được ghi xuống database.
-- Foreign key đang trỏ đúng Customer.
-- Order và Customer thuộc cùng organization.
-- UNIQUE constraint ngăn mã đơn bị trùng.
-- Trigger hoặc default value của database đã chạy.
-- Một native SQL writer khác có thể tạo dữ liệu sai hay không.
-- Query do Hibernate sinh ra và query độc lập trên database trả cùng kết quả.
+- The row was actually written to the database.
+- The foreign key points to the right Customer.
+- The Order and Customer belong to the same organization.
+- A UNIQUE constraint prevents duplicate order numbers.
+- A database trigger or default value executed.
+- Whether another native SQL writer could insert invalid data.
+- That Hibernate-generated queries and independent database queries return identical results.
 
-Trong một số tình huống, kiểm tra kết quả bằng chính repository/mapping đang được test có thể tạo ra một **vòng kiểm chứng khép kín**. Nếu mapping sai theo cùng một cách ở cả write và read, test vẫn có thể pass.
+In certain situations, verifying outcomes using the exact repository/mapping under test creates a **closed verification loop**. If a mapping is broken identically on both write and read paths, the test can still pass.
 
-Ví dụ code ghi `organization_id = 7` nhưng association mapping lại đọc nhầm cột hoặc query repository vô tình bỏ điều kiện tenant. Nếu chỉ gọi lại cùng entity/repository trong persistence context, first-level cache có thể trả object cũ mà không phát SQL. Test tưởng rằng database đã lưu đúng, trong khi chưa kiểm tra trạng thái thực tế.
+For instance, code writes `organization_id = 7` yet an association mapping reads the wrong column, or a repository query accidentally omits a tenant predicate. Calling the same entity/repository within the persistence context may let the first-level cache return the old object without issuing SQL. The test assumes the database saved properly without ever checking actual stored state.
 
-Một câu SQL độc lập qua JDBC/JdbcTemplate có thể kiểm tra trực tiếp rows và constraints ở database:
+An independent SQL query via JDBC/`JdbcTemplate` can inspect rows and constraints directly in the database:
 
 ~~~sql
 SELECT
@@ -39,69 +39,69 @@ JOIN customers c ON c.id = o.customer_id
 WHERE o.id = :orderId;
 ~~~
 
-Kết quả có thể được đối chiếu với business invariant:
+The result can be checked against the business invariant:
 
 ~~~text
 order.organization_id = customer.organization_id
 ~~~
 
-Đây là mục tiêu của **đối soát bằng SQL độc lập**: xác nhận dữ liệu đã được database lưu và thực thi các ràng buộc như hợp đồng yêu cầu, bằng một đường đọc không phụ thuộc vào chính mapping/query đang được kiểm chứng.
+This is the purpose of **independent SQL cross-checking**: verifying data was saved by the database and constraints are enforced per contract, through a read path independent of the mapping/query under test.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt assertion trên entity trong persistence context với assertion trên row thực tế.
-2. Giải thích vì sao `flush()`, `clear()`, `refresh()` và commit có ý nghĩa khác nhau.
-3. Dùng JDBC/JdbcTemplate để kiểm tra dữ liệu trực tiếp.
-4. Viết SQL độc lập nhằm đối chiếu khóa ngoại, khóa nghiệp vụ, tenant và soft delete.
-5. Kiểm chứng UNIQUE, CHECK, FK, trigger, default, generated column và precision.
-6. Xác nhận native SQL/bulk DML thực sự cập nhật đúng rows.
-7. Phát hiện lỗi mapping, association và query bị che bởi first-level cache.
-8. Phân biệt lỗi dữ liệu với lỗi do transaction visibility hoặc isolation.
-9. Kiểm tra SQLSTATE/constraint metadata mà không phụ thuộc message không ổn định.
-10. Thiết kế fixtures và integration tests trên đúng database production.
-11. Tránh việc SQL kiểm chứng lặp lại nguyên giả định sai của ORM.
-12. Chọn mức đối soát phù hợp với rủi ro và chi phí test.
+1. Distinguish assertions on entities in the persistence context from assertions on real rows.
+2. Explain why `flush()`, `clear()`, `refresh()`, and commits carry different meanings.
+3. Use JDBC/`JdbcTemplate` to inspect data directly.
+4. Write independent SQL to cross-check foreign keys, business keys, tenants, and soft deletes.
+5. Verify UNIQUE, CHECK, FK, triggers, defaults, generated columns, and precision.
+6. Confirm native SQL/bulk DML updated the exact intended rows.
+7. Uncover mapping, association, and query bugs masked by the first-level cache.
+8. Separate data bugs from transaction visibility or isolation bugs.
+9. Inspect SQLSTATE/constraint metadata without depending on fragile error messages.
+10. Design fixtures and integration tests against the real production database.
+11. Avoid having verification SQL repeat the ORM's wrong assumptions verbatim.
+12. Choose a cross-checking depth commensurate with test risk and cost.
 
-Ví dụ sử dụng Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA, Spring JDBC, PostgreSQL và Testcontainers. SQL cụ thể cần điều chỉnh theo database production của dự án.
+Examples use Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA, Spring JDBC, PostgreSQL, and Testcontainers. Specific SQL must be adjusted to match your project's production database.
 
-## 2. ORM assertion và database assertion chứng minh hai điều khác nhau
+## 2. ORM Assertions and Database Assertions Prove Two Different Things
 
-| Cách kiểm tra | Điều được xác nhận | Giới hạn |
+| Verification approach | What it proves | Limitations |
 |---|---|---|
-| Assert trên object vừa tạo | Domain method/state trong memory | Có thể chưa flush; chưa chứng minh DB |
-| Gọi lại getter trên entity managed | State hiện tại trong persistence context | Có thể không phát SQL |
-| Gọi repository query | Hành vi ORM/repository | Có thể dùng cache hoặc cùng mapping sai |
-| Flush rồi đọc qua entity mới | ORM ghi và đọc qua context khác | Vẫn dùng Hibernate mapping ở đường đọc |
-| JDBC query độc lập | Giá trị row/SQL join trực tiếp trong DB | Cần tự kiểm soát SQL và transaction visibility |
-| Đọc database catalogs | Constraint/index/trigger/policy được khai báo | Cần kiểm tra runtime behavior riêng |
-| Thử ghi dữ liệu vi phạm | Database thực thi constraint | Phải dùng đúng engine và transaction độc lập |
+| Asserting on newly created object | Domain method/state in memory | May not be flushed; does not prove DB |
+| Calling getters on managed entity | Current state in persistence context | May not have emitted SQL |
+| Calling repository query | ORM/repository behavior | May hit cache or share wrong mapping |
+| Flushing then reading via new entity | ORM write and read via separate context | Still relies on Hibernate mapping on read path |
+| Independent JDBC query | Direct row values/SQL joins in DB | Must control SQL and transaction visibility explicitly |
+| Querying database catalogs | Declared constraints/indexes/triggers/policies | Runtime enforcement still needs testing separately |
+| Attempting invalid writes | Database enforces constraint | Must run on exact engine and independent transaction |
 
-### 2.1. Không phải mọi test đều cần SQL độc lập
+### 2.1. Not Every Test Needs Independent SQL
 
-Unit test cho domain method:
+A unit test for a domain method:
 
 ~~~java
 order.cancel();
 assertEquals(OrderStatus.CANCELLED, order.getStatus());
 ~~~
 
-có thể chỉ cần kiểm tra object state. Không cần JDBC nếu câu hỏi chỉ là domain transition.
+may only need to check object state. No JDBC is needed if the question is purely a domain transition.
 
-SQL độc lập hữu ích khi câu hỏi là:
+Independent SQL is helpful when the question is:
 
-- Hibernate đã ghi đúng các cột chưa?
-- Database có thực sự chặn quan hệ cross-tenant không?
-- Trigger đã cập nhật audit row chưa?
-- Native SQL có ảnh hưởng đúng tập rows không?
-- Dữ liệu sau commit có khớp invariant không?
+- Did Hibernate write the right columns?
+- Does the database genuinely block cross-tenant relationships?
+- Did the trigger write the audit row?
+- Did native SQL affect the exact intended row set?
+- Does post-commit data satisfy invariants?
 
-### 2.2. SQL độc lập không thay thế assertion nghiệp vụ
+### 2.2. Independent SQL Does Not Replace Business Assertions
 
-Một câu SQL có thể xác nhận `status = 'DRAFT'`, nhưng không tự chứng minh user có quyền tạo đơn. Application authorization vẫn cần test ở service/API boundary.
+SQL can confirm `status = 'DRAFT'`, yet cannot prove the user was authorized to create the order. Application authorization still requires testing at the service/API boundary.
 
-### 2.3. Hai đường kiểm chứng bổ sung cho nhau
+### 2.3. Two Complementary Verification Paths
 
 ~~~text
 Application command
@@ -123,13 +123,13 @@ ORM read assertion     Independent SQL assertion
          Business invariant
 ~~~
 
-ORM assertion xác nhận contract của application. SQL assertion xác nhận trạng thái database bằng một đường đọc độc lập.
+ORM assertions confirm the application contract. SQL assertions verify database state via an independent read path.
 
-## 3. First-level cache có thể làm test “đọc lại” mà không đọc database
+## 3. First-Level Cache Can Let Tests "Re-Read" Without Reading the Database
 
-Hibernate Session/EntityManager có persistence context (first-level cache). Một entity đã managed được lưu theo entity type và identifier.
+Hibernate's Session/EntityManager maintains a persistence context (first-level cache). A managed entity is indexed by entity type and identifier.
 
-Ví dụ:
+Example:
 
 ~~~java
 PurchaseOrder order = entityManager.find(
@@ -144,22 +144,22 @@ assertSame(order, again);
 assertEquals("CONFIRMED", again.getStatus());
 ~~~
 
-Lệnh `find()` thứ hai có thể chỉ trả cùng Java object, không phát SELECT. Assertion không kiểm tra database.
+The second `find()` may simply return the same Java object without emitting a SELECT. The assertion never checks the database.
 
-### 3.1. Thay đổi object chưa chắc đã được ghi
+### 3.1. Modifying an Object Does Not Guarantee It Was Written
 
 ~~~java
 order.setStatus("CONFIRMED");
 assertEquals("CONFIRMED", order.getStatus());
 ~~~
 
-Dirty checking chỉ phát SQL khi flush. Nếu transaction rollback, database không giữ thay đổi.
+Dirty checking emits SQL only on flush. If the transaction rolls back, the database retains no change.
 
-### 3.2. Query repository cũng có thể không chứng minh toàn bộ object state
+### 3.2. Repository Queries May Also Fail to Prove Complete Object State
 
-Một JPQL query có thể chạy SQL để lấy IDs, nhưng Hibernate tái sử dụng entity instance đã managed. Những thuộc tính của instance có thể vẫn là state hiện có trong context. Vì vậy query list trả đúng ID chưa chứng minh mọi scalar field đang khớp row hiện tại.
+A JPQL query may execute SQL to retrieve IDs while Hibernate reuses already-managed entity instances. Those instances' properties may reflect pre-existing context state. Hence a list query returning right IDs does not prove every scalar field matches the current DB row.
 
-### 3.3. Đọc qua JDBC bỏ qua identity map
+### 3.3. Reading via JDBC Bypasses the Identity Map
 
 ~~~java
 String status = jdbcTemplate.queryForObject(
@@ -169,63 +169,63 @@ String status = jdbcTemplate.queryForObject(
 );
 ~~~
 
-JDBC query thực thi SQL trực tiếp qua DataSource, không yêu cầu Hibernate lấy entity từ L1. Nó là một cách đơn giản để xác minh giá trị row.
+JDBC queries execute SQL directly through the DataSource without asking Hibernate for L1 instances. It is a straightforward way to verify row values.
 
-## 4. Phân biệt flush, clear, refresh và commit
+## 4. Distinguishing flush, clear, refresh, and commit
 
-Các API này thường bị dùng lẫn nhau khi viết test.
+These APIs are often conflated when writing tests.
 
-| Thao tác | Tác dụng | Có commit transaction? |
+| Operation | Effect | Commits transaction? |
 |---|---|---|
-| `entityManager.flush()` | Đồng bộ pending changes của persistence context xuống DB trong transaction | Không |
-| `entityManager.clear()` | Detach toàn bộ managed entities | Không |
-| `entityManager.detach(entity)` | Detach một entity | Không |
-| `entityManager.refresh(entity)` | Reload state entity từ database | Không |
-| `transaction.commit()` | Hoàn tất transaction và làm changes bền vững theo DB semantics | Có |
-| Mở transaction/context mới | Đọc theo transaction/persistence context khác | Tùy transaction mới |
+| `entityManager.flush()` | Syncs pending persistence-context changes to DB within transaction | No |
+| `entityManager.clear()` | Detaches all managed entities | No |
+| `entityManager.detach(entity)` | Detaches one entity | No |
+| `entityManager.refresh(entity)` | Reloads entity state from database | No |
+| `transaction.commit()` | Finishes transaction and makes changes durable per DB semantics | Yes |
+| Opening new transaction/context | Reads under another transaction/persistence context | Depends on new transaction |
 
-### 4.1. flush() buộc SQL được gửi, nhưng chưa bền vững
+### 4.1. flush() Forces SQL to Send, Yet Is Not Durable
 
 ~~~java
 order.setStatus("CONFIRMED");
 entityManager.flush();
 ~~~
 
-Sau flush, Hibernate đã gửi UPDATE trong transaction hiện tại. Một JDBC query trên **cùng connection/transaction** có thể nhìn thấy thay đổi đó. Nhưng nếu transaction rollback, row sẽ trở về state trước đó.
+After flush, Hibernate has sent the UPDATE within the current transaction. A JDBC query on the **same connection/transaction** sees that change. Yet if the transaction rolls back, the row reverts to its prior state.
 
-### 4.2. clear() tránh đọc entity cũ từ L1
+### 4.2. clear() Prevents Reading Stale Entities from L1
 
 ~~~java
 entityManager.flush();
 entityManager.clear();
 ~~~
 
-Sau `clear()`, lần `find()` tiếp theo không thể dùng managed instance cũ từ L1. Tuy nhiên nó vẫn đọc qua Hibernate mapping; nếu mục tiêu là kiểm tra cột vật lý hoặc trigger, JDBC query độc lập có thể phù hợp hơn.
+After `clear()`, a subsequent `find()` cannot return the old managed instance from L1. Still, it reads through Hibernate mappings; when verifying physical columns or triggers, an independent JDBC query can be more suitable.
 
-### 4.3. clear() trước flush có thể làm mất pending changes
+### 4.3. clear() Before flush() Can Lose Pending Changes
 
 ~~~java
 order.setStatus("CONFIRMED");
-entityManager.clear(); // Entity detached trước khi flush.
+entityManager.clear(); // Entity detached prior to flush.
 ~~~
 
-Thay đổi chưa flush có thể không được ghi. Khi cần xác minh dữ liệu vừa sửa, flush trước rồi mới clear.
+Unflushed changes may never be written. When verifying recently modified data, flush first and clear second.
 
-### 4.4. refresh() không tương đương SQL độc lập
+### 4.4. refresh() Is Not Equivalent to Independent SQL
 
 ~~~java
 entityManager.refresh(order);
 ~~~
 
-Refresh yêu cầu provider đọc lại entity state, nhưng vẫn dùng mapping Hibernate và có thể ảnh hưởng collection/lock semantics. Nó không xác nhận trigger, cột, join hoặc constraint theo một query độc lập.
+Refresh instructs the provider to reload entity state, yet still relies on Hibernate mappings and can impact collection/lock semantics. It does not independently verify triggers, columns, joins, or constraints.
 
-### 4.5. Commit tạo ranh giới bền vững rõ hơn
+### 4.5. Commit Establishes a Clearer Durability Boundary
 
-Đối với test cần kiểm tra dữ liệu mà transaction khác sẽ thấy, commit transaction ghi rồi mở transaction đọc mới. Một JDBC query trong transaction ghi không chứng minh transaction khác đã nhìn thấy dữ liệu sau commit.
+When tests must prove data is visible to other transactions, commit the write transaction and open a new read transaction. A JDBC query inside the write transaction does not prove other transactions see committed data.
 
-## 5. Một JDBC query độc lập qua JdbcTemplate
+## 5. An Independent JDBC Query via JdbcTemplate
 
-Spring JDBC có thể dùng cùng DataSource với JPA:
+Spring JDBC can share the same DataSource as JPA:
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -260,7 +260,7 @@ public class OrderSqlVerifier {
 }
 ~~~
 
-DTO kiểm chứng:
+Verification DTO:
 
 ~~~java
 public record OrderRowSnapshot(
@@ -273,11 +273,11 @@ public record OrderRowSnapshot(
 ) {}
 ~~~
 
-Đây là một đường đọc độc lập với entity mapping, nhưng vẫn dùng cùng DataSource/connection infrastructure. Cần nhớ Spring có thể bind JdbcTemplate vào cùng transaction nếu đang có transaction được quản lý.
+This read path is independent of entity mappings, though it still uses the same DataSource/connection infrastructure. Remember Spring can bind `JdbcTemplate` into the active managed transaction if one is open.
 
-### 5.1. Parameter binding
+### 5.1. Parameter Binding
 
-Luôn dùng `?` hoặc named parameters:
+Always use `?` or named parameters:
 
 ~~~java
 jdbcTemplate.queryForObject(
@@ -287,13 +287,13 @@ jdbcTemplate.queryForObject(
 );
 ~~~
 
-Không nối ID hoặc text từ input vào SQL string. Test code cũng cần giữ thói quen an toàn để không vô tình kiểm thử một pattern dễ bị SQL injection.
+Never concatenate IDs or input strings into SQL strings. Test code should preserve safe habits rather than testing patterns vulnerable to SQL injection.
 
-### 5.2. RowMapper phải ánh xạ rõ
+### 5.2. RowMapper Must Map Explicitly
 
-RowMapper chỉ nên lấy các cột cần đối chiếu. Không dùng entity mapper của Hibernate trong đường kiểm chứng, vì điều đó làm mất tính độc lập của assertion.
+`RowMapper` should extract only the columns under verification. Never reuse Hibernate's entity mapper in the verification path, as that defeats assertion independence.
 
-### 5.3. SQL độc lập có thể dùng NamedParameterJdbcTemplate
+### 5.3. Independent SQL Can Use NamedParameterJdbcTemplate
 
 ~~~java
 MapSqlParameterSource params =
@@ -310,11 +310,11 @@ List<Map<String, Object>> rows =
         """, params);
 ~~~
 
-Named parameters giúp query nhiều điều kiện dễ đọc hơn và giảm lỗi thứ tự bind.
+Named parameters make multi-condition queries easier to read and avoid parameter-order mistakes.
 
-## 6. Đối soát quan hệ bằng JOIN độc lập
+## 6. Cross-Checking Relationships with an Independent JOIN
 
-Giả sử Order phải tham chiếu Customer cùng organization. SQL:
+Suppose an Order must reference a Customer in the same organization. SQL:
 
 ~~~sql
 SELECT
@@ -329,7 +329,7 @@ LEFT JOIN customers c
 WHERE o.id = :orderId;
 ~~~
 
-Assertion:
+Assertions:
 
 ~~~java
 assertEquals(snapshot.orderOrganizationId(),
@@ -338,11 +338,11 @@ assertEquals(snapshot.customerId(),
              snapshot.joinedCustomerId());
 ~~~
 
-### 6.1. Vì sao LEFT JOIN?
+### 6.1. Why LEFT JOIN?
 
-LEFT JOIN giữ lại Order ngay cả khi Customer không tồn tại. Nếu dùng INNER JOIN, một Order bị orphan có thể biến mất khỏi result set và test chỉ thấy “không có row”, khó phân biệt Order không tồn tại với Customer missing.
+`LEFT JOIN` preserves the Order even when the Customer is missing. With `INNER JOIN`, an orphaned Order vanishes from the result set and the test sees only "no row," making it hard to tell a missing Order from a missing Customer.
 
-### 6.2. Phát hiện orphan rows
+### 6.2. Detecting Orphan Rows
 
 ~~~sql
 SELECT o.id, o.customer_id
@@ -351,9 +351,9 @@ LEFT JOIN customers c ON c.id = o.customer_id
 WHERE c.id IS NULL;
 ~~~
 
-Kết quả phải rỗng nếu customer_id bắt buộc và FK được kỳ vọng thực thi. Đây là một query đối soát dữ liệu, hữu ích cho migration/legacy cleanup.
+The result must be empty if `customer_id` is mandatory and FKs are expected to hold. This data-audit query is helpful for migrations/legacy cleanup.
 
-### 6.3. Phát hiện cross-organization references
+### 6.3. Detecting Cross-Organization References
 
 ~~~sql
 SELECT
@@ -365,21 +365,21 @@ JOIN customers c ON c.id = o.customer_id
 WHERE o.organization_id <> c.organization_id;
 ~~~
 
-Kết quả phải rỗng. Query này trực tiếp kiểm tra invariant, không dựa vào cách Hibernate ánh xạ association.
+The result must be empty. This query verifies the invariant directly without relying on how Hibernate maps the association.
 
-### 6.4. Kiểm tra toàn bộ graph
+### 6.4. Checking the Entire Graph
 
-Với Order → Customer, OrderItem → Order, OrderItem → Product, Shipment → Warehouse, cần query riêng hoặc một query join có đầy đủ predicates cho từng cạnh. Không chỉ kiểm tra root Order và suy ra toàn bộ graph đúng.
+For Order → Customer, OrderItem → Order, OrderItem → Product, Shipment → Warehouse, write individual queries or join queries covering every edge's predicates. Never inspect only the root Order and infer the whole graph is valid.
 
-## 7. Đối soát khóa nghiệp vụ và tính duy nhất
+## 7. Cross-Checking Business Keys and Uniqueness
 
-Một business key thường unique trong phạm vi organization:
+A business key is often unique per organization:
 
 ~~~sql
 UNIQUE (organization_id, order_number)
 ~~~
 
-Kiểm tra duplicate:
+Check for duplicates:
 
 ~~~sql
 SELECT organization_id, order_number, COUNT(*) AS row_count
@@ -388,11 +388,11 @@ GROUP BY organization_id, order_number
 HAVING COUNT(*) > 1;
 ~~~
 
-Kết quả phải rỗng nếu business rule yêu cầu unique toàn bộ rows.
+The result must be empty when business rules require uniqueness across all rows.
 
-### 7.1. Nếu mã chỉ unique trên rows active
+### 7.1. When Codes Are Unique Only Across Active Rows
 
-Với soft delete:
+With soft delete:
 
 ~~~sql
 SELECT organization_id, order_number, COUNT(*) AS row_count
@@ -402,9 +402,9 @@ GROUP BY organization_id, order_number
 HAVING COUNT(*) > 1;
 ~~~
 
-Đối soát cần dùng đúng phạm vi business key. Nếu unique constraint áp dụng toàn bảng nhưng test chỉ kiểm tra active rows, nó bỏ sót duplicate giữa các rows deleted.
+Verification must match the business key's exact scope. If a unique constraint spans the whole table yet tests only check active rows, duplicates among deleted rows go unnoticed.
 
-### 7.2. Test constraint bằng cách cố ý INSERT duplicate
+### 7.2. Testing Constraints by Deliberately Inserting Duplicates
 
 ~~~java
 assertThrows(DataIntegrityViolationException.class, () ->
@@ -419,11 +419,11 @@ assertThrows(DataIntegrityViolationException.class, () ->
 );
 ~~~
 
-Đây là test database constraint độc lập. Dùng đúng schema và engine có constraint thật; nếu test chạy trên H2, nó chỉ chứng minh H2 đã từ chối.
+This is an independent database constraint test. Run against the real schema and engine holding the real constraint; running on H2 proves only that H2 rejected it.
 
-### 7.3. Unique check trước insert không thay constraint
+### 7.3. Pre-Insert Uniqueness Checks Do Not Replace Constraints
 
-Application:
+Application code:
 
 ~~~java
 if (!repository.existsByOrganizationIdAndOrderNumber(orgId, number)) {
@@ -431,18 +431,18 @@ if (!repository.existsByOrganizationIdAndOrderNumber(orgId, number)) {
 }
 ~~~
 
-không chống được hai transactions đồng thời. SQL kiểm chứng phải test race/constraint thật nếu uniqueness quan trọng.
+does not guard against two concurrent transactions. Verification SQL must test real races/constraints whenever uniqueness matters.
 
-## 8. Đối soát composite foreign key bằng SQL
+## 8. Cross-Checking Composite Foreign Keys via SQL
 
-Với schema:
+With schema:
 
 ~~~sql
 FOREIGN KEY (organization_id, customer_id)
 REFERENCES customers(organization_id, id)
 ~~~
 
-Một câu INSERT sai:
+An invalid INSERT:
 
 ~~~sql
 INSERT INTO purchase_orders(
@@ -455,11 +455,11 @@ VALUES (
 );
 ~~~
 
-Nếu Customer 82 thuộc organization 8, database phải từ chối.
+If Customer 82 belongs to organization 8, the database must reject it.
 
-### 8.1. Phân biệt application guard và database guard
+### 8.1. Distinguish Application Guards from Database Guards
 
-Constructor có thể từ chối:
+Constructors can reject:
 
 ~~~java
 if (!orderOrgId.equals(customer.getOrganizationId())) {
@@ -467,15 +467,15 @@ if (!orderOrgId.equals(customer.getOrganizationId())) {
 }
 ~~~
 
-Đó là kiểm tra domain. Để chứng minh FK, test phải bypass constructor/service bằng JDBC hoặc native SQL có chủ đích.
+That is a domain check. To prove the FK, tests must deliberately bypass constructors/services via JDBC or native SQL.
 
-### 8.2. Constraint violation phải rollback
+### 8.2. Constraint Violations Must Roll Back
 
-Một statement vi phạm FK không nên được catch rồi tiếp tục dùng transaction như bình thường. PostgreSQL thường đánh dấu transaction aborted sau lỗi statement; cần rollback transaction hoặc xử lý savepoint được thiết kế rõ.
+An FK-violating statement should not be caught and the transaction continued as normal. PostgreSQL normally marks the transaction aborted after a statement error; roll back the transaction or use explicitly designed savepoint handling.
 
-### 8.3. Kiểm tra dữ liệu sau khi constraint đã tồn tại
+### 8.3. Checking Data After the Constraint Exists
 
-Constraint có thể bị disable/NOT VALID trong migration hoặc bị bỏ sót ở một environment. Có thể đối soát:
+Constraints can be created `NOT VALID` in migrations or omitted in one environment. Cross-check with:
 
 ~~~sql
 SELECT o.id
@@ -486,11 +486,11 @@ LEFT JOIN customers c
 WHERE c.id IS NULL;
 ~~~
 
-Kết quả phải rỗng. Query này phát hiện cả orphan lẫn sai organization theo composite key.
+The result must be empty. This query catches both orphans and organization mismatches under the composite key.
 
-## 9. Kiểm tra CHECK constraints và dữ liệu ngoài miền
+## 9. Checking CHECK Constraints and Out-of-Domain Data
 
-Ví dụ:
+Examples:
 
 ~~~sql
 CHECK (total_amount >= 0)
@@ -498,7 +498,7 @@ CHECK (quantity > 0)
 CHECK (status IN ('DRAFT', 'CONFIRMED', 'CANCELLED'))
 ~~~
 
-SQL đối soát:
+Cross-check SQL:
 
 ~~~sql
 SELECT id, total_amount
@@ -512,11 +512,11 @@ FROM purchase_orders
 WHERE status NOT IN ('DRAFT', 'CONFIRMED', 'CANCELLED');
 ~~~
 
-### 9.1. NULL semantics
+### 9.1. NULL Semantics
 
-Trong SQL, CHECK expression trả TRUE hoặc UNKNOWN có thể được chấp nhận tùy database semantics; CHECK `quantity > 0` không thay `quantity NOT NULL`. Nếu quantity bắt buộc, phải có cả NOT NULL.
+In SQL, CHECK expressions evaluating to TRUE or UNKNOWN may pass depending on database semantics; `CHECK (quantity > 0)` does not replace `quantity NOT NULL`. If quantity is required, declare NOT NULL as well.
 
-### 9.2. Kiểm tra null và out-of-range riêng
+### 9.2. Check Nulls and Out-of-Range Separately
 
 ~~~sql
 SELECT COUNT(*)
@@ -524,15 +524,15 @@ FROM order_items
 WHERE quantity IS NULL OR quantity <= 0;
 ~~~
 
-Đây là đối soát dữ liệu. Constraint thực thi lúc write và query đối soát kiểm tra rows hiện hữu; hai mục đích bổ sung nhau.
+This is a data audit. Constraints enforce at write time while audit queries verify existing rows; both complement each other.
 
-### 9.3. Test constraint không chỉ assert exception
+### 9.3. Constraint Tests Must Not Assert Only Exceptions
 
-Sau khi cố tình insert invalid data, xác nhận transaction rollback và database không còn row invalid. Nếu test transaction bị abort, đọc lại trong một transaction mới.
+After deliberately attempting an invalid insert, verify the transaction rolled back and no invalid row remains in the database. If the test transaction aborted, re-read in a fresh transaction.
 
-## 10. Đối soát soft delete
+## 10. Cross-Checking Soft Deletes
 
-Soft delete thường dùng `deleted_at` hoặc boolean `is_deleted`. Ví dụ:
+Soft delete typically uses `deleted_at` or boolean `is_deleted`. Example:
 
 ~~~sql
 UPDATE purchase_orders
@@ -540,7 +540,7 @@ SET deleted_at = CURRENT_TIMESTAMP
 WHERE id = :orderId;
 ~~~
 
-Kiểm tra:
+Check:
 
 ~~~sql
 SELECT id, deleted_at
@@ -548,11 +548,11 @@ FROM purchase_orders
 WHERE id = :orderId;
 ~~~
 
-### 10.1. Entity state có thể khác database state
+### 10.1. Entity State May Differ from Database State
 
-Sau bulk/native UPDATE, entity đang managed có thể giữ `deletedAt = null` trong L1. JDBC query độc lập trên cùng transaction có thể thấy giá trị mới nếu nó chạy trên cùng transaction/connection sau statement.
+After bulk/native UPDATE, a managed entity may still hold `deletedAt = null` in L1. An independent JDBC query in the same transaction sees the new value if running on the same transaction/connection after the statement.
 
-### 10.2. Kiểm tra rows active và deleted
+### 10.2. Counting Active vs. Deleted Rows
 
 ~~~sql
 SELECT
@@ -562,9 +562,9 @@ FROM purchase_orders
 WHERE organization_id = :orgId;
 ~~~
 
-Đây là cú pháp PostgreSQL. Nếu cần SQL portable, dùng SUM(CASE WHEN ... THEN 1 ELSE 0 END). Test native aggregate theo database đích.
+This uses PostgreSQL syntax. For portable SQL, use `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`. Test native aggregates on the target database.
 
-### 10.3. Soft delete không đồng nghĩa physical delete
+### 10.3. Soft Delete Does Not Mean Physical Delete
 
 ~~~sql
 SELECT COUNT(*)
@@ -572,15 +572,15 @@ FROM purchase_orders
 WHERE id = :orderId;
 ~~~
 
-vẫn có thể trả 1 sau soft delete. Nếu repository filter active trả empty, SQL độc lập giúp xác nhận row vẫn tồn tại và deleted_at đã được set.
+can still return 1 after soft delete. When active-filtered repositories return empty, independent SQL confirms the row remains with `deleted_at` populated.
 
-### 10.4. Kiểm tra unique key active
+### 10.4. Checking Active Unique Keys
 
-Nếu business cho phép tái sử dụng order_number sau soft delete, kiểm tra duplicate active rows và thử insert/restore theo partial unique index. Một query chỉ đếm tất cả rows không thể xác minh partial uniqueness.
+If business permits reusing `order_number` after soft delete, check for duplicate active rows and test inserts/restores per partial unique index rules. A query counting all rows indiscriminately cannot verify partial uniqueness.
 
-## 11. Đối soát generated values và database defaults
+## 11. Cross-Checking Generated Values and Database Defaults
 
-Một bảng:
+Table:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -590,14 +590,14 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Sau persist/flush:
+After persist/flush:
 
 ~~~java
 entityManager.persist(order);
 entityManager.flush();
 ~~~
 
-Đọc trực tiếp:
+Direct read:
 
 ~~~java
 OffsetDateTime createdAt = jdbcTemplate.queryForObject(
@@ -607,9 +607,9 @@ OffsetDateTime createdAt = jdbcTemplate.queryForObject(
 );
 ~~~
 
-### 11.1. Kiểm tra default thực sự từ database
+### 11.1. Verifying True Database Defaults
 
-Nếu Hibernate đã gửi created_at do entity có giá trị, DB default không được sử dụng. Để kiểm tra default, INSERT qua JDBC và **bỏ qua cột created_at**:
+If Hibernate sent `created_at` because the entity held a value, the DB default was bypassed. To test the default, INSERT via JDBC **omitting `created_at`**:
 
 ~~~sql
 INSERT INTO purchase_orders(order_number)
@@ -617,23 +617,23 @@ VALUES ('SO-DEFAULT')
 RETURNING id, created_at;
 ~~~
 
-`RETURNING` là PostgreSQL-specific. Có thể dùng GeneratedKeyHolder/JDBC hoặc query lại theo key nếu database/driver phù hợp.
+`RETURNING` is PostgreSQL-specific. Use `GeneratedKeyHolder`/JDBC or re-query by key if compatible with your database/driver.
 
-### 11.2. Kiểm tra trigger
+### 11.2. Checking Triggers
 
-Nếu trigger thay đổi status hoặc tạo audit row, query trực tiếp cả bảng chính và bảng audit sau INSERT/UPDATE. Không chỉ assert entity field trong memory, vì trigger chạy ở database.
+If a trigger mutates status or creates an audit row, query both the main table and audit table directly after INSERT/UPDATE. Never assert only in-memory entity fields, since triggers run inside the database.
 
-### 11.3. Generated value có thể cần refresh
+### 11.3. Generated Values May Require Refresh
 
-Hibernate có thể cần mapping generated-value phù hợp hoặc refresh để đồng bộ object state sau trigger/default. SQL độc lập giúp phân biệt:
+Hibernate may need generated-value mappings or explicit refresh to sync object state after triggers/defaults. Independent SQL separates:
 
-- DB đã ghi đúng nhưng entity chưa refresh.
-- Hibernate đã ghi giá trị khác kỳ vọng.
-- Trigger/default không chạy.
+- DB wrote the right value yet the entity has not refreshed.
+- Hibernate wrote a value different from expected.
+- The trigger/default did not run.
 
-## 12. Đối soát timestamp, timezone và precision
+## 12. Cross-Checking Timestamps, Timezones, and Precision
 
-Với PostgreSQL:
+On PostgreSQL:
 
 ~~~sql
 SELECT
@@ -643,22 +643,22 @@ FROM purchase_orders
 WHERE id = :id;
 ~~~
 
-### 12.1. So sánh theo contract
+### 12.1. Compare per Contract
 
-Nếu column `timestamptz` lưu một instant, test nên so sánh Instant tương đương, không dựa vào chuỗi hiển thị timezone của session.
+If a `timestamptz` column stores an instant, tests should compare equivalent `Instant`s instead of relying on session-timezone display strings.
 
 ### 12.2. Precision
 
-Database có thể lưu microseconds trong khi Java Instant có nanoseconds. Nếu ghi:
+Databases may store microseconds while Java `Instant` holds nanoseconds. Writing:
 
 ~~~java
 Instant value = Instant.parse(
     "2026-11-15T10:20:30.123456789Z");
 ~~~
 
-giá trị đọc lại có thể bị làm tròn/cắt theo column precision. SQL độc lập cho biết database thực sự lưu gì.
+may read back rounded/truncated to column precision. Independent SQL reveals what the database actually stored.
 
-### 12.3. Decimal
+### 12.3. Decimals
 
 ~~~sql
 SELECT total_amount,
@@ -667,15 +667,15 @@ FROM purchase_orders
 WHERE id = :id;
 ~~~
 
-`scale()` là function PostgreSQL. Nếu test portable, đọc BigDecimal rồi kiểm tra `scale()`/compareTo theo contract. Không dùng equals khi scale không phải một phần semantics.
+`scale()` is a PostgreSQL function. For portable tests, read `BigDecimal` and verify `scale()`/`compareTo` per contract. Never use `equals` when scale is not part of semantics.
 
-### 12.4. Không so sánh text format thay cho value
+### 12.4. Do Not Compare Formatted Text Instead of Values
 
-Timestamp, numeric, UUID có cách serialize khác nhau. Đọc typed JDBC values khi có thể; nếu dùng raw string, normalize format và timezone trước assertion.
+Timestamps, numerics, and UUIDs serialize differently across tools. Read typed JDBC values where possible; if comparing raw strings, normalize format and timezone before asserting.
 
-## 13. Kiểm tra native SQL và bulk DML
+## 13. Verifying Native SQL and Bulk DML
 
-Một service dùng Hibernate bulk update:
+A service using Hibernate bulk update:
 
 ~~~java
 int updated = entityManager.createQuery("""
@@ -689,7 +689,7 @@ int updated = entityManager.createQuery("""
     .executeUpdate();
 ~~~
 
-Đối soát trực tiếp:
+Direct cross-check:
 
 ~~~sql
 SELECT id, status
@@ -698,25 +698,25 @@ WHERE organization_id = :orgId
   AND status = 'CONFIRMED';
 ~~~
 
-### 13.1. Affected row count không đủ
+### 13.1. Affected Row Count Is Not Enough
 
-`updated == 10` cho biết 10 rows bị tác động theo statement semantics. Nó chưa chứng minh đúng 10 Orders dự kiến. SQL độc lập có thể so sánh tập IDs hoặc điều kiện trạng thái sau update.
+`updated == 10` indicates 10 rows were affected per statement semantics. It does not prove they were the exact 10 intended Orders. Independent SQL can verify the set of IDs or post-update state conditions.
 
-### 13.2. Bulk DML có thể bypass entity callbacks
+### 13.2. Bulk DML Can Bypass Entity Callbacks
 
-JPQL bulk update không đi qua từng entity lifecycle như dirty checking thông thường. Nếu audit field chỉ được set trong @PreUpdate, bulk update có thể không cập nhật nó. SQL đối soát audit columns sẽ phát hiện.
+JPQL bulk updates do not run individual entity lifecycles like normal dirty checking. If an audit field is populated only in `@PreUpdate`, bulk updates may skip updating it. Cross-checking audit columns via SQL catches this.
 
-### 13.3. Native SQL có thể bypass Hibernate Filter
+### 13.3. Native SQL Can Bypass Hibernate Filters
 
-Nếu SQL native không có organization predicate, filter Session không tự chèn điều kiện. Đối soát tập rows bị ảnh hưởng để xác nhận query chỉ tác động scope dự kiến.
+If native SQL omits an organization predicate, Session filters do not inject it automatically. Cross-check the affected row set to verify the query touched only the intended scope.
 
-### 13.4. L1 có thể stale sau bulk update
+### 13.4. L1 May Be Stale After Bulk Updates
 
-Sau bulk DML, entity managed có thể giữ state cũ. Đừng assert bằng getter cũ; dùng clear/refresh phù hợp hoặc JDBC query độc lập. Nếu clear, đảm bảo pending changes đã flush trước.
+After bulk DML, managed entities can hold old state. Do not assert using stale getters; use proper clear/refresh or independent JDBC queries. If clearing, flush pending changes beforehand.
 
-## 14. Kiểm tra trigger và bảng audit
+## 14. Verifying Triggers and Audit Tables
 
-Giả sử database trigger ghi lịch sử:
+Suppose a database trigger records history:
 
 ~~~sql
 CREATE TABLE order_audit (
@@ -728,7 +728,7 @@ CREATE TABLE order_audit (
 );
 ~~~
 
-Sau update:
+After update:
 
 ~~~sql
 UPDATE purchase_orders
@@ -736,7 +736,7 @@ SET status = 'CONFIRMED'
 WHERE id = :id;
 ~~~
 
-Đối soát:
+Cross-check:
 
 ~~~sql
 SELECT old_status, new_status, changed_at
@@ -746,7 +746,7 @@ ORDER BY id DESC
 LIMIT 1;
 ~~~
 
-### 14.1. Kiểm tra đúng một audit event
+### 14.1. Confirming Exactly One Audit Event
 
 ~~~sql
 SELECT COUNT(*)
@@ -755,23 +755,23 @@ WHERE order_id = :id
   AND new_status = 'CONFIRMED';
 ~~~
 
-Nếu trigger phải tạo đúng một row mỗi lần chuyển trạng thái, test cần xác định transaction có retry/duplicate không và trigger timing.
+If triggers must create one row per status transition, tests must account for transaction retries/duplicates and trigger timing.
 
-### 14.2. Hibernate callback khác database trigger
+### 14.2. Hibernate Callbacks Differ from Database Triggers
 
-@PostUpdate chạy theo lifecycle ORM; trigger chạy theo database statement. JDBC/native writer vẫn kích hoạt DB trigger nhưng không kích hoạt JPA callback. SQL độc lập là cách phù hợp để xác minh behavior của trigger.
+`@PostUpdate` runs along the ORM lifecycle; triggers run per database statement. JDBC/native writers fire DB triggers without firing JPA callbacks. Independent SQL is the proper way to verify trigger behavior.
 
-### 14.3. Transaction rollback
+### 14.3. Transaction Rollback
 
-Nếu trigger ghi audit trong cùng transaction và transaction rollback, audit row cũng thường rollback. Test cần xác minh cả bảng chính và audit sau rollback trong transaction mới.
+If a trigger writes audits in the same transaction and that transaction rolls back, audit rows also roll back. Tests must inspect both the main table and audit table after rollback in a fresh transaction.
 
-## 15. Kiểm tra UNIQUE và FK thực sự tồn tại trong schema
+## 15. Verifying UNIQUE and FK Constraints Actually Exist in the Schema
 
-Đối soát dữ liệu không chứng minh constraint đã được khai báo. Nếu database hiện tại tình cờ chưa có duplicate, một UNIQUE constraint thiếu vẫn không bị phát hiện.
+Auditing data alone does not prove constraints are declared. If the database happens to have zero duplicates today, a missing UNIQUE constraint goes unnoticed.
 
-Cần kiểm tra catalog/schema metadata.
+Inspect catalog/schema metadata too.
 
-### 15.1. PostgreSQL: constraints
+### 15.1. PostgreSQL: Constraints
 
 ~~~sql
 SELECT
@@ -784,16 +784,16 @@ WHERE conrelid = 'purchase_orders'::regclass
 ORDER BY conname;
 ~~~
 
-Các giá trị contype phổ biến:
+Common `contype` values:
 
 - `p`: primary key.
 - `u`: unique.
 - `f`: foreign key.
 - `c`: check.
 
-`convalidated` cho biết constraint đã được validate theo trạng thái PostgreSQL.
+`convalidated` indicates whether the constraint is validated per PostgreSQL status.
 
-### 15.2. PostgreSQL: indexes
+### 15.2. PostgreSQL: Indexes
 
 ~~~sql
 SELECT
@@ -805,9 +805,9 @@ WHERE schemaname = current_schema()
 ORDER BY indexname;
 ~~~
 
-Với partial index, `indexdef` thể hiện predicate. Có thể kiểm tra tên/index definition trong migration integration test.
+For partial indexes, `indexdef` displays the predicate. Migration integration tests can assert index names/definitions.
 
-### 15.3. PostgreSQL: triggers
+### 15.3. PostgreSQL: Triggers
 
 ~~~sql
 SELECT
@@ -819,30 +819,30 @@ FROM information_schema.triggers
 WHERE event_object_table = 'purchase_orders';
 ~~~
 
-### 15.4. Catalog assertion và runtime assertion là hai thứ
+### 15.4. Catalog Assertions and Runtime Assertions Are Separate
 
-Catalog xác nhận constraint/index/trigger được khai báo. Một test insert/update thực tế xác nhận database thực thi nó trong điều kiện đang chạy. Cả hai hữu ích khi constraint là yêu cầu quan trọng.
+Catalogs confirm a constraint/index/trigger is declared. Actual invalid insert/update tests confirm the database enforces it at runtime. Both are useful for critical constraints.
 
-## 16. SQL độc lập phải độc lập về giả định, không chỉ độc lập về API
+## 16. Independent SQL Must Be Independent in Assumptions, Not Just API
 
-Một test dễ mắc lỗi:
+A common test pitfall:
 
-1. Hibernate query sai vì quên organization predicate.
-2. JDBC query copy nguyên WHERE clause sai đó.
-3. Cả hai trả cùng kết quả.
-4. Test pass dù invariant vẫn bị vi phạm.
+1. A Hibernate query is buggy because it forgot the organization predicate.
+2. A JDBC query copies that exact buggy WHERE clause.
+3. Both return matching results.
+4. The test passes while the invariant remains broken.
 
-Một SQL assertion tốt bắt đầu từ **business invariant**, không copy query implementation.
+A strong SQL assertion starts from the **business invariant**, never by copying query implementation.
 
-### 16.1. Ví dụ invariant same-organization
+### 16.1. Same-Organization Invariant Example
 
 Business rule:
 
 ~~~text
-Mỗi Order và Customer được tham chiếu phải thuộc cùng organization.
+Every Order and its referenced Customer must belong to the same organization.
 ~~~
 
-SQL kiểm chứng:
+Verification SQL:
 
 ~~~sql
 SELECT COUNT(*)
@@ -851,11 +851,11 @@ JOIN customers c ON c.id = o.customer_id
 WHERE o.organization_id <> c.organization_id;
 ~~~
 
-Kỳ vọng count = 0.
+Expect count = 0.
 
-### 16.2. Ví dụ invariant tổng tiền
+### 16.2. Total Amount Invariant Example
 
-Nếu totalAmount phải bằng tổng line totals:
+If `totalAmount` must equal the sum of line totals:
 
 ~~~sql
 SELECT
@@ -868,15 +868,15 @@ WHERE o.id = :id
 GROUP BY o.id, o.total_amount;
 ~~~
 
-Đây là phép đối soát độc lập với Java calculation. Nếu discount, tax, shipping hoặc rounding có quy tắc riêng, SQL phải tái hiện **đúng contract** hoặc kiểm tra một subset invariant. Không tạo một phép tính SQL đơn giản rồi gọi nó là source of truth khi domain có logic phức tạp hơn.
+This independently checks Java calculations. If discounts, taxes, shipping, or rounding follow special rules, SQL must match the **exact contract** or check a valid subset invariant. Never write a naive SQL sum and treat it as source of truth when domain rules are richer.
 
-### 16.3. Tránh tautological assertion
+### 16.3. Avoid Tautological Assertions
 
-Nếu cả service và SQL assertion cùng gọi một helper `calculateTotal()`, test không độc lập. Đối với quy tắc tài chính quan trọng, dùng các input/output fixtures được xác định độc lập và kiểm tra row/ledger/aggregate theo contract.
+If both the service and the SQL assertion share a helper `calculateTotal()`, the test is not independent. For critical financial rules, use independently derived input/output fixtures and check rows/ledgers/aggregates against the contract.
 
-## 17. Đối soát aggregate và phép tính
+## 17. Cross-Checking Aggregates and Calculations
 
-Ví dụ Order phải có tổng quantity bằng tổng các line:
+Example: Order's total quantity must equal the sum of line quantities:
 
 ~~~sql
 SELECT
@@ -889,15 +889,15 @@ WHERE o.id = :orderId
 GROUP BY o.id, o.total_quantity;
 ~~~
 
-### 17.1. JOIN nhiều bảng có thể nhân tổng
+### 17.1. Multi-Table JOINs Can Multiply Sums
 
-Nếu join Items và Shipments cùng lúc, mỗi Item có thể lặp theo số Shipments; SUM(i.quantity) có thể bị nhân. Đối soát nên:
+Joining both Items and Shipments simultaneously can repeat each Item per Shipment, inflating `SUM(i.quantity)`. Cross-check queries should:
 
-- Aggregate mỗi bảng con riêng.
-- Dùng subquery/CTE theo từng association.
-- Hoặc tính trên query chỉ join một tập child.
+- Aggregate each child table separately.
+- Use subqueries/CTEs per association.
+- Or aggregate joining one child set at a time.
 
-Ví dụ:
+Example:
 
 ~~~sql
 WITH item_totals AS (
@@ -920,17 +920,17 @@ LEFT JOIN shipment_totals s ON s.order_id = o.id
 WHERE o.id = :orderId;
 ~~~
 
-### 17.2. NULL và COALESCE
+### 17.2. NULL and COALESCE
 
-SUM không có rows thường trả NULL. Nếu business semantics là 0, dùng COALESCE. Nhưng không dùng COALESCE để che dữ liệu thiếu bắt buộc; xác định rõ absence có nghĩa zero hay violation.
+`SUM` over zero rows typically returns NULL. When business semantics dictate 0, use `COALESCE`. Never use `COALESCE` to hide missing mandatory data; distinguish whether absence means zero or a violation.
 
 ### 17.3. Rounding
 
-SQL NUMERIC arithmetic và Java BigDecimal có thể khác nếu một bên scale/rounding sớm hơn. Đối soát tài chính cần quy định scale, rounding mode và thời điểm làm tròn ở từng line/order.
+SQL NUMERIC arithmetic and Java `BigDecimal` can diverge if one side scales/rounds earlier. Financial cross-checks must specify scale, rounding mode, and rounding points per line/order.
 
-## 18. Đối soát dữ liệu multi-tenant
+## 18. Multi-Tenant Data Cross-Checking
 
-Một truy vấn:
+A query:
 
 ~~~sql
 SELECT
@@ -942,9 +942,9 @@ JOIN customers c ON c.id = o.customer_id
 WHERE o.organization_id = :orgId;
 ~~~
 
-kiểm tra dữ liệu trong organization cụ thể.
+checks data inside a specific organization.
 
-### 18.1. Đối soát toàn database
+### 18.1. Database-Wide Cross-Check
 
 ~~~sql
 SELECT o.id
@@ -953,30 +953,30 @@ JOIN customers c ON c.id = o.customer_id
 WHERE o.organization_id <> c.organization_id;
 ~~~
 
-Hữu ích cho migration, audit và kiểm tra constraint toàn cục.
+Useful for migrations, audits, and global constraint checks.
 
-### 18.2. Không chỉ kiểm tra row trả về bởi repository
+### 18.2. Do Not Inspect Only Rows Returned by Repositories
 
-Repository đã lọc tenant có thể bỏ sót các rows sai tenant. SQL kiểm tra toàn bảng có thể phát hiện dữ liệu cross-tenant mà query repository không bao giờ trả.
+Tenant-filtered repositories skip wrong-tenant rows. Table-wide SQL detects cross-tenant records that repository queries would never surface.
 
-### 18.3. RLS ảnh hưởng SQL verifier
+### 18.3. RLS Affects SQL Verifiers
 
-Nếu PostgreSQL RLS được bật và test chạy bằng app role, SQL verifier cũng có thể chỉ thấy rows trong tenant scope. Điều đó tốt khi kiểm tra runtime isolation, nhưng nếu cần audit toàn bảng, dùng một test role được kiểm soát riêng có quyền phù hợp; không dùng superuser để test RLS enforcement.
+If PostgreSQL RLS is active and tests run under the app role, SQL verifiers may also see only tenant-scoped rows. That is right for testing runtime isolation, yet for table-wide audits use a dedicated controlled test role with appropriate privileges; never use superuser to test RLS enforcement.
 
-### 18.4. Tách hai mục tiêu test
+### 18.4. Separate Two Test Objectives
 
-- Runtime role: xác minh user/tenant không đọc hoặc ghi ngoài scope.
-- Audit/admin test role: xác minh invariant toàn database, constraint và dữ liệu lịch sử.
+- Runtime role: prove users/tenants cannot read or write outside scope.
+- Audit/admin test role: verify database-wide invariants, constraints, and historical data.
 
-Không dùng một role duy nhất rồi kết luận cả hai mục tiêu đều đã được kiểm tra.
+Never use one role alone and claim both objectives were tested.
 
-## 19. Đối soát soft-delete và dữ liệu liên quan
+## 19. Cross-Checking Soft Deletes and Related Data
 
-Một invariant có thể là:
+An invariant might state:
 
-> Không tạo Order mới cho Customer đã soft-delete.
+> Never create a new Order for a soft-deleted Customer.
 
-SQL kiểm tra dữ liệu đã tồn tại:
+SQL checking existing data:
 
 ~~~sql
 SELECT o.id, o.customer_id
@@ -988,21 +988,21 @@ WHERE c.deleted_at IS NOT NULL
   AND o.created_at >= :policyStart;
 ~~~
 
-Query này tìm những Orders trong khoảng thời gian policy mà tham chiếu Customer đã deleted.
+This query finds Orders created after policy enforcement that reference a deleted Customer.
 
-### 19.1. Xác định semantics thời gian
+### 19.1. Clarify Temporal Semantics
 
-Nếu Customer bị xóa hôm nay nhưng Order được tạo năm trước, đó có thể là quan hệ hợp lệ. Cần so sánh created_at và deleted_at theo đúng business rule; không đơn giản yêu cầu mọi Order luôn trỏ Customer active ở thời điểm hiện tại.
+If a Customer was deleted today yet an Order was created last year, that relationship may be valid. Compare `created_at` and `deleted_at` per exact business rules; do not naively demand every Order always point to a currently active Customer.
 
-### 19.2. Constraint không dễ enforce trạng thái ở bảng khác
+### 19.2. Constraints Do Not Easily Enforce State in Another Table
 
-FK chỉ kiểm tra row tồn tại/khóa tham chiếu. Nó không kiểm tra `customers.deleted_at IS NULL`. Muốn bảo đảm ở mọi writer có thể cần trigger, schema model khác hoặc transaction logic có locking. Test SQL độc lập giúp xác nhận invariant sau workflow.
+FKs only check row existence/referenced keys. They do not check `customers.deleted_at IS NULL`. Enforcing across all writers may require triggers, an alternative schema model, or locked transaction logic. Independent SQL verifies the invariant post-workflow.
 
 ### 19.3. Restore
 
-Khi restore Customer, kiểm tra các business key/relationships và rows liên quan. Một Customer được restore không có nghĩa mọi Orders lịch sử tự trở nên hợp lệ theo trạng thái hiện tại.
+When restoring a Customer, check business keys/relationships and related rows. Restoring a Customer does not imply all historical Orders become valid in current workflows automatically.
 
-## 20. Đối soát optimistic locking và version
+## 20. Cross-Checking Optimistic Locking and Versions
 
 Entity:
 
@@ -1011,7 +1011,7 @@ Entity:
 private long version;
 ~~~
 
-Sau update:
+After update:
 
 ~~~sql
 SELECT id, status, version
@@ -1019,21 +1019,21 @@ FROM purchase_orders
 WHERE id = :id;
 ~~~
 
-### 20.1. Kiểm tra version tăng
+### 20.1. Check Version Increments
 
-Nếu một lần update thành công qua Hibernate, version thường tăng theo provider strategy. Assert giá trị DB sau flush/commit, không chỉ đọc field trong entity trước flush.
+When an update succeeds through Hibernate, the version normally bumps per provider strategy. Assert the DB value after flush/commit, not merely the entity field before flush.
 
-### 20.2. Kiểm tra stale update
+### 20.2. Check Stale Updates
 
-1. T1 và T2 load cùng row/version.
-2. T1 update/commit.
-3. T2 cố update/flush.
-4. T2 phải nhận optimistic conflict.
-5. JDBC query trong transaction mới xác nhận chỉ update của T1 được giữ.
+1. T1 and T2 load the same row/version.
+2. T1 updates/commits.
+3. T2 attempts update/flush.
+4. T2 must receive an optimistic conflict.
+5. A JDBC query in a fresh transaction confirms only T1's update persisted.
 
-### 20.3. Bulk DML có thể không tăng version tự động
+### 20.3. Bulk DML May Not Bump Version Automatically
 
-Bulk JPQL/native UPDATE không đi qua dirty checking từng entity như thường. Nếu version phải tăng, query phải được thiết kế rõ:
+Bulk JPQL/native UPDATE skips normal entity dirty checking. If version must increment, design the query explicitly:
 
 ~~~sql
 UPDATE purchase_orders
@@ -1044,11 +1044,11 @@ WHERE id = :id
   AND version = :expectedVersion;
 ~~~
 
-Đối soát row count và version mới qua SQL độc lập.
+Verify row count and new version via independent SQL.
 
-## 21. Đối soát transaction rollback
+## 21. Cross-Checking Transaction Rollbacks
 
-Một test:
+A test:
 
 ~~~java
 @Transactional
@@ -1061,22 +1061,22 @@ void rollbackDoesNotPersistOrder() {
 }
 ~~~
 
-Nếu test framework rollback transaction sau method, SQL query trong cùng transaction vẫn thấy row. Điều đó **không chứng minh row đã commit**.
+If the test framework rolls back the transaction after the method, SQL queries inside that same transaction still see the row. That **does not prove the row committed**.
 
-### 21.1. Đọc trong transaction mới
+### 21.1. Reading in a Fresh Transaction
 
-Muốn kiểm tra rollback/commit visibility, transaction ghi và transaction đọc phải được tách rõ:
+To test rollback/commit visibility, separate the write transaction and read transaction cleanly:
 
 ~~~text
 T1: INSERT -> FLUSH -> ROLLBACK
-T2: SELECT -> không thấy row
+T2: SELECT -> row absent
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 T1: INSERT -> FLUSH -> COMMIT
-T2: SELECT -> thấy row
+T2: SELECT -> row visible
 ~~~
 
 ### 21.2. Spring TransactionTemplate
@@ -1097,9 +1097,9 @@ Integer count = transactionTemplate.execute(status ->
 );
 ~~~
 
-Ví dụ này giả định TransactionTemplate đầu tiên commit thành công khi callback kết thúc bình thường. Transaction thứ hai đọc trong transaction khác. Cần bảo đảm EntityManager/JdbcTemplate được Spring bind đúng transaction manager/DataSource.
+This assumes the first `TransactionTemplate` commits cleanly when its callback ends normally. The second executes in a separate transaction. Ensure `EntityManager`/`JdbcTemplate` bind to the right transaction manager/DataSource.
 
-### 21.3. Test rollback chủ động
+### 21.3. Intentional Rollback Test
 
 ~~~java
 transactionTemplate.executeWithoutResult(status -> {
@@ -1118,42 +1118,42 @@ Integer count = jdbcTemplate.queryForObject(
 assertEquals(0, count);
 ~~~
 
-### 21.4. Không query bằng cùng transaction rồi gọi là commit assertion
+### 21.4. Never Query in the Same Transaction and Call It a Commit Assertion
 
-Một SELECT cùng transaction thấy uncommitted writes của chính transaction. Nó không chứng minh transaction khác đã được phép thấy row.
+A SELECT in the same transaction observes its own uncommitted writes. It does not prove other transactions are permitted to see the row.
 
-## 22. Isolation và snapshot khi đối soát
+## 22. Isolation and Snapshots When Cross-Checking
 
-Một test dùng hai connections:
+A test using two connections:
 
 ~~~text
 T1: UPDATE order status
 T2: SELECT order status
 T1: COMMIT
-T2: SELECT lại
+T2: SELECT again
 ~~~
 
-Kết quả T2 nhìn thấy phụ thuộc isolation và statement timing.
+What T2 sees depends on isolation and statement timing.
 
 ### 22.1. READ COMMITTED
 
-Trên PostgreSQL, mỗi statement READ COMMITTED có snapshot mới. T2 có thể không thấy update trước commit, rồi thấy ở SELECT sau commit.
+In PostgreSQL, each READ COMMITTED statement sees a fresh snapshot. T2 misses the update before commit, then sees it on the SELECT after commit.
 
 ### 22.2. REPEATABLE READ
 
-Transaction T2 có thể tiếp tục nhìn snapshot đã có từ statement đầu. SQL độc lập trên cùng T2 không nhất thiết nhìn state mới nhất.
+Transaction T2 may keep reading from the snapshot established at its first statement. Independent SQL inside the same T2 will not necessarily see newer state.
 
-### 22.3. Đối soát sau commit nên dùng transaction mới
+### 22.3. Post-Commit Cross-Checking Should Use a Fresh Transaction
 
-Nếu mục tiêu là xác minh trạng thái đã commit, mở transaction mới với isolation phù hợp. Không dùng một transaction snapshot cũ để kết luận dữ liệu chưa được ghi.
+If verifying committed state, open a new transaction with matching isolation. Never use a stale-snapshot transaction to conclude data was not saved.
 
-### 22.4. Read replica
+### 22.4. Read Replicas
 
-Nếu ứng dụng đọc từ replica có replication lag, một SQL verifier dùng read replica ngay sau commit primary có thể chưa thấy row. Test write/read consistency cần kết nối primary hoặc chờ replication theo cơ chế rõ; không nhầm lag với lỗi persist.
+If the application reads from replicas with replication lag, an SQL verifier hitting a read replica right after primary commit may miss the row. Test write/read consistency against primary or wait per replication mechanisms; never confuse lag with failed persistence.
 
-## 23. SQL độc lập cho pagination và thứ tự
+## 23. Independent SQL for Pagination and Ordering
 
-Một repository trả Page:
+A repository returning a Page:
 
 ~~~java
 Page<PurchaseOrder> page =
@@ -1167,7 +1167,7 @@ Page<PurchaseOrder> page =
     );
 ~~~
 
-SQL đối soát:
+Cross-check SQL:
 
 ~~~sql
 SELECT id, created_at
@@ -1177,11 +1177,11 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 0;
 ~~~
 
-### 23.1. Stable order
+### 23.1. Stable Order
 
-Thêm ID làm tie-breaker để tránh thứ tự không xác định khi nhiều rows có cùng timestamp.
+Include ID as a tie-breaker to prevent non-deterministic ordering when multiple rows share timestamps.
 
-### 23.2. Count query
+### 23.2. Count Query
 
 ~~~sql
 SELECT COUNT(*)
@@ -1189,15 +1189,15 @@ FROM purchase_orders
 WHERE organization_id = :orgId;
 ~~~
 
-So sánh total elements với Page metadata. Nếu repository join to-many, count query cần kiểm tra duplicate root và DISTINCT semantics.
+Compare `totalElements` against Page metadata. When repositories join to-many relations, verify count queries handle duplicate roots and `DISTINCT` semantics properly.
 
-### 23.3. Không copy chính query Hibernate
+### 23.3. Never Copy Hibernate's Exact Query
 
-SQL đối soát nên viết độc lập dựa trên expected scope/order. Nếu copy nguyên query generated SQL rồi so với chính nó, test có thể không phát hiện thiếu predicate hoặc join sai.
+Write verification SQL independently from the expected scope/order. Copying generated SQL and comparing against itself misses missing predicates or wrong joins.
 
-## 24. Đối soát mapping cột và association
+## 24. Cross-Checking Column Mappings and Associations
 
-Một entity:
+Entity:
 
 ~~~java
 @Column(name = "organization_id")
@@ -1208,7 +1208,7 @@ private Long organizationId;
 private Customer customer;
 ~~~
 
-SQL độc lập:
+Independent SQL:
 
 ~~~sql
 SELECT
@@ -1221,30 +1221,30 @@ FROM purchase_orders
 WHERE id = :id;
 ~~~
 
-### 24.1. Kiểm tra column names
+### 24.1. Check Column Names
 
-Nếu annotation vô tình map `organization_id` sang column khác hoặc column cũ, SQL đọc physical schema sẽ phát hiện giá trị không như mong muốn.
+If an annotation accidentally maps `organization_id` to another or legacy column, SQL reading the physical schema exposes unexpected values.
 
-### 24.2. Kiểm tra association join
+### 24.2. Check Association Joins
 
-Đọc cả customer_id từ Order và Customer.id trực tiếp. Nếu Hibernate association trả Customer khác vì mapping sai JoinColumn, SQL độc lập giúp tách vấn đề mapping khỏi dữ liệu.
+Read both `customer_id` from Order and `Customer.id` directly. If Hibernate's association returns a wrong Customer due to a bad `JoinColumn`, independent SQL separates mapping bugs from data bugs.
 
-### 24.3. Kiểm tra nullability
+### 24.3. Check Nullability
 
-Một field Java primitive `long` không thể giữ null, nhưng database column có thể null nếu schema sai. JDBC `getLong()` trả 0 cho SQL NULL; phải gọi `wasNull()` hoặc dùng wrapper mapping để không nhầm NULL thành 0.
+A Java primitive `long` field cannot hold null, yet the database column might be nullable if the schema is wrong. JDBC `getLong()` returns 0 for SQL NULL; call `wasNull()` or use wrapper mappings to avoid mistaking NULL for 0.
 
 ~~~java
 long raw = rs.getLong("organization_id");
 Long organizationId = rs.wasNull() ? null : raw;
 ~~~
 
-### 24.4. Kiểm tra enum conversion
+### 24.4. Check Enum Conversions
 
-Nếu entity dùng converter/STRING/ORDINAL, SQL query đọc raw column để xác nhận code thực tế. Đừng chỉ assert Java enum sau một converter có thể sai đồng nhất ở cả read/write.
+If an entity uses a converter/STRING/ORDINAL, query the raw column via SQL to confirm the real stored code. Never assert only Java enums after a converter that could be identically wrong on both read and write.
 
-## 25. Đối soát row count và duplicate do JOIN
+## 25. Cross-Checking Row Counts and Duplicates from JOINs
 
-Một query repository có JOIN:
+A repository query with JOIN:
 
 ~~~hql
 select o
@@ -1253,9 +1253,9 @@ join o.items i
 where i.sku = :sku
 ~~~
 
-có thể trả root entities theo semantics Hibernate nhưng SQL result rows có thể có duplicate root IDs nếu nhiều Items cùng SKU.
+can return deduplicated root entities per Hibernate semantics while SQL result rows carry duplicate root IDs when multiple Items share a SKU.
 
-SQL độc lập:
+Independent SQL:
 
 ~~~sql
 SELECT o.id, COUNT(i.id) AS matching_items
@@ -1265,7 +1265,7 @@ WHERE i.sku = :sku
 GROUP BY o.id;
 ~~~
 
-### 25.1. So sánh root count và row count
+### 25.1. Compare Root Count and Row Count
 
 ~~~sql
 SELECT
@@ -1276,21 +1276,21 @@ JOIN order_items i ON i.order_id = o.id
 WHERE i.sku = :sku;
 ~~~
 
-Nếu hai con số khác nhau, join có nhiều rows trên mỗi Order. Đây có thể là đúng, nhưng phải hiểu trước khi pagination/count.
+When the two counts diverge, the join produces multiple rows per Order. That may be expected, yet must be understood before pagination/counting.
 
-### 25.2. DISTINCT ở ORM không thay SQL invariant
+### 25.2. ORM DISTINCT Does Not Alter SQL Invariants
 
-Hibernate có thể deduplicate root entity instances. SQL độc lập giúp kiểm tra actual joined rows, duplicate keys và aggregate semantics.
+Hibernate may deduplicate root entity instances. Independent SQL reveals actual joined rows, duplicate keys, and aggregate semantics.
 
-## 26. Đối soát dữ liệu do cascade/orphan removal tạo ra
+## 26. Cross-Checking Data Modified by Cascade/Orphan Removal
 
-Một aggregate:
+An aggregate:
 
 ~~~java
 order.getItems().remove(item);
 ~~~
 
-với `orphanRemoval = true` có thể làm child row bị DELETE khi flush.
+with `orphanRemoval = true` triggers child row DELETE on flush.
 
 SQL:
 
@@ -1300,19 +1300,19 @@ FROM order_items
 WHERE id = :itemId;
 ~~~
 
-### 26.1. Xóa vật lý hay soft delete?
+### 26.1. Physical Delete or Soft Delete?
 
-Nếu mapping `@SQLDelete`/soft-delete behavior, row có thể vẫn tồn tại với deleted marker. SQL assertion cần kiểm tra đúng cột, không chỉ COUNT(*).
+With `@SQLDelete`/soft-delete mappings, the row may remain with a deleted marker. SQL assertions must inspect the exact column, not just `COUNT(*)`.
 
 ### 26.2. Cascade REMOVE
 
-Xóa Order có thể cascade xóa Items tùy mapping/DB FK behavior. SQL độc lập kiểm tra cả parent và child sau commit/rollback.
+Deleting an Order can cascade-delete Items per mapping/DB FK behavior. Independent SQL checks both parent and children after commit/rollback.
 
-### 26.3. FK ON DELETE khác JPA cascade
+### 26.3. FK ON DELETE Differs from JPA Cascade
 
-Database ON DELETE CASCADE chạy khi parent row bị xóa vật lý. JPA CascadeType.REMOVE chạy qua ORM lifecycle. Bulk/native delete có thể kích hoạt DB cascade nhưng không chạy entity callbacks. Test phải xác minh cơ chế thực sự được dùng.
+Database `ON DELETE CASCADE` executes when the parent row is physically deleted. JPA `CascadeType.REMOVE` executes via the ORM lifecycle. Bulk/native deletes can fire DB cascades without running entity callbacks. Tests must check the actual mechanism used.
 
-## 27. Đối soát bằng CTE để kiểm tra nhiều invariant
+## 27. Cross-Checking Multiple Invariants with CTEs
 
 PostgreSQL CTE:
 
@@ -1343,21 +1343,21 @@ SELECT
     (SELECT COUNT(*) FROM negative_totals) AS negative_count;
 ~~~
 
-### 27.1. Dùng CTE trong migration verification
+### 27.1. Using CTEs in Migration Verification
 
-Sau backfill dữ liệu, CTE có thể tổng hợp số vi phạm trước khi thêm FK/UNIQUE/CHECK. Nếu bất kỳ count nào khác 0, migration pipeline có thể dừng và yêu cầu xử lý dữ liệu.
+After backfilling data, a CTE summarizes violation counts prior to adding FK/UNIQUE/CHECK constraints. If any count is non-zero, the migration pipeline can halt for data remediation.
 
-### 27.2. Không biến test thành một câu SQL khổng lồ khó hiểu
+### 27.2. Do Not Turn Tests into Unreadable Mega-Queries
 
-Tách query theo invariant giúp thông báo lỗi rõ hơn: orphan, cross-org, duplicate business key, invalid total. CTE tổng hợp phù hợp cho audit/report hoặc migration gate.
+Splitting queries by invariant gives clearer failure messages: orphans, cross-org, duplicate business keys, invalid totals. Combined CTEs suit audits/reports or migration gates.
 
-### 27.3. Đối soát toàn bộ dataset có thể tốn
+### 27.3. Full-Dataset Audits Can Be Costly
 
-Test integration thường seed dữ liệu nhỏ; production audit có thể cần indexes, chunking và read replica. Không chạy full table scans trong mỗi unit test.
+Integration tests normally seed small datasets; production audits may need indexes, chunking, and read replicas. Never run full table scans inside every unit test.
 
-## 28. SQL độc lập khi test migration
+## 28. Independent SQL When Testing Migrations
 
-Migration tạo composite FK:
+Migration adding a composite FK:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -1366,12 +1366,12 @@ FOREIGN KEY (organization_id, customer_id)
 REFERENCES customers(organization_id, id);
 ~~~
 
-Test migration cần hai loại assertion:
+Migration tests need two assertion types:
 
-1. Constraint được khai báo trong schema.
-2. Constraint thực sự chặn dữ liệu vi phạm.
+1. The constraint is declared in the schema.
+2. The constraint genuinely blocks violating data.
 
-### 28.1. Catalog assertion
+### 28.1. Catalog Assertion
 
 ~~~sql
 SELECT pg_get_constraintdef(oid)
@@ -1379,48 +1379,48 @@ FROM pg_constraint
 WHERE conname = 'fk_order_customer_same_org';
 ~~~
 
-### 28.2. Runtime assertion
+### 28.2. Runtime Assertion
 
-Thử insert Order organization 7 tham chiếu Customer organization 8 bằng JDBC. Kỳ vọng DataIntegrityViolationException/SQLSTATE FK violation.
+Attempt inserting an Order in organization 7 referencing a Customer in organization 8 via JDBC. Expect `DataIntegrityViolationException`/FK-violation SQLSTATE.
 
-### 28.3. Dữ liệu cũ
+### 28.3. Legacy Data
 
-Migration có thể tạo constraint NOT VALID. Catalog assertion phải kiểm tra `convalidated`; runtime assertion xác nhận writes mới bị enforce; data audit xác nhận rows lịch sử không còn vi phạm trước khi validate.
+Migrations may create constraints as `NOT VALID`. Catalog assertions must check `convalidated`; runtime assertions confirm new writes are enforced; data audits confirm historical rows have zero violations before validating.
 
-### 28.4. Hibernate validate không thay catalog check
+### 28.4. Hibernate Validate Does Not Replace Catalog Checks
 
-Hibernate schema validation không xác minh mọi constraint definition, partial index predicate, trigger body hoặc RLS policy. SQL catalog query là đường kiểm tra độc lập cho các objects này.
+Hibernate schema validation does not verify all constraint definitions, partial index predicates, trigger bodies, or RLS policies. SQL catalog queries serve as the independent verification path for those objects.
 
-## 29. SQLSTATE và constraint name khi kiểm tra lỗi
+## 29. SQLSTATE and Constraint Names When Testing Errors
 
-PostgreSQL có SQLSTATE:
+PostgreSQL SQLSTATE codes:
 
-- `23505`: unique_violation.
-- `23503`: foreign_key_violation.
-- `23514`: check_violation.
-- `23502`: not_null_violation.
+- `23505`: `unique_violation`.
+- `23503`: `foreign_key_violation`.
+- `23514`: `check_violation`.
+- `23502`: `not_null_violation`.
 
-### 29.1. Không assert error message dài
+### 29.1. Do Not Assert Long Error Messages
 
-Message có thể thay đổi theo database version, locale, driver hoặc constraint name. Nếu application mapping dựa vào SQLSTATE, test đúng database engine và kiểm tra code đó.
+Messages change across database versions, locales, drivers, or constraint names. When application error mapping relies on SQLSTATE, test against the real database engine and verify that exact code.
 
-### 29.2. Constraint name có thể giúp map lỗi
+### 29.2. Constraint Names Help Map Errors
 
-Một tên như `uq_orders_org_number` giúp nhận diện duplicate order number. Nhưng Hibernate/Spring có thể bọc exception nhiều tầng; code cần traverse root cause có kiểm soát.
+A name like `uq_orders_org_number` identifies duplicate order numbers. Since Hibernate/Spring may wrap exceptions across layers, traverse the root cause carefully.
 
-### 29.3. Đừng catch mọi DataIntegrityViolationException rồi báo duplicate
+### 29.3. Do Not Catch Every DataIntegrityViolationException as Duplicate
 
-Lỗi có thể là FK, CHECK, NOT NULL hoặc UNIQUE. Chỉ map đúng lỗi theo constraint/SQLSTATE; lỗi khác cần xử lý/log phù hợp.
+The error may be FK, CHECK, NOT NULL, or UNIQUE. Map only the intended constraint/SQLSTATE; handle/log others appropriately.
 
-### 29.4. Transaction sau lỗi
+### 29.4. Transactions After Errors
 
-PostgreSQL transaction thường không thể tiếp tục query sau statement error cho tới rollback. Test phải mở transaction mới để kiểm tra database state, không query tiếp trong transaction đã abort.
+PostgreSQL transactions normally cannot execute further queries after a statement error until rolled back. Tests must open a fresh transaction to inspect database state instead of querying inside the aborted transaction.
 
-## 30. JDBC verifier có thể dùng cùng transaction với JPA
+## 30. JDBC Verifiers Can Share a Transaction with JPA
 
-Trong Spring, JPA EntityManager và JdbcTemplate có thể tham gia cùng transaction nếu chúng dùng cùng DataSource và transaction manager được cấu hình phù hợp.
+In Spring, JPA `EntityManager` and `JdbcTemplate` can participate in the same transaction when sharing the same DataSource and properly configured transaction manager.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -1441,25 +1441,25 @@ public void updateAndVerify(Long id) {
 }
 ~~~
 
-### 30.1. Cùng transaction thấy uncommitted changes
+### 30.1. Same Transaction Sees Uncommitted Changes
 
-JDBC query chạy sau flush trong cùng transaction thường nhìn thấy update do chính transaction ghi. Đây là xác nhận row-level state trước commit.
+A JDBC query running after flush in the same transaction normally sees updates written by that transaction. This verifies row-level state prior to commit.
 
-### 30.2. Không phải mọi cấu hình đều tự động chia sẻ connection
+### 30.2. Not Every Setup Automatically Shares Connections
 
-Nếu JPA và JDBC dùng DataSource khác nhau, transaction manager khác nhau hoặc transaction propagation khác, query có thể chạy connection/transaction riêng. Kiểm tra cấu hình thật; không giả định cùng `@Transactional` là đủ.
+If JPA and JDBC use separate DataSources, transaction managers, or transaction propagations, queries may run on separate connections/transactions. Inspect real wiring rather than assuming `@Transactional` alone guarantees sharing.
 
-### 30.3. Transaction synchronization
+### 30.3. Transaction Synchronization
 
-Spring transaction manager có thể bind connection/resource theo thread. Không truyền EntityManager/Jdbc Connection sang thread khác. Async worker cần transaction/context riêng.
+Spring's transaction manager binds connections/resources per thread. Never pass an `EntityManager`/JDBC Connection to another thread. Async workers need their own transactions/contexts.
 
-### 30.4. Test commit visibility bằng transaction mới
+### 30.4. Test Commit Visibility Using a Fresh Transaction
 
-Nếu cần chứng minh dữ liệu đã commit và được transaction khác nhìn thấy, không chỉ query cùng transaction. Dùng TransactionTemplate hoặc service proxy tạo transaction thứ hai sau khi transaction ghi kết thúc.
+When proving data committed and is visible to other transactions, never query only inside the same transaction. Use `TransactionTemplate` or a service proxy to run a second transaction after the write transaction finishes.
 
-## 31. JDBC verifier không nên phụ thuộc mapping Hibernate
+## 31. JDBC Verifiers Must Not Depend on Hibernate Mappings
 
-Một verifier:
+A verifier:
 
 ~~~java
 public boolean orderAndCustomerShareOrganization(
@@ -1478,23 +1478,23 @@ public boolean orderAndCustomerShareOrganization(
 }
 ~~~
 
-SQL dùng physical table/column names. Nó không gọi `PurchaseOrder.getCustomer()`, không dựa vào @JoinColumn hoặc EntityGraph.
+uses physical table/column names. It never calls `PurchaseOrder.getCustomer()`, nor relies on `@JoinColumn` or `EntityGraph`.
 
-### 31.1. Dùng SQL verifier trong test, không nhất thiết production
+### 31.1. Keep SQL Verifiers in Tests, Not Necessarily Production
 
-Verifier có thể là test helper đặt trong `src/test`, không cần trở thành production repository thứ hai. Điều này giữ đường kiểm chứng độc lập và tránh nhân đôi data-access code không cần thiết.
+Verifiers can be test helpers under `src/test`, avoiding becoming a second production repository. This keeps verification paths independent without duplicating production data-access code unnecessarily.
 
-### 31.2. Nếu dùng chung production helper
+### 31.2. If Sharing a Production Helper
 
-Nếu một SQL verifier được dùng cả production và test, test có thể chỉ chứng minh helper hoạt động theo cách của chính nó. Với invariant quan trọng, nên có assertion SQL trực tiếp hoặc một test độc lập khác để tránh vòng kiểm chứng.
+If a SQL verifier is used in both production and tests, tests may merely prove the helper behaves consistently with itself. For critical invariants, keep direct SQL assertions or an independent test to avoid circular verification.
 
-### 31.3. SQL assertion phải dễ đọc
+### 31.3. Keep Verification SQL Readable
 
-Một câu query ngắn có tên rõ như `findOrderStorageSnapshot` thường tốt hơn một lớp abstraction tổng quát cho mọi test. Tránh framework test tự động tạo SQL khó audit.
+A concise, clearly named query like `findOrderStorageSnapshot` is usually better than a generic abstraction covering all tests. Avoid test frameworks generating obscure SQL that is hard to audit.
 
-## 32. So sánh kết quả ORM với kết quả SQL độc lập
+## 32. Comparing ORM Results Against Independent SQL Results
 
-Ví dụ:
+Example:
 
 ~~~java
 PurchaseOrder order = repository
@@ -1515,29 +1515,29 @@ assertEquals(0, order.getTotalAmount()
     .compareTo(stored.totalAmount()));
 ~~~
 
-### 32.1. Cẩn thận vì ORM entity có thể đã thay đổi
+### 32.1. Note That ORM Entities Might Already Have Mutated
 
-Ở đây object được so với database row sau flush trong cùng transaction. Đây là mục tiêu phù hợp nếu muốn xác nhận Hibernate đã ghi đúng state. Nếu trigger thay đổi một field, entity có thể chưa tự refresh; khi đó kỳ vọng phải phân biệt DB-generated state và in-memory state.
+Here the object is compared to the database row post-flush within the same transaction. That fits when proving Hibernate wrote the exact state. If triggers alter a field, the entity may not have refreshed yet; expectations must distinguish DB-generated state from in-memory state.
 
-### 32.2. Không so sánh field không có cùng semantics
+### 32.2. Do Not Compare Fields with Differing Semantics
 
-Ví dụ:
+Examples:
 
-- Instant nanoseconds so với timestamp microseconds.
-- BigDecimal scale.
-- Enum Java so với code DB.
-- Boolean so với integer flag.
-- UUID Java so với JDBC type representation.
+- `Instant` nanoseconds vs. timestamp microseconds.
+- `BigDecimal` scale.
+- Java enum vs. DB code.
+- Boolean vs. integer flag.
+- Java UUID vs. JDBC type representation.
 
-Normalize theo contract trước khi so sánh.
+Normalize per contract before comparing.
 
-### 32.3. So sánh association bằng FK value
+### 32.3. Compare Associations via FK Values
 
-Nếu chỉ cần kiểm tra association persisted, so sánh customer_id và composite organization IDs bằng SQL. Không nhất thiết load cả Customer entity qua Hibernate.
+When verifying a persisted association, comparing `customer_id` and composite organization IDs in SQL suffices. Loading the entire `Customer` entity via Hibernate is unnecessary.
 
-## 33. Đối soát generated IDs và sequence
+## 33. Cross-Checking Generated IDs and Sequences
 
-Sau:
+After:
 
 ~~~java
 entityManager.persist(order);
@@ -1556,21 +1556,21 @@ Integer count = jdbcTemplate.queryForObject(
 assertEquals(1, count);
 ~~~
 
-### 33.1. Không giả định sequence liên tục
+### 33.1. Do Not Assume Contiguous Sequences
 
-Sequence/identity có thể có gaps do rollback, caching hoặc allocation. Đối soát row tồn tại theo generated ID, không assert ID tiếp theo phải là ID trước + 1.
+Sequences/identities can gap due to rollbacks, caching, or allocation. Verify row existence at the generated ID rather than asserting the next ID equals previous + 1.
 
-### 33.2. Sequence state là một kiểm tra riêng
+### 33.2. Sequence State Is a Separate Check
 
-Nếu cần kiểm tra generator, query sequence metadata bằng cú pháp database-specific; không suy ra sequence state chỉ từ IDs đã persist. Sequence có thể được cache/allocate theo Hibernate generator.
+To inspect generators, query sequence metadata using database-specific syntax; do not deduce sequence state solely from persisted IDs. Sequences may be cached/allocated in blocks by Hibernate generators.
 
-### 33.3. Assigned ID
+### 33.3. Assigned IDs
 
-Nếu ứng dụng tự gán UUID, SQL verifier xác nhận đúng UUID được ghi. Test generator/application code riêng nếu UUID phải có format/version/namespace cụ thể.
+When the application assigns UUIDs, SQL verifiers confirm the exact UUID was written. Test generators/application code separately if UUIDs require specific formats/versions/namespaces.
 
-## 34. Đối soát với database view hoặc materialized view
+## 34. Cross-Checking Against Database Views or Materialized Views
 
-Một hệ thống có view tổng hợp:
+A system with a summary view:
 
 ~~~sql
 CREATE VIEW active_order_totals AS
@@ -1581,33 +1581,33 @@ WHERE deleted_at IS NULL
 GROUP BY organization_id;
 ~~~
 
-Test có thể so sánh:
+Tests can compare:
 
-1. Kết quả repository query.
-2. Kết quả SQL trực tiếp từ view.
-3. Aggregate độc lập từ bảng gốc.
+1. Repository query results.
+2. Direct SQL results from the view.
+3. Independent aggregates from the base table.
 
-### 34.1. View là một read model khác
+### 34.1. Views Are Separate Read Models
 
-Nếu view được dùng để báo cáo, SQL query view xác nhận mapping và permissions của view. Aggregate từ bảng gốc kiểm tra view definition có đúng không.
+If views serve reporting, querying the view verifies its mapping and permissions. Aggregating the base table checks whether the view definition itself is accurate.
 
-### 34.2. Materialized view có refresh semantics
+### 34.2. Materialized Views Have Refresh Semantics
 
-Materialized view có thể stale cho tới khi REFRESH. Test phải gọi refresh theo workflow hoặc xác định eventual consistency; không mong nó cập nhật ngay như ordinary view.
+Materialized views can remain stale until `REFRESH`. Tests must invoke refreshes per workflow or test eventual consistency; never expect instant updates like ordinary views.
 
-### 34.3. View security
+### 34.3. View Security
 
-PostgreSQL view owner/security_invoker behavior và RLS có thể ảnh hưởng dữ liệu nhìn thấy. Test với đúng database role.
+PostgreSQL view owner/`security_invoker` behavior and RLS can alter visible data. Test using the exact database role.
 
-## 35. Đối soát bằng SQL khi kiểm tra multi-query consistency
+## 35. Cross-Checking Multi-Query Consistency with SQL
 
-Một service thực hiện:
+A service performs:
 
 1. Query Order.
 2. Query Items.
 3. Update Shipment.
 
-SQL độc lập có thể kiểm tra sau commit:
+Independent SQL can inspect post-commit:
 
 ~~~sql
 SELECT
@@ -1621,30 +1621,30 @@ WHERE o.id = :id
 GROUP BY o.id, o.total_amount;
 ~~~
 
-### 35.1. Chạy sau commit
+### 35.1. Run After Commit
 
-Nếu service dùng nhiều statements trong transaction, đọc sau commit bằng transaction mới giúp xác nhận trạng thái cuối cùng mà caller khác sẽ thấy theo isolation.
+When a service executes multiple statements in a transaction, reading post-commit in a fresh transaction confirms the final state visible to other callers per isolation.
 
-### 35.2. Snapshot khác nhau trong cùng transaction
+### 35.2. Different Snapshots Within One Transaction
 
-Với READ COMMITTED, các statement có thể nhìn snapshots khác nhau. Nếu business yêu cầu invariant giữa nhiều tables tại commit, test bằng query tổng hợp sau commit hoặc constraints/triggers thích hợp.
+Under READ COMMITTED, statements can observe different snapshots. When business requires cross-table invariants at commit, verify with post-commit aggregate queries or suitable constraints/triggers.
 
-### 35.3. Không nhầm query cuối với invariant mọi thời điểm
+### 35.3. Do Not Confuse Final-Query Validity with All-Time Invariants
 
-Một query sau commit xác nhận trạng thái tại lúc đọc. Nó không chứng minh không có race condition ở khoảng thời gian trước đó. Concurrency tests cần điều phối transactions độc lập.
+A post-commit query verifies state at read time. It does not prove no race window occurred earlier. Concurrency tests must coordinate independent transactions.
 
-## 36. Đối soát concurrency bằng hai transactions
+## 36. Cross-Checking Concurrency Across Two Transactions
 
-Ví dụ hai request tạo cùng business key:
+Example of two requests creating the same business key:
 
 ~~~text
-T1: SELECT kiểm tra order_number SO-001 -> không có
-T2: SELECT kiểm tra order_number SO-001 -> không có
+T1: SELECT check order_number SO-001 -> absent
+T2: SELECT check order_number SO-001 -> absent
 T1: INSERT SO-001 -> commit
 T2: INSERT SO-001 -> UNIQUE violation
 ~~~
 
-SQL verifier sau hai transactions:
+SQL verifier after both transactions:
 
 ~~~sql
 SELECT organization_id, order_number, COUNT(*)
@@ -1654,34 +1654,34 @@ WHERE organization_id = :orgId
 GROUP BY organization_id, order_number;
 ~~~
 
-Kỳ vọng một row với count = 1.
+Expect one row with count = 1.
 
-### 36.1. Không dùng một connection cho cả hai transactions
+### 36.1. Never Share One Connection for Both Transactions
 
-Hai transactions phải dùng hai connections/EntityManagers độc lập. Nếu dùng cùng thread-bound EntityManager, test không mô phỏng concurrency.
+Both transactions must use two independent connections/EntityManagers. Sharing a thread-bound EntityManager does not simulate concurrency.
 
-### 36.2. Dùng barrier/latch để điều khiển race
+### 36.2. Coordinate Races with Barriers/Latches
 
-Test nên đồng bộ hai workers sau bước check-before-insert để tạo race có chủ đích. Dùng timeout để tránh test treo.
+Synchronize both workers right after the check-before-insert step to force the race deliberately. Use timeouts so tests never hang.
 
-### 36.3. Đối soát state cuối bằng JDBC
+### 36.3. Cross-Check Final State with JDBC
 
-Sau khi cả hai transactions kết thúc, dùng transaction đọc mới để đếm rows và xác nhận chỉ một key tồn tại.
+Once both transactions finish, open a fresh read transaction to count rows and confirm only one key exists.
 
-### 36.4. Test database phải là engine production
+### 36.4. Test Database Must Match Production Engine
 
-Unique conflict, lock waiting và SQLSTATE có thể khác giữa H2 và PostgreSQL. Nếu correctness phụ thuộc concurrency, chạy test trên DB đích.
+Unique conflicts, lock waits, and SQLSTATE differ between H2 and PostgreSQL. Whenever correctness depends on concurrency, run on the target DB.
 
-## 37. Test dữ liệu sau rollback và exception
+## 37. Testing Data After Rollback and Exceptions
 
-Khi insert vi phạm FK:
+When an insert violates an FK:
 
-1. Statement ném exception.
-2. Transaction bị đánh dấu rollback-only/aborted.
-3. Test phải rollback.
-4. Một transaction mới đọc lại row count.
+1. The statement throws an exception.
+2. The transaction is marked rollback-only/aborted.
+3. The test must roll back.
+4. A new transaction reads back row counts.
 
-Ví dụ:
+Example:
 
 ~~~java
 assertThrows(RuntimeException.class, () ->
@@ -1702,19 +1702,19 @@ Integer count = transactionTemplate.execute(status ->
 assertEquals(0, count);
 ~~~
 
-Đây là skeleton; dùng câu INSERT và exception type thực tế của project. Nếu exception bị Spring transaction manager wrap, assert root cause/SQLSTATE phù hợp.
+This is a skeleton; use real INSERT statements and project exception types. When Spring's transaction manager wraps exceptions, assert the appropriate root cause/SQLSTATE.
 
-### 37.1. Không đọc tiếp trên transaction đã lỗi
+### 37.1. Do Not Keep Reading Inside a Failed Transaction
 
-PostgreSQL transaction aborted sau constraint error thường không cho SELECT tiếp cho tới rollback. Query verifier phải chạy sau transaction rollback, không đặt ngay sau statement lỗi trong cùng transaction.
+PostgreSQL aborted transactions after constraint errors normally forbid further SELECTs until rollback. Verification queries must run after rollback, never right after the failing statement inside the same transaction.
 
-### 37.2. Rollback test framework
+### 37.2. Test-Framework Rollback
 
-Test method có @Transactional và rollback cuối method có thể vẫn đọc thấy dữ liệu trong cùng transaction. Muốn xác minh rollback, dùng transaction mới sau khi test transaction đã kết thúc hoặc thiết kế TransactionTemplate rõ.
+A `@Transactional` test method rolling back at completion can still see data inside that same transaction. To verify rollback, use a new transaction after the test transaction ends or structure `TransactionTemplate` explicitly.
 
-## 38. SQL verifier với Testcontainers
+## 38. SQL Verifiers with Testcontainers
 
-Khi production là PostgreSQL, SQL độc lập cần chạy trên PostgreSQL nếu đang xác minh PostgreSQL constraint/trigger/type behavior.
+When production is PostgreSQL, independent SQL must run on PostgreSQL when verifying PostgreSQL constraint/trigger/type behavior.
 
 ~~~java
 @Testcontainers
@@ -1753,25 +1753,25 @@ class OrderStorageInvariantTest {
 }
 ~~~
 
-### 38.1. Container version
+### 38.1. Container Version
 
-Pin image version theo production support matrix. Không dùng `latest` để test có thể thay đổi bất ngờ khi image được cập nhật.
+Pin image versions to the production support matrix. Never use `latest`, which can shift tests unexpectedly when images update.
 
 ### 38.2. Migrations
 
-Đảm bảo Flyway/Liquibase chạy trên container trước khi test. Hibernate `create-drop` không nên thay migration nếu mục tiêu là kiểm tra production schema.
+Ensure Flyway/Liquibase runs against the container before tests. Hibernate `create-drop` should not replace migrations when testing production schemas.
 
 ### 38.3. ServiceConnection
 
-`@ServiceConnection` yêu cầu Spring Boot version có hỗ trợ và Testcontainers integration module tương ứng. Nếu không, dùng `@DynamicPropertySource` để cung cấp URL/user/password.
+`@ServiceConnection` requires a supporting Spring Boot version and matching Testcontainers integration module. Otherwise, use `@DynamicPropertySource` to supply URL/user/password.
 
-### 38.4. RLS và runtime role
+### 38.4. RLS and Runtime Roles
 
-Nếu cần kiểm tra RLS, SQL verifier chạy bằng app role sẽ chỉ thấy dữ liệu trong policy scope. Dùng role kiểm tra toàn cục riêng cho invariant audit và role runtime riêng cho authorization tests.
+When checking RLS, an SQL verifier running under the app role sees only data within policy scope. Use an auditor role for global invariant audits and the runtime role for authorization tests.
 
-## 39. SQL độc lập khi test migration từ schema cũ
+## 39. Independent SQL When Testing Upgrades from Old Schemas
 
-Một migration thêm organization_id và composite FK cần đối soát dữ liệu trước/sau:
+A migration adding `organization_id` and a composite FK must cross-check data before/after:
 
 ~~~sql
 SELECT o.id
@@ -1782,29 +1782,29 @@ LEFT JOIN customers c
 WHERE c.id IS NULL;
 ~~~
 
-### 39.1. Trước migration
+### 39.1. Before Migration
 
-Query legacy để phát hiện Order tham chiếu Customer không tồn tại hoặc mapping organization suy ra không rõ.
+Query legacy data to uncover Orders referencing non-existent Customers or ambiguous inferred organization mappings.
 
-### 39.2. Sau backfill
+### 39.2. After Backfill
 
-Chạy query cross-org/orphan; kết quả phải rỗng trước khi validate FK.
+Run the cross-org/orphan query; results must be empty prior to validating the FK.
 
-### 39.3. Sau khi thêm constraint
+### 39.3. After Adding the Constraint
 
-Kiểm tra catalog có FK ghép đúng cột/thứ tự, convalidated = true và thử insert vi phạm.
+Inspect catalogs for the composite FK with exact columns/order, `convalidated = true`, and attempt inserting a violation.
 
-### 39.4. Đọc row samples
+### 39.4. Sample Violating Rows
 
-Không chỉ assert COUNT = 0; khi có lỗi, lấy một số IDs mẫu để diagnostic. Trong test có thể assert count và hiển thị IDs trong assertion message.
+Do not only assert `COUNT = 0`; on failure, pull sample IDs for diagnostics. Tests can assert counts while printing IDs in assertion failure messages.
 
-### 39.5. Migration dữ liệu lớn
+### 39.5. Migrating Large Datasets
 
-SQL audit toàn bảng có thể nặng. Trong migration pipeline, chạy theo batch/partition hoặc trên replica/snapshot phù hợp; performance/lock impact cần được đánh giá riêng.
+Table-wide SQL audits can be heavy. In migration pipelines, batch/partition or run against replicas/snapshots; evaluate performance/lock impacts separately.
 
-## 40. Đối soát với database catalog: một số query PostgreSQL hữu ích
+## 40. Cross-Checking Database Catalogs: Useful PostgreSQL Queries
 
-### 40.1. Xem cột và kiểu
+### 40.1. Inspecting Columns and Types
 
 ~~~sql
 SELECT
@@ -1819,7 +1819,7 @@ WHERE table_schema = current_schema()
 ORDER BY ordinal_position;
 ~~~
 
-### 40.2. Xem constraint
+### 40.2. Inspecting Constraints
 
 ~~~sql
 SELECT
@@ -1831,7 +1831,7 @@ FROM pg_constraint
 WHERE conrelid = 'purchase_orders'::regclass;
 ~~~
 
-### 40.3. Xem index
+### 40.3. Inspecting Indexes
 
 ~~~sql
 SELECT indexname, indexdef
@@ -1839,7 +1839,7 @@ FROM pg_indexes
 WHERE tablename = 'purchase_orders';
 ~~~
 
-### 40.4. Xem trigger
+### 40.4. Inspecting Triggers
 
 ~~~sql
 SELECT trigger_name, action_timing, event_manipulation,
@@ -1848,7 +1848,7 @@ FROM information_schema.triggers
 WHERE event_object_table = 'purchase_orders';
 ~~~
 
-### 40.5. Xem RLS
+### 40.5. Inspecting RLS
 
 ~~~sql
 SELECT
@@ -1859,16 +1859,16 @@ FROM pg_class c
 WHERE c.oid = 'purchase_orders'::regclass;
 ~~~
 
-Policy definitions có thể xem trong `pg_policies`. Catalog queries này là PostgreSQL-specific và cần chạy với role có quyền xem metadata tương ứng.
+Policy definitions live in `pg_policies`. These catalog queries are PostgreSQL-specific and require a role permitted to read catalog metadata.
 
-## 41. Đối soát kết quả query với EXPLAIN
+## 41. Cross-Checking Query Behavior with EXPLAIN
 
-SQL độc lập có hai mục tiêu khác nhau:
+Independent SQL serves two distinct goals:
 
-- **Correctness:** row/relationship/constraint có đúng không?
-- **Performance:** database thực thi query như thế nào?
+- **Correctness:** are rows/relationships/constraints right?
+- **Performance:** how does the database execute the query?
 
-### 41.1. Correctness query
+### 41.1. Correctness Query
 
 ~~~sql
 SELECT COUNT(*)
@@ -1877,7 +1877,7 @@ WHERE organization_id = :orgId
   AND deleted_at IS NULL;
 ~~~
 
-### 41.2. Performance query
+### 41.2. Performance Query
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1889,17 +1889,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ~~~
 
-### 41.3. Không assert thời gian chính xác trong unit test
+### 41.3. Do Not Assert Exact Timings in Unit Tests
 
-Execution time phụ thuộc CPU, cache, container, concurrent load và CI host. Có thể lưu plan/metrics trong benchmark suite, nhưng test correctness thông thường không nên fail vì query chậm hơn vài milliseconds.
+Execution time fluctuates with CPU, cache, containers, concurrent load, and CI hosts. Record plans/metrics in benchmark suites, rather than failing correctness tests over a few milliseconds.
 
-### 41.4. Dữ liệu test nhỏ không thể chứng minh index hiệu quả
+### 41.4. Tiny Test Data Cannot Prove Index Efficiency
 
-PostgreSQL có thể chọn Seq Scan trên bảng nhỏ dù index đúng. Performance test cần dataset đủ lớn và phân bố đại diện.
+PostgreSQL may pick a Seq Scan on a small table even with valid indexes. Performance tests need large, representative datasets.
 
-## 42. SQL verifier cần cẩn trọng với tenant security
+## 42. SQL Verifiers Need Care Around Tenant Security
 
-Một câu SQL kiểm chứng:
+A verification query:
 
 ~~~sql
 SELECT *
@@ -1907,210 +1907,210 @@ FROM purchase_orders
 WHERE id = :id;
 ~~~
 
-có thể đọc dữ liệu ngoài organization nếu test dùng database role bypass RLS. Đây có thể là chủ đích để kiểm tra invariant toàn cục, nhưng không chứng minh runtime access policy.
+can read data across organizations if the test uses a database role bypassing RLS. That may be intentional when checking global invariants, yet does not prove runtime access policies.
 
-### 42.1. Tách test role
+### 42.1. Separate Test Roles
 
-- `app_runtime`: permissions và RLS giống ứng dụng.
-- `test_auditor`: quyền đọc các rows cần đối soát toàn cục, chỉ dùng trong test/audit scope.
+- `app_runtime`: permissions and RLS matching the application.
+- `test_auditor`: read permissions across rows for global invariant checks, restricted to test/audit scopes.
 
-Không dùng quyền rộng của auditor để chạy application repository test.
+Never run application repository tests under the auditor's broad privileges.
 
-### 42.2. Kiểm tra query ứng dụng không lộ rows
+### 42.2. Verify Application Queries Leak No Rows
 
-Gọi service/API bằng principal organization 7, thử ID organization 8 và xác nhận response không tiết lộ dữ liệu.
+Call services/APIs as principal in organization 7, pass organization 8's ID, and verify responses disclose no data.
 
-### 42.3. Kiểm tra database policy
+### 42.3. Verify Database Policies
 
-Dùng app_runtime, thiết lập organization context theo transaction và thử SQL trực tiếp đọc/ghi organization khác. Đây là test RLS thực sự.
+Use `app_runtime`, set transaction-scoped organization context, and run direct SQL attempting cross-organization reads/writes. That tests RLS for real.
 
-### 42.4. Cache có thể bypass SQL policy
+### 42.4. Caches Can Bypass SQL Policies
 
-Entity đã managed hoặc application cache hit có thể không phát SQL. Vì vậy test RLS phải kiểm tra cả persistence context/cache boundaries, không chỉ câu SELECT trực tiếp.
+Managed entities or application cache hits may skip emitting SQL. Thus RLS tests must verify persistence context/cache boundaries too, not merely direct SELECTs.
 
-## 43. Tránh SQL assertion mong manh
+## 43. Avoiding Brittle SQL Assertions
 
-Một số kiểu assertion dễ vỡ:
+Fragile assertion styles:
 
-- So sánh nguyên văn SQL string do Hibernate sinh ra.
-- Assert alias cụ thể như `purchaseor1_0`.
-- Assert thứ tự cột SELECT không phải contract.
-- Assert exception message đầy đủ.
-- Assert ID sequence liên tục.
-- Assert timestamp nanoseconds chính xác hơn DB precision.
-- Assert một query count duy nhất trong khi Hibernate version có thể đổi SQL strategy.
+- Exact string matching of Hibernate-generated SQL.
+- Asserting specific aliases like `purchaseor1_0`.
+- Asserting SELECT column order when not a contract.
+- Asserting full error messages.
+- Asserting contiguous sequence IDs.
+- Asserting timestamp nanoseconds finer than DB precision.
+- Asserting one rigid query count when Hibernate versions alter SQL strategies.
 
-### 43.1. Assert dữ liệu và invariant
+### 43.1. Assert Data and Invariants
 
-Ưu tiên:
+Prefer:
 
-- Cột vật lý có giá trị đúng.
-- Foreign key join tới row đúng.
-- Duplicate count bằng 0.
-- Vi phạm constraint bị từ chối.
-- Row count/affected IDs đúng.
-- Commit/rollback visibility đúng.
+- Physical columns hold exact values.
+- Foreign keys join to the right rows.
+- Duplicate count equals 0.
+- Constraint violations are rejected.
+- Row counts/affected IDs match.
+- Commit/rollback visibility is right.
 
-### 43.2. Khi cần kiểm tra SQL shape
+### 43.2. When SQL Shape Needs Checking
 
-Nếu SQL shape là yêu cầu (ví dụ native query phải dùng partial index predicate hoặc tenant filter), capture SQL và kiểm tra những đặc tính quan trọng, nhưng tránh phụ thuộc alias/formatting không ổn định. Execution plan cần test riêng.
+If SQL shape is a requirement (e.g., native queries must include partial-index predicates or tenant filters), capture SQL and verify key properties while staying resilient to unstable aliases/formatting. Execution plans need separate tests.
 
-### 43.3. Một verifier không được lặp logic implementation
+### 43.3. A Verifier Must Never Duplicate Implementation Logic
 
-Viết SQL từ business invariant và schema contract. Nếu verifier copy nguyên query repository, cả hai có thể cùng sai.
+Derive SQL from business invariants and schema contracts. If the verifier copies the repository query verbatim, both fail identically.
 
-## 44. Các lỗi thường gặp và cách xử lý
+## 44. Common Pitfalls and Fixes
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Entity getter đúng nhưng DB row sai | Chỉ assert object trong memory | Flush rồi JDBC query |
-| find() lần hai không phát SQL | Entity đã managed trong L1 | SQL độc lập hoặc context mới |
-| Test thấy row dù method rollback | Query trong cùng transaction | Đọc bằng transaction mới sau rollback |
-| JDBC query không thấy vừa persist | Chưa flush hoặc connection/transaction khác | Flush và xác nhận transaction binding |
-| SQL verifier và repository cùng trả sai | Copy nguyên WHERE/join assumption | Viết SQL từ invariant độc lập |
-| Order join Customer không cùng org | FK chỉ theo ID hoặc dữ liệu legacy | Composite FK + cross-org audit query |
-| INNER JOIN không phát hiện orphan | Orphan row bị loại khỏi result | LEFT JOIN và kiểm tra parent null |
-| Duplicate business key bị bỏ sót | Query kiểm tra thiếu namespace/soft-delete scope | GROUP BY đúng organization và predicate |
-| Trigger không tạo audit row | Trigger/migration thiếu hoặc timing khác | Catalog assertion + runtime SQL test |
-| Entity state khác row sau trigger | Entity chưa refresh/generated-value mapping | JDBC đọc raw row và kiểm tra mapping |
-| Native update ảnh hưởng nhiều tenant | SQL thiếu org predicate | Kiểm tra affected IDs và row state |
-| Bulk DML xong getter vẫn cũ | L1 stale | Clear/refresh đúng lúc hoặc JDBC |
-| CHECK violation không bị bắt | Column nullable/UNKNOWN hoặc constraint thiếu | NOT NULL + catalog/runtime assertion |
-| Unique violation nổ tại commit thay save | Flush/deferred constraint timing | Assert transaction outcome |
-| SQLState test sai trên H2 | Vendor code khác | Chạy đúng DB production |
-| Timestamp assertion lệch | Precision/timezone conversion | Normalize theo column contract |
-| Aggregate SQL cho tổng sai | Join nhiều collection nhân rows | Aggregate child tables riêng |
-| RLS verifier không thấy mọi rows | SQL chạy bằng app role | Dùng auditor role riêng cho global audit |
-| RLS test không chặn cross-tenant | Test dùng owner/superuser | Runtime role và transaction-local context |
-| Catalog query pass nhưng constraint không enforce | Constraint NOT VALID/disabled hoặc sai definition | Check convalidated + insert violation |
-| Count query lệch page | Join to-many tạo duplicate | COUNT(DISTINCT) hoặc count query riêng |
-| Query độc lập nhìn dữ liệu cũ | Transaction snapshot/replica lag | Transaction mới, primary hoặc consistency policy |
-| Test concurrent không tạo race | Dùng chung connection/transaction | Hai transactions/connections và barrier |
+| Entity getter right yet DB row wrong | Asserted only in-memory object | Flush then JDBC query |
+| Second `find()` emits no SQL | Entity already managed in L1 | Independent SQL or fresh context |
+| Test sees row despite rollback | Queried in same transaction | Read in new transaction after rollback |
+| JDBC query misses freshly persisted row | Unflushed or different connection/transaction | Flush and verify transaction binding |
+| SQL verifier and repository both return wrong data | Copied buggy WHERE/join assumptions | Write SQL from independent invariants |
+| Order joins Customer of wrong org | ID-only FK or legacy data | Composite FK + cross-org audit query |
+| `INNER JOIN` misses orphans | Orphaned rows dropped from result | `LEFT JOIN` and check null parent |
+| Duplicate business keys missed | Query omitted namespace/soft-delete scope | `GROUP BY` organization and predicate |
+| Trigger creates no audit row | Missing trigger/migration or timing mismatch | Catalog assertion + runtime SQL test |
+| Entity state differs from row after trigger | Entity unrefreshed / missing generated-value mapping | Read raw row via JDBC and inspect mapping |
+| Native update affects multiple tenants | SQL omitted org predicate | Verify affected IDs and row states |
+| Getters stale after bulk DML | Stale L1 | Timely clear/refresh or JDBC |
+| CHECK violation missed | Nullable/UNKNOWN column or missing constraint | `NOT NULL` + catalog/runtime assertions |
+| Unique violation throws at commit instead of save | Flush/deferred constraint timing | Assert transaction outcome |
+| SQLSTATE test fails on H2 | Vendor codes differ | Run on exact production DB |
+| Timestamp assertion off | Precision/timezone conversion | Normalize per column contract |
+| Aggregate SQL inflates totals | Joining multiple collections multiplies rows | Aggregate child tables separately |
+| RLS verifier misses rows | SQL ran as app role | Separate auditor role for global audits |
+| RLS test fails to block cross-tenant | Ran as owner/superuser | Runtime role and transaction-local context |
+| Catalog query passes yet constraint unenforced | `NOT VALID`/disabled or wrong definition | Check `convalidated` + insert violation |
+| Page count query off | To-many join creates duplicates | `COUNT(DISTINCT)` or dedicated count query |
+| Independent query sees stale data | Transaction snapshot/replica lag | Fresh transaction, primary, or consistency policy |
+| Concurrency test fails to trigger race | Shared connection/transaction | Two transactions/connections and barrier |
 
-## 45. Bài thực hành
+## 45. Hands-On Exercises
 
-### Bài A — Phát hiện first-level cache che dữ liệu
+### Exercise A — Exposing First-Level Cache Masking
 
-1. Load Order bằng EntityManager.
-2. Thay đổi status nhưng chưa flush.
-3. Gọi find() lại và quan sát cùng instance.
-4. Flush, query bằng JdbcTemplate trong cùng transaction.
-5. Clear context rồi đọc lại bằng Hibernate.
-6. So sánh ba kết quả.
+1. Load an Order via `EntityManager`.
+2. Change status without flushing.
+3. Call `find()` again and observe identical instance.
+4. Flush, query via `JdbcTemplate` inside the same transaction.
+5. Clear context and reload via Hibernate.
+6. Compare all three results.
 
-### Bài B — Đối soát composite foreign key
+### Exercise B — Cross-Checking Composite Foreign Keys
 
-1. Seed Organizations 7 và 8.
-2. Tạo Customer thuộc organization 8.
-3. Gọi service tạo Order organization 7 cho Customer đó và xác nhận domain guard.
-4. Dùng JDBC INSERT trực tiếp cross-org.
-5. Xác nhận PostgreSQL FK từ chối.
-6. Chạy SQL LEFT JOIN audit để kiểm tra không có orphan/cross-org rows.
+1. Seed Organizations 7 and 8.
+2. Create a Customer in organization 8.
+3. Call the service to create an organization 7 Order for that Customer and confirm the domain guard.
+4. Insert cross-org directly via JDBC.
+5. Confirm PostgreSQL FK rejects it.
+6. Run an SQL `LEFT JOIN` audit confirming zero orphan/cross-org rows.
 
-### Bài C — Kiểm tra unique business key
+### Exercise C — Checking Unique Business Keys
 
-1. Tạo hai Orders cùng order_number ở hai organizations.
-2. Xác nhận hợp lệ nếu business key scoped by org.
-3. Thử duplicate trong cùng organization bằng JDBC.
-4. Xác nhận unique violation.
-5. Query GROUP BY/HAVING để kiểm tra duplicate rows.
-6. Thử soft-delete/restore theo partial unique policy nếu có.
+1. Create two Orders sharing `order_number` in two organizations.
+2. Confirm valid when business keys are org-scoped.
+3. Attempt a duplicate within one organization via JDBC.
+4. Confirm unique violation.
+5. Query `GROUP BY`/`HAVING` to check for duplicate rows.
+6. Try soft-delete/restore per partial unique policy if applicable.
 
-### Bài D — Trigger và generated values
+### Exercise D — Triggers and Generated Values
 
-1. Migration tạo default created_at và audit trigger.
-2. Insert qua Hibernate, flush.
-3. Query raw row bằng JDBC.
-4. Insert qua JDBC bỏ qua created_at.
-5. Xác nhận DB default.
-6. Update qua native SQL và xác nhận trigger vẫn chạy.
-7. Rollback transaction và kiểm tra audit row không tồn tại.
+1. Migration adds default `created_at` and an audit trigger.
+2. Insert via Hibernate, flush.
+3. Query raw row via JDBC.
+4. Insert via JDBC omitting `created_at`.
+5. Confirm DB default.
+6. Update via native SQL and confirm the trigger still fires.
+7. Roll back transaction and confirm no audit row exists.
 
-### Bài E — Transaction visibility
+### Exercise E — Transaction Visibility
 
-1. T1 insert/flush một Order.
-2. SQL verifier cùng T1 đọc thấy row.
-3. T1 rollback.
-4. T2 đọc không thấy row.
-5. Thực hiện lại nhưng T1 commit.
-6. T2 đọc thấy row.
+1. T1 inserts/flushes an Order.
+2. SQL verifier in T1 sees the row.
+3. T1 rolls back.
+4. T2 does not see the row.
+5. Repeat with T1 committing.
+6. T2 sees the row.
 
-### Bài F — Multi-query aggregate
+### Exercise F — Multi-Query Aggregates
 
-1. Seed Order với Items và Shipments.
-2. Viết query join cả hai collections và quan sát tổng bị nhân.
-3. Viết CTE aggregate mỗi bảng riêng.
-4. Đối chiếu totalQuantity/ShipmentCount.
-5. So sánh với Java domain calculation bằng fixtures độc lập.
+1. Seed an Order with Items and Shipments.
+2. Write a query joining both collections and observe multiplied sums.
+3. Write CTEs aggregating each table separately.
+4. Verify `totalQuantity`/`ShipmentCount`.
+5. Compare against Java domain calculations on independent fixtures.
 
-### Bài G — SQLSTATE và schema catalog
+### Exercise G — SQLSTATE and Schema Catalogs
 
-1. Query pg_constraint để kiểm tra FK/UNIQUE/CHECK.
-2. Query pg_indexes để kiểm tra partial index.
-3. Query triggers và RLS metadata.
-4. Thử insert vi phạm từng constraint.
-5. Kiểm tra SQLSTATE/root cause.
-6. Không assert message dài phụ thuộc locale.
+1. Query `pg_constraint` to inspect FK/UNIQUE/CHECK.
+2. Query `pg_indexes` to inspect partial indexes.
+3. Query triggers and RLS metadata.
+4. Attempt inserts violating each constraint.
+5. Inspect SQLSTATE/root causes.
+6. Avoid asserting long locale-dependent messages.
 
-### Bài H — RLS và SQL verifier
+### Exercise H — RLS and SQL Verifiers
 
-1. Tạo app_runtime và auditor roles.
-2. Bật RLS theo organization.
-3. Chạy query bằng app_runtime cho org 7 và org 8.
-4. Thử insert/update cross-org.
-5. Dùng auditor để đối soát invariant toàn bảng.
-6. Xác nhận cache/L1 không bị dùng qua security scopes.
+1. Create `app_runtime` and `auditor` roles.
+2. Enable RLS by organization.
+3. Run queries as `app_runtime` for org 7 and org 8.
+4. Attempt cross-org inserts/updates.
+5. Use `auditor` to verify table-wide invariants.
+6. Confirm caches/L1 do not leak across security scopes.
 
-### Bài I — Testcontainers và migration
+### Exercise I — Testcontainers and Migrations
 
-1. Khởi động PostgreSQL container đúng version.
-2. Chạy Flyway/Liquibase từ schema sạch.
-3. Hibernate validate mapping.
-4. Chạy repository/service test.
-5. Chạy SQL độc lập xác nhận dữ liệu và constraint.
-6. Chạy upgrade từ migration version cũ.
+1. Start a PostgreSQL container of the exact version.
+2. Run Flyway/Liquibase from a clean schema.
+3. Hibernate validates mappings.
+4. Run repository/service tests.
+5. Run independent SQL confirming data and constraints.
+6. Run upgrades from an older migration version.
 
-## 46. Checklist chọn SQL độc lập
+## 46. Checklist for Selecting Independent SQL
 
-1. Điều cần xác minh là domain state, ORM mapping, persisted row hay database constraint?
-2. Assertion hiện tại có thể chỉ đọc object đang managed trong L1 không?
-3. Đã flush pending changes trước khi query chưa?
-4. Test cần xác minh trong cùng transaction, sau commit hay từ transaction khác?
-5. Có cần clear/close persistence context không?
-6. SQL verifier có dùng JDBC/JdbcTemplate độc lập với entity mapping không?
-7. Query được viết từ business invariant hay copy repository SQL?
-8. LEFT JOIN có cần thiết để phát hiện orphan rows không?
-9. Business key được group theo đúng organization/namespace không?
-10. Soft-delete predicate có đúng với unique policy không?
-11. Composite FK có được kiểm tra cả bằng catalog và insert vi phạm không?
-12. CHECK/NOT NULL có được kiểm tra riêng, bao gồm NULL semantics không?
-13. Trigger/default/generated columns có được xác nhận trực tiếp trong DB không?
-14. Timestamp/decimal/UUID được so sánh theo precision/type contract không?
-15. Bulk/native DML có ảnh hưởng đúng tập IDs không?
-16. SQL aggregate có bị nhân rows khi join nhiều collections không?
-17. Transaction có bị aborted sau lỗi constraint không?
-18. Test rollback có đọc từ transaction mới không?
-19. Concurrency test có hai connections/transactions thật không?
-20. RLS test có dùng runtime role và auditor role đúng mục đích không?
-21. Catalog assertion có kiểm tra constraint validated/index predicate/trigger tồn tại không?
-22. Database engine trong test có phải engine production khi cần xác minh vendor semantics không?
-23. SQLSTATE assertion có phụ thuộc đúng database version/driver không?
-24. Test có vô tình phụ thuộc message, alias, ID sequence hoặc thời gian quá chính xác không?
-25. SQL audit toàn bảng có được giới hạn phạm vi/chi phí hợp lý không?
+1. Is the target domain state, ORM mapping, persisted row, or database constraint?
+2. Could the current assertion simply be reading a managed L1 object?
+3. Were pending changes flushed before querying?
+4. Does the test check within the same transaction, post-commit, or from another transaction?
+5. Should the persistence context be cleared/closed?
+6. Does the SQL verifier use JDBC/`JdbcTemplate` independently of entity mappings?
+7. Was the query written from business invariants instead of copied from repository SQL?
+8. Is `LEFT JOIN` needed to expose orphaned rows?
+9. Are business keys grouped by the exact organization/namespace?
+10. Do soft-delete predicates match uniqueness policies?
+11. Are composite FKs checked via both catalogs and invalid inserts?
+12. Are CHECK/`NOT NULL` checked separately, including NULL semantics?
+13. Are triggers/defaults/generated columns verified directly in the DB?
+14. Are timestamps/decimals/UUIDs compared per precision/type contract?
+15. Did bulk/native DML hit the exact intended ID set?
+16. Can SQL aggregates multiply rows when joining multiple collections?
+17. Did the transaction abort after a constraint error?
+18. Do rollback tests read from a fresh transaction?
+19. Do concurrency tests have two real connections/transactions?
+20. Do RLS tests use runtime and auditor roles for their respective purposes?
+21. Do catalog assertions check validated constraints/index predicates/triggers?
+22. Is the test database engine the production engine when verifying vendor semantics?
+23. Are SQLSTATE assertions matched to the exact database version/driver?
+24. Does the test accidentally depend on unstable messages, aliases, ID sequences, or overly exact timing?
+25. Are table-wide SQL audits bounded in scope/cost?
 
-## 47. Tổng kết: kiểm chứng row thực tế bằng một đường đọc độc lập
+## 47. Summary: Verifying Real Rows Through an Independent Read Path
 
 ~~~mermaid
 flowchart TD
-    A[Thực thi use case qua Hibernate] --> B[Flush theo yêu cầu]
-    B --> C{Cần xác minh mức nào?}
+    A[Execute use case via Hibernate] --> B[Flush as required]
+    B --> C{Which verification level?}
     C -->|Object state| D[Assert domain/entity]
-    C -->|Persisted values| E[JDBC SELECT độc lập]
+    C -->|Persisted values| E[Independent JDBC SELECT]
     C -->|Relationship integrity| F[SQL JOIN / orphan / cross-scope query]
     C -->|Constraint definition| G[Database catalogs]
-    C -->|Constraint enforcement| H[Thử INSERT/UPDATE vi phạm]
-    C -->|Commit visibility| I[Transaction đọc mới]
-    D --> J[Đối chiếu business invariant]
+    C -->|Constraint enforcement| H[Attempt violating INSERT/UPDATE]
+    C -->|Commit visibility| I[Fresh read transaction]
+    D --> J[Compare against business invariant]
     E --> J
     F --> J
     G --> J
@@ -2118,19 +2118,19 @@ flowchart TD
     I --> J
 ~~~
 
-Những nguyên tắc cần nhớ:
+Principles to remember:
 
-1. **Getter trên entity không chứng minh row đã được ghi.** Entity có thể chỉ nằm trong persistence context.
-2. **`flush()` gửi SQL nhưng không commit.** Đọc trong cùng transaction xác nhận state đang ghi; đọc transaction mới xác nhận commit visibility.
-3. **`clear()` loại managed instances khỏi L1, còn `refresh()` vẫn đọc theo Hibernate mapping.** JDBC query độc lập hữu ích khi cần xác nhận physical columns/joins/triggers.
-4. **SQL verifier phải độc lập về giả định.** Viết từ business invariant, không copy nguyên query implementation đang được test.
-5. **LEFT JOIN giúp phát hiện orphan**, GROUP BY/HAVING giúp phát hiện duplicate business keys, và JOIN theo đầy đủ organization keys giúp kiểm tra cross-scope relationships.
-6. **Database constraints cần hai kiểu kiểm chứng:** catalog xác nhận constraint đã khai báo; insert/update vi phạm xác nhận engine thực thi nó.
-7. **Bulk/native SQL, trigger và database defaults cần được đọc trực tiếp.** Entity state có thể stale hoặc lifecycle callback ORM không chạy.
-8. **Transaction rollback, isolation và read replica có thể làm verifier nhìn state khác kỳ vọng.** Chọn đúng connection, transaction và thời điểm đọc.
-9. **Aggregate query phải tránh row multiplication.** Join nhiều to-many tables có thể làm tổng bị nhân; aggregate từng child relation riêng khi cần.
-10. **SQLSTATE và constraint names có giá trị khi test đúng engine**, nhưng tránh phụ thuộc error message không ổn định.
-11. **RLS và tenant scope yêu cầu đúng database role.** Runtime authorization test khác global data audit.
-12. **Testcontainers với database production là nơi xác minh vendor-specific behavior**, migration, native SQL, locking và constraints quan trọng.
+1. **Entity getters do not prove rows were written.** Entities can sit solely in the persistence context.
+2. **`flush()` sends SQL without committing.** Reading in the same transaction checks written state; reading in a new transaction checks commit visibility.
+3. **`clear()` removes managed instances from L1, while `refresh()` still reads via Hibernate mappings.** Independent JDBC queries excel at checking physical columns/joins/triggers.
+4. **SQL verifiers must be independent in assumptions.** Write from business invariants rather than copying the implementation query under test.
+5. **`LEFT JOIN` exposes orphans**, `GROUP BY`/`HAVING` exposes duplicate business keys, and full-organization-key `JOIN`s verify cross-scope relationships.
+6. **Database constraints require two checks:** catalogs prove declarations; violating inserts/updates prove runtime enforcement.
+7. **Bulk/native SQL, triggers, and database defaults must be read directly.** Entity state can be stale or ORM lifecycle callbacks skipped.
+8. **Transaction rollbacks, isolation, and read replicas can shift what verifiers observe.** Pick the exact connection, transaction, and timing.
+9. **Aggregate queries must prevent row multiplication.** Joining multiple to-many tables inflates sums; aggregate child relations individually when needed.
+10. **SQLSTATE and constraint names carry value on the exact target engine**, while unstable error messages should be avoided.
+11. **RLS and tenant scope require proper database roles.** Runtime authorization testing differs from global data auditing.
+12. **Testcontainers with the production database verifies vendor-specific behavior**, migrations, native SQL, locking, and critical constraints.
 
-Đối soát SQL độc lập không phải việc chạy thêm một câu SELECT cho mọi assertion. Hãy dùng nó ở những điểm mà object state hoặc ORM read chưa đủ chứng minh điều cần biết: **database đã lưu gì, quan hệ có hợp lệ không, constraint có thật sự bảo vệ dữ liệu không và transaction khác có nhìn thấy kết quả đã commit không**. Một đường đọc độc lập, được viết từ invariant và chạy trên đúng database, giúp test phát hiện những lỗi mà chính ORM path có thể vô tình che khuất.
+Independent SQL cross-checking does not mean adding an extra SELECT to every assertion. Use it where object state or ORM reads cannot prove what matters: **what the database stored, whether relationships hold, whether constraints genuinely protect data, and whether other transactions see committed results**. An independent read path derived from invariants and executed on the right database exposes bugs that the ORM path itself can inadvertently hide.

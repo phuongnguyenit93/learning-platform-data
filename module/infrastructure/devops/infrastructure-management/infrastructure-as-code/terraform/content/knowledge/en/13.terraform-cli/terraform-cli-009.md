@@ -1,56 +1,56 @@
-# Sử dụng -detailed-exitcode để phân biệt lỗi, không đổi và có thay đổi
+# Using -detailed-exitcode to Distinguish Errors, No Changes, and Changes
 
-## 1. Vì sao cần phân biệt kết quả của terraform plan?
+## 1. Why Distinguish the Outcome of terraform plan?
 
-Trong quy trình quản lý hạ tầng bằng Terraform, `terraform plan` được dùng để xem trước các thao tác Terraform dự định thực hiện. Kết quả có thể là cấu hình đã khớp với hạ tầng, có thay đổi cần áp dụng, hoặc quá trình lập kế hoạch gặp lỗi. Với người vận hành, ba tình huống này mang ý nghĩa khác nhau:
+In the Terraform infrastructure management workflow, `terraform plan` is used to preview the operations Terraform intends to perform. The outcome can be that the configuration already matches infrastructure, that there are changes to apply, or that planning encountered an error. For operators, these three cases carry different meanings:
 
-- Không có thay đổi: môi trường đang ở trạng thái phù hợp với cấu hình mà Terraform vừa đánh giá.
-- Có thay đổi: Terraform đã lập được kế hoạch hợp lệ và phát hiện thao tác cần thực hiện.
-- Có lỗi: Terraform không thể tạo kế hoạch hợp lệ, chẳng hạn do cấu hình sai, provider không truy cập được hoặc state/backend gặp vấn đề.
+- No changes: the environment is currently in a state matching the configuration Terraform just evaluated.
+- Changes present: Terraform built a valid plan and detected operations to perform.
+- Error: Terraform could not produce a valid plan, such as due to invalid configuration, unreachable providers, or state/backend issues.
 
-Mặc định, mã thoát của `terraform plan` không phân biệt trường hợp có thay đổi với trường hợp không có thay đổi. Cả hai đều có thể trả về mã `0` nếu quá trình lập kế hoạch thành công. Điều này gây khó khăn cho CI/CD hoặc script cần quyết định có bước review/apply tiếp theo hay không.
+By default, `terraform plan`'s exit code does not distinguish between having changes and having no changes. Both can return `0` when planning succeeds. This makes it difficult for CI/CD or scripts to decide whether a downstream review/apply step is needed.
 
-Tùy chọn `-detailed-exitcode` giải quyết vấn đề đó bằng cách cung cấp ba mã thoát riêng: `0`, `1` và `2`. Nhờ vậy, pipeline có thể phân loại kết quả dựa trên mã thoát thay vì cố phân tích văn bản hiển thị trong terminal.
+The `-detailed-exitcode` option solves this problem by returning three distinct exit codes: `0`, `1`, and `2`. This lets pipelines classify outcomes based on exit codes rather than trying to parse terminal display text.
 
-## 2. Ý nghĩa của ba mã thoát
+## 2. Meaning of the Three Exit Codes
 
-Chạy:
+Run:
 
 ```bash
 terraform plan -detailed-exitcode
 ```
 
-Terraform trả về một trong ba mã sau:
+Terraform returns one of these three codes:
 
-| Mã thoát | Ý nghĩa | Diễn giải |
+| Exit Code | Meaning | Interpretation |
 | ---: | --- | --- |
-| `0` | Thành công, không có thay đổi | Plan hoàn tất và không có thay đổi cần thực hiện |
-| `1` | Có lỗi | Terraform không tạo được kế hoạch hợp lệ |
-| `2` | Thành công, có thay đổi | Plan hoàn tất và có một hoặc nhiều thao tác cần xem xét |
+| `0` | Succeeded, no changes | Plan completed and no changes are needed |
+| `1` | Error | Terraform could not generate a valid plan |
+| `2` | Succeeded, changes present | Plan completed and one or more actions require review |
 
-Điểm quan trọng là mã `2` không có nghĩa lệnh thất bại. Đây là kết quả thành công có phát hiện thay đổi. Nếu một pipeline coi mọi mã khác `0` là lỗi, nó có thể đánh dấu nhầm một kế hoạch hợp lệ thành thất bại.
+The crucial point is that code `2` does not mean the command failed. It is a successful result that detected changes. If a pipeline treats every non-zero exit code as a failure, it will mistakenly mark a valid plan as failed.
 
-Ngược lại, mã `1` biểu thị lỗi thực sự. Cần đọc thông báo lỗi để tìm nguyên nhân và dừng quy trình apply cho đến khi vấn đề được xử lý.
+Conversely, code `1` indicates a real error. Read the error message to find the root cause and halt the apply workflow until the issue is resolved.
 
-## 3. So sánh với hành vi mặc định
+## 3. Comparing with Default Behavior
 
-Không có `-detailed-exitcode`, Terraform dùng mã thoát để biểu thị thành công hoặc thất bại:
+Without `-detailed-exitcode`, Terraform uses exit codes solely to indicate success or failure:
 
-| Tình huống | `terraform plan` mặc định | `terraform plan -detailed-exitcode` |
+| Scenario | Default `terraform plan` | `terraform plan -detailed-exitcode` |
 | --- | ---: | ---: |
-| Không có thay đổi | `0` | `0` |
-| Có thay đổi | `0` | `2` |
-| Có lỗi | `1` | `1` |
+| No changes | `0` | `0` |
+| Changes present | `0` | `2` |
+| Error | `1` | `1` |
 
-Tùy chọn này không thay đổi nội dung kế hoạch và không làm thay đổi tài nguyên. Nó chỉ làm rõ trạng thái kết thúc của lệnh. Terraform vẫn thực hiện quá trình đọc cấu hình, làm mới thông tin từ provider theo hành vi mặc định, đối chiếu state và tính toán các thao tác dự kiến.
+This option does not alter plan contents and does not modify resources. It only clarifies the command's exit status. Terraform still reads configuration, refreshes information from providers per default behavior, compares against state, and computes proposed operations.
 
-Do đó, `-detailed-exitcode` hữu ích khi cần tự động hóa quyết định tiếp theo. Người vận hành vẫn phải đọc plan để biết tài nguyên nào được tạo, cập nhật, thay thế hoặc xóa.
+Thus, `-detailed-exitcode` is useful when automating next-step decisions. Operators must still read the plan to see which resources are created, updated, replaced, or deleted.
 
-## 4. Kiểm tra mã thoát trong Bash
+## 4. Checking Exit Codes in Bash
 
-Trong Bash, `$?` chứa mã thoát của lệnh vừa thực hiện. Cần lấy giá trị này ngay sau `terraform plan`, trước khi chạy lệnh khác vì lệnh tiếp theo sẽ thay đổi `$?`.
+In Bash, `$?` holds the exit code of the command just executed. Capture this value immediately after `terraform plan`, before running any other command that would overwrite `$?`.
 
-Ví dụ:
+Example:
 
 ```bash
 terraform plan -detailed-exitcode
@@ -58,29 +58,29 @@ plan_exit_code=$?
 
 case "$plan_exit_code" in
   0)
-    echo "Không có thay đổi."
+    echo "No changes."
     ;;
   1)
-    echo "Terraform plan gặp lỗi."
+    echo "Terraform plan encountered an error."
     exit 1
     ;;
   2)
-    echo "Có thay đổi cần review."
+    echo "Changes present for review."
     ;;
   *)
-    echo "Mã thoát không xác định: $plan_exit_code"
+    echo "Unexpected exit code: $plan_exit_code"
     exit 1
     ;;
 esac
 ```
 
-Nhánh `2` được xử lý như một kết quả plan hợp lệ. Pipeline có thể chuyển sang bước lưu artifact, review hoặc phê duyệt. Nhánh `0` cho biết không cần apply vì không có thay đổi. Nhánh `1` và các mã ngoài dự kiến cần được xem là lỗi.
+Branch `2` is handled as a valid plan result. The pipeline can move on to saving artifacts, review, or approval. Branch `0` indicates no apply is needed because there are no changes. Branch `1` and unexpected codes should be treated as errors.
 
-### 4.1. Kết hợp với set -e
+### 4.1. Combining with set -e
 
-Nhiều script Bash bật `set -e` để dừng khi lệnh trả mã khác `0`. Khi dùng `-detailed-exitcode`, mã `2` cũng khác `0`, nên script có thể dừng ngay sau `terraform plan` trước khi xử lý nhánh có thay đổi.
+Many Bash scripts enable `set -e` to exit whenever a command returns non-zero. When using `-detailed-exitcode`, code `2` is also non-zero, so the script could abort right after `terraform plan` before handling the changes branch.
 
-Đặt lệnh trong điều kiện `if` giúp bắt mã thoát và phân loại rõ ràng:
+Wrapping the command in an `if` condition captures the exit code for explicit classification:
 
 ```bash
 if terraform plan -detailed-exitcode; then
@@ -91,39 +91,39 @@ fi
 
 case "$plan_exit_code" in
   0)
-    echo "Không có thay đổi."
+    echo "No changes."
     ;;
   1)
-    echo "Plan thất bại."
+    echo "Plan failed."
     exit 1
     ;;
   2)
-    echo "Plan thành công và có thay đổi."
+    echo "Plan succeeded with changes."
     ;;
   *)
-    echo "Mã thoát không xác định: $plan_exit_code"
+    echo "Unexpected exit code: $plan_exit_code"
     exit 1
     ;;
 esac
 ```
 
-Trong Bash, lệnh được dùng làm điều kiện của `if` không kích hoạt hành vi dừng tức thời của `set -e` theo cách một lệnh độc lập có thể kích hoạt. Script có thể nhận mã `2` trong nhánh `else` và xử lý có chủ đích.
+In Bash, a command used as the condition of an `if` statement does not trigger immediate exit under `set -e` the way a standalone command does. The script receives code `2` in the `else` branch and handles it intentionally.
 
-### 4.2. Không làm mất mã thoát qua pipeline
+### 4.2. Do Not Lose the Exit Code Through a Pipe
 
-Tránh viết dạng:
+Avoid writing patterns like:
 
 ```bash
 terraform plan -detailed-exitcode | tee plan.log
 ```
 
-Trong pipeline shell, mã thoát mặc định thường là mã của lệnh cuối cùng (`tee`), không phải mã của Terraform. Nếu cần lưu log, hãy hiểu rõ quy tắc `pipefail` và cách lấy `PIPESTATUS` của Bash. Với logic quyết định triển khai, cách đơn giản và dễ kiểm soát hơn là chạy Terraform trực tiếp, lưu mã thoát ngay lập tức rồi xử lý đầu ra riêng.
+In a shell pipeline, the default exit code is typically that of the last command (`tee`), not Terraform's exit code. If you need to save logs, understand `pipefail` rules and Bash's `PIPESTATUS` array. For deployment decision logic, a simpler and more controllable approach is to run Terraform directly, save the exit code immediately, and handle output separately.
 
-Không chạy thêm `echo`, `grep` hoặc lệnh khác trước khi lưu `$?`; nếu làm vậy, mã thoát cần kiểm tra sẽ bị thay thế.
+Do not run `echo`, `grep`, or any other command before saving `$?`; doing so overwrites the exit code you need to inspect.
 
-## 5. Kiểm tra mã thoát trong PowerShell
+## 5. Checking Exit Codes in PowerShell
 
-Trong PowerShell, mã thoát của chương trình native như Terraform được lưu trong biến `$LASTEXITCODE`. Hãy đọc biến này ngay sau lệnh Terraform:
+In PowerShell, the exit code of a native program like Terraform is stored in `$LASTEXITCODE`. Read this variable immediately after the Terraform command:
 
 ```powershell
 terraform plan -detailed-exitcode
@@ -131,53 +131,53 @@ $planExitCode = $LASTEXITCODE
 
 switch ($planExitCode) {
     0 {
-        Write-Output "Không có thay đổi."
+        Write-Output "No changes."
     }
     1 {
-        throw "Terraform plan gặp lỗi."
+        throw "Terraform plan encountered an error."
     }
     2 {
-        Write-Output "Có thay đổi cần review."
+        Write-Output "Changes present for review."
     }
     default {
-        throw "Mã thoát không xác định: $planExitCode"
+        throw "Unexpected exit code: $planExitCode"
     }
 }
 ```
 
-PowerShell không dùng `$?` thay cho `$LASTEXITCODE` khi cần lấy chính xác mã thoát số của Terraform. `$?` chỉ cho biết lệnh trước đó được xem là thành công hay thất bại theo ngữ cảnh PowerShell; nó không giữ đầy đủ ba trạng thái `0`, `1`, `2`.
+PowerShell does not use `$?` in place of `$LASTEXITCODE` when you need Terraform's exact numeric exit code. `$?` only indicates whether the previous command was considered successful or failed in PowerShell's context; it does not preserve all three states `0`, `1`, and `2`.
 
-Đừng chạy lệnh native khác trước khi gán `$LASTEXITCODE` vào biến riêng, vì mã thoát có thể bị thay đổi bởi lệnh native tiếp theo.
+Do not run another native command before assigning `$LASTEXITCODE` to a separate variable, because the exit code can be overwritten by the next native command.
 
-## 6. Dùng detailed-exitcode trong CI/CD
+## 6. Using detailed-exitcode in CI/CD
 
-Một pipeline thường cần phân biệt ba nhánh:
+A pipeline typically needs to separate three branches:
 
-1. **Không có thay đổi (`0`):** đánh dấu bước plan hoàn tất; có thể bỏ qua bước phê duyệt và apply.
-2. **Có thay đổi (`2`):** lưu hoặc xuất kế hoạch, yêu cầu review theo chính sách và chỉ apply sau khi được phê duyệt.
-3. **Có lỗi (`1`):** đánh dấu bước plan thất bại, lưu log phục vụ điều tra và không tiếp tục apply.
+1. **No changes (`0`):** mark the plan step as complete; approval and apply steps can be skipped.
+2. **Changes present (`2`):** store or export the plan, require review per policy, and apply only after approval.
+3. **Error (`1`):** mark the plan step as failed, save logs for investigation, and do not proceed to apply.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ```mermaid
 flowchart TD
-  A[Chạy terraform plan -detailed-exitcode] --> B{Mã thoát?}
-  B -->|0| C[Không có thay đổi]
-  B -->|1| D[Plan lỗi - dừng pipeline]
-  B -->|2| E[Có thay đổi - lưu plan và review]
-  B -->|Khác| F[Mã không xác định - dừng]
-  E --> G{Được phê duyệt?}
-  G -->|Có| H[Apply saved plan]
-  G -->|Không| I[Không apply]
+  A[Run terraform plan -detailed-exitcode] --> B{Exit code?}
+  B -->|0| C[No changes]
+  B -->|1| D[Plan error - stop pipeline]
+  B -->|2| E[Changes present - save plan and review]
+  B -->|Other| F[Unknown code - stop]
+  E --> G{Approved?}
+  G -->|Yes| H[Apply saved plan]
+  G -->|No| I[Do not apply]
 ```
 
-Không nên cấu hình pipeline để coi mã `2` là thất bại mặc định. Thay vào đó, bước chạy cần chuyển mã thoát thành trạng thái nghiệp vụ mà pipeline hiểu được: `no_changes`, `changes` hoặc `error`. Cách biểu diễn cụ thể phụ thuộc hệ thống CI/CD.
+Do not configure a pipeline to treat code `2` as a failure by default. Instead, the step should translate the exit code into a business status the pipeline understands: `no_changes`, `changes`, or `error`. The exact representation depends on your CI/CD platform.
 
-Một pipeline có thể kết thúc thành công khi plan trả `0` hoặc `2`, bởi cả hai đều là kết quả lập kế hoạch hợp lệ. Tuy nhiên, chỉ nhánh `2` mới cần review và có thể đi tiếp tới apply. Việc phê duyệt cần dựa trên nội dung plan, không chỉ dựa vào con số `2`.
+A pipeline can complete successfully when plan returns `0` or `2`, because both are valid planning outcomes. However, only branch `2` requires review and may proceed to apply. Approval must be based on the plan's contents, not merely the number `2`.
 
-## 7. Kết hợp với saved plan
+## 7. Combining with a Saved Plan
 
-Trong quy trình triển khai có phê duyệt, nên lưu kế hoạch bằng `-out`:
+In approval-gated deployment workflows, save the plan using `-out`:
 
 ```bash
 terraform plan \
@@ -185,93 +185,93 @@ terraform plan \
   -out=tfplan
 ```
 
-Nếu mã thoát là `2`, Terraform đã lập được kế hoạch có thay đổi. Có thể xem nội dung tệp kế hoạch:
+If the exit code is `2`, Terraform has generated a plan with changes. Inspect the plan file contents:
 
 ```bash
 terraform show tfplan
 ```
 
-Sau khi người có thẩm quyền review và phê duyệt, áp dụng đúng kế hoạch đã lưu:
+Once an authorized reviewer inspects and approves it, apply that exact saved plan:
 
 ```bash
 terraform apply tfplan
 ```
 
-Không tạo một plan mới giữa bước review và apply nếu mục tiêu là triển khai chính xác kế hoạch đã duyệt. Saved plan gắn với trạng thái và đầu vào tại thời điểm lập kế hoạch; nếu state hoặc môi trường thay đổi khiến kế hoạch không còn hợp lệ, Terraform có thể từ chối áp dụng. Khi đó cần tạo plan mới, review lại và xin phê duyệt theo quy trình.
+Do not generate a new plan between review and apply if the goal is deploying the exact approved plan. A saved plan is tied to the state and inputs at planning time; if state or the environment changes such that the plan is no longer valid, Terraform may reject applying it. In that case, create a new plan, re-review it, and request approval per procedure.
 
-Nếu mã thoát là `0`, không có thay đổi cần áp dụng. Nếu là `1`, không được dùng tệp kế hoạch như một kết quả hợp lệ để triển khai; cần xử lý lỗi trước.
+If the exit code is `0`, there are no changes to apply. If it is `1`, do not treat any plan file as a valid result for deployment; resolve the error first.
 
-Tệp saved plan có thể chứa giá trị đầu vào nhạy cảm và thông tin hạ tầng. Bảo vệ tệp như một artifact triển khai: giới hạn quyền đọc, không commit vào repository, không đưa vào log công khai và xóa theo chính sách lưu giữ.
+Saved plan files can contain sensitive input values and infrastructure details. Protect the file as a deployment artifact: restrict read permissions, do not commit to the repository, do not put it in public logs, and delete it per retention policy.
 
-## 8. Mã thoát 2 không cho biết loại thay đổi
+## 8. Exit Code 2 Does Not Describe the Type of Change
 
-Mã `2` chỉ thông báo rằng plan thành công và có thay đổi. Nó không nói thay đổi là tạo mới, cập nhật tại chỗ, thay thế hay xóa tài nguyên. Nó cũng không cho biết thay đổi có an toàn hay đã được phê duyệt.
+Exit code `2` only signals that the plan succeeded and changes are present. It does not specify whether those changes are creates, in-place updates, replacements, or deletions. Nor does it guarantee the changes are safe or approved.
 
-Ví dụ một plan có thể gồm:
+For example, a plan might include:
 
-- Tạo một subnet mới.
-- Cập nhật thẻ của máy ảo.
-- Thay thế một máy chủ do thay đổi thuộc tính không thể cập nhật tại chỗ.
-- Xóa một bucket hoặc một quy tắc mạng.
-- Phát hiện drift do tài nguyên bị sửa trực tiếp ngoài Terraform và đề xuất đưa nó về cấu hình khai báo.
+- Creating a new subnet.
+- Updating tags on a virtual machine.
+- Replacing a server due to changing an attribute that cannot update in-place.
+- Deleting a bucket or a network rule.
+- Detecting drift from a resource edited directly outside Terraform and proposing to reconcile it back to declared configuration.
 
-Những trường hợp trên đều có thể tạo mã thoát `2`. Vì vậy, không được tự động apply chỉ vì nhận được mã `2` nếu chưa có cơ chế review phù hợp. Đặc biệt cần chú ý thao tác replacement hoặc destroy, thay đổi quyền truy cập, cấu hình mạng và tài nguyên chứa dữ liệu.
+All of these scenarios can produce exit code `2`. Therefore, never auto-apply simply because exit code `2` was returned without an appropriate review mechanism. Pay special attention to replacement or destroy operations, permission changes, network configurations, and stateful data resources.
 
-## 9. Phân biệt thay đổi cấu hình và drift
+## 9. Distinguishing Configuration Changes from Drift
 
-`terraform plan -detailed-exitcode` có thể trả `2` khi phát hiện thay đổi dự kiến từ cấu hình hoặc khi refresh phát hiện trạng thái thực tế lệch với state/cấu hình. Mã thoát không phân loại nguyên nhân.
+`terraform plan -detailed-exitcode` can return `2` either when configuration changes require updates or when refresh detects that actual state has drifted from state/configuration. The exit code does not categorize the cause.
 
-Khi plan có thay đổi, hãy đọc phần mô tả của Terraform để xác định:
+When a plan has changes, read Terraform's output descriptions to determine:
 
-- Thay đổi có đến từ commit hoặc chỉnh sửa cấu hình mới không.
-- Có tài nguyên bị thay đổi trực tiếp ngoài Terraform không.
-- Có provider hoặc API trả về giá trị khác với state trước đó không.
-- Có thuộc tính nào được cập nhật hoặc thay thế do khác biệt giữa cấu hình và thực tế không.
+- Whether changes originate from recent commits or configuration edits.
+- Whether resources were modified directly outside Terraform.
+- Whether a provider or API returned values differing from prior state.
+- Whether any attributes are updated or replaced due to differences between configuration and reality.
 
-Nếu thay đổi ngoài Terraform là có chủ đích, cập nhật mã nguồn để phản ánh trạng thái mong muốn rồi plan lại. Nếu đó là sai lệch không mong muốn, đánh giá kế hoạch đưa tài nguyên về cấu hình chuẩn. Không dùng mã `2` như một chỉ báo drift riêng biệt; cần đọc nội dung plan và đối chiếu với thay đổi mã nguồn, state cùng hệ thống cloud.
+If out-of-band changes were intentional, update source code to reflect the desired state and re-plan. If it is unwanted drift, evaluate the plan to restore the resource to the standard configuration. Do not use code `2` as a standalone drift indicator; read the plan contents and compare against code changes, state, and the cloud platform.
 
-## 10. Các trường hợp dễ xử lý sai
+## 10. Common Mishandling Pitfalls
 
-| Cách xử lý sai | Vấn đề | Cách làm đúng |
+| Mishandling | Problem | Correct Practice |
 | --- | --- | --- |
-| Coi mã `2` là lỗi | Pipeline dừng dù plan thành công và có thay đổi | Xử lý `2` thành nhánh có thay đổi cần review |
-| Coi mã `0` là có thay đổi | Bước apply chạy không cần thiết | Bỏ qua apply khi plan không có thay đổi |
-| Chỉ kiểm tra `$?` sau khi đã chạy lệnh khác | Mã thoát của Terraform đã bị thay thế | Lưu mã thoát ngay sau lệnh Terraform |
-| Dùng `set -e` nhưng không xử lý mã `2` | Bash có thể dừng trước khi phân loại kết quả | Bắt lệnh trong `if` hoặc xử lý mã thoát có chủ đích |
-| Dùng `tee` rồi lấy mã thoát pipeline không đúng | Nhận mã của lệnh cuối thay vì Terraform | Xử lý pipeline cẩn thận hoặc chạy Terraform trực tiếp |
-| Chỉ kiểm tra văn bản “No changes” | Nội dung hiển thị có thể thay đổi theo phiên bản hoặc ngôn ngữ | Dùng mã thoát để phân nhánh, dùng plan để review |
-| Apply mọi plan trả mã `2` | Có thể xóa hoặc thay thế tài nguyên quan trọng | Review nội dung plan và phê duyệt trước khi apply |
-| Tạo plan mới sau phê duyệt | Kế hoạch được apply có thể khác kế hoạch đã duyệt | Apply đúng saved plan đã review |
+| Treating code `2` as an error | Pipeline fails even though plan succeeded with changes | Handle `2` as a branch with changes needing review |
+| Treating code `0` as having changes | Apply runs unnecessarily | Skip apply when plan has no changes |
+| Checking `$?` after running other commands | Terraform's exit code has been overwritten | Save exit code immediately after the Terraform command |
+| Using `set -e` without handling code `2` | Bash exits before classifying the result | Wrap command in `if` or handle exit codes explicitly |
+| Using `tee` and checking pipeline exit code carelessly | Gets exit code of the last command instead of Terraform | Handle pipelines carefully or run Terraform directly |
+| Parsing only "No changes" text | Display text can vary across versions or locales | Use exit codes for branching and plan output for review |
+| Applying every plan returning code `2` | Could delete or replace critical resources | Review plan contents and approve before applying |
+| Creating a fresh plan after approval | Applied plan may differ from approved plan | Apply the exact reviewed saved plan |
 
-## 11. Quy trình thực hành
+## 11. Practice Workflow
 
-Có thể quan sát ba mã thoát mà không cần tạo tài nguyên cloud thật bằng một root module thử nghiệm đơn giản. Khai báo một biến và resource local hoặc dùng một cấu hình provider/resource trong môi trường sandbox được cấp quyền. Thực hiện các tình huống sau:
+You can observe all three exit codes without creating real cloud resources using a simple test root module. Declare a variable and a local resource, or use an authorized sandbox provider/resource configuration. Run through these scenarios:
 
-1. Khởi tạo thư mục bằng `terraform init` và chạy plan lần đầu với `-detailed-exitcode`; ghi nhận mã thoát khi có thay đổi.
-2. Apply cấu hình trong môi trường thử nghiệm được phép.
-3. Chạy lại `terraform plan -detailed-exitcode`; nếu không có thay đổi, mã thoát mong đợi là `0`.
-4. Sửa một thuộc tính có thể thay đổi trong cấu hình và chạy plan; nếu Terraform lập được kế hoạch thay đổi, mã thoát mong đợi là `2`.
-5. Thử một cấu hình không hợp lệ hoặc một tình huống lỗi được kiểm soát để quan sát mã thoát `1`.
-6. Dùng Bash hoặc PowerShell để lưu mã thoát và xử lý ba nhánh riêng.
-7. Thử lưu kế hoạch bằng `-out=tfplan`, xem bằng `terraform show tfplan` và chỉ apply saved plan sau khi đã review.
+1. Initialize the directory with `terraform init` and run the first plan with `-detailed-exitcode`; record the exit code when changes are present.
+2. Apply the configuration in the authorized test environment.
+3. Re-run `terraform plan -detailed-exitcode`; if there are no changes, the expected exit code is `0`.
+4. Modify a mutable attribute in the configuration and run plan; if Terraform plans a change, the expected exit code is `2`.
+5. Test an invalid configuration or a controlled error condition to observe exit code `1`.
+6. Use Bash or PowerShell to capture the exit code and handle all three branches separately.
+7. Try saving the plan with `-out=tfplan`, inspecting it with `terraform show tfplan`, and applying the saved plan only after review.
 
-Kết quả cần ghi nhận là mã thoát, nội dung plan tương ứng và quyết định pipeline. Không cần apply một thay đổi phá hủy chỉ để kiểm tra mã `2`; có thể dùng thay đổi nhỏ trong môi trường thử nghiệm hoặc dừng ở bước plan.
+Record the exit code, corresponding plan output, and pipeline decision. You do not need to apply a destructive change just to test code `2`; use a minor change in a test environment or stop at the plan step.
 
-## 12. Checklist khi đưa vào pipeline
+## 12. Checklist Before Pipeline Adoption
 
-- [ ] Chạy đúng thư mục root module, backend và workspace của môi trường mục tiêu.
-- [ ] Dùng `terraform plan -detailed-exitcode` để phân biệt ba trạng thái.
-- [ ] Lưu mã thoát ngay sau lệnh Terraform.
-- [ ] Xử lý `0` là không có thay đổi và bỏ qua apply.
-- [ ] Xử lý `1` là lỗi và dừng pipeline.
-- [ ] Xử lý `2` là có thay đổi, lưu plan và yêu cầu review.
-- [ ] Không để `set -e`, pipeline shell hoặc wrapper vô tình coi mã `2` là lỗi không được xử lý.
-- [ ] Review thao tác tạo, cập nhật, replacement và destroy trước khi apply.
-- [ ] Apply đúng saved plan đã được phê duyệt.
-- [ ] Bảo vệ saved plan, log và state vì chúng có thể chứa thông tin nhạy cảm.
+- [ ] Running in the target environment's exact root module directory, backend, and workspace.
+- [ ] Using `terraform plan -detailed-exitcode` to distinguish the three states.
+- [ ] Saving the exit code immediately after the Terraform command.
+- [ ] Handling `0` as no changes and skipping apply.
+- [ ] Handling `1` as an error and halting the pipeline.
+- [ ] Handling `2` as changes present, saving the plan, and requiring review.
+- [ ] Preventing `set -e`, shell pipes, or wrappers from mistakenly treating code `2` as an unhandled error.
+- [ ] Reviewing create, update, replacement, and destroy actions before apply.
+- [ ] Applying the exact approved saved plan.
+- [ ] Protecting saved plans, logs, and state because they may contain sensitive data.
 
-## 13. Kết luận
+## 13. Conclusion
 
-`terraform plan -detailed-exitcode` giúp tự động hóa phân biệt ba kết quả: `0` là plan thành công không có thay đổi, `1` là lỗi và `2` là plan thành công có thay đổi. Mã `2` là một kết quả hợp lệ cần review, không phải lỗi của Terraform.
+`terraform plan -detailed-exitcode` automates distinguishing three outcomes: `0` is a successful plan with no changes, `1` is an error, and `2` is a successful plan with changes. Code `2` is a valid result requiring review, not a Terraform failure.
 
-Khi tích hợp vào Bash, PowerShell hoặc CI/CD, hãy lưu mã thoát ngay sau lệnh, xử lý riêng từng nhánh và tránh để shell hoặc pipeline làm mất mã trả về. Nếu có thay đổi, xem nội dung plan, phê duyệt theo chính sách và apply đúng saved plan. Cách làm này giúp quy trình triển khai hạ tầng phân biệt rõ trạng thái, tránh apply không cần thiết và dừng an toàn khi có lỗi.
+When integrating into Bash, PowerShell, or CI/CD, capture the exit code immediately after the command, handle each branch explicitly, and avoid letting shells or pipelines discard the return code. If changes are present, inspect the plan contents, approve per policy, and apply the exact saved plan. This ensures infrastructure deployment workflows distinguish states accurately, avoid unnecessary applies, and stop safely on errors.

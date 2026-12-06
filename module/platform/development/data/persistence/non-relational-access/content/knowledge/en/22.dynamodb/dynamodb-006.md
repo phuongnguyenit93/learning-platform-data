@@ -1,11 +1,11 @@
-# Ghi có điều kiện và biểu thức cập nhật
+# Conditional Writes and Update Expressions
 
-## 1. Vấn đề: đọc rồi ghi không phải là một điều kiện nguyên tử
+## 1. Problem: Read-Then-Write Is Not an Atomic Condition
 
-Trong hệ thống Java sử dụng Amazon DynamoDB, các bài toán như “chỉ tạo đơn nếu chưa tồn tại”, “chỉ đổi trạng thái khi còn ở PENDING”, “chỉ trừ kho nếu đủ số lượng”, hoặc “không ghi đè phiên bản mới hơn” xuất hiện thường xuyên. Một cách viết dễ sai là **đọc dữ liệu, kiểm tra trong Java, sau đó ghi vô điều kiện**:
+In Java systems using Amazon DynamoDB, requirements like "create order only if it does not exist yet", "change status only while still PENDING", "deduct inventory only if enough stock remains", or "never overwrite a newer version" come up constantly. An error-prone pattern is **reading data, checking in Java, then writing unconditionally**:
 
 ```text
-Tồn kho hiện tại = 1
+Current stock = 1
 
 Request A: GetItem -> quantity=1
 Request B: GetItem -> quantity=1
@@ -13,38 +13,38 @@ Request B: GetItem -> quantity=1
 Request A: PutItem/UpdateItem -> quantity=0
 Request B: PutItem/UpdateItem -> quantity=0
 
-Hai yêu cầu đều thông báo đặt hàng thành công,
-nhưng chỉ có một đơn vị tồn kho.
+Both requests report order placement success,
+yet only one unit was in stock.
 ```
 
-Dù `GetItem` dùng strongly consistent read, vẫn có khoảng thời gian giữa phép đọc và phép ghi để một request khác thay đổi item. Thêm `synchronized` trong một JVM không giải quyết khi ứng dụng chạy nhiều instance, nhiều thread, Lambda hoặc region.
+Even when `GetItem` uses a strongly consistent read, a window still exists between the read and write during which another request can modify the item. Adding `synchronized` in one JVM solves nothing when the application runs across multiple instances, threads, Lambdas, or Regions.
 
-DynamoDB cung cấp **conditional writes**: điều kiện được đánh giá và mutation được áp dụng **nguyên tử trên item bị ghi** trong phạm vi bảo đảm của thao tác. Kết hợp với **update expressions**, Java có thể diễn đạt:
+DynamoDB provides **conditional writes**: the condition is evaluated and the mutation is applied **atomically on the target item** within the operation's guarantee boundary. Combined with **update expressions**, Java can express:
 
 ```text
-Nếu item còn version=7 và quantity >= 1:
+If item still has version=7 and quantity >= 1:
     quantity = quantity - 1
     version  = version + 1
-Nếu không:
-    không áp dụng mutation
+Otherwise:
+    do not apply mutation
 ```
 
-Đây là chủ đề **“Ghi có điều kiện và biểu thức cập nhật”** của chương **DynamoDB**, thuộc module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module khảo sát Java truy cập các mô hình NoSQL document, key–value, wide-column và graph bằng MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá nhất quán, giao dịch, chỉ mục, mở rộng và xử lý lỗi. DynamoDB bổ sung góc nhìn **NoSQL managed key–value/document**, nơi truy cập bằng primary key và điều kiện được diễn đạt qua expression thay vì transaction SQL mặc định.
+This is the topic **"Conditional Writes and Update Expressions"** in the **DynamoDB** chapter, part of module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. The module explores Java accessing NoSQL document, key–value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j while evaluating consistency, transactions, indexes, scaling, and error handling. DynamoDB adds the perspective of a **managed key–value/document NoSQL store**, where access is key-driven and conditions are expressed through API expressions rather than default SQL transactions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `ConditionExpression` và `UpdateExpression` ở cấp API.
-2. Tạo mới có điều kiện bằng `PutItem` + `attribute_not_exists`.
-3. Sử dụng `SET`, `REMOVE`, `ADD` và `DELETE` trong biểu thức cập nhật.
-4. Đặt placeholder `#name`, `:value`, hàm `if_not_exists` và `list_append` đúng ngữ nghĩa.
-5. Thiết kế CAS/version, trừ tồn kho và state transitions chống lost update.
-6. Sử dụng AWS SDK for Java 2.x, xử lý `ConditionalCheckFailedException` và timeout có kết quả chưa rõ.
-7. Chọn `TransactWriteItems` khi bất biến liên quan nhiều item.
-8. Kiểm thử race, idempotency, capacity, IAM, TTL và các tình huống lỗi thực tế.
+1. Distinguish `ConditionExpression` and `UpdateExpression` at the API level.
+2. Perform conditional creation using `PutItem` + `attribute_not_exists`.
+3. Use `SET`, `REMOVE`, `ADD`, and `DELETE` in update expressions.
+4. Use `#name` and `:value` placeholders, `if_not_exists`, and `list_append` with accurate semantics.
+5. Design CAS/versioning, inventory deduction, and state transitions preventing lost updates.
+6. Use AWS SDK for Java 2.x, handling `ConditionalCheckFailedException` and timeouts with unknown outcomes.
+7. Choose `TransactWriteItems` when invariants span multiple items.
+8. Test races, idempotency, capacity, IAM, TTL, and real failure scenarios.
 
-## 2. Một item DynamoDB và ranh giới atomicity
+## 2. A DynamoDB Item and the Atomicity Boundary
 
-Giả sử bảng `Inventory` có partition key `sku` (String), các attributes:
+Suppose table `Inventory` has partition key `sku` (String) and attributes:
 
 ```json
 {
@@ -57,43 +57,43 @@ Giả sử bảng `Inventory` có partition key `sku` (String), các attributes:
 }
 ```
 
-DynamoDB quản lý item theo primary key. Bảng có thể có partition key đơn hoặc composite key gồm **partition key + sort key**. Các thao tác `PutItem`, `UpdateItem` và `DeleteItem` nhắm vào **một item được chỉ định bằng đầy đủ primary key**.
+DynamoDB organizes items by primary key. A table can have a single partition key or a composite key (**partition key + sort key**). Operations `PutItem`, `UpdateItem`, and `DeleteItem` target **one item identified by its full primary key**.
 
-Một conditional write bảo đảm kiểm tra điều kiện và thay đổi item đó là một thao tác nguyên tử: nếu điều kiện không thỏa, mutation không được áp dụng cho item.
+A conditional write guarantees that evaluating the condition and mutating that item form one atomic operation: if the condition fails, the mutation is not applied to the item.
 
-Nhưng nó **không** tự đồng thời cập nhật một item đơn hàng ở bảng khác. Điều kiện chỉ đọc những thuộc tính của item được nhắm tới (và ngữ nghĩa bổ sung được hỗ trợ trong API/transaction), không thể dùng trực tiếp `ConditionExpression` của `UpdateItem` để kiểm tra tùy ý toàn bộ tập item.
+However, it **does not** automatically update an order item in another table at the same time. Conditions inspect only the attributes of the targeted item (plus supported transactional semantics), and `UpdateItem`'s `ConditionExpression` cannot arbitrarily inspect other items across the table.
 
-### 2.1. Ba lớp logic khác nhau
+### 2.1. Three Distinct Logic Layers
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Key** | Item nào bị nhắm tới? | `sku = SKU-101` |
-| **ConditionExpression** | Có được thực hiện ghi? | `quantity >= :requested` |
-| **UpdateExpression** | Nếu được ghi, sửa điều gì? | `SET quantity = quantity - :requested` |
+| **Key** | Which item is targeted? | `sku = SKU-101` |
+| **ConditionExpression** | Is the write allowed? | `quantity >= :requested` |
+| **UpdateExpression** | If allowed, what changes? | `SET quantity = quantity - :requested` |
 
-Cả ba phải được thiết kế cùng nhau. Nếu key sai thì điều kiện đúng trên **item sai** cũng là một bug, đặc biệt khi nhiều tenant chung bảng.
+All three must be designed together. If the key is wrong, a valid condition evaluated on the **wrong item** is still a bug—especially in shared multi-tenant tables.
 
-### 2.2. Không nhầm Query filter với điều kiện ghi
+### 2.2. Do Not Confuse Query Filters with Write Conditions
 
-- `KeyConditionExpression` của `Query` lọc theo partition/sort key trong hoạt động đọc.
-- `FilterExpression` của `Query/Scan` lọc kết quả sau bước đọc tương ứng, **không phải điều kiện ghi nguyên tử**.
-- `ConditionExpression` của `PutItem/UpdateItem/DeleteItem` được đánh giá cùng write để chấp nhận hoặc từ chối mutation.
-- `UpdateExpression` mô tả field mutation của `UpdateItem`.
+- `KeyConditionExpression` in `Query` filters by partition/sort key during reads.
+- `FilterExpression` in `Query/Scan` filters results post-read, **not an atomic write condition**.
+- `ConditionExpression` in `PutItem/UpdateItem/DeleteItem` is evaluated alongside the write to accept or reject the mutation.
+- `UpdateExpression` specifies field mutations for `UpdateItem`.
 
-Không lấy `Query` trả một item phù hợp rồi coi `UpdateItem` tiếp theo đã được bảo vệ bởi filter đó.
+Never run a `Query` returning a matching item and treat a subsequent unconditional `UpdateItem` as protected by that filter.
 
-## 3. Conditional writes: ba cách ghi và điều kiện áp dụng
+## 3. Conditional Writes: Three Write APIs and Condition Behavior
 
-| API | Không có condition | Khi có condition |
+| API | Without Condition | With Condition |
 | --- | --- | --- |
-| `PutItem` | Ghi cả item; cùng key có thể thay item cũ | Chỉ thay/tạo nếu điều kiện đúng |
-| `UpdateItem` | Cập nhật thuộc tính; có thể **upsert** item chưa tồn tại | Chỉ cập nhật nếu condition đúng |
-| `DeleteItem` | Xóa item theo key; thiếu item không nhất thiết là lỗi | Chỉ xóa khi condition đúng |
-| `ConditionCheck` trong transaction | Không phải API mutation độc lập | Kiểm tra một item trong `TransactWriteItems` |
+| `PutItem` | Writes entire item; same key can replace old item | Replaces/creates only if condition holds |
+| `UpdateItem` | Updates attributes; can **upsert** a non-existent item | Updates only if condition holds |
+| `DeleteItem` | Deletes item by key; absent item is not automatically an error | Deletes only if condition holds |
+| `ConditionCheck` inside transaction | Not a standalone mutation API | Checks an item inside `TransactWriteItems` |
 
-Một lỗi thường gặp là tưởng `PutItem` tương đương SQL `INSERT` create-only. Thực tế **PutItem không điều kiện có thể thay thế toàn bộ item cùng key**, và các thuộc tính cũ không được gửi lại có thể biến mất. Tương tự, `UpdateItem` không điều kiện có thể khởi tạo item mới với các attributes được set.
+A common mistake is assuming `PutItem` equals SQL create-only `INSERT`. In reality, **an unconditional PutItem can replace the entire item at that key**, dropping old attributes omitted from the request. Likewise, an unconditional `UpdateItem` can create a brand-new item containing only the updated attributes.
 
-### 3.1. Tạo mới khi chưa có key
+### 3.1. Create Only When Key Does Not Exist
 
 ```text
 PutItem:
@@ -101,11 +101,11 @@ PutItem:
   ConditionExpression = attribute_not_exists(#pk)
 ```
 
-Khi đã có item cùng key, điều kiện thất bại và DynamoDB không thực hiện PutItem.
+When an item with that key already exists, the condition fails and DynamoDB rejects the PutItem.
 
-Với composite primary key, `PutItem` vẫn nhắm một item theo cả partition và sort key. Điều kiện `attribute_not_exists(pk)` được đánh giá trên item cụ thể đó; cần truyền **đầy đủ key** và nắm chính sách uniqueness thực tế.
+With a composite primary key, `PutItem` still targets one item by both partition and sort key. `attribute_not_exists(pk)` evaluates on that specific item; supply the **full key** and understand the real uniqueness scope.
 
-### 3.2. Cập nhật khi item đã tồn tại
+### 3.2. Update Only When Item Already Exists
 
 ```text
 UpdateItem:
@@ -114,9 +114,9 @@ UpdateItem:
   UpdateExpression = SET #name = :name
 ```
 
-Condition bảo vệ use case “update-existing”, ngăn tạo partial item khi key chưa tồn tại.
+This condition protects "update-existing" use cases, preventing accidental creation of partial items when the key is missing.
 
-### 3.3. Xóa khi trạng thái phù hợp
+### 3.3. Delete Only in an Expected State
 
 ```text
 DeleteItem:
@@ -125,29 +125,29 @@ DeleteItem:
     attribute_exists(#pk) AND #status = :cancelled
 ```
 
-Lúc này xóa chỉ thành công khi item tồn tại và có trạng thái mong đợi. Nếu hai request cạnh tranh đổi trạng thái, condition được đánh giá khi write áp dụng, không dựa trên một `GetItem` lỗi thời.
+Deletion succeeds only while the item exists and holds the expected status. If two requests race to change status, the condition is evaluated as the write applies, not against a stale `GetItem`.
 
-## 4. `ConditionExpression` dùng được những gì?
+## 4. What Can `ConditionExpression` Express?
 
-DynamoDB hỗ trợ các phép kiểm tra thuộc tính và điều kiện logic qua expression syntax.
+DynamoDB supports attribute checks and logical predicates via expression syntax.
 
-Các nhóm thường dùng:
+Common building blocks:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `attribute_exists(#a)` | Attribute có tồn tại trên item không? |
-| `attribute_not_exists(#a)` | Attribute không tồn tại |
-| `#a = :v`, `#a <> :v` | Bằng/khác |
-| `#a < :v`, `#a <= :v`, `#a > :v`, `#a >= :v` | So sánh theo loại được hỗ trợ |
-| `#a BETWEEN :low AND :high` | Nằm trong khoảng |
-| `#a IN (:v1, :v2)` | Thuộc tập giá trị liệt kê |
-| `begins_with(#a, :prefix)` | Chuỗi/binary bắt đầu bằng prefix |
-| `contains(#a, :member)` | Kiểm tra thành phần phù hợp theo type |
-| `attribute_type(#a, :type)` | Kiểm tra kiểu DynamoDB |
-| `size(#a)` | Kích thước theo type được hỗ trợ |
-| `AND`, `OR`, `NOT`, `(...)` | Ghép điều kiện logic |
+| `attribute_exists(#a)` | Does the attribute exist on the item? |
+| `attribute_not_exists(#a)` | Does the attribute not exist? |
+| `#a = :v`, `#a <> :v` | Equal / not equal |
+| `#a < :v`, `#a <= :v`, `#a > :v`, `#a >= :v` | Comparisons for supported types |
+| `#a BETWEEN :low AND :high` | Within inclusive range |
+| `#a IN (:v1, :v2)` | Member of enumerated values |
+| `begins_with(#a, :prefix)` | String/binary starts with prefix |
+| `contains(#a, :member)` | Checks containment per supported type |
+| `attribute_type(#a, :type)` | Checks DynamoDB attribute type |
+| `size(#a)` | Size per supported type |
+| `AND`, `OR`, `NOT`, `(...)` | Logical combinations |
 
-Ví dụ:
+Example:
 
 ```text
 attribute_exists(#pk)
@@ -156,15 +156,15 @@ AND #version = :expected
 AND #quantity >= :requested
 ```
 
-### 4.1. Condition không phải ngôn ngữ truy vấn tùy ý
+### 4.1. Conditions Are Not an Arbitrary Query Language
 
-`ConditionExpression` của một write chỉ kiểm tra item bị nhắm tới. Không thể viết một condition trong `UpdateItem` rằng “không tồn tại bất kỳ order nào ở mọi partition có cùng email” bằng một câu scan ngầm.
+A write's `ConditionExpression` inspects only the targeted item. You cannot write an `UpdateItem` condition asserting "no order across any partition shares this email" via an implicit scan.
 
-Muốn uniqueness qua item khác, hãy thiết kế một item guard/index chuyên dụng với conditional put, hoặc sử dụng transaction khi cần cập nhật nhiều item nguyên tử.
+For cross-item uniqueness, design a dedicated guard/index item with conditional puts, or use a transaction when multiple items must update atomically.
 
-### 4.2. Phải hiểu missing attribute
+### 4.2. Understand Missing Attributes
 
-`#quantity >= :requested` không đúng nếu quantity chưa tồn tại hoặc type không phù hợp. Nếu cần chỉ thao tác trên item đã tạo hoàn chỉnh, thêm:
+`#quantity >= :requested` evaluates false if quantity does not exist yet or has an incompatible type. To require a fully initialized item, explicitly add:
 
 ```text
 attribute_exists(#pk)
@@ -172,26 +172,26 @@ AND attribute_exists(#quantity)
 AND #quantity >= :requested
 ```
 
-Điều kiện về type/schema nên được kiểm tra/kiểm soát riêng, không lấy một phép so sánh làm hệ thống validation toàn diện.
+Type/schema constraints should be validated and enforced independently rather than relying on a comparison operator as a full schema validator.
 
-### 4.3. `attribute_exists` khác `attribute_type(..., NULL)`
+### 4.3. `attribute_exists` Differs from `attribute_type(..., NULL)`
 
-Trong DynamoDB, một attribute có thể mang type `NULL`. Khi đó:
+In DynamoDB, an attribute can hold type `NULL`. In that state:
 
-- Attribute **có tồn tại** về mặt item document.
-- Giá trị mang kiểu DynamoDB `NULL`.
-- `attribute_not_exists(attribute)` không có nghĩa “giá trị bằng NULL”.
+- The attribute **exists** in the item document.
+- Its value has DynamoDB type `NULL`.
+- `attribute_not_exists(attribute)` does not mean "value equals NULL".
 
-Đừng bê ngữ nghĩa CQL Cassandra `null` (thường mang ý nghĩa xóa cell/tombstone) sang DynamoDB. Nếu muốn bỏ hẳn attribute, dùng `REMOVE` trong update.
+Do not carry Cassandra CQL `null` semantics (which often write cell tombstones/deletes) into DynamoDB. To drop an attribute completely, use `REMOVE` in an update expression.
 
-## 5. Expression attribute names và values: tránh nhầm cú pháp
+## 5. Expression Attribute Names and Values: Avoiding Syntax Pitfalls
 
-DynamoDB expression có placeholders:
+DynamoDB expressions use two placeholder forms:
 
-- `#alias` trỏ đến **tên attribute** trong `ExpressionAttributeNames`.
-- `:placeholder` trỏ đến **giá trị AttributeValue** trong `ExpressionAttributeValues`.
+- `#alias` maps to an **attribute name** in `ExpressionAttributeNames`.
+- `:placeholder` maps to an **`AttributeValue`** in `ExpressionAttributeValues`.
 
-Ví dụ:
+Example:
 
 ```text
 Expression:
@@ -206,35 +206,35 @@ ExpressionAttributeValues:
   ":version" -> {"N":"7"}
 ```
 
-### 5.1. Tại sao nên dùng `#name`?
+### 5.1. Why Use `#name` Aliases?
 
-- Một số tên trùng **reserved words** trong expression grammar.
-- Tên chứa ký tự đặc biệt, dấu chấm hoặc gạch nối cần escape.
-- Đường dẫn nested attribute có cú pháp riêng; alias giúp tránh nhập nhằng.
-- Có thể giữ một quy ước thống nhất cho code generation/query review.
+- Many common words clash with **reserved words** in the expression grammar.
+- Attribute names containing special characters, dots, or hyphens require aliasing.
+- Nested attribute paths have specific syntax; aliases prevent ambiguity.
+- Keeps conventions uniform for code generation and query review.
 
-Ví dụ trường `status` có thể bị xem là từ khóa trong một số ngữ cảnh; dùng `#status` cho chắc chắn và giúp refactor.
+For example, `status` is a reserved keyword in expression contexts; always aliasing to `#status` avoids errors and eases refactoring.
 
-### 5.2. Giá trị không được nối thẳng từ input
+### 5.2. Never Concatenate Values Directly from Input
 
-Không nên tạo expression bằng:
+Never build expressions like:
 
 ```java
 String condition =
     "sku = '" + request.sku() + "' AND status = 'PENDING'";
 ```
 
-DynamoDB expression không giống SQL string literal, nhưng nối input vào expression vẫn gây lỗi cú pháp, ambiguity và mất khả năng kiểm soát. Sử dụng key map và `ExpressionAttributeValues` đã typed.
+DynamoDB expressions do not use SQL string literals anyway, and concatenating user input still causes syntax failures, ambiguity, and loss of control. Always use typed key maps and `ExpressionAttributeValues`.
 
-### 5.3. Tên attribute động phải whitelist
+### 5.3. Dynamic Attribute Names Must Be Whitelisted
 
-Placeholder tên là cách truyền tên vào expression, **không tự bảo đảm field được phép sửa**. Nếu HTTP body chứa `"field":"version"`, không nên để khách hàng tự update version chỉ vì có thể alias thành `#field`.
+Attribute name placeholders pass names into expressions, **they do not authorize editing those fields**. If an HTTP body passes `"field":"version"`, clients must never be allowed to overwrite version merely because the code aliases `#field`.
 
-Xây **allowlist các field mutable**, kiểm tra quyền/tenant và validation trước khi tạo update expression.
+Maintain a **mutable-field allowlist**, enforcing tenant/role authorization and validation before building update expressions.
 
-## 6. AWS SDK for Java 2.x: tạo DynamoDbClient
+## 6. AWS SDK for Java 2.x: Creating `DynamoDbClient`
 
-Ví dụ dùng SDK v2 package `software.amazon.awssdk.services.dynamodb`:
+Example using SDK v2 package `software.amazon.awssdk.services.dynamodb`:
 
 ```java
 import software.amazon.awssdk.regions.Region;
@@ -249,19 +249,19 @@ public final class DynamoClients {
 }
 ```
 
-Đoạn code dùng region làm ví dụ; production cấu hình region theo môi trường. SDK dùng **default credentials provider chain** khi không cung cấp credentials cụ thể; nên ưu tiên IAM role/workload identity hoặc credential source bảo mật, không hardcode access key.
+This snippet uses an example Region; production configures Region from environment settings. The SDK uses the **default credentials provider chain** when no explicit provider is passed; prefer IAM roles/workload identity or secure credential sources, never hardcoded access keys.
 
-Quản lý `DynamoDbClient` theo lifecycle application, dùng chung các request khi phù hợp, đóng khi shutdown:
+Manage `DynamoDbClient` for the application lifecycle, sharing across requests as appropriate and closing on shutdown:
 
 ```java
 try (DynamoDbClient client = DynamoClients.create()) {
-    // Thực thi những ví dụ PutItem/UpdateItem.
+    // Run PutItem/UpdateItem examples.
 }
 ```
 
-Nếu ứng dụng dùng Spring Boot, thường đăng ký client làm bean, không khởi tạo lại trong mỗi HTTP request.
+In Spring Boot applications, register the client as a singleton bean rather than creating one per HTTP request.
 
-### 6.1. Tạo AttributeValue
+### 6.1. Building `AttributeValue`
 
 ```java
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
@@ -279,11 +279,11 @@ AttributeValue active = AttributeValue.builder()
     .build();
 ```
 
-DynamoDB biểu diễn Number trong SDK bằng **chuỗi thập phân**, không phải Java `double` tự động. Với tiền/decimal cần precision, dùng `BigDecimal` và quy định currency/scale hoặc lưu integer minor unit.
+DynamoDB represents Numbers in the SDK using **decimal strings**, not raw Java `double`. For money/decimals needing exact precision, use `BigDecimal` with fixed currency/scale rules or store integer minor units.
 
-## 7. Tạo item có điều kiện bằng `PutItem`
+## 7. Conditional Item Creation with `PutItem`
 
-Khi thực sự muốn create-only, dùng `ConditionExpression`.
+When true create-only semantics are needed, add `ConditionExpression`.
 
 ```java
 import java.util.Map;
@@ -332,13 +332,13 @@ public final class InventoryCreate {
             db.putItem(request);
             return true;
         } catch (ConditionalCheckFailedException e) {
-            return false; // Item tại key này đã có.
+            return false; // Item at this key already exists.
         }
     }
 }
 ```
 
-### 7.1. Tại sao không `GetItem` rồi `PutItem`?
+### 7.1. Why Not `GetItem` Then `PutItem`?
 
 ```java
 // Anti-pattern:
@@ -347,32 +347,32 @@ if (!exists(sku)) {
 }
 ```
 
-Hai request có thể cùng đọc chưa tồn tại và cùng put. Nếu cùng primary key, request sau có thể thay thế nội dung request trước mà không trả duplicate-key error.
+Two concurrent requests can both observe absence and both issue puts. With the same primary key, the second request silently overwrites the first without raising a duplicate-key error.
 
-`attribute_not_exists(#pk)` được kiểm tra tại write path với mutation, loại bỏ race này cho một key.
+`attribute_not_exists(#pk)` is checked on the write path alongside the mutation, eliminating that single-key race.
 
-### 7.2. Trả false có nghĩa gì?
+### 7.2. What Does Returning `false` Mean?
 
-Ví dụ bắt **đúng** `ConditionalCheckFailedException` rồi trả false là hợp lý cho create-only. Nhưng nếu `db.putItem` gặp network timeout/5xx không có kết quả quyết định, **không trả false như thể key chắc chắn đã tồn tại**. Phải phân loại kết quả chưa rõ và đối soát.
+Catching **specifically** `ConditionalCheckFailedException` and returning false fits create-only semantics. Yet if `db.putItem` throws a network timeout/5xx without a decisive answer, **never return false as though the key definitely already existed**. Classify unknown outcomes and reconcile.
 
-### 7.3. Đã tạo item không chứng minh cùng business intent
+### 7.3. Existing Item Does Not Prove Same Business Intent
 
-Nếu retry create-only sau khi attempt đầu commit nhưng response mất, retry nhận condition failed. Nó có thể do chính attempt đầu hoặc một client khác cùng key. Nếu phải bảo đảm một ý định xử lý đúng một lần, lưu `operationId`/payload fingerprint phù hợp, không suy từ item tồn tại rằng cùng intent đã thành công.
+If a create-only retry runs after the first attempt committed while its response was lost, the retry gets condition failed. That could stem either from the initial attempt or from another client claiming the same key. When business rules require once-only intent tracking, persist an `operationId`/payload fingerprint instead of assuming key existence means your intent succeeded.
 
-## 8. `UpdateExpression`: bốn nhóm hành động
+## 8. `UpdateExpression`: Four Action Clauses
 
-`UpdateItem` dùng `UpdateExpression` để sửa một phần attributes của item:
+`UpdateItem` uses `UpdateExpression` to modify a subset of attributes on an item:
 
-| Clause | Hành vi | Ví dụ |
+| Clause | Behavior | Example |
 | --- | --- | --- |
-| **SET** | Gán/tính giá trị thuộc tính | `SET #price = :price` |
-| **REMOVE** | Loại attribute hoặc phần tử list phù hợp | `REMOVE #legacy` |
-| **ADD** | Cộng số hoặc thêm phần tử vào set | `ADD #views :one` |
-| **DELETE** | Loại các phần tử khỏi một **set** | `DELETE #tags :removeTags` |
+| **SET** | Assign/compute attribute values | `SET #price = :price` |
+| **REMOVE** | Delete attributes or list elements | `REMOVE #legacy` |
+| **ADD** | Increment numbers or insert into a set | `ADD #views :one` |
+| **DELETE** | Remove elements from a **set** | `DELETE #tags :removeTags` |
 
-Một expression có thể chứa nhiều loại clause, mỗi action type chỉ xuất hiện tối đa một lần trong expression; trong một clause có thể có nhiều action phân cách bằng dấu phẩy. Không thao tác chồng chéo các document paths gây conflict.
+One expression can combine multiple clause types, each clause type appearing at most once per expression; within a clause, comma-separate multiple actions. Avoid overlapping document paths that conflict.
 
-Ví dụ:
+Example:
 
 ```text
 SET #status = :active, #updatedAt = :now
@@ -381,29 +381,29 @@ ADD #views :one
 DELETE #tags :oldTags
 ```
 
-Đây là bốn loại mutation khác nhau. **DELETE trong UpdateExpression không xóa item**; nó xóa phần tử khỏi một set. Muốn xóa item dùng `DeleteItem`; muốn xóa attribute dùng `REMOVE`.
+These are four distinct mutation actions. **DELETE inside UpdateExpression does not delete the item**; it removes members from a set. To delete an item, use `DeleteItem`; to delete an attribute, use `REMOVE`.
 
-### 8.1. UpdateItem có thể upsert
+### 8.1. `UpdateItem` Can Upsert
 
 ```text
 Key = sku=SKU-404
 UpdateExpression = SET #name = :name
-Không có ConditionExpression
+No ConditionExpression
 ```
 
-Nếu item chưa tồn tại, DynamoDB có thể tạo một item mới với key và attribute được set. Điều này gây **partial item** nếu domain yêu cầu quantity/version nhưng request chỉ cập nhật name.
+If the item does not exist yet, DynamoDB creates a new item containing only the key and the set attribute. This produces a **partial item** if the domain expects quantity/version when only name was patched.
 
-Khi use case yêu cầu chỉ sửa record tồn tại, thêm `attribute_exists(#pk)`.
+When business rules require modifying only existing records, add `attribute_exists(#pk)`.
 
-### 8.2. UpdateItem không phải entity save toàn phần
+### 8.2. `UpdateItem` Is Not Full Entity Replacement
 
-Khác `PutItem` thay thế item, `UpdateItem` chỉ tác động paths liệt kê trong expression. Đây là cơ chế phù hợp cho PATCH ở ứng dụng Java để tránh ghi đè các thuộc tính không liên quan.
+Unlike `PutItem` which replaces the whole item, `UpdateItem` touches only paths named in the expression. That makes it ideal for PATCH semantics in Java applications so unrelated attributes are preserved.
 
-Tuy vậy, partial update **không tự chống mất cập nhật trên cùng một field**, nên cần điều kiện version/expected state khi có concurrency.
+Even so, partial updates **do not automatically prevent lost updates on the same field**, so version/expected-state conditions remain necessary under concurrency.
 
-## 9. `SET`: gán, tính số và khởi tạo có điều kiện
+## 9. `SET`: Assignment, Arithmetic, and Conditional Initialization
 
-Các ví dụ hợp lệ thường gặp:
+Common valid examples:
 
 ```text
 SET #name = :name
@@ -417,57 +417,57 @@ SET #profile.#city = :city
 SET #tags = list_append(if_not_exists(#tags, :emptyList), :newTags)
 ```
 
-### 9.1. `if_not_exists` chỉ là function tính giá trị trong update
+### 9.1. `if_not_exists` Only Computes a Value During Update
 
-`if_not_exists(path, value)` dùng giá trị hiện có nếu attribute path tồn tại, ngược lại dùng fallback. Nó **không phải ConditionExpression** và không từ chối write.
+`if_not_exists(path, value)` evaluates to the existing value if the attribute path exists, otherwise the fallback. It **is not a ConditionExpression** and never rejects writes.
 
 ```text
 SET #count = if_not_exists(#count, :zero) + :one
 ```
 
-Nếu count chưa có, coi count ban đầu là 0 rồi tăng lên 1. Nếu count đã có, tăng từ giá trị hiện tại.
+If count is absent, it starts from 0 and increments to 1. If count already exists, it adds 1 to the current value.
 
-Cần kiểm tra type: nếu `count` đang là String, arithmetic không trở thành hợp lệ chỉ vì có fallback.
+Verify types: if `count` holds a String, arithmetic does not become valid just because a fallback was supplied.
 
-### 9.2. Phép số trên cùng item là nguyên tử
+### 9.2. Arithmetic on the Same Item Is Atomic
 
 ```text
 SET #quantity = #quantity - :qty
 ```
 
-Đây là **một mutation trên server** thay vì Java `GetItem` rồi ghi lượng mới. Với điều kiện `#quantity >= :qty`, nó có thể tránh âm stock do hai requests cạnh tranh.
+This is a **single server-side mutation** rather than Java running `GetItem` then writing a computed number. Paired with condition `#quantity >= :qty`, it prevents negative inventory across competing requests.
 
-### 9.3. `list_append` khác thêm vào set
+### 9.3. `list_append` Differs from Set Addition
 
-`list_append(list1, list2)` nối **List** theo thứ tự. Nếu phần tử trùng, list có thể chứa trùng. Một DynamoDB String Set không cho các phần tử trùng theo semantics set, và thêm vào set dùng `ADD` với giá trị set.
+`list_append(list1, list2)` concatenates **Lists** in order. Duplicate elements remain duplicated in a List. A DynamoDB String Set disallows duplicates by set semantics, and adding to a set uses `ADD` with a set value.
 
-Nếu một danh sách cứ tăng vô hạn, nên cân nhắc item size limit và query model khác; append list không phải message queue bền vững có thể stream vô hạn.
+If a list grows without bound, account for the item size limit and consider another query model; appending to a list is not an unbounded durable message queue.
 
-### 9.4. Nested map update
+### 9.4. Nested Map Updates
 
 ```text
 SET #profile.#city = :city
 ```
 
-Các path phải có cấu trúc map cha phù hợp; không mặc định DynamoDB sẽ tự tạo mọi cấp map trung gian chưa tồn tại. Với parent map chưa có, cần tạo map cha trước hoặc thiết kế update expression phù hợp, tránh lỗi validation.
+Parent map structures must exist in the path; do not assume DynamoDB creates arbitrary missing intermediate maps automatically. When parent maps might be absent, create the parent map first or structure update expressions appropriately to avoid validation errors.
 
-## 10. `ADD`: bộ đếm và DynamoDB Set
+## 10. `ADD`: Counters and DynamoDB Sets
 
-`ADD` hỗ trợ cộng giá trị Number hoặc thêm phần tử vào set theo ngữ nghĩa được hỗ trợ. Ví dụ:
+`ADD` increments Number values or adds elements to sets per supported semantics. Example:
 
 ```text
 ADD #viewCount :one
 ```
 
-Với count chưa tồn tại, phép ADD Number coi giá trị ban đầu là 0. Nếu item chưa có, lệnh có thể **tạo item** trừ khi có condition ngăn upsert.
+If count does not exist yet, Number ADD treats the initial value as 0. If the item itself does not exist, the command can **create the item** unless a condition prevents upserts.
 
-Thêm một tag vào string set:
+Adding tags to a string set:
 
 ```text
 ADD #labels :newLabels
 ```
 
-Với `:newLabels` là DynamoDB String Set:
+Where `:newLabels` is a DynamoDB String Set:
 
 ```java
 AttributeValue labels = AttributeValue.builder()
@@ -475,49 +475,49 @@ AttributeValue labels = AttributeValue.builder()
     .build();
 ```
 
-Không dùng `ADD` để thêm phần tử một cách trực tiếp vào DynamoDB List; List có update/index/list_append khác.
+Never use `ADD` to append elements to a DynamoDB List; Lists use `SET` with indexes or `list_append`.
 
-### 10.1. Hạn chế của ADD
+### 10.1. Limitations of `ADD`
 
-`ADD` áp dụng cho kiểu Number và set theo các ràng buộc DynamoDB, và chỉ hỗ trợ **top-level attribute**. Không dùng `ADD #profile.#visits :one` cho nested map path; muốn thao tác số nested path có thể dùng `SET` và arithmetic với path hợp lệ.
+`ADD` applies only to Number and set types within DynamoDB constraints, and supports **top-level attributes only**. Do not write `ADD #profile.#visits :one` on a nested map path; for nested numeric counters, use `SET` with arithmetic on a valid path.
 
-Không dùng `ADD` với item vượt giới hạn kích thước hoặc set rỗng; DynamoDB không cho lưu empty set.
+Do not use `ADD` when the item exceeds size limits or with empty sets; DynamoDB disallows storing empty sets.
 
-### 10.2. Atomic counter không giải quyết retry sau timeout
+### 10.2. Atomic Counters Do Not Solve Timeout Retries
 
-`ADD #views :one` tránh lost update do hai client cùng tăng, nhưng nếu command được áp dụng rồi ACK mất và Java gửi lại, số đếm có thể tăng **hai lần cho cùng một intent**.
+`ADD #views :one` prevents lost increments between two concurrent clients, yet if the write succeeds, its ACK is lost, and Java retries, the counter increments **twice for a single business intent**.
 
-Atomicity của command và idempotency của **business operation** là hai vấn đề riêng.
+Command atomicity and **business-operation idempotency** are separate concerns.
 
-## 11. `REMOVE`, `DELETE` và kiểu `NULL`
+## 11. `REMOVE`, `DELETE`, and the `NULL` Type
 
-### 11.1. Xóa thuộc tính bằng REMOVE
+### 11.1. Deleting Attributes with `REMOVE`
 
 ```text
 REMOVE #legacyFlag
 ```
 
-Sau mutation, attribute đó không còn trong item. Điều kiện `attribute_not_exists(#legacyFlag)` có thể được dùng để kiểm tra trạng thái vắng mặt trong một write khác.
+After the mutation, the attribute is gone from the item. `attribute_not_exists(#legacyFlag)` can subsequently assert its absence in another write.
 
-### 11.2. Loại phần tử của set bằng DELETE
+### 11.2. Removing Set Elements with `DELETE`
 
 ```text
 DELETE #labels :oldLabels
 ```
 
-`:oldLabels` phải có kiểu set tương thích (ví dụ String Set). Nó không phải `DeleteItem`, và không dùng để xóa một attribute String, Map hay List.
+`:oldLabels` must have a compatible set type (e.g., String Set). This is not `DeleteItem`, and cannot delete a String, Map, or List attribute.
 
-### 11.3. Loại phần tử List theo chỉ số có thể làm dịch index
+### 11.3. Removing List Elements by Index Can Shift Indexes
 
 ```text
 REMOVE #items[2]
 ```
 
-Khi xóa phần tử List tại index, các phần tử còn lại có thể dịch vị trí. Nếu client A/B dùng index đã đọc từ trước để xóa phần tử, có nguy cơ xóa **sai logical entry** sau khi list được sửa đồng thời. Để quản lý tập thực thể có ID, một item cho mỗi entry hoặc map keyed-by-ID thường dễ an toàn hơn list index tùy ý.
+Removing a List element by index shifts remaining element positions. If clients A and B delete by previously read indexes concurrently, one risks deleting **the wrong logical entry**. For collections of entities with IDs, modeling one item per entry or a map keyed by ID is usually safer than arbitrary list indexes.
 
-### 11.4. NULL khác attribute absent
+### 11.4. `NULL` Differs from an Absent Attribute
 
-DynamoDB hỗ trợ AttributeValue mang kiểu `NULL`:
+DynamoDB supports `AttributeValue` of type `NULL`:
 
 ```java
 AttributeValue explicitNull = AttributeValue.builder()
@@ -525,24 +525,24 @@ AttributeValue explicitNull = AttributeValue.builder()
     .build();
 ```
 
-Trong DynamoDB, lưu `NULL` **không đồng nghĩa** xóa attribute. Phải phân biệt:
+In DynamoDB, storing `NULL` **is not** deleting an attribute. Distinguish:
 
-| Ý định | Biểu diễn |
+| Intent | Representation |
 | --- | --- |
-| Field không được gửi trong PATCH | Không phát update cho field |
-| Field được xóa | `REMOVE #field` |
-| Field tồn tại với kiểu NULL | `SET #field = :typedNull` |
-| Item bị xóa | `DeleteItem` |
+| Field omitted in PATCH | Emit no update for the field |
+| Field deleted | `REMOVE #field` |
+| Field present with NULL type | `SET #field = :typedNull` |
+| Item deleted | `DeleteItem` |
 
-Sự khác nhau này quan trọng khi chuyển đổi từ MongoDB (BSON Null, `$unset`), Cassandra (null mutation thường tạo tombstone) và Redis (key expiry/delete).
+This distinction matters when coming from MongoDB (BSON Null vs `$unset`), Cassandra (null mutations creating tombstones), and Redis (key expiry/deletion).
 
-## 12. Kết hợp condition và update để trừ tồn kho an toàn
+## 12. Combining Conditions and Updates for Safe Stock Deduction
 
-Đây là use case trung tâm:
+Here is the core use case:
 
-> Trừ `requested` đơn vị SKU-101 chỉ khi item tồn tại, trạng thái ACTIVE, tồn kho đủ và version đúng; tăng version cùng lúc để bảo vệ concurrent updates.
+> Deduct `requested` units of SKU-101 only when the item exists, status is ACTIVE, stock is sufficient, and version matches; increment version simultaneously to guard against concurrent updates.
 
-CQL-style pseudo expression:
+Pseudo-expression style:
 
 ```text
 Key:
@@ -560,15 +560,15 @@ UpdateExpression:
       #updatedAt = :now
 ```
 
-Kiểm tra điều kiện và thay đổi các attributes ở **cùng một item** là nguyên tử. Hai requests cùng expectedVersion=7 không thể đồng thời cùng áp dụng thành công nếu chúng cạnh tranh trên chính item và một write đã tăng version.
+Evaluating the condition and mutating attributes on **the same item** is atomic. Two requests both sending expectedVersion=7 cannot both succeed if they contend on that item and the winner bumps version.
 
-Tuy nhiên:
+Note however:
 
-- Nếu initial quantity=10 và hai request đều đặt `expectedVersion=7`, chỉ một có thể thành công. Đây là optimistic concurrency chứ không phải giới hạn tự nhiên về số người mua.
-- Nếu hệ cho phép trừ nhiều request song song mà không cần version read trước, có thể chỉ cần condition `quantity >= :qty` và decrement atomic, cộng với idempotency theo order ID.
-- Điều kiện không kiểm tra một **Order item khác** trừ khi dùng transaction. Stock update và tạo order riêng có thể lệch nếu thiếu workflow.
+- If initial quantity=10 and two requests both send `expectedVersion=7`, only one succeeds. That is optimistic concurrency, not a natural cap on distinct buyers.
+- If the system allows concurrent deductions without reading version first, condition `quantity >= :qty` with atomic decrement plus order-ID idempotency may suffice.
+- The condition does not inspect a **separate Order item** unless wrapped in a transaction. Independent stock updates and order creation can diverge without a workflow.
 
-### 12.1. SDK v2: UpdateItem request đầy đủ
+### 12.1. SDK v2: Complete `UpdateItem` Request
 
 ```java
 import java.time.Instant;
@@ -636,9 +636,9 @@ public final class StockUpdates {
 }
 ```
 
-Ở đây timestamp do client gửi chỉ làm metadata `updatedAt`; không dùng timestamp hệ thống của Java để thay optimistic version/condition. Nếu nhiều clients cần deadline/sequence nghiệp vụ, phải quy định thời gian và version có thẩm quyền.
+Here the client-generated timestamp only populates metadata `updatedAt`; never use Java system clocks in place of optimistic versions/conditions. If multiple clients need authoritative deadlines/sequences, define an authoritative clock and versioning scheme.
 
-### 12.2. Lấy giá trị đã ghi từ response
+### 12.2. Reading Back Updated Values from the Response
 
 ```java
 UpdateItemResponse response = StockUpdates.reserve(
@@ -654,13 +654,13 @@ long versionAfter = Long.parseLong(
 );
 ```
 
-`ReturnValue.ALL_NEW` yêu cầu trả toàn item sau update. Khi cần giảm dữ liệu trả về, dùng `UPDATED_NEW` để lấy những attributes đã sửa, hoặc `NONE` nếu không cần readback; không mặc định response luôn có attributes khi chưa cấu hình returnValues.
+`ReturnValue.ALL_NEW` requests the full item post-update. To shrink returned data, use `UPDATED_NEW` for modified attributes only, or `NONE` when readback is unnecessary; never assume response attributes exist without setting returnValues.
 
-Đừng đọc lại bằng một `GetItem` eventually consistent rồi coi kết quả đó là bằng chứng mạnh hơn response mutation.
+Never follow up with an eventually consistent `GetItem` and treat its result as stronger evidence than the mutation response.
 
-## 13. Hiểu đúng `ConditionalCheckFailedException`
+## 13. Properly Understanding `ConditionalCheckFailedException`
 
-Khi condition không thỏa, DynamoDB không áp dụng mutation và thường báo lỗi điều kiện:
+When the condition fails, DynamoDB leaves the item unchanged and raises a conditional failure:
 
 ```java
 import software.amazon.awssdk.services.dynamodb.model
@@ -669,12 +669,12 @@ import software.amazon.awssdk.services.dynamodb.model
 try {
     db.updateItem(request);
 } catch (ConditionalCheckFailedException failed) {
-    // Điều kiện của mutation không thỏa.
-    // Không phải lỗi mất kết nối hay timeout.
+    // Mutation condition did not hold.
+    // Not a connection loss or timeout error.
 }
 ```
 
-Về mặt nghiệp vụ, một expression:
+Business-wise, an expression:
 
 ```text
 attribute_exists(#pk)
@@ -683,51 +683,51 @@ AND #quantity >= :qty
 AND #version = :expected
 ```
 
-có thể thất bại vì **nhiều nguyên nhân**:
+can fail for **several reasons**:
 
-- Item chưa tồn tại.
-- Status không phải ACTIVE.
-- Quantity không đủ.
-- Version đã được request khác thay đổi.
-- Schema của item không phù hợp với giả định.
-- Attribute bị xóa hoặc có type ngoài miền mong đợi.
+- The item does not exist.
+- Status is not ACTIVE.
+- Quantity is insufficient.
+- Version was already updated by another request.
+- Item schema differs from assumptions.
+- An attribute was removed or holds an unexpected type.
 
-`ConditionalCheckFailedException` chỉ chứng minh **toàn điều kiện không thỏa**, không tự cho biết mệnh đề nào thất bại.
+`ConditionalCheckFailedException` proves only that **the entire condition evaluated false**, without identifying which clause failed.
 
-### 13.1. Không đoán nguyên nhân dựa trên thứ tự AND
+### 13.1. Do Not Guess the Reason from `AND` Clause Order
 
 ```text
 attribute_exists(#pk) AND #quantity >= :qty
 ```
 
-DynamoDB không hứa sẽ đánh giá theo cách tạo ra một “mã lỗi mệnh đề đầu tiên” cho Java. Đừng map thất bại thành `NOT_FOUND` chỉ vì `attribute_exists` đứng đầu, hoặc `OUT_OF_STOCK` vì phép quantity đứng trước.
+DynamoDB does not promise short-circuit evaluation producing a "first failing clause error code" for Java. Never map failures to `NOT_FOUND` just because `attribute_exists` appears first, or `OUT_OF_STOCK` because quantity came first.
 
-Cần chọn:
+Choose among:
 
-1. Trả **409 Conflict** chung nếu domain cho phép.
-2. Đọc bổ sung để trả thông tin UX, nhưng ghi rõ kết quả đọc có thể thay đổi ngay sau đó.
-3. Tách các business outcomes bằng cách tổ chức data model/protocol cho phù hợp.
-4. Dùng thông tin item cũ khi API hỗ trợ và đáp ứng chính sách bảo mật.
+1. Returning a generic **409 Conflict** if the domain permits.
+2. Performing a follow-up read for UX details, noting state may have moved again immediately afterward.
+3. Separating business outcomes via data model/protocol design.
+4. Inspecting old item attributes when API-supported and security-permitted.
 
-### 13.2. Đọc lại sau condition failed có race
+### 13.2. Re-Reading After a Condition Failure Still Has Races
 
-Một flow:
+Flow:
 
 ```text
-T1: UpdateItem thất bại vì version mismatch
-T2: Writer khác xóa item
-T3: Java GetItem thấy không tồn tại
+T1: UpdateItem fails due to version mismatch
+T2: Another writer deletes the item
+T3: Java GetItem observes item absent
 ```
 
-Lúc T1 điều kiện có thể thất bại do version, nhưng lúc T3 lại thấy item thiếu. GetItem bổ sung giúp quan sát **trạng thái hiện tại theo read consistency**, không chứng minh chính xác nguyên nhân ở thời điểm condition fail.
+At T1 the failure may have been version mismatch, while at T3 the item is gone. Follow-up GetItem shows **current state under its read consistency**, not guaranteed proof of what caused the failure at T1.
 
-### 13.3. Condition failure khác timeout sau gửi
+### 13.3. Condition Failure Differs from Post-Send Timeout
 
-Nếu nhận `ConditionalCheckFailedException` từ thao tác đúng item, có bằng chứng condition không thỏa và mutation đó không được áp dụng. Nhưng nếu gặp network timeout ở client, không chắc server chưa thực hiện. Hai loại lỗi phải được map thành trạng thái khác nhau.
+Receiving `ConditionalCheckFailedException` for the target item confirms the condition failed and that specific mutation did not apply. On a client network timeout, however, you cannot be sure the server did not execute it. Map these two failure modes to distinct states.
 
-## 14. Trả lại item cũ khi condition thất bại
+## 14. Returning the Old Item on Condition Failure
 
-DynamoDB hỗ trợ tham số `ReturnValuesOnConditionCheckFailure` cho các API phù hợp, giúp yêu cầu trả item cũ khi điều kiện không thỏa:
+DynamoDB supports `ReturnValuesOnConditionCheckFailure` on applicable APIs to request the existing item when a condition fails:
 
 ```java
 import software.amazon.awssdk.services.dynamodb.model
@@ -745,7 +745,7 @@ UpdateItemRequest request = UpdateItemRequest.builder()
         "#version", "version"
     ))
     .expressionAttributeValues(Map.of(
-        ":newName", AttributeValue.builder().s("Áo navy").build(),
+        ":newName", AttributeValue.builder().s("Navy shirt").build(),
         ":expected", AttributeValue.builder().n("7").build()
     ))
     .returnValuesOnConditionCheckFailure(
@@ -754,30 +754,30 @@ UpdateItemRequest request = UpdateItemRequest.builder()
     .build();
 ```
 
-Khi điều kiện thất bại, response exception có thể chứa item ở thời điểm kiểm tra theo capability/API cụ thể. Điều này giảm nhu cầu gọi thêm một GetItem chỉ để biết dữ liệu cũ trong tình huống conflict.
+When the condition fails, the exception response can carry the item at evaluation time per API/capability rules. This avoids an extra GetItem round-trip just to inspect stale values on conflict.
 
-### 14.1. Không phải lúc nào cũng được trả item
+### 14.1. An Item Is Not Always Returned
 
-- Phải thực sự bật option đúng request.
-- Dữ liệu trả về phụ thuộc tình trạng item và hỗ trợ API/SDK.
-- Quyền/IAM và chính sách kiểm soát quyền đọc dữ liệu phải phù hợp.
-- Một item chứa PII, credential metadata hoặc thuộc tính nhạy cảm không nên được trả toàn bộ ra HTTP response.
-- Không dùng dữ liệu trong exception làm bằng chứng một command trước đó **cùng operation ID** đã commit.
+- The option must be explicitly enabled on the request.
+- Returned data depends on item presence and API/SDK support.
+- IAM permissions and read authorization policies must permit seeing that data.
+- Items holding PII, credential metadata, or sensitive attributes must never be leaked raw in HTTP responses.
+- Never treat item data inside the exception as proof that a prior command **with the same operation ID** was the one that committed.
 
-### 14.2. `ALL_OLD` của failure khác `ALL_NEW` của success
+### 14.2. Failure `ALL_OLD` vs Success `ALL_NEW`
 
-| Tham số | Thời điểm dùng | Mục đích |
+| Parameter | When Used | Purpose |
 | --- | --- | --- |
-| `ReturnValues.ALL_NEW` | Update thành công | Lấy trạng thái item sau mutation |
-| `ReturnValues.UPDATED_NEW` | Update thành công | Lấy các attributes đã được thay đổi |
-| `ReturnValues.ALL_OLD` | Các API phù hợp, khi thành công | Trả item trước mutation tùy thao tác |
-| `ReturnValuesOnConditionCheckFailure.ALL_OLD` | Điều kiện thất bại | Lấy item cũ khi API hỗ trợ |
+| `ReturnValues.ALL_NEW` | Update succeeds | Get full item state after mutation |
+| `ReturnValues.UPDATED_NEW` | Update succeeds | Get only modified attributes |
+| `ReturnValues.ALL_OLD` | Supported APIs, on success | Return pre-mutation item per operation |
+| `ReturnValuesOnConditionCheckFailure.ALL_OLD` | Condition fails | Inspect old item where API supports |
 
-Không gán `ReturnValues.ALL_NEW` vào tình huống failed condition rồi mong có dữ liệu “sau write”, vì write không được áp dụng.
+Do not expect `ReturnValues.ALL_NEW` to return "post-write" data on a failed condition, because no write occurred.
 
-## 15. Version CAS: ngăn lost update trên một item
+## 15. Version CAS: Preventing Lost Updates on an Item
 
-Một trạng thái đơn hàng:
+An order state:
 
 ```json
 {
@@ -790,15 +790,15 @@ Một trạng thái đơn hàng:
 }
 ```
 
-Hai request đều đọc version=7. Request A muốn `PAID`, request B muốn `CANCELLED`. Nếu chỉ:
+Two requests both read version=7. Request A wants `PAID`, request B wants `CANCELLED`. If the update only runs:
 
 ```text
 SET #status = :status
 ```
 
-thì write đến sau có thể ghi đè status của write trước.
+then the later write overwrites the earlier status.
 
-Một CAS:
+A CAS update:
 
 ```text
 ConditionExpression:
@@ -811,28 +811,28 @@ UpdateExpression:
       #version = #version + :one
 ```
 
-Chỉ một request có thể thắng version 7. Request còn lại phải nhận conflict hoặc đọc lại và quyết định nghiệp vụ mới.
+Only one request can win version 7. The losing request receives a conflict and must re-read and decide its next business step.
 
-### 15.1. Đừng để client tự chọn version mới tùy tiện
+### 15.1. Never Let Clients Pick Arbitrary New Versions
 
-Version nên do application source controlled, tăng có điều kiện:
+Versions should be controlled by the application source, incremented conditionally:
 
 ```text
 expectedVersion = 7
 newVersion = 8
 ```
 
-Không cho HTTP request trực tiếp `SET version=999999`; nếu user có thể nhảy version, optimistic locking sẽ mất ý nghĩa.
+Never let HTTP requests send `SET version=999999` directly; allowing arbitrary version jumps breaks optimistic locking.
 
-Có thể dùng biểu thức:
+Prefer:
 
 ```text
 SET #version = #version + :one
 ```
 
-sau condition `#version = :expected`, thay vì client ghi thẳng số next. Cần định nghĩa giới hạn miền Number và cách migration khi item cũ chưa có version.
+guarded by `#version = :expected`, instead of clients passing raw next values. Define Number bounds and a migration policy when legacy items lack a version attribute.
 
-### 15.2. ABA khi xóa rồi tạo lại cùng key
+### 15.2. ABA Problem When Deleting and Recreating the Same Key
 
 ```text
 ORDER#701 status=PENDING, version=7
@@ -841,20 +841,20 @@ ORDER#701 status=PENDING, version=7
 -> CREATE ORDER#701 status=PENDING, version=7
 ```
 
-Một stale client với expectedVersion=7 có thể bị nhầm hai vòng đời là một nếu không có generation/creation identity hoặc quy tắc cấm tái sử dụng key.
+A stale client carrying expectedVersion=7 can confuse two distinct lifecycles unless a creation/generation identity exists or key reuse is prohibited.
 
-Nếu business ID được tái tạo, thêm `generationId` bất biến cho vòng đời và điều kiện kiểm tra cả generation+version, hoặc dùng tombstone/ledger bảo vệ quyết định tái tạo.
+If business IDs can be recreated, add an immutable `generationId` per lifecycle and check both generation+version, or use tombstones/ledgers to guard recreation.
 
-### 15.3. Version CAS và idempotency giải quyết hai câu hỏi
+### 15.3. Version CAS and Idempotency Answer Different Questions
 
-- Version: “Có ai sửa item kể từ khi tôi đọc không?”
-- Operation ID: “Ý định **cụ thể này** đã được áp dụng chưa?”
+- Version: "Did anyone modify this item since I read it?"
+- Operation ID: "Has **this specific intent** already been applied?"
 
-Sau timeout, retry CAS version 7 có thể trả condition failed vì **chính attempt đầu** đã nâng version lên 8. Không trả conflict chắc chắn khi chưa xác định được operation nào đã thắng.
+After a timeout, retrying CAS version 7 can fail condition checks because **the first attempt itself** already bumped version to 8. Never return a definitive conflict until verifying which operation won.
 
-## 16. Chuyển trạng thái có điều kiện (state machine)
+## 16. Conditional State Transitions (State Machine)
 
-Một đơn hàng có thể có transition hợp lệ:
+An order has valid transitions:
 
 ```mermaid
 flowchart LR
@@ -864,13 +864,13 @@ flowchart LR
     S -->|Deliver| D["DELIVERED"]
 ```
 
-Không nên cho client sửa status tùy ý:
+Never let clients mutate status arbitrarily:
 
 ```text
 SET #status = :delivered
 ```
 
-Nếu đây là lệnh `deliver`, condition cần diễn đạt **precondition hợp lệ**:
+For a `deliver` command, the condition must state the **valid precondition**:
 
 ```text
 ConditionExpression:
@@ -884,22 +884,22 @@ UpdateExpression:
       #deliveredAt = :now
 ```
 
-Nếu người dùng đã cancel, transition không được áp dụng. Nếu một worker khác đã deliver, lệnh retry cần xác định có phải cùng operation ID hay không.
+If the user already cancelled, the transition is rejected. If another worker already delivered, a retry must determine whether it carries the same operation ID.
 
-### 16.1. Vì sao condition nên gắn với domain?
+### 16.1. Why Conditions Should Tie to Domain Semantics
 
-Một business command khác nhau cần precondition khác nhau. `attribute_exists` chỉ ngăn tự tạo item, **không ngăn trạng thái SHIPPED quay lại PENDING**.
+Different business commands require different preconditions. `attribute_exists` only blocks creating missing items—**it does not block SHIPPED from reverting to PENDING**.
 
 - Confirm: PENDING → CONFIRMED.
-- Cancel: PENDING → CANCELLED, hoặc policy khác nếu đã CONFIRMED.
+- Cancel: PENDING → CANCELLED, or another policy once CONFIRMED.
 - Ship: CONFIRMED → SHIPPED.
 - Deliver: SHIPPED → DELIVERED.
 
-Đặt precondition tại **write request** để tránh race giữa các command.
+Enforce preconditions directly on the **write request** to avoid command races.
 
-### 16.2. Thay đổi nhiều field của cùng item là nguyên tử
+### 16.2. Mutating Multiple Fields on One Item Is Atomic
 
-Một `UpdateItem` có thể:
+A single `UpdateItem` can run:
 
 ```text
 SET #status = :shipped,
@@ -908,38 +908,38 @@ SET #status = :shipped,
 REMOVE #temporaryHold
 ```
 
-Nếu condition đúng, các mutation này thuộc cùng item write. Không cần ba requests riêng tạo trạng thái trung gian (status đã SHIPPED nhưng shippedAt chưa ghi).
+When the condition passes, all mutations belong to the same item write. You do not need three separate requests that risk intermediate states (status SHIPPED without shippedAt).
 
-Đây là ưu thế quan trọng của update expression khi aggregate được lưu **trong một item**.
+This is a major advantage of update expressions when an aggregate fits **inside one item**.
 
-## 17. Thiết kế idempotency cho write có thể retry
+## 17. Designing Idempotency for Retryable Writes
 
-Có hai điều thường bị lẫn:
+Two concepts often get mixed up:
 
-- **Atomicity:** một lần ghi kiểm tra và thay đổi item không bị các write cạnh tranh xen giữa.
-- **Idempotency:** gửi lại cùng ý định không tạo thêm effect, kể cả sau timeout hoặc failover.
+- **Atomicity:** a single write checks conditions and mutates the item without concurrent writes interleaving.
+- **Idempotency:** resending the same intent applies no extra side effects, even after timeouts or failovers.
 
-Ví dụ:
+Example:
 
 ```text
 Request op-701: reserve 2 units
-DynamoDB UpdateItem thành công
-HTTP/TCP response bị mất
-Gateway retry cùng request
+DynamoDB UpdateItem succeeds
+HTTP/TCP response lost
+Gateway retries same request
 ```
 
-Nếu câu update chỉ có:
+If the update is only:
 
 ```text
 SET #quantity = #quantity - :two
 Condition: #quantity >= :two
 ```
 
-thì retry có thể trừ tiếp 2 đơn vị nếu quantity vẫn đủ.
+then the retry will deduct 2 more units whenever stock remains sufficient.
 
-### 17.1. Một marker `lastOperationId` có giới hạn
+### 17.1. Limitations of a Single `lastOperationId` Marker
 
-Bạn có thể đặt cùng item:
+You could store on the item:
 
 ```text
 Condition:
@@ -951,20 +951,20 @@ Update:
       #lastOp = :operationId
 ```
 
-Cách này chỉ kiểm tra **operation gần nhất**, không đủ nếu nhiều operation khác xen vào:
+This checks only the **most recent operation**, failing when another operation interleaves:
 
 ```text
 op-701 applied
-op-702 applied, ghi đè lastOp
-op-701 retry
--> lastOp giờ là op-702, phép kiểm tra có thể cho op-701 chạy lại
+op-702 applied, overwrites lastOp
+op-701 retried
+-> lastOp is now op-702, so check lets op-701 run again
 ```
 
-Chỉ dùng marker cuối nếu domain thật sự bảo đảm không có intent xen kẽ trong cửa sổ retry, và đã chứng minh điều đó. Phần lớn API cần cơ chế mạnh hơn.
+Use a single last-operation marker only when the domain strictly guarantees no concurrent operations within the retry window and that invariant is proven. Most APIs need stronger tracking.
 
-### 17.2. Ledger theo operation ID
+### 17.2. Ledger Keyed by Operation ID
 
-Một pattern:
+A pattern:
 
 ```text
 Inventory:
@@ -982,41 +982,41 @@ OperationLog:
   createdAt    = ...
 ```
 
-Khi retry:
+On retry:
 
-1. Dùng **cùng operationId**.
-2. Nếu ledger đã có, kiểm tra request hash, trả kết quả trước đó thay vì apply lại.
-3. Nếu chưa có, thực hiện reserve+ghi ledger **nguyên tử** bằng transaction phù hợp.
-4. Khi timeout, tra ledger theo mức nhất quán phù hợp và có phương án `UNKNOWN` nếu vẫn chưa xác minh.
-5. Quy định retention của ledger lớn hơn cửa sổ retry/reconciliation.
+1. Reuse the **same operationId**.
+2. If the ledger entry exists, verify the request hash and return the prior result instead of re-applying.
+3. If absent, execute reserve + ledger insert **atomically** via an appropriate transaction.
+4. On timeout, query the ledger with appropriate consistency, returning `UNKNOWN` if still unverified.
+5. Set ledger retention longer than the retry/reconciliation window.
 
-Điểm then chốt: Nếu reserve được thực hiện **trước**, rồi ghi ledger sau bằng hai writes rời rạc, hệ có thể mất ACK ở giữa và không có bằng chứng. Cần transaction hoặc data model một item được chứng minh.
+Crucial point: executing reserve **first** and writing the ledger afterward as two separate writes leaves a gap where crashes lose proof. Use a transaction or a proven single-item model.
 
-### 17.3. Không dùng request hash để thay operation ID
+### 17.3. Never Replace Operation ID with Request Hash
 
-Hai ý định hợp lệ có thể có payload giống hệt (đặt mua hai lần 1 chiếc SKU-101). Chỉ dùng hash payload làm key idempotency sẽ gộp sai hai yêu cầu. Operation ID cần đại diện cho **một intent duy nhất**, còn payload hash dùng để phát hiện cùng ID nhưng nội dung khác.
+Two legitimate intents can have identical payloads (ordering 1 unit of SKU-101 twice). Hashing only the payload as the idempotency key erroneously merges two distinct orders. Operation ID identifies **one unique intent**, while payload hash detects reusing the same ID with altered parameters.
 
-## 18. `TransactWriteItems`: khi điều kiện và cập nhật nằm trên nhiều item
+## 18. `TransactWriteItems`: When Conditions and Updates Span Multiple Items
 
-DynamoDB hỗ trợ các transactional write actions trong `TransactWriteItems`, gồm `Put`, `Update`, `Delete`, `ConditionCheck`. Một transaction có thể kết hợp nhiều item/bảng trong **cùng account và Region** theo giới hạn API.
+DynamoDB supports transactional write actions in `TransactWriteItems`: `Put`, `Update`, `Delete`, and `ConditionCheck`. A transaction can span multiple items/tables within **the same account and Region** per API limits.
 
-Ví dụ cần đồng thời:
+Suppose you must simultaneously:
 
-- Trừ tồn kho item `Inventory/SKU-101` nếu đủ.
-- Tạo item `OperationLog/op-701` nếu chưa có.
+- Deduct stock on `Inventory/SKU-101` if sufficient.
+- Create `OperationLog/op-701` if absent.
 
 ```mermaid
 flowchart TD
     REQ["Reserve op-701"] --> TX["TransactWriteItems"]
     TX --> C1["Update Inventory, condition quantity>=2"]
     TX --> C2["Put OperationLog, condition missing"]
-    C1 --> DEC{"Mọi condition hợp lệ?"}
+    C1 --> DEC{"All conditions valid?"}
     C2 --> DEC
-    DEC -->|Có| ALL["Commit cả hai changes"]
-    DEC -->|Không| NONE["Transaction bị hủy, không commit từng phần"]
+    DEC -->|Yes| ALL["Commit both changes"]
+    DEC -->|No| NONE["Transaction canceled, no partial commit"]
 ```
 
-### 18.1. Ví dụ AWS SDK Java 2.x
+### 18.1. AWS SDK for Java 2.x Example
 
 ```java
 import java.util.List;
@@ -1104,94 +1104,94 @@ public static void reserveWithLedger(
 }
 ```
 
-**Giả định:** hai bảng `Inventory` (key `sku`) và `OperationLog` (key `operationId`) đã được tạo, và operationId đáp ứng các ràng buộc của `ClientRequestToken`. `nowIsoUtc` cùng `requestHash` phải **ổn định qua retry** của một ý định; không sinh timestamp mới trong mỗi retry rồi gửi lại token cũ với payload khác.
+**Assumptions:** tables `Inventory` (key `sku`) and `OperationLog` (key `operationId`) exist, and operationId meets `ClientRequestToken` constraints. `nowIsoUtc` and `requestHash` must remain **stable across retries** of one intent; never generate a fresh timestamp on retry and resend an old token with a changed payload.
 
-Code minh họa thiết kế, không bao gồm exception mapping, validation toàn diện, quota/region config, retry/reconciliation và schema migration.
+This snippet illustrates design only, omitting exception mapping, exhaustive validation, quota/region setup, retry/reconciliation, and schema migrations.
 
-### 18.2. Nếu transaction đã thành công mà ACK mất?
+### 18.2. What If the Transaction Succeeded and the ACK Was Lost?
 
-Trong cửa sổ idempotency của `ClientRequestToken`, một lời gọi lại **cùng token và tham số giống hệt** có cơ chế deduplicate của TransactWriteItems. Nếu payload khác nhưng token trùng trong cửa sổ, API có thể báo `IdempotentParameterMismatch`.
+Within `ClientRequestToken`'s idempotency window, retrying **with the same token and identical parameters** uses TransactWriteItems' built-in deduplication. Reusing a token with changed parameters inside the window can return `IdempotentParameterMismatch`.
 
-Bên ngoài cửa sổ được hỗ trợ, token không tạo bảo đảm vĩnh viễn. Item `OperationLog` vẫn là bằng chứng cần đối soát, có retention hợp lý và guard `attribute_not_exists`.
+Outside the supported window, the token provides no permanent guarantee. The `OperationLog` item remains the durable proof for reconciliation, with proper retention and `attribute_not_exists` guarding.
 
-### 18.3. Hai actions không được nhắm cùng một item trong một transaction
+### 18.3. Two Actions Cannot Target the Same Item in One Transaction
 
-`TransactWriteItems` có giới hạn: không đặt hai actions độc lập (ví dụ `ConditionCheck` và `Update`) cho **cùng một item** trong cùng transaction. Nếu muốn condition và update trên item inventory, đặt `ConditionExpression` trực tiếp trong `Update` đó như ví dụ.
+`TransactWriteItems` restricts targeting **the same item** with two separate actions (e.g., `ConditionCheck` and `Update`) in one transaction. To check and update the inventory item, place `ConditionExpression` directly inside that `Update` action as shown.
 
-Các actions ở **những item khác nhau** có thể thuộc cùng transaction theo giới hạn.
+Actions on **distinct items** can belong to the same transaction within API limits.
 
-### 18.4. Không nghĩ transaction là toàn thế giới
+### 18.4. Never Mistake a Transaction for the Entire World
 
-`TransactWriteItems` không bao Redis, MongoDB, Cassandra, Neo4j hoặc HTTP email provider. Nó cũng không biến việc replication của global tables giữa các Regions thành một giao dịch ACID xuyên toàn cầu. Phải đánh giá failure model ngoài phạm vi một Region/account.
+`TransactWriteItems` does not cover Redis, MongoDB, Cassandra, Neo4j, or an HTTP email provider. Nor does it make cross-Region global-table replication a single global ACID transaction. Always evaluate failure modes beyond one Region/account.
 
-## 19. Transaction limits, contention và cancellation
+## 19. Transaction Limits, Contention, and Cancellations
 
-DynamoDB transactions có các giới hạn theo API, bao gồm số actions/item, tổng request/data size và giới hạn cross-account/cross-Region. Với các API hiện hành, `TransactWriteItems` hỗ trợ tối đa **100 actions** trong một transaction và tổng kích thước items không vượt **4 MB**; từng item DynamoDB cũng chịu giới hạn kích thước riêng (thường 400 KB). Luôn kiểm tra tài liệu phiên bản dịch vụ khi thiết kế sát quota.
+DynamoDB transactions impose API limits on action/item count, total request/data size, and cross-account/cross-Region boundaries. Currently, `TransactWriteItems` supports up to **100 actions** per transaction with total item sizes not exceeding **4 MB**, while each item remains bound by per-item limits (typically 400 KB). Always verify current service limits when designing close to quotas.
 
-### 19.1. Transaction không thay đổi mô hình partition tốt
+### 19.1. Transactions Do Not Fix Poor Partitioning
 
-Một transaction 100 actions đụng vào cùng hot SKU có thể bị contention, throttling hoặc transaction conflict. Việc phân chia actions vào nhiều bảng không tự tăng throughput nếu tất cả requests cùng tranh chấp **một item**.
+A 100-action transaction hitting the same hot SKU will suffer contention, throttling, or transaction conflicts. Splitting actions across multiple tables does not raise throughput if every request contends on **one item**.
 
-### 19.2. `TransactionCanceledException` không phải tất cả đều là conflict phiên bản
+### 19.2. `TransactionCanceledException` Is Not Always a Version Conflict
 
-Transaction có thể bị hủy do:
+Transactions can cancel due to:
 
-- Condition của một action thất bại.
-- Transaction conflict với các thao tác khác.
+- An action's condition failing.
+- Transaction conflicts with concurrent operations.
 - Capacity/throttling.
-- Validation/type/schema/size constraints.
-- Các lỗi dịch vụ hay tình trạng không đáp ứng điều kiện triển khai khác.
+- Validation/type/schema/size violations.
+- Service errors or unmet deployment prerequisites.
 
-SDK có thể cung cấp **cancellation reasons** theo API/Region/language. Không đọc exception message tự do rồi luôn map thành “out of stock”; cần phân loại có bằng chứng, nhất là khi còn thao tác ledger.
+The SDK can return **cancellation reasons** depending on API/Region/version. Never parse free-form exception text and map everything to "out of stock"; classify with evidence, especially when a ledger action is involved.
 
-### 19.3. Điều kiện thất bại không tạo partial commit
+### 19.3. Condition Failure Produces No Partial Commit
 
-Transaction bảo đảm các thay đổi **được áp dụng cùng nhau hoặc không** theo contract. Tuy nhiên client timeout sau gửi vẫn có thể không rõ transaction đã commit hay chưa. Atomicity server-side và knowledge của client là hai vấn đề khác nhau.
+Transactions guarantee changes **apply together or not at all** per contract. Still, a client timing out after sending cannot immediately tell whether the server committed. Server-side atomicity and client knowledge are two separate things.
 
-### 19.4. Đừng dùng một transaction cho hàng nghìn event độc lập
+### 19.4. Do Not Bundle Thousands of Independent Events into One Transaction
 
-Khi business không yêu cầu atomicity giữa các events, gom tất cả vào transaction sẽ tăng contention, chi phí và rủi ro fail cả nhóm. Dùng các writes được partition hợp lý và checkpoint/idempotency ở application thường phù hợp hơn.
+When business rules do not require cross-event atomicity, grouping everything into transactions increases contention, cost, and group-failure blast radius. Properly partitioned writes with application-level checkpoints and idempotency usually fit better.
 
-## 20. `ConditionCheck` trong transaction dùng khi nào?
+## 20. When to Use `ConditionCheck` in a Transaction
 
-Nếu muốn kiểm tra một item **khác** với item bị ghi:
+To assert a precondition on an item **different** from the mutated items:
 
 ```text
-Order#701 phải status=PENDING
-Inventory#SKU-101 cần trừ số lượng 2
-OperationLog#op-701 chưa tồn tại
+Order#701 must have status=PENDING
+Inventory#SKU-101 needs quantity deducted by 2
+OperationLog#op-701 does not exist yet
 ```
 
-Một transaction có thể có:
+A transaction can combine:
 
-1. `ConditionCheck` trên Order#701.
-2. `Update` trên Inventory#SKU-101, condition stock đủ.
-3. `Put` OperationLog#op-701, condition chưa tồn tại.
+1. `ConditionCheck` on Order#701.
+2. `Update` on Inventory#SKU-101 with sufficient-stock condition.
+3. `Put` OperationLog#op-701 with absent condition.
 
-Nhưng nếu cũng cần **đổi status của Order#701** trong transaction, không đặt `ConditionCheck` và `Update` riêng cho cùng item. Gộp order condition vào chính action `Update` của Order.
+Yet if you also need to **update Order#701's status** in the same transaction, do not put a separate `ConditionCheck` and `Update` on the same item. Fold the order condition directly into the Order `Update`.
 
-### 20.1. Condition trên một item không thay thế index uniqueness
+### 20.1. A Single-Item Condition Does Not Enforce Global Index Uniqueness
 
-Ví dụ email phải unique trên mọi User: không thể chỉ update User#U-701 với condition `attribute_not_exists(email)` và suy rằng chưa có user khác cùng email. Condition chỉ nhìn item được nhắm tới.
+For example, enforcing unique emails across all Users: you cannot update User#U-701 with `attribute_not_exists(email)` assuming no other user holds that email. Conditions inspect only the targeted item.
 
-Thiết kế guard item:
+Design a guard item:
 
 ```text
 PK=EMAIL#normalized@example.com
 ownerUserId=U-701
 ```
 
-và conditional put guard trong transaction với tạo User item, nếu uniqueness toàn vùng/bảng là yêu cầu. Cần lifecycle cập nhật email, xóa user, normalization và retry/restore; không chỉ thêm guard lúc create.
+and conditionally put the guard inside a transaction creating the User item if table/region-wide uniqueness is required. Manage the full lifecycle: email updates, user deletion, normalization, and retries/restores—not just creation.
 
-### 20.2. Một transaction không tạo constraint query toàn bảng
+### 20.2. Transactions Do Not Provide Table-Wide Query Constraints
 
-DynamoDB transaction API không cho scan mọi user trong một transaction rồi atomic check rằng email duy nhất. Model uniqueness bằng **key cụ thể** hay một nguồn dữ liệu có constraint phù hợp.
+DynamoDB transaction APIs cannot scan every user in a transaction to atomically verify email uniqueness. Model uniqueness through **explicit keys** or use a store with appropriate uniqueness constraints.
 
-## 21. Lựa chọn read consistency và cách phản hồi sau write
+## 21. Read Consistency Choices and Post-Write Responses
 
-Một conditional write an toàn không phụ thuộc việc Java đã đọc phiên bản mới nhất, vì condition được kiểm tra tại thời điểm write.
+Safe conditional writes do not rely on Java having read the latest version beforehand, because DynamoDB checks the condition at write time.
 
-Nhưng sau khi ghi, ứng dụng thường cần đọc lại:
+Still, applications often need to read back afterward:
 
 ```java
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
@@ -1208,108 +1208,108 @@ var result = db.getItem(
 );
 ```
 
-`consistentRead(true)` hỗ trợ strongly consistent read với table và Local Secondary Index trong phạm vi dịch vụ hỗ trợ; **không hỗ trợ trên Global Secondary Index (GSI)**. GSI query có eventual consistency.
+`consistentRead(true)` enables strongly consistent reads on base tables and Local Secondary Indexes within service scope; **it is unsupported on Global Secondary Indexes (GSIs)**. GSI queries use eventual consistency.
 
-### 21.1. Strong read không thay condition
+### 21.1. Strong Reads Do Not Replace Conditions
 
-Ngay cả khi:
+Even with:
 
 ```text
 GetItem consistentRead=true -> quantity=10
-Java check quantity>=2
+Java checks quantity>=2
 UpdateItem quantity=8 (unconditional)
 ```
 
-vẫn có race vì một client khác có thể ghi giữa Get và Update. Dùng `ConditionExpression` trong chính UpdateItem.
+a race remains because another client can write between Get and Update. Put `ConditionExpression` inside `UpdateItem` itself.
 
-### 21.2. `ReturnValues` sau update giảm round trip
+### 21.2. `ReturnValues` After Update Eliminates a Round Trip
 
-Nếu cần trả trạng thái item sau update, `ReturnValue.ALL_NEW` lấy item trong phản hồi write; tránh một GetItem bổ sung không cần thiết. Khi dùng API returned values, DynamoDB cung cấp ngữ nghĩa dữ liệu phản hồi phù hợp với write đó; không có chuyện GSI eventual read trả trạng thái khác ngay sau rồi được dùng để phủ nhận write ACK.
+To return the item post-update, `ReturnValue.ALL_NEW` returns it in the write response, avoiding a redundant GetItem. With API returned values, DynamoDB returns data consistent with that write; never let an eventual GSI read immediately afterward contradict a write ACK.
 
-### 21.3. Không làm business invariant phụ thuộc GSI cập nhật ngay
+### 21.3. Never Base Business Invariants on Immediate GSI Visibility
 
-Giả sử bảng Order có GSI theo email. Sau PutItem tạo Order, truy vấn GSI theo email có thể chưa thấy order do async index propagation. Không dùng truy vấn GSI rỗng như precondition “email chưa có order” rồi ghi, vì race/index lag.
+Suppose an Order table has an email GSI. Right after PutItem creates an Order, querying the email GSI might not show it due to async index propagation. Never treat an empty GSI query as a precondition "email has no order" before writing, due to race/index lag.
 
-Khi cần conditional uniqueness, thiết kế guard item/key có điều kiện hoặc transaction, không thay bằng `Query` GSI trước Put.
+When conditional uniqueness is required, use conditional guard items/keys or transactions instead of a pre-Put GSI `Query`.
 
-## 22. `BatchWriteItem` không hỗ trợ conditional updates
+## 22. `BatchWriteItem` Does Not Support Conditional Updates
 
-DynamoDB `BatchWriteItem` cung cấp batch put/delete cơ bản cho nhiều items, nhưng **không** hỗ trợ `ConditionExpression` hoặc `UpdateExpression` theo cách `UpdateItem` làm. Batch Put có thể overwrite item cùng key; không dùng nó cho create-only conditional.
+DynamoDB `BatchWriteItem` supports basic batch puts/deletes across items, yet **does not** support `ConditionExpression` or `UpdateExpression` like `UpdateItem`. Batch Puts overwrite existing items at the same key; never use them for conditional create-only flows.
 
-Bảng so sánh:
+Comparison table:
 
-| API | Conditional write? | UpdateExpression? | Atomic nhiều items? |
+| API | Conditional write? | UpdateExpression? | Multi-item atomic? |
 | --- | --- | --- | --- |
-| `PutItem` | Có | Không | Không, một item |
-| `UpdateItem` | Có | Có | Không, một item |
-| `DeleteItem` | Có | Không | Không, một item |
-| `BatchWriteItem` | Không | Không | Không, có thể có unprocessed items |
-| `TransactWriteItems` | Có theo từng action | Có cho Update | Có trong phạm vi transaction |
+| `PutItem` | Yes | No | No, single item |
+| `UpdateItem` | Yes | Yes | No, single item |
+| `DeleteItem` | Yes | No | No, single item |
+| `BatchWriteItem` | No | No | No, may return unprocessed items |
+| `TransactWriteItems` | Yes per action | Yes on Update | Yes within transaction scope |
 
-### 22.1. UnprocessedItems không phải thành công toàn batch
+### 22.1. `UnprocessedItems` Does Not Mean Whole-Batch Success
 
-`BatchWriteItem` có thể trả `UnprocessedItems` khi không xử lý toàn bộ batch. Phải retry **những items chưa xử lý** với exponential backoff/jitter, theo budget; không gửi lại cả batch mù vì Put/Delete có thể đã được áp dụng cho phần khác.
+`BatchWriteItem` can return `UnprocessedItems` when part of the batch is not executed. Retry **only unprocessed items** with exponential backoff/jitter within budget; never blindly resend the entire batch because other Puts/Deletes may already have applied.
 
-### 22.2. Tại sao không dùng BatchWriteItem để update stock?
+### 22.2. Why Not Use `BatchWriteItem` to Update Stock?
 
-Use case trừ kho nếu đủ cần một phép kiểm tra nguyên tử và update số; BatchWriteItem không cung cấp cả hai. Dùng `UpdateItem` condition hoặc transaction với ledger.
+Deducting stock if sufficient requires an atomic check and numeric update; BatchWriteItem offers neither. Use conditional `UpdateItem` or a transaction with a ledger.
 
-### 22.3. Giới hạn batch khác transaction
+### 22.3. Batch Limits Differ from Transactions
 
-BatchWriteItem có giới hạn số requests mỗi batch theo API (thường tối đa 25 Put/Delete requests) và payload size; transaction có tập action/guarantee/quota khác. Không thay các API chỉ để “nhiều item trong một HTTP request” mà bỏ mất điều kiện nghiệp vụ.
+BatchWriteItem limits request counts per batch per API (typically up to 25 Put/Delete requests) and payload size; transactions have separate action limits, guarantees, and quotas. Never swap APIs merely to "bundle items into one HTTP request" while dropping business conditions.
 
-## 23. Timeout sau gửi: trạng thái UNKNOWN
+## 23. Post-Send Timeout: The `UNKNOWN` State
 
-Một flow:
+Flow:
 
 ```mermaid
 sequenceDiagram
     participant J as Java client
     participant D as DynamoDB
     J->>D: UpdateItem reserve op-701
-    D->>D: Điều kiện đúng; trừ tồn kho
-    D--xJ: Response bị mất
-    Note over J,D: Client nhận timeout
-    J->>D: Retry mutation không có idempotency
-    D->>D: Có thể trừ thêm lần nữa
+    D->>D: Condition valid; deducts stock
+    D--xJ: Response lost
+    Note over J,D: Client sees timeout
+    J->>D: Retry mutation without idempotency
+    D->>D: May deduct a second time
 ```
 
-Không thể suy từ `SdkClientException` hoặc service timeout rằng request **chưa** được xử lý. Cần phân biệt các outcome:
+Never infer from `SdkClientException` or service timeout that the request was **not** executed. Distinguish outcomes:
 
-| Outcome | Bằng chứng | Hành động |
+| Outcome | Evidence | Action |
 | --- | --- | --- |
-| **APPLIED** | Ghi được ACK theo API | Trả kết quả, lưu operation ID khi cần |
-| **NOT_APPLIED** | Condition failure có response | Không áp dụng mutation này |
-| **REJECTED** | Validation/permission sai rõ | Sửa request/quyền, không retry mù |
-| **UNKNOWN** | Request có thể đã gửi nhưng chưa có kết quả quyết định | Tra ledger/reconcile, không phát intent mới |
-| **UNAVAILABLE** | Không thể đạt mức phục vụ yêu cầu | Fail-safe, bounded retry khi an toàn |
+| **APPLIED** | Write ACK received per API | Return result, store operation ID if needed |
+| **NOT_APPLIED** | Condition failure response | Mutation did not apply |
+| **REJECTED** | Clear validation/permission failure | Fix request/permissions, do not retry blindly |
+| **UNKNOWN** | Request may have been sent without decisive result | Check ledger/reconcile, do not issue new intent |
+| **UNAVAILABLE** | Cannot reach required service level | Fail-safe, bounded retry when safe |
 
-### 23.1. Java SDK có retry, application cũng có thể retry
+### 23.1. Java SDK Has Retries, Applications May Also Retry
 
-AWS SDK v2 có retry strategy theo cấu hình, được dùng cho các nhóm lỗi retryable. Nếu service thêm Spring Retry, Resilience4j, API Gateway/Lambda retry và queue redelivery, một business intent có thể trải qua nhiều attempts.
+AWS SDK v2 has a configurable retry strategy for retryable errors. If a service adds Spring Retry, Resilience4j, API Gateway/Lambda retries, and queue redeliveries, one business intent can undergo multiplied attempts.
 
-Mỗi layer phải biết:
+Every layer must know:
 
-- Có **operationId cố định** không?
-- Command có idempotent theo business không?
-- Tổng deadline và retry budget bao nhiêu?
-- Có backoff và jitter không?
-- Có thể xác minh outcome từ một ledger nào?
-- Nếu thất bại do condition, có nên retry không? Thông thường **không retry ngay như lỗi mạng**.
+- Is there a **fixed operationId**?
+- Is the command business-idempotent?
+- What are the total deadline and retry budget?
+- Are backoff and jitter enabled?
+- Which ledger verifies the outcome?
+- On condition failure, should it retry? Usually **never retry immediately like a network error**.
 
-### 23.2. Write bình thường không có client token idempotency
+### 23.2. Normal Writes Have No Client Token Idempotency
 
-`ClientRequestToken` là tính năng của transactional APIs phù hợp, **không phải tham số phổ quát cho mọi `UpdateItem`/`PutItem`**. Không tự tin rằng vì SDK có retry, một lệnh `ADD count :one` sẽ chỉ tăng đúng một lần trên mọi failure mode.
+`ClientRequestToken` is a feature of supported transactional APIs, **not a universal parameter for every `UpdateItem`/`PutItem`**. Never assume SDK retries keep `ADD count :one` executing once across all failure modes.
 
-### 23.3. Retry CAS sau lost ACK có thể trả condition failed
+### 23.3. Retrying CAS After a Lost ACK Can Return Condition Failed
 
-Nếu lần đầu tăng version 7→8 nhưng ACK mất, lần hai với expectedVersion=7 trả ConditionalCheckFailed. Đây là một conflict ở attempt thứ hai, **không chứng minh attempt đầu đã thất bại**.
+If the first attempt bumped version 7→8 while the ACK dropped, the second attempt with expectedVersion=7 receives ConditionalCheckFailed. That is a conflict on the second attempt, **not proof the first attempt failed**.
 
-Nếu API cần biết “reservation op-701 đã thực hiện chưa”, giải pháp là operation ledger/generation hoặc một idempotency protocol đúng, không chỉ đọc `version=8` rồi đoán.
+When an API must answer "did reservation op-701 execute?", use an operation ledger/generation or proper idempotency protocol rather than reading `version=8` and guessing.
 
-## 24. Data access layer: trả kết quả rõ cho domain
+## 24. Data Access Layer: Returning Clear Outcomes to the Domain
 
-Một adapter Java có thể định nghĩa:
+A Java adapter can define:
 
 ```java
 public enum WriteOutcome {
@@ -1328,28 +1328,28 @@ public record ConditionalWriteResult(
 ) {}
 ```
 
-Tách domain reason:
+Separate domain reasons:
 
-- `CONDITION_FAILED` của cơ sở dữ liệu có thể trở thành `OUT_OF_STOCK`, `STALE_VERSION`, `NOT_FOUND` hoặc `INVALID_TRANSITION` **chỉ khi có đủ bằng chứng**.
-- `UNKNOWN` không tự map thành out-of-stock.
-- `UNAVAILABLE` không tự map thành item không tồn tại.
-- `ALREADY_APPLIED` cần đối chiếu operation ID và payload, không suy từ item đã có chung ID.
+- Database `CONDITION_FAILED` becomes `OUT_OF_STOCK`, `STALE_VERSION`, `NOT_FOUND`, or `INVALID_TRANSITION` **only with sufficient evidence**.
+- `UNKNOWN` never automatically maps to out-of-stock.
+- `UNAVAILABLE` never automatically maps to item not found.
+- `ALREADY_APPLIED` verifies matching operation ID and payload, not merely that an item with the same ID exists.
 
-Một HTTP API có thể:
+An HTTP API can:
 
-- Trả 201 cho conditional create thành công.
-- Trả 409/412 cho conflict theo contract.
-- Trả 400/422 cho validation rõ.
-- Trả 503 khi storage tạm không phục vụ.
-- Cung cấp endpoint tra operation status/idempotency result khi commit outcome chưa rõ.
+- Return 201 for successful conditional create.
+- Return 409/412 for conflicts per contract.
+- Return 400/422 for clear validation failures.
+- Return 503 when storage is temporarily unavailable.
+- Expose an endpoint to query operation status/idempotency results when commit outcome was unknown.
 
-Mapping là quyết định API domain; không có một HTTP status chuẩn duy nhất cho mọi conditional failure.
+Status mapping is an API domain decision; no single HTTP code fits every conditional failure.
 
-## 25. DynamoDB Enhanced Client: tiện mapping nhưng phải hiểu null và version
+## 25. DynamoDB Enhanced Client: Convenient Mapping, Mind Nulls and Versions
 
-AWS SDK for Java 2.x còn có **DynamoDB Enhanced Client** ở package `software.amazon.awssdk.enhanced.dynamodb`. Nó hỗ trợ entity mapping, table schema, get/put/update theo Java Bean hoặc immutable mapping.
+AWS SDK for Java 2.x also provides **DynamoDB Enhanced Client** in package `software.amazon.awssdk.enhanced.dynamodb`. It supports entity mapping, table schemas, and typed get/put/update for JavaBeans or immutable classes.
 
-Ví dụ bean có version:
+Bean example with versioning:
 
 ```java
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations
@@ -1393,49 +1393,49 @@ public class InventoryItem {
 }
 ```
 
-`@DynamoDbVersionAttribute` phối hợp với **VersionedRecordExtension** của Enhanced Client để hỗ trợ optimistic locking qua những operations tương ứng. Cần bảo đảm extension được cấu hình và driver/client version thực tế hỗ trợ API dự kiến.
+`@DynamoDbVersionAttribute` works with Enhanced Client's **VersionedRecordExtension** to support optimistic locking on corresponding operations. Ensure the extension is active and your SDK/client version supports the expected behavior.
 
-### 25.1. Không tạo bean thiếu field rồi update mà không kiểm tra null policy
+### 25.1. Never Update with a Partially Populated Bean Without Checking Null Policy
 
-Giả sử payload chỉ sửa `quantity`, mapper tạo bean:
+Suppose a payload only edits `quantity`, and the mapper builds:
 
 ```text
 sku      = SKU-101
 quantity = 10
 version  = 7
-status   = null (không đọc hoặc không gửi)
+status   = null (not read or not sent)
 ```
 
-Một Enhanced Client `updateItem` có thể có chính sách xử lý null dẫn tới xóa attributes không mong muốn nếu code không chọn mode phù hợp. API có lựa chọn **ignore nulls** (ví dụ `IgnoreNullsMode` ở các phiên bản hiện đại), nhưng khác nhau giữa scalar và map updates.
+An Enhanced Client `updateItem` call can apply a null-handling policy that removes unpopulated attributes unless you explicitly pick the right mode. The API provides **ignore nulls** options (such as `IgnoreNullsMode` in modern versions), with differences between scalar and map updates.
 
-Không suy rằng "null trong bean" luôn có nghĩa **giữ nguyên** field. Khi PATCH từ HTTP có yêu cầu absent/null/value khác nhau:
+Do not assume "null in bean" always means **preserve** the attribute. When HTTP PATCH distinguishes absent/null/value:
 
-- Xác định field presence.
-- Chọn request/update strategy rõ ràng.
-- Test item sau update trên DynamoDB thật.
-- Nếu cần `REMOVE` hoặc conditional arithmetic tường minh, low-level `UpdateItem` với expression có thể dễ kiểm soát hơn.
+- Track field presence explicitly.
+- Choose a clear request/update strategy.
+- Verify the resulting item on real DynamoDB.
+- If explicit `REMOVE` or conditional arithmetic is needed, low-level `UpdateItem` with expressions is often easier to control.
 
-### 25.2. Optimistic locking qua annotation có giới hạn
+### 25.2. Optimistic Locking via Annotations Has Limits
 
-Không kết luận mọi operation đều automatically CAS chỉ vì class có `version`:
+Do not assume every operation is automatically CAS just because a class has `version`:
 
-- Annotation phải được Enhanced Client mapping/extension đang dùng nhận diện.
-- Nếu app tự tạo custom extensions, cần kiểm tra có giữ default VersionedRecordExtension không.
-- Điều kiện business khác như `quantity >= :requested` hoặc `status=PENDING` vẫn phải bổ sung.
-- Global tables multi-region eventual conflict handling có giới hạn riêng; versioning trong một Region không tự bảo vệ mọi conflict xuyên Region.
-- Thao tác low-level `DynamoDbClient.updateItem` không tự đọc annotation ở Java bean.
+- The annotation must be recognized by the active Enhanced Client mapping/extension.
+- When configuring custom extensions, verify whether the default VersionedRecordExtension stays included.
+- Other business rules like `quantity >= :requested` or `status=PENDING` still must be added explicitly.
+- Global tables multi-Region eventual conflict resolution has separate constraints; single-Region versioning does not guard all cross-Region conflicts.
+- Low-level `DynamoDbClient.updateItem` calls do not inspect JavaBean annotations.
 
-**Kiểm tra CQL/HTTP request thực tế** tương đương bài CassandraTemplate: abstraction giúp code gọn, không thay ngữ nghĩa storage.
+**Inspect the actual wire/HTTP requests** just as in CassandraTemplate: abstractions tidy up code without changing storage semantics.
 
-### 25.3. Enhanced Client không loại bỏ nhu cầu ReturnValues và error mapping
+### 25.3. Enhanced Client Still Needs ReturnValues and Error Mapping
 
-Nếu call `table.updateItem(...)` thành công, cần hiểu object/response mà Enhanced Client trả về và các attributes được load. Với condition failure, SDK vẫn có lỗi điều kiện; với timeout, không tự biến thành null hoặc Optional.empty.
+When `table.updateItem(...)` succeeds, understand which object/response Enhanced Client returns and which attributes are hydrated. On condition failure, the SDK still throws conditional exceptions; on timeout, never convert failures into null or Optional.empty.
 
-## 26. DynamoDB TTL: expiration không phải write precondition
+## 26. DynamoDB TTL: Expiration Is Not a Write Precondition
 
-DynamoDB có Time to Live (TTL) dựa trên một attribute dạng **Number chứa Unix epoch time tính bằng giây** (theo cách dịch vụ yêu cầu). TTL giúp dịch vụ loại item hết hạn bất đồng bộ.
+DynamoDB provides Time to Live (TTL) based on a **Number attribute holding Unix epoch seconds** (per service requirements). TTL lets the service clean up expired items asynchronously.
 
-Ví dụ item:
+Example item:
 
 ```json
 {
@@ -1445,19 +1445,19 @@ Ví dụ item:
 }
 ```
 
-Nếu bảng bật TTL và chọn `expireAtEpochSeconds` làm TTL attribute, item có thể được DynamoDB xóa sau khi hết hạn. Nhưng:
+If TTL is enabled on the table with `expireAtEpochSeconds` as the TTL attribute, DynamoDB can delete the item after expiration. However:
 
-- Expiration không hứa **xóa đúng thời điểm giây đó**.
-- Item hết hạn có thể còn xuất hiện trong `GetItem`/`Query` trong một khoảng thời gian trước khi DynamoDB dọn.
-- Một conditional write vẫn có thể nhìn thấy item hết TTL **chưa bị xóa vật lý**.
-- TTL không tự kiểm soát việc một operation ID cũ tái xuất hiện khi marker đã bị dọn.
-- TTL không thay backup/data-retention/compliance policy.
+- Expiration does not promise **deletion at that exact second**.
+- Expired items can still appear in `GetItem`/`Query` for some time before DynamoDB deletes them.
+- Conditional writes can still observe TTL-expired items **not yet physically deleted**.
+- TTL does not prevent an old operation ID from reappearing after its marker is purged.
+- TTL does not replace backup, data-retention, or compliance policies.
 
-### 26.1. Nếu cần chặn xử lý sau deadline, kiểm tra trong nghiệp vụ
+### 26.1. To Block Processing Past a Deadline, Check in Business Logic
 
-Giả sử token hết hiệu lực lúc 12:00. Không chỉ phụ thuộc vào background TTL deletion để quyết định request còn hợp lệ lúc 12:01. Reader/app phải kiểm tra `expiresAt` theo clock/domain contract; và write quan trọng cần guard tương ứng trong condition.
+Suppose a token expires at 12:00. Do not rely on background TTL deletion alone to decide whether a request is valid at 12:01. Readers/apps must check `expiresAt` against the clock/domain contract, and critical writes must enforce a corresponding guard in their condition.
 
-Ví dụ một write token:
+Example write token:
 
 ```text
 ConditionExpression:
@@ -1465,98 +1465,98 @@ ConditionExpression:
   AND #expiresAt > :nowEpochSeconds
 ```
 
-`:nowEpochSeconds` do ứng dụng cung cấp và phải xét clock skew cùng source-of-time. Điều kiện được đánh giá lúc write; nếu cần semantics mạnh hơn “deadline theo client clock”, phải thiết kế authoritative time policy phù hợp.
+`:nowEpochSeconds` is supplied by the application, accounting for clock skew and time sources. The condition evaluates at write time; if stricter guarantees than "deadline per client clock" are needed, design an authoritative time policy.
 
-### 26.2. TTL của idempotency ledger là quyết định correctness
+### 26.2. Idempotency Ledger TTL Is a Correctness Decision
 
-Nếu giữ ledger `op-701` 24 giờ nhưng gateway có thể retry sau 48 giờ, request cũ có thể trừ stock lần nữa khi record đã bị xóa. Hệ cần chính sách xử lý **idempotency key quá hạn** hoặc retention lớn hơn mọi retry/recovery window được phép.
+If ledger `op-701` has a 24-hour TTL while the gateway can retry after 48 hours, a stale retry can deduct stock again once the record is purged. Systems need rules for **expired idempotency keys** or retention exceeding every allowed retry/recovery window.
 
-### 26.3. TTL không giống Redis EXPIRE và Cassandra TTL
+### 26.3. DynamoDB TTL Differs from Redis EXPIRE and Cassandra TTL
 
-| Hệ | Cơ chế khái quát | Cẩn trọng |
+| System | General Mechanism | Caution |
 | --- | --- | --- |
-| DynamoDB | Background deletion theo epoch seconds attribute | Xóa không tức thời; vẫn có thể đọc item đã hết hạn |
-| Redis | Key expiration theo TTL với active/lazy expiration | TTL có thể bị thay bởi SET, keyspace policy ảnh hưởng |
-| Cassandra | TTL trên value/cell, tombstone và compaction | Hết hiệu lực khác xóa SSTable |
-| MongoDB TTL index | Background TTL monitor/index policy | Xóa có độ trễ, không phải precondition |
+| DynamoDB | Background deletion by epoch-seconds attribute | Deletion is not instant; expired items remain readable |
+| Redis | Key expiration via active/lazy TTL checks | TTL can be reset by SET; affected by keyspace policies |
+| Cassandra | Per-value/cell TTL, tombstones, and compaction | Expiration differs from physical SSTable removal |
+| MongoDB TTL index | Background TTL monitor/index policy | Lagged deletion, not an exact precondition |
 
-Không chuyển một “TTL 60 giây” từ hệ này sang hệ khác rồi suy kết quả xóa/đọc đều giống nhau.
+Never transplant a "60-second TTL" from one system to another assuming identical deletion and read behavior.
 
-## 27. Global tables và điều kiện ghi xuyên Region
+## 27. Global Tables and Cross-Region Write Conditions
 
-DynamoDB Global Tables giúp nhân bản dữ liệu nhiều AWS Regions, nhưng consistency và conflict semantics phụ thuộc **loại triển khai/cấu hình global tables**.
+DynamoDB Global Tables replicates data across AWS Regions, though consistency and conflict semantics depend on the **global tables deployment mode/configuration**.
 
-Trong các cấu hình **multi-Region eventual consistency (MREC)**:
+In **multi-Region eventual consistency (MREC)** setups:
 
-- Replication giữa Regions là bất đồng bộ.
-- Các cập nhật cùng item ở hai Regions có thể xung đột và được giải quyết theo policy dịch vụ như last-writer-wins.
-- Một conditional update thành công ở Region A không tự bảo đảm một conditional update đồng thời ở Region B nhìn thấy cùng version ngay lập tức.
-- Do đó, CAS theo version trên một Region **không tự là global CAS/unique commit** cho mọi Region.
+- Replication between Regions is asynchronous.
+- Concurrent updates to the same item in two Regions can conflict and resolve per service policy such as last-writer-wins.
+- A conditional update succeeding in Region A does not guarantee a concurrent conditional update in Region B immediately sees that new version.
+- Therefore, version-based CAS in one Region **is not automatically a global CAS/unique commit** across all Regions.
 
-Các chế độ global tables mới có khả năng consistency khác cần được đánh giá **theo tài liệu dịch vụ, topology và hạn chế phiên bản**. Không suy rằng mọi global table đều eventual hoặc mọi cấu hình đều serializable toàn cầu.
+Newer global table modes with different consistency capabilities must be evaluated **against service documentation, topology, and version constraints**. Never assume all global tables are eventual or all setups are globally serializable.
 
-### 27.1. Ví dụ oversell đa Region
+### 27.1. Multi-Region Oversell Example
 
 ```text
 Region A: quantity=1, version=7
-Region B: quantity=1, version=7 (chưa sync)
+Region B: quantity=1, version=7 (not synced yet)
 
-Request A ở Region A: reserve 1, condition thành công
-Request B ở Region B: reserve 1, condition thành công
+Request A in Region A: reserve 1, condition succeeds
+Request B in Region B: reserve 1, condition succeeds
 
-Replication giải quyết xung đột sau đó,
-nhưng đã có hai order nhận ACK.
+Replication resolves conflict afterward,
+yet two orders already received ACKs.
 ```
 
-Nếu hàng tồn kho **không được bán vượt** giữa các Regions, thiết kế multi-region phải có một **authoritative writer/coordination model** hoặc khả năng consistency toàn vùng phù hợp được kiểm chứng; không chỉ thêm global tables và tin conditional write bảo vệ xuyên vùng trong mọi mode.
+If inventory **must not oversell** across Regions, a multi-Region architecture needs an **authoritative writer/coordination model** or a verified cross-Region consistency mode—not merely enabling global tables and trusting local conditional writes to protect cross-Region invariants in every mode.
 
-### 27.2. Tách DR khỏi active-active correctness
+### 27.2. Separate DR from Active-Active Correctness
 
-Global tables có thể cải thiện DR/độ trễ và availability, nhưng active-active writes vào cùng business invariant là bài toán **concurrency phân tán**, cần giải quyết ở architecture, không chỉ ở Java expression.
+Global tables can improve DR, latency, and availability, while active-active writes mutating the same business invariant pose a **distributed concurrency** problem that must be solved architecturally, not only in a Java expression.
 
-### 27.3. Transaction scope và global replication
+### 27.3. Transaction Scope and Global Replication
 
-`TransactWriteItems` được thực hiện theo phạm vi API Region/account. Không giả định update nhiều items sẽ được replicate và trở nên visible atomically như một transaction nhiều item ở mọi Region ngay lập tức trong chế độ eventual global replication.
+`TransactWriteItems` executes within the API's Region/account scope. Never assume multi-item updates replicate and become visible atomically as a multi-item transaction across all Regions immediately under eventual global replication.
 
-## 28. WCU, RCU, throttling và hot partitions
+## 28. WCU, RCU, Throttling, and Hot Partitions
 
-Conditional expressions tăng tính đúng đắn nhưng không miễn phí.
+Conditional expressions improve correctness, not for free.
 
-Những yếu tố ảnh hưởng chi phí/throughput:
+Factors affecting cost and throughput:
 
-- Kích thước item **trước/sau update** và đơn vị capacity được tính theo quy tắc DynamoDB.
-- Provisioned/on-demand capacity mode và burst/throttling.
-- Transactional writes có cost/coordination khác ordinary writes.
-- Conditional failures vẫn có thể tiêu thụ tài nguyên đọc/đánh giá điều kiện; không mặc định miễn phí.
-- GSI updates phát sinh write/capacity/index propagation tùy schema.
-- Hot partition/item contention có thể tạo bottleneck dù bảng có tổng capacity lớn.
-- Retry/conditional failure storm làm tăng request volume và latency.
+- Item size **before/after update** and capacity units per DynamoDB rules.
+- Provisioned/on-demand capacity modes and burst/throttling behavior.
+- Transactional writes carry different unit costs and coordination overhead from standard writes.
+- Conditional failures can still consume read/evaluation resources; they are not automatically free.
+- GSI updates generate write/capacity/index-propagation work per schema.
+- Hot partition/item contention can bottleneck despite large table-level capacity.
+- Retry/conditional failure storms inflate request volume and latency.
 
-### 28.1. Không dùng `UpdateItem` liên tục trên một hot item mà không đo
+### 28.1. Never Hammer One Hot Item with `UpdateItem` Unmeasured
 
-Ví dụ một item `CAMPAIGN#BLACKFRIDAY` có 50.000 clients tăng lượt xem mỗi giây bằng `ADD views :one`. Mỗi update là atomic cho item, nhưng có thể gây hot key/partition và throttling.
+Suppose item `CAMPAIGN#BLACKFRIDAY` gets 50,000 clients/second incrementing views via `ADD views :one`. Each update is item-atomic, yet it creates a hot key/partition and throttling.
 
-Nếu business chấp nhận eventual aggregation, shard counter theo nhiều keys và tổng hợp ở read model phù hợp. Nếu cần strong per-request uniqueness, shard counter làm bài toán khó hơn vì phải phối hợp operation IDs/deduplication.
+If business logic tolerates eventual aggregation, shard counters across multiple keys and sum them in a read model. If strong per-request uniqueness is required, sharded counters complicate deduplication across operation IDs.
 
-### 28.2. Phân biệt `ThrottlingException` với conflict nghiệp vụ
+### 28.2. Distinguish `ThrottlingException` from Business Conflicts
 
-Throttling là vấn đề capacity/tải, thường có thể retry với backoff khi **mutation idempotent hoặc có recovery protocol**. ConditionalCheckFailed là điều kiện dữ liệu không thỏa, không nên retry vô hạn chỉ vì có thể tăng capacity.
+Throttling is a capacity/load issue, usually retryable with backoff when **mutations are idempotent or backed by a recovery protocol**. ConditionalCheckFailed means data conditions failed, so infinite retries won't fix it even with extra capacity.
 
-Các lỗi validation, permission, oversized item và schema không đúng thường không giải quyết bằng retry.
+Validation, permission, oversized item, and schema errors are likewise unfixable by retries.
 
-### 28.3. Không sao chép toàn item khi chỉ sửa một thuộc tính
+### 28.3. Never Copy the Entire Item Just to Edit One Attribute
 
-`PutItem` ghi đè item cùng key và có thể làm mất fields mới mà một service khác vừa thêm. Dùng `UpdateItem` cho partial update và condition để tránh lost update.
+`PutItem` overwrites the whole item at that key and can drop fields just added by another service. Use `UpdateItem` for partial updates plus conditions to prevent lost updates.
 
-Nhưng item size vẫn có tác động lên WCU trong DynamoDB; partial expression **không nghĩa network/storage charge luôn tỷ lệ với số bytes field được sửa**, cần đo chi phí thực trên model.
+Still, item size drives WCU billing in DynamoDB; partial expressions **do not mean write charges scale strictly by modified field bytes**, so measure actual costs on your model.
 
-### 28.4. Giới hạn item size
+### 28.4. Item Size Limit
 
-Một item DynamoDB thường tối đa **400 KB**. Không dùng `list_append` để tích lũy vô hạn order events trong một item; khi vượt limit sẽ fail. Nếu dữ liệu có hàng triệu events, thiết kế item-per-event theo partition/sort key và query access pattern, hoặc lưu blob ra S3 với pointer/metadata phù hợp.
+A DynamoDB item is typically capped at **400 KB**. Never use `list_append` to accumulate unbounded order events inside one item; once exceeded, writes fail. For millions of events, model one item per event using partition/sort keys aligned with query patterns, or store large blobs in S3 with pointers/metadata.
 
-## 29. Bảo mật: điều kiện đúng vẫn có thể ghi vào tenant sai
+## 29. Security: A Valid Condition Can Still Write to the Wrong Tenant
 
-Một request có:
+A request:
 
 ```text
 Key: sku = SKU-101
@@ -1564,60 +1564,60 @@ Condition: quantity >= 2
 Update: quantity -= 2
 ```
 
-có thể hoàn toàn đúng về concurrency nhưng **sai về quyền** nếu SKU-101 thuộc tenant khác hoặc user không có quyền reserve. Application phải tạo key từ context xác thực, không chỉ dựa vào body.
+can be concurrency-safe yet **authorization-broken** if SKU-101 belongs to another tenant or the caller lacks permission to reserve it. Applications must construct keys from authenticated context, not unchecked request bodies.
 
-### 29.1. Thiết kế tenant-aware key
+### 29.1. Tenant-Aware Key Design
 
-Nếu bảng multi-tenant, một key có thể là:
+In a multi-tenant table, a key can look like:
 
 ```text
 PK = TENANT#t-101
 SK = SKU#SKU-101
 ```
 
-hoặc một compound key dạng `TENANT#t-101#SKU#SKU-101` tùy access patterns. Chọn model theo Query patterns, partition distribution và IAM policy; không tạo một hot partition cho toàn tenant rất lớn mà không dự trù.
+or a compound key `TENANT#t-101#SKU#SKU-101` depending on access patterns. Pick the model by Query patterns, partition distribution, and IAM policies; avoid squeezing an entire huge tenant onto one hot partition unplanned.
 
-### 29.2. IAM không tự hiểu điều kiện nghiệp vụ
+### 29.2. IAM Does Not Understand Business Conditions
 
-IAM có thể giới hạn action/table/index/attributes/leading keys theo chính sách và điều kiện phù hợp. Tuy nhiên permission `dynamodb:UpdateItem` không tự hạn chế “chỉ cho trừ tối đa 1 stock” hay “chỉ ghi order của user đang đăng nhập”.
+IAM can restrict actions, tables, indexes, attributes, and leading keys via policies and conditions. However, permission `dynamodb:UpdateItem` does not enforce "deduct at most 1 stock" or "modify only the logged-in user's order".
 
-Cần:
+You must:
 
-- Kiểm tra identity/tenant/role ở application.
-- Giới hạn permissions của service account theo nguyên tắc least privilege.
-- Chặn mutation của field nhạy cảm như `version`, `ownerId` và `tenantId` từ PATCH tùy ý.
-- Dùng SDK credential provider phù hợp (IAM role), không log secrets.
-- Bật TLS mặc định của AWS SDK và kiểm soát endpoint override để tránh kết nối sai môi trường.
-- Bảo vệ audit/operation ledger, khả năng xóa ledger, và đường backup/restore.
+- Verify identity/tenant/role at the application layer.
+- Restrict service account permissions via least privilege.
+- Block arbitrary PATCH mutations to sensitive fields like `version`, `ownerId`, and `tenantId`.
+- Use proper SDK credential providers (IAM roles) and avoid logging secrets.
+- Keep AWS SDK TLS enabled and guard endpoint overrides against connecting to wrong environments.
+- Protect audit/operation ledgers, ledger deletion permissions, and backup/restore paths.
 
-### 29.3. `ReturnValuesOnConditionCheckFailure.ALL_OLD` là đường đọc dữ liệu
+### 29.3. `ReturnValuesOnConditionCheckFailure.ALL_OLD` Is a Data Read Path
 
-Một endpoint có quyền thử conditional write và yêu cầu trả item cũ có thể nhận attributes mà business chưa cho phép trả. Không đưa nguyên `ConditionalCheckFailedException` với item/attributes nhạy cảm vào HTTP response. Kiểm tra IAM policies và DTO redaction.
+An endpoint permitted to attempt conditional writes with old-item return enabled can receive attributes the caller is unauthorized to see. Never dump raw `ConditionalCheckFailedException` containing sensitive items/attributes into HTTP responses. Enforce IAM policies and DTO redaction.
 
-### 29.4. Không coi input validation của SDK là business authorization
+### 29.4. SDK Input Validation Is Not Business Authorization
 
-SDK giúp serialize đúng AttributeValue, không biết khách có quyền cập nhật `status=PAID` hay không. State machine, status transitions, owner binding và request fingerprint thuộc domain/application.
+The SDK validates AttributeValue serialization, not whether a customer is permitted to set `status=PAID`. State machines, valid transitions, owner binding, and request fingerprints belong to the domain/application layer.
 
-## 30. Logging và quan sát conditional writes
+## 30. Logging and Observing Conditional Writes
 
-Đo các nhóm tín hiệu:
+Measure these signal groups:
 
-| Nhóm | Tín hiệu | Tại sao quan trọng |
+| Group | Signal | Why It Matters |
 | --- | --- | --- |
-| Conditional failures | Tỷ lệ `ConditionalCheckFailedException` theo operation | Conflict race, validation hoặc state transition sai |
-| Transaction cancellations | Lý do cancel nếu được cung cấp | Phân biệt contention/capacity/condition |
-| Latency | P50/P95/P99 `PutItem`/`UpdateItem`/transaction | SLA và hot partition |
-| Capacity | ConsumedCapacity/WCU/RCU, throttles | Chi phí, overload |
+| Conditional failures | Rate of `ConditionalCheckFailedException` by operation | Contention races, validation, or invalid state transitions |
+| Transaction cancellations | Cancellation reasons when provided | Separate contention, capacity, and condition failures |
+| Latency | P50/P95/P99 for `PutItem`/`UpdateItem`/transactions | SLAs and hot partitions |
+| Capacity | ConsumedCapacity/WCU/RCU, throttles | Cost and overload |
 | Idempotency | Duplicate operation IDs, ledger hits | Retry behavior |
-| Unknown outcomes | Timeout sau gửi, số requests chờ reconciliation | Không trả success/failed giả |
-| Business integrity | Stock âm, duplicate reserve, version gaps | Phát hiện invariant violation |
-| Index freshness | GSI propagation lag theo workload | Không dùng GSI stale cho precondition |
-| Security | AccessDenied, cross-tenant attempts, suspicious updates | Ngăn ghi sai quyền |
-| Global tables | Replication lag/conflicts theo Region | Multi-region correctness/DR |
+| Unknown outcomes | Post-send timeouts, requests awaiting reconciliation | Avoid false success/failure reporting |
+| Business integrity | Negative stock, duplicate reservations, version gaps | Detect invariant violations |
+| Index freshness | GSI propagation lag per workload | Avoid relying on stale GSIs for preconditions |
+| Security | AccessDenied, cross-tenant attempts, suspicious updates | Prevent unauthorized writes |
+| Global tables | Replication lag/conflicts per Region | Multi-Region correctness/DR |
 
-### 30.1. Đòi ConsumedCapacity khi cần đo
+### 30.1. Request `ConsumedCapacity` When Measuring
 
-Các API có lựa chọn `ReturnConsumedCapacity` như `TOTAL` hoặc `INDEXES` để trả thông tin tiêu thụ capacity trên request phù hợp.
+APIs accept `ReturnConsumedCapacity` options like `TOTAL` or `INDEXES` to report capacity consumed on eligible requests.
 
 ```java
 import software.amazon.awssdk.services.dynamodb.model
@@ -1631,7 +1631,7 @@ UpdateItemRequest request = UpdateItemRequest.builder()
     .expressionAttributeNames(Map.of("#name", "name"))
     .expressionAttributeValues(Map.of(
         ":name", AttributeValue.builder()
-            .s("Áo navy").build()
+            .s("Navy shirt").build()
     ))
     .returnConsumedCapacity(
         ReturnConsumedCapacity.TOTAL
@@ -1639,64 +1639,64 @@ UpdateItemRequest request = UpdateItemRequest.builder()
     .build();
 ```
 
-Đây là request mẫu nhằm quan sát capacity, **không phải ví dụ update-existing an toàn**: không có condition nên có thể upsert. Với nghiệp vụ thật phải thêm điều kiện thích hợp.
+This sample demonstrates capacity observation, **not a safe update-existing call**: lacking a condition, it can upsert. Production business code must add proper conditions.
 
-### 30.2. Metrics không chứa operationId ở label
+### 30.2. Never Put `operationId` in Metric Labels
 
-Operation IDs, SKU IDs và customer IDs có cardinality lớn và có thể chứa dữ liệu nhạy cảm. Dùng tổng hợp theo operation type, tenant tier, error category, table, Region. Chi tiết operationId đưa vào structured logs/traces được bảo vệ, không làm metric labels vô hạn.
+Operation IDs, SKU IDs, and customer IDs have high cardinality and may expose sensitive info. Aggregate metrics by operation type, tenant tier, error category, table, and Region. Put specific operationIds inside protected structured logs/traces rather than unbounded metric labels.
 
-### 30.3. Alert theo hậu quả nghiệp vụ
+### 30.3. Alert on Business Consequences
 
-Một `ConditionalCheckFailedException` có thể **bình thường** với concurrent create-only hoặc stock hết. Nhưng spike trong `VERSION_CONFLICT` khi deploy code mới có thể báo bug.
+A few `ConditionalCheckFailedException` errors can be **normal** during concurrent create-only or stock depletion. Yet a spike in `VERSION_CONFLICT` after a deployment can signal a bug.
 
-Ngược lại, chỉ số API success cao không chứng minh correctness nếu adapter không có idempotency và số stock thực bị trừ hai lần cho một operation.
+Conversely, a high API success rate does not prove correctness if the adapter lacks idempotency and stock gets deducted twice for one operation.
 
-## 31. Chiến lược kiểm thử: race, semantics, timeout và transaction
+## 31. Testing Strategy: Races, Semantics, Timeouts, and Transactions
 
-Unit tests giúp kiểm tra builder/validation, nhưng không thay integration test trên DynamoDB đúng semantics.
+Unit tests verify builders and validation, without replacing integration tests on DynamoDB with real semantics.
 
-| Test | Kết quả cần chứng minh |
+| Test | Outcome to Prove |
 | --- | --- |
-| Put item chưa có với `attribute_not_exists` | Thành công |
-| Put cùng key lần hai | Conditional failure, item cũ không bị thay |
-| Update không condition vào key thiếu | Có thể tạo partial item |
-| Update với `attribute_exists` vào key thiếu | Conditional failure, không tạo item |
-| `SET` một field | Những field khác giữ nguyên |
-| `REMOVE` attribute | Attribute biến mất |
-| `SET field = NULL` | Field tồn tại với kiểu DynamoDB NULL |
-| `ADD` Number | Cộng nguyên tử qua concurrent writes |
-| `ADD` String Set | Không thêm duplicate members |
-| `DELETE` Set | Chỉ loại members của set |
-| `list_append` | List nối theo thứ tự và không vượt item limit |
-| Nested update thiếu map cha | Xử lý lỗi theo contract |
-| Stock đủ và version đúng | Trừ stock, tăng version trong một write |
-| Stock không đủ | Condition fail, stock giữ nguyên |
-| Version stale | Condition fail, không lost update |
-| Hai writers cùng expectedVersion | Chỉ một CAS thành công |
-| N requests reserve stock=10 | Tối đa 10 requests trừ 1 thành công |
-| Conditional response false | Phân loại conflict có bằng chứng |
-| Timeout sau commit | Trả UNKNOWN/tra ledger, không double effect |
-| Transaction stock+operation ledger | Hai items commit cùng hoặc không |
-| Retry TransactWriteItems cùng token/payload | Không double apply trong cửa sổ hỗ trợ |
-| Retry token trùng nhưng payload khác | Mismatch theo contract |
-| Retry sau thời hạn token | Ledger guard vẫn chống duplicate |
-| Global tables active-active | Không giả định local CAS đảm bảo global invariant |
-| TTL item hết hạn | Ứng dụng tự kiểm deadline, không chờ xóa tức thì |
-| Query GSI sau write | Không giả định consistentRead trên GSI |
-| IAM / cross-tenant | Không sửa được item của tenant khác |
-| Throttling/5xx | Bounded retry, không nhân đôi business effect |
-| SDK Enhanced update partial DTO | Null/ignoreNulls policy đúng |
+| Put absent item with `attribute_not_exists` | Succeeds |
+| Second Put same key | Conditional failure, old item untouched |
+| Unconditional Update on missing key | Can create partial item |
+| Update with `attribute_exists` on missing key | Conditional failure, no item created |
+| `SET` one field | Other fields remain intact |
+| `REMOVE` attribute | Attribute disappears |
+| `SET field = NULL` | Field exists with DynamoDB NULL type |
+| `ADD` Number | Atomic addition across concurrent writes |
+| `ADD` String Set | No duplicate members added |
+| `DELETE` Set | Removes only specified set members |
+| `list_append` | Appends in order within item size limit |
+| Nested update missing parent map | Error handled per contract |
+| Sufficient stock and matching version | Deducts stock and bumps version in one write |
+| Insufficient stock | Condition fails, stock unchanged |
+| Stale version | Condition fails, no lost update |
+| Two writers same expectedVersion | Only one CAS succeeds |
+| N requests reserving stock=10 | At most 10 deduct-1 requests succeed |
+| Conditional response false | Conflict classified with evidence |
+| Post-commit timeout | Returns UNKNOWN/checks ledger, no double effect |
+| Transaction stock+operation ledger | Both items commit together or neither |
+| Retry `TransactWriteItems` same token/payload | No double apply within supported window |
+| Retry same token with different payload | Mismatch rejected per contract |
+| Retry past token expiration | Ledger guard still stops duplicates |
+| Global tables active-active | Local CAS not assumed to protect global invariants |
+| TTL expired item | App enforces deadline itself without assuming instant deletion |
+| Query GSI post-write | Does not assume consistentRead on GSI |
+| IAM / cross-tenant | Cannot mutate another tenant's item |
+| Throttling/5xx | Bounded retry, no duplicated business effect |
+| Enhanced SDK partial DTO update | Null/ignoreNulls policy behaves correctly |
 
-### 31.1. Đồng thời trừ 1 từ stock=10
+### 31.1. Concurrently Deducting 1 from Stock=10
 
-Test thiết kế:
+Test design:
 
 ```text
 Initial item:
   sku = SKU-TEST
   quantity = 10
 
-20 threads cùng gọi:
+20 threads concurrently call:
   UpdateExpression:
     SET #quantity = #quantity - :one
   ConditionExpression:
@@ -1709,95 +1709,95 @@ Expected:
   no negative stock
 ```
 
-Trong test này **không gắn cùng expectedVersion cho cả 20 threads**, vì mục đích là kiểm tra atomic decrement có condition lượng đủ, và 10 request phải được chấp nhận. Với CAS version test riêng, hai threads cùng expectedVersion sẽ có **một** winner.
+In this test **do not assign the same expectedVersion to all 20 threads**, because the goal is testing atomic sufficient-stock deduction where 10 requests should succeed. In a separate CAS version test, two threads sharing expectedVersion have **one** winner.
 
-Dùng concurrency barrier và integration DynamoDB. DynamoDB Local hữu ích kiểm tra expression cơ bản nhưng không mô phỏng đầy đủ production IAM, throttling, global tables, managed service và lỗi network thực tế.
+Use a concurrency barrier against integration DynamoDB. DynamoDB Local helps verify basic expressions, yet does not fully simulate production IAM, throttling, global tables, managed scaling, or real network errors.
 
-### 31.2. Test timeout sau commit
+### 31.2. Post-Commit Timeout Test
 
-Một fault-injection test quan trọng:
+An important fault-injection test:
 
 ```text
-1. Request op-701 được gửi
-2. DynamoDB commit stock+ledger (transaction)
-3. Response bị drop, client thấy timeout
-4. Client retry cùng operationId/payload
-5. Hệ không trừ stock lần thứ hai
-6. Kết quả được lấy lại từ ledger
+1. Request op-701 is sent
+2. DynamoDB commits stock+ledger (transaction)
+3. Response is dropped, client observes timeout
+4. Client retries with same operationId/payload
+5. System does not deduct stock a second time
+6. Result is recovered from ledger
 ```
 
-Không chỉ mock throw exception **trước khi gọi storage**, vì test đó chưa mô phỏng trạng thái commit rồi mất ACK. Dùng lớp proxy/test harness kiểm soát điểm drop response, trên môi trường thử nghiệm được phép.
+Do not just mock throwing an exception **before calling storage**, because that fails to test post-commit ACK loss. Use a controlled proxy/test harness dropping responses in an authorized test environment.
 
-### 31.3. Test conflict khác lỗi kết nối
+### 31.3. Testing Conflicts Separately from Connection Errors
 
 ```text
 ConditionalCheckFailedException
-  -> condition không thỏa
+  -> condition did not hold
 
 SdkClientException/network uncertainty
-  -> có thể đã gửi hoặc chưa gửi
+  -> may or may not have been sent
 
 TransactionCanceledException
-  -> phân loại cancellation reason, không suy đều là stock thiếu
+  -> classify cancellation reasons, never treat all as out-of-stock
 ```
 
-Adapter phải trả outcome khác nhau, đặc biệt không map hết thành 404 hoặc 409.
+Adapters must return distinct outcomes—especially never mapping all errors to 404 or 409.
 
-### 31.4. Test bằng AWS thật có giới hạn chi phí
+### 31.4. Budgeted Testing Against Real AWS
 
-DynamoDB Local có thể hỗ trợ functional tests nhanh; đối với quota/throughput/IAM/global tables/failover cần sandbox tài khoản AWS được kiểm soát và dọn dữ liệu test. Không dùng production traffic hoặc tạo hàng triệu writes chỉ để benchmark khi không có ngân sách/test plan.
+DynamoDB Local supports fast functional tests; quotas, throughput, IAM, global tables, and failover require a controlled AWS sandbox with test-data cleanup. Never run unbudgeted production traffic or millions of synthetic writes without a test plan and budget.
 
-## 32. Các lỗi thiết kế thường gặp
+## 32. Common Design Mistakes
 
-| Anti-pattern | Vì sao sai | Cách sửa |
+| Anti-pattern | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| `GetItem` rồi `PutItem` create-only | Race, Put có thể overwrite | `attribute_not_exists` trong Put |
-| `GetItem` rồi trừ và `PutItem` | Lost update, ghi đè field | `UpdateItem` atomic + condition |
-| Update thiếu key không kiểm tra | Có thể upsert partial item | `attribute_exists(pk)` |
-| Mọi conditional failure = out-of-stock | Có thể stale version/missing/status | Condition protocol và phân loại đủ bằng chứng |
-| `ADD views 1` retry sau timeout | Double count | Operation ID/ledger |
-| CAS version sau timeout bị fail | Không biết attempt trước commit chưa | Reconcile bằng operation ID |
-| `lastOperationId` duy nhất | Request cũ retry sau operation khác | Ledger theo nhiều operation IDs |
-| Dùng BatchWrite cho create-only | Không có condition | PutItem có condition / transaction |
-| `DELETE` set tưởng xóa item | Sai action type | `REMOVE` hoặc `DeleteItem` |
-| Gán NULL tưởng xóa attribute | NULL vẫn là value type | `REMOVE` |
-| PATCH DTO thiếu field thành null | Xóa/ghi đè field ngoài ý định | Field presence + whitelist |
-| Dùng GSI read để kiểm uniqueness | Eventual index, race | Guard item + transaction |
-| Global table eventual + local CAS | Có thể hai Region cùng chấp nhận | Writer coordination/consistency phù hợp |
-| TTL thay điều kiện deadline | TTL delete không tức thì | Kiểm expiresAt ở business/write |
-| Mọi 5xx đều retry không idempotency | Double effects | Retry owner + ledger |
-| Không log condition failure | Không thấy contention/business conflict | Metrics theo operation/outcome |
-| Đặt field tùy ý từ HTTP | Có thể sửa owner/version | Field allowlist + IAM/authorization |
+| `GetItem` then `PutItem` create-only | Race; Put can overwrite | `attribute_not_exists` inside Put |
+| `GetItem`, subtract, then `PutItem` | Lost updates, overwrites other fields | Atomic `UpdateItem` + condition |
+| Update on missing key without check | Can upsert a partial item | `attribute_exists(pk)` |
+| All conditional failures = out-of-stock | Could be stale version, missing item, or wrong status | Condition protocol and evidence-based classification |
+| Retrying `ADD views 1` after timeout | Double count | Operation ID/ledger |
+| CAS version retry fails after timeout | Unknown whether earlier attempt committed | Reconcile by operation ID |
+| Single `lastOperationId` field | Older retry slips past interleaved operation | Multi-operation ledger |
+| Using BatchWrite for create-only | No per-item conditions | Conditional PutItem / transaction |
+| Using `DELETE` clause expecting item deletion | Wrong action type | `REMOVE` or `DeleteItem` |
+| Setting NULL expecting attribute deletion | NULL is still a stored value type | `REMOVE` |
+| Missing PATCH DTO field becomes null | Unintentionally wipes/overwrites fields | Field presence + allowlist |
+| Using GSI read to check uniqueness | Eventual index, race | Guard item + transaction |
+| Eventual global table + local CAS | Two Regions can both accept | Writer coordination/appropriate consistency |
+| Using TTL as deadline guard | TTL deletion is asynchronous | Check expiresAt in business/write logic |
+| Retrying all 5xx without idempotency | Duplicate side effects | Clear retry owner + ledger |
+| Not logging condition failures | Hides contention/business conflicts | Metrics by operation/outcome |
+| Accepting arbitrary field names from HTTP | Could overwrite owner/version | Field allowlist + IAM/authorization |
 
-## 33. Bài tập thực hành
+## 33. Hands-on Exercises
 
-### Bài tập A: tạo SKU chỉ khi chưa tồn tại
+### Exercise A: Create SKU Only When Absent
 
-Cho bảng `Inventory` khóa `sku`. Viết `PutItem` để tạo SKU-101 với quantity=10, version=1, status=ACTIVE. Hai requests đồng thời cùng tạo.
+Given table `Inventory` keyed by `sku`. Write `PutItem` to create SKU-101 with quantity=10, version=1, status=ACTIVE. Two requests race to create it concurrently.
 
-**Yêu cầu:** chỉ một request tạo item. Request còn lại nhận điều kiện không thỏa mà không làm mất quantity/version của request thắng.
+**Requirement:** only one request creates the item. The other receives condition not met without overwriting the winner's quantity/version.
 
-**Gợi ý:** `ConditionExpression = attribute_not_exists(#pk)`; bắt `ConditionalCheckFailedException` riêng khỏi timeout.
+**Hint:** `ConditionExpression = attribute_not_exists(#pk)`; catch `ConditionalCheckFailedException` separately from timeouts.
 
-### Bài tập B: cập nhật tên không tạo item mới
+### Exercise B: Update Name Without Creating a New Item
 
-API PATCH `/inventory/SKU-404` đổi `name`, nhưng SKU-404 chưa tồn tại.
+API PATCH `/inventory/SKU-404` updates `name`, while SKU-404 does not exist.
 
-**Yêu cầu:** trả lỗi không tồn tại theo policy, tuyệt đối không tạo item chỉ có name.
+**Requirement:** return a not-found error per policy, never creating a name-only item.
 
-**Gợi ý:** `UpdateItem` với `attribute_exists(#pk)`, không dùng unconditional update; nhớ condition failure có thể mang nhiều lý do nếu thêm điều kiện khác.
+**Hint:** `UpdateItem` with `attribute_exists(#pk)`, never unconditional update; note condition failure can have multiple causes if other clauses are added.
 
-### Bài tập C: trừ tồn kho không âm
+### Exercise C: Non-Negative Stock Deduction
 
-SKU-101 có quantity=3. Năm requests cùng muốn trừ 1.
+SKU-101 has quantity=3. Five requests concurrently attempt to deduct 1.
 
-**Yêu cầu:** chỉ ba requests thành công; stock cuối là 0; không request nào báo thành công nếu không có hàng.
+**Requirement:** only three succeed; final stock is 0; no request reports success when out of stock.
 
-**Gợi ý:** `SET quantity = quantity - :one` và `ConditionExpression quantity >= :one`, thao tác atomic cùng item. Khi trả lỗi/timeout phải phân loại rõ.
+**Hint:** `SET quantity = quantity - :one` and `ConditionExpression quantity >= :one` atomically on the same item. Classify errors/timeouts cleanly.
 
-### Bài tập D: phân biệt patch field thiếu/null
+### Exercise D: Distinguishing Missing vs Null Patch Fields
 
-Item có `profile.city = "HCM"`. API:
+An item has `profile.city = "HCM"`. API payloads:
 
 ```json
 {}
@@ -1811,110 +1811,110 @@ Item có `profile.city = "HCM"`. API:
 {"city": "Hanoi"}
 ```
 
-**Yêu cầu:** trường hợp 1 giữ city; trường hợp 2 xóa attribute; trường hợp 3 set giá trị.
+**Requirement:** case 1 preserves city; case 2 removes attribute; case 3 sets value.
 
-**Gợi ý:** không phát update cho absent, `REMOVE #profile.#city` cho clear, `SET #profile.#city = :city` cho value. Chắc chắn map cha tồn tại hoặc xử lý sự thiếu map.
+**Hint:** emit no update when absent, `REMOVE #profile.#city` to clear, `SET #profile.#city = :city` to set. Ensure parent map exists or handle missing parent map cleanly.
 
-### Bài tập E: version stale và ABA
+### Exercise E: Stale Version and ABA
 
-Một item version=7. A cập nhật sang version 8; B vẫn giữ expectedVersion=7. Sau đó item bị xóa rồi tạo lại version=7.
+An item has version=7. A updates to version 8; B still holds expectedVersion=7. Later the item is deleted and recreated at version=7.
 
-**Yêu cầu:** thiết kế để B không nhầm hai vòng đời.
+**Requirement:** design so B cannot confuse the two lifecycles.
 
-**Gợi ý:** condition version, generation ID hoặc không tái dùng key, và ledger/tombstone tùy domain.
+**Hint:** version condition, generation ID or no key reuse, plus ledger/tombstone per domain.
 
-### Bài tập F: timeout sau khi stock đã bị trừ
+### Exercise F: Timeout After Stock Deduction
 
-Request op-701 reserve 2 units; server commit nhưng response mất. Client retry.
+Request op-701 reserves 2 units; server commits while response drops. Client retries.
 
-**Yêu cầu:** không double reserve.
+**Requirement:** no double reservation.
 
-**Gợi ý:** transaction cập nhật stock và put OperationLog theo operationId, token ổn định, đọc ledger đối soát. Nêu cách xử lý token hết cửa sổ hoặc cùng ID nhưng requestHash khác.
+**Hint:** transaction updating stock and inserting OperationLog by operationId, stable token, ledger readback. Explain handling when token window expires or same ID arrives with a different requestHash.
 
-### Bài tập G: dùng TTL cho idempotency key
+### Exercise G: Using TTL on the Idempotency Key
 
-OperationLog item TTL=24 giờ nhưng queue có thể redeliver message sau 72 giờ.
+OperationLog item has TTL=24 hours, yet the queue can redeliver messages after 72 hours.
 
-**Câu hỏi:** rủi ro?
+**Question:** what is the risk?
 
-**Gợi ý:** key đã được dọn thì request cũ được chấp nhận như mới, có thể trừ hàng lần nữa. Chọn retention và cơ chế từ chối/reconcile phù hợp retry window.
+**Hint:** once the key is purged, the old request is accepted as new, risking double deduction. Choose retention and rejection/reconciliation matching the retry window.
 
-### Bài tập H: Global tables và hai lần reserve xuyên Region
+### Exercise H: Global Tables and Cross-Region Double Reserve
 
-Region A và B đều đang có quantity=1. Hai clients cùng trừ 1 với condition quantity>=1.
+Regions A and B both hold quantity=1. Two clients concurrently deduct 1 with condition quantity>=1.
 
-**Câu hỏi:** local condition có bảo đảm toàn cầu chỉ một thành công trong MREC?
+**Question:** do local conditions guarantee globally only one succeeds under MREC?
 
-**Gợi ý:** không; eventual replication/conflict resolution có thể cho cả hai Regions ACK. Cần mô hình writer ownership hoặc consistency mode phù hợp, không chỉ local CAS.
+**Hint:** no; eventual replication/conflict resolution can let both Regions ACK. Requires writer ownership or an appropriate consistency mode rather than local CAS alone.
 
-### Bài tập I: người dùng được phép đổi title nhưng không được đổi owner
+### Exercise I: Users May Edit Title, Never Owner
 
-API nhận `fieldName` từ request rồi đưa trực tiếp vào `ExpressionAttributeNames`.
+An API accepts `fieldName` from the request and feeds it straight into `ExpressionAttributeNames`.
 
-**Yêu cầu:** ngăn user sửa `ownerId`, `version`, `tenantId` bằng cách đổi fieldName.
+**Requirement:** stop users from modifying `ownerId`, `version`, or `tenantId` by supplying those fieldNames.
 
-**Gợi ý:** allowlist fields theo command/role, xác thực tenant key, IAM least privilege; attribute alias không tự cấp hoặc chặn quyền.
+**Hint:** command/role field allowlists, authenticated tenant keys, least-privilege IAM; attribute aliases do not enforce authorization.
 
-### Bài tập J: transaction trả lỗi cancellation
+### Exercise J: Transaction Cancellation Error
 
-Transaction cập nhật Inventory và OperationLog báo TransactionCanceledException.
+A transaction updating Inventory and OperationLog throws TransactionCanceledException.
 
-**Yêu cầu:** phân loại ít nhất ba nguyên nhân khả dĩ; không trả out-of-stock cho mọi lỗi.
+**Requirement:** classify at least three possible causes; never return out-of-stock for every failure.
 
-**Gợi ý:** condition stock không đủ, ledger đã tồn tại, transaction conflict, throttling, validation. Dùng cancellation reason có sẵn và điều tra request/ledger có kiểm soát; timeout thì UNKNOWN.
+**Hint:** insufficient stock condition, ledger already exists, transaction conflict, throttling, validation. Inspect cancellation reasons and query request/ledger safely; timeouts map to UNKNOWN.
 
-## 34. Checklist trước khi triển khai
+## 34. Pre-Deployment Checklist
 
-1. Đã biết primary key đầy đủ của item cần sửa chưa?
-2. **PutItem** có phải create-only không? Nếu có, đã dùng `attribute_not_exists`?
-3. **UpdateItem** có được phép upsert không? Nếu không, đã dùng `attribute_exists`?
-4. Mọi business precondition có nằm trong **ConditionExpression** cùng write không?
-5. Có nhầm `FilterExpression` của Query/Scan với điều kiện ghi không?
-6. `UpdateExpression` chỉ sửa các attributes thật sự được yêu cầu không?
-7. Đã phân biệt `SET`, `REMOVE`, `ADD`, `DELETE` đúng type?
-8. Có sử dụng expression attribute names cho reserved words/nested paths?
-9. Attribute values có đúng DynamoDB type (S, N, BOOL, NULL, SS, L, M)?
-10. Numbers/price có tránh double không chính xác và quy định unit?
-11. Nested map path đã tồn tại hoặc được tạo đúng không?
-12. Có tránh list append không giới hạn và list index mutation thiếu concurrency guard?
-13. Có bảo vệ quantity không âm bằng condition **trong chính UpdateItem**?
-14. Nếu cần chống lost update, có condition version/status/generation?
-15. Có phân biệt conditional failure với timeout/UNKNOWN không?
-16. Có lưu operation ID/payload hash ổn định cho request có thể retry?
-17. Operation ledger có được cập nhật **nguyên tử** với mutation quan trọng?
-18. Transaction có giới hạn actions/size, không dùng hai actions cùng item?
-19. `ClientRequestToken` có dùng đúng transactional API, payload giống nhau qua retry?
-20. Có xử lý trường hợp token/ledger retention hết hạn không?
-21. Có dùng `ReturnValues.ALL_NEW` hay `UPDATED_NEW` khi cần kết quả sau write?
-22. Có bảo vệ dữ liệu nhạy cảm trong `ReturnValuesOnConditionCheckFailure`?
-23. Có dùng table read consistency khi cần và không yêu cầu strongly consistent GSI?
-24. Có biết GSI không thể làm constraint uniqueness tức thời?
-25. TTL có được coi là background cleanup, không phải deadline guard?
-26. Global tables có xem xét correctness xuyên Region theo consistency mode không?
-27. Có đo conditional failures, throttling, consumed capacity và hot partitions?
-28. Có giới hạn retry, deadline, backoff và một owner retry rõ?
-29. Có kiểm tra IAM, tenant isolation và allowlist các fields được cập nhật?
-30. Có integration/concurrency tests chứng minh condition, update, transaction và lost ACK?
-31. Có biết DynamoDB transaction không bao MongoDB, Redis, Cassandra hay Neo4j?
-32. Có runbook đối soát mutation UNKNOWN và phát hiện duplicate side effects?
+1. Is the full primary key of the target item known?
+2. Is **`PutItem`** meant to be create-only? If so, did you use `attribute_not_exists`?
+3. Should **`UpdateItem`** allow upserts? If not, did you use `attribute_exists`?
+4. Are all business preconditions inside **`ConditionExpression`** on the same write?
+5. Have you avoided confusing `FilterExpression` in Query/Scan with write conditions?
+6. Does `UpdateExpression` touch only genuinely requested attributes?
+7. Did you pick `SET`, `REMOVE`, `ADD`, or `DELETE` matching the attribute types?
+8. Are expression attribute names used for reserved words and nested paths?
+9. Do attribute values match DynamoDB types (S, N, BOOL, NULL, SS, L, M)?
+10. Do numbers/prices avoid inaccurate doubles and standardize units?
+11. Do nested map paths already exist or get created properly?
+12. Are unbounded `list_append` calls and unguarded list-index mutations avoided?
+13. Is non-negative quantity protected by a condition **inside `UpdateItem` itself**?
+14. If guarding against lost updates, are version/status/generation conditions present?
+15. Are conditional failures separated from timeouts/`UNKNOWN`?
+16. Are stable operation IDs/payload hashes stored for retryable requests?
+17. Is the operation ledger updated **atomically** alongside critical mutations?
+18. Do transactions respect action/size limits without targeting one item twice?
+19. Is `ClientRequestToken` used on supported transactional APIs with identical payloads across retries?
+20. Are expired token/ledger retention cases handled?
+21. Are `ReturnValues.ALL_NEW` or `UPDATED_NEW` used when post-write state is needed?
+22. Is sensitive data protected in `ReturnValuesOnConditionCheckFailure`?
+23. Is table read consistency used properly without requesting strong reads on GSIs?
+24. Is it understood GSIs cannot act as instant uniqueness constraints?
+25. Is TTL treated as background cleanup rather than an exact deadline guard?
+26. For global tables, is cross-Region correctness verified under the chosen consistency mode?
+27. Are conditional failures, throttling, consumed capacity, and hot partitions measured?
+28. Are retries, deadlines, backoff, and single retry ownership bounded?
+29. Are IAM, tenant isolation, and mutable-field allowlists enforced?
+30. Do integration/concurrency tests prove conditions, updates, transactions, and lost ACKs?
+31. Is it clear DynamoDB transactions do not span MongoDB, Redis, Cassandra, or Neo4j?
+32. Is there a runbook to reconcile `UNKNOWN` mutations and detect duplicate side effects?
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-- **`ConditionExpression` trả lời “được ghi không?”**, còn **`UpdateExpression` trả lời “nếu được, sửa gì?”**.
-- **`PutItem` và `UpdateItem` không điều kiện có thể overwrite/upsert**; dùng `attribute_not_exists` hoặc `attribute_exists` để đưa semantics create-only/update-existing vào write.
-- **`SET` gán/tính toán; `REMOVE` xóa attribute; `ADD` cộng Number/thêm set; `DELETE` loại phần tử khỏi set**. `DELETE` không có nghĩa xóa item.
-- **Atomic update của một item tránh read-modify-write race**, nhưng muốn chống ghi đè phải thêm version/CAS và muốn retry an toàn phải thêm operation ID.
-- **`ConditionalCheckFailedException` chứng minh toàn điều kiện không thỏa**, không tự chỉ ra lý do cụ thể nếu có nhiều mệnh đề.
-- **Timeout sau gửi có thể là UNKNOWN**; không retry phép trừ/counter mù hoặc coi lỗi mạng là chưa commit.
-- **`TransactWriteItems`** giúp cập nhật nhiều items trong phạm vi được hỗ trợ, ví dụ stock + operation ledger; `ClientRequestToken` có cửa sổ idempotency giới hạn.
-- **DynamoDB Enhanced Client** có hỗ trợ mapping/versioning nhưng phải hiểu null handling và extension để không ghi đè field.
-- **GSI có eventual consistency**, không dùng làm atomic uniqueness guard. TTL xóa bất đồng bộ, không dùng làm security/business deadline duy nhất.
-- **Global tables có các consistency modes khác nhau**; không suy local conditional write mặc nhiên bảo vệ invariant giữa mọi Regions.
-- **Chi phí, IAM và vận hành quan trọng ngang code correctness**: đo WCU/RCU, throttling, hot item, phân quyền tenant và fault-injection tests.
+- **`ConditionExpression` answers "may this write proceed?"**, while **`UpdateExpression` answers "if yes, what changes?"**.
+- **Unconditional `PutItem` and `UpdateItem` can overwrite/upsert**; use `attribute_not_exists` or `attribute_exists` to enforce create-only or update-existing semantics on writes.
+- **`SET` assigns/computes; `REMOVE` deletes attributes; `ADD` increments Numbers/adds to sets; `DELETE` removes members from sets.** `DELETE` does not delete items.
+- **Single-item atomic updates eliminate read-modify-write races**, yet preventing overwrites needs version/CAS and safe retries need operation IDs.
+- **`ConditionalCheckFailedException` proves the overall condition failed**, without pinpointing which clause failed when multiple clauses exist.
+- **Post-send timeouts can be `UNKNOWN`**; never blindly retry deductions/counters or assume network errors mean uncommitted.
+- **`TransactWriteItems`** atomically updates multiple items within supported bounds, such as stock + operation ledger; `ClientRequestToken` has a limited idempotency window.
+- **DynamoDB Enhanced Client** helps with mapping/versioning, yet requires understanding null handling and extensions to avoid wiping fields.
+- **GSIs have eventual consistency** and cannot serve as atomic uniqueness guards. TTL deletes asynchronously and cannot serve as the sole security/business deadline.
+- **Global tables offer different consistency modes**; never assume local conditional writes protect cross-Region invariants automatically.
+- **Cost, IAM, and operations matter as much as code correctness**: measure WCU/RCU, throttling, hot items, tenant authorization, and fault-injection tests.
 
-## 36. Nguồn tham khảo cần đối chiếu khi triển khai
+## 36. Official References to Consult at Implementation Time
 
-Các API, quota và hỗ trợ Region có thể thay đổi theo thời gian; để dùng mã vào production, đối chiếu tài liệu chính thức tương ứng **AWS SDK for Java 2.x** và cấu hình DynamoDB hiện tại:
+APIs, quotas, and Regional support evolve over time; before shipping code to production, cross-check official documentation matching **AWS SDK for Java 2.x** and your current DynamoDB setup:
 
 - [Amazon DynamoDB — Using expressions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Expressions.html)
 - [Amazon DynamoDB — Condition expressions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Expressions.ConditionExpressions.html)
@@ -1927,4 +1927,4 @@ Các API, quota và hỗ trợ Region có thể thay đổi theo thời gian; đ
 - [Amazon DynamoDB — Global Tables](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html)
 - [AWS SDK for Java 2.x — DynamoDB Enhanced Client](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/ddb-en-client-use.html)
 
-Bài này là tài liệu Knowledge về ngữ nghĩa conditional writes/update expressions và thiết kế Java. Việc kiểm tra phiên bản SDK, thử nghiệm concurrency, IAM, fault injection, transaction capacity và kiểm định học thuật chuyên sâu được thực hiện ở các giai đoạn kiểm thử/Content QA tiếp theo của quy trình.
+This document covers Knowledge on conditional write/update expression semantics and Java design. SDK version verification, concurrency testing, IAM checks, fault injection, transaction capacity validation, and deep technical QA occur in subsequent testing and Content QA stages of the pipeline.

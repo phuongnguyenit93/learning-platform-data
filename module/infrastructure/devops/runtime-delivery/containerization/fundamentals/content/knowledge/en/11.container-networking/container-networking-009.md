@@ -1,23 +1,23 @@
-# Ánh xạ cổng TCP hoặc UDP và lựa chọn địa chỉ bind trên host
+# Mapping TCP or UDP Ports and Choosing a Host Bind Address
 
-> **Chương:** Mạng container, DNS và công bố dịch vụ
+> **Chapter:** Container Networking, DNS, and Service Publishing
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi ứng dụng chạy trong container, network namespace tạo ra ngăn xếp mạng riêng với địa chỉ IP và các cổng riêng. Để client bên ngoài truy cập dịch vụ, người vận hành có thể công bố một cổng của container qua địa chỉ và cổng trên máy chủ.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. When an application runs inside a container, its network namespace creates a dedicated network stack with its own IP addresses and ports. To let external clients access the service, operators can publish a container port through an address and port on the host machine.
 
-Docker hỗ trợ ánh xạ cổng TCP hoặc UDP, chọn cổng host, chọn địa chỉ IPv4/IPv6 để bind và kiểm tra cấu hình đã áp dụng. Lựa chọn địa chỉ bind ảnh hưởng trực tiếp đến phạm vi mạng có thể truy cập dịch vụ. Bind vào loopback thường phù hợp cho dịch vụ chỉ dành cho máy host hoặc reverse proxy cục bộ; bind trên mọi interface có thể làm dịch vụ tiếp cận từ mạng bên ngoài nếu firewall và routing cho phép.
+Docker supports mapping TCP or UDP ports, choosing host ports, selecting IPv4/IPv6 bind addresses, and inspecting applied configurations. The choice of bind address directly affects the network scope from which the service is reachable. Binding to loopback is usually suited for host-only services or local reverse proxies; binding to all interfaces can expose the service to external networks if firewalls and routing permit.
 
-## 1. Cổng trong container và cổng trên host
+## 1. Container Ports and Host Ports
 
-Một tiến trình trong container lắng nghe trên một cổng thuộc network namespace của container. Ví dụ, web server có thể lắng nghe TCP port `8080` trong container. Máy host có cổng riêng, chẳng hạn `18080`. Docker có thể cấu hình đường chuyển tiếp từ `host:18080` đến `container:8080`.
+A process inside a container listens on a port belonging to the container's network namespace. For example, a web server may listen on TCP port `8080` inside the container. The host machine has its own ports, such as `18080`. Docker can configure a forwarding path from `host:18080` to `container:8080`.
 
-Các thành phần của ánh xạ:
+Components of a mapping:
 
-- **Container port:** cổng mà ứng dụng lắng nghe bên trong container.
-- **Host port:** cổng được công bố trên máy host.
-- **Host IP / bind address:** địa chỉ mạng của host mà cổng được gắn vào.
-- **Protocol:** TCP hoặc UDP; nếu bỏ qua, Docker mặc định dùng TCP.
+- **Container port:** The port on which the application listens inside the container.
+- **Host port:** The port published on the host machine.
+- **Host IP / bind address:** The host network address to which the port is bound.
+- **Protocol:** TCP or UDP; if omitted, Docker defaults to TCP.
 
-Luồng kết nối điển hình:
+Typical connection flow:
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,7 @@ flowchart LR
     P --> A["Application listener"]
 ```
 
-Ví dụ ánh xạ `127.0.0.1:18080` trên host đến `8080` trong container:
+Example mapping `127.0.0.1:18080` on the host to `8080` inside the container:
 
 ```bash
 docker run -d \
@@ -36,46 +36,46 @@ docker run -d \
   web-image:1.0
 ```
 
-Client trên chính host có thể truy cập `http://127.0.0.1:18080`. Docker chuyển kết nối đến cổng TCP `8080` của container `web-demo`.
+Clients on the host itself can reach `http://127.0.0.1:18080`. Docker forwards connections to TCP port `8080` of container `web-demo`.
 
-Host port và container port không cần giống nhau. Một ứng dụng có thể luôn lắng nghe trên `8080` bên trong container, trong khi mỗi môi trường chọn host port khác nhau để tránh xung đột hoặc tuân theo quy hoạch mạng.
+The host port and container port do not need to match. An application can consistently listen on `8080` inside the container, while each environment selects a different host port to avoid conflicts or follow network planning.
 
-## 2. Cú pháp publish port của Docker
+## 2. Docker Port-Publishing Syntax
 
-Cú pháp phổ biến:
+Common syntax:
 
 ```text
 -p [HOST_IP:]HOST_PORT:CONTAINER_PORT[/PROTOCOL]
 ```
 
-Có thể dùng tên đầy đủ `--publish` thay cho `-p`.
+The full flag `--publish` can be used instead of `-p`.
 
-Ví dụ:
+Examples:
 
 ```bash
-# Host port 8080 chuyển đến container port 80, TCP mặc định
+# Host port 8080 forwards to container port 80, TCP by default
 docker run -d --name web-a -p 8080:80 nginx:alpine
 
-# Ghi rõ TCP
+# Explicitly specify TCP
 docker run -d --name web-b -p 8081:80/tcp nginx:alpine
 
-# Bind chỉ trên loopback IPv4 của host
+# Bind only on the host's IPv4 loopback
 docker run -d --name web-local -p 127.0.0.1:8082:80/tcp nginx:alpine
 
-# Bind trên một địa chỉ IPv4 cụ thể của host
+# Bind on a specific host IPv4 address
 docker run -d --name web-private -p 192.0.2.10:8083:80/tcp nginx:alpine
 
-# Công bố cổng UDP
+# Publish a UDP port
 docker run -d --name dns-demo -p 1053:53/udp dns-image:1.0
 ```
 
-Địa chỉ `192.0.2.10` trong ví dụ là địa chỉ tài liệu minh họa. Khi vận hành, thay bằng địa chỉ thực đã được gán cho host. Nếu địa chỉ không thuộc host hoặc không được runtime hỗ trợ bind, việc tạo container có thể thất bại.
+The address `192.0.2.10` in the example is an illustrative documentation address. In operation, substitute a real address assigned to the host. If the address does not belong to the host or cannot be bound by the runtime, container creation may fail.
 
-Trong cú pháp trên, `HOST_IP` là tùy chọn. Nếu bỏ qua, Docker thường bind cổng đã publish trên mọi địa chỉ IPv4 của host (`0.0.0.0`); khi host và daemon được cấu hình IPv6, phạm vi IPv6 cũng cần được kiểm tra riêng. Vì vậy, bỏ `HOST_IP` có thể làm dịch vụ tiếp cận từ các interface mạng khác, tùy firewall và routing.
+In the syntax above, `HOST_IP` is optional. If omitted, Docker usually binds the published port on all host IPv4 addresses (`0.0.0.0`); when the host and daemon are configured for IPv6, IPv6 scope must also be verified separately. Therefore, omitting `HOST_IP` can make the service reachable from other network interfaces, depending on firewall and routing rules.
 
-### 2.1. Chỉ định host port và container port
+### 2.1. Specifying Host Port and Container Port
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d --name api \
@@ -83,17 +83,17 @@ docker run -d --name api \
   api-image:1.0
 ```
 
-Kết quả:
+Result:
 
-- Client kết nối đến host port `9000`.
-- Docker chuyển tiếp đến container port `8080`.
-- Ứng dụng trong container phải lắng nghe port `8080`.
+- Clients connect to host port `9000`.
+- Docker forwards to container port `8080`.
+- The application inside the container must listen on port `8080`.
 
-Nếu ứng dụng lắng nghe port `3000` nhưng cấu hình publish trỏ đến `8080`, kết nối sẽ không tới đúng listener. Docker không tự thay đổi cấu hình port của ứng dụng.
+If the application listens on port `3000` while the publish config points to `8080`, connections will not reach the right listener. Docker does not automatically change the application's port configuration.
 
-### 2.2. Ghi rõ giao thức
+### 2.2. Specifying the Protocol
 
-Nếu không ghi `/PROTOCOL`, Docker mặc định ánh xạ TCP. Với dịch vụ UDP, cần ghi rõ `/udp`:
+If `/PROTOCOL` is omitted, Docker maps TCP by default. For UDP services, specify `/udp` explicitly:
 
 ```bash
 docker run -d --name metrics-udp \
@@ -101,7 +101,7 @@ docker run -d --name metrics-udp \
   metrics-image:1.0
 ```
 
-Một port number có thể được dùng đồng thời cho TCP và UDP vì đây là hai không gian transport riêng. Nếu ứng dụng cung cấp cả hai giao thức, khai báo hai mapping:
+The same port number can be used simultaneously for TCP and UDP because they are two separate transport spaces. If an application provides both protocols, declare two mappings:
 
 ```bash
 docker run -d --name service-both \
@@ -110,15 +110,15 @@ docker run -d --name service-both \
   service-image:1.0
 ```
 
-Mapping TCP không tự động tạo mapping UDP tương ứng. Cần công bố riêng từng protocol.
+A TCP mapping does not automatically create a corresponding UDP mapping. Publish each protocol explicitly.
 
-## 3. Chọn địa chỉ bind trên host
+## 3. Choosing a Host Bind Address
 
-Địa chỉ bind xác định interface hoặc nhóm interface mà Docker công bố host port. Đây là quyết định quan trọng về khả năng truy cập và bề mặt tấn công.
+The bind address determines which interface or group of interfaces Docker publishes the host port on. This is a critical decision regarding reachability and attack surface.
 
-### 3.1. Bind vào 127.0.0.1
+### 3.1. Binding to 127.0.0.1
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d --name admin-ui \
@@ -126,20 +126,20 @@ docker run -d --name admin-ui \
   admin-image:1.0
 ```
 
-Cổng chỉ được công bố trên loopback IPv4 của host. Người dùng trên chính host có thể truy cập `127.0.0.1:8080`; máy khác trong LAN không thể kết nối trực tiếp qua địa chỉ LAN của host bằng mapping này.
+The port is published only on the host's IPv4 loopback. Users on the host itself can access `127.0.0.1:8080`; other machines on the LAN cannot connect directly through the host's LAN address via this mapping.
 
-Trường hợp phù hợp:
+Suitable use cases:
 
-- Giao diện quản trị chỉ dành cho người vận hành đăng nhập trên host.
-- Dịch vụ backend được reverse proxy trên cùng host truy cập qua loopback.
-- Công cụ phát triển chỉ cần mở cổng cho máy local.
-- API nội bộ không có yêu cầu truy cập từ mạng ngoài.
+- Admin UIs meant only for operators logged into the host.
+- Backend services accessed by a reverse proxy on the same host via loopback.
+- Development tools that only need ports open on the local machine.
+- Internal APIs with no external network access requirements.
 
-Bind loopback không thay thế xác thực ứng dụng. Người dùng hoặc tiến trình khác trên cùng host vẫn có thể truy cập dịch vụ nếu có quyền sử dụng host.
+Binding to loopback does not replace application authentication. Other users or processes on the same host can still reach the service if they have access on the host.
 
-### 3.2. Bind vào 0.0.0.0 hoặc bỏ HOST_IP
+### 3.2. Binding to 0.0.0.0 or Omitting HOST_IP
 
-`0.0.0.0` biểu thị mọi địa chỉ IPv4 local của host. Ví dụ:
+`0.0.0.0` represents all local IPv4 addresses on the host. Example:
 
 ```bash
 docker run -d --name public-web \
@@ -147,7 +147,7 @@ docker run -d --name public-web \
   nginx:alpine
 ```
 
-Cách viết ngắn tương đương trong trường hợp mặc định IPv4:
+Equivalent shorthand under IPv4 default behavior:
 
 ```bash
 docker run -d --name public-web-short \
@@ -155,13 +155,13 @@ docker run -d --name public-web-short \
   nginx:alpine
 ```
 
-Khi đó, dịch vụ có thể được truy cập qua các địa chỉ IPv4 phù hợp của host, ví dụ địa chỉ LAN hoặc địa chỉ public nếu host có route và firewall cho phép. Việc publish không tự tạo kết nối Internet nếu host nằm sau NAT hoặc firewall chặn cổng.
+In this case, the service can be accessed through any applicable IPv4 address of the host, such as a LAN address or a public address if routing and firewalls allow it. Publishing does not automatically create Internet connectivity if the host sits behind NAT or a port-blocking firewall.
 
-Không nên dùng `0.0.0.0` mặc định cho database, dashboard quản trị hoặc API nhạy cảm nếu dịch vụ chỉ cần được truy cập cục bộ. Nếu cần công bố ra mạng, kết hợp firewall, xác thực, TLS và quy tắc phân đoạn mạng.
+Do not default to `0.0.0.0` for databases, admin dashboards, or sensitive APIs if the service only needs local access. When network exposure is required, combine firewalls, authentication, TLS, and network segmentation rules.
 
-### 3.3. Bind vào một địa chỉ interface cụ thể
+### 3.3. Binding to a Specific Interface Address
 
-Một host có thể có nhiều interface: LAN, management, VPN, public hoặc mạng storage. Có thể bind vào một địa chỉ cụ thể để giới hạn đường truy cập:
+A host can have multiple interfaces: LAN, management, VPN, public, or storage networks. You can bind to a specific address to restrict the access path:
 
 ```bash
 docker run -d --name internal-api \
@@ -169,76 +169,76 @@ docker run -d --name internal-api \
   api-image:1.0
 ```
 
-Trong ví dụ, cổng host chỉ được gắn vào địa chỉ `10.20.0.15`. Hãy xác nhận địa chỉ đó đang được gán cho host và route của client phù hợp. Nếu interface thay đổi địa chỉ, cấu hình bind có thể không còn hợp lệ khi khởi chạy container.
+In this example, the host port is attached only to address `10.20.0.15`. Confirm that address is assigned to the host and client routes match. If the interface changes its address, the bind configuration may fail when starting the container.
 
-Bind vào địa chỉ interface không tự thay thế firewall. Các host khác vẫn có thể truy cập nếu có route, policy và firewall cho phép.
+Binding to an interface address does not replace a firewall by itself. Other hosts can still reach it if routing, policies, and firewalls allow.
 
-### 3.4. Bind IPv6
+### 3.4. Binding IPv6
 
-Nếu host và Docker daemon hỗ trợ IPv6, có thể chỉ định địa chỉ IPv6 trong cú pháp publish. Địa chỉ IPv6 literal thường cần đặt trong dấu ngoặc vuông để phân tách rõ với dấu hai chấm của cú pháp port:
+If the host and Docker daemon support IPv6, you can specify an IPv6 address in the publish syntax. Literal IPv6 addresses generally need square brackets to separate them from the port colon:
 
 ```bash
-# Loopback IPv6
+# IPv6 loopback
 docker run -d --name web-v6 \
   -p '[::1]:8080:80/tcp' \
   nginx:alpine
 
-# Một địa chỉ IPv6 cụ thể của host
+# A specific IPv6 address on the host
 docker run -d --name web-v6-private \
   -p '[2001:db8::10]:8080:80/tcp' \
   nginx:alpine
 ```
 
-`2001:db8::/32` là dải địa chỉ dành cho tài liệu, chỉ dùng minh họa. Khi triển khai thật, cần dùng địa chỉ IPv6 được cấp và cấu hình Docker network/daemon hỗ trợ IPv6. Kiểm tra firewall IPv6 riêng; không giả định firewall IPv4 cũng bảo vệ IPv6.
+`2001:db8::/32` is a documentation address range used only for illustration. In real deployments, use an assigned IPv6 address and configure Docker network/daemon IPv6 support. Check IPv6 firewalls separately; do not assume IPv4 firewalls also protect IPv6.
 
-Địa chỉ bind trên host và địa chỉ listener bên trong container là hai cấu hình khác nhau. Ứng dụng phải lắng nghe trên địa chỉ container phù hợp để traffic được chuyển tiếp đến.
+The host bind address and the listener address inside the container are two distinct settings. The application must listen on an appropriate container address so forwarded traffic can reach it.
 
-## 4. Ứng dụng phải lắng nghe trên địa chỉ nào trong container?
+## 4. Which Address Must the Application Listen On Inside the Container?
 
-Một lỗi phổ biến là publish đúng port nhưng ứng dụng vẫn không truy cập được vì chỉ bind vào loopback của container.
+A common mistake is publishing the right port yet finding the application unreachable because it binds only to the container's loopback.
 
-Giả sử ứng dụng chạy trong container và bind:
+Suppose an application runs inside a container and binds:
 
 ```text
 127.0.0.1:8080
 ```
 
-Listener này chỉ nhận kết nối đi vào loopback bên trong network namespace của container. Kết nối được Docker chuyển đến địa chỉ IP của container không đi qua loopback đó, nên client từ host có thể không truy cập được.
+This listener accepts only connections going to loopback inside the container's network namespace. Connections forwarded by Docker to the container's IP address do not go through that loopback, so clients from the host cannot reach it.
 
-Với dịch vụ cần nhận kết nối từ mạng container, ứng dụng thường phải bind vào:
+For services that need to accept connections from the container network, the application normally must bind to:
 
 ```text
 0.0.0.0:8080
 ```
 
-hoặc địa chỉ interface phù hợp bên trong container. Ví dụ cấu hình server:
+or the appropriate interface address inside the container. Example server configuration:
 
 ```javascript
 server.listen(8080, "0.0.0.0");
 ```
 
-Đối với server Go:
+For a Go server:
 
 ```go
 http.ListenAndServe(":8080", handler)
 ```
 
-Địa chỉ `:8080` trong ví dụ Go thường lắng nghe trên các địa chỉ local không chỉ định cụ thể, theo cấu hình mạng của hệ điều hành. Hãy kiểm tra hành vi IPv4/IPv6 nếu ứng dụng cần hỗ trợ cả hai.
+Address `:8080` in the Go example typically listens on local unspecified addresses according to OS network configuration. Verify IPv4/IPv6 behavior if the application must support both.
 
-Không nhầm `0.0.0.0` bên trong container với `0.0.0.0` trên host. Địa chỉ thứ nhất quyết định ứng dụng nhận traffic trên interface container; địa chỉ thứ hai quyết định host port được công bố trên interface nào của máy host.
+Do not confuse `0.0.0.0` inside the container with `0.0.0.0` on the host. The first determines which container interfaces the application receives traffic on; the second determines which host interfaces the host port is published on.
 
-## 5. EXPOSE không đồng nghĩa với publish port
+## 5. `EXPOSE` Is Not Equivalent to Publishing a Port
 
-Dockerfile có thể khai báo:
+A Dockerfile can declare:
 
 ```dockerfile
 FROM nginx:alpine
 EXPOSE 80/tcp
 ```
 
-`EXPOSE` ghi metadata cho biết image dự kiến sử dụng port nào. Nó không tự tạo host port mapping và không mở firewall trên host.
+`EXPOSE` records metadata indicating which port the image expects to use. It does not create a host port mapping and does not open the host firewall.
 
-Muốn công bố cổng khi chạy container, dùng `-p` hoặc `--publish`:
+To publish ports when running a container, use `-p` or `--publish`:
 
 ```bash
 docker run -d --name web \
@@ -246,36 +246,36 @@ docker run -d --name web \
   web-image:1.0
 ```
 
-Có thể khai báo nhiều dòng `EXPOSE` cho nhiều port hoặc protocol:
+Multiple `EXPOSE` lines can be declared for multiple ports or protocols:
 
 ```dockerfile
 EXPOSE 8080/tcp
 EXPOSE 5353/udp
 ```
 
-Các metadata này giúp người dùng hiểu cách chạy image và được dùng bởi tùy chọn publish-all. Chúng không buộc ứng dụng phải lắng nghe các cổng đó và cũng không đảm bảo listener tồn tại.
+This metadata helps users understand how to run the image and is used by the publish-all option. It does not force the application to listen on those ports, nor does it guarantee a listener exists.
 
-### 5.1. Publish tất cả cổng được expose bằng -P
+### 5.1. Publishing All Exposed Ports with -P
 
-Tùy chọn `-P` hoặc `--publish-all` yêu cầu Docker công bố các cổng được image khai báo bằng `EXPOSE` trên các host port được cấp tự động:
+The `-P` or `--publish-all` option instructs Docker to publish ports declared by the image's `EXPOSE` instructions onto automatically assigned host ports:
 
 ```bash
 docker run -d --name web-auto -P web-image:1.0
 ```
 
-Docker chọn host port khả dụng theo cơ chế cấp port của engine. Dùng `docker port` để xem mapping:
+Docker selects available host ports via the engine's port allocation mechanism. Use `docker port` to view the mappings:
 
 ```bash
 docker port web-auto
 ```
 
-`-P` hữu ích trong môi trường thử nghiệm hoặc khi host port cố định không cần thiết. Trong triển khai cần endpoint ổn định, thường nên chỉ định `-p HOST_PORT:CONTAINER_PORT` để biết rõ cổng client phải sử dụng.
+`-P` is helpful in test environments or when a fixed host port is not needed. In deployments requiring stable endpoints, usually specify `-p HOST_PORT:CONTAINER_PORT` so clients know the exact port to use.
 
-`-P` không có nghĩa là publish mọi port mà ứng dụng đang lắng nghe. Nó dựa trên các port được khai báo trong image metadata hoặc cấu hình expose của container.
+`-P` does not publish every port the application happens to listen on. It relies on ports declared in image metadata or container expose settings.
 
-## 6. Ánh xạ nhiều cổng và tránh xung đột
+## 6. Mapping Multiple Ports and Avoiding Conflicts
 
-Một container có thể cần nhiều cổng, ví dụ HTTP, HTTPS, metrics hoặc một giao thức UDP:
+A single container may need multiple ports, such as HTTP, HTTPS, metrics, or a UDP protocol:
 
 ```bash
 docker run -d --name app \
@@ -285,26 +285,26 @@ docker run -d --name app \
   app-image:1.0
 ```
 
-Trong ví dụ:
+In this example:
 
-- HTTP chỉ được publish trên loopback.
-- HTTPS được publish trên interface có địa chỉ `10.20.0.15`.
-- Metrics UDP cũng được publish trên địa chỉ đó.
+- HTTP is published only on loopback.
+- HTTPS is published on the interface with address `10.20.0.15`.
+- UDP metrics are also published on that address.
 
-Host port đã được một tiến trình hoặc mapping khác sử dụng có thể gây lỗi khi Docker tạo container. Xung đột cần được xét theo địa chỉ bind, port và protocol. TCP `8080` và UDP `8080` là hai mapping riêng, nhưng hai container không thể cùng chiếm một host endpoint trùng nhau theo cùng protocol.
+A host port already in use by another process or mapping can cause errors when Docker creates the container. Conflicts must be evaluated by bind address, port, and protocol. TCP `8080` and UDP `8080` are separate mappings, whereas two containers cannot claim the same overlapping host endpoint on the same protocol.
 
-Nếu một container cần nhiều instance, có thể giữ nguyên container port và chọn host port khác nhau:
+If an application needs multiple instances, you can keep the container port unchanged and pick different host ports:
 
 ```bash
 docker run -d --name api-1 -p 18081:8080 api-image:1.0
 docker run -d --name api-2 -p 18082:8080 api-image:1.0
 ```
 
-Trong triển khai production, reverse proxy hoặc load balancer thường là cách quản lý endpoint ổn định cho nhiều replica. Không cần công bố mọi container port trực tiếp ra host nếu các container chỉ giao tiếp qua một Docker network riêng.
+In production deployments, a reverse proxy or load balancer is usually the way to manage stable endpoints across multiple replicas. You do not need to publish every container port directly to the host if containers only communicate across a private Docker network.
 
-## 7. Cấu hình port trong Docker Compose
+## 7. Port Configuration in Docker Compose
 
-Trong Compose, trường `ports` khai báo ánh xạ host-to-container. Cú pháp ngắn:
+In Compose, the `ports` field declares host-to-container mappings. Short syntax:
 
 ```yaml
 services:
@@ -314,9 +314,9 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Nên đặt giá trị ở dạng chuỗi có dấu nháy để YAML không diễn giải sai cú pháp có dấu hai chấm.
+Quote values as strings so YAML does not misinterpret syntax containing colons.
 
-Có thể dùng cú pháp dài để thể hiện rõ từng trường:
+Long syntax can be used to express each field clearly:
 
 ```yaml
 services:
@@ -334,43 +334,43 @@ services:
         protocol: udp
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `target`: cổng bên trong container.
-- `published`: cổng trên host.
-- `host_ip`: địa chỉ host dùng để bind.
-- `protocol`: `tcp` hoặc `udp`.
+- `target`: Port inside the container.
+- `published`: Port on the host.
+- `host_ip`: Host address used for binding.
+- `protocol`: `tcp` or `udp`.
 
-Nếu bỏ `host_ip`, mapping thường được công bố trên mọi địa chỉ host theo hành vi mặc định của engine. Nếu bỏ `protocol`, mặc định là TCP.
+If `host_ip` is omitted, the mapping is typically published on all host addresses according to the engine's default behavior. If `protocol` is omitted, it defaults to TCP.
 
-Kiểm tra cấu hình Compose đã render:
+Inspect the rendered Compose configuration:
 
 ```bash
 docker compose config
 ```
 
-Khởi chạy service:
+Start services:
 
 ```bash
 docker compose up -d
 ```
 
-Xem mapping của container:
+View container mappings:
 
 ```bash
 docker compose ps
 docker compose port api 8080
 ```
 
-Compose chỉ mô tả yêu cầu publish. Khả năng truy cập thực tế còn phụ thuộc Docker Engine, firewall, route, listener trong container và môi trường chạy. Khi dùng nhiều file Compose hoặc biến môi trường, kiểm tra kết quả `docker compose config` để biết giá trị cuối cùng.
+Compose only describes the publishing request. Actual reachability still depends on Docker Engine, firewalls, routes, listeners inside containers, and the runtime environment. When using multiple Compose files or environment variables, inspect `docker compose config` output to confirm the final values.
 
-## 8. Port publishing trên các loại Docker network
+## 8. Port Publishing Across Docker Network Types
 
-### 8.1. Bridge network
+### 8.1. Bridge Network
 
-Bridge là lựa chọn phổ biến cho container chạy độc lập trên một Docker host. Container có địa chỉ IP trong bridge network. Publish port tạo đường truy cập từ host đến container port theo cơ chế NAT hoặc proxy mà Docker engine triển khai.
+Bridge is the common choice for standalone containers running on a single Docker host. Containers receive IP addresses on the bridge network. Port publishing creates an access path from the host to the container port using NAT or a proxy implemented by the Docker engine.
 
-Ví dụ:
+Example:
 
 ```bash
 docker network create app-net
@@ -381,127 +381,127 @@ docker run -d --name web \
   nginx:alpine
 ```
 
-Các container cùng user-defined bridge có thể giao tiếp qua tên hoặc địa chỉ mạng nội bộ theo cấu hình DNS của Docker. Giao tiếp container-to-container trên cùng network thường không cần publish port ra host. Chỉ publish những dịch vụ cần client bên ngoài network truy cập.
+Containers on the same user-defined bridge can communicate via internal names or network addresses per Docker's DNS config. Container-to-container communication on the same network generally does not require publishing ports to the host. Publish only services that clients outside the network need to reach.
 
-### 8.2. Host network
+### 8.2. Host Network
 
-Khi container sử dụng network mode `host` trên nền tảng hỗ trợ, container chia sẻ network namespace của host. Ứng dụng bind trực tiếp vào cổng host; tùy chọn `-p` không có tác dụng trong mode này và Docker có thể cảnh báo mapping bị bỏ qua.
+When a container uses `host` network mode on a supported platform, it shares the host's network namespace. The application binds directly to host ports; the `-p` option has no effect in this mode, and Docker may warn that mappings are ignored.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --network host api-image:1.0
 ```
 
-Ứng dụng cần tự chọn port và địa chỉ bind trên host. Hai instance cùng bind một host port sẽ xung đột. Host network cũng làm giảm mức cô lập mạng so với bridge, nên cần cân nhắc trước khi dùng.
+The application must choose its own port and bind address on the host. Two instances binding the same host port will conflict. Host networking also reduces network isolation compared to bridge mode, so evaluate carefully before using it.
 
-Docker Desktop có khác biệt về triển khai host networking so với Docker Engine Linux và phụ thuộc phiên bản/cấu hình. Không suy ra rằng hành vi Linux native sẽ giống hệt trên mọi nền tảng Desktop.
+Docker Desktop differs from Linux Docker Engine in how host networking is implemented, depending on version and configuration. Do not infer that native Linux behavior will be identical on every Desktop platform.
 
-### 8.3. Overlay và Swarm
+### 8.3. Overlay and Swarm
 
-Trong Docker Swarm, service có thể publish port theo routing mesh hoặc host mode. Routing mesh cho phép truy cập published port trên các node trong swarm và chuyển tiếp đến task phù hợp; host mode gắn published port với node đang chạy task. Đây là mô hình service-level khác với mapping container đơn lẻ.
+In Docker Swarm, services can publish ports in routing mesh mode or host mode. Routing mesh allows accessing a published port on any node in the swarm and forwards requests to an appropriate task; host mode binds the published port directly on the node running the task. This is a service-level model distinct from single-container mapping.
 
-Khi vận hành Swarm, cần kiểm tra `mode`, port availability trên node, routing mesh, firewall giữa các node và chính sách placement. Không áp dụng máy móc ví dụ `docker run -p` cho service Swarm mà không hiểu mô hình publish của service.
+When operating Swarm, check `mode`, port availability on nodes, routing mesh, inter-node firewalls, and placement policies. Do not mechanically apply `docker run -p` examples to Swarm services without understanding service publishing modes.
 
-## 9. Cách Docker chuyển tiếp cổng và vai trò firewall
+## 9. How Docker Forwards Ports and the Role of Firewalls
 
-Trên Linux, Docker thường dùng quy tắc NAT của hệ thống firewall để chuyển traffic từ host port đến địa chỉ và port của container. Tùy cấu hình engine và nền tảng, có thể có userland proxy hoặc cơ chế chuyển tiếp khác.
+On Linux, Docker typically uses firewall NAT rules to forward traffic from a host port to a container's IP address and port. Depending on engine configuration and platform, a userland proxy or another forwarding mechanism may also be involved.
 
-Vì vậy, không phải lúc nào `ss -lntup` cũng hiển thị một tiến trình user-space đang listen trên mỗi host port được publish. Khi chẩn đoán, cần xem cả Docker port mapping, firewall/NAT rules và listener trong container.
+Because of this, `ss -lntup` will not always display a user-space process listening on every published host port. When diagnosing, examine Docker port mappings, firewall/NAT rules, and the listener inside the container together.
 
-Các lớp kiểm soát cần xem xét:
+Control layers to consider:
 
-- Docker port publishing xác định endpoint host-to-container.
-- Host firewall kiểm soát traffic được phép đi vào hoặc đi qua host.
-- Router, security group hoặc network ACL kiểm soát đường từ mạng khác.
-- Ứng dụng kiểm soát xác thực, authorization và TLS ở tầng dịch vụ.
+- Docker port publishing defines the host-to-container endpoint.
+- The host firewall controls traffic allowed to enter or traverse the host.
+- Routers, security groups, or network ACLs control paths from other networks.
+- The application enforces authentication, authorization, and TLS at the service layer.
 
-Không coi việc publish port là cấu hình firewall hoàn chỉnh. Một mapping bind trên `0.0.0.0` có thể mở dịch vụ trên nhiều interface; firewall cần giới hạn nguồn truy cập theo yêu cầu. Kiểm tra cả IPv4 và IPv6 nếu host hỗ trợ hai giao thức.
+Do not treat publishing a port as a complete firewall configuration. A mapping bound on `0.0.0.0` can expose a service on multiple interfaces; firewalls must restrict source addresses as required. Check both IPv4 and IPv6 if the host supports both protocols.
 
-## 10. Kiểm tra port mapping và khả năng truy cập
+## 10. Verifying Port Mappings and Reachability
 
-### 10.1. Xem port đã publish
+### 10.1. View Published Ports
 
-Xem mapping của container:
+View a container's mappings:
 
 ```bash
 docker port web
 ```
 
-Kết quả có thể có dạng:
+Output may look like:
 
 ```text
 80/tcp -> 127.0.0.1:8080
 ```
 
-Xem cấu hình chi tiết:
+View detailed configuration:
 
 ```bash
 docker inspect --format '{{json .NetworkSettings.Ports}}' web
 ```
 
-Trường `NetworkSettings.Ports` cho biết mapping mà Docker ghi nhận cho container. Với container chưa chạy hoặc port chưa publish, giá trị có thể rỗng hoặc không có binding tương ứng.
+The `NetworkSettings.Ports` field shows the mappings recorded by Docker for the container. For stopped containers or unpublished ports, the value may be empty or lack corresponding bindings.
 
-Liệt kê container và port:
+List containers and ports:
 
 ```bash
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 ```
 
-### 10.2. Kiểm tra từ host
+### 10.2. Test from the Host
 
-Với dịch vụ HTTP:
+For an HTTP service:
 
 ```bash
 curl -v http://127.0.0.1:8080/
 ```
 
-Kiểm tra TCP port có thể dùng:
+Testing a TCP port can use:
 
 ```bash
 nc -vz 127.0.0.1 8080
 ```
 
-Trên Linux, xem socket và tiến trình:
+On Linux, view sockets and processes:
 
 ```bash
 ss -lntup
 ```
 
-Như đã nêu, mapping NAT có thể không hiện như socket do một tiến trình user-space listen. Vì vậy, kết hợp `docker port`, `docker inspect`, firewall rules và phép thử kết nối.
+As noted, NAT mappings may not appear as sockets listened on by a user-space process. Combine `docker port`, `docker inspect`, firewall rules, and connectivity tests.
 
-### 10.3. Kiểm tra từ máy khác
+### 10.3. Test from Another Machine
 
-Nếu mapping bind vào địa chỉ LAN, thử từ một máy khác trong mạng:
+If a mapping binds to a LAN address, test from another machine on the network:
 
 ```bash
 curl -v http://10.20.0.15:8080/
 ```
 
-Nếu kết nối local thành công nhưng từ máy khác thất bại, kiểm tra:
+If local access works but access from another machine fails, check:
 
-- Mapping có bind vào loopback thay vì địa chỉ LAN hoặc mọi interface không.
-- Firewall host có cho phép traffic đến host port không.
-- Router, VLAN hoặc security group có chặn đường không.
-- Client có route đến địa chỉ host không.
-- Ứng dụng có lắng nghe đúng container port và interface không.
+- Whether the mapping binds to loopback instead of the LAN address or all interfaces.
+- Whether the host firewall allows traffic to the host port.
+- Whether a router, VLAN, or security group blocks the path.
+- Whether the client has a route to the host address.
+- Whether the application listens on the right container port and interface.
 
-### 10.4. Kiểm tra UDP
+### 10.4. Test UDP
 
-UDP không có handshake như TCP. `nc -u` có thể gửi datagram nhưng việc không nhận lỗi không chứng minh ứng dụng đã nhận hoặc xử lý datagram. Hãy kiểm tra phản hồi giao thức, log ứng dụng hoặc capture packet:
+UDP has no handshake like TCP. `nc -u` can send datagrams, but seeing no error does not prove the application received or processed the datagram. Check protocol responses, application logs, or packet captures:
 
 ```bash
 nc -vzu 127.0.0.1 1053
 sudo tcpdump -ni any udp port 1053
 ```
 
-Khi kiểm thử UDP, dùng client hiểu giao thức nếu có, ví dụ `dig` cho DNS. Xác nhận packet đến host, được chuyển tiếp vào container và ứng dụng trả phản hồi phù hợp.
+When testing UDP, use a protocol-aware client if available, such as `dig` for DNS. Confirm packets arrive at the host, are forwarded into the container, and that the application returns an appropriate response.
 
-## 11. Thực hành: publish TCP và UDP với bind address khác nhau
+## 11. Hands-On: Publishing TCP and UDP with Different Bind Addresses
 
-Bài thực hành sử dụng một web server mẫu và một UDP service minh họa. Chạy trên Docker Engine Linux hoặc Docker Desktop đã khởi động.
+This lab uses a sample web server and an illustrative UDP service. Run on Linux Docker Engine or a running Docker Desktop instance.
 
-### Bước 1: Chạy web server chỉ trên loopback host
+### Step 1: Run a Web Server Only on Host Loopback
 
 ```bash
 docker run -d --name web-local-lab \
@@ -509,16 +509,16 @@ docker run -d --name web-local-lab \
   nginx:alpine
 ```
 
-Kiểm tra từ host:
+Test from the host:
 
 ```bash
 curl -I http://127.0.0.1:18080/
 docker port web-local-lab
 ```
 
-Kết quả mong đợi: host port `18080` chuyển đến container port `80/TCP`, chỉ bind vào loopback IPv4.
+Expected result: host port `18080` forwards to container port `80/TCP`, bound only on IPv4 loopback.
 
-### Bước 2: So sánh với mapping trên mọi IPv4 interface
+### Step 2: Compare with Mapping on All IPv4 Interfaces
 
 ```bash
 docker run -d --name web-all-lab \
@@ -526,18 +526,18 @@ docker run -d --name web-all-lab \
   nginx:alpine
 ```
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker port web-all-lab
 docker inspect --format '{{json .NetworkSettings.Ports}}' web-all-lab
 ```
 
-So sánh địa chỉ bind của hai container. Mapping thứ hai dùng mặc định của Docker và có thể tiếp cận qua interface host phù hợp nếu firewall/routing cho phép.
+Compare the bind addresses of the two containers. The second mapping uses Docker's default and can be reached through applicable host interfaces if firewalls/routing allow.
 
-### Bước 3: Thử cổng UDP
+### Step 3: Try a UDP Port
 
-Dùng một image có UDP server phù hợp với bài lab. Ví dụ, nếu đã có image DNS thử nghiệm lắng nghe UDP port 53:
+Use an image with a UDP server suitable for the lab. For example, if you have a test DNS image listening on UDP port 53:
 
 ```bash
 docker run -d --name dns-lab \
@@ -545,78 +545,77 @@ docker run -d --name dns-lab \
   dns-lab-image:1.0
 ```
 
-Kiểm tra bằng client DNS trên host nếu công cụ hỗ trợ chỉ định port:
+Test with a DNS client on the host if the tool supports specifying a port:
 
 ```bash
 dig @127.0.0.1 -p 1053 example.test
 ```
 
-Đối chiếu log server và packet capture nếu không nhận được phản hồi. Không dùng kết quả của phép thử TCP để kết luận mapping UDP hoạt động.
+Check server logs and packet captures if no response is received. Do not use a TCP test result to conclude a UDP mapping works.
 
-### Bước 4: Thu dọn
+### Step 4: Clean Up
 
 ```bash
 docker rm -f web-local-lab web-all-lab dns-lab
 ```
 
-Chỉ chạy lệnh xóa với đúng các container lab đã tạo. Nếu đang dùng tên container khác hoặc muốn giữ dữ liệu/log, điều chỉnh danh sách trước khi thực hiện.
+Only run deletion commands for the exact lab containers created. If using different container names or wanting to keep data/logs, adjust the list before running.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and How to Resolve Them
 
-**Container chạy nhưng host không truy cập được.** Kiểm tra đã publish port chưa bằng `docker port` và `docker inspect`. `EXPOSE` trong Dockerfile không tự publish. Xác nhận ứng dụng lắng nghe đúng container port và không chỉ bind vào `127.0.0.1` bên trong container.
+**Container is running, yet host cannot access it.** Check whether the port is published with `docker port` and `docker inspect`. `EXPOSE` in a Dockerfile does not publish automatically. Confirm the application listens on the right container port and does not bind only to `127.0.0.1` inside the container.
 
-**Truy cập bằng localhost được nhưng máy khác không truy cập được.** Mapping có thể chỉ bind vào `127.0.0.1`. Nếu cần truy cập từ LAN, bind vào địa chỉ interface phù hợp hoặc mọi interface, sau đó giới hạn nguồn bằng firewall.
+**Localhost works, but other machines cannot access it.** The mapping may bind only to `127.0.0.1`. If LAN access is needed, bind to an appropriate interface address or all interfaces, then restrict sources with a firewall.
 
-**Port đã được sử dụng.** Chọn host port khác hoặc xác định container/tiến trình đang giữ endpoint. Kiểm tra cả địa chỉ bind và protocol; TCP và UDP là hai mapping riêng.
+**Port is already allocated.** Choose a different host port or identify the container/process holding the endpoint. Check both bind address and protocol; TCP and UDP are separate mappings.
 
-**Publish TCP hoạt động nhưng UDP thất bại.** Kiểm tra mapping có `/udp` chưa, ứng dụng có lắng nghe UDP không và firewall có cho phép UDP không. Một mapping TCP không bao gồm UDP.
+**TCP publish works, yet UDP fails.** Check whether the mapping has `/udp`, whether the application listens on UDP, and whether the firewall permits UDP. A TCP mapping does not cover UDP.
 
-**Đã publish đúng port nhưng ứng dụng vẫn không phản hồi.** Kiểm tra listener bên trong container, địa chỉ bind, log, trạng thái process và cấu hình ứng dụng. Docker không tự thay đổi port mà server lắng nghe.
+**Correct port published, yet the application still does not respond.** Check the listener inside the container, bind address, logs, process status, and application configuration. Docker does not automatically change the port the server listens on.
 
-**Mapping vào IP host cụ thể không khởi tạo được.** Kiểm tra địa chỉ IP có thực sự được gán cho host tại thời điểm tạo container không và cú pháp IPv6 có dấu ngoặc phù hợp không.
+**Mapping to a specific host IP fails to start.** Verify the IP address is actually assigned to the host at container creation time and that IPv6 syntax has proper brackets.
 
-**Không thấy host port trong `ss`.** Docker có thể dùng NAT thay vì tiến trình user-space listen. Kiểm tra Docker mapping và firewall/NAT rules; không chỉ dựa vào `ss`.
+**Host port not visible in `ss`.** Docker may use NAT rather than a user-space listening process. Check Docker mappings and firewall/NAT rules; do not rely solely on `ss`.
 
-**Docker Compose công bố port ngoài dự kiến.** Xem `docker compose config`, kiểm tra dấu nháy YAML, biến môi trường, file override và trường `host_ip`.
+**Docker Compose publishes unexpected ports.** Run `docker compose config`, check YAML quoting, environment variables, override files, and `host_ip` fields.
 
-**Container dùng host network nhưng -p không có tác dụng.** Trong host network mode, container dùng network namespace của host và port publishing bị bỏ qua. Cấu hình listener trực tiếp trên host và kiểm tra xung đột cổng.
+**Container uses host network and `-p` has no effect.** In host network mode, the container shares the host's network namespace and port publishing is ignored. Configure the listener directly on the host and check for port conflicts.
 
-## 13. Lựa chọn bind address theo mục tiêu triển khai
+## 13. Choosing a Bind Address by Deployment Goal
 
-| Nhu cầu | Bind address thường phù hợp | Kiểm soát bổ sung |
+| Need | Typically suitable bind address | Additional controls |
 |---|---|---|
-| Chỉ truy cập từ máy host | 127.0.0.1 hoặc ::1 | Xác thực ứng dụng nếu có nhiều user local |
-| Reverse proxy trên cùng host | Loopback hoặc interface nội bộ riêng | Chỉ cho proxy truy cập backend |
-| Chỉ phục vụ một mạng LAN/VLAN | IP của interface tương ứng | Firewall giới hạn subnet nguồn |
-| Dịch vụ public | Địa chỉ public hoặc mọi interface theo thiết kế | Firewall, TLS, authentication, rate limit |
-| Service-to-service cùng Docker network | Thường không cần publish host port | Dùng user-defined network và service discovery |
-| Dịch vụ quản trị | Loopback hoặc management interface | VPN, allowlist, authentication và audit |
+| Access only from host machine | 127.0.0.1 or ::1 | Application auth if multiple local users exist |
+| Reverse proxy on same host | Loopback or dedicated internal interface | Allow only proxy to reach backend |
+| Serve only one LAN/VLAN | IP of corresponding interface | Firewall restricting source subnets |
+| Public service | Public address or all interfaces per design | Firewall, TLS, authentication, rate limiting |
+| Service-to-service on same Docker network | Usually no need to publish host port | Use user-defined network and service discovery |
+| Administrative service | Loopback or management interface | VPN, allowlist, authentication, and auditing |
 
-Đây là hướng lựa chọn, không phải quy tắc cứng. Cần xét cách triển khai thực tế, firewall, reverse proxy, IPv6, Docker Desktop và network mode.
+These are guidelines, not rigid rules. Evaluate actual deployment layout, firewalls, reverse proxies, IPv6, Docker Desktop, and network modes.
 
-Một nguyên tắc hữu ích là chỉ công bố cổng ra host khi có client bên ngoài Docker network cần truy cập. Các dịch vụ backend có thể giao tiếp qua Docker network riêng bằng service name và container port, giảm số endpoint mở trên host.
+A useful principle is to publish ports to the host only when clients outside the Docker network require access. Backend services can communicate across a private Docker network using service names and container ports, minimizing open endpoints on the host.
 
-## 14. Checklist trước khi publish port
+## 14. Pre-Publishing Checklist
 
-Trước khi triển khai, xác nhận:
+Before deploying, confirm:
 
-- [ ] Ứng dụng lắng nghe đúng container port.
-- [ ] Ứng dụng bind vào interface container phù hợp, thường là `0.0.0.0` khi nhận traffic từ Docker network.
-- [ ] Chọn đúng protocol TCP hoặc UDP.
-- [ ] Host port chưa bị sử dụng.
-- [ ] Chọn host IP đúng với phạm vi client cần truy cập.
-- [ ] Không bind mọi interface nếu dịch vụ chỉ cần truy cập cục bộ.
-- [ ] Firewall IPv4 và IPv6 được cấu hình theo yêu cầu.
-- [ ] Không nhầm `EXPOSE` với `-p` hoặc `-P`.
-- [ ] Mapping đã được xác nhận bằng `docker port` hoặc `docker inspect`.
-- [ ] Đã thử kết nối từ đúng vị trí client thực tế.
-- [ ] Dịch vụ nhạy cảm có authentication, TLS và giới hạn nguồn truy cập.
-- [ ] Với Compose, đã kiểm tra cấu hình render cuối cùng.
-- [ ] Với host network hoặc Swarm, đã xác minh đúng mô hình publish.
+- [ ] Application listens on the right container port.
+- [ ] Application binds to an appropriate container interface, typically `0.0.0.0` when receiving traffic from a Docker network.
+- [ ] Correct protocol (TCP or UDP) is selected.
+- [ ] Host port is not already in use.
+- [ ] Host IP matches the scope of clients needing access.
+- [ ] Not binding all interfaces if the service only needs local access.
+- [ ] Both IPv4 and IPv6 firewalls are configured as required.
+- [ ] Not confusing `EXPOSE` with `-p` or `-P`.
+- [ ] Mapping confirmed with `docker port` or `docker inspect`.
+- [ ] Tested connections from the actual client locations.
+- [ ] Sensitive services enforce authentication, TLS, and source access restrictions.
+- [ ] With Compose, final rendered configuration has been inspected.
+- [ ] With host network or Swarm, the right publishing model has been verified.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Port publishing tạo đường chuyển tiếp từ host IP/port đến container IP/port và phải chỉ rõ protocol khi dùng UDP. Cú pháp `-p [HOST_IP:]HOST_PORT:CONTAINER_PORT[/PROTOCOL]` cho phép chọn cổng và phạm vi interface. Bỏ host IP thường làm cổng được công bố trên mọi địa chỉ IPv4 của host; bind vào `127.0.0.1` giới hạn truy cập ở loopback, còn bind vào IP interface cụ thể giới hạn endpoint theo địa chỉ đó.
+Port publishing creates a forwarding path from a host IP/port to a container IP/port and must explicitly specify the protocol when using UDP. The syntax `-p [HOST_IP:]HOST_PORT:CONTAINER_PORT[/PROTOCOL]` lets you select ports and interface scope. Omitting the host IP usually publishes the port on all host IPv4 addresses; binding to `127.0.0.1` limits access to loopback, while binding to a specific interface IP restricts the endpoint to that address.
 
-Để dịch vụ hoạt động, ứng dụng phải lắng nghe đúng container port và interface bên trong container. `EXPOSE` chỉ mô tả metadata; `-p` thực hiện publish, còn `-P` cấp host port tự động cho các cổng được expose. Hãy kiểm tra mapping, firewall, routing và khả năng truy cập từ client thực tế, sau đó chọn bind address theo nguyên tắc chỉ mở đúng phạm vi mạng mà dịch vụ cần.
-
+For a service to work, the application must listen on the right container port and interface inside the container. `EXPOSE` only documents metadata; `-p` performs publishing, and `-P` automatically assigns host ports for exposed ports. Verify mappings, firewalls, routing, and reachability from actual clients, then choose bind addresses based on the principle of opening only the network scope the service needs.

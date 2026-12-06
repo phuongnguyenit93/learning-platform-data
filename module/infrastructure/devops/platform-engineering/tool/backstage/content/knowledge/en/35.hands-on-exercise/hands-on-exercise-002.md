@@ -1,37 +1,37 @@
-# Mô hình hóa hệ thống Java với Component, API, Resource và chủ sở hữu
+# Modeling a Java System with Component, API, Resource, and Owners
 
-Software Catalog của Backstage giúp đội nền tảng và lập trình viên trả lời nhanh những câu hỏi như: service này làm nhiệm vụ gì, ai chịu trách nhiệm, cung cấp API nào, phụ thuộc database hoặc message broker nào, và tài liệu kỹ thuật nằm ở đâu? Để Catalog hữu ích, metadata phải mô tả đúng ranh giới phần mềm và quan hệ giữa các thành phần, thay vì chỉ tạo một danh sách repository.
+Backstage's Software Catalog helps platform teams and developers quickly answer questions such as: what does this service do, who is responsible for it, what APIs does it provide, what databases or message brokers does it depend on, and where is its technical documentation located? For the Catalog to be useful, metadata must accurately describe software boundaries and relationships between components rather than merely creating a list of repositories.
 
-Bài thực hành này thuộc chương **Thực hành** của module DEVOPS_BACKSTAGE, nơi người học xây dựng developer portal bằng Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tìm hiểu phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn. Bài tập tập trung mô hình hóa một hệ thống Java bằng các entity **Component**, **API**, **Resource**, **System** và **Group**, đăng ký metadata vào Backstage Catalog, rồi xác minh ownership và dependency relations.
+This hands-on exercise belongs to the **Hands-on Exercise** chapter of the DEVOPS_BACKSTAGE module, where learners build a developer portal using Software Catalog, ownership metadata, Software Templates, and TechDocs as a self-service experience, while learning about plugin development, DevOps tool integration, identity management, and secure portal deployment. This exercise focuses on modeling a Java system using **Component**, **API**, **Resource**, **System**, and **Group** entities, registering the metadata in the Backstage Catalog, and verifying ownership and dependency relations.
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Sau bài này, người học có thể:
+After completing this exercise, learners will be able to:
 
-1. Phân biệt Component, API, Resource, System và Group trong Software Catalog.
-2. Mô hình hóa một ứng dụng Java/Spring Boot cùng API và hạ tầng phụ thuộc.
-3. Khai báo owner bằng entity reference tới Group hoặc User đã có trong Catalog.
-4. Tạo quan hệ providesApis, dependsOn và system đúng ngữ nghĩa.
-5. Đăng ký descriptor vào Catalog và kiểm tra kết quả trong giao diện Backstage.
-6. Phát hiện lỗi entity reference, owner không tồn tại, descriptor trùng hoặc relation bị thiếu.
-7. Duy trì metadata có owner, nguồn sự thật và quy trình cập nhật rõ ràng.
+1. Distinguish between Component, API, Resource, System, and Group in the Software Catalog.
+2. Model a Java/Spring Boot application along with its API and dependent infrastructure.
+3. Declare an owner using an entity reference to an existing Group or User in the Catalog.
+4. Create semantically correct `providesApis`, `dependsOn`, and `system` relationships.
+5. Register descriptors in the Catalog and verify the results in the Backstage UI.
+6. Detect entity reference errors, missing owners, duplicate descriptors, or missing relations.
+7. Maintain metadata with clear ownership, source of truth, and update workflows.
 
-## 2. Kịch bản: Java Order Service
+## 2. Scenario: Java Order Service
 
-Bạn tham gia đội nền tảng của một tổ chức thương mại điện tử. Hệ thống có một service Java tên order-service, được xây dựng bằng Spring Boot. Service tiếp nhận yêu cầu tạo đơn, lưu dữ liệu vào PostgreSQL và phát event để các hệ thống xử lý tiếp theo nhận đơn hàng.
+You are joining the platform team of an e-commerce organization. The system has a Java service named `order-service`, built with Spring Boot. The service receives order creation requests, persists data into PostgreSQL, and publishes events for downstream systems to process orders.
 
-Phạm vi mô hình hóa:
+Modeling scope:
 
-| Thành phần | Vai trò | Entity trong Catalog |
+| Component | Role | Entity in Catalog |
 | --- | --- | --- |
-| order-service | Ứng dụng Java chạy production | Component |
-| order-api | Hợp đồng HTTP mà service cung cấp | API |
-| orders-db | Database lưu đơn hàng | Resource |
-| order-events | Topic phát sự kiện đơn hàng | Resource |
-| order-platform | Nhóm các thành phần thuộc luồng đặt hàng | System |
-| team-commerce | Nhóm chịu trách nhiệm kỹ thuật | Group |
+| order-service | Java application running in production | Component |
+| order-api | HTTP contract provided by the service | API |
+| orders-db | Database storing orders | Resource |
+| order-events | Topic publishing order events | Resource |
+| order-platform | Group of components belonging to the ordering flow | System |
+| team-commerce | Team technically responsible | Group |
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~mermaid
 flowchart TD
@@ -42,54 +42,54 @@ flowchart TD
     C -->|depends on| Q["Resource: order-events"]
 ~~~
 
-Trong Backstage, các quan hệ thường được suy ra từ reference trong spec; người học không tự khai báo danh sách relations vào descriptor. Catalog processor phân tích entity reference và tạo các relation tương ứng.
+In Backstage, relations are usually inferred from references in `spec`; learners do not manually declare a `relations` list in descriptors. Catalog processors parse entity references and generate the corresponding relations.
 
-## 3. Hiểu đúng từng loại entity
+## 3. Understanding Each Entity Kind
 
 ### Component
 
-Component đại diện một đơn vị phần mềm có thể nhận diện và quản lý độc lập, chẳng hạn service, website, library hoặc worker. Với bài tập này, order-service là một Component có:
+A Component represents an identifiable and independently manageable software unit, such as a service, website, library, or worker. For this exercise, `order-service` is a Component with:
 
-- Tên và mô tả chức năng.
-- Loại component, ví dụ service.
-- Vòng đời, ví dụ production.
-- Owner là một Group.
-- System mà component thuộc về.
-- API do component cung cấp.
-- Resource mà component phụ thuộc.
+- Name and functional description.
+- Component type, for example `service`.
+- Lifecycle, for example `production`.
+- Owner as a Group.
+- System to which the component belongs.
+- APIs provided by the component.
+- Resources on which the component depends.
 
-Component mô tả phần mềm và metadata vận hành. Nó không tự tạo Kubernetes Deployment, VM hoặc database.
+A Component describes software and operational metadata. It does not automatically create a Kubernetes Deployment, VM, or database.
 
 ### API
 
-API mô tả hợp đồng mà một component cung cấp hoặc tiêu thụ. Hợp đồng có thể dùng OpenAPI, AsyncAPI, GraphQL, gRPC hoặc định dạng phù hợp khác. Trong bài tập, order-api mô tả endpoint tạo đơn bằng OpenAPI.
+An API describes the contract that a component provides or consumes. The contract may use OpenAPI, AsyncAPI, GraphQL, gRPC, or another appropriate format. In this exercise, `order-api` describes the order creation endpoint using OpenAPI.
 
-API entity là metadata và contract trong Catalog. Việc tạo entity không tự triển khai endpoint hoặc bảo đảm service đang phục vụ đúng contract. Cần liên kết API với Component qua providesApis và duy trì định nghĩa đồng bộ với code.
+An API entity is metadata and a contract in the Catalog. Creating the entity does not automatically deploy an endpoint or guarantee that the service is serving the exact contract. You need to link the API to the Component via `providesApis` and keep the definition synchronized with the code.
 
 ### Resource
 
-Resource đại diện một tài nguyên mà phần mềm sử dụng, ví dụ database, bucket, queue, topic, cache hoặc cluster. Bài tập tạo hai Resource:
+A Resource represents an infrastructure resource used by software, such as a database, bucket, queue, topic, cache, or cluster. This exercise creates two Resources:
 
 - orders-db: PostgreSQL database.
 - order-events: Kafka topic.
 
-Resource mô tả tài nguyên và quan hệ phụ thuộc. Nó không provision database/topic, không cấp credential và không chứng minh tài nguyên đang healthy.
+A Resource describes a resource and dependency relationships. It does not provision the database/topic, issue credentials, or prove that the resource is healthy.
 
-### Group và owner
+### Group and owner
 
-Group biểu diễn một nhóm người trong tổ chức, ví dụ team-commerce. Trường owner trên Component, API hoặc Resource trỏ tới entity Group hoặc User trong Catalog.
+A Group represents a group of people in the organization, such as `team-commerce`. The `owner` field on a Component, API, or Resource points to a Group or User entity in the Catalog.
 
-Với service production, dùng Group làm owner thường phù hợp hơn một cá nhân vì trách nhiệm được duy trì khi thành viên chuyển nhóm hoặc nghỉ việc. Group cần được đăng ký và đồng bộ với nguồn danh tính/tổ chức theo quy trình của đơn vị.
+For production services, using a Group as the owner is generally more suitable than an individual because responsibility is maintained when members change teams or leave. A Group needs to be registered and synchronized with the identity/organization source according to the organization's process.
 
-**Owner là metadata trách nhiệm, không phải cơ chế cấp quyền.** Khai báo owner trỏ tới team-commerce không tự cấp quyền deploy, đọc secret hoặc quản trị database. Authorization vẫn phải được thực thi bởi hệ thống IAM, RBAC và policy tương ứng.
+**Owner is accountability metadata, not an access control mechanism.** Declaring an owner pointing to `team-commerce` does not automatically grant permission to deploy, read secrets, or administer the database. Authorization must still be enforced by the corresponding IAM, RBAC, and policy systems.
 
 ### System
 
-System nhóm các Component, API và Resource có cùng mục tiêu nghiệp vụ. order-platform giúp người dùng nhìn thấy các thành phần cùng tham gia luồng đặt hàng. System có owner riêng, thường là nhóm chịu trách nhiệm tổng thể.
+A System groups Components, APIs, and Resources that share a common business purpose. `order-platform` helps users see all components involved in the ordering flow. A System has its own owner, usually the team responsible end-to-end.
 
-## 4. Cấu trúc thư mục metadata
+## 4. Metadata Directory Structure
 
-Trong repository ví dụ, tạo các descriptor riêng:
+In the example repository, create separate descriptors:
 
 ~~~text
 order-service/
@@ -113,13 +113,13 @@ platform-catalog/
     order-events.yaml
 ~~~
 
-catalog-info.yaml mô tả Component của repository ứng dụng. Các entity dùng chung như Group, System, API và Resource có thể được quản lý trong repository catalog của tổ chức. Có thể tổ chức file khác đi, miễn là mọi descriptor được đăng ký vào Catalog và reference trỏ đúng entity.
+`catalog-info.yaml` describes the Component of the application repository. Shared entities such as Group, System, API, and Resource can be managed in the organization's catalog repository. Files may be organized differently as long as all descriptors are registered in the Catalog and references point to the correct entities.
 
-Không đưa mật khẩu database, token, private key hoặc connection string chứa credential vào descriptor. Catalog metadata có thể được hiển thị cho nhiều người dùng portal.
+Do not include database passwords, tokens, private keys, or connection strings containing credentials in descriptors. Catalog metadata can be visible to many portal users.
 
-## 5. Tạo Group làm owner
+## 5. Creating a Group as Owner
 
-Tạo file org/team-commerce.yaml:
+Create the file `org/team-commerce.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -127,7 +127,7 @@ kind: Group
 metadata:
   name: team-commerce
   namespace: default
-  description: Nhóm phát triển và vận hành luồng thương mại điện tử
+  description: Team developing and operating the e-commerce flow
 spec:
   type: team
   profile:
@@ -136,22 +136,22 @@ spec:
   children: []
 ~~~
 
-Giải thích:
+Explanation:
 
-- kind: Group khai báo một nhóm trong Catalog.
-- metadata.name là định danh của entity.
-- metadata.namespace đặt entity trong namespace default.
-- spec.type mô tả loại nhóm, ví dụ team.
-- profile chứa thông tin hiển thị.
-- children: [] thể hiện nhóm hiện chưa khai báo nhóm con.
+- `kind: Group` declares a group in the Catalog.
+- `metadata.name` is the entity identifier.
+- `metadata.namespace` places the entity in the `default` namespace.
+- `spec.type` describes the group type, for example `team`.
+- `profile` contains display information.
+- `children: []` indicates the group currently has no declared child groups.
 
-Email trong ví dụ dùng domain dành cho minh họa. Khi triển khai thực tế, lấy thông tin từ directory hoặc nguồn tổ chức đã được phê duyệt; không tạo Group giả để làm cho owner reference hết lỗi.
+The email in the example uses an illustrative domain. In real deployments, obtain information from an approved directory or organizational source; do not create a fake Group just to clear an owner reference error.
 
-Nếu tổ chức đã có Group đồng bộ từ LDAP, GitHub, Microsoft Entra ID hoặc nguồn identity khác, hãy dùng đúng entity reference hiện có thay vì tạo bản sao team-commerce.
+If the organization already has Groups synchronized from LDAP, GitHub, Microsoft Entra ID, or another identity source, use the exact existing entity reference instead of creating a duplicate `team-commerce`.
 
-## 6. Tạo System cho luồng đặt hàng
+## 6. Creating a System for the Ordering Flow
 
-Tạo file systems/order-platform.yaml:
+Create the file `systems/order-platform.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -159,16 +159,16 @@ kind: System
 metadata:
   name: order-platform
   namespace: default
-  description: Hệ thống tiếp nhận và xử lý đơn hàng
+  description: Order intake and processing system
 spec:
   owner: group:default/team-commerce
 ~~~
 
-System giúp nhóm các thành phần có quan hệ nghiệp vụ. Owner của System có thể là nhóm chịu trách nhiệm end-to-end; từng Component vẫn có thể có owner riêng nếu tổ chức phân chia trách nhiệm theo service.
+A System helps group components with business relationships. The owner of a System may be the team responsible end-to-end; individual Components can still have separate owners if the organization divides responsibility by service.
 
-## 7. Khai báo API bằng OpenAPI
+## 7. Declaring an API with OpenAPI
 
-Tạo file apis/order-api.yaml:
+Create the file `apis/order-api.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -176,7 +176,7 @@ kind: API
 metadata:
   name: order-api
   namespace: default
-  description: API tạo và truy vấn đơn hàng
+  description: API for creating and querying orders
 spec:
   type: openapi
   lifecycle: production
@@ -190,7 +190,7 @@ spec:
       /orders:
         post:
           operationId: createOrder
-          summary: Tạo đơn hàng
+          summary: Create an order
           requestBody:
             required: true
             content:
@@ -199,9 +199,9 @@ spec:
                   $ref: '#/components/schemas/CreateOrderRequest'
           responses:
             '201':
-              description: Đơn hàng đã được tạo
+              description: Order created
             '400':
-              description: Dữ liệu yêu cầu không hợp lệ
+              description: Invalid request data
     components:
       schemas:
         CreateOrderRequest:
@@ -227,13 +227,13 @@ spec:
                     minimum: 1
 ~~~
 
-spec.definition là nội dung hợp đồng được lưu dưới dạng chuỗi YAML. spec.type: openapi cho biết định dạng. Nếu service dùng AsyncAPI cho Kafka event, có thể tạo API entity riêng với type phù hợp và definition tương ứng; không mô tả event contract như REST API chỉ để dùng chung một loại.
+`spec.definition` is the contract content stored as a YAML string. `spec.type: openapi` indicates the format. If the service uses AsyncAPI for Kafka events, a separate API entity can be created with the appropriate `type` and corresponding `definition`; do not describe an event contract as a REST API just to reuse one type.
 
-Khi API thay đổi, cập nhật contract cùng quy trình review với code. Kiểm tra breaking change, version, owner và các consumer liên quan. Một descriptor hợp lệ về cú pháp vẫn có thể mô tả sai API đang chạy.
+When the API changes, update the contract alongside the code review process. Check breaking changes, version, owner, and related consumers. A syntactically valid descriptor can still describe a different API from what is actually running.
 
-## 8. Khai báo Resource cho PostgreSQL và Kafka
+## 8. Declaring Resources for PostgreSQL and Kafka
 
-Tạo file resources/orders-db.yaml:
+Create the file `resources/orders-db.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -241,14 +241,14 @@ kind: Resource
 metadata:
   name: orders-db
   namespace: default
-  description: PostgreSQL database lưu thông tin đơn hàng
+  description: PostgreSQL database storing order information
 spec:
   type: database
   owner: group:default/team-commerce
   system: system:default/order-platform
 ~~~
 
-Tạo file resources/order-events.yaml:
+Create the file `resources/order-events.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -256,18 +256,18 @@ kind: Resource
 metadata:
   name: order-events
   namespace: default
-  description: Kafka topic phát sự kiện vòng đời đơn hàng
+  description: Kafka topic publishing order lifecycle events
 spec:
   type: kafka-topic
   owner: group:default/team-commerce
   system: system:default/order-platform
 ~~~
 
-Giá trị spec.type của Resource là loại tài nguyên theo quy ước của tổ chức; các giá trị như database, kafka-topic, bucket hoặc cache cần được dùng nhất quán. Không đặt URI có credential hoặc thông tin nhạy cảm trong metadata. Nếu cần liên kết tới dashboard hoặc tài liệu, dùng annotation/link không chứa bí mật.
+The `spec.type` value of a Resource is the resource type according to organizational convention; values such as `database`, `kafka-topic`, `bucket`, or `cache` should be used consistently. Do not place URIs with credentials or sensitive information in metadata. If links to dashboards or documentation are needed, use annotations/links that contain no secrets.
 
-## 9. Tạo Component cho Java Order Service
+## 9. Creating a Component for the Java Order Service
 
-Trong repository order-service, tạo catalog-info.yaml:
+In the `order-service` repository, create `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -276,7 +276,7 @@ metadata:
   name: order-service
   namespace: default
   title: Java Order Service
-  description: Spring Boot service tiếp nhận và xử lý đơn hàng
+  description: Spring Boot service receiving and processing orders
   tags:
     - java
     - spring-boot
@@ -295,71 +295,71 @@ spec:
     - resource:default/order-events
 ~~~
 
-Giải thích các trường quan trọng:
+Explanation of important fields:
 
-- metadata.name: tên định danh ổn định của Component.
-- metadata.title: tên thân thiện để hiển thị.
-- metadata.description: chức năng chính của service.
-- metadata.tags: từ khóa giúp tìm kiếm và phân loại.
-- github.com/project-slug: annotation tích hợp repository với GitHub provider/plugin nếu hệ thống đã cấu hình.
-- spec.type: service: loại Component.
-- spec.lifecycle: production: vòng đời của service.
-- spec.owner: Group chịu trách nhiệm.
-- spec.system: System chứa Component.
-- spec.providesApis: API mà service cung cấp.
-- spec.dependsOn: Resource mà service phụ thuộc.
+- `metadata.name`: stable identifier name of the Component.
+- `metadata.title`: friendly name for display.
+- `metadata.description`: main function of the service.
+- `metadata.tags`: keywords to assist searching and categorization.
+- `github.com/project-slug`: annotation integrating the repository with the GitHub provider/plugin if configured in the system.
+- `spec.type: service`: Component type.
+- `spec.lifecycle: production`: lifecycle of the service.
+- `spec.owner`: responsible Group.
+- `spec.system`: System containing the Component.
+- `spec.providesApis`: APIs provided by the service.
+- `spec.dependsOn`: Resources on which the service depends.
 
-Nếu Component tiêu thụ API của một service khác, có thể bổ sung consumesApis với entity reference thật:
+If the Component consumes another service's API, `consumesApis` can be added with a real entity reference:
 
 ~~~yaml
   consumesApis:
     - api:default/customer-api
 ~~~
 
-Chỉ thêm reference khi api:default/customer-api đã được đăng ký và là API mà service thực sự gọi. Một reference sai hoặc không tồn tại sẽ tạo quan hệ thiếu hoặc cảnh báo processing; không thêm tên API giả để sơ đồ Catalog trông đầy đủ.
+Only add the reference when `api:default/customer-api` is already registered and is an API that the service actually calls. A wrong or non-existent reference will create a missing relation or processing warning; do not add fake API names to make the Catalog graph look complete.
 
-## 10. Hiểu entity reference và namespace
+## 10. Understanding Entity References and Namespaces
 
-Entity reference đầy đủ có dạng:
+A full entity reference has the form:
 
 ~~~text
 <kind>:<namespace>/<name>
 ~~~
 
-Ví dụ:
+Examples:
 
-| Reference | Ý nghĩa |
+| Reference | Meaning |
 | --- | --- |
-| group:default/team-commerce | Group team-commerce trong namespace default |
+| group:default/team-commerce | Group team-commerce in the default namespace |
 | system:default/order-platform | System order-platform |
 | component:default/order-service | Component order-service |
 | api:default/order-api | API order-api |
 | resource:default/orders-db | Resource orders-db |
 
-Nếu bỏ namespace trong một số trường hợp, Catalog có thể dùng namespace mặc định default. Trong bài thực hành, dùng reference đầy đủ để giảm nhầm lẫn khi tổ chức có nhiều namespace.
+If the namespace is omitted in certain cases, the Catalog may use the default namespace `default`. In this hands-on exercise, use full references to reduce confusion when the organization has multiple namespaces.
 
-Entity reference phân biệt kind, namespace và name. Một Component có tên order-service không phải cùng entity với Resource hoặc API cùng tên. Đặt tên nhất quán và tránh tạo hai entity trùng định danh.
+An entity reference distinguishes `kind`, `namespace`, and `name`. A Component named `order-service` is not the same entity as a Resource or API with the same name. Name entities consistently and avoid creating two entities with duplicate identifiers.
 
-## 11. Đăng ký descriptor vào Software Catalog
+## 11. Registering Descriptors in the Software Catalog
 
-Backstage chỉ hiển thị entity sau khi descriptor được một Catalog location/provider đưa vào hệ thống và processor xử lý thành công.
+Backstage only displays an entity after the descriptor is ingested into the system by a Catalog location/provider and successfully processed by a processor.
 
-Có một số cách đăng ký phổ biến:
+There are several common registration methods:
 
-### Cách A — Catalog Import
+### Method A — Catalog Import
 
-1. Mở Backstage portal.
-2. Vào Catalog và chọn chức năng import/register component theo cấu hình portal.
-3. Cung cấp URL repository chứa catalog-info.yaml.
-4. Xem trước entity và các lỗi validation nếu có.
-5. Xác nhận đăng ký theo quyền được cấp.
-6. Mở Component vừa đăng ký và kiểm tra owner, API, Resource và System.
+1. Open the Backstage portal.
+2. Go to Catalog and select the import/register component feature according to the portal configuration.
+3. Provide the repository URL containing `catalog-info.yaml`.
+4. Preview the entity and any validation errors.
+5. Confirm registration according to granted permissions.
+6. Open the newly registered Component and check the owner, API, Resource, and System.
 
-Catalog Import thường phù hợp để developer đăng ký repository mới. Quy trình thực tế có thể khác tùy plugin, provider và policy của tổ chức.
+Catalog Import is typically suitable for developers registering a new repository. The actual workflow may vary depending on plugins, providers, and organizational policies.
 
-### Cách B — Static catalog locations
+### Method B — Static Catalog Locations
 
-Với catalog do platform team quản lý, có thể khai báo các location trong cấu hình Backstage:
+For catalogs managed by the platform team, locations can be declared in the Backstage configuration:
 
 ~~~yaml
 catalog:
@@ -378,64 +378,64 @@ catalog:
       target: https://github.com/acme/order-service/blob/main/catalog-info.yaml
 ~~~
 
-Đây là cấu hình minh họa. URL phải trỏ tới descriptor mà backend Catalog có thể truy cập; repository private cần integration/credentials phù hợp. Không đưa access token vào URL. Trong tổ chức lớn, có thể dùng GitHub/GitLab discovery provider hoặc nguồn đồng bộ directory thay vì khai báo thủ công từng file.
+This is an illustrative configuration. URLs must point to descriptors accessible by the Catalog backend; private repositories require appropriate integration/credentials. Do not put access tokens in URLs. In large organizations, a GitHub/GitLab discovery provider or directory sync source can be used instead of manually declaring each file.
 
-### Cách C — Discovery provider
+### Method C — Discovery Provider
 
-Discovery provider quét repository theo quy tắc đã cấu hình và tìm descriptor như catalog-info.yaml. Cách này giảm thao tác đăng ký thủ công nhưng cần kiểm soát repository scope, branch, path, ownership và quyền import.
+A discovery provider scans repositories according to configured rules and finds descriptors such as `catalog-info.yaml`. This reduces manual registration effort, but requires controlling repository scope, branch, path, ownership, and import permissions.
 
-Không bật discovery toàn bộ tổ chức nếu chưa xác định chính sách trust. Một repository không đáng tin có thể khai báo metadata gây nhầm lẫn hoặc đưa thông tin không phù hợp vào portal.
+Do not enable organization-wide discovery without defining a trust policy. An untrusted repository could declare misleading metadata or introduce inappropriate information into the portal.
 
-## 12. Xác minh kết quả trong giao diện Catalog
+## 12. Verifying Results in the Catalog UI
 
-Sau khi các descriptor được đăng ký và xử lý:
+After descriptors are registered and processed:
 
-1. Tìm order-service trong Catalog.
-2. Mở trang Component.
-3. Kiểm tra title, description, type, lifecycle và tags.
-4. Kiểm tra Owner hiển thị Commerce Team.
-5. Mở liên kết owner để xác nhận Group tồn tại.
-6. Kiểm tra System là order-platform.
-7. Kiểm tra API được cung cấp là order-api.
-8. Kiểm tra Dependencies có orders-db và order-events.
-9. Mở từng API/Resource để kiểm tra metadata và owner.
-10. Xem relation graph để xác nhận quan hệ hai chiều được Catalog suy ra.
+1. Search for `order-service` in the Catalog.
+2. Open the Component page.
+3. Check `title`, `description`, `type`, `lifecycle`, and `tags`.
+4. Check that Owner displays Commerce Team.
+5. Open the owner link to confirm the Group exists.
+6. Check that System is `order-platform`.
+7. Check that the provided API is `order-api`.
+8. Check that Dependencies include `orders-db` and `order-events`.
+9. Open each API/Resource to check metadata and owner.
+10. View the relation graph to confirm bidirectional relations inferred by the Catalog.
 
-Nếu Catalog hiển thị processing error, mở chi tiết lỗi và sửa nguồn descriptor. Không chỉ sửa entity trong database Catalog vì lần refresh tiếp theo sẽ đọc lại nguồn metadata.
+If the Catalog shows a processing error, open the error details and fix the source descriptor. Do not just edit the entity in the Catalog database, because the next refresh will re-read the metadata source.
 
-## 13. Xác minh qua Catalog API
+## 13. Verifying via the Catalog API
 
-Trong môi trường phát triển, có thể đọc entity qua Catalog REST API. Ví dụ với Backstage chạy tại http://localhost:7007:
+In a development environment, entities can be read via the Catalog REST API. For example, with Backstage running at `http://localhost:7007`:
 
 ~~~bash
 curl -sS \
   http://localhost:7007/api/catalog/entities/by-name/component/default/order-service
 ~~~
 
-Đọc API entity:
+Read the API entity:
 
 ~~~bash
 curl -sS \
   http://localhost:7007/api/catalog/entities/by-name/api/default/order-api
 ~~~
 
-Đọc Resource:
+Read the Resource:
 
 ~~~bash
 curl -sS \
   http://localhost:7007/api/catalog/entities/by-name/resource/default/orders-db
 ~~~
 
-Đọc Group owner:
+Read the Group owner:
 
 ~~~bash
 curl -sS \
   http://localhost:7007/api/catalog/entities/by-name/group/default/team-commerce
 ~~~
 
-Các URL trên là ví dụ cho instance local. Với portal có authentication, dùng cơ chế xác thực được cấu hình và không ghi token vào shell history hoặc tài liệu. Catalog API response có thể chứa relations; dùng các relation này để kiểm tra owner, system, API và dependency.
+The URLs above are examples for a local instance. For a portal with authentication, use the configured authentication mechanism and do not record tokens in shell history or documentation. The Catalog API response may contain `relations`; use these relations to verify owner, system, API, and dependencies.
 
-Một kết quả Component mong đợi có các quan hệ tương đương:
+An expected Component result has equivalent relations:
 
 ~~~json
 {
@@ -465,204 +465,204 @@ Một kết quả Component mong đợi có các quan hệ tương đương:
 }
 ~~~
 
-JSON chỉ minh họa một phần response. Catalog có thể trả thêm relation tới order-events và metadata khác; thứ tự các relation không nên được dùng làm điều kiện kiểm tra.
+The JSON illustrates only part of the response. The Catalog may return an additional relation to `order-events` and other metadata; the order of relations should not be used as a verification condition.
 
-## 14. Kiểm tra lỗi thường gặp
+## 14. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Owner hiển thị Unknown hoặc reference không resolve | Group chưa được đăng ký hoặc sai namespace/name | Đăng ký Group từ nguồn đúng và sửa reference |
-| Component không hiển thị API | providesApis sai ref hoặc API entity chưa được ingest | Kiểm tra API entity và entity reference |
-| Resource không xuất hiện trong Dependencies | Resource chưa đăng ký hoặc dependsOn sai kind/name | Kiểm tra Resource descriptor và reference |
-| System không liên kết với Component | spec.system sai reference hoặc System chưa tồn tại | Kiểm tra System entity và namespace |
-| Entity processing error | YAML sai cấu trúc, schema field không hợp lệ hoặc annotation sai | Đọc processing error và sửa descriptor nguồn |
-| Có hai entity cùng định danh | Nhiều location/provider khai báo cùng kind/namespace/name | Chọn một nguồn sự thật và loại bỏ đăng ký trùng |
-| Entity cũ không cập nhật | Refresh/discovery chưa chạy hoặc nguồn metadata chưa đổi | Kiểm tra location/provider và refresh state |
-| API page không hiển thị definition đúng | spec.type/definition không khớp hoặc contract chưa cập nhật | Kiểm tra OpenAPI và đồng bộ với code |
+| Owner displays Unknown or reference does not resolve | Group is not registered or has wrong namespace/name | Register the Group from the correct source and fix the reference |
+| Component does not display API | `providesApis` has wrong ref or API entity is not yet ingested | Check the API entity and entity reference |
+| Resource does not appear in Dependencies | Resource is not registered or `dependsOn` has wrong kind/name | Check the Resource descriptor and reference |
+| System does not link to Component | `spec.system` has wrong reference or System does not exist yet | Check the System entity and namespace |
+| Entity processing error | Malformed YAML, invalid schema field, or invalid annotation | Read the processing error and fix the source descriptor |
+| Two entities with the same identifier | Multiple locations/providers declare the same kind/namespace/name | Choose a single source of truth and remove duplicate registration |
+| Stale entity not updating | Refresh/discovery has not run or metadata source has not changed | Check location/provider and refresh state |
+| API page does not show correct definition | `spec.type`/`definition` mismatch or contract not updated | Check OpenAPI and synchronize with code |
 
-### Checklist debug theo thứ tự
+### Ordered Debugging Checklist
 
-1. Xác nhận descriptor có được đăng ký làm location không.
-2. Kiểm tra processing status và lỗi parser/schema.
-3. Kiểm tra apiVersion, kind, metadata.name, metadata.namespace.
-4. Kiểm tra mọi reference trong owner, system, providesApis, dependsOn.
-5. Xác nhận entity được tham chiếu thực sự tồn tại.
-6. Kiểm tra namespace mặc định và chính tả.
-7. Kiểm tra provider/discovery có ghi đè hoặc tạo duplicate không.
-8. Refresh và xác minh qua Catalog API/UI.
+1. Confirm whether the descriptor is registered as a location.
+2. Check processing status and parser/schema errors.
+3. Check `apiVersion`, `kind`, `metadata.name`, `metadata.namespace`.
+4. Check all references in `owner`, `system`, `providesApis`, `dependsOn`.
+5. Confirm that referenced entities actually exist.
+6. Check default namespace and spelling.
+7. Check whether providers/discovery overwrite or create duplicates.
+8. Refresh and verify via Catalog API/UI.
 
-## 15. Metadata ownership có trách nhiệm
+## 15. Accountable Ownership Metadata
 
-Owner giúp người dùng biết ai có thể trả lời câu hỏi, xử lý sự cố hoặc quyết định thay đổi. Metadata owner chỉ có giá trị khi được duy trì.
+An owner helps users know who can answer questions, handle incidents, or make change decisions. Owner metadata is only valuable when maintained.
 
-### Quy tắc đề xuất
+### Recommended Rules
 
-- Production Component phải có owner là Group hoặc User hợp lệ.
-- Ưu tiên Group cho service có vòng đời dài.
-- Group cần có profile và thành viên được đồng bộ từ nguồn tin cậy.
-- API/Resource có thể có owner riêng nếu trách nhiệm khác Component.
-- Owner của System nên là nhóm chịu trách nhiệm end-to-end.
-- Khi đổi team, cập nhật metadata qua pull request hoặc nguồn đồng bộ chính thức.
-- Định kỳ rà soát entity không có owner hoặc owner không còn hoạt động.
+- A production Component must have a valid Group or User as its owner.
+- Prefer Group for long-lived services.
+- A Group must have a profile and members synchronized from a trusted source.
+- An API/Resource can have a separate owner if responsibility differs from the Component.
+- The owner of a System should be the team with end-to-end accountability.
+- When teams change, update metadata via pull request or official synchronization source.
+- Periodically review entities without an owner or with an inactive owner.
 
-### Không dùng owner để thay IAM
+### Do Not Use Owner to Replace IAM
 
-Các ví dụ sau không đúng:
+The following examples are incorrect:
 
-- Gán owner cho một Group rồi cho rằng mọi thành viên Group tự động có quyền deploy.
-- Cho phép người dùng sửa catalog-info.yaml để tự nhận quyền production.
-- Dùng trường owner làm điều kiện duy nhất để cấp quyền đọc secret.
-- Đưa danh sách credential vào profile hoặc annotation.
+- Assigning an owner to a Group and assuming all Group members automatically have deploy permissions.
+- Allowing users to edit `catalog-info.yaml` to grant themselves production permissions.
+- Using the `owner` field as the sole condition to grant secret read access.
+- Putting credential lists into profiles or annotations.
 
-Hãy dùng Backstage permission framework và hệ thống IAM/RBAC để thực thi authorization. Catalog owner hỗ trợ accountability và điều hướng tới nhóm chịu trách nhiệm.
+Use the Backstage permission framework and IAM/RBAC systems to enforce authorization. Catalog owner supports accountability and routing to the responsible team.
 
-## 16. Giữ Catalog metadata đồng bộ với Java repository
+## 16. Keeping Catalog Metadata Synchronized with the Java Repository
 
-Metadata nhanh chóng lỗi thời nếu chỉ được tạo một lần. Đưa catalog-info.yaml vào cùng repository với code giúp thay đổi ownership, API hoặc dependency được review cùng thay đổi phần mềm.
+Metadata quickly becomes outdated if created only once. Placing `catalog-info.yaml` in the same repository as the code enables ownership, API, or dependency changes to be reviewed alongside software changes.
 
-Quy trình đề xuất:
+Recommended process:
 
-1. Lưu catalog-info.yaml ở root repository.
-2. Yêu cầu pull request khi thay đổi owner, API hoặc dependency.
-3. Review thay đổi metadata bởi service owner/platform team.
-4. Chạy kiểm tra YAML/schema/reference trong CI nếu tổ chức có validator.
-5. Dùng Catalog provider/discovery để cập nhật entity từ repository.
-6. Theo dõi processing errors và entity orphan.
-7. Định kỳ đối chiếu API definition với OpenAPI được build/publish.
+1. Store `catalog-info.yaml` at the repository root.
+2. Require pull requests when changing owner, API, or dependencies.
+3. Review metadata changes by the service owner/platform team.
+4. Run YAML/schema/reference checks in CI if the organization has a validator.
+5. Use Catalog providers/discovery to update entities from the repository.
+6. Monitor processing errors and orphan entities.
+7. Periodically reconcile API definitions with built/published OpenAPI specs.
 
-Nếu API contract được sinh từ source code hoặc build artifact, xác định rõ nguồn sự thật và cách cập nhật Catalog. Tránh chỉnh tay một bản OpenAPI trong portal rồi để contract trong code khác biệt.
+If the API contract is generated from source code or build artifacts, clearly define the source of truth and how the Catalog is updated. Avoid hand-editing an OpenAPI copy in the portal and letting the contract in code diverge.
 
-### Metadata và runtime inventory
+### Metadata vs. Runtime Inventory
 
-Catalog mô tả trạng thái được khai báo. Nó không nhất thiết phản ánh mọi Pod, instance hoặc database runtime đang chạy. Nếu cần runtime inventory, tích hợp Kubernetes plugin, cloud provider hoặc hệ thống quan sát tương ứng; giữ ranh giới giữa metadata khai báo và dữ liệu runtime.
+The Catalog describes declared state. It does not necessarily reflect every running Pod, instance, or runtime database. If runtime inventory is needed, integrate the Kubernetes plugin, cloud provider, or corresponding observability system; maintain a clear boundary between declared metadata and runtime data.
 
-## 17. Mở rộng mô hình khi hệ thống lớn hơn
+## 17. Scaling the Model as the System Grows
 
-Khi hệ thống có thêm service, có thể mở rộng:
+As the system adds services, it can be expanded with:
 
-- customer-service với API khách hàng.
-- payment-service với API thanh toán.
-- inventory-service với database hoặc Resource riêng.
-- AsyncAPI entity cho event contract.
-- Resource cho cache, bucket hoặc queue.
-- Domain để nhóm các System theo lĩnh vực nghiệp vụ.
-- Group con theo team hoặc squad nếu tổ chức cần.
+- `customer-service` with customer APIs.
+- `payment-service` with payment APIs.
+- `inventory-service` with its own database or Resource.
+- AsyncAPI entities for event contracts.
+- Resources for caches, buckets, or queues.
+- Domains to group Systems by business domain.
+- Child Groups by team or squad if the organization needs them.
 
-Không tạo entity cho mọi thư viện hoặc bảng database nếu điều đó không giúp người dùng hiểu ownership, dependency hoặc vận hành. Catalog cần đủ chi tiết để tìm kiếm và điều phối, nhưng tránh biến thành bản sao đầy nhiễu của toàn bộ hạ tầng.
+Do not create entities for every library or database table if it does not help users understand ownership, dependencies, or operations. The Catalog needs enough detail for search and coordination, while avoiding becoming a noisy replica of the entire infrastructure.
 
-### Khi nào tạo Component mới?
+### When to Create a New Component?
 
-Tạo Component khi đơn vị phần mềm có identity, owner, lifecycle hoặc release boundary có ý nghĩa riêng. Không tạo Component mới chỉ vì một package Java hoặc class được tách ra.
+Create a Component when a software unit has its own meaningful identity, owner, lifecycle, or release boundary. Do not create a new Component just because a Java package or class is split out.
 
-### Khi nào tạo Resource?
+### When to Create a Resource?
 
-Tạo Resource khi tài nguyên có ownership, dependency hoặc vòng đời cần tra cứu. Không dùng Resource để mô tả một cấu hình nhỏ không có ý nghĩa độc lập.
+Create a Resource when a resource has ownership, dependencies, or a lifecycle that needs to be looked up. Do not use a Resource to describe a small configuration without independent significance.
 
-### Khi nào tạo API?
+### When to Create an API?
 
-Tạo API entity khi hợp đồng được consumer sử dụng hoặc cần discover, review và version. Không tạo API entity chỉ để lưu URL nội bộ không có contract.
+Create an API entity when a contract is used by consumers or needs to be discovered, reviewed, and versioned. Do not create an API entity just to store an internal URL without a contract.
 
-## 18. Bài thực hành từng bước
+## 18. Step-by-Step Hands-on Exercise
 
-### Phần A — Chuẩn bị mô hình
+### Part A — Prepare the Model
 
-1. Xác định repository Java order-service.
-2. Xác định team sở hữu và kiểm tra Group có trong Catalog chưa.
-3. Xác định System nghiệp vụ.
-4. Liệt kê API service cung cấp.
-5. Liệt kê Resource service phụ thuộc.
-6. Xác định namespace và quy ước đặt tên entity.
+1. Identify the Java `order-service` repository.
+2. Identify the owning team and check whether the Group exists in the Catalog.
+3. Identify the business System.
+4. List the APIs provided by the service.
+5. List the Resources the service depends on.
+6. Define the namespace and entity naming conventions.
 
-### Phần B — Tạo descriptor
+### Part B — Create Descriptors
 
-1. Tạo hoặc xác nhận Group team-commerce.
-2. Tạo System order-platform.
-3. Tạo API order-api với OpenAPI definition.
-4. Tạo Resource orders-db.
-5. Tạo Resource order-events.
-6. Tạo Component order-service và khai báo owner, system, API, dependencies.
+1. Create or confirm the Group `team-commerce`.
+2. Create the System `order-platform`.
+3. Create the API `order-api` with an OpenAPI definition.
+4. Create the Resource `orders-db`.
+5. Create the Resource `order-events`.
+6. Create the Component `order-service` and declare owner, system, API, and dependencies.
 
-### Phần C — Đăng ký Catalog
+### Part C — Register in the Catalog
 
-1. Đăng ký Group và System.
-2. Đăng ký API và Resource.
-3. Đăng ký Component từ repository Java.
-4. Chờ Catalog processor xử lý.
-5. Mở trang entity và kiểm tra processing status.
+1. Register the Group and System.
+2. Register the API and Resources.
+3. Register the Component from the Java repository.
+4. Wait for the Catalog processor to process them.
+5. Open the entity pages and check processing status.
 
-### Phần D — Xác minh quan hệ
+### Part D — Verify Relations
 
-1. Mở Component và xác minh owner.
-2. Mở Group và xác minh Component thuộc sở hữu.
-3. Mở System và xác minh Component thuộc hệ thống.
-4. Mở API và xác minh owner/definition.
-5. Mở từng Resource và xác minh owner/system.
-6. Xem relation graph và đối chiếu các reference trong YAML.
-7. Gọi Catalog API để kiểm tra relation nếu cần.
+1. Open the Component and verify the owner.
+2. Open the Group and verify the Component is owned by it.
+3. Open the System and verify the Component belongs to the system.
+4. Open the API and verify owner/definition.
+5. Open each Resource and verify owner/system.
+6. View the relation graph and cross-check references in YAML.
+7. Call the Catalog API to inspect relations if needed.
 
-### Phần E — Thử lỗi có kiểm soát
+### Part E — Controlled Error Testing
 
-1. Tạm đổi owner reference sang Group không tồn tại trong branch thực hành.
-2. Quan sát processing error và ghi lại thông báo.
-3. Khôi phục reference đúng.
-4. Thử đổi dependsOn sang sai kind hoặc sai namespace.
-5. Xác minh relation không resolve.
-6. Khôi phục descriptor và xác nhận Catalog trở lại trạng thái đúng.
+1. Temporarily change the owner reference to a non-existent Group in a practice branch.
+2. Observe the processing error and record the message.
+3. Restore the correct reference.
+4. Try changing `dependsOn` to the wrong kind or wrong namespace.
+5. Verify the relation fails to resolve.
+6. Restore the descriptor and confirm the Catalog returns to the correct state.
 
-Thực hiện thử lỗi trên môi trường phát triển hoặc branch riêng. Không làm hỏng metadata production hoặc xóa Group đang được nhiều service sử dụng.
+Perform error testing in a development environment or a separate branch. Do not corrupt production metadata or delete a Group used by multiple services.
 
-## 19. Bảng kiểm nghiệm thu
+## 19. Acceptance Checklist Table
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing Criteria |
 | --- | --- |
-| Group | team-commerce tồn tại và có profile/owner phù hợp |
-| System | order-platform tồn tại và có owner hợp lệ |
-| Component | order-service được Catalog ingest thành công |
-| API | order-api tồn tại, có OpenAPI definition và owner |
-| Resource database | orders-db tồn tại, type database |
-| Resource event | order-events tồn tại, type kafka-topic |
-| Ownership | Component/API/Resource trỏ đúng Group |
-| System relation | Component và Resource được gắn đúng System |
-| API relation | Component có providesApi tới order-api |
-| Dependency relation | Component có dependsOn tới hai Resource |
-| Traceability | Descriptor có nguồn repository rõ ràng |
-| Security | Không có secret hoặc credential trong metadata |
-| Maintainability | Owner và quy trình cập nhật metadata được xác định |
+| Group | `team-commerce` exists and has appropriate profile/owner |
+| System | `order-platform` exists and has a valid owner |
+| Component | `order-service` is successfully ingested by the Catalog |
+| API | `order-api` exists, with OpenAPI definition and owner |
+| Database Resource | `orders-db` exists, type `database` |
+| Event Resource | `order-events` exists, type `kafka-topic` |
+| Ownership | Component/API/Resource point to the correct Group |
+| System relation | Component and Resources are linked to the correct System |
+| API relation | Component has `providesApi` to `order-api` |
+| Dependency relation | Component has `dependsOn` to the two Resources |
+| Traceability | Descriptors have a clear source repository |
+| Security | No secrets or credentials in metadata |
+| Maintainability | Owner and metadata update process are defined |
 
-### Bằng chứng cần lưu
+### Evidence to Save
 
-- Các descriptor YAML đã được review.
-- URL/location nguồn được đăng ký.
+- Reviewed YAML descriptors.
+- Registered source URLs/locations.
 - Catalog processing status.
-- Ảnh chụp hoặc link tới trang Component, API, Resource và Group.
-- Catalog API response hoặc relation graph.
-- Kết quả thử lỗi reference và khôi phục.
-- Người/nhóm chịu trách nhiệm duy trì metadata.
+- Screenshots or links to the Component, API, Resource, and Group pages.
+- Catalog API response or relation graph.
+- Reference error test and recovery results.
+- Person/team responsible for maintaining metadata.
 
-## 20. Lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Không khai báo owner | Không biết nhóm chịu trách nhiệm | Dùng Group/User reference hợp lệ |
-| Owner trỏ tới Group không tồn tại | Relation ownership không resolve | Đăng ký Group trước hoặc đồng bộ directory |
-| Dùng tên team tự do thay entity reference | Catalog không tạo ownership relation | Dùng group:namespace/name |
-| Nghĩ owner là quyền deploy | Gán nhầm accountability với authorization | Dùng IAM/RBAC/permission framework |
-| Không liên kết API với Component | Người dùng không biết service cung cấp API nào | Khai báo providesApis/consumesApis |
-| Khai báo dependency bằng mô tả văn bản | Không tạo relation có thể truy vấn | Dùng dependsOn với entity reference |
-| Đưa secret vào annotation | Lộ credential qua Catalog | Chỉ lưu metadata/reference không nhạy cảm |
-| Tạo entity trùng từ nhiều location | Duplicate/conflict và khó xác định nguồn sự thật | Chỉ định một owner/source authoritative |
-| Metadata không cập nhật theo code | Portal trở nên sai lệch | Review descriptor cùng pull request và CI |
-| Tạo quá nhiều entity vụn | Catalog khó tìm kiếm và bảo trì | Chỉ mô hình hóa đơn vị có ý nghĩa ownership/dependency |
+| Not declaring an owner | Unknown responsible team | Use a valid Group/User reference |
+| Owner pointing to a non-existent Group | Ownership relation does not resolve | Register the Group first or sync directory |
+| Using free-text team name instead of entity reference | Catalog does not create ownership relation | Use `group:namespace/name` |
+| Assuming owner grants deploy permission | Confuses accountability with authorization | Use IAM/RBAC/permission framework |
+| Not linking API to Component | Users do not know which service provides which API | Declare `providesApis`/`consumesApis` |
+| Declaring dependencies in plain text description | Does not create queryable relations | Use `dependsOn` with entity references |
+| Putting secrets in annotations | Leaks credentials via the Catalog | Store only non-sensitive metadata/references |
+| Creating duplicate entities from multiple locations | Duplicates/conflicts and unclear source of truth | Designate a single authoritative owner/source |
+| Metadata not updated alongside code | Portal becomes inaccurate | Review descriptors with pull requests and CI |
+| Creating too many granular entities | Catalog is hard to search and maintain | Model only units with meaningful ownership/dependency |
 
-## 21. Kết quả cần đạt
+## 21. Expected Outcomes
 
-Hoàn thành bài thực hành khi người học có thể mở Backstage Catalog và điều hướng từ Java order-service tới:
+The hands-on exercise is complete when learners can open the Backstage Catalog and navigate from the Java `order-service` to:
 
-- Group team-commerce chịu trách nhiệm.
-- System order-platform chứa service.
-- API order-api với hợp đồng OpenAPI.
-- Resource orders-db và order-events mà service phụ thuộc.
+- The responsible Group `team-commerce`.
+- The System `order-platform` containing the service.
+- The API `order-api` with its OpenAPI contract.
+- The Resources `orders-db` and `order-events` on which the service depends.
 
-Người học cũng phải giải thích được quan hệ nào được suy ra từ từng field YAML, vì sao owner không thay thế IAM, và cách xử lý khi entity reference không tồn tại.
+Learners must also be able to explain which relation is inferred from each YAML field, why owner does not replace IAM, and how to handle cases where an entity reference does not exist.
 
-Software Catalog có giá trị khi metadata phản ánh đúng phần mềm, hợp đồng, tài nguyên và trách nhiệm của tổ chức. Một mô hình Component/API/Resource rõ ràng giúp developer khám phá service, hiểu dependency và tìm đúng owner; việc đăng ký descriptor, xác minh relation và duy trì nguồn metadata có review biến Catalog thành bản đồ vận hành đáng tin cậy cho developer portal.
+The Software Catalog is valuable when metadata accurately reflects software, contracts, resources, and organizational responsibilities. A clear Component/API/Resource model helps developers discover services, understand dependencies, and find the right owners; registering descriptors, verifying relations, and maintaining reviewed metadata sources turn the Catalog into a reliable operational map for the developer portal.

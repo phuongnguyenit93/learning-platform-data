@@ -1,27 +1,27 @@
-# Phân biệt con trỏ chỉ tiến và con trỏ có thể cuộn trong JDBC
+# Distinguishing Forward-Only and Scrollable Cursors in JDBC
 
-Trong JDBC (**Java Database Connectivity**, API Java để truy cập cơ sở dữ liệu quan hệ), một câu lệnh `SELECT` thường trả về `java.sql.ResultSet`. Đối tượng này cung cấp **con trỏ** (*cursor*) để xác định hàng hiện tại và các phương thức để đọc dữ liệu trên hàng đó.
+In JDBC (**Java Database Connectivity**, the Java API for accessing relational databases), a `SELECT` statement typically returns a `java.sql.ResultSet`. This object provides a **cursor** to identify the current row and methods to read the data on that row.
 
-Sự khác biệt quan trọng nhất giữa **con trỏ chỉ tiến** (*forward-only*) và **con trỏ có thể cuộn** (*scrollable*) là **khả năng di chuyển giữa các hàng**. Con trỏ chỉ tiến duyệt kết quả theo thứ tự từ đầu đến cuối; con trỏ có thể cuộn còn có thể quay lại hàng trước, nhảy đến một vị trí hoặc đi đến hàng cuối. Việc chọn loại con trỏ ảnh hưởng đến tính năng có thể sử dụng, mức hỗ trợ của driver và chi phí xử lý.
+The most important difference between a **forward-only** cursor and a **scrollable** cursor is **the ability to move between rows**. A forward-only cursor iterates through the results in order from beginning to end; a scrollable cursor can also move back to a previous row, jump to a specific position, or go to the last row. Choosing the cursor type affects which features can be used, the level of driver support, and processing cost.
 
-## 1. Con trỏ của ResultSet nằm ở đâu?
+## 1. Where Is the ResultSet Cursor Positioned?
 
-Khi vừa nhận một `ResultSet`, con trỏ **nằm trước hàng đầu tiên** (*before first*), chưa trỏ vào hàng dữ liệu hợp lệ. Sau mỗi lần `next()` thành công, con trỏ đi đến hàng tiếp theo và các phương thức như `getInt()`, `getString()` đọc giá trị ở hàng hiện tại.
+When a `ResultSet` is first obtained, the cursor is positioned **before the first row** (*before first*), not yet pointing to a valid data row. After each successful `next()` call, the cursor moves to the next row, and methods such as `getInt()` and `getString()` read values from the current row.
 
 ```text
-Ban đầu
-  [trước hàng 1] -> [hàng 1] -> [hàng 2] -> [hàng 3] -> [sau hàng cuối]
-                      ^ next()      ^ next()     ^ next()
+Initial state
+  [before row 1] -> [row 1] -> [row 2] -> [row 3] -> [after last row]
+                      ^ next()   ^ next()   ^ next()
 
 Forward-only:
-  chỉ duyệt tiến bằng next()  ------------------------------->
+  only iterates forward with next()  -------------------------->
 
 Scrollable:
-  có thể next(), previous(), first(), last(), absolute(), relative()...
+  can use next(), previous(), first(), last(), absolute(), relative()...
   <----------------------------------------------------------->
 ```
 
-Ví dụ duyệt kết quả theo cách phổ biến nhất:
+The most common way to iterate through results:
 
 ```java
 try (Statement statement = connection.createStatement();
@@ -36,66 +36,66 @@ try (Statement statement = connection.createStatement();
 }
 ```
 
-Với cả hai loại con trỏ, `next()` trả về `true` nếu chuyển đến một hàng hợp lệ và `false` khi không còn hàng kế tiếp. Sau khi `next()` trả về `false` ở cuối kết quả, không được tiếp tục đọc giá trị cột bằng `getString()` hoặc `getInt()` cho đến khi con trỏ được đặt lại vào hàng hợp lệ.
+For both cursor types, `next()` returns `true` if it moves to a valid row and `false` when there are no more rows. After `next()` returns `false` at the end of the result set, you must not continue reading column values with `getString()` or `getInt()` until the cursor is repositioned onto a valid row.
 
-> Trong bài này, các ví dụ giả định có bảng `customers(id, name)`. Cấu trúc bảng, dữ liệu và driver JDBC cần được cấu hình sẵn theo hệ quản trị mà ứng dụng sử dụng.
+> In this lesson, the examples assume a table `customers(id, name)`. The table structure, data, and JDBC driver must be preconfigured according to the database management system used by the application.
 
-## 2. Ba loại ResultSet được JDBC định nghĩa
+## 2. Three ResultSet Types Defined by JDBC
 
-JDBC dùng ba hằng số của `java.sql.ResultSet` để yêu cầu loại con trỏ:
+JDBC uses three constants on `java.sql.ResultSet` to request a cursor type:
 
-| Loại | Khả năng di chuyển | Thay đổi dữ liệu do giao dịch khác thực hiện |
+| Type | Movement capability | Data changes made by other transactions |
 |---|---|---|
-| `TYPE_FORWARD_ONLY` | Theo hướng tiến, thường dùng `next()` | Không được phân loại theo cơ chế nhạy/không nhạy với thay đổi; mức nhìn thấy dữ liệu phụ thuộc driver và DBMS |
-| `TYPE_SCROLL_INSENSITIVE` | Tiến, lùi, đến đầu/cuối, đến vị trí chỉ định | Về nguyên tắc **không phản ánh** thay đổi của giao dịch khác sau khi tập kết quả được tạo |
-| `TYPE_SCROLL_SENSITIVE` | Tiến, lùi, đến đầu/cuối, đến vị trí chỉ định | Có khả năng phản ánh một số thay đổi bên ngoài, nhưng **không bảo đảm mọi thay đổi đều hiển thị tức thì** |
+| `TYPE_FORWARD_ONLY` | Forward direction, typically using `next()` | Not classified under a sensitive/insensitive change mechanism; data visibility depends on the driver and DBMS |
+| `TYPE_SCROLL_INSENSITIVE` | Forward, backward, to first/last, to a specified position | In principle, **does not reflect** changes from other transactions after the result set is created |
+| `TYPE_SCROLL_SENSITIVE` | Forward, backward, to first/last, to a specified position | Can reflect some external changes, though **not all changes are guaranteed to appear immediately** |
 
-Hai kiểu `TYPE_SCROLL_INSENSITIVE` và `TYPE_SCROLL_SENSITIVE` cùng thuộc nhóm **scrollable**. Sự khác biệt giữa chúng liên quan đến **mức độ nhạy với thay đổi của dữ liệu**, không phải số lượng thao tác điều hướng.
+Both `TYPE_SCROLL_INSENSITIVE` and `TYPE_SCROLL_SENSITIVE` belong to the **scrollable** group. The difference between them relates to **sensitivity to data changes**, not the number of navigation operations.
 
-### 2.1. TYPE_FORWARD_ONLY: chỉ tiến
+### 2.1. TYPE_FORWARD_ONLY: Forward-Only
 
-Đây là loại mặc định khi tạo `Statement` hoặc `PreparedStatement` bằng những overload thông dụng, không chỉ định `resultSetType`:
+This is the default type when creating a `Statement` or `PreparedStatement` with the common overloads that do not specify `resultSetType`:
 
 ```java
 Statement statement = connection.createStatement();
 
-// Tương đương về yêu cầu mặc định:
+// Equivalent default request:
 // connection.createStatement(
 //     ResultSet.TYPE_FORWARD_ONLY,
 //     ResultSet.CONCUR_READ_ONLY
 // );
 ```
 
-Mô hình làm việc:
+Operating model:
 
-1. Gọi `next()` để đến hàng thứ nhất.
-2. Đọc giá trị các cột tại hàng hiện tại.
-3. Gọi `next()` lần nữa để chuyển sang hàng tiếp theo.
-4. Dừng khi `next()` trả về `false`.
+1. Call `next()` to move to the first row.
+2. Read the column values at the current row.
+3. Call `next()` again to move to the next row.
+4. Stop when `next()` returns `false`.
 
-Không dùng `previous()`, `first()`, `last()` hoặc `absolute()` với `TYPE_FORWARD_ONLY`. Những phương thức điều hướng này không được đảm bảo hỗ trợ và thường ném `SQLException`.
+Do not use `previous()`, `first()`, `last()`, or `absolute()` with `TYPE_FORWARD_ONLY`. These navigation methods are not guaranteed to be supported and usually throw `SQLException`.
 
-Loại này thích hợp với xuất báo cáo tuần tự, đọc dữ liệu theo từng hàng, xử lý dữ liệu hàng loạt, hoặc luồng duyệt một chiều mà ứng dụng không cần quay lại hàng đã đọc.
+This type is suitable for sequential report exports, row-by-row data reading, batch data processing, or one-way iteration flows where the application does not need to go back to rows already read.
 
-### 2.2. TYPE_SCROLL_INSENSITIVE: cuộn, không nhạy với thay đổi bên ngoài
+### 2.2. TYPE_SCROLL_INSENSITIVE: Scrollable, Insensitive to External Changes
 
-Đây là lựa chọn thích hợp nếu ứng dụng cần duyệt kết quả theo nhiều hướng nhưng muốn có góc nhìn kết quả tương đối ổn định trong suốt thời gian sử dụng `ResultSet`.
+This is an appropriate choice if the application needs to navigate results in multiple directions while wanting a relatively stable view of the results throughout the lifetime of the `ResultSet`.
 
-Ví dụ, sau khi đã ở hàng thứ ba, ứng dụng có thể gọi `previous()` để trở lại hàng thứ hai hoặc `absolute(1)` để trở về hàng đầu tiên. Các thay đổi mà giao dịch khác thực hiện sau khi tạo `ResultSet` thường không được phản ánh trong tập kết quả này theo ngữ nghĩa của loại con trỏ.
+For example, after reaching the third row, the application can call `previous()` to return to the second row or `absolute(1)` to jump back to the first row. Changes made by other transactions after the `ResultSet` is created are generally not reflected in this result set according to this cursor type's semantics.
 
-Tuy vậy, định nghĩa “không nhạy” không đồng nghĩa với bảo đảm một transaction snapshot theo mọi mức cô lập. Hành vi cụ thể của khóa, giao dịch và việc nhìn thấy cập nhật của chính ứng dụng vẫn phụ thuộc DBMS và cách driver triển khai.
+However, the "insensitive" definition does not equate to guaranteeing a transaction snapshot across all isolation levels. Specific locking behavior, transactions, and visibility of the application's own updates still depend on the DBMS and how the driver implements it.
 
-### 2.3. TYPE_SCROLL_SENSITIVE: cuộn, có khả năng thấy thay đổi bên ngoài
+### 2.3. TYPE_SCROLL_SENSITIVE: Scrollable, Potentially Sensitive to External Changes
 
-Loại này hỗ trợ các thao tác điều hướng giống `TYPE_SCROLL_INSENSITIVE`, nhưng được thiết kế để có thể nhận biết thay đổi do giao dịch khác thực hiện khi `ResultSet` còn mở.
+This type supports the same navigation operations as `TYPE_SCROLL_INSENSITIVE`, but is designed to be able to observe changes made by other transactions while the `ResultSet` remains open.
 
-**Không nên mặc định rằng dữ liệu luôn tự cập nhật ngay lập tức.** Mức cô lập transaction, caching, loại thay đổi (thêm/sửa/xóa), con trỏ phía server và driver đều ảnh hưởng đến những gì được quan sát. Một số driver không hỗ trợ loại này; một số có thể thay loại con trỏ được yêu cầu. `refreshRow()` chỉ nên sử dụng sau khi kiểm tra khả năng hỗ trợ và đặc tính DBMS, thay vì xem là cách bảo đảm làm mới toàn bộ tập kết quả.
+**Do not assume that data is always updated immediately.** Transaction isolation level, caching, type of change (insert/update/delete), server-side cursors, and the driver all affect what is observed. Some drivers do not support this type; some may substitute the requested cursor type. `refreshRow()` should only be used after checking support and DBMS characteristics, rather than treating it as a guaranteed way to refresh the entire result set.
 
-## 3. Tạo ResultSet theo loại con trỏ
+## 3. Creating a ResultSet by Cursor Type
 
-Loại con trỏ được **yêu cầu khi tạo statement**, không phải bằng cách gọi setter trên `ResultSet` đã mở.
+The cursor type is **requested when creating the statement**, not by calling a setter on an already open `ResultSet`.
 
-### 3.1. Dùng Statement
+### 3.1. Using Statement
 
 ```java
 try (Statement statement = connection.createStatement(
@@ -104,11 +104,11 @@ try (Statement statement = connection.createStatement(
      ResultSet rs = statement.executeQuery(
         "SELECT id, name FROM customers ORDER BY id")) {
 
-    // rs có thể hỗ trợ first(), last(), previous(), absolute()...
+    // rs can support first(), last(), previous(), absolute()...
 }
 ```
 
-### 3.2. Dùng PreparedStatement
+### 3.2. Using PreparedStatement
 
 ```java
 String sql = "SELECT id, name FROM customers WHERE id >= ? ORDER BY id";
@@ -128,16 +128,16 @@ try (PreparedStatement statement = connection.prepareStatement(
 }
 ```
 
-Đối số thứ nhất là **loại con trỏ**; đối số thứ hai là **khả năng cập nhật** (*concurrency*) của tập kết quả:
+The first argument is the **cursor type**; the second argument is the **updatability** (*concurrency*) of the result set:
 
-- `CONCUR_READ_ONLY`: chỉ đọc dữ liệu qua `ResultSet`.
-- `CONCUR_UPDATABLE`: yêu cầu tập kết quả có thể cập nhật qua các phương thức tương ứng, nếu câu truy vấn và driver hỗ trợ.
+- `CONCUR_READ_ONLY`: read-only access to data through the `ResultSet`.
+- `CONCUR_UPDATABLE`: requests a result set that can be updated through the corresponding methods, if supported by the query and driver.
 
-Đây là **hai thuộc tính độc lập**: scrollable không mặc nhiên có thể cập nhật, và forward-only không mặc nhiên là read-only trong mọi cấu hình được hỗ trợ.
+These are **two independent attributes**: scrollable does not automatically imply updatable, and forward-only does not automatically imply read-only in every supported configuration.
 
-## 4. Ví dụ hoàn chỉnh: so sánh hai kiểu duyệt
+## 4. Complete Example: Comparing the Two Iteration Modes
 
-Ví dụ sau dùng cùng truy vấn và hai kiểu `PreparedStatement`. `Connection` do phương thức gọi sở hữu; các phương thức chỉ đóng `PreparedStatement` và `ResultSet` mà chúng tạo.
+The following example uses the same query with both `PreparedStatement` configurations. The caller owns the `Connection`; the methods only close the `PreparedStatement` and `ResultSet` they create.
 
 ```java
 import java.sql.Connection;
@@ -152,7 +152,7 @@ public final class CursorComparison {
     private static final String SQL =
             "SELECT id, name FROM customers ORDER BY id";
 
-    // Duyệt một chiều: tương thích rộng và đơn giản.
+    // One-way iteration: broad compatibility and simplicity.
     public static void forwardOnly(Connection connection) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 SQL,
@@ -165,18 +165,18 @@ public final class CursorComparison {
                         rs.getLong("id"), rs.getString("name"));
             }
 
-            // Không gọi rs.previous() hoặc rs.first() tại đây.
+            // Do not call rs.previous() or rs.first() here.
         }
     }
 
-    // Duyệt hai chiều: kiểm tra hỗ trợ trước khi sử dụng.
+    // Bidirectional iteration: check support before using.
     public static void scrollable(Connection connection) throws SQLException {
         DatabaseMetaData metadata = connection.getMetaData();
 
         if (!metadata.supportsResultSetType(
                 ResultSet.TYPE_SCROLL_INSENSITIVE)) {
             throw new SQLFeatureNotSupportedException(
-                    "Driver/DBMS không hỗ trợ TYPE_SCROLL_INSENSITIVE");
+                    "Driver/DBMS does not support TYPE_SCROLL_INSENSITIVE");
         }
 
         try (PreparedStatement statement = connection.prepareStatement(
@@ -185,19 +185,19 @@ public final class CursorComparison {
                 ResultSet.CONCUR_READ_ONLY);
              ResultSet rs = statement.executeQuery()) {
 
-            // Xác minh kiểu thực tế vì driver có thể điều chỉnh yêu cầu.
+            // Verify actual type because the driver may adjust the request.
             if (rs.getType() != ResultSet.TYPE_SCROLL_INSENSITIVE) {
-                throw new SQLException("ResultSet thực tế không đúng loại yêu cầu");
+                throw new SQLException("Actual ResultSet does not match requested type");
             }
 
-            // Đi đến hàng cuối và lấy số thứ tự hàng.
+            // Go to the last row and get the row number.
             if (rs.last()) {
-                System.out.println("Số hàng trong ResultSet: " + rs.getRow());
+                System.out.println("Number of rows in ResultSet: " + rs.getRow());
             } else {
-                System.out.println("Không có bản ghi");
+                System.out.println("No records found");
             }
 
-            // Trở về trước hàng đầu tiên để duyệt lại từ đầu.
+            // Return before the first row to iterate from the start again.
             rs.beforeFirst();
 
             while (rs.next()) {
@@ -205,13 +205,13 @@ public final class CursorComparison {
                         rs.getLong("id"), rs.getString("name"));
             }
 
-            // Nhảy đến hàng thứ ba nếu tồn tại.
+            // Jump to the third row if it exists.
             if (rs.absolute(3)) {
-                System.out.println("Hàng 3: " + rs.getString("name"));
+                System.out.println("Row 3: " + rs.getString("name"));
 
-                // Lùi về hàng thứ hai.
+                // Move back to the second row.
                 if (rs.previous()) {
-                    System.out.println("Hàng 2: " + rs.getString("name"));
+                    System.out.println("Row 2: " + rs.getString("name"));
                 }
             }
         }
@@ -222,48 +222,48 @@ public final class CursorComparison {
 }
 ```
 
-Quan sát được hai điểm:
+Two observations can be made:
 
-- Trong `forwardOnly()`, bài toán chỉ yêu cầu đọc lần lượt; không có thao tác nào cần quay về hàng cũ.
-- Trong `scrollable()`, ứng dụng có thể đến cuối kết quả, trở về đầu, duyệt lại và nhảy đến hàng thứ ba. Lời gọi `last()` trả về `false` nếu không có hàng; vì vậy chỉ lấy `getRow()` bên trong nhánh thành công.
+- In `forwardOnly()`, the task only requires reading sequentially; no operation needs to return to an earlier row.
+- In `scrollable()`, the application can jump to the end of the results, return to the beginning, iterate again, and jump to the third row. Calling `last()` returns `false` if there are no rows; therefore `getRow()` is only called inside the success branch.
 
-`getRow()` trả về **vị trí hàng hiện tại** (đánh số từ 1), không phải phép đếm số lượng hàng được tối ưu cho mọi tình huống. Mẹo `last()` rồi `getRow()` có thể buộc driver duyệt hoặc nạp toàn bộ tập kết quả. Nếu chỉ cần đếm số bản ghi trong dữ liệu lớn, thông thường nên dùng truy vấn `SELECT COUNT(*)` với cùng bộ lọc thay vì mở con trỏ cuộn.
+`getRow()` returns the **current row position** (1-based), not a row count optimized for every situation. The trick of calling `last()` then `getRow()` can force the driver to traverse or load the entire result set. If you only need to count records in large datasets, you should generally run a `SELECT COUNT(*)` query with the same filter rather than opening a scrollable cursor.
 
-## 5. Những phương thức điều hướng cần nhớ
+## 5. Navigation Methods to Remember
 
-| Phương thức | Con trỏ chỉ tiến | Con trỏ có thể cuộn | Ý nghĩa |
+| Method | Forward-only cursor | Scrollable cursor | Meaning |
 |---|---|---|---|
-| `next()` | Có | Có | Sang hàng tiếp theo; `false` nếu hết |
-| `previous()` | Không được đảm bảo | Có | Về hàng trước |
-| `first()` | Không được đảm bảo | Có | Đến hàng đầu tiên |
-| `last()` | Không được đảm bảo | Có | Đến hàng cuối cùng |
-| `beforeFirst()` | Không được đảm bảo | Có | Đặt trước hàng đầu tiên |
-| `afterLast()` | Không được đảm bảo | Có | Đặt sau hàng cuối cùng |
-| `absolute(n)` | Không được đảm bảo | Có | Đến hàng có vị trí `n` |
-| `relative(n)` | Không được đảm bảo | Có | Dịch `n` hàng từ vị trí hiện tại |
-| `getRow()` | Có thể dùng tại hàng hợp lệ | Có thể dùng tại hàng hợp lệ | Lấy số thứ tự hàng hiện tại |
+| `next()` | Yes | Yes | Move to the next row; `false` if at the end |
+| `previous()` | Not guaranteed | Yes | Move to the previous row |
+| `first()` | Not guaranteed | Yes | Move to the first row |
+| `last()` | Not guaranteed | Yes | Move to the last row |
+| `beforeFirst()` | Not guaranteed | Yes | Position before the first row |
+| `afterLast()` | Not guaranteed | Yes | Position after the last row |
+| `absolute(n)` | Not guaranteed | Yes | Move to row at position `n` |
+| `relative(n)` | Not guaranteed | Yes | Shift `n` rows from the current position |
+| `getRow()` | Usable on a valid row | Usable on a valid row | Get the current row number |
 
-Cần hiểu chính xác tham số di chuyển:
+You must understand the movement arguments accurately:
 
 ```java
-// Các lời gọi dưới đây yêu cầu ResultSet có thể cuộn:
-rs.first();        // Hàng 1, nếu có.
-rs.absolute(3);    // Hàng 3, nếu có.
-rs.absolute(-1);   // Hàng cuối, nếu có.
-rs.relative(-2);   // Lùi 2 hàng từ vị trí hiện tại.
-rs.beforeFirst();  // Trước hàng 1.
-rs.next();         // Đến hàng 1, nếu có.
-rs.afterLast();    // Sau hàng cuối.
-rs.previous();     // Về hàng cuối, nếu có.
+// The calls below require a scrollable ResultSet:
+rs.first();        // Row 1, if present.
+rs.absolute(3);    // Row 3, if present.
+rs.absolute(-1);   // Last row, if present.
+rs.relative(-2);   // Move back 2 rows from the current position.
+rs.beforeFirst();  // Before row 1.
+rs.next();         // Move to row 1, if present.
+rs.afterLast();    // After the last row.
+rs.previous();     // Back to the last row, if present.
 ```
 
-Các giá trị trả về của `first()`, `last()`, `absolute()`, `relative()`, `next()` và `previous()` nên được kiểm tra trước khi đọc cột. Nếu kết quả rỗng, không có hàng hiện tại để đọc. `absolute(0)` đưa con trỏ đến vị trí trước hàng đầu tiên. Tham số âm của `absolute()` được tính từ cuối tập kết quả; `absolute(-1)` là hàng cuối.
+The return values of `first()`, `last()`, `absolute()`, `relative()`, `next()`, and `previous()` should be checked before reading columns. If the result set is empty, there is no current row to read. `absolute(0)` positions the cursor before the first row. Negative arguments to `absolute()` count from the end of the result set; `absolute(-1)` is the last row.
 
-**Một lỗi thường gặp:** sau `while (rs.next())`, con trỏ đã ở sau hàng cuối; gọi `rs.getString("name")` khi đó là sai. Với con trỏ cuộn, có thể gọi `beforeFirst()` rồi duyệt lại; với con trỏ chỉ tiến, phương pháp an toàn là xử lý dữ liệu ngay trong vòng lặp hoặc thực hiện truy vấn lại khi cần thiết.
+**A common mistake:** after `while (rs.next())`, the cursor is already after the last row; calling `rs.getString("name")` at that point is wrong. With a scrollable cursor, you can call `beforeFirst()` and iterate again; with a forward-only cursor, the safe approach is to process data inside the loop or re-execute the query when needed.
 
-## 6. Kiểm tra khả năng hỗ trợ và loại con trỏ thực tế
+## 6. Checking Support and Actual Cursor Type
 
-Không phải mọi driver JDBC đều hỗ trợ đầy đủ ba loại. Trước khi dựa vào thao tác cuộn, kiểm tra metadata:
+Not every JDBC driver supports all three types. Before relying on scrolling operations, inspect metadata:
 
 ```java
 DatabaseMetaData meta = connection.getMetaData();
@@ -284,9 +284,9 @@ System.out.println("Scrollable sensitive: " + canScrollSensitive);
 System.out.println("Scrollable read-only: " + canScrollReadOnly);
 ```
 
-`supportsResultSetType()` trả lời khả năng hỗ trợ kiểu con trỏ; `supportsResultSetConcurrency()` kiểm tra tổ hợp **kiểu con trỏ + khả năng cập nhật**. Khi xây dựng chương trình cần kiểm tra tính năng, đây là hai phép kiểm tra bổ sung cho nhau.
+`supportsResultSetType()` answers whether the cursor type is supported; `supportsResultSetConcurrency()` checks the combination of **cursor type + updatability**. When building programs that need feature checks, these two checks complement each other.
 
-Ngay cả khi yêu cầu một kiểu cụ thể, hãy xác minh kết quả thực tế:
+Even when requesting a specific type, verify the actual result:
 
 ```java
 try (Statement statement = connection.createStatement(
@@ -303,85 +303,85 @@ try (Statement statement = connection.createStatement(
 }
 ```
 
-Một số driver có thể giảm cấp (*downgrade*) kiểu hoặc concurrency đã yêu cầu và cung cấp cảnh báo `SQLWarning`; driver khác có thể phát sinh `SQLException` khi không hỗ trợ. Vì vậy không nên giả định rằng chỉ cần truyền hằng số khi tạo statement là mọi tính năng đều sẵn có.
+Some drivers may **downgrade** the requested type or concurrency and issue an `SQLWarning`; other drivers may throw `SQLException` when unsupported. Therefore, do not assume that merely passing constants when creating a statement guarantees all features are available.
 
-Nếu driver không hỗ trợ scrollable, ứng dụng có thể **thiết kế lại để chỉ duyệt tiến**, lưu những hàng thực sự cần xem lại vào một danh sách có giới hạn, hoặc chạy một truy vấn mới có điều kiện phù hợp. Chọn cách xử lý theo kích thước dữ liệu và yêu cầu nghiệp vụ.
+If the driver does not support scrollable cursors, the application can **redesign to iterate forward-only**, store only the rows it actually needs to revisit in a bounded list, or run a new query with appropriate conditions. Choose the approach based on data size and business requirements.
 
-## 7. So sánh về bộ nhớ, tốc độ và tính đúng đắn
+## 7. Comparing Memory, Speed, and Correctness
 
-Khả năng cuộn có thể khiến driver hoặc DBMS cần lưu thêm trạng thái của kết quả (ví dụ lưu các hàng để di chuyển ngược). Trong khi đó, kiểu chỉ tiến thường phù hợp cho luồng xử lý tuần tự. Đây là **xu hướng thiết kế**, không phải lời bảo đảm rằng `TYPE_FORWARD_ONLY` luôn truyền dữ liệu theo streaming hay `TYPE_SCROLL_INSENSITIVE` luôn nạp hết dữ liệu vào RAM.
+Scrollability may require the driver or DBMS to retain additional result state (for example, caching rows to move backward). Meanwhile, the forward-only type usually fits sequential processing streams. These are **design tendencies**, not guarantees that `TYPE_FORWARD_ONLY` always streams data or that `TYPE_SCROLL_INSENSITIVE` always loads all data into RAM.
 
-| Tiêu chí | Chỉ tiến | Có thể cuộn |
+| Criterion | Forward-only | Scrollable |
 |---|---|---|
-| Bài toán điển hình | Quét dữ liệu, xuất file, xử lý một lần | Xem lại hàng, duyệt qua lại, nhảy tới vị trí |
-| Hỗ trợ trên driver | Thường rộng | Phụ thuộc driver/DBMS và loại scrollable |
-| Di chuyển ngược | Không | Có |
-| Chi phí trạng thái | Có thể thấp hơn | Có thể cao hơn do phải duy trì khả năng di chuyển |
-| Thấy thay đổi đồng thời | Phụ thuộc driver, transaction | Còn phụ thuộc insensitive/sensitive và isolation |
-| Thích hợp cho dữ liệu rất lớn | Thường là lựa chọn đầu tiên khi chỉ cần duyệt tuần tự | Cần đo đạc bộ nhớ/độ trễ trước khi áp dụng |
+| Typical use case | Scanning data, exporting files, single-pass processing | Revisiting rows, bidirectional browsing, jumping to positions |
+| Driver support | Usually broad | Depends on driver/DBMS and scrollable type |
+| Backward movement | No | Yes |
+| State overhead | Potentially lower | Potentially higher due to maintaining movement capability |
+| Concurrent change visibility | Depends on driver and transaction | Also depends on insensitive/sensitive and isolation |
+| Suitability for very large datasets | Often the first choice when only sequential scanning is needed | Measure memory/latency before adopting |
 
-Các yếu tố quan trọng ngoài kiểu con trỏ:
+Important factors besides cursor type:
 
-- **`setFetchSize(int)` là gợi ý** cho driver về cách lấy dữ liệu theo lô; nó không tự biến `ResultSet` chỉ tiến thành con trỏ cuộn, cũng không bảo đảm streaming.
-- **`setFetchDirection()` là gợi ý** về hướng lấy dữ liệu; `FETCH_REVERSE` không tạo khả năng gọi `previous()` nếu kiểu ResultSet không hỗ trợ cuộn.
-- **Transaction isolation** quyết định phần nào việc kết quả có thể nhìn thấy cập nhật từ transaction khác.
-- **Số lượng hàng và câu SQL** tác động đáng kể đến chi phí; điều hướng đến hàng cuối của một kết quả lớn có thể tốn thời gian.
-- **Phân trang trong SQL** (ví dụ `LIMIT/OFFSET`, `FETCH FIRST` hoặc keyset pagination tùy DBMS) thường phù hợp hơn việc tạo scrollable ResultSet dài hạn cho giao diện phân trang nhiều trang.
+- **`setFetchSize(int)` is a hint** to the driver on how to fetch rows in batches; it does not turn a forward-only `ResultSet` into a scrollable cursor, nor does it guarantee streaming.
+- **`setFetchDirection()` is a hint** about fetch direction; `FETCH_REVERSE` does not enable calling `previous()` if the ResultSet type does not support scrolling.
+- **Transaction isolation** largely determines whether results can see updates from other transactions.
+- **Row count and the SQL query** significantly impact cost; navigating to the last row of a large result set can take time.
+- **Pagination in SQL** (such as `LIMIT/OFFSET`, `FETCH FIRST`, or keyset pagination depending on the DBMS) is generally more suitable than keeping a long-lived scrollable ResultSet for multi-page UI pagination.
 
-Cần đóng `ResultSet` và `Statement` sớm bằng `try-with-resources`. Một con trỏ mở lâu có thể giữ tài nguyên phía driver hoặc database. Không chia sẻ cùng một `ResultSet` đang thay đổi vị trí con trỏ cho nhiều luồng xử lý độc lập.
+Close `ResultSet` and `Statement` early using `try-with-resources`. A long-open cursor can hold resources in the driver or database. Do not share the same `ResultSet` whose cursor position is changing across multiple independent threads.
 
-## 8. Các khái niệm dễ nhầm lẫn
+## 8. Easily Confused Concepts
 
-### 8.1. Scrollable khác updatable
+### 8.1. Scrollable Is Different from Updatable
 
-`TYPE_SCROLL_INSENSITIVE` / `TYPE_SCROLL_SENSITIVE` nói về **di chuyển con trỏ** và khả năng nhìn thấy thay đổi bên ngoài. `CONCUR_READ_ONLY` / `CONCUR_UPDATABLE` nói về **khả năng cập nhật thông qua ResultSet**. Ví dụ, `TYPE_SCROLL_INSENSITIVE + CONCUR_READ_ONLY` cho phép điều hướng hai chiều nhưng không cấp quyền sửa hàng thông qua `ResultSet`.
+`TYPE_SCROLL_INSENSITIVE` / `TYPE_SCROLL_SENSITIVE` describe **cursor movement** and visibility of external changes. `CONCUR_READ_ONLY` / `CONCUR_UPDATABLE` describe **updatability through the ResultSet**. For example, `TYPE_SCROLL_INSENSITIVE + CONCUR_READ_ONLY` allows bidirectional navigation but does not grant permission to modify rows through the `ResultSet`.
 
-### 8.2. Sensitive không đồng nghĩa với dữ liệu luôn mới nhất
+### 8.2. Sensitive Does Not Mean Always Up-to-Date Data
 
-Nếu một transaction đang hoạt động ở mức cô lập có snapshot ổn định, `TYPE_SCROLL_SENSITIVE` không thể mặc nhiên bỏ qua cơ chế isolation đó. Khả năng nhìn thấy insert, update và delete cũng có thể khác nhau theo driver. Nếu ứng dụng bắt buộc lấy trạng thái mới nhất theo một nghiệp vụ cụ thể, hãy thiết kế transaction và truy vấn tương ứng, rồi thử nghiệm trên DBMS thật.
+If a transaction is running at an isolation level with a stable snapshot, `TYPE_SCROLL_SENSITIVE` cannot automatically bypass that isolation mechanism. Visibility of inserts, updates, and deletes can also vary by driver. If the application strictly requires the latest state for a specific business workflow, design the transaction and query accordingly, then test on the real DBMS.
 
-### 8.3. Con trỏ cuộn không thay thế ORDER BY
+### 8.3. Scrollable Cursors Do Not Replace ORDER BY
 
-`absolute(3)` có nghĩa là **hàng thứ ba của tập kết quả đang có**, không phải bản ghi có khóa chính bằng 3. Nếu muốn thứ tự có thể dự đoán và lặp lại, truy vấn cần có `ORDER BY` với tiêu chí sắp xếp đủ xác định (ví dụ cả một cột khóa duy nhất).
+`absolute(3)` means **the third row of the current result set**, not the record whose primary key is 3. If you want predictable, repeatable ordering, the query needs an `ORDER BY` with sufficiently deterministic sorting criteria (for example, including a unique key column).
 
-### 8.4. Di chuyển con trỏ không tạo truy vấn mới
+### 8.4. Moving the Cursor Does Not Create a New Query
 
-`previous()` hay `absolute()` không tương đương với việc chạy lại `SELECT` để truy xuất một phiên bản dữ liệu mới. Mỗi `ResultSet` gắn với quá trình thực thi truy vấn và có vòng đời riêng. Kết thúc hoặc đóng statement, đóng connection hay cấu hình commit có thể ảnh hưởng đến vòng đời result set theo driver và holdability.
+`previous()` or `absolute()` is not equivalent to re-running `SELECT` to fetch a fresh version of the data. Each `ResultSet` is tied to a query execution and has its own lifecycle. Completing or closing the statement, closing the connection, or commit settings can affect the result set's lifecycle depending on the driver and holdability.
 
-## 9. Chọn kiểu con trỏ theo tình huống
+## 9. Choosing a Cursor Type by Scenario
 
-**Tình huống A — Xuất CSV hàng triệu bản ghi:** chỉ cần duyệt một lần. Ưu tiên `TYPE_FORWARD_ONLY` và thử nghiệm cơ chế fetch/streaming thực tế của driver, xử lý từng hàng và ghi tuần tự. Nếu cần phân trang hoặc chia lô lớn, cân nhắc chiến lược truy vấn phù hợp thay vì giữ một tập kết quả khổng lồ.
+**Scenario A — Exporting millions of records to CSV:** only needs a single pass. Prefer `TYPE_FORWARD_ONLY` and test the driver's actual fetch/streaming behavior, processing row-by-row and writing sequentially. If pagination or large batch splitting is needed, consider an appropriate query strategy instead of holding a huge result set.
 
-**Tình huống B — Màn hình kiểm tra một tập dữ liệu nhỏ:** người dùng cần xem lại bản ghi trước hoặc nhảy đến hàng cuối. `TYPE_SCROLL_INSENSITIVE` với `CONCUR_READ_ONLY` có thể phù hợp nếu driver hỗ trợ và kích thước tập kết quả được kiểm soát.
+**Scenario B — A screen inspecting a small dataset:** the user needs to revisit a previous record or jump to the last row. `TYPE_SCROLL_INSENSITIVE` with `CONCUR_READ_ONLY` can be appropriate if the driver supports it and the result set size is controlled.
 
-**Tình huống C — Màn hình theo dõi cập nhật từ người dùng khác:** có thể cân nhắc `TYPE_SCROLL_SENSITIVE` nếu được hỗ trợ, nhưng cần xác minh loại thay đổi thực sự xuất hiện dưới mức cô lập đang dùng. Trong nhiều hệ thống, truy vấn lại theo chu kỳ hoặc cơ chế thông báo thay đổi đáng tin cậy hơn.
+**Scenario C — A screen monitoring updates from other users:** `TYPE_SCROLL_SENSITIVE` can be considered if supported, but you must verify which types of changes actually appear under the active isolation level. In many systems, periodic re-querying or a change-notification mechanism is more reliable.
 
-**Tình huống D — Ứng dụng web phân trang sản phẩm:** dùng truy vấn phân trang và thứ tự ổn định để lấy đúng trang người dùng cần. Giữ một `ResultSet` cuộn mở qua nhiều HTTP request thường gây khó khăn về vòng đời connection và tài nguyên.
+**Scenario D — A web application paginating products:** use paginated queries with stable ordering to fetch the exact page the user needs. Keeping a scrollable `ResultSet` open across multiple HTTP requests typically causes connection lifecycle and resource issues.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Câu 1.** `connection.createStatement()` mặc định yêu cầu loại ResultSet nào?
+**Question 1.** What ResultSet type does `connection.createStatement()` request by default?
 
-**Đáp án:** `TYPE_FORWARD_ONLY` và `CONCUR_READ_ONLY`.
+**Answer:** `TYPE_FORWARD_ONLY` and `CONCUR_READ_ONLY`.
 
-**Câu 2.** Muốn gọi `previous()`, nên yêu cầu loại nào?
+**Question 2.** If you want to call `previous()`, which type should you request?
 
-**Đáp án:** `TYPE_SCROLL_INSENSITIVE` hoặc `TYPE_SCROLL_SENSITIVE`, nếu driver và DBMS hỗ trợ.
+**Answer:** `TYPE_SCROLL_INSENSITIVE` or `TYPE_SCROLL_SENSITIVE`, if supported by the driver and DBMS.
 
-**Câu 3.** Trong `TYPE_SCROLL_INSENSITIVE`, gọi `absolute(-1)` có ý nghĩa gì?
+**Question 3.** In `TYPE_SCROLL_INSENSITIVE`, what does calling `absolute(-1)` mean?
 
-**Đáp án:** Di chuyển đến hàng cuối, trả về `true` nếu có hàng; nếu tập kết quả rỗng, trả về `false`.
+**Answer:** Moves to the last row and returns `true` if there is a row; if the result set is empty, it returns `false`.
 
-**Câu 4.** `TYPE_SCROLL_SENSITIVE` có bảo đảm nhìn thấy tức thì mọi sửa đổi của transaction khác không?
+**Question 4.** Does `TYPE_SCROLL_SENSITIVE` guarantee immediate visibility of every modification made by other transactions?
 
-**Đáp án:** Không. Khả năng và thời điểm phản ánh thay đổi phụ thuộc driver, DBMS và mức cô lập.
+**Answer:** No. Whether and when changes are reflected depends on the driver, DBMS, and isolation level.
 
-**Câu 5.** `ResultSet.TYPE_SCROLL_INSENSITIVE` có đồng nghĩa với `CONCUR_UPDATABLE` không?
+**Question 5.** Is `ResultSet.TYPE_SCROLL_INSENSITIVE` synonymous with `CONCUR_UPDATABLE`?
 
-**Đáp án:** Không. Kiểu con trỏ và khả năng cập nhật là hai tham số khác nhau.
+**Answer:** No. Cursor type and updatability are two separate parameters.
 
-**Câu 6.** Vì sao `rs.last(); rs.getRow();` không phải cách đếm hàng tối ưu cho mọi truy vấn?
+**Question 6.** Why is `rs.last(); rs.getRow();` not an optimal way to count rows for every query?
 
-**Đáp án:** Nó có thể khiến driver phải duyệt hoặc tải nhiều hàng; khi chỉ cần số lượng bản ghi, `SELECT COUNT(*)` với bộ lọc tương ứng thường phù hợp hơn.
+**Answer:** It can force the driver to traverse or load many rows; when you only need the record count, `SELECT COUNT(*)` with the corresponding filter is usually more appropriate.
 
-Khi cần chọn con trỏ, hãy bắt đầu từ câu hỏi ứng dụng có thực sự phải **di chuyển ngược hoặc nhảy đến hàng bất kỳ** hay không. Nếu chỉ đọc một lượt, `TYPE_FORWARD_ONLY` là lựa chọn đơn giản. Nếu phải điều hướng, yêu cầu một loại scrollable, kiểm tra khả năng hỗ trợ, xác minh loại thực tế và đánh giá chi phí trên cơ sở dữ liệu mà hệ thống sử dụng.
+When choosing a cursor, start by asking whether the application genuinely needs to **move backward or jump to arbitrary rows**. If it only reads in a single pass, `TYPE_FORWARD_ONLY` is the simple choice. If navigation is required, request a scrollable type, check support, verify the actual type, and evaluate the cost on the database your system uses.

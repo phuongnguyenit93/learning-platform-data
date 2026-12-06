@@ -1,88 +1,88 @@
-# Thiết kế thông báo lỗi đủ chẩn đoán và tránh lộ dữ liệu nhạy cảm
+# Designing Diagnostic Error Messages Without Leaking Sensitive Data
 
-Trong hệ thống RSocket, lỗi có thể xuất hiện khi mở kết nối, thiết lập phiên, xử lý một stream hoặc thực thi nghiệp vụ. Một thông báo lỗi tốt cần giúp client biết nên làm gì tiếp theo và giúp đội vận hành tìm đúng sự cố. Tuy nhiên, nếu trả nguyên exception, stack trace, câu SQL hoặc thông tin nội bộ cho client, hệ thống có thể vô tình tiết lộ dữ liệu nhạy cảm và cấu trúc bên trong.
+In an RSocket system, errors can occur while opening a connection, establishing a session, processing a stream, or executing business logic. A good error message should help the client know what to do next and help operations teams pinpoint the right incident. However, returning raw exceptions, stack traces, SQL queries, or internal details to the client can inadvertently expose sensitive data and internal architecture.
 
-Thiết kế an toàn cần tách hai mục đích: thông tin công khai dành cho peer và dữ liệu chẩn đoán nội bộ dành cho log, metric và tracing. Hai phần có thể cùng tham chiếu một correlation ID hoặc error ID, nhưng mức chi tiết phải khác nhau.
+Safe design separates two goals: public information for the peer, and internal diagnostic data for logs, metrics, and tracing. Both parts can reference the same correlation ID or error ID, but their levels of detail must differ.
 
-## 1. Phân biệt lỗi theo phạm vi trong RSocket
+## 1. Distinguishing Errors by Scope in RSocket
 
-Trước khi thiết kế thông báo, cần xác định lỗi thuộc phạm vi nào. RSocket phân biệt lỗi cấp kết nối và lỗi cấp stream bằng `stream ID` trong frame `ERROR`.
+Before designing messages, determine which scope the error belongs to. RSocket distinguishes connection-level errors from stream-level errors using `stream ID` in the `ERROR` frame.
 
-| Phạm vi | Dấu hiệu giao thức | Ảnh hưởng |
+| Scope | Protocol indicator | Impact |
 | --- | --- | --- |
-| Connection-level | `ERROR` có `stream ID = 0` | Lỗi ảnh hưởng kết nối; peer thường đóng kết nối |
-| Stream-level | `ERROR` có `stream ID` khác `0` | Interaction tương ứng kết thúc; các stream khác trên kết nối có thể tiếp tục |
-| Application error (loại lỗi) | Lỗi do validation, quyền, trạng thái nghiệp vụ hoặc xử lý dữ liệu | Thường được biểu diễn bằng application error trên một stream hoặc thành payload lỗi theo hợp đồng ứng dụng |
-| Cancellation | Frame `CANCEL` hoặc tín hiệu hủy tương ứng | Dừng interaction theo yêu cầu; không đồng nghĩa với lỗi nghiệp vụ |
+| Connection-level | `ERROR` with `stream ID = 0` | Error affects the connection; peer typically closes the connection |
+| Stream-level | `ERROR` with non-zero `stream ID` | Corresponding interaction terminates; other streams on the connection can continue |
+| Application error (error category) | Errors from validation, permissions, business state, or data processing | Typically represented as an application error on a stream or as an error payload per application contract |
+| Cancellation | `CANCEL` frame or corresponding cancel signal | Stops interaction on request; does not equate to a business error |
 
-Ví dụ lỗi cấp kết nối có thể xảy ra khi `SETUP` không hợp lệ, phiên bản hoặc MIME type không được hỗ trợ, kết nối bị đóng hoặc quá trình resume bị từ chối. Lỗi cấp stream có thể là một request không hợp lệ hoặc một exception phát sinh khi xử lý command.
+For example, connection-level errors can occur when `SETUP` is invalid, protocol version or MIME type is unsupported, the connection is closed, or resume is rejected. A stream-level error can be an invalid request or an exception thrown while processing a command.
 
-Frame `ERROR` mang error code và error data. Code cho biết nhóm lỗi theo giao thức, còn error data là nội dung đi kèm; không nên dùng chuỗi error data tùy ý làm hợp đồng máy đọc được nếu chưa định nghĩa format ổn định. Lỗi ứng dụng thường dùng mã `APPLICATION_ERROR`; các lỗi setup, kết nối hoặc request bị từ chối có nhóm mã tương ứng của giao thức. Hãy để thư viện RSocket xử lý mã giao thức và chỉ ánh xạ mã nghiệp vụ ở tầng ứng dụng.
+An `ERROR` frame carries an error code and error data. The code indicates the protocol error group, while error data is accompanying content; do not use arbitrary error data strings as a machine-readable contract unless a stable format is defined. Application errors commonly use `APPLICATION_ERROR`; setup, connection, or rejected-request errors have corresponding protocol code groups. Let the RSocket library handle protocol codes and map business codes only at the application layer.
 
-Khi một `Flux` phát `onError`, đó là tín hiệu kết thúc của publisher. Subscriber không nhận thêm `onNext` từ publisher đó sau lỗi. Với RSocket, lỗi stream được truyền trong phạm vi stream tương ứng; không nên mặc định mọi lỗi của một stream đều làm hỏng toàn bộ kết nối.
+When a `Flux` emits `onError`, that is a terminal signal for the publisher. Subscribers receive no more `onNext` items from that publisher after the error. In RSocket, stream errors are transmitted within the corresponding stream's scope; do not assume every single-stream error breaks the entire connection.
 
-`CANCEL` là tín hiệu hủy, không phải cách thay thế cho thông báo lỗi. Ví dụ người dùng rời màn hình và hủy stream thì server nên dọn tài nguyên; không cần ghi nhận đó là một sự cố ứng dụng nếu không có lỗi thực sự.
+`CANCEL` is a cancellation signal, not a substitute for an error message. For instance, if a user leaves a screen and cancels the stream, the server should clean up resources; there is no need to record it as an application incident if no actual error occurred.
 
-## 2. Phân biệt lỗi giao thức, lỗi vận chuyển và lỗi nghiệp vụ
+## 2. Distinguishing Protocol, Transport, and Business Errors
 
-Một hệ thống dễ chẩn đoán hơn khi phân loại lỗi trước khi quyết định cách phản hồi:
+A system is easier to diagnose when errors are classified before deciding how to respond:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error group | Examples | Handling approach |
 | --- | --- | --- |
-| Transport | TCP reset, WebSocket đóng, timeout mạng | Theo dõi vòng đời kết nối, cân nhắc reconnect và retry có giới hạn |
-| Setup / protocol | Setup bị từ chối, MIME type không hỗ trợ, frame không hợp lệ | Ghi nhận lỗi kết nối, sửa cấu hình hoặc phiên bản tương thích |
-| Authentication | Token hết hạn hoặc không hợp lệ | Trả mã lỗi an toàn, yêu cầu xác thực lại nếu phù hợp |
-| Authorization | Peer không có quyền điều khiển thiết bị | Từ chối thao tác, không tiết lộ tài nguyên ngoài phạm vi |
-| Validation | Thiếu field, sai kiểu hoặc giá trị vượt giới hạn | Trả mã lỗi ổn định và chỉ rõ field an toàn cần sửa |
-| Business state | Thiết bị đang bảo trì, lệnh xung đột trạng thái | Trả lỗi nghiệp vụ có thể xử lý theo quy trình |
-| Dependency | Database hoặc dịch vụ downstream tạm thời không khả dụng | Ghi nhận nguyên nhân nội bộ và quyết định retry theo chính sách |
-| Internal | Lỗi lập trình hoặc trạng thái không mong đợi | Trả thông báo chung, giữ chi tiết trong hệ thống chẩn đoán nội bộ |
+| Transport | TCP reset, WebSocket close, network timeout | Monitor connection lifecycle, consider reconnect and bounded retry |
+| Setup / protocol | Setup rejected, unsupported MIME type, invalid frame | Log connection error, fix configuration or compatible version |
+| Authentication | Expired or invalid token | Return safe error code, request re-authentication if appropriate |
+| Authorization | Peer lacks permission to control device | Reject operation, do not disclose out-of-scope resources |
+| Validation | Missing field, wrong type, or value out of bounds | Return stable error code and indicate safe field to fix |
+| Business state | Device under maintenance, command state conflict | Return business error handleable by workflow |
+| Dependency | Database or downstream service temporarily unavailable | Log internal cause and decide retry per policy |
+| Internal | Programming bug or unexpected state | Return generic message, keep details in internal diagnostics |
 
-Không nên gộp mọi lỗi thành một thông báo `Something went wrong`. Client cần biết lỗi có thể sửa bằng cách thay request, xác thực lại, chờ thử lại hay cần người vận hành can thiệp. Ngược lại, không cần trả tên class exception, hostname database hoặc stack trace để client đưa ra quyết định đó.
+Do not lump every error into a single `Something went wrong` message. The client needs to know whether the error can be fixed by modifying the request, re-authenticating, waiting and retrying, or requires operator intervention. Conversely, you do not need to return exception class names, database hostnames, or stack traces for the client to make that decision.
 
-## 3. Thiết kế hợp đồng lỗi công khai
+## 3. Designing a Public Error Contract
 
-Thông tin trả cho peer nên ngắn, ổn định và có cấu trúc. Một hợp đồng ứng dụng có thể gồm:
+Information returned to the peer should be concise, stable, and structured. An application contract may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `code` | Mã lỗi máy đọc được, ổn định giữa các phiên bản |
-| `message` | Diễn giải ngắn, không chứa chi tiết nội bộ |
-| `correlationId` | ID để đối chiếu với log hoặc trace |
-| `retryable` | Gợi ý lỗi có thể thử lại theo chính sách hay không |
-| `field` | Tên field cần sửa, chỉ dùng với lỗi validation và không chứa giá trị nhạy cảm |
+| `code` | Machine-readable error code, stable across versions |
+| `message` | Brief explanation containing no internal details |
+| `correlationId` | ID for cross-referencing logs or traces |
+| `retryable` | Hint indicating whether the error may be retried per policy |
+| `field` | Name of the field to fix, used only for validation errors and containing no sensitive values |
 
-Ví dụ một lỗi nghiệp vụ được biểu diễn dưới dạng payload JSON:
+Example of a business error represented as a JSON payload:
 
 ```json
 {
   "code": "DEVICE_NOT_READY",
-  "message": "Thiết bị hiện chưa sẵn sàng để thực hiện lệnh.",
+  "message": "The device is currently not ready to execute the command.",
   "correlationId": "req-8f31c2",
   "retryable": true
 }
 ```
 
-`code` là phần client nên dùng để rẽ nhánh logic. `message` có thể được bản địa hóa hoặc thay đổi câu chữ mà không làm hỏng tích hợp. Không dùng nội dung `message` để quyết định retry hoặc phân quyền.
+`code` is what the client should use for control-flow branching. `message` can be localized or reworded without breaking integration. Do not use `message` content to decide retries or authorization.
 
-Đây là một payload theo hợp đồng ứng dụng, không phải cấu trúc bắt buộc của frame RSocket `ERROR`. Nếu API trả error envelope như một payload bình thường, client sẽ nhận một response hợp lệ và cần kiểm tra trường `code`. Nếu để lỗi kết thúc stream, RSocket sẽ truyền lỗi ở cấp stream và client nhận tín hiệu lỗi. Hãy chọn một quy ước nhất quán cho từng route và ghi rõ trong hợp đồng API.
+This is an application-contract payload, not a mandatory structure of an RSocket `ERROR` frame. If the API returns an error envelope as a normal payload, the client receives a valid response and must inspect the `code` field. If the error terminates the stream, RSocket transmits the error at the stream level and the client receives an error signal. Choose one consistent convention per route and document it clearly in the API contract.
 
-Với lỗi giao thức hoặc lỗi nội bộ bất ngờ, thông tin công khai nên khái quát hơn. Ví dụ: `INTERNAL_ERROR` cùng thông điệp “Không thể hoàn tất yêu cầu lúc này” và một correlation ID. Chi tiết thực tế được lưu ở server để đội vận hành tra cứu.
+For protocol errors or unexpected internal errors, public information should be more general. For example: `INTERNAL_ERROR` with the message "Unable to complete request at this time" and a correlation ID. Actual details are stored on the server for operations lookup.
 
-## 4. Không đưa thông tin nhạy cảm vào thông báo lỗi
+## 4. Never Put Sensitive Information in Error Messages
 
-Không trả trực tiếp các dữ liệu sau cho client:
+Never return the following data directly to clients:
 
-- Stack trace, tên package, tên class hoặc đường dẫn file nội bộ.
-- Câu SQL, tên bảng, cấu trúc schema, thông tin kết nối database.
-- Hostname, IP nội bộ, port, topology hoặc tên dịch vụ downstream.
-- Access token, refresh token, API key, cookie, mật khẩu hoặc secret trong metadata.
-- Payload đầy đủ có dữ liệu cá nhân, thông tin thiết bị riêng tư hoặc dữ liệu nghiệp vụ nhạy cảm.
-- Chi tiết xác thực có thể giúp dò tài khoản, ví dụ phân biệt rõ tài khoản tồn tại và mật khẩu sai khi chính sách yêu cầu thông báo chung.
+- Stack traces, package names, class names, or internal file paths.
+- SQL statements, table names, schema structures, or database connection info.
+- Hostnames, internal IPs, ports, topology, or downstream service names.
+- Access tokens, refresh tokens, API keys, cookies, passwords, or metadata secrets.
+- Full payloads containing personal data, private device details, or sensitive business data.
+- Authentication details that allow account enumeration, such as distinguishing existing accounts from wrong passwords when policy mandates a generic message.
 
-Thông báo lỗi cũng cần tránh phản chiếu nguyên văn input không tin cậy. Một chuỗi chứa ký tự xuống dòng hoặc nội dung điều khiển có thể làm giả nhiều dòng log, gây khó kiểm tra. Nếu cần đưa giá trị đầu vào vào thông báo validation, hãy giới hạn độ dài, chuẩn hóa và chỉ đưa tên field hoặc vị trí lỗi an toàn.
+Error messages must also avoid echoing untrusted input verbatim. A string containing newlines or control characters can forge multiple log lines, making inspection difficult. If an input reference must appear in a validation message, bound its length, sanitize it, and include only the safe field name or error location.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```text
 Database error: password authentication failed for user app_prod
@@ -90,67 +90,67 @@ at com.company.internal.payment.DbRepository.save(DbRepository.java:184)
 SQL: INSERT INTO customer_payment_card (...)
 ```
 
-Thông báo công khai an toàn hơn:
+Safer public message:
 
 ```text
 code=INTERNAL_ERROR
-message=Không thể lưu yêu cầu lúc này.
+message=Unable to save request at this time.
 correlationId=req-8f31c2
 ```
 
-Stack trace và nguyên nhân database vẫn có thể được ghi trong hệ thống log nội bộ có kiểm soát quyền truy cập, sau khi áp dụng chính sách redaction phù hợp.
+Stack traces and database causes can still be recorded in access-controlled internal logging systems after applying appropriate redaction policies.
 
-## 5. Correlation ID và tracing giúp tìm đúng sự cố
+## 5. Correlation IDs and Tracing Help Pinpoint Incidents
 
-Một thông báo chung chỉ hữu ích khi người vận hành có thể tìm được sự kiện tương ứng. Correlation ID kết nối thông tin giữa client, server và các dịch vụ downstream.
+A generic message is only useful when operators can locate the corresponding event. A correlation ID connects information across client, server, and downstream services.
 
-Luồng xử lý có thể như sau:
+The processing flow can look like this:
 
 ```text
-Client tạo correlation ID
+Client generates correlation ID
           |
           v
-Gửi ID qua metadata hoặc message context
+Send ID via metadata or message context
           |
           v
-RSocket server nhận và xác thực định dạng ID
+RSocket server receives and validates ID format
           |
           v
-Ghi ID vào log và trace context
+Write ID into logs and trace context
           |
           v
-Gọi database / service downstream
+Call database / downstream service
           |
           v
-Lỗi xảy ra -> tạo errorId, giữ correlation ID
+Error occurs -> generate errorId, retain correlation ID
           |
           v
-Trả mã lỗi an toàn + correlation ID
+Return safe error code + correlation ID
 ```
 
-Nếu client không gửi correlation ID, server có thể tạo ID mới. Nếu client gửi, server không nên tin tưởng giá trị tùy ý: giới hạn độ dài, ký tự cho phép và không dùng giá trị này làm căn cứ xác thực. Với tracing phân tán, ưu tiên chuẩn trace context và span ID phù hợp thay vì tự xây dựng một hệ thống ID không tương thích.
+If the client does not send a correlation ID, the server can generate a new ID. If the client sends one, the server should not trust arbitrary values: bound length and allowed characters, and never use this value as an authentication basis. For distributed tracing, prefer standard trace context and span IDs rather than building an incompatible custom ID scheme.
 
-Correlation ID có thể được đặt trong metadata hoặc trong message envelope theo hợp đồng ứng dụng. Metadata không tự động được xác thực và không nên chứa secret. Khi đi qua nhiều service, cần truyền trace context đúng chuẩn và ghi nhận span cho từng bước quan trọng.
+The correlation ID can be placed in metadata or in the message envelope per the application contract. Metadata is not automatically authenticated and should not contain secrets. When crossing multiple services, propagate standard trace context and record spans for key steps.
 
-## 6. Ghi log có cấu trúc ở phía server
+## 6. Structured Logging on the Server
 
-Log nên chứa đủ ngữ cảnh để chẩn đoán mà không sao chép toàn bộ payload. Một bản ghi có cấu trúc có thể gồm:
+Logs should contain enough context for diagnosis without copying entire payloads. A structured log record can include:
 
-| Trường log | Ví dụ |
+| Log field | Example |
 | --- | --- |
-| `timestamp` | Thời điểm sự cố |
+| `timestamp` | Time of the incident |
 | `service` | `rsocket-device-service` |
 | `route` | `devices.control` |
 | `interaction` | `REQUEST_CHANNEL` |
 | `correlationId` | `req-8f31c2` |
 | `errorId` | `err-31a0f9` |
 | `errorCode` | `DEVICE_NOT_READY` |
-| `streamId` | ID stream nếu có ý nghĩa trong log |
-| `durationMs` | Thời gian trước khi lỗi xảy ra |
-| `retryAttempt` | Số lần thử hiện tại |
-| `outcome` | `REJECTED`, `FAILED` hoặc `CANCELED` |
+| `streamId` | Stream ID if meaningful in logs |
+| `durationMs` | Elapsed time before failure |
+| `retryAttempt` | Current attempt number |
+| `outcome` | `REJECTED`, `FAILED`, or `CANCELED` |
 
-Ví dụ log dạng JSON:
+JSON log example:
 
 ```json
 {
@@ -166,13 +166,13 @@ Ví dụ log dạng JSON:
 }
 ```
 
-Không ghi access token, mật khẩu, cookie, raw authentication metadata hoặc toàn bộ payload. Với dữ liệu có thể định danh người dùng hoặc thiết bị, chỉ ghi định danh nội bộ đã được phê duyệt hoặc dạng rút gọn/hash phù hợp. Log có stack trace cần được lưu ở nơi có quyền truy cập hạn chế và thời gian lưu phù hợp.
+Do not log access tokens, passwords, cookies, raw authentication metadata, or full payloads. For data identifying users or devices, log only approved internal identifiers or truncated/hashed forms. Logs containing stack traces must be stored with restricted access and proper retention periods.
 
-`doOnError` phù hợp để quan sát lỗi trong pipeline, nhưng nó không xử lý hoặc phục hồi lỗi. Nếu cần chuyển lỗi sang một trạng thái khác, phải dùng operator như `onErrorMap`, `onErrorResume` hoặc để lỗi lan tới tầng xử lý cao hơn. Không dùng `onErrorComplete()` một cách tùy tiện vì có thể biến một thất bại thực sự thành hoàn tất bình thường và che giấu sự cố.
+`doOnError` is suited for observing errors in a pipeline, but it does not handle or recover from errors. If an error needs to be transformed into another state, use operators like `onErrorMap`, `onErrorResume`, or let the error propagate to a higher handling layer. Do not use `onErrorComplete()` arbitrarily, as it can turn a real failure into normal completion and hide incidents.
 
-## 7. Ví dụ Spring RSocket: log nội bộ, thông báo an toàn
+## 7. Spring RSocket Example: Internal Logging, Safe Messages
 
-Giả sử client gọi route `devices.state`. Server có thể ghi nhận lỗi nội bộ với correlation ID rồi để lỗi được ánh xạ thành application error theo cấu hình của Spring/RSocket:
+Suppose the client calls the `devices.state` route. The server can record the internal error with a correlation ID and let the error be mapped to an application error per Spring/RSocket configuration:
 
 ```java
 @Controller
@@ -201,16 +201,16 @@ public class DeviceController {
 }
 ```
 
-`DiagnosticLogger` là thành phần nội bộ của ứng dụng. Nó cần lọc dữ liệu nhạy cảm và ghi exception ở nơi được kiểm soát quyền truy cập. Không đưa `error.getMessage()` hoặc `error.toString()` trực tiếp vào response gửi client.
+`DiagnosticLogger` is an internal application component. It must filter sensitive data and write exceptions where access is controlled. Do not put `error.getMessage()` or `error.toString()` directly into responses sent to clients.
 
-Có thể ánh xạ lỗi nghiệp vụ sang mã lỗi công khai bằng một lớp riêng:
+You can map business errors to public error codes using a dedicated class:
 
 ```java
 public final class SafeApplicationException extends RuntimeException {
     private final String code;
 
     public SafeApplicationException(String code) {
-        super(code); // Chỉ chứa mã công khai, không chứa nguyên nhân nội bộ.
+        super(code); // Contains only the public code, not internal causes.
         this.code = code;
     }
 
@@ -220,7 +220,7 @@ public final class SafeApplicationException extends RuntimeException {
 }
 ```
 
-Ví dụ chuyển một lỗi đã biết:
+Example converting a known error:
 
 ```java
 return deviceService.findState(query.deviceId())
@@ -229,15 +229,15 @@ return deviceService.findState(query.deviceId())
                 error -> new SafeApplicationException("DEVICE_NOT_FOUND"));
 ```
 
-Với exception bất ngờ, hãy ánh xạ sang mã chung như `INTERNAL_ERROR` ở tầng biên thích hợp. Không nên biến mọi lỗi thành cùng một mã nếu client cần phân biệt lỗi validation, quyền truy cập và trạng thái nghiệp vụ.
+For unexpected exceptions, map them to a generic code such as `INTERNAL_ERROR` at the appropriate boundary layer. Do not collapse all errors into a single code if the client needs to distinguish validation, access permission, and business state errors.
 
-Trong Spring RSocket, có thể dùng cơ chế xử lý exception của Spring như `@MessageExceptionHandler` hoặc `@ControllerAdvice` tùy phiên bản và phạm vi controller. Nếu handler trả về một DTO `ErrorResponse`, cần hiểu đó là payload theo hợp đồng ứng dụng; client nhận một response bình thường và tự kiểm tra mã lỗi. Nếu muốn lỗi kết thúc stream bằng RSocket application error, hãy để exception được ánh xạ thành lỗi stream theo cơ chế của framework. Không trộn hai quy ước trên trong cùng route mà không định nghĩa rõ.
+In Spring RSocket, you can use Spring's exception-handling mechanisms like `@MessageExceptionHandler` or `@ControllerAdvice` depending on version and controller scope. If a handler returns an `ErrorResponse` DTO, understand that it is a payload per the application contract; the client receives a normal response and checks the error code itself. If you want the error to terminate the stream with an RSocket application error, let the exception be mapped to a stream error by the framework mechanism. Do not mix these two conventions on the same route without clear definition.
 
-## 8. Xử lý lỗi ở client mà không làm mất ngữ cảnh
+## 8. Handling Errors on the Client Without Losing Context
 
-Client cần phân biệt lỗi nghiệp vụ có thể hiển thị cho người dùng, lỗi có thể retry và lỗi kết nối cần tái lập session.
+The client needs to distinguish business errors displayable to users, retryable errors, and connection errors requiring session re-establishment.
 
-Ví dụ một request-response:
+Example of a request-response:
 
 ```java
 Mono<DeviceState> state = requester
@@ -250,71 +250,71 @@ Mono<DeviceState> state = requester
         .onErrorMap(error -> classifyForClient(error));
 ```
 
-`classifyForClient` nên chuyển exception kỹ thuật thành nhóm lỗi mà tầng giao diện hiểu được, đồng thời giữ correlation ID để hỗ trợ. Không hiển thị nguyên văn message từ server nếu chưa biết nó đã được làm sạch. Với các lỗi stream, client cần xử lý terminal error và quyết định có mở interaction mới hay thông báo người dùng.
+`classifyForClient` should translate technical exceptions into error categories understood by the UI layer while preserving the correlation ID for support. Do not display raw messages from the server unless you know they are sanitized. For stream errors, the client must handle terminal errors and decide whether to open a new interaction or notify the user.
 
-Không retry mọi exception. Một chính sách tham khảo:
+Do not retry every exception. A reference policy:
 
-| Lỗi | Retry? | Hành động |
+| Error | Retry? | Action |
 | --- | --- | --- |
-| Validation (`INVALID_ARGUMENT`) | Không | Sửa dữ liệu đầu vào |
-| Authentication (`UNAUTHENTICATED`) | Không tự động vô hạn | Làm mới thông tin xác thực hoặc yêu cầu đăng nhập |
-| Authorization (`FORBIDDEN`) | Không | Kiểm tra quyền |
-| Not found (`NOT_FOUND`) | Thường không | Kiểm tra ID hoặc trạng thái tài nguyên |
-| Conflict (`CONFLICT`) | Tùy nghiệp vụ | Đọc trạng thái mới rồi quyết định |
-| Rate limited / quota | Có thể | Chờ theo chính sách và giới hạn thử lại |
-| Dependency unavailable | Có thể | Backoff có jitter, giới hạn số lần thử |
-| Connection reset / transient timeout | Có thể | Reconnect rồi retry nếu thao tác an toàn |
-| Internal error không rõ nguyên nhân | Không retry vô hạn | Ghi nhận error ID và áp dụng chính sách giới hạn |
+| Validation (`INVALID_ARGUMENT`) | No | Fix input data |
+| Authentication (`UNAUTHENTICATED`) | Not infinitely automatic | Refresh credentials or prompt login |
+| Authorization (`FORBIDDEN`) | No | Check permissions |
+| Not found (`NOT_FOUND`) | Usually no | Verify ID or resource state |
+| Conflict (`CONFLICT`) | Depends on business logic | Read fresh state then decide |
+| Rate limited / quota | Possibly | Wait per policy and bound retries |
+| Dependency unavailable | Possibly | Jittered backoff, bounded attempts |
+| Connection reset / transient timeout | Possibly | Reconnect then retry if operation is safe |
+| Unknown internal error | Do not retry infinitely | Record error ID and apply bounded policy |
 
-Với thao tác có side effect, retry có thể tạo kết quả trùng nếu server đã thực hiện nhưng response bị mất. Dùng idempotency key hoặc command ID ổn định, và chỉ retry khi hợp đồng nghiệp vụ cho phép.
+For operations with side effects, retrying can produce duplicate outcomes if the server already executed the operation but the response was lost. Use an idempotency key or stable command ID, and only retry when the business contract permits.
 
-## 9. Lỗi theo từng interaction model
+## 9. Errors by Interaction Model
 
-Các interaction model có cách thể hiện kết quả và lỗi khác nhau:
+Different interaction models express results and errors differently:
 
-| Interaction | Khi có lỗi | Điều client cần lưu ý |
+| Interaction | When an error occurs | What the client should note |
 | --- | --- | --- |
-| Request-response | Response có thể kết thúc bằng lỗi stream hoặc trả error envelope theo hợp đồng | Phân biệt terminal error với payload có `code` lỗi |
-| Fire-and-forget | Không có response nghiệp vụ tương ứng cho từng request | Không dựa vào FNF để nhận biên nhận xử lý; cần log, metric hoặc kênh xác minh riêng |
-| Request-stream | Lỗi terminal kết thúc stream kết quả | Các phần tử đã nhận vẫn có thể hợp lệ; không chờ thêm `onNext` sau `onError` |
-| Request-channel | Lỗi terminal có thể chấm dứt channel | Xác định lỗi command riêng hay lỗi toàn channel; dọn tài nguyên ở hai phía |
+| Request-response | Response may terminate with a stream error or return an error envelope per contract | Distinguish terminal error from a payload with an error `code` |
+| Fire-and-forget | No per-request business response | Do not rely on FNF for processing receipts; use separate logs, metrics, or verification channels |
+| Request-stream | Terminal error ends the result stream | Items already received may still be valid; expect no more `onNext` after `onError` |
+| Request-channel | Terminal error can terminate the channel | Determine whether it is a single-command error or full-channel failure; clean up resources on both sides |
 
-Với stream hoặc channel, nếu một phần tử đầu vào lỗi nhưng các phần tử tiếp theo vẫn có thể xử lý, hãy cân nhắc biểu diễn thất bại đó thành một event dữ liệu như `CommandEvent(status=FAILED)`. Cách này cho phép stream tiếp tục. Nếu lỗi khiến giao thức hoặc trạng thái channel không còn an toàn, hãy phát lỗi terminal thay vì che giấu nó thành một event bình thường.
+With streams or channels, if one input item fails while subsequent items can still be processed, consider representing that failure as a data event such as `CommandEvent(status=FAILED)`. This allows the stream to continue. If the error renders the protocol or channel state unsafe, emit a terminal error rather than disguising it as a normal event.
 
-Với Fire-and-Forget, client không có response payload để biết server đã lưu hoặc xử lý xong. Nếu cần xác nhận, dùng request-response riêng để tra cứu trạng thái bằng ID, hoặc chọn interaction model có ACK phù hợp.
+With Fire-and-Forget, the client has no response payload to know whether the server saved or finished processing. If confirmation is required, use a separate request-response to look up status by ID, or choose an interaction model with an ACK.
 
-## 10. Bảo vệ log và thông báo khỏi dữ liệu không tin cậy
+## 10. Protecting Logs and Messages from Untrusted Data
 
-Ngay cả khi không trả stack trace, thông báo lỗi vẫn có thể bị khai thác nếu chứa dữ liệu do client kiểm soát. Hãy áp dụng các nguyên tắc sau:
+Even without returning stack traces, error messages can still be exploited if they incorporate client-controlled data. Apply these principles:
 
-- Giới hạn độ dài của `message`, `field`, `correlationId` và các giá trị đưa vào log.
-- Loại bỏ hoặc escape ký tự điều khiển và xuống dòng trong chuỗi không tin cậy để tránh log injection.
-- Không dùng dữ liệu đầu vào làm tên field, tên logger hoặc câu truy vấn động.
-- Không phản chiếu raw payload khi validation thất bại.
-- Redact token và secret trước khi log; ưu tiên allowlist các trường được phép ghi.
-- Tách log vận hành khỏi audit log; chỉ audit những sự kiện cần thiết theo chính sách và giới hạn dữ liệu lưu.
-- Đặt retention và quyền truy cập cho log, trace và error store; dữ liệu chẩn đoán cũng cần được bảo vệ.
+- Bound the length of `message`, `field`, `correlationId`, and logged values.
+- Strip or escape control characters and newlines in untrusted strings to avoid log injection.
+- Never use input data as field names, logger names, or dynamic queries.
+- Never echo raw payloads when validation fails.
+- Redact tokens and secrets before logging; prefer an allowlist of loggable fields.
+- Separate operational logs from audit logs; audit only required events per policy and minimize stored data.
+- Configure retention and access controls for logs, traces, and error stores; diagnostic data also needs protection.
 
-Correlation ID cũng có thể là dữ liệu do peer gửi. Giới hạn ký tự và độ dài, không dùng ID này làm bằng chứng danh tính, và tránh để một client cố tình tạo ID chứa thông tin cá nhân hoặc chuỗi điều khiển.
+A correlation ID can also be peer-supplied data. Restrict characters and length, do not use this ID as proof of identity, and prevent a client from intentionally crafting IDs containing personal data or control sequences.
 
-## 11. Kiểm thử hợp đồng lỗi
+## 11. Testing Error Contracts
 
-Kiểm thử cần xác nhận cả nội dung công khai và thông tin nội bộ được ghi đúng nơi.
+Tests should verify both public content and that internal information is written in the right place.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Validation lỗi | Có mã ổn định và thông tin field an toàn; không phản chiếu toàn bộ input |
-| Không có quyền | Thông báo không tiết lộ tài nguyên hoặc tài khoản ngoài phạm vi |
-| Dependency lỗi | Client nhận mã chung; server log có error ID và ngữ cảnh chẩn đoán |
-| Exception bất ngờ | Không có stack trace, SQL hoặc hostname trong response |
-| Correlation ID hợp lệ | ID xuất hiện nhất quán trong log/trace và thông tin lỗi |
-| Correlation ID sai định dạng | Bị giới hạn, chuẩn hóa hoặc thay bằng ID do server tạo |
-| Stream lỗi | Nhận `onError` một lần và không có phần tử sau terminal error |
-| Cancel | Tài nguyên được dọn dẹp, không ghi nhầm thành lỗi ứng dụng |
-| FNF thất bại ở server | Có log/metric hoặc kênh xác minh phù hợp; client không giả định có ACK |
-| Retry side effect | Idempotency key ngăn xử lý trùng theo hợp đồng |
+| Validation failure | Has stable code and safe field info; does not echo full input |
+| Unauthorized | Message does not disclose out-of-scope resources or accounts |
+| Dependency failure | Client receives generic code; server log has error ID and diagnostic context |
+| Unexpected exception | No stack trace, SQL, or hostname in response |
+| Valid correlation ID | ID appears consistently in logs/traces and error details |
+| Malformed correlation ID | Bounded, sanitized, or replaced by server-generated ID |
+| Stream error | Receives `onError` once and no items after terminal error |
+| Cancel | Resources are cleaned up, not mislogged as an application error |
+| Server-side FNF failure | Appropriate logs/metrics or verification channel exist; client does not assume ACK |
+| Side-effect retry | Idempotency key prevents duplicate processing per contract |
 
-Ví dụ kiểm thử một lỗi validation trong service:
+Example testing a validation error in a service:
 
 ```java
 StepVerifier.create(deviceService.validateAndLoad(invalidQuery))
@@ -324,20 +324,20 @@ StepVerifier.create(deviceService.validateAndLoad(invalidQuery))
         .verify();
 ```
 
-Với kiểm thử tích hợp RSocket, hãy gọi route thật và xác minh client nhận đúng nhóm lỗi hoặc error envelope đã định nghĩa. Đồng thời kiểm tra log test appender để chắc chắn correlation ID được ghi và secret giả lập không xuất hiện. Không chỉ assert rằng “có exception”; cần kiểm tra mã lỗi, phạm vi stream/kết nối và nội dung không bị lộ.
+For RSocket integration tests, invoke real routes and verify the client receives the defined error category or error envelope. Also check a test log appender to ensure the correlation ID is logged and mock secrets do not appear. Do not merely assert that "an exception occurred"; verify the error code, stream/connection scope, and that content is not leaked.
 
-## 12. Checklist thiết kế thông báo lỗi
+## 12. Error Message Design Checklist
 
-- [ ] Phân loại lỗi là transport, setup/protocol, application, validation, authorization hay dependency.
-- [ ] Xác định lỗi thuộc connection-level hay stream-level.
-- [ ] Dùng mã lỗi công khai ổn định để client xử lý.
-- [ ] Giữ message ngắn và không chứa stack trace, SQL, hostname hoặc secret.
-- [ ] Gắn correlation ID hoặc error ID để tra cứu log/trace.
-- [ ] Ghi log có cấu trúc ở server và redaction trước khi lưu.
-- [ ] Phân biệt error frame với error envelope là payload bình thường.
-- [ ] Xử lý `onError` đúng cách; không nuốt lỗi bằng `onErrorComplete()` tùy tiện.
-- [ ] Chỉ retry lỗi tạm thời và bảo vệ side effect bằng idempotency key.
-- [ ] Xử lý riêng FNF, stream, channel và cancellation theo semantics của từng interaction.
-- [ ] Kiểm thử response không làm lộ dữ liệu nhạy cảm.
+- [ ] Classify errors as transport, setup/protocol, application, validation, authorization, or dependency.
+- [ ] Identify whether the error is connection-level or stream-level.
+- [ ] Use stable public error codes for clients to handle.
+- [ ] Keep messages short and free of stack traces, SQL, hostnames, or secrets.
+- [ ] Attach a correlation ID or error ID for log/trace lookup.
+- [ ] Write structured server logs and redact before storing.
+- [ ] Distinguish error frames from error envelopes sent as normal payloads.
+- [ ] Handle `onError` properly; do not swallow errors arbitrarily with `onErrorComplete()`.
+- [ ] Retry only transient errors and protect side effects with idempotency keys.
+- [ ] Handle FNF, stream, channel, and cancellation individually per each interaction's semantics.
+- [ ] Test that responses do not leak sensitive data.
 
-Thông báo lỗi tốt không cần phơi bày toàn bộ nguyên nhân kỹ thuật. Client chỉ cần mã lỗi và hướng xử lý an toàn; đội vận hành cần correlation ID cùng log, metric và trace đủ chi tiết trong môi trường được bảo vệ. Tách hai lớp thông tin này giúp hệ thống RSocket dễ chẩn đoán, giữ được hợp đồng ổn định và hạn chế rò rỉ dữ liệu nhạy cảm.
+Good error messages do not need to expose full technical root causes. Clients only need an error code and safe guidance on next steps; operations teams need a correlation ID along with sufficiently detailed logs, metrics, and traces in a protected environment. Separating these two layers of information makes RSocket systems easy to diagnose, keeps contracts stable, and limits sensitive data leaks.

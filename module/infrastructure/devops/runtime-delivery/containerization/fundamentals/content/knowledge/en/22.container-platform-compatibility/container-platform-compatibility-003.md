@@ -1,76 +1,76 @@
-# Buildx, builder và lựa chọn platform khi build
+# Buildx, Builders, and Selecting Platforms During Build
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Một image container có thể được xây dựng trên máy phát triển dùng CPU x86-64 nhưng lại cần chạy trên máy chủ ARM64, hoặc ngược lại. Nếu build artifact cho sai kiến trúc, container có thể không khởi chạy với lỗi như exec format error. Nếu cố build image cho nhiều kiến trúc bằng một môi trường không phù hợp, quá trình build có thể chậm, thiếu compiler hoặc tạo ra image chỉ chạy được trên một nhóm máy.
+A container image may be built on a development machine with an x86-64 CPU yet need to run on an ARM64 server, or vice versa. If an artifact is built for the wrong architecture, the container can fail to start with errors like exec format error. Trying to build images for multiple architectures in an unsuitable environment can result in slow builds, missing compilers, or images that only run on one group of machines.
 
-Docker Buildx mở rộng lệnh build của Docker bằng BuildKit. Buildx cho phép chọn builder, quản lý các node build, khai báo platform đích và xuất artifact theo nhiều định dạng. Một builder có thể chạy BuildKit cục bộ, trong container riêng, trên Kubernetes hoặc ở một endpoint từ xa.
+Docker Buildx extends Docker's build command using BuildKit. Buildx lets you select builders, manage build nodes, declare target platforms, and export artifacts in multiple formats. A builder can run BuildKit locally, inside a dedicated container, on Kubernetes, or at a remote endpoint.
 
-Khi làm việc với Buildx, cần phân biệt ba khái niệm:
+When working with Buildx, distinguish three concepts:
 
-- **Buildx:** CLI plugin điều phối việc build và lựa chọn builder.
-- **Builder:** môi trường BuildKit thực thi các bước build, quản lý cache và tạo output.
-- **Platform:** hệ điều hành, kiến trúc CPU và có thể cả biến thể kiến trúc mà image được tạo ra để chạy, ví dụ linux/amd64, linux/arm64 hoặc linux/arm/v7.
+- **Buildx:** the CLI plugin that orchestrates builds and selects builders.
+- **Builder:** the BuildKit environment that executes build steps, manages cache, and produces outputs.
+- **Platform:** the operating system, CPU architecture, and optionally the architecture variant an image is built to run on, such as linux/amd64, linux/arm64, or linux/arm/v7.
 
-Platform của máy đang chạy lệnh build có thể khác platform đích. BuildKit gọi platform của môi trường build là BUILDPLATFORM, còn platform mà artifact cần hướng tới là TARGETPLATFORM.
+The platform of the machine running the build command can differ from the target platform. BuildKit calls the build environment platform BUILDPLATFORM, while the platform the artifact targets is TARGETPLATFORM.
 
-Bài học thuộc chương **Tính tương thích giữa kiến trúc CPU và hệ điều hành** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **CPU Architecture and Operating System Compatibility** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups, as well as distinguish containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vai trò của Buildx và BuildKit trong quy trình build image.
-- Phân biệt builder, node builder, driver và platform đích.
-- Tạo, chọn, kiểm tra và quản lý builder bằng Docker Buildx.
-- Đọc danh sách platform mà builder hỗ trợ.
-- Chọn platform phù hợp với hệ điều hành và kiến trúc triển khai.
-- Phân biệt build native, emulation qua QEMU và cross-compilation.
-- Sử dụng các biến tự động BUILDPLATFORM, TARGETPLATFORM, TARGETOS, TARGETARCH trong Dockerfile.
-- Build image đơn kiến trúc và multi-platform.
-- Chọn output phù hợp như --load, --push hoặc OCI archive.
-- Xác minh manifest/index và platform của image sau build.
-- Chẩn đoán lỗi sai kiến trúc, thiếu QEMU, builder không hỗ trợ platform và lỗi cross-compiler.
+- Explain the roles of Buildx and BuildKit in the image build workflow.
+- Distinguish builders, builder nodes, drivers, and target platforms.
+- Create, select, inspect, and manage builders with Docker Buildx.
+- Read the list of platforms supported by a builder.
+- Select platforms matching the target operating system and architecture.
+- Distinguish native builds, emulation via QEMU, and cross-compilation.
+- Use automatic variables BUILDPLATFORM, TARGETPLATFORM, TARGETOS, and TARGETARCH in Dockerfiles.
+- Build single-architecture and multi-platform images.
+- Choose appropriate outputs such as --load, --push, or OCI archives.
+- Verify manifests/indexes and image platforms after building.
+- Diagnose wrong-architecture errors, missing QEMU, unsupported builder platforms, and cross-compiler errors.
 
-## Buildx và BuildKit làm nhiệm vụ gì?
+## What Do Buildx and BuildKit Do?
 
-### BuildKit là engine thực thi build
+### BuildKit Is the Build Execution Engine
 
-BuildKit là backend thực hiện quá trình build theo Dockerfile hoặc build definition. Nó phân tích dependency giữa các bước, thực thi các stage, quản lý cache và tạo image hoặc artifact đầu ra.
+BuildKit is the backend executing the build process according to a Dockerfile or build definition. It analyzes dependencies between steps, executes stages, manages caches, and produces the output image or artifact.
 
-Một số khả năng quan trọng:
+Key capabilities include:
 
-- Build các stage độc lập theo hướng tối ưu dependency.
-- Tái sử dụng cache giữa các lần build.
-- Hỗ trợ build đa nền tảng.
-- Hỗ trợ các kiểu output khác nhau.
-- Hỗ trợ secret và SSH forwarding trong build.
-- Có thể chạy qua nhiều driver và môi trường builder.
+- Building independent stages with dependency optimization.
+- Reusing cache across builds.
+- Supporting multi-platform builds.
+- Supporting various output types.
+- Supporting secrets and SSH forwarding during builds.
+- Running across multiple drivers and builder environments.
 
-BuildKit là thành phần thực thi; Buildx là giao diện CLI giúp người dùng chọn builder và điều khiển các tính năng đó.
+BuildKit is the execution engine; Buildx is the CLI interface enabling users to pick builders and control these features.
 
-### Buildx là giao diện quản lý builder và build
+### Buildx Is the Interface for Managing Builders and Builds
 
-Các lệnh thường dùng:
+Common commands:
 
     docker buildx version
     docker buildx ls
     docker buildx inspect
     docker buildx build --help
 
-Buildx cung cấp các thao tác:
+Buildx provides operations:
 
-- create: tạo builder mới hoặc thêm node vào builder.
-- use: chọn builder mặc định cho các lệnh Buildx trong context hiện tại.
-- inspect: xem thông tin builder và bootstrap để khởi tạo khi cần.
-- ls: liệt kê builder và node.
-- build: thực hiện build.
-- stop: dừng builder.
-- rm: xóa builder khỏi cấu hình Buildx.
+- create: create a new builder or append nodes to a builder.
+- use: select the default builder for Buildx commands in the current context.
+- inspect: view builder details and bootstrap/initialize it when needed.
+- ls: list builders and nodes.
+- build: execute a build.
+- stop: stop a builder.
+- rm: remove a builder from Buildx configuration.
 
-docker build trên các phiên bản Docker hiện đại thường sử dụng BuildKit theo cấu hình engine, nhưng Buildx cung cấp giao diện rõ ràng hơn để quản lý builder và multi-platform workflow.
+docker build on modern Docker versions typically uses BuildKit according to engine configuration, yet Buildx offers a clearer interface for managing builders and multi-platform workflows.
 
-### Builder gồm những gì?
+### What Does a Builder Consist Of?
 
-Builder là một cấu hình BuildKit endpoint mà Buildx sử dụng. Builder có thể chứa một hoặc nhiều node. Mỗi node kết nối đến một BuildKit daemon hoặc worker có khả năng thực thi build trên một tập platform nhất định.
+A builder is a BuildKit endpoint configuration used by Buildx. A builder can contain one or more nodes. Each node connects to a BuildKit daemon or worker capable of executing builds on a specific set of platforms.
 
     Developer CLI
         |
@@ -91,183 +91,183 @@ Builder là một cấu hình BuildKit endpoint mà Buildx sử dụng. Builder 
                   v
              Build output
 
-Một builder nhiều node có thể phân phối stage hoặc platform tới node phù hợp. Cách phân phối thực tế phụ thuộc BuildKit, khả năng node, cache và dependency của build.
+A multi-node builder can route stages or platforms to matching nodes. Actual distribution depends on BuildKit, node capabilities, caching, and build dependencies.
 
-## Platform của image là gì?
+## What Is an Image Platform?
 
-### Cấu trúc platform
+### Platform Structure
 
-Platform thường được biểu diễn bằng:
+Platforms are typically represented as:
 
     os/architecture[/variant]
 
-Ví dụ:
+Examples:
 
-| Platform | Ý nghĩa |
+| Platform | Meaning |
 |---|---|
-| linux/amd64 | Linux trên kiến trúc x86-64 |
-| linux/arm64 | Linux trên ARM 64-bit |
-| linux/arm/v7 | Linux trên ARM 32-bit, biến thể v7 |
-| windows/amd64 | Windows trên x86-64 |
-| linux/ppc64le | Linux trên PowerPC 64-bit little-endian |
-| linux/s390x | Linux trên IBM Z |
+| linux/amd64 | Linux on x86-64 architecture |
+| linux/arm64 | Linux on 64-bit ARM |
+| linux/arm/v7 | Linux on 32-bit ARM, v7 variant |
+| windows/amd64 | Windows on x86-64 |
+| linux/ppc64le | Linux on 64-bit little-endian PowerPC |
+| linux/s390x | Linux on IBM Z |
 
-Platform không chỉ là tên CPU. Hệ điều hành, ABI, libc, kernel features và thư viện native cũng ảnh hưởng khả năng chạy ứng dụng.
+Platform is not solely a CPU name. Operating system, ABI, libc, kernel features, and native libraries also affect application compatibility.
 
-Một image linux/amd64 không tự động chạy native trên host linux/arm64. Runtime có thể dùng emulation nếu host được cấu hình phù hợp, nhưng emulation có giới hạn và chi phí hiệu năng.
+A linux/amd64 image does not automatically run natively on a linux/arm64 host. The runtime can use emulation if the host is configured properly, but emulation has limitations and performance overhead.
 
-### Host platform và target platform
+### Host Platform vs. Target Platform
 
-Giả sử máy phát triển là Linux/amd64 nhưng ứng dụng cần triển khai lên Linux/arm64:
+Suppose the development machine is Linux/amd64, while the application needs to deploy to Linux/arm64:
 
 - Host/build platform: linux/amd64.
 - Target platform: linux/arm64.
 
-Nếu Dockerfile chạy compiler ARM64 trực tiếp trong một stage ARM64 trên host amd64, builder cần khả năng emulation hoặc một node ARM64 native. Nếu compiler có hỗ trợ cross-compilation, có thể chạy compiler native amd64 nhưng tạo binary ARM64.
+If the Dockerfile runs an ARM64 compiler directly inside an ARM64 stage on an amd64 host, the builder needs emulation capabilities or a native ARM64 node. If the compiler supports cross-compilation, you can run the native amd64 compiler while generating an ARM64 binary.
 
-Không dùng kết quả uname -m trên máy build để suy ra platform đích. Hãy xác định platform triển khai và truyền rõ bằng --platform.
+Do not use the output of uname -m on the build machine to infer the target platform. Explicitly identify the deployment platform and pass it via --platform.
 
-### Kiểm tra platform của host và image
+### Checking Host and Image Platforms
 
-Trên Linux host:
+On a Linux host:
 
     uname -s
     uname -m
 
-Xem image metadata:
+Inspect image metadata:
 
     docker image inspect --format '{{.Os}}/{{.Architecture}}' IMAGE
 
-Kiểm tra manifest từ registry:
+Inspect manifests from a registry:
 
     docker buildx imagetools inspect nginx:alpine
 
-Kết quả imagetools có thể hiển thị image index và các manifest con theo platform. Một tag multi-platform có thể trỏ đến index chứa nhiều manifest.
+imagetools output can display the image index and child manifests per platform. A multi-platform tag can point to an index containing multiple manifests.
 
-## Các driver của Buildx builder
+## Buildx Builder Drivers
 
-Driver xác định BuildKit daemon được tạo và quản lý như thế nào.
+The driver determines how the BuildKit daemon is created and managed.
 
-### Docker driver
+### Docker Driver
 
-docker driver sử dụng BuildKit tích hợp trong Docker Engine. Đây thường là lựa chọn đơn giản cho workflow build cơ bản.
+The docker driver uses the BuildKit instance built into Docker Engine. This is usually the simplest option for basic build workflows.
 
-Đặc điểm:
+Characteristics:
 
-- Gắn với Docker daemon hiện tại.
-- Dễ sử dụng, ít cấu hình riêng.
-- Output image thường được đưa vào image store của Docker theo hành vi mặc định.
-- Một số tính năng và cấu hình BuildKit nâng cao có thể bị giới hạn so với driver riêng.
+- Tied to the current Docker daemon.
+- Easy to use, minimal separate configuration.
+- Output images are typically placed in Docker's image store by default.
+- Some advanced BuildKit features and configurations may be limited compared to standalone drivers.
 
-Liệt kê builder:
+List builders:
 
     docker buildx ls
 
-Builder mặc định thường có tên default và dùng driver docker. Không cần tạo builder mới nếu nhu cầu build hiện tại được driver này đáp ứng.
+The default builder is usually named default and uses the docker driver. There is no need to create a new builder if current build needs are satisfied by this driver.
 
-### Docker-container driver
+### Docker-Container Driver
 
-docker-container chạy BuildKit daemon trong một container riêng. Đây là lựa chọn phổ biến khi cần builder độc lập, cấu hình BuildKit riêng, cache export hoặc multi-platform workflow.
+docker-container runs the BuildKit daemon inside a separate container. This is a common choice when needing an isolated builder, custom BuildKit configuration, cache exports, or multi-platform workflows.
 
-Tạo builder:
+Create a builder:
 
     docker buildx create \
       --name container-builder \
       --driver docker-container \
       --use
 
-Khởi tạo và xem thông tin:
+Bootstrap and inspect details:
 
     docker buildx inspect --bootstrap
 
-BuildKit container được quản lý bởi Docker. Image output không nhất thiết tự xuất hiện trong docker image ls; cần chọn output như --load, --push hoặc --output.
+The BuildKit container is managed by Docker. Output images do not necessarily appear automatically in docker image ls; you must choose an output such as --load, --push, or --output.
 
-Nếu không chỉ định output phù hợp, kết quả build có thể chỉ còn trong cache của builder và không được nạp vào local image store hoặc đẩy lên registry.
+If no appropriate output is specified, the build result may remain solely in the builder's cache without being loaded into the local image store or pushed to a registry.
 
-### Kubernetes driver
+### Kubernetes Driver
 
-Kubernetes driver chạy BuildKit workers dưới dạng Pod trong một Kubernetes cluster. Cách này hữu ích khi tổ chức muốn dùng tài nguyên build của cluster hoặc quản lý builder tập trung.
+The Kubernetes driver runs BuildKit workers as Pods in a Kubernetes cluster. This approach is useful when organizations want to utilize cluster build resources or manage builders centrally.
 
-Đặc điểm:
+Characteristics:
 
-- Builder có thể chạy trong namespace Kubernetes được chọn.
-- Có thể cấu hình số replica và tài nguyên cho BuildKit Pod.
-- Cần RBAC, network và storage phù hợp.
-- Image output vẫn cần được xuất tới registry hoặc output backend được chọn.
+- Builders can run in a selected Kubernetes namespace.
+- Replicas and resources can be configured for BuildKit Pods.
+- Requires proper RBAC, networking, and storage.
+- Output images still need to be exported to a registry or selected output backend.
 
-Không nên tạo builder trên cluster production chỉ để thử nghiệm nếu chưa đánh giá tài nguyên, quyền và network policy. Một build workload lớn có thể cạnh tranh CPU, memory và disk với ứng dụng.
+Do not create builders on a production cluster purely for testing without evaluating resources, permissions, and network policies. Large build workloads can compete with applications for CPU, memory, and disk.
 
-### Remote driver
+### Remote Driver
 
-Remote driver kết nối tới một BuildKit daemon đã tồn tại ở endpoint khác. Nó phù hợp khi builder được quản lý riêng bởi nhóm nền tảng hoặc CI service.
+The remote driver connects to an existing BuildKit daemon at another endpoint. It fits scenarios where builders are managed separately by a platform team or CI service.
 
-Cần quản lý:
+Requires managing:
 
-- Endpoint và certificate.
+- Endpoints and certificates.
 - Authentication.
 - Network reachability.
-- Version tương thích giữa client và BuildKit.
-- Chính sách cache và output.
-- Quyền truy cập source/build context.
+- Version compatibility between client and BuildKit.
+- Cache and output policies.
+- Source/build context access permissions.
 
-Endpoint remote không tự trở thành đáng tin chỉ vì kết nối thành công. Builder có thể đọc build context và nhận secret được forward; cần quản lý builder như một thành phần có quyền truy cập vào source và artifact.
+A remote endpoint does not become trustworthy merely because a connection succeeds. The builder can read the build context and receive forwarded secrets; manage the builder as a component with access to source code and artifacts.
 
-### So sánh driver
+### Comparing Drivers
 
-| Driver | BuildKit chạy ở đâu | Trường hợp phù hợp | Lưu ý |
+| Driver | Where BuildKit Runs | Best Use Case | Notes |
 |---|---|---|---|
-| docker | Trong Docker Engine | Build đơn giản, môi trường phát triển | Ít cấu hình độc lập |
-| docker-container | Container BuildKit riêng | CI, cache nâng cao, multi-platform | Cần chọn output rõ ràng |
-| kubernetes | Pod trong Kubernetes | Builder dùng chung tài nguyên cluster | Cần RBAC, storage và capacity |
-| remote | BuildKit endpoint từ xa | Builder do nền tảng quản lý | Cần bảo mật endpoint và context |
+| docker | Inside Docker Engine | Simple builds, dev environments | Fewer standalone configuration options |
+| docker-container | Dedicated BuildKit container | CI, advanced caching, multi-platform | Requires explicit output selection |
+| kubernetes | Pods in Kubernetes | Builders sharing cluster resources | Needs RBAC, storage, and capacity |
+| remote | Remote BuildKit endpoint | Platform-managed builders | Needs endpoint and context security |
 
-## Tạo và quản lý builder
+## Creating and Managing Builders
 
-### Liệt kê builder
+### Listing Builders
 
     docker buildx ls
 
-Output thường hiển thị:
-- Tên builder.
+Output typically shows:
+- Builder name.
 - Driver.
 - Endpoint/node.
-- Platform mà node quảng bá hỗ trợ.
-- Builder nào đang được chọn.
+- Platforms advertised as supported by the node.
+- Which builder is currently selected.
 
-Dấu * thường đánh dấu builder hiện tại. Danh sách platform có thể gồm platform native và platform được hỗ trợ qua emulation.
+An asterisk * usually marks the current builder. The platform list may include native platforms and platforms supported via emulation.
 
-### Tạo builder riêng
+### Creating a Dedicated Builder
 
     docker buildx create \
       --name dev-builder \
       --driver docker-container \
       --use
 
-Khởi tạo:
+Initialize:
 
     docker buildx inspect --bootstrap
 
-bootstrap yêu cầu Buildx khởi động builder nếu cần và lấy thông tin worker/platform. Lần đầu có thể cần tải BuildKit image hoặc tạo container, nên cần network và quyền phù hợp.
+bootstrap tells Buildx to start the builder if necessary and retrieve worker/platform details. The first run may pull the BuildKit image or create a container, requiring network connectivity and appropriate permissions.
 
-### Chuyển builder
+### Switching Builders
 
     docker buildx use dev-builder
 
-Xem builder đang chọn:
+Check the active builder:
 
     docker buildx ls
 
-Builder được chọn ảnh hưởng lệnh docker buildx build tiếp theo. Trong CI, nên chọn builder tường minh trong job để tránh phụ thuộc trạng thái CLI của người chạy trước đó.
+The selected builder affects subsequent docker buildx build commands. In CI, explicitly select the builder in the job to avoid depending on CLI state from previous runs.
 
-Có thể chỉ định builder ngay khi build:
+You can specify the builder directly during a build:
 
     docker buildx build --builder dev-builder .
 
-Cách này giúp pipeline rõ ràng và giảm lỗi do chọn nhầm builder mặc định.
+This keeps pipelines explicit and reduces errors from accidentally using the wrong default builder.
 
-### Tạo builder nhiều node
+### Creating a Multi-Node Builder
 
-Một builder có thể kết hợp các node native khác nhau. Ví dụ, tạo builder với node amd64:
+A builder can combine different native nodes. For example, create a builder with an amd64 node:
 
     docker buildx create \
       --name multiarch \
@@ -275,7 +275,7 @@ Một builder có thể kết hợp các node native khác nhau. Ví dụ, tạo
       --platform linux/amd64 \
       ssh://builder-amd64
 
-Thêm node ARM64:
+Append an ARM64 node:
 
     docker buildx create \
       --append \
@@ -284,88 +284,88 @@ Thêm node ARM64:
       --platform linux/arm64 \
       ssh://builder-arm64
 
-Chọn và bootstrap:
+Select and bootstrap:
 
     docker buildx use multiarch
     docker buildx inspect --bootstrap
 
-Các endpoint SSH trong ví dụ là tên host đã được cấu hình quyền truy cập. Node remote cần chạy BuildKit tương thích và có kết nối phù hợp. Tổ chức có thể dùng endpoint/container context khác theo hạ tầng thực tế.
+The SSH endpoints in this example are hostnames with preconfigured access permissions. Remote nodes must run compatible BuildKit and have proper connectivity. Organizations may use other endpoints/container contexts depending on their actual infrastructure.
 
-Multi-node builder cho phép BuildKit chọn node phù hợp với platform. Đây thường là cách hiệu quả khi cần build/test native cho nhiều kiến trúc, đặc biệt với workload không dễ cross-compile hoặc phụ thuộc kiến trúc.
+Multi-node builders allow BuildKit to pick the node matching each platform. This is often an effective approach when native builds/tests are needed across architectures, especially for workloads that do not cross-compile easily or are architecture-dependent.
 
-### Dừng và xóa builder
+### Stopping and Removing Builders
 
     docker buildx stop multiarch
     docker buildx rm multiarch
 
-Xóa builder khỏi cấu hình không đồng nghĩa xóa mọi cache remote hoặc registry artifact. Cache và tài nguyên node cần được quản lý theo chính sách của driver và hạ tầng.
+Removing a builder from configuration does not equate to deleting all remote caches or registry artifacts. Caches and node resources must be managed according to driver and infrastructure policies.
 
-## Chọn platform khi build
+## Selecting Platforms When Building
 
-### Build một platform cụ thể
+### Building a Single Specific Platform
 
-Để build image cho Linux/ARM64:
+To build an image for Linux/ARM64:
 
     docker buildx build \
       --platform linux/arm64 \
       --tag registry.example.com/team/api:arm64-test \
       --push .
 
-Với Linux/AMD64:
+For Linux/AMD64:
 
     docker buildx build \
       --platform linux/amd64 \
       --tag registry.example.com/team/api:amd64-test \
       --push .
 
---platform đặt target platform cho build output. Nếu Dockerfile có nhiều stage, BuildKit sẽ áp dụng platform đích cho các stage theo quy tắc FROM, trừ khi Dockerfile chỉ định platform riêng cho stage.
+--platform sets the target platform for build outputs. If the Dockerfile has multiple stages, BuildKit applies the target platform to stages per FROM rules, unless the Dockerfile specifies a separate platform for a stage.
 
-### Build nhiều platform cùng lúc
+### Building Multiple Platforms Simultaneously
 
-Ví dụ build một image hỗ trợ amd64 và arm64:
+Example building an image supporting amd64 and arm64:
 
     docker buildx build \
       --platform linux/amd64,linux/arm64 \
       --tag registry.example.com/team/api:2.4.0 \
       --push .
 
-Buildx tạo output multi-platform, thường được publish dưới dạng image index/manifest list trỏ tới manifest riêng cho từng platform.
+Buildx produces multi-platform output, typically published as an image index/manifest list pointing to separate manifests for each platform.
 
-Khi client pull image:
-1. Registry trả image index.
-2. Runtime chọn manifest phù hợp với platform của node.
-3. Runtime tải config và layers của manifest đó.
-4. Container chạy binary đúng kiến trúc.
+When a client pulls the image:
+1. The registry returns the image index.
+2. The runtime selects the manifest matching the node's platform.
+3. The runtime downloads the config and layers for that manifest.
+4. The container runs binaries of the correct architecture.
 
-Một tag duy nhất có thể phục vụ nhiều kiến trúc nếu index chứa manifest tương ứng.
+A single tag can serve multiple architectures if the index contains corresponding manifests.
 
-### Xác minh kết quả multi-platform
+### Verifying Multi-Platform Results
 
-Sau khi push:
+After pushing:
 
     docker buildx imagetools inspect registry.example.com/team/api:2.4.0
 
-Xác nhận danh sách platform có đủ:
+Verify that the platform list includes all targets:
 
     linux/amd64
     linux/arm64
 
-Có thể kiểm tra manifest raw nếu cần:
+You can inspect the raw manifest if needed:
 
     docker buildx imagetools inspect --raw \
       registry.example.com/team/api:2.4.0
 
-Đầu ra raw có thể là OCI index hoặc Docker manifest list tùy media type và registry. Kiểm tra digest và descriptor thay vì chỉ dựa vào tên tag.
+Raw output can be an OCI index or Docker manifest list depending on media type and registry. Verify digests and descriptors rather than relying solely on tag names.
 
-### --load, --push và --output
+### --load, --push, and --output
 
-Buildx hỗ trợ nhiều kiểu output:
+Buildx supports multiple output types:
 
-- --load: shorthand cho Docker exporter, nạp image vào local Docker image store.
-- --push: shorthand cho registry exporter, đẩy image lên registry.
-- --output: chọn exporter và cấu hình output cụ thể.
+- --load: shorthand for the Docker exporter, loading the image into the local Docker image store.
+- --push: shorthand for the registry exporter, pushing the image to a registry.
+- --output: choose a specific exporter and output configuration.
 
-Ví dụ nạp image một platform vào local store:
+Example loading a single-platform image into the local store:
 
     docker buildx build \
       --platform linux/amd64 \
@@ -373,7 +373,7 @@ Ví dụ nạp image một platform vào local store:
       --tag local/api:test \
       .
 
-Đẩy lên registry:
+Pushing to a registry:
 
     docker buildx build \
       --platform linux/amd64,linux/arm64 \
@@ -381,76 +381,76 @@ Ví dụ nạp image một platform vào local store:
       --tag registry.example.com/team/api:2.4.0 \
       .
 
-Xuất OCI archive:
+Exporting an OCI archive:
 
     docker buildx build \
       --platform linux/amd64,linux/arm64 \
       --output type=oci,dest=api-image.tar \
       .
 
-Khả năng nạp multi-platform image vào local store phụ thuộc Docker Engine và image store đang dùng. Với workflow cần tương thích rộng, --push lên registry hoặc OCI output là cách rõ ràng để giữ multi-platform index. Đừng giả định --load luôn xử lý multi-platform giống nhau trên mọi phiên bản.
+The ability to load multi-platform images into the local store depends on the Docker Engine and image store in use. For workflows needing broad compatibility, --push to a registry or OCI output cleanly preserves the multi-platform index. Do not assume --load always handles multi-platform identically across all versions.
 
-## QEMU emulation và binfmt_misc
+## QEMU Emulation and binfmt_misc
 
-### Vì sao cần emulation?
+### Why Is Emulation Needed?
 
-Giả sử builder chạy trên amd64 nhưng Dockerfile cần thực thi lệnh trong stage arm64. CPU amd64 không thể trực tiếp chạy binary ARM64. QEMU user-mode emulation có thể dịch lệnh của kiến trúc khác để thực thi trong môi trường Linux.
+Suppose the builder runs on amd64, but the Dockerfile needs to execute commands in an arm64 stage. An amd64 CPU cannot directly execute ARM64 binaries. QEMU user-mode emulation can translate instructions of another architecture to run inside a Linux environment.
 
-Linux thường dùng binfmt_misc để đăng ký handler cho executable khác kiến trúc. Khi BuildKit cần chạy binary ARM64 trên host amd64, kernel có thể chuyển việc thực thi cho QEMU đã đăng ký.
+Linux typically uses binfmt_misc to register handlers for cross-architecture executables. When BuildKit needs to run an ARM64 binary on an amd64 host, the kernel can hand off execution to the registered QEMU binary.
 
-### Kiểm tra platform builder hỗ trợ
-
-    docker buildx inspect --bootstrap
-
-Danh sách Platforms có thể bao gồm platform được hỗ trợ qua QEMU. Tuy nhiên, danh sách này không cho biết build sẽ nhanh hay mọi chương trình đều hoạt động hoàn hảo.
-
-### Ưu điểm và giới hạn của QEMU
-
-Ưu điểm:
-- Không cần máy vật lý/VM cho từng kiến trúc.
-- Dễ bắt đầu multi-platform build.
-- Hữu ích cho build và kiểm tra cơ bản.
-
-Giới hạn:
-- Chậm hơn chạy native, đặc biệt với compiler hoặc workload nặng.
-- Một số syscall hoặc hành vi kernel có thể khác.
-- Một số toolchain, package script hoặc test có thể không tương thích.
-- Build có thể tiêu thụ CPU/memory cao và kéo dài.
-- Không thay thế việc kiểm thử trên phần cứng đích.
-
-QEMU phù hợp cho nhiều workflow thông thường, nhưng không nên xem nó là bảo đảm tương thích tuyệt đối.
-
-### Thiết lập QEMU
-
-Môi trường Docker Desktop thường cung cấp emulation trong cấu hình phù hợp. Trên Linux host, có thể cần cài và đăng ký binfmt handlers theo hướng dẫn của nền tảng.
-
-Một số cách thiết lập sử dụng container có quyền privileged để đăng ký handler vào kernel. Chỉ dùng image/tool được tin cậy và thực hiện trên host được phép quản trị. Không chạy lệnh privileged không rõ nguồn trên production node.
-
-Sau khi cấu hình, kiểm tra lại:
+### Checking Platforms Supported by a Builder
 
     docker buildx inspect --bootstrap
 
-Nếu platform vẫn không xuất hiện hoặc lệnh chạy binary đích báo exec format error, kiểm tra binfmt registration, QEMU version, kiến trúc host và builder node.
+The Platforms list may include platforms supported via QEMU. However, this list does not indicate that builds will be fast or that every program will work flawlessly.
 
-## Native build và multi-node builder
+### Advantages and Limitations of QEMU
 
-### Khi nào nên dùng native node?
+Advantages:
+- No physical machines/VMs needed per architecture.
+- Easy to get started with multi-platform builds.
+- Useful for basic builds and checks.
 
-Native node chạy trên CPU có kiến trúc trùng với target platform. Ví dụ:
-- Node amd64 build stage amd64.
-- Node arm64 build stage arm64.
+Limitations:
+- Slower than native execution, especially for compilers or heavy workloads.
+- Some syscalls or kernel behaviors may differ.
+- Certain toolchains, package scripts, or tests may be incompatible.
+- Builds can consume high CPU/memory and take longer.
+- Does not replace testing on target hardware.
 
-Ưu điểm:
-- Hiệu năng gần native.
-- Tránh giới hạn emulation.
-- Phù hợp với cgo, package native và test phụ thuộc CPU.
-- Có thể kiểm tra binary trên kiến trúc thực.
+QEMU fits many typical workflows, yet it should not be treated as a guarantee of absolute compatibility.
 
-Đổi lại, cần quản lý nhiều máy hoặc VM, endpoint remote, cache, network và bảo mật.
+### Setting Up QEMU
 
-### Kết hợp nhiều node trong một builder
+Docker Desktop environments usually provide emulation in suitable configurations. On Linux hosts, installing and registering binfmt handlers may be required per platform guidelines.
 
-Multi-node builder gom các endpoint thành một builder logic. Buildx/BuildKit có thể sử dụng node phù hợp với platform.
+Some setup methods run a container with privileged access to register kernel handlers. Only use trusted images/tools and perform this on hosts you are authorized to administer. Never run privileged commands from unknown sources on production nodes.
+
+After configuring, check again:
+
+    docker buildx inspect --bootstrap
+
+If the platform still does not appear or commands running target binaries report exec format error, check binfmt registration, QEMU version, host architecture, and builder nodes.
+
+## Native Builds and Multi-Node Builders
+
+### When Should Native Nodes Be Used?
+
+A native node runs on a CPU whose architecture matches the target platform. For example:
+- An amd64 node builds amd64 stages.
+- An arm64 node builds arm64 stages.
+
+Advantages:
+- Near-native performance.
+- Avoids emulation limitations.
+- Suitable for cgo, native packages, and CPU-dependent tests.
+- Allows testing binaries on real architecture.
+
+In return, you must manage multiple machines or VMs, remote endpoints, caches, networking, and security.
+
+### Combining Multiple Nodes in One Builder
+
+A multi-node builder groups endpoints into a single logical builder. Buildx/BuildKit can select the node matching each platform.
 
     Builder: multiarch
        |
@@ -463,43 +463,43 @@ Multi-node builder gom các endpoint thành một builder logic. Buildx/BuildKit
               +-- manifest amd64
               +-- manifest arm64
 
-Cấu hình multi-node cần bảo đảm:
-- Node endpoint ổn định.
-- BuildKit version tương thích.
-- Platform được khai báo đúng.
-- Registry/cache có thể truy cập từ các node.
-- Secret và source context được truyền theo chính sách.
-- Cache không gây trộn artifact sai kiến trúc.
+Multi-node configurations must ensure:
+- Stable node endpoints.
+- Compatible BuildKit versions.
+- Accurate platform declarations.
+- Registry/cache accessibility from all nodes.
+- Secrets and source contexts transmitted per policy.
+- Caches do not mix wrong-architecture artifacts.
 
-### Chọn native hay emulation?
+### Choosing Native vs. Emulation
 
-| Nhu cầu | Lựa chọn gợi ý |
+| Need | Suggested Choice |
 |---|---|
-| Build thử nghiệm nhỏ, ít stage | QEMU có thể đủ |
-| Compiler hoặc package build nặng | Native node hoặc cross-compile |
-| Cần test hành vi CPU/kernel đặc thù | Native target hardware |
-| Nhiều platform trong CI quy mô lớn | Multi-node builder hoặc builder fleet |
-| Ứng dụng Go thuần, hỗ trợ cross-compile | Build trên BUILDPLATFORM và đặt GOOS/GOARCH theo target |
-| Ứng dụng C/C++ có cgo | Native node hoặc cross toolchain/sysroot được cấu hình chính xác |
+| Small experimental builds, few stages | QEMU may suffice |
+| Heavy compilation or package builds | Native nodes or cross-compilation |
+| Testing specific CPU/kernel behavior | Native target hardware |
+| Multiple platforms in large-scale CI | Multi-node builder or builder fleet |
+| Pure Go apps supporting cross-compile | Build on BUILDPLATFORM and set GOOS/GOARCH to target |
+| C/C++ apps with cgo | Native nodes or properly configured cross toolchain/sysroot |
 
-## Cross-compilation trong Dockerfile
+## Cross-Compilation in Dockerfiles
 
-### Phân biệt BUILDPLATFORM và TARGETPLATFORM
+### Distinguishing BUILDPLATFORM and TARGETPLATFORM
 
-BuildKit cung cấp một số automatic platform ARG:
+BuildKit provides several automatic platform ARGs:
 
-- BUILDPLATFORM: platform của node đang thực thi build stage.
-- BUILDOS: hệ điều hành của build node.
-- BUILDARCH: kiến trúc của build node.
-- BUILDVARIANT: biến thể kiến trúc của build node.
-- TARGETPLATFORM: platform đích của image.
-- TARGETOS: hệ điều hành đích.
-- TARGETARCH: kiến trúc đích.
-- TARGETVARIANT: biến thể kiến trúc đích.
+- BUILDPLATFORM: platform of the node executing the build stage.
+- BUILDOS: operating system of the build node.
+- BUILDARCH: architecture of the build node.
+- BUILDVARIANT: architecture variant of the build node.
+- TARGETPLATFORM: target platform of the image.
+- TARGETOS: target operating system.
+- TARGETARCH: target architecture.
+- TARGETVARIANT: target architecture variant.
 
-Các automatic ARG này có sẵn ở global scope để dùng trong FROM. Muốn dùng trong lệnh RUN của một stage, cần khai báo ARG trong stage đó.
+These automatic ARGs are available in global scope for use in FROM. To use them inside a stage's RUN commands, declare ARG inside that stage.
 
-### Ví dụ cross-compile Go
+### Go Cross-Compilation Example
 
     # syntax=docker/dockerfile:1
 
@@ -521,9 +521,9 @@ Các automatic ARG này có sẵn ở global scope để dùng trong FROM. Muố
     COPY --from=build /out/api /api
     ENTRYPOINT ["/api"]
 
-Stage build chạy trên BUILDPLATFORM, nên compiler Go không cần emulation chỉ để chạy. Biến TARGETOS và TARGETARCH điều khiển binary đầu ra. Stage cuối được build cho target platform mà lệnh Buildx chọn.
+The build stage runs on BUILDPLATFORM, so the Go compiler does not need emulation just to run. TARGETOS and TARGETARCH control the output binary. The final stage is built for the target platform chosen by the Buildx command.
 
-Build multi-platform:
+Multi-platform build:
 
     docker buildx build \
       --platform linux/amd64,linux/arm64 \
@@ -531,69 +531,69 @@ Build multi-platform:
       -t registry.example.com/team/api:2.4.0 \
       .
 
-Với CGO_ENABLED=0 và dependency hỗ trợ target, Go thường có thể cross-compile dễ dàng. Nếu bật cgo, cần compiler cross-target, sysroot, thư viện native và cấu hình linker phù hợp.
+With CGO_ENABLED=0 and target-compatible dependencies, Go usually cross-compiles easily. If cgo is enabled, you need a cross-target compiler, sysroot, native libraries, and suitable linker configuration.
 
-### Ví dụ với compiler khác
+### Examples with Other Compilers
 
-Nguyên tắc tương tự có thể áp dụng cho Rust, C/C++ hoặc các toolchain khác, nhưng cách đặt target triple và cài cross compiler khác nhau.
+The same principle applies to Rust, C/C++, or other toolchains, though specifying target triples and installing cross-compilers differs.
 
-Với C/C++:
-- Cần compiler có target tương ứng.
-- Cần sysroot và header của target.
-- Cần thư viện native đúng kiến trúc.
-- Cần linker và runtime ABI phù hợp.
-- Cần test binary trên target hoặc môi trường tương đương.
+For C/C++:
+- Requires a compiler with matching target support.
+- Requires target sysroot and headers.
+- Requires native libraries of the right architecture.
+- Requires compatible linker and runtime ABI.
+- Requires testing binaries on the target or equivalent environment.
 
-Không chỉ đổi tên binary hoặc đặt TARGETARCH là đủ để biến binary amd64 thành arm64. Compiler phải thực sự tạo machine code cho target.
+Merely renaming a binary or setting TARGETARCH is not enough to turn an amd64 binary into arm64. The compiler must actually generate machine code for the target.
 
-### Khi nào không nên ép cross-compilation?
+### When Should Cross-Compilation Not Be Forced?
 
-Một số build script chạy test, generate code hoặc gọi executable vừa được compile. Nếu executable được tạo cho target khác build host, script có thể không chạy được trên host mà không có QEMU.
+Some build scripts run tests, generate code, or invoke the freshly compiled executable. If the executable was built for a target different from the build host, scripts cannot run it on the host without QEMU.
 
-Có thể tách:
-- Tool build-time chạy trên BUILDPLATFORM.
-- Artifact runtime được cross-compile cho TARGETPLATFORM.
-- Integration test chạy trên native node hoặc môi trường emulation được kiểm soát.
+You can separate:
+- Build-time tools running on BUILDPLATFORM.
+- Runtime artifacts cross-compiled for TARGETPLATFORM.
+- Integration tests running on native nodes or controlled emulation environments.
 
-Tách rõ các bước giúp tránh lỗi exec format error trong quá trình build.
+Separating these steps helps avoid exec format error failures during the build.
 
-## Kiểm tra Dockerfile và stage platform
+## Checking Dockerfiles and Stage Platforms
 
-### FROM mặc định theo target platform
+### Default FROM Follows Target Platform
 
-Khi Buildx build với --platform linux/arm64, các stage FROM không chỉ định platform riêng thường được resolve cho target platform. Nếu Dockerfile chạy lệnh RUN thực thi binary ARM64 trên builder amd64, cần emulation hoặc đổi stage build sang BUILDPLATFORM và cross-compile.
+When Buildx builds with --platform linux/arm64, FROM stages without an explicit platform are typically resolved for the target platform. If the Dockerfile uses RUN to execute ARM64 binaries on an amd64 builder, emulation is required or the build stage must be switched to BUILDPLATFORM with cross-compilation.
 
-### Dùng FROM --platform
+### Using FROM --platform
 
-Ví dụ:
+Example:
 
     FROM --platform=$BUILDPLATFORM golang:1.24 AS build
     ...
     FROM --platform=$TARGETPLATFORM alpine:3.21
     ...
 
-Dùng BUILDPLATFORM cho compiler native và TARGETPLATFORM cho runtime base image nếu cần biểu đạt rõ ý định. Với FROM cuối, target platform thường đã là mặc định khi buildx chỉ định --platform, nhưng ghi rõ có thể giúp người đọc hiểu thiết kế.
+Use BUILDPLATFORM for native compilers and TARGETPLATFORM for runtime base images when you want to express intent explicitly. For the final FROM, the target platform is already the default when buildx specifies --platform, though writing it explicitly helps readers understand the design.
 
-Không đặt FROM --platform=$BUILDPLATFORM cho mọi stage một cách máy móc. Nếu runtime stage cần chứa thư viện hoặc binary của target, stage đó phải có target platform phù hợp.
+Do not mechanically set FROM --platform=$BUILDPLATFORM on every stage. If the runtime stage needs target libraries or binaries, it must use the proper target platform.
 
-### Kiểm tra base image hỗ trợ platform
+### Checking Base Image Platform Support
 
-Trước khi build:
+Before building:
 
     docker buildx imagetools inspect alpine:3.21
     docker buildx imagetools inspect golang:1.24
 
-Nếu base image không công bố manifest cho target platform, BuildKit không thể tự tạo manifest tương ứng chỉ bằng cách đặt --platform. Cần chọn base image khác, build base image cho platform đó hoặc dùng một quy trình riêng.
+If a base image publishes no manifest for the target platform, BuildKit cannot synthesize that manifest merely because --platform was passed. Choose another base image, build the base image for that platform, or use a separate process.
 
-## Build cache và platform
+## Build Cache and Platforms
 
-### Cache có thể phụ thuộc platform
+### Cache Can Depend on Platform
 
-BuildKit cache được tạo từ input, command, build args và trạng thái stage. Các stage khác platform có thể tạo output khác nhau, nên cache cần phản ánh platform và các input liên quan.
+BuildKit cache entries derive from inputs, commands, build args, and stage state. Stages for different platforms can produce different outputs, so cache entries must reflect the platform and related inputs.
 
-Không tự copy thư mục cache giữa kiến trúc hoặc builder khác nhau nếu không hiểu định dạng và key của cache. Dùng cache exporter/importer được BuildKit hỗ trợ.
+Do not manually copy cache directories between different architectures or builders without understanding cache formats and keys. Use BuildKit-supported cache exporters/importers.
 
-Ví dụ cache registry:
+Registry cache example:
 
     docker buildx build \
       --platform linux/amd64,linux/arm64 \
@@ -603,49 +603,49 @@ Ví dụ cache registry:
       -t registry.example.com/team/api:2.4.0 \
       .
 
-Cache registry là artifact build hỗ trợ tái sử dụng; không phải image runtime để triển khai. Bảo vệ quyền ghi cache vì cache có thể ảnh hưởng các build sau.
+A registry cache is a reusable build artifact, not a runtime image for deployment. Protect write access to caches since cache contents can influence future builds.
 
-### Builder khác nhau có cache khác nhau
+### Different Builders Have Different Caches
 
-Builder docker-container, kubernetes hoặc remote có thể giữ cache ở vị trí riêng. Khi chuyển builder, cache local trước đó có thể không tự xuất hiện. Cần cấu hình cache import/export nếu muốn chia sẻ cache giữa CI jobs hoặc builder nodes.
+docker-container, kubernetes, or remote builders can store caches in separate locations. When switching builders, previous local caches may not automatically appear. Configure cache import/export if sharing cache across CI jobs or builder nodes.
 
-Cache hit không chứng minh artifact tương thích. Vẫn cần kiểm tra platform output, test và scan.
+A cache hit does not prove artifact compatibility. Output platform checks, tests, and scans are still required.
 
-## Quy trình build multi-platform thực tế
+## Practical Multi-Platform Build Workflow
 
-### Bước 1: Xác định target
+### Step 1: Define Targets
 
-Liệt kê nơi image sẽ chạy:
+List where the image will run:
 - Linux/amd64.
 - Linux/arm64.
-- Linux/arm/v7 nếu thiết bị yêu cầu.
-- Windows platform nếu workload là Windows container.
+- Linux/arm/v7 if required by devices.
+- Windows platforms if the workload uses Windows containers.
 
-Xác nhận runtime, kernel, ABI và dependency của target. Không thêm platform chỉ vì builder có thể build nó.
+Verify target runtimes, kernels, ABIs, and dependencies. Do not add platforms simply because the builder can build them.
 
-### Bước 2: Kiểm tra base image và dependency
+### Step 2: Check Base Images and Dependencies
 
-Dùng imagetools inspect để xác nhận base image hỗ trợ từng target. Kiểm tra package native, binary vendor và thư viện có đủ biến thể platform.
+Use imagetools inspect to confirm base images support each target. Check native packages, vendored binaries, and libraries for all platform variants.
 
-### Bước 3: Chọn builder
+### Step 3: Select a Builder
 
-- Build đơn giản trên một kiến trúc: docker driver có thể đủ.
-- Cần BuildKit riêng và multi-platform: docker-container.
-- Cần tài nguyên cluster: kubernetes driver.
-- Có builder fleet: remote driver.
-- Cần build/test native nhiều kiến trúc: multi-node builder.
+- Simple single-architecture build: docker driver may suffice.
+- Dedicated BuildKit and multi-platform: docker-container.
+- Cluster resources needed: kubernetes driver.
+- Existing builder fleet: remote driver.
+- Multi-architecture native builds/tests: multi-node builder.
 
-### Bước 4: Chọn chiến lược thực thi
+### Step 4: Choose an Execution Strategy
 
-- Dùng QEMU khi workload phù hợp và chấp nhận chi phí.
-- Dùng cross-compilation khi toolchain hỗ trợ target.
-- Dùng native nodes cho package native, cgo hoặc test đặc thù.
+- Use QEMU when workload suits it and overhead is acceptable.
+- Use cross-compilation when the toolchain supports the target.
+- Use native nodes for native packages, cgo, or specialized tests.
 
-Có thể kết hợp các chiến lược trong cùng Dockerfile: compiler chạy native, runtime stage dùng target base, một số bước kiểm thử chạy trên native target node.
+Strategies can be combined within the same Dockerfile: compiler runs natively, runtime stage uses target base, and certain verification steps run on native target nodes.
 
-### Bước 5: Build và chọn output
+### Step 5: Build and Choose Output
 
-Ví dụ:
+Example:
 
     docker buildx build \
       --builder multiarch \
@@ -654,68 +654,68 @@ Ví dụ:
       --push \
       .
 
-Đẩy output lên registry để giữ image index và manifest theo từng platform.
+Push output to the registry to preserve the image index and per-platform manifests.
 
-### Bước 6: Xác minh manifest
+### Step 6: Verify Manifests
 
     docker buildx imagetools inspect registry.example.com/team/api:2.4.0
 
-Xác nhận platform list, digest và media type. Ghi lại digest index cho release record nếu deployment pin multi-platform image.
+Verify the platform list, digests, and media types. Record the index digest in release records if deployments pin multi-platform images.
 
-### Bước 7: Test trên target
+### Step 7: Test on Targets
 
-Pull và chạy image trên máy native amd64 và arm64 hoặc môi trường tương đương. Kiểm tra:
-- Binary khởi chạy.
-- Thư viện native được load.
-- Healthcheck thành công.
-- Network và storage hoạt động.
-- Hiệu năng và resource usage hợp lý.
-- Các thao tác nghiệp vụ quan trọng thành công.
+Pull and run the image on native amd64 and arm64 machines or equivalent environments. Verify:
+- Binary starts up.
+- Native libraries load.
+- Healthcheck succeeds.
+- Networking and storage function.
+- Performance and resource usage are reasonable.
+- Critical business operations succeed.
 
-Emulation trong build không thay thế kiểm thử trên thiết bị đích.
+Emulation during build does not replace testing on target devices.
 
-## Chẩn đoán lỗi Buildx và platform
+## Troubleshooting Buildx and Platform Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| exec format error trong RUN | Binary của target chạy trên host không có emulation | Kiểm tra BUILDPLATFORM/TARGETPLATFORM, QEMU và Dockerfile stage |
-| no match for platform in manifest | Base image không có manifest cho target | imagetools inspect base image |
-| Builder không liệt kê platform cần build | Node thiếu QEMU/native support hoặc chưa bootstrap | buildx inspect --bootstrap, binfmt và node config |
-| Build ARM64 rất chậm trên AMD64 | Stage đang chạy qua QEMU | Cross-compile hoặc dùng node ARM64 native |
-| Build thành công nhưng docker image ls không thấy | Output chỉ nằm trong builder cache | Dùng --load, --push hoặc --output |
-| Multi-platform build không load được local | Docker exporter/image store không hỗ trợ cấu hình đó | Push registry hoặc OCI output; kiểm tra image store/version |
-| Binary có kiến trúc đúng nhưng không chạy | ABI/libc hoặc thư viện native không tương thích | Kiểm tra ldd, base image, dynamic loader và target OS |
-| Node ARM64 kéo image nhưng app crash | Manifest đúng nhưng binary/dependency lỗi | Test trên native ARM64 và xem logs |
-| Cache không được tái sử dụng sau đổi builder | Cache nằm ở builder khác | Cấu hình cache import/export |
-| TARGETARCH rỗng trong RUN | Chưa khai báo ARG trong stage | Khai báo ARG TARGETARCH trong stage |
-| Cross-compile C/C++ link lỗi | Thiếu cross compiler hoặc sysroot | Kiểm tra target triple, linker và thư viện target |
+| exec format error in RUN | Target binary executed on host without emulation | Check BUILDPLATFORM/TARGETPLATFORM, QEMU, and Dockerfile stages |
+| no match for platform in manifest | Base image lacks a manifest for the target | imagetools inspect base image |
+| Builder does not list needed platform | Node lacks QEMU/native support or wasn't bootstrapped | buildx inspect --bootstrap, binfmt, and node config |
+| ARM64 build very slow on AMD64 | Stage running under QEMU | Cross-compile or use native ARM64 node |
+| Build succeeds but missing in docker image ls | Output remains only in builder cache | Use --load, --push, or --output |
+| Multi-platform build fails to load locally | Docker exporter/image store doesn't support that config | Push to registry or use OCI output; check image store/version |
+| Binary has right architecture yet fails | Incompatible ABI/libc or native libraries | Check ldd, base image, dynamic loader, and target OS |
+| ARM64 node pulls image then app crashes | Manifest matches but binary/dependency is broken | Test on native ARM64 and inspect logs |
+| Cache not reused after changing builder | Cache lives on another builder | Configure cache import/export |
+| TARGETARCH empty inside RUN | ARG not declared in stage | Declare ARG TARGETARCH inside stage |
+| C/C++ cross-compile linking fails | Missing cross-compiler or sysroot | Check target triple, linker, and target libraries |
 
-### Phân biệt exec format error với lỗi runtime khác
+### Distinguishing exec format error from Other Runtime Errors
 
-exec format error thường gợi ý executable không có định dạng/kiến trúc phù hợp với kernel hoặc không có handler emulation. Nhưng lỗi khởi chạy cũng có thể do interpreter trong shebang không tồn tại hoặc file có định dạng sai.
+exec format error typically indicates the executable lacks a format/architecture compatible with the kernel or has no emulation handler. However, startup failures can also happen when a shebang interpreter does not exist or the file is malformed.
 
-Kiểm tra:
-- file /path/to/binary từ môi trường có công cụ.
+Check:
+- file /path/to/binary from an environment with tools.
 - Image platform metadata.
 - ELF machine type.
-- Shebang và interpreter.
+- Shebang and interpreter.
 - QEMU/binfmt registration.
-- Platform mà runtime node hỗ trợ.
+- Platforms supported by the runtime node.
 
-Không kết luận chỉ từ tên image tag.
+Never draw conclusions solely from the image tag name.
 
-## Bài thực hành: tạo builder và build cho hai platform
+## Lab Exercise: Creating a Builder and Building for Two Platforms
 
-Mục tiêu là tạo builder BuildKit riêng, build một image cho amd64 và arm64, sau đó xác minh index.
+The goal is to create a dedicated BuildKit builder, build an image for amd64 and arm64, and then verify the index.
 
-### Bước 1: Xem builder hiện có
+### Step 1: Check Existing Builders
 
     docker buildx ls
     docker buildx version
 
-Ghi lại builder hiện tại, driver và danh sách platform.
+Record the current builder, driver, and platform list.
 
-### Bước 2: Tạo builder riêng
+### Step 2: Create a Dedicated Builder
 
     docker buildx create \
       --name lab-multiarch \
@@ -724,13 +724,13 @@ Ghi lại builder hiện tại, driver và danh sách platform.
 
     docker buildx inspect --bootstrap
 
-Xác nhận builder đã khởi tạo và xem platform được hỗ trợ. Nếu thiếu target, kiểm tra emulation hoặc chọn node phù hợp.
+Confirm the builder initialized and inspect supported platforms. If a target is missing, check emulation or select a suitable node.
 
-### Bước 3: Chuẩn bị Dockerfile cross-compile
+### Step 3: Prepare a Cross-Compile Dockerfile
 
-Dùng ví dụ Go ở phần trên hoặc một ứng dụng demo đã có source. Xác nhận compiler và dependency hỗ trợ cả hai kiến trúc.
+Use the Go example above or an existing demo application from source. Confirm the compiler and dependencies support both architectures.
 
-### Bước 4: Build multi-platform và push
+### Step 4: Build Multi-Platform and Push
 
     docker buildx build \
       --builder lab-multiarch \
@@ -739,46 +739,46 @@ Dùng ví dụ Go ở phần trên hoặc một ứng dụng demo đã có sourc
       --push \
       .
 
-Dùng registry lab được phép và xác thực trước. Không đẩy image thử nghiệm lên repository production.
+Use an authorized lab registry and authenticate beforehand. Never push test images to production repositories.
 
-### Bước 5: Kiểm tra manifest
+### Step 5: Inspect Manifests
 
     docker buildx imagetools inspect registry.example.com/lab/api:multiarch-test
 
-Xác nhận có manifest linux/amd64 và linux/arm64. Lưu digest index và các manifest con nếu cần đối chiếu.
+Confirm both linux/amd64 and linux/arm64 manifests are present. Save the index digest and child manifest digests for comparison if needed.
 
-### Bước 6: Kiểm tra trên môi trường native
+### Step 6: Verify on Native Environments
 
-Pull image trên máy amd64 và arm64. Xác nhận runtime chọn đúng manifest và ứng dụng khởi chạy. Nếu không có hai máy vật lý, dùng VM hoặc môi trường CI native được quản lý; ghi rõ khi test dựa trên emulation.
+Pull the image on amd64 and arm64 machines. Confirm the runtime selects the right manifest and the application starts. If two physical machines are unavailable, use VMs or managed native CI environments; explicitly note when testing relies on emulation.
 
-### Bước 7: Dọn builder lab
+### Step 7: Clean Up the Lab Builder
 
     docker buildx stop lab-multiarch
     docker buildx rm lab-multiarch
 
-Xóa tag thử nghiệm theo chính sách registry nếu không còn cần. Không xóa cache hoặc builder dùng chung của nhóm khác.
+Delete test tags per registry policy if no longer needed. Do not remove caches or shared builders belonging to other teams.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Buildx chính là builder | Buildx là CLI điều phối; builder là BuildKit environment thực thi |
-| --platform chỉ chọn kiến trúc máy đang build | Nó chọn platform đích của output |
-| Builder hỗ trợ platform nghĩa là native | Platform có thể đến từ QEMU emulation |
-| QEMU tương đương CPU native | QEMU có overhead và giới hạn tương thích |
-| Chỉ cần đổi TARGETARCH là cross-compile được | Toolchain và dependency phải hỗ trợ target |
-| Mọi stage đều nên chạy BUILDPLATFORM | Runtime stage thường phải theo TARGETPLATFORM |
-| Một tag luôn chứa một manifest | Multi-platform tag có thể trỏ image index chứa nhiều manifest |
-| Build thành công nghĩa image đã được push | Cần chọn output --push, --load hoặc --output |
-| --load luôn hỗ trợ multi-platform | Hành vi phụ thuộc exporter, Engine version và image store |
-| Cache của builder tự chia sẻ giữa mọi node | Cần cấu hình cache import/export và backend phù hợp |
-| uname -m trên host xác định target | Host architecture có thể khác target platform |
-| Build dưới QEMU là đủ để chứng minh tương thích | Cần test trên native target hoặc môi trường tương đương |
+| Buildx itself is the builder | Buildx is the orchestrating CLI; the builder is the executing BuildKit environment |
+| --platform only selects the build machine's architecture | It selects the output's target platform |
+| Builder supporting a platform means it is native | The platform may come from QEMU emulation |
+| QEMU is equivalent to a native CPU | QEMU has overhead and compatibility limits |
+| Simply changing TARGETARCH enables cross-compilation | Toolchain and dependencies must support the target |
+| Every stage should run on BUILDPLATFORM | Runtime stages normally must match TARGETPLATFORM |
+| A tag always contains one manifest | A multi-platform tag can point to an image index containing multiple manifests |
+| Successful build means the image was pushed | You must specify --push, --load, or --output |
+| --load always supports multi-platform | Behavior depends on exporter, Engine version, and image store |
+| Builder cache is automatically shared across all nodes | Cache import/export and a suitable backend must be configured |
+| Host uname -m determines the target | Host architecture can differ from target platform |
+| Building under QEMU is enough to prove compatibility | Testing on native targets or equivalent environments is needed |
 
-## Ghi nhớ
+## Key Takeaways
 
-Buildx là CLI để chọn và điều khiển BuildKit builder. Builder có thể dùng driver docker, docker-container, kubernetes hoặc remote; một builder có thể chứa nhiều node với platform khác nhau. Dùng docker buildx ls, create, use, inspect --bootstrap để quản lý và xác nhận builder trước khi build.
+Buildx is the CLI for selecting and controlling BuildKit builders. Builders can use docker, docker-container, kubernetes, or remote drivers; a builder can contain multiple nodes with different platforms. Use docker buildx ls, create, use, and inspect --bootstrap to manage and verify builders before building.
 
-Platform thường có dạng os/architecture/variant. --platform xác định target output, có thể là một platform hoặc danh sách nhiều platform. Build multi-platform thường xuất image index chứa manifest riêng cho từng kiến trúc; dùng --push hoặc OCI output để lưu output multi-platform theo cách rõ ràng và xác minh bằng imagetools inspect.
+Platforms typically take the form os/architecture/variant. --platform defines target outputs, either as a single platform or a list of multiple platforms. Multi-platform builds usually output an image index containing individual manifests per architecture; use --push or OCI output to store multi-platform outputs cleanly and verify with imagetools inspect.
 
-Khi host và target khác kiến trúc, chọn giữa QEMU emulation, cross-compilation hoặc native builder node. QEMU thuận tiện nhưng có overhead; cross-compilation nhanh khi toolchain hỗ trợ; native node phù hợp với package và test phụ thuộc kiến trúc. Dùng BUILDPLATFORM cho stage compiler chạy native và TARGETOS/TARGETARCH để tạo binary đích; runtime stage phải chứa artifact đúng target. Cuối cùng, xác minh manifest và test trên môi trường native tương ứng trước khi phát hành.
+When host and target architectures differ, choose among QEMU emulation, cross-compilation, or native builder nodes. QEMU is convenient but incurs overhead; cross-compilation is fast when toolchains support it; native nodes fit architecture-dependent packages and tests. Use BUILDPLATFORM for stages where compilers run natively and TARGETOS/TARGETARCH to produce target binaries; runtime stages must contain artifacts for the right target. Finally, inspect manifests and test on matching native environments before release.

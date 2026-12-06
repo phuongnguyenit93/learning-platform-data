@@ -1,89 +1,89 @@
-# Vai trò của REFRESH và DETACH khi lan truyền
+# The Role of REFRESH and DETACH in Propagation
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Cascade và orphanRemoval
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Cascade and orphanRemoval
 
-Trong ứng dụng dùng Jakarta Persistence (JPA), một entity thường có quan hệ với nhiều entity khác. Khi một thao tác vòng đời được gọi trên entity gốc, JPA có thể **lan truyền** thao tác đó qua những association được khai báo `cascade`. Hai loại cascade quan trọng nhưng dễ bị bỏ qua là **`CascadeType.REFRESH`** và **`CascadeType.DETACH`**.
+In applications using Jakarta Persistence (JPA), an entity often has relationships with many other entities. When a lifecycle operation is invoked on a root entity, JPA can **propagate** that operation across associations declared with `cascade`. Two important yet frequently overlooked cascade types are **`CascadeType.REFRESH`** and **`CascadeType.DETACH`**.
 
-- `REFRESH`: mở rộng thao tác **làm mới trạng thái persistent từ database** đến các entity liên quan.
-- `DETACH`: mở rộng thao tác **tách entity khỏi persistence context** đến các entity liên quan.
+- `REFRESH`: extends the operation of **refreshing persistent state from the database** to related entities.
+- `DETACH`: extends the operation of **detaching an entity from the persistence context** to related entities.
 
-Hai thao tác này **không phải DELETE**, không tự commit/rollback transaction và không đồng nghĩa `orphanRemoval=true`. REFRESH có thể ghi đè các thay đổi chưa flush; DETACH có thể khiến những thay đổi chưa flush không còn được tự động lưu vì entity đã ngừng được theo dõi. Để dùng an toàn, cần hiểu đúng **hướng cascade**, **trạng thái managed/detached**, **thời điểm flush** và **ranh giới vòng đời nghiệp vụ**.
+These two operations **are not DELETE**, do not commit/roll back transactions on their own, and are not synonymous with `orphanRemoval=true`. REFRESH can overwrite unflushed changes; DETACH can cause unflushed changes to stop being saved automatically because the entity is no longer tracked. To use them safely, you must understand **cascade direction**, **managed/detached state**, **flush timing**, and **business lifecycle boundaries**.
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vai trò riêng của `EntityManager.refresh()` và `EntityManager.detach()`.
-2. Giải thích vì sao `CascadeType.REFRESH` có thể làm thay đổi state của **nhiều managed entities** chỉ bằng một lệnh trên parent.
-3. Giải thích vì sao `CascadeType.DETACH` khiến cả một nhánh entity graph ngừng được dirty checking theo dõi.
-4. Phân biệt cascade với phía owning side của foreign key trong quan hệ hai chiều.
-5. Phân tích tác động khi một association có cascade REFRESH, cascade DETACH, cả hai hoặc không có cascade.
-6. Viết ví dụ Java/JPA với entity cha và con, tự kiểm tra trạng thái bằng `em.contains()`.
-7. So sánh `detach()`, `clear()` và `close()`.
-8. Phân biệt REFRESH/DETACH với `CascadeType.REMOVE` và `orphanRemoval=true`.
-9. Hiểu ảnh hưởng của flush, rollback, lazy loading, transaction và optimistic locking.
-10. Đánh giá khi nào nên bật hoặc tránh cascade trên entity **có vòng đời độc lập** hoặc **được nhiều parent dùng chung**.
-11. Đọc SQL log và thiết kế thử nghiệm đối chứng có/không có cascade.
-12. Tránh dùng refresh hoặc detach làm “phương án chữa cháy” cho transaction đã lỗi.
+1. Describe the distinct roles of `EntityManager.refresh()` and `EntityManager.detach()`.
+2. Explain why `CascadeType.REFRESH` can alter the state of **multiple managed entities** with a single call on the parent.
+3. Explain why `CascadeType.DETACH` causes an entire branch of an entity graph to stop being tracked by dirty checking.
+4. Distinguish cascade from the foreign key owning side in bidirectional relationships.
+5. Analyze the effects when an association has cascade REFRESH, cascade DETACH, both, or no cascade.
+6. Write Java/JPA examples with parent and child entities, verifying state yourself using `em.contains()`.
+7. Compare `detach()`, `clear()`, and `close()`.
+8. Distinguish REFRESH/DETACH from `CascadeType.REMOVE` and `orphanRemoval=true`.
+9. Understand the impact of flush, rollback, lazy loading, transactions, and optimistic locking.
+10. Evaluate when to enable or avoid cascade on entities with **independent lifecycles** or **shared across multiple parents**.
+11. Read SQL logs and design controlled experiments with and without cascade.
+12. Avoid using refresh or detach as a "workaround" for a failed transaction.
 
-## 2. Persistence context và trạng thái entity
+## 2. Persistence context and entity states
 
-Persistence context là vùng JPA quản lý các entity instances và persistent state của chúng.
+The persistence context is the region where JPA manages entity instances and their persistent state.
 
-| Trạng thái | Ý nghĩa | Dirty checking |
+| State | Meaning | Dirty checking |
 |---|---|---|
-| **New/transient** | Object mới tạo, chưa đưa vào context | Không |
-| **Managed** | Entity đang được context quản lý | Có, khi điều kiện transaction/flush phù hợp |
-| **Detached** | Entity không còn được context quản lý | Không |
-| **Removed** | Entity đã được đánh dấu xóa theo lifecycle JPA | Không xem như entity hoạt động bình thường |
+| **New/transient** | Newly created object, not yet placed in context | No |
+| **Managed** | Entity currently managed by the context | Yes, under appropriate transaction/flush conditions |
+| **Detached** | Entity no longer managed by the context | No |
+| **Removed** | Entity marked for removal per JPA lifecycle | Not treated as an active normal entity |
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 
-System.out.println(em.contains(order)); // true nếu tìm thấy.
+System.out.println(em.contains(order)); // true if found.
 ```
 
-Khi managed, provider có thể theo dõi những thay đổi như:
+When managed, the provider can track changes such as:
 
 ```java
-order.changeNote("Ghi chú mới");
+order.changeNote("New note");
 ```
 
-Nhưng thao tác với context sẽ ảnh hưởng đến state:
+However, context operations affect state:
 
 ```java
-em.refresh(order); // Đọc lại persistent state từ DB.
-em.detach(order);  // Tách order khỏi context.
+em.refresh(order); // Reload persistent state from DB.
+em.detach(order);  // Detach order from context.
 ```
 
-Sau refresh thành công, `order` vẫn managed. Sau detach, `order` không còn managed trong EntityManager đó. **Cascade** quyết định các entity được tham chiếu bởi association cũng được thực hiện thao tác tương ứng hay không.
+After a successful refresh, `order` remains managed. After detach, `order` is no longer managed in that EntityManager. **Cascade** decides whether entities referenced by associations also undergo the corresponding operation.
 
-### 2.1. Database row và Java object là hai thứ khác nhau
+### 2.1. Database rows and Java objects are two different things
 
-Entity detached vẫn có ID và field Java, không có nghĩa row database đã bị xóa. Ngược lại, một managed entity có thể mang thay đổi trong memory chưa được commit. Vì vậy, luôn hỏi riêng:
+A detached entity still has an ID and Java fields; that does not mean the database row was deleted. Conversely, a managed entity can hold uncommitted in-memory changes. Therefore, always ask separately:
 
-- **Java:** object nào đang managed?
-- **Database:** dữ liệu nào đã flush, commit hay rollback?
+- **Java:** which objects are currently managed?
+- **Database:** which data has been flushed, committed, or rolled back?
 
-Hai câu hỏi này giúp tránh đồng nhất REFRESH hoặc DETACH với các thao tác ghi/xóa.
+These two questions prevent conflating REFRESH or DETACH with write/delete operations.
 
-## 3. Tổng quan CascadeType
+## 3. CascadeType overview
 
-Enum `jakarta.persistence.CascadeType` có các giá trị:
+The `jakarta.persistence.CascadeType` enum has these values:
 
-| CascadeType | Khi nào được lan truyền? | Tác động chính |
+| CascadeType | When is it propagated? | Main effect |
 |---|---|---|
-| `PERSIST` | `em.persist(parent)` | Quản lý entity mới liên quan |
-| `MERGE` | `em.merge(parent)` | Sao chép state sang managed entities |
-| `REMOVE` | `em.remove(parent)` | Yêu cầu xóa entity liên quan |
-| `REFRESH` | `em.refresh(parent)` | Nạp lại state liên quan từ database |
-| `DETACH` | `em.detach(parent)` | Tách entity liên quan khỏi context |
-| `ALL` | Tất cả thao tác trên | Bao gồm REFRESH, DETACH và REMOVE |
+| `PERSIST` | `em.persist(parent)` | Manages related new entities |
+| `MERGE` | `em.merge(parent)` | Copies state into managed entities |
+| `REMOVE` | `em.remove(parent)` | Requests removal of related entities |
+| `REFRESH` | `em.refresh(parent)` | Reloads related state from the database |
+| `DETACH` | `em.detach(parent)` | Detaches related entities from context |
+| `ALL` | All of the above operations | Includes REFRESH, DETACH, and REMOVE |
 
-Có thể khai báo một hoặc nhiều cascade:
+One or multiple cascade types can be declared:
 
 ```java
 @OneToMany(
@@ -98,21 +98,21 @@ Có thể khai báo một hoặc nhiều cascade:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-`CascadeType.ALL` không phải lựa chọn “an toàn mặc định”. Với một association tới entity dùng chung, đặc biệt `@ManyToOne` hoặc `@ManyToMany`, dùng ALL có thể lan truyền `REMOVE` ngoài dự kiến. REFRESH/DETACH cũng có thể ảnh hưởng những phần khác của unit of work.
+`CascadeType.ALL` is not a "safe default." On an association to a shared entity, especially `@ManyToOne` or `@ManyToMany`, using ALL can propagate `REMOVE` unexpectedly. REFRESH/DETACH can also affect other parts of the unit of work.
 
-### 3.1. Cascade là chính sách lifecycle, không phải SQL FK CASCADE
+### 3.1. Cascade is a lifecycle policy, not SQL FK CASCADE
 
-JPA cascade là **quy tắc lan truyền thao tác entity**. Nó không đồng nghĩa:
+JPA cascade is an **entity operation propagation rule**. It is not equivalent to:
 
 ```sql
 FOREIGN KEY (...) REFERENCES ... ON DELETE CASCADE
 ```
 
-DB cascade là cơ chế database khi xóa parent; JPA REFRESH/DETACH không yêu cầu database xóa hàng.
+DB cascade is a database mechanism when deleting a parent; JPA REFRESH/DETACH does not ask the database to delete rows.
 
-## 4. Hiểu hướng lan truyền
+## 4. Understanding propagation direction
 
-Giả sử quan hệ một-nhiều:
+Suppose a one-to-many relationship:
 
 ```text
 PurchaseOrder 1 ------ N OrderLine
@@ -126,7 +126,7 @@ OrderLine.order:
   @JoinColumn(name = "order_id")
 ```
 
-Nếu cascade đặt tại `PurchaseOrder.lines`:
+If cascade is placed on `PurchaseOrder.lines`:
 
 ```text
 em.refresh(order)
@@ -142,28 +142,28 @@ em.detach(order)
     +-- DETACH Line B
 ```
 
-Nhưng khi không khai báo cascade trên `OrderLine.order`:
+Yet when no cascade is declared on `OrderLine.order`:
 
 ```java
-em.refresh(line); // Không tự lan tới Order.
-em.detach(line);  // Không tự lan tới Order.
+em.refresh(line); // Does not auto-propagate to Order.
+em.detach(line);  // Does not auto-propagate to Order.
 ```
 
-**Cascade có hướng.** Nó đi từ entity đang được thao tác qua **association có cấu hình cascade tại phía entity đó**. Không nên hiểu một quan hệ hai chiều nghĩa là cascade tự đi cả hai phía.
+**Cascade is directional.** It travels from the entity being operated on across **associations configured with cascade on that entity's side**. A bidirectional relationship must not be read as cascade automatically traveling both ways.
 
-### 4.1. Owning side và hướng cascade là hai vấn đề khác nhau
+### 4.1. Owning side and cascade direction are two separate concerns
 
-Trong ví dụ:
+In the example:
 
-- `OrderLine.order` là owning side vì ánh xạ cột FK `order_id`.
-- `PurchaseOrder.lines` là inverse side vì dùng `mappedBy="order"`.
-- Cascade REFRESH/DETACH đặt ở **inverse side** vẫn có thể lan truyền từ Order xuống các Line.
+- `OrderLine.order` is the owning side because it maps the `order_id` FK column.
+- `PurchaseOrder.lines` is the inverse side because it uses `mappedBy="order"`.
+- REFRESH/DETACH cascade placed on the **inverse side** still propagates from Order down to Lines.
 
-Owning side quyết định ai quản lý FK, còn cascade quyết định đường đi của thao tác vòng đời. Không cần chuyển cascade sang owning side chỉ vì cột FK nằm ở bảng child.
+The owning side determines who manages the FK, whereas cascade determines the path of lifecycle operations. There is no need to move cascade to the owning side simply because the FK column lives on the child table.
 
-## 5. Mô hình ví dụ: PurchaseOrder và OrderLine
+## 5. Sample model: PurchaseOrder and OrderLine
 
-Ta sử dụng aggregate đơn hàng: mỗi `OrderLine` chỉ thuộc một `PurchaseOrder`. Đây là trường hợp hợp lý để xem xét các cascade từ owner xuống children.
+We use an order aggregate: each `OrderLine` belongs to only one `PurchaseOrder`. This is a reasonable case to examine cascades from owner down to children.
 
 ### 5.1. Schema
 
@@ -187,9 +187,9 @@ CREATE TABLE order_lines (
 );
 ```
 
-DDL chỉ minh họa; cú pháp IDENTITY khác nhau giữa DBMS. Đặc điểm chính là `order_lines.order_id` trỏ về `purchase_orders.id`.
+DDL is illustrative; IDENTITY syntax varies across DBMSs. The main point is that `order_lines.order_id` points to `purchase_orders.id`.
 
-### 5.2. Entity cha
+### 5.2. Parent entity
 
 ```java
 package demo.domain;
@@ -286,7 +286,7 @@ public class PurchaseOrder {
 }
 ```
 
-### 5.3. Entity con
+### 5.3. Child entity
 
 ```java
 package demo.domain;
@@ -370,18 +370,18 @@ public class OrderLine {
 }
 ```
 
-**Những điều cần nhận ra:**
+**Things to notice:**
 
-1. Mỗi Order và Line là entity có ID riêng.
-2. `OrderLine.order` là phía quản lý FK.
-3. `PurchaseOrder.lines` là phía inverse nhưng có cascade REFRESH/DETACH.
-4. `OrderLine.order` không có cascade, vì vậy thao tác trên Line không tự lan ngược tới Order.
-5. `orphanRemoval=true` là chính sách **xóa child khi rời association sở hữu vòng đời**, không phải một cascade REFRESH hay DETACH.
-6. `@Version` trên cả hai entity giúp minh họa concurrency/optimistic locking, không quyết định cascade.
-7. Getter trả view read-only để các thao tác association đi qua helper của aggregate.
-8. Mô hình này chỉ phục vụ bài học: nghiệp vụ đơn hàng thật còn cần tính tổng, tính giá, SKU, trạng thái đơn và nhiều invariant khác.
+1. Each Order and Line is an entity with its own ID.
+2. `OrderLine.order` is the side managing the FK.
+3. `PurchaseOrder.lines` is the inverse side yet carries REFRESH/DETACH cascades.
+4. `OrderLine.order` has no cascade, so operations on Line do not auto-propagate back to Order.
+5. `orphanRemoval=true` is a policy for **deleting children when leaving the lifecycle-owning association**, not a REFRESH or DETACH cascade.
+6. `@Version` on both entities illustrates concurrency/optimistic locking; it does not decide cascade.
+7. The getter returns a read-only view so association mutations go through aggregate helpers.
+8. This model is only for the lesson: real order business logic also requires totals, pricing, SKU handling, order states, and many other invariants.
 
-### 5.4. Tạo dữ liệu nền
+### 5.4. Creating seed data
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -412,11 +412,11 @@ try {
 }
 ```
 
-Vì association có `CascadeType.PERSIST`, khi persist Order, các Line mới thuộc collection được persist theo mapping. Sau khi tạo dữ liệu nền, hãy dùng **EntityManager mới** cho từng thí nghiệm để không nhầm dữ liệu trong first-level cache với dữ liệu đã commit.
+Because the association has `CascadeType.PERSIST`, persisting Order persists new Lines in the collection per the mapping. After creating seed data, use a **new EntityManager** for each experiment so you do not confuse first-level cache data with committed data.
 
-## 6. REFRESH: làm mới managed state từ database
+## 6. REFRESH: reloading managed state from the database
 
-`EntityManager.refresh(entity)` yêu cầu provider làm mới persistent state của **một managed entity** từ database.
+`EntityManager.refresh(entity)` asks the provider to refresh the persistent state of **a managed entity** from the database.
 
 ```java
 PurchaseOrder order =
@@ -427,26 +427,26 @@ order.changeNote("Temporary note");
 em.refresh(order);
 ```
 
-Giả sử database lưu:
+Suppose the database stores:
 
 ```text
 purchase_orders.note = "Initial note"
 ```
 
-và thay đổi local `"Temporary note"` chưa được flush, khi refresh thành công:
+and the local change `"Temporary note"` has not been flushed; when refresh succeeds:
 
 ```text
-Trước refresh:
+Before refresh:
   order.note = "Temporary note"
 
-Sau refresh:
+After refresh:
   order.note = "Initial note"
   em.contains(order) = true
 ```
 
-REFRESH **không detach** entity; instance vẫn managed. Tác động chính là **ghi đè state persistent đã giữ trong memory** bằng state đọc từ database.
+REFRESH **does not detach** the entity; the instance stays managed. The primary effect is **overwriting persistent state held in memory** with state read from the database.
 
-### 6.1. Refresh không giống find()
+### 6.1. Refresh is not like find()
 
 ```java
 PurchaseOrder first =
@@ -456,17 +456,17 @@ PurchaseOrder second =
     em.find(PurchaseOrder.class, orderId);
 ```
 
-Trong cùng context, hai biến thường tham chiếu **cùng managed Java instance**, và lần find thứ hai không nhất thiết tạo SQL SELECT mới.
+In the same context, both variables typically reference **the same managed Java instance**, and the second `find` does not necessarily issue a new SQL SELECT.
 
-`refresh(first)` khác: đó là yêu cầu rõ ràng **tải lại state** của entity đang managed, thay vì chỉ truy xuất entity identity từ context. Vì vậy nó có thể được dùng khi context giữ dữ liệu đã cũ do transaction khác, DB trigger hoặc thao tác SQL ngoài ORM.
+`refresh(first)` differs: it is an explicit request to **reload state** of a managed entity, rather than just retrieving the entity identity from context. Hence it can be used when the context holds stale data due to another transaction, DB triggers, or SQL executed outside the ORM.
 
-### 6.2. State được làm mới không phải “kết quả mới nhất tuyệt đối”
+### 6.2. Refreshed state is not an "absolute latest global result"
 
-REFRESH đọc theo quy tắc database và transaction isolation hiện hành. Nếu transaction đang ở isolation level phù hợp hoặc dữ liệu bị transaction khác thay đổi đồng thời, refresh không tạo một giao thức đồng bộ toàn hệ thống. Nó không tự bảo đảm câu trả lời “mới nhất trên toàn thế giới” tại mọi thời điểm.
+REFRESH reads under current database and transaction isolation rules. If the transaction is at a given isolation level or data is concurrently changed by another transaction, refresh does not create a system-wide synchronization protocol. It does not guarantee a "globally newest across the world" answer at every instant.
 
-## 7. CascadeType.REFRESH: làm mới cả phần liên quan
+## 7. CascadeType.REFRESH: refreshing related parts too
 
-Ví dụ trên Order có:
+For example, Order has:
 
 ```java
 @OneToMany(
@@ -476,24 +476,24 @@ Ví dụ trên Order có:
 private List<OrderLine> lines;
 ```
 
-Khi:
+When:
 
 ```java
 em.refresh(order);
 ```
 
-JPA làm mới Order và **lan truyền thao tác refresh** đến các OrderLine liên quan theo cấu hình. Vì vậy, nếu đã sửa một Line managed chưa flush, local state của Line có thể bị ghi đè.
+JPA refreshes Order and **propagates the refresh operation** to related OrderLines per configuration. Thus, if an unflushed edit was made to a managed Line, the Line's local state can be overwritten.
 
-### 7.1. Ví dụ cụ thể
+### 7.1. Concrete example
 
-Giả sử database đã commit:
+Suppose the database already committed:
 
 ```text
 Order#10.note = "Initial note"
 Line#100.quantity = 2
 ```
 
-Trong transaction mới:
+In a new transaction:
 
 ```java
 PurchaseOrder order =
@@ -507,109 +507,109 @@ line.changeQuantity(99);
 em.refresh(order);
 ```
 
-Với association có cascade REFRESH và không có flush những thay đổi local trước đó, kết quả mong muốn khi refresh thành công:
+With REFRESH cascade on the association and no prior flush of local changes, the expected outcome on successful refresh is:
 
 ```text
-order.note trở về "Initial note"
-line.quantity trở về 2
+order.note returns to "Initial note"
+line.quantity returns to 2
 
 em.contains(order) == true
 em.contains(line) == true
 ```
 
-Điều này rất khác gọi `detach()`. Cả hai object vẫn managed; chỉ state persistent đã được nạp lại.
+This is very different from calling `detach()`. Both objects remain managed; only persistent state was reloaded.
 
-### 7.2. Nếu không khai báo REFRESH
+### 7.2. Without declaring REFRESH
 
-Nếu `Order.lines` **không có** `CascadeType.REFRESH` hoặc `CascadeType.ALL`, gọi:
+If `Order.lines` **lacks** `CascadeType.REFRESH` or `CascadeType.ALL`, calling:
 
 ```java
 em.refresh(order);
 ```
 
-không có nghĩa JPA phải refresh **từng Line** do cascade. Một Line đang managed và có giá trị local có thể tiếp tục giữ state đó. Provider có thể cập nhật phần association/collection theo quy tắc riêng, nên không nên tuyệt đối hóa rằng mọi reference hay list membership đều luôn giữ nguyên. Nhưng **refresh parent không thay thế refresh child khi không có cascade**.
+does not require JPA to refresh **each Line** via cascade. A managed Line with local values may continue holding that state. The provider may update association/collection parts according to its own rules, so do not absolutize that every reference or list membership always stays untouched. However, **refreshing the parent does not replace refreshing children without cascade**.
 
-### 7.3. Khi nào có lợi?
+### 7.3. When is it beneficial?
 
-Cascade REFRESH có thể hữu ích nếu Order và Line là một aggregate nhỏ, có ownership rõ ràng, và use case **cố ý làm mới toàn bộ aggregate** (ví dụ “Tải lại bản lưu cuối cùng” trong giao diện chỉnh sửa).
+Cascade REFRESH can be helpful if Order and Lines form a small aggregate with clear ownership and the use case **intentionally reloads the entire aggregate** (e.g., "Reload last saved version" in an editing UI).
 
-Ngược lại, khi chỉ cần làm mới đúng một Line:
+Conversely, when you only need to refresh a single Line:
 
 ```java
 OrderLine line = em.find(OrderLine.class, lineId);
 em.refresh(line);
 ```
 
-thường có phạm vi dễ kiểm soát hơn một refresh trên Order có hàng trăm children.
+usually has a more controllable scope than refreshing an Order with hundreds of children.
 
-## 8. REFRESH có thể làm mất local edits
+## 8. REFRESH can discard local edits
 
-Một lỗi thiết kế phổ biến:
+A common design mistake:
 
 ```java
-order.changeNote("Khách vừa sửa ghi chú");
+order.changeNote("Customer just edited the note");
 line.changeQuantity(10);
 
-// Một helper nghĩ rằng làm mới order luôn an toàn:
+// A helper assumes refreshing order is always safe:
 em.refresh(order);
 ```
 
-Nếu association có cascade REFRESH, **cả ghi chú và số lượng vừa sửa nhưng chưa flush** có thể bị ghi đè. REFRESH không phải thao tác đọc thuần không có tác dụng phụ lên object graph.
+If the association has cascade REFRESH, **both the edited note and the edited quantity that were not flushed** can be overwritten. REFRESH is not a pure read operation with no side effects on the object graph.
 
-Trong workflow chỉnh sửa:
+In editing workflows:
 
-- Nếu muốn giữ những thay đổi chưa lưu, đừng refresh graph tùy tiện.
-- Nếu muốn người dùng xác nhận “Bỏ thay đổi”, hãy xác định chính xác phạm vi cần khôi phục.
-- Nếu có optimistic locking conflict, đừng refresh rồi âm thầm ghi đè ý định người dùng.
-- Nếu chỉ cần xem dữ liệu hiện tại, có thể dùng query/projection/DTO trong context riêng thay vì refresh managed aggregate đang sửa.
+- If you want to keep unsaved changes, do not refresh the graph arbitrarily.
+- If you want user confirmation to "Discard changes," determine the exact scope to revert.
+- If there is an optimistic locking conflict, do not refresh and silently overwrite the user's intent.
+- If you only need to view current data, use a query/projection/DTO in a separate context rather than refreshing a managed aggregate being edited.
 
-### 8.1. Không dùng refresh để undo SQL đã flush
+### 8.1. Do not use refresh to undo flushed SQL
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
 
 line.changeQuantity(15);
-em.flush();       // UPDATE có thể đã chạy trong TX.
+em.flush();       // UPDATE may have already run in TX.
 
-em.refresh(line); // Không phải rollback UPDATE.
+em.refresh(line); // Not a rollback of UPDATE.
 
 tx.commit();
 ```
 
-Nếu flush đã ghi quantity=15 vào database **trong transaction này**, refresh có thể đọc lại chính giá trị 15 vì transaction nhìn thấy những thay đổi của mình.
+If flush already wrote `quantity=15` to the database **inside this transaction**, refresh may simply read back `15` because the transaction sees its own changes.
 
-Muốn hủy cả transaction, dùng:
+To cancel the entire transaction, use:
 
 ```java
 tx.rollback();
 ```
 
-Không dùng refresh thay cho rollback. Một provider có thể flush ở những thời điểm khác nhau tùy operation, generator và flush mode, nên cần kiểm soát unit of work chứ không dựa vào một timeline SQL cứng.
+Do not use refresh instead of rollback. A provider can flush at different times depending on operations, generators, and flush mode, so control the unit of work instead of relying on a rigid SQL timeline.
 
-### 8.2. Nếu refresh xảy ra sau exception tại flush
+### 8.2. If refresh happens after an exception at flush
 
 ```java
 try {
-    em.flush(); // Có thể ném constraint exception.
+    em.flush(); // May throw constraint exception.
 } catch (RuntimeException ex) {
-    em.refresh(order); // Không phải cách chữa transaction lỗi.
+    em.refresh(order); // Not a cure for a broken transaction.
 }
 ```
 
-Một lỗi persistence có thể đánh dấu transaction rollback-only hoặc khiến context không còn phù hợp để tiếp tục. Cách xử lý thường an toàn là rollback, kết thúc unit of work, rồi tải dữ liệu trong transaction/context mới nếu cần.
+A persistence error can mark the transaction rollback-only or leave the context unfit to continue. The generally safe approach is to roll back, end the unit of work, and load data in a new transaction/context if needed.
 
-## 9. REFRESH và version/concurrency
+## 9. REFRESH and version/concurrency
 
-Một entity có:
+An entity with:
 
 ```java
 @Version
 private Long version;
 ```
 
-hỗ trợ optimistic locking khi cập nhật. Giả sử:
+supports optimistic locking on updates. Suppose:
 
 ```text
 Transaction A:
@@ -621,33 +621,33 @@ Transaction B:
   commit -> version=4
 
 Transaction A:
-  vẫn đang giữ version=3 trong context
+  still holding version=3 in context
 ```
 
-Nếu A update với version cũ, provider có thể báo `OptimisticLockException` tại flush/commit.
+If A updates with the stale version, the provider can report `OptimisticLockException` at flush/commit.
 
-`em.refresh(line)` có thể nạp lại state và version theo transaction visibility, nhưng điều đó **có thể xóa những thay đổi local của A**. Nó không tự giải quyết business conflict.
+`em.refresh(line)` can reload state and version per transaction visibility, yet that **can erase A's local changes**. It does not automatically resolve business conflicts.
 
-Một workflow đúng khi có xung đột:
+A proper workflow when a conflict occurs:
 
-1. Rollback transaction đã lỗi.
-2. Mở transaction/context mới.
-3. Load dữ liệu đang được commit.
-4. So sánh version hoặc ý định thay đổi.
-5. Quyết định giữ sửa đổi nào, yêu cầu người dùng xác nhận hay thử lại có giới hạn.
-6. Commit khi invariant vẫn hợp lệ.
+1. Roll back the failed transaction.
+2. Open a new transaction/context.
+3. Load the committed data.
+4. Compare versions or change intent.
+5. Decide which edits to keep, prompt the user to confirm, or retry with limits.
+6. Commit when invariants remain valid.
 
-JPA cũng có overload:
+JPA also provides an overload:
 
 ```java
 em.refresh(managedLine, LockModeType.OPTIMISTIC);
 ```
 
-Cần transaction phù hợp cho lock mode; yêu cầu và hành vi cụ thể tùy JPA provider/database. Không dùng lock mạnh như một “lá chắn” mặc định cho mọi refresh.
+A suitable transaction is required for lock modes; exact requirements and behavior depend on the JPA provider/database. Do not use strong locks as a default "shield" for every refresh.
 
-## 10. DETACH: ngừng quản lý entity
+## 10. DETACH: stopping management of an entity
 
-`EntityManager.detach(entity)` khiến managed entity không còn được theo dõi bởi persistence context hiện tại.
+`EntityManager.detach(entity)` stops the current persistence context from tracking a managed entity.
 
 ```java
 PurchaseOrder order =
@@ -660,35 +660,35 @@ em.detach(order);
 System.out.println(em.contains(order)); // false
 ```
 
-Sau detach:
+After detaching:
 
-- Object `order` vẫn tồn tại trong memory.
-- Các field đã load vẫn có thể đọc/sửa như object Java bình thường.
-- Những thay đổi persistent sau detach **không được dirty checking** của context cũ tự động ghi.
-- Lazy proxy/collection chưa tải có thể không truy cập được khi không còn context thích hợp.
-- Không có yêu cầu DELETE row hay hủy foreign key chỉ vì detach.
+- The `order` object still exists in memory.
+- Loaded fields can still be read/modified like a normal Java object.
+- Persistent changes after detach **are not automatically written by dirty checking** of the old context.
+- Unloaded lazy proxies/collections may become inaccessible without an appropriate context.
+- There is no SQL DELETE of rows or clearing of foreign keys merely because of detaching.
 
-### 10.1. DETACH không phải xóa liên kết
+### 10.1. DETACH is not unlinking an association
 
 ```java
 em.detach(order);
 ```
 
-không tương đương:
+is not equivalent to:
 
 ```java
 order.removeLine(line);
 ```
 
-Với detach, Java references như `order.getLines()` và `line.getOrder()` vẫn có thể tồn tại. Không có quy tắc “detach nghĩa là đặt `order_id=NULL`”.
+With detach, Java references like `order.getLines()` and `line.getOrder()` can still exist. There is no rule that "detach means set `order_id=NULL`."
 
-### 10.2. DETACH không phải rollback
+### 10.2. DETACH is not rollback
 
-Nếu SQL `UPDATE` đã chạy trong transaction, detach không tự hủy lệnh SQL đó. Nếu transaction commit, những SQL đã thực thi thành công trong transaction vẫn có thể được xác nhận.
+If a SQL `UPDATE` has already run in the transaction, detach does not cancel that SQL statement. If the transaction commits, SQL statements that executed successfully within the transaction can still be committed.
 
-## 11. CascadeType.DETACH: tách graph theo association
+## 11. CascadeType.DETACH: detaching a graph along an association
 
-Trên Order:
+On Order:
 
 ```java
 @OneToMany(
@@ -698,35 +698,35 @@ Trên Order:
 private List<OrderLine> lines;
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 em.detach(order);
 ```
 
-JPA lan truyền detach đến những Line liên quan theo association đó.
+JPA propagates detach to related Lines across that association.
 
 ```text
-TRƯỚC:
+BEFORE:
   Persistence Context
       Order#10          managed
         |
         +-- Line#100    managed
         +-- Line#101    managed
 
-Gọi em.detach(order)
-với cascade DETACH trên Order.lines
+Call em.detach(order)
+with cascade DETACH on Order.lines
 
-SAU:
+AFTER:
       Order#10          detached
         |
         +-- Line#100    detached
         +-- Line#101    detached
 
-Các hàng trong database không bị xóa chỉ vì detach.
+Database rows are not deleted merely because of detach.
 ```
 
-### 11.1. Kiểm tra bằng em.contains()
+### 11.1. Verifying with em.contains()
 
 ```java
 PurchaseOrder order =
@@ -743,45 +743,45 @@ System.out.println(em.contains(order));     // false
 System.out.println(em.contains(firstLine)); // false
 ```
 
-Ở đây giả định Order có ít nhất một Line và Line đã là managed. Một test trên provider thực tế có thể ghi nhận việc cascade khi collection đã hoặc chưa khởi tạo, nhưng không nên tự khẳng định rằng DETACH chắc chắn phát hoặc không phát một số SELECT cụ thể trên mọi provider.
+This assumes Order has at least one Line and Line is already managed. Testing on an actual provider can observe cascade behavior whether the collection is initialized or not, though you should not assert that DETACH definitely emits or omits specific SELECTs across all providers.
 
-### 11.2. Nếu không cấu hình cascade DETACH?
+### 11.2. What if cascade DETACH is not configured?
 
-Giả sử `Order.lines` không khai báo DETACH hoặc ALL. Khi:
+Suppose `Order.lines` does not declare DETACH or ALL. When:
 
 ```java
 em.detach(order);
 ```
 
-Order không còn managed, nhưng **Line đã load và đang managed có thể tiếp tục managed** trong cùng EntityManager.
+Order ceases to be managed, yet **a loaded, managed Line can remain managed** in the same EntityManager.
 
 ```text
 Order#10:   detached
-Line#100:   vẫn managed
+Line#100:   still managed
 
 Line#100.order:
-  vẫn có thể trỏ tới Java object Order#10 đã detached.
+  can still point to the detached Java object Order#10.
 ```
 
-Đây không phải lỗi association. Một object managed hoàn toàn có thể tham chiếu một object detached trong Java memory. Trạng thái quản lý của từng object là chuyện riêng, không đồng nghĩa FK đã thay đổi.
+This is not an association error. A managed object can perfectly well reference a detached object in Java memory. Each object's management state is separate and does not mean the FK changed.
 
-### 11.3. Tác động đến dirty checking của child
+### 11.3. Impact on child dirty checking
 
-Nếu `line` không bị detach:
+If `line` was not detached:
 
 ```java
-em.detach(order);       // Không cascade.
-line.changeQuantity(9); // Line vẫn managed.
+em.detach(order);       // No cascade.
+line.changeQuantity(9); // Line stays managed.
 tx.commit();
 ```
 
-thay đổi quantity có thể được flush/commit nếu transaction hợp lệ. Nếu `line` bị cascade DETACH cùng Order, setter sau detach không được context cũ theo dõi.
+the quantity change can be flushed/committed if the transaction is valid. If `line` was cascade-DETACHed with Order, setters after detach are not tracked by the old context.
 
-**Không coi detach parent là detach toàn graph nếu không có cascade.**
+**Do not assume detaching the parent detaches the entire graph without cascade.**
 
-## 12. DETACH trước flush và sau flush
+## 12. DETACH before flush and after flush
 
-### 12.1. Sửa rồi detach trước flush
+### 12.1. Modify then detach before flush
 
 ```java
 tx.begin();
@@ -799,11 +799,11 @@ em.detach(order); // Cascade DETACH.
 tx.commit();
 ```
 
-Khi những thay đổi trên chưa được đồng bộ trước detach, provider không còn tiếp tục theo dõi parent/child để tự flush chúng ở commit. Vì vậy không nên kỳ vọng draft và quantity=99 được lưu.
+When those changes were not synchronized before detach, the provider stops tracking parent/child to auto-flush them at commit. Therefore, do not expect `"Draft"` and `quantity=99` to be saved.
 
-Điều này khác refresh: refresh có thể **ghi đè state Java**; detach thường **giữ object Java với state đã mutate nhưng ngừng tracking**.
+This differs from refresh: refresh can **overwrite Java state**; detach usually **leaves Java objects with their mutated state while stopping tracking**.
 
-### 12.2. Flush rồi detach
+### 12.2. Flush then detach
 
 ```java
 tx.begin();
@@ -814,15 +814,15 @@ PurchaseOrder order =
 OrderLine line = order.getLines().get(0);
 line.changeQuantity(8);
 
-em.flush();       // SQL có thể đã UPDATE trong TX.
-em.detach(order); // Cascade DETACH sang Line.
+em.flush();       // SQL UPDATE may have run in TX.
+em.detach(order); // Cascade DETACH to Line.
 
 tx.commit();
 ```
 
-Nếu flush và commit thành công, SQL đã thực thi trong transaction vẫn có thể được commit. DETACH không tự rollback SQL đã flush.
+If flush and commit succeed, SQL already executed in the transaction can still be committed. DETACH does not roll back flushed SQL.
 
-### 12.3. Sửa object sau detach
+### 12.3. Modifying objects after detach
 
 ```java
 em.detach(order);
@@ -831,50 +831,50 @@ order.changeNote("Edited while detached");
 line.changeQuantity(77);
 ```
 
-Những setter này chỉ sửa Java objects detached. Chúng không tự sinh SQL UPDATE trong EntityManager đã detach chúng. Để lưu, cần load entity managed trong unit of work mới rồi áp dụng thay đổi hoặc dùng `merge` đúng cách.
+These setters only modify detached Java objects. They do not automatically emit SQL UPDATEs in the EntityManager that detached them. To save, load managed entities in a new unit of work and apply changes or use `merge` properly.
 
-## 13. So sánh detach(), clear() và close()
+## 13. Comparing detach(), clear(), and close()
 
-| Thao tác | Phạm vi detach | Cần cascade DETACH? | EntityManager có tiếp tục dùng được? |
+| Operation | Detach scope | Needs cascade DETACH? | Can EntityManager continue being used? |
 |---|---|---|---|
-| `em.detach(order)` | Một entity và các entity được cascade | Có, nếu muốn tách related entities | Có |
-| `em.clear()` | Tất cả managed entities trong context | Không | Có |
-| `em.close()` | Kết thúc application-managed EntityManager và context gắn với nó | Không | Không |
-| Kết thúc transaction-scoped context | Các entity của context đó | Không cần cấu hình cascade DETACH để đóng context | Container/framework quản lý |
+| `em.detach(order)` | One entity and cascaded entities | Yes, if detaching related entities is desired | Yes |
+| `em.clear()` | All managed entities in the context | No | Yes |
+| `em.close()` | Ends an application-managed EntityManager and its context | No | No |
+| Ending a transaction-scoped context | Entities in that context | No cascade DETACH configuration needed to close context | Managed by container/framework |
 
-### 13.1. detach chọn lọc
+### 13.1. Selective detach
 
 ```java
 em.detach(order);
 ```
 
-Một Order và những Lines được cascade sẽ ngừng tracking, nhưng một `Customer` không liên quan vẫn có thể managed.
+An Order and cascaded Lines stop being tracked, while an unrelated `Customer` can remain managed.
 
-### 13.2. clear toàn context
+### 13.2. Clearing the whole context
 
 ```java
 em.clear();
 ```
 
-Tất cả managed entities trở thành detached, bất kể association có cascade DETACH hay không. EntityManager vẫn mở và có thể load entity khác.
+All managed entities become detached, regardless of whether associations have cascade DETACH. The EntityManager stays open and can load other entities.
 
-### 13.3. close EntityManager do ứng dụng tạo
+### 13.3. Closing an application-created EntityManager
 
 ```java
 em.close();
 ```
 
-Kết thúc EntityManager. Không tiếp tục gọi `find`, `refresh` hoặc `detach` trên EM đã đóng. Không dùng `close` thay cho `commit` hay `rollback` khi transaction còn active.
+Ends the EntityManager. Do not continue calling `find`, `refresh`, or `detach` on a closed EM. Do not use `close` instead of `commit` or `rollback` while a transaction is active.
 
-### 13.4. Với transaction-scoped context
+### 13.4. With transaction-scoped contexts
 
-Trong container-managed transaction-scoped model hoặc cách binding Spring JPA phổ biến, context thường kết thúc khi transaction kết thúc. Các entity trở thành detached khi context đó kết thúc **không cần cascade DETACH**.
+In container-managed transaction-scoped models or common Spring JPA bindings, the context typically ends when the transaction ends. Entities become detached when that context closes **without needing cascade DETACH**.
 
-Một injected EntityManager có thể là proxy tồn tại lâu trong một bean, nhưng lifetime của proxy không phải lifetime managed context. Không gọi close thủ công trên injected container-managed EntityManager.
+An injected EntityManager may be a long-lived proxy inside a bean, yet the proxy's lifetime is not the managed context's lifetime. Never manually call `close` on an injected container-managed EntityManager.
 
-## 14. DETACH và MERGE
+## 14. DETACH and MERGE
 
-Một detached entity không tự được persist khi gọi setter. Nếu muốn cập nhật:
+A detached entity is not automatically persisted when calling setters. If you want to update:
 
 ```java
 em.detach(order);
@@ -884,16 +884,16 @@ order.changeNote("Edited offline");
 PurchaseOrder managedCopy = em.merge(order);
 ```
 
-`merge` sao chép state từ detached object sang một managed instance. Nó **không bắt buộc biến chính object đầu vào thành managed**.
+`merge` copies state from the detached object onto a managed instance. It **does not necessarily turn the input object itself into managed**.
 
 ```java
 System.out.println(em.contains(order));       // false
 System.out.println(em.contains(managedCopy)); // true
 ```
 
-### 14.1. Vì sao cascade MERGE độc lập cascade DETACH?
+### 14.1. Why is cascade MERGE independent of cascade DETACH?
 
-Nếu Order và Lines cùng detached rồi application sửa nhiều Line, để merge graph với các thay đổi của child, association thường cần cascade MERGE thích hợp:
+If Order and Lines are detached together and the application modifies several Lines, merging the graph with child changes usually requires an appropriate cascade MERGE on the association:
 
 ```java
 @OneToMany(
@@ -906,19 +906,19 @@ Nếu Order và Lines cùng detached rồi application sửa nhiều Line, để
 private List<OrderLine> lines;
 ```
 
-Nhưng merge graph dài hoặc dữ liệu client không tin cậy có thể ghi đè field ngoài ý muốn. Với API thực tế, thường dễ kiểm soát hơn nếu dùng DTO, tải lại Order managed và áp dụng những thay đổi được phép.
+However, merging deep graphs or untrusted client data can overwrite fields unintentionally. In real APIs, it is often easier to control by using DTOs, reloading the managed Order, and applying permitted changes.
 
-### 14.2. REFRESH không phải MERGE
+### 14.2. REFRESH is not MERGE
 
-- `refresh(managed)` lấy state **từ database về managed entity**.
-- `merge(detached)` sao chép state **từ detached object sang managed entity**.
-- `detach(managed)` ngừng quản lý object.
+- `refresh(managed)` pulls state **from database to managed entity**.
+- `merge(detached)` copies state **from detached object to managed entity**.
+- `detach(managed)` stops managing the object.
 
-Ba phương thức đi theo những hướng dữ liệu khác nhau; không hoán đổi được.
+The three methods move data in different directions; they are not interchangeable.
 
-## 15. CascadeType.ALL và rủi ro trên entity dùng chung
+## 15. CascadeType.ALL and risks on shared entities
 
-Xét đơn hàng có tham chiếu khách hàng:
+Consider an invoice referencing a customer:
 
 ```java
 @Entity
@@ -929,38 +929,38 @@ public class Invoice {
 }
 ```
 
-`Customer` có identity riêng, có thể được nhiều Invoice tham chiếu.
+`Customer` has its own identity and can be referenced by many Invoices.
 
-Nếu khai báo:
+If you declare:
 
 ```java
 @ManyToOne(cascade = CascadeType.ALL)
 private Customer customer;
 ```
 
-thao tác remove Invoice có thể lan truyền REMOVE tới Customer — điều thường **không đúng nghiệp vụ**. Ngoài ra:
+removing an Invoice can propagate REMOVE to Customer—which is usually **domain-wrong**. Additionally:
 
-- Refresh Invoice có thể lan truyền refresh tới Customer.
-- Detach Invoice có thể lan truyền detach tới Customer.
-- Persist/Merge cũng lan truyền theo quy tắc tương ứng.
+- Refreshing Invoice can propagate refresh to Customer.
+- Detaching Invoice can propagate detach to Customer.
+- Persist/Merge also propagate per their respective rules.
 
-**Không bật ALL chỉ vì muốn đơn giản hóa code.** Trên shared reference, mặc định nên giới hạn cascade, chỉ khai báo khi có lý do rõ ràng.
+**Do not enable ALL just to simplify code.** On shared references, default to limiting cascade, declaring it only with clear justification.
 
-### 15.1. Rủi ro REFRESH trên shared Customer
+### 15.1. REFRESH risk on shared Customer
 
-Giả sử một service đang sửa Customer:
+Suppose a service is editing Customer:
 
 ```java
 Customer customer = em.find(Customer.class, customerId);
-customer.rename("Tên vừa chỉnh, chưa flush");
+customer.rename("Recently edited name, not flushed");
 
 Invoice invoice = em.find(Invoice.class, invoiceId);
 em.refresh(invoice);
 ```
 
-Nếu `Invoice.customer` có cascade REFRESH, thao tác trên Invoice có thể ghi đè state Customer đang sửa trong cùng persistence context. Một phần code tưởng chỉ cần nạp lại hóa đơn lại ảnh hưởng unit of work quản lý khách hàng.
+If `Invoice.customer` has cascade REFRESH, operating on Invoice can overwrite Customer state being edited in the same persistence context. Code intending only to reload an invoice ends up affecting the customer management unit of work.
 
-### 15.2. Rủi ro DETACH trên shared Customer
+### 15.2. DETACH risk on shared Customer
 
 ```java
 Invoice invoice = em.find(Invoice.class, invoiceId);
@@ -969,13 +969,13 @@ Customer customer = invoice.getCustomer();
 em.detach(invoice);
 ```
 
-Nếu `Invoice.customer` có cascade DETACH, Customer cũng bị tách khỏi context. Các setter sau đó trên Customer có thể không được dirty checking như caller mong đợi.
+If `Invoice.customer` has cascade DETACH, Customer is also detached from context. Subsequent setters on Customer may no longer be dirty-checked as the caller expects.
 
-**Nguyên tắc:** khi entity liên quan được dùng chung hoặc có lifecycle độc lập, cascade REFRESH/DETACH cần được xem xét kỹ, không suy từ sự tồn tại của reference rằng thao tác phải lan truyền.
+**Rule:** when the related entity is shared or has an independent lifecycle, REFRESH/DETACH cascade must be evaluated carefully; never infer propagation merely from the existence of a reference.
 
-## 16. Cascade trên ManyToMany
+## 16. Cascade on ManyToMany
 
-Một Project có nhiều User và một User tham gia nhiều Project:
+A Project has many Users and a User participates in many Projects:
 
 ```java
 @ManyToMany
@@ -987,19 +987,19 @@ Một Project có nhiều User và một User tham gia nhiều Project:
 private Set<User> members = new HashSet<>();
 ```
 
-Nếu bật `CascadeType.REFRESH` hoặc `CascadeType.DETACH`, thao tác trên Project có thể ảnh hưởng các User đang managed.
+If `CascadeType.REFRESH` or `CascadeType.DETACH` is enabled, operations on Project can affect managed Users.
 
-Ví dụ:
+For example:
 
-- Refresh Project có thể ghi đè local edits của User.
-- Detach Project có thể khiến User bị detach và ngừng dirty checking.
-- Nếu dùng ALL, REMOVE còn có thể cố xóa User vốn được nhiều Project sử dụng.
+- Refreshing Project can overwrite local edits on Users.
+- Detaching Project can cause Users to become detached and lose dirty checking.
+- With ALL, REMOVE could even try deleting Users used by many Projects.
 
-Quan hệ many-to-many thường liên kết **những entity độc lập**. Không dùng cascade REMOVE/DETACH/REFRESH mặc định cho graph chia sẻ nếu không có use case cụ thể và policy rõ ràng.
+Many-to-many relationships typically link **independent entities**. Do not use REMOVE/DETACH/REFRESH cascades by default on shared graphs without a specific use case and clear policy.
 
-## 17. REFRESH/DETACH khác orphanRemoval
+## 17. REFRESH/DETACH differ from orphanRemoval
 
-`orphanRemoval` áp dụng cho `@OneToOne` hoặc `@OneToMany` khi một child thuộc vòng đời owner bị loại khỏi association.
+`orphanRemoval` applies to `@OneToOne` or `@OneToMany` when a child belonging to the owner's lifecycle is removed from the association.
 
 ```java
 @OneToMany(
@@ -1009,40 +1009,40 @@ Quan hệ many-to-many thường liên kết **những entity độc lập**. Kh
 private List<OrderLine> lines;
 ```
 
-Nếu ứng dụng làm:
+If the application runs:
 
 ```java
 order.removeLine(line);
 ```
 
-với managed child trong một association orphan-removal hợp lệ, JPA áp dụng thao tác remove cho orphan theo semantics của đặc tả. Sau transaction thành công, row child có thể bị DELETE.
+with a managed child in a valid orphan-removal association, JPA applies the remove operation to the orphan per specification semantics. After a successful transaction, the child row can be DELETEd.
 
-Nhưng:
+However:
 
 ```java
 em.detach(order);
 ```
 
-không có nghĩa child bị loại khỏi association và không tự xóa row.
+does not mean children are removed from the association and does not automatically delete rows.
 
-### 17.1. Bảng phân biệt
+### 17.1. Distinction table
 
-| Thao tác | Mục đích | Row child có bị xóa vì thao tác này không? |
+| Operation | Purpose | Does it delete child rows because of this operation? |
 |---|---|---|
-| `em.refresh(order)` | Làm mới state | Không |
-| `em.detach(order)` | Dừng quản lý | Không |
-| `em.clear()` | Dừng quản lý toàn context | Không |
-| `em.remove(line)` | Xóa managed entity | Có thể DELETE sau flush/commit |
-| `order.removeLine(line)` + orphanRemoval | Xóa child khỏi aggregate sở hữu vòng đời | Có thể DELETE managed orphan |
-| `tx.rollback()` | Hủy các thay đổi DB chưa commit | Không phải xóa child vì unlink |
+| `em.refresh(order)` | Refresh state | No |
+| `em.detach(order)` | Stop managing | No |
+| `em.clear()` | Stop managing whole context | No |
+| `em.remove(line)` | Delete managed entity | Can DELETE after flush/commit |
+| `order.removeLine(line)` + orphanRemoval | Delete child from lifecycle-owning aggregate | Can DELETE managed orphan |
+| `tx.rollback()` | Cancel uncommitted DB changes | Not deleting child due to unlinking |
 
-### 17.2. DETACH không tạo orphan
+### 17.2. DETACH does not create orphans
 
-Nếu `order.lines` vẫn chứa `line`, và `line.order` vẫn trỏ về order, detach chỉ ảnh hưởng **persistence management**. Nó không tự đặt FK thành null hoặc loại phần tử khỏi collection Java.
+If `order.lines` still contains `line` and `line.order` still points to order, detach only affects **persistence management**. It does not set FKs to null or remove elements from Java collections.
 
-### 17.3. REFRESH không phải API undo orphan removal
+### 17.3. REFRESH is not an API to undo orphan removal
 
-Nếu đã làm:
+If you already ran:
 
 ```java
 tx.begin();
@@ -1054,16 +1054,16 @@ OrderLine line = order.getLines().get(0);
 
 order.removeLine(line); // orphanRemoval=true
 
-em.refresh(order);      // Không phải undo portable.
+em.refresh(order);      // Not a portable undo.
 ```
 
-Đừng dựa vào việc refresh parent để đảo ngược orphan removal đã được xác lập. Việc JPA quản lý orphan, scheduled remove và flush có thể khiến những giả định về reattach/re-add không portable.
+Do not rely on refreshing the parent to reverse an established orphan removal. How JPA handles orphans, scheduled removes, and flushes can make reattach/re-add assumptions non-portable.
 
-Muốn hủy thao tác trong transaction, **rollback** là cơ chế rõ ràng. Tạo unit of work mới và tải lại aggregate nếu cần.
+To cancel an operation in a transaction, **rollback** is the explicit mechanism. Start a new unit of work and reload the aggregate if needed.
 
-### 17.4. DETACH không phải API hủy pending DELETE
+### 17.4. DETACH is not an API to cancel pending DELETEs
 
-Tương tự:
+Similarly:
 
 ```java
 order.removeLine(line);
@@ -1071,11 +1071,11 @@ em.detach(order);
 tx.commit();
 ```
 
-không phải pattern đáng tin cậy để hủy một thao tác orphan removal đang chờ. Nếu không muốn commit thay đổi, rollback transaction thay vì cố detach graph để “xóa dấu vết”.
+is not a reliable pattern to cancel a pending orphan removal. If you do not want to commit changes, roll back the transaction instead of trying to detach the graph to "erase the trace."
 
-## 18. REFRESH và lazy loading
+## 18. REFRESH and lazy loading
 
-Association `@OneToMany` thường có fetch type LAZY:
+`@OneToMany` associations typically have fetch type LAZY:
 
 ```java
 @OneToMany(
@@ -1086,23 +1086,23 @@ Association `@OneToMany` thường có fetch type LAZY:
 private List<OrderLine> lines;
 ```
 
-Khi refresh Order, provider cần làm mới persistent state và thực hiện các quy tắc cascade; chi phí SQL có thể phụ thuộc vào collection đã được khởi tạo hay chưa, fetch plan và implementation.
+When refreshing Order, the provider must refresh persistent state and execute cascade rules; SQL cost can depend on whether the collection is initialized, the fetch plan, and the implementation.
 
-Không nên khẳng định:
+Do not claim:
 
-- “Có cascade REFRESH thì luôn đúng một SELECT.”
-- “Cascade REFRESH luôn tải toàn bộ graph chỉ bằng một JOIN.”
-- “Không nhìn thấy SQL tức là dữ liệu chắc chắn mới nhất.”
+- "With cascade REFRESH, there is always exactly one SELECT."
+- "Cascade REFRESH always loads the whole graph in one JOIN."
+- "Seeing no SQL means the data is definitely up to date."
 
-Với graph lớn, cascade REFRESH có thể làm nhiều entity được làm mới hơn cần thiết và tăng round-trip. Nếu chỉ cần quantity hiện tại của một Line, việc refresh riêng Line hoặc đọc một projection có thể hiệu quả hơn.
+On large graphs, cascade REFRESH can refresh more entities than needed and increase round-trips. If you only need the current quantity of one Line, refreshing that Line alone or reading a projection can be more efficient.
 
-### 18.1. REFRESH và collection state
+### 18.1. REFRESH and collection state
 
-Một collection managed có thể có thay đổi membership chưa flush. Refresh parent không phải API chung cho việc phục hồi tất cả thay đổi collection trong mọi tình huống, đặc biệt khi có `orphanRemoval`, insert/remove pending hoặc những quan hệ phức tạp. Thay vì cố dự đoán từng trường hợp, hãy sử dụng transaction rollback khi cần hủy một unit of work.
+A managed collection may have unflushed membership changes. Refreshing the parent is not a universal API to restore all collection mutations in every situation, especially with `orphanRemoval`, pending inserts/removes, or complex relationships. Rather than guessing edge cases, use transaction rollback when you need to discard a unit of work.
 
-## 19. DETACH và lazy loading
+## 19. DETACH and lazy loading
 
-`@OneToMany(fetch=LAZY)` cũng gây chú ý khi detach.
+`@OneToMany(fetch=LAZY)` also requires attention on detach.
 
 ```java
 PurchaseOrder order =
@@ -1113,13 +1113,13 @@ em.detach(order);
 order.getLines().size();
 ```
 
-Nếu collection `lines` chưa được tải và provider dùng lazy proxy, truy cập sau detach có thể thất bại, chẳng hạn `LazyInitializationException` trong Hibernate. Đây là exception của Hibernate, không phải tên exception tiêu chuẩn của JPA trên mọi provider.
+If the `lines` collection has not been loaded and the provider uses lazy proxies, accessing it after detach can fail—for instance with `LazyInitializationException` in Hibernate. That is a Hibernate exception, not a standard JPA exception name across all providers.
 
-Field đã load vẫn có thể được đọc vì object Java vẫn còn. Nhưng một object detached không có bảo đảm được tải thêm association từ persistence context cũ.
+Already loaded fields can still be read because the Java object remains. Yet a detached object has no guarantee of loading additional associations from the old persistence context.
 
-### 19.1. DTO là cách cắt ranh giới rõ ràng
+### 19.1. DTOs provide a clear boundary
 
-Thay vì trả entity graph cho controller/serializer, có thể dùng:
+Instead of returning an entity graph to a controller/serializer, you can use:
 
 ```java
 public record OrderLineDto(
@@ -1135,15 +1135,15 @@ public record OrderDto(
 ) {}
 ```
 
-Xây DTO trong unit of work đang có fetch plan phù hợp. Sau đó EntityManager có thể đóng mà response không phụ thuộc lazy loading.
+Build DTOs inside the unit of work using an appropriate fetch plan. Afterward, the EntityManager can close without the response depending on lazy loading.
 
-### 19.2. Không phụ thuộc vào việc DETACH luôn không phát SQL
+### 19.2. Do not rely on DETACH never emitting SQL
 
-DETACH không có mục đích tải lại dữ liệu, nhưng provider có thể phải duyệt các association theo quy tắc cascade, và hành vi trên lazy proxies/collections có thể khác nhau. Vì vậy, khi tối ưu, quan sát SQL thực tế trên stack đang dùng thay vì suy từ tên phương thức.
+DETACH is not meant to reload data, yet the provider may need to traverse associations per cascade rules, and behavior on lazy proxies/collections can vary. Therefore, when optimizing, observe actual SQL on your stack instead of inferring from method names.
 
-## 20. Transaction-scoped context và ứng dụng Spring
+## 20. Transaction-scoped contexts and Spring applications
 
-Trong Spring Data JPA, service thường dùng:
+In Spring Data JPA, services commonly use:
 
 ```java
 @Service
@@ -1166,68 +1166,68 @@ public class OrderService {
 }
 ```
 
-Ở cấu hình Spring transaction-bound thông dụng, entity được quản lý trong transaction và kết thúc context theo cơ chế transaction manager. Không cần `em.detach(order)` thủ công chỉ để entity trở thành detached khi service transaction/context đóng.
+In typical Spring transaction-bound configurations, entities are managed within the transaction and the context ends per the transaction manager. You do not need manual `em.detach(order)` just for entities to become detached when the service transaction/context closes.
 
-`@Transactional` cũng không tự biến persistence context thành extended context. Nếu Spring OSIV được bật, EntityManager có thể mở tới cuối web request, **dài hơn service transaction**, nhưng đó không đồng nghĩa một transaction dài tới cuối request.
+`@Transactional` also does not automatically turn the persistence context into an extended context. If Spring OSIV is enabled, the EntityManager may stay open until the end of the web request—**longer than the service transaction**—yet that does not mean a single transaction spans until the end of the request.
 
-### 20.1. Khi nào cần DETACH thủ công trong Spring?
+### 20.1. When is manual DETACH needed in Spring?
 
-Có thể có use case cần ngừng theo dõi một entity hoặc graph **trước khi transaction/context kết thúc**. Khi đó `em.detach` có thể là công cụ phù hợp, nhưng cần chứng minh rõ:
+There may be use cases needing to stop tracking an entity or graph **before the transaction/context ends**. In that case `em.detach` can be suitable, provided you clearly verify:
 
-- Vì sao không giữ entity managed tới commit?
-- Những thay đổi trước detach có cần được flush không?
-- Cascade sang những entity liên quan có làm chúng ngừng theo dõi ngoài dự kiến không?
-- Code có tiếp tục dùng graph detached sau method không?
-- Có cơ chế merge/reload nếu muốn lưu tiếp không?
+- Why not keep the entity managed until commit?
+- Do changes before detach need to be flushed?
+- Does cascading to related entities stop tracking them unexpectedly?
+- Will code keep using the detached graph after the method?
+- Is there a merge/reload mechanism if further saving is wanted?
 
-Không lạm dụng DETACH như công cụ “giảm memory” cho mọi request ngắn. Khi xử lý batch lớn, `flush`/`clear` theo chunk hoặc transaction mới thường dễ quản lý hơn.
+Do not overuse DETACH as a "memory saver" for every short request. For large batch processing, chunked `flush`/`clear` or new transactions are usually easier to manage.
 
-## 21. JTA và extended persistence context
+## 21. JTA and extended persistence contexts
 
-Trong môi trường Jakarta EE có container-managed EntityManager:
+In Jakarta EE environments with a container-managed EntityManager:
 
 ```java
 @PersistenceContext(type = PersistenceContextType.TRANSACTION)
 private EntityManager em;
 ```
 
-context transaction-scoped thường gắn với JTA transaction. Trong một số workflow stateful:
+a transaction-scoped context is usually bound to the JTA transaction. In some stateful workflows:
 
 ```java
 @PersistenceContext(type = PersistenceContextType.EXTENDED)
 private EntityManager em;
 ```
 
-context có thể tồn tại qua nhiều transactions và tiếp tục quản lý entities.
+the context can span multiple transactions and continue managing entities.
 
-Trong extended context, `detach` có thể hữu ích để tách **chọn lọc** một graph khỏi vùng managed state đang sống lâu. Tuy nhiên, extended context không làm biến nhiều transaction thành một transaction dài. REFRESH cũng không tự commit những thay đổi pending.
+In an extended context, `detach` can be useful to **selectively** separate a graph from long-lived managed state. However, an extended context does not merge multiple transactions into one long transaction. Nor does REFRESH commit pending changes.
 
-Nếu context là unsynchronized với JTA, cần hiểu quy tắc `joinTransaction()`. Gọi REFRESH/DETACH không thay thế việc tham gia transaction hay quản lý rollback-only.
+If the context is unsynchronized with JTA, understand `joinTransaction()` rules. Calling REFRESH/DETACH does not replace transaction participation or rollback-only handling.
 
-## 22. REFRESH trên entity mới hoặc detached
+## 22. REFRESH on new or detached entities
 
-`EntityManager.refresh()` là thao tác trên entity **managed** hợp lệ.
+`EntityManager.refresh()` operates on valid **managed** entities.
 
-Sai:
+Wrong:
 
 ```java
 PurchaseOrder newOrder =
     new PurchaseOrder("ORD-X", "Draft");
 
-em.refresh(newOrder); // Không phải persist.
+em.refresh(newOrder); // Not persist.
 ```
 
-Sai:
+Wrong:
 
 ```java
 PurchaseOrder detached = obtainFromClosedContext();
 
-em.refresh(detached); // Không phải reattach.
+em.refresh(detached); // Not reattach.
 ```
 
-Với entity không managed, API có thể ném `IllegalArgumentException` theo contract. Nếu row không còn tồn tại ở database, `EntityNotFoundException` hoặc những lỗi persistence phù hợp có thể xảy ra tùy thời điểm/phương thức truy xuất.
+For non-managed entities, the API can throw `IllegalArgumentException` per contract. If the row no longer exists in the database, `EntityNotFoundException` or other persistence exceptions can occur depending on timing/retrieval method.
 
-Muốn làm mới entity đã detached:
+To refresh a detached entity:
 
 ```java
 PurchaseOrder managed =
@@ -1238,49 +1238,49 @@ if (managed != null) {
 }
 ```
 
-Đây là ví dụ thao tác riêng trên **managed instance**. Đừng dùng REFRESH để lưu state của detached object; đó là hướng dữ liệu ngược với merge hoặc load-and-edit.
+This illustrates operating directly on a **managed instance**. Never use REFRESH to save a detached object's state; that is the reverse data direction from merge or load-and-edit.
 
-## 23. Những lỗi sử dụng REFRESH thường gặp
+## 23. Common mistakes with REFRESH
 
-### 23.1. Refresh parent làm mất local edits ở child
+### 23.1. Refreshing parent discards local edits in child
 
 ```java
 line.changeQuantity(15);
-em.refresh(order); // Có cascade REFRESH.
+em.refresh(order); // Has cascade REFRESH.
 ```
 
-Các thay đổi quantity chưa flush có thể bị ghi đè. Nếu tác vụ chỉ cần refresh ghi chú Order, không nên mặc định refresh cả aggregate.
+Unflushed quantity changes can be overwritten. If the task only needs to refresh the Order note, do not default to refreshing the whole aggregate.
 
-### 23.2. Dùng refresh để chữa transaction đã lỗi
+### 23.2. Using refresh to fix a broken transaction
 
 ```java
-em.flush();  // Có thể lỗi constraint.
+em.flush();  // May fail constraint.
 em.refresh(order);
 tx.commit();
 ```
 
-Một transaction bị đánh dấu rollback-only không trở thành hợp lệ chỉ vì refresh. Rollback và bắt đầu unit of work khác.
+A transaction marked rollback-only does not become valid just because of refresh. Roll back and start another unit of work.
 
-### 23.3. Refresh entity đang detached
+### 23.3. Refreshing a detached entity
 
 ```java
 em.detach(order);
 em.refresh(order);
 ```
 
-Không portable như cách “gắn lại”. Hãy load managed instance và refresh chính instance đó khi cần.
+Not portable as a "reattach." Load a managed instance and refresh that instance when needed.
 
-### 23.4. Refresh tất cả như một chiến lược cache chung
+### 23.4. Refreshing everything as a generic caching strategy
 
-Cascade REFRESH chỉ áp dụng theo association mapping. Nó không tự invalidates mọi second-level/query cache hoặc đồng bộ tất cả request. Khi dữ liệu được cập nhật ngoài ORM, cần chiến lược cache invalidation và consistency đầy đủ.
+Cascade REFRESH only applies per association mappings. It does not automatically invalidate all second-level/query caches or synchronize all requests. When data is updated outside the ORM, a comprehensive cache invalidation and consistency strategy is needed.
 
-### 23.5. Nghĩ refresh không thay đổi Java object
+### 23.5. Thinking refresh does not mutate Java objects
 
-Đây là hiểu nhầm trọng tâm. REFRESH có thể trực tiếp **thay giá trị persistent fields** trong managed object; nó không phải thao tác chỉ đọc không có ảnh hưởng state.
+This is a core misconception. REFRESH can directly **change persistent field values** in managed objects; it is not a read-only operation without state impact.
 
-## 24. Những lỗi sử dụng DETACH thường gặp
+## 24. Common mistakes with DETACH
 
-### 24.1. Detach rồi mong commit tự lưu local changes
+### 24.1. Detach then expect commit to auto-save local changes
 
 ```java
 line.changeQuantity(20);
@@ -1288,82 +1288,82 @@ em.detach(line);
 tx.commit();
 ```
 
-Nếu thay đổi chưa flush, không còn được dirty checking tự động sau detach.
+If changes were not flushed, they are no longer automatically dirty-checked after detach.
 
-### 24.2. Chỉ detach parent nhưng nghĩ mọi child đều detached
+### 24.2. Detaching parent and assuming every child is detached
 
-Khi không khai báo cascade DETACH, child đang managed có thể vẫn managed. Kiểm tra `em.contains(child)` hoặc xác định scope đúng.
+When cascade DETACH is not declared, managed children can stay managed. Check `em.contains(child)` or define scope accurately.
 
-### 24.3. Dùng detach như xóa association
+### 24.3. Using detach as association removal
 
-Detach không xóa link Java, không đặt FK null và không xóa row.
+Detach does not break Java links, does not set FKs to null, and does not delete rows.
 
-### 24.4. Dùng detach để rollback
+### 24.4. Using detach to roll back
 
-SQL đã flush vẫn thuộc transaction. Nếu commit, nó có thể được xác nhận. Muốn hủy, rollback transaction.
+Flushed SQL still belongs to the transaction. On commit, it can be persisted. To discard changes, roll back the transaction.
 
-### 24.5. Cascade DETACH sang entity dùng chung
+### 24.5. Cascading DETACH to shared entities
 
-Một shared Customer hoặc Product có thể bị detach ngoài ý định, khiến service khác trong cùng context không còn dirty checking entity đó.
+A shared Customer or Product can be detached unintentionally, causing another service in the same context to lose dirty checking for that entity.
 
-### 24.6. Dùng detached entity trong HashSet/Map thiếu chính sách equality
+### 24.6. Using detached entities in HashSet/Map without an equality policy
 
-Entity detached vẫn có ID, nhưng Java object khác context có thể là reference khác. Nếu domain cần equality theo identity qua contexts, phải thiết kế `equals()/hashCode()` phù hợp. Cascade DETACH không tự bảo đảm equality giữa hai object cùng row.
+A detached entity still has an ID, yet Java objects from different contexts can be different references. If the domain requires identity equality across contexts, design `equals()/hashCode()` properly. Cascade DETACH does not guarantee equality between two objects for the same row.
 
-### 24.7. Truy cập lazy graph sau detach
+### 24.7. Accessing lazy graphs after detach
 
-Một collection chưa load có thể không fetch được. Dùng DTO hoặc fetch plan trong context phù hợp.
+An unloaded collection may fail to fetch. Use DTOs or a fetch plan in the right context.
 
-### 24.8. Gọi API trên EntityManager đã close
+### 24.8. Calling APIs on a closed EntityManager
 
-`em.close()` kết thúc application-managed EM. Không gọi `em.detach`, `find` hoặc `refresh` trên EM đã đóng.
+`em.close()` ends an application-managed EM. Do not call `em.detach`, `find`, or `refresh` on a closed EM.
 
-## 25. Bảng so sánh đầy đủ
+## 25. Comprehensive comparison table
 
-| Tiêu chí | REFRESH | DETACH |
+| Criterion | REFRESH | DETACH |
 |---|---|---|
-| Phương thức | `em.refresh(entity)` | `em.detach(entity)` |
-| Cascade tương ứng | `CascadeType.REFRESH` | `CascadeType.DETACH` |
-| Mục tiêu | Đồng bộ persistent state từ DB | Ngừng quản lý entity |
-| Entity gốc sau thao tác thành công | Managed | Detached |
-| Related entity khi có cascade | Được refresh | Được detach |
-| Local edits chưa flush | Có thể bị ghi đè | Có thể không được ghi khi ngừng tracking |
-| Dirty checking sau thao tác | Tiếp tục với managed state | Ngừng với detached state |
-| Có thể phát SELECT? | Có | Không có mục tiêu load lại; chi phí traversal tùy provider |
-| Có tự INSERT/UPDATE/DELETE không? | Không phải mục đích của refresh | Không phải mục đích của detach |
-| Có tự commit/rollback không? | Không | Không |
-| Có xóa child do orphanRemoval không? | Không phải thao tác orphan removal | Không phải thao tác orphan removal |
-| Có được gọi trên detached entity? | Không để reattach | Detach entity đã detached không có tác dụng chuyển managed state |
-| Thích hợp với graph sở hữu riêng? | Khi muốn reload graph có chủ đích | Khi muốn ngừng tracking graph có chủ đích |
-| Rủi ro chính | Mất local edits; mở rộng phạm vi đọc/refresh | Mất dirty checking; tách shared entity ngoài dự kiến |
+| Method | `em.refresh(entity)` | `em.detach(entity)` |
+| Corresponding cascade | `CascadeType.REFRESH` | `CascadeType.DETACH` |
+| Goal | Sync persistent state from DB | Stop managing entity |
+| Source entity after successful operation | Managed | Detached |
+| Related entities with cascade | Refreshed | Detached |
+| Unflushed local edits | Can be overwritten | May not be saved when tracking stops |
+| Dirty checking after operation | Continues with managed state | Stops for detached state |
+| Can emit SELECTs? | Yes | Not intended to reload; traversal cost varies by provider |
+| Auto INSERT/UPDATE/DELETE? | Not refresh's purpose | Not detach's purpose |
+| Auto commit/rollback? | No | No |
+| Deletes children via orphanRemoval? | Not an orphan removal operation | Not an orphan removal operation |
+| Callable on detached entity? | Not to reattach | Detaching an already detached entity does not restore managed state |
+| Suitable for privately owned graphs? | When intentionally reloading graph | When intentionally stopping tracking of graph |
+| Main risk | Losing local edits; widening read/refresh scope | Losing dirty checking; unexpectedly detaching shared entities |
 
-### 25.1. Bảng tác động theo annotation
+### 25.1. Annotation impact table
 
-Giả sử Order và những Line liên quan đang managed, chưa có thao tác xóa/flush đặc biệt:
+Assuming Order and related Lines are managed, with no special delete/flush operations pending:
 
-| Cascade trên `Order.lines` | `em.refresh(order)` | `em.detach(order)` |
+| Cascade on `Order.lines` | `em.refresh(order)` | `em.detach(order)` |
 |---|---|---|
-| Không có | Refresh Order; không yêu cầu refresh từng Line qua cascade | Chỉ detach Order |
-| `REFRESH` | Refresh Order và lan sang Line | Không tự detach Line |
-| `DETACH` | Không tự refresh Line | Detach Order và lan sang Line |
-| `REFRESH, DETACH` | Lan REFRESH | Lan DETACH |
-| `ALL` | Bao gồm REFRESH | Bao gồm DETACH và cả những cascade khác |
-| Chỉ `orphanRemoval=true` | Không tự tạo REFRESH cascade | Không tự tạo DETACH cascade |
+| None | Refreshes Order; does not require refreshing each Line via cascade | Only detaches Order |
+| `REFRESH` | Refreshes Order and propagates to Lines | Does not auto-detach Lines |
+| `DETACH` | Does not auto-refresh Lines | Detaches Order and propagates to Lines |
+| `REFRESH, DETACH` | Propagates REFRESH | Propagates DETACH |
+| `ALL` | Includes REFRESH | Includes DETACH plus all other cascades |
+| Only `orphanRemoval=true` | Does not create REFRESH cascade | Does not create DETACH cascade |
 
-**Quan trọng:** bảng mô tả semantics; state bất thường như entity removed/new, collection lazy chưa load, orphan pending hoặc nhiều association cascade tạo thêm điều kiện cần xét cụ thể.
+**Important:** this table describes semantics; special states such as removed/new entities, unloaded lazy collections, pending orphans, or multiple cascaded associations add conditions that must be evaluated specifically.
 
-## 26. Thực hành 1 — REFRESH có cascade
+## 26. Lab 1 — Cascaded REFRESH
 
-1. Persist Order có hai Line và commit.
-2. Mở EntityManager mới, bắt đầu transaction.
-3. Load Order, gọi `getLines().size()` để lấy Line managed.
-4. Ghi nhớ `note` và `quantity` từ DB.
-5. Sửa cả hai field nhưng **không flush**.
-6. Gọi `em.refresh(order)` với `CascadeType.REFRESH` trên collection.
-7. In note/quantity sau refresh và `em.contains`.
-8. Commit, đọc lại bằng EM mới.
+1. Persist an Order with two Lines and commit.
+2. Open a new EntityManager and start a transaction.
+3. Load Order and call `getLines().size()` so Lines are managed.
+4. Record `note` and `quantity` from DB.
+5. Edit both fields without **flushing**.
+6. Call `em.refresh(order)` with `CascadeType.REFRESH` on the collection.
+7. Print note/quantity after refresh and `em.contains`.
+8. Commit and re-read with a new EM.
 
-Code trọng tâm:
+Core code:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -1400,11 +1400,11 @@ try {
 }
 ```
 
-**Đối chứng:** bỏ cascade REFRESH trong một cấu hình thử nghiệm rồi lặp lại. Quan sát state Line và SQL log. Không thay đổi mapping production chỉ để chạy đối chứng.
+**Control check:** remove cascade REFRESH in a test configuration and repeat. Observe Line state and SQL logs. Do not change production mappings just to run the control check.
 
-## 27. Thực hành 2 — DETACH có và không có cascade
+## 27. Lab 2 — DETACH with and without cascade
 
-### Trường hợp A — Có cascade DETACH
+### Case A — With cascade DETACH
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1427,20 +1427,20 @@ try {
 }
 ```
 
-Đây là thao tác kiểm tra lifecycle, không phải transaction ghi. Môi trường/provider cụ thể có thể có yêu cầu transaction khi tải/lock entity.
+This is a lifecycle check, not a write transaction. Specific environments/providers may have transaction requirements when loading/locking entities.
 
-### Trường hợp B — Không cascade DETACH
+### Case B — Without cascade DETACH
 
-1. Bỏ `CascadeType.DETACH` khỏi association trong một cấu hình test.
-2. Mở context mới và load Order/Line.
-3. Gọi `em.detach(order)`.
-4. Kiểm tra Order detached.
-5. Kiểm tra Line có thể vẫn managed.
-6. Giải thích tại sao reference `line.getOrder()` vẫn có thể trỏ tới detached Order mà database FK không thay đổi.
+1. Remove `CascadeType.DETACH` from the association in a test configuration.
+2. Open a new context and load Order/Line.
+3. Call `em.detach(order)`.
+4. Verify Order is detached.
+5. Verify Line can remain managed.
+6. Explain why `line.getOrder()` can still point to the detached Order without changing the database FK.
 
-## 28. Thực hành 3 — DETACH trước/sau flush
+## 28. Lab 3 — DETACH before/after flush
 
-**Trường hợp 1:**
+**Case 1:**
 
 ```java
 tx.begin();
@@ -1455,7 +1455,7 @@ em.detach(order); // Cascade DETACH.
 tx.commit();
 ```
 
-**Trường hợp 2:**
+**Case 2:**
 
 ```java
 tx.begin();
@@ -1471,9 +1471,9 @@ em.detach(order);
 tx.commit();
 ```
 
-Chạy mỗi trường hợp trong **EntityManager riêng và transaction riêng**, có xử lý rollback nếu lỗi/close trong finally. Đọc lại quantity bằng EM mới. Giải thích vì sao flush trước detach thay đổi kết quả, và vì sao detach không phải commit.
+Run each case in a **separate EntityManager and separate transaction**, with rollback on error and close in finally. Re-read quantity using a new EM. Explain why flushing before detach changes the outcome, and why detach is not commit.
 
-## 29. Thực hành 4 — REFRESH sau cập nhật từ transaction khác
+## 29. Lab 4 — REFRESH after update from another transaction
 
 ```java
 EntityManager emA = emf.createEntityManager();
@@ -1506,7 +1506,7 @@ try {
 
     System.out.println(lineA == againA); // true
 
-    emA.refresh(lineA); // Nạp lại theo visibility hiện tại.
+    emA.refresh(lineA); // Reload per current visibility.
 
     System.out.println(lineA.getQuantity());
 } finally {
@@ -1515,24 +1515,24 @@ try {
 }
 ```
 
-Quan sát:
+Observations:
 
-- Context A có thể giữ instance cũ khi tìm lại cùng ID.
-- Refresh chủ động lấy state database phù hợp.
-- Nếu database isolation/provider yêu cầu active transaction, thực hiện refresh trong transaction thích hợp.
-- Không coi refresh là cơ chế chống mọi race condition.
+- Context A can hold a stale instance when finding the same ID again.
+- Refresh actively fetches appropriate database state.
+- If database isolation/provider requires an active transaction, run refresh inside a suitable transaction.
+- Do not treat refresh as protection against all race conditions.
 
-## 30. Thực hành 5 — So sánh cascade với orphanRemoval
+## 30. Lab 5 — Comparing cascade with orphanRemoval
 
-1. Tạo Order có hai Lines, commit.
-2. Mở context mới, gọi `em.detach(order)` với cascade DETACH, không gỡ Line khỏi association.
-3. Đọc lại database và xác nhận các Line vẫn còn.
-4. Ở transaction khác, tải managed Order, gọi `order.removeLine(line)`.
-5. Commit, kiểm tra row Line bị xóa theo `orphanRemoval=true`.
-6. Ở transaction khác, gọi `em.refresh(order)` có cascade REFRESH; xác nhận đây không phải lệnh DELETE.
-7. Giải thích vì sao ba hành động có semantics khác nhau.
+1. Create an Order with two Lines and commit.
+2. Open a new context and call `em.detach(order)` with cascade DETACH, without removing Lines from the association.
+3. Re-read the database and verify Lines still exist.
+4. In another transaction, load the managed Order and call `order.removeLine(line)`.
+5. Commit and verify the Line row was deleted per `orphanRemoval=true`.
+6. In another transaction, call `em.refresh(order)` with cascade REFRESH; verify this is not a DELETE command.
+7. Explain why the three actions have different semantics.
 
-Kết luận:
+Conclusion:
 
 ```text
 DETACH:
@@ -1545,94 +1545,94 @@ ORPHAN REMOVAL:
     delete child when removed from ownership association
 ```
 
-## 31. Thực hành 6 — Ảnh hưởng tới entity dùng chung
+## 31. Lab 6 — Impact on shared entities
 
-Tạo `Invoice` có `@ManyToOne Customer`:
+Create an `Invoice` with `@ManyToOne Customer`:
 
-1. Tải Customer managed.
-2. Sửa tên Customer nhưng chưa flush.
-3. Tải Invoice liên kết với Customer.
-4. Bật REFRESH cascade trên `Invoice.customer` trong một cấu hình thử.
-5. Gọi `em.refresh(invoice)`; quan sát tên Customer trong context.
-6. Bỏ REFRESH cascade và chạy lại.
-7. Bật DETACH cascade trên `Invoice.customer` trong cấu hình thử khác.
-8. Gọi `em.detach(invoice)`; kiểm tra `em.contains(customer)`.
-9. Giải thích rủi ro đối với Customer do một module khác đang chỉnh sửa.
+1. Load a managed Customer.
+2. Edit Customer's name without flushing.
+3. Load an Invoice linked to that Customer.
+4. Enable REFRESH cascade on `Invoice.customer` in a test configuration.
+5. Call `em.refresh(invoice)`; observe Customer's name in context.
+6. Remove REFRESH cascade and rerun.
+7. Enable DETACH cascade on `Invoice.customer` in another test configuration.
+8. Call `em.detach(invoice)`; check `em.contains(customer)`.
+9. Explain the risk to a Customer being edited by another module.
 
-Không dùng `CascadeType.ALL` trên shared Customer chỉ để chạy bài này, vì ALL còn bao gồm REMOVE.
+Do not use `CascadeType.ALL` on the shared Customer just to run this exercise, because ALL also includes REMOVE.
 
-## 32. Bảng quan sát thực nghiệm
+## 32. Experimental observation table
 
-| Kịch bản | Tác động trên object | SQL dự kiến về mặt ý nghĩa | Dữ liệu DB |
+| Scenario | Impact on objects | Expected semantic SQL | DB data |
 |---|---|---|---|
-| Refresh Order không cascade | Order nạp state DB | SELECT parent | Không DELETE vì refresh |
-| Refresh Order có REFRESH | Order và Lines được làm mới | SELECT parent và có thể SELECT child | Không DELETE vì refresh |
-| Detach Order không cascade | Order detached; Lines có thể managed | Không chủ đích cập nhật DB | Row còn |
-| Detach Order có DETACH | Order và Lines detached | Chi phí traversal tùy provider | Row còn |
-| Sửa Line rồi refresh trước flush | Local value có thể bị ghi đè | SELECT | Giá trị DB được nạp lại |
-| Sửa Line rồi detach trước flush | Ngừng tracking local value | Không nhất thiết UPDATE | Chỉnh sửa có thể không lưu |
-| Sửa Line, flush, detach, commit | Object detached sau khi SQL đã phát | UPDATE | UPDATE có thể được commit |
-| `clear()` | Tất cả managed entities detached | Không phải DELETE | Không bị xóa do clear |
-| `close()` | Kết thúc context | Cleanup | Không bị xóa do close |
-| Gỡ Line với orphanRemoval | Line rời aggregate | DELETE child | Row có thể bị xóa |
-| Rollback transaction | SQL chưa commit bị hủy | ROLLBACK | Dữ liệu chưa commit không giữ |
+| Refresh Order without cascade | Order loads DB state | SELECT parent | No DELETE from refresh |
+| Refresh Order with REFRESH | Order and Lines refreshed | SELECT parent and possibly SELECT child | No DELETE from refresh |
+| Detach Order without cascade | Order detached; Lines may stay managed | No intentional DB update | Rows remain |
+| Detach Order with DETACH | Order and Lines detached | Traversal cost varies by provider | Rows remain |
+| Edit Line then refresh before flush | Local value may be overwritten | SELECT | DB value reloaded |
+| Edit Line then detach before flush | Stops tracking local value | Not necessarily UPDATE | Edit may not be saved |
+| Edit Line, flush, detach, commit | Object detached after SQL emitted | UPDATE | UPDATE may be committed |
+| `clear()` | All managed entities detached | Not DELETE | Not deleted by clear |
+| `close()` | Ends context | Cleanup | Not deleted by close |
+| Remove Line with orphanRemoval | Line leaves aggregate | DELETE child | Row may be deleted |
+| Transaction rollback | Uncommitted SQL cancelled | ROLLBACK | Uncommitted data not kept |
 
-Đây là bảng **ngữ nghĩa**, không phải một bản đo số SQL trên Hibernate/version cụ thể. Cần bật SQL logging và kiểm tra database từ context mới khi đánh giá kết quả.
+This is a **semantic** table, not a SQL count benchmark on a specific Hibernate version. Enable SQL logging and inspect the database from a new context when evaluating results.
 
-## 33. Checklist trước khi thêm REFRESH/DETACH cascade
+## 33. Checklist before adding REFRESH/DETACH cascade
 
-| Câu hỏi | Điều cần quyết định |
+| Question | Decision to make |
 |---|---|
-| Child có thuộc riêng một aggregate không? | Cascade dễ hợp lý hơn khi ownership rõ |
-| Entity có được chia sẻ ở nơi khác không? | Tránh lan truyền ngoài dự kiến |
-| Refresh parent có thể ghi đè local edits của child không? | Cần quyết định rõ scope làm mới |
-| Chỉ cần làm mới một child? | Có thể gọi `em.refresh(child)` |
-| Đã có flush trước refresh chưa? | Refresh không undo SQL đã flush |
-| Có thay đổi pending trước detach không? | Chúng có thể không được lưu |
-| Detach parent nhưng child vẫn managed có chấp nhận được không? | Nếu không, cần cascade DETACH/chọn scope khác |
-| Có orphanRemoval không? | Phân biệt unlink/delete với detach |
-| Association lazy/graph lớn không? | Cân nhắc SQL/memory traversal |
-| Có context transaction-scoped không? | Entity có thể tự detached khi context kết thúc |
-| Có nhiều threads hay requests không? | EntityManager không được chia sẻ đồng thời tùy tiện |
-| Có optimistic locking không? | Refresh không tự giải quyết conflict |
-| Có shared Customer/Product không? | Cẩn thận cascade trên ManyToOne/ManyToMany |
-| Có trả API entity detached không? | Ưu tiên DTO |
-| Có test với/không cascade không? | Quan sát chính xác state và SQL |
+| Does the child belong exclusively to an aggregate? | Cascade is more reasonable when ownership is clear |
+| Is the entity shared elsewhere? | Avoid unintended propagation |
+| Can refreshing parent overwrite child local edits? | Explicitly decide refresh scope |
+| Only need to refresh one child? | Can call `em.refresh(child)` |
+| Has a flush happened before refresh? | Refresh does not undo flushed SQL |
+| Are there pending changes before detach? | They may not be saved |
+| Is detaching parent while child stays managed acceptable? | If not, need DETACH cascade/different scope |
+| Is orphanRemoval present? | Distinguish unlink/delete from detach |
+| Is it a lazy association or large graph? | Weigh SQL/memory traversal |
+| Is there a transaction-scoped context? | Entities may detach automatically when context ends |
+| Are multiple threads or requests involved? | EntityManager must not be shared concurrently |
+| Is optimistic locking present? | Refresh does not resolve conflicts |
+| Are there shared Customer/Product entities? | Be careful cascading on ManyToOne/ManyToMany |
+| Returning detached entities from APIs? | Prefer DTOs |
+| Tested both with and without cascade? | Observe exact state and SQL |
 
-## 34. Câu hỏi ôn tập
+## 34. Review questions
 
-1. `CascadeType.REFRESH` lan truyền thao tác EntityManager nào?
-2. `CascadeType.DETACH` lan truyền thao tác nào?
-3. Sau `em.refresh(entity)`, entity còn managed không?
-4. Sau `em.detach(entity)`, setter có tự được dirty checking không?
-5. Vì sao refresh có thể làm mất local changes chưa flush?
-6. Vì sao detach không phải thao tác lưu?
-7. Vì sao detach không tự xóa FK hoặc row child?
-8. Cascade có hướng theo owning side FK hay theo association khai báo cascade?
-9. Vì sao `mappedBy` không cản REFRESH/DETACH cascade từ parent xuống child?
-10. Nếu Order có REFRESH nhưng không DETACH, điều gì xảy ra khi detach Order?
-11. Nếu Order có DETACH nhưng không REFRESH, điều gì xảy ra khi refresh Order?
-12. `CascadeType.ALL` có bao gồm REFRESH, DETACH và REMOVE không?
-13. Vì sao ALL trên `@ManyToOne Customer` có thể nguy hiểm?
-14. Nếu không có DETACH cascade, child đã managed có thể vẫn managed sau detach parent không?
-15. `clear()` khác `detach()` về phạm vi thế nào?
-16. `close()` khác `clear()` ở khả năng tiếp tục dùng EM?
-17. Flush rồi detach có rollback SQL đã flush không?
-18. Refresh sau flush có chắc chắn phục hồi database về state trước transaction không?
-19. OrphanRemoval có tự tạo REFRESH/DETACH cascade không?
-20. Có thể dùng refresh để undo orphan removal đã lên lịch không?
-21. Vì sao REFRESH không thay thế rollback một transaction lỗi?
-22. Vì sao DETACH không thay thế rollback?
-23. Entity detached có thể có ID và Java reference còn nguyên không?
-24. Khi muốn lưu detached changes, `merge` khác `refresh` thế nào?
-25. REFRESH có thể ảnh hưởng những shared entities ra sao?
-26. DETACH có thể ảnh hưởng dirty checking của shared entities ra sao?
-27. Lazy collection có thể gặp vấn đề gì sau detach?
-28. REFRESH trên graph lớn có thể phát sinh chi phí gì?
-29. Optimistic locking có vai trò gì khi một context giữ stale entity?
-30. Khi nào nên dùng DTO thay vì trả entity detached cho API?
+1. Which EntityManager operation does `CascadeType.REFRESH` propagate?
+2. Which operation does `CascadeType.DETACH` propagate?
+3. After `em.refresh(entity)`, is the entity still managed?
+4. After `em.detach(entity)`, are setters still automatically dirty-checked?
+5. Why can refresh discard unflushed local changes?
+6. Why is detach not a save operation?
+7. Why does detach not delete FKs or child rows?
+8. Does cascade follow the FK owning side or the association declaring cascade?
+9. Why does `mappedBy` not block REFRESH/DETACH cascade from parent down to child?
+10. If Order has REFRESH but not DETACH, what happens when detaching Order?
+11. If Order has DETACH but not REFRESH, what happens when refreshing Order?
+12. Does `CascadeType.ALL` include REFRESH, DETACH, and REMOVE?
+13. Why can ALL on `@ManyToOne Customer` be dangerous?
+14. Without DETACH cascade, can a managed child remain managed after detaching the parent?
+15. How does `clear()` differ from `detach()` in scope?
+16. How does `close()` differ from `clear()` in ability to keep using the EM?
+17. Does flushing then detaching roll back the flushed SQL?
+18. Does refreshing after flush guarantee restoring the database to pre-transaction state?
+19. Does `orphanRemoval` automatically create REFRESH/DETACH cascade?
+20. Can refresh be used to undo a scheduled orphan removal?
+21. Why does REFRESH not replace rolling back a failed transaction?
+22. Why does DETACH not replace rollback?
+23. Can a detached entity keep its ID and Java references intact?
+24. When wanting to save detached changes, how does `merge` differ from `refresh`?
+25. How can REFRESH affect shared entities?
+26. How can DETACH affect dirty checking of shared entities?
+27. What problem can lazy collections encounter after detach?
+28. What cost can REFRESH on a large graph incur?
+29. What role does optimistic locking play when a context holds a stale entity?
+30. When should DTOs be used instead of returning detached entities from an API?
 
-## 35. Tóm tắt
+## 35. Summary
 
 ```text
                  Order [managed]
@@ -1643,41 +1643,40 @@ Không dùng `CascadeType.ALL` trên shared Customer chỉ để chạy bài nà
 
 REFRESH:
   em.refresh(order)
-    -> Order được làm mới từ DB
-    -> Line cũng được refresh nếu mapping có REFRESH
-    -> Các entity vẫn managed
-    -> Local edits chưa flush có thể bị ghi đè
+    -> Order is refreshed from DB
+    -> Line is also refreshed if mapping has REFRESH
+    -> Entities remain managed
+    -> Unflushed local edits may be overwritten
 
 DETACH:
   em.detach(order)
     -> Order detached
-    -> Line cũng detached nếu mapping có DETACH
-    -> Không tự DELETE, COMMIT, ROLLBACK
-    -> Các field Java có thể vẫn còn nhưng không được track
+    -> Line also detached if mapping has DETACH
+    -> Does not auto DELETE, COMMIT, or ROLLBACK
+    -> Java fields may remain but are no longer tracked
 
 ORPHAN REMOVAL:
   order.removeLine(line)
-    -> Child bị gỡ khỏi association sở hữu
-    -> Managed orphan có thể bị DELETE khi flush/commit
+    -> Child removed from owning association
+    -> Managed orphan may be DELETEd on flush/commit
 
 TRANSACTION:
   tx.rollback()
-    -> Hủy thay đổi DB chưa commit
-    -> Không phải REFRESH hoặc DETACH
+    -> Cancels uncommitted DB changes
+    -> Not REFRESH or DETACH
 ```
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 |---|---|
-| Nạp lại state của managed entity | `em.refresh(entity)` |
-| Lan truyền việc nạp lại state | `CascadeType.REFRESH` |
-| Ngừng tracking một entity | `em.detach(entity)` |
-| Lan truyền việc ngừng tracking | `CascadeType.DETACH` |
-| Ngừng tracking toàn persistence context | `em.clear()` |
-| Kết thúc application-managed context | `em.close()` |
-| Hủy transaction chưa commit | `tx.rollback()` |
-| Xóa managed entity | `em.remove(entity)` |
-| Xóa child rời aggregate | `orphanRemoval=true` |
-| Lưu thay đổi từ detached entity | Load managed rồi cập nhật hoặc `em.merge(...)` có kiểm soát |
+| Reload state of a managed entity | `em.refresh(entity)` |
+| Propagate reloading state | `CascadeType.REFRESH` |
+| Stop tracking one entity | `em.detach(entity)` |
+| Propagate stopping tracking | `CascadeType.DETACH` |
+| Stop tracking entire persistence context | `em.clear()` |
+| End application-managed context | `em.close()` |
+| Cancel uncommitted transaction | `tx.rollback()` |
+| Delete managed entity | `em.remove(entity)` |
+| Delete child leaving aggregate | `orphanRemoval=true` |
+| Save changes from detached entity | Load managed then update or controlled `em.merge(...)` |
 
-**Nguyên tắc cuối cùng:** **REFRESH lan truyền việc làm mới persistent state; DETACH lan truyền việc ngừng quản lý entity.** Chúng không phải cơ chế xóa quan hệ, xóa bản ghi hay commit/rollback. Chỉ cấu hình cascade khi việc lan truyền **đúng với vòng đời nghiệp vụ**, tránh ảnh hưởng các entity độc lập được dùng chung, và kiểm soát chặt các thay đổi chưa flush trước khi làm mới hoặc tách entity graph.
-
+**Final principle:** **REFRESH propagates reloading persistent state; DETACH propagates stopping entity management.** They are not mechanisms for deleting relationships, deleting records, or committing/rolling back. Configure cascade only when propagation **matches the business lifecycle**, avoid affecting independent shared entities, and strictly control unflushed changes before refreshing or detaching an entity graph.

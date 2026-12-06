@@ -1,34 +1,34 @@
-# optional, nillable, default, fixed và sự khác biệt khi nhận dữ liệu
+# optional, nillable, default, fixed, and Differences When Receiving Data
 
-## 1. Vì sao bốn thuộc tính XSD này quyết định ngữ nghĩa của SOAP API?
+## 1. Why Do These Four XSD Attributes Define SOAP API Semantics?
 
-Trong một dịch vụ SOAP phát triển theo hướng **contract-first** với Spring Web Services (Spring-WS), XSD không chỉ mô tả dữ liệu có kiểu `String`, `Integer` hay `Boolean`. XSD còn định nghĩa **phần tử có được vắng mặt không**, **có được hiện diện nhưng mang `nil` không**, **giá trị nào được dùng khi phần tử rỗng hoặc thuộc tính vắng mặt**, và **giá trị nào bị cố định bởi hợp đồng**.
+In a **contract-first** SOAP service built with Spring Web Services (Spring-WS), XSD describes more than whether data is a `String`, `Integer`, or `Boolean`. XSD also defines **whether an element may be absent**, **whether it may appear as `nil`**, **which value applies when an element is empty or an attribute is absent**, and **which values are locked down by the contract**.
 
-Bốn khái niệm thường gây nhầm lẫn là:
+Four concepts frequently cause confusion:
 
-- **`minOccurs="0"` (optional)**: phần tử có thể không xuất hiện trong vị trí mà schema cho phép.
-- **`nillable="true"`**: phần tử có thể xuất hiện và được đánh dấu `xsi:nil="true"`.
-- **`default`**: cung cấp ràng buộc giá trị mặc định theo quy tắc XSD, *khác nhau giữa element và attribute*.
-- **`fixed`**: ràng buộc giá trị hiệu lực phải bằng một giá trị cố định, với quy tắc áp dụng khi vắng mặt/rỗng tùy loại khai báo.
+- **`minOccurs="0"` (optional)**: the element may be omitted at the position allowed by the schema.
+- **`nillable="true"`**: the element may appear marked with `xsi:nil="true"`.
+- **`default`**: supplies a default value constraint per XSD rules, *differently between elements and attributes*.
+- **`fixed`**: constrains the effective value to equal a fixed constant, with rules for absent/empty forms depending on declaration kind.
 
-Phân biệt đúng những trạng thái này giúp xây dựng endpoint và SOAP client ổn định. Ngược lại, nếu JAXB ánh xạ nhiều tình trạng XML về cùng một `null`, tầng nghiệp vụ có thể hiểu sai yêu cầu như “giữ nguyên thông tin” thành “xóa thông tin”, dù XML đã parse thành công.
+Distinguishing these states accurately leads to stable endpoints and SOAP clients. Conversely, if JAXB collapses multiple XML states into the same `null`, business logic can misinterpret "keep unchanged" as "clear field," even though XML parsed without error.
 
-Bài thuộc chương **Thiết kế XSD** của module **SPRING_WEB_SERVICES**. Sau khi học, bạn cần có khả năng đọc schema, dự đoán trạng thái nhận dữ liệu, thiết kế mapper JAXB sang domain, cấu hình kiểm tra XSD tại Spring-WS, và viết kiểm thử tương thích với các SOAP client độc lập.
+This lesson belongs to the **XSD Design** chapter of the **SPRING_WEB_SERVICES** module. Afterward, you should be able to read schemas, predict incoming data states, design JAXB-to-domain mappers, configure XSD validation in Spring-WS, and write compatibility tests for independent SOAP clients.
 
-## 2. Trước hết: “không có”, “rỗng” và “nil” không đồng nghĩa
+## 2. First: "Absent," "Empty," and "Nil" Are Not Synonymous
 
-Giả sử XSD khai báo một phần tử `displayName`. Ba thông điệp XML sau không mang cùng cấu trúc:
+Suppose an XSD declares a `displayName` element. The following three XML messages do not share the same structure:
 
-**A. Phần tử vắng mặt:**
+**A. Element absent:**
 
 ~~~xml
 <cus:UpdateCustomerRequest xmlns:cus="urn:example:customer:v1">
     <cus:customerId>C-1001</cus:customerId>
-    <!-- Không có phần tử displayName -->
+    <!-- No displayName element -->
 </cus:UpdateCustomerRequest>
 ~~~
 
-**B. Phần tử hiện diện, có giá trị nil:**
+**B. Element present, with nil value:**
 
 ~~~xml
 <cus:UpdateCustomerRequest
@@ -39,7 +39,7 @@ Giả sử XSD khai báo một phần tử `displayName`. Ba thông điệp XML 
 </cus:UpdateCustomerRequest>
 ~~~
 
-**C. Phần tử hiện diện, chứa chuỗi rỗng:**
+**C. Element present, containing an empty string:**
 
 ~~~xml
 <cus:UpdateCustomerRequest xmlns:cus="urn:example:customer:v1">
@@ -48,38 +48,38 @@ Giả sử XSD khai báo một phần tử `displayName`. Ba thông điệp XML 
 </cus:UpdateCustomerRequest>
 ~~~
 
-Với `xs:string` không có ràng buộc `minLength`, trường hợp C là một **giá trị chuỗi rỗng**. Còn B là một element có trạng thái **nil được đánh dấu rõ**. Trường hợp A hoàn toàn không có element đó.
+For an `xs:string` without a `minLength` constraint, Case C represents an **empty string value**. Case B is an element carrying an explicit **nil** state. Case A omits the element altogether.
 
-Một API cập nhật hồ sơ có thể quy định:
+A profile-update API might specify:
 
-| Trạng thái XML | Ý nghĩa nghiệp vụ đề xuất |
+| XML State | Proposed Business Meaning |
 |---|---|
-| Không có `displayName` | Giữ nguyên tên hiển thị |
-| Có `displayName xsi:nil="true"` | Xóa giá trị hiện tại |
-| Có `displayName/>` | Đặt tên thành chuỗi rỗng |
-| Có `displayName>An</displayName>` | Đặt tên thành `An` |
+| `displayName` absent | Keep existing display name |
+| `displayName xsi:nil="true"` | Clear current value |
+| `displayName/>` | Set name to empty string |
+| `displayName>An</displayName>` | Set name to `An` |
 
-Đây là **quy ước nghiệp vụ do hợp đồng xác định**, không phải ý nghĩa tự động do SOAP hoặc XSD áp đặt. Nếu nghiệp vụ không cho phép tên rỗng, hãy khai báo facet XSD hoặc quy tắc kiểm tra thích hợp. Điều quan trọng là không vô tình coi cả bốn trạng thái là một.
+This is a **business convention defined by the contract**, not an automatic meaning imposed by SOAP or XSD. If business rules forbid empty names, add an appropriate XSD facet or validation rule. What matters is not accidentally collapsing all four states into one.
 
-### Bốn lớp dữ liệu cần phân biệt
+### Four Processing Layers to Distinguish
 
 ~~~mermaid
 flowchart TD
-    A["SOAP XML đầu vào"] --> B["Kiểm tra với XSD"]
+    A["Incoming SOAP XML"] --> B["Validate against XSD"]
     B --> C["JAXB unmarshal"]
     C --> D["Binding object"]
-    D --> E["Mapper: bảo toàn present / nil / value"]
-    E --> F["Lệnh nghiệp vụ"]
-    F --> G["Kết quả và SOAP response"]
+    D --> E["Mapper: preserve present / nil / value"]
+    E --> F["Business command"]
+    F --> G["Result and SOAP response"]
 ~~~
 
-Trong hình trên, **bảo toàn ý nghĩa lúc ánh xạ** là nhiệm vụ riêng. JAXB giúp chuyển đổi XML thành Java; XML Schema validation giúp xác định message có hợp hợp đồng không; còn mapper quyết định “vắng mặt”, “nil” hay “giá trị thực” được hiểu thế nào trong nghiệp vụ.
+In the diagram above, **preserving semantics during mapping** is a distinct responsibility. JAXB converts XML to Java; XML Schema validation checks contract compliance; the mapper decides what "absent," "nil," and "actual value" mean in business terms.
 
-## 3. `minOccurs="0"`: optional nghĩa là phần tử có thể vắng mặt
+## 3. `minOccurs="0"`: Optional Means the Element May Be Absent
 
-### 3.1. Cú pháp và phạm vi
+### 3.1. Syntax and Scope
 
-Ví dụ một element **cục bộ** trong `xs:sequence`:
+Example of a **local** element inside `xs:sequence`:
 
 ~~~xml
 <xs:complexType name="UpdateCustomerRequestType">
@@ -92,13 +92,13 @@ Ví dụ một element **cục bộ** trong `xs:sequence`:
 </xs:complexType>
 ~~~
 
-Ở đây:
+Here:
 
-- `customerId` mặc định có `minOccurs="1"`, nên phải xuất hiện đúng một lần nếu không có `maxOccurs` khác.
-- `displayName` có thể **không xuất hiện**, nhưng nếu xuất hiện thì phải là một phần tử hợp lệ theo kiểu `xs:string`.
-- `minOccurs="0"` chỉ nói về **số lần xuất hiện**, không tự cho phép `xsi:nil="true"`.
+- `customerId` defaults to `minOccurs="1"`, so it must appear exactly once unless `maxOccurs` differs.
+- `displayName` may **be omitted**, though if present it must be a valid element of type `xs:string`.
+- `minOccurs="0"` only addresses **occurrence count**; it does not automatically permit `xsi:nil="true"`.
 
-`minOccurs` là đặc điểm của **element particle tại vị trí sử dụng**, chẳng hạn phần tử cục bộ trong sequence hoặc phần tử `ref` bên trong content model. Không khai báo `minOccurs` trực tiếp trên global element ở cấp cao nhất của `xs:schema`. Global element có thể được tham chiếu từ một vị trí optional:
+`minOccurs` is an attribute of an **element particle at its usage site**, such as a local element in a sequence or a `ref` inside a content model. Never place `minOccurs` directly on a top-level global element under `xs:schema`. A global element can be referenced at an optional site:
 
 ~~~xml
 <xs:element name="displayName" type="xs:string"/>
@@ -110,23 +110,23 @@ Ví dụ một element **cục bộ** trong `xs:sequence`:
 </xs:complexType>
 ~~~
 
-Ví dụ trên giả định prefix `tns` đã được khai báo trỏ đến `targetNamespace` của schema.
+The example assumes `tns` is declared pointing to the schema's `targetNamespace`.
 
-### 3.2. Optional không đồng nghĩa `null` trong Java
+### 3.2. Optional Does Not Equal `null` in Java
 
-Một lớp Java có field:
+A Java class field:
 
 ~~~java
 private String displayName;
 ~~~
 
-có thể chứa `null` vì nhiều nguyên nhân: message không có element, object được tạo thủ công, mapper quên gán, hoặc XML có nil nếu schema/binding cho phép. Chỉ nhìn `String == null` không chứng minh được XML gốc thuộc trường hợp nào.
+can hold `null` for multiple reasons: the message omitted the element, the object was constructed manually, the mapper forgot to assign it, or the XML contained nil if schema/bindings allowed it. Checking `String == null` alone cannot prove which XML state arrived.
 
-Java `Optional<String>` là công cụ biểu diễn tình trạng có/không trong ứng dụng, nhưng JAXB không tự động biến mọi `minOccurs="0"` thành `Optional<String>`. Khi cần lưu đầy đủ thông tin XML, hãy thiết kế mapping theo binding thực tế hoặc dùng object thể hiện rõ trạng thái nhận được.
+Java's `Optional<String>` can represent presence/absence in application code, yet JAXB does not automatically turn every `minOccurs="0"` into `Optional<String>`. When you need full XML state fidelity, design mappings around your actual bindings or use a wrapper capturing the received state.
 
-### 3.3. Thêm field optional có luôn tương thích?
+### 3.3. Is Adding an Optional Field Always Compatible?
 
-Giả sử bản v1 có:
+Suppose v1 has:
 
 ~~~xml
 <xs:sequence>
@@ -134,7 +134,7 @@ Giả sử bản v1 có:
 </xs:sequence>
 ~~~
 
-Bản cập nhật bổ sung:
+An update adds:
 
 ~~~xml
 <xs:sequence>
@@ -145,15 +145,15 @@ Bản cập nhật bổ sung:
 </xs:sequence>
 ~~~
 
-Request cũ thiếu `includeHistory` vẫn có thể được **server mới** chấp nhận. Nhưng khi client mới gửi `includeHistory`, **server cũ** dùng XSD cũ và validation chặt có thể từ chối element lạ. Tương tự, thêm element vào response có thể làm client cũ không đọc được nếu kiểm tra đúng schema cũ.
+Old requests omitting `includeHistory` will still be accepted by the **new server**. Yet when a new client sends `includeHistory`, an **old server** using the old XSD with strict validation may reject the unknown element. Similarly, adding an element to a response can break older clients validating strictly against the old schema.
 
-Vì vậy, “optional” chỉ giúp giảm ràng buộc **về sự hiện diện trong một schema cụ thể**; tính tương thích tiến/lùi cần kiểm thử theo từng chiều.
+Hence, "optional" only relaxes presence **within one specific schema**; forward/backward compatibility must be tested in both directions.
 
-## 4. `nillable="true"`: phần tử được phép hiện diện với nil
+## 4. `nillable="true"`: Element Allowed to Appear as Nil
 
-### 4.1. `xsi:nil` là thuộc tính trong namespace chuẩn
+### 4.1. `xsi:nil` Is an Attribute in a Standard Namespace
 
-Ví dụ:
+Example:
 
 ~~~xml
 <cus:displayName
@@ -162,7 +162,7 @@ Ví dụ:
     xsi:nil="true"/>
 ~~~
 
-Để hợp lệ theo XSD, element tương ứng phải khai báo `nillable="true"`. Nếu không khai báo, mặc định là `nillable="false"`:
+To be valid against the XSD, the element must declare `nillable="true"`. Otherwise it defaults to `nillable="false"`:
 
 ~~~xml
 <xs:element name="displayName"
@@ -170,24 +170,24 @@ Ví dụ:
             nillable="true"/>
 ~~~
 
-Một element được đánh dấu nil không mang nội dung text/child element có giá trị. Với complex type có attribute, một phần tử nil trong một số trường hợp vẫn có thể có **attribute được schema cho phép**; điều quan trọng là nội dung của element phải rỗng khi nil theo quy tắc XSD.
+An element marked nil carries no text or child element content. For a complex type with attributes, a nilled element may still carry **attributes allowed by the schema** in certain cases; the rule is that the element's own content must be empty when nilled per XSD rules.
 
-Đừng nhầm:
+Do not confuse:
 
-- `xsi:nil="true"` (hoặc `"1"`) là trạng thái nil theo XML Schema instance.
-- `<displayName/>` không có `xsi:nil` là phần tử **rỗng**, có thể là chuỗi `""` với `xs:string`.
-- `<displayName> </displayName>` chứa whitespace text và không nhất thiết tương đương với phần tử rỗng; xử lý còn phụ thuộc kiểu/facet của XSD.
+- `xsi:nil="true"` (or `"1"`): the nil state defined by XML Schema instance.
+- `<displayName/>` without `xsi:nil`: an **empty** element, which can be the empty string `""` for `xs:string`.
+- `<displayName> </displayName>`: contains whitespace text and is not necessarily equivalent to an empty element; handling depends on XSD type/facets.
 
-### 4.2. Bốn tổ hợp optional/nillable
+### 4.2. Four Combinations of Optional and Nillable
 
-| `minOccurs` | `nillable` | Có thể vắng mặt? | Có thể xuất hiện với `xsi:nil="true"`? |
+| `minOccurs` | `nillable` | Can Be Absent? | Can Appear with `xsi:nil="true"`? |
 |---|---|---|---|
-| `1` | `false` | Không | Không |
-| `0` | `false` | Có | Không |
-| `1` | `true` | Không | Có |
-| `0` | `true` | Có | Có |
+| `1` | `false` | No | No |
+| `0` | `false` | Yes | No |
+| `1` | `true` | No | Yes |
+| `0` | `true` | Yes | Yes |
 
-Ví dụ quan trọng:
+Important example:
 
 ~~~xml
 <xs:element name="displayName"
@@ -196,9 +196,9 @@ Ví dụ quan trọng:
             nillable="true"/>
 ~~~
 
-Khai báo này cho phép cả **vắng mặt** và **hiện diện với nil**. Nó cũng cho phép `<displayName/>` vì `xs:string` chấp nhận chuỗi rỗng, trừ khi có thêm ràng buộc như `minLength="1"`.
+This declaration permits both **absence** and **presence as nil**. It also permits `<displayName/>` because `xs:string` accepts empty strings unless restricted further by e.g. `minLength="1"`.
 
-Ngược lại:
+Conversely:
 
 ~~~xml
 <xs:element name="legalName"
@@ -207,19 +207,19 @@ Ngược lại:
             nillable="true"/>
 ~~~
 
-`legalName` **phải có element** nhưng có thể là nil. Người viết SOAP client không thể bỏ luôn element chỉ vì giá trị không có.
+`legalName` **must have the element present**, though its value may be nil. SOAP client authors cannot omit the element simply because no value exists.
 
-### 4.3. `nillable` chỉ dành cho element
+### 4.3. `nillable` Applies Only to Elements
 
-Attribute XSD không có khái niệm `nillable` như element. Nếu cần thể hiện trạng thái “không gửi” đối với attribute, có thể dùng `use="optional"`. Nếu cần một trạng thái xóa rõ ràng, hãy thiết kế phần tử hoặc giao thức cập nhật phù hợp thay vì cố gửi `xsi:nil` trên attribute.
+XSD attributes have no `nillable` concept. To represent "not sent" for an attribute, use `use="optional"`. To express an explicit clear state, model it as an element or dedicated update protocol rather than trying to put `xsi:nil` on attributes.
 
-## 5. `default`: giá trị mặc định áp dụng khác nhau cho element và attribute
+## 5. `default`: Default Values Apply Differently to Elements and Attributes
 
-Đây là chỗ nhiều ứng dụng SOAP gặp lỗi ngữ nghĩa nhất. Tên thuộc tính cùng là `default`, nhưng **điều kiện áp dụng mặc định cho element và attribute không giống nhau**.
+This is where SOAP applications most commonly suffer semantic bugs. Both use the attribute name `default`, yet **the conditions under which defaults apply differ for elements and attributes**.
 
-### 5.1. Element có `default`: vắng mặt không được tự tạo thành element
+### 5.1. Element `default`: Absence Does Not Fabricate an Element
 
-Khai báo:
+Declaration:
 
 ~~~xml
 <xs:element name="preferredLocale"
@@ -228,39 +228,39 @@ Khai báo:
             default="vi-VN"/>
 ~~~
 
-Xét ba đầu vào:
+Consider three inputs:
 
-**A. Không gửi element:**
+**A. Element omitted:**
 
 ~~~xml
-<!-- preferredLocale hoàn toàn vắng mặt -->
+<!-- preferredLocale is completely absent -->
 ~~~
 
-**B. Gửi element rỗng:**
+**B. Empty element sent:**
 
 ~~~xml
 <cus:preferredLocale xmlns:cus="urn:example:customer:v1"/>
 ~~~
 
-**C. Gửi giá trị tường minh:**
+**C. Explicit value sent:**
 
 ~~~xml
 <cus:preferredLocale xmlns:cus="urn:example:customer:v1">en-US</cus:preferredLocale>
 ~~~
 
-Khi **schema validation/PSVI** được áp dụng theo XML Schema:
+When **schema validation/PSVI** runs per XML Schema:
 
-- A hợp lệ vì `minOccurs="0"`; XSD **không tự chèn một element bị thiếu**. Không thể suy ra locale là `vi-VN` chỉ từ việc phần tử không tồn tại.
-- B có element rỗng; giá trị mặc định `vi-VN` được dùng làm giá trị hiệu lực theo quy tắc value constraint.
-- C có dữ liệu tường minh `en-US`; `default` không ghi đè giá trị này.
+- A is valid because `minOccurs="0"`; XSD **does not synthesize a missing element**. You cannot infer locale `vi-VN` solely from the element's absence.
+- B has an empty element; the default `vi-VN` becomes the effective value per value-constraint rules.
+- C has explicit data `en-US`; `default` does not override it.
 
-Đối với element kiểu `xs:string` có default, trường hợp `<preferredLocale/>` **khác** `<preferredLocale></preferredLocale>` về cách viết nhưng cùng biểu diễn element không có nội dung, nên đều áp dụng default khi được xử lý schema-aware. Một phần tử chứa whitespace text không nhất thiết thỏa điều kiện “rỗng”; phụ thuộc nội dung thực tế và quy tắc chuẩn hóa của kiểu.
+For an `xs:string` element with `default`, `<preferredLocale/>` and `<preferredLocale></preferredLocale>` differ only syntactically and both represent an empty element, so both receive the default during schema-aware processing. An element containing whitespace text does not necessarily qualify as "empty"; it depends on the actual content and type normalization rules.
 
-**Quy tắc nhớ:** Với element optional, `default` **không đồng nghĩa** “nếu người gửi bỏ trường thì tự điền giá trị”. Muốn dịch vụ áp dụng mặc định khi field vắng mặt, hãy quy định và thực thi rõ ràng ở tầng nghiệp vụ, hoặc thiết kế contract phù hợp.
+**Rule to remember:** For an optional element, `default` **does not mean** "if the sender omits the field, auto-fill this value." If the service should apply a default when the field is absent, document and enforce that explicitly in business logic, or adjust the contract design.
 
-### 5.2. Attribute có `default`: vắng mặt có thể nhận giá trị mặc định trong PSVI
+### 5.2. Attribute `default`: Absence Can Supply a Default in PSVI
 
-Khai báo:
+Declaration:
 
 ~~~xml
 <xs:attribute name="priority"
@@ -269,7 +269,7 @@ Khai báo:
               default="NORMAL"/>
 ~~~
 
-Nếu XML chứa:
+If the XML contains:
 
 ~~~xml
 <cus:UpdateCustomerRequest
@@ -278,9 +278,9 @@ Nếu XML chứa:
 </cus:UpdateCustomerRequest>
 ~~~
 
-thì attribute `priority` **không xuất hiện trong XML nguồn**. Tuy vậy, khi một XML Schema-aware processor kiểm tra và tăng cường infoset (PSVI), nó có thể cung cấp giá trị hiệu lực của attribute là `NORMAL` theo default declaration.
+the `priority` attribute is **absent from the source XML**. Nevertheless, when an XML Schema-aware processor validates and augments the infoset (PSVI), it can supply `NORMAL` as the effective attribute value per the default declaration.
 
-Nếu người gửi ghi:
+If the sender writes:
 
 ~~~xml
 <cus:UpdateCustomerRequest
@@ -290,44 +290,44 @@ Nếu người gửi ghi:
 </cus:UpdateCustomerRequest>
 ~~~
 
-thì giá trị tường minh `HIGH` được dùng. Với `xs:string`, `priority=""` là chuỗi rỗng hợp lệ nếu không có facet cấm; nó **không được thay bằng** `NORMAL` chỉ vì nội dung rỗng.
+then the explicit value `HIGH` is used. For `xs:string`, `priority=""` is a valid empty string unless restricted by a facet; it is **not replaced** with `NORMAL` just for being empty.
 
-Khác biệt cần ghi nhớ:
+Key differences to remember:
 
-| Khai báo | Khi dữ liệu bị thiếu | Khi có giá trị rỗng |
+| Declaration | When Data Is Absent | When Value Is Empty |
 |---|---|---|
-| Element `minOccurs="0" default="X"` | Không có element để được thêm giá trị mặc định | Element hiện diện nhưng rỗng có giá trị hiệu lực `X` khi schema-aware |
-| Attribute `use="optional" default="X"` | Giá trị mặc định `X` được cung cấp trong PSVI | Attribute `attr=""` có giá trị rỗng nếu kiểu cho phép |
+| Element `minOccurs="0" default="X"` | No element exists to receive a default value | Element is present and empty; effective value is `X` when schema-aware |
+| Attribute `use="optional" default="X"` | Default `X` is supplied in PSVI | Attribute `attr=""` holds empty string if type allows |
 
-PSVI (Post-Schema-Validation Infoset) là tập thông tin được bổ sung sau khi xử lý schema. **XML nguyên bản trên đường truyền không bị sửa thành văn bản mới** chỉ vì validator có thể suy ra giá trị mặc định.
+PSVI (Post-Schema-Validation Infoset) is the augmented infoset produced after schema processing. **Raw XML on the wire is not rewritten into new text** merely because the validator can infer a default value.
 
-### 5.3. JAXB có tự điền default vào field Java không?
+### 5.3. Does JAXB Automatically Populate Defaults into Java Fields?
 
-Không nên dựa vào giả định đó. Khi XSD được sinh lớp bằng XJC, có thể xuất hiện `@XmlElement(defaultValue = "...")`, giá trị khởi tạo hoặc metadata binding khác, tùy XSD và công cụ. Kết quả runtime còn phụ thuộc việc unmarshal có dùng schema validation hay không và cách implementation cung cấp thông tin mặc định.
+Do not rely on that assumption. When XJC generates classes from XSD, `@XmlElement(defaultValue = "...")`, field initializers, or other binding metadata may appear depending on the schema and tool. Runtime behavior also depends on whether unmarshaling enables schema validation and how the implementation exposes defaults.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 @XmlElement(name = "preferredLocale", defaultValue = "vi-VN")
 protected String preferredLocale;
 ~~~
 
-Annotation mô tả một phần của metadata ánh xạ, nhưng bản thân nó **không thay đổi quy tắc XSD rằng element optional vắng mặt không được tự tạo ra**. Hãy thử thực tế các trường hợp vắng mặt, rỗng và có giá trị với đúng phiên bản JAXB/runtime đang sử dụng.
+The annotation captures part of the mapping metadata, yet by itself **does not alter the XSD rule that an absent optional element is not synthesized**. Test absent, empty, and populated cases against your exact JAXB/runtime version.
 
-Nếu nghiệp vụ yêu cầu locale mặc định ngay khi field không được gửi, một cách minh bạch là xử lý ở tầng mapper/service:
+If business logic requires a default locale even when the field is omitted, an explicit approach in the mapper/service is:
 
 ~~~java
 String effectiveLocale =
     (incomingLocale == null) ? "vi-VN" : incomingLocale;
 ~~~
 
-Đoạn trên **chỉ đúng khi hợp đồng cố ý coi mọi `null` từ binding là cần default**. Nếu `null` còn có nghĩa “không thay đổi” hoặc “nil để xóa”, phép gộp đó làm mất thông tin. Phải phân biệt các trạng thái trước khi áp dụng mặc định.
+This snippet is **valid only if the contract intentionally treats every `null` from binding as needing a default**. If `null` can also mean "unchanged" or "nil to clear," collapsing them destroys information. Distinguish states before applying defaults.
 
-## 6. `fixed`: ràng buộc phải bằng một giá trị định trước
+## 6. `fixed`: Constraining a Value to a Fixed Constant
 
-### 6.1. Element có `fixed`
+### 6.1. Element with `fixed`
 
-Khai báo:
+Declaration:
 
 ~~~xml
 <xs:element name="commandType"
@@ -335,33 +335,33 @@ Khai báo:
             fixed="UPDATE"/>
 ~~~
 
-Các ví dụ:
+Examples:
 
 ~~~xml
 <cus:commandType xmlns:cus="urn:example:customer:v1">UPDATE</cus:commandType>
 ~~~
 
-Giá trị `UPDATE` hợp lệ.
+`UPDATE` is valid.
 
 ~~~xml
 <cus:commandType xmlns:cus="urn:example:customer:v1"/>
 ~~~
 
-Một element hiện diện nhưng rỗng nhận giá trị hiệu lực `UPDATE` theo ràng buộc fixed khi schema-aware, tương tự cơ chế value constraint. Tuy nhiên:
+A present but empty element takes effective value `UPDATE` per the fixed constraint when schema-aware, similar to value-constraint defaults. However:
 
 ~~~xml
 <cus:commandType xmlns:cus="urn:example:customer:v1">DELETE</cus:commandType>
 ~~~
 
-là **không hợp lệ** với khai báo `fixed="UPDATE"`.
+is **invalid** against `fixed="UPDATE"`.
 
-Nếu phần tử còn khai báo `minOccurs="0"`, thì việc **vắng mặt vẫn được phép**. `fixed` không biến một element optional thành required. Nếu `minOccurs` mặc định là 1, phần tử vẫn phải hiện diện.
+If the element also declares `minOccurs="0"`, then **absence remains allowed**. `fixed` does not turn an optional element into a required one. When `minOccurs` defaults to 1, the element must still appear.
 
-Với những kiểu dữ liệu không phải chuỗi, việc so sánh với `fixed` chịu quy tắc giá trị của datatype và normalization tương ứng; không nhất thiết là so sánh từng ký tự văn bản. Ví dụ các biểu diễn số hoặc boolean có thể khác cú pháp nhưng cùng giá trị trong value space. Không tự triển khai kiểm tra fixed chỉ bằng so sánh raw XML string nếu muốn bám sát XML Schema.
+For non-string datatypes, comparison against `fixed` follows the datatype's value-space and normalization rules, not necessarily raw character-by-character matching. For example, numeric or boolean lexical forms may differ syntactically yet share the same value in value space. Do not hand-roll `fixed` checks using raw XML string equality if you want true XML Schema compliance.
 
-### 6.2. Attribute có `fixed`
+### 6.2. Attribute with `fixed`
 
-Khai báo:
+Declaration:
 
 ~~~xml
 <xs:attribute name="origin"
@@ -370,42 +370,42 @@ Khai báo:
               fixed="CRM"/>
 ~~~
 
-Nếu attribute vắng mặt, XML Schema-aware processor có thể cung cấp giá trị fixed `CRM` trong PSVI. Nếu được gửi, giá trị phải phù hợp `CRM`; ví dụ `origin="ERP"` là không hợp lệ.
+If the attribute is absent, an XML Schema-aware processor can supply the fixed value `CRM` in PSVI. If sent, its value must match `CRM`; e.g., `origin="ERP"` is invalid.
 
-Điểm khác với element: attribute optional có value constraint (default hoặc fixed) **có thể được cung cấp giá trị hiệu lực khi vắng mặt**, còn một element optional vắng mặt không được tự tạo ra chỉ vì khai báo `fixed`.
+Difference from elements: an optional attribute with a value constraint (`default` or `fixed`) **can receive its effective value when absent**, whereas an absent optional element is not synthesized merely because `fixed` is declared.
 
-### 6.3. Không dùng `default` và `fixed` đồng thời trên cùng một khai báo
+### 6.3. Do Not Use `default` and `fixed` Together on One Declaration
 
-Một khai báo element/attribute chỉ được mang **một loại value constraint**: `default` hoặc `fixed`. Không viết:
+An element/attribute declaration may carry **at most one value constraint**: `default` or `fixed`. Never write:
 
 ~~~xml
-<!-- Ví dụ SAI: không dùng đồng thời default và fixed -->
+<!-- WRONG example: do not combine default and fixed -->
 <xs:element name="commandType"
             type="xs:string"
             default="UPDATE"
             fixed="UPDATE"/>
 ~~~
 
-Ngoài ra, một attribute khai báo `default` cần phù hợp các quy tắc `use` của XSD; thường là `use="optional"`. Không coi `default` là cách hợp lệ để né một attribute bắt buộc.
+Also, an attribute declaring `default` must follow XSD `use` rules—typically `use="optional"`. Do not treat `default` as a valid way to bypass a required attribute.
 
-### 6.4. Khi nào nên dùng `fixed`?
+### 6.4. When Should You Use `fixed`?
 
-`fixed` hữu ích nếu contract thật sự yêu cầu một giá trị bất biến để nhận dạng một biến thể thông điệp. Nhưng đặt một element `commandType` cố định `UPDATE` trong `UpdateCustomerRequest` cũng có thể là thiết kế dư thừa: QName `UpdateCustomerRequest` đã thể hiện thao tác.
+`fixed` is useful when a contract genuinely requires an invariant value to identify a message variant. However, adding a fixed `commandType` element set to `UPDATE` inside `UpdateCustomerRequest` can also be redundant design: the QName `UpdateCustomerRequest` already identifies the operation.
 
-Hãy cân nhắc: liệu giá trị cố định là một **ràng buộc trao đổi dữ liệu có ý nghĩa** hay chỉ được thêm để lặp lại thông tin có sẵn? Quá nhiều phần tử fixed có thể làm client khó sinh dữ liệu hơn mà không cải thiện khả năng tích hợp.
+Ask: is the fixed value a **meaningful exchange constraint**, or is it merely repeating information already known? Too many fixed elements make payloads harder for clients to construct without improving interoperability.
 
-## 7. Ví dụ XSD kết hợp bốn cơ chế
+## 7. Example XSD Combining All Four Mechanisms
 
-Xét một SOAP operation cập nhật hồ sơ khách hàng. Yêu cầu nghiệp vụ:
+Consider a SOAP operation updating a customer profile. Business requirements:
 
-1. `customerId` bắt buộc.
-2. `displayName` có thể bỏ qua, xóa bằng nil hoặc đặt giá trị mới.
-3. `preferredLocale` optional; nếu element được gửi rỗng thì XSD có giá trị mặc định `vi-VN`.
-4. `commandType` phải là `UPDATE`.
-5. Attribute `priority` optional, mặc định `NORMAL`.
-6. Attribute `origin` optional nhưng nếu có thì phải là `CRM`.
+1. `customerId` is required.
+2. `displayName` may be omitted, cleared via nil, or given a new value.
+3. `preferredLocale` is optional; if sent empty, XSD defines default `vi-VN`.
+4. `commandType` must be `UPDATE`.
+5. `priority` attribute is optional, defaulting to `NORMAL`.
+6. `origin` attribute is optional, and if present must be `CRM`.
 
-XSD minh họa:
+Illustrative XSD:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -452,9 +452,9 @@ XSD minh họa:
 </xs:schema>
 ~~~
 
-**Ghi chú về namespace:** Với `elementFormDefault="qualified"`, các child element như `customerId` thuộc `urn:example:customer:v1`. Với `attributeFormDefault="unqualified"`, hai attribute `priority` và `origin` trong ví dụ không có namespace.
+**Namespace note:** With `elementFormDefault="qualified"`, child elements like `customerId` belong to `urn:example:customer:v1`. With `attributeFormDefault="unqualified"`, the two attributes `priority` and `origin` in this example have no namespace.
 
-### 7.1. Một request có nil và element mang default
+### 7.1. Request with Nil and an Element Carrying a Default
 
 ~~~xml
 <cus:UpdateCustomerRequest
@@ -468,20 +468,20 @@ XSD minh họa:
 </cus:UpdateCustomerRequest>
 ~~~
 
-Phân tích theo XSD:
+Analysis against the XSD:
 
-| Field | Trạng thái trong XML nguồn | Ý nghĩa theo XSD khi có schema processing |
+| Field | State in Source XML | Meaning per XSD with Schema Processing |
 |---|---|---|
-| `customerId` | Có `C-1001` | Giá trị `C-1001` |
-| `displayName` | Có `xsi:nil="true"` | Có element, giá trị nil |
-| `preferredLocale` | Có element rỗng | Giá trị mặc định `vi-VN` |
-| `commandType` | Có `UPDATE` | Hợp lệ với fixed |
-| `priority` | Có `HIGH` | Dùng giá trị tường minh `HIGH` |
-| `origin` | Attribute vắng mặt | Giá trị fixed `CRM` có thể được cung cấp trong PSVI |
+| `customerId` | `C-1001` present | Value `C-1001` |
+| `displayName` | `xsi:nil="true"` present | Element present, nil state |
+| `preferredLocale` | Empty element present | Default value `vi-VN` |
+| `commandType` | `UPDATE` present | Valid against fixed constraint |
+| `priority` | `HIGH` present | Uses explicit value `HIGH` |
+| `origin` | Attribute absent | Fixed value `CRM` may be supplied in PSVI |
 
-Nếu phía nhận chỉ chạy JAXB unmarshal mà không kiểm tra XSD, không thể mặc định rằng mọi ràng buộc sẽ được thực thi hoặc mọi giá trị mặc định/fixed sẽ tự xuất hiện trong object. Nên đọc kỹ binding sinh ra và kiểm tra kết quả thực tế với pipeline dự kiến.
+If the receiver only runs JAXB unmarshaling without XSD validation, you cannot assume all constraints are enforced or all default/fixed values appear automatically in Java objects. Inspect generated bindings and verify actual behavior in your target pipeline.
 
-### 7.2. Request bỏ field optional
+### 7.2. Request Omitting Optional Fields
 
 ~~~xml
 <cus:UpdateCustomerRequest xmlns:cus="urn:example:customer:v1">
@@ -490,18 +490,18 @@ Nếu phía nhận chỉ chạy JAXB unmarshal mà không kiểm tra XSD, không
 </cus:UpdateCustomerRequest>
 ~~~
 
-Theo hợp đồng:
+According to the contract:
 
-- `displayName` **vắng mặt**, không có yêu cầu đặt nil hay chuỗi rỗng.
-- `preferredLocale` **vắng mặt**; mặc định của element **không tạo ra** `preferredLocale`.
-- `priority` và `origin` **vắng mặt dưới dạng attribute nguồn**, nhưng có default/fixed tương ứng ở lớp PSVI.
-- `customerId` và `commandType` thỏa yêu cầu về hiện diện.
+- `displayName` is **absent**; no request to set nil or empty string.
+- `preferredLocale` is **absent**; the element's `default` **does not synthesize** `preferredLocale`.
+- `priority` and `origin` are **absent as source attributes**, yet have their respective default/fixed values at the PSVI layer.
+- `customerId` and `commandType` satisfy presence requirements.
 
-Đây là ví dụ cốt lõi: **cùng là “không gửi”, element và attribute có thể dẫn tới giá trị hiệu lực khác nhau**.
+This is the core example: **for the exact same "omitted" input, an element and an attribute can yield different effective values**.
 
-### 7.3. Một số request bị XSD từ chối
+### 7.3. Requests Rejected by the XSD
 
-**Không gửi element bắt buộc:**
+**Missing required element:**
 
 ~~~xml
 <cus:UpdateCustomerRequest xmlns:cus="urn:example:customer:v1">
@@ -510,9 +510,9 @@ Theo hợp đồng:
 </cus:UpdateCustomerRequest>
 ~~~
 
-Thiếu `customerId`.
+Missing `customerId`.
 
-**Giá trị không khớp fixed:**
+**Value violating `fixed`:**
 
 ~~~xml
 <cus:UpdateCustomerRequest xmlns:cus="urn:example:customer:v1">
@@ -521,9 +521,9 @@ Thiếu `customerId`.
 </cus:UpdateCustomerRequest>
 ~~~
 
-`commandType` khác `UPDATE`.
+`commandType` does not equal `UPDATE`.
 
-**Gửi nil cho phần tử không nillable:**
+**Sending nil on a non-nillable element:**
 
 ~~~xml
 <cus:UpdateCustomerRequest
@@ -535,9 +535,9 @@ Thiếu `customerId`.
 </cus:UpdateCustomerRequest>
 ~~~
 
-`preferredLocale` không khai báo `nillable="true"`, nên việc đánh dấu nil như trên vi phạm XSD. Nó khác hoàn toàn với element rỗng `<cus:preferredLocale/>`, vốn dùng default khi schema-aware.
+`preferredLocale` does not declare `nillable="true"`, so marking it nil violates the XSD. This is completely different from the empty element `<cus:preferredLocale/>`, which takes the default when schema-aware.
 
-**Attribute vi phạm fixed:**
+**Attribute violating `fixed`:**
 
 ~~~xml
 <cus:UpdateCustomerRequest
@@ -548,44 +548,44 @@ Thiếu `customerId`.
 </cus:UpdateCustomerRequest>
 ~~~
 
-Attribute `origin="ERP"` không bằng giá trị fixed `CRM`.
+Attribute `origin="ERP"` does not equal the fixed value `CRM`.
 
-## 8. Bảng quyết định tổng hợp cho người nhận dữ liệu
+## 8. Comprehensive Decision Tables for Data Receivers
 
-### 8.1. Khi đối tượng là element
+### 8.1. When the Target Is an Element
 
-| XSD | Vắng mặt | Hiện diện rỗng `<x/>` | Hiện diện `xsi:nil="true"` | Có giá trị khác |
+| XSD | Absent | Present Empty `<x/>` | Present `xsi:nil="true"` | Other Value Present |
 |---|---|---|---|---|
-| `minOccurs="0"`, `nillable="false"`, không constraint | Hợp lệ | Tùy kiểu XSD | Không hợp lệ | Hợp lệ nếu đúng kiểu |
-| `minOccurs="1"`, `nillable="true"`, không constraint | Không hợp lệ | Tùy kiểu XSD | Hợp lệ | Hợp lệ nếu đúng kiểu |
-| `minOccurs="0"`, `nillable="true"` | Hợp lệ | Tùy kiểu XSD | Hợp lệ | Hợp lệ nếu đúng kiểu |
-| `minOccurs="0" default="X"` | Hợp lệ, không tự chèn element | Hiệu lực `X` khi schema-aware | Không hợp lệ nếu không nillable | Dùng giá trị được gửi |
-| `minOccurs="0" fixed="X"` | Hợp lệ, không tự chèn element | Hiệu lực `X` khi schema-aware | Không hợp lệ nếu không nillable | Chỉ hợp lệ nếu bằng `X` |
+| `minOccurs="0"`, `nillable="false"`, no constraint | Valid | Depends on XSD type | Invalid | Valid if type matches |
+| `minOccurs="1"`, `nillable="true"`, no constraint | Invalid | Depends on XSD type | Valid | Valid if type matches |
+| `minOccurs="0"`, `nillable="true"` | Valid | Depends on XSD type | Valid | Valid if type matches |
+| `minOccurs="0" default="X"` | Valid, element not synthesized | Effective `X` when schema-aware | Invalid if not nillable | Uses sent value |
+| `minOccurs="0" fixed="X"` | Valid, element not synthesized | Effective `X` when schema-aware | Invalid if not nillable | Valid only if equal to `X` |
 
-Bảng giả định element có kiểu đơn phù hợp và các khai báo `default`/`fixed` không kết hợp với `nillable="true"`; cần đọc cả constraints khác như `minLength`, `pattern`, datatype và model group. Với `xs:int` không có value constraint, `<x/>` thường không hợp lệ vì chuỗi rỗng không phải số nguyên. Với `xs:string`, nó thường hợp lệ nếu không có facet loại trừ.
+This table assumes the element has a compatible simple type and `default`/`fixed` declarations are not combined with `nillable="true"`; also inspect other facets like `minLength`, `pattern`, datatype, and model group. For `xs:int` without a value constraint, `<x/>` is usually invalid because an empty string is not an integer. For `xs:string`, it is usually valid unless excluded by a facet.
 
-### 8.2. Khi đối tượng là attribute
+### 8.2. When the Target Is an Attribute
 
-| XSD attribute | Không xuất hiện | Có `name=""` | Có `name="VALUE"` |
+| XSD Attribute | Absent | `name=""` | `name="VALUE"` |
 |---|---|---|---|
-| `use="optional"` | Hợp lệ, không có giá trị từ constraint | Tùy datatype | Hợp lệ nếu đúng datatype |
-| `use="required"` | Không hợp lệ | Tùy datatype | Hợp lệ nếu đúng datatype |
-| `use="optional" default="X"` | Default `X` trong PSVI | Rỗng nếu datatype cho phép | Dùng giá trị `VALUE` |
-| `use="optional" fixed="X"` | Fixed `X` trong PSVI | Chỉ hợp lệ nếu thỏa fixed | Chỉ hợp lệ nếu thỏa fixed |
+| `use="optional"` | Valid, no constraint-supplied value | Depends on datatype | Valid if datatype matches |
+| `use="required"` | Invalid | Depends on datatype | Valid if datatype matches |
+| `use="optional" default="X"` | Default `X` in PSVI | Empty if datatype allows | Uses `VALUE` |
+| `use="optional" fixed="X"` | Fixed `X` in PSVI | Valid only if matching fixed | Valid only if matching fixed |
 
-Attribute **không có `minOccurs`, `maxOccurs` hoặc `nillable`**. Trong XSD, cơ chế quy định hiện diện của attribute là `use` (ví dụ `optional`, `required`, `prohibited`).
+Attributes **do not have `minOccurs`, `maxOccurs`, or `nillable`**. In XSD, attribute presence is governed by `use` (i.e. `optional`, `required`, `prohibited`).
 
-## 9. JAXB: khi XML phân biệt nhiều trạng thái nhưng Java chỉ có `null`
+## 9. JAXB: When XML Distinguishes Multiple States but Java Only Has `null`
 
-### 9.1. Binding class có thể không diễn đạt đầy đủ presence
+### 9.1. Binding Classes May Not Represent Full Presence
 
-Khi dùng JAXB/XJC sinh lớp từ XSD, một field đơn giản có thể xuất hiện như:
+When XJC generates classes from XSD, a simple field may appear as:
 
 ~~~java
 protected String displayName;
 ~~~
 
-Nhưng với `minOccurs="0" nillable="true"`, XJC cũng có thể tạo mapping dựa trên `JAXBElement<String>`, tùy schema và thiết lập sinh mã:
+Yet with `minOccurs="0" nillable="true"`, XJC can also generate a mapping using `JAXBElement<String>`, depending on the schema and codegen settings:
 
 ~~~java
 @XmlElementRef(
@@ -597,20 +597,20 @@ Nhưng với `minOccurs="0" nillable="true"`, XJC cũng có thể tạo mapping 
 protected JAXBElement<String> displayName;
 ~~~
 
-Đoạn mã là **minh họa một dạng binding có thể gặp**, không cam kết mọi XJC sẽ sinh đúng property này.
+This snippet **illustrates one possible binding form**, not a guarantee that every XJC configuration emits this exact property.
 
-Khi model dùng `JAXBElement<String>`, ứng dụng có thể phân biệt:
+When a model uses `JAXBElement<String>`, the application can distinguish:
 
-- Property `null`: element không xuất hiện, theo cách JAXB binding đang sử dụng.
-- Property có `isNil() == true`: element xuất hiện với nil.
-- Property có `isNil() == false` và `getValue().equals("")`: element xuất hiện với chuỗi rỗng.
-- Property có giá trị thường: element xuất hiện với dữ liệu được gửi.
+- Property is `null`: element did not appear, per the active JAXB binding.
+- Property has `isNil() == true`: element appeared as nil.
+- Property has `isNil() == false` and `getValue().equals("")`: element appeared with an empty string.
+- Property has a regular value: element appeared with transmitted data.
 
-Cần kiểm tra đúng annotation, `ObjectFactory`, cấu hình XJC và kết quả unmarshal thực tế. Không suy ra trạng thái nguồn chỉ từ tên class hay từ một snippet trên mạng.
+Inspect exact annotations, `ObjectFactory`, XJC config, and actual unmarshaling output. Never infer runtime state solely from class names or an online snippet.
 
-### 9.2. Thiết kế tri-state/quad-state tại tầng nghiệp vụ
+### 9.2. Designing Tri-State/Quad-State at the Business Layer
 
-Với nghiệp vụ cập nhật, chỉ dùng `String` nullable không đủ. Có thể xây một model biểu diễn ý định rõ ràng:
+For update operations, a nullable `String` alone is insufficient. You can build a model expressing intent explicitly:
 
 ~~~java
 public enum UpdateKind {
@@ -635,7 +635,7 @@ public record FieldUpdate<T>(UpdateKind kind, T value) {
 }
 ~~~
 
-Giả sử hợp đồng quy định absent = không cập nhật, nil = xóa, element khác nil = đặt giá trị mới, phép chuyển từ `JAXBElement<String>` có thể như sau:
+Assuming the contract defines absent = no update, nil = clear, non-nil element = set new value, mapping from `JAXBElement<String>` can look like:
 
 ~~~java
 public FieldUpdate<String> mapDisplayName(
@@ -653,32 +653,32 @@ public FieldUpdate<String> mapDisplayName(
 }
 ~~~
 
-Với mapper này, `FieldUpdate.set("")` được giữ riêng với `FieldUpdate.clear()`. Domain service có thể quyết định tên rỗng có hợp lệ không. Nếu hợp đồng có quy ước khác về nil và chuỗi rỗng, mapper phải đổi theo quy ước đó.
+With this mapper, `FieldUpdate.set("")` stays distinct from `FieldUpdate.clear()`. The domain service can decide whether an empty name is permitted. If the contract assigns different rules to nil and empty string, adjust the mapper to match that contract.
 
-**Giới hạn cần biết:** Cách ánh xạ này chỉ dùng được khi JAXB binding thực tế **bảo toàn được presence và nil** như giả định. Nếu trình unmarshal đã gộp hai trạng thái thành cùng `null`, không có cách suy đoán chính xác từ `null` sau đó. Khi thật sự cần ba/bốn trạng thái, hãy chọn binding phù hợp hoặc kiểm tra DOM/XML trước khi làm mất thông tin.
+**Important limitation:** this mapping only works when the actual JAXB binding **preserves presence and nil** as assumed. If the unmarshaler already collapsed both states into the same `null`, you cannot reconstruct the lost distinction from `null` afterward. When three or four states truly matter, choose a binding that preserves them or inspect the DOM/XML before losing information.
 
-### 9.3. Tránh kiểu Java primitive cho trường cần vắng mặt
+### 9.3. Avoid Java Primitives for Fields That May Be Absent
 
-Một `int quantity` trong Java mặc định bằng 0, khó phân biệt “XML không gửi quantity” với “XML gửi quantity = 0”. Nếu XSD cho phép optional, thường cần wrapper `Integer`, binding theo presence hoặc một cấu trúc khác. Nhưng ngay cả `Integer` cũng chỉ phân biệt `null` và có số; nó không tự tách absent khỏi nil.
+A Java `int quantity` defaults to `0`, making it hard to distinguish "XML omitted quantity" from "XML sent quantity = 0". If the XSD makes it optional, you typically need wrapper `Integer`, a presence-aware binding, or a different structure. Even `Integer` only distinguishes `null` from a number; it does not separate absent from nil by itself.
 
-Tương tự, `boolean` mặc định `false` không có nghĩa là client thực sự gửi `false`.
+Similarly, a primitive `boolean` defaulting to `false` does not mean the client actually sent `false`.
 
-### 9.4. `@XmlElement(required = true)` không thay thế schema validation
+### 9.4. `@XmlElement(required = true)` Does Not Replace Schema Validation
 
-Annotation JAXB:
+The JAXB annotation:
 
 ~~~java
 @XmlElement(required = true)
 protected String customerId;
 ~~~
 
-có thể phản ánh ràng buộc của XSD, nhưng không đảm bảo mọi lần unmarshal/marshal ở runtime đều tự kiểm tra đầy đủ `minOccurs`, `nillable`, `fixed`, facet kiểu dữ liệu và thứ tự element. Đừng coi object Java được tạo thành công là bằng chứng SOAP request hợp lệ theo hợp đồng.
+may reflect an XSD constraint, yet it does not guarantee every runtime unmarshal/marshal call checks `minOccurs`, `nillable`, `fixed`, datatype facets, and element ordering. Never treat successful Java object instantiation as proof that a SOAP request satisfies the contract.
 
-## 10. Spring-WS: kiểm tra XSD tại ranh giới SOAP
+## 10. Spring-WS: Validating XSD at the SOAP Boundary
 
-Một endpoint theo hướng contract-first thường nhận XML, xác thực với XSD, unmarshal JAXB, rồi chuyển tiếp thành lệnh nghiệp vụ.
+A contract-first endpoint typically receives XML, validates it against the XSD, unmarshals via JAXB, and delegates to a business command.
 
-Ví dụ định tuyến theo QName request:
+Example routing by request QName:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -711,11 +711,11 @@ public class CustomerEndpoint {
 }
 ~~~
 
-Đây là code minh họa: giả định lớp binding request/response và JAXB marshalling đã được cấu hình. Tùy cách XJC sinh global element, tham số thực tế có thể là `JAXBElement<UpdateCustomerRequestType>` thay vì class root `UpdateCustomerRequest`.
+This is illustrative code: it assumes request/response binding classes and JAXB marshaling are already configured. Depending on how XJC generates global elements, the actual parameter may be `JAXBElement<UpdateCustomerRequestType>` instead of a root class `UpdateCustomerRequest`.
 
-### 10.1. Dùng `PayloadValidatingInterceptor`
+### 10.1. Using `PayloadValidatingInterceptor`
 
-Ví dụ cấu hình Spring-WS:
+Spring-WS configuration example:
 
 ~~~java
 import java.util.List;
@@ -756,111 +756,111 @@ public class CustomerContractConfig implements WsConfigurer {
 }
 ~~~
 
-Ví dụ giả định ứng dụng dùng cấu hình Spring-WS tương thích và có schema thực tại `src/main/resources/xsd/customer-v1.xsd`. Với các schema import/include, cần bảo đảm validator có thể phân giải đầy đủ các phụ thuộc. Phần `setValidateResponse(true)` còn yêu cầu XSD chứa schema cho response; nếu mới chỉ định nghĩa request, phải bổ sung response trước khi dùng cấu hình này trong một dịch vụ thật.
+This example assumes a compatible Spring-WS setup and an actual schema at `src/main/resources/xsd/customer-v1.xsd`. For schemas using import/include, ensure the validator can resolve all dependencies. Enabling `setValidateResponse(true)` also requires the XSD to define the response schema; if only the request is defined so far, add the response before using this configuration in a live service.
 
-**Schema validation** sẽ giúp phát hiện những XML như `commandType=DELETE`, thiếu phần tử required hoặc gửi `xsi:nil` cho phần tử không nillable. Tùy cấu hình resolver và framework, lỗi có thể được chuyển thành SOAP Fault thích hợp. Hãy kiểm tra mã Fault/phản hồi thực tế với phiên bản SOAP của dịch vụ.
+**Schema validation** catches XML errors like `commandType=DELETE`, missing required elements, or `xsi:nil` on non-nillable elements. Depending on resolver and framework configuration, errors map to appropriate SOAP Faults. Verify actual Fault codes/responses against your service's SOAP version.
 
-### 10.2. Validation và default materialization là hai vấn đề khác nhau
+### 10.2. Validation and Default Materialization Are Two Different Things
 
-Một pipeline có thể kiểm tra XML hợp lệ mà không đưa đầy đủ thông tin PSVI vào DTO Java. Ví dụ:
+A pipeline can validate XML without populating full PSVI information into Java DTOs. For example:
 
-1. Interceptor validation kiểm tra rằng `<preferredLocale/>` là hợp lệ.
-2. JAXB unmarshal tạo object tương ứng.
-3. Cách truy xuất giá trị default trong object phụ thuộc annotation/binding và runtime.
+1. The validation interceptor verifies `<preferredLocale/>` is valid.
+2. JAXB unmarshaling creates the corresponding object.
+3. How defaults are surfaced on the object depends on annotations/bindings and runtime behavior.
 
-Do vậy, không được viết business logic dựa trên niềm tin rằng “đã bật `PayloadValidatingInterceptor`, nên mọi `default` đã biến thành chuỗi trong DTO”. Để đảm bảo đúng kết quả, phải kiểm thử chính xác luồng nhận dữ liệu đang triển khai. Nếu cần, mapper có thể áp dụng default một cách tường minh nhưng phải phân biệt absent/nil/empty theo hợp đồng.
+Therefore, never write business logic assuming "because `PayloadValidatingInterceptor` is enabled, every `default` has already materialized as a string in the DTO." To guarantee correct results, test your exact ingestion pipeline. When needed, the mapper can apply defaults explicitly while preserving the contract's absent/nil/empty distinction.
 
-### 10.3. Quy tắc lỗi nghiệp vụ không thay bằng `default`/`fixed`
+### 10.3. Business Error Rules Are Not Replaced by `default`/`fixed`
 
-XSD không biết khách hàng có tồn tại hay không, người gọi có quyền sửa tên hay không, hay giao dịch có bị khóa hay không. Các quy tắc ấy thuộc application/domain service và có thể tạo SOAP Fault nghiệp vụ.
+XSD does not know whether a customer exists, whether the caller is authorized to edit a name, or whether a transaction is locked. Those rules belong in the application/domain service and can produce business SOAP Faults.
 
-Ví dụ:
+For example:
 
-- Sai `commandType` là lỗi cấu trúc/ràng buộc XML theo XSD.
-- `customerId` đúng kiểu nhưng không tồn tại là lỗi nghiệp vụ.
-- Header WS-Security thiếu chữ ký/chứng chỉ không đáng tin là lỗi xác thực/bảo mật, nằm ngoài bốn thuộc tính XSD đang học.
+- Wrong `commandType` is an XML structure/constraint error per XSD.
+- Validly typed `customerId` that does not exist is a business error.
+- WS-Security headers missing a signature or having an untrusted certificate are authentication/security errors outside these four XSD attributes.
 
-Phân tầng rõ ràng giúp tạo Fault nhất quán và tránh bỏ qua kiểm tra bảo mật vì “XML đã đúng XSD”.
+Clear layering keeps Faults consistent and prevents skipping security checks simply because "the XML passed XSD."
 
-## 11. Kiểm thử theo ma trận trạng thái đầu vào
+## 11. Testing Against an Input-State Matrix
 
-Để biết chính xác dữ liệu được nhận ra sao, nên lưu SOAP fixture và kiểm thử qua **cùng đường đi mà sản phẩm sử dụng**: HTTP SOAP → Spring-WS → XSD validation → JAXB → mapper → domain service.
+To know exactly how incoming data behaves, store SOAP fixtures and test along **the exact path used in production**: HTTP SOAP → Spring-WS → XSD validation → JAXB → mapper → domain service.
 
-### 11.1. Ma trận cho element optional/nillable
+### 11.1. Matrix for Optional/Nillable Elements
 
-Giả sử `displayName minOccurs="0" nillable="true" type="xs:string"`.
+Suppose `displayName minOccurs="0" nillable="true" type="xs:string"`.
 
-| Mã ca | Input | XSD | Ý nghĩa dự kiến theo quy ước cập nhật |
+| Case ID | Input | XSD | Expected Meaning per Update Convention |
 |---|---|---|---|
-| D1 | Không có `displayName` | Hợp lệ | `UNCHANGED` |
-| D2 | `<displayName xsi:nil="true"/>` | Hợp lệ | `CLEAR` |
-| D3 | `<displayName/>` | Hợp lệ với `xs:string` không cấm rỗng | `SET("")` |
-| D4 | `<displayName>An</displayName>` | Hợp lệ | `SET("An")` |
-| D5 | `<displayName xsi:nil="true">An</displayName>` | Không hợp lệ | SOAP Fault/validation error |
-| D6 | `<displayName xsi:nil="true"/>` khi XSD không `nillable` | Không hợp lệ | SOAP Fault/validation error |
+| D1 | No `displayName` | Valid | `UNCHANGED` |
+| D2 | `<displayName xsi:nil="true"/>` | Valid | `CLEAR` |
+| D3 | `<displayName/>` | Valid for unconstrained `xs:string` | `SET("")` |
+| D4 | `<displayName>An</displayName>` | Valid | `SET("An")` |
+| D5 | `<displayName xsi:nil="true">An</displayName>` | Invalid | SOAP Fault/validation error |
+| D6 | `<displayName xsi:nil="true"/>` when XSD is not `nillable` | Invalid | SOAP Fault/validation error |
 
-Các đoạn trong bảng là phần tử con của request, giả định có namespace và cấu trúc cha hợp lệ. Đặc biệt cần xác nhận D1/D2/D3 vẫn khác nhau **sau khi đi qua JAXB**.
+These fragments are child elements of the request, assuming valid parent structure and namespaces. In particular, verify D1/D2/D3 remain distinguishable **after passing through JAXB**.
 
-### 11.2. Ma trận cho element default/fixed
+### 11.2. Matrix for Element Default/Fixed
 
-| Mã ca | Đầu vào | Kỳ vọng khi dùng schema |
+| Case ID | Input | Expectation with Schema |
 |---|---|---|
-| E1 | Bỏ `preferredLocale` | Hợp lệ; không tự xuất hiện element |
-| E2 | `<preferredLocale/>` | Có giá trị hiệu lực `vi-VN` theo default |
-| E3 | `<preferredLocale>en-US</preferredLocale>` | `en-US` được giữ |
-| E4 | Bỏ `commandType` khi minOccurs=1 | Không hợp lệ |
-| E5 | `<commandType/>` | Có giá trị hiệu lực `UPDATE` theo fixed |
-| E6 | `<commandType>DELETE</commandType>` | Không hợp lệ |
-| E7 | `<commandType>UPDATE</commandType>` | Hợp lệ |
+| E1 | Omit `preferredLocale` | Valid; element is not synthesized |
+| E2 | `<preferredLocale/>` | Effective value `vi-VN` via default |
+| E3 | `<preferredLocale>en-US</preferredLocale>` | `en-US` is preserved |
+| E4 | Omit `commandType` when minOccurs=1 | Invalid |
+| E5 | `<commandType/>` | Effective value `UPDATE` via fixed |
+| E6 | `<commandType>DELETE</commandType>` | Invalid |
+| E7 | `<commandType>UPDATE</commandType>` | Valid |
 
-### 11.3. Ma trận cho attribute default/fixed
+### 11.3. Matrix for Attribute Default/Fixed
 
-| Mã ca | Đầu vào | Kỳ vọng theo XSD/PSVI |
+| Case ID | Input | Expectation per XSD/PSVI |
 |---|---|---|
-| A1 | Không có `priority` | Hợp lệ; default `NORMAL` trong PSVI |
-| A2 | `priority="HIGH"` | Hợp lệ; giữ `HIGH` |
-| A3 | `priority=""` | Hợp lệ khi kiểu là `xs:string` không hạn chế rỗng; không dùng default |
-| A4 | Không có `origin` | Hợp lệ; fixed `CRM` trong PSVI |
-| A5 | `origin="CRM"` | Hợp lệ |
-| A6 | `origin="ERP"` | Không hợp lệ |
+| A1 | Omit `priority` | Valid; default `NORMAL` in PSVI |
+| A2 | `priority="HIGH"` | Valid; preserves `HIGH` |
+| A3 | `priority=""` | Valid when `xs:string` allows empty; default not used |
+| A4 | Omit `origin` | Valid; fixed `CRM` in PSVI |
+| A5 | `origin="CRM"` | Valid |
+| A6 | `origin="ERP"` | Invalid |
 
-### 11.4. Kiểm tra ngữ nghĩa và tương thích
+### 11.4. Verifying Semantics and Compatibility
 
-Ngoài việc assert schema valid/invalid, mỗi ca kiểm thử nên đối chiếu thêm:
+Beyond asserting schema valid/invalid, each test case should also verify:
 
-- Giá trị và trạng thái **thực tế trong JAXB object**.
-- Giá trị và **ý định nghiệp vụ** sau mapping.
-- Response SOAP hoặc SOAP Fault được xây đúng version SOAP 1.1/1.2 và đúng contract.
-- Tác động khi dùng client sinh từ WSDL khác nhau, ví dụ client Java/JAXB và client .NET.
-- Cách client cũ phản ứng nếu schema v2 bổ sung element optional hoặc đổi nillability/default/fixed.
+- Actual values and presence states **in the JAXB object**.
+- Resulting values and **business intent** after mapping.
+- SOAP response or SOAP Fault built to the right SOAP 1.1/1.2 version and contract.
+- Behavior across clients generated from different WSDL toolkits, e.g., Java/JAXB and .NET clients.
+- How older clients react if a v2 schema adds optional elements or alters nillability/default/fixed.
 
-Một test chỉ gọi `new UpdateCustomerRequest()` rồi kiểm tra mapper không thể chứng minh runtime SOAP đã giữ đúng trạng thái XML. Ngược lại, một test chỉ kiểm tra XML valid cũng chưa chứng minh domain service không vô tình biến absent thành clear.
+A unit test calling `new UpdateCustomerRequest()` directly on the mapper cannot prove the SOAP runtime preserves XML state. Conversely, a test that only runs XSD validation cannot prove the domain service won't accidentally turn absent into clear.
 
-## 12. Những lỗi thiết kế và vận hành thường gặp
+## 12. Common Design and Operational Mistakes
 
-### Lỗi 1: Dùng `default` để lấp mọi trường bị bỏ qua
+### Mistake 1: Using `default` to Fill In Any Omitted Field
 
-Đặt `minOccurs="0" default="vi-VN"` rồi kỳ vọng server nhận vắng mặt sẽ luôn thấy `vi-VN` là hiểu sai quy tắc element default. Nếu muốn vắng mặt có nghĩa “dùng locale của hệ thống”, ghi rõ ý nghĩa đó trong hợp đồng ứng dụng và thực thi trong service.
+Setting `minOccurs="0" default="vi-VN"` and expecting the server to always see `vi-VN` when absent misunderstands element default rules. If absent should mean "use system locale," document that explicitly in the application contract and enforce it in the service.
 
-### Lỗi 2: Coi `nillable="true"` là optional
+### Mistake 2: Treating `nillable="true"` as Optional
 
-`minOccurs="1" nillable="true"` yêu cầu element phải có mặt; chỉ cho phép giá trị nil. Nếu client bỏ hẳn element, request không hợp lệ.
+`minOccurs="1" nillable="true"` still requires the element to appear; it only permits a nil value. If a client omits the element completely, the request is invalid.
 
-### Lỗi 3: Coi `<x/>` và `xsi:nil="true"` là giống nhau
+### Mistake 3: Treating `<x/>` and `xsi:nil="true"` as Identical
 
-Với `xs:string`, `<x/>` có thể là chuỗi rỗng. `xsi:nil="true"` là một trạng thái riêng. Nếu API dùng nil để xóa và empty để đặt chuỗi rỗng, việc gom cả hai thành `null` sẽ làm sai chức năng cập nhật.
+For `xs:string`, `<x/>` can be an empty string. `xsi:nil="true"` is a distinct state. If the API uses nil to clear and empty to set an empty string, collapsing both to `null` breaks update behavior.
 
-### Lỗi 4: Mong `fixed` tự bảo vệ dữ liệu khi chưa bật validation
+### Mistake 4: Expecting `fixed` to Protect Data Without Validation Enabled
 
-Một đối tượng Java có thể nhận `commandType="DELETE"` mà vẫn được khởi tạo. Nếu không kiểm tra schema, không thể khẳng định chỉ vì trong XSD có `fixed="UPDATE"` mà mọi message sai đã bị chặn.
+A Java object can be populated with `commandType="DELETE"` and constructed normally. Without schema validation enabled, you cannot claim invalid messages are blocked merely because `fixed="UPDATE"` is in the XSD.
 
-### Lỗi 5: Quên khác biệt element và attribute
+### Mistake 5: Forgetting the Difference Between Elements and Attributes
 
-Element default không tạo ra một element bị thiếu; attribute default có thể được bổ sung dưới dạng giá trị PSVI khi attribute nguồn vắng mặt. Hai trường hợp cần kiểm thử khác nhau.
+Element `default` never fabricates a missing element; attribute `default` can supply a PSVI value when the source attribute is absent. The two require separate test cases.
 
-### Lỗi 6: Thay đổi ràng buộc trong cùng namespace mà không đánh giá client cũ
+### Mistake 6: Tightening Constraints in the Same Namespace Without Checking Old Clients
 
-Ví dụ đổi:
+For example, changing:
 
 ~~~xml
 <xs:element name="displayName"
@@ -869,7 +869,7 @@ Ví dụ đổi:
             nillable="true"/>
 ~~~
 
-thành:
+to:
 
 ~~~xml
 <xs:element name="displayName"
@@ -878,69 +878,68 @@ thành:
             nillable="false"/>
 ~~~
 
-Đây là thay đổi làm các request từng hợp lệ (vắng mặt hoặc nil) trở nên không hợp lệ. Đối với contract đã công bố, phải coi đây là **thay đổi phá vỡ tương thích** và đánh giá versioning, migration cùng đối tác.
+invalidates previously valid requests (absent or nil). For any published contract, treat this as a **breaking change** and evaluate versioning and migration with partners.
 
-### Lỗi 7: Dùng nil cho mọi trường “không biết”
+### Mistake 7: Using Nil for Every "Unknown" Field
 
-Một schema có thể hỗ trợ nil, nhưng nghiệp vụ cần phân biệt “không có giá trị”, “không được phép biết” và “xóa giá trị”. Không nên chỉ chọn `nillable=true` vì muốn mọi trường Java nullable; phải quyết định ngữ nghĩa và chính sách dữ liệu.
+A schema can support nil, yet business rules must distinguish "no value," "not allowed to know," and "clear value." Never turn on `nillable=true` just to make every Java field nullable; decide data semantics and policy intentionally.
 
-## 13. Hướng dẫn lựa chọn khi thiết kế XSD mới
+## 13. Decision Guide When Designing a New XSD
 
-Khi thiết kế hợp đồng SOAP, hãy trả lời theo thứ tự:
+When designing a SOAP contract, answer these questions in order:
 
-1. **Field bắt buộc hay không?** Nếu bắt buộc có element, dùng `minOccurs="1"` (mặc định); nếu được bỏ qua, cân nhắc `minOccurs="0"`.
-2. **Nếu có element nhưng không có giá trị, cần biểu đạt nil không?** Nếu có ý nghĩa nghiệp vụ rõ, cân nhắc `nillable="true"`. Nếu không, thường giữ `false`.
-3. **Giá trị rỗng có hợp lệ không?** Với string, cần xem `minLength` hoặc `pattern`; với kiểu số/ngày, chuỗi rỗng thường không hợp lệ khi không có value constraint.
-4. **Có cần giá trị mặc định không?** Hiểu chính xác quy tắc element/attribute và ghi rõ nghiệp vụ có áp dụng mặc định khi field bị bỏ qua hay không.
-5. **Có giá trị nào phải bất biến không?** Chỉ dùng `fixed` khi đó là quy tắc hợp đồng thật sự, không phải một gợi ý.
-6. **Client Java và client khác Java có nhận cùng semantics không?** Kiểm thử bằng XML fixture thực, không dựa vào tên field trong DTO.
-7. **Nếu sau này cần đổi các ràng buộc này, có phá vỡ đối tác không?** Đánh giá tương thích trước khi giữ nguyên namespace hoặc phát hành bản mới.
+1. **Is the field required?** If the element must appear, use `minOccurs="1"` (default); if it may be omitted, consider `minOccurs="0"`.
+2. **If the element is present without a value, must it express nil?** If there is a clear business distinction, consider `nillable="true"`. Otherwise, normally keep `false`.
+3. **Is an empty value valid?** For strings, check `minLength` or `pattern`; for numeric/date types, empty strings are typically invalid without a value constraint.
+4. **Is a default value needed?** Understand exact element vs. attribute rules and state explicitly whether business logic applies a default when absent.
+5. **Must any value remain invariant?** Use `fixed` only when it is a genuine contract constraint, not a hint.
+6. **Do Java and non-Java clients share the same semantics?** Test using real XML fixtures rather than relying on DTO field names.
+7. **If these rules change later, will partners break?** Assess compatibility before reusing the same namespace or publishing a new version.
 
-Một hướng dẫn thực tế cho request cập nhật:
+Practical guide for update requests:
 
-| Yêu cầu nghiệp vụ | Biểu diễn gợi ý |
+| Business Requirement | Suggested Representation |
 |---|---|
-| Trường bắt buộc và phải có giá trị | `minOccurs=1`, `nillable=false` cùng facet kiểu phù hợp |
-| Trường có thể không gửi | `minOccurs=0` |
-| Trường có thể gửi nil rõ ràng | `nillable=true` |
-| Phân biệt “không sửa”, “xóa”, “đặt giá trị” | `minOccurs=0`, `nillable=true` và mapper bảo toàn presence/nil/value |
-| Thuộc tính không gửi thì có giá trị mặc định trong PSVI | `xs:attribute use=optional default=...` |
-| Element rỗng có giá trị mặc định XSD | `xs:element default=...` cùng kiểu và constraints thích hợp |
-| Giá trị bắt buộc bằng hằng xác định | `fixed=...` và schema validation |
+| Field required with a non-empty value | `minOccurs=1`, `nillable=false` with appropriate type facets |
+| Field may be omitted | `minOccurs=0` |
+| Field may explicitly send nil | `nillable=true` |
+| Distinguish "unchanged," "clear," and "set value" | `minOccurs=0`, `nillable=true`, and a mapper preserving presence/nil/value |
+| Omitted attribute takes a PSVI default | `xs:attribute use=optional default=...` |
+| Empty element takes an XSD default | `xs:element default=...` with suitable type and constraints |
+| Value must equal a fixed constant | `fixed=...` with schema validation |
 
-Hãy ghi rõ cách xử lý trong tài liệu hợp đồng để các đối tác không phải suy đoán từ `null` hoặc tên annotation JAXB.
+Document this handling explicitly in the contract specification so partners never have to guess from `null` or JAXB annotation names.
 
-## 14. Ví dụ bài tập thực hành
+## 14. Practice Exercise
 
-Một dịch vụ SOAP có operation `UpdateEmployee`, nhận các trường:
+A SOAP service exposes `UpdateEmployee`, accepting:
 
-- `employeeId`: bắt buộc, không nil.
-- `middleName`: không gửi nghĩa là giữ nguyên; nil nghĩa là xóa; chuỗi rỗng là một giá trị cần được kiểm tra nghiệp vụ.
-- `language`: optional; khi gửi element rỗng dùng default `vi`; khi không gửi thì áp dụng chính sách “giữ nguyên ngôn ngữ hiện tại”.
-- `source`: attribute optional có giá trị cố định `HR_SYSTEM`.
+- `employeeId`: required, non-nillable.
+- `middleName`: omitted means unchanged; nil means clear; empty string is a value subject to business validation.
+- `language`: optional; when sent as an empty element, defaults to `vi`; when omitted, apply the policy "keep current language."
+- `source`: optional attribute with fixed value `HR_SYSTEM`.
 
-Hãy viết XSD phù hợp, sau đó tạo bốn XML:
+Write the matching XSD, then craft four XML payloads:
 
-1. Chỉ chứa `employeeId`: không thay các trường khác.
-2. Có `middleName xsi:nil="true"`: yêu cầu xóa tên đệm.
-3. Có `language/>`: giá trị mặc định `vi` theo schema processing.
-4. Có `source="OTHER"`: phải bị từ chối vì vi phạm fixed.
+1. Containing only `employeeId`: changes no other fields.
+2. With `middleName xsi:nil="true"`: requests clearing the middle name.
+3. With `language/>`: takes default `vi` under schema processing.
+4. With `source="OTHER"`: must be rejected for violating `fixed`.
 
-Cuối cùng, sinh JAXB binding từ XSD và kiểm tra qua Spring-WS endpoint xem cách unmarshalling có bảo toàn khác biệt absent/nil/empty không. Nếu thiếu, điều chỉnh cách binding/mapping trước khi nối vào domain service.
+Finally, generate JAXB bindings from the XSD and test through a Spring-WS endpoint to verify whether unmarshaling preserves the absent/nil/empty distinction. If not, adjust bindings or mapping before connecting to the domain service.
 
-## 15. Checklist và ghi nhớ
+## 15. Checklist and Key Takeaways
 
-- [ ] Đã phân biệt **element vắng mặt**, **element rỗng**, **element nil**, **element có giá trị**.
-- [ ] Không coi `minOccurs=0` là đồng nghĩa với `nillable=true`.
-- [ ] Không áp dụng quy tắc default của **attribute** cho **element**.
-- [ ] Hiểu `fixed` là ràng buộc giá trị, không phải gợi ý mặc định tùy chọn.
-- [ ] Đã kiểm tra kiểu XSD/facets để biết element rỗng có hợp lệ hay không.
-- [ ] Đã xem binding JAXB sinh ra có bảo toàn presence/nil hay chỉ trả một `null`.
-- [ ] Đã bật schema validation ở ranh giới cần thiết và kiểm tra phản hồi SOAP Fault.
-- [ ] Đã kiểm thử với XML fixture đại diện cho từng trạng thái và client độc lập.
-- [ ] Đã đánh giá ảnh hưởng khi sửa `minOccurs`, `nillable`, `default` hoặc `fixed` của contract đã công bố.
+- [ ] Distinguished **absent element**, **empty element**, **nil element**, and **populated element**.
+- [ ] Avoided treating `minOccurs=0` as synonymous with `nillable=true`.
+- [ ] Avoided applying **attribute** default rules to **elements**.
+- [ ] Understood `fixed` as a value constraint, not an optional default hint.
+- [ ] Checked XSD types/facets to know whether empty elements are valid.
+- [ ] Inspected generated JAXB bindings to see whether presence/nil is preserved or collapsed to `null`.
+- [ ] Enabled schema validation at the proper boundary and verified SOAP Fault responses.
+- [ ] Tested with XML fixtures representing every state and with independent clients.
+- [ ] Assessed impact before changing `minOccurs`, `nillable`, `default`, or `fixed` on published contracts.
 
-**Điểm cốt lõi:** XSD phân biệt **cấu trúc**, **trạng thái nil**, **giá trị mặc định** và **giá trị cố định**; JAXB không tự bảo đảm rằng tất cả những ý nghĩa ấy được bảo toàn trong domain object. Khi xây dựng dịch vụ Spring-WS theo hướng contract-first, hãy dùng schema validation, ánh xạ dữ liệu có chủ đích và kiểm thử interoperability để thống nhất cách hiểu giữa client và server.
+**Core takeaway:** XSD distinguishes **structure**, **nil state**, **default values**, and **fixed values**; JAXB does not automatically preserve all of those meanings in domain objects. When building contract-first Spring-WS services, combine schema validation, intentional data mapping, and interoperability testing to keep client and server aligned.
 
-**Câu hỏi tự kiểm tra:** Vì sao `<language/>` có thể dẫn đến giá trị `vi` nếu XSD khai báo `default="vi"`, còn việc bỏ hẳn `language` khi `minOccurs="0"` lại không tự tạo ra giá trị đó? Khi chuyển qua JAXB, bạn sẽ kiểm chứng và bảo toàn sự khác biệt ấy như thế nào?
-
+**Self-check question:** Why can `<language/>` resolve to `vi` if the XSD declares `default="vi"`, whereas omitting `language` when `minOccurs="0"` does not synthesize that value? When passing through JAXB, how will you verify and preserve that difference?

@@ -1,18 +1,18 @@
-# Khôi phục, xóa vĩnh viễn và yêu cầu giữ lịch sử
+# Restoration, Permanent Deletion, and History Retention Requirements
 
-**Xóa mềm (soft delete)** không xóa ngay một bản ghi khỏi database. Thay vào đó, ứng dụng đánh dấu bản ghi đã ngừng hoạt động, rồi những truy vấn nghiệp vụ thông thường không còn hiển thị nó. Cách làm này tạo cơ hội **khôi phục (restore/undelete)**, điều tra sự cố và tạm giữ dữ liệu trong một khoảng thời gian.
+**Soft delete** does not immediately remove a record from the database. Instead, the application marks the record inactive so ordinary business queries no longer display it. This approach opens the door to **restoration (undelete)**, incident investigation, and temporary data retention.
 
-Tuy nhiên, “còn hàng trong database” không đồng nghĩa:
+However, "the row is still in the database" does not automatically mean:
 
-- Có thể khôi phục bằng `EntityManager.persist()` như một entity mới.
-- Những khóa UNIQUE, foreign key và collection associations vẫn còn tương thích.
-- Các truy vấn quản trị có thể nhìn thấy bản ghi bị ẩn bằng cùng repository thông thường.
-- Hibernate cache và các nodes khác sẽ tự biết một hàng vừa được khôi phục bằng SQL ngoài ORM.
-- Dữ liệu có thể được giữ mãi mà không cần quan tâm quyền riêng tư, thời hạn lưu trữ, legal hold hoặc yêu cầu xóa vĩnh viễn.
-- Envers đã lưu đầy đủ lịch sử mọi thay đổi, kể cả bulk/native SQL.
-- Xóa cứng khỏi bảng chính đồng nghĩa mọi thông tin nhận dạng cá nhân đã biến mất khỏi audit tables, backups, search indexes và external systems.
+- You can restore it via `EntityManager.persist()` as a new entity.
+- Unique keys, foreign keys, and collection associations remain compatible.
+- Admin queries can view hidden records through the same ordinary repository.
+- Hibernate caches and other nodes automatically learn a row was restored via SQL outside the ORM.
+- Data can be kept forever regardless of privacy laws, retention periods, legal holds, or permanent erasure requests.
+- Envers captured complete history for every change, including bulk/native SQL.
+- Hard-deleting from the main table means all PII vanished from audit tables, backups, search indexes, and external systems.
 
-Vì vậy cần thiết kế rõ **vòng đời dữ liệu**:
+Therefore, you must explicitly design the **data lifecycle**:
 
 ```text
                CREATE
@@ -20,7 +20,7 @@ Vì vậy cần thiết kế rõ **vòng đời dữ liệu**:
                  v
         +----------------+
         | ACTIVE         |
-        | Đang sử dụng   |
+        | In active use  |
         +----------------+
           |            ^
    soft delete          | restore
@@ -28,53 +28,53 @@ Vì vậy cần thiết kế rõ **vòng đời dữ liệu**:
           v            |
         +----------------+
         | SOFT_DELETED   |
-        | Bị ẩn          |
+        | Hidden         |
         +----------------+
           |
-          | hết retention + được phép purge
+          | retention expired + eligible for purge
           v
         +----------------+
         | PURGED         |
-        | Xóa vĩnh viễn  |
+        | Hard deleted   |
         +----------------+
 ```
 
-Một số hệ thống có thêm `PENDING_DELETION`, `ARCHIVED`, `LEGAL_HOLD`, `ANONYMIZED`, `RESTORE_REQUESTED` hoặc `PURGE_FAILED`. Những trạng thái này không nhất thiết đều là cột của cùng một bảng, nhưng cần được diễn đạt trong domain, API và vận hành.
+Some systems add `PENDING_DELETION`, `ARCHIVED`, `LEGAL_HOLD`, `ANONYMIZED`, `RESTORE_REQUESTED`, or `PURGE_FAILED`. These states do not necessarily live in one column of one table, yet must be represented clearly in the domain, APIs, and operations.
 
-Bài học sẽ đi từ Hibernate `@SoftDelete`, bộ lọc `@SQLRestriction`/`@Filter`, cách khôi phục qua thao tác có kiểm soát, cách hard delete theo chính sách retention, giữ lịch sử Envers và dữ liệu audit, đến khóa ngoại, unique constraints, concurrency, multi-tenant security, cache, transactional outbox, migrations và integration tests.
+This lesson spans Hibernate `@SoftDelete`, `@SQLRestriction`/`@Filter` filters, controlled restoration, retention-driven hard deletion, Envers history retention and audit data, foreign keys, unique constraints, concurrency, multi-tenant security, caching, transactional outbox, migrations, and integration tests.
 
-## 1. Phân biệt các hành động nghiệp vụ
+## 1. Distinguishing Business Actions
 
-| Hành động | Ý định | Hàng trong bảng chính | Truy vấn thông thường | Có thể phục hồi? |
+| Action | Intent | Row in main table | Normal queries | Recoverable? |
 | --- | --- | --- | --- | --- |
-| Deactivate | Tạm ngừng cho phép sử dụng | Còn | Có thể vẫn hiển thị tùy policy | Thường có |
-| Soft delete | Ẩn khỏi nghiệp vụ đang hoạt động | Còn, được đánh dấu | Thường bị loại | Có thể, nếu đủ điều kiện |
-| Archive | Chuyển sang lưu trữ ít truy cập | Còn hoặc được chuyển kho | Thường không hiện trong màn hình chính | Tùy chính sách |
-| Anonymize | Loại/biến đổi dữ liệu nhận dạng | Có thể còn record không còn PII | Tùy | Không nhất thiết đảo ngược được |
-| Hard delete / purge | Xóa vật lý dữ liệu thuộc phạm vi purge | Hàng đã bị DELETE | Không còn | Không bảo đảm, trừ backup theo policy |
-| Legal hold | Tạm giữ không cho purge do yêu cầu hợp lệ | Thường còn hoặc lưu ở kho kiểm soát | Có thể bị ẩn | Theo quy trình |
+| Deactivate | Temporarily suspend usage | Present | May still show depending on policy | Usually yes |
+| Soft delete | Hide from active business operations | Present, marked | Usually excluded | Yes, if eligible |
+| Archive | Move to cold/low-access storage | Present or moved to archive store | Usually absent from main screens | Depends on policy |
+| Anonymize | Strip/transform identifying data | Record may remain without PII | Varies | Not necessarily reversible |
+| Hard delete / purge | Physically remove data in purge scope | Row is DELETED | Gone | Not guaranteed, aside from policy backups |
+| Legal hold | Prevent purging due to valid mandate | Usually kept or stored in controlled store | May be hidden | Per workflow |
 
-**Soft delete là một trạng thái nhìn thấy của bản ghi, không phải một quyền được giữ dữ liệu vô thời hạn.** Một record bị ẩn vẫn cần được quản lý về security, retention, backup và trách nhiệm với dữ liệu.
+**Soft delete is a visibility state of a record, not a license to retain data indefinitely.** A hidden record still requires security, retention, backup, and data-governance management.
 
-### 1.1. “Restore” là thao tác miền nghiệp vụ, không phải SQL toggle tùy ý
+### 1.1. "Restore" Is a Domain Operation, Not an Arbitrary SQL Toggle
 
-Khi khôi phục đơn hàng, tài khoản hoặc tài liệu, ứng dụng có thể phải kiểm tra:
+When restoring an order, account, or document, the application may need to verify:
 
-- Người yêu cầu có quyền restore không?
-- Bản ghi có thực sự ở trạng thái soft-deleted không?
-- Thời hạn cho phép khôi phục còn hiệu lực không?
-- Customer/organization cha có còn hoạt động không?
-- Unique key (email, slug, external ID) có bị người khác chiếm không?
-- Các bản ghi con, liên kết và file có được khôi phục cùng không?
-- Dữ liệu đã bị anonymize/purged một phần chưa?
-- Có legal hold, fraud restriction hoặc compliance rule ngăn restore không?
-- Các search indexes/caches/materialized views được đồng bộ khi nào?
+- Does the requester have permission to restore?
+- Is the record actually in a soft-deleted state?
+- Is the restoration window still open?
+- Is the parent Customer/organization still active?
+- Have unique keys (email, slug, external ID) been claimed by someone else?
+- Should child records, links, and files be restored alongside it?
+- Was the data partially anonymized or purged?
+- Does any legal hold, fraud flag, or compliance rule block restoration?
+- When are search indexes, caches, and materialized views resynchronized?
 
-Việc update một flag chỉ là một bước trong quy trình đó.
+Updating a flag is only one step inside that workflow.
 
-## 2. Ví dụ domain: Customer và Document
+## 2. Domain Example: `Customer` and `Document`
 
-Ta giả định ứng dụng lưu khách hàng và tài liệu.
+Assume an application storing customers and documents:
 
 ```sql
 CREATE TABLE customers (
@@ -103,9 +103,9 @@ CREATE TABLE documents (
 );
 ```
 
-Đây là PostgreSQL-style DDL minh họa. Cột `deleted_at` có thể do ứng dụng quản lý riêng hoặc do một Hibernate soft-delete timestamp strategy phù hợp quản lý. **Không cấu hình hai cơ chế cùng ghi một indicator mà chưa có contract rõ ràng.**
+This is illustrative PostgreSQL-style DDL. `deleted_at` can be managed separately by the application or by a compatible Hibernate soft-delete timestamp strategy. **Never configure two mechanisms writing the same indicator without an explicit contract.**
 
-Với PostgreSQL, nếu email chỉ cần duy nhất trong **các customer đang hoạt động**:
+In PostgreSQL, if email only needs to be unique across **active customers**:
 
 ```sql
 CREATE UNIQUE INDEX uk_customers_active_email
@@ -113,13 +113,13 @@ ON customers (tenant_id, lower(email))
 WHERE deleted = FALSE;
 ```
 
-Index này cho phép hai rows cùng email nếu ít nhất một row đã soft-deleted, nhưng chính điều đó tạo ra **xung đột khi restore**. Phần sau sẽ phân tích.
+This index allows two rows with the same email as long as at least one is soft-deleted—which directly creates **conflicts during restoration**, analyzed later.
 
-Trong mô hình multi-tenant này, mọi native SQL/admin job phải lọc `tenant_id` đúng. Không dựa riêng vào ID nếu policy/DB model cho phép ID trùng giữa tenants.
+In this multi-tenant model, every native SQL/admin job must filter `tenant_id` accurately. Never rely solely on `id` if the DB model/policy permits duplicate IDs across tenants.
 
-## 3. Hibernate `@SoftDelete`: cơ chế first-class
+## 3. Hibernate `@SoftDelete`: First-Class Mechanism
 
-Hibernate ORM từ dòng 6.4 cung cấp annotation `org.hibernate.annotations.SoftDelete` cho soft deletion. Ví dụ sử dụng chiến lược cờ `deleted`:
+Starting in Hibernate ORM 6.4, `org.hibernate.annotations.SoftDelete` supports soft deletion directly. Example using a `deleted` flag strategy:
 
 ```java
 import jakarta.persistence.*;
@@ -155,9 +155,9 @@ public class Customer {
 }
 ```
 
-Khi ứng dụng gọi `em.remove(customer)` trên entity được quản lý, Hibernate với mapping `@SoftDelete` xử lý soft-delete semantics thay vì xóa vật lý row entity theo luồng bình thường.
+When calling `em.remove(customer)` on a managed entity, Hibernate with `@SoftDelete` applies soft-delete semantics instead of physically deleting the row in normal flows.
 
-Về ý tưởng, SQL sẽ giống:
+Conceptually, the SQL looks like:
 
 ```sql
 UPDATE customers
@@ -165,18 +165,18 @@ SET deleted = TRUE
 WHERE id = ? AND deleted = FALSE;
 ```
 
-**Đây là SQL mô phỏng**, không phải một lời hứa về câu SQL chính xác. Hibernate có thể bổ sung predicates/version/tenant handling hoặc dùng cú pháp khác theo mapping, dialect và version.
+**This is simulated SQL**, not a promise of exact statement text. Hibernate may add predicates/version/tenant handling or use different syntax depending on mapping, dialect, and version.
 
-Các truy vấn Hibernate thông thường tới entity này được cấu hình để không trả những rows đã đánh dấu deleted.
+Ordinary Hibernate queries against this entity are configured to omit rows marked deleted.
 
-### 3.1. `SoftDeleteType.DELETED` và `SoftDeleteType.ACTIVE`
+### 3.1. `SoftDeleteType.DELETED` and `SoftDeleteType.ACTIVE`
 
-| Strategy | Ý nghĩa `true` | Ý nghĩa `false` | Tên cột mặc định thường dùng |
+| Strategy | Meaning of `true` | Meaning of `false` | Typical default column |
 | --- | --- | --- | --- |
-| `DELETED` | Đã xóa | Còn hoạt động | `deleted` |
-| `ACTIVE` | Còn hoạt động | Đã xóa | `active` |
+| `DELETED` | Deleted | Active | `deleted` |
+| `ACTIVE` | Active | Deleted | `active` |
 
-Ví dụ:
+Example:
 
 ```java
 @SoftDelete(
@@ -189,11 +189,11 @@ public class Account {
 }
 ```
 
-Không đảo ngược boolean tùy hứng. Nếu schema legacy có `is_active = 1`, dùng ACTIVE strategy/converter thích hợp thay vì coi đó là DELETED flag.
+Never invert booleans arbitrarily. If a legacy schema has `is_active = 1`, use the `ACTIVE` strategy and an appropriate converter rather than treating it as a `DELETED` flag.
 
-### 3.2. Converter và SQL type
+### 3.2. Converters and SQL Types
 
-Có thể khai báo converter:
+A converter can be declared:
 
 ```java
 @SoftDelete(
@@ -202,13 +202,13 @@ Có thể khai báo converter:
 )
 ```
 
-Converter ở đây biểu diễn boolean soft-delete indicator thành `'Y'`/`'N'` theo Hibernate/JPA converter, không phải chỗ để nhét logic kiểm tra quyền hoặc thời hạn lưu trữ.
+Here the converter maps the boolean soft-delete indicator to `'Y'`/`'N'` per Hibernate/JPA converters—it is not a place to embed permission checks or retention deadlines.
 
-Nếu DB column là `CHAR(1)`, DDL/constraints cần khớp converter; nếu DB dùng native boolean thì không cần converter.
+If the DB column is `CHAR(1)`, DDL/constraints must match the converter; if the DB uses native boolean, no converter is needed.
 
-## 4. Timestamp strategy ở các Hibernate versions mới
+## 4. Timestamp Strategy in Newer Hibernate Versions
 
-Hibernate ORM 7.1+ có `SoftDeleteType.TIMESTAMP` cho soft-delete marker dạng thời điểm:
+Hibernate ORM 7.1+ introduces `SoftDeleteType.TIMESTAMP` for a timestamp-based soft-delete marker:
 
 ```java
 @SoftDelete(
@@ -222,18 +222,18 @@ public class Customer {
 }
 ```
 
-Theo chiến lược này, khái niệm thường là:
+Under this strategy, the concept is typically:
 
-- `deleted_at IS NULL`: đang hoạt động.
-- `deleted_at IS NOT NULL`: đã xóa mềm, với thời điểm xóa.
+- `deleted_at IS NULL`: active.
+- `deleted_at IS NOT NULL`: soft-deleted, storing the deletion timestamp.
 
-Điểm lợi: cùng một indicator cho biết **cả trạng thái và thời điểm**, hữu ích khi xác định các candidates đến hạn purge.
+Advantage: a single indicator captures **both status and timestamp**, helpful when identifying rows eligible for purge.
 
-### 4.1. Không dùng boolean converter với TIMESTAMP
+### 4.1. Do Not Use Boolean Converters with `TIMESTAMP`
 
-Javadoc Hibernate nói `converter` chỉ hợp lệ với `DELETED` hoặc `ACTIVE`; kết hợp converter với `TIMESTAMP` không được hỗ trợ.
+Hibernate Javadoc states `converter` is valid only with `DELETED` or `ACTIVE`; combining a converter with `TIMESTAMP` is unsupported.
 
-Do đó, ví dụ sau **không hợp lệ** theo contract:
+Hence, the following is **invalid** under the API contract:
 
 ```java
 @SoftDelete(
@@ -242,27 +242,27 @@ Do đó, ví dụ sau **không hợp lệ** theo contract:
 )
 ```
 
-### 4.2. Phạm vi phiên bản
+### 4.2. Version Scope
 
-`@SoftDelete` đã có trong Hibernate 6.4, nhưng **không giả định mọi 6.x có TIMESTAMP strategy**. Cần kiểm tra `SoftDeleteType` Javadoc của đúng version.
+`@SoftDelete` arrived in Hibernate 6.4, yet **do not assume every 6.x release has the `TIMESTAMP` strategy**. Check the `SoftDeleteType` Javadoc for your exact version.
 
-Nếu đang ở Hibernate 6.4/6.5 và muốn `deleted_at`, có thể chọn cơ chế manual soft-delete hoặc bảng tombstone riêng thay vì copy annotation TIMESTAMP từ Hibernate mới rồi gặp compile error.
+If running Hibernate 6.4/6.5 and needing `deleted_at`, choose manual soft delete or a separate tombstone table rather than copying the `TIMESTAMP` annotation from newer Hibernate and hitting compile errors.
 
-### 4.3. Nguồn timestamp phải thống nhất
+### 4.3. Timestamp Source Must Be Consistent
 
-Nếu thời điểm xóa dùng để bắt đầu retention, cần xác định:
+When the deletion timestamp starts a retention clock, determine:
 
-- Timestamp lấy từ DB clock hay application clock?
-- Timezone/precision của cột.
-- Time of user request, time of transaction commit hay time of SQL execution?
-- Nếu transaction rollback, timestamp có tồn tại không?
-- Có đồng nhất với các timestamps trong audit/outbox không?
+- Does the timestamp come from the DB clock or application clock?
+- Column timezone and precision.
+- Time of user request, transaction commit, or SQL execution?
+- If the transaction rolls back, does the timestamp stay?
+- Does it align with timestamps in audit/outbox tables?
 
-Không suy `deleted_at` nhất thiết đúng chính xác thời gian commit đến từng microsecond nếu implementation không cam kết điều đó.
+Do not assume `deleted_at` matches exact commit time down to the microsecond if the implementation does not guarantee it.
 
-## 5. Cách làm legacy: cờ deleted và SQL restriction
+## 5. Legacy Approach: `deleted` Flag and SQL Restriction
 
-Một số dự án đã triển khai trước khi `@SoftDelete` xuất hiện:
+Projects built before `@SoftDelete` often used:
 
 ```java
 import org.hibernate.annotations.SQLDelete;
@@ -284,32 +284,32 @@ public class Customer {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@SQLDelete` thay SQL DELETE Hibernate sinh trong một số đường ORM remove bằng SQL UPDATE.
-- `@SQLRestriction` chèn predicate cố định để ẩn rows đã xóa khi load phù hợp.
-- `@SQLRestriction` là một biểu thức SQL cố định, **không bật/tắt theo admin request**.
-- Custom SQL `@SQLDelete` đòi hỏi bind parameter/identifier/version ordering phù hợp mapping/provider; đoạn trên chỉ là mẫu cho entity đơn giản và không thể sao chép nguyên xi cho composite ID/@Version.
+- `@SQLDelete` replaces Hibernate's generated SQL DELETE on certain ORM remove paths with a SQL UPDATE.
+- `@SQLRestriction` injects a fixed predicate hiding deleted rows on eligible loads.
+- `@SQLRestriction` is a fixed SQL expression that **cannot be toggled per admin request**.
+- Custom `@SQLDelete` SQL requires bind parameter/identifier/version ordering matching your mapping/provider; the snippet above is for a simple entity and cannot be copied verbatim for composite IDs/`@Version`.
 
-**Không gắn đồng thời `@SoftDelete` first-class và custom `@SQLDelete` cho cùng entity khi chưa hiểu interaction**; chọn một cơ chế sở hữu delete semantics.
+**Never combine first-class `@SoftDelete` and custom `@SQLDelete` on the same entity without understanding their interaction**; pick one mechanism to own delete semantics.
 
-### 5.1. Legacy SQL delete dễ sai với optimistic locking
+### 5.1. Legacy Custom SQL Delete Easily Breaks Optimistic Locking
 
-Nếu entity có `@Version`, custom `@SQLDelete(sql=...)` phải xử lý version column và parameter positions đúng theo Hibernate version. Một SQL thiếu version check có thể xóa mềm row đã được transaction khác sửa mà không phát hiện conflict.
+If an entity has `@Version`, custom `@SQLDelete(sql=...)` must handle the version column and parameter positions per your Hibernate version. Omitting the version check can soft-delete a row modified concurrently by another transaction without detecting the conflict.
 
-Dùng built-in `@SoftDelete` khi phù hợp, hoặc viết integration test xác minh stale version không thể xóa nhầm.
+Use built-in `@SoftDelete` where appropriate, or write integration tests verifying stale versions cannot delete mistakenly.
 
-## 6. `@Filter` và `@SQLRestriction` có cùng công dụng không?
+## 6. Do `@Filter` and `@SQLRestriction` Serve the Same Purpose?
 
-Không.
+No.
 
-`@SQLRestriction` áp SQL predicate tĩnh và không thể disable theo request:
+`@SQLRestriction` applies a static SQL predicate that cannot be disabled per request:
 
 ```java
 @SQLRestriction("deleted = false")
 ```
 
-Hibernate `@Filter` có thể bật/tắt trong Session và nhận parameters theo mapping:
+Hibernate `@Filter` can be enabled/disabled per Session and accepts parameters per mapping:
 
 ```java
 @FilterDef(name = "tenantVisibility")
@@ -319,35 +319,35 @@ Hibernate `@Filter` có thể bật/tắt trong Session và nhận parameters th
 )
 ```
 
-Phần khai báo tham số trong `@FilterDef` cần viết đúng theo Hibernate version, ví dụ `@ParamDef(name="tenantId", type=Long.class)` ở các phiên bản hiện đại.
+Parameter declarations in `@FilterDef` must follow your Hibernate version, such as `@ParamDef(name="tenantId", type=Long.class)` in modern versions.
 
-Một ví dụ kết hợp tenant filter và deleted filter cần test kỹ với:
-- Load by identifier (`find/getReference`).
+Combining a tenant filter with a deleted filter requires thorough testing across:
+- Load by identifier (`find`/`getReference`).
 - Eager/lazy to-one associations.
 - Collection initialization.
 - Native queries.
 - Current Persistence Context.
-- Query cache.
+- Query caches.
 
-Không giả định mọi version Hibernate luôn áp filters giống nhau cho mọi load path. Không dùng toggle filter như một cơ chế authorization duy nhất.
+Never assume all Hibernate versions apply filters identically across every load path. Never use filter toggling as the sole authorization mechanism.
 
-### 6.1. Khi nào cần admin thấy cả deleted rows?
+### 6.1. When Admins Need to See Deleted Rows Too
 
-Nếu dùng `@SoftDelete` hoặc `@SQLRestriction` tĩnh, một repository/entity query thông thường không được thiết kế như một “includeDeleted=true” toggle dễ dàng.
+With `@SoftDelete` or static `@SQLRestriction`, normal repositories/entity queries are not designed as an easy `includeDeleted=true` toggle.
 
-Các hướng phù hợp hơn:
+Better approaches:
 
-- Một native SQL/admin JDBC repository có truy vấn và authorization tường minh.
-- Một read-only projection/DTO từ bảng thực cho chức năng quản trị.
-- Một persistence model riêng có visibility rules được thiết kế rõ.
-- Một database view dùng cho màn hình quản trị và được bảo vệ.
-- Một dynamic filter design từ đầu, nếu support/admin toggle là use case chủ đạo, sau khi kiểm thử mọi load path.
+- A native SQL/admin JDBC repository with explicit queries and authorization.
+- A read-only projection/DTO from the real table for admin functions.
+- A dedicated persistence model with explicitly designed visibility rules.
+- A secured database view for admin screens.
+- A dynamic filter design from the start if admin/support toggling is a primary use case, verified across all load paths.
 
-Đừng cố disable một predicate tĩnh bằng cách `session.disableFilter("deleted")` nếu predicate đó đến từ `@SQLRestriction` hoặc built-in `@SoftDelete`, vì chúng không phải một dynamic filter cùng tên.
+Never try to disable a static predicate via `session.disableFilter("deleted")` when the predicate comes from `@SQLRestriction` or built-in `@SoftDelete`, because those are not dynamic filters with that name.
 
-## 7. `EntityManager.remove()` không phải API khôi phục
+## 7. `EntityManager.remove()` Is Not a Restoration API
 
-Luồng Hibernate:
+Hibernate flow:
 
 ```java
 Customer customer = em.find(Customer.class, 42L);
@@ -356,46 +356,46 @@ em.remove(customer);
 em.flush();
 ```
 
-Với `@SoftDelete`, row có thể còn trong DB với marker deleted, nhưng ở ORM level entity đã đi qua lifecycle remove.
+With `@SoftDelete`, the row stays in the DB with a deleted marker, yet at the ORM level the entity went through the remove lifecycle.
 
-Sau commit, các thao tác:
+After commit:
 
 ```java
 em.find(Customer.class, 42L);
 ```
 
-trong một EntityManager mới thông thường **không nhìn thấy** row bị soft-deleted.
+in a fresh EntityManager normally **cannot see** the soft-deleted row.
 
-Không có một JPA API chuẩn kiểu:
+There is no standard JPA API like:
 
 ```java
-em.restore(customer); // Không tồn tại trong EntityManager chuẩn.
+em.restore(customer); // Does not exist on standard EntityManager.
 ```
 
-Và thao tác:
+And calling:
 
 ```java
 em.persist(customer);
 ```
 
-trên một object đã có ID không phải một công cụ undelete. Nó có thể bị coi là detached, bị từ chối, hoặc cố INSERT trùng primary key tùy lifecycle/config.
+on an object already holding an ID is not an undelete tool. It may be treated as detached, rejected, or attempt a duplicate primary-key INSERT depending on lifecycle/config.
 
-### 7.1. Vì sao restore khó hơn soft delete?
+### 7.1. Why Is Restoration Harder Than Soft Delete?
 
-ORM `remove()` đã chuyển object lifecycle sang removed; entity không còn được các normal entity queries nhìn thấy. Để phục hồi bạn cần một đường truy cập **dữ liệu bị ẩn**, xác minh điều kiện nghiệp vụ rồi thực hiện UPDATE.
+ORM `remove()` transitioned the object lifecycle to removed; the entity is no longer visible to ordinary entity queries. To restore, you need an access path to **hidden data**, validate business preconditions, and execute an UPDATE.
 
-Không nên đơn giản dựng một entity mới có cùng primary key và `merge()`, vì:
-- Row vật lý có thể vẫn tồn tại.
-- Mapping soft-delete lọc row đó khỏi load.
-- `merge()` có thể cố insert hoặc ném exception theo provider behavior.
-- Cascades có thể làm thay đổi graph không dự kiến.
-- Query/collection cache và version chưa được xử lý.
+Do not simply construct a new entity with the same primary key and call `merge()`, because:
+- The physical row may still exist.
+- The soft-delete mapping filters that row out of loads.
+- `merge()` may attempt an insert or throw exceptions depending on provider behavior.
+- Cascades may mutate the object graph unexpectedly.
+- Query/collection caches and versions remain unhandled.
 
-Hãy thiết kế thao tác restore tường minh thay vì dựa vào state transitions ngầm của ORM.
+Design explicit restoration operations instead of relying on implicit ORM state transitions.
 
-## 8. Khôi phục bằng UPDATE có điều kiện
+## 8. Restoring via Conditional UPDATE
 
-Với schema boolean `deleted` và `@Version`, một restore command có thể là native SQL:
+With a boolean `deleted` schema and `@Version`, a restore command can be native SQL:
 
 ```sql
 UPDATE customers
@@ -409,21 +409,21 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-Nếu affected row count = 1, restore đã cập nhật DB row trong transaction hiện tại.
+If affected row count = 1, the restore updated the DB row within the current transaction.
 
-Nếu count = 0, có thể do:
-- Không tồn tại row.
-- Sai tenant.
-- Row chưa bị xóa mềm.
-- Version stale.
-- Row đã purge.
-- Ràng buộc/row-level security ngăn update.
+If count = 0, reasons may include:
+- Row does not exist.
+- Wrong tenant.
+- Row was not soft-deleted.
+- Stale version.
+- Row already purged.
+- Constraints or row-level security blocked the update.
 
-**Không suy ra một nguyên nhân duy nhất chỉ từ `0`**. API có thể trả kết quả bảo mật trung tính `NOT_FOUND_OR_CONFLICT`, rồi chỉ internal audit log mới ghi chi tiết phù hợp.
+**Never infer a single cause solely from `0`.** The API can return a security-neutral `NOT_FOUND_OR_CONFLICT`, logging specifics only to internal audit logs.
 
-### 8.1. Code mẫu với JDBC
+### 8.1. Sample Code with JDBC
 
-Đường quản trị có thể dùng JDBC tường minh:
+An admin path can use explicit JDBC:
 
 ```java
 import javax.sql.DataSource;
@@ -469,13 +469,13 @@ public final class CustomerRestoreDao {
 }
 ```
 
-Đây là **DAO minh họa phần SQL**, không phải toàn bộ restore service production: transaction manager, permissions, cache invalidation và domain checks phải được thiết kế bên ngoài.
+This is a **DAO illustrating only the SQL portion**, not a complete production restore service: transaction management, permissions, cache invalidation, and domain checks must live outside it.
 
-Trong Spring-managed transaction, thường nên dùng `JdbcTemplate`/`NamedParameterJdbcTemplate` gắn cùng `DataSource` và transaction manager để đảm bảo UPDATE cùng transaction với audit/outbox. Đoạn sử dụng `dataSource.getConnection()` trực tiếp không tự đảm bảo cùng transaction Spring/JPA nếu hệ thống chưa tích hợp quản lý connection thích hợp.
+Inside Spring-managed transactions, prefer `JdbcTemplate`/`NamedParameterJdbcTemplate` bound to the same `DataSource` and transaction manager so the UPDATE participates in the same transaction as audits/outbox writes. Calling `dataSource.getConnection()` directly does not automatically enlist in Spring/JPA transactions without proper connection integration.
 
-### 8.2. Timestamp strategy
+### 8.2. Timestamp Strategy
 
-Nếu dùng `@SoftDelete(strategy=TIMESTAMP, columnName="deleted_at")`, update sẽ tập trung vào:
+When using `@SoftDelete(strategy=TIMESTAMP, columnName="deleted_at")`, the update focuses on:
 
 ```sql
 UPDATE customers
@@ -487,11 +487,11 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-Ví dụ boolean và timestamp ở hai phần **không nên được áp máy móc cùng lúc**. Chọn một indicator semantics cho entity thực tế.
+The boolean and timestamp examples in these two sections **must not be mixed blindly**. Choose one indicator semantic for the actual entity.
 
-## 9. Kiểm tra điều kiện trước khi restore
+## 9. Pre-Restore Validation Checks
 
-Một workflow đáng tin cậy:
+A reliable workflow:
 
 ```text
 RESTORE request
@@ -500,7 +500,7 @@ RESTORE request
 Authorize actor + tenant
       |
       v
-Load deleted row qua admin access path
+Load deleted row via admin access path
       |
       v
 Check deleted state, age, legal holds, purge status
@@ -521,17 +521,17 @@ COMMIT
 Invalidate/reindex/publish
 ```
 
-Không chỉ chạy:
+Never run just:
 
 ```sql
 UPDATE customers SET deleted = false WHERE id = ?;
 ```
 
-vì bỏ qua tenant, version, authorization và concurrency.
+because it skips tenant, version, authorization, and concurrency checks.
 
-### 9.1. Validate trong transaction không thay unique constraints
+### 9.1. In-Transaction Validation Does Not Replace Unique Constraints
 
-Một service có thể check:
+A service might check:
 
 ```sql
 SELECT COUNT(*)
@@ -541,20 +541,20 @@ WHERE tenant_id = ?
   AND deleted = false;
 ```
 
-rồi cho restore. Nhưng concurrent transaction khác có thể INSERT cùng email ngay sau check.
+before allowing restore. Yet another concurrent transaction can INSERT the same email right after that check.
 
-Database UNIQUE index vẫn phải đóng vai trò bảo vệ cuối cùng. Service bắt unique violation và trả conflict phù hợp, không gán responsibility chỉ cho pre-check.
+The database `UNIQUE` index must still serve as the final guardian. The service catches unique violations and returns an appropriate conflict rather than trusting prechecks alone.
 
-## 10. Unique constraint khi một bản ghi được khôi phục
+## 10. Unique Constraints When a Record Is Restored
 
-Giả sử:
+Suppose:
 
 ```text
 Customer#42: email=an@example.org, deleted=true
 Customer#99: email=an@example.org, deleted=false
 ```
 
-Với partial unique index:
+With a partial unique index:
 
 ```sql
 CREATE UNIQUE INDEX uk_active_email
@@ -562,64 +562,64 @@ ON customers (tenant_id, lower(email))
 WHERE deleted = FALSE;
 ```
 
-Cả hai row đang cùng tồn tại hợp lệ. Nhưng:
+both rows currently coexist validly. However:
 
 ```sql
 UPDATE customers SET deleted = FALSE WHERE id = 42;
 ```
 
-sẽ vi phạm uniqueness.
+violates uniqueness.
 
-Một restore API phải có policy rõ:
-- Từ chối restore và yêu cầu đổi email trước.
-- Restore ở trạng thái `PENDING_REVIEW`, chưa kích hoạt identity/email cũ.
-- Chuyển conflict sang manual resolution.
-- Cấp email mới sau xác minh ownership.
-- Không merge hai customer identities tự động.
+A restore API needs an explicit policy:
+- Reject the restore and require changing the email first.
+- Restore into `PENDING_REVIEW` status without activating the old identity/email yet.
+- Route conflicts to manual resolution.
+- Assign a new email after ownership verification.
+- Never merge two customer identities automatically.
 
-### 10.1. Global unique có đánh đổi khác
+### 10.1. Global Uniqueness Has a Different Trade-Off
 
-Nếu database dùng:
+If the database enforces:
 
 ```sql
 UNIQUE (tenant_id, email)
 ```
 
-bao gồm cả deleted rows, email của bản ghi đã xóa không thể được tái sử dụng. Điều này hỗ trợ restore đơn giản hơn nhưng có thể không phù hợp sản phẩm cho phép đăng ký lại email.
+across deleted rows too, a deleted record's email can never be reused. That simplifies restoration yet may clash with products allowing email re-registration.
 
-Không có lựa chọn luôn đúng; hãy xác định nghĩa business của “xóa” và “tái sử dụng identity”.
+Neither choice is universally right; define the business meaning of "delete" and "identity reuse".
 
-### 10.2. Unique composite với deleted flag chưa chắc đúng
+### 10.2. Composite Unique with a Deleted Flag Is Often Insufficient
 
-Thiết kế:
+A design:
 
 ```sql
 UNIQUE (tenant_id, email, deleted)
 ```
 
-chỉ cho phép tối đa **một** bản ghi deleted có cùng email. Nếu lịch sử có nhiều lần tạo/xóa cùng email, constraint này có thể không đáp ứng.
+permits at most **one** deleted record per email. If history involves creating and deleting the same email multiple times, this constraint breaks.
 
-Partial unique index cho active rows thường diễn đạt intent rõ hơn trên PostgreSQL. Với DBMS khác, có thể cần generated column, functional index hoặc pattern tương ứng.
+A partial unique index for active rows usually expresses intent far more cleanly on PostgreSQL. On other DBMSs, use generated columns, functional indexes, or matching patterns.
 
-## 11. Cạnh tranh giữa restore, delete và update
+## 11. Concurrency Between Restore, Delete, and Update
 
-Hai requests:
+Two requests:
 
 ```text
 T1: restore Customer#42
 T2: purge Customer#42
 ```
 
-Hoặc:
+Or:
 
 ```text
 T1: restore Customer#42
 T2: rename Customer#42 / change email
 ```
 
-Nếu các SQL thiếu điều kiện trạng thái/version, transaction kết thúc sau có thể ghi đè ý nghĩa thao tác trước.
+If SQL statements lack state/version preconditions, whichever transaction finishes last can overwrite the intent of the earlier operation.
 
-Một conditional restore:
+A conditional restore:
 
 ```sql
 UPDATE customers
@@ -629,42 +629,42 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-mang tính **compare-and-set**. Kết quả affected count giúp phát hiện xung đột.
+acts as **compare-and-set**. The affected row count detects conflicts.
 
-Purge cũng nên dùng state/retention/hold conditions trong cùng transaction, thay vì chỉ check trước rồi DELETE vô điều kiện.
+Purging should also evaluate state/retention/hold conditions inside the same transaction rather than checking earlier and issuing an unconditional DELETE.
 
-### 11.1. Pessimistic locking có phù hợp?
+### 11.1. When Does Pessimistic Locking Fit?
 
-Có thể dùng `SELECT ... FOR UPDATE` trên row bị ẩn qua native SQL/admin repository khi cần serialize restore/purge quyết định phức tạp. Nhưng:
-- Query phải lock đúng DB row và transaction.
-- Không giữ lock trong thời gian gọi network service.
-- Deadlock/timeout vẫn có thể xảy ra.
-- Lock không thay DB unique constraints.
+You can use `SELECT ... FOR UPDATE` on hidden rows via native SQL/admin repositories when complex restore/purge decisions must be serialized. However:
+- The query must lock the exact DB row and transaction.
+- Never hold locks across network service calls.
+- Deadlocks and timeouts can still occur.
+- Locks do not replace DB unique constraints.
 
-Nếu workflow đơn giản, conditional UPDATE + unique index + optimistic version thường đủ và dễ mở rộng hơn.
+For simpler workflows, conditional UPDATEs + unique indexes + optimistic versions are usually sufficient and scale better.
 
-## 12. Persistence Context và cache sau restore
+## 12. Persistence Context and Caches After Restoration
 
-Một request có thể đã load Customer trước khi người khác soft delete/restore. `EntityManager` giữ identity map (L1) cho entity đang managed.
+A request may have loaded Customer before someone else soft-deleted/restored it. `EntityManager` keeps an L1 identity map of managed entities.
 
-Nếu restore bằng native/JDBC SQL:
+If restoration runs via native/JDBC SQL:
 
 ```java
 jdbcTemplate.update("UPDATE customers SET deleted = FALSE ...");
 ```
 
-Hibernate **không tự gọi entity lifecycle setters/dirty checking** cho object đã load, và một EntityManager cũ có thể giữ state không đúng với database mới.
+Hibernate **does not automatically invoke entity lifecycle setters/dirty checking** on already-loaded objects, and an older EntityManager may hold state out of sync with the updated database.
 
-Sau khi thao tác hoàn tất:
-- Với context còn pending changes, quyết định flush trước clear.
-- `em.clear()` detach managed entities trong **context đó**.
-- `em.refresh()` chỉ dùng khi entity có thể load hợp lệ và semantics phù hợp.
-- Đóng/mở EntityManager mới giúp tách identity map.
-- Cache cấp hai và query cache cần được xem xét riêng.
+After the operation completes:
+- If the context holds pending changes, decide whether to flush before clearing.
+- `em.clear()` detaches managed entities in **that context**.
+- `em.refresh()` should only be used when the entity can validly load and semantics fit.
+- Closing/opening a fresh EntityManager isolates the identity map.
+- Second-level cache and query cache must be handled separately.
 
-### 12.1. `Cache.evict` theo ID
+### 12.1. `Cache.evict` by ID
 
-Với Hibernate L2 caching:
+With Hibernate L2 caching:
 
 ```java
 EntityManagerFactory emf = ...;
@@ -672,70 +672,70 @@ EntityManagerFactory emf = ...;
 emf.getCache().evict(Customer.class, customerId);
 ```
 
-Evict theo ID hẹp hơn `emf.getCache().evictAll()`.
+Evicting by ID is narrower than `emf.getCache().evictAll()`.
 
-Nếu documents/collections có cache association membership hoặc query cache kết quả đếm customers active, cần invalidation đúng dependencies.
+If documents/collections cache association memberships or query caches store active customer counts, invalidate all dependent regions properly.
 
-Một native SQL đi qua Hibernate có thể kích hoạt broad invalidation/synchronized query-space logic tùy API/version. JDBC từ process khác **không tự báo Hibernate**. Không giả định một API xóa một entity key đã giải quyết toàn bộ search cache/HTTP cache/distributed nodes.
+Native SQL executed through Hibernate may trigger broad invalidation/query-space synchronization depending on API/version. JDBC from another process **never automatically notifies Hibernate**. Never assume evicting one entity key clears search caches, HTTP caches, or distributed nodes.
 
-### 12.2. Tác động multi-node
+### 12.2. Multi-Node Impact
 
-Node A restore row và evict L2 local. Node B vẫn có local cached result cũ nếu không có invalidation propagation. Dùng shared coherent cache, event fanout hoặc TTL hợp lý, và kiểm thử read-after-write theo consistency policy.
+Node A restores a row and evicts local L2. Node B still serves stale local cache entries without invalidation propagation. Use a shared coherent cache, event fanout, or appropriate TTLs, and test read-after-write under your consistency policy.
 
-### 12.3. Đừng gọi `clear()` để che transaction lỗi
+### 12.3. Do Not Call `clear()` to Mask a Failed Transaction
 
-Nếu SQL restore thất bại vì unique constraint, transaction có thể không còn tiếp tục an toàn. Rollback/discard context, sau đó xử lý conflict trong transaction mới. `clear()` không “sửa” transaction lỗi.
+If a SQL restore fails due to a unique constraint, the transaction may no longer be safe to continue. Roll back and discard the context, then handle the conflict in a fresh transaction. `clear()` does not "heal" a failed transaction.
 
-## 13. Dynamic filter và khôi phục ở tầng truy vấn
+## 13. Dynamic Filters and Query-Layer Restoration
 
-Một số ứng dụng dùng manual `deleted` flag với Hibernate `@Filter`, cho phép admin Session bật điều kiện khi cần:
+Some apps combine a manual `deleted` flag with Hibernate `@Filter`, letting an admin Session toggle the filter when needed:
 
 ```java
 Session session = em.unwrap(Session.class);
 session.enableFilter("activeOnly");
 ```
 
-và:
+and:
 
 ```java
 session.disableFilter("activeOnly");
 ```
 
-Nhưng cần tách:
-- User query: chỉ active.
-- Admin query: có thể include deleted theo quyền.
-- Write path: phải tôn trọng lifecycle/constraints.
-- Security: tenant/role filter không được người dùng tùy ý tắt.
+However, clearly separate:
+- User queries: active only.
+- Admin queries: may include deleted rows when authorized.
+- Write paths: must honor lifecycle and constraints.
+- Security: tenant/role filters must never be disabled arbitrarily by users.
 
-### 13.1. Không bật/tắt filter trên Session dùng chung bất cẩn
+### 13.1. Never Carelessly Toggle Filters on a Shared Session
 
-Nếu một request admin disable filter rồi reuse một Session lâu dài cho request user, dữ liệu deleted có thể rò ra.
+If an admin request disables a filter and a long-lived Session is later reused for a user request, deleted data can leak.
 
-Trong ứng dụng web, mỗi unit of work nên có session/context lifecycle riêng với policy thiết lập rõ. Không giữ state filter trong shared Session giữa threads: Hibernate Session không thread-safe.
+In web applications, each unit of work should own its own session/context lifecycle with explicit initialization policies. Never store filter state in a Session shared across threads: Hibernate Sessions are not thread-safe.
 
-### 13.2. Truy vấn native SQL thường không tự thừa hưởng filter
+### 13.2. Native SQL Queries Do Not Automatically Inherit Filters
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT * FROM customers WHERE tenant_id = :tenantId;
 ```
 
-không có `deleted = FALSE`, nên native SQL có thể trả deleted rows dù JPQL entity queries đang ẩn chúng.
+lacks `deleted = FALSE`, so native SQL returns deleted rows even while JPQL entity queries hide them.
 
-Nếu native SQL được dùng trong public read path, phải viết predicate/permission rõ ràng. Không coi `@SoftDelete` là database row-level security policy cho tất cả clients.
+When native SQL is used on public read paths, write explicit predicates and permission checks. Never treat `@SoftDelete` as a database row-level security policy for all clients.
 
-## 14. Hard delete/purge là nghiệp vụ khác với remove
+## 14. Hard Delete/Purge Is a Different Operation from `remove`
 
-Với entity có `@SoftDelete`:
+For entities with `@SoftDelete`:
 
 ```java
 em.remove(customer);
 ```
 
-được thiết kế để **soft delete**, không phải phương tiện xóa vật lý.
+is designed to **soft delete**, not physically erase rows.
 
-Để purge cần đường quản trị riêng, thường là SQL/JDBC:
+Purging requires a dedicated admin path, usually SQL/JDBC:
 
 ```sql
 DELETE FROM customers
@@ -744,68 +744,68 @@ WHERE id = :id
   AND deleted = TRUE;
 ```
 
-Nhưng ví dụ trên **chưa đủ cho production**. Nó chưa xét:
-- Thời gian retention.
-- Legal hold.
+Yet the snippet above **is not production-ready**. It ignores:
+- Retention periods.
+- Legal holds.
 - FK constraints.
-- Audit/outbox.
-- File/blob attachments và external search indexes.
-- Transaction/version.
-- Batch limits và khóa.
-- Khả năng retry/idempotency.
+- Audit/outbox records.
+- File/blob attachments and external search indexes.
+- Transactions and versions.
+- Batch limits and locking.
+- Retries and idempotency.
 - Audit history retention.
-- Backups và replicas.
+- Backups and replicas.
 
-### 14.1. “Xóa vĩnh viễn” là phạm vi, không phải một câu SQL
+### 14.1. "Permanent Deletion" Is a Scope, Not One SQL Statement
 
-Cần định nghĩa rõ một purge gồm:
+Explicitly define everything a purge covers:
 1. Live entity row.
-2. Children và join tables.
-3. Audit/history rows nếu policy yêu cầu.
+2. Children and join tables.
+3. Audit/history rows if policy requires.
 4. File/object storage.
-5. Search indexes/cache/materialized views.
-6. Export snapshots và analytics datasets.
-7. Message/event payloads chứa PII.
-8. Backups theo retention/expiry policy.
-9. Tài khoản khác của cùng người dùng nếu có.
-10. Evidence log không chứa dữ liệu bị cấm giữ.
+5. Search indexes, caches, and materialized views.
+6. Export snapshots and analytics datasets.
+7. Message/event payloads containing PII.
+8. Backups per retention/expiry policy.
+9. Other accounts belonging to the same user if applicable.
+10. Evidence logs containing no prohibited retained data.
 
-Không thể khẳng định đã xóa dữ liệu khỏi **mọi nơi** chỉ vì `DELETE FROM customers` trả affected count 1.
+You cannot claim data has vanished **everywhere** simply because `DELETE FROM customers` reported an affected count of 1.
 
-## 15. Retention policy: giữ bao lâu và vì sao?
+## 15. Retention Policy: How Long to Keep and Why?
 
-Một policy có thể khác theo loại dữ liệu:
+Policies vary by data category:
 
-| Loại dữ liệu | Sau soft delete | Sau hết retention | Ghi chú |
+| Data category | After soft delete | After retention expires | Notes |
 | --- | --- | --- | --- |
-| User profile | Ẩn khỏi public reads | Có thể purge/anonymize | Tùy pháp luật, hợp đồng, mục đích |
-| Invoice/financial ledger | Không cho chỉnh tùy ý | Có thể phải giữ theo nghĩa vụ | Không đồng nhất với profile |
-| Temporary export | Xóa khỏi UI | Xóa blob sớm | Có thể có TTL riêng |
-| Security logs | Retain tối thiểu cần thiết | Xóa/anonymize theo policy | Tránh lưu secrets |
-| Reference data | Inactive/soft-deleted | Thường khó purge vì FK/history | Cần domain review |
-| Audit revisions | Giữ theo requirement | Purge/partition/archive có kiểm soát | Không mặc định tồn tại vĩnh viễn |
+| User profile | Hidden from public reads | Can purge/anonymize | Depends on laws, contracts, purpose |
+| Invoice/financial ledger | Protected from arbitrary edits | May require mandatory retention | Distinct from profile |
+| Temporary export | Removed from UI | Delete blob promptly | Often has short TTL |
+| Security logs | Retain minimum needed | Delete/anonymize per policy | Avoid storing secrets |
+| Reference data | Inactive/soft-deleted | Often hard to purge due to FKs/history | Needs domain review |
+| Audit revisions | Retained per requirements | Controlled purge/partition/archive | Do not assume kept forever |
 
-Đừng tự đặt con số retention vì “Hibernate hỗ trợ xóa mềm”. Các mốc thời gian phải đến từ chính sách được phê duyệt, yêu cầu pháp lý/contract và risk assessment của tổ chức.
+Never pick retention numbers just because "Hibernate supports soft delete". Deadlines must come from approved policies, legal/contractual obligations, and organizational risk assessments.
 
-### 15.1. Phân biệt thời điểm bắt đầu tính retention
+### 15.1. Define When the Retention Clock Starts
 
-Có thể tính từ:
+It might start from:
 - `deleted_at`.
-- Ngày account được đóng chính thức.
-- Ngày hợp đồng kết thúc.
-- Ngày hoạt động tài chính cuối.
-- Ngày legal hold hết hiệu lực.
-- Một sự kiện nghiệp vụ khác được policy chỉ định.
+- Official account closure date.
+- Contract termination date.
+- Last financial activity date.
+- Legal hold release date.
+- Another business event specified by policy.
 
-Không dùng `updated_at` làm mốc purge chung: các cập nhật kỹ thuật không liên quan deletion có thể làm thay đổi thời hạn theo cách sai.
+Never use `updated_at` as a generic purge clock: technical updates unrelated to deletion can shift deadlines erroneously.
 
-### 15.2. Retention không phải đồng nghĩa “cho phép restore”
+### 15.2. Retention Does Not Mean "Restoration Allowed"
 
-Có thể một bản ghi đang trong thời gian phải lưu vì pháp lý nhưng **không được khôi phục** thành tài khoản hoạt động. `retained=true` và `restorable=true` là hai quyết định riêng.
+A record may be held for legal retention while **forbidden from being restored** into an active account. `retained=true` and `restorable=true` are two independent decisions.
 
-## 16. Legal hold: không purge khi có yêu cầu giữ hợp lệ
+## 16. Legal Hold: Do Not Purge Under Active Holds
 
-Một mô hình đơn giản:
+A simple model:
 
 ```sql
 CREATE TABLE data_holds (
@@ -819,34 +819,34 @@ CREATE TABLE data_holds (
 );
 ```
 
-Tình trạng hold đang hiệu lực nếu `released_at IS NULL`.
+A hold is active while `released_at IS NULL`.
 
-Một purge service phải kiểm tra hold trong cùng consistency boundary với DELETE. Nhưng chỉ check:
+A purge service must verify holds inside the same consistency boundary as the DELETE. Checking separately:
 
 ```sql
 SELECT ...
--- không có hold
+-- no hold found
 DELETE ...
 ```
 
-vẫn có race nếu một transaction khác thêm hold giữa hai bước.
+still has a race if another transaction places a hold between those two steps.
 
-### 16.1. Giải quyết race với legal hold
+### 16.1. Resolving the Legal Hold Race
 
-Các lựa chọn:
-- Serialize hold-setting và purge qua lock trên **một parent/control row** ổn định.
-- Dùng DB constraints/triggers phù hợp để chặn purge khi hold active.
-- Dùng một control table và transaction protocol chung.
-- Sử dụng conditional DELETE trong transaction kết hợp locking/isolation thích hợp.
-- Có một delete queue và một quyền final approval.
+Options:
+- Serialize hold placement and purging via a lock on a stable **parent/control row**.
+- Use DB constraints/triggers blocking purges while active holds exist.
+- Use a shared control table and transaction protocol.
+- Use conditional DELETE inside a transaction with matching locking/isolation.
+- Use a delete queue with a final approval step.
 
-Cần kiểm thử race thật giữa đặt hold và purge, không chỉ test một request đơn lẻ.
+Test the actual race between placing a hold and purging rather than testing only isolated single requests.
 
-**Không tuyên bố an toàn chỉ vì có câu `NOT EXISTS`** nếu workflow khác có thể đồng thời thêm hold mà không dùng giao thức khóa/transaction tương thích.
+**Never declare it race-safe simply because `NOT EXISTS` is written** if another workflow can concurrently insert a hold without sharing a compatible locking/transaction protocol.
 
-## 17. Purge chỉ những bản ghi đủ điều kiện
+## 17. Purge Only Eligible Records
 
-Một query để **liệt kê** candidates:
+A query to **list** candidates:
 
 ```sql
 SELECT c.id, c.tenant_id
@@ -865,18 +865,18 @@ ORDER BY c.deleted_at, c.id
 LIMIT :batchSize;
 ```
 
-Đây là PostgreSQL-style SQL với parameters của ứng dụng.
+This is PostgreSQL-style SQL using application parameters.
 
-Lưu ý:
-- `deleted_at` không được null với các rows sẽ purge.
-- `:cutoff` được tính từ policy, không phải một giá trị hard-coded tùy hứng.
-- Cần xác định subject type/tenant/hold scope đúng.
-- Candidates có thể thay đổi giữa `SELECT` và `DELETE`.
-- Không dùng `LIMIT` trong một DELETE lớn khi DBMS/dialect không hỗ trợ cú pháp trực tiếp.
+Notes:
+- `deleted_at` must be non-null on purgeable rows.
+- `:cutoff` is computed from policy, not an arbitrary hard-coded value.
+- Match subject type, tenant, and hold scope accurately.
+- Candidates may change between `SELECT` and `DELETE`.
+- Do not put `LIMIT` on a large `DELETE` if your DBMS/dialect does not support that syntax directly.
 
-### 17.1. Điều kiện phải được kiểm tra lại lúc DELETE
+### 17.1. Recheck Conditions at DELETE Time
 
-Sau khi chọn candidates, lệnh DELETE cho từng ID/chunk nên nhắc lại các điều kiện quan trọng:
+After selecting candidates, the per-ID/chunk DELETE should repeat critical conditions:
 
 ```sql
 DELETE FROM customers c
@@ -894,11 +894,11 @@ WHERE c.id = :id
   );
 ```
 
-Tuy nhiên, như đã nêu, để chống race với writer tạo hold vẫn cần transaction/locking protocol phù hợp.
+Even so, as noted above, protecting against concurrent hold creators still needs an appropriate transaction/locking protocol.
 
-### 17.2. Keyset pagination cho purge jobs
+### 17.2. Keyset Pagination for Purge Jobs
 
-Nếu bảng có nhiều deleted rows và job vừa đọc vừa xóa, tránh dùng OFFSET tăng dần trên tập đang co lại. Có thể quét theo `(deleted_at, id)` hoặc ID ổn định tùy index:
+When tables hold many deleted rows and a job reads while deleting, avoid incrementing `OFFSET` over a shrinking set. Scan by `(deleted_at, id)` or a stable ID depending on indexes:
 
 ```sql
 WHERE deleted = true
@@ -908,44 +908,44 @@ ORDER BY id
 LIMIT :batchSize
 ```
 
-Cần xử lý concurrent changes và checkpoint/idempotency. Nếu ID không phản ánh thứ tự đủ ổn định hoặc nhiều tenants, dùng keyset tuple `(tenant_id, id)`/composite key phù hợp.
+Handle concurrent changes, checkpointing, and idempotency. If IDs are not monotonically ordered or span tenants, use a keyset tuple like `(tenant_id, id)` or an appropriate composite key.
 
-## 18. Xóa theo chunk thay vì một transaction khổng lồ
+## 18. Delete in Chunks Instead of One Giant Transaction
 
-Một câu:
+A single statement:
 
 ```sql
 DELETE FROM customers WHERE deleted = TRUE;
 ```
 
-có thể:
-- Chạy lâu và giữ transaction resources.
-- Gây lock waits.
-- Tạo WAL/redo/undo lớn.
-- Kích hoạt FK cascade ngoài dự kiến.
-- Làm tăng replication lag.
-- Khó xác định chính xác row nào cần giữ.
-- Xóa cả những rows chưa hết retention.
+can:
+- Run for hours and hold transaction resources.
+- Cause lock waits.
+- Generate massive WAL/redo/undo logs.
+- Trigger unintended FK cascades.
+- Spike replication lag.
+- Make it hard to control exactly which rows stay.
+- Delete rows still inside their retention period.
 
-Purge worker nên:
-1. Chọn lô nhỏ có điều kiện eligibility.
-2. Lock/reserve công việc nếu nhiều workers.
-3. Xóa children/attachments theo dependency policy.
-4. Delete parent có conditions.
-5. Ghi event/receipt trong transaction thích hợp.
+A purge worker should:
+1. Select a small eligible batch.
+2. Lock/claim work if multiple workers run.
+3. Delete children/attachments per dependency policy.
+4. Delete parents conditionally.
+5. Record events/receipts in the proper transaction.
 6. Commit.
-7. Checkpoint và retry idempotently.
-8. Quan sát lock/DB load/error rate.
+7. Checkpoint and retry idempotently.
+8. Monitor lock waits, DB load, and error rates.
 
-### 18.1. Commit từng chunk có đánh đổi
+### 18.1. Per-Chunk Commits Have Trade-Offs
 
-Nếu chunk 1 đã commit và chunk 2 thất bại, chunk 1 vẫn bị xóa vật lý. Đây là **partial success** được thiết kế, không phải atomic all-or-nothing.
+If chunk 1 commits and chunk 2 fails, chunk 1 stays physically deleted. This is intentional **partial success**, not all-or-nothing atomicity.
 
-Phải có job state/idempotency và khả năng tiếp tục thay vì chạy lại mọi công việc mà không phân biệt.
+Maintain job state/idempotency and resumability rather than blindly re-running everything.
 
-## 19. Foreign keys: parent bị xóa mềm còn child thế nào?
+## 19. Foreign Keys: When the Parent Is Soft-Deleted, What Happens to Children?
 
-Giả sử:
+Suppose:
 
 ```text
 Customer#42
@@ -954,58 +954,58 @@ Customer#42
   └── Document#103 (active)
 ```
 
-Soft delete Customer#42 không xóa row, nên FK từ Document vẫn có target vật lý. Nhưng **nghiệp vụ có thể muốn các documents bị ẩn theo customer**.
+Soft-deleting Customer#42 leaves the row intact, so FKs from Documents keep a physical target. Still, **business rules may want documents hidden alongside the customer**.
 
-Có hai mô hình:
+Two models exist:
 
-**Mô hình A — Cascade soft-delete riêng**
-- Khi customer bị xóa mềm, service cũng đánh dấu từng document.
-- Restore có thể quyết định những documents nào cần phục hồi.
-- Cần ghi rõ *lý do* document bị xóa để tránh hồi sinh document bị xóa độc lập trước đó.
+**Model A — Explicit Cascading Soft Delete**
+- When the customer is soft-deleted, the service also marks each document deleted.
+- Restoration can decide which documents to recover.
+- Record *why* a document was deleted to avoid resurrecting documents deleted independently earlier.
 
-**Mô hình B — Visibility phụ thuộc parent**
-- Document vẫn active ở DB nhưng public query chỉ trả nếu customer cũng active.
-- Restore customer có thể làm document hiện lại mà không update child.
-- Tránh ghi nhiều rows, nhưng mọi read path phải áp điều kiện parent visibility và tenant đúng.
+**Model B — Parent-Dependent Visibility**
+- Documents stay active in DB rows, yet public queries only return them if the customer is also active.
+- Restoring the customer makes documents visible again without touching child rows.
+- Avoids updating many child rows, yet every read path must enforce parent visibility and tenant predicates.
 
-Không thể chọn một mô hình chỉ bằng việc đặt `cascade = CascadeType.REMOVE`. Cascade ORM thuộc lifecycle remove, còn visibility ở tầng business phải được thiết kế rõ.
+You cannot pick either model simply by writing `cascade = CascadeType.REMOVE`. ORM cascades belong to entity removal lifecycles, whereas business visibility must be designed explicitly.
 
-### 19.1. Restore parent không nên tự restore mọi child
+### 19.1. Restoring the Parent Must Not Blindly Restore Every Child
 
-Giả sử Document#102 đã bị user xóa độc lập trước khi customer bị soft-delete. Nếu khôi phục customer rồi update tất cả `documents SET deleted=false WHERE customer_id=42`, Document#102 bất ngờ xuất hiện trở lại.
+Suppose Document#102 was deleted independently by a user before the customer was soft-deleted. If restoring the customer blindly runs `UPDATE documents SET deleted=false WHERE customer_id=42`, Document#102 resurfaces unexpectedly.
 
-Cần biết `deletion_reason`, `deleted_by_operation_id` hoặc một event history đủ để phân biệt:
-- Soft delete child do parent.
-- Soft delete child do yêu cầu riêng.
-- Child bị purge/anonymize.
-- Child không còn hợp lệ theo policy.
+Track `deletion_reason`, `deleted_by_operation_id`, or an event history rich enough to distinguish:
+- Child soft-deleted due to parent.
+- Child soft-deleted independently.
+- Child purged/anonymized.
+- Child no longer valid per policy.
 
-Một restoration plan phải dựa trên nguồn thông tin này thay vì blind cascade.
+Restoration plans must rely on that metadata rather than blind cascades.
 
-## 20. Xóa vĩnh viễn parent và FK dependencies
+## 20. Permanently Deleting Parents and FK Dependencies
 
-Hard delete Customer có thể bị FK chặn vì Documents vẫn tham chiếu.
+Hard-deleting Customer may be blocked by FKs while Documents still reference it.
 
-Các lựa chọn:
+Options:
 
-| Cách | Khi phù hợp | Đánh đổi |
+| Approach | When appropriate | Trade-offs |
 | --- | --- | --- |
-| RESTRICT / NO ACTION | Cần bảo vệ child data | Parent không purge nếu còn child |
-| ON DELETE CASCADE | Child hoàn toàn sở hữu bởi parent, có policy delete tương ứng | Xóa dây chuyền, cần audit/retention |
-| ON DELETE SET NULL | Child được giữ độc lập và FK nullable | Mất liên kết trực tiếp |
-| Xóa child trước rồi parent | Có pipeline kiểm soát dependencies | Nhiều SQL/transactions, phải đúng thứ tự |
-| Anonymize parent giữ ID | Cần giữ ledger/historical reference | Không phải hard delete hoàn toàn |
-| Archive immutable snapshot | Phải giữ chứng từ, tách PII không cần | Thêm lưu trữ/retention policy |
+| `RESTRICT` / `NO ACTION` | Must protect child data | Parent cannot purge while children exist |
+| `ON DELETE CASCADE` | Children completely owned by parent with matching delete policy | Chain deletion; requires audit/retention checks |
+| `ON DELETE SET NULL` | Children live independently and FK is nullable | Loses direct parent link |
+| Delete children first, then parent | Controlled dependency pipeline | Multiple SQL statements/transactions, strict order |
+| Anonymize parent, keep ID | Must keep ledgers/historical references | Not a full hard delete |
+| Archive immutable snapshot | Must retain records while stripping unneeded PII | Extra storage and retention policy |
 
-**Một FK `ON DELETE CASCADE` không tự tạo Envers revision cho từng child** khi database xóa trực tiếp ngoài Hibernate lifecycle.
+**An FK `ON DELETE CASCADE` does not generate Envers revisions for each child** when the database deletes rows directly outside Hibernate's lifecycle.
 
-Không bật cascade vật lý để né một `ConstraintViolationException` mà chưa đánh giá dữ liệu lịch sử/retention cần giữ.
+Never turn on physical cascades just to silence a `ConstraintViolationException` without reviewing historical and retention needs.
 
-## 21. Soft delete trên join table và collection
+## 21. Soft Delete on Join Tables and Collections
 
-Hibernate `@SoftDelete` hỗ trợ entities và một số mapping collection, chẳng hạn các rows của `@ElementCollection` hoặc `@ManyToMany` table theo annotation target/version.
+Hibernate `@SoftDelete` supports entities and certain collection mappings, such as `@ElementCollection` or `@ManyToMany` join-table rows depending on annotation target and version.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @ElementCollection
@@ -1017,27 +1017,27 @@ Ví dụ ý tưởng:
 private Set<String> tags;
 ```
 
-Với collection table, soft delete có thể áp cho **rows liên kết/collection elements**, không phải toàn bộ entity Customer.
+On collection tables, soft delete applies to **link rows / collection elements**, not the entire Customer entity.
 
-### 21.1. `@OneToMany` không đồng nghĩa join table
+### 21.1. `@OneToMany` Is Not a Join Table
 
-Trong `@OneToMany(mappedBy="customer")`, child là entity riêng. Nếu muốn child có lifecycle soft delete riêng, cần thiết kế mapping/policy ở child; không mặc định đặt `@SoftDelete` lên `@OneToMany` có cùng semantics với `@ManyToMany` join rows.
+In `@OneToMany(mappedBy="customer")`, the child is its own entity. If children need soft-delete lifecycles, configure mappings/policies on the child; do not assume placing `@SoftDelete` on `@OneToMany` shares `@ManyToMany` join-row semantics.
 
-### 21.2. Khôi phục collection membership phức tạp hơn entity row
+### 21.2. Restoring Collection Memberships Is Trickier Than Entity Rows
 
-Nếu một relation `customer_tags` đã bị soft-deleted, thêm lại cùng tag có thể:
-- Cố tạo row mới.
-- Vi phạm unique key của link.
-- Không hồi sinh row cũ.
-- Tạo nhiều rows mang cùng logical association ở các trạng thái khác nhau.
+If a `customer_tags` link was soft-deleted, re-adding the same tag can:
+- Attempt to insert a new row.
+- Violate the link's unique key.
+- Fail to revive the older row.
+- Create duplicate rows representing the same logical link in differing states.
 
-Cần test mapping cụ thể khi muốn restore collection membership. Với lịch sử liên kết quan trọng, một join entity tường minh (`CustomerTagAssignment`) với ID/status/reason/timestamps có thể dễ quản lý hơn implicit many-to-many.
+Test your exact mapping when collection membership restoration is required. For important link history, an explicit join entity (`CustomerTagAssignment`) with its own ID, status, reason, and timestamps is often easier to manage than implicit many-to-many.
 
-## 22. Lọc child theo parent: vì sao load by ID cần test?
+## 22. Filtering Children by Parent: Why Load-by-ID Needs Testing
 
-Một `@SQLRestriction("deleted = FALSE")` ở Document che các document tự deleted. Nhưng parent Customer đã bị soft-delete có thể làm Document vẫn active theo cột của chính nó.
+`@SQLRestriction("deleted = FALSE")` on Document hides self-deleted documents. Yet when parent Customer is soft-deleted, Document's own column may still say active.
 
-Ví dụ query:
+Query example:
 
 ```hql
 select d
@@ -1045,33 +1045,33 @@ from Document d
 where d.id = :documentId
 ```
 
-nếu chỉ áp restriction cho Document, điều kiện parent status **không tự trở thành policy thống nhất** trong mọi load path.
+if restrictions sit only on Document, parent status **does not automatically become a uniform policy** across every load path.
 
-Cần test:
+Test:
 - `find(Document.class, id)`.
-- JPQL/HQL query.
-- Fetch join tới Customer.
+- JPQL/HQL queries.
+- Fetch joins to Customer.
 - Lazy `document.getCustomer()`.
 - Native SQL.
-- Collection load.
-- Multi-tenant filter.
-- Second-level cache.
+- Collection loads.
+- Multi-tenant filters.
+- Second-level caching.
 - Hibernate version-specific to-one behavior.
 
-Đừng tin rằng mọi cách lấy child đều áp một predicate `parent.deleted=false` chỉ vì một repository method đã làm như vậy.
+Never assume every path fetching a child enforces `parent.deleted=false` just because one repository method does.
 
-## 23. Xóa mềm và optimistic locking
+## 23. Soft Delete and Optimistic Locking
 
-Một entity:
+An entity:
 
 ```java
 @Version
 private long version;
 ```
 
-giúp Hibernate phát hiện nhiều lost-update scenarios trong các managed updates.
+helps Hibernate catch lost updates during managed updates.
 
-Nhưng restore/hard purge qua JDBC phải **tự** thực hiện version semantics nếu cần:
+However, restores/hard purges via JDBC must implement version semantics **themselves** when needed:
 
 ```sql
 UPDATE customers
@@ -1082,24 +1082,24 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-Nếu không tăng version, một detached entity đã load trước đó có thể được merge/update theo logic stale mà không phát hiện thay đổi lifecycle đã diễn ra.
+Without incrementing version, a previously loaded detached entity could be merged/updated under stale assumptions without noticing lifecycle changes occurred.
 
-### 23.1. Native bulk SQL bypass ORM lifecycle
+### 23.1. Native Bulk SQL Bypasses ORM Lifecycles
 
-Hibernate/JPA không tự gọi per-entity callbacks, Envers listeners, `@Version` checks cho mỗi row khi bạn chạy một custom native/bulk statement.
+Hibernate/JPA does not automatically invoke per-entity callbacks, Envers listeners, or `@Version` checks row by row when you run custom native/bulk SQL.
 
-Cần:
-- Version predicate/increment.
-- Explicit audit event.
+Handle explicitly:
+- Version predicates/increments.
+- Explicit audit events.
 - Cache invalidation.
 - Transaction state checks.
 - Ownership/tenant predicates.
 
-Không hứa rằng một `@PreUpdate` sẽ tự chạy khi `JdbcTemplate` restore hàng.
+Never assume `@PreUpdate` fires when `JdbcTemplate` restores rows.
 
-## 24. Envers: giữ lịch sử khác việc giữ row bị xóa mềm
+## 24. Envers: Keeping History Differs from Keeping Soft-Deleted Rows
 
-Hibernate Envers tạo audit revisions cho các entity được `@Audited` khi thay đổi được xử lý bởi lifecycle mà Envers hỗ trợ.
+Hibernate Envers records audit revisions for `@Audited` entities when changes flow through lifecycles Envers supports.
 
 ```java
 import org.hibernate.envers.Audited;
@@ -1112,36 +1112,36 @@ public class Customer {
 }
 ```
 
-Khi entity được remove qua Hibernate, ở ORM level đây là **delete lifecycle event** dù DB physical row có thể chỉ bị update soft-delete indicator.
+When an entity is removed via Hibernate, at the ORM level it is a **delete lifecycle event** even though the DB row only updates its soft-delete indicator.
 
-Một mô hình audit có thể ghi `RevisionType.DEL` tại thao tác soft delete, nhưng chi tiết audit flags/snapshots/SQL phải được kiểm thử trên **Hibernate + Envers version thực tế**.
+An audit setup may record `RevisionType.DEL` on soft delete, yet exact audit flags, snapshots, and SQL must be tested on your **actual Hibernate + Envers versions**.
 
-Không giả định `@SoftDelete` tự biến mọi tombstone/restore/hard delete thành một chuỗi audit revisions đầy đủ và có nội dung nghiệp vụ như mong muốn.
+Never assume `@SoftDelete` automatically turns every tombstone/restore/hard delete into a complete, business-meaningful audit revision chain.
 
-### 24.1. Dữ liệu cần biết tại thời điểm restore
+### 24.1. Data Needed at Restore Time
 
-Envers có thể giúp:
-- Đọc thuộc tính entity tại revisions trước.
-- Biết một entity đã có trạng thái nào qua lifecycle.
-- Truy vấn lịch sử relationships được audit.
-- Điều tra thay đổi qua Hibernate.
+Envers helps with:
+- Reading entity fields at prior revisions.
+- Inspecting states an entity held across its lifecycle.
+- Querying audited relationship history.
+- Investigating changes made via Hibernate.
 
-Nhưng Envers không thay thế:
-- Domain event `CustomerRestored`.
-- Actor/reason/approval workflow.
-- Thời hạn retention/legal hold.
-- Hard purge audit receipt.
-- Sự kiện do external JDBC/bulk SQL.
+Yet Envers does not replace:
+- Domain events like `CustomerRestored`.
+- Actor/reason/approval workflows.
+- Retention periods and legal holds.
+- Hard purge audit receipts.
+- Events caused by external JDBC or bulk SQL.
 
-### 24.2. Restore native SQL có tạo Envers revision không?
+### 24.2. Does a Native SQL Restore Create an Envers Revision?
 
-Thông thường **không**. Native SQL từ JDBC không đi qua managed entity listeners của Envers. Nếu service restore bằng direct SQL, phải ghi audit/outbox record riêng hoặc một cơ chế database-level audit để có dấu vết khôi phục.
+Normally **no**. Direct JDBC SQL bypasses Envers's managed entity listeners. When a service restores via direct SQL, write a separate audit/outbox record or database-level audit mechanism to preserve a restoration trail.
 
-Không tự insert vào Envers `_AUD` tables nếu chưa hiểu revision numbering, audit strategy, delete semantics và composite keys. Có thể tốt hơn là lưu **business audit log** riêng cho restore/purge.
+Never insert directly into Envers `_AUD` tables without fully understanding revision numbering, audit strategies, delete semantics, and composite keys. Maintaining a dedicated **business audit log** for restore/purge operations is often cleaner.
 
-## 25. Soft delete, Envers và trạng thái đã purge
+## 25. Soft Delete, Envers, and Purged State
 
-Ví dụ audit database:
+Example audit database:
 
 ```text
 customers:
@@ -1153,36 +1153,36 @@ customers_AUD:
   REV9 DEL
 ```
 
-Sau hard DELETE Customer#42:
+After hard-DELETING Customer#42:
 
 ```text
 customers:
-  không còn Customer#42
+  Customer#42 gone
 
 customers_AUD:
-  vẫn có thể có REV1/REV5/REV9
+  may still contain REV1/REV5/REV9
 ```
 
-**Purge bảng chính không mặc nhiên purge audit tables.**
+**Purging the main table does not automatically purge audit tables.**
 
-Nếu mục tiêu là loại bỏ hoàn toàn dữ liệu cá nhân khỏi phạm vi được kiểm soát, phải xét cả Envers history. Ngược lại, có nghiệp vụ/chính sách buộc giữ một phần lịch sử mà không giữ hồ sơ hoạt động.
+If the goal is completely erasing personal data within controlled systems, evaluate Envers history too. Conversely, some businesses/policies require keeping partial history without retaining active profiles.
 
-### 25.1. Hard purge audit tables có thể phá historical graph
+### 25.1. Hard-Purging Audit Tables Can Break the Historical Graph
 
-Nếu xóa mọi `Customer_AUD` rows của Customer#42, một `Order_AUD` trước đây tham chiếu Customer#42 có thể không resolve được historical target nữa.
+Deleting all `Customer_AUD` rows for Customer#42 can leave an earlier `Order_AUD` pointing to Customer#42 unable to resolve its historical target.
 
-Có các phương án:
-- Giữ customer audit nhưng anonymize những thuộc tính bị yêu cầu xóa, nếu policy cho phép.
-- Giữ một minimal tombstone/key record.
-- Tách financial/legal snapshots khỏi PII.
-- Thay quan hệ lịch sử bằng immutable business identifiers không mang PII.
-- Thiết kế retention riêng cho customer và financial records.
+Options:
+- Retain customer audit rows while anonymizing fields marked for erasure, if policy allows.
+- Retain a minimal tombstone/key record.
+- Decouple financial/legal snapshots from PII.
+- Replace historical references with immutable non-PII business identifiers.
+- Define separate retention timelines for customer profiles vs financial records.
 
-Không tự bật `ON DELETE CASCADE` từ audit tables sang live entity để “dọn sạch” khi purge. Audit references và historical consistency cần thiết kế riêng.
+Never turn on `ON DELETE CASCADE` from audit tables to live entities just to "auto-clean" on purge. Audit references and historical integrity require deliberate design.
 
-## 26. History có thể nằm ở nhiều nơi
+## 26. History Can Live in Many Places
 
-Một hệ thống thực tế thường có:
+A real system often spans:
 
 ```text
 Primary DB
@@ -1204,11 +1204,11 @@ Infrastructure
    └─ backups, replicas, snapshots, logs
 ```
 
-Một “purge request” cần inventory các nơi giữ bản sao theo chính sách.
+A "purge request" requires an inventory of all systems storing copies per policy.
 
-### 26.1. Tránh giữ PII trong purge evidence
+### 26.1. Avoid Storing PII in Purge Evidence Logs
 
-Log chứng minh đã purge có thể chỉ cần:
+Logs proving a purge completed may only need:
 
 ```text
 deletion_request_id
@@ -1222,69 +1222,69 @@ approved_by_role
 error_code
 ```
 
-Không lưu lại toàn bộ email/address/JSON payload của người dùng trong “evidence log” chỉ để chứng minh đã xóa — việc đó có thể làm mất tác dụng của purge.
+Never copy full user emails, addresses, or JSON payloads into an "evidence log" just to prove deletion—doing so defeats the purpose of purging.
 
-## 27. Anonymization khác xóa vật lý
+## 27. Anonymization Differs from Physical Deletion
 
-Ví dụ một hóa đơn phải giữ các số liệu tài chính nhưng không cần giữ tên/email người mua ở bảng chính.
+For example, an invoice must retain financial totals while stripping the buyer's name/email from the main table.
 
-Có thể biến:
+You can transform:
 
 ```text
 customer_name = "An Nguyen"
 customer_email = "an@example.org"
 ```
 
-thành:
+into:
 
 ```text
 customer_name = "REDACTED"
 customer_email = NULL
 ```
 
-với các constraints/schema phù hợp.
+with compatible constraints and schema.
 
-Tuy nhiên:
-- Nếu email là UNIQUE/NOT NULL, migration cần xử lý.
-- Tên có thể còn trong audit table/JSON payload/outbox.
-- Một pseudonym hoặc hash của email **có thể vẫn là dữ liệu có khả năng liên kết cá nhân** tùy bối cảnh.
-- Reversible encryption không tự tương đương anonymization.
-- Nếu đã anonymize không đảo ngược, “restore” đầy đủ có thể không còn khả thi.
+However:
+- If email is `UNIQUE`/`NOT NULL`, schema/migrations must accommodate it.
+- Names may still linger in audit tables, JSON payloads, or outbox logs.
+- A pseudonym or email hash **can still be personal/linkable data** depending on context.
+- Reversible encryption is not equivalent to anonymization.
+- Once irreversibly anonymized, full "restoration" is no longer possible.
 
-### 27.1. Chọn một dữ liệu snapshot tối thiểu
+### 27.1. Keep a Minimal Snapshot
 
-Với tài liệu/đơn hàng lịch sử, đôi khi chỉ cần:
-- Mã chứng từ.
-- Ngày/giờ.
-- Số tiền.
-- Trạng thái thanh toán.
-- Mã người mua đã pseudonymize đúng policy.
+For historical documents/orders, you often only need:
+- Document number.
+- Date/time.
+- Amount.
+- Payment status.
+- Properly pseudonymized buyer identifier per policy.
 
-Không nhất thiết phải giữ mọi field của Customer object graph.
+There is no need to retain the entire Customer object graph.
 
-## 28. Backups: không hứa xóa tức thời mọi bản sao
+## 28. Backups: Never Promise Instant Erasure Everywhere
 
-Sau khi hard delete trên primary DB:
-- Replicas sẽ áp thay đổi theo cơ chế replication.
-- Point-in-time recovery/WAL có thể chứa dữ liệu cũ trong khoảng retention.
-- Backups cũ có thể còn dữ liệu.
-- Logs/exports/analytics có thể còn copy.
+After hard deletion on the primary DB:
+- Replicas apply changes via replication.
+- Point-in-time recovery/WAL logs retain older data within their retention window.
+- Older backups still hold deleted records.
+- Logs, exports, and analytics pipelines may hold copies.
 
-Chính sách xóa cần mô tả:
-- Backup retention và thời hạn expiry.
-- Quy trình restore backup không làm “hồi sinh” dữ liệu đã có lệnh purge.
-- Re-apply deletion tombstones sau disaster recovery khi cần.
-- Encryption/key lifecycle và giới hạn crypto-erasure.
-- Audit evidence có thể kiểm tra.
-- Nguyên tắc không dùng backup như kho dữ liệu truy cập thông thường.
+Deletion policies must document:
+- Backup retention and expiry windows.
+- Restore procedures ensuring backups never "resurrect" purged data.
+- Re-applying deletion tombstones after disaster recovery where needed.
+- Encryption/key lifecycles and crypto-erasure limits.
+- Verifiable audit evidence.
+- Rules forbidding using backups as ordinary queryable stores.
 
-Không được tuyên bố dữ liệu đã biến mất trên mọi hệ thống nếu chưa kiểm chứng pipeline retention/replication/backups.
+Never claim data is gone from every system without verifying retention, replication, and backup pipelines.
 
-## 29. Tombstone và bảng yêu cầu xóa
+## 29. Tombstones and Deletion Request Tables
 
-Khi live row bị purge, hệ thống vẫn có thể cần biết rằng ID đã được xóa để chống replay/reimport.
+When a live row is purged, systems may still need to remember that ID was deleted to block replay/reimports.
 
-Một bảng minimal tombstone:
+A minimal tombstone table:
 
 ```sql
 CREATE TABLE purge_tombstones (
@@ -1297,19 +1297,19 @@ CREATE TABLE purge_tombstones (
 );
 ```
 
-Tombstone không nên chứa những PII mà purge nhằm xóa.
+Tombstones must not contain the PII that the purge aimed to erase.
 
-Lợi ích:
-- Ngăn import/replay vô tình tạo lại subject.
-- Làm checkpoint/idempotency cho job.
-- Giúp hệ thống search/external sync xử lý deletion event.
-- Cung cấp dấu vết tối thiểu.
+Benefits:
+- Prevents imports/replays from recreating deleted subjects accidentally.
+- Serves as job checkpointing and idempotency tracking.
+- Helps search/external sync consumers process deletion events.
+- Provides a minimal trail.
 
-Nhưng retention của tombstone cũng cần policy; không phải dữ liệu ít hơn thì được giữ mãi mà không đánh giá.
+Tombstone retention still needs its own policy; storing less data does not justify keeping it forever unexamined.
 
-## 30. Transactional outbox cho restore/purge events
+## 30. Transactional Outbox for Restore/Purge Events
 
-Một restore service phải update DB và thông báo các downstream systems:
+A restore service updates the DB and notifies downstream systems:
 
 ```text
 Restore Customer#42
@@ -1329,30 +1329,30 @@ DB COMMIT
 Outbox relay -> search/cache/other services
 ```
 
-Outbox record cùng DB transaction với state change giúp tránh trường hợp DB commit mà service crash trước khi ghi event.
+Writing the outbox record inside the same DB transaction avoids committing DB state and crashing before emitting the event.
 
-Với purge, có thể:
-- Ghi yêu cầu/điều kiện và tiến trình.
-- Hard delete live rows theo job.
-- Ghi completion/tombstone/outbox metadata tối thiểu trong transaction phù hợp.
-- Relay các notifications đến object storage/search/analytics workers.
-- Mark toàn request completed **chỉ sau khi các bước bắt buộc đạt điều kiện**.
+For purges, you can:
+- Record the request, preconditions, and progress.
+- Hard-delete live rows via worker batches.
+- Write minimal completion/tombstone/outbox metadata in the matching transaction.
+- Relay notifications to object storage, search, and analytics workers.
+- Mark the overall request completed **only once required steps meet their conditions**.
 
-### 30.1. Outbox không tự bảo đảm exactly-once
+### 30.1. Outbox Does Not Guarantee Exactly-Once Delivery
 
-Relay có thể publish lại một event nếu crash giữa publish và ack. Consumers phải idempotent theo `event_id` hoặc deletion request ID.
+Relays can republish events if crashing between publish and acknowledgment. Consumers must be idempotent by `event_id` or deletion request ID.
 
-Sự kiện purge cần tránh mang PII đã định xóa. Consumer chỉ cần định danh/tombstone đủ để xóa bản sao của nó theo chính sách.
+Purge events should avoid carrying PII slated for deletion. Consumers only need identifiers/tombstones sufficient to delete their local copies per policy.
 
-### 30.2. Không gọi network trong JPA callback để xóa file ngay
+### 30.2. Never Make Network Calls Inside JPA Callbacks to Delete Files Immediately
 
-`@PostRemove`/Hibernate `POST_DELETE` có thể chạy trước DB commit. Nếu lập tức xóa file ở object storage rồi transaction rollback, database còn record nhưng file đã mất.
+`@PostRemove`/Hibernate `POST_DELETE` can execute before DB commit. If you immediately delete an object-storage file and the transaction rolls back, the DB keeps the record while the file is lost.
 
-Dùng outbox/workflow sau commit và có cơ chế bù trừ/retry.
+Use an outbox or post-commit workflow with compensation and retries.
 
-## 31. Bulk soft delete và bulk purge có được audit không?
+## 31. Are Bulk Soft Deletes and Bulk Purges Audited?
 
-Một lệnh:
+A statement:
 
 ```java
 em.createQuery("""
@@ -1365,68 +1365,68 @@ em.createQuery("""
     .executeUpdate();
 ```
 
-là bulk DML. Nó không gọi per-entity `@PreUpdate`/Envers event handlers cho từng row như cách mutate managed entities.
+is bulk DML. It does not invoke per-entity `@PreUpdate`/Envers handlers for every row like mutating managed entities.
 
-Một native:
+A native query:
 
 ```sql
 UPDATE customers SET deleted=true WHERE tenant_id=:tenantId;
 ```
 
-cũng không tự có toàn bộ lifecycle/version/cache/audit semantics của `em.remove(entity)`.
+also lacks full lifecycle, version, cache, and audit semantics of `em.remove(entity)`.
 
-**Không nhầm**:
-- ORM remove với built-in @SoftDelete.
-- HQL/JPQL bulk DELETE.
-- HQL/JPQL bulk UPDATE.
-- Native SQL DELETE/UPDATE.
-- JDBC từ process khác.
+**Do not confuse**:
+- ORM `remove` with built-in `@SoftDelete`.
+- Bulk HQL/JPQL `DELETE`.
+- Bulk HQL/JPQL `UPDATE`.
+- Native SQL `DELETE`/`UPDATE`.
+- JDBC from external processes.
 - Database `ON DELETE CASCADE`.
 
-Tùy Hibernate version, một số bulk operations có thể được biến đổi để xử lý soft-deletable entities, nhưng không coi điều đó là cam kết Envers audit đủ từng row hay áp mọi policy custom. Kiểm thử SQL thực tế và `@SoftDelete` interaction trước khi chạy trên production.
+Depending on Hibernate version, some bulk operations may be rewritten to handle soft-deletable entities, yet never treat that as a guarantee of full per-row Envers auditing or custom policy enforcement. Test actual SQL and `@SoftDelete` interactions before running in production.
 
-## 32. Soft delete và Row-Level Security (RLS)
+## 32. Soft Delete and Row-Level Security (RLS)
 
-Hibernate filters và annotations thuộc ứng dụng/ORM. Nếu có các writers/readers ngoài Hibernate, chúng có thể bỏ qua soft-delete predicate.
+Hibernate filters and annotations live in the application/ORM. Writers or readers outside Hibernate can bypass soft-delete predicates.
 
-PostgreSQL Row-Level Security có thể góp phần đảm bảo database user chỉ thấy đúng tenant/rows phù hợp, nhưng:
-- RLS policies phụ thuộc DB roles và session context.
-- Admin/maintenance roles có thể cần quyền bypass có kiểm soát.
-- Soft delete ở DB có thể tương tác với RLS UPDATE/DELETE policies.
-- Một policy SELECT chỉ cho active rows có thể khiến admin không nhìn thấy deleted rows để restore trừ khi có một admin role/policy riêng.
-- RLS không thay domain rules/retention.
+PostgreSQL Row-Level Security can help ensure DB users only see matching tenant/eligible rows, yet:
+- RLS policies depend on DB roles and session context.
+- Admin/maintenance roles may need controlled bypass privileges.
+- DB soft deletion interacts with RLS `UPDATE`/`DELETE` policies.
+- A `SELECT` policy limited to active rows can hide deleted rows from admins trying to restore unless a separate admin role/policy exists.
+- RLS does not replace domain rules or retention.
 
-Không bật một RLS policy mẫu rồi tin mọi `UPDATE`/`DELETE` đã an toàn. Test ở đúng DB roles với các tình huống restore/purge.
+Never enable a sample RLS policy assuming every `UPDATE`/`DELETE` is safe. Test under real DB roles across restore and purge flows.
 
-## 33. Authorization: ai có quyền khôi phục và purge?
+## 33. Authorization: Who Can Restore and Purge?
 
-Phân biệt quyền:
+Distinguish permissions:
 
-| Quyền | Ví dụ actor | Rủi ro |
+| Permission | Example actor | Risk |
 | --- | --- | --- |
-| Soft delete own document | Người sở hữu | Có thể xóa dữ liệu chia sẻ |
-| Restore own document | Người sở hữu trong cửa sổ cho phép | Lộ dữ liệu từng được ẩn |
-| Restore customer account | Support/admin sau xác minh | Chiếm danh tính hoặc bypass fraud flag |
-| Purge record | Retention worker có approval | Không thể khôi phục |
-| Override legal hold | Vai trò đặc biệt có kiểm soát | Rủi ro compliance cao |
-| Read deleted data | Admin/auditor được ủy quyền | Lộ PII |
+| Soft delete own document | Owner | Might delete shared data |
+| Restore own document | Owner within grace window | Re-exposes previously hidden data |
+| Restore customer account | Support/admin after verification | Identity takeover or bypassing fraud flags |
+| Purge record | Approved retention worker | Irrecoverable deletion |
+| Override legal hold | Strictly controlled special role | High compliance risk |
+| Read deleted data | Authorized admin/auditor | PII exposure |
 
-Không nhận role/tenant từ request body như nguồn tin cậy. User-facing API không nên tiết lộ sự tồn tại của một deleted row ở tenant khác qua thông điệp `CONFLICT` quá chi tiết.
+Never trust roles or tenant IDs taken directly from request bodies. User-facing APIs must not reveal the existence of deleted rows in other tenants through overly detailed `CONFLICT` messages.
 
-### 33.1. Hai-person approval khi cần
+### 33.1. Two-Person Approval When Needed
 
-Với dữ liệu quan trọng, có thể yêu cầu:
-- Người đề xuất purge.
-- Người phê duyệt.
-- Job executor có quyền giới hạn.
-- Audit evidence không chứa PII.
-- Dry-run report trước khi thực thi.
+For high-impact data, consider requiring:
+- A purge requester.
+- An approver.
+- A least-privilege job executor.
+- PII-free audit evidence.
+- A dry-run report before execution.
 
-Đây là quy trình governance, không phải một annotation Hibernate.
+That is a governance workflow, not a Hibernate annotation.
 
-## 34. API contract cho restore và purge
+## 34. API Contracts for Restore and Purge
 
-Ví dụ endpoints:
+Example endpoints:
 
 ```text
 POST /api/customers/{id}/restore
@@ -1434,32 +1434,32 @@ POST /api/customers/{id}/deletion-requests
 GET  /api/deletion-requests/{requestId}
 ```
 
-Không nhất thiết expose hard delete như:
+Avoid exposing hard delete directly like:
 
 ```text
 DELETE /api/customers/{id}?force=true
 ```
 
-cho public clients; hard purge nên là workflow được ủy quyền, ghi nhận trạng thái và có idempotency.
+to public clients; hard purging should be an authorized, stateful, idempotent workflow.
 
-### 34.1. Kết quả restore
+### 34.1. Restore Outcomes
 
-| Tình huống | Kết quả đề xuất |
+| Scenario | Recommended outcome |
 | --- | --- |
-| Deleted row được restore | 200/204 theo API contract |
-| Đã active và request lặp | 200/204 idempotent hoặc 409 theo policy |
-| Unique key conflict | 409 với thông điệp không rò rỉ dữ liệu tenant khác |
-| Chưa hết waiting period | 409/422 tùy API policy |
-| Quá hạn restore / đã purge | 404/410 hoặc lỗi domain trung tính |
-| Không đủ quyền | 403/404 theo security policy |
-| Concurrent version mismatch | 409/412 nếu có precondition/version |
-| Database tạm không khả dụng | 5xx/retry với idempotency |
+| Deleted row restored | `200`/`204` per API contract |
+| Already active on repeated request | Idempotent `200`/`204` or `409` per policy |
+| Unique key conflict | `409` with message leaking zero cross-tenant data |
+| Waiting period incomplete | `409`/`422` per API policy |
+| Restore window expired / purged | `404`/`410` or neutral domain error |
+| Insufficient permissions | `403`/`404` per security policy |
+| Concurrent version mismatch | `409`/`412` when preconditions/versions used |
+| Database temporarily unavailable | `5xx`/retry with idempotency |
 
-Mã HTTP cần được chuẩn hóa theo sản phẩm; bảng chỉ minh họa.
+Standardize HTTP codes per product; this table is illustrative.
 
-### 34.2. API purge thường bất đồng bộ
+### 34.2. Purge APIs Are Typically Asynchronous
 
-Nếu purge gồm DB, object storage, search và analytics:
+When purging spans DB, object storage, search, and analytics:
 
 ```text
 202 Accepted
@@ -1468,7 +1468,7 @@ Nếu purge gồm DB, object storage, search và analytics:
 }
 ```
 
-Các trạng thái có thể là:
+States may include:
 - `REQUESTED`
 - `ELIGIBILITY_CHECK`
 - `WAITING_RETENTION`
@@ -1478,11 +1478,11 @@ Các trạng thái có thể là:
 - `COMPLETED`
 - `REJECTED`
 
-Không trả “đã xóa vĩnh viễn” ngay sau khi ghi một bản ghi vào queue nếu các bước thực thi chưa hoàn thành.
+Never return "permanently deleted" right after enqueueing a request if downstream execution has not finished.
 
-## 35. Migrations khi thêm soft delete vào hệ thống cũ
+## 35. Migrations When Adding Soft Delete to Legacy Systems
 
-Migration ví dụ PostgreSQL:
+PostgreSQL example migration:
 
 ```sql
 ALTER TABLE customers
@@ -1492,45 +1492,45 @@ ALTER TABLE customers
 ADD COLUMN deleted_at TIMESTAMP WITH TIME ZONE;
 ```
 
-Cần:
-1. Chọn indicator semantics, nullable, defaults.
-2. Backfill existing rows thành active.
-3. Thay queries/repositories để ẩn deleted theo policy.
-4. Xem unique indexes khi có deleted rows.
-5. Cập nhật indexes cho active queries.
-6. Kiểm tra FK/cascade.
-7. Thêm retention metadata và legal hold model.
-8. Đảm bảo ứng dụng cũ/mới tương thích khi rolling deploy.
-9. Test Hibernate mapping và raw SQL/admin paths.
-10. Thiết kế rollback/migration forward khi lỗi.
+Steps needed:
+1. Choose indicator semantics, nullability, and defaults.
+2. Backfill existing rows as active.
+3. Update queries/repositories to hide deleted rows per policy.
+4. Review unique indexes with deleted rows in mind.
+5. Add/update indexes for active queries.
+6. Check FKs and cascades.
+7. Add retention metadata and legal hold models.
+8. Ensure old/new app nodes remain compatible during rolling deploys.
+9. Test Hibernate mappings alongside raw SQL/admin paths.
+10. Plan rollback or forward remediation if errors occur.
 
-### 35.1. Đừng thêm `@SoftDelete` trước khi cột được migrate
+### 35.1. Do Not Add `@SoftDelete` Before Migrating the Column
 
-Nếu Hibernate mapping kỳ vọng `deleted` nhưng database chưa có cột, startup hoặc query có thể lỗi. Với migration-owned schema, chạy Flyway/Liquibase trước Hibernate validate.
+If Hibernate expects `deleted` before the column exists in the database, startup or queries will fail. In migration-owned schemas, run Flyway/Liquibase before Hibernate validation.
 
-### 35.2. Đừng chỉ thêm default ở Java
+### 35.2. Do Not Rely Only on a Java Default
 
-`boolean deleted=false` trong Java không đảm bảo SQL từ writers khác gán default đúng. DB `NOT NULL DEFAULT FALSE` và constraints vẫn quan trọng.
+`boolean deleted=false` in Java does not ensure non-Hibernate SQL writers supply the right default. DB `NOT NULL DEFAULT FALSE` and constraints remain essential.
 
-### 35.3. Chuyển từ legacy `@SQLDelete` sang `@SoftDelete`
+### 35.3. Migrating from Legacy `@SQLDelete` to `@SoftDelete`
 
-Cần kiểm tra:
-- Cột indicator và type có tương thích.
-- Legacy queries có dùng `@Where`/`@SQLRestriction` không.
-- Fetch joins/to-one/filter behavior.
-- Collection delete semantics.
+Verify:
+- Indicator column name and type are compatible.
+- Whether legacy queries rely on `@Where`/`@SQLRestriction`.
+- Fetch join, to-one, and filter behavior.
+- Collection deletion semantics.
 - Cache invalidation.
 - Envers event/revision behavior.
-- Custom SQL `@SQLDelete` và cascade không còn mâu thuẫn.
-- Version/optimistic locking.
-- Dữ liệu tombstone cũ.
-- Bản upgrade Hibernate 6.4 → 7.x có thay đổi semantics không.
+- No leftover custom `@SQLDelete` or cascades conflicting with `@SoftDelete`.
+- Optimistic locking / versioning.
+- Legacy tombstone rows.
+- Whether upgrading Hibernate 6.4 → 7.x alters semantics.
 
-Không chỉ đổi annotation và mong mọi use case restore/purge vẫn hoạt động.
+Never just swap annotations assuming all restore and purge use cases continue working identically.
 
-## 36. Index cho soft-delete queries và purge jobs
+## 36. Indexes for Soft-Delete Queries and Purge Jobs
 
-Truy vấn phổ biến:
+Common query:
 
 ```sql
 SELECT id, display_name
@@ -1540,7 +1540,7 @@ WHERE tenant_id = :tenant
 ORDER BY id;
 ```
 
-Có thể tận dụng index:
+Can benefit from:
 
 ```sql
 CREATE INDEX idx_customers_active_by_tenant
@@ -1548,7 +1548,7 @@ ON customers (tenant_id, id)
 WHERE deleted = FALSE;
 ```
 
-Cho purge:
+For purging:
 
 ```sql
 CREATE INDEX idx_customers_purge_candidates
@@ -1556,27 +1556,27 @@ ON customers (deleted_at, id)
 WHERE deleted = TRUE;
 ```
 
-Đây là PostgreSQL partial indexes, không phải DDL portable mọi DBMS.
+These are PostgreSQL partial indexes, not portable DDL across all DBMSs.
 
-### 36.1. Không tạo index chỉ vì nhìn câu SQL
+### 36.1. Do Not Add Indexes Blindly from Looking at SQL
 
-Cần xem:
-- Tỷ lệ active/deleted.
-- Cardinality tenant.
+Evaluate:
+- Active/deleted ratio.
+- Tenant cardinality.
 - Index selectivity.
-- Query plans và sort.
-- Số writes, index maintenance cost.
-- Vacuum/partitioning.
-- Các FKs và join paths.
-- Các truy vấn admin khác cần deleted rows.
+- Query plans and sorting.
+- Write volume and index maintenance costs.
+- Vacuuming and partitioning.
+- FKs and join paths.
+- Admin queries needing deleted rows.
 
-Một boolean `deleted` đơn độc có cardinality thấp; index trên đúng composite/filter condition thường hữu ích hơn, nhưng phải đo trên dữ liệu thật.
+A standalone boolean `deleted` column has low cardinality; indexing the actual composite/filtered condition usually helps far more, though it must be measured against real data.
 
-## 37. Bảng audit/log riêng cho restore và purge
+## 37. Dedicated Audit/Event Log for Restore and Purge
 
-Envers history phục vụ historical entity state, nhưng thao tác restore/purge còn cần metadata như actor, reason, request ID và approval.
+Envers history tracks entity state snapshots, whereas restore/purge operations also need actor, reason, request ID, and approval metadata.
 
-Có thể tạo:
+Consider creating:
 
 ```sql
 CREATE TABLE data_lifecycle_events (
@@ -1592,7 +1592,7 @@ CREATE TABLE data_lifecycle_events (
 );
 ```
 
-Action values như:
+Action values such as:
 - `SOFT_DELETE_REQUESTED`
 - `SOFT_DELETED`
 - `RESTORE_REQUESTED`
@@ -1601,20 +1601,20 @@ Action values như:
 - `PURGED`
 - `ANONYMIZED`
 
-Bảng này cũng có retention/PII policy riêng. Nếu actor ID hoặc reason text là dữ liệu nhạy cảm, phải bảo vệ tương ứng.
+This table also needs its own retention/PII policy. If `actor_ref` or reason text contains sensitive info, protect it accordingly.
 
-### 37.1. Event log khác audit snapshot
+### 37.1. Event Log vs Audit Snapshots
 
-- `Customer_AUD` có thể cho biết fields tại revision.
-- `data_lifecycle_events` cho biết một hành động đã được yêu cầu/thực hiện, ai, lý do.
-- `purge_tombstones` cho biết chủ thể đã bị xóa vật lý.
-- Outbox bảo đảm downstream synchronization.
+- `Customer_AUD` shows field values at a revision.
+- `data_lifecycle_events` records who requested/executed an action and why.
+- `purge_tombstones` records that a subject was physically purged.
+- Outbox ensures downstream synchronization.
 
-Không cố ép một bảng làm tất cả mà bỏ qua đặc tính transaction/retention của từng loại.
+Do not force one table to handle every concern while ignoring each type's distinct transaction and retention traits.
 
-## 38. Integration test: soft delete ẩn row nhưng DB vẫn còn
+## 38. Integration Test: Soft Delete Hides Row While DB Retains It
 
-Với mapping `@SoftDelete` và test database có schema phù hợp:
+With `@SoftDelete` mapping and a properly migrated test database:
 
 ```java
 @Test
@@ -1647,50 +1647,50 @@ void softDeleteHidesCustomerButKeepsPhysicalRow() {
         verify.close();
     }
 
-    // Với JDBC/admin SQL riêng:
+    // Via separate JDBC/admin SQL:
     // assertEquals(true, SELECT deleted FROM customers WHERE id=?);
 }
 ```
 
-Cần fixture `emf`, `customerId`, migrations, imports JUnit và test isolation. Không dùng `try-with-resources` với EntityManager khi Jakarta Persistence version chưa cho phép AutoCloseable.
+Requires `emf`, `customerId`, migrations, JUnit imports, and test isolation. Avoid `try-with-resources` on `EntityManager` on Jakarta Persistence versions where `EntityManager` is not `AutoCloseable`.
 
-**Hai assertions khác nhau:**
-- Hibernate normal read không thấy row.
-- JDBC raw query vẫn thấy row với marker deleted.
+**Two distinct assertions:**
+- Normal Hibernate reads cannot see the row.
+- Raw JDBC queries still see the row with the deleted marker.
 
-Nếu chỉ assert Hibernate `find()==null`, test chưa chứng minh soft delete thay vì hard delete.
+Asserting only `find()==null` does not prove soft delete rather than hard delete.
 
-## 39. Integration test: restore và unique conflict
+## 39. Integration Test: Restore and Unique Conflicts
 
 Flow:
 
-1. Tạo Customer#42 email `an@example.org`, commit.
-2. Soft delete Customer#42, commit.
-3. Tạo Customer#99 cùng email (với partial unique active index), commit.
-4. Thử restore Customer#42 bằng conditional UPDATE.
-5. Database từ chối do unique constraint.
-6. Rollback transaction, verify Customer#42 vẫn deleted.
-7. Giải quyết conflict theo policy rồi thử restore lại.
-8. Kiểm tra Hibernate `find(Customer#42)` qua context mới cho trạng thái phù hợp.
+1. Create Customer#42 with `an@example.org`, commit.
+2. Soft-delete Customer#42, commit.
+3. Create Customer#99 with the same email (under an active partial unique index), commit.
+4. Attempt to restore Customer#42 via conditional UPDATE.
+5. Database rejects due to unique constraint.
+6. Roll back transaction and verify Customer#42 remains deleted.
+7. Resolve conflict per policy and retry restoration.
+8. Verify Hibernate `find(Customer#42)` in a fresh context returns expected state.
 
-### 39.1. Test restore version
+### 39.1. Test Restore Versioning
 
-- Đọc `version` của deleted row qua admin SQL.
-- Transaction T1 restore với `expectedVersion=3`.
-- Transaction T2 thử restore với `expectedVersion=3`.
-- T2 affected rows = 0 vì deleted flag/version đã đổi.
+- Read `version` of the deleted row via admin SQL.
+- Transaction T1 restores with `expectedVersion=3`.
+- Transaction T2 attempts restore with `expectedVersion=3`.
+- T2 gets affected rows = 0 because deleted flag/version changed.
 
-Không giả định `@Version` tự được Hibernate quản lý cho update JDBC trực tiếp.
+Never assume Hibernate manages `@Version` automatically for direct JDBC updates.
 
-### 39.2. Test record đã purge
+### 39.2. Test Purged Records
 
-Sau hard purge:
-- `em.find()` trả null.
-- Raw SQL cũng không còn row.
-- Tombstone/event evidence theo policy có trạng thái hoàn thành.
-- Restore không thể tự INSERT row mới có cùng identity nếu không có một quy trình tái tạo dữ liệu đặc biệt.
+After hard purge:
+- `em.find()` returns null.
+- Raw SQL finds no row either.
+- Tombstone/event evidence shows completed status per policy.
+- Restore cannot recreate a new row with the same identity without an explicit data recreation process.
 
-## 40. Integration test: quan hệ và idempotency
+## 40. Integration Test: Associations and Idempotency
 
 Scenario:
 
@@ -1700,42 +1700,42 @@ Customer#42
   Document#102 active
 ```
 
-Sau soft delete Customer:
-- Theo **cascade model**, Document#102 bị deleted với reason `PARENT_DELETED`.
-- Document#101 giữ reason `USER_DELETED`.
-- Theo **parent visibility model**, Document#102 vẫn active ở row nhưng public read phải ẩn vì parent deleted.
+After soft-deleting Customer:
+- Under the **cascade model**, Document#102 is deleted with reason `PARENT_DELETED`.
+- Document#101 keeps reason `USER_DELETED`.
+- Under the **parent visibility model**, Document#102 stays active in its row while public reads hide it due to the deleted parent.
 
-Restore Customer:
-- Document#101 **không tự trở lại**.
-- Document#102 có thể hiện lại theo đúng model.
-- Search/authorization/tenant scope không làm lộ deleted records.
+Restoring Customer:
+- Document#101 **does not automatically reappear**.
+- Document#102 can reappear per the chosen model.
+- Search, authorization, and tenant scopes never leak deleted records.
 
-Test này cần SQL assertions và API read-path assertions, không chỉ kiểm tra JPA cascade annotations.
+This test requires SQL assertions and API read-path assertions, not just checking JPA cascade annotations.
 
-### 40.1. Retry purge không xóa thêm dữ liệu ngoài scope
+### 40.1. Retrying Purge Does Not Delete Extra Scope
 
-- Chạy purge worker cho Customer#42, commit.
-- Chạy lại cùng request ID.
-- Worker xem tombstone/checkpoint và trả idempotent completion.
-- Không xóa Customer#99 hoặc child của tenant khác.
-- Không tạo thêm lifecycle event “xóa thành công” giả nếu target đã không còn.
+- Run purge worker for Customer#42 and commit.
+- Replay the same request ID.
+- Worker checks tombstone/checkpoint and returns idempotent completion.
+- Never deletes Customer#99 or another tenant's children.
+- Never emits duplicate fake "deleted successfully" lifecycle events if the target is already gone.
 
-## 41. Testcontainers và kiểm thử giống production
+## 41. Testcontainers and Production-Like Testing
 
-Nếu production là PostgreSQL, nên dùng Testcontainers PostgreSQL để kiểm tra:
+When production uses PostgreSQL, use Testcontainers PostgreSQL to test:
 - Partial unique indexes.
 - Boolean/timestamp soft-delete SQL.
 - `SELECT ... FOR UPDATE`/locking.
 - Transaction isolation.
-- FK ON DELETE actions.
-- Audit tables Envers và rollback.
+- FK `ON DELETE` actions.
+- Envers audit tables and rollbacks.
 - Native UPDATE version behavior.
 - Retention candidate indexes.
-- Concurrent restore và purge.
-- Query filter behavior trên đúng Hibernate version.
-- Cache invalidation nếu L2/query cache bật.
+- Concurrent restore and purge.
+- Query filter behavior on exact Hibernate versions.
+- Cache invalidation if L2/query caches are enabled.
 
-Một setup đơn giản:
+Simple setup:
 
 ```java
 @Testcontainers
@@ -1772,232 +1772,232 @@ class LifecycleIntegrationTest {
 }
 ```
 
-Đoạn trên cần các imports/dependencies của Spring Boot, JUnit 5, Testcontainers; migration files và `Customer` mapping phải có trong test runtime classpath. Không dùng schema H2 tự tạo để kết luận partial index/locking PostgreSQL đúng.
+Requires Spring Boot, JUnit 5, and Testcontainers imports/dependencies; migration files and `Customer` mapping must be on the test runtime classpath. Never use auto-generated H2 schemas to conclude PostgreSQL partial indexes or locking are right.
 
-## 42. Theo dõi vận hành
+## 42. Operational Monitoring
 
-Các metrics có ích:
+Useful metrics:
 
-- Số soft-delete requests/commit successes/failures.
-- Số restore attempts, successes, unique conflicts, stale version conflicts.
-- Số records đã đủ điều kiện purge nhưng vẫn còn.
-- Độ tuổi record soft-deleted lâu nhất theo policy.
-- Số active legal holds, số purge bị block do hold.
-- Purge throughput và p95/p99 chunk duration.
-- Database lock waits/replication lag/transaction log growth.
-- Outbox backlog và số retries của downstream deletion.
-- Số objects/files/search docs còn sót sau purge.
-- Envers audit table size/retention pressure.
-- Cache miss spikes sau restore/delete.
-- Số subject đã bị hồi sinh từ backup/import trái ý muốn.
+- Soft-delete request counts, commit successes, and failures.
+- Restore attempts, successes, unique conflicts, and stale version conflicts.
+- Records eligible for purge yet still present.
+- Age of the oldest soft-deleted record under policy.
+- Active legal holds and purges blocked by holds.
+- Purge throughput and p95/p99 chunk duration.
+- Database lock waits, replication lag, and transaction log growth.
+- Outbox backlog and downstream deletion retry counts.
+- Objects/files/search docs remaining after purge.
+- Envers audit table size and retention pressure.
+- Cache miss spikes after restore/delete.
+- Subjects inadvertently resurrected from backups/imports.
 
-Không ghi email, access token hay payload PII vào log nhằm đo metrics. Dùng IDs nội bộ và aggregate counts theo quyền.
+Never log emails, access tokens, or PII payloads when collecting metrics. Use internal IDs and authorized aggregate counts.
 
-## 43. Những lỗi thường gặp
+## 43. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| `persist()` không “restore” được row đã xóa mềm | Row vật lý vẫn tồn tại, lifecycle removed/detached | Admin restore command có điều kiện |
-| Admin repository không tìm thấy deleted row | `@SoftDelete`/`@SQLRestriction` tự ẩn | Native/JDBC read path có quyền tường minh |
-| Restore vi phạm UNIQUE | Key đã được row active khác sử dụng | Conflict policy + DB unique index |
-| Restore xong API vẫn trả 404 | L1/L2/query cache stale hoặc downstream chưa reindex | New context, targeted eviction/event |
-| `clear()` mất thay đổi khác | Pending changes chưa flush | Không clear bừa; thiết kế transaction boundary |
-| Bulk SQL thay deleted flag nhưng Envers không có revision | Bypass per-entity lifecycle | Business audit event/DB audit |
-| Hard DELETE không xóa audit rows | Audit tables độc lập | Retention policy cho historical data |
-| Hard DELETE bị FK chặn | Child còn tham chiếu parent | Dependency plan, restrict/anonymize |
-| Restore parent hồi sinh child user đã xóa | Blind cascade restore | Deletion reason/operation ID |
-| Purge khi legal hold vừa được tạo | Race trong eligibility check | Transaction/locking protocol |
-| DeletedAt null cho row deleted | Migration/backfill hoặc indicator semantics sai | Data validation, chọn một chiến lược |
-| TTI/cache TTL làm dữ liệu không mới | External SQL không invalidated | Invalidation + test multi-node |
-| Soft delete không lọc native query | ORM predicate không áp raw SQL | Viết tenant/deleted filter rõ |
-| `@SQLDelete` với @Version lỗi bind | Custom SQL parameter positions sai | Test/update SQL hoặc @SoftDelete |
-| `@SoftDelete TIMESTAMP` không compile | Hibernate version cũ | Kiểm tra SoftDeleteType version |
-| Partial index hoạt động trên Postgres nhưng H2 fail | DB-specific DDL | Test đúng DBMS |
-| Phần mềm hứa “purged” nhưng file còn | Async delete pipeline chưa xong | Job state/checkpoint/inventory |
-| Backup restore đưa dữ liệu đã purge quay lại | Thiếu tombstone reapply | Recovery runbook + deletion ledger |
-| Public API lộ deleted record cross-tenant | Admin path/tenant check sai | RLS/authorization + tests |
-| Một giant DELETE làm lock DB | Không chia chunk, thiếu index | Keyset batch purge + metrics |
-| Pseudonym vẫn có thể xác định người | Hash/linkable identity còn | Privacy assessment, minimization |
-| Dữ liệu bắt buộc lưu bị xóa sớm | Không phân biệt legal retention | Hold/policy enforcement/approval |
-| Không thể khôi phục sau anonymize | Mất irreversible fields | API/lifecycle nêu rõ non-restorable |
+| `persist()` fails to "restore" soft-deleted row | Physical row still exists; removed/detached lifecycle | Conditional admin restore command |
+| Admin repository cannot find deleted row | `@SoftDelete`/`@SQLRestriction` hides it | Explicitly authorized native/JDBC read path |
+| Restore violates `UNIQUE` | Key already claimed by another active row | Conflict policy + DB unique index |
+| API still returns 404 after restore | Stale L1/L2/query cache or un-reindexed search | Fresh context, targeted eviction/events |
+| `clear()` drops unrelated changes | Unflushed pending changes | Avoid careless clears; clean transaction boundaries |
+| Bulk SQL flips deleted flag without Envers revision | Bypasses per-entity lifecycle | Business audit events / DB auditing |
+| Hard DELETE leaves audit rows behind | Audit tables are independent | Retention policy for historical data |
+| Hard DELETE blocked by FK | Children still reference parent | Dependency plan, restrict/anonymize |
+| Restoring parent revives user-deleted child | Blind cascade restore | Deletion reason/operation ID tracking |
+| Purge runs just as legal hold is created | Race during eligibility check | Locking/transaction protocol |
+| `DeletedAt` is null on deleted row | Migration/backfill or indicator mismatch | Data validation; unify on one strategy |
+| TTI/cache TTL serves stale state | External SQL skipped invalidation | Explicit invalidation + multi-node tests |
+| Soft delete does not filter native query | ORM predicates skip raw SQL | Write explicit tenant/deleted filters |
+| `@SQLDelete` with `@Version` fails binding | Custom SQL parameter positions wrong | Test/fix SQL or use `@SoftDelete` |
+| `@SoftDelete TIMESTAMP` fails to compile | Older Hibernate version | Check `SoftDeleteType` version |
+| Partial index works on Postgres, fails on H2 | DB-specific DDL | Test on target DBMS |
+| System claims "purged" while file remains | Async delete pipeline unfinished | Job state, checkpoints, inventory |
+| Backup restore brings purged data back | Missing tombstone reapplication | Recovery runbook + deletion ledger |
+| Public API leaks cross-tenant deleted record | Broken admin path/tenant check | RLS/authorization + tests |
+| Giant DELETE locks DB | Unchunked, missing indexes | Keyset batch purge + metrics |
+| Pseudonym still identifies user | Linkable hashes/identifiers remain | Privacy assessment, minimization |
+| Legally required data purged early | Failed to separate legal retention | Hold/policy enforcement and approvals |
+| Cannot restore after anonymization | Irreversible fields erased | Explicitly mark non-restorable in API/lifecycle |
 
-## 44. Quy trình quyết định cho từng use case
+## 44. Per-Use-Case Decision Process
 
-**Bước 1 — Xác định ngữ nghĩa xóa.** Người dùng muốn ẩn khỏi UI, vô hiệu tài khoản, tạm giữ để khôi phục, hay xóa dữ liệu vật lý?
+**Step 1 — Define deletion semantics.** Do users want UI hiding, account deactivation, temporary recovery holding, or physical deletion?
 
-**Bước 2 — Chọn indicator.** Boolean `deleted`, boolean `active`, timestamp `deleted_at` hoặc state machine riêng. Không để nhiều cột mâu thuẫn mà không có invariants.
+**Step 2 — Pick the indicator.** Boolean `deleted`, boolean `active`, timestamp `deleted_at`, or a dedicated state machine. Never keep conflicting columns without invariants.
 
-**Bước 3 — Chọn Hibernate mapping.** Nếu phù hợp, dùng first-class `@SoftDelete`; với legacy/manual visibility cần `@SQLRestriction`/`@Filter` có test. Không nhầm native SQL với ORM rules.
+**Step 3 — Choose Hibernate mapping.** Where fitting, use first-class `@SoftDelete`; for legacy/manual visibility use tested `@SQLRestriction`/`@Filter`. Never confuse native SQL with ORM rules.
 
-**Bước 4 — Thiết kế read paths.** Public reads ẩn deleted; admin reads có authorization và audit. Đảm bảo load by ID, joins, collections và caches nhất quán.
+**Step 4 — Design read paths.** Public reads hide deleted rows; admin reads require authorization and auditing. Keep ID loads, joins, collections, and caches consistent.
 
-**Bước 5 — Thiết kế restore.** Đường SQL tường minh với tenant, version, deleted state, conflict handling và business validations.
+**Step 5 — Design restoration.** Explicit SQL path checking tenant, version, deleted state, conflict resolution, and business rules.
 
-**Bước 6 — Định nghĩa relationship behavior.** Parent soft delete có cascade hay chỉ visibility; restore children nào, giữ child nào đã deleted độc lập.
+**Step 6 — Define relationship behavior.** Does parent soft delete cascade or affect visibility only? Which children restore, and which stay deleted independently?
 
-**Bước 7 — Đặt database constraints/indexes.** UNIQUE semantics cho active rows, FK actions, versioning, indexes cho query/purge.
+**Step 7 — Configure DB constraints/indexes.** Active-row `UNIQUE` semantics, FK actions, versioning, and query/purge indexes.
 
-**Bước 8 — Phân biệt retention và restorable window.** Hết thời hạn restore chưa chắc được purge; còn retention chưa chắc được restore.
+**Step 8 — Separate retention from restore windows.** Expired restore eligibility does not mean immediate purge eligibility; active retention does not mean restorable.
 
-**Bước 9 — Phối hợp legal holds.** Check/lock protocol đủ để không purge nhầm khi hold được tạo đồng thời.
+**Step 9 — Coordinate legal holds.** Locking/check protocols strong enough to avoid purging under concurrent hold creation.
 
-**Bước 10 — Định nghĩa scope purge.** Live rows, children, audit, blobs, search, analytics, backups; không hứa “xóa hết” nếu còn hệ thống chưa xử lý.
+**Step 10 — Define purge scope.** Live rows, children, audits, blobs, search, analytics, backups; never promise "erased everywhere" if gaps remain.
 
-**Bước 11 — Ghi evidence tối thiểu.** Audit/outbox/tombstone không giữ PII trái mục tiêu xóa.
+**Step 11 — Record minimal evidence.** Audits/outbox/tombstones holding zero PII violating erasure goals.
 
-**Bước 12 — Chọn transaction/chunks.** Xóa theo lô, retry/idempotency, observability, tránh một transaction quá lớn.
+**Step 12 — Batch transactions/chunks.** Chunked deletions, retries/idempotency, observability, avoiding giant locks.
 
-**Bước 13 — Kiểm thử đúng stack.** ORM remove vs native SQL, restore, unique conflict, FK, Envers, multi-tenant, caching, concurrency.
+**Step 13 — Test the exact stack.** ORM remove vs native SQL, restores, unique conflicts, FKs, Envers, multi-tenancy, caching, concurrency.
 
-**Bước 14 — Chuẩn bị runbook.** Cảnh báo backlog, legal hold conflicts, backup restore reapply, manual intervention.
+**Step 14 — Prepare runbooks.** Alerts for backlogs, legal hold conflicts, backup-restore reapplication, and manual intervention.
 
-## 45. Bài tập tình huống
+## 45. Scenario Exercises
 
-### Bài 1 — `persist()` có phải khôi phục?
+### Exercise 1 — Is `persist()` a Restore?
 
-Customer#42 đã soft-deleted nhưng row còn trong DB. Có thể tạo `new Customer(id=42)` rồi `em.persist()` để restore?
+Customer#42 was soft-deleted, leaving the row in the DB. Can you construct `new Customer(id=42)` and call `em.persist()` to restore it?
 
-**Đáp án:** Không. Row vật lý vẫn có; có thể trùng PK/lifecycle conflict. Cần command restore theo DB state.
+**Answer:** No. The physical row still exists; PK/lifecycle conflicts occur. You need a DB-state-aware restore command.
 
-### Bài 2 — Restore và uniqueness
+### Exercise 2 — Restore and Uniqueness
 
-Một deleted account và active account có cùng email nhờ partial unique index. Restore deleted account sẽ ra sao?
+A deleted account and an active account share an email thanks to a partial unique index. What happens when restoring the deleted account?
 
-**Đáp án:** Vi phạm uniqueness nếu không giải quyết conflict. Restore policy phải xử lý email/identity trước khi kích hoạt.
+**Answer:** Violates uniqueness unless the conflict is resolved. Restore policies must handle email/identity reassignment before activation.
 
-### Bài 3 — `@SQLRestriction`
+### Exercise 3 — `@SQLRestriction`
 
-Entity có `@SQLRestriction("deleted=false")`. Admin gọi `disableFilter("deleted")` có chắc thấy deleted rows?
+An entity has `@SQLRestriction("deleted=false")`. Will an admin calling `disableFilter("deleted")` see deleted rows?
 
-**Đáp án:** Không. SQLRestriction là static predicate, không phải dynamic filter đó. Dùng admin read path riêng.
+**Answer:** No. `SQLRestriction` is a static predicate, not that dynamic filter. Use a dedicated admin read path.
 
-### Bài 4 — Xóa mềm nhưng foreign key còn
+### Exercise 4 — Soft-Deleted Parent with Intact Foreign Keys
 
-Customer đã soft-deleted, Document vẫn FK tới Customer. Database có tự xóa child không?
+Customer is soft-deleted while Document keeps its FK to Customer. Does the database auto-delete the child?
 
-**Đáp án:** Không chỉ vì parent flag đổi. FK `ON DELETE CASCADE` thường áp cho DELETE vật lý, không phải UPDATE deleted flag.
+**Answer:** Not simply from flipping the parent flag. FK `ON DELETE CASCADE` applies to physical DELETEs, not UPDATEs to a deleted flag.
 
-### Bài 5 — Parent restore
+### Exercise 5 — Parent Restoration
 
-Document#101 bị xóa bởi user trước khi parent Customer bị xóa. Restore parent có nên tự restore Document#101?
+Document#101 was deleted by a user before parent Customer was deleted. Should restoring the parent automatically restore Document#101?
 
-**Đáp án:** Không mặc định. Cần phân biệt lý do và phạm vi xóa.
+**Answer:** Not by default. Distinguish deletion reasons and scopes.
 
-### Bài 6 — Retention
+### Exercise 6 — Retention
 
-Policy yêu cầu giữ invoice nhưng xóa profile người dùng. Có nên xóa toàn bộ invoice để purge profile?
+Policy requires keeping invoices while erasing user profiles. Should you delete all invoices just to purge the profile?
 
-**Đáp án:** Không tự động. Thiết kế lưu trữ tài chính tối thiểu, anonymization/snapshot và retention riêng theo chính sách hợp lệ.
+**Answer:** Not automatically. Keep minimal financial snapshots/anonymized records under separate compliant retention rules.
 
-### Bài 7 — Legal hold
+### Exercise 7 — Legal Hold
 
-Purge job vừa kiểm tra không có hold, worker khác thêm hold trước DELETE. Check trước đó đã đủ an toàn chưa?
+A purge job checks there are no holds, and another worker inserts a hold right before `DELETE`. Was the earlier check safe enough?
 
-**Đáp án:** Chưa. Cần transaction/locking protocol hoặc DB enforcement để tránh race.
+**Answer:** No. Use a transaction/locking protocol or DB enforcement to eliminate the race.
 
-### Bài 8 — Envers restore
+### Exercise 8 — Envers Restore
 
-Restore bằng `JdbcTemplate.update(...)`. Envers có tự tạo một `MOD` revision không?
+You restore via `JdbcTemplate.update(...)`. Does Envers automatically record a `MOD` revision?
 
-**Đáp án:** Không, vì direct JDBC không qua Hibernate Envers per-entity listener. Cần business audit/event riêng.
+**Answer:** No, because direct JDBC bypasses Hibernate Envers per-entity listeners. Write a separate business audit/event record.
 
-### Bài 9 — Purge và audit
+### Exercise 9 — Purge and Audit
 
-`DELETE FROM customers WHERE id=42` thành công. Có chắc `customers_AUD` không còn PII không?
+`DELETE FROM customers WHERE id=42` succeeds. Is `customers_AUD` guaranteed to contain no PII?
 
-**Đáp án:** Không. Audit tables phải có retention/remediation policy riêng.
+**Answer:** No. Audit tables need their own retention/remediation policies.
 
-### Bài 10 — Cache sau restore
+### Exercise 10 — Cache After Restore
 
-Row restored nhưng Node B vẫn trả 404. Tại sao?
+A row is restored, yet Node B still returns 404. Why?
 
-**Đáp án:** Cache/L1, query cache hoặc downstream search state stale; cần targeted invalidation, context lifecycle và multi-node propagation.
+**Answer:** Stale L1/L2/query cache or downstream search state; use targeted invalidation, clean context lifecycles, and multi-node propagation.
 
-### Bài 11 — Timestamp strategy
+### Exercise 11 — Timestamp Strategy
 
-Cấu hình `@SoftDelete(strategy=TIMESTAMP, converter=YesNoConverter.class)` có hợp lệ không?
+Is `@SoftDelete(strategy=TIMESTAMP, converter=YesNoConverter.class)` valid?
 
-**Đáp án:** Không. Converter boolean không hợp lệ với TIMESTAMP theo API Hibernate.
+**Answer:** No. Boolean converters are invalid with `TIMESTAMP` under the Hibernate API.
 
-### Bài 12 — Bulk SQL
+### Exercise 12 — Bulk SQL
 
-`UPDATE customers SET deleted=true` cho 10.000 rows có tương đương gọi `em.remove()` từng Customer không?
+Is `UPDATE customers SET deleted=true` across 10,000 rows equivalent to calling `em.remove()` on each Customer?
 
-**Đáp án:** Không. Bulk/native SQL không tự đi qua per-entity callbacks/Envers/version/cascade giống nhau.
+**Answer:** No. Bulk/native SQL skips identical per-entity callbacks, Envers events, version handling, and cascades.
 
-### Bài 13 — Backup
+### Exercise 13 — Backups
 
-Primary DB đã purge nhưng backup tháng trước vẫn chứa user data. Có thể hứa đã xóa khỏi mọi nơi không?
+The primary DB purged a user, yet last month's backup still contains the user's data. Can you promise erasure from everywhere?
 
-**Đáp án:** Không. Cần backup retention/recovery policy và xử lý tái xuất hiện sau restore backup.
+**Answer:** No. Account for backup retention/recovery policies and handling reappearance after backup restores.
 
-### Bài 14 — Restore version conflict
+### Exercise 14 — Restore Version Conflict
 
-T1 restore thành công, T2 cố restore với `expectedVersion` cũ. T2 nên xử lý thế nào?
+T1 restores successfully; T2 tries restoring with the stale `expectedVersion`. How should T2 respond?
 
-**Đáp án:** Conditional update trả 0 row; phản hồi idempotent/conflict theo API policy và đọc lại state trong transaction mới khi cần.
+**Answer:** The conditional update affects 0 rows; return an idempotent/conflict response per API policy and reload state in a new transaction if needed.
 
-### Bài 15 — Admin security
+### Exercise 15 — Admin Security
 
-API cho phép `includeDeleted=true` nhưng không kiểm tra role. Rủi ro?
+An API accepts `includeDeleted=true` without checking roles. What is the risk?
 
-**Đáp án:** Lộ bản ghi đã ẩn/PII và cross-tenant data; phải có authorization, tenant checks và audit.
+**Answer:** Exposing hidden/PII records and cross-tenant data; enforce authorization, tenant checks, and auditing.
 
-### Bài 16 — Unique key với cờ deleted
+### Exercise 16 — Unique Key with Deleted Flag
 
-`UNIQUE(tenant_id,email,deleted)` cho phép bao nhiêu deleted rows có cùng email?
+How many deleted rows with the same email does `UNIQUE(tenant_id, email, deleted)` allow?
 
-**Đáp án:** Thường tối đa một nếu cả ba giá trị giống nhau; không phù hợp nếu muốn lưu nhiều deleted duplicates. Partial unique index diễn đạt “duy nhất khi active” rõ hơn trên PostgreSQL.
+**Answer:** Typically at most one when all three match; unsuitable when storing multiple historical deleted duplicates. Partial unique indexes express "unique when active" cleanly on PostgreSQL.
 
-### Bài 17 — Định nghĩa completed
+### Exercise 17 — Defining `COMPLETED`
 
-Purge job đã xóa DB row nhưng object storage file chưa xóa. Có nên đánh dấu `COMPLETED`?
+A purge job deleted the DB row while the object-storage file remains undeleted. Should it mark `COMPLETED`?
 
-**Đáp án:** Không nếu storage file thuộc scope bắt buộc. Cần partial/in-progress state, retries và verification.
+**Answer:** No, if storage files are within mandatory scope. Use partial/in-progress states, retries, and verification.
 
-### Bài 18 — Audit evidence
+### Exercise 18 — Audit Evidence
 
-Sau purge, nên lưu nguyên email của user trong `purge_tombstones` để đối soát không?
+After purging, should you store the user's raw email inside `purge_tombstones` for reconciliation?
 
-**Đáp án:** Không mặc định. Lưu minimal identifiers/evidence theo policy, tránh tái tạo nguồn PII mới.
+**Answer:** Not by default. Store minimal policy-compliant identifiers/evidence to avoid creating a new PII leak source.
 
-### Bài 19 — `ON DELETE CASCADE`
+### Exercise 19 — `ON DELETE CASCADE`
 
-Database tự xóa children khi hard DELETE parent. Envers có chắc thêm DEL revision cho mỗi child?
+The database automatically deletes children when hard-deleting a parent. Does Envers add a `DEL` revision for every child?
 
-**Đáp án:** Không. DB cascade không đi qua ORM entity delete events của từng child.
+**Answer:** No. DB cascades do not pass through ORM per-child entity delete events.
 
-### Bài 20 — Một entity active hay inactive?
+### Exercise 20 — Active or Inactive Entity?
 
-Entity dùng `SoftDeleteType.ACTIVE`; DB field `active=false`. Nó có bị coi soft-deleted không?
+An entity uses `SoftDeleteType.ACTIVE`; the DB field is `active=false`. Is it treated as soft-deleted?
 
-**Đáp án:** Có. Với ACTIVE strategy, true là còn hoạt động, false là bị xóa mềm.
+**Answer:** Yes. Under the `ACTIVE` strategy, true means active and false means soft-deleted.
 
-## 46. Tài liệu tham khảo chính thức
+## 46. Official References
 
-- [Hibernate ORM User Guide — Soft Delete](https://docs.hibernate.org/orm/7.1/userguide/html_single/#soft-delete): `@SoftDelete`, boolean/timestamp strategies, entities và collection tables.
-- [Hibernate ORM Javadocs — `SoftDelete`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/annotations/SoftDelete.html): annotation target, indicator column, converters và strategy.
+- [Hibernate ORM User Guide — Soft Delete](https://docs.hibernate.org/orm/7.1/userguide/html_single/#soft-delete): `@SoftDelete`, boolean/timestamp strategies, entities, and collection tables.
+- [Hibernate ORM Javadocs — `SoftDelete`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/annotations/SoftDelete.html): annotation target, indicator column, converters, and strategy.
 - [Hibernate ORM Javadocs — `SoftDeleteType`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/annotations/SoftDeleteType.html): `DELETED`, `ACTIVE`, `TIMESTAMP`.
-- [Hibernate ORM User Guide — Filtering entities and associations](https://docs.hibernate.org/orm/7.1/userguide/html_single/#pc-filter): `@SQLRestriction`, `@Filter`, associations và Session visibility.
+- [Hibernate ORM User Guide — Filtering entities and associations](https://docs.hibernate.org/orm/7.1/userguide/html_single/#pc-filter): `@SQLRestriction`, `@Filter`, associations, and Session visibility.
 - [Hibernate ORM Javadocs — `SQLRestriction`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/annotations/SQLRestriction.html): static SQL predicates.
-- [Hibernate ORM Javadocs — `SQLDelete`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/annotations/SQLDelete.html): custom delete SQL và mapping constraints.
-- [Hibernate ORM User Guide — Envers](https://docs.hibernate.org/orm/7.1/userguide/html_single/#envers): revision auditing và giới hạn lifecycle/bulk DML.
-- [Hibernate Envers](https://hibernate.org/orm/envers/): module versioning/audit và mục tiêu sử dụng.
-- [Hibernate ORM User Guide — Caching](https://docs.hibernate.org/orm/7.1/userguide/html_single/#caching): L2 cache/query cache behavior.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): lifecycle remove/merge, transactions, persistence context, bulk operations.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): transaction boundaries, rollback và propagation.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): after-commit application events và giới hạn.
+- [Hibernate ORM Javadocs — `SQLDelete`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/annotations/SQLDelete.html): custom delete SQL and mapping constraints.
+- [Hibernate ORM User Guide — Envers](https://docs.hibernate.org/orm/7.1/userguide/html_single/#envers): revision auditing and lifecycle/bulk DML limits.
+- [Hibernate Envers](https://hibernate.org/orm/envers/): versioning/auditing module and intended usage.
+- [Hibernate ORM User Guide — Caching](https://docs.hibernate.org/orm/7.1/userguide/html_single/#caching): L2 cache and query cache behavior.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): remove/merge lifecycle, transactions, persistence context, bulk operations.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): transaction boundaries, rollback, and propagation.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): after-commit application events and limits.
 - [PostgreSQL Documentation — Indexes on Expressions](https://www.postgresql.org/docs/current/indexes-expressional.html): `lower(email)` index.
-- [PostgreSQL Documentation — Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html): unique constraints trên subset active rows.
-- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): FK, UNIQUE, CHECK và referential integrity.
-- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): integration tests với DBMS tương đương production.
+- [PostgreSQL Documentation — Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html): unique constraints over active-row subsets.
+- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): FK, UNIQUE, CHECK, and referential integrity.
+- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): integration tests on a production-equivalent DBMS.
 
-**Giới hạn phiên bản và vận hành:** `@SoftDelete` là Hibernate-specific và có các khả năng bổ sung theo major/minor version; `TIMESTAMP` không nhất thiết có trên Hibernate 6.4. `@SQLRestriction`, filters, bulk DML và to-one association visibility có hành vi thay đổi theo phiên bản. Partial unique indexes trong ví dụ là PostgreSQL-specific. Retention, privacy, backup và legal hold phải theo chính sách/yêu cầu pháp lý áp dụng cho hệ thống, không có một giá trị thời gian mặc định do Hibernate quyết định.
+**Version and operational boundaries:** `@SoftDelete` is Hibernate-specific and gained capabilities across major/minor releases; `TIMESTAMP` is not guaranteed in Hibernate 6.4. `@SQLRestriction`, filters, bulk DML, and to-one association visibility change across versions. Partial unique indexes in the examples are PostgreSQL-specific. Retention, privacy, backups, and legal holds must follow legal/organizational policies rather than any default timeframe dictated by Hibernate.
 
-## Kết luận
+## Conclusion
 
-**Xóa mềm là một trạng thái trong vòng đời dữ liệu, không phải giải pháp hoàn chỉnh cho xóa và lưu lịch sử.** Hibernate `@SoftDelete` giúp ẩn rows thay cho DELETE vật lý trong ORM lifecycle; còn **restore** cần một đường quản trị có điều kiện vì entity đã bị ẩn khỏi normal loads và không có JPA `restore()` chuẩn. Native/JDBC restore phải tự xử lý tenant, optimistic version, unique conflicts, cache invalidation và audit.
+**Soft delete is a state in the data lifecycle, not a complete solution for deletion and history retention.** Hibernate `@SoftDelete` hides rows instead of issuing physical DELETEs in the ORM lifecycle, while **restoration** requires a conditional admin path because entities are hidden from normal loads and no standard JPA `restore()` exists. Native/JDBC restores must handle tenants, optimistic versions, unique conflicts, cache invalidation, and auditing themselves.
 
-**Hard purge** là quy trình có quyền hạn và thời hạn rõ ràng: chỉ xóa khi đủ điều kiện, không vi phạm legal hold, giải quyết FK/children, xử lý audit records/PII, files/search/analytics/backups theo scope và có idempotency/monitoring. Envers giữ lịch sử theo ORM revisions nhưng không tự ghi đầy đủ mọi native restore, bulk purge, DB cascade hoặc external writer; retention của audit tables cần được quyết định độc lập.
+**Hard purging** is an explicitly authorized, time-bounded workflow: delete only eligible rows, respect legal holds, resolve FKs/children, address audit records/PII and files/search/analytics/backups in scope, and maintain idempotency and monitoring. Envers records ORM revision history yet does not automatically capture native restores, bulk purges, DB cascades, or external writers; audit table retention must be decided independently.
 
-Thiết kế tốt nhất bắt đầu từ **ý nghĩa nghiệp vụ của xóa, khôi phục và retention**, sau đó mới chọn annotation, SQL schema, transaction protocol và purge worker. Hãy kiểm thử cả active/soft-deleted/restored/purged states trên DBMS thật, gồm concurrency, multi-tenant authorization, lịch sử và tình huống lỗi, trước khi tin một cờ `deleted` đã giải quyết trọn vẹn vòng đời dữ liệu.
+The best designs start from **the business meaning of deletion, restoration, and retention**, and only then select annotations, SQL schemas, transaction protocols, and purge workers. Test active, soft-deleted, restored, and purged states on a real DBMS—including concurrency, multi-tenant authorization, history, and failure paths—before trusting a `deleted` flag to manage the entire data lifecycle.

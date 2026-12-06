@@ -1,35 +1,35 @@
-# Định danh end-state làm kết quả trả về cho flow cha
+# Using `end-state` IDs as Outcomes Returned to Parent Flows
 
-Khi một flow cha gọi flow con (*subflow*), flow con có thể tự quản lý nhiều màn hình, event và action. Flow cha không cần biết người dùng đã đi qua những view-state nào bên trong child. Điều parent cần biết là **flow con kết thúc theo kết quả nào** để quyết định bước tiếp theo.
+When a parent flow invokes a child flow (*subflow*), the child flow can manage multiple screens, events, and actions on its own. The parent flow does not need to know which `view-state`s the user passed through inside the child. What the parent needs to know is **which outcome the child flow ended with** so it can decide the next step.
 
-Spring Web Flow dùng **ID của end-state** để biểu diễn kết quả đó. Khi child đi tới một end-state, ID của end-state trở thành event kết quả được trả về cho `subflow-state` của parent. Parent khai báo transition có thuộc tính `on` khớp với ID ấy để chọn nhánh xử lý. Nếu cần gửi thêm dữ liệu, child khai báo `<output>` ngay trong end-state và parent đọc dữ liệu qua `currentEvent.attributes` trong transition tương ứng.
+Spring Web Flow uses the **`end-state` ID** to represent that outcome. When the child reaches an `end-state`, the `end-state` ID becomes the outcome event returned to the parent's `subflow-state`. The parent declares transitions whose `on` attribute matches that ID to pick a handling branch. If additional data needs to be sent back, the child declares `<output>` inside the `end-state`, and the parent reads it via `currentEvent.attributes` inside the corresponding transition.
 
-Bài này thuộc chương **Rẽ nhánh và kết thúc** của module **SPRING_WEB_FLOW**. Nội dung tập trung vào cách đặt tên end-state như một hợp đồng giữa flow con và flow cha, phân biệt outcome với output, xử lý nhiều nhánh kết thúc, kiểm thử event trả về và chẩn đoán khi parent không nhận đúng kết quả. Đây là nền tảng để thiết kế các hành trình nhiều bước có thể tái sử dụng, kết hợp state, event, transition, subflow, form binding, validation, scope và phục hồi flow execution.
+This lesson belongs to the **Branching and Termination** chapter of the **SPRING_WEB_FLOW** module. It focuses on naming `end-state`s as a contract between child and parent flows, distinguishing outcomes from outputs, handling multiple termination branches, testing returned events, and diagnosing when the parent does not receive the right result. This is foundational for designing reusable multi-step journeys combining states, events, transitions, subflows, form binding, validation, scopes, and flow execution recovery.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao ID của end-state được dùng làm kết quả trả về từ flow con.
-2. Phân biệt ID của end-state với ID của view-state, action-state và event nội bộ.
-3. Khai báo nhiều end-state có ý nghĩa nghiệp vụ rõ ràng.
-4. Ánh xạ mỗi end-state ID sang transition tương ứng trong `subflow-state` của flow cha.
-5. Phân biệt outcome ID với các output attribute mang dữ liệu.
-6. Thiết kế kết quả thành công, từ chối, hủy, quay lại và lỗi nghiệp vụ đã phân loại.
-7. Kiểm thử hợp đồng parent/child và xử lý lỗi khi tên outcome không khớp.
+1. Explain why an `end-state` ID is used as the result returned from a child flow.
+2. Distinguish `end-state` IDs from `view-state` IDs, `action-state` IDs, and internal events.
+3. Declare multiple `end-state`s with clear business meanings.
+4. Map each `end-state` ID to a corresponding transition in the parent flow's `subflow-state`.
+5. Distinguish outcome IDs from data-carrying output attributes.
+6. Design outcomes for completion, rejection, cancellation, going back, and classified business errors.
+7. Test the parent/child contract and troubleshoot mismatched outcome names.
 
-## 1. End-state là điểm kết thúc của một flow execution
+## 1. `end-state` Is the Termination Point of a Flow Execution
 
-Trong một flow, các state mô tả nơi execution đang hoạt động. Một `view-state` thường hiển thị giao diện; `action-state` thực hiện action; `decision-state` chọn nhánh dựa trên điều kiện; còn `end-state` kết thúc flow execution.
+In a flow, states describe where an execution is currently active. A `view-state` typically renders a UI; an `action-state` runs an action; a `decision-state` picks a branch based on a condition; and an `end-state` terminates the flow execution.
 
-Ví dụ child xác minh địa chỉ có thể gồm các state:
+For example, an address-verification child flow might contain these states:
 
-- `enterAddress`: người dùng nhập địa chỉ.
-- `reviewAddress`: người dùng xem lại.
-- `verifyAddress`: action gọi dịch vụ xác minh.
-- `completed`: địa chỉ được xác minh và child hoàn tất.
-- `rejected`: địa chỉ không thể sử dụng.
-- `cancelled`: người dùng bỏ thao tác.
+- `enterAddress`: the user enters an address.
+- `reviewAddress`: the user reviews it.
+- `verifyAddress`: an action calls a verification service.
+- `completed`: the address is verified and the child finishes.
+- `rejected`: the address cannot be used.
+- `cancelled`: the user aborts the operation.
 
-Ba state cuối là end-state. Khi child đi tới một end-state, flow execution của child kết thúc và trả kết quả về caller đang chờ ở `subflow-state`.
+The last three states are end-states. When the child reaches an end-state, the child's flow execution ends and returns the outcome to the caller waiting at `subflow-state`.
 
 ```mermaid
 stateDiagram-v2
@@ -46,11 +46,11 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-ID của end-state không phải nhãn hiển thị trên nút. Nó là định danh trong flow definition, được dùng để biểu diễn outcome. Tên có thể theo quy ước dự án, nhưng nên ổn định, ngắn gọn và diễn tả kết quả.
+An `end-state` ID is not a button label. It is an identifier in the flow definition used to represent an outcome. Names can follow project conventions, but they should be stable, concise, and descriptive of the result.
 
-## 2. ID end-state trở thành event kết quả của subflow
+## 2. The `end-state` ID Becomes the Subflow's Outcome Event
 
-Giả sử child khai báo:
+Suppose the child declares:
 
 ```xml
 <end-state id="completed"/>
@@ -58,7 +58,7 @@ Giả sử child khai báo:
 <end-state id="cancelled"/>
 ```
 
-Parent gọi child bằng:
+The parent calls the child using:
 
 ```xml
 <subflow-state id="verifyAddress"
@@ -69,65 +69,65 @@ Parent gọi child bằng:
 </subflow-state>
 ```
 
-Cách đọc:
+How to read this:
 
-1. Parent đi vào `subflow-state` `verifyAddress`.
-2. Spring Web Flow khởi chạy flow có ID `addressVerification`.
-3. Child thực hiện các state nội bộ.
-4. Child kết thúc tại một end-state.
-5. ID end-state được trả về dưới dạng event kết quả cho parent.
-6. Parent tìm transition có `on` khớp ID kết quả và chuyển tới state đích.
+1. The parent enters `subflow-state` `verifyAddress`.
+2. Spring Web Flow launches the flow with ID `addressVerification`.
+3. The child executes its internal states.
+4. The child terminates at an `end-state`.
+5. The `end-state` ID is returned as an outcome event to the parent.
+6. The parent finds the transition whose `on` matches the outcome ID and transitions to the target state.
 
-Do đó, `on="completed"` phải khớp chính xác `id="completed"` ở end-state child. Nếu child đổi ID thành `verified` nhưng parent vẫn chờ `completed`, hợp đồng đã bị lệch.
+Therefore, `on="completed"` must exactly match `id="completed"` on the child's `end-state`. If the child changes the ID to `verified` while the parent still waits for `completed`, the contract is broken.
 
-**Parent không nhận event nội bộ của child.** Event `continue` ở `enterAddress` hoặc `confirm` ở `reviewAddress` được xử lý trong child. Parent chỉ nhận outcome khi child kết thúc ở end-state.
+**The parent does not receive the child's internal events.** Events like `continue` in `enterAddress` or `confirm` in `reviewAddress` are handled inside the child. The parent only receives an outcome when the child ends at an `end-state`.
 
-## 3. Phân biệt các loại ID trong flow
+## 3. Distinguishing ID Types in a Flow
 
-Các thuộc tính ID xuất hiện ở nhiều phần tử XML nhưng không có cùng ý nghĩa.
+ID attributes appear on many XML elements, but they do not carry the same meaning.
 
-| Phần tử | Ví dụ ID | Ý nghĩa | Có trở thành outcome của subflow không? |
+| Element | Example ID | Meaning | Becomes Subflow Outcome? |
 | --- | --- | --- | --- |
-| `view-state` | `enterAddress` | Định danh màn hình trong child | Không |
-| `action-state` | `verifyAddress` | Định danh bước chạy action | Không |
-| `decision-state` | `classifyResult` | Định danh điểm rẽ nhánh | Không |
-| `end-state` | `completed` | Định danh kết quả kết thúc child | Có |
-| `subflow-state` | `verifyAddress` ở parent | Điểm parent gọi và chờ child | Không; đây là state của parent |
-| `transition on` | `on="completed"` | Event mà transition đang lắng nghe | Phải khớp outcome nếu transition xử lý kết quả child |
+| `view-state` | `enterAddress` | Identifies a screen inside the child | No |
+| `action-state` | `verifyAddress` | Identifies an action execution step | No |
+| `decision-state` | `classifyResult` | Identifies a branching point | No |
+| `end-state` | `completed` | Identifies the termination result of the child | Yes |
+| `subflow-state` | `verifyAddress` in parent | Point where the parent calls and waits for the child | No; this is a parent state |
+| `transition on` | `on="completed"` | Event the transition listens for | Must match the outcome if handling child results |
 
-Một lỗi thường gặp là nhìn thấy child có view-state ID `completed` rồi nghĩ parent sẽ nhận outcome `completed`. Parent chỉ nhận kết quả từ **end-state**. Tên state thông thường không tự trở thành event trả về.
+A common mistake is seeing a child `view-state` ID `completed` and assuming the parent will receive outcome `completed`. The parent only receives outcomes from an **`end-state`**. Regular state names do not automatically become returned events.
 
-Một flow definition có thể có nhiều điểm kết thúc tùy thiết kế. Với contract được gọi từ parent, nên đặt ID rõ ràng cho từng kết quả mà caller cần phân biệt.
+A flow definition can have multiple termination points by design. For contracts called from a parent, define clear IDs for every result that callers need to distinguish.
 
-## 4. Thiết kế tên outcome theo ý nghĩa nghiệp vụ
+## 4. Designing Outcome Names by Business Meaning
 
-Tên end-state nên nói rõ kết quả, không mô tả chi tiết nội bộ của child.
+`end-state` names should describe the outcome clearly, without exposing internal details of the child.
 
-Ví dụ flow xác minh địa chỉ:
+Example for an address-verification flow:
 
-| End-state ID | Ý nghĩa | Parent thường làm gì? |
+| End-state ID | Meaning | What Does the Parent Typically Do? |
 | --- | --- | --- |
-| `verified` | Địa chỉ đã được xác minh | Lưu địa chỉ chuẩn hóa và tiếp tục |
-| `unsupported` | Địa chỉ không nằm trong vùng phục vụ | Cho người dùng sửa hoặc chọn cách giao khác |
-| `cancelled` | Người dùng hủy thao tác trong child | Quay về nhánh hủy bước con |
-| `back` | Người dùng muốn trở lại bước trước của parent | Trở về màn chọn phương thức giao |
-| `temporarilyUnavailable` | Dịch vụ xác minh tạm thời chưa xử lý được | Hiển thị retry có giới hạn |
+| `verified` | Address has been verified | Save normalized address and continue |
+| `unsupported` | Address is outside the service area | Let user edit or choose another delivery method |
+| `cancelled` | User cancelled the action inside the child | Return to the step-cancellation branch |
+| `back` | User wants to return to the parent's previous step | Return to the delivery method selection screen |
+| `temporarilyUnavailable` | Verification service is temporarily unable to process | Display a bounded retry option |
 
-Một số nguyên tắc đặt tên:
+Some naming guidelines:
 
-- Dùng từ mô tả kết quả đã xảy ra, chẳng hạn `verified`, `declined`, `cancelled`.
-- Tránh tên chung như `done` hoặc `result` nếu caller cần phân biệt nhiều nhánh.
-- Không đặt outcome theo tên view nội bộ như `reviewPageClosed` nếu ý nghĩa thực sự là `verified`.
-- Dùng cùng một quy ước chữ hoa/thường ở child và parent.
-- Đổi tên outcome cần được xem là thay đổi contract và cập nhật mọi caller cùng lúc.
+- Use words describing the result that occurred, such as `verified`, `declined`, `cancelled`.
+- Avoid generic names like `done` or `result` if callers need to distinguish multiple branches.
+- Do not name outcomes after internal views like `reviewPageClosed` when the real meaning is `verified`.
+- Use consistent casing between child and parent.
+- Renaming an outcome must be treated as a contract change, updating all callers together.
 
-Nếu flow con được dùng ở nhiều nơi, outcome ID là một phần API của flow. Đặt tên tốt giúp parent không phụ thuộc vào bố cục màn hình hoặc cách child triển khai.
+If a child flow is reused in multiple places, its outcome IDs form part of the flow's API. Good naming keeps parents decoupled from screen layouts and child implementation details.
 
-## 5. Outcome và output là hai khái niệm khác nhau
+## 5. Outcome and Output Are Two Different Concepts
 
-ID end-state trả lời câu hỏi **child kết thúc theo kết quả nào**. Output trả lời câu hỏi **child gửi thêm dữ liệu gì về parent**.
+The `end-state` ID answers **which outcome the child ended with**. Outputs answer **what additional data the child sends back to the parent**.
 
-Ví dụ:
+Example:
 
 ```xml
 <end-state id="verified">
@@ -138,13 +138,13 @@ Ví dụ:
 </end-state>
 ```
 
-Trong ví dụ:
+In this example:
 
-- Outcome ID là `verified`.
-- Output đầu tiên tên `normalizedAddress`.
-- Output thứ hai tên `verificationId`.
+- The outcome ID is `verified`.
+- The first output is named `normalizedAddress`.
+- The second output is named `verificationId`.
 
-Parent nhận event `verified` và đọc output:
+The parent receives event `verified` and reads the outputs:
 
 ```xml
 <subflow-state id="verifyAddress"
@@ -158,21 +158,21 @@ Parent nhận event `verified` và đọc output:
 </subflow-state>
 ```
 
-Không nên nhét dữ liệu vào ID như `verified:ADDRESS-123`. ID là định danh outcome ổn định; dữ liệu nên được công bố bằng output có tên và giá trị rõ ràng.
+Never stuff data into the ID such as `verified:ADDRESS-123`. The ID is a stable outcome identifier; data should be published via named outputs with explicit values.
 
-### Một outcome có thể không cần output
+### An Outcome Can Have No Outputs
 
-Nếu người dùng hủy, parent có thể chỉ cần biết event `cancelled`:
+If the user cancels, the parent may only need to know event `cancelled`:
 
 ```xml
 <end-state id="cancelled"/>
 ```
 
-Parent không phải đọc attribute nào. Không cần khai báo output rỗng để mọi end-state có cùng cấu trúc.
+The parent does not need to read any attributes. There is no need to declare empty outputs just to make every `end-state` look identical.
 
-## 6. Một end-state cho mỗi kết quả mà parent cần phân biệt
+## 6. One `end-state` per Outcome the Parent Needs to Distinguish
 
-Giả sử child xác minh danh tính có thể thành công, thất bại nghiệp vụ hoặc bị hủy. Nếu parent cần cách xử lý khác nhau, hãy dùng ba end-state riêng:
+Suppose an identity-verification child flow can succeed, fail business checks, or be cancelled. If the parent needs different handling, use three separate `end-state`s:
 
 ```xml
 <end-state id="identityVerified">
@@ -207,15 +207,15 @@ Parent:
 </subflow-state>
 ```
 
-Nếu tất cả các trường hợp đều kết thúc bằng một end-state `finished`, parent phải tự suy luận kết quả từ một output như `status`. Cách đó có thể dùng khi contract thật sự muốn một outcome duy nhất, nhưng thường làm flow cha phức tạp hơn khi mỗi nhánh có hành vi khác nhau.
+If all cases ended in a single `end-state` `finished`, the parent would have to infer the result from an output like `status`. That approach can work when a contract genuinely wants a single outcome, but it usually complicates the parent flow whenever each branch behaves differently.
 
-**Quyết định thiết kế:** nếu parent cần chuyển sang state khác nhau, nhiều end-state ID thường dễ đọc hơn một end-state chung kèm chuỗi trạng thái.
+**Design decision:** if the parent needs to transition to different states, multiple `end-state` IDs are usually easier to read than a single generic `end-state` paired with a status string.
 
-## 7. Child quyết định outcome sau khi xử lý nghiệp vụ
+## 7. The Child Decides the Outcome After Business Processing
 
-Một flow con không nên kết thúc thành công chỉ vì người dùng bấm nút. Child cần xác định kết quả dựa trên validation và service.
+A child flow should not terminate successfully just because the user clicked a button. The child needs to determine the outcome based on validation and services.
 
-Ví dụ:
+Example:
 
 ```xml
 <action-state id="verifyAddress">
@@ -244,9 +244,9 @@ Ví dụ:
 </end-state>
 ```
 
-Ví dụ giả định action/service phát ra các outcome đã phân loại tương ứng. Cần bảo đảm bean và action contract của ứng dụng thực sự trả về các event đó; không phải mọi phương thức service trả về DTO đều tự động tạo transition event cùng tên.
+This example assumes the action/service emits the corresponding classified outcomes. Ensure your application's bean and action contract actually return those events; not every service method returning a DTO automatically creates a transition event of the same name.
 
-Nếu service trả DTO, child có thể lưu DTO rồi dùng decision-state để chọn end-state:
+If the service returns a DTO, the child can store the DTO and then use a `decision-state` to select the `end-state`:
 
 ```xml
 <action-state id="verifyAddress">
@@ -268,11 +268,11 @@ Nếu service trả DTO, child có thể lưu DTO rồi dùng decision-state đ�
 </decision-state>
 ```
 
-Hai cách là các lựa chọn thiết kế. Hãy chọn một contract action rõ ràng và kiểm thử đường đi tới end-state.
+Both approaches are design choices. Pick a clear action contract and test every path to its `end-state`.
 
-## 8. Parent khai báo transition theo end-state ID
+## 8. The Parent Declares Transitions by `end-state` ID
 
-Trong flow cha, `subflow-state` là nơi chờ outcome. Ví dụ:
+In the parent flow, `subflow-state` is where it waits for an outcome. Example:
 
 ```xml
 <subflow-state id="captureAddress"
@@ -286,26 +286,26 @@ Trong flow cha, `subflow-state` là nơi chờ outcome. Ví dụ:
 </subflow-state>
 ```
 
-Mỗi transition tương ứng với một ID end-state mà child có thể trả về.
+Each transition corresponds to an `end-state` ID that the child can return.
 
-Không viết transition theo event nội bộ của child:
+Do not write transitions for internal events of the child:
 
 ```xml
-<!-- Không phải outcome của child nếu confirm chỉ là event trong view-state. -->
+<!-- Not a child outcome if confirm is merely an event inside a view-state. -->
 <transition on="confirm" to="reviewOrder"/>
 ```
 
-Nếu child có end-state ID là `completed`, parent cần `on="completed"`. Event `confirm` chỉ hợp lệ nếu chính child kết thúc bằng end-state ID `confirm` — điều thường không nên dùng vì nó mô tả hành động của người dùng hơn là kết quả.
+If the child has an `end-state` ID of `completed`, the parent needs `on="completed"`. Event `confirm` would only be valid if the child itself terminated at an `end-state` with ID `confirm`—which is usually discouraged because it describes a user action rather than an outcome.
 
-### Parent cần bao phủ mọi outcome công khai
+### The Parent Should Cover Every Published Outcome
 
-Nếu child công bố `completed`, `unsupported`, `cancelled` và `back`, parent cần có chính sách cho từng outcome. Có thể một số outcome dùng chung state đích, nhưng vẫn nên viết transition riêng khi ý nghĩa nghiệp vụ khác nhau.
+If the child publishes `completed`, `unsupported`, `cancelled`, and `back`, the parent needs a policy for each outcome. Some outcomes may share a target state, but it is still worth declaring explicit transitions when their business meanings differ.
 
-Điều này giúp reviewer nhìn vào parent XML và biết child có thể trả về điều gì. Nếu thêm end-state mới ở child, hãy xem lại tất cả caller để xác định họ xử lý kết quả mới ra sao.
+This lets reviewers look at the parent XML and know what the child can return. Whenever a new `end-state` is added to the child, review all callers to determine how they handle the new outcome.
 
-## 9. Flow con hoàn chỉnh: xác minh địa chỉ
+## 9. Complete Child Flow: Address Verification
 
-Ví dụ file `address-capture-flow.xml`. Các class `AddressDraft`, bean `addressService` và view template là thành phần ứng dụng cần cung cấp.
+Example file `address-capture-flow.xml`. The `AddressDraft` class, `addressService` bean, and view templates are application components to be provided.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -391,18 +391,18 @@ Ví dụ file `address-capture-flow.xml`. Các class `AddressDraft`, bean `addre
 </flow>
 ```
 
-Trong child:
+Inside the child:
 
-- `continue` và `edit` là event nội bộ.
-- `confirm` gọi action xác minh.
-- Decision-state chọn end-state dựa trên kết quả.
-- `completed`, `unsupported`, `temporarilyUnavailable` và `cancelled` là outcome công khai.
+- `continue` and `edit` are internal events.
+- `confirm` calls the verification action.
+- `decision-state` selects the `end-state` based on the result.
+- `completed`, `unsupported`, `temporarilyUnavailable`, and `cancelled` are public outcomes.
 
-Parent không cần biết child dùng bao nhiêu view-state hoặc decision-state. Nếu child thay đổi giao diện nhưng vẫn giữ các outcome và output contract, parent không cần thay đổi.
+The parent does not need to know how many `view-state`s or `decision-state`s the child uses. If the child changes its UI while preserving the outcome and output contract, the parent requires no changes.
 
-## 10. Flow cha nhận outcome và chọn nhánh tiếp theo
+## 10. Parent Flow Receives Outcomes and Chooses the Next Branch
 
-Ví dụ `checkout-flow.xml`:
+Example `checkout-flow.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -475,17 +475,17 @@ Ví dụ `checkout-flow.xml`:
 </flow>
 ```
 
-Parent thực hiện ba việc quan trọng:
+The parent does three key things:
 
-1. Gọi đúng flow ID `addressCapture`.
-2. Định nghĩa transition theo từng end-state ID child công bố.
-3. Lưu output cần dùng vào scope của parent trước khi chuyển sang state tiếp theo.
+1. Calls the right flow ID `addressCapture`.
+2. Defines transitions matching each `end-state` ID published by the child.
+3. Stores needed outputs into the parent's scope before moving to the next state.
 
-Output của child không tự động trở thành biến trong flow scope của parent. Parent phải đọc attribute trong event và chủ động lưu nếu cần dùng ở các state sau.
+Child outputs do not automatically become variables in the parent's `flowScope`. The parent must read the attributes from the event and explicitly store them if subsequent states need them.
 
-## 11. Flow registry và tên flow được gọi
+## 11. Flow Registry and Invoked Flow Names
 
-Thuộc tính `subflow` tham chiếu tới flow ID do `FlowDefinitionRegistry` quản lý. Ví dụ:
+The `subflow` attribute references a flow ID managed by `FlowDefinitionRegistry`. Example:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -500,33 +500,33 @@ Thuộc tính `subflow` tham chiếu tới flow ID do `FlowDefinitionRegistry` q
 </webflow:flow-registry>
 ```
 
-Trong parent, `subflow="addressCapture"` phải khớp ID registry. End-state ID như `completed` lại thuộc contract kết quả bên trong flow con. Hai loại ID không liên quan trực tiếp:
+In the parent, `subflow="addressCapture"` must match the registry ID. Meanwhile, an `end-state` ID like `completed` belongs to the outcome contract inside the child flow. The two IDs are not directly related:
 
-- Flow ID `addressCapture` xác định flow definition cần khởi chạy.
-- End-state ID `completed` xác định kết quả child trả về khi kết thúc.
+- Flow ID `addressCapture` identifies which flow definition to launch.
+- `end-state` ID `completed` identifies the outcome returned when the child terminates.
 
-Không dùng đường dẫn file XML thay cho flow ID, và không gọi file định nghĩa flow trực tiếp từ browser.
+Do not use XML file paths instead of flow IDs, and do not invoke flow definition files directly from the browser.
 
-## 12. Kết quả nghiệp vụ và exception kỹ thuật
+## 12. Business Outcomes vs. Technical Exceptions
 
-End-state ID nên biểu diễn một kết quả mà ứng dụng đã hiểu và phân loại. Exception kỹ thuật bất ngờ không nên tự động được chuyển thành một outcome nghiệp vụ như `rejected` hoặc `cancelled`.
+An `end-state` ID should represent an outcome that the application understands and has classified. Unexpected technical exceptions should not automatically be turned into a business outcome such as `rejected` or `cancelled`.
 
-| Tình huống | Biểu diễn phù hợp |
+| Scenario | Appropriate Representation |
 | --- | --- |
-| Địa chỉ được xác minh | End-state `completed` |
-| Địa chỉ không thuộc vùng phục vụ | End-state `unsupported` hoặc một nhánh nghiệp vụ riêng |
-| Người dùng bỏ thao tác | End-state `cancelled` |
-| Dịch vụ tạm thời không sẵn sàng, trạng thái đã phân loại | End-state `temporarilyUnavailable` |
-| Lỗi cấu hình bean hoặc NullPointerException | Exception handling và logging |
-| Timeout chưa rõ service đã xử lý hay chưa | Tra cứu trạng thái bằng correlation/idempotency key trước khi retry |
+| Address verified | `end-state` `completed` |
+| Address outside service area | `end-state` `unsupported` or a dedicated business branch |
+| User aborts operation | `end-state` `cancelled` |
+| Service temporarily unavailable, classified status | `end-state` `temporarilyUnavailable` |
+| Bean configuration error or `NullPointerException` | Exception handling and logging |
+| Timeout where it is unclear whether service processed request | Look up status via correlation/idempotency key before retrying |
 
-Nếu bắt mọi exception rồi chuyển child tới end-state `rejected`, parent sẽ hiển thị thông báo sai và có thể bỏ qua lỗi hạ tầng. Chỉ chuyển lỗi sang outcome khi service đã xác định rõ đó là kết quả nghiệp vụ hoặc trạng thái phục hồi mà contract công bố.
+If you catch every exception and route the child to `end-state` `rejected`, the parent will display the wrong message and potentially overlook infrastructure failures. Convert errors into outcomes only when the service has explicitly classified them as business outcomes or recoverable states published by the contract.
 
-Đặc biệt với thanh toán/đặt chỗ, timeout không chứng minh giao dịch chưa xảy ra. Trước khi cho parent retry, cần tra cứu trạng thái theo định danh yêu cầu và giữ idempotency key ổn định.
+Especially for payments/reservations, a timeout does not prove the transaction did not occur. Before letting the parent retry, look up the status by request identifier and keep the idempotency key stable.
 
-## 13. Output attributes được đọc trong transition parent
+## 13. Reading Output Attributes in Parent Transitions
 
-Giả sử end-state child khai báo:
+Suppose a child `end-state` declares:
 
 ```xml
 <end-state id="completed">
@@ -537,7 +537,7 @@ Giả sử end-state child khai báo:
 </end-state>
 ```
 
-Parent đọc chúng khi xử lý event `completed`:
+The parent reads them when handling the `completed` event:
 
 ```xml
 <transition on="completed" to="nextStep">
@@ -548,17 +548,17 @@ Parent đọc chúng khi xử lý event `completed`:
 </transition>
 ```
 
-Tên sau `currentEvent.attributes.` phải khớp chính xác thuộc tính `name` trong `<output>`. Nó không nhất thiết trùng tên property nguồn trong child.
+The name after `currentEvent.attributes.` must exactly match the `name` attribute in `<output>`. It does not have to match the source property name in the child.
 
-Ví dụ, output tên `reference` có thể lấy giá trị từ `flowScope.result.transactionReference`. Parent đọc `currentEvent.attributes.reference`, không đọc trực tiếp `transactionReference`.
+For example, an output named `reference` can take its value from `flowScope.result.transactionReference`. The parent reads `currentEvent.attributes.reference`, not `transactionReference` directly.
 
-### Output chỉ có hiệu lực trên outcome công bố nó
+### Outputs Are Only Valid on the Outcomes That Publish Them
 
-Nếu end-state `cancelled` không khai báo `reference`, parent không nên cố đọc attribute này ở transition `cancelled`. Hợp đồng nên ghi rõ output nào có mặt trên outcome nào và output nào bắt buộc có giá trị.
+If `end-state` `cancelled` does not declare `reference`, the parent must not attempt to read that attribute on the `cancelled` transition. The contract should document which outputs appear on which outcomes and which outputs are guaranteed to have values.
 
-## 14. Thiết kế outcome không cần output
+## 14. Designing Outcomes Without Outputs
 
-Một số kết quả chỉ cần thông báo ý định. Ví dụ người dùng hủy bước chọn địa chỉ:
+Some outcomes only need to signal intent. For instance, the user cancels the address-selection step:
 
 Child:
 
@@ -574,74 +574,74 @@ Parent:
 </subflow-state>
 ```
 
-Parent không cần đọc output. Đây là contract đơn giản và dễ kiểm thử.
+The parent does not need to read any output. This is a simple, easy-to-test contract.
 
-Tương tự, outcome `back` có thể không trả dữ liệu nếu parent sẽ tải lại thông tin từ nguồn chuẩn. Chỉ thêm output khi caller thực sự cần giữ một phần dữ liệu nhập dở.
+Similarly, a `back` outcome may return no data if the parent will reload information from a canonical source. Only add outputs when the caller genuinely needs to preserve partial input data.
 
-## 15. Nested subflow: mỗi tầng công bố contract riêng
+## 15. Nested Subflows: Each Layer Publishes Its Own Contract
 
-Một flow con có thể gọi flow cháu. Ví dụ `checkout` gọi `shipping`, còn `shipping` gọi `addressVerification`.
+A child flow can call a grandchild flow. For instance, `checkout` calls `shipping`, and `shipping` calls `addressVerification`.
 
 ```mermaid
 flowchart TD
     A["checkout (parent)"] --> B["shipping (child)"]
     B --> C["addressVerification (grandchild)"]
     C --> D["End-state verified"]
-    D --> E["shipping nhận event và output"]
-    E --> F["shipping kết thúc ở shippingReady"]
-    F --> G["checkout nhận event và output"]
+    D --> E["shipping receives event and output"]
+    E --> F["shipping terminates at shippingReady"]
+    F --> G["checkout receives event and output"]
     G --> H["reviewOrder"]
 ```
 
-Kết quả của flow cháu không tự động đi thẳng tới flow ông. Từng tầng cần nhận outcome, đọc output cần thiết và công bố lại qua end-state của chính nó nếu caller phía trên cần dữ liệu đó.
+A grandchild flow's result does not automatically skip directly to the grandparent flow. Each layer must receive the outcome, read the needed outputs, and re-publish them via its own `end-state` if callers above need that data.
 
-Ví dụ:
+Example:
 
-- `addressVerification` kết thúc ở `verified` với output `verificationId`.
-- `shipping` nhận event `verified` và lưu ID trong scope của nó.
-- Khi `shipping` hoàn tất, nó kết thúc ở `shippingReady` và khai báo output `shippingQuote` cùng `verificationId` nếu contract yêu cầu.
-- `checkout` chỉ nhận `shippingReady` và các output mà `shipping` công bố.
+- `addressVerification` ends at `verified` with output `verificationId`.
+- `shipping` receives event `verified` and stores the ID in its scope.
+- When `shipping` finishes, it ends at `shippingReady` and declares outputs `shippingQuote` and `verificationId` if required by the contract.
+- `checkout` only receives `shippingReady` and the outputs published by `shipping`.
 
-Cách này giúp mỗi flow có ranh giới rõ ràng, dễ thay đổi và kiểm thử độc lập.
+This keeps each flow's boundaries clear, making them easy to change and test independently.
 
-## 16. Đặt tên outcome ổn định khi flow được tái sử dụng
+## 16. Keeping Outcome Names Stable When Flows Are Reused
 
-Khi nhiều parent cùng gọi một child, đổi tên end-state có thể ảnh hưởng nhiều caller.
+When multiple parents invoke the same child, renaming an `end-state` can impact multiple callers.
 
-Ví dụ, flow `addressCapture` được dùng từ checkout và màn quản lý địa chỉ. Cả hai parent đang chờ `completed`. Nếu child đổi end-state thành `verified`, tất cả caller cần được cập nhật.
+For example, `addressCapture` is used from both checkout and an address-management screen. Both parents expect `completed`. If the child renames the `end-state` to `verified`, all callers must be updated.
 
-Một số quy tắc quản lý contract:
+Some contract management practices:
 
-- Ghi danh sách end-state công khai trong tài liệu của flow con.
-- Ghi output tương ứng với từng end-state.
-- Không dùng cùng một ID cho hai ý nghĩa khác nhau.
-- Nếu cần thay đổi không tương thích, cân nhắc tạo flow ID/version mới hoặc cập nhật đồng bộ tất cả caller.
-- Kiểm thử parent cho mọi outcome child có thể trả.
-- Không để view-state nội bộ trở thành phụ thuộc ngầm của parent.
+- Document the list of public `end-state`s in the child flow's documentation.
+- Document the outputs corresponding to each `end-state`.
+- Never reuse the same ID for two different meanings.
+- If a breaking change is needed, consider introducing a new flow ID/version or updating all callers in lockstep.
+- Test the parent for every outcome the child can return.
+- Do not let internal `view-state`s become implicit dependencies of the parent.
 
-Định danh end-state là API nội bộ giữa các flow. Đối xử với nó như một contract giúp refactor child mà không làm hỏng các flow cha.
+`end-state` IDs are an internal API between flows. Treating them as a contract allows refactoring the child without breaking parent flows.
 
-## 17. Kiểm thử end-state ID và transition parent
+## 17. Testing `end-state` IDs and Parent Transitions
 
-Một test đúng cần xác minh **child đã kết thúc ở end-state nào**, **parent nhận outcome nào**, và **parent đi tới state nào**.
+A proper test must verify **which `end-state` the child ended at**, **which outcome the parent received**, and **which state the parent transitioned to**.
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| T1 | Parent gọi child | Đúng flow ID được registry tìm thấy |
-| T2 | Child đi qua view-state nội bộ | Parent chưa nhận outcome |
-| T3 | Child kết thúc ở `completed` | Parent nhận event `completed` |
-| T4 | Child kết thúc ở `unsupported` | Parent nhận event `unsupported` |
-| T5 | Child kết thúc ở `cancelled` | Parent nhận event `cancelled` |
-| T6 | End-state công bố output | Parent đọc đúng attribute |
-| T7 | Output thiếu hoặc null | Parent không giả định thành công |
-| T8 | Parent thiếu transition cho một outcome | Test phát hiện contract chưa bao phủ |
-| T9 | Child đổi end-state ID | Contract test của parent thất bại cho tới khi đồng bộ |
-| T10 | Child có view-state tên giống outcome | Parent vẫn chỉ nhận end-state ID |
-| T11 | Child ném exception bất ngờ | Exception handling, không giả thành business outcome |
-| T12 | Child lồng flow cháu | Mỗi tầng nhận và công bố outcome rõ ràng |
-| T13 | Hai parent execution chạy song song | Output không bị trộn giữa execution |
-| T14 | Child bị retry sau timeout | Không tạo side effect trùng |
-| T15 | Registry thiếu flow ID | Lỗi khởi chạy được phát hiện trước khi chờ outcome |
+| T1 | Parent calls child | Correct flow ID found by registry |
+| T2 | Child moves through internal `view-state`s | Parent has not received an outcome yet |
+| T3 | Child ends at `completed` | Parent receives `completed` event |
+| T4 | Child ends at `unsupported` | Parent receives `unsupported` event |
+| T5 | Child ends at `cancelled` | Parent receives `cancelled` event |
+| T6 | `end-state` publishes outputs | Parent reads the right attributes |
+| T7 | Output missing or null | Parent does not assume success |
+| T8 | Parent lacks transition for an outcome | Test detects uncovered contract branch |
+| T9 | Child changes `end-state` ID | Parent contract test fails until synchronized |
+| T10 | Child has a `view-state` named like an outcome | Parent still receives only the `end-state` ID |
+| T11 | Child throws unexpected exception | Exception handling runs, not faked as a business outcome |
+| T12 | Child nests a grandchild flow | Each layer receives and publishes outcomes clearly |
+| T13 | Two parent executions run concurrently | Outputs do not bleed across executions |
+| T14 | Child is retried after timeout | No duplicate side effects created |
+| T15 | Registry missing flow ID | Launch failure detected before waiting for outcome |
 
 Pseudocode:
 
@@ -664,98 +664,98 @@ submitChildEvent("confirm")
   -> assertFlowScope("order.addressVerificationId", "VERIFY-100")
 ```
 
-Đây là pseudocode mô tả assertion, không phải API test framework có thể chạy nguyên văn. Khi triển khai, dùng test support của phiên bản Spring Web Flow để khởi chạy flow, gửi event và kiểm tra state/scope; dùng mock service để điều khiển từng outcome.
+This is pseudocode describing assertions, not a verbatim runnable test framework API. When implementing, use the test support of your Spring Web Flow version to start flows, send events, and inspect states/scopes; use mock services to drive each outcome.
 
-### Test riêng cho tên outcome
+### Dedicated Tests for Outcome Names
 
-Tạo test child để chứng minh đường đi tới từng end-state. Tạo test parent với child/service được điều khiển để kiểm tra từng transition on. Khi thêm hoặc đổi end-state ID, chạy toàn bộ contract test của caller.
+Write child tests proving the path to each `end-state`. Write parent tests with a controlled child/service to verify each `on` transition. Whenever adding or renaming an `end-state` ID, run all callers' contract tests.
 
-## 18. Chẩn đoán khi parent không nhận đúng kết quả
+## 18. Diagnosing When the Parent Receives the Wrong Result
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Parent vẫn ở subflow-state | Child chưa đi tới end-state | Kiểm tra state cuối và transition của child |
-| Parent không tìm thấy nhánh | on không trùng end-state ID | So sánh chính xác tên và chữ hoa/thường |
-| Parent xử lý nhầm outcome | Child dùng ID chung chung hoặc sai ý nghĩa | Xem lại outcome contract |
-| Parent vào đúng state nhưng thiếu dữ liệu | End-state không khai báo output hoặc tên attribute sai | Đối chiếu output name với currentEvent.attributes |
-| Output null | Biểu thức nguồn sai hoặc service chưa tạo giá trị | Kiểm tra object trước end-state |
-| Parent đọc event nội bộ child | Nhầm view event với end-state outcome | Chỉ dùng ID end-state làm event kết quả |
-| Không khởi chạy được child | Flow ID không có trong registry | Kiểm tra subflow và registry ID |
-| Flow cháu trả kết quả nhưng parent ngoài không thấy | Tầng trung gian không công bố lại output | Kiểm tra contract của từng tầng |
-| Lỗi kỹ thuật bị hiểu là rejected | Exception bị bắt quá rộng | Tách exception khỏi outcome nghiệp vụ |
+| Parent stays on `subflow-state` | Child has not reached an `end-state` | Check the child's current state and transitions |
+| Parent cannot find branch | `on` does not match `end-state` ID | Compare exact spelling and casing |
+| Parent handles wrong outcome | Child uses generic or misleading ID | Review the outcome contract |
+| Parent enters right state but misses data | `end-state` omits `<output>` or wrong attribute name | Cross-check `<output>` name with `currentEvent.attributes` |
+| Output is null | Wrong source expression or service didn't populate value | Inspect object before `end-state` |
+| Parent reads child's internal event | Confusing view event with `end-state` outcome | Only `end-state` IDs act as returned outcome events |
+| Cannot launch child | Flow ID missing from registry | Check `subflow` and registry ID |
+| Grandchild returns result but outer parent misses it | Middle layer did not re-publish output | Check each layer's contract |
+| Technical error treated as `rejected` | Exception caught too broadly | Separate exceptions from business outcomes |
 
-Quy trình kiểm tra:
+Verification checklist:
 
-1. Xác nhận flow con đã được registry đăng ký với đúng flow ID.
-2. Xác nhận parent đang ở đúng `subflow-state`.
-3. Ghi lại state child trước khi kết thúc.
-4. Kiểm tra child có thực sự đi tới `end-state` hay không.
-5. Đối chiếu ID end-state với thuộc tính `on` của parent.
-6. Kiểm tra output khai báo ở đúng end-state.
-7. Đối chiếu tên output với biểu thức `currentEvent.attributes`.
-8. Xác nhận transition parent lưu output vào scope nếu state sau cần.
-9. Phân biệt outcome nghiệp vụ với exception kỹ thuật.
-10. Kiểm tra retry, timeout và execution hết hạn nếu lỗi chỉ xuất hiện theo thời gian.
+1. Confirm the child flow is registered in the registry under the right flow ID.
+2. Confirm the parent is at the right `subflow-state`.
+3. Note the child's state just before termination.
+4. Check whether the child actually reached an `end-state`.
+5. Match the `end-state` ID against the parent's `on` attribute.
+6. Check that `<output>` is declared on the right `end-state`.
+7. Match the output name with the `currentEvent.attributes` expression.
+8. Confirm the parent transition saves the output into scope if subsequent states need it.
+9. Separate business outcomes from technical exceptions.
+10. Check retries, timeouts, and expired executions if the issue only appears over time.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ view-state ID trở thành event trả về | Parent chờ một kết quả child không phát ra | Dùng end-state ID |
-| End-state ID và transition on khác nhau | Parent không có nhánh phù hợp | Đồng bộ contract hai phía |
-| Dùng một outcome done cho mọi kết quả | Parent phải suy luận nhiều cờ/trạng thái | Tạo end-state riêng khi caller cần nhánh khác |
-| Nhầm outcome với output | Cố nhét dữ liệu vào tên event | Dùng output cho dữ liệu |
-| Parent đọc output bằng tên property nguồn | Attribute không tồn tại | Đọc theo output name |
-| Nghĩ flowScope child tự nhập vào parent | Parent không có dữ liệu sau khi child kết thúc | Copy output từ currentEvent.attributes |
-| Khai báo output ở view-state | Caller không nhận output theo end-state contract | Khai báo output trong end-state |
-| Không xử lý end-state mới | Parent thiếu nhánh khi child mở rộng | Cập nhật contract test và transition |
-| Bắt exception thành cancelled | Che giấu lỗi kỹ thuật | Dùng exception handling riêng |
-| Đổi tên end-state mà không cập nhật caller | Flow cha cũ bị hỏng | Version hóa hoặc cập nhật đồng bộ |
-| Flow cháu trả output nhưng child không re-export | Flow ông không nhận dữ liệu | Mỗi tầng công bố output cần thiết |
+| Thinking a `view-state` ID becomes the returned event | Parent waits for an outcome the child never emits | Use the `end-state` ID |
+| `end-state` ID and transition `on` differ | Parent has no matching branch | Synchronize contract on both sides |
+| Using one `done` outcome for everything | Parent must inspect many flags/statuses | Create separate `end-state`s when callers need different branches |
+| Confusing outcome with output | Trying to pack data into event names | Use `<output>` for data |
+| Parent reads output by source property name | Attribute does not exist | Read by `<output>` name |
+| Thinking child `flowScope` merges into parent automatically | Parent lacks data after child ends | Copy outputs from `currentEvent.attributes` |
+| Declaring `<output>` on a `view-state` | Caller does not receive output per `end-state` contract | Declare `<output>` inside `end-state` |
+| Not handling a new `end-state` | Parent misses branch when child expands | Update contract tests and transitions |
+| Catching exceptions into `cancelled` | Hides technical failures | Use dedicated exception handling |
+| Renaming `end-state` without updating callers | Existing parent flows break | Version or update in lockstep |
+| Grandchild returns output but child doesn't re-export | Grandparent receives no data | Each layer publishes needed outputs |
 
-## 20. Bài thực hành: flow con xác minh mã giảm giá
+## 20. Hands-on Exercise: Coupon Verification Subflow
 
-Hãy xây dựng flow cha `checkout` gọi flow con `couponVerification`.
+Build a parent flow `checkout` calling a child flow `couponVerification`.
 
-Flow con nhận input `orderId` và `couponCode`, cho phép người dùng xem lại mã rồi gọi service xác minh. Thiết kế các end-state:
+The child flow takes inputs `orderId` and `couponCode`, lets the user review the code, and then invokes a verification service. Design these `end-state`s:
 
-| End-state ID | Ý nghĩa | Output |
+| End-state ID | Meaning | Outputs |
 | --- | --- | --- |
-| `accepted` | Mã hợp lệ và áp dụng được | `discountAmount`, `couponReference` |
-| `invalid` | Mã không hợp lệ hoặc hết hạn | `publicMessage` |
-| `cancelled` | Người dùng bỏ thao tác | Không bắt buộc |
-| `temporarilyUnavailable` | Dịch vụ kiểm tra chưa sẵn sàng | `retryAfterSeconds` |
+| `accepted` | Code valid and applicable | `discountAmount`, `couponReference` |
+| `invalid` | Code invalid or expired | `publicMessage` |
+| `cancelled` | User aborts operation | Optional (none required) |
+| `temporarilyUnavailable` | Check service unavailable | `retryAfterSeconds` |
 
-Yêu cầu:
+Requirements:
 
-1. Đăng ký flow ID `couponVerification` trong FlowDefinitionRegistry.
-2. Khai báo input ở root flow con.
-3. Dùng view-state nội bộ cho nhập mã và xem lại.
-4. Action/service xác minh mã trước khi child kết thúc.
-5. End-state `accepted` công bố hai output.
-6. Parent ánh xạ `accepted` tới `reviewOrder`, `invalid` tới màn sửa mã, `cancelled` tới nhánh hủy bước và `temporarilyUnavailable` tới màn retry.
-7. Parent đọc output qua `currentEvent.attributes` và lưu vào order draft.
-8. Không áp dụng giảm giá nếu output bắt buộc thiếu hoặc không hợp lệ.
-9. Viết test cho từng end-state, tên transition on, output null, exception và retry.
-10. Giải thích vì sao event `confirm` nội bộ không phải outcome trả về parent.
+1. Register flow ID `couponVerification` in `FlowDefinitionRegistry`.
+2. Declare inputs at the child flow root.
+3. Use internal `view-state`s for entering and reviewing the code.
+4. Call the verification action/service before the child terminates.
+5. `end-state` `accepted` publishes two outputs.
+6. Parent maps `accepted` to `reviewOrder`, `invalid` to a code-edit screen, `cancelled` to a step-cancellation branch, and `temporarilyUnavailable` to a retry screen.
+7. Parent reads outputs via `currentEvent.attributes` and saves them into the order draft.
+8. Do not apply a discount if required outputs are missing or invalid.
+9. Write tests for each `end-state`, transition `on` names, null outputs, exceptions, and retries.
+10. Explain why an internal `confirm` event is not an outcome returned to the parent.
 
-Đầu ra mong đợi: sơ đồ parent/child, XML hai flow, bảng outcome/output, test matrix và phần giải thích contract ID.
+Expected deliverables: parent/child diagram, XML for both flows, outcome/output table, test matrix, and an explanation of the ID contract.
 
-## 21. Checklist trước khi hoàn tất
+## 21. Pre-Completion Checklist
 
-- [ ] Phân biệt end-state với view-state, action-state và decision-state.
-- [ ] Mỗi outcome mà parent cần phân biệt có end-state ID rõ nghĩa.
-- [ ] Parent có transition on khớp chính xác ID end-state child.
-- [ ] Event nội bộ child không bị nhầm với event kết quả trả về parent.
-- [ ] Flow ID trong subflow khớp ID trong FlowDefinitionRegistry.
-- [ ] Output được khai báo tại end-state tương ứng.
-- [ ] Parent đọc output qua currentEvent.attributes.<outputName>.
-- [ ] Parent lưu output vào scope của mình nếu các state tiếp theo cần dùng.
-- [ ] Không giả định flow scope của child tự động nhập vào parent.
-- [ ] Outcome nghiệp vụ được tách khỏi exception kỹ thuật.
-- [ ] Outcome mới/đổi tên được cập nhật ở mọi caller.
-- [ ] Có test cho từng end-state, transition, output và trường hợp output thiếu.
-- [ ] Nested subflow truyền contract qua từng tầng một cách tường minh.
-- [ ] Retry và timeout không tạo side effect trùng.
+- [ ] Distinguished `end-state` from `view-state`, `action-state`, and `decision-state`.
+- [ ] Every outcome the parent needs to distinguish has a clear `end-state` ID.
+- [ ] Parent has `transition on` matching the child's `end-state` ID exactly.
+- [ ] Internal child events are not confused with outcomes returned to the parent.
+- [ ] Flow ID in `subflow` matches the ID in `FlowDefinitionRegistry`.
+- [ ] Outputs are declared on their corresponding `end-state`s.
+- [ ] Parent reads outputs via `currentEvent.attributes.<outputName>`.
+- [ ] Parent saves outputs into its own scope if subsequent states need them.
+- [ ] Did not assume child `flowScope` merges automatically into the parent.
+- [ ] Business outcomes are separated from technical exceptions.
+- [ ] New/renamed outcomes are updated across all callers.
+- [ ] Tests exist for every `end-state`, transition, output, and missing-output case.
+- [ ] Nested subflows pass contracts explicitly across each layer.
+- [ ] Retries and timeouts do not create duplicate side effects.
 
-**Kết luận:** ID của `end-state` là kết quả mà flow con trả về cho flow cha. Parent dùng `transition on` để nhận diện outcome và chọn nhánh tiếp theo; nếu cần dữ liệu, child công bố `<output>` và parent đọc qua `currentEvent.attributes`. Khi tên outcome ổn định, có ý nghĩa nghiệp vụ và được kiểm thử ở cả hai phía, flow cha chỉ phụ thuộc vào hợp đồng kết thúc của child, không phụ thuộc vào các state nội bộ của nó.
+**Conclusion:** An `end-state` ID is the outcome that a child flow returns to its parent flow. The parent uses `transition on` to recognize the outcome and select the next branch; if data is needed, the child publishes `<output>` and the parent reads it via `currentEvent.attributes`. When outcome names are stable, carry clear business meaning, and are tested on both sides, the parent flow depends only on the child's termination contract rather than its internal states.

@@ -1,42 +1,42 @@
-# Theo dõi watermark, dữ liệu tồn và trạng thái chưa hoàn tất
+# Monitoring Watermarks, Backlogs, and Pending State
 
-## 1. Vì sao ba tín hiệu này quan trọng?
+## 1. Why Are These Three Signals Important?
 
-Trong module **DATA_PROCESSING**, người học thiết kế pipeline đi qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, sử dụng Java Collections, Stream API hoặc các engine batch, streaming và xử lý phân tán. Một job có thể vẫn đang chạy, CPU không cao và không phát sinh exception, nhưng kết quả tổng hợp lại đến muộn vì một nguồn chưa đẩy tiến độ thời gian sự kiện, hàng đợi đang lớn dần hoặc state vẫn chờ dữ liệu để hoàn tất.
+In the **DATA_PROCESSING** module, learners design pipelines through normalization, filtering, transformation, grouping, joins, and aggregation using Java Collections, the Stream API, or batch, streaming, and distributed processing engines. A job may still be running with moderate CPU and zero exceptions, yet aggregated outputs arrive late because one source has not advanced its event-time progress, a queue is steadily growing, or state is still waiting for data to complete.
 
-Để vận hành pipeline đáng tin cậy, cần quan sát đồng thời:
+To operate pipelines reliably, monitor all three concurrently:
 
-1. **Watermark:** hệ thống tin rằng đã tiến đến mốc *event time* nào và còn chờ sự kiện cũ đến mức nào.
-2. **Dữ liệu tồn (backlog):** lượng công việc đã xuất hiện nhưng chưa xử lý xong tại nguồn, hàng đợi, toán tử hoặc sink.
-3. **Trạng thái chưa hoàn tất (pending/in-flight state):** dữ liệu, cửa sổ, join, tác vụ bất đồng bộ hay transaction vẫn chờ điều kiện tiếp theo trước khi hoàn thành.
+1. **Watermark:** up to what *event time* milestone the system believes it has progressed and how long it still waits for older events.
+2. **Backlog:** the amount of work that has appeared but is not yet finished at sources, queues, operators, or sinks.
+3. **Pending/in-flight state:** data, windows, joins, asynchronous tasks, or transactions still awaiting a next condition before completing.
 
-Ba tín hiệu có liên hệ nhưng không thể thay thế nhau. Watermark đứng yên **không đủ chứng minh** pipeline nghẽn; backlog bằng 0 **không đủ chứng minh** mọi window đã phát kết quả; state còn mở **không nhất thiết là lỗi**, vì có thể đang chờ watermark hoặc bản ghi phía còn lại của join.
+These three signals are related but not interchangeable. A stalled watermark **is not sufficient proof** that a pipeline is congested; a backlog of 0 **is not sufficient proof** that all windows have emitted results; open state **is not necessarily a bug**, because it may simply be waiting on a watermark or the other side of a join.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Diễn giải watermark, processing time, event time, backlog và các loại pending state.
-- Xác định chỉ số phù hợp với pipeline batch, streaming và phân tán.
-- Kết hợp throughput, lag, watermark, state, checkpoint và sink để tìm đúng nút nghẽn.
-- Thiết kế dashboard, cảnh báo và quy trình xử lý sự cố có thể kiểm chứng.
-- Viết phép đo và test Java có điều khiển thời gian, hạn chế kết luận sai do đồng hồ hoặc phân vùng idle.
+- Explain watermarks, processing time, event time, backlogs, and types of pending state.
+- Identify metrics suited to batch, streaming, and distributed pipelines.
+- Combine throughput, lag, watermarks, state, checkpoints, and sinks to locate the true bottleneck.
+- Design verifiable dashboards, alerts, and incident workflows.
+- Write Java measurements and tests with controlled time, avoiding false conclusions from clocks or idle partitions.
 
-## 2. Phân biệt các loại thời gian và tiến độ
+## 2. Distinguishing Time Types and Progress
 
-Giả sử bản ghi có nội dung giao dịch xảy ra lúc 10:00:05, được đưa vào broker lúc 10:00:08 và được xử lý lúc 10:00:21:
+Suppose a record describes a transaction that occurred at 10:00:05, entered the broker at 10:00:08, and was processed at 10:00:21:
 
-| Khái niệm | Trong ví dụ | Dùng để làm gì? |
+| Concept | In the example | What is it used for? |
 | --- | --- | --- |
-| **Event time** | 10:00:05 | Gom dữ liệu theo thời điểm nghiệp vụ thực sự xảy ra |
-| **Ingestion time** | 10:00:08 | Quan sát độ trễ trước khi đi vào nguồn/broker |
-| **Processing time** | 10:00:21 | Đo tốc độ xử lý thực tế của worker |
-| **Watermark** | Ví dụ 10:00:00 | Tín hiệu tiến độ event time để quyết định timer/window |
-| **Wall-clock time** | Thời gian hệ thống hiện tại | Đo thời gian chờ, tuổi dữ liệu tồn, tuổi checkpoint |
+| **Event time** | 10:00:05 | Grouping data by when the business event actually occurred |
+| **Ingestion time** | 10:00:08 | Observing delay prior to entering the source/broker |
+| **Processing time** | 10:00:21 | Measuring actual worker processing speed |
+| **Watermark** | e.g., 10:00:00 | Event-time progress signal driving timers/windows |
+| **Wall-clock time** | Current system time | Measuring wait times, backlog age, checkpoint age |
 
-Watermark là một ước lượng hoặc cam kết tiến độ do nguồn/toán tử phát ra theo chiến lược event time. Trong nhiều engine, khi watermark đi qua mốc kết thúc của cửa sổ, hệ thống có thể kích hoạt tính toán và dọn trạng thái theo chính sách. Watermark **không bảo đảm tuyệt đối rằng không bao giờ có sự kiện cũ đến sau**: dữ liệu đến muộn vẫn có thể xuất hiện do phân vùng, mạng, replay hoặc nguồn gửi sai thời gian.
+A watermark is an estimate or progress commitment emitted by a source/operator under an event-time strategy. In many engines, once the watermark passes a window's end time, the system triggers computation and cleans up state per policy. Watermarks **do not strictly guarantee no older event will ever arrive later**: late data can still appear due to partitions, network delays, replays, or mis-timestamped sources.
 
-### Watermark của nhiều phân vùng
+### Watermarks Across Multiple Partitions
 
-Với hai partition có watermark riêng:
+With two partitions maintaining separate watermarks:
 
 ~~~text
 Partition P0: ... -> 10:00:40 ---\
@@ -44,48 +44,48 @@ Partition P0: ... -> 10:00:40 ---\
 Partition P1: ... -> 10:00:10 ---/
 ~~~
 
-Trong nhiều pipeline event-time song song, watermark tại một toán tử nhận nhiều input được giới hạn bởi watermark **nhỏ nhất của các input đang hoạt động**. Do đó một partition chậm có thể giữ cả toán tử ở mốc cũ. Một số framework có cơ chế đánh dấu nguồn *idle* để loại partition không có dữ liệu khỏi phép tính min; chi tiết phải theo chính engine đang dùng.
+In many parallel event-time pipelines, the watermark at an operator receiving multiple inputs is bounded by the **minimum watermark across active inputs**. Hence, a single slow partition can hold the entire operator back at an old timestamp. Some frameworks support marking sources *idle* to exclude dataless partitions from the min calculation; exact behavior depends on the engine in use.
 
-Ví dụ, cửa sổ [10:00:00, 10:00:30) có thể tiếp tục mở nếu watermark hiệu lực mới đến 10:00:10. Khi P1 được xác định idle đúng cách, watermark hiệu lực có thể tiến đến 10:00:40, cửa sổ được phép kích hoạt. Tuy nhiên, nếu P1 đột ngột gửi bản ghi cũ sau khi bị coi idle, bản ghi đó có thể trở thành dữ liệu muộn. **Đánh dấu idle sai để ép watermark chạy nhanh có nguy cơ đánh mất kết quả hợp lệ.**
+For example, the window [10:00:00, 10:00:30) remains open if the effective watermark is only at 10:00:10. When P1 is properly identified as idle, the effective watermark can advance to 10:00:40, allowing the window to fire. However, if P1 suddenly sends an older record after being marked idle, that record may become late data. **Falsely marking partitions idle just to force watermarks forward risks losing valid results.**
 
-> Không dùng thời gian hiện tại làm watermark một cách tùy tiện. Cần xác định rõ tính tăng đơn điệu, độ trễ tối đa được chấp nhận, chính sách idle và xử lý late data.
+> Never arbitrarily use current wall-clock time as a watermark. Explicitly define monotonicity, maximum tolerated lateness, idleness policy, and late-data handling.
 
-## 3. Dữ liệu tồn (backlog) khác độ trễ thế nào?
+## 3. How Does Backlog Differ from Latency?
 
-**Backlog** là lượng công việc đã sẵn sàng ở một ranh giới nhưng chưa được tiêu thụ hoặc hoàn tất theo định nghĩa phép đo. Trong pipeline phân tán, backlog có thể xuất hiện ở nhiều nơi:
+**Backlog** is the quantity of work ready at a boundary that has not yet been consumed or finished under the measurement definition. In distributed pipelines, backlog can accumulate in several places:
 
-- **Nguồn:** thông điệp còn trong Kafka/topic, stream, database change log hoặc file chưa quét.
-- **Hàng đợi nội bộ:** bản ghi đang chờ một toán tử được cấp CPU, chờ giải mã, chờ dispatch hoặc vượt qua network shuffle.
-- **Sink:** batch chưa flush, request còn chờ xác nhận, transaction chưa commit, queue retry.
-- **Tác vụ đặc thù:** các truy vấn join/lookup bất đồng bộ chưa trả kết quả hoặc task đang bị backpressure.
+- **Source:** unread messages in Kafka/topics, streams, database change logs, or unscanned files.
+- **Internal queues:** records waiting for operator CPU, deserialization, dispatch, or network shuffles.
+- **Sink:** unflushed batches, requests awaiting acknowledgment, uncommitted transactions, retry queues.
+- **Specialized tasks:** asynchronous join/lookup queries awaiting responses or tasks under backpressure.
 
-Không có một con số backlog duy nhất phản ánh mọi lớp. Chẳng hạn source lag bằng 0 nhưng sink còn hàng nghìn request đang chờ ACK, hoặc nguồn tăng log end nhanh hơn consumer làm backlog tăng trong khi các operator bên trong vẫn chưa đầy queue.
+No single backlog number reflects every layer. For example, source lag may be 0 while the sink holds thousands of requests awaiting ACK, or the source log end advances faster than consumers, growing backlog while internal operator queues remain empty.
 
-Với một partition log có **end offset exclusive** và **next processed offset** được định nghĩa thống nhất:
+For a log partition with consistently defined **exclusive end offset** and **next processed offset**:
 
 \[
 \text{sourceBacklogRecords} = \max(0, \text{endOffset} - \text{nextProcessedOffset})
 \]
 
-Ví dụ end offset là 24.000 và tiến độ đã xử lý đến vị trí đọc kế tiếp 22.500 thì backlog của partition đó là 1.500 record. Với nguồn khác như file hoặc hệ thống phát sự kiện không có offset, có thể đo số file/byte chưa xử lý hoặc tuổi bản ghi cũ nhất, miễn đơn vị và ý nghĩa được công bố.
+For instance, if end offset is 24,000 and processing has reached next offset 22,500, that partition's backlog is 1,500 records. For other sources such as files or offsetless event streams, measure unprocessed files/bytes or oldest queued record age, provided units and semantics are documented.
 
-**Cẩn thận với offset:** offset đã *fetch*, đã *process*, đã *commit* và offset được checkpoint có thể khác nhau. Metric dùng offset commit thường phản ánh tiến độ khôi phục, không nhất thiết trùng thời điểm bản ghi đã xử lý trong RAM. Không trừ hai loại offset khác ngữ nghĩa rồi coi là chỉ số chính xác.
+**Be careful with offsets:** *fetched*, *processed*, *committed*, and checkpointed offsets can all differ. Metrics built on committed offsets reflect recovery progress and do not necessarily match records processed in RAM. Never subtract two offsets with different semantics and treat the difference as an accurate metric.
 
-### Backlog records, backlog age và throughput
+### Backlog Records, Backlog Age, and Throughput
 
-Để đánh giá áp lực vận hành, đo thêm:
+To evaluate operational pressure, also measure:
 
-| Chỉ số | Ý nghĩa | Khi nào có thể gây hiểu lầm? |
+| Metric | Meaning | When can it mislead? |
 | --- | --- | --- |
-| Backlog records/bytes | Số lượng hoặc dung lượng còn chờ | Record có kích thước và chi phí xử lý khác nhau |
-| Oldest backlog age | Tuổi của công việc cũ nhất còn đợi | Có thể tăng dù số record nhỏ, ví dụ poison message |
-| Input rate | Số event/giây đi vào ranh giới | Nguồn burst có thể làm tăng backlog tạm thời |
-| Processed/output rate | Số event hoặc kết quả/giây hoàn tất | Lọc hoặc gom nhóm làm output nhỏ hơn input một cách bình thường |
-| Retry rate | Số lần phải thử xử lý lại | Có thể cao vì sink timeout mà CPU vẫn thấp |
-| Queue fill ratio | Tỷ lệ sức chứa hàng đợi đã sử dụng | Hàng đợi lớn chưa chắc đồng nghĩa dữ liệu lâu không được xử lý |
-| Backpressure/busy time | Mức worker bị cản vì downstream chậm | Không phải engine nào cũng cung cấp cùng một chỉ số |
+| Backlog records/bytes | Count or size waiting | Records vary in size and processing cost |
+| Oldest backlog age | Age of the oldest waiting item | Can climb even with tiny record counts, e.g., poison message |
+| Input rate | Events/second entering the boundary | Source bursts can inflate backlog temporarily |
+| Processed/output rate | Events or results/second completed | Filtering or grouping legitimately makes output smaller than input |
+| Retry rate | Number of retries required | Can spike due to sink timeouts even while CPU stays low |
+| Queue fill ratio | Fraction of queue capacity used | Large queues do not automatically mean stale data |
+| Backpressure/busy time | Degree to which workers stall on slow downstream | Not every engine exposes identical metrics |
 
-Ước lượng thời gian giải phóng backlog chỉ có ý nghĩa nếu tốc độ rút backlog **lớn hơn tốc độ dữ liệu mới đến** và tương đối ổn định:
+Estimating time to drain a backlog is meaningful only if the drain rate **exceeds the incoming arrival rate** and remains reasonably stable:
 
 \[
 \text{drainRate} = \text{processedRate} - \text{incomingRate}
@@ -93,79 +93,79 @@ Ví dụ end offset là 24.000 và tiến độ đã xử lý đến vị trí �
 \[
 \text{estimatedDrainSeconds} \approx
 \frac{\text{backlogRecords}}{\text{drainRate}}
-\qquad \text{khi drainRate} > 0
+\qquad \text{when } \text{drainRate} > 0
 \]
 
-Nếu incoming 2.000 record/s và xử lý 1.500 record/s, backlog sẽ tiếp tục tăng. Khi có event kích thước không đều, batch lớn, retry hoặc sink có transaction, đây chỉ là **ước lượng gần đúng**; nên dùng xu hướng nhiều khoảng thời gian và số liệu thực tế.
+If incoming is 2,000 records/s and processing is 1,500 records/s, backlog will keep growing. With uneven event sizes, large batches, retries, or transactional sinks, this is only an **approximation**; rely on multi-interval trends and actual observed numbers.
 
-## 4. Trạng thái chưa hoàn tất gồm những loại nào?
+## 4. What Types of Pending State Exist?
 
-Một pipeline stateful có nhiều kiểu “chưa xong”, mỗi kiểu có nguyên nhân và thời điểm kết thúc riêng.
+A stateful pipeline has multiple kinds of "not done yet," each with its own cause and completion condition.
 
-| Loại trạng thái | Dữ liệu lưu giữ | Điều kiện kết thúc thường gặp | Quan sát bổ sung |
+| State type | Data retained | Common completion condition | Additional signals to watch |
 | --- | --- | --- | --- |
-| **Window đang mở** | Aggregate theo key và khoảng event time | Watermark đến mốc kích hoạt, quy tắc allowed lateness/cleanup | Số window mở, cửa sổ cũ nhất, timer chờ |
-| **Join chưa khớp** | Bản ghi một bên chờ bản ghi bên còn lại | Có đối tác khớp, timeout hoặc chính sách hết hạn | Số bản ghi chờ theo bên, tuổi bản ghi lâu nhất |
-| **Async lookup đang chạy** | ID/request, future, callback | Lookup trả kết quả, timeout hoặc hủy | In-flight requests, latency, timeout và lỗi |
-| **Buffer/shuffle** | Dữ liệu đang chờ xử lý hoặc gửi | Downstream có khả năng nhận | Queue length, queue age, backpressure |
-| **Retry/DLQ** | Payload và metadata thử lại | Retry thành công, hết hạn hoặc chuyển xử lý ngoại lệ | Số attempt, tuổi retry, DLQ count |
-| **Checkpoint đang thực hiện** | Snapshot và metadata của toán tử | Checkpoint hoàn tất hoặc thất bại | Thời lượng, thời điểm cuối thành công, checkpoint lỗi |
-| **Sink chưa commit** | Batch/transaction hoặc request chờ ACK | ACK/commit, abort hoặc timeout | Pending commit count/age, commit latency |
+| **Open windows** | Aggregates by key and event-time interval | Watermark reaches trigger time, allowed lateness/cleanup rules | Open window count, oldest window, pending timers |
+| **Unmatched joins** | One-sided records awaiting the opposite side | Matching partner arrives, timeout, or expiration policy | Pending records per side, oldest waiting record age |
+| **In-flight async lookups** | ID/request, future, callback | Lookup returns, times out, or cancels | In-flight requests, latency, timeouts, and errors |
+| **Buffers/shuffles** | Data queued for processing or sending | Downstream gains capacity | Queue length, queue age, backpressure |
+| **Retry/DLQ** | Payloads and retry metadata | Retry succeeds, expires, or moves to exception handling | Attempt count, retry age, DLQ count |
+| **In-progress checkpoints** | Operator snapshots and metadata | Checkpoint completes or fails | Duration, last success timestamp, failed checkpoints |
+| **Uncommitted sink** | Batches/transactions or requests awaiting ACK | ACK/commit, abort, or timeout | Pending commit count/age, commit latency |
 
-**Window state đang mở** có thể hoàn toàn bình thường ngay cả khi source backlog bằng 0: cửa sổ vẫn cần watermark vượt thời điểm kết thúc. **Join đang chờ** có thể xuất phát từ dữ liệu bên kia bị trễ dù watermark chung vẫn tiến. **Checkpoint đang chạy** là hoạt động lưu trạng thái để khôi phục, khác với việc state nghiệp vụ của window chưa hoàn tất.
+**Open window state** can be completely normal even when source backlog is 0: windows still need the watermark to cross their end time. **Waiting joins** can stem from delayed partner data even while overall watermarks advance. **In-progress checkpoints** persist recovery state and differ from incomplete window business state.
 
-Cần tách hai ý niệm:
+Separate two concepts:
 
-- **Event-time completeness:** đã đủ tín hiệu thời gian để xử lý/tối đa hóa độ hoàn chỉnh của kết quả theo quy tắc.
-- **Delivery/commit completeness:** kết quả đã được sink xác nhận hoặc transaction commit.
+- **Event-time completeness:** sufficient time signals arrived to compute/finalize results per rules.
+- **Delivery/commit completeness:** results are acknowledged by the sink or committed in a transaction.
 
-Một window đã được đóng và tính ra tổng nhưng sink chưa ACK thì event-time processing có thể hoàn tất, còn delivery chưa hoàn tất. Nếu báo dashboard “pending = 0” chỉ từ số window mở, vận hành sẽ bỏ sót hàng đợi sink.
+Once a window closes and computes its sum, if the sink has not yet ACKed, event-time processing may be complete while delivery is not. Reporting "pending = 0" on a dashboard based only on open windows causes operations to miss sink queues.
 
-### Cửa sổ và dữ liệu đến muộn
+### Windows and Late-Arriving Data
 
-Với tumbling window 1 phút [10:00, 10:01), một hệ thống có thể phát kết quả lần đầu khi watermark chạm/đi qua 10:01; một số framework cho phép cập nhật kết quả trong khoảng **allowed lateness** sau đó rồi mới xóa state. Vì thế cần phân biệt:
+With a 1-minute tumbling window [10:00, 10:01), a system may emit its initial result when the watermark reaches/passes 10:01; some frameworks allow updating the result during an **allowed lateness** grace period before purging state. Distinguish accordingly:
 
-1. Cửa sổ chưa phát kết quả lần đầu.
-2. Cửa sổ đã phát kết quả nhưng còn giữ state để chấp nhận late event.
-3. Cửa sổ đã hết hạn và state được cleanup.
+1. Windows that have not yet emitted an initial result.
+2. Windows that already emitted results yet retain state for late events.
+3. Windows that expired and had state cleaned up.
 
-Tên metric “open windows” phải nói rõ đo trạng thái nào. Một cửa sổ còn giữ state vì allowed lateness không nên bị coi là stalled window nếu đúng thiết kế. Tương tự, state TTL có thể chịu ảnh hưởng của processing time, event time hoặc cơ chế cleanup của engine.
+An "open windows" metric must specify which state it counts. A window keeping state for allowed lateness should not be flagged as stalled if working as designed. Likewise, state TTL can depend on processing time, event time, or engine cleanup mechanics.
 
-## 5. Bộ chỉ số tối thiểu để giám sát
+## 5. Minimum Metric Set for Monitoring
 
-Bảng dưới là **đề xuất semantic metric độc lập framework**. Tên cụ thể trong Prometheus, JMX, OpenTelemetry, Flink, Spark Structured Streaming hay Kafka Streams có thể khác.
+The table below suggests **framework-agnostic semantic metrics**. Concrete names in Prometheus, JMX, OpenTelemetry, Flink, Spark Structured Streaming, or Kafka Streams may vary.
 
-| Nhóm | Metric đề xuất | Cách hiểu/đơn vị |
+| Group | Suggested metric | Interpretation / unit |
 | --- | --- | --- |
-| Watermark | `processing_watermark_seconds` | Giá trị watermark hiệu lực dạng epoch seconds, theo operator/input |
-| Watermark | `processing_partition_watermark_seconds` | Watermark riêng từng partition/task; dùng phát hiện nhánh chậm |
-| Watermark | `processing_watermark_progress_seconds_per_minute` | Mức event time tiến được trong một phút đồng hồ |
-| Nguồn | `processing_source_backlog_records` | Số record chưa được xử lý theo ngữ nghĩa offset đã thống nhất |
-| Nguồn | `processing_source_oldest_backlog_age_seconds` | Tuổi record cũ nhất đang chờ, nếu nguồn đo được |
-| Luồng | `processing_input_records_total` / `processing_processed_records_total` | Counter sự kiện nhận/xử lý; xem bằng rate trên cửa sổ đủ dài |
-| Backpressure | `processing_queue_items` / `processing_queue_capacity_items` | Số item đang đợi và giới hạn queue |
-| Trạng thái | `processing_window_open_count` | Số window đang chờ kích hoạt lần đầu |
-| Trạng thái | `processing_join_pending_records` | Bản ghi chờ match/timeout theo input |
-| Bất đồng bộ | `processing_async_inflight_requests` | Request chưa hoàn tất |
-| Sink | `processing_sink_pending_commits` | Số commit/batch chưa được xác nhận |
-| Đúng đắn | `processing_late_events_total` | Counter late event theo chính sách ứng dụng |
-| Checkpoint | `processing_checkpoint_last_success_seconds` | Unix time của checkpoint thành công gần nhất |
-| Checkpoint | `processing_checkpoint_failures_total` | Counter checkpoint thất bại |
+| Watermark | `processing_watermark_seconds` | Effective watermark as epoch seconds, per operator/input |
+| Watermark | `processing_partition_watermark_seconds` | Per-partition/task watermark; detects slow branches |
+| Watermark | `processing_watermark_progress_seconds_per_minute` | Event-time advance per wall-clock minute |
+| Source | `processing_source_backlog_records` | Unprocessed records under agreed offset semantics |
+| Source | `processing_source_oldest_backlog_age_seconds` | Age of oldest waiting record, if measurable by source |
+| Throughput | `processing_input_records_total` / `processing_processed_records_total` | Received/processed counters; view via rate over adequate window |
+| Backpressure | `processing_queue_items` / `processing_queue_capacity_items` | Queued item count and queue limit |
+| State | `processing_window_open_count` | Windows waiting to fire for the first time |
+| State | `processing_join_pending_records` | Records awaiting match/timeout per input |
+| Async | `processing_async_inflight_requests` | Unfinished requests |
+| Sink | `processing_sink_pending_commits` | Unacknowledged commits/batches |
+| Correctness | `processing_late_events_total` | Late event counter per application policy |
+| Checkpoint | `processing_checkpoint_last_success_seconds` | Unix timestamp of latest successful checkpoint |
+| Checkpoint | `processing_checkpoint_failures_total` | Failed checkpoint counter |
 
-**Metric là phép đo, không phải trạng thái chính thức của engine.** Ví dụ, việc ghi độ lớn queue vào một gauge không tự đồng bộ nó với offset checkpoint hoặc transaction; test instrumentation và cập nhật counter/gauge đúng thời điểm là bắt buộc.
+**Metrics are measurements, not authoritative engine state.** Writing queue size to a gauge does not synchronize it with offset checkpoints or transactions; testing instrumentation and updating counters/gauges at the exact right moments is mandatory.
 
-### Công thức tham khảo
+### Reference Formulas
 
-Nếu nguồn xử lý gần thời gian thực, có thể tính:
+When processing near real time, you can compute:
 
 \[
 \text{watermarkWallLag} =
 \text{nowEpochSeconds} - \text{watermarkEpochSeconds}
 \]
 
-Chỉ số này hữu ích để phát hiện chậm của pipeline realtime, **nhưng không phải độ trễ xử lý chính xác của từng event**. Khi replay dữ liệu lịch sử hoặc backfill, watermark ở quá khứ là bình thường. Nếu nguồn có event time ở tương lai do clock skew, phép trừ còn có thể ra số âm. Phải ghi rõ mode vận hành của job.
+This metric helps detect slowdowns in real-time pipelines, **but is not the exact processing latency of individual events**. During historical replays or backfills, watermarks far in the past are normal. If a source carries future event times due to clock skew, subtraction can even yield negative numbers. Always annotate the job's operating mode.
 
-Một số phép tính khác:
+Other useful calculations:
 
 \[
 \text{watermarkSkew} = \max(\text{activeInputWatermarks})
@@ -175,51 +175,51 @@ Một số phép tính khác:
 \[
 \text{lateEventRatio} =
 \frac{\Delta\text{lateEvents}}{\Delta\text{inputEvents}}
-\quad \text{khi mẫu số} > 0
+\quad \text{when denominator} > 0
 \]
 
-Watermark skew giúp xác định một nhánh giữ tiến độ; late event ratio hỗ trợ phát hiện source timestamp sai, idleness quá mạnh hoặc thay đổi cấu hình allowed lateness. Khi input bằng 0, tỷ lệ không xác định; không tự gán lỗi hoặc coi bằng 100%.
+Watermark skew identifies a branch holding back progress; late event ratio helps catch bad source timestamps, overly aggressive idleness, or changed allowed-lateness settings. When input is 0, the ratio is undefined; do not emit bogus errors or treat it as 100%.
 
-### Độ chi tiết của nhãn metric
+### Metric Label Granularity
 
-Các label nên phản ánh thành phần vận hành ổn định: `pipeline`, `operator`, `source`, `partition` (khi số lượng có kiểm soát), `environment`, `deployment_version`. Tránh label theo `customerId`, `eventId`, request ID hoặc timestamp riêng từng sự kiện vì sẽ tạo cardinality cực lớn và có thể rò rỉ thông tin cá nhân vào hệ thống metrics.
+Labels should reflect stable operational entities: `pipeline`, `operator`, `source`, `partition` (when count is bounded), `environment`, `deployment_version`. Avoid labeling by `customerId`, `eventId`, request ID, or per-event timestamps, as this causes massive cardinality and risks leaking personal data into metrics backends.
 
-Ghi metric thời gian theo một đơn vị thống nhất (giây hoặc mili giây) và thể hiện rõ trong tên. Cẩn thận khi tổng hợp: watermark theo nhiều partition thường xét **minimum**, không cộng; backlog có thể cộng theo partition nếu các partition không trùng nhau; throughput dùng rate của counter.
+Use uniform time units (seconds or milliseconds) and encode the unit clearly in metric names. Aggregate carefully: watermarks across partitions typically take the **minimum**, not the sum; backlogs can be summed across non-overlapping partitions; throughput uses counter rates.
 
-## 6. Đọc một tình huống có nhiều partition
+## 6. Reading a Multi-Partition Scenario
 
-Giả sử pipeline đọc hai partition và tổng hợp bằng cửa sổ 30 giây:
+Suppose a pipeline reads two partitions and aggregates over 30-second windows:
 
-| Tín hiệu lúc 12:01:00 | P0 | P1 |
+| Signal at 12:01:00 | P0 | P1 |
 | --- | ---: | ---: |
 | Watermark | 12:00:40 | 12:00:10 |
-| Source backlog | 0 | 15.000 record |
-| Processed rate | 800 record/s | 150 record/s |
-| Queue đang chờ | 4 | 9.000 item |
+| Source backlog | 0 | 15,000 records |
+| Processed rate | 800 records/s | 150 records/s |
+| Queued items | 4 | 9,000 items |
 
-Nếu cả P0 và P1 đang hoạt động, watermark đầu vào hiệu lực có thể chỉ là **12:00:10**. Cửa sổ [12:00:00, 12:00:30) vẫn chưa đủ điều kiện phát kết quả theo watermark. Có ít nhất hai vấn đề cần điều tra: P1 có backlog lớn và throughput thấp; đồng thời P1 giữ watermark ở quá khứ.
+If both P0 and P1 are active, the effective input watermark may only be **12:00:10**. The window [12:00:00, 12:00:30) does not yet qualify to emit by watermark. There are at least two issues to investigate: P1 has a large backlog and low throughput, and P1 is pinning the watermark in the past.
 
-Không kết luận ngay rằng watermark sai. Hãy kiểm tra theo thứ tự:
+Do not jump to concluding the watermark logic is broken. Check in order:
 
-1. P1 đang nhận event cũ thật hay chỉ không phát watermark mới?
-2. Consumer P1 có bị backpressure từ shuffle, aggregation hoặc sink không?
-3. Tốc độ nguồn vào P1 có tăng đột biến không, có lỗi đọc/deserialize/retry không?
-4. Có skew phân vùng, hot key hoặc worker được phân bổ tài nguyên thấp không?
-5. Trạng thái window đang mở là do watermark chưa đến hay do timer/sink chưa hoàn thành?
+1. Is P1 genuinely receiving older events, or simply failing to emit newer watermarks?
+2. Is P1's consumer facing backpressure from shuffle, aggregation, or the sink?
+3. Did ingress into P1 spike, or are there read/deserialization/retry errors?
+4. Is there partition skew, a hot key, or an under-provisioned worker?
+5. Is window state open because the watermark hasn't arrived yet, or because timers/sink writes are stalled?
 
-Nếu P1 **thực sự idle** và framework loại đúng P1 ra khỏi watermark min, watermark hiệu lực có thể tăng theo P0. Nhưng ở ví dụ này P1 vẫn tồn 15.000 record; coi partition đó là idle chỉ vì tạm thời không phát bản ghi mới có thể đẩy sự kiện hợp lệ thành late data. Cần phân biệt nguồn không còn dữ liệu với nguồn bị nghẽn.
+If P1 were **truly idle** and the framework properly excluded P1 from the min watermark, the effective watermark could follow P0. In this example, however, P1 still has 15,000 backlogged records; marking it idle merely because new records temporarily stopped arriving would turn valid events into late data. Distinguish an empty source from a congested one.
 
-## 7. Instrumentation Java 17 cho tiến độ watermark và window state
+## 7. Java 17 Instrumentation for Watermark Progress and Window State
 
-Ví dụ thuần Java sau minh họa cách lưu watermark theo partition, đánh dấu idle có chủ đích, giám sát window chưa đóng và đếm late event. Đây là **mô hình học tập có điều khiển**, không phải implementation checkpoint hoặc engine streaming hoàn chỉnh.
+The plain Java example below illustrates tracking per-partition watermarks, explicit idle marking, unclosed windows, and late-event counts. This is a **controlled learning model**, not a full checkpointing or streaming engine implementation.
 
-Quy ước:
+Conventions:
 
-- Window 30 giây: khoảng dạng [start, end).
-- Khi `windowEnd <= globalWatermark`, window đủ điều kiện đóng lần đầu.
-- Partition phải được đăng ký; watermark riêng partition và watermark toàn cục không được giảm.
-- Không lấy watermark từ wall clock; bên gọi cung cấp watermark theo chính sách nguồn.
-- Dữ liệu ngoài window đã đóng tính là late; mô hình này không hỗ trợ allowed lateness, sink transaction hoặc khôi phục state.
+- 30-second windows: intervals of form [start, end).
+- When `windowEnd <= globalWatermark`, the window becomes eligible to close initially.
+- Partitions must be registered; per-partition and global watermarks never regress.
+- Do not derive watermarks from wall clock; callers supply watermarks per source policy.
+- Data outside already-closed windows counts as late; this model omits allowed lateness, sink transactions, and state recovery.
 
 ~~~java
 import java.util.*;
@@ -254,7 +254,7 @@ public final class WatermarkWindowMonitor {
     public void advancePartitionWatermark(String partition, long candidate) {
         requireKnown(partition);
         partitionWm.merge(partition, candidate, Math::max);
-        idle.remove(partition); // Nhận lại tín hiệu: partition đang active.
+        idle.remove(partition); // Signal received: partition is active.
         recalculateGlobal();
     }
 
@@ -292,7 +292,7 @@ public final class WatermarkWindowMonitor {
                 .min();
 
         if (minActive.isEmpty() || minActive.getAsLong() <= globalWm) {
-            return; // Không lùi watermark, kể cả khi partition hoạt động lại.
+            return; // Never regress watermark, even when a partition becomes active again.
         }
         globalWm = minActive.getAsLong();
         while (!open.isEmpty() && open.firstKey() <= globalWm) {
@@ -323,7 +323,7 @@ public final class WatermarkWindowMonitor {
 }
 ~~~
 
-Test JUnit 5 minh họa partition bị chậm/idle làm thay đổi khả năng đóng window và sự kiện muộn sau khi nguồn hoạt động lại:
+A JUnit 5 test demonstrating how a slow/idle partition alters window closing and produces late events once the source resumes:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -350,7 +350,7 @@ class WatermarkWindowMonitorTest {
         assertEquals(0, monitor.snapshot().openWindows());
         assertEquals(2, monitor.snapshot().eventsInClosedWindows());
 
-        monitor.advancePartitionWatermark("p1", 10); // P1 active lại.
+        monitor.advancePartitionWatermark("p1", 10); // P1 active again.
         monitor.onEvent(new WatermarkWindowMonitor.Event("p1", 17, "A"));
         assertEquals(45, monitor.snapshot().globalWatermarkSeconds());
         assertEquals(1, monitor.snapshot().lateEvents());
@@ -358,143 +358,143 @@ class WatermarkWindowMonitorTest {
 }
 ~~~
 
-Ở mô hình này, `pendingEvents` chỉ đếm event đang nằm trong **window chưa đóng**. Nó không đo backlog nguồn, request async hay sink pending commit. `eventsInClosedWindows` chỉ đếm các event đã thuộc window được kích hoạt; **chưa có sink thật để xác nhận đã giao kết quả**. Những giới hạn đó cần được thể hiện rõ ở dashboard; nếu gọi tổng này là “đã giao thành công” sẽ sai.
+In this model, `pendingEvents` counts only events sitting in **unclosed windows**. It does not measure source backlog, async requests, or pending sink commits. `eventsInClosedWindows` counts only events belonging to triggered windows; **there is no real sink here to confirm delivery**. Such boundaries must be clear on dashboards; calling this sum "successfully delivered" would be wrong.
 
-Trong một hệ thống thực tế, cần lấy thông tin trực tiếp từ engine (watermark/partition status, state size, timers, checkpoint) và hệ thống ngoài (broker offsets, sink ACK). Không gọi `setIdle` thủ công chỉ để làm metrics đẹp; cơ chế idle phải dựa trên chính sách nguồn và được kiểm chứng với late events.
+In a real system, read signals directly from the engine (watermark/partition status, state size, timers, checkpoints) and external systems (broker offsets, sink ACKs). Never invoke `setIdle` manually just to make metrics look pretty; idleness must follow source policy and be verified against late events.
 
-## 8. Thiết kế dashboard và cảnh báo
+## 8. Designing Dashboards and Alerts
 
-Một dashboard nên thể hiện đường đi từ nguyên nhân đến kết quả, tránh chỉ một chỉ số “job healthy”:
+A dashboard should trace the path from cause to effect, avoiding a single "job healthy" indicator:
 
-| Vùng dashboard | Câu hỏi cần trả lời | Chỉ số |
+| Dashboard section | Questions to answer | Metrics |
 | --- | --- | --- |
-| **Input/Source** | Nguồn đang tạo nhiều dữ liệu hơn ta xử lý? | Ingress rate, backlog records/bytes, oldest backlog age, lỗi nguồn |
-| **Event time** | Mốc thời gian sự kiện đang tiến? Partition nào giữ min? | Watermark toàn cục, watermark từng partition, idle status, late events |
-| **Operators/State** | Điều gì đang chờ xử lý hoặc kích hoạt? | Queue, busy/backpressure, open window count/age, join pending, async in-flight |
-| **Reliability/Sink** | Kết quả đã commit và có thể khôi phục? | Pending sink ACK, commit latency, retry, checkpoint duration/failures |
+| **Input/Source** | Is the source producing more data than we process? | Ingress rate, backlog records/bytes, oldest backlog age, source errors |
+| **Event time** | Is event time advancing? Which partition holds the min? | Global watermark, per-partition watermarks, idle status, late events |
+| **Operators/State** | What is queued or awaiting triggers? | Queues, busy/backpressure, open window count/age, join pending, async in-flight |
+| **Reliability/Sink** | Are results committed and recoverable? | Pending sink ACKs, commit latency, retries, checkpoint duration/failures |
 
-Với hệ thống metrics lưu epoch seconds, các biểu thức **PromQL tham khảo** dưới đây chỉ dùng khi bạn đã instrument đúng metric tương ứng:
+For metric systems storing epoch seconds, the **reference PromQL expressions** below apply only when the corresponding metrics are properly instrumented:
 
 ~~~promql
-# Backlog nguồn theo pipeline (mỗi partition chỉ xuất hiện một lần)
+# Source backlog per pipeline (each partition appears once)
 sum by (pipeline) (processing_source_backlog_records)
 
-# Tốc độ xử lý trung bình 5 phút
+# 5-minute average processing rate
 sum by (pipeline) (rate(processing_processed_records_total[5m]))
 
-# Tuổi checkpoint thành công gần nhất
+# Age of latest successful checkpoint
 time() - max by (pipeline) (processing_checkpoint_last_success_seconds)
 
-# Độ lệch tường giờ - watermark của job realtime,
-# chỉ chọn nhãn thuộc operator cuối cần quan sát.
+# Wall-clock minus watermark lag for a real-time job,
+# selecting only the final observed operator label.
 time() - processing_watermark_seconds{operator="window_aggregate"}
 ~~~
 
-Không dùng phép tính cuối để đánh giá job backfill: watermark có thể lùi xa wall clock theo chủ đích. Khi job không có checkpoint vì đã hoàn tất hoặc checkpoint không bật, tuổi checkpoint không phải chỉ số lỗi tự động. Cảnh báo phải biết **mode**, lịch chạy và chính sách mong đợi.
+Do not use the final expression to evaluate backfill jobs: watermarks naturally sit far behind wall clock by design. When a job has no checkpoints because it finished or checkpointing is disabled, checkpoint age is not an automatic failure signal. Alerts must understand **mode**, run schedule, and expected policy.
 
-### Cảnh báo có ngữ cảnh
+### Context-Aware Alerts
 
-Nên dùng kết hợp tín hiệu và khoảng thời gian duy trì, ví dụ:
+Combine signals with sustained durations, for example:
 
-- **Backlog tích tụ:** backlog tăng liên tục, oldest backlog age tăng, tốc độ xử lý thấp hơn tốc độ đầu vào trong 10 phút; cảnh báo phụ thuộc SLO, lượng burst bình thường và lịch backfill.
-- **Watermark không tiến:** watermark đứng yên quá ngưỡng **trong lúc nguồn đang có sự kiện cần xử lý**, không phải do mọi nguồn đã hết dữ liệu; kèm partition giữ min và tuổi sự kiện.
-- **State chờ bất thường:** số join pending/window chưa phát tăng, tuổi bản ghi lâu nhất vượt timeout hoặc SLA, hoặc watermark đã qua mốc kích hoạt mà output/sink vẫn chưa hoàn tất.
-- **Sink/Checkpoint bất ổn:** số commit chưa ACK hoặc retry tăng, checkpoint thất bại nhiều lần, tuổi checkpoint thành công vượt tiêu chí khôi phục của hệ thống.
-- **Late event tăng bất thường:** tỷ lệ late tăng sau thay đổi partitioning/idleness/watermark strategy, cần kiểm tra clock và nguồn chứ không tự tăng ngưỡng bỏ dữ liệu.
+- **Growing backlog:** backlog rises continuously, oldest backlog age climbs, and processing rate lags behind input rate for 10 minutes; tune to SLOs, normal bursts, and backfill schedules.
+- **Stalled watermark:** watermark stays frozen beyond threshold **while the source still has events to process**, not when all sources have drained; include the min-holding partition and event age.
+- **Abnormal pending state:** pending joins or un-emitted windows climb, oldest record age exceeds timeout/SLA, or watermark already passed trigger time while output/sink remains unfinished.
+- **Unstable sink/checkpoints:** un-ACKed commits or retries rise, checkpoints fail repeatedly, or last successful checkpoint age exceeds recovery criteria.
+- **Spike in late events:** late ratio jumps after partitioning/idleness/watermark policy changes; investigate clocks and sources rather than blindly raising the drop threshold.
 
-Mốc 10 phút ở đây chỉ là ví dụ. Ngưỡng đúng phải được chốt từ latency SLO, chu kỳ cửa sổ, lưu lượng nền, allowed lateness và khả năng khôi phục. Với job chạy mỗi giờ, cảnh báo “không có event suốt 5 phút” có thể hoàn toàn sai.
+The 10-minute mark here is illustrative only. Proper thresholds derive from latency SLOs, window intervals, baseline traffic, allowed lateness, and recovery targets. For an hourly job, alerting on "no events for 5 minutes" is completely wrong.
 
-### Tránh metric gây rò rỉ dữ liệu
+### Avoiding Data Leaks Through Metrics
 
-Không gắn ID khách hàng, nội dung bản ghi hoặc mã giao dịch chi tiết vào label. Log hỗ trợ điều tra nên ghi pipeline/task/partition, thời điểm, loại lỗi và ID truy vết đã được xử lý theo chính sách. Kết quả sample payload cần được làm sạch, giới hạn quyền và retention. State metrics có thể tiết lộ hoạt động nhạy cảm nếu gắn label quá chi tiết.
+Never place customer IDs, record contents, or detailed transaction IDs into metric labels. Investigation logs should contain pipeline/task/partition, timestamps, error categories, and policy-compliant trace IDs. Sample payloads must be scrubbed, access-controlled, and retention-limited. State metrics can leak sensitive activity if labeled too granularly.
 
-## 9. Quy trình điều tra khi kết quả đến muộn
+## 9. Investigation Workflow When Results Arrive Late
 
-Khi người dùng báo “cửa sổ 10 phút trước vẫn chưa ra kết quả”, tiến hành theo trình tự có thể quan sát:
+When users report "the window from 10 minutes ago still has no output," proceed in an observable order:
 
-1. **Chọn mốc cần kiểm tra:** xác định job, operator, key hoặc partition nếu phù hợp, khoảng event time và thời điểm kết quả phải sẵn sàng theo hợp đồng.
-2. **Xác nhận output đã có ở đâu:** kết quả đã tính nhưng chưa commit ở sink, hay window chưa kích hoạt? Kiểm tra pending commit, timer và trạng thái phát kết quả.
-3. **So sánh watermark với window end:** nếu watermark chưa qua ngưỡng cần thiết, tìm partition giữ min. Nếu đã qua, xem timer, state, allowed lateness, lỗi toán tử và sink.
-4. **So sánh backlog nguồn/hàng đợi:** backlog có tăng, tuổi dữ liệu có tăng, throughput vào/ra biến đổi ra sao? Xác định ranh giới nghẽn đầu tiên.
-5. **Kiểm tra backpressure và lỗi:** nhìn queue fill, worker busy, hot key, garbage collection, CPU, memory, IO, network, retry, timeout và quota của sink.
-6. **Xác nhận idleness và late event:** nguồn thật sự hết dữ liệu hay đang bị nghẽn? Có mất tín hiệu watermark vì một partition chết/không thông báo idle không?
-7. **Kiểm tra checkpoint/restart:** gần đây có restore từ checkpoint cũ, rescale hoặc đổi state serializer? Sau replay, event time có đang đi lại qua đoạn lịch sử không?
-8. **Khắc phục và chứng minh:** sau thay đổi cấu hình/tài nguyên/retry/sink, theo dõi backlog giảm, watermark tiến, trạng thái chờ kết thúc và output được ACK. Đối chiếu đúng số lượng/tổng hợp để không đánh đổi tính đúng đắn lấy latency.
+1. **Pinpoint the target:** identify the job, operator, key or partition if applicable, event-time interval, and contractual availability deadline.
+2. **Determine where output stopped:** was the result computed yet uncommitted at the sink, or has the window not fired yet? Check pending commits, timers, and emission status.
+3. **Compare watermark against window end:** if the watermark hasn't crossed the threshold, find the partition pinning the min. If it has, inspect timers, state, allowed lateness, operator errors, and sink behavior.
+4. **Compare source/queue backlogs:** is backlog rising, is data age rising, how did ingress/egress rates change? Locate the first congested boundary.
+5. **Check backpressure and errors:** look at queue fill, worker busyness, hot keys, garbage collection, CPU, memory, I/O, network, retries, timeouts, and sink quotas.
+6. **Verify idleness and late events:** is the source truly empty or throttled? Was a watermark signal lost because a partition died without signaling idle?
+7. **Inspect checkpoints/restarts:** was there a recent restore from an old checkpoint, a rescale, or a state serializer change? After replay, is event time re-traversing historical segments?
+8. **Remediate and prove:** after adjusting config/resources/retries/sink, observe backlog draining, watermark advancing, pending state resolving, and outputs ACKed. Reconcile counts/totals so correctness is never traded for latency.
 
-### Ma trận chẩn đoán nhanh
+### Quick Diagnostic Matrix
 
-| Backlog | Watermark | Pending state | Giả thuyết ưu tiên |
+| Backlog | Watermark | Pending state | Primary hypothesis |
 | --- | --- | --- | --- |
-| Tăng | Chậm hoặc đứng | Window mở tăng | Nguồn/operator không theo kịp hoặc một partition bị nghẽn |
-| Thấp | Đứng | Window chờ timer | Thiếu watermark cuối, partition idle chưa được nhận biết hoặc nguồn có event time cũ |
-| Thấp | Tiến đều | Join pending tăng | Thiếu dữ liệu phía join, timeout chưa chạy hoặc điều kiện join không khớp |
-| Thấp | Đã qua window end | Sink pending tăng | Sink chậm, retry/ACK/transaction, không nhất thiết là lỗi watermark |
-| Cao | Tiến đều | State ổn định | Có thể backlog nằm ở nhánh khác hoặc output chưa đến hạn; kiểm tra đơn vị metric |
-| Thấp | Tiến nhanh bất thường | Late events tăng | Timestamp/watermark policy hoặc idle timeout quá sớm |
+| Rising | Slow or stalled | Open windows rising | Source/operator falling behind or a partition is congested |
+| Low | Stalled | Windows awaiting timer | Missing final watermark, unrecognized idle partition, or source sending old event times |
+| Low | Advancing steadily | Join pending rising | Missing partner-side join data, timeout not firing, or join keys mismatching |
+| Low | Past window end | Sink pending rising | Slow sink, retries/ACK/transactions; not necessarily a watermark bug |
+| High | Advancing steadily | Stable state | Backlog may sit on another branch or output isn't due yet; verify metric units |
+| Low | Advancing unusually fast | Late events rising | Timestamp/watermark policy or idle timeout too aggressive |
 
-Đây là **giả thuyết**, không phải kết luận tự động. Một job có nhiều toán tử và nguồn nên phải xem metric cùng operator, partition, thời gian và phiên bản triển khai.
+These are **hypotheses**, not automatic conclusions. A job has multiple operators and sources, so examine metrics alongside operator, partition, timestamps, and deployment version.
 
-## 10. Các tình huống batch, streaming và phân tán
+## 10. Batch, Streaming, and Distributed Scenarios
 
 ### Batch
 
-Batch truyền thống có thể không dùng watermark vì đầu vào hữu hạn và thường biết khi nào một stage kết thúc. Các tín hiệu tương ứng là số file/partition chưa xử lý, byte chưa đọc, task đang chạy, job/chunk chưa commit và thời gian tồn của công việc. Nếu batch được cài đặt qua engine có event-time windows, watermark có thể vẫn hiện diện; không áp dụng mặc định rằng mọi batch đều không có watermark.
+Traditional batch may not use watermarks because inputs are bounded and stage completion is usually explicit. Corresponding signals are unprocessed files/partitions, unread bytes, active tasks, uncommitted jobs/chunks, and job age. If a batch runs on an engine with event-time windows, watermarks may still be present; never assume all batch jobs lack watermarks.
 
-Với Java Collections và Stream API thông thường, `groupingBy` và `collect` xử lý tập dữ liệu hữu hạn, không tự sinh watermark, checkpoint hay metric pending. Muốn quan sát, ứng dụng phải tự xác định ranh giới tiến độ và cập nhật metrics/counters, hoặc dùng nền tảng xử lý có hỗ trợ sẵn.
+With plain Java Collections and the Stream API, `groupingBy` and `collect` process bounded datasets without generating watermarks, checkpoints, or pending metrics automatically. For observability, the application must define progress boundaries and update metrics/counters explicitly, or use a processing platform that provides them.
 
 ### Streaming
 
-Streaming không có điểm kết thúc tự nhiên. Cần phân biệt “chưa có dữ liệu mới” với “ngừng xử lý dữ liệu đã có”; theo dõi late event và cửa sổ chưa kết thúc. Đối với nguồn hữu hạn chạy trên streaming engine, cần cơ chế *end of input/final watermark* hoặc xử lý kết thúc tương ứng để flush các window cuối, theo hợp đồng engine.
+Streaming has no natural endpoint. Distinguish "no new data yet" from "stopped processing existing data"; monitor late events and open windows. For bounded sources running on streaming engines, an *end-of-input/final watermark* or equivalent termination handling is needed to flush final windows per engine contract.
 
-### Distributed và thay đổi mức song song
+### Distributed Processing and Parallelism Changes
 
-Một toán tử có thể có nhiều task/subtask, mỗi task nhiều partition. Watermark hiệu lực có thể chịu ảnh hưởng của input chậm nhất đang active, trong khi backlog cần tổng hợp đúng phân vùng và tránh đếm trùng sau rescale. Khi reassign partition, metric mới và cũ có thể xuất hiện cùng lúc; dashboard phải xử lý vòng đời label, tiến độ offset và restart.
+An operator can have multiple tasks/subtasks, each handling multiple partitions. Effective watermarks can be affected by the slowest active input, while backlogs must aggregate properly across partitions without double-counting after rescales. During partition reassignment, old and new metrics can coexist briefly; dashboards must handle label lifecycles, offset progress, and restarts.
 
-Hot key có thể làm một worker có state/queue lớn dù backlog toàn pipeline không cao. Cần xem phân phối theo partition/task, histogram/p95 nếu có, bên cạnh tổng. Khi tăng parallelism mà key phân bố lệch, thêm worker chưa chắc giải quyết nút nghẽn.
+Hot keys can give one worker huge state/queues even when total pipeline backlog appears modest. Inspect per-partition/task distributions and histograms/p95 where available alongside totals. Increasing parallelism when keys are skewed rarely fixes the bottleneck.
 
-## 11. Kiểm thử tính đúng đắn của quan sát
+## 11. Testing Observability Correctness
 
-Không chỉ test thuật toán xử lý; **instrumentation sai có thể dẫn đến quyết định vận hành sai**. Dữ liệu kiểm thử cần có event time và processing time điều khiển được, tránh sleep và chờ thời gian thực.
+Do not test only processing algorithms; **buggy instrumentation leads to bad operational decisions**. Tests need controllable event time and processing time, avoiding real-time sleeps and waits.
 
-| Kịch bản kiểm thử | Kỳ vọng đo được |
+| Test scenario | Measurable expectation |
 | --- | --- |
-| Hai partition tiến không đều | Global watermark theo chính sách input chậm nhất còn active |
-| Partition không phát dữ liệu thật sự và được đánh dấu idle | Tiến độ watermark không bị giữ vô hạn bởi partition đó |
-| Partition đang nghẽn nhưng bị đánh dấu idle sớm | Late event tăng; test phát hiện vi phạm chính sách đúng đắn |
-| Event đến sát biên window | Window được phát/giữ theo quy tắc [start, end) và watermark |
-| Late event sau watermark | Counter late và side output/drop/update đúng cấu hình |
-| Join một phía bị trễ | Pending join count/age tăng; timeout hoạt động đúng |
-| Sink timeout và retry | Pending commit/ACK, retry, success/failure thể hiện đúng; không gọi output đã commit sớm |
-| Checkpoint bị lỗi | Metric thất bại, tuổi checkpoint thành công và trạng thái recovery chính xác |
-| Rescale/restart | Metric partition không đếm đôi; state/window/timer được khôi phục nhất quán |
-| Backfill dữ liệu lịch sử | Không cảnh báo sai vì watermark cách xa wall clock |
+| Two partitions advancing unevenly | Global watermark follows slowest active input policy |
+| Partition truly stops emitting and is marked idle | Watermark progress is not blocked indefinitely by that partition |
+| Congested partition marked idle prematurely | Late events rise; test catches correctness policy violation |
+| Events arriving near window boundary | Windows emit/retain state strictly per [start, end) and watermark rules |
+| Late events past watermark | Late counter and side-output/drop/update match configuration |
+| Delayed one-sided join | Pending join count/age rises; timeout works properly |
+| Sink timeouts and retries | Pending commits/ACKs, retries, success/failure reflect accurately; output not marked committed early |
+| Failed checkpoints | Failure metrics, last successful checkpoint age, and recovery state are accurate |
+| Rescale/restart | Partition metrics do not double count; state/windows/timers restore consistently |
+| Historical data backfill | Does not false-alert on watermark lagging behind wall clock |
 
-Với unit test metric counter, kiểm tra tăng đúng một lần cho một **sự kiện logic** hoặc một lần thử **theo định nghĩa đã đặt**. Ví dụ `lateEventsTotal` phải nói rõ đếm event bị coi late ở lần xử lý hiện tại hay số event logic duy nhất sau deduplication; replay có thể làm counter khác nếu không xác định quy ước.
+For unit tests on metric counters, assert increments occur once per **logical event** or per attempt **according to the stated definition**. For example, `lateEventsTotal` must specify whether it counts events deemed late in the current processing pass or unique logical events after deduplication; replays can change counters unless conventions are explicit.
 
-Ở integration test, có thể chèn lỗi có kiểm soát và đối chiếu **metric + output nghiệp vụ**: backlog cuối về mức kỳ vọng, watermark tiến qua mốc cần thiết, join/window state hoàn tất và sink không tạo thêm bản ghi ngoài cam kết. Metric không thay thế kiểm chứng kết quả.
+In integration tests, inject controlled faults and cross-check **metrics + business output**: final backlog returns to expected levels, watermarks cross required thresholds, join/window states finalize, and sinks contain no extra records beyond commitments. Metrics never substitute for output verification.
 
-## 12. Checklist vận hành
+## 12. Operations Checklist
 
-Trước khi đưa pipeline vào production, xác nhận:
+Before promoting a pipeline to production, verify:
 
-- [ ] Có định nghĩa rõ event time, xử lý watermark, allowed lateness và phát hiện idle.
-- [ ] Dashboard phân biệt source backlog, queue nội bộ, sink pending và state nghiệp vụ.
-- [ ] Watermark được thể hiện ở đúng operator và theo partition/task; có khả năng xem input giữ min.
-- [ ] Các metric có đơn vị, ý nghĩa offset và hành vi khi restart/rescale được mô tả.
-- [ ] Có biểu đồ ingress/processed rate, backlog age, backpressure, retry và checkpoint.
-- [ ] Có metric đếm window mở, join pending, async in-flight, commit pending khi pipeline dùng các chức năng đó.
-- [ ] Cảnh báo dựa trên SLO và mode realtime/backfill/batch; xử lý trạng thái mọi nguồn đều idle.
-- [ ] Các nhãn metric và log tránh thông tin nhạy cảm hoặc cardinality cao.
-- [ ] Có test event đến muộn, partition chậm/idle, sink chậm, restart và rescale.
-- [ ] Runbook nêu cách chứng minh pipeline đã phục hồi cả **tiến độ** lẫn **đầu ra đúng**.
+- [ ] Clear definitions exist for event time, watermark handling, allowed lateness, and idle detection.
+- [ ] Dashboards separate source backlog, internal queues, sink pending, and business state.
+- [ ] Watermarks are exposed on the right operators and per partition/task, with visibility into the min-holding input.
+- [ ] Metrics document units, offset semantics, and behavior across restarts/rescales.
+- [ ] Charts exist for ingress/processed rates, backlog age, backpressure, retries, and checkpoints.
+- [ ] Metrics track open windows, pending joins, async in-flight calls, and pending commits when used by the pipeline.
+- [ ] Alerts account for SLOs and realtime/backfill/batch modes, and handle all-sources-idle conditions.
+- [ ] Metric labels and logs avoid sensitive data or high cardinality.
+- [ ] Tests cover late events, slow/idle partitions, slow sinks, restarts, and rescales.
+- [ ] Runbooks document how to prove recovery of both **progress** and **correct output**.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Tại sao watermark toàn cục 12:00:10 dù một partition đã đạt 12:00:40? Thay đổi nào khiến watermark có thể tiến lên, và rủi ro nếu dùng idle sai là gì?
-2. Một source có backlog = 0 nhưng một cửa sổ vẫn chưa có kết quả. Bạn sẽ kiểm tra những tín hiệu nào trước?
-3. Nếu source processed rate lớn nhưng sink pending commit tăng liên tục, chỉ tăng số consumer có giải quyết vấn đề không? Vì sao?
-4. Khi replay một ngày dữ liệu cũ trong 15 phút, chỉ số `now - watermark` có phản ánh pipeline đang lỗi không?
-5. Sự khác nhau giữa window còn giữ state để chấp nhận late event và window chưa từng phát kết quả là gì?
-6. Vì sao khi alert về backlog cần theo dõi cả tuổi bản ghi cũ nhất thay vì chỉ tổng số bản ghi?
+1. Why is the global watermark at 12:00:10 even though one partition reached 12:00:40? What change lets the watermark advance, and what is the risk of misusing idle marking?
+2. A source has backlog = 0, yet a window still has no output. Which signals do you inspect first?
+3. If source processed rate is high yet sink pending commits grow continuously, will merely adding consumers solve the issue? Why or why not?
+4. When replaying one day of historical data in 15 minutes, does `now - watermark` indicate a broken pipeline?
+5. What is the difference between a window retaining state for late events and a window that has never emitted output?
+6. Why should backlog alerts monitor oldest waiting record age instead of total record count alone?
 
-Ba tín hiệu **watermark, dữ liệu tồn và trạng thái chưa hoàn tất** chỉ thực sự có ích khi được gắn với một ranh giới xử lý cụ thể và một cam kết kết quả rõ ràng. Theo dõi đồng thời tiến độ event time, lượng công việc đang chờ, trạng thái window/join/async và tiến độ sink/checkpoint giúp đội vận hành nhận biết hệ thống đang chậm ở đâu, tránh đánh dấu dữ liệu hợp lệ là muộn và kiểm chứng pipeline tiếp tục sinh kết quả đúng sau sự cố.
+The three signals—**watermarks, backlogs, and pending state**—are truly useful only when anchored to concrete processing boundaries and clear output commitments. Monitoring event-time progress, queued work, window/join/async state, and sink/checkpoint progress together enables operations teams to spot where a system is slowing down, avoid falsely treating valid data as late, and verify that pipelines continue producing accurate results after incidents.

@@ -1,24 +1,24 @@
-# Điều phối loại máy khỏi bộ cân bằng tải rồi đưa trở lại bằng Ansible
+# Orchestrating Load Balancer Drain and Rejoin with Ansible
 
-Trong một hệ thống web có nhiều máy ứng dụng, cập nhật phần mềm trực tiếp trên tất cả máy cùng lúc dễ làm người dùng gặp lỗi hoặc mất kết nối. Cách triển khai cuốn chiếu (*rolling deployment*) thường là **ngừng gửi yêu cầu mới đến từng máy, đợi yêu cầu đang xử lý kết thúc, cập nhật ứng dụng, kiểm tra máy đã sẵn sàng rồi mới đưa máy trở lại bộ cân bằng tải**. Sau đó quy trình lặp lại với máy tiếp theo.
+In a multi-server web system, updating software simultaneously across every host easily causes user errors or dropped connections. A rolling deployment (*rolling deployment*) normally **stops sending new requests to one host, waits for active requests to finish, updates the application, verifies readiness, and only then returns the host to the load balancer**. The process then repeats for the next host.
 
-Bài này thuộc chương **Triển khai ứng dụng** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Chúng ta kết hợp inventory, playbook, module, biến Jinja2 và cơ chế ủy quyền thực thi của Ansible để điều phối thay đổi trên nhiều máy nhất quán. Ví dụ sử dụng HAProxy, nhưng các nguyên tắc áp dụng tương tự cho reverse proxy, load balancer trên đám mây hoặc bộ điều phối dịch vụ khác, với API và cơ chế kiểm tra trạng thái tương ứng.
+This lesson belongs to the **Application Deployment** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. It combines inventories, playbooks, modules, Jinja2 variables, and Ansible task delegation to orchestrate consistent multi-host changes. The examples use HAProxy, though the same principles apply to reverse proxies, cloud load balancers, or other service orchestrators using their corresponding APIs and health mechanisms.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **drain**, **disable**, **health check** và **enable** một backend member.
-- Xây dựng luồng `drain → chờ hết kết nối → deploy → readiness → enable → xác minh`.
-- Dùng `serial`, `delegate_to`, `block`/`rescue`, `until` và `wait_for` để điều phối an toàn.
-- Hiểu rủi ro khi có nhiều load balancer, kết nối dài, sticky sessions và triển khai đồng thời.
-- Chọn hành vi khi lỗi theo hướng không tự đưa máy chưa sẵn sàng trở lại nhận lưu lượng.
+- Distinguish **drain**, **disable**, **health check**, and **enable** on a backend member.
+- Build the flow `drain → wait for connections → deploy → readiness → enable → verify`.
+- Use `serial`, `delegate_to`, `block`/`rescue`, `until`, and `wait_for` for safe orchestration.
+- Understand risks involving multiple load balancers, long-lived connections, sticky sessions, and concurrent deployments.
+- Choose failure behavior that keeps unready hosts out of live traffic.
 
-## 1. Bài toán: cập nhật một máy khi những máy khác vẫn phục vụ
+## 1. The Problem: Updating One Server While Others Keep Serving
 
-Giả sử hệ thống có một backend tên `web_backend`, gồm ba máy ứng dụng và hai máy HAProxy:
+Suppose a system has a `web_backend` pool consisting of three application servers and two HAProxy instances:
 
 ```mermaid
 flowchart TD
-    U["Người dùng"] --> L1["HAProxy lb01"]
+    U["Users"] --> L1["HAProxy lb01"]
     U --> L2["HAProxy lb02"]
     L1 --> A["app01"]
     L1 --> B["app02"]
@@ -28,52 +28,52 @@ flowchart TD
     L2 --> C
 ```
 
-Khi cần nâng cấp `app02`, mục tiêu là để `app01` và `app03` tiếp tục đáp ứng yêu cầu, còn `app02` tạm thời không nhận phiên mới. Khi bản mới trên `app02` chạy khỏe, hai HAProxy mới cho phép chọn `app02` trở lại. Ta tiếp tục với `app01` hoặc `app03`.
+When upgrading `app02`, the goal is for `app01` and `app03` to keep serving requests while `app02` stops receiving new sessions. Once the new release on `app02` is healthy, both HAProxy instances allow `app02` back into rotation. Then we continue with `app01` or `app03`.
 
 ```mermaid
 flowchart TD
-    A["Xác minh dung lượng và tình trạng backend"] --> B["Chọn 1 máy: app02"]
-    B --> C["Đưa app02 vào drain trên MỌI HAProxy"]
-    C --> D{"Kết nối đang xử lý đã thoát<br/>hoặc đạt chính sách timeout?"}
-    D -->|Chưa| W["Tiếp tục chờ, quan sát hoặc dừng"]
+    A["Verify capacity and backend health"] --> B["Select 1 host: app02"]
+    B --> C["Put app02 into drain on ALL HAProxy instances"]
+    C --> D{"In-flight connections drained<br/>or timeout policy reached?"}
+    D -->|No| W["Wait, monitor, or abort"]
     W --> D
-    D -->|Đã đạt| E["Cập nhật artifact/config, restart có kiểm soát"]
-    E --> F{"Readiness của app02<br/>và đường LB → app02 đạt?"}
-    F -->|Không| X["Giữ app02 ngoài vòng cân bằng tải<br/>Dừng rollout và điều tra"]
-    F -->|Có| G["Enable app02 trên MỌI HAProxy"]
-    G --> H{"Kiểm tra trạng thái backend<br/>và lưu lượng thực tế đạt?"}
-    H -->|Không| X
-    H -->|Có| I{"Còn máy cần cập nhật?"}
-    I -->|Có| B
-    I -->|Không| J["Hoàn tất đợt triển khai"]
+    D -->|Yes| E["Update artifact/config, controlled restart"]
+    E --> F{"app02 readiness<br/>and LB → app02 path pass?"}
+    F -->|No| X["Keep app02 out of load balancer<br/>Halt rollout and investigate"]
+    F -->|Yes| G["Enable app02 on ALL HAProxy instances"]
+    G --> H{"Backend status<br/>and live traffic healthy?"}
+    H -->|No| X
+    H -->|Yes| I{"More hosts to update?"}
+    I -->|Yes| B
+    I -->|No| J["Complete deployment"]
 ```
 
-**Mấu chốt:** việc bật lại backend là bước có điều kiện. Một máy được khởi động không có nghĩa ứng dụng đã sẵn sàng nhận yêu cầu, và một câu trả lời HTTP 200 trên địa chỉ chung của load balancer chưa chứng minh **chính máy vừa cập nhật** đang khỏe.
+**Key point:** re-enabling a backend is conditional. A started process does not prove the application is ready for traffic, and an HTTP 200 on the shared load balancer frontend does not prove **the newly updated host** is healthy.
 
-## 2. Hiểu đúng drain, disable và readiness
+## 2. Understanding Drain, Disable, and Readiness Properly
 
-Các load balancer cung cấp cơ chế hơi khác nhau; cần đọc tài liệu của thiết bị đang dùng. Về mặt vận hành:
+Load balancers implement slightly different mechanisms; check documentation for your specific appliance. Operationally:
 
-| Trạng thái/động tác | Mục đích | Điều cần kiểm tra |
+| State / Action | Purpose | What to Verify |
 | --- | --- | --- |
-| **Drain** | Ngừng cấp phần lớn yêu cầu/phiên mới cho member, để các kết nối đang hoạt động kết thúc theo cơ chế của load balancer. | Số session/connection còn lại, sticky session, thời gian chờ. |
-| **Disable/maintenance** | Loại member khỏi phục vụ theo chính sách cụ thể của thiết bị. | Ảnh hưởng lên kết nối hiện hữu có thể khác drain. |
-| **Readiness check** | Ứng dụng xác nhận có thể nhận công việc, ví dụ đã kết nối dependency quan trọng. | Kiểm tra trực tiếp trên máy cần triển khai, không chỉ địa chỉ chung. |
-| **Enable/ready** | Cho load balancer cân nhắc phân phối lưu lượng lại cho member. | Trạng thái health check phía load balancer và tuyến thực tế. |
+| **Drain** | Stop assigning most new requests/sessions to a member so active connections finish per LB policy. | Remaining sessions/connections, sticky sessions, wait timeout. |
+| **Disable / maintenance** | Remove member from service per device-specific behavior. | Impact on active connections may differ from drain. |
+| **Readiness check** | Application confirms it can accept work, e.g., critical dependencies connected. | Check directly against the target host, not only the shared VIP. |
+| **Enable / ready** | Allow load balancer to route traffic to the member again. | LB-side health check status and actual routing path. |
 
-Với HAProxy, trạng thái **drain** có thể vẫn chấp nhận một số kết nối theo cơ chế persistence/stickiness. Vì vậy không nên định nghĩa drain đơn giản là “không có bất kỳ request mới nào” trong mọi cấu hình. Với WebSocket, gRPC stream, HTTP keep-alive hoặc tác vụ xử lý lâu, việc chờ số kết nối về không có thể kéo dài; đội vận hành cần timeout và chính sách xử lý phiên rõ ràng.
+In HAProxy, **drain** state may still permit certain connections due to persistence/stickiness. Thus, do not assume drain simply means "zero new requests ever" in every config. With WebSockets, gRPC streams, HTTP keep-alives, or long-running jobs, waiting for connections to drop to zero can take a long time; teams need explicit timeouts and session handling policies.
 
-**Health check** là phép đo khả năng đáp ứng, còn **drain** là lệnh điều khiển lưu lượng. Không nên thay thế drain bằng cách cố tình làm endpoint health trả lỗi: load balancer có thể chỉ phát hiện sau vài chu kỳ, và những người kiểm soát hệ thống sẽ khó phân biệt giữa bảo trì chủ động và sự cố.
+A **health check** measures responsiveness, whereas **drain** is a traffic-control command. Never fake a drain by deliberately breaking a health endpoint: the load balancer may take several check intervals to react, and operators cannot easily distinguish planned maintenance from real outages.
 
-### Mỗi đợt drain cần bảo đảm còn đủ năng lực
+### Every Drain Batch Must Preserve Sufficient Capacity
 
-Nếu đang có ba máy nhưng hai máy vốn đã lỗi, `serial: 1` vẫn có thể khiến máy tốt cuối cùng bị drain. Trước mỗi đợt phải kiểm tra **số backend đang khỏe**, tải thực tế, lưu lượng, độ trễ, hàng đợi và khả năng chịu tải khi mất một máy. Đếm số host trong inventory **không đủ** để xác minh điều đó.
+If three hosts exist and two are already unhealthy, `serial: 1` can still drain the last healthy server. Before each batch, verify **the number of healthy backends**, live load, traffic volume, latency, queues, and capacity with one host removed. Counting hosts in the inventory **is not enough** to verify that.
 
-Một chính sách ví dụ là: “Chỉ drain nếu sau khi bỏ máy được chọn vẫn còn ít nhất hai backend khỏe và đủ công suất dự phòng”. Ngưỡng thật phụ thuộc SLO, mô hình tải và độ quan trọng của ứng dụng.
+An example policy is: "Drain only if removing the selected host leaves at least two healthy backends with sufficient headroom." Real thresholds depend on SLOs, traffic patterns, and application criticality.
 
-## 3. Chuẩn bị inventory, ánh xạ member và quyền truy cập
+## 3. Preparing Inventory, Member Mapping, and Access
 
-Giả sử máy chủ ứng dụng chạy Linux với systemd, mỗi node phục vụ HTTP trên cổng `8080`, có endpoint `GET /ready` trả `200` **chỉ khi** thật sự sẵn sàng. Hai HAProxy cùng dùng backend `web_backend`, và tên server ở cấu hình HAProxy trùng với biến `lb_member_name` trong inventory.
+Assume application servers run Linux with systemd, each serving HTTP on port `8080`, exposing `GET /ready` returning `200` **only when** truly ready. Both HAProxy instances share backend `web_backend`, and server names in HAProxy config match `lb_member_name` in the inventory.
 
 **`inventories/prod/hosts.yml`**
 
@@ -101,56 +101,56 @@ all:
           ansible_host: 198.51.100.12
 ```
 
-Các IP thuộc dải dành cho tài liệu; khi thực hành, thay bằng địa chỉ của môi trường thử nghiệm được phép truy cập.
+These IPs lie in documentation ranges; replace them with authorized test environment addresses during practice.
 
-Cần chuẩn bị:
+Prerequisites:
 
-1. **HAProxy** có admin socket trên từng load balancer, chẳng hạn `/run/haproxy/admin.sock`, và user thực thi được cấp quyền điều khiển socket.
-2. **Ansible controller** kết nối được tới các app server và các load balancer bằng danh tính phù hợp. Quyền `become` trên hai nhóm có thể cần được thiết kế riêng.
-3. **Tài liệu cấu hình HAProxy** xác nhận tên backend, tên server, hành vi khi drain và kiểm tra health; nếu dùng nhiều instance HAProxy, phải điều khiển **đầy đủ** những instance đang nhận lưu lượng.
-4. **Artifact ứng dụng** được xây dựng và kiểm thử trước, có định danh phiên bản bất biến; ví dụ `files/example-app-2026.12.01.jar`.
-5. **Đường rollback** rõ ràng: giữ bản phát hành cũ, biết cách đổi lại symlink và restart dịch vụ, có phương án kiểm tra trạng thái sau rollback.
+1. **HAProxy** exposes an admin socket on each load balancer, such as `/run/haproxy/admin.sock`, and the execution user has permission to control it.
+2. **Ansible controller** can reach both app servers and load balancers with appropriate identities. `become` rules on the two groups may differ.
+3. **HAProxy config verification** confirms backend names, server names, drain behavior, and health checks; if multiple HAProxy instances exist, control **all** instances receiving traffic.
+4. **Application artifact** is pre-built and tested with an immutable version identifier, e.g., `files/example-app-2026.12.01.jar`.
+5. **Clear rollback path:** previous release preserved, symlink-revert and restart steps known, and post-rollback checks ready.
 
-### Chọn adapter cho load balancer
+### Choosing a Load Balancer Adapter
 
-Không có một module Ansible chung cho mọi nhà cung cấp. Ví dụ trong bài dùng **`community.general.haproxy`** thông qua HAProxy runtime socket. Đây là module của collection `community.general`, **không thuộc `ansible.builtin`**. Trên controller cần cài collection có phiên bản tương thích với `ansible-core`:
+There is no single built-in Ansible module for every LB vendor. This lesson uses **`community.general.haproxy`** via HAProxy's runtime socket. This module belongs to the `community.general` collection, **not `ansible.builtin`**. Install a collection version compatible with `ansible-core` on the controller:
 
 ```bash
 ansible-galaxy collection install community.general
 ```
 
-Trong dự án thực tế nên cố định phiên bản collection đã kiểm thử trong `collections/requirements.yml` và cài từ đó ở CI, tránh để từng runner tự chọn phiên bản khác nhau. Nếu hạ tầng dùng cloud load balancer, ingress controller hoặc API của nhà cung cấp khác, cần thay phần gọi HAProxy bằng adapter/API tương ứng; các bước điều phối còn lại về nguyên tắc không đổi.
+In real projects, pin tested collection versions in `collections/requirements.yml` and install from it in CI so runners never pull drifting versions. When using cloud load balancers, ingress controllers, or other vendor APIs, swap the HAProxy calls for the matching adapter/API; the orchestration principles remain identical.
 
-## 4. Vì sao dùng `serial: 1` và `delegate_to`?
+## 4. Why Use `serial: 1` and `delegate_to`?
 
-Hai cơ chế này giải quyết hai vấn đề khác nhau:
+These two features solve two distinct needs:
 
 ```yaml
-- name: Rolling deploy ứng dụng
+- name: Rolling deploy application
   hosts: app
   serial: 1
   strategy: linear
   any_errors_fatal: true
 ```
 
-- `serial: 1` chia nhóm host mục tiêu thành các đợt **một máy**, thay vì chạy thay đổi lên toàn bộ app server cùng lúc.
-- `strategy: linear` giữ các host trong cùng một đợt đi qua các task theo thứ tự; với `serial: 1` mỗi đợt có một host.
-- `any_errors_fatal: true` giúp dừng các đợt tiếp theo khi có lỗi chưa được xử lý thành công; trong ví dụ `rescue` sẽ báo lỗi trở lại bằng `fail`.
-- `delegate_to: lb01` hoặc `delegate_to: "{{ item }}"` thực hiện lệnh điều khiển **trên load balancer** dù host hiện tại của play vẫn là `app02`.
+- `serial: 1` splits target hosts into batches of **one machine**, avoiding updating all app servers simultaneously.
+- `strategy: linear` keeps hosts in the current batch advancing through tasks together; with `serial: 1`, each batch holds one host.
+- `any_errors_fatal: true` halts subsequent batches on unhandled failure; in our example, `rescue` re-raises failure via `fail`.
+- `delegate_to: lb01` or `delegate_to: "{{ item }}"` executes LB control commands **on the load balancer** while the play's active host remains `app02`.
 
-Một task drain chạy từ `app02` qua ủy quyền không làm Ansible “chuyển mục tiêu playbook” sang `lb01` cho những task tiếp theo. Sau task được delegate, các bước deploy vẫn áp dụng cho `app02`.
+Running a delegated drain task while processing `app02` does not switch the play's target to `lb01` for subsequent tasks. After the delegated task, deployment steps continue on `app02`.
 
-Lưu ý: `serial: 1` **không khóa** các lần chạy playbook độc lập. Nếu hai pipeline chạy đồng thời, mỗi pipeline có thể drain một máy khác, làm mất công suất dự phòng. Phải có cơ chế khóa/mutex ở tầng điều phối rollout hoặc một controller được phép điều khiển triển khai duy nhất.
+Note: `serial: 1` **does not lock out** independent playbook runs. If two pipelines execute concurrently, each can drain a different host and wipe out reserve capacity. Enforce rollout locking/mutexes at the orchestration layer or permit only a single deployment controller.
 
-## 5. Playbook ví dụ: drain → deploy → ready → enable
+## 5. Example Playbook: drain → deploy → ready → enable
 
-Ví dụ dưới đây có thể dùng làm **khung triển khai có điều kiện**, không phải playbook đem chạy production ngay. Nó giả định dịch vụ systemd `example-app` đã được cài, lắng nghe cổng `8080`, sử dụng JAR `/opt/example-app/current/app.jar`, và artifact JAR hợp lệ đã có trong thư mục `files/` cạnh playbook. Ngoài ra, các bước kiểm tra công suất thực tế và xác minh trạng thái HAProxy sau khi enable phải được tích hợp với công cụ giám sát của hệ thống.
+The playbook below serves as a **conditional deployment framework**, not a turnkey production script. It assumes systemd service `example-app` is already installed, listens on `8080`, runs `/opt/example-app/current/app.jar`, and a valid JAR artifact sits in `files/` alongside the playbook. Real capacity gates and post-enable HAProxy state queries must also be integrated with your monitoring stack.
 
 **`site.yml`**
 
 ```yaml
 ---
-- name: Rolling deployment từng app node qua HAProxy
+- name: Rolling deployment per app node via HAProxy
   hosts: app
   gather_facts: false
   become: true
@@ -166,7 +166,7 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
     app_ready_path: /ready
 
   pre_tasks:
-    - name: Kiểm tra dữ liệu tối thiểu của rollout
+    - name: Validate minimum rollout inputs
       ansible.builtin.assert:
         that:
           - groups['app'] | length >= 2
@@ -174,14 +174,14 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
           - hostvars[inventory_hostname].lb_member_name is defined
           - app_version | default('') is match('^[A-Za-z0-9._-]+$')
         fail_msg: >-
-          Thiếu backend, ánh xạ member hoặc app_version hợp lệ.
-          Số host trong inventory không thay thế kiểm tra capacity
-          và health thực tế trên load balancer.
+          Missing backends, member mapping, or valid app_version.
+          Inventory host count does not replace checking actual capacity
+          and health on the load balancer.
 
   tasks:
-    - name: Triển khai an toàn trên từng host
+    - name: Deploy safely on each host
       block:
-        - name: Đưa member vào drain trên tất cả HAProxy
+        - name: Drain member on all HAProxy instances
           community.general.haproxy:
             state: drain
             backend: "{{ lb_backend }}"
@@ -193,7 +193,7 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
           delegate_to: "{{ item }}"
           loop: "{{ groups['load_balancers'] }}"
 
-        - name: Tạo thư mục cho release mới
+        - name: Create directory for new release
           ansible.builtin.file:
             path: "{{ app_root }}/releases/{{ app_version }}"
             state: directory
@@ -201,7 +201,7 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
             group: root
             mode: "0755"
 
-        - name: Sao chép artifact phiên bản mới
+        - name: Copy new version artifact
           ansible.builtin.copy:
             src: "files/example-app-{{ app_version }}.jar"
             dest: "{{ app_root }}/releases/{{ app_version }}/app.jar"
@@ -209,19 +209,19 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
             group: root
             mode: "0644"
 
-        - name: Trỏ current đến release mới
+        - name: Point current to new release
           ansible.builtin.file:
             path: "{{ app_root }}/current"
             src: "{{ app_root }}/releases/{{ app_version }}"
             state: link
             force: true
 
-        - name: Restart dịch vụ theo release mới
+        - name: Restart service for new release
           ansible.builtin.systemd_service:
             name: example-app
             state: restarted
 
-        - name: Chờ ứng dụng mở cổng trên host vừa triển khai
+        - name: Wait for application port on deployed host
           ansible.builtin.wait_for:
             host: 127.0.0.1
             port: "{{ app_port }}"
@@ -229,7 +229,7 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
             delay: 2
             timeout: 90
 
-        - name: Kiểm tra readiness từ chính app node
+        - name: Check readiness from app node itself
           ansible.builtin.uri:
             url: "http://127.0.0.1:{{ app_port }}{{ app_ready_path }}"
             status_code: 200
@@ -242,7 +242,7 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
             app_readiness.status is defined
             and app_readiness.status == 200
 
-        - name: Kiểm tra đường kết nối từ mỗi HAProxy tới node
+        - name: Check connectivity from each HAProxy to node
           ansible.builtin.uri:
             url: "http://{{ hostvars[inventory_hostname].ansible_host }}:{{ app_port }}{{ app_ready_path }}"
             status_code: 200
@@ -258,7 +258,7 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
             lb_to_app_readiness.status is defined
             and lb_to_app_readiness.status == 200
 
-        - name: Cho phép member nhận lưu lượng trở lại trên mọi HAProxy
+        - name: Re-enable member for traffic on all HAProxy instances
           community.general.haproxy:
             state: enabled
             backend: "{{ lb_backend }}"
@@ -268,7 +268,7 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
           loop: "{{ groups['load_balancers'] }}"
 
       rescue:
-        - name: Cố gắng giữ member ở trạng thái drain khi có lỗi
+        - name: Attempt to keep member drained on failure
           community.general.haproxy:
             state: drain
             backend: "{{ lb_backend }}"
@@ -279,242 +279,242 @@ Ví dụ dưới đây có thể dùng làm **khung triển khai có điều ki�
           register: rescue_drain
           ignore_errors: true
 
-        - name: Dừng rollout để kiểm tra node và trạng thái từng LB
+        - name: Halt rollout to inspect node and each LB state
           ansible.builtin.fail:
             msg: >-
-              Rollout thất bại trên {{ inventory_hostname }}.
-              Đã thử đưa member về drain trên tất cả load balancer.
-              Phải kiểm tra trạng thái thực tế từng LB, log ứng dụng,
-              bản phát hành và khả năng rollback trước khi tiếp tục.
+              Rollout failed on {{ inventory_hostname }}.
+              Attempted to leave member drained on all load balancers.
+              Inspect actual state on every LB, application logs,
+              release files, and rollback readiness before continuing.
 ```
 
-Trong task kiểm tra kết nối từ HAProxy, URL được viết trên một dòng để tránh khoảng trắng ngoài ý muốn. Địa chỉ `ansible_host` giả định là địa chỉ ứng dụng mà HAProxy có thể kết nối trực tiếp. Nếu HAProxy kiểm tra qua một địa chỉ/port khác (TLS, container, proxy nội bộ), thay phép kiểm tra bằng tuyến đúng theo hạ tầng.
+In the HAProxy-to-node check, the URL stays on one line to avoid accidental whitespace. `ansible_host` assumes an address reachable directly by HAProxy. If HAProxy connects over a different address/port (TLS, containers, internal proxy), adjust the probe to match your infrastructure path.
 
-### Tại sao `rescue` chỉ “cố gắng” drain?
+### Why Does `rescue` Only "Attempt" to Drain?
 
-Khi task lỗi, Ansible không thể cam kết mọi load balancer đều còn kết nối và nhận lệnh. Ví dụ, `lb01` đã drain nhưng `lb02` mất kết nối: quá trình có thể ở trạng thái không đồng nhất. `ignore_errors: true` trong **riêng bước phục hồi** giúp tiếp tục gửi thông báo lỗi cuối cùng, chứ không biến lỗi thành thành công. Task `fail` khiến đợt triển khai thất bại và ngăn tiếp tục rollout.
+When a task fails, Ansible cannot guarantee every load balancer is still reachable and accepting commands. For example, `lb01` might drain while `lb02` loses connectivity, leaving inconsistent state. Setting `ignore_errors: true` strictly on the **recovery step** ensures the final failure message still fires instead of masking the problem. The `fail` task makes the batch fail and stops the rollout.
 
-Không đặt `enable` trong `always`: khối `always` được chạy ngay cả khi deploy hoặc readiness thất bại. Nếu tự động enable ở đó, ta có nguy cơ đưa chính máy lỗi trở lại nhận lưu lượng. Trong tình huống lỗi, **giữ máy ngoài vòng phục vụ, điều tra và phục hồi có kiểm chứng** thường là lựa chọn thận trọng hơn.
+Never put `enable` in an `always` block: `always` runs even when deployment or readiness fails. Automatically re-enabling there risks routing live traffic to a broken node. On failure, **keeping the host out of rotation, investigating, and recovering deliberately** is far safer.
 
-## 6. Giải thích từng bước và điều kiện để chuyển trạng thái
+## 6. Step-by-Step Explanation and State Transition Gates
 
-### Bước 1 — Xác minh backend trước khi drain
+### Step 1 — Verify Backends Before Draining
 
-Trước khi gửi lệnh drain, hệ thống cần xác nhận:
+Before sending a drain command, confirm:
 
-- Member mục tiêu đang tồn tại trong backend đúng và mapping inventory ↔ tên HAProxy không bị lệch.
-- Các LB đang nhận lưu lượng đều có thể điều khiển được.
-- Những member còn lại đang **healthy**, đủ khả năng chịu tải trong lúc một máy bị loại.
-- Không có một lần rolling deployment khác đang thực hiện.
-- Có ngưỡng tối thiểu về năng lực phục vụ và kế hoạch khi vượt timeout.
+- The target member exists in the right backend and inventory-to-HAProxy name mapping matches.
+- All LBs receiving traffic are controllable.
+- Remaining members are **healthy** and can carry the load while one host is offline.
+- No other rolling deployment is currently running.
+- Minimum capacity thresholds and timeout policies are defined.
 
-Các điều kiện này thường cần dữ liệu từ **runtime stats/metrics** của load balancer hoặc monitoring; chỉ dùng `groups['app'] | length` trong ví dụ nhằm phát hiện cấu hình thử nghiệm vô lý, **không thay thế capacity gate ở production**. Nếu thiết bị có API truy vấn số server UP, số kết nối và tỷ lệ lỗi, hãy biến chúng thành các điều kiện `assert`/`fail` thực sự trước drain.
+These checks generally require **runtime stats/metrics** from the load balancer or monitoring; checking `groups['app'] | length` in the example only catches absurd test configs and **does not replace production capacity gates**. If your LB exposes an API for UP server counts, active connections, and error rates, turn them into real `assert`/`fail` gates before draining.
 
-### Bước 2 — Drain trên tất cả đường vào
+### Step 2 — Drain Across All Ingress Points
 
-Một ứng dụng có thể được truy cập qua nhiều load balancer hoặc nhiều backend pool. Nếu chỉ drain tại `lb01` nhưng `lb02` vẫn phân phối yêu cầu mới tới máy đang nâng cấp, bước bảo trì đã bị phá vỡ.
+Applications may sit behind multiple load balancers or multiple backend pools. Draining on `lb01` while `lb02` still routes new requests to the upgrading node breaks maintenance isolation.
 
-Trong ví dụ:
+In the example:
 
 ```yaml
 delegate_to: "{{ item }}"
 loop: "{{ groups['load_balancers'] }}"
 ```
 
-giúp thực hiện điều khiển trên từng LB được khai báo. Tuy nhiên, chính inventory phải liệt kê **đúng và đủ** toàn bộ nơi tiếp nhận lưu lượng, bao gồm các thiết bị khu vực khác hoặc ingress ngoài hệ thống nếu có.
+applies commands across every declared LB. However, the inventory itself must list **every active ingress point**, including cross-zone appliances or external ingresses if applicable.
 
-Một thiết kế lớn nên đóng gói hành động `drain`, `wait_for_drain`, `enable` và `query_member_state` thành các task riêng của role/collection theo nhà cung cấp. Khi chuyển từ HAProxy sang cloud LB, chỉ thay lớp adapter; hợp đồng điều phối vẫn kiểm tra cùng các điều kiện an toàn.
+Larger designs should wrap `drain`, `wait_for_drain`, `enable`, and `query_member_state` into provider-specific role/collection tasks. Switching from HAProxy to a cloud LB then swaps only the adapter layer while the orchestration contract enforces the same safety gates.
 
-### Bước 3 — Đợi lưu lượng cũ rút khỏi node
+### Step 3 — Wait for Existing Traffic to Drain from the Node
 
-`wait: true` trong ví dụ HAProxy nhằm chờ các kết nối còn hoạt động rút khỏi member theo khả năng của module/runtime socket. Tham số `wait_interval` và `wait_retries` giới hạn số lần chờ; cần đối chiếu phiên bản collection đang dùng và yêu cầu tải thực tế.
+`wait: true` in the HAProxy example waits for active connections to clear per module/runtime socket behavior. `wait_interval` and `wait_retries` cap the wait; check your collection version and real traffic characteristics.
 
-Không dùng `ansible.builtin.pause` với một số giây cố định làm **bằng chứng** đã drain xong. Mười giây có thể đủ với HTTP thông thường nhưng không đủ với upload, WebSocket, gRPC stream hoặc transaction dài. Hãy dựa trên số kết nối thực hoặc tín hiệu của nhà cung cấp, có thời hạn chờ rõ ràng. Nếu timeout, quyết định hủy đợt deploy, gia hạn thời gian hay kết thúc phiên phải theo chính sách ứng dụng.
+Never use `ansible.builtin.pause` for a fixed number of seconds as **proof** that draining finished. Ten seconds might suffice for short HTTP calls yet fail for uploads, WebSockets, gRPC streams, or long transactions. Rely on real connection counts or provider signals with clear timeouts. On timeout, follow application policy on whether to abort, extend waiting, or close sessions.
 
-Cũng không nên dùng `ansible.builtin.wait_for: state=drained` như một lời khẳng định chung rằng **bộ cân bằng tải** đã hết phiên. `wait_for` quan sát kết nối TCP theo điều kiện tại host được chạy, còn drain của LB là trạng thái định tuyến/phân phối trên thiết bị; hai góc nhìn có thể khác nhau.
+Also avoid treating `ansible.builtin.wait_for: state=drained` as universal proof that the **load balancer** has zero sessions. `wait_for` inspects TCP sockets from the host where it runs, whereas LB draining is a routing/distribution state on the appliance; the two views can differ.
 
-### Bước 4 — Cài bản mới sau khi tách khỏi lưu lượng
+### Step 4 — Install the New Release While Isolated from Traffic
 
-Playbook tạo thư mục release mới, copy JAR, đổi symlink `current` và restart systemd service. Việc dùng tên release gắn với `app_version` giúp giữ bản cũ để rollback.
+The playbook creates the new release directory, copies the JAR, updates the `current` symlink, and restarts the systemd service. Versioned release names preserve the previous release for rollback.
 
-Tuy nhiên, cần xác minh checksum/chữ ký artifact, quyền truy cập và tính tương thích của dữ liệu. Nếu bản mới thay schema database theo cách không thể đảo ngược, đổi lại symlink không tạo ra rollback hoàn chỉnh. Với hệ thống thật, thiết kế migration tương thích ngược hoặc quy trình chuyển đổi dữ liệu được xét riêng.
+Still, verify artifact checksums/signatures, permissions, and data compatibility. If the new release applies an irreversible database schema change, reverting the symlink alone does not achieve a complete rollback. Real systems plan backward-compatible migrations or separate data transition steps.
 
-**Không phụ thuộc vào handler restart ở cuối play** nếu bắt buộc phải kiểm tra phiên bản mới trước enable. Handler thông thường chạy ở thời điểm xử lý handler; nếu restart bị trì hoãn tới sau bước enable, có thể mở lại lưu lượng trong khi ứng dụng chưa chạy bản mới. Ví dụ dùng `systemd_service: state: restarted` trực tiếp để giữ thứ tự rõ ràng. Nếu dùng handler, phải quản lý thời điểm `meta: flush_handlers` và xử lý lỗi cẩn thận.
+**Do not rely on an end-of-play restart handler** when you must verify the new version before re-enabling. Normal handlers run at handler flush points; if restart is delayed until after `enable`, traffic could resume against the old code. The example invokes `systemd_service: state: restarted` directly to keep the sequence explicit. If using handlers, control `meta: flush_handlers` and error handling carefully.
 
-### Bước 5 — Kiểm tra readiness từ nhiều góc nhìn
+### Step 5 — Verify Readiness from Multiple Perspectives
 
-Hai kiểm tra trong mẫu có mục đích khác nhau:
+The two checks in the example serve different roles:
 
-| Phép kiểm tra | Kiểm chứng được gì? | Chưa kiểm chứng được gì? |
+| Check | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| `wait_for` cổng `8080` | Tiến trình/cổng TCP đã bắt đầu lắng nghe | Ứng dụng đã sẵn sàng nghiệp vụ, dependency đã sẵn sàng |
-| `uri` tới `127.0.0.1:8080/ready` trên app | Ứng dụng tự báo sẵn sàng | Đường mạng từ LB tới app, trạng thái thành viên LB |
-| `uri` từ từng LB tới địa chỉ app | Đường LB → backend và endpoint readiness hoạt động | Member đã được LB cho vào pool và thực sự nhận lưu lượng qua frontend |
-| Truy vấn HAProxy runtime stats sau enable | Trạng thái member từ góc nhìn LB | Tất cả luồng nghiệp vụ phức tạp đều đạt |
-| Smoke test qua frontend của LB | Đường người dùng đi qua frontend hoạt động | Request có thể được trả lời bởi **máy khác** |
+| `wait_for` port `8080` | Process/TCP port is listening | Application logic or dependencies are ready |
+| `uri` to `127.0.0.1:8080/ready` on app | App self-reports ready | Network path from LB to app, LB member status |
+| `uri` from each LB to app IP | LB → backend path and readiness endpoint work | Member is enabled in LB pool and serving frontend traffic |
+| Querying HAProxy runtime stats after enable | Member state from LB perspective | All complex business flows succeed |
+| Smoke test via LB frontend | End-user frontend path works | Request might be answered by **a different backend** |
 
-Endpoint `/ready` nên kiểm tra điều kiện thật sự cần để phục vụ, ví dụ ứng dụng đã tải cấu hình, kết nối được hệ thống phụ thuộc quan trọng và sẵn sàng chấp nhận yêu cầu. Không nên chỉ trả `200` khi process vẫn còn sống. Phân biệt `/live` (liveness) và `/ready` (readiness) nếu ứng dụng có cả hai.
+The `/ready` endpoint should test real prerequisites for serving—loaded config, critical dependency connections, and ability to accept requests—rather than returning `200` just because the process is alive. Separate `/live` (liveness) from `/ready` (readiness) if the application provides both.
 
-### Bước 6 — Enable và xác minh lại trạng thái LB
+### Step 6 — Enable and Re-Verify LB Status
 
-Sau khi tất cả readiness check đạt, Ansible gửi lệnh enable tới từng LB. Nhưng **lệnh enable trả thành công chưa chứng minh member đã chuyển sang UP**: HAProxy có thể vẫn đánh dấu DOWN nếu health check chưa đạt, hoặc có thiết lập maintenance/weight/runtime khác tác động. Phải truy vấn trạng thái member từ runtime stats/API và xác nhận các trạng thái mong đợi trước khi sang máy tiếp theo.
+Once all readiness checks pass, Ansible enables the member on each LB. However, **a successful `enable` command does not prove the member is UP**: HAProxy might still keep it DOWN if health checks haven't passed yet, or maintenance flags/weights/runtime state might interfere. Query member status from runtime stats/API and confirm expected state before advancing to the next host.
 
-Ví dụ với HAProxy admin socket, đội vận hành có thể truy vấn `show stat` hoặc API giám sát tương ứng để quan sát status, session count và health. Cú pháp và cách phân tích đầu ra cần được kiểm thử theo phiên bản HAProxy đang dùng, thay vì giả định mọi cấu hình đều xuất ra một định dạng ổn định cho automation.
+For instance, via HAProxy's admin socket, operators can query `show stat` or a monitoring API to check status, session count, and health. Test exact syntax and output parsing against your HAProxy version rather than assuming uniform output across versions.
 
-Sau đó chạy smoke test qua frontend hoặc bài kiểm tra giao dịch thực tế. **Một lần gọi frontend trả 200 không đủ chứng minh member vừa enable đang nhận traffic** vì LB có thể chọn máy khác. Muốn chứng minh riêng node, dùng thống kê per-member hoặc một phương thức tracing có kiểm soát.
+Then run a frontend smoke test or real transaction check. **One HTTP 200 from the frontend does not prove the newly enabled host is taking traffic** because the LB may pick a peer. To confirm a specific node, check per-member stats or controlled tracing.
 
-## 7. Xử lý lỗi và khôi phục
+## 7. Failure Handling and Recovery
 
-Trong rolling deployment, điều quan trọng là xác định **trạng thái của máy** tại thời điểm lỗi. Bảng sau là hướng xử lý:
+In rolling deployments, always establish **the exact machine state** at the failure point:
 
-| Lỗi xảy ra lúc | Trạng thái dự kiến | Hành động phù hợp |
+| Where Failure Occurred | Expected State | Appropriate Action |
 | --- | --- | --- |
-| Kiểm tra đầu vào/capacity thất bại trước drain | Máy vẫn phục vụ như trước | Dừng, sửa điều kiện hoặc hoãn rollout. |
-| Không drain được một trong các LB | Có thể đã drain một phần, LB khác vẫn gửi traffic | **Không deploy**; kiểm tra và đồng bộ trạng thái member trên mọi LB. |
-| Drain chờ hết kết nối bị timeout | Một số kết nối còn hoạt động | Dừng/hoãn theo chính sách; không cưỡng chế restart trừ khi đã được chấp thuận. |
-| Copy artifact hoặc đổi release thất bại sau drain | Máy vẫn ngoài pool, app có thể còn bản cũ | Kiểm tra artifact/permission, khôi phục release nếu cần; xác nhận trước enable. |
-| Restart hoặc readiness thất bại | Máy không sẵn sàng nhận traffic | Giữ drain, thu thập log, rollback hoặc sửa ứng dụng rồi kiểm tra lại. |
-| Enable chỉ thành công trên một phần các LB | Trạng thái pool không nhất quán | Drain trở lại ở nơi có thể, dừng rollout và xử lý bằng runbook. |
-| Enable xong nhưng smoke test/metric xấu | Máy có thể đang nhận lưu lượng không đạt | Ưu tiên drain lại, dừng rollout; điều tra và rollback khi thích hợp. |
+| Input/capacity check failed before drain | Host still serving as before | Stop, fix condition, or postpone rollout. |
+| Failed to drain one of the LBs | Partially drained; another LB still sends traffic | **Do not deploy**; inspect and sync member state on all LBs. |
+| Drain timed out waiting for connections | Active connections remain | Stop/delay per policy; never force-restart unless approved. |
+| Artifact copy or symlink switch failed after drain | Host out of pool, app may still be old version | Check artifact/permissions, restore release if needed; verify before enable. |
+| Restart or readiness failed | Host not ready for traffic | Keep drained, collect logs, roll back or fix app and re-verify. |
+| Enable succeeded on only some LBs | Inconsistent pool state | Re-drain where possible, halt rollout, follow recovery runbook. |
+| Enable finished but smoke test/metrics degraded | Host may serve bad responses | Re-drain promptly, halt rollout, investigate and roll back if needed. |
 
-**Không tự động enable trong nhánh lỗi** chỉ vì muốn “dọn dẹp” trạng thái. Một trạng thái tạm thời giảm số backend thường an toàn hơn việc tự động gửi traffic tới phiên bản đang lỗi. Tuy nhiên, nếu số backend còn lại không đủ công suất, cần kế hoạch ứng phó về capacity, điều hướng lưu lượng hoặc rollback trên cơ sở kiểm chứng.
+**Never auto-enable in an error handler** just to "clean up" state. Operating temporarily with one fewer healthy backend is usually safer than routing traffic to a broken release. If remaining capacity is insufficient, rely on capacity contingencies, traffic shifting, or verified rollback.
 
-### Rollback qua release cũ
+### Rolling Back via Previous Release
 
-Nếu đã triển khai bản mới nhưng readiness thất bại, quy trình rollback điển hình là:
+If the new release fails readiness after deployment, typical rollback steps are:
 
-1. Giữ node ở trạng thái drain trên tất cả LB.
-2. Xác định bản phát hành hoạt động trước đó và dữ liệu cần bảo toàn.
-3. Đổi lại symlink `current`, khởi động lại dịch vụ hoặc dùng cơ chế rollback của ứng dụng.
-4. Kiểm tra readiness trên node và từ đường kết nối của các LB.
-5. Kiểm tra trạng thái member, chỉ enable khi máy đã đạt mọi tiêu chí.
+1. Keep the node drained across all LBs.
+2. Identify the last working release and data state to preserve.
+3. Point `current` back, restart the service, or use the app's rollback procedure.
+4. Check readiness on the node and from every LB path.
+5. Inspect LB member status and re-enable only after all checks pass.
 
-Thao tác đổi symlink là một **chi tiết triển khai**, không tự bảo đảm rollback: database migration, cache schema, secret, phiên bản giao thức và thông điệp hàng đợi cũng có thể ảnh hưởng. Nếu rollback không an toàn, cần giữ node ngoài pool và xử lý theo kế hoạch khôi phục cụ thể.
+Switching a symlink is an **implementation detail**, not a full rollback guarantee: database migrations, cache schemas, secrets, protocol versions, and queue messages can also break compatibility. If rollback is unsafe, leave the node out of the pool and follow an explicit data/service recovery plan.
 
-### Phục hồi khi một HAProxy không nhận lệnh
+### Recovery When One HAProxy Rejects Commands
 
-Ví dụ `lb01` đã drain `app02` nhưng `lb02` trả lỗi kết nối. Không nên giả định rằng `rescue` chắc chắn đưa mọi LB về cùng trạng thái. Cần kiểm tra từng LB bằng nguồn trạng thái độc lập, đặc biệt nếu playbook mất kết nối giữa chừng. Sau khi xác minh máy có đang phục vụ traffic hay không, có thể chọn đưa cả hệ thống về trạng thái trước rollout hoặc tiếp tục bảo trì theo một thao tác được kiểm soát.
+For example, `lb01` drained `app02` while `lb02` failed to connect. Never assume `rescue` reliably leaves all LBs synchronized. Inspect each LB independently, especially if the playbook lost connectivity mid-run. Once you verify whether the host is receiving live traffic, either restore the pre-rollout state across all LBs or complete maintenance under controlled manual steps.
 
-## 8. Những yếu tố làm rolling deployment khó hơn
+## 8. Factors That Make Rolling Deployments Harder
 
-### 8.1. Nhiều load balancer và nhiều vùng
+### 8.1. Multiple Load Balancers and Regions
 
-Nếu tầng trước có DNS, CDN, cloud LB, HAProxy vùng A/B hoặc service mesh, danh sách `load_balancers` trong inventory có thể chưa mô tả toàn bộ đường lưu lượng. Kiểm tra cả kết nối trực tiếp, health của từng pool, ingress nội bộ và các tuyến canary. Với hệ thống phân tán, thay đổi trạng thái có thể truyền đi không tức thì; nên dùng truy vấn trạng thái sau thao tác thay vì chỉ tin kết quả gọi API.
+If DNS, CDNs, cloud LBs, regional HAProxy pairs, or service meshes sit upstream, the `load_balancers` group may not cover the entire traffic path. Check direct connections, pool health, internal ingresses, and canary routes. In distributed systems, state changes propagate asynchronously; poll actual state afterward rather than trusting a single API response.
 
-### 8.2. Sticky sessions và kết nối dài
+### 8.2. Sticky Sessions and Long-Lived Connections
 
-Session affinity có thể khiến cùng người dùng tiếp tục quay lại member đang drain trong một số chế độ. WebSocket/gRPC streaming, download dài hoặc job chạy đồng bộ có thể không thoát trong thời gian ngắn. Cần quy định timeout, graceful shutdown và cách xử lý request dở dang. Nếu ứng dụng lưu session trên bộ nhớ từng node, phải cân nhắc chia sẻ session hoặc chuyển session trước khi bảo trì.
+Session affinity can keep returning the same user to a draining member in certain modes. WebSocket/gRPC streams, long downloads, or synchronous jobs may not finish quickly. Define explicit timeouts, graceful shutdowns, and handling for in-flight work. If sessions live in node-local memory, plan shared session storage or migration before maintenance.
 
-### 8.3. Dung lượng và tốc độ rollout
+### 8.3. Capacity and Rollout Speed
 
-`serial: 1` thường là điểm xuất phát an toàn, nhưng chưa chắc tối ưu cho hàng trăm máy. Có thể dùng `serial: 10%` hoặc nhiều đợt có kích thước khác nhau khi đã có dữ liệu capacity và cơ chế giới hạn đợt triển khai. Với `serial` theo phần trăm, vẫn phải bảo đảm số member đang hoạt động không giảm dưới ngưỡng. Chạy song song nhiều rollout hoặc batch quá lớn có thể gây quá tải máy còn lại.
+`serial: 1` is a safe starting point, though potentially slow for hundreds of nodes. You can adopt `serial: 10%` or staged batch sizes once capacity metrics and rollout limits are proven. Even with percentage batches, ensure active members never drop below minimum capacity. Concurrent rollouts or oversized batches can overload surviving servers.
 
-### 8.4. Cấu hình HAProxy runtime có vòng đời riêng
+### 8.4. HAProxy Runtime State Has Its Own Lifecycle
 
-Lệnh đặt trạng thái server qua admin socket thường tác động lên **trạng thái runtime**. Việc reload/restart HAProxy, cấu hình được quản lý từ Git hoặc hệ thống điều phối khác có thể thay đổi lại trạng thái. Do đó cần biết hệ thống nào là nguồn chân lý, cách đồng bộ desired state và cách xử lý một LB khởi động lại trong lúc node vẫn đang bảo trì.
+Commands modifying server state over the admin socket generally mutate **runtime state**. Reloading/restarting HAProxy, Git-managed configs, or another orchestrator can overwrite runtime changes. Know your source of truth, how desired state syncs, and what happens if an LB restarts while a node is under maintenance.
 
-Không nên để một playbook đặt `drain` rồi giả định trạng thái này bền vững vô hạn. Với hệ thống lớn, có thể cần cơ chế maintenance state được lưu tại hệ điều phối hoặc provider, tùy công nghệ sử dụng.
+Never assume a playbook `drain` lasts indefinitely. Large setups may store maintenance state in an orchestration database or provider API depending on tooling.
 
-### 8.5. Kiểm soát quyền và bí mật
+### 8.5. Access Control and Secrets
 
-Điều khiển backend có tác động trực tiếp đến khả năng phục vụ người dùng. Tài khoản automation cần quyền phù hợp đối với socket/API load balancer; credential kết nối và token điều khiển phải được bảo vệ theo môi trường. Dùng Ansible Vault khi cần bảo vệ dữ liệu nhạy cảm lưu trên đĩa, nhưng nhớ Vault không tự che biến đã giải mã khỏi output; với task có token/API key, cần `no_log: true` và quản lý log/diff.
+Controlling backend pool membership directly affects production availability. Automation accounts need scoped permissions on LB sockets/APIs, and credentials/tokens must be isolated per environment. Use Ansible Vault for encrypted secrets on disk, remembering Vault does not mask decrypted values in logs; set `no_log: true` and restrict logs/diffs on tasks using tokens or API keys.
 
-## 9. Kiểm tra trước khi triển khai thật
+## 9. Pre-Deployment Verification
 
-Quy trình đề xuất:
+Recommended workflow:
 
 ```bash
-# 1. Kiểm tra cú pháp
+# 1. Syntax check
 ansible-playbook -i inventories/prod/hosts.yml site.yml \
   -e app_version=2026.12.01 --syntax-check
 
-# 2. Kiểm tra những host sẽ bị tác động
+# 2. Preview targeted hosts
 ansible-playbook -i inventories/prod/hosts.yml site.yml \
   -e app_version=2026.12.01 --list-hosts
 
-# 3. Kiểm tra các task dự kiến
+# 3. Preview planned tasks
 ansible-playbook -i inventories/prod/hosts.yml site.yml \
   -e app_version=2026.12.01 --list-tasks
 
-# 4. Triển khai một canary sau khi đã kiểm tra capacity và quyền
+# 4. Deploy one canary after checking capacity and permissions
 ansible-playbook -i inventories/prod/hosts.yml site.yml \
   -e app_version=2026.12.01 --limit app02
 
-# 5. Triển khai theo rolling batch (serial: 1)
+# 5. Execute rolling batches (serial: 1)
 ansible-playbook -i inventories/prod/hosts.yml site.yml \
   -e app_version=2026.12.01
 ```
 
-Lệnh dùng `\` để nối dòng theo shell Unix; với PowerShell nên đặt toàn bộ một lệnh trên một dòng. **Không nên chạy thẳng các lệnh trên production** trước khi thay địa chỉ/host, xác thực quyền, chuẩn bị artifact, thử trên môi trường staging và bổ sung các gate về capacity/trạng thái backend đã nêu.
+These commands use `\` for Unix shell line continuation; in PowerShell, write the command on a single line. **Never run directly against production** before replacing placeholder hosts/IPs, verifying permissions, preparing artifacts, testing on staging, and adding the capacity/LB status gates discussed above.
 
-Với playbook có các thao tác điều khiển LB và khởi động lại dịch vụ, `--check` **không bảo đảm tái hiện đầy đủ điều gì sẽ xảy ra**. Một số module/API có thể không hỗ trợ check mode như mong đợi; một số bước phải chạy thật mới kiểm chứng được. Không dùng `--check` làm bằng chứng rằng quá trình drain và enable đã hoàn tất.
+For playbooks controlling LBs and restarting services, `--check` **cannot fully reproduce what will happen**. Some modules/APIs do not simulate check mode accurately, and several steps require real execution to verify. Never treat `--check` as proof that drain and enable work end to end.
 
-### Bộ kiểm thử nên có ở staging
+### Recommended Staging Test Suite
 
-| Kiểm thử | Kết quả cần đạt |
+| Test | Expected Outcome |
 | --- | --- |
-| Drain một backend đang healthy | Backend ngừng nhận phần lớn phiên mới theo đúng cơ chế của LB, các phiên cũ được theo dõi. |
-| Người dùng tải trang trong lúc drain | Dịch vụ vẫn hoạt động qua các backend còn lại. |
-| Kết nối dài đang tồn tại | Được xử lý theo timeout/graceful policy, không bị bỏ qua một cách âm thầm. |
-| Deploy bản mới và readiness thành công | Node được enable trở lại, healthy theo LB stats và metric ứng dụng. |
-| Artifact sai hoặc service không chạy | Node giữ ngoài pool, playbook báo thất bại, các node khác không tiếp tục triển khai. |
-| Một LB từ chối lệnh | Không đổi release khi chưa drain an toàn; trạng thái không đồng nhất được phát hiện. |
-| Smoke test sau enable thất bại | Đưa node lỗi về drain nếu có thể, dừng rollout, điều tra. |
-| Hai pipeline chạy đồng thời | Chỉ một pipeline được phép thay đổi cùng backend tại một thời điểm. |
-| Triển khai lại cùng release | Không gây thay đổi không cần thiết ngoài các hành vi restart được chủ đích thiết kế. |
+| Drain a healthy backend | Backend stops taking most new sessions per LB policy; existing sessions are tracked. |
+| User loads page during drain | Service remains available via surviving backends. |
+| Active long-lived connection | Handled per timeout/graceful policy rather than silently dropped. |
+| Deploy new version and pass readiness | Node is re-enabled and healthy in LB stats and app metrics. |
+| Bad artifact or failing service | Node remains out of pool, playbook fails, remaining nodes are untouched. |
+| One LB rejects command | Release is not switched while drain is unsafe; inconsistent state is surfaced. |
+| Smoke test after enable fails | Node re-drained if possible, rollout stops for investigation. |
+| Two concurrent pipelines | Only one pipeline can mutate the same backend at a time. |
+| Re-deploy same release | Minimal redundant changes outside explicitly designed restarts. |
 
-Ví dụ `systemd_service: state: restarted` trong bài **luôn restart** khi đến task này, kể cả nếu artifact không đổi. Để đạt idempotency nghiêm ngặt, có thể dùng `register` trên bước copy/symlink và chỉ restart khi có thay đổi hoặc cấu hình dịch vụ yêu cầu; khi đó vẫn phải giữ thứ tự restart → readiness → enable. Không nên khẳng định playbook minh họa hoàn toàn idempotent.
+Note that `systemd_service: state: restarted` in the example **always restarts** when reached, even if the artifact did not change. For strict idempotency, register copy/symlink changes and restart only when changes or service policy require it, while preserving the restart → readiness → enable ordering. Do not claim the illustrative playbook is fully idempotent as written.
 
-## 10. Các lỗi thường gặp
+## 10. Common Pitfalls
 
-| Lỗi | Vì sao nguy hiểm? | Hướng khắc phục |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Chỉ dùng `serial: 1` mà không drain | Node vẫn nhận traffic khi restart. | Thêm thao tác LB drain và chờ kết nối trước cập nhật. |
-| Drain chỉ trên một HAProxy | LB khác vẫn điều hướng yêu cầu tới node đang bảo trì. | Điều khiển và xác minh toàn bộ LB có hiệu lực. |
-| Đợi cố định `sleep 10` | Request dài có thể còn đang xử lý. | Theo dõi số phiên/kết nối và áp dụng timeout. |
-| Chỉ kiểm tra port đang mở | App có thể đang khởi tạo hoặc dependency chưa sẵn sàng. | Kiểm tra readiness theo nghiệp vụ. |
-| Chỉ smoke test URL chung | Có thể request trả về từ máy khác. | Bổ sung status/health per-member. |
-| Luôn enable trong `always` | Máy lỗi bị đưa trở lại nhận traffic. | Chỉ enable khi readiness/health thành công. |
-| Rollout nhiều máy khi capacity thiếu | Máy còn lại bị quá tải dù từng deploy không lỗi. | Dùng health/capacity gate trước từng batch. |
-| Không có khóa triển khai đồng thời | Hai rollout có thể cùng drain nhiều node. | Dùng mutex/điều phối độc quyền. |
-| Tin trạng thái runtime là vĩnh viễn | LB reload có thể thay đổi điều khiển đang áp dụng. | Kiểm soát desired state, kiểm tra sau reload. |
-| Bỏ qua lỗi của module LB và vẫn deploy | Có thể đang cập nhật máy còn nhận traffic. | Fail sớm, xác minh trạng thái và dừng rollout. |
-| Bật lại dựa trên `started` của service | Service chạy nhưng có thể không xử lý được yêu cầu. | Dùng readiness và kiểm tra từ LB. |
-| Không giữ release trước đó | Khó rollback khi deploy thất bại. | Artifact bất biến, release versioned, runbook rollback. |
+| Using `serial: 1` without draining | Node keeps receiving traffic during restart. | Add LB drain and wait for active connections before updating. |
+| Draining on only one HAProxy | Other LBs keep routing requests to the upgrading host. | Control and verify every active LB. |
+| Fixed `sleep 10` wait | Long requests may still be running. | Track real session/connection counts with timeouts. |
+| Checking only open TCP port | App may still be initializing or missing dependencies. | Check business/dependency readiness. |
+| Smoke testing only the shared VIP | Another backend may answer the request. | Add per-member status/health checks. |
+| Always enabling inside `always` | Broken hosts get pushed back into traffic. | Enable only when readiness/health checks succeed. |
+| Rolling out when capacity is tight | Surviving nodes overload even without deploy errors. | Add health/capacity gates before every batch. |
+| No concurrent rollout lock | Two rollouts drain multiple nodes at once. | Enforce mutexes/exclusive orchestration locks. |
+| Treating runtime state as permanent | LB reloads can reset runtime overrides. | Sync desired state and verify after reloads. |
+| Ignoring LB module errors and deploying | You may update a node still receiving live traffic. | Fail fast, verify LB state, and halt rollout. |
+| Re-enabling based solely on service `started` | Service can be running yet unable to serve traffic. | Require readiness and LB-to-backend checks. |
+| Not keeping the previous release | Hard to roll back when deployment fails. | Immutable artifacts, versioned releases, rollback runbook. |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Câu 1.** Có ba app server. `serial: 1` đã đủ để đảm bảo không gián đoạn khi restart từng máy chưa?
+**Q1.** You have three app servers. Is `serial: 1` alone enough to prevent user disruption when restarting one machine at a time?
 
-> **Đáp án:** Chưa. Cần drain backend member trước khi restart, xác minh lưu lượng rút khỏi node, kiểm tra máy còn lại đủ công suất và chỉ enable khi ứng dụng mới sẵn sàng. `serial` chỉ giới hạn số host được Ansible xử lý trong một đợt.
+> **Answer:** No. You must drain the backend member before restarting, verify traffic leaves the node, confirm remaining hosts have sufficient capacity, and enable only when the new version is ready. `serial` only limits how many hosts Ansible processes per batch.
 
-**Câu 2.** Tại sao drain trên `lb01` nhưng không drain trên `lb02` là lỗi?
+**Q2.** Why is draining on `lb01` without draining on `lb02` a bug?
 
-> **Đáp án:** `lb02` có thể tiếp tục phân phối yêu cầu đến máy đang cập nhật. Phải cập nhật trạng thái ở mọi đường vào và xác minh tính nhất quán.
+> **Answer:** `lb02` can keep sending requests to the machine being updated. You must update and verify state across every ingress point.
 
-**Câu 3.** Một task `uri` gọi `https://app.example.org/ready` trả `200` sau khi enable `app02`. Có thể kết luận `app02` đã healthy trong HAProxy không?
+**Q3.** A `uri` task calling `https://app.example.org/ready` returns `200` after enabling `app02`. Can you conclude `app02` is healthy in HAProxy?
 
-> **Đáp án:** Không. Có thể `app01` trả lời request. Cần kiểm tra riêng `app02` qua endpoint trực tiếp và trạng thái member trong HAProxy.
+> **Answer:** No. `app01` might have answered the request. Verify `app02` directly via its own endpoint and inspect its member status in HAProxy.
 
-**Câu 4.** Task triển khai thất bại sau drain. Dùng `always` để bật lại server có hợp lý không?
+**Q4.** A deployment task fails after draining. Should an `always` block re-enable the server?
 
-> **Đáp án:** Không nên tự động enable khi chưa biết ứng dụng khỏe. Giữ node ngoài pool, dừng rollout, sửa/rollback và kiểm tra lại rồi mới enable.
+> **Answer:** Never auto-enable when health is unknown. Keep the node out of rotation, stop the rollout, fix or roll back, and re-verify before enabling.
 
-**Câu 5.** Có hàng nghìn WebSocket kết nối đang tồn tại. Vì sao đợi cố định 30 giây không đủ chứng minh đã an toàn?
+**Q5.** Thousands of WebSocket connections are active. Why is a fixed 30-second wait insufficient proof of safety?
 
-> **Đáp án:** Kết nối dài có thể chưa kết thúc; session affinity và chính sách của LB cũng ảnh hưởng. Cần quan sát kết nối/số phiên thật và có thời gian drain cùng kế hoạch graceful shutdown phù hợp.
+> **Answer:** Long-lived connections may remain open; session affinity and LB behavior also apply. Observe real connections/sessions and enforce drain timeouts and graceful shutdown policies.
 
-**Câu 6.** Nếu dùng một pipeline duy nhất cho phép deploy production, có cần bảo vệ tài khoản điều khiển HAProxy riêng không?
+**Q6.** If one pipeline can deploy to production, should HAProxy control credentials still be protected separately?
 
-> **Đáp án:** Có. Pipeline cần được cấp quyền theo môi trường và được bảo vệ quyền sửa/chạy; tài khoản socket/API của HAProxy cũng phải có phạm vi tối thiểu phù hợp. Không coi tên inventory hay tag là cơ chế phân quyền.
+> **Answer:** Yes. Pipelines must enforce per-environment permissions and edit/execution controls, and HAProxy socket/API accounts need least-privilege scope. Never treat inventory names or tags as security boundaries.
 
-## 12. Ghi nhớ khi triển khai
+## 12. Key Points to Remember
 
-1. **Draining là bước thay đổi đường lưu lượng**, không phải chỉ dừng service trên node.
-2. **Xử lý từng máy với `serial`**, điều khiển LB bằng `delegate_to`, và kiểm tra năng lực phục vụ thật trước mỗi batch.
-3. **Trình tự tối thiểu:** drain trên mọi LB → xác minh/chờ kết nối → triển khai → readiness trên node và từ LB → enable → xác minh trạng thái LB và smoke test.
-4. **Fail an toàn:** khi deploy hoặc health fail, không tự enable node; giữ ngoài pool, báo lỗi và có runbook rollback.
-5. **Kiểm soát sự khác biệt giữa hạ tầng:** HAProxy, cloud load balancer và ingress có API/health semantics khác nhau; chỉ thay adapter sau khi xác minh chính xác hành vi.
-6. **Điều phối cần chính sách ngoài playbook:** chống triển khai đồng thời, phân quyền môi trường, monitoring và capacity gate.
+1. **Draining changes traffic routing**, not merely stopping a local service.
+2. **Process hosts incrementally with `serial`**, control LBs with `delegate_to`, and verify live capacity before every batch.
+3. **Minimum sequence:** drain on all LBs → verify/wait for connections → deploy → node and LB-to-node readiness → enable → verify LB status and smoke test.
+4. **Fail safely:** if deployment or health fails, never auto-enable; keep the node out of rotation, fail the run, and follow a rollback runbook.
+5. **Respect infrastructure differences:** HAProxy, cloud LBs, and ingresses have distinct APIs and health semantics; swap adapters only after verifying exact behavior.
+6. **Orchestration needs external guardrails:** concurrency locks, environment isolation, monitoring, and capacity gates.
 
-Tài liệu đọc thêm: [Ansible — Delegating tasks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_delegation.html), [Ansible — Blocks and error handling](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_blocks.html), [Ansible — Strategies and rolling execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html), [Ansible — community.general.haproxy](https://docs.ansible.com/ansible/latest/collections/community/general/haproxy_module.html), [HAProxy — Runtime API](https://www.haproxy.com/documentation/haproxy-runtime-api/).
+Further reading: [Ansible — Delegating tasks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_delegation.html), [Ansible — Blocks and error handling](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_blocks.html), [Ansible — Strategies and rolling execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html), [Ansible — community.general.haproxy](https://docs.ansible.com/ansible/latest/collections/community/general/haproxy_module.html), [HAProxy — Runtime API](https://www.haproxy.com/documentation/haproxy-runtime-api/).

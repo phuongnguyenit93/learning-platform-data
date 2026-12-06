@@ -1,25 +1,25 @@
-# Cấu hình broker tĩnh, động và cấu hình ghi đè ở topic
+# Static, Dynamic Broker Configuration, and Topic-Level Overrides
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka có nhiều lớp cấu hình: thuộc tính broker khai báo trong file cấu hình khi khởi động, dynamic broker config được thay đổi khi cluster đang chạy và cấu hình riêng của từng topic. Ba lớp này có phạm vi, cách lưu, thứ tự ưu tiên và tác động vận hành khác nhau. Nếu không hiểu precedence, người vận hành có thể sửa `server.properties` nhưng giá trị hiệu lực không đổi, hoặc đặt một topic override làm topic tiếp tục khác với broker mặc định.
+Kafka has multiple layers of configuration: broker properties declared in the configuration file at startup, dynamic broker config changed while the cluster is running, and per-topic configurations. These three layers have different scopes, storage mechanisms, precedence orders, and operational impacts. Without understanding precedence, an operator may edit `server.properties` without the effective value changing, or set a topic override that causes a topic to continue differing from the broker default.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt static broker config, dynamic broker config và topic-level config.
-- Hiểu cluster default, per-broker override và per-topic override.
-- Đọc nguồn cấu hình hiệu lực bằng `kafka-configs.sh`.
-- Thay đổi dynamic config mà không restart broker khi thuộc tính hỗ trợ cập nhật động.
-- Xác định cấu hình nào yêu cầu rolling restart.
-- Tạo, sửa, xóa và rollback topic config an toàn.
-- Hiểu precedence giữa file cấu hình, dynamic override và topic override.
-- Dùng Admin API để đọc và cập nhật cấu hình bằng Java.
-- Quản lý ACL, audit, change record và quy trình vận hành production.
-- Tránh các lỗi thường gặp khi chỉnh retention, replication, min ISR và giới hạn message.
+- Distinguish between static broker config, dynamic broker config, and topic-level config.
+- Understand cluster defaults, per-broker overrides, and per-topic overrides.
+- Read the effective configuration source using `kafka-configs.sh`.
+- Change dynamic config without restarting brokers when the property supports dynamic updates.
+- Identify which configurations require a rolling restart.
+- Create, modify, delete, and roll back topic configs safely.
+- Understand precedence across configuration files, dynamic overrides, and topic overrides.
+- Use the Admin API to read and update configurations in Java.
+- Manage ACLs, audits, change records, and production operational workflows.
+- Avoid common mistakes when tuning retention, replication, min ISR, and message limits.
 
-## 1. Ba phạm vi cấu hình trong Kafka
+## 1. Three Configuration Scopes in Kafka
 
-Kafka có thể nhận cấu hình từ file broker, metadata động của cluster và metadata của topic. Cấu hình có phạm vi càng cụ thể thường càng có thể ghi đè giá trị mặc định ở phạm vi rộng hơn.
+Kafka can receive configurations from broker files, dynamic cluster metadata, and topic metadata. A more specific scope can generally override default values at a broader scope.
 
 ```text
                  Kafka cluster
@@ -47,78 +47,78 @@ Kafka có thể nhận cấu hình từ file broker, metadata động của clus
 
 ### 1.1. Static broker configuration
 
-Static config được khai báo trong file broker, thường là `server.properties` hoặc file được truyền vào startup script. Các thiết lập như listener, địa chỉ bind, thư mục log và một số thiết lập định danh/metadata cần được broker đọc khi khởi động.
+Static config is declared in the broker configuration file, usually `server.properties` or a file passed to the startup script. Settings such as listeners, bind addresses, log directories, and certain identity/metadata settings must be read by the broker at startup.
 
-Muốn thay đổi static config, người vận hành sửa file trên node tương ứng rồi restart broker theo rolling procedure. Thay file trên disk không làm process đang chạy tự đọc lại mọi property.
+To change a static config, the operator edits the file on the corresponding node and restarts the broker following a rolling procedure. Changing a file on disk does not cause a running process to automatically reload every property.
 
 ### 1.2. Dynamic broker configuration
 
-Dynamic config được cập nhật khi cluster đang chạy bằng công cụ quản trị như `kafka-configs.sh` hoặc Admin API. Kafka lưu các override này trong metadata của cluster và áp dụng cho broker theo phạm vi của cấu hình. Các dynamic config được hỗ trợ có thể thay đổi mà không cần restart broker.
+Dynamic config is updated while the cluster is running using administrative tools such as `kafka-configs.sh` or the Admin API. Kafka stores these overrides in cluster metadata and applies them to brokers according to the configuration scope. Supported dynamic configs can be changed without restarting the broker.
 
-Dynamic config có thể là:
+Dynamic config can be:
 
-- **Cluster default:** giá trị động mặc định áp dụng cho broker không có override riêng.
-- **Per-broker override:** giá trị riêng cho một broker.
+- **Cluster default:** a dynamic default value applied to brokers that do not have their own override.
+- **Per-broker override:** a value specific to a single broker.
 
-Không phải mọi broker property đều hỗ trợ dynamic update. Kafka công bố update mode cho từng property trong broker config reference của phiên bản đang dùng.
+Not every broker property supports dynamic updates. Kafka publishes the update mode for each property in the broker config reference for the version in use.
 
 ### 1.3. Topic-level configuration
 
-Topic config ghi đè một số giá trị mặc định của broker cho một topic cụ thể. Ví dụ topic A giữ dữ liệu 30 ngày, topic B chỉ giữ 3 ngày; hai topic vẫn chạy trên cùng cluster và dùng chung broker defaults cho những property không có override.
+Topic config overrides certain broker default values for a specific topic. For example, topic A retains data for 30 days, while topic B retains it for only 3 days; both topics still run on the same cluster and share broker defaults for properties without overrides.
 
-Topic config thường được quản lý bằng `kafka-configs.sh --entity-type topics` hoặc Admin API. Thay đổi topic config không yêu cầu restart broker, nhưng hiệu ứng dữ liệu có thể diễn ra dần theo chu kỳ segment/retention/compaction.
+Topic config is typically managed with `kafka-configs.sh --entity-type topics` or the Admin API. Changing topic config does not require restarting brokers, though the data effects may take place gradually according to segment/retention/compaction cycles.
 
-## 2. Cách chọn cấu hình hiệu lực
+## 2. How Effective Configuration Is Selected
 
-### 2.1. Precedence của broker config
+### 2.1. Broker config precedence
 
-Đối với broker property hỗ trợ dynamic cluster default và per-broker override, thứ tự ưu tiên thường là:
+For broker properties that support dynamic cluster defaults and per-broker overrides, the precedence order is typically:
 
-1. Dynamic per-broker override cho broker đó.
-2. Dynamic cluster default nếu broker không có override riêng.
-3. Static value trong file cấu hình broker.
-4. Default value của Kafka nếu không có giá trị được khai báo.
+1. Dynamic per-broker override for that broker.
+2. Dynamic cluster default if the broker does not have its own override.
+3. Static value in the broker configuration file.
+4. Kafka default value if no value is declared.
 
-Ví dụ:
+Example:
 
-| Nguồn | Một property có update mode `per-broker-cluster-wide` |
+| Source | A property with update mode `per-broker-cluster-wide` |
 |---|---:|
-| Kafka default | 7 đơn vị |
-| Static trong `server.properties` | 4 đơn vị |
-| Dynamic cluster default | 3 đơn vị |
-| Dynamic override trên broker 2 | 2 đơn vị |
+| Kafka default | 7 units |
+| Static in `server.properties` | 4 units |
+| Dynamic cluster default | 3 units |
+| Dynamic override on broker 2 | 2 units |
 
-Kết quả:
+Result:
 
-- Broker 1 và broker 3 dùng 3 đơn vị.
-- Broker 2 dùng 2 đơn vị.
+- Broker 1 and broker 3 use 3 units.
+- Broker 2 uses 2 units.
 
-Ví dụ chỉ minh họa precedence; hãy xác nhận property cụ thể có update mode phù hợp trong phiên bản Kafka đang chạy.
+The example only illustrates precedence; confirm that the specific property has an appropriate update mode in the running Kafka version.
 
-### 2.2. Precedence của topic config
+### 2.2. Topic config precedence
 
-Với property có hỗ trợ topic override, giá trị topic-level override được dùng cho topic đó. Nếu topic không có override, Kafka dùng broker-level default/effective config tương ứng.
+For properties that support topic overrides, the topic-level override value is used for that topic. If a topic has no override, Kafka uses the corresponding broker-level default/effective config.
 
-Ví dụ:
+Example:
 
-| Phạm vi | `retention.ms` |
+| Scope | `retention.ms` |
 |---|---:|
-| Broker effective default | 7 ngày |
-| Topic `orders` override | 30 ngày |
-| Topic `telemetry` override | 2 ngày |
-| Topic `audit` không override | Dùng broker default 7 ngày |
+| Broker effective default | 7 days |
+| Topic `orders` override | 30 days |
+| Topic `telemetry` override | 2 days |
+| Topic `audit` without override | Uses broker default 7 days |
 
-Topic override không thay đổi broker default và không tác động đến topic khác.
+A topic override does not change the broker default and does not affect other topics.
 
-### 2.3. Không phải mọi broker property đều có topic equivalent
+### 2.3. Not every broker property has a topic equivalent
 
-Một số thuộc tính chỉ có ý nghĩa ở broker, ví dụ listener, thread pool, network, log directory hoặc controller settings. Không thể tạo topic override cho chúng.
+Some properties only make sense at the broker level, such as listeners, thread pools, networking, log directories, or controller settings. You cannot create topic overrides for them.
 
-Ngược lại, topic config như `retention.ms`, `cleanup.policy` hay `max.message.bytes` có phạm vi riêng cho log của topic. Đọc config reference để biết property hỗ trợ scope nào.
+Conversely, topic configs such as `retention.ms`, `cleanup.policy`, or `max.message.bytes` are scoped specifically to the topic's log. Read the config reference to see which scopes a property supports.
 
-## 3. Static config: khai báo trong `server.properties`
+## 3. Static Config: Declaring in `server.properties`
 
-### 3.1. Ví dụ cấu hình broker
+### 3.1. Broker configuration example
 
 ```properties
 node.id=1
@@ -136,44 +136,44 @@ log.segment.bytes=1073741824
 min.insync.replicas=2
 ```
 
-Đây là ví dụ trích một số property, không phải file khởi động KRaft hoàn chỉnh. `node.id` dùng trong KRaft; cluster ZooKeeper đời cũ dùng `broker.id`. Cấu hình KRaft còn cần các property role/controller phù hợp. Không copy nguyên snippet này sang cluster production.
+This is an excerpt of a few properties, not a complete KRaft startup file. `node.id` is used in KRaft; legacy ZooKeeper clusters use `broker.id`. KRaft configurations also require appropriate role/controller properties. Do not copy this snippet verbatim to a production cluster.
 
-### 3.2. Các property thường cần restart
+### 3.2. Properties that usually require a restart
 
-Những property cấu hình process hoặc hạ tầng khởi động thường cần restart để có hiệu lực, ví dụ:
+Properties that configure the process or startup infrastructure usually require a restart to take effect, for example:
 
-- `log.dirs` hoặc cấu trúc lưu trữ broker.
-- `process.roles`, `node.id` và một số thiết lập KRaft bootstrap/controller tùy version.
-- JVM options như heap, GC, Java agent và system properties.
-- Các property được config reference đánh dấu `read-only` hoặc chỉ đọc lúc khởi động.
+- `log.dirs` or broker storage layout.
+- `process.roles`, `node.id`, and certain KRaft bootstrap/controller settings depending on version.
+- JVM options such as heap, GC, Java agents, and system properties.
+- Properties marked `read-only` or startup-only in the config reference.
 
-`listeners`, `advertised.listeners` và một số listener/security setting có thể hỗ trợ dynamic update tùy Kafka version và listener type. Không tự xếp chúng vào nhóm static chỉ dựa trên tên; kiểm tra update mode và quy trình thay listener của đúng release.
+`listeners`, `advertised.listeners`, and certain listener/security settings may support dynamic updates depending on the Kafka version and listener type. Do not classify them as static solely by name; check the update mode and listener-change procedure for the exact release.
 
-### 3.3. Quy trình sửa static config
+### 3.3. Procedure for modifying static config
 
-1. Xác định property và update mode của Kafka version.
-2. Xác định broker/node bị ảnh hưởng và dependency của listener/storage.
-3. Lưu bản cấu hình hiện tại và ghi lại giá trị mới.
-4. Kiểm tra syntax, path, quyền filesystem, port và khả năng kết nối.
-5. Chọn một broker để triển khai trước nếu thay đổi cho phép rolling restart.
-6. Restart broker theo quy trình cluster, giữ đủ replica/ISR và controller quorum.
-7. Xác minh broker trở lại, partition leader/replica khỏe và client kết nối được.
-8. Lặp lại với broker tiếp theo.
-9. Kiểm tra effective config và metric sau rollout.
+1. Identify the property and its update mode for your Kafka version.
+2. Identify the affected brokers/nodes and listener/storage dependencies.
+3. Save the current configuration and record the new value.
+4. Check syntax, paths, filesystem permissions, ports, and connectivity.
+5. Choose one broker to roll out first if the change allows a rolling restart.
+6. Restart the broker per cluster procedure, maintaining sufficient replicas/ISR and controller quorum.
+7. Verify the broker returns, partition leaders/replicas are healthy, and clients can connect.
+8. Repeat with the next broker.
+9. Check effective config and metrics after the rollout.
 
-Không restart đồng thời mọi broker chỉ để thay một property. Với controller-only hoặc thay đổi KRaft metadata/bootstrap, cần tuân theo quy trình upgrade/maintenance riêng của Kafka version.
+Do not restart all brokers simultaneously just to change a property. For controller-only nodes or KRaft metadata/bootstrap changes, follow the dedicated upgrade/maintenance procedure for that Kafka version.
 
-## 4. Dynamic broker config
+## 4. Dynamic Broker Config
 
-### 4.1. Vì sao dùng dynamic config?
+### 4.1. Why use dynamic config?
 
-Dynamic config cho phép thay đổi các property được hỗ trợ mà không phải restart broker. Điều này hữu ích khi điều chỉnh retention default, quota hoặc một số giới hạn/runtime behavior trong khi cluster đang phục vụ.
+Dynamic config allows changing supported properties without restarting brokers. This is useful when adjusting retention defaults, quotas, or certain limits/runtime behaviors while the cluster is serving traffic.
 
-Dynamic config không có nghĩa thay đổi không rủi ro. Một số giá trị có thể tác động ngay đến throughput, disk usage, request admission hoặc replication. Cần đo, rollout có phạm vi và có rollback.
+Dynamic config does not mean changes are risk-free. Some values can immediately affect throughput, disk usage, request admission, or replication. You must measure, roll out within a controlled scope, and have a rollback plan.
 
 ### 4.2. Dynamic cluster default
 
-Cluster default áp dụng cho broker không có per-broker override, đối với property hỗ trợ cluster-wide dynamic config. Ví dụ đặt retention default động:
+Cluster defaults apply to brokers without a per-broker override, for properties that support cluster-wide dynamic config. Example of setting a dynamic retention default:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -181,9 +181,9 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --add-config log.retention.ms=604800000
 ```
 
-Lệnh trên minh họa cú pháp cluster default. Trước khi chạy, xác nhận `log.retention.ms` hỗ trợ dynamic update trên version đang triển khai và giá trị phù hợp với policy lưu trữ.
+The command above illustrates cluster default syntax. Before running it, confirm that `log.retention.ms` supports dynamic updates on the deployed version and that the value fits the storage policy.
 
-Đọc lại:
+Read it back:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -192,7 +192,7 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
 
 ### 4.3. Dynamic per-broker override
 
-Đặt giá trị riêng cho broker có entity name là broker ID. `num.io.threads` là ví dụ thường được hỗ trợ dynamic reconfiguration theo từng broker; hãy xác nhận update mode trong đúng release trước khi chạy:
+Set a specific value for a broker whose entity name is the broker ID. `num.io.threads` is an example often supported for per-broker dynamic reconfiguration; confirm the update mode in the exact release before running:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -200,18 +200,18 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --add-config num.io.threads=12
 ```
 
-Broker 2 dùng 12 I/O threads; broker khác giữ giá trị hiệu lực riêng. Đây là ví dụ minh họa phạm vi per-broker, không dùng nó để thay đổi retention. Property phải có update mode cho phép per-broker dynamic override.
+Broker 2 uses 12 I/O threads; other brokers keep their own effective values. This example illustrates per-broker scope—do not use it to change retention. The property must have an update mode that allows per-broker dynamic overrides.
 
-Đọc lại:
+Read it back:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --entity-type brokers --entity-name 2 --describe
 ```
 
-### 4.4. Xóa per-broker override
+### 4.4. Deleting a per-broker override
 
-Để broker bỏ giá trị riêng và dùng lớp cấu hình kế tiếp:
+To have a broker drop its specific value and use the next configuration layer:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -219,9 +219,9 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --delete-config num.io.threads
 ```
 
-Xóa override không nhất thiết đưa property về Kafka default. Broker sẽ dùng lớp cấu hình kế tiếp trong precedence, ví dụ dynamic cluster default nếu property hỗ trợ scope đó, static file value hoặc Kafka default.
+Deleting an override does not necessarily return the property to the Kafka default. The broker will use the next configuration layer in precedence, such as the dynamic cluster default if the property supports that scope, the static file value, or the Kafka default.
 
-### 4.5. Xóa dynamic cluster default
+### 4.5. Deleting a dynamic cluster default
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -229,69 +229,69 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --delete-config log.retention.ms
 ```
 
-Sau khi xóa, broker dùng per-broker override nếu có; nếu không thì dùng static broker config hoặc default của Kafka.
+After deletion, a broker uses its per-broker override if one exists; otherwise, it uses the static broker config or the Kafka default.
 
-### 4.6. Dynamic config được lưu ở đâu?
+### 4.6. Where is dynamic config stored?
 
-Dynamic config là metadata của cluster, không chỉ là nội dung trong file `server.properties`.
+Dynamic config is cluster metadata, not merely contents inside `server.properties`.
 
-- Với KRaft, metadata cluster được quản lý trong metadata log/quorum.
-- Với các cluster Kafka đời cũ dùng ZooKeeper, dynamic broker/topic config được lưu qua metadata trong ZooKeeper theo cơ chế của phiên bản đó.
+- In KRaft, cluster metadata is managed in the metadata log/quorum.
+- In legacy Kafka clusters using ZooKeeper, dynamic broker/topic configs are stored via metadata in ZooKeeper according to that version's mechanism.
 
-Không sửa trực tiếp metadata log hoặc ZooKeeper znodes để thay config. Dùng CLI/Admin API để Kafka validate, lưu và phân phối thay đổi.
+Do not directly edit the metadata log or ZooKeeper znodes to change config. Use the CLI/Admin API so Kafka validates, persists, and distributes the change.
 
-## 5. Đọc config source và giá trị hiệu lực
+## 5. Reading Config Sources and Effective Values
 
-### 5.1. `--describe` và `--all`
+### 5.1. `--describe` and `--all`
 
-Đọc các dynamic broker config:
+Read dynamic broker configs:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --entity-type brokers --entity-name 1 --describe
 ```
 
-Đọc cả config mặc định và nguồn cấu hình mà CLI hỗ trợ hiển thị:
+Read both default configs and config sources that the CLI supports displaying:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --entity-type brokers --entity-name 1 --describe --all
 ```
 
-Tùy Kafka version, output có thể cho biết config source như dynamic broker config, dynamic default broker config, static broker config hoặc default config. Đây là cách quan trọng để biết giá trị đến từ đâu.
+Depending on the Kafka version, the output can indicate the config source such as dynamic broker config, dynamic default broker config, static broker config, or default config. This is an important way to know where a value originates.
 
-### 5.2. Phân biệt configured value và effective value
+### 5.2. Distinguishing configured value and effective value
 
-Một dynamic override có thể chỉ xuất hiện trên broker 2. Broker 1 không có override nhưng vẫn có effective value do static config hoặc default. Khi điều tra, cần trả lời:
+A dynamic override may appear only on broker 2. Broker 1 has no override yet still has an effective value from static config or defaults. When investigating, you need to answer:
 
-- Property được cấu hình ở scope nào?
-- Giá trị nào đang có hiệu lực trên broker cụ thể?
-- Giá trị đó có bị một scope ưu tiên cao hơn ghi đè không?
-- Broker version có hỗ trợ dynamic update cho property đó không?
+- At which scope is the property configured?
+- Which value is currently effective on the specific broker?
+- Is that value overridden by a higher-precedence scope?
+- Does the broker version support dynamic updates for that property?
 
-Đừng kết luận broker đang dùng Kafka default chỉ vì `--describe` không hiển thị dynamic override.
+Do not conclude a broker is using the Kafka default just because `--describe` does not show a dynamic override.
 
-### 5.3. Kiểm tra cấu hình topic
+### 5.3. Checking topic configuration
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --entity-type topics --entity-name orders --describe
 ```
 
-Xem cả default/effective source khi phiên bản hỗ trợ:
+View defaults/effective sources as well when supported by the version:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --entity-type topics --entity-name orders --describe --all
 ```
 
-Nếu topic không có override cho `retention.ms`, nó dùng broker default tương ứng. Nếu có `DYNAMIC_TOPIC_CONFIG`, giá trị topic-level đang ghi đè mặc định rộng hơn.
+If a topic has no override for `retention.ms`, it uses the corresponding broker default. If `DYNAMIC_TOPIC_CONFIG` is present, the topic-level value is overriding the broader default.
 
-## 6. Topic-level configuration
+## 6. Topic-Level Configuration
 
-### 6.1. Tạo topic kèm override
+### 6.1. Creating a topic with overrides
 
-Có thể đặt topic config khi tạo topic:
+Topic config can be set when creating a topic:
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server kafka-1:9092 \
@@ -301,9 +301,9 @@ bin/kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --config cleanup.policy=delete
 ```
 
-Topic `audit-events` có retention 30 ngày trong ví dụ. Cấu hình này chỉ áp dụng cho topic đó; các broker default không thay đổi.
+Topic `audit-events` has a 30-day retention in this example. This configuration applies only to that topic; broker defaults remain unchanged.
 
-### 6.2. Thay đổi topic config sau khi tạo
+### 6.2. Changing topic config after creation
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -311,14 +311,14 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --add-config retention.ms=777600000
 ```
 
-Ví dụ thay retention thành 9 ngày. Sau đó kiểm tra:
+This example changes retention to 9 days. Then verify:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --entity-type topics --entity-name audit-events --describe
 ```
 
-### 6.3. Xóa topic override
+### 6.3. Deleting a topic override
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -326,37 +326,37 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --delete-config retention.ms
 ```
 
-Sau khi xóa, topic quay về dùng broker default cho property đó. Không có nghĩa dữ liệu cũ được khôi phục nếu trước đó retention ngắn đã xóa segment.
+After deletion, the topic reverts to using the broker default for that property. This does not mean old data is restored if a shorter retention previously deleted segments.
 
-### 6.4. Các topic config thường gặp
+### 6.4. Common topic configs
 
-| Property | Ý nghĩa | Cân nhắc khi thay đổi |
+| Property | Meaning | Considerations when changing |
 |---|---|---|
-| `retention.ms` | Thời gian giữ log theo thời gian | Segment cũ được xóa theo chu kỳ; không phải deadline xóa chính xác từng record |
-| `retention.bytes` | Giới hạn dung lượng log theo partition | Có thể xóa segment cũ khi vượt ngưỡng; hiểu rõ tính theo partition |
-| `cleanup.policy` | `delete`, `compact` hoặc kết hợp | Thay đổi semantics lưu dữ liệu; cần kiểm tra consumer/replay contract |
-| `min.insync.replicas` | ISR tối thiểu cho produce với `acks=all` | Tăng durability requirement nhưng có thể giảm write availability |
-| `max.message.bytes` | Giới hạn kích thước record batch được chấp nhận cho topic | Producer, broker và consumer phải tương thích kích thước |
-| `segment.bytes` | Kích thước segment log | Ảnh hưởng số segment, retention granularity và file count |
-| `segment.ms` | Thời gian tối đa trước khi roll segment theo policy | Ảnh hưởng retention/compaction timing |
-| `compression.type` | Codec lưu/đầu ra của topic theo cấu hình | Tác động CPU và network/storage; phụ thuộc codec producer gửi |
-| `message.timestamp.type` | Chọn CreateTime hoặc LogAppendTime | Ảnh hưởng semantics timestamp và event-time consumer |
-| `unclean.leader.election.enable` | Cho phép replica không thuộc ISR lên leader | Có thể mất dữ liệu đã xác nhận; chỉ bật khi hiểu trade-off |
+| `retention.ms` | Log retention duration by time | Old segments are deleted periodically; not an exact per-record expiration deadline |
+| `retention.bytes` | Log size limit per partition | Can delete old segments when threshold is exceeded; understand it is calculated per partition |
+| `cleanup.policy` | `delete`, `compact`, or combined | Changes data storage semantics; check consumer/replay contracts |
+| `min.insync.replicas` | Minimum ISR for produces with `acks=all` | Increases durability requirement but may reduce write availability |
+| `max.message.bytes` | Limit on record batch size accepted for the topic | Producer, broker, and consumer must have compatible size limits |
+| `segment.bytes` | Log segment size | Affects segment count, retention granularity, and file count |
+| `segment.ms` | Maximum time before rolling a segment by policy | Affects retention/compaction timing |
+| `compression.type` | Storage/output codec configured for the topic | Impacts CPU and network/storage; depends on the codec sent by the producer |
+| `message.timestamp.type` | Choose CreateTime or LogAppendTime | Affects timestamp semantics and event-time consumers |
+| `unclean.leader.election.enable` | Allow an out-of-ISR replica to become leader | Can lose acknowledged data; enable only when trade-offs are understood |
 
-Danh sách property hỗ trợ topic-level và giá trị hợp lệ phải theo topic config reference của đúng Kafka version. Không phải mọi broker property đều có thể đặt ở topic.
+The list of properties supported at topic level and valid values must follow the topic config reference for the exact Kafka version. Not every broker property can be set on a topic.
 
-## 7. Ví dụ thiết kế config theo workload
+## 7. Config Design Examples by Workload
 
-### 7.1. Topic event nghiệp vụ cần giữ dữ liệu 30 ngày
+### 7.1. Business event topic requiring 30-day retention
 
-Yêu cầu:
+Requirements:
 
-- Event cần replay trong thời gian dài.
+- Events need long-term replay.
 - Replication factor 3.
-- Producer dùng `acks=all`.
-- Muốn ít nhất hai replica đồng bộ trước khi nhận write.
+- Producers use `acks=all`.
+- Require at least two replicas in sync before accepting writes.
 
-Ví dụ topic config:
+Example topic config:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -364,9 +364,9 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --add-config retention.ms=2592000000,min.insync.replicas=2
 ```
 
-`min.insync.replicas=2` có ý nghĩa cùng với producer `acks=all`. Nếu ISR tụt dưới hai replica, write có thể bị từ chối thay vì chấp nhận durability thấp hơn.
+`min.insync.replicas=2` works together with producer `acks=all`. If ISR drops below two replicas, writes may be rejected rather than accepting lower durability.
 
-### 7.2. Topic telemetry chỉ giữ 48 giờ
+### 7.2. Telemetry topic retained for 48 hours
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -374,9 +374,9 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --add-config retention.ms=172800000
 ```
 
-Topic này có thể dùng broker default cho các property khác. Trước khi rút ngắn retention, xác minh consumer outage window, replay requirement, Connect/Streams lag và audit policy.
+This topic can use broker defaults for other properties. Before shortening retention, verify consumer outage windows, replay requirements, Connect/Streams lag, and audit policies.
 
-### 7.3. Topic compacted lưu trạng thái mới nhất theo key
+### 7.3. Compacted topic storing latest state per key
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -384,11 +384,11 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --add-config cleanup.policy=compact,delete.retention.ms=86400000
 ```
 
-Ví dụ dùng compact; `delete.retention.ms` là property riêng. Nếu cần kết hợp `cleanup.policy=compact,delete`, hãy escape dấu phẩy trong value theo cú pháp `kafka-configs.sh` của phiên bản đang dùng hoặc dùng Admin API để tránh parser hiểu nhầm dấu phẩy là dấu phân tách config. Compaction giữ giá trị mới nhất theo key; delete policy có thể loại segment cũ theo thời gian. Cần hiểu semantics tombstone, `delete.retention.ms`, min cleanable ratio và yêu cầu consumer đọc từ đầu.
+This example uses compaction; `delete.retention.ms` is a separate property. If you need to combine `cleanup.policy=compact,delete`, escape the comma in the value according to the `kafka-configs.sh` syntax of your version or use the Admin API so the parser does not misinterpret the comma as a config separator. Compaction retains the latest value per key; delete policy can remove old segments by time. You must understand tombstone semantics, `delete.retention.ms`, min cleanable ratio, and consumer requirements for reading from the beginning.
 
-Không đổi một topic event log thuần append sang compact chỉ để tiết kiệm disk nếu downstream cần toàn bộ event history.
+Do not switch an append-only event log topic to compact solely to save disk if downstream consumers need the full event history.
 
-### 7.4. Giới hạn message lớn hơn cho một topic
+### 7.4. Larger message limit for one topic
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -396,27 +396,27 @@ bin/kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --alter --add-config max.message.bytes=2097152
 ```
 
-Ví dụ cho phép batch tối đa khoảng 2 MiB ở topic. Cần đồng bộ giới hạn phía producer như `max.request.size`, broker request limits và consumer fetch limits (`max.partition.fetch.bytes`, `fetch.max.bytes`) để record có thể đi trọn đường. Message lớn làm tăng memory footprint, latency, retry cost và nguy cơ head-of-line blocking.
+This example allows batches up to about 2 MiB on the topic. You must align producer limits such as `max.request.size`, broker request limits, and consumer fetch limits (`max.partition.fetch.bytes`, `fetch.max.bytes`) so records can travel end-to-end. Large messages increase memory footprint, latency, retry cost, and head-of-line blocking risk.
 
-## 8. Broker default và topic override phối hợp thế nào?
+## 8. How Broker Defaults and Topic Overrides Interact
 
-Giả sử cluster có broker default `min.insync.replicas=2` và topic `telemetry` có override bằng 1:
+Suppose the cluster has broker default `min.insync.replicas=2` and topic `telemetry` has an override of 1:
 
 | Topic | Topic override | Effective value |
 |---|---:|---:|
-| `orders` | Không có | 2 |
+| `orders` | None | 2 |
 | `payments` | 3 | 3 |
 | `telemetry` | 1 | 1 |
 
-Thay broker default từ 2 lên 3 sẽ tác động đến topic không có override. `payments` vẫn dùng 3 do topic override trùng giá trị; `telemetry` vẫn dùng 1. Xóa override của `telemetry` sẽ khiến topic dùng broker default mới là 3.
+Changing the broker default from 2 to 3 affects topics without overrides. `payments` still uses 3 because its topic override happens to match; `telemetry` still uses 1. Deleting the override on `telemetry` will cause the topic to use the new broker default of 3.
 
-Đây là lý do cần quản lý topic config như một phần của contract vận hành. Một thay đổi broker default có thể không tác động đến topic đã có override, dẫn tới các topic có semantics khác nhau dù cùng cluster.
+This is why topic configs must be managed as part of the operational contract. Changing a broker default may not affect topics that already have overrides, leading to topics having different semantics even within the same cluster.
 
-## 9. Dynamic config qua Admin API
+## 9. Dynamic Config via the Admin API
 
-CLI phù hợp thao tác thủ công. Với automation, có thể dùng Kafka Admin API để đọc và cập nhật config.
+The CLI suits manual operations. For automation, you can use the Kafka Admin API to read and update configs.
 
-### 9.1. Đọc config bằng Java
+### 9.1. Reading config in Java
 
 ```java
 try (Admin admin = Admin.create(Map.of(
@@ -443,11 +443,11 @@ try (Admin admin = Admin.create(Map.of(
 }
 ```
 
-Đoạn code minh họa đọc topic config. Với broker resource, dùng `ConfigResource.Type.BROKER` và broker ID tương ứng; để đọc cluster default, API/resource support phụ thuộc Kafka client version. Kiểm tra API docs trước khi tự động hóa.
+The snippet illustrates reading topic config. For a broker resource, use `ConfigResource.Type.BROKER` and the corresponding broker ID; to read cluster defaults, API/resource support depends on the Kafka client version. Check the API docs before automating.
 
 ### 9.2. IncrementalAlterConfigs
 
-Kafka Admin API hỗ trợ `incrementalAlterConfigs()` để SET, DELETE, APPEND hoặc SUBTRACT config entry tùy loại property. Ví dụ đặt retention cho topic:
+The Kafka Admin API supports `incrementalAlterConfigs()` to SET, DELETE, APPEND, or SUBTRACT config entries depending on the property type. Example of setting retention for a topic:
 
 ```java
 ConfigResource resource = new ConfigResource(
@@ -466,236 +466,236 @@ Map<ConfigResource, Collection<AlterConfigOp>> changes = Map.of(
 admin.incrementalAlterConfigs(changes).all().get();
 ```
 
-`SET` thay giá trị override. `DELETE` xóa override để quay về lớp cấu hình kế tiếp. APPEND/SUBTRACT chỉ phù hợp với config có semantics list/set được Kafka hỗ trợ; không dùng chúng cho mọi scalar property.
+`SET` changes the override value. `DELETE` removes the override to fall back to the next config layer. APPEND/SUBTRACT are suitable only for configs with list/set semantics supported by Kafka; do not use them for every scalar property.
 
-### 9.3. Vì sao ưu tiên incremental API?
+### 9.3. Why prefer the incremental API?
 
-IncrementalAlterConfigs thay đổi entry được chỉ định mà không phải gửi lại toàn bộ config. API cũ `alterConfigs()` có semantics thay thế cấu hình và dễ vô tình xóa các override khác nếu caller không gửi đầy đủ. Dùng incremental API khi Kafka client/broker version hỗ trợ.
+IncrementalAlterConfigs modifies specified entries without resending the entire configuration. The legacy `alterConfigs()` API has replace semantics and can easily delete other overrides accidentally if the caller does not send everything. Use the incremental API when supported by the Kafka client/broker version.
 
-### 9.4. Xử lý kết quả từng resource
+### 9.4. Handling per-resource results
 
-Một request alter nhiều resource có thể có kết quả riêng theo resource. Automation cần:
+A request altering multiple resources can have separate results per resource. Automation must:
 
-- Chờ future hoàn tất.
-- Kiểm tra lỗi của từng resource.
-- Đọc lại config sau thay đổi.
-- Không coi request gửi thành công là bằng chứng mọi broker/topic đã áp dụng.
-- Ghi lại old value, new value, actor, timestamp và change ID.
+- Wait for futures to complete.
+- Check errors per resource.
+- Read back the config after the change.
+- Not treat a successfully sent request as proof that every broker/topic has applied it.
+- Record old value, new value, actor, timestamp, and change ID.
 
-## 10. Cách xác định property có dynamic update hay không
+## 10. How to Determine Whether a Property Supports Dynamic Updates
 
-### 10.1. Đọc config reference đúng phiên bản
+### 10.1. Read the version-specific config reference
 
-Kafka documentation mô tả update mode cho từng broker property. Các mode thường gặp:
+Kafka documentation describes the update mode for each broker property. Common modes:
 
-- **read-only:** chỉ đọc sau khi broker khởi động; thay đổi yêu cầu restart hoặc không được phép thay đổi runtime.
-- **per-broker:** dynamic update riêng cho một broker.
-- **cluster-wide:** dynamic update ở phạm vi cluster.
-- **per-broker-cluster-wide:** có cluster default và per-broker override.
+- **read-only:** read only at broker startup; changes require a restart or are not permitted at runtime.
+- **per-broker:** dynamic update specific to a single broker.
+- **cluster-wide:** dynamic update at cluster scope.
+- **per-broker-cluster-wide:** supports both cluster default and per-broker override.
 
-Tên và cách diễn giải update mode cần đối chiếu với documentation của release cụ thể. Không suy ra property dynamic chỉ vì `kafka-configs.sh` chấp nhận cú pháp.
+Update mode names and interpretation must be cross-checked against the documentation for the specific release. Do not infer a property is dynamic just because `kafka-configs.sh` accepts the syntax.
 
-### 10.2. Thử trong staging
+### 10.2. Test in staging
 
-Trước khi thay config production:
+Before changing production config:
 
-1. Dùng cùng Kafka version và mode metadata.
-2. Đọc current config/source.
-3. Thay một property có update mode đã xác minh.
-4. Quan sát log broker và effective config.
-5. Xác minh hành vi thực tế trên topic/request.
-6. Thử rollback bằng DELETE hoặc restore old value.
+1. Use the same Kafka version and metadata mode.
+2. Read the current config/source.
+3. Change one property with a verified update mode.
+4. Observe broker logs and effective config.
+5. Verify actual behavior on topics/requests.
+6. Test rollback via DELETE or restoring the old value.
 
-### 10.3. Một số property dễ nhầm
+### 10.3. Commonly confused properties
 
-`log.retention.ms` và một số log/topic defaults có thể hỗ trợ dynamic update theo scope được tài liệu quy định. Các property listener, log directory, node identity và JVM thường cần restart. `num.io.threads`/`num.network.threads` có update mode thay đổi theo version; không dùng chúng làm ví dụ dynamic chung nếu chưa kiểm tra config reference.
+`log.retention.ms` and certain log/topic defaults may support dynamic updates within their documented scopes. Listener, log directory, node identity, and JVM properties typically require a restart. `num.io.threads`/`num.network.threads` have update modes that vary across versions; do not use them as general dynamic examples without checking the config reference.
 
-## 11. Tác động vận hành của một số topic config
+## 11. Operational Impact of Key Topic Configs
 
-### 11.1. `retention.ms` và `retention.bytes`
+### 11.1. `retention.ms` and `retention.bytes`
 
-Retention áp dụng trên log segment, không xóa chính xác từng record tại thời điểm timestamp hết hạn. Segment cần được đóng/đủ điều kiện và retention check chạy theo chu kỳ. Vì vậy dữ liệu có thể tồn tại lâu hơn retention threshold một khoảng thời gian.
+Retention applies at the log segment level and does not delete individual records at the exact timestamp expiration. Segments must be closed/eligible and retention checks run periodically. Therefore, data may remain longer than the retention threshold for some time.
 
-Rút ngắn retention có thể làm segment đủ điều kiện xóa, khiến consumer offline lâu hoặc pipeline replay không còn dữ liệu. Trước khi giảm, kiểm tra:
+Shortening retention can make segments eligible for deletion, leaving long-offline consumers or replay pipelines without data. Before reducing it, check:
 
-- Consumer group lag và thời gian outage tối đa.
-- Kafka Connect source/sink và Kafka Streams restore/replay requirement.
-- Mirror/replication pipeline.
-- Audit/compliance và backup.
-- Disk usage hiện tại và tốc độ ingress.
+- Consumer group lag and maximum outage window.
+- Kafka Connect source/sink and Kafka Streams restore/replay requirements.
+- Mirror/replication pipelines.
+- Audit/compliance and backups.
+- Current disk usage and ingress rate.
 
-Tăng retention làm tăng storage requirement. Tính dung lượng theo ingress sau nén, retention và replication factor, cộng headroom.
+Increasing retention increases storage requirements. Calculate capacity based on post-compression ingress, retention, and replication factor, plus headroom.
 
 ### 11.2. `cleanup.policy`
 
-- `delete`: xóa segment cũ theo retention time/size.
-- `compact`: giữ bản ghi mới nhất theo key qua log compaction; tombstone được dùng để biểu diễn xóa key.
-- `compact,delete`: kết hợp compaction với giới hạn retention.
+- `delete`: deletes old segments by retention time/size.
+- `compact`: retains the latest record per key via log compaction; tombstones represent key deletions.
+- `compact,delete`: combines compaction with retention limits.
 
-Đổi cleanup policy có thể thay đổi semantics dữ liệu. Topic compacted không phải event archive đầy đủ; các phiên bản cũ của cùng key có thể bị loại sau compaction.
+Changing cleanup policy can change data semantics. A compacted topic is not a full event archive; older versions of the same key may be removed after compaction.
 
 ### 11.3. `min.insync.replicas`
 
-`min.insync.replicas` đặt mức ISR tối thiểu cho produce request dùng `acks=all`. Giá trị cao tăng yêu cầu replication trước khi chấp nhận ghi nhưng giảm write availability khi replica lỗi.
+`min.insync.replicas` sets the minimum ISR required for produce requests using `acks=all`. Higher values increase replication requirements before acknowledging writes but reduce write availability when replicas fail.
 
-Ví dụ RF=3, min ISR=2:
+Example RF=3, min ISR=2:
 
-- Khi ISR có 3 replica, produce `acks=all` có thể thành công.
-- Khi ISR còn 2 replica, produce vẫn có thể thành công.
-- Khi ISR còn 1 replica, produce bị từ chối với lỗi không đủ ISR.
+- When ISR has 3 replicas, `acks=all` produces can succeed.
+- When ISR has 2 replicas, produces can still succeed.
+- When ISR drops to 1 replica, produces are rejected with an insufficient ISR error.
 
-Không giảm min ISR trong incident chỉ để producer gửi được nếu chưa đánh giá durability trade-off và được owner dữ liệu chấp thuận.
+Do not lower min ISR during an incident just to let producers send unless durability trade-offs are evaluated and approved by the data owner.
 
 ### 11.4. `max.message.bytes`
 
-Giới hạn topic cần tương thích với producer request và consumer fetch. Record batch lớn làm tăng memory, network burst và thời gian xử lý. Trước khi tăng, kiểm tra giới hạn ở mọi chặng, compression, retry và downstream parser.
+Topic limits must be compatible with producer requests and consumer fetches. Large record batches increase memory, network bursts, and processing time. Before increasing it, check limits across all hops, compression, retries, and downstream parsers.
 
 ### 11.5. `compression.type`
 
-Topic config có thể định nghĩa codec cuối cùng cho dữ liệu lưu/replicate. Với `compression.type=producer`, broker giữ codec producer đã dùng; nếu đặt codec cụ thể như `lz4` hoặc `zstd`, broker có thể giải nén và nén lại batch theo codec topic. Producer cũng có `compression.type`; đo CPU, byte ingress/egress, storage và consumer decompression trước khi đổi.
+Topic config can define the final codec for stored/replicated data. With `compression.type=producer`, brokers retain the codec used by the producer; if set to a specific codec such as `lz4` or `zstd`, brokers may decompress and recompress batches using the topic codec. Producers also have `compression.type`; measure CPU, ingress/egress bytes, storage, and consumer decompression before changing.
 
-## 12. Rollout, rollback và quản lý thay đổi
+## 12. Rollout, Rollback, and Change Management
 
-### 12.1. Trước khi thay đổi
+### 12.1. Before making a change
 
-- Xác định property, scope và update mode.
-- Ghi lại current value và config source.
-- Xác định topic/broker/client chịu tác động.
-- Tính storage, availability, throughput và latency impact.
-- Xác định rollback value/command.
-- Có owner và change window nếu thay đổi rủi ro cao.
-- Kiểm tra ACL và quyền quản trị.
+- Identify the property, scope, and update mode.
+- Record the current value and config source.
+- Identify impacted topics/brokers/clients.
+- Estimate storage, availability, throughput, and latency impact.
+- Define the rollback value/command.
+- Obtain owner approval and a change window if the change is high risk.
+- Check ACLs and administrative permissions.
 
-### 12.2. Thay đổi dynamic broker config
+### 12.2. Changing dynamic broker config
 
-1. Thử một broker hoặc cluster default theo phạm vi nhỏ nhất phù hợp.
-2. Chạy `kafka-configs.sh --alter` hoặc Admin API.
-3. Đọc lại config source và value.
-4. Kiểm tra broker log/metric và hành vi runtime.
-5. Mở rộng phạm vi nếu kết quả đạt yêu cầu.
-6. Ghi lại config change và thời gian áp dụng.
+1. Test on one broker or cluster default at the smallest appropriate scope.
+2. Run `kafka-configs.sh --alter` or the Admin API.
+3. Read back the config source and value.
+4. Check broker logs/metrics and runtime behavior.
+5. Expand scope if results are satisfactory.
+6. Record the config change and application timestamp.
 
-Nếu thay đổi cluster default, xác minh broker có per-broker override không; override có thể làm một số node không nhận giá trị mới.
+When changing a cluster default, verify whether brokers have per-broker overrides; overrides can prevent some nodes from receiving the new value.
 
-### 12.3. Thay đổi topic config
+### 12.3. Changing topic config
 
-1. Kiểm tra topic config hiện tại bằng `--describe --all`.
-2. Xác định topic owner và consumer/downstream phụ thuộc.
-3. Thay một nhóm config liên quan trong cùng change record.
-4. Đọc lại effective topic config.
-5. Theo dõi disk, retention, ISR, producer error và consumer lag.
-6. Đánh giá dữ liệu đã bị xóa hoặc semantics đã thay đổi chưa.
+1. Check current topic config with `--describe --all`.
+2. Identify the topic owner and dependent consumers/downstream systems.
+3. Change a related group of configs within the same change record.
+4. Read back effective topic config.
+5. Monitor disk, retention, ISR, producer errors, and consumer lag.
+6. Assess whether data has been deleted or semantics have changed.
 
 ### 12.4. Rollback
 
-Rollback phải quay về đúng lớp cấu hình ban đầu:
+Rollback must return to the exact initial configuration layer:
 
-- Nếu trước đó có dynamic per-broker override, khôi phục giá trị cũ hoặc DELETE override theo kế hoạch.
-- Nếu trước đó dùng cluster default, khôi phục cluster default cũ.
-- Nếu topic có override, khôi phục giá trị cũ hoặc DELETE để kế thừa broker default.
-- Nếu sửa static file, khôi phục file và rolling restart.
+- If a dynamic per-broker override existed before, restore the old value or DELETE the override as planned.
+- If a cluster default was used before, restore the old cluster default.
+- If the topic had an override, restore the old value or DELETE to inherit the broker default.
+- If a static file was edited, restore the file and perform a rolling restart.
 
-Không dùng DELETE một cách máy móc nếu trước thay đổi đã tồn tại override. Xóa override có thể làm giá trị rơi xuống static/default khác với giá trị ban đầu.
+Do not use DELETE mechanically if an override already existed before the change. Deleting the override could cause the value to fall back to a static/default value different from the original value.
 
-### 12.5. Audit và drift detection
+### 12.5. Audit and drift detection
 
-Nên lưu desired config trong Git/IaC và định kỳ so sánh với actual config của cluster. Ghi nhận:
+Store desired config in Git/IaC and periodically compare it against the cluster's actual config. Record:
 
-- Resource type và resource name.
+- Resource type and resource name.
 - Property name.
-- Desired value và actual value.
+- Desired value and actual value.
 - Config source.
-- Người/automation thực hiện.
+- Person/automation executing the change.
 - Timestamp, ticket/change ID.
-- Kết quả xác minh và rollback.
+- Verification and rollback results.
 
-Không đưa secret vào Git hoặc log audit ở dạng plaintext. Với config nhạy cảm, chỉ ghi metadata và trạng thái đã được bảo vệ.
+Do not put secrets in Git or audit logs in plaintext. For sensitive configs, record only metadata and protected status.
 
-## 13. ACL và quyền thay đổi config
+## 13. ACLs and Config Modification Permissions
 
-Đọc config và thay config là hai quyền khác nhau. Cần cấp quyền tối thiểu theo resource type và operation được Kafka authorizer hỗ trợ.
+Reading config and altering config are two separate permissions. Grant least-privilege permissions by resource type and operation supported by the Kafka authorizer.
 
-Người vận hành có thể cần quyền:
+Operators may need permissions to:
 
-- Describe cluster/broker/topic để đọc config.
-- Alter configs trên cluster/broker/topic tương ứng để thay đổi.
-- Create topic nếu quy trình tạo topic thuộc cùng automation.
-- Các quyền quản trị khác theo quy trình của tổ chức.
+- Describe cluster/broker/topic to read configs.
+- Alter configs on the corresponding cluster/broker/topic to modify them.
+- Create topics if topic creation belongs to the same automation.
+- Other administrative permissions per organizational procedure.
 
-Không cấp quyền cluster-wide alter config cho mọi application principal. Tách principal ứng dụng khỏi principal vận hành và dùng audit trail cho thay đổi cấu hình.
+Do not grant cluster-wide alter config permissions to every application principal. Separate application principals from operational principals and maintain an audit trail for config changes.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation approach |
 |---|---|---|
-| Sửa `server.properties` nhưng giá trị không đổi | Dynamic override có precedence cao hơn; broker chưa restart | `kafka-configs --describe --all`, kiểm tra config source |
-| `kafka-configs --alter` báo config không hợp lệ | Property sai tên, sai scope hoặc không hỗ trợ dynamic update | Đối chiếu broker/topic config reference đúng version |
-| Broker không nhận cluster default mới | Có per-broker override | Describe từng broker và xóa override nếu phù hợp |
-| Topic không dùng broker default mới | Topic có dynamic override | Describe topic config và kiểm tra source |
-| Xóa override nhưng value không về Kafka default | Có static config hoặc cluster default ở lớp kế tiếp | Kiểm tra precedence và config source |
-| Topic retention thay đổi nhưng disk chưa giảm | Retention xóa theo segment/cleanup cycle; consumer/segment còn active | Kiểm tra segment age, log cleaner và retention check |
-| Producer bắt đầu lỗi sau khi tăng min ISR | ISR thấp hơn ngưỡng mới | Kiểm tra RF, ISR và replica health |
-| Producer gửi message lớn bị lỗi | Producer/broker/topic/consumer limits không tương thích | Kiểm tra `max.request.size`, `max.message.bytes`, fetch limits |
-| Cluster default áp dụng không đồng đều | Per-broker overrides hoặc broker version/config khác nhau | So sánh effective config từng broker |
-| Dynamic config mất sau migration | Migration metadata/cluster identity không đúng hoặc quy trình import chưa hoàn tất | Kiểm tra metadata và migration runbook; không sửa trực tiếp metadata |
-| Không đủ quyền alter config | ACL thiếu quyền ở đúng resource scope | Kiểm tra principal và authorizer audit log |
+| Edited `server.properties` but value did not change | A dynamic override has higher precedence; broker not restarted | `kafka-configs --describe --all`, check config source |
+| `kafka-configs --alter` reports invalid config | Wrong property name, wrong scope, or dynamic updates not supported | Check version-specific broker/topic config reference |
+| Broker does not pick up new cluster default | Per-broker override exists | Describe individual broker and delete override if appropriate |
+| Topic does not use new broker default | Topic has a dynamic override | Describe topic config and inspect source |
+| Deleted override but value did not return to Kafka default | Static config or cluster default exists at the next layer | Check precedence and config source |
+| Topic retention changed but disk has not decreased | Retention deletes by segment/cleanup cycle; consumer/segment still active | Check segment age, log cleaner, and retention check |
+| Producers start failing after raising min ISR | ISR is lower than the new threshold | Check RF, ISR, and replica health |
+| Producers fail sending large messages | Incompatible producer/broker/topic/consumer limits | Check `max.request.size`, `max.message.bytes`, fetch limits |
+| Cluster default applied unevenly | Per-broker overrides or differing broker versions/configs | Compare effective config per broker |
+| Dynamic config lost after migration | Incorrect metadata/cluster identity migration or incomplete import | Check metadata and migration runbook; do not edit metadata directly |
+| Insufficient permissions to alter config | ACL missing permission on the right resource scope | Check principal and authorizer audit log |
 
-Khi điều tra, lưu output `--describe --all`, broker version, command đã chạy và broker log liên quan. Không chia sẻ credential hoặc secret config trong ticket.
+When investigating, save `--describe --all` output, broker version, executed commands, and relevant broker logs. Do not share credentials or secret configs in tickets.
 
-## 15. Anti-pattern thường gặp
+## 15. Common Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách làm phù hợp |
+| Anti-pattern | Consequence | Appropriate practice |
 |---|---|---|
-| Nghĩ mọi broker config đều dynamic | Thay đổi không áp dụng hoặc CLI từ chối | Kiểm tra update mode từng property |
-| Chỉ sửa file nhưng không restart | Process vẫn dùng giá trị đã load | Rolling restart nếu property static |
-| Đặt cluster default mà quên per-broker override | Một số broker không nhận giá trị mới | Audit effective config trên mọi broker |
-| Xóa override mà không lưu giá trị cũ | Broker/topic kế thừa giá trị khác ngoài dự kiến | Ghi current config/source trước change |
-| Dùng topic override thay cho broker policy chung | Nhiều topic drift, khó quản trị | Đặt broker default trước, override chỉ khi có lý do |
-| Rút ngắn retention để giải phóng disk ngay | Consumer/replay có thể mất dữ liệu | Tính recovery window và xác minh owner dữ liệu |
-| Giảm min ISR khi replication lỗi | Producer có thể ghi với durability thấp hơn | Khôi phục replica trước hoặc chấp thuận trade-off có kiểm soát |
-| Tăng max message bytes đồng loạt | Tăng memory/network và rủi ro OOM/latency | Chỉ tăng topic cần thiết, tune toàn đường đi |
-| Chỉnh dynamic config trực tiếp ngoài IaC | Desired/actual drift, khó audit | Quản lý qua change pipeline và reconcile |
-| Sửa ZooKeeper/KRaft metadata bằng tay | Có thể làm hỏng cluster metadata | Dùng Kafka CLI/Admin API |
-| Coi topic config thay đổi có hiệu lực xóa dữ liệu ngay | Hiểu sai retention/compaction timing | Theo dõi segment và cleaner behavior |
+| Assuming all broker configs are dynamic | Changes fail to apply or CLI rejects them | Check update mode per property |
+| Editing file only without restarting | Process keeps using loaded value | Rolling restart if property is static |
+| Setting cluster default while forgetting per-broker overrides | Some brokers do not get the new value | Audit effective config on all brokers |
+| Deleting overrides without saving old values | Broker/topic inherits an unexpected value | Record current config/source before change |
+| Using topic overrides instead of common broker policy | Many topics drift, hard to govern | Set broker defaults first; override only with justification |
+| Shortening retention to free disk immediately | Consumers/replay may lose data | Calculate recovery window and verify with data owner |
+| Lowering min ISR during replication failure | Producers may write with lower durability | Recover replicas first or accept controlled trade-off |
+| Raising max message bytes across the board | Higher memory/network usage and OOM/latency risk | Increase only on needed topics, tune entire pipeline |
+| Modifying dynamic config directly outside IaC | Desired/actual drift, hard to audit | Manage via change pipeline and reconcile |
+| Manually editing ZooKeeper/KRaft metadata | Can corrupt cluster metadata | Use Kafka CLI/Admin API |
+| Assuming topic config change deletes data immediately | Misunderstanding retention/compaction timing | Monitor segment and cleaner behavior |
 
-## 16. Checklist production
+## 16. Production Checklist
 
-- Đã xác định Kafka version và config reference tương ứng.
-- Đã biết property có update mode nào và hỗ trợ scope nào.
-- Static config được quản lý trong file/IaC và có rolling restart plan.
-- Dynamic cluster default và per-broker override được phân biệt rõ.
-- Topic override chỉ được dùng khi topic cần semantics khác broker default.
-- Có output `--describe --all` trước và sau thay đổi.
-- Đã kiểm tra config source và precedence.
-- Đã lưu current value, desired value và rollback command.
-- ACL chỉ cấp cho principal vận hành có trách nhiệm.
-- Thay retention có đánh giá consumer lag, replay, audit và disk capacity.
-- Thay min ISR có đánh giá RF, ISR và producer `acks`.
-- Thay max message bytes có đánh giá producer/broker/consumer limits.
-- Có monitoring sau thay đổi: request latency, error rate, ISR, disk và consumer freshness.
-- Có audit log/change ID và drift detection.
-- Không sửa trực tiếp KRaft metadata log hoặc ZooKeeper znodes.
-- Có staging validation cho thay đổi rủi ro cao.
+- Kafka version and corresponding config reference identified.
+- Property update mode and supported scopes verified.
+- Static configs managed in files/IaC with a rolling restart plan.
+- Dynamic cluster defaults and per-broker overrides clearly distinguished.
+- Topic overrides used only when a topic needs semantics different from broker defaults.
+- `--describe --all` output captured before and after changes.
+- Config source and precedence checked.
+- Current value, desired value, and rollback command recorded.
+- ACLs granted only to responsible operational principals.
+- Retention changes evaluated for consumer lag, replay, audit, and disk capacity.
+- Min ISR changes evaluated for RF, ISR, and producer `acks`.
+- Max message bytes changes evaluated across producer/broker/consumer limits.
+- Post-change monitoring in place: request latency, error rate, ISR, disk, and consumer freshness.
+- Audit log/change ID and drift detection in place.
+- No direct edits to KRaft metadata logs or ZooKeeper znodes.
+- Staging validation performed for high-risk changes.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Static broker config, dynamic broker config và topic config khác nhau ở scope nào?
-2. Khi nào phải restart broker để thay đổi config?
-3. Dynamic cluster default và per-broker override khác nhau thế nào?
-4. Thứ tự precedence của broker config gồm những lớp nào?
-5. Vì sao xóa dynamic override không nhất thiết trả về Kafka default?
-6. Topic override ảnh hưởng broker default và topic khác như thế nào?
-7. Dùng lệnh nào để đọc config source và giá trị hiệu lực?
-8. Vì sao không nên sửa trực tiếp KRaft metadata hoặc ZooKeeper znodes?
-9. `retention.ms` thay đổi có xóa segment ngay lập tức không?
-10. `cleanup.policy=compact` khác `delete` như thế nào?
-11. `min.insync.replicas` kết hợp với `acks=all` ảnh hưởng write availability ra sao?
-12. Vì sao tăng `max.message.bytes` cần kiểm tra cả producer và consumer?
-13. Khi nào nên dùng `incrementalAlterConfigs()`?
-14. Cần ghi lại thông tin gì trước khi thay đổi config production?
-15. Làm thế nào phát hiện broker config drift?
+1. How do static broker config, dynamic broker config, and topic config differ in scope?
+2. When must a broker be restarted to apply a config change?
+3. How do dynamic cluster defaults and per-broker overrides differ?
+4. What layers make up broker config precedence?
+5. Why does deleting a dynamic override not necessarily revert to the Kafka default?
+6. How does a topic override affect broker defaults and other topics?
+7. Which command reads the config source and effective values?
+8. Why should you not directly edit KRaft metadata or ZooKeeper znodes?
+9. Does changing `retention.ms` delete segments immediately?
+10. How does `cleanup.policy=compact` differ from `delete`?
+11. How does `min.insync.replicas` combined with `acks=all` affect write availability?
+12. Why does increasing `max.message.bytes` require checking both producer and consumer?
+13. When should `incrementalAlterConfigs()` be used?
+14. What information should be recorded before changing a production config?
+15. How can broker config drift be detected?
 
-## 18. Tài liệu tham khảo
+## 18. References
 
 - Apache Kafka — [Broker Configs](https://kafka.apache.org/documentation/#brokerconfigs)
 - Apache Kafka — [Topic Configs](https://kafka.apache.org/documentation/#topicconfigs)
@@ -704,6 +704,6 @@ Khi điều tra, lưu output `--describe --all`, broker version, command đã ch
 - Apache Kafka Java API — [Admin](https://kafka.apache.org/documentation/#adminapi)
 - Apache Kafka Java API — [IncrementalAlterConfigs](https://kafka.apache.org/documentation/#adminapi_incrementalalterconfigs)
 
-## Kết luận
+## Conclusion
 
-Kafka có ba lớp cấu hình cần quản lý riêng: static broker config trong file khởi động, dynamic broker config ở phạm vi cluster hoặc broker và topic-level override cho từng log. Giá trị hiệu lực phụ thuộc precedence và update mode của từng property. Static property cần rolling restart; dynamic property chỉ thay đổi nóng khi Kafka version hỗ trợ; topic override không tác động broker default. Dùng `kafka-configs.sh` hoặc Admin API để thay đổi, `--describe --all` để kiểm tra config source, và lưu old value/rollback/audit trước mỗi thay đổi. Đặc biệt, thay retention, cleanup policy, min ISR hoặc message size có thể tác động trực tiếp đến dữ liệu, durability và availability nên phải được đánh giá cùng consumer, producer và downstream.
+Kafka has three configuration layers that must be managed separately: static broker config in startup files, dynamic broker config at cluster or broker scope, and topic-level overrides per log. Effective values depend on precedence and the update mode of each property. Static properties require a rolling restart; dynamic properties can only be hot-updated when supported by the Kafka version; topic overrides do not affect broker defaults. Use `kafka-configs.sh` or the Admin API to make changes, `--describe --all` to inspect config sources, and record old values/rollbacks/audits before every change. In particular, changing retention, cleanup policy, min ISR, or message size can directly affect data, durability, and availability, so they must be evaluated together with consumers, producers, and downstream systems.

@@ -1,22 +1,22 @@
-# Hoàn tất công việc và commit an toàn trước khi mất partition
+# Completing Work and Committing Safely Before Losing Partitions
 
-Khi Kafka consumer group rebalance, một consumer có thể bị thu hồi partition đang xử lý và partition đó được giao cho consumer khác. Nếu ứng dụng đã tạo side effect nhưng chưa commit offset, consumer mới có thể đọc lại record. Nếu ứng dụng commit offset trước khi side effect hoàn tất, record có thể bị bỏ qua. Vì vậy, consumer cần một quy trình bàn giao rõ ràng: ngừng nhận thêm việc cho partition sắp mất, hoàn tất phần công việc có thể hoàn tất trong thời hạn cho phép, commit đúng offset liên tục đã xử lý thành công, rồi mới nhường quyền sở hữu.
+When a Kafka consumer group rebalances, a consumer may have its assigned partitions revoked and reassigned to another consumer. If the application has already produced side effects without committing offsets, the new consumer may re-read the records. If the application commits offsets before side effects complete, records may be skipped. Therefore, the consumer needs a clear handover procedure: stop accepting new work for departing partitions, finish whatever work can be completed within the allowed deadline, commit the contiguously processed offsets, and only then yield ownership.
 
-Đây là một phần quan trọng của delivery semantics **at-least-once**. Kafka quản lý assignment và offset của group, còn ứng dụng phải bảo đảm side effect có thể chịu được việc record được phát lại. Một callback rebalance không tự làm cho database transaction, HTTP request hoặc worker thread bên ngoài Kafka trở nên atomic.
+This is a critical part of **at-least-once** delivery semantics. Kafka manages group assignments and offsets, while the application must ensure side effects can tolerate record replay. A rebalance callback does not automatically make database transactions, HTTP requests, or external worker threads atomic with Kafka.
 
-## 1. Vì sao phải hoàn tất công việc trước khi mất partition?
+## 1. Why Must Work Be Completed Before Losing Partitions?
 
-Consumer group chia partition giữa các member. Trong lúc rebalance, assignment cũ được thu hồi và assignment mới được tạo. Consumer có thể nhận callback `onPartitionsRevoked()` trước khi partition được chuyển giao; trong một số tình huống, consumer có thể nhận `onPartitionsLost()` khi partition đã mất quyền sở hữu.
+A consumer group divides partitions among its members. During a rebalance, old assignments are revoked and new assignments are created. A consumer may receive `onPartitionsRevoked()` before partitions are handed over; in some scenarios, it may receive `onPartitionsLost()` when partition ownership has already been lost.
 
-Giả sử consumer A đang xử lý partition `orders-2`:
+Suppose consumer A is processing partition `orders-2`:
 
-1. A đọc record offset 100.
-2. A cập nhật database thành công.
-3. A chưa commit offset 101.
-4. Rebalance xảy ra và partition được giao cho consumer B.
-5. B bắt đầu từ offset đã commit trước đó và đọc lại record offset 100.
+1. A reads record offset 100.
+2. A updates the database successfully.
+3. A has not yet committed offset 101.
+4. A rebalance occurs and the partition is assigned to consumer B.
+5. B starts from the previously committed offset and re-reads record offset 100.
 
-Nếu thao tác database không idempotent, đơn hàng có thể bị cập nhật hai lần hoặc phát sinh side effect trùng. Ngược lại, nếu A commit offset 101 trước khi cập nhật database, rồi bị dừng giữa hai bước, B bắt đầu từ 101 và record 100 không được xử lý lại. Đây là nguy cơ mất xử lý do commit quá sớm.
+If the database operation is not idempotent, the order may be updated twice or incur duplicate side effects. Conversely, if A commits offset 101 before updating the database and stops between the two steps, B resumes from 101 and record 100 is never processed. This is the risk of losing processing due to premature commits.
 
 ```mermaid
 sequenceDiagram
@@ -25,37 +25,37 @@ sequenceDiagram
     participant DB as Database
     participant B as Consumer B
 
-    A->>K: Đang sở hữu orders-2
-    A->>DB: Xử lý record offset 100
-    DB-->>A: Side effect thành công
+    A->>K: Owns orders-2
+    A->>DB: Process record offset 100
+    DB-->>A: Side effect succeeds
     K-->>A: Rebalance, revoke orders-2
-    A->>K: Commit offset tiếp theo = 101
-    A-->>K: Nhường partition
+    A->>K: Commit next offset = 101
+    A-->>K: Yield partition
     K->>B: Assign orders-2
-    Note over A,B: B tiếp tục từ offset 101
+    Note over A,B: B resumes from offset 101
 ```
 
-Nếu A không kịp commit trước khi nhường partition, B có thể đọc lại offset 100. Đó là hành vi at-least-once bình thường; ứng dụng cần idempotency để xử lý an toàn.
+If A cannot commit before yielding the partition, B may re-read offset 100. That is normal at-least-once behavior; the application needs idempotency to handle it safely.
 
-## 2. Phân biệt revoke và lost
+## 2. Distinguishing Revoked and Lost
 
-Kafka client cung cấp `ConsumerRebalanceListener` để ứng dụng tham gia quá trình bàn giao partition. Hai callback quan trọng nhất là `onPartitionsRevoked()` và `onPartitionsLost()`.
+The Kafka client provides `ConsumerRebalanceListener` so applications can participate in partition handovers. The two most important callbacks are `onPartitionsRevoked()` and `onPartitionsLost()`.
 
-| Callback | Trạng thái ownership | Việc nên làm |
+| Callback | Ownership Status | What to Do |
 |---|---|---|
-| `onPartitionsRevoked(partitions)` | Partition đang được thu hồi; consumer còn cơ hội thực hiện bước bàn giao | Ngừng dispatch việc mới cho các partition này, chờ công việc đang chạy trong giới hạn, commit offset an toàn, giải phóng state theo partition |
-| `onPartitionsLost(partitions)` | Partition đã mất; member khác có thể đã được quyền xử lý | Không commit offset của partition đã mất; dừng/cancel worker cũ, xóa state local và để member mới tiếp tục từ committed offset |
-| `onPartitionsAssigned(partitions)` | Consumer được giao partition | Khởi tạo state/worker cần thiết và tiếp tục từ vị trí consumer được phép đọc |
+| `onPartitionsRevoked(partitions)` | Partitions are being revoked; the consumer still has an opportunity to perform handover steps | Stop dispatching new work for these partitions, wait for in-flight work within a bounded deadline, commit safe offsets, release per-partition state |
+| `onPartitionsLost(partitions)` | Partitions are already lost; another member may already have processing ownership | Do not commit offsets for lost partitions; stop/cancel old workers, delete local state, and let the new member resume from the committed offset |
+| `onPartitionsAssigned(partitions)` | The consumer is assigned partitions | Initialize required state/workers and resume from the position the consumer is allowed to read |
 
-`onPartitionsLost()` được hỗ trợ trong các phiên bản Kafka client mới hơn (từ dòng 2.4). Với client cũ chưa có callback này, cần hiểu giới hạn API và dựa vào lỗi commit/ownership để tránh giả định rằng partition vẫn thuộc consumer.
+`onPartitionsLost()` is supported in newer Kafka client versions (from the 2.4 line onward). With older clients lacking this callback, understand the API limitation and rely on commit/ownership errors to avoid assuming the consumer still owns the partitions.
 
-**Không commit trong `onPartitionsLost()`.** Khi callback này chạy, consumer không còn bảo đảm quyền sở hữu partition. Commit từ member cũ có thể thất bại hoặc ghi tiến độ không phù hợp với member mới. Hãy bỏ state chưa commit và chấp nhận replay từ offset đã lưu trước đó.
+**Do not commit in `onPartitionsLost()`.** When this callback runs, the consumer no longer has guaranteed partition ownership. Commits from the old member may fail or overwrite progress inconsistent with the new member. Discard uncommitted state and accept replay from the previously saved offset.
 
-Trong `onPartitionsRevoked()`, commit đồng bộ là lựa chọn dễ kiểm soát vì callback cần kết thúc bước bàn giao trước khi consumer nhường partition. Callback chạy trong tiến trình `poll()`, vì vậy thời gian drain và commit cũng góp vào khoảng thời gian giữa hai lần poll; nếu chờ quá lâu, consumer có thể vượt `max.poll.interval.ms`. Không chờ vô hạn một dịch vụ ngoài Kafka.
+In `onPartitionsRevoked()`, synchronous commits are an easy-to-control choice because the callback must finish the handover before the consumer yields the partitions. The callback executes inside the `poll()` lifecycle, so drain and commit time also count toward the interval between polls; waiting too long can cause the consumer to exceed `max.poll.interval.ms`. Never wait indefinitely on an external service outside Kafka.
 
-## 3. Offset commit là vị trí tiếp theo cần đọc
+## 3. Committed Offsets Are the Next Position to Read
 
-Offset commit lưu vị trí tiếp theo mà consumer group sẽ đọc, không phải offset cuối cùng đã xử lý. Nếu record offset 100 đã xử lý thành công, offset cần commit là 101.
+Committed offsets store the next position a consumer group will read, not the last processed offset. If record offset 100 succeeded, the offset to commit is 101.
 
 ```java
 TopicPartition partition = new TopicPartition("orders", 2);
@@ -64,40 +64,40 @@ OffsetAndMetadata nextOffset = new OffsetAndMetadata(101L);
 consumer.commitSync(Map.of(partition, nextOffset));
 ```
 
-Khi commit nhiều partition, mỗi partition có offset tiến độ riêng. Không dùng một offset chung cho toàn topic hoặc toàn group.
+When committing multiple partitions, each partition has its own progress offset. Do not use a single shared offset across the entire topic or group.
 
-Với log compaction, offset có thể có khoảng trống do record cũ bị loại khỏi log. Khoảng trống không có nghĩa consumer phải chờ một offset bị xóa; commit vẫn dùng vị trí tiếp theo sau record đã xử lý theo offset log.
+With log compaction, offsets may contain gaps because older records were removed from the log. A gap does not mean the consumer must wait for a deleted offset; commits still use the next position after the processed record in the log offset sequence.
 
-### Commit tiến độ liên tục, không commit vượt qua record chưa xong
+### Commit Contiguous Progress, Never Commit Past Unfinished Records
 
-Giả sử partition có các record offset 10, 11, 12. Nếu ứng dụng xử lý thành công 10 và 12 nhưng 11 vẫn đang chạy, không được commit 13. Offset 13 sẽ khiến group bỏ qua record 11 khi khởi động lại.
+Suppose a partition has records at offsets 10, 11, and 12. If the application finishes processing 10 and 12 while 11 is still running, do not commit 13. Offset 13 would cause the group to skip record 11 on restart.
 
-Trong xử lý song song, ứng dụng phải duy trì watermark hoàn tất liên tục theo từng partition. Chỉ khi mọi record trước một vị trí đã hoàn tất, watermark mới được tiến lên. Cần phân biệt:
+In parallel processing, the application must maintain a contiguous completion watermark per partition. Only when every record prior to a position has completed may the watermark advance. Distinguish between:
 
-- **Consumer position:** vị trí consumer đã đọc/đưa ra từ `poll()`.
-- **Processed position:** vị trí tiếp theo sau record đã xử lý thành công liên tục.
-- **Committed position:** vị trí đã được group coordinator lưu thành công.
+- **Consumer position:** the position the consumer has fetched/returned from `poll()`.
+- **Processed position:** the next position after contiguously succeeded records.
+- **Committed position:** the position successfully stored by the group coordinator.
 
-Ba vị trí này có thể khác nhau. Chỉ `processed position` mới phù hợp làm offset commit cho mô hình xử lý thủ công; `committed position` chỉ được cập nhật sau khi broker xác nhận commit thành công.
+These three positions can differ. Only the `processed position` is suitable for offset commits in a manual processing model; the `committed position` is updated only after the broker confirms the commit succeeded.
 
-## 4. `commitSync()` và `commitAsync()` trước rebalance
+## 4. `commitSync()` and `commitAsync()` Before Rebalance
 
-`commitSync()` chờ kết quả commit và báo lỗi nếu không thể hoàn tất. Trong callback revoke, nó thường dễ reasoning hơn vì ứng dụng cần biết việc commit cuối cùng đã thành công hay chưa trước khi kết thúc bàn giao.
+`commitSync()` waits for the commit result and raises an error if it cannot complete. In a revoke callback, it is usually easier to reason about because the application needs to know whether the final commit succeeded before finishing the handover.
 
-`commitAsync()` trả về ngay và nhận kết quả qua callback. Nó hữu ích cho commit định kỳ không muốn chặn poll loop, nhưng có một số rủi ro khi rebalance:
+`commitAsync()` returns immediately and delivers results via a callback. It is useful for periodic commits where blocking the poll loop is undesirable, but carries several risks during rebalance:
 
-- Callback lỗi có thể đến sau khi partition đã được thu hồi.
-- Kafka client gửi các commit async theo thứ tự gọi trên cùng consumer, nhưng callback có thể đến muộn so với luồng nghiệp vụ.
-- Không được xem việc gọi `commitAsync()` là bằng chứng offset đã lưu.
-- Nếu callback tự retry một offset cũ sau khi commit mới hơn đã thành công, ứng dụng có thể làm lùi tiến độ nếu không kiểm soát thứ tự.
+- Error callbacks may arrive after partitions have already been revoked.
+- The Kafka client sends async commits in call order on the same consumer, yet callbacks can arrive late relative to business logic.
+- Calling `commitAsync()` must not be treated as proof that offsets were saved.
+- If a callback retries an old offset after a newer commit has already succeeded, the application can regress progress if ordering is not controlled.
 
-Một chiến lược thường dùng là commit async trong lúc xử lý bình thường nếu có nhu cầu throughput, nhưng dùng `commitSync()` với offset an toàn trong `onPartitionsRevoked()`. Cần kiểm tra semantics và API version của Kafka client đang dùng; không trộn callback retry cũ với commit mới hơn một cách thiếu kiểm soát.
+A common strategy is to use async commits during normal processing if throughput requires it, while using `commitSync()` with safe offsets inside `onPartitionsRevoked()`. Verify the exact semantics and API version of your Kafka client; do not carelessly mix old callback retries with newer commits.
 
-## 5. Theo dõi offset đã xử lý theo từng partition
+## 5. Tracking Processed Offsets per Partition
 
-Với xử lý đồng bộ, có thể ghi nhận offset tiếp theo sau mỗi record thành công. Khi cần commit, chỉ tạo map cho những partition có tiến độ mới.
+With synchronous processing, you can record the next offset after each successful record. When committing, build a map containing only partitions with new progress.
 
-Ví dụ helper cập nhật tiến độ trong một lớp theo dõi:
+Example of a progress-tracking helper class:
 
 ```java
 final class ProcessedOffsetTracker {
@@ -105,25 +105,25 @@ final class ProcessedOffsetTracker {
             new HashMap<>();
 
     void processRecord(ConsumerRecord<String, String> record) {
-        handleBusiness(record); // Chỉ trở về khi side effect thành công.
+        handleBusiness(record); // Returns only when the side effect succeeds.
 
         TopicPartition tp = new TopicPartition(record.topic(), record.partition());
         processedOffsets.put(tp, new OffsetAndMetadata(record.offset() + 1));
     }
 
     private void handleBusiness(ConsumerRecord<String, String> record) {
-        // Thực hiện side effect; ném exception nếu nghiệp vụ thất bại.
+        // Perform side effect; throw an exception if business processing fails.
     }
 }
 ```
 
-Nếu `handleBusiness()` ném lỗi, map không được cập nhật cho record đó. Ứng dụng không được commit vượt qua record lỗi. Với consumer xử lý đồng bộ, thứ tự record trong mỗi partition được giữ khi lặp qua batch; vì vậy offset tiếp theo sau record cuối cùng xử lý thành công là một watermark an toàn cho partition đó.
+If `handleBusiness()` throws an error, the map is not updated for that record. The application must not commit past the failed record. With a synchronously processing consumer, record order within each partition is preserved while iterating over the batch; thus the next offset after the last successful record is a safe watermark for that partition.
 
-Khi xử lý song song, đoạn helper trên chưa đủ: hai worker có thể hoàn tất không theo thứ tự. Khi đó phải lưu trạng thái hoàn tất của từng offset và chỉ tiến watermark qua chuỗi record liên tục không còn gap.
+With parallel processing, the helper above is insufficient: two workers may finish out of order. In that case, you must track completion status per offset and advance the watermark only across a contiguous sequence with no gaps.
 
-## 6. Gắn ConsumerRebalanceListener và commit phần partition bị thu hồi
+## 6. Attaching ConsumerRebalanceListener and Committing Revoked Partitions
 
-Khi subscribe, truyền listener để xử lý các callback. Ví dụ dưới đây minh họa consumer xử lý đồng bộ, giữ offset tiếp theo đã xử lý thành công trong map và chỉ commit các partition liên quan khi revoke.
+When subscribing, pass a listener to handle callbacks. The example below demonstrates a synchronous consumer that stores the next successfully processed offset in a map and commits only the relevant partitions on revocation.
 
 ```java
 Map<TopicPartition, OffsetAndMetadata> processedOffsets = new HashMap<>();
@@ -144,12 +144,12 @@ ConsumerRebalanceListener listener = new ConsumerRebalanceListener() {
             try {
                 consumer.commitSync(offsetsToCommit, Duration.ofSeconds(5));
             } catch (CommitFailedException e) {
-                // Không được coi offset là đã commit; member mới sẽ replay phần chưa lưu.
-                logger.warn("Commit trước revoke thất bại: {}", offsetsToCommit, e);
+                // Do not treat offsets as committed; the new member will replay unsaved parts.
+                logger.warn("Commit before revoke failed: {}", offsetsToCommit, e);
             }
         }
 
-        // Sau callback, consumer không còn sở hữu các partition này.
+        // After the callback, the consumer no longer owns these partitions.
         partitions.forEach(processedOffsets::remove);
     }
 
@@ -160,7 +160,7 @@ ConsumerRebalanceListener listener = new ConsumerRebalanceListener() {
 
     @Override
     public void onPartitionsLost(Collection<TopicPartition> partitions) {
-        // Ownership đã mất: tuyệt đối không commit từ member cũ.
+        // Ownership lost: never commit from the old member.
         partitions.forEach(processedOffsets::remove);
     }
 };
@@ -168,71 +168,71 @@ ConsumerRebalanceListener listener = new ConsumerRebalanceListener() {
 consumer.subscribe(List.of("orders"), listener);
 ```
 
-Đoạn mã là phần tích hợp listener; `consumer` và `logger` được tạo ở lớp quản lý consumer. Với Kafka client cũ chưa hỗ trợ `onPartitionsLost()`, bỏ override này và thiết kế tương thích với API của phiên bản đang dùng.
+This code snippet is the listener integration part; `consumer` and `logger` are created in the consumer management layer. On older Kafka clients lacking `onPartitionsLost()`, omit that override and design compatibly with your version's API.
 
-Trong callback revoke, chỉ commit map offset của các partition sắp bị thu hồi. Không dùng `consumer.commitSync()` không tham số nếu ứng dụng có xử lý bất đồng bộ hoặc quản lý offset riêng, vì vị trí consumer có thể đã vượt xa phần nghiệp vụ thực sự hoàn tất.
+In the revoke callback, commit only the offset map of partitions about to be revoked. Do not use no-argument `consumer.commitSync()` if the application processes asynchronously or manages offsets separately, because the consumer position may already be far ahead of actually completed business work.
 
-Nếu commit thất bại, không được ghi nhận tiến độ là đã lưu. Sau khi partition chuyển sang member mới, record sau committed offset cũ có thể được phát lại. Side effect cần idempotent để trường hợp này không gây sai lệch dữ liệu.
+If a commit fails, do not record progress as saved. Once the partition moves to a new member, records after the old committed offset may be replayed. Side effects must be idempotent so this does not corrupt data.
 
-## 7. Quy trình bàn giao khi dùng worker pool
+## 7. Handover Procedure When Using a Worker Pool
 
-Một consumer thread có thể giao record cho worker pool để xử lý song song. Khi đó, rebalance phức tạp hơn vì partition có thể đang có nhiều task chạy ở các worker.
+A consumer thread may hand records to a worker pool for parallel processing. In that case, rebalancing is more complex because a partition may have multiple tasks running across workers.
 
-Khi nhận `onPartitionsRevoked(partitions)`, quy trình nên là:
+Upon receiving `onPartitionsRevoked(partitions)`, the procedure should be:
 
-1. Đánh dấu các partition bị thu hồi là **closing** để poll loop không dispatch thêm record của chúng.
-2. Tạm dừng partition hoặc ngừng đưa record mới vào worker queue theo cơ chế quản lý hiện tại.
-3. Chờ các task đang chạy của những partition đó hoàn tất trong deadline ngắn, có giới hạn.
-4. Cập nhật watermark offset liên tục đã hoàn tất theo từng partition.
-5. Commit đúng các watermark này bằng `commitSync(Map, Duration)`.
-6. Giải phóng state, queue và ownership local của partition.
+1. Mark revoked partitions as **closing** so the poll loop stops dispatching additional records for them.
+2. Pause partitions or stop pushing new records into worker queues per your management mechanism.
+3. Wait for in-flight tasks for those partitions to finish within a short, bounded deadline.
+4. Update the contiguously completed offset watermark per partition.
+5. Commit exactly those watermarks using `commitSync(Map, Duration)`.
+6. Release local state, queues, and partition ownership.
 
-Nếu deadline hết mà task chưa xong, không commit vượt qua task đang chạy. Có thể hủy task nếu downstream hỗ trợ cancellation an toàn; nếu không, để record được replay và bảo đảm side effect idempotent. Callback không nên chờ vô hạn vì nó làm kéo dài rebalance và có thể gây thêm timeout.
+If the deadline expires while tasks are still running, do not commit past in-flight tasks. You may cancel tasks if downstreams support safe cancellation; otherwise, allow records to replay and guarantee idempotent side effects. Callbacks must not wait indefinitely because doing so prolongs rebalances and can trigger additional timeouts.
 
 ```mermaid
 flowchart TD
-    A["onPartitionsRevoked(partitions)"] --> B["Đánh dấu partition closing"]
-    B --> C["Ngừng dispatch task mới"]
-    C --> D["Chờ in-flight task trong deadline"]
-    D --> E{"Tất cả task liên quan đã xong?"}
-    E -->|Có| F["Tính contiguous processed offset"]
-    E -->|Không| G["Không commit vượt task chưa xong"]
-    G --> H["Cancel / để replay theo chính sách"]
+    A["onPartitionsRevoked(partitions)"] --> B["Mark partitions closing"]
+    B --> C["Stop dispatching new tasks"]
+    C --> D["Wait for in-flight tasks within deadline"]
+    D --> E{"All related tasks finished?"}
+    E -->|Yes| F["Compute contiguous processed offset"]
+    E -->|No| G["Do not commit past unfinished tasks"]
+    G --> H["Cancel / allow replay per policy"]
     H --> F
     F --> I["commitSync(offset map)"]
-    I --> J["Giải phóng partition state"]
+    I --> J["Release partition state"]
 ```
 
-Một partition có thể có nhiều record đã hoàn tất không liên tục. Ví dụ offset 20 và 22 đã xong nhưng 21 còn chạy; watermark an toàn vẫn chỉ là 21, tức vị trí tiếp theo sau offset 20. Chỉ khi 21 hoàn tất mới có thể tiến watermark qua 22.
+A partition can have non-contiguously completed records. For example, offsets 20 and 22 finished while 21 is still running; the safe watermark remains 21, i.e., the position immediately after offset 20. Only when 21 completes can the watermark advance past 22.
 
-### Giữ thứ tự và watermark liên tục
+### Preserving Ordering and Contiguous Watermarks
 
-Nếu nghiệp vụ yêu cầu ordering theo partition, worker pool cần một trong các cơ chế:
+If business logic requires per-partition ordering, the worker pool needs one of these mechanisms:
 
-- Chỉ cho phép một task đang chạy tại một thời điểm trên mỗi partition.
-- Chia worker theo key/partition để các record liên quan được xử lý tuần tự.
-- Duy trì completion tracker có thể tìm offset đầu tiên chưa hoàn tất và không commit vượt qua nó.
+- Allow only one in-flight task at a time per partition.
+- Shard workers by key/partition so related records are processed sequentially.
+- Maintain a completion tracker capable of finding the first incomplete offset and refusing to commit past it.
 
-Không nên chỉ lấy `max(offset)` của các task hoàn tất. Giá trị lớn nhất không đại diện cho một chuỗi đã xử lý liên tục.
+Do not simply take `max(offset)` of finished tasks. The maximum value does not represent a contiguously processed sequence.
 
-## 8. Phân biệt cooperative và eager rebalance
+## 8. Distinguishing Cooperative and Eager Rebalance
 
-Với eager rebalance, group có thể thu hồi toàn bộ assignment hiện tại rồi phân phối lại. Callback revoke có thể nhận nhiều hoặc toàn bộ partition mà consumer đang sở hữu.
+With eager rebalance, the group may revoke all current assignments and then redistribute them. The revoke callback may receive many or all partitions owned by the consumer.
 
-Với cooperative (incremental) rebalance, chỉ những partition cần chuyển mới bị thu hồi; các partition không đổi có thể tiếp tục được giữ. Điều này giảm thời gian dừng toàn bộ consumer group, nhưng ứng dụng vẫn phải xử lý chính xác tập `partitions` được truyền vào callback.
+With cooperative (incremental) rebalance, only partitions needing transfer are revoked; unchanged partitions can remain held. This reduces full-group pause time, yet the application must still handle the exact `partitions` collection passed into the callback.
 
-Trong cả hai chế độ:
+In both modes:
 
-- Chỉ dừng worker và commit state của partition thực sự bị revoke.
-- Không xóa state của partition vẫn còn assignment.
-- Không giả định thứ tự callback hoặc số partition revoke cố định.
-- Giữ callback ngắn và idempotent để có thể xử lý nhiều lần bàn giao.
+- Stop workers and commit state only for partitions actually revoked.
+- Do not delete state for partitions that remain assigned.
+- Do not assume a fixed callback order or fixed number of revoked partitions.
+- Keep callbacks short and idempotent so they can handle multiple handovers.
 
-Cooperative rebalance không loại bỏ nhu cầu commit an toàn; nó chỉ giảm phạm vi partition phải dừng trong một lần chuyển giao.
+Cooperative rebalance does not eliminate the need for safe commits; it only narrows the scope of partitions that must stop during a handover.
 
-## 9. Ví dụ poll loop với commit sau xử lý
+## 9. Example Poll Loop with Post-Processing Commits
 
-Một vòng lặp tối giản có thể cập nhật offset sau khi từng record được xử lý thành công và commit các watermark đã biết:
+A minimal loop can update offsets after each record succeeds and commit known watermarks:
 
 ```java
 while (running) {
@@ -255,70 +255,70 @@ while (running) {
 }
 ```
 
-Đây là ví dụ cho xử lý đồng bộ, một thread sở hữu consumer và không có worker bất đồng bộ. Nếu `handleBusiness()` ném lỗi, vòng lặp dừng trước khi commit; các record chưa commit có thể được đọc lại. Ứng dụng thực tế cần xử lý exception ở cấp service, ghi log/metric và quyết định retry hoặc dừng.
+This example assumes synchronous processing, a single thread owning the consumer, and no asynchronous workers. If `handleBusiness()` throws an exception, the loop stops before committing; uncommitted records may be re-read. Real applications need service-level exception handling, logging/metrics, and retry or shutdown decisions.
 
-Trong một implementation production, cần phối hợp logic commit thường kỳ với callback revoke để không có hai nơi cùng sửa offset map một cách không nhất quán. Vì callback chạy trong poll thread, có thể dùng chung state local nếu tất cả thao tác consumer và offset tracker đều được điều khiển tuần tự bởi thread này.
+In a production implementation, coordinate periodic commit logic with revoke callbacks so two places do not inconsistently mutate the offset map. Because callbacks execute on the poll thread, local state can be shared safely if all consumer operations and the offset tracker are controlled sequentially by this thread.
 
-## 10. Side effect bên ngoài Kafka và idempotency
+## 10. External Side Effects and Idempotency
 
-Commit offset Kafka và ghi database là hai thao tác riêng. Không có transaction mặc định bao trùm cả hai hệ thống. Có hai thứ tự cơ bản:
+Committing Kafka offsets and writing to a database are two separate operations. There is no default transaction spanning both systems. There are two fundamental orderings:
 
-| Thứ tự | Sự cố có thể xảy ra | Hệ quả |
+| Order | Possible Failure | Consequence |
 |---|---|---|
-| Commit offset rồi ghi database | Process chết sau commit nhưng trước DB write | Record bị bỏ qua khi đọc lại; side effect chưa xảy ra |
-| Ghi database rồi commit offset | Process chết sau DB write nhưng trước commit | Record được đọc lại; DB write có thể lặp |
+| Commit offset then write database | Process dies after commit but before DB write | Record is skipped on re-read; side effect never happens |
+| Write database then commit offset | Process dies after DB write but before commit | Record is re-read; DB write may repeat |
 
-Với consumer thông thường, lựa chọn thứ hai thường được dùng để đạt at-least-once, kết hợp idempotency ở database. Ví dụ, dùng `eventId` làm unique key, upsert theo aggregate version hoặc lưu inbox table để nhận diện event đã xử lý.
+For typical consumers, the second option is used to achieve at-least-once delivery, combined with database idempotency. For instance, use `eventId` as a unique key, upsert by aggregate version, or store an inbox table to detect previously processed events.
 
-Nếu consumer ghi output trở lại Kafka và cần atomicity giữa output records với offset input, có thể dùng Kafka transaction và `sendOffsetsToTransaction()` theo API tương ứng. Transaction Kafka không tự bao trùm database hay HTTP API bên ngoài. Với database, cân nhắc inbox/outbox, unique constraint, transaction local và quy trình đối soát.
+If a consumer writes output back to Kafka and needs atomicity between output records and input offsets, you can use Kafka transactions and `sendOffsetsToTransaction()` per the corresponding API. Kafka transactions do not automatically cover external databases or HTTP APIs. For databases, consider inbox/outbox patterns, unique constraints, local transactions, and reconciliation processes.
 
-## 11. Các lỗi thường gặp khi bàn giao partition
+## 11. Common Partition Handover Mistakes
 
-**Commit toàn bộ position hiện tại.** Consumer position có thể đã vượt qua record mà worker chưa xử lý xong. Hãy commit offset watermark của nghiệp vụ, không mặc định commit position là an toàn.
+**Committing the entire current position.** The consumer position may already be ahead of records still being processed by workers. Commit the business watermark offset; do not assume committing position is safe.
 
-**Dùng `commitAsync()` rồi lập tức nhường partition.** Lệnh async chưa chắc đã hoàn tất. Dùng commit đồng bộ trong revoke nếu cần biết kết quả cuối trước khi kết thúc callback.
+**Calling `commitAsync()` and immediately yielding partitions.** An async request may not have finished yet. Use synchronous commits during revocation if you need to know the final outcome before ending the callback.
 
-**Commit trong `onPartitionsLost()`.** Partition đã mất ownership; không cố ghi offset từ member cũ.
+**Committing in `onPartitionsLost()`.** Partition ownership is already lost; do not attempt to write offsets from the old member.
 
-**Chờ worker vô hạn trong callback.** Rebalance kéo dài, member có thể vượt timeout và group tiếp tục churn. Dùng deadline và chấp nhận replay khi không kịp hoàn tất.
+**Waiting indefinitely for workers in a callback.** Rebalances stall, members may exceed timeouts, and the group continues churning. Use a deadline and accept replay if work cannot finish in time.
 
-**Lấy offset lớn nhất của worker đã xong.** Có thể bỏ qua record phía trước còn đang chạy. Dùng contiguous watermark theo từng partition.
+**Taking the highest offset of completed workers.** This can skip an earlier record still in progress. Use a contiguous watermark per partition.
 
-**Không dừng worker cũ sau revoke.** Worker có thể tiếp tục ghi database sau khi member mới bắt đầu xử lý cùng record. Cần cancel/bàn giao worker, fencing hoặc idempotency ở hệ thống đích.
+**Failing to stop old workers after revocation.** Workers may keep writing to the database after a new member starts processing the same records. You need worker cancellation/handover, fencing, or destination idempotency.
 
-**Cho rằng rebalance luôn revoke mọi partition.** Với cooperative rebalance, chỉ một phần assignment bị thu hồi; giữ nguyên state của partition vẫn được sở hữu.
+**Assuming rebalances always revoke every partition.** With cooperative rebalance, only part of the assignment is revoked; preserve state for partitions still owned.
 
-## 12. Theo dõi và chẩn đoán
+## 12. Monitoring and Diagnostics
 
-Các metric và log hữu ích:
+Useful metrics and logs:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Rebalance count/rate | Group có rebalance quá thường xuyên không |
-| Rebalance duration | Callback và quá trình chuyển assignment kéo dài bao lâu |
-| Commit latency/failure | Commit có bị chậm hoặc thất bại trong lúc revoke không |
-| Consumer lag theo partition | Partition nào đang tụt tiến độ |
-| Processing in-flight count | Còn bao nhiêu task đang chạy khi nhận revoke |
-| Oldest in-flight task age | Task nào đang giữ watermark không tiến lên |
-| Duplicated event/idempotency conflict | Replay có tạo side effect trùng hay không |
-| Lost partition callback count | Consumer có mất ownership trước khi hoàn tất revoke không |
+| Rebalance count/rate | Whether the group is rebalancing too frequently |
+| Rebalance duration | How long callbacks and assignment transitions take |
+| Commit latency/failure | Whether commits are slow or failing during revocation |
+| Consumer lag per partition | Which partitions are falling behind |
+| Processing in-flight count | How many tasks remain running when revocation arrives |
+| Oldest in-flight task age | Which task is blocking the watermark from advancing |
+| Duplicated event/idempotency conflict | Whether replays are producing duplicate side effects |
+| Lost partition callback count | Whether consumers lose ownership before finishing revocation |
 
-Log nên chứa `group.id`, `client.id`, topic, partition, offset, event ID, callback type và thời gian xử lý. Tránh log toàn bộ payload nếu chứa dữ liệu nhạy cảm.
+Logs should include `group.id`, `client.id`, topic, partition, offset, event ID, callback type, and processing duration. Avoid logging full payloads if they contain sensitive data.
 
-Khi rebalance thường xuyên, kiểm tra `max.poll.interval.ms`, thời gian xử lý batch, GC pause, downstream latency, worker queue và group membership. Khi commit revoke thất bại, kiểm tra coordinator, request timeout, assignment epoch và log group coordinator; đừng tự retry một offset cũ sau khi partition đã chuyển sang member khác.
+When rebalances happen frequently, check `max.poll.interval.ms`, batch processing time, GC pauses, downstream latency, worker queues, and group membership. When revoke commits fail, check the coordinator, request timeouts, assignment epochs, and group coordinator logs; never blindly retry an old offset after the partition has moved to another member.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] `enable.auto.commit=false` khi ứng dụng tự quản lý commit.
-- [ ] Offset commit là vị trí tiếp theo cần đọc và được tính riêng cho từng partition.
-- [ ] Chỉ commit các record đã xử lý thành công liên tục; không commit vượt task còn chạy.
-- [ ] `onPartitionsRevoked()` ngừng dispatch, drain task có deadline và commit offset an toàn.
-- [ ] `onPartitionsLost()` chỉ dọn state/cancel worker; không commit từ member đã mất partition.
-- [ ] `onPartitionsAssigned()` khởi tạo state cho partition mới mà không ảnh hưởng partition đang giữ.
-- [ ] Worker cũ không tiếp tục side effect sau khi partition được chuyển giao; có idempotency/fencing phù hợp.
-- [ ] Callback rebalance ngắn, không chờ vô hạn và có log/metric.
-- [ ] Commit thất bại được xem là chưa lưu; record có thể replay.
-- [ ] Cooperative rebalance chỉ dọn state của partition thực sự bị revoke.
-- [ ] Có kiểm thử rebalance khi worker đang xử lý, commit timeout và process bị dừng.
+- [ ] `enable.auto.commit=false` when the application manages commits manually.
+- [ ] Committed offsets represent the next position to read and are computed independently per partition.
+- [ ] Commit only contiguously succeeded records; never commit past in-flight tasks.
+- [ ] `onPartitionsRevoked()` stops dispatching, drains tasks with a deadline, and commits safe offsets.
+- [ ] `onPartitionsLost()` only cleans up state/cancels workers; never commits from a member that lost partitions.
+- [ ] `onPartitionsAssigned()` initializes state for new partitions without disturbing retained partitions.
+- [ ] Old workers cannot continue side effects after handover; proper idempotency/fencing is in place.
+- [ ] Rebalance callbacks are short, never wait indefinitely, and emit logs/metrics.
+- [ ] Failed commits are treated as unsaved; records may replay.
+- [ ] Cooperative rebalance cleans up state only for partitions actually revoked.
+- [ ] Tests cover rebalances while workers are active, commit timeouts, and process termination.
 
-Hoàn tất công việc và commit an toàn trước khi mất partition là sự phối hợp giữa poll thread, worker, offset tracker và rebalance callback. Hãy ngừng nhận việc mới cho partition bị thu hồi, chờ task đang chạy trong giới hạn, commit watermark liên tục đã xử lý thành công bằng `commitSync()` và chỉ giải phóng state sau khi bàn giao. Nếu partition đã mất ownership, không commit từ member cũ; để record chưa commit được phát lại và bảo vệ side effect bằng idempotency.
+Completing work and committing safely before losing partitions requires coordination across the poll thread, workers, offset tracker, and rebalance callbacks. Stop accepting new work for revoked partitions, wait for running tasks within bounds, commit contiguously processed watermarks using `commitSync()`, and release state only after handover. If partition ownership is already lost, do not commit from the old member; allow uncommitted records to replay and protect side effects with idempotency.

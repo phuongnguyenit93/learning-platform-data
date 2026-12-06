@@ -1,38 +1,38 @@
-# Lựa chọn chuỗi ngày giờ hoặc dấu thời gian dạng số
+# Choosing Date-Time Strings or Numeric Timestamps
 
-## 1. Hai cách biểu diễn thời điểm trong JSON
+## 1. Two Ways to Represent a Point in Time in JSON
 
-Khi tuần tự hóa ngày giờ bằng Jackson, ứng dụng thường phải chọn giữa hai dạng JSON:
+When serializing dates and times with Jackson, applications typically must choose between two JSON forms:
 
-- **Chuỗi ngày giờ:** thường theo ISO-8601, ví dụ `"2025-03-08T10:15:30Z"` hoặc `"2025-03-08T17:15:30+07:00"`.
-- **Dấu thời gian dạng số (numeric timestamp):** một số biểu diễn thời gian theo quy ước của API, ví dụ số giây hoặc mili giây tính từ Unix epoch.
+- **Date-time string:** usually ISO-8601, for example `"2025-03-08T10:15:30Z"` or `"2025-03-08T17:15:30+07:00"`.
+- **Numeric timestamp:** a number representing time according to an API convention, such as seconds or milliseconds since the Unix epoch.
 
-Hai dạng này đều có thể biểu diễn thời gian, nhưng mang thông tin và yêu cầu khác nhau. Chuỗi có thể thể hiện offset, ký hiệu UTC và đôi khi cả múi giờ theo vùng. Timestamp dạng số gọn và thuận tiện cho tính toán, nhưng bên gửi và bên nhận phải thống nhất đơn vị, độ chính xác và cách hiểu giá trị.
+Both forms can represent time, but they carry different information and requirements. Strings can express offsets, the UTC marker, and sometimes regional timezones. Numeric timestamps are compact and convenient for arithmetic, but sender and receiver must agree on units, precision, and how the value is interpreted.
 
-JSON không định nghĩa một kiểu ngày giờ riêng. Theo cú pháp JSON, ngày giờ dạng chuỗi chỉ là string và timestamp chỉ là number. Việc số đó là giây, mili giây hay nano giây là quy ước của ứng dụng hoặc hợp đồng API. Vì vậy, không nên chỉ nhìn một con số rồi tự đoán đơn vị.
+JSON does not define a dedicated date-time type. In JSON syntax, a string date-time is just a string and a timestamp is just a number. Whether that number represents seconds, milliseconds, or nanoseconds is a convention of the application or API contract. Therefore, you should never look at a number alone and guess its unit.
 
-## 2. Chọn kiểu Java trước khi chọn định dạng JSON
+## 2. Choose the Java Type Before Choosing the JSON Format
 
-Không phải mọi kiểu ngày giờ Java đều mang cùng ý nghĩa. Jackson có thể ghi chúng thành chuỗi hoặc số, nhưng kiểu Java quyết định thông tin thời gian nào tồn tại trong dữ liệu.
+Not all Java date-time types carry the same meaning. Jackson can write them as strings or numbers, but the Java type determines what temporal information exists in the data.
 
-| Kiểu Java | Ý nghĩa | Ví dụ dạng chuỗi |
+| Java Type | Meaning | String Form Example |
 |---|---|---|
-| `Instant` | Một thời điểm tuyệt đối trên dòng thời gian, chuẩn hóa theo UTC | `2025-03-08T10:15:30Z` |
-| `OffsetDateTime` | Ngày giờ địa phương kèm offset UTC cụ thể | `2025-03-08T17:15:30+07:00` |
-| `ZonedDateTime` | Ngày giờ gắn với một múi giờ theo vùng và quy tắc của vùng đó | `2025-03-08T17:15:30+07:00[Asia/Ho_Chi_Minh]` |
-| `LocalDateTime` | Ngày và giờ trên đồng hồ địa phương, không có offset hoặc múi giờ | `2025-03-08T17:15:30` |
-| `LocalDate` | Ngày lịch, không có giờ và múi giờ | `2025-03-08` |
-| `LocalTime` | Giờ trong ngày, không có ngày và múi giờ | `17:15:30` |
+| `Instant` | An absolute point on the timeline, normalized to UTC | `2025-03-08T10:15:30Z` |
+| `OffsetDateTime` | Local date and time with a specific UTC offset | `2025-03-08T17:15:30+07:00` |
+| `ZonedDateTime` | Date and time tied to a regional timezone and its rules | `2025-03-08T17:15:30+07:00[Asia/Ho_Chi_Minh]` |
+| `LocalDateTime` | Date and time on a local clock, with no offset or timezone | `2025-03-08T17:15:30` |
+| `LocalDate` | Calendar date, with no time or timezone | `2025-03-08` |
+| `LocalTime` | Time of day, with no date or timezone | `17:15:30` |
 
-Một timestamp dạng epoch biểu diễn một thời điểm tuyệt đối. Vì vậy, nó phù hợp tự nhiên với `Instant`. Nếu chuyển `LocalDateTime` sang số bằng cách tự gắn một múi giờ, ứng dụng đã thêm một quy tắc không có trong giá trị ban đầu. Nếu không biết múi giờ, không thể xác định duy nhất một instant từ `LocalDateTime`.
+An epoch-based timestamp represents an absolute point in time. Therefore, it maps naturally to `Instant`. Converting a `LocalDateTime` to a number by arbitrarily attaching a timezone adds a rule that was not in the original value. Without knowing the timezone, a unique instant cannot be determined from `LocalDateTime`.
 
-Tương tự, khi chuyển `ZonedDateTime` thành epoch number, con số chỉ giữ thời điểm trên timeline; thông tin tên vùng như `Asia/Ho_Chi_Minh` không còn nằm trong con số đó. Nếu nghiệp vụ cần giữ vùng múi giờ để áp dụng quy tắc lịch trong tương lai, cần truyền thêm zone ID hoặc dùng dạng chuỗi phù hợp.
+Similarly, when converting `ZonedDateTime` to an epoch number, the number retains only the point on the timeline; region name information such as `Asia/Ho_Chi_Minh` is no longer present in that number. If business logic needs to keep the timezone region to apply future calendar rules, pass the zone ID separately or use an appropriate string format.
 
-## 3. Cấu hình Jackson Java Time
+## 3. Configuring Jackson Java Time
 
-Các kiểu `java.time` được hỗ trợ bởi module `jackson-datatype-jsr310`. Cần có module này trên classpath và đăng ký với mapper. Không nên nhầm việc Jackson nhận diện record hoặc POJO với việc nó tự hỗ trợ mọi kiểu thời gian.
+The `java.time` types are supported by the `jackson-datatype-jsr310` module. This module must be on the classpath and registered with the mapper. Do not confuse Jackson's ability to recognize records or POJOs with automatic support for all temporal types.
 
-Ví dụ Maven dùng Jackson BOM để căn chỉnh phiên bản:
+Maven example using the Jackson BOM to align versions:
 
 ```xml
 <properties>
@@ -63,9 +63,9 @@ Ví dụ Maven dùng Jackson BOM để căn chỉnh phiên bản:
 </dependencies>
 ```
 
-`2.17.2` là phiên bản minh họa được ghim cố định để ví dụ có môi trường xác định, không phải tuyên bố đó là phiên bản mới nhất. Trong dự án thực tế, hãy dùng phiên bản đã được dự án lựa chọn và giữ các artifact Jackson đồng bộ qua BOM.
+`2.17.2` is an illustrative pinned version so the example has a deterministic environment, not a claim that it is the latest version. In a real project, use the version chosen by the project and keep Jackson artifacts aligned via a BOM.
 
-Đăng ký module tường minh:
+Explicit module registration:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -79,13 +79,13 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Ở cấu hình trên, `JavaTimeModule` cung cấp serializer/deserializer cho các kiểu Java Time. `WRITE_DATES_AS_TIMESTAMPS` được tắt để chọn dạng chuỗi cho những kiểu thời gian mà module hỗ trợ định dạng chuỗi.
+In the configuration above, `JavaTimeModule` provides serializers/deserializers for Java Time types. `WRITE_DATES_AS_TIMESTAMPS` is disabled to choose the string form for temporal types where the module supports string formatting.
 
-Nếu bật `WRITE_DATES_AS_TIMESTAMPS`, cách biểu diễn phụ thuộc kiểu Java. Các kiểu đại diện một thời điểm như `Instant` thường được ghi thành số; các kiểu local như `LocalDate`, `LocalTime` và `LocalDateTime` không tự xác định được một epoch instant nên thường được ghi thành mảng thành phần ngày giờ khi chế độ timestamp bật.
+If `WRITE_DATES_AS_TIMESTAMPS` is enabled, the representation depends on the Java type. Point-in-time types like `Instant` are usually written as numbers; local types like `LocalDate`, `LocalTime`, and `LocalDateTime` do not identify an epoch instant on their own and are usually written as arrays of date-time components when timestamp mode is enabled.
 
-## 4. Ghi ngày giờ thành chuỗi ISO-8601
+## 4. Writing Dates and Times as ISO-8601 Strings
 
-Chuỗi ISO-8601 thường dễ đọc, dễ kiểm tra trong log và có thể mang thông tin UTC hoặc offset. Với `Instant`, dạng chuỗi tiêu biểu kết thúc bằng `Z` để biểu thị UTC.
+ISO-8601 strings are typically readable, easy to inspect in logs, and capable of carrying UTC or offset information. For `Instant`, the typical string ends with `Z` to denote UTC.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -130,13 +130,13 @@ public class DateStringExample {
 }
 ```
 
-Với các kiểu Java Time tương ứng, đầu ra có dạng chuỗi ngày giờ. `Instant` được biểu diễn theo UTC; `OffsetDateTime` mang offset; `ZonedDateTime` có thể biểu diễn thêm zone ID theo formatter và serializer được dùng. Hãy kiểm tra chính xác định dạng của kiểu đang sử dụng bằng một ví dụ thực tế của phiên bản Jackson trong dự án.
+With the corresponding Java Time types, the output takes the form of date-time strings. `Instant` is represented in UTC; `OffsetDateTime` carries the offset; `ZonedDateTime` may also represent the zone ID depending on the formatter and serializer used. Verify the exact format of the type in use with a real test against your project's Jackson version.
 
-Chuỗi thường là lựa chọn tốt cho API công khai vì con người có thể đọc được và thông tin offset hiển thị ngay. Nó cũng giúp tránh sự mơ hồ giữa epoch seconds và epoch milliseconds. Tuy nhiên, bên nhận vẫn cần parse đúng kiểu và đúng định dạng đã thống nhất.
+Strings are usually a good choice for public APIs because they are human-readable and offset information is immediately visible. They also avoid ambiguity between epoch seconds and epoch milliseconds. However, the receiver still needs to parse into the agreed type and format.
 
-## 5. Ghi ngày giờ thành timestamp dạng số
+## 5. Writing Dates and Times as Numeric Timestamps
 
-Để ghi các kiểu thời gian theo dạng số, bật `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS`:
+To write temporal types in numeric form, enable `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS`:
 
 ```java
 ObjectMapper numericMapper = JsonMapper.builder()
@@ -149,14 +149,14 @@ String json = numericMapper.writeValueAsString(instant);
 System.out.println(json);
 ```
 
-Khi dùng JavaTimeModule, số timestamp cho các kiểu instant-based được tính từ Unix epoch (`1970-01-01T00:00:00Z`). Cần xác định thêm cách biểu diễn độ chính xác bằng `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS`:
+When using JavaTimeModule, timestamps for instant-based types are measured from the Unix epoch (`1970-01-01T00:00:00Z`). You also need to specify how precision is represented via `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS`:
 
-| Thiết lập | Dạng số thường dùng cho `Instant` |
+| Setting | Typical Numeric Form for `Instant` |
 |---|---|
-| `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` bật | Số giây từ epoch, có thể có phần thập phân biểu diễn nano giây |
-| `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` tắt | Số nguyên mili giây từ epoch |
+| `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` enabled | Seconds since epoch, potentially with a decimal fraction representing nanoseconds |
+| `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` disabled | Integer milliseconds since epoch |
 
-Ví dụ cấu hình timestamp theo giây với độ chính xác nano:
+Example configuring timestamps in seconds with nanosecond precision:
 
 ```java
 ObjectMapper secondsMapper = JsonMapper.builder()
@@ -166,7 +166,7 @@ ObjectMapper secondsMapper = JsonMapper.builder()
         .build();
 ```
 
-Ví dụ cấu hình timestamp theo mili giây:
+Example configuring timestamps in milliseconds:
 
 ```java
 ObjectMapper millisMapper = JsonMapper.builder()
@@ -176,33 +176,33 @@ ObjectMapper millisMapper = JsonMapper.builder()
         .build();
 ```
 
-Không nên chỉ bật `WRITE_DATES_AS_TIMESTAMPS` rồi giả định mọi số đều là milliseconds. Đơn vị số phụ thuộc thêm feature về nano giây và kiểu Java được serialize.
+Do not simply enable `WRITE_DATES_AS_TIMESTAMPS` and assume every number is milliseconds. The numeric unit also depends on the nanosecond feature and the Java type being serialized.
 
-### Local date/time khi timestamp được bật
+### Local Date/Time When Timestamps Are Enabled
 
-`LocalDate`, `LocalTime` và `LocalDateTime` không đại diện cho một instant tuyệt đối. Khi `WRITE_DATES_AS_TIMESTAMPS` bật, JavaTimeModule thường ghi chúng thành mảng thành phần, ví dụ:
+`LocalDate`, `LocalTime`, and `LocalDateTime` do not represent an absolute instant. When `WRITE_DATES_AS_TIMESTAMPS` is enabled, JavaTimeModule typically writes them as component arrays, for example:
 
 ```json
 [2025, 3, 8]
 ```
 
-cho một `LocalDate`, hoặc dạng tương tự:
+for a `LocalDate`, or similarly:
 
 ```json
 [2025, 3, 8, 17, 15, 30]
 ```
 
-cho một `LocalDateTime` không có phần nano giây. Vì vậy, “bật timestamp” không đồng nghĩa mọi kiểu ngày giờ đều thành một con số epoch. Nếu API yêu cầu số epoch, hãy dùng một kiểu biểu diễn thời điểm tuyệt đối như `Instant` hoặc chuyển đổi rõ ràng bằng một zone đã thống nhất.
+for a `LocalDateTime` without nanoseconds. Thus, "enabling timestamps" does not mean every date-time type becomes an epoch number. If the API requires an epoch number, use a type that represents an absolute point in time like `Instant`, or convert explicitly using an agreed zone.
 
-## 6. Đọc timestamp: thống nhất giây hay mili giây
+## 6. Reading Timestamps: Agreeing on Seconds or Milliseconds
 
-Chiều deserialization cũng cần quy ước đơn vị. `DeserializationFeature.READ_DATE_TIMESTAMPS_AS_NANOSECONDS` điều khiển cách Jackson diễn giải timestamp dạng số nguyên cho các kiểu Java Time:
+The deserialization side also needs a unit convention. `DeserializationFeature.READ_DATE_TIMESTAMPS_AS_NANOSECONDS` controls how Jackson interprets integer timestamps for Java Time types:
 
-- Bật: số nguyên được hiểu là số giây từ epoch.
-- Tắt: số nguyên được hiểu là số mili giây từ epoch.
-- Giá trị số có phần thập phân được hiểu là giây có phần lẻ biểu diễn độ chính xác nhỏ hơn một giây.
+- Enabled: integers are interpreted as seconds since epoch.
+- Disabled: integers are interpreted as milliseconds since epoch.
+- Numeric values with a decimal part are interpreted as seconds with a fractional part representing sub-second precision.
 
-Để đọc số nguyên milliseconds, có thể cấu hình:
+To read integer milliseconds, configure:
 
 ```java
 ObjectMapper millisReader = JsonMapper.builder()
@@ -216,7 +216,7 @@ Instant instant = millisReader.readValue(
 );
 ```
 
-Để đọc số nguyên seconds:
+To read integer seconds:
 
 ```java
 ObjectMapper secondsReader = JsonMapper.builder()
@@ -230,33 +230,33 @@ Instant instant = secondsReader.readValue(
 );
 ```
 
-Hai ví dụ dùng hai con số khác nhau về đơn vị nhưng cùng biểu diễn thời điểm tương ứng. Nếu producer gửi milliseconds còn consumer hiểu seconds, thời điểm sẽ lệch rất lớn. Đây là lỗi hợp đồng dữ liệu, không phải lỗi cú pháp JSON.
+The two examples use two numbers of different units that represent the corresponding point in time. If the producer sends milliseconds while the consumer interprets seconds, the time will be drastically off. This is a data contract bug, not a JSON syntax error.
 
-## 7. Độ chính xác: mili giây và nano giây
+## 7. Precision: Milliseconds and Nanoseconds
 
-Các lớp Java Time như `Instant` lưu độ chính xác đến nano giây. Hệ thống khác có thể chỉ hỗ trợ mili giây hoặc thậm chí chỉ hỗ trợ giây. Khi chuyển định dạng, phần độ chính xác vượt quá khả năng của bên nhận có thể bị mất.
+Java Time classes like `Instant` store precision down to nanoseconds. Other systems may support only milliseconds or even only seconds. When changing formats, precision exceeding the receiver's capability may be lost.
 
-Ví dụ, một instant có thể chứa:
+For example, an instant can contain:
 
 ```java
 Instant instant = Instant.parse("2025-03-08T10:15:30.123456789Z");
 
-System.out.println(instant.getEpochSecond()); // Số giây nguyên từ epoch
+System.out.println(instant.getEpochSecond()); // Whole seconds since epoch
 System.out.println(instant.getNano());       // 123456789
-System.out.println(instant.toEpochMilli());  // Mili giây; phần dưới mili giây bị bỏ
+System.out.println(instant.toEpochMilli());  // Milliseconds; sub-millisecond part is dropped
 ```
 
-Nếu dùng timestamp mili giây, phần `456789` nano giây còn lại sau mili giây không thể được giữ trong một số nguyên milliseconds. Nếu nghiệp vụ cần độ chính xác nano, hãy dùng dạng số giây có phần thập phân hoặc chuỗi ISO-8601 có phần lẻ đủ chữ số, và kiểm tra bên nhận có giữ được độ chính xác đó không.
+If using millisecond timestamps, the remaining `456789` nanoseconds past the millisecond cannot be preserved in an integer millisecond value. If business logic requires nanosecond precision, use decimal seconds or an ISO-8601 string with enough fractional digits, and verify that the receiver can preserve that precision.
 
-Một lưu ý khi trao đổi với JavaScript: kiểu `Number` thường dùng số dấu phẩy động IEEE-754 double. Epoch milliseconds hiện tại nằm trong vùng có thể biểu diễn số nguyên chính xác, nhưng epoch nanoseconds là số rất lớn và có thể vượt giới hạn số nguyên chính xác của JavaScript. Đừng truyền epoch nanoseconds dưới dạng JSON number cho consumer dùng JavaScript nếu cần bảo toàn chính xác từng nano giây; cân nhắc chuỗi hoặc ISO-8601.
+One note when exchanging data with JavaScript: the `Number` type usually uses IEEE-754 double-precision floating point. Current epoch milliseconds are within the exact integer range, but epoch nanoseconds are very large numbers that can exceed JavaScript's safe integer limit. Do not pass epoch nanoseconds as a JSON number to a JavaScript consumer if exact nanosecond precision must be preserved; consider strings or ISO-8601.
 
-## 8. Múi giờ, offset và ý nghĩa của dữ liệu
+## 8. Timezones, Offsets, and Data Meaning
 
-Chuỗi và timestamp có cách thể hiện thông tin múi giờ khác nhau:
+Strings and timestamps express timezone information differently:
 
-### `Instant`: thời điểm tuyệt đối
+### `Instant`: Absolute Point in Time
 
-`Instant` không lưu múi giờ địa phương. Nó đại diện một điểm trên timeline và thường được ghi ra chuỗi UTC có hậu tố `Z`. Nếu muốn hiển thị theo giờ Việt Nam, chuyển đổi khi trình bày:
+`Instant` does not store a local timezone. It represents a point on the timeline and is usually written as a UTC string with a `Z` suffix. If you want to display it in Vietnam time, convert at presentation time:
 
 ```java
 Instant instant = Instant.parse("2025-03-08T10:15:30Z");
@@ -264,17 +264,17 @@ ZonedDateTime vietnamTime = instant.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 System.out.println(vietnamTime);
 ```
 
-### `OffsetDateTime`: giữ offset
+### `OffsetDateTime`: Preserves Offset
 
-`OffsetDateTime` lưu ngày giờ cùng offset, ví dụ `+07:00`. Offset xác định quan hệ với UTC tại thời điểm đó nhưng không chứa toàn bộ quy tắc lịch sử hoặc tương lai của một vùng địa lý.
+`OffsetDateTime` stores date and time with an offset, e.g., `+07:00`. The offset defines the relationship to UTC at that instant, but does not contain all historical or future rules of a geographic region.
 
-### `ZonedDateTime`: giữ zone ID
+### `ZonedDateTime`: Preserves Zone ID
 
-`ZonedDateTime` có thể giữ zone ID như `Asia/Ho_Chi_Minh` hoặc `Europe/Paris`, cùng quy tắc của vùng. Điều này quan trọng khi tính lịch trong vùng có thay đổi giờ mùa hè (DST). Nếu chỉ lưu epoch timestamp, zone ID sẽ mất; nếu cần tái hiện lịch địa phương trong tương lai, lưu thêm zone ID.
+`ZonedDateTime` can hold a zone ID such as `Asia/Ho_Chi_Minh` or `Europe/Paris`, along with the region's rules. This matters when calculating schedules in regions with daylight saving time (DST). If you store only an epoch timestamp, the zone ID is lost; if you need to reproduce future local schedules, store the zone ID as well.
 
-### `LocalDateTime`: không tự có múi giờ
+### `LocalDateTime`: Has No Timezone by Default
 
-`LocalDateTime` chỉ nói “ngày X lúc giờ Y” mà không nói đó là giờ ở đâu. Không nên tự coi nó là UTC hoặc giờ máy chủ. Khi cần chuyển thành `Instant`, phải chỉ định `ZoneId` và xử lý các thời điểm mơ hồ hoặc không tồn tại do quy tắc DST:
+`LocalDateTime` only states "date X at time Y" without saying where that time applies. Do not automatically treat it as UTC or server time. When converting to `Instant`, you must specify a `ZoneId` and handle ambiguous or non-existent times caused by DST rules:
 
 ```java
 LocalDateTime local = LocalDateTime.of(2025, 3, 8, 17, 15);
@@ -282,11 +282,11 @@ ZonedDateTime zoned = local.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 Instant instant = zoned.toInstant();
 ```
 
-Việc chuyển đổi trên là một quyết định nghiệp vụ. Cùng một `LocalDateTime` có thể ánh xạ sang instant khác nhau ở các zone khác nhau.
+The conversion above is a business decision. The same `LocalDateTime` can map to different instants in different zones.
 
-## 9. Định dạng riêng bằng `@JsonFormat`
+## 9. Custom Formatting with `@JsonFormat`
 
-Nếu API yêu cầu chuỗi có định dạng riêng, có thể dùng `@JsonFormat` trên property thay vì thay đổi toàn bộ mapper:
+If an API requires a custom-formatted string, you can use `@JsonFormat` on the property rather than changing the entire mapper:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -303,63 +303,63 @@ public record Appointment(
 }
 ```
 
-Định dạng này tạo chuỗi như `"2025-03-08 17:15:30"`. Vì `LocalDateTime` không có zone, pattern không thể tự xác định múi giờ. Nếu cần offset, hãy dùng kiểu như `OffsetDateTime` và một pattern có trường offset, hoặc dùng định dạng ISO mặc định.
+This format produces strings such as `"2025-03-08 17:15:30"`. Because `LocalDateTime` has no zone, a pattern cannot determine a timezone on its own. If an offset is needed, use a type like `OffsetDateTime` with a pattern containing an offset field, or use the default ISO format.
 
-`@JsonFormat` hữu ích khi một property có hợp đồng riêng. Nếu mọi ngày giờ trong API cần cùng định dạng, cấu hình thống nhất ở mapper hoặc serializer phù hợp sẽ dễ duy trì hơn. Tránh đặt pattern tùy ý ở nhiều property mà không ghi rõ quy ước timezone và độ chính xác.
+`@JsonFormat` is useful when one property has a distinct contract. If every date-time in the API needs the same format, consistent configuration on the mapper or appropriate serializer is easier to maintain. Avoid putting ad-hoc patterns on many properties without documenting timezone and precision conventions.
 
-## 10. So sánh chuỗi và timestamp
+## 10. Comparing Strings and Timestamps
 
-| Tiêu chí | Chuỗi ISO-8601 | Timestamp dạng số |
+| Criterion | ISO-8601 String | Numeric Timestamp |
 |---|---|---|
-| Dễ đọc trong log | Cao | Thấp hơn |
-| Đơn vị | Thể hiện qua ký hiệu/định dạng | Phải quy định giây, mili giây hoặc quy ước khác |
-| Offset UTC | Có thể thể hiện trực tiếp | Không thể hiện trong một số epoch đơn lẻ |
-| Zone ID | Có thể thể hiện với định dạng phù hợp | Không được giữ trong số epoch |
-| Tính toán thời gian | Cần parse thành kiểu thời gian | Thuận tiện sau khi thống nhất đơn vị |
-| Độ chính xác | Có thể biểu diễn phần lẻ đến nano giây | Phụ thuộc cách mã hóa và kiểu số của consumer |
-| Tương thích API | Phổ biến với API web | Phổ biến trong hệ thống đo thời gian và sự kiện |
+| Readability in logs | High | Lower |
+| Unit | Expressed via notation/format | Must specify seconds, milliseconds, or another convention |
+| UTC Offset | Can be expressed directly | Not expressed in a single epoch number |
+| Zone ID | Can be expressed with suitable format | Not preserved in epoch numbers |
+| Time arithmetic | Requires parsing to temporal type | Convenient once unit is agreed |
+| Precision | Can represent fractional digits to nanoseconds | Depends on encoding and consumer numeric types |
+| API compatibility | Common in web APIs | Common in metrics and event systems |
 
-Không có dạng nào luôn tốt hơn. Chuỗi phù hợp khi API cần tính rõ ràng, khả năng đọc và thông tin offset. Timestamp phù hợp khi hai bên đã thống nhất đơn vị và muốn biểu diễn thời điểm dưới dạng số dễ tính toán.
+Neither form is universally better. Strings fit when the API needs clarity, readability, and offset information. Timestamps fit when both sides have agreed on the unit and want to represent points in time as numbers easy to compute with.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-### Nhầm epoch seconds với epoch milliseconds
+### Confusing Epoch Seconds with Epoch Milliseconds
 
-`1741428930` và `1741428930000` có độ lớn khác nhau vì một số là giây, số còn lại là mili giây. Hãy ghi rõ đơn vị trong tài liệu API và cấu hình reader tương ứng.
+`1741428930` and `1741428930000` differ in magnitude because one is seconds and the other is milliseconds. State the unit clearly in API documentation and configure readers accordingly.
 
-### Bật timestamp rồi mong mọi kiểu thành một số
+### Enabling Timestamps and Expecting Every Type to Become a Number
 
-Các kiểu local như `LocalDate` và `LocalDateTime` thường được ghi thành mảng thành phần khi `WRITE_DATES_AS_TIMESTAMPS` bật. Muốn một epoch number, cần kiểu biểu diễn thời điểm tuyệt đối như `Instant` hoặc phép chuyển đổi có zone rõ ràng.
+Local types like `LocalDate` and `LocalDateTime` are usually written as component arrays when `WRITE_DATES_AS_TIMESTAMPS` is enabled. To get an epoch number, you need an absolute point-in-time type like `Instant` or a conversion with an explicit zone.
 
-### Dùng `LocalDateTime` cho thời điểm tuyệt đối
+### Using `LocalDateTime` for an Absolute Point in Time
 
-`LocalDateTime` không chứa offset hay zone. Nếu dữ liệu là thời điểm một giao dịch thực sự xảy ra, `Instant` thường phù hợp hơn. Nếu dữ liệu là giờ hẹn tại một địa điểm, cần xác định zone của địa điểm.
+`LocalDateTime` contains no offset or zone. If the data represents when a transaction actually occurred, `Instant` is usually more suitable. If the data represents an appointment time at a location, determine the location's zone.
 
-### Mất thông tin vùng múi giờ khi ghi số
+### Losing Timezone Region Information When Writing Numbers
 
-Epoch timestamp không giữ tên vùng như `Asia/Ho_Chi_Minh`. Nếu cần tính lịch tương lai theo quy tắc của vùng, hãy lưu zone ID riêng.
+Epoch timestamps do not retain region names such as `Asia/Ho_Chi_Minh`. If you need to calculate future schedules according to regional rules, store the zone ID separately.
 
-### Mất độ chính xác khi chuyển sang milliseconds
+### Losing Precision When Converting to Milliseconds
 
-`Instant.toEpochMilli()` chỉ giữ độ chính xác mili giây. Nếu cần nano giây, phải chọn cách biểu diễn và consumer có thể giữ được phần lẻ đó.
+`Instant.toEpochMilli()` retains only millisecond precision. If nanoseconds are needed, choose a representation and consumer capable of preserving that fractional part.
 
-### Chỉ cấu hình chiều ghi mà quên chiều đọc
+### Configuring Only Writing and Forgetting Reading
 
-`WRITE_DATES_AS_TIMESTAMPS` và `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` điều khiển serialization; `READ_DATE_TIMESTAMPS_AS_NANOSECONDS` điều khiển cách đọc số nguyên timestamp. Hãy thử nghiệm hai chiều bằng payload thực tế.
+`WRITE_DATES_AS_TIMESTAMPS` and `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` control serialization; `READ_DATE_TIMESTAMPS_AS_NANOSECONDS` controls how integer timestamps are interpreted when reading. Test both directions with real payloads.
 
-## 12. Thiết kế hợp đồng API rõ ràng
+## 12. Designing a Clear API Contract
 
-Trước khi chọn chuỗi hay số, hãy trả lời các câu hỏi sau trong hợp đồng dữ liệu:
+Before choosing string or number, answer these questions in the data contract:
 
-1. Trường biểu diễn ngày lịch, giờ địa phương hay một thời điểm tuyệt đối?
-2. Nếu là timestamp số, đơn vị là giây hay mili giây? Có phần lẻ không?
-3. Độ chính xác cần đến giây, mili giây hay nano giây?
-4. Nếu là chuỗi, định dạng có phải ISO-8601 không? Offset có bắt buộc không?
-5. Có cần giữ zone ID như `Asia/Ho_Chi_Minh` để tái hiện quy tắc lịch không?
-6. Bên nhận dùng Jackson, JavaScript hay một nền tảng khác? Kiểu số của consumer có giữ được độ chính xác cần thiết không?
-7. Cả chiều serialize và deserialize đã dùng cùng quy ước chưa?
+1. Does the field represent a calendar date, a local time, or an absolute point in time?
+2. If it is a numeric timestamp, is the unit seconds or milliseconds? Is there a fractional part?
+3. Is required precision seconds, milliseconds, or nanoseconds?
+4. If it is a string, is the format ISO-8601? Is an offset mandatory?
+5. Must a zone ID like `Asia/Ho_Chi_Minh` be preserved to reproduce calendar rules?
+6. Does the receiver use Jackson, JavaScript, or another platform? Can the consumer's numeric type retain the required precision?
+7. Do both serialization and deserialization use the same convention?
 
-Một hợp đồng ví dụ cho sự kiện có thể ghi:
+An example contract for an event might specify:
 
 ```json
 {
@@ -367,7 +367,7 @@ Một hợp đồng ví dụ cho sự kiện có thể ghi:
 }
 ```
 
-với quy ước `occurredAt` là instant UTC theo ISO-8601, tối đa chín chữ số phần lẻ. Một hợp đồng dùng milliseconds có thể ghi:
+with the convention that `occurredAt` is a UTC instant in ISO-8601, with up to nine fractional digits. A contract using milliseconds might specify:
 
 ```json
 {
@@ -375,8 +375,8 @@ với quy ước `occurredAt` là instant UTC theo ISO-8601, tối đa chín ch�
 }
 ```
 
-nhưng phải ghi rõ con số là epoch milliseconds. Tên field hoặc tài liệu schema nên làm rõ ý nghĩa, ví dụ `occurredAtEpochMillis`, nếu điều đó giúp tránh nhầm lẫn.
+but must state clearly that the number is epoch milliseconds. The field name or schema documentation should clarify the meaning, such as `occurredAtEpochMillis`, if that helps prevent confusion.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Jackson có thể ghi ngày giờ thành chuỗi ISO-8601 hoặc timestamp dạng số thông qua cấu hình của JavaTimeModule. Chuỗi thường dễ đọc và có thể giữ offset hoặc zone theo kiểu dữ liệu và formatter; timestamp gọn và thuận tiện tính toán nhưng cần thống nhất đơn vị, độ chính xác và ý nghĩa timezone. `WRITE_DATES_AS_TIMESTAMPS` chọn dạng số, `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` quyết định độ chính xác/đơn vị của số khi ghi, còn `READ_DATE_TIMESTAMPS_AS_NANOSECONDS` ảnh hưởng cách diễn giải timestamp số nguyên khi đọc. Hãy chọn kiểu Java đúng với ý nghĩa dữ liệu (`Instant`, `OffsetDateTime`, `ZonedDateTime` hoặc `LocalDateTime`), cấu hình rõ cả hai chiều và mô tả quy ước trong hợp đồng API.
+Jackson can write dates and times as ISO-8601 strings or numeric timestamps through JavaTimeModule configuration. Strings are usually readable and can preserve offsets or zones depending on the data type and formatter; timestamps are compact and convenient for calculation but require agreement on units, precision, and timezone semantics. `WRITE_DATES_AS_TIMESTAMPS` selects the numeric form, `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` determines the precision/unit of numbers when writing, and `READ_DATE_TIMESTAMPS_AS_NANOSECONDS` affects how integer timestamps are interpreted when reading. Choose the Java type matching the data semantics (`Instant`, `OffsetDateTime`, `ZonedDateTime`, or `LocalDateTime`), configure both directions clearly, and document the conventions in the API contract.

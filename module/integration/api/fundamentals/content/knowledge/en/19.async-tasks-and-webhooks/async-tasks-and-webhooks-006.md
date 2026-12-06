@@ -1,17 +1,17 @@
-# Thiết kế webhook subscription, callback URL và vòng đời đăng ký
+# Designing Webhook Subscriptions, Callback URLs, and Registration Lifecycles
 
-## 1. Từ “gửi sự kiện” đến một hợp đồng tích hợp có vòng đời
+## 1. From "Sending Events" to an Integration Contract With a Lifecycle
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API được hiểu là **hợp đồng giao tiếp giữa các hệ thống**: request–response, HTTP, dữ liệu, lỗi, phiên bản và khả năng tương thích phải đi cùng bảo mật, độ tin cậy và hiệu năng. Webhook cũng là một dạng API contract, nhưng chiều tương tác đảo ngược: **nhà cung cấp sự kiện chủ động gọi HTTP endpoint của bên đăng ký** khi sự kiện liên quan xảy ra.
+In the module **INTEGRATION_API_FUNDAMENTALS**, an API is understood as a **communication contract between systems**: request–response, HTTP, data, errors, versioning, and compatibility must go hand in hand with security, reliability, and performance. A webhook is also an API contract, except the interaction direction is reversed: **the event provider proactively calls the subscriber's HTTP endpoint** when relevant events occur.
 
-Ví dụ một nền tảng thương mại muốn thông báo cho hệ thống kho của đối tác khi đơn hàng được thanh toán. Thay vì đối tác gọi liên tục:
+For example, a commerce platform wants to notify a partner's warehouse system when an order is paid. Instead of the partner polling repeatedly:
 
 ~~~http
 GET /v1/orders/ORD-81 HTTP/1.1
 Host: commerce.example.com
 ~~~
 
-nền tảng có thể gửi:
+the platform can send:
 
 ~~~http
 POST /integrations/commerce/webhooks HTTP/1.1
@@ -30,13 +30,13 @@ Webhook-Event-Id: evt_01
 }
 ~~~
 
-Nhưng **biết một URL chưa đủ để gửi an toàn**. Nhà cung cấp cần biết đối tác nào đăng ký, được nhận sự kiện nào, endpoint có thực sự thuộc quyền quản lý của họ không, callback có đang hoạt động không, credential xác minh nào được dùng, khi nào được retry, và phải làm gì nếu URL ngừng phục vụ.
+However, **merely knowing a URL is not enough to deliver safely**. The provider needs to know which partner registered, which events they are authorized to receive, whether the endpoint actually belongs under their control, whether the callback is healthy, which verification credentials apply, when retries are allowed, and what to do if the URL stops serving.
 
-Đây là lý do webhook cần một đối tượng **subscription** có danh tính và vòng đời riêng:
+This is why webhooks require a **subscription** object with its own identity and lifecycle:
 
 ~~~mermaid
 flowchart LR
-    A["Subscriber / Partner"] -->|"Quản lý subscription"| B["Webhook Control API"]
+    A["Subscriber / Partner"] -->|"Manage subscription"| B["Webhook Control API"]
     B --> C["Subscription Registry"]
     D["Business Service"] --> E["Event / Outbox"]
     E --> F["Delivery Worker"]
@@ -45,37 +45,37 @@ flowchart LR
     G --> H["Queue / Event Processor"]
 ~~~
 
-Trong sơ đồ có **hai luồng độc lập nhưng liên kết chặt**:
+The diagram shows **two independent yet tightly coupled planes**:
 
-1. **Control plane:** Tạo, xác minh, sửa, tạm dừng, kích hoạt lại, đổi URL/secret và hủy subscription.
-2. **Delivery plane:** Lấy sự kiện đủ điều kiện, ký request, gửi tới callback, nhận acknowledgment, retry, đối soát và ghi lịch sử.
+1. **Control plane:** Create, verify, update, pause, resume, rotate URL/secret, and delete subscriptions.
+2. **Delivery plane:** Pick up eligible events, sign requests, deliver to callbacks, receive acknowledgments, retry, reconcile, and record history.
 
-Một thiết kế tốt không chỉ có “POST JSON tới một URL”, mà phải quy định **ai được đăng ký**, **subscription hợp lệ khi nào**, **dữ liệu nào được gửi**, **mỗi lần gửi được xử lý ra sao** và **khi kết nối lỗi thì khôi phục thế nào**.
+Good design is more than "POST JSON to a URL"—it specifies **who may subscribe**, **when a subscription becomes valid**, **what data is sent**, **how each delivery is processed**, and **how recovery works when connections fail**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô hình hóa subscription bằng ID, owner, tenant, event types, filter, phiên bản schema, callback URL và trạng thái.
-- Thiết kế HTTP API tạo/đọc/cập nhật/tạm dừng/kích hoạt/xóa subscription.
-- Xác minh **khả năng kiểm soát callback** mà không coi challenge là một giấy phép nhận dữ liệu tự động.
-- Bảo vệ hạ tầng khỏi **SSRF, DNS rebinding, redirect lạm dụng** và rò rỉ secret.
-- Thiết kế signature, secret rotation, retry, timeout, dead-letter, replay và idempotent consumer.
-- Công bố contract rõ về **at-least-once delivery, ordering, acknowledgment** và schema evolution.
-- Kiểm thử các chuyển trạng thái, lỗi mạng, quyền truy cập và điều kiện vận hành.
+- Model a subscription with ID, owner, tenant, event types, filters, schema version, callback URL, and status.
+- Design HTTP APIs to create/read/update/pause/resume/delete subscriptions.
+- Verify **callback control** without treating a challenge pass as automatic permission to receive data.
+- Protect infrastructure from **SSRF, DNS rebinding, redirect abuse**, and secret leakage.
+- Design signatures, secret rotation, retries, timeouts, dead letters, replay, and idempotent consumers.
+- Publish explicit contracts for **at-least-once delivery, ordering, acknowledgments**, and schema evolution.
+- Test state transitions, network errors, access control, and operational conditions.
 
-## 2. Phân biệt event, subscription, delivery và attempt
+## 2. Distinguishing Event, Subscription, Delivery, and Attempt
 
-Đây là bốn đối tượng **không được gộp làm một**.
+These four entities **must never be collapsed into one**.
 
-| Đối tượng | Trả lời câu hỏi | Ví dụ ID |
+| Entity | Answers the Question | Example ID |
 | --- | --- | --- |
-| **Event** | Điều gì đã xảy ra trong hệ thống nguồn? | `evt_01` |
-| **Subscription** | Ai muốn nhận loại sự kiện nào tại endpoint nào? | `whsub_81` |
-| **Delivery** | Sự kiện cụ thể này được giao cho subscription nào? | `whdel_91` |
-| **Delivery attempt** | Lần thử HTTP thứ mấy cho delivery đó? | `whattempt_03` |
+| **Event** | What happened in the source system? | `evt_01` |
+| **Subscription** | Who wants which event types at which endpoint? | `whsub_81` |
+| **Delivery** | Which specific event is being delivered to which subscription? | `whdel_91` |
+| **Delivery attempt** | Which HTTP attempt number is this for that delivery? | `whattempt_03` |
 
-Một event `order.paid` có thể đến **ba subscription khác nhau**; mỗi subscription có một delivery riêng. Nếu endpoint của một subscription bị timeout hai lần, cùng delivery có thể có **ba HTTP attempts**.
+One `order.paid` event may go to **three different subscriptions**; each subscription gets its own delivery. If one subscription's endpoint times out twice, that single delivery can have **three HTTP attempts**.
 
 ~~~text
 Event: evt_01
@@ -92,33 +92,33 @@ Event: evt_01
                                +-- Attempt 1: 410 (terminal policy)
 ~~~
 
-**Event ID** cần ổn định để consumer nhận diện cùng một business event. **Delivery ID** ổn định qua các lần thử của cùng cặp event–subscription. **Attempt ID** thay đổi khi HTTP request được gửi lại. Provider phải tài liệu hóa ID nào ổn định, ID nào thay đổi; không ép consumer dedup bằng attempt ID.
+**Event ID** must stay stable so consumers recognize the same business event. **Delivery ID** stays stable across retries of the same event–subscription pair. **Attempt ID** changes each time an HTTP request is resent. Providers must document which IDs stay stable and which change; never force consumers to deduplicate by attempt ID.
 
-### 2.1. Một subscription không phải một job
+### 2.1. A Subscription Is Not a Job
 
-Subscription là **quy tắc nhận các sự kiện trong tương lai**. Job bất đồng bộ có một operation ID và thường có kết quả cuối; subscription có thể hoạt động nhiều tháng, nhận hàng nghìn events, bị pause, rotate secret hoặc revoke.
+A subscription is a **rule for receiving future events**. An asynchronous job has an operation ID and usually a terminal outcome; a subscription may stay active for months, receive thousands of events, be paused, rotate secrets, or be revoked.
 
-Vì vậy, không nên chỉ trả `202 Accepted` khi tạo subscription rồi quên mất trạng thái và quyền quản lý. Nó phải là một **resource có thể tra cứu và quản trị**.
+Therefore, never just return `202 Accepted` when creating a subscription and forget about its status and management permissions. It must be a **queryable, manageable resource**.
 
-## 3. Trước khi thiết kế endpoint: xác định hợp đồng sự kiện
+## 3. Before Designing Endpoints: Define the Event Contract
 
-Subscription chỉ có ý nghĩa khi danh mục sự kiện đủ rõ.
+Subscriptions are meaningful only when the event catalog is sufficiently clear.
 
-### 3.1. Event types có ngữ nghĩa nghiệp vụ ổn định
+### 3.1. Event Types With Stable Business Semantics
 
-Ví dụ:
+Examples:
 
-| Event type | Khi nào phát? | Dữ liệu tối thiểu |
+| Event Type | When Emitted? | Minimum Data |
 | --- | --- | --- |
-| `order.created` | Đơn hàng được tạo trong nguồn | `orderId`, `version` |
-| `order.paid` | Thanh toán được xác nhận theo hợp đồng | `orderId`, `paymentId`, `version` |
-| `order.cancelled` | Hủy đơn có hiệu lực | `orderId`, `reasonCode`, `version` |
-| `refund.completed` | Hoàn tiền đã được xác nhận hoàn tất | `refundId`, `orderId`, `version` |
-| `customer.updated` | Thông tin khách được cập nhật | `customerId`, `changedFields`, `version` |
+| `order.created` | Order created in source | `orderId`, `version` |
+| `order.paid` | Payment confirmed per contract | `orderId`, `paymentId`, `version` |
+| `order.cancelled` | Order cancellation effective | `orderId`, `reasonCode`, `version` |
+| `refund.completed` | Refund confirmed completed | `refundId`, `orderId`, `version` |
+| `customer.updated` | Customer details updated | `customerId`, `changedFields`, `version` |
 
-Không nên dùng một tên mơ hồ `payment.updated` nếu consumer cần biết sự khác nhau giữa **đã nhận yêu cầu**, **đang xử lý**, **xác nhận thành công** và **thất bại cuối**.
+Avoid a vague name like `payment.updated` if consumers must distinguish **request received**, **processing**, **confirmed success**, and **terminal failure**.
 
-### 3.2. Chọn push dạng snapshot hay thông báo tham chiếu
+### 3.2. Choosing Snapshot Push vs. Reference Notification
 
 **Full payload**:
 
@@ -134,7 +134,7 @@ Không nên dùng một tên mơ hồ `payment.updated` nếu consumer cần bi�
 }
 ~~~
 
-Ưu điểm: consumer xử lý nhanh, ít gọi API bổ sung. Rủi ro: payload có thể chứa dữ liệu nhạy cảm, quá lớn hoặc stale khi được retry sau vài giờ.
+Pros: consumer processes fast with fewer extra API calls. Risks: payload may carry sensitive data, grow too large, or become stale when retried hours later.
 
 **Thin event / reference payload**:
 
@@ -148,23 +148,23 @@ Không nên dùng một tên mơ hồ `payment.updated` nếu consumer cần bi�
 }
 ~~~
 
-Consumer dùng quyền riêng để gọi `GET /v1/orders/ORD-81` nếu cần thêm dữ liệu. Ưu điểm: **giảm dữ liệu chủ động push** và áp dụng object-level authorization khi đọc. Đánh đổi: tăng round trip, phải xử lý khi resource đã đổi hoặc bị xóa. **GET trạng thái hiện tại không nhất thiết cho biết representation đúng tại thời điểm sự kiện.**
+The consumer uses its own credentials to call `GET /v1/orders/ORD-81` if it needs more data. Pros: **minimizes pushed data** and enforces object-level authorization at read time. Trade-off: extra round trip, and must handle resources that changed or were deleted. **GET of current state does not necessarily reflect the exact representation at event time.**
 
-### 3.3. Versioning cần định nghĩa trước khi có subscriber
+### 3.3. Versioning Must Be Defined Before Subscribers Exist
 
-Một subscription có thể chọn `eventSchemaVersion` hoặc `apiVersion`. Cần trả lời:
+A subscription may select `eventSchemaVersion` or `apiVersion`. Answer:
 
-- Event v1/v2 tồn tại song song không?
-- Version được cố định **tại subscription** hay từng event type?
-- Field mới có thể được thêm theo chính sách tương thích không?
-- Event được retry có giữ **cùng payload version** như lần đầu không?
-- Khi bỏ version cũ, subscriber nhận cảnh báo và thời hạn migrate thế nào?
+- Do v1/v2 events coexist?
+- Is the version pinned **per subscription** or per event type?
+- Can new fields be added under compatibility policies?
+- Do retried events preserve the **same payload version** as the initial attempt?
+- When retiring an old version, how are subscribers warned and given a migration window?
 
-Không nên âm thầm đổi cấu trúc JSON của một delivery đang retry chỉ vì provider vừa deploy bản mới. Một cách dễ đối soát là **đóng băng event representation của delivery** trong phạm vi retention và policy.
+Never silently alter the JSON structure of an in-flight retrying delivery just because the provider deployed a new release. A reconcilable approach is **freezing the delivery's event representation** within retention and policy bounds.
 
-## 4. Mô hình dữ liệu subscription
+## 4. Subscription Data Model
 
-Một subscription minh họa:
+An illustrative subscription:
 
 ~~~json
 {
@@ -186,36 +186,36 @@ Một subscription minh họa:
 }
 ~~~
 
-### 4.1. Định danh không phải quyền
+### 4.1. Identity Is Not Permission
 
-`subscriptionId` là khóa tham chiếu, **không phải bearer token**. Caller phải được xác thực và được ủy quyền để đọc/sửa subscription. Server không được suy tenant từ ID hoặc body rồi bỏ qua authorization.
+`subscriptionId` is a lookup key, **not a bearer token**. Callers must be authenticated and authorized to read/modify the subscription. The server must never trust a tenant inferred from an ID or body and skip authorization.
 
-### 4.2. Những trường nên có
+### 4.2. Fields to Include
 
-| Nhóm | Trường đề xuất | Ghi chú |
+| Group | Suggested Fields | Notes |
 | --- | --- | --- |
-| Identity | `id`, `ownerClientId`, `tenantId` | Tenant từ ngữ cảnh đáng tin, không nhận mù từ body |
-| Destination | `callbackUrl` | URL canonicalized/validated theo policy |
-| Selection | `eventTypes`, `filters` | Chỉ cho event và scope caller được phép |
-| Compatibility | `eventSchemaVersion` | Quy tắc nâng version, deprecated |
-| Lifecycle | `status`, `createdAt`, `updatedAt` | Có state machine |
-| Verification | `verifiedAt`, `verificationExpiresAt` | Không đồng nhất verified với always healthy |
-| Security | `signingKeyId` hoặc reference nội bộ | Không trả signing secret qua GET |
-| Concurrency | `revision`, `ETag` | Tránh lost update khi nhiều quản trị viên sửa |
-| Operations | `failureCount`, `lastDeliveryAt`, `lastSuccessAt` | Metadata quan sát, hạn chế suy diễn “online” |
-| Retention | `deliveryRetentionPolicy` | Tách khỏi retention của subscription |
+| Identity | `id`, `ownerClientId`, `tenantId` | Tenant comes from trusted context, not blindly from body |
+| Destination | `callbackUrl` | Canonicalized/validated URL per policy |
+| Selection | `eventTypes`, `filters` | Restricted to events and scopes caller is allowed |
+| Compatibility | `eventSchemaVersion` | Upgrade and deprecation rules |
+| Lifecycle | `status`, `createdAt`, `updatedAt` | Backed by state machine |
+| Verification | `verifiedAt`, `verificationExpiresAt` | Do not equate verified with always healthy |
+| Security | `signingKeyId` or internal reference | Never return signing secret via GET |
+| Concurrency | `revision`, `ETag` | Prevents lost updates when multiple admins edit |
+| Operations | `failureCount`, `lastDeliveryAt`, `lastSuccessAt` | Observational metadata; avoid inferring "online" |
+| Retention | `deliveryRetentionPolicy` | Separate from subscription retention |
 
-`lastSuccessAt` chỉ nói endpoint từng xác nhận một lần gửi; **không chứng minh callback hiện còn thuộc quyền kiểm soát của subscriber**.
+`lastSuccessAt` only says the endpoint acknowledged one past delivery; **it does not prove the callback still belongs to the subscriber**.
 
-### 4.3. Subscription có thể chọn filter nhưng không được tự mở rộng quyền
+### 4.3. Subscriptions Can Filter, Never Expand Permissions
 
-Giả sử client chỉ có quyền xem đơn hàng của STORE-7. Nếu body yêu cầu `"storeId":"STORE-8"`, server **phải kiểm tra authorization** và từ chối. Thêm filter có thể **thu hẹp** tập event nhưng không được dùng để **mở rộng** tập dữ liệu vượt scope.
+Suppose a client may view orders only for `STORE-7`. If the body asks for `"storeId":"STORE-8"`, the server **must check authorization** and reject it. Filters can **narrow** the event set, never **expand** data access beyond granted scope.
 
-Một filter có thể áp dụng lúc event xảy ra, lúc delivery được tạo hoặc lúc gửi. Hợp đồng phải công bố **thời điểm đánh giá filter** để tránh thay đổi danh sách sự kiện giữa các lần retry.
+A filter might be evaluated when the event occurs, when the delivery is created, or at send time. The contract must publish **filter evaluation timing** to avoid shifting event sets across retries.
 
-## 5. API tạo subscription
+## 5. Subscription Creation API
 
-### 5.1. Request minh họa
+### 5.1. Illustrative Request
 
 ~~~http
 POST /v1/webhook-subscriptions HTTP/1.1
@@ -235,19 +235,19 @@ Idempotency-Key: create-whsub-orders-01
 }
 ~~~
 
-Server cần kiểm tra:
+The server must check:
 
-1. Credential có quyền quản lý subscription cho tenant hay không.
-2. Event types có được phát hành và caller được phép nhận không.
-3. Filter có trong schema, không vượt scope được cấp.
-4. Callback URL thỏa chính sách HTTPS, hostname/port/network.
-5. Số subscription chưa vượt quota.
-6. Cùng request retry với `Idempotency-Key` có tạo trùng subscription hay không.
-7. Version schema đang được hỗ trợ.
+1. Whether the credential has permission to manage subscriptions for the tenant.
+2. Whether the event types exist and the caller is authorized to receive them.
+3. Whether filters match schema and stay within granted scope.
+4. Whether the callback URL satisfies HTTPS, hostname/port/network policies.
+5. Whether the subscription count is within quota.
+6. Whether retrying the same request with `Idempotency-Key` avoids creating duplicate subscriptions.
+7. Whether the schema version is supported.
 
-**Không dùng việc đăng ký URL thành công để tự động gửi dữ liệu thật tới endpoint chưa được xác minh.**
+**Never treat registering a URL as authorization to immediately stream real data to an unverified endpoint.**
 
-### 5.2. Response cho subscription chưa xác minh
+### 5.2. Response for an Unverified Subscription
 
 ~~~http
 HTTP/1.1 201 Created
@@ -269,21 +269,21 @@ ETag: "whsub-81-v1"
 }
 ~~~
 
-**201 Created** ở đây xác nhận **resource subscription đã được tạo**, không có nghĩa callback đã chứng minh quyền kiểm soát hoặc delivery đã kích hoạt. Nếu việc tạo subscription phải qua một operation bất đồng bộ phức tạp, API có thể chọn **202 Accepted** cùng operation status resource; phải mô tả khác biệt này rõ ràng.
+**`201 Created`** here confirms **the subscription resource was created**, not that the callback proved control or deliveries are active. If creating a subscription requires a complex async operation, the API can return **`202 Accepted`** with an operation status resource; document that distinction clearly.
 
-### 5.3. Secret ký webhook được phân phối khi nào?
+### 5.3. When Is the Webhook Signing Secret Distributed?
 
-Receiver cần biết secret hoặc public key/trust material để kiểm tra webhook thật. Có thể có:
+Receivers need a secret or public key/trust material to verify genuine webhooks. Options include:
 
-- **Secret generated by provider:** Chỉ trả một lần qua kênh được bảo vệ cho chủ sở hữu có quyền; receiver lưu trong secret manager.
-- **Provider-to-provider key distribution:** Tạo và lưu vào kho bí mật được ủy quyền mà không hiện plaintext trong UI/API quản trị.
-- **Asymmetric signing:** Provider ký bằng private key; subscriber lấy public key tin cậy theo key ID và cơ chế phân phối xác thực.
+- **Provider-generated secret:** Returned once over a protected channel to an authorized owner; receiver stores it in a secret manager.
+- **Provider-to-provider key distribution:** Generated and stored in an authorized secret store without displaying plaintext in admin UIs/APIs.
+- **Asymmetric signing:** Provider signs with a private key; subscriber fetches a trusted public key by key ID via an authenticated distribution mechanism.
 
-Nếu API tạo trả `signingSecret` một lần, response phải có chính sách **không log, không cache, không hiển thị lại trong GET**, và quyền cấp phát riêng. Cách này **không phải bắt buộc cho mọi nhà cung cấp**; thiết kế phải công bố luồng provisioning cụ thể.
+If the create API returns `signingSecret` once, enforce policies for **no logging, no caching, never re-displaying in GET**, and dedicated provisioning permissions. This approach **is not mandatory for all providers**; designs must publish the exact provisioning flow.
 
-## 6. Subscription lifecycle: nhiều trạng thái hơn active/inactive
+## 6. Subscription Lifecycle: More States Than Active/Inactive
 
-Một state machine đề xuất:
+A recommended state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -304,53 +304,53 @@ stateDiagram-v2
     deleted --> [*]
 ~~~
 
-Không có state machine duy nhất được chuẩn hóa cho mọi webhook provider. Điều quan trọng là **mỗi trạng thái có ngữ nghĩa và chuyển trạng thái hợp lệ, rõ về việc có được phát dữ liệu hay không**.
+There is no single standardized state machine for all webhook providers. What matters is that **each state has clear semantics and valid transitions regarding whether data may be emitted**.
 
-### 6.1. Bảng trạng thái
+### 6.1. State Table
 
-| Status | Ý nghĩa | Có gửi sự kiện nghiệp vụ mới không? |
+| Status | Meaning | Emit New Business Events? |
 | --- | --- | --- |
-| `pending_verification` | Subscription đã tạo nhưng callback chưa được xác minh theo policy | **Không** |
-| `active` | Được phép phát delivery theo event/filter và giới hạn đã công bố | **Có** |
-| `paused` | Chủ sở hữu tạm ngừng delivery | **Không gửi**, xử lý backlog theo contract |
-| `disabled` | Provider tắt vì lỗi liên tục, bảo mật hoặc policy | **Không**, cần recovery được ủy quyền |
-| `deleted` | Subscription ngừng tồn tại về mặt sử dụng | **Không**, lịch sử/audit xử lý theo retention |
+| `pending_verification` | Subscription created but callback not yet verified per policy | **No** |
+| `active` | Permitted to deliver per published events/filters and limits | **Yes** |
+| `paused` | Owner temporarily paused delivery | **Do not send**; handle backlog per contract |
+| `disabled` | Provider disabled due to persistent failures, security, or policy | **No**, requires authorized recovery |
+| `deleted` | Subscription ceased operational existence | **No**, history/audit handled per retention |
 
-Nếu có `expired`, `suspended`, `pending_approval` hoặc `draining`, chúng cần được định nghĩa thêm, không nên để client tự đoán.
+If `expired`, `suspended`, `pending_approval`, or `draining` exist, define them explicitly rather than letting clients guess.
 
-### 6.2. Transition cần người có quyền
+### 6.2. Transitions Requiring Authority
 
-Một subscriber bình thường có thể pause subscription của mình, nhưng **không được tùy ý bỏ qua chính sách disabled vì nghi ngờ bị chiếm quyền**. Recovery từ trạng thái disabled do bảo mật có thể đòi kiểm tra lại endpoint, rotate key hoặc phê duyệt.
+A normal subscriber may pause their own subscription, yet **must not arbitrarily bypass a security-disabled lock due to suspected compromise**. Recovering from a security-driven disabled state may require endpoint re-verification, key rotation, or approval.
 
-### 6.3. Không gửi dữ liệu nhạy cảm khi chưa verified
+### 6.3. Do Not Send Sensitive Data Before Verification
 
-Trong trạng thái `pending_verification`, sender chỉ nên gửi **verification probe không chứa dữ liệu khách hàng**, theo giới hạn an toàn. Các event phát sinh trong lúc pending được **queue tạm**, **bỏ qua** hay **bắt đầu nhận sau active** phải được ghi rõ.
+In `pending_verification`, the sender should only send a **verification probe containing no customer data**, under safe limits. Document explicitly whether events occurring while pending are **buffered**, **dropped**, or **received only after activation**.
 
-Đừng âm thầm coi việc có một URL hợp lệ về cú pháp là đủ để gửi order/customer events.
+Never silently treat a syntactically valid URL as sufficient to start shipping order/customer events.
 
-## 7. Vì sao phải xác minh callback URL?
+## 7. Why Must Callback URLs Be Verified?
 
-Một chủ thể có thể gửi bất kỳ URL nào khi tạo subscription, ví dụ một trang của người khác hoặc một địa chỉ nội bộ. Nếu provider gửi webhook ngay:
+An actor could submit any URL when creating a subscription, such as someone else's site or an internal address. If the provider fires webhooks immediately:
 
-- Có thể tiết lộ nội dung đơn hàng cho bên thứ ba không được ủy quyền.
-- Có thể khiến server gửi HTTP request tới **nội bộ hạ tầng của chính provider** (SSRF).
-- Có thể dùng hạ tầng webhook để quét cổng, đánh thức dịch vụ hoặc tạo lưu lượng tới mục tiêu.
-- Có thể gây rò rỉ qua redirect, URL query, logs hoặc endpoint bị chiếm.
+- Order contents could be leaked to an unauthorized third party.
+- The server could make HTTP requests into **the provider's own internal infrastructure** (SSRF).
+- Webhook infrastructure could be abused for port scanning, waking services, or traffic amplification against targets.
+- Data could leak via redirects, URL queries, logs, or hijacked endpoints.
 
-**Xác minh endpoint** thường nhằm xác nhận bên đăng ký có thể **điều khiển một hành vi được yêu cầu ở callback URL**. Nhưng phải phân biệt:
+**Endpoint verification** generally confirms the registrant **controls expected behavior at the callback URL**. Yet you must distinguish:
 
-1. **URL reachable:** Provider kết nối được tới endpoint.
-2. **Control proof:** Endpoint đáp ứng challenge đúng, chứng tỏ caller đăng ký có khả năng cấu hình endpoint đó ở mức nhất định.
-3. **Authorization:** Chủ sở hữu subscription có quyền nhận event của tenant/resource được yêu cầu.
-4. **Ongoing security:** Endpoint tiếp tục ở vùng mạng tin cậy và không bị đổi DNS/ownership hay compromise.
+1. **URL reachable:** Provider can connect to the endpoint.
+2. **Control proof:** Endpoint answers a challenge correctly, showing the registrant can configure that endpoint to some degree.
+3. **Authorization:** The subscription owner is entitled to receive events for the requested tenant/resources.
+4. **Ongoing security:** The endpoint stays in a trusted network zone without DNS/ownership takeover or compromise.
 
-**Proof of URL control không thay thế authorization và không phải xác nhận vĩnh viễn.**
+**Proof of URL control neither replaces authorization nor acts as permanent validation.**
 
-## 8. Một giao thức verification challenge minh họa
+## 8. An Illustrative Verification Challenge Protocol
 
-Một thiết kế có thể dùng **HTTPS POST challenge** không chứa dữ liệu nghiệp vụ.
+A design can use an **HTTPS POST challenge** carrying no business data.
 
-### 8.1. Chuỗi tương tác
+### 8.1. Interaction Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -369,7 +369,7 @@ sequenceDiagram
     S-->>A: status=active
 ~~~
 
-### 8.2. Request challenge
+### 8.2. Challenge Request
 
 ~~~http
 POST /integrations/orders HTTP/1.1
@@ -385,9 +385,9 @@ Webhook-Verification: challenge-v1
 }
 ~~~
 
-`challenge` là **giá trị ngẫu nhiên khó đoán, ngắn hạn**, không phải dữ liệu người dùng hoặc credential cấp quyền. Nếu dùng chung signing mechanism cho challenge, receiver phải được phân phối verifier secret/trust material trước đó.
+`challenge` is an **unpredictable, short-lived random value**, not user data or an authorization credential. If sharing the signing mechanism for challenges, the receiver must have the verifier secret/trust material beforehand.
 
-### 8.3. Response challenge
+### 8.3. Challenge Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -399,17 +399,17 @@ Cache-Control: no-store
 }
 ~~~
 
-Provider chỉ công nhận khi **giá trị challenge khớp chính xác**, probe còn hạn, subscription chưa bị thay đổi/hủy, URL vẫn phù hợp chính sách và response tới từ kết nối callback đã kiểm soát. Có thể dùng một giao thức GET/HEAD, DNS ownership proof hoặc challenge đã ký khác; đây là **ví dụ thiết kế**, không phải giao thức webhook bắt buộc.
+The provider accepts only when **the challenge value matches exactly**, the probe has not expired, the subscription was not modified/deleted, the URL still meets policy, and the response came over a controlled callback connection. Alternative protocols like GET/HEAD, DNS ownership proofs, or signed challenges exist; this is a **design example**, not a mandatory webhook standard.
 
-### 8.4. Challenge cũng tạo request outbound: phải chống SSRF
+### 8.4. Challenges Also Trigger Outbound Requests: Defend Against SSRF
 
-Việc nói “chỉ gửi challenge vô hại” **không làm outbound request trở nên vô hại**. Một HTTP POST trống hay một HTTP GET tới metadata service nội bộ vẫn có thể gây tác dụng không mong muốn.
+Saying "it only sends a harmless challenge" **does not make an outbound request harmless**. An empty HTTP POST or HTTP GET to an internal metadata service can still trigger unwanted effects.
 
-Do đó **kiểm tra URL/network phải xảy ra trước cả verification probe**, không chỉ trước delivery nghiệp vụ.
+Therefore, **URL/network checks must run before the verification probe**, not just before business deliveries.
 
-### 8.5. Retry verification có giới hạn
+### 8.5. Bounded Verification Retries
 
-API có thể cung cấp:
+The API can expose:
 
 ~~~http
 POST /v1/webhook-subscriptions/whsub_81/verification-attempts HTTP/1.1
@@ -420,103 +420,103 @@ Content-Type: application/json
 {}
 ~~~
 
-Endpoint trên là **API tùy biến minh họa**. Server phải rate-limit, ghi audit và không cho caller biến nó thành máy phát probe vô hạn tới URL của người khác. Verification thất bại nên trả **trạng thái/mã lý do an toàn** cho owner, không lộ chi tiết hạ tầng mạng nội bộ.
+This endpoint is an **illustrative custom API**. The server must rate-limit it, audit it, and prevent callers from turning it into an unlimited probe generator targeting others' URLs. Verification failures should return **safe status/reason codes** to owners without leaking internal network details.
 
-## 9. Xác thực URL ở cả cú pháp lẫn đích mạng
+## 9. Validating URLs at Both Syntax and Network Destination Layers
 
-Callback URL là đầu vào nguy hiểm vì nó khiến server **khởi tạo một kết nối HTTP outbound**.
+A callback URL is dangerous input because it causes the server to **initiate an outbound HTTP connection**.
 
-### 9.1. Kiểm tra tối thiểu
+### 9.1. Minimum Checks
 
-| Ràng buộc | Lý do |
+| Constraint | Reason |
 | --- | --- |
-| **HTTPS** bắt buộc cho production | Chống nghe lén/sửa đổi khi gửi event |
-| Hostname/domain phù hợp chính sách | Tránh endpoint vô danh hoặc vùng mạng sai |
-| Không username/password trong URL | Tránh phát tán credential qua URL/log |
-| Chỉ những port được cho phép | Giảm rủi ro SSRF/quét dịch vụ |
-| Không fragment | Fragment không gửi tới server, dễ gây nhầm contract |
-| Query string được kiểm soát | Có thể chứa token, PII và bị log |
-| Giới hạn độ dài/encoding | Tránh parser ambiguity và resource abuse |
-| Chứng chỉ TLS hợp lệ, hostname check | Chống kết nối tới endpoint giả mạo |
-| Giới hạn response và redirect | Tránh redirect tùy ý, memory exhaustion |
+| **HTTPS** mandatory in production | Prevents eavesdropping/tampering during delivery |
+| Hostname/domain matches policy | Avoids anonymous endpoints or wrong network zones |
+| No username/password in URL | Prevents leaking credentials via URLs/logs |
+| Only allowed ports | Reduces SSRF / port-scanning risk |
+| No fragment | Fragments are not sent to servers, causing contract confusion |
+| Controlled query string | May contain tokens, PII, and end up in logs |
+| Length/encoding limits | Prevents parser ambiguity and resource abuse |
+| Valid TLS certificate, hostname check | Prevents connecting to spoofed endpoints |
+| Bounded response size and redirects | Prevents arbitrary redirects and memory exhaustion |
 
-Không nên cố “lọc URL” bằng một regex đơn giản. URL parser phải xử lý **IDN/punycode, IPv4/IPv6, percent encoding, hostname normalization, userinfo, dấu chấm cuối hostname, port mặc định** và những trường hợp không thông thường.
+Never try to "filter URLs" with a naive regex. The URL parser must handle **IDN/punycode, IPv4/IPv6, percent encoding, hostname normalization, userinfo, trailing dots, default ports**, and edge cases.
 
-### 9.2. SSRF: chặn cả IP nội bộ sau DNS resolve
+### 9.2. SSRF: Block Internal IPs Even After DNS Resolution
 
-Những đích thường phải bị chặn khỏi webhook public:
+Destinations typically blocked for public webhooks:
 
 - Loopback (`127.0.0.0/8`, `::1`).
 - Private RFC 1918 (`10/8`, `172.16/12`, `192.168/16`).
 - Link-local (`169.254/16`, `fe80::/10`).
 - IPv6 unique-local (`fc00::/7`).
-- Metadata endpoints và dải địa chỉ dành riêng theo kiến trúc cloud.
-- Multicast, unspecified, địa chỉ reserved và các đích nội bộ đặc biệt khác theo policy.
+- Metadata endpoints and cloud-reserved address ranges.
+- Multicast, unspecified, reserved addresses, and other internal destinations per policy.
 
-Danh sách ví dụ **không đủ làm bộ lọc hoàn chỉnh**. Cần dùng IP/network classification đáng tin, xử lý cả địa chỉ IPv4 được biểu diễn dưới dạng IPv6-mapped và **egress network policy** ở tầng hạ tầng.
+This list is **not a complete filter by itself**. Use reliable IP/network classification, handle IPv4-mapped IPv6 addresses, and enforce **egress network policies** at the infrastructure layer.
 
-### 9.3. DNS rebinding và re-resolution
+### 9.3. DNS Rebinding and Re-Resolution
 
-Một hostname có thể phân giải:
+A hostname can resolve differently over time:
 
 ~~~text
-Khi tạo subscription: hooks.partner.example -> IP công khai
-Khi gửi delivery sau đó: hooks.partner.example -> IP nội bộ
+At subscription creation: hooks.partner.example -> public IP
+At delivery time later:   hooks.partner.example -> internal IP
 ~~~
 
-Nếu chỉ kiểm tra DNS ở thời điểm đăng ký rồi tin mãi, attacker có thể lợi dụng **DNS rebinding hoặc thay đổi DNS**.
+Checking DNS only at registration and trusting it forever lets attackers exploit **DNS rebinding or DNS changes**.
 
-Cần:
+You need to:
 
-- Resolve và **xác thực đích thực tế** trước khi kết nối, kể cả các lần retry.
-- Không để thư viện HTTP tự resolve sang IP khác **sau khi đã validate** mà không có cơ chế gắn kết/kiểm soát.
-- Nếu kết nối theo IP đã kiểm tra, vẫn giữ đúng hostname cho **TLS SNI và certificate hostname verification**.
-- Áp dụng **egress firewall/proxy** chặn mạng nội bộ ngay cả khi validation logic bị bypass.
-- Xem xét mọi bản ghi A/AAAA/CNAME và hành vi fallback địa chỉ của client.
+- Resolve and **validate the actual destination** before connecting, including on retries.
+- Prevent HTTP libraries from re-resolving to a different IP **after validation** without binding/control.
+- When connecting directly to the validated IP, preserve the proper hostname for **TLS SNI and certificate hostname verification**.
+- Enforce **egress firewalls/proxies** blocking internal networks even if application validation is bypassed.
+- Inspect all A/AAAA/CNAME records and client address-fallback behavior.
 
-**Validation tại application layer và egress policy là hai lớp bổ sung**, không thay thế cho nhau.
+**Application-layer validation and egress policies are complementary layers**, not replacements for one another.
 
-### 9.4. Không tự động theo redirect
+### 9.4. Do Not Auto-Follow Redirects
 
-Nếu callback trả:
+If a callback returns:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: http://169.254.169.254/
 ~~~
 
-sender **không nên tự động follow**. Ngay cả redirect sang một domain công khai khác cũng có thể làm chữ ký, quyền sở hữu và nơi nhận dữ liệu thay đổi.
+the sender **must not auto-follow**. Even redirecting to another public domain changes signatures, ownership, and data recipients.
 
-Một chính sách đơn giản là **không follow bất kỳ 3xx nào cho webhook**, coi 3xx là delivery không được xác nhận theo contract. Nếu thực sự hỗ trợ redirect, phải tái xác minh toàn bộ URL, host, IP, TLS và giới hạn chain; nhưng mô hình này phức tạp và thường không cần thiết.
+A simple policy is **never follow any 3xx for webhooks**, treating 3xx as an unacknowledged delivery per contract. If redirects are truly supported, you must re-validate the entire URL, host, IP, TLS, and chain length; however, that is complex and rarely needed.
 
-### 9.5. HTTPS không giải quyết toàn bộ rủi ro
+### 9.5. HTTPS Does Not Eliminate All Risk
 
-HTTPS bảo vệ **kênh**, không bảo đảm tenant có quyền nhận event, không ngăn một endpoint đã được verify nhưng bị compromise, và không tự chặn SSRF đến một HTTPS service nội bộ.
+HTTPS protects the **transport channel**, not whether the tenant is allowed to receive events; it does not protect an already-verified yet compromised endpoint, and it does not stop SSRF to an internal HTTPS service.
 
-## 10. Verify endpoint không có nghĩa đăng ký hợp lệ về quyền dữ liệu
+## 10. Verifying an Endpoint Does Not Mean the Data Subscription Is Authorized
 
-Giả sử người dùng của Tenant A kiểm soát hoàn toàn `https://hooks.a.example` và vượt challenge. Họ vẫn **không** được đăng ký `order.paid` của Tenant B.
+Suppose a Tenant A user fully controls `https://hooks.a.example` and passes the challenge. They still **must not** subscribe to Tenant B's `order.paid` events.
 
-Phải kiểm tra độc lập:
+Verify independently:
 
-1. Caller có quyền `webhooks:manage` trong tenant.
-2. Event type có được cấp cho caller/plan hay không.
-3. Filter nằm trong phạm vi tài nguyên caller được phép.
-4. Endpoint vượt verification và network policy.
-5. Signing credential được cấp đúng subscription.
-6. Quota và security policy không bị vi phạm.
+1. Caller has `webhooks:manage` permission within the tenant.
+2. Event types are granted to the caller/plan.
+3. Filters stay within the caller's authorized resource scope.
+4. Endpoint passes verification and network policy.
+5. Signing credential is issued for that specific subscription.
+6. Quotas and security policies are not violated.
 
-**Cần cả “đúng người đăng ký” lẫn “đúng endpoint”**. Việc một URL có thể echo challenge không chứng minh rằng nó được phép nhận dữ liệu của bất kỳ tenant nào.
+**Both "authorized subscriber" and "valid endpoint" are required.** A URL echoing a challenge never proves it is authorized to receive any tenant's data.
 
-### 10.1. Callback bị chuyển quyền sở hữu sau verification
+### 10.1. Callback Ownership Changes After Verification
 
-Domain có thể đổi chủ, DNS có thể bị sửa, server có thể bị xâm nhập. Một subscription `active` vì đã verify hôm qua không có nghĩa endpoint luôn an toàn về sau.
+Domains can change hands, DNS can be altered, servers can be compromised. A subscription `active` because it verified yesterday does not guarantee future safety.
 
-Những thay đổi như **callback URL đổi, chứng chỉ/trust bất thường, security incident, chủ sở hữu credential thay đổi** có thể yêu cầu re-verification hoặc pause. Mức độ giám sát phải được xác định theo độ nhạy event và môi trường.
+Events such as **callback URL changes, anomalous certificates/trust, security incidents, or credential owner changes** may require re-verification or pausing. Monitoring depth depends on event sensitivity and environment.
 
-## 11. Truy vấn, cập nhật và tránh mất thay đổi subscription
+## 11. Querying, Updating, and Avoiding Lost Updates on Subscriptions
 
-### 11.1. GET subscription metadata
+### 11.1. GET Subscription Metadata
 
 ~~~http
 GET /v1/webhook-subscriptions/whsub_81 HTTP/1.1
@@ -539,9 +539,9 @@ Cache-Control: no-store
 }
 ~~~
 
-**Không trả signing secret trong GET.** Metadata có thể bao gồm `signingKeyId` và ngày rotation, nhưng chỉ cho owner có quyền phù hợp.
+**Never return signing secrets in GET.** Metadata may include `signingKeyId` and rotation timestamps, restricted to authorized owners.
 
-### 11.2. PATCH subscription với concurrency control
+### 11.2. PATCH Subscription With Concurrency Control
 
 ~~~http
 PATCH /v1/webhook-subscriptions/whsub_81 HTTP/1.1
@@ -555,7 +555,7 @@ If-Match: "whsub-81-v3"
 }
 ~~~
 
-Nếu server chấp nhận:
+If accepted:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -570,44 +570,44 @@ ETag: "whsub-81-v4"
 }
 ~~~
 
-Nếu một quản trị viên khác đã thay đổi subscription từ revision 3 sang revision 4, server có thể trả **412 Precondition Failed**. `If-Match` tránh hai admin vô tình ghi đè thay đổi của nhau.
+If another admin already updated the subscription from revision 3 to 4, the server can return **412 Precondition Failed**. `If-Match` prevents two admins from accidentally overwriting each other's changes.
 
-### 11.3. Thay event types phải xét dữ liệu đã queue
+### 11.3. Changing Event Types Must Account for Already-Queued Data
 
-Nếu từ `["order.paid","order.cancelled"]` đổi thành `["order.paid"]`, cần công bố:
+When changing `["order.paid","order.cancelled"]` to `["order.paid"]`, publish:
 
-- Những `order.cancelled` đã được đưa vào delivery queue trước lúc sửa có còn được gửi không?
-- Chỉ các event **phát sinh sau revision mới** mới chịu filter mới?
-- Các delivery đang retry có bị hủy hay vẫn dùng cấu hình khi tạo?
-- Có yêu cầu lại quyền nếu thêm event nhạy cảm không?
+- Will `order.cancelled` events already placed in the delivery queue still be sent?
+- Do only events **occurring after the new revision** apply the new filter?
+- Are retrying deliveries cancelled or kept on their creation config?
+- Are permissions re-checked if sensitive events are added?
 
-Một chính sách dễ đối soát là **lưu subscription revision và filter decision tại thời điểm tạo delivery**. Nếu cần hủy cả backlog, hãy cung cấp thao tác rõ, không lặng lẽ dùng filter mới để viết lại quá khứ.
+An easily reconcilable policy is **persisting the subscription revision and filter decision when creating the delivery**. If backlog cancellation is needed, provide an explicit operation rather than silently rewriting the past with new filters.
 
-## 12. Đổi callback URL: không phải chỉ sửa một trường text
+## 12. Changing Callback URLs: Not Just Editing a Text Field
 
-Callback URL là **ranh giới phân phối dữ liệu**, thay đổi nó có thể chuyển sự kiện sang một hệ thống khác.
+A callback URL is a **data distribution boundary**; changing it can redirect events to an entirely different system.
 
-### 12.1. Quy trình an toàn
+### 12.1. Safe Workflow
 
-1. Caller có quyền quản lý subscription và quyền đổi endpoint.
-2. Server kiểm tra URL mới theo policy và egress restrictions.
-3. Tạo **candidate endpoint** hoặc chuyển subscription sang `pending_verification`.
-4. **Không gửi event nghiệp vụ tới URL mới chưa verified**.
-5. Gửi challenge tới URL mới, validate response và timeout.
-6. Chỉ khi xác minh thành công mới kích hoạt URL mới.
-7. Định nghĩa rõ cách xử lý pending deliveries và URL cũ.
-8. Ghi audit đổi endpoint, không lưu secret hoặc raw sensitive payload.
+1. Caller has permission to manage the subscription and change endpoints.
+2. Server validates the new URL against policy and egress restrictions.
+3. Create a **candidate endpoint** or move the subscription to `pending_verification`.
+4. **Never send business events to an unverified new URL.**
+5. Send challenge to the new URL, validating response and timeout.
+6. Only upon successful verification activate the new URL.
+7. Explicitly define how pending deliveries and the old URL are handled.
+8. Audit the endpoint change without logging secrets or raw sensitive payloads.
 
-### 12.2. Hai lựa chọn vận hành
+### 12.2. Two Operational Options
 
-| Cách đổi | Lợi ích | Rủi ro/điều kiện |
+| Approach | Benefit | Risks / Conditions |
 | --- | --- | --- |
-| **Pause delivery trong lúc verify URL mới** | Không gửi dữ liệu ra đích chưa xác minh; đơn giản về bảo mật | Có backlog, cần retention và SLA recovery |
-| **Giữ URL cũ đang active tới lúc đổi nguyên tử** | Ít gián đoạn | Không phù hợp nếu URL cũ đã bị compromise; phải quy định rõ deliveries đang chạy |
+| **Pause delivery while verifying new URL** | Never sends data to unverified destination; simpler security | Builds backlog; needs retention and recovery SLA |
+| **Keep old URL active until atomic swap** | Minimal disruption | Unsuitable if old URL is compromised; must specify in-flight deliveries |
 
-Không có một lựa chọn đúng cho mọi sự cố. **Nếu đổi URL vì nghi ngờ đích cũ bị chiếm, tiếp tục gửi tới đích cũ để duy trì uptime có thể không an toàn.**
+No single option fits every incident. **If changing the URL due to suspected compromise of the old destination, continuing delivery there for uptime is unsafe.**
 
-### 12.3. Ví dụ trạng thái chờ URL mới
+### 12.3. Example Waiting for New URL Verification
 
 ~~~http
 PATCH /v1/webhook-subscriptions/whsub_81 HTTP/1.1
@@ -632,22 +632,22 @@ ETag: "whsub-81-v5"
 }
 ~~~
 
-Đây là **chính sách minh họa**: hệ thống chủ động ngừng delivery từ lúc đổi endpoint cho đến khi verify URL mới. Nếu chọn cách staging candidate URL, schema và status phải mô tả rõ URL nào hiện active, URL nào pending.
+This is an **illustrative policy**: the system actively pauses delivery from the endpoint change until the new URL verifies. If staging a candidate URL instead, schemas and statuses must clearly distinguish the currently active URL from the pending URL.
 
-### 12.4. In-flight delivery không biến mất chỉ vì PATCH
+### 12.4. In-Flight Deliveries Do Not Vanish Because of a PATCH
 
-Một HTTP delivery tới URL cũ có thể đang chạy khi subscription được sửa. Cần định nghĩa:
+An HTTP delivery to the old URL may already be in flight when the subscription is updated. Define:
 
-- Dùng subscription revision đã gắn với attempt hay revision mới nhất?
-- Có hủy request đang mở không?
-- Nếu URL cũ bị compromise, có cơ chế khẩn cấp **disable and revoke signing secret** không?
-- Cần làm gì với những attempt đã gửi body mà chưa nhận ACK?
+- Use the subscription revision bound to the attempt or the latest revision?
+- Abort open requests?
+- If the old URL is compromised, is there an emergency **disable and revoke signing secret** mechanism?
+- What happens to attempts whose body was already sent without an ACK?
 
-**Không hứa rằng PATCH URL ngay lập tức thu hồi mọi byte đã gửi trên network.**
+**Never promise that PATCHing a URL instantaneously recalls bytes already sent over the network.**
 
-## 13. Pause, resume, disable và delete
+## 13. Pause, Resume, Disable, and Delete
 
-### 13.1. Pause do subscriber yêu cầu
+### 13.1. Subscriber-Requested Pause
 
 ~~~http
 POST /v1/webhook-subscriptions/whsub_81/pause HTTP/1.1
@@ -663,22 +663,22 @@ Content-Type: application/json
 {"id":"whsub_81","status":"paused"}
 ~~~
 
-Đây là **endpoint action minh họa**, không phải bắt buộc của HTTP. Một API có thể dùng PATCH với `status` nếu quy tắc chuyển trạng thái vẫn được thực thi chặt chẽ.
+This is an **illustrative action endpoint**, not mandated by HTTP. An API may use PATCH on `status` if transition rules remain strictly enforced.
 
-### 13.2. Resume phải kiểm tra điều kiện
+### 13.2. Resume Must Check Preconditions
 
-Resume không nên chỉ là `status = "active"` trong database. Server cần kiểm tra:
+Resume must not simply set `status = "active"` in the database. The server should check:
 
-- Caller vẫn có quyền nhận event.
-- Endpoint hiện có còn phù hợp URL/network policy.
-- Challenge/verification còn được coi là hợp lệ theo chính sách.
-- Subscription không bị **security-disabled**.
-- Signing material và event version còn dùng được.
-- Backlog có thể khôi phục trong retention không.
+- Caller still holds event permissions.
+- Current endpoint still passes URL/network policies.
+- Challenge/verification remains valid per policy.
+- Subscription is not **security-disabled**.
+- Signing material and event version remain usable.
+- Backlog can recover within retention.
 
-### 13.3. Provider disable vì lỗi lâu dài
+### 13.3. Provider Disables Due to Persistent Failures
 
-Ví dụ một endpoint liên tục trả 401 hoặc 404, hoặc TLS certificate hết hạn. Provider có thể chuyển `active → disabled` sau ngưỡng chính sách:
+For instance, an endpoint repeatedly returns 401 or 404, or its TLS certificate expires. The provider can transition `active → disabled` after a policy threshold:
 
 ~~~json
 {
@@ -689,9 +689,9 @@ Ví dụ một endpoint liên tục trả 401 hoặc 404, hoặc TLS certificate
 }
 ~~~
 
-Không tự động coi mọi 401/404 là sai URL vĩnh viễn ngay sau **một attempt**; mạng/proxy/deployment có thể tạm lỗi. Ngưỡng disable và loại lỗi terminal phải được tài liệu hóa.
+Do not automatically treat any 401/404 as a permanently wrong URL after **a single attempt**; networks, proxies, or deployments may blip briefly. Disable thresholds and terminal error types must be documented.
 
-### 13.4. Delete không bắt buộc xóa lịch sử kiểm toán ngay
+### 13.4. Delete Does Not Require Immediate Audit History Erasure
 
 ~~~http
 DELETE /v1/webhook-subscriptions/whsub_81 HTTP/1.1
@@ -701,26 +701,26 @@ Authorization: Bearer <redacted>
 HTTP/1.1 204 No Content
 ~~~
 
-Việc xóa cần ngừng tạo delivery mới; pending/in-flight attempts, retention, report và audit phải theo chính sách. Provider có thể giữ **tombstone metadata** để chống trùng hoặc phục vụ đối soát, không cần giữ secret không còn sử dụng.
+Deletion should stop creating new deliveries; pending/in-flight attempts, retention, reporting, and audits must follow policy. Providers may keep **tombstone metadata** to prevent collisions or aid reconciliation without retaining unused secrets.
 
-Lần DELETE lặp có thể trả 204 hoặc 404 theo contract. Không bắt buộc response giống hệt để DELETE có intended effect lũy đẳng.
+Repeated DELETEs may return 204 or 404 per contract. Identical response codes are not required for DELETE to have an idempotent intended effect.
 
-## 14. Đăng ký webhook gắn với một cơ chế xác thực delivery
+## 14. Webhook Subscriptions Pair With Delivery Authentication
 
-Khi provider POST event tới callback, receiver cần phân biệt request **thực sự do provider gửi** với request giả mạo từ Internet.
+When a provider POSTs events to a callback, the receiver must distinguish **legitimate provider requests** from internet spoofs.
 
-Những phương án có thể dùng:
+Available mechanisms:
 
-- **HMAC signature:** Provider và receiver chia sẻ một signing secret; provider ký các byte đã định và receiver tự xác minh.
-- **Asymmetric signature:** Provider ký bằng private key; receiver lấy public key từ trust source được cấu hình tin cậy.
-- **mTLS:** Hai phía xác thực danh tính ở tầng TLS nếu hạ tầng và routing hỗ trợ.
-- **Authentication bổ sung:** Các dạng token hoặc credential do hai bên thỏa thuận; cần cân nhắc expiry, rotation và khả năng rò rỉ.
+- **HMAC signature:** Provider and receiver share a signing secret; provider signs defined bytes and receiver verifies.
+- **Asymmetric signature:** Provider signs with a private key; receiver obtains the public key from a trusted configured source.
+- **mTLS:** Both sides authenticate at the TLS layer if infrastructure and routing support it.
+- **Additional authentication:** Mutually agreed tokens/credentials; consider expiry, rotation, and leakage risks.
 
-**Không có cơ chế nào được bảo đảm chỉ nhờ việc request đến một URL bí mật.** Callback URL không nên được coi là credential; URL có thể xuất hiện trong deployment config, logs hoặc monitoring.
+**No security is guaranteed merely by delivering to a "secret URL."** Callback URLs must never be treated as credentials; URLs show up in deployment configs, logs, and monitoring.
 
-### 14.1. HMAC signature là mô hình dễ hiểu để bắt đầu
+### 14.1. HMAC Signatures Are an Accessible Starting Model
 
-Giả sử mỗi subscription có một signing secret riêng `S_81` mà chỉ provider và receiver được phép sở hữu. Với body là các **raw bytes chính xác đã gửi**, provider tính:
+Suppose each subscription has its own signing secret `S_81` held solely by provider and receiver. Given the exact **raw body bytes** sent, the provider computes:
 
 ~~~text
 canonicalPrefix =
@@ -737,9 +737,9 @@ signature = HMAC_SHA256(signingSecret, messageBytes)
 headerValue = "v1=" + HEX(signature)
 ~~~
 
-Đây là **định dạng ký do bài học tự định nghĩa**, không phải chuẩn webhook chung. Việc dùng `\n` làm dấu phân cách chỉ an toàn khi các trường được **validate chặt** và có canonicalization không mơ hồ; một hệ thống production có thể dùng length-prefix hoặc giao thức ký được chuẩn hóa phù hợp.
+This is a **lesson-defined signing format**, not a universal webhook standard. Using `\n` as a delimiter is safe only when fields are **strictly validated** with unambiguous canonicalization; production systems may use length-prefixing or standardized signing protocols.
 
-### 14.2. Delivery request có chữ ký
+### 14.2. Signed Delivery Request
 
 ~~~http
 POST /integrations/orders HTTP/1.1
@@ -765,19 +765,19 @@ Webhook-Signature: v1=<hex-hmac-redacted>
 }
 ~~~
 
-Tất cả header `Webhook-*` ở đây là **quy ước của API minh họa**, không phải header mặc định của HTTP. Nếu áp dụng cần công bố chính xác cú pháp, cách ký, encoding, thứ tự field và phiên bản thuật toán.
+All `Webhook-*` headers here are **illustrative API conventions**, not default HTTP headers. If adopted, publish exact syntax, signing recipe, encoding, field ordering, and algorithm version.
 
-### 14.3. Chữ ký cần bao phủ metadata quan trọng
+### 14.3. Signatures Must Cover Critical Metadata
 
-Nếu server ký body nhưng để `Webhook-Subscription-Id`, `Webhook-Event-Id` hay `Webhook-Delivery-Id` không được bảo vệ, attacker có thể sửa các header đó mà vẫn giữ nguyên chữ ký của body. Cần ký metadata cần thiết hoặc ràng buộc bằng cơ chế trust riêng.
+If the server signs the body yet leaves `Webhook-Subscription-Id`, `Webhook-Event-Id`, or `Webhook-Delivery-Id` unprotected, attackers can tamper with those headers while keeping the body signature valid. Sign essential metadata or bind it via a separate trust mechanism.
 
-`keyId` có thể giúp chọn verifier key, nhưng receiver phải tra `keyId` trong **danh sách key tin cậy của đúng subscription**, không cho header tự chỉ tới một URL public key do attacker kiểm soát.
+`keyId` can help select a verifier key, but the receiver must look up `keyId` inside the **trusted key list for that exact subscription**, never letting a header point to an attacker-controlled public key URL.
 
-## 15. Receiver kiểm tra chữ ký trước khi tin nội dung
+## 15. Receivers Verify Signatures Before Trusting Content
 
-Một callback có thể nhận JSON hợp lệ và vẫn là request giả mạo.
+A callback can receive valid JSON that is still a forged request.
 
-### 15.1. Quy trình verification
+### 15.1. Verification Flow
 
 ~~~text
 receive HTTP POST with rawBodyBytes and webhook headers
@@ -806,45 +806,45 @@ durablyRecordEventAndInboxDedup(subscriptionId, deliveryId, event)
 return 204
 ~~~
 
-Đây là **pseudocode**, chưa bao gồm tất cả tình huống lỗi và transaction. Cần thiết kế cơ chế **atomic insert/unique constraint** cho inbox record và công việc xử lý, không làm `alreadyHas` rồi mới lưu theo hai bước dễ race.
+This is **pseudocode**, omitting full error handling and transactions. Implement **atomic insert / unique constraints** for the inbox record and processing job rather than a race-prone two-step `alreadyHas` then write.
 
-### 15.2. Tại sao phải dùng raw body bytes?
+### 15.2. Why Must Raw Body Bytes Be Used?
 
-Nếu receiver parse JSON rồi serialize lại trước khi tính HMAC, có thể thay:
+If the receiver parses JSON and re-serializes it before computing HMAC, it may alter:
 
-- Thứ tự key trong object.
-- Whitespace và newline.
-- Cách escape Unicode.
-- Định dạng số.
-- Chuẩn hóa line ending.
+- Object key ordering.
+- Whitespace and newlines.
+- Unicode escaping.
+- Number formatting.
+- Line-ending normalization.
 
-Ngay cả khi JSON vẫn có cùng nghĩa, **dãy byte ký đã thay đổi**. Với giao thức trên, receiver tính HMAC trên **byte body chính xác nhận được**, trước khi bất kỳ middleware nào sửa payload.
+Even with identical JSON semantics, **the signed byte sequence changed**. Under this protocol, receivers compute HMAC on the **exact raw body bytes received**, before any middleware mutates the payload.
 
-### 15.3. Thời gian giúp hạn chế replay nhưng chưa đủ
+### 15.3. Timestamps Limit Replay, Yet Are Not Enough
 
-Receiver có thể yêu cầu `Webhook-Timestamp` nằm trong cửa sổ ±5 phút theo đồng hồ tin cậy. Đây là **ví dụ chính sách**, không phải quy tắc bắt buộc mọi webhook.
+Receivers may require `Webhook-Timestamp` within a ±5-minute window against a trusted clock. This is an **example policy**, not mandatory for all webhooks.
 
-Tuy nhiên, attacker lấy được một request có chữ ký hợp lệ **vẫn có thể phát lại trong 5 phút**. Vì vậy phải kết hợp:
+However, an attacker intercepting a validly signed request **can still replay it within 5 minutes**. Therefore combine:
 
 - Signature verification.
-- Timestamp window và đồng bộ đồng hồ.
-- **Persistent deduplication** theo delivery/event identity thích hợp.
-- Authorization/tenant scope phù hợp.
-- Rate limits và body limits.
+- Timestamp window and clock synchronization.
+- **Persistent deduplication** by appropriate delivery/event identity.
+- Proper authorization/tenant scoping.
+- Rate limits and body size limits.
 
-Một retry thật có thể đến sau vài giờ; provider cần **ký lại attempt với timestamp mới** theo hợp đồng. Không bắt receiver chấp nhận timestamp cũ quá hạn chỉ để retry hoạt động.
+A legitimate retry can arrive hours later; providers must **re-sign attempts with fresh timestamps** per contract. Never force receivers to accept stale timestamps just so retries work.
 
-### 15.4. Signature không mã hóa payload
+### 15.4. Signatures Do Not Encrypt Payloads
 
-HMAC xác minh **tính toàn vẹn và người sở hữu secret ký**, nhưng **không làm body bí mật**. HTTPS/TLS vẫn cần thiết để bảo vệ dữ liệu truyền qua network.
+HMAC verifies **integrity and possession of the signing secret**, yet **does not make the body confidential**. HTTPS/TLS remains necessary to protect data in transit.
 
-Việc có chữ ký hợp lệ cũng không có nghĩa sự kiện mô tả một hành động đã được consumer phê duyệt; nó chỉ cho biết thông điệp đến từ sender được tin cậy theo khóa và policy đã cấu hình.
+Nor does a valid signature mean the event describes a consumer-approved action; it only proves the message came from a trusted sender under configured keys and policies.
 
-## 16. Luân chuyển signing secret không gián đoạn
+## 16. Zero-Downtime Signing Secret Rotation
 
-Webhook secret có thể bị lộ, hết hạn hoặc phải đổi định kỳ. Không nên dùng cùng một secret cho mọi tenant và subscription nếu có thể tránh.
+Webhook secrets can leak, expire, or require periodic rotation. Avoid sharing a single secret across all tenants and subscriptions whenever possible.
 
-### 16.1. Rotation có overlap
+### 16.1. Overlapping Rotation
 
 ~~~mermaid
 sequenceDiagram
@@ -853,36 +853,36 @@ sequenceDiagram
     participant M as Partner Secret Manager
     participant R as Callback Receiver
     A->>P: Request signing-key rotation
-    P-->>A: Key ID mới + secret qua kênh bảo vệ
-    A->>M: Lưu secret mới
-    M-->>R: Receiver nhận secret mới
-    Note over P,R: Chấp nhận key cũ và mới trong overlap có hạn
-    P->>R: Gửi event ký bằng key mới
+    P-->>A: New Key ID + secret over protected channel
+    A->>M: Store new secret
+    M-->>R: Receiver gets new secret
+    Note over P,R: Accept both old and new keys during bounded overlap
+    P->>R: Send event signed with new key
     R-->>P: 204 ACK
-    A->>P: Xác nhận migration
-    P->>P: Ngừng dùng/revoke key cũ theo policy
+    A->>P: Confirm migration
+    P->>P: Deprecate/revoke old key per policy
 ~~~
 
-Một chính sách ví dụ:
+An example policy:
 
-1. Tạo `wk_new`, chưa thu hồi `wk_old`.
-2. Phân phối key mới an toàn cho receiver.
-3. Cho receiver kiểm tra chữ ký dùng **cả key cũ và key mới** trong cửa sổ giới hạn.
-4. Provider chuyển các attempt mới sang ký bằng `wk_new`.
-5. Theo dõi tỷ lệ xác minh và ACK; kiểm tra worker/region dự phòng.
-6. Thu hồi `wk_old` và dọn khỏi runtime/config theo policy.
+1. Create `wk_new` without revoking `wk_old`.
+2. Securely distribute the new key to the receiver.
+3. Allow the receiver to verify signatures using **both old and new keys** during a bounded window.
+4. Provider switches new attempts to sign with `wk_new`.
+5. Monitor verification and ACK rates; check backup workers/regions.
+6. Revoke `wk_old` and purge it from runtime/configs per policy.
 
-Nếu secret cũ đã bị compromise, **không kéo dài overlap chỉ để giữ uptime**. Có thể cần revoke khẩn cấp, pause subscription và thực hiện quy trình khôi phục an toàn.
+If the old secret was compromised, **never extend the overlap window just for uptime**. Emergency revocation, pausing the subscription, and safe recovery may be necessary.
 
-### 16.2. Đổi secret là operation khác đổi URL
+### 16.2. Secret Rotation Differs From URL Change
 
-**Secret rotation** có thể không cần verify lại callback URL nếu địa chỉ không đổi và chính sách cho phép; ngược lại, **đổi callback URL** thường cần chứng minh quyền kiểm soát đích mới.
+**Secret rotation** might not require re-verifying the callback URL if the address has not changed and policy allows; conversely, **changing the callback URL** usually requires proving control over the new destination.
 
-Tuy nhiên, khi nghi ngờ ownership của domain thay đổi, việc chỉ rotate secret **không đủ**, vì secret mới vẫn sẽ được gửi gián tiếp qua events tới endpoint không còn tin cậy.
+However, if domain ownership takeover is suspected, rotating the secret alone **is insufficient**, because the new secret would still indirectly authenticate events sent to an untrusted endpoint.
 
-### 16.3. Không trả secret qua GET hoặc audit log
+### 16.3. Never Return Secrets via GET or Audit Logs
 
-API quản trị có thể trả:
+The management API can return:
 
 ~~~json
 {
@@ -894,30 +894,30 @@ API quản trị có thể trả:
 }
 ~~~
 
-Không trả secret thô, không lưu trong `reason`, `description`, telemetry hoặc export. Nếu receiver làm mất secret, cần rotation/reissue theo policy thay vì một GET công khai để xem lại.
+Never return raw secrets, nor store them in `reason`, `description`, telemetry, or exports. If a receiver loses its secret, rotate/reissue per policy instead of offering a public GET to view it again.
 
-## 17. Delivery contract: acknowledgment có nghĩa gì?
+## 17. Delivery Contract: What Does Acknowledgment Mean?
 
-Provider cần quy định HTTP response nào được coi là **đã nhận** một delivery.
+The provider must specify which HTTP responses count as **received** for a delivery.
 
-Ví dụ contract đơn giản:
+Simple example contract:
 
-| Callback response | Ý nghĩa đối với provider | Hành vi điển hình |
+| Callback Response | Meaning to Provider | Typical Behavior |
 | --- | --- | --- |
-| **200/201/202/204**, hoặc các 2xx được chấp nhận | Receiver đã **acknowledge request** | Đánh dấu delivered, không retry attempt cùng delivery |
-| **400/422** | Payload bị từ chối do định dạng/semantics | Có thể terminal hoặc DLQ, theo chính sách |
-| **401/403** | Vấn đề xác thực, quyền hoặc cấu hình receiver | Có thể cảnh báo và disable sau ngưỡng; không giả định retry mãi |
-| **404/410** | Callback path không tồn tại hoặc không còn được dùng | Có thể terminal/disable theo policy |
-| **408/425/429** | Receiver chưa sẵn sàng hoặc giới hạn | Retry có giới hạn nếu contract cho phép |
-| **500/502/503/504** | Lỗi tạm thời phía receiver/gateway | Retry có giới hạn |
-| **3xx** | Callback đề nghị redirect | Thường **không follow**; xử lý theo failure policy |
-| **Network timeout/TLS error** | Không nhận ACK hợp lệ | Retry hoặc đối soát, kết quả có thể bất định |
+| **200/201/202/204**, or accepted 2xx | Receiver **acknowledged the request** | Mark delivered, stop retrying that delivery |
+| **400/422** | Payload rejected for format/semantics | Possibly terminal or DLQ, per policy |
+| **401/403** | Receiver auth, permission, or config issue | Alert and possibly disable after threshold; do not retry forever |
+| **404/410** | Callback path missing or retired | Possibly terminal/disable per policy |
+| **408/425/429** | Receiver unready or rate-limiting | Bounded retry if contract allows |
+| **500/502/503/504** | Transient receiver/gateway failure | Bounded retry |
+| **3xx** | Callback suggests redirect | Usually **do not follow**; treat per failure policy |
+| **Network timeout / TLS error** | No valid ACK received | Retry or reconcile; outcome uncertain |
 
-**Bảng là một chính sách minh họa, không phải tiêu chuẩn duy nhất.** Một provider có thể chọn coi mọi non-2xx là retryable trong thời hạn; chính sách khác dừng ở 4xx. Điều quan trọng là **công bố rõ**, đồng thời không gây retry storm hoặc gửi mãi tới endpoint không hợp lệ.
+**This table is an illustrative policy, not the sole standard.** One provider may treat all non-2xx as retryable within its window; another stops on 4xx. What matters is **publishing explicitly** while preventing retry storms or endless sends to broken endpoints.
 
-### 17.1. 2xx là ACK nhận delivery, không nhất thiết là business success
+### 17.1. 2xx Is Delivery ACK, Not Necessarily Business Success
 
-Receiver có thể trả:
+The receiver may return:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -926,13 +926,13 @@ Content-Type: application/json
 {"ingestionId":"ing_91"}
 ~~~
 
-Điều này có thể có nghĩa receiver đã lưu công việc để xử lý sau, **không phải order đã được đồng bộ xong** trong database downstream.
+This can mean the receiver stored the work for later processing, **not that the order is already synced** in downstream databases.
 
-Với provider, delivery có thể được đánh dấu **acknowledged**. Với subscriber, xử lý nghiệp vụ còn diễn ra trong queue/worker riêng. Không dùng cùng một trường `success` để mô tả hai mức cam kết.
+To the provider, delivery is marked **acknowledged**. To the subscriber, business processing continues inside a separate queue/worker. Never use one `success` flag to describe both commitment levels.
 
-### 17.2. ACK sớm nhưng phải durable theo nhu cầu
+### 17.2. ACK Quickly, Yet Durably as Required
 
-Flow khuyến nghị cho event quan trọng:
+Recommended flow for important events:
 
 ~~~mermaid
 sequenceDiagram
@@ -950,21 +950,21 @@ sequenceDiagram
     W->>Q: Commit processed result
 ~~~
 
-Nếu receiver trả **204 trước khi lưu bền vững**, rồi process crash, provider sẽ tin delivery đã hoàn tất và có thể **không gửi lại**. Đây là một hình thức mất dữ liệu dù HTTP response hợp lệ.
+If the receiver returns **204 before durably saving**, and then crashes, the provider considers delivery finished and **will not resend**. That is real data loss despite a valid HTTP response.
 
-Nếu receiver **đã lưu bền vững nhưng ACK bị mất**, provider có thể retry: inbox/dedup giúp không xử lý business event lần hai.
+If the receiver **persisted durably yet the ACK was lost**, the provider may retry: inbox/dedup prevents executing the business event twice.
 
-### 17.3. Đừng chờ xử lý nghiệp vụ dài trong HTTP callback
+### 17.3. Do Not Hold HTTP Callbacks Open for Long Business Processing
 
-Webhook thường có một **response timeout ngắn** để bảo vệ worker của provider. Nếu receiver giữ kết nối 30 giây để chạy báo cáo, provider có thể timeout, retry và tạo áp lực chồng lên receiver.
+Webhooks typically have a **short response timeout** to protect provider workers. If a receiver holds the connection for 30 seconds running a report, the provider may time out, retry, and compound load on the receiver.
 
-Nên xác minh nhanh, **persist**, trả ACK rồi làm nghiệp vụ bất đồng bộ. Ngoại lệ phải được thỏa thuận bằng timeout và tải phù hợp, không giả định provider sẽ chờ mãi.
+Verify quickly, **persist**, return ACK, and execute business work asynchronously. Exceptions require explicit agreement on timeouts and load rather than assuming providers wait forever.
 
-## 18. At-least-once delivery, duplicates và ordering
+## 18. At-Least-Once Delivery, Duplicates, and Ordering
 
-Hệ thống webhook thực tế thường chọn **at-least-once delivery trong cửa sổ retry/retention được công bố**.
+Production webhook systems typically choose **at-least-once delivery within a published retry/retention window**.
 
-### 18.1. Vì sao có duplicates?
+### 18.1. Why Do Duplicates Happen?
 
 ~~~text
 Provider -> Receiver: POST evt_01
@@ -975,40 +975,40 @@ Provider: no ACK => retry evt_01
 Receiver: receives evt_01 again
 ~~~
 
-Provider không thể biết receiver đã commit nếu ACK không đến. Retry là hợp lý để tránh mất delivery, nhưng tạo **khả năng trùng**.
+The provider cannot know whether the receiver committed if the ACK never arrives. Retrying avoids lost deliveries, at the cost of **possible duplicates**.
 
-### 18.2. Delivery stable IDs
+### 18.2. Delivery Stable IDs
 
-Một hợp đồng nhất quán có thể công bố:
+A consistent contract can publish:
 
 ~~~text
-eventId:       evt_01   (cùng business event qua subscriptions)
+eventId:       evt_01   (same business event across subscriptions)
 subscriptionId: whsub_81
-deliveryId:    whdel_91 (ổn định qua retry cùng subscription)
+deliveryId:    whdel_91 (stable across retries for same subscription)
 attemptId:     attempt_1 -> attempt_2 -> attempt_3
 ~~~
 
-Receiver dedup theo **`(subscriptionId, deliveryId)`** nếu mục tiêu là xử lý một delivery một lần. Nếu cùng business event đến qua nhiều subscription và chỉ được xử lý một lần toàn nghiệp vụ, dedup theo **`(business scope, eventId)`** hoặc version thích hợp, nhưng phải xét liệu **hai subscription có chủ đích khác nhau** cần xử lý riêng không.
+Receivers deduplicate by **`(subscriptionId, deliveryId)`** if the goal is processing one delivery once. If the same business event arrives via multiple subscriptions and must execute only once globally, deduplicate by **`(business scope, eventId)`** or version, though check whether **two intentionally separate subscriptions** need independent handling.
 
-### 18.3. Ordering không mặc nhiên được bảo đảm
+### 18.3. Ordering Is Not Guaranteed by Default
 
-Hai sự kiện:
+Two events:
 
 ~~~text
 evt_01: order.created (v1)
 evt_02: order.paid    (v2)
 ~~~
 
-có thể đến receiver theo thứ tự **evt_02 rồi evt_01** vì retry, fan-out worker hoặc network. Không suy từ `occurredAt` rằng delivery sẽ đến tuần tự.
+can reach the receiver as **evt_02 then evt_01** due to retries, fan-out workers, or networks. Never infer sequential arrival from `occurredAt`.
 
-Nếu ordering quan trọng:
+If ordering matters:
 
-- Đưa **aggregate ID và resource version/sequence** vào event.
-- Consumer áp dụng cập nhật theo version, bỏ qua event cũ hoặc lưu chờ xử lý.
-- Provider có thể hỗ trợ ordering per aggregate/partition, nhưng cần công bố scope và giới hạn throughput.
-- Chấp nhận rằng **global total order** trên mọi tenant/resource có thể tốn kém hoặc không khả thi.
+- Include **aggregate ID and resource version/sequence** in events.
+- Consumers apply updates by version, ignoring stale events or buffering pending ones.
+- Providers may support per-aggregate/partition ordering, publishing scope and throughput trade-offs.
+- Accept that **global total order** across all tenants/resources is costly or infeasible.
 
-### 18.4. Inbox pattern phía receiver
+### 18.4. Receiver-Side Inbox Pattern
 
 ~~~text
 transaction:
@@ -1022,79 +1022,79 @@ commit
 return HTTP 204
 ~~~
 
-Pseudocode này thể hiện **atomicity** giữa dedup record và job enqueue trong cùng storage boundary, nếu có. Nếu queue nằm ở hệ khác, cần outbox hoặc cơ chế tương đương để tránh **đã ACK nhưng không có job durable**.
+This pseudocode demonstrates **atomicity** between the dedup record and job enqueue within one storage boundary, if available. If the queue lives in another system, use an outbox or equivalent to prevent **ACKed yet missing durable job**.
 
-**Exactly-once HTTP delivery** không phải bảo đảm phổ quát của webhook. Có thể thiết kế **hiệu ứng nghiệp vụ không trùng trong một ranh giới cụ thể** bằng stable IDs, transactions và idempotent consumers.
+**Exactly-once HTTP delivery** is not a universal webhook guarantee. You can engineer **non-duplicate business effects within a defined boundary** via stable IDs, transactions, and idempotent consumers.
 
-## 19. Retry policy, deadline và backoff
+## 19. Retry Policy, Deadlines, and Backoff
 
-Một provider không nên gửi lại vô hạn chỉ vì receiver không trả 2xx.
+A provider must not retry forever just because the receiver fails to return 2xx.
 
-### 19.1. Các thông số cần công bố
+### 19.1. Parameters to Publish
 
-| Thuộc tính | Cần định nghĩa |
+| Attribute | Must Define |
 | --- | --- |
-| Per-attempt timeout | Thời gian chờ kết nối và ACK |
-| Maximum attempts | Số lần gửi tối đa |
-| Retry window | Thời gian dài nhất sau khi delivery được tạo |
-| Backoff | Cách tăng khoảng chờ, jitter |
-| Retryable statuses | Những status/lỗi network được thử lại |
-| Terminal statuses | Khi nào coi delivery permanently failed |
-| `Retry-After` | Có tôn trọng không, trong giới hạn nào |
-| Paused/disabled behavior | Delivery đang chờ sẽ được queue, ngừng hay hủy |
-| DLQ/dead delivery | Đưa delivery thất bại cuối vào đâu và xem/khôi phục thế nào |
+| Per-attempt timeout | Time to wait for connection and ACK |
+| Maximum attempts | Maximum send tries |
+| Retry window | Longest duration after delivery creation |
+| Backoff | How wait grows, jitter |
+| Retryable statuses | Which HTTP statuses / network errors trigger retries |
+| Terminal statuses | When a delivery is marked permanently failed |
+| `Retry-After` | Whether honored, and within what bounds |
+| Paused/disabled behavior | Whether waiting deliveries queue, pause, or cancel |
+| DLQ / dead delivery | Where terminally failed deliveries go and how they are viewed/recovered |
 
-### 19.2. Lịch retry minh họa
+### 19.2. Illustrative Retry Schedule
 
 ~~~text
-Attempt 1: ngay khi event được enqueue
-Attempt 2: sau khoảng 30 giây + jitter
-Attempt 3: sau khoảng 2 phút + jitter
-Attempt 4: sau khoảng 10 phút + jitter
-Attempt 5: sau khoảng 30 phút + jitter
-Hết retry window: mark failed_final, notify owner
+Attempt 1: immediately upon event enqueue
+Attempt 2: after ~30 seconds + jitter
+Attempt 3: after ~2 minutes + jitter
+Attempt 4: after ~10 minutes + jitter
+Attempt 5: after ~30 minutes + jitter
+Retry window exhausted: mark failed_final, notify owner
 ~~~
 
-Đây là **lịch ví dụ**, không phải mặc định chuẩn. Thời gian thực tế cần theo SLA, khối lượng event, tải partner và giới hạn retention. Provider nên có **per-subscription rate limit** để một endpoint lỗi không chiếm hết capacity giao event cho tenant khác.
+This is an **example schedule**, not a standard default. Real timings depend on SLAs, event volume, partner load, and retention limits. Providers should enforce **per-subscription rate limits** so one broken endpoint cannot starve delivery capacity for other tenants.
 
-### 19.3. Response 429 và Retry-After
+### 19.3. 429 Responses and Retry-After
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 60
 ~~~
 
-Provider có thể tôn trọng thời gian gợi ý khi còn trong **retry window** và không vượt giới hạn vận hành. Không cho receiver yêu cầu `Retry-After` vô hạn hoặc quá lớn rồi giữ queue không giới hạn.
+The provider can honor the suggested delay while staying within the **retry window** and operational bounds. Never allow a receiver to request an infinite or excessive `Retry-After` that ties up queues unboundedly.
 
-### 19.4. Khi không nhận response, kết quả là unknown
+### 19.4. When No Response Arrives, Outcome Is Unknown
 
-Nếu receiver đã persist event nhưng ACK bị mất, provider có thể thấy **timeout**. Provider không được kết luận receiver chưa xử lý; **retry cùng delivery ID** và để receiver deduplicate.
+If a receiver persisted the event yet its ACK was lost, the provider observes a **timeout**. The provider must not assume the receiver did not process it; **retry with the same delivery ID** and let the receiver deduplicate.
 
-### 19.5. Retry mỗi delivery phải độc lập với subscription control
+### 19.5. Per-Delivery Retries Are Independent of Subscription Control
 
-Một subscription `active` có thể có:
+An `active` subscription can simultaneously have:
 
 - 100 deliveries acknowledged.
 - 3 deliveries waiting for retry.
-- 1 delivery failed_final.
+- 1 delivery `failed_final`.
 
-Không thể dùng một trường `subscription.status = "active"` để suy rằng **mọi event đã giao thành công**. Subscription state và delivery state là hai tập trạng thái khác nhau.
+Never infer from `subscription.status = "active"` that **every event was delivered**. Subscription state and delivery state are separate state sets.
 
-## 20. Quản lý backlog khi pause, resume và disable
+## 20. Managing Backlogs Across Pause, Resume, and Disable
 
-Khi subscription không active, các event mới có thể vẫn được phát sinh.
+While a subscription is inactive, new events may keep occurring.
 
-### 20.1. Ba chính sách backlog
+### 20.1. Three Backlog Policies
 
-| Chính sách | Ý nghĩa | Đánh đổi |
+| Policy | Meaning | Trade-Off |
 | --- | --- | --- |
-| **Do not enqueue while paused** | Event trong khoảng pause không được lưu cho subscription | Đơn giản nhưng có khoảng trống |
-| **Enqueue and hold** | Tạo delivery nhưng không gửi đến khi resume | Cần retention/quota/backpressure |
-| **Resume from event stream checkpoint** | Sau resume, đọc lại event log theo watermark | Cần nguồn event có retention và khả năng replay |
+| **Do not enqueue while paused** | Events during pause are not stored for the subscription | Simple, yet creates a gap |
+| **Enqueue and hold** | Create deliveries but withhold sending until resume | Requires retention, quotas, and backpressure |
+| **Resume from event stream checkpoint** | On resume, replay event log from watermark | Requires retained event source and replay support |
 
-**Không có một lựa chọn đúng cho mọi API.** Nhà cung cấp phải công bố chính sách để subscriber không tưởng rằng pause/resume bảo đảm “không mất sự kiện” khi thực tế provider bỏ event trong khoảng pause.
+**No single choice fits all APIs.** Providers must publish the policy so subscribers do not mistakenly assume pause/resume guarantees "zero missed events" when events are actually dropped during pauses.
 
-### 20.2. Ví dụ hợp đồng hold backlog
+### 20.2. Example Hold-Backlog Contract
 
 ~~~json
 {
@@ -1109,29 +1109,29 @@ Khi subscription không active, các event mới có thể vẫn được phát 
 }
 ~~~
 
-Các giá trị 72 giờ/10.000 deliveries chỉ để minh họa. Khi vượt quota, provider phải có chính sách rõ: **reject new subscription workload, drop oldest với cảnh báo, dead-letter hoặc yêu cầu resync** tùy mức cam kết. Không thể hứa giữ backlog vô hạn.
+Values like 72 hours / 10,000 deliveries are illustrative. When quotas are exceeded, providers need an explicit rule: **reject new subscription workload, drop oldest with alert, dead-letter, or require resync** depending on commitments. Infinite backlog retention cannot be promised.
 
-### 20.3. Resume sau retention window
+### 20.3. Resuming Past the Retention Window
 
-Nếu subscription pause 7 ngày nhưng backlog chỉ giữ 3 ngày, resume không thể tự phục hồi các events đã hết retention. API có thể:
+If a subscription stays paused for 7 days while backlogs keep only 3 days, resuming cannot automatically recover expired events. The API can:
 
-- Trả cảnh báo `BACKLOG_GAP`.
-- Cung cấp mốc `oldestAvailableEventId` hoặc `earliestReplayFrom` nếu hệ thống hỗ trợ.
-- Yêu cầu subscriber **reconcile bằng GET/export/change feed**.
-- Cho phép replay còn trong retention rồi làm incremental sync.
+- Return a `BACKLOG_GAP` warning.
+- Provide `oldestAvailableEventId` or `earliestReplayFrom` if supported.
+- Instruct the subscriber to **reconcile via GET/export/change feed**.
+- Allow replaying remaining retained events followed by incremental sync.
 
-Không nói “resume thành công” đồng nghĩa subscriber đã có đủ lịch sử.
+Never imply "resume succeeded" means the subscriber has complete history.
 
-## 21. Replay, redelivery và vận hành sự cố
+## 21. Replay, Redelivery, and Incident Operations
 
-**Retry tự động** và **manual replay** cần được phân biệt.
+Distinguish **automatic retries** from **manual replay**.
 
-- **Retry tự động:** Provider thử lại cùng delivery còn trong retry policy.
-- **Manual redelivery:** Admin yêu cầu gửi lại một delivery cụ thể.
-- **Historical replay:** Tạo/gửi lại một phạm vi event lịch sử theo điều kiện và retention.
-- **Reconciliation:** Consumer so sánh trạng thái với nguồn authoritative, không chỉ trông chờ webhook.
+- **Automatic retry:** Provider retries the same delivery still inside the retry policy.
+- **Manual redelivery:** An admin requests resending one specific delivery.
+- **Historical replay:** Resends a historical range of events subject to conditions and retention.
+- **Reconciliation:** Consumer compares state against the authoritative source rather than relying solely on webhooks.
 
-### 21.1. API yêu cầu redelivery
+### 21.1. Redelivery Request API
 
 ~~~http
 POST /v1/webhook-deliveries/whdel_91/redeliveries HTTP/1.1
@@ -1153,15 +1153,15 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là **API operation minh họa**, không phải chuẩn bắt buộc. Server cần quyền riêng cho redelivery, quota, audit, và phải định nghĩa liệu redelivery dùng **cùng delivery ID** hay tạo delivery mới có liên kết với event cũ.
+This is an **illustrative API operation**, not a required standard. The server needs dedicated redelivery permissions, quotas, auditing, and an explicit rule on whether redelivery reuses the **same delivery ID** or creates a new delivery linked to the old event.
 
-### 21.2. Replay không xóa trách nhiệm dedup
+### 21.2. Replay Does Not Remove Deduplication Responsibility
 
-Khi subscriber bấm replay vì thiếu event, những events đã được xử lý cũng có thể đến lại. Consumer phải xử lý idempotent theo event/delivery identity và resource version. Không dùng attempt ID mới để quyết định “sự kiện mới”.
+When a subscriber triggers replay for missing events, already-processed events may arrive again. Consumers must stay idempotent by event/delivery identity and resource version. Never treat a new attempt ID as a "new event."
 
-### 21.3. Dead-letter và terminal failure
+### 21.3. Dead-Letter and Terminal Failure
 
-Sau khi hết retry:
+After exhausting retries:
 
 ~~~json
 {
@@ -1175,79 +1175,79 @@ Sau khi hết retry:
 }
 ~~~
 
-Không cần lưu plaintext response body từ endpoint chứa PII/secret; dùng **mã lỗi và metadata được allowlist**. Nếu lưu response snippet để debug, phải giới hạn kích thước, redaction, quyền xem và retention.
+Do not store plaintext endpoint response bodies containing PII/secrets; use **allowlisted error codes and metadata**. If storing response snippets for debugging, enforce size caps, redaction, access controls, and retention.
 
-Một DLQ không tự xử lý được dữ liệu. Cần **owner, runbook, cảnh báo, chính sách requeue, expiry và đối soát**.
+A DLQ does not heal data by itself. It needs **an owner, runbooks, alerts, requeue policies, expiry, and reconciliation**.
 
-## 22. Phân quyền tenant và quyền riêng tư trong delivery
+## 22. Tenant Permissions and Privacy in Delivery
 
-### 22.1. Quyền quản lý subscription
+### 22.1. Subscription Management Permissions
 
-Một API multi-tenant phải kiểm tra:
+A multi-tenant API must check:
 
-- Ai được **tạo** subscription.
-- Ai được **sửa callback URL/event types/filter**.
-- Ai được **xem signing key metadata hoặc rotate secret**.
-- Ai được **pause/resume/delete**.
-- Ai được **xem delivery logs/replay**.
-- Ai được **xuất các payload lịch sử**.
+- Who can **create** subscriptions.
+- Who can **edit callback URLs/event types/filters**.
+- Who can **view signing key metadata or rotate secrets**.
+- Who can **pause/resume/delete**.
+- Who can **view delivery logs / replay**.
+- Who can **export historical payloads**.
 
-Không mặc định một actor có quyền `webhooks:read` cũng có quyền `webhooks:manage`.
+Never assume an actor with `webhooks:read` also holds `webhooks:manage`.
 
-### 22.2. Tác dụng dữ liệu của event types
+### 22.2. Data Exposure of Event Types
 
-Một subscription `order.paid` có thể chứa order ID, payment ID và metadata. `customer.updated` có thể chạm tới dữ liệu cá nhân. Vì vậy cần **quyền đăng ký theo loại sự kiện** và chính sách field redaction.
+An `order.paid` subscription may carry order ID, payment ID, and metadata. `customer.updated` can touch personal data. Thus enforce **per-event-type subscription authorization** and field redaction policies.
 
-Không nên push toàn bộ object khách hàng chỉ vì subscriber xin `customer.updated`. Có thể gửi **thin event**, áp dụng authorization khi subscriber dùng API để lấy dữ liệu chi tiết.
+Avoid pushing an entire customer object simply because a subscriber asked for `customer.updated`. Send a **thin event** and enforce authorization when the subscriber calls the API for details.
 
-### 22.3. Thay đổi quyền sau khi đã đăng ký
+### 22.3. Permission Changes After Subscription
 
-Nếu quyền của client bị thu hồi trong lúc subscription còn active, provider phải có chính sách:
+If a client's permissions are revoked while a subscription is active, the provider needs a policy:
 
-- Tạm dừng/disable subscription hoặc thu hẹp event scope.
-- Không tiếp tục gửi dữ liệu nhạy cảm chỉ vì đăng ký từng được duyệt.
-- Kiểm tra lại quyền khi thêm event type nhạy cảm hoặc thay filter.
-- Ghi audit lý do thay đổi và lịch sử.
+- Pause/disable the subscription or narrow event scope.
+- Do not continue pushing sensitive data just because the subscription was previously approved.
+- Re-check permissions when adding sensitive event types or changing filters.
+- Audit the reason and history of changes.
 
-**Subscription active không phải quyền vĩnh viễn.**
+**An active subscription is not a permanent entitlement.**
 
-### 22.4. Dữ liệu đã gửi không thể “thu hồi khỏi Internet”
+### 22.4. Sent Data Cannot Be "Recalled From the Internet"
 
-Nếu một event nhạy cảm đã được POST tới callback cũ, đổi URL, pause hoặc delete **không xóa được bản sao bên receiver**. Cần giảm thiểu dữ liệu ngay từ thiết kế, tránh payload quá rộng và có chính sách xử lý sự cố.
+Once a sensitive event is POSTed to an old callback, changing URLs, pausing, or deleting **does not erase the receiver's copy**. Minimize data by design, avoid overly broad payloads, and maintain incident response procedures.
 
-## 23. Audit, quan sát vận hành và chỉ số sức khỏe
+## 23. Auditing, Operational Observability, and Health Metrics
 
-### 23.1. Những sự kiện quản trị nên ghi audit
+### 23.1. Administrative Events to Audit
 
-| Action | Bằng chứng |
+| Action | Evidence |
 | --- | --- |
-| Subscription created | Actor, tenant, event types, callback hostname hoặc ID, không ghi secret |
+| Subscription created | Actor, tenant, event types, callback hostname or ID, no secret logged |
 | Verification attempted/succeeded/failed | Subscription ID, result code, attempt ID |
-| Callback changed | Actor, old/new endpoint reference, revision và verification state |
-| Signing key rotated | Key IDs, actor, state, không ghi key material |
-| Subscription paused/resumed/disabled | Lý do, actor, thời điểm |
-| Subscription deleted | Actor, policy đối với pending deliveries |
-| Manual replay requested | Actor, phạm vi, reason, operation ID |
+| Callback changed | Actor, old/new endpoint reference, revision, and verification state |
+| Signing key rotated | Key IDs, actor, state, no key material logged |
+| Subscription paused/resumed/disabled | Reason, actor, timestamp |
+| Subscription deleted | Actor, policy for pending deliveries |
+| Manual replay requested | Actor, scope, reason, operation ID |
 | Delivery terminal failure | Delivery ID, event type, error class, attempt count |
 
-Không log signing secret, bearer token, raw Authorization header hoặc nội dung nhạy cảm của event vào audit.
+Never log signing secrets, bearer tokens, raw `Authorization` headers, or sensitive event contents in audit records.
 
-### 23.2. Metrics hữu ích
+### 23.2. Useful Metrics
 
-- Số subscription theo `pending_verification/active/paused/disabled`.
-- Tỷ lệ verification success/failure; các URL bị policy từ chối.
-- Delivery acknowledgment rate theo endpoint và loại event.
+- Subscription counts across `pending_verification/active/paused/disabled`.
+- Verification success/failure rates; URLs rejected by policy.
+- Delivery acknowledgment rates per endpoint and event type.
 - p50/p95/p99 callback latency.
-- Queue depth, oldest pending delivery age.
-- Attempts per delivery và retry amplification.
-- Tỷ lệ 2xx/4xx/5xx/network timeout/TLS failure.
-- Số failed_final và DLQ backlog.
-- Số subscriptions lâu không có successful delivery.
-- Chênh lệch `event.occurredAt` đến `delivery acknowledgedAt`.
+- Queue depth and oldest pending delivery age.
+- Attempts per delivery and retry amplification.
+- 2xx/4xx/5xx/network timeout/TLS failure rates.
+- `failed_final` counts and DLQ backlog.
+- Subscriptions with no successful delivery for an extended time.
+- Latency from `event.occurredAt` to `delivery acknowledgedAt`.
 
-Không đưa `callbackUrl` chứa query, signing key hay order/customer IDs vào **metric labels** có thể lan rộng. Dùng subscription ID/tenant grouping theo policy và chỉ số aggregate phù hợp.
+Never place `callbackUrl` with query strings, signing keys, or order/customer IDs into unbounded **metric labels**. Use subscription ID/tenant groupings per policy and appropriate aggregates.
 
-### 23.3. Health là nhiều chiều
+### 23.3. Health Is Multi-Dimensional
 
 ~~~text
 Subscription status: active
@@ -1258,33 +1258,33 @@ Oldest backlog age: 2h
 Signing key: rotation due
 ~~~
 
-Chỉ hiển thị “Active” không phản ánh thực tế endpoint có đang nhận dữ liệu đều hay không. UI vận hành nên tách **trạng thái đăng ký**, **trạng thái callback** và **sức khỏe giao nhận**.
+Showing only "Active" hides whether the endpoint is actually receiving data smoothly. Operations UIs should separate **subscription lifecycle state**, **callback verification state**, and **delivery health**.
 
-### 23.4. SLO delivery cần rõ ranh giới
+### 23.4. Delivery SLOs Need Explicit Boundaries
 
-Ví dụ:
+Example:
 
-> 99% sự kiện đủ điều kiện được **acknowledge bởi callback** trong vòng 60 giây kể từ khi event đã được commit vào nguồn phát, với các subscription active/healthy và trong điều kiện được công bố.
+> 99% of eligible events are **acknowledged by the callback** within 60 seconds after the event commits at the source, for active/healthy subscriptions under published conditions.
 
-Đây là **câu SLO minh họa**, không phải cam kết chuẩn cho mọi webhook provider. SLO cần xử lý paused, receiver downtime, backlog, permanent errors và cơ sở đo thời gian. Không nhầm **webhook ACK** với **business processing xong ở receiver**.
+This is an **illustrative SLO statement**, not a standard promise for every webhook provider. SLOs must account for paused states, receiver downtime, backlogs, permanent errors, and measurement bases. Never confuse **webhook ACK** with **receiver business processing completion**.
 
-## 24. Case study: đăng ký webhook theo dõi đơn hàng cho ERP
+## 24. Case Study: Registering an Order-Tracking Webhook for ERP
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một doanh nghiệp có:
+A business operates with:
 
-- Commerce API phát `order.paid` và `order.cancelled`.
-- ERP của đối tác cần cập nhật kho khi thanh toán hoàn tất.
-- Mỗi tenant có thể tạo tối đa một số subscription theo gói.
-- Callback chỉ được dùng HTTPS public với port được phép.
-- Event được ký HMAC bằng secret riêng theo subscription.
-- Delivery có thể lặp và không cam kết thứ tự toàn cục.
-- Client có thể pause, đổi URL hoặc yêu cầu redelivery trong retention.
+- Commerce API emitting `order.paid` and `order.cancelled`.
+- Partner ERP needing to update inventory upon payment completion.
+- Per-tenant subscription quotas based on plan.
+- Callbacks restricted to public HTTPS on allowed ports.
+- Events HMAC-signed with per-subscription secrets.
+- Deliveries possibly duplicated with no global ordering guarantee.
+- Clients able to pause, change URLs, or request redelivery within retention.
 
-### 24.2. Bước 1: tạo subscription
+### 24.2. Step 1: Create Subscription
 
-Partner dùng credential có scope quản lý webhook:
+Partner uses credentials with webhook-management scope:
 
 ~~~http
 POST /v1/webhook-subscriptions HTTP/1.1
@@ -1300,15 +1300,15 @@ Content-Type: application/json
 }
 ~~~
 
-Response `201` chứa `whsub_81`, trạng thái `pending_verification`. Secret dùng ký được cấp qua kênh riêng đã kiểm soát, lưu trong secret manager của ERP.
+The `201` response includes `whsub_81`, status `pending_verification`. The signing secret is provisioned over a separate controlled channel and saved in the ERP's secret manager.
 
-### 24.3. Bước 2: xác minh callback
+### 24.3. Step 2: Verify Callback
 
-Provider gửi challenge đến `https://erp.partner.example/hooks/orders`; ERP trả nonce phù hợp trong giới hạn thời gian. Provider chuyển subscription thành `active`.
+The provider sends a challenge to `https://erp.partner.example/hooks/orders`; the ERP echoes the matching nonce within the deadline. The provider transitions the subscription to `active`.
 
-**Trước thời điểm active, không gửi order events nhạy cảm.** Các event phát sinh trước lúc active có được replay hay không phải theo chính sách đã công bố.
+**Prior to `active`, no sensitive order events are sent.** Whether events generated prior to activation are replayed follows published policy.
 
-### 24.4. Bước 3: event order.paid
+### 24.4. Step 3: `order.paid` Event
 
 ~~~http
 POST /hooks/orders HTTP/1.1
@@ -1336,13 +1336,13 @@ Webhook-Signature: v1=<hex-hmac-redacted>
 
 ERP:
 
-1. Kiểm tra header, timestamp và HMAC trên raw bytes.
-2. Kiểm tra subscription/key thuộc cấu hình tin cậy.
-3. Persist event vào inbox với unique dedup key.
-4. Trả **204 No Content**.
-5. Worker sau đó cập nhật ERP theo business version/authorization.
+1. Verifies headers, timestamp, and HMAC over raw bytes.
+2. Verifies subscription/key against trusted configuration.
+3. Persists event into inbox with a unique dedup key.
+4. Returns **204 No Content**.
+5. Worker subsequently updates ERP respecting business version and authorization.
 
-### 24.5. Bước 4: ACK bị mất
+### 24.5. Step 4: Lost ACK
 
 ~~~text
 ERP: persisted evt_1001, returned 204
@@ -1353,50 +1353,50 @@ ERP: inbox already has whdel_1001
 ERP: returns 204 without duplicating stock operation
 ~~~
 
-**Không cập nhật tồn kho hai lần** dù provider đã gửi hai HTTP requests.
+**Inventory is not decremented twice** even though the provider sent two HTTP requests.
 
-### 24.6. Bước 5: đổi URL khi nâng cấp ERP
+### 24.6. Step 5: Changing URL During ERP Upgrade
 
-Partner muốn chuyển sang `https://erp-v2.partner.example/hooks/orders`. Theo policy ví dụ, API:
+Partner wants to move to `https://erp-v2.partner.example/hooks/orders`. Under the example policy, the API:
 
-- Chuyển subscription sang `pending_verification`.
-- Ngừng gửi trong lúc xác minh.
-- Verify URL mới.
-- Kích hoạt lại với revision mới.
-- Resume backlog còn hạn.
+- Transitions subscription to `pending_verification`.
+- Pauses delivery during verification.
+- Verifies the new URL.
+- Re-activates with a new revision.
+- Resumes retained backlog.
 
-Nếu retention bị vượt, API phát cảnh báo **gap** và ERP phải đối soát bằng nguồn dữ liệu chính thức.
+If retention was exceeded, the API emits a **gap** warning and the ERP must reconcile against the authoritative data source.
 
-### 24.7. Bước 6: disable do lỗi bảo mật
+### 24.7. Step 6: Disabled Due to Security Policy
 
-Provider phát hiện URL chuyển sang IP nội bộ theo DNS. Sender **không gửi probe hoặc data**, ghi lỗi policy và disable. Partner không thể chỉ gửi `resume` để vượt khóa bảo mật; cần cập nhật DNS, reverify và được khôi phục theo quy tắc.
+The provider detects the URL resolving to an internal IP via DNS. The sender **sends neither probes nor data**, records the policy violation, and disables the subscription. The partner cannot bypass a security disable merely by sending `resume`; they must fix DNS, re-verify, and follow recovery rules.
 
-## 25. Hợp đồng API hoàn chỉnh cần quy định những gì?
+## 25. What Must a Complete API Contract Specify?
 
-### 25.1. Control plane
+### 25.1. Control Plane
 
-- Cách **create/list/get/update/delete** subscription.
-- Cách phân quyền theo tenant, event type và filter.
-- Giới hạn subscription/event types và quota.
-- Cách xác minh URL, hết hạn challenge, retry verification.
-- Trạng thái và chuyển trạng thái hợp lệ.
-- Tác dụng của pause/resume/delete lên backlog và in-flight deliveries.
-- Chính sách thay URL, re-verification, rotation key và phiên bản schema.
-- Cơ chế ETag/If-Match hoặc chống mất cập nhật.
-- Cách lấy metadata, xem delivery logs, redelivery và audit.
+- How to **create/list/get/update/delete** subscriptions.
+- Authorization rules by tenant, event type, and filter.
+- Subscription/event-type limits and quotas.
+- URL verification, challenge expiration, and verification retries.
+- Valid states and state transitions.
+- Effect of pause/resume/delete on backlogs and in-flight deliveries.
+- URL changes, re-verification, key rotation, and schema versioning policies.
+- ETag/`If-Match` or lost-update protection.
+- Metadata retrieval, delivery logs, redelivery, and auditing.
 
-### 25.2. Delivery plane
+### 25.2. Delivery Plane
 
-- Sự kiện nào kích hoạt webhook, tại mốc nghiệp vụ nào.
-- Body schema, version, timezone, encoding và kích thước tối đa.
-- Định danh event/delivery/attempt và tính ổn định của mỗi ID.
-- Authentication/signature format, replay window, key rotation.
-- Per-attempt timeout, status được ack, retry window/backoff và DLQ.
-- Ordering, duplicates và consistency expectations.
-- Backlog retention, replay và giải pháp khi có gap.
-- Quyền riêng tư và dữ liệu được phép gửi.
+- Which events trigger webhooks and at what business milestone.
+- Body schema, version, timezone, encoding, and maximum size.
+- Event/delivery/attempt identifiers and stability of each ID.
+- Authentication/signature format, replay window, and key rotation.
+- Per-attempt timeout, accepted ACK statuses, retry window/backoff, and DLQ.
+- Ordering, duplicates, and consistency expectations.
+- Backlog retention, replay, and gap-recovery options.
+- Privacy and permitted payload data.
 
-### 25.3. Mẫu chính sách dạng YAML minh họa
+### 25.3. Illustrative YAML Policy Sample
 
 ~~~yaml
 webhook:
@@ -1428,9 +1428,9 @@ webhook:
     deletePendingDeliveryPolicy: cancel
 ~~~
 
-**Đây là tài liệu giả lập về policy, không phải định dạng YAML tiêu chuẩn của webhook**. Các giá trị `5 seconds` và mô hình retry phải được điều chỉnh theo hệ thống thật. Không đưa signing secret vào file contract.
+**This is a mock policy document, not a standard webhook YAML format.** Values like `5 seconds` and retry models must match the real system. Never put signing secrets into contract files.
 
-### 25.4. OpenAPI rút gọn cho subscription
+### 25.4. Condensed OpenAPI for Subscriptions
 
 ~~~yaml
 paths:
@@ -1472,64 +1472,64 @@ paths:
           description: Deletion accepted/completed per API contract
 ~~~
 
-Đoạn này **chưa phải OpenAPI đầy đủ** vì không khai báo path parameters, request bodies, schemas hay security scheme chi tiết. Mục tiêu là cho thấy status và yêu cầu quản trị cần có trong tài liệu giao tiếp giữa provider và subscriber.
+This snippet is **not a complete OpenAPI spec** because it omits path parameters, request bodies, schemas, and detailed security schemes. Its purpose is highlighting the statuses and governance requirements needed between provider and subscriber.
 
-## 26. Ma trận kiểm thử subscription và callback
+## 26. Subscription and Callback Test Matrix
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | Outcome to Prove |
 | --- | --- |
-| Create subscription hợp lệ | 201/resource ID, status pending |
-| Retry create cùng Idempotency-Key | Không tạo hai subscriptions cùng ý định |
-| Tạo với event type không có quyền | 403 hoặc lỗi tương đương theo contract, không active |
-| Tạo với filter tenant khác | Bị từ chối, không rò dữ liệu cross-tenant |
-| Tạo callback HTTP không có TLS | Bị từ chối theo production policy |
-| URL chứa username/password hoặc token trong query | Bị từ chối/kiểm soát theo policy |
-| URL là loopback/private/link-local/metadata IP | Không có probe/delivery outbound |
-| Hostname DNS đổi từ public sang private | Revalidate đích, chặn delivery |
-| Callback trả 302 tới IP nội bộ | Không follow redirect |
-| TLS certificate sai hostname | Không gửi payload, ghi failure an toàn |
-| Callback không phản hồi challenge | Giữ pending, không gửi event nghiệp vụ |
-| Callback echo challenge sai/hết hạn | Không active |
-| Caller điều khiển URL nhưng không có quyền tenant | Verification không cấp authorization |
-| Callback verify thành công | Active theo state machine |
-| GET subscription | Không trả signing secret |
-| PATCH với ETag cũ | 412, không ghi đè revision mới |
-| PATCH đổi event types | Filter/queued delivery theo policy đã công bố |
-| PATCH đổi callback URL | Reverify, không gửi đến URL mới trước verified |
-| Pause subscription | Không gửi mới; backlog theo policy |
-| Resume sau downtime dài | Gap/retention được phát hiện và xử lý |
-| Disable vì lỗi dài hạn | Recovery yêu cầu quyền và điều kiện |
-| Delete subscription khi delivery đang chạy | In-flight/pending theo policy, không gửi dữ liệu mới |
-| Event được gửi hai lần do mất ACK | Receiver xử lý nghiệp vụ một lần |
-| Event thứ tự v2 rồi v1 | Consumer không ghi đè state mới bằng state cũ |
-| Attempt header bị thay nhưng signature không cập nhật | Verification thất bại |
-| Raw body bị sửa một byte | HMAC không hợp lệ |
-| Timestamp quá xa hiện tại | Request bị từ chối theo replay policy |
-| Replay trong thời gian còn hạn | Dedup bằng stable delivery/event ID |
-| Rotation secret có overlap | Key cũ/mới được chấp nhận đúng cửa sổ |
-| Secret cũ bị revoke | Không còn được chấp nhận sau thời điểm hiệu lực |
-| Receiver ACK trước khi persist và crash | Test phát hiện rủi ro mất event |
-| Receiver persist rồi ACK bị mất | Provider retry, receiver dedup |
-| Callback 429 và Retry-After | Retry trong deadline/window và quota |
-| Callback luôn trả 503 | Backoff, max attempts, DLQ, alert |
-| Manual redelivery | Kiểm tra quyền và giữ business dedup |
-| Delivery failure log chứa response nhạy cảm | Không lộ secret/PII trong audit |
-| Nhiều subscription cùng một event | Các delivery độc lập, không lẫn tenant |
-| Event payload version cũ đang retry | Schema/payload ổn định theo contract |
-| Provider restart trước khi gửi | Outbox/queue không mất event đã được cam kết |
+| Valid subscription creation | 201 / resource ID, status pending |
+| Retry create with same `Idempotency-Key` | Does not create two subscriptions for the same intent |
+| Create with unauthorized event type | 403 or equivalent contract error, not active |
+| Create with another tenant's filter | Rejected, no cross-tenant data leaked |
+| Create non-TLS HTTP callback | Rejected per production policy |
+| URL with username/password or token in query | Rejected/controlled per policy |
+| URL resolves to loopback/private/link-local/metadata IP | No outbound probe or delivery |
+| Hostname DNS switches from public to private | Destination revalidated, delivery blocked |
+| Callback returns 302 to internal IP | Redirect not followed |
+| TLS certificate hostname mismatch | Payload not sent, failure logged safely |
+| Callback fails to answer challenge | Remains pending, no business events sent |
+| Callback echoes wrong/expired challenge | Not activated |
+| Caller controls URL yet lacks tenant permission | Verification does not grant authorization |
+| Callback verification succeeds | Active per state machine |
+| GET subscription | Signing secret not returned |
+| PATCH with stale ETag | 412, newer revision not overwritten |
+| PATCH changes event types | Filters/queued deliveries follow published policy |
+| PATCH changes callback URL | Re-verifies, never sends to new URL before verified |
+| Pause subscription | Stops new sends; backlog handled per policy |
+| Resume after long downtime | Gap/retention detected and handled |
+| Disable due to persistent errors | Recovery requires authorization and checks |
+| Delete subscription while delivery active | In-flight/pending follow policy, no new data sent |
+| Event delivered twice due to lost ACK | Receiver executes business logic once |
+| Out-of-order events v2 then v1 | Consumer does not overwrite newer state with older state |
+| Attempt header altered without updating signature | Verification fails |
+| Raw body modified by one byte | HMAC invalid |
+| Timestamp too far from current time | Request rejected per replay policy |
+| Replay within valid window | Deduplicated by stable delivery/event ID |
+| Secret rotation with overlap | Old/new keys accepted within proper window |
+| Old secret revoked | Rejected once effective |
+| Receiver ACKs before persisting and crashes | Test catches event-loss risk |
+| Receiver persists then ACK is lost | Provider retries, receiver deduplicates |
+| Callback 429 and `Retry-After` | Retries within deadline/window and quota |
+| Callback persistently returns 503 | Backoff, max attempts, DLQ, alert |
+| Manual redelivery | Checks authorization and preserves business dedup |
+| Delivery failure log contains sensitive response | No secret/PII leaked in audit |
+| Multiple subscriptions for one event | Deliveries independent, no tenant mixing |
+| Retrying delivery on older schema version | Schema/payload remains stable per contract |
+| Provider restarts before sending | Outbox/queue retains committed events |
 
-### 26.1. Kiểm thử an toàn DNS rebinding
+### 26.1. Testing DNS Rebinding Protection
 
-Trong **môi trường test cô lập**, cấu hình DNS giả lập:
+In an **isolated test environment**, configure mock DNS:
 
 ~~~text
 First resolve:  webhook.test.example -> approved public test IP
 Later resolve:  webhook.test.example -> blocked private test IP
 ~~~
 
-Kỳ vọng: sender không tạo kết nối tới private address dù subscription trước đó đã được verify. Không thử quét hoặc gọi các địa chỉ metadata thật của hạ tầng production.
+Expected: the sender never connects to the private address even though the subscription verified earlier. Never probe or call real production infrastructure metadata addresses.
 
-### 26.2. Kiểm thử lost ACK và dedup
+### 26.2. Testing Lost ACK and Deduplication
 
 ~~~text
 given subscription whsub_81 is active
@@ -1546,178 +1546,178 @@ then:
     provider eventually observes a valid 2xx ACK
 ~~~
 
-Đây là **pseudocode test nghiệm thu**. Không khẳng định exactly-once transport; bài test chứng minh **idempotent effect** trong phạm vi có kiểm soát.
+This is **acceptance test pseudocode**. It does not claim exactly-once transport; the test proves an **idempotent effect** within controlled boundaries.
 
-### 26.3. Kiểm thử đổi URL khi còn delivery cũ
+### 26.3. Testing URL Change While Older Deliveries Remain
 
-1. Tạo active subscription tới callback A.
-2. Bắt đầu một delivery A đang in-flight.
-3. PATCH callback sang B với policy pause-until-verified.
-4. Thử tạo event mới và quan sát queue.
-5. Chứng minh không có payload nghiệp vụ mới gửi tới B trước verification.
-6. Xác minh B rồi resume.
-7. Kiểm tra deliveries cũ và mới tuân theo chính sách revision/cancel được tài liệu hóa.
+1. Create an active subscription pointing to callback A.
+2. Start an in-flight delivery to A.
+3. PATCH the callback to B under the pause-until-verified policy.
+4. Trigger new events and observe the queue.
+5. Prove no new business payloads are sent to B before verification.
+6. Verify B and resume.
+7. Confirm old and new deliveries obey documented revision/cancellation rules.
 
-Mục tiêu là phát hiện **rò rỉ ở ranh giới thay đổi đích**, không chỉ kiểm tra response 200 của PATCH.
+The goal is catching **destination-transition leaks**, not merely checking that PATCH returned 200.
 
-## 27. Sai lầm thiết kế thường gặp
+## 27. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Lưu callback URL rồi gửi ngay | Rò dữ liệu, SSRF, gửi nhầm đích | Verify + authorization trước khi active |
-| Tin URL vì có HTTPS | Không chặn tenant sai hoặc host nội bộ | Authz, network checks, TLS verification |
-| Chỉ kiểm tra DNS lúc đăng ký | DNS rebinding sau verification | Revalidate đích khi deliver + egress firewall |
-| HTTP client tự follow 3xx | Redirect tới vùng mạng khác | Không follow hoặc revalidate toàn bộ |
-| Dùng URL bí mật làm authentication | URL bị lộ sẽ giả mạo webhook | HMAC/asymmetric signature/mTLS phù hợp |
-| Ký JSON sau khi parse/serialize lại | Sai chữ ký dù cùng nghĩa JSON | Ký raw bytes với canonical metadata |
-| Ký body nhưng không ký metadata quan trọng | Header ID có thể bị sửa | Ràng buộc subscription/event/delivery IDs trong signature |
-| Chỉ kiểm tra timestamp, không dedup | Replay trong cửa sổ hợp lệ | Signature + timestamp + persistent dedup |
-| Dùng attempt ID để dedup nghiệp vụ | Mỗi retry thành một event mới | Stable event/delivery identity |
-| ACK trước khi lưu durable | Crash làm mất event không được retry | Persist inbox trước 2xx |
-| Xử lý nghiệp vụ 30 giây trong callback | Timeout và retry storm | Queue rồi ACK nhanh |
-| Coi mọi 2xx là business completed | Sai nghĩa kết quả downstream | Tách delivery ACK với business outcome |
-| Hứa “exactly once delivery” mà không có cơ chế | Lỗi khi mất ACK | At-least-once + idempotent receiver |
-| Tin delivery luôn đúng thứ tự | Cập nhật state cũ đè state mới | Resource version/sequence |
-| Không giới hạn retry/backlog | Quá tải và chi phí vô hạn | Retry window, caps, DLQ, alerts |
-| Pause rồi resume nhưng bỏ qua gap | Subscriber thiếu sự kiện mà không biết | Retention contract + reconciliation |
-| Thay callback URL mà không reverify | Gửi dữ liệu tới đích không được kiểm soát | Pending verification trước active |
-| Đổi signing secret rồi xóa key cũ tức thì | Receiver cũ lỗi xác minh | Rotation overlap có giới hạn |
-| Khi bị compromise vẫn giữ key cũ lâu | Kéo dài cửa sổ tấn công | Revoke/disable khẩn cấp theo policy |
-| Chỉ kiểm tra quyền lúc tạo subscription | Tiếp tục push sau khi quyền bị thu hồi | Revalidate rights/policy khi cần |
-| GET metadata trả lại signing secret | Rủi ro lộ qua API/log/UI | One-time secret distribution, metadata-only GET |
-| Chỉ hiển thị status active | Che giấu backlog và delivery failures | Tách lifecycle state với delivery health |
-| Manual replay không có quyền và audit | Lạm dụng hệ thống phát event | RBAC, quota, case/reason, audit |
+| Save callback URL and deliver right away | Data leak, SSRF, misdelivery | Verify + authorize before activation |
+| Trust URL merely because it uses HTTPS | Fails to stop wrong tenant or internal hosts | Authz, network checks, TLS verification |
+| Check DNS only at registration | Vulnerable to DNS rebinding post-verification | Revalidate destination on delivery + egress firewall |
+| HTTP client auto-follows 3xx | Redirects to restricted networks | Disable redirects or revalidate everything |
+| Use a "secret URL" as authentication | Leaked URL allows forged webhooks | Use HMAC/asymmetric signatures/mTLS |
+| Sign JSON after parse/re-serialize | Signature mismatch despite equal JSON meaning | Sign raw bytes with canonical metadata |
+| Sign body without signing key metadata | Header IDs can be tampered with | Bind subscription/event/delivery IDs in signature |
+| Check timestamp only, no dedup | Replays succeed inside valid window | Signature + timestamp + persistent dedup |
+| Use attempt ID for business dedup | Every retry becomes a new event | Stable event/delivery identity |
+| ACK before durable save | Crashes drop events without retries | Persist inbox before 2xx |
+| Run 30-second business work inside callback | Timeouts and retry storms | Enqueue then ACK fast |
+| Treat every 2xx as business completed | Misreads downstream outcome | Separate delivery ACK from business outcome |
+| Promise "exactly once delivery" without mechanisms | Fails when ACKs are lost | At-least-once + idempotent receiver |
+| Assume deliveries arrive in order | Stale state overwrites newer state | Resource version/sequence |
+| Unbounded retries/backlogs | Infinite overload and cost | Retry windows, caps, DLQ, alerts |
+| Pause then resume ignoring gaps | Subscribers silently miss events | Retention contract + reconciliation |
+| Change callback URL without re-verification | Sends data to unverified destination | Require `pending_verification` before `active` |
+| Rotate secret and delete old key instantly | Receiver fails verification mid-flight | Bounded overlap rotation |
+| Keep compromised old key long for uptime | Extends attack window | Emergency revoke/disable per policy |
+| Check permissions only at creation | Keeps pushing after permissions revoked | Revalidate rights/policy as needed |
+| Metadata GET returns signing secret | Exposure via API/logs/UI | One-time secret distribution, metadata-only GET |
+| Display only `active` status | Hides backlog and delivery failures | Separate lifecycle state from delivery health |
+| Manual replay lacks permissions and auditing | Abuse of event-emission system | RBAC, quotas, justification, audit |
 
-## 28. Bài tập tình huống và hướng giải
+## 28. Scenario Exercises and Guided Solutions
 
-### Bài 1 — Cùng event, nhiều subscription
+### Exercise 1 — One Event, Multiple Subscriptions
 
-Một `order.paid` được gửi cho hai subscription A và B. A timeout hai lần và thành công lần ba; B thành công lần đầu. Có mấy event, deliveries và attempts?
+One `order.paid` event goes to two subscriptions A and B. A times out twice and succeeds on the third try; B succeeds on the first try. How many events, deliveries, and attempts?
 
-**Gợi ý:** **Một event**, **hai deliveries**, **bốn attempts** (A có 3, B có 1), nếu định nghĩa ID theo mô hình bài học.
+**Hint:** **One event**, **two deliveries**, **four attempts** (A has 3, B has 1), under the lesson's ID definitions.
 
-### Bài 2 — URL mới chưa được verified
+### Exercise 2 — New URL Not Yet Verified
 
-Tenant đã có subscription active tới URL A. Người quản trị PATCH sang URL B, nhưng B chưa echo challenge. Có được gửi order events ngay tới B không?
+A tenant has an active subscription to URL A. An admin PATCHes to URL B, which has not echoed the challenge yet. May order events go directly to B?
 
-**Gợi ý:** Không. Theo policy ví dụ, subscription `pending_verification` và delivery tạm dừng. Nếu giữ A active trong lúc staging B, phải có quy tắc rõ và không làm vậy khi A bị compromise.
+**Hint:** No. Under the example policy, the subscription enters `pending_verification` and delivery pauses. If keeping A active while staging B, define clear rules and never do so if A was compromised.
 
-### Bài 3 — DNS rebinding
+### Exercise 3 — DNS Rebinding
 
-Hostname đã verify bằng public IP, sau đó DNS trả private IP khi delivery chạy. Có thể tin kết quả kiểm tra lúc tạo không?
+A hostname verified with a public IP, and later DNS returns a private IP at delivery time. Can you trust the creation-time check?
 
-**Gợi ý:** Không. Re-resolve/validate đích thực tế trên mỗi attempt và dùng egress firewall chặn private/internal addresses.
+**Hint:** No. Re-resolve/validate the actual destination on every attempt and use an egress firewall blocking private/internal addresses.
 
-### Bài 4 — Redirect tới metadata service
+### Exercise 4 — Redirect to Metadata Service
 
-Callback công khai trả 302 sang IP link-local. Sender HTTP library có bật auto-follow. Nguy cơ?
+A public callback returns 302 pointing to a link-local IP. The sender's HTTP library has auto-follow enabled. Risk?
 
-**Gợi ý:** SSRF và truy cập dịch vụ nội bộ. Tắt follow redirects hoặc áp dụng validation và network isolation nghiêm ngặt; đơn giản nhất là coi 3xx là non-ACK.
+**Hint:** SSRF and internal service access. Disable redirect following or apply strict validation and network isolation; simplest is treating 3xx as non-ACK.
 
-### Bài 5 — HMAC sai dù JSON giống
+### Exercise 5 — HMAC Fails Despite Identical JSON
 
-Provider ký raw bytes nhưng receiver parse rồi serialize JSON trước khi verify. Có thể bị sai không?
+The provider signs raw bytes while the receiver parses and re-serializes JSON before verifying. Can it fail?
 
-**Gợi ý:** Có. Whitespace, ordering và encoding làm byte khác. Xác minh signature trên raw bytes nhận được trước khi parse.
+**Hint:** Yes. Whitespace, key order, and encoding change bytes. Verify the signature against received raw bytes before parsing.
 
-### Bài 6 — ACK mất trên đường mạng
+### Exercise 6 — ACK Lost on the Network
 
-Receiver persist event và trả 204 nhưng response bị mất. Provider retry; phải làm gì để không xử lý hai lần?
+The receiver persists the event and returns 204, yet the response drops. The provider retries; how do you avoid processing twice?
 
-**Gợi ý:** Provider giữ stable delivery ID, receiver dùng durable inbox và unique dedup trước khi ACK.
+**Hint:** Provider keeps a stable delivery ID; receiver uses a durable inbox and unique dedup before ACKing.
 
-### Bài 7 — 2xx nhưng chưa xử lý xong
+### Exercise 7 — 2xx Before Work Finishes
 
-Receiver trả 202 sau khi enqueue event, worker xử lý 20 phút sau. Provider có thể coi nghiệp vụ receiver đã hoàn tất không?
+The receiver returns 202 after enqueuing the event, and its worker processes it 20 minutes later. Can the provider assume the receiver's business logic already succeeded?
 
-**Gợi ý:** Không. 202/2xx thường là ACK receipt theo delivery contract, không phải kết quả nghiệp vụ downstream.
+**Hint:** No. 202/2xx usually indicates receipt ACK under the delivery contract, not downstream business completion.
 
-### Bài 8 — Event đến sai thứ tự
+### Exercise 8 — Out-of-Order Events
 
-`order.paid` version 12 tới trước `order.created` version 11. Consumer nên làm gì?
+`order.paid` version 12 arrives before `order.created` version 11. What should the consumer do?
 
-**Gợi ý:** Dùng resource version/sequence và policy xử lý out-of-order; không dùng event cũ để ghi đè state mới.
+**Hint:** Use resource version/sequence and out-of-order handling policy; never overwrite newer state with older events.
 
-### Bài 9 — Pause 5 ngày, retention 3 ngày
+### Exercise 9 — 5-Day Pause, 3-Day Retention
 
-Subscriber resume sau 5 ngày. Có bảo đảm nhận đủ events trong lúc pause không?
+A subscriber resumes after 5 days. Are they guaranteed to receive all events from during the pause?
 
-**Gợi ý:** Không nếu backlog hết hạn. Cần cảnh báo gap, reconcile bằng GET/export/change feed và công bố retention.
+**Hint:** No if the backlog expired. Warn of gaps, reconcile via GET/export/change feed, and publish retention limits.
 
-### Bài 10 — Tenant kiểm soát callback nhưng không có scope
+### Exercise 10 — Tenant Controls Callback Without Scope
 
-Client của tenant A vượt verification challenge của URL do họ sở hữu, rồi yêu cầu `customer.updated` cho tenant B. Có nên active không?
+A Tenant A client passes the verification challenge on a URL they own, then requests `customer.updated` for Tenant B. Should it activate?
 
-**Gợi ý:** Không. URL control không thay authorization; phải chặn theo tenant và event rights.
+**Hint:** No. URL control does not replace authorization; block by tenant and event permissions.
 
-### Bài 11 — Signing secret bị lộ
+### Exercise 11 — Leaked Signing Secret
 
-Một signing secret xuất hiện trong CI log. Có nên giữ key cũ thêm một tháng để receiver nâng cấp dễ dàng?
+A signing secret appears in CI logs. Should the old key stay active for an extra month for easy receiver upgrades?
 
-**Gợi ý:** Không nên mặc định. Xử lý như compromise: revoke/disable theo rủi ro, cấp secret mới, sửa nguồn lộ và kiểm tra các sự kiện giả mạo có thể đã được gửi.
+**Hint:** Not by default. Treat as a compromise: revoke/disable per risk, issue a new secret, fix the leak, and audit potentially forged events.
 
-### Bài 12 — Manual redelivery
+### Exercise 12 — Manual Redelivery
 
-Admin bấm replay delivery đã ACK thành công. Consumer nhận lại event. Làm sao không cập nhật tồn kho hai lần?
+An admin replays an already-ACKed delivery. The consumer receives the event again. How do you avoid updating inventory twice?
 
-**Gợi ý:** Dedup theo stable event/delivery ID hoặc business id/version tùy mục đích, không theo attempt ID mới.
+**Hint:** Deduplicate by stable event/delivery ID or business ID/version depending on intent, not by the new attempt ID.
 
-### Bài 13 — Callback trả 429
+### Exercise 13 — Callback Returns 429
 
-Receiver trả `429 Retry-After: 120` nhưng retry window chỉ còn 30 giây. Provider phải chờ 120 giây vô hạn không?
+The receiver returns `429 Retry-After: 120`, while only 30 seconds remain in the retry window. Should the provider wait 120 seconds unconditionally?
 
-**Gợi ý:** Không. Tuân theo retry window và giới hạn policy; đánh dấu appropriate terminal/dead-letter khi hết thời hạn.
+**Hint:** No. Respect the retry window and policy bounds; transition to terminal/dead-letter when expired.
 
-### Bài 14 — Subscription status active nhưng backlog 50.000
+### Exercise 14 — Active Subscription With 50,000 Backlog
 
-UI chỉ hiện “Active” màu xanh. Điều đó có phản ánh delivery health không?
+The UI only shows a green "Active" badge. Does that reflect delivery health?
 
-**Gợi ý:** Không. Cần tách control-plane state khỏi queue age, ACK rate, retry count, DLQ và signing key state.
+**Hint:** No. Separate control-plane state from queue age, ACK rate, retry counts, DLQ, and signing key state.
 
-### Bài 15 — Xóa subscription đang có in-flight requests
+### Exercise 15 — Deleting Subscription With In-Flight Requests
 
-Owner gửi DELETE. Có thể khẳng định từ thời điểm nhận 204 rằng mọi HTTP attempt trước đó chưa thể tới callback không?
+The owner sends DELETE. Upon receiving 204, can you guarantee no prior HTTP attempt will reach the callback?
 
-**Gợi ý:** Không. In-flight bytes có thể đã được gửi. Hợp đồng phải xác định cách cancel, cleanup và retention, không hứa xóa dữ liệu đã truyền.
+**Hint:** No. In-flight bytes may already be on the wire. The contract must define cancellation, cleanup, and retention without promising recall of transmitted data.
 
-### Bài 16 — Schema version thay giữa lúc retry
+### Exercise 16 — Schema Version Changes Mid-Retry
 
-Một delivery phát sinh khi schema version v1. Provider deploy v2 trước attempt 3. Có nên đổi body của attempt 3 sang v2 mà vẫn dùng delivery ID cũ không?
+A delivery is created on schema v1. The provider deploys v2 before attempt 3. Should attempt 3 change the body to v2 while reusing the old delivery ID?
 
-**Gợi ý:** Không nếu contract cam kết payload frozen across retries. Giữ representation phù hợp với version khi tạo delivery, hoặc có cơ chế migrate/replay được công bố.
+**Hint:** No if the contract guarantees payloads are frozen across retries. Preserve the representation matching the delivery's creation version, or publish a migration/replay mechanism.
 
-## 29. Checklist triển khai webhook subscription an toàn
+## 29. Secure Webhook Subscription Implementation Checklist
 
-- [ ] Đã tách **event, subscription, delivery và attempt** với định danh ổn định rõ.
-- [ ] Event type, thời điểm phát và payload schema được định nghĩa theo nghiệp vụ.
-- [ ] Có **event schema version** và chính sách tương thích/deprecation.
-- [ ] Subscription có owner, tenant, callback URL, event types, filter, status và revision.
-- [ ] Control API kiểm tra **authentication, authorization, object-level và tenant scope** cho mọi thao tác.
-- [ ] Create dùng **Idempotency-Key** hoặc cơ chế chống tạo subscription trùng khi retry.
-- [ ] Subscription mới ở trạng thái **pending_verification** cho tới khi hoàn tất kiểm soát URL.
-- [ ] Verification challenge không mang dữ liệu nghiệp vụ và có nonce/TTL/giới hạn.
-- [ ] Callback URL được validate về **HTTPS, hostname, port, userinfo, redirect, IP/network**.
-- [ ] Có bảo vệ **SSRF/DNS rebinding** tại thời điểm kết nối và **egress isolation**.
-- [ ] Không gửi payload nghiệp vụ tới callback mới trước khi verified.
-- [ ] Đổi callback URL yêu cầu re-verification, có chính sách rõ cho URL cũ và in-flight deliveries.
-- [ ] State machine mô tả **active/paused/disabled/deleted**, transition và quyền recovery.
-- [ ] Pause/resume/delete có chính sách **backlog, pending, retry window và retention**.
-- [ ] Signatures được xác minh trên **raw body bytes và metadata quan trọng**.
-- [ ] Có **timestamp/replay window + persistent dedup**, không chỉ chữ ký.
-- [ ] Signing secret/key được lưu qua cơ chế bảo vệ, **không trả lại trong GET hoặc audit**.
-- [ ] Rotation có overlap có hạn; compromise có **revoke/disable khẩn cấp**.
-- [ ] Hợp đồng ACK mô tả **2xx vs non-2xx, 3xx, timeout, Retry-After**.
-- [ ] Receiver **persist event/dedup trước 2xx**, rồi xử lý bất đồng bộ.
-- [ ] Delivery được thiết kế **at-least-once**, consumer không giả định exactly-once transport.
-- [ ] Resource version/sequence được dùng nếu business state phụ thuộc ordering.
-- [ ] Retry có **per-attempt timeout, max attempts, backoff/jitter và DLQ**.
-- [ ] Có API/operation cho **redelivery/replay** với quyền, quota và audit.
-- [ ] Event payload giảm thiểu PII; data access không tự mở rộng khi subscription còn active.
-- [ ] Có phân quyền riêng cho xem delivery logs, export và thay URL/secret.
-- [ ] Có metrics về **ACK rate, p95/p99 latency, backlog age, failed_final, DLQ, verification failures**.
-- [ ] Đã kiểm thử lost ACK, duplicate, out-of-order, crash, callback change, DNS rebinding và secret rotation.
-- [ ] Tài liệu API nói rõ **trạng thái đăng ký khác trạng thái delivery**, cùng giới hạn consistency và khả năng khôi phục.
+- [ ] Separated **event, subscription, delivery, and attempt** with clear stable identifiers.
+- [ ] Event types, emission triggers, and payload schemas are defined by business semantics.
+- [ ] **Event schema versioning** and compatibility/deprecation policies are established.
+- [ ] Subscriptions store owner, tenant, callback URL, event types, filters, status, and revision.
+- [ ] Control API enforces **authentication, authorization, object-level, and tenant scoping** on every operation.
+- [ ] Creation uses **`Idempotency-Key`** or duplicate prevention on retries.
+- [ ] New subscriptions remain in **`pending_verification`** until URL control is proven.
+- [ ] Verification challenges carry no business data and enforce nonces/TTLs/limits.
+- [ ] Callback URLs are validated for **HTTPS, hostname, port, userinfo, redirects, and IP/network**.
+- [ ] **SSRF/DNS rebinding** defenses run at connection time alongside **egress isolation**.
+- [ ] No business payloads are sent to a new callback before verification.
+- [ ] Changing callback URLs triggers re-verification with explicit rules for old URLs and in-flight deliveries.
+- [ ] State machine defines **`active/paused/disabled/deleted`**, transitions, and recovery permissions.
+- [ ] Pause/resume/delete define **backlog, pending, retry window, and retention** policies.
+- [ ] Signatures are verified over **raw body bytes and essential metadata**.
+- [ ] **Timestamp/replay windows + persistent deduplication** complement signatures.
+- [ ] Signing secrets/keys are stored securely and **never returned in GETs or audits**.
+- [ ] Rotation supports bounded overlap; compromise supports **emergency revocation/disable**.
+- [ ] ACK contract defines **2xx vs. non-2xx, 3xx, timeouts, and `Retry-After`**.
+- [ ] Receivers **persist event/dedup before 2xx**, then process asynchronously.
+- [ ] Delivery is designed **at-least-once**; consumers never assume exactly-once transport.
+- [ ] Resource versions/sequences protect business state when ordering matters.
+- [ ] Retries enforce **per-attempt timeouts, max attempts, backoff/jitter, and DLQ**.
+- [ ] **Redelivery/replay** APIs/operations enforce permissions, quotas, and auditing.
+- [ ] Event payloads minimize PII; data access does not auto-expand while active.
+- [ ] Separate permissions guard delivery logs, exports, and URL/secret changes.
+- [ ] Metrics track **ACK rate, p95/p99 latency, backlog age, `failed_final`, DLQ, and verification failures**.
+- [ ] Tests cover lost ACKs, duplicates, out-of-order, crashes, callback changes, DNS rebinding, and secret rotation.
+- [ ] API docs state clearly that **subscription status differs from delivery status**, alongside consistency and recovery bounds.
 
 ---
 
-**Ghi nhớ:** Webhook subscription là **một tài nguyên có danh tính, quyền và vòng đời**, không chỉ là một callback URL. Nhà cung cấp phải xác minh URL và kiểm soát đích mạng trước khi gửi dữ liệu, chặn SSRF/redirect nguy hiểm, chỉ cho subscriber nhận những event thuộc phạm vi được ủy quyền và có quy trình **tạo → xác minh → kích hoạt → tạm dừng/khôi phục → đổi URL/secret → vô hiệu hóa/xóa**. Delivery cần **chữ ký kiểm chứng, ACK nhanh sau khi lưu bền vững, retry có giới hạn, định danh sự kiện ổn định, deduplication và phương án replay/đối soát**. Quan trọng nhất, **một HTTP 2xx chỉ là bằng chứng callback đã xác nhận nhận delivery theo hợp đồng, không phải bằng chứng toàn bộ nghiệp vụ downstream đã hoàn thành**. Thiết kế đúng từng ranh giới này mới giúp webhook trở thành kênh tích hợp có thể vận hành an toàn, đáng tin và tương thích lâu dài.
+**Key takeaway:** A webhook subscription is **a resource with identity, permissions, and a lifecycle**, not just a callback URL. Providers must verify URLs and control network destinations before emitting data, block SSRF and dangerous redirects, restrict subscribers to authorized events, and govern **create → verify → activate → pause/resume → rotate URL/secret → disable/delete**. Deliveries require **verifiable signatures, fast ACKs after durable persistence, bounded retries, stable event identities, deduplication, and replay/reconciliation paths**. Most importantly, **an HTTP 2xx only proves the callback acknowledged delivery under the contract—not that all downstream business processing succeeded**. Designing each boundary carefully makes webhooks a secure, reliable, and long-term compatible integration channel.

@@ -1,49 +1,49 @@
-# Kết nối ActiveMQ với Apache Camel hoặc Spring Integration
+# Connecting ActiveMQ with Apache Camel or Spring Integration
 
-> **Chương:** Mẫu tích hợp  
-> **Phạm vi:** Dùng **Apache Camel JMS** hoặc **Spring Integration JMS** nối ứng dụng Java với ActiveMQ Classic/Artemis để thực hiện luồng nhận → biến đổi/định tuyến → gửi. Trọng tâm là *endpoint*, *channel/route*, *transaction*, *error propagation* và *đường đi khi broker redeliver*; không lặp lại lý thuyết JMS queue/topic.
+> **Chapter:** Integration Patterns  
+> **Scope:** Using **Apache Camel JMS** or **Spring Integration JMS** to connect Java applications with ActiveMQ Classic/Artemis for receive → transform/route → send pipelines. Focuses on *endpoints*, *channels/routes*, *transactions*, *error propagation*, and *what happens when the broker redelivers*; does not repeat basic JMS queue/topic theory.
 
-Một consumer thuần JMS chỉ biết nhận message và gọi code. Hệ thống thực tế thường còn phải đọc lệnh ở `orders.in`, kiểm tra định dạng, biến đổi thành event, gửi sang `orders.accepted`, đôi khi gọi database hoặc dịch vụ bên ngoài. Viết toàn bộ việc này bằng `MessageConsumer`, `Session` và `MessageProducer` dễ dẫn đến logic định tuyến lẫn với quản lý connection/transaction.
+A plain JMS consumer only knows how to receive messages and invoke code. Real systems often need to read commands from `orders.in`, validate format, transform into events, send to `orders.accepted`, and sometimes call a database or external service. Writing all of this directly with `MessageConsumer`, `Session`, and `MessageProducer` easily mixes routing logic with connection/transaction management.
 
-**Apache Camel** và **Spring Integration** cung cấp abstraction để nối các bước đó, nhưng không thay thế tính chất của broker: queue vẫn có competing consumers, session vẫn có acknowledgement/transaction, và một lỗi xảy ra **sau side effect nhưng trước JMS commit** vẫn có thể dẫn tới giao lại.
+**Apache Camel** and **Spring Integration** provide abstractions to wire those steps together, yet they do not change the broker's fundamentals: queues still have competing consumers, sessions still have acknowledgment/transactions, and an error **after a side effect but before JMS commit** can still cause redelivery.
 
-## 1. Hai cách diễn đạt cùng một đường tích hợp
+## 1. Two ways to express the same integration pipeline
 
 ```mermaid
 flowchart LR
     A["Producer"] --> Q["ActiveMQ / Artemis<br/>queue orders.in"]
-    Q --> C["Camel JMS consumer<br/>hoặc Spring Integration<br/>JMS inbound adapter"]
+    Q --> C["Camel JMS consumer<br/>or Spring Integration<br/>JMS inbound adapter"]
     C --> V["Validate / transform / route"]
     V --> P["JMS outbound producer/adapter"]
     P --> R["Queue orders.accepted"]
     R --> D["Downstream service"]
-    V -.->|"Lỗi chưa xử lý<br/>rollback/không ack"| Q
-    Q -.->|"Vượt delivery attempts"| DLQ["Dead-letter queue"]
+    V -.->|"Unhandled error<br/>rollback/unacknowledged"| Q
+    Q -.->|"Exceeded delivery attempts"| DLQ["Dead-letter queue"]
 ```
 
-| Câu hỏi | Apache Camel | Spring Integration |
+| Question | Apache Camel | Spring Integration |
 |---|---|---|
-| Luồng được biểu diễn bằng gì? | **Route** qua các URI endpoint: `from(...).process(...).to(...)`. | **IntegrationFlow** từ inbound adapter, qua message channels, transformers/handlers đến outbound adapter. |
-| Kết nối JMS qua đâu? | `camel-jms` component, dùng Jakarta `ConnectionFactory` phù hợp. | `spring-integration-jms` inbound/outbound adapter hoặc gateway, dùng Jakarta `ConnectionFactory` phù hợp. |
-| Logic nghiệp vụ chạy ở đâu? | `Processor` / bean / transformer / router trong route. | Service activator/handler, transformer, router trong flow. |
-| Ai nhận message và quản lý consumer? | Camel JMS component dùng cơ chế Spring JMS listener/consumer nội bộ theo cấu hình endpoint. | JMS message-driven inbound adapter quản lý listener container. |
-| Điều gì quyết định việc message được giao lại? | Transaction/ack của JMS endpoint + exception từ route + policy của broker. | Transaction/ack của inbound adapter/container + exception trên flow đồng bộ + policy broker. |
-| Lỗi thường bị che ở đâu? | `onException(...).handled(true)`, `doTry/doCatch`, `wireTap`/asynchronous handoff. | `errorChannel`, `ExecutorChannel`/`QueueChannel` hoặc handler bắt rồi nuốt exception. |
+| How is the flow expressed? | **Route** across endpoint URIs: `from(...).process(...).to(...)`. | **IntegrationFlow** from inbound adapter, through message channels, transformers/handlers, to outbound adapter. |
+| How does it connect to JMS? | `camel-jms` component using a compatible Jakarta `ConnectionFactory`. | `spring-integration-jms` inbound/outbound adapters or gateways using a compatible Jakarta `ConnectionFactory`. |
+| Where does business logic run? | `Processor` / bean / transformer / router in the route. | Service activator/handler, transformer, router in the flow. |
+| Who receives messages and manages consumers? | Camel JMS component uses internal Spring JMS listener/consumer mechanics per endpoint config. | JMS message-driven inbound adapter manages the listener container. |
+| What determines whether a message is redelivered? | JMS endpoint transaction/ack + exception from route + broker policy. | Inbound adapter/container transaction/ack + synchronous flow exception + broker policy. |
+| Where are errors commonly swallowed? | `onException(...).handled(true)`, `doTry/doCatch`, `wireTap`/asynchronous handoff. | `errorChannel`, `ExecutorChannel`/`QueueChannel`, or a handler catching and swallowing exceptions. |
 
-**Quy tắc chung:** Muốn broker nhận biết một delivery **chưa hoàn tất**, lỗi phải đi ngược về **ranh giới nhận JMS** khi session còn có thể rollback. Nếu framework chuyển việc sang một task bất đồng bộ rồi coi inbound delivery đã xong, một exception xuất hiện sau đó **không thể tự quay ngược thời gian để rollback JMS session cũ**.
+**General rule:** For the broker to know a delivery is **incomplete**, the error must propagate back to the **JMS receive boundary** while the session can still roll back. If the framework hands work off to an async task and treats inbound delivery as finished, a later exception **cannot turn back time to roll back the old JMS session**.
 
-### 1.1. Chọn Camel hay Spring Integration
+### 1.1. Choosing Camel or Spring Integration
 
-- Chọn **Camel** khi luồng gồm nhiều endpoint/protocol, nhiều bước routing/EIP như `content-based router`, `split`, `aggregate`, `enrich`, routing sang HTTP/SFTP/JMS, hoặc khi cấu trúc route là mô hình chính của ứng dụng.
-- Chọn **Spring Integration** khi ứng dụng chủ yếu dựa trên Spring Messaging: `MessageChannel`, service activator, transformer, gateway, channel interceptor và tích hợp sâu với các bean Spring hiện có.
-- **Không cần sử dụng cả hai chỉ để chuyển một queue sang một queue.** Thêm hai framework lên cùng một nguồn còn làm tăng số container/consumer và nguy cơ hai luồng cạnh tranh nhận message.
+- Choose **Camel** when a pipeline spans many endpoints/protocols, multiple routing/EIP steps such as `content-based router`, `split`, `aggregate`, `enrich`, routing to HTTP/SFTP/JMS, or when route structure is the application's primary model.
+- Choose **Spring Integration** when the app is primarily built around Spring Messaging: `MessageChannel`, service activators, transformers, gateways, channel interceptors, and deep integration with existing Spring beans.
+- **Do not use both just to move messages from one queue to another.** Attaching two frameworks to the same source also increases container/consumer counts and risks two pipelines competing for messages.
 
-## 2. Ranh giới thực thi và transaction phải chốt trước khi viết route
+## 2. Execution and transaction boundaries must be settled before writing routes
 
-Xét lệnh `ORDER|A-101|OK`:
+Consider the command `ORDER|A-101|OK`:
 
 ```text
-          Giao dịch JMS nhận (nếu bật transacted consumer)
+          JMS receive transaction (if transacted consumer is enabled)
 Broker --deliver--> [JMS inbound] --validate--> [transform] --send--> orders.accepted
                         |                                        |
                         +---- exception propagates --------------+
@@ -51,12 +51,12 @@ Broker --deliver--> [JMS inbound] --validate--> [transform] --send--> orders.acc
                   JMS commit / rollback
 ```
 
-**Cần phân biệt hai mức bảo đảm:**
+**Two levels of guarantees must be distinguished:**
 
-1. **Local JMS transaction** có thể bảo vệ các thao tác nhận/gửi JMS tham gia **cùng transaction manager, connection factory và broker**. Không suy từ việc cả hai endpoint dùng `jms:` rằng chúng chắc chắn chung một transaction: phải xem transaction manager/configuration cụ thể.
-2. Một thao tác JDBC/REST nằm trong route **không được JMS transaction tự động bao phủ**. Nếu database commit thành công nhưng JMS nhận rollback, message có thể redeliver và handler có thể chạy lại. Muốn business effect không lặp, cần business idempotency key, inbox/outbox hoặc cơ chế phối hợp phù hợp.
+1. **Local JMS transaction** can protect JMS receive/send operations participating in **the same transaction manager, connection factory, and broker**. Do not infer from both endpoints using `jms:` that they automatically share one transaction: verify the actual transaction manager and configuration.
+2. A JDBC/REST operation inside the route **is not automatically covered by the JMS transaction**. If the database commits and the JMS receive rolls back, the message can redeliver and the handler may run again. To keep business effects from repeating, use a business idempotency key, inbox/outbox, or proper coordination.
 
-### 2.1. Khi nào handler lỗi dẫn đến broker redelivery?
+### 2.1. When does a handler error lead to broker redelivery?
 
 ```mermaid
 sequenceDiagram
@@ -66,28 +66,28 @@ sequenceDiagram
     participant O as JMS outbound adapter
     B->>C: Deliver M
     C->>H: Invoke handler
-    alt Flow thành công và transaction hợp lệ
+    alt Flow succeeds and transaction is valid
         H->>O: Send transformed message
         H-->>C: Return normally
         C->>B: JMS commit
-    else Exception truyền ngược về consumer
+    else Exception propagates back to consumer
         H-->>C: Throw / propagate failure
         C->>B: JMS rollback
-        B-->>C: Redelivery theo broker policy
-    else Async handoff hoàn tất inbound sớm
+        B-->>C: Redelivery per broker policy
+    else Async handoff completes inbound early
         H-->>C: Return after queueing a task
         C->>B: JMS commit
-        Note over H,O: Task sau đó lỗi<br/>không tự rollback được delivery cũ
+        Note over H,O: Subsequent task failure<br/>cannot roll back the old delivery
     end
 ```
 
-**Không nhầm các tầng retry:** Camel có thể retry **bên trong một route exchange** (Camel error handler), còn Artemis/Classic có thể **redeliver message từ broker** sau rollback. Nếu cả hai được bật, số lần gọi service ngoài có thể tăng nhiều hơn dự kiến.
+**Do not confuse retry layers:** Camel can retry **within one route exchange** (Camel error handler), while Artemis/Classic can **redeliver the message from the broker** after rollback. If both are enabled, external service call counts can multiply beyond expectations.
 
-## 3. Chuẩn bị broker Artemis cho ví dụ chính
+## 3. Preparing the Artemis broker for the main example
 
-Ví dụ dùng **Spring Boot 3.3.5**, **Apache Camel 4.8.1**, **Java 17** và Artemis với acceptor phù hợp tại `tcp://127.0.0.1:61616`. Các version chỉ dùng để tái lập cấu trúc ví dụ, không phải xác nhận phiên bản mới nhất. Cần kiểm tra compatibility/BOM trước khi dùng ở production.
+Examples use **Spring Boot 3.3.5**, **Apache Camel 4.8.1**, **Java 17**, and Artemis with a compatible acceptor at `tcp://127.0.0.1:61616`. Versions are for reproducing the example structure, not asserting the latest release. Verify compatibility/BOMs before production use.
 
-Trong `<artemis-instance>/etc/broker.xml`, các đoạn **bên trong khối `<addresses>` đang có**:
+In `<artemis-instance>/etc/broker.xml`, fragments **inside the existing `<addresses>` block**:
 
 ```xml
 <address name="orders.in">
@@ -109,7 +109,7 @@ Trong `<artemis-instance>/etc/broker.xml`, các đoạn **bên trong khối `<ad
 </address>
 ```
 
-Và đoạn **bên trong `<address-settings>` hiện hữu**:
+And a fragment **inside existing `<address-settings>`**:
 
 ```xml
 <address-setting match="orders.in">
@@ -119,21 +119,21 @@ Và đoạn **bên trong `<address-settings>` hiện hữu**:
 </address-setting>
 ```
 
-**Không thêm nguyên văn các phần tử root lặp lại** vào `broker.xml`. Kiểm tra không trùng address/queue, policy match đúng source address, quyền gửi/consume phù hợp rồi restart broker lab theo quy trình được hỗ trợ.
+**Do not copy duplicate root elements verbatim** into `broker.xml`. Verify there are no duplicate addresses/queues, the policy matches the source address, send/consume permissions are set, and restart the lab broker via the supported procedure.
 
-| Address | Queue binding | Vai trò |
+| Address | Queue binding | Role |
 |---|---|---|
-| `orders.in` | `orders.in` | Nhận lệnh từ producer. |
-| `orders.accepted` | `orders.accepted` | Nhận event đã qua xử lý. |
-| `lab.DLA` | `lab.DLQ` | Giữ message từ `orders.in` vượt giới hạn delivery; FQQN `lab.DLA::lab.DLQ`. |
+| `orders.in` | `orders.in` | Receives commands from producers. |
+| `orders.accepted` | `orders.accepted` | Receives processed events. |
+| `lab.DLA` | `lab.DLQ` | Holds messages from `orders.in` exceeding delivery attempts; FQQN `lab.DLA::lab.DLQ`. |
 
-Chọn **ANYCAST** vì đây là các JMS queue trong lab. Đừng giả định `JMS Queue("lab.DLQ")` tự tham chiếu queue đang gắn vào address `lab.DLA`; khi address và queue khác tên, dùng FQQN để kiểm tra bằng consumer/browser của Artemis.
+Choose **ANYCAST** because these are JMS queues in the lab. Do not assume `JMS Queue("lab.DLQ")` automatically points to the queue bound under address `lab.DLA`; when address and queue names differ, use the FQQN when inspecting with an Artemis consumer/browser.
 
-## 4. Camel JMS route: Maven và kết nối
+## 4. Camel JMS route: Maven and connection
 
 ### 4.1. Dependencies
 
-Tạo một **dự án Camel riêng** với `pom.xml` dưới đây. Không tạo cùng lúc bean Camel route và Spring Integration flow trên một source queue khi muốn thử riêng từng framework.
+Create a **separate Camel project** with the `pom.xml` below. Do not run both the Camel route bean and the Spring Integration flow on the same source queue when testing each framework separately.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -193,7 +193,7 @@ Tạo một **dự án Camel riêng** với `pom.xml` dưới đây. Không tạ
 </project>
 ```
 
-`camel-jms-starter` cung cấp Camel JMS component; `spring-boot-starter-artemis` cung cấp Artemis/Jakarta `ConnectionFactory` và Spring JMS. Không thêm `activemq-client` 5.x dùng `javax.jms` vào cùng ví dụ Spring Boot 3/Jakarta.
+`camel-jms-starter` provides the Camel JMS component; `spring-boot-starter-artemis` provides the Artemis/Jakarta `ConnectionFactory` and Spring JMS. Do not add Classic 5.x `activemq-client` (`javax.jms`) into this Spring Boot 3/Jakarta example.
 
 ### 4.2. `application.yml`
 
@@ -216,11 +216,11 @@ logging:
     lab.integration: INFO
 ```
 
-`mode: native` nghĩa là kết nối broker Artemis **đã chạy bên ngoài ứng dụng**. Đặt `ARTEMIS_USER`/`ARTEMIS_PASSWORD` theo tài khoản có quyền tạo connection, gửi `orders.accepted` và consume `orders.in`. `main-run-controller` giữ Camel application chạy cho quá trình nhận liên tục trong ví dụ non-web; trên môi trường có orchestrator, dùng shutdown lifecycle của ứng dụng thay vì vòng giữ JVM tự viết.
+`mode: native` means connecting to an Artemis broker **already running outside the application**. Set `ARTEMIS_USER`/`ARTEMIS_PASSWORD` for an account permitted to create connections, send to `orders.accepted`, and consume `orders.in`. `main-run-controller` keeps the Camel application running for continuous consumption in this non-web example; in orchestrated environments, use the application's shutdown lifecycle instead of a custom JVM keep-alive loop.
 
-### 4.3. Vì sao phải thống nhất ConnectionFactory và transaction manager?
+### 4.3. Why unify ConnectionFactory and transaction manager?
 
-Trong ví dụ, ta chủ động gắn **một Artemis `ConnectionFactory` và một `JmsTransactionManager`** vào Camel JMS component. Đây là cấu hình cần thiết để có một ranh giới transaction JMS rõ ràng thay vì chỉ viết URI `jms:` rồi suy đoán behavior.
+In the example, we explicitly bind **one Artemis `ConnectionFactory` and one `JmsTransactionManager`** to the Camel JMS component. This is necessary to establish a clear JMS transaction boundary rather than writing `jms:` URIs and guessing behavior.
 
 ```java
 package lab.integration;
@@ -252,13 +252,13 @@ public class CamelJmsConfig {
 }
 ```
 
-Vì component tên `jms` đã có bean cấu hình riêng, ứng dụng phải đảm bảo không vô tình tạo **một Camel JMS component thứ hai** dùng ConnectionFactory khác. Khi dùng Camel Spring Boot auto-configuration, kiểm tra component thực tế đã được resolve từ Spring registry. `JmsTransactionManager` điều khiển **local JMS transaction** trên ConnectionFactory này; nó **không** biến lời gọi HTTP hoặc JDBC thành phần của cùng giao dịch.
+Because the `jms` component has an explicit configuration bean, the application must ensure it does not accidentally create **a second Camel JMS component** using another `ConnectionFactory`. When relying on Camel Spring Boot auto-configuration, verify which component instance actually resolves from the Spring registry. `JmsTransactionManager` manages a **local JMS transaction** on this `ConnectionFactory`; it does **not** make HTTP or JDBC calls part of that transaction.
 
-## 5. Route Camel chạy được: nhận, validate, biến đổi và gửi queue khác
+## 5. Runnable Camel route: receive, validate, transform, and send to another queue
 
-### 5.1. Application + producer thử nghiệm
+### 5.1. Application + test producer
 
-Tạo `src/main/java/lab/integration/CamelArtemisApplication.java`:
+Create `src/main/java/lab/integration/CamelArtemisApplication.java`:
 
 ```java
 package lab.integration;
@@ -285,17 +285,17 @@ public class CamelArtemisApplication {
                     "orders.in", "ORDER|A-101|OK");
             jmsTemplate.convertAndSend(
                     "orders.in", "ORDER|A-102|TEMP");
-            System.out.println("Demo: đã yêu cầu gửi hai message.");
+            System.out.println("Demo: requested sending two messages.");
         };
     }
 }
 ```
 
-`ApplicationRunner` chỉ gửi khi có `--send-demo`. Nếu restart ứng dụng với cùng tham số, nó sẽ gửi **hai JMS message mới**, không tự hiểu rằng A-101/A-102 đã từng được gửi. Với nghiệp vụ thật, producer phải cung cấp **business idempotency key** ổn định.
+`ApplicationRunner` sends only when `--send-demo` is passed. If you restart the application with the same flag, it sends **two new JMS messages**, without knowing that A-101/A-102 were sent previously. For real workloads, producers must attach a stable **business idempotency key**.
 
-### 5.2. `RouteBuilder` với endpoint `jms:queue:...`
+### 5.2. `RouteBuilder` with `jms:queue:...` endpoints
 
-Tạo `src/main/java/lab/integration/OrdersRoute.java`:
+Create `src/main/java/lab/integration/OrdersRoute.java`:
 
 ```java
 package lab.integration;
@@ -308,8 +308,8 @@ import org.springframework.stereotype.Component;
 public class OrdersRoute extends RouteBuilder {
     @Override
     public void configure() {
-        // Không retry bên trong Camel trong bài lab. Khi route lỗi,
-        // JMS transaction ở consumer sẽ rollback và broker xử lý retry.
+        // No in-Camel retries in this lab. When the route fails,
+        // the consumer JMS transaction rolls back and the broker handles retries.
         errorHandler(defaultErrorHandler().maximumRedeliveries(0));
 
         from("jms:queue:orders.in?concurrentConsumers=2")
@@ -325,18 +325,18 @@ public class OrdersRoute extends RouteBuilder {
                         !"ORDER".equals(parts[0]) ||
                         parts[1].isBlank()) {
                     throw new IllegalArgumentException(
-                            "Sai cấu trúc ORDER|id|status");
+                            "Invalid structure ORDER|id|status");
                 }
                 if ("TEMP".equals(parts[2])) {
                     throw new IllegalStateException(
-                            "Giả lập downstream đang unavailable");
+                            "Simulated downstream unavailable");
                 }
                 if (!"OK".equals(parts[2])) {
                     throw new IllegalArgumentException(
-                            "Order status không hỗ trợ");
+                            "Unsupported order status");
                 }
 
-                // Chỉ đến đây khi message phù hợp.
+                // Reached only when message is valid.
                 exchange.getMessage().setBody(
                         "ACCEPTED|" + parts[1]);
                 exchange.getMessage().setHeader(
@@ -349,49 +349,49 @@ public class OrdersRoute extends RouteBuilder {
 }
 ```
 
-**Diễn giải route, không chỉ đọc cú pháp:**
+**Interpreting the route, not just reading syntax:**
 
-1. `from("jms:queue:orders.in")` là **Camel JMS consumer endpoint**, không phải direct Java `MessageConsumer` do ứng dụng tự quản lý.
-2. `concurrentConsumers=2` yêu cầu hai consumer đồng thời; queue chia message cho các consumer, **không fan-out** cho mỗi consumer một bản sao.
-3. `process(...)` chạy đồng bộ trong exchange; exception không được nuốt để Camel/JMS boundary biết xử lý thất bại.
-4. `to("jms:queue:orders.accepted")` gửi message đã biến đổi qua cùng Camel JMS component. Nếu các endpoint tham gia cùng Spring JMS transaction trên một `ConnectionFactory`, inbound completion và outbound send có thể thuộc cùng **local JMS transaction**; cần xác minh bằng integration test/recovery của chính stack, không giả định chỉ từ URI.
-5. `errorHandler(...maximumRedeliveries(0))` tắt **retry trong Camel** của route này, **không** tắt redelivery mà Artemis quyết định sau khi JMS rollback.
+1. `from("jms:queue:orders.in")` is a **Camel JMS consumer endpoint**, not a direct Java `MessageConsumer` managed manually by your app.
+2. `concurrentConsumers=2` requests two concurrent consumers; the queue distributes messages among them, **not fanning out** a copy to each consumer.
+3. `process(...)` executes synchronously within the exchange; exceptions are not swallowed so the Camel/JMS boundary sees the failure.
+4. `to("jms:queue:orders.accepted")` sends the transformed message through the same Camel JMS component. If endpoints participate in the same Spring JMS transaction on one `ConnectionFactory`, inbound completion and outbound send can belong to the same **local JMS transaction**; verify with integration/recovery tests on your exact stack rather than assuming from the URI alone.
+5. `errorHandler(...maximumRedeliveries(0))` disables **in-Camel retries** for this route, **not** redeliveries that Artemis triggers after a JMS rollback.
 
-Nếu bạn thay `process` bằng `wireTap`, `seda` hoặc một thread pool fire-and-forget, **ranh giới hoàn tất có thể thay đổi**: JMS consumer có thể commit trước khi task nền hoàn tất. Chỉ offload khi có một durable handoff và quy tắc retry riêng.
+If you replace `process` with `wireTap`, `seda`, or a fire-and-forget thread pool, **the completion boundary can change**: the JMS consumer may commit before the background task finishes. Offload only with a durable handoff and dedicated retry rules.
 
-### 5.3. Cách chạy
+### 5.3. How to run
 
-Kiểm tra Artemis lab đã chạy, ba queue ở mục 3 tồn tại, không có consumer khác trên `orders.in`. Từ thư mục dự án Camel:
+Confirm lab Artemis is running, the three queues from section 3 exist, and no other consumers are listening on `orders.in`. From the Camel project directory:
 
 ```bash
 mvn spring-boot:run "-Dspring-boot.run.arguments=--send-demo"
 ```
 
-Ở terminal/log có thể thấy:
+In the terminal/logs you may see:
 
 ```text
-Demo: đã yêu cầu gửi hai message.
+Demo: requested sending two messages.
 Routed requestId=A-101
-... IllegalStateException: Giả lập downstream đang unavailable
-... IllegalStateException: Giả lập downstream đang unavailable
-... IllegalStateException: Giả lập downstream đang unavailable
+... IllegalStateException: Simulated downstream unavailable
+... IllegalStateException: Simulated downstream unavailable
+... IllegalStateException: Simulated downstream unavailable
 ```
 
-**Không dựa vào thứ tự log**: Camel có hai consumers, Spring Boot producer chạy khi application startup, và broker có thể đang chứa messages từ thử nghiệm cũ. Kết quả cần xem trên broker:
+**Do not rely on log ordering**: Camel has two consumers, the Spring Boot producer runs on startup, and the broker may hold leftover messages from earlier tests. Verify results on the broker:
 
-| Payload | Route | Kết quả kỳ vọng |
+| Payload | Route | Expected result |
 |---|---|---|
-| `ORDER|A-101|OK` | Validate và đổi thành `ACCEPTED|A-101`; gửi sang `orders.accepted`. | Queue đích có event; lượt nhận nguồn được hoàn tất khi JMS transaction commit. |
-| `ORDER|A-102|TEMP` | Ném `IllegalStateException`. | JMS rollback → Artemis redelivery theo policy; vượt `max-delivery-attempts=3` thì chuyển vào `lab.DLA::lab.DLQ`. |
+| `ORDER|A-101|OK` | Validates and transforms to `ACCEPTED|A-101`; sends to `orders.accepted`. | Target queue contains the event; source delivery completes when JMS transaction commits. |
+| `ORDER|A-102|TEMP` | Throws `IllegalStateException`. | JMS rollback → Artemis redelivery per policy; after exceeding `max-delivery-attempts=3`, moves to `lab.DLA::lab.DLQ`. |
 
-Nếu sau lần gửi thấy `orders.accepted` có message nhưng `orders.in` vẫn có bản gốc A-101, hãy kiểm tra **transaction participation của outbound producer**, inbound rollback/commit, consumer khác, lỗi transport và trạng thái broker. Không sửa bằng cách gọi `acknowledge()` thủ công trong `Processor`.
+If after sending you see `orders.accepted` has the message yet `orders.in` still holds A-101, check **transaction participation of the outbound producer**, inbound rollback/commit, other consumers, transport errors, and broker state. Never "fix" this by calling `acknowledge()` manually inside a `Processor`.
 
-### 5.4. Cách kiểm tra kết quả không làm mất message
+### 5.4. Inspecting results without consuming messages
 
-Với Artemis management console, xem queue `orders.accepted` và queue `lab.DLQ`. Có thể dùng JMS `QueueBrowser` trong tool quản trị để đọc, hoặc thêm một phép browse tách riêng:
+In the Artemis management console, inspect `orders.accepted` and `lab.DLQ`. You can also use a JMS `QueueBrowser` in an admin tool or a standalone browse helper:
 
 ```java
-// Snippet trong nơi đã inject jakarta.jms.ConnectionFactory.
+// Snippet where jakarta.jms.ConnectionFactory is injected.
 try (jakarta.jms.JMSContext context =
         connectionFactory.createContext(
                 jakarta.jms.JMSContext.AUTO_ACKNOWLEDGE)) {
@@ -412,28 +412,28 @@ try (jakarta.jms.JMSContext context =
 }
 ```
 
-Đoạn này là **snippet**, không thêm vào route đang nhận message. Queue browser không consume message; enumeration có thể thay đổi nếu có consumer/sender đồng thời. `lab.DLA::lab.DLQ` là **FQQN** của Artemis khi address và queue có tên khác nhau. Đừng in payload nhạy cảm hoặc thử replay trên broker production.
+This is a **snippet**, not something to add to the active receiving route. A queue browser does not consume messages; its enumeration can shift if concurrent consumers/senders are active. `lab.DLA::lab.DLQ` is the Artemis **FQQN** when address and queue names differ. Never print sensitive payloads or test replays against a production broker.
 
-## 6. Hai tầng retry: Camel error handler không phải DLQ của broker
+## 6. Two retry layers: Camel error handler is not the broker's DLQ
 
-Khi một Camel processor ném exception, có thể có **hai vòng thử**:
+When a Camel processor throws an exception, **two retry loops** can occur:
 
 ```mermaid
 flowchart TD
-    A["Broker deliver M lần 1"] --> B["Camel route attempt 1"]
-    B -->|"Route error + Camel redelivery"| C["Camel route retry trong cùng exchange"]
-    C -->|"Còn Camel retry"| C
-    C -->|"Hết retry, exception chưa handled"| RB["JMS rollback"]
+    A["Broker delivers M attempt 1"] --> B["Camel route attempt 1"]
+    B -->|"Route error + Camel redelivery"| C["Camel route retry in same exchange"]
+    C -->|"More Camel retries left"| C
+    C -->|"Retries exhausted, exception unhandled"| RB["JMS rollback"]
     RB --> D["Broker redelivery attempt 2, 3..."]
     D --> B
-    D -->|"Vượt broker max-delivery-attempts"| DLQ["Artemis dead-letter address"]
+    D -->|"Exceeded broker max-delivery-attempts"| DLQ["Artemis dead-letter address"]
 ```
 
-Nếu Camel chạy **3 lần thực thi route cho mỗi JMS delivery** và broker cho **3 delivery attempts**, một dependency ngoài có thể bị gọi tới khoảng **9 lần** cho cùng yêu cầu (giới hạn thực tế còn phụ thuộc cấu hình và các exception cụ thể). Vì thế cần idempotency và phải tính cả *Camel retry* lẫn *broker retry* khi đặt timeout.
+If Camel executes **3 route attempts per JMS delivery** and the broker allows **3 delivery attempts**, an external dependency can be called roughly **9 times** for the same request (exact count depends on configuration and exception types). Thus idempotency is mandatory, and timeouts must account for both *Camel retries* and *broker retries*.
 
-### 6.1. `handled(true)` và `handled(false)` thay đổi kết cục JMS
+### 6.1. `handled(true)` and `handled(false)` change the JMS outcome
 
-Ví dụ Camel:
+Camel example:
 
 ```java
 onException(IllegalArgumentException.class)
@@ -441,9 +441,9 @@ onException(IllegalArgumentException.class)
     .to("jms:queue:orders.invalid");
 ```
 
-`handled(true)` nói với Camel rằng exception **đã được xử lý** trong route. Nếu đường xử lý lỗi này hoàn tất và JMS transaction commit, broker sẽ không tự redeliver message gốc chỉ vì exception ban đầu. Đây có thể là chủ đích đúng với lỗi **vĩnh viễn**, nhưng cần đảm bảo bản ghi rejection gửi đi được commit theo transaction phù hợp.
+`handled(true)` tells Camel the exception **has been handled** inside the route. If this error-handling branch completes and the JMS transaction commits, the broker will not redeliver the original message due to that exception. This can be intentional for **permanent** errors, provided the rejection record is committed under the proper transaction.
 
-Ngược lại:
+Conversely:
 
 ```java
 onException(IllegalStateException.class)
@@ -451,42 +451,42 @@ onException(IllegalStateException.class)
     .handled(false);
 ```
 
-Exception được để ở trạng thái **chưa xử lý**, để nó đi đến ranh giới JMS rollback và redelivery. Nếu broker chưa được cấu hình DLQ/giới hạn attempts, poison message có thể lặp lại lâu dài.
+The exception stays **unhandled**, propagating to the JMS rollback and redelivery boundary. If the broker lacks DLQ/attempt limits, a poison message can loop indefinitely.
 
-**Không đặt cả hai đoạn trên cùng các handler chung chung và suy từ thứ tự mã rằng luôn xử lý đúng mọi loại exception.** Phải thiết kế thứ tự/độ ưu tiên `onException` cho chính route và kiểm thử từng exception class. Trong lab chính, ta cố tình **không** có `handled(true)` để broker thể hiện chính sách DLQ.
+**Do not place both snippets alongside generic handlers and assume code order always picks the right match for every exception.** Design `onException` precedence explicitly for your route and test each exception class. In the main lab, we intentionally **omit** `handled(true)` so the broker demonstrates its DLQ policy.
 
-### 6.2. Dead Letter Channel của Camel khác DLQ của Artemis
+### 6.2. Camel's Dead Letter Channel differs from Artemis's DLQ
 
-Camel có **Dead Letter Channel** là một **error handler của route**: sau khi hết route-level retries, Camel có thể gửi exchange đến một Camel endpoint đặc biệt. Artemis có **dead-letter address/queue** ở **broker**: message được chuyển đi sau những JMS deliveries thất bại theo broker policy.
+Camel's **Dead Letter Channel** is a **route error handler**: after route-level retries exhaust, Camel can send the exchange to a designated Camel endpoint. Artemis's **dead-letter address/queue** lives on the **broker**: messages move there after failed JMS deliveries per broker policy.
 
-| Cơ chế | Ai quyết định? | Message được chuyển khi nào? | Cảnh báo |
+| Mechanism | Who decides? | When does the message move? | Warning |
 |---|---|---|---|
-| Camel `deadLetterChannel("jms:queue:...")` | Camel route error handler. | Sau Camel error handling/redelivery trong một exchange. | Handler có thể đánh dấu exchange đã xử lý, làm JMS consumer commit bản gốc; nên hiểu transaction và đích nhận trước. |
-| Artemis `dead-letter-address` | Artemis broker policy. | Sau các lượt delivery JMS rollback/vượt giới hạn. | Cần queue binding trên address nhận; không tự xác nhận business thành công. |
-| Application quarantine | Code business/Camel route chủ động. | Khi phân loại payload không thể retry. | Cần tránh vừa gửi rejection rồi rollback bản gốc ngoài ý muốn. |
+| Camel `deadLetterChannel("jms:queue:...")` | Camel route error handler. | After Camel error handling/redelivery within an exchange. | Handler may mark the exchange handled, causing the JMS consumer to commit the original; verify transactions and target first. |
+| Artemis `dead-letter-address` | Artemis broker policy. | After JMS delivery rollbacks exceed the limit. | Requires a queue binding on the target address; does not mean business success. |
+| Application quarantine | Business code / Camel route explicitly. | When payload is classified non-retryable. | Avoid sending rejection and then accidentally rolling back the source. |
 
-Không nên đặt tên ba đích đều là `DLQ` nếu không phân biệt được nguồn gốc. Dashboard nên biết queue nào do **Camel xử lý lỗi**, queue nào do **broker dead-letter**, và queue nào là **business rejection**.
+Do not name all three destinations `DLQ` if you cannot tell their origin apart. Dashboards should distinguish which queue comes from **Camel error handling**, which from **broker dead-lettering**, and which from **business rejection**.
 
-## 7. Cùng bài toán bằng Spring Integration JMS
+## 7. Same problem with Spring Integration JMS
 
-Spring Integration không diễn đạt đường đi bằng Camel `from/to`, mà bằng **`IntegrationFlow`** gồm các endpoint kết nối qua Spring Messaging `MessageChannel`. Đầu JMS thường là **message-driven inbound channel adapter**; cuối JMS là **outbound channel adapter**.
+Spring Integration expresses pipelines not with Camel `from/to`, but with an **`IntegrationFlow`** of endpoints wired via Spring Messaging `MessageChannel`s. The JMS entry point is typically a **message-driven inbound channel adapter**; the JMS exit is an **outbound channel adapter**.
 
 ```mermaid
 flowchart LR
     Q["Artemis<br/>orders.in"] --> A["JMS message-driven<br/>inbound adapter"]
-    A --> C["DirectChannel<br/>gọi handler trên cùng luồng"]
+    A --> C["DirectChannel<br/>invokes handler on same thread"]
     C --> T["Transformer<br/>validate + map"]
     T --> O["JMS outbound adapter"]
     O --> R["Artemis<br/>orders.accepted"]
-    T -.->|"Exception chưa được handled"| A
-    A -.->|"JMS rollback khi container transacted"| Q
+    T -.->|"Unhandled exception"| A
+    A -.->|"JMS rollback when container transacted"| Q
 ```
 
-**Điểm cần nhớ:** Trong sơ đồ, `DirectChannel` có tính chất **đồng bộ trong cùng thread của caller**. Nếu đổi sang `ExecutorChannel` hoặc `QueueChannel`, bạn tạo một ranh giới giao nhận mới; inbound JMS adapter có thể hoàn tất việc nhận trước khi xử lý ở downstream channel hoàn tất. Vì thế đừng coi mọi IntegrationFlow đều có khả năng rollback về JMS source như nhau.
+**Key point:** In the diagram, `DirectChannel` is **synchronous on the caller's thread**. Switching to `ExecutorChannel` or `QueueChannel` introduces a new handoff boundary; the inbound JMS adapter may complete receipt before downstream channel processing finishes. Never assume every `IntegrationFlow` rolls back to the JMS source the same way.
 
-### 7.1. Dependency cho dự án Spring Integration *riêng*
+### 7.1. Dependencies for a *separate* Spring Integration project
 
-Giữ cùng Spring Boot parent `3.3.5` và Java 17, nhưng **không thêm Camel starters**. Các dependency:
+Keep the same Spring Boot parent `3.3.5` and Java 17, but **do not add Camel starters**. Dependencies:
 
 ```xml
 <dependencies>
@@ -505,11 +505,11 @@ Giữ cùng Spring Boot parent `3.3.5` và Java 17, nhưng **không thêm Camel 
 </dependencies>
 ```
 
-Spring Boot BOM quản lý version của Spring Integration/JMS và Artemis client. Có thể dùng `application.yml` phần `spring.artemis` như ở mục 4.2, **bỏ toàn bộ `camel.springboot`**. Đừng khởi động đồng thời Camel app và Spring Integration app nếu cả hai cùng đọc `orders.in`, trừ khi cố tình thử competing consumers.
+The Spring Boot BOM manages versions for Spring Integration/JMS and the Artemis client. You can reuse the `spring.artemis` section of `application.yml` from section 4.2, **omitting all `camel.springboot` keys**. Do not run the Camel app and the Spring Integration app simultaneously if both read `orders.in`, unless intentionally testing competing consumers.
 
-### 7.2. `IntegrationFlow` với inbound và outbound adapter
+### 7.2. `IntegrationFlow` with inbound and outbound adapters
 
-Tạo `src/main/java/lab/integration/IntegrationJmsFlow.java`:
+Create `src/main/java/lab/integration/IntegrationJmsFlow.java`:
 
 ```java
 package lab.integration;
@@ -533,7 +533,7 @@ public class IntegrationJmsFlow {
                     .destination("orders.in")
                     .configureListenerContainer(
                         container -> container.sessionTransacted(true)))
-            // Đây là flow đồng bộ, không chèn ExecutorChannel/QueueChannel.
+            // Synchronous flow; do not insert ExecutorChannel/QueueChannel.
             .<String, String>transform(payload -> {
                 String[] fields = payload == null
                         ? new String[0]
@@ -542,15 +542,15 @@ public class IntegrationJmsFlow {
                         !"ORDER".equals(fields[0]) ||
                         fields[1].isBlank()) {
                     throw new IllegalArgumentException(
-                            "Sai cấu trúc ORDER|id|status");
+                            "Invalid structure ORDER|id|status");
                 }
                 if ("TEMP".equals(fields[2])) {
                     throw new IllegalStateException(
-                            "Downstream chưa sẵn sàng");
+                            "Downstream not ready");
                 }
                 if (!"OK".equals(fields[2])) {
                     throw new IllegalArgumentException(
-                            "Status không hỗ trợ");
+                            "Unsupported status");
                 }
                 return "ACCEPTED|" + fields[1];
             })
@@ -561,47 +561,47 @@ public class IntegrationJmsFlow {
 }
 ```
 
-Trong một dự án Boot có `@SpringBootApplication` cùng package, đây là một bean flow. `Jms.messageDrivenChannelAdapter` tạo inbound JMS consumer dựa trên listener container, không cần viết `@JmsListener` riêng cho cùng queue. `Jms.outboundAdapter` gửi kết quả về queue khác; đây là **one-way send**, không đợi một reply từ downstream.
+In a Boot project with `@SpringBootApplication` in the same package, this registers a flow bean. `Jms.messageDrivenChannelAdapter` creates an inbound JMS consumer backed by a listener container, so do not add a separate `@JmsListener` on the same queue. `Jms.outboundAdapter` sends results to the target queue; this is a **one-way send** and does not wait for a downstream reply.
 
-**Ranh giới thực tế của snippet:**
+**Practical boundaries of the snippet:**
 
-- `sessionTransacted(true)` trên inbound listener container giúp exception từ **đường flow đồng bộ** dẫn đến rollback lượt nhận JMS, nếu session vẫn hoạt động.
-- Outbound JMS adapter là một thao tác gửi riêng; **không được tuyên bố send và nhận đã atomic với nhau chỉ từ việc cùng dùng `ConnectionFactory`**. Muốn đảm bảo **receive + send cùng JMS transaction**, phải cấu hình rõ cùng transaction manager/resource và kiểm thử sự cố giữa hai thao tác, hoặc dùng outbox/giải pháp phối hợp phù hợp.
-- `TEMP` là lỗi thử nghiệm cố ý. Khi broker policy cho phép, nó sẽ redeliver; khi vượt giới hạn thì chuyển dead-letter. Retry bên Spring Integration hay một `errorChannel` có thể thay đổi khi nào exception được ném ngược về inbound container.
+- `sessionTransacted(true)` on the inbound listener container causes exceptions from the **synchronous flow** to roll back the JMS receive, as long as the session remains healthy.
+- The outbound JMS adapter is a separate send operation; **never claim send and receive are atomic solely because both use the same `ConnectionFactory`**. To ensure **receive + send share a JMS transaction**, explicitly configure a shared transaction manager/resource and test failures between the two steps, or use an outbox/coordinated pattern.
+- `TEMP` is an intentional test failure. When broker policy allows, it redelivers; once past the limit, it moves to dead-letter. Spring Integration retries or an `errorChannel` can change when exceptions reach the inbound container.
 
-### 7.3. `MessageChannel` có thể làm thay đổi reliability
+### 7.3. `MessageChannel` choices can alter reliability
 
-| Channel/handler trong flow | Tác động tới delivery transaction | Lưu ý |
+| Channel/handler in flow | Impact on delivery transaction | Notes |
 |---|---|---|
-| **`DirectChannel`** | Handler đồng bộ trên thread gọi send vào channel; exception thường truyền ngược về inbound adapter. | Phù hợp khi cần lỗi nghiệp vụ ảnh hưởng lượt nhận JMS. |
-| **`ExecutorChannel`** | Dispatch sang thread khác, có biên bất đồng bộ. | Inbound có thể hoàn tất/commit trước khi task downstream chạy; cần cơ chế bền vững riêng. |
-| **`QueueChannel`** | Chuyển message sang queue của Spring Integration để poll sau. | In-memory channel không tự trở thành durable JMS queue; tách transaction nhận khỏi business processing. |
-| **`PublishSubscribeChannel`** | Có thể gửi tới nhiều subscriber và có lựa chọn executor. | Không đồng nghĩa broker fan-out; phải hiểu ack/error propagation và isolation của từng subscriber. |
-| **Error channel** | Nhận `ErrorMessage` để quan sát hoặc xử lý lỗi theo cấu hình. | Nếu lỗi bị coi là handled mà không lan về JMS listener, source message có thể được commit. |
+| **`DirectChannel`** | Handler runs synchronously on the sender's thread; exceptions typically propagate back to inbound adapter. | Fits when business errors must roll back the JMS receive. |
+| **`ExecutorChannel`** | Dispatches to another thread, creating an async boundary. | Inbound may complete/commit before downstream task runs; needs separate durability. |
+| **`QueueChannel`** | Buffers messages into a Spring Integration queue for later polling. | In-memory channels do not become durable JMS queues; decouples receive transaction from business processing. |
+| **`PublishSubscribeChannel`** | Can send to multiple subscribers and optionally use an executor. | Not equivalent to broker fan-out; must understand ack/error propagation and subscriber isolation. |
+| **Error channel** | Receives `ErrorMessage` for observation or configured handling. | If the error is treated as handled without propagating to the JMS listener, the source message may commit. |
 
-Với Spring Integration, **chọn channel cũng là chọn một phần delivery semantics**, không chỉ là phong cách tổ chức code.
+With Spring Integration, **choosing a channel is also choosing part of your delivery semantics**, not merely a code-organization style.
 
-### 7.4. Adapter và gateway là hai hợp đồng khác nhau
+### 7.4. Adapters and gateways are different contracts
 
-**Inbound/outbound channel adapter** phù hợp cho truyền message **một chiều**: source queue → flow → destination queue. Một **JMS outbound gateway** thường dùng khi caller cần gửi request và **chờ reply** qua JMS, gắn correlation ID và reply destination theo cấu hình; nó có timeout, temporary/named reply queue, cùng rủi ro request đã xử lý nhưng reply bị mất.
+**Inbound/outbound channel adapters** fit **one-way** messaging: source queue → flow → destination queue. A **JMS outbound gateway** is used when a caller must send a request and **wait for a reply** over JMS, managing correlation IDs and reply destinations per configuration; it introduces timeouts, temporary/named reply queues, and the risk that a request processed while the reply was lost.
 
-Không biến mọi event flow thành request–reply đồng bộ qua broker: một gateway bị chặn khi không có reply có thể giữ thread/transaction lâu và làm backlog tăng. Nếu nghiệp vụ là workflow dài, thường cần correlation/state machine và response bất đồng bộ hơn là một lời gọi chờ vô hạn.
+Do not turn every event flow into synchronous request–reply over the broker: a gateway blocked waiting for a reply holds threads/transactions and builds backlogs. Long-running workflows usually need correlation/state machines and asynchronous responses rather than blocking waits.
 
-## 8. Tích hợp với ActiveMQ Classic: vẫn là JMS, nhưng khác client
+## 8. Integrating with ActiveMQ Classic: still JMS, different client
 
-**Không cần thay đổi toàn bộ Camel route hoặc IntegrationFlow** chỉ vì broker đổi từ Artemis sang Classic, nếu các endpoint đều là queue JMS và application dùng **client/namespace tương thích**. Tuy nhiên, các lớp cấu hình provider **không thay thế lẫn nhau**:
+**You do not need to rewrite the whole Camel route or IntegrationFlow** just because the broker changes from Artemis to Classic, provided endpoints are JMS queues and the app uses a **compatible client/namespace**. However, provider configuration layers **are not interchangeable**:
 
-| Hạng mục | Artemis trong lab | ActiveMQ Classic |
+| Item | Artemis in lab | ActiveMQ Classic |
 |---|---|---|
-| Broker config | `broker.xml` với address/queue, `address-settings`, dead-letter address. | `activemq.xml`, queue/topic destination, KahaDB, destination policy/dead-letter strategy. |
-| Spring Boot 3 integration | `spring-boot-starter-artemis`, `jakarta.jms.ConnectionFactory`. | `spring-boot-starter-activemq` với client Classic **Jakarta-compatible** do stack hỗ trợ. |
-| Connection factory cụ thể | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`. | `org.apache.activemq.ActiveMQConnectionFactory` từ client Classic thích hợp. |
-| Retry/poison | Artemis `max-delivery-attempts` và `dead-letter-address` theo source address. | Client Classic redelivery policy và broker dead-letter strategy, tùy cấu hình. |
-| Đường JMS ở framework | `jms:queue:...` hoặc `Jms.messageDrivenChannelAdapter`. | Vẫn dùng JMS component/adapter, nhưng URI/credentials và behavior provider cần kiểm chứng. |
+| Broker config | `broker.xml` with addresses/queues, `address-settings`, dead-letter address. | `activemq.xml`, queue/topic destinations, KahaDB, destination policy/dead-letter strategy. |
+| Spring Boot 3 integration | `spring-boot-starter-artemis`, `jakarta.jms.ConnectionFactory`. | `spring-boot-starter-activemq` with a **Jakarta-compatible** Classic client supported by the stack. |
+| Concrete connection factory | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`. | `org.apache.activemq.ActiveMQConnectionFactory` from the matching Classic client. |
+| Retry/poison | Artemis `max-delivery-attempts` and `dead-letter-address` per source address. | Classic client redelivery policy and broker dead-letter strategy, per configuration. |
+| Framework JMS path | `jms:queue:...` or `Jms.messageDrivenChannelAdapter`. | Same JMS component/adapter, though URIs, credentials, and provider behavior need verification. |
 
-### 8.1. Spring Boot 3 dùng Jakarta JMS
+### 8.1. Spring Boot 3 uses Jakarta JMS
 
-Nếu chuyển ví dụ sang Classic và dùng Spring Boot 3, chọn starter:
+If moving the example to Classic on Spring Boot 3, choose the starter:
 
 ```xml
 <dependency>
@@ -610,7 +610,7 @@ Nếu chuyển ví dụ sang Classic và dùng Spring Boot 3, chọn starter:
 </dependency>
 ```
 
-Và `application.yml`:
+And `application.yml`:
 
 ```yaml
 spring:
@@ -620,174 +620,137 @@ spring:
     password: ${ACTIVEMQ_PASSWORD}
 ```
 
-**Điểm không portable:** ActiveMQ Classic client 5.x dùng `javax.jms` không tự tương thích với Spring Framework 6/Jakarta `ConnectionFactory`. Chọn **Classic client Jakarta-compatible** theo phiên bản Spring Boot và broker bạn dùng, không sửa bằng ép kiểu hoặc thêm đồng thời cả hai API vào classpath.
+**Non-portable point:** Legacy ActiveMQ Classic 5.x clients using `javax.jms` are not compatible with Spring Framework 6 / Jakarta `ConnectionFactory`. Pick a **Jakarta-compatible Classic client** matching your Spring Boot and broker versions—never try to cast across packages or put both APIs on the classpath simultaneously.
 
-Nếu môi trường phải dùng client `javax.jms` đời cũ, cần chọn stack Spring/Camel cùng thế hệ tương ứng, hoặc thiết kế một boundary dịch vụ rõ ràng. Không trộn code `javax.jms` và `jakarta.jms` trong cùng ứng dụng với giả định hai interface đó tương đương.
+If an environment must use a legacy `javax.jms` client, pick matching-generation Spring/Camel stacks or place a clear service boundary between them. Never mix `javax.jms` and `jakarta.jms` code in the same application assuming the interfaces are equivalent.
 
-### 8.2. Đừng copy DLQ và persistence settings qua lại
+### 8.2. Do not copy DLQ and persistence settings across brokers
 
-Đoạn `<dead-letter-address>lab.DLA</dead-letter-address>` và `<max-delivery-attempts>3</max-delivery-attempts>` thuộc **Artemis**, không đưa nguyên vào `activemq.xml`. Trong Classic, policy cho rollback/redelivery còn có phần ở **client**, và dead-letter strategy nằm ở cấu hình Classic. Khi migrate, phải kiểm tra DLQ source mapping, retry count, subscription semantics, queue name/selector và transaction behavior trên broker đích.
+`<dead-letter-address>lab.DLA</dead-letter-address>` and `<max-delivery-attempts>3</max-delivery-attempts>` belong to **Artemis**, not `activemq.xml`. In Classic, rollback/redelivery policy is partly **client-side**, and dead-letter strategies live in Classic config. When migrating, verify DLQ source mappings, retry counts, subscription semantics, queue names/selectors, and transaction behavior on the target broker.
 
-**Trường hợp lệch kết quả phổ biến:** Camel route/IntegrationFlow y hệt trước, nhưng một phiên bản broker gửi message vào queue DLQ tên khác, hoặc Classic client cấu hình redelivery khác Artemis. Đừng kết luận lỗi nằm ở processor chỉ vì route Java không đổi.
+**Common discrepancy:** the Camel route / IntegrationFlow is unchanged, yet one broker sends failed messages to a differently named DLQ, or the Classic client has different redelivery behavior from Artemis. Never blame the processor solely because the Java route stayed identical.
 
-## 9. Kiểm thử tích hợp: cần xác nhận *đường transaction*, không chỉ output
+## 9. Integration testing: verify the *transaction path*, not just output
 
-Một lần gửi `ORDER|A-101|OK` và thấy `ACCEPTED|A-101` là bài thử **happy path**, chưa chứng minh retry, không mất message hay atomicity. Với Camel hoặc Spring Integration, hãy chạy các bài thử sau trên **broker lab có queue sạch**:
+Sending `ORDER|A-101|OK` once and seeing `ACCEPTED|A-101` is only a **happy-path** test; it does not prove retries, zero loss, or atomicity. With Camel or Spring Integration, run these tests on a **lab broker with clean queues**:
 
-| Kịch bản | Thao tác | Quan sát cần có | Ý nghĩa |
+| Scenario | Action | Observation needed | Meaning |
 |---|---|---|---|
-| Thành công | Gửi `ORDER|A-101|OK`. | Output `orders.accepted` có event; source delivery được commit. | Wiring connection, route/flow và destination hoạt động. |
-| Lỗi tạm thời | Gửi `ORDER|A-102|TEMP`. | Exception từ processor/transformer; JMS rollback, redelivery theo broker policy. | Không có handler nào âm thầm đánh dấu xử lý thành công. |
-| Hết retry | Giữ `TEMP` không hồi phục cho đến hết attempts. | Message rời source và vào `lab.DLA::lab.DLQ`. | Đúng dead-letter address và queue binding của Artemis. |
-| Lỗi schema | Gửi `INVALID_PAYLOAD`. | Validation error có dấu vết và đi theo error strategy được thiết kế. | Không retry vô hạn trên dữ liệu chắc chắn không thể tự sửa. |
-| Broker mất kết nối | Dừng broker **lab** khi route đang hoạt động rồi khởi động lại. | Container/client recovery, metric kết nối và kết quả send/commit. | Phân biệt connection recovery với message redelivery. |
-| Lỗi sau outbound send | Chèn fault injection sau `orders.accepted`, trước source completion trong test riêng. | Có thể thấy bản output trùng nếu send/receive không atomic. | Không tuyên bố atomic chỉ từ việc dùng JMS ở hai endpoint. |
-| Downstream DB đã ghi trước JMS commit | Ghi DB rồi giả lập connection failure tại commit boundary. | Source message có thể redeliver; business ID không được ghi trùng. | Cần idempotency ở DB/side effect. |
-| Thử với channel bất đồng bộ | Đổi Spring Integration `DirectChannel` sang `ExecutorChannel` trong test riêng. | Task lỗi có thể không rollback được inbound delivery đã hoàn tất. | Async boundary làm thay đổi failure propagation. |
+| Success | Send `ORDER|A-101|OK`. | Output `orders.accepted` has the event; source delivery commits. | Wiring of connection, route/flow, and destinations works. |
+| Transient error | Send `ORDER|A-102|TEMP`. | Exception from processor/transformer; JMS rollback and broker redelivery per policy. | No handler silently marks processing successful. |
+| Retries exhausted | Keep `TEMP` failing until attempts run out. | Message leaves source and enters `lab.DLA::lab.DLQ`. | Artemis dead-letter address and queue binding are correct. |
+| Schema error | Send `INVALID_PAYLOAD`. | Validation error is traced and follows designed error strategy. | No infinite retries on unfixable input. |
+| Broker disconnect | Stop **lab** broker while route runs, then restart it. | Container/client recovery, connection metrics, and send/commit outcomes. | Separates connection recovery from message redelivery. |
+| Error after outbound send | Inject fault after `orders.accepted`, before source completion in a separate test. | Duplicate output may appear if send/receive are not atomic. | Never claim atomicity just from using JMS on both endpoints. |
+| Downstream DB writes before JMS commit | Write DB then simulate connection failure at commit boundary. | Source message may redeliver; business ID must not be written twice. | Proves need for DB/side-effect idempotency. |
+| Test with async channel | Switch Spring Integration `DirectChannel` to `ExecutorChannel` in a separate test. | Failing task may fail to roll back an already-completed inbound delivery. | Async boundary changes failure propagation. |
 
-### 9.1. Một phép thử rollback không cần tắt broker
+### 9.1. A rollback test without shutting down the broker
 
-Trong Camel route chính, payload `ORDER|A-102|TEMP` **luôn ném exception**. Với transaction JMS và broker DLQ đã cấu hình, đây là bài thử trực tiếp mà không cần kill process. Quan sát:
+In the main Camel route, payload `ORDER|A-102|TEMP` **always throws an exception**. With JMS transactions and broker DLQ configured, this gives a direct test without killing processes. Observe:
 
-1. Tại Camel: số lần processor được gọi đối với cùng business ID, loại exception, Camel `ExchangeId`.
-2. Tại Artemis: source queue delivering/in-flight, delivery count, redelivery delay, dead-letter queue depth.
-3. Tại output queue: **không có** `ACCEPTED|A-102`.
-4. Sau khi hết max attempts: message còn trong `lab.DLA::lab.DLQ` để triage.
+1. In Camel: how many times the processor runs for the same business ID, exception class, Camel `ExchangeId`.
+2. In Artemis: source queue delivering/in-flight count, delivery count, redelivery delay, dead-letter queue depth.
+3. In output queue: **no** `ACCEPTED|A-102`.
+4. After max attempts exhaust: message sits in `lab.DLA::lab.DLQ` for triage.
 
-Không dùng `ExchangeId` như business idempotency key: mỗi lần JMS redelivery có thể tạo exchange mới. Với producer retry, `JMSMessageID` cũng có thể đổi; cần một `requestId` ổn định được mang trong JMS property/body và bảo vệ ở business store.
+Do not use `ExchangeId` as a business idempotency key: each JMS redelivery can create a new exchange. On producer retry, `JMSMessageID` can also change; carry a stable `requestId` in JMS properties/body and enforce it in the business store.
 
-### 9.2. Phép thử receive–send atomicity
+### 9.2. Receive–send atomicity test
 
-Nếu hệ thống yêu cầu **nhận queue A và gửi queue B cùng một local JMS transaction**, test cần xác minh bằng lỗi được chèn **giữa send B và commit nhận A**:
+If the system requires **receiving from queue A and sending to queue B in one local JMS transaction**, test by injecting a failure **between sending to B and committing the receive from A**:
 
 ```text
 A: orders.in      B: orders.accepted
         |                 ^
         v                 |
-  nhận M1 ---- biến đổi ---- gửi M2
+  receive M1 -- transform -- send M2
         |
-  [fault trước commit JMS]
+  [fault before JMS commit]
         |
   rollback/recovery
 ```
 
-Kết quả mong đợi **khi cùng local JMS transaction thực sự bao phủ cả hai JMS thao tác**: rollback không để lại M2 đã commit độc lập trong B, và M1 vẫn có thể được giao lại. Nếu đã thấy M2 ở B sau rollback M1, hai thao tác không thuộc cùng transaction như bạn tưởng, hoặc một client/provider khác đã gửi M2 độc lập.
+Expected outcome **when the same local JMS transaction genuinely covers both JMS operations**: rollback leaves no independently committed M2 in B, and M1 remains eligible for redelivery. If M2 appears in B after M1 rolls back, the two operations did not share the transaction you assumed, or another client/provider sent M2 independently.
 
-**Giới hạn:** Không thể suy được kết quả của `commit()` từ việc client ném exception khi mất kết nối; có thể broker đã commit nhưng response bị mất. Với production, dùng transaction outcome logging, business ID và đối soát; trong môi trường test, kết hợp broker management/journal trace theo khả năng.
+**Limitation:** You cannot deduce the outcome of `commit()` from a client exception caused by disconnect; the broker may have committed while the response was lost. In production, use transaction outcome logging, business IDs, and reconciliation; in tests, combine broker management/journal inspection where available.
 
-### 9.3. Idempotency khi route gọi HTTP hoặc database
+### 9.3. Idempotency when a route calls HTTP or a database
 
-Ví dụ route `orders.in → validate → chargePayment → orders.accepted` có thêm một dependency bên ngoài JMS:
+Consider a route `orders.in → validate → chargePayment → orders.accepted` with a dependency outside JMS:
 
 ```text
-1. Camel/SI nhận ORDER A-101 từ broker.
-2. chargePayment(A-101) thành công ở Payment Service.
-3. JMS commit lỗi hoặc process crash.
-4. Broker redeliver ORDER A-101.
-5. Route gọi chargePayment(A-101) lần nữa.
+1. Camel/SI receives ORDER A-101 from broker.
+2. chargePayment(A-101) succeeds at Payment Service.
+3. JMS commit fails or process crashes.
+4. Broker redelivers ORDER A-101.
+5. Route calls chargePayment(A-101) again.
 ```
 
-Không có Camel/Spring Integration setting đơn lẻ nào làm HTTP operation trở thành cùng atomic transaction với Artemis. Phải truyền `paymentRequestId` như idempotency key đến Payment Service hoặc lưu trạng thái nghiệp vụ có unique constraint và reconciliation. Với lỗi `send/commit` outcome UNKNOWN, đừng tự động retry một lệnh thanh toán mà chưa kiểm tra kết quả.
+No single Camel or Spring Integration setting makes an HTTP call part of the same atomic transaction with Artemis. Pass `paymentRequestId` as an idempotency key to the Payment Service or persist business state with a unique constraint and reconciliation. When `send/commit` fails with an UNKNOWN outcome, never blindly retry a payment call before checking its status.
 
-## 10. Vận hành: đo đúng chỗ và xử lý sự cố theo tầng
+## 10. Operations: measure at the right layer and troubleshoot systematically
 
-### 10.1. Một log tương quan đáng dùng
+### 10.1. Useful correlated logging
 
-Đừng chỉ log `Exception: ...`. Nên có những trường sau trên cả producer, route/flow và consumer cuối:
+Do not log only `Exception: ...`. Include these fields across producer, route/flow, and final consumer:
 
-| Trường | Tác dụng |
+| Field | Purpose |
 |---|---|
-| `businessRequestId` | Nhận diện cùng nghiệp vụ xuyên qua producer retry/JMS redelivery. |
-| `JMSMessageID` | Nhận diện một JMS message cụ thể; không đủ để chống duplicate business request. |
-| `JMSCorrelationID` | Liên kết request/reply hoặc chuỗi event nếu được thiết kế. |
-| `routeId`/`flowId`, step | Cho biết lỗi ở inbound, transform, outbound hay downstream. |
-| `deliveryCount`/`redelivered` nếu broker cung cấp | Giúp tách lỗi retry khỏi lần gửi mới. |
-| `transactionOutcome` | `COMMITTED` / `ROLLED_BACK` / `UNKNOWN`; không gắn kết luận khi commit mất phản hồi. |
-| `brokerEndpoint`, destination | Xác nhận message tới đúng broker/address/queue. |
-| `exceptionClass` và mã lỗi | Phân biệt validation error với transport/transaction/dependency error. |
+| `businessRequestId` | Identifies the same business request across producer retries and JMS redeliveries. |
+| `JMSMessageID` | Identifies a specific JMS message; insufficient alone to prevent duplicate business requests. |
+| `JMSCorrelationID` | Links request/reply or event chains when designed. |
+| `routeId`/`flowId`, step | Pinpoints whether failure happened in inbound, transform, outbound, or downstream. |
+| `deliveryCount`/`redelivered` if broker provides | Separates retry errors from fresh sends. |
+| `transactionOutcome` | `COMMITTED` / `ROLLED_BACK` / `UNKNOWN`; never assume when commit loses its response. |
+| `brokerEndpoint`, destination | Confirms messages hit the intended broker/address/queue. |
+| `exceptionClass` and error code | Distinguishes validation errors from transport/transaction/dependency errors. |
 
-Không in toàn bộ payload nếu message có thông tin cá nhân, token, tài khoản thanh toán hoặc dữ liệu nhạy cảm. Với message đi DLQ, phải có ACL, retention và audit trail cho việc browse/replay.
+Do not print entire payloads if messages contain PII, tokens, payment accounts, or sensitive data. For messages landing in the DLQ, enforce ACLs, retention, and an audit trail for browsing/replaying.
 
-### 10.2. Metrics theo đúng tầng
+### 10.2. Layer-appropriate metrics
 
-**Broker:** enqueue/dequeue counts, queue pending, delivering/in-flight, consumer count, redelivery, expired và DLQ depth, resource usage.  
-**Camel:** số exchange hoàn tất/thất bại, route latency, processor lỗi, thread pool, inflight exchanges và route state.  
-**Spring Integration:** channel send/receive counts khi instrument, handler duration/error, adapter/container state, queue của channel nếu có.  
-**Downstream:** DB transaction latency, HTTP timeout, idempotency duplicate rate, circuit breaker và connection pool.
+**Broker:** enqueue/dequeue counts, queue pending, delivering/in-flight, consumer count, redeliveries, expired and DLQ depth, resource usage.  
+**Camel:** completed/failed exchanges, route latency, failing processors, thread pools, in-flight exchanges, and route state.  
+**Spring Integration:** channel send/receive counts when instrumented, handler duration/errors, adapter/container state, channel queue depth if applicable.  
+**Downstream:** DB transaction latency, HTTP timeouts, idempotency duplicate rates, circuit breakers, and connection pools.
 
-Một route `started` nhưng broker queue không có consumer phù hợp vẫn là sự cố triển khai; một queue `pending=0` không chứng minh mọi business effect đã hoàn tất nếu messages đang delivering hoặc đi sang output/DLQ.
+A `started` route with zero matching broker consumers is still a deployment incident; a queue at `pending=0` does not prove all business effects completed if messages are still delivering or landed in output/DLQ.
 
-### 10.3. Runbook chẩn đoán
+### 10.3. Diagnostic runbook
 
-| Triệu chứng | Kiểm tra trước | Cách hiểu đúng |
+| Symptom | Check first | Proper interpretation |
 |---|---|---|
-| Route Camel không nhận message | Camel `jms` component, connection factory, endpoint URI, broker ACL/queue binding. | Annotation route chạy không đồng nghĩa JMS consumer đã kết nối và route đúng queue. |
-| `No component found with scheme: jms` | Dependency `camel-jms-starter` có mặt và component tên `jms` được đăng ký không? | Có Camel core không đủ để hiểu URI `jms:`. |
-| Lỗi `ConnectionFactory` không type-compatible | Classpath `jakarta.jms`/`javax.jms`, client Classic/Artemis, Spring Boot major version. | Không thể chữa bằng cast. |
-| Message vào queue nhưng `orders.accepted` trống | Handler exception, destination name, queue ACL, transaction rollback, outbound adapter. | Đọc route exception và broker deliveries, không đoán message bị mất. |
-| Payload invalid được coi là thành công | Camel `handled(true)` hoặc Spring Integration error channel/handler nuốt lỗi? | Inbound JMS transaction có thể commit dù nghiệp vụ báo lỗi ở log. |
-| `TEMP` được gọi nhiều hơn số broker attempts | Camel retry trong exchange + broker redelivery hoặc producer retry. | Đếm từng tầng độc lập, hạn chế retry gây side effect trùng. |
-| Sau thêm `ExecutorChannel` không còn redelivery dù handler lỗi | Async handoff đã tách transaction boundary. | Inbound đã có thể commit trước khi task lỗi. |
-| Broker lại giao message đã xử lý ở DB | DB commit trước JMS commit hoặc mất phản hồi commit. | Dedupe theo business ID; không giả định framework bảo đảm exactly once. |
-| Thêm concurrent consumers, dữ liệu cập nhật sai thứ tự | Nhiều handlers song song, thiếu khóa phiên bản/message grouping. | Concurrency ảnh hưởng ordering; thiết kế theo entity key. |
-| Message ở DLQ nhưng app báo lỗi “route handled” | Camel dead-letter/error handler và Artemis dead-letter policy có thể khác. | Xem **đích nào** đã đưa message vào queue lỗi và trạng thái commit JMS. |
+| Camel route receives no messages | Camel `jms` component, connection factory, endpoint URI, broker ACL/queue binding. | A running route annotation does not mean the JMS consumer connected to the right queue. |
+| `No component found with scheme: jms` | Is `camel-jms-starter` present and a component named `jms` registered? | Camel core alone does not recognize the `jms:` URI scheme. |
+| `ConnectionFactory` type-incompatibility error | Classpath `jakarta.jms`/`javax.jms`, Classic/Artemis client, Spring Boot major version. | Cannot be fixed by casting. |
+| Message enters queue yet `orders.accepted` stays empty | Handler exception, destination name, queue ACL, transaction rollback, outbound adapter. | Inspect route exceptions and broker deliveries; do not guess the message vanished. |
+| Invalid payload treated as success | Did Camel `handled(true)` or a Spring Integration error channel/handler swallow the error? | Inbound JMS transaction may commit even though business logic logged an error. |
+| `TEMP` invoked more times than broker attempts | In-exchange Camel retries + broker redeliveries or producer retries. | Count each layer independently; bound retries that risk duplicate side effects. |
+| After adding `ExecutorChannel`, redelivery stops on handler error | Async handoff split the transaction boundary. | Inbound may have committed before the task failed. |
+| Broker redelivers a message already committed in DB | DB committed before JMS commit, or commit response lost. | Deduplicate by business ID; never assume the framework guarantees exactly-once. |
+| Adding concurrent consumers causes out-of-order updates | Multiple parallel handlers without version locking or message grouping. | Concurrency affects ordering; design per entity key. |
+| Message in DLQ while app logs "route handled" | Camel dead-letter/error handler and Artemis dead-letter policy can differ. | Check **which destination** received the failed message and the JMS commit state. |
 
-### 10.4. Tải cao và backpressure
+### 10.4. High load and backpressure
 
-Camel và Spring Integration có thể tạo thêm buffer/thread pool/channels giữa producer và consumer. Khi broker hoặc downstream chậm:
+Camel and Spring Integration can introduce extra buffers, thread pools, or channels between producer and consumer. When the broker or downstream slows down:
 
-- Hạn chế số concurrent consumers theo DB/HTTP capacity.
-- Tránh hàng chờ in-memory không giới hạn vì chúng **không tự durable**.
-- Theo dõi memory, pending/in-flight và đầu ra; không đánh giá throughput chỉ bằng số `from()` exchange bắt đầu.
-- Nếu upstream là API HTTP, thiết kế rate limit, bounded work queue và backoff; không giữ vô hạn HTTP threads trong một gửi JMS bị flow control.
-- Nếu cần đảm bảo event không mất qua crash ứng dụng, đừng chuyển message sang `ExecutorChannel`/`wireTap` bất đồng bộ mà không có một durable handoff được xác nhận.
+- Bound `concurrentConsumers` to DB/HTTP capacity.
+- Avoid unbounded in-memory queues because they are **not durable**.
+- Track memory, pending/in-flight counts, and outputs; do not measure throughput solely by started `from()` exchanges.
+- If upstream is an HTTP API, apply rate limits, bounded work queues, and backoff; do not tie up unlimited HTTP threads on flow-controlled JMS sends.
+- If events must survive application crashes, never hand off to async `ExecutorChannel`/`wireTap` without a confirmed durable handoff.
 
-### 10.5. Quy trình dừng có kiểm soát
+### 10.5. Controlled shutdown procedure
 
-Khi service nhận SIGTERM, nên chuyển readiness thành not-ready, để Camel/Spring listener container dừng nhận message mới, đợi inflight handlers trong khoảng grace period rồi đóng JMS connections. Nếu handler còn transaction chưa commit khi process bị kill, broker có thể redeliver sau recovery. Đừng gọi `close()` trực tiếp trên session do framework sở hữu từ thread nghiệp vụ.
+On receiving SIGTERM, mark readiness as not-ready, let Camel/Spring listener containers stop accepting new messages, wait for in-flight handlers during a grace period, and then close JMS connections. If a handler still has an uncommitted transaction when killed, the broker can redeliver after recovery. Never call `close()` directly on a framework-owned session from business threads.
 
-Graceful shutdown **không phải cách chuyển backlog sang DLQ**; message chưa tiêu thụ có thể tiếp tục chờ ở source queue đến khi instance mới hoạt động.
+Graceful shutdown is **not a way to move backlogs to the DLQ**; unconsumed messages remain safely in the source queue until a new instance comes up.
 
-## 11. Các lỗi thiết kế dễ lọt qua code review
+## 11. Design mistakes that slip past code review
 
-### 11.1. Dùng `handled(true)` cho mọi exception
-
-```java
-onException(Exception.class)
-    .handled(true)
-    .log("Đã ghi nhận lỗi");
-```
-
-Với một JMS consumer transacted, Camel có thể coi exchange đã được xử lý; **JMS commit** có thể xảy ra dù side effect nghiệp vụ thất bại. Chỉ dùng `handled(true)` khi có **quyết định kết thúc có chủ đích**: chẳng hạn một rejection record bền vững hoặc nghiệp vụ đã được đối soát.
-
-### 11.2. Offload background trước khi commit
-
-```java
-from("jms:queue:orders.in")
-    .to("seda:backgroundOrders"); // Async handoff; không còn cùng scope.
-```
-
-Với `seda`, việc route inbound hoàn tất có thể không chờ quá trình xử lý trong consumer phía sau. Nếu process crash ngay sau khi JMS consumer commit nhưng trước khi `seda` task hoàn tất, công việc có nguy cơ mất ở tầng ứng dụng. Nếu yêu cầu durable handoff, chọn một queue JMS thứ hai có transaction/ack đúng và business idempotency; không xem `seda` là broker bền vững.
-
-### 11.3. Để hai framework cạnh tranh cùng source queue
-
-Nếu Camel route và Spring Integration inbound adapter cùng `orders.in` đang chạy, broker có thể chia message giữa hai hệ thống. Một message **không** mặc định đi qua cả hai pipeline. Nếu thật sự muốn cả hai nhận, thiết kế **multicast/topic với subscription queues** hoặc sao chép event tới hai queue ở broker theo policy rõ ràng, rồi xử lý mỗi queue riêng.
-
-### 11.4. Coi exception từ `send()` là chắc chắn chưa gửi
-
-Khi outbound JMS `send()`/`commit()` ném lỗi do mạng mất phản hồi, broker có thể đã nhận message. Retry mù quáng có thể tạo output trùng. Gắn `eventId`/`requestId` ổn định, kiểm tra downstream idempotency; nếu có JDBC ngoài JMS, cân nhắc transactional outbox và inbox.
-
-### 11.5. Dùng correlation ID làm “duy nhất” mà không có hợp đồng
-
-`JMSCorrelationID` hữu ích cho request–reply/trace, nhưng chỉ thành idempotency key khi **producer và consumer cùng cam kết quy tắc sinh/truyền/duy trì nó**. Với event do nhiều nguồn phát, nên có `businessRequestId` hoặc `eventId` riêng, không suy rằng một header JMS ngẫu nhiên tự đủ để chống duplicate.
-
-## 12. Bài tập tình huống và đáp án
-
-**Bài 1 — Tự giải thích đường đi của một message.** Trong Camel route `from("jms:queue:orders.in").process(...).to("jms:queue:orders.accepted")`, đoạn `process` ném `IllegalStateException` và route không có handler nuốt lỗi. Cấu hình JMS consumer transacted đang có hiệu lực. Điều gì xảy ra?
-
-**Đáp án:** Exception được đưa tới error boundary; nếu session còn hoạt động, JMS transaction rollback. Message gốc có thể được Artemis redeliver theo `max-delivery-attempts`/`redelivery-delay` rồi tới DLQ. Không nên tự gọi `message.acknowledge()` trong processor.
-
-**Bài 2 — Sửa nhầm `handled(true)`.** Một route đã thêm:
+### 11.1. Using `handled(true)` for every exception
 
 ```java
 onException(Exception.class)
@@ -795,50 +758,87 @@ onException(Exception.class)
     .log("Error recorded");
 ```
 
-Sau đó broker không redeliver message dù side effect không thành công. Vì sao?
+With a transacted JMS consumer, Camel treats the exchange as handled; **JMS commit** can occur even though the business side effect failed. Use `handled(true)` only when taking an **explicit terminal action**: e.g., persisting a durable rejection record or reconciling the business state.
 
-**Đáp án:** Camel coi exception là đã xử lý; nếu exchange/transaction hoàn tất, JMS consumer có thể commit bản gốc. Cần chọn chiến lược chính xác: để exception propagate cho broker retry, hoặc chủ động quarantine có ranh giới transaction phù hợp rồi commit.
+### 11.2. Offloading to background before commit
 
-**Bài 3 — Hai lần retry có thể nhân lên.** Camel retry **2 lần thêm** sau attempt đầu; Artemis cho tối đa **3 delivery attempts** trước DLQ. Trong trường hợp lỗi luôn tái hiện, tối đa khoảng bao nhiêu lần handler được gọi?
+```java
+from("jms:queue:orders.in")
+    .to("seda:backgroundOrders"); // Async handoff; no longer in same scope.
+```
 
-**Đáp án:** Khoảng **3 × 3 = 9 lần** nếu mỗi JMS delivery chạy đủ một attempt đầu và hai Camel retries. Đây là mô hình tính trường hợp đơn giản, không phải cam kết về số HTTP side effects: exception class, recoverability, rollback, transaction và timing có thể làm ít hoặc khác hơn.
+With `seda`, the inbound route can complete without waiting for the downstream consumer. If the process crashes after the JMS consumer commits yet before the `seda` task finishes, work is lost at the application tier. If a durable handoff is required, use a second JMS queue with proper transaction/ack and business idempotency; do not treat `seda` as a durable broker.
 
-**Bài 4 — Source queue có hai IntegrationFlow.** Flow A và flow B đều có JMS inbound adapter trỏ `orders.in`. Có phải một message được cả hai xử lý không?
+### 11.3. Letting two frameworks compete on the same source queue
 
-**Đáp án:** Không. Hai adapters là **competing consumers** của cùng queue. Nếu muốn mỗi service một bản, phải thiết kế routing/fan-out với queue/subscription riêng.
+If both a Camel route and a Spring Integration inbound adapter target `orders.in`, the broker splits messages between them. A single message does **not** automatically flow through both pipelines. If both genuinely need every message, use **multicast/topics with subscription queues** or broker-level duplication to two queues per policy, and process each queue separately.
 
-**Bài 5 — Vì sao `ExecutorChannel` làm thay đổi ack?** Ban đầu Spring Integration dùng flow đồng bộ và exception từ transformer làm JMS rollback. Sau khi thêm `ExecutorChannel` trước transformer, message đôi khi được broker xem là đã xử lý dù transformer lỗi.
+### 11.4. Assuming an exception from `send()` means definitely not sent
 
-**Đáp án:** Executor tạo một ranh giới asynchronous. Inbound JMS adapter có thể hoàn tất và commit khi chỉ mới gửi task vào channel; exception xảy ra sau đó ở worker thread không tự rollback session của inbound consumer. Cần durable handoff hoặc thiết kế transaction/ack khác.
+When outbound JMS `send()`/`commit()` throws because a network response was lost, the broker may already have accepted the message. Blind retries can produce duplicate outputs. Attach a stable `eventId`/`requestId` and enforce downstream idempotency; when JDBC is involved outside JMS, consider transactional outbox and inbox.
 
-**Bài 6 — Không thấy message ở DLQ.** Broker có `dead-letter-address=lab.DLA`, nhưng ứng dụng đọc `Queue("lab.DLQ")` thấy rỗng. Cần kiểm tra điều gì?
+### 11.5. Treating correlation ID as "unique" without a contract
 
-**Đáp án:** Xác nhận address `lab.DLA` có binding queue `lab.DLQ`; khi address và queue khác tên, browse qua FQQN `lab.DLA::lab.DLQ`. Kiểm tra message thực sự vượt delivery attempts, chưa hết TTL hoặc được handler `handled(true)` và commit.
+`JMSCorrelationID` is helpful for request–reply and tracing, but it acts as an idempotency key only if **producers and consumers agree on rules to generate, propagate, and retain it**. For events from multiple sources, maintain a dedicated `businessRequestId` or `eventId`, never assuming an arbitrary JMS header suffices for deduplication.
 
-**Bài 7 — Migrate từ Artemis sang Classic.** Một team thay `spring-boot-starter-artemis` bằng `activemq-client:5.x` cũ, giữ Spring Boot 3 và import `jakarta.jms.ConnectionFactory`. Tại sao có thể lỗi?
+## 12. Scenario exercises and answers
 
-**Đáp án:** Client Classic đời cũ có thể triển khai `javax.jms` thay vì `jakarta.jms`; chúng khác kiểu Java. Chọn starter/client Classic Jakarta-compatible theo dependency management của Boot 3, và kiểm tra redelivery/DLQ cùng broker config Classic.
+**Exercise 1 — Trace a message's path yourself.** In the Camel route `from("jms:queue:orders.in").process(...).to("jms:queue:orders.accepted")`, `process` throws `IllegalStateException` and the route has no swallowing error handler. A transacted JMS consumer is active. What happens?
 
-**Bài 8 — Side effect trả tiền đã hoàn tất nhưng JMS commit chưa xác định.** Người vận hành thấy M1 được redeliver. Có nên gọi thanh toán lại vì Camel báo lỗi không?
+**Answer:** The exception propagates to the error boundary; if the session is still active, the JMS transaction rolls back. Artemis can redeliver the original message per `max-delivery-attempts`/`redelivery-delay` and eventually send it to the DLQ. Never call `message.acknowledge()` manually inside the processor.
 
-**Đáp án:** Không. Cần tra cứu trạng thái theo `paymentRequestId` và đảm bảo idempotency ở Payment Service. JMS transaction không phối hợp nguyên tử với HTTP. Một exchange bị retry không chứng minh side effect trước đó chưa xảy ra.
+**Exercise 2 — Misusing `handled(true)`.** A route added:
 
-## 13. Checklist trước khi triển khai
+```java
+onException(Exception.class)
+    .handled(true)
+    .log("Error recorded");
+```
 
-- [ ] Chọn **một** cách chủ đạo: Camel route hoặc Spring Integration flow; không để hai consumer cạnh tranh cùng queue ngoài ý muốn.
-- [ ] Chọn đúng **Java/JMS API namespace** (`jakarta.jms` cho Boot 3), broker client và BOM tương thích.
-- [ ] Xác nhận broker runtime có source/output queue, address/routing type phù hợp, quyền send/consume và DLQ binding thực sự.
-- [ ] Dùng connection factory/transaction manager **nhất quán** cho các JMS operations cần tham gia cùng local transaction; viết test rollback khi gửi output thất bại.
-- [ ] Kiểm tra rõ exception nào **propagate**, exception nào **handled**, và message lỗi đi theo broker DLQ hay application quarantine.
-- [ ] Đếm retry ở **cả framework và broker**; chọn delay/max attempts tránh retry storm.
-- [ ] Không offload việc chưa bền vững sang `seda`, `ExecutorChannel` hoặc thread pool rồi commit inbound sớm.
-- [ ] Gắn business idempotency key cho producer/consumer và thiết kế chống duplicate khi JMS commit outcome UNKNOWN.
-- [ ] Định nghĩa concurrency, prefetch/credit, queue backpressure và downstream capacity; đo throughput/lỗi ở từng tầng.
-- [ ] Có dashboard pending/in-flight, consumer count, route/flow errors, DLQ, message age và quy trình replay được phân quyền.
-- [ ] Kiểm thử khởi động lại broker/app, handler exception, network failure, DB commit trước JMS commit và shutdown khi còn inflight.
+Afterwards the broker stopped redelivering messages even when side effects failed. Why?
 
-## 14. Ghi nhớ
+**Answer:** Camel marks the exception as handled; once the exchange/transaction completes, the JMS consumer can commit the source message. Pick an explicit strategy: let exceptions propagate for broker retry, or deliberately quarantine within a proper transaction boundary before committing.
 
-**Apache Camel** diễn đạt đường tích hợp qua **routes và endpoints**; **Spring Integration** diễn đạt qua **inbound/outbound adapters, channels và handlers**. Cả hai đều giúp nối ActiveMQ với code nghiệp vụ, nhưng **không thay thế JMS transaction, broker redelivery/DLQ hay idempotency**.
+**Exercise 3 — Two retry layers can multiply.** Camel retries **2 additional times** after the first attempt; Artemis allows up to **3 delivery attempts** before DLQ. For a deterministic error, roughly how many times at most is the handler invoked?
 
-Với Camel, chú ý `camel-jms`, `RouteBuilder`, `JmsTransactionManager`, `onException` và giới hạn Camel retry. Với Spring Integration, chú ý `Jms.messageDrivenChannelAdapter`, `IntegrationFlow`, `DirectChannel` so với channel bất đồng bộ, cũng như cách lỗi được truyền về listener container. Trên ActiveMQ Classic hay Artemis, điều quyết định độ tin cậy không phải số dòng cấu hình framework, mà là **message được xem là hoàn tất tại mốc nào, lỗi lan đến đâu, và side effect có chịu được việc chạy lại hay không**.
+**Answer:** Roughly **3 × 3 = 9 times** if each JMS delivery runs one initial attempt plus two Camel retries. This is a simple-case model, not a guarantee of HTTP side-effect counts: exception class, recoverability, rollbacks, transactions, and timing can reduce or vary the actual count.
+
+**Exercise 4 — Source queue has two IntegrationFlows.** Flow A and flow B both have JMS inbound adapters pointing to `orders.in`. Will every message be processed by both?
+
+**Answer:** No. Both adapters are **competing consumers** on the same queue. If both services must receive a copy, design routing/fan-out with separate queues/subscriptions.
+
+**Exercise 5 — Why did `ExecutorChannel` alter acknowledgment?** Initially Spring Integration used a synchronous flow and transformer exceptions triggered JMS rollback. After inserting an `ExecutorChannel` before the transformer, messages were sometimes treated as processed by the broker even when the transformer failed.
+
+**Answer:** The executor introduces an asynchronous boundary. The inbound JMS adapter can complete and commit right after placing the task onto the channel; exceptions thrown later on the worker thread cannot roll back the inbound consumer's session. Use a durable handoff or redesign the transaction/ack boundary.
+
+**Exercise 6 — No messages seen in DLQ.** The broker has `dead-letter-address=lab.DLA`, yet the app reading `Queue("lab.DLQ")` sees an empty queue. What should you check?
+
+**Answer:** Confirm address `lab.DLA` actually binds queue `lab.DLQ`; when address and queue names differ, browse using FQQN `lab.DLA::lab.DLQ`. Also verify the message actually exceeded delivery attempts, did not expire via TTL, and was not committed via `handled(true)`.
+
+**Exercise 7 — Migrating from Artemis to Classic.** A team replaces `spring-boot-starter-artemis` with legacy `activemq-client:5.x`, keeps Spring Boot 3, and imports `jakarta.jms.ConnectionFactory`. Why does this fail?
+
+**Answer:** Legacy Classic clients implement `javax.jms` rather than `jakarta.jms`; they are distinct Java types. Pick a Jakarta-compatible Classic starter/client managed by Boot 3, and verify Classic redelivery/DLQ and broker settings.
+
+**Exercise 8 — Payment side effect completed, JMS commit outcome unknown.** An operator sees M1 redelivered. Should the payment call be invoked again just because Camel logged an error?
+
+**Answer:** No. Query payment status by `paymentRequestId` and enforce idempotency at the Payment Service. A JMS transaction does not coordinate atomically with HTTP. A retried exchange does not prove the earlier side effect did not happen.
+
+## 13. Pre-deployment checklist
+
+- [ ] Choose **one** primary approach: Camel route or Spring Integration flow; avoid two pipelines unintentionally competing on the same queue.
+- [ ] Pick the matching **Java/JMS API namespace** (`jakarta.jms` for Boot 3), broker client, and compatible BOM.
+- [ ] Verify the broker runtime actually has source/output queues, proper address/routing types, send/consume permissions, and DLQ bindings.
+- [ ] Use a **consistent** connection factory/transaction manager for JMS operations meant to share a local transaction; write rollback tests when outbound send fails.
+- [ ] Verify explicitly which exceptions **propagate**, which are **handled**, and whether failed messages go to broker DLQ or application quarantine.
+- [ ] Count retries across **both framework and broker**; tune delays and max attempts to avoid retry storms.
+- [ ] Never offload non-durable work to `seda`, `ExecutorChannel`, or a thread pool and commit inbound early.
+- [ ] Attach business idempotency keys on producers/consumers and handle duplicates when JMS commit outcome is UNKNOWN.
+- [ ] Size concurrency, prefetch/credits, queue backpressure, and downstream capacity; measure throughput and errors at each layer.
+- [ ] Have dashboards for pending/in-flight counts, consumer count, route/flow errors, DLQ, message age, and an access-controlled replay process.
+- [ ] Test broker/app restarts, handler exceptions, network failures, DB commit before JMS commit, and shutdown while in-flight.
+
+## 14. Key takeaways
+
+**Apache Camel** expresses integration pipelines via **routes and endpoints**; **Spring Integration** expresses them via **inbound/outbound adapters, channels, and handlers**. Both help wire ActiveMQ to business code, yet **neither replaces JMS transactions, broker redelivery/DLQ, or idempotency**.
+
+With Camel, pay attention to `camel-jms`, `RouteBuilder`, `JmsTransactionManager`, `onException`, and Camel retry limits. With Spring Integration, pay attention to `Jms.messageDrivenChannelAdapter`, `IntegrationFlow`, `DirectChannel` vs. asynchronous channels, and how errors propagate back to the listener container. On either ActiveMQ Classic or Artemis, reliability is determined not by how concise the framework configuration is, but by **when a message is considered complete, how far errors propagate, and whether side effects tolerate re-execution**.

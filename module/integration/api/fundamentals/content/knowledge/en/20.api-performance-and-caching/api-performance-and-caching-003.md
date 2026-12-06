@@ -1,10 +1,10 @@
-# Giảm số lần gọi bằng thiết kế tác vụ và mức độ chi tiết phù hợp
+# Reducing Call Counts Through Task-Oriented Design and Appropriate Granularity
 
-## 1. Một màn hình, 42 request: vấn đề có phải chỉ là mạng?
+## 1. One Screen, 42 Requests: Is the Problem Only Network?
 
-Giả sử một ứng dụng quản lý kho cần hiển thị **20 đơn hàng cần đóng gói**, mỗi hàng có mã đơn, số kiện, thời hạn và trạng thái. Màn hình còn hiển thị tên người nhận và tên kho.
+Suppose a warehouse management app needs to display **20 orders ready for packing**, each showing order number, package count, deadline, and status. The screen also shows the recipient's name and warehouse name.
 
-Một client đang thực hiện:
+A client currently executes:
 
 ```text
 1 GET /v1/orders?status=READY&limit=20
@@ -14,109 +14,109 @@ Một client đang thực hiện:
 
 1 GET /v1/me/permissions
 
-Tổng: 42 HTTP requests để dựng một màn hình.
+Total: 42 HTTP requests to render one screen.
 ```
 
-Có thể tối ưu bằng cách mở nhiều request đồng thời, bật HTTP/2 hoặc đặt CDN, nhưng nếu mỗi đơn vẫn cần truy cập hai tài nguyên liên quan, ứng dụng tiếp tục tiêu tốn kết nối logic, CPU, xác thực, log, quota và lượt truy vấn backend. Đây là biểu hiện của một API **quá nhiều lượt trao đổi (*chatty API*)**.
+You could optimize by opening parallel requests, enabling HTTP/2, or placing a CDN in front, yet if every order still requires fetching two related resources, the app continues spending logical connections, CPU, authentication, logging, quotas, and backend query trips. This is a symptom of an API with **too many round trips (*chatty API*)**.
 
-Một nhóm đề xuất giải quyết bằng cách trả toàn bộ dữ liệu của đơn hàng, thông tin khách, kho, hóa đơn, thanh toán và lịch sử giao nhận trong một response cực lớn. Số request giảm, nhưng bytes, độ trễ xử lý, rủi ro lộ dữ liệu và độ phức tạp của server lại tăng.
+One team proposes solving it by returning all order data, customer details, warehouse details, invoices, payments, and shipping history in one giant response. Request count drops, yet byte size, processing latency, data exposure risk, and server complexity rise.
 
-**Bài toán đúng không phải “làm thế nào để chỉ còn một request bằng mọi giá”, mà là “tạo đúng biểu diễn cần thiết để consumer hoàn tất một tác vụ với tổng chi phí và độ phức tạp phù hợp”.**
+**The right problem is not "how to force everything into one request at any cost," but "how to provide the right representation so a consumer can complete a task with suitable total cost and complexity."**
 
-Bài này thuộc chương **Hiệu năng, bộ nhớ đệm và sử dụng tài nguyên** của module `INTEGRATION_API_FUNDAMENTALS`. Module xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**: request–response, dữ liệu trao đổi, HTTP, lỗi, phiên bản, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Những nội dung đó đều xuất hiện khi quyết định gom dữ liệu, chọn mức chi tiết và thiết kế một API hỗ trợ nhiều consumer.
+This lesson belongs to the **Performance, Caching, and Resource Utilization** chapter of `INTEGRATION_API_FUNDAMENTALS`. The module builds the foundation of API design as a **communication contract between systems**: request–response, exchanged data, HTTP, errors, versioning, security, reliability, performance, and compatibility. Every one of these concerns surfaces when deciding how to aggregate data, choose granularity, and design an API serving multiple consumers.
 
-**Sau bài học**, bạn có thể:
+**After this lesson**, you can:
 
-1. Nhận diện request waterfall, N+1 requests và **overfetching/underfetching**.
-2. Đi từ **tác vụ của consumer** tới biểu diễn summary, detail, projection, expansion và composite phù hợp.
-3. Cân nhắc **batch, aggregate/read model, Backend for Frontend (BFF)** và cache mà không biến API thành truy vấn vô hạn.
-4. Thiết kế pagination, giới hạn kích thước, quyền theo tài nguyên, semantics lỗi và tính nhất quán khi gộp dữ liệu.
-5. Đo tổng độ trễ, byte, backend fan-out và chi phí theo tác vụ thay vì chỉ đếm số request.
-6. Kiểm thử tránh dữ liệu chéo tenant, batch partial failure, stale cache và tương thích khi schema thay đổi.
+1. Spot request waterfalls, N+1 requests, and **overfetching/underfetching**.
+2. Move from a **consumer task** to appropriate summary, detail, projection, expansion, and composite representations.
+3. Weigh **batching, aggregates/read models, Backend for Frontend (BFF)**, and caching without turning the API into an unbounded query engine.
+4. Design pagination, size bounds, per-resource authorization, error semantics, and consistency when combining data.
+5. Measure total latency, bytes, backend fan-out, and cost per task rather than counting HTTP requests alone.
+6. Write tests preventing cross-tenant leaks, batch partial-failure bugs, stale cache issues, and schema compatibility breaks.
 
-## 2. Bắt đầu từ việc người dùng cần hoàn thành
+## 2. Start from What the User Needs to Accomplish
 
-Không nên thiết kế một collection API chỉ bằng cách ánh xạ các bảng `orders`, `customers`, `warehouses` và `order_items` thành endpoint rồi để mỗi client tự xây lại cùng một màn hình.
+Never design a collection API simply by mapping tables `orders`, `customers`, `warehouses`, and `order_items` straight to endpoints and leaving every client to assemble the same screen itself.
 
-Với một consumer, cần làm rõ:
+For a consumer, clarify:
 
-| Câu hỏi | Ví dụ tác vụ đóng gói |
+| Question | Example Packing Task |
 |---|---|
-| **Consumer là ai?** | Nhân viên kho thuộc kho được phân quyền |
-| **Quyết định cần đưa ra?** | Chọn đơn sắp đến hạn để bắt đầu đóng gói |
-| **Tập bản ghi nào?** | Đơn `READY` trong kho được phép, 20 hàng một lần |
-| **Độ chi tiết ngay trên danh sách?** | Mã đơn, tên hiển thị đã được phép, số kiện, hạn, trạng thái |
-| **Thông tin cần khi mở một hàng?** | Dòng hàng, chỉ dẫn đóng gói, địa chỉ nhận theo quyền |
-| **Dữ liệu thay đổi nhanh không?** | Trạng thái và hạn xử lý có thể đổi liên tục |
-| **Có cần tổng số chính xác?** | Thường chỉ cần biết còn trang tiếp, không cần COUNT toàn bộ |
-| **Điều kiện nhất quán?** | Danh sách có thể hơi trễ; thao tác đóng gói phải xác minh lại |
-| **Tải dự kiến?** | Hàng trăm nhân viên refresh, cuộn trang và mở chi tiết |
-| **Rủi ro quyền riêng tư?** | Không hiển thị số điện thoại, thanh toán khi không cần |
+| **Who is the consumer?** | Warehouse staff assigned to an authorized warehouse |
+| **What decision must be made?** | Pick orders nearing their deadline to start packing |
+| **Which record set?** | `READY` orders in the permitted warehouse, 20 rows at a time |
+| **Detail level on the list?** | Order number, authorized display name, package count, deadline, status |
+| **Info needed when opening a row?** | Line items, packing instructions, authorized delivery address |
+| **Does data change rapidly?** | Status and deadlines can change continuously |
+| **Is an exact total count needed?** | Usually only whether a next page exists, not a full COUNT |
+| **Consistency requirements?** | The list may lag slightly; starting packing must re-verify |
+| **Expected load?** | Hundreds of staff refreshing, scrolling, and opening details |
+| **Privacy risks?** | Do not expose phone numbers or payment details unnecessarily |
 
-**Mục tiêu là một tập dữ liệu được thiết kế theo hành động hợp lệ mà client cần làm**, không phải xuất hết những gì service đang sở hữu.
+**The goal is a dataset shaped around the valid actions the client must perform**, not dumping everything the service owns.
 
-### Ma trận các tác vụ sử dụng cùng dữ liệu
+### Matrix of Tasks Using the Same Data
 
-| Tác vụ | Cần dữ liệu gì? | Gợi ý cách giao tiếp |
+| Task | What Data Is Needed? | Suggested Interaction |
 |---|---|---|
-| Danh sách đơn cần xử lý | 20 order summaries, số kiện, tên kho | GET collection với summary phù hợp |
-| Mở chi tiết một đơn | Order, item lines, thông tin giao hàng được phép | GET item/detail |
-| Tra nhiều ID đã được chọn | 30 order summaries cụ thể | Batch lookup có giới hạn nếu cần |
-| Dashboard theo trạng thái | Count/tổng theo nhóm và mốc thời gian | Aggregate/read model |
-| Xuất sổ đối soát | Toàn tập kết quả trong kỳ có snapshot | Export job và resource tải kết quả |
-| Đồng bộ đơn đã đổi | Các thay đổi sau checkpoint | Change feed/webhook + truy vấn chi tiết nếu cần |
-| Thanh toán đơn | Ý định tạo thanh toán và kết quả có thể đối soát | Command API có idempotency, không chỉ gộp GET |
+| List of orders to process | 20 order summaries, package counts, warehouse name | GET collection with tailored summary |
+| Open single order details | Order, item lines, permitted shipping details | GET item/detail |
+| Look up multiple selected IDs | 30 specific order summaries | Bounded batch lookup if needed |
+| Status dashboard | Counts/totals by group and time window | Aggregate/read model |
+| Export reconciliation ledger | Full period result set with snapshot | Export job and download resource |
+| Sync changed orders | Changes since checkpoint | Change feed/webhook + detail query as needed |
+| Pay for an order | Payment creation intent and reconcilable result | Command API with idempotency, not just bundled GET |
 
-Các hàng khác nhau không nhất thiết có cùng endpoint, cùng schema hay cùng độ mới.
+Different rows do not need to share the same endpoint, schema, or freshness guarantee.
 
-## 3. Vì sao số lần gọi ảnh hưởng hiệu năng?
+## 3. Why Does Call Count Affect Performance?
 
-Mỗi request có thể kéo theo:
+Each request can incur:
 
-- Phần thời gian để request đi từ client tới gateway/service và response quay lại.
-- Định tuyến, xác thực, phân quyền, tracing/logging, rate-limit checking.
-- Truy vấn database/cache hoặc gọi các upstream khác.
-- Mã hóa/giải mã JSON, nén/giải nén và cấp phát bộ nhớ.
-- Rủi ro timeout, retry và thay đổi trạng thái giữa nhiều lần gọi.
+- Transit time for the request to reach gateway/service and the response to return.
+- Routing, authentication, authorization, tracing/logging, rate-limit checking.
+- Database/cache queries or upstream calls.
+- JSON encoding/decoding, compression/decompression, and memory allocation.
+- Risks of timeouts, retries, and state changes across separate calls.
 
-Một request không đồng nghĩa một round-trip TCP/TLS mới: HTTP/2 hoặc HTTP/3 có thể ghép nhiều HTTP requests lên các kết nối phù hợp. **Tuy nhiên, số thao tác logic phía server và tổng fan-out không tự biến mất nhờ đổi protocol.**
+One request does not mean one new TCP/TLS round trip: HTTP/2 or HTTP/3 can multiplex many HTTP requests over suitable connections. **However, server-side logical operations and total fan-out do not vanish merely by changing protocols.**
 
-### 3.1. Chi phí theo đường găng, không chỉ cộng số request
+### 3.1. Critical-Path Cost, Not Just Request Count
 
-Nếu 40 calls **tuần tự**, total latency có thể gần tổng latency của từng call cộng xử lý client. Nếu nhiều call **song song**, elapsed time chịu ảnh hưởng của đường găng, giới hạn concurrency, tail latency và các nút nghẽn chia sẻ.
+If 40 calls run **sequentially**, total latency approaches the sum of individual call latencies plus client work. If many calls run **in parallel**, elapsed time is shaped by the critical path, concurrency limits, tail latency, and shared bottlenecks.
 
-Ví dụ chỉ để minh họa:
+Illustrative example only:
 
 ```text
-Tình huống A: 20 GET detail chạy tuần tự, mỗi GET 80 ms
-→ riêng các GET này có thể tốn khoảng 20 × 80 ms = 1.600 ms
+Scenario A: 20 detail GETs sequentially, 80 ms each
+→ these GETs alone can take roughly 20 × 80 ms = 1,600 ms
 
-Tình huống B: cùng 20 GET chạy song song giới hạn 5 request
-→ tối thiểu nhiều đợt; tổng thời gian không đơn giản là 80 ms
+Scenario B: same 20 GETs in parallel capped at 5 concurrent
+→ at least multiple waves; total time is not simply 80 ms
 
-Tình huống C: một GET summary trả đủ trường UI cần
-→ giảm số request, nhưng còn phụ thuộc size, DB query và cache
+Scenario C: one summary GET returning the fields the UI needs
+→ cuts request count, though still depends on size, DB query, and cache
 ```
 
-**Các con số không phải benchmark thực tế.** Không thể kết luận một composite endpoint nhanh hơn chỉ vì số request giảm; nó có thể thực hiện fan-out 40 upstream calls bên trong.
+**These numbers are not real benchmarks.** You cannot conclude a composite endpoint is faster simply because HTTP call count dropped; internally it might fan out into 40 upstream calls.
 
-### 3.2. Mô hình đo tổng chi phí
+### 3.2. Total Cost Measurement Model
 
-Một cách nhìn:
+One perspective:
 
 ```text
-Task latency = thời điểm UI có đủ dữ liệu để cho người dùng hành động
-             - thời điểm UI bắt đầu tải dữ liệu
+Task latency = time UI has enough data for the user to act
+             - time UI started fetching data
 
 Task cost = client/network bytes + API compute + upstream calls
           + DB/IO + cache/storage usage + retry/operational cost
 ```
 
-Với từng tác vụ, hãy đo cả **thời gian phản hồi ở các percentiles, số requests, bytes, số truy vấn backend, tỷ lệ lỗi và độ mới dữ liệu**, thay vì chỉ báo “giảm 42 còn 1 request”.
+For each task, measure **response times at percentiles, request count, bytes, backend query count, error rate, and data freshness**, rather than reporting only "cut 42 requests down to 1."
 
-## 4. Nhận diện request waterfall và N+1
+## 4. Spotting Request Waterfalls and N+1
 
-**N+1 requests** là trường hợp lấy một danh sách gồm N phần tử rồi tiếp tục gọi một hoặc nhiều API cho từng phần tử.
+**N+1 requests** occur when fetching a list of N items and then calling one or more APIs for each item.
 
 ```mermaid
 sequenceDiagram
@@ -134,57 +134,57 @@ sequenceDiagram
     Note over UI,C: 1 list request + N per-item requests
 ```
 
-Nếu mỗi order còn gọi một warehouse, bài toán thành `1 + 2N`. Khi N tăng cùng page size, số calls tăng tuyến tính dù UI chỉ cần vài trường của các đối tượng liên quan.
+If each order also fetches a warehouse, the pattern becomes `1 + 2N`. As N grows with page size, calls scale linearly even though the UI only needs a couple of fields from the related objects.
 
-### 4.1. Đừng chỉ sửa N+1 ở frontend
+### 4.1. Do Not Fix N+1 on the Frontend Only
 
-Kể cả khi UI nhận một response:
+Even when the UI receives a single response:
 
 ```text
 GET /v1/warehouse-work-queue?limit=20
 ```
 
-backend vẫn có thể âm thầm thực hiện:
+the backend might quietly execute:
 
 ```text
-1 query orders
-20 queries customers
-20 queries warehouses
+1 orders query
+20 customer queries
+20 warehouse queries
 = 41 DB queries
 ```
 
-Đây là **N+1 database queries** hoặc backend fan-out, không tự hết khi gộp HTTP response. Cần batch lookup, join/read model, dataloader hoặc truy vấn được tối ưu theo nguồn dữ liệu và quyền truy cập.
+This is **N+1 database queries** or backend fan-out, which does not disappear by merging HTTP responses. You need batch lookups, joins/read models, dataloaders, or queries optimized for the data source and permissions.
 
-### 4.2. Đo đúng vị trí
+### 4.2. Measure in the Right Places
 
-- Client: số HTTP requests, request waterfall, bytes, time-to-interaction.
-- Gateway: request rate, tail latency, cache hit, throttling.
-- API: request tracing, số downstream calls mỗi request.
+- Client: HTTP request count, request waterfall, bytes, time-to-interaction.
+- Gateway: request rate, tail latency, cache hits, throttling.
+- API: request tracing, downstream calls per request.
 - DB: query count, index usage, scanned rows, lock contention.
-- Related services: fan-out, p95/p99 và quá tải khi nhiều màn hình mở.
+- Related services: fan-out, p95/p99, and overload when many screens open concurrently.
 
-## 5. Mức độ chi tiết (*granularity*) là một quyết định hợp đồng
+## 5. Granularity Is a Contract Decision
 
-**Fine-grained API** cung cấp những tài nguyên nhỏ/đơn lẻ, rõ trách nhiệm nhưng client có thể cần nhiều calls. **Coarse-grained API** cung cấp dữ liệu/tác vụ lớn hơn trong một lời gọi, có thể giảm overhead nhưng tăng chi phí và mức độ phụ thuộc.
+A **fine-grained API** exposes small/individual resources with clear responsibilities, though clients may need many calls. A **coarse-grained API** bundles larger data/actions into one call, reducing overhead at the cost of higher payload weight and coupling.
 
-| Lựa chọn | Lợi ích | Rủi ro |
+| Option | Benefits | Risks |
 |---|---|---|
-| Endpoint nhỏ theo từng resource | Tái sử dụng, phân quyền và cache theo item rõ | Client cần nhiều round trips |
-| Summary collection | Đủ dữ liệu cho danh sách, page size giới hạn | Cần xác định những trường summary hữu ích |
-| Item detail | Chi tiết có thể thay đổi độc lập | Chỉ phù hợp khi client đã chọn item |
-| Expansion/include có giới hạn | Giảm số calls cho quan hệ thường cần | Body và query complexity có thể tăng |
-| Batch lookup | Nhiều item theo ID trong một request | Partial failures, quota theo số item, cache phức tạp |
-| Composite endpoint/BFF | Hỗ trợ một workflow cụ thể | Coupling với UI và orchestration nhiều service |
-| Aggregate/read model | Trả KPI theo đúng quyết định | Freshness, update lag và consistency |
-| Export/asynchronous | Lấy khối lượng lớn mà không giữ HTTP quá lâu | Cần trạng thái, quyền, retention và tải file |
+| Small per-resource endpoints | Clear reuse, authorization, and per-item caching | Clients need many round trips |
+| Summary collection | Enough data for lists, bounded page size | Need to decide which summary fields are useful |
+| Item detail | Details evolve independently | Only suited after user selects an item |
+| Bounded expansion/include | Cuts calls for commonly needed relations | Body size and query complexity can grow |
+| Batch lookup | Multiple items by ID in one request | Partial failures, per-item quotas, complex caching |
+| Composite endpoint/BFF | Tailored to a specific workflow | UI coupling and multi-service orchestration |
+| Aggregate/read model | Returns KPIs aligned with decisions | Freshness, update lag, and consistency |
+| Export/asynchronous | Fetches bulk volumes without holding HTTP open | Needs status, permissions, retention, and file download |
 
-**Không có mức hạt tối ưu cho mọi consumer.** Mục tiêu là ít request **đủ** để thực hiện tác vụ, không phải một siêu endpoint phục vụ tất cả màn hình và mọi dữ liệu.
+**No single granularity fits all consumers.** The aim is **just enough** requests to complete the task, not one mega-endpoint serving every screen and all data.
 
-## 6. Summary và detail: trả đủ cho danh sách, tải sâu khi cần
+## 6. Summary and Detail: Enough for the List, Deep When Needed
 
-Một collection chỉ trả `id` và `status` có thể quá nghèo cho UI. Một collection nhúng toàn bộ order lines, notes, thanh toán và địa chỉ lại quá nặng.
+A collection returning only `id` and `status` may starve the UI. A collection embedding all order lines, notes, payments, and addresses is bloated.
 
-### 6.1. Contract cho danh sách
+### 6.1. List Contract
 
 ```http
 GET /v1/warehouse-work-queue?status=READY&sort=packingDeadlineAt,id&limit=2 HTTP/1.1
@@ -235,9 +235,9 @@ Cache-Control: private, no-store
 }
 ```
 
-Đây là **schema ứng dụng minh họa**, không phải định dạng bắt buộc của HTTP. Danh sách cung cấp **những trường cần để lựa chọn công việc**, không tự đưa đầy đủ địa chỉ hay thông tin khách nhạy cảm.
+This is an **illustrative application schema**, not a mandatory HTTP format. The list supplies **the fields needed to choose work**, avoiding full addresses or sensitive customer information.
 
-### 6.2. Khi mở chi tiết
+### 6.2. When Opening Details
 
 ```http
 GET /v1/orders/ord_401 HTTP/1.1
@@ -258,22 +258,22 @@ Accept: application/json
   ],
   "shipping": {
     "recipient": "Nguyễn A.",
-    "address": "Địa chỉ chỉ được trả cho người có quyền đóng gói đơn"
+    "address": "Address returned only to users authorized to pack the order"
   }
 }
 ```
 
-Trong thực tế, trường shipping phải được kiểm tra quyền theo object, tenant và field. Việc hiển thị một giá trị mô phỏng ở đây **không** có nghĩa mọi người đọc summary đều được phép thấy địa chỉ đầy đủ.
+In practice, shipping fields must undergo object-, tenant-, and field-level authorization. Showing a placeholder string here does **not** imply everyone viewing the summary can view full addresses.
 
-### 6.3. Vì sao cách này tốt hơn “trả tất cả”?
+### 6.3. Why Is This Better Than "Return Everything"?
 
-Người dùng có thể lướt 100 hàng nhưng chỉ mở chi tiết 3 hàng. Trả 100 full-detail records sẽ chuyển nhiều dữ liệu không bao giờ dùng. Phân tách summary/detail giữ response list nhẹ, giúp cache riêng các thông tin thích hợp và giảm bề mặt lộ dữ liệu.
+Users may scan 100 rows yet open details for only 3. Returning 100 full-detail records transfers lots of unused data. Separating summary and detail keeps list responses light, lets distinct parts be cached appropriately, and narrows data exposure.
 
-## 7. Mô hình hóa tài nguyên: khi nào gộp, khi nào tách?
+## 7. Resource Modeling: When to Group, When to Split?
 
-Tài nguyên con độc lập đáng được tách nếu có vòng đời, phân quyền, phiên bản hoặc mục đích truy cập riêng. Nhưng **không phải mỗi field đều cần một endpoint**.
+Sub-resources deserve separation when they have distinct lifecycles, permissions, versions, or access patterns. Still, **not every field needs its own endpoint**.
 
-Ví dụ:
+Example:
 
 ```text
 GET /v1/orders/ord_401
@@ -283,9 +283,9 @@ GET /v1/orders/ord_401/currency
 GET /v1/orders/ord_401/customer-name
 ```
 
-Nếu client luôn cần status, amount và currency để hiển thị một hàng, tách mọi field thành một GET là mức chi tiết quá nhỏ. Các thuộc tính ổn định, liên quan chặt tới representation đơn có thể đi cùng nhau.
+If clients always need status, amount, and currency to render a row, splitting every field into a separate GET is overly fine-grained. Cohesive, tightly related attributes of an order representation belong together.
 
-Ngược lại:
+Conversely:
 
 ```text
 GET /v1/orders/ord_401
@@ -293,13 +293,13 @@ GET /v1/orders/ord_401/shipments/shp_99
 GET /v1/orders/ord_401/refunds/ref_17
 ```
 
-Shipment và refund có thể là resource độc lập vì có workflow, quyền truy cập và trạng thái riêng; không nhất thiết nhúng toàn bộ vào mỗi GET order.
+Shipments and refunds can be standalone resources because they have separate workflows, access controls, and states—there is no need to embed all of them in every order GET.
 
-**Nguyên tắc cân bằng:** chọn ranh giới tài nguyên theo ngữ nghĩa nghiệp vụ, rồi cung cấp biểu diễn summary/expansion/composite khi consumer thường cần dữ liệu phối hợp.
+**Balancing principle:** define resource boundaries by business semantics, then provide summary, expansion, or composite representations when consumers routinely need coordinated data.
 
-## 8. Sparse fieldsets: chỉ lấy những trường thực sự cần
+## 8. Sparse Fieldsets: Fetch Only Needed Fields
 
-Một API có thể cho phép client yêu cầu một tập field:
+An API may let clients request a subset of fields:
 
 ```http
 GET /v1/orders?status=READY&fields=id,orderNumber,status,packingDeadlineAt&limit=20 HTTP/1.1
@@ -307,34 +307,34 @@ Host: api.example.test
 Authorization: Bearer <access_token>
 ```
 
-`fields` là **tham số ví dụ do API định nghĩa**, không phải chuẩn mặc định của HTTP.
+`fields` is an **API-defined example parameter**, not a built-in HTTP standard.
 
-Lợi ích là giảm **bytes trả về** và tránh client phải nhận dữ liệu dư. Tuy nhiên, nếu backend vẫn fetch toàn bộ relation rồi mới lọc JSON, số DB/upstream calls có thể không giảm.
+The benefit is fewer **returned bytes** and avoiding unneeded data at the client. However, if the backend still fetches all relations before filtering the JSON, DB/upstream calls will not drop.
 
-### Contract cho projection cần trả lời
+### What a Projection Contract Must Answer
 
-- Field nào được phép yêu cầu, field nào luôn trả (`id`, `type`, version)?
-- `fields` vắng mặt có default là gì?
-- Field không có tên trong allowlist bị từ chối hay bị bỏ qua?
-- `fields=` (rỗng) có hợp lệ không?
-- Người dùng thiếu quyền field thì nhận `403` hay response chỉ loại field theo policy?
-- Field path lồng nhau có được hỗ trợ không, sâu đến mức nào?
-- Nếu cùng URI nhưng projection khác nhau, cache key và ETag được tính thế nào?
-- Việc thêm/bớt field trong bản mặc định có ảnh hưởng client cũ không?
+- Which fields are selectable, and which are always returned (`id`, `type`, version)?
+- What is the default when `fields` is omitted?
+- Are fields outside the allowlist rejected or ignored?
+- Is `fields=` (empty) valid?
+- Does a user lacking permission for a field get `403` or a response omitting the field per policy?
+- Are nested field paths supported, and to what depth?
+- When the same URI uses different projections, how are cache keys and ETags computed?
+- Does adding/removing fields in the default view affect older clients?
 
-### Đừng biến projection thành cách vượt phân quyền
+### Do Not Let Projection Bypass Authorization
 
-Client gửi:
+A client sends:
 
 ```text
 fields=id,status,customerPhone,paymentCardDetails
 ```
 
-Server phải kiểm tra **field-level authorization** và hạn chế dữ liệu nhạy cảm; việc biết tên field hoặc quyền xem order không tự cấp quyền xem mọi thuộc tính.
+The server must enforce **field-level authorization** and restrict sensitive data; knowing a field name or having permission to view an order does not grant access to every attribute.
 
-## 9. Bounded include: giảm round trips cho quan hệ thường cần
+## 9. Bounded Include: Cutting Round Trips for Common Relations
 
-Khi client cần order cùng một phần thông tin warehouse, có thể hỗ trợ:
+When clients need an order along with part of its warehouse info, the API can support:
 
 ```http
 GET /v1/orders/ord_401?include=warehouse HTTP/1.1
@@ -342,7 +342,7 @@ Host: api.example.test
 Authorization: Bearer <access_token>
 ```
 
-Response có thể nhúng summary warehouse thay vì buộc client GET riêng:
+The response can embed a warehouse summary instead of forcing a separate GET:
 
 ```json
 {
@@ -356,29 +356,29 @@ Response có thể nhúng summary warehouse thay vì buộc client GET riêng:
 }
 ```
 
-**Quy ước `include` không phải tính năng tự có của REST hoặc HTTP.** Nếu hỗ trợ, cần:
+**An `include` convention is not a built-in feature of REST or HTTP.** If supported, you must:
 
-1. Allowlist tên quan hệ, ví dụ `warehouse`, `summaryItems`.
-2. Giới hạn số expansion và **độ sâu**, không cho vòng tham chiếu vô hạn.
-3. Giới hạn số phần tử con, dung lượng response và chi phí truy vấn.
-4. Kiểm tra object-level và field-level authorization cho **mọi tài nguyên được nhúng**.
-5. Định nghĩa ngữ nghĩa khi relation không tồn tại, không có quyền hoặc upstream tạm lỗi.
-6. Tính cache variation và conditional validators theo representation thực.
-7. Đo backend fan-out để tránh “giảm GET client, tăng truy vấn server”.
+1. Maintain an allowlist of relation names, such as `warehouse`, `summaryItems`.
+2. Limit expansion count and **depth**, disallowing unbounded cycles.
+3. Limit child item counts, response size, and query cost.
+4. Check object-level and field-level authorization on **every embedded resource**.
+5. Define semantics when a relation is missing, unauthorized, or its upstream temporarily fails.
+6. Handle cache variation and conditional validators for the resulting representation.
+7. Measure backend fan-out to avoid "fewer client GETs, more server queries."
 
-### Vì sao include vô hạn nguy hiểm?
+### Why Unbounded Include Is Dangerous
 
 ```text
 include=customer.orders.items.product.supplier.orders...
 ```
 
-Một đồ thị dữ liệu có quan hệ vòng hoặc fan-out cao có thể tạo hàng nghìn truy vấn, body cực lớn và bề mặt rò rỉ thông tin. Đừng cho client tùy ý yêu cầu mọi depth/relationship chỉ vì một use case cần thêm tên warehouse.
+A data graph with cycles or high fan-out can trigger thousands of queries, massive bodies, and data-leak surfaces. Never allow arbitrary depth/relationships just because one use case wants a warehouse name.
 
-## 10. Batch lookup: nhiều ID trong một request
+## 10. Batch Lookup: Multiple IDs in One Request
 
-Một UI có 30 đơn được chọn và cần cập nhật nhãn trạng thái. Thay vì 30 GET, API có thể cung cấp **batch lookup** trong một lời gọi có giới hạn.
+A UI has 30 selected orders and needs to refresh their status badges. Instead of 30 GETs, the API can offer a bounded **batch lookup** in one call.
 
-Ví dụ lựa chọn dựa trên `POST` để gửi danh sách ID trong request body:
+Example choice using `POST` to pass an ID list in the request body:
 
 ```http
 POST /v1/orders/batch-lookup HTTP/1.1
@@ -407,32 +407,32 @@ Cache-Control: private, no-store
 }
 ```
 
-Đây là **hợp đồng tự định nghĩa**. `POST` được chọn vì dữ liệu đầu vào có thể dài hơn query string tiện dụng; **POST không tự động là safe/idempotent theo HTTP và caching khác GET**. API cần công bố batch-lookup là thao tác chỉ đọc ở tầng nghiệp vụ và không dựa vào default cache của GET. Với tập ID nhỏ, `GET /orders?ids=...` cũng có thể phù hợp nếu URL/semantics được thiết kế rõ.
+This is a **custom contract**. `POST` is used because inputs may exceed convenient query-string lengths; **`POST` is not automatically safe or idempotent in HTTP, and caching differs from GET**. The API should document batch-lookup as logically read-only and not rely on default GET caching. For small ID sets, `GET /orders?ids=...` can also work if URL/semantics are clear.
 
-### 10.1. Phải định nghĩa giới hạn batch
+### 10.1. Batch Bounds Must Be Defined
 
-- Tối đa bao nhiêu ID, tổng body bytes, độ dài ID, số ID trùng?
-- Kết quả có giữ thứ tự theo input không?
-- Có trả một kết quả cho mỗi input hay chỉ các item tìm thấy?
-- Item không tồn tại và item không có quyền có bị phân biệt không?
-- Nếu một item lỗi, cả batch thất bại hay chỉ phần đó?
-- Server có thể xử lý song song tới mức nào và có timeout tổng bao lâu?
-- Quota được tính một batch hay theo **số phần tử/chi phí**?
-- Batch có snapshot chung hay mỗi item có thể ở thời điểm khác?
+- Maximum IDs, total body bytes, ID length, duplicate IDs?
+- Do results preserve input order?
+- Return one result per input or only found items?
+- Are missing items and unauthorized items distinguished?
+- If one item fails, does the whole batch fail or just that item?
+- How much parallelism can the server use, and what is the overall timeout?
+- Is quota counted per batch or per **item/cost unit**?
+- Does the batch share a single snapshot, or can items reflect different moments?
 
-### 10.2. Không để response phản ánh dữ liệu ngoài quyền
+### 10.2. Never Let Responses Reveal Unauthorized Data
 
-Một batch có thể chứa ID của nhiều tenant. Với ID mà caller không được phép đọc, API có thể chọn cùng một trạng thái `NOT_AVAILABLE` như “không tồn tại” để tránh tiết lộ. **Không trả lại item bị cấm** chỉ vì nó nằm giữa những ID hợp lệ.
+A batch may contain IDs across tenants. For IDs the caller cannot read, the API may return the same `NOT_AVAILABLE` status as "non-existent" to avoid leaking existence. **Never return a forbidden item** simply because it sits alongside valid IDs.
 
-### 10.3. HTTP 200 và lỗi từng item
+### 10.3. HTTP 200 and Per-Item Errors
 
-Một `200 OK` cho batch-lookup có thể chỉ nói **batch request được xử lý thành công theo schema**, không có nghĩa mọi item thành công. Dùng `results[]` chứa status theo item theo contract là một lựa chọn rõ. `207 Multi-Status` thuộc hệ sinh thái WebDAV, **không phải mã bắt buộc cho mọi batch API**; không sử dụng chỉ vì trong batch có nhiều kết quả nếu chưa thiết kế và tài liệu hóa semantics.
+A `200 OK` on a batch lookup may mean only **the batch request was processed per schema**, not that every item succeeded. Using `results[]` with per-item statuses defined by contract is a clean choice. `207 Multi-Status` comes from WebDAV and **is not mandatory for every batch API**; avoid using it merely because a batch holds multiple results unless you explicitly design and document its semantics.
 
-## 11. Batch write phức tạp hơn batch read
+## 11. Batch Writes Are Harder Than Batch Reads
 
-Gộp 10 GET chỉ đọc thường khác bản chất so với gộp 10 lệnh cập nhật tồn kho.
+Combining 10 read-only GETs is fundamentally different from combining 10 inventory adjustments.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/stock-adjustment-batches HTTP/1.1
@@ -449,41 +449,41 @@ Content-Type: application/json
 }
 ```
 
-Trước khi chọn batch write, phải định nghĩa:
+Before choosing a batch write, define:
 
-- **Atomicity:** tất cả cùng thành công hoặc từng item có thể thành công riêng?
-- **Authorization:** caller có quyền với mỗi SKU/kho không?
-- **Validation:** một item sai làm cả batch lỗi hay chỉ item đó?
-- **Concurrency:** cùng SKU có bị update đồng thời từ batch khác không?
-- **Idempotency:** retry sau timeout có lặp trừ tồn kho không?
-- **Ordering:** thứ tự item có ảnh hưởng kết quả không?
-- **Status/recovery:** client tìm lại outcome từng item thế nào sau mất response?
-- **Giới hạn:** batch quá lớn có lock lâu, transaction nặng hoặc timeout không?
+- **Atomicity:** all-or-nothing, or can individual items succeed independently?
+- **Authorization:** is the caller permitted for each SKU/warehouse?
+- **Validation:** does one invalid item fail the batch or only that item?
+- **Concurrency:** can the same SKU be updated concurrently by another batch?
+- **Idempotency:** will retrying after a timeout deduct stock twice?
+- **Ordering:** does item order affect the outcome?
+- **Status/recovery:** how does the client inspect per-item outcomes after a lost response?
+- **Bounds:** could oversized batches hold long locks, bloat transactions, or time out?
 
-### 11.1. Hai kiểu semantics khác nhau
+### 11.1. Two Different Semantics
 
-| Kiểu batch | Ngữ nghĩa | Hệ quả |
+| Batch Mode | Semantics | Consequences |
 |---|---|---|
-| **Atomic all-or-nothing** | Một transaction/điều phối phù hợp; nếu lỗi không commit item nào trong phạm vi bảo đảm | Dễ suy luận nhưng có thể tăng lock và chi phí; không dễ atomic xuyên các hệ thống |
-| **Partial success** | Một số item được commit, số khác thất bại | Phải trả kết quả theo item, hỗ trợ đối soát và retry không tạo tác động trùng |
+| **Atomic all-or-nothing** | One transaction/coordination scope; on error, no item commits within the guaranteed boundary | Easier to reason about, yet can increase lock contention and cost; hard to guarantee atomically across external systems |
+| **Partial success** | Some items commit while others fail | Must return per-item results, support reconciliation, and ensure non-duplicating retries |
 
-**Đừng quảng cáo một batch là atomic nếu nó gọi nhiều dịch vụ bên ngoài không có distributed transaction phù hợp.** Khi không thể atomic, phải công bố partial effects và cách client phục hồi.
+**Never advertise a batch as atomic if it calls multiple external services without a genuine distributed transaction.** When atomicity is infeasible, document partial effects and how clients recover.
 
-### 11.2. Idempotency phải gắn với ý định batch
+### 11.2. Idempotency Must Bind to Batch Intent
 
-Nếu batch đã commit item đầu nhưng response mất, client gửi lại với key khác có thể trừ tồn kho lần hai. Cần idempotency key/fingerprint cho toàn batch hoặc ID từng item theo hợp đồng, cùng result store và cơ chế đối soát khi lỗi giữa chừng.
+If a batch commits its first item and the response drops, a client retrying with a new key could deduct stock twice. You need an idempotency key/fingerprint for the whole batch or per-item IDs per contract, along with a result store and reconciliation path for mid-flight errors.
 
-## 12. Composite endpoint và Backend for Frontend (BFF)
+## 12. Composite Endpoints and Backend for Frontend (BFF)
 
-Một dashboard thường cần dữ liệu từ nhiều bounded context:
+A dashboard often needs data from several bounded contexts:
 
 ```text
-Orders Service: đơn cần xử lý
-Warehouse Service: tên kho/khả năng tiếp nhận
-Permissions Service: thao tác user được phép
+Orders Service: orders awaiting work
+Warehouse Service: warehouse name / capacity
+Permissions Service: actions allowed for user
 ```
 
-Thay vì frontend gọi từng service qua mạng, một **composite endpoint hoặc BFF** có thể gom kết quả cần thiết cho một tác vụ:
+Instead of having the frontend call every service over the network, a **composite endpoint or BFF** aggregates what the task requires:
 
 ```http
 GET /v1/warehouse-dashboard?warehouseId=wh_9&limit=20 HTTP/1.1
@@ -513,38 +513,38 @@ Accept: application/json
 }
 ```
 
-**BFF** thường phục vụ nhu cầu của một nhóm client (web/mobile), nhưng không nên chỉ sao chép mọi field của màn hình vào một endpoint thay đổi từng tuần mà không có chiến lược versioning/ownership.
+A **BFF** serves the needs of a specific client family (web/mobile), yet should not merely mirror every screen widget into an endpoint changing weekly without a versioning/ownership strategy.
 
-### 12.1. Ai sở hữu ý nghĩa của dữ liệu?
+### 12.1. Who Owns the Meaning of the Data?
 
-Một BFF có thể *compose* dữ liệu; việc đổi trạng thái đơn và phân quyền nghiệp vụ vẫn nên thuộc **dịch vụ có thẩm quyền**. Không để BFF trở thành “source of truth” chỉ vì nó ghép nhiều response.
+A BFF can *compose* data; order state transitions and business authorization still belong to **the authoritative services**. Never let the BFF become a "source of truth" merely because it combines responses.
 
-### 12.2. Backend cần tránh N+1
+### 12.2. Backends Must Avoid N+1
 
-BFF phải dùng các API batch, aggregate hoặc read model được hỗ trợ; nếu nó thực hiện 1 + 2N upstream GET, số request của mobile giảm nhưng load phía sau chưa giảm.
+A BFF should call supported batch, aggregate, or read-model APIs; if it makes 1 + 2N upstream GETs, mobile request count drops while backend load remains unreduced.
 
-### 12.3. Composite không đồng nghĩa mọi trường lấy tại cùng một thời điểm
+### 12.3. Composite Does Not Mean All Fields Come from the Same Instant
 
-Orders và Warehouse có thể đọc từ các snapshot/replica khác nhau. Field `generatedAt` chỉ nói response được tạo khi nào, **không tự chứng minh toàn bộ phần dữ liệu cùng snapshot**. Nếu nghiệp vụ cần nhất quán mạnh, phải thiết kế cơ chế cụ thể hoặc công bố độ mới theo từng nguồn.
+Orders and Warehouse may read from different snapshots or replicas. `generatedAt` only states when the response was assembled—it **does not prove all sections share one snapshot**. If business logic requires strong consistency, design an explicit mechanism or expose per-source freshness.
 
-## 13. Aggregate và read model cho câu hỏi cần kết quả tổng hợp
+## 13. Aggregates and Read Models for Summary Questions
 
-Một dashboard quản lý chỉ cần:
+A management dashboard only asks:
 
 ```text
-Hôm nay có bao nhiêu đơn READY?
-Có bao nhiêu đơn trễ SLA?
-Tổng số kiện cần đóng gói theo kho?
+How many READY orders today?
+How many orders missed SLA?
+Total packages to pack per warehouse?
 ```
 
-Thiết kế kém:
+Poor design:
 
 ```text
 GET /orders?limit=10000
-→ Client tải toàn bộ 10.000 đơn rồi tự count, group và sum.
+→ Client downloads all 10,000 orders and counts, groups, and sums locally.
 ```
 
-Thiết kế theo tác vụ:
+Task-oriented design:
 
 ```http
 GET /v1/warehouse-metrics?warehouseId=wh_9&from=2026-11-27T00%3A00%3A00Z&before=2026-11-28T00%3A00%3A00Z HTTP/1.1
@@ -564,20 +564,20 @@ Authorization: Bearer <access_token>
 }
 ```
 
-Aggregate/read model có thể dùng index, materialized view hoặc pipeline theo sự kiện. Nó giảm bytes và số lần truy vấn client, nhưng cần định nghĩa:
+An aggregate/read model can use indexes, materialized views, or event pipelines. It cuts bytes and client query loops, yet requires defining:
 
-- **Nguồn có thẩm quyền** và cách dữ liệu được tổng hợp.
-- Bộ lọc thời gian, timezone và ranh giới include/exclude.
-- Độ trễ cập nhật tối đa/cam kết phù hợp.
-- Phạm vi tenant/quyền khi tính count.
-- Cách xử lý các bản ghi cập nhật muộn, bị hủy hoặc đổi trạng thái.
-- Sự khác nhau giữa số liệu ước tính và số liệu chính xác phục vụ đối soát.
+- The **authoritative source** and how metrics are aggregated.
+- Time filters, timezones, and inclusive/exclusive bounds.
+- Maximum/committed update lag.
+- Tenant/permission scope when counting.
+- How late-arriving updates, cancellations, or status transitions are reflected.
+- Differences between estimated metrics and exact reconciliation numbers.
 
-**KPI hiển thị nhanh không thay thế ledger/snapshot được chốt** khi cần chính xác tài chính.
+**Fast display KPIs do not replace closed ledgers/snapshots** when financial accuracy is required.
 
-## 14. Search, filter và pagination giúp client không phải gọi lại hàng loạt
+## 14. Search, Filtering, and Pagination Prevent Bulk Refetches
 
-Một client cần “20 đơn có deadline gần nhất của kho wh_9” không nên tải 500 đơn rồi lọc tại máy.
+A client needing "the 20 orders with earliest deadlines in warehouse wh_9" should not download 500 orders and filter locally.
 
 ```http
 GET /v1/orders?status=READY&warehouseId=wh_9&sort=packingDeadlineAt,id&limit=20 HTTP/1.1
@@ -585,36 +585,36 @@ Host: api.example.test
 Authorization: Bearer <access_token>
 ```
 
-Server cần áp:
+The server must apply:
 
-1. Authentication và **authorization scope** (tenant/kho/tài nguyên).
-2. Filter theo yêu cầu được cho phép.
-3. Sort theo allowlist với tie-breaker ổn định.
-4. Pagination theo contract, **sau khi đã áp quyền**.
-5. Summary fields phù hợp.
-6. Metadata điều hướng, như `hasMore`/`nextCursor`.
+1. Authentication and **authorization scope** (tenant/warehouse/resource).
+2. Permitted filters.
+3. Allowlisted sorting with a stable tie-breaker.
+4. Contract pagination **after authorization**.
+5. Suitable summary fields.
+6. Navigation metadata, such as `hasMore`/`nextCursor`.
 
-### 14.1. Page size là giới hạn, không phải đòn bẩy vô hạn
+### 14.1. Page Size Is a Bound, Not an Infinite Lever
 
-Đặt `limit=100000` có thể giảm số HTTP requests nhưng tăng bộ nhớ, query latency, tải mạng và nguy cơ timeout. Chọn page size theo hành vi consumer và SLO, có default/max rõ; với tập lớn nên dùng cursor/snapshot/export tùy mục đích.
+Setting `limit=100000` reduces HTTP requests yet increases memory, query latency, network load, and timeout risk. Choose page size by consumer behavior and SLOs with clear defaults/maxima; for large sets, use cursors, snapshots, or exports as needed.
 
-### 14.2. Cursor không tự tạo snapshot
+### 14.2. Cursors Do Not Automatically Create Snapshots
 
-Cursor/keyset hỗ trợ duyệt theo vị trí được ghi nhận, giảm vấn đề offset dịch khi có insert/delete, nhưng dữ liệu đổi status/sort key vẫn có thể trượt giữa trang. Với nhu cầu **đọc toàn bộ tập chính xác theo một mốc**, cần snapshot hoặc nguồn dữ liệu có checkpoint.
+Cursor/keyset pagination tracks a position, avoiding offset-shift issues on inserts/deletes, yet records changing status or sort keys can still move across pages. To **read an entire consistent set at one point in time**, use snapshots or checkpointed sources.
 
-### 14.3. Không mặc định cần totalCount chính xác
+### 14.3. Exact totalCount Is Not Always Necessary
 
-Infinite-scroll UI có thể chỉ cần `hasMore`. Một câu `COUNT(*)` trên tập rất lớn hoặc nhiều quyền có thể đắt; nếu báo total, phải định nghĩa scope, thời điểm và độ chính xác.
+Infinite-scroll UIs often only need `hasMore`. Running `COUNT(*)` over huge datasets or complex permission filters can be expensive; if reporting totals, define scope, timing, and accuracy.
 
-## 15. Cache giảm lượt gọi thực sự đến origin
+## 15. Caching Reduces Actual Calls to Origin
 
-Nếu client lặp lại cùng GET cho dữ liệu không đổi, cache hợp lệ có thể giảm request đến backend. Nhưng **cache không thay thế thiết kế response đúng tác vụ**: một file JSON 10 MB được cache vẫn cần tải/giải mã nếu client không có bản local phù hợp.
+When clients repeat the same GET for unchanged data, valid caching cuts backend requests. Yet **caching does not replace task-oriented response design**: a cached 10 MB JSON file still requires downloading and decoding if the client lacks an appropriate local copy.
 
-Có hai kịch bản cần phân biệt.
+Two scenarios must be distinguished.
 
-### 15.1. Fresh cache: có thể không cần network request
+### 15.1. Fresh Cache: May Need No Network Request
 
-Server công bố một phản hồi công khai có thể tái sử dụng:
+The server publishes a reusable public response:
 
 ```http
 HTTP/1.1 200 OK
@@ -625,11 +625,11 @@ ETag: "catalog-v17"
 {"items":[{"sku":"sku_19","name":"Hộp đựng A"}]}
 ```
 
-Trong cửa sổ freshness và nếu request/cache key phù hợp, cache có thể phục vụ representation mà không gọi origin. Đây là ví dụ **catalog công khai**; không được sao chép chính sách public này sang dữ liệu riêng tư của người dùng.
+Within its freshness window and matching key/request rules, a cache can serve the representation without hitting the origin. This is a **public catalog** example; never copy this `public` policy onto private user data.
 
-### 15.2. Revalidation: giảm bytes, có thể không giảm số HTTP calls
+### 15.2. Revalidation: Saves Bytes, Not Always HTTP Calls
 
-Khi cache stale, client có thể gửi:
+When cached data goes stale, a client can send:
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -637,7 +637,7 @@ Host: api.example.test
 If-None-Match: "catalog-v17"
 ```
 
-Nếu representation chưa đổi và điều kiện hợp lệ:
+If unchanged and valid:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -645,55 +645,55 @@ ETag: "catalog-v17"
 Cache-Control: public, max-age=300
 ```
 
-Client/cache dùng representation đã lưu, giảm bytes download. Nhưng vẫn có một request tới server để tái xác thực, nên **304 chủ yếu giảm băng thông và body processing, không tự giảm số lượt HTTP gửi đi**.
+The client/cache reuses the stored representation, saving download bytes. Still, a request reaches the server to revalidate, so **`304` mainly saves bandwidth and body processing, not HTTP request count**.
 
-### 15.3. No-cache khác no-store
+### 15.3. `no-cache` Differs from `no-store`
 
-- `Cache-Control: no-store`: cache không được lưu request/response theo quy tắc directive; phù hợp khi không muốn giữ nội dung nhạy cảm.
-- `Cache-Control: no-cache`: cache **có thể lưu** nhưng phải xác minh với origin trước khi sử dụng lại representation.
-- `Cache-Control: private`: response dành cho private cache, không dùng bởi shared cache theo semantics.
-- `max-age`: chỉ thời gian freshness theo quy tắc HTTP caching.
+- `Cache-Control: no-store`: caches must not store the request/response per directive rules; suitable for preventing retention of sensitive content.
+- `Cache-Control: no-cache`: caches **may store** the response but must revalidate with the origin before reusing the representation.
+- `Cache-Control: private`: response is for private caches, not shared caches per semantics.
+- `max-age`: indicates freshness lifetime under HTTP caching rules.
 
-Tên `no-cache` dễ gây nhầm: nó **không có nghĩa “cấm lưu vào cache”**. Nếu muốn bảo vệ dữ liệu nhạy cảm, hãy chọn directive và chính sách truy cập phù hợp.
+The name `no-cache` is misleading: it **does not mean "do not store in cache."** To protect sensitive data, pick appropriate directives and access controls.
 
-## 16. Cache key, quyền truy cập và biến thể dữ liệu
+## 16. Cache Keys, Permissions, and Data Variants
 
-Hai request:
+Two requests:
 
 ```text
 GET /v1/orders?status=READY&limit=20
 GET /v1/orders?status=SHIPPED&limit=20
 ```
 
-không trả cùng representation. Nếu thêm `fields` hoặc `include`, response cũng có thể khác. Cache key phải phản ánh các thành phần ảnh hưởng dữ liệu:
+do not return the same representation. Adding `fields` or `include` changes the response too. Cache keys must reflect everything affecting data:
 
-- URI và query như filter, sort, page/cursor, fields, include.
-- Những request headers làm biến thể representation theo `Vary`, như `Accept-Language` khi được công bố.
-- Phạm vi user, app, tenant và authorization theo cache design.
-- Phiên bản dữ liệu/representation khi dùng validator.
-- Chính sách thu hồi/invalidating khi quyền hoặc dữ liệu thay đổi.
+- URI and query params: filters, sort, page/cursor, fields, include.
+- Request headers driving variants per `Vary`, e.g., `Accept-Language` when advertised.
+- User, app, tenant, and authorization scope per cache design.
+- Data/representation version when using validators.
+- Revocation/invalidation policy when permissions or data change.
 
-### Rủi ro cross-tenant cache
+### Cross-Tenant Cache Risk
 
-Một cache dùng chỉ `GET /v1/orders?limit=20` làm key nhưng bỏ qua tenant có thể phục vụ danh sách của tenant A cho tenant B. Đây là rò dữ liệu nghiêm trọng, dù status code đều là 200 và ứng dụng đã xác thực.
+A cache keying only on `GET /v1/orders?limit=20` while ignoring tenant can serve tenant A's list to tenant B. That is a severe data leak, even when status codes are 200 and the app authenticates callers.
 
-Response chứa thông tin riêng thường cần `Cache-Control: private` hoặc `no-store` theo sensitivity; shared cache có quy tắc riêng với request có `Authorization` theo RFC 9111. **Không mặc định cache sẽ tự phân vùng đúng tenant nếu cấu hình key hoặc headers sai.**
+Responses holding private data typically need `Cache-Control: private` or `no-store` depending on sensitivity; shared caches have special rules for requests carrying `Authorization` per RFC 9111. **Never assume a cache automatically partitions by tenant if key configs or headers are wrong.**
 
-### ETag cũng cần theo representation
+### ETags Must Also Follow Representations
 
-`ETag` của list summary với `fields=id,status` không được giả định có cùng ý nghĩa với representation có `include=customer`. Nếu representation khác, validator/conditional request phải phản ánh sự khác biệt theo HTTP caching semantics.
+The `ETag` for a list summary with `fields=id,status` must not be assumed to match a representation with `include=customer`. When representations differ, validators and conditional requests must reflect those differences per HTTP caching semantics.
 
-## 17. Tránh request trùng cùng lúc: coalescing và client cache
+## 17. Preventing Duplicate Concurrent Requests: Coalescing and Client Caches
 
-Một UI có ba widget đều cần profile người dùng hiện tại. Nếu mỗi widget tự gửi:
+Suppose a UI has three widgets all needing the current user's profile. If each sends:
 
 ```http
 GET /v1/me/profile HTTP/1.1
 ```
 
-ngay lúc render, server có thể nhận ba request giống hệt trong cùng vài mili-giây.
+at render time, the server receives three identical requests within milliseconds.
 
-**Request coalescing/in-flight deduplication** cho phép nhiều consumer trong cùng ứng dụng chờ **một promise/request chung** khi cùng credential, URI, method và tham số có ngữ nghĩa tương đương.
+**Request coalescing / in-flight deduplication** lets multiple callers within the same app share **one in-flight promise/request** when credentials, URI, method, and semantically equivalent parameters match.
 
 ```text
 Widget A ─┐
@@ -701,25 +701,25 @@ Widget B ─┼── shared in-flight GET /me/profile ──> API
 Widget C ─┘
 ```
 
-Cần kiểm soát:
+Safeguards needed:
 
-- Không trộn request của **hai user/tenant/token context khác nhau**.
-- Caller hủy một widget không nhất thiết phải hủy request chung khi widget khác còn cần.
-- Failure retry cần dùng chung chính sách, không để mỗi subscriber retry riêng tạo bão.
-- Cache invalidation khi profile hoặc quyền thay đổi.
-- Không giữ response chứa PII quá thời gian policy.
+- Never mix requests across **different user/tenant/token contexts**.
+- One widget canceling must not abort the shared request while other widgets still need it.
+- Failure retries should follow a shared policy instead of each subscriber triggering separate retry storms.
+- Invalidate caches when profile or permissions change.
+- Do not retain responses containing PII longer than policy allows.
 
-Coalescing giảm request trùng **trên cùng client/app instance**; nó khác HTTP cache liên tầng và không tự tối ưu DB queries của backend.
+Coalescing eliminates duplicate requests **within the same client/app instance**; it differs from multi-tier HTTP caching and does not optimize backend DB queries on its own.
 
-## 18. BFF và GraphQL không tự loại bỏ backend fan-out
+## 18. BFFs and GraphQL Do Not Automatically Eliminate Backend Fan-out
 
-Một số ứng dụng dùng GraphQL để client mô tả đúng trường cần lấy, hoặc BFF để kết hợp nhiều REST resources. Những mô hình này **có thể** giảm calls giữa client và API gateway, nhưng còn ba rủi ro:
+Some apps use GraphQL so clients request exact fields, or a BFF to combine multiple REST resources. These patterns **can** cut calls between client and API gateway, yet carry three risks:
 
-1. Resolver BFF/GraphQL thực hiện **N+1 queries** theo từng item.
-2. Query động có thể yêu cầu quá sâu/quá nhiều relation.
-3. Authorization theo object/field bị bỏ qua vì service tin rằng gateway đã xác thực.
+1. BFF/GraphQL resolvers execute **N+1 queries** per item.
+2. Dynamic queries request overly deep or wide relation graphs.
+3. Object/field authorization gets skipped because services trust that the gateway authenticated the user.
 
-### Ví dụ một query có thể tốn rất nhiều truy vấn
+### Example of a Deceptively Expensive Query
 
 ```graphql
 query WarehouseQueue {
@@ -732,38 +732,38 @@ query WarehouseQueue {
 }
 ```
 
-Một HTTP request GraphQL không có nghĩa một DB query. Muốn hiệu quả phải thiết kế batch resolvers/dataloaders, query cost/depth limits, phân quyền từng object và có metrics backend.
+One GraphQL HTTP request does not equal one DB query. Efficiency requires batch resolvers/dataloaders, query cost/depth limits, per-object authorization, and backend metrics.
 
-### Khi nào không cần BFF/GraphQL?
+### When Are BFF/GraphQL Unnecessary?
 
-Nếu một GET collection summary đã đáp ứng tốt tác vụ và các client khác dùng chung, thêm một lớp orchestration có thể chỉ tạo thêm latency, điểm lỗi và chi phí vận hành. **Độ phức tạp kiến trúc phải tương xứng lợi ích đo được**.
+If one collection summary GET already serves the task cleanly and works for multiple clients, adding an orchestration layer only adds latency, failure points, and operational cost. **Architectural complexity must justify itself with measured gains.**
 
-## 19. Tối ưu tổng số request nhưng không tạo response “khổng lồ”
+## 19. Minimize Call Count Without Creating "Giant" Responses
 
-Gộp dữ liệu có một **đường cong chi phí**:
+Aggregation follows a **cost curve**:
 
-| Mức gộp | Kết quả mong muốn | Rủi ro |
+| Aggregation Level | Desired Result | Risks |
 |---|---|---|
-| Quá nhỏ | Tài nguyên riêng rõ ràng | Network/request overhead lớn, waterfall |
-| Vừa đủ theo task | Ít calls, response vừa phải | Cần thống nhất summary/relations |
-| Quá lớn | Có vẻ “one-shot” | Overfetch, memory spike, timeout, parser CPU, quyền phức tạp |
-| Không giới hạn | Client tùy yêu cầu đồ thị/tập bản ghi | DoS/chi phí không kiểm soát, khó SLA |
+| Too fine | Clear individual resources | High network/request overhead, waterfalls |
+| Task-aligned | Few calls, modest responses | Requires agreeing on summaries/relations |
+| Too coarse | Looks "one-shot" | Overfetching, memory spikes, timeouts, parser CPU, complex auth |
+| Unbounded | Client asks for arbitrary graphs/sets | Uncontrolled DoS/cost, hard-to-meet SLOs |
 
-Có thể đặt:
+Set clear bounds:
 
 - Default/max page size.
-- Max batch items và tổng bytes.
-- Max include depth/relationship count.
-- Max response bytes hoặc tối đa tài nguyên liên quan.
-- Max query cost và thời gian xử lý.
-- Bounded concurrency tới downstream.
-- Deadline ở mỗi hop và toàn request.
+- Max batch items and total bytes.
+- Max include depth/relation count.
+- Max response bytes or related resources.
+- Max query cost and execution duration.
+- Bounded downstream concurrency.
+- Per-hop and overall request deadlines.
 
-Nếu dữ liệu thực sự rất lớn, giải pháp không phải nâng `limit` vô hạn, mà là **streaming/export job/checkpoint** có kiểm soát.
+If the dataset is genuinely huge, the answer is not raising `limit` infinitely, but controlled **streaming, export jobs, or checkpoints**.
 
-## 20. Độ mới và nhất quán khi kết hợp dữ liệu
+## 20. Freshness and Consistency When Combining Data
 
-Một API composite có thể trả:
+A composite API might return:
 
 ```json
 {
@@ -780,45 +780,45 @@ Một API composite có thể trả:
 }
 ```
 
-Các thành phần có thể đến từ **hai hệ thống hoặc hai cache với độ trễ khác nhau**. Gom chúng vào một JSON không tự tạo **một transaction/snapshot chung**.
+Components can originate from **two systems or caches with different lag**. Bundling them into one JSON payload does not create **a shared transaction or snapshot**.
 
-Một số lựa chọn:
+Options include:
 
-- **Eventual consistency:** công bố độ trễ và mốc `asOf` nếu phù hợp.
-- **Read-your-writes** cho những tác vụ cần thấy cập nhật vừa thực hiện.
-- **Snapshot/watermark:** với báo cáo hoặc quét toàn tập.
-- **Authority check trước lệnh ghi:** UI summary có thể stale; service sở hữu nghiệp vụ kiểm tra version/trạng thái lại.
-- **ETag/If-Match:** kiểm soát cập nhật tránh lost update; không xem cache freshness là khóa đồng thời.
+- **Eventual consistency:** expose lag and `asOf` timestamps where appropriate.
+- **Read-your-writes** for flows that must reflect the user's own latest write.
+- **Snapshots/watermarks:** for reports or full scans.
+- **Authority check before writes:** UI summaries can be stale; the authoritative service re-verifies version/state.
+- **ETag/If-Match:** protect updates against lost updates; never treat cache freshness as a concurrency lock.
 
-### Một màn hình có thể chấp nhận dữ liệu trễ, lệnh nghiệp vụ thì không
+### A Screen Can Tolerate Lag; Business Commands Cannot
 
-Danh sách đơn có thể hiển thị `READY` từ read model chưa đồng bộ, nhưng `POST /orders/ord_401/start-packing` cần xác minh trạng thái và quyền trên **nguồn có thẩm quyền**; không thực hiện chỉ dựa vào snapshot mà UI đã đọc vài giây trước.
+An order list may display `READY` from an unsynced read model, yet `POST /orders/ord_401/start-packing` must verify status and authorization against the **authoritative source**—never execute based solely on a snapshot the UI read seconds earlier.
 
-## 21. Khi không nên gộp nhiều thao tác
+## 21. When Not to Bundle Operations
 
-Giảm request không được làm mất những ranh giới nghiệp vụ quan trọng:
+Cutting request counts must never erase important business boundaries:
 
-- **Các thao tác có quyền khác nhau:** xem đơn và xem dữ liệu thanh toán nhạy cảm không nên luôn trả chung.
-- **Các phần có độ mới khác nhau:** catalog tĩnh cache lâu, tồn kho thay đổi nhanh; gộp có thể làm mất hiệu quả cache.
-- **Các phần có vòng đời khác nhau:** upload file, status job và kết quả báo cáo cần trạng thái/retention riêng.
-- **Các thao tác ghi có side effect độc lập:** tạo đơn, thanh toán, giao hàng không nên biến thành một “mega POST” nếu không có workflow/compensation rõ.
-- **Dữ liệu không thường được dùng cùng nhau:** tải dư tất cả quan hệ sẽ tăng overfetch.
-- **Các nguồn ngoài có độ tin cậy kém:** composite chờ đồng bộ tất cả upstream có thể biến một lỗi nhỏ thành thất bại toàn màn hình.
+- **Different permission levels:** viewing orders and viewing sensitive payment data should not always be returned together.
+- **Different freshness profiles:** static catalogs cache long, inventory changes rapidly; bundling can ruin cache efficiency.
+- **Different lifecycles:** file uploads, job statuses, and report outputs need separate states and retention.
+- **Independent write side effects:** creating an order, paying, and shipping should not become one "mega POST" without clear workflows/compensation.
+- **Data rarely used together:** eagerly loading all relations increases overfetching.
+- **Unreliable external sources:** a composite waiting synchronously on all upstreams turns one minor outage into a full-screen failure.
 
-Một API có thể trả **summary tối thiểu** cho màn hình chính và **link đến tài nguyên riêng** cho bước phụ. Tách có chủ ý đôi khi tốt hơn gộp.
+An API can return a **minimal summary** for the main screen and **links to separate resources** for secondary steps. Intentional separation sometimes beats bundling.
 
-## 22. Lỗi từng phần và tổng hợp từ nhiều nguồn
+## 22. Partial Failures and Multi-Source Aggregation
 
-Một composite endpoint gọi Orders, Warehouse và Permissions. Nếu Warehouse API tạm chậm, server phải quyết định:
+A composite endpoint calls Orders, Warehouse, and Permissions. If the Warehouse API slows down, the server must decide:
 
-- Trả lỗi toàn bộ?
-- Trả order list nhưng bỏ warehouse display name?
-- Trả giá trị đã cache cùng metadata độ mới?
-- Trả một trạng thái `partial` có thông tin rõ về phần thiếu?
+- Fail the entire request?
+- Return the order list without warehouse display names?
+- Return a cached value with freshness metadata?
+- Return a `partial` state clearly reporting the missing piece?
 
-**Không dùng giá trị giả như một kết quả chính xác nếu source thất bại.**
+**Never fabricate dummy values as accurate data when a source fails.**
 
-Một response **partial success theo hợp đồng riêng** có thể:
+A **contractual partial-success** response might look like:
 
 ```http
 HTTP/1.1 200 OK
@@ -836,23 +836,23 @@ Cache-Control: private, no-store
 }
 ```
 
-Ở đây `200` là lựa chọn vì **request composite được trả bằng schema có thể diễn giải**, trong khi một phần dữ liệu bị thiếu đã được công bố bằng `completeness`. Một API khác có thể chọn thất bại toàn bộ nếu dữ liệu thiếu làm kết quả không sử dụng được; phải nêu rõ ranh giới.
+Here `200` is chosen because **the composite request returns an interpretable schema**, while missing data is explicitly flagged via `completeness`. Another API may fail completely if missing sections make the result unusable; define that boundary clearly.
 
-**Không dùng `206 Partial Content` cho partial JSON theo nghĩa nghiệp vụ.** `206` có semantics HTTP range; `207 Multi-Status` không phải chuẩn bắt buộc cho composite/batch ngoài bối cảnh được thiết kế.
+**Never use `206 Partial Content` for business-level partial JSON.** `206` carries HTTP byte-range semantics; `207 Multi-Status` is not mandatory for composites/batches outside explicitly designed contexts.
 
-### 22.1. Fallback phải an toàn
+### 22.1. Fallbacks Must Fail Safely
 
-Nếu Permissions Service bị timeout, **không mặc định `canStartPacking=true`**. Có thể chọn fail closed, không hiển thị nút hành động hoặc để API nghiệp vụ quyết định lại. Dữ liệu mô tả (tên kho) có thể có fallback khác dữ liệu quyết định quyền.
+If Permissions Service times out, **never default to `canStartPacking=true`**. Fail closed, hide action buttons, or let the authoritative business API decide when invoked. Descriptive data (warehouse name) has different fallback rules than authorization decisions.
 
-### 22.2. Timeouts và bulkhead
+### 22.2. Timeouts and Bulkheads
 
-Composite nên có deadline và giới hạn concurrency tới upstream, tránh chờ vô hạn hoặc mở quá nhiều calls. Một source chậm không được chiếm hết pool khiến tất cả request khác bị kẹt. Retry nhiều tầng có thể gây khuếch đại tải; áp retry budget riêng.
+Composites need upstream deadlines and concurrency bounds so they never hang indefinitely or open runaway calls. One slow source must not exhaust pools and stall every other request. Multi-layer retries can amplify load; apply separate retry budgets.
 
-## 23. Tác vụ dài: dùng async export thay vì tải mọi trang bằng client
+## 23. Long Tasks: Use Async Exports Instead of Client-Side Full Pagination
 
-Một bộ phận kế toán cần xuất **hàng triệu giao dịch** theo kỳ. Không nên để browser gọi hàng chục nghìn trang rồi ghép CSV nếu yêu cầu là dữ liệu đầy đủ, có mốc và kiểm toán.
+Accounting needs to export **millions of transactions** for a period. Do not make browsers fetch tens of thousands of pages and stitch CSVs when the requirement is a complete, timestamped, auditable dataset.
 
-Một giao thức có thể là:
+A possible protocol:
 
 ```http
 POST /v1/order-exports HTTP/1.1
@@ -877,91 +877,91 @@ Cache-Control: private, no-store
 {"operationId":"op_901","state":"QUEUED"}
 ```
 
-Sau đó client poll status hoặc nhận webhook, tải file khi sẵn sàng.
+The client then polls status or receives a webhook and downloads the file once ready.
 
-**Async job không mặc định giảm tổng số HTTP requests**: polling có thể tạo nhiều calls. Nó giảm việc kéo dài một request, tách tải xử lý khỏi UI và cho phép snapshot/download phù hợp. Polling phải có backoff, rate limit và trạng thái bền vững. Với response mất sau POST, dùng idempotency key ổn định để không tạo job trùng.
+**Async jobs do not automatically reduce total HTTP requests**: polling can generate many calls. They prevent long-lived requests, decouple heavy processing from the UI, and support snapshots/downloads. Polling needs backoff, rate limits, and durable state. If the POST response drops, use a stable idempotency key to avoid duplicate jobs.
 
-## 24. Đừng đánh đổi quyền và an toàn để giảm số calls
+## 24. Never Trade Permissions and Safety for Fewer Calls
 
-Một request gộp nhiều tài nguyên có thể vượt các ranh giới quyền:
+Bundling multiple resources in one request can cross authorization boundaries:
 
 ```text
 GET /v1/orders?include=customers,payments,attachments
 ```
 
-Caller được đọc order summary **không tự được đọc payment information, attachment hay dữ liệu của người khác**. Khi gộp, server phải kiểm tra quyền đối với **từng tài nguyên và field được nhúng**.
+A caller permitted to read order summaries **is not automatically allowed to read payment info, attachments, or another user's records**. When bundling, the server must authorize **every embedded resource and field**.
 
-### 24.1. Các yêu cầu bảo mật trọng tâm
+### 24.1. Core Security Requirements
 
-- Authentication và authorization theo app/user/tenant.
-- BOLA protection cho mọi ID trong batch/relationship.
-- Field-level authorization đối với thông tin cá nhân và tài chính.
-- Cache partition/private/no-store phù hợp; không dùng một key shared cho nhiều tenant.
-- Không trả toàn bộ PII chỉ để “phòng khi UI cần”.
-- Giới hạn độ sâu, batch size, query cost và bytes trả.
-- Rate limit dựa trên **chi phí** thay vì chỉ một count cho mọi batch.
-- Chống truy vấn SQL, filter/sort/fields tùy ý từ client.
-- Audit những tác vụ export/batch nhạy cảm.
-- Bảo vệ token, URLs, traces và log trước việc lộ dữ liệu.
+- Authentication and authorization by app/user/tenant.
+- BOLA protection on every ID in batches and relationships.
+- Field-level authorization for personal and financial details.
+- Appropriate cache partitioning/`private`/`no-store`; never share one key across tenants.
+- Never return full PII "just in case the UI needs it."
+- Bound depth, batch size, query cost, and returned bytes.
+- Rate limit by **cost** rather than counting a huge batch as one request.
+- Protect against arbitrary client-driven SQL, filters, sorts, and field selectors.
+- Audit sensitive export/batch operations.
+- Protect tokens, URLs, traces, and logs from leaking data.
 
-**Một response gộp càng nhiều dữ liệu càng cần chính sách quyền và kiểm soát truy cập chặt chẽ**, không thể bỏ qua vì nó “nhanh hơn”.
+**The more data a bundled response contains, the stricter its authorization and access controls must be**—never skip them because it is "faster."
 
-## 25. Khi thay đổi API để giảm calls, tương thích có thể bị ảnh hưởng
+## 25. Compatibility Impacts When Changing APIs to Cut Calls
 
-Một API ban đầu chỉ có item/detail endpoints. Nhóm sau đó thêm summary collection hoặc composite endpoint để đáp ứng client mới. Đây có thể là thay đổi bổ sung tương thích, nhưng cần xem xét:
+An API initially only exposed item/detail endpoints. Later, the team adds a summary collection or composite endpoint for a new client. This can be an additive, compatible change, yet verify:
 
-- Client cũ có tiếp tục dùng endpoint cũ không?
-- Response default có bị thêm/loại field hoặc đổi kiểu không?
-- Nếu chuyển từ detail sang summary, những trường cũ có bị mất?
-- `include` có thay đổi ngữ nghĩa khi quan hệ mới được bổ sung?
-- Batch lookup có thay đổi thứ tự, cách xử lý item không tồn tại hoặc lỗi partial?
-- Cache headers/ETags/TTL thay đổi có ảnh hưởng độ mới mà consumer kỳ vọng?
-- Read model mới có độ trễ khác nguồn dữ liệu cũ không?
-- Error contract có phân biệt toàn bộ thất bại với thành phần lỗi không?
-- Rate-limit policy có thay đổi quota khi một request chứa nhiều item không?
+- Can older clients continue using the old endpoints?
+- Did default responses add/remove fields or change types?
+- If switching from detail to summary, are older required fields missing?
+- Does `include` alter semantics when new relations are added?
+- Does batch lookup change ordering, missing-item handling, or partial errors?
+- Do altered cache headers/ETags/TTLs affect the freshness consumers expect?
+- Does a new read model have different lag than the legacy data source?
+- Does the error contract distinguish full failures from partial component failures?
+- Does rate-limiting change quota accounting when one request carries multiple items?
 
-**Không ép client cũ gửi một “mega response”** chỉ vì muốn tái sử dụng endpoint cho client mới. Có thể công bố endpoint/representation mới có version hoặc opt-in, giữ hợp đồng cũ tới khi migration hoàn tất.
+**Do not force older clients onto a "mega response"** merely to reuse an endpoint for a new client. Publish a versioned or opt-in endpoint/representation and preserve the old contract until migration completes.
 
-## 26. Các chỉ số hiệu năng cần đánh giá theo tác vụ
+## 26. Performance Metrics to Evaluate per Task
 
-Một thí nghiệm trước/sau cần đo trong điều kiện tải tương đương.
+A before/after experiment should measure under equivalent load conditions.
 
-| Chỉ số | Vì sao quan trọng? | Cảnh báo |
+| Metric | Why It Matters | Watch Out For |
 |---|---|---|
-| **Requests per completed task** | Số calls thật để user hoàn thành thao tác | Giảm calls nhưng vẫn thiếu dữ liệu nên phải reload |
-| **Time to useful UI** | Khi người dùng có thể hành động | API p50 nhanh nhưng màn hình vẫn đợi nguồn phụ |
-| **p95/p99 task latency** | Tail latency và waterfall nhiều services | Một upstream chậm kéo cả composite |
-| **Bytes transferred/task** | Băng thông, chi phí mobile | One-shot response tăng từ 50 KB lên 5 MB |
-| **Backend calls/task** | Fan-out ẩn phía API | UI 1 request nhưng backend vẫn 100 queries |
-| **DB queries and scanned rows** | Hiệu quả read model/join/index | Query gộp tạo full table scan |
-| **Cache hit/revalidation rate** | Cache có thực giảm origin tải không | 304 giảm bytes nhưng request count chưa giảm |
-| **Error/partial success rates** | Chất lượng API dưới lỗi upstream | Một lỗi phụ biến mọi request thành 503 |
-| **Tenant quota consumption** | Công bằng và chống lạm dụng | Batch 1000 ID được tính như 1 request miễn phí |
-| **Memory/CPU per response** | Giải mã JSON, serialization, compress | File lớn gây GC pause, OOM |
-| **Freshness and correctness** | Đúng nghiệp vụ, đặc biệt khi read model trễ | UI báo READY nhưng source đã SHIPPED |
-| **Security findings** | Dữ liệu được trả đúng quyền | Tăng field/relations làm lộ PII |
+| **Requests per completed task** | Real calls needed for the user to complete the action | Fewer calls yet missing data forcing reloads |
+| **Time to useful UI** | When the user can act | Fast p50 API yet screen still blocks on secondary source |
+| **p95/p99 task latency** | Tail latency and multi-service waterfalls | One slow upstream stalling the whole composite |
+| **Bytes transferred/task** | Bandwidth, mobile data cost | One-shot response ballooning from 50 KB to 5 MB |
+| **Backend calls/task** | Hidden API fan-out | 1 UI request triggering 100 backend queries |
+| **DB queries and scanned rows** | Read-model/join/index efficiency | Bundled query causing full table scans |
+| **Cache hit/revalidation rate** | Whether caches truly offload origin | 304 saves bytes yet leaves request count high |
+| **Error/partial success rates** | API quality under upstream failures | One minor failure turning every request into 503 |
+| **Tenant quota consumption** | Fairness and abuse resistance | 1,000-ID batch counted as 1 free request |
+| **Memory/CPU per response** | JSON decoding, serialization, compression | Huge payloads causing GC pauses or OOM |
+| **Freshness and correctness** | Business accuracy, especially when read models lag | UI shows READY when source is already SHIPPED |
+| **Security findings** | Returned data matches permissions | Extra fields/relations leaking PII |
 
-### 26.1. Benchmark ví dụ: không diễn giải số liệu ngoài phạm vi đo
+### 26.1. Benchmark Example: Do Not Extrapolate Beyond Measured Scope
 
-Giả sử một thử nghiệm nội bộ trên **cùng tập dữ liệu, cùng mức tải**, thu được:
+Suppose an internal experiment on **the same dataset and load** yields:
 
-| Chỉ số | Thiết kế cũ | Thiết kế mới |
-|---|---:|---:|
-| Calls từ UI để tải danh sách 20 đơn | 42 | 2 |
-| Backend database queries trên một tác vụ | 41 | 5 |
-| Response bytes tổng | 180 KiB | 55 KiB |
-| Thời gian render p95 | 1.200 ms | 520 ms |
-| CPU trung bình của endpoint | 15 ms | 35 ms |
+| Metric | Old Design | New Design |
+|---|---|---|
+| UI calls to load 20-order list | 42 | 2 |
+| Backend database queries per task | 41 | 5 |
+| Total response bytes | 180 KiB | 55 KiB |
+| p95 render time | 1,200 ms | 520 ms |
+| Average endpoint CPU | 15 ms | 35 ms |
 
-Đây là **số liệu giả định để thực hành**, không phải benchmark phổ quát. Kết quả có thể cho thấy cải thiện client latency/bytes dù CPU endpoint mới tăng do có composition. Cần quyết định theo SLO, tổng tải, chi phí và correctness, không chỉ theo một cột đẹp nhất.
+These are **hypothetical practice figures**, not universal benchmarks. The results show improved client latency and bytes even though endpoint CPU rose due to composition. Decide using SLOs, total load, cost, and correctness—not whichever single column looks prettiest.
 
-### 26.2. Đo cả khi cache lạnh và cache ấm
+### 26.2. Measure Both Cold and Warm Cache
 
-Một dashboard có thể tải rất nhanh khi cache warm, nhưng chậm khi cache miss hàng loạt sau deploy/TTL hết hạn. Test cache warm, cold, thundering herd và khi một upstream bị lỗi để đánh giá tính ổn định.
+A dashboard can load quickly on a warm cache yet crawl during mass cache misses after a deploy or TTL expiry. Test warm cache, cold cache, thundering herds, and upstream failures to evaluate stability.
 
-## 27. Hợp đồng mẫu OpenAPI 3.1: danh sách theo tác vụ
+## 27. Sample OpenAPI 3.1 Contract: Task-Oriented List
 
-Một bản OpenAPI rút gọn để mô tả response summary và phân trang:
+An abbreviated OpenAPI snippet describing summary responses and pagination:
 
 ```yaml
 openapi: 3.1.0
@@ -971,7 +971,7 @@ info:
 paths:
   /v1/warehouse-work-queue:
     get:
-      summary: Danh sách công việc đóng gói theo quyền
+      summary: Authorized packing work queue
       description: >
         Returns bounded order summaries for the authenticated caller.
         Scope and resource authorization are applied before pagination.
@@ -998,7 +998,7 @@ paths:
             type: string
       responses:
         "200":
-          description: Một trang summary theo quyền
+          description: A page of authorized summaries
           content:
             application/json:
               schema:
@@ -1020,13 +1020,13 @@ paths:
                       hasMore:
                         type: boolean
         "400":
-          description: Filter/cursor không hợp lệ
+          description: Invalid filter/cursor
         "401":
-          description: Chưa xác thực
+          description: Unauthenticated
         "403":
-          description: Không có quyền
+          description: Forbidden
         "429":
-          description: Quá hạn mức
+          description: Rate limit exceeded
 components:
   schemas:
     WorkItemSummary:
@@ -1060,61 +1060,61 @@ components:
               type: string
 ```
 
-**Đây là ví dụ đào tạo, chưa đủ production.** Cần security schemes, quy tắc quota, error body, tối đa response bytes, sort/tie-breaker và cursor scope, schema đầy đủ, caching/ETag policy và cam kết độ mới. Default trong schema là phần mô tả; server phải thực hiện đúng default chứ không tự giả định validator sẽ điền.
+**This is a training example, not production-ready.** Production needs security schemes, quota rules, error bodies, max response bytes, sort/tie-breaker and cursor scope definitions, full schemas, caching/ETag policies, and freshness commitments. Schema defaults are descriptive; the server must enforce defaults itself rather than assuming a validator populates them.
 
-### Hợp đồng văn bản cần bổ sung
+### Written Contract Additions Needed
 
-1. Bên tiêu thụ nào và task nào được hỗ trợ.
-2. Trường summary có chủ đích và liên kết lấy detail.
-3. Filter/sort/cursor/page size có semantics, giới hạn và tính nhất quán.
-4. Những relations nào được nhúng, nguồn/độ mới, partial failure behavior.
-5. Phạm vi quyền ở từng field, tenant và batch item.
-6. Cache directives, private/shared handling, invalidation, ETag variation.
-7. Quota tính theo request và chi phí dữ liệu.
-8. Hành vi khi schema thay đổi/version mới được giới thiệu.
+1. Which consumers and tasks are supported.
+2. Intentional summary fields and links to fetch details.
+3. Filter/sort/cursor/page-size semantics, bounds, and consistency.
+4. Which relations are embedded, their sources/freshness, and partial-failure behavior.
+5. Authorization scope per field, tenant, and batch item.
+6. Cache directives, private/shared handling, invalidation, and ETag variation.
+7. Quotas counted by requests and data cost.
+8. Behavior when schemas evolve or new versions launch.
 
-## 28. Ma trận kiểm thử hợp đồng và chi phí
+## 28. Contract and Cost Test Matrix
 
-Các bài test phải xác minh **giảm chi phí nhưng không làm sai dữ liệu và quyền**.
+Tests must verify **lower cost without sacrificing data accuracy or permissions**.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| List 20 đơn trong kho được phép | Summary đủ cho UI; không cần N GET để hiển thị trường cơ bản |
-| Mở một đơn | Chỉ tải chi tiết đơn được chọn, không tải 20 details từ trước |
-| Page có timestamp trùng | Sort/tie-breaker xác định, điều hướng theo cursor đúng |
-| Không gửi limit | Áp default; không tải toàn tập |
-| limit quá max | Từ chối/clamp theo hợp đồng; không OOM |
-| Chỉ còn 3 đơn hợp lệ | Trả 3 đúng quyền, không lấy 20 toàn hệ thống rồi lọc |
-| Tenant A/B cùng query URL | Không trộn dữ liệu do cache hoặc query authorization |
-| Một user không có quyền customer phone | Không lộ field qua include/projection/detail |
-| Include relation không được hỗ trợ | Lỗi rõ; không tự mở rộng graph |
-| Include depth/count quá giới hạn | Chặn trước query cost bùng nổ |
-| 20 orders, cùng warehouse ID | Backend batch/join, không truy vấn warehouse 20 lần |
-| Batch 30 IDs hợp lệ | Một response bounded với item mapping đúng contract |
-| Batch gồm ID không tồn tại/cross-tenant | Không lộ thông tin forbidden; per-item response đúng |
-| Batch có ID trùng | Theo policy dedup/order rõ ràng |
-| Batch 10.000 IDs | Quota/size giới hạn hiệu quả; không làm cạn RAM |
-| Batch write có item lỗi | Atomic hoặc partial results theo cam kết, không âm thầm commit |
-| Retry batch write sau timeout | Idempotency/ledger ngăn tác động ghi lặp |
-| Aggregate count theo tenant | Không tính dữ liệu ngoài quyền |
-| Dashboard read model trễ | Có `asOf`/freshness policy; command xác minh nguồn authoritative |
-| Cache public catalog | Shared cache sử dụng được theo header/representation |
-| Cache riêng tư user A | Không trả response của A cho B, cả khi cùng URI |
-| GET với If-None-Match hợp lệ | 304 đúng representation và quyền; không áp khi tài nguyên thay đổi |
-| `no-store` response | Không được lưu/tái sử dụng trái directive |
-| 3 widgets cùng GET profile | In-flight dedup giảm request trùng, không trộn user context |
-| Composite thiếu Warehouse source | Partial/fail policy rõ, không tạo dữ liệu giả |
-| Permissions source timeout | Không default allow thao tác nhạy cảm |
-| Một upstream rất chậm | Có timeout, bulkhead và bounded fan-out |
-| UI mạng chậm | Tổng bytes giảm, không dùng một mega response không cần |
-| Ứng dụng mobile và web khác nhu cầu | Không buộc mọi client nhận một schema khổng lồ |
-| Export hàng triệu bản ghi | Dùng job/snapshot/download, không nâng limit vô hạn |
-| GraphQL query sâu hoặc fan-out cao | Có depth/cost limits và backend batching |
-| Schema mới bổ sung field | Client cũ vẫn hoạt động theo compatibility policy |
-| Cold cache và một lượng lớn request đồng thời | Không tạo thundering herd/DB overload |
-| Traces và metrics | Đo số client calls, backend calls, bytes, p95/p99, lỗi và cache |
+| List 20 orders in authorized warehouse | Summary suffices for UI; no N GETs required for basic fields |
+| Open one order | Fetches details for the selected order only, not pre-fetching 20 details |
+| Page with identical timestamps | Deterministic sort/tie-breaker and cursor navigation |
+| `limit` omitted | Applies default; never dumps full dataset |
+| `limit` above max | Rejected/clamped per contract; no OOM |
+| Only 3 authorized orders remain | Returns 3 permitted orders rather than fetching 20 globally and filtering |
+| Tenant A/B share query URL | Zero cross-tenant bleed via cache or query authorization |
+| User lacks permission for customer phone | Field not leaked via include/projection/detail |
+| Unsupported include relation | Explicit error; graph not expanded arbitrarily |
+| Include depth/count over limit | Blocked before query cost explodes |
+| 20 orders sharing warehouse ID | Backend batches/joins instead of querying warehouse 20 times |
+| Batch of 30 valid IDs | One bounded response with per-item mapping per contract |
+| Batch with missing/cross-tenant IDs | No existence leaks; accurate per-item status |
+| Batch with duplicate IDs | Follows clear dedup/order policy |
+| Batch of 10,000 IDs | Quota/size bounds reject effectively; no RAM exhaustion |
+| Batch write with one failing item | Atomic or partial results as promised, never silent partial commits |
+| Retry batch write after timeout | Idempotency/ledger prevents duplicate writes |
+| Tenant-scoped aggregate count | Never counts unauthorized data |
+| Lagging dashboard read model | Exposes `asOf`/freshness policy; commands re-check authoritative source |
+| Public catalog caching | Shared cache works per headers/representation |
+| User A private cache | Never serves A's response to B, even on identical URIs |
+| Valid conditional GET (`If-None-Match`) | `304` matching representation and permissions; never returned when changed |
+| `no-store` response | Never stored/reused contrary to directive |
+| 3 widgets fetch user profile concurrently | In-flight dedup cuts duplicate calls without mixing user contexts |
+| Composite misses Warehouse source | Clear partial/fail policy; no fabricated data |
+| Permissions source timeout | Sensitive actions never default-allowed |
+| Very slow upstream | Enforces timeouts, bulkheads, and bounded fan-out |
+| Slow-network UI | Total bytes reduced without unneeded mega responses |
+| Mobile vs. web clients have different needs | Neither forced onto one giant shared schema |
+| Multi-million record export | Uses async job/snapshot/download, not unbounded limits |
+| Deep or high-fan-out GraphQL query | Depth/cost limits and backend batching enforced |
+| Schema adds optional field | Older clients keep working per compatibility policy |
+| Cold cache + high concurrency burst | No thundering herd / DB overload |
+| Traces and metrics | Measure client calls, backend calls, bytes, p95/p99, errors, and caches |
 
-### 28.1. Ví dụ curl kiểm tra list summary
+### 28.1. Example curl Check for Summary List
 
 ```bash
 curl -i --max-time 15 \
@@ -1123,14 +1123,14 @@ curl -i --max-time 15 \
   'https://api.example.test/v1/warehouse-work-queue?status=READY&limit=20'
 ```
 
-`example.test` là miền minh họa. Không dùng token production trong tài liệu hoặc log. Ngoài HTTP status, phải so sánh **IDs đúng quyền, summary fields, size response, số backend queries và thời gian render**.
+`example.test` is an illustrative domain. Never place production tokens in docs or logs. Beyond HTTP status, compare **authorized IDs, summary fields, response size, backend query counts, and render times**.
 
-### 28.2. So sánh chi phí trước và sau với cùng dữ liệu
+### 28.2. Comparing Before and After Cost on the Same Data
 
-Một cách lập benchmark:
+Benchmark setup example:
 
 ```text
-Test dataset: 2.000 orders, 10 warehouses, 200 customers
+Test dataset: 2,000 orders, 10 warehouses, 200 customers
 Authorized scope: tenant_9, warehouse_9
 UI task: render 20 closest-deadline orders
 
@@ -1145,11 +1145,11 @@ After:
   Record same metrics and failure behavior
 ```
 
-Không so trước ở cache lạnh với sau ở cache ấm, hoặc trước 100 người dùng với sau 1 người dùng rồi quy toàn bộ lợi ích cho thiết kế API.
+Never compare a cold-cache "before" against a warm-cache "after," or 100 concurrent users against 1 user, and credit the API design for the difference.
 
-## 29. Bài tập tình huống: giảm 42 calls mà vẫn đúng hợp đồng
+## 29. Case Exercise: Cutting 42 Calls While Keeping the Contract Accurate
 
-Một đội xây màn hình điều phối kho:
+A team builds a warehouse dispatch screen:
 
 ```text
 GET /v1/orders?status=READY&limit=20        → 1 request
@@ -1157,85 +1157,85 @@ GET /v1/orders/{id}/customer-summary         → 20 requests
 GET /v1/orders/{id}/warehouse-summary        → 20 requests
 GET /v1/me/permissions                       → 1 request
 ------------------------------------------------------------
-Tổng 42 requests
+Total 42 requests
 ```
 
-Tình trạng hiện tại:
+Current situation:
 
-- UI chỉ hiển thị mã đơn, tên người nhận rút gọn, kho, số kiện, deadline và các nút thao tác được cho phép.
-- Khi mở chi tiết mới cần địa chỉ đầy đủ và item lines.
-- Backend dùng `N+1` SQL queries ngay cả với một endpoint tổng hợp thử nghiệm.
-- User chỉ được xem kho được giao; trong một batch có thể chứa ID kho ngoài quyền.
-- Tên kho gần như không đổi trong ngày, nhưng trạng thái đơn thay đổi liên tục.
-- Một nhóm muốn bật `include=all` và `limit=10000` cho mọi client.
-- Permissions API đôi khi timeout; nhóm đề xuất “mặc định user có quyền”.
-- Khi thử chuyển sang GraphQL, UI chỉ gọi một request nhưng database queries tăng từ 41 lên 120.
-- Ban quản lý cần số đơn trễ SLA, kế toán cần export toàn bộ đơn theo kỳ.
-- Response cache hiện dùng chỉ URL làm key, không phân vùng tenant.
+- The UI displays only order number, shortened recipient name, warehouse, package count, deadline, and permitted action buttons.
+- Full addresses and line items are needed only when opening details.
+- The backend runs `N+1` SQL queries even on an experimental composite endpoint.
+- Users may view only assigned warehouses; a batch can contain IDs from unauthorized warehouses.
+- Warehouse names barely change during the day, whereas order statuses change constantly.
+- One group wants `include=all` and `limit=10000` for every client.
+- The Permissions API occasionally times out; the team suggests "defaulting to user allowed."
+- When trying GraphQL, the UI sends one request yet database queries jump from 41 to 120.
+- Management needs SLA-overdue order counts; accounting needs full-period order exports.
+- The response cache currently keys by URL alone, ignoring tenant partitions.
 
-### Câu hỏi
+### Questions
 
-1. Tìm ít nhất **sáu nguyên nhân** khiến giải pháp “gộp tất cả vào một request” vẫn có thể kém.
-2. Hãy đề xuất representation summary đủ cho màn hình và endpoint detail khi người dùng mở một đơn.
-3. Trình bày hai phương án: (a) mở rộng Orders collection có giới hạn, (b) BFF/composite theo work queue. So sánh coupling và ownership.
-4. Backend giải quyết N+1 queries thế nào với batch lookup/join/read model?
-5. Những trường nào có thể cache lâu hơn? Có nên gộp name warehouse tĩnh với order status động trong một cache public chung không?
-6. Vì sao include tất cả và limit 10.000 có thể gây rủi ro hiệu năng, quyền và cache?
-7. Khi Permissions API không sẵn sàng, client/server nên xử lý thế nào với nút tác vụ nhạy cảm?
-8. Để tính số đơn trễ SLA, có nên tải mọi order về browser không? Hãy đề xuất aggregate API.
-9. Để xuất toàn bộ đơn đối soát, nên dùng pagination liên tục hay export job/snapshot? Khi nào mỗi cách phù hợp?
-10. Hãy đặt **ít nhất 10 contract tests** và một bảng metric trước/sau.
-11. Nếu số request giảm nhưng p95 tăng, những điểm nghẽn có thể xuất hiện ở đâu?
-12. Thay đổi schema/cache policy nào cần kế hoạch tương thích với client cũ?
+1. Identify at least **six reasons** why "bundling everything into one request" can still perform poorly.
+2. Propose a summary representation sufficient for the list screen and a detail endpoint when opening an order.
+3. Compare two approaches: (a) extending the Orders collection with bounded expansion, vs. (b) a work-queue BFF/composite. Compare coupling and ownership.
+4. How should the backend eliminate N+1 queries using batch lookups, joins, or read models?
+5. Which fields can be cached longer? Should static warehouse names be mixed with dynamic order statuses in one shared public cache?
+6. Why do `include=all` and `limit=10000` create performance, authorization, and caching risks?
+7. When the Permissions API is unavailable, how should client and server handle sensitive action buttons?
+8. To compute SLA-overdue order counts, should the browser download all orders? Propose an aggregate API.
+9. To export all orders for reconciliation, should you paginate continuously or use an export job/snapshot? When does each fit?
+10. Specify **at least 10 contract tests** and a before/after metrics table.
+11. If request count drops yet p95 increases, where might the bottleneck be?
+12. Which schema/cache policy changes need a backward-compatibility plan for older clients?
 
-### Gợi ý giải quyết
+### Guided Solutions
 
-- **(1)** One-call không đảm bảo backend ít queries; response quá lớn, fan-out sâu, source chậm, cache mất hiệu quả, nhúng dữ liệu ngoài quyền, stale aggregate và schema quá rộng là những rủi ro.
-- **(2)** Summary chứa `id`, `orderNumber`, `recipientDisplayName` đã rút gọn, `warehouse.displayName`, `packageCount`, `packingDeadlineAt`, `status` và link detail. Detail chỉ tải khi user chọn.
-- **(3)** Collection summary phù hợp khi dùng chung cho nhiều client; BFF hữu ích nếu một tác vụ thật sự cần dữ liệu từ nhiều service, nhưng phải giữ ownership ở nguồn có thẩm quyền.
-- **(4)** Batch lookup theo nhiều IDs, join/index, dataloader và bounded fan-out; đo SQL/downstream queries, không chỉ số calls từ UI.
-- **(5)** Cache tên kho/catalog theo khả năng và scope; order status nhạy cảm, đổi nhanh cần policy khác. Không dùng public cache chung cho dữ liệu tenant.
-- **(6)** Limit 10.000 và graph không giới hạn làm nặng query/bytes và tạo bề mặt rò quyền; phải có max size/depth/cost.
-- **(7)** Không default allow. Fail closed cho thao tác cần quyền hoặc để API authoritative đánh giá lại khi người dùng thực hiện.
-- **(8)** Aggregate/read model trả count theo trạng thái, tenant và `asOf`.
-- **(9)** Với đối soát đầy đủ theo mốc, export job/snapshot thường phù hợp; pagination có thể dành cho duyệt UI và các tập vừa phải.
-- **(10)** Test summary đủ, đúng quyền; batch cross-tenant; include sâu; pagination; cache key; lỗi source; freshness; read model; tải detail; export và metric p95.
-- **(11)** Composite chờ upstream chậm, DB join/full scan, cold cache, JSON serialization, lock contention, rate limit và retry amplification.
-- **(12)** Những thay đổi ở default fields, response shape, include semantics, cache/ETag, pagination, quota và lỗi partial đều cần thông báo/versioning theo chính sách.
+- **(1)** One call does not guarantee fewer backend queries; oversized responses, deep fan-out, slow sources, broken caching, leaking unauthorized fields, stale aggregates, and bloated schemas are all risks.
+- **(2)** Summary carries `id`, `orderNumber`, shortened `recipientDisplayName`, `warehouse.displayName`, `packageCount`, `packingDeadlineAt`, `status`, and detail link. Detail loads only when selected.
+- **(3)** Collection summaries suit reuse across multiple clients; a BFF helps when a task truly spans multiple services, while keeping data ownership at authoritative services.
+- **(4)** Multi-ID batch lookups, indexed joins, dataloaders, and bounded fan-out; measure SQL/downstream queries, not UI call counts alone.
+- **(5)** Cache warehouse names/catalogs within appropriate scope; sensitive, fast-changing order statuses need a stricter policy. Never share a public cache across tenant data.
+- **(6)** Limit 10,000 and unbounded graphs inflate queries/bytes and widen authorization leak surfaces; enforce max size/depth/cost.
+- **(7)** Never default-allow. Fail closed for privileged actions or let the authoritative API re-evaluate when invoked.
+- **(8)** Aggregate/read model returning counts by status, tenant, and `asOf`.
+- **(9)** For complete point-in-time reconciliation, export jobs/snapshots fit best; pagination suits UI browsing and moderate sets.
+- **(10)** Test complete/authorized summaries, cross-tenant batches, deep includes, pagination, cache keys, source failures, freshness, read models, detail loading, exports, and p95 metrics.
+- **(11)** Composite waiting on slow upstreams, DB joins/full scans, cold caches, JSON serialization, lock contention, rate limits, and retry amplification.
+- **(12)** Changes to default fields, response shapes, include semantics, cache/ETag, pagination, quotas, and partial errors all require notices/versioning per policy.
 
-**Bài tập mở rộng:** Vẽ sơ đồ sequence hai thiết kế: UI gọi 42 requests và UI gọi một work queue summary + một permissions request. Thêm những truy vấn SQL/downstream ở backend. Sau đó lập bảng chi phí trong tải 10, 100 và 1.000 user đồng thời, có cache warm/cold và một Warehouse Service bị timeout. Giải thích lúc nào bạn chọn **ít requests hơn** và lúc nào chọn **phân tách để cô lập lỗi/giữ hiệu quả cache**.
+**Extension exercise:** Draw sequence diagrams for both designs: UI making 42 requests vs. UI calling one work-queue summary + one permissions request. Include backend SQL/downstream queries. Then build a cost table across 10, 100, and 1,000 concurrent users with warm/cold caches and a Warehouse Service timeout. Explain when you prefer **fewer requests** versus **splitting for fault isolation and cache efficiency**.
 
-## 30. Checklist trước khi công bố API tối ưu theo tác vụ
+## 30. Checklist Before Shipping a Task-Optimized API
 
-- [ ] Đã mô tả consumer task và dữ liệu cần thiết để hoàn thành bước hiện tại.
-- [ ] Đã đo requests/task, waterfall, p95/p99, bytes, backend calls và cache behavior.
-- [ ] Summary collection đủ dùng mà không ép client gọi N GET chỉ để hiển thị một hàng.
-- [ ] Detail và tài nguyên con được tách khi có vòng đời/quyền riêng.
-- [ ] `fields`/projection nếu có được giới hạn và có field-level authorization.
-- [ ] `include`/expansion nếu có allowlist, max depth, max relations và max cost.
-- [ ] Batch lookup có max IDs, semantics ordering, partial failure và per-item auth.
-- [ ] Batch write có atomicity/partial-success/idempotency contract, không phát lại side effects.
-- [ ] BFF/composite không che giấu N+1 backend calls hoặc quyền ownership.
-- [ ] Aggregate/read model công bố nguồn, freshness, timezone và scope tenant.
-- [ ] Filter/sort/pagination áp quyền trước; không nâng limit vô hạn.
-- [ ] Caching phân biệt fresh reuse với 304 revalidation; no-cache khác no-store.
-- [ ] Cache keys/ETags được phân vùng theo query, representation và quyền user/tenant.
-- [ ] Không đưa dữ liệu nhạy cảm vào shared/public cache trái policy.
-- [ ] Coalescing không trộn credential/tenant và có cancellation/retry đúng.
-- [ ] Composite có timeout, bounded concurrency, circuit breaker/retry budget theo nhu cầu.
-- [ ] Partial failures có semantics rõ; quyền không mặc định allow khi upstream lỗi.
-- [ ] Dữ liệu stale không được dùng như bằng chứng cho lệnh ghi mà không revalidate.
-- [ ] Export/async được dùng khi tập dữ liệu cần trích xuất toàn bộ quá lớn cho UI.
-- [ ] Thay đổi default shape, fields, quota, cache hoặc pagination có kế hoạch tương thích.
-- [ ] Contract tests xác minh chính xác ID/tenant/field, backend cost và lỗi thực tế.
-- [ ] Benchmark có cùng dữ liệu, tải, cache state và tiêu chí success trước/sau.
+- [ ] Consumer task and the exact data needed for the current step are documented.
+- [ ] Requests/task, waterfalls, p95/p99, bytes, backend calls, and cache behavior are measured.
+- [ ] Summary collections provide enough data without forcing N GETs just to render a row.
+- [ ] Details and sub-resources are separated when lifecycles/permissions differ.
+- [ ] `fields`/projections (if supported) are allowlisted and field-authorized.
+- [ ] `include`/expansions (if supported) enforce allowlists, max depth, max relations, and max cost.
+- [ ] Batch lookups specify max IDs, ordering semantics, partial failures, and per-item auth.
+- [ ] Batch writes define atomicity/partial-success/idempotency contracts without replaying side effects.
+- [ ] BFFs/composites do not hide N+1 backend calls or bypass ownership boundaries.
+- [ ] Aggregates/read models declare source, freshness, timezone, and tenant scope.
+- [ ] Filters/sorts/pagination authorize before paging; limits cannot grow unboundedly.
+- [ ] Caching distinguishes fresh reuse from `304` revalidation; `no-cache` differs from `no-store`.
+- [ ] Cache keys/ETags partition by query, representation, and user/tenant permissions.
+- [ ] Sensitive data is kept out of shared/public caches unless strictly permitted.
+- [ ] Coalescing never mixes credentials/tenants and handles cancellation/retries cleanly.
+- [ ] Composites enforce timeouts, bounded concurrency, and circuit breakers/retry budgets.
+- [ ] Partial failures have clear semantics; permissions never default-allow on upstream errors.
+- [ ] Stale data is never treated as proof for writes without revalidation.
+- [ ] Async/exports are used when full extraction sets are too large for UI pagination.
+- [ ] Changes to default shapes, fields, quotas, caching, or pagination have compatibility plans.
+- [ ] Contract tests verify ID/tenant/field accuracy, backend cost, and real failure modes.
+- [ ] Before/after benchmarks hold dataset, load, cache state, and success criteria constant.
 
-## 31. Ghi nhớ
+## 31. Key Takeaway
 
-**Giảm số lần gọi API hiệu quả bắt đầu bằng việc hiểu tác vụ của bên tiêu thụ và chọn mức độ chi tiết phù hợp.** Khi UI chỉ cần 20 bản summary, hãy trả đủ những trường cần thiết để chọn hành động, thay vì buộc client gọi thêm hàng chục GET hoặc trả toàn bộ object chi tiết. Với nhiều item, batch lookup có giới hạn; với nhiều nguồn, composite/BFF hoặc read model có thể hữu ích; với KPI, cung cấp aggregate; với dữ liệu rất lớn, dùng export/snapshot theo nhiệm vụ.
+**Reducing API call counts effectively starts by understanding the consumer's task and choosing the right granularity.** When a UI needs 20 summaries, return the fields needed to pick an action rather than forcing dozens of extra GETs or dumping full detail objects. Use bounded batch lookups for multiple IDs, composites/BFFs or read models across multiple sources, aggregates for KPIs, and export/snapshot jobs for massive datasets.
 
-Tuy nhiên, **ít HTTP requests không tự đồng nghĩa hệ thống nhanh hơn**: backend vẫn có thể N+1 queries, response có thể quá lớn, cache bị mất hiệu quả, dữ liệu từ nhiều nguồn có thể không nhất quán và lỗi một upstream có thể kéo hỏng toàn composite. Hãy đo **task latency, bytes, backend fan-out, cache hit, tài nguyên và correctness** dưới tải thực tế.
+However, **fewer HTTP requests do not automatically make a system faster**: backends can still run N+1 queries, responses can bloat, caching can break down, multi-source data can drift inconsistently, and one failing upstream can break an entire composite. Always measure **task latency, bytes, backend fan-out, cache hits, resource usage, and correctness** under realistic load.
 
-Cuối cùng, việc gộp dữ liệu **không được bỏ qua quyền theo tenant, object và field**. Summary, expansion, batch, composite và cache đều phải có giới hạn và hợp đồng lỗi rõ. Một thiết kế tốt giảm trao đổi **đúng nơi cần giảm**, giữ các ranh giới tài nguyên có ý nghĩa, công bố độ mới và giúp client hoàn thành tác vụ đáng tin cậy mà không đánh đổi bảo mật hay khả năng tương thích.
+Finally, aggregating data **must never bypass tenant, object, and field authorization**. Summaries, expansions, batches, composites, and caches all need clear bounds and error contracts. Good design cuts round trips **where it counts**, preserves meaningful resource boundaries, publishes freshness, and lets clients complete tasks reliably without trading away security or compatibility.
 
-**Tài liệu tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (GET, representation, HTTP status và conditional requests); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) (freshness, validators, Cache-Control, private/shared caches); [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288) (liên kết tài nguyên); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (lỗi có cấu trúc); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (mô tả API request/response); [OWASP API Security Top 10](https://owasp.org/API-Security/) (BOLA, Broken Function Level Authorization, resource consumption).
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (GET, representations, HTTP statuses, and conditional requests); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) (freshness, validators, Cache-Control, private/shared caches); [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288) (resource links); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (structured errors); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (describing API requests/responses); [OWASP API Security Top 10](https://owasp.org/API-Security/) (BOLA, Broken Function Level Authorization, resource consumption).

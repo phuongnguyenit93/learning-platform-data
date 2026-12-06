@@ -1,51 +1,51 @@
-# Thiết kế giao diện đầu vào dễ hiểu và hạn chế cấu hình khó kiểm soát
+# Designing Clear Input Interfaces and Limiting Hard-to-Control Configurations
 
-Input variable là giao diện mà người dùng root module hoặc module cha sử dụng để truyền dữ liệu vào một cấu hình Terraform. Một giao diện tốt giúp người gọi hiểu cần cung cấp gì, giá trị nào được chấp nhận và phần nào có thể giữ mặc định. Một giao diện thiếu quy ước dễ tạo ra nhiều biến khó hiểu, các giá trị tùy ý và những tổ hợp cấu hình không thể vận hành an toàn.
+Input variables form the interface that root module or parent module users rely on to pass data into a Terraform configuration. A well-designed interface helps callers understand what they need to supply, which values are accepted, and which parts can stay at their defaults. An undisciplined interface easily creates confusing variables, arbitrary values, and configuration combinations that cannot be operated safely.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, input variables kết nối cấu hình HCL với nhu cầu triển khai hạ tầng. Bài học tập trung thiết kế hợp đồng đầu vào rõ ràng: đặt tên có nghĩa, khai báo kiểu cụ thể, chọn default hợp lý, nhóm các thuộc tính liên quan, kiểm tra giới hạn và bảo vệ dữ liệu nhạy cảm. Mục tiêu là để người dùng cấu hình được điều cần thiết mà không phải điều khiển mọi chi tiết nội bộ của module.
+In module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, input variables connect HCL configurations to infrastructure deployment requirements. This lesson focuses on designing clear input contracts: meaningful naming, explicit typing, sensible defaults, grouping related attributes, checking bounds, and protecting sensitive data. The goal is to let users configure what is necessary without having to control every internal detail of the module.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Thiết kế tên biến, mô tả và kiểu dữ liệu để người gọi hiểu cách sử dụng.
-- Quyết định khi nào cần giá trị mặc định, khi nào phải yêu cầu đầu vào.
-- Dùng object để nhóm các thuộc tính có quan hệ và giảm số lượng biến rời rạc.
-- Áp dụng `validation`, `nullable` và `sensitive` phù hợp với mục đích.
-- Giới hạn các giá trị được phép để tránh cấu hình mơ hồ hoặc khó kiểm soát.
-- Kiểm tra giao diện đầu vào bằng `terraform validate`, `terraform plan` và Terraform Console.
+- Design variable names, descriptions, and data types so callers understand how to use them.
+- Decide when default values are appropriate and when inputs must be required.
+- Use objects to group related attributes and reduce the number of scattered variables.
+- Apply `validation`, `nullable`, and `sensitive` appropriately for their intended purpose.
+- Constrain allowed values to prevent ambiguous or hard-to-control configurations.
+- Verify the input interface using `terraform validate`, `terraform plan`, and Terraform Console.
 
-## 1. Input variable là hợp đồng của module
+## 1. Input Variables Are the Module's Contract
 
-Một module Terraform nên công khai những lựa chọn mà người gọi thực sự cần quyết định. Ví dụ, module triển khai một dịch vụ có thể cần tên dịch vụ, môi trường, kích thước triển khai, cấu hình mạng và tags. Người gọi thường không cần tự cung cấp từng thuộc tính cấp thấp của mọi resource nếu module có thể xác định chúng từ các lựa chọn ở mức nghiệp vụ.
+A Terraform module should expose only the choices that callers genuinely need to decide. For example, a module deploying a service might need the service name, environment, deployment size, network settings, and tags. Callers typically do not need to supply every low-level attribute of every resource if the module can derive them from business-level choices.
 
-Một khai báo variable thường có dạng:
+A variable declaration usually looks like:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai: dev, test hoặc prod"
+  description = "Deployment environment: dev, test, or prod"
   type        = string
   default     = "dev"
 }
 ```
 
-Các thành phần quan trọng:
+Key components:
 
-| Thành phần | Vai trò trong giao diện |
+| Component | Role in the Interface |
 | --- | --- |
-| Tên variable | Cho biết ý nghĩa của giá trị và cách tham chiếu trong cấu hình. |
-| `description` | Giải thích người gọi cần truyền gì, đơn vị hoặc giới hạn nào cần biết. |
-| `type` | Xác định hình dạng dữ liệu mà module chấp nhận. |
-| `default` | Xác định giá trị dùng khi người gọi không cung cấp đầu vào. |
-| `nullable` | Quy định biến có chấp nhận giá trị `null` hay không. |
-| `sensitive` | Đánh dấu giá trị cần được che trong một số đầu ra của Terraform. |
-| `validation` | Kiểm tra quy tắc nghiệp vụ và báo lỗi có hướng dẫn. |
+| Variable name | Indicates the meaning of the value and how it is referenced in the configuration. |
+| `description` | Explains what the caller needs to pass, along with any units or limits to know. |
+| `type` | Defines the shape of data accepted by the module. |
+| `default` | Specifies the value used when the caller does not provide an input. |
+| `nullable` | Specifies whether the variable accepts `null`. |
+| `sensitive` | Marks values that should be masked in certain Terraform outputs. |
+| `validation` | Checks business rules and reports guided error messages. |
 
-Không phải variable nào cũng cần mọi thuộc tính. Tuy nhiên, tên, mô tả và kiểu rõ ràng là nền tảng của một giao diện có thể sử dụng và bảo trì.
+Not every variable needs every attribute. However, clear names, descriptions, and types are the foundation of a usable and maintainable interface.
 
-## 2. Đặt tên và mô tả để người gọi hiểu ngay
+## 2. Naming and Describing So Callers Understand Immediately
 
-Tên biến nên mô tả nội dung hoặc mục đích của giá trị. Dùng danh từ rõ nghĩa và thống nhất quy ước snake_case trong HCL:
+Variable names should describe the content or purpose of the value. Use clear nouns and follow the `snake_case` convention consistently in HCL:
 
 ```hcl
 variable "service_name" {}
@@ -55,99 +55,99 @@ variable "private_subnet_ids" {}
 variable "resource_tags" {}
 ```
 
-Tránh tên chung chung như `value`, `data`, `config`, `option1` hoặc viết tắt chỉ người tạo module mới hiểu. Khi cần đơn vị, thể hiện ngay trong tên hoặc description, ví dụ `disk_size_gb`, `timeout_seconds` hay `retention_days`. Không dùng một biến cho nhiều ý nghĩa khác nhau tùy theo môi trường.
+Avoid generic names like `value`, `data`, `config`, `option1`, or abbreviations only the module author understands. When units are needed, express them right in the name or description, such as `disk_size_gb`, `timeout_seconds`, or `retention_days`. Do not reuse one variable for different meanings depending on the environment.
 
-Description nên trả lời được ba câu hỏi: giá trị đại diện cho điều gì, định dạng hoặc đơn vị là gì, và giới hạn nào người gọi phải tuân thủ. Ví dụ:
+A description should answer three questions: what does the value represent, what is its format or unit, and what constraints must callers obey. For example:
 
 ```hcl
 variable "disk_size_gb" {
-  description = "Dung lượng đĩa dữ liệu tính bằng GiB; chấp nhận số nguyên từ 20 đến 500."
+  description = "Data disk capacity in GiB; accepts integers from 20 to 500."
   type        = number
   default     = 50
 }
 ```
 
-Mô tả như `"Disk size"` không cung cấp đơn vị hay giới hạn. Một description cụ thể giúp người dùng module, reviewer và pipeline hiểu cùng một hợp đồng đầu vào.
+A description like `"Disk size"` gives neither unit nor limits. A specific description helps module users, reviewers, and pipelines share the exact same understanding of the input contract.
 
-## 3. Chọn kiểu dữ liệu cụ thể
+## 3. Choosing Specific Data Types
 
-Khai báo kiểu dữ liệu giúp Terraform phát hiện đầu vào sai sớm và giúp người gọi biết hình dạng dữ liệu cần truyền. Ưu tiên kiểu cụ thể thay vì dùng `any` khi module biết rõ dữ liệu sẽ được sử dụng như thế nào.
+Declaring data types helps Terraform catch incorrect inputs early and tells callers what shape of data to pass. Prefer specific types over `any` when the module knows how the data will be used.
 
-| Nhu cầu | Kiểu thường phù hợp | Ví dụ |
+| Need | Commonly Suitable Type | Example |
 | --- | --- | --- |
-| Một tên, vùng hoặc chế độ | `string` | `environment = "dev"` |
-| Số lượng, kích thước hoặc timeout | `number` | `instance_count = 2` |
-| Bật/tắt một hành vi | `bool` | `enable_monitoring = true` |
-| Danh sách có thứ tự | `list(string)` hoặc `list(T)` | Danh sách subnet theo thứ tự. |
-| Tập giá trị duy nhất | `set(string)` | Danh sách security group ID không trùng. |
-| Tra cứu theo khóa | `map(string)` hoặc `map(T)` | Tags hoặc map cấu hình theo tên. |
-| Một cấu trúc gồm nhiều thuộc tính | `object({...})` | Cấu hình mạng hoặc cấu hình compute. |
+| A name, region, or mode | `string` | `environment = "dev"` |
+| Quantity, size, or timeout | `number` | `instance_count = 2` |
+| Toggle a behavior on/off | `bool` | `enable_monitoring = true` |
+| Ordered list | `list(string)` or `list(T)` | Ordered list of subnets. |
+| Set of unique values | `set(string)` | List of unique security group IDs. |
+| Lookup by key | `map(string)` or `map(T)` | Tags or per-name configuration map. |
+| A structure of multiple attributes | `object({...})` | Network config or compute config. |
 
-Ví dụ khai báo kiểu rõ ràng:
+Example of explicit type declarations:
 
 ```hcl
 variable "private_subnet_ids" {
-  description = "Các subnet ID dành cho workload riêng tư"
+  description = "Subnet IDs dedicated to private workloads"
   type        = set(string)
   default     = []
 }
 
 variable "resource_tags" {
-  description = "Tags bổ sung cho tài nguyên"
+  description = "Additional tags for resources"
   type        = map(string)
   default     = {}
 }
 ```
 
-Type constraint cũng có thể thực hiện chuyển đổi kiểu tương thích. Tuy nhiên, không nên dựa vào chuyển đổi ngầm để chấp nhận dữ liệu thiếu chuẩn. Ví dụ, nếu số lượng máy phải là number, hãy khai báo `number` thay vì nhận string rồi chuyển đổi ở nhiều vị trí.
+Type constraints can also perform compatible type conversions. However, do not rely on implicit conversion to accept poorly standardized data. For example, if the number of machines must be a number, declare `number` rather than accepting a string and converting it in multiple places.
 
-## 4. Chọn default có chủ đích
+## 4. Choosing Defaults Intentionally
 
-Default giảm số lượng giá trị người gọi phải cung cấp và giúp module hoạt động với cấu hình tối thiểu. Một default tốt là giá trị an toàn, phổ biến và có ý nghĩa trong đa số trường hợp sử dụng.
+Defaults reduce the number of values callers must provide and let modules work with minimal configuration. A good default is a safe, common value that makes sense for most use cases.
 
-Nên dùng default khi:
+Use defaults when:
 
-- Giá trị có lựa chọn thông thường rõ ràng, chẳng hạn số bản sao mặc định trong môi trường phát triển.
-- Bỏ qua đầu vào không làm module mất thông tin bắt buộc.
-- Giá trị mặc định không phụ thuộc bí mật hoặc tài nguyên chỉ tồn tại trong một môi trường cụ thể.
+- There is an obvious common choice, such as a default replica count in development environments.
+- Omitting the input does not leave the module missing required information.
+- The default value does not depend on secrets or resources existing only in a specific environment.
 
-Không nên đặt default tùy tiện khi:
+Avoid setting arbitrary defaults when:
 
-- Giá trị xác định ranh giới bảo mật hoặc tài khoản đích mà người gọi phải chủ động chọn.
-- Không có một lựa chọn chung an toàn cho mọi môi trường.
-- Giá trị phải được cấp từ hệ thống bên ngoài như secret manager hoặc pipeline.
+- The value defines a security boundary or target account that callers must choose intentionally.
+- There is no single safe choice across all environments.
+- The value must come from an external system such as a secret manager or pipeline.
 
-Ví dụ, `environment` có thể mặc định là `dev`, nhưng `production_account_id` thường nên được truyền rõ ràng theo cấu hình triển khai. Một secret như mật khẩu cơ sở dữ liệu không nên có default giả hoặc giá trị dùng chung.
+For instance, `environment` can default to `dev`, whereas `production_account_id` should usually be passed explicitly by deployment configuration. A secret like a database password should never have a dummy default or shared value.
 
-### Phân biệt default với giá trị rỗng và null
+### Distinguishing Defaults from Empty Values and null
 
-Terraform dùng `null` để biểu thị không có giá trị. Giá trị rỗng như `""`, `[]` hoặc `{}` vẫn là giá trị có cấu trúc cụ thể và không tương đương `null`.
+Terraform uses `null` to represent the absence of a value. Empty values such as `""`, `[]`, or `{}` are still values with specific structures and are not equivalent to `null`.
 
 ```hcl
 variable "description" {
-  description = "Mô tả tùy chọn của dịch vụ"
+  description = "Optional description of the service"
   type        = string
   default     = ""
   nullable    = false
 }
 
 variable "extra_tags" {
-  description = "Tags bổ sung; mặc định không có tag bổ sung"
+  description = "Additional tags; defaults to no extra tags"
   type        = map(string)
   default     = {}
   nullable    = false
 }
 ```
 
-Với `nullable = false`, người gọi không thể truyền `null` cho variable. Giá trị rỗng vẫn được chấp nhận nếu kiểu dữ liệu và validation cho phép. Nếu biến không có default và bắt buộc người gọi cung cấp, hãy cân nhắc `nullable = false` để tránh trường hợp đầu vào `null` làm cấu hình khó hiểu.
+With `nullable = false`, callers cannot pass `null` to the variable. Empty values are still accepted if the data type and validations permit them. If a variable has no default and callers must supply it, consider `nullable = false` to prevent `null` inputs from making configuration behavior unclear.
 
-## 5. Nhóm các đầu vào liên quan bằng object
+## 5. Grouping Related Inputs with Objects
 
-Một module có quá nhiều biến rời rạc sẽ khó đọc và khó truyền dữ liệu. Nếu nhiều thuộc tính cùng mô tả một khái niệm, hãy nhóm chúng trong một object. Ví dụ, thay vì tạo các biến riêng cho CIDR VPC, subnet và danh sách vùng, có thể tạo một biến `network`.
+A module with too many scattered variables becomes hard to read and cumbersome to pass data into. If multiple attributes describe one concept, group them in an object. For example, instead of creating separate variables for VPC CIDR, subnets, and zone list, create one `network` variable.
 
 ```hcl
 variable "network" {
-  description = "Cấu hình mạng cho dịch vụ"
+  description = "Network configuration for the service"
   type = object({
     vpc_cidr             = string
     availability_zones   = list(string)
@@ -156,7 +156,7 @@ variable "network" {
 }
 ```
 
-Người gọi truyền một object có cấu trúc thống nhất:
+Callers pass an object with a unified structure:
 
 ```hcl
 network = {
@@ -172,7 +172,7 @@ network = {
 }
 ```
 
-Trong module, các thuộc tính được truy cập bằng tên:
+Inside the module, attributes are accessed by name:
 
 ```hcl
 locals {
@@ -182,15 +182,15 @@ locals {
 }
 ```
 
-Object có lợi khi các thuộc tính có quan hệ và thường được cấu hình cùng nhau. Không nên gom mọi đầu vào của module vào một object khổng lồ chỉ để giảm số biến. Hãy chia theo các miền có ý nghĩa như `network`, `compute`, `storage` hoặc `observability`, để người gọi chỉ cần đọc phần liên quan.
+Objects help when attributes are related and usually configured together. Do not bundle every module input into one giant object just to reduce variable count. Split them into meaningful domains such as `network`, `compute`, `storage`, or `observability`, so callers only need to read the relevant section.
 
-### Dùng optional attributes cho lựa chọn không bắt buộc
+### Using Optional Attributes for Non-Required Choices
 
-Terraform 1.3 trở lên hỗ trợ `optional(...)` trong object type constraint. Cách này cho phép module cung cấp default cho một thuộc tính mà không buộc người gọi phải truyền nó.
+Terraform 1.3 and later support `optional(...)` inside object type constraints. This allows a module to provide a default for an attribute without forcing callers to supply it.
 
 ```hcl
 variable "compute" {
-  description = "Cấu hình năng lực tính toán cho dịch vụ"
+  description = "Compute capacity configuration for the service"
   type = object({
     instance_type = optional(string, "t3.small")
     min_size      = optional(number, 1)
@@ -202,7 +202,7 @@ variable "compute" {
 }
 ```
 
-Nếu người gọi chỉ truyền `{}`, Terraform áp dụng các giá trị mặc định cho thuộc tính tùy chọn. Người gọi có thể ghi đè một phần:
+If a caller simply passes `{}`, Terraform applies default values for the optional attributes. Callers can override partially:
 
 ```hcl
 compute = {
@@ -211,50 +211,50 @@ compute = {
 }
 ```
 
-Trong ví dụ, `min_size` vẫn là `1` và `public_ip` vẫn là `false`. Giá trị default của optional attribute giúp giao diện ngắn gọn mà vẫn giữ hành vi nhất quán. Với object lồng nhau, hãy cân nhắc default ở từng cấp để tránh bắt người gọi truyền một object đầy đủ khi họ chỉ muốn thay đổi một thuộc tính.
+In this example, `min_size` remains `1` and `public_ip` remains `false`. Default values on optional attributes keep the interface concise while maintaining consistent behavior. For nested objects, consider defaults at each level to avoid forcing callers to pass a full object when they only want to change one attribute.
 
-## 6. Giới hạn lựa chọn thay vì mở mọi cấu hình
+## 6. Restricting Choices Instead of Exposing Every Setting
 
-Một giao diện dễ dùng không nhất thiết phải cung cấp mọi tùy chọn mà provider hỗ trợ. Nếu module chỉ được thiết kế cho ba môi trường, hãy chấp nhận ba giá trị đó. Nếu workload chỉ cần một số loại máy đã được kiểm thử, hãy dùng allowlist thay vì nhận mọi chuỗi tùy ý.
+An easy-to-use interface does not have to expose every option supported by the provider. If a module is only designed for three environments, accept only those three values. If a workload only needs a handful of tested machine types, use an allowlist instead of accepting arbitrary strings.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai: dev, test hoặc prod"
+  description = "Deployment environment: dev, test, or prod"
   type        = string
   default     = "dev"
   nullable    = false
 
   validation {
     condition     = contains(["dev", "test", "prod"], var.environment)
-    error_message = "environment chỉ nhận một trong các giá trị dev, test hoặc prod."
+    error_message = "environment only accepts dev, test, or prod."
   }
 }
 
 variable "instance_type" {
-  description = "Loại instance đã được module hỗ trợ và kiểm thử"
+  description = "Instance type supported and tested by the module"
   type        = string
   default     = "t3.small"
 
   validation {
     condition     = contains(["t3.small", "t3.medium", "t3.large"], var.instance_type)
-    error_message = "instance_type phải là t3.small, t3.medium hoặc t3.large."
+    error_message = "instance_type must be t3.small, t3.medium, or t3.large."
   }
 }
 ```
 
-Allowlist giúp reviewer biết module đã hỗ trợ những lựa chọn nào. Khi cần thêm loại instance, người duy trì module có thể cập nhật danh sách cùng kiểm thử tương ứng. Cách này giảm nguy cơ người gọi chọn một giá trị hợp lệ về cú pháp nhưng không phù hợp với thiết kế hoặc chưa được kiểm thử.
+Allowlists show reviewers which choices the module supports. When a new instance type needs to be added, module maintainers can update the list alongside corresponding tests. This reduces the risk of callers picking a syntactically valid value that clashes with the design or has not been tested.
 
-## 7. Dùng validation để kiểm tra quy tắc nghiệp vụ
+## 7. Using validation to Check Business Rules
 
-`validation` trong variable block cho phép kiểm tra giá trị ngay khi Terraform nhận đầu vào. Một thông báo lỗi hữu ích cần nói rõ biến nào sai và giá trị được phép.
+`validation` inside a variable block validates values right when Terraform receives inputs. A helpful error message should identify which variable failed and what values are permitted.
 
-### Kiểm tra tên và độ dài
+### Checking Names and Lengths
 
 ```hcl
 variable "name_prefix" {
-  description = "Tiền tố dùng để đặt tên tài nguyên; 3 đến 20 ký tự chữ thường, số hoặc dấu gạch ngang"
+  description = "Prefix used for naming resources; 3 to 20 lowercase characters, numbers, or hyphens"
   type        = string
   nullable    = false
 
@@ -264,16 +264,16 @@ variable "name_prefix" {
       length(var.name_prefix) <= 20 &&
       can(regex("^[a-z0-9][a-z0-9-]*$", var.name_prefix))
     )
-    error_message = "name_prefix phải dài từ 3 đến 20 ký tự, bắt đầu bằng chữ thường hoặc số và chỉ chứa chữ thường, số, dấu gạch ngang."
+    error_message = "name_prefix must be 3 to 20 characters long, start with a lowercase letter or number, and contain only lowercase letters, numbers, and hyphens."
   }
 }
 ```
 
-### Kiểm tra số lượng và đơn vị
+### Checking Quantities and Units
 
 ```hcl
 variable "instance_count" {
-  description = "Số instance cần triển khai; số nguyên từ 1 đến 10"
+  description = "Number of instances to deploy; integer from 1 to 10"
   type        = number
   default     = 2
 
@@ -283,18 +283,18 @@ variable "instance_count" {
       var.instance_count <= 10 &&
       floor(var.instance_count) == var.instance_count
     )
-    error_message = "instance_count phải là số nguyên trong khoảng từ 1 đến 10."
+    error_message = "instance_count must be an integer between 1 and 10."
   }
 }
 ```
 
-Terraform dùng kiểu `number` cho cả số nguyên và số thập phân; không có type constraint `integer`. Vì vậy, nếu nghiệp vụ yêu cầu số nguyên, hãy kiểm tra bằng `floor(value) == value` hoặc quy tắc tương đương.
+Terraform uses `number` for both integers and decimals; there is no `integer` type constraint. Therefore, if business rules require an integer, check with `floor(value) == value` or an equivalent rule.
 
-### Kiểm tra cấu trúc mạng
+### Checking Network Structures
 
 ```hcl
 variable "private_subnet_cidrs" {
-  description = "Các CIDR IPv4 hợp lệ của subnet riêng tư"
+  description = "Valid IPv4 CIDRs for private subnets"
   type        = list(string)
 
   validation {
@@ -302,18 +302,18 @@ variable "private_subnet_cidrs" {
       length(var.private_subnet_cidrs) > 0 &&
       alltrue([for cidr in var.private_subnet_cidrs : can(cidrnetmask(cidr))])
     )
-    error_message = "private_subnet_cidrs phải có ít nhất một CIDR hợp lệ."
+    error_message = "private_subnet_cidrs must contain at least one valid CIDR."
   }
 }
 ```
 
-`alltrue` kiểm tra tất cả phần tử đều thỏa điều kiện; `can` biến lỗi khi phân tích CIDR thành kết quả `false`. Validation này kiểm tra định dạng CIDR, nhưng chưa chứng minh các subnet không chồng lấn hoặc nằm trong VPC đích. Các ràng buộc liên quan nhiều tài nguyên cần được kiểm tra thêm ở cấp cấu hình hoặc bằng công cụ phù hợp.
+`alltrue` verifies all elements satisfy the condition; `can` turns CIDR parsing errors into a `false` result. This validation checks CIDR format, though it does not prove subnets do not overlap or reside within the target VPC. Constraints spanning multiple resources need additional checks at the configuration level or via appropriate tooling.
 
-### Kiểm tra thuộc tính trong object
+### Checking Attributes Inside Objects
 
 ```hcl
 variable "compute" {
-  description = "Cấu hình số lượng instance"
+  description = "Instance count configuration"
   type = object({
     min_size = optional(number, 1)
     max_size = optional(number, 3)
@@ -328,54 +328,54 @@ variable "compute" {
       floor(var.compute.min_size) == var.compute.min_size &&
       floor(var.compute.max_size) == var.compute.max_size
     )
-    error_message = "compute cần có min_size và max_size là số nguyên, 1 <= min_size <= max_size <= 10."
+    error_message = "compute requires min_size and max_size to be integers satisfying 1 <= min_size <= max_size <= 10."
   }
 }
 ```
 
-Đặt các thuộc tính có quan hệ trong cùng object giúp kiểm tra quy tắc giữa chúng ngay tại giao diện đầu vào. Hãy giữ điều kiện dễ đọc; nếu validation trở nên quá dài, có thể tách một số phép tính thành local hoặc dùng precondition ở nơi phù hợp.
+Placing related attributes in the same object lets you validate rules between them right at the input interface. Keep conditions readable; if a validation becomes overly long, split intermediate calculations into locals or use preconditions where appropriate.
 
-## 8. Bảo vệ đầu vào nhạy cảm
+## 8. Protecting Sensitive Inputs
 
-Một số input variable có thể chứa mật khẩu, token hoặc dữ liệu nhạy cảm. Đánh dấu `sensitive = true` để Terraform che giá trị trong một số thông báo và đầu ra CLI:
+Some input variables may contain passwords, tokens, or sensitive data. Mark `sensitive = true` so Terraform masks values in certain messages and CLI outputs:
 
 ```hcl
 variable "database_password" {
-  description = "Mật khẩu tài khoản ứng dụng của cơ sở dữ liệu"
+  description = "Application database account password"
   type        = string
   sensitive   = true
   nullable    = false
 }
 ```
 
-`sensitive` là nhãn xử lý hiển thị, không phải cơ chế mã hóa. Giá trị nhạy cảm vẫn có thể được lưu trong Terraform state hoặc xuất hiện trong hệ thống log nếu quy trình khác ghi lại nó. Vì vậy:
+`sensitive` is a display handling label, not an encryption mechanism. Sensitive values can still be stored in Terraform state or appear in logging systems if other processes record them. Therefore:
 
-- Không đặt secret thật trong `default` hoặc file `.tf` được commit.
-- Không commit file `.tfvars` chứa secret; thêm các file biến thực tế vào `.gitignore` nếu cần.
-- Dùng secret manager hoặc cơ chế cấp thông tin xác thực của CI/CD để truyền giá trị vào lúc chạy.
-- Hạn chế quyền đọc state, bật mã hóa tại backend và bảo vệ bản sao lưu state.
-- Tránh truyền secret trực tiếp trong dòng lệnh nếu shell history hoặc log có thể lưu lại.
-- Không đưa giá trị nhạy cảm vào output, tên resource, tag hoặc thông báo lỗi.
+- Do not put real secrets in `default` or committed `.tf` files.
+- Do not commit `.tfvars` files containing secrets; add actual variable files to `.gitignore` as needed.
+- Use a secret manager or CI/CD credential injection mechanism to supply values at runtime.
+- Restrict state read permissions, enable backend encryption, and protect state backups.
+- Avoid passing secrets directly on the command line if shell history or logs might record them.
+- Do not put sensitive values into outputs, resource names, tags, or error messages.
 
-Nếu cần xuất một giá trị nhạy cảm, output tương ứng cũng phải được đánh dấu `sensitive = true`; tuy nhiên, điều đó vẫn không thay thế bảo vệ state và quyền truy cập.
+If a sensitive value must be exported, the corresponding output must also be marked `sensitive = true`; however, that still does not replace state protection and access control.
 
-## 9. Tránh giao diện có quá nhiều công tắc
+## 9. Avoiding Interfaces with Too Many Switches
 
-Khi module phát triển, người viết có thể thêm một variable cho mỗi thuộc tính provider. Điều này tạo ra một giao diện lớn, nhiều tổ hợp và khó biết lựa chọn nào tương thích. Hãy cân nhắc các nguyên tắc sau:
+As modules evolve, authors may add a variable for every provider attribute. This creates a large interface with many combinations where it is hard to tell which choices are compatible. Consider these principles:
 
-1. **Công khai quyết định, giữ chi tiết nội bộ:** chỉ đưa ra biến cho những quyết định người gọi thực sự cần kiểm soát.
-2. **Dùng preset có ý nghĩa:** ví dụ `environment = "dev"` hoặc `"prod"` có thể chọn một bộ cấu hình đã được kiểm thử.
-3. **Nhóm thuộc tính theo miền:** dùng object như `network`, `compute` hoặc `backup` thay vì hàng chục biến rời rạc.
-4. **Giới hạn lựa chọn:** dùng allowlist, range và validation cho những giá trị có miền hợp lệ rõ ràng.
-5. **Giữ default nhất quán:** một default phải có ý nghĩa và không thay đổi bất ngờ giữa các phiên bản module.
-6. **Không dùng `any` để né thiết kế:** kiểu quá rộng khiến lỗi chỉ xuất hiện ở nơi giá trị được sử dụng.
-7. **Tránh biến trùng nghĩa:** không tạo hai biến có thể cùng điều khiển một thuộc tính nếu không có quy tắc ưu tiên rõ ràng.
+1. **Expose decisions, keep internals hidden:** only create variables for decisions callers genuinely need to control.
+2. **Use meaningful presets:** for instance, `environment = "dev"` or `"prod"` can select a pre-tested set of settings.
+3. **Group attributes by domain:** use objects like `network`, `compute`, or `backup` instead of dozens of scattered variables.
+4. **Constrain choices:** use allowlists, ranges, and validations for values with clear valid domains.
+5. **Keep defaults consistent:** a default must make sense and not change unexpectedly across module versions.
+6. **Do not use `any` to dodge design:** overly broad types delay errors until the point where values are used.
+7. **Avoid overlapping variables:** do not create two variables that can both control the same attribute without a clear precedence rule.
 
-Ví dụ, thay vì tạo các biến `enable_public_ip`, `enable_public_subnet`, `enable_nat`, `enable_private_route`, hãy thiết kế lựa chọn theo mục đích mà module hỗ trợ, chẳng hạn `network_exposure = "private"` hoặc `"public"`, rồi triển khai các chi tiết liên quan bên trong module. Chỉ dùng một biến tổng hợp khi các thuộc tính thực sự tạo thành một quyết định thống nhất và các giá trị còn lại có thể suy ra an toàn.
+For example, instead of creating `enable_public_ip`, `enable_public_subnet`, `enable_nat`, and `enable_private_route`, design an intent-based choice supported by the module, such as `network_exposure = "private"` or `"public"`, then implement the related details inside the module. Only use a composite variable when the attributes genuinely form a unified decision and the remaining values can be derived safely.
 
-## 10. Ví dụ thiết kế giao diện đầu vào hoàn chỉnh
+## 10. Complete Input Interface Design Example
 
-Ví dụ dưới đây mô tả giao diện đầu vào cho một dịch vụ. Người gọi quyết định môi trường, tên, mạng, năng lực tính toán và tags. Các giá trị có mặc định được chọn cho môi trường lab; các giá trị quan trọng không có default phải được truyền rõ ràng.
+The example below illustrates an input interface for a service. Callers decide the environment, name, network, compute capacity, and tags. Values with defaults are chosen for a lab environment; critical values without defaults must be passed explicitly.
 
 ```hcl
 terraform {
@@ -383,30 +383,30 @@ terraform {
 }
 
 variable "service_name" {
-  description = "Tên ngắn của dịch vụ, dùng trong tên tài nguyên"
+  description = "Short service name, used in resource names"
   type        = string
   nullable    = false
 
   validation {
     condition     = length(trimspace(var.service_name)) >= 3 && length(trimspace(var.service_name)) <= 30
-    error_message = "service_name phải dài từ 3 đến 30 ký tự sau khi bỏ khoảng trắng đầu và cuối."
+    error_message = "service_name must be 3 to 30 characters long after trimming leading and trailing whitespace."
   }
 }
 
 variable "environment" {
-  description = "Môi trường triển khai: dev, test hoặc prod"
+  description = "Deployment environment: dev, test, or prod"
   type        = string
   default     = "dev"
   nullable    = false
 
   validation {
     condition     = contains(["dev", "test", "prod"], var.environment)
-    error_message = "environment chỉ nhận dev, test hoặc prod."
+    error_message = "environment only accepts dev, test, or prod."
   }
 }
 
 variable "network" {
-  description = "Cấu hình mạng của dịch vụ"
+  description = "Service network configuration"
   type = object({
     vpc_cidr             = string
     private_subnet_cidrs = list(string)
@@ -421,12 +421,12 @@ variable "network" {
       length(var.network.private_subnet_cidrs) == length(var.network.availability_zones) &&
       alltrue([for cidr in var.network.private_subnet_cidrs : can(cidrhost(cidr, 0))])
     )
-    error_message = "network cần có VPC CIDR hợp lệ, ít nhất một private subnet CIDR hợp lệ và số subnet phải bằng số availability zone."
+    error_message = "network requires a valid VPC CIDR, at least one valid private subnet CIDR, and the number of subnets must equal the number of availability zones."
   }
 }
 
 variable "compute" {
-  description = "Kích thước triển khai dịch vụ"
+  description = "Service deployment sizing"
   type = object({
     instance_type = optional(string, "t3.small")
     min_size      = optional(number, 1)
@@ -445,12 +445,12 @@ variable "compute" {
       floor(var.compute.min_size) == var.compute.min_size &&
       floor(var.compute.max_size) == var.compute.max_size
     )
-    error_message = "compute cần dùng instance type được hỗ trợ và min_size/max_size là số nguyên thỏa 1 <= min_size <= max_size <= 10."
+    error_message = "compute must use a supported instance type and min_size/max_size must be integers satisfying 1 <= min_size <= max_size <= 10."
   }
 }
 
 variable "resource_tags" {
-  description = "Tags bổ sung cho tài nguyên; các tag mặc định do module tự thêm"
+  description = "Additional tags for resources; default tags are added automatically by the module"
   type        = map(string)
   default     = {}
   nullable    = false
@@ -482,27 +482,27 @@ output "service_input_summary" {
 }
 ```
 
-Giao diện này có một số đặc điểm:
+This interface has several notable traits:
 
-- `service_name` là đầu vào bắt buộc vì tên dịch vụ là một phần định danh của triển khai.
-- `environment` có default `dev` và allowlist ba môi trường.
-- `network` là object bắt buộc vì VPC và subnet phải được chọn theo môi trường thực tế.
-- `compute` có các default rõ ràng; người gọi chỉ cần ghi đè những lựa chọn cần thay đổi.
-- `resource_tags` là map rỗng theo mặc định; module luôn thêm các tags nền tảng.
-- Validation kiểm tra cấu trúc và giới hạn trước khi các giá trị được sử dụng.
+- `service_name` is a required input because the service name is part of the deployment identity.
+- `environment` has a default of `dev` and an allowlist of three environments.
+- `network` is a required object because the VPC and subnets must be chosen per real environment.
+- `compute` has clear defaults; callers only need to override the options they want to change.
+- `resource_tags` defaults to an empty map; the module always adds baseline tags.
+- Validation checks structure and limits before values are used.
 
-Trong một module triển khai thật, cần kiểm tra thêm các quy tắc phụ thuộc nền tảng như subnet có thuộc VPC đã chọn, CIDR không chồng lấn, availability zone có tồn tại ở region đích và loại instance có sẵn trong vùng. Type constraint và variable validation chỉ kiểm tra được những gì có thể đánh giá từ đầu vào; các điều kiện phụ thuộc API hoặc tài nguyên thực tế cần được kiểm tra trong plan, precondition hoặc quy trình triển khai.
+In a real deployment module, also verify platform-dependent rules such as whether subnets belong to the selected VPC, CIDRs do not overlap, availability zones exist in the target region, and instance types are available in that zone. Type constraints and variable validations can only check what is evaluable from inputs; conditions depending on APIs or real resources must be checked during `plan`, via `precondition`, or in deployment procedures.
 
-## 11. Cách người gọi cung cấp đầu vào
+## 11. How Callers Supply Inputs
 
-Giao diện variable cần dễ sử dụng từ nhiều ngữ cảnh: máy cá nhân, root module gọi child module và pipeline CI/CD. Một số nguồn giá trị thường gặp:
+A variable interface should be easy to use from multiple contexts: local workstations, a root module calling a child module, and CI/CD pipelines. Common value sources:
 
-- File `terraform.tfvars` hoặc `*.auto.tfvars` cho cấu hình theo môi trường.
-- Tham số `-var` hoặc `-var-file` khi chạy Terraform.
-- Biến môi trường có tiền tố `TF_VAR_`.
-- Đối số `module` khi root module truyền giá trị sang child module.
+- `terraform.tfvars` or `*.auto.tfvars` files for per-environment configuration.
+- `-var` or `-var-file` flags when running Terraform.
+- Environment variables prefixed with `TF_VAR_`.
+- `module` block arguments when a root module passes values to a child module.
 
-Ví dụ file `terraform.tfvars` không chứa secret:
+Example `terraform.tfvars` file without secrets:
 
 ```hcl
 service_name = "orders-api"
@@ -532,7 +532,7 @@ resource_tags = {
 }
 ```
 
-Root module có thể truyền đầu vào cho child module một cách tường minh:
+The root module can pass inputs to the child module explicitly:
 
 ```hcl
 module "service" {
@@ -546,20 +546,20 @@ module "service" {
 }
 ```
 
-Giữ cách truyền biến rõ ràng giúp reviewer thấy dữ liệu nào đi vào module con. Tránh chuyển cả một object lớn không có kiểm soát nếu child module chỉ cần một phần nhỏ của cấu hình.
+Keeping variable passing explicit helps reviewers see what data enters the child module. Avoid passing an entire large object unchecked if the child module only needs a small portion of the configuration.
 
-## 12. Kiểm tra giao diện trước khi sử dụng
+## 12. Validating the Interface Before Use
 
-Sau khi khai báo variable, hãy kiểm tra từ cấu hình tĩnh đến kế hoạch:
+After declaring variables, check from static configuration up to the plan:
 
-1. Chạy `terraform fmt` để chuẩn hóa định dạng HCL.
-2. Chạy `terraform init` để khởi tạo root module và tải module/provider cần thiết.
-3. Chạy `terraform validate` để kiểm tra cú pháp và tính hợp lệ của cấu hình.
-4. Chạy `terraform plan` với file biến của môi trường dự kiến.
-5. Đọc thông báo validation và kiểm tra các giá trị được đưa vào resource.
-6. Thử một vài đầu vào biên có chủ đích trong môi trường an toàn để xác nhận thông báo lỗi hữu ích.
+1. Run `terraform fmt` to standardize HCL formatting.
+2. Run `terraform init` to initialize the root module and download required modules/providers.
+3. Run `terraform validate` to check configuration syntax and validity.
+4. Run `terraform plan` with the variable file of the intended environment.
+5. Read validation messages and inspect the values fed into resources.
+6. Intentionally test a few boundary inputs in a safe environment to confirm error messages are helpful.
 
-Ví dụ:
+Example:
 
 ```bash
 terraform fmt -check
@@ -568,49 +568,49 @@ terraform validate
 terraform plan -var-file="terraform.tfvars"
 ```
 
-Không dùng `terraform apply` chỉ để kiểm tra giao diện đầu vào. Một plan có thể cho biết các giá trị và thay đổi dự kiến mà chưa cần thực hiện thay đổi trên hạ tầng. Nếu cần thử apply, hãy dùng môi trường lab riêng và làm theo quy trình phê duyệt của môi trường đó.
+Do not use `terraform apply` merely to test an input interface. A plan can reveal the values and expected changes without making infrastructure modifications. If you need to test apply, use a separate lab environment and follow its approval process.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Vấn đề | Hệ quả | Cách cải thiện |
+| Issue | Consequence | Improvement |
 | --- | --- | --- |
-| Tên biến chung chung hoặc viết tắt | Người gọi phải đọc mã nguồn mới hiểu ý nghĩa | Đặt tên theo nội dung, thêm đơn vị vào tên khi cần. |
-| Thiếu description | Không rõ định dạng, đơn vị hoặc giới hạn | Mô tả mục đích và quy tắc đầu vào. |
-| Dùng `any` cho hầu hết biến | Lỗi kiểu chỉ xuất hiện ở nơi sử dụng | Khai báo type constraint cụ thể. |
-| Quá nhiều biến rời rạc có quan hệ | Giao diện dài và khó truyền | Nhóm thuộc tính liên quan trong object. |
-| Object quá lớn và lồng quá sâu | Người gọi khó tìm đúng thuộc tính | Chia object theo miền cấu hình có ý nghĩa. |
-| Default cho tài khoản hoặc secret | Có thể triển khai nhầm môi trường hoặc dùng thông tin xác thực chung | Yêu cầu truyền rõ ràng qua cơ chế phù hợp. |
-| Không có validation | Giá trị sai đi sâu vào plan hoặc provider | Kiểm tra allowlist, range, định dạng và quan hệ thuộc tính. |
-| `sensitive = true` được xem như mã hóa | State hoặc log vẫn có thể chứa dữ liệu nhạy cảm | Bảo vệ state, secret store và quyền truy cập. |
-| Nhiều biến điều khiển cùng một thuộc tính | Hành vi phụ thuộc quy tắc ưu tiên khó hiểu | Chọn một nguồn sự thật và ghi rõ cách override. |
-| Mọi chi tiết provider đều được đưa ra ngoài | Module khó nâng cấp và tạo quá nhiều tổ hợp | Công khai lựa chọn ở mức nhu cầu người dùng. |
+| Generic or abbreviated variable names | Callers must read source code to understand meaning | Name according to content, adding units to the name when needed. |
+| Missing description | Unclear format, unit, or limits | Describe the purpose and input rules. |
+| Using `any` for most variables | Type errors only appear where values are used | Declare specific type constraints. |
+| Too many scattered related variables | Interface becomes long and tedious to pass | Group related attributes into an object. |
+| Objects too large and deeply nested | Callers struggle to locate the right attribute | Split objects along meaningful configuration domains. |
+| Defaults for accounts or secrets | Risk of deploying to the wrong environment or using shared credentials | Require explicit passing through an appropriate mechanism. |
+| No validation | Invalid values propagate deep into plan or provider | Validate allowlists, ranges, formats, and attribute relationships. |
+| Treating `sensitive = true` as encryption | State or logs can still contain sensitive data | Protect state, secret stores, and access permissions. |
+| Multiple variables controlling one attribute | Behavior depends on confusing precedence rules | Choose a single source of truth and document overrides clearly. |
+| Every provider detail is exposed | Module becomes hard to upgrade and creates too many combinations | Expose choices at the level of user intent. |
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Thiết kế giao diện input variable cho một module triển khai dịch vụ nội bộ. Người gọi cần chọn tên dịch vụ và môi trường; cung cấp VPC CIDR cùng subnet; tùy chọn kích thước compute; truyền tags bổ sung.
+Design an input variable interface for a module deploying an internal service. Callers need to select the service name and environment; supply the VPC CIDR and subnets; optionally size compute; and pass additional tags.
 
-Hãy thực hiện các yêu cầu:
+Complete these tasks:
 
-1. Khai báo `service_name` là string bắt buộc và viết description thể hiện độ dài, định dạng mong muốn.
-2. Khai báo `environment` với default `dev` và validation chỉ cho phép `dev`, `test`, `prod`.
-3. Nhóm các thuộc tính mạng trong object `network`; dùng list cho subnet CIDR và availability zone.
-4. Nhóm cấu hình compute trong object; dùng optional attributes để đặt loại instance và số lượng mặc định.
-5. Thêm validation cho CIDR, số lượng subnet và giới hạn min/max instance.
-6. Khai báo `resource_tags` là `map(string)` với default `{}`.
-7. Thêm một biến secret minh họa có `sensitive = true` và giải thích vì sao state vẫn cần được bảo vệ.
-8. Tạo một file biến mẫu không chứa secret thật để người khác có thể hiểu cách gọi module.
-9. Chạy `terraform fmt -check`, `terraform validate` và `terraform plan`; ghi lại thông báo lỗi khi cố tình truyền một môi trường không hợp lệ.
+1. Declare `service_name` as a required string and write a description specifying expected length and format.
+2. Declare `environment` with default `dev` and validation allowing only `dev`, `test`, `prod`.
+3. Group network attributes in a `network` object; use lists for subnet CIDRs and availability zones.
+4. Group compute configuration in an object; use optional attributes to set default instance type and counts.
+5. Add validation for CIDRs, subnet count, and min/max instance bounds.
+6. Declare `resource_tags` as `map(string)` with default `{}`.
+7. Add an illustrative secret variable with `sensitive = true` and explain why state still needs protection.
+8. Create a template variable file without real secrets so others can understand how to call the module.
+9. Run `terraform fmt -check`, `terraform validate`, and `terraform plan`; record the error message when intentionally passing an invalid environment.
 
-Đánh giá thiết kế bằng cách nhờ một người khác chỉ đọc variable declarations và file biến mẫu. Nếu họ có thể xác định giá trị bắt buộc, default và các lựa chọn hợp lệ mà không phải đọc implementation của resource, giao diện đã truyền đạt được phần lớn hợp đồng cần thiết.
+Evaluate the design by asking someone else to read only the variable declarations and template variable file. If they can identify required values, defaults, and valid options without reading the resource implementation, the interface successfully communicates most of the contract.
 
-## Tự kiểm tra
+## Self-Check
 
-- Vì sao input variable được xem là giao diện của module?
-- Một description tốt cần nêu những thông tin nào?
-- Khi nào nên đặt default và khi nào cần yêu cầu người gọi truyền giá trị?
-- Vì sao object có thể giúp giảm số lượng biến rời rạc?
-- `optional(...)` giúp thiết kế object input như thế nào?
-- `validation` khác gì với việc chỉ khai báo `type`?
-- `sensitive = true` bảo vệ giá trị ở mức nào và không bảo vệ điều gì?
-- Vì sao module không nên công khai mọi thuộc tính của provider?
-- Những bước nào giúp xác minh giao diện đầu vào trước khi apply?
+- Why are input variables considered the interface of a module?
+- What information should a good description provide?
+- When should a default be set and when should callers be required to pass a value?
+- Why can objects help reduce the number of scattered variables?
+- How does `optional(...)` help design object inputs?
+- How does `validation` differ from only declaring `type`?
+- At what level does `sensitive = true` protect values, and what does it not protect?
+- Why shouldn't a module expose every provider attribute?
+- What steps help verify an input interface before applying?

@@ -1,321 +1,319 @@
-# Xử lý đính chính khi thông tin đã công bố không còn chính xác
+# Handling Corrections When Published Information Is No Longer Accurate
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Nhận biết khi nào một thông tin đã công bố cần được đính chính, cập nhật, bổ sung hoặc thu hồi; phân biệt lỗi dữ kiện với thay đổi trạng thái tự nhiên trong incident.
-2. Đánh giá mức độ nghiêm trọng của thông tin sai dựa trên tác động tới quyết định, hành động, an toàn, dữ liệu, quyền lợi và niềm tin của người nhận.
-3. Kích hoạt quy trình correction với tốc độ phù hợp, bao gồm xác minh facts, xác định audience, dừng nội dung sai đang tiếp tục phát và phân công owner.
-4. Viết correction rõ ràng: nêu nội dung cũ, nội dung đúng, phạm vi bị ảnh hưởng, thời điểm có hiệu lực, hành động người nhận cần thực hiện và nơi nhận hỗ trợ.
-5. Xử lý trường hợp người dùng, Support, Account Manager hoặc partner đã hành động dựa trên thông tin sai; đánh giá hậu quả và chủ động follow-up.
-6. Đồng bộ correction trên status page, help center, Support macro, ticket, email, account portal, partner portal, social và các kênh đã phát trước đó.
-7. Phân biệt correction công khai với customer-specific correction; bảo vệ privacy, security, contract và dữ liệu bên thứ ba trong quá trình sửa.
-8. Quản lý version, timestamp, approval, recipient list, delivery/acknowledgement và audit trail; không xóa dấu vết nội dung cũ.
-9. Xử lý correction khi nguyên nhân, phạm vi hoặc số liệu chưa hoàn toàn rõ; công bố điều đã xác minh và nêu giới hạn đúng mức.
-10. Diễn tập, đo chất lượng correction và chuyển bài học thành cải tiến quy trình truyền thông sự cố.
+1. Recognize when published information needs correction, updating, supplementation, or withdrawal; distinguish factual errors from natural incident state progression.
+2. Assess severity of inaccurate info based on impact to recipient decisions, actions, safety, data, entitlements, and trust.
+3. Trigger correction workflows at matching speed, including verifying facts, identifying audiences, halting unsafe outgoing content, and assigning owners.
+4. Write clear corrections: stating old content, accurate info, affected scope, effective timestamp, required recipient actions, and support channels.
+5. Handle situations where users, Support, Account Managers, or partners already acted on wrong info; evaluate consequences and follow up proactively.
+6. Sync corrections across status pages, help centers, Support macros, tickets, emails, account portals, partner portals, social channels, and all prior distribution paths.
+7. Separate public corrections from customer-specific corrections; protect privacy, security, contracts, and third-party data during fixes.
+8. Manage versions, timestamps, approvals, recipient lists, delivery/acknowledgement, and audit trails without erasing old copy.
+9. Handle corrections when root cause, scope, or metrics remain partially unclear; publish verified facts with appropriate limits.
+10. Drill, measure correction quality, and convert lessons into incident communication workflow improvements.
 
-Bài thuộc chương **Truyền thông bên ngoài** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **xử lý đính chính khi thông tin đã công bố không còn chính xác**, nhằm giúp người nhận có thông tin đúng để quyết định và hành động an toàn.
+This lesson belongs to the **External Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, severity classification, and Incident Command organization through investigation, mitigation, and recovery verification; alongside emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **handling corrections when published information is no longer accurate**, giving recipients reliable facts to decide and act safely.
 
-> **Nguyên tắc:** Khi một thông tin quan trọng đã sai, hãy sửa sớm, nói rõ điều gì đã thay đổi và chủ động tiếp cận những người có thể đã dựa vào bản cũ. Không âm thầm sửa lịch sử, không đổ lỗi cho người viết và không thay một khẳng định chưa được kiểm chứng bằng một khẳng định chưa được kiểm chứng khác.
+> **Principle:** When important published info turns out wrong, fix it quickly, state clearly what changed, and proactively reach recipients who may have relied on old copy. Never silently rewrite history, blame the writer, or swap one unverified claim for another.
 
-Tên dịch vụ, incident ID, khách hàng, mốc giờ, số liệu và tình huống trong bài là **ví dụ giả định phục vụ đào tạo**. Không xem đây là policy, nghĩa vụ pháp lý hoặc SLA mặc định. Thời hạn thông báo, authority, phân loại dữ liệu và quy trình xử lý disclosure thực tế phải theo quy định của tổ chức, hợp đồng và người có thẩm quyền.
+Service names, incident IDs, customers, timestamps, metrics, and scenarios in this lesson are **hypothetical for training**. Do not treat them as policies, legal obligations, or default SLAs. Real notification deadlines, authority, data classification, and disclosure handling must follow organizational rules, contracts, and authorized roles.
 
 ---
 
-## 1. Vì sao cần đính chính thông tin đã công bố?
+## 1. Why Correct Published Information?
 
-Trong incident, facts thay đổi nhanh. Một thông tin có thể hợp lý tại thời điểm phát hành nhưng sau đó được chứng minh là sai, quá rộng, thiếu điều kiện hoặc không còn phù hợp. Khi đó, người nhận có thể tiếp tục dựa vào bản cũ nếu tổ chức chỉ cập nhật nội dung mới mà không chỉ ra thay đổi.
+During incidents, facts move rapidly. Copy accurate at publish time can later prove wrong, overbroad, missing caveats, or obsolete. If the organization merely posts newer text without calling out the shift, recipients keep relying on older versions.
 
-Ví dụ:
-- Status page nói “Checkout đã phục hồi hoàn toàn”, nhưng Mobile vẫn lỗi.
-- Support macro khuyên retry, sau đó Payments xác nhận một số giao dịch có thể đã commit.
-- Account Manager gửi ETA 15:00, trong khi ETA đó chỉ là target nội bộ chưa được phê duyệt.
-- Báo cáo sau sự cố ghi 2.000 khách hàng bị ảnh hưởng, sau đó phát hiện con số là request count chứ không phải unique customer count.
-- Một hướng dẫn workaround đã hết hiệu lực nhưng vẫn xuất hiện trong email hoặc saved reply.
-- Bản dịch biến “một số request có thể bị ảnh hưởng” thành “tất cả request đều bị lỗi”.
+Examples:
+- Status page says "Checkout fully recovered," while Mobile still fails.
+- Support macro advises retries before Payments confirms some timeouts may have committed.
+- Account Manager emails a 15:00 ETA that was only an unapproved internal target.
+- Post-incident report cites 2,000 affected customers when the metric measured request counts, not unique customers.
+- An expired workaround still goes out in emails or saved replies.
+- Translation flips "some requests may be affected" into "all requests are failing."
 
-Đính chính kịp thời giúp người nhận sửa quyết định, dừng hành động có rủi ro, hiểu đúng scope và tiếp tục tin tưởng vào nguồn thông tin chính thức.
+Timely corrections let recipients reverse bad decisions, halt risky actions, understand true scope, and trust official sources.
 
-### 1.1. Correction không phải dấu hiệu của thất bại cá nhân
+### 1.1. A Correction Is Not Individual Failure
 
-Trong môi trường incident, thông tin được công bố dựa trên bằng chứng sẵn có tại một thời điểm. Khi evidence mới làm thay đổi kết luận, correction là một phần bình thường của truyền thông có trách nhiệm.
+In incidents, teams publish against evidence available at that moment. When fresh evidence overturns conclusions, corrections are normal, responsible communication.
 
-Cần xem:
-- Vì sao dữ liệu ban đầu chưa đầy đủ?
-- Bằng chứng mới xuất hiện lúc nào?
-- Ai nhận ra thông tin cũ không còn đúng?
-- Có thể phát hiện sớm hơn bằng kiểm tra nào?
-- Những kênh nào đã nhận bản cũ?
-- Người nhận có thể đã hành động ra sao?
+Examine:
+- Why was initial data incomplete?
+- When did new evidence appear?
+- Who caught that old copy no longer held?
+- Which check could catch it earlier?
+- Which channels carried the old version?
+- How might recipients have acted?
 
-Không quy mọi correction thành lỗi của một cá nhân. Tập trung vào nguồn dữ liệu, review, ownership, công cụ, workflow và điều kiện ra quyết định.
+Never reduce corrections to blaming one writer. Focus on data sources, reviews, ownership, tooling, workflows, and decision conditions.
 
-### 1.2. Không correction cũng là một quyết định có hậu quả
+### 1.2. Failing to Correct Also Has Consequences
 
-Nếu tổ chức biết thông tin sai nhưng chỉ lặng lẽ thay trang:
-- Người đã đọc email cũ vẫn có thể dựa vào nó.
-- Agent vẫn có thể dùng macro cũ.
-- Khách hàng có thể tiếp tục retry giao dịch.
-- Partner có thể replay event sai thời điểm.
-- Người nhận báo cáo có thể dùng số liệu cũ trong quyết định kinh doanh.
-- Lịch sử công bố trở nên khó truy vết.
+If an organization discovers wrong info and merely swaps page text quietly:
+- Email readers still rely on old messages.
+- Agents still fire old macros.
+- Customers keep retrying transactions.
+- Partners replay events at unsafe times.
+- Report readers base business calls on wrong numbers.
+- Publication history becomes untraceable.
 
-Vì vậy, correction cần bao gồm cả **sửa nguồn hiện tại** và **tiếp cận audience đã nhận thông tin sai** theo mức ảnh hưởng.
+Corrections therefore cover both **fixing live sources** and **reaching audiences who received wrong info** scaled to risk.
 
-## 2. Phân biệt correction, update, addendum và withdrawal
+## 2. Separating Correction, Update, Addendum, and Withdrawal
 
-Không phải mọi thay đổi đều là correction. Chọn đúng loại thông điệp để tránh làm người đọc hiểu nhầm lịch sử.
+Not every edit is a correction. Pick the right notice type so readers understand the timeline.
 
-| Loại | Khi sử dụng | Cách xử lý |
+| Type | When used | Handling |
 | --- | --- | --- |
-| **Correction** | Nội dung trước đó sai hoặc gây hiểu nhầm trọng yếu | Nêu rõ bản cũ sai ở đâu, thông tin đúng là gì và ai cần hành động. |
-| **Update** | Trạng thái thay đổi theo diễn tiến bình thường | Cập nhật state mới, không nhất thiết nói bản trước sai. |
-| **Addendum** | Thêm thông tin mới mà không làm sai kết luận trước trong scope lúc phát hành | Bổ sung facts, scope và thời điểm phát hiện mới. |
-| **Clarification** | Câu chữ cũ có thể được hiểu rộng hơn ý định hoặc scope | Giải thích phạm vi/cách hiểu chính xác. |
-| **Withdrawal** | Nội dung/hướng dẫn không còn được phép sử dụng hoặc có thể gây hại | Gỡ hoặc đánh dấu withdrawn, thông báo không tiếp tục dựa vào nó. |
-| **Retraction** | Tổ chức rút lại một claim/kết luận đã công bố vì không còn cơ sở | Nêu rõ claim bị rút, lý do ở mức có thể chia sẻ và điều gì thay thế. |
+| **Correction** | Prior copy was wrong or materially misleading | State what was wrong, what is accurate, and who must act. |
+| **Update** | Normal status progression | Announce new state without calling prior text wrong. |
+| **Addendum** | Adds new info without invalidating earlier scoped conclusions | Add newly discovered facts, scope, and timestamps. |
+| **Clarification** | Old wording could be read more broadly than intended | Explain exact scope/interpretation. |
+| **Withdrawal** | Content/guidance no longer allowed or risks harm | Remove/mark withdrawn; advise stopping reliance. |
+| **Retraction** | Organization withdraws a published claim lacking basis | Name withdrawn claim, sharable reason, and replacement. |
 
-### 2.1. Correction: dữ kiện trước đó sai
+### 2.1. Correction: Prior Facts Were Wrong
 
-Ví dụ:
+Example:
+- Old: "Checkout recovered across all of APAC."
+- Corrected: "Checkout Web APAC recovered in tested scope; Mobile APAC remains under verification."
 
-- Cũ: “Checkout đã phục hồi trên toàn bộ APAC.”
-- Đúng: “Checkout Web APAC đã phục hồi trong scope kiểm tra; Mobile APAC vẫn đang được xác minh.”
+State clearly the old line was too broad and give exact bounds.
 
-Cần nói rõ câu cũ quá rộng và thay bằng scope đúng.
+### 2.2. Update: Status Progressed
 
-### 2.2. Update: trạng thái đã tiến triển
+Example:
+- 10:00: "Mobile under handling."
+- 10:30: "Mobile met recovery criteria."
 
-Ví dụ:
-- 10:00: “Mobile đang được xử lý.”
-- 10:30: “Mobile đã đạt recovery criteria.”
+If accurate at 10:00, this is a routine update—do not say "prior information was wrong."
 
-Nếu câu đầu đúng tại 10:00, đây là update bình thường. Không cần nói “thông tin trước đó sai”.
+### 2.3. Addendum: New Investigation Findings
 
-### 2.3. Addendum: có thêm kết quả điều tra
+Initial report notes root cause unknown. Two weeks later, investigation confirms a dependency timeout contributed. That is an addendum if the original report explicitly kept root cause open.
 
-Ví dụ báo cáo ban đầu ghi root cause chưa xác định. Hai tuần sau, điều tra xác nhận một dependency timeout góp phần gây lỗi. Đây là addendum nếu báo cáo ban đầu đã nói rõ root cause còn mở.
+### 2.4. Clarification: Scope Read Too Broadly
 
-### 2.4. Clarification: scope bị hiểu rộng
+"Web recovered" read as all Checkout. If the original omitted region/client specifics, issue a clarification bounding Web APAC while Mobile stays open.
 
-Ví dụ: “Web đã phục hồi” bị người nhận hiểu là toàn bộ Checkout. Nếu câu gốc không nói rõ region/client, cần clarification nêu rõ Web APAC và Mobile vẫn còn mở.
+### 2.5. Withdrawal: Guidance Risks Harm
 
-### 2.5. Withdrawal: hướng dẫn có thể gây hại
+If a workaround advised transaction retries before discovering timeouts may commit, pause/withdraw it immediately under stop authority, then send a correction with safe replacement guidance.
 
-Nếu workaround khuyên retry transaction nhưng sau đó phát hiện trạng thái có thể đã commit, cần pause/withdraw hướng dẫn ngay theo stop authority, sau đó phát correction và hướng dẫn an toàn thay thế.
+## 3. When Does Information Require Correction?
 
-## 3. Khi nào thông tin cần correction?
+Not every typo or trivial tweak warrants broad correction notices. Judge materiality by decision impact and likelihood recipients acted.
 
-Không phải mọi lỗi chính tả hoặc thay đổi nhỏ đều cần thông báo correction rộng. Hãy đánh giá tính trọng yếu dựa trên ảnh hưởng tới người nhận và khả năng họ đã hành động.
+### 3.1. Trigger Categories
 
-### 3.1. Các nhóm trigger
+**Wrong facts**
+- Wrong service, component, region, tenant, or customer scope.
+- Wrong timestamp, timezone, duration, or status.
+- Wrong impact metric or calculation method.
+- Wrong cause or certainty level.
+- Wrong recovery confirmation.
 
-**Sai dữ kiện**
-- Sai service, component, region, tenant hoặc customer scope.
-- Sai thời gian, timezone, duration hoặc status.
-- Sai số liệu impact hoặc cách tính.
-- Sai nguyên nhân hoặc mức độ chắc chắn.
-- Sai recovery confirmation.
+**Wrong guidance**
+- Unsafe retry/replay advice.
+- Expired workaround still advised.
+- Users pointed outside eligibility.
+- Broken support channel or link.
+- Missing stop conditions or key warnings.
 
-**Sai hướng dẫn**
-- Hướng dẫn retry/replay không an toàn.
-- Workaround không còn active.
-- Người nhận được hướng dẫn dùng đường thay thế ngoài eligibility.
-- Kênh hỗ trợ hoặc link sai.
-- Thiếu điều kiện dừng hoặc cảnh báo quan trọng.
+**Wrong expectations**
+- ETA presented as a commitment.
+- Internal target shared as recovery forecast.
+- Next update time misframed as recovery time.
+- "Resolved" stated while users still suffer impact.
 
-**Sai kỳ vọng**
-- ETA bị trình bày như cam kết.
-- Target nội bộ bị công bố như recovery forecast.
-- Next update time bị hiểu thành thời gian khôi phục.
-- Nói “Resolved” khi scope vẫn ảnh hưởng người dùng.
+**Wrong audience or disclosure**
+- Sent to wrong tenant/customer.
+- Restricted data pushed to public page.
+- Report/appendix sent to wrong recipient.
+- Translation altered meaning or certainty.
 
-**Sai audience hoặc disclosure**
-- Gửi nhầm tenant/customer.
-- Đưa dữ liệu restricted lên public page.
-- Chia sẻ report/attachment sai recipient.
-- Bản dịch làm thay đổi ý nghĩa hoặc mức certainty.
+**Wrong document state**
+- Old macro still active.
+- Expired help doc still linked.
+- Scheduled email holding outdated copy.
+- Distributed report with wrong conclusions.
 
-**Sai trạng thái tài liệu**
-- Macro cũ vẫn active.
-- Help article đã hết hạn nhưng vẫn được link.
-- Email scheduled vẫn chứa thông tin cũ.
-- Báo cáo đã phát có kết luận cần sửa.
+### 3.2. Materiality Check
 
-### 3.2. Kiểm tra materiality
+Ask:
+1. Would recipients decide differently knowing accurate info?
+2. Could it cause data loss, duplicate charges, security exposure, or financial harm?
+3. Could it block usable work or halt vital operations needlessly?
+4. Could it affect entitlements, contractual duties, or mandatory notices?
+5. Was the wrong info echoed across multiple channels/people?
+6. Might recipients have already acted on it?
+7. Does the error materially hurt trust or cause severe confusion?
 
-Hỏi:
-1. Người nhận có thể đưa ra quyết định khác nếu biết thông tin đúng không?
-2. Có thể gây mất dữ liệu, duplicate transaction, security exposure hoặc financial impact không?
-3. Có thể khiến người dùng không sử dụng được dịch vụ hoặc dừng một hoạt động cần thiết không?
-4. Có thể ảnh hưởng quyền lợi, nghĩa vụ hợp đồng hoặc thông báo bắt buộc không?
-5. Thông tin sai có được nhiều người/kênh lặp lại không?
-6. Có khả năng recipient đã hành động dựa trên bản cũ?
-7. Sai lệch có làm giảm niềm tin hoặc tạo hiểu lầm đáng kể không?
+When safety, data, rights, or decisions face material impact, correct promptly under proper authority.
 
-Nếu có tác động đáng kể tới an toàn, dữ liệu, quyền lợi hoặc quyết định, cần correction rõ ràng và nhanh chóng theo authority.
+### 3.3. Small Errors That Spread Broadly Can Still Be Material
 
-### 3.3. Sai sót nhỏ nhưng lan rộng vẫn có thể trọng yếu
+A one-hour timezone error can make customers miss maintenance windows or deadlines. One broken link can steer crowds to unsafe forms. Judge spread and consequence, not character count.
 
-Một timezone sai một giờ có thể làm khách hàng bỏ lỡ maintenance window hoặc deadline. Một link sai có thể đưa nhiều người tới form không an toàn. Đừng chỉ đánh giá độ lớn của lỗi trong một câu; hãy xem phạm vi lan truyền và hậu quả.
+## 4. Prioritizing Correction Severity and Speed
 
-## 4. Phân cấp mức độ và tốc độ correction
+Speed must match risk. Never use one fixed SLA for everything; apply organizational comms policy and authority matrices.
 
-Correction cần tốc độ tương xứng với rủi ro. Không dùng một SLA tự đặt cho mọi trường hợp; áp dụng incident communication policy và authority matrix của tổ chức.
+### 4.1. Reference Priority Matrix
 
-### 4.1. Ma trận ưu tiên tham khảo
-
-| Mức | Ví dụ | Hành động ưu tiên |
+| Level | Example | Priority action |
 | --- | --- | --- |
-| **Critical** | Hướng dẫn có thể gây mất dữ liệu, duplicate payment, security exposure hoặc gửi nhầm dữ liệu nhạy cảm | Dừng/withdraw nội dung sai ngay theo quyền; báo IC và specialist; tiếp cận audience bị ảnh hưởng; theo dõi acknowledgement. |
-| **High** | Sai impact, recovery state, ETA hoặc customer scope khiến người nhận có thể ra quyết định sai | Xác minh nhanh; phát correction tới các kênh/recipient liên quan; xử lý case đã hành động. |
-| **Moderate** | Thiếu điều kiện, sai link hoặc sai timezone nhưng có ảnh hưởng giới hạn | Sửa nội dung, thông báo cho audience cần biết và kiểm tra channel consistency. |
-| **Low** | Lỗi đánh máy không làm thay đổi ý nghĩa, không ảnh hưởng quyết định | Sửa theo editorial process; ghi change log nếu cần, không nhất thiết phát correction rộng. |
+| **Critical** | Guidance risking data loss, double billing, security exposure, or leaked sensitive data | Pause/withdraw immediately per authority; alert IC and specialists; reach affected audience; track ACKs. |
+| **High** | Wrong impact, recovery state, ETA, or customer scope driving bad decisions | Verify fast; send corrections across involved channels/recipients; resolve cases that acted. |
+| **Moderate** | Missing caveat, wrong link, or timezone error with bounded impact | Fix copy, inform relevant audience, verify channel consistency. |
+| **Low** | Typo leaving meaning and decisions intact | Fix editorially; log change note if needed without broad blasts. |
 
-Đây là cách phân loại đào tạo. Tổ chức phải dùng severity/materiality model chính thức.
+Training classification only; follow formal organizational severity/materiality models.
 
-### 4.2. Tách urgency khỏi certainty
+### 4.2. Separate Urgency from Certainty
 
-Nếu nghi ngờ một hướng dẫn có thể gây hại, có thể pause phát hành hoặc gắn cảnh báo tạm thời trong khi xác minh. Không cần đợi điều tra hoàn tất mới ngăn hành động nguy hiểm khi stop authority cho phép.
+If guidance may cause harm, pause distribution or post interim warnings while verifying. Do not wait for full investigation to halt dangerous actions when stop authority allows.
 
-Tuy nhiên, thông điệp correction cuối cùng phải phân biệt:
-- Điều đã xác minh.
-- Điều đang được đánh giá.
-- Hành động phòng ngừa tạm thời.
-- Khi nào có thông tin tiếp theo.
+Final corrections still distinguish:
+- Verified facts.
+- Items under evaluation.
+- Interim precautions.
+- When next info arrives.
 
-### 4.3. Không đợi mọi kênh sẵn sàng mới dừng thông tin nguy hiểm
+### 4.3. Do Not Wait on All Channels Before Stopping Harm
 
-Nếu Support macro sai có thể tạo duplicate transaction, hãy ngăn agent dùng macro đó trước; sau đó đồng bộ status page, account và partner. Trình tự có thể khác nhau theo risk, nhưng phải có owner và audit.
+If a flawed Support macro causes duplicate payments, stop agents using it first, then sync status page, accounts, and partners. Sequence varies by risk while keeping owners and audits.
 
-## 5. Xác minh thông tin đúng trước khi correction
+## 5. Verifying Accurate Facts Before Correcting
 
-Correction sai lần thứ hai có thể làm tình hình tệ hơn. Cần xác minh facts mới và xác định chính xác phần nào của bản cũ cần thay.
+A second faulty correction compounds damage. Verify fresh facts and pinpoint exactly what must change.
 
-### 5.1. Quy trình xác minh
+### 5.1. Verification Workflow
 
-1. Lấy bản nội dung đã công bố, version, thời điểm và audience.
-2. Ghi lại claim cần kiểm tra.
-3. Tìm source of truth và evidence hiện tại.
-4. Xác định scope, timestamp, timezone và limitation.
-5. Phân biệt fact, inference, hypothesis và unknown.
-6. Hỏi technical/business/data/security owner phù hợp.
-7. Xác định nội dung nào chắc chắn sai, nội dung nào chỉ cần làm rõ.
-8. Xác định audience, recipient và kênh đã nhận.
-9. Chốt hành động cần người nhận thực hiện.
-10. Ghi người xác minh, approver và thời điểm.
+1. Pull exact published copy, version, timestamp, and audience.
+2. Log the specific claim under review.
+3. Locate current source of truth and evidence.
+4. Confirm scope, timestamps, timezones, and limits.
+5. Separate facts, inferences, hypotheses, and unknowns.
+6. Consult right technical/business/data/security owners.
+7. Separate strictly wrong lines from lines needing clarification.
+8. Map all audiences, recipients, and channels touched.
+9. Lock required recipient actions.
+10. Record verifier, approver, and timestamps.
 
-### 5.2. Claim ledger
+### 5.2. Claim Ledger
 
-| Claim cũ | Evidence mới | Kết luận | Hành động |
+| Old claim | Fresh evidence | Conclusion | Action |
 | --- | --- | --- | --- |
-| “Checkout toàn APAC đã phục hồi” | Mobile synthetic vẫn fail | Sai phạm vi | Correction scope Web-only; Mobile còn mở. |
-| “Tất cả giao dịch đều thất bại” | Một số giao dịch đã commit | Sai trạng thái nghiệp vụ | Cảnh báo không retry; reconciliation. |
-| “2.000 khách hàng bị ảnh hưởng” | Con số là request count | Sai đơn vị đo | Sửa thành request count; unique users chưa rõ. |
-| “Root cause là deployment X” | Chưa chứng minh quan hệ nhân quả | Claim quá chắc | Rút lại root cause; ghi hypothesis. |
-| “ETA 15:00” | Đó là internal target | Sai loại mốc | Correction; nêu no reliable ETA/next update. |
+| "Checkout recovered across APAC" | Mobile synthetics still fail | Scope error | Correct to Web-only; Mobile stays open. |
+| "All transactions failed" | Some transactions committed | Business state error | Warn against retries; reconciliation. |
+| "2,000 customers affected" | Metric is request count | Wrong unit | Fix to request count; unique users unclear. |
+| "Root cause is deployment X" | Causation unproven | Overclaimed | Retract root cause; mark hypothesis. |
+| "ETA 15:00" | Internal target only | Wrong milestone type | Correct; state no reliable ETA/next update. |
 
-### 5.3. Nêu rõ giới hạn bằng chứng
+### 5.3. State Evidence Limits Clearly
 
-Nếu evidence mới chỉ hỗ trợ một phạm vi:
-- “Trong phạm vi log hiện có…”
-- “Các kiểm tra đã xác nhận…”
-- “Chưa đủ dữ liệu để xác định…”
-- “Kết luận này áp dụng cho…”
-- “Các segment khác vẫn đang được xác minh.”
+When fresh evidence covers only part of scope:
+- "Within currently available logs…"
+- "Checks have confirmed…"
+- "Insufficient data to determine…"
+- "This conclusion applies to…"
+- "Other segments remain under verification."
 
-Không dùng những câu này để làm yếu một fact đã được xác nhận.
+Never use qualifiers to weaken already verified facts.
 
-## 6. Đánh giá ai có thể đã hành động dựa trên thông tin cũ
+## 6. Assessing Who Might Have Acted on Old Info
 
-Correction chỉ hoàn tất khi tổ chức xem xét hậu quả đối với người nhận, không chỉ sửa câu chữ.
+Corrections finish only after checking recipient consequences, not merely editing copy.
 
-### 6.1. Những hành động có thể đã xảy ra
+### 6.1. Actions That Might Have Happened
 
-- Người dùng retry giao dịch.
-- Merchant chuyển sang quy trình thủ công.
-- Partner tăng retry/replay hoặc thay đổi cấu hình.
-- Enterprise customer thông báo sai cho khách hàng của họ.
-- Support đóng ticket hoặc đưa hướng dẫn cũ.
-- Account Manager đưa ra cam kết nội bộ/đối ngoại.
-- Người nhận báo cáo sử dụng số liệu sai trong quyết định.
-- Nhân viên tải hoặc chuyển tiếp file restricted.
-- Người dùng bỏ lỡ một bước cần thiết do ETA hoặc recovery notice sai.
+- Users retried transactions.
+- Merchants switched to manual workflows.
+- Partners raised retries/replays or altered configs.
+- Enterprise customers briefed their own end users wrongly.
+- Support closed tickets or sent flawed macros.
+- Account Managers made internal/external pledges.
+- Report readers made business calls on wrong counts.
+- Staff downloaded or forwarded restricted files.
+- Users missed required steps from wrong ETAs or recovery calls.
 
-### 6.2. Impact assessment
+### 6.2. Impact Assessment
 
-Ghi:
-- Ai nhận bản cũ?
-- Ai mở/đọc nếu có evidence?
-- Ai đã thực hiện hành động?
-- Hành động nào có thể đảo ngược?
-- Có data/financial/security consequence không?
-- Cần hỗ trợ từng trường hợp hay correction chung?
-- Có nghĩa vụ escalation/notification riêng không?
+Document:
+- Who received the old version?
+- Who opened/read it if evidenced?
+- Who acted on it?
+- Which actions can be reversed?
+- Are there data/financial/security consequences?
+- Need individual outreach or general correction?
+- Any dedicated escalation/notification obligations?
 
-Không giả định tất cả recipient đã đọc hoặc đã hành động. Phân biệt confirmed, likely và unknown.
+Never assume all recipients read or acted. Separate confirmed, likely, and unknown.
 
-### 6.3. Chủ động follow-up khi có khả năng người nhận đã hành động
+### 6.3. Proactive Follow-Up When Recipients May Have Acted
 
-Nếu một hướng dẫn sai có thể làm khách hàng retry giao dịch, không chỉ đăng correction lên status page. Cần xác định các case/recipient liên quan và tiếp cận qua kênh phù hợp, phối hợp Payments/Support/Account để kiểm tra hậu quả.
+If flawed advice led users to retry payments, do not just post a status-page correction. Locate affected cases/recipients and reach out via suitable channels with Payments/Support/Account to inspect outcomes.
 
-### 6.4. Không yêu cầu người dùng gửi dữ liệu nhạy cảm qua correction channel
+### 6.4. Never Request Sensitive Data Over Correction Channels
 
-Hướng họ tới secure support để tra cứu transaction, account hoặc personal data. Không yêu cầu password, OTP, token, full payment details hoặc dữ liệu nhạy cảm qua social/status page/email không phù hợp.
+Route users to authenticated support to inspect transactions, accounts, or personal data. Never request passwords, OTPs, tokens, full card details, or sensitive info via social, status pages, or insecure emails.
 
-## 7. Thiết kế một correction rõ ràng
+## 7. Designing a Clear Correction
 
-Người đọc không nên phải so sánh hai phiên bản để tự tìm điểm khác nhau. Correction phải tự giải thích điều gì đã sai và điều gì cần làm.
+Never force readers to diff two versions to spot changes. Corrections must explain what went wrong and what to do.
 
-### 7.1. Sáu thành phần
+### 7.1. Six Components
 
-1. **Reference:** incident/report/message ID và version liên quan.
-2. **What was incorrect:** nội dung cũ hoặc phần bị hiểu sai.
-3. **Correct information:** thông tin đã xác minh, scope và as-of.
-4. **Impact:** vì sao thay đổi này quan trọng.
-5. **Required action:** người nhận cần làm gì, dừng gì hoặc kiểm tra gì.
-6. **Next contact/update:** nơi nhận hỗ trợ và mốc cập nhật tiếp nếu cần.
+1. **Reference:** linked incident/report/message ID and version.
+2. **What was incorrect:** prior wording or misread part.
+3. **Correct information:** verified info, scope, and `as_of`.
+4. **Impact:** why the shift matters.
+5. **Required action:** what recipients should do, stop, or check.
+6. **Next contact/update:** where to get help and next milestone if needed.
 
-### 7.2. Nêu rõ bản cũ và bản đúng
+### 7.2. Show Old vs. Corrected Clearly
 
-Ví dụ:
+Example:
+- Previously stated: "Checkout recovered across all of APAC."
+- Correction: "That scope was inaccurate. Checkout Web APAC has recovered in tested scope; Checkout Mobile APAC remains under verification."
 
-- Đã công bố: “Checkout đã phục hồi trên toàn APAC.”
-- Đính chính: “Thông tin này chưa chính xác về phạm vi. Checkout Web APAC đã phục hồi trong scope kiểm tra; Checkout Mobile APAC vẫn đang được xác minh.”
+This helps readers of the old copy recognize the correction directly applies to them.
 
-Cách viết này giúp người đã đọc bản cũ nhận ra correction liên quan trực tiếp tới họ.
+### 7.3. Never Substitute Apologies for Facts
 
-### 7.3. Không dùng câu xin lỗi thay cho thông tin
+"We apologize for the inconvenience" fails to answer:
+- What info was wrong?
+- What is accurate?
+- What should recipients do?
+- Must any transaction or case be checked?
 
-“Chúng tôi xin lỗi vì sự bất tiện” không trả lời:
-- Thông tin nào sai?
-- Thông tin đúng là gì?
-- Người nhận cần hành động gì?
-- Có cần kiểm tra một giao dịch hoặc case không?
+Apologies fit alongside concrete corrections, never instead of them.
 
-Có thể xin lỗi, nhưng phải đi kèm correction cụ thể.
+### 7.4. Never Disguise a Material Correction as a Routine Update
 
-### 7.4. Không viết correction như một update bình thường
+If prior copy was materially wrong, avoid merely posting "Checkout is now partially recovering" without noting the earlier "fully recovered" line was inaccurate. Readers may fail to discard old copy.
 
-Nếu bản cũ sai trọng yếu, tránh chỉ viết “Checkout hiện đang phục hồi một phần” mà không nói câu “đã phục hồi hoàn toàn” trước đó là sai. Người đọc có thể không nhận ra cần bỏ qua thông tin cũ.
+## 8. End-to-End Correction Workflow
 
-## 8. Quy trình correction end-to-end
+### 8.1. Ten-Step Workflow
 
-### 8.1. Quy trình mười bước
+1. **Detect:** spot wrong claims via monitoring, verifiers, user reports, Support, or audits.
+2. **Contain:** pause/withdraw harmful copy; stop scheduled messages/macros if authorized.
+3. **Classify:** assess materiality, urgency, privacy/security/contract impact.
+4. **Verify:** technical/business/data owners confirm accurate facts.
+5. **Map recipients:** locate channels, audiences, and recipients of old copy.
+6. **Assess action impact:** evaluate who acted and needed follow-ups.
+7. **Draft:** tailor corrections per audience covering old/new/impact/actions.
+8. **Approve:** obtain proper approval, using policy fast paths if needed.
+9. **Publish and reach:** fix sources, publish corrections, reach recipients, collect ACKs.
+10. **Reconcile and learn:** check all channels, log audits, close cases, improve workflows.
 
-1. **Detect:** nhận ra claim sai từ monitoring, verifier, customer report, Support hoặc audit.
-2. **Contain:** pause/withdraw nội dung có thể gây hại; dừng scheduled messages/macro nếu có quyền.
-3. **Classify:** đánh giá materiality, urgency, privacy/security/contract impact.
-4. **Verify:** technical/business/data owner xác nhận facts đúng.
-5. **Map recipients:** xác định channel, audience và người đã nhận bản cũ.
-6. **Assess action impact:** xác định người nhận có thể đã hành động và cần follow-up gì.
-7. **Draft:** soạn correction theo từng audience, nêu cũ/đúng/impact/action.
-8. **Approve:** lấy approval phù hợp, dùng emergency path nếu policy cho phép.
-9. **Publish and reach:** sửa nguồn, phát correction, liên hệ recipient và thu ACK.
-10. **Reconcile and learn:** kiểm tra mọi kênh, lưu audit, xử lý case và cải tiến workflow.
-
-### 8.2. Sơ đồ luồng
+### 8.2. Flow Diagram
 
 ```mermaid
 flowchart TD
@@ -329,425 +327,424 @@ flowchart TD
     G --> H["Draft audience-specific correction"]
     H --> I["Review and approve"]
     I --> J["Publish and contact recipients"]
-    J --> K["Verify delivery, visibility and ACK"]
+    J --> K["Verify delivery, visibility, and ACK"]
     K --> L["Reconcile stale copies and open cases"]
     L --> M["Audit and post-incident learning"]
 ```
 
-### 8.3. Emergency correction path
+### 8.3. Emergency Correction Path
 
-Với thông tin có thể gây nguy hiểm, tổ chức có thể có fast path:
-- Người có stop authority tạm dừng nội dung.
-- Thông báo IC/Comms và specialist.
-- Phát cảnh báo ngắn đã được phê duyệt trước hoặc dùng mẫu emergency correction.
-- Xác minh facts và phát bản correction đầy đủ.
-- Ghi lại quyết định, người kích hoạt, timestamp và phạm vi.
-- Review sau sự kiện.
+For hazardous info, policy may pre-authorize fast paths:
+- Stop-authority holder pauses copy.
+- Notify IC/Comms and specialists.
+- Issue brief pre-approved warning or emergency correction template.
+- Verify full facts and send complete correction.
+- Record decisions, triggers, timestamps, and scope.
+- Review post-incident.
 
-Fast path không có nghĩa bỏ qua authority; nó là một quy trình authority đã được định nghĩa trước.
+Fast paths never bypass authority—they use pre-defined emergency authority.
 
-## 9. Xác định các kênh và recipient cần correction
+## 9. Identifying Channels and Recipients Needing Corrections
 
-Một thông tin có thể đã lan qua nhiều kênh hơn bản gốc. Không chỉ sửa nơi đầu tiên phát hành.
+Info often spreads across more channels than the primary post. Never fix only the first venue.
 
-### 9.1. Channel inventory
+### 9.1. Channel Inventory
 
-| Kênh | Ví dụ nội dung cũ | Hành động correction |
+| Channel | Example stale artifact | Correction action |
 | --- | --- | --- |
-| Public status page | Impact/status/ETA | Gắn correction/update rõ và giữ history. |
-| Help center | Workaround/FAQ | Sửa version, đánh dấu cũ superseded, kiểm tra link. |
-| Support macro | Do/don't, ETA, scope | Disable/retire macro cũ, phát agent delta và ACK. |
-| Ticket/email | Câu trả lời cá nhân | Follow-up tới recipient bị ảnh hưởng. |
-| Account portal/email | Tenant-specific statement | Account owner xác định recipients và gửi correction. |
-| Partner portal/API advisory | Retry/replay/interface guidance | Partner owner gửi technical correction. |
-| Social/community | Public claim/link | Reply/correction tại nơi thông tin cũ xuất hiện. |
-| Scheduled notification | Message chưa phát | Hủy hoặc thay nội dung trước khi gửi. |
-| Translation/localized page | Bản dịch sai nghĩa | Sửa tất cả locale và kiểm tra ngược. |
-| Downloaded report/attachment | PDF/CSV/report version cũ | Phát bản corrected và chỉ rõ version thay thế. |
+| Public status page | Impact/status/ETA | Post explicit correction/update keeping history. |
+| Help center | Workaround/FAQ | Update version, mark old superseded, check links. |
+| Support macro | Do/don't, ETA, scope | Disable/retire old macro, send agent delta and ACK. |
+| Ticket/email | Individual replies | Follow up with affected recipients. |
+| Account portal/email | Tenant-specific statement | Account owner maps recipients and sends correction. |
+| Partner portal/API advisory | Retry/replay/interface advice | Partner owner issues technical correction. |
+| Social/community | Public claim/link | Post reply/correction wherever old claim appeared. |
+| Scheduled notifications | Unsent queued copy | Cancel or swap copy before dispatch. |
+| Translations/localized pages | Mistranslated meaning | Fix all locales and cross-check back. |
+| Downloaded reports/attachments | Old PDF/CSV/report version | Send corrected version specifying replacement. |
 
-### 9.2. Recipient mapping
+### 9.2. Recipient Mapping
 
-Ghi:
-- Recipient hoặc group.
-- Kênh nhận.
-- Nội dung/version đã nhận.
-- Thời điểm gửi/delivery.
-- Quyền tiếp cận.
-- Mức độ bị ảnh hưởng.
-- Có cần proactive follow-up không.
-- Owner và trạng thái acknowledgement.
+Track:
+- Recipient or group.
+- Receiving channel.
+- Version/copy received.
+- Sent/delivery timestamp.
+- Access permissions.
+- Exposure severity.
+- Whether proactive follow-up is needed.
+- Owner and acknowledgement state.
 
-Không đưa recipient list chứa PII vào public incident record.
+Never place recipient lists containing PII into public incident records.
 
-### 9.3. Sửa bản gốc và bản sao
+### 9.3. Fixing Originals vs. Copies
 
-Một số kênh có thể chỉnh sửa nội dung hiển thị; một số chỉ cho đăng message mới. Email đã gửi không thể thu hồi chắc chắn. Ticket, chat và downloaded attachment có thể còn bản cũ.
+Some channels allow inline updates; others only append new posts. Sent emails cannot reliably be recalled. Tickets, chats, and downloaded files preserve old copies.
 
-Hãy chọn biện pháp theo khả năng:
-- Chỉnh nội dung hiện tại và gắn notice correction.
-- Phát reply/update nối với message cũ.
-- Đánh dấu file cũ superseded.
-- Hủy scheduled send.
-- Liên hệ trực tiếp recipient.
-- Cập nhật macro/knowledge base và xác nhận agent đã nhận.
+Pick tactics fitting each medium:
+- Edit live display with explicit correction markers.
+- Send threaded replies/updates linked to old posts.
+- Mark old files superseded.
+- Cancel scheduled sends.
+- Contact recipients directly.
+- Update macros/KB and verify agent adoption.
 
-### 9.4. Không xóa lịch sử để làm như chưa từng có sai sót
+### 9.4. Never Erase History to Pretend Mistakes Never Happened
 
-Giữ bản cũ theo retention policy và liên kết tới bản correction. Người đọc cần biết version nào đã được phát, version nào thay thế và khi nào.
+Retain old versions per retention rules linked to corrections. Readers need visibility into which version went out, what replaced it, and when.
 
-## 10. Correction trên status page
+## 10. Corrections on the Status Page
 
-Status page thường là nguồn công khai nên correction cần dễ nhìn, đúng component và không làm sai lịch sử incident.
+Status pages are public records, so corrections must stand out clearly on the right component without falsifying incident history.
 
-### 10.1. Các trường cần có
+### 10.1. Required Fields
 
 - Incident reference.
 - Component/region/scope.
-- Thời điểm correction.
-- Nội dung cũ bị đính chính.
-- Facts đúng và as-of.
-- Hướng dẫn người dùng nếu có.
+- Correction timestamp.
+- Corrected statement.
+- Accurate facts and `as_of`.
+- User instructions if any.
 - Next update.
-- Link tới nguồn chính thức.
+- Official source link.
 
-### 10.2. Mẫu status page correction
+### 10.2. Status Page Correction Template
 
 ```text
 [CORRECTION — INCIDENT UPDATE]
-Trong cập nhật lúc <time/timezone>, chúng tôi đã mô tả Checkout
-đã phục hồi trên toàn APAC. Thông tin này chưa chính xác về phạm vi.
-Các kiểm tra hiện xác nhận Checkout Web tại APAC đã phục hồi;
-Checkout Mobile tại APAC vẫn đang được xác minh.
-Nếu giao dịch đang Pending hoặc chưa rõ kết quả, vui lòng không
-gửi lại yêu cầu và liên hệ <secure-support-link>.
-Chúng tôi sẽ cập nhật tiếp vào <next-update/timezone>.
+In our update at <time/timezone>, we stated Checkout had recovered
+across all of APAC. That scope was inaccurate.
+Current checks confirm Checkout Web in APAC has recovered;
+Checkout Mobile in APAC remains under verification.
+If your transaction is Pending or unclear, please do not
+resubmit and contact <secure-support-link>.
+Next update: <next-update/timezone>.
 ```
 
-Mẫu chỉ được dùng khi Web/Mobile facts đã xác minh. Không ghi tenant detail trên trang công khai.
+Use only after verifying Web/Mobile facts. Omit tenant details publicly.
 
-### 10.3. Gắn correction vào incident history
+### 10.3. Bind Corrections into Incident History
 
-Nếu nền tảng hỗ trợ, dùng nhãn Correction/Clarification và liên kết với update cũ. Không chỉ thay status hiện tại vì người dùng có thể đã đọc nội dung cũ qua notification hoặc RSS.
+If platform tools support it, attach Correction/Clarification tags linked to the prior post. Never overwrite current status quietly—subscribers already received the old alert via email or RSS.
 
-## 11. Correction cho Customer Support
+## 11. Corrections for Customer Support
 
-Support là nơi thông tin sai có thể tiếp tục được lặp lại qua nhiều agent, ticket và ca trực.
+Support can amplify errors across dozens of agents, tickets, and shifts.
 
-### 11.1. Hành động của Support Lead
+### 11.1. Support Lead Actions
 
-- Pause macro cũ nếu có rủi ro.
-- Xác nhận macro/brief mới và version.
-- Gửi delta tới queue/shift.
-- Nêu rõ câu cũ không còn được dùng.
-- Cập nhật do/don't, eligibility và escalation.
-- Xác định ticket đã nhận guidance sai.
-- Yêu cầu agent ACK hoặc hoàn thành briefing theo quy trình.
-- Kiểm tra sample conversation để xác nhận thay đổi được áp dụng.
+- Pause risky macros.
+- Confirm new macro/brief and version.
+- Push deltas to queues/shifts.
+- Explicitly forbid old phrasing.
+- Update do/don't, eligibility, and escalations.
+- Find tickets that got flawed guidance.
+- Collect agent ACKs or complete shift briefings per workflow.
+- Audit conversation samples confirming adoption.
 
-### 11.2. Mẫu Support correction brief
+### 11.2. Support Correction Brief Template
 
 ```text
 [SUPPORT CORRECTION — ACTION REQUIRED]
 Incident: <ID>
 Old guidance: "Retry the Checkout request if it times out."
-Correction: Không retry nếu transaction status là Pending hoặc Unknown.
-Reason: Một số request có thể đã được xử lý dù client không nhận response.
+Correction: Do not retry if transaction status is Pending or Unknown.
+Reason: Some requests may have processed without client responses.
 Required agent action:
-  1. Dừng sử dụng macro <old-version>.
-  2. Dùng macro <new-version>.
-  3. Xác thực người dùng và tra cứu qua công cụ được cấp quyền.
-  4. Escalate trường hợp chưa rõ tới <Payments queue>.
+  1. Stop using macro <old-version>.
+  2. Switch to macro <new-version>.
+  3. Authenticate users and look up via authorized tools.
+  4. Escalate unclear cases to <Payments queue>.
 Affected tickets: <scope/reference list in approved system>
 Owner: <Support Lead>
 ACK by: <time/shift>
 ```
 
-Không đặt transaction identifiers hoặc personal data trong brief gửi rộng nếu không cần thiết. Dùng reference trong hệ thống có quyền.
+Keep transaction IDs and personal data out of broad briefs unless necessary; store references in permissioned tools.
 
-### 11.3. Follow-up với người đã nhận hướng dẫn sai
+### 11.3. Following Up With Users Given Wrong Advice
 
-Nếu ticket đã khuyên retry, Support Lead phối hợp Payments xác định case nào có thể bị ảnh hưởng. Liên hệ người dùng qua kênh xác thực, giải thích bước cần thực hiện và hỗ trợ kiểm tra. Không chỉ sửa macro rồi bỏ các ticket đã gửi.
+If tickets advised retries, Support Lead coordinates with Payments to find affected cases, contacts users over authenticated channels, explains next steps, and helps reconcile—never leaving already-answered tickets untouched.
 
-## 12. Correction cho Account Management và enterprise customers
+## 12. Corrections for Account Management and Enterprise Customers
 
-Account Manager có thể đã gửi email, báo cáo hoặc lời nói trong cuộc họp dựa trên thông tin cũ. Correction cần chủ động, cá nhân hóa theo customer scope và giữ đúng authority.
+Account Managers may have emailed, reported, or spoken in meetings using outdated facts. Corrections must be proactive, scoped per customer, and properly authorized.
 
-### 12.1. Account Lead cần xác minh
+### 12.1. What Account Leads Must Verify
 
-- Khách hàng nào đã nhận thông tin?
-- Tenant nào thực sự thuộc scope?
-- Contact có quyền nhận correction?
-- Có ai đã chuyển tiếp nội dung cho stakeholders?
-- Có quyết định kinh doanh nào đã dựa vào thông tin?
-- Có nghĩa vụ hợp đồng/notification?
-- Có cam kết ETA, credit hoặc remediation nào đã được nêu?
-- Ai duyệt correction và ai gửi?
+- Which customers received the info?
+- Which tenants actually sit in scope?
+- Which contacts hold rights to receive corrections?
+- Did anyone forward copy to internal stakeholders?
+- Were business decisions made from it?
+- Do contractual/notification obligations apply?
+- Were ETAs, credits, or remediation promised?
+- Who approves and who sends the correction?
 
-### 12.2. Mẫu account correction
+### 12.2. Account Correction Template
 
 ```text
 [CORRECTION — CUSTOMER UPDATE]
-Trong email lúc <date/time/timezone>, chúng tôi đã thông báo
-Checkout đã phục hồi trên toàn bộ phạm vi APAC. Cách diễn đạt đó
-chưa chính xác. Các bằng chứng hiện tại xác nhận Checkout Web
-cho phạm vi <tenant/scope đã được phép chia sẻ> đã phục hồi;
-Checkout Mobile vẫn đang được xác minh.
-Vui lòng không gửi lại giao dịch có trạng thái Pending hoặc Unknown.
-Đầu mối của quý khách sẽ phối hợp với Payments/Support qua kênh
-được xác thực để kiểm tra các trường hợp liên quan.
-Chúng tôi xin lỗi vì thông tin chưa chính xác và sẽ cập nhật
-tiến độ tiếp theo vào <time/timezone>.
+In our email at <date/time/timezone>, we reported Checkout had
+recovered across all of APAC. That statement was inaccurate.
+Current evidence confirms Checkout Web for <permitted tenant/scope>
+has recovered; Checkout Mobile remains under verification.
+Please do not resubmit Pending or Unknown transactions.
+Your representative will coordinate with Payments/Support via
+authenticated channels to review affected cases.
+We apologize for the inaccurate update and will share our next
+progress update at <time/timezone>.
 ```
 
-Chỉ đưa tenant scope sau khi mapping và quyền chia sẻ được xác nhận. Không dùng mẫu chung cho nhiều customer nếu có dữ liệu riêng.
+Include tenant scope only once mapping and sharing rights verify. Never blast one template across customers if it holds private details.
 
-### 12.3. Khi customer đã hành động
+### 12.3. When Customers Have Already Acted
 
-Nếu khách hàng đã thông báo cho lãnh đạo, thay đổi vận hành hoặc xử lý giao dịch dựa trên bản cũ:
-- Hỏi rõ hành động nào đã xảy ra.
-- Xác định có cần đảo ngược hoặc hỗ trợ không.
-- Giao owner cho từng follow-up.
-- Cung cấp correction có thể chuyển tiếp.
-- Nêu mốc cập nhật và contact.
-- Ghi nhận feedback cho postmortem.
+If customers briefed executives, altered operations, or processed transactions from old copy:
+- Ask specifically what actions occurred.
+- Assess reversibility and needed assistance.
+- Assign owners to each follow-up.
+- Supply forwardable correction text.
+- Set update milestones and contacts.
+- Feed feedback into postmortems.
 
-Không yêu cầu khách hàng tự chịu trách nhiệm vì đã tin thông tin chính thức.
+Never shift blame onto customers for trusting official notices.
 
-## 13. Correction cho partner/API consumers
+## 13. Corrections for Partner/API Consumers
 
-Một sai sót về API, retry, replay hoặc event delivery có thể tạo tác động kỹ thuật dây chuyền.
+Faulty API, retry, replay, or event-delivery advice triggers technical cascades.
 
-### 13.1. Xác minh semantics trước khi correction
+### 13.1. Verify Semantics Before Correcting
 
 - Endpoint/API version.
-- HTTP status và error semantics.
+- HTTP status and error semantics.
 - Idempotency behavior.
-- Retry/backoff/rate limit.
-- Webhook ordering và delivery guarantee.
+- Retry/backoff/rate limits.
+- Webhook ordering and delivery guarantees.
 - Queue/backlog scope.
 - Partner tenant/credential scope.
 - Data consistency/reconciliation.
-- Version của technical advisory.
+- Technical advisory version.
 
-Không thay hướng dẫn retry chỉ dựa trên một mã lỗi hoặc giả định chung.
+Never alter retry advice solely from one error code or guess.
 
-### 13.2. Mẫu partner technical correction
+### 13.2. Partner Technical Correction Template
 
 ```text
 [PARTNER ADVISORY CORRECTION]
-Trong advisory <ID/version>, chúng tôi đã hướng dẫn retry các request
-có timeout. Hướng dẫn này không áp dụng cho request có outcome chưa rõ.
-Vui lòng tạm dừng retry/replay cho các reference chưa xác minh và
-thực hiện lookup theo quy trình <approved-reference>.
-Các request read-only và các request đã được xác nhận idempotent
-được xử lý theo semantics hiện hành trong tài liệu <version/link>.
+In advisory <ID/version>, we instructed retrying timed-out requests.
+That guidance does not apply to requests with unclear outcomes.
+Please pause retries/replays for unverified references and perform
+lookups per <approved-reference>.
+Read-only and confirmed idempotent requests continue following
+current semantics documented at <version/link>.
 Technical owner: <partner/API owner>
 Next update: <time/timezone>
 ```
 
-Không gửi credential, token hoặc dữ liệu partner khác trong advisory.
+Never include credentials, tokens, or other partners' data in advisories.
 
-### 13.3. Partner đã triển khai thay đổi dựa trên hướng dẫn cũ
+### 13.3. When Partners Changed Configs Based on Old Guidance
 
-Xác định:
-- Partner đã thay đổi config hay retry policy chưa?
-- Có backlog/duplicate phát sinh không?
-- Có cần rollback config?
-- Ai hỗ trợ kiểm tra?
-- Có thể dùng một advisory mới để các bên cùng đối chiếu không?
+Check:
+- Did partners adjust configs or retry policies?
+- Did backlogs or duplicates result?
+- Must configs roll back?
+- Who assists validation?
+- Should a fresh joint reconciliation advisory issue?
 
-Technical correction cần có owner và kênh escalation hai chiều.
+Technical corrections require owners and two-way escalation channels.
 
-## 14. Correction cho báo cáo sau sự cố
+## 14. Corrections for Post-Incident Reports
 
-Báo cáo sau sự cố có thể đã được tải xuống, dùng trong review nội bộ của khách hàng hoặc đưa vào hồ sơ audit. Sửa báo cáo cần quản lý version và recipient.
+Reports may already be downloaded, used in customer internal reviews, or archived for audits. Fixing them requires version and recipient tracking.
 
-### 14.1. Correction hay addendum?
+### 14.1. Correction vs. Addendum
 
-- Nếu con số ban đầu sai do nhầm request count với unique users: correction.
-- Nếu report ghi root cause chưa xác định, sau đó có kết luận mới: addendum.
-- Nếu report nêu tenant A nhưng thực tế là tenant B: correction và đánh giá disclosure/privacy.
-- Nếu action item đã hoàn thành sau ngày phát hành: addendum/status update, không sửa âm thầm lịch sử.
-- Nếu report chứa thông tin restricted gửi nhầm: xử lý disclosure incident theo policy, không chỉ phát bản mới.
+- Request counts misstated as unique users: correction.
+- Report left root cause unknown, later confirmed: addendum.
+- Report named Tenant A instead of Tenant B: correction plus disclosure/privacy review.
+- Action items completed after release: addendum/status update, never silent edits.
+- Report leaked restricted info: trigger disclosure incident per policy, not just re-sending.
 
-### 14.2. Mẫu report correction notice
+### 14.2. Report Correction Notice Template
 
 ```text
 [POST-INCIDENT REPORT CORRECTION]
 Report: <report ID>
 Previous version: <v1>
 Corrected version: <v2>
-Trong bản v1, số liệu <metric> được mô tả là <old statement>.
-Sau khi kiểm tra lại phương pháp đo, con số này thực tế là
-<correct statement and unit>. Số unique customers, nếu có,
-được báo cáo riêng theo dữ liệu đã xác minh.
-Các phần khác của báo cáo <không thay đổi / được liệt kê trong change log>.
-Vui lòng sử dụng bản v2 thay cho v1.
+In v1, metric <metric> was described as <old statement>.
+Upon re-checking measurement methodology, this figure actually
+represents <correct statement and unit>. Unique customers, where
+available, are reported separately from verified data.
+Other report sections <remain unchanged / are listed in change log>.
+Please replace v1 with v2.
 ```
 
-Nếu có recipients đã sử dụng số liệu cũ trong quyết định, chủ động đánh giá và thông báo cho họ.
+If recipients acted on wrong metrics, proactively assess and notify them.
 
-## 15. Ngôn ngữ correction: thẳng thắn, cụ thể và không phòng thủ
+## 15. Correction Language: Direct, Concrete, Non-Defensive
 
-Correction cần ngắn đủ để người nhận nhận ra thay đổi, nhưng đủ chi tiết để hành động đúng.
+Corrections should be concise enough to spot changes fast, yet detailed enough to drive safe actions.
 
-### 15.1. Cấu trúc câu
+### 15.1. Sentence Patterns
 
-- “Trong cập nhật lúc…, chúng tôi đã nói…”
-- “Thông tin đó chưa chính xác vì…”
-- “Thông tin đã xác minh hiện tại là…”
-- “Điều này áp dụng cho…”
-- “Nếu bạn đã…, hãy…”
-- “Đầu mối hỗ trợ là…”
-- “Thông tin tiếp theo sẽ có vào…”
+- "In our update at…, we stated…"
+- "That information was inaccurate because…"
+- "Current verified information is…"
+- "This applies to…"
+- "If you already…, please…"
+- "Support contact is…"
+- "Next update arrives at…"
 
-### 15.2. Cách diễn đạt nên tránh
+### 15.2. Phrasing to Avoid
 
-- “Có một chút nhầm lẫn.”
-- “Một số thông tin có thể chưa hoàn toàn chính xác.”
-- “Nếu bạn hiểu nhầm thì chúng tôi xin lỗi.”
-- “Thông tin đã được cập nhật.”
-- “Vui lòng tham khảo trang mới nhất.”
+- "There was a slight misunderstanding."
+- "Some information may not have been completely accurate."
+- "We apologize if you misunderstood."
+- "Information has been updated."
+- "Please check the latest page."
 
-Các câu này không xác định điều gì sai hoặc người nhận cần làm gì.
+None of these tell readers what broke or what to do.
 
-### 15.3. Nhận trách nhiệm về nội dung đã phát
+### 15.3. Own Published Copy
 
-Dùng ngôi chủ thể rõ ràng: “Chúng tôi đã công bố…”, “Thông tin này chưa chính xác…”, “Chúng tôi đính chính…”. Không đổ lỗi cho người nhận, Support agent hoặc “hệ thống tự động” như một cách né trách nhiệm.
+Use clear active ownership: "We published…", "This information was inaccurate…", "We are correcting…". Never blame recipients, Support agents, or "automated systems" to deflect responsibility.
 
-### 15.4. Xin lỗi đúng mức
+### 15.4. Proportional Apologies
 
-Khi thông tin sai gây ảnh hưởng, lời xin lỗi có thể phù hợp. Hãy đặt sau hoặc cùng với correction cụ thể, không thay thế hành động khắc phục.
+When wrong info causes disruption, apologize alongside concrete fixes rather than using apologies to skip corrective steps.
 
-## 16. Correction khi chưa có đủ facts mới
+## 16. Correcting Before Full Replacement Facts Exist
 
-Đôi khi biết bản cũ sai nhưng chưa biết kết luận đúng. Không nên đợi đến khi có toàn bộ root cause mới cảnh báo người nhận.
+Sometimes you know old copy is wrong before having complete final answers. Never wait for full root cause to warn recipients away from bad assumptions.
 
-### 16.1. Tạm thời rút lại claim
+### 16.1. Temporarily Retracting a Claim
 
-Ví dụ:
-- Bản cũ: “Không có giao dịch nào bị ảnh hưởng.”
-- Phát hiện mới: dữ liệu đối soát chưa đầy đủ.
-- Facts hiện tại: chưa thể xác nhận số giao dịch bị ảnh hưởng.
+Example:
+- Old copy: "No transactions were affected."
+- New finding: reconciliation coverage was incomplete.
+- Current facts: cannot yet confirm affected transaction counts.
 
-Thông điệp nên rút lại claim cũ và nói rõ phạm vi chưa biết. Không thay bằng con số ước đoán nếu chưa có phương pháp.
+Retract the old claim and state the unknown scope clearly. Never swap in unmethodical guesses.
 
-### 16.2. Mẫu correction chưa có kết luận thay thế
+### 16.2. Template When Final Facts Remain Open
 
 ```text
 [CORRECTION — INVESTIGATION CONTINUES]
-Trong cập nhật trước, chúng tôi đã nói chưa có giao dịch nào bị ảnh hưởng.
-Thông tin này hiện không còn đủ cơ sở vì quá trình đối soát chưa bao phủ
-toàn bộ các giao dịch trong phạm vi incident. Hiện chúng tôi chưa thể
-xác nhận số lượng hoặc trạng thái cuối cùng của tất cả giao dịch liên quan.
-Vui lòng không gửi lại yêu cầu có trạng thái Pending/Unknown.
-Chúng tôi sẽ cập nhật sau checkpoint đối soát tiếp theo vào <time/timezone>.
+In our prior update, we stated no transactions were affected.
+That statement is no longer supported because reconciliation has
+not yet covered all transactions within incident scope.
+We cannot yet confirm the count or final status of all related
+transactions. Please do not resubmit Pending/Unknown requests.
+We will update after our next reconciliation checkpoint at <time/timezone>.
 ```
 
-### 16.3. Không biến uncertainty thành im lặng
+### 16.3. Uncertainty Is Not Silence
 
-Có thể nói chưa biết, miễn là nói rõ điều chưa biết, lý do, biện pháp xác minh, owner và next update. Người nhận cần biết claim cũ không còn đáng tin.
+Saying you do not know is acceptable when explaining what is unknown, why, verification steps, owner, and next update. Recipients need to know the old claim no longer stands.
 
-## 17. Privacy, security, legal và contract trong correction
+## 17. Privacy, Security, Legal, and Contracts in Corrections
 
-Một correction có thể làm lộ thêm dữ liệu hoặc vô tình xác nhận một kết luận nhạy cảm. Việc sửa phải giữ đúng audience và quyền.
+A careless correction can leak additional data or confirm sensitive conclusions prematurely. Keep corrections bound to right audiences and permissions.
 
-### 17.1. Correction về disclosure sai
+### 17.1. Correcting Improper Disclosures
 
-Nếu thông tin restricted hoặc personal data đã được công bố nhầm:
-- Kích hoạt quy trình Security/Privacy/Legal incident theo policy.
-- Hạn chế access hoặc thu hồi link nếu có thể.
-- Xác định nội dung, recipient, thời gian và phạm vi.
-- Giữ audit trail.
-- Đánh giá nghĩa vụ thông báo.
-- Phát correction/notification theo authority.
-- Không tự kết luận rằng thu hồi link đã xóa bản người nhận tải.
+If restricted info or personal data went out by mistake:
+- Trigger Security/Privacy/Legal incident workflows per policy.
+- Restrict access or revoke links where possible.
+- Document exposed content, recipients, timing, and scope.
+- Preserve audit trails.
+- Assess notification duties.
+- Issue authorized corrections/notifications.
+- Never assume revoking links erased already-downloaded copies.
 
-### 17.2. Không lặp lại dữ liệu nhạy cảm trong correction công khai
+### 17.2. Never Repeat Sensitive Data in Public Corrections
 
-Khi sửa một post chứa PII, không trích lại PII trong correction. Dùng incident/report reference, mô tả loại thông tin ở mức phù hợp và hướng người bị ảnh hưởng tới kênh xác thực.
+When fixing a post that leaked PII, never quote the PII back in the correction. Reference incident/report IDs, describe data categories appropriately, and route affected parties to authenticated channels.
 
-### 17.3. Không công bố thêm security detail để chứng minh bản cũ sai
+### 17.3. Never Expose Security Details Just to Prove Old Copy Wrong
 
-Nếu một claim security sai, correction nên đưa kết luận được Security authority duyệt. Không công bố exploit path, indicator hoặc chi tiết điều tra chỉ để giải thích.
+When correcting a security statement, share conclusions cleared by Security authority—never exploit paths, indicators, or investigation internals merely as proof.
 
-### 17.4. Nghĩa vụ hợp đồng và notification
+### 17.4. Contractual and Statutory Notification Duties
 
-Account/Legal/Compliance owner xác định:
-- Ai phải được thông báo.
-- Thời hạn và kênh.
-- Nội dung tối thiểu.
-- Quyền nhận phụ lục.
-- Yêu cầu lưu giữ và xác nhận.
-- Có cần thông báo cơ quan hoặc bên thứ ba hay không.
+Account/Legal/Compliance owners confirm:
+- Who must be notified.
+- Deadlines and channels.
+- Minimum required content.
+- Appendix access rights.
+- Retention and acknowledgement rules.
+- Whether regulators or third parties require notice.
 
-Không dùng một status page correction để thay thế notification chuyên biệt nếu policy/hợp đồng yêu cầu kênh khác.
+Never treat a public status-page correction as fulfilling dedicated contractual/legal channel duties.
 
-## 18. Approval, ownership và RACI cho correction
+## 18. Approval, Ownership, and RACI for Corrections
 
-Correction cần owner rõ từ lúc phát hiện đến khi mọi kênh được reconcile.
+Corrections need clear ownership from discovery until every channel reconciles.
 
-### 18.1. Vai trò
+### 18.1. Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Incident Commander | Đánh giá incident state, ưu tiên và kích hoạt escalation. |
-| Fact owner/verifier | Xác minh claim đúng, scope, evidence và limitation. |
-| Comms Lead | Điều phối correction, message variants và consistency. |
-| Channel owner | Dừng/sửa/phát nội dung trên kênh của mình. |
-| Support Lead | Retire macro sai, brief agent và follow-up ticket. |
-| Account Lead | Xác định customer recipients, gửi correction và quản lý commitments. |
-| Partner/API owner | Xác minh semantics và gửi technical correction. |
-| Security/Privacy/Legal | Review các disclosure/obligation thuộc chuyên môn. |
-| Approver | Duyệt đúng authority và audience. |
-| Scribe/Audit owner | Lưu claim, evidence, version, approval, recipients và outcome. |
+| Incident Commander | Evaluates incident state, priority, escalations. |
+| Fact owner/verifier | Confirms accurate claims, scope, evidence, bounds. |
+| Comms Lead | Coordinates corrections, channel variants, consistency. |
+| Channel owner | Pauses/fixes/publishes copy on owned channels. |
+| Support Lead | Retires bad macros, briefs agents, follows up tickets. |
+| Account Lead | Maps customer recipients, sends corrections, manages pledges. |
+| Partner/API owner | Verifies semantics and sends technical corrections. |
+| Security/Privacy/Legal | Reviews specialist disclosure/obligation aspects. |
+| Approver | Approves matching authority and audience. |
+| Scribe/Audit owner | Logs claims, evidence, versions, approvals, recipients, outcomes. |
 
-### 18.2. RACI tham khảo
+### 18.2. Reference RACI
 
-R = thực hiện; A = chịu trách nhiệm cuối; C = tham vấn; I = được thông báo.
+R = Responsible; A = Accountable; C = Consulted; I = Informed.
 
-| Hoạt động | IC | Verifier | Comms | Channel owner | Support/Account | Approver | Scribe |
+| Activity | IC | Verifier | Comms | Channel owner | Support/Account | Approver | Scribe |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Đánh giá materiality | A | C | R | C | C | I | I |
-| Xác minh facts đúng | C | A/R | C | I | C | I | C |
-| Pause nội dung nguy hiểm | A | C | R | R | R | I | I |
-| Soạn correction | C | C | A/R | C | R theo audience | C | I |
-| Review privacy/security | I | C | C | I | C | A theo authority | I |
-| Publish/distribute | I | I | A | R | R theo channel | C/approve | I |
+| Assess materiality | A | C | R | C | C | I | I |
+| Verify accurate facts | C | A/R | C | I | C | I | C |
+| Pause unsafe content | A | C | R | R | R | I | I |
+| Draft correction | C | C | A/R | C | R per audience | C | I |
+| Review privacy/security | I | C | C | I | C | A per authority | I |
+| Publish/distribute | I | I | A | R | R per channel | C/approve | I |
 | Recipient follow-up | I | C | C | I | A/R | C | I |
 | Channel reconciliation | C | I | A | R | R | I | C |
-| Audit và postmortem | C | C | C | I | C | I | A/R |
+| Audit and postmortem | C | C | C | I | C | I | A/R |
 
-RACI là mẫu. Mỗi hoạt động thực tế phải có một A rõ ràng và authority phù hợp.
+RACI is a template; assign one explicit A with real authority per row in practice.
 
-### 18.3. Approval theo risk
+### 18.3. Risk-Scaled Approval
 
-Một correction nhỏ về timezone có thể theo editorial approval. Một correction về transaction retry, security, data exposure hoặc contractual impact cần specialist/authority phù hợp. Không để tốc độ trở thành lý do bỏ qua quyền phê duyệt đã quy định.
+Fixing a minor timezone slip may use editorial approval. Correcting transaction retry rules, security claims, data exposures, or contractual impacts demands specialist authority. Never let speed excuse bypassing defined approval gates.
 
-## 19. Version, audit và correction register
+## 19. Versioning, Audits, and Correction Registers
 
-Một correction cần liên kết được bản cũ, bản mới, nguồn facts và audience đã nhận.
+Every correction links old copy, new copy, fact sources, and recipients.
 
-### 19.1. Các trường cần lưu
+### 19.1. Fields to Capture
 
 - Correction ID.
 - Incident/report/message ID.
-- Previous version và corrected version.
-- Claim cũ.
-- Claim đúng.
+- Previous version and corrected version.
+- Old claim.
+- Accurate claim.
 - Reason/category.
 - Materiality/urgency.
-- Evidence/source và as-of.
+- Evidence/sources and `as_of`.
 - Fact owner/verifier.
-- Approver và approval time.
-- Audience/channel/recipient groups.
-- Pause/withdraw action.
-- Published/sent/delivered/acknowledged time.
+- Approver and approval timestamp.
+- Audiences/channels/recipient groups.
+- Pause/withdrawal actions.
+- Published/sent/delivered/acknowledged timestamps.
 - Recipient action impact.
 - Follow-up owner/status.
-- Change log và closure evidence.
+- Change log and closure evidence.
 
-### 19.2. Ví dụ correction register
+### 19.2. Correction Register Example
 
 ```yaml
 correction_id: COR-20260416-0042-01
@@ -779,356 +776,344 @@ state: IN_PROGRESS
 next_review_at: "2026-04-16T03:40:00Z"
 ```
 
-Mẫu minh họa; dùng schema và access control của tổ chức. Không để dữ liệu cá nhân trong register công khai.
+Illustrative model; adapt to organizational schemas and access controls. Never put personal data in public registers.
 
-### 19.3. Không ghi đè bản cũ
+### 19.3. Never Overwrite Old Versions
 
-Giữ bản cũ với nhãn superseded/corrected theo retention policy. Báo cáo audit cần cho biết người nhận đã có thể nhìn thấy version nào và correction được phát lúc nào.
+Keep old copy tagged superseded/corrected per retention rules. Audits must show which version recipients could see and when corrections went live.
 
-## 20. Đồng bộ đa kênh và kiểm tra hoàn tất
+## 20. Cross-Channel Sync and Completion Checks
 
-Correction không hoàn tất khi Comms bấm Publish. Cần xác minh từng kênh có bản đúng và recipient cần thiết đã được tiếp cận.
+Corrections do not finish when Comms clicks Publish. Verify every channel shows right copy and target recipients were reached.
 
-### 20.1. Channel reconciliation checklist
+### 20.1. Channel Reconciliation Checklist
 
-- Status page current message/history.
-- Help center/FAQ/workaround article.
-- Support macros, saved replies và agent brief.
-- Ticket/email đã gửi.
-- Account portal và account email.
-- Partner portal/API advisory.
-- Social/community post.
-- In-app banner/push.
+- Status page current post/history.
+- Help center/FAQ/workaround articles.
+- Support macros, saved replies, and agent briefs.
+- Sent tickets/emails.
+- Account portals and account emails.
+- Partner portals/API advisories.
+- Social/community posts.
+- In-app banners/pushes.
 - Scheduled notifications.
 - Localized pages/translations.
-- Downloaded report/attachment.
-- Internal runbook/incident brief.
+- Downloaded reports/attachments.
+- Internal runbooks/incident briefs.
 
-### 20.2. Phân biệt các trạng thái
+### 20.2. Separating Statuses
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| Drafted | Đã soạn correction. |
-| Verified | Facts đã được xác minh. |
-| Approved | Đúng version/audience đã duyệt. |
-| Published | Kênh xác nhận đã phát. |
-| Visible | Đã kiểm tra nội dung hiển thị. |
-| Delivered | Provider xác nhận delivery nếu có. |
-| Acknowledged | Owner/recipient xác nhận đã nhận. |
-| Actioned | Hành động cần thiết đã được thực hiện. |
-| Reconciled | Các kênh và recipients liên quan đã được đối chiếu. |
+| Drafted | Correction written. |
+| Verified | Facts verified. |
+| Approved | Version/audience approved. |
+| Published | Channel confirmed live. |
+| Visible | Live rendering checked. |
+| Delivered | Provider confirmed delivery if available. |
+| Acknowledged | Owner/recipient confirmed receipt. |
+| Actioned | Required action completed. |
+| Reconciled | Relevant channels and recipients checked. |
 
-Không gộp Published, Delivered, Acknowledged và Actioned thành một checkbox.
+Never collapse Published, Delivered, Acknowledged, and Actioned into one checkbox.
 
-### 20.3. Khi không thể xác nhận recipient đã đọc
+### 20.3. When Recipient Reading Cannot Be Confirmed
 
-Ghi rõ delivery/ack state. Với correction có rủi ro cao, dùng kênh follow-up phù hợp hoặc escalation theo policy. Không tuyên bố “mọi khách hàng đã được thông báo” nếu chỉ status page đã cập nhật.
+Record exact delivery/ack states. For high-risk corrections, use stronger follow-up channels or policy escalations. Never say "all customers notified" when only the status page updated.
 
-### 20.4. Correction closure criteria
+### 20.4. Correction Closure Criteria
 
-Có thể đóng correction khi:
-- Claim đúng đã được xác minh và duyệt.
-- Nội dung sai đã dừng/được đánh dấu.
-- Các kênh cần thiết đã phát bản mới.
-- Recipient follow-up theo risk đã hoàn tất hoặc được bàn giao.
-- Case phát sinh được xử lý/assign.
-- Audit/version evidence lưu đầy đủ.
-- Owner chấp nhận phần còn mở và next checkpoint.
+Close a correction when:
+- Accurate claims are verified and approved.
+- Inaccurate copy is halted/marked.
+- Required channels published updated copy.
+- Risk-matched recipient follow-up finished or handed off.
+- Resulting cases handled/assigned.
+- Audit/version evidence stored completely.
+- Owners accepted remaining items and next checkpoints.
 
-## 21. Bản dịch và correction đa ngôn ngữ
+## 21. Translations and Multilingual Corrections
 
-Correction có thể được phát bằng nhiều ngôn ngữ. Bản dịch sai có thể tiếp tục lan truyền ngay cả khi source đã đúng.
+Corrections often span multiple languages. Bad translations keep spreading misinformation even after source copy is fixed.
 
-### 21.1. Kiểm tra các yếu tố dễ đổi nghĩa
+### 21.1. High-Risk Translation Shifts
 
-- Phủ định: “không retry” không được thành “retry”.
-- Certainty: “có thể bị ảnh hưởng” không thành “đã bị ảnh hưởng”.
-- Scope: “Web APAC” không thành “toàn bộ APAC”.
-- Time: UTC/ICT và ngày tháng.
-- Obligation: “ước tính” không thành “cam kết”.
-- Status: “Monitoring” không thành “Resolved”.
-- Action: điều kiện dừng và eligibility.
+- Negation: "do not retry" must never become "retry."
+- Certainty: "may be affected" must not become "are affected."
+- Scope: "Web APAC" must not become "all APAC."
+- Time: UTC/ICT and calendar dates.
+- Obligation: "estimate" must not become "commitment."
+- Status: "Monitoring" must not become "Resolved."
+- Actions: stop conditions and eligibility.
 
-### 21.2. Dịch theo version
+### 21.2. Versioned Translations
 
-Mỗi locale cần:
+Every locale tracks:
 - Source message version.
 - Translation version.
 - Reviewer.
 - Approval.
-- Publish time.
-- Status hiện tại.
-- Link tới correction source.
+- Publish timestamp.
+- Current status.
+- Link to correction source.
 
-Khi source thay đổi, đánh giá mọi bản dịch liên quan. Không chỉ sửa ngôn ngữ mặc định.
+When source changes, audit all linked translations rather than fixing only the primary language.
 
-### 21.3. Mẫu ghi chú bản dịch
-
-```text
-Bản dịch này thay thế nội dung <version cũ> và phản ánh correction
-đã được xác minh tại <source reference>. Nếu bản dịch trước đã được
-chuyển tiếp, vui lòng sử dụng nội dung hiện tại và thông báo lại
-cho người nhận theo quy trình của nhóm.
-```
-
-## 22. Trường hợp correction đến sau khi người nhận đã ra quyết định
-
-Một correction có thể tới sau khi khách hàng đã thay đổi hoạt động, Support đã đóng case hoặc partner đã triển khai cấu hình.
-
-### 22.1. Quy trình hậu quả
-
-1. Xác định quyết định/hành động dựa trên thông tin cũ.
-2. Đánh giá tác động còn có thể đảo ngược không.
-3. Xác định người có thẩm quyền hỗ trợ hoặc remediation.
-4. Liên hệ recipient qua kênh phù hợp.
-5. Cung cấp facts đúng và lựa chọn đã được phê duyệt.
-6. Giao owner theo dõi từng case.
-7. Ghi kết quả và phản hồi.
-8. Escalate nếu có data, financial, security hoặc contractual impact.
-
-### 22.2. Không hứa bồi thường hoặc kết quả nghiệp vụ
-
-Support/Account có thể ghi nhận ảnh hưởng và chuyển đúng owner. Không tự hứa refund, credit, compensation hoặc outcome pháp lý khi chưa được authority phê duyệt.
-
-### 22.3. Mẫu follow-up cá nhân
+### 21.3. Translation Note Template
 
 ```text
-Chúng tôi liên hệ để đính chính thông tin đã gửi cho quý khách
-vào <date/time>. Hướng dẫn trước đó về <nội dung> chưa chính xác
-trong trường hợp <scope>. Vui lòng tạm dừng <action cũ> và thực hiện
-<action đã được phê duyệt> nếu áp dụng. Chúng tôi muốn xác minh
-liệu quý khách đã thực hiện thao tác theo hướng dẫn cũ hay chưa,
-để chuyển trường hợp tới nhóm phụ trách qua kênh an toàn.
-Đầu mối hỗ trợ: <verified contact>.
+This translation supersedes <old version> and reflects the verified
+correction at <source reference>. If the prior translation was forwarded,
+please apply the current text and notify recipients per team workflow.
 ```
 
-Không hỏi thông tin nhạy cảm trong email không bảo mật; chuyển lookup sang kênh xác thực.
+## 22. When Corrections Arrive After Recipients Acted
 
-## 23. Những phản mẫu cần tránh
+Corrections may arrive after buyers shifted operations, Support closed tickets, or partners deployed config changes.
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+### 22.1. Consequence Handling Workflow
+
+1. Identify decisions/actions taken on old info.
+2. Assess whether impacts remain reversible.
+3. Identify roles authorized for support or remediation.
+4. Contact recipients via appropriate channels.
+5. Share verified facts and approved options.
+6. Assign owners to track each case.
+7. Log outcomes and feedback.
+8. Escalate data, financial, security, or contractual impacts.
+
+### 22.2. Never Promise Compensation or Business Outcomes Unapproved
+
+Support/Account log impacts and route to proper owners. Never promise refunds, credits, compensation, or legal outcomes without authority sign-off.
+
+### 22.3. Personal Follow-Up Template
+
+```text
+We are reaching out to correct information sent to you on <date/time>.
+Our prior guidance regarding <topic> was inaccurate for <scope>.
+Please pause <old action> and follow <approved action> if applicable.
+We want to confirm whether you took steps under the old guidance so
+we can route your case to the right team via a secure channel.
+Support contact: <verified contact>.
+```
+
+Never ask for sensitive details in unencrypted email; move lookups to authenticated channels.
+
+## 23. Anti-Patterns to Avoid
+
+| Anti-pattern | Risk | Better practice |
 | --- | --- | --- |
-| Âm thầm sửa trang | Người đã đọc bản cũ không biết claim đã sai | Gắn correction và giữ history. |
-| Chỉ xin lỗi, không nêu điều đúng | Người nhận vẫn không biết phải làm gì | Nêu old claim, corrected fact và action. |
-| Đợi root cause hoàn tất mới sửa hướng dẫn nguy hiểm | Người nhận tiếp tục hành động sai | Pause/withdraw theo authority ngay, điều tra tiếp. |
-| Gọi mọi thay đổi là correction | Làm người nhận mất niềm tin vào update bình thường | Phân biệt correction/update/addendum. |
-| Correction dùng facts chưa xác minh | Tạo lỗi thứ hai | Verifier và evidence trước khi publish. |
-| Chỉ sửa status page | Support/Account/partner tiếp tục dùng bản cũ | Channel inventory và reconciliation. |
-| Không kiểm tra recipient đã hành động | Hậu quả thực tế không được xử lý | Action impact assessment và proactive follow-up. |
-| Đổ lỗi cho agent/khách hàng | Cản trở báo lỗi và học tập | Tập trung vào process, source và controls. |
-| Xóa message cũ | Mất audit và recipient context | Giữ history, đánh dấu superseded. |
-| Gửi correction quá rộng | Lộ dữ liệu hoặc gây nhiễu | Segment theo audience và recipient. |
-| Không sửa bản dịch | Người đọc ngôn ngữ khác vẫn nhận thông tin sai | Locale inventory và version control. |
-| Dùng “đã gửi” như “đã nhận” | Đánh giá sai mức reach | Theo dõi sent/delivered/ACK/actioned riêng. |
-| Hứa refund/credit để xoa dịu | Cam kết ngoài authority | Chuyển Account/Finance/Legal owner. |
-| Không theo dõi scheduled messages | Nội dung sai vẫn được gửi sau correction | Kiểm tra queue và hủy bản cũ. |
+| Silently editing pages | Readers of old copy never know it broke | Tag corrections and preserve history. |
+| Apologizing without giving accurate facts | Recipients still do not know what to do | State old claim, corrected fact, and actions. |
+| Waiting for full RCA to fix dangerous guidance | Users keep taking harmful actions | Pause/withdraw per authority immediately, investigate alongside. |
+| Calling every update a correction | Erodes trust in normal updates | Separate correction/update/addendum. |
+| Issuing corrections with unverified facts | Causes a second error | Verifiers and evidence before publishing. |
+| Fixing only the status page | Support/Account/partners keep old copy | Full channel inventory and reconciliation. |
+| Ignoring whether recipients acted | Real harm goes unaddressed | Action impact checks and proactive follow-up. |
+| Blaming agents/customers | Chills reporting and learning | Focus on processes, sources, and controls. |
+| Deleting old messages | Breaks audits and context | Retain history, mark superseded. |
+| Blasting corrections too broadly | Leaks data or causes noise | Segment by audience and recipients. |
+| Ignoring translations | Other-language readers stay misinformed | Locale inventory and version control. |
+| Treating "sent" as "received" | Misjudges reach | Track sent/delivered/ACK/actioned separately. |
+| Promising refunds/credits to appease | Unauthorized pledges | Route to Account/Finance/Legal owners. |
+| Forgetting scheduled messages | Old wrong copy fires post-correction | Check queues and cancel old jobs. |
 
-## 24. Đo chất lượng correction
+## 24. Measuring Correction Quality
 
-Không chỉ đo thời gian sửa nội dung. Cần biết người nhận có được tiếp cận thông tin đúng, có dừng hành động nguy hiểm và các kênh có thực sự nhất quán không.
+Fixing text fast is insufficient. Track whether recipients got accurate info, halted dangerous actions, and all channels aligned.
 
-| Chỉ số | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Watchouts |
 | --- | --- | --- |
-| **Time to detect** | Thời gian từ lúc claim sai xuất hiện tới khi được phát hiện | Xem theo loại claim và mức rủi ro. |
-| **Time to contain** | Thời gian tới khi nội dung nguy hiểm được pause/withdraw | Không chờ correction hoàn chỉnh nếu cần stop. |
-| **Time to correct** | Thời gian từ xác minh tới correction được phát | Đọc cùng approval và risk. |
-| **Recipient reach** | Tỷ lệ recipient mục tiêu được tiếp cận | Phân biệt sent, delivered, acknowledged. |
-| **Channel reconciliation coverage** | Tỷ lệ kênh liên quan được đối chiếu | Include macro, email, translation, scheduled content. |
-| **Action follow-up coverage** | Tỷ lệ case đã hành động dựa trên bản cũ được đánh giá | Không chỉ đo public view. |
-| **Repeat correction rate** | Correction lại vì bản sửa cũng sai | Gợi ý vấn đề verification hoặc review. |
-| **Stale content exposure** | Người dùng/agent còn thấy bản cũ | Theo dõi saved replies, cache và attachment. |
-| **Customer comprehension** | Người nhận hiểu điều gì thay đổi và phải làm gì | Feedback và ticket sampling. |
-| **Audit completeness** | Evidence, approval, version, recipients và outcome có đủ | Kiểm tra sample correction. |
+| **Time to detect** | Gap from flawed claim appearing to detection | Segment by claim type and risk. |
+| **Time to contain** | Time until dangerous copy pauses/withdraws | Don't wait for full correction copy when stops are needed. |
+| **Time to correct** | Time from verification to correction release | Read alongside approval and risk. |
+| **Recipient reach** | Share of target recipients reached | Separate sent, delivered, acknowledged. |
+| **Channel reconciliation coverage** | Share of related channels checked | Include macros, emails, translations, scheduled sends. |
+| **Action follow-up coverage** | Share of cases that acted evaluated | Don't measure public views alone. |
+| **Repeat correction rate** | Corrections needing re-correction | Signals verification or review gaps. |
+| **Stale content exposure** | Users/agents still seeing old copy | Audit saved replies, caches, attachments. |
+| **Customer comprehension** | Recipients grasp what changed and next steps | Feedback and ticket samples. |
+| **Audit completeness** | Evidence, approvals, versions, recipients, outcomes logged | Sample correction records. |
 
-### 24.1. Không tạo KPI khuyến khích giấu lỗi
+### 24.1. Never Incentivize Hiding Errors
 
-Nếu nhóm bị phạt vì correction count cao, họ có thể tránh đính chính. Nên đánh giá:
-- Tốc độ phát hiện và containment.
-- Chất lượng evidence.
-- Tỷ lệ reach.
-- Tác động được giảm.
-- Mức minh bạch.
-- Học tập và giảm tái diễn.
+Penalizing high correction counts discourages fixing errors. Measure instead:
+- Detection and containment speed.
+- Evidence quality.
+- Reach rates.
+- Mitigated impact.
+- Transparency.
+- Learning and reduced recurrence.
 
-### 24.2. Câu hỏi postmortem không đổ lỗi
+### 24.2. Blameless Postmortems
 
-- Claim sai bắt nguồn từ nguồn dữ liệu nào?
-- Vì sao review không phát hiện?
-- Scope/tenant mapping có rõ?
-- Có ai dùng chat hypothesis như fact?
-- Macro/email cũ có cơ chế retire không?
-- Ai biết correction cần phát và lúc nào?
-- Recipient mapping có đầy đủ?
-- Có kênh nào không có owner?
-- Bản dịch hoặc scheduled message có bị bỏ sót?
-- Người nhận đã hành động ra sao?
-- Công cụ có lưu version và evidence?
-- Fast path có đủ authority nhưng vẫn audit được không?
+- Which data source produced the wrong claim?
+- Why did reviews miss it?
+- Were scope/tenant mappings clear?
+- Did someone treat bridge hypotheses as facts?
+- Did old macros/emails have retirement mechanisms?
+- Who knew a correction was needed and when?
+- Was recipient mapping complete?
+- Did any channel lack an owner?
+- Were translations or scheduled messages missed?
+- How did recipients act on the old info?
+- Did tools capture versions and evidence?
+- Did fast paths retain proper authority and audits?
 
-Action item cần owner, due date và acceptance criteria. Ví dụ: thêm source/version vào macro, tạo cảnh báo khi ETA source cũ, hoặc tự động sinh channel inventory từ incident record.
+Action items need owners, due dates, and acceptance criteria—such as adding source/version tags to macros, alerting on aged ETA sources, or auto-generating channel inventories from incident records.
 
-## 25. Checklist xử lý correction
+## 25. Correction Handling Checklist
 
-**Khi phát hiện thông tin sai:**
+**When inaccurate info is discovered:**
 
-- [ ] Lưu bản cũ, message ID/version và thời điểm phát.
-- [ ] Xác định claim nào sai hoặc gây hiểu nhầm.
-- [ ] Đánh giá materiality và urgency.
-- [ ] Nếu có nguy cơ, pause/withdraw nội dung theo quyền.
-- [ ] Báo IC/Comms và specialist liên quan.
+- [ ] Preserve old copy, message ID/version, and publish time.
+- [ ] Identify which claims are wrong or misleading.
+- [ ] Assess materiality and urgency.
+- [ ] Pause/withdraw risky copy under authority.
+- [ ] Notify IC/Comms and relevant specialists.
 
-**Trước khi soạn correction:**
+**Before drafting the correction:**
 
-- [ ] Facts đúng có source và verifier.
-- [ ] Scope/timezone/as-of rõ.
-- [ ] Fact, inference, hypothesis và unknown được phân biệt.
-- [ ] Audience, channels và recipient groups được xác định.
-- [ ] Đánh giá người nhận có thể đã hành động.
-- [ ] Required action và support path được duyệt.
-- [ ] Privacy/security/contract boundary được giữ.
+- [ ] Accurate facts backed by sources and verifiers.
+- [ ] Scope/timezone/`as_of` clear.
+- [ ] Facts, inferences, hypotheses, and unknowns separated.
+- [ ] Audiences, channels, and recipient groups mapped.
+- [ ] Assessed whether recipients already acted.
+- [ ] Required actions and support paths approved.
+- [ ] Privacy/security/contract bounds upheld.
 
-**Trước khi phát:**
+**Before publishing:**
 
-- [ ] Nêu rõ nội dung cũ và thông tin đúng.
-- [ ] Giải thích tác động nếu cần.
-- [ ] Ngôn ngữ thẳng thắn, không đổ lỗi.
-- [ ] Approval đúng authority/version/audience.
-- [ ] Status page, Support, Account, partner và translations được phân công.
-- [ ] Scheduled messages và macros cũ đã được xử lý.
-- [ ] Recipient list và kênh phân phối được kiểm tra.
+- [ ] Clearly contrasts old wording and accurate info.
+- [ ] Explains impact where needed.
+- [ ] Direct, blameless wording.
+- [ ] Approval matches authority/version/audience.
+- [ ] Status page, Support, Account, partners, translations assigned.
+- [ ] Scheduled messages and old macros cleared.
+- [ ] Recipient lists and channels verified.
 
-**Sau khi phát:**
+**After publishing:**
 
-- [ ] Publish/visibility/delivery evidence được lưu.
-- [ ] Support/Account/Partner ACK.
-- [ ] Kênh cũ được đánh dấu superseded hoặc withdrawn.
-- [ ] Người đã hành động được follow-up theo risk.
-- [ ] Case có owner và next update.
-- [ ] Correction register/audit hoàn chỉnh.
-- [ ] Postmortem/action items được tạo khi cần.
+- [ ] Publish/visibility/delivery evidence logged.
+- [ ] Support/Account/Partners ACKed.
+- [ ] Old channels marked superseded or withdrawn.
+- [ ] Recipients who acted followed up per risk.
+- [ ] Open cases have owners and next updates.
+- [ ] Correction register/audits complete.
+- [ ] Postmortem/action items created as needed.
 
-## 26. Bài tập thực hành và gợi ý đáp án
+## 26. Practice Exercises and Suggested Answers
 
-### Bài tập A — Sai scope phục hồi
+### Exercise A — Wrong Recovery Scope
 
-Status page nói “Checkout toàn APAC đã phục hồi”. Sau đó phát hiện Web đã phục hồi nhưng Mobile còn lỗi.
+Status page says "Checkout recovered across all APAC." Later Web proves recovered while Mobile still fails.
 
-**Yêu cầu:** Viết correction 3–5 câu.
+**Task:** Write a 3–5 sentence correction.
 
-*Gợi ý đáp án:* Nêu rõ câu trước quá rộng; Web APAC đã phục hồi trong scope kiểm tra; Mobile APAC vẫn đang được xác minh; hướng dẫn phù hợp và next update. Giữ history của update cũ.
+*Suggested answer:* State explicitly the prior phrasing was too broad; Web APAC recovered in tested scope; Mobile APAC remains under verification; add appropriate guidance and next update. Keep prior update in history.
 
-### Bài tập B — Sai hướng dẫn retry
+### Exercise B — Wrong Retry Guidance
 
-Support macro khuyên retry mọi timeout. Payments phát hiện một số request có thể đã commit.
+Support macro advised retrying all timeouts. Payments discovers some requests may have committed.
 
-**Yêu cầu:** Nêu hành động trong vài phút đầu và correction.
+**Task:** First-few-minutes actions and correction.
 
-*Gợi ý đáp án:* Pause macro, báo IC/Payments/Support Lead, phát delta không retry Pending/Unknown, xác định ticket đã nhận guidance cũ, follow-up qua secure channel và lưu audit. Không chờ root cause.
+*Suggested answer:* Pause macro, alert IC/Payments/Support Lead, send delta forbidding retries on Pending/Unknown, identify tickets given old guidance, follow up via secure channels, and log audit. Do not wait for root cause.
 
-### Bài tập C — Sai số liệu impact
+### Exercise C — Wrong Impact Metric
 
-Báo cáo ghi 5.000 khách hàng bị ảnh hưởng nhưng thực tế là 5.000 failed requests, chưa có unique customer count.
+Report states 5,000 affected customers when it was actually 5,000 failed requests lacking unique customer counts.
 
-**Yêu cầu:** Chọn correction hay addendum và viết câu đúng.
+**Task:** Choose correction vs. addendum and draft accurate copy.
 
-*Gợi ý đáp án:* Correction vì đơn vị đo sai. Nêu 5.000 failed requests trong scope/time window; unique customers chưa xác định hoặc đang đối chiếu. Phát version mới tới recipients đã nhận report.
+*Suggested answer:* Correction because measurement units were wrong. State 5,000 failed requests within scope/window; unique customers remain undetermined or under reconciliation. Send new version to report recipients.
 
-### Bài tập D — ETA là target nội bộ
+### Exercise D — ETA Was an Internal Target
 
-Account Manager gửi khách hàng “dịch vụ sẽ phục hồi trước 15:00”. Sau đó phát hiện 15:00 là target của nhóm kỹ thuật, không phải ETA được duyệt.
+Account Manager sent "service will recover before 15:00." Turns out 15:00 was an engineering target, not an approved ETA.
 
-**Yêu cầu:** Viết correction và xác định owner.
+**Task:** Write correction and identify owners.
 
-*Gợi ý đáp án:* Account Lead/Comms phối hợp verifier xác định trạng thái; correction nêu mốc trước là target nội bộ chưa được xác nhận làm ETA; công bố forecast/no reliable ETA đúng evidence và next update. Không tự hứa mốc thay thế.
+*Suggested answer:* Account Lead/Comms align with verifiers on current state; correction notes the prior clock was an unconfirmed internal target rather than an approved ETA; publish evidence-backed forecast or no reliable ETA plus next update. Never promise arbitrary replacement times.
 
-### Bài tập E — Sai tenant recipient
+### Exercise E — Wrong Tenant Recipient
 
-Một báo cáo customer-confidential của Tenant A được gửi cho contact Tenant B.
+Tenant A's customer-confidential report went to Tenant B's contact.
 
-**Yêu cầu:** Xử lý như thế nào?
+**Task:** How to handle?
 
-*Gợi ý đáp án:* Kích hoạt Security/Privacy/Legal process theo policy; xác định recipients, access và nội dung; thu hồi link nếu có thể nhưng giữ audit; đánh giá notification obligations; phát correction/notification theo authority. Không chỉ gửi email “ignore previous”.
+*Suggested answer:* Trigger Security/Privacy/Legal process per policy; verify recipients, access, and content; revoke links if possible while keeping audit; assess notification duties; issue authorized corrections/notifications. Never just email "ignore previous."
 
-### Bài tập F — Bản dịch đảo nghĩa
+### Exercise F — Mistranslation Flips Meaning
 
-Bản tiếng Anh ghi “Do not resubmit if status is unknown”; bản dịch tiếng Việt lại ghi “Hãy gửi lại nếu chưa rõ trạng thái”.
+English says "Do not resubmit if status is unknown"; Vietnamese translation said "Resubmit if status is unclear."
 
-**Yêu cầu:** Xác định mức độ và hành động.
+**Task:** Determine severity and actions.
 
-*Gợi ý đáp án:* High/Critical tùy transaction risk. Pause bản dịch, sửa mọi kênh/locale, thông báo Support và recipients đã nhận, đánh giá ai đã retry, chuyển Payments lookup và giữ translation version history.
+*Suggested answer:* High/Critical depending on transaction risk. Pause translation, fix across all channels/locales, notify Support and recipients, check who retried, route to Payments lookups, and preserve translation version history.
 
-### Bài tập G — Root cause bị khẳng định quá sớm
+### Exercise G — Root Cause Stated Prematurely
 
-Public report v1 khẳng định deployment X là root cause. Điều tra mới cho thấy chỉ có correlation, chưa xác định cơ chế.
+Public report v1 states deployment X was root cause. Further investigation shows correlation only, mechanism unproven.
 
-**Yêu cầu:** Chọn correction hay addendum và diễn đạt.
+**Task:** Choose correction vs. addendum and phrasing.
 
-*Gợi ý đáp án:* Correction vì kết luận cũ vượt evidence. Rút lại claim root cause; nói deployment đang được đánh giá như một hypothesis/contributing factor; nêu điều chưa biết và lịch cập nhật. Giữ v1 và phát corrected version.
+*Suggested answer:* Correction because prior conclusion exceeded evidence. Retract root-cause claim; state deployment is being evaluated as a hypothesis/contributing factor; state unknowns and update schedule. Keep v1 and publish corrected version.
 
-### Bài tập H — Diễn tập end-to-end
+### Exercise H — End-to-End Drill
 
-Chia nhóm thành IC, Fact Verifier, Comms Lead, Support Lead, Account Lead, Partner Owner, Security/Privacy Reviewer, Approver, Publisher và Scribe. Người hướng dẫn đưa các lượt:
+Assign IC, Fact Verifier, Comms Lead, Support Lead, Account Lead, Partner Owner, Security/Privacy Reviewer, Approver, Publisher, and Scribe. Facilitator injects:
 
-1. Status page công bố “Checkout Resolved”.
-2. Mobile vẫn lỗi ở một region.
-3. Support macro khuyên retry khi timeout.
-4. Payments xác nhận một số transaction có thể đã commit.
-5. Account Manager đã gửi ETA nội bộ như cam kết.
-6. Một customer report dùng request count thành customer count.
-7. Bản dịch đảo nghĩa một điều kiện dừng.
-8. Email correction đã soạn nhưng recipient list thiếu một enterprise contact.
-9. Status page đã sửa nhưng scheduled email cũ vẫn pending.
-10. Partner đã bật retry theo advisory cũ.
-11. Root cause report cần rút lại một claim.
-12. Correction đã phát nhưng một số recipients chưa ACK.
+1. Status page posts "Checkout Resolved."
+2. Mobile still fails in one region.
+3. Support macro advises retry on timeout.
+4. Payments confirms some transactions may have committed.
+5. Account Manager sent internal ETA as commitment.
+6. Customer report cites request count as customer count.
+7. Translation inverts a stop condition.
+8. Correction email drafted yet missing one enterprise contact.
+9. Status page fixed while old scheduled email sits pending.
+10. Partner enabled retries from old advisory.
+11. Root cause report needs a claim retracted.
+12. Correction sent yet some recipients have not ACKed.
 
-Nhóm phải:
-- Phân loại correction/update/addendum/withdrawal.
-- Chấm materiality và urgency.
-- Pause nội dung nguy hiểm.
-- Xác minh facts, scope và evidence.
-- Map channels/recipients và hành động đã xảy ra.
-- Viết correction theo từng audience.
-- Review/approve đúng quyền.
-- Phát, kiểm tra visibility/delivery/ACK.
-- Xử lý case, partner config và scheduled message.
-- Lưu audit và action item postmortem.
+Team classifies correction/update/addendum/withdrawal; scores materiality/urgency; pauses unsafe copy; verifies facts/scope/evidence; maps channels/recipients and prior actions; tailors corrections per audience; secures authorized approvals; publishes and verifies visibility/delivery/ACKs; fixes open cases, partner configs, and scheduled sends; and logs audit and postmortem items.
 
-**Tiêu chí đánh giá:** Người nhận được cảnh báo kịp thời; correction nói rõ old/new fact; không tạo thêm claim chưa xác minh; kênh cũ được xử lý; recipients có thể đã hành động được follow-up; quyền dữ liệu được giữ; audit đầy đủ.
+**Evaluation criteria:** Recipients warned promptly; corrections contrast old vs. new facts; zero fresh unverified claims; stale channels cleaned; acting recipients followed up; data protections held; audit complete.
 
-### Bài tập I — Thiết kế correction register
+### Exercise I — Designing a Correction Register
 
-Tạo một register giả định cho một incident có 4 correction trên status page, 2 macro, 3 account emails và 1 partner advisory.
+Build a mock register for an incident with 4 status page corrections, 2 macros, 3 account emails, and 1 partner advisory.
 
-**Yêu cầu:** Ghi old/new version, claim, evidence, materiality, approver, recipient group, delivery/ACK, action impact và closure criteria.
+**Task:** Track old/new versions, claims, evidence, materiality, approvers, recipient groups, delivery/ACKs, action impact, and closure criteria.
 
-*Gợi ý đáp án:* Mỗi correction có ID riêng hoặc liên kết cùng incident; không gộp các audience khác nhau thành một trạng thái chung. Kênh nào chưa ACK phải giữ trạng thái pending và có owner.
+*Suggested answer:* Each correction carries its own ID or linked incident record; never lump distinct audiences into one shared status. Any un-ACKed channel stays pending with an assigned owner.
 
-## 27. Câu hỏi ôn tập
+## 27. Review Questions
 
-1. Correction khác update, addendum, clarification, withdrawal và retraction thế nào?
-2. Những trigger nào cho thấy một claim đã công bố cần correction?
-3. Materiality được đánh giá dựa trên những yếu tố nào?
-4. Vì sao một lỗi nhỏ nhưng lan rộng vẫn có thể trọng yếu?
-5. Khi nào cần pause nội dung trước khi có correction đầy đủ?
-6. Làm thế nào xác minh facts đúng và giới hạn evidence?
-7. Claim ledger giúp kiểm soát điều gì?
-8. Vì sao phải đánh giá người nhận đã hành động dựa trên thông tin cũ?
-9. Một correction tốt cần những thành phần nào?
-10. Vì sao không nên chỉ xin lỗi hoặc âm thầm sửa trang?
-11. Quy trình correction end-to-end gồm những bước nào?
-12. Các kênh nào cần kiểm tra ngoài status page?
-13. Support Lead cần làm gì khi macro sai đã được dùng?
-14. Account Manager xử lý thế nào khi customer đã nhận ETA sai?
-15. Partner/API correction cần kiểm tra semantics nào?
-16. Khi nào report cần correction thay vì addendum?
-17. Những rủi ro privacy/security/legal nào cần xem xét?
-18. RACI và authority giúp ngăn lỗi correction như thế nào?
-19. Correction register cần lưu trường nào?
-20. Sent, Delivered, Acknowledged, Actioned và Reconciled khác nhau thế nào?
-21. Bản dịch có thể làm thay đổi điều kiện hoặc certainty ra sao?
-22. Khi nào cần proactive follow-up tới recipient?
-23. Chỉ số nào đo correction có hiệu quả?
-24. Postmortem không đổ lỗi cần tìm nguyên nhân hệ thống nào trong quá trình phát hiện và sửa thông tin sai?
+1. How does a correction differ from an update, addendum, clarification, withdrawal, and retraction?
+2. Which triggers show a published claim needs correction?
+3. What factors determine materiality?
+4. Why can a small error that spreads widely still be material?
+5. When must unsafe copy be paused before full correction copy is ready?
+6. How do you verify accurate facts and evidence bounds?
+7. What does a claim ledger help control?
+8. Why evaluate whether recipients acted on old information?
+9. What components make a strong correction?
+10. Why avoid merely apologizing or silently editing pages?
+11. What steps make up the end-to-end correction workflow?
+12. Which channels beyond the status page must be inspected?
+13. What must the Support Lead do when a flawed macro was used?
+14. How do Account Managers handle customers who got a wrong ETA?
+15. Which semantics must partner/API corrections verify?
+16. When does a report need a correction instead of an addendum?
+17. What privacy/security/legal risks apply to corrections?
+18. How do RACI and authority prevent mistakes during corrections?
+19. Which fields belong in a correction register?
+20. How do Sent, Delivered, Acknowledged, Actioned, and Reconciled differ?
+21. How can translations alter conditions or certainty?
+22. When is proactive recipient follow-up required?
+23. Which metrics evaluate correction effectiveness?
+24. What systemic flaws should blameless postmortems inspect when wrong info goes out and gets fixed?
 
-**Kết quả mong đợi:** Người học có thể **xử lý đính chính khi thông tin đã công bố không còn chính xác** bằng cách phát hiện và phân loại sai lệch, xác minh facts, đánh giá mức độ và hậu quả, dừng nội dung có rủi ro, soạn correction rõ ràng cho từng audience, tiếp cận người đã nhận bản cũ, đồng bộ mọi kênh và giữ audit trail. Quy trình correction giúp người nhận có cơ sở hành động đúng, giảm tác động của thông tin sai và cải thiện năng lực truyền thông trong các incident tiếp theo.
+**Expected outcome:** Learners can **handle corrections when published information is no longer accurate** by spotting and classifying discrepancies, verifying facts, scoring severity and consequences, pausing risky copy, drafting clear audience-fit corrections, reaching prior recipients, synchronizing all channels, and keeping complete audits. Solid correction practices help recipients act safely, limit harm from bad info, and harden communications across future incidents.

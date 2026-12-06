@@ -1,33 +1,33 @@
-# Đánh giá ảnh hưởng chiến lược sinh khóa đến hiệu năng ghi trong JPA
+# Evaluating the Impact of Key Generation Strategies on Write Performance in JPA
 
-Trong ứng dụng Java Persistence API (JPA), mọi entity cần có một **identity** để persistence context phân biệt đối tượng và để database duy trì khóa chính, khóa ngoại cùng các ràng buộc liên quan. Các chiến lược sinh khóa như `IDENTITY`, `SEQUENCE`, `TABLE`, `AUTO` và `UUID` không chỉ khác nhau ở cách nhận một giá trị ID. Chúng còn tác động đến **thời điểm thực hiện INSERT, số lần trao đổi với database, khả năng JDBC batching, lock contention, kích thước index, cách cascade lưu graph và hiệu năng khi ghi đồng thời**.
+In a Java Persistence API (JPA) application, every entity needs an **identity** so the persistence context can distinguish objects and the database can enforce primary keys, foreign keys, and related constraints. Key generation strategies such as `IDENTITY`, `SEQUENCE`, `TABLE`, `AUTO`, and `UUID` differ in more than just how an ID value is obtained. They also affect **when `INSERT` executes, database round-trip counts, JDBC batching capability, lock contention, index size, how cascades persist graphs, and concurrent write performance**.
 
-Ví dụ, cùng lưu 10.000 Orders:
+For example, when saving 10,000 Orders:
 
-- Nếu provider cần thực hiện từng `INSERT` để nhận ID do cột `IDENTITY` tạo ra, nó có thể khó gom nhiều INSERT vào cùng một JDBC batch.
-- Nếu ID được cấp trước qua database sequence với cơ chế pooling, provider có thể gom nhiều entity INSERT theo SQL shape.
-- Nếu sử dụng bảng phát số và mỗi ID cần cập nhật một row trong bảng generator, row đó có thể trở thành điểm tranh chấp giữa nhiều workers.
-- Nếu dùng UUID sinh tại ứng dụng, có thể bỏ bước xin ID từ DB, nhưng dạng khóa ngẫu nhiên có thể ảnh hưởng độ phân mảnh và kích thước B-tree indexes tùy DB/storage engine.
-- Nếu chọn `AUTO`, provider có quyền quyết định chiến lược tùy dialect và phiên bản; hiệu năng có thể thay đổi khi nâng thư viện hoặc đổi database.
+- If the provider must execute each `INSERT` individually to receive an ID produced by an `IDENTITY` column, it may struggle to combine multiple `INSERT`s into the same JDBC batch.
+- If IDs are preallocated through a database sequence with pooling, the provider can group multiple entity `INSERT`s sharing the same SQL shape.
+- If a generator table is used and each ID requires updating a row in the generator table, that row can become a contention hotspot across workers.
+- If application-generated UUIDs are used, the DB ID-request step can be skipped, yet random key patterns may affect B-tree index fragmentation and size depending on DB/storage engine.
+- If `AUTO` is chosen, the provider decides the strategy by dialect and version; performance may change when upgrading libraries or switching databases.
 
-Không có chiến lược nào **luôn nhanh nhất** cho mọi workload. Bài học thuộc chương **Hiệu năng** của chủ đề **Data Persistence Relational Access ORM JPA**, tập trung vào cách đánh giá chiến lược sinh khóa theo workload thực, provider thực, database thực và yêu cầu về concurrency, tính đúng dữ liệu.
+No strategy is **always fastest** for every workload. This lesson belongs to the **Performance** chapter of the **Data Persistence Relational Access ORM JPA** topic, focusing on how to evaluate key generation strategies against real workloads, real providers, real databases, concurrency requirements, and data correctness.
 
-Mục tiêu sau bài học:
+Goals after this lesson:
 
-1. Hiểu `@Id`, `@GeneratedValue` và từng `GenerationType` thực sự quyết định điều gì.
-2. Phân biệt **cấp giá trị ID** với **INSERT, flush và commit**.
-3. Hiểu vì sao thời điểm có ID ảnh hưởng JDBC insert batching và cách lưu quan hệ cha–con.
-4. Biết vai trò `@SequenceGenerator(allocationSize)` và generator pooling, cũng như các rủi ro cấu hình không khớp sequence.
-5. Nhận ra lock hotspot của `TABLE` generator và các tác động index locality của integer/UUID keys.
-6. Thiết kế benchmark công bằng: SQL round trips, throughput, p95/p99 latency, lock waits, batch utilization, CPU, memory và index size.
-7. Đưa ra lựa chọn có điều kiện cho PostgreSQL, MySQL, SQL Server, Oracle hoặc những database khác.
-8. Tránh nhầm ID được cấp với transaction đã commit và không dùng ID kỹ thuật làm số thứ tự nghiệp vụ bắt buộc liên tục.
+1. Understand what `@Id`, `@GeneratedValue`, and each `GenerationType` actually control.
+2. Distinguish **ID assignment** from **`INSERT`, `flush`, and `commit`**.
+3. Understand why the timing of ID availability affects JDBC insert batching and persisting parent–child relationships.
+4. Know the role of `@SequenceGenerator(allocationSize)` and generator pooling, as well as sequence-mismatch configuration risks.
+5. Recognize `TABLE` generator lock hotspots and index locality effects of integer vs. UUID keys.
+6. Design fair benchmarks: SQL round trips, throughput, p95/p99 latency, lock waits, batch utilization, CPU, memory, and index size.
+7. Make conditional choices for PostgreSQL, MySQL, SQL Server, Oracle, or other databases.
+8. Avoid confusing an allocated ID with a committed transaction, and avoid using technical IDs as strictly gapless business sequence numbers.
 
 ---
 
-## 1. Vì sao sinh khóa là một yếu tố của hiệu năng ghi?
+## 1. Why Is Key Generation a Factor in Write Performance?
 
-Giả sử service tạo một Order:
+Suppose a service creates an Order:
 
 ```java
 PurchaseOrder order = new PurchaseOrder(...);
@@ -37,49 +37,49 @@ em.persist(order);
 em.flush();
 ```
 
-Provider cần bảo đảm mỗi entity persistent có identity phù hợp. Nhưng **trình tự nhận identity** khác nhau theo strategy:
+The provider must ensure every persistent entity has a valid identity. However, the **sequence for obtaining identity** varies by strategy:
 
 ```text
-Chiến lược A: ID từ INSERT
-Application -> INSERT -> Database cấp ID -> Provider đọc ID
+Strategy A: ID from INSERT
+Application -> INSERT -> Database assigns ID -> Provider reads ID
 
-Chiến lược B: ID từ SEQUENCE
-Application -> NEXT VALUE -> Provider có ID
-            -> INSERT (có thể batch)
+Strategy B: ID from SEQUENCE
+Application -> NEXT VALUE -> Provider has ID
+            -> INSERT (batchable)
 
-Chiến lược C: ID từ APP
-Application tạo UUID/ID
-            -> INSERT (có thể batch)
+Strategy C: ID from APP
+Application creates UUID/ID
+            -> INSERT (batchable)
 
-Chiến lược D: ID từ bảng phát số
-Application -> khóa/đọc/cập nhật generator row -> Provider có ID
+Strategy D: ID from generator table
+Application -> lock/read/update generator row -> Provider has ID
             -> INSERT
 ```
 
-Mỗi mũi tên trao đổi với database có thể là một network round trip hoặc một phần của statement/batch. Provider, driver và database có thể tối ưu các bước khác nhau; sơ đồ chỉ thể hiện cơ chế cơ bản.
+Each arrow talking to the database can represent a network round trip or part of a statement/batch. Providers, drivers, and databases can optimize different steps; the diagram shows only the fundamental mechanism.
 
-### 1.1. ID generation không chỉ là một hàm tạo số
+### 1.1. ID Generation Is More Than a Number-Generating Function
 
-Ảnh hưởng gián tiếp thường lớn hơn chi phí tạo một số:
+Indirect effects often outweigh the cost of generating a number:
 
-- Provider có thể phải `INSERT` sớm để biết ID.
-- JDBC statement có thể phải lấy `getGeneratedKeys()`.
-- Nhiều entity INSERT không thể gom trong cùng batch theo cách provider mong muốn.
-- Một global generator row có thể phải lock khi nhiều transactions cùng cấp ID.
-- Primary key type ảnh hưởng FK width và secondary index storage.
-- Random-key insertion có thể ảnh hưởng B-tree page splits/cache locality.
-- Phải đợi keys để gắn quan hệ cha–con hoặc ghi outbox.
-- Các generator caches/blocks có thể gây khoảng trống trong dãy số khi rollback/restart.
+- The provider may have to `INSERT` early just to know the ID.
+- The JDBC statement may need `getGeneratedKeys()`.
+- Multiple entity `INSERT`s may fail to group into the same batch as desired.
+- A global generator row may lock while concurrent transactions allocate IDs.
+- Primary key type affects FK width and secondary index storage.
+- Random-key insertions can affect B-tree page splits/cache locality.
+- Having to wait for keys to wire parent–child relationships or write outbox rows.
+- Generator caches/blocks can leave numeric gaps on rollback/restart.
 
-### 1.2. Đánh giá phải bao gồm tính đúng
+### 1.2. Evaluation Must Include Correctness
 
-Một ID generator không được phép sinh duplicate ID. Một chiến lược nhanh nhưng làm mất uniqueness, xung đột cluster IDs hoặc tạo sai FK không phải lựa chọn hợp lệ.
+An ID generator must never produce duplicate IDs. A fast strategy that breaks uniqueness, collides across cluster IDs, or produces invalid FKs is not a valid option.
 
 ---
 
-## 2. Phân biệt entity ID và business identifier
+## 2. Distinguishing Entity ID from Business Identifier
 
-Một Order có thể có hai trường:
+An Order can carry two fields:
 
 ```java
 @Id
@@ -89,36 +89,36 @@ private Long id;
 private String orderNumber;
 ```
 
-`id` là **technical primary key**, dùng cho identity của entity và relationships. `orderNumber` là **business identifier**, có thể được hiển thị cho khách hàng và cần những quy tắc như duy nhất trong tenant, có tiền tố năm hoặc phải dễ đọc.
+`id` is the **technical primary key**, used for entity identity and relationships. `orderNumber` is a **business identifier**, potentially displayed to customers and governed by rules such as tenant-wide uniqueness, year prefixes, or human readability.
 
-### 2.1. Technical ID không nhất thiết liên tục
+### 2.1. Technical IDs Need Not Be Contiguous
 
-Database sequences, identity counters và UUIDs có thể tạo **gaps** vì rollback, restart, cache loss hoặc transactions cạnh tranh. Gaps thường không phải lỗi.
+Database sequences, identity counters, and UUIDs can create **gaps** due to rollbacks, restarts, cache loss, or competing transactions. Gaps are generally not bugs.
 
-### 2.2. Không dùng ID gap để suy luận transaction nào thất bại
+### 2.2. Do Not Use ID Gaps to Infer Failed Transactions
 
-Một sequence có thể đã cấp ID nhưng transaction rollback; số đó không được hoàn lại. Một ID có giá trị không có nghĩa row đã commit.
+A sequence may allocate an ID before a transaction rolls back; that number is not returned. Having an ID value does not mean the row committed.
 
-### 2.3. Nếu nghiệp vụ cần số hóa đơn theo quy định riêng
+### 2.3. When Business Rules Require Regulated Invoice Numbers
 
-Một yêu cầu “số hóa đơn không được trùng, có quy tắc phân bổ/ghi nhận chính thức” cần giải pháp nghiệp vụ, ledger và kiểm soát concurrency riêng. Không mặc định `@GeneratedValue` bảo đảm dãy không thiếu số.
+A requirement for "non-duplicate invoice numbers following official allocation/auditing rules" needs dedicated business logic, ledgers, and concurrency controls. Never assume `@GeneratedValue` guarantees gapless numbering.
 
-### 2.4. Surrogate key và unique business key có thể cùng tồn tại
+### 2.4. Surrogate Keys and Unique Business Keys Can Coexist
 
-Thiết kế thường rõ ràng:
+A usually clean design:
 
 ```sql
 PRIMARY KEY (id),
 UNIQUE (tenant_id, order_number)
 ```
 
-Chọn ID để tối ưu quan hệ và lưu trữ, đồng thời dùng unique constraint riêng để bảo vệ business identity.
+Pick `id` to optimize relationships and storage, while using a separate unique constraint to protect business identity.
 
 ---
 
-## 3. Tổng quan GenerationType chuẩn JPA
+## 3. Overview of Standard JPA GenerationTypes
 
-Các chiến lược thường gặp:
+Common strategies:
 
 ```java
 GenerationType.IDENTITY
@@ -128,23 +128,23 @@ GenerationType.AUTO
 GenerationType.UUID
 ```
 
-`GenerationType.UUID` là lựa chọn được chuẩn hóa từ **Jakarta Persistence 3.1**; nếu codebase dùng JPA 2.x hoặc Jakarta Persistence 3.0, enum này không nhất thiết có. Phải xác nhận API version và provider hỗ trợ trước khi áp dụng.
+`GenerationType.UUID` was standardized in **Jakarta Persistence 3.1**; if a codebase uses JPA 2.x or Jakarta Persistence 3.0, this enum value may not exist. Verify API version and provider support before applying it.
 
-| Strategy | Nguồn ID chính | ID thường biết trước INSERT? | Điều cần đánh giá |
+| Strategy | Primary ID Source | ID Usually Known Before INSERT? | What to Evaluate |
 |---|---|---|---|
-| `IDENTITY` | Cột identity/auto-increment của DB | Thường không | INSERT sớm, generated keys, batching |
-| `SEQUENCE` | Database sequence | Thường có | NEXTVAL calls, allocation/pooling |
-| `TABLE` | Generator table mô phỏng sequence | Thường có sau thao tác generator | Contention, row locks, extra DML |
-| `AUTO` | Provider/dialect quyết định | Không cố định | Portability, cấu hình, nâng version |
-| `UUID` | Generator UUID theo provider/spec | Thường có thể trước INSERT | App/DB generation, key size, index locality |
+| `IDENTITY` | DB identity/auto-increment column | Usually no | Early INSERT, generated keys, batching |
+| `SEQUENCE` | Database sequence | Usually yes | `NEXTVAL` calls, allocation/pooling |
+| `TABLE` | Generator table simulating sequence | Usually yes after generator op | Contention, row locks, extra DML |
+| `AUTO` | Provider/dialect decides | Not fixed | Portability, config, version upgrades |
+| `UUID` | Provider/spec UUID generator | Often possible before INSERT | App/DB generation, key size, index locality |
 
-“Thường” ở cột thời điểm là mô tả hành vi phổ biến, **không phải cam kết về SQL timing cho mọi JPA implementation**.
+"Usually" in the timing column describes common behavior, **not a SQL timing guarantee for every JPA implementation**.
 
 ---
 
-## 4. @Id và @GeneratedValue
+## 4. @Id and @GeneratedValue
 
-Một entity đơn giản:
+A simple entity:
 
 ```java
 import jakarta.persistence.*;
@@ -166,29 +166,29 @@ public class PurchaseOrder {
 }
 ```
 
-`@Id` xác định identifier mapping; `@GeneratedValue` chỉ định chiến lược sinh giá trị với provider.
+`@Id` defines the identifier mapping; `@GeneratedValue` tells the provider the value generation strategy.
 
-### 4.1. GeneratedValue không đồng nghĩa database trigger
+### 4.1. GeneratedValue Does Not Equal a Database Trigger
 
-Một số strategies cần database tạo ID tại INSERT; các strategies khác có thể lấy giá trị trước INSERT qua sequence/table hoặc provider generator. Không nên hiểu mọi `@GeneratedValue` đều là một SQL trigger.
+Some strategies rely on the database assigning the ID at `INSERT`; others fetch values beforehand via a sequence/table or provider generator. Do not think of every `@GeneratedValue` as a SQL trigger.
 
-### 4.2. Primitive và wrapper ID
+### 4.2. Primitive vs. Wrapper IDs
 
-Một entity mới thường có `Long id == null` khi chưa cấp ID, trong khi `long id` có default `0`. Wrapper dễ phân biệt new/assigned state hơn trong nhiều designs, nhưng cần hiểu `isNew` semantics của repository/provider và codebase.
+A new entity usually has `Long id == null` before assignment, whereas `long id` defaults to `0`. Wrapper types make distinguishing new/assigned state easier in many designs, though you still need to check repository/provider and codebase `isNew` semantics.
 
-### 4.3. Không set generated ID thủ công tùy tiện
+### 4.3. Do Not Manually Assign Generated IDs Arbitrarily
 
-Nếu entity dùng provider-generated identity, tự gán một ID arbitrary có thể khiến provider coi entity là detached hoặc xử lý persist/merge khác dự kiến. Nếu muốn application-assigned IDs, thiết kế strategy và new-entity detection rõ.
+If an entity uses provider-generated identity, manually setting an arbitrary ID can cause the provider to view the entity as detached or handle `persist`/`merge` unexpectedly. If application-assigned IDs are desired, design the strategy and new-entity detection explicitly.
 
-### 4.4. ID phải ổn định sau khi cấp
+### 4.4. IDs Must Stay Immutable Once Assigned
 
-Primary key không nên được business code sửa khi entity đã managed/persistent. Relationships, equality và persistence context identity phụ thuộc giá trị này.
+Primary keys must not be mutated by business code once an entity is managed/persistent. Relationships, equality, and persistence-context identity depend on them.
 
 ---
 
-## 5. IDENTITY hoạt động như thế nào?
+## 5. How Does IDENTITY Work?
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -202,7 +202,7 @@ public class IdentityOrder {
 }
 ```
 
-Database có cột identity:
+Database has an identity column:
 
 ```sql
 CREATE TABLE identity_order (
@@ -211,11 +211,11 @@ CREATE TABLE identity_order (
 );
 ```
 
-SQL trên theo một dialect hỗ trợ syntax tương ứng, chẳng hạn PostgreSQL; MySQL thường dùng `AUTO_INCREMENT` và SQL Server có cú pháp `IDENTITY` riêng.
+The SQL above uses a supporting dialect syntax such as PostgreSQL; MySQL commonly uses `AUTO_INCREMENT` and SQL Server has its own `IDENTITY` syntax.
 
-### 5.1. ID do INSERT tạo
+### 5.1. ID Created by INSERT
 
-Một flow thường gặp:
+A typical flow:
 
 ```text
 em.persist(order)
@@ -225,48 +225,48 @@ INSERT INTO identity_order (order_number)
 VALUES (?)
     |
     v
-DB sinh ID (ví dụ 10421)
+DB generates ID (e.g., 10421)
     |
     v
-Provider nhận generated key
+Provider receives generated key
     |
     v
 order.id = 10421
 ```
 
-Provider có thể thực hiện INSERT sớm khi cần generated key. Điều này làm thời điểm SQL khác với sequence/app-assigned IDs vốn có thể biết ID trước.
+The provider may execute the `INSERT` early when it needs the generated key. That gives it different SQL timing compared to sequence/app-assigned IDs whose values can be known earlier.
 
-### 5.2. Vì sao ảnh hưởng batching?
+### 5.2. Why Does This Affect Batching?
 
-Đối với một ORM như Hibernate, identity-generated IDs thường hạn chế hoặc vô hiệu hóa JDBC INSERT batching cho các entity tương ứng, do provider phải lấy ID cho từng INSERT để quản lý identity và cascade. Đây là **hành vi triển khai phổ biến cần kiểm tra theo provider/version**, không phải mệnh đề rằng mọi JDBC driver hoặc mọi database tuyệt đối không thể batch INSERT có generated keys.
+In an ORM such as Hibernate, identity-generated IDs commonly limit or disable JDBC `INSERT` batching for those entities, because the provider needs each `INSERT`'s ID to manage identity and cascades. This is **common implementation behavior to verify per provider/version**, not a claim that no JDBC driver or database can ever batch `INSERT`s with generated keys.
 
 ### 5.3. JDBC `getGeneratedKeys()`
 
-JDBC có cơ chế nhận generated keys từ INSERT, nhưng chi phí/thời điểm nhận keys phụ thuộc driver và database. Có driver hỗ trợ multi-row INSERT và RETURNING/generated-key retrieval tốt hơn; ORM có dùng được chúng cho entity identity hay không là câu hỏi khác.
+JDBC provides a mechanism to retrieve generated keys from `INSERT`, yet the cost and timing depend on driver and database. Some drivers handle multi-row `INSERT` and `RETURNING`/generated-key retrieval better; whether an ORM leverages them for entity identity is a separate question.
 
-### 5.4. Ưu điểm
+### 5.4. Advantages
 
-- Đơn giản, tự nhiên trên DB có auto-increment/identity.
-- Database quản lý uniqueness của ID.
-- Không cần cấu hình sequence name/allocation cho entity ở phía JPA.
-- Có thể phù hợp workload ghi ít hoặc vừa, đặc biệt khi database không có native sequences.
+- Simple and natural on DBs with auto-increment/identity.
+- Database enforces ID uniqueness.
+- No sequence name/allocation configuration needed in JPA entity mappings.
+- Can suit low-to-moderate write workloads, especially when the database lacks native sequences.
 
-### 5.5. Chi phí tiềm ẩn
+### 5.5. Potential Costs
 
-- Nhiều INSERT round trips khi ghi hàng loạt.
-- Ít khả năng gom inserts cùng SQL shape trong một JDBC batch trên một số ORM.
-- Phải nhận generated keys trước khi provider xử lý một số references.
-- Khó tận dụng write-behind toàn diện cho những entities cần identity ngay.
+- Many `INSERT` round trips during bulk writes.
+- Less ability to group `INSERT`s sharing the same SQL shape into one JDBC batch in some ORMs.
+- Must retrieve generated keys before the provider resolves certain references.
+- Hard to leverage full write-behind for entities requiring immediate identity.
 
-### 5.6. Đừng suy ra IDENTITY luôn kém
+### 5.6. Do Not Conclude IDENTITY Is Always Poor
 
-Nếu workload chỉ tạo một entity mỗi request, network thấp, business logic/I/O khác chiếm đa số, chênh lệch batching có thể không đáng kể. Khi database/driver/provider có tối ưu đặc biệt, kết quả thực nghiệm có thể khác kỳ vọng.
+If a workload creates one entity per request, network latency is low, and other business logic/I/O dominates, batching differences may be negligible. When a database/driver/provider has special optimizations, empirical results may also defy expectations.
 
 ---
 
-## 6. SEQUENCE hoạt động như thế nào?
+## 6. How Does SEQUENCE Work?
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -288,41 +288,41 @@ public class SequenceOrder {
 }
 ```
 
-Giả sử database hỗ trợ native sequence. JPA provider có thể lấy ID qua sequence trước khi INSERT.
+Assume the database supports native sequences. The JPA provider can obtain the ID via the sequence before `INSERT`.
 
-### 6.1. Luồng cơ bản
+### 6.1. Basic Flow
 
 ```text
-Provider cần ID
+Provider needs ID
      |
      v
-NEXT VALUE / NEXTVAL từ database sequence
+NEXT VALUE / NEXTVAL from database sequence
      |
      v
-Provider biết entity.id
+Provider knows entity.id
      |
      v
-Xếp INSERT vào batch/action queue
+Queue INSERT in batch/action queue
      |
      v
-Flush/commit -> INSERT theo chiến lược batching
+Flush/commit -> INSERT per batching strategy
 ```
 
-### 6.2. Tại sao sequence thường thuận lợi cho batching?
+### 6.2. Why Are Sequences Often Favorable for Batching?
 
-Vì provider biết ID trước INSERT, nó có thể đưa nhiều entity INSERT có cùng SQL shape vào JDBC batch. Việc lấy ID và việc gửi INSERT được tách thành hai giai đoạn.
+Because the provider knows IDs before `INSERT`, it can add multiple entity `INSERT`s sharing the same SQL shape into a JDBC batch. Fetching IDs and sending `INSERT`s are separated into two stages.
 
-### 6.3. Một sequence call cho mỗi ID vẫn tốn chi phí
+### 6.3. One Sequence Call per ID Still Costs Overhead
 
-Nếu generator gọi DB để lấy NEXTVAL cho từng entity, 10.000 entities có thể cần khoảng 10.000 bước cấp ID, chưa kể INSERT. Do đó `allocationSize` và provider optimizer đáng xem xét.
+If the generator hits the DB for `NEXTVAL` on every entity, 10,000 entities can take ~10,000 ID-fetch steps, excluding `INSERT`s. Hence `allocationSize` and provider optimizers merit evaluation.
 
-### 6.4. SEQUENCE không phổ biến như nhau trên mọi DB
+### 6.4. SEQUENCE Is Not Equally Ubiquitous Across All DBs
 
-PostgreSQL và Oracle có native sequences. Một số database/versions khác có cơ chế tương đương nhưng syntax và driver semantics khác nhau. MySQL thông thường dùng auto-increment và không có native sequence object theo cách PostgreSQL hỗ trợ, vì vậy lựa chọn SEQUENCE cần kiểm tra dialect/provider.
+PostgreSQL and Oracle have native sequences. Some other databases/versions have comparable features with differing syntax and driver semantics. MySQL traditionally relies on auto-increment and lacks PostgreSQL-style native sequence objects, so picking `SEQUENCE` requires checking dialect/provider support.
 
 ---
 
-## 7. @SequenceGenerator và allocationSize
+## 7. @SequenceGenerator and allocationSize
 
 Annotation:
 
@@ -335,56 +335,56 @@ Annotation:
 )
 ```
 
-`allocationSize` mô tả số giá trị ID được cấp trong một nhóm allocation theo generator semantics. Giá trị mặc định của JPA `@SequenceGenerator` là **50**, nhưng không nên suy rằng mọi provider có cùng optimizer algorithm.
+`allocationSize` describes how many ID values are allocated per group under generator semantics. JPA's default `@SequenceGenerator` value is **50**, yet do not assume every provider uses the identical optimizer algorithm.
 
-### 7.1. Ý nghĩa khi pooling
+### 7.1. Meaning When Pooling
 
-Nếu provider sử dụng allocation/pooling, nó có thể nhận một giá trị sequence từ DB để cấp **nhiều ID trong memory** thay vì thực hiện một database round trip cho mỗi ID.
+When a provider uses allocation/pooling, it can fetch one sequence value from the DB to hand out **multiple IDs in memory** rather than making one DB round trip per ID.
 
-Một cách hình dung:
+One way to visualize it:
 
 ```text
-Nhận block cho khoảng ID 1001..1050
+Acquire block for range 1001..1050
     -> Order A = 1001
     -> Order B = 1002
     -> ...
     -> Order Z = 1050
 
-Hết block -> xin block mới
+Block exhausted -> fetch next block
 ```
 
-Sơ đồ chỉ mô tả ý tưởng. Các optimizers như pooled, pooled-lo hoặc hi/lo có cách tính boundary khác nhau, phụ thuộc implementation.
+This diagram illustrates only the concept. Optimizers like `pooled`, `pooled-lo`, or `hi/lo` compute boundaries differently depending on implementation.
 
-### 7.2. Hiệu năng cải thiện ở đâu?
+### 7.2. Where Does Performance Improve?
 
-Giảm số round trips dành cho ID allocation. Đồng thời ID vẫn có thể được biết trước INSERT, giúp provider tiếp tục gom JDBC batches.
+It cuts round trips spent on ID allocation. Meanwhile IDs remain known before `INSERT`, enabling the provider to keep batching JDBC `INSERT`s.
 
-### 7.3. allocationSize không đồng nghĩa batch_size
+### 7.3. allocationSize Does Not Equal batch_size
 
-Hai thông số giải quyết hai vấn đề:
+These two parameters solve two distinct issues:
 
-- **`allocationSize`**: provider xin/cấp một nhóm ID như thế nào.
-- **JDBC `batch_size`**: provider gửi bao nhiêu SQL executions chung một batch.
+- **`allocationSize`**: how the provider requests/allocates a block of IDs.
+- **JDBC `batch_size`**: how many SQL executions the provider groups into one batch.
 
-Tăng allocationSize không tự bật JDBC batching; bật JDBC batching không tự tối ưu sequence allocation.
+Increasing `allocationSize` does not enable JDBC batching; enabling JDBC batching does not optimize sequence allocation.
 
 ### 7.4. allocationSize=1
 
-Thông thường không khai thác pooling nhiều ID mỗi sequence fetch. Có thể dễ kiểm soát khi migration legacy sequence, nhưng tăng số lần liên hệ DB dưới workload ghi lớn.
+Typically forgoes pooling multiple IDs per sequence fetch. This can be easier to manage when migrating legacy sequences, yet increases DB calls under heavy write loads.
 
-### 7.5. allocationSize lớn
+### 7.5. Large allocationSize
 
-Giảm allocation round trips trong nhiều implementations nhưng có thể gây **lãng phí các ID chưa dùng** khi app instance restart/crash và có thể khiến gaps lớn hơn. Với surrogate ID, gaps thường chấp nhận được.
+Reduces allocation round trips in many implementations, yet can **waste unused IDs** when app instances restart/crash and can widen gaps. For surrogate IDs, gaps are normally acceptable.
 
-### 7.6. Không coi allocationSize là “số row được ghi mỗi lần”
+### 7.6. Do Not Treat allocationSize as "Rows Written per Batch"
 
-Nếu `allocationSize = 50` và chỉ persist 1 entity, provider không nhất thiết INSERT 50 rows. Nó chỉ có thể dành trước **khả năng cấp IDs**.
+If `allocationSize = 50` and only 1 entity is persisted, the provider does not insert 50 rows. It merely reserves **capacity to hand out IDs**.
 
 ---
 
-## 8. Phân biệt JPA allocationSize và database SEQUENCE CACHE
+## 8. Distinguishing JPA allocationSize from Database SEQUENCE CACHE
 
-Database sequence có thể có cấu hình:
+A database sequence can be configured as:
 
 ```sql
 CREATE SEQUENCE order_id_seq
@@ -393,61 +393,61 @@ CREATE SEQUENCE order_id_seq
     CACHE 100;
 ```
 
-Đây là **DDL minh họa** cho một cấu hình cần được khớp với optimizer JPA/provider; không phải câu lệnh bắt buộc cho mọi `@SequenceGenerator`.
+This is **illustrative DDL** for a configuration matched to a JPA/provider optimizer; it is not mandatory syntax for every `@SequenceGenerator`.
 
-Có ít nhất hai cơ chế liên quan nhưng khác nhau:
+There are at least two related but distinct mechanisms:
 
-1. Provider-level ID allocation/pooling: provider giữ một block IDs cho application.
-2. Database sequence cache: DB cache sequence metadata/values để giảm I/O nội bộ của sequence implementation.
+1. Provider-level ID allocation/pooling: the provider holds a block of IDs in the application.
+2. Database sequence cache: the DB caches sequence metadata/values internally to cut internal I/O in the sequence implementation.
 
-### 8.1. `CACHE 100` không có nghĩa Hibernate nhận 100 IDs mỗi NEXTVAL
+### 8.1. `CACHE 100` Does Not Mean Hibernate Receives 100 IDs per NEXTVAL
 
-Database cache có thể làm NEXTVAL nhanh hơn bên trong DB, nhưng không nhất thiết giảm số lần application gửi NEXTVAL. Muốn giảm network calls phải xem provider allocation optimizer.
+Database caching can make `NEXTVAL` faster inside the DB, yet does not reduce how often the application sends `NEXTVAL`. To cut network calls, check the provider allocation optimizer.
 
-### 8.2. `INCREMENT BY` phải tương thích optimizer
+### 8.2. `INCREMENT BY` Must Match the Optimizer
 
-Một số Hibernate pooled optimizers yêu cầu database sequence increment phù hợp với allocationSize, ví dụ 50. Nếu JPA config allocationSize=50 nhưng database sequence thực tế increment=1 trong một chiến lược cần increment 50, provider có thể báo mismatch khi startup hoặc có nguy cơ cấp ID sai khi cấu hình không được kiểm soát.
+Some Hibernate pooled optimizers require the DB sequence increment to match `allocationSize`, e.g., 50. If JPA configures `allocationSize=50` while the DB sequence actually increments by 1 under a strategy expecting 50, the provider may fail a startup check or risk issuing colliding IDs if misconfigured unchecked.
 
-**Không áp dụng “set increment=50” như quy tắc portable cho mọi provider.** Cần đọc provider/version generator algorithm và khớp DDL/metadata. Một số generator patterns dùng hi/lo hoặc pooling khác.
+**Never apply "set increment=50" as a universal portable rule across all providers.** Read your provider/version's generator algorithm and match DDL/metadata accordingly. Some generator patterns use hi/lo or different pooling math.
 
-### 8.3. Nhiều application nodes
+### 8.3. Multiple Application Nodes
 
-Nếu nhiều instances cùng lấy IDs, generator algorithm phải tránh overlap các blocks. Dùng native sequence đúng cấu hình là một cách thuận lợi. Tự viết cache block trong Java mà không khóa nguồn cấp đúng dễ tạo duplicate IDs giữa nodes.
+If multiple instances allocate IDs concurrently, the generator algorithm must prevent block overlaps. Properly configured native sequences handle this cleanly. Hand-rolling an in-memory Java block cache without proper backing locks easily produces duplicate IDs across nodes.
 
-### 8.4. Sequence gaps sau restart
+### 8.4. Sequence Gaps After Restarts
 
-Database cache loss và provider local allocation loss có thể gây gaps, ngay cả khi transaction rollback hoặc application chưa persist hết block. Không biến sequence ID thành business number bắt buộc liên tục.
+Database cache drops and provider local allocation drops can leave gaps even when transactions roll back or apps crash before exhausting a block. Never turn a sequence ID into a contiguous-by-law business number.
 
 ---
 
-## 9. Ví dụ so sánh SEQUENCE allocationSize=1 và 50
+## 9. Example Comparing SEQUENCE allocationSize=1 vs. 50
 
-Giả sử provider có một cơ chế pooling thích hợp và ghi 5.000 Orders.
+Assume the provider uses a compatible pooling mechanism and writes 5,000 Orders.
 
-| Thành phần | allocationSize=1 | allocationSize=50 |
+| Component | `allocationSize=1` | `allocationSize=50` |
 |---|---|---|
-| Số ID cần dùng | 5.000 | 5.000 |
-| Số lần cấp qua DB | Có thể gần 5.000 | Có thể gần 100 |
-| INSERT rows | Vẫn 5.000 | Vẫn 5.000 |
-| Khả năng batch INSERT | Phụ thuộc config/provider | Phụ thuộc config/provider |
-| Gaps khi restart | Thường ít hơn | Có thể nhiều hơn |
-| Phụ thuộc generator config | Có | Có; phải khớp DDL/optimizer |
+| IDs needed | 5,000 | 5,000 |
+| DB allocation calls | Potentially near 5,000 | Potentially near 100 |
+| `INSERT` rows | Still 5,000 | Still 5,000 |
+| `INSERT` batching ability | Config/provider dependent | Config/provider dependent |
+| Gaps on restart | Usually fewer | Potentially larger |
+| Generator config sensitivity | Yes | Yes; must match DDL/optimizer |
 
-Đây là **phép tính lý thuyết** cho một optimizer cấp đúng 50 ID mỗi lần, không phải số đo benchmark và không phải behavior được JPA đảm bảo cho mọi implementation.
+This is a **theoretical calculation** for an optimizer allocating 50 IDs per call—not measured benchmark data and not behavior guaranteed by JPA across every implementation.
 
-### 9.1. Nút cổ chai có thể chuyển vị trí
+### 9.1. Bottlenecks Can Shift
 
-Khi sequence calls giảm, giới hạn throughput có thể chuyển sang JDBC INSERT batching, disk WAL, index contention, FK checks hoặc transaction commit latency.
+Once sequence calls drop, the throughput limiter may shift to JDBC `INSERT` batching, disk WAL, index contention, FK checks, or transaction commit latency.
 
-### 9.2. Đo cả SQL và network
+### 9.2. Measure Both SQL and Network
 
-Một provider có thể gửi NEXTVAL qua một lệnh riêng hoặc dùng cách cấp ID khác. SQL logs, statement counters và driver instrumentation giúp xác định thực tế, không đoán từ tên annotation.
+A provider may emit `NEXTVAL` via a separate statement or allocate IDs differently. SQL logs, statement counters, and driver instrumentation reveal what happens rather than guessing from annotation names.
 
 ---
 
-## 10. TABLE generator hoạt động như thế nào?
+## 10. How Does the TABLE Generator Work?
 
-`TABLE` sử dụng một table để lưu các giá trị phát số và mô phỏng một nguồn identity.
+`TABLE` uses a table to store sequence values and simulate an identity source.
 
 ```java
 @Entity
@@ -470,7 +470,7 @@ public class TableOrder {
 }
 ```
 
-Bảng minh họa:
+Illustrative table:
 
 ```sql
 CREATE TABLE id_generator (
@@ -479,7 +479,7 @@ CREATE TABLE id_generator (
 );
 ```
 
-Có thể có row:
+Containing rows such as:
 
 ```text
 generator_name | next_id
@@ -487,9 +487,9 @@ order          | 10001
 invoice        | 50001
 ```
 
-### 10.1. Cấp ID qua cập nhật bảng
+### 10.1. Allocating IDs via Table Updates
 
-Một provider có thể thực hiện logic tương tự:
+A provider may run logic akin to:
 
 ```text
 BEGIN generator operation
@@ -498,27 +498,27 @@ BEGIN generator operation
 COMMIT generator operation
 ```
 
-Chi tiết locking, transactions và SQL strategy phụ thuộc provider/dialect. Không coi ví dụ này là SQL template chung cho mọi TABLE generator.
+Exact locking, transactions, and SQL strategy depend on provider/dialect. Do not treat this snippet as a universal SQL template for all `TABLE` generators.
 
-### 10.2. Điểm tranh chấp
+### 10.2. Contention Hotspot
 
-Nếu nhiều workers cùng muốn cấp Order IDs, các operations có thể tranh chấp cùng row `generator_name='order'`. Trong workload ghi đồng thời, lock waits có thể lớn hơn chi phí đơn giản của lấy số.
+If many concurrent workers request Order IDs, operations contend on the same `generator_name='order'` row. Under concurrent writes, lock waits can dominate the simple cost of computing an integer.
 
-### 10.3. allocationSize có thể giúp nhưng không xóa contention
+### 10.3. `allocationSize` Helps Yet Does Not Remove Contention
 
-Pooling nhiều IDs mỗi generator operation giảm số lần lock/update row, nhưng vẫn có shared generator state và DML overhead.
+Pooling multiple IDs per generator update reduces how often the row is locked/updated, yet shared generator state and DML overhead remain.
 
-### 10.4. Khi nào TABLE có thể hữu ích?
+### 10.4. When Can TABLE Be Useful?
 
-Khi database không hỗ trợ sequence phù hợp và yêu cầu portability/legacy design khiến TABLE là lựa chọn chấp nhận được, sau khi đã đo concurrency. Không mặc định chọn TABLE chỉ vì nó hoạt động trên nhiều dialects.
+When the database lacks suitable sequences and portability or legacy schema demands make `TABLE` acceptable after measuring concurrency. Never pick `TABLE` by default just because it runs across many dialects.
 
-### 10.5. Rủi ro global generator row
+### 10.5. Risk of a Global Generator Row
 
-Nếu mọi entity types dùng cùng một row generator, contention có thể tăng thêm. Tách segments/rows có thể giảm tranh chấp nhưng làm cấu hình và vận hành phức tạp hơn.
+If all entity types share one generator row, contention worsens. Splitting segments/rows lowers contention at the cost of extra configuration and operational complexity.
 
 ---
 
-## 11. AUTO: Thuận tiện nhưng không cố định cost model
+## 11. AUTO: Convenient Yet No Fixed Cost Model
 
 ```java
 @Id
@@ -526,29 +526,29 @@ Nếu mọi entity types dùng cùng một row generator, contention có thể t
 private Long id;
 ```
 
-`AUTO` giao việc chọn chiến lược cho provider tùy database, generator metadata, mapping và phiên bản.
+`AUTO` lets the provider pick a strategy based on database, generator metadata, mapping, and version.
 
-### 11.1. Không suy ra AUTO = IDENTITY
+### 11.1. Do Not Infer AUTO = IDENTITY
 
-Trên một số Hibernate/dialect combinations, AUTO có thể chọn sequence-based strategy; môi trường khác có thể dùng table/identity hoặc provider-specific generator.
+In certain Hibernate/dialect combinations, `AUTO` selects a sequence-based strategy; elsewhere it may pick table/identity or a provider-specific generator.
 
-### 11.2. Migration có thể đổi behavior
+### 11.2. Migrations Can Alter Behavior
 
-Khi chuyển database hoặc nâng Hibernate/EclipseLink, generated DDL, naming convention, default allocation size hoặc optimizer có thể khác. Do đó benchmark nên ghi **effective generator** chứ không chỉ annotation `AUTO`.
+Switching databases or upgrading Hibernate/EclipseLink can alter generated DDL, naming conventions, default allocation sizes, or optimizers. Benchmarks should always record the **effective generator**, not merely the `AUTO` annotation.
 
-### 11.3. Khi nào chấp nhận AUTO?
+### 11.3. When Is AUTO Acceptable?
 
-Khi application không có yêu cầu hiệu năng/portability đặc biệt và đã xác minh generator thực tế. Với write-intensive service, explicit strategy giúp giảm bất ngờ và thuận tiện đối chiếu DDL.
+When the application has no strict write-performance or portability requirements and the effective generator is verified. For write-intensive services, explicit strategies avoid surprises and simplify matching DDL.
 
-### 11.4. Đừng nhầm khả năng chạy với tối ưu
+### 11.4. Do Not Confuse Portability to Run with Optimality
 
-AUTO có thể giúp cùng source code chạy trên nhiều DB, nhưng mỗi DB có bottleneck và strategy thích hợp khác nhau. Portability thường cần kiểm thử và cấu hình per dialect, không chỉ một annotation.
+`AUTO` helps identical code run across multiple DBs, yet each DB has its own bottlenecks and optimal strategies. Real portability requires per-dialect testing and tuning, not just a single annotation.
 
 ---
 
-## 12. UUID được chuẩn hóa trong Jakarta Persistence 3.1
+## 12. UUID Standardized in Jakarta Persistence 3.1
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -562,29 +562,29 @@ public class UuidOrder {
 }
 ```
 
-Từ Jakarta Persistence 3.1, `GenerationType.UUID` là chiến lược chuẩn. Nếu codebase vẫn dùng `javax.persistence` hoặc Jakarta Persistence 3.0, cần kiểm tra các generator extensions cụ thể.
+Starting in Jakarta Persistence 3.1, `GenerationType.UUID` is a standard strategy. If a codebase still uses `javax.persistence` or Jakarta Persistence 3.0, inspect provider-specific UUID generator extensions.
 
-### 12.1. UUID giúp gì cho write path?
+### 12.1. How Does UUID Help the Write Path?
 
-Nếu UUID được sinh ở application/provider trước INSERT, không cần round trip riêng để lấy ID từ database. Provider có thể gom INSERT operations theo khả năng batching.
+If the UUID is generated by the application/provider before `INSERT`, no separate DB round trip is needed to fetch an ID. The provider can batch `INSERT` operations where supported.
 
-### 12.2. Không tự giả định UUID version
+### 12.2. Do Not Assume the UUID Version
 
-`GenerationType.UUID` mô tả yêu cầu tạo UUID, nhưng không nên khẳng định mọi provider luôn tạo UUIDv4 hay UUIDv7. Phải kiểm tra spec/version/provider behavior.
+`GenerationType.UUID` specifies UUID generation, not that every provider always outputs UUIDv4 or UUIDv7. Check spec/version/provider behavior.
 
-### 12.3. UUID không loại bỏ DB uniqueness
+### 12.3. UUID Does Not Eliminate DB Uniqueness
 
-Vẫn cần primary key/unique constraint. Khả năng collision rất thấp với generator chuẩn và entropy đủ, nhưng correctness vẫn dựa vào constraints cùng triển khai đúng.
+You still need a primary key/unique constraint. Collision odds are tiny with compliant generators and sufficient entropy, yet correctness still rests on DB constraints and sound implementation.
 
-### 12.4. UUID có thể phù hợp nhiều nodes
+### 12.4. UUID Can Suit Multi-Node Topologies
 
-Mỗi node có thể tạo IDs không cần round trip tới một central sequence, giúp giảm phụ thuộc network/DB ở bước ID allocation. Tuy nhiên, cần tin cậy thư viện, random source hoặc thuật toán phân tán được sử dụng.
+Each node can mint IDs without hitting a central database sequence, reducing network/DB dependency during ID allocation. You must still trust the RNG, library, or distributed algorithm used.
 
 ---
 
-## 13. Application-assigned IDs
+## 13. Application-Assigned IDs
 
-Một cách khác là tự cấp ID trước khi gọi JPA:
+Another approach is assigning the ID before invoking JPA:
 
 ```java
 @Entity
@@ -604,162 +604,162 @@ public class AssignedUuidOrder {
 }
 ```
 
-Không sử dụng `@GeneratedValue`; ID được application gán.
+No `@GeneratedValue` is used; the application supplies the ID.
 
-### 13.1. Đặc điểm
+### 13.1. Characteristics
 
-- ID có sẵn trước persist.
-- Không có DB ID allocation round trip.
-- Có thể hỗ trợ batching nếu provider/mappings cho phép.
-- Database vẫn kiểm tra primary key uniqueness.
-- Application chịu trách nhiệm sinh đúng type, uniqueness và lifecycle.
+- ID is available prior to `persist`.
+- Zero DB ID-allocation round trips.
+- Can support batching if provider/mappings allow.
+- Database still checks primary key uniqueness.
+- Application owns type correctness, uniqueness, and lifecycle.
 
-### 13.2. Spring Data save và new detection
+### 13.2. Spring Data `save` and New-Entity Detection
 
-Với assigned ID không null ngay khi tạo entity, một số đường `JpaRepository.save()` có thể dựa vào ID/null hoặc version/Persistable để quyết định `persist` hay `merge`. Nếu bị nhận nhầm là existing entity, có thể phát SELECT/merge work không mong muốn.
+With a non-null assigned ID upon entity construction, certain `JpaRepository.save()` paths check ID nullability, `@Version`, or `Persistable` to choose `persist` vs. `merge`. Misclassification as an existing entity can cause unintended `SELECT`/`merge` work.
 
-**Benchmark phải xem operation thực sự là persist hay merge**, không kết luận “UUID chậm” khi nguyên nhân là repository new-state detection.
+**Benchmarks must verify whether `persist` or `merge` actually executes**, rather than blaming "slow UUIDs" when the cause is repository new-state detection.
 
-### 13.3. UUID.randomUUID không phải Generator của mọi provider
+### 13.3. `UUID.randomUUID` Is Not Every Provider's Generator
 
-Đây là Java application API. Không có nghĩa nó hoàn toàn giống `GenerationType.UUID` hoặc annotation UUID riêng của Hibernate ở mọi version.
-
----
-
-## 14. UUID ngẫu nhiên và hiệu năng index
-
-Một UUID thường chiếm 128 bits, tức **16 bytes** ở dạng nhị phân. Nếu lưu dưới dạng canonical text, chuỗi UUID thường có **36 ký tự** gồm dấu gạch nối, có thể tốn nhiều bytes hơn tùy charset/index representation.
-
-### 14.1. So với BIGINT
-
-Một `BIGINT` thường chiếm 8 bytes. UUID dạng binary 16 bytes có kích thước key lớn hơn và có thể làm:
-- Primary key index lớn hơn.
-- Foreign key columns/indexes rộng hơn.
-- Secondary indexes tốn thêm dung lượng ở một số storage engines.
-- Memory/cache locality và disk I/O bị ảnh hưởng.
-
-Mức ảnh hưởng thực tế phụ thuộc cách DB tổ chức clustered index/heap/secondary indexes.
-
-### 14.2. Random insertion vs sequential insertion
-
-Random UUIDs có thể làm B-tree inserts trải đều nhiều pages, tăng page splits/cache misses ở workload lớn. Sequential numeric IDs thường thuận lợi cho locality tại rightmost pages, nhưng cũng có thể gặp contention trên hot append pages dưới concurrency cao.
-
-### 14.3. Đừng khẳng định UUID luôn chậm
-
-Với workload nhỏ hoặc medium, khác biệt có thể không đáng kể. Database engine, fillfactor, clustering, SSD, WAL, page cache và indexing choices đều ảnh hưởng kết quả.
-
-### 14.4. UUID storage mapping
-
-Trên PostgreSQL có native `uuid` type; một số databases có `BINARY(16)` hoặc các cách biểu diễn khác. Một JPA `UUID` field không đảm bảo physical column type giống nhau trên mọi dialect.
-
-### 14.5. Không dùng UUID như security control
-
-Một ID khó đoán không thay authentication/authorization. API phải kiểm tra tenant/resource permissions ngay cả khi key là UUID.
+This is a Java standard-library API; it does not necessarily match `GenerationType.UUID` or Hibernate's own UUID annotations across versions.
 
 ---
 
-## 15. UUIDv7 và các khóa có thứ tự thời gian
+## 14. Random UUIDs and Index Performance
 
-Một số hệ thống lựa chọn UUIDv7 hoặc các time-ordered identifiers để kết hợp phân tán ID generation với index locality tốt hơn random UUIDv4.
+A UUID is typically 128 bits, or **16 bytes** in binary form. Stored as canonical text, UUID strings are **36 characters** including hyphens, consuming more bytes depending on charset and index representation.
 
-### 15.1. Không đồng nhất với GenerationType.UUID mặc định
+### 14.1. Compared to BIGINT
 
-Việc chọn UUIDv7 cụ thể có thể cần application generator, provider extension hoặc library tương thích. Không mặc định `@GeneratedValue(strategy=UUID)` cho UUIDv7 trên mọi stack.
+A `BIGINT` typically takes 8 bytes. Binary 16-byte UUID keys are wider and can make:
+- Primary key indexes larger.
+- Foreign-key columns/indexes wider.
+- Secondary indexes consume extra storage on some engines.
+- Memory/cache locality and disk I/O shift.
 
-### 15.2. Lợi ích tiềm năng
+Exact impact depends on how the DB stores clustered indexes, heaps, and secondary indexes.
 
-Timestamp-ordered keys có thể làm insertion patterns gần theo thời gian, giảm một phần random-page writes ở một số indexes.
+### 14.2. Random Insertion vs. Sequential Insertion
 
-### 15.3. Trade-offs
+Random UUIDs scatter B-tree inserts across many pages, raising page splits and cache misses on large workloads. Sequential numeric IDs favor rightmost-page locality, though under heavy concurrency they can also encounter contention on hot append pages.
 
-- Timestamp làm lộ một phần thông tin thời gian tạo record.
-- Clock drift và concurrency cần được generator xử lý.
-- Time ordering không bảo đảm tuyệt đối theo transaction commit order.
-- Representation trong DB phải giữ ordering semantics nếu muốn lợi ích index.
+### 14.3. Do Not Claim UUIDs Are Always Slow
 
-### 15.4. Benchmark thay vì suy từ tên thuật toán
+On small or medium workloads, differences can be negligible. Database engine, fillfactor, clustering, SSDs, WAL, page cache, and indexing choices all shape outcomes.
 
-So sánh UUIDv4, UUIDv7 và BIGINT trên **cùng schema, DB, indexing và concurrency profile**. Một index design khác có thể đảo ngược kết quả kỳ vọng.
+### 14.4. UUID Storage Mapping
+
+PostgreSQL has a native `uuid` type; some databases use `BINARY(16)` or other representations. A JPA `UUID` field does not guarantee identical physical column types across every dialect.
+
+### 14.5. Never Treat UUID as a Security Control
+
+An unguessable ID does not replace authentication/authorization. APIs must enforce tenant/resource access checks even when keys are UUIDs.
 
 ---
 
-## 16. Snowflake/ULID/KSUID và các ID phân tán khác
+## 15. UUIDv7 and Time-Ordered Keys
 
-Ngoài chiến lược JPA chuẩn, application có thể sử dụng các thuật toán cấp ID phân tán.
+Some systems adopt UUIDv7 or other time-ordered identifiers to combine distributed ID generation with better index locality than random UUIDv4.
 
-Ví dụ:
+### 15.1. Do Not Equate with Default GenerationType.UUID
+
+Mandating UUIDv7 specifically may require an application generator, provider extension, or compatible library. Do not assume `@GeneratedValue(strategy=UUID)` yields UUIDv7 on every stack.
+
+### 15.2. Potential Benefits
+
+Timestamp-ordered keys keep insertion patterns roughly chronological, reducing part of the random-page writes in some indexes.
+
+### 15.3. Trade-Offs
+
+- Embedded timestamps leak rough creation timing.
+- Clock drift and concurrency must be handled by the generator.
+- Time ordering does not guarantee strict transaction commit ordering.
+- Physical DB representation must preserve ordering semantics for index benefits to hold.
+
+### 15.4. Benchmark Instead of Guessing from Algorithm Names
+
+Compare UUIDv4, UUIDv7, and BIGINT under the **same schema, DB, indexing, and concurrency profile**. A different index layout can invert expectations.
+
+---
+
+## 16. Snowflake/ULID/KSUID and Other Distributed IDs
+
+Beyond standard JPA strategies, applications can adopt distributed ID algorithms.
+
+Example:
 
 ```java
 @Id
-private Long id;  // Được application gán từ ID service.
+private Long id;  // Assigned by app from ID service.
 ```
 
-Hoặc:
+Or:
 
 ```java
 @Id
-private String id; // Một ID dạng chuỗi, nếu đã cân nhắc schema.
+private String id; // String ID, if schema impact was evaluated.
 ```
 
-### 16.1. Lợi ích
+### 16.1. Benefits
 
-Có thể tạo IDs trước INSERT, tránh round trip tới database trong hot write path, hỗ trợ phân tán theo node nếu thuật toán đúng.
+IDs can be generated before `INSERT`, eliminating database round trips on the hot write path and supporting per-node distribution if implemented soundly.
 
-### 16.2. Rủi ro
+### 16.2. Risks
 
-- Worker/node IDs trùng nhau.
-- Clock rollback hoặc clock drift.
-- Sequence per timestamp overflow.
-- Generator central service trở thành bottleneck.
-- ID format thay đổi gây migration khó.
-- String key làm index/FK rộng.
+- Colliding worker/node IDs.
+- Clock rollback or clock drift.
+- Per-millisecond sequence overflow.
+- Centralized generator service becoming a bottleneck.
+- Painful migrations if ID format changes.
+- Wide string keys inflating indexes and FKs.
 
-### 16.3. Không phải tất cả đều portable JPA generators
+### 16.3. Not All Are Portable JPA Generators
 
-JPA có thể ánh xạ **giá trị ID đã được application gán**, nhưng cụ thể thuật toán Snowflake/ULID/KSUID không phải các giá trị `GenerationType` chuẩn. Provider extension có thể cần nếu muốn tự động gọi generator trong lifecycle.
+JPA can map **application-assigned ID values**, yet Snowflake/ULID/KSUID are not standard `GenerationType` options. Provider extensions are required if you want automatic lifecycle invocation.
 
-### 16.4. Uniqueness phải được kiểm tra tại DB
+### 16.4. Uniqueness Must Still Be Enforced at the DB
 
-Ngay cả khi generator được cho là không bao giờ trùng, PK/UNIQUE vẫn là hàng rào bảo vệ cuối.
+Even when a generator is claimed never to collide, PK/`UNIQUE` remains the final safeguard.
 
 ---
 
-## 17. Natural key và composite key có chi phí gì?
+## 17. What Costs Do Natural Keys and Composite Keys Carry?
 
-Không phải entity nào cũng dùng generated surrogate ID. Ví dụ:
+Not every entity uses a generated surrogate ID. Example:
 
 ```java
 @EmbeddedId
 private OrderLineKey id;
 ```
 
-hoặc `@IdClass` với `(orderId, lineNumber)`.
+or `@IdClass` with `(orderId, lineNumber)`.
 
-### 17.1. Khi có lợi
+### 17.1. When Beneficial
 
-Composite key có thể diễn đạt identity tự nhiên ở một số join tables, association entities hoặc models có stable composite identifiers.
+Composite keys naturally express identity in certain join tables, association entities, or models with immutable composite identifiers.
 
-### 17.2. Khi có chi phí
+### 17.2. Costs
 
-- Foreign key/index rộng nếu key gồm nhiều columns.
-- Query joins cần nhiều predicates.
-- Mutable business fields không nên nằm trong primary key.
-- Equality/hashCode phức tạp hơn.
-- Batching không tự tốt chỉ vì không gọi sequence.
+- Wide foreign keys/indexes if keys span multiple columns.
+- Query joins requiring multiple predicates.
+- Mutable business fields do not belong in primary keys.
+- More complex equality/`hashCode`.
+- Lack of sequence calls does not guarantee good batching.
 
-### 17.3. Unique natural key + surrogate key
+### 17.3. Unique Natural Key + Surrogate Key
 
-Một thiết kế thường dễ vận hành là giữ generated narrow PK cho relationships và unique constraint riêng trên business key.
+An operationally simpler design often uses a narrow generated PK for relationships alongside a separate unique constraint on the natural business key.
 
-### 17.4. Benchmark tổng chi phí của graph
+### 17.4. Benchmark Total Graph Cost
 
-Một Order ID kiểu BIGINT được tham chiếu bởi hàng triệu OrderLines có thể tiết kiệm index bytes so với một UUID/text key rộng; nhưng điều này phải đo trên schema và workload thực.
+A BIGINT Order ID referenced by millions of OrderLines can save significant index bytes compared to a wide UUID/text key; verify on actual schema and workload.
 
 ---
 
-## 18. Thời điểm có ID ảnh hưởng quan hệ cha–con
+## 18. How ID Timing Affects Parent–Child Relationships
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -800,33 +800,33 @@ public class OrderLine {
 }
 ```
 
-### 18.1. Với SEQUENCE
+### 18.1. With SEQUENCE
 
-Provider thường biết IDs của Order và Lines trước INSERT. Nó có thể lên lịch INSERT theo FK dependency và gom statements cùng loại khi có batching.
+The provider typically knows the Order and Line IDs before `INSERT`. It can schedule `INSERT`s honoring FK dependencies and batch identical statements when batching is active.
 
-### 18.2. Với IDENTITY
+### 18.2. With IDENTITY
 
-Provider có thể phải INSERT parent sớm để lấy ID trước khi INSERT children sử dụng FK. Điều này ảnh hưởng khả năng dồn SQL vào một batch lớn.
+The provider may have to `INSERT` the parent early to obtain its ID before inserting children referencing that FK. This hinders packing SQL into large batches.
 
-### 18.3. ID trước INSERT không bỏ quy tắc FK
+### 18.3. Pre-INSERT IDs Do Not Bypass FK Rules
 
-Dù Order có UUID đã biết, database vẫn cần parent row tồn tại trước child insert nếu FK constraints không deferred. Provider phải sắp xếp SQL phù hợp.
+Even when an Order already has a UUID, the database still requires the parent row to exist before child inserts unless FK constraints are deferred. The provider must still order SQL properly.
 
-### 18.4. Owning side quyết định FK mapping
+### 18.4. The Owning Side Determines FK Mapping
 
-`OrderLine.order` là phía sở hữu FK trong ví dụ. Việc gọi `order.addLine()` cập nhật cả hai phía trước persist; generator strategy không thay quy tắc owning/inverse sides của JPA.
+`OrderLine.order` owns the FK in this example. Calling `order.addLine()` updates both sides before `persist`; the generator strategy does not alter JPA's owning/inverse-side rules.
 
-### 18.5. Cascade graph làm benchmark phức tạp
+### 18.5. Cascade Graphs Complicate Benchmarks
 
-So sánh 10.000 single-column entities có thể cho kết quả khác so với 1.000 Orders x 10 Lines, do FK checks, SQL shapes, allocation nhiều entity types và flush ordering.
+Benchmarking 10,000 single-column entities behaves differently from 1,000 Orders × 10 Lines due to FK checks, SQL shapes, multi-type allocations, and flush ordering.
 
 ---
 
-## 19. JDBC batching: Đòn bẩy thường lớn hơn chi phí tạo ID
+## 19. JDBC Batching: Often a Bigger Lever Than ID Generation Overhead
 
-JDBC batching cho phép gửi nhiều parameterized executions cùng SQL statement theo nhóm thay vì mỗi row một round trip riêng.
+JDBC batching sends multiple parameterized executions of the same SQL statement together instead of one network round trip per row.
 
-Khái niệm:
+Concept:
 
 ```text
 INSERT INTO orders(id, status) VALUES (?, ?)
@@ -836,16 +836,16 @@ INSERT INTO orders(id, status) VALUES (?, ?)
     ...
     Params #50
 
-=> Một JDBC batch, nhiều row effects
+=> One JDBC batch, multiple row effects
 ```
 
-### 19.1. JPA không bắt buộc mọi provider batch INSERT
+### 19.1. JPA Does Not Require Every Provider to Batch INSERTs
 
-JPA mô tả persistence operations; **SQL batching là khả năng implementation/driver-specific**. Không thể suy rằng gọi `persist` trong vòng lặp đồng nghĩa provider đã batch.
+JPA defines persistence operations; **SQL batching is an implementation/driver-specific capability**. Never deduce from calling `persist` in a loop that the provider batched statements.
 
-### 19.2. Hibernate properties thường gặp
+### 19.2. Common Hibernate Properties
 
-Trong một số version Hibernate, cấu hình:
+In certain Hibernate versions, configuration:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -853,9 +853,9 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-có thể hỗ trợ gom INSERT/UPDATE. Đây là **Hibernate-specific**, không phải JPA standard properties.
+can assist `INSERT`/`UPDATE` batching. These are **Hibernate-specific**, not standard JPA properties.
 
-### 19.3. Spring Boot mapping ví dụ
+### 19.3. Spring Boot Mapping Example
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -863,37 +863,37 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Những settings này chỉ có tác dụng khi ứng dụng thực sự dùng Hibernate và configuration đang được runtime áp dụng. Với EclipseLink, phải xem các batch-writing properties riêng.
+These settings apply only if the app genuinely uses Hibernate and runtime picks up the config. For EclipseLink, consult its separate batch-writing properties.
 
-### 19.4. Không có batching nếu SQL shape khác nhau
+### 19.4. No Batching When SQL Shapes Differ
 
-Provider thường gom SQL statements có cùng shape. Xen kẽ nhiều entity types hoặc dynamic INSERT columns có thể làm batch grouping kém. `order_inserts=true` có thể sắp lại thứ tự trong giới hạn provider, nhưng phải xem correctness với FKs/constraints.
+Providers normally batch SQL statements sharing the exact same shape. Interleaving entity types or dynamic `INSERT` columns degrades batch grouping. `order_inserts=true` can reorder within provider limits while preserving FK/constraint correctness.
 
-### 19.5. Batch size không có nghĩa đúng số rows mỗi network packet
+### 19.5. Batch Size Does Not Mean Exact Rows per Network Packet
 
-JDBC driver có thể encode/rewrite batches theo cách khác nhau. Có thể vẫn có nhiều server-side executions; cần đo round trips và DB operations thực thay vì suy từ configuration.
-
----
-
-## 20. IDENTITY và JDBC batching: Nhận định có điều kiện
-
-Có một câu thường gặp: “Hibernate không batch INSERT khi dùng IDENTITY”. Với nhiều cấu hình Hibernate ORM, nhận định này mô tả đúng một **hạn chế thực tế quan trọng**, vì provider cần nhận generated keys và thường thực hiện từng INSERT.
-
-Nhưng khi đánh giá cần nói chính xác:
-
-1. Đây là behavior của **provider/version/driver path** cụ thể, không phải giới hạn tuyệt đối của SQL/JDBC.
-2. Một database có thể hỗ trợ `INSERT ... RETURNING`, multi-row INSERT và generated keys, nhưng ORM phải biết dùng cơ chế đó.
-3. Một số bulk insert/native SQL APIs có thể batch tốt ngay cả khi bảng có identity column, vì chúng **không tuân cùng entity lifecycle path**.
-4. Nếu application ghi một Order mỗi request, batch utilization vốn thấp; chuyển sang SEQUENCE không chắc mang lại thay đổi lớn.
-5. Nếu ghi hàng chục nghìn entities trong một unit of work, hạn chế batching có thể trở thành nút cổ chai lớn.
-
-**Cách xác minh:** bật SQL/JDBC instrumentation và đo actual batches, prepared statements, `getGeneratedKeys()` behavior, throughput và DB metrics.
+JDBC drivers encode/rewrite batches differently. Server-side executions can still occur individually; measure actual round trips and DB operations instead of inferring from settings.
 
 ---
 
-## 21. Ví dụ flush/clear khi ghi nhiều entities
+## 20. IDENTITY and JDBC Batching: A Conditional Statement
 
-Ghi 10.000 entities trong một persistence context mà không clear có thể tiêu tốn memory cho managed objects, snapshots và dirty checking.
+A common saying goes: "Hibernate does not batch INSERTs when using IDENTITY." On many Hibernate ORM configurations, this accurately describes an **important practical limitation**, because the provider must fetch generated keys and commonly executes inserts one by one.
+
+Yet to state it accurately:
+
+1. This is **provider/version/driver-path behavior**, not an absolute limitation of SQL/JDBC.
+2. A database may support `INSERT ... RETURNING`, multi-row `INSERT`, and generated keys, yet the ORM must leverage them.
+3. Bulk insert/native SQL APIs can still batch effectively against an identity-column table since they **do not follow the entity lifecycle path**.
+4. If an application writes one Order per request, batch utilization is inherently low; switching to `SEQUENCE` may yield little gain.
+5. When writing tens of thousands of entities in a single unit of work, lost batching can become a major bottleneck.
+
+**How to verify:** enable SQL/JDBC instrumentation and measure actual batches, prepared statements, `getGeneratedKeys()` behavior, throughput, and DB metrics.
+
+---
+
+## 21. Example of flush/clear When Writing Many Entities
+
+Persisting 10,000 entities in one persistence context without clearing consumes memory for managed objects, snapshots, and dirty checking.
 
 ```java
 public void insertMany(
@@ -921,29 +921,29 @@ public void insertMany(
 }
 ```
 
-Đoạn trên giả định caller đã mở transaction và `createOrderEntity` là factory phù hợp. Cần kiểm tra relationships, cascades và những references còn được giữ bởi caller trước khi clear.
+The snippet assumes the caller opened a transaction and `createOrderEntity` is an appropriate factory. Check relationships, cascades, and caller-retained references before clearing.
 
-### 21.1. flushChunkSize khác JDBC batch_size
+### 21.1. `flushChunkSize` Differs from JDBC `batch_size`
 
-`flushChunkSize` quyết định bao nhiêu managed entities được xử lý mỗi flush/clear. `batch_size` quyết định provider/driver nhóm SQL ra sao. Thường có liên hệ nhưng không đồng nghĩa.
+`flushChunkSize` governs how many managed entities accumulate per flush/clear. `batch_size` governs how the provider/driver groups SQL. They are related yet distinct.
 
-### 21.2. clear làm detach entities
+### 21.2. `clear` Detaches Entities
 
-Sau `em.clear()`, các entity references trước đó không còn managed. Nếu application định tiếp tục sửa chúng hoặc dựa vào lazy associations, behavior thay đổi.
+After `em.clear()`, earlier entity references are no longer managed. If the app expects to keep mutating them or traversing lazy associations, behavior changes.
 
-### 21.3. Không flush/clear mỗi row nếu muốn tối ưu
+### 21.3. Do Not Flush/Clear Every Row When Optimizing
 
-Flush sau mỗi `persist` có thể phá batching/write-behind. Hãy đo chunk sizes phù hợp với memory và transaction budget.
+Flushing after every `persist` destroys batching/write-behind. Benchmark chunk sizes matching memory and transaction budgets.
 
-### 21.4. Transaction size vẫn quan trọng
+### 21.4. Transaction Size Still Matters
 
-Một transaction lớn có thể giữ locks lâu, tạo WAL/undo lớn và tăng thời gian rollback khi lỗi. Một benchmark tốt thử cả batch sizes và transaction sizes thay vì chỉ tối ưu ID generator.
+Huge transactions hold locks longer, generate massive WAL/undo, and slow rollbacks on failure. Good benchmarks vary both batch sizes and transaction sizes rather than tuning only the ID generator.
 
 ---
 
-## 22. Vì sao nhiều entity types có thể làm batching kém?
+## 22. Why Can Interleaved Entity Types Degrade Batching?
 
-Ví dụ persist xen kẽ:
+Consider interleaved persists:
 
 ```java
 for (OrderInput input : inputs) {
@@ -953,7 +953,7 @@ for (OrderInput input : inputs) {
 }
 ```
 
-Các INSERT có thể xen kẽ ba SQL statements khác nhau:
+`INSERT`s may interleave three different SQL statements:
 
 ```text
 INSERT orders(...)
@@ -964,25 +964,25 @@ INSERT audit(...)
 INSERT outbox(...)
 ```
 
-Nếu provider không reorder, mỗi nhóm SQL có thể ngắn. Với `SEQUENCE`/assigned IDs, provider thường có thêm tự do sắp xếp INSERT; `IDENTITY` có thể buộc một số statements chạy sớm hơn.
+Without provider reordering, each SQL group is tiny. With `SEQUENCE`/assigned IDs, the provider has more freedom to reorder `INSERT`s; `IDENTITY` can force early execution.
 
-### 22.1. order_inserts có trade-off
+### 22.1. `order_inserts` Has Trade-Offs
 
-Hibernate `hibernate.order_inserts` có thể giúp gom statements cùng entity type nhưng tốn sorting/preparation work. Điều kiện FK, cascade và entity graph vẫn cần được provider tôn trọng.
+Hibernate `hibernate.order_inserts` helps group identical entity `INSERT`s at the expense of sorting/preparation work. FKs, cascades, and graph dependencies must still be honored.
 
-### 22.2. Đo trên graph thật
+### 22.2. Benchmark on Real Graphs
 
-Một benchmark chỉ ghi `SimpleEntity(id,name)` không thể đại diện workload có Order, Lines, Audit và Outbox.
+A benchmark inserting `SimpleEntity(id, name)` cannot represent a workload writing Order, Lines, Audit, and Outbox.
 
-### 22.3. Không tự reorder quan hệ trái constraint
+### 22.3. Never Reorder Relationships Against Constraints
 
-Nếu child FK chưa có parent row và constraints được kiểm tra ngay, việc gửi child INSERT trước parent sẽ thất bại. Không tự sửa SQL queue của ORM chỉ để có batch size lớn hơn.
+If a child FK lacks a parent row and constraints are checked immediately, sending child `INSERT` first fails. Never hack ORM SQL queues just to get larger batches.
 
 ---
 
-## 23. Sequence pooling trong hệ thống nhiều application instances
+## 23. Sequence Pooling Across Multiple Application Instances
 
-Giả sử có ba pods cùng ghi Order:
+Suppose three pods simultaneously create Orders:
 
 ```text
 Pod A --+
@@ -990,66 +990,66 @@ Pod B --+--> Database sequence / generator
 Pod C --+
 ```
 
-Nếu provider pooling đúng:
+When the provider pools properly:
 
 ```text
-Pod A nhận block A
-Pod B nhận block B
-Pod C nhận block C
+Pod A gets block A
+Pod B gets block B
+Pod C gets block C
 ```
 
-Các blocks không được overlap.
+Blocks must not overlap.
 
-### 23.1. Provider/DB phải thống nhất thuật toán
+### 23.1. Provider and DB Must Agree on the Algorithm
 
-Không thể tùy tiện đặt một giá trị `allocationSize` ở Java nhưng giữ cấu hình DB sequence không tương thích. Cần xác minh DDL, generator optimizer, application versions và migration order.
+You cannot arbitrarily set an `allocationSize` in Java while keeping an incompatible DB sequence configuration. Verify DDL, generator optimizer, app versions, and migration order.
 
-### 23.2. Rolling deployment gây rủi ro cấu hình lệch
+### 23.2. Rolling Deployments Risk Configuration Drift
 
-Nếu pod mới dùng pooled allocation 50 còn pod cũ dùng một allocation pattern khác trên cùng sequence, migration phải được lên kế hoạch cẩn thận. Không chỉ đổi annotation và deploy dần mà không kiểm tra compatibility.
+If new pods use pooled allocation 50 while old pods use a different allocation pattern against the same sequence, migrations must be planned carefully. Do not just edit the annotation and roll out without checking compatibility.
 
-### 23.3. Gaps giữa blocks là bình thường
+### 23.3. Gaps Between Blocks Are Normal
 
-Pod A restart khi còn 20 unused IDs; chúng có thể bị bỏ qua. Đừng coi gaps là duplicate hoặc lost business transactions.
+Pod A restarts with 20 unused IDs left; they may be skipped. Never treat gaps as duplicate or lost business transactions.
 
-### 23.4. Không cần global ordering tuyệt đối
+### 23.4. No Strict Global Ordering Guarantee
 
-ID của Order A nhỏ hơn Order B không đảm bảo A commit trước B. Sequence allocation, transaction duration và concurrency có thể làm commit order khác key order.
+Order A having a lower ID than Order B does not guarantee A committed before B. Sequence allocation, transaction durations, and concurrency make commit order diverge from key order.
 
 ---
 
-## 24. TABLE generator trong nhiều nodes
+## 24. TABLE Generator Across Multiple Nodes
 
-Khi nhiều pods cùng sử dụng một generator row, có thể thấy:
+When multiple pods share a generator row, you may observe:
 
 ```text
 Pod A SELECT/UPDATE id_generator row -> lock
-Pod B chờ row lock
-Pod C chờ row lock
+Pod B waits on row lock
+Pod C waits on row lock
 ...
 ```
 
-### 24.1. Hotspot trên generator table
+### 24.1. Hotspot on the Generator Table
 
-Ngay cả khi Orders được ghi vào nhiều partitions, việc cấp ID có thể phải đi qua một row chung, khiến throughput bị giới hạn ở serialization point.
+Even when Orders write across many partitions, ID allocation funneled through a single row serializes throughput at that point.
 
-### 24.2. allocationSize làm giảm tần suất lock
+### 24.2. `allocationSize` Reduces Lock Frequency
 
-Nếu một generator operation cấp nhiều IDs, số lần khóa row có thể giảm. Nhưng vẫn cần đo p95/p99 allocator latency và lock waits.
+Allocating multiple IDs per generator operation reduces row-lock acquisitions. Still measure p95/p99 allocator latency and lock waits.
 
-### 24.3. Không nhầm row contention với DB CPU
+### 24.3. Do Not Confuse Row Contention with DB CPU
 
-Một hệ thống có throughput thấp nhưng CPU database chưa cao có thể đang đợi locks hoặc network round trips. Quan sát wait events, lock queues và transaction durations.
+Low throughput paired with low DB CPU often signals lock waits or network round trips. Inspect wait events, lock queues, and transaction durations.
 
-### 24.4. Shared generator table là một quyết định kiến trúc
+### 24.4. A Shared Generator Table Is an Architectural Choice
 
-Nếu generator rows phân biệt entity types theo segment, contention có thể giảm. Nhưng JPA provider vẫn phải duy trì tính đúng khi nhiều instances và rollback.
+Separating rows by entity type/segment lowers contention, yet the JPA provider must still ensure multi-instance and rollback safety.
 
 ---
 
-## 25. So sánh bằng mô hình chi phí định tính
+## 25. Comparing via a Qualitative Cost Model
 
-Tổng latency khi ghi có thể hình dung:
+Total write latency can be visualized as:
 
 ```text
 Total write latency
@@ -1063,184 +1063,184 @@ Total write latency
    + application business work
 ```
 
-Đây là **mô hình định tính**, không phải công thức dự báo chính xác.
+This is a **qualitative model**, not an exact predictive formula.
 
-### 25.1. Không tối ưu yếu tố nhỏ nhất
+### 25.1. Do Not Optimize the Smallest Factor
 
-Nếu mỗi request gọi payment gateway mất 300 ms còn ID allocation chỉ 1 ms, thay strategy có thể không cải thiện p95 endpoint đáng kể.
+If every request calls a payment gateway taking 300 ms while ID allocation takes 1 ms, changing key strategy will not meaningfully improve endpoint p95.
 
-### 25.2. Nhưng batch writes có cost distribution khác
+### 25.2. Yet Batch Writes Have Different Cost Distributions
 
-Nếu tạo 100.000 rows mà mỗi row cần riêng một ID allocation call, chi phí mạng có thể tích lũy đáng kể. Pooling/batching lúc này quan trọng hơn.
+Creating 100,000 rows where each row triggers a separate ID-allocation call accumulates substantial network cost. Pooling/batching matters far more there.
 
-### 25.3. Throughput và latency không giống nhau
+### 25.3. Throughput and Latency Are Different
 
-Một strategy có thể tăng tổng rows/s nhưng p99 dưới concurrency cao tăng vì lock waits. Benchmark cần đo cả hai.
+One strategy may increase total rows/s while hurting p99 under high concurrency due to lock waits. Benchmarks should measure both.
 
-### 25.4. CPU/disk và network
+### 25.4. CPU/Disk vs. Network
 
-Một strategy giảm network round trips nhưng làm random index writes tăng có thể không tốt ở IO-bound workload. Kết quả đo toàn stack mới đáng tin.
+A strategy that reduces network round trips while increasing random index writes can fare poorly on I/O-bound workloads. Full-stack measurements tell the truth.
 
 ---
 
-## 26. Ma trận ưu/nhược điểm định tính
+## 26. Qualitative Pros/Cons Matrix
 
-| Tiêu chí | IDENTITY | SEQUENCE có pooling | TABLE có pooling | App UUID/assigned |
+| Criterion | `IDENTITY` | `SEQUENCE` with Pooling | `TABLE` with Pooling | App UUID / Assigned |
 |---|---|---|---|---|
-| ID có trước INSERT | Thường không | Thường có | Thường có | Có |
-| Cấp ID cần SQL riêng | Không nhất thiết, ID từ INSERT | Theo block allocation | Theo generator table | Không nếu local |
-| JDBC insert batching trong Hibernate phổ biến | Thường hạn chế | Thường thuận lợi | Có thể thuận lợi | Có thể thuận lợi |
-| Hotspot tại generator row | Không | Không có row generator riêng | Có thể cao | Không nếu local |
-| Database sequence object cần thiết | Không | Có | Không | Không |
-| ID gaps sau rollback/restart | Có thể | Có | Có | Không theo dãy, nhưng không áp dụng notion gap |
-| Index locality | Thường tăng dần | Thường tăng dần theo allocation, không tuyệt đối theo commit order | Thường tăng dần | Tùy UUID/random/time ordered |
-| PK/FK width | Thường BIGINT | Thường BIGINT | Thường BIGINT | UUID binary rộng hơn BIGINT |
-| Multi-node uniqueness | DB đảm bảo | DB/provider algorithm | Row lock/DB | Generator + DB constraint |
-| Khả năng portability khi đổi DB | Tùy dialect | Phụ thuộc sequence support | Rộng hơn về cấu trúc nhưng vẫn vendor details | UUID type/generator mapping tùy DB |
-| Khả năng tuning | Identity/driver/ORM | allocation/pooling/batching | allocation/lock partition | Format/generator/index |
+| ID known before INSERT | Usually no | Usually yes | Usually yes | Yes |
+| Separate SQL for ID allocation | Not strictly, ID via INSERT | Per block allocation | Via generator table | None if local |
+| Typical Hibernate JDBC insert batching | Often restricted | Often favorable | Can be favorable | Can be favorable |
+| Generator row hotspot | No | No single generator row | Potentially high | None if local |
+| DB sequence object required | No | Yes | No | No |
+| ID gaps after rollback/restart | Possible | Possible | Possible | Non-sequential; gap notion N/A |
+| Index locality | Usually ascending | Usually ascending per block, not strictly commit order | Usually ascending | Depends on random vs. time-ordered |
+| PK/FK width | Usually `BIGINT` | Usually `BIGINT` | Usually `BIGINT` | Binary UUID wider than `BIGINT` |
+| Multi-node uniqueness | DB guarantees | DB/provider algorithm | Row lock/DB | Generator + DB constraint |
+| Portability across DBs | Dialect-dependent | Depends on sequence support | Structurally wider, still vendor details | UUID type/generator mapping varies |
+| Tuning levers | Identity/driver/ORM | Allocation/pooling/batching | Allocation/lock partitioning | Format/generator/indexing |
 
-Đây là bảng định hướng **không thay benchmark**. Đặc biệt, “SEQUENCE có pooling” không đồng nghĩa mọi sequence generator đều đã được cấu hình đúng pooled optimizer.
+This matrix is a directional guide **and does not replace benchmarking**. Notably, "SEQUENCE with pooling" does not imply every sequence generator defaults to an optimal pooled optimizer.
 
 ---
 
-## 27. Database-specific considerations
+## 27. Database-Specific Considerations
 
 ### 27.1. PostgreSQL
 
-PostgreSQL hỗ trợ identity columns, sequences, native `uuid` type và các dạng `INSERT ... RETURNING`. Dùng `IDENTITY` ở JPA có thể đi qua identity-generated-key path dù phía DB identity được hỗ trợ bằng sequence machinery. Điều quan trọng là **provider chọn cách lấy ID và batching** nào.
+PostgreSQL supports identity columns, sequences, native `uuid` types, and `INSERT ... RETURNING` variants. Using JPA `IDENTITY` may still follow the ORM's identity-generated-key path even though PostgreSQL backs identity columns with sequence machinery internally. What matters is **which key-retrieval and batching path the provider picks**.
 
-Với workload INSERT lớn, một sequence strategy được cấu hình pooling/batching đúng thường đáng thử.
+For heavy `INSERT` workloads, a properly pooled/batched sequence strategy is usually worth testing.
 
 ### 27.2. MySQL
 
-MySQL phổ biến với `AUTO_INCREMENT`. Lựa chọn `IDENTITY` có thể là tự nhiên, nhưng nếu Hibernate insert batching là yêu cầu lớn, cần đo giải pháp bulk JDBC, assigned IDs hoặc generator phù hợp. Không mặc định PostgreSQL SEQUENCE config có thể copy nguyên sang MySQL.
+MySQL commonly uses `AUTO_INCREMENT`. Choosing `IDENTITY` can be natural, yet if Hibernate insert batching is critical, evaluate bulk JDBC, assigned IDs, or suitable generators. Never assume a PostgreSQL `SEQUENCE` config transfers verbatim to MySQL.
 
 ### 27.3. Oracle
 
-Oracle có native sequences và nhiều khả năng tối ưu theo driver/DB version. Sequence-based generators thường là lựa chọn đáng đánh giá; `RETURNING`/batching APIs và JDBC version cũng ảnh hưởng performance.
+Oracle provides native sequences and strong driver/DB optimizations. Sequence-based generators are commonly a strong choice; `RETURNING`/batching APIs and JDBC driver version also influence throughput.
 
 ### 27.4. SQL Server
 
-SQL Server hỗ trợ identity và sequence objects trong các versions phù hợp. ORM dialect và driver strategy quyết định generated-key retrieval/batching. Cần đo trên SQL Server thật và index design tương ứng.
+SQL Server supports identity and sequence objects in matching versions. ORM dialect and driver strategy govern generated-key retrieval/batching. Benchmark on real SQL Server with matching index design.
 
-### 27.5. H2 và test database
+### 27.5. H2 and Test Databases
 
-H2 tiện cho integration tests nhưng thường không đại diện cho lock behavior, SQL dialect, network RTT hoặc optimizer của production database. Không chọn chiến lược production chỉ dựa trên benchmark H2 in-memory.
+H2 is convenient for integration tests yet rarely reflects lock behavior, SQL dialects, network RTT, or production database optimizers. Never choose a production key strategy solely from an in-memory H2 benchmark.
 
-### 27.6. Distributed SQL databases
+### 27.6. Distributed SQL Databases
 
-Một số distributed SQL engines có identity/sequence/locality semantics riêng. Cần hiểu khả năng cấp IDs, hotspot distribution và transaction retry protocol. Không mặc định một SEQUENCE hoặc UUID theo tên có cost giống single-node PostgreSQL.
-
----
-
-## 28. Định nghĩa workload trước khi benchmark
-
-Một benchmark công bằng phải bắt đầu từ câu hỏi:
-
-- Ghi một entity mỗi request hay nhiều entities mỗi transaction?
-- Mỗi Order có bao nhiêu Lines?
-- Bao nhiêu tenants và app nodes?
-- Write-only hay read/write mixed?
-- Inserts xen kẽ updates/deletes không?
-- Có high-cardinality indexes/unique constraints không?
-- 95th percentile transaction chứa bao nhiêu rows?
-- Database đặt cùng data center hay qua WAN?
-- Throughput mục tiêu là bao nhiêu Orders/s và rows/s?
-- P95/P99 latency budget?
-- Node count, CPU, heap, connection pool và driver version?
-- Các yếu tố business I/O khác có làm kết quả bị che không?
-
-### 28.1. Benchmark giả lập phải giống SQL shape thực
-
-Nếu production ghi Order + 10 Lines + 1 Audit + 1 Outbox, benchmark nên có một profile tương ứng, không chỉ persist 100.000 entity chỉ có `name`.
-
-### 28.2. Không dùng query count thay throughput
-
-Query count giảm không nhất thiết p95 giảm khi bottleneck là disk I/O hoặc index contention. Ngược lại, một sequence call thêm có thể không đáng kể nếu JDBC batching giảm round trips lớn.
-
-### 28.3. Dùng cùng schema/constraints
-
-So sánh `IDENTITY` trên bảng có nhiều indexes với `SEQUENCE` trên bảng đơn giản sẽ không công bằng. Hãy giữ cấu trúc bảng, columns, indexes, FK constraints và data distribution tương đương tối đa.
+Distributed SQL engines have distinct identity/sequence/locality semantics. Understand ID allocation, hotspot distribution, and transaction retry protocols. Never assume a named `SEQUENCE` or UUID has single-node PostgreSQL costs.
 
 ---
 
-## 29. Thiết kế một ma trận benchmark tối thiểu
+## 28. Defining the Workload Before Benchmarking
 
-| Profile | Rows/transaction | Concurrent workers | Strategy | Allocation | JDBC batch | Ghi chú |
+A fair benchmark starts by answering:
+
+- Write one entity per request or many entities per transaction?
+- How many Lines per Order?
+- How many tenants and app nodes?
+- Write-only or mixed read/write?
+- Are inserts interleaved with updates/deletes?
+- Are there high-cardinality indexes or unique constraints?
+- How many rows in a 95th-percentile transaction?
+- Is the database in the same data center or over a WAN?
+- What is target throughput in Orders/s and rows/s?
+- What is the P95/P99 latency budget?
+- Node count, CPU, heap, connection pool, and driver version?
+- Does unrelated business I/O mask results?
+
+### 28.1. Simulated Benchmarks Must Match Real SQL Shapes
+
+If production writes Order + 10 Lines + 1 Audit + 1 Outbox, benchmarks should use a matching profile rather than persisting 100,000 single-field entities.
+
+### 28.2. Do Not Substitute Query Count for Throughput
+
+Lower query count does not guarantee lower p95 when disk I/O or index contention dominates. Conversely, an extra sequence call can be negligible if JDBC batching cuts large round trips.
+
+### 28.3. Keep Schemas and Constraints Identical
+
+Comparing `IDENTITY` on a heavily indexed table with `SEQUENCE` on a bare table is unfair. Keep tables, columns, indexes, FK constraints, and data distributions equivalent.
+
+---
+
+## 29. Designing a Minimum Benchmark Matrix
+
+| Profile | Rows/Tx | Concurrent Workers | Strategy | Allocation | JDBC Batch | Notes |
 |---|---:|---:|---|---:|---:|---|
-| A | 1 | 1 | IDENTITY | N/A | Theo provider | Baseline request lẻ |
-| B | 1 | 1 | SEQUENCE | 1 | 1 | Sequence từng ID |
-| C | 1 | 1 | SEQUENCE | 50 | 50 | Pooling có thể ít lợi khi chỉ một row |
-| D | 100 | 1 | IDENTITY | N/A | 50 | Đo actual utilization |
-| E | 100 | 1 | SEQUENCE | 50 | 50 | Kiểm tra pooling/batching |
-| F | 100 | 16 | SEQUENCE | 50 | 50 | Concurrency |
-| G | 100 | 16 | TABLE | 50 | 50 | Contention |
-| H | 100 | 16 | UUID app-assigned | N/A | 50 | Index trade-off |
-| I | 10 | 16 | IDENTITY vs SEQUENCE | Theo config | 50 | Parent + children |
-| J | 1000 | 4 | SEQUENCE | 50/100 | 25/50/100 | Tuning sensitivity |
+| A | 1 | 1 | `IDENTITY` | N/A | Per provider | Single-request baseline |
+| B | 1 | 1 | `SEQUENCE` | 1 | 1 | Per-ID sequence |
+| C | 1 | 1 | `SEQUENCE` | 50 | 50 | Pooling may help little for 1 row |
+| D | 100 | 1 | `IDENTITY` | N/A | 50 | Measure actual utilization |
+| E | 100 | 1 | `SEQUENCE` | 50 | 50 | Verify pooling/batching |
+| F | 100 | 16 | `SEQUENCE` | 50 | 50 | Concurrency |
+| G | 100 | 16 | `TABLE` | 50 | 50 | Contention |
+| H | 100 | 16 | App-assigned UUID | N/A | 50 | Index trade-off |
+| I | 10 | 16 | `IDENTITY` vs `SEQUENCE` | Per config | 50 | Parent + children |
+| J | 1,000 | 4 | `SEQUENCE` | 50/100 | 25/50/100 | Tuning sensitivity |
 
-Đây là **ma trận đề xuất**, không phải benchmark kết quả đã đo. Những giá trị như 16 workers hay 50 batch size chỉ là tham số thử, cần điều chỉnh theo production profile.
+This is a **proposed matrix**, not measured results. Values like 16 workers or batch size 50 are test parameters to adjust to your production profile.
 
-### 29.1. Warm-up
+### 29.1. Warm-Up
 
-JIT compilation, connection pool, DB buffer cache và statement cache có thể ảnh hưởng những phút đầu. Thử cold và steady-state riêng.
+JIT compilation, connection pools, DB buffer caches, and statement caches skew early minutes. Measure cold and steady-state separately.
 
-### 29.2. Run đủ dài để quan sát p99
+### 29.2. Run Long Enough to Observe p99
 
-Một vài trăm inserts thường không đủ để kết luận tail latency dưới contention.
+A few hundred inserts are rarely enough to draw tail-latency conclusions under contention.
 
-### 29.3. Lặp lại và ghi độ phân tán
+### 29.3. Repeat and Report Variance
 
-Nếu một profile chạy nhanh trong một lần nhưng chậm trong lần khác do DB background work, nên ghi nhiều runs và spread, không chỉ lấy “best run”.
+If a profile runs fast once yet slowly another time due to DB background maintenance, record multiple runs and spread instead of cherry-picking the "best run."
 
-### 29.4. Quản lý dữ liệu benchmark
+### 29.4. Manage Benchmark Data
 
-Mỗi run cần có dataset strategy tránh duplicate constraints, index bloat từ những runs trước hoặc transaction cleanup làm lệch kết quả.
+Each run needs a dataset strategy avoiding duplicate constraint failures, prior-run index bloat, or cleanup interference.
 
 ---
 
-## 30. Những metrics cần đo
+## 30. Metrics to Measure
 
-| Metric | Tại sao quan trọng |
+| Metric | Why It Matters |
 |---|---|
-| Orders/s hoặc rows/s | Throughput tổng |
-| P50/P95/P99 commit latency | Tail latency người dùng/worker thấy |
-| JDBC prepared statements | Hiểu chi phí chuẩn bị SQL |
-| SQL executions/round trips | Quan sát cấp ID và INSERT |
-| JDBC batch execution count và batch size thực | Xác nhận batching có xảy ra |
-| Sequence NEXTVAL calls | Đo allocation overhead |
-| TABLE generator lock wait time | Phát hiện hotspot |
-| DB CPU | CPU-bound vs lock/network-bound |
-| DB WAL/redo bytes, fsync | Chi phí durable writes |
-| Index size/page splits | Ảnh hưởng key locality |
-| Connection pool wait time | Bottleneck connection allocation |
-| Heap/GC allocation | Tác động persistence context/generator |
-| Transaction rollback rate | Tính ổn định và cost failures |
+| Orders/s or rows/s | Total throughput |
+| P50/P95/P99 commit latency | Tail latency seen by users/workers |
+| JDBC prepared statements | Understand SQL preparation overhead |
+| SQL executions/round trips | Observe ID allocation and `INSERT`s |
+| JDBC batch execution count and actual batch size | Confirm whether batching happens |
+| Sequence `NEXTVAL` calls | Measure allocation overhead |
+| `TABLE` generator lock wait time | Detect hotspots |
+| DB CPU | CPU-bound vs. lock/network-bound |
+| DB WAL/redo bytes, fsync | Durable-write cost |
+| Index size/page splits | Impact of key locality |
+| Connection pool wait time | Connection allocation bottlenecks |
+| Heap/GC allocation | Persistence context/generator footprint |
+| Transaction rollback rate | Stability and failure cost |
 | Duplicate PK/constraint failures | Correctness |
-| Latency của ID allocation | Tách cost generator |
-| Network RTT | Hiểu giá trị của giảm round trips |
+| ID allocation latency | Isolate generator cost |
+| Network RTT | Assess value of fewer round trips |
 
-### 30.1. Không đọc SQL log như JDBC batch telemetry hoàn chỉnh
+### 30.1. Do Not Treat SQL Logs as Complete JDBC Batch Telemetry
 
-ORM SQL log có thể in cùng INSERT nhiều lần dù driver gom batch. Cần instrumentation phù hợp cho JDBC batches và DB-side statements nếu muốn kết luận batch utilization.
+ORM SQL logs may print the same `INSERT` repeatedly even when the driver batches them. Use proper instrumentation for JDBC batches and DB-side statements to confirm batch utilization.
 
 ### 30.2. Hibernate Statistics
 
-Một số phiên bản Hibernate hỗ trợ statistics APIs và logging để quan sát entity inserts, prepared statements và related metrics. Chúng là Hibernate-specific, không thuộc JPA `EntityManager` portable API.
+Some Hibernate versions expose statistics APIs and logging for entity inserts, prepared statements, and related metrics. These are Hibernate-specific, not part of the portable JPA `EntityManager` API.
 
-### 30.3. DB-side metrics
+### 30.3. DB-Side Metrics
 
-PostgreSQL có các views/extensions quan sát waits/queries/WAL; MySQL/Oracle/SQL Server có diagnostics riêng. Phải đọc actual metrics của DB target để kiểm chứng bottleneck.
+PostgreSQL has views/extensions for waits, queries, and WAL; MySQL/Oracle/SQL Server have their own diagnostics. Inspect target DB metrics directly to confirm bottlenecks.
 
-### 30.4. Không quên end-to-end latency
+### 30.4. Remember End-to-End Latency
 
-Nếu insert batch tăng throughput nhưng request p99 tăng đáng kể do queueing hoặc transaction size, cần cân bằng theo service SLO.
+If batched inserts raise throughput while degrading request p99 due to queueing or large transactions, balance against service SLOs.
 
 ---
 
-## 31. Benchmark code khung với EntityManager
+## 31. Skeleton Benchmark Code with EntityManager
 
-Một harness minh họa, chạy trong môi trường test độc lập:
+An illustrative harness for an isolated test environment:
 
 ```java
 public record InsertResult(
@@ -1293,29 +1293,29 @@ public InsertResult runInsertBatch(
 }
 ```
 
-`BenchOrder` cần được ánh xạ với chiến lược ID tương ứng; command này chỉ đo một workload đơn giản, không có FK/extra effects. `transaction commit` nằm trong timing, nhưng nếu cần tách DB ID allocation/flush/commit overhead hãy instrument rõ từng phase.
+`BenchOrder` must be mapped with the ID strategy under test; this code measures only a simple workload without FKs/extra effects. Transaction commit is included in the timing; to separate DB ID allocation, flush, and commit overhead, instrument each phase explicitly.
 
-### 31.1. Chọn transaction size có chủ đích
+### 31.1. Choose Transaction Size Deliberately
 
-Ví dụ này dùng **một transaction** cho count entities, với flush/clear định kỳ. Production có thể chia thành nhiều transactions để giảm lock durations/rollback cost; cần benchmark thêm profile đó.
+This example uses **one transaction** for `count` entities with periodic flush/clear. Production might split across smaller transactions to cut lock durations/rollback cost; benchmark that profile as well.
 
-### 31.2. Đừng bỏ commit ra khỏi phép đo một cách vô tình
+### 31.2. Do Not Accidentally Exclude Commit from Measurements
 
-Thời điểm kết thúc transaction ảnh hưởng latency và durable write throughput. Một microbenchmark chỉ đo `em.persist()` có thể chỉ đo scheduling trong memory.
+Transaction completion timing governs latency and durable write throughput. A microbenchmark measuring only `em.persist()` may measure little more than in-memory scheduling.
 
-### 31.3. Tránh trùng order number giữa runs
+### 31.3. Avoid Order-Number Collisions Across Runs
 
-Một value `"batch-"+i` lặp lại qua runs sẽ vi phạm UNIQUE nếu không reset schema hoặc tạo run ID. Benchmark harness phải thiết kế dữ liệu riêng cho mỗi run.
+Using `"batch-" + i` across runs hits `UNIQUE` violations unless the schema resets or a run ID prefixes values. Benchmark harnesses must isolate data per run.
 
-### 31.4. Không sử dụng 1 shared EntityManager giữa threads
+### 31.4. Never Share One EntityManager Across Threads
 
-`EntityManager` không thread-safe. Mỗi worker cần EntityManager/transaction riêng theo framework contract.
+`EntityManager` is not thread-safe. Every worker needs its own EntityManager and transaction per framework contract.
 
 ---
 
-## 32. Benchmark nhiều threads và app nodes
+## 32. Multi-Thread and Multi-Node Benchmarking
 
-Một benchmark concurrency cần kiểm soát:
+A concurrency benchmark must control:
 
 ```text
 Worker 1: EntityManager A -> transactions
@@ -1325,152 +1325,152 @@ Worker 3: EntityManager C -> transactions
 Worker N: EntityManager N -> transactions
 ```
 
-### 32.1. Tăng concurrency theo bậc
+### 32.1. Step Concurrency Incrementally
 
-Thử 1, 2, 4, 8, 16, 32 workers (tham số minh họa) và đo throughput/latency/lock waits. Đừng bắt đầu ngay 500 workers rồi quy mọi lỗi cho generator.
+Test 1, 2, 4, 8, 16, 32 workers (illustrative counts) and track throughput, latency, and lock waits. Never jump straight to 500 workers and blame everything on the generator.
 
-### 32.2. Connection pool đủ nhưng không quá lớn
+### 32.2. Size the Connection Pool Appropriately
 
-Nếu pool chỉ có 5 connections, 100 workers có thể chủ yếu chờ pool thay vì cạnh tranh sequence/table generator. Ngược lại pool quá lớn có thể làm DB quá tải.
+If a pool has only 5 connections, 100 workers spend most of their time waiting on the pool rather than exercising sequence/table generators. Conversely, oversized pools overload the DB.
 
-### 32.3. Đa node mới phát hiện một số contention
+### 32.3. Multi-Node Runs Expose Certain Contention
 
-TABLE generator row và pooled sequence blocks có behavior khác khi nhiều JVMs. Nếu production có 10 pods, test 1 JVM vẫn chưa đủ.
+`TABLE` generator rows and pooled sequence blocks behave differently across multiple JVMs. If production runs 10 pods, single-JVM benchmarks are insufficient.
 
-### 32.4. Ràng buộc CPU/network
+### 32.4. CPU/Network Constraints
 
-Nếu benchmark chạy app và DB cùng máy, network latency quá thấp có thể che lợi ích của batching/round-trip reduction so với topology production.
+Running app and DB on the same host minimizes network latency, hiding the value of batching and round-trip reduction relative to production topologies.
 
-### 32.5. Database isolation và lock waits
+### 32.5. Database Isolation and Lock Waits
 
-Ghi cùng một set của business keys có thể gây unique conflicts che kết quả generator benchmark. Cần dữ liệu phân phối hợp lý và đo riêng test contention.
+Writing overlapping business keys causes unique conflicts that distort generator benchmarks. Distribute test data cleanly and test contention separately.
 
 ---
 
-## 33. So sánh JPA entity inserts với JDBC/native bulk inserts
+## 33. Comparing JPA Entity Inserts Against JDBC/Native Bulk Inserts
 
-Một ứng dụng nhập dữ liệu lớn có thể lựa chọn:
+A high-volume ingestion app can pick among:
 
-1. `em.persist` nhiều managed entities.
-2. Hibernate `StatelessSession` hoặc provider-specific bulk API.
+1. `em.persist` across managed entities.
+2. Hibernate `StatelessSession` or provider-specific bulk APIs.
 3. JDBC `PreparedStatement.addBatch`/`executeBatch`.
-4. Native multi-row INSERT, `COPY`/bulk loader hoặc cơ chế DB riêng.
+4. Native multi-row `INSERT`, `COPY`/bulk loaders, or DB-specific mechanisms.
 
-### 33.1. Không so sánh thiếu công bằng
+### 33.1. Keep Comparisons Fair
 
-JPA entity persist còn thực hiện identity management, cascades, lifecycle callbacks, dirty checking và mapping. Native bulk INSERT có thể bỏ qua các cơ chế đó, nên thường có cost model khác.
+JPA entity persist performs identity management, cascades, lifecycle callbacks, dirty checking, and mapping. Native bulk `INSERT` skips those layers and carries a different cost model.
 
-### 33.2. Khi IDENTITY gây hạn chế JPA batching
+### 33.2. When IDENTITY Limits JPA Batching
 
-JDBC batch/native bulk loader có thể vẫn ghi nhiều rows vào identity table nhanh, do driver/SQL có chiến lược khác. Điều đó không có nghĩa JPA IDENTITY path đã tự batch.
+JDBC batch/native bulk loaders can still insert rapidly into an identity-column table via different driver/SQL paths. That does not mean JPA's `IDENTITY` path batches automatically.
 
-### 33.3. Bulk JPQL UPDATE không giúp sinh ID
+### 33.3. Bulk JPQL UPDATE Does Not Generate IDs
 
-JPQL bulk UPDATE/DELETE xử lý các rows tồn tại, không phải một API portable chuẩn cho bulk INSERT entities mới. Không dùng nó làm “giải pháp” trực tiếp cho id generation.
+Bulk JPQL `UPDATE`/`DELETE` acts on existing rows and is not a portable standard API for bulk-inserting new entities. Do not propose it as a direct ID-generation solution.
 
-### 33.4. Lifecycle và integrity
+### 33.4. Lifecycle and Integrity
 
-Nếu chọn native bulk load, cần bảo đảm business validation, audit fields, versioning, unique/FK constraints và event generation được xử lý ở tầng tương ứng.
-
----
-
-## 34. Migration từ IDENTITY sang SEQUENCE
-
-Một hệ thống đã dùng `IDENTITY` nhiều năm có thể muốn chuyển sang SEQUENCE để cải thiện batching. Nhưng migration không chỉ đổi annotation.
-
-### 34.1. Những vấn đề cần kiểm tra
-
-- DB có hỗ trợ sequence và default generator semantics phù hợp?
-- Existing PK lớn nhất là bao nhiêu?
-- Sequence start/next value có tránh trùng IDs hiện hữu?
-- ORM version có hỗ trợ pooled optimizer đã chọn?
-- Database sequence increment có khớp allocationSize?
-- Các services/jobs khác còn dùng identity default cũ?
-- Rolling deployment có thể trộn hai strategies trong thời gian chuyển đổi không?
-- Schema migrations, backup/rollback plan và data recovery?
-- Foreign keys/reference semantics có giữ nguyên không?
-- Có consumers ngoài hệ thống phụ thuộc ID tăng liên tục/ordering không?
-
-### 34.2. Đừng reset sequence về 1 khi bảng đã có dữ liệu
-
-Cần start sequence sau phạm vi IDs hiện hữu, với kế hoạch bảo vệ concurrent inserts.
-
-### 34.3. Đừng kết hợp ID allocators không đồng bộ
-
-Một service tiếp tục dùng identity default, service khác lấy explicit sequence ID nhưng cả hai không chia sẻ allocator protocol có thể tạo collisions. Cần thiết kế migration toàn hệ thống.
-
-### 34.4. Rollback deployment không chỉ là revert code
-
-Nếu database schema/generator đã đổi, phiên bản cũ có thể không tương thích. Migration cần version compatibility plan.
+When choosing native bulk loads, ensure business validation, audit fields, versioning, unique/FK constraints, and event emission are enforced at the appropriate layer.
 
 ---
 
-## 35. Migration sang UUID cần nhìn cả toàn bộ schema
+## 34. Migrating from IDENTITY to SEQUENCE
 
-Chuyển `BIGINT` PK sang UUID có thể phải thay:
+A system running on `IDENTITY` for years may want to migrate to `SEQUENCE` to improve batching. Yet migration is far more than editing an annotation.
+
+### 34.1. Checklist for Migration
+
+- Does the DB support sequences and matching default generator semantics?
+- What is the largest existing PK?
+- Do sequence start/next values avoid colliding with existing IDs?
+- Does the ORM version support the chosen pooled optimizer?
+- Does the DB sequence increment match `allocationSize`?
+- Do other services/jobs still rely on the old identity default?
+- Could rolling deployments mix both strategies during rollout?
+- Are schema migrations, backup/rollback plans, and data recovery ready?
+- Are foreign-key/reference semantics preserved?
+- Do external consumers depend on contiguous/monotonic IDs?
+
+### 34.2. Never Reset a Sequence to 1 on a Populated Table
+
+Start the sequence safely past all existing IDs, with a plan protecting against concurrent inserts.
+
+### 34.3. Never Mix Unsynchronized ID Allocators
+
+If one service keeps using identity defaults while another uses explicit sequences without a shared allocator protocol, collisions can occur. Design system-wide migrations.
+
+### 34.4. Deployment Rollback Is Not Just Reverting Code
+
+Once database schema/generators change, older versions may become incompatible. Plan version compatibility carefully.
+
+---
+
+## 35. Migrating to UUID Requires Inspecting the Entire Schema
+
+Switching a `BIGINT` PK to UUID can affect:
 
 - PK columns.
-- FKs ở các bảng children.
+- FKs in child tables.
 - Join tables.
 - Composite indexes.
 - Message payloads.
-- API identifiers và client caches.
+- API identifiers and client caches.
 - Data warehouse/analytics keys.
-- Audit logs và external integrations.
-- Backfill rules và dual-write/dual-read migration.
+- Audit logs and external integrations.
+- Backfill rules and dual-write/dual-read migrations.
 
-### 35.1. Không chỉ thêm một @GeneratedValue
+### 35.1. Never Just Swap `@GeneratedValue`
 
-Một entity thay `Long id` thành `UUID id` làm thay domain types, mapping, queries và serialization contracts.
+Changing `Long id` to `UUID id` alters domain types, mappings, queries, and serialization contracts.
 
-### 35.2. Index/storage cost cộng dồn
+### 35.2. Cumulative Index/Storage Costs
 
-Một Order ID được tham chiếu bởi hàng triệu Lines/Events có thể làm FK indexes lớn hơn khi đổi từ BIGINT sang UUID. Nên đo toàn bộ schema chứ không chỉ bảng Orders.
+An Order ID referenced by millions of Lines/Events can noticeably enlarge FK indexes when switched from `BIGINT` to UUID. Measure the whole schema, not just Orders.
 
-### 35.3. Thứ tự tăng không còn mặc định
+### 35.3. Ascending Order Is No Longer Default
 
-Nếu application đang sort theo `id DESC` để lấy record mới nhất, random UUID phá giả định đó. Dùng `createdAt` + stable tie-breaker hoặc ordered ID design phù hợp.
+If the application sorts by `id DESC` to fetch recent records, random UUIDs break that assumption. Use `createdAt` + stable tie-breakers or suitable ordered ID designs.
 
 ---
 
-## 36. Hiệu năng và tính nhất quán khi transaction rollback
+## 36. Performance and Consistency During Transaction Rollbacks
 
-Sequence/identity allocation có thể tạo ID chưa được sử dụng:
+Sequence/identity allocation can create unused IDs:
 
 ```text
-Transaction A: lấy ID 100
+Transaction A: gets ID 100
 Transaction A: INSERT
 Transaction A: ROLLBACK
 
-Transaction B: lấy ID 101
+Transaction B: gets ID 101
 Transaction B: COMMIT
 ```
 
-Row 100 có thể không tồn tại; đây là behavior bình thường của nhiều generators.
+Row 100 does not exist; this is normal behavior for many generators.
 
-### 36.1. Không chờ “trả lại” ID
+### 36.1. Do Not Expect IDs to Be "Returned"
 
-Database sequences nói chung không transactional theo nghĩa hoàn lại NEXTVAL đã cấp khi transaction rollback. Trả lại/đánh lại ID có thể gây race và phá uniqueness.
+Database sequences are generally non-transactional in the sense of rolling back allocated `NEXTVAL`s. Reclaiming/reusing IDs causes races and risks uniqueness.
 
-### 36.2. ID không chứng minh commit
+### 36.2. Having an ID Does Not Prove Commit
 
-Một entity có assigned UUID hoặc sequence ID trước khi persist không có nghĩa bản ghi đã xuất hiện trong DB. Flush thành công vẫn chưa có commit.
+An assigned UUID or sequence ID prior to persist does not prove the record exists in the DB. Even a successful flush is not a commit.
 
-### 36.3. Commit ACK loss là bài toán khác
+### 36.3. Commit ACK Loss Is a Separate Problem
 
-Nếu connection bị đứt khi COMMIT, transaction có thể đã commit dù client nhận exception. Cần idempotency/business request keys/transaction receipt nếu muốn retry tạo Order an toàn, không chỉ nhìn ID generator.
+If the connection drops during `COMMIT`, the transaction may have committed even though the client receives an exception. Safe retries of Order creation require idempotency/business request keys/transaction receipts, not inspecting ID generators.
 
-### 36.4. Reusing generated ID sau failure không đơn giản
+### 36.4. Reusing Generated IDs After Failure Is Non-Trivial
 
-Một detached entity từ transaction hỏng có thể giữ ID dù row không tồn tại, hoặc row đã commit nhưng client chưa biết. Không tự gọi `persist` lại bằng ID cũ trong cùng EntityManager với giả định rollback chắc chắn; recovery phải theo hợp đồng transaction và business identity.
+A detached entity from a failed transaction can still hold an ID while the row never existed—or while the row committed unbeknownst to the client. Never blindly call `persist` with the same old ID in the same EntityManager assuming rollback occurred; recovery must respect transaction and business identity contracts.
 
 ---
 
-## 37. ID generation và idempotent retry
+## 37. ID Generation and Idempotent Retries
 
-Một request tạo Order nên có **business request ID** ổn định, độc lập với strategy sinh technical primary key.
+Order-creation requests should carry a stable **business request ID**, independent of technical primary-key generation.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1495,25 +1495,25 @@ public class PurchaseOrder {
 }
 ```
 
-Nếu client retry cùng request sau network failure, UNIQUE `(tenant_id,request_id)` mới bảo vệ “một command không tạo hai Orders”; kỹ thuật `SEQUENCE` hay `IDENTITY` chỉ bảo vệ technical primary key uniqueness.
+If a client retries the same request after a network drop, `UNIQUE (tenant_id, request_id)` guarantees "one command creates at most one Order"; `SEQUENCE` or `IDENTITY` protects only technical primary-key uniqueness.
 
-### 37.1. Technical ID mới không làm retry business operation mới
+### 37.1. A New Technical ID Does Not Make a Retry a New Business Operation
 
-Một request có thể được gửi lại nhiều lần với cùng operation key, và service phải trả cùng result nếu first attempt đã thành công.
+A request can be resent multiple times with the same operation key, and the service should return the prior result if the first attempt succeeded.
 
-### 37.2. Không gửi email/charge trước commit
+### 37.2. Never Send Emails or Charge Cards Before Commit
 
-Dù ID đã có sớm, external side effects phải dùng outbox/after-commit/other transaction-aware design. Sinh khóa nhanh không giải quyết distributed consistency.
+Even if the ID exists early, external side effects must use outbox/after-commit or another transaction-aware design. Fast key generation does not solve distributed consistency.
 
-### 37.3. Business uniqueness cần ràng buộc DB
+### 37.3. Business Uniqueness Requires DB Constraints
 
-Hai transactions đều `SELECT` thấy chưa có request_id có thể cùng INSERT. Unique constraint quyết định.
+Two transactions can both `SELECT` and see no existing `request_id`, then race to `INSERT`. The unique constraint arbitrates.
 
 ---
 
-## 38. Lưu ý equals/hashCode khi ID được sinh muộn
+## 38. Notes on `equals`/`hashCode` with Late-Generated IDs
 
-Một entity với:
+An entity with:
 
 ```java
 @Id
@@ -1521,285 +1521,285 @@ Một entity với:
 private Long id;
 ```
 
-thường có `id == null` trước persist.
+typically has `id == null` before persist.
 
-### 38.1. HashSet và ID thay đổi
+### 38.1. `HashSet` and Mutating IDs
 
-Nếu `hashCode()` dựa hoàn toàn vào generated ID và object được đưa vào HashSet khi ID null, sau persist ID xuất hiện có thể thay hash code và làm `HashSet.contains()` hoạt động sai.
+If `hashCode()` relies solely on the generated ID and the object enters a `HashSet` while `id` is null, persisting assigns an ID, mutating its hash code and breaking `HashSet.contains()`.
 
-### 38.2. Không dùng mutable generated ID trong hashCode thiếu cân nhắc
+### 38.2. Avoid Naive Mutable-Generated-ID `hashCode`
 
-Entity equality strategy cần nhất quán theo lifecycle, inheritance và proxy semantics. Có nhiều pattern, không có một cách chung hoàn hảo cho mọi entity.
+Entity equality must align consistently with lifecycle, inheritance, and proxy semantics. Multiple patterns exist; no single implementation fits every entity without trade-offs.
 
-### 38.3. Application-assigned IDs có thể đơn giản hóa một phần
+### 38.3. Application-Assigned IDs Simplify Part of This
 
-UUID được tạo ngay trong constructor giúp ID ổn định trước persist, nhưng còn vấn đề merge/detach, persistence identity và domain equality.
+UUIDs assigned in the constructor stabilize IDs before persist, though merge/detach, persistence identity, and domain equality considerations still remain.
 
-### 38.4. Benchmark không để equality bug ảnh hưởng data graph
+### 38.4. Keep Equality Bugs Out of Benchmark Data Graphs
 
-Nếu quan hệ `Set<OrderLine>` vô tình mất item do hashCode đổi sau persist, kết quả insert count sai. Test correctness trước khi đo throughput.
+If a `Set<OrderLine>` silently loses elements because `hashCode` mutated after persist, insert counts will be wrong. Test correctness before measuring throughput.
 
 ---
 
-## 39. Thứ tự ID và order thời gian không giống nhau
+## 39. ID Order and Chronological Order Are Not the Same
 
-Ngay cả với sequence tăng dần:
+Even with an ascending sequence:
 
 ```text
-Tx A cấp ID=100, xử lý chậm
-Tx B cấp ID=101, commit trước
-Tx A commit sau
+Tx A allocates ID=100, processes slowly
+Tx B allocates ID=101, commits first
+Tx A commits later
 ```
 
-Bản ghi có ID lớn hơn có thể được commit trước. Vì vậy:
+A record with a higher ID can commit earlier. Therefore:
 
 ```sql
 ORDER BY id DESC
 ```
 
-không phải một định nghĩa portable rằng “record mới commit gần đây nhất”.
+is not a portable definition of "most recently committed record."
 
-### 39.1. Dùng thời gian và tie-breaker phù hợp
+### 39.1. Use Timestamps and Tie-Breakers Appropriately
 
-Nếu requirement là latest by creation time, dùng `created_at DESC, id DESC` khi fields có contract tương ứng. Nếu cần **commit order** thực sự, phải thiết kế cơ chế khác theo DB/event log semantics.
+If the requirement is latest by creation time, use `created_at DESC, id DESC` when fields follow matching contracts. If true **commit order** is needed, design explicitly for DB/event-log semantics.
 
-### 39.2. Sequence caches có thể làm ID ordering không đều giữa nodes
+### 39.2. Sequence Caches Skew Cross-Node ID Ordering
 
-Một pod có thể giữ block IDs thấp hơn trong khi pod khác đã cấp những IDs cao hơn. Thứ tự cấp ID giữa nodes không phải thứ tự transaction completion.
+One pod may hold a lower ID block while another allocates higher IDs. Cross-node allocation order is not transaction completion order.
 
-### 39.3. UUIDv7 cũng không phải commit-order oracle
+### 39.3. UUIDv7 Is Not a Commit-Order Oracle Either
 
-Time-ordered UUID có thể phản ánh generator time, không bảo đảm transaction start/commit order tuyệt đối.
+Time-ordered UUIDs reflect generator timestamps, not strict transaction start or commit order.
 
 ---
 
-## 40. Những lỗi cấu hình thường gặp
+## 40. Common Configuration Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Ghi hàng loạt vẫn có 1 INSERT/round trip | IDENTITY path không batch | JDBC/provider metrics |
-| Đổi sang SEQUENCE nhưng vẫn chậm | allocationSize=1, bottleneck khác | NEXTVAL count, batch utilization |
-| Hibernate báo sequence increment mismatch | DDL khác optimizer allocation | Cấu hình sequence và annotation |
-| Duplicate PK sau đổi generator | Phối hợp allocator sai/migration | DB sequence state, rolling deploy |
-| TABLE generator p99 tăng mạnh | Shared generator row lock | DB lock waits |
-| UUID benchmark memory cao | Index/key size, persistence context | Heap/DB index size |
-| Random UUID query index chậm | Page fragmentation/cache locality | DB physical metrics |
-| @GeneratedValue(AUTO) đổi SQL sau upgrade | Provider strategy thay | Effective generator/DDL |
-| Spring Data `save` phát SELECT trước INSERT | Assigned ID bị coi là existing | isNew/merge semantics |
-| Đổi allocationSize nhưng không nhanh | Network/DB WRITE là bottleneck khác | Tracing end-to-end |
-| Chỉ đo persist() thấy cực nhanh | SQL deferred tới flush/commit | Đo commit |
-| Batch_size=50 nhưng actual batches nhỏ | SQL interleaving/dialect/identity | Driver/provider stats |
-| EntityManager heap tăng | Quá nhiều managed entities | Flush/clear chunk |
-| `OrderLine` FK lỗi | SQL ordering/owning side sai | Graph mapping, flush order |
-| Gaps trong sequence bị coi là data loss | Allocation/cache/rollback | Phân biệt ID với business sequence |
-| ID tồn tại nhưng Order chưa commit | ID cấp trước commit | Transaction status/readback |
-| Benchmark H2 khác production | Dialect/network/storage khác | Test DB target |
-| Throughput tăng nhưng p99 xấu | Lock contention/queueing | Tail latency/waits |
-| Sequence generator nóng khi nhiều nodes | Pooling/config/RTT | Block allocation metrics |
-| Snowflake IDs trùng sau deploy | Node ID/clock bug | Unique constraint/generator logs |
+| Bulk writes still send 1 `INSERT`/round trip | `IDENTITY` path unbatched | JDBC/provider metrics |
+| Switched to `SEQUENCE`, still slow | `allocationSize=1`, other bottleneck | `NEXTVAL` count, batch utilization |
+| Hibernate reports sequence increment mismatch | DDL differs from optimizer allocation | Sequence DDL and annotation |
+| Duplicate PK after switching generator | Misaligned allocators/migration | DB sequence state, rolling deploy |
+| `TABLE` generator p99 spikes | Shared generator row lock | DB lock waits |
+| High memory in UUID benchmark | Index/key size, persistence context | Heap/DB index size |
+| Random UUID index queries slow | Page fragmentation/cache locality | DB physical metrics |
+| `@GeneratedValue(AUTO)` changes SQL after upgrade | Provider strategy changed | Effective generator/DDL |
+| Spring Data `save` issues `SELECT` before `INSERT` | Assigned ID seen as existing | `isNew`/merge semantics |
+| Changed `allocationSize`, no speedup | Network/DB WRITE is real bottleneck | End-to-end tracing |
+| Measuring `persist()` looks super fast | SQL deferred until flush/commit | Measure through commit |
+| `batch_size=50` yet tiny actual batches | Interleaved SQL/dialect/identity | Driver/provider stats |
+| EntityManager heap climbs | Too many managed entities | Flush/clear chunks |
+| `OrderLine` FK failure | SQL ordering/wrong owning side | Graph mapping, flush order |
+| Sequence gaps treated as data loss | Allocation/cache/rollback | Distinguish technical ID vs. business seq |
+| ID exists yet Order uncommitted | ID allocated prior to commit | Transaction state/readback |
+| H2 benchmark diverges from production | Different dialect/network/storage | Test on target DB |
+| Throughput rises while p99 degrades | Lock contention/queueing | Tail latency/waits |
+| Sequence generator hot across nodes | Pooling/config/RTT | Block allocation metrics |
+| Duplicate Snowflake IDs post-deploy | Node ID/clock bug | Unique constraint/generator logs |
 
 ---
 
-## 41. Bài tập thực hành
+## 41. Practice Exercises
 
-### Bài 1. IDENTITY có ID trước INSERT không?
+### Exercise 1. Does IDENTITY provide IDs before INSERT?
 
-**Đáp án:** Thông thường database cấp key trong INSERT; provider cần lấy generated key sau/đồng thời INSERT, nên có thể phải chạy INSERT sớm.
+**Answer:** Normally the database assigns the key during `INSERT`; the provider needs the generated key alongside/after `INSERT`, so it may have to execute `INSERT` early.
 
-### Bài 2. SEQUENCE giúp batch vì sao?
+### Exercise 2. Why does SEQUENCE aid batching?
 
-**Đáp án:** Provider thường có thể lấy ID trước INSERT và xếp nhiều entity inserts để JDBC batch.
+**Answer:** The provider can usually obtain IDs before `INSERT` and queue multiple entity inserts for JDBC batching.
 
-### Bài 3. allocationSize=50 là batch_size=50?
+### Exercise 3. Is `allocationSize=50` the same as `batch_size=50`?
 
-**Đáp án:** Không. Một cái liên quan ID allocation, cái kia liên quan SQL batching.
+**Answer:** No. One governs ID allocation; the other governs SQL batching.
 
-### Bài 4. PostgreSQL sequence CACHE 100 có thay provider pooling?
+### Exercise 4. Does PostgreSQL sequence `CACHE 100` replace provider pooling?
 
-**Đáp án:** Không. Database sequence cache tối ưu nội bộ DB; nó không bảo đảm provider chỉ gọi NEXTVAL một lần cho 100 entities.
+**Answer:** No. Database sequence caching optimizes internally inside the DB; it does not make the provider call `NEXTVAL` only once for 100 entities.
 
-### Bài 5. Tại sao DB sequence increment phải được kiểm tra?
+### Exercise 5. Why check the DB sequence increment?
 
-**Đáp án:** Một số pooled optimizers cần increment khớp allocationSize. Sai config có thể startup fail hoặc rủi ro cấp ID sai tùy provider.
+**Answer:** Certain pooled optimizers require the increment to match `allocationSize`. Mismatches can fail startup or risk colliding IDs depending on provider.
 
-### Bài 6. TABLE generator bị chậm ở 32 workers?
+### Exercise 6. `TABLE` generator becomes slow at 32 workers?
 
-**Đáp án:** Có thể do lock hotspot tại generator row. Đo DB lock waits và thử pooling/alternative generator.
+**Answer:** Likely lock contention on the generator row. Measure DB lock waits and evaluate pooling or alternative generators.
 
-### Bài 7. IDENTITY luôn chậm hơn UUID?
+### Exercise 7. Is `IDENTITY` always slower than UUID?
 
-**Đáp án:** Không thể khẳng định. Workload, provider/driver, DB index strategy và batch usage quyết định.
+**Answer:** No. Workload, provider/driver, DB index strategy, and batch utilization decide.
 
-### Bài 8. AUTO chọn chiến lược gì?
+### Exercise 8. What strategy does `AUTO` select?
 
-**Đáp án:** Provider/dialect/version quyết định. Phải xác minh effective generator.
+**Answer:** Decided by provider/dialect/version. Verify the effective generator.
 
-### Bài 9. `GenerationType.UUID` có trong JPA 2.2?
+### Exercise 9. Does `GenerationType.UUID` exist in JPA 2.2?
 
-**Đáp án:** Không phải API chuẩn của JPA 2.2; UUID strategy được chuẩn hóa ở Jakarta Persistence 3.1.
+**Answer:** Not in the JPA 2.2 standard API; UUID strategy was standardized in Jakarta Persistence 3.1.
 
-### Bài 10. UUID có chi phí index nào?
+### Exercise 10. What index costs come with UUIDs?
 
-**Đáp án:** Key rộng hơn BIGINT, random UUID có thể giảm B-tree locality; mức tác động tùy DB/storage/indexes.
+**Answer:** Wider keys than `BIGINT`, and random UUIDs can degrade B-tree locality; exact impact depends on DB/storage/indexes.
 
-### Bài 11. UUIDv7 có luôn được JPA GenerationType.UUID sinh không?
+### Exercise 11. Does JPA `GenerationType.UUID` always generate UUIDv7?
 
-**Đáp án:** Không. Phải kiểm tra/version/provider hoặc dùng generator riêng.
+**Answer:** No. Check spec/version/provider or supply a custom generator.
 
-### Bài 12. Assigned UUID và Spring Data save phát SELECT?
+### Exercise 12. Assigned UUID + Spring Data `save` emitting `SELECT`?
 
-**Đáp án:** Có thể do isNew detection coi non-null ID như existing, dẫn đến merge path. Kiểm tra repository semantics.
+**Answer:** `isNew` detection may treat non-null IDs as existing, triggering `merge`. Check repository semantics.
 
-### Bài 13. Batch insert 10.000 rows phải đo thời gian nào?
+### Exercise 13. When benchmarking 10,000 batch inserts, what timing matters?
 
-**Đáp án:** Đo end-to-end gồm flush/commit, không chỉ vòng lặp persist.
+**Answer:** Measure end-to-end including flush/commit, not just the `persist` loop.
 
-### Bài 14. Tại sao phải có unique request ID?
+### Exercise 14. Why require a unique request ID?
 
-**Đáp án:** Technical ID generation không ngăn retry cùng business command tạo hai Order IDs.
+**Answer:** Technical ID generation does not prevent retrying a business command from creating two Order IDs.
 
-### Bài 15. Vì sao có gaps?
+### Exercise 15. Why do gaps appear?
 
-**Đáp án:** Sequence/identity allocations có thể không transactional, rollback/restart/caching bỏ qua IDs. Gaps không chứng minh data loss.
+**Answer:** Sequence/identity allocations are non-transactional; rollbacks, restarts, and caching skip IDs. Gaps do not prove data loss.
 
-### Bài 16. `@Version` ngăn duplicate create khi retry?
+### Exercise 16. Does `@Version` prevent duplicate creates on retry?
 
-**Đáp án:** Không. Hai Orders khác IDs không conflict optimistic locking; cần unique business operation key.
+**Answer:** No. Two Orders with distinct IDs do not trigger optimistic locking conflicts; use a unique business operation key.
 
-### Bài 17. `HashSet` chứa entity với ID null rồi ID thay đổi?
+### Exercise 17. `HashSet` holding an entity whose ID starts null then changes?
 
-**Đáp án:** hashCode dựa trên mutable generated ID có thể làm set mất khả năng tìm phần tử. Cần equality strategy phù hợp.
+**Answer:** A `hashCode` based on a mutable generated ID breaks set lookup after assignment. Use an appropriate equality strategy.
 
-### Bài 18. Ghi Order và 10 Lines, IDENTITY vs SEQUENCE?
+### Exercise 18. Writing Order + 10 Lines: `IDENTITY` vs. `SEQUENCE`?
 
-**Đáp án:** Cần đo insert ordering, generated key retrieval, FK constraints và batching trên graph thật.
+**Answer:** Measure insert ordering, generated-key retrieval, FK constraints, and batching on the real graph.
 
-### Bài 19. Vì sao TABLE không dùng nếu có sequence?
+### Exercise 19. Why avoid `TABLE` when sequences exist?
 
-**Đáp án:** TABLE có thể thêm row lock/DML overhead. Nhưng quyết định thực tế vẫn dựa DB/provider/benchmark.
+**Answer:** `TABLE` adds row-lock/DML overhead, though real decisions still rest on DB/provider/benchmarks.
 
-### Bài 20. Một Order được cấp ID rồi transaction rollback?
+### Exercise 20. An Order got an ID, then the transaction rolled back?
 
-**Đáp án:** ID trong Java không chứng minh row đã committed; rollback có thể bỏ row và ID gap còn tồn tại.
+**Answer:** An in-memory Java ID does not prove a committed row; rollback drops the row while the ID gap stays.
 
-### Bài 21. ORDER BY ID DESC có trả commit mới nhất?
+### Exercise 21. Does `ORDER BY id DESC` return the latest commits?
 
-**Đáp án:** Không bảo đảm với sequence allocation và concurrency; cần business ordering semantics riêng.
+**Answer:** Not guaranteed under sequence allocation and concurrency; use explicit business ordering semantics.
 
-### Bài 22. Batch_size=50 nhưng actual batch count thấp?
+### Exercise 22. `batch_size=50` yet observed batch counts are low?
 
-**Đáp án:** Có thể do IDENTITY, SQL shape xen kẽ, flush mỗi row hoặc provider/driver limitation.
+**Answer:** Could be `IDENTITY`, interleaved SQL shapes, per-row flushes, or provider/driver limits.
 
-### Bài 23. Đổi BIGINT sang UUID có dễ không?
+### Exercise 23. Is migrating `BIGINT` to UUID easy?
 
-**Đáp án:** Không chỉ đổi annotation; phải migrate PK/FK/index/API references và kiểm soát rollout.
+**Answer:** Not just editing an annotation; requires migrating PKs, FKs, indexes, API contracts, and rollout coordination.
 
-### Bài 24. Benchmark trên H2 đủ chưa?
+### Exercise 24. Is an H2 benchmark enough?
 
-**Đáp án:** Không cho kết luận production performance. Dùng DB/dialect/topology đại diện production.
+**Answer:** Not for production performance conclusions. Benchmark against production-representative DB/dialect/topology.
 
-### Bài 25. NUM workers tăng gấp đôi nhưng throughput không tăng?
+### Exercise 25. Workers doubled yet throughput didn't rise?
 
-**Đáp án:** Có bottleneck DB, pool, locks, generator hoặc I/O; đọc wait events và latency distribution.
+**Answer:** Bottleneck in DB, pool, locks, generator, or I/O; inspect wait events and latency distributions.
 
-### Bài 26. Một app pod giữ unused sequence block rồi restart?
+### Exercise 26. App pod holds an unused sequence block then restarts?
 
-**Đáp án:** Những IDs có thể bị bỏ qua. Đây là trade-off thường chấp nhận cho throughput.
+**Answer:** Those IDs are skipped—a normal throughput trade-off.
 
-### Bài 27. UUID làm authorization không cần thiết?
+### Exercise 27. Does UUID eliminate authorization checks?
 
-**Đáp án:** Không. Dù ID khó đoán, API phải kiểm tra quyền truy cập.
+**Answer:** No. Even unguessable IDs require proper authorization checks on APIs.
 
-### Bài 28. Một entity chỉ có String name, performance tốt trên SEQUENCE?
+### Exercise 28. Single-field entity performs well on `SEQUENCE`—done?
 
-**Đáp án:** Chưa đủ kết luận cho workload có relationships, callbacks, audit, outbox, constraints và nhiều indexes.
+**Answer:** Not enough to generalize to graphs with relationships, callbacks, audits, outboxes, constraints, and multiple indexes.
 
-### Bài 29. `@TableGenerator` dùng nhiều segments?
+### Exercise 29. Using segmented rows in `@TableGenerator`?
 
-**Đáp án:** Có thể giảm contention so với một global row; vẫn cần đo locking overhead và provider strategy.
+**Answer:** Reduces contention compared to one global row, yet still needs locking and provider-strategy benchmarking.
 
-### Bài 30. Khi nào dùng JDBC COPY/bulk loader?
+### Exercise 30. When to use JDBC `COPY`/bulk loaders?
 
-**Đáp án:** Khi nhập dữ liệu lớn và chấp nhận thiết kế riêng xử lý lifecycle, validation, audit, generated keys và constraints. Nó không phải cùng workload với JPA entity persist.
-
----
-
-## 42. Checklist trước khi chọn chiến lược sinh khóa
-
-1. Đã xác định database/dialect, JPA provider và phiên bản?
-2. Đã kiểm tra API version có `GenerationType.UUID`?
-3. Đã phân biệt technical PK và business identifier?
-4. Có yêu cầu IDs biết trước INSERT?
-5. Có workload create 1 row hay nhiều rows mỗi transaction?
-6. Có quan hệ parent/children và cascade phức tạp?
-7. Có JDBC batching được bật và đang hoạt động thực?
-8. Có đo actual batches thay vì chỉ đọc property config?
-9. Có đo sequence NEXTVAL calls?
-10. Có hiểu provider allocation optimizer?
-11. Có khớp allocationSize với DB sequence DDL/optimizer?
-12. Có phân biệt DB sequence CACHE với provider pooling?
-13. Có chấp nhận ID gaps khi rollback/restart?
-14. Có nhiều app nodes dùng chung generator?
-15. Có rolling migration giữa các generator versions?
-16. Có TABLE generator hotspot tại shared row?
-17. Có đánh giá UUID binary/text physical storage?
-18. Có đánh giá index width/FK index cost?
-19. Có đánh giá random vs ordered ID locality?
-20. Có phụ thuộc `ORDER BY id` cho nghiệp vụ thời gian?
-21. Có test `@Version` và assigned ID new-state detection?
-22. Có tránh hashCode thay đổi khi generated ID được cấp?
-23. Có đo JDBC round trips, prepared statements, WAL và DB locks?
-24. Có đo p50/p95/p99 và throughput nhiều concurrency levels?
-25. Có test trên actual production-like database topology?
-26. Có so sánh cùng schema/indexes/constraints?
-27. Có benchmark parent/child/audit/outbox graph?
-28. Có cân nhắc flush/clear chunk và transaction size?
-29. Có kiểm tra generated ID không phải committed proof?
-30. Có unique request/business key để retry an toàn?
-31. Có test constraint violation/rollback/restart/generator gaps?
-32. Có migration/rollback plan nếu thay strategy?
-33. Có metrics trước/sau rollout?
-34. Có ghi rõ trade-offs về portability và provider-specific settings?
-35. Có xác định bottleneck thật trước khi tối ưu generator?
+**Answer:** For massive ingestion where you explicitly handle validation, auditing, generated keys, and constraints separately from JPA entity persistence.
 
 ---
 
-## 43. Quy trình ra quyết định
+## 42. Checklist Before Choosing a Key Generation Strategy
+
+1. Have you identified database/dialect, JPA provider, and versions?
+2. Did you verify whether the API version supports `GenerationType.UUID`?
+3. Did you distinguish technical PKs from business identifiers?
+4. Do you require IDs before `INSERT`?
+5. Does the workload write 1 row or many rows per transaction?
+6. Are there complex parent/child graphs and cascades?
+7. Is JDBC batching enabled and genuinely active?
+8. Did you measure actual batches rather than reading config properties alone?
+9. Did you measure sequence `NEXTVAL` calls?
+10. Do you understand the provider's allocation optimizer?
+11. Does `allocationSize` match DB sequence DDL/optimizer?
+12. Did you distinguish DB sequence `CACHE` from provider pooling?
+13. Are ID gaps on rollback/restart acceptable?
+14. Do multiple app nodes share the generator?
+15. Could rolling deployments span differing generator versions?
+16. Is there a `TABLE` generator hotspot on a shared row?
+17. Did you evaluate binary vs. text UUID physical storage?
+18. Did you evaluate index width and FK index storage?
+19. Did you evaluate random vs. ordered ID locality?
+20. Are you mistakenly relying on `ORDER BY id` for chronological rules?
+21. Did you test `@Version` and assigned-ID new-state detection?
+22. Did you prevent `hashCode` from mutating once generated IDs arrive?
+23. Did you measure JDBC round trips, prepared statements, WAL, and DB locks?
+24. Did you measure p50/p95/p99 and throughput across concurrency levels?
+25. Did you test on a production-like database topology?
+26. Did you compare identical schemas/indexes/constraints?
+27. Did you benchmark the full parent/child/audit/outbox graph?
+28. Did you tune `flush/clear` chunks and transaction sizes?
+29. Did you ensure generated IDs are never treated as proof of commit?
+30. Do you have unique request/business keys for safe retries?
+31. Did you test constraint violations, rollbacks, restarts, and generator gaps?
+32. Do you have a migration/rollback plan if switching strategies?
+33. Do you have pre/post-rollout metrics?
+34. Did you document portability vs. provider-specific trade-offs?
+35. Did you identify the real bottleneck before optimizing the generator?
+
+---
+
+## 43. Decision Flowchart
 
 ```text
-               Cần chọn chiến lược sinh ID cho entity
+               Need to pick an entity ID generation strategy
                                 |
                                 v
-                     Database/provider hỗ trợ gì?
+                     What do DB and provider support?
                                 |
                +----------------+----------------+
                |                                 |
-             Sequence                          Identity
-             sẵn có?                           chủ đạo?
+            Sequence                          Identity
+            available?                        dominant?
                |                                 |
                v                                 v
-      Ghi nhiều rows/transaction?       Workload chủ yếu
+      Many rows/transaction?            Workload mostly
            /         \                  1 row/request?
-          Có         Không               /       \
-          |           |                 Có       Không
-          v           v                  |         |
-    Thử SEQUENCE    Benchmark        IDENTITY   Đánh giá
-    + pooling       baseline         có thể đủ  assigned IDs
-    + JDBC batch                   nhưng vẫn đo  hoặc bulk path
+         Yes          No                 /       \
+          |           |                Yes        No
+          v           v                 |         |
+    Try SEQUENCE    Benchmark        IDENTITY   Evaluate
+    + pooling       baseline         may fit;   assigned IDs
+    + JDBC batch                     still test or bulk path
           |
           v
-    Kiểm tra DDL/optimizer
-    và generated keys behavior
+    Verify DDL/optimizer
+    and generated-key behavior
           |
           +------------------------------------------+
                                                      |
                                                      v
-                                     Cần IDs phân tán độc lập DB?
+                                     Need DB-independent distributed IDs?
                                             /          \
-                                          Có           Không
+                                          Yes           No
                                            |             |
                                            v             v
-                                   UUID/ordered ID     So sánh actual
+                                   UUID/ordered ID     Compare actual
                                    + index tests      throughput/latency
                                            |             |
                                            +------+------+
@@ -1809,36 +1809,36 @@ Time-ordered UUID có thể phản ánh generator time, không bảo đảm tran
                                      concurrency + migration
                                                   |
                                                   v
-                                      Chọn profile đáp ứng SLO,
-                                      giữ instrumentation và
-                                      kiểm thử sau nâng version
+                                      Pick profile meeting SLO,
+                                      keep instrumentation, and
+                                      re-test after upgrades
 ```
 
-Trong sơ đồ, `TABLE` là một phương án có điều kiện khi không thể hoặc không muốn dùng native sequence/identity/assigned strategy; cần đánh giá lock contention riêng. `AUTO` có thể là lựa chọn khởi đầu nếu team chấp nhận behavior của provider và đã đo effective generator.
+In this chart, `TABLE` is a conditional fallback when native sequence, identity, and assigned strategies are unavailable or undesired; evaluate lock contention separately. `AUTO` can serve as a starting point if the team accepts provider behavior and verifies the effective generator.
 
 ---
 
-## 44. Kết luận
+## 44. Conclusion
 
-**Sinh khóa là một phần của đường ghi dữ liệu, không chỉ là việc chọn kiểu Long hay UUID cho field `@Id`.** Một strategy ảnh hưởng thời điểm ID xuất hiện, khả năng provider hoãn SQL INSERT, batching, network round trips, lock contention, index locality và chi phí vận hành.
+**Key generation is part of the write path, not merely choosing `Long` vs. `UUID` for `@Id`.** A strategy shapes when IDs appear, whether the provider can defer SQL `INSERT`s, batching, network round trips, lock contention, index locality, and operational costs.
 
-Những điểm quan trọng nhất:
+Key takeaways:
 
-1. **`IDENTITY` thường lấy ID từ INSERT** nên một số ORM như Hibernate có hạn chế batching INSERT đáng kể. Nhưng không kết luận nó luôn chậm ở mọi workload.
-2. **`SEQUENCE` thường giúp biết ID trước INSERT**, thuận lợi cho batching; `allocationSize`/pooling có thể giảm NEXTVAL round trips.
-3. **`allocationSize` khác JDBC `batch_size`**, và database sequence CACHE khác provider-level ID pooling.
-4. **Sequence increment/optimizer phải được cấu hình tương thích**, đặc biệt khi migration hoặc rolling deployment nhiều pods.
-5. **`TABLE` generator có thể tạo lock hotspot** do phải cập nhật generator row; pooling có thể giúp nhưng không loại bỏ contention.
-6. **`AUTO` phụ thuộc provider/dialect/version**, nên cần xác minh effective strategy thay vì suy luận từ annotation.
-7. **`GenerationType.UUID` là chuẩn từ Jakarta Persistence 3.1**; không tự giả định UUIDv7 hoặc một version cụ thể.
-8. **UUID/assigned IDs có thể sinh trước INSERT**, nhưng key size, random index writes, FK storage và equality/new-entity detection có trade-offs.
-9. **Ghi quan hệ cha–con khác ghi một entity đơn**, vì FK ordering, cascades và SQL shape quyết định batch utilization.
-10. **JPA không bắt buộc provider thực hiện batching**, nên phải đo actual JDBC/DB behavior.
-11. **Flush/clear chunk và transaction size** ảnh hưởng memory, dirty checking, locks và throughput độc lập với generator.
-12. **Benchmark phải bao gồm flush/commit**, DB target, throughput, p95/p99, round trips, lock waits, WAL/index metrics.
-13. **ID gaps là bình thường**; sequence/identity values không phải business numbers liên tục và không chứng minh transaction commit.
-14. **`@Version` và technical ID uniqueness không thay business idempotency key** khi client retry create operations.
-15. **Đổi strategy là migration dữ liệu/DDL/operations**, không chỉ sửa `@GeneratedValue`.
-16. **Chọn chiến lược bằng số đo và correctness contract** của ứng dụng, không bằng một câu khẩu quyết “UUID nhanh” hay “IDENTITY chậm”.
+1. **`IDENTITY` normally obtains IDs from `INSERT`**, causing ORMs like Hibernate to limit `INSERT` batching considerably—yet never assume it is slow for all workloads.
+2. **`SEQUENCE` generally exposes IDs before `INSERT`**, aiding batching; `allocationSize`/pooling reduces `NEXTVAL` round trips.
+3. **`allocationSize` differs from JDBC `batch_size`**, and DB sequence `CACHE` differs from provider-level ID pooling.
+4. **Sequence increment/optimizer settings must stay compatible**, especially across migrations and multi-pod rolling deploys.
+5. **`TABLE` generators can create lock hotspots** updating generator rows; pooling helps without removing contention.
+6. **`AUTO` depends on provider/dialect/version**, so verify the effective generator instead of guessing from the annotation.
+7. **`GenerationType.UUID` is standard from Jakarta Persistence 3.1**; do not assume UUIDv7 or any specific version by default.
+8. **UUID/assigned IDs exist prior to `INSERT`**, yet key size, random index writes, FK storage, and equality/new-entity detection bring trade-offs.
+9. **Parent–child writes differ from single-entity inserts**, as FK ordering, cascades, and SQL shapes govern batch utilization.
+10. **JPA does not mandate provider batching**, so measure actual JDBC/DB behavior.
+11. **`flush/clear` chunks and transaction size** govern memory, dirty checking, locks, and throughput independently of the generator.
+12. **Benchmarks must include flush/commit**, target DBs, throughput, p95/p99, round trips, lock waits, and WAL/index metrics.
+13. **ID gaps are normal**; technical sequence/identity values are neither gapless business numbers nor proof of transaction commit.
+14. **`@Version` and technical ID uniqueness do not replace business idempotency keys** when clients retry create commands.
+15. **Changing strategies is a data/DDL/operational migration**, not just editing `@GeneratedValue`.
+16. **Choose strategies using measurements and application correctness contracts**, never slogans like "UUIDs are fast" or "IDENTITY is slow."
 
-Khi đánh giá hiệu năng ghi, hãy đi từ câu hỏi **provider thực sự làm những SQL operations nào để lấy ID và INSERT?**, tiếp theo **bao nhiêu round trips và lock waits được tạo ra?**, cuối cùng **throughput/p95/p99 có cải thiện trên workload đại diện production mà vẫn bảo toàn uniqueness, FK, transaction và retry semantics hay không?**. Đó là cách chọn chiến lược sinh khóa dựa trên bằng chứng thay vì giả định.
+When evaluating write performance, start by asking **what SQL operations does the provider actually run to get IDs and `INSERT`?**, next **how many round trips and lock waits occur?**, and finally **do throughput and p95/p99 improve on production-representative workloads while preserving uniqueness, FKs, transactions, and retry semantics?** That grounds key-generation choices in evidence rather than assumptions.

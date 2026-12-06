@@ -1,34 +1,34 @@
-# Safe, idempotent và cacheable là ba thuộc tính khác nhau
+# Safe, idempotent, and cacheable are three distinct properties
 
-Trong thiết kế REST API, chọn phương thức HTTP là chọn một hợp đồng hành vi để client, server, proxy và cache cùng hiểu. Ba thuộc tính **safe**, **idempotent** và **cacheable** trả lời ba câu hỏi khác nhau:
+In REST API design, choosing an HTTP method is choosing a behavioral contract shared by clients, servers, proxies, and caches. The three properties **safe**, **idempotent**, and **cacheable** answer three different questions:
 
-| Thuộc tính | Câu hỏi cần trả lời | Ý nghĩa thực tế |
+| Property | Question to answer | Practical meaning |
 | --- | --- | --- |
-| Safe — an toàn về ngữ nghĩa | Client có yêu cầu làm thay đổi trạng thái hay gây tác động nghiệp vụ không? | Cho phép truy xuất, thăm dò và tải trước mà không chủ đích thực hiện một thao tác ghi. |
-| Idempotent — lũy đẳng | Nếu gửi lại cùng yêu cầu, hiệu ứng được yêu cầu trên server có khác so với gửi một lần không? | Là cơ sở để cân nhắc retry khi mất kết nối hoặc không nhận được phản hồi. |
-| Cacheable — có thể lưu cache | Một cache HTTP có được lưu phản hồi để dùng cho yêu cầu sau, và khi nào được dùng lại? | Giảm độ trễ, băng thông và tải xử lý trong phạm vi hợp đồng cache. |
+| Safe — semantically safe | Does the client request a state change or a business effect? | Allows retrieval, probing, and prefetching without intending to perform a write operation. |
+| Idempotent | If the same request is sent again, does the requested effect on the server differ from sending it once? | Serves as the basis for considering retries when a connection drops or no response is received. |
+| Cacheable | May an HTTP cache store the response for later requests, and when may it be reused? | Reduces latency, bandwidth, and processing load within the bounds of the cache contract. |
 
-Một yêu cầu có thể không safe nhưng vẫn idempotent. Một phương thức có thể safe mà phản hồi cụ thể lại không được lưu cache. Một thao tác POST có thể được thiết kế để chống tạo trùng mà vẫn không trở thành safe.
+A request can be unsafe yet idempotent. A method can be safe while a specific response is not cached. A POST operation can be designed to prevent duplicate creation without becoming safe.
 
-Bài học thuộc chương **Phương thức HTTP** của module **INTEGRATION_API_REST**. Các ví dụ sử dụng resource đơn hàng, hồ sơ và thanh toán để nối ngữ nghĩa HTTP với thiết kế URI, hợp đồng dữ liệu, mã trạng thái, kiểm thử và cách triển khai bằng Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **HTTP Methods** chapter of the **INTEGRATION_API_REST** module. The examples use order, profile, and payment resources to connect HTTP semantics with URI design, data contracts, status codes, testing, and implementation in Java/Spring or equivalent technologies.
 
-## 1. Phân biệt ba lớp khi đọc hợp đồng API
+## 1. Distinguish three layers when reading an API contract
 
-Trước khi phân tích từng thuộc tính, cần tách ba lớp:
+Before analyzing each property, separate three layers:
 
-1. **Ngữ nghĩa chuẩn của phương thức:** GET được dùng để truy xuất; PUT đặt trạng thái của resource đích; DELETE yêu cầu loại bỏ liên kết của resource với URI hiện tại.
-2. **Hành vi endpoint thực tế:** code có thực hiện đúng ngữ nghĩa đó không, hay một GET lại xóa dữ liệu?
-3. **Điều kiện của lần trao đổi cụ thể:** xác thực, header cache, precondition và tình trạng mạng có cho phép lưu cache, dùng lại hoặc retry không?
+1. **Standard method semantics:** GET is used for retrieval; PUT sets the state of the target resource; DELETE requests removing the association of the resource with the current URI.
+2. **Actual endpoint behavior:** Does the code actually implement that semantics, or does a GET delete data?
+3. **Conditions of the specific exchange:** Do authentication, cache headers, preconditions, and network conditions allow caching, reuse, or retrying?
 
-Client và hạ tầng thường chỉ nhìn thấy phương thức, URI, header và phản hồi. Nếu server đặt tên một endpoint là GET nhưng thực hiện chuyển tiền, server đã phá vỡ hợp đồng mà các thành phần này dựa vào. Không thể sửa sự lệch nghĩa đó chỉ bằng một dòng tài liệu “đừng gọi nhiều lần”.
+Clients and infrastructure typically see only the method, URI, headers, and response. If a server names an endpoint GET but performs a money transfer, the server has broken the contract that these components rely on. You cannot fix that semantic mismatch with a line in the documentation saying "do not call multiple times."
 
-## 2. Safe: client không yêu cầu tác động làm thay đổi trạng thái
+## 2. Safe: the client does not request a state-changing effect
 
-### 2.1. Safe nói về ý định của yêu cầu
+### 2.1. Safe speaks to the intent of the request
 
-Một phương thức là safe khi ngữ nghĩa của nó về bản chất là đọc: client không yêu cầu và không kỳ vọng server làm thay đổi trạng thái như một phần của hành động được yêu cầu.
+A method is safe when its semantics are essentially read-only: the client does not request and does not expect the server to change state as part of the requested action.
 
-Ví dụ:
+For example:
 
 ```http
 GET /orders/ord-42 HTTP/1.1
@@ -36,33 +36,33 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Client muốn lấy biểu diễn của đơn hàng `ord-42`. Client không yêu cầu xác nhận đơn, trừ hàng trong kho hay gửi hóa đơn.
+The client wants to retrieve a representation of order `ord-42`. The client is not requesting to confirm the order, deduct inventory, or send an invoice.
 
-Các phương thức được định nghĩa là safe gồm **GET, HEAD, OPTIONS và TRACE**. Đây là phân loại ngữ nghĩa, không có nghĩa một ứng dụng phải bật hoặc cung cấp tất cả các phương thức đó.
+The methods defined as safe are **GET, HEAD, OPTIONS, and TRACE**. This is a semantic classification; it does not mean an application must enable or expose all of those methods.
 
-### 2.2. Safe không có nghĩa là server tuyệt đối không ghi gì
+### 2.2. Safe does not mean the server writes absolutely nothing
 
-Một GET vẫn có thể khiến server:
+A GET may still cause the server to:
 
-- Ghi access log hoặc số liệu theo dõi vận hành.
-- Cập nhật bộ nhớ đệm nội bộ.
-- Thu thập thống kê phục vụ quan sát hệ thống.
+- Write access logs or operational monitoring metrics.
+- Update internal caches.
+- Collect statistics for system observability.
 
-Những hoạt động phụ do server quản lý không tự biến GET thành phương thức ghi. Điểm phân biệt là **tác động nào thuộc hành vi mà client yêu cầu**. Nếu hành vi được yêu cầu là tăng lượt bình chọn, đánh dấu đã đọc có ảnh hưởng nghiệp vụ, tiêu tiền hoặc cập nhật đơn hàng, hãy mô hình hóa nó bằng phương thức thích hợp cho thao tác ghi.
+These server-managed incidental activities do not turn GET into a write method. The distinguishing line is **which effect belongs to the behavior requested by the client**. If the requested behavior is incrementing a vote count, marking something as read with business impact, spending money, or updating an order, model it with an appropriate method for a write operation.
 
-“Safe” cũng không đồng nghĩa với “bảo mật”. GET vẫn cần xác thực và phân quyền khi truy xuất dữ liệu riêng tư; vẫn có thể làm lộ thông tin nếu thiết kế URI hoặc cache sai.
+"Safe" is also not synonymous with "secure." GET still requires authentication and authorization when retrieving private data; it can still leak information if URIs or caching are poorly designed.
 
-### 2.3. Vì sao không được dùng GET để thực hiện hành động ghi?
+### 2.3. Why must GET not be used to perform write actions?
 
-Thiết kế sau vi phạm ngữ nghĩa safe:
+The following design violates safe semantics:
 
 ```http
 GET /orders/ord-42?operation=cancel HTTP/1.1
 ```
 
-Query parameter không biến GET thành một phương thức có ngữ nghĩa khác. Trình duyệt, crawler, công cụ kiểm tra liên kết hoặc cơ chế tải trước có thể truy cập URL mà không có ý định hủy đơn.
+A query parameter does not turn GET into a method with different semantics. Browsers, crawlers, link-checking tools, or prefetching mechanisms may access the URL without intending to cancel the order.
 
-Nếu việc hủy đơn là một chuyển trạng thái nghiệp vụ có kiểm tra điều kiện và tạo dấu vết riêng, một cách mô hình hóa là:
+If cancelling an order is a business state transition with condition checks and its own audit trail, one way to model it is:
 
 ```http
 POST /orders/ord-42/cancellations HTTP/1.1
@@ -71,41 +71,41 @@ Content-Type: application/json
 {"reason":"customer_request"}
 ```
 
-Việc dùng POST ở đây chưa quyết định khả năng retry hay chống hủy trùng. Các hành vi đó vẫn cần được định nghĩa trong hợp đồng endpoint. Nếu chọn một mô hình resource khác, có thể chọn phương thức khác phù hợp; điều bắt buộc là không giao tác động ghi cho GET.
+Using POST here does not by itself decide retry capability or duplicate-cancellation prevention. Those behaviors still need to be defined in the endpoint contract. If a different resource model is chosen, another suitable method may be selected; what is mandatory is not assigning write effects to GET.
 
-## 3. Idempotent: lặp lại không nhân thêm hiệu ứng được yêu cầu
+## 3. Idempotent: repeating does not multiply the requested effect
 
-### 3.1. Định nghĩa qua hiệu ứng trên trạng thái
+### 3.1. Definition via effect on state
 
-Một phương thức là idempotent nếu hiệu ứng dự định trên server của nhiều yêu cầu giống nhau tương đương với hiệu ứng của một yêu cầu như vậy.
+A method is idempotent if the intended effect on the server of multiple identical requests is equivalent to the effect of a single such request.
 
-Có thể hình dung một phép đặt giá trị:
-
-```text
-đặt email = "new@example.test"
-đặt email = "new@example.test"
-đặt email = "new@example.test"
-
-Hiệu ứng được yêu cầu: email có giá trị "new@example.test".
-```
-
-Ngược lại, phép cộng dồn thường không idempotent:
+You can picture setting a value:
 
 ```text
-tăng số dư thêm 100
-tăng số dư thêm 100
-tăng số dư thêm 100
+set email = "new@example.test"
+set email = "new@example.test"
+set email = "new@example.test"
 
-Hiệu ứng: số dư tăng tổng cộng 300, thay vì 100.
+Requested effect: email has the value "new@example.test".
 ```
 
-So sánh này xét hiệu ứng của chính thao tác được lặp lại. Nó không khẳng định resource không thể bị những client khác sửa trong khoảng thời gian đó.
+Conversely, incremental addition is usually not idempotent:
 
-Theo ngữ nghĩa HTTP, **các phương thức safe, PUT và DELETE là idempotent**. POST và PATCH không có bảo đảm idempotent chung cho mọi endpoint.
+```text
+increase balance by 100
+increase balance by 100
+increase balance by 100
 
-### 3.2. PUT: đặt trạng thái của resource tại URI đã biết
+Effect: balance increases by 300 in total, instead of 100.
+```
 
-Giả sử hợp đồng định nghĩa PUT là thay thế tập thuộc tính do client quản lý của hồ sơ:
+This comparison examines the effect of the repeated operation itself. It does not assert that the resource cannot be modified by other clients in the meantime.
+
+According to HTTP semantics, **the safe methods, PUT, and DELETE are idempotent**. POST and PATCH have no general idempotency guarantee across all endpoints.
+
+### 3.2. PUT: set the state of a resource at a known URI
+
+Suppose the contract defines PUT as replacing the client-managed set of attributes of a profile:
 
 ```http
 PUT /profiles/u-17 HTTP/1.1
@@ -114,15 +114,15 @@ Content-Type: application/json
 {"displayName":"An","email":"an@example.test"}
 ```
 
-Gửi cùng yêu cầu hai lần vẫn yêu cầu hồ sơ có cùng các giá trị đó. Server có thể quản lý riêng ID, thời điểm cập nhật hoặc thông tin kiểm toán; hợp đồng cần nói rõ field nào do client kiểm soát và field nào chỉ đọc.
+Sending the same request twice still requests that the profile have those same values. The server may separately manage the ID, update timestamp, or audit information; the contract needs to state clearly which fields are client-controlled and which are read-only.
 
-Nếu mỗi lần gọi endpoint này lại tạo một hồ sơ mới tại URI khác hoặc cộng thêm điểm thưởng như một hiệu ứng nghiệp vụ của việc “đặt hồ sơ”, triển khai đó không đáp ứng ngữ nghĩa idempotent mong đợi của PUT.
+If calling this endpoint each time creates a new profile at a different URI or adds bonus points as a business effect of "setting the profile," that implementation does not satisfy the expected idempotent semantics of PUT.
 
-PUT cũng không mặc nhiên có nghĩa “chỉ sửa các field xuất hiện”. Một hợp đồng cập nhật một phần thường phù hợp với PATCH hơn. Cần mô tả rõ cách xử lý field thiếu để client không mất dữ liệu do hiểu sai phép thay thế.
+PUT also does not implicitly mean "only modify the fields present." A partial update contract is usually a better fit for PATCH. Missing-field handling must be clearly described so clients do not lose data by misunderstanding replacement semantics.
 
-### 3.3. DELETE: mã trạng thái khác nhau vẫn có thể idempotent
+### 3.3. DELETE: different status codes can still be idempotent
 
-Xét chuỗi yêu cầu không có client nào tạo lại resource ở giữa:
+Consider a sequence of requests where no client recreates the resource in between:
 
 ```text
 DELETE /drafts/d-8  → 204 No Content
@@ -130,48 +130,48 @@ DELETE /drafts/d-8  → 404 Not Found
 DELETE /drafts/d-8  → 404 Not Found
 ```
 
-Hiệu ứng được yêu cầu vẫn là resource không còn được cung cấp tại URI đó. Lần hai có thể báo không tìm thấy vì lần đầu đã xử lý thành công.
+The requested effect remains that the resource is no longer available at that URI. The second call may report not found because the first call already succeeded.
 
-Một API cũng có thể quy định DELETE lên resource đã vắng mặt tiếp tục trả `204`. Cả hai chính sách đều có thể phù hợp; điều quan trọng là hợp đồng rõ ràng và client không đồng nhất “cùng hiệu ứng” với “cùng phản hồi”.
+An API can also specify that DELETE on an already absent resource continues to return `204`. Either policy can be appropriate; what matters is that the contract is clear and clients do not equate "same effect" with "same response."
 
-DELETE không bắt buộc phải xóa vật lý ngay mọi bản ghi và bản sao lưu. Nếu hệ thống giữ bản ghi kiểm toán hoặc dùng soft delete, vẫn phải bảo đảm hành vi quan sát được của resource phù hợp với hợp đồng đã công bố.
+DELETE does not require immediately and physically erasing every record and backup. If the system retains audit records or uses soft delete, it must still ensure that the observable behavior of the resource matches the published contract.
 
-### 3.4. Idempotent không yêu cầu response giống hệt
+### 3.4. Idempotent does not require identical responses
 
-Các yếu tố sau có thể khác giữa những lần gọi mà không tự làm mất tính idempotent:
+The following elements may differ between calls without breaking idempotency:
 
-- Mã trạng thái, chẳng hạn PUT lần đầu tạo resource trả `201`, lần sau cập nhật trả `200` hoặc `204`.
-- Header thời gian, mã theo dõi và thông tin quan sát.
-- Nội dung biểu diễn phụ thuộc vào trạng thái server tại thời điểm phản hồi.
+- Status codes, for example PUT returning `201` on initial resource creation and `200` or `204` on subsequent updates.
+- Timestamp headers, trace IDs, and observability information.
+- Representation content that depends on server state at response time.
 
-Server cũng có thể ghi log cho từng lần nhận yêu cầu. Tuy nhiên, không nên dùng lý do “log được phép lặp” để nhân thêm một tác động nghiệp vụ như thu tiền hoặc gửi một yêu cầu xuất hàng mới sau mỗi lần retry.
+The server may also log each received request. However, one must not use "logs are allowed to repeat" as an excuse to multiply a business effect such as charging money or sending a new fulfillment request on every retry.
 
-### 3.5. PATCH phụ thuộc vào phép biến đổi cụ thể
+### 3.5. PATCH depends on the specific transformation
 
-Hai dạng cập nhật một phần có thể có hành vi khác nhau:
+Two forms of partial update can behave differently:
 
-| Phép cập nhật | Khi áp dụng lại cùng thao tác | Nhận xét |
+| Update operation | When reapplying the same operation | Remarks |
 | --- | --- | --- |
-| Đặt `displayName` thành `"An"` | Vẫn đặt cùng một giá trị | Có thể thiết kế idempotent. |
-| Tăng `quantity` thêm `1` | Tiếp tục tăng | Không idempotent. |
-| Thêm một phần tử vào cuối danh sách | Có thể tiếp tục thêm phần tử trùng | Thường không idempotent nếu không có cơ chế chống trùng. |
+| Set `displayName` to `"An"` | Still sets the same value | Can be designed to be idempotent. |
+| Increment `quantity` by `1` | Continues incrementing | Not idempotent. |
+| Append an item to the end of a list | May keep adding duplicate items | Usually not idempotent without a deduplication mechanism. |
 
-Chỉ nhìn chữ PATCH không đủ để kết luận rằng retry là an toàn. Cần đọc media type của tài liệu patch, các phép biến đổi và hợp đồng endpoint. Tương tự, một POST có thể được ứng dụng thiết kế idempotent, nhưng đó là bảo đảm cụ thể của ứng dụng, không phải mặc định của POST.
+Seeing the word PATCH alone is not enough to conclude that retries are safe. You must read the patch document's media type, its transformations, and the endpoint contract. Similarly, a POST can be designed by the application to be idempotent, but that is an application-specific guarantee, not a default of POST.
 
-## 4. Cacheable: phản hồi có thể được lưu và tái sử dụng theo điều kiện
+## 4. Cacheable: responses can be stored and reused conditionally
 
-### 4.1. Phải tách “lưu được” và “dùng lại được ngay”
+### 4.1. Must separate "can be stored" from "can be reused immediately"
 
-Cache HTTP có thể lưu một phản hồi rồi dùng nó để đáp ứng yêu cầu sau. Quyết định này phụ thuộc vào phương thức, mã trạng thái, header, loại cache và yêu cầu tiếp theo.
+An HTTP cache can store a response and then use it to satisfy a subsequent request. This decision depends on the method, status code, headers, cache type, and subsequent request.
 
-Hai câu hỏi cần hỏi riêng là:
+Two questions must be asked separately:
 
-1. Cache có được lưu phản hồi này không?
-2. Nếu đã lưu, cache có được dùng lại ngay không, hay phải xác thực lại với server?
+1. Is the cache allowed to store this response?
+2. If stored, may the cache reuse it immediately, or must it revalidate with the server?
 
-GET và HEAD có hỗ trợ cache theo ngữ nghĩa HTTP, nhưng không có nghĩa mọi phản hồi GET đều được lưu hoặc luôn có thể dùng lại. HEAD không có nội dung phản hồi như GET; cache có thể sử dụng metadata từ HEAD theo các quy tắc tương ứng.
+GET and HEAD support caching under HTTP semantics, but that does not mean every GET response is stored or can always be reused. HEAD has no response body like GET; caches may use metadata from HEAD according to the corresponding rules.
 
-Ví dụ một biểu diễn công khai có thể cho phép cache dùng lại trong khoảng thời gian ngắn:
+Example of a public representation that may allow caches to reuse it for a short period:
 
 ```http
 HTTP/1.1 200 OK
@@ -182,21 +182,21 @@ ETag: "catalog-v12"
 {"items":[{"id":"p-1","name":"Notebook"}]}
 ```
 
-`max-age=60` xác định thời gian freshness tính theo tuổi của phản hồi, không đơn giản là 60 giây kể từ mỗi lần cache nhận được một bản sao. Khi đáp ứng đúng điều kiện, cache có thể phục vụ biểu diễn còn fresh mà không gọi lại origin server.
+`max-age=60` specifies freshness lifetime based on the age of the response, not simply 60 seconds from each time a cache receives a copy. When conditions are met, a cache can serve a fresh representation without calling the origin server again.
 
-### 4.2. Ba chỉ thị hay bị nhầm
+### 4.2. Three commonly confused directives
 
-| Header phản hồi | Ý nghĩa chính | Ví dụ sử dụng |
+| Response header | Core meaning | Usage example |
 | --- | --- | --- |
-| `Cache-Control: no-store` | Cache không được lưu phản hồi này. | Phản hồi chứa thông tin mà ứng dụng không muốn lưu trong cache HTTP. |
-| `Cache-Control: no-cache` | Có thể lưu, nhưng phải xác thực lại thành công trước khi dùng để đáp ứng yêu cầu sau. | Muốn tận dụng validator để tiết kiệm nội dung truyền nhưng cần kiểm tra với server. |
-| `Cache-Control: private, max-age=60` | Cho phép cache riêng lưu và dùng theo freshness; shared cache không được lưu phản hồi. | Dữ liệu cá nhân khi chính sách sản phẩm cho phép cache tại phía người dùng. |
+| `Cache-Control: no-store` | Caches must not store this response. | Response contains information the application does not want stored in HTTP caches. |
+| `Cache-Control: no-cache` | May be stored, but must be successfully revalidated before being used to satisfy a subsequent request. | Wanting to leverage validators to save payload bandwidth while still checking with the server. |
+| `Cache-Control: private, max-age=60` | Allows a private cache to store and use according to freshness; shared caches must not store the response. | Personal data when product policy permits caching on the user's side. |
 
-`no-cache` không đồng nghĩa với `no-store`. `private` không phải cơ chế mã hóa hay phân quyền. Với dữ liệu nhạy cảm, phải chọn chính sách phù hợp cho từng endpoint và vẫn thực thi xác thực, phân quyền tại server.
+`no-cache` does not mean `no-store`. `private` is not an encryption or authorization mechanism. For sensitive data, choose an appropriate policy per endpoint and still enforce authentication and authorization on the server.
 
-### 4.3. ETag và conditional GET
+### 4.3. ETag and conditional GET
 
-Client đã có biểu diễn với ETag `"catalog-v12"` có thể kiểm tra lại:
+A client that already holds a representation with ETag `"catalog-v12"` can revalidate:
 
 ```http
 GET /products HTTP/1.1
@@ -204,7 +204,7 @@ Host: api.example.test
 If-None-Match: "catalog-v12"
 ```
 
-Nếu biểu diễn vẫn phù hợp với validator, server có thể trả:
+If the representation still matches the validator, the server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -212,13 +212,13 @@ ETag: "catalog-v12"
 Cache-Control: public, max-age=60
 ```
 
-Phản hồi `304` không gửi lại nội dung biểu diễn. Client/cache dùng bản đã lưu và cập nhật metadata theo quy tắc HTTP. Đây là tiết kiệm băng thông khi xác thực lại, khác với trường hợp cache còn fresh và tự phục vụ mà không liên hệ server.
+A `304` response does not resend the representation body. The client/cache uses the stored copy and updates metadata according to HTTP rules. This saves bandwidth during revalidation, unlike the case where a cache is still fresh and serves locally without contacting the server.
 
-### 4.4. Cache key và biến thể biểu diễn
+### 4.4. Cache key and representation variants
 
-Cache cần phân biệt đúng đối tượng được lưu. Phương thức và URI đích là cơ sở của cache key; URI bao gồm query string. Khi biểu diễn thay đổi theo một request header, server cần mô tả sự phân biệt thích hợp bằng `Vary`.
+A cache must distinguish stored objects accurately. The method and target URI form the basis of the cache key; the URI includes the query string. When a representation varies by a request header, the server must describe the appropriate distinction using `Vary`.
 
-Ví dụ:
+Example:
 
 ```http
 GET /products?page=1&size=20 HTTP/1.1
@@ -232,68 +232,68 @@ Cache-Control: public, max-age=60
 Vary: Accept-Language
 ```
 
-Hai trang khác nhau cần được phân biệt theo URI; hai ngôn ngữ khác nhau tại cùng URI cần được phân biệt theo `Accept-Language` như đã khai báo. Không được gom mọi trang hoặc mọi ngôn ngữ vào cùng một bản cache.
+Two different pages must be distinguished by URI; two different languages at the same URI must be distinguished by `Accept-Language` as declared. Do not collapse all pages or all languages into a single cache entry.
 
-Dữ liệu phụ thuộc người dùng còn có các ràng buộc về xác thực và shared cache. Không dùng `public` cho phản hồi cá nhân chỉ vì endpoint là GET. Dùng `Vary` cũng không thay thế kiểm tra quyền truy cập hoặc tự giải quyết mọi vấn đề cách ly dữ liệu giữa người dùng.
+User-dependent data also carries constraints around authentication and shared caches. Do not use `public` for personal responses just because the endpoint is GET. Using `Vary` also does not replace access-control checks or automatically solve every cross-user data isolation issue.
 
-### 4.5. POST và PATCH có thể có phản hồi cacheable trong điều kiện cụ thể
+### 4.5. POST and PATCH can have cacheable responses under specific conditions
 
-Nói “HTTP chỉ cho phép cache GET” là quá tuyệt đối:
+Saying "HTTP only allows caching GET" is overly absolute:
 
-- **POST:** ngữ nghĩa HTTP cho phép cache phản hồi khi có thông tin freshness tường minh và `Content-Location` bằng URI đích của POST. Phản hồi đó có thể dùng cho GET hoặc HEAD thích hợp về sau; nó không cho phép cache bỏ qua một POST mới chỉ vì đã thấy POST giống trước đó.
-- **PATCH:** định nghĩa PATCH cũng cho phép cache phản hồi trong điều kiện có freshness tường minh và `Content-Location` khớp URI đích, với nội dung là biểu diễn của resource đó. Bản lưu có thể phục vụ GET/HEAD phù hợp, không phục vụ thay cho một PATCH mới.
+- **POST:** HTTP semantics allow caching a response when explicit freshness information is present and `Content-Location` equals the POST target URI. That response may be used for a suitable subsequent GET or HEAD; it does not allow a cache to skip a new POST simply because it saw an identical POST earlier.
+- **PATCH:** the PATCH specification also allows caching a response when explicit freshness and a `Content-Location` matching the target URI are present, with the content being a representation of that resource. The stored entry can serve suitable GET/HEAD requests, not substitute for a new PATCH.
 
-Khả năng hỗ trợ thực tế của thư viện, proxy và CDN cho các trường hợp này không đồng đều. Khi muốn cache kết quả một truy vấn phức tạp được gửi qua POST, một lựa chọn thiết kế là tạo resource kết quả có URI riêng để client truy xuất bằng GET. Cần xác định rõ thời hạn, quyền truy cập và hợp đồng dữ liệu của resource đó.
+Practical support across libraries, proxies, and CDNs for these cases is uneven. When you want to cache the result of a complex query submitted via POST, one design option is to create a result resource with its own URI so clients can retrieve it with GET. You must clearly define the lifetime, access permissions, and data contract of that resource.
 
-Phản hồi PUT và DELETE không cacheable theo định nghĩa của các phương thức này. Việc một thao tác ghi làm cache cũ cần bị vô hiệu hóa là một vấn đề khác với việc lưu chính phản hồi của thao tác ghi.
+PUT and DELETE responses are not cacheable according to the definitions of these methods. Whether a write operation invalidates stale cached entries is a separate issue from caching the write response itself.
 
-## 5. Bảng đối chiếu các phương thức
+## 5. Method comparison table
 
-| Phương thức | Safe theo định nghĩa | Idempotent theo định nghĩa | Khả năng cache phản hồi theo ngữ nghĩa HTTP |
+| Method | Safe by definition | Idempotent by definition | Response cacheability under HTTP semantics |
 | --- | --- | --- | --- |
-| GET | Có | Có | Có; vẫn phụ thuộc mã trạng thái, header và quy tắc cache. |
-| HEAD | Có | Có | Có; phản hồi không có nội dung, metadata có vai trò trong cache. |
-| OPTIONS | Có | Có | Phản hồi không cacheable. |
-| TRACE | Có | Có | Phản hồi không cacheable. |
-| PUT | Không | Có | Phản hồi không cacheable. |
-| DELETE | Không | Có | Phản hồi không cacheable. |
-| POST | Không | Không được bảo đảm chung | Có điều kiện như đã mô tả; hỗ trợ thực tế hạn chế. |
-| PATCH | Không | Không được bảo đảm chung | Có điều kiện theo định nghĩa PATCH; hỗ trợ thực tế hạn chế. |
+| GET | Yes | Yes | Yes; still depends on status code, headers, and cache rules. |
+| HEAD | Yes | Yes | Yes; response has no content, metadata plays a role in caching. |
+| OPTIONS | Yes | Yes | Response is not cacheable. |
+| TRACE | Yes | Yes | Response is not cacheable. |
+| PUT | No | Yes | Response is not cacheable. |
+| DELETE | No | Yes | Response is not cacheable. |
+| POST | No | Not guaranteed in general | Conditional as described; practical support is limited. |
+| PATCH | No | Not guaranteed in general | Conditional per PATCH specification; practical support is limited. |
 
-Bảng mô tả hợp đồng chuẩn, không bảo đảm rằng code của mọi server đều đúng. Một endpoint GET xóa dữ liệu là lỗi thiết kế; không nên coi đó là một ngoại lệ hợp lệ cho safe GET.
+The table describes the standard contract; it does not guarantee every server's code is correct. A GET endpoint that deletes data is a design bug; it should not be treated as a valid exception for safe GET.
 
-Quan hệ cần nhớ:
+Relationships to remember:
 
-- **Safe suy ra idempotent theo phân loại phương thức HTTP.**
-- **Idempotent không suy ra safe:** PUT và DELETE yêu cầu thay đổi trạng thái.
-- **Safe hoặc idempotent không quyết định khả năng cache của phản hồi.**
-- **Cacheable không có nghĩa là yêu cầu không được gửi đến server nữa trong mọi hoàn cảnh.** Cache vẫn phải xét freshness, validator, phạm vi sử dụng và yêu cầu tiếp theo.
+- **Safe implies idempotent in HTTP method classification.**
+- **Idempotent does not imply safe:** PUT and DELETE request state changes.
+- **Being safe or idempotent does not determine response cacheability.**
+- **Cacheable does not mean requests will never be sent to the server under all circumstances.** Caches still must evaluate freshness, validators, scope of use, and the subsequent request.
 
-## 6. Retry: idempotent xử lý sự không chắc chắn của mạng
+## 6. Retry: idempotency handles network uncertainty
 
-### 6.1. Timeout không cho biết thao tác đã thất bại
+### 6.1. A timeout does not indicate that an operation failed
 
-Xét một lần cập nhật bị mất phản hồi:
+Consider an update whose response is lost:
 
 ```text
 Client                  Server
   | PUT /profiles/u-17     |
   |----------------------->|
-  |                        | lưu dữ liệu thành công
-  |       mất kết nối      |
+  |                        | saves data successfully
+  |     connection lost    |
   |<----------- X ---------|
   | timeout                |
 ```
 
-Client không biết server chưa nhận được yêu cầu, đang xử lý hay đã hoàn tất. Với thao tác idempotent, gửi lại cùng yêu cầu có cùng hiệu ứng dự định như đã gửi một lần. Đây là lý do idempotence hữu ích khi kết nối đứt trước khi client nhận được phản hồi.
+The client does not know whether the server never received the request, is still processing it, or has already completed it. With an idempotent operation, resending the same request has the same intended effect as sending it once. This is why idempotence is useful when the connection drops before the client receives a response.
 
-Tuy vậy, **idempotent không có nghĩa là retry mọi lỗi một cách vô hạn**. Chính sách retry vẫn phải xét loại lỗi, deadline, số lần thử, khoảng chờ và chỉ dẫn từ server. Lỗi dữ liệu đầu vào hoặc thiếu quyền thường cần sửa nguyên nhân thay vì gửi lại y nguyên. Nhiều client retry đồng loạt cũng có thể làm server quá tải dù thao tác hoàn toàn idempotent.
+However, **idempotent does not mean retrying every error infinitely**. Retry policies must still account for error type, deadline, attempt count, backoff interval, and server hints. Input validation errors or missing permissions usually require fixing the root cause rather than resending verbatim. Many clients retrying simultaneously can also overload the server even if the operation is completely idempotent.
 
-### 6.2. Idempotence không giải quyết lost update
+### 6.2. Idempotence does not solve lost updates
 
-Hai client cùng đọc một hồ sơ rồi lần lượt PUT hai phiên bản khác nhau có thể ghi đè thay đổi của nhau. Mỗi PUT vẫn idempotent, nhưng hệ thống thiếu kiểm soát đồng thời.
+Two clients reading a profile and then successively sending PUT with two different versions can overwrite each other's changes. Each PUT is still idempotent, yet the system lacks concurrency control.
 
-Một hợp đồng có thể sử dụng ETag và `If-Match`:
+A contract can use ETag and `If-Match`:
 
 ```http
 PUT /profiles/u-17 HTTP/1.1
@@ -303,20 +303,20 @@ If-Match: "profile-v7"
 {"displayName":"An Nguyen","email":"an@example.test"}
 ```
 
-Nếu phiên bản hiện tại không còn khớp, server trả `412 Precondition Failed` thay vì ghi đè mù quáng.
+If the current version no longer matches, the server returns `412 Precondition Failed` instead of blindly overwriting.
 
-Cần phân biệt validator ở hai mục đích:
+Distinguish validators for two purposes:
 
-| Cơ chế | Mục đích chính trong ví dụ |
+| Mechanism | Primary purpose in the example |
 | --- | --- |
-| `If-None-Match` trong GET | Kiểm tra bản đã lưu còn dùng được không; có thể nhận `304`. |
-| `If-Match` trong PUT | Chỉ ghi nếu resource vẫn đúng phiên bản đã đọc; nếu không thì `412`. |
+| `If-None-Match` in GET | Check whether the stored copy is still usable; may receive `304`. |
+| `If-Match` in PUT | Write only if the resource still matches the version that was read; otherwise `412`. |
 
-Nếu lần PUT đầu đã thành công nhưng phản hồi bị mất, gửi lại cùng `If-Match` cũ có thể nhận `412` vì phiên bản đã đổi. Điều đó không làm PUT mất tính idempotent: lần retry không tạo thêm hiệu ứng ghi. Client cần đọc lại và đối chiếu trạng thái, hoặc dùng cơ chế theo dõi thao tác nếu cần biết chính xác kết quả của lần yêu cầu trước.
+If the first PUT succeeded but the response was lost, resending with the same old `If-Match` may receive `412` because the version changed. That does not make PUT lose idempotency: the retry creates no additional write effect. The client must re-read and reconcile state, or use an operation-tracking mechanism if it needs to know the exact result of the previous request.
 
-### 6.3. POST tạo thanh toán cần hợp đồng chống tạo trùng riêng
+### 6.3. Payment-creating POST needs its own duplicate-prevention contract
 
-Một yêu cầu tạo thanh toán có thể không idempotent:
+A payment creation request may not be idempotent:
 
 ```http
 POST /payments HTTP/1.1
@@ -325,7 +325,7 @@ Content-Type: application/json
 {"orderId":"ord-42","amount":250000,"currency":"VND"}
 ```
 
-Nếu server tạo một payment mới mỗi lần nhận, retry sau timeout có thể tạo nhiều payment. Một lựa chọn của ứng dụng là bổ sung khóa chống trùng:
+If the server creates a new payment on every receipt, retrying after a timeout can create multiple payments. One application option is to add a deduplication key:
 
 ```http
 POST /payments HTTP/1.1
@@ -335,22 +335,22 @@ Idempotency-Key: checkout-ord-42-attempt-1
 {"orderId":"ord-42","amount":250000,"currency":"VND"}
 ```
 
-Trong ví dụ này, `Idempotency-Key` là một phần của hợp đồng API cần được tài liệu hóa. Chỉ gửi header không tự tạo ra tính idempotent; server phải triển khai cơ chế tương ứng:
+In this example, `Idempotency-Key` is part of the API contract that must be documented. Sending the header alone does not automatically create idempotency; the server must implement the corresponding mechanism:
 
-1. Xác thực và phân quyền trước khi truy xuất kết quả được lưu cho một khóa.
-2. Phân vùng khóa theo chủ thể/tenant và loại thao tác để tránh va chạm giữa các ngữ cảnh.
-3. Ghi nhận khóa, dấu vân tay của yêu cầu và trạng thái xử lý một cách nguyên tử hoặc bằng cơ chế điều phối tương đương.
-4. Với cùng khóa và cùng dữ liệu, trả kết quả đã có hoặc trạng thái đang xử lý theo hợp đồng; không tạo thêm payment.
-5. Với cùng khóa nhưng dữ liệu khác, từ chối theo mã lỗi đã công bố, chẳng hạn `409 Conflict`.
-6. Công bố thời hạn giữ khóa và hành vi sau khi khóa hết hạn. Client giữ nguyên khóa khi retry cùng thao tác; thao tác nghiệp vụ mới dùng khóa mới.
+1. Authenticate and authorize before looking up a stored result for a key.
+2. Partition keys by principal/tenant and operation type to avoid cross-context collisions.
+3. Record the key, request fingerprint, and processing state atomically or via an equivalent coordination mechanism.
+4. For the same key and same data, return the existing result or an in-progress status per the contract; do not create another payment.
+5. For the same key but different data, reject with a published error code, such as `409 Conflict`.
+6. Publish key retention duration and behavior after expiration. Clients keep the same key when retrying the same operation; a new business operation uses a new key.
 
-Hai yêu cầu cùng khóa có thể đến đồng thời. Cách làm “kiểm tra chưa có rồi insert” không có ràng buộc nguyên tử có thể cho cả hai chạy. Đồng thời, nếu gọi cổng thanh toán bên ngoài, việc chống trùng trong cơ sở dữ liệu cục bộ chưa đủ để chống thu tiền trùng sau một sự cố giữa chừng; cần phối hợp khóa phía nhà cung cấp hoặc quy trình phục hồi phù hợp.
+Two requests with the same key can arrive concurrently. A "check not exists then insert" approach without atomic constraints can allow both to run. Furthermore, when calling an external payment gateway, local database deduplication is not enough to prevent duplicate charges after a mid-flight failure; provider-side keys or an appropriate recovery workflow must be coordinated.
 
-Đây là chống lặp tác động nghiệp vụ, không phải cache HTTP. Việc ghi nhớ một kết quả theo khóa không làm POST trở thành safe, và cũng không bảo đảm mọi tác động phân tán chỉ xảy ra đúng một lần.
+This is business-effect deduplication, not HTTP caching. Remembering a result by key does not make POST safe, nor does it guarantee every distributed effect occurs exactly once.
 
-## 7. Cache sau thao tác ghi: ba thuộc tính vẫn độc lập
+## 7. Caching after write operations: the three properties remain independent
 
-Giả sử các phản hồi sau đang được cache:
+Suppose the following responses are currently cached:
 
 ```text
 GET /products/p-1
@@ -358,79 +358,79 @@ GET /products?page=1&size=20
 GET /categories/c-2/products
 ```
 
-Sau khi cập nhật giá bằng `PUT /products/p-1`, những biểu diễn liên quan có thể đã cũ. Cache HTTP có quy tắc vô hiệu hóa URI đích sau một phản hồi thành công cho phương thức unsafe mà nó quan sát được. Nhưng cache không tự suy ra toàn bộ quan hệ nghiệp vụ giữa sản phẩm, trang danh sách và danh mục; các cache khác cũng có thể không nhìn thấy thao tác ghi.
+After updating the price with `PUT /products/p-1`, related representations may become stale. HTTP caches have rules to invalidate the target URI after a successful response to an unsafe method they observe. However, caches do not automatically infer all business relationships between products, list pages, and categories; other caches may also not see the write operation.
 
-Do đó, thiết kế cần quyết định độ cũ chấp nhận được, TTL, validator và cách vô hiệu hóa các biểu diễn liên quan. Một PUT idempotent vẫn có thể đi cùng một GET danh sách trả dữ liệu cũ trong thời gian cache còn hiệu lực.
+Therefore, the design must decide acceptable staleness, TTL, validators, and how to invalidate related representations. An idempotent PUT can still coexist with a list GET returning stale data while its cache entry remains valid.
 
-Không dùng một kết quả cache cũ để kết luận thao tác ghi chưa xảy ra. Cũng không vô hiệu hóa cache bằng một GET có tác động nghiệp vụ chỉ để giữ giao diện đồng bộ; hãy giữ đúng ngữ nghĩa phương thức và chọn cơ chế cập nhật cache riêng.
+Do not use a stale cached result to conclude that a write operation did not occur. Also do not invalidate caches using a GET with business side effects just to keep the UI in sync; preserve proper method semantics and choose a dedicated cache update mechanism.
 
-## 8. Đưa các thuộc tính vào hợp đồng và kiểm thử
+## 8. Bringing the properties into contracts and testing
 
-Khi triển khai bằng Java/Spring, việc ánh xạ một handler vào GET hay PUT chỉ công bố phương thức HTTP. Tính đúng đắn còn phụ thuộc vào service, giao dịch dữ liệu, tác động ra hệ thống ngoài và cấu hình cache. Có thể mô tả các cam kết này trong tài liệu endpoint hoặc OpenAPI cùng ví dụ header và mã lỗi.
+When implementing in Java/Spring, mapping a handler to GET or PUT only declares the HTTP method. Correctness also depends on services, database transactions, external system effects, and cache configuration. These commitments can be documented in endpoint docs or OpenAPI alongside header and error code examples.
 
-Một hợp đồng nên trả lời được:
+A contract should answer:
 
-- Yêu cầu đọc hay thay đổi resource nào? Field nào được thay thế, giữ nguyên hoặc do server quản lý?
-- Gửi lại cùng yêu cầu có tạo thêm resource hoặc tác động nghiệp vụ không?
-- Có cần khóa chống trùng, validator hoặc precondition không? Khóa có phạm vi và thời hạn gì?
-- Phản hồi có được cache riêng/shared cache lưu không? Freshness và biến thể được xác định thế nào?
-- Những phản hồi nào có thể khác nhau giữa lần đầu và lần lặp lại?
+- Which resource does the request read or modify? Which fields are replaced, preserved, or server-managed?
+- Does resending the same request create additional resources or business effects?
+- Is a deduplication key, validator, or precondition required? What is the key's scope and lifetime?
+- May the response be stored by private/shared caches? How are freshness and variants determined?
+- Which responses may differ between the first call and a repeated call?
 
-Các tình huống kiểm thử hành vi hữu ích:
+Useful behavioral test scenarios:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Gọi GET đơn hàng nhiều lần | Không chuyển trạng thái đơn, không tạo thanh toán hoặc tác động ghi mà client không yêu cầu. |
-| Gửi PUT cùng URI và cùng dữ liệu hai lần | Trạng thái nghiệp vụ cuối tương đương gửi một lần; không phát sinh bản ghi nghiệp vụ trùng. |
-| Gửi DELETE hai lần | Resource vẫn vắng mặt; mã trạng thái lần hai theo đúng hợp đồng. |
-| Gửi lại PATCH tăng số lượng | Số lượng có thể tăng tiếp; client không giả định retry được nếu thiếu bảo đảm bổ sung. |
-| Gửi đồng thời hai POST thanh toán cùng khóa | Chỉ một thao tác thanh toán logic được tạo; yêu cầu còn lại được xử lý theo hợp đồng. |
-| Dùng lại khóa với payload khác | Bị từ chối theo chính sách, không trả nhầm kết quả của dữ liệu cũ. |
-| GET với `If-None-Match` khớp | Nhận `304` không có nội dung biểu diễn và có thể tái sử dụng bản đã lưu. |
-| PUT với `If-Match` cũ | Không ghi đè dữ liệu mới; nhận `412` theo hợp đồng. |
-| Truy xuất hồ sơ riêng qua shared cache | Phản hồi và cấu hình không cho phép lộ dữ liệu sang người dùng khác. |
-| Lấy hai trang hoặc hai ngôn ngữ | Cache phân biệt đúng URI và biến thể, không phục vụ nhầm biểu diễn. |
+| Call order GET multiple times | Does not transition order state, create payments, or perform write effects not requested by the client. |
+| Send PUT to the same URI with the same data twice | Final business state equals sending once; no duplicate business records generated. |
+| Send DELETE twice | Resource remains absent; second status code matches the contract. |
+| Resend quantity-increment PATCH | Quantity may increment further; client does not assume retryability without extra guarantees. |
+| Send two concurrent payment POSTs with the same key | Only one logical payment operation is created; the other request is handled per contract. |
+| Reuse key with different payload | Rejected per policy; does not mistakenly return the result of old data. |
+| GET with matching `If-None-Match` | Receives `304` with no representation body and can reuse the stored copy. |
+| PUT with stale `If-Match` | Does not overwrite newer data; receives `412` per contract. |
+| Retrieve private profile via shared cache | Response and configuration prevent leaking data to other users. |
+| Fetch two pages or two languages | Cache distinguishes URI and variants properly, never serving the wrong representation. |
 
-Với bài kiểm thử idempotence, hãy so sánh **hiệu ứng nghiệp vụ** bên cạnh response: số payment, trạng thái resource, lượng tồn kho hoặc số yêu cầu gửi sang dịch vụ ngoài. Chỉ so sánh JSON trả về có thể bỏ sót tác động bị lặp.
+For idempotency tests, compare **business effects** alongside the response: number of payments, resource state, inventory levels, or number of calls sent to external services. Comparing only returned JSON can miss duplicated effects.
 
-## 9. Những kết luận sai cần tránh
+## 9. Misconceptions to avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Safe là không cần xác thực.” | Safe nói về tác động được yêu cầu; quyền đọc vẫn phải được kiểm tra. |
-| “Idempotent là gọi bao nhiêu lần cũng trả cùng JSON.” | Thuộc tính này xét hiệu ứng dự định trên server, không đòi response giống hệt. |
-| “DELETE lần hai trả 404 nên không idempotent.” | Resource tiếp tục vắng mặt; hiệu ứng không bị nhân thêm. |
-| “PUT luôn chống mất cập nhật.” | Cần precondition hoặc cơ chế kiểm soát đồng thời để xử lý các client ghi đè nhau. |
-| “PATCH luôn không idempotent.” | PATCH không được bảo đảm chung; phép đặt giá trị có thể được thiết kế idempotent. |
-| “GET luôn được cache.” | Phản hồi còn phải thỏa quy tắc cache; `no-store` có thể cấm lưu. |
-| “`no-cache` cấm lưu phản hồi.” | Nó buộc xác thực lại trước khi dùng cho yêu cầu sau. |
-| “Có idempotency key là có HTTP cache.” | Đây là hợp đồng chống trùng của ứng dụng; cache HTTP có ngữ nghĩa riêng. |
-| “POST được cache nghĩa là có thể bỏ qua POST tiếp theo.” | Các điều kiện cache POST không cho phép dùng bản lưu để tự thay thế một POST mới. |
+| "Safe means no authentication needed." | Safe refers to requested effects; read permissions must still be checked. |
+| "Idempotent means any number of calls returns the same JSON." | This property examines the intended server effect, not identical responses. |
+| "Second DELETE returns 404 so it is not idempotent." | The resource remains absent; the effect is not multiplied. |
+| "PUT always prevents lost updates." | Preconditions or concurrency control are needed to handle clients overwriting each other. |
+| "PATCH is never idempotent." | PATCH has no general guarantee; value-setting operations can be designed to be idempotent. |
+| "GET is always cached." | Responses must still satisfy cache rules; `no-store` can forbid storage. |
+| "`no-cache` forbids storing the response." | It forces revalidation before use on a subsequent request. |
+| "Having an idempotency key means having an HTTP cache." | That is an application deduplication contract; HTTP caching has separate semantics. |
+| "Cacheable POST means subsequent POSTs can be skipped." | POST caching conditions do not allow using a stored entry to replace a new POST automatically. |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-check exercises
 
-### Tình huống A: link hủy đăng ký
+### Scenario A: unsubscribe link
 
-API cung cấp `GET /subscriptions/s-3?cancel=true` và ngay lập tức hủy đăng ký. Yêu cầu này có safe không?
+An API provides `GET /subscriptions/s-3?cancel=true` and immediately cancels the subscription. Is this request safe?
 
-**Gợi ý trả lời:** Triển khai đã vi phạm ngữ nghĩa safe của GET. Cần mô hình hóa hành động ghi bằng endpoint/phương thức phù hợp. Một trang xác nhận có thể được mở bằng GET, còn thao tác hủy phải được gửi riêng theo hợp đồng có kiểm tra quyền.
+**Suggested answer:** The implementation violates GET's safe semantics. Write actions must be modeled with an appropriate endpoint/method. A confirmation page can be opened via GET, while the cancellation action must be sent separately under a contract with permission checks.
 
-### Tình huống B: đặt giá sản phẩm
+### Scenario B: setting product price
 
-Client gửi hai lần cùng `PUT /products/p-1` với cùng biểu diễn giá. Lần đầu trả `200`, lần sau trả `204`. Có thể kết luận endpoint không idempotent không?
+A client sends the same `PUT /products/p-1` twice with the same price representation. The first call returns `200`, and the second returns `204`. Can you conclude the endpoint is not idempotent?
 
-**Gợi ý trả lời:** Không. Cần kiểm tra hiệu ứng dự định trên resource và các tác động nghiệp vụ liên quan. Mã trạng thái khác nhau không đủ để kết luận.
+**Suggested answer:** No. You must inspect the intended effect on the resource and related business effects. Different status codes are not enough to draw that conclusion.
 
-### Tình huống C: hồ sơ cá nhân có `no-store`
+### Scenario C: personal profile with `no-store`
 
-`GET /me` trả `Cache-Control: no-store`. Ba thuộc tính nên được hiểu thế nào?
+`GET /me` returns `Cache-Control: no-store`. How should the three properties be understood?
 
-**Gợi ý trả lời:** GET có ngữ nghĩa safe và idempotent. Phản hồi cụ thể bị cấm lưu trong cache HTTP bởi `no-store`; không thể suy từ phương thức GET rằng phản hồi được cache.
+**Suggested answer:** GET has safe and idempotent semantics. The specific response is forbidden from being stored in HTTP caches by `no-store`; you cannot infer from the GET method that the response is cached.
 
-### Tình huống D: timeout khi tạo payment
+### Scenario D: timeout when creating a payment
 
-Client chưa nhận phản hồi từ POST thanh toán và tự sinh khóa mới để retry. Thiết kế đó đã chống trùng chưa?
+A client did not receive a response from a payment POST and generates a new key to retry. Does that design prevent duplicates?
 
-**Gợi ý trả lời:** Chưa. Khóa mới có thể được server hiểu là thao tác mới. Retry cùng thao tác phải giữ khóa và dữ liệu tương ứng trong phạm vi thời hạn đã cam kết, đồng thời server phải thực hiện chống trùng đúng cách.
+**Suggested answer:** Not yet. The new key may be interpreted by the server as a new operation. Retrying the same operation must keep the corresponding key and data within the committed retention window, and the server must perform deduplication properly.
 
-Khi đánh giá một endpoint REST, hãy luôn đặt riêng ba câu hỏi: **client yêu cầu tác động gì, lặp lại tác động đó có nhân thêm hiệu ứng không, và phản hồi được phép tái sử dụng theo những điều kiện nào?** Trả lời từng câu bằng hợp đồng cụ thể sẽ giúp chọn đúng phương thức, viết chính sách retry và cấu hình cache nhất quán.
+When evaluating a REST endpoint, always ask three separate questions: **what effect is the client requesting, does repeating that effect multiply it, and under what conditions may the response be reused?** Answering each with a concrete contract helps you choose the right method, write sound retry policies, and configure caching consistently.

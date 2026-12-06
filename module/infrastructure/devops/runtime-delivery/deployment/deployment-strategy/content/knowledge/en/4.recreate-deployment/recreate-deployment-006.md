@@ -1,173 +1,173 @@
-# Xử lý yêu cầu đang chạy và ngăn nhận công việc mới trước khi dừng
+# Handling In-Flight Requests and Stopping New Work Before Termination
 
-> **Chương:** Triển khai Recreate  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Recreate Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary across downtime, resources, and risk; practicing traffic shifting, health checks, release observability, ensuring data compatibility, and rolling back on Kubernetes or cloud platforms.
 
-Với chiến lược **Recreate**, nền tảng dừng các instance của phiên bản cũ trước khi tạo instance của phiên bản mới. Trong khoảng chuyển đổi, dịch vụ có thể không có instance sẵn sàng phục vụ. Vì vậy, trước khi tiến trình bị dừng, ứng dụng cần hoàn thành hai việc: **ngừng nhận thêm công việc mới** và **xử lý an toàn công việc đã nhận**.
+With the **Recreate** strategy, the platform stops instances of the old version before creating instances of the new version. During the transition, the service may have no instances ready to serve. Therefore, before the process terminates, the application must complete two tasks: **stop accepting additional new work** and **safely handle work already accepted**.
 
-Nếu dừng Pod ngay khi đang xử lý request thanh toán, cập nhật đơn hàng hoặc một message trong queue, hệ thống có thể mất kết quả, thực hiện thao tác hai lần hoặc để lại trạng thái không nhất quán. Một quy trình shutdown có kiểm soát giúp ứng dụng rời khỏi luồng phục vụ, hoàn tất phần việc đang chạy trong thời hạn cho phép, đóng tài nguyên và thoát trước khi bị buộc kết thúc.
+If a Pod stops immediately while processing a payment request, updating an order, or handling a queue message, the system may lose results, execute an operation twice, or leave an inconsistent state. A controlled shutdown workflow helps the application leave the serving path, finish in-flight work within the allowed deadline, close resources, and exit before being forcibly terminated.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt việc ngừng nhận request mới với việc hoàn tất request đang chạy.
-- Thiết kế trình tự drain cho HTTP API, kết nối dài và queue worker.
-- Cấu hình readiness, `preStop`, xử lý `SIGTERM` và `terminationGracePeriodSeconds` trên Kubernetes.
-- Tính thời gian drain từ độ trễ định tuyến, thời gian xử lý tối đa và bước dọn dẹp.
-- Bảo đảm message, transaction và công việc nền được xác nhận hoặc bàn giao an toàn.
-- Quan sát và diễn tập quá trình dừng, khởi chạy lại và rollback của Recreate.
+- Distinguish stopping new requests from completing in-flight requests.
+- Design drain sequences for HTTP APIs, long-lived connections, and queue workers.
+- Configure readiness, `preStop`, `SIGTERM` handling, and `terminationGracePeriodSeconds` on Kubernetes.
+- Calculate drain duration from routing propagation delay, maximum processing time, and cleanup steps.
+- Ensure messages, transactions, and background tasks are acknowledged or handed over safely.
+- Observe and rehearse stopping, restarting, and rolling back in Recreate.
 
-## 1. Hai việc phải hoàn thành trước khi dừng tiến trình
+## 1. Two Tasks to Complete Before Stopping a Process
 
-### 1.1. Ngừng nhận công việc mới
+### 1.1. Stop Accepting New Work
 
-Một instance đang hoạt động thường có thể nhận việc qua nhiều đường: request HTTP, kết nối gRPC, WebSocket, message queue, lịch chạy định kỳ hoặc một bộ điều phối nội bộ. Khi bắt đầu shutdown, ứng dụng phải ngừng nhận thêm việc từ các nguồn này.
+A running instance can typically receive work through multiple channels: HTTP requests, gRPC connections, WebSockets, message queues, scheduled jobs, or an internal orchestrator. When shutdown begins, the application must stop accepting new work from these sources.
 
-Với API, readiness cần chuyển sang trạng thái không sẵn sàng để Service hoặc load balancer loại instance khỏi tập backend phục vụ. Với queue worker, consumer phải ngừng poll hoặc nhận message mới. Với scheduler, instance cần từ bỏ quyền leader hoặc ngừng tạo job mới theo cơ chế điều phối của hệ thống.
+For APIs, readiness must transition to unready so the Service or load balancer removes the instance from the serving backend pool. For queue workers, consumers must stop polling or pulling new messages. For schedulers, the instance must relinquish leadership or stop spawning new jobs according to the system's coordination mechanism.
 
-Không nên nhầm **readiness** với **liveness**:
+Do not confuse **readiness** with **liveness**:
 
-- **Readiness** trả lời câu hỏi instance có nên nhận traffic mới hay không. Khi bắt đầu drain, readiness chuyển sang `false`.
-- **Liveness** cho biết tiến trình có cần được khởi động lại hay không. Không nên làm liveness thất bại chỉ để báo instance đang drain, vì kubelet có thể restart tiến trình trong lúc nó cần hoàn tất công việc.
-- **Startup probe** bảo vệ ứng dụng trong thời gian khởi động chậm; nó không thay thế cơ chế drain khi shutdown.
+- **Readiness** answers whether the instance should receive new traffic. When draining starts, readiness switches to `false`.
+- **Liveness** indicates whether the process needs to be restarted. Do not fail liveness merely to signal that an instance is draining, because kubelet may restart the process while it still needs to finish in-flight work.
+- **Startup probe** protects the application during slow startup; it does not replace draining mechanisms during shutdown.
 
-Readiness false không tự động đóng mọi kết nối hiện có. Nó chủ yếu ảnh hưởng việc chọn endpoint cho traffic mới. Các proxy, ingress, service mesh và load balancer cần thời gian cập nhật; kết nối keep-alive hoặc HTTP/2 đang mở cũng có thể tiếp tục tồn tại. Ứng dụng vẫn phải tự kiểm soát việc nhận request mới ở tầng server.
+Readiness `false` does not automatically close every existing connection. It primarily affects endpoint selection for new traffic. Proxies, ingress controllers, service meshes, and load balancers take time to update; open keep-alive or HTTP/2 connections can also persist. The application must still control accepting new requests at the server layer.
 
-### 1.2. Hoàn tất công việc đã nhận
+### 1.2. Complete Already-Accepted Work
 
-Sau khi ngừng nhận việc mới, ứng dụng xử lý phần việc đang dang dở theo chính sách của workload:
+After stopping new work, the application handles in-progress work according to the workload's policy:
 
-| Loại workload | Công việc đang chạy | Hành động khi drain |
+| Workload Type | In-Flight Work | Action During Drain |
 |---|---|---|
-| HTTP request ngắn | Request đã vào handler | Cho hoàn tất, commit kết quả rồi trả response |
-| Request dài hoặc streaming | Upload, export, stream dữ liệu | Cho hoàn tất trong deadline hoặc hủy có kiểm soát và để client thử lại |
-| gRPC/HTTP/2 | RPC hoặc stream đang mở | Ngừng nhận RPC mới, phát tín hiệu đóng stream phù hợp và chờ RPC hiện tại |
-| WebSocket | Phiên hai chiều đang mở | Thông báo reconnect, hoàn tất message đang xử lý và đóng phiên có mã trạng thái phù hợp |
-| Queue consumer | Message đã nhận nhưng chưa xử lý xong | Hoàn tất rồi ack; hoặc dừng và trả/requeue message để consumer khác xử lý |
-| Worker chạy job dài | Tác vụ nhiều bước | Lưu checkpoint an toàn, bàn giao lease hoặc hoàn tất trong deadline |
-| Scheduler/leader | Job định kỳ hoặc quyền điều phối | Ngừng tạo job mới, nhường quyền có kiểm soát và bảo đảm không có hai leader cùng ghi |
+| Short HTTP request | Request already in handler | Allow completion, commit result, and return response |
+| Long or streaming request | Upload, export, data stream | Finish within deadline or cancel cleanly so client can retry |
+| gRPC/HTTP/2 | Open RPC or stream | Stop accepting new RPCs, signal clean stream closure, and wait for current RPCs |
+| WebSocket | Open bidirectional session | Send reconnect notice, finish in-progress messages, and close session with proper status code |
+| Queue consumer | Received but unfinished message | Finish then ack; or stop and NACK/requeue so another consumer processes it |
+| Long-running job worker | Multi-step task | Save safe checkpoint, hand over lease, or finish within deadline |
+| Scheduler/leader | Periodic job or orchestration lock | Stop creating new jobs, yield leadership gracefully, and prevent two leaders writing concurrently |
 
-Mục tiêu là tránh để tiến trình thoát trong lúc một thao tác chỉ mới thực hiện một phần. Với thao tác ghi dữ liệu, cần xác định rõ thời điểm commit và thời điểm xác nhận thành công. Không gửi ACK cho queue trước khi kết quả đã được lưu bền vững.
+The goal is to prevent the process from exiting while an operation is only partially executed. For write operations, clearly define when commit occurs and when success is confirmed. Never send an ACK to a queue before results have been durably persisted.
 
-## 2. Trình tự graceful shutdown
+## 2. Graceful Shutdown Sequence
 
-Một quy trình phổ biến có các bước sau:
+A common workflow includes the following steps:
 
-1. **Bắt đầu drain.** Nhận tín hiệu hoặc hook shutdown; đặt trạng thái nội bộ thành draining.
-2. **Rút khỏi định tuyến.** Readiness chuyển false; EndpointSlice, ingress hoặc load balancer cập nhật danh sách backend. Đo thời gian lan truyền thực tế.
-3. **Ngừng nhận việc mới.** Sau thời gian cần thiết để tuyến cập nhật, server ngừng nhận kết nối/request mới; consumer ngừng poll queue.
-4. **Hoàn tất việc đang chạy.** Chờ request, RPC, message hoặc job hiện tại kết thúc trong deadline; lưu checkpoint hoặc trả việc chưa hoàn tất về hàng đợi.
-5. **Đóng tài nguyên.** Flush log/telemetry, đóng connection pool, transaction, file và socket theo thứ tự phù hợp.
-6. **Thoát bình thường.** Tiến trình kết thúc trước khi hết thời gian grace period.
+1. **Begin drain.** Receive shutdown signal or hook; set internal state to draining.
+2. **Remove from routing.** Readiness switches to false; EndpointSlice, ingress, or load balancer updates the backend list. Measure actual propagation delay.
+3. **Stop accepting new work.** After the time needed for routes to update, the server stops accepting new connections/requests; consumers stop polling queues.
+4. **Complete in-flight work.** Wait for current requests, RPCs, messages, or jobs to finish within the deadline; save checkpoints or return unfinished work to the queue.
+5. **Close resources.** Flush logs/telemetry and close connection pools, transactions, files, and sockets in proper order.
+6. **Exit cleanly.** The process terminates before the grace period expires.
 
-Sơ đồ trình tự minh họa:
+Illustrative sequence diagram:
 
 ```mermaid
 sequenceDiagram
     participant DC as Deployment controller
     participant K as Kubelet
-    participant P as Pod phiên bản cũ
+    participant P as Old-version Pod
     participant R as Service / EndpointSlice / LB
-    participant W as Workload đang chạy
-    DC->>K: Xóa Pod cũ theo Recreate
-    K->>P: Chạy preStop
-    P->>P: Đánh dấu draining, readiness=false
-    P-->>R: Endpoint không còn ready
-    R-->>P: Cập nhật tuyến, ngừng chọn endpoint mới
-    K->>P: Gửi SIGTERM sau preStop
-    P->>P: Ngừng nhận công việc mới
-    P->>W: Hoàn tất hoặc bàn giao công việc đang chạy
-    W-->>P: Kết quả đã commit / message đã xử lý
-    P->>P: Đóng tài nguyên và thoát
+    participant W as Running workload
+    DC->>K: Delete old Pod per Recreate
+    K->>P: Run preStop
+    P->>P: Mark draining, readiness=false
+    P-->>R: Endpoint no longer ready
+    R-->>P: Update routes, stop picking endpoint
+    K->>P: Send SIGTERM after preStop
+    P->>P: Stop accepting new work
+    P->>W: Finish or hand over in-flight work
+    W-->>P: Result committed / message processed
+    P->>P: Close resources and exit
     P-->>K: Process exit 0
-    DC->>DC: Tạo Pod phiên bản mới sau khi Pod cũ đã dừng
+    DC->>DC: Create new-version Pod after old Pod stops
 ```
 
-Với Deployment dùng Recreate, controller chờ các Pod cũ kết thúc trước khi tạo Pod mới. Do đó, thời gian drain là một phần của khoảng chuyển đổi và có thể kéo dài downtime. Cần thông báo và tính thời gian này vào kế hoạch phát hành.
+For Deployments using Recreate, the controller waits for old Pods to terminate before creating new Pods. Consequently, drain duration is part of the transition interval and can extend downtime. Communicate and factor this time into the release plan.
 
-## 3. Drain request HTTP và kết nối đang mở
+## 3. Draining HTTP Requests and Open Connections
 
-### 3.1. Readiness false chưa đủ
+### 3.1. Readiness False Is Not Enough
 
-Khi Pod bị xóa, Kubernetes cập nhật trạng thái endpoint để các thành phần định tuyến loại Pod khỏi traffic thông thường. Việc cập nhật qua EndpointSlice, kube-proxy, ingress, service mesh hoặc load balancer không diễn ra đồng thời tức thì. Một số request vẫn có thể đến trong khoảng chuyển tiếp.
+When a Pod is deleted, Kubernetes updates endpoint status so routing components remove the Pod from normal traffic. Updates across EndpointSlice, kube-proxy, ingress, service mesh, or load balancers do not happen instantaneously everywhere. Some requests may still arrive during the transition window.
 
-Ứng dụng nên có trạng thái drain riêng. Khi nhận lệnh bắt đầu drain:
+The application should maintain a dedicated drain state. Upon receiving the start-drain command:
 
-- Endpoint `/ready` trả trạng thái không sẵn sàng.
-- Instance tiếp tục phục vụ trong một khoảng ngắn đã đo để tuyến cập nhật, nếu thiết kế cần giai đoạn này.
-- Khi nhận `SIGTERM`, server ngừng accept kết nối mới và không nhận thêm request trên các kết nối đang mở.
-- Request đang chạy được phép hoàn tất đến deadline; request mới đến sau thời điểm ngừng nhận cần được từ chối rõ ràng hoặc chuyển hướng retry theo hợp đồng API.
+- The `/ready` endpoint returns unready status.
+- The instance continues serving during a short measured interval while routes update, if the design requires this window.
+- Upon receiving `SIGTERM`, the server stops accepting new connections and rejects additional requests on open connections.
+- In-flight requests are allowed to finish up to a deadline; new requests arriving after the stop-accept cutoff must be explicitly rejected or redirected for retry per the API contract.
 
-Nếu ứng dụng lập tức trả 503 ngay khi readiness false, request có thể gặp lỗi trong lúc load balancer chưa kịp loại endpoint. Nếu tiếp tục nhận request vô thời hạn, drain sẽ không bao giờ kết thúc. Cần xác định rõ giai đoạn rút tuyến và thời điểm ngừng nhận mới.
+If the application immediately returns 503 as soon as readiness turns false, requests can fail while the load balancer has not yet removed the endpoint. If it keeps accepting requests indefinitely, draining will never finish. Clearly define the route-withdrawal phase and the stop-accept cutoff.
 
-### 3.2. Xử lý các loại kết nối
+### 3.2. Handling Connection Types
 
-- **HTTP/1.1 keep-alive:** server cần ngừng nhận request mới trên connection khi bắt đầu shutdown; có thể gửi `Connection: close` theo cách phù hợp với thư viện HTTP.
-- **HTTP/2 và gRPC:** server có thể gửi `GOAWAY` để client không mở RPC mới trên connection đó, đồng thời cho RPC đang chạy hoàn tất trong thời gian giới hạn.
-- **WebSocket:** gửi thông báo ứng dụng yêu cầu reconnect, ngừng nhận message mới và đóng socket có kiểm soát. Client cần có cơ chế reconnect và chống gửi trùng.
-- **Upload/download dài:** giới hạn thời gian xử lý tối đa hoặc hỗ trợ resume; không giả định mọi client sẽ hoàn tất trước khi Pod bị dừng.
+- **HTTP/1.1 keep-alive:** the server must stop accepting new requests on the connection once shutdown begins; it can send `Connection: close` in a manner supported by the HTTP library.
+- **HTTP/2 and gRPC:** the server can send `GOAWAY` so clients do not open new RPCs on that connection, while letting active RPCs complete within a bounded time.
+- **WebSocket:** send an application-level reconnect notice, stop accepting new messages, and close the socket cleanly. Clients need reconnect logic and deduplication.
+- **Long uploads/downloads:** cap maximum processing time or support resumable transfers; do not assume all clients finish before the Pod stops.
 
-Client retry cần có backoff và jitter để tránh tất cả client dồn request vào Pod mới cùng lúc. Với API tạo giao dịch, dùng idempotency key hoặc mã yêu cầu duy nhất để retry không tạo giao dịch trùng.
+Client retries need backoff and jitter to avoid all clients hammering new Pods simultaneously. For transaction-creating APIs, use idempotency keys or unique request IDs so retries do not create duplicate transactions.
 
-### 3.3. Deadline cho request đang chạy
+### 3.3. Deadlines for In-Flight Requests
 
-Đặt giới hạn thời gian cho từng request và cho toàn bộ quá trình shutdown. Ví dụ, nếu request thông thường có timeout 20 giây, hệ thống có thể cho drain tối đa 45 giây để xử lý phần lớn request còn lại, sau đó hủy các request quá hạn và ghi nhận kết quả chưa hoàn tất.
+Set time limits per request and for the entire shutdown process. For example, if normal requests have a 20-second timeout, the system might allow up to 45 seconds for draining to finish most remaining requests, then cancel overdue requests and record incomplete results.
 
-Không nên để một request không có timeout giữ Pod vô hạn. Cũng không nên đặt timeout drain ngắn hơn timeout mà client được phép sử dụng, nếu điều đó khiến request hợp lệ thường xuyên bị cắt giữa chừng.
+Do not let a request without a timeout hold a Pod indefinitely. Nor should drain timeout be shorter than the timeout clients are allowed to use, if that causes valid requests to be routinely cut off mid-flight.
 
-## 4. Drain queue consumer và worker nền
+## 4. Draining Queue Consumers and Background Workers
 
-Queue worker cần ngừng nhận message mới trước khi hoàn tất message đã nhận. Trình tự điển hình:
+Queue workers must stop pulling new messages before finishing already-received messages. Typical sequence:
 
-1. Đặt trạng thái `draining=true`; vòng poll/receive không lấy thêm message.
-2. Chờ các handler đang xử lý hoàn tất hoặc đến deadline.
-3. Với message đã xử lý thành công, commit kết quả bền vững rồi mới ACK.
-4. Với message chưa xử lý xong, không ACK; để lease/visibility timeout hết hạn hoặc chủ động NACK/requeue theo semantics của broker.
-5. Đóng consumer và connection sau khi trạng thái message đã rõ ràng.
+1. Set `draining=true`; the poll/receive loop stops fetching additional messages.
+2. Wait for active handlers to finish or reach the deadline.
+3. For successfully processed messages, durably commit results first, then ACK.
+4. For unfinished messages, do not ACK; let the lease/visibility timeout expire or actively NACK/requeue per broker semantics.
+5. Close consumers and connections once message states are clear.
 
-| Tình huống khi dừng | Xử lý an toàn | Rủi ro nếu làm sai |
+| Shutdown Situation | Safe Handling | Risk If Done Wrong |
 |---|---|---|
-| Message đã commit kết quả nhưng chưa ACK | Broker có thể gửi lại; handler phải idempotent hoặc có deduplication | Tác vụ được thực hiện hai lần |
-| Message đã nhận, chưa commit | Không ACK; cho phép giao lại | Mất message nếu ACK quá sớm |
-| Job nhiều bước | Lưu checkpoint và trạng thái bước đã hoàn thành | Chạy lại từ đầu có thể lặp side effect |
-| Lease sắp hết hạn | Gia hạn lease khi còn xử lý hoặc chủ động bàn giao | Worker khác nhận cùng job trong khi worker cũ vẫn chạy |
-| Queue backlog tăng trong downtime | Bảo đảm retention, dung lượng và consumer capacity sau khi khởi động | Message hết hạn hoặc backlog không giảm kịp |
+| Message committed but not yet ACKed | Broker may redeliver; handler must be idempotent or deduplicated | Task executed twice |
+| Message received, not yet committed | Do not ACK; allow redelivery | Message lost if ACKed too early |
+| Multi-step job | Save checkpoint and completed step state | Restarting from scratch may repeat side effects |
+| Lease near expiration | Renew lease while still processing or hand over proactively | Another worker picks up the same job while old worker still runs |
+| Queue backlog grows during downtime | Ensure retention, capacity, and consumer throughput after startup | Messages expire or backlog cannot drain fast enough |
 
-Với hệ thống dùng visibility timeout, lease hoặc lock phân tán, thời hạn này phải phù hợp với thời gian xử lý và shutdown. Nếu lease hết hạn trong khi worker cũ vẫn chạy, một worker mới có thể nhận cùng message. Dùng idempotency, fencing token hoặc cơ chế khóa phù hợp để ngăn hai worker cùng ghi kết quả.
+For systems using visibility timeouts, leases, or distributed locks, these durations must align with processing and shutdown times. If a lease expires while the old worker is still running, a new worker may pull the same message. Use idempotency, fencing tokens, or proper locking to prevent two workers from writing results concurrently.
 
-Recreate tạo khoảng thời gian không có consumer. Producer có thể tiếp tục gửi message nếu broker giữ được backlog. Hãy xác nhận retention, quota, dung lượng queue và tốc độ xử lý sau khi phiên bản mới sẵn sàng. Nếu không thể lưu backlog đủ lâu, cần tạm dừng producer hoặc chuyển hệ thống sang chế độ bảo trì.
+Recreate creates an interval with no consumers. Producers may continue publishing messages if the broker can hold the backlog. Verify retention, quotas, queue capacity, and processing throughput once the new version is ready. If backlog cannot be held long enough, pause producers or switch the system to maintenance mode.
 
-## 5. Tính `terminationGracePeriodSeconds`
+## 5. Calculating `terminationGracePeriodSeconds`
 
-Kubernetes cấp một khoảng thời gian để container dừng bình thường. Thời gian đếm bắt đầu khi Pod được yêu cầu kết thúc và bao gồm cả thời gian chạy `preStop`. Sau khi hook hoàn tất, kubelet gửi tín hiệu dừng (thường là `SIGTERM`) cho tiến trình chính. Nếu container vẫn chưa thoát khi hết grace period, kubelet buộc kết thúc bằng `SIGKILL`.
+Kubernetes grants a window for containers to stop cleanly. The timer starts when Pod termination is requested and includes `preStop` execution time. After the hook finishes, kubelet sends the termination signal (typically `SIGTERM`) to the main process. If the container has not exited when the grace period expires, kubelet forces termination with `SIGKILL`.
 
-Ước lượng bảo thủ:
+Conservative estimate:
 
 ```text
-Grace period tối thiểu
-  >= thời gian preStop
-   + thời gian lan truyền việc rút tuyến
-   + thời gian drain request/job đang chạy
-   + thời gian đóng tài nguyên
-   + khoảng dự phòng
+Minimum grace period
+  >= preStop duration
+   + route withdrawal propagation time
+   + in-flight request/job drain time
+   + resource cleanup time
+   + safety margin
 ```
 
-Ví dụ:
+Example:
 
-| Thành phần | Thời gian dự kiến |
+| Component | Expected Time |
 |---|---:|
-| Hook đánh dấu unready và chờ tuyến cập nhật | 10 giây |
-| Request/job đang chạy cần thêm thời gian | 60 giây |
-| Đóng connection pool, flush telemetry | 10 giây |
-| Dự phòng cho dao động | 20 giây |
-| **Tổng mục tiêu** | **100 giây** |
+| Hook marks unready and waits for route update | 10 seconds |
+| Remaining time needed for in-flight requests/jobs | 60 seconds |
+| Close connection pools, flush telemetry | 10 seconds |
+| Variance buffer | 20 seconds |
+| **Target total** | **100 seconds** |
 
-Trong ví dụ này, có thể cấu hình grace period 120 giây rồi kiểm chứng bằng thử nghiệm. Không lấy một con số mẫu làm chuẩn cho mọi ứng dụng. Hãy dùng phân phối thời gian xử lý thực tế, giới hạn timeout của client và thời gian cập nhật tuyến trong môi trường đang chạy.
+In this example, a 120-second grace period can be configured and verified through testing. Do not treat a sample number as a universal standard for every application. Use actual processing-time distributions, client timeout limits, and route convergence times in the running environment.
 
-Nếu đặt grace period quá ngắn, request/job có thể bị SIGKILL giữa chừng. Nếu đặt quá dài, mỗi lần Recreate sẽ kéo dài downtime và làm chậm lịch phát hành. Cần xử lý riêng những job dài hơn cửa sổ shutdown: checkpoint, chia job thành bước ngắn, bàn giao cho worker khác hoặc không bắt đầu job mới khi gần đến thời điểm bảo trì.
+If the grace period is too short, requests/jobs may be killed mid-flight by SIGKILL. If too long, every Recreate prolongs downtime and slows release schedules. Jobs longer than the shutdown window must be handled separately: checkpointing, splitting jobs into short steps, handing off to another worker, or avoiding starting new jobs right before maintenance.
 
-## 6. Cấu hình Kubernetes cho Deployment Recreate
+## 6. Kubernetes Configuration for Recreate Deployments
 
-Ví dụ dưới đây minh họa API có readiness endpoint đọc trạng thái drain. Ứng dụng vẫn phục vụ trong khoảng chờ tuyến cập nhật, sau đó xử lý `SIGTERM` bằng cách ngừng nhận request mới và drain request đang chạy.
+The example below illustrates an API whose readiness endpoint reads drain state. The application continues serving while waiting for routes to update, then handles `SIGTERM` by stopping new requests and draining in-flight ones.
 
 ```yaml
 apiVersion: apps/v1
@@ -209,24 +209,24 @@ spec:
                   - "touch /tmp/draining; sleep 10"
 ```
 
-Để ví dụ hoạt động, ứng dụng cần đáp ứng các điều kiện sau:
+For this example to work, the application must satisfy the following conditions:
 
-- Endpoint `/ready` trả không sẵn sàng khi file `/tmp/draining` tồn tại.
-- Trong 10 giây chờ, ứng dụng vẫn xử lý request đến để tránh lỗi do tuyến chưa cập nhật xong.
-- Sau khi nhận `SIGTERM`, server ngừng accept request mới, xử lý request đang chạy đến deadline và thoát.
-- Tiến trình chính phải nhận được `SIGTERM`. Nếu container chạy shell làm PID 1, shell phải `exec` tiến trình ứng dụng hoặc chuyển tiếp tín hiệu đúng cách.
-- Image ví dụ có `/bin/sh`; nếu dùng distroless hoặc filesystem chỉ đọc, thay hook bằng helper/endpoint drain phù hợp và cung cấp vùng ghi nếu ứng dụng dùng file trạng thái.
+- The `/ready` endpoint returns unready when `/tmp/draining` exists.
+- During the 10-second wait, the application still processes incoming requests to avoid errors while routes finish updating.
+- After receiving `SIGTERM`, the server stops accepting new requests, processes in-flight requests up to a deadline, and exits.
+- The main process must receive `SIGTERM`. If the container runs a shell as PID 1, the shell must `exec` the application process or forward signals properly.
+- The example image includes `/bin/sh`; if using distroless or a read-only filesystem, replace the hook with an appropriate drain helper/endpoint and provide a writable path if using a state file.
 
-`sleep 10` chỉ là khoảng đệm minh họa cho thời gian cập nhật tuyến, không phải cơ chế drain. Hãy đo thời gian EndpointSlice, ingress và load balancer cập nhật rồi chọn khoảng đệm phù hợp. Thời gian `preStop` cũng bị tính vào 120 giây grace period.
+`sleep 10` is only an illustrative buffer for route update time, not a draining mechanism. Measure EndpointSlice, ingress, and load balancer update times and choose an appropriate buffer. `preStop` duration also counts toward the 120-second grace period.
 
-Nếu muốn kiểm tra cấu hình trước khi áp dụng:
+To validate configuration before applying:
 
 ```bash
 kubectl -n prod apply --dry-run=server -f deployment.yaml
 kubectl -n prod diff -f deployment.yaml
 ```
 
-Khi triển khai thật trong môi trường được phép:
+When deploying in an authorized environment:
 
 ```bash
 kubectl -n prod apply -f deployment.yaml
@@ -234,39 +234,39 @@ kubectl -n prod rollout status deployment/checkout-api --timeout=10m
 kubectl -n prod get pods -l app=checkout-api -w
 ```
 
-Với queue worker, readiness cần điều khiển trạng thái consumer và vòng poll cần kiểm tra `draining` trước mỗi lần nhận message. Không dùng cấu hình API làm mẫu nguyên xi cho worker; quy tắc ACK, lease và checkpoint phụ thuộc broker và ứng dụng.
+For queue workers, readiness should control consumer status and the poll loop should check `draining` before every message fetch. Do not copy the API configuration verbatim for workers; ACK, lease, and checkpoint rules depend on the broker and application.
 
-## 7. Ánh xạ sang cloud và load balancer
+## 7. Mapping to Cloud and Load Balancers
 
-Trên cloud, cần phối hợp thao tác đưa backend ra khỏi target group với cơ chế graceful shutdown bên trong ứng dụng.
+On cloud platforms, removing backends from target groups must be coordinated with in-app graceful shutdown.
 
-| Thành phần | Hành động khi drain | Bằng chứng cần quan sát |
+| Component | Action During Drain | Evidence to Observe |
 |---|---|---|
-| Load balancer / target group | Đánh dấu target không nhận kết nối mới, chờ connection draining hoặc deregistration delay | Target chuyển trạng thái, số kết nối và request mới giảm về 0 |
-| Container orchestrator | Gửi tín hiệu dừng và chờ hết grace period | Thời gian từ stop request đến process exit; có bị force kill không |
-| HTTP server | Ngừng nhận request mới, hoàn tất request đang chạy | Active request giảm về 0, không tăng lỗi bất thường |
-| Queue broker | Consumer ngừng poll, ACK/NACK đúng thời điểm | Số message unacked, redelivery và queue lag |
-| Database / cache | Hoàn tất transaction, đóng connection | Transaction mở, connection còn sót và lỗi commit |
+| Load balancer / target group | Mark target to stop receiving new connections; wait for connection draining or deregistration delay | Target changes status; active connections and new requests drop to 0 |
+| Container orchestrator | Send stop signal and wait for grace period | Time from stop request to process exit; whether force-killed |
+| HTTP server | Stop accepting new requests, finish in-flight requests | Active requests drop to 0 without abnormal error spike |
+| Queue broker | Consumer stops polling, ACKs/NACKs at the right time | Unacked messages, redeliveries, and queue lag |
+| Database / cache | Complete transactions, close connections | Open transactions, lingering connections, and commit errors |
 
-`deregistration delay` của load balancer cần đủ cho thời gian xử lý kết nối nhưng không nên dài hơn yêu cầu downtime. Nếu target đã bị rút khỏi tuyến mà ứng dụng chưa hoàn tất request, connection hiện có có thể vẫn sống tùy loại load balancer và giao thức. Nếu ứng dụng dừng trước khi load balancer hoàn tất drain, client có thể gặp reset hoặc timeout.
+Load balancer `deregistration delay` must be long enough for connection processing time without exceeding downtime limits. If a target is already removed from routing while the application has not finished requests, existing connections may stay alive depending on the load balancer type and protocol. If the application stops before the load balancer finishes draining, clients may experience resets or timeouts.
 
-Quy trình cloud thường gồm: đánh dấu target draining, chờ target hết request theo chính sách, gửi lệnh stop tới instance/container, chờ ứng dụng thoát, sau đó tạo và kiểm tra target phiên bản mới. Tên trạng thái và thứ tự API cụ thể phụ thuộc nhà cung cấp; cần xác nhận từ tài liệu nền tảng đang dùng.
+Cloud workflows typically include: marking the target draining, waiting for the target to finish requests per policy, sending a stop command to the instance/container, waiting for the application to exit, and then creating and verifying new-version targets. Exact state names and API order depend on the provider; confirm against the target platform's documentation.
 
-## 8. Quan sát và xử lý lỗi trong quá trình dừng
+## 8. Observing and Troubleshooting During Shutdown
 
-Không chỉ nhìn trạng thái Pod `Terminating`. Cần quan sát cả lưu lượng, công việc đang chạy và kết quả dữ liệu.
+Do not look solely at the Pod `Terminating` state. Observe traffic, running work, and data outcomes as well.
 
-| Tín hiệu | Câu hỏi vận hành | Kết quả mong đợi |
+| Signal | Operational Question | Expected Result |
 |---|---|---|
-| Readiness và EndpointSlice | Pod đã bị loại khỏi endpoint phục vụ chưa? | Ready false; endpoint terminating hoặc không còn được chọn cho traffic mới |
-| Request đang chạy | Có bao nhiêu request còn mở và request lâu nhất kéo dài bao lâu? | Bộ đếm giảm về 0 trước khi hết grace period |
-| Request mới | Pod còn nhận request mới sau giai đoạn rút tuyến không? | Không nhận sau thời điểm stop-accept đã định nghĩa |
-| Shutdown duration | Hook và handler shutdown mất bao lâu? | Nằm trong ngân sách grace period |
-| Container termination | Có exit code bình thường hay bị SIGKILL? | Thoát bình thường, không có grace-period timeout |
-| Queue | Có message unacked, redelivery hoặc backlog tăng bất thường không? | Message được ACK sau commit hoặc được giao lại; backlog giảm sau khi bản mới chạy |
-| Dữ liệu | Có giao dịch/job ở trạng thái nửa chừng hoặc trùng không? | Đối soát không phát hiện mất hoặc lặp ngoài dự kiến |
+| Readiness and EndpointSlice | Has the Pod been removed from serving endpoints? | Ready false; endpoint terminating or no longer selected for new traffic |
+| In-flight requests | How many requests remain open and how long does the longest take? | Counter drops to 0 before grace period expires |
+| New requests | Does the Pod still receive new requests after the route-withdrawal phase? | None accepted after the defined stop-accept cutoff |
+| Shutdown duration | How long do hooks and shutdown handlers take? | Fits within the grace period budget |
+| Container termination | Did it exit cleanly or get SIGKILLed? | Normal exit, no grace-period timeout |
+| Queue | Are unacked messages, redeliveries, or backlog spiking abnormally? | Messages ACKed after commit or requeued; backlog drops after new version runs |
+| Data | Are any transactions/jobs half-finished or duplicated? | Reconciliation finds no unexpected loss or duplication |
 
-Lệnh kiểm tra thường dùng:
+Common inspection commands:
 
 ```bash
 kubectl -n prod get pods -l app=checkout-api -w
@@ -277,86 +277,86 @@ kubectl -n prod get deployment checkout-api
 kubectl -n prod rollout history deployment/checkout-api
 ```
 
-Đồng thời theo dõi dashboard ứng dụng: active requests, request duration, rejected requests, số kết nối, shutdown duration, số job đang chạy, queue lag, message unacked và lỗi nghiệp vụ. Gắn `pod`, `version` và `release` vào log/metric để phân biệt lỗi của bản cũ trong lúc drain với lỗi của bản mới sau khi khởi động.
+Also monitor application dashboards: active requests, request duration, rejected requests, connection count, shutdown duration, active jobs, queue lag, unacked messages, and business errors. Tag `pod`, `version`, and `release` in logs/metrics to distinguish old-version errors during drain from new-version errors after startup.
 
-### 8.1. Các lỗi thường gặp
+### 8.1. Common Failures
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Request bị reset khi Pod dừng | Server thoát trước khi request hoàn tất hoặc load balancer chưa drain xong | Tăng grace period theo số đo; sửa handler `SIGTERM`; điều chỉnh deregistration delay |
-| Pod ở `Terminating` rất lâu | Request/job không có deadline, hook bị treo hoặc shutdown chờ tài nguyên | Đặt timeout, log bước shutdown và có chính sách xử lý khi quá hạn |
-| Pod bị SIGKILL | Grace period ngắn hơn tổng thời gian hook, drain và cleanup | Tính lại ngân sách; kiểm tra thời gian từng giai đoạn |
-| Readiness false nhưng vẫn có request mới | Tuyến cập nhật chậm hoặc kết nối keep-alive còn mở | Có giai đoạn propagation, server từ chối request mới sau mốc stop-accept và hỗ trợ retry |
-| Queue xử lý trùng | Worker commit xong nhưng chưa ACK, hoặc lease hết hạn khi worker cũ vẫn chạy | Idempotency/deduplication, gia hạn lease và ACK sau commit |
-| Message biến mất | ACK trước khi kết quả được lưu bền vững | Đưa ACK sau commit; diễn tập redelivery và đối soát |
-| Downtime dài hơn dự kiến | Drain time cộng với thời gian tạo image/container và readiness của bản mới | Đo riêng từng pha, tối ưu startup và cập nhật thời gian bảo trì |
+| Requests reset when Pod stops | Server exits before requests complete or load balancer has not finished draining | Increase grace period per measurements; fix `SIGTERM` handler; adjust deregistration delay |
+| Pod stuck in `Terminating` for very long | Requests/jobs lack deadlines, hung hook, or shutdown waiting on resources | Set timeouts, log shutdown steps, and define overdue handling policy |
+| Pod receives SIGKILL | Grace period shorter than total hook, drain, and cleanup time | Recalculate budget; measure duration of each stage |
+| Readiness false yet new requests still arrive | Slow route updates or open keep-alive connections | Add propagation window, reject new requests after stop-accept cutoff, support retries |
+| Duplicate queue processing | Worker committed but didn't ACK, or lease expired while old worker still ran | Idempotency/deduplication, lease renewal, and ACK after commit |
+| Messages lost | ACKed before results were durably saved | Move ACK after commit; rehearse redelivery and reconciliation |
+| Downtime longer than expected | Drain time plus new version's image/container creation and readiness time | Measure each phase separately, optimize startup, and update maintenance window |
 
-## 9. Rollback sau khi Recreate
+## 9. Rollback After Recreate
 
-Nếu phiên bản mới không đạt health check hoặc kiểm thử sau triển khai, có thể đưa Deployment về revision trước:
+If the new version fails health checks or post-deployment tests, revert the Deployment to the previous revision:
 
 ```bash
 kubectl -n prod rollout undo deployment/checkout-api
 kubectl -n prod rollout status deployment/checkout-api --timeout=10m
 ```
 
-Với Recreate, rollback cũng dừng phiên bản mới trước khi tạo lại phiên bản cũ. Dịch vụ có thể tiếp tục downtime trong lần chuyển đổi ngược. Cần xác minh:
+With Recreate, rollback also stops the new version before recreating the old version. The service may continue experiencing downtime during the reverse transition. Verify:
 
-- Image và cấu hình của phiên bản cũ vẫn tồn tại và có thể pull/khởi chạy.
-- Secret, ConfigMap, service account và quyền truy cập vẫn phù hợp.
-- Database schema, message/event và dữ liệu do bản mới tạo vẫn tương thích với bản cũ.
-- Job chưa hoàn tất được bàn giao hoặc chạy lại an toàn.
-- Sau khi bản cũ Ready, request tổng thể và metric nghiệp vụ trở về baseline.
+- Old version's image and configuration still exist and can be pulled/started.
+- Secrets, ConfigMaps, service accounts, and permissions still match.
+- Database schemas, messages/events, and data created by the new version remain compatible with the old version.
+- Incomplete jobs are handed over or safely rerun.
+- Once the old version is Ready, overall requests and business metrics return to baseline.
 
-Rollback mã không tự hoàn tác transaction đã commit, message đã phát, email đã gửi hoặc dữ liệu đã thay đổi. Nếu bản mới đã ghi dữ liệu theo định dạng bản cũ không hiểu, phải dùng kế hoạch sửa/đối soát/bù trừ dữ liệu hoặc roll-forward bằng một bản sửa lỗi. Không chạy rollback chỉ dựa trên việc Pod cũ có thể khởi động.
+Code rollback does not automatically undo committed transactions, emitted messages, sent emails, or modified data. If the new version wrote data in a format the old version cannot understand, use a data repair/reconciliation/compensation plan or roll forward with a patched version. Do not run rollback solely because old Pods can start.
 
-## 10. Bài thực hành: drain trước khi Recreate
+## 10. Practice Lab: Draining Before Recreate
 
-Thực hiện trong staging với API thử nghiệm và queue giả lập. Tạo request/job có thời gian xử lý xác định; không dùng giao dịch hoặc dữ liệu production.
+Execute in staging with a test API and simulated queue. Generate requests/jobs with deterministic processing times; do not use production transactions or data.
 
-1. **Thiết lập baseline.** Chạy phiên bản v1 với nhiều replica; đo request/giây, latency, số request đồng thời, queue lag và thời gian xử lý p95/p99.
-2. **Thêm trạng thái drain.** Tạo readiness endpoint có thể chuyển false; bổ sung cơ chế ngừng poll queue và ngừng nhận request mới khi đến giai đoạn stop-accept.
-3. **Xử lý tín hiệu dừng.** Cài `preStop` để đánh dấu unready; triển khai handler `SIGTERM` dừng listener/consumer, chờ request/job đang chạy và đóng tài nguyên.
-4. **Tính grace period.** Dùng thời gian route propagation, request/job dài nhất, cleanup và safety margin để đặt `terminationGracePeriodSeconds`.
-5. **Chạy Recreate.** Phát hành phiên bản v2 trong staging; quan sát EndpointSlice, log hook, thời điểm SIGTERM, số request đang chạy và lúc Pod mới bắt đầu tạo.
-6. **Kiểm tra queue.** Dừng worker khi có message đang xử lý; xác minh message được ACK sau commit hoặc được giao lại, không bị mất và không gây side effect trùng.
-7. **Thử lỗi có kiểm soát.** Tạo request vượt deadline, hook không thực hiện được hoặc worker cần checkpoint; xác định hành vi khi grace period sắp hết.
-8. **Rollback.** Đưa về v1, đo downtime lần rollback và xác minh API, dữ liệu, backlog cùng trạng thái job.
-9. **Báo cáo.** So sánh thời gian drain dự kiến/thực tế, request bị lỗi, job redelivery, queue lag, số lần SIGKILL và thời gian từ lúc bắt đầu Recreate đến khi bản mới Ready.
+1. **Establish baseline.** Run version v1 with multiple replicas; measure requests/sec, latency, concurrent requests, queue lag, and p95/p99 processing times.
+2. **Add drain state.** Create a readiness endpoint that can flip to false; add mechanisms to stop polling queues and stop accepting new requests at the stop-accept phase.
+3. **Handle termination signal.** Configure `preStop` to mark unready; implement a `SIGTERM` handler to stop listeners/consumers, wait for in-flight requests/jobs, and close resources.
+4. **Calculate grace period.** Use route propagation time, longest request/job duration, cleanup, and safety margin to set `terminationGracePeriodSeconds`.
+5. **Run Recreate.** Release version v2 in staging; watch EndpointSlices, hook logs, SIGTERM timestamps, in-flight request counts, and when new Pods begin creating.
+6. **Verify queues.** Stop workers while messages are in flight; verify messages are ACKed after commit or redelivered without loss or duplicate side effects.
+7. **Test controlled failures.** Generate requests exceeding deadlines, failing hooks, or workers needing checkpoints; verify behavior as the grace period nears expiration.
+8. **Rollback.** Revert to v1, measure rollback downtime, and verify API, data, backlog, and job states.
+9. **Report.** Compare expected vs. actual drain times, failed requests, job redeliveries, queue lag, SIGKILL occurrences, and time from Recreate start until the new version is Ready.
 
-Bảng ghi nhận:
+Record table:
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 |---|---|
-| Thời gian cập nhật EndpointSlice / load balancer | … |
-| Thời gian `preStop` | … |
-| Thời gian request/job đang chạy hoàn tất | … |
-| Thời gian đóng tài nguyên | … |
-| Tổng thời gian Pod dừng | … |
-| Số request mới đến sau khi bắt đầu drain | … |
-| Số request bị reset/timeout/5xx | … |
-| Số message ACK, NACK, redelivery | … |
-| Queue lag lớn nhất và thời gian phục hồi | … |
-| Pod bị SIGKILL hoặc hook lỗi | … |
-| Thời gian từ lúc Recreate đến khi v2 Ready | … |
-| Thời gian rollback và xác nhận dữ liệu | … |
+| EndpointSlice / load balancer update time | … |
+| `preStop` duration | … |
+| Time for in-flight requests/jobs to complete | … |
+| Resource cleanup duration | … |
+| Total Pod termination time | … |
+| New requests arriving after drain starts | … |
+| Requests reset/timed out/5xx | … |
+| Messages ACKed, NACKed, redelivered | … |
+| Peak queue lag and recovery time | … |
+| Pods receiving SIGKILL or hook errors | … |
+| Time from Recreate start until v2 Ready | … |
+| Rollback duration and data verification | … |
 
-**Tiêu chí hoàn thành:** người học chứng minh được ứng dụng rút khỏi định tuyến trước khi ngừng nhận việc mới; request/job đang chạy được hoàn tất hoặc bàn giao theo chính sách; grace period đủ theo số đo; không ACK trước commit; và rollback đã được xác minh cả về dịch vụ lẫn dữ liệu.
+**Completion criteria:** learners demonstrate that the application withdraws from routing before stopping new work; in-flight requests/jobs are completed or handed over per policy; grace period suffices based on measurements; no ACK precedes commit; and rollback is verified for both service and data.
 
-## 11. Checklist trước khi dừng phiên bản cũ
+## 11. Checklist Before Stopping the Old Version
 
-- [ ] Đã xác định mọi nguồn nhận việc: HTTP, gRPC, WebSocket, queue, scheduler và worker nền.
-- [ ] Readiness có thể chuyển false khi bắt đầu drain; liveness không bị dùng sai mục đích.
-- [ ] Đã đo thời gian cập nhật EndpointSlice, ingress, service mesh hoặc load balancer.
-- [ ] Ứng dụng có cơ chế ngừng nhận request mới sau giai đoạn rút tuyến.
-- [ ] Có deadline cho request, RPC, message và job đang chạy.
-- [ ] Queue consumer ngừng poll; ACK chỉ sau khi kết quả được commit bền vững.
-- [ ] Có idempotency, deduplication hoặc checkpoint cho công việc có thể được giao lại.
-- [ ] Handler `SIGTERM` đóng listener, chờ công việc đang chạy và đóng tài nguyên.
-- [ ] `preStop` và thời gian drain nằm trong `terminationGracePeriodSeconds`.
-- [ ] Image có các công cụ mà hook yêu cầu; hook đã được thử trong môi trường tương tự production.
-- [ ] Đã theo dõi active request, job, queue lag, shutdown duration và force kill.
-- [ ] Image/config của bản cũ và kế hoạch xử lý dữ liệu vẫn sẵn sàng cho rollback.
-- [ ] Đã đo downtime toàn bộ từ lúc dừng bản cũ đến khi bản mới Ready.
+- [ ] All work intake sources identified: HTTP, gRPC, WebSocket, queues, schedulers, and background workers.
+- [ ] Readiness can flip to false when draining starts; liveness is not misused.
+- [ ] EndpointSlice, ingress, service mesh, or load balancer update times have been measured.
+- [ ] Application has a mechanism to stop accepting new requests after the route-withdrawal phase.
+- [ ] Deadlines exist for in-flight requests, RPCs, messages, and jobs.
+- [ ] Queue consumers stop polling; ACKs happen only after durable commit.
+- [ ] Idempotency, deduplication, or checkpoints exist for work that may be redelivered.
+- [ ] `SIGTERM` handler closes listeners, waits for running work, and closes resources.
+- [ ] `preStop` and drain duration fit within `terminationGracePeriodSeconds`.
+- [ ] Image contains tools required by hooks; hooks have been tested in a production-like environment.
+- [ ] Active requests, jobs, queue lag, shutdown duration, and force kills are monitored.
+- [ ] Old-version image/config and data handling plan remain ready for rollback.
+- [ ] Total downtime from stopping old version to new version Ready has been measured.
 
-**Nguyên tắc vận hành:** hãy rút instance khỏi luồng nhận việc, hoàn tất hoặc bàn giao phần việc đã nhận, rồi mới để tiến trình thoát. Thời gian drain, grace period và thời gian downtime phải được đo trong môi trường thật của workload; một cấu hình `preStop` hoặc một trạng thái Pod `Terminating` tự nó chưa chứng minh shutdown an toàn.
+**Operational principle:** remove the instance from work intake paths, finish or hand over already-accepted work, and only then let the process exit. Drain duration, grace period, and downtime must be measured in the workload's real environment; a `preStop` config or a Pod `Terminating` state alone does not prove safe shutdown.

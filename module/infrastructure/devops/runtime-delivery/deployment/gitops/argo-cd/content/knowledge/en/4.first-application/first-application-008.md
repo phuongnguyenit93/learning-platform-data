@@ -1,117 +1,117 @@
-# Xuất Application thành YAML để quản lý theo khai báo
+# Exporting an Application to YAML for Declarative Management
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể xuất một Application đang tồn tại, chuyển bản xuất thành manifest khai báo có thể review, giữ đúng các lựa chọn triển khai và đưa manifest vào Git mà không cần xóa rồi tạo lại Application.
+After this lesson, you will be able to export an existing Application, turn the export into a reviewable declarative manifest, preserve the exact deployment choices, and commit the manifest to Git without deleting and recreating the Application.
 
-Bài thuộc chương **Ứng dụng đầu tiên** của module `DEVOPS_ARGO_CD`. Việc chuyển từ cấu hình qua UI/CLI sang YAML giúp lưu lịch sử, tái tạo và chuẩn hóa quản lý. Điểm quan trọng là biến một ảnh chụp trạng thái live thành khai báo ý định rõ ràng, thay vì commit nguyên mọi field do hệ thống trả về.
+This lesson belongs to the **First Application** chapter of the `DEVOPS_ARGO_CD` module. Moving from UI/CLI configuration to YAML enables history, reproducibility, and standardized management. The key is turning a live state snapshot into a clear declaration of intent, rather than committing every field returned by the system verbatim.
 
-## 1. Xuất ra YAML chưa phải đã quản lý bằng Git
+## 1. Exporting to YAML Does Not Mean Git Is Managing It Yet
 
-Một Application đang tồn tại là đối tượng Kubernetes có cấu hình và trạng thái vận hành. Khi xuất nó, bạn nhận cả những thông tin có thể hữu ích để chẩn đoán nhưng không nên trở thành cấu hình nguồn.
+An existing Application is a Kubernetes object with both configuration and operational status. When you export it, you also receive information useful for diagnostics that should not become source configuration.
 
-Có thể phân biệt ba kết quả:
+Three outcomes can be distinguished:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| Bản export | Ảnh chụp đối tượng hiện tại để đọc và đối chiếu |
-| Manifest khai báo | Những field bạn chủ động muốn quản lý |
-| Nguồn Git có cơ chế áp dụng | Manifest được review, lưu và thực sự dùng để quản lý đối tượng |
+| Raw export | Snapshot of the current object for reading and comparison |
+| Declarative manifest | The fields you deliberately want to manage |
+| Git source with an apply mechanism | Manifest reviewed, stored, and actually used to manage the object |
 
-Argo CD cho phép khai báo Application, project và các thiết lập bằng Kubernetes manifests, sau đó cập nhật qua `kubectl apply` hoặc cơ chế quản lý phù hợp. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/).
+Argo CD allows declaring Applications, projects, and settings via Kubernetes manifests, then updating them through `kubectl apply` or an appropriate management mechanism. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/).
 
 ```mermaid
 flowchart LR
-    A[Application live] --> E[Export YAML]
-    E --> C[Chọn field khai báo và giữ đúng ý định]
-    C --> V[Dry-run và diff]
-    V --> G[Review và lưu Git]
-    G --> P[Apply hoặc controller quản lý]
+    A[Live Application] --> E[Export YAML]
+    E --> C[Select declarative fields and preserve intent]
+    C --> V[Dry-run and diff]
+    V --> G[Review and store in Git]
+    G --> P[Apply or managing controller]
     P --> A
 ```
 
-Chỉ đưa một file vào repository không tự làm Argo CD đọc file đó. Phải xác định ai sẽ apply hoặc đối soát khai báo Application này.
+Merely putting a file into a repository does not make Argo CD read that file. You must determine who will apply or reconcile this Application declaration.
 
-## 2. Xác định đối tượng và bên đang sở hữu cấu hình
+## 2. Identify the Object and Current Configuration Owner
 
-Ví dụ bài học:
+Lesson example:
 
 ```text
 Application: demo-gitops
-Namespace của Application: argocd
-Cluster chứa Argo CD/context: kind-argocd-lab
-Namespace workload: demo-app
+Application namespace: argocd
+Cluster containing Argo CD/context: kind-argocd-lab
+Workload namespace: demo-app
 ```
 
-Trước khi export, đọc:
+Before exporting, inspect:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd get application demo-gitops -o yaml
 argocd app get demo-gitops
 ```
 
-Application cần được tìm ở cluster quản lý, không mặc định ở cluster chạy workload nếu hai nơi tách biệt.
+Look for the Application in the management cluster, not by default in the cluster running workloads if the two are separate.
 
-Kiểm tra thêm:
+Also check:
 
-- Có `ownerReferences` trỏ tới ApplicationSet không?
-- Application có đang được một Application cha hoặc một nguồn Git khác quản lý không?
-- Có automation cập nhật source parameters hay policy không?
-- Có sync operation đang chạy hoặc đối tượng đang trong quá trình xóa không?
+- Are there `ownerReferences` pointing to an ApplicationSet?
+- Is the Application currently managed by a parent Application or another Git source?
+- Does automation update source parameters or policy?
+- Is a sync operation running or is the object currently being deleted?
 
-Nếu Application đã được ApplicationSet sinh, export có ích để đọc kết quả, nhưng chỉnh một bản YAML riêng không tự thay thế template gốc. Controller có thể đưa cấu hình về template theo policy. Hãy cập nhật ở nguồn sở hữu hoặc thiết kế chuyển giao rõ ràng. [Kiểm soát Application do ApplicationSet quản lý](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+If the Application was generated by an ApplicationSet, exporting is useful for reading the result, but editing a standalone YAML copy will not replace the original template. The controller may revert configuration back to the template per policy. Update at the owning source or design a clean handover. [Controlling Application Modification from ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-Luồng tiếp theo giả định một Application standalone mà bạn được phép chuyển sang nguồn khai báo trong lab. Với đối tượng đang xóa hoặc đang chịu quản lý từ nguồn khác, phải giải quyết tình trạng vòng đời/quyền sở hữu trước khi coi nó là nguồn để chuyển đổi.
+The following workflow assumes a standalone Application that you are permitted to transition to a declarative source in the lab. For objects currently being deleted or managed by another source, resolve lifecycle/ownership status before treating them as sources to convert.
 
-## 3. Xuất một bản để đối chiếu
+## 3. Export a Copy for Reference
 
-Với shell có redirect văn bản UTF-8 phù hợp, có thể dùng:
+In a shell with proper UTF-8 text redirection, you can use:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd get application demo-gitops -o yaml > demo-gitops.export.yaml
 ```
 
-`kubectl get` hỗ trợ xuất YAML để xem đối tượng. [Tham chiếu kubectl get](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/).
+`kubectl get` supports exporting YAML to inspect objects. [kubectl get Reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/).
 
-Nếu dùng PowerShell, có thể chủ động chọn encoding:
+If using PowerShell, you can explicitly control encoding:
 
 ```powershell
 $appYaml = kubectl --context kind-argocd-lab -n argocd get application demo-gitops -o yaml
-if ($LASTEXITCODE -ne 0) { throw 'Không xuất được Application' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to export Application' }
 $appYaml | Set-Content -LiteralPath '.\demo-gitops.export.yaml' -Encoding utf8
 ```
 
-Đọc lại file sau khi xuất để xác nhận không rỗng và đúng đối tượng. Không dùng một file rỗng từ lệnh thất bại làm dữ liệu đầu vào để tạo lại cấu hình.
+Read the file back after exporting to verify it is non-empty and matches the right object. Never use an empty file from a failed command as input to recreate configuration.
 
-Một cách đọc qua Argo CD CLI là:
+Another way to read via the Argo CD CLI is:
 
 ```bash
 argocd app get demo-gitops -o yaml
 ```
 
-Lệnh dùng kết nối tới instance Argo CD hiện được chọn trong CLI. Cần kiểm tra đúng instance như khi dùng `kubectl`. [Lệnh app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+This command uses the connection to the Argo CD instance currently selected in the CLI. Verify the right instance just as with `kubectl`. [app get Command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-Bản export là tài liệu tham chiếu trong lúc chuyển đổi. Trước khi commit, kiểm tra xem spec hoặc annotation có chứa thông tin nhạy cảm, values inline hoặc dữ liệu không nên công khai không.
+The export is a reference document during conversion. Before committing, check whether `spec` or annotations contain sensitive data, inline values, or information that should not be public.
 
-## 4. Field nào nên giữ, field nào nên loại khỏi manifest nguồn?
+## 4. Which Fields Should Be Kept and Which Removed from the Source Manifest?
 
-| Field/nhóm | Cách xử lý cho manifest khai báo |
+| Field/Group | How to Handle for Declarative Manifest |
 | --- | --- |
-| `apiVersion`, `kind` | Giữ đúng loại Application và API được hỗ trợ |
-| `metadata.name`, `metadata.namespace` | Giữ danh tính đối tượng cần quản lý |
-| Labels/annotations có ý nghĩa vận hành | Giữ theo quyết định quản lý, không xóa hàng loạt |
-| `spec` | Giữ đầy đủ các lựa chọn có ý nghĩa cần bảo toàn |
-| `status` | Không dùng làm nguồn khai báo; controller cập nhật |
-| `metadata.uid`, `resourceVersion`, `generation` | Loại khỏi bản khai báo nguồn |
-| `metadata.creationTimestamp`, `managedFields` | Loại khỏi bản khai báo nguồn |
-| Annotation thao tác một lần | Đánh giá và loại nếu không phải ý định cần lặp lại |
-| `operation` ở top level nếu có | Không đưa yêu cầu vận hành nhất thời vào manifest nguồn thông thường |
-| `ownerReferences` | Không sao chép máy móc; xác định quan hệ sở hữu thật |
-| `finalizers` | Quyết định về vòng đời xóa, không phải metadata rác |
+| `apiVersion`, `kind` | Keep exact Application kind and supported API |
+| `metadata.name`, `metadata.namespace` | Keep the identity of the object to manage |
+| Operationally meaningful labels/annotations | Keep per management decisions; do not strip indiscriminately |
+| `spec` | Keep all meaningful options to preserve |
+| `status` | Do not use as declarative source; updated by controller |
+| `metadata.uid`, `resourceVersion`, `generation` | Remove from declarative source |
+| `metadata.creationTimestamp`, `managedFields` | Remove from declarative source |
+| One-time operation annotations | Evaluate and remove if not intended to repeat |
+| Top-level `operation` if present | Do not put transient operational requests into normal source manifests |
+| `ownerReferences` | Do not copy mechanically; verify true ownership relationships |
+| `finalizers` | Deletion lifecycle decision, not junk metadata |
 
-Các trường quản lý của Kubernetes phản ánh đối tượng live và bên sở hữu field. Chúng khác với khai báo những gì bạn muốn hệ thống duy trì. [Server-Side Apply và field management](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+Kubernetes-managed fields reflect the live object and field owners. They differ from declaring what you want the system to maintain. [Server-Side Apply and Field Management](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-Ví dụ về những dữ liệu thường xuất hiện trong bản export:
+Example of data commonly found in an export:
 
 ```yaml
 metadata:
@@ -128,35 +128,35 @@ status:
     status: Synced
 ```
 
-Không copy những giá trị thời điểm, UID hoặc trạng thái sức khỏe vào manifest chuẩn. `Synced` là kết quả được controller tính, không phải trạng thái người dùng có thể bảo đảm bằng một dòng YAML trong Git.
+Do not copy timestamps, UIDs, or health statuses into the canonical manifest. `Synced` is a result computed by the controller, not a state a user can guarantee with a line of YAML in Git.
 
-## 5. Giữ đúng spec trước khi tối giản
+## 5. Preserve the Exact Spec Before Minimizing
 
-Mục tiêu chuyển đổi đầu tiên là bảo toàn ý định. Không rút một Application phức tạp về mẫu ngắn rồi mặc định nó tương đương.
+The primary goal of conversion is preserving intent. Do not strip a complex Application down to a short sample and assume it is equivalent.
 
-Cần rà soát các nhóm sau trong spec hiện có:
+Review the following groups in the existing `spec`:
 
-- Project và source repository.
-- `targetRevision`, path hoặc chart.
-- `source` hay `sources` nếu có nhiều nguồn.
-- Helm values/parameters, Kustomize options hoặc plugin configuration.
-- Destination cluster và namespace.
-- Automated sync, prune, self-heal và các sync options.
-- Ignore rules, retry, revision history hoặc cấu hình khác đang có vai trò.
+- Project and source repository.
+- `targetRevision`, `path`, or `chart`.
+- `source` vs. `sources` if multi-source.
+- Helm values/parameters, Kustomize options, or plugin configuration.
+- Destination cluster and namespace.
+- Automated sync, prune, self-heal, and sync options.
+- Ignore rules, retry, revision history, or other active settings.
 
-Cấu trúc field và lựa chọn được mô tả trong [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+Field structure and options are described in the [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Ví dụ, bỏ một Helm parameter có thể làm image được render khác. Bỏ một ignore rule có thể tạo diff mới. Đổi `automated` có thể làm thay đổi nhịp triển khai. Đây đều là thay đổi hành vi, không đơn thuần làm YAML gọn hơn.
+For example, dropping a Helm parameter can render a different image. Dropping an ignore rule can create new diffs. Changing `automated` can alter deployment cadence. These are all behavioral changes, not merely making YAML tidier.
 
-Nếu spec hiện có những giá trị đã được một công cụ override, cần quyết định có đưa chúng về nguồn khai báo hay chuyển trách nhiệm sang nguồn khác. Một bản khai báo bỏ qua override đang có hiệu lực có thể không tái tạo được manifest bạn đang quan sát.
+If the current `spec` contains values overridden by a tool, decide whether to bring them into the declarative source or hand responsibility to another source. A declaration omitting active overrides may fail to reproduce the manifests you are observing.
 
-Đừng đổi name hoặc namespace chỉ để tên file đẹp hơn. Hai field đó thuộc danh tính Application. Tên file có thể chọn lại mà vẫn giữ danh tính của đối tượng.
+Do not change `name` or `namespace` just to make the filename prettier. Those two fields belong to the Application's identity. You can choose a different filename while keeping the object's identity intact.
 
-## 6. Finalizer và owner reference cần quyết định riêng
+## 6. Finalizers and Owner References Require Separate Decisions
 
-### Finalizer của Application
+### Application Finalizer
 
-Ví dụ finalizer có thể xuất hiện:
+Example finalizer that may appear:
 
 ```yaml
 metadata:
@@ -164,19 +164,19 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 ```
 
-Khi xóa Application có finalizer này, application controller thực hiện luồng xóa tài nguyên được quản lý. Vì vậy không thêm hoặc loại finalizer chỉ vì đang “làm sạch export”. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+When deleting an Application with this finalizer, the application controller executes cascade deletion of managed resources. Therefore, do not add or remove a finalizer simply while "cleaning up an export." [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-Trong lần chuyển đổi, ghi nhận lựa chọn vòng đời hiện tại và giữ hoặc điều chỉnh theo một quyết định đã review. Nếu muốn thay đổi cách xóa, xem đó là một thay đổi riêng có ảnh hưởng tới workload.
+During conversion, note the current lifecycle choice and either retain or adjust it via a reviewed decision. If you want to change deletion behavior, treat that as a separate change with workload impact.
 
-### Owner reference
+### Owner Reference
 
-Application do ApplicationSet tạo thường có quan hệ sở hữu tới ApplicationSet. Sao chép owner reference có UID vào một bản khai báo mới ở môi trường khác không tạo ra một nguồn quản lý đúng; UID đó gắn với đối tượng cụ thể trong cluster cũ.
+An Application created by an ApplicationSet typically has an ownership reference to that ApplicationSet. Copying an owner reference containing a UID into a new declaration in another environment does not establish valid management; that UID belongs to a specific object in the old cluster.
 
-Việc bỏ field khỏi file cũng không đồng nghĩa quan hệ live tự bị xóa hoặc quyền sở hữu controller đã được chuyển giao. Cần đọc cơ chế apply và vòng đối soát đang hoạt động. Với bài lab standalone, không nên có một controller cha tiếp tục ghi cấu hình ngược với file mới.
+Removing the field from a file also does not automatically delete the live relationship or transfer controller ownership. Inspect the active apply mechanism and reconciliation loop. For a standalone lab, no parent controller should continue writing conflicting configuration against the new file.
 
-## 7. Ví dụ manifest khai báo sau khi biên tập
+## 7. Example Declarative Manifest After Editing
 
-Giả sử Application lab ban đầu có đúng các lựa chọn trong ví dụ dưới đây và chưa có quyết định cascade deletion cần giữ. Bản khai báo tối thiểu có thể là:
+Suppose the original lab Application had the exact options in the example below and no cascade deletion setting to retain. A minimal declaration could be:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -198,11 +198,11 @@ spec:
   syncPolicy: {}
 ```
 
-URL là địa chỉ mẫu, cần giữ URL thật của Application khi thực hành. `default` chỉ dùng nếu project lab đó thực sự phù hợp. Không lấy spec mẫu để ghi đè một Application khác có source hoặc policy riêng.
+The URL is a sample address; keep your Application's real URL during practice. Use `default` only if that lab project is genuinely appropriate. Do not use the sample `spec` to overwrite another Application that has its own source or policy.
 
-Mẫu cố ý không có `status`, UID, resource version hoặc yêu cầu operation nhất thời. `metadata.namespace` là nơi chứa Application, không phải namespace workload.
+The sample intentionally omits `status`, UID, resource version, and transient operation requests. `metadata.namespace` is where the Application lives, not the workload namespace.
 
-Có thể lưu manifest chuẩn trong repository cấu hình:
+You can store the canonical manifest in a configuration repository:
 
 ```text
 platform-config/
@@ -211,63 +211,63 @@ platform-config/
         └── demo-gitops.yaml
 ```
 
-Bản export thô phục vụ đối chiếu; file `applications/lab/demo-gitops.yaml` mới là tài liệu muốn review và quản lý lâu dài.
+The raw export serves as a comparison reference; `applications/lab/demo-gitops.yaml` is the artifact meant for review and long-term management.
 
-## 8. Hai kiểu diff trả lời hai câu hỏi khác nhau
+## 8. Two Types of Diff Answer Two Different Questions
 
-| Lệnh | Đối tượng đang được so sánh |
+| Command | Objects Being Compared |
 | --- | --- |
-| `kubectl diff -f applications/lab/demo-gitops.yaml` | Khai báo Application với Application CR trong cluster quản lý |
-| `argocd app diff demo-gitops` | Manifest workload mong muốn với tài nguyên live của Application |
+| `kubectl diff -f applications/lab/demo-gitops.yaml` | Application declaration vs. the Application CR in the management cluster |
+| `argocd app diff demo-gitops` | Desired workload manifests vs. live resources of the Application |
 
-Một Application có thể khớp file khai báo của nó nhưng workload vẫn OutOfSync. Ngược lại, workload đang Synced nhưng file Application trong Git chưa được áp dụng hoặc khác live Application.
+An Application can match its declarative file while the workload is still `OutOfSync`. Conversely, the workload may be `Synced` while the Application file in Git has not yet been applied or differs from the live Application.
 
-Có hai tầng nguồn:
+There are two source layers:
 
 ```text
-Git quản lý Application
-  → Application chọn source/revision/path của workload
-      → Git hoặc nguồn workload
-          → Deployment, Service và tài nguyên đích
+Git managing the Application
+  → Application selects workload source/revision/path
+      → Git or workload source
+          → Deployment, Service, and target resources
 ```
 
-Hai tầng có thể ở cùng repository hoặc tách riêng. Điều quan trọng là nguồn nào quản lý Application và nguồn nào cung cấp manifest workload phải được biết rõ.
+Both layers may live in the same repository or in separate ones. What matters is knowing clearly which source manages the Application and which source provides the workload manifests.
 
-## 9. Dry-run và diff trước khi áp dụng
+## 9. Dry-Run and Diff Before Applying
 
-Giả sử file chuẩn nằm tại `applications/lab/demo-gitops.yaml`. Có thể kiểm tra phía server bằng:
+Suppose the canonical file is at `applications/lab/demo-gitops.yaml`. You can validate server-side using:
 
 ```bash
 kubectl --context kind-argocd-lab apply --server-side --dry-run=server --field-manager=lab-application-config -f applications/lab/demo-gitops.yaml
 kubectl --context kind-argocd-lab diff --server-side --field-manager=lab-application-config -f applications/lab/demo-gitops.yaml
 ```
 
-Dry-run kiểm tra yêu cầu mà không lưu thay đổi đối tượng. Diff giúp xem nội dung apply dự kiến khác live thế nào. Các lệnh vẫn cần kết nối, quyền và CRD Application trên cluster. [kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/), [kubectl diff](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/).
+Dry-run validates the request without persisting object changes. Diff shows how the planned apply differs from live. These commands still require connectivity, permissions, and the Application CRD on the cluster. [kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/), [kubectl diff](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/).
 
-Với lần chuyển đổi giữ nguyên hành vi, những điều cần xác nhận là:
+For a behavior-preserving conversion, confirm:
 
-- Không đổi source, revision, path, tham số hoặc destination ngoài dự định.
-- Không vô tình bật automated sync/prune.
-- Không có yêu cầu operation cũ được đưa trở lại.
-- Không đổi finalizer hoặc quan hệ sở hữu mà chưa được giải thích.
-- Danh tính name/namespace vẫn là đối tượng hiện có.
+- No unintended changes to source, revision, path, parameters, or destination.
+- No accidental enabling of automated sync/prune.
+- No old operation request carried back in.
+- No unexplained changes to finalizers or ownership relationships.
+- Identity `name`/`namespace` still matches the existing object.
 
-Server-side apply theo dõi field manager và có thể báo xung đột với bên đang sở hữu field. Đừng tự thêm `--force-conflicts` chỉ để lệnh chạy qua; trước hết cần xác định ai nên quản lý field và cách chuyển giao phù hợp. [Field ownership trong Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+Server-side apply tracks field managers and can report conflicts with whoever currently owns a field. Do not add `--force-conflicts` just to make the command pass; first identify who should manage the field and how to hand over ownership properly. [Field Ownership in Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-Lệnh diff có thể dùng exit code khác 0 để báo có khác biệt; đọc kết quả và phân biệt với lỗi thực thi khi dùng trong CI.
+The diff command may use a non-zero exit code to signal differences exist; inspect the output and distinguish that from execution errors when used in CI.
 
-## 10. Lưu Git rồi áp dụng theo cơ chế đã chọn
+## 10. Commit to Git and Apply via the Chosen Mechanism
 
-Review đúng file chuẩn:
+Review the canonical file itself:
 
 ```bash
 git diff -- applications/lab/demo-gitops.yaml
 git diff --check
 ```
 
-Với file mới chưa được Git theo dõi, đọc nội dung trực tiếp hoặc xem staged diff sau khi add; `git diff` thông thường không tự hiển thị toàn bộ file untracked.
+For a new file not yet tracked by Git, inspect its content directly or view the staged diff after adding; plain `git diff` does not automatically display untracked files.
 
-Commit có thể theo dạng:
+The commit can look like:
 
 ```bash
 git add applications/lab/demo-gitops.yaml
@@ -275,21 +275,21 @@ git diff --cached -- applications/lab/demo-gitops.yaml
 git commit -m "Manage demo-gitops Application declaratively"
 ```
 
-Đưa thay đổi qua quy trình review/push/merge của repository. Không commit bản export thô nếu nó chứa dữ liệu vận hành hoặc thông tin không được chọn làm cấu hình.
+Move the change through your repository's review/push/merge workflow. Do not commit the raw export if it contains operational data or details not chosen as configuration.
 
-Nếu bước lab dùng `kubectl` làm bên áp dụng khai báo và dry-run/diff đã phù hợp:
+If the lab step uses `kubectl` to apply the declaration and dry-run/diff looked right:
 
 ```bash
 kubectl --context kind-argocd-lab apply --server-side --field-manager=lab-application-config -f applications/lab/demo-gitops.yaml
 ```
 
-Lệnh áp dụng vào Application cùng name/namespace; không cần xóa đối tượng trước. Sau đó Kubernetes vẫn thêm và cập nhật metadata/status của live object như bình thường.
+This applies to the Application with the same name/namespace; there is no need to delete the object first. Afterward, Kubernetes continues maintaining metadata/status on the live object as normal.
 
-Nếu quy trình chính thức sẽ dùng một Application cha hoặc cơ chế khác để quản lý file này, hãy thiết kế chuyển giao sang bên đó, thay vì để cả hai nguồn tiếp tục quyết định cùng field mà không có quy tắc.
+If your formal workflow uses a parent Application or another mechanism to manage this file, design the handover to that mechanism rather than letting two sources keep deciding the same fields without rules.
 
-## 11. Kiểm chứng sau chuyển đổi
+## 11. Verify After Conversion
 
-Đọc lại Application và workload:
+Re-read the Application and workload:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd get application demo-gitops -o yaml
@@ -297,53 +297,53 @@ argocd app get demo-gitops --refresh
 argocd app diff demo-gitops
 ```
 
-So sánh name, namespace, project, source, destination và policy với ý định đã được review. Có thể ghi nhận UID trước/sau để xác nhận vẫn là đối tượng cũ nếu không có tác nhân nào xóa/tạo lại trong khoảng thực hiện.
+Compare `name`, `namespace`, `project`, `source`, `destination`, and `policy` against the reviewed intent. You can record the UID before and after to verify it is still the same object if no actor deleted/recreated it in the meantime.
 
-Nếu mục tiêu chỉ chuyển cách quản lý, không cần có một lần rollout workload mới để chứng minh thành công. Cần chứng minh cấu hình Application đã được quản lý đúng và không tạo thay đổi triển khai ngoài dự định.
+If the goal is solely transitioning management style, no new workload rollout is needed to prove success. Prove that the Application configuration is managed cleanly and produces no unintended deployment changes.
 
-Đừng kỳ vọng YAML live giống nguyên văn file trong Git: server vẫn có UID, generation, resourceVersion, status và managedFields. Điều cần khớp là những field khai báo theo cơ chế quản lý, không phải mọi dòng của ảnh chụp live.
+Do not expect live YAML to match the Git file character-for-character: the server still maintains UID, generation, `resourceVersion`, `status`, and `managedFields`. What must match are the declarative fields per the management mechanism, not every line of a live snapshot.
 
-Để kiểm tra khả năng tái tạo, dùng một sandbox phù hợp có đủ prerequisite như project, repository access và destination. Không cần xóa Application đang quản lý workload chỉ để thử recreate: thao tác xóa còn chịu finalizer và chính sách vòng đời.
+To test reproducibility, use an appropriate sandbox with all prerequisites such as project, repository access, and destination. Do not delete an Application managing live workloads just to test recreating it: deletion is subject to finalizers and lifecycle policies.
 
-## 12. Git trở thành nguồn quản lý khi nào?
+## 12. When Does Git Become the Managing Source?
 
-Có ba cách triển khai quy trình thường gặp:
+There are three common workflow implementations:
 
-| Cơ chế | Cách thay đổi đi vào cluster |
+| Mechanism | How Changes Enter the Cluster |
 | --- | --- |
-| Người vận hành apply từ commit đã duyệt | Quy trình thủ công có kiểm soát phiên bản |
-| Pipeline apply manifest Application | Pipeline được cấp quyền và chạy theo thay đổi đã duyệt |
-| Application cha quản lý các Application con | Argo CD đối soát lớp khai báo Application theo Git |
+| Operator applies from an approved commit | Manual workflow with version control |
+| Pipeline applies the Application manifest | Authorized pipeline running on approved changes |
+| Parent Application manages child Applications | Argo CD reconciles the Application declaration layer from Git |
 
-Trong cả ba, cần nêu rõ bên sở hữu cấu hình. Việc export không tự đăng ký file vào một Application cha và không tự bật vòng GitOps cho Application CR.
+In all three, explicitly define who owns the configuration. Exporting does not automatically register the file under a parent Application and does not automatically turn on GitOps for the Application CR.
 
-Sau chuyển đổi, các chỉnh sửa có chủ đích nên đi vào nguồn quản lý đã chọn. Chỉnh trực tiếp trên UI có thể chỉ là thay đổi live và bị nguồn khai báo ghi đè sau đó. Nếu cần can thiệp tạm thời, ghi nhận và đưa quyết định cuối về nguồn thích hợp.
+After conversion, intentional edits should go into the chosen managing source. Editing directly in the UI may only create a live change that gets overwritten later by the declarative source. If a temporary intervention is needed, record it and bring the final decision back to the proper source.
 
-## 13. Lỗi thường gặp khi biến export thành nguồn
+## 13. Common Mistakes When Turning an Export into a Source
 
-| Lỗi | Hệ quả hoặc hướng sửa |
+| Mistake | Consequence or Fix |
 | --- | --- |
-| Commit cả `status` | Lưu kết quả quan sát cũ thay vì ý định |
-| Giữ UID/resourceVersion | Mang danh tính/thông tin phiên bản live vào cấu hình nguồn |
-| Bỏ toàn bộ annotations | Có thể làm mất cấu hình vận hành cần thiết |
-| Xóa finalizer như metadata rác | Có thể thay đổi hành vi xóa workload |
-| Copy owner reference sang môi trường khác | Giữ quan hệ tới UID không còn đúng |
-| Bỏ values/parameters hoặc nguồn thứ hai | Thay đổi manifest workload mà không nhận ra |
-| Đổi tên Application để “quản lý bằng Git” | Có thể tạo Application thứ hai cùng nhắm một tập workload |
-| Xóa rồi tạo lại trước apply | Tạo tác động vòng đời không cần thiết và có thể cascade |
-| Lưu YAML nhưng không có bên đọc/apply | Git chưa thực sự điều khiển đối tượng |
-| Cùng để ApplicationSet và YAML riêng sửa spec | Controller có thể liên tục đưa cấu hình về nguồn khác |
+| Committing `status` too | Stores stale observed output instead of intent |
+| Keeping UID/`resourceVersion` | Brings live object identity/version metadata into source config |
+| Stripping all annotations | May lose needed operational configuration |
+| Deleting finalizer as junk metadata | May alter workload deletion behavior |
+| Copying owner reference across environments | Retains reference to an invalid UID |
+| Dropping values/parameters or a second source | Alters workload manifests without noticing |
+| Renaming the Application to "manage with Git" | May create a second Application targeting the same workload |
+| Deleting and recreating before apply | Causes unnecessary lifecycle impact and possible cascade deletion |
+| Saving YAML with nothing reading/applying it | Git does not actually control the object yet |
+| Letting both ApplicationSet and a separate YAML edit `spec` | Controller may keep reverting config to the other source |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Một bản export chứa `status`, `metadata.uid`, `managedFields`, một finalizer Argo CD, Helm parameter image tag và `ownerReferences` tới ApplicationSet.
+An export contains `status`, `metadata.uid`, `managedFields`, an Argo CD finalizer, a Helm image tag parameter, and `ownerReferences` pointing to an ApplicationSet.
 
-1. Những field nào là dữ liệu quan sát hoặc metadata do server quản lý?
-2. Vì sao finalizer không được xử lý giống UID?
-3. Bỏ Helm parameter có thể làm thay đổi gì?
-4. Vì sao một file Application riêng chưa chắc là nơi nên sửa khi có ApplicationSet owner?
-5. `kubectl diff -f app.yaml` và `argocd app diff` đang so sánh hai tầng nào?
+1. Which fields are observed data or server-managed metadata?
+2. Why should the finalizer not be treated the same way as UID?
+3. What might dropping the Helm parameter change?
+4. Why is a standalone Application file not necessarily the right place to edit when an ApplicationSet owner exists?
+5. Which two layers do `kubectl diff -f app.yaml` and `argocd app diff` compare?
 
-Gợi ý: metadata/runtime không phải nguồn ý định; finalizer điều khiển vòng đời xóa; parameter tham gia render; controller cha có thể sở hữu cấu hình; một lệnh so sánh Application CR, lệnh kia so sánh workload.
+Hint: runtime/metadata are not sources of intent; finalizers control deletion lifecycle; parameters participate in rendering; a parent controller may own configuration; one command compares the Application CR, while the other compares the workload.
 
-Hoàn thành bài khi bạn có một manifest Application **đúng danh tính, đủ spec, không chứa trạng thái runtime**, đã được review và được áp dụng qua một cơ chế sở hữu rõ ràng. Khi đó Git lưu được quyết định triển khai thay vì chỉ giữ một ảnh chụp tạm thời của cluster.
+You complete the lesson when you have an Application manifest with the **right identity, complete spec, and no runtime state**, reviewed and applied through a clear ownership mechanism. At that point, Git stores deployment decisions rather than merely holding a temporary snapshot of the cluster.

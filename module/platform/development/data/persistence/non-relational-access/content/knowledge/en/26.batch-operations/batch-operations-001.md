@@ -1,133 +1,133 @@
-# Phân biệt nhiều thao tác độc lập với một thay đổi nguyên tử
+# Distinguishing Multiple Independent Operations from an Atomic Change
 
-## 1. Một batch 10 phần tử có một phần tử lỗi: dữ liệu đã commit hay chưa?
+## 1. A 10-Item Batch Has One Failing Item: Has the Data Committed or Not?
 
-Giả sử ứng dụng Java nhận 10 sự kiện cập nhật đơn hàng. Để giảm chi phí gửi 10 request tới database, lập trình viên gom chúng vào một lệnh `bulkWrite` hoặc `BATCH`. Phần tử thứ năm lỗi trùng khóa. Một số phần tử trước và sau có thể đã được ghi thành công.
+Suppose a Java application receives 10 order update events. To reduce the cost of sending 10 requests to the database, the developer groups them into a `bulkWrite` or `BATCH` command. The fifth item fails with a duplicate key error. Some items before and after it may have already been written successfully.
 
-**Không được kết luận “cả batch rollback” chỉ vì API có chữ batch.** Batch thường là cách **nhóm nhiều operations để gửi hoặc xử lý hiệu quả**. Một thay đổi **nguyên tử (atomic change)** là cam kết **tất cả hoặc không có gì trong một phạm vi được chỉ định**, và phạm vi này phụ thuộc cơ chế thực thi cụ thể.
+**Do not conclude that "the entire batch rolled back" just because the API has the word batch in it.** A batch is usually a way to **group multiple operations to send or process them efficiently**. An **atomic change** is a commitment of **all-or-nothing within a specified scope**, and this scope depends on the specific execution mechanism.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, chúng ta học cách ứng dụng Java truy cập các mô hình NoSQL: MongoDB (document), Redis (key–value), Cassandra (wide-column) và Neo4j (graph), đồng thời xem xét driver, chỉ mục, consistency, transaction, khả năng mở rộng và xử lý lỗi. Bài thuộc chương **Thao tác hàng loạt**, tập trung trả lời: **“Tôi đang gửi nhiều công việc độc lập, hay đang thực hiện một thay đổi nghiệp vụ phải commit cùng nhau?”**
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, we learn how Java applications access NoSQL models: MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph), while examining drivers, indexes, consistency, transactions, scalability, and error handling. This lesson belongs to the **Batch Operations** chapter and focuses on answering: **"Am I sending multiple independent units of work, or am I performing a single business change that must commit together?"**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Phân biệt batching, pipelining, parallelism, atomicity, isolation, durability và transaction.
-- Thiết kế hợp đồng partial success, checkpoint và retry riêng cho từng item.
-- So sánh MongoDB `bulkWrite`, single-document atomic update và multi-document transaction.
-- So sánh Redis pipeline, `MULTI/EXEC`, `WATCH` và Lua script.
-- Hiểu Cassandra `LOGGED`, `UNLOGGED`, `COUNTER BATCH`, LWT và phạm vi isolation.
-- So sánh Neo4j `UNWIND` trong một transaction với `CALL { ... } IN TRANSACTIONS`.
-- Thiết kế outbox/saga/idempotency khi batch liên quan nhiều stores.
-- Xây Java batch worker có giới hạn tài nguyên, observability, kiểm thử và phục hồi sau lỗi.
+- Distinguish batching, pipelining, parallelism, atomicity, isolation, durability, and transaction.
+- Design a contract for partial success, checkpoints, and per-item retries.
+- Compare MongoDB `bulkWrite`, single-document atomic updates, and multi-document transactions.
+- Compare Redis pipelining, `MULTI/EXEC`, `WATCH`, and Lua scripts.
+- Understand Cassandra `LOGGED`, `UNLOGGED`, `COUNTER BATCH`, LWT, and isolation scope.
+- Compare Neo4j `UNWIND` in a single transaction with `CALL { ... } IN TRANSACTIONS`.
+- Design outbox/saga/idempotency when a batch spans multiple stores.
+- Build a Java batch worker with resource limits, observability, testing, and failure recovery.
 
-## 2. Những khái niệm không thể đánh đồng
+## 2. Concepts That Cannot Be Equated
 
-| Khái niệm | Câu hỏi mà nó trả lời | Không tự bảo đảm |
+| Concept | Question it answers | Does not guarantee on its own |
 |---|---|---|
-| **Batching** | Có gom nhiều operations vào ít lời gọi hơn không? | Commit/rollback toàn bộ |
-| **Pipelining** | Có thể gửi nhiều commands mà chưa chờ reply từng lệnh không? | Transaction, isolation |
-| **Parallelism** | Có chạy nhiều thao tác đồng thời không? | Đúng thứ tự, exactly-once |
-| **Atomicity** | Trong scope quy định, tất cả hiệu ứng hoặc không có hiệu ứng? | Không ai nhìn thấy trạng thái trung gian nếu không có isolation |
-| **Isolation** | Những thao tác khác có quan sát hoặc chen giữa không? | Durability sau failover |
-| **Durability** | Kết quả được xác nhận được giữ theo mức bảo đảm nào? | Tính đúng đồng thời giữa các database |
-| **Idempotency** | Thực hiện lại cùng command có làm sai business effect không? | Chỉ có một network attempt |
-| **Ordering** | Event v7/v8 được áp dụng theo thứ tự nào? | Không có duplicates |
-| **Transaction** | Đâu là phạm vi commit/rollback của một datastore? | ACID xuyên nhiều stores |
+| **Batching** | Are multiple operations grouped into fewer calls? | Committing/rolling back the whole batch |
+| **Pipelining** | Can multiple commands be sent without waiting for each individual reply? | Transactions, isolation |
+| **Parallelism** | Are multiple operations executed concurrently? | Strict ordering, exactly-once |
+| **Atomicity** | Within the specified scope, do either all effects occur or none? | That others cannot see intermediate states without isolation |
+| **Isolation** | Can other operations observe or interleave between steps? | Durability after failover |
+| **Durability** | At what guarantee level are acknowledged results retained? | Concurrent correctness across databases |
+| **Idempotency** | Does re-executing the same command corrupt the business effect? | That only one network attempt occurred |
+| **Ordering** | In what order are events v7/v8 applied? | Absence of duplicates |
+| **Transaction** | What is the commit/rollback scope of a single datastore? | ACID across multiple stores |
 
-**Đơn vị tối ưu mạng** và **đơn vị tính đúng nghiệp vụ** có thể khác hẳn. Ví dụ import 2.000 sản phẩm có thể chấp nhận 1.997 records thành công và 3 records lỗi. Ngược lại, cập nhật một Order và outbox event của chính Order cần commit cùng nhau dù chỉ có hai thao tác.
+**The unit of network optimization** and **the unit of business correctness** can be completely different. For example, importing 2,000 products may tolerate 1,997 succeeding records and 3 failing records. Conversely, updating an Order and the outbox event for that same Order must commit together even though it consists of only two operations.
 
-### 2.1. Bốn câu hỏi trước khi đặt tên một thao tác là batch
+### 2.1. Four Questions Before Calling an Operation a Batch
 
-1. Nhóm lệnh xảy ra **ở client, network, server hay trong transaction**?
-2. Đơn vị atomic nhỏ nhất là **field, document, Redis key, Cassandra partition, Neo4j transaction hay toàn job**?
-3. Nếu item thứ k lỗi, những item trước/sau có thể **tiếp tục hoặc đã commit**?
-4. Nếu caller timeout sau khi gửi lệnh, có **bằng chứng commit hoặc rollback** không?
+1. Does command grouping happen **in the client, on the network, on the server, or inside a transaction**?
+2. Is the smallest atomic unit a **field, document, Redis key, Cassandra partition, Neo4j transaction, or the entire job**?
+3. If the *k*-th item fails, can preceding/subsequent items **continue or have already committed**?
+4. If the caller times out after sending the command, is there **proof of commit or rollback**?
 
-Nếu không trả lời được, chưa nên dùng một boolean `batchSuccess` để mô tả trạng thái.
+If these cannot be answered, you should not use a single boolean `batchSuccess` to represent the status.
 
-## 3. Chọn cách thực thi từ business invariant
+## 3. Choosing the Execution Approach from the Business Invariant
 
 ~~~mermaid
 flowchart TD
-    A["Có nhiều thay đổi cần ghi"] --> B{"Mỗi item có thể thành công/thất bại độc lập?"}
-    B -- "Có" --> C["Bulk, pipeline hoặc bounded parallel"]
+    A["Multiple changes need to be written"] --> B{"Can each item succeed/fail independently?"}
+    B -- "Yes" --> C["Bulk, pipeline, or bounded parallel"]
     C --> D["Per-item result, checkpoint, replay"]
-    B -- "Không" --> E{"Cùng atomic scope DB hỗ trợ?"}
-    E -- "Có" --> F["Single atomic operation hoặc DB transaction"]
-    E -- "Không" --> G["Redesign invariant / saga / outbox"]
-    F --> H["Commit/rollback và xử lý unknown outcome"]
-    G --> I["Workflow state, compensation và reconciliation"]
+    B -- "No" --> E{"Within an atomic scope supported by the DB?"}
+    E -- "Yes" --> F["Single atomic operation or DB transaction"]
+    E -- "No" --> G["Redesign invariant / saga / outbox"]
+    F --> H["Commit/rollback and handle unknown outcomes"]
+    G --> I["Workflow state, compensation, and reconciliation"]
 ~~~
 
-### 3.1. Ba ví dụ phân loại
+### 3.1. Three Classification Examples
 
-**A. Import catalog:** mỗi product có stable ID riêng, lỗi một record không buộc xóa các product khác. Chọn batch độc lập, giữ failure ledger và chỉ retry những record cần thiết.
+**A. Catalog import:** Each product has its own stable ID; an error on one record does not require deleting other products. Choose independent batching, maintain a failure ledger, and retry only the records that need it.
 
-**B. Reserve stock:** muốn invariant `available >= 0` và `reserved` tăng đúng theo số đã giảm. Đặt condition và hai field updates **trong một atomic write trên cùng aggregate**, không dùng hai requests rời rồi hy vọng không ai chen vào.
+**B. Reserve stock:** We want the invariant `available >= 0` and `reserved` to increase by the exact amount decreased. Place the condition and both field updates **in a single atomic write on the same aggregate**, rather than making two separate requests and hoping nothing interleaves.
 
-**C. Order + các projections:** MongoDB là source owner, Redis cache status, Cassandra lưu timeline, Neo4j graph. Không có Java batch API làm bốn database cùng commit. Dùng transaction nguồn + outbox; các projections xử lý lại an toàn qua eventId/sourceVersion.
+**C. Order + projections:** MongoDB is the source owner, Redis caches status, Cassandra stores the timeline, and Neo4j holds the graph. There is no Java batch API that makes all four databases commit together. Use a source transaction + outbox; projections reprocess safely via `eventId`/`sourceVersion`.
 
-### 3.2. Bảng đơn vị atomic phổ biến
+### 3.2. Table of Common Atomic Units
 
-| Kho / thao tác | Scope chính | Điều cần chú ý |
+| Store / operation | Primary scope | Points to watch out for |
 |---|---|---|
-| MongoDB `updateOne` trên một document | Atomic update document | CAS condition phải nằm trong cùng lệnh |
-| MongoDB `bulkWrite` nhiều documents | Từng write atomic theo scope riêng | Batch không là transaction |
-| MongoDB multi-document transaction | Các writes nằm trong transaction đã commit | Cần deployment hỗ trợ; timeout vẫn unknown outcome |
-| Redis một command | Một command trên Redis execution path | Atomic command không chống business replay |
-| Redis pipeline | Những commands độc lập được gộp vận chuyển | Không rollback toàn pipeline |
-| Redis `MULTI/EXEC` | Commands thực thi nối tiếp không bị clients khác xen vào | Runtime error không tự rollback |
-| Redis Lua/function | Script chạy nguyên tử xét về interleaving | Script lỗi sau ghi không tự undo writes đã làm |
-| Cassandra một partition mutation/LWT | Theo guarantees của partition và operation | Không suy ra ACID xuyên partitions |
-| Cassandra `LOGGED BATCH` | Batchlog giúp mutations eventual complete hoặc không | Không isolation như SQL transaction xuyên partitions |
-| Neo4j một transaction | Các graph writes trong một commit | Retried callback cần idempotent external effects |
-| Neo4j `CALL ... IN TRANSACTIONS` | Một transaction cho từng chunk | Chunk trước có thể đã commit |
+| MongoDB `updateOne` on a single document | Single-document atomic update | CAS condition must be inside the same command |
+| MongoDB `bulkWrite` across multiple documents | Each write is atomic in its own scope | A batch is not a transaction |
+| MongoDB multi-document transaction | Writes within the committed transaction | Requires deployment support; timeout still yields unknown outcome |
+| Redis single command | A single command on the Redis execution path | Atomic command does not prevent business replay |
+| Redis pipeline | Independent commands batched for transport | Does not roll back the entire pipeline |
+| Redis `MULTI/EXEC` | Commands execute sequentially without interleaving from other clients | Runtime errors do not automatically roll back |
+| Redis Lua/function | Script executes atomically with respect to interleaving | Script error after a write does not automatically undo prior writes |
+| Cassandra single-partition mutation/LWT | Per partition and operation guarantees | Do not infer ACID across partitions |
+| Cassandra `LOGGED BATCH` | Batchlog helps mutations eventually complete or not | No SQL-style isolation across partitions |
+| Neo4j single transaction | Graph writes within one commit | Retried callback must have idempotent external effects |
+| Neo4j `CALL ... IN TRANSACTIONS` | One transaction per chunk | Earlier chunks may have already committed |
 
-## 4. Partial success phải được biểu đạt thành dữ liệu
+## 4. Partial Success Must Be Expressed as Data
 
-Giả sử cùng một job có kết quả:
+Suppose a single job produces this outcome:
 
 ~~~text
 Op 1, product A: APPLIED
 Op 2, product B: APPLIED
 Op 3, product C: DUPLICATE_KEY
 Op 4, product D: APPLIED
-Op 5, product E: UNKNOWN_OUTCOME (mất ACK)
+Op 5, product E: UNKNOWN_OUTCOME (ACK lost)
 ~~~
 
-Không được ghi `job.status=FAILED` rồi chạy lại mọi operations như thể chưa ai commit. Cần phân biệt:
+Do not record `job.status=FAILED` and rerun all operations as if none had committed. You must distinguish:
 
-| Trạng thái mỗi operation | Ý nghĩa | Hướng xử lý |
+| Per-operation status | Meaning | Handling direction |
 |---|---|---|
-| `APPLIED` | Có bằng chứng effect đã được áp dụng | Checkpoint/ACK |
-| `ALREADY_APPLIED` | Replay được xác nhận cùng business operation | Checkpoint/ACK |
-| `CONDITION_NOT_MET` | Guard không thỏa | Phân loại missing/stale/conflict |
-| `RETRYABLE_FAILURE` | Lỗi tạm thời đã biết | Backoff theo deadline |
-| `PERMANENT_FAILURE` | Validation/schema/permission lỗi | DLQ/quarantine, cần sửa |
-| `UNKNOWN_OUTCOME` | Có thể đã commit nhưng caller mất phản hồi | Đối soát theo ID/version trước retry |
-| `NOT_ATTEMPTED` | Operation chưa bắt đầu do ordered stop/cancel | Chạy sau nếu còn hợp lệ |
+| `APPLIED` | Evidence exists that the effect was applied | Checkpoint/ACK |
+| `ALREADY_APPLIED` | Confirmed replay of the same business operation | Checkpoint/ACK |
+| `CONDITION_NOT_MET` | Guard was not satisfied | Classify missing/stale/conflict |
+| `RETRYABLE_FAILURE` | Known transient error | Backoff within deadline |
+| `PERMANENT_FAILURE` | Validation/schema/permission error | DLQ/quarantine, requires fix |
+| `UNKNOWN_OUTCOME` | May have committed, but caller lost the response | Reconcile by ID/version before retry |
+| `NOT_ATTEMPTED` | Operation never started due to ordered stop/cancel | Run later if still valid |
 
-**Timeout không chứng minh rollback.** Ngay cả transaction có bảo đảm all-or-nothing có thể commit thành công rồi bị mất ACK. Điều cần biết là **effect đã xảy ra hay chưa**, không chỉ SDK có ném exception không.
+**A timeout does not prove rollback.** Even a transaction with all-or-nothing guarantees can commit successfully and then lose the ACK. What matters is **whether the effect actually occurred**, not merely whether the SDK threw an exception.
 
-### 4.1. Không chỉ dùng insertedCount
+### 4.1. Do Not Rely Only on `insertedCount`
 
-Một bulk result có thể báo số inserted/matched/modified, nhưng một update matched 1 mà modified 0 có thể đúng vì giá trị không thay đổi; một error result có thể chứa cả successes; write concern error và network failure cần xử lý riêng. Kết quả aggregate không thay cho stable `operationId` và version của từng item.
+A bulk result may report inserted/matched/modified counts, yet an update that matched 1 and modified 0 may be valid because the value was unchanged; an error result may also contain successes; write concern errors and network failures require separate handling. Aggregate counts do not replace a stable `operationId` and version for each item.
 
-### 4.2. Một batch lớn không phải một aggregate lớn
+### 4.2. A Large Batch Is Not a Large Aggregate
 
-Không nhóm 50.000 products vào một transaction chỉ vì Java nhận cùng một file CSV. File CSV là **đơn vị giao nhận**, còn product ID có thể là **đơn vị phục hồi**. Thiết kế thành các bounded chunks với checkpoint và kiểm soát tải.
+Do not group 50,000 products into a single transaction just because Java received a single CSV file. The CSV file is the **delivery unit**, whereas the product ID may be the **recovery unit**. Design bounded chunks with checkpoints and load control.
 
-## 5. MongoDB bulkWrite: ordered hay unordered đều không là transaction
+## 5. MongoDB `bulkWrite`: Neither Ordered Nor Unordered Is a Transaction
 
-MongoDB Java Sync Driver hỗ trợ `MongoCollection.bulkWrite(List<WriteModel<T>>, BulkWriteOptions)` để thực hiện các mô hình `InsertOneModel`, `UpdateOneModel`, `ReplaceOneModel` và `DeleteOneModel`.
+The MongoDB Java Sync Driver supports `MongoCollection.bulkWrite(List<WriteModel<T>>, BulkWriteOptions)` to execute `InsertOneModel`, `UpdateOneModel`, `ReplaceOneModel`, and `DeleteOneModel`.
 
-### 5.1. Thứ tự và lỗi
+### 5.1. Ordering and Errors
 
-| Cấu hình | Khi thao tác gặp lỗi | Điều không được suy ra |
+| Setting | When an operation encounters an error | What must not be inferred |
 |---|---|---|
-| `ordered(true)`, mặc định | Thực hiện theo thứ tự, dừng khi gặp lỗi | Những writes trước lỗi không rollback |
-| `ordered(false)` | Có thể tiếp tục các writes khác, không đảm bảo thứ tự thực thi | Không all-or-nothing, không dùng cho dependency giữa operations |
+| `ordered(true)`, default | Executes in order, stops on error | Writes prior to the error are not rolled back |
+| `ordered(false)` | May continue with other writes; execution order not guaranteed | Not all-or-nothing; do not use when operations depend on each other |
 
-### 5.2. Ví dụ Java import nhiều sản phẩm độc lập
+### 5.2. Java Example: Importing Multiple Independent Products
 
 ~~~java
 import java.util.ArrayList;
@@ -160,9 +160,9 @@ final class MongoCatalogImporter {
 }
 ~~~
 
-Mỗi document cần stable `_id` (ví dụ `tenantId + productId`) và validation. `ordered(false)` tốt cho các records **độc lập**; nếu operation thứ hai cần kết quả operation thứ nhất, không nên áp dụng mà thiếu guard/checkpoint.
+Each document needs a stable `_id` (for example `tenantId + productId`) and validation. `ordered(false)` works well for **independent** records; if a second operation needs the result of the first, it should not be applied without a guard/checkpoint.
 
-### 5.3. Đọc partial errors đúng cách
+### 5.3. Reading Partial Errors Correctly
 
 ~~~java
 try {
@@ -175,17 +175,17 @@ try {
         int inputIndex = error.getIndex();
         log.warn("Item at index={} failed, code={}",
             inputIndex, error.getCode());
-        // Map inputIndex -> stable operationId của input tương ứng.
+        // Map inputIndex -> stable operationId of the corresponding input.
     }
-    // Xử lý cả write concern errors / outcomes chưa chắc chắn.
+    // Also handle write concern errors / uncertain outcomes.
 }
 ~~~
 
-`importer`, `documents` và `log` là đối tượng đã có ở tầng gọi. Không suy `total - errors` là số đã commit chắc chắn trong mọi trường hợp lỗi. Với `ordered(false)`, thứ tự input không phải thứ tự DB thực thi. Duplicate `_id` có thể là **retry đã áp dụng** hoặc **một payload khác cùng identity**; cần đọc lại/checksum trước khi coi đã xử lý.
+`importer`, `documents`, and `log` are objects already present at the caller layer. Do not infer `total - errors` as the count definitely committed across all failure scenarios. With `ordered(false)`, input order is not DB execution order. A duplicate `_id` could be an **already-applied retry** or **a different payload sharing the same identity**; read back/check the checksum before treating it as processed.
 
-## 6. MongoDB: một document update atomic không cần bulk
+## 6. MongoDB: An Atomic Single-Document Update Without Bulk
 
-MongoDB bảo đảm **single-document write atomicity**. Ví dụ giảm `available` và tăng `reserved` trong **cùng document** với condition:
+MongoDB guarantees **single-document write atomicity**. For example, decrementing `available` and incrementing `reserved` in the **same document** with a condition:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -215,13 +215,13 @@ final class StockRepository {
 }
 ~~~
 
-Điều kiện và hai field updates được đánh giá/áp dụng trong **một write**. Nếu hai writers cùng reserve, guard giúp không oversell với giả định schema `available` được quản lý đúng. Nhưng **retry cùng yêu cầu** vẫn có thể reserve thêm lần nữa nếu stock còn; để bảo đảm mỗi `orderId` reserve một lần, cần **receipt/idempotency key**, có thể đặt vào cùng aggregate/transaction.
+The condition and both field updates are evaluated/applied in **one write**. If two writers reserve concurrently, the guard prevents overselling assuming the `available` schema is managed properly. However, **retrying the same request** can still reserve stock a second time if stock remains; to ensure each `orderId` reserves once, you need a **receipt/idempotency key**, which can live inside the same aggregate/transaction.
 
-**Phản ví dụ:** Java `find` available=5 → tính ở client → `update` không điều kiện. Hai threads có thể đều đọc 5 và ghi đè/làm âm stock. `bulkWrite` không sửa được race của read-then-write.
+**Anti-example:** Java `find` `available=5` → compute on the client → unconditional `update`. Two threads can both read 5 and overwrite/drive stock negative. `bulkWrite` cannot fix a read-then-write race.
 
-## 7. MongoDB multi-document transaction: một phạm vi commit khác
+## 7. MongoDB Multi-Document Transaction: A Different Commit Scope
 
-Nếu business invariant yêu cầu cập nhật **hai documents/collections cùng nhau**, MongoDB hỗ trợ multi-document transactions khi deployment phù hợp. Ví dụ cập nhật Order và tạo outbox event trong cùng source database:
+If a business invariant requires updating **two documents/collections together**, MongoDB supports multi-document transactions when the deployment is appropriate. For example, updating an Order and creating an outbox event in the same source database:
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -275,29 +275,29 @@ final class MongoOrderWithOutbox {
 }
 ~~~
 
-**Trong transaction được commit**, Order và outbox được áp dụng cùng nhau; khi transaction abort, cả hai không được commit. Đây **không phải** một transaction chứa Redis, Cassandra hoặc Neo4j. Chỉ thêm event ngoài session/transaction sẽ phá invariant.
+**Within the committed transaction**, the Order and outbox are applied together; when the transaction aborts, neither commits. This is **not** a transaction spanning Redis, Cassandra, or Neo4j. Inserting the event outside the session/transaction breaks the invariant.
 
-### 7.1. Ranh giới retry của transaction callback
+### 7.1. Transaction Callback Retry Boundaries
 
-`withTransaction` là callback API; driver có thể thực hiện lại callback/commit theo chính sách transient errors. Vì vậy:
+`withTransaction` is a callback API; the driver may retry the callback/commit according to transient error policies. Therefore:
 
-- `eventId` được tạo **trước callback**, không sinh UUID mới mỗi attempt.
-- Không gọi payment provider, gửi email, ghi Redis counter hoặc Kafka trong callback rồi giả định có rollback xuyên kho.
-- Filter update dựa trên version/status có thẩm quyền.
-- Xem xét trường hợp **commit đã thành công nhưng ACK mất**: retry với cùng eventId/condition có thể nhận business conflict, cần đối soát nguồn trước khi coi là lỗi.
-- Transaction có chi phí lock, snapshot, memory và retry; **không biến mọi bulk import thành một transaction khổng lồ**.
+- `eventId` is generated **before the callback**, rather than generating a new UUID on every attempt.
+- Do not call a payment provider, send an email, write a Redis counter, or publish to Kafka inside the callback assuming cross-store rollback.
+- Filter updates using the authoritative version/status.
+- Account for the case where **commit succeeded but the ACK was lost**: a retry with the same `eventId`/condition may hit a business conflict and must reconcile against the source before treating it as an error.
+- Transactions carry lock, snapshot, memory, and retry costs; **do not turn every bulk import into one giant transaction**.
 
-### 7.2. Atomicity khác read isolation và write concern
+### 7.2. Atomicity Differs from Read Isolation and Write Concern
 
-MongoDB transaction sử dụng read/write concern và các ràng buộc isolation/durability theo cấu hình. `w:majority` cho một write không tự làm **nhiều writes riêng** atomic; transaction không khiến network timeout trở thành “chắc chắn abort”; snapshot/read concern lựa chọn ảnh hưởng điều những readers thấy. Hãy kiểm tra deployment, mức read/write concern và failure behavior trước khi công bố hợp đồng ACID với caller.
+MongoDB transactions use configured read/write concerns and isolation/durability guarantees. `w:majority` on a single write does not automatically make **multiple separate writes** atomic; a transaction does not turn a network timeout into a "guaranteed abort"; the chosen snapshot/read concern affects what readers see. Verify the deployment, read/write concern levels, and failure behavior before promising an ACID contract to callers.
 
-### 7.3. Một updateMany cũng không atomic cho cả nhiều documents
+### 7.3. A Single `updateMany` Is Also Not Atomic Across Multiple Documents
 
-MongoDB `updateMany` có thể khớp nhiều documents trong **một lời gọi**; mỗi thay đổi document là atomic, nhưng **tổng thể thao tác không tự all-or-nothing**. Đây là ví dụ điển hình của nhầm lẫn **một call** với **một transaction**.
+MongoDB `updateMany` can match multiple documents in **one call**; each individual document modification is atomic, but **the overall operation is not automatically all-or-nothing**. This is a classic example of confusing **one call** with **one transaction**.
 
-## 8. Redis pipeline: một đợt truyền nhiều commands, không phải một giao dịch
+## 8. Redis Pipeline: One Transmission of Multiple Commands, Not a Transaction
 
-Redis pipelining cho phép client gửi nhiều commands **mà không cần chờ từng response**. Nó giảm round trips và socket overhead, nhưng **các commands vẫn có reply/hiệu ứng riêng**.
+Redis pipelining allows the client to send multiple commands **without waiting for each response**. It reduces round trips and socket overhead, but **commands still have separate replies/effects**.
 
 ~~~mermaid
 sequenceDiagram
@@ -306,13 +306,13 @@ sequenceDiagram
     J->>R: SET cache:A valueA
     J->>R: SET cache:B valueB
     J->>R: SET cache:C valueC
-    Note over J,R: Client không đợi RTT giữa commands
+    Note over J,R: Client does not wait for RTT between commands
     R-->>J: Reply A
     R-->>J: Reply B
     R-->>J: Reply C
 ~~~
 
-### 8.1. Java Jedis pipeline
+### 8.1. Java Jedis Pipeline
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -338,25 +338,25 @@ final class RedisCacheBatch {
             pipeline.sync();
             String resultA = a.get();
             String resultB = b.get();
-            // Kiểm tra cả hai replies theo cache contract.
+            // Check both replies according to the cache contract.
         }
     }
 }
 ~~~
 
-Đây là ví dụ cơ bản cho **các cache keys độc lập**. Nếu connection đứt khi đã gửi một số commands, một phần có thể đã chạy. Không dùng pipeline để chuyển hai balances giữa hai tài khoản và hy vọng all-or-nothing.
+This is a basic example for **independent cache keys**. If the connection drops after sending some commands, a subset may have already executed. Do not use a pipeline to transfer balances between two accounts expecting all-or-nothing.
 
-### 8.2. Hạn chế batch size
+### 8.2. Limiting Batch Size
 
-Redis giữ replies đang chờ trả; pipeline cực lớn có thể tăng bộ nhớ, network buffers và độ trễ của các clients khác. Chia thành chunks hữu hạn, đọc hết replies, đặt request timeout và limit in-flight. Gộp 10.000 commands có thể giảm RTT nhưng không chữa hot key, tổng CPU, memory hoặc network egress.
+Redis buffers pending replies; a huge pipeline can increase memory, network buffers, and latency for other clients. Split into bounded chunks, consume all replies, set request timeouts, and limit in-flight requests. Batching 10,000 commands can reduce RTT, but it does not cure hot keys, total CPU, memory, or network egress.
 
 ### 8.3. Redis Cluster
 
-Pipeline nhiều keys trên Redis Cluster có routing theo hash slot/nodes và giới hạn client; một pipeline đa slot không biến chúng thành transaction chung. Đối với multi-key command/script/transaction đòi chung slot, **bảo đảm cùng hash slot** trước, không suy rằng cùng prefix là đủ.
+Pipelining multiple keys on Redis Cluster involves hash-slot/node routing and client limits; a multi-slot pipeline does not turn them into a shared transaction. For multi-key commands/scripts/transactions requiring the same slot, **ensure the same hash slot** first—do not assume sharing a prefix is enough.
 
-## 9. Redis MULTI/EXEC: không xen ngang nhưng không rollback runtime errors
+## 9. Redis `MULTI/EXEC`: No Interleaving, Yet No Rollback on Runtime Errors
 
-`MULTI` bắt đầu transaction Redis và xếp các commands vào queue; `EXEC` chạy những commands đã được queue theo thứ tự mà không có client khác chen vào giữa chúng. Có thể dùng `DISCARD` bỏ queue **trước EXEC**.
+`MULTI` starts a Redis transaction and queues commands; `EXEC` executes the queued commands sequentially without other clients interleaving between them. You can use `DISCARD` to drop the queue **before `EXEC`**.
 
 ~~~redis
 MULTI
@@ -365,9 +365,9 @@ SET dashboard:lastOrder O-1024
 EXEC
 ~~~
 
-### 9.1. Vì sao không giống MongoDB ACID transaction?
+### 9.1. Why Is This Different from a MongoDB ACID Transaction?
 
-Redis không rollback các commands đã chạy nếu **một command có lỗi lúc thực thi trong EXEC**. Ví dụ:
+Redis does not roll back already-executed commands if **a command hits an error during `EXEC` execution**. For example:
 
 ~~~redis
 MULTI
@@ -377,13 +377,13 @@ SET sample:other "still written"
 EXEC
 ~~~
 
-`INCR sample:key` trả lỗi kiểu dữ liệu, nhưng các `SET` khác **vẫn có thể được áp dụng**; transaction này không có SQL-style rollback. Các lỗi **khi queue commands** khác với lỗi **khi EXEC thực thi**; Redis có cơ chế từ chối EXEC cho một số lỗi queue.
+`INCR sample:key` returns a data-type error, yet the other `SET` commands **may still be applied**; this transaction has no SQL-style rollback. Errors **while queueing commands** differ from errors **during `EXEC` execution**; Redis has a mechanism to reject `EXEC` for certain queueing errors.
 
-**Cách diễn giải đúng:** Redis `MULTI/EXEC` cung cấp thực thi tuần tự **không bị xen giữa**, chứ không cho phép ứng dụng khẳng định “mọi command runtime error sẽ undo các command còn lại”.
+**Correct interpretation:** Redis `MULTI/EXEC` provides sequential execution **without interleaving**, rather than allowing the application to claim "any command runtime error will undo the remaining commands."
 
-### 9.2. WATCH cho optimistic concurrency
+### 9.2. `WATCH` for Optimistic Concurrency
 
-`WATCH` theo dõi key trước transaction; nếu key bị client khác thay đổi trước `EXEC`, transaction có thể bị abort và caller cần đọc lại/tiếp tục theo policy.
+`WATCH` monitors keys before the transaction; if a key is modified by another client before `EXEC`, the transaction can be aborted and the caller needs to re-read/proceed according to policy.
 
 ~~~redis
 WATCH balance:{T-01}:A balance:{T-01}:B
@@ -395,27 +395,27 @@ INCRBY balance:{T-01}:B 100
 EXEC
 ~~~
 
-Đây là **phác thảo giao thức**, chưa có điều kiện kiểm tra đủ tiền ở Java; trong code thực, trước `MULTI` phải kiểm tra input và balance, nếu `EXEC` abort do watched key thay đổi thì retry **có giới hạn** và đọc lại. Hai key dùng cùng hash tag `{T-01}` để cùng slot trong Redis Cluster. Không coi WATCH là khóa độc quyền hay là cơ chế phân tán transaction sang MongoDB.
+This is a **protocol sketch** without the Java check for sufficient funds; in real code, before `MULTI` you must validate the input and balance, and if `EXEC` aborts because a watched key changed, retry **with a bound** and re-read. Both keys use the same hash tag `{T-01}` to map to the same slot in Redis Cluster. Do not treat `WATCH` as an exclusive lock or as a distributed transaction mechanism extending to MongoDB.
 
-### 9.3. Error/timeout sau EXEC
+### 9.3. Error/Timeout After `EXEC`
 
-Nếu connection mất sau khi gửi `EXEC`, Redis có thể đã chạy transaction nhưng client mất replies. Không retry blind một lệnh `INCRBY` hay chuyển tiền; dùng business ID/receipt và reconciliation. Nếu một transaction là write cache từ source, thường dễ phục hồi hơn bằng cách **ghi lại snapshot mới nhất** thay vì đếm side effect.
+If the connection drops after sending `EXEC`, Redis may have executed the transaction while the client lost the replies. Do not blindly retry an `INCRBY` or money transfer; use a business ID/receipt and reconciliation. If a transaction writes cache from a source, it is usually easier to recover by **rewriting the latest snapshot** rather than counting side effects.
 
-## 10. Redis Lua: một thay đổi nhiều lệnh không bị xen ngang
+## 10. Redis Lua: A Multi-Command Change Without Interleaving
 
-Redis script được thực hiện **nguyên tử xét về interleaving với lệnh từ clients khác**. Có thể dùng script để kiểm tra receipt rồi tăng counter trong một lần server-side execution.
+A Redis script executes **atomically with respect to interleaving with commands from other clients**. A script can check a receipt and increment a counter in one server-side execution.
 
 ~~~lua
 -- KEYS[1]: processed:{T-01}:evt-42
 -- KEYS[2]: views:{T-01}:BOOK-01
--- ARGV[1]: canonical checksum của event
+-- ARGV[1]: canonical checksum of the event
 local old = redis.call('GET', KEYS[1])
 if old then
     if old == ARGV[1] then return 0 end
     return redis.error_reply('EVENT_ID_CONFLICT')
 end
 
--- Kiểm tra trạng thái trước khi tạo receipt.
+-- Check state before creating the receipt.
 local current = redis.call('GET', KEYS[2])
 if current and not string.match(current, '^%-?%d+$') then
     return redis.error_reply('COUNTER_NOT_INTEGER')
@@ -426,42 +426,42 @@ redis.call('INCR', KEYS[2])
 return 1
 ~~~
 
-Lệnh script trả `1` khi lần đầu áp dụng, `0` khi replay **cùng checksum**, và lỗi khi eventId bị dùng lại với payload khác. `KEYS[1]` và `KEYS[2]` dùng cùng hash tag ở Redis Cluster. Script cần **kiểm tra overflow và mọi precondition có thể gây lỗi trước khi ghi**; đây là skeleton cho nhận diện event và đếm, chưa là sản phẩm tài chính.
+The script returns `1` on first application, `0` on replay with **the same checksum**, and an error if `eventId` is reused with a different payload. `KEYS[1]` and `KEYS[2]` use the same hash tag in Redis Cluster. The script must **check for overflow and all preconditions that could fail before writing**; this is a skeleton for event deduplication and counting, not a financial product.
 
-### 10.1. Script atomic không đồng nghĩa rollback khi script lỗi
+### 10.1. Script Atomicity Does Not Mean Rollback on Script Error
 
-Nếu script chạy `SET` xong rồi lệnh sau ném lỗi runtime, Redis **không undo** `SET`. Vì vậy “Lua atomic” ở đây chủ yếu là **không có client khác xen vào giữa các commands**; không được biến nó thành lời hứa ACID rollback mọi lỗi. Validate toàn bộ điều kiện trước khi bắt đầu mutations, đo thời gian script và tránh loop nặng làm block Redis.
+If the script runs `SET` and a subsequent command throws a runtime error, Redis **does not undo** the `SET`. Therefore "Lua atomic" here mainly means **no other client interleaves between commands**; do not turn it into a promise of ACID rollback on every error. Validate all conditions before starting mutations, measure script execution time, and avoid heavy loops that block Redis.
 
-### 10.2. Receipt retention là một quyết định nghiệp vụ
+### 10.2. Receipt Retention Is a Business Decision
 
-Nếu xóa receipt bằng TTL 10 phút, event từ broker có thể được phát lại sau 1 ngày và counter lại tăng. Chọn retention từ **replay horizon**, source-of-truth và khả năng reconciliation; không tùy tiện dùng TTL ngắn như một idempotency bảo đảm mãi mãi.
+If receipts are deleted with a 10-minute TTL, an event from the broker could be redelivered after 1 day and increment the counter again. Choose retention based on the **replay horizon**, source of truth, and reconciliation capability; do not arbitrarily use a short TTL as an eternal idempotency guarantee.
 
-## 11. Redis pipeline và transaction có thể kết hợp, nhưng là hai chiều khác nhau
+## 11. Redis Pipeline and Transaction Can Be Combined, But They Are Two Different Dimensions
 
-Một client có thể dùng cách gửi commands hiệu quả kết hợp một Redis transaction, tùy SDK. Không vì thấy chữ `pipeline` trong API Java mà mặc định transaction đang bật: từng thư viện có method/flag khác nhau.
+A client can combine an efficient command-sending transport with a Redis transaction, depending on the SDK. Do not assume a transaction is enabled just because you see the word `pipeline` in a Java API: different libraries have different methods/flags.
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Suitable tool |
 |---|---|
-| Gửi 200 lệnh SET cache độc lập | Pipeline có bounded replies |
-| Cần chuỗi lệnh không bị client khác chen vào | `MULTI/EXEC` hoặc Lua |
-| Cần check-and-set theo version/key | `WATCH` + `MULTI/EXEC` hoặc Lua |
-| Cần rollback runtime errors | Redis transaction **không** có bảo đảm như vậy; thay đổi thiết kế |
-| Cần cập nhật nhiều Redis Cluster slots atomically | Không thể suy một Lua/MULTI chung; redesign key scope hoặc workflow |
-| Cần cập nhật Redis và MongoDB cùng commit | Outbox/saga, không có pipeline chung |
+| Send 200 independent cache `SET` commands | Pipeline with bounded replies |
+| Need a command sequence without other clients interleaving | `MULTI/EXEC` or Lua |
+| Need check-and-set by version/key | `WATCH` + `MULTI/EXEC` or Lua |
+| Need rollback on runtime errors | Redis transactions **do not** have this guarantee; change the design |
+| Need to update multiple Redis Cluster slots atomically | Cannot infer a single shared Lua/MULTI; redesign key scope or workflow |
+| Need Redis and MongoDB to commit together | Outbox/saga, no shared pipeline |
 
-## 12. Cassandra BATCH: tên giống transaction nhưng bảo đảm khác SQL
+## 12. Cassandra `BATCH`: Sounds Like a Transaction, Guarantees Differ from SQL
 
-Apache Cassandra hỗ trợ `BEGIN BATCH ... APPLY BATCH` để nhóm các lệnh `INSERT`, `UPDATE` và `DELETE`. BATCH có ba chế độ phổ biến:
+Apache Cassandra supports `BEGIN BATCH ... APPLY BATCH` to group `INSERT`, `UPDATE`, and `DELETE` statements. `BATCH` has three common modes:
 
-| Loại BATCH | Mục tiêu | Khi xảy ra lỗi | Điều không nên suy ra |
+| BATCH type | Purpose | On failure | What must not be inferred |
 |---|---|---|---|
-| **LOGGED** (mặc định) | Ghi batchlog để recovery bảo đảm các mutations cuối cùng được áp dụng hoặc không | Recovery có thể hoàn tất những mutations chưa đến đích | Không có SQL-style isolation xuyên partitions |
-| **UNLOGGED** | Tránh overhead batchlog, thích hợp nhóm updates trong một partition khi phù hợp | Nếu batch spanning multiple partitions lỗi, có thể chỉ một phần được áp dụng | Không atomic across partitions |
-| **COUNTER** | Nhóm cập nhật counter columns | Counter update có tính chất đặc biệt, replay có thể cộng lại | Không idempotent và không thay LWT |
+| **LOGGED** (default) | Writes a batchlog so recovery ensures mutations eventually apply or not | Recovery may complete mutations that had not reached replicas | No SQL-style isolation across partitions |
+| **UNLOGGED** | Avoids batchlog overhead; suitable for grouping updates within one partition when appropriate | If a batch spanning multiple partitions fails, only part may be applied | Not atomic across partitions |
+| **COUNTER** | Groups counter column updates | Counter updates have special properties; replay can double-count | Not idempotent and does not replace LWT |
 
-**Cassandra docs nhấn mạnh:** logged batch có bảo đảm atomicity ở mức phục hồi eventual completion, nhưng **các thao tác chỉ được thực hiện isolated bên trong một partition**. BATCH **không là full SQL transaction**. Với many partitions, clients có thể quan sát một số updates trước những updates khác trong lúc replication đang tiến hành.
+**Cassandra docs emphasize:** a logged batch provides atomicity at the eventual-completion recovery level, yet **operations are only isolated within a single partition**. `BATCH` **is not a full SQL transaction**. With many partitions, clients can observe some updates before others while replication is in progress.
 
-### 12.1. Ví dụ CQL
+### 12.1. CQL Example
 
 ~~~sql
 BEGIN LOGGED BATCH
@@ -475,28 +475,28 @@ BEGIN LOGGED BATCH
 APPLY BATCH;
 ~~~
 
-Ví dụ giả định table `order_events` có primary key phù hợp với truy vấn và định danh mỗi event. Hai rows có thể ở **cùng partition** nếu partition key là `(tenant_id,order_id)`; schema thực tế quyết định chứ không phải CQL text tự chứng minh. BATCH không tạo unique event ID theo cách SQL toàn cục; cần primary key và idempotency contract.
+The example assumes the `order_events` table has a primary key matching the queries and identifying each event. Two rows can be in the **same partition** if the partition key is `(tenant_id,order_id)`; the actual schema decides, not the CQL text by itself. `BATCH` does not generate globally unique event IDs the SQL way; you need a primary key and an idempotency contract.
 
-### 12.2. Một partition và nhiều partitions khác nhau
+### 12.2. Single Partition vs. Multiple Partitions
 
 ~~~text
 Case A:
   INSERT partition=(T-01,O-42), clustering=evt-1
   INSERT partition=(T-01,O-42), clustering=evt-2
-  → Cùng partition; phạm vi atomic/isolation thuận lợi hơn.
+  → Same partition; more favorable atomic/isolation scope.
 
 Case B:
   INSERT partition=(T-01,O-42), clustering=evt-1
   INSERT partition=(T-01,O-43), clustering=evt-3
-  → Khác partitions; LOGGED BATCH dùng batchlog,
-    nhưng không biến thành SQL snapshot isolation.
+  → Different partitions; LOGGED BATCH uses a batchlog,
+    but does not turn into SQL snapshot isolation.
 ~~~
 
-Nếu một business invariant cần transfer giữa hai partitions theo kiểu “mọi reader không bao giờ thấy trạng thái dở dang”, Cassandra batch không phải câu trả lời mặc định. Cân nhắc mô hình lại dữ liệu theo **aggregate/partition**, LWT cho một partition hoặc workflow eventual với compensation.
+If a business invariant requires a transfer between two partitions such that "no reader ever sees an intermediate state," a Cassandra batch is not the default answer. Consider modeling data by **aggregate/partition**, using LWT for a single partition, or using an eventual workflow with compensation.
 
-## 13. Cassandra Java Driver: BatchStatement và chuẩn bị câu lệnh
+## 13. Cassandra Java Driver: `BatchStatement` and Prepared Statements
 
-Ví dụ dùng **DataStax/Apache Cassandra Java Driver 4.x API**:
+Example using the **DataStax/Apache Cassandra Java Driver 4.x API**:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -535,31 +535,31 @@ final class CassandraTimelineBatch {
 }
 ~~~
 
-Thực tế nên ưu tiên **prepared statements tái sử dụng**, có validation, bounded batch size và query design theo partition key. Hai event rows dùng stable full primary keys; ghi lại cùng values có thể có idempotent effect theo last-write-wins semantics, **nhưng timestamps, TTL, deletions và concurrent writers** có thể làm replay không đơn giản.
+In practice, prefer **reusable prepared statements**, validation, bounded batch size, and query design aligned with the partition key. Two event rows use stable full primary keys; writing the same values again can have an idempotent effect under last-write-wins semantics, **but timestamps, TTLs, deletions, and concurrent writers** can make replay nontrivial.
 
-### 13.1. Đừng dùng LOGGED BATCH cho mọi bulk import
+### 13.1. Do Not Use `LOGGED BATCH` for Every Bulk Import
 
-Gom 1.000 writes tới **1.000 partitions** vào một logged batch có thể:
+Packing 1,000 writes to **1,000 partitions** into a single logged batch can:
 
-- Làm coordinator chịu overhead batchlog, serialization và network fan-out.
-- Làm tăng latency, timeout hoặc cảnh báo large batch.
-- Không đem lại isolation kiểu SQL và không chắc tăng throughput.
+- Subject the coordinator to batchlog, serialization, and network fan-out overhead.
+- Increase latency, timeouts, or large-batch warnings.
+- Provide no SQL-style isolation and not necessarily improve throughput.
 
-Nếu mỗi record độc lập, hãy dùng **bounded asynchronous individual writes** hoặc batches hợp lý trong cùng partition. Cassandra được thiết kế để xử lý write throughput qua partitioning, không phải để mọi write phụ thuộc một coordinator batch khổng lồ.
+If each record is independent, use **bounded asynchronous individual writes** or reasonable batches within the same partition. Cassandra is designed to handle write throughput via partitioning, not by making every write depend on one giant coordinator batch.
 
-### 13.2. UNLOGGED BATCH không tự miễn phí
+### 13.2. `UNLOGGED BATCH` Is Not Automatically Free
 
-`UNLOGGED` tránh batchlog nhưng vẫn có serialization, coordinator work và resource limit. Với many partitions, một response lỗi/timeout có thể để lại **partial writes**. Khi cần các records độc lập, tracking theo event ID giúp retry từng operation tốt hơn một batch mơ hồ.
+`UNLOGGED` avoids the batchlog yet still incurs serialization, coordinator work, and resource limits. Across many partitions, an error/timeout response can leave **partial writes**. When independent records are needed, tracking by event ID allows per-operation retry better than an ambiguous batch.
 
-### 13.3. Consistency level khác atomic batch
+### 13.3. Consistency Level Differs from an Atomic Batch
 
-`LOCAL_QUORUM`, `QUORUM` và mức write consistency xác định số replicas cần phản hồi theo cấu hình/topology. Chúng **không tự biến một BATCH nhiều partitions thành một transaction ACID**, không bảo đảm tất cả readers thấy cùng lúc mọi partitions. Cần phân biệt **write acknowledgment**, **isolation** và **số mutations cuối cùng được áp dụng**.
+`LOCAL_QUORUM`, `QUORUM`, and write consistency levels determine how many replicas must respond given configuration/topology. They **do not turn a multi-partition `BATCH` into an ACID transaction**, nor do they guarantee all readers see all partitions at the same time. Distinguish **write acknowledgment**, **isolation**, and **which mutations are ultimately applied**.
 
-## 14. Cassandra LWT, counter và thứ tự timestamp
+## 14. Cassandra LWT, Counters, and Timestamp Ordering
 
-### 14.1. LWT là công cụ CAS, không phải batch tăng throughput
+### 14.1. LWT Is a CAS Tool, Not a Throughput Batch
 
-Để tránh ghi trùng một event theo identity trong phạm vi thích hợp, Cassandra hỗ trợ **lightweight transaction** qua `IF NOT EXISTS` hoặc `IF <condition>`:
+To prevent writing a duplicate event by identity within an appropriate scope, Cassandra supports **lightweight transactions** via `IF NOT EXISTS` or `IF <condition>`:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -583,9 +583,9 @@ final class CassandraReceiptWriter {
 }
 ~~~
 
-Đây là ví dụ đơn giản và có thể tối ưu bằng cách prepare ở constructor. `wasApplied() == false` không phải network failure; có thể là **đã tồn tại**, cần kiểm tra payload/command ID. Một receipt ở Cassandra **không đảm bảo tác động ở Redis/Neo4j đã xảy ra** nếu cập nhật các kho này sau một thao tác khác. Chọn vị trí receipt theo **chủ sở hữu effect**.
+This is a simple example and can be optimized by preparing in the constructor. `wasApplied() == false` is not a network failure; it may mean **already exists**, requiring payload/command ID inspection. A receipt in Cassandra **does not guarantee that effects in Redis/Neo4j occurred** if those stores are updated after another operation. Place the receipt with **the owner of the effect**.
 
-### 14.2. Counter updates không idempotent
+### 14.2. Counter Updates Are Not Idempotent
 
 ~~~sql
 BEGIN COUNTER BATCH
@@ -596,21 +596,21 @@ BEGIN COUNTER BATCH
 APPLY BATCH;
 ~~~
 
-Nếu server đã xử lý nhưng client timeout và retry cả batch, counters có thể bị tăng thêm. **COUNTER BATCH không biến increment thành exactly-once**; cần event ledger/aggregation strategy hoặc chấp nhận approximate count theo hợp đồng.
+If the server processed the batch but the client timed out and retried the entire batch, counters can be incremented again. **`COUNTER BATCH` does not turn increments into exactly-once**; you need an event ledger/aggregation strategy or to accept approximate counts by contract.
 
-### 14.3. Thứ tự liệt kê statements không luôn là business ordering
+### 14.3. Statement Listing Order Is Not Always Business Ordering
 
-Cassandra giải quyết xung đột bằng timestamp/write-time semantics. Trong một batch, các updates có thể chia sẻ timestamp; nếu nhiều statements chỉnh **cùng cell** với giá trị khác nhau, không suy rằng câu cuối trong text sẽ “thắng” như một chương trình tuần tự imperative. Tránh nhét nhiều writes xung đột cùng key/cell trong batch; dùng timestamp/version/conditional operation theo contract.
+Cassandra resolves conflicts via timestamp/write-time semantics. Within a batch, updates can share a timestamp; if multiple statements modify **the same cell** with different values, do not infer that the last statement in the text will "win" like an imperative sequential program. Avoid stuffing multiple conflicting writes for the same key/cell into a batch; use timestamps/versions/conditional operations per contract.
 
-### 14.4. BATCH + LWT có ràng buộc về partition
+### 14.4. `BATCH` + LWT Has Partition Constraints
 
-Các conditional batch operations có quy tắc/giới hạn riêng, thường liên quan đến **cùng partition**, không phải “một IF bảo vệ tự do tất cả partitions”. Nếu nhu cầu của bạn là transfer xuyên partitions, không mặc định đặt tất cả vào `BEGIN BATCH ... IF` sẽ được server hỗ trợ với semantics mong muốn.
+Conditional batch operations have their own rules/limits, typically tied to **the same partition**, not "one `IF` freely guarding all partitions." If your need is a cross-partition transfer, do not assume putting everything inside `BEGIN BATCH ... IF` will be supported by the server with the desired semantics.
 
-## 15. Neo4j: UNWIND nhiều rows trong một transaction
+## 15. Neo4j: `UNWIND` Multiple Rows in One Transaction
 
-Neo4j là graph database. Một transaction có thể sửa **nhiều nodes và relationships** theo ACID semantics của database. `UNWIND` biến list thành rows cho Cypher xử lý trong **cùng query**, nhưng atomicity đến từ **transaction chứa query**, không phải cú pháp `UNWIND`.
+Neo4j is a graph database. A single transaction can modify **multiple nodes and relationships** under the database's ACID semantics. `UNWIND` turns a list into rows for Cypher to process in the **same query**, but atomicity comes from **the transaction containing the query**, not the `UNWIND` syntax.
 
-### 15.1. Java managed transaction cho một nhóm nhỏ
+### 15.1. Java Managed Transaction for a Small Group
 
 ~~~java
 import java.util.List;
@@ -644,9 +644,9 @@ final class Neo4jProductImporter {
 }
 ~~~
 
-Nếu một constraint/validation error làm transaction rollback, không có chuyện **nửa transaction** được commit như bulk independent calls. Nhưng callback managed transaction có thể bị retry trên transient error; lệnh phải idempotent theo business key. Cần unique constraint cho `Product(tenantId,sku)` để tránh duplicate nodes do concurrent writers.
+If a constraint/validation error causes the transaction to roll back, there is no **half-transaction** commit like in bulk independent calls. However, a managed transaction callback can be retried on transient errors; the statement must be idempotent by business key. A unique constraint on `Product(tenantId,sku)` is required to prevent duplicate nodes under concurrent writers.
 
-### 15.2. Cùng transaction có thể tạo endpoint và relationship
+### 15.2. Creating Endpoints and Relationships in the Same Transaction
 
 ~~~cypher
 MERGE (c:Customer {
@@ -661,11 +661,11 @@ MERGE (c)-[r:INTERESTED_IN]->(p)
 SET r.updatedAt = datetime()
 ~~~
 
-Nếu cùng query nằm trong một Neo4j transaction, các cập nhật này cùng commit/rollback. Nhưng `MERGE` **không tự giải bài toán replay increment**: `SET r.views = coalesce(r.views,0)+1` vẫn có thể tăng lại. Metadata `updatedAt` cũng có thể thay đổi trên retry, nên cần thiết kế revision/identity khi idempotency là yêu cầu.
+If the same query runs inside one Neo4j transaction, these updates commit/roll back together. However, `MERGE` **does not by itself solve replay increments**: `SET r.views = coalesce(r.views,0)+1` can still increment again. Metadata like `updatedAt` can also change on retry, so revision/identity design is required when idempotency is mandatory.
 
-## 16. Neo4j CALL { ... } IN TRANSACTIONS: chia nhỏ để commit từng chunk
+## 16. Neo4j `CALL { ... } IN TRANSACTIONS`: Chunking to Commit Per Chunk
 
-Với hàng triệu rows, giữ một transaction quá lớn có thể làm tăng memory, locking và thời gian khôi phục. Neo4j hỗ trợ **`CALL { ... } IN TRANSACTIONS`** để chia công việc thành các giao dịch con có intermediate commits.
+With millions of rows, keeping one huge transaction can increase memory, locking, and recovery time. Neo4j supports **`CALL { ... } IN TRANSACTIONS`** to split work into sub-transactions with intermediate commits.
 
 ~~~cypher
 UNWIND $rows AS row
@@ -678,11 +678,11 @@ CALL (row) {
 } IN TRANSACTIONS OF 200 ROWS
 ~~~
 
-**Ranh giới rất quan trọng:** chunk 1 đã commit rồi chunk 2 lỗi thì chunk 1 **vẫn có thể còn nguyên**. Đây là batch processing có nhiều transactions; không phải all-or-nothing cho toàn `$rows`.
+**Very important boundary:** if chunk 1 already committed and chunk 2 fails, chunk 1 **may remain intact**. This is batch processing with multiple transactions; it is not all-or-nothing for all of `$rows`.
 
-### 16.1. Chỉ dùng trong implicit/auto-commit transaction
+### 16.1. Only Use in an Implicit/Auto-Commit Transaction
 
-Theo Neo4j Cypher Manual, `CALL { ... } IN TRANSACTIONS` **không được đặt trong explicit/managed transaction** như `session.executeWrite(tx -> ...)`. Khi gọi từ Java Driver, chạy query ở **implicit transaction** bằng `session.run(query, params)` và consume result đúng:
+According to the Neo4j Cypher Manual, `CALL { ... } IN TRANSACTIONS` **must not be placed inside an explicit/managed transaction** such as `session.executeWrite(tx -> ...)`. When calling from the Java Driver, run the query in an **implicit transaction** via `session.run(query, params)` and consume the result properly:
 
 ~~~java
 try (var session = driver.session(
@@ -701,59 +701,59 @@ try (var session = driver.session(
 }
 ~~~
 
-Vì cách viết `CALL (row)` dùng cú pháp import biến của Cypher phiên bản hiện hành, cần kiểm tra **Neo4j server/driver compatibility** với triển khai cụ thể. Không tự copy query này vào `executeWriteWithoutResult` rồi mong nó chạy; đó là explicit transaction.
+Because `CALL (row)` uses the variable-import syntax of current Cypher versions, check **Neo4j server/driver compatibility** with your specific deployment. Do not copy this query into `executeWriteWithoutResult` and expect it to run; that is an explicit transaction.
 
-### 16.2. Lỗi và commit không tự đồng bộ với toàn job
+### 16.2. Errors and Commits Do Not Automatically Synchronize Across the Entire Job
 
-Nếu server xử lý 10 chunks và chunk thứ 8 lỗi:
+If the server processes 10 chunks and chunk 8 fails:
 
 ~~~text
-Chunks 1–7: có thể đã COMMITTED
+Chunks 1–7: may already be COMMITTED
 Chunk 8: failed / retryable / unknown outcome
-Chunks 9–10: chưa chạy hoặc outcome tùy error policy/concurrency
+Chunks 9–10: not run yet or outcome depends on error policy/concurrency
 ~~~
 
-Không được dùng exception cuối rồi xóa/mất checkpoint của các chunks trước. Với lựa chọn `IN CONCURRENT TRANSACTIONS` trong các phiên bản có hỗ trợ, thứ tự commit còn có thể không xác định; dùng per-row stable key, guard và status reporting để phục hồi.
+Do not use the final exception to erase/lose checkpoints of earlier chunks. With `IN CONCURRENT TRANSACTIONS` in versions that support it, commit order can even be non-deterministic; use per-row stable keys, guards, and status reporting for recovery.
 
-### 16.3. Khác biệt với UNWIND trong một transaction
+### 16.3. Difference from `UNWIND` in a Single Transaction
 
-| Query | Transaction boundaries | Khi chunk/row lỗi |
+| Query | Transaction boundaries | When a chunk/row fails |
 |---|---|---|
-| `UNWIND $rows ...` trong `executeWrite` | Một managed transaction cho toàn query | Rollback transaction đó |
-| `UNWIND ... CALL {...} IN TRANSACTIONS` | Nhiều inner transactions/chunks | Chunks đã commit không rollback đồng loạt |
-| Nhiều `session.executeWrite` trong loop | Một transaction mỗi lần gọi | Các lần trước có thể đã commit |
+| `UNWIND $rows ...` inside `executeWrite` | One managed transaction for the entire query | Rolls back that transaction |
+| `UNWIND ... CALL {...} IN TRANSACTIONS` | Multiple inner transactions/chunks | Already-committed chunks do not roll back together |
+| Multiple `session.executeWrite` in a loop | One transaction per call | Earlier calls may have already committed |
 
-**Lựa chọn theo semantics:** batch import độc lập nên dùng chunks phục hồi được; một invariant graph cần atomic across nhiều nodes thì giữ tất cả trong **một transaction có giới hạn**, hoặc thiết kế lại scope cho phù hợp.
+**Choose by semantics:** independent batch imports should use recoverable chunks; a graph invariant requiring atomicity across multiple nodes should keep everything in **one bounded transaction**, or redesign the scope accordingly.
 
-## 17. Neo4j managed retry và những hiệu ứng không được đưa vào callback
+## 17. Neo4j Managed Retries and Effects Excluded from Callbacks
 
-`executeWrite` có thể **chạy lại callback** khi driver nhận lỗi transient phù hợp. Không thực hiện side effects bên ngoài Neo4j trong callback:
+`executeWrite` may **re-run the callback** when the driver receives an eligible transient error. Do not perform side effects outside Neo4j inside the callback:
 
 ~~~java
-// PHẢN VÍ DỤ:
+// ANTI-EXAMPLE:
 session.executeWrite(tx -> {
     tx.run(cypher, params).consume();
-    paymentGateway.charge(orderId); // Có thể charge lại khi callback retry.
+    paymentGateway.charge(orderId); // Could double-charge on callback retry.
     return null;
 });
 ~~~
 
-Trong production, payment phải do owner service xử lý với provider idempotency key/receipt; Neo4j nhận event sau commit của owner để cập nhật graph projection. Nếu Neo4j là nguồn có thẩm quyền của invariant graph, vẫn cần stable business identity và constraints để tránh kết quả sai qua retries/concurrent writers.
+In production, payment must be handled by the owner service with a provider idempotency key/receipt; Neo4j receives an event after the owner commits to update the graph projection. Even if Neo4j is the authoritative source of a graph invariant, stable business identities and constraints are still needed to avoid incorrect results across retries/concurrent writers.
 
-## 18. DynamoDB: một ví dụ bổ sung về chữ “batch”
+## 18. DynamoDB: An Additional Example of the Word "Batch"
 
-Dù trọng tâm module là MongoDB/Redis/Cassandra/Neo4j, Amazon DynamoDB cũng minh họa rõ sự khác nhau giữa **batch I/O** và **transaction**:
+Although the module focuses on MongoDB/Redis/Cassandra/Neo4j, Amazon DynamoDB also clearly illustrates the difference between **batch I/O** and **transactions**:
 
-| API | Mục tiêu | Atomicity |
+| API | Goal | Atomicity |
 |---|---|---|
-| `BatchGetItem` | Gom nhiều reads | Có thể trả `UnprocessedKeys`; không phải snapshot xuyên items |
-| `BatchWriteItem` | Gom puts/deletes | **Không atomic toàn batch**; có thể trả `UnprocessedItems` |
-| `TransactWriteItems` | Một transaction nhiều actions hợp lệ | All-or-nothing trong phạm vi transaction DynamoDB |
-| `UpdateItem` có condition | Một conditional item write | Atomic trên item theo expression |
+| `BatchGetItem` | Group multiple reads | May return `UnprocessedKeys`; not a cross-item snapshot |
+| `BatchWriteItem` | Group puts/deletes | **Not atomic across the batch**; may return `UnprocessedItems` |
+| `TransactWriteItems` | One transaction with multiple valid actions | All-or-nothing within DynamoDB transaction scope |
+| Conditional `UpdateItem` | One conditional item write | Atomic on the item per the expression |
 
-Theo tài liệu DynamoDB hiện hành, `TransactWriteItems` có giới hạn **100 actions, tổng 4 MiB và cùng account/Region**; cùng một item không được nhắm bởi hai actions trong cùng transaction. Nó vẫn không bao gồm Redis hoặc Neo4j.
+According to current DynamoDB documentation, `TransactWriteItems` has a limit of **100 actions, 4 MiB total, and same account/Region**; the same item cannot be targeted by two actions in the same transaction. It still does not include Redis or Neo4j.
 
-### 18.1. BatchWriteItem trả item chưa xử lý
+### 18.1. `BatchWriteItem` Returns Unprocessed Items
 
 ~~~java
 import java.util.Map;
@@ -782,11 +782,11 @@ final class DynamoBatchWriter {
 }
 ~~~
 
-Ví dụ giả định `requests` hợp lệ và **nằm trong giới hạn API** (BatchWriteItem hỗ trợ tối đa **25 write requests** trong một lời gọi, mỗi item có các giới hạn kích thước riêng). Caller phải xử lý `UnprocessedItems` bằng **bounded exponential backoff**, không retry cả batch thành công hoặc ACK nhầm items bị throttle. Một số high-level clients tự retry các loại batch reads, nhưng Enhanced Client cho batch writes có thể trả unprocessed items để caller xử lý.
+The example assumes `requests` is valid and **within API limits** (`BatchWriteItem` supports at most **25 write requests** per call, and each item has its own size limits). The caller must handle `UnprocessedItems` using **bounded exponential backoff**, rather than retrying the whole succeeded batch or mistakenly ACKing throttled items. Some high-level clients automatically retry certain batch reads, while the Enhanced Client for batch writes may return unprocessed items for the caller to handle.
 
-## 19. Không có “transaction batch” xuyên MongoDB, Redis, Cassandra và Neo4j
+## 19. There Is No "Transaction Batch" Across MongoDB, Redis, Cassandra, and Neo4j
 
-Giả sử Order Service có quy trình:
+Suppose the Order Service has this workflow:
 
 ~~~text
 1. MongoDB: status=PAID
@@ -795,12 +795,12 @@ Giả sử Order Service có quy trình:
 4. Neo4j: MERGE Customer-[:PURCHASED]->Product
 ~~~
 
-Ngay cả khi Java gửi bốn futures bằng `CompletableFuture.allOf(...)` hoặc bốn `Mono` trong `Mono.when(...)`, các database **không dùng một transaction coordinator chung**.
+Even if Java dispatches four futures using `CompletableFuture.allOf(...)` or four `Mono`s in `Mono.when(...)`, the databases **do not share a common transaction coordinator**.
 
 ~~~mermaid
 flowchart TD
     C["Java command OrderPaid"] --> M[("MongoDB authoritative Order")]
-    M --> O[("MongoDB outbox, cùng transaction")]
+    M --> O[("MongoDB outbox, same transaction")]
     O --> E["Outbox relay / broker"]
     E --> R["Redis projector: idempotent set/version"]
     E --> CA["Cassandra projector: stable eventId row"]
@@ -812,19 +812,19 @@ flowchart TD
     S --> P
 ~~~
 
-**Điểm commit có thẩm quyền** của Order là MongoDB. Các stores còn lại là **read models** có thể bắt kịp sau một khoảng trễ; failure của Neo4j không tự rollback MongoDB `OrderPaid`. Nếu cần trạng thái mới nhất ngay, API nên hỏi source owner thay vì giả định mọi projection đã cập nhật.
+**The authoritative commit point** of the Order is MongoDB. The remaining stores are **read models** that can catch up after a delay; a failure in Neo4j does not automatically roll back MongoDB `OrderPaid`. If the latest state is needed immediately, the API should query the source owner rather than assuming all projections are updated.
 
-### 19.1. Transactional outbox bảo vệ điều gì?
+### 19.1. What Does the Transactional Outbox Protect?
 
-Khi Order transition và outbox event được ghi **trong cùng MongoDB transaction**, ta tránh tình trạng commit Order mà không ghi event **ở bước commit nguồn**. Nhưng relay publish và consumer apply vẫn có thể xảy ra **ít nhất một lần**, theo thứ tự/độ trễ khác nhau giữa stores. Vì vậy mỗi projector phải có **stable ID, version guard và replay behavior**.
+When the Order transition and the outbox event are written **in the same MongoDB transaction**, we avoid committing the Order without recording the event **at the source commit step**. However, relay publishing and consumer application can still happen **at least once**, with different ordering/latency across stores. Therefore each projector must have a **stable ID, version guard, and replay behavior**.
 
-### 19.2. Saga khác với “rollback toàn batch”
+### 19.2. Saga Differs from "Rolling Back the Whole Batch"
 
-Nếu một nghiệp vụ gồm nhiều **owner services** với các quyết định có thẩm quyền khác nhau (ví dụ đặt hàng → giữ hàng → thanh toán), cần orchestration/choreography/saga hoặc workflow có durable state và **compensating actions**.
+If a business process spans multiple **owner services** with separate authoritative decisions (e.g., place order → reserve stock → charge payment), use orchestration/choreography/sagas or a workflow with durable state and **compensating actions**.
 
-Compensation như “hoàn tiền” là **một nghiệp vụ mới có dấu vết**, không phải undo hoàn hảo một transaction đã được bên ngoài xác nhận. Đừng viết code catch rồi gọi các lệnh `DELETE` tùy ý để mô phỏng rollback xuyên bốn stores.
+A compensation such as "refund" is **a new audited business action**, not a perfect undo of an externally confirmed transaction. Do not write catch blocks that issue arbitrary `DELETE` commands to simulate rollback across four stores.
 
-### 19.3. Một chuỗi CompletableFuture không phải transaction
+### 19.3. A `CompletableFuture` Chain Is Not a Transaction
 
 ~~~java
 var redisFuture = updateRedisAsync();
@@ -836,20 +836,20 @@ CompletableFuture.allOf(
 ).join();
 ~~~
 
-`updateRedisAsync` và hai methods còn lại là pseudo APIs minh họa; ở đây **cả ba operations có thể đã được khởi chạy trước `allOf`**. Nếu một future thất bại, những futures khác có thể **đã commit**. `allOf` chỉ là phép đợi/kết hợp completion, không có multi-database commit/rollback.
+`updateRedisAsync` and the other two methods are illustrative pseudo APIs; here **all three operations may already have started before `allOf`**. If one future fails, the others may have **already committed**. `allOf` is only a completion wait/combinator, with no multi-database commit/rollback.
 
-## 20. Idempotency: giảm số lượt gọi không giải quyết replay
+## 20. Idempotency: Reducing Call Count Does Not Solve Replay
 
-Một batch có thể được gửi lại vì:
+A batch can be re-sent because of:
 
-- Client/gateway timeout và retry.
-- Broker deliver lại sau consumer crash trước ACK.
-- Worker restart sau khi ghi một số items nhưng chưa checkpoint.
+- Client/gateway timeout and retry.
+- Broker redelivery after consumer crash before ACK.
+- Worker restart after writing some items but before checkpointing.
 - Driver retry/transient failure.
-- Operator reactive `retry`/`repeat` tạo subscription mới.
-- Admin re-run import cùng file.
+- Reactive `retry`/`repeat` operators creating a new subscription.
+- Admin re-running an import with the same file.
 
-Do đó, với mỗi operation hãy có **một identity bền**, không phụ thuộc vào số lần chạy:
+Therefore, give every operation a **durable identity** independent of execution count:
 
 ~~~json
 {
@@ -863,35 +863,35 @@ Do đó, với mỗi operation hãy có **một identity bền**, không phụ t
 }
 ~~~
 
-`payloadChecksum` ở đây là placeholder minh họa cho giá trị hash thật được tính từ payload chuẩn hóa; không dùng chuỗi trên như checksum đã được kiểm chứng. Cần phân biệt **cùng operationId và cùng payload** với **cùng ID nhưng payload khác**.
+`payloadChecksum` here is an illustrative placeholder for an actual hash computed from a canonicalized payload; do not treat that string as a verified checksum. Distinguish **same `operationId` and same payload** from **same ID with different payload**.
 
-### 20.1. Bảng replay theo loại thao tác
+### 20.1. Replay Table by Operation Type
 
-| Thao tác | Replay có thể an toàn khi nào? | Rủi ro |
+| Operation | When is replay safe? | Risk |
 |---|---|---|
-| Set trạng thái theo key + expected sourceVersion | Có guard và payload consistency | Event v7 ghi lùi v8 nếu không guard |
-| MongoDB insert với stable `_id` | Duplicate được đối soát đúng nội dung | Duplicate khác payload phải báo conflict |
-| Redis `INCR` | Có atomic dedup/receipt hoặc tính lại từ nguồn | Tăng hai lần |
-| Cassandra INSERT cùng full key | Idempotent theo schema/timestamp/TTL contract | Timestamp conflict, counters không idempotent |
-| Cassandra LWT `IF NOT EXISTS` | Check `wasApplied` và stored payload | Not-applied không nhất thiết là error |
-| Neo4j MERGE immutable key | Unique constraints, scope đúng | `ON MATCH SET count+1` vẫn lặp side effect |
-| Search index với external version | Stable document ID và version | Delete resurrection/đổi payload cùng version |
-| External payment API | Provider idempotency key/receipt | Thu tiền hai lần |
+| Set state by key + expected `sourceVersion` | Guard and payload consistency exist | Event v7 overwrites v8 backward without a guard |
+| MongoDB insert with stable `_id` | Duplicate is reconciled for exact content | Duplicate with different payload must report conflict |
+| Redis `INCR` | Atomic dedup/receipt or recompute from source | Double increment |
+| Cassandra `INSERT` with full key | Idempotent per schema/timestamp/TTL contract | Timestamp conflicts; counters are not idempotent |
+| Cassandra LWT `IF NOT EXISTS` | Check `wasApplied` and stored payload | Not-applied is not necessarily an error |
+| Neo4j `MERGE` immutable key | Unique constraints, proper scope | `ON MATCH SET count+1` still repeats side effects |
+| Search index with external version | Stable document ID and version | Delete resurrection / payload change at same version |
+| External payment API | Provider idempotency key/receipt | Double charge |
 
-### 20.2. Receipt phải được ghi cùng atomic scope với effect
+### 20.2. Receipt Must Be Written in the Same Atomic Scope as the Effect
 
-Nếu một worker ghi receipt `processed:event42` trước khi thực hiện side effect, rồi crash, có thể **đánh dấu đã xử lý nhưng effect chưa xảy ra**. Nếu nó ghi receipt sau effect bằng request riêng, crash có thể làm effect lặp.
+If a worker writes receipt `processed:event42` before performing the side effect and crashes, it can **mark as processed without the effect occurring**. If it writes the receipt after the effect in a separate request, a crash can duplicate the effect.
 
-**Nguyên tắc:** nơi có thể, receipt và effect phải chung một atomic operation/transaction (MongoDB cùng transaction, Redis Lua đã kiểm tra đầy đủ, Neo4j cùng transaction, Cassandra LWT trong scope hợp lệ). Nếu không thể, dùng **idempotent effect từ nguồn có thẩm quyền và reconciliation**.
+**Principle:** wherever possible, receipt and effect must share one atomic operation/transaction (MongoDB same transaction, fully pre-validated Redis Lua, Neo4j same transaction, Cassandra LWT in valid scope). When impossible, use **idempotent effects from the authoritative source and reconciliation**.
 
-## 21. Checkpoint: biết chính xác phải chạy lại từ đâu
+## 21. Checkpointing: Knowing Exactly Where to Resume From
 
-Batch job nên có hai mức tiến độ:
+A batch job should have two levels of progress:
 
-1. **Batch-level:** `jobId`, phase, input snapshot/watermark, total, startedAt, lastHeartbeat, desired schemaVersion.
-2. **Operation-level:** `operationId`, business key, sourceVersion, attempt, outcome, error category, confirmedAt.
+1. **Batch-level:** `jobId`, phase, input snapshot/watermark, total, `startedAt`, `lastHeartbeat`, desired `schemaVersion`.
+2. **Operation-level:** `operationId`, business key, `sourceVersion`, attempt, outcome, error category, `confirmedAt`.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -905,25 +905,25 @@ Ví dụ:
 }
 ~~~
 
-Một global cursor chỉ an toàn nếu những operations trước cursor đã được **ACK/đối soát** và input ordering không đổi. Với unordered bulk/parallel writes, **offset lớn nhất đã nhìn thấy** không tương đương “mọi item trước offset đã hoàn tất”.
+A global cursor is only safe if operations before the cursor have been **ACKed/reconciled** and input ordering has not changed. With unordered bulk/parallel writes, **the highest offset seen** does not equate to "every item before the offset is complete."
 
-### 21.1. Checkpoint theo khoảng và frontier
+### 21.1. Range and Frontier Checkpointing
 
-Khi xử lý song song các operations `100–199`, item 150 lỗi nhưng item 199 thành công, không nên lưu `next=200` rồi quên 150. Dùng:
+When processing operations `100–199` in parallel, if item 150 fails while item 199 succeeds, do not save `next=200` and forget 150. Use:
 
-- **Contiguous committed frontier**: offset cao nhất mà tất cả items trước đó đã confirmed.
-- **Sparse outcome ledger**: các item sau frontier đã thành công/thất bại cụ thể.
-- **Pending retry queue**: những IDs cần chạy lại.
+- **Contiguous committed frontier**: highest offset for which all preceding items are confirmed.
+- **Sparse outcome ledger**: specific items beyond the frontier that succeeded/failed.
+- **Pending retry queue**: IDs that need to run again.
 
-Tùy job, một durable broker với per-message ACK hoặc database progress table có thể làm nhiệm vụ này; cần rõ owner/lifetime.
+Depending on the job, a durable broker with per-message ACK or a database progress table can serve this role; clarify owner/lifetime.
 
-### 21.2. Source snapshot phải ổn định hoặc có watermark
+### 21.2. Source Snapshot Must Be Stable or Watermarked
 
-Nếu import được sinh từ một query đang thay đổi, retry offset 1200 có thể đọc **record khác** nếu sort/pagination không ổn định. Dùng stable key order, source snapshot/change log, resume token, watermarks hoặc input manifest được version hóa. **Không dựa vào offset phân trang không ổn định** rồi gọi đó là at-least-once recovery.
+If an import is generated from a changing query, retrying offset 1200 can read **a different record** if sort/pagination is unstable. Use stable key order, a source snapshot/change log, resume tokens, watermarks, or a versioned input manifest. **Do not rely on unstable offset pagination** and call it at-least-once recovery.
 
-## 22. Một thiết kế Java worker có bounded chunks
+## 22. A Java Worker Design with Bounded Chunks
 
-Chia dữ liệu thành chunks hữu hạn để giảm memory và giảm phạm vi lỗi, nhưng **không đánh đồng một chunk với transaction**:
+Split data into bounded chunks to limit memory and failure blast radius, but **do not equate a chunk with a transaction**:
 
 ~~~java
 import java.util.List;
@@ -956,17 +956,17 @@ final class BoundedBatchJob {
             List<Operation> chunk =
                 List.copyOf(operations.subList(start, end));
             sink.submitIndependentChunk(chunk);
-            // Adapter phải ghi nhận từng outcome/checkpoint.
+            // Adapter must record per-item outcomes/checkpoints.
         }
     }
 }
 ~~~
 
-Đây là **khung xử lý tuần tự**, chưa triển khai `BatchSink`/durable checkpoint và không là một transaction. Nếu `submitIndependentChunk` báo lỗi sau partial success, **không chạy lại mù cả chunk**: adapter phải trả/ghi per-operation outcomes để caller phục hồi. Với lượng dữ liệu lớn, dùng streaming iterator/reader theo pages thay vì truyền toàn bộ vào một `List`.
+This is a **sequential processing skeleton**, without implementing `BatchSink`/durable checkpoints, and is not a transaction. If `submitIndependentChunk` fails after partial success, **do not blindly rerun the whole chunk**: the adapter must return/record per-operation outcomes so the caller can recover. For large datasets, use a streaming paged iterator/reader rather than passing everything in a `List`.
 
-### 22.1. Chọn batch size bằng chi phí, không bằng cảm tính
+### 22.1. Choosing Batch Size by Cost, Not Intuition
 
-Một mô hình xấp xỉ:
+An approximate model:
 
 \[
 T_{\text{total}} \approx
@@ -975,17 +975,17 @@ N_{\text{batches}}\times T_{\text{fixed-overhead}}
 +T_{\text{contention/retries}}
 \]
 
-Giảm số lượng batches có thể giảm round trips, nhưng batch lớn làm tăng bytes, queuing, memory, lock duration, timeout và phạm vi đối soát. Đo throughput và **p95/p99 latency**, error rate, load của server, không chỉ benchmark “một batch chạy xong trong bao lâu”.
+Reducing the number of batches can reduce round trips, yet large batches increase bytes, queueing, memory, lock duration, timeouts, and reconciliation scope. Measure throughput and **p95/p99 latency**, error rate, and server load—not just "how fast a single batch finishes."
 
-### 22.2. Giới hạn khác nhau theo kho
+### 22.2. Limits Vary by Store
 
-Không copy cùng `chunkSize=1000` sang mọi driver. MongoDB có giới hạn command/batch/size và driver có thể tự chia; Redis pipeline có reply buffer; Cassandra logged batch có coordinator/batchlog penalty; Neo4j transaction có locks/memory; DynamoDB `BatchWriteItem` tối đa 25 requests trong một call.
+Do not copy the same `chunkSize=1000` to every driver. MongoDB has command/batch/size limits and the driver may auto-split; Redis pipelines have reply buffers; Cassandra logged batches incur coordinator/batchlog penalties; Neo4j transactions involve locks/memory; DynamoDB `BatchWriteItem` allows at most 25 requests per call.
 
-## 23. Reactive/async batching không tạo atomicity mới
+## 23. Reactive/Async Batching Does Not Create New Atomicity
 
-Với Spring WebFlux và Reactor, có thể xử lý nhiều operations bằng `Flux.flatMap`. Nhưng `flatMap` tạo nhiều subscriptions và có thể chạy đồng thời; nó **không phải transaction coordinator**.
+With Spring WebFlux and Reactor, multiple operations can be processed via `Flux.flatMap`. However, `flatMap` creates multiple subscriptions and can execute concurrently; it is **not a transaction coordinator**.
 
-### 23.1. Một pipeline trả outcome riêng cho mỗi operation
+### 23.1. A Pipeline Returning Per-Operation Outcomes
 
 ~~~java
 import java.util.List;
@@ -1029,23 +1029,23 @@ final class ReactiveBatchWorker {
 }
 ~~~
 
-Mỗi item thành một `ItemOutcome`, kể cả khi lỗi. `flatMap(...,8)` giới hạn concurrency **trong một subscription**; kết quả có thể **khác thứ tự input**. Caller phải kết quả theo `operationId`, không theo list index của output. Việc `collectList` phù hợp ví dụ nhỏ, **không phù hợp với triệu records**; với job thật, lưu progress từng outcome trong durable sink rồi giải phóng memory.
+Each item becomes an `ItemOutcome`, even on error. `flatMap(...,8)` bounds concurrency **within one subscription**; results may arrive **out of input order**. Callers must match results by `operationId`, not output list index. `collectList` fits small examples, **not millions of records**; in real jobs, persist each outcome to a durable sink and release memory.
 
-### 23.2. Một subscription không đồng nghĩa một DB call
+### 23.2. One Subscription Does Not Equal One DB Call
 
-Nếu caller subscribe hai lần vào `applyIndependently(operations)`, các nguồn lạnh có thể **chạy lại toàn bộ operations**. `retryWhen` và broker redelivery cũng vậy. Sinh operation IDs ở command/event boundary; đừng tạo identity mới trong `Mono.defer` rồi kỳ vọng nó chống duplicate.
+If a caller subscribes twice to `applyIndependently(operations)`, cold sources can **rerun all operations**. So can `retryWhen` and broker redeliveries. Generate operation IDs at the command/event boundary; do not generate a fresh identity inside `Mono.defer` and expect duplicate prevention.
 
-### 23.3. onErrorContinue có thể che mất item lỗi
+### 23.3. `onErrorContinue` Can Hide Failing Items
 
-Đừng dùng `onErrorContinue` để bỏ qua mọi exception nếu business cần kiểm toán đầy đủ. Nếu nó silently drop một item, batch có thể trả thành công nhưng thiếu records. Hãy **chuyển lỗi thành outcome có identity** và xử lý DLQ/retry đúng policy. Không đặt `retryWhen` mù ở outer Flux vì nó có thể **resubscribe vào nhiều operations đã thành công**.
+Do not use `onErrorContinue` to swallow arbitrary exceptions when business auditing requires completeness. If it silently drops an item, the batch may report success while missing records. **Convert errors into identified outcomes** and handle DLQ/retries per policy. Do not attach a blind `retryWhen` on an outer `Flux`, as it can **resubscribe to many already-succeeded operations**.
 
-### 23.4. Concurrency per subscription khác global capacity
+### 23.4. Per-Subscription Concurrency Differs from Global Capacity
 
-Nếu 100 HTTP requests mỗi request dùng `flatMap(...,8)`, toàn instance có thể tạo hàng trăm DB requests đồng thời. Đặt admission control/pool/driver throttler, quota theo tenant, max in-flight theo store và overall deadline; không dùng con số 8 như một global limit.
+If 100 HTTP requests each use `flatMap(...,8)`, the instance can generate hundreds of concurrent DB requests. Enforce admission control/pool/driver throttling, per-tenant quotas, per-store max in-flight limits, and an overall deadline; do not treat the number 8 as a global limit.
 
-## 24. Ordering: một batch chứa nhiều versions của cùng aggregate
+## 24. Ordering: A Batch Containing Multiple Versions of the Same Aggregate
 
-Giả sử:
+Suppose:
 
 ~~~text
 Op A: Order O-42 version=7 status=PENDING
@@ -1053,18 +1053,18 @@ Op B: Order O-42 version=8 status=PAID
 Op C: Order O-43 version=2 status=CANCELLED
 ~~~
 
-Nếu chạy A/B ở unordered bulk hoặc hai workers song song, version 7 có thể hoàn tất **sau** version 8. **Đúng thứ tự trong Java List không bảo đảm đúng thứ tự thực thi ở server**.
+If A/B run in an unordered bulk or on two parallel workers, version 7 can complete **after** version 8. **Correct order in a Java `List` does not guarantee server execution order.**
 
-### 24.1. Các cách xử lý
+### 24.1. Ways to Handle This
 
-- **Per-aggregate serialization:** route events của cùng `(tenantId,orderId)` qua cùng partition/actor hoặc xử lý thứ tự, còn các aggregates khác có thể song song.
-- **Server-side version guard:** chỉ áp dụng incomingVersion nếu mới hơn currentVersion.
-- **Stable receipt/checksum:** cùng version/payload replay được nhận diện, cùng version khác payload bị coi là conflict.
-- **Reconciliation:** khi một projection hụt event, tải canonical snapshot/version từ source và sửa bằng lệnh idempotent.
+- **Per-aggregate serialization:** route events for the same `(tenantId,orderId)` through the same partition/actor or process them sequentially, while different aggregates run in parallel.
+- **Server-side version guard:** apply `incomingVersion` only if newer than `currentVersion`.
+- **Stable receipt/checksum:** replays with the same version/payload are recognized; same version with different payload is treated as a conflict.
+- **Reconciliation:** when a projection misses an event, load the canonical snapshot/version from the source and repair with an idempotent command.
 
-Không chỉ dùng timestamp của JVM indexer làm version, vì clock skew và network delay có thể đổi thứ tự event đến.
+Do not use only the indexer JVM's timestamp as a version, since clock skew and network delay can reorder arriving events.
 
-### 24.2. MongoDB conditional projection update
+### 24.2. MongoDB Conditional Projection Update
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -1096,129 +1096,129 @@ final class VersionedOrderProjection {
 }
 ~~~
 
-Code giả định projection item **đã tồn tại và sourceVersion là Number**, không xử lý trường hợp field missing/initial creation. Với upsert, phải thiết kế **unique key, initial version, concurrent create và duplicate conflict** riêng. Nếu `modifiedCount=0`, có thể stale/equal/missing; không tự trả NOT_FOUND hoặc ALREADY_APPLIED mà chưa đọc xác minh.
+This code assumes the projection item **already exists and `sourceVersion` is a Number**, and does not handle missing fields/initial creation. With upsert, you must separately design **unique keys, initial version, concurrent creation, and duplicate conflicts**. If `modifiedCount=0`, it could be stale/equal/missing; do not return `NOT_FOUND` or `ALREADY_APPLIED` without reading to verify.
 
-### 24.3. Thứ tự trong Cassandra và Neo4j
+### 24.3. Ordering in Cassandra and Neo4j
 
-Cassandra last-write-wins/timestamp semantics khiến các statements sửa cùng cell không nhất thiết có “lệnh cuối trong batch text thắng”. Neo4j `IN CONCURRENT TRANSACTIONS` không thể dùng cho chunks có dependency theo thứ tự. Dù kho nào, hãy giữ **một định nghĩa version của source**, không để từng consumer tự suy dựa trên thời điểm hoàn tất.
+Cassandra last-write-wins/timestamp semantics mean statements modifying the same cell do not necessarily give "the last statement in the batch text wins." Neo4j `IN CONCURRENT TRANSACTIONS` cannot be used for chunks with ordering dependencies. Regardless of store, maintain **one source definition of version**, rather than letting each consumer infer it from completion time.
 
-## 25. Lỗi và unknown outcomes: quy tắc retry theo operation
+## 25. Errors and Unknown Outcomes: Per-Operation Retry Rules
 
-| Tín hiệu | Cách phân loại | Retry thế nào? |
+| Signal | Classification | How to retry? |
 |---|---|---|
-| Network timeout trước khi chắc đã gửi | Client/infrastructure error | Có thể thử lại nếu operation idempotent; xác định trạng thái nếu có nghi ngờ đã gửi |
-| Timeout sau write đã gửi | `UNKNOWN_OUTCOME` | Đối soát bằng ID/version/receipt trước |
-| MongoDB duplicate key | `CONDITION_NOT_MET` hoặc conflict | Đọc payload; không retry y hệt vô hạn |
-| MongoDB transient transaction error | Retry transaction theo driver policy | Callback không có external side effect |
-| Redis WRONGTYPE trong EXEC | Lỗi runtime của command | Kiểm tra cả replies, không giả rollback |
-| Redis pipeline connection failure | Một số commands có thể đã chạy | Reconcile từng key/operation |
-| Cassandra write timeout | Có thể một số replicas/mutations đã nhận | Không retry blind counters; hiểu consistency level |
-| Cassandra LWT `wasApplied=false` | Điều kiện không đạt | Phân loại already exists/stale/conflict |
-| Neo4j constraint violation | Conflict/invalid model | Sửa dữ liệu/identity, không retry như transient |
-| Neo4j transient error | Có thể retry managed callback | Không chạy side effect ngoài transaction |
-| DynamoDB `UnprocessedItems` | Chưa xử lý theo response | Retry đúng phần đó với backoff/jitter |
-| Authorization/validation | `PERMANENT_FAILURE` | Quarantine/alert, không retry storm |
+| Network timeout before confirmed send | Client/infrastructure error | May retry if operation is idempotent; determine status if send may have happened |
+| Timeout after write was sent | `UNKNOWN_OUTCOME` | Reconcile by ID/version/receipt first |
+| MongoDB duplicate key | `CONDITION_NOT_MET` or conflict | Read payload; do not retry identically forever |
+| MongoDB transient transaction error | Retry transaction per driver policy | Callback must have no external side effects |
+| Redis `WRONGTYPE` in `EXEC` | Command runtime error | Inspect all replies; do not assume rollback |
+| Redis pipeline connection failure | Some commands may have executed | Reconcile per key/operation |
+| Cassandra write timeout | Some replicas/mutations may have received it | Do not blindly retry counters; understand consistency level |
+| Cassandra LWT `wasApplied=false` | Condition not met | Classify already exists/stale/conflict |
+| Neo4j constraint violation | Conflict/invalid model | Fix data/identity; do not retry as transient |
+| Neo4j transient error | May retry managed callback | Do not execute side effects outside the transaction |
+| DynamoDB `UnprocessedItems` | Unprocessed per response | Retry only that subset with backoff/jitter |
+| Authorization/validation | `PERMANENT_FAILURE` | Quarantine/alert; avoid retry storm |
 
-### 25.1. Ba ranh giới phải log riêng
+### 25.1. Three Boundaries to Log Separately
 
-1. **Request đã được gửi?** Java driver có thể chưa khởi tạo I/O nếu publisher chưa subscribe; async future có thể bắt đầu ngay khi gọi.
-2. **Server đã commit chưa?** Có response/receipt/verified read hay chỉ connection reset?
-3. **Business effect có đúng một lần?** Có eventId/commandId và atomic receipt/version check không?
+1. **Was the request sent?** A Java driver may not have initiated I/O if a publisher was never subscribed to; an async future may begin immediately upon invocation.
+2. **Did the server commit?** Was there a response/receipt/verified read, or only a connection reset?
+3. **Did the business effect occur exactly once?** Are there `eventId`/`commandId` and atomic receipt/version checks?
 
-Không dùng “SDK method đã trả exception” như bằng chứng “không có gì ở database”.
+Do not use "the SDK method threw an exception" as proof of "nothing happened in the database."
 
-### 25.2. Retry budget phải tính cả retries của driver
+### 25.2. Retry Budget Must Account for Driver Retries
 
-Nếu application retry mỗi item 3 lần, driver cũng có internal retries, và cả batch bị broker deliver lại, số network attempts có thể cao hơn nhiều. Tạo **một deadline chung**, max attempts, exponential backoff với jitter, admission control và circuit breaker phù hợp. Tránh retry thêm ở outer batch khi chỉ vài item lỗi.
+If the application retries each item 3 times, the driver also has internal retries, and the entire batch is redelivered by the broker, the number of network attempts can be much higher. Establish **one overall deadline**, max attempts, exponential backoff with jitter, admission control, and an appropriate circuit breaker. Avoid retrying the outer batch when only a few items failed.
 
-### 25.3. Một operation failed không tự quyết định toàn job failed
+### 25.3. One Failed Operation Does Not Automatically Fail the Whole Job
 
-Với import products độc lập, có thể kết thúc job ở trạng thái **COMPLETED_WITH_ERRORS**, xuất report 997 successes và 3 quarantined records. Với chuyển tiền đòi invariant cùng transaction, một item condition failure có thể buộc **abort toàn transaction**. Cách quyết định dựa trên **business requirement**, không dựa vào việc exception class tên gì.
+For independent product imports, the job can finish in **COMPLETED_WITH_ERRORS**, emitting a report of 997 successes and 3 quarantined records. For a money transfer requiring an in-transaction invariant, a single item condition failure may force **aborting the whole transaction**. The decision depends on **business requirements**, not on what the exception class is named.
 
-## 26. Hiệu năng: batch size tối ưu là một vùng, không phải lớn nhất
+## 26. Performance: Optimal Batch Size Is a Range, Not the Maximum
 
-Batch thường giúp giảm network round trips, nhưng có nhiều ngưỡng:
+Batching generally reduces network round trips, yet multiple thresholds apply:
 
-- **RTT:** requests nhỏ, latency mạng cao có thể hưởng lợi từ pipeline/bulk.
-- **CPU/serialization:** xây command với 100.000 items tốn heap/GC.
-- **DB concurrency:** batch lớn tập trung tải lên một coordinator/partition/shard.
-- **Locks/transaction time:** transaction khổng lồ tăng contention và rollback cost.
-- **Response size:** giữ nhiều results/replies làm tăng memory client/server.
-- **Retries:** một batch lớn timeout làm tăng số operations cần đối soát.
-- **SLO:** throughput tăng không có nghĩa p99 cho request khác vẫn tốt.
+- **RTT:** small requests with high network latency can benefit from pipelining/bulk.
+- **CPU/serialization:** building a command with 100,000 items consumes heap/GC.
+- **DB concurrency:** large batches concentrate load on one coordinator/partition/shard.
+- **Locks/transaction time:** giant transactions increase contention and rollback cost.
+- **Response size:** holding many results/replies increases client/server memory.
+- **Retries:** a large timed-out batch increases the number of operations to reconcile.
+- **SLO:** higher throughput does not mean p99 for other requests remains good.
 
-### 26.1. Benchmark có kiểm soát
+### 26.1. Controlled Benchmarking
 
-Thử nhiều kích thước batch (ví dụ 25, 100, 250, 500) trên **dataset đại diện**, không khẳng định trước mức tối ưu. Với mỗi cấu hình đo:
+Test multiple batch sizes (e.g., 25, 100, 250, 500) on a **representative dataset** rather than assuming the optimum upfront. For each configuration measure:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| `items/sec` | Throughput đầu cuối tính cả thất bại/retries |
-| `p50/p95/p99` | Batch và request khác bị ảnh hưởng ra sao |
-| `server CPU/IO/lock waits` | Có gây overload không |
-| `network bytes/RTT` | Có giảm round-trip overhead không |
-| `GC/heap` | Có giữ quá nhiều input/results không |
-| `retry rate` | Kích thước lớn có tạo timeout/retry storm không |
-| `partial failure rate` | Per-item mapping/constraint failure có được phục hồi không |
-| `projection lag` | Batch ingestion có làm chậm read models không |
+| `items/sec` | End-to-end throughput including failures/retries |
+| `p50/p95/p99` | How batch and other requests are affected |
+| `server CPU/IO/lock waits` | Whether overload is induced |
+| `network bytes/RTT` | Whether round-trip overhead is reduced |
+| `GC/heap` | Whether too many inputs/results are retained |
+| `retry rate` | Whether large size triggers timeouts/retry storms |
+| `partial failure rate` | Whether per-item mapping/constraint failures recover cleanly |
+| `projection lag` | Whether batch ingestion slows down read models |
 
-**Không gắn raw orderId/eventId/PII làm metric label.** Theo dõi `store`, `operation`, `batchSizeBucket`, `outcome` và `tenantTier` với cardinality hữu hạn.
+**Do not attach raw `orderId`/`eventId`/PII as metric labels.** Track `store`, `operation`, `batchSizeBucket`, `outcome`, and `tenantTier` with bounded cardinality.
 
-### 26.2. Large batch warnings phải được xử lý theo từng kho
+### 26.2. Large Batch Warnings Must Be Handled Per Store
 
-Cassandra batchlog warning khác Redis reply buffer, MongoDB document/command size hoặc Neo4j transaction memory. Không tạo một config `maxBatchSize` duy nhất rồi dùng lại cho mọi adapter; mỗi store cần **giới hạn theo item count, bytes, duration và concurrency** riêng.
+A Cassandra batchlog warning differs from a Redis reply buffer, MongoDB document/command size, or Neo4j transaction memory. Do not create a single `maxBatchSize` config and reuse it across all adapters; each store needs its own **limits on item count, bytes, duration, and concurrency**.
 
-## 27. Observability và runbook khi tổng records không khớp
+## 27. Observability and Runbook When Record Counts Do Not Match
 
-Metrics đề xuất:
+Recommended metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `batch_jobs_started_total` | Số jobs bắt đầu |
-| `batch_operations_attempted_total` | Số logical operations đã thử |
-| `batch_operations_applied_total` | Effects confirmed |
-| `batch_operations_already_applied_total` | Replay đã đối soát |
+| `batch_jobs_started_total` | Number of jobs started |
+| `batch_operations_attempted_total` | Number of logical operations attempted |
+| `batch_operations_applied_total` | Confirmed effects |
+| `batch_operations_already_applied_total` | Reconciled replays |
 | `batch_operations_retried_total` | Retry attempts |
-| `batch_operations_unknown_outcome_total` | Không xác định commit outcome |
+| `batch_operations_unknown_outcome_total` | Undetermined commit outcomes |
 | `batch_operations_quarantined_total` | Permanent failures |
-| `batch_inflight_items` | Tải hiện tại theo store |
-| `batch_oldest_pending_age_seconds` | Độ trễ retry/backlog |
-| `batch_checkpoint_frontier_offset` | Tiến độ contiguous confirmed |
+| `batch_inflight_items` | Current load per store |
+| `batch_oldest_pending_age_seconds` | Retry/backlog lag |
+| `batch_checkpoint_frontier_offset` | Contiguous confirmed progress |
 | `batch_reconciliation_mismatches_total` | Missing/stale/extra effects |
 
-Các tên trên là **metric ứng dụng đề xuất**, không phải khẳng định driver có sẵn toàn bộ.
+These names are **recommended application metrics**, not claims that drivers expose all of them out of the box.
 
-### 27.1. Runbook “số đầu vào 10.000, số kết quả 9.997”
+### 27.1. Runbook: "10,000 Inputs, 9,997 Results"
 
 ~~~mermaid
 flowchart TD
-    A["Count output nhỏ hơn input"] --> B{"Input có duplicate IDs / filtered rows?"}
-    B -- "Có" --> C["Kiểm tra expected unique identities"]
-    B -- "Không" --> D{"Bulk response / per-item errors đã đọc?"}
-    D -- "Chưa" --> E["Đọc audit log, checkpoint, DLQ"]
-    D -- "Rồi" --> F{"Có UNKNOWN_OUTCOME hoặc unprocessed items?"}
-    F -- "Có" --> G["Reconcile bằng stable key/version"]
-    F -- "Không" --> H{"Có stale versions / tombstones / TTL?"}
-    H -- "Có" --> I["So source ownership và ordering contract"]
-    H -- "Không" --> J["Kiểm tra query/read consistency, mapping, partition"]
-    C --> K["Sửa dữ liệu/transform nếu cần"]
+    A["Output count less than input"] --> B{"Did input have duplicate IDs / filtered rows?"}
+    B -- "Yes" --> C["Verify expected unique identities"]
+    B -- "No" --> D{"Were bulk responses / per-item errors read?"}
+    D -- "No" --> E["Inspect audit log, checkpoint, DLQ"]
+    D -- "Yes" --> F{"Are there UNKNOWN_OUTCOME or unprocessed items?"}
+    F -- "Yes" --> G["Reconcile by stable key/version"]
+    F -- "No" --> H{"Are there stale versions / tombstones / TTL?"}
+    H -- "Yes" --> I["Compare source ownership and ordering contract"]
+    H -- "No" --> J["Check query/read consistency, mapping, partition"]
+    C --> K["Fix data/transform if needed"]
     E --> K
     G --> K
     I --> K
     J --> K
 ~~~
 
-Đọc count **không đủ**: 9.997 records có thể đúng nếu input có ba duplicates, nhưng cũng có thể thiếu ba valid rows hoặc chứa ba orphan rows khác. So sánh **canonical IDs + sourceVersion + checksum** và transaction/broker outcomes khi cần.
+Reading counts **is not enough**: 9,997 records could be correct if the input had three duplicates, or it could be missing three valid rows or contain three different orphan rows. Compare **canonical IDs + `sourceVersion` + checksum** and transaction/broker outcomes when needed.
 
-### 27.2. Không tự động xóa tất cả để chạy lại
+### 27.2. Do Not Automatically Delete Everything and Rerun
 
-Một full reset có thể xóa dữ liệu do người dùng mới tạo, phá TTL/retention hoặc làm hồi sinh records đã xóa. Nếu kho đích là projection, rebuild theo **source snapshot + change log + watermark** và cutover có kiểm soát; nếu là source owner, dùng repair dựa trên domain, không coi job restart là rollback.
+A full reset can delete newly user-created data, break TTL/retention, or resurrect deleted records. If the target store is a projection, rebuild from **source snapshot + change log + watermark** with controlled cutover; if it is the source owner, use domain-based repair rather than treating a job restart as a rollback.
 
-## 28. Kiểm thử: chứng minh ranh giới atomic và khả năng partial success
+## 28. Testing: Proving Atomic Boundaries and Partial Success Behavior
 
-Unit test chỉ chứng minh code đã chọn API; để biết driver/server thực sự xử lý commit/rollback, cần integration test với **phiên bản kho và topology phù hợp**. Chưa có bất kỳ test nào được chạy trong bước viết bài học này.
+Unit tests only prove the code chose an API; to know how the driver/server actually handles commit/rollback, integration tests with the **matching store version and topology** are required. No tests were run while writing this lesson.
 
-### 28.1. MongoDB unordered bulk có thể thành công một phần
+### 28.1. MongoDB Unordered Bulk Can Partially Succeed
 
 ~~~java
 import java.util.List;
@@ -1262,54 +1262,54 @@ final class MongoBulkPartialSuccessIT {
 }
 ~~~
 
-**Test skeleton:** cần inject MongoCollection với read/write concerns, unique index theo `_id` và database test cô lập. Với unordered bulk trên deployment khỏe, insert A và C có thể thành công dù B duplicate; test này minh họa **không có rollback toàn batch**. Nếu mạng mất/cluster lỗi, không thể dùng assert đó như bảo đảm mọi write chắc chắn đã hoàn tất; test riêng tình huống unknown outcome.
+**Test skeleton:** inject `MongoCollection` with proper read/write concerns, unique index on `_id`, and an isolated test database. With unordered bulk on a healthy deployment, inserts A and C can succeed even though B is a duplicate; this test illustrates **no whole-batch rollback**. If the network drops or the cluster fails, that assertion cannot be used to guarantee every write completed; test unknown-outcome scenarios separately.
 
-### 28.2. Ma trận tích hợp tối thiểu
+### 28.2. Minimum Integration Matrix
 
-| Kho / case | Cách gây lỗi | Kỳ vọng |
+| Store / case | How to trigger failure | Expected |
 |---|---|---|
-| MongoDB ordered bulk | Duplicate ở op #3 | Các writes trước #3 có thể còn; op sau không chạy theo ordered contract |
-| MongoDB unordered bulk | Duplicate ở op #3 | Các writes khác có thể tiếp tục; phải đọc per-item errors |
-| MongoDB `updateOne` conditional | Hai writers reserve cùng stock | Không oversell nhờ server guard |
-| MongoDB transaction | Outbox insert lỗi | Cả Order update và outbox abort trong transaction |
-| MongoDB transaction ACK lost | Gây timeout sau commit | Outcome không được kết luận rollback; đối soát |
-| Redis pipeline | Wrongtype giữa các SET/INCR | Các commands khác có thể vẫn áp dụng |
-| Redis `MULTI/EXEC` | Runtime WRONGTYPE | Lệnh khác trong EXEC vẫn có thể thực thi |
-| Redis `WATCH` | Client khác thay đổi key trước EXEC | Transaction abort, caller đọc lại |
-| Redis Lua | Hai workers cùng eventId | Một hiệu ứng mới; replay cùng checksum nhận diện |
-| Redis Lua error sau mutation | Cố ý lỗi trong test sandbox | Mutation trước lỗi không tự rollback |
-| Cassandra LOGGED batch | Coordinator failure giữa mutations | Quan sát recovery eventual completion; không suy isolation across partitions |
-| Cassandra UNLOGGED multi-partition | Failure injection | Partial writes có thể xuất hiện |
-| Cassandra COUNTER batch | Retry sau timeout | Counter có thể tăng nhiều lần; yêu cầu dedup |
-| Cassandra LWT | Hai `IF NOT EXISTS` cùng key | Một `wasApplied=true`, bên còn lại false |
-| Neo4j `UNWIND` trong 1 tx | Unique constraint failure | Transaction rollback toàn bộ |
-| Neo4j `CALL IN TRANSACTIONS` | Lỗi trong chunk sau | Chunks trước có thể đã commit |
-| Neo4j managed tx retry | Transient exception | Không nhân external side effect |
-| DynamoDB BatchWriteItem | Throttle một số items | Có `UnprocessedItems` phải retry riêng |
-| Cross-store | MongoDB commit, Neo4j down | Order vẫn commit; projection backlog tăng |
-| Outbox redelivery | Crash sau projector commit trước ACK | Replay không nhân business effect |
-| Unordered job checkpoint | Item 150 lỗi, 199 thành công | Không nhảy frontier qua 150 và đánh mất item đó |
-| Mixed source versions | v8 hoàn tất trước v7 | Projection không ghi lùi trạng thái |
+| MongoDB ordered bulk | Duplicate at op #3 | Writes before #3 may remain; ops after do not run per ordered contract |
+| MongoDB unordered bulk | Duplicate at op #3 | Other writes may proceed; must read per-item errors |
+| MongoDB conditional `updateOne` | Two writers reserve same stock | No oversell thanks to server guard |
+| MongoDB transaction | Outbox insert fails | Both Order update and outbox abort in transaction |
+| MongoDB transaction ACK lost | Induce timeout after commit | Outcome not assumed rolled back; reconcile |
+| Redis pipeline | `WRONGTYPE` between `SET`/`INCR` | Other commands may still apply |
+| Redis `MULTI/EXEC` | Runtime `WRONGTYPE` | Other commands in `EXEC` may still execute |
+| Redis `WATCH` | Another client modifies key before `EXEC` | Transaction aborts, caller re-reads |
+| Redis Lua | Two workers with same `eventId` | One new effect; replay with same checksum recognized |
+| Redis Lua error after mutation | Intentional error in test sandbox | Prior mutation does not roll back automatically |
+| Cassandra `LOGGED` batch | Coordinator failure mid-mutations | Observe eventual-completion recovery; do not infer cross-partition isolation |
+| Cassandra `UNLOGGED` multi-partition | Failure injection | Partial writes may appear |
+| Cassandra `COUNTER` batch | Retry after timeout | Counter may over-increment; dedup required |
+| Cassandra LWT | Two `IF NOT EXISTS` on same key | One `wasApplied=true`, the other false |
+| Neo4j `UNWIND` in 1 tx | Unique constraint failure | Entire transaction rolls back |
+| Neo4j `CALL IN TRANSACTIONS` | Error in later chunk | Prior chunks may already be committed |
+| Neo4j managed tx retry | Transient exception | Does not multiply external side effects |
+| DynamoDB `BatchWriteItem` | Throttle some items | `UnprocessedItems` present, must retry separately |
+| Cross-store | MongoDB commits, Neo4j down | Order still commits; projection backlog grows |
+| Outbox redelivery | Crash after projector commit before ACK | Replay does not duplicate business effect |
+| Unordered job checkpoint | Item 150 fails, 199 succeeds | Frontier does not jump past 150 and lose it |
+| Mixed source versions | v8 completes before v7 | Projection does not regress state |
 
-### 28.3. Thiết kế test failure injection an toàn
+### 28.3. Designing Safe Failure-Injection Tests
 
-Không dùng database production cho test xóa/timeout/partition network. Mỗi test cần namespace/test database riêng, unique identifiers và teardown rõ; kiểm tra **trạng thái thực** sau khi thao tác lỗi, thay vì chỉ assert exception class. Với timeouts sau commit, có thể dùng test proxy/lossy network trong sandbox; **test này mang tính đối soát**, không phải cố đoán số mutations của server từ một connection reset.
+Do not use production databases for delete/timeout/network-partition tests. Each test needs an isolated namespace/test database, unique identifiers, and clear teardown; verify **actual state** after failure rather than just asserting exception class. For post-commit timeouts, a test proxy/lossy network in a sandbox can be used; **this test exercises reconciliation**, not guessing server mutation counts from a connection reset.
 
-### 28.4. Test một batch lớn phải có giới hạn
+### 28.4. Large Batch Tests Must Have Bounds
 
-Kiểm thử p95/p99, throughput, heap và retry với nhiều batch sizes; nếu test dùng 10 rows nhưng production dùng 50.000 rows ở nhiều partitions, chưa đánh giá được coordinator pressure, spool memory, hot partitions hay consumer lag. Một test ACID thành công ở single-node Neo4j không tự chứng minh chất lượng chạy song song/cluster failover.
+Test p95/p99, throughput, heap, and retries across multiple batch sizes; if tests use 10 rows while production sends 50,000 rows across many partitions, coordinator pressure, spool memory, hot partitions, and consumer lag remain unmeasured. A passing ACID test on single-node Neo4j does not prove parallel execution or cluster failover behavior.
 
-## 29. Bài tập ứng dụng: chọn batch hay atomic change
+## 29. Applied Exercises: Choosing Batch vs. Atomic Change
 
-**Bối cảnh:** Java Commerce Platform có MongoDB giữ Order và outbox, Redis cache/tracking, Cassandra timeline, Neo4j graph. Đội triển khai muốn “tối ưu bằng batch” để nhập 100.000 đơn, cập nhật trạng thái thanh toán và xây read models.
+**Context:** Java Commerce Platform has MongoDB holding Orders and outbox, Redis for cache/tracking, Cassandra for timeline, and Neo4j for graph. The implementation team wants to "optimize with batches" to import 100,000 orders, update payment statuses, and build read models.
 
-### Bài A — Import catalog độc lập
+### Exercise A — Independent Catalog Import
 
-Có 1.000 products, mỗi product có `tenantId + sku` duy nhất. Record 42 sai schema và record 81 trùng `sku` với payload khác.
+There are 1,000 products, each with a unique `tenantId + sku`. Record 42 fails schema validation and record 81 has a duplicate `sku` with a different payload.
 
-**Yêu cầu:** chọn ordered/unordered MongoDB bulk; thiết kế stable `_id`, per-operation result, DLQ, retry và checkpoint. Có nên rollback 998 records còn lại không?
+**Task:** choose ordered/unordered MongoDB bulk; design stable `_id`, per-operation results, DLQ, retry, and checkpoint. Should the remaining 998 records be rolled back?
 
-### Bài B — Reserve stock
+### Exercise B — Reserve Stock
 
 MongoDB document:
 
@@ -1321,148 +1321,148 @@ MongoDB document:
 }
 ~~~
 
-Hai Java requests đồng thời mỗi request reserve 4. **Yêu cầu:** viết conditional `updateOne` cập nhật hai fields atomically; giải thích vì sao `get` rồi `inc` bằng hai calls không đủ và vì sao retry cùng order sau mất ACK cần receipt.
+Two concurrent Java requests each reserve 4. **Task:** write a conditional `updateOne` updating both fields atomically; explain why `get` then `inc` in two calls is insufficient and why retrying the same order after a lost ACK needs a receipt.
 
-### Bài C — Redis pipeline khác MULTI/EXEC
+### Exercise C — Redis Pipeline vs. `MULTI/EXEC`
 
-Một pipeline gửi `SET cache:A`, `INCR counter`, `SET cache:B`. Key counter đang có String không parse được. **Yêu cầu:** nêu possible outcomes với pipeline, với `MULTI/EXEC` và với Lua script có pre-validation. Có cơ chế nào tự rollback mọi runtime error không?
+A pipeline sends `SET cache:A`, `INCR counter`, `SET cache:B`. The `counter` key currently holds an unparseable String. **Task:** state possible outcomes with pipeline, with `MULTI/EXEC`, and with a pre-validated Lua script. Does any mechanism automatically roll back all runtime errors?
 
-### Bài D — Cassandra multi-partition batch
+### Exercise D — Cassandra Multi-Partition Batch
 
-Job ghi 20 events cho 20 Orders khác partition, muốn dùng `BEGIN LOGGED BATCH` để “nhanh hơn 20 requests”. **Yêu cầu:** phân tích coordinator/batchlog overhead, atomic eventual completion, isolation, write consistency và lựa chọn bounded async individual writes.
+A job writes 20 events for 20 Orders in different partitions and wants to use `BEGIN LOGGED BATCH` to be "faster than 20 requests." **Task:** analyze coordinator/batchlog overhead, atomic eventual completion, isolation, write consistency, and the option of bounded async individual writes.
 
-### Bài E — Cassandra counter
+### Exercise E — Cassandra Counter
 
-Worker tăng `views` hai lần do timeout/retry. **Yêu cầu:** giải thích vì sao `COUNTER BATCH` không giải quyết idempotency, và chọn event receipt/source aggregate để có thể dựng lại count.
+A worker incremented `views` twice due to timeout/retry. **Task:** explain why `COUNTER BATCH` does not solve idempotency, and choose an event receipt/source aggregate to rebuild the count.
 
-### Bài F — Neo4j import
+### Exercise F — Neo4j Import
 
-Một graph import dùng `UNWIND $rows AS row MERGE ...` trong `executeWrite` cho 2.000 records. Một bản khác dùng `CALL (row) { MERGE ... } IN TRANSACTIONS OF 200 ROWS`. **Yêu cầu:** phân biệt commit boundary, lỗi ở row 1.501, cách resume và vì sao dạng thứ hai không đặt trong managed transaction.
+One graph import uses `UNWIND $rows AS row MERGE ...` inside `executeWrite` for 2,000 records. Another uses `CALL (row) { MERGE ... } IN TRANSACTIONS OF 200 ROWS`. **Task:** distinguish commit boundaries, failure at row 1,501, how to resume, and why the second form is not placed inside a managed transaction.
 
-### Bài G — Order và outbox
+### Exercise G — Order and Outbox
 
-Order Service hiện:
+Order Service currently does:
 
 ~~~text
 MongoDB.update Order -> return OK
 MongoDB.insert Outbox -> publish event
 ~~~
 
-Nếu JVM crash giữa hai bước, hậu quả gì? Viết lại MongoDB transaction để update Order và outbox cùng commit; giải thích tại sao Redis/Cassandra/Neo4j vẫn cần consumers idempotent.
+If the JVM crashes between the two steps, what happens? Rewrite using a MongoDB transaction so the Order update and outbox commit together; explain why Redis/Cassandra/Neo4j still need idempotent consumers.
 
-### Bài H — Một API Java gọi bốn stores cùng lúc
+### Exercise H — A Java API Calling Four Stores Concurrently
 
-Developer viết `CompletableFuture.allOf(redis, cassandra, neo4j, search)`. Nếu Neo4j fail còn Redis và Cassandra thành công thì API có rollback được không? **Yêu cầu:** thiết kế source ownership, compensation nếu domain yêu cầu, projection progress, error mapping và reconciliation.
+A developer writes `CompletableFuture.allOf(redis, cassandra, neo4j, search)`. If Neo4j fails while Redis and Cassandra succeed, can the API roll back? **Task:** design source ownership, compensation if domain requires, projection progress, error mapping, and reconciliation.
 
-### Bài I — Checkpoint sau unordered
+### Exercise I — Checkpointing After Unordered Execution
 
-Input offsets 100–199 được xử lý song song; offset 150 lỗi, offsets 151–199 thành công. **Yêu cầu:** định nghĩa contiguous frontier và sparse outcome ledger; nếu lưu `lastProcessedOffset=199` thì khi restart mất gì?
+Input offsets 100–199 are processed in parallel; offset 150 fails, offsets 151–199 succeed. **Task:** define contiguous frontier and sparse outcome ledger; if `lastProcessedOffset=199` is saved, what is lost on restart?
 
-### Bài J — Test partial failure
+### Exercise J — Partial Failure Testing
 
-Thiết kế một integration test chứng minh MongoDB unordered bulk không all-or-nothing, một test Redis EXEC runtime error không rollback mọi lệnh, và một test Neo4j `CALL ... IN TRANSACTIONS` giữ chunks trước. Test có thể chạy ở production không?
+Design an integration test proving MongoDB unordered bulk is not all-or-nothing, a test showing Redis `EXEC` runtime error does not roll back all commands, and a test showing Neo4j `CALL ... IN TRANSACTIONS` keeps prior chunks. Can tests run in production?
 
-### Bài K — Bảo mật và giới hạn tải
+### Exercise K — Security and Load Limits
 
-Batch API nhận 100.000 records từ user và mỗi record có tenantId. **Yêu cầu:** thiết kế authorization per-tenant, size/byte limits, admission control, validation trước I/O, không log PII và loại bỏ command injection bằng parameterized queries. Nếu một item thuộc tenant không được cấp quyền thì có được ghi các items khác không?
+A batch API receives 100,000 records from a user and each record has a `tenantId`. **Task:** design per-tenant authorization, size/byte limits, admission control, pre-I/O validation, PII-free logging, and elimination of command injection via parameterized queries. If one item belongs to an unauthorized tenant, should the other items be written?
 
-### Bài L — Đọc dữ liệu ngay sau batch
+### Exercise L — Reading Data Immediately After a Batch
 
-MongoDB source đã commit 10 Orders, Redis và Neo4j projections mới có 8. **Yêu cầu:** API `GET /orders/{id}` và search/graph read nên công bố consistency nào? Vì sao tăng batch size không làm các projections commit cùng lúc?
+The MongoDB source has committed 10 Orders, while Redis and Neo4j projections only have 8 so far. **Task:** what consistency should `GET /orders/{id}` and search/graph reads advertise? Why does increasing batch size not make all projections commit simultaneously?
 
-## 30. Hướng giải và quyết định theo yêu cầu
+## 30. Solutions and Decisions by Requirement
 
-| Bài | Đáp án trọng tâm |
+| Exercise | Core answer |
 |---|---|
-| A | Unordered bulk cho operations độc lập; report 2 failures và phân loại, không rollback giả |
-| B | Một document conditional update; event/order receipt chống retry lặp |
-| C | Pipeline không atomic; MULTI không rollback runtime errors; Lua validate trước writes nhưng cũng không tự undo errors |
-| D | LOGGED BATCH có batchlog, không là throughput hack xuyên partitions, không SQL isolation |
-| E | Counter increments không idempotent; dedup event hoặc source aggregate |
-| F | `UNWIND` trong 1 tx all-or-nothing theo tx; `CALL IN TRANSACTIONS` commit chunks, cần checkpoint |
-| G | MongoDB Order + outbox cùng transaction; projectors theo at-least-once/idempotency |
-| H | `allOf` chỉ đợi futures; cần saga/outbox/projection contract, không có rollback 4 stores |
-| I | Frontier không vượt qua item thiếu; lưu sparse outcomes cho phần sau |
-| J | Test ở sandbox với data isolation, verify DB state sau error; không phá production |
-| K | Validate/auth mỗi row trước khi gửi; policy partial vs reject-all do business contract quyết định, không để unauthorized record được thực thi |
-| L | Exact detail đọc owner; read models eventual và có lag/version contract |
+| A | Unordered bulk for independent operations; report and classify 2 failures, do not fake a rollback |
+| B | Single-document conditional update; event/order receipt prevents duplicate retry effects |
+| C | Pipeline is not atomic; `MULTI` does not roll back runtime errors; Lua pre-validates before writes yet also does not auto-undo errors |
+| D | `LOGGED BATCH` uses batchlog, is not a cross-partition throughput hack, and does not provide SQL isolation |
+| E | Counter increments are not idempotent; deduplicate events or use a source aggregate |
+| F | `UNWIND` in 1 tx is all-or-nothing per tx; `CALL IN TRANSACTIONS` commits chunks and needs checkpoints |
+| G | MongoDB Order + outbox in the same transaction; projectors follow at-least-once/idempotency |
+| H | `allOf` only awaits futures; need saga/outbox/projection contract, no 4-store rollback |
+| I | Frontier must not pass missing item; store sparse outcomes for later items |
+| J | Test in sandbox with data isolation, verify DB state after errors; do not disrupt production |
+| K | Validate/authorize every row before sending; partial vs reject-all policy is set by business contract, never execute unauthorized records |
+| L | Exact detail reads owner; read models are eventual with a lag/version contract |
 
-### 30.1. Một bảng chọn công cụ nhanh
+### 30.1. Quick Tool Selection Table
 
-| Mong muốn | Dùng gì | Không dùng gì thay thế |
+| Goal | Use | Do not substitute with |
 |---|---|---|
-| Ít RTT với 100 Redis SET độc lập | Redis pipeline | `MULTI` chỉ vì chữ batch |
-| Redis check-and-update nhiều keys cùng slot | Lua hoặc WATCH/MULTI đúng scope | Pipeline thường |
-| MongoDB insert nhiều products độc lập | `bulkWrite` với per-item outcomes | Transaction khổng lồ nếu không có invariant |
-| MongoDB Order và outbox cùng commit | Multi-document transaction | Hai requests riêng |
-| Cassandra mutations cùng partition | Batch/statement phù hợp partition, kiểm tra semantics | Multi-partition batch để tăng throughput |
-| Cassandra conditional create | LWT `IF NOT EXISTS` | Unlogged batch như CAS |
-| Neo4j graph invariant nhỏ | Một `executeWrite` transaction | `CALL IN TRANSACTIONS` chia chunk |
-| Neo4j backfill lớn phục hồi được | Chunk transactions + checkpoints | Một transaction vô hạn |
-| Nhiều stores cùng nghiệp vụ | Source owner + outbox/saga/reconciliation | `CompletableFuture.allOf` như transaction |
+| Low RTT for 100 independent Redis `SET`s | Redis pipeline | `MULTI` just because of the word batch |
+| Redis check-and-update across keys in same slot | Lua or `WATCH/MULTI` in proper scope | Plain pipeline |
+| MongoDB insert many independent products | `bulkWrite` with per-item outcomes | Giant transaction when no cross-doc invariant exists |
+| MongoDB Order and outbox commit together | Multi-document transaction | Two separate requests |
+| Cassandra mutations in same partition | Partition-appropriate batch/statements, check semantics | Multi-partition batch to boost throughput |
+| Cassandra conditional create | LWT `IF NOT EXISTS` | Unlogged batch as CAS |
+| Small Neo4j graph invariant | Single `executeWrite` transaction | Chunked `CALL IN TRANSACTIONS` |
+| Large resumable Neo4j backfill | Chunk transactions + checkpoints | One unbounded transaction |
+| Multiple stores in one business flow | Source owner + outbox/saga/reconciliation | `CompletableFuture.allOf` as a transaction |
 
-### 30.2. Ba câu hỏi trong code review
+### 30.2. Three Code Review Questions
 
-1. **Scope:** tính nguyên tử đang cần tới đâu và datastore có bảo đảm đúng scope đó không?
-2. **Failure:** khi phần tử thứ k lỗi hoặc ACK mất, chúng ta biết những phần nào đã được áp dụng chưa?
-3. **Replay:** nếu cả batch hoặc một operation được chạy lại, business state có còn đúng không?
+1. **Scope:** What atomicity scope is required and does the datastore guarantee that exact scope?
+2. **Failure:** When the *k*-th item fails or an ACK is lost, do we know which items were applied?
+3. **Replay:** If the whole batch or a single operation runs again, does the business state remain valid?
 
-Nếu không trả lời được, giảm batch size không phải cách sửa correctness; phải sửa hợp đồng ghi/identity/checkpoint trước.
+If these cannot be answered, shrinking the batch size will not fix correctness; fix the write/identity/checkpoint contract first.
 
-## 31. Checklist production cho thao tác hàng loạt
+## 31. Production Checklist for Batch Operations
 
-1. **Business scope:** đã chỉ ra rõ từng invariant và đơn vị atomic nhỏ nhất cần thiết?
-2. **Ownership:** biết store nào là nguồn có thẩm quyền cho từng entity?
-3. **Batch purpose:** gom vì throughput/RTT hay cần commit all-or-nothing?
-4. **API semantics:** đã kiểm tra `bulkWrite`, pipeline, BATCH, transaction đúng tài liệu và version đang triển khai?
-5. **Atomic boundary:** biết transaction bắt đầu/kết thúc ở đâu và cái gì không nằm trong nó?
-6. **Isolation:** biết readers có thể thấy trạng thái trung gian trong từng partition/document/chunk không?
-7. **Ordering:** các operations phụ thuộc nhau có bị sắp lại bởi unordered/parallel execution?
-8. **Stable identity:** mỗi operation có `operationId`/eventId và business key ổn định qua retry?
-9. **Source version:** có guard ngăn event cũ ghi đè trạng thái mới?
-10. **Payload conflict:** cùng ID nhưng payload khác được phân biệt với already-applied?
-11. **Partial success:** API/worker trả/stored per-item outcome thay vì một boolean chung?
-12. **Unknown outcome:** timeout sau write được đưa vào đối soát, không tự coi rollback?
-13. **MongoDB bulk:** ordered/unordered được dùng đúng; partial error indexes/confirmations được xử lý?
-14. **MongoDB document:** invariant trong một document có server-side condition và atomic update khi phù hợp?
-15. **MongoDB transaction:** Order/outbox cùng session transaction, callback không có external side effect?
-16. **Redis pipeline:** replies được consume và lỗi từng command được kiểm tra?
-17. **Redis MULTI:** hiểu runtime error không rollback các commands đã áp dụng?
-18. **Redis Lua:** validate trước writes; keys cùng slot khi ở Redis Cluster; script bounded CPU?
-19. **Redis receipts:** TTL/retention phù hợp replay window; không xóa dấu vết quá sớm?
-20. **Cassandra BATCH:** hiểu logged/unlogged/counter, partition scope và coordinator overhead?
-21. **Cassandra LWT:** dùng `IF` khi cần CAS, xử lý `wasApplied=false` đúng?
-22. **Cassandra counter:** không blind retry increments sau unknown outcome?
-23. **Neo4j transaction:** `UNWIND` trong managed tx và `CALL IN TRANSACTIONS` theo chunks có ranh giới khác nhau?
-24. **Neo4j identity:** unique constraints, stable node/relationship keys và sourceVersion guard?
-25. **Neo4j managed retry:** callback không charge tiền/gửi email/ghi Redis?
-26. **DynamoDB:** `BatchWriteItem` unprocessed items được retry riêng, không nhầm với TransactWriteItems?
-27. **Cross-store:** nguồn + outbox/CDC/broker/projectors hoặc saga được thiết kế rõ?
-28. **ACK policy:** chỉ ACK event khi hiệu ứng đã confirmed/already-applied an toàn theo contract?
-29. **Checkpoint:** có contiguous frontier và sparse outcome ledger cho parallel/unordered execution?
-30. **Restart:** job có thể resume mà không bỏ item chưa confirmed hoặc nhân side effect?
-31. **Input snapshot:** phân trang/cursor/watermark đủ ổn định khi backfill?
-32. **Size limits:** max items, bytes, duration, in-flight cho từng store?
-33. **Backpressure:** client/reactive pipeline không phát vô hạn operations vào DB?
-34. **Timeout/retries:** overall deadline, bounded backoff/jitter và driver retry budget đã được tính?
-35. **Errors:** transient, validation, auth, conflict, partial success và unknown outcome không bị gộp?
-36. **Security:** tenant authorization được kiểm tra trước khi gửi batch; parameterized queries, PII redaction?
-37. **Observability:** đo logical ops, attempts, confirmed effects, quarantine, retry, lag và p99?
-38. **Integration tests:** test thực tế partial success, transaction rollback, timeout after commit, retry, crash giữa checkpoint?
-39. **Reconciliation:** có đường xác minh canonical key/version/checksum sau thất bại?
-40. **Rollback/repair:** có kế hoạch khôi phục an toàn mà không xóa dữ liệu mới hoặc tái phát event cũ?
+1. **Business scope:** Are every invariant and the smallest required atomic unit explicitly identified?
+2. **Ownership:** Is the authoritative source store known for each entity?
+3. **Batch purpose:** Are operations grouped for throughput/RTT, or do they require all-or-nothing commit?
+4. **API semantics:** Have `bulkWrite`, pipelines, `BATCH`, and transactions been verified against docs for the deployed version?
+5. **Atomic boundary:** Do you know where the transaction starts/ends and what lies outside it?
+6. **Isolation:** Do you know whether readers can observe intermediate states across partitions/documents/chunks?
+7. **Ordering:** Could dependent operations be reordered by unordered/parallel execution?
+8. **Stable identity:** Does each operation have an `operationId`/`eventId` and business key stable across retries?
+9. **Source version:** Is there a guard preventing stale events from overwriting newer state?
+10. **Payload conflict:** Is same-ID-different-payload distinguished from already-applied?
+11. **Partial success:** Does the API/worker return/persist per-item outcomes instead of a single boolean?
+12. **Unknown outcome:** Are post-write timeouts routed to reconciliation rather than assumed rolled back?
+13. **MongoDB bulk:** Are ordered/unordered chosen properly and partial error indexes/confirmations handled?
+14. **MongoDB document:** Do single-document invariants use server-side conditions and atomic updates where appropriate?
+15. **MongoDB transaction:** Are Order/outbox in the same session transaction, with no external side effects in the callback?
+16. **Redis pipeline:** Are replies consumed and per-command errors inspected?
+17. **Redis `MULTI`:** Is it understood that runtime errors do not roll back already-applied commands?
+18. **Redis Lua:** Are preconditions validated before writes, keys placed in the same slot on Redis Cluster, and script CPU bounded?
+19. **Redis receipts:** Do TTL/retention match the replay window so traces are not deleted too early?
+20. **Cassandra `BATCH`:** Are logged/unlogged/counter modes, partition scope, and coordinator overhead understood?
+21. **Cassandra LWT:** Is `IF` used when CAS is needed, and `wasApplied=false` handled properly?
+22. **Cassandra counter:** Are blind retries of increments avoided after unknown outcomes?
+23. **Neo4j transaction:** Are the different boundaries of `UNWIND` in managed tx vs. chunked `CALL IN TRANSACTIONS` understood?
+24. **Neo4j identity:** Are unique constraints, stable node/relationship keys, and `sourceVersion` guards in place?
+25. **Neo4j managed retry:** Does the callback avoid charging money/sending email/writing to Redis?
+26. **DynamoDB:** Are `BatchWriteItem` unprocessed items retried selectively and not confused with `TransactWriteItems`?
+27. **Cross-store:** Is source + outbox/CDC/broker/projectors or saga explicitly designed?
+28. **ACK policy:** Are events ACKed only after effects are safely confirmed/already-applied per contract?
+29. **Checkpoint:** Are a contiguous frontier and sparse outcome ledger used for parallel/unordered execution?
+30. **Restart:** Can the job resume without skipping unconfirmed items or duplicating side effects?
+31. **Input snapshot:** Is pagination/cursor/watermark stable enough during backfill?
+32. **Size limits:** Are max items, bytes, duration, and in-flight limits configured per store?
+33. **Backpressure:** Does the client/reactive pipeline avoid flooding the DB with unbounded operations?
+34. **Timeout/retries:** Have overall deadline, bounded backoff/jitter, and driver retry budgets been accounted for?
+35. **Errors:** Are transient, validation, auth, conflict, partial success, and unknown outcomes kept distinct?
+36. **Security:** Is tenant authorization checked before sending batches, using parameterized queries and PII redaction?
+37. **Observability:** Are logical ops, attempts, confirmed effects, quarantine, retries, lag, and p99 measured?
+38. **Integration tests:** Are partial success, transaction rollback, timeout after commit, retries, and mid-checkpoint crashes actually tested?
+39. **Reconciliation:** Is there a path to verify canonical key/version/checksum after failure?
+40. **Rollback/repair:** Is there a safe recovery plan that avoids deleting new data or replaying stale events?
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-**“Nhiều thao tác trong một batch” và “một thay đổi nguyên tử” là hai khái niệm khác nhau.** Batch/pipeline thường tối ưu chi phí vận chuyển hoặc thực thi; atomic operation/transaction xác định một **phạm vi all-or-nothing**. Một call Java có thể chứa nhiều operations độc lập; ngược lại một invariant có thể được bảo vệ bằng **một lệnh atomic duy nhất trên một aggregate**.
+**"Multiple operations in a batch" and "an atomic change" are two distinct concepts.** Batching/pipelining typically optimizes transport or execution cost; an atomic operation/transaction defines an **all-or-nothing scope**. A single Java call can hold many independent operations; conversely, an invariant can be protected by **one single atomic command on an aggregate**.
 
-Với **MongoDB**, `bulkWrite` có thể thành công một phần; single-document update có thể atomic và multi-document transaction mới có phạm vi commit/rollback phù hợp. Với **Redis**, pipeline không phải transaction; `MULTI/EXEC` chống interleaving nhưng không rollback runtime errors; Lua atomic theo execution nhưng cũng không tự undo lỗi sau mutation. Với **Cassandra**, `LOGGED BATCH` có batchlog recovery chứ không phải SQL isolation xuyên partitions, còn `UNLOGGED` và `COUNTER` có các giới hạn riêng. Với **Neo4j**, `UNWIND` trong một transaction có phạm vi rollback chung, còn `CALL { ... } IN TRANSACTIONS` commit từng chunk.
+With **MongoDB**, `bulkWrite` can partially succeed; single-document updates can be atomic, while multi-document transactions provide the appropriate commit/rollback scope. With **Redis**, pipelining is not a transaction; `MULTI/EXEC` prevents interleaving but does not roll back runtime errors; Lua is atomic per execution yet also does not undo errors after a mutation. With **Cassandra**, `LOGGED BATCH` provides batchlog recovery rather than cross-partition SQL isolation, while `UNLOGGED` and `COUNTER` have their own limits. With **Neo4j**, `UNWIND` in one transaction shares a rollback scope, whereas `CALL { ... } IN TRANSACTIONS` commits per chunk.
 
-Khi dữ liệu trải qua **MongoDB, Redis, Cassandra và Neo4j**, không có một lệnh batch chung cho tất cả cùng commit. Hãy xác định **source owner**, ghi **outbox** trong transaction nguồn, xử lý downstream bằng **at-least-once + idempotent effects**, giữ **operation IDs, source versions, checkpoint và reconciliation**.
+When data spans **MongoDB, Redis, Cassandra, and Neo4j**, there is no single batch command that commits them all together. Identify the **source owner**, write an **outbox** in the source transaction, process downstream via **at-least-once + idempotent effects**, and maintain **operation IDs, source versions, checkpoints, and reconciliation**.
 
-Một batch worker đáng tin phải trả lời được ba câu: **phạm vi nguyên tử thực sự nằm ở đâu, những item nào đã commit khi gặp lỗi, và sẽ làm gì nếu một operation được thực hiện lại?** Đó là nền tảng để tăng throughput mà không đánh đổi tính đúng.
+A reliable batch worker must answer three questions: **where does the true atomic boundary lie, which items committed when an error occurred, and what happens if an operation executes again?** That is the foundation for increasing throughput without sacrificing correctness.
 
-### Tài liệu chính thức để đối chiếu phiên bản
+### Official References for Version Verification
 
 - [MongoDB Java Sync Driver — Bulk Write Operations](https://www.mongodb.com/docs/drivers/java/sync/current/crud/bulk/)
 - [MongoDB Manual — Atomicity and Transactions](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/)

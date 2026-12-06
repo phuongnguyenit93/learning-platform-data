@@ -1,80 +1,80 @@
-# Kiểm thử Mapper bằng cơ sở dữ liệu thật trong môi trường cô lập
+# Testing Mappers with a Real Database in an Isolated Environment
 
-Một mapper MyBatis có thể biên dịch bình thường nhưng lỗi khi chạy vì XML chưa được nạp, tên tham số không khớp, SQL sai dialect hoặc `resultMap` ánh xạ không đúng kiểu. Mock mapper không thực thi những thành phần này, nên không phát hiện được các lỗi nằm ở ranh giới Java, MyBatis, JDBC và database.
+A MyBatis mapper can compile cleanly yet fail at runtime because its XML was not loaded, parameter names do not match, the SQL uses the wrong dialect, or `resultMap` maps to incompatible types. Mock mappers do not execute these components, so they cannot catch bugs at the boundary between Java, MyBatis, JDBC, and the database.
 
-Kiểm thử mapper bằng cơ sở dữ liệu thật đưa toàn bộ ranh giới đó vào phạm vi kiểm chứng. “Thật” nghĩa là dùng hệ quản trị phù hợp với môi trường mục tiêu; “cô lập” nghĩa là dữ liệu và vòng đời database do kiểm thử kiểm soát, không phụ thuộc dữ liệu dùng chung và không có khả năng sửa nhầm database vận hành.
+Testing mappers with a real database brings that entire boundary under verification. "Real" means using a database management system matching the target environment; "isolated" means the test controls data and database lifecycle, does not depend on shared data, and cannot accidentally modify an operational database.
 
-## 1. Những gì bài kiểm thử cần thực sự chạy
-
-```text
-Phương thức mapper thật
-          |
-          v
-MyBatis configuration + XML/annotation thật
-          |
-          v
-Binding tham số + TypeHandler + resultMap
-          |
-          v
-JDBC driver thật
-          |
-          v
-Database kiểm thử được tạo có kiểm soát
-```
-
-Không thay mapper hoặc `SqlSession` bằng mock trong bài kiểm thử muốn xác nhận SQL. Có thể mock các thành phần khác ở bài kiểm thử service, nhưng đó là một phạm vi khác.
-
-| Phạm vi | Có thể xác nhận |
-|---|---|
-| Unit test service với mock mapper | Quy tắc điều phối, phản ứng theo kết quả mapper |
-| Kiểm tra `BoundSql` | SQL động và parameter mapping được tạo theo đầu vào |
-| Integration test mapper | SQL, binding, result mapping, constraint và giao dịch với database |
-| Kiểm thử API | Serialization, validation, quyền và luồng từ bên ngoài |
-
-Không có một lớp kiểm thử duy nhất thay thế tất cả các lớp còn lại.
-
-## 2. Chọn database theo đặc tính cần kiểm chứng
-
-Nếu ứng dụng chạy PostgreSQL, kiểm thử với một PostgreSQL cô lập giúp phát hiện những vấn đề mà một database khác có thể không phản ánh đúng:
-
-- Cú pháp SQL và hàm đặc thù.
-- Identity, sequence và generated key.
-- JSON, array, enum hoặc kiểu dữ liệu riêng.
-- `NULL`, constraint và cách transaction chuyển trạng thái khi lỗi.
-- Timezone, collation và phép so sánh.
-- Khóa, isolation và hành vi đồng thời.
-
-Database nhúng có thể phù hợp với một số kiểm thử nhanh, nhưng chế độ tương thích không làm nó trở thành bản thay thế đầy đủ của hệ quản trị mục tiêu.
-
-Cố định phiên bản image hoặc phiên bản database theo chính sách của dự án. Không phụ thuộc vào một tag trôi nổi như `latest` rồi kỳ vọng kết quả ổn định giữa các lần chạy. Driver JDBC và các extension cần thiết cũng phải được quản lý phiên bản tương ứng.
-
-## 3. Các cách tạo môi trường cô lập
-
-| Cách tổ chức | Đặc điểm cần kiểm soát |
-|---|---|
-| Container tạo theo suite hoặc class | Vòng đời rõ, schema tái tạo, dữ liệu riêng |
-| Database tạm trên một dịch vụ kiểm thử | Tên và credential riêng, quyền và dọn dẹp rõ |
-| Service database riêng của một job CI | Job không dùng chung dữ liệu với job khác |
-| Schema riêng cho từng nhóm kiểm thử | Cấu hình schema, quyền và connection pool phải nhất quán |
-
-Testcontainers là một lựa chọn để quản lý container từ kiểm thử. CI service hoặc công cụ hạ tầng khác cũng có thể cung cấp database tương đương. Mẫu kiểm thử mapper không bắt buộc phụ thuộc một thư viện quản lý container cụ thể.
-
-Dù dùng cách nào, fixture cần cung cấp:
+## 1. What the test actually needs to run
 
 ```text
-DataSource dành riêng cho kiểm thử
-+ schema đúng phiên bản
-+ dữ liệu do kiểm thử tạo
-+ cơ chế đóng pool và hủy tài nguyên khi hoàn tất
+Real mapper method
+          |
+          v
+Real MyBatis configuration + XML/annotations
+          |
+          v
+Parameter binding + TypeHandler + resultMap
+          |
+          v
+Real JDBC driver
+          |
+          v
+Controlled test database
 ```
 
-Không suy ra an toàn chỉ vì tên biến có chữ `TEST`. Nguồn URL và credential phải đến từ hạ tầng kiểm thử đã biết, không sao chép cấu hình triển khai vào một bài kiểm thử có quyền dọn dữ liệu.
+Do not replace the mapper or `SqlSession` with a mock in a test meant to verify SQL. You can mock other components in service tests, but that is a different scope.
 
-## 4. Dựng schema có thể tái tạo
+| Scope | What it can verify |
+|---|---|
+| Service unit test with mock mapper | Orchestration rules, reactions to mapper results |
+| `BoundSql` inspection | Dynamic SQL and parameter mappings generated for inputs |
+| Mapper integration test | SQL, binding, result mapping, constraints, and transactions with the database |
+| API test | Serialization, validation, authorization, and external flows |
 
-Trong dự án thực tế, ưu tiên chạy migration mà ứng dụng sử dụng. Nếu kiểm thử tự duy trì một bản schema khác, hai phía có thể lệch mà không ai nhận ra.
+No single test layer replaces all the others.
 
-Bài này dùng một bảng PostgreSQL nhỏ để minh họa:
+## 2. Choose the database according to the characteristics to verify
+
+If the application runs on PostgreSQL, testing against an isolated PostgreSQL instance catches issues that another database may not accurately reflect:
+
+- Dialect-specific SQL syntax and functions.
+- Identity, sequences, and generated keys.
+- JSON, arrays, enums, or vendor-specific data types.
+- `NULL`, constraints, and how transactions transition state on error.
+- Timezones, collations, and comparison semantics.
+- Locking, isolation, and concurrency behavior.
+
+An embedded database can fit some fast checks, but compatibility modes do not make it a complete substitute for the target database engine.
+
+Pin the image version or database version according to project policy. Do not rely on a floating tag like `latest` and expect stable results across runs. The JDBC driver and required extensions must be version-managed accordingly.
+
+## 3. Ways to create an isolated environment
+
+| Organization approach | Characteristics to control |
+|---|---|
+| Container created per suite or class | Clear lifecycle, recreated schema, dedicated data |
+| Ephemeral database on a test service | Dedicated name and credentials, clear permissions and cleanup |
+| Dedicated database service for a CI job | Job does not share data with other jobs |
+| Dedicated schema per test group | Schema config, permissions, and connection pool must be consistent |
+
+Testcontainers is one option for managing containers from tests. A CI service or other infrastructure tooling can also provide an equivalent database. The mapper test pattern does not require depending on a specific container-management library.
+
+Regardless of the approach, the fixture needs to provide:
+
+```text
+Dedicated DataSource for testing
++ correctly versioned schema
++ test-created data
++ mechanism to close the pool and destroy resources upon completion
+```
+
+Do not assume safety just because a variable name contains `TEST`. The URL and credentials must come from known test infrastructure; never copy deployment configuration into a test that has permission to wipe data.
+
+## 4. Build a reproducible schema
+
+In a real project, prefer running the migrations that the application uses. If tests maintain a separate schema definition, the two sides can drift without anyone noticing.
+
+This article uses a small PostgreSQL table for illustration:
 
 ```sql
 CREATE TABLE inventory_item (
@@ -88,19 +88,19 @@ CREATE TABLE inventory_item (
 );
 ```
 
-Bảng cho phép kiểm tra:
+This table lets you verify:
 
-- Generated key ở cột `id`.
-- Giá trị `NULL` ở `note`.
-- Constraint số lượng không âm.
-- Unique theo tenant và SKU.
-- Version phục vụ cập nhật có điều kiện.
+- Generated keys on the `id` column.
+- `NULL` values on `note`.
+- Non-negative quantity constraint.
+- Uniqueness per tenant and SKU.
+- Version for conditional updates.
 
-Đây là schema dành cho ví dụ. Khi áp dụng vào hệ thống, không tự bỏ qua migration chỉ để tạo bảng tối giản thuận tiện hơn với test.
+This is an example schema. When applying this to a real system, do not bypass migrations just to create a minimal table that is more convenient for tests.
 
-## 5. Model và mapper cần kiểm thử
+## 5. Model and mapper under test
 
-Một JavaBean kết quả:
+A result JavaBean:
 
 ```java
 package com.example.inventory.persistence;
@@ -158,7 +158,7 @@ public interface InventoryItemMapper {
 }
 ```
 
-## 6. Dùng chính XML và `resultMap` cần kiểm chứng
+## 6. Use the actual XML and `resultMap` to verify
 
 Resource `mappers/InventoryItemMapper.xml`:
 
@@ -215,13 +215,13 @@ Resource `mappers/InventoryItemMapper.xml`:
 </mapper>
 ```
 
-Insert bỏ cột `version` để database áp dụng default. `keyProperty="item.id"` khớp với tên gốc `@Param("item")`.
+The insert omits the `version` column so the database applies the default. `keyProperty="item.id"` matches the root name `@Param("item")`.
 
-Không tạo một XML khác chỉ dành cho test với SQL đã đơn giản hóa, rồi coi kết quả đó chứng minh mapper trong ứng dụng đúng. Nếu test bổ sung cấu hình riêng, cần giữ phần SQL, result map, handler và plugin liên quan giống phạm vi cần kiểm chứng.
+Do not create a separate test-only XML file with simplified SQL and treat its pass as proof that the application mapper is correct. If tests add dedicated configuration, keep the relevant SQL, result maps, handlers, and plugins identical to the scope being verified.
 
-## 7. Tạo `SqlSessionFactory` thật từ datasource kiểm thử
+## 7. Build a real `SqlSessionFactory` from the test datasource
 
-Đoạn hỗ trợ sau không phụ thuộc cách datasource được cấp bởi container hay CI:
+The following helper does not depend on how the datasource is provisioned by a container or CI:
 
 ```java
 import java.io.IOException;
@@ -262,13 +262,13 @@ static SqlSessionFactory buildFactory(DataSource testDataSource)
 }
 ```
 
-Với namespace đúng interface, quá trình nạp mapper XML liên kết mapper tương ứng theo cơ chế của MyBatis. Fixture phải bảo đảm resource có mặt trên classpath.
+With the namespace matching the interface, loading the mapper XML binds the corresponding mapper according to MyBatis's mechanism. The fixture must ensure the resource is present on the classpath.
 
-Ví dụ dùng transaction JDBC để thấy rõ `commit` và `rollback`. Trong kiểm thử tích hợp Spring Boot, nên dùng cấu hình MyBatis-Spring và transaction manager của ứng dụng khi muốn kiểm chứng chính tích hợp đó, thay vì tạo thêm một datasource độc lập rồi tưởng đã kiểm tra cấu hình Spring.
+The example uses JDBC transactions so `commit` and `rollback` are explicit. In Spring Boot integration tests, use the application's MyBatis-Spring configuration and transaction manager when you want to verify that integration, rather than building an independent datasource and assuming you tested the Spring configuration.
 
-## 8. Fixture dữ liệu nên nhỏ và được tạo bởi bài kiểm thử
+## 8. Data fixtures should be small and created by the test
 
-Một hàm tạo dữ liệu giả:
+A fixture helper function:
 
 ```java
 static InventoryItemRow newItem(long tenantId, String sku) {
@@ -281,15 +281,15 @@ static InventoryItemRow newItem(long tenantId, String sku) {
 }
 ```
 
-Dùng SKU riêng cho từng test, chẳng hạn ghép một UUID, để không phụ thuộc thứ tự chạy. Không dựa vào việc ID đầu tiên luôn bằng 1; sequence có thể tăng dù transaction sau đó rollback.
+Use a unique SKU per test, such as appending a UUID, to avoid execution-order dependencies. Do not rely on the first ID always being 1; a sequence can advance even if a transaction later rolls back.
 
-Nếu mỗi test có database riêng, việc hủy database là cách dọn tổng thể. Nếu nhiều test dùng cùng một database của suite, cần chiến lược reset hoặc dữ liệu có namespace riêng và không gây xung đột.
+If each test has its own database, destroying the database is a clean overall teardown. If multiple tests share a suite database, you need a reset strategy or namespaced data that does not collide.
 
-Không chạy `TRUNCATE` hoặc xóa schema trên một datasource không được fixture xác nhận là tài nguyên do kiểm thử sở hữu.
+Never run `TRUNCATE` or drop schemas on a datasource that the fixture has not verified is owned by the test.
 
-## 9. Kiểm thử insert rồi đọc lại qua session mới
+## 9. Test insert followed by a read in a new session
 
-Giả sử fixture đã dựng schema và cung cấp field `factory` từ phần trên. Ví dụ dùng JUnit 5:
+Assume the fixture has built the schema and provides the `factory` field from above. Example using JUnit 5:
 
 ```java
 @Test
@@ -324,19 +324,19 @@ void insertThenReadInAnotherSession() {
 }
 ```
 
-`SqlSession` thuộc `org.apache.ibatis.session`; `UUID` thuộc `java.util`; `@Test` và các assertion thuộc JUnit 5.
+`SqlSession` is in `org.apache.ibatis.session`; `UUID` is in `java.util`; `@Test` and assertions are from JUnit 5.
 
-Bài kiểm thử này xác nhận cùng lúc những điều có ý nghĩa:
+This test verifies several meaningful behaviors at once:
 
-- Insert được thực thi và trả row count phù hợp.
-- Generated key điền vào đúng property.
-- Commit làm dữ liệu có thể được đọc trong session khác.
-- `resultMap` điền đầy đủ các field.
-- Binding `NULL` và default version hoạt động.
+- Insert executes and returns the expected row count.
+- Generated key populates the right property.
+- Commit makes the data readable in another session.
+- `resultMap` populates all fields.
+- `NULL` binding and default version work.
 
-Session mới giúp tránh việc một kết quả trong cache cục bộ làm bằng chứng đọc lại trở nên không rõ. Nếu cấu hình mapper có cache cấp hai, còn cần kiểm soát nó để xác nhận lần đọc thực sự tới database theo mục tiêu của test.
+Using a new session prevents a local-cache result from clouding the read-back evidence. If the mapper configures a second-level cache, you also need to control it so the read genuinely hits the database as intended by the test.
 
-## 10. Kiểm thử rollback bằng một lần đọc độc lập
+## 10. Test rollback with an independent read
 
 ```java
 @Test
@@ -365,21 +365,21 @@ void rollbackMustLeaveNoInsertedRow() {
 }
 ```
 
-ID vẫn có thể nằm trên object Java sau rollback. Điều đó không có nghĩa bản ghi còn tồn tại; generated key và trạng thái transaction là hai vấn đề khác nhau.
+The ID may still remain on the Java object after rollback. That does not mean the row still exists; generated keys and transaction state are two separate things.
 
-Không assert rằng sequence quay lại giá trị cũ sau rollback. Thứ cần kiểm chứng ở đây là dữ liệu không được lưu, không phải việc tái sử dụng số định danh.
+Do not assert that the sequence reverts to its previous value after rollback. What needs verification here is that the data was not persisted, not identifier reuse.
 
-## 11. Kiểm thử phạm vi tenant và điều kiện version
+## 11. Test tenant scope and version conditions
 
-Với một item đã được fixture insert và commit, cần kiểm tra:
+With an item inserted and committed by the fixture, verify:
 
 ```text
-Sai tenant + đúng ID + đúng version -> không cập nhật
-Đúng tenant + đúng ID + sai version -> không cập nhật
-Đúng tenant + đúng ID + đúng version -> cập nhật một dòng
+Wrong tenant + right ID + right version -> no update
+Right tenant + right ID + wrong version -> no update
+Right tenant + right ID + right version -> updates one row
 ```
 
-Ví dụ phần kiểm chứng chính:
+Example of the core verification:
 
 ```java
 try (SqlSession session = factory.openSession(false)) {
@@ -403,13 +403,13 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-Sau đó đọc từ session mới và assert `quantity = 9`, `version = 1`. Đồng thời xác nhận dữ liệu khác tenant hoặc khác ID không thay đổi.
+Then read from a new session and assert `quantity = 9`, `version = 1`. Also verify that rows belonging to another tenant or having another ID remain unchanged.
 
-Row count cần được hiểu theo database và cấu hình driver thực tế. Ví dụ này luôn tăng version ở thao tác thành công, giúp phân biệt với một update chỉ gán lại cùng giá trị. Không lấy một giả định từ database khác thay cho kiểm chứng trên môi trường mục tiêu.
+Row counts must be interpreted according to the actual database and driver configuration. This example always increments version on a successful operation, helping distinguish it from an update that merely assigns the same value. Do not take an assumption from another database as a substitute for testing on the target environment.
 
-## 12. Kiểm thử constraint bằng lỗi thật
+## 12. Test constraints with real failures
 
-Với unique `(tenant_id, sku)`, có thể kiểm tra hai bản ghi cùng tenant và SKU bị từ chối:
+With unique `(tenant_id, sku)`, you can verify that two rows with the same tenant and SKU are rejected:
 
 ```java
 @Test
@@ -432,122 +432,122 @@ void duplicateSkuInSameTenantMustFail() {
 }
 ```
 
-`PersistenceException` thuộc `org.apache.ibatis.exceptions` trong cách dùng MyBatis trực tiếp. Khi đi qua MyBatis-Spring, exception có thể được dịch sang nhóm exception truy cập dữ liệu của Spring; kiểm thử phải theo đúng ranh giới đang dùng.
+`PersistenceException` is in `org.apache.ibatis.exceptions` when using MyBatis directly. When going through MyBatis-Spring, exceptions may be translated into Spring's data-access exception hierarchy; tests must match the actual boundary in use.
 
-Trong PostgreSQL, một lỗi statement có thể làm transaction hiện tại không tiếp tục nhận các lệnh bình thường cho đến khi được xử lý bằng rollback phù hợp. Không cố đọc tiếp trong chính transaction đã lỗi rồi nhầm lỗi đó với lỗi mapping.
+In PostgreSQL, a statement error can put the current transaction into an aborted state where it rejects further normal commands until rolled back properly. Do not attempt to read further inside an already failed transaction and mistake that error for a mapping error.
 
-Ngoài duplicate, nên kiểm tra constraint quantity không âm và trường bắt buộc nếu chúng thuộc hợp đồng mapper cần bảo vệ.
+Beyond duplicates, test non-negative quantity constraints and required fields if they belong to the mapper contract you need to protect.
 
-## 13. Kiểm thử SQL động phải chạy các nhánh có ý nghĩa
+## 13. Dynamic SQL tests must exercise meaningful branches
 
-Nếu mapper có `<if>`, `<choose>`, `<foreach>` hoặc SQL provider, một lời gọi thành công chưa phủ được các đường tạo SQL.
+If a mapper uses `<if>`, `<choose>`, `<foreach>`, or SQL providers, a single successful call does not cover all SQL-generation paths.
 
-| Nhóm đầu vào | Điều cần kiểm chứng |
+| Input group | What to verify |
 |---|---|
-| Điều kiện tùy chọn vắng mặt | SQL vẫn hợp lệ và không mở rộng phạm vi ngoài hợp đồng |
-| Điều kiện xuất hiện | Đúng property và binding |
-| Collection một phần tử | Đúng dấu ngoặc và placeholder |
-| Collection nhiều phần tử | Đúng separator và mapping |
-| Collection rỗng/null | Từ chối hoặc không tác động theo thiết kế |
-| Ký tự đặc biệt trong giá trị | Không thay đổi cấu trúc SQL |
-| Patch một field | Không ghi đè các field khác |
-| Nhánh sort khác nhau | Kết quả có thứ tự đúng và ổn định theo hợp đồng |
+| Optional condition absent | SQL remains valid and does not widen scope outside the contract |
+| Condition present | Correct property and binding |
+| Single-element collection | Proper parentheses and placeholder |
+| Multi-element collection | Proper separator and mapping |
+| Empty/null collection | Rejected or no-op according to design |
+| Special characters in values | Do not alter SQL structure |
+| Single-field patch | Does not overwrite other fields |
+| Different sort branches | Results have correct and deterministic ordering per contract |
 
-Có thể dùng kiểm tra `BoundSql` cho cấu trúc, sau đó chọn các ca database chứng minh hành vi. Không cần tạo test chỉ so sánh toàn bộ khoảng trắng của XML với một chuỗi giống hệt nếu điều đó không bảo vệ ngữ nghĩa quan trọng.
+You can use `BoundSql` checks for structure, then pick database cases to prove behavior. There is no need to write tests that compare every whitespace character of the XML against an exact string if that does not protect important semantics.
 
-## 14. Transaction của framework kiểm thử có thể che điều cần đo
+## 14. Test-framework transactions can mask what you want to measure
 
-Trong một số cấu hình Spring, test chạy trong transaction và tự rollback cuối test. Cách này thuận tiện cho cô lập dữ liệu, nhưng cần hiểu tác động:
+In some Spring configurations, tests run inside a transaction that automatically rolls back at the end of the test. This is convenient for data isolation, but understand its effects:
 
-- Có thể chưa kiểm tra hành vi commit thật.
-- Nhiều mapper trong cùng test có thể dùng cùng session/connection theo cơ chế tích hợp.
-- Session khác không nhất thiết đọc được dữ liệu chưa commit.
-- Lỗi ở flush hoặc commit có thể chưa xuất hiện tại vị trí assertion dự kiến.
+- Actual commit behavior may not be tested.
+- Multiple mappers in the same test may share the same session/connection via the integration mechanism.
+- Another session may not see uncommitted data.
+- Errors at flush or commit may not surface at the expected assertion point.
 
-Nếu mục tiêu là kiểm tra commit hoặc tương tác giữa nhiều transaction, tách test có ranh giới transaction rõ, không để một transaction bao ngoài vô tình thay đổi toàn bộ tình huống.
+If the goal is to test commit or interaction across multiple transactions, separate out tests with explicit transaction boundaries rather than letting an outer transaction inadvertently alter the entire scenario.
 
-Không tự tạo `SqlSession` độc lập trong một test Spring rồi giả định nó luôn tham gia cùng transaction với mapper được inject. Cần dùng đúng tích hợp và datasource mà ứng dụng sẽ dùng.
+Do not open an independent `SqlSession` manually inside a Spring test and assume it always participates in the same transaction as injected mappers. Use the exact integration and datasource the application will use.
 
-## 15. Cô lập dữ liệu khi chạy song song
+## 15. Isolate data during parallel execution
 
-Các lựa chọn thường gặp:
+Common options include:
 
-- Database riêng cho từng test class hoặc worker.
-- Schema riêng với cấu hình kết nối và quyền nhất quán.
-- Fixture dữ liệu theo namespace riêng, không thực hiện reset toàn cục khi test khác còn chạy.
-- Chạy tuần tự những nhóm thật sự chia sẻ cùng tài nguyên.
+- A dedicated database per test class or worker.
+- A dedicated schema with consistent connection configuration and permissions.
+- Namespaced fixture data, avoiding global resets while other tests are running.
+- Running groups sequentially when they genuinely share the same resource.
 
-Nếu một test chạy `TRUNCATE` trong lúc test khác đang đọc cùng bảng, lỗi không phản ánh mapper. Tương tự, việc một connection trong pool còn giữ schema hoặc session state của test trước có thể làm dữ liệu lẫn phạm vi.
+If one test runs `TRUNCATE` while another test is reading the same table, the failure does not reflect the mapper. Similarly, a pooled connection retaining the schema or session state from a previous test can leak data across scopes.
 
-Khi chọn schema riêng, cần bảo đảm mọi connection của pool được thiết lập và làm sạch theo cùng quy tắc. Không chỉ đổi `search_path` trên một connection khởi tạo rồi cho rằng các connection khác có cùng trạng thái.
+When using separate schemas, ensure every connection in the pool is initialized and cleaned up by the same rules. Do not change `search_path` only on one initial connection and assume other connections share that state.
 
-Cô lập còn bao gồm dữ liệu thời gian, múi giờ và thứ tự chạy. Không dựa vào một test khác để tạo bản ghi trước hoặc vào đồng hồ hệ thống nếu có thể dùng mốc thời gian cố định phù hợp.
+Isolation also covers time data, timezones, and execution order. Do not depend on another test to create rows beforehand or on the system clock when a fixed timestamp is appropriate.
 
-## 16. Giữ môi trường gần với mục tiêu ở phần quan trọng
+## 16. Keep the environment close to target in what matters
 
-Không nhất thiết sao chép toàn bộ hạ tầng vận hành. Chọn những yếu tố ảnh hưởng đến tính đúng đắn của mapper:
+You do not need to replicate all operational infrastructure. Pick the factors that affect mapper correctness:
 
-| Yếu tố | Ví dụ ảnh hưởng |
+| Factor | Example impact |
 |---|---|
-| Phiên bản database | Cú pháp và khả năng kiểu dữ liệu |
-| Driver JDBC | Generated key, binding, array, batch |
-| Migration và extension | Bảng, function, index hoặc kiểu mở rộng |
-| Timezone/collation | Thời gian, sort và so sánh chuỗi |
-| Quyền tài khoản | SQL vô tình phụ thuộc quyền quản trị |
-| Cấu hình MyBatis | Handler, lazy loading, cache, plugin |
-| Transaction manager | Commit, rollback và chia sẻ connection |
+| Database version | Syntax and data-type capabilities |
+| JDBC driver | Generated keys, binding, arrays, batching |
+| Migrations and extensions | Tables, functions, indexes, or extended types |
+| Timezone/collation | Timestamps, sorting, and string comparison |
+| Account permissions | SQL accidentally relying on admin privileges |
+| MyBatis configuration | Handlers, lazy loading, cache, plugins |
+| Transaction manager | Commit, rollback, and connection sharing |
 
-Nếu test dùng tài khoản quản trị nhưng runtime dùng tài khoản hạn chế, một mapper có thể chỉ chạy được trong test. Với phần cần xác nhận quyền, tạo role có phạm vi tương ứng.
+If tests run with an admin account while runtime uses a restricted account, a mapper might only work in tests. For scenarios that verify permissions, create a role with the matching scope.
 
-Test mapper thông thường không thay thế benchmark. Khi kiểm tra hiệu năng hoặc kế hoạch thực thi, cần dữ liệu và điều kiện có ý nghĩa riêng thay vì suy từ vài dòng fixture.
+Ordinary mapper tests do not replace benchmarks. When testing performance or execution plans, use representative data and conditions rather than extrapolating from a few fixture rows.
 
-## 17. Ma trận kiểm thử tối thiểu có thể bắt đầu
+## 17. Minimum test matrix to start with
 
-Với mapper trong bài, một bộ kiểm thử nhỏ nhưng có giá trị gồm:
+For the mapper in this article, a small but valuable test suite includes:
 
-1. Insert rồi đọc lại qua session mới sau commit.
-2. Insert rồi rollback, xác nhận không có bản ghi ở session mới.
-3. `note = null` round-trip đúng.
-4. Không đọc hoặc cập nhật bản ghi bằng tenant khác.
-5. Update đúng version tăng version; version cũ không ghi đè.
-6. Unique và check constraint được database thực thi.
-7. Resource mapper và result map thực tế được nạp.
+1. Insert and read back in a new session after commit.
+2. Insert and roll back, verifying no row exists in a new session.
+3. `note = null` round-trips properly.
+4. Cannot read or update a row from another tenant.
+5. Update with matching version increments version; stale version does not overwrite.
+6. Unique and check constraints are enforced by the database.
+7. Actual mapper resource and result map are loaded.
 
-Khi mapper có thêm SQL động, type handler, batch hoặc collection mapping, bổ sung các tình huống tương ứng. Không viết hàng loạt test chỉ để gọi từng getter/setter của model.
+When a mapper adds dynamic SQL, type handlers, batching, or collection mapping, add corresponding cases. Do not write dozens of tests just to call every getter and setter on the model.
 
-## 18. Những dấu hiệu bài kiểm thử chưa chứng minh điều mong muốn
+## 18. Signs a test does not prove what you think
 
-- Mock mapper trả đúng object nhưng không có SQL nào được chạy.
-- Test dùng XML riêng có SQL khác với ứng dụng.
-- Chỉ kiểm tra row count mà không đọc trạng thái sau ghi.
-- Đọc lại cùng một object hoặc kết quả cache rồi coi là round-trip database.
-- Test rollback nhưng không quan sát từ một ranh giới đọc độc lập.
-- Chạy database khác và suy ra mọi kiểu/dialect đều tương thích.
-- Dữ liệu dùng chung khiến kết quả phụ thuộc thứ tự chạy.
-- Test có outer transaction che mất hành vi commit đang cần kiểm tra.
-- Exception bị bắt và bỏ qua khiến test vẫn xanh.
+- A mock mapper returns the right object without running any SQL.
+- The test uses a custom XML with different SQL from the application.
+- Only row count is checked without reading post-write state.
+- Reading back the same object or cached result is treated as a database round-trip.
+- Rollback is tested without observing from an independent read boundary.
+- Running another database is taken to prove all types/dialects are compatible.
+- Shared data makes outcomes depend on execution order.
+- An outer transaction masks the commit behavior under test.
+- Exceptions are caught and ignored, leaving the test green.
 
-Khi gặp các dấu hiệu này, sửa phạm vi và fixture trước khi thêm assertion. Nhiều assertion trên một kết quả do mock tạo ra không làm bằng chứng về SQL mạnh hơn.
+When you spot these signs, fix the scope and fixture before adding assertions. More assertions on mock-produced output do not make evidence about SQL any stronger.
 
-## 19. Vòng đời kiểm thử hoàn chỉnh
+## 19. Complete test lifecycle
 
 ```text
-Cấp database cô lập
+Provision isolated database
         |
         v
-Chạy migration/schema đã xác định
+Run defined migrations/schema
         |
         v
-Tạo datasource và cấu hình MyBatis thật
+Build datasource and real MyBatis configuration
         |
         v
-Tạo fixture nhỏ, thực thi mapper
+Create small fixture, execute mapper
         |
         v
-Assert kết quả và trạng thái dữ liệu
+Assert results and data state
         |
         v
-Đóng session/pool và hủy tài nguyên do test sở hữu
+Close session/pool and destroy test-owned resources
 ```
 
-Một bài kiểm thử mapper tốt bảo vệ hợp đồng truy cập dữ liệu: tham số nào tạo ra SQL nào, bản ghi nào được đọc hoặc ghi, kiểu dữ liệu được ánh xạ ra sao và thay đổi tồn tại hay bị rollback ở ranh giới nào. Database thật trong môi trường cô lập giúp kiểm chứng trực tiếp những hợp đồng đó mà vẫn giữ dữ liệu kiểm thử có thể tái tạo và kiểm soát.
+A good mapper test protects the data-access contract: which parameters produce which SQL, which rows are read or written, how types are mapped, and at which boundary changes persist or roll back. A real database in an isolated environment lets you verify those contracts directly while keeping test data reproducible and controlled.

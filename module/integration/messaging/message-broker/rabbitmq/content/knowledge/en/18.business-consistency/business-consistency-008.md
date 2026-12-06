@@ -1,6 +1,6 @@
-# Bảo toàn thứ tự theo thực thể khi phát sự kiện từ outbox
+# Preserving Per-Entity Ordering When Publishing Events from an Outbox
 
-Hãy tưởng tượng một dịch vụ Đơn hàng phát các sự kiện theo thứ tự nghiệp vụ:
+Imagine an Order service emitting events in business sequence:
 
 ```text
 Order(order-42):
@@ -10,90 +10,90 @@ Order(order-42):
   E4 = OrderShipped           (sequence = 4)
 ```
 
-Service Billing và Shipping cần quan sát cùng một đơn hàng theo thứ tự E1 → E2 → E3 → E4; nhưng các đơn hàng khác nhau có thể tiến triển đồng thời. Một thiết kế thông dụng là lưu business state và **transactional outbox** trong cùng database transaction, sau đó chạy một relay để publish outbox events lên RabbitMQ.
+Billing and Shipping services must observe the same order in sequence E1 → E2 → E3 → E4, whereas distinct orders may advance concurrently. A standard design stores business state and a **transactional outbox** in the same database transaction, then runs a relay publishing outbox events to RabbitMQ.
 
-Tuy nhiên, nếu hai relay instances cùng đọc bảng outbox bằng `ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED`, relay A có thể giữ E1 trong khi relay B lấy E2, publish thành công E2 trước E1. Cả hai event vẫn được lưu đúng trong DB, cả hai lần publish có thể nhận publisher confirm ACK, **nhưng thứ tự quan sát ở phía subscriber đã sai**.
+Yet if two relay instances scan the outbox via `ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED`, relay A can hold E1 while relay B grabs E2 and successfully publishes E2 ahead of E1. Both events persisted properly in DB and both received publisher confirm ACKs, **yet subscribers see the events out of order**.
 
-Bài thuộc chương **Nhất quán nghiệp vụ**, module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module hướng tới xây hệ thống RabbitMQ bất đồng bộ với exchange, queue, binding và routing trong Java/Spring AMQP; thực hành publisher confirms, consumer ACK, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm. Ở đây, mục tiêu là **bảo toàn thứ tự theo cùng một thực thể/aggregate xuyên qua các bước ghi DB → lưu outbox → relay → RabbitMQ → consumer commit**, không nhầm với việc thiết lập một thứ tự toàn cục cho mọi message.
+This lesson belongs to the **Business Consistency** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. The module builds asynchronous RabbitMQ systems with exchanges, queues, bindings, and routing in Java/Spring AMQP, practicing publisher confirms, consumer ACKs, retries, dead-lettering, quorum queues, load throttling, security, and cluster operations. Here the goal is **preserving order per entity/aggregate across DB write → outbox persistence → relay → RabbitMQ → consumer commit**, without mistaking that for imposing a total global order across all messages.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa đúng **thứ tự sự kiện theo thực thể** và phân biệt thứ tự transaction commit, outbox row, publish, enqueue, delivery và business commit.
-2. Tạo `eventSequence` tăng đơn điệu, **không có lỗ hổng giữa các event cần phát**, bằng transaction bảo vệ aggregate.
-3. Lưu business mutation và outbox event **nguyên tử trong cùng DB transaction**; giải thích lý do không dùng `created_at`, UUID hay global ID để suy thứ tự commit.
-4. Chỉ ra vì sao `ORDER BY` kết hợp `FOR UPDATE SKIP LOCKED` **không đủ** khi nhiều relay cùng tranh event của một aggregate.
-5. Thiết kế **per-aggregate cursor/lease/fencing** hoặc fixed partition ownership để chỉ một relay điều phối các event của cùng khóa ở một thời điểm.
-6. Chỉ advance cursor sau **publisher confirm ACK và kiểm tra returned/unroutable**; xử lý ACK mất, NACK, timeout, reconnect và duplicate.
-7. Dùng **routing key theo aggregateId** và queue partitions phù hợp để tránh consumer cạnh tranh làm đảo thứ tự xử lý.
-8. Áp dụng **consumer idempotency + expected sequence gate** để chặn side effect nếu E3 đến khi E2 chưa commit.
-9. Viết minh họa PostgreSQL, RabbitMQ Java Client và Spring AMQP, cùng runbook, bài lab và các chỉ số đo tính nhất quán end-to-end.
+1. Properly define **per-entity event ordering** and distinguish transaction commit order, outbox row order, publish order, enqueue order, delivery order, and business commit order.
+2. Generate monotonic `eventSequence` numbers **with zero gaps across emitted events**, inside transactions protecting the aggregate.
+3. Persist business mutations and outbox events **atomically in one DB transaction**, explaining why `created_at`, UUIDs, or global IDs cannot determine commit order.
+4. Show why `ORDER BY` paired with `FOR UPDATE SKIP LOCKED` is **insufficient** when relays contend over one aggregate's events.
+5. Design **per-aggregate cursors/leases/fencing** or fixed partition ownership so only one relay coordinates events for a given key at any moment.
+6. Advance cursors only after **publisher confirm ACK and returned/unroutable checks**, handling lost ACKs, NACKs, timeouts, reconnects, and duplicates.
+7. Route by **`aggregateId` keys** to dedicated queue partitions so competing consumers don't scramble execution order.
+8. Enforce **consumer idempotency + expected-sequence gates** to block side effects when E3 arrives before E2 commits.
+9. Write PostgreSQL, RabbitMQ Java Client, and Spring AMQP examples alongside runbooks, labs, and end-to-end consistency metrics.
 
-## 2. Hợp đồng đúng: thứ tự của một aggregate, không phải toàn bộ hệ thống
+## 2. The Right Contract: Order per Aggregate, Not System-Wide
 
-Giả sử hai orders độc lập:
+Consider two independent orders:
 
 ```text
 Order A: A1 -> A2 -> A3
 Order B: B1 -> B2 -> B3
 ```
 
-Ta cần:
+We require:
 
 \[
 \operatorname{apply}(A_1)<\operatorname{apply}(A_2)<\operatorname{apply}(A_3)
 \]
 
-và tương tự cho B; **không cần** A1 trước B1 hay A3 trước B2. Ký hiệu `apply` nghĩa là **commit side effect nghiệp vụ hợp lệ tại subscriber**, không chỉ log “received”.
+and similarly for B; there is **no requirement** for A1 before B1 or A3 before B2. `apply` means **committing valid business side effects at the subscriber**, not merely logging "received."
 
-### Những tầng thứ tự khác nhau
+### Distinct ordering layers
 
-| Tầng | Sự kiện “đúng thứ tự” nghĩa là gì? | Tình huống làm sai |
+| Layer | What does "in order" mean? | How it breaks |
 | --- | --- | --- |
-| **Business mutation** | Lần thay đổi của cùng aggregate được tuần tự hóa | Hai transaction cùng đọc version cũ rồi ghi đè |
-| **Event sequence** | E1, E2, E3 có sequence 1, 2, 3 | Dùng sequence toàn cục/DB timestamp hoặc có transaction bỏ sót event |
-| **Outbox persistence** | Business state và event cùng commit | Ghi business DB trước rồi publish hoặc insert outbox ở transaction khác |
-| **Relay selection** | E1 được chọn và hoàn tất publish hợp lệ trước E2 | Nhiều pollers dùng `SKIP LOCKED` bỏ qua E1 đang lock |
-| **RabbitMQ routing** | E1, E2 của cùng khóa vào cùng ordering lane | Hash sai key/đổi số partitions/khác routing version |
-| **Queue delivery** | Broker lấy message theo thứ tự dự kiến | Nhiều channels/publishers, priority, retry, requeue |
-| **Consumer execution** | Không commit E2 trước E1 | Nhiều competing consumers, async threads, delayed retry |
-| **Subscriber DB** | `lastAppliedSequence` chỉ tăng từ k lên k+1 | Consumer không kiểm tra version hoặc ACK sớm |
+| **Business mutation** | Mutations on one aggregate are serialized | Two transactions read old version and overwrite each other |
+| **Event sequence** | E1, E2, E3 receive sequences 1, 2, 3 | Global sequence/DB timestamps or transactions skipping sequence values |
+| **Outbox persistence** | Business state and event commit together | Writing business DB first then publishing, or inserting outbox in another TX |
+| **Relay selection** | E1 is picked and validly published before E2 | Multiple pollers using `SKIP LOCKED` skip locked E1 |
+| **RabbitMQ routing** | Same key's E1, E2 land in the same ordering lane | Bad key hash, changing partition counts, routing version mismatch |
+| **Queue delivery** | Broker dispatches messages in expected order | Multiple channels/publishers, priorities, retries, requeues |
+| **Consumer execution** | E2 never commits before E1 | Competing consumers, async threads, delayed retries |
+| **Subscriber DB** | `lastAppliedSequence` advances strictly from k to k+1 | Missing version checks or premature ACKs |
 
-**Kết luận:** transactional outbox là **nền tảng atomic write**, không phải cơ chế đảm bảo mọi tầng thứ tự. Cần một **chuỗi bất biến được thực thi từ producer đến subscriber**.
+**Conclusion:** a transactional outbox is an **atomic write foundation**, not an end-to-end ordering guarantee. Ordering demands a **chain of invariants enforced from producer to subscriber**.
 
-### “Thực thể” nên được hiểu thế nào?
+### How should "entity" be scoped?
 
-- Một đơn hàng: `(tenantId, "Order", orderId)`.
-- Một tài khoản: `(tenantId, "Account", accountId)`.
-- Một saga: `(tenantId, "Saga", sagaId)`.
-- Một thiết bị: `(tenantId, "Device", deviceId)`.
+- An order: `(tenantId, "Order", orderId)`.
+- An account: `(tenantId, "Account", accountId)`.
+- A saga: `(tenantId, "Saga", sagaId)`.
+- A device: `(tenantId, "Device", deviceId)`.
 
-Không dùng `eventId` để làm khóa tuần tự: mỗi sự kiện thường có event ID mới, nên chúng sẽ bị phân tán ngẫu nhiên. Với multi-tenant, `order-42` ở hai tenant có thể là hai thực thể **khác nhau**; tránh gom tất cả chỉ theo `orderId` hoặc làm lộ tenant ID trên routing/log.
+Never use `eventId` as the ordering key: each event normally gets a fresh ID, scattering events randomly across lanes. In multi-tenant apps, `order-42` under two tenants represents two **distinct** entities; never group purely by `orderId` or leak tenant IDs into routing keys/logs carelessly.
 
-## 3. Vì sao outbox không tự bảo đảm ordering?
+## 3. Why Doesn't an Outbox Guarantee Ordering on Its Own?
 
-Transactional outbox xử lý một bài toán **dual write**:
+A transactional outbox solves a **dual-write** problem:
 
 ```text
-Không an toàn:
+Unsafe:
   UPDATE orders SET status='PAID' ...;
   COMMIT DB;
   basic.publish(OrderPaid);
-  // Process crash giữa COMMIT và publish: DB đã cập nhật,
-  // nhưng không có event ở broker.
+  // Process crashes between COMMIT and publish: DB updated,
+  // yet zero event exists at the broker.
 
-Với outbox:
+With outbox:
   BEGIN;
   UPDATE orders SET status='PAID' ...;
   INSERT INTO outbox_events (..., event_type='OrderPaid', ...);
   COMMIT;
-  // Relay có thể gửi lại sau crash.
+  // Relay can resend after crash recovery.
 ```
 
-Một relay riêng lấy các bản ghi outbox để publish. Nhưng khi relay chạy nhiều instances, một lệnh `ORDER BY` chỉ sắp các **dòng mà query trả về**, không hứa mọi worker sẽ publish theo đúng thứ tự của **toàn bộ aggregate**.
+A separate relay reads outbox rows to publish them. When scaling to multiple relay instances, `ORDER BY` sorts only the **rows returned by a single query**, offering no promise across workers for the **aggregate as a whole**.
 
-### Phản ví dụ hai pollers
+### Counterexample with two pollers
 
 ```mermaid
 sequenceDiagram
@@ -102,32 +102,32 @@ sequenceDiagram
     participant B as Relay B
     participant Q as RabbitMQ queue
     DB-->>A: Claim E1(order-42,seq=1)
-    Note over A: Network chậm/await publisher confirm
-    DB-->>B: SKIP LOCKED bỏ E1, claim E2(seq=2)
+    Note over A: Slow network / awaiting confirm
+    DB-->>B: SKIP LOCKED skips E1, claims E2(seq=2)
     B->>Q: Publish E2
     Q-->>B: Confirm ACK E2
     A->>Q: Publish E1
     Q-->>A: Confirm ACK E1
-    Note over Q: Thứ tự enqueue quan sát: E2, E1
+    Note over Q: Observed enqueue order: E2, E1
 ```
 
-**Hai điều đều đúng nhưng vẫn không đủ:** E1 có `created_at` nhỏ hơn E2; mỗi relay đều dùng `ORDER BY created_at`. `SKIP LOCKED` chính là cho phép bỏ qua hàng bị khóa, nên nó không đưa ra hợp đồng về thứ tự theo aggregate.
+**Both statements are true, yet broken:** E1 has an earlier `created_at` than E2, and both relays ordered by `created_at`. `SKIP LOCKED` exists specifically to skip locked rows, offering zero per-aggregate ordering contract.
 
-### Những cách sắp thứ tự dễ sai
+### Common broken ordering shortcuts
 
-| Cách sắp | Vì sao không đủ? |
+| Approach | Why is it insufficient? |
 | --- | --- |
-| `ORDER BY created_at` | Clock/timestamp không phải commit order, hai transaction có thể dùng timestamp trùng nhau |
-| `ORDER BY outbox_id` kiểu UUID | UUID ngẫu nhiên không có ý nghĩa thứ tự business |
-| `ORDER BY BIGSERIAL id` toàn cục | ID có thể được cấp trước khi transaction commit, transaction commit theo thứ tự khác |
-| `ORDER BY aggregateVersion` nhưng nhiều pollers | Một poller khác vẫn có thể publish version sau trước version trước |
-| Một exchange direct với cùng routing key | Exchange route đúng queue, nhưng **thứ tự publish đầu vào đã sai** |
-| Một consumer với `prefetch=1` | Consumer xử lý tuần tự **thứ tự queue đang có**, không sửa được E2 đến trước E1 |
-| Publisher confirms bật cho mọi channel | Xác nhận kết quả gửi trên từng attempt, không tự điều phối thứ tự giữa channels |
+| `ORDER BY created_at` | Wall clocks/timestamps aren't commit order; concurrent transactions can share identical timestamps |
+| `ORDER BY outbox_id` using UUID | Random UUIDs carry zero business order |
+| `ORDER BY BIGSERIAL id` global | Sequences can allocate before commit while transactions commit in reverse order |
+| `ORDER BY aggregateVersion` across multiple pollers | Another poller can still publish a later version ahead of an earlier locked one |
+| One direct exchange with one routing key | Routing lands in the same queue, yet **inbound publish order was already inverted** |
+| Single consumer with `prefetch=1` | Processes **existing queue order** serially without fixing E2 arriving before E1 |
+| Publisher confirms on every channel | Confirms individual publish attempts without coordinating cross-channel order |
 
-## 4. Định nghĩa sequence event theo thực thể
+## 4. Defining Per-Entity Event Sequences
 
-Mỗi event cần ít nhất:
+Each event needs at least:
 
 ```json
 {
@@ -143,26 +143,26 @@ Mỗi event cần ít nhất:
 }
 ```
 
-**Phân biệt `eventSequence` và `aggregateVersion`:** không phải mọi update business đều tạo một public event. Ví dụ aggregate version 5 thay đổi một trường nội bộ **không phát event**; eventSequence vẫn phải tăng liên tục giữa các **event bắt buộc được relay**. Nếu hệ thống lấy aggregateVersion 5, 7, 10 làm eventSequence rồi consumer đòi `k+1`, nó sẽ tưởng nhầm đang thiếu events.
+**Distinguish `eventSequence` from `aggregateVersion`:** not every business update emits a public event. If aggregate version 5 modifies an internal field **without emitting an event**, `eventSequence` must still remain contiguous across **emitted outbox events**. Using sparse `aggregateVersion` values 5, 7, 10 as `eventSequence` tricks consumers requiring `k+1` into thinking events were lost.
 
-Hai lựa chọn hợp lệ:
+Two valid options:
 
-1. Mỗi mutation luôn phát **đúng một event** và aggregateVersion tăng đúng một lần tương ứng → có thể dùng aggregateVersion làm sequence sau khi ràng buộc này được chứng minh.
-2. Không phải mutation nào cũng phát, hoặc một mutation tạo nhiều events → dùng **`eventSequence` riêng**, cấp và lưu atomically trong aggregate transaction.
+1. Every mutation emits **strictly one event** and increments `aggregateVersion` once alongside it → `aggregateVersion` may double as the sequence once enforced.
+2. Not every mutation emits, or one mutation emits multiple events → allocate a **dedicated `eventSequence`** atomically inside the aggregate transaction.
 
-**Không lấy clock của JVM, `System.currentTimeMillis`, timestamp insert hoặc distributed UUID làm số thứ tự nghiệp vụ**. Cần một thao tác update/version có tính nguyên tử ở **nguồn sự thật**.
+**Never rely on JVM clocks, `System.currentTimeMillis`, insert timestamps, or distributed UUIDs for business sequence numbers.** Allocate atomically at the **source of truth**.
 
-### Kiểu version nào thích hợp?
+### Properties of a sound sequence
 
-- **Monotonic liên tục** với từng `(tenant,aggregateType,aggregateId)`: 1, 2, 3... cho mỗi event cần phát.
-- Không tái sử dụng sequence cho hai business events khác nhau.
-- Dùng kiểu số đủ lớn (`BIGINT`), có unique constraints ở DB.
-- Nếu thực thể bị xóa rồi tạo lại cùng ID, cần **generation/epoch** hoặc namespace ID khác để tránh nhầm event cũ và event mới.
-- Nếu event **nhiều lần đổi schema**, giữ `schemaVersion` riêng; không dùng schemaVersion làm eventSequence.
+- **Contiguously monotonic** per `(tenant,aggregateType,aggregateId)`: 1, 2, 3... for emitted events.
+- Never reuse sequence numbers for different business events.
+- Use a wide integer (`BIGINT`) backed by DB unique constraints.
+- If an entity can be deleted and recreated under the same ID, add a **generation/epoch** or distinct ID namespace to separate old vs. new streams.
+- When events evolve schemas, maintain `schemaVersion` independently—never overload it as `eventSequence`.
 
-## 5. Transactional outbox và cursor theo aggregate: schema PostgreSQL
+## 5. Transactional Outbox and Per-Aggregate Cursor: PostgreSQL Schema
 
-Đây là thiết kế minh họa trên PostgreSQL. Các câu SQL có thể được điều chỉnh cho database khác, nhưng **hợp đồng transaction và thứ tự** phải giữ nguyên.
+Illustrative PostgreSQL design. SQL can be adapted for other engines while keeping the **transaction and ordering contract** intact.
 
 ```sql
 CREATE TABLE orders (
@@ -210,22 +210,22 @@ CREATE TABLE outbox_dispatch_cursor (
 );
 ```
 
-**Ràng buộc quan trọng:** `last_confirmed_seq` là sequence đã được relay **ghi nhận bằng bằng chứng publish**, **không phải** sequence subscriber đã commit nghiệp vụ. Không nên đặt tên `lastAppliedVersion` cho cursor này vì sẽ gây nhầm lẫn giữa broker confirm và business commit.
+**Critical distinction:** `last_confirmed_seq` tracks the sequence **confirmed as published by the relay**, **not** the sequence committed by subscribers. Avoid naming this cursor `lastAppliedVersion`, which confuses broker confirmations with downstream business commits.
 
-Mỗi aggregate phải có một cursor với `last_confirmed_seq=0` (hoặc checkpoint khởi tạo có chứng cứ nếu migration). Nếu chưa tạo cursor và một poller tự quét `outbox_events` không qua cursor, cơ chế bảo vệ bị bỏ qua.
+Every aggregate must have a cursor initialized at `last_confirmed_seq=0` (or an audited initial checkpoint during migrations). If no cursor exists and a poller scans `outbox_events` directly, ordering protection is bypassed.
 
-### Một transaction tạo event theo đúng thứ tự
+### One transaction generating properly sequenced events
 
 ```sql
 BEGIN;
 
--- Lock chính aggregate row, không khóa toàn bộ orders table.
+-- Lock only the aggregate row, never the entire orders table.
 SELECT version, event_sequence, state
 FROM orders
 WHERE tenant_id = 'tenant-a' AND order_id = 'order-42'
 FOR UPDATE;
 
--- Ứng dụng kiểm tra chuyển trạng thái hợp lệ và tính newSequence.
+-- App validates state transition and computes newSequence.
 UPDATE orders
 SET state = 'PAID',
     version = version + 1,
@@ -234,7 +234,7 @@ SET state = 'PAID',
 WHERE tenant_id = 'tenant-a' AND order_id = 'order-42'
 RETURNING version, event_sequence;
 
--- Ở ví dụ, giả sử UPDATE trả về version=7, event_sequence=3.
+-- Here assume UPDATE returned version=7, event_sequence=3.
 INSERT INTO outbox_events (
     event_id, tenant_id, aggregate_type, aggregate_id,
     event_sequence, aggregate_version, event_type,
@@ -257,22 +257,22 @@ ON CONFLICT (tenant_id, aggregate_type, aggregate_id) DO NOTHING;
 COMMIT;
 ```
 
-**Không chạy trực tiếp ví dụ với số sequence cố định trên database thật.** Trong ứng dụng, `event_sequence` được đọc/trả về từ thao tác update, rồi bind qua prepared statement trong **cùng transaction**. Các literal 3/7 trong SQL chỉ minh họa output của lần update. Thêm business validation, authorization, optimistic locking hoặc `SELECT FOR UPDATE`; không xây SQL bằng string interpolation từ payload.
+**Never run fixed literal sequence examples verbatim on real DBs.** Applications read `event_sequence` returned from the update and bind via prepared statements within the **same transaction**. Literals 3 and 7 above only show example values. Add business validation, authorization, optimistic locking or `SELECT FOR UPDATE`, and never build SQL via string interpolation from payloads.
 
-Nếu cùng transaction phát **hai events** của một aggregate, ứng dụng cần cấp **hai sequence liên tiếp** và insert hai rows với thứ tự đã định nghĩa, vẫn trong cùng transaction. Nếu transaction rollback, **cả cập nhật state lẫn outbox rows đều rollback** — không được tạo “event không có business commit”.
+If one transaction emits **two events** for the same aggregate, allocate **two consecutive sequences** and insert both ordered rows within that same transaction. On rollback, **both state updates and outbox rows roll back**—no "events without business commits."
 
-### Quan hệ giữa lock và commit order
+### Relationship between locking and commit order
 
-Khi các transaction cùng khóa row `orders(tenant-a, order-42)` bằng `FOR UPDATE`, transaction thứ hai không thể thay đổi cùng row trước khi transaction thứ nhất commit/rollback. Vì vậy thao tác cấp eventSequence cho **cùng aggregate** được tuần tự hóa theo transaction. Hai aggregate khác nhau vẫn có thể cập nhật song song, đúng mục tiêu per-entity ordering.
+Locking `orders(tenant-a, order-42)` via `FOR UPDATE` prevents a second transaction from altering that row before the first commits or rolls back. Sequence allocation for the **same aggregate** is thus serialized per transaction, while distinct aggregates proceed concurrently.
 
-Với optimistic locking thay `FOR UPDATE`, dùng `UPDATE ... WHERE version = expectedVersion RETURNING ...` và retry toàn bộ transaction nếu không update được row; không cố phát event cho một optimistic update đã thất bại.
+When substituting optimistic locking for `FOR UPDATE`, use `UPDATE ... WHERE version = expectedVersion RETURNING ...` and retry the entire transaction if 0 rows update; never emit events for a failed optimistic update.
 
-## 6. Lỗi phổ biến nhất của nhiều outbox relay workers
+## 6. The Most Common Bug with Multiple Outbox Relay Workers
 
-Một mẫu code trông có vẻ hợp lý:
+An intuitive-looking query:
 
 ```sql
--- ANTI-PATTERN khi cần strict per-aggregate publish order.
+-- ANTI-PATTERN when strict per-aggregate publish order is needed.
 BEGIN;
 SELECT event_id, aggregate_id, event_sequence
 FROM outbox_events
@@ -280,37 +280,37 @@ WHERE publish_status = 'PENDING'
 ORDER BY created_at
 LIMIT 100
 FOR UPDATE SKIP LOCKED;
--- Publish từng dòng được chọn, rồi đổi status.
+-- Publish each selected row, then update status.
 COMMIT;
 ```
 
-Vấn đề nằm ở chỗ **thứ tự chọn dòng không phải là khóa tuần tự hóa aggregate**. Hai transaction workers có thể chạy như sau:
+The flaw: **row selection order does not serialize the aggregate.** Two workers run like this:
 
 ```text
-T0  E1(Order A,seq=1), E2(Order A,seq=2) đã có trong outbox.
-T1  Worker W1: lock E1, chưa publish xong.
-T2  Worker W2: SELECT ... SKIP LOCKED -> bỏ qua E1.
-T3  Worker W2: claim E2 và publish confirm ACK.
-T4  Worker W1: publish E1 sau đó.
-T5  RabbitMQ có thể enqueue E2 trước E1.
+T0  E1(Order A,seq=1), E2(Order A,seq=2) sit in outbox.
+T1  Worker W1: locks E1, publish still in progress.
+T2  Worker W2: SELECT ... SKIP LOCKED -> skips E1.
+T3  Worker W2: claims E2 and receives confirm ACK.
+T4  Worker W1: publishes E1 afterward.
+T5  RabbitMQ can enqueue E2 ahead of E1.
 ```
 
-**Một queue có FIFO cũng không thể tự sửa thứ tự đầu vào sai**. Nếu client nối tới hai channels/connections khác nhau, RabbitMQ có thể interleave các publishing streams; publisher confirms trên mỗi channel không tự tạo một total ordering giữa hai channels.
+**Even a FIFO queue cannot cure inverted input order.** Using separate channels/connections lets RabbitMQ interleave publish streams; per-channel publisher confirms never enforce a total order across channels.
 
-### Những cách sửa chưa đầy đủ
+### Incomplete workarounds
 
-- **Chỉ tăng `ORDER BY aggregate_id, event_sequence`:** vẫn cho W2 bỏ qua E1 đang locked.
-- **Chỉ thêm `UNIQUE(aggregate_id,event_sequence)`:** tránh event sequence bị trùng, không điều phối relay.
-- **Chỉ dùng distributed lock theo instance:** phải xử lý lease expiry và stale publisher.
-- **Chỉ hash theo `orderId` vào một queue:** E2 có thể đã được publish trước E1.
-- **Chỉ bật Single Active Consumer:** xử lý tuần tự queue order, không bảo đảm queue order đã đúng.
-- **Chỉ đợi publisher confirm theo batch:** confirm không tự thay thế cursor per-aggregate.
+- **Adding `ORDER BY aggregate_id, event_sequence` alone:** W2 still skips locked E1.
+- **Adding `UNIQUE(aggregate_id,event_sequence)` alone:** prevents duplicate sequence allocation, not out-of-order relay sends.
+- **Per-instance distributed locks alone:** still requires handling lease expiry and stale publishers.
+- **Routing by `hash(orderId)` to one queue alone:** E2 may already have published ahead of E1.
+- **Enabling Single Active Consumer alone:** serializes existing queue order without fixing queue inversion.
+- **Batch-waiting publisher confirms alone:** does not substitute for a per-aggregate cursor.
 
-Muốn giữ thứ tự phát, phải **không cho E2 vượt E1 tại relay**; muốn giữ thứ tự tác động nghiệp vụ, thêm **sequence gate ở subscriber**.
+To keep emit order intact, **block E2 from overtaking E1 at the relay**; to keep business effect order intact, add a **sequence gate at the subscriber**.
 
-## 7. Cơ chế per-aggregate dispatch cursor
+## 7. Per-Aggregate Dispatch Cursor Mechanism
 
-Giả sử `outbox_dispatch_cursor` lưu:
+Suppose `outbox_dispatch_cursor` records:
 
 ```text
 (tenant-a,Order,order-42)
@@ -326,9 +326,9 @@ outbox_events:
     E4 seq=4 -> PENDING
 ```
 
-Relay chỉ được chọn **E3**, vì `E3.sequence == cursor.last_confirmed_seq + 1`. E4 **chưa đủ điều kiện** dù đã commit trong outbox. Khi E3 được confirm và routing đã được xác minh, relay advance cursor từ 2 lên 3; E4 mới trở thành candidate.
+The relay may select **only E3**, because `E3.sequence == cursor.last_confirmed_seq + 1`. E4 is **ineligible** despite having committed in the outbox. Only after E3 gets confirmed and verified as routed does the relay advance the cursor from 2 to 3, unlocking E4.
 
-### Sơ đồ trạng thái
+### State diagram
 
 ```mermaid
 stateDiagram-v2
@@ -339,20 +339,20 @@ stateDiagram-v2
     PUBLISHING --> RETRY: NACK/RETURNED/UNKNOWN/connection lost
     RETRY --> CLAIMED: Reclaim after lease/retry budget
     CONFIRMED --> ADVANCED: DB transaction CAS cursor + mark event
-    ADVANCED --> PENDING: Cho phép sequence kế tiếp
-    RETRY --> QUARANTINE: Permanent configuration/data error
+    ADVANCED --> PENDING: Unlocks next sequence
+    RETRY --> QUARANTINE: Permanent config/data error
     QUARANTINE --> CLAIMED: Manual resolution/replay
 ```
 
-Đây là **state machine ứng dụng**, không phải trạng thái RabbitMQ có sẵn. `CONFIRMED` ở đây là confirm của **lần publish**: event đã được broker xác nhận theo semantics, **không có nghĩa consumer đã commit**.
+This is an **application state machine**, not built-in RabbitMQ states. `CONFIRMED` denotes **publish confirmation**: broker acceptance per queue semantics, **not subscriber business commit**.
 
-### Cấp lease theo cursor, không theo event row
+### Leasing the cursor, not individual event rows
 
-Với PostgreSQL, có thể claim **một cursor cho mỗi aggregate** thay vì dùng `SKIP LOCKED` trên chính các hàng event:
+In PostgreSQL, claim **one cursor per aggregate** rather than running `SKIP LOCKED` directly across event rows:
 
 ```sql
--- Minh họa: mỗi lần claim nhận một nhóm CURSORS cho các aggregates khác.
--- Dùng thời gian của database để tránh clock lệch giữa workers.
+-- Illustrative: each claim acquires a batch of CURSORS for distinct aggregates.
+-- Uses database clock to prevent skew across workers.
 BEGIN;
 
 WITH ready_cursor AS (
@@ -389,25 +389,25 @@ RETURNING
 COMMIT;
 ```
 
-`:worker_id` là parameter do driver bind, không phải PostgreSQL literal có thể chạy nguyên văn trong psql. Trong production cần thêm retry schedule, fair scheduling giữa tenants, giới hạn số claims per worker và indexes phù hợp; câu SQL minh họa **invariant claim**, không phải thành phẩm đã benchmark.
+`:worker_id` is a driver-bound parameter, not a literal `psql` constant. Production needs retry backoff scheduling, per-tenant fairness, per-worker claim caps, and matching indexes; this SQL demonstrates the **claim invariant**, not benchmarked production DDL.
 
-**Điểm cốt lõi:** những cursor cùng aggregate bị serialize qua **một row lock**; `SKIP LOCKED` có thể bỏ qua **aggregate đang có owner**, nhưng **không nhảy sang event tiếp theo của chính aggregate ấy**. Trong khi W1 giữ Order A, W2 vẫn có thể nhận Order B, C... và publish song song.
+**Key insight:** cursors sharing an aggregate serialize through **one row lock**; `SKIP LOCKED` skips **aggregates currently owned by another worker**, **never jumping ahead to the next event of the same aggregate**. While W1 processes Order A, W2 freely handles Orders B, C, etc. concurrently.
 
-### Sau claim, relay phải làm gì?
+### What must the relay do after claiming?
 
-1. Đọc `outbox_events` có `event_sequence = next_event_seq` đúng khóa aggregate.
-2. Kiểm tra `eventId`/payload/schema đầy đủ; không tự sinh ID mới khi retry.
-3. Publish vào exchange/routing key đã xác định với **persistent message**, `mandatory=true` và publisher confirms/returns.
-4. Nếu confirm ACK và **không returned**, ghi nhận kết quả publish với transaction **fencing**.
-5. Nếu NACK/RETURNED/UNKNOWN, **không advance cursor**; giữ retry state/release lease/đợi lease expiry theo chính sách.
-6. Khi retry lại một event UNKNOWN, dùng **cùng event ID/sequence**, chấp nhận broker có thể đã nhận attempt trước.
+1. Fetch the `outbox_events` row matching `event_sequence = next_event_seq` for that aggregate key.
+2. Validate `eventId`, payload, and schema; never mint a new ID on retries.
+3. Publish to the resolved exchange/routing key as a **persistent message** with `mandatory=true` and publisher confirms/returns.
+4. If confirmed ACK and **not returned**, persist completion using a **fenced** transaction.
+5. On NACK/RETURNED/UNKNOWN, **do not advance cursor**; keep retry state / release lease / await expiry per policy.
+6. When retrying an `UNKNOWN` event, preserve the **same event ID and sequence**, accepting that the broker may already hold the prior attempt.
 
-### Advance cursor và event status trong cùng DB transaction
+### Advance cursor and event status in the same DB transaction
 
 ```sql
 BEGIN;
 
--- Chỉ worker vẫn sở hữu lease/epoch, chưa hết hạn, được advance.
+-- Only the current unexpired lease/epoch owner may advance.
 UPDATE outbox_dispatch_cursor
 SET last_confirmed_seq = :confirmed_seq,
     lease_owner = NULL,
@@ -421,8 +421,8 @@ WHERE tenant_id = :tenant_id
   AND last_confirmed_seq = :confirmed_seq - 1
 RETURNING last_confirmed_seq;
 
--- Nếu UPDATE trên trả về KHÔNG dòng: ROLLBACK, báo stale/lease conflict.
--- Nếu có đúng một dòng, thực hiện trong cùng transaction:
+-- If the UPDATE returns ZERO rows: ROLLBACK and report stale/lease conflict.
+-- If exactly 1 row returns, run in the same transaction:
 UPDATE outbox_events
 SET publish_status = 'CONFIRMED',
     published_at = clock_timestamp()
@@ -432,28 +432,28 @@ WHERE tenant_id = :tenant_id
   AND event_sequence = :confirmed_seq
   AND publish_status = 'PENDING';
 
--- Nếu UPDATE thứ hai không trả đúng một dòng: ROLLBACK,
--- giữ nguyên cursor để đối soát, không tự coi là thành công.
+-- If the second UPDATE does not touch 1 row: ROLLBACK,
+-- leaving the cursor unchanged for reconciliation rather than claiming success.
 COMMIT;
 ```
 
-**Không split hai UPDATE thành hai database transactions**: nếu cursor advance rồi event status ghi thất bại, relay có thể bỏ qua event chưa được ghi nhận. Ứng dụng phải kiểm tra row count, commit/rollback như một thao tác logic và xử lý lỗi connection. PostgreSQL có thể dùng CTE hoặc stored procedure để thực thi invariant này atomically.
+**Never split those two UPDATEs across two transactions**: advancing the cursor while failing to mark the event causes the relay to skip an unrecorded event. Check row counts, commit/roll back atomically, and handle connection errors. PostgreSQL CTEs or stored procedures can also enforce this invariant atomically.
 
-### Tại sao `lease_epoch` cần thiết?
+### Why is `lease_epoch` needed?
 
-Khi W1 giữ lease epoch 11, process có thể bị GC pause quá 30 giây. W2 nhận lại lease epoch 12. Nếu W1 tỉnh dậy, một UPDATE chỉ kiểm tra `lease_owner` (hoặc không kiểm tra gì) có thể advance cursor trái phép. **Fencing token `lease_epoch`** ngăn một worker đã lỗi thời **ghi DB state**.
+While W1 holds lease epoch 11, a 30+ second GC pause can occur. W2 takes over epoch 12. If W1 wakes up and updates the cursor checking only `lease_owner` (or nothing), it could advance the cursor illegally. **Fencing token `lease_epoch`** prevents stale workers from **mutating DB state**.
 
-Nhưng có một giới hạn không được che giấu: **RabbitMQ không tự kiểm tra lease epoch từ database**. Một W1 đã stale nhưng chưa bị terminate vẫn có thể gửi `basic.publish`; broker có thể nhận bản E3 cũ sau khi W2 đã gửi E4. Do đó:
+Yet note one unavoidable limit: **RabbitMQ does not verify database lease epochs**. An un-terminated stale W1 can still send `basic.publish`, letting an old E3 arrive after W2 already sent E4. Therefore:
 
-- Tắt/đóng channel của lease owner cũ khi phát hiện mất quyền nếu có thể.
-- Chỉ permit publish khi lease còn hợp lệ, renew nếu cần xử lý lâu.
-- Đảm bảo không có in-flight publish chưa xử lý khi chuyển ownership, hoặc chấp nhận duplicate window.
-- Gửi `eventId`, `eventSequence` và `producerEpoch` để điều tra; **không tin epoch do payload truyền như một broker-level fencing mechanism**.
-- **Consumer sequence gate và idempotency** là tuyến phòng thủ cuối cho business commit.
+- Close the old owner's channel immediately when ownership loss is detected, if possible.
+- Permit publishing only while the lease stays valid, renewing if operations run long.
+- Prevent uncompleted in-flight publishes across ownership handovers, or explicitly handle the duplicate window.
+- Attach `eventId`, `eventSequence`, and `producerEpoch` for diagnostics; **never trust payload-supplied epochs as broker-level fencing**.
+- **Consumer sequence gates and idempotency** form the final defense for business commits.
 
-### Không giữ DB transaction mở khi gọi RabbitMQ
+### Never hold a DB transaction open while calling RabbitMQ
 
-Tránh làm:
+Avoid:
 
 ```text
 BEGIN; SELECT order FOR UPDATE;
@@ -462,41 +462,41 @@ waitForConfirms(30s);
 COMMIT;
 ```
 
-Giữ DB lock trong suốt thời gian chờ network/confirm khiến business transaction và các orders writers bị chặn, tăng deadlocks, connection pool exhaustion và latency. Đúng hơn: **transaction ngắn để claim lease → publish ngoài transaction → transaction ngắn để CAS/advance**. Cửa sổ giữa hai transaction được quản lý bằng lease/epoch/retry/idempotency, chứ không giả định distributed two-phase commit.
+Holding DB locks across network/confirm waits stalls business writers, raises deadlocks, exhausts connection pools, and adds latency. Prefer: **brief TX to claim lease → publish outside TX → brief TX to CAS/advance**. The inter-transaction window is handled through leases, epochs, retries, and idempotency rather than pretending distributed 2PC exists.
 
-## 8. Có thể dùng partition-owner thay cho mỗi khóa một lease không?
+## 8. Can Partition Ownership Replace Per-Key Leases?
 
-Nếu có hàng triệu aggregate IDs, một row cursor/lease mỗi aggregate có thể gây chi phí indexing/cleanup đáng kể. Một lựa chọn khác là **cố định ownership theo partition**:
+With millions of aggregates, maintaining and cleaning per-aggregate cursor/lease rows can carry substantial indexing cost. An alternative is **fixed partition ownership**:
 
 ```text
 partition = stableHash(tenantId + aggregateType + aggregateId) mod N
 
-Partition 0 -> Dispatcher lane 0 (duy nhất owner active)
+Partition 0 -> Dispatcher lane 0 (strictly one active owner)
 Partition 1 -> Dispatcher lane 1
 ...
 Partition N-1 -> Dispatcher lane N-1
 ```
 
-Mỗi lane duy trì queue công việc và **không có hai active publishers cùng lúc cho một lane**; các aggregate khác lane publish song song. Trong một lane, cần bảo đảm E1 trước E2 cho cùng aggregate, còn các aggregate độc lập có thể được interleave.
+Each lane maintains a work queue with **at most one active publisher per lane**; aggregates on distinct lanes publish concurrently. Within a lane, serialize E1 before E2 for each aggregate while interleaving distinct aggregates freely.
 
-| Cách | Điểm mạnh | Hạn chế |
+| Approach | Strengths | Tradeoffs |
 | --- | --- | --- |
-| **Per-aggregate cursor + lease** | Song song giữa keys, dễ biểu diễn expected sequence | Nhiều cursors/leases, recovery/fairness phức tạp |
-| **Fixed partition ownership** | Ít owners hơn, dễ lập topology queue tương ứng | Một hot key có thể chặn lane; rebalancing cần fencing |
-| **Một relay instance duy nhất toàn service** | Dễ suy thứ tự nếu code publish tuần tự | Throughput thấp, SPOF logic nếu không có standby |
-| **CDC/outbox stream keyed by aggregate** | Có thể tận dụng commit log và partition ordering | Phải xem semantics connector/stream và mapping sang RabbitMQ |
+| **Per-aggregate cursor + lease** | Parallel across keys, straightforward expected sequence | Many cursors/leases; trickier recovery/fairness |
+| **Fixed partition ownership** | Fewer owners, maps cleanly to partitioned queues | One hot key can block an entire lane; rebalancing needs fencing |
+| **Single global relay instance** | Easy to reason about serial publishing | Throughput bottleneck; logical SPOF without standby |
+| **CDC/outbox stream keyed by aggregate** | Leverages commit log & partition order | Requires verifying connector/bridge semantics to RabbitMQ |
 
-**Chú ý:** nếu chọn ownership theo `hash(key) mod N`, thay N=8 thành N=16 làm một số keys chuyển lane. Trong rolling deployment, old/new dispatchers có thể cùng phát một aggregate sang hai lanes/queues. Cần **routing version, drain/checkpoint và fencing**; không chỉ đổi config rồi restart dần.
+**Warning:** when routing via `hash(key) mod N`, scaling `N=8` to `N=16` shifts keys across lanes. During a rolling deployment, old and new dispatchers can concurrently route the same aggregate to two lanes/queues. You need **routing versions, draining/checkpointing, and fencing**—never just tweak config and do a rolling restart.
 
-### CDC có tự giữ thứ tự RabbitMQ không?
+### Does CDC automatically preserve RabbitMQ ordering?
 
-Change Data Capture có thể đọc transaction log theo commit order và dùng aggregate ID làm key khi đưa vào một partitioned stream. Nhưng nếu sau đó có **hai bridge workers** từ stream sang RabbitMQ publish cùng aggregate trên hai channels, thứ tự vẫn có thể sai ở RabbitMQ. Bất biến per-key phải tồn tại xuyên mọi cầu nối.
+CDC tails the transaction log in commit order and keys events by aggregate ID into a partitioned stream. Yet if **two bridge workers** afterward publish from that stream to RabbitMQ over separate channels, RabbitMQ ordering breaks again. Per-key invariants must hold across every bridge.
 
-Đừng nhầm thứ tự của **Kafka partition** (nếu sử dụng Debezium Outbox Event Router) với thứ tự của **RabbitMQ queue**; đây là hai hệ thống và hai quy tắc định tuyến khác nhau. Nếu kiến trúc chỉ có RabbitMQ, vẫn cần thiết kế relay giống mục 7.
+Never confuse **Kafka partition ordering** (common in Debezium Outbox Event Router setups) with **RabbitMQ queue ordering**; they are different brokers with different routing rules. In RabbitMQ-only stacks, relay designs like Section 7 are still needed.
 
-## 9. RabbitMQ topology: cùng aggregate vào cùng ordering lane
+## 9. RabbitMQ Topology: Routing the Same Aggregate to the Same Ordering Lane
 
-Giữ đúng outbox publish order vẫn chưa đủ khi events của một aggregate đi vào **nhiều queue có active consumers khác nhau**. Để giữ thứ tự tại subscriber, có thể chia thành một tập partition queues hữu hạn và route theo khóa ổn định:
+Preserving outbox publish order isn't enough if one aggregate's events fan across **multiple queues with competing consumers**. To maintain subscriber order, split into a finite set of partitioned queues routed by stable key hash:
 
 ```mermaid
 flowchart LR
@@ -517,23 +517,23 @@ flowchart LR
     CX --> S
 ```
 
-Mọi event của `(tenant-a, Order, order-42)` dùng cùng **routing version**, cùng hàm hash và cùng số partitions → đi vào **cùng một queue**. Có thể dùng direct exchange với một routing key `orders.pNN` bind vào một queue. **Đừng nhầm exchange type với bảo đảm thứ tự**: direct exchange không tự tuần tự hóa nhiều publisher instances.
+Every event for `(tenant-a, Order, order-42)` sharing the same **routing version**, hash function, and partition count lands in the **exact same queue**. Use a direct exchange with routing key `orders.pNN` bound to one queue. **Never confuse exchange type with ordering guarantees**: direct exchanges do not automatically serialize concurrent publisher instances.
 
-### Cần những điều kiện gì ở queue/consumer?
+### Queue and consumer requirements
 
-| Yếu tố | Khuyến nghị | Lý do |
+| Factor | Recommendation | Rationale |
 | --- | --- | --- |
-| **Routing key** | StableHash trên khóa aggregate chuẩn hóa | Không phát tán các version cùng aggregate ra các queues khác nhau |
-| **Partition count** | Cố định/phiên bản hóa trong một epoch | Thay `N` có thể chuyển key sang queue khác |
-| **Queue type** | Durable; quorum khi cần replication phù hợp | Reliability, không phải phép màu exactly-once |
-| **Consumer concurrency** | Một business processing lane tại mỗi partition | Hai consumers xử lý cùng queue có thể commit lệch thứ tự |
-| **Single Active Consumer** | `x-single-active-consumer=true` nếu cần standby | Broker chỉ có một active consumer nhận delivery mới trên queue |
-| **Prefetch** | `basic.qos(1)` hoặc container prefetch 1 để dễ kiểm chứng | Giảm đồng thời nhiều delivery cùng queue |
-| **Async handling** | Không fire-and-forget cùng partition | Callback một consumer vẫn có thể tạo nhiều concurrent side effects |
-| **Message priority/requeue** | Không dùng để biểu diễn event sequence | Có thể làm thay đổi effective order |
-| **Subscriber DB** | Unique event ID + expected eventSequence | Ngăn đảo thứ tự commit/duplicate cuối cùng |
+| **Routing key** | `StableHash` over normalized aggregate key | Prevents versions of one aggregate scattering across queues |
+| **Partition count** | Fixed/versioned within an epoch | Changing `N` moves keys to different queues |
+| **Queue type** | Durable; quorum where needed for replication | Reliability, not exactly-once magic |
+| **Consumer concurrency** | One business processing lane per partition | Two consumers on one queue can commit out of order |
+| **Single Active Consumer** | `x-single-active-consumer=true` when standby failover is needed | Broker dispatches new deliveries to only one active consumer per queue |
+| **Prefetch** | `basic.qos(1)` or container prefetch 1 for clearer ordering | Reduces concurrent in-flight deliveries per queue |
+| **Async handling** | Never fire-and-forget within a partition | A single consumer's callbacks can still race concurrent side effects |
+| **Message priority / requeue** | Never use to encode event sequence | Reorders effective queue order |
+| **Subscriber DB** | Unique event ID + expected `eventSequence` | Last line of defense against out-of-order commits or duplicates |
 
-### Topology Java Client ví dụ 8 partitions
+### Java Client 8-partition topology example
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -564,9 +564,9 @@ public final class OrderedEventsTopology {
 }
 ```
 
-Ví dụ Java 11+ dùng `Map.of`. Cần provision topology trên vhost lab/qua quản trị trước traffic; redeclare queue đã tồn tại với `x-queue-type` hay arguments khác có thể gây `PRECONDITION_FAILED`. Một cụm một-node không thể dùng để chứng minh độ sẵn sàng của replicated quorum khi một node mất.
+Java 11+ snippet using `Map.of`. Provision topology on your lab vhost/via admin prior to live traffic; redeclaring existing queues with altered `x-queue-type` or arguments raises `PRECONDITION_FAILED`. A single-node cluster cannot verify replicated quorum survival under node failures.
 
-### Hàm routing phải ổn định đa ngôn ngữ
+### Cross-language stable routing function
 
 ```java
 import java.nio.ByteBuffer;
@@ -587,8 +587,8 @@ public final class AggregateRouter {
     public String routingKey(
             String tenantId, String aggregateType, String aggregateId) {
         try {
-            // Dùng các phần tử có length-prefix để tránh collision do
-            // nối chuỗi mơ hồ, ví dụ (ab,c) vs (a,bc).
+            // Length-prefix components to avoid ambiguous concatenation
+            // collisions such as (ab,c) vs (a,bc).
             String canonical = encode(tenantId) +
                     encode(aggregateType) + encode(aggregateId);
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -606,19 +606,19 @@ public final class AggregateRouter {
         if (value == null || value.isEmpty()) {
             throw new IllegalArgumentException("key component missing");
         }
-        // Length của Java String là UTF-16 code units.
-        // Contract cross-language phải ghi rõ cách encode này
-        // hoặc đổi sang length theo UTF-8 bytes rồi viết test vectors.
+        // Java String.length() counts UTF-16 code units.
+        // Cross-language contracts must document this encoding explicitly
+        // or switch to UTF-8 byte lengths with shared test vectors.
         return value.length() + ":" + value;
     }
 }
 ```
 
-**Lưu ý compatibility:** ví dụ encode length bằng Java `String.length()` (UTF-16 code units), nên service Go/Python cần test vectors để tái tạo chính xác, hoặc thay contract sang UTF-8 byte length. Mọi publisher và outbox relay phải dùng **cùng một hàm hash/canonicalization/routingVersion**. Không dùng `hashCode()` ở ngôn ngữ khác rồi mặc định kết quả giống Java.
+**Compatibility note:** this encodes length using Java `String.length()` (UTF-16 code units), so Go/Python services need matching test vectors or should standardize the contract on UTF-8 byte lengths. Every publisher and outbox relay must share the **exact same hash, canonicalization, and `routingVersion`**. Never call native `hashCode()` in another language assuming parity with Java.
 
-## 10. Java Client: phát một outbox event và đợi confirm đúng cách
+## 10. Java Client: Publishing an Outbox Event and Waiting Properly for Confirm
 
-Đoạn Java sau biểu diễn **một publish attempt** trong một channel dành riêng, **không có message khác outstanding trên channel ấy**. Nó giúp relay phân biệt `CONFIRMED_AND_ROUTED`, `RETURNED`, `NACKED` và `UNKNOWN` trước khi quyết định có advance cursor hay không.
+The Java snippet below performs **one publish attempt** on a dedicated channel with **zero concurrent outstanding messages on that channel**. It distinguishes `CONFIRMED_AND_ROUTED`, `RETURNED`, `NACKED`, and `UNKNOWN` before deciding whether to advance the cursor.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -643,8 +643,8 @@ public final class OrderedOutboxPublisher {
             throws java.io.IOException,
                    InterruptedException, TimeoutException {
 
-        // Contract: chỉ MỘT publish in-flight trên channel này.
-        // confirmSelect phải gọi trước basicPublish.
+        // Contract: only ONE in-flight publish on this channel.
+        // confirmSelect must run prior to basicPublish.
         channel.confirmSelect();
 
         AtomicBoolean returned = new AtomicBoolean(false);
@@ -669,7 +669,7 @@ public final class OrderedOutboxPublisher {
             channel.basicPublish(
                     "orders.by-key",
                     event.routingKey(),
-                    true, // mandatory: báo khi không route tới queue nào
+                    true, // mandatory: notify if no queue matches
                     props,
                     event.jsonBody().getBytes(StandardCharsets.UTF_8));
 
@@ -677,7 +677,7 @@ public final class OrderedOutboxPublisher {
             if (!ack) {
                 return Result.NACKED;
             }
-            // Với mandatory unroutable, basic.return đến trước confirm.
+            // With mandatory unroutable messages, basic.return precedes confirm.
             if (returned.get()) {
                 return Result.RETURNED;
             }
@@ -690,15 +690,15 @@ public final class OrderedOutboxPublisher {
 }
 ```
 
-Đoạn code dùng Java 17+ vì `record`. `Event` chỉ là DTO minh họa; production phải validate tenant, eventId, schema và routing key. Khi chỉ một message outstanding trên một channel, return listener không cần correlation phức tạp; khi **nhiều events song song trên cùng channel**, phải correlate return/confirm theo message/channel sequence chính xác, không dùng một `AtomicBoolean` chung cho nhiều events.
+Uses Java 17+ `record`. `Event` is an illustrative DTO; production validates tenant, `eventId`, schema, and routing key. With one message in flight per channel, the return listener needs no complex correlation; with **multiple concurrent messages on one channel**, correlate returns/confirms cleanly by message/channel sequence rather than sharing one `AtomicBoolean`.
 
-### Ranh giới của `CONFIRMED_AND_ROUTED`
+### Boundary of `CONFIRMED_AND_ROUTED`
 
-Với `mandatory=true` và exchange không route tới bất kỳ queue nào, RabbitMQ gửi `basic.return` **trước** publisher confirm ACK. Vì vậy ACK **một mình** chưa đủ; phải kiểm tra return. Với message persistent tới durable/quorum queue phù hợp, confirm ACK là bằng chứng broker đã tiếp nhận theo cơ chế queue đó. Nó **không chứng minh đã route đến đúng queue theo business contract** nếu topology bind nhầm sang queue khác — cần topology validation và synthetic tests.
+With `mandatory=true` and an exchange matching zero queues, RabbitMQ emits `basic.return` **before** publisher confirm ACK. Therefore ACK **alone** isn't enough—check returns too. For persistent messages sent to durable/quorum queues, confirm ACK proves broker acceptance under that queue's contract. It **does not prove routing reached the intended business queue** if bindings point elsewhere—verify with topology checks and synthetic tests.
 
-**Khi `waitForConfirms` timeout hoặc channel/connection mất**, phương thức có thể ném exception. Relay phải coi lần gửi là **UNKNOWN**, vì broker có thể đã nhận và lưu message nhưng confirm thất lạc. Không ghi `CONFIRMED` và không advance cursor chỉ dựa trên “đã gọi `basicPublish`”. Sau recovery, retry **cùng event ID và sequence**; consumer xử lý duplicate.
+**If `waitForConfirms` times out or the channel/connection fails**, the call throws. Treat the attempt as **`UNKNOWN`**—the broker may have persisted the message while the confirm was lost. Never mark `CONFIRMED` or advance the cursor merely because `basicPublish` ran. Upon recovery, retry with the **exact same event ID and sequence** while consumers dedupe.
 
-### Relay kết hợp Java Client và cursor
+### Relay combining Java Client and cursor
 
 ```text
 loop:
@@ -719,17 +719,17 @@ loop:
 
   catch timeout/IO/connection failure:
     record UNKNOWN attempt if possible
-    release/recover lease according to policy; DO NOT advance
+    release/recover lease per policy; DO NOT advance
 
   always:
     bound retry frequency, respect downstream/broker alarms
 ```
 
-Không dùng `basicPublish` của một stale relay sau khi lease đã hết; nếu event đã rời network trước khi phát hiện hết lease thì chỉ consumer idempotency/version gate mới bảo vệ kết quả nghiệp vụ.
+Never let a stale relay call `basicPublish` after lease expiry; if an event already hit the network beforehand, consumer idempotency and version gates protect business state.
 
-## 11. Spring Boot: ghi business state và outbox cùng transaction
+## 11. Spring Boot: Writing Business State and Outbox in One Transaction
 
-Ví dụ minh họa với `JdbcTemplate`, Spring transaction management và Jackson. Để cô lập logic quan trọng, sample chỉ cập nhật **một order đã tồn tại**, cấp eventSequence dưới row lock và insert outbox trước commit.
+Example using `JdbcTemplate`, Spring transaction management, and Jackson. To isolate core mechanics, the sample updates an **existing order**, allocates `eventSequence` under row lock, and inserts the outbox row before commit.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -761,8 +761,8 @@ public class OrderEventWriter {
             throw new IllegalStateException("Order not found");
         }
 
-        // Ở production kiểm tra trạng thái, permission, invariants
-        // và chỉ tăng sequence cho event thật sự được phát.
+        // In production check state, permissions, invariants,
+        // and only increment sequence for events actually emitted.
         long nextSeq = previousSeq + 1;
         int updated = jdbc.update(
                 "UPDATE orders SET state='PAID', version=version+1," +
@@ -789,7 +789,7 @@ public class OrderEventWriter {
                     "eventSequence", nextSeq,
                     "eventType", "PaymentAuthorized"));
         } catch (JsonProcessingException e) {
-            // Runtime exception làm Spring rollback mặc định.
+            // Runtime exception triggers Spring's default rollback.
             throw new IllegalStateException("Cannot encode event", e);
         }
 
@@ -814,13 +814,13 @@ public class OrderEventWriter {
 }
 ```
 
-**Tính atomic:** tất cả các `JdbcTemplate` calls phải dùng **cùng datasource và transaction manager**. `@Transactional` không bảo vệ nếu code gọi sang một DB khác ngoài transaction hoặc nếu phương thức được tự gọi qua `this.method()` làm proxy không áp dụng theo cấu hình. Test phải chứng minh khi insert outbox fail, cập nhật state cũng rollback.
+**Atomicity:** all `JdbcTemplate` operations must share the **same datasource and transaction manager**. `@Transactional` offers no protection if calls hit a separate DB outside the transaction or bypass the AOP proxy via `this.method()`. Write tests proving that an outbox insert failure rolls back the order update too.
 
-**Không gọi `RabbitTemplate.convertAndSend` trực tiếp trong transaction business rồi tin DB/broker commit nguyên tử.** Outbox relay phải chạy **sau commit**, chịu trách nhiệm publish/retry riêng. Nếu gọi RabbitMQ ngay trong transaction rồi DB rollback, subscriber có thể nhận event mà business state **không bao giờ được commit**.
+**Never invoke `RabbitTemplate.convertAndSend` directly inside a business transaction pretending DB and broker commit atomically.** The outbox relay runs **after commit**, managing publishes/retries separately. Publishing during the transaction followed by a DB rollback exposes subscribers to events whose business state **never committed**.
 
-## 12. Spring AMQP: publisher confirms/returns cho relay
+## 12. Spring AMQP: Publisher Confirms/Returns for the Relay
 
-Cấu hình mẫu:
+Sample config:
 
 ```yaml
 spring:
@@ -831,7 +831,7 @@ spring:
       mandatory: true
 ```
 
-Sau khi **relay đã claim cursor**, có thể publish một event với `CorrelationData`:
+Once the **relay has claimed a cursor**, publish one event with `CorrelationData`:
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -872,38 +872,38 @@ public final class SpringOutboxSender {
         CorrelationData.Confirm confirm =
                 correlation.getFuture().get(10, TimeUnit.SECONDS);
 
-        // Returned message có thể tới trước positive publisher confirm.
+        // Returned message can arrive ahead of positive publisher confirm.
         return confirm.isAck() && correlation.getReturned() == null;
     }
 }
 ```
 
-Đây là **một publish attempt**, không phải toàn bộ relay. Spring AMQP `CorrelationData.getReturned()` được cung cấp trong những release hỗ trợ correlated returns; xác minh API theo version đang dùng. Với config `publisher-returns=true` và `mandatory=true`, kết quả returned là tín hiệu message unroutable. `correlation.getFuture().get(...)` timeout hoặc throw không được hiểu là “broker không nhận” — phải ghi **UNKNOWN** và thử lại cùng event ID khi phù hợp.
+This handles **one publish attempt**, not the entire relay. Spring AMQP `CorrelationData.getReturned()` exists in versions supporting correlated returns; verify your version's API. With `publisher-returns=true` and `mandatory=true`, a non-null returned message flags unroutable publishing. Never interpret `correlation.getFuture().get(...)` timing out or throwing as "broker rejected"—classify as **`UNKNOWN`** and retry with the exact same event ID.
 
-**Vấn đề quan trọng ở Spring code:** method trả `true` **chỉ cho phép relay bắt đầu database CAS/advance** như mục 7. `false` không được advance. Nếu CAS thất bại do hết lease hoặc exception DB, broker có thể đã nhận event; relay mới phải chấp nhận khả năng message trùng khi publish lại. Đó là lý do consumer idempotency là bắt buộc.
+**Critical note on the Spring snippet:** returning `true` **only authorizes the relay to perform the DB CAS/advance** from Section 7. `false` forbids advancing. If CAS fails due to lease loss or DB error, the broker may already hold the event; the next relay must tolerate publishing a duplicate—requiring consumer idempotency.
 
-### Vì sao không dùng `@Async` cho nhiều outbox events của cùng key?
+### Why avoid `@Async` across multiple outbox events of the same key?
 
 ```java
 // Anti-pattern:
 for (OutboxEvent e : sortedEvents) {
-    asyncPublisher.publish(e); // chạy song song, không giữ per-key order
+    asyncPublisher.publish(e); // concurrent execution loses per-key order
 }
 ```
 
-`sortedEvents` chỉ sắp trước lúc submit. Thread pool có thể dispatch E2 nhanh hơn E1; các publisher channels nhận confirms khác thứ tự. Nếu tối ưu song song, chỉ gửi **nhiều aggregate độc lập** cùng lúc, và giữ **một in-flight event cho từng aggregate** hoặc một ordered lane có checkpoint/fencing tương đương.
+`sortedEvents` only orders submission. Thread pools can dispatch E2 ahead of E1, and channels confirm out of order. To parallelize safely, run **independent aggregates** concurrently while keeping **at most one in-flight event per aggregate** or an ordered lane with equivalent checkpointing/fencing.
 
-## 13. Tại sao consumer vẫn cần sequence gate?
+## 13. Why Do Consumers Still Need Sequence Gates?
 
-Giả sử relay publish E1, broker nhận E1 nhưng confirm bị mất. Relay gửi lại E1 cùng eventId và nhận confirm ACK, sau đó publish E2. Nếu một worker cũ còn sót gửi bản E1 muộn, queue có thể nhận:
+Suppose the relay publishes E1, the broker accepts E1, and the confirm drops. The relay resends E1 with the same `eventId`, gets confirm ACK, and publishes E2. If a lingering stale worker sends another delayed E1, the queue receives:
 
 ```text
-E1 (attempt đầu) -> E1 (retry) -> E2 -> E1 (stale relay)
+E1 (first attempt) -> E1 (retry) -> E2 -> E1 (stale relay)
 ```
 
-Đó là **duplicate**, không phải event business mới; consumer phải nhận diện bằng `eventId`. Trong những trường hợp phức tạp hơn (sai routing version, migration, stale publisher), E2 còn có thể tới trước E1. **Không dựa vào queue arrival order làm tiêu chí commit nghiệp vụ duy nhất.**
+Those extra copies are **duplicates**, not fresh business events; consumers identify them via `eventId`. In trickier scenarios (wrong routing version, migration drift, stale publishers), E2 can even arrive before E1. **Never treat queue arrival order as sufficient validation for committing business state.**
 
-### Subscriber DB: projection và processed events
+### Subscriber DB: projection and processed events
 
 ```sql
 CREATE TABLE subscriber_projection (
@@ -948,11 +948,11 @@ CREATE TABLE subscriber_gap_inbox (
 );
 ```
 
-**Đây là schema cho một stream/subscriber có đúng một event ở mỗi eventSequence.** Nếu business model phát nhiều event hợp lệ cùng số sequence, cần thay contract trước khi áp unique constraints. `payload_hash` phải tính từ một dạng payload/canonicalization ổn định để phát hiện `eventId` trùng nhưng nội dung bị đổi.
+**This schema models streams emitting one valid event per `eventSequence`.** If business semantics allow multiple valid events sharing a sequence number, revise the contract before applying these unique constraints. Compute `payload_hash` over a canonical payload representation to catch reused `eventId`s carrying altered content.
 
-`subscriber_gap_inbox` là **tùy chọn**. Nếu không có hệ thống inbox/reconciliation đủ tin cậy, một hướng đơn giản hơn là **pause partition, giữ/replay event nguồn** và xử lý gap theo runbook. Inbox cho phép ACK một message đã được lưu **bền vững để xử lý sau**, nhưng lúc đó **ACK không còn biểu thị “business effect hoàn tất”**; phải theo dõi trạng thái buffered riêng.
+`subscriber_gap_inbox` is **optional**. Without a robust gap-reconciliation setup, a simpler option is **pausing the partition, retaining/replaying the source event**, and resolving gaps via runbook. A gap inbox allows ACKing a message once stored **durably for deferred execution**, though ACK then **no longer means "business effect committed"**—monitor buffered states independently.
 
-### Thuật toán trong một transaction
+### Algorithm inside one transaction
 
 ```text
 applyOrBuffer(event):
@@ -982,27 +982,27 @@ applyOrBuffer(event):
   if eventSequence <= lastAppliedSeq but eventId not recorded:
       ROLLBACK
       raise UNVERIFIED_OLD_EVENT
-      // Không tự ACK một event lạ với sequence cũ.
+      // Never blindly ACK an unknown event with an old sequence.
 ```
 
-**Chốt bảo toàn thứ tự:** subscriber không bao giờ commit side effect cho E3 khi `lastAppliedSeq=1`; E3 phải **được lưu chờ bền vững** hoặc bị tạm dừng, rồi chỉ áp dụng sau khi E2 đã commit. Những event đã xử lý được giao lại có thể ACK an toàn **sau khi kiểm tra ID/sequence/hash**.
+**Order-preserving gate:** subscribers never commit side effects for E3 while `lastAppliedSeq=1`; E3 is **durably buffered** or paused and applied strictly after E2 commits. Redelivered processed events safely ACK **after verifying ID/sequence/hash**.
 
-### Reconcile những event đang chờ
+### Reconciling buffered events
 
-Một job phục hồi chạy theo aggregate row lock:
+A recovery job operating under aggregate row locks:
 
-1. Đọc `expected = lastAppliedSeq + 1`.
-2. Tìm event `expected` trong `subscriber_gap_inbox` hoặc từ **nguồn replay đáng tin cậy** (producer outbox/event store).
-3. Kiểm tra event ID/payload/schema và business transition.
-4. Apply + insert processed-event + update projection + xóa inbox entry tương ứng trong **một transaction**.
-5. Tiếp tục event tiếp theo trong một batch **có giới hạn**, không giữ row lock quá lâu.
-6. Nếu không tìm được expected event, giữ trạng thái gap và cảnh báo; **không tự nhảy lastAppliedSeq sang E5 chỉ để dọn backlog**.
+1. Reads `expected = lastAppliedSeq + 1`.
+2. Looks up `expected` inside `subscriber_gap_inbox` or from a **trusted replay source** (producer outbox/event store).
+3. Verifies event ID, payload, schema, and business transition.
+4. Applies effect + inserts processed-event row + updates projection + deletes matching inbox entry in **one transaction**.
+5. Loops over a **bounded batch** so row locks aren't held indefinitely.
+6. If `expected` cannot be found, preserves the gap state and alerts—**never jump `lastAppliedSeq` straight to E5 merely to clear backlog**.
 
-Với một số nghiệp vụ cho phép dùng snapshot/correction thay thế các event lịch sử, phải có hợp đồng tái đồng bộ và audit riêng, không gọi việc đó là “giữ FIFO tuyệt đối”.
+Domains permitting full-state snapshots or compensating overrides must declare explicit resync contracts and audits rather than calling it "strict FIFO event application."
 
-## 14. Spring AMQP: ACK sau commit hoặc durable inbox handoff
+## 14. Spring AMQP: ACK After Commit or Durable Inbox Handoff
 
-Giả sử có một listener cho `orders.partition.03`. Lớp `OrderedApplyService` thực hiện **DB transaction** của mục 13 và trả về kết quả chỉ sau khi transaction đã commit.
+Suppose a listener handles `orders.partition.03`, where `OrderedApplyService` executes Section 13's **DB transaction** and returns only after commit.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1043,8 +1043,8 @@ public final class OrderedPartitionListener {
         EventEnvelope event = mapper.readValue(
                 message.getBody(), EventEnvelope.class);
 
-        // Trả về sau transaction đã commit:
-        // APPLIED, VERIFIED_DUPLICATE, hoặc BUFFERED_WITH_GAP.
+        // Returns only after the DB transaction commits:
+        // APPLIED, VERIFIED_DUPLICATE, or BUFFERED_WITH_GAP.
         ApplyResult result = applyService.applyOrBuffer(
                 event, message.getBody());
 
@@ -1053,31 +1053,31 @@ public final class OrderedPartitionListener {
                 alerts.notifyGap(event.aggregateId(),
                         event.eventSequence());
             } catch (RuntimeException alertFailure) {
-                // Gap đã được lưu bền vững trong DB.
-                // Monitoring/reconciler phải quét gap inbox để phát hiện
-                // cả khi hệ thống cảnh báo tức thời thất bại.
+                // Gap is already durably stored in DB.
+                // Monitoring/reconcilers scan the gap inbox even
+                // if immediate alert delivery fails.
             }
         }
 
-        // ACK chỉ sau business commit hoặc inbox durable commit.
+        // ACK only after business commit or durable inbox commit.
         channel.basicAck(tag, false);
     }
 }
 ```
 
-`OrderedApplyService`, `ApplyResult`, `GapAlertService` là các kiểu/contract ứng dụng cần tự xây; mã này minh họa **ranh giới ACK**, không bao gồm đầy đủ persistence implementation. `alerts.notifyGap` phải có lỗi được cách ly khỏi đường ACK (ví dụ ghi outbox alert trong DB transaction hoặc best-effort async có lỗi riêng), vì một alert HTTP lỗi **sau khi đã lưu inbox** không được vô tình gây hot requeue.
+`OrderedApplyService`, `ApplyResult`, and `GapAlertService` are application interfaces/types you implement; this code demonstrates **ACK boundaries**, not complete persistence wiring. Isolate `alerts.notifyGap` failures from the ACK path (e.g., via an outbox alert in DB or isolated best-effort async), so a failing HTTP alert **after saving the inbox** doesn't trigger a hot requeue.
 
-### Những lưu ý với callback và exception
+### Callback and exception considerations
 
-- Nếu parse JSON thất bại, không gọi `basicAck`; dùng **fatal-schema/quarantine policy** chứ không để requeue true vô hạn.
-- Nếu DB transaction fail, không ACK; dùng container error handling, pause/backoff hoặc retry hữu hạn đã thiết kế.
-- Nếu đã commit DB rồi ACK mất do network, RabbitMQ có thể redeliver. `processed_events` hoặc `gap_inbox` unique key ngăn side effect/inbox trùng.
-- Một listener concurrency=1 trên **mỗi partition** không biến nhiều queues trở thành một global ordered stream.
-- `prefetch=1` giúp đơn giản hóa thứ tự delivery, nhưng chỉ là backpressure; không tự chữa thứ tự producer sai.
-- Nếu muốn SAC failover, queue phải được khai báo với `x-single-active-consumer=true`. SAC giới hạn active consumer; **không fence process cũ đã thực hiện side effect bên ngoài broker**.
-- Không dùng `@Async` fire-and-forget rồi return listener: container có thể ACK trước khi task thực sự commit.
+- On JSON parsing failures, never call `basicAck`; enforce a **fatal-schema/quarantine policy** rather than infinite `requeue=true`.
+- On DB failures, never ACK; use designed container error policies, pausing/backoff, or bounded retries.
+- If DB committed and ACK dropped over the network, RabbitMQ redelivers; unique keys in `processed_events` / `gap_inbox` stop duplicate side effects/buffering.
+- `concurrency="1"` on a **single partition** does not fuse multiple queues into one globally ordered stream.
+- `prefetch=1` tidies delivery concurrency as backpressure, yet never fixes out-of-order producer publishes.
+- For SAC failover, declare queues with `x-single-active-consumer=true`. SAC bounds active queue consumers; **it does not fence an old stalled process executing external side effects**.
+- Never dispatch `@Async` fire-and-forget work and return from the listener: containers can ACK before the async task commits.
 
-Ví dụ Spring Boot cấu hình:
+Example Spring Boot configuration:
 
 ```yaml
 spring:
@@ -1090,32 +1090,32 @@ spring:
         max-concurrency: 1
 ```
 
-Kiểm tra listener container factory thực tế: mỗi pod có thể đăng ký cùng queue; không bật SAC thì nhiều pods là **competing consumers**, dù mỗi pod riêng có concurrency=1. Với SAC, nhiều standby có thể tồn tại nhưng chỉ một active nhận deliveries mới; vẫn cần projection version gate.
+Inspect actual container factory configuration: multiple pods subscribing to one queue act as **competing consumers** without SAC even when each pod sets `concurrency=1`. With SAC, standby pods stay idle while one active consumer receives new deliveries—yet projection version gates remain essential.
 
-## 15. Ma trận failure: bảo toàn thứ tự khi nào?
+## 15. Failure Matrix: When Does Ordering Hold?
 
-| Điểm lỗi | Điều có thể xảy ra | Phản ứng đúng |
+| Failure point | What can happen | Right response |
 | --- | --- | --- |
-| Transaction cập nhật order rollback | Event outbox cùng transaction rollback | Không publish event không có business commit |
-| Commit DB thành công, service crash trước publish | Outbox PENDING còn trong DB | Relay sau restart gửi theo sequence |
-| W1 claim E1 rồi crash | Lease hết hạn, cursor vẫn ở seq cũ | W2 claim và retry E1, không nhảy E2 |
-| W1 publish E1, broker nhận, confirm ACK mất | W1 không biết có accepted hay chưa | UNKNOWN, retry cùng eventId, consumer dedup |
-| RabbitMQ confirm NACK | Broker không nhận trách nhiệm publish attempt | Không advance cursor; retry theo budget |
-| `mandatory=true` nhận `basic.return` | Event không route tới queue đích | Không advance, sửa topology/retry |
-| Broker confirm ACK nhưng route nhầm queue | Có thể đã nhận vào **queue không mong muốn** | Topology validation, audit; confirm không xác nhận đúng business destination |
-| W1 publish ACK, DB advance transaction fail | Event có thể đã ở broker, cursor chưa tăng | Retry E1, duplicate hợp lệ |
-| Lease W1 hết, W2 takeover | W1 stale có thể vẫn publish | Fencing DB + stop stale channel + subscriber version gate |
-| W1/W2 lệch `routing_version` | E2 có thể vào queue khác E1 | Block rollout, drain/migrate, version routing |
-| Subscriber commit E1 rồi ACK mất | E1 được giao lại | Idempotent processed-event record, ACK duplicate |
-| E3 đến trước E2 | Queue order đã sai hoặc có gap | Store durable inbox/pause; không commit E3 |
-| E2 bị TTL expire/DLX/retry | E3 có thể tới nhưng E2 thiếu | Sequence gap alert/reconcile, không coi expiry là applied |
-| Quorum target mất majority | Publisher confirm có thể trễ/NACK/UNKNOWN | Không advance; retry sau recovery |
-| Outbox retention xóa E2 khi E1 đang kẹt | Không có E2 để gửi sau | Quarantine/cảnh báo; không tự advance cursor |
-| Event ID trùng nhưng body khác | Producer bug hoặc dữ liệu bị biến đổi | Hash/schema validation; không “ACK duplicate” mù |
+| Order update transaction rolls back | Outbox event rolls back with it | Never publish uncommitted business events |
+| DB commit succeeds, service dies before publish | `PENDING` outbox row remains in DB | Restarted relay publishes in sequence order |
+| W1 claims E1 and crashes | Lease expires, cursor stays at prior seq | W2 reclaims and retries E1 without jumping to E2 |
+| W1 publishes E1, broker accepts, confirm ACK lost | W1 uncertain if accepted | `UNKNOWN`; retry same `eventId`, consumer dedupes |
+| RabbitMQ confirms NACK | Broker rejects publish responsibility | Do not advance cursor; retry within budget |
+| `mandatory=true` returns `basic.return` | Event hit no destination queue | Do not advance cursor; fix topology / retry |
+| Broker confirms ACK yet routes to wrong queue | Landed in an **unintended queue** | Validate topology/audit; confirm never verifies business destination |
+| W1 gets ACK, DB advance TX fails | Broker may hold event; cursor unadvanced | Retry E1; valid duplicate |
+| W1 lease expires, W2 takes over | Stale W1 might still publish | DB fencing + close stale channel + subscriber version gate |
+| W1/W2 run mismatched `routing_version` | E2 lands on a different queue from E1 | Block rollout, drain/migrate, version routing |
+| Subscriber commits E1 then loses ACK | E1 redelivered | Idempotent processed-event ledger, ACK duplicate |
+| E3 arrives before E2 | Queue order inverted or gap exists | Persist to durable inbox / pause; do not commit E3 |
+| E2 expires via TTL/DLX/retry | E3 arrives while E2 vanished | Alert/reconcile sequence gap; never treat expiry as applied |
+| Quorum target loses majority | Confirms delay, NACK, or `UNKNOWN` | Do not advance; retry after recovery |
+| Outbox retention purges E2 while E1 stuck | Missing E2 for subsequent send | Quarantine/alert; never jump cursor |
+| Same event ID with altered body | Producer bug or data tampering | Hash/schema check; never blindly ACK as duplicate |
 
-### Tại sao publisher confirms không tạo exactly-once?
+### Why don't publisher confirms create exactly-once?
 
-Một relay không thể nguyên tử commit **hai nguồn sự thật độc lập**: “RabbitMQ đã nhận event” và “PostgreSQL cursor đã advance”. Nếu broker đã nhận nhưng ứng dụng chưa ghi được `CONFIRMED` vào DB trước khi crash, cùng event có thể được publish lại. Mô hình thực tế là:
+A relay cannot atomically commit **two independent sources of truth**: "RabbitMQ received the event" and "PostgreSQL cursor advanced." If the broker received the message and the process dies before recording `CONFIRMED`, the event republishes. The real architecture is:
 
 \[
 \text{Transactional Outbox} +
@@ -1124,242 +1124,242 @@ Một relay không thể nguyên tử commit **hai nguồn sự thật độc l�
 \text{Sequence Gate}
 \]
 
-Kết quả có thể đạt **hiệu ứng nghiệp vụ đúng một lần theo transaction** trong phạm vi DB subscriber nếu được thiết kế chặt, chứ không phải “RabbitMQ vật lý chỉ giao mỗi message đúng một lần”.
+This achieves **transactionally effectively-once business effects** inside the subscriber DB when tightly engineered—not "RabbitMQ physically transmits each message once."
 
-### Side effect đi ra HTTP/payment API
+### External HTTP / payment API side effects
 
-Nếu consumer commit projection DB rồi gọi API thanh toán **không có idempotency key**, redelivery có thể tạo hai charges dù DB chống trùng tốt. Khi side effect vượt ngoài DB transaction, cần:
+If a consumer updates its projection DB and then calls a payment API **without an idempotency key**, redelivery charges twice despite DB deduplication. When side effects cross outside DB boundaries:
 
-- Dùng **idempotency key** do provider đích chấp nhận, ổn định theo business operation/event ID.
-- Hoặc ghi **consumer transactional outbox** để một worker riêng gọi API và lưu kết quả.
-- Có trạng thái `UNKNOWN` và phép đối soát ở provider trước khi retry.
-- Dùng fencing/lease nếu có nhiều workers cùng thực hiện một operation dài.
+- Pass a provider-supported **idempotency key**, stable per business operation / event ID.
+- Or write a **consumer transactional outbox** handled by a worker saving external results.
+- Track `UNKNOWN` states and query provider status before retrying.
+- Enforce fencing/leases across multiple workers executing long-running operations.
 
-RabbitMQ SAC, prefetch và publisher confirms **không cung cấp distributed transaction với HTTP API**. Không nhận trách nhiệm “exactly-once end-to-end” nếu bên đích không hỗ trợ idempotency/reconciliation.
+RabbitMQ SAC, prefetch, and publisher confirms **never form distributed transactions with HTTP APIs**. Never promise "end-to-end exactly-once" unless targets support idempotency and reconciliation.
 
-## 16. Bảo toàn thứ tự với nhiều subscribers
+## 16. Preserving Order Across Multiple Subscribers
 
-Một event `OrderPacked` có thể được **fan out** tới Billing, Email và Analytics. Chúng có tốc độ xử lý và SLA khác nhau:
+An `OrderPacked` event may **fan out** to Billing, Email, and Analytics, each with distinct speeds and SLAs:
 
 ```text
 Orders producer:
-  E1 -> E2 -> E3    (cùng aggregateId)
+  E1 -> E2 -> E3    (same aggregateId)
 
 Billing subscriber:
   lastAppliedSeq = 3
 Email subscriber:
-  lastAppliedSeq = 2  (E3 chưa commit)
+  lastAppliedSeq = 2  (E3 not yet committed)
 Analytics subscriber:
-  lastAppliedSeq = 1  (đang replay)
+  lastAppliedSeq = 1  (currently replaying)
 ```
 
-Đây có thể là trạng thái hoàn toàn hợp lệ của hệ thống **eventual consistency**. Mỗi subscriber có **processed-event ledger và lastAppliedSeq riêng**, không lấy Billing đã xử lý E3 làm bằng chứng Email cũng đã xử lý.
+This is a completely valid state under **eventual consistency**. Each subscriber maintains its **own processed-event ledger and `lastAppliedSeq`**, never treating Billing finishing E3 as proof Email finished too.
 
-Nếu fanout sang nhiều queue groups, mỗi nhóm phải tự đảm bảo **key-based routing và ordering lane** phù hợp. Không bind cùng partition key tới hai queues cùng thuộc một subscriber rồi kỳ vọng exactly-once processing; RabbitMQ sẽ có thể sao chép cùng event tới hai queues.
+When fanning out to multiple subscriber groups, each group ensures proper **key-based routing and ordering lanes**. Never bind the same partition key to two queues feeding the same logical subscriber expecting exactly-once execution; RabbitMQ copies the event into both queues.
 
-### Khi nào cần global ordering?
+### When is global ordering needed?
 
-Nếu yêu cầu “Tất cả giao dịch của mọi account phải commit theo một thứ tự toàn cục”, per-aggregate partitioning **không đủ**. Cần một transactional sequencer/global log và đánh giá bottleneck, failure recovery, throughput và nhất quán liên aggregate. Không hứa tổng thứ tự toàn cục từ outbox sequence riêng của mỗi aggregate.
+If requirements state "every transaction across all accounts must commit in a single global order," per-aggregate partitioning is **insufficient**. You need an explicit transactional sequencer/global log—weighing bottlenecks, crash recovery, throughput, and cross-aggregate consistency. Never claim global order from per-aggregate outbox sequences.
 
-## 17. Các chính sách retry, DLX và TTL có thể phá thứ tự
+## 17. How Retries, DLX, and TTL Can Break Ordering
 
-Nếu E2 xử lý lỗi và bị chuyển sang retry queue có TTL, consumer chính có thể tiếp tục nhận E3. Khi E3 quay vào subscriber DB với `lastAppliedSeq=1`, sequence gate phải **không cho apply E3**.
+If E2 fails and moves to a TTL retry queue, the primary consumer keeps reading and receives E3. When E3 reaches the subscriber DB at `lastAppliedSeq=1`, the sequence gate must **refuse to apply E3**.
 
 ```mermaid
 flowchart LR
     P["Relay: E1 -> E2 -> E3"] --> Q[("orders.partition.03")]
     Q -->|"E1 applied"| DB[("Subscriber DB: lastSeq=1")]
-    Q -->|"E2 lỗi tạm"| DELAY[("Retry queue / TTL")]
-    Q -->|"E3 đến"| GATE{"Expected seq = 2?"}
+    Q -->|"E2 transient error"| DELAY[("Retry queue / TTL")]
+    Q -->|"E3 arrives"| GATE{"Expected seq = 2?"}
     GATE -->|"E3 > 2"| BUFFER[("Durable gap inbox")]
-    DELAY -->|"E2 quay lại"| Q
+    DELAY -->|"E2 returns"| Q
     Q -->|"E2 applied"| DB2[("lastSeq=2")]
-    BUFFER -->|"Replay E3 có thứ tự"| DB3[("lastSeq=3")]
+    BUFFER -->|"Ordered E3 replay"| DB3[("lastSeq=3")]
 ```
 
-Những hướng lựa chọn:
+Design options:
 
-1. **Strict partition pause:** dừng toàn bộ partition cho tới khi E2 xong, tránh E3 tiếp tục tiến. Đánh đổi là những aggregates khác cùng queue cũng bị chặn (*head-of-line blocking*).
-2. **Per-aggregate durable gap buffer:** cho phép nhận E3 nhưng lưu bền vững, ACK sau durable handoff, chỉ apply khi E2 đã commit. Tăng độ phức tạp của inbox/reconciler.
-3. **Application command/snapshot design:** một số business events có phép merge/commutative operation, có thể xử lý khác thứ tự theo hợp đồng rõ ràng. **Không gọi đây là strict ordered event application** nếu chấp nhận xử lý vượt.
+1. **Strict partition pause:** stall the entire partition until E2 completes so E3 never advances. Tradeoff: unrelated aggregates sharing that queue stall too (*head-of-line blocking*).
+2. **Per-aggregate durable gap buffer:** accept and durably store E3, ACK after durable handoff, and apply strictly after E2 commits. Raises inbox/reconciler complexity.
+3. **Commutative/snapshot design:** certain domains support merging or out-of-order application under explicit contracts. **Never label it "strict ordered event application"** if events skip ahead.
 
-**Không gọi `basic.nack(requeue=true)` liên tục để “chờ E2”**: điều đó tạo hot requeue loop, tốn CPU và có thể kích hoạt quorum delivery limits/poison handling. Dùng pause, delayed retry hoặc durable buffer và một runbook có owner.
+**Never spin `basic.nack(requeue=true)` tightly to "wait for E2"**: it creates hot requeue loops, spikes CPU, and trips quorum delivery limits / poison handling. Choose pausing, delayed retries, or durable buffering backed by an owned runbook.
 
-## 18. Hot aggregate, fairness và giới hạn tải của relay
+## 18. Hot Aggregates, Fairness, and Relay Load Limits
 
-Giữ thứ tự theo thực thể tạo một **giới hạn song song có chủ đích**: cùng một `orderId` không thể vừa publish E5 trước E4, vừa hứa thứ tự E4 → E5. Nếu một customer/account cực nóng tạo 50.000 events/phút và relay bắt buộc **một in-flight event per aggregate**, event sequence của chính account đó có thể trở thành bottleneck.
+Enforcing per-entity order imposes an **intentional concurrency limit**: the same `orderId` cannot simultaneously send E5 ahead of E4 and promise E4 → E5 order. If one ultra-hot customer/account generates 50,000 events/minute while the relay enforces **one in-flight event per aggregate**, that account's stream throttles cleanly at its own limit.
 
-Một hệ thống relay tốt cần phân biệt:
+A well-engineered relay distinguishes:
 
-- **Song song giữa các aggregates độc lập:** tăng số cursor claims/lanes, mỗi key vẫn tuần tự.
-- **Không song song tùy ý trong cùng aggregate:** muốn tăng throughput phải thay đổi event model/invariant, không đơn giản tăng threads.
-- **Fairness:** một hot aggregate không chiếm hết publisher channels/confirm window và làm những aggregate nhỏ chờ lâu.
-- **Byte budget:** nếu có payload lớn, không chỉ giới hạn số events đang in-flight mà cả số bytes.
-- **Graceful shutdown:** ngừng claim mới, drain publish đã gửi, giữ trạng thái UNKNOWN cho những confirm không rõ và để lease expiry takeover an toàn.
-- **Backpressure:** broker báo resource alarms/blocked connection, giảm inflight/rate và kéo dài retry schedule; không tạo hàng nghìn publish attempts đồng thời.
+- **Parallelism across distinct aggregates:** scale cursor claims/lanes while keeping each key serial.
+- **No arbitrary parallelism within one aggregate:** higher single-key throughput requires rethinking the domain/event model, not spawning threads.
+- **Fairness:** one hot aggregate must not monopolize publisher channels or confirm windows, starving quieter keys.
+- **Byte budgets:** cap both in-flight message counts and byte volumes for large payloads.
+- **Graceful shutdown:** stop new claims, drain published inflights, preserve `UNKNOWN` for unresolved confirms, and hand off safely on lease expiration.
+- **Backpressure:** on broker alarms or `connection.blocked`, slash inflight counts/rates and back off retries instead of hammering thousands of publishes.
 
-### Một ví dụ ước lượng capacity
+### Rough capacity estimate example
 
-Giả sử:
+Suppose:
 
-- 200 aggregates hoạt động.
-- Mỗi aggregate cần trung bình 5 ms để nhận publisher confirm khi gửi tuần tự.
-- Có 10 worker lanes độc lập, mỗi lane chỉ có một outstanding publish tại một thời điểm.
+- 200 active aggregates.
+- Each aggregate averages 5 ms to receive publisher confirm serially.
+- 10 independent worker lanes, each holding one outstanding publish at a time.
 
-Ở điều kiện lý tưởng, giới hạn thô của relay là khoảng:
+Under ideal conditions, raw relay throughput sits near:
 
 \[
 \operatorname{throughput}_{\text{ideal}}
 \approx \frac{10}{0.005}=2000\ \text{events/s}
 \]
 
-Đây là ước lượng **chỉ xét thời gian confirm**, không tính DB lease/transaction, broker disk/quorum replication, TLS, payload size, network RTT hay hot keys. Không áp công thức này làm capacity guarantee. Đo theo **p95/p99 confirm latency, pending age, bytes/s và fairness theo partition**.
+This reflects **confirm time alone**, ignoring DB lease/transaction overhead, disk/quorum replication, TLS, payload bytes, RTT, and hot-key skew. Never treat this formula as a SLA guarantee. Measure **p95/p99 confirm latency, pending age, bytes/s, and per-partition fairness**.
 
-### Batching có làm mất thứ tự?
+### Does batching destroy order?
 
-Không nhất thiết, nếu batch **chỉ gộp các events của những aggregates khác nhau** hoặc nếu trong cùng aggregate có ordered publish/confirm semantics được kiểm soát. Nhưng một batch confirm có thể xác nhận một tập messages trong khi **một event riêng** được returned/NACKed hoặc timeout:
+Not necessarily, if batches **combine events from distinct aggregates** or maintain controlled ordered confirm semantics per key. Note that a batched confirm can settle some messages while **one specific event** gets returned, NACKed, or timed out:
 
-1. Cần ánh xạ **publish sequence number của channel → eventId/aggregate/sequence**.
-2. Với `multiple=true`, xử lý đúng mọi outstanding sequence ≤ deliveryTag.
-3. Chỉ advance **cursor của aggregate có event được xác nhận và route đúng**.
-4. Nếu E3 của cùng key đang chờ E2 thì không mark E3 published chỉ vì batch khác đã được confirm.
-5. Khi timeout/connection loss, xác định những attempts chưa có kết quả và retry có kiểm soát.
+1. Map **channel publish sequence number → `eventId`/aggregate/sequence**.
+2. Handle `multiple=true` accurately across all outstanding sequences `≤ deliveryTag`.
+3. Advance **only the cursors whose events confirmed and routed cleanly**.
+4. If E3 of the same key awaits E2, never mark E3 published just because a neighboring batch confirmed.
+5. On timeout/connection drop, flag affected in-flight attempts cleanly for controlled retries.
 
-Nếu cần một phiên bản đầu tiên dễ suy luận, dùng **một in-flight event trên mỗi aggregate**, song song giữa các aggregate keys. Tối ưu batching là bước sau, không thay đổi bất biến đúng.
+For a simple, verifiable v1, keep **one in-flight event per aggregate** while parallelizing across keys. Add batch optimizations afterward without altering core invariants.
 
-## 19. Outbox retention, replay và snapshot
+## 19. Outbox Retention, Replay, and Snapshots
 
-Một lỗi vận hành nghiêm trọng: dọn các outbox rows ở trạng thái `CONFIRMED` ngay sau khi broker ACK, rồi sau một tháng phát hiện subscriber đã bị thiếu E2 do cấu hình TTL/DLX hoặc bị purge nhầm. Source DB đã không còn event để replay.
+A costly operational mistake: purging `CONFIRMED` outbox rows right after broker ACK, only to learn a month later that a subscriber missed E2 via TTL/DLX loss or accidental purge—leaving zero source records to replay.
 
-**Publisher confirm ACK không đồng nghĩa mọi subscriber đã commit**. Retention có thể dựa trên:
+**Publisher confirm ACK never proves every subscriber committed.** Base retention on:
 
-- Yêu cầu của doanh nghiệp về thời gian có thể đối soát.
-- Nhu cầu khôi phục sau consumer outage/DR.
-- Bản sao CDC/event log lưu bền vững nếu outbox chính được dọn.
-- Subscription checkpoints/snapshot đã được chứng minh và consent/retention policy.
-- Quy định bảo mật và giảm thiểu dữ liệu nhạy cảm.
+- Business reconciliation windows.
+- Consumer outage recovery and DR windows.
+- Durable CDC/event-log archives if trimming the primary outbox table.
+- Verified subscription checkpoints/snapshots and retention rules.
+- Security and PII minimization regulations.
 
-### Không xoá event đang tạo gap
+### Never delete an event creating a gap
 
 ```text
 Cursor: lastConfirmedSeq = 7
 Outbox: E8=PENDING, E9=PENDING, E10=PENDING
 
-Sai:
-  Delete E8 vì created_at đã quá 7 ngày.
-  Relay chỉ biết expected seq=8, không còn row => bị kẹt.
+Wrong:
+  Delete E8 because created_at > 7 days.
+  Relay asks for expected seq=8, row gone => permanently wedged.
 
-Đúng:
-  Đánh dấu stalled gap/retention violation.
-  Khôi phục E8 từ nguồn hợp lệ hoặc correction theo hợp đồng.
-  Chỉ tiếp tục khi expected event được giải quyết bền vững.
+Right:
+  Flag stalled gap / retention violation.
+  Restore E8 from authoritative source or issue contracted correction.
+  Resume only after expected event resolves durably.
 ```
 
-Không được tự sửa `last_confirmed_seq=10` chỉ vì các bản E8/E9 đã bị xóa, nếu chưa chứng minh những business obligations tương ứng thực sự được xử lý hoặc được phép skip. Cần audit nếu dùng snapshot/reconciliation để chuyển trạng thái.
+Never manually force `last_confirmed_seq=10` just because E8/E9 were deleted unless every business obligation was verified as completed or safely skippable. Audit any snapshot/reconciliation overrides.
 
-### Event source và subscriber retention khác nhau
+### Producer vs. subscriber retention differ
 
-`outbox_events` ở producer có thể được nén/archive sau một khoảng thời gian; `subscriber_processed_events` có thể có retention khác. Nếu consumer đã xóa dedup history của E2 nhưng một bản E2 đến muộn, chỉ `eventSequence < lastApplied` **không đủ để ACK như duplicate** khi không thể xác minh event ID/payload. Có thể cần snapshot checkpoint, replay watermark và chính sách xử lý old events phù hợp.
+Producers may compact/archive `outbox_events` on one schedule while `subscriber_processed_events` keeps another. If a consumer purged E2's dedupe record and a stale E2 later arrives, checking `eventSequence < lastApplied` **is not enough to blindly ACK** without verifying event ID/payload. Maintain snapshot checkpoints, replay watermarks, and explicit policies for stale events.
 
-### Quy trình replay một khoảng event
+### Procedure for replaying an event range
 
-1. Xác định **tenant, aggregateType, aggregateId** và khoảng `eventSequence` cần phục hồi.
-2. Đối soát nguồn event/transaction, schema và payload hash.
-3. Giữ **eventId gốc**; chỉ publish attempt ID là mới.
-4. Không replay song song với regular relay cho cùng aggregate nếu chưa có fencing/ownership.
-5. Đảm bảo route cùng ordering partition version hoặc dùng một luồng repair riêng có sequence gate ở subscriber.
-6. Giới hạn rate và số outstanding, tránh làm sập broker/subscriber.
-7. Ghi operator, timestamp, lý do, event range, kết quả confirms và business commits.
-8. Chỉ đóng incident sau khi không còn gaps, không có duplicate side effects và checkpoints đúng.
+1. Identify **tenant, aggregateType, aggregateId**, and exact `eventSequence` range to recover.
+2. Verify source events/transactions, schemas, and payload hashes.
+3. Preserve original **`eventId`s**; only publish attempt IDs change.
+4. Fence against concurrent regular relays on that aggregate.
+5. Route under matching ordering partition version, or route through a dedicated repair lane respecting subscriber sequence gates.
+6. Rate-limit and cap in-flight messages to protect broker and subscribers.
+7. Audit operator, timestamp, justification, event range, confirm results, and business commits.
+8. Close the incident only after zero gaps remain, zero duplicate side effects occurred, and checkpoints match.
 
-## 20. Reshard/migration và sự thay đổi routing version
+## 20. Resharding / Migration and `routing_version` Changes
 
-Nếu dùng `stableHash(key) mod 8` rồi nâng lên `mod 16`, cùng order có thể đổi queue:
+Scaling `stableHash(key) mod 8` to `mod 16` moves aggregates across queues:
 
 ```text
-Trước:
+Before:
   order-42 E7 -> orders.v1.partition.03
-Sau:
+After:
   order-42 E8 -> orders.v2.partition.11
 
-Hai queues có consumers độc lập:
-  E8 có thể được commit trước khi E7 hoàn tất.
+Two queues with independent consumers:
+  E8 can commit before E7 finishes.
 ```
 
-Do đó thay số partitions hoặc hash function là **migration consistency**, không chỉ scaling config.
+Changing partition counts or hash algorithms is therefore a **consistency migration**, not a trivial scaling toggle.
 
-### Cutover có drain và checkpoint
+### Drain-and-checkpoint cutover
 
-1. Provision exchange/queue partitions v2 trên cùng vhost/cluster được phép, không redeclare queue v1 thành type khác.
-2. Dừng **new dispatch claims** vào topology v1; business transactions vẫn có thể ghi outbox PENDING.
-3. Drain mọi v1 publisher inflight, confirmed/unroutable/UNKNOWN attempts, lease ownership và retry paths.
-4. Chờ consumer business checkpoints xử lý đến watermark/cursor phù hợp; kiểm tra `unacked` và gap inbox, **không chỉ `messages_ready=0`**.
-5. Ghi routing version v2 vào cursor trong transaction và update producer config một cách nhất quán.
-6. Resume dispatch theo stableHash v2, bắt đầu từ `last_confirmed_seq+1`.
-7. Đối soát aggregate sequences và subscriber lastAppliedSeq; quan sát duplicate/gap sau cutover.
-8. Chỉ dọn v1 khi có bằng chứng không còn event cần phục hồi.
+1. Provision v2 exchange/partition queues on authorized cluster/vhosts—never redeclare v1 queues with altered types.
+2. Freeze **new dispatch claims** targeting v1 while business transactions continue inserting `PENDING` outbox rows.
+3. Drain all v1 in-flight publishes, confirms/returns/`UNKNOWN` retries, and active leases.
+4. Wait for consumer checkpoints to catch up to the cutover watermark; verify **`Unacked` and gap inbox**, **never `messages_ready=0` alone**.
+5. Atomically update `routing_version=2` in cursors and update producer config consistently.
+6. Resume dispatching under v2 `stableHash` starting from `last_confirmed_seq+1`.
+7. Audit aggregate sequences and subscriber `lastAppliedSeq`, watching for duplicates or gaps post-cutover.
+8. Decommission v1 only after confirming zero unrecovered events remain.
 
-**Zero-downtime migration** cần cơ chế per-key handoff, ownership epochs và fencing xuyên cả broker route; thiết kế và test riêng, không coi `rolling deployment` là bằng chứng an toàn.
+**Zero-downtime migration** demands per-key handoffs, ownership epochs, and broker-spanning fencing—design and test explicitly rather than trusting a blind `rolling deployment`.
 
-## 21. Quan sát theo aggregate: những metrics thật sự cần
+## 21. Per-Aggregate Observability: Metrics That Actually Matter
 
-| Metric/tín hiệu | Nguồn | Ý nghĩa |
+| Metric / signal | Source | Meaning |
 | --- | --- | --- |
-| `outbox_pending_events` | Producer DB | Số event cần publish |
-| `outbox_oldest_pending_age_seconds` | Producer DB | Event cũ nhất chưa được confirm |
-| `outbox_expected_sequence_gap_total` | Relay DB | Cursor đang chờ seq nhưng không có outbox row |
-| `outbox_claim_conflict_total` | Relay | Nhiều workers tranh cursor/lease |
-| `outbox_lease_expired_total` | Relay | Workers timeout/recovery/failover |
-| `outbox_stale_epoch_attempt_total` | Relay | Có worker mất quyền nhưng còn hoạt động |
-| `outbox_confirm_ack_total` | RabbitMQ publisher | Publish attempts broker ACK |
-| `outbox_publish_returned_total` | RabbitMQ publisher | Mandatory message không route được |
-| `outbox_publish_nack_total` | RabbitMQ publisher | Broker không chấp nhận trách nhiệm |
-| `outbox_publish_unknown_total` | Publisher/outbox | Timeout/connection loss |
+| `outbox_pending_events` | Producer DB | Events awaiting publish |
+| `outbox_oldest_pending_age_seconds` | Producer DB | Oldest unconfirmed event age |
+| `outbox_expected_sequence_gap_total` | Relay DB | Cursor awaiting sequence with missing outbox row |
+| `outbox_claim_conflict_total` | Relay | Workers competing for cursors/leases |
+| `outbox_lease_expired_total` | Relay | Worker timeouts, recovery, failovers |
+| `outbox_stale_epoch_attempt_total` | Relay | Stale worker attempted action after losing ownership |
+| `outbox_confirm_ack_total` | RabbitMQ publisher | Publish attempts ACKed by broker |
+| `outbox_publish_returned_total` | RabbitMQ publisher | Mandatory unroutable messages |
+| `outbox_publish_nack_total` | RabbitMQ publisher | Broker rejected publish |
+| `outbox_confirm_unknown_total` / `outbox_publish_unknown_total` | Publisher/outbox | Timeouts / connection drops |
 | `outbox_confirm_latency_seconds` | Publisher | p95/p99 confirm latency |
-| `per_partition_publish_lag_seconds` | Relay/queue | Tìm hot partition/backpressure |
-| `subscriber_sequence_gap_total` | Subscriber DB | E3 đến trước E2 hoặc bị thiếu E2 |
-| `subscriber_gap_oldest_age_seconds` | Subscriber DB | Khoảng thiếu kéo dài |
-| `subscriber_duplicate_events_total` | Subscriber DB | Redelivery/publisher retry |
-| `subscriber_invalid_commit_total` | Subscriber DB audit | **Phải bằng 0** nếu version gate hoạt động |
-| `subscriber_business_completion_total` | Subscriber DB | Kết quả cuối, không chỉ publish |
-| `routing_version_in_use` | Producer/relay | Phát hiện v1/v2 config drift |
+| `per_partition_publish_lag_seconds` | Relay/queue | Pinpoints hot partitions / backpressure |
+| `subscriber_sequence_gap_total` | Subscriber DB | E3 arrived before E2 or E2 missing |
+| `subscriber_gap_oldest_age_seconds` | Subscriber DB | Lingering sequence gap age |
+| `subscriber_duplicate_events_total` | Subscriber DB | Redeliveries / publisher retries |
+| `subscriber_invalid_commit_total` | Subscriber DB audit | **Must stay 0** when version gate holds |
+| `subscriber_business_completion_total` | Subscriber DB | End business results, not mere publishes |
+| `routing_version_in_use` | Producer/relay | Detects v1/v2 config drift |
 
-Tên metrics có prefix `outbox_`/`subscriber_` là **đề xuất cho ứng dụng**, không mặc nhiên là tên exporter RabbitMQ. RabbitMQ Management/Prometheus có thể cung cấp queues, rates, consumer count, delivery/unacked, resource alarms và quorum health. **Thứ tự commit theo aggregate không thể suy trực tiếp từ queue depth**; phải đo bằng DB/inbox/checkpoints nghiệp vụ.
+Metrics prefixed `outbox_`/`subscriber_` are **suggested application instrumentation names**, not built-in RabbitMQ exporter defaults. RabbitMQ Management/Prometheus exports queue metrics, rates, consumer counts, ready/unacked counts, resource alarms, and quorum health. **Per-aggregate commit order cannot be inferred from queue depth alone**; measure it via DB/inbox/business checkpoints.
 
-### SLI về ordering
+### Ordering SLI
 
 \[
 \operatorname{orderingViolationRate}
 =
-\frac{\#\text{commit có eventSequence không hợp lệ}}
-{\#\text{commit business event của ordered aggregates}}
+\frac{\#\text{commits with invalid eventSequence}}
+{\#\text{business event commits across ordered aggregates}}
 \]
 
-Với strict sequence gate, tử số kỳ vọng bằng 0. Nếu không có audit hoặc transaction check, metric “0” chỉ có thể có nghĩa **chưa ghi nhận**, không chứng minh đúng.
+With strict sequence gates, the numerator should equal 0. Without audits or transaction guards, a reading of "0" can simply mean **unmeasured**, not proven correct.
 
-**Không dùng `aggregateId`/`eventId` làm Prometheus labels** nếu cardinality lớn; dùng partition, service, eventType, result, tenant tier ở mức giới hạn. Với các ID cụ thể, dùng logs/tracing/DB audit có phân quyền, masking và retention. Không dump toàn bộ payload chứa PII chỉ để debug ordering.
+**Never use `aggregateId` or `eventId` as high-cardinality Prometheus labels**; restrict labels to partition, service, `eventType`, result, or bounded tenant tiers. Put individual IDs into access-controlled, masked, retention-bound logs/traces/DB audits. Never dump raw PII payloads just to debug ordering.
 
-## 22. Runbook: subscriber nhận E5 khi đã apply tới E3
+## 22. Runbook: Subscriber Receives E5 While Only E3 Was Applied
 
-Kịch bản: `(tenant-a, Order, order-42)` có `lastAppliedSeq=3` nhưng queue/consumer thấy E5, chưa thấy E4.
+Scenario: `(tenant-a, Order, order-42)` sits at `lastAppliedSeq=3`, yet the queue delivers E5 with E4 nowhere in sight.
 
-1. **Không áp dụng E5.** Ghi durable gap inbox hoặc pause partition theo contract; không ACK E5 như đã xử lý thành công.
-2. **Kiểm tra source order DB**: version hiện tại, eventSequence cuối, event E4 đã commit trong outbox chưa.
-3. **Kiểm tra outbox rows** E3/E4/E5: event IDs, trạng thái PENDING/CONFIRMED, createdAt và publishedAt; đặc biệt cursor `last_confirmed_seq`.
-4. **Kiểm tra cursor ownership:** `lease_owner`, `lease_epoch`, `lease_until` và lịch sử takeover.
-5. **Kiểm tra publisher attempts:** confirm ACK, RETURNED, NACKED, UNKNOWN; có W1 cũ publish sau khi mất lease không.
-6. **Kiểm tra routing:** exchange/queue binding, `routing_version`, partition hashing và vhost. Có hai code versions cùng phát cùng aggregate không?
-7. **Kiểm tra RabbitMQ:** quorum availability, queue ready/unacked, consumer count/SAC, prefetch, retry/DLX và TTL. E4 có bị dead-letter/expire hay nằm ở queue khác?
-8. **Kiểm tra subscriber processed_event ledger:** E4 có thể đã commit nhưng ACK mất; hoặc E5 thực tế là duplicate/corrupted.
-9. **Khôi phục E4 có kiểm soát** từ outbox/event log nếu cần, cùng event ID/sequence, qua repair lane có fencing/idempotency.
-10. **Áp dụng E4 rồi mới E5**, flush buffered gap inbox trong transaction đúng thứ tự; kiểm tra business state và sequence.
-11. **Giám sát sau phục hồi:** gap age, duplicate attempts, pending age, business completion; xử lý nguyên nhân gốc.
-12. **Cập nhật incident record:** nguyên nhân, quyền owner, thay đổi routing/lease và các test chống tái diễn.
+1. **Do not apply E5.** Buffer into durable gap inbox or pause the partition per contract; never ACK E5 as applied.
+2. **Inspect source order DB:** current version, latest `eventSequence`, and whether E4 actually committed to the outbox.
+3. **Inspect outbox rows** E3/E4/E5: event IDs, `PENDING`/`CONFIRMED` states, `createdAt`/`publishedAt`, and cursor `last_confirmed_seq`.
+4. **Inspect cursor ownership:** `lease_owner`, `lease_epoch`, `lease_until`, and takeover history.
+5. **Inspect publisher attempts:** confirm ACK, RETURNED, NACKED, `UNKNOWN`, and check if stale W1 published after lease loss.
+6. **Inspect routing:** exchange/queue bindings, `routing_version`, partition hash, and vhost. Check whether two code versions routed the same aggregate differently.
+7. **Inspect RabbitMQ:** quorum availability, queue Ready/Unacked, consumer count/SAC, prefetch, retry/DLX, and TTL. Check whether E4 dead-lettered, expired, or landed on another queue.
+8. **Inspect subscriber `processed_event` ledger:** E4 may have committed before an ACK loss, or E5 may be a corrupted/duplicate payload.
+9. **Recover E4 controllably** from outbox/event log preserving original ID/sequence through a fenced, idempotent repair lane.
+10. **Apply E4 then E5**, flushing the buffered gap inbox in strict sequence within transactions; verify business state and sequence.
+11. **Monitor post-recovery:** gap age, duplicate attempts, pending age, business completions; fix root cause.
+12. **Update incident record:** root cause, owners, routing/lease adjustments, and regression tests added.
 
-### Các lệnh RabbitMQ chỉ để quan sát
+### Read-only RabbitMQ inspection commands
 
 ```bash
-# Ví dụ dùng vhost /; thay bằng vhost được phép.
+# Example targeting vhost /; replace with an authorized vhost.
 rabbitmqctl list_exchanges -p / name type durable
 rabbitmqctl list_bindings -p / \
   source_name destination_name destination_kind routing_key
@@ -1367,212 +1367,211 @@ rabbitmqctl list_queues -p / \
   name type arguments consumers messages_ready messages_unacknowledged
 rabbitmqctl list_consumers -p /
 
-# Trạng thái node/quorum:
+# Node/quorum health:
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Cú pháp CLI/các cột có thể khác theo RabbitMQ release. **Không purge queue hoặc xóa DLQ production để “khôi phục thứ tự”**; điều đó có thể làm mất E4 vĩnh viễn, khiến gap không thể sửa nếu nguồn replay đã hết retention.
+CLI flags/columns vary across RabbitMQ releases. **Never purge queues or wipe production DLQs to "unblock ordering"**—you could permanently lose E4 and make the gap unrecoverable if source replay retention expired.
 
-## 23. Bảng các quyết định kiến trúc
+## 23. Architectural Decision Matrix
 
-| Nhu cầu | Lựa chọn | Điều phải kiểm soát |
+| Requirement | Choice | What must be controlled |
 | --- | --- | --- |
-| Không được bỏ event sau DB commit | Transactional outbox | Cùng DB transaction, relay retry, retention |
-| Một aggregate có nhiều thay đổi cạnh tranh | Row lock/optimistic version + eventSequence | Không cấp sequence bằng wall clock |
-| Relay nhiều instances | Per-aggregate cursor/lease hoặc fixed partition owner | Không để E2 vượt E1, fencing, failover |
-| Hàng triệu aggregates | Partition ownership + cursor/checkpoint optimization | Hot keys, key migration, fairness |
-| RabbitMQ publish reliable | Publisher confirms + mandatory returns | UNKNOWN/duplicates, topology validation |
-| Giữ thứ tự subscriber | Stable partition routing + serial lane + version gate | Retry/requeue/multiple consumers |
-| Nhiều subscribers độc lập | Subscription-specific checkpoints/processed events | Eventual consistency, fanout queues |
-| Long-running external side effect | Durable workflow/outbox + idempotency key | Không giữ RabbitMQ delivery unacked vô hạn |
-| Sửa số partitions | Versioned topology, drain/handoff | Không dual-route cùng aggregate |
-| E4 mất trong retry/DLQ | Durable gap inbox + replay/repair | Không tự skip event bắt buộc |
-| Muốn global transaction order | Explicit global sequencer/log | Chi phí throughput và failure recovery |
+| Never lose events after DB commit | Transactional outbox | Same DB TX, relay retries, retention |
+| Concurrent mutations on one aggregate | Row lock/optimistic version + `eventSequence` | Never allocate sequences via wall clocks |
+| Multi-instance relays | Per-aggregate cursor/lease or fixed partition owner | Stop E2 overtaking E1, fencing, failover |
+| Millions of aggregates | Partition ownership + cursor/checkpoint pruning | Hot keys, key migrations, fairness |
+| Reliable RabbitMQ publishing | Publisher confirms + mandatory returns | `UNKNOWN`/duplicates, topology checks |
+| Ordered subscribers | Stable partition routing + serial lanes + version gates | Retries/requeues/competing consumers |
+| Independent multiple subscribers | Per-subscription checkpoints & processed-events | Eventual consistency, fanout queues |
+| Long-running external side effects | Durable workflow/outbox + idempotency keys | Never hold RabbitMQ deliveries Unacked indefinitely |
+| Resharding partitions | Versioned topology, drain/handoff | No concurrent dual-routing per aggregate |
+| E4 lost in retry/DLQ | Durable gap inbox + replay/repair | Never skip mandatory events |
+| Global transaction order required | Explicit global sequencer/log | Throughput bottlenecks & failure recovery |
 
-## 24. Kiểm thử theo tầng
+## 24. Layered Verification Tests
 
-### Lab A — Business/outbox atomic commit
+### Lab A — Atomic business + outbox commit
 
-1. Tạo aggregate Order synthetic và outbox PostgreSQL.
-2. Trong cùng transaction, cập nhật status và insert eventSequence=1.
-3. Cố tình làm insert outbox fail bằng unique constraint.
-4. Xác minh **business state cũng rollback**.
-5. Đưa vào test CI để không tái tạo lỗi dual write.
+1. Create synthetic Order aggregate and PostgreSQL outbox.
+2. Update status and insert `eventSequence=1` in one transaction.
+3. Force the outbox insert to fail on a unique constraint.
+4. Verify **business state rolled back too**.
+5. Add to CI to catch dual-write regressions.
 
-### Lab B — Hai business transactions cùng aggregate
+### Lab B — Concurrent transactions on one aggregate
 
-1. Chạy hai DB sessions cùng update `order-42`.
-2. Dùng `SELECT FOR UPDATE` hoặc optimistic version.
-3. Xác minh events có sequence **liên tục, duy nhất và commit tương thích**.
-4. So sánh với cách cấp BIGSERIAL toàn cục trước commit.
+1. Launch two concurrent DB sessions updating `order-42`.
+2. Enforce `SELECT FOR UPDATE` or optimistic versioning.
+3. Verify sequences are **contiguous, unique, and aligned with commit order**.
+4. Contrast against global `BIGSERIAL` allocated pre-commit.
 
 ### Lab C — `SKIP LOCKED` anti-pattern
 
-1. Insert E1 và E2 cho cùng `order-42`.
-2. W1 lock E1 và cố ý chậm publish.
-3. W2 chạy `ORDER BY ... FOR UPDATE SKIP LOCKED`, quan sát có thể lấy E2.
-4. Publish E2 trước E1 trên hai channels.
-5. Chứng minh RabbitMQ queue nhận sai thứ tự dù DB rows có sequence đúng.
+1. Insert E1 and E2 for the same `order-42`.
+2. Let W1 lock E1 and stall publishing artificially.
+3. Have W2 run `ORDER BY ... FOR UPDATE SKIP LOCKED` and observe it pick up E2.
+4. Publish E2 ahead of E1 on two channels.
+5. Demonstrate RabbitMQ receiving inverted queue order despite accurate DB sequence numbers.
 
-### Lab D — Cursor claim đúng
+### Lab D — Correct cursor claim
 
-1. Tạo cursor `last_confirmed_seq=0` và E1,E2.
-2. Hai workers đồng thời chạy claim cursor (mục 7).
-3. Xác minh chỉ một worker claim được `order-42` tại một thời điểm.
-4. Worker khác vẫn được claim một aggregate B độc lập.
-5. Chỉ advance sau publisher confirm hợp lệ.
+1. Initialize cursor `last_confirmed_seq=0` alongside E1, E2.
+2. Run two concurrent workers executing the cursor claim (Section 7).
+3. Verify only one worker holds `order-42` at a time.
+4. Verify the peer worker can still claim an independent aggregate B.
+5. Advance strictly after valid publisher confirm.
 
-### Lab E — Publisher confirm bị mất
+### Lab E — Lost publisher confirm
 
-1. Với outbox E1, publish message rồi mô phỏng connection loss trước confirm được client ghi nhận.
-2. Để cursor chưa advance.
-3. Retry **cùng eventId/seq**, xác minh queue có thể nhận duplicate.
-4. Subscriber chỉ apply business effect một lần và ACK duplicate đã xác minh.
+1. For outbox E1, publish then simulate connection loss before client receives confirm.
+2. Keep cursor unadvanced.
+3. Retry with **identical `eventId`/seq**, verifying the queue may hold a duplicate.
+4. Subscriber applies business effect once and ACKs the verified duplicate.
 
-### Lab F — `mandatory` và wrong binding
+### Lab F — `mandatory` and broken bindings
 
-1. Khai báo direct exchange nhưng cố tình thiếu binding cho một partition trong vhost lab.
-2. Publish E1 với `mandatory=true` và confirms.
-3. Quan sát `basic.return` có thể xuất hiện trước confirm ACK.
-4. Xác minh relay **không advance cursor** dù có ACK.
-5. Sửa binding và retry E1, sau đó mới E2.
+1. Declare direct exchange intentionally omitting a partition binding in a lab vhost.
+2. Publish E1 with `mandatory=true` and confirms.
+3. Observe `basic.return` arriving ahead of confirm ACK.
+4. Verify relay **never advances cursor** despite the ACK.
+5. Restore binding and retry E1 before moving to E2.
 
-### Lab G — DB CAS fail sau publish ACK
+### Lab G — DB CAS fails after publish ACK
 
-1. Publish E3 và nhận confirm ACK.
-2. Giả lập database outage trước transaction advance.
-3. Lease hết hạn, worker mới retry E3 cùng eventId.
-4. Consumer idempotency giữ một business effect.
-5. Xác minh cursor không nhảy E4 trước khi hoàn thành E3.
+1. Publish E3 and obtain confirm ACK.
+2. Simulate a DB outage right before the cursor advance transaction.
+3. Let lease expire; new worker retries E3 with the same `eventId`.
+4. Consumer idempotency preserves a single business effect.
+5. Verify cursor never advances to E4 prior to E3 completion.
 
 ### Lab H — Stale publisher / lease epoch
 
-1. W1 claim lease epoch=11 rồi bị pause lâu.
-2. W2 takeover epoch=12.
-3. Cho W1 tỉnh lại và thử CAS; phải **thất bại**.
-4. Trong lab, mô phỏng một publish cũ của W1 vẫn tới RabbitMQ.
-5. Chứng minh consumer version gate ngăn commit sai thứ tự/trùng.
+1. W1 claims lease epoch=11 and pauses past expiry.
+2. W2 takes over epoch=12.
+3. Resume W1 and verify its CAS update **fails**.
+4. Simulate W1's delayed publish still hitting RabbitMQ.
+5. Prove consumer version gates reject out-of-order/duplicate commits.
 
-### Lab I — Stable routing theo aggregate
+### Lab I — Stable per-aggregate routing
 
-1. Tạo 8 partition queues và direct exchange.
-2. Publish 100 events cho 10 orders.
-3. Chứng minh mọi events của một aggregate tới cùng queue.
-4. Cho consumers xử lý một lane tuần tự, các lanes khác song song.
-5. Thử đổi `N` trong lab để thấy rủi ro reshard khi không handoff.
+1. Provision 8 partition queues and a direct exchange.
+2. Publish 100 events spanning 10 orders.
+3. Verify every event per aggregate lands in the same queue.
+4. Verify serial consumption within lanes and concurrency across lanes.
+5. Simulate changing `N` in the lab to demonstrate resharding hazards without handoffs.
 
 ### Lab J — Subscriber gap inbox
 
-1. Giao E1 rồi cố tình giao E3 trước E2.
-2. Xác minh E1 được apply, E3 được **buffer bền vững**, không áp dụng.
-3. Replay E2; reconciler apply E2 và E3.
-4. Gửi lại E3 và xác minh không tạo side effect trùng.
-5. Tắt/restart subscriber giữa lúc gap và kiểm tra inbox vẫn tồn tại.
+1. Deliver E1, then deliberately deliver E3 before E2.
+2. Verify E1 commits while E3 is **durably buffered** unapplied.
+3. Replay E2; reconciler commits E2 then E3 in order.
+4. Redeliver E3 and confirm zero duplicate side effects.
+5. Restart subscriber mid-gap and verify gap inbox durability.
 
-### Lab K — TTL/DLX retry và thứ tự
+### Lab K — TTL/DLX retries and ordering
 
-1. Làm E2 thất bại rồi chuyển sang retry queue có TTL.
-2. Cho E3 đến work queue trước E2.
-3. Sequence gate phải phát hiện gap và giữ E3.
-4. Kiểm thử DLX thiếu binding trong vhost lab để xem E2 có thể không quay về.
-5. Khôi phục từ outbox/repair lane, không chạy hot NACK loop.
+1. Fail E2 into a TTL retry queue.
+2. Let E3 reach the work queue ahead of E2.
+3. Sequence gate detects gap and holds E3.
+4. Test missing DLX bindings in the lab vhost to see how E2 could vanish.
+5. Recover via outbox/repair lane without hot NACK loops.
 
-### Lab L — Spring listener và async anti-pattern
+### Lab L — Spring listener and async anti-pattern
 
-1. Dùng `@RabbitListener(concurrency="1")` với consumer ACK sau commit.
-2. So sánh với listener return ngay sau `@Async` submit.
-3. Mô phỏng crash trước khi async task hoàn tất.
-4. Chứng minh ACK sớm có thể làm mất business work.
-5. Khôi phục code dùng transaction + ACK đúng ranh giới.
+1. Compare `@RabbitListener(concurrency="1")` with post-commit ACK against returning immediately after `@Async` submission.
+2. Simulate crash before async task finishes.
+3. Demonstrate early ACK losing business updates.
+4. Fix boundaries using transactional commits + post-commit ACK.
 
-### Lab M — Migration 8 → 16 partitions
+### Lab M — Migrating 8 → 16 partitions
 
-1. Provision topology v1/v2 trên cluster lab.
-2. Freeze dispatch claims, drain v1, ghi checkpoints.
-3. Chuyển `routing_version=2`, rồi resume.
-4. Kiểm tra không có eventSequence commit vượt khi key đổi queue.
-5. So sánh với rolling change N trực tiếp để giải thích nguy cơ.
+1. Provision v1 and v2 topologies on the lab cluster.
+2. Freeze claims, drain v1, record checkpoints.
+3. Flip `routing_version=2` and resume.
+4. Verify zero out-of-order commits when keys shift queues.
+5. Contrast with naive rolling `N` edits to articulate race risks.
 
-### Lab N — Hot aggregate và fairness
+### Lab N — Hot aggregates and fairness
 
-1. Sinh 10.000 events cho một account nóng và 1.000 events cho 100 accounts nhẹ.
-2. Đo pending age/confirm latency/bytes khi dùng global single relay.
-3. Chuyển sang per-aggregate cursor/partition lanes có rate cap.
-4. Đo fairness và business completion, không chỉ publish/s.
-5. Không phá strict order của account nóng để “đẩy nhanh” throughput.
+1. Generate 10,000 events for one hot account alongside 1,000 events across 100 quiet accounts.
+2. Measure pending age, confirm latency, and bytes with a single global relay.
+3. Switch to per-aggregate cursors/partition lanes with rate caps.
+4. Measure fairness and business completion, not raw publish/s alone.
+5. Preserve strict order on the hot account instead of breaking order to boost numbers.
 
 ### Lab O — End-to-end failure matrix
 
-Chạy các lỗi có kiểm soát: DB rollback, broker down, mandatory return, ACK mất, relay crash sau confirm, subscriber commit trước ACK rồi crash, retry E2 qua DLX, stale relay takeover. Với mỗi lỗi, ghi `last_confirmed_seq`, `lastAppliedSeq`, outbox status, event IDs và business effects. Hệ thống PASS nếu không mất business obligation và **không commit một version vượt expected**.
+Inject controlled faults: DB rollbacks, broker outages, mandatory returns, lost ACKs, relay crashes after confirm, subscriber crashes between commit and ACK, DLX-delayed E2, and stale relay takeovers. For each fault, record `last_confirmed_seq`, `lastAppliedSeq`, outbox status, event IDs, and business effects. Systems PASS only with zero lost business obligations and **zero out-of-order commits**.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Transactional outbox giải quyết lỗi dual write thế nào và điều gì vẫn chưa được bảo đảm?
-2. Giữ thứ tự **theo thực thể** khác yêu cầu thứ tự toàn cục như thế nào?
-3. Vì sao `ORDER BY created_at` không phải bằng chứng thứ tự transaction commit?
-4. `BIGSERIAL` tăng dần có tự đại diện cho commit order của các transactions không?
-5. Tại sao `FOR UPDATE SKIP LOCKED` trên outbox events có thể làm E2 được publish trước E1?
-6. `UNIQUE(aggregateId,eventSequence)` giải quyết lỗi nào và không giải quyết lỗi nào?
-7. Nếu có mutation không phát event, tại sao cần `eventSequence` riêng với `aggregateVersion`?
-8. Nếu một transaction phát ba events, phải cấp sequence như thế nào để consumer không thấy gap giả?
-9. Làm sao `SELECT FOR UPDATE`/optimistic locking bảo đảm hai transactions không cấp trùng sequence cho cùng aggregate?
-10. Vì sao update business row và insert outbox phải cùng DB transaction?
-11. Vì sao không nên gọi `basic.publish` bên trong transaction business rồi giả định broker và DB commit atomically?
-12. Trong bảng `outbox_dispatch_cursor`, `last_confirmed_seq` khác `lastAppliedSeq` thế nào?
-13. Cursor chọn event nào khi `last_confirmed_seq=4` và E5,E6 đều PENDING?
-14. Vì sao claim **aggregate cursor row** thay vì claim **event row** có thể ngăn W2 lấy E2 khi W1 đang gửi E1?
-15. Lease TTL và fencing epoch có tác dụng gì khi W1 bị GC pause rồi W2 takeover?
-16. Fencing trong PostgreSQL có tự ngăn W1 stale gửi `basic.publish` tới RabbitMQ không?
-17. Khi relay timeout chờ publisher confirm, có nên đánh dấu event gửi thất bại chắc chắn không?
-18. Tại sao retry publish phải giữ **cùng event ID/sequence** nhưng có thể dùng publish attempt ID khác?
-19. `mandatory=true` và `basic.return` bổ sung điều gì cho publisher confirm ACK?
-20. Confirm ACK có chứng minh message đã đi tới **đúng queue theo business contract** không?
-21. Nếu broker confirm ACK nhưng transaction advance cursor fail, relay recovery có thể gửi event trùng không?
-22. Vì sao nhiều producer channels có thể interleave các events dù từng channel gửi tuần tự?
-23. Lý do route bằng `aggregateId` thay vì `eventId` là gì?
-24. Đổi `hash(key) mod 8` thành `hash(key) mod 16` trong rolling deployment có thể phá thứ tự thế nào?
-25. Single Active Consumer và `prefetch=1` giúp điều gì, chưa giúp điều gì?
-26. Consumer nên làm gì nếu nhận E5 khi `lastAppliedSeq=3`?
-27. Tại sao không tự ACK một event seq=2 có event ID lạ khi DB đã tới seq=5?
-28. Điều gì cần commit cùng nhau trong subscriber DB để việc ACK sau commit an toàn?
-29. ACK một message **đã được lưu durable gap inbox** có đồng nghĩa business event đã áp dụng không?
-30. Vì sao retry E2 qua TTL/DLX có thể khiến E3 đến trước E2?
-31. Nếu business effect đi tới payment API ngoài DB, cần cơ chế gì để tránh charge trùng sau redelivery?
-32. Nếu publisher xác nhận E3, có thể kết luận mọi subscribers đã xử lý E3 không?
-33. Có nên xóa outbox rows đã CONFIRMED ngay lập tức khi subscriber cần replay 30 ngày không?
-34. Khi E4 bị mất và E5 đang chờ, có thể set `lastAppliedSeq=5` cho hết báo động không?
-35. Những metrics nào đo **business ordering** thay vì chỉ queue depth và publish rate?
-36. Tại sao một hot aggregate có thể là nút nghẽn không thể chữa bằng tăng concurrency của cùng aggregate?
-37. Trong batch publish, cần xử lý `multiple=true` confirms theo channel sequence thế nào?
-38. Khi tăng số partitions, cần drain/checkpoint những trạng thái nào ngoài `messages_ready`?
-39. Debezium/Kafka keyed ordering có tự bảo đảm RabbitMQ bridge không reorder không?
-40. Hãy mô tả ba lớp chính ngăn **business commit đảo thứ tự** khi có stale relay và duplicate delivery.
+1. How does a transactional outbox fix dual writes, and what does it still leave unsolved?
+2. How does **per-entity** ordering differ from global system ordering?
+3. Why isn't `ORDER BY created_at` proof of transaction commit order?
+4. Do ascending `BIGSERIAL` IDs automatically reflect commit order across concurrent transactions?
+5. Why can `FOR UPDATE SKIP LOCKED` on outbox events publish E2 ahead of E1?
+6. What bugs does `UNIQUE(aggregateId,eventSequence)` catch, and what does it miss?
+7. When some mutations emit no events, why separate `eventSequence` from `aggregateVersion`?
+8. If one transaction emits three events, how must sequences allocate so consumers see no gaps?
+9. How do `SELECT FOR UPDATE` / optimistic locking prevent two transactions from assigning identical sequences to one aggregate?
+10. Why must business row updates and outbox inserts share one DB transaction?
+11. Why shouldn't `basic.publish` run inside a business transaction assuming broker and DB commit atomically?
+12. In `outbox_dispatch_cursor`, how does `last_confirmed_seq` differ from `lastAppliedSeq`?
+13. Which event may a cursor pick if `last_confirmed_seq=4` and E5, E6 are `PENDING`?
+14. Why does claiming an **aggregate cursor row** instead of an **event row** block W2 from taking E2 while W1 sends E1?
+15. How do lease TTLs and fencing epochs help when W1 hits a GC pause and W2 takes over?
+16. Does PostgreSQL fencing stop a stale W1 from still calling `basic.publish` to RabbitMQ?
+17. On publisher confirm timeout, should the relay mark the publish definitely failed?
+18. Why must retries keep the **same event ID/sequence** while allowing distinct publish attempt IDs?
+19. What do `mandatory=true` and `basic.return` add beyond publisher confirm ACK?
+20. Does confirm ACK prove a message arrived at the **right queue per business contract**?
+21. If broker confirm ACK arrives yet cursor advance fails, can relay recovery publish a duplicate?
+22. Why can multiple producer channels interleave events even if each channel publishes sequentially?
+23. Why route by `aggregateId` rather than `eventId`?
+24. How can changing `hash(key) mod 8` to `mod 16` in a rolling deployment break order?
+25. What do Single Active Consumer and `prefetch=1` guarantee, and what do they miss?
+26. What should a consumer do upon receiving E5 when `lastAppliedSeq=3`?
+27. Why not blindly ACK an unrecognized event carrying seq=2 when DB is already at seq=5?
+28. What must commit together in the subscriber DB for post-commit ACK to remain safe?
+29. Does ACKing a message **saved to a durable gap inbox** mean the business event applied?
+30. How can retrying E2 via TTL/DLX cause E3 to arrive before E2?
+31. When business effects call an external payment API, how do you stop double charges on redelivery?
+32. Once the publisher confirms E3, can you assume every subscriber processed E3?
+33. Should `CONFIRMED` outbox rows be deleted immediately if subscribers may need 30-day replays?
+34. If E4 vanishes and E5 waits, may an operator set `lastAppliedSeq=5` to silence alerts?
+35. Which metrics measure **business ordering** beyond queue depth and publish rate?
+36. Why can't a hot aggregate bottleneck be solved simply by increasing concurrency on that same aggregate?
+37. Under batch publishing, how should `multiple=true` confirms handle channel sequences?
+38. Before increasing partitions, which states besides `messages_ready` must finish draining/checkpointing?
+39. Does Debezium/Kafka keyed ordering guarantee a downstream RabbitMQ bridge won't reorder events?
+40. Summarize the three primary layers preventing **out-of-order business commits** amid stale relays and duplicate deliveries.
 
-## 26. Tài liệu tham khảo
+## 26. References
 
-- [Transactional Outbox Pattern — microservices.io](https://microservices.io/patterns/data/transactional-outbox): atomic business update/outbox, message relay và yêu cầu phát đúng thứ tự cho cùng aggregate dù nhiều service instances.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): FIFO semantics, thứ tự publish trên một channel so với nhiều channels/connections, tác động của priority và redelivery.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, ACK/NACK, publisher confirms, mandatory return trước confirm ACK và giới hạn của confirmations.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publishing strategies, batching, confirm handlers và recoverability.
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): direct exchanges, routing keys, bindings và alternate exchanges.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer lifecycle, Single Active Consumer và giới hạn của consumer failover.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): giới hạn delivery chưa ACK, không phải business sequencing.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, leader failover, poison handling và các giới hạn queue-level.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network failures, redelivery, publisher recovery và idempotency.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering, retry loops, rủi ro mất/trùng khi chuyển giữa queues.
-- [Spring AMQP — AmqpTemplate/RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated publisher confirms, returns, `CorrelationData` và channels.
-- [Spring AMQP — Listener Containers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `@RabbitListener`, concurrency, consumer ACK mode và error handling.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row-level locks và bảo đảm khi nhiều transactions cạnh tranh.
-- [PostgreSQL — SELECT](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE` và `SKIP LOCKED`, vốn hữu ích cho queue-like tables nhưng không tự bảo đảm thứ tự toàn aggregate.
-- [Debezium — Outbox Event Router](https://debezium.io/documentation/reference/transformations/outbox-event-router.html): aggregate ID làm key để hỗ trợ partition order; không tự bảo đảm RabbitMQ downstream bridge order.
+- [Transactional Outbox Pattern — microservices.io](https://microservices.io/patterns/data/transactional-outbox): atomic business/outbox updates, message relays, and preserving per-aggregate publish order across multi-instance services.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): FIFO semantics, single-channel vs. multi-channel/connection publish ordering, priorities, and redeliveries.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, ACK/NACK, publisher confirms, mandatory returns preceding confirms, and confirmation limits.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publishing strategies, batching, confirm handlers, and recoverability.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): direct exchanges, routing keys, bindings, and alternate exchanges.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer lifecycle, Single Active Consumer, and failover boundaries.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): bounding un-ACKed deliveries, not business sequencing.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, leader failover, poison handling, and queue-level limits.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network failures, redeliveries, publisher recovery, and idempotency.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering, retry loops, and transfer loss/duplication risks.
+- [Spring AMQP — AmqpTemplate/RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated publisher confirms, returns, `CorrelationData`, and channels.
+- [Spring AMQP — Listener Containers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `@RabbitListener`, concurrency, consumer ACK modes, and error handling.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locks and guarantees under concurrent transactions.
+- [PostgreSQL — SELECT](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE` and `SKIP LOCKED`, useful for queue-like tables without enforcing aggregate order.
+- [Debezium — Outbox Event Router](https://debezium.io/documentation/reference/transformations/outbox-event-router.html): keying by aggregate ID for partition order without guaranteeing downstream RabbitMQ bridge order.
 
-## 27. Ghi nhớ
+## 27. Takeaways
 
-**Transactional outbox bảo đảm business state và event được ghi nguyên tử, nhưng không tự bảo đảm thứ tự relay.** Nếu nhiều workers dùng `ORDER BY ... FOR UPDATE SKIP LOCKED` trên các event rows, một worker có thể lấy E2 khi E1 đang bị worker khác giữ, rồi publish E2 trước E1. Queue FIFO, direct exchange, publisher confirms và Single Active Consumer **không tự sửa được thứ tự publish đã sai**.
+**A transactional outbox ensures business state and events commit atomically, yet never guarantees relay ordering by itself.** When multiple workers run `ORDER BY ... FOR UPDATE SKIP LOCKED` on event rows, one worker can grab E2 while E1 is locked and publish E2 ahead of E1. Queue FIFO, direct exchanges, publisher confirms, and Single Active Consumer **cannot repair inverted publish order**.
 
-Để bảo toàn thứ tự theo **một thực thể**, hãy cấp **eventSequence đơn điệu, liên tục và duy nhất** khi commit business transaction; dùng **per-aggregate dispatch cursor/lease/fencing hoặc ordered partition ownership** để chỉ phát sequence kế tiếp sau khi sequence trước được confirm và route hợp lệ; publish với **eventId ổn định, publisher confirms và mandatory returns**. Khi confirm bị mất hoặc relay crash sau publish nhưng trước khi advance cursor, **cho phép retry cùng event ID** và chấp nhận duplicate có kiểm soát.
+To preserve **per-entity ordering**, allocate **monotonic, contiguous, unique `eventSequence` numbers** during the business transaction; use **per-aggregate dispatch cursors/leases/fencing or ordered partition ownership** so the next sequence publishes only after the prior one confirms and routes properly; and publish with **stable `eventId`s, publisher confirms, and mandatory returns**. When confirms drop or relays crash after publish before advancing cursors, **retry with the same event ID** and tolerate controlled duplicates.
 
-**Subscriber là lớp bảo vệ cuối cùng:** routing cùng `aggregateId` tới cùng lane, xử lý tuần tự, dùng **expected-sequence gate + idempotent processed-event ledger** trong cùng transaction với side effect. Nếu E3 đến khi đang chờ E2, **không commit E3**; lưu bền vững để reconcile hoặc pause lane, rồi phục hồi E2 từ nguồn tin cậy. Retry, DLX, quorum replication, SAC và fencing DB hỗ trợ hệ thống nhưng không thay thế lớp kiểm tra này.
+**The subscriber is the final safeguard:** route matching `aggregateId`s to consistent lanes, consume serially, and enforce **expected-sequence gates + idempotent processed-event ledgers** inside the same transaction as side effects. When E3 arrives while awaiting E2, **never commit E3**; buffer durably for reconciliation or pause the lane while recovering E2 from a trusted source. Retries, DLXs, quorum replication, SAC, and DB fencing support the architecture without ever replacing this validation layer.
 
-Khi thiết kế được cả ba tầng **atomic outbox write → per-key ordered relay → subscriber version gate**, hệ thống có thể tăng concurrency giữa các aggregates độc lập mà vẫn giữ đúng thứ tự những thay đổi có quan hệ nhân quả trong từng thực thể. Mức hoàn thành được chứng minh bằng **business commit sequence và khả năng khôi phục sau sự cố**, không phải chỉ bằng việc broker nhận ACK hay queue nhìn thấy trống.
+Engineering all three layers—**atomic outbox writes → per-key ordered relays → subscriber version gates**—lets systems scale concurrency across independent aggregates while preserving strict causal order inside each entity. Completion is proven by **committed business sequences and failure recovery**, never merely by broker ACKs or empty queues.

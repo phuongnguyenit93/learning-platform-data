@@ -1,10 +1,10 @@
-# Thiết kế DTO không mang theo quyền quản lý của persistence context
+# Designing DTOs Without Persistence Context Management Rights
 
-Trong JPA, một **entity** có thể được quản lý bởi `EntityManager` thông qua **persistence context**. Khi entity ở trạng thái managed, JPA provider theo dõi các thuộc tính persistent, duy trì identity map, thực hiện dirty checking và có thể đồng bộ thay đổi xuống database tại flush/commit.
+In JPA, an **entity** can be managed by an `EntityManager` through a **persistence context**. While an entity is in the managed state, the JPA provider tracks its persistent attributes, maintains an identity map, performs dirty checking, and can synchronize changes to the database on flush or commit.
 
-Ngược lại, **Data Transfer Object (DTO)** là đối tượng dùng để truyền tải dữ liệu giữa các tầng, giữa service và API client, hoặc giữa những đơn vị xử lý. DTO **không phải entity JPA managed** và không tự mang theo quyền được persistence context quản lý.
+In contrast, a **Data Transfer Object (DTO)** is an object used to transfer data between layers, between a service and an API client, or between processing units. A DTO **is not a managed JPA entity** and does not carry the right to be managed by the persistence context.
 
-Ví dụ:
+Example:
 
 ```java
 public record BookCard(
@@ -15,116 +15,116 @@ public record BookCard(
 ) {}
 ```
 
-Một `BookCard` chứa các giá trị cần hiển thị. Đổi tên sách bằng cách tạo một `BookCard` khác không làm JPA tự gửi `UPDATE books`. Nó không được quản lý chỉ vì có một field `id` trùng với ID của `Book`.
+A `BookCard` holds values to display. Changing a book title by instantiating another `BookCard` does not cause JPA to emit `UPDATE books`. It is not managed merely because it has an `id` field matching a `Book` ID.
 
-**Mục tiêu của thiết kế DTO** không chỉ là “không trả entity ra controller”, mà còn là:
+**The goal of DTO design** is not just "do not return entities from controllers," but also to:
 
-1. Định nghĩa **hợp đồng dữ liệu** rõ ràng, độc lập với ORM.
-2. Chỉ mang theo những giá trị cần thiết của use case.
-3. Không để lazy proxy, persistent collection hoặc managed graph thoát ra khỏi transaction.
-4. Không cho consumer tưởng sửa DTO sẽ được dirty checking/flush.
-5. Không nhầm DTO với detached entity rồi dùng `merge()` vô điều kiện.
-6. Phân trang và query projection hiệu quả, tránh tải cả object graph không cần thiết.
-7. Phân biệt thao tác **đọc dữ liệu** với **command cập nhật**.
+1. Define a clear **data contract** independent of the ORM.
+2. Carry only the values needed for the use case.
+3. Prevent lazy proxies, persistent collections, or managed graphs from escaping the transaction.
+4. Prevent consumers from assuming that modifying a DTO triggers dirty checking or flushing.
+5. Avoid mistaking a DTO for a detached entity and calling `merge()` indiscriminately.
+6. Paginate and run query projections efficiently without loading unnecessary object graphs.
+7. Separate **data reading** operations from **update commands**.
 
-Bài **“Thiết kế DTO không mang theo quyền quản lý của persistence context”**, thuộc chương **DTO và phân trang** trong chủ đề **Data Persistence Relational Access ORM JPA**, sẽ làm rõ cơ chế này qua entity mẫu, DTO cho trang danh sách và chi tiết, JPQL/Criteria/native SQL projection, phân trang, lazy loading, optimistic locking, API cập nhật và integration test.
+The lesson **"Designing DTOs Without Persistence Context Management Rights"**, in the **DTOs and Pagination** chapter of the **Data Persistence Relational Access ORM JPA** module, clarifies this mechanism through sample entities, DTOs for list and detail views, JPQL/Criteria/native SQL projections, pagination, lazy loading, optimistic locking, update APIs, and integration tests.
 
-Các ví dụ sử dụng Java 17+, Jakarta Persistence (`jakarta.persistence`) và đôi chỗ có Spring Data JPA được ghi chú riêng. DTO không nhất thiết phải là Java record; có thể là class bất biến hoặc class có setters tùy yêu cầu framework, miễn hợp đồng ownership và persistence semantics được giữ rõ ràng.
+The examples use Java 17+, Jakarta Persistence (`jakarta.persistence`), and occasionally Spring Data JPA where explicitly noted. DTOs do not have to be Java records; they can be immutable classes or classes with setters depending on framework requirements, as long as the ownership contract and persistence semantics remain clear.
 
 ---
 
-## 1. Persistence context quản lý entity nghĩa là gì?
+## 1. What Does It Mean for a Persistence Context to Manage an Entity?
 
-Một `EntityManager` có persistence context, nơi JPA provider quản lý các entity instances gắn với database identity.
+An `EntityManager` has a persistence context where the JPA provider manages entity instances bound to database identities.
 
 ```java
 Book book = em.find(Book.class, 42L);
 
-book.rename("JPA chuyên sâu");
+book.rename("Deep Dive JPA");
 
-// Nếu book đang managed trong transaction hợp lệ,
-// thay đổi persistent có thể được dirty checking và flush.
+// If book is managed in a valid transaction,
+// persistent changes can be dirty-checked and flushed.
 em.flush();
 ```
 
-Một số đặc điểm của managed entity:
+Some characteristics of a managed entity:
 
-- JPA giữ quan hệ giữa entity type + ID và Java instance trong persistence context.
-- JPA có thể theo dõi persistent changes, so sánh snapshot hoặc dùng bytecode enhancement.
-- Khi flush, pending changes có thể thành `INSERT`, `UPDATE`, `DELETE`.
-- Quan hệ `@ManyToOne`, `@OneToMany`, `@OneToOne`, `@ManyToMany` có fetch/cascade/lifecycle semantics riêng.
-- Một entity có thể giữ lazy proxy hoặc persistent collection cần context còn hoạt động.
-- Các entity cùng ID thường dùng chung managed representative trong cùng persistence context.
-- Sau `clear()`, `detach()` hoặc `close()`, entity có thể không còn managed nhưng vẫn là **entity instance**.
+- JPA maintains the mapping between entity type + ID and the Java instance inside the persistence context.
+- JPA can track persistent changes by comparing snapshots or using bytecode enhancement.
+- On flush, pending changes can translate into `INSERT`, `UPDATE`, or `DELETE`.
+- Relationships such as `@ManyToOne`, `@OneToMany`, `@OneToOne`, and `@ManyToMany` have specific fetch, cascade, and lifecycle semantics.
+- An entity may hold lazy proxies or persistent collections that require an active context.
+- Entities with the same ID typically share the same managed representative within the same persistence context.
+- After `clear()`, `detach()`, or `close()`, an entity is no longer managed, yet it remains an **entity instance**.
 
-DTO **không được đăng ký vào identity map** của JPA vì nó chỉ là dữ liệu trình bày/trao đổi, không có entity mapping cần quản lý.
+A DTO **is not registered in JPA's identity map** because it represents presentation/exchange data with no entity mapping to manage.
 
-### Câu hỏi nền tảng
+### Foundational Question
 
-Nếu:
+If:
 
 ```java
 BookCard card = new BookCard(
     42L,
-    "JPA chuyên sâu",
-    "Nguyễn An",
+    "Deep Dive JPA",
+    "Nguyen An",
     new BigDecimal("250000")
 );
 ```
 
-thì `card.id() == 42L` **không** có nghĩa JPA đang quản lý `card` như Book #42. Giá trị ID trong DTO là dữ liệu, không phải quyền quản lý hoặc handle tới một row có thể tự ghi.
+then `card.id() == 42L` does **not** mean JPA is managing `card` as Book #42. The ID value inside a DTO is data, not management authority or a handle to a row that automatically persists changes.
 
-## 2. Phân biệt managed entity, detached entity và DTO
+## 2. Distinguishing Managed Entities, Detached Entities, and DTOs
 
-Ba đối tượng thường bị gộp chung vì đều có field giống nhau.
+These three objects are often conflated because they share similar fields.
 
-| Tiêu chí | Managed entity | Detached entity | DTO |
+| Criterion | Managed Entity | Detached Entity | DTO |
 | --- | --- | --- | --- |
-| Có mapping `@Entity`? | Có | Có | Thông thường không |
-| Đang thuộc persistence context? | Có | Không | Không |
-| Có JPA persistent identity? | Có | Có, dựa trên entity type/ID | Chỉ có giá trị ID nếu thiết kế DTO chứa |
-| Dirty checking tự động? | Có khi context/transaction phù hợp | Không | Không |
-| Có thể dùng `merge()` theo entity semantics? | Có nhưng thường không cần | Có thể, cần thận trọng | Không phải entity nên không dùng |
-| Có lazy associations/proxies? | Có thể | Có thể còn proxy chưa khởi tạo | **Không nên** |
-| Phù hợp trực tiếp làm JSON response? | Thường không nên | Cũng không nên mặc định | Có, khi hợp đồng API rõ |
-| Có thể truyền qua transaction boundary? | Không nên phụ thuộc context bên ngoài | Có thể nhưng dễ stale/lazy error | Được thiết kế để làm việc đó |
-| Thay đổi object có tự cập nhật DB? | Có thể khi dirty checking/flush | Không | Không |
+| Has `@Entity` mapping? | Yes | Yes | Usually no |
+| Currently in a persistence context? | Yes | No | No |
+| Has JPA persistent identity? | Yes | Yes, based on entity type/ID | Only carries an ID value if designed to include one |
+| Automatic dirty checking? | Yes, in a valid context/transaction | No | No |
+| Can use `merge()` per entity semantics? | Yes, though usually unnecessary | Possible, requires care | Not an entity, so do not use |
+| Has lazy associations/proxies? | Possible | May still hold uninitialized proxies | **Should not** |
+| Suitable directly as a JSON response? | Usually no | Also usually not by default | Yes, when the API contract is clear |
+| Can be passed across transaction boundaries? | Should not rely on context outside | Possible, but prone to stale/lazy errors | Designed specifically for this |
+| Does modifying the object update the DB? | Possible via dirty checking/flush | No | No |
 
-Điểm khác biệt quan trọng: **detached entity vẫn là một entity JPA về kiểu và mapping; DTO thì không**.
+The crucial distinction: **a detached entity is still a JPA entity in type and mapping; a DTO is not**.
 
-Ví dụ:
+Example:
 
 ```java
 Book managed = em.find(Book.class, id);
 em.detach(managed);
 
-managed.rename("Tên ở detached object");
+managed.rename("Name on detached object");
 ```
 
-`managed` lúc này detached nhưng vẫn có annotation `@Entity` và các association của Book. Nếu ứng dụng sau đó `merge(managed)`, provider có thể copy state detached vào managed entity khác.
+`managed` is now detached, yet it still carries `@Entity` annotations and `Book` associations. If the application later calls `merge(managed)`, the provider may copy detached state into another managed entity.
 
-Ngược lại:
+Conversely:
 
 ```java
 BookCard dto = new BookCard(
-    id, "Tên ở DTO", "Tác giả", price
+    id, "Name in DTO", "Author", price
 );
 ```
 
-`dto` không phải entity chỉ vì có dữ liệu giống Book. Nó không được JPA quản lý và không phải đối tượng để gọi `em.merge(dto)`.
+`dto` is not an entity just because its data resembles `Book`. It is not managed by JPA and is not an object to pass to `em.merge(dto)`.
 
-### Không dùng DTO làm “entity detached thay tên”
+### Do Not Use a DTO as a "Renamed Detached Entity"
 
-Đừng thiết kế DTO như một entity sao chép toàn bộ object graph rồi mong `merge()` biến nó thành managed. Đó là hai abstraction khác nhau:
+Do not design a DTO as a full entity graph copy and expect `merge()` to turn it into a managed entity. They are two distinct abstractions:
 
-- Entity: mô hình persistence và domain lifecycle.
-- DTO: hợp đồng dữ liệu cho use case/transport.
+- Entity: persistence model and domain lifecycle.
+- DTO: data contract for a use case/transport.
 
-DTO có thể cố tình thiếu field, aggregate nhiều entity hoặc đổi tên field để phù hợp API; đây là lợi ích chứ không phải khiếm khuyết.
+A DTO can intentionally omit fields, aggregate multiple entities, or rename fields to fit the API; this is a benefit, not a flaw.
 
-## 3. Entity mẫu Book và Author
+## 3. Sample Entities: Book and Author
 
-Ta sử dụng hai entity:
+We use two entities:
 
 ```java
 import jakarta.persistence.*;
@@ -210,15 +210,15 @@ public class Book {
 }
 ```
 
-Book có quan hệ tới Author và một số field như `version`, `published` có thể cần cho những use case cụ thể.
+`Book` has a relationship to `Author`, and fields like `version` and `published` may be needed for specific use cases.
 
-**Không phải endpoint nào cũng cần toàn bộ những field này.** Một API liệt kê 20 sách thường chỉ cần ID, title, authorName, price; một trang chi tiết có thể cần thêm version và trạng thái published.
+**Not every endpoint needs all of these fields.** An API listing 20 books typically needs only ID, title, authorName, and price; a detail page may additionally need `version` and `published` status.
 
-Thiết kế DTO đúng nghĩa là chọn dữ liệu theo yêu cầu, không đưa mặc định entity đầy đủ ra ngoài.
+Proper DTO design means selecting data according to requirements, rather than exposing the full entity by default.
 
-## 4. DTO cho danh sách và DTO cho chi tiết nên khác nhau
+## 4. List DTOs and Detail DTOs Should Differ
 
-Một DTO cho danh sách:
+A DTO for lists:
 
 ```java
 public record BookCard(
@@ -229,7 +229,7 @@ public record BookCard(
 ) {}
 ```
 
-Một DTO cho chi tiết:
+A DTO for details:
 
 ```java
 public record BookDetail(
@@ -247,15 +247,15 @@ public record AuthorSummary(
 ) {}
 ```
 
-Tại sao không dùng một DTO lớn cho mọi nơi?
+Why not use one large DTO everywhere?
 
-- Danh sách cần nhiều items; mỗi field dư tăng băng thông và CPU.
-- Graph chi tiết có thể có association lớn hoặc nhạy cảm.
-- Fetch plan danh sách và chi tiết khác nhau.
-- API contract cần ổn định dù mapping entity đổi.
-- DTO nhỏ dễ tối ưu bằng SQL projection.
+- Lists need many items; every extra field increases bandwidth and CPU usage.
+- Detail graphs may contain large or sensitive associations.
+- Fetch plans for lists and details differ.
+- API contracts need stability even when entity mappings change.
+- Small DTOs are easy to optimize using SQL projections.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Database
@@ -269,11 +269,11 @@ Database
          BookDetail (detail endpoint)
 ```
 
-**Không để kích thước persistence graph quyết định kích thước HTTP payload.** Chính use case và contract API phải quyết định.
+**Do not let the size of the persistence graph dictate the size of the HTTP payload.** The use case and API contract must drive it.
 
-## 5. Vì sao trả entity trực tiếp dễ mang theo quyền quản lý?
+## 5. Why Returning Entities Directly Tends to Leak Management Context
 
-Một controller giả định:
+A hypothetical controller:
 
 ```java
 @GetMapping("/books/{id}")
@@ -282,19 +282,19 @@ public Book findBook(@PathVariable Long id) {
 }
 ```
 
-Rủi ro:
+Risks:
 
-- Entity có lazy association `author` chưa load.
-- JSON serializer có thể gọi getter và kích hoạt SQL ngoài phạm vi service.
-- Nếu context đóng, có thể xuất hiện lazy initialization error.
-- Nếu context còn mở (Open Session in View), serialization có thể tạo N+1.
-- JSON có thể vô tình chứa field nội bộ như version, audit metadata hoặc quan hệ không nên trả.
-- Quan hệ hai hướng có thể tạo vòng tham chiếu.
-- API schema bị ghép chặt với entity mapping.
-- Consumer có thể bị lẫn lộn rằng response là một object managed.
-- Refactor entity làm thay đổi API ngoài ý muốn.
+- The entity has an unloaded lazy association `author`.
+- The JSON serializer may invoke getters and trigger SQL outside the service scope.
+- If the context is closed, lazy initialization errors can occur.
+- If the context remains open (Open Session in View), serialization can cause N+1 queries.
+- JSON may accidentally include internal fields like `version`, audit metadata, or undisclosed relations.
+- Bidirectional relationships can cause reference cycles.
+- The API schema becomes tightly coupled to entity mappings.
+- Consumers might mistakenly assume the response is a managed object.
+- Refactoring the entity unintentionally alters the API.
 
-DTO giải quyết ranh giới:
+A DTO establishes a clean boundary:
 
 ```java
 @GetMapping("/books/{id}")
@@ -303,15 +303,15 @@ public BookDetail findBook(@PathVariable Long id) {
 }
 ```
 
-Service thực hiện query/projection và trả object không có liên kết persistence. Sau khi transaction kết thúc, client vẫn có đủ dữ liệu DTO để sử dụng.
+The service runs the query/projection and returns an object with no persistence links. After the transaction finishes, the client still has all the DTO data it needs.
 
-### DTO không phải công cụ security tự động
+### DTOs Are Not Automatic Security Tools
 
-Nếu DTO chứa email riêng tư hoặc giá nội bộ, dữ liệu vẫn có thể bị lộ. DTO giúp **chọn rõ field**, nhưng ứng dụng phải kiểm tra phân quyền, tenant và các yêu cầu bảo mật trước khi trả dữ liệu.
+If a DTO contains a private email or internal cost, sensitive data can still be leaked. DTOs help **explicitly select fields**, but the application must still enforce authorization, tenant isolation, and security checks before returning data.
 
-## 6. Dấu hiệu một DTO đang “rò rỉ” persistence context
+## 6. Signs That a DTO Is "Leaking" the Persistence Context
 
-Những cấu trúc sau trông như DTO nhưng vẫn kéo theo JPA graph:
+The following structures look like DTOs but still drag along the JPA graph:
 
 ```java
 public record BadBookDto(
@@ -321,9 +321,9 @@ public record BadBookDto(
 ) {}
 ```
 
-Field `author` vẫn là entity. Nếu `author` managed hoặc lazy proxy, DTO đang chứa một reference tới JPA object.
+The `author` field is still an entity. If `author` is managed or a lazy proxy, the DTO holds a reference to a JPA object.
 
-Một dạng khác:
+Another form:
 
 ```java
 public class BadBookDto {
@@ -340,9 +340,9 @@ public class BadBookDto {
 }
 ```
 
-DTO này **chưa thực sự tách khỏi persistence context**, vì getter vẫn truy cập entity lúc caller đọc. Khi context đóng, có thể phát sinh lazy exception.
+This DTO is **not truly decoupled from the persistence context**, because the getter still accesses the entity when the caller reads it. Once the context closes, a lazy exception can occur.
 
-Một dạng khác nữa:
+Yet another form:
 
 ```java
 public record BadBookListDto(
@@ -351,26 +351,26 @@ public record BadBookListDto(
 ) {}
 ```
 
-`Review` là entity và `List<Review>` có thể là persistent collection wrapper hoặc chứa managed/detached entities.
+`Review` is an entity and `List<Review>` may be a persistent collection wrapper or contain managed/detached entities.
 
-### Quy tắc thiết kế
+### Design Rules
 
-Một DTO tốt thường chỉ chứa:
+A good DTO typically contains only:
 
-- Primitive/boxed primitive.
+- Primitives / boxed primitives.
 - `String`.
-- `BigDecimal`, `BigInteger` và các kiểu value immutable phù hợp.
-- `LocalDate`, `Instant`, `OffsetDateTime` theo time contract.
-- Enum nếu ổn định trong API, hoặc string value có chủ đích.
-- Nested DTO khác, không phải entity.
-- Collection của DTO/value objects đã được copy theo nhu cầu.
-- IDs và version tokens khi use case cần.
+- `BigDecimal`, `BigInteger`, and appropriate immutable value types.
+- `LocalDate`, `Instant`, `OffsetDateTime` per the time contract.
+- Enums if stable in the API, or intentional string values.
+- Other nested DTOs, never entities.
+- Collections of DTOs/value objects copied as needed.
+- IDs and version tokens when required by the use case.
 
-**Đừng chứa EntityManager, Query, PersistenceContext, Hibernate proxy, PersistentCollection hoặc trực tiếp một entity có lazy associations bên trong DTO.**
+**Do not place `EntityManager`, `Query`, `PersistenceContext`, Hibernate proxies, `PersistentCollection`, or entities with lazy associations directly inside a DTO.**
 
-## 7. JPQL constructor projection: tạo DTO ngay từ query
+## 7. JPQL Constructor Projection: Creating DTOs Directly from Queries
 
-Đây là cách điển hình để trả DTO mà không phải hydrate entity Book và Author đầy đủ.
+This is the classic way to return DTOs without hydrating full `Book` and `Author` entities.
 
 ```java
 List<BookCard> cards = em.createQuery(
@@ -383,20 +383,20 @@ List<BookCard> cards = em.createQuery(
 ).getResultList();
 ```
 
-Yêu cầu:
+Requirements:
 
-- `com.example.dto.BookCard` là tên class đầy đủ, thay theo package thực tế.
-- Constructor có tham số tương thích với thứ tự/kiểu expression được chọn.
-- Query trả một DTO cho mỗi result row.
-- DTO không được JPA quản lý chỉ vì được tạo từ JPQL.
-- Nếu Book có nhiều association gây row multiplication, cần thiết kế join/projection để không trả trùng DTO.
+- `com.example.dto.BookCard` is the fully qualified class name; adjust to the actual package.
+- The constructor has parameters compatible with the order and types of the selected expressions.
+- The query returns one DTO per result row.
+- DTOs are not managed by JPA just because they were instantiated by JPQL.
+- If `Book` has associations causing row multiplication, design the join/projection to avoid returning duplicate DTOs.
 
-### Vì sao constructor projection có lợi?
+### Why Is Constructor Projection Beneficial?
 
-So sánh:
+Compare:
 
 ```java
-// Phương án dễ kéo N+1:
+// Approach prone to N+1:
 List<Book> books = em.createQuery(
     "SELECT b FROM Book b",
     Book.class
@@ -412,7 +412,7 @@ List<BookCard> cards = books.stream()
     .toList();
 ```
 
-Vòng map phải truy cập Author. Nếu chưa fetch, có thể sinh N+1.
+The mapping loop accesses `Author`. If not fetched, it can trigger N+1 queries.
 
 Projection:
 
@@ -421,19 +421,19 @@ SELECT NEW ...BookCard(b.id, b.title, a.name, b.price)
 FROM Book b JOIN b.author a
 ```
 
-đưa chính các cột cần thiết vào query, thường tránh việc lazy-load từng Author sau đó. Nó cũng không cần Book managed identity/snapshot cho mỗi row nếu chỉ lấy scalar fields.
+pulls the exact columns needed into the query, generally avoiding subsequent lazy-loading of each `Author`. It also avoids `Book` managed identity/snapshots per row when only scalar fields are selected.
 
-### Record có dùng được không?
+### Can Records Be Used?
 
-Java record có canonical constructor; khi tham số constructor khớp result expressions và provider hỗ trợ cách gọi phù hợp, nó có thể dùng làm JPQL constructor projection. Cần kiểm thử với JPA provider/version đang dùng.
+A Java record has a canonical constructor; when the constructor parameters match the result expressions and the provider supports calling it appropriately, it can be used as a JPQL constructor projection. Test this with your actual JPA provider/version.
 
-Một record thường phù hợp vì dữ liệu đầu ra đã xác định và không cần setter. Tuy nhiên, tính bất biến của record **không tự làm các object bên trong immutable**, đặc biệt với `List`, `Map` hoặc mutable date classes.
+A record is often a good fit because the output data is fixed and needs no setters. However, a record's immutability **does not automatically make nested objects immutable**, especially `List`, `Map`, or mutable date classes.
 
-## 8. DTO được tạo qua mapper vẫn hợp lệ
+## 8. DTOs Created via Mappers Are Still Valid
 
-Không phải mọi DTO đều cần được tạo trực tiếp bằng JPQL.
+Not every DTO needs to be created directly in JPQL.
 
-Ví dụ:
+Example:
 
 ```java
 Book book = em.createQuery(
@@ -457,39 +457,39 @@ BookDetail detail = new BookDetail(
 );
 ```
 
-DTO được tạo sau khi entity đã load, nhưng chỉ chứa giá trị và nested DTO. Khi đóng EntityManager, `detail` vẫn là DTO độc lập.
+The DTO is constructed after the entity is loaded, yet it contains only values and a nested DTO. Once the `EntityManager` closes, `detail` remains an independent DTO.
 
-Cách này phù hợp khi:
+This approach fits when:
 
-- Domain logic cần managed entity trước khi tính dữ liệu.
-- Mapping nhiều field phụ thuộc business methods.
-- Cần reuse một aggregate đã được fetch có chủ đích.
-- Query constructor expression trở nên quá phức tạp.
+- Domain logic needs a managed entity before computing output data.
+- Mapping multiple fields depends on business methods.
+- An aggregate intentionally fetched needs to be reused.
+- A query constructor expression would become overly complex.
 
-**Điểm quyết định không phải DTO tạo ở SQL hay Java, mà là DTO cuối cùng không giữ reference tới JPA-managed graph và mapping không gây N+1 ngoài dự kiến.**
+**The decisive factor is not whether the DTO is instantiated in SQL or Java, but that the final DTO holds no reference to a JPA-managed graph and mapping causes no unexpected N+1 queries.**
 
-### Mapping trước khi đóng context
+### Mapping Before Closing the Context
 
-Nếu mapper gọi lazy association, phải thực thi trong transaction/context còn hợp lệ với fetch plan phù hợp:
+If a mapper invokes lazy associations, it must execute inside a valid transaction/context with a suitable fetch plan:
 
 ```java
 BookDetail detail;
 
 try {
     Book book = em.find(Book.class, id);
-    detail = mapToDetail(book); // Trong context.
+    detail = mapToDetail(book); // Inside context.
 } finally {
     em.close();
 }
 
-return detail; // Không cần lazy load nữa.
+return detail; // No further lazy loading needed.
 ```
 
-Đừng tạo DTO chứa method lazy để sau này consumer mới gọi entity getter khi context đã đóng.
+Do not create a DTO with lazy methods that consumers call only after the context is closed.
 
-## 9. DTO không có dirty checking: ví dụ kiểm chứng
+## 9. DTOs Have No Dirty Checking: Verification Example
 
-Giả sử:
+Suppose:
 
 ```java
 BookCard card = em.createQuery(
@@ -502,26 +502,26 @@ BookCard card = em.createQuery(
  .getSingleResult();
 ```
 
-Bây giờ tạo DTO khác:
+Now create another DTO:
 
 ```java
 BookCard modified = new BookCard(
     card.id(),
-    "Tên mới trên UI",
+    "New UI Title",
     card.authorName(),
     card.price()
 );
 ```
 
-Dù có transaction active, JPA không tự chạy:
+Even with an active transaction, JPA does not automatically run:
 
 ```sql
-UPDATE books SET title = 'Tên mới trên UI' WHERE id = 42;
+UPDATE books SET title = 'New UI Title' WHERE id = 42;
 ```
 
-vì `BookCard` không phải managed entity.
+because `BookCard` is not a managed entity.
 
-Tương tự, nếu dùng class mutable:
+Similarly, if using a mutable class:
 
 ```java
 public class BookEditView {
@@ -532,24 +532,24 @@ public class BookEditView {
 }
 ```
 
-thì:
+then:
 
 ```java
-view.setTitle("Tên mới");
+view.setTitle("New Title");
 em.flush();
 ```
 
-không tạo UPDATE chỉ vì object `view` có ID khớp Book. JPA chỉ dirty-check persistent entity state do context quản lý, không quét mọi Java object trong heap.
+does not issue an `UPDATE` just because `view` has an ID matching a `Book`. JPA only dirty-checks persistent entity state managed by the context; it does not scan every Java object on the heap.
 
-### Có thể truyền DTO cho `persist()` hay `merge()` không?
+### Can a DTO Be Passed to `persist()` or `merge()`?
 
-Không theo cách của entity. Các API `persist`/`merge` nhận entity instances theo semantics JPA. Truyền DTO không được mapping thành entity có thể gây `IllegalArgumentException` hoặc lỗi provider tương ứng.
+Not in the way entities are. The `persist`/`merge` APIs accept entity instances per JPA semantics. Passing an unmapped DTO can throw `IllegalArgumentException` or a corresponding provider error.
 
-Một command cập nhật phải được **áp dụng lên managed entity** bằng logic nghiệp vụ, không gửi nguyên DTO vào `em.merge()`.
+An update command must be **applied to a managed entity** using business logic, not by passing the raw DTO into `em.merge()`.
 
-## 10. Phân biệt response DTO và command DTO
+## 10. Distinguishing Response DTOs and Command DTOs
 
-Đôi khi cùng một kiểu dữ liệu bị dùng cho cả đọc và ghi, dẫn đến nhầm lẫn về ownership:
+Sometimes the same data type is used for both reading and writing, leading to ownership confusion:
 
 ```java
 public record BookDto(
@@ -559,16 +559,16 @@ public record BookDto(
 ) {}
 ```
 
-Nếu vừa trả từ GET vừa nhận trong PUT, các câu hỏi khó xuất hiện:
+If returned by `GET` and accepted in `PUT`, difficult questions arise:
 
-- Có được cho client sửa ID không?
-- Version có được kiểm tra không?
-- Client có quyền thay đổi giá hay chỉ title?
-- Field vắng mặt có nghĩa “giữ nguyên” hay “xóa”?
-- Có phải mọi field trong response đều được phép ghi?
-- Entity có domain invariants cần kiểm tra không?
+- Is the client allowed to edit the ID?
+- Is the version checked?
+- Is the client authorized to change price or only title?
+- Does an omitted field mean "keep as-is" or "clear"?
+- Is every field in the response writable?
+- Does the entity have domain invariants to enforce?
 
-Thường nên tách:
+Usually it is better to separate them:
 
 ```java
 public record BookDetail(
@@ -585,16 +585,16 @@ public record ChangeBookTitleCommand(
 ) {}
 ```
 
-Đây là hai hợp đồng khác nhau:
+These are two distinct contracts:
 
-- **Response DTO:** dữ liệu đã đọc để trình bày.
-- **Command DTO:** ý định cập nhật với những field được phép.
+- **Response DTO:** data read for presentation.
+- **Command DTO:** update intent containing only permitted fields.
 
-Không cần sao chép toàn entity vào command. Một field ID thường nằm trong route/command identity, còn các field cần thay đổi được validate rõ.
+There is no need to copy the entire entity into the command. The ID typically sits in the route/command identity, while mutable fields are explicitly validated.
 
-## 11. Cập nhật an toàn bằng command và managed entity
+## 11. Safe Updates Using Commands and Managed Entities
 
-Một resource-local JPA service:
+A resource-local JPA service:
 
 ```java
 public void renameBook(
@@ -638,32 +638,32 @@ public void renameBook(
 }
 ```
 
-Ý nghĩa:
+Flow:
 
-1. Nhận command thuần dữ liệu.
-2. Mở transaction/context.
-3. Tải **managed Book** theo ID.
-4. Kiểm tra version nghiệp vụ nếu client gửi version.
-5. Gọi domain method `rename` với validation.
-6. JPA dirty checking/`@Version` xử lý trong transaction.
-7. Không dùng `merge()` trên DTO.
-8. Kết thúc context sau transaction.
+1. Accept a pure-data command.
+2. Open a transaction/context.
+3. Load the **managed `Book`** by ID.
+4. Check business version if the client sent a version.
+5. Call the `rename` domain method with validation.
+6. Let JPA dirty checking/`@Version` handle persistence within the transaction.
+7. Do not call `merge()` on the DTO.
+8. Close the context after the transaction.
 
-### Version của DTO không tạo optimistic locking tự động
+### A DTO's Version Does Not Automatically Enable Optimistic Locking
 
-`BookDetail.version()` là **giá trị**. Khi client gửi lại version, ứng dụng phải dùng nó để kiểm tra hoặc thực thi conditional update.
+`BookDetail.version()` is **a value**. When the client sends the version back, the application must use it to check or perform a conditional update.
 
-`@Version` trên entity giúp JPA phát hiện concurrent modifications khi provider thực hiện managed update. Nhưng version nằm trong DTO không tự mang quyền quản lý persistence context.
+`@Version` on the entity enables JPA to detect concurrent modifications when the provider performs a managed update. However, a version stored inside a DTO does not carry persistence context management rights on its own.
 
-### Vì sao phải kiểm tra lại version khi commit?
+### Why Must Version Still Be Checked at Commit Time?
 
-Hai transaction có thể đọc cùng version. Việc so sánh version trong Java là kiểm tra sớm, nhưng **không thay thế** optimistic locking ở database do JPA `@Version` hoặc atomic conditional SQL thực hiện. Một transaction khác có thể commit sau lúc ta so sánh và trước lúc transaction hiện tại flush.
+Two transactions can read the same version. Comparing versions in Java is an early check, but **it does not replace** database-level optimistic locking performed by JPA `@Version` or atomic conditional SQL. Another transaction can commit after our check and before the current transaction flushes.
 
-Do đó vẫn phải xử lý `OptimisticLockException` hoặc lỗi tương ứng khi flush/commit.
+Therefore, you must still handle `OptimisticLockException` or the corresponding error at flush/commit.
 
-## 12. Tránh overposting/mass assignment
+## 12. Avoiding Overposting / Mass Assignment
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 public void update(BookUpdateDto input) {
@@ -676,9 +676,9 @@ public void update(BookUpdateDto input) {
 }
 ```
 
-Nếu endpoint chỉ cho phép đổi title mà DTO lại chứa price/published/ownerId, ứng dụng dễ cho client thay đổi dữ liệu không được phép.
+If an endpoint is only supposed to change the title while the DTO also includes `price`/`published`/`ownerId`, the application can easily let clients alter unauthorized data.
 
-Tách command theo use case:
+Split commands by use case:
 
 ```java
 public record RenameBookCommand(String title) {}
@@ -686,13 +686,13 @@ public record ChangePriceCommand(BigDecimal newPrice) {}
 public record PublishBookCommand() {}
 ```
 
-Các command đi qua service methods kiểm tra quyền và invariants riêng.
+Each command goes through service methods enforcing specific permissions and invariants.
 
-**DTO không managed là một ranh giới thuận lợi để kiểm soát update intent**, nhưng chỉ an toàn nếu không tự động copy mọi field vào managed entity.
+**An unmanaged DTO is a convenient boundary for controlling update intent**, but it is only safe if you do not blindly copy every field into a managed entity.
 
-## 13. Nested DTO: copy giá trị, không copy reference entity
+## 13. Nested DTOs: Copy Values, Do Not Copy Entity References
 
-Sai:
+Wrong:
 
 ```java
 public record OrderDto(
@@ -702,9 +702,9 @@ public record OrderDto(
 ) {}
 ```
 
-`Customer` và `OrderLine` có thể là entities, `lines` có thể là persistent collection. DTO vẫn phụ thuộc persistence lifecycle và có thể tạo lazy-loading khi serialize.
+`Customer` and `OrderLine` may be entities, and `lines` may be a persistent collection. The DTO remains tied to the persistence lifecycle and can trigger lazy loading during serialization.
 
-Đúng hơn:
+Better:
 
 ```java
 public record CustomerSummary(
@@ -729,7 +729,7 @@ public record OrderDetail(
 }
 ```
 
-Một constructor mapper:
+A constructor mapper:
 
 ```java
 OrderDetail detail = new OrderDetail(
@@ -748,15 +748,15 @@ OrderDetail detail = new OrderDetail(
 );
 ```
 
-Mapping này **phải được chạy trong scope có fetch plan phù hợp**, vì `order.getLines()` và `line.getProduct()` có thể phát SQL/N+1. DTO cuối cùng không mang entity, nhưng quá trình tạo DTO vẫn có thể tốn nhiều truy vấn nếu viết thiếu chủ đích.
+This mapping **must execute within a scope having an appropriate fetch plan**, because `order.getLines()` and `line.getProduct()` can emit SQL/N+1 queries. The final DTO carries no entities, yet the process of building the DTO can still be query-heavy if written carelessly.
 
-### Tính bất biến sâu
+### Deep Immutability
 
-`List.copyOf(lines)` ngăn sửa cấu trúc list đã lưu trong record, nhưng không làm các phần tử mutable trở thành immutable. Ở ví dụ này, `OrderLineDto` là record chứa các value types nên khá an toàn. Nếu nested DTO là class mutable hoặc có `Date`, `byte[]`, cần defensive copy phù hợp.
+`List.copyOf(lines)` prevents structural modification of the list stored in the record, but does not make mutable elements immutable. In this example, `OrderLineDto` is a record holding value types, so it is relatively safe. If a nested DTO is a mutable class or holds `Date` or `byte[]`, appropriate defensive copying is required.
 
-## 14. DTO và phân trang: chỉ lấy page cần thiết
+## 14. DTOs and Pagination: Fetch Only the Needed Page
 
-Một endpoint danh sách thường trả:
+A list endpoint typically returns:
 
 ```java
 public record PageDto<T>(
@@ -771,7 +771,7 @@ public record PageDto<T>(
 }
 ```
 
-Query page bằng JPQL projection:
+Page query via JPQL projection:
 
 ```java
 public PageDto<BookCard> findBookCards(
@@ -809,39 +809,39 @@ public PageDto<BookCard> findBookCards(
 }
 ```
 
-Đây là ví dụ cơ bản. Nếu query page có WHERE filter, count query **phải áp dụng cùng điều kiện logic** để tổng số phản ánh tập dữ liệu đang phân trang.
+This is a basic example. If the page query has a `WHERE` filter, the count query **must apply the same logical conditions** so the total reflects the paginated dataset.
 
-### Vì sao cần giới hạn size?
+### Why Limit Size?
 
-Nếu client gửi `size = 1_000_000`, query có thể tải lượng dữ liệu khổng lồ vào RAM, dù dùng DTO. API cần đặt giới hạn page size theo use case.
+If a client sends `size = 1_000_000`, the query can load massive amounts of data into RAM, even with DTOs. The API needs to cap page size per use case.
 
-### Thứ tự ổn định
+### Stable Ordering
 
-`ORDER BY b.id` đảm bảo một key order rõ ràng trong ví dụ. Với sort theo title, nên thêm ID tiebreaker để tránh thứ tự không ổn định khi title trùng:
+`ORDER BY b.id` ensures an explicit key order in the example. When sorting by `title`, add an ID tiebreaker to avoid unstable order when titles match:
 
 ```sql
 ORDER BY b.title ASC, b.id ASC
 ```
 
-Còn nếu dữ liệu thay đổi giữa các page requests, offset pagination vẫn có nguy cơ lặp/bỏ sót rows; cần keyset pagination hoặc consistency policy nếu nghiệp vụ đòi hỏi.
+And if data changes between page requests, offset pagination still risks duplicating or skipping rows; keyset pagination or a consistency policy is required if the business demands it.
 
-## 15. DTO giúp tránh vấn đề fetch collection + pagination
+## 15. DTOs Help Avoid the Collection Fetch + Pagination Problem
 
-Giả sử Book có 100 Reviews. Nếu query:
+Suppose a `Book` has 100 `Reviews`. If querying:
 
 ```java
 SELECT b FROM Book b LEFT JOIN FETCH b.reviews
 ```
 
-và đặt `setMaxResults(20)`, collection fetch join có thể nhân bản SQL rows và khiến phân trang root Book khó tối ưu.
+and setting `setMaxResults(20)`, collection fetch join can multiply SQL rows and make root `Book` pagination hard to optimize.
 
-Nếu danh sách chỉ cần:
+If the list only needs:
 
 ```text
 Book ID + title + reviewCount
 ```
 
-hãy dùng DTO aggregate projection:
+use an aggregate DTO projection:
 
 ```java
 public record BookReviewCard(
@@ -864,26 +864,26 @@ List<BookReviewCard> cards = em.createQuery(
  .getResultList();
 ```
 
-Query chỉ cần kết quả aggregate mỗi Book, không cần tải toàn bộ Reviews.
+The query only needs the aggregate result per `Book`, without loading all `Reviews`.
 
-Cần kiểm tra SQL trên DB/provider thật, đặc biệt grouping, pagination và dataset lớn. Khi có nhiều association collections hoặc quyền lọc phức tạp, có thể cần hai query hoặc subquery để tránh duplicate/count distortion.
+Verify the SQL on the actual DB/provider, especially grouping, pagination, and large datasets. When there are multiple collection associations or complex permission filters, two queries or subqueries may be needed to avoid duplicate/count distortion.
 
-**Không bắt buộc biến mọi graph relation thành nested DTO nếu UI chỉ cần số liệu tổng hợp.**
+**You do not have to turn every relation graph into nested DTOs when the UI only needs aggregate numbers.**
 
-## 16. Khi DTO có nested collections: pagination hai giai đoạn
+## 16. When DTOs Have Nested Collections: Two-Stage Pagination
 
-Trang chi tiết danh sách có thể cần mỗi Book kèm top Reviews. JPQL constructor projection đơn giản không tự tạo List<ReviewDto> cho từng Book từ nhiều SQL rows.
+A list detail view may need each `Book` along with its top `Reviews`. Simple JPQL constructor projection does not automatically construct a `List<ReviewDto>` per `Book` from multiple SQL rows.
 
-Một chiến lược:
+One strategy:
 
-1. Query trang Book IDs và các scalar fields.
-2. Query Reviews cho tất cả Book IDs trong trang **một lần theo batch**.
-3. Chuyển từng Review thành ReviewDto.
-4. Group theo Book ID.
-5. Gắn các list vào Book DTO theo đúng thứ tự page.
-6. Trả DTO hoàn chỉnh, không giữ JPA entities/collections.
+1. Query the page of `Book` IDs and scalar fields.
+2. Query `Reviews` for all `Book` IDs in the page **in a single batch**.
+3. Convert each `Review` to `ReviewDto`.
+4. Group by `Book` ID.
+5. Attach the lists to the `Book` DTOs preserving page order.
+6. Return complete DTOs without holding JPA entities/collections.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 List<Long> bookIds = em.createQuery(
@@ -921,25 +921,25 @@ Map<Long, List<ReviewRow>> byBook = reviewRows.stream()
     .collect(Collectors.groupingBy(ReviewRow::bookId));
 ```
 
-Tạo nested DTO từ IDs và các scalar/BookCard rows đã query. Trong code production, cần chỉ rõ thứ tự reviews, giới hạn số reviews mỗi Book nếu có và xử lý Book không có Review bằng list rỗng.
+Build the nested DTO from the queried IDs and scalar/`BookCard` rows. In production code, explicitly specify review ordering, limit reviews per `Book` if applicable, and handle `Books` without `Reviews` using an empty list.
 
-### Vì sao cách này tránh N+1?
+### Why Does This Avoid N+1?
 
-Thay vì mỗi Book có một query lấy Reviews, ta thực hiện **một query cho cả tập Book IDs của page**. Số round trips thường phụ thuộc số batch, không tăng một theo từng Book.
+Instead of issuing one query per `Book` to fetch `Reviews`, we execute **one query for the entire set of `Book` IDs on the page**. Round trips generally scale with the number of batches, not per `Book`.
 
-### Các giới hạn cần xét
+### Limitations to Consider
 
-- DB có giới hạn số phần tử `IN` hoặc bind parameters.
-- Page size lớn có thể cần chia batch.
-- Một Book có quá nhiều Reviews vẫn làm dữ liệu lớn.
-- Query giữa hai bước có thể nhìn những snapshot khác nhau nếu transaction khác cập nhật.
-- Muốn đảm bảo page là một snapshot nhất quán có thể cần transaction isolation/consistency riêng.
+- DBs have limits on `IN` clause elements or bind parameters.
+- Large page sizes may require batch splitting.
+- One `Book` with too many `Reviews` still produces large data.
+- Queries across two steps can see different snapshots if another transaction commits updates.
+- Ensuring the page represents a consistent snapshot may require dedicated transaction isolation/consistency.
 
-DTO giúp biểu diễn kết quả, nhưng không tự đảm bảo nhất quán transaction.
+DTOs help represent results, but they do not automatically guarantee transactional consistency.
 
-## 17. DTO với Criteria API
+## 17. DTOs with Criteria API
 
-JPA Criteria API cũng hỗ trợ constructor projection:
+JPA Criteria API also supports constructor projections:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -967,19 +967,19 @@ List<BookCard> cards = em.createQuery(cq)
     .getResultList();
 ```
 
-Ở đây:
+Here:
 
-- `CriteriaBuilder` tạo constructor expression.
-- `CriteriaQuery<BookCard>` khai báo kiểu kết quả.
-- `Root<Book>` xác định nguồn Book.
-- `Join<Book,Author>` lấy authorName.
-- `BookCard` nhận giá trị qua constructor, không thành managed entity.
+- `CriteriaBuilder` creates the constructor expression.
+- `CriteriaQuery<BookCard>` declares the result type.
+- `Root<Book>` identifies the `Book` source.
+- `Join<Book, Author>` retrieves `authorName`.
+- `BookCard` receives values via its constructor and does not become a managed entity.
 
-Các lỗi tên thuộc tính dùng chuỗi như `"titel"` có thể chỉ xuất hiện runtime. Static metamodel có thể tăng type safety, nhưng không thay đổi bản chất DTO không managed.
+Typos in string-based attribute names like `"titel"` may only surface at runtime. The static metamodel can improve type safety, but does not alter the unmanaged nature of DTOs.
 
-## 18. Native SQL và DTO: không giữ `Object[]` làm API contract
+## 18. Native SQL and DTOs: Do Not Expose `Object[]` as an API Contract
 
-Với native SQL:
+With native SQL:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -991,7 +991,7 @@ List<?> rows = em.createNativeQuery(
  .getResultList();
 ```
 
-Mỗi row nhiều cột thường là `Object[]`. Nên map ngay tại repository:
+Each multi-column row is typically `Object[]`. Map it immediately in the repository:
 
 ```java
 List<BookCard> cards = rows.stream()
@@ -1010,17 +1010,17 @@ List<BookCard> cards = rows.stream()
     .toList();
 ```
 
-`toLongExact` và `toBigDecimal` là helper do ứng dụng định nghĩa; cần xử lý kiểu Number/BigInteger/BigDecimal theo driver mà không truncate số tiền. Không nên luôn cast native BIGINT sang `Long` vì JDBC/provider có thể trả kiểu Number khác.
+`toLongExact` and `toBigDecimal` are application-defined helpers; handle `Number`/`BigInteger`/`BigDecimal` types per driver without truncating monetary values. Do not always cast native `BIGINT` directly to `Long`, as JDBC/providers may return other `Number` types.
 
-Một lựa chọn khác là `@SqlResultSetMapping` với `@ConstructorResult` để provider tạo DTO theo alias/constructor mapping. Dù dùng cách nào, **DTO cuối cùng vẫn là value projection, không được JPA dirty checking**.
+Another option is `@SqlResultSetMapping` with `@ConstructorResult` so the provider constructs the DTO via alias/constructor mapping. Either way, **the resulting DTO remains a value projection and is not dirty-checked by JPA**.
 
-### Native mapping trực tiếp vào entity khác DTO
+### Direct Native Mapping into Entities Differs from DTOs
 
-`em.createNativeQuery(sql, Book.class)` có thể tạo/trả Book entity managed theo mapping; đây **không phải DTO projection**. Không dùng resultClass entity chỉ vì muốn tránh ép `Object[]` nếu mục tiêu là trả dữ liệu nhỏ và không mang ORM lifecycle.
+`em.createNativeQuery(sql, Book.class)` can instantiate/return managed `Book` entities per mapping; this is **not a DTO projection**. Do not pass an entity as `resultClass` merely to avoid casting `Object[]` when your goal is to return small data without ORM lifecycle overhead.
 
-## 19. Spring Data JPA interface projection: phân biệt proxy của framework và JPA entity
+## 19. Spring Data JPA Interface Projections: Distinguishing Framework Proxies from JPA Entities
 
-Spring Data JPA có interface projection như:
+Spring Data JPA offers interface projections such as:
 
 ```java
 public interface BookCardView {
@@ -1040,39 +1040,39 @@ public interface BookRepository
 }
 ```
 
-Đây là **khả năng của Spring Data JPA**, không phải đối tượng `BookCardView` managed JPA entity. Framework có thể dùng proxy/projection objects để đọc dữ liệu.
+This is a **Spring Data JPA feature**, not a `BookCardView` managed JPA entity. The framework may use proxy/projection objects to expose the data.
 
-Tuy nhiên:
+However:
 
-- Closed interface projection có thể giúp giới hạn selected fields tùy query và framework.
-- Open projection với expression/SpEL hoặc nested projection có thể khiến framework materialize nhiều dữ liệu hơn, thậm chí truy cập association.
-- Không tự giả định mọi projection đều tạo SQL chỉ chọn đúng các cột hiển thị.
-- Nếu nested projection trả một entity reference hoặc lazy object, DTO contract vẫn cần kiểm tra.
+- Closed interface projections can help limit selected fields depending on query and framework.
+- Open projections using SpEL/expressions or nested projections can cause the framework to materialize more data, or even traverse associations.
+- Do not assume every projection generates SQL selecting only the displayed columns.
+- If a nested projection returns an entity reference or lazy object, the DTO contract still needs inspection.
 
-**Phân biệt proxy cho projection của Spring và lazy proxy của entity JPA.** Một projection interface có getter không đồng nghĩa nó trở thành entity managed.
+**Distinguish Spring projection proxies from JPA entity lazy proxies.** A projection interface with getters does not mean it has become a managed entity.
 
-Khi yêu cầu kiểm soát SQL chặt, class/record constructor projection thường minh bạch hơn.
+When strict SQL control is required, class/record constructor projections are generally more transparent.
 
-## 20. DTO và việc cập nhật từ response
+## 20. DTOs and Updates from Responses
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
 BookDetail detail = service.findDetail(id);
 
 BookDetail changed = new BookDetail(
     detail.id(),
-    "Tên được chỉnh trên UI",
+    "Title edited in UI",
     detail.price(),
     detail.published(),
     detail.version(),
     detail.author()
 );
 
-// Không có SQL UPDATE tự động.
+// No automatic SQL UPDATE happens.
 ```
 
-Để lưu, caller cần gửi một command:
+To save, the caller must send a command:
 
 ```java
 ChangeBookTitleCommand command =
@@ -1084,38 +1084,38 @@ ChangeBookTitleCommand command =
 service.renameBook(id, command);
 ```
 
-Service phải:
+The service must:
 
-- Kiểm tra quyền thay đổi Book.
-- Kiểm tra entity tồn tại trong tenant/scope phù hợp.
-- Validate title.
-- Kiểm tra optimistic version nếu yêu cầu.
-- Gọi domain method trên managed Book.
-- Commit transaction.
-- Trả response DTO mới nếu API cần.
+- Verify permission to modify the `Book`.
+- Verify the entity exists within the appropriate tenant/scope.
+- Validate the title.
+- Check optimistic version if required.
+- Call the domain method on the managed `Book`.
+- Commit the transaction.
+- Return a new response DTO if required by the API.
 
-**DTO là dữ liệu đầu vào/đầu ra, không phải phương tiện điều khiển persistence context từ xa.**
+**DTOs are input/output data, not remote controls for the persistence context.**
 
-## 21. Có nên cho DTO giữ entity ID không?
+## 21. Should a DTO Hold an Entity ID?
 
-Có, khi ID là một phần hữu ích của contract:
+Yes, when the ID is a useful part of the contract:
 
 ```java
 public record BookCard(Long id, String title) {}
 ```
 
-Nhưng:
+However:
 
-- ID không làm DTO managed.
-- ID không chứng minh entity còn tồn tại; dữ liệu có thể đã bị xóa.
-- ID có thể thuộc tenant khác, cần authorization ở service.
-- ID có thể là khóa nội bộ không nên công khai trong một số API; có thể dùng external identifier.
-- Gửi ID từ client không có nghĩa client được sửa/xóa row đó.
-- Version token có thể đã stale.
+- The ID does not make the DTO managed.
+- The ID does not prove the entity still exists; the record may have been deleted.
+- The ID may belong to another tenant, requiring service-level authorization.
+- The ID may be an internal key that should not be exposed in certain APIs; an external identifier can be used instead.
+- A client sending an ID does not mean the client is authorized to edit/delete that row.
+- The version token may already be stale.
 
-Cần phân biệt **định danh dữ liệu** với **quyền truy cập và quyền sửa dữ liệu**.
+Distinguish **data identification** from **access and modification permissions**.
 
-Không nên dùng DTO ID để bỏ qua domain validation:
+Do not use a DTO ID to bypass domain validation:
 
 ```java
 em.createQuery(
@@ -1125,30 +1125,30 @@ em.createQuery(
  .executeUpdate();
 ```
 
-nếu use case cần owner/tenant check, optimistic locking, auditing và domain invariants. Bulk update có semantics khác managed entity update và không tự gọi mọi entity callback.
+if the use case needs owner/tenant checks, optimistic locking, auditing, and domain invariants. Bulk updates have different semantics from managed entity updates and do not automatically invoke entity callbacks.
 
-## 22. DTO và optimistic locking khi client cập nhật
+## 22. DTOs and Optimistic Locking on Client Updates
 
-Client có thể đọc:
+A client may read:
 
 ```json
 {
   "id": 42,
-  "title": "JPA cơ bản",
+  "title": "JPA Basics",
   "version": 3
 }
 ```
 
-Sau đó hai người dùng cùng chỉnh sửa:
+Then two users edit concurrently:
 
 ```text
-User A đọc version 3 ── đổi title ── commit version 4
-User B đọc version 3 ── đổi title ── xung đột
+User A reads version 3 ── renames title ── commits version 4
+User B reads version 3 ── renames title ── conflict
 ```
 
-DTO chứa version 3 của B không tự chặn ghi đè. Service cần kiểm tra version và dựa vào `@Version`/conditional update thực sự để phát hiện conflict.
+User B's DTO holding version 3 does not prevent overwrites on its own. The service must verify the version and rely on actual `@Version` or conditional updates to detect conflicts.
 
-Ví dụ command:
+Example command:
 
 ```java
 public record RenameBookCommand(
@@ -1157,13 +1157,13 @@ public record RenameBookCommand(
 ) {}
 ```
 
-Server tải managed Book, so sánh version theo contract API và commit. Nếu có concurrent transaction giữa check và flush, `@Version` là lớp bảo vệ cần thiết.
+The server loads the managed `Book`, compares versions per API contract, and commits. If a concurrent transaction executes between the check and flush, `@Version` provides the necessary protection.
 
-Nếu ứng dụng dùng HTTP ETag/If-Match, version có thể được mã hóa thành token thay vì field JSON; đây là thiết kế API khác nhưng cùng mục đích tránh lost updates.
+If the application uses HTTP `ETag`/`If-Match`, the version can be encoded as a token rather than a JSON field; this is a different API design with the same goal of preventing lost updates.
 
-## 23. DTO không mang các tác động lifecycle/cascade
+## 23. DTOs Do Not Carry Lifecycle/Cascade Effects
 
-Một entity `PurchaseOrder` có `@OneToMany(cascade = ALL, orphanRemoval = true)` tới OrderLine. Nếu DTO chứa:
+A `PurchaseOrder` entity has `@OneToMany(cascade = ALL, orphanRemoval = true)` to `OrderLine`. If a DTO has:
 
 ```java
 public record OrderDetail(
@@ -1172,9 +1172,9 @@ public record OrderDetail(
 ) {}
 ```
 
-và người dùng xóa một line khỏi list DTO, JPA **không tự chạy orphanRemoval**.
+and a user removes a line from the DTO list, JPA **does not automatically run `orphanRemoval`**.
 
-Chỉ khi service chuyển ý định gỡ line thành thao tác trên **managed association**:
+Only when the service translates the removal intent into an operation on the **managed association**:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
@@ -1184,13 +1184,13 @@ OrderLine line = findLineOwnedBy(order, lineId);
 order.removeLine(line);
 ```
 
-và mapping/transaction phù hợp, orphan removal mới có thể được áp dụng.
+under an appropriate mapping and transaction can orphan removal be applied.
 
-**Mọi cascade, dirty checking và orphan removal thuộc entity graph được quản lý, không thuộc nested DTO graph.**
+**All cascading, dirty checking, and orphan removal belong to the managed entity graph, not to a nested DTO graph.**
 
-Điều này giúp DTO không gây tác dụng phụ khi API client chỉ chỉnh một bản nháp hoặc bộ lọc trên màn hình.
+This ensures DTOs do not trigger unintended side effects when an API client merely edits a draft or screen filter.
 
-## 24. DTO không nên chứa PersistentCollection
+## 24. DTOs Should Not Contain PersistentCollections
 
 Anti-pattern:
 
@@ -1203,9 +1203,9 @@ public record BadOrderDto(
 return new BadOrderDto(order.getId(), order.getLines());
 ```
 
-`order.getLines()` có thể là một wrapper quản lý lazy collection, hoặc list chứa entity managed/detached. Khi context đóng, caller có thể gặp lazy-loading issue; khi context còn mở, serialization có thể query thêm.
+`order.getLines()` may be a wrapper managing a lazy collection, or a list holding managed/detached entities. After the context closes, callers may hit lazy-loading issues; while open, serialization may trigger extra queries.
 
-Tạo list DTO:
+Create a DTO list:
 
 ```java
 List<OrderLineDto> lineDtos = order.getLines().stream()
@@ -1222,13 +1222,13 @@ return new OrderDetail(
 );
 ```
 
-Kết quả `List.copyOf(...)` trong canonical constructor của `OrderDetail` tạo một bản list độc lập với persistent collection.
+`List.copyOf(...)` in `OrderDetail`'s canonical constructor creates a list independent of the persistent collection.
 
-Lưu ý: Việc đọc `getProduct().getName()` có thể gây N+1 nếu fetch plan không phù hợp. Thiết kế DTO và thiết kế query/fetch plan phải đi cùng nhau.
+Note: Reading `getProduct().getName()` can cause N+1 queries if the fetch plan is inadequate. DTO design and query/fetch plan design must go hand in hand.
 
-## 25. DTO và vòng đời transaction
+## 25. DTOs and Transaction Lifecycles
 
-Một service thường có ranh giới:
+A service typically has a boundary:
 
 ```text
 HTTP request
@@ -1238,19 +1238,19 @@ Service transaction
      │
      ├── query entity / projection
      ├── map to DTO
-     ├── close stream/query resources nếu có
+     ├── close stream/query resources if any
      └── commit/rollback
      │
      ▼
-DTO không phụ thuộc context
+Context-independent DTO
      │
      ▼
 HTTP serializer → JSON
 ```
 
-Mục tiêu là serializer chỉ đọc dữ liệu sẵn có, không phải khởi tạo lazy associations.
+The goal is for the serializer to read only pre-populated data without initializing lazy associations.
 
-### Khi dùng DTO projection trực tiếp
+### When Using Direct DTO Projection
 
 ```java
 public BookCard findCard(EntityManager em, Long id) {
@@ -1265,25 +1265,25 @@ public BookCard findCard(EntityManager em, Long id) {
 }
 ```
 
-Phương thức trả DTO đã có đầy đủ scalar fields, không giữ managed Book.
+The method returns a DTO with all scalar fields populated, holding no managed `Book`.
 
-### Khi dùng entity mapper
+### When Using an Entity Mapper
 
-Phải map trong lúc context còn mở:
+Mapping must happen while the context is open:
 
 ```java
 Book book = em.find(Book.class, id);
 
 BookCard dto = mapToCard(book);
 
-// Sau khi map xong, có thể kết thúc context.
+// After mapping finishes, the context can close.
 ```
 
-Nếu mapper cần associations chưa được tải, hãy chọn fetch plan hoặc projection trước, không chỉ kéo dài transaction để né lỗi.
+If the mapper needs unloaded associations, choose a fetch plan or projection up front rather than extending the transaction just to avoid errors.
 
-## 26. Spring @Transactional: return DTO thay vì live entity graph
+## 26. Spring @Transactional: Return DTOs Instead of Live Entity Graphs
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -1305,15 +1305,15 @@ public class BookReadService {
 }
 ```
 
-Trong ví dụ này, `repository.findCardById` giả định là method projection query trả `Optional<BookCard>`. Annotation Spring là framework feature, không phải JPA chuẩn.
+In this example, `repository.findCardById` is assumed to be a projection query method returning `Optional<BookCard>`. Spring's annotation is a framework feature, not standard JPA.
 
-`readOnly = true` có thể giúp mô tả mục đích đọc và provider-specific optimization; nó **không phải bảo đảm mọi query được tự chuyển thành DTO hoặc mọi entity bên trong transaction không thể bị sửa**.
+`readOnly = true` helps express read intent and enables provider-specific optimizations; it **does not guarantee every query automatically returns a DTO or that entities inside the transaction cannot be modified**.
 
-Điều quan trọng là service trả một DTO đã hoàn chỉnh. Transaction kết thúc không ảnh hưởng việc đọc các record fields sau đó.
+What matters is that the service returns a self-contained DTO. Ending the transaction does not affect reading record fields afterward.
 
-## 27. DTO và vấn đề lazy initialization
+## 27. DTOs and Lazy Initialization Issues
 
-Lỗi:
+Error case:
 
 ```java
 Book book = em.find(Book.class, id);
@@ -1322,7 +1322,7 @@ em.close();
 String author = book.getAuthor().getName();
 ```
 
-Có thể thất bại khi `author` chưa được khởi tạo. Nhưng nếu service tạo DTO trong transaction:
+This can fail when `author` is uninitialized. However, if the service constructs the DTO inside the transaction:
 
 ```java
 BookCard card = new BookCard(
@@ -1337,68 +1337,68 @@ em.close();
 String authorName = card.authorName();
 ```
 
-thì `card.authorName()` chỉ đọc String, không cần connection/session.
+then `card.authorName()` simply reads a `String`, requiring no connection or session.
 
-Cần phân biệt:
+Distinguish:
 
-- **Detached entity:** có thể còn lazy proxy chưa initialized.
-- **DTO:** phải giữ dữ liệu đã được chuyển thành values, không mang proxy.
+- **Detached entity:** may still contain uninitialized lazy proxies.
+- **DTO:** must hold data already materialized as values, carrying no proxies.
 
-Một DTO có field `Supplier<String> authorNameSupplier` mà lambda bên trong đọc `book.getAuthor().getName()` cũng là cách rò rỉ dependency, dù field có vẻ không phải entity. Tránh delayed callbacks giữ reference tới managed graph.
+A DTO holding a field `Supplier<String> authorNameSupplier` whose lambda calls `book.getAuthor().getName()` also leaks the dependency, even though the field does not look like an entity. Avoid delayed callbacks holding references to a managed graph.
 
-## 28. DTO như snapshot, không phải dữ liệu sống
+## 28. DTOs as Snapshots, Not Live Data
 
-DTO thường là **snapshot tại thời điểm query/map**:
+A DTO is usually a **snapshot at the time of the query/mapping**:
 
 ```java
 BookCard card = service.findCard(42L);
 ```
 
-Nếu sau đó transaction khác cập nhật Book #42, `card.title()` không tự đổi. Đây là hành vi **mong muốn**: DTO không phải live view đồng bộ với database.
+If another transaction subsequently updates Book #42, `card.title()` does not automatically change. This is **desired** behavior: a DTO is not a live view synchronized with the database.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. DTO có thể stale nếu được giữ trong cache/client lâu.
-2. Cập nhật dựa trên DTO phải kiểm tra concurrency/version nếu dữ liệu có thể đổi.
+1. A DTO can become stale if held in a cache or on a client for a long time.
+2. Updates based on a DTO must check concurrency/version if data may have changed.
 
-### DTO không cần gọi refresh
+### DTOs Do Not Use refresh
 
-`em.refresh(card)` không hợp lệ vì `card` không phải managed entity. Muốn có dữ liệu mới, thực hiện query/projection lại:
+`em.refresh(card)` is invalid because `card` is not a managed entity. To get fresh data, execute the query/projection again:
 
 ```java
 BookCard latest = service.findCard(42L);
 ```
 
-Đây cũng là lý do DTO phù hợp với các layer không nên giữ persistence context: consumer biết nó đang làm việc với một bản dữ liệu tại thời điểm đọc.
+This is also why DTOs fit layers that should not hold a persistence context: consumers know they are working with a point-in-time snapshot.
 
-## 29. DTO cache khác ORM second-level cache
+## 29. DTO Caches Differ from the ORM Second-Level Cache
 
-Nếu ứng dụng cache `BookCard`:
+If an application caches `BookCard`:
 
 ```java
 Map<Long, BookCard> cache;
 ```
 
-thì đó là **application-level DTO cache**, không tự đồng bộ theo JPA second-level cache hay dirty checking. Khi Book thay đổi, ứng dụng cần invalidation/TTL/event strategy riêng.
+that is an **application-level DTO cache**, not automatically synchronized with the JPA second-level cache or dirty checking. When a `Book` changes, the application needs its own invalidation/TTL/event strategy.
 
-Ưu điểm của cache DTO:
+Advantages of caching DTOs:
 
-- Không giữ managed entity, lazy proxy hoặc persistence collection.
-- Serialization dễ hơn.
-- Không mang transaction context ra khỏi service.
+- Holds no managed entities, lazy proxies, or persistent collections.
+- Easier serialization.
+- Does not carry a transaction context outside the service.
 
-Rủi ro:
+Risks:
 
-- DTO có thể stale.
-- DTO chứa thông tin cá nhân có thể cần expiry/xóa theo policy.
-- DTO version cần được kiểm tra khi dùng làm update input.
-- Cache key phải bao gồm tenant/authorization context nếu dữ liệu phụ thuộc quyền.
+- DTOs can become stale.
+- DTOs containing personal data may require expiry/deletion policies.
+- DTO versions must be validated when used as update inputs.
+- Cache keys must include tenant/authorization context if data is permission-dependent.
 
-Không lầm tưởng DTO “không managed” nghĩa là dữ liệu của nó luôn mới. Nó chỉ không có những tác dụng phụ persistence lifecycle.
+Do not confuse "unmanaged DTO" with "always fresh data." It simply lacks persistence lifecycle side effects.
 
-## 30. DTO và phân quyền đa tenant
+## 30. DTOs and Multi-Tenant Authorization
 
-Một response:
+A response:
 
 ```java
 public record BookCard(
@@ -1409,9 +1409,9 @@ public record BookCard(
 ) {}
 ```
 
-có thể chỉ được phép trả cho tenant sở hữu Book. Vì DTO không chứa JPA context, nó cũng **không tự mang tenant filter**.
+may only be authorized for the tenant owning the `Book`. Because a DTO holds no JPA context, it also **does not automatically enforce tenant filters**.
 
-Repository/service phải áp dụng điều kiện:
+The repository/service must apply the predicate:
 
 ```java
 "SELECT NEW com.example.dto.BookCard(" +
@@ -1421,20 +1421,20 @@ Repository/service phải áp dụng điều kiện:
 "ORDER BY b.id"
 ```
 
-Đây là ví dụ giả định Book có quan hệ `tenant`. Nếu model dùng field `tenantId` thay vì association, query đổi tương ứng.
+This example assumes `Book` has a `tenant` relationship. If the model uses a `tenantId` field instead of an association, adjust the query accordingly.
 
-Quan trọng:
+Important points:
 
-- Tenant ID phải lấy từ security context đáng tin, không tin trực tiếp input client nếu không được kiểm chứng.
-- Count query cho pagination phải có cùng tenant filter.
-- API không nên lộ field không được phép chỉ vì entity/DTO có sẵn.
-- Update command phải kiểm tra ownership khi nạp managed entity.
+- The tenant ID must come from a trusted security context; do not trust client input without verification.
+- The pagination count query must include the same tenant filter.
+- The API must not expose unauthorized fields simply because the entity/DTO includes them.
+- Update commands must check ownership when loading the managed entity.
 
-**Projection DTO làm rõ trường dữ liệu được trả, nhưng authorization vẫn phải bảo vệ cả danh sách, chi tiết và thao tác ghi.**
+**DTO projections make returned fields explicit, but authorization must still protect lists, details, and write operations.**
 
-## 31. DTO và thời gian/tiền tệ
+## 31. DTOs, Time, and Currency
 
-Khi xây DTO, chọn kiểu value rõ:
+When building DTOs, choose explicit value types:
 
 ```java
 public record BookPriceDto(
@@ -1445,21 +1445,21 @@ public record BookPriceDto(
 ) {}
 ```
 
-Lý do:
+Reasons:
 
-- `BigDecimal` phù hợp giá trị thập phân chính xác hơn `double` trong nhiều nghiệp vụ tiền tệ.
-- `currencyCode` làm rõ đơn vị, tránh trộn nhiều đồng tiền.
-- `Instant` thể hiện mốc thời gian tuyệt đối, phù hợp hệ thống nhiều múi giờ.
-- Không trả `java.sql.Timestamp` hoặc driver-specific object trực tiếp nếu API có thể dùng type ổn định hơn.
-- Khi dùng record/immutable value objects, DTO ít có khả năng bị sửa ngoài dự kiến.
+- `BigDecimal` handles exact decimal values better than `double` in many financial domains.
+- `currencyCode` makes the unit explicit, avoiding mixing currencies.
+- `Instant` represents an absolute point in time, suited for multi-timezone systems.
+- Do not return `java.sql.Timestamp` or driver-specific objects directly when the API can use more stable types.
+- Using records/immutable value objects makes DTOs less likely to be mutated unexpectedly.
 
-Nhưng conversion từ database native query có thể trả `BigInteger`, `BigDecimal` hoặc `Timestamp` theo driver/provider. Phải map đúng contract ở repository trước khi tạo DTO.
+However, native database queries may return `BigInteger`, `BigDecimal`, or `Timestamp` depending on the driver/provider. Map them cleanly to the contract in the repository before constructing the DTO.
 
-Nếu DTO dùng mutable `Date` hoặc `byte[]`, cần defensive copy để thực sự không chia sẻ mutable state ngoài ý muốn.
+If a DTO uses mutable `Date` or `byte[]`, use defensive copies to avoid inadvertently sharing mutable state.
 
-## 32. Một DTO có nhiều field không có nghĩa được cấp quyền ghi nhiều field
+## 32. Having Many Fields in a Read DTO Does Not Grant Write Access to All of Them
 
-Xét:
+Consider:
 
 ```java
 public record BookDetail(
@@ -1472,17 +1472,17 @@ public record BookDetail(
 ) {}
 ```
 
-Response cung cấp `price` để xem; không có nghĩa client được gửi một request sửa giá nếu role không cho phép.
+The response includes `price` for viewing; that does not mean the client may send a request to change the price if their role forbids it.
 
-Tương tự, AuthorSummary có ID/name; client không vì vậy mà được thay tác giả của Book hoặc cập nhật Author record.
+Likewise, `AuthorSummary` includes ID/name; that does not mean the client may reassign the `Book`'s author or update the `Author` record.
 
-Do đó, service write phải có **allowlist field theo use case**, không copy mọi field đã xuất hiện trong response DTO vào entity.
+Therefore, write services must maintain a **per-use-case field allowlist**, rather than copying every field present in a response DTO onto the entity.
 
-Một số ứng dụng dùng JSON Patch/merge patch; kể cả khi cần partial update, hãy map patch vào command validated và áp dụng với domain rules, thay vì reflection copy vào entity.
+Some applications use JSON Patch/merge patch; even when partial updates are needed, map the patch into a validated command and apply domain rules, rather than reflection-copying onto the entity.
 
-## 33. Bài toán null và field vắng mặt trong DTO ghi
+## 33. Nulls and Absent Fields in Write DTOs
 
-Ví dụ:
+Example:
 
 ```java
 public record UpdateBookRequest(
@@ -1491,49 +1491,49 @@ public record UpdateBookRequest(
 ) {}
 ```
 
-Nếu `title == null`, có hai ý nghĩa khả dĩ:
+If `title == null`, there are two possible meanings:
 
-- Client không muốn cập nhật title.
-- Client muốn xóa title (nếu field nullable).
+- The client does not want to update `title`.
+- The client wants to clear `title` (if the field is nullable).
 
-Record này không phân biệt được **field absent** với **field present = null** khi JSON binding không có convention rõ.
+This record cannot distinguish **absent field** from **present field = null** when JSON binding has no explicit convention.
 
-Giải pháp tùy API:
+Solutions depending on the API:
 
-- Dùng command cụ thể như `RenameBookCommand`, field bắt buộc.
-- Dùng các wrapper biểu diễn presence rõ.
-- Theo PATCH semantics có hỗ trợ tri-state.
-- Dùng endpoint PUT yêu cầu toàn bộ state hợp lệ nếu business contract phù hợp.
+- Use specific commands like `RenameBookCommand` with required fields.
+- Use wrapper types that represent presence explicitly.
+- Follow `PATCH` semantics with tri-state support.
+- Use `PUT` endpoints requiring the full valid state if appropriate for the business contract.
 
-Không tự chuyển mọi null từ DTO thành setter `entity.setField(null)`, vì có thể làm mất dữ liệu.
+Do not blindly translate every `null` in a DTO into `entity.setField(null)`, as this can cause data loss.
 
-Một response DTO có null vì thiếu giá trị DB là chuyện khác với command muốn xóa dữ liệu.
+A response DTO containing `null` due to a missing DB value is entirely different from a command intending to delete data.
 
-## 34. Không tái sử dụng DTO từ transaction lỗi như managed state
+## 34. Do Not Reuse DTOs from Failed Transactions as Committed State
 
-Khi một transaction bị rollback:
+When a transaction rolls back:
 
 ```java
 Book book = em.find(Book.class, id);
-book.rename("Tên mới");
+book.rename("New Title");
 em.getTransaction().rollback();
 ```
 
-Object `book` có thể vẫn giữ title mới trong heap, dù database đã hoàn tác thay đổi. Nếu tạo DTO từ object đó sau rollback:
+The `book` object may still hold the new title on the heap, even though the database reverted the change. If you build a DTO from that object after rollback:
 
 ```java
 BookCard dto = mapToCard(book);
 ```
 
-DTO cũng có thể chứa dữ liệu **không được commit**.
+the DTO will contain **uncommitted** data.
 
-DTO không managed, nhưng điều đó **không bảo đảm nguồn giá trị của nó đã commit**. Vấn đề là bạn map ở thời điểm nào và từ nguồn dữ liệu nào.
+DTOs are unmanaged, yet that **does not guarantee the source of their values was committed**. What matters is when you map and from what data source.
 
-Cách đáng tin sau rollback là kết thúc context thất bại, đọc lại dữ liệu trong context mới rồi tạo DTO.
+The reliable approach after a rollback is to close the failed context, re-read the data in a new context, and then construct the DTO.
 
-Nếu cần giữ input người dùng đã nhập sau lỗi, hãy giữ **command/form DTO**, không dựa vào entity từ transaction đã rollback để làm nguồn dữ liệu đã lưu.
+If you need to preserve user-entered input after an error, retain the **command/form DTO**, rather than relying on an entity from a rolled-back transaction as committed state.
 
-## 35. DTO không tự giải quyết N+1 trong mapper
+## 35. DTOs Do Not Automatically Solve N+1 in Mappers
 
 Code:
 
@@ -1553,47 +1553,47 @@ List<BookCard> cards = books.stream()
     .toList();
 ```
 
-Có thể tạo N+1 nếu mỗi Author được lazy load riêng. DTO cuối cùng đúng abstraction, nhưng **quá trình tạo DTO không hiệu quả**.
+This can trigger N+1 queries if each `Author` is lazy-loaded individually. The resulting DTO is the right abstraction, but **the process of constructing the DTO is inefficient**.
 
-Hai hướng:
+Two approaches:
 
-**Projection trực tiếp:**
+**Direct projection:**
 
 ```java
 SELECT NEW ...BookCard(b.id, b.title, a.name, b.price)
 FROM Book b JOIN b.author a
 ```
 
-**Hoặc fetch plan rõ trước khi map:**
+**Or an explicit fetch plan before mapping:**
 
 ```java
 SELECT b FROM Book b JOIN FETCH b.author
 ```
 
-Sau đó map trong transaction. Chọn theo việc nghiệp vụ có cần managed entity hay chỉ cần scalar values.
+Then map inside the transaction. Choose based on whether business logic requires a managed entity or only scalar values.
 
-Nếu DTO có collection, tránh một query collection theo từng Book. Dùng aggregate, batch query theo IDs hoặc pagination hai giai đoạn.
+If the DTO contains a collection, avoid issuing one collection query per `Book`. Use aggregates, batch queries by IDs, or two-stage pagination.
 
-## 36. DTO và performance: không chỉ số entity ít hơn
+## 36. DTOs and Performance: More Than Just Fewer Entities
 
-Một DTO projection thường có thể giảm:
+A DTO projection can typically reduce:
 
-- Số field truyền từ DB.
-- Số entity objects được hydrate.
-- Chi phí dirty checking/snapshot của persistence context.
-- Số lazy association traversals.
-- Dữ liệu JSON trả client.
+- The number of fields transferred from the DB.
+- The number of entity objects hydrated.
+- Persistence context dirty-checking/snapshot overhead.
+- Lazy association traversals.
+- JSON payload returned to the client.
 
-Nhưng không tự bảo đảm:
+But it does not automatically guarantee:
 
-- SQL luôn dùng index tốt.
-- Query join luôn một row trên mỗi Book.
-- Không có N+1 ở nested DTO query.
-- Pagination luôn ổn định.
-- Cache invalidation chính xác.
-- Response không lộ dữ liệu nhạy cảm.
+- SQL always uses optimal indexes.
+- Join queries always yield one row per `Book`.
+- No N+1 queries in nested DTO queries.
+- Stable pagination.
+- Accurate cache invalidation.
+- No leakage of sensitive data.
 
-Ví dụ một DTO projection có:
+For example, a DTO projection with:
 
 ```java
 SELECT NEW ...BookCard(...)
@@ -1602,27 +1602,27 @@ JOIN b.author a
 JOIN b.reviews r
 ```
 
-có thể tạo duplicate Book rows nếu một Book có nhiều Reviews. Khi cần một DTO mỗi Book, hãy xác định đúng cardinality, aggregation, DISTINCT hoặc query strategy.
+can produce duplicate `Book` rows if a `Book` has multiple `Reviews`. When you need one DTO per `Book`, determine the right cardinality, aggregation, `DISTINCT`, or query strategy.
 
-**DTO giúp giới hạn graph; query shape quyết định chi phí thực tế.**
+**DTOs constrain the graph; query shape determines actual cost.**
 
-## 37. DTO vs Java Map và Object[]
+## 37. DTOs vs Java Maps and Object[]
 
-Có thể dùng `Map<String,Object>` hoặc `Object[]` làm kết quả repository:
+You can use `Map<String, Object>` or `Object[]` as repository results:
 
 ```java
 Object[] row = (Object[]) nativeQuery.getSingleResult();
 ```
 
-Nhưng khi truyền sâu vào service/controller:
+However, passing them deep into services/controllers causes problems:
 
-- Ý nghĩa `row[2]` không rõ.
-- Dễ cast sai numeric types.
-- Dễ lệch thứ tự cột khi SQL đổi.
-- Nullability không được diễn đạt rõ.
-- API contract khó phát hiện sai lúc compile.
+- The meaning of `row[2]` is unclear.
+- Numeric types are easy to miscast.
+- Column positions break easily when SQL changes.
+- Nullability is not clearly expressed.
+- API contract mismatches are hard to catch at compile time.
 
-Một DTO:
+A DTO:
 
 ```java
 public record BookCard(
@@ -1633,41 +1633,41 @@ public record BookCard(
 ) {}
 ```
 
-có tên field và kiểu ổn định hơn. Mapping từ native `Object[]` nên xảy ra tại repository, cùng kiểm tra số cột, null và conversion.
+has stable field names and types. Mapping from native `Object[]` should happen inside the repository, along with column count, null, and type conversion checks.
 
-Nhưng nếu một query ngắn dùng nội bộ để lấy `COUNT(*)`, trả `long` trực tiếp cũng có thể đủ; không cần tạo DTO cho mọi scalar query.
+Still, if a short internal query fetches `COUNT(*)`, returning `long` directly may suffice; there is no need to create a DTO for every scalar query.
 
-## 38. Unit test kiểm tra DTO độc lập với entity
+## 38. Unit Testing That DTOs Are Independent of Entities
 
-Một test thuần Java:
+A pure Java test:
 
 ```java
 @Test
 void dtoIsJustValuesNotLiveEntity() {
     BookCard before = new BookCard(
         42L,
-        "Tên cũ",
-        "Tác giả A",
+        "Old Title",
+        "Author A",
         new BigDecimal("100000")
     );
 
     BookCard after = new BookCard(
         before.id(),
-        "Tên mới",
+        "New Title",
         before.authorName(),
         before.price()
     );
 
-    assertEquals("Tên cũ", before.title());
-    assertEquals("Tên mới", after.title());
+    assertEquals("Old Title", before.title());
+    assertEquals("New Title", after.title());
 }
 ```
 
-Test này minh họa value semantics của record, **chưa chứng minh JPA không phát SQL**. Để kiểm tra persistence isolation, cần integration test với EntityManager.
+This test demonstrates record value semantics, **not that JPA emits no SQL**. To verify persistence isolation, write an integration test with an `EntityManager`.
 
-## 39. Integration test: đọc DTO không tạo managed Book
+## 39. Integration Test: Reading a DTO Without Creating a Managed Book
 
-Một ví dụ khái niệm:
+A conceptual example:
 
 ```java
 @Test
@@ -1688,20 +1688,20 @@ void projectionReturnsDtoWithoutManagedBookGraph() {
 
         assertEquals(id, dto.id());
 
-        // DTO không phải @Entity, không nên gọi em.contains(dto).
-        // Mục tiêu là kiểm tra query trả đúng DTO value fields,
-        // không phải managed Book.
+        // DTO is not an @Entity; do not call em.contains(dto).
+        // Goal is to verify query returns DTO value fields,
+        // not a managed Book.
     } finally {
         em.close();
     }
 }
 ```
 
-Lưu ý: `EntityManager.contains(Object)` yêu cầu entity instance theo contract và có thể ném `IllegalArgumentException` nếu truyền DTO không phải entity. Vì vậy **không nên dùng `assertFalse(em.contains(dto))` như một kiểm thử portable**.
+Note: `EntityManager.contains(Object)` requires an entity instance per contract and may throw `IllegalArgumentException` if given a non-entity DTO. Thus **do not use `assertFalse(em.contains(dto))` as a portable assertion**.
 
-Thay vào đó, test query result type, không có entity/proxy/reference, rồi kiểm thử rằng thay đổi DTO không làm database update.
+Instead, verify the query result type, ensure no entities/proxies/references are held, and test that modifying the DTO does not trigger a database update.
 
-### Test sửa DTO không thay đổi DB
+### Testing That Modifying a DTO Does Not Change the DB
 
 ```java
 @Test
@@ -1719,12 +1719,12 @@ void changingDtoValueDoesNotUpdateBook() {
 
         BookCard changed = new BookCard(
             dto.id(),
-            "Tên chỉ trong DTO",
+            "Title only in DTO",
             dto.authorName(),
             dto.price()
         );
 
-        assertEquals("Tên chỉ trong DTO", changed.title());
+        assertEquals("Title only in DTO", changed.title());
 
         em.flush();
         em.getTransaction().commit();
@@ -1738,11 +1738,11 @@ void changingDtoValueDoesNotUpdateBook() {
 }
 ```
 
-`loadBookCard` và `loadCommittedTitle` là helper được triển khai trong test. Helper kiểm tra DB nên sử dụng persistence context mới và fixture ổn định, tránh lẫn các thay đổi của transaction khác.
+`loadBookCard` and `loadCommittedTitle` are test-defined helpers. The DB verification helper should use a fresh persistence context and stable fixture to avoid interference from another transaction's changes.
 
-Test xác minh đặc điểm trọng tâm: **tạo một DTO mới không làm dirty checking cập nhật Book**.
+This test verifies the core property: **creating a new DTO does not trigger dirty checking to update `Book`**.
 
-## 40. Integration test: DTO còn dùng được sau khi context đóng
+## 40. Integration Test: DTO Remains Usable After Context Closes
 
 ```java
 @Test
@@ -1763,18 +1763,18 @@ void dtoDoesNotNeedPersistenceContextAfterQuery() {
 }
 ```
 
-Đây là một test đơn giản nhưng quan trọng: DTO đã chứa scalar values, không yêu cầu lazy loading sau khi context đóng.
+This is a simple yet important test: the DTO already holds scalar values and requires no lazy loading after the context closes.
 
-Nếu DTO chứa `Author` entity thay vì String authorName, test này vẫn có thể pass khi chỉ đọc title, nhưng sẽ thất bại khi truy cập nested lazy field. Vì vậy một test DTO phong phú nên **đọc tất cả nested DTO fields sau khi đóng context** và đảm bảo không có entity/proxy bên trong.
+If the DTO held an `Author` entity instead of `String authorName`, this test might still pass when only reading `title`, but fail when accessing the nested lazy field. Therefore, a thorough DTO test should **read all nested DTO fields after closing the context** and ensure no entities/proxies reside inside.
 
-## 41. Integration test: kiểm tra phân trang đúng tập và tổng số
+## 41. Integration Test: Verifying Correct Page Subset and Total Count
 
-Với trang danh sách, tạo fixture:
+For a list page, set up a fixture:
 
-- 25 Book published.
-- 10 Book unpublished.
-- Nhiều Author khác nhau.
-- Một số Books có cùng title để kiểm tra sort tiebreaker.
+- 25 published `Books`.
+- 10 unpublished `Books`.
+- Multiple different `Authors`.
+- Some `Books` sharing the same title to test the sort tiebreaker.
 
 Query:
 
@@ -1801,119 +1801,119 @@ Long total = em.createQuery(
 ).getSingleResult();
 ```
 
-Test cần assert:
+The test should assert:
 
-- Page có tối đa 10 items.
-- IDs đúng slice theo thứ tự mong đợi.
-- `total` bằng 25 với fixture cô lập.
-- Không có unpublished Book.
-- Không có duplicate item do join.
-- DTO fields đúng và dùng được sau transaction.
-- Query count không tăng theo số Author khi tạo response.
-- Filter và count query sử dụng cùng conditions.
+- The page has at most 10 items.
+- IDs match the expected slice in order.
+- `total` equals 25 in the isolated fixture.
+- No unpublished `Books` appear.
+- No duplicate items due to joins.
+- DTO fields are accurate and usable after the transaction.
+- Query count does not scale with the number of `Authors` when building the response.
+- Filter and count queries share the same conditions.
 
-Cẩn thận khi dùng Spring `@DataJpaTest` với transaction mặc định rollback: nếu mục tiêu là dữ liệu sau commit, phải tổ chức transaction và persistence context riêng, không chỉ assert trên objects trong cùng context.
+Be cautious when using Spring `@DataJpaTest` with default rollback transactions: if testing post-commit state, manage separate transactions and persistence contexts rather than asserting solely on objects in the same context.
 
-## 42. Kiểm thử tránh entity/proxy lọt vào DTO
+## 42. Testing to Prevent Entities/Proxies from Leaking into DTOs
 
-Một số nguyên tắc kiểm thử định dạng:
+Several formatting/verification guidelines:
 
-1. Dùng reflection hoặc schema review để xem DTO fields chỉ thuộc các kiểu được phép.
-2. Không có field type `Book`, `Author`, `Collection<Review>` trực tiếp nếu đó là JPA entities.
-3. Nested DTO chỉ chứa DTO/value types, không chứa lazy suppliers/callbacks đọc EntityManager.
-4. Mapping DTO hoàn tất trong transaction.
-5. Sau khi đóng context, serialize DTO thành JSON không phát SQL.
-6. Khi data lớn, kiểm tra không có N+1 do DTO mapper.
-7. Kiểm tra field privacy và authorization.
-8. Kiểm tra version/ID conversion rõ ràng.
+1. Use reflection or schema review to verify DTO fields belong only to allowed types.
+2. Ensure no direct fields of type `Book`, `Author`, or `Collection<Review>` if those are JPA entities.
+3. Nested DTOs contain only DTOs/value types, no lazy suppliers/callbacks querying `EntityManager`.
+4. DTO mapping completes inside the transaction.
+5. After closing the context, serializing the DTO to JSON emits no SQL.
+6. With larger datasets, verify no N+1 queries occur in the DTO mapper.
+7. Verify field privacy and authorization.
+8. Verify explicit version/ID conversion.
 
-Không nên phụ thuộc vào tên class proxy cụ thể của Hibernate trong một test yêu cầu provider portability. Nếu dự án gắn chặt Hibernate, có thể dùng công cụ của Hibernate để phát hiện proxies, nhưng phải ghi rõ đó là integration test provider-specific.
+Avoid relying on Hibernate-specific proxy class names in a test meant to be provider-portable. If the project is tightly coupled to Hibernate, you may use Hibernate utilities to detect proxies, but mark that as a provider-specific integration test.
 
-## 43. Những lỗi thường gặp
+## 43. Common Mistakes
 
-### Lỗi 1: DTO chứa entity reference
+### Mistake 1: DTO Holds an Entity Reference
 
-`record BookDto(Long id, Author author)` vẫn có thể kéo theo lazy proxy. Chỉ đưa `AuthorSummary` hoặc scalar fields cần thiết.
+`record BookDto(Long id, Author author)` can still drag along a lazy proxy. Include only `AuthorSummary` or required scalar fields.
 
-### Lỗi 2: DTO giữ entity và tính field khi getter được gọi
+### Mistake 2: DTO Holds an Entity and Computes Fields When a Getter Is Called
 
-Nếu DTO getter gọi `book.getAuthor().getName()` sau transaction, nó không độc lập với persistence context. Tính dữ liệu khi mapping.
+If a DTO getter runs `book.getAuthor().getName()` after the transaction, it is not independent of the persistence context. Compute values during mapping.
 
-### Lỗi 3: Chuyển entity sang DTO ở controller sau khi transaction đã đóng
+### Mistake 3: Converting Entities to DTOs in the Controller After the Transaction Closes
 
-Mapping có thể gặp lazy initialization error. Map trong service/transaction hoặc projection trực tiếp.
+Mapping may encounter lazy initialization errors. Map in the service/transaction or use direct projection.
 
-### Lỗi 4: Ngỡ DTO có ID sẽ được dirty checking
+### Mistake 4: Assuming a DTO with an ID Will Be Dirty-Checked
 
-DTO không managed. Tạo/sửa DTO không phát SQL UPDATE.
+DTOs are unmanaged. Creating/editing a DTO emits no SQL `UPDATE`.
 
-### Lỗi 5: Truyền DTO cho `em.merge()`
+### Mistake 5: Passing a DTO to `em.merge()`
 
-`merge` áp dụng entity semantics, không chuyển tùy ý DTO thành entity. Hãy tải managed entity và áp dụng command.
+`merge` applies entity semantics and does not arbitrarily convert a DTO into an entity. Load the managed entity and apply the command.
 
-### Lỗi 6: Dùng detached entity thay DTO
+### Mistake 6: Using a Detached Entity Instead of a DTO
 
-Detached entity vẫn có mapping/proxy/graph và có thể stale. DTO là một abstraction khác.
+Detached entities still carry mappings/proxies/graphs and can be stale. A DTO is a different abstraction.
 
-### Lỗi 7: Copy mọi field từ DTO vào entity
+### Mistake 7: Copying All Fields from a DTO onto an Entity
 
-Dễ mass assignment, vi phạm quyền hoặc ghi đè field vắng mặt. Dùng command theo use case.
+Prone to mass assignment, permission violations, or overwriting absent fields. Use use-case-specific commands.
 
-### Lỗi 8: DTO chứa List entity hoặc persistent collection
+### Mistake 8: DTO Holds a List of Entities or a Persistent Collection
 
-Khi serializer duyệt, vẫn có thể load lazy hoặc lộ entity graph. Copy thành list DTO values.
+When traversed by a serializer, it can still lazy-load or expose the entity graph. Copy into a list of DTO values.
 
-### Lỗi 9: Đọc cả graph khi chỉ cần danh sách nhỏ
+### Mistake 9: Reading the Entire Graph When Only a Small List Is Needed
 
-Nên dùng projection và pagination, không fetch toàn bộ associations.
+Use projection and pagination instead of fetching all associations.
 
-### Lỗi 10: DTO mapper gây N+1
+### Mistake 10: DTO Mapper Causes N+1
 
-Nhiều DTO nhưng mỗi Book lazy-load Author/Reviews riêng. Dùng fetch plan/projection/batch.
+Multiple DTOs where each `Book` lazy-loads `Author`/`Reviews` individually. Use an appropriate fetch plan, projection, or batching.
 
-### Lỗi 11: Lấy page bằng join fetch collection rồi cắt trong Java
+### Mistake 11: Fetching Pages via Collection Join Fetch and Slicing in Java
 
-Có nguy cơ row multiplication và memory lớn. Dùng page IDs/projection theo nhu cầu.
+Risks row multiplication and high memory usage. Use page IDs or projections as appropriate.
 
-### Lỗi 12: Count query thiếu filter/tenant
+### Mistake 12: Count Query Missing Filter/Tenant Scope
 
-Trang liệt kê đúng nhưng totalElements sai hoặc lộ thông tin. Áp dụng cùng điều kiện phân quyền.
+The list page displays right, yet `totalElements` is wrong or leaks info. Apply identical authorization predicates.
 
-### Lỗi 13: Record có List mutable không defensive copy
+### Mistake 13: Record with Mutable List Lacking Defensive Copy
 
-Record chỉ bất biến ở reference fields, không bảo đảm nested collection immutable. Dùng `List.copyOf` và DTO immutable.
+Records are only shallowly immutable; they do not make nested collections immutable. Use `List.copyOf` and immutable DTOs.
 
-### Lỗi 14: Client gửi version cũ nhưng server không kiểm tra
+### Mistake 14: Client Sends an Old Version Without Server Validation
 
-DTO version chỉ là dữ liệu. Cần optimistic locking thực sự trong service/DB.
+DTO version is only data. Enforce real optimistic locking in the service/DB.
 
-### Lỗi 15: Dùng DTO từ entity sau rollback làm trạng thái đã commit
+### Mistake 15: Using a DTO Built from an Entity After Rollback as Committed State
 
-Entity có thể giữ field đã thay đổi nhưng rollback DB. Đọc lại bằng context mới.
+An entity may retain mutated fields even after DB rollback. Re-read in a fresh context.
 
-### Lỗi 16: Native Object[] đi thẳng tới HTTP
+### Mistake 16: Native `Object[]` Sent Directly to HTTP
 
-Khó kiểm soát shape/types và dễ lộ dữ liệu. Map tại repository.
+Hard to govern shape/types and prone to data leaks. Map inside the repository.
 
-### Lỗi 17: Coi Spring interface projection là JPA entity
+### Mistake 17: Treating a Spring Interface Projection as a JPA Entity
 
-Projection có thể dùng proxy framework nhưng không có JPA-managed entity semantics. Cần đo query shape và tránh nested entity leakage.
+Projections may use framework proxies, yet lack JPA-managed entity semantics. Inspect query shape and avoid nested entity leakage.
 
-### Lỗi 18: DTO cache tự nghĩ là JPA cache
+### Mistake 18: Mistaking a DTO Cache for a JPA Cache
 
-Application DTO cache cần TTL/invalidation/security riêng.
+Application DTO caches need their own TTL, invalidation, and security rules.
 
-### Lỗi 19: Trả cả trường nội bộ do DTO trùng entity model
+### Mistake 19: Exposing Internal Fields Because the DTO Mirrors the Entity Model
 
-DTO cần được thiết kế theo contract API và quyền, không copy nguyên entity fields mặc định.
+DTOs must be designed around API contracts and permissions, not by copying all entity fields by default.
 
-### Lỗi 20: Không kiểm tra hiệu năng của DTO query
+### Mistake 20: Not Checking DTO Query Performance
 
-Một DTO projection với nhiều JOIN/GROUP vẫn có thể đắt. Đo SQL, rows và memory thực tế.
+A DTO projection with multiple `JOIN`/`GROUP` clauses can still be expensive. Measure actual SQL, rows, and memory.
 
-## 44. Bài tập thực hành
+## 44. Practice Exercises
 
-### Bài tập 1: Phân biệt entity và DTO
+### Exercise 1: Distinguishing Entities and DTOs
 
 ```java
 Book book = em.find(Book.class, 42L);
@@ -1925,156 +1925,156 @@ BookCard card = new BookCard(
 );
 ```
 
-**Câu hỏi:** Object nào có thể được JPA dirty checking?
+**Question:** Which object can JPA dirty-check?
 
-**Đáp án:** Book nếu đang managed trong persistence context/transaction phù hợp. BookCard là DTO, không được JPA quản lý.
+**Answer:** `Book`, if managed within an appropriate persistence context/transaction. `BookCard` is a DTO and is not managed by JPA.
 
-### Bài tập 2: DTO có ID
+### Exercise 2: DTO with an ID
 
-`BookCard(42L, "A", "...", ...)` được tạo bằng `new`.
+`BookCard(42L, "A", "...", ...)` is created via `new`.
 
-**Câu hỏi:** Có thể gọi `em.merge(card)` để lưu title không?
+**Question:** Can you call `em.merge(card)` to save the title?
 
-**Đáp án:** Không. BookCard không phải entity. Dùng command và tải Book managed để cập nhật.
+**Answer:** No. `BookCard` is not an entity. Use a command and load the managed `Book` to update.
 
-### Bài tập 3: DTO chứa entity
+### Exercise 3: DTO Containing an Entity
 
 `record BookDto(Long id, Author author)`.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Đáp án:** Author là entity có thể mang lazy proxy/state gắn persistence context. Truy cập/serialize sau transaction dễ gặp lazy load hoặc vô tình phát SQL. Dùng AuthorSummary.
+**Answer:** `Author` is an entity that may hold a lazy proxy/state tied to the persistence context. Accessing/serializing it after the transaction risks lazy errors or accidental SQL queries. Use `AuthorSummary`.
 
-### Bài tập 4: Lazy-loading sau transaction
+### Exercise 4: Lazy-Loading After Transaction
 
-Một DTO getter có nội dung `return book.getAuthor().getName()` và service đã đóng EntityManager.
+A DTO getter contains `return book.getAuthor().getName()` and the service has already closed the `EntityManager`.
 
-**Câu hỏi:** DTO có thực sự độc lập không?
+**Question:** Is the DTO truly independent?
 
-**Đáp án:** Không. Nó giữ Book reference và lazy computation. Chuyển authorName thành String khi mapping trong context.
+**Answer:** No. It holds a `Book` reference and lazy computation. Resolve `authorName` to a `String` while mapping inside the context.
 
-### Bài tập 5: JPQL projection
+### Exercise 5: JPQL Projection
 
-**Yêu cầu:** Trả ID, title, authorName, price.
+**Requirement:** Return ID, title, authorName, and price.
 
-**Đáp án:** Dùng `SELECT NEW com.example.dto.BookCard(b.id,b.title,a.name,b.price) FROM Book b JOIN b.author a` với constructor khớp.
+**Answer:** Use `SELECT NEW com.example.dto.BookCard(b.id,b.title,a.name,b.price) FROM Book b JOIN b.author a` with a matching constructor.
 
-### Bài tập 6: Chỉnh sửa DTO
+### Exercise 6: Editing a DTO
 
-Người dùng sửa BookCard title trên UI rồi gửi lại.
+A user edits `BookCard` title in the UI and submits it back.
 
-**Câu hỏi:** Có SQL update tự động không?
+**Question:** Does an automatic SQL update happen?
 
-**Đáp án:** Không. Service phải nhận một command, kiểm tra quyền/version, tải managed Book và gọi domain method.
+**Answer:** No. The service must accept a command, check permissions/version, load the managed `Book`, and call the domain method.
 
-### Bài tập 7: Phân trang
+### Exercise 7: Pagination
 
-API cho phép page size 100000.
+An API allows a page size of 100,000.
 
-**Câu hỏi:** Vấn đề?
+**Question:** What is the issue?
 
-**Đáp án:** DTO vẫn phải được materialize/serialize, có thể tiêu tốn bộ nhớ và tải DB. Giới hạn page size theo chính sách.
+**Answer:** DTOs still have to be materialized/serialized, which can exhaust memory and overload the DB. Cap page size by policy.
 
-### Bài tập 8: Review count
+### Exercise 8: Review Count
 
-Một Book có 1000 Reviews; danh sách chỉ cần số reviews.
+A `Book` has 1,000 `Reviews`; the list only needs the review count.
 
-**Câu hỏi:** Nên trả List<ReviewDto> đầy đủ không?
+**Question:** Should you return a full `List<ReviewDto>`?
 
-**Đáp án:** Không cần. Dùng query aggregate COUNT(r) cho BookReviewCard hoặc batch aggregation.
+**Answer:** No need. Use an aggregate `COUNT(r)` query for `BookReviewCard` or batch aggregation.
 
-### Bài tập 9: Nested DTO
+### Exercise 9: Nested DTO
 
-`OrderDetail` chứa `List<OrderLineDto>` được tạo từ persistent collection.
+`OrderDetail` contains a `List<OrderLineDto>` built from a persistent collection.
 
-**Câu hỏi:** Làm sao hạn chế rò rỉ context?
+**Question:** How do you prevent context leakage?
 
-**Đáp án:** Chuyển từng entity con thành DTO thuần dữ liệu trong transaction, copy list, không giữ OrderLine entity/proxy.
+**Answer:** Convert each child entity into a pure-data DTO inside the transaction, copy the list, and do not retain `OrderLine` entities/proxies.
 
-### Bài tập 10: Version
+### Exercise 10: Version
 
-Client có DTO version 3, server Book đã version 4.
+Client has DTO version 3, while server `Book` is already at version 4.
 
-**Câu hỏi:** DTO version 3 tự làm JPA từ chối update chưa?
+**Question:** Does DTO version 3 automatically make JPA reject the update?
 
-**Đáp án:** Chưa. Service cần kiểm tra version/optimistic locking ở entity hoặc conditional SQL.
+**Answer:** Not yet. The service must check version/optimistic locking via the entity or conditional SQL.
 
-### Bài tập 11: DTO và rollback
+### Exercise 11: DTO and Rollback
 
-Transaction đổi Book title rồi rollback. Sau đó mapper entity cũ thành BookDto.
+A transaction changes `Book` title and then rolls back. Afterward, a mapper turns the old entity into a `BookDto`.
 
-**Câu hỏi:** DTO có chắc phản ánh DB không?
+**Question:** Is the DTO guaranteed to reflect the DB?
 
-**Đáp án:** Không. DTO chỉ phản ánh nguồn object được map; entity cũ có thể giữ state bị rollback. Đọc lại trong context mới.
+**Answer:** No. The DTO only reflects the mapped source object; the old entity may retain rolled-back state. Re-read in a new context.
 
-### Bài tập 12: Native SQL projection
+### Exercise 12: Native SQL Projection
 
-Native SELECT trả `Object[]` với ID, title, price.
+A native `SELECT` returns `Object[]` with ID, title, and price.
 
-**Câu hỏi:** Đưa `Object[]` trực tiếp ra REST API có nên không?
+**Question:** Should `Object[]` be exposed directly from the REST API?
 
-**Đáp án:** Không nên trong phần lớn ứng dụng. Map thành DTO với field names, kiểm tra type/null/index và chỉ expose trường được phép.
+**Answer:** Generally no in most applications. Map it to a DTO with field names, validate types/nulls/indices, and expose only allowed fields.
 
-### Bài tập 13: Tối ưu N+1
+### Exercise 13: N+1 Optimization
 
-Mapper duyệt 100 Books và gọi `book.getAuthor().getName()`.
+A mapper loops over 100 `Books` and calls `book.getAuthor().getName()`.
 
-**Câu hỏi:** DTO đã giúp tránh N+1 chưa?
+**Question:** Has using a DTO already prevented N+1?
 
-**Đáp án:** Chưa chắc. Mapping có thể kích hoạt 100 secondary SELECT. Dùng JPQL constructor projection hoặc fetch plan phù hợp.
+**Answer:** Not necessarily. Mapping may trigger 100 secondary `SELECT`s. Use a JPQL constructor projection or an appropriate fetch plan.
 
-### Bài tập 14: Data security
+### Exercise 14: Data Security
 
-Book entity có `internalCost` và `publicPrice`; API chỉ được trả publicPrice.
+The `Book` entity has `internalCost` and `publicPrice`; the API may only return `publicPrice`.
 
-**Câu hỏi:** DTO nên chứa gì?
+**Question:** What should the DTO contain?
 
-**Đáp án:** Chỉ những field được phép như ID, title, publicPrice. Repository/authorization kiểm tra quyền; không expose internalCost vì tiện copy entity.
+**Answer:** Only allowed fields such as ID, title, and `publicPrice`. Repository/authorization checks enforce permissions; do not expose `internalCost` just for convenience when copying the entity.
 
-### Bài tập 15: Snapshot
+### Exercise 15: Snapshot
 
-DTO đã được cache một giờ, trong khi Book đã thay đổi.
+A DTO has been cached for an hour while the `Book` changed.
 
-**Câu hỏi:** DTO có tự đồng bộ lại không?
+**Question:** Does the DTO synchronize itself automatically?
 
-**Đáp án:** Không. Cần cache invalidation, TTL, version hoặc query lại theo consistency requirements.
+**Answer:** No. You need cache invalidation, TTL, versioning, or re-querying per consistency requirements.
 
-## 45. Checklist thiết kế DTO không mang persistence context
+## 45. Checklist for Designing DTOs Without Persistence Contexts
 
-Trước khi đưa một DTO vào API/service boundary, kiểm tra:
+Before placing a DTO across an API/service boundary, verify:
 
-1. DTO có thực sự **không được gắn `@Entity`** và không được xử lý như entity không?
-2. Field DTO có chỉ là value types, IDs hoặc nested DTO hợp lệ không?
-3. Có chứa entity, proxy, persistent collection, `EntityManager` hoặc `Query` không?
-4. Có getter/lambda/supplier nào giữ reference tới entity và lazy-load sau transaction không?
-5. DTO có được tạo hoàn chỉnh trước khi đóng context không?
-6. Với nested lists/maps, đã copy collection và kiểm soát mutability chưa?
-7. Response fields có theo đúng use case, không lộ trường nội bộ không?
-8. Tenant/authorization filters có áp dụng ở query/service không?
-9. DTO list có `setFirstResult`/`setMaxResults` và giới hạn page size không?
-10. ORDER BY có ổn định cho pagination không?
-11. Count query có áp dụng cùng filter/authorization không?
-12. Có join collection làm nhân row và duplicate DTO không?
-13. Có thể dùng projection thay vì load managed entity graph không?
-14. Nếu mapping từ entity, fetch plan có tránh N+1 không?
-15. Nested collections có thể batch-load theo page IDs không?
-16. DTO có giữ version token khi thao tác ghi cần optimistic locking không?
-17. Service ghi có load managed entity và áp dụng command thay vì `merge(dto)` không?
-18. Có validation và allowlist field update rõ ràng không?
-19. DTO được tạo sau rollback có dựa trên state đã commit không?
-20. DTO cache có policy làm mới/invalidation riêng không?
-21. Native query Object[] có được chuyển kiểu và map ở repository không?
-22. Có integration test dùng DTO sau khi context đã đóng không?
-23. Có test sửa DTO không làm database update không?
-24. Có test phân trang, total count và dữ liệu tenant đúng không?
-25. Có xem DTO là snapshot thay vì live managed state không?
+1. Is the DTO genuinely **unannotated with `@Entity`** and not treated as an entity?
+2. Are DTO fields strictly value types, IDs, or valid nested DTOs?
+3. Does it hold any entity, proxy, persistent collection, `EntityManager`, or `Query`?
+4. Are there any getters/lambdas/suppliers holding entity references that lazy-load after the transaction?
+5. Is the DTO fully constructed before the context closes?
+6. For nested lists/maps, have collections been copied and mutability controlled?
+7. Do response fields match the exact use case without leaking internal fields?
+8. Are tenant/authorization filters enforced in queries/services?
+9. Do DTO lists use `setFirstResult`/`setMaxResults` and cap page size?
+10. Is `ORDER BY` deterministic for pagination?
+11. Does the count query apply the same filters/authorization?
+12. Does a collection join multiply rows and produce duplicate DTOs?
+13. Can direct projection be used instead of loading a managed entity graph?
+14. If mapping from entities, does the fetch plan avoid N+1 queries?
+15. Can nested collections be batch-loaded by page IDs?
+16. Does the DTO carry a version token when write operations need optimistic locking?
+17. Does the write service load a managed entity and apply a command instead of calling `merge(dto)`?
+18. Are validation and field update allowlists explicit?
+19. Are DTOs created after a rollback based on committed state?
+20. Does any DTO cache have its own refresh/invalidation policy?
+21. Are native query `Object[]` rows type-converted and mapped in the repository?
+22. Are there integration tests reading the DTO after the context closes?
+23. Are there tests verifying that modifying a DTO does not update the database?
+24. Are there tests for pagination, total count, and tenant isolation?
+25. Is the DTO treated as a snapshot rather than live managed state?
 
-## Kết luận
+## Conclusion
 
-**DTO không mang theo quyền quản lý của persistence context vì nó là một hợp đồng dữ liệu, không phải một JPA entity đang managed.** DTO có thể chứa ID, version và những giá trị xuất phát từ entity, nhưng các field đó không làm nó được JPA dirty checking, flush, cascade hay orphan removal. Thay đổi DTO không tự cập nhật database; `merge()` cũng không phải cơ chế chuyển tùy ý DTO thành managed entity.
+**A DTO does not carry persistence context management rights because it is a data contract, not a managed JPA entity.** A DTO can contain IDs, versions, and values derived from entities, but those fields do not make it subject to JPA dirty checking, flushing, cascading, or orphan removal. Modifying a DTO does not automatically update the database; nor is `merge()` a mechanism for arbitrarily turning DTOs into managed entities.
 
-Thiết kế tốt cần **cắt ranh giới persistence**: đọc bằng JPQL/Criteria/native projection hoặc map entity thành DTO hoàn chỉnh trong transaction; chỉ mang scalar values, value objects và nested DTO qua service/API boundary; không giữ entity, lazy proxies hoặc persistent collections. Khi cần dữ liệu mới, query lại thay vì refresh DTO. Khi cần cập nhật, nhận command riêng, kiểm tra quyền và optimistic version, tải managed entity rồi áp dụng domain methods.
+Good design requires **severing the persistence boundary**: read via JPQL/Criteria/native projections or map entities into complete DTOs inside a transaction; carry only scalars, value objects, and nested DTOs across service/API boundaries; and avoid holding entities, lazy proxies, or persistent collections. When fresh data is needed, re-query instead of refreshing a DTO. When updates are needed, accept a dedicated command, check permissions and optimistic version, load the managed entity, and apply domain methods.
 
-Với danh sách lớn, DTO đi cùng **phân trang, ORDER BY ổn định, count query đúng filter và fetch plan chống N+1**. DTO giúp chọn chính xác những cột cần thiết nhưng không thay thế query optimization, transaction isolation hoặc authorization.
+For large lists, DTOs go hand in hand with **pagination, deterministic `ORDER BY`, properly filtered count queries, and anti-N+1 fetch plans**. DTOs help select the exact columns needed, yet they do not replace query optimization, transaction isolation, or authorization.
 
-Hãy tự hỏi bốn câu khi thiết kế một response: **“DTO đang chứa giá trị hay reference tới entity? Nó còn cần EntityManager sau khi được trả đi không? Sửa DTO có bị hiểu nhầm thành sửa database không? Query có chỉ tải đúng dữ liệu cần cho trang hiện tại không?”**. Trả lời rõ bốn câu ấy sẽ giúp hệ thống tách bạch JPA persistence lifecycle khỏi dữ liệu trao đổi, giảm lỗi lazy loading, stale state và cập nhật ngoài ý muốn.
+Ask yourself four questions when designing a response: **"Does the DTO hold values or entity references? Does it still need an `EntityManager` after being returned? Could modifying the DTO be mistaken for modifying the database? Does the query load only the data required for the current page?"** Answering those four questions clearly keeps the JPA persistence lifecycle separate from exchange data, reducing lazy-loading errors, stale state, and unintended updates.

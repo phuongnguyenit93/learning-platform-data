@@ -1,74 +1,74 @@
-# Quản lý khởi động lại sau sự cố tiến trình hoặc máy chủ
+# Managing Restarts After Process or Host Failures
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Triển khai trên một host** của module **DEVOPS_DOCKER_COMPOSE**, Docker Compose giúp đóng gói ứng dụng nhiều container gồm API, worker, database, cache, network, named volume, biến môi trường, secrets và healthcheck trên cùng một Docker Engine.
+In the **Single-Host Deployment** chapter of the **DEVOPS_DOCKER_COMPOSE** module, Docker Compose packages multi-container applications—including APIs, workers, databases, caches, networks, named volumes, environment variables, secrets, and healthchecks—onto a single Docker Engine.
 
-Khi ứng dụng được triển khai dài hạn, câu hỏi quan trọng không còn chỉ là “`docker compose up -d` có chạy thành công?” mà là:
+When an application is deployed for the long term, the critical questions are no longer just "did `docker compose up -d` succeed?" but rather:
 
-- Nếu **tiến trình API crash** vào ban đêm, container có được khởi động lại không?
-- Nếu một container bị người vận hành **dừng thủ công**, Docker có tự khởi động nó trái ý muốn không?
-- Nếu **Docker daemon hoặc máy chủ reboot**, ai đưa các service trở lại?
-- Nếu Redis/PostgreSQL phục hồi chậm hơn API, `depends_on` có đủ bảo đảm ứng dụng sẵn sàng không?
-- Restart có giữ dữ liệu trong named volume và những request đang xử lý không?
-- Nếu nguyên nhân crash là cấu hình sai hoặc thiếu secret, restart liên tục có thực sự giúp ích?
-- Làm sao phân biệt **automatic restart** với `docker compose restart`, **recreate** và **healthcheck**?
-- Khi host hỏng vật lý, một Compose project trên một host có còn là giải pháp sẵn sàng cao không?
+- If the **API process crashes** overnight, will the container restart?
+- If a container is **manually stopped** by an operator, will Docker restart it against their intent?
+- If the **Docker daemon or host reboots**, who brings the services back up?
+- If Redis/PostgreSQL recovers more slowly than the API, is `depends_on` enough to ensure application readiness?
+- Does a restart preserve data in named volumes and in-flight requests?
+- If the crash is caused by bad config or a missing secret, does endless restarting actually help?
+- How do you distinguish **automatic restart** from `docker compose restart`, **recreate**, and **healthcheck**?
+- When the host physically fails, is a single-host Compose project still a high-availability solution?
 
-**Mục tiêu bài học:** Thiết kế và kiểm chứng chính sách restart hợp lý cho từng service, bảo toàn dữ liệu qua sự cố tiến trình và reboot có kiểm soát, đồng thời biết giới hạn của việc triển khai **trên một host duy nhất**.
+**Lesson objective:** Design and verify appropriate restart policies for each service, preserve data across process failures and controlled reboots, and understand the limits of deploying **on a single host**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vòng đời container, tiến trình PID 1 và tác động của exit code, signal và health state.
-2. Chọn đúng `restart: "no"`, `on-failure`, `always`, `unless-stopped` cho web, cache, database và job một lần.
-3. Phân biệt **restart policy của Docker Engine** với lệnh Compose `restart` và `depends_on.restart: true`.
-4. Hiểu khác biệt giữa **process crash**, **manual stop**, **Docker daemon restart** và **host reboot**.
-5. Bảo đảm Docker daemon có cơ chế khởi động cùng host trên nền tảng mục tiêu; biết khi nào dùng service manager như systemd.
-6. Thiết kế startup không giả định database/cache luôn sẵn sàng ngay sau reboot.
-7. Dựng lab Python HTTP API + Redis AOF với named volume, healthcheck, restart policy và một worker lỗi có chủ đích.
-8. Kiểm chứng rằng **crash của API có thể tự hồi phục**, nhưng **unhealthy** không nhất thiết kích hoạt restart.
-9. Theo dõi `docker compose ps`, `logs`, `events`, `docker inspect`, `RestartCount` và `OOMKilled`.
-10. Chuẩn bị runbook sau reboot và xử lý restart loop, cổng host xung đột, volume/secret không sẵn sàng.
+1. Explain container lifecycles, the PID 1 process, and the effects of exit codes, signals, and health states.
+2. Choose properly between `restart: "no"`, `on-failure`, `always`, and `unless-stopped` for web, cache, database, and one-off job services.
+3. Distinguish **Docker Engine restart policies** from the Compose `restart` command and `depends_on.restart: true`.
+4. Understand the differences between **process crash**, **manual stop**, **Docker daemon restart**, and **host reboot**.
+5. Ensure the Docker daemon starts with the host on the target platform; know when to use a service manager such as systemd.
+6. Design startup logic that does not assume databases/caches are always immediately ready after a reboot.
+7. Build a Python HTTP API + Redis AOF lab with named volumes, healthchecks, restart policies, and an intentionally failing worker.
+8. Verify that an **API crash can self-recover**, whereas **unhealthy** does not necessarily trigger a restart.
+9. Monitor `docker compose ps`, `logs`, `events`, `docker inspect`, `RestartCount`, and `OOMKilled`.
+10. Prepare a post-reboot runbook and handle restart loops, host port conflicts, and unavailable volumes/secrets.
 
-**Nguyên tắc trung tâm:** `restart:` quản lý vòng đời **container đã tồn tại trong Docker Engine**, không tự khôi phục một host bị mất dữ liệu, không tự thực hiện backup, không đảm bảo dependency đã ready và không thể thay thế kiến trúc HA nhiều host.
+**Core principle:** `restart:` manages the lifecycle of **containers already existing in the Docker Engine**; it does not recover a host that lost data, does not perform backups, does not guarantee dependencies are ready, and cannot replace a multi-host HA architecture.
 
-## 1. Phân biệt bốn loại sự cố
+## 1. Distinguishing Four Types of Failures
 
-Một stack chạy trên một host có ít nhất bốn tình huống khác nhau.
+A stack running on a single host faces at least four distinct scenarios.
 
-| Tình huống | Điều đã xảy ra | Ai có thể xử lý? | Điều vẫn cần kiểm tra |
+| Scenario | What Happened | What Can Handle It? | What Still Needs Verification |
 | --- | --- | --- | --- |
-| Process API exit code 23 | PID 1 kết thúc; container có thể `exited` | Docker Engine với restart policy thích hợp | Vì sao process lỗi, có retry loop không |
-| Container `running` nhưng `unhealthy` | Healthcheck lỗi; PID 1 vẫn sống | Ứng dụng tự phục hồi hoặc hệ thống quản trị riêng | Không mặc định có restart chỉ vì unhealthy |
-| Docker daemon restart hoặc host reboot | Docker Engine ngắt/rồi khởi động lại, container có thể phải start lại | Docker service/daemon + restart policy; có thể thêm boot orchestration | Daemon có tự chạy sau boot, service dependency, volumes/secrets |
-| Host hỏng ổ đĩa hoặc không trở lại | Engine và dữ liệu local có thể không truy cập được | Backup/restore, host mới, DR hoặc HA bên ngoài | RPO/RTO, replication, network và DNS cutover |
+| API process exits with code 23 | PID 1 terminated; container may become `exited` | Docker Engine with an appropriate restart policy | Why the process failed, whether there is a retry loop |
+| Container `running` yet `unhealthy` | Healthcheck failed; PID 1 is still alive | App self-recovery or a separate management system | Do not assume restart happens solely because of unhealthy |
+| Docker daemon restart or host reboot | Docker Engine stopped and restarted; containers may need restarting | Docker service/daemon + restart policy; optionally boot orchestration | Whether daemon auto-starts on boot, service dependencies, volumes/secrets |
+| Host disk fails or host does not return | Engine and local data may be unreachable | Backups/restore, new host, external DR or HA | RPO/RTO, replication, network and DNS cutover |
 
 ~~~mermaid
 flowchart TD
-    E["Sự cố trên một Docker host"] --> C{"Loại sự cố?"}
-    C -->|"PID 1 chết"| P["Engine xét restart policy"]
-    C -->|"Healthcheck lỗi"| H["Container vẫn có thể running<br/>Cần app/monitor xử lý"]
-    C -->|"Daemon/host reboot"| B["Khởi động Docker daemon<br/>Rồi đánh giá policy của container"]
-    C -->|"Mất host/disk"| D["Restore/DR từ bản sao ngoài host"]
-    P --> V["Kiểm tra readiness + dữ liệu"]
+    E["Failure on a Docker host"] --> C{"Failure type?"}
+    C -->|"PID 1 dies"| P["Engine evaluates restart policy"]
+    C -->|"Healthcheck fails"| H["Container may stay running<br/>App/monitor must handle"]
+    C -->|"Daemon/host reboot"| B["Docker daemon starts<br/>Then evaluates container policies"]
+    C -->|"Host/disk lost"| D["Restore/DR from off-host copies"]
+    P --> V["Check readiness + data"]
     H --> V
     B --> V
     D --> V
 ~~~
 
-**Không đánh đồng “service chạy lại” với “hệ thống đã khôi phục”.** Ứng dụng có thể nhận HTTP nhưng schema DB chưa sẵn sàng, cache mất dữ liệu, file mount biến mất hoặc API dùng password cũ.
+**Do not equate "service is back up" with "system is recovered."** An app may accept HTTP traffic while the DB schema is unready, cache data is lost, mounted files are missing, or the API uses an old password.
 
-## 2. Container, process và health là ba khái niệm khác nhau
+## 2. Container, Process, and Health Are Three Different Concepts
 
-Mỗi container có một process chính. Trên Linux containers, process đó thường là **PID 1 trong PID namespace** nếu image không dùng init wrapper.
+Every container has a primary process. In Linux containers, that process is typically **PID 1 inside the PID namespace** if the image does not use an init wrapper.
 
-- Nếu process chính **thoát**, container ngừng chạy.
-- Nếu process chính **không thoát nhưng treo**, container vẫn có thể `running`.
-- Nếu có healthcheck, Docker gắn thêm `starting`, `healthy` hoặc `unhealthy`, độc lập với việc process có còn sống.
-- Khi Docker **restart cùng container**, container ID được giữ và process được khởi động lại.
-- Khi Compose **recreate** container, container ID thay, dù service name và named volume có thể vẫn giữ.
+- If the primary process **exits**, the container stops running.
+- If the primary process **does not exit but hangs**, the container can stay `running`.
+- If a healthcheck is defined, Docker tracks `starting`, `healthy`, or `unhealthy`, independently of whether the process is still alive.
+- When Docker **restarts the same container**, the container ID is preserved and the process is started again.
+- When Compose **recreates** a container, the container ID changes, even though the service name and named volumes may be preserved.
 
-Ví dụ một service:
+Example service:
 
 ~~~yaml
 services:
@@ -79,11 +79,11 @@ services:
       test: ["CMD", "app-healthcheck"]
 ~~~
 
-Trường `restart` chỉ được áp dụng khi Engine nhận thấy **container process kết thúc** theo ngữ nghĩa policy. Nó **không phải** một bộ điều khiển liên tục tự restart mọi container có health state unhealthy.
+The `restart` field applies only when the Engine observes the **container process terminating** per policy semantics. It is **not** a continuous controller that restarts every container whose health state turns unhealthy.
 
-### Process chạy nhưng ứng dụng không dùng được
+### Process Running While Application Is Unusable
 
-Một API có thể có:
+An API might report:
 
 ~~~text
 Docker state:    running
@@ -93,13 +93,13 @@ HTTP /readyz:    503
 Redis:           unavailable
 ~~~
 
-Điều này không nhất thiết mâu thuẫn: `/healthz` có thể chỉ đo liveness của API, còn `/readyz` mới đo khả năng xử lý request có dependency.
+This is not necessarily contradictory: `/healthz` may measure only API liveness, while `/readyz` checks the ability to handle requests requiring dependencies.
 
-**Bài học vận hành:** Dùng healthcheck phù hợp, readiness ở mức ứng dụng, retry với backoff và giám sát. Đừng chỉ tăng restart policy rồi tin rằng mọi dependency failure sẽ tự khỏi.
+**Operational lesson:** Use appropriate healthchecks, application-level readiness, retries with backoff, and monitoring. Do not merely add a restart policy and believe every dependency failure will heal itself.
 
-## 3. Bốn restart policy của Docker Engine
+## 3. Four Restart Policies of the Docker Engine
 
-Trong Docker Compose, đặt tại **service**:
+In Docker Compose, configured on the **service**:
 
 ~~~yaml
 services:
@@ -108,21 +108,21 @@ services:
     restart: unless-stopped
 ~~~
 
-Các lựa chọn phổ biến:
+Common options:
 
-| Giá trị `restart:` | Khi process crash non-zero | Khi process tự exit 0 | Sau Docker daemon/host restart | Khi đã dừng thủ công |
+| `restart:` Value | On Non-Zero Process Crash | On Clean Process Exit 0 | After Docker Daemon/Host Restart | When Manually Stopped |
 | --- | --- | --- | --- | --- |
-| `"no"` | Không tự restart | Không tự restart | Không tự start do policy | Vẫn dừng |
-| `on-failure` | **Có**, nếu đủ điều kiện policy | Không | **Không tự khởi động chỉ vì daemon restart** | Manual stop không phải lỗi để retry |
-| `"on-failure:2"` | Thử restart do lỗi, tối đa hai lần theo policy | Không | Không thay thành `always` | Không tự hồi sinh từ manual stop |
-| `always` | Có | Có, theo semantics Engine | Được khởi động lại khi daemon trở lại | Bị tạm bỏ qua sau manual stop; **có thể khởi động sau daemon restart** |
-| `unless-stopped` | Có | Có, theo semantics Engine | Được khởi động lại **nếu trước đó không bị dừng thủ công** | **Giữ trạng thái đã dừng** qua daemon restart |
+| `"no"` | Does not auto-restart | Does not auto-restart | Does not auto-start per policy | Stays stopped |
+| `on-failure` | **Yes**, if policy conditions match | No | **Does not auto-start solely due to daemon restart** | Manual stop is not a failure to retry |
+| `"on-failure:2"` | Retries on failure, up to two times per policy | No | Does not become `always` | Does not revive from manual stop |
+| `always` | Yes | Yes, per Engine semantics | Restarted when daemon returns | Temporarily respected after manual stop; **can start after daemon restart** |
+| `unless-stopped` | Yes | Yes, per Engine semantics | Restarted **unless previously stopped manually** | **Preserves stopped state** across daemon restarts |
 
-`restart: "no"` cần đặt trong dấu nháy cho rõ, tránh việc một số parser YAML cũ diễn giải `no` như boolean.
+`restart: "no"` should be quoted for clarity so older YAML parsers do not interpret `no` as a boolean.
 
-**Lưu ý quan trọng:** Bảng mô tả chính sách của Docker Engine Linux cho container đang được Engine quản lý. Thời điểm/nhịp retry còn phụ thuộc Engine version, runtime, trạng thái trước reboot và việc container đã được khởi động thành công. Không dùng bảng này làm cam kết thời gian phục hồi.
+**Important note:** This table describes Linux Docker Engine policy for containers managed by the Engine. Actual retry timing/cadence also depends on Engine version, runtime, pre-reboot state, and whether the container started successfully long enough. Do not use this table as a recovery-time SLA.
 
-### 3.1. `"no"`: phù hợp cho job chạy một lần hoặc khi có bộ điều phối khác
+### 3.1. `"no"`: Suitable for One-Off Jobs or Externally Managed Workloads
 
 ~~~yaml
 services:
@@ -132,9 +132,9 @@ services:
     restart: "no"
 ~~~
 
-Nếu job đã chạy thành công, nó không cần cứ thoát mã 0 rồi bị khởi động lại. Với migration, backup job hoặc seed, quyết định retry thường cần **logic ứng dụng và trạng thái idempotent**, không thể coi `always` là mặc định tốt.
+Once a job finishes successfully, it should not exit 0 only to be started again. For migrations, backup jobs, or seeds, retry decisions generally require **application logic and idempotent state**, so `always` cannot be treated as a safe default.
 
-### 3.2. `on-failure`: retry khi process báo lỗi
+### 3.2. `on-failure`: Retry When Process Reports an Error
 
 ~~~yaml
 services:
@@ -143,18 +143,18 @@ services:
     restart: "on-failure:3"
 ~~~
 
-Lựa chọn này thích hợp khi **exit code khác 0** có khả năng tạm thời, và job được thiết kế idempotent/retry an toàn.
+This choice fits when **non-zero exit codes** are likely transient and the job is designed to be idempotent/retry-safe.
 
-Trường hợp không phù hợp:
+Unsuitable cases:
 
-- Worker xử lý thanh toán **không có idempotency key** và có nguy cơ thực hiện hai lần.
-- Migration không có version tracking, crash rồi thực thi lại có thể phá schema.
-- App đọc secret sai, crash lập tức và tạo restart loop.
-- Một job đã hoàn tất exit 0: `on-failure` sẽ không restart, đúng với mục đích.
+- A payment worker **lacking an idempotency key** that risks executing twice.
+- A migration without version tracking whose re-execution after a crash could corrupt schema.
+- An app reading a bad secret, crashing immediately, and forming a restart loop.
+- A job finishing cleanly with exit 0: `on-failure` will not restart it, by design.
 
-**Giới hạn quan trọng:** `on-failure` **không** dùng để đảm bảo container tự lên lại sau host reboot. Nếu yêu cầu đó có thật, cân nhắc `unless-stopped`/`always` cho service dài hạn hoặc boot orchestration riêng.
+**Critical limit:** `on-failure` is **not** intended to bring a container back up after a host reboot. If that requirement exists, consider `unless-stopped`/`always` for long-running services or separate boot orchestration.
 
-### 3.3. `always`: service dài hạn phải lên khi daemon trở lại
+### 3.3. `always`: Long-Running Services That Must Start When Daemon Returns
 
 ~~~yaml
 services:
@@ -163,13 +163,13 @@ services:
     restart: always
 ~~~
 
-`always` thường phù hợp khi container phải chạy liên tục nếu còn trong Engine và không có quy trình disable riêng. Tuy nhiên:
+`always` is suitable when a container must run continuously while present in the Engine and no separate disable workflow exists. However:
 
-- Nếu người vận hành gọi `docker compose stop telemetry`, Docker không lập tức restart nó để “cãi lệnh”.
-- Quy tắc Docker cho biết việc dừng thủ công có thể bị bỏ qua khi daemon restart hoặc container được start thủ công; vì vậy **manual stop không phải disable bền vững qua reboot đối với `always`**.
-- Nếu muốn tắt hẳn một service đang dùng `always`, cần quy trình rõ: chỉnh policy/Compose model, gỡ service theo change plan hoặc có cơ chế maintenance phù hợp.
+- If an operator runs `docker compose stop telemetry`, Docker will not immediately restart it to "override the command."
+- Docker rules state that a manual stop may be ignored when the daemon restarts or when the container is manually started; therefore, **a manual stop is not a persistent disable across reboots for `always`**.
+- To keep a service using `always` permanently off, use an explicit procedure: update the policy/Compose model, remove the service per change plan, or use a proper maintenance mechanism.
 
-### 3.4. `unless-stopped`: lựa chọn phổ biến cho dịch vụ chạy liên tục một host
+### 3.4. `unless-stopped`: Common Choice for Continuous Single-Host Services
 
 ~~~yaml
 services:
@@ -178,38 +178,38 @@ services:
     restart: unless-stopped
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Process crash hoặc tự exit: Engine thường khởi động lại nếu policy được áp dụng.
-- Host/daemon restart: container trước đó được phép chạy sẽ tự trở lại khi Docker Engine hoạt động.
-- Người vận hành chủ động `docker compose stop api`: container **giữ trạng thái stopped** qua daemon restart; muốn bật lại, dùng `docker compose start api` hoặc `up` theo runbook.
+- Process crash or self-exit: the Engine normally restarts it if policy conditions apply.
+- Host/daemon restart: containers previously permitted to run return automatically when the Docker Engine comes back up.
+- Operator intentionally runs `docker compose stop api`: the container **stays stopped** across daemon restarts; to turn it back on, run `docker compose start api` or `up` per runbook.
 
-Đây thường là hành vi phù hợp với các service lâu dài cần có **maintenance window**: chủ động dừng để bảo trì và không bất ngờ bật lại sau host reboot.
+This is typically the right behavior for long-lived services needing **maintenance windows**: intentionally stop for maintenance without unexpectedly coming back up after a host reboot.
 
-**Nhưng:** Nếu database chứa dữ liệu quan trọng, `unless-stopped` **không thay thế backup, WAL recovery, data integrity check hoặc replication**.
+**However:** If a database holds critical data, `unless-stopped` **does not replace backups, WAL recovery, data integrity checks, or replication**.
 
-### 3.5. Khi nào restart policy thực sự bắt đầu giám sát?
+### 3.5. When Does a Restart Policy Actually Begin Monitoring?
 
-Docker Engine có quy tắc container phải **khởi động thành công**, theo tài liệu được mô tả là chạy đủ lâu (khoảng **10 giây**), trước khi restart policy được xem là đã đi vào giám sát bình thường. Vì vậy:
+The Docker Engine has a rule that a container must **start successfully**, documented as running long enough (around **10 seconds**), before its restart policy is considered active for normal monitoring. Therefore:
 
-- Process sai command và exit gần như tức thì có thể không biểu hiện giống vòng restart dài hạn.
-- Không viết test giả định `on-failure:2` chắc chắn tạo đủ ba log `start` trong mọi cấu hình/runtime.
-- Hãy quan sát `RestartCount`, event stream, timestamps, log và trạng thái thực trên Engine mục tiêu.
-- Một app phải crash sau 11–12 giây chỉ để thử policy trong lab; đây **không phải** lời khuyên cố ý trì hoãn lỗi trong code production.
+- A process with a bad command exiting almost instantly may not exhibit the same long-term restart loop behavior.
+- Do not write tests assuming `on-failure:2` is guaranteed to emit exactly three `start` log lines across every runtime/configuration.
+- Observe `RestartCount`, the event stream, timestamps, logs, and actual state on the target Engine.
+- A lab app might crash after 11–12 seconds solely to demonstrate the policy; this is **not** advice to artificially delay failures in production code.
 
-## 4. Ba nghĩa khác nhau của chữ “restart” trong Compose
+## 4. Three Different Meanings of "Restart" in Compose
 
-Từ `restart` xuất hiện ở nhiều nơi, nhưng chúng không đồng nghĩa.
+The word `restart` appears in multiple places, and they are not synonymous.
 
-| Cơ chế | Ví dụ | Ai kích hoạt? | Có tự xử lý app crash? |
+| Mechanism | Example | Who Triggers It? | Handles App Crashes Automatically? |
 | --- | --- | --- | --- |
-| Service restart policy | `restart: unless-stopped` | Docker Engine theo lifecycle của container | **Có**, nếu điều kiện phù hợp |
-| Compose CLI restart | `docker compose restart api` | Người vận hành/pipeline | **Không**; là lệnh một lần |
-| `depends_on.<service>.restart: true` | Dependency long syntax | Một số thao tác Compose tường minh cập nhật/restart dependency | **Không** tự kích hoạt chỉ vì Engine restart sau crash |
-| `deploy.restart_policy` | Deploy specification | Phụ thuộc nền tảng triển khai | Không mặc định giống service-level restart trên mọi tool |
-| systemd `Restart=` | Unit của host | systemd | Tùy unit được tạo; không tự thay thế Docker Engine policy |
+| Service restart policy | `restart: unless-stopped` | Docker Engine per container lifecycle | **Yes**, when conditions qualify |
+| Compose CLI restart | `docker compose restart api` | Operator/pipeline | **No**; it is a one-time command |
+| `depends_on.<service>.restart: true` | Dependency long syntax | Certain explicit Compose updates/restarts of a dependency | **No**, does not auto-trigger merely because Engine restarted after a crash |
+| `deploy.restart_policy` | Deploy specification | Depends on deployment platform | Does not default to identical service-level restart across all tools |
+| systemd `Restart=` | Host unit | systemd | Depends on generated unit; does not replace Docker Engine policy |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -222,35 +222,35 @@ services:
         restart: true
 ~~~
 
-- `api.restart: unless-stopped` nói về **Docker Engine tự khởi động lại chính container API**.
-- `api.depends_on.db.restart: true` nói về **phản ứng của Compose với một số thao tác quản lý dependency `db` do Compose thực hiện rõ ràng**, không phải tự restart API khi `db` bị Engine restart vì crash.
-- `docker compose restart api` yêu cầu dừng/start container API **ngay bây giờ**, và không áp cấu hình mới như environment/volume/command.
+- `api.restart: unless-stopped` governs **Docker Engine automatically restarting the API container itself**.
+- `api.depends_on.db.restart: true` governs **Compose's reaction during certain explicit Compose-driven management operations on `db`**, not automatically restarting the API whenever the Engine restarts `db` after a crash.
+- `docker compose restart api` asks to stop/start the API container **right now**, and does not apply updated configs like environment/volumes/command.
 
-**Không dùng `docker compose restart` để cập nhật YAML**. Khi cần áp cấu hình mới, dùng `docker compose up -d` với đúng `-f`, project name và environment; Compose có thể recreate service cần thiết.
+**Do not use `docker compose restart` to apply YAML changes.** To apply new configurations, run `docker compose up -d` with the exact `-f`, project name, and environment; Compose can then recreate services as needed.
 
-## 5. Khi host reboot: Docker daemon phải trở lại trước
+## 5. On Host Reboot: Docker Daemon Must Return First
 
-Với single-host deployment, có hai lớp phục hồi:
+In single-host deployments, there are two recovery layers:
 
 ~~~mermaid
 flowchart TD
-    H["Máy chủ boot"] --> OS["Hệ điều hành và disk/network ổn định"]
-    OS --> E["Docker daemon khởi động"]
-    E --> K{"Container còn tồn tại?<br/>Restart policy là gì?"}
-    K -->|"unless-stopped/always phù hợp"| S["Engine start lại container"]
-    K -->|"no hoặc on-failure"| N["Không được bảo đảm tự start"]
-    K -->|"Đã docker compose down"| M["Không còn container object để policy hồi sinh"]
-    S --> R["DB/cache recovery, network, secrets"]
-    R --> A["API/worker retry + health/readiness"]
-    A --> V["Smoke test và giám sát"]
-    N --> O["Boot orchestration / người vận hành up"]
+    H["Host boots"] --> OS["OS and disk/network stabilize"]
+    OS --> E["Docker daemon starts"]
+    E --> K{"Containers still exist?<br/>What is restart policy?"}
+    K -->|"unless-stopped/always eligible"| S["Engine restarts containers"]
+    K -->|"no or on-failure"| N["Not guaranteed to auto-start"]
+    K -->|"Ran docker compose down"| M["No container object left for policy to revive"]
+    S --> R["DB/cache recovery, networks, secrets"]
+    R --> A["API/worker retries + health/readiness"]
+    A --> V["Smoke test and monitoring"]
+    N --> O["Boot orchestration / operator up"]
     M --> O
     O --> V
 ~~~
 
-### 5.1. Trên Linux dùng systemd
+### 5.1. On Linux Using systemd
 
-Kiểm tra trước:
+Check first:
 
 ~~~bash
 docker context show
@@ -260,54 +260,54 @@ systemctl is-active docker
 systemctl status docker
 ~~~
 
-Trên nhiều bản Linux dùng systemd, Docker Engine thường được quản lý bởi `docker.service`. Nếu service **không được enable**, các container có `restart: unless-stopped` cũng không thể tự khởi động **cho tới khi Docker daemon chạy**.
+On many systemd-based Linux distributions, Docker Engine is managed by `docker.service`. If the service **is not enabled**, containers with `restart: unless-stopped` still cannot start **until the Docker daemon is running**.
 
-Việc bật Docker service là thao tác **quản trị host**, cần quyền và change control. Mẫu lệnh tham khảo, **không thực hiện trên host dùng chung nếu chưa được phê duyệt**:
+Enabling the Docker service is a **host administration** action requiring permissions and change control. Reference command—**do not run on shared hosts without approval**:
 
 ~~~bash
 sudo systemctl enable --now docker
 ~~~
 
-Tùy distro, Docker có thể được khởi động bằng socket activation, service manager khác hoặc quy trình cloud-init. Đừng đánh giá chỉ từ `systemctl is-enabled` mà bỏ qua `is-active`, process thật, cách cài đặt Docker và chính sách khởi động của host.
+Depending on the distro, Docker may start via socket activation, another service manager, or cloud-init. Do not judge solely by `systemctl is-enabled` while ignoring `is-active`, actual processes, Docker installation method, and host boot policies.
 
-**Docker Desktop** dùng cơ chế VM/ứng dụng khác; các lệnh `systemctl` trên host desktop không nhất thiết áp dụng. Trên macOS/Windows Docker Desktop, cần thiết lập Desktop/VM tự khởi động theo chính sách người dùng và xác minh Docker Engine có sẵn sau khi đăng nhập/boot.
+**Docker Desktop** uses a different VM/application mechanism; `systemctl` commands on the desktop host do not necessarily apply. On macOS/Windows Docker Desktop, configure Desktop/VM autostart per user policy and verify Docker Engine availability after login/boot.
 
-### 5.2. Restart policy chỉ giúp container **đã tồn tại**
+### 5.2. Restart Policies Only Help Containers That **Already Exist**
 
-Nếu triển khai đã từng chạy:
+If a deployment previously ran:
 
 ~~~bash
 docker compose -p myapp up -d
 ~~~
 
-và containers vẫn tồn tại trong Docker Engine, restart policies có thể đưa chúng trở lại sau host reboot.
+and the containers still exist inside the Docker Engine, restart policies can bring them back after a host reboot.
 
-Nhưng nếu trước đó chạy:
+However, if someone previously ran:
 
 ~~~bash
 docker compose -p myapp down
 ~~~
 
-thì `down` đã **xóa container object**. Restart policy **không có container nào để khởi động lại**, dù named volumes vẫn còn. Phải `docker compose up -d` hoặc có boot orchestration tạo lại project.
+then `down` **removed the container objects**. The restart policy **has no containers left to restart**, even though named volumes remain. You must run `docker compose up -d` or use boot orchestration to recreate the project.
 
-**Đây là khác biệt lớn giữa `stop` và `down`:**
+**This is the major difference between `stop` and `down`:**
 
-- `stop`: giữ container object và policy; ảnh hưởng sau reboot tùy `always`/`unless-stopped` và việc dừng thủ công.
-- `down`: xóa container/network; Engine restart policy không thể tạo lại service dựa trên file Compose.
-- `down --volumes`: còn có thể xóa dữ liệu bền vững, không bao giờ dùng như bước “khởi động sạch sau reboot” trên hệ thống có dữ liệu cần giữ.
+- `stop`: keeps container objects and policies; post-reboot behavior depends on `always`/`unless-stopped` and manual stop state.
+- `down`: removes containers/networks; Engine restart policies cannot recreate services from the Compose file.
+- `down --volumes`: can also delete persistent data; never use it as a "clean post-reboot startup" step on systems holding data you need to keep.
 
-### 5.3. Có cần systemd unit để chạy `docker compose up -d` lúc boot?
+### 5.3. Do You Need a systemd Unit to Run `docker compose up -d` at Boot?
 
-**Không phải luôn cần.** Nếu deploy một lần và giữ container object qua reboot, Docker restart policies cùng daemon auto-start có thể đủ cho một stack đơn giản.
+**Not always.** If you deploy once and keep container objects across reboots, Docker restart policies plus daemon auto-start can be enough for a simple stack.
 
-Một systemd unit cho `docker compose up -d` hữu ích nếu bạn cần:
+A systemd unit for `docker compose up -d` is useful when you need:
 
-- Khôi phục Compose project sau lúc container bị gỡ nhưng model/secret source còn.
-- Một quy trình boot dùng đúng file `-f`, `--env-file`, project name và WorkingDirectory.
-- Ghi nhận một “deploy bootstrap” tại startup host.
-- Điều phối thứ tự ở cấp host (network mount, secret source, disk) trước khi tạo containers.
+- To restore the Compose project even if containers were removed while models/secret sources remain.
+- A boot procedure enforcing the exact `-f` files, `--env-file`, project name, and WorkingDirectory.
+- An explicit "deploy bootstrap" record at host startup.
+- Host-level ordering (network mounts, secret sources, disks) before creating containers.
 
-Mẫu **minh họa**, yêu cầu thay đường dẫn và được quản trị hệ thống review:
+**Illustrative** template—requires adjusting paths and system administrator review:
 
 ~~~ini
 [Unit]
@@ -327,21 +327,21 @@ TimeoutStartSec=0
 WantedBy=multi-user.target
 ~~~
 
-**Điểm cần hiểu đúng:**
+**Key points to understand correctly:**
 
-- `/usr/bin/docker` và `/srv/example-stack` là **đường dẫn minh họa**, phải kiểm tra trên host.
-- `Type=oneshot` chỉ chạy **lệnh bootstrap**, không giám sát PID 1 của từng container. Docker restart policy vẫn chịu trách nhiệm xử lý process crash.
-- Unit này không có `ExecStop=...down` hoặc `down --volumes`, vì như vậy có thể phá vòng đời containers/data ở thời điểm shutdown.
-- `network-online.target` không cam kết DNS/registry/remote DB đã thật sự phục vụ; ứng dụng vẫn cần retry.
-- Nếu bí mật nằm trên mount network hoặc nguồn provisioning chưa sẵn sàng, phải thêm dependency/order phù hợp và xác minh.
-- Không đặt password trực tiếp trong `ExecStart`, `Environment=` hoặc journal.
-- Tránh tạo **hai bộ điều khiển cạnh tranh**: systemd auto-restart một lệnh `up -d` và Engine auto-restart process không giải quyết cùng lỗi; cần quy định rõ ai quản lý thành phần nào.
+- `/usr/bin/docker` and `/srv/example-stack` are **illustrative paths** and must be verified on the host.
+- `Type=oneshot` only runs the **bootstrap command**; it does not supervise individual container PID 1 processes. Docker restart policies remain responsible for process crashes.
+- This unit omits `ExecStop=...down` or `down --volumes`, because doing so could disrupt container/data lifecycles during shutdown.
+- `network-online.target` does not guarantee DNS, registries, or remote DBs are serving yet; apps still need retries.
+- If secrets live on a network mount or provisioning source that starts later, add proper dependencies/ordering and verify.
+- Never put passwords directly in `ExecStart`, `Environment=`, or the journal.
+- Avoid creating **two competing controllers**: systemd auto-restarting `up -d` and the Engine auto-restarting processes do not solve the same failure; clearly assign ownership for each component.
 
-Bật unit systemd thực tế cần quyền root, kiểm soát truy cập file và thay đổi hệ thống. Lab trong bài **không tạo hoặc enable unit này**.
+Actually enabling a systemd unit requires root privileges, file access controls, and system modification. The lab in this lesson **neither creates nor enables this unit**.
 
-## 6. Sau reboot: dependency có thể xuất hiện theo thứ tự bất định
+## 6. Post-Reboot: Dependencies Can Appear in Arbitrary Order
 
-Giả sử Compose model:
+Suppose the Compose model is:
 
 ~~~yaml
 services:
@@ -362,20 +362,20 @@ services:
         condition: service_healthy
 ~~~
 
-Trong lần `docker compose up`, Compose biết dependency graph và có thể chờ `db` đạt `service_healthy` trước khi start API.
+During `docker compose up`, Compose knows the dependency graph and can wait for `db` to reach `service_healthy` before starting the API.
 
-**Tuy nhiên khi Docker Engine tự khởi động lại các container sau daemon/host reboot, nó không nhất thiết gọi lại `docker compose up` để thực thi toàn bộ dependency graph.** Các container có thể trở lại với lịch khác nhau; PostgreSQL còn có thể đang replay WAL hoặc chưa ready.
+**However, when the Docker Engine automatically restarts containers after a daemon/host reboot, it does not necessarily invoke `docker compose up` to enforce the entire dependency graph.** Containers may return on different schedules; PostgreSQL might still be replaying WAL or not ready yet.
 
-Vì thế ứng dụng phải:
+Therefore, the application must:
 
-1. **Retry kết nối** khi database/cache chưa phục vụ.
-2. Đặt **timeout** để không treo vô hạn và **backoff/jitter** để tránh hàng loạt client retry cùng lúc.
-3. **Phân biệt liveness và readiness** để không báo đã sẵn sàng quá sớm.
-4. Xử lý **connection bị đứt sau khi đã kết nối**, không chỉ retry ở startup.
-5. Kiểm tra **schema/migration** và dữ liệu cần thiết trước khi nhận traffic nghiệp vụ.
-6. Tránh xử lý job không idempotent lần hai sau crash.
+1. **Retry connections** when the database/cache is not serving yet.
+2. Set **timeouts** so it never hangs forever, and **backoff/jitter** to avoid thundering-herd retries.
+3. **Distinguish liveness from readiness** so it does not report ready prematurely.
+4. Handle **connections dropping after being established**, not only startup retries.
+5. Verify **schema/migrations** and required data before accepting business traffic.
+6. Avoid executing non-idempotent jobs a second time after a crash.
 
-### Ví dụ retry Python cho kết nối Redis
+### Python Retry Example for Redis Connection
 
 ~~~python
 import random
@@ -397,49 +397,49 @@ def connect_with_retry(host="cache", port=6379, max_attempts=20):
             delay = min(delay * 2, 5.0)
 ~~~
 
-Ví dụ này minh họa **bounded retry với exponential backoff và jitter**, chưa phải Redis client production. Phải đóng socket khi xong, bổ sung health/metrics và xử lý reconnect khi connection đã hoạt động bị đứt.
+This example illustrates **bounded retry with exponential backoff and jitter**, not a full production Redis client. Close sockets when done, add health/metrics, and handle reconnects if an active connection drops.
 
-**Đừng thêm `sleep 30` cứng vào mọi container** như một giải pháp đảm bảo dependency readiness. Một host chậm có thể cần hơn 30 giây, host nhanh lại phải chờ vô ích. Dùng condition và retry theo kết quả thực.
+**Do not add a hard-coded `sleep 30` to every container** as a fix for dependency readiness. A slow host might need more than 30 seconds, while a fast host wastes time waiting. Use conditions and result-driven retries.
 
-## 7. Dữ liệu và secret qua restart/reboot
+## 7. Data and Secrets Across Restarts/Reboots
 
-Một restart process không có nghĩa reset tất cả dữ liệu.
+A process restart does not mean all data is reset.
 
-| Nơi chứa dữ liệu | Sau process restart | Sau host reboot | Sau `down` | Sau `down --volumes` |
+| Data Location | After Process Restart | After Host Reboot | After `down` | After `down --volumes` |
 | --- | --- | --- | --- | --- |
-| RAM của ứng dụng | Mất | Mất | Mất | Mất |
-| Writable layer của **cùng container** | Thường giữ | Có thể giữ nếu container object còn | Mất khi container bị xóa | Mất |
-| Named volume `db_data` | Giữ | Giữ nếu disk/storage host còn | Mặc định giữ | **Có thể bị xóa** |
-| Bind mount file host | Còn nếu file/mount host còn | Cần filesystem/mount host sẵn sàng | Không bị `down` xóa | Không bị `down -v` xóa |
-| Redis AOF/RDB trên volume | Phụ thuộc flush/persistence | Phụ thuộc dữ liệu đã đồng bộ xuống storage | Named volume mặc định giữ | Có thể mất volume |
-| Secret file-backed | Nguồn file host vẫn cần hợp lệ | Cần đảm bảo source và quyền host khi tạo/recreate | File host không tự mất | File host không tự mất |
-| Docker container logs | Tùy logging driver và container retention | Có thể tồn tại nếu storage Engine giữ | Metadata container/log cũ có thể bị gỡ | Tương tự, có thể mất data khác |
+| Application RAM | Lost | Lost | Lost | Lost |
+| Writable layer of **same container** | Usually kept | Can be kept if container object remains | Lost when container is removed | Lost |
+| Named volume `db_data` | Kept | Kept if host disk/storage remains | Kept by default | **Can be deleted** |
+| Host file bind mount | Kept if host file/mount remains | Requires host filesystem/mount ready | Not deleted by `down` | Not deleted by `down -v` |
+| Redis AOF/RDB on volume | Depends on flush/persistence | Depends on data synced to storage | Named volume kept by default | Volume can be lost |
+| File-backed secret | Host source file must stay valid | Source and host permissions needed on create/recreate | Host file not auto-deleted | Host file not auto-deleted |
+| Docker container logs | Depends on logging driver and retention | Can persist if Engine storage keeps them | Old container metadata/logs may be removed | Same, other data may be lost |
 
-**Cảnh báo Redis:** Bật AOF và named volume **không** có nghĩa mọi lệnh ghi đã chắc chắn được fsync trước khi host mất điện. Với cấu hình `appendfsync everysec` thông dụng, có thể có cửa sổ mất dữ liệu gần nhất trong sự cố đột ngột. Cần xác định RPO và chính sách persistence/backup phù hợp.
+**Redis warning:** Enabling AOF and a named volume **does not** mean every write has definitely fsynced before a sudden host power loss. With the common `appendfsync everysec` setting, there can be a window of recent data loss on abrupt failure. Determine RPO and suitable persistence/backup policies.
 
-**Cảnh báo PostgreSQL:** DB có volume không tự thành HA. PostgreSQL cần checkpoint/WAL recovery sau crash; khi nâng major version còn phải xem data format, backup, restore và migration. Không đưa DB vào cùng một volume với API.
+**PostgreSQL warning:** A DB with a volume does not become HA automatically. PostgreSQL requires checkpoint/WAL recovery after crashes; major version upgrades also require checking data formats, backups, restores, and migrations. Never share one volume between the DB and API.
 
-**Cảnh báo secret:** Nếu ứng dụng đọc token lúc startup, restart có thể làm nó đọc phiên bản mới của file (nếu source/mount cho phép). Nhưng thay `POSTGRES_PASSWORD_FILE` **không tự rotate** password role trong cluster PostgreSQL cũ. Quản lý secret rotation và server credential riêng.
+**Secret warning:** If an app reads a token at startup, a restart may make it read the updated file (if source/mount permits). However, changing `POSTGRES_PASSWORD_FILE` **does not automatically rotate** the role password inside an already initialized PostgreSQL cluster. Manage secret rotation and server credentials separately.
 
-## 8. Lab: Python HTTP API, Redis bền vững và worker cố ý lỗi
+## 8. Lab: Python HTTP API, Persistent Redis, and Intentionally Failing Worker
 
-Mục tiêu thực hành:
+Lab objectives:
 
-- Dựng ứng dụng hai tầng API–Redis với healthcheck và named volume.
-- Khi **API tự crash code 23**, Engine khởi động lại theo `unless-stopped`.
-- Khi **người vận hành dừng API**, nó không tự hồi sinh trái lệnh.
-- Khi API **unhealthy nhưng còn running**, policy không tự restart chỉ do health status.
-- Redis dùng AOF trên named volume, dữ liệu tồn tại qua restart sạch.
-- Một worker tùy chọn dùng `on-failure:2` để quan sát retry có giới hạn.
-- Hai service tùy chọn `always_probe` và `unless_probe` hỗ trợ hiểu khác biệt sau manual stop và daemon restart — **không bắt buộc reboot host để hoàn thành lab**.
+- Build a two-tier API–Redis app with healthchecks and a named volume.
+- When the **API crashes with exit code 23**, the Engine restarts it per `unless-stopped`.
+- When the **operator stops the API**, it does not automatically revive against the command.
+- When the API is **unhealthy yet still running**, the policy does not auto-restart solely for health status.
+- Redis uses AOF on a named volume; data survives clean restarts.
+- An optional worker uses `on-failure:2` to observe bounded retries.
+- Two optional services `always_probe` and `unless_probe` help illustrate differences after manual stops and daemon restarts—**no host reboot is required to complete the lab**.
 
-**Không đưa bài lab lên public Internet:** endpoint `POST /lab/crash` cố ý làm process API thoát; nó **không có cơ chế auth production**. Chỉ publish vào `127.0.0.1` trên Docker host, dùng dữ liệu demo, không chạy trên Docker Engine chứa ứng dụng thật nếu chưa có sandbox riêng.
+**Do not expose this lab to the public Internet:** the `POST /lab/crash` endpoint intentionally terminates the API process; it **has no production authentication**. Publish only to `127.0.0.1` on the Docker host, use demo data, and do not run on a Docker Engine holding real applications without isolation.
 
-### 8.1. Yêu cầu và thư mục
+### 8.1. Requirements and Directory
 
-Cần Docker Engine/Desktop chạy Linux containers, Docker Compose V2, có thể pull `python:3.12-alpine`, `redis:7-alpine`. Host port TCP **18541** còn trống.
+Requires Docker Engine/Desktop running Linux containers, Docker Compose V2, and ability to pull `python:3.12-alpine` and `redis:7-alpine`. Host TCP port **18541** must be free.
 
-Tạo trong thư mục mới:
+Create in a new directory:
 
 ~~~text
 single-host-restart-lab/
@@ -447,9 +447,9 @@ single-host-restart-lab/
 └── app.py
 ~~~
 
-Các lệnh dùng shell Linux/macOS/WSL; trên PowerShell cần điều chỉnh quoting và cú pháp biến shell khi thao tác nâng cao. **Không thử reboot, restart Docker daemon hoặc chạy systemd trên máy dùng chung** theo bài lab cơ bản.
+Commands use Linux/macOS/WSL shells; on PowerShell, adjust quoting and shell variable syntax for advanced steps. **Do not reboot, restart the Docker daemon, or run systemd on shared machines** for the core lab.
 
-### 8.2. Viết Python API `app.py`
+### 8.2. Write the Python API `app.py`
 
 ~~~python
 import os
@@ -475,7 +475,7 @@ def cache_ready():
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        # Không in Authorization, cookie hay body request.
+        # Do not print Authorization, cookies, or request bodies.
         pass
 
     def send_text(self, code, message):
@@ -523,7 +523,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         print("app: intentional process exit 23", flush=True)
-        # Chỉ dành cho lab. Thoát toàn process, không gửi HTTP body.
+        # For lab use only. Exits entire process immediately without sending HTTP body.
         os._exit(23)
 
 
@@ -532,7 +532,7 @@ server = ThreadingHTTPServer(("0.0.0.0", 8000), Handler)
 
 def shutdown_on_term(signum, frame):
     print("app: SIGTERM received", flush=True)
-    # shutdown() phải được gọi từ thread khác serve_forever().
+    # shutdown() must be called from a different thread than serve_forever().
     threading.Thread(target=server.shutdown, daemon=True).start()
 
 
@@ -543,18 +543,18 @@ server.server_close()
 print("app: gracefully stopped", flush=True)
 ~~~
 
-**Giải thích các điểm đặc biệt:**
+**Explanation of special details:**
 
-- Command dạng array ở Compose bên dưới giúp Python là process chính, không bị bọc bởi shell không forward SIGTERM.
-- `/healthz` dùng cho **liveness**. Khi có file `/tmp/lab-unhealthy`, probe trả HTTP 503 nhưng process vẫn chạy.
-- `/readyz` kiểm tra khả năng liên hệ Redis, không chỉ việc Python còn sống.
-- `POST /lab/crash` có header xác nhận `X-Lab-Confirm: crash` rồi `os._exit(23)`. Đây là cách cố ý tạo **process exit non-zero** để quan sát Engine policy.
-- Do `os._exit` kết thúc process tức thì, client `curl` có thể báo **Empty reply from server**. Đó là kết quả dự kiến trong phép thử, không phải lý do bật `privileged`.
-- `SIGTERM` đi vào handler để dừng HTTP server có kiểm soát; khác với `SIGKILL` không thể được xử lý.
-- Dữ liệu Python nằm trong RAM; lab không dùng writable layer API để lưu dữ liệu nghiệp vụ.
-- API demo không có TLS, authentication thực, request quota hoặc bảo vệ trước người dùng ngoài. **Tuyệt đối không triển khai nguyên endpoint crash vào production.**
+- Array-form command in Compose below keeps Python as the main process rather than wrapping it in a shell that does not forward SIGTERM.
+- `/healthz` is used for **liveness**. When `/tmp/lab-unhealthy` exists, the probe returns HTTP 503 while the process keeps running.
+- `/readyz` checks Redis reachability, not just whether Python is alive.
+- `POST /lab/crash` checks confirmation header `X-Lab-Confirm: crash` and calls `os._exit(23)`. This intentionally triggers a **non-zero process exit** to observe Engine policy.
+- Because `os._exit` terminates the process immediately, `curl` may report **Empty reply from server**. That is expected in this test, not a reason to enable `privileged`.
+- `SIGTERM` enters the handler to stop the HTTP server gracefully; unlike `SIGKILL`, which cannot be caught.
+- Python data lives in RAM; the lab does not use the API's writable layer to store business data.
+- The demo API lacks TLS, real authentication, request quotas, or protection against external users. **Never deploy the crash endpoint to production.**
 
-### 8.3. Tạo `compose.yaml`
+### 8.3. Create `compose.yaml`
 
 ~~~yaml
 name: single-host-restart-lab
@@ -651,27 +651,27 @@ volumes:
   redis_data:
 ~~~
 
-**Tại sao dùng các policy khác nhau?**
+**Why use different policies?**
 
-| Service | Policy | Lý do |
+| Service | Policy | Reason |
 | --- | --- | --- |
-| `cache` | `unless-stopped` | Redis cần chạy liên tục, nhưng người vận hành có thể tạm dừng để bảo trì |
-| `app` | `unless-stopped` | API chạy liên tục, được Engine restart sau process crash |
-| `retry_worker` | `on-failure:2` | Minh họa giới hạn retry khi job cố ý exit code 23 |
-| `always_probe` | `always` | Dùng làm đối chứng khi học manual stop và daemon reboot |
-| `unless_probe` | `unless-stopped` | Dùng làm đối chứng trạng thái đã bị stop thủ công |
+| `cache` | `unless-stopped` | Redis must run continuously, yet operators may pause it for maintenance |
+| `app` | `unless-stopped` | API runs continuously, restarted by Engine after process crashes |
+| `retry_worker` | `on-failure:2` | Demonstrates retry limit when a job intentionally exits with code 23 |
+| `always_probe` | `always` | Control sample when studying manual stop and daemon reboot |
+| `unless_probe` | `unless-stopped` | Control sample for preserving manual-stop state |
 
-**Tại sao không chạy probes theo mặc định?** Hai service thử policy có profile `policy`; `retry_worker` ở profile `fault`. `docker compose up -d` thông thường chỉ chạy app và cache, tránh tạo worker lỗi không cần.
+**Why not run the probes by default?** The two policy test services belong to profile `policy`, and `retry_worker` belongs to profile `fault`. Plain `docker compose up -d` starts only `app` and `cache`, avoiding unnecessary failing workers.
 
-**Tại sao không khai báo `container_name`?** Để Compose quản lý namespace theo project và không gây trùng tên cố định trên Engine dùng chung.
+**Why omit `container_name`?** So Compose namespaces by project and avoids fixed-name collisions on a shared Engine.
 
-**Tại sao chỉ có cổng `127.0.0.1:18541`?** API demo có endpoint crash, không được công khai ra các interface host khác. Redis chỉ có network Compose nội bộ, không publish cổng 6379 ra host.
+**Why only port `127.0.0.1:18541`?** The demo API contains a crash endpoint and must not be exposed on other host interfaces. Redis sits only on the internal Compose network without publishing port 6379 to the host.
 
-**Tại sao cần named volume?** Redis AOF có thể ghi vào `/data`. Named volume `redis_data` giúp dữ liệu còn qua recreate và `down` thường; nó không tự là backup.
+**Why use a named volume?** Redis AOF writes to `/data`. Named volume `redis_data` preserves data across recreates and normal `down`; it is not a backup itself.
 
-### 8.4. Validate model trước khi khởi động
+### 8.4. Validate the Model Before Starting
 
-Từ đúng thư mục lab:
+From the lab directory:
 
 ~~~bash
 docker compose version
@@ -682,20 +682,20 @@ docker compose config --profiles
 docker compose config
 ~~~
 
-Xác nhận:
+Verify:
 
-- `app` và `cache` là core services.
-- `fault` và `policy` là profiles tùy chọn.
-- `app`, `cache` có `restart: unless-stopped`.
-- `retry_worker` có `restart: on-failure:2`.
-- `always_probe`, `unless_probe` có policy khác nhau.
-- `redis_data` được gắn đúng `/data`.
-- Chỉ `app` publish một port loopback, không có cổng Redis trên host.
-- `depends_on.condition: service_healthy` giúp Compose chờ cache ready trong quá trình `up`.
+- `app` and `cache` are core services.
+- `fault` and `policy` are optional profiles.
+- `app` and `cache` have `restart: unless-stopped`.
+- `retry_worker` has `restart: on-failure:2`.
+- `always_probe` and `unless_probe` have different policies.
+- `redis_data` mounts properly at `/data`.
+- Only `app` publishes a loopback port, with no Redis port on the host.
+- `depends_on.condition: service_healthy` makes Compose wait for cache readiness during `up`.
 
-`config --quiet` chỉ kiểm tra model. Nó không chứng minh image pull thành công, volume còn dung lượng, process giữ PID 1 hay healthcheck chạy được.
+`config --quiet` only validates the model. It does not prove image pulls succeed, volumes have disk space, processes hold PID 1, or healthchecks run cleanly.
 
-### 8.5. Chạy app và cache; kiểm tra readiness
+### 8.5. Run App and Cache; Verify Readiness
 
 ~~~bash
 docker compose up -d
@@ -703,7 +703,7 @@ docker compose ps --all
 docker compose logs --timestamps --tail=40 app cache
 ~~~
 
-Trên Docker host:
+On the Docker host:
 
 ~~~bash
 curl -i http://127.0.0.1:18541/healthz
@@ -711,36 +711,36 @@ curl -i http://127.0.0.1:18541/readyz
 curl -i http://127.0.0.1:18541/
 ~~~
 
-Khi cache healthy, kỳ vọng HTTP 200 với `alive`, `ready` và body có `environment=single-host-lab`.
+Once cache is healthy, expect HTTP 200 with `alive`, `ready`, and a body containing `environment=single-host-lab`.
 
-Nếu `curl` từ laptop không tới được nhưng `ps` cho thấy app healthy, xác định Docker context: `127.0.0.1` trong published port là **loopback Docker host**, không nhất thiết là máy chạy CLI nếu Engine remote.
+If `curl` from your laptop fails while `ps` shows app healthy, check the Docker context: `127.0.0.1` in a published port is the **Docker host's loopback**, not necessarily the CLI machine if the Engine is remote.
 
-### 8.6. Ghi dữ liệu Redis để kiểm tra persistence
+### 8.6. Write Redis Data to Test Persistence
 
 ~~~bash
 docker compose exec cache redis-cli SET lesson:restart persisted
 docker compose exec cache redis-cli GET lesson:restart
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 OK
 persisted
 ~~~
 
-Redis trong lab bật AOF và có named volume; nhưng không suy một lệnh SET thành công đã bảo đảm **fsync ngay lập tức** dưới mọi kiểu power-loss. Ta sẽ kiểm tra chủ yếu qua **dừng sạch và start lại**, không cắt điện host.
+Redis in the lab enables AOF and uses a named volume; however, do not assume a succeeding SET guarantees **immediate fsync** across all power-loss scenarios. We will verify primarily via **clean stops and restarts**, without cutting host power.
 
-Để xác định named volume vật lý:
+To locate the physical named volume:
 
 ~~~bash
 docker compose config --volumes
 docker volume ls --filter "label=com.docker.compose.project=single-host-restart-lab"
 ~~~
 
-Tên physical volume thường được prefix theo project, ví dụ `single-host-restart-lab_redis_data`, nhưng nên lấy tên thực tế từ Docker thay vì tự suy trong hệ thống khác.
+Physical volume names are usually prefixed by the project, such as `single-host-restart-lab_redis_data`, though you should retrieve the real name from Docker rather than guessing in other setups.
 
-### 8.7. Mở stream sự kiện trước khi gây lỗi
+### 8.7. Open the Event Stream Before Triggering Failures
 
 **Terminal A**:
 
@@ -748,21 +748,21 @@ Tên physical volume thường được prefix theo project, ví dụ `single-ho
 docker compose events --json
 ~~~
 
-**Terminal B** dùng để thử các bước tiếp theo.
+**Terminal B** is used for the next test steps.
 
-Các sự kiện hữu ích gồm `die`, `start`, `restart`, `stop`, `health_status`, `destroy`. `docker compose events --json` in JSON object theo dòng, không phải một mảng JSON lớn.
+Useful events include `die`, `start`, `restart`, `stop`, `health_status`, and `destroy`. `docker compose events --json` emits one JSON object per line, not a single large JSON array.
 
-Nếu không mở được hai terminal, có thể xem các event gần đây khi Engine còn giữ:
+If you cannot open two terminals, view recent events still retained by the Engine:
 
 ~~~bash
 docker compose events --since 10m --json
 ~~~
 
-Nhưng Docker events **không phải hệ thống audit bền vững**; không bảo đảm mọi sự kiện cũ còn trong Engine. Với production, cần collector/metrics/log retention riêng.
+Note that Docker events are **not a durable audit system**; there is no guarantee all older events stay in the Engine. Production needs dedicated collectors, metrics, and log retention.
 
-### 8.8. Ghi lại ID và restart count trước khi crash
+### 8.8. Record Container ID and Restart Count Before Crashing
 
-Trên POSIX shell:
+In a POSIX shell:
 
 ~~~bash
 CID="$(docker compose ps -q app)"
@@ -770,19 +770,19 @@ printf 'container-id=%s\n' "$CID"
 docker inspect --format 'id={{.Id}} status={{.State.Status}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$CID"
 ~~~
 
-Kiểm tra policy Engine nhận:
+Check the policy recorded by the Engine:
 
 ~~~bash
 docker inspect --format '{{json .HostConfig.RestartPolicy}}' "$CID"
 ~~~
 
-Kết quả kỳ vọng có `Name: unless-stopped`.
+Expected output includes `Name: unless-stopped`.
 
-**Phân biệt:** `docker compose config` cho biết ý định trong file, còn `docker inspect .HostConfig.RestartPolicy` cho thấy policy được Docker Engine lưu ở container thực. Container được tạo từ config cũ có thể khác file mới chỉnh mà chưa `up` lại.
+**Distinction:** `docker compose config` shows the intent in the file, whereas `docker inspect .HostConfig.RestartPolicy` shows the policy stored by the Docker Engine on the actual container. A container created from an older config can differ from a newly edited file until `up` runs again.
 
-### 8.9. Làm API **tự crash** và xem Engine tự restart
+### 8.9. Crash the API Intentionally and Observe Engine Auto-Restart
 
-Đảm bảo API đã chạy ổn định; nếu vừa khởi động, có thể kiểm tra `ps` và endpoint trước khi thử.
+Ensure the API has been running stably; if just started, inspect `ps` and endpoints before testing.
 
 ~~~bash
 curl -i --max-time 5 \
@@ -791,9 +791,9 @@ curl -i --max-time 5 \
   http://127.0.0.1:18541/lab/crash
 ~~~
 
-`curl` có thể trả lỗi như **Empty reply from server** vì `os._exit(23)` kết thúc process trước khi phản hồi HTTP. Đây là tình huống **cố ý** trong lab.
+`curl` may return an error like **Empty reply from server** because `os._exit(23)` terminates the process before sending an HTTP response. This is **intentional** in the lab.
 
-Quan sát:
+Observe:
 
 ~~~bash
 docker compose ps --all
@@ -801,28 +801,28 @@ docker compose logs --timestamps --tail=50 app
 docker inspect --format 'id={{.Id}} status={{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$CID"
 ~~~
 
-Kỳ vọng sau khi Engine áp policy:
+Expected after the Engine applies the policy:
 
-- Container ID `CID` **không đổi**, vì process restart trong cùng container object.
-- Có log `app: intentional process exit 23`, sau đó có thể thấy `app: started pid=...` lần nữa.
-- `RestartCount` có thể tăng; `StartedAt` cập nhật.
-- Event timeline cho thấy process `die` và `start`/`restart` phù hợp.
-- `/healthz` và `/readyz` trở lại HTTP 200 khi Python và Redis sẵn sàng.
+- Container ID `CID` **does not change**, because the process restarts inside the same container object.
+- Logs show `app: intentional process exit 23`, followed by `app: started pid=...` again.
+- `RestartCount` increments; `StartedAt` updates.
+- The event timeline shows process `die` and `start`/`restart` events.
+- `/healthz` and `/readyz` return to HTTP 200 once Python and Redis are ready.
 
-**Không đoán exit code hiện tại sẽ luôn là 23** sau khi app đã restart: `.State.ExitCode` trong inspect là snapshot trạng thái gần nhất và có thể thay đổi theo vòng đời. Hãy dùng event/log để xác nhận lần exit 23.
+**Do not assume the current exit code will stay 23** after the app restarts: `.State.ExitCode` in inspect is a snapshot of the most recent state and updates across lifecycle transitions. Use events/logs to confirm the exit 23 event.
 
-Nếu API không tự trở lại, kiểm tra policy thực tế, Engine logs, container có chạy đủ lâu và có cấu hình khác đang can thiệp không. Không bật `privileged` để khắc phục restart policy.
+If the API does not recover automatically, inspect the actual policy, Engine logs, whether the container ran long enough, and whether another config interferes. Never enable `privileged` to fix restart policies.
 
-### 8.10. Unhealthy khác process crash
+### 8.10. Unhealthy Differs from a Process Crash
 
-Tạo một file cờ **chỉ trong container app của lab**:
+Create a flag file **only inside the lab's app container**:
 
 ~~~bash
 docker compose exec app sh -c 'touch /tmp/lab-unhealthy'
 docker compose ps --all
 ~~~
 
-Sau vài chu kỳ `interval: 5s`, `retries: 2`, kiểm tra:
+After a few `interval: 5s`, `retries: 2` cycles, inspect:
 
 ~~~bash
 docker compose ps --all
@@ -831,14 +831,14 @@ docker compose logs --timestamps --tail=20 app
 curl -i http://127.0.0.1:18541/healthz
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- `app` vẫn **running**.
-- Health có thể chuyển thành **unhealthy**.
-- `/healthz` trả HTTP 503.
-- `RestartCount` **không tự tăng chỉ vì healthcheck unhealthy**.
+- `app` remains **running**.
+- Health transitions to **unhealthy**.
+- `/healthz` returns HTTP 503.
+- `RestartCount` **does not automatically increment just because the healthcheck is unhealthy**.
 
-Sửa cờ và chờ probe kế tiếp:
+Clear the flag and wait for the next probe:
 
 ~~~bash
 docker compose exec app sh -c 'rm /tmp/lab-unhealthy'
@@ -846,28 +846,28 @@ curl -i http://127.0.0.1:18541/healthz
 docker compose ps --all
 ~~~
 
-Sau khi probe thành công, health có thể quay lại `healthy` mà không cần restart/recreate.
+Once the probe passes, health returns to `healthy` without needing a restart or recreate.
 
-**Bài học:** Nếu mong muốn một hệ thống liên tục thay thế các instances unhealthy, phải thiết kế giám sát/controller tương ứng hoặc sử dụng orchestration phù hợp. Restart policy thông thường dựa trên **process exit**, không phải health state.
+**Takeaway:** If you want a system to continuously replace unhealthy instances, design matching monitoring/controllers or use an appropriate orchestrator. Standard restart policies trigger on **process exit**, not health state.
 
-### 8.11. Dừng API thủ công và xác minh `unless-stopped`
+### 8.11. Manually Stop the API and Verify `unless-stopped`
 
 ~~~bash
 docker compose stop app
 docker compose ps --all
 ~~~
 
-Kỳ vọng service `app` ở trạng thái `exited`; sau đó nó **không tự restart ngay**, dù cấu hình `restart: unless-stopped`.
+Expect service `app` to enter `exited` state; it **does not immediately auto-restart**, despite `restart: unless-stopped`.
 
-Trên event/log, có thể thấy `SIGTERM`, log `app: gracefully stopped`, exit code 0.
+In events/logs, you can observe `SIGTERM`, log `app: gracefully stopped`, and exit code 0.
 
-Một số điểm cần tránh nhầm:
+Key misunderstandings to avoid:
 
-- `docker compose stop` là một **manual stop**, không phải process crash.
-- `restart: unless-stopped` có chủ đích tôn trọng thao tác bảo trì và giữ trạng thái stopped qua daemon restart.
-- Nếu người vận hành cần API trở lại, phải dùng `docker compose start app` hoặc thao tác `up` được phê duyệt, không chờ một watchdog giả định.
+- `docker compose stop` is a **manual stop**, not a process crash.
+- `restart: unless-stopped` intentionally respects maintenance stops and preserves the stopped state across daemon restarts.
+- When the operator needs the API back, they must run `docker compose start app` or an approved `up`, rather than waiting for an imaginary watchdog.
 
-Khởi động lại:
+Start it back up:
 
 ~~~bash
 docker compose start app
@@ -875,11 +875,11 @@ docker compose ps --all
 curl -i http://127.0.0.1:18541/readyz
 ~~~
 
-`start` không tạo container mới nếu container object vẫn còn. Named volumes/Redis vẫn được giữ.
+`start` does not create a new container if the container object still exists. Named volumes/Redis remain intact.
 
-### 8.12. Thử Redis ngừng rồi quay lại
+### 8.12. Test Stopping and Restoring Redis
 
-Dừng riêng dependency:
+Stop only the dependency:
 
 ~~~bash
 docker compose stop cache
@@ -888,14 +888,14 @@ curl -i http://127.0.0.1:18541/healthz
 curl -i http://127.0.0.1:18541/readyz
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- API vẫn chạy và `/healthz` 200.
-- `/readyz` 503 vì không kết nối Redis.
-- Chính sách restart không tự khởi động lại cache do **manual stop**.
-- API không nhất thiết restart; nó phải xử lý dependency unavailable.
+- API stays running and `/healthz` returns 200.
+- `/readyz` returns 503 because Redis is unreachable.
+- The restart policy does not auto-start cache due to the **manual stop**.
+- The API does not necessarily restart; it must handle an unavailable dependency.
 
-Khởi động lại cache:
+Start cache again:
 
 ~~~bash
 docker compose start cache
@@ -904,13 +904,13 @@ curl -i http://127.0.0.1:18541/readyz
 docker compose exec cache redis-cli GET lesson:restart
 ~~~
 
-Khi Redis sẵn sàng, `/readyz` có thể về 200, và key `lesson:restart` kỳ vọng vẫn là `persisted` sau dừng sạch/AOF.
+Once Redis is ready, `/readyz` returns to 200, and key `lesson:restart` should still be `persisted` across the clean stop/AOF.
 
-Nếu request quá sớm trả 503, kiểm tra `docker compose ps` và healthcheck rồi thử lại. **Không xóa Redis volume** chỉ để làm endpoint hoạt động.
+If an immediate request returns 503, inspect `docker compose ps` and healthchecks, then retry. **Never delete the Redis volume** just to make the endpoint pass.
 
-### 8.13. Quan sát `on-failure:2` trên worker tùy chọn
+### 8.13. Observe `on-failure:2` on the Optional Worker
 
-Bật profile `fault` và chạy riêng worker:
+Enable the `fault` profile and start only the worker:
 
 ~~~bash
 docker compose --profile fault up -d retry_worker
@@ -918,107 +918,107 @@ docker compose --profile fault ps --all
 docker compose --profile fault logs --timestamps --tail=30 retry_worker
 ~~~
 
-Worker chạy khoảng 11 giây trước khi thoát 23. Docker Engine có thể restart theo `on-failure:2`. Tiếp tục quan sát event/log trong lúc worker chuyển trạng thái:
+The worker runs for about 11 seconds before exiting 23. The Docker Engine can restart it per `on-failure:2`. Continue observing events/logs as the worker transitions states:
 
 ~~~bash
 docker compose --profile fault logs --timestamps --tail=100 retry_worker
 docker compose --profile fault ps --all
 ~~~
 
-Với shell POSIX:
+In a POSIX shell:
 
 ~~~bash
 WORKER_CID="$(docker compose --profile fault ps --all -q retry_worker)"
 docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$WORKER_CID"
 ~~~
 
-Một worker retry xong có thể ở `exited` với code 23 khi đã hết budget retry. Nếu vẫn đang `restarting` hoặc `running`, xem thời gian và log; không kết luận nó “không giới hạn” khi chưa đủ thời gian chạy.
+Once retries finish, the worker settles in `exited` with code 23 after exhausting its retry budget. If it still shows `restarting` or `running`, check elapsed time and logs; do not conclude it retries "infinitely" before sufficient time passes.
 
-**Quan trọng:** Mặc dù `on-failure:2` giới hạn retry, nó **không biến một job có side effect thành idempotent**. Trong production, retry worker phải có cơ chế xác nhận job, deduplication và transactional boundary phù hợp.
+**Important:** Even though `on-failure:2` caps retries, it **does not make a side-effecting job idempotent**. In production, retryable workers require job acknowledgments, deduplication, and proper transactional boundaries.
 
-### 8.14. Hai policy probes cho tình huống host/daemon restart
+### 8.14. Two Policy Probes for Host/Daemon Restart Scenarios
 
-**Không reboot máy hoặc restart Docker daemon trong lab thông thường.** Nếu bạn có **host sandbox riêng**, đã được phép thực hiện kiểm thử reboot có kiểm soát, có thể dùng hai service không lưu dữ liệu:
+**Do not reboot your machine or restart the Docker daemon during the regular lab.** If you have a **dedicated sandbox host** authorized for controlled reboot testing, you can use two stateless services:
 
 ~~~bash
 docker compose --profile policy up -d always_probe unless_probe
 docker compose --profile policy ps --all
 ~~~
 
-Chủ động dừng cả hai:
+Intentionally stop both:
 
 ~~~bash
 docker compose --profile policy stop always_probe unless_probe
 docker compose --profile policy ps --all
 ~~~
 
-Hai container vẫn tồn tại nhưng có manual stop history:
+Both containers still exist with manual-stop history:
 
-- `always_probe` dùng policy `always`.
-- `unless_probe` dùng policy `unless-stopped`.
+- `always_probe` uses policy `always`.
+- `unless_probe` uses policy `unless-stopped`.
 
-**Bài kiểm tra tùy chọn chỉ với host disposable được phê duyệt:** Sau khi thu thập trạng thái, người quản trị thực hiện một **Docker daemon restart hoặc host reboot theo quy trình của môi trường lab**, không cần làm như một phần của lệnh bài học. Khi Docker Engine trở lại, xem:
+**Optional test solely on an approved disposable host:** After capturing state, an administrator performs a **Docker daemon restart or host reboot per lab environment procedure** (not required as part of the lesson commands). When Docker Engine returns, inspect:
 
 ~~~bash
 docker compose --profile policy ps --all
 docker compose --profile policy logs --timestamps --tail=20 always_probe unless_probe
 ~~~
 
-Theo semantics Engine thông thường, `always_probe` có thể tự start trở lại sau daemon restart, còn `unless_probe` giữ stopped do bị dừng thủ công. Kết quả phụ thuộc khả năng Engine được khởi động lại, live-restore/platform và cách restart/host reboot được thực hiện. **Phải ghi nhận quan sát thật**, không dựa vào mô tả để kết luận khi không có phép thử.
+Under standard Engine semantics, `always_probe` can auto-start after a daemon restart, while `unless_probe` remains stopped due to manual stop. Actual outcomes depend on daemon auto-start, live-restore/platform, and how the restart/reboot was performed. **Record actual observations** rather than citing descriptions if you did not run the test.
 
-Nếu không có host sandbox hoặc quyền thay đổi daemon, **bỏ qua hoàn toàn việc restart daemon**. Vẫn có thể học quy tắc bằng bảng chính sách và kiểm tra HostConfig.
+If you lack a sandbox host or permission to bounce the daemon, **skip daemon restarts completely**. You can still learn the rules from the policy table and HostConfig inspection.
 
-Khôi phục hai probe theo ý định:
+Bring the probe back as intended:
 
 ~~~bash
 docker compose --profile policy start unless_probe
 docker compose --profile policy ps --all
 ~~~
 
-Nếu muốn dừng các probe, dùng `docker compose --profile policy stop ...`, hoặc `down` khi đã hoàn tất việc quan sát. Không dùng `down --volumes` để thử khác biệt policy.
+To stop the probes, run `docker compose --profile policy stop ...`, or `down` once observation is complete. Do not use `down --volumes` just to test policy differences.
 
-### 8.15. Cleanup đúng phạm vi, giữ dữ liệu theo yêu cầu
+### 8.15. Properly Scoped Cleanup, Preserving Data as Required
 
-Khi không còn cần xem restart policy:
+When finished studying restart policies:
 
 ~~~bash
 docker compose --profile fault --profile policy down
 ~~~
 
-Dùng cả hai profiles để Compose có đủ phạm vi xử lý các service tùy chọn đã tạo. Named volume `redis_data` được giữ mặc định.
+Include both profiles so Compose covers the optional services created. Named volume `redis_data` is preserved by default.
 
-Nếu chỉ muốn dừng các service và giữ container objects/policies:
+If you only want to stop services while retaining container objects and policies:
 
 ~~~bash
 docker compose --profile fault --profile policy stop
 ~~~
 
-**Không thực hiện cả hai lệnh liền nhau theo thói quen**; chọn một theo mục đích:
+**Do not run both commands back-to-back out of habit**; pick the one matching your goal:
 
-- `stop` giữ containers; thuận tiện kiểm tra manual stop policy sau đó.
-- `down` gỡ containers/network; phù hợp khi kết thúc lab, nhưng Engine không còn container để auto restart.
-- Chỉ khi xác nhận Redis data trong lab được phép hủy, mới cân nhắc `down --volumes`; không dùng trên database hoặc dữ liệu thật.
+- `stop` retains containers, useful for testing manual-stop policies afterward.
+- `down` removes containers/networks; appropriate when wrapping up the lab, though the Engine then has no containers left to auto-restart.
+- Only when confirmed that lab Redis data may be discarded should you consider `down --volumes`; never use on real databases or data.
 
-## 9. Checklist khôi phục sau **host reboot** — không yêu cầu reboot để học
+## 9. Post-**Host Reboot** Recovery Checklist — No Reboot Required to Learn
 
-Nếu bạn quản trị một host single-node thật, chuẩn bị checklist trước khi reboot, rồi thực thi theo change window.
+If you manage a real single-node host, prepare a checklist before rebooting, then execute it within a change window.
 
-### 9.1. Trước reboot (pre-flight)
+### 9.1. Pre-Reboot (Pre-Flight)
 
-1. **Phạm vi và thời gian:** xác nhận host, Docker context, maintenance window và các hệ thống bị ảnh hưởng.
-2. **Backup:** kiểm tra database backup, file uploads, named volumes, RPO/RTO và khả năng restore; không coi một lần `down` là backup.
-3. **Container ownership:** `docker compose ls --all`, `ps --all`; biết project nào cần chạy lại.
-4. **Restart policies:** đọc `docker inspect .HostConfig.RestartPolicy` cho từng service quan trọng.
-5. **Manual-stop state:** service nào đã cố ý bị dừng? `unless-stopped` không nên tự hồi sinh.
-6. **Docker daemon boot:** xác nhận service manager/desktop có đưa Engine trở lại.
-7. **Storage mounts:** volume driver, disk mount, NFS/object storage gateway, quyền file và secret source có sẵn sau reboot.
-8. **Images/artifacts:** image digest đã có sẵn; host có khả năng pull nếu boot orchestration yêu cầu?
-9. **Environment/config:** ghi version Compose model, file `-f`, profiles và `--env-file` cần thiết.
-10. **Health/readiness:** chuẩn bị smoke tests cho API, DB, Redis, worker và gateway.
-11. **Traffic coordination:** tránh gửi request ghi dữ liệu khi DB chưa hoàn tất recovery.
-12. **Runbook rollback/restore:** ai chịu trách nhiệm nếu host không trở lại, disk lỗi hoặc schema không tương thích.
+1. **Scope and timing:** confirm host, Docker context, maintenance window, and affected systems.
+2. **Backups:** verify database backups, uploaded files, named volumes, RPO/RTO, and restore capability; never treat `down` as a backup.
+3. **Container ownership:** `docker compose ls --all`, `ps --all`; know which projects must come back up.
+4. **Restart policies:** inspect `docker inspect .HostConfig.RestartPolicy` for each critical service.
+5. **Manual-stop state:** which services were intentionally stopped? `unless-stopped` should not unexpectedly revive them.
+6. **Docker daemon boot:** confirm service manager/desktop brings the Engine back up.
+7. **Storage mounts:** confirm volume drivers, disk mounts, NFS/object storage gateways, file permissions, and secret sources are available post-reboot.
+8. **Images/artifacts:** confirm image digests are present locally, or whether the host can pull if boot orchestration requires it.
+9. **Environment/config:** record Compose model version, `-f` files, profiles, and required `--env-file`.
+10. **Health/readiness:** prepare smoke tests for API, DB, Redis, workers, and gateway.
+11. **Traffic coordination:** avoid accepting write requests before the DB finishes recovery.
+12. **Rollback/restore runbook:** designate who owns recovery if the host fails to return, disk fails, or schemas mismatch.
 
-Các lệnh chỉ đọc hữu ích:
+Useful read-only commands:
 
 ~~~bash
 docker context show
@@ -1029,36 +1029,36 @@ docker compose config --services
 docker compose config --volumes
 ~~~
 
-Với container ID cụ thể:
+For a specific container ID:
 
 ~~~bash
 docker inspect --format '{{json .HostConfig.RestartPolicy}}' <CONTAINER_ID>
 docker inspect --format 'status={{.State.Status}} restarts={{.RestartCount}}' <CONTAINER_ID>
 ~~~
 
-Không in toàn bộ `docker inspect` hoặc `docker compose config` vào ticket/log công khai nếu environment/secret/path nhạy cảm.
+Do not paste full `docker inspect` or `docker compose config` outputs into public tickets/logs if they contain sensitive environment variables, secrets, or paths.
 
-### 9.2. Sau reboot (post-flight)
+### 9.2. Post-Reboot (Post-Flight)
 
-1. **Docker daemon đã chạy chưa?** Nếu chưa, xử lý service manager, disk/mount và daemon logs trước.
-2. **Container nào thật sự running?** Phân biệt `exited`, `restarting`, `created`, `healthy`, `unhealthy`.
-3. **Policy có đúng kỳ vọng?** `always`/`unless-stopped` và manual-stop history.
-4. **Network và ports có sẵn?** DNS, bridge networks, gateway, host port conflicts.
-5. **Database/storage phục hồi chưa?** WAL replay, file ownership, volume driver và disk quota.
-6. **Secrets và config đúng target chưa?** File source, quyền đọc, phiên bản secret/credential server.
-7. **API ready chưa?** Thử health, readiness và nghiệp vụ tối thiểu, không chỉ `running`.
-8. **Worker/job queue có mất/nhân bản tác vụ không?** Idempotency, checkpoint, retry backlog.
-9. **Logging/monitoring hoạt động chưa?** Không có dữ liệu giám sát thường là một vấn đề độc lập.
-10. **Ghi nhận thời gian phục hồi và những bước thủ công** để cải thiện runbook.
+1. **Is the Docker daemon running?** If not, troubleshoot the service manager, disks/mounts, and daemon logs first.
+2. **Which containers are actually running?** Distinguish `exited`, `restarting`, `created`, `healthy`, and `unhealthy`.
+3. **Did policies behave as expected?** `always`/`unless-stopped` and manual-stop history.
+4. **Are networks and ports available?** DNS, bridge networks, gateway, host port conflicts.
+5. **Have database/storage recovered?** WAL replay, file ownership, volume drivers, and disk quotas.
+6. **Are secrets and configs targeting the right inputs?** File sources, read permissions, secret/server credential versions.
+7. **Is the API ready?** Test health, readiness, and minimal business flows—not just `running`.
+8. **Did workers/job queues drop or duplicate tasks?** Idempotency, checkpoints, retry backlogs.
+9. **Are logging/monitoring working?** Missing telemetry is itself a separate operational gap.
+10. **Record recovery duration and manual steps** to improve the runbook.
 
-Trên Linux systemd:
+On systemd Linux:
 
 ~~~bash
 systemctl is-active docker
 journalctl -u docker --since "15 minutes ago" --no-pager
 ~~~
 
-Trong thư mục project:
+Inside the project directory:
 
 ~~~bash
 docker compose ps --all
@@ -1066,333 +1066,333 @@ docker compose logs --timestamps --since 15m --tail=100
 docker compose top
 ~~~
 
-Nếu host vừa reboot và không dùng boot orchestration tạo mới containers đã bị `down`, bạn có thể cần chạy **`docker compose up -d` bằng đúng Compose model và project name** sau khi xác minh quyền/secret/volume; đó là hành động deploy, không phải bước mặc định nên chạy mù.
+If the host just rebooted and lacks boot orchestration to recreate containers previously removed with `down`, you may need to run **`docker compose up -d` with the exact Compose model and project name** after verifying permissions/secrets/volumes; treat that as an intentional deployment action, not a blind default step.
 
-**Điểm cần ghi chú:** Docker Desktop/host không dùng systemd phải có cách kiểm tra daemon startup tương đương. Không tự dùng `sudo systemctl restart docker` trên production chỉ để “xem policy có hiệu lực”.
+**Note:** Non-systemd hosts or Docker Desktop must have equivalent daemon startup verification. Never run `sudo systemctl restart docker` in production just to "see if policies work."
 
-## 10. Thiết kế xử lý restart loop có kiểm soát
+## 10. Handling Restart Loops in a Controlled Way
 
-Một restart policy có thể vô tình che lỗi. Ví dụ:
+A restart policy can inadvertently mask errors. Example:
 
 ~~~text
-API start
-  -> đọc secret sai
-  -> exit 1
-  -> Engine restart
-  -> đọc secret sai
-  -> exit 1
+API starts
+  -> reads wrong secret
+  -> exits 1
+  -> Engine restarts
+  -> reads wrong secret
+  -> exits 1
   -> ...
 ~~~
 
-Các bước phản ứng tốt:
+Proper response steps:
 
-1. **Xem log và exit reason** trước khi tăng số lần retry.
-2. **Xác minh secret/config có tồn tại** trong container, nhưng không in giá trị thật.
-3. **Xác minh dependency**: DNS, port, DB credentials, schema, migrations.
-4. **Xác minh tài nguyên**: CPU/RAM/pids/disk; không suy exit code 137 chắc chắn do OOM.
-5. **Phân loại lỗi tạm thời và lỗi cố định**. DB chậm có thể retry; malformed config cần fail-fast và alert.
-6. **Đặt backoff tại tầng ứng dụng** cho kết nối transient, đừng quay vòng process dồn dập.
-7. **Cảnh báo nếu restart count tăng bất thường** hoặc health không đạt sau ngưỡng.
-8. **Không tự restart worker có side effects không idempotent** mà không có cơ chế tránh duplicate.
-9. **Đặt chính sách retention logs** để vòng restart không lấp đầy ổ đĩa.
-10. **Ghi nguyên nhân sửa lỗi** và kiểm chứng sau rollout, không chỉ chấp nhận container chuyển thành running.
+1. **Inspect logs and exit reasons** before increasing retry limits.
+2. **Verify secrets/configs exist** inside the container, without printing actual values.
+3. **Verify dependencies:** DNS, ports, DB credentials, schema, migrations.
+4. **Verify resources:** CPU/RAM/pids/disk; do not assume exit code 137 is definitely OOM.
+5. **Separate transient errors from permanent errors.** Slow DB startup can be retried; malformed config should fail fast and alert.
+6. **Add backoff at the application layer** for transient connections rather than spinning the whole process tightly.
+7. **Alert if restart counts climb abnormally** or health fails past a threshold.
+8. **Never auto-restart non-idempotent side-effecting workers** without deduplication safeguards.
+9. **Set log retention policies** so a restart loop does not fill the disk.
+10. **Document the root cause fix** and verify post-rollout rather than stopping as soon as the container flips to running.
 
-### Exit 137 và OOMKilled
+### Exit 137 and OOMKilled
 
-Lệnh:
+Command:
 
 ~~~bash
 docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' <CONTAINER_ID>
 ~~~
 
-- `exit=137` có thể liên quan đến `SIGKILL`, kể cả khi người vận hành gửi signal hoặc stop timeout dẫn tới kill.
-- `OOMKilled=true` là bằng chứng mạnh hơn cho OOM kill được Docker ghi nhận.
-- Cần ghép thêm `docker events`, cgroup/host metrics, `docker stats` và logs.
-- Không cắt điện/ép OOM host dùng chung để làm lab.
+- `exit=137` can relate to `SIGKILL`, including operator-sent signals or stop-timeout kills.
+- `OOMKilled=true` is stronger evidence of a Docker-recorded OOM kill.
+- Correlate with `docker events`, cgroup/host metrics, `docker stats`, and logs.
+- Never cut power or force OOM on a shared host as a lab exercise.
 
-### Tại sao không đặt `restart: always` cho mọi job?
+### Why Not Put `restart: always` on Every Job?
 
-Một service chạy migration có thể thành công rồi exit 0. Nếu đặt `always`, Docker có thể tiếp tục khởi động lại tiến trình, gây lặp job hoặc side effects. Mỗi service phải được phân loại:
+A migration service can succeed and exit 0. If set to `always`, Docker can keep restarting the process, re-running jobs or causing side effects. Classify each service individually:
 
-| Service | Policy gợi ý | Điều kiện |
+| Service | Suggested Policy | Conditions |
 | --- | --- | --- |
-| HTTP API/worker daemon | `unless-stopped` hoặc `always` | Có retry, graceful shutdown, health và log |
-| PostgreSQL/Redis single instance | `unless-stopped` thường phù hợp | Storage bền vững, readiness, backup và recovery |
-| Job migration/seed one-off | `"no"` hoặc retry có kiểm soát | Version tracking, idempotency và cơ chế orchestration |
-| Job queue worker xử lý từng tác vụ | Tùy thiết kế; daemon policy và job retry tách biệt | Tránh duplicate, ack/visibility timeout |
-| Debug tool/profile tạm | `"no"` | Không tự khởi động sau host reboot |
-| Infrastructure agent quan trọng | `always` hoặc `unless-stopped` theo bảo trì | Chính sách owner và giám sát rõ ràng |
+| HTTP API / worker daemon | `unless-stopped` or `always` | Retries, graceful shutdown, health, and logs |
+| Single-instance PostgreSQL/Redis | `unless-stopped` usually fits | Persistent storage, readiness, backup, and recovery |
+| One-off migration/seed job | `"no"` or controlled retry | Version tracking, idempotency, and orchestration |
+| Per-task queue worker | Depends on design; separate daemon policy from job retry | Avoid duplicates, ack/visibility timeouts |
+| Temporary debug tool/profile | `"no"` | Do not auto-start after host reboot |
+| Critical infrastructure agent | `always` or `unless-stopped` per maintenance | Clear owner policy and monitoring |
 
-**Đây là gợi ý chứ không phải luật chung.** Ví dụ một database được quản lý bởi operator chuyên biệt có thể yêu cầu không để Docker Engine restart độc lập; khi ấy theo lifecycle của nền tảng đó.
+**These are guidelines, not universal rules.** For example, a database managed by a specialized operator may require Docker Engine not to restart it independently; follow that platform's lifecycle instead.
 
-## 11. Tính sẵn sàng, RPO/RTO và giới hạn một host
+## 11. Availability, RPO/RTO, and Single-Host Limits
 
-Restart policy cải thiện thời gian hồi phục khi **container/process** lỗi nhưng **không** tạo redundancy cho host.
+Restart policies improve recovery times for **container/process** errors, yet **do not** create host redundancy.
 
-| Rủi ro | `restart:` giúp tới đâu? | Biện pháp bổ sung |
+| Risk | How Much Does `restart:` Help? | Additional Measures |
 | --- | --- | --- |
-| API process crash | Có thể khởi động lại | Retry, request idempotency, monitoring |
-| Redis process crash | Có thể khởi động lại | AOF/RDB, backup, recovery verification |
-| PostgreSQL process crash | Có thể khởi động lại | WAL/data integrity, backup, replication nếu cần |
-| Healthcheck unhealthy nhưng process sống | Thường không tự restart | App recovery, alert/controller ngoài |
-| Docker daemon tạm ngừng | Policy có thể áp dụng khi daemon trở lại | Auto-start daemon, vận hành host |
-| Host reboot | Container có thể trở lại | Boot readiness, mounted storage, secret availability |
-| Mất disk/volume local | **Không** khôi phục data | Backup ngoài host, snapshots/restore |
-| Host mất hoàn toàn | **Không** tự failover | Host khác, HA/DR, external DB/storage |
-| Region/network outage | Không giải quyết | HA đa vùng/phương án networking |
-| Secret bị thu hồi hoặc hết hạn | Restart có thể lặp lỗi auth | Rotation workflow, versioned secret, alert |
+| API process crash | Can restart it | Retries, request idempotency, monitoring |
+| Redis process crash | Can restart it | AOF/RDB, backups, recovery verification |
+| PostgreSQL process crash | Can restart it | WAL/data integrity, backups, replication if needed |
+| Unhealthy while process lives | Usually does not auto-restart | App recovery, external alerts/controllers |
+| Temporary Docker daemon stop | Policy applies once daemon returns | Daemon auto-start, host operations |
+| Host reboot | Containers can return | Boot readiness, mounted storage, secret availability |
+| Local disk/volume loss | **Does not** recover data | Off-host backups, snapshots/restore |
+| Complete host loss | **Does not** fail over | Another host, HA/DR, external DB/storage |
+| Region/network outage | Does not solve | Multi-region HA / networking solutions |
+| Revoked or expired secret | Restarts may loop auth failures | Rotation workflow, versioned secrets, alerts |
 
-**RPO** là lượng dữ liệu tối đa chấp nhận mất; **RTO** là thời gian tối đa cho phép để phục hồi. Một host đơn có thể có RTO phù hợp cho dev/internal tool, nhưng không tự đáp ứng SLA nghiêm ngặt chỉ vì mọi service dùng `unless-stopped`.
+**RPO** is the maximum acceptable data loss; **RTO** is the maximum allowable recovery time. A single host can achieve an RTO suitable for dev/internal tools, yet will not meet strict SLAs simply because every service has `unless-stopped`.
 
-Nếu yêu cầu không có single point of failure, cần xem xét:
+If no single point of failure is required, consider:
 
-- Nhiều host/availability zones.
-- Load balancer và health-aware traffic routing.
+- Multiple hosts / availability zones.
+- Load balancers and health-aware traffic routing.
 - Database replication/failover.
-- Object storage hoặc distributed storage phù hợp.
-- Backup ngoài host và kiểm thử restore định kỳ.
-- Giám sát, cảnh báo và on-call.
-- Orchestrator hoặc hệ thống quản trị deployment đáp ứng nhu cầu.
+- Appropriate object storage or distributed storage.
+- Off-host backups and periodic restore drills.
+- Monitoring, alerting, and on-call rotation.
+- An orchestrator or deployment platform matching your needs.
 
-**Không dùng ba replica API trên cùng một Docker host để tuyên bố đã loại bỏ lỗi host.** Tất cả vẫn cùng phụ thuộc vào một máy.
+**Do not spin up three API replicas on one Docker host and claim host failure is eliminated.** All three still share one physical machine.
 
-## 12. Bảo mật khi thiết kế tự phục hồi
+## 12. Security When Designing Self-Recovery
 
-Một process crash có thể xuất phát từ lỗi xử lý input hoặc khai thác ứng dụng. Restart giúp service trở lại, nhưng không xóa lỗ hổng.
+A process crash can stem from bad input handling or application exploitation. Restarting restores availability, not security patches.
 
-Những quy tắc thiết thực:
+Practical rules:
 
-- Không dùng `privileged: true` hoặc mount Docker socket chỉ để cho container tự restart.
-- Đặt **quyền tối thiểu** cho app, secret, database user và writable mounts.
-- Chọn image/tag/digest đã được kiểm tra; không phụ thuộc pull latest bất ngờ lúc boot.
-- Không lưu password vào `command`, URL, log hoặc file Compose commit Git.
-- Bảo đảm secret source/provisioning có mặt lúc boot/recreate.
-- Với file-backed Compose secret, cần bảo vệ file host; Compose local **không tự là KMS**.
-- App chỉ có những network cần thiết; database/cache không publish host port khi không cần.
-- Đặt giới hạn resources để một restart loop không chiếm toàn host.
-- Không tự động xóa volume hoặc reset DB khi startup fail.
-- Khi ứng dụng bị khai thác, restart không thay incident response: cần cô lập, điều tra, vá lỗi và rotate credential nếu có nguy cơ lộ.
+- Never use `privileged: true` or mount the Docker socket just so containers can restart themselves.
+- Grant **least privilege** to apps, secrets, database users, and writable mounts.
+- Select verified images/tags/digests; never rely on surprise `latest` pulls at boot.
+- Keep passwords out of `command`, URLs, logs, and Git-committed Compose files.
+- Ensure secret sources/provisioning are available at boot/recreate.
+- With file-backed Compose secrets, protect the host files; local Compose is **not a KMS**.
+- Attach apps only to necessary networks; do not publish DB/cache ports to the host unnecessarily.
+- Set resource limits so a restart loop cannot starve the entire host.
+- Never auto-delete volumes or reset the DB on startup failure.
+- When an application is exploited, restarting does not replace incident response: isolate, investigate, patch, and rotate any potentially exposed credentials.
 
-### Cẩn thận với boot script và quyền Docker Engine
+### Caution with Boot Scripts and Docker Engine Privileges
 
-Người có quyền gọi Docker daemon có thể kiểm soát containers, mounts và nhiều tài nguyên host. Một unit `systemd` chạy `docker compose up` dưới root phải dùng:
+Anyone permitted to call the Docker daemon can control containers, mounts, and extensive host resources. A `systemd` unit running `docker compose up` as root must enforce:
 
-- Compose files có quyền ghi được giới hạn.
-- Secret files chỉ ở đường dẫn đã được phê duyệt.
-- Project name và environment cố định có kiểm tra.
-- Image reference/digest đáng tin cậy.
-- Audit thay đổi unit và deployment.
-- Không nhận biến/đường dẫn không tin cậy rồi ghép vào lệnh root.
+- Compose files with strictly restricted write permissions.
+- Secret files only in approved paths.
+- Verified fixed project names and environments.
+- Trusted image references/digests.
+- Auditing of unit and deployment changes.
+- Never interpolating untrusted variables/paths into root commands.
 
-**Không chuyển việc quản lý host thành một HTTP endpoint “restart all containers” trong API nghiệp vụ.** Nếu cần thao tác quản trị, dùng kênh điều hành được xác thực/phân quyền, có audit.
+**Do not turn host administration into a "restart all containers" HTTP endpoint inside a business API.** Operational actions belong on authenticated, authorized, audited control channels.
 
-## 13. Khắc phục sự cố thường gặp
+## 13. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và khắc phục |
+| Symptom | Possible Causes | Checks and Fixes |
 | --- | --- | --- |
-| API crash rồi không tự trở lại | `restart: "no"`, manual stop, container chưa đủ điều kiện monitor hoặc policy chưa áp dụng | `config`, `inspect .HostConfig.RestartPolicy`, logs/event |
-| `restart: on-failure` không chạy khi app exit 0 | Policy chỉ retry khi exit non-zero | Chọn policy phù hợp loại service; đừng ép job thành daemon |
-| Docker host reboot xong không có container | Docker daemon chưa lên, container đã `down`, policy `no`/`on-failure` hoặc manually stopped | Kiểm tra daemon, `ps -a`, policies và boot orchestration |
-| Service `always` tự lên lại sau daemon restart dù trước đó manual stop | Semantics `always` sau daemon restart | Dùng `unless-stopped` hoặc quy trình disable rõ |
-| Service `unless-stopped` không lên sau reboot | Nó từng bị dừng thủ công | Kiểm tra history, start/up có chủ đích |
-| Container liên tục restart khi thiếu secret | Lỗi cấu hình cố định | Sửa secret source/permission/server credential; không tăng quyền |
-| `running` nhưng `unhealthy` | Probe fail, PID 1 chưa thoát | Health.Log, endpoint, timeout, Redis/DB readiness |
-| Redis restart rồi API báo 503 | Startup/dependency race hoặc connection cũ mất | App retry/reconnect, kiểm tra Redis health và readiness |
-| API restart nhưng vẫn thấy config cũ | Lệnh `restart` không recreate container với YAML mới | `up -d` đúng model/file/env |
-| Sau `down`, policy không tự tạo container lúc boot | Container object đã bị xóa | `up` thủ công hoặc boot orchestration |
-| `down --volumes` làm mất Redis/DB data | Named volumes của project bị xóa | Restore backup; không dùng `-v` để chữa restart |
-| Đổi PostgreSQL tag rồi DB không start | Data format/PGDATA hoặc major version không tương thích | Đọc docs tag, backup/upgrade, không xóa dữ liệu |
-| `on-failure:2` không có chính xác hai lần restart theo log ngay lập tức | Process chưa chạy đủ lâu, retry còn đang diễn ra, Engine semantics khác | Đọc event, `RestartCount`, timestamps |
-| Host boot nhưng Docker daemon `inactive` | Service manager chưa enable, mount/disk/daemon lỗi | Kiểm tra systemd/desktop, daemon logs, host storage |
-| Port host bị chiếm sau reboot | Process khác khởi động trước, hai project cùng publish port | `ps`, Compose config, host port binding và service manager |
-| Container bị SIGKILL sau stop timeout | PID 1 không xử lý/forward SIGTERM, grace period thiếu | `stop_grace_period`, exec form, signal handler, process tree |
-| Exit code 137 và suy là OOM | Có thể SIGKILL từ người vận hành | `OOMKilled`, event signal, host metrics |
-| Named volume vẫn còn nhưng database không ready | Crash recovery, quyền mount, disk full hoặc corruption | Logs DB, WAL/recovery, disk/permissions, backup |
-| Redis key mới nhất biến mất sau power loss | AOF flush policy không bảo đảm mọi write đã fsync | RPO, appendfsync, persistence metrics và backup |
-| API connection storm sau boot | Mọi replica retry không backoff | Bounded retry, exponential backoff + jitter, pool limits |
-| Worker xử lý trùng job sau restart | Thiếu idempotency/ack | Queue semantics, dedup, transactional processing |
-| Log biến mất sau `down` | Container bị xóa, log retention theo Engine | Central logging/retention và thu thập trước cleanup |
-| Docker context nhầm host | Lệnh chạy trên Engine khác | `docker context show`, project/host identity, change approval |
-| Docker Desktop đóng ứng dụng sau OS login | Engine/VM không auto-start | Cài đặt Desktop/VM theo chính sách máy, kiểm tra Engine |
-| `compose config` đúng nhưng service không start | Runtime image/mount/secret/disk/network/permission | `ps -a`, `logs`, Engine logs, `inspect` |
+| API crashes and does not come back | `restart: "no"`, manual stop, container exited too fast before monitoring kicked in, or policy not applied | `config`, `inspect .HostConfig.RestartPolicy`, logs/events |
+| `restart: on-failure` skips exit 0 | Policy retries only on non-zero exit | Match policy to service type; do not treat one-off jobs as daemons |
+| Host reboots and no containers run | Docker daemon not up, containers were `down`ed, policy `no`/`on-failure`, or manually stopped | Check daemon, `ps -a`, policies, and boot orchestration |
+| `always` service revives after daemon restart despite manual stop | `always` semantics on daemon restart | Use `unless-stopped` or an explicit disable workflow |
+| `unless-stopped` stays off after reboot | It had been manually stopped previously | Check history; intentionally `start`/`up` |
+| Container restart-loops due to missing secret | Persistent config error | Fix secret source/permissions/server credentials; do not escalate privileges |
+| `running` yet `unhealthy` | Probe failing while PID 1 stays alive | Health.Log, endpoint, timeouts, Redis/DB readiness |
+| Redis restarts and API returns 503 | Startup/dependency race or stale connection | App retry/reconnect, inspect Redis health and readiness |
+| API restarts yet still uses old config | `restart` does not recreate container with updated YAML | Run `up -d` with exact model/files/env |
+| After `down`, policy does not recreate containers on boot | Container objects were deleted | Run `up` manually or use boot orchestration |
+| `down --volumes` wiped Redis/DB data | Project named volumes deleted | Restore backup; never pass `-v` to fix restarts |
+| Changed PostgreSQL tag and DB fails to start | Incompatible data format/PGDATA or major version | Read tag docs, back up/upgrade properly; never delete data |
+| `on-failure:2` does not immediately log exactly two restarts | Process exited too quickly, retries still underway, Engine semantics differ | Read events, `RestartCount`, timestamps |
+| Host boots with Docker daemon `inactive` | Service manager not enabled, mount/disk/daemon failure | Check systemd/desktop, daemon logs, host storage |
+| Host port conflict after reboot | Another process started first, two projects publish same port | `ps`, Compose config, host port bindings, service manager |
+| Container gets SIGKILL after stop timeout | PID 1 ignores/doesn't forward SIGTERM, grace period too short | `stop_grace_period`, exec form, signal handler, process tree |
+| Exit code 137 assumed to be OOM | Could be manual/timeout SIGKILL | Check `OOMKilled`, event signals, host metrics |
+| Named volume intact yet DB unready | Crash recovery, mount permissions, disk full, or corruption | DB logs, WAL/recovery, disk/permissions, backups |
+| Latest Redis keys missing after power loss | AOF flush policy doesn't sync every write immediately | RPO, appendfsync, persistence metrics, and backups |
+| API connection storm after boot | All replicas retry without backoff | Bounded retries, exponential backoff + jitter, pool limits |
+| Worker duplicates job after restart | Missing idempotency/ack | Queue semantics, deduplication, transactional processing |
+| Logs vanished after `down` | Container deleted, Engine-tied log retention | Central logging/retention and capture before cleanup |
+| Docker context on wrong host | Commands hit a different Engine | `docker context show`, project/host identity, change approval |
+| Docker Desktop closes apps after OS login | Engine/VM does not auto-start | Configure Desktop/VM per machine policy, verify Engine |
+| `compose config` valid yet service won't start | Runtime image/mount/secret/disk/network/permissions | `ps -a`, `logs`, Engine logs, `inspect` |
 
-### Bộ lệnh chẩn đoán ít phá hủy
+### Non-Destructive Diagnostic Suite
 
 ~~~bash
-# 1. Đúng Engine và project?
+# 1. Right Engine and project?
 docker context show
 docker compose ls --all
 
-# 2. Compose model và service đang có?
+# 2. Compose model and existing services?
 docker compose config --quiet
 docker compose ps --all
 
-# 3. Lý do vòng đời theo log/events?
+# 3. Lifecycle reasons via logs/events?
 docker compose logs --timestamps --since 10m --tail=100
 docker compose events --since 10m --json
 
-# 4. Process còn hoạt động?
+# 4. Processes still alive?
 docker compose top
 
-# 5. Lấy ID của API rồi xem policy/state.
+# 5. Get API ID then inspect policy/state.
 docker compose ps -q app
 docker inspect --format '{{json .HostConfig.RestartPolicy}}' <APP_CONTAINER_ID>
 docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} count={{.RestartCount}}' <APP_CONTAINER_ID>
 
-# 6. Dữ liệu Redis còn không?
+# 6. Redis data intact?
 docker compose exec cache redis-cli GET lesson:restart
 
-# 7. Host resources ở thời điểm hiện tại?
+# 7. Current host resource usage?
 docker stats --no-stream
 ~~~
 
-Nếu container đã exited, `docker compose ps -q app` có thể không liệt kê ID; dùng `docker compose ps --all -q app` hoặc lấy ID từ bước trước. Đừng xóa object trước khi đọc metadata cần điều tra.
+If a container has exited, `docker compose ps -q app` may print nothing; use `docker compose ps --all -q app` or a previously captured ID. Do not remove container objects before reading metadata needed for investigation.
 
-## 14. Quy trình lựa chọn restart policy
+## 14. Process for Selecting a Restart Policy
 
 ~~~mermaid
 flowchart TD
-    A["Service của Compose"] --> B{"Có phải job một lần?"}
-    B -->|"Có"| C["Ưu tiên restart no<br/>hoặc retry chuyên biệt có idempotency"]
-    B -->|"Không"| D{"Cần tự hồi sinh sau host reboot?"}
-    D -->|"Không"| E["on-failure hoặc policy theo scheduler"]
-    D -->|"Có"| F{"Manual stop phải được giữ sau reboot?"}
-    F -->|"Có"| G["unless-stopped"]
-    F -->|"Không"| H["always nếu đúng chính sách vận hành"]
-    C --> Q["Kiểm chứng runtime + backup + readiness"]
+    A["Compose Service"] --> B{"One-off job?"}
+    B -->|"Yes"| C["Prefer restart no<br/>or dedicated idempotent retry"]
+    B -->|"No"| D{"Must revive after host reboot?"}
+    D -->|"No"| E["on-failure or scheduler-managed policy"]
+    D -->|"Yes"| F{"Must manual stop persist across reboot?"}
+    F -->|"Yes"| G["unless-stopped"]
+    F -->|"No"| H["always if aligned with ops policy"]
+    C --> Q["Verify runtime + backups + readiness"]
     E --> Q
     G --> Q
     H --> Q
 ~~~
 
-Đây là cây quyết định **khởi đầu**. Các service có thể được hệ thống bên ngoài quản lý, có khả năng tự hồi phục riêng hoặc yêu cầu hoàn toàn khác. Luôn thử trên môi trường tương đồng và ghi rõ lý do.
+This is a **starting** decision tree. Services may be managed externally, implement internal self-healing, or carry completely different constraints. Always test in a comparable environment and document the rationale.
 
-### Checklist trước khi phê duyệt single-host deployment
+### Checklist Before Approving a Single-Host Deployment
 
-1. **Đúng project và Docker context**; không dùng một tên project cố định cho hai môi trường độc lập.
-2. **Đúng image/digest** và version compatibility, không phụ thuộc tag latest không kiểm soát.
-3. **Từng service có restart policy với lý do**, không áp `always` cho toàn bộ jobs một cách máy móc.
-4. **Docker daemon có kế hoạch auto-start** trên loại host/OS đã chọn.
-5. **Biết hành vi sau manual stop** của `always` và `unless-stopped`.
-6. **Startup không giả định thứ tự sau daemon restart**; app có retry/backoff.
-7. **Healthcheck có ý nghĩa**, tách liveness và readiness nếu cần.
-8. **Dependency stateful lưu dữ liệu đúng volume**, không dùng writable layer cho DB.
-9. **Có backup ngoài host và restore test**, không chỉ một named volume local.
-10. **Biết RPO/RTO**, không quảng cáo single-host như HA.
-11. **Graceful shutdown**: PID 1, SIGTERM, `stop_grace_period`, flush và hoàn tất công việc.
-12. **Worker có idempotency/ack** để không duplicate job khi restart.
-13. **Không có restart loop vì config/secret cố định**; alert và guardrails phù hợp.
-14. **Giới hạn CPU/RAM/PIDs**, kiểm tra disk capacity, log rotation.
-15. **Cấu hình và secret sẵn sàng sau boot**, quyền file/mount được xác minh.
-16. **Published ports và network** không xung đột sau restart/recreate.
-17. **Có quy trình deploy config change** bằng `up`, không nhầm với `restart`.
-18. **Manual operations được audit**, không bất ngờ bật service đang maintenance.
-19. **Giám sát startup/restart metrics** và đủ log để xác định nguyên nhân lỗi.
-20. **Có runbook host reboot** với người chịu trách nhiệm và smoke test sau boot.
-21. **Không dùng `down --volumes`** trừ khi xác nhận được phép hủy dữ liệu.
-22. **Có kế hoạch host failure/restore** riêng ngoài restart policy.
+1. **Right project and Docker context**; never reuse one fixed project name across independent environments.
+2. **Right image/digest** and version compatibility; never depend on uncontrolled `latest` tags.
+3. **Every service has a justified restart policy**, rather than blindly setting `always` on all jobs.
+4. **Docker daemon auto-start plan** exists for the chosen host/OS.
+5. **Post-manual-stop behavior** of `always` vs. `unless-stopped` is understood.
+6. **Startup does not assume ordering after daemon restart**; apps implement retry/backoff.
+7. **Meaningful healthchecks**, separating liveness and readiness where needed.
+8. **Stateful dependencies store data in proper volumes**, never in a DB container writable layer.
+9. **Off-host backups and restore tests exist**, not merely a local named volume.
+10. **RPO/RTO are known**, without advertising single-host as HA.
+11. **Graceful shutdown:** PID 1, SIGTERM, `stop_grace_period`, flushing, and finishing in-flight work.
+12. **Workers have idempotency/ack** to avoid duplicate execution on restart.
+13. **No restart loops from static config/secret errors**; proper alerts and guardrails.
+14. **CPU/RAM/PID limits**, disk capacity checks, and log rotation.
+15. **Configs and secrets ready after boot**, with file/mount permissions verified.
+16. **Published ports and networks** do not collide after restarts/recreations.
+17. **Config deployment process** uses `up`, not confused with `restart`.
+18. **Manual operations are audited**, never unexpectedly reviving maintenance-stopped services.
+19. **Startup/restart metrics monitored** with enough logs to pinpoint root causes.
+20. **Host reboot runbook** with designated owner and post-boot smoke tests.
+21. **Never use `down --volumes`** unless explicitly authorized to destroy data.
+22. **Separate host-failure/restore plan** outside restart policies.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-**Câu 1.** `restart: unless-stopped` giúp gì khi Python API tự thoát code 23?  
-**Đáp án:** Docker Engine có thể tự khởi động lại process/container theo policy, nếu điều kiện giám sát/restart phù hợp.
+**Q1.** What does `restart: unless-stopped` do when the Python API exits with code 23?  
+**Answer:** The Docker Engine can automatically restart the process/container per policy if monitoring/restart criteria are met.
 
-**Câu 2.** `restart: on-failure` có bảo đảm API tự chạy khi máy chủ reboot không?  
-**Đáp án:** Không. `on-failure` không khởi động container chỉ vì Docker daemon restart.
+**Q2.** Does `restart: on-failure` guarantee the API starts when the server reboots?  
+**Answer:** No. `on-failure` does not start containers solely due to a Docker daemon restart.
 
-**Câu 3.** `restart: always` khác `unless-stopped` khi container đã được manual stop trước daemon restart như thế nào?  
-**Đáp án:** `always` có thể start lại sau daemon restart, còn `unless-stopped` giữ trạng thái đã dừng thủ công.
+**Q3.** How do `restart: always` and `unless-stopped` differ when a container was manually stopped before a daemon restart?  
+**Answer:** `always` can restart after the daemon restarts, whereas `unless-stopped` preserves the manual-stop state.
 
-**Câu 4.** Nếu `docker compose down` trước reboot, `restart: always` có tự tạo lại container không?  
-**Đáp án:** Không. `down` đã xóa container object; cần `up` hoặc boot orchestration tạo mới.
+**Q4.** If `docker compose down` ran before a reboot, will `restart: always` recreate the container?  
+**Answer:** No. `down` deleted the container object; `up` or boot orchestration is required to recreate it.
 
-**Câu 5.** `docker compose stop app` và process tự crash có giống nhau về restart policy không?  
-**Đáp án:** Không. Manual stop được Engine nhận diện và không phải lý do để policy lập tức “cãi lệnh”.
+**Q5.** Are `docker compose stop app` and a process crash treated identically by restart policies?  
+**Answer:** No. Manual stops are recognized by the Engine and do not trigger the policy to immediately override the operator.
 
-**Câu 6.** Container `running` nhưng `unhealthy` có tự restart nhờ `unless-stopped` không?  
-**Đáp án:** Thông thường không. Healthcheck không tự khiến PID 1 thoát; restart policy dựa trên process/container exit.
+**Q6.** Will a `running` yet `unhealthy` container auto-restart via `unless-stopped`?  
+**Answer:** Normally no. Healthchecks do not terminate PID 1; restart policies react to process/container exits.
 
-**Câu 7.** Vì sao `depends_on: condition: service_healthy` không đủ sau Docker host reboot?  
-**Đáp án:** Docker Engine restart containers theo policy, không nhất thiết chạy lại điều phối Compose dependency graph; app vẫn cần retry.
+**Q7.** Why is `depends_on: condition: service_healthy` insufficient after a Docker host reboot?  
+**Answer:** Docker Engine restarts containers individually per policy without necessarily re-running the Compose dependency graph orchestration; apps still need retries.
 
-**Câu 8.** `docker compose restart api` có áp môi trường/secret mount mới sau khi sửa YAML không?  
-**Đáp án:** Không. Lệnh restart không recreate theo Compose model mới; dùng `up` thích hợp.
+**Q8.** Does `docker compose restart api` apply newly edited environment variables or secret mounts from YAML?  
+**Answer:** No. `restart` does not recreate containers from the updated Compose model; use `up` appropriately.
 
-**Câu 9.** `depends_on.db.restart: true` có đảm bảo API tự restart nếu DB process crash rồi Engine tự khởi động lại không?  
-**Đáp án:** Không. Nó hướng tới một số thao tác Compose tường minh, không phải tự lan truyền mọi Engine restart.
+**Q9.** Does `depends_on.db.restart: true` guarantee the API restarts if the DB process crashes and the Engine restarts it?  
+**Answer:** No. It applies to certain explicit Compose actions on the dependency, not propagating every Engine-level crash restart.
 
-**Câu 10.** Tại sao dùng `restart: always` cho one-off migration thường không tốt?  
-**Đáp án:** Job có thể chạy lại dù đã exit 0 và gây lặp các side effects; cần orchestration/version/idempotency.
+**Q10.** Why is `restart: always` usually bad for a one-off migration?  
+**Answer:** The job may re-run even after exiting 0, repeating side effects; use orchestration, version tracking, and idempotency instead.
 
-**Câu 11.** Khi Docker daemon không được khởi động sau OS reboot, policy của container có phát huy không?  
-**Đáp án:** Không cho tới khi Engine trở lại. Cần quản lý Docker daemon/service manager phù hợp.
+**Q11.** If the Docker daemon does not start after an OS reboot, do container restart policies take effect?  
+**Answer:** Not until the Engine returns. Manage the Docker daemon/service manager appropriately.
 
-**Câu 12.** Redis dùng named volume và AOF có bảo đảm không mất một byte khi host mất điện đột ngột không?  
-**Đáp án:** Không. Còn phụ thuộc fsync policy, storage và backup; xác định RPO thực tế.
+**Q12.** Do a Redis named volume and AOF guarantee zero bytes lost on sudden host power failure?  
+**Answer:** No. It still depends on fsync policy, storage, and backups; define real RPO.
 
-**Câu 13.** Lỗi `exit 137` có luôn là thiếu RAM không?  
-**Đáp án:** Không. Nó có thể do SIGKILL; kiểm tra `OOMKilled`, events và metrics.
+**Q13.** Does `exit 137` always mean insufficient RAM?  
+**Answer:** No. It can result from any `SIGKILL`; inspect `OOMKilled`, events, and metrics.
 
-**Câu 14.** Sau API process restart, container ID có nhất thiết thay đổi không?  
-**Đáp án:** Không. Docker restart process trong cùng container object thường giữ ID; `up --force-recreate` mới tạo object khác.
+**Q14.** After an API process restarts, does the container ID necessarily change?  
+**Answer:** No. Docker restarts the process inside the same container object, usually keeping the ID; `up --force-recreate` creates a new object.
 
-**Câu 15.** Vì sao bài lab dùng endpoint `POST /lab/crash` chỉ trên loopback?  
-**Đáp án:** Endpoint này cố tình làm process thoát và không được xác thực ở mức production; không thể công khai ra mạng.
+**Q15.** Why does the lab expose `POST /lab/crash` only on loopback?  
+**Answer:** That endpoint intentionally kills the process without production authentication; it must never be exposed on a network.
 
-**Câu 16.** Tại sao app lab có cả `/healthz` và `/readyz`?  
-**Đáp án:** Để phân biệt process đang sống với dependency Redis đã sẵn sàng phục vụ nghiệp vụ.
+**Q16.** Why does the lab app provide both `/healthz` and `/readyz`?  
+**Answer:** To distinguish a live process from whether the Redis dependency is ready for business requests.
 
-**Câu 17.** Khi `docker compose stop cache`, API có được Compose tự restart để “sửa dependency” không?  
-**Đáp án:** Không mặc định. App cần trả trạng thái phù hợp, retry/reconnect và chờ cache phục hồi.
+**Q17.** When running `docker compose stop cache`, does Compose automatically restart the API to "fix the dependency"?  
+**Answer:** Not by default. The app should return an appropriate status, retry/reconnect, and wait for cache recovery.
 
-**Câu 18.** Vì sao một one-off worker được restart có thể xử lý trùng một job?  
-**Đáp án:** Nếu nó đã thực hiện side effect nhưng chưa ack rồi crash, lần chạy lại có thể lặp; cần idempotency/transaction/queue semantics.
+**Q18.** Why might a restarted one-off worker duplicate a job?  
+**Answer:** If it executed a side effect before acknowledging and then crashed, the rerun can repeat it; use idempotency, transactions, and queue semantics.
 
-**Câu 19.** Nếu một host vật lý hỏng hoàn toàn, `restart: always` có tự đưa service sang host khác không?  
-**Đáp án:** Không. Single-host Compose không tự tạo failover đa host; cần HA/DR/restore riêng.
+**Q19.** If a physical host fails completely, does `restart: always` move services to another host?  
+**Answer:** No. Single-host Compose does not provide multi-host failover; separate HA/DR/restore is required.
 
-**Câu 20.** Vì sao không nên dùng `down --volumes` trong một runbook chữa API crash?  
-**Đáp án:** Nó có thể xóa named volumes database/cache/uploads và gây mất dữ liệu, không giải quyết nguyên nhân crash.
+**Q20.** Why should `down --volumes` never be in a runbook for fixing an API crash?  
+**Answer:** It can delete database/cache/upload named volumes and lose data without fixing the crash cause.
 
-**Câu 21.** Khi thay `POSTGRES_PASSWORD_FILE` trên host rồi restart DB cũ, password role có tự đổi không?  
-**Đáp án:** Không. Biến init của official image không tự cập nhật role password trên database đã khởi tạo; cần rotation ở DB.
+**Q21.** If you update `POSTGRES_PASSWORD_FILE` on the host and restart an existing DB, does the role password change?  
+**Answer:** No. The official image's init variables do not update role passwords on an already-initialized database; rotate inside the DB.
 
-**Câu 22.** `systemd` unit `Type=oneshot` chạy `docker compose up -d` có tự giám sát process API không?  
-**Đáp án:** Không. Nó bootstrap Compose; Docker Engine policies hoặc hệ thống giám sát khác xử lý process lifecycle.
+**Q22.** Does a `Type=oneshot` systemd unit running `docker compose up -d` supervise the API process?  
+**Answer:** No. It bootstraps Compose; Docker Engine policies or another monitoring system handle process lifecycles.
 
-**Câu 23.** Khi host reboot, điều gì cần kiểm tra trước khi kết luận app đã hồi phục?  
-**Đáp án:** Docker Engine, container state/health, DB/cache readiness, network/ports, dữ liệu volumes, secret source và smoke test nghiệp vụ.
+**Q23.** After a host reboot, what must be checked before declaring the app recovered?  
+**Answer:** Docker Engine, container state/health, DB/cache readiness, networks/ports, volume data, secret sources, and business smoke tests.
 
-**Câu 24.** Vì sao một restart loop vì secret sai không được “chữa” bằng cách thêm `privileged: true`?  
-**Đáp án:** Đây là lỗi config/authentication; privileged tăng rủi ro và không làm secret đúng.
+**Q24.** Why should a restart loop caused by a bad secret never be "fixed" with `privileged: true`?  
+**Answer:** It is a config/authentication error; privileged raises security risk without making the secret valid.
 
-**Câu 25.** Có thể lấy trạng thái restart policy thực tế của container từ đâu?  
-**Đáp án:** `docker inspect --format '{{json .HostConfig.RestartPolicy}}' <ID>` với container ID thực tế.
+**Q25.** Where can you inspect a container's actual active restart policy?  
+**Answer:** `docker inspect --format '{{json .HostConfig.RestartPolicy}}' <ID>` using the actual container ID.
 
-**Câu 26.** Vì sao `restart: "no"` nên được viết có nháy?  
-**Đáp án:** Để tránh mơ hồ với parser YAML cũ có thể coi `no` là boolean.
+**Q26.** Why should `restart: "no"` be quoted?  
+**Answer:** To avoid ambiguity with older YAML parsers that treat bare `no` as a boolean.
 
-**Câu 27.** Khi `docker compose ps` không thấy container đã exit, dùng cách nào?  
-**Đáp án:** `docker compose ps --all` hoặc `docker ps -a` với filter project, rồi kiểm tra ID/inspect.
+**Q27.** When `docker compose ps` hides exited containers, how do you inspect them?  
+**Answer:** `docker compose ps --all` or `docker ps -a` filtered by project, then check ID/inspect.
 
-**Câu 28.** Nếu môi trường phát triển không có Docker Engine auto-start sau login, `unless-stopped` đã đủ chưa?  
-**Đáp án:** Chưa. Cần Docker Desktop/VM/daemon thực sự chạy trước khi policy có tác dụng.
+**Q28.** If a dev environment lacks Docker Engine auto-start after login, is `unless-stopped` enough?  
+**Answer:** No. Docker Desktop/VM/daemon must actually be running before the policy can take effect.
 
-**Ghi nhớ:** Chính sách restart của Docker Engine giải quyết **một phần vòng đời container**, không phải toàn bộ vận hành single-host. Chọn `restart` theo service, hiểu `manual stop` và `host reboot`, bảo vệ named volumes, chuẩn bị Docker daemon tự khởi động, áp dụng retry/readiness và xây runbook có bằng chứng. Nếu host mất hoàn toàn, phải dùng backup/DR hoặc kiến trúc HA ngoài một host.
+**Remember:** Docker Engine restart policies solve **part of container lifecycle management**, not all of single-host operations. Choose `restart` per service, understand `manual stop` vs. `host reboot`, protect named volumes, configure Docker daemon auto-start, implement retries/readiness, and build evidence-backed runbooks. If a host is lost completely, you need backups/DR or an architecture beyond one host.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): `no`, `on-failure`, `always`, `unless-stopped`; manual stop, daemon restart và điều kiện giám sát.
-- Docker Docs — [Compose Services: `restart`](https://docs.docker.com/reference/compose-file/services/#restart): cú pháp và ý nghĩa restart policies trong Compose.
-- Docker Docs — [`docker compose restart`](https://docs.docker.com/reference/cli/docker/compose/restart/): thao tác restart và giới hạn không áp dụng YAML mới.
-- Docker Docs — [Compose `depends_on` và startup order](https://docs.docker.com/compose/how-tos/startup-order/): `service_healthy` và `depends_on.restart: true`.
-- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): tạo/recreate container và cập nhật Compose model.
-- Docker Docs — [`docker compose stop`](https://docs.docker.com/reference/cli/docker/compose/stop/), [`start`](https://docs.docker.com/reference/cli/docker/compose/start/) và [`down`](https://docs.docker.com/reference/cli/docker/compose/down/): vòng đời service, khác biệt stop/down/volumes.
-- Docker Docs — [Configure Docker to start on boot](https://docs.docker.com/engine/install/linux-postinstall/#configure-docker-to-start-on-boot-with-systemd): systemd/daemon auto-start trên Linux.
-- Docker Docs — [Live restore](https://docs.docker.com/engine/daemon/live-restore/): tùy chọn giữ container chạy khi Docker daemon tạm ngừng, khác host reboot và app crash.
-- Docker Docs — [Compose Volumes](https://docs.docker.com/compose/how-tos/volumes/): named volumes và bảo toàn dữ liệu.
-- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): cấp secrets theo service, nguồn file-backed và `*_FILE`.
-- Docker Docs — [`docker compose events`](https://docs.docker.com/reference/cli/docker/compose/events/), [`ps`](https://docs.docker.com/reference/cli/docker/compose/ps/), [`logs`](https://docs.docker.com/reference/cli/docker/compose/logs/): quan sát và chẩn đoán lifecycle.
-- Docker Docs — [`docker inspect`](https://docs.docker.com/reference/cli/docker/inspect/) và [`docker stats`](https://docs.docker.com/reference/cli/docker/container/stats/): xem policy thực tế, state, OOMKilled, RestartCount, tài nguyên.
-- Docker Official Image — [Redis](https://hub.docker.com/_/redis): AOF/RDB persistence và thư mục dữ liệu.
-- Docker Official Image — [PostgreSQL](https://github.com/docker-library/docs/blob/master/postgres/README.md): data directory, init scripts, `POSTGRES_PASSWORD_FILE` và giới hạn khi data đã tồn tại.
+- Docker Docs — [Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): `no`, `on-failure`, `always`, `unless-stopped`; manual stop, daemon restart, and monitoring conditions.
+- Docker Docs — [Compose Services: `restart`](https://docs.docker.com/reference/compose-file/services/#restart): syntax and semantics of restart policies in Compose.
+- Docker Docs — [`docker compose restart`](https://docs.docker.com/reference/cli/docker/compose/restart/): restart behavior and why it does not apply new YAML.
+- Docker Docs — [Compose `depends_on` and startup order](https://docs.docker.com/compose/how-tos/startup-order/): `service_healthy` and `depends_on.restart: true`.
+- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): creating/recreating containers and reconciling Compose models.
+- Docker Docs — [`docker compose stop`](https://docs.docker.com/reference/cli/docker/compose/stop/), [`start`](https://docs.docker.com/reference/cli/docker/compose/start/), and [`down`](https://docs.docker.com/reference/cli/docker/compose/down/): service lifecycle, differences between stop/down/volumes.
+- Docker Docs — [Configure Docker to start on boot](https://docs.docker.com/engine/install/linux-postinstall/#configure-docker-to-start-on-boot-with-systemd): systemd/daemon auto-start on Linux.
+- Docker Docs — [Live restore](https://docs.docker.com/engine/daemon/live-restore/): option to keep containers running across daemon restarts, distinct from host reboots and app crashes.
+- Docker Docs — [Compose Volumes](https://docs.docker.com/compose/how-tos/volumes/): named volumes and data preservation.
+- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): providing per-service file-backed secrets and `*_FILE`.
+- Docker Docs — [`docker compose events`](https://docs.docker.com/reference/cli/docker/compose/events/), [`ps`](https://docs.docker.com/reference/cli/docker/compose/ps/), [`logs`](https://docs.docker.com/reference/cli/docker/compose/logs/): lifecycle observation and diagnostics.
+- Docker Docs — [`docker inspect`](https://docs.docker.com/reference/cli/docker/inspect/) and [`docker stats`](https://docs.docker.com/reference/cli/docker/container/stats/): inspecting actual policies, state, OOMKilled, RestartCount, and resources.
+- Docker Official Image — [Redis](https://hub.docker.com/_/redis): AOF/RDB persistence and data directory.
+- Docker Official Image — [PostgreSQL](https://github.com/docker-library/docs/blob/master/postgres/README.md): data directory, init scripts, `POSTGRES_PASSWORD_FILE`, and limits when data already exists.

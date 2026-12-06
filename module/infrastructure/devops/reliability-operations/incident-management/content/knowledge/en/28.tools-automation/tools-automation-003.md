@@ -1,109 +1,109 @@
-# Đồng bộ công cụ quản lý sự cố với hệ thống quản lý công việc
+# Synchronizing Incident Management Tools with Work Management Systems
 
-Incident management và work management phục vụ hai mục tiêu khác nhau nhưng cần nối liền trong cùng quy trình. Incident system giúp đội ứng cứu xác định severity, chỉ huy, trạng thái khôi phục, tác động và timeline. Work management system giúp biến những việc cần làm thành work item có owner, deadline, dependency, priority và tiến độ. Nếu hai hệ thống không đồng bộ, action item có thể bị quên sau khi incident đóng; nếu đồng bộ thiếu kiểm soát, một thay đổi trạng thái task có thể vô tình đóng incident hoặc một bản cập nhật cũ có thể ghi đè quyết định mới của Incident Commander.
+Incident management and work management serve two distinct purposes, yet they must connect seamlessly within the same workflow. An incident system helps responders establish severity, command, recovery state, impact, and timelines. A work management system turns required follow-ups into work items with owners, deadlines, dependencies, priorities, and progress tracking. If the two systems are out of sync, action items can be forgotten after an incident closes; if synchronization is poorly controlled, a task status change could accidentally close an incident, or a stale update could overwrite a new decision from the Incident Commander.
 
-Bài thuộc chương **Công cụ và tự động hóa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn thiết kế tích hợp giữa incident management và hệ thống quản lý công việc như Jira, ServiceNow, Azure DevOps, Linear hoặc công cụ nội bộ. Trọng tâm là mô hình entity, liên kết incident/task/problem/change/postmortem action, source of truth theo từng trường, ánh xạ status/severity/priority, ownership và SLA, đồng bộ một chiều/hai chiều, webhook/API/polling, idempotency, retry, conflict resolution, quyền truy cập, audit và vận hành integration.
+This lesson belongs to the **Tools and Automation** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides the design of integrations between incident management and work management systems such as Jira, ServiceNow, Azure DevOps, Linear, or internal tools. The focus is on entity modeling, linking incidents/tasks/problems/changes/postmortem actions, field-level sources of truth, status/severity/priority mapping, ownership and SLAs, one-way vs. bidirectional sync, webhooks/APIs/polling, idempotency, retries, conflict resolution, access control, auditing, and integration operations.
 
-> **Nguyên tắc:** Incident là hồ sơ điều phối ứng cứu; work item là cam kết thực hiện một hành động. Liên kết chúng để giữ ngữ cảnh và trách nhiệm, nhưng không làm hai trạng thái trở thành một. Mỗi trường cần một nguồn có thẩm quyền, mỗi lần đồng bộ cần correlation/idempotency, và mỗi lỗi tích hợp cần được nhìn thấy, retry hoặc đưa vào hàng chờ xử lý.
+> **Principle:** An incident is the coordination record for active response; a work item is a commitment to execute an action. Link them to preserve context and accountability, but do not merge their two states into one. Every field needs an authoritative source, every sync requires correlation/idempotency, and every integration failure must be visible, retried, or queued for handling.
 
-Tên công cụ, field, status, SLA và payload trong bài là ví dụ đào tạo. Jira, ServiceNow, Azure DevOps, Linear và các nền tảng nội bộ có mô hình API, quyền và workflow khác nhau. Không áp dụng cấu hình mẫu trực tiếp vào production; cần xác minh schema, connector, quyền, chính sách thay đổi và owner của từng hệ thống.
+Tool names, fields, statuses, SLAs, and payloads in this lesson are training examples. Jira, ServiceNow, Azure DevOps, Linear, and internal platforms have different API models, permissions, and workflows. Do not apply sample configurations directly to production; verify schemas, connectors, permissions, change policies, and owners for each system.
 
-## 1. Vì sao cần tích hợp incident management với work management?
+## 1. Why Integrate Incident Management with Work Management?
 
-Trong incident, đội có thể tạo nhiều loại hành động:
+During an incident, the team can generate several types of actions:
 
-- Khắc phục ngay để khôi phục dịch vụ;
-- Điều tra nguyên nhân hoặc xác minh giả thuyết;
-- Sửa dữ liệu, cấu hình, code hoặc hạ tầng;
-- Theo dõi residual risk sau khi service đã ổn định;
-- Viết postmortem và thực hiện corrective/preventive actions;
-- Cải thiện alert, runbook, test, capacity hoặc quy trình;
-- Tạo problem/change request hoặc công việc tuân thủ.
+- Immediate mitigation to restore service;
+- Root-cause investigation or hypothesis verification;
+- Data, configuration, code, or infrastructure fixes;
+- Tracking residual risk after the service stabilizes;
+- Writing postmortems and executing corrective/preventive actions;
+- Improving alerts, runbooks, tests, capacity, or processes;
+- Creating problem/change requests or compliance tasks.
 
-Incident system thường tối ưu cho tốc độ ứng cứu, severity, timeline, commander và communications. Work management system thường tối ưu cho backlog, assignment, sprint/project, dependencies, estimate, due date, approval và báo cáo tiến độ.
+Incident systems are typically optimized for response speed, severity, timelines, command, and communications. Work management systems are typically optimized for backlogs, assignments, sprints/projects, dependencies, estimates, due dates, approvals, and progress reporting.
 
-Tích hợp đúng giúp mỗi action item có work item theo dõi được; người chịu trách nhiệm và deadline không mất khi incident chuyển resolved; quản lý nhìn thấy remediation backlog và việc quá hạn; responder mở từ incident sang task và quay lại được; postmortem action đo được tỷ lệ hoàn thành; thay đổi liên quan incident đi qua change workflow.
+Proper integration ensures that: every action item has a trackable work item; owners and deadlines are not lost when an incident moves to resolved; management has visibility into the remediation backlog and overdue items; responders can jump from an incident to a task and back; postmortem action completion rates are measurable; and incident-related changes go through the change workflow.
 
-Không phải mọi alert hay ghi chú trong timeline đều cần tạo task. Chỉ tạo work item cho việc cần owner, kết quả và theo dõi sau thời điểm hiện tại.
+Not every alert or timeline note warrants a task. Create work items only for work that needs an owner, an expected outcome, and ongoing tracking beyond the immediate moment.
 
-## 2. Phân biệt các entity trước khi thiết kế mapping
+## 2. Distinguishing Entities Before Designing Mappings
 
-| Entity | Mục đích | Ví dụ |
+| Entity | Purpose | Example |
 |---|---|---|
-| **Incident** | Điều phối ứng cứu một sự kiện gây hoặc có nguy cơ gây gián đoạn | Checkout SEV2 |
-| **Task/Work item** | Một hành động có người thực hiện và kết quả mong đợi | Tăng capacity database |
-| **Bug/Defect** | Lỗi sản phẩm hoặc kỹ thuật cần sửa | Retry handler tạo duplicate |
-| **Problem** | Điều tra nguyên nhân gốc hoặc nhóm incident lặp lại | Connection pool exhaustion |
-| **Change request** | Thay đổi có kiểm soát đối với production | Nâng giới hạn connection |
-| **Postmortem action** | Hành động cải tiến sau incident | Thêm alert cho queue age |
-| **Epic/Initiative** | Nhóm nhiều work item theo mục tiêu lớn | Reliability improvement Q1 |
-| **Release/Deployment** | Đợt phát hành chứa thay đổi | Checkout API v3.8 |
+| **Incident** | Coordinates response to an event causing or risking disruption | Checkout SEV2 |
+| **Task/Work item** | An action with an assignee and expected outcome | Increase database capacity |
+| **Bug/Defect** | Product or technical flaw requiring a fix | Retry handler creates duplicates |
+| **Problem** | Root-cause investigation or group of recurring incidents | Connection pool exhaustion |
+| **Change request** | Controlled modification to production | Increase connection limit |
+| **Postmortem action** | Post-incident improvement action | Add alert for queue age |
+| **Epic/Initiative** | Groups multiple work items under a larger objective | Reliability improvement Q1 |
+| **Release/Deployment** | Release package containing changes | Checkout API v3.8 |
 
-Một incident có thể liên kết nhiều task, problem, change và postmortem action. Một task có thể liên kết nhiều incident nếu nó là remediation chung, nhưng cần ghi rõ quan hệ và không nhân bản công việc chỉ để tạo cảm giác mỗi incident có một task riêng.
+One incident can link to multiple tasks, problems, changes, and postmortem actions. One task can link to multiple incidents if it represents shared remediation, but the relationship must be explicitly recorded without duplicating work solely to give every incident a separate task.
 
-## 3. Chọn mô hình liên kết
+## 3. Choosing a Linking Model
 
-### 3.1. Incident là parent hay chỉ là reference?
+### 3.1. Is the Incident a Parent or Just a Reference?
 
-| Mô hình | Cách tổ chức | Phù hợp khi |
+| Model | Organization | Best suited when |
 |---|---|---|
-| **Incident as parent** | Incident trở thành parent/container của các task | Work system hỗ trợ quan hệ parent-child rõ |
-| **Linked records** | Incident và work item là entity độc lập, nối bằng relation/reference | Hai hệ thống có workflow và quyền riêng |
-| **Incident project/epic** | Tạo project/epic cho một incident lớn, task nằm dưới | Incident kéo dài, nhiều team/workstream |
+| **Incident as parent** | Incident acts as parent/container for tasks | Work system clearly supports parent-child relationships |
+| **Linked records** | Incident and work item are independent entities connected via relations/references | Both systems have separate workflows and permissions |
+| **Incident project/epic** | Creates a project/epic for a major incident with tasks underneath | Prolonged incidents spanning multiple teams/workstreams |
 
-Không ép incident vào loại issue bug nếu workflow của work system không phản ánh đúng severity, commander và incident state. Tương tự, không dùng epic thay incident nếu cần timeline, paging, impact và audit riêng.
+Do not force an incident into a "bug" issue type if the work system's workflow cannot properly represent severity, commander, and incident state. Similarly, do not use an epic in place of an incident if dedicated timelines, paging, impact tracking, and audits are required.
 
-### 3.2. Quan hệ cần được biểu diễn rõ
+### 3.2. Relationships Must Be Explicitly Represented
 
-Một relation có thể là:
+A relation may include:
 
-- caused_by — incident có liên hệ với defect/problem;
-- mitigated_by — task/change đã góp phần giảm tác động;
-- remediated_by — work item khắc phục nguyên nhân;
-- follow_up — hành động còn lại sau incident;
-- documents — work item chứa phân tích/evidence;
-- duplicates — task trùng đã được hợp nhất;
-- blocks / blocked_by — dependency giữa các công việc.
+- `caused_by` — incident is linked to a defect/problem;
+- `mitigated_by` — task/change contributed to reducing impact;
+- `remediated_by` — work item addresses the underlying cause;
+- `follow_up` — remaining work after the incident;
+- `documents` — work item holds analysis/evidence;
+- `duplicates` — duplicate task that was merged;
+- `blocks` / `blocked_by` — dependency between work items.
 
-Tên relation phụ thuộc hệ thống; giữ semantic nhất quán trong integration layer.
+Relation names depend on the system; keep semantics consistent within the integration layer.
 
-### 3.3. Một incident có nhiều task, không phải một task cho mọi alert
+### 3.3. One Incident Has Many Tasks, Not One Task per Alert
 
-Ví dụ incident database có thể có task cho platform, application, data, security và customer communications. Một alert mới cùng nguyên nhân có thể được append vào incident hiện tại mà không tạo thêm một project/task set hoàn toàn mới.
+For instance, a database incident may have tasks for platform, application, data, security, and customer communications. A new alert with the same underlying cause can be appended to the existing incident without spinning up an entirely new set of projects/tasks.
 
-## 4. Xác định source of truth theo từng trường
+## 4. Defining Source of Truth Per Field
 
-Đây là quyết định quan trọng nhất trong tích hợp hai chiều. Không nên để hai hệ thống cùng ghi một trường mà không có quy tắc ưu tiên.
+This is the most critical decision in bidirectional integrations. Never let two systems overwrite the same field without clear precedence rules.
 
-| Trường | Nguồn đề xuất | Quy tắc |
+| Field | Recommended source | Rule |
 |---|---|---|
-| Incident severity | Incident system / IC | Work system chỉ hiển thị hoặc nhận snapshot |
-| Incident state | Incident system / IC | Không tự đóng incident khi task hoàn tất |
-| Commander | Incident system | Có thể map sang assignee/watchers nhưng không thay owner incident |
-| Incident impact/scope | Incident system | Work item tham chiếu scope liên quan |
-| Work item status | Work management system / task owner | Đồng bộ về incident dưới dạng progress |
-| Work item assignee | Work management system / team owner | Không tự đổi commander |
-| Due date | Work management system, theo SLA/policy | Incident chỉ hiển thị deadline và overdue |
-| Work priority | Work management system | Không suy ra severity incident trực tiếp |
-| Postmortem action acceptance | Incident/problem governance | Work item status là evidence tiến độ, không phải approval |
-| Change approval | Change management system | Task hoàn thành không thay approval |
-| Resolution summary | Incident system | Work item có thể cung cấp implementation notes |
+| Incident severity | Incident system / IC | Work system only displays or receives a snapshot |
+| Incident state | Incident system / IC | Do not auto-close an incident when a task completes |
+| Commander | Incident system | May map to assignee/watchers, but does not replace incident owner |
+| Incident impact/scope | Incident system | Work item references the related scope |
+| Work item status | Work management system / task owner | Synced back to incident as progress |
+| Work item assignee | Work management system / team owner | Does not automatically change commander |
+| Due date | Work management system, per SLA/policy | Incident only displays deadline and overdue status |
+| Work priority | Work management system | Do not directly infer incident severity |
+| Postmortem action acceptance | Incident/problem governance | Work item status is progress evidence, not approval |
+| Change approval | Change management system | Task completion does not replace approval |
+| Resolution summary | Incident system | Work item can provide implementation notes |
 
-Source of truth có thể khác nhau theo trường. Ghi mapping này trong integration contract và quản lý phiên bản.
+The source of truth can vary per field. Document this mapping in an integration contract and manage its versions.
 
-### 4.1. Không đồng nhất severity và priority
+### 4.1. Do Not Equate Severity and Priority
 
-Severity mô tả mức ảnh hưởng của incident; priority của task mô tả thứ tự xử lý công việc trong backlog. Một incident SEV1 có thể tạo task có priority khác nhau theo deadline, dependency và effort; một task priority cao có thể không liên quan incident đang active.
+Severity describes the impact of an incident; task priority describes the execution order of work in a backlog. A SEV1 incident can generate tasks with different priorities depending on deadlines, dependencies, and effort; a high-priority task may be unrelated to any active incident.
 
-### 4.2. Không đồng nhất incident state và task status
+### 4.2. Do Not Equate Incident State and Task Status
 
-Incident RESOLVED không có nghĩa mọi remediation task DONE. Task DONE không có nghĩa incident RESOLVED. Postmortem action có thể kéo dài nhiều tuần sau khi service đã ổn định.
+Incident `RESOLVED` does not mean all remediation tasks are `DONE`. Task `DONE` does not mean the incident is `RESOLVED`. Postmortem actions can span weeks after the service has stabilized.
 
-## 5. Mapping status giữa hai hệ thống
+## 5. Status Mapping Between the Two Systems
 
-### 5.1. Tách state machine
+### 5.1. Separate State Machines
 
-Ví dụ state machine incident:
+Example incident state machine:
 
 ```text
 TRIGGERED -> ACKNOWLEDGED -> INVESTIGATING
@@ -111,7 +111,7 @@ TRIGGERED -> ACKNOWLEDGED -> INVESTIGATING
                                   \-> REOPENED
 ```
 
-Ví dụ state machine work item:
+Example work item state machine:
 
 ```text
 BACKLOG -> READY -> IN_PROGRESS -> IN_REVIEW -> DONE
@@ -119,141 +119,141 @@ BACKLOG -> READY -> IN_PROGRESS -> IN_REVIEW -> DONE
                     \-> CANCELLED
 ```
 
-Không map trực tiếp RESOLVED = DONE. Một incident có thể resolved trong khi task còn open; một task done có thể chỉ là một phần mitigation.
+Never directly map `RESOLVED = DONE`. An incident can be resolved while tasks remain open; a completed task may only be part of a mitigation.
 
-### 5.2. Mapping nên là projection có ngữ nghĩa
+### 5.2. Mapping Should Be a Semantic Projection
 
-| Incident event/state | Work system action | Ghi chú |
+| Incident event/state | Work system action | Notes |
 |---|---|---|
-| Incident declared | Tạo linked work item nếu có action cụ thể | Không nhất thiết tạo task rỗng |
-| Mitigation assigned | Tạo task có owner và target | Liên kết incident ID |
-| Incident monitoring | Cập nhật context/impact trên task liên quan | Task vẫn theo workflow riêng |
-| Incident resolved | Append resolution reference | Không tự đóng task |
-| Postmortem approved | Tạo corrective actions | Có owner/deadline |
-| Task blocked | Gửi progress signal về incident/problem record | Không tự đổi incident severity |
-| Task done | Ghi completion evidence/link | Không tự kết luận root cause đã được khắc phục |
-| Incident reopened | Thông báo và liên kết work item hiện hành | Đánh giá scope, không tạo duplicate vô điều kiện |
+| Incident declared | Create linked work item if concrete action exists | Do not create empty tasks |
+| Mitigation assigned | Create task with owner and target | Link incident ID |
+| Incident monitoring | Update context/impact on related tasks | Tasks continue following their own workflow |
+| Incident resolved | Append resolution reference | Do not auto-close tasks |
+| Postmortem approved | Create corrective actions | With owner/deadline |
+| Task blocked | Send progress signal back to incident/problem record | Do not automatically alter incident severity |
+| Task done | Record completion evidence/link | Do not automatically conclude root cause is fixed |
+| Incident reopened | Notify and link existing work items | Reassess scope; do not unconditionally create duplicates |
 
-### 5.3. State mapping phải hỗ trợ trạng thái không tương đương
+### 5.3. State Mapping Must Support Non-Equivalent States
 
-Một số work system không có trạng thái MONITORING hoặc REOPENED. Dùng custom field hoặc relation metadata thay vì ép vào IN_PROGRESS mà không ghi lý do.
+Some work systems lack `MONITORING` or `REOPENED` states. Use custom fields or relation metadata instead of forcing them into `IN_PROGRESS` without recording the reason.
 
-## 6. Severity, priority, SLA và deadline
+## 6. Severity, Priority, SLA, and Deadlines
 
-### 6.1. Mapping có chủ đích
+### 6.1. Intentional Mapping
 
-Có thể định nghĩa policy để gợi ý priority hoặc due date cho task được tạo từ incident, dựa trên severity incident tại thời điểm tạo; business criticality của hệ thống; mức độ rủi ro còn lại; work item type; regulatory/customer commitment; dependency và thời gian cần thiết; change window và release cadence.
+Policies can suggest initial priority or due dates for tasks created from incidents based on: incident severity at creation time; system business criticality; residual risk level; work item type; regulatory/customer commitments; dependencies and required effort; and change windows and release cadence.
 
-Mapping chỉ tạo giá trị khởi đầu. Task owner/manager có thể cần điều chỉnh theo policy; mọi thay đổi phải lưu actor và reason.
+Mapping only sets initial values. Task owners/managers may adjust them per policy; every change must record actor and reason.
 
-### 6.2. Không sao chép deadline một cách mù quáng
+### 6.2. Do Not Blindly Copy Deadlines
 
-Một incident SEV1 không có nghĩa mọi postmortem action đều phải hoàn thành trong một giờ. Tách thời hạn mitigation trong incident; thời hạn corrective action; SLA phản hồi/nhận task; due date theo risk/priority; deadline pháp lý/khách hàng nếu có.
+A SEV1 incident does not mean every postmortem action must be completed within an hour. Separate: mitigation deadline during the incident; corrective action deadline; task response/triage SLA; due date by risk/priority; and legal/customer deadlines if applicable.
 
-### 6.3. Escalation khi task quá hạn
+### 6.3. Escalation When Tasks Are Overdue
 
-Quy tắc overdue nên phân biệt task đang active incident và task follow-up. Với task active incident, escalation có thể quay về IC/lead. Với postmortem action, escalation theo action owner, manager hoặc risk owner. Không page on-call mỗi lần backlog task quá hạn nếu policy không yêu cầu.
+Overdue rules should distinguish active-incident tasks from follow-up tasks. For active-incident tasks, escalation can go back to the IC/lead. For postmortem actions, escalate via the action owner, manager, or risk owner. Do not page on-call responders whenever a backlog task is overdue unless policy explicitly requires it.
 
-## 7. Ownership và assignment
+## 7. Ownership and Assignment
 
-### 7.1. Tách vai trò
+### 7.1. Separating Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Incident Commander** | Điều phối incident, quyết định severity/state và ưu tiên ứng cứu |
-| **Incident lead/technical lead** | Phân tích và điều phối mitigation |
-| **Work item assignee** | Thực hiện công việc cụ thể |
-| **Work item owner/team lead** | Chịu trách nhiệm tiến độ và nguồn lực |
-| **Data/business owner** | Chấp nhận kết quả nghiệp vụ/risk |
-| **Change approver** | Phê duyệt thay đổi production |
-| **Problem manager** | Điều phối điều tra nguyên nhân hệ thống và remediation dài hạn |
+| **Incident Commander** | Coordinates the incident, decides severity/state, and sets response priorities |
+| **Incident lead/technical lead** | Analyzes and coordinates mitigation |
+| **Work item assignee** | Executes the specific work |
+| **Work item owner/team lead** | Accountable for progress and resources |
+| **Data/business owner** | Accepts business/risk outcomes |
+| **Change approver** | Approves production changes |
+| **Problem manager** | Coordinates systemic root-cause investigation and long-term remediation |
 
-Một người có thể giữ nhiều vai trò, nhưng record phải thể hiện rõ vai trò nào đang được đảm nhiệm.
+One person may hold multiple roles, but the record must explicitly reflect which role is being performed.
 
-### 7.2. Tránh assignment rỗng
+### 7.2. Avoiding Unassigned Work Items
 
-Nếu work item được tạo tự động mà chưa xác định assignee, cần gán owning team/queue và due date triage theo policy. Không gán ngẫu nhiên cho người đang trực incident nếu họ không phải người thực hiện remediation.
+If a work item is created automatically without an identified assignee, assign it to the owning team/queue with a triage due date per policy. Do not randomly assign it to the on-call responder if they are not responsible for executing the remediation.
 
-### 7.3. Ownership handoff
+### 7.3. Ownership Handoff
 
-Khi task chuyển team hoặc assignee, đồng bộ cần giữ lịch sử người giao/nhận, thời điểm, reason và acceptance nếu quy trình yêu cầu. Chỉ thay assignee trong work system không nên âm thầm thay incident commander.
+When a task transfers between teams or assignees, synchronization must preserve the history of assigner/recipient, timestamp, reason, and acceptance if required by process. Changing an assignee in the work system alone must never silently change the Incident Commander.
 
-## 8. Tạo work item từ incident và postmortem
+## 8. Creating Work Items from Incidents and Postmortems
 
-### 8.1. Khi nào tạo task?
+### 8.1. When to Create a Task
 
-Tạo task khi có hành động cụ thể; kết quả nghiệm thu; owner hoặc owning team; deadline/target; dependency hoặc approval; evidence hoặc liên kết incident.
+Create a task when there is: a specific action; verifiable acceptance outcome; an owner or owning team; a deadline/target; dependencies or approvals; and evidence or an incident link.
 
-Không tạo task cho mọi câu hỏi điều tra tạm thời nếu chưa rõ deliverable. Ghi giả thuyết trong incident timeline; chuyển thành task khi đã có việc cần theo dõi.
+Do not create tasks for every temporary investigation question without a clear deliverable. Record hypotheses in the incident timeline; convert them to tasks once trackable work is identified.
 
-### 8.2. Nội dung work item tối thiểu
+### 8.2. Minimum Work Item Content
 
-Một task liên kết incident nên có:
+An incident-linked task should contain:
 
-- Tiêu đề theo hành động và kết quả;
-- Incident ID và incident link;
-- Problem/postmortem reference nếu có;
-- Impact/risk cần giảm;
-- Acceptance criteria có thể kiểm chứng;
+- Action- and outcome-oriented title;
+- Incident ID and incident link;
+- Problem/postmortem reference if applicable;
+- Impact/risk to be reduced;
+- Verifiable acceptance criteria;
 - Owner/team, priority, due date;
-- Dependencies và change requirement;
-- Evidence/implementation link;
-- Update cadence hoặc escalation rule.
+- Dependencies and change requirements;
+- Evidence/implementation links;
+- Update cadence or escalation rule.
 
-Ví dụ tiêu đề tốt: “Thêm kiểm tra idempotency cho payment capture retry”. Tiêu đề mơ hồ như “Fix incident” không đủ để giao việc.
+Good title example: "Add idempotency check to payment capture retry". Vague titles like "Fix incident" are insufficient for delegating work.
 
-### 8.3. Chuyển postmortem actions thành backlog
+### 8.3. Converting Postmortem Actions into Backlog Items
 
-Postmortem action nên có loại Prevent recurrence, Reduce blast radius, Improve detection, Improve response, Improve recovery, Improve data integrity hoặc Improve communication/governance.
+Postmortem actions should be categorized as: Prevent recurrence, Reduce blast radius, Improve detection, Improve response, Improve recovery, Improve data integrity, or Improve communication/governance.
 
-Mỗi action có expected outcome, owner, due date, priority/risk, verification method và incident reference. Đừng tạo một task “improve reliability” chung chung để thay cho các hành động cụ thể.
+Each action includes expected outcome, owner, due date, priority/risk, verification method, and incident reference. Do not create a generic "improve reliability" task as a substitute for concrete actions.
 
-## 9. Một chiều hay hai chiều?
+## 9. One-Way or Bidirectional?
 
-### 9.1. One-way sync
+### 9.1. One-Way Sync
 
-Ví dụ: incident system tạo task trong work system và sau đó chỉ nhận status/progress về.
+For example: the incident system creates a task in the work system and subsequently only receives status/progress updates back.
 
-Ưu điểm: ít xung đột, quyền sở hữu rõ, dễ audit. Nhược điểm: một số thay đổi trong work system có thể cần cập nhật thủ công hoặc qua luồng riêng.
+Pros: fewer conflicts, clear ownership, easy auditing. Cons: some updates in the work system may need manual updates or a separate flow.
 
-### 9.2. Bidirectional sync
+### 9.2. Bidirectional Sync
 
-Cho phép cập nhật một số field ở cả hai phía. Chỉ dùng khi có source of truth theo từng field; conflict resolution rõ; version/updated_at/actor; idempotency và loop prevention; audit và ownership; đã kiểm thử stale update, duplicate webhook và partial failure.
+Allows updating selected fields on both sides. Use only when there is: a per-field source of truth; clear conflict resolution; `version`/`updated_at`/actor tracking; idempotency and loop prevention; auditing and ownership; and thorough testing for stale updates, duplicate webhooks, and partial failures.
 
-Không bật đồng bộ hai chiều cho mọi field theo mặc định. Chọn một tập field nhỏ, có semantics rõ.
+Do not enable bidirectional sync for all fields by default. Select a small set of fields with clear semantics.
 
-### 9.3. Field ownership matrix
+### 9.3. Field Ownership Matrix
 
 | Field | Incident → Work | Work → Incident |
 |---|---|---|
 | Incident ID/link | Create/set | Read-only reference |
-| Incident severity | Set snapshot | Không ghi ngược |
-| Incident state | Set context | Không ghi ngược |
-| Task status | Không quản lý sau create | Sync progress |
-| Task assignee | Có thể gợi ý team | Sync assignee nếu policy |
-| Task due date | Có thể đề xuất | Sync deadline đã xác nhận |
-| Acceptance evidence | Có thể link | Append completion reference |
-| Resolution summary | Read-only context | Không tự sửa incident resolution |
+| Incident severity | Set snapshot | Do not write back |
+| Incident state | Set context | Do not write back |
+| Task status | Do not manage after create | Sync progress |
+| Task assignee | May suggest team | Sync assignee if per policy |
+| Task due date | May propose | Sync confirmed deadline |
+| Acceptance evidence | May link | Append completion reference |
+| Resolution summary | Read-only context | Do not auto-edit incident resolution |
 
-### 9.4. Không để sync loop
+### 9.4. Preventing Sync Loops
 
-Nếu Incident system update work item, webhook từ work system quay lại không được tạo thêm một update giống hệt. Dùng integration actor ID, source system, event ID, idempotency key và field-level diff. Bỏ qua event do chính integration vừa phát nếu payload/version không đổi, nhưng vẫn ghi audit theo policy.
+If the incident system updates a work item, the resulting webhook from the work system must not trigger an identical update back. Use integration actor IDs, source system tags, event IDs, idempotency keys, and field-level diffs. Ignore events emitted by the integration itself if the payload/version has not changed, while still recording audit logs per policy.
 
-## 10. Kiến trúc tích hợp
+## 10. Integration Architecture
 
-### 10.1. API/webhook trực tiếp
+### 10.1. Direct API/Webhooks
 
-Phù hợp khi volume thấp hoặc cần tích hợp đơn giản. Cần authentication, schema validation, rate limit, timeout, retry, idempotency và error queue.
+Suitable when volume is low or integration needs are simple. Requires authentication, schema validation, rate limits, timeouts, retries, idempotency, and an error queue.
 
-### 10.2. Event bus/integration service
+### 10.2. Event Bus/Integration Service
 
-Phù hợp khi nhiều incident/work systems, cần decoupling, durable buffering, mapping/versioning tập trung và observability. Cần vận hành consumer, DLQ, replay, ordering và schema registry.
+Suitable when connecting multiple incident/work systems, requiring decoupling, durable buffering, centralized mapping/versioning, and observability. Requires operating consumers, DLQs, replays, ordering, and a schema registry.
 
-### 10.3. iPaaS/no-code workflow
+### 10.3. iPaaS/No-Code Workflows
 
-Phù hợp để nối SaaS nhanh. Cần version workflow, secrets, owner, environment separation, test, error branch, retry và audit. Workflow quan trọng với incident không nên chỉ có một người tạo và không có quy trình review.
+Suitable for quickly connecting SaaS tools. Requires workflow versioning, secret management, owners, environment separation, testing, error branches, retries, and auditing. Incident-critical workflows should not be built by a single person without a review process.
 
-### 10.4. Kiến trúc tham khảo
+### 10.4. Reference Architecture
 
 ```mermaid
 flowchart LR
@@ -268,13 +268,13 @@ flowchart LR
     M --> A["Audit / metrics / DLQ"]
 ```
 
-Integration gateway giữ mapping và state đồng bộ. Incident và work system vẫn là nguồn dữ liệu gốc cho các trường thuộc quyền sở hữu của chúng.
+The integration gateway maintains synchronized mappings and state. Both the incident and work systems remain the authoritative data sources for the fields they own.
 
-## 11. Data contract và field mapping
+## 11. Data Contract and Field Mapping
 
-### 11.1. Mapping phải có version
+### 11.1. Mappings Must Be Versioned
 
-Ví dụ mapping contract:
+Illustrative mapping contract:
 
 ```yaml
 mapping_version: incident-work-v1
@@ -310,106 +310,106 @@ controls:
   audit_all_mutations: true
 ```
 
-Đây là cấu hình minh họa. Schema thật cần validate field type, required/optional, enum, relation, permissions và version compatibility.
+This is an illustrative configuration. Real schemas must validate field types, required/optional attributes, enums, relations, permissions, and version compatibility.
 
-### 11.2. Lưu mapping hai chiều một cách rõ ràng
+### 11.2. Explicitly Storing Bidirectional Mappings
 
-Giữ bảng/link registry gồm internal incident ID, external work item ID, relation type, source system, mapping version, created_at, last_synced_at, last_source_event_id, sync state và error. Không chỉ dựa trên title hoặc URL để tìm lại record.
+Maintain a link registry table containing: internal incident ID, external work item ID, relation type, source system, mapping version, `created_at`, `last_synced_at`, `last_source_event_id`, sync state, and error. Do not rely solely on titles or URLs to relocate records.
 
-### 11.3. Custom fields và taxonomy
+### 11.3. Custom Fields and Taxonomy
 
-Định nghĩa các field như incident ID, severity snapshot, affected service, postmortem reference, corrective action type và risk. Tránh tạo quá nhiều custom fields trùng ý nghĩa; dùng controlled vocabulary và owner cho taxonomy.
+Define fields such as incident ID, severity snapshot, affected service, postmortem reference, corrective action type, and risk. Avoid creating too many overlapping custom fields; maintain a controlled vocabulary and an owner for the taxonomy.
 
-## 12. Idempotency, retry và xử lý duplicate
+## 12. Idempotency, Retries, and Duplicate Handling
 
-### 12.1. Create task phải idempotent
+### 12.1. Task Creation Must Be Idempotent
 
-Webhook có thể được gửi lại; API timeout có thể xảy ra sau khi task đã tạo. Trước retry create, tìm theo external correlation key hoặc idempotency key. Một khóa có thể gồm incident ID + action ID + work system project/tenant.
+Webhooks can be resent; API timeouts can happen after a task has been created. Before retrying a creation call, query by external correlation key or idempotency key. A key can combine `incident ID + action ID + work system project/tenant`.
 
-Không dùng task title làm unique key; hai action có thể cùng tên nhưng khác scope.
+Never use the task title as a unique key; two separate actions can share the same title with different scopes.
 
-### 12.2. Retry có backoff và giới hạn
+### 12.2. Bounded Retries with Backoff
 
-Lỗi mạng/429/5xx có thể retry với exponential backoff và jitter theo retry budget. Lỗi validation/permission/schema thường không tự retry liên tục; chuyển vào DLQ hoặc integration error queue để owner sửa.
+Network errors/429/5xx can be retried with exponential backoff and jitter within a retry budget. Validation/permission/schema errors generally should not be retried continuously; route them to a DLQ or integration error queue for owner resolution.
 
-### 12.3. Duplicate resolution
+### 12.3. Duplicate Resolution
 
-Nếu duplicate đã tạo:
+If a duplicate has already been created:
 
-1. Giữ lại audit và external IDs;
-2. Xác định record canonical;
-3. Kiểm tra task nào đã có comment/assignment/progress;
-4. Chọn merge/close duplicate theo quyền;
-5. Cập nhật link registry;
-6. Ghi incident timeline và thông báo owner bị ảnh hưởng.
+1. Preserve audit logs and external IDs;
+2. Identify the canonical record;
+3. Check which task already has comments/assignments/progress;
+4. Merge/close the duplicate according to permissions;
+5. Update the link registry;
+6. Record in the incident timeline and notify affected owners.
 
-Không xóa duplicate âm thầm vì có thể mất lịch sử và assignment.
+Never silently delete duplicates, as this can erase history and assignments.
 
-## 13. Conflict resolution và stale updates
+## 13. Conflict Resolution and Stale Updates
 
-### 13.1. Version-aware update
+### 13.1. Version-Aware Updates
 
-Mỗi event/update nên có source version, updated_at, actor và source system. Nếu nhận update cũ hơn phiên bản đã xử lý, bỏ qua hoặc đưa vào conflict queue theo policy. Timestamp một mình có thể không đủ khi clock skew hoặc hệ thống có eventual consistency.
+Each event/update should carry source version, `updated_at`, actor, and source system. If an update arrives that is older than the already-processed version, ignore it or send it to a conflict queue per policy. Timestamps alone may be insufficient when clock skew or eventual consistency exists.
 
-### 13.2. Field-level merge
+### 13.2. Field-Level Merge
 
-Nếu incident state do incident system quản lý và task status do work system quản lý, cập nhật độc lập hai field. Không dùng last-write-wins cho toàn bộ record.
+If incident state is owned by the incident system and task status is owned by the work system, update the two fields independently. Do not use last-write-wins across the entire record.
 
-### 13.3. Conflict cần human review khi ảnh hưởng governance
+### 13.3. Conflicts Affecting Governance Require Human Review
 
-Ví dụ: work system đánh dấu task DONE nhưng acceptance criteria chưa được verifier chấp nhận; task bị đóng do duplicate trong khi incident vẫn cần remediation; incident được reopen sau khi task đã archived. Integration nên ghi conflict và yêu cầu owner xác nhận, không tự suy diễn.
+For example: the work system marks a task `DONE` before acceptance criteria are confirmed by a verifier; a task is closed as a duplicate while the incident still requires remediation; an incident is reopened after the task was archived. The integration should record the conflict and require owner confirmation rather than guessing.
 
-### 13.4. Audit conflict
+### 13.4. Auditing Conflicts
 
-Lưu giá trị trước/sau, nguồn, actor, timestamp, mapping version, rule đã áp dụng và quyết định giải quyết. Nếu một hệ thống không thể cung cấp actor/version, giảm phạm vi bidirectional sync.
+Store before/after values, source, actor, timestamp, mapping version, applied rule, and resolution decision. If a system cannot supply actor/version, narrow the scope of bidirectional sync.
 
-## 14. Webhook, polling và event delivery
+## 14. Webhooks, Polling, and Event Delivery
 
-### 14.1. Webhook
+### 14.1. Webhooks
 
-Webhook giảm độ trễ nhưng có thể duplicate, đến sai thứ tự hoặc timeout. Xác thực signature/OAuth/mTLS, kiểm tra event ID, schema version, timestamp, replay protection và payload size. Acknowledge nhanh sau khi lưu bền vững; xử lý mapping async.
+Webhooks reduce latency, but they can duplicate, arrive out of order, or time out. Verify signatures/OAuth/mTLS, check event ID, schema version, timestamp, replay protection, and payload size. Acknowledge quickly after durable storage; process mapping asynchronously.
 
-### 14.2. Polling/reconciliation
+### 14.2. Polling/Reconciliation
 
-Polling có thể phát hiện event bị mất hoặc webhook lỗi. Dùng updated_since/cursor/sequence nếu API hỗ trợ, page size và rate limit hợp lý. Không poll toàn bộ backlog quá thường xuyên.
+Polling can catch missed events or webhook failures. Use `updated_since`/cursor/sequence if supported by the API, with reasonable page sizes and rate limits. Do not poll the entire backlog too frequently.
 
 ### 14.3. Hybrid
 
-Dùng webhook cho near-real-time, polling định kỳ để reconcile. Ghi last successful cursor, lag và số record kiểm tra. Khi webhook outage, polling phải có thể bắt kịp mà không tạo duplicate.
+Use webhooks for near-real-time updates and periodic polling to reconcile. Record the last successful cursor, lag, and number of checked records. During a webhook outage, polling must be able to catch up without generating duplicates.
 
-### 14.4. Ordering và deletion
+### 14.4. Ordering and Deletion
 
-Không giả định event luôn đến theo thứ tự. Cần version guard. Khi task bị xóa/archive, ghi tombstone/reference và xử lý theo policy; không tự xóa incident link hoặc mất evidence.
+Do not assume events always arrive in order. Use version guards. When a task is deleted/archived, record a tombstone/reference and handle according to policy; do not automatically delete the incident link or lose evidence.
 
-## 15. Security, privacy và permission mapping
+## 15. Security, Privacy, and Permission Mapping
 
-### 15.1. Least privilege
+### 15.1. Least Privilege
 
-Integration identity chỉ có quyền cần thiết: tạo task, cập nhật field được phép, thêm relation/comment hoặc đọc status. Không cấp admin token chung cho incident và work systems.
+Integration identities should only hold necessary permissions: creating tasks, updating permitted fields, adding relations/comments, or reading statuses. Do not grant a shared admin token across both incident and work systems.
 
-### 15.2. Permission mismatch
+### 15.2. Permission Mismatches
 
-Một responder có thể xem incident nhưng không có quyền xem task/project; một task có thể chứa customer data không nên chia sẻ trong incident channel. Kiểm tra audience/role khi tạo link và không copy nội dung nhạy cảm sang hệ thống có quyền rộng hơn.
+A responder may view an incident without having access to a specific task/project; conversely, a task might contain customer data that should not be shared in an incident channel. Check audience/roles when generating links and avoid copying sensitive content into systems with broader access.
 
-### 15.3. Data minimization
+### 15.3. Data Minimization
 
-Chỉ đồng bộ incident ID, summary, service, severity snapshot, impact summary đã được phép, action, acceptance criteria và references. Không sao chép raw logs, secrets, customer payload hoặc toàn bộ timeline sang backlog.
+Only sync incident ID, summary, service, severity snapshot, approved impact summary, action, acceptance criteria, and references. Do not copy raw logs, secrets, customer payloads, or the full timeline into the backlog.
 
-### 15.4. Audit và token lifecycle
+### 15.4. Auditing and Token Lifecycle
 
-Lưu integration actor, token identity/reference, action, target, timestamp, result và request ID. Secret nằm trong vault/secret manager; có rotation, expiry, revocation và alert trước khi credential hết hạn.
+Log integration actor, token identity/reference, action, target, timestamp, result, and request ID. Keep secrets in a vault/secret manager; enforce rotation, expiry, revocation, and alerts prior to credential expiration.
 
-## 16. Change management và task execution
+## 16. Change Management and Task Execution
 
-Work item có thể yêu cầu production change. Task DONE không đồng nghĩa change đã được approve hoặc triển khai thành công.
+A work item may require a production change. A `DONE` task does not mean the change has been approved or successfully deployed.
 
-Workflow nên liên kết work item tới change request; change request tới approver/risk/maintenance window; change request tới deployment ID; deployment tới runtime version/evidence; incident tới mitigation/result; post-change validation tới task acceptance.
+Workflows should link: work item to change request; change request to approver/risk/maintenance window; change request to deployment ID; deployment to runtime version/evidence; incident to mitigation/result; and post-change validation to task acceptance.
 
-Nếu change bị rollback, work item phải phản ánh outcome và incident record phải nhận evidence. Không tự đóng task chỉ vì pipeline báo success nếu runtime validation chưa đạt.
+If a change is rolled back, the work item must reflect the outcome and the incident record must receive the evidence. Do not automatically close a task just because a pipeline reports success if runtime validation has not passed.
 
-## 17. Postmortem action lifecycle
+## 17. Postmortem Action Lifecycle
 
-### 17.1. Từ finding tới verified completion
+### 17.1. From Finding to Verified Completion
 
 ```mermaid
 stateDiagram-v2
@@ -427,77 +427,77 @@ stateDiagram-v2
     Verified --> [*]
 ```
 
-Tên state có thể khác trong work system. Cần phân biệt implementation complete với verified effective.
+State names may differ in your work system. Always distinguish `implementation complete` from `verified effective`.
 
-### 17.2. Acceptance criteria
+### 17.2. Acceptance Criteria
 
-Ví dụ action “Thêm alert khi CDC lag vượt ngưỡng” cần rule được version control; test alert firing/resolved; routing đúng team; runbook link hợp lệ; tabletop hoặc controlled test chứng minh người trực nhận được; owner xác nhận và evidence được gắn vào work item.
+For example, the action "Add alert when CDC lag exceeds threshold" requires: rule under version control; tested alert firing/resolved states; accurate team routing; valid runbook link; tabletop or controlled test proving on-call receipt; owner confirmation; and evidence attached to the work item.
 
-### 17.3. Đo hiệu quả, không chỉ đếm task DONE
+### 17.3. Measure Effectiveness, Not Just Task DONE Counts
 
-Theo dõi recurrence, detection time, blast radius, recovery time, data integrity findings và alert precision sau khi action verified. Một task done nhưng không giảm rủi ro thì cần xem lại.
+Track recurrence, detection time, blast radius, recovery time, data integrity findings, and alert precision after an action is verified. A task marked done that fails to reduce risk needs review.
 
-## 18. Failure handling và vận hành integration
+## 18. Failure Handling and Integration Operations
 
-| Failure | Hậu quả | Xử lý |
+| Failure | Consequence | Handling |
 |---|---|---|
-| Incident API unavailable | Không có context nguồn | Buffer outbox, retry, giữ incident ID |
-| Work system API unavailable | Task không tạo/cập nhật | Durable queue, DLQ, retry và visible pending |
-| Webhook duplicate | Tạo task/comment trùng | Event ID/idempotency registry |
-| Schema drift | Mapping fail hoặc mất field | Contract validation, version pinning, quarantine |
-| Permission revoked | Sync bị từ chối | Credential alert, owner và controlled rotation |
-| Rate limit | Backlog tăng | Backoff, concurrency control, priority queue |
-| Partial success | Task tạo nhưng link registry chưa lưu | Reconcile by idempotency/correlation key |
-| Conflicting update | Field bị ghi đè | Field ownership, version guard, conflict queue |
+| Incident API unavailable | Missing source context | Buffer in outbox, retry, keep incident ID |
+| Work system API unavailable | Task not created/updated | Durable queue, DLQ, retry, and visible pending state |
+| Duplicate webhook | Duplicate tasks/comments created | Event ID/idempotency registry |
+| Schema drift | Mapping fails or fields dropped | Contract validation, version pinning, quarantine |
+| Permission revoked | Sync rejected | Credential alert, owner, and controlled rotation |
+| Rate limit | Backlog grows | Backoff, concurrency control, priority queue |
+| Partial success | Task created but link registry not saved | Reconcile by idempotency/correlation key |
+| Conflicting update | Field overwritten | Field ownership, version guard, conflict queue |
 | Task archived/deleted | Broken link | Tombstone, archive reference, link health |
-| Integration loop | Updates lặp giữa hai hệ thống | Source event ID, integration actor, no-op detection |
-| Audit sink unavailable | Không truy vết được thay đổi | Durable spool, alert và hạn chế mutation |
+| Integration loop | Endless updates between both systems | Source event ID, integration actor, no-op detection |
+| Audit sink unavailable | Changes untraceable | Durable spool, alert, and restrict sensitive mutations |
 
-Mọi trạng thái pending/error cần hiển thị trên dashboard integration. Không để task creation fail âm thầm trong lúc incident đang active.
+All pending/error states must be visible on an integration dashboard. Never let task creation fail silently during an active incident.
 
-## 19. Runbook xử lý đồng bộ
+## 19. Synchronization Troubleshooting Runbook
 
-### 19.1. Quy trình vận hành
+### 19.1. Operational Procedure
 
-1. Xác định incident ID, action ID và external work item ID.
-2. Kiểm tra integration health, credentials, rate limit và queue lag.
-3. Kiểm tra source of truth của field bị lệch.
-4. Tìm event ID/idempotency key để biết đã xử lý hay chưa.
-5. Đọc error class: transient, validation, permission, conflict hay permanent.
-6. Sửa mapping/permission/schema theo change control nếu cần.
-7. Replay event an toàn từ DLQ hoặc reconcile bằng polling.
-8. Xác minh link registry, field values, relation và audit.
-9. Thông báo owner nếu task/assignment/deadline thay đổi.
-10. Ghi incident timeline và đóng integration error khi đã xác minh.
+1. Identify incident ID, action ID, and external work item ID.
+2. Check integration health, credentials, rate limits, and queue lag.
+3. Verify the source of truth for the mismatched field.
+4. Look up event ID/idempotency key to check whether it was already processed.
+5. Inspect error class: transient, validation, permission, conflict, or permanent.
+6. Fix mapping/permissions/schema under change control if needed.
+7. Safely replay events from DLQ or reconcile via polling.
+8. Verify link registry, field values, relations, and audits.
+9. Notify owners if tasks/assignments/deadlines changed.
+10. Update the incident timeline and close the integration error once verified.
 
-### 19.2. Điều kiện dừng
+### 19.2. Stop Conditions
 
-Pause sync khi phát hiện field source of truth sai, duplicate mutation tăng, mapping version lỗi, token compromise, permission leak, sync loop hoặc audit không ghi được. Giữ event trong durable queue/DLQ và chuyển sang manual workflow đã định nghĩa.
+Pause sync when detecting incorrect field source of truth, rising duplicate mutations, broken mapping versions, token compromise, permission leaks, sync loops, or inability to write audit logs. Retain events in the durable queue/DLQ and switch to the defined manual workflow.
 
-### 19.3. Manual fallback
+### 19.3. Manual Fallback
 
-Khi integration unavailable, tạo work item theo template được duyệt, ghi external ID vào incident record, đánh dấu sync state manual, người thực hiện và thời gian. Khi integration hoạt động lại, reconcile để tránh tạo duplicate. Manual fallback cần audit như automation.
+When the integration is unavailable, create work items using an approved template, record external IDs in the incident record, and mark sync state as `manual` along with actor and timestamp. When integration recovers, reconcile to prevent duplicates. Manual fallbacks require auditing just like automation.
 
-## 20. Chỉ số đánh giá tích hợp
+## 20. Integration Evaluation Metrics
 
-| Metric | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 |---|---|---|
-| **Work item creation latency** | Từ action accepted tới task created | Phân biệt active incident và follow-up |
-| **Link coverage** | Tỷ lệ action items có work item/reference hợp lệ | Không tạo task rỗng để tăng tỷ lệ |
-| **Sync success rate** | Tỷ lệ event được áp dụng đúng | Tách retry thành công và lỗi |
-| **Sync lag** | Độ trễ event → target update | Theo dõi theo hệ thống/priority |
-| **Duplicate work item rate** | Task trùng do retry/correlation sai | Phân loại nguyên nhân |
-| **Conflict rate** | Field updates xung đột | Đánh giá source-of-truth design |
-| **Overdue remediation rate** | Action quá hạn | Phân theo risk/owner |
-| **Verified action rate** | Action được kiểm tra hiệu quả | Khác với task status DONE |
-| **Integration error age** | Thời gian lỗi sync chưa xử lý | Có escalation và owner |
-| **Postmortem action closure** | Tỷ lệ corrective action hoàn thành/verified | Theo dõi recurrence và risk reduction |
+| **Work item creation latency** | From action accepted to task created | Distinguish active incident vs. follow-up |
+| **Link coverage** | Percentage of action items with valid work items/references | Do not create empty tasks to inflate ratio |
+| **Sync success rate** | Percentage of events properly applied | Separate successful retries from errors |
+| **Sync lag** | Delay from event → target update | Monitor by system/priority |
+| **Duplicate work item rate** | Duplicate tasks caused by retries/wrong correlation | Classify root causes |
+| **Conflict rate** | Conflicting field updates | Assess source-of-truth design |
+| **Overdue remediation rate** | Overdue actions | Segment by risk/owner |
+| **Verified action rate** | Actions verified for effectiveness | Different from task status `DONE` |
+| **Integration error age** | Duration sync errors remain unresolved | Requires escalation and owner |
+| **Postmortem action closure** | Percentage of corrective actions completed/verified | Track recurrence and risk reduction |
 
-Không tối ưu sync success bằng cách bỏ qua event lỗi. Cần đo cả completeness, correctness, timeliness và khả năng truy vết.
+Do not optimize sync success by ignoring failed events. Measure completeness, correctness, timeliness, and traceability together.
 
-## 21. Ví dụ payload tạo work item từ incident
+## 21. Example Payload Creating a Work Item from an Incident
 
-JSON minh họa:
+Illustrative JSON:
 
 ```json
 {
@@ -531,114 +531,114 @@ JSON minh họa:
 }
 ```
 
-Payload thực cần xác thực caller, validate enums, escape text, kiểm tra quyền project/team và không chứa raw log/secret/customer payload.
+Real payloads must authenticate callers, validate enums, escape text, check project/team permissions, and contain no raw logs, secrets, or customer payloads.
 
-## 22. Tám tình huống luyện tập
+## 22. Eight Practice Scenarios
 
-### Tình huống A — Incident resolved nhưng task remediation còn open
+### Scenario A — Incident Resolved While Remediation Task Remains Open
 
-**Quan sát:** Service ổn định, nhưng action sửa retry handler chưa triển khai.
+**Observation:** Service is stable, but the action to fix the retry handler has not yet been deployed.
 
-**Xử lý:** Giữ incident resolved theo policy, task tiếp tục open với owner/deadline và risk; dashboard remediation hiển thị residual work.
+**Handling:** Keep the incident resolved per policy, keep the task open with owner/deadline and risk; remediation dashboard shows residual work.
 
-### Tình huống B — Task DONE nhưng acceptance chưa được xác minh
+### Scenario B — Task DONE Before Acceptance Is Verified
 
-**Quan sát:** Developer đóng task sau khi merge code, chưa có production validation.
+**Observation:** Developer closes the task after merging code, without production validation.
 
-**Xử lý:** Map status thành implemented, chưa verified; yêu cầu verifier/evidence trước khi đóng corrective action.
+**Handling:** Map status to `implemented`, not `verified`; require a verifier/evidence before closing the corrective action.
 
-### Tình huống C — Webhook gửi lại tạo duplicate task
+### Scenario C — Resent Webhook Creates Duplicate Task
 
-**Quan sát:** Work API đã tạo task nhưng response timeout; retry tạo bản thứ hai.
+**Observation:** Work API created the task, but the response timed out; retry creates a second copy.
 
-**Xử lý:** Query bằng idempotency key/correlation; chọn canonical record, giữ audit và xử lý duplicate theo quyền.
+**Handling:** Query by idempotency key/correlation; pick the canonical record, preserve audit logs, and dispose of the duplicate per permissions.
 
-### Tình huống D — Work item priority cao hơn incident severity
+### Scenario D — Work Item Priority Higher Than Incident Severity
 
-**Quan sát:** Task security remediation được đặt highest trong backlog dù incident ban đầu SEV3.
+**Observation:** A security remediation task is set to highest priority in the backlog even though the initial incident was SEV3.
 
-**Xử lý:** Giữ hai taxonomy riêng; không suy ra severity incident từ priority task.
+**Handling:** Keep the two taxonomies separate; do not infer incident severity from task priority.
 
-### Tình huống E — Work system ghi đè incident state
+### Scenario E — Work System Overwrites Incident State
 
-**Quan sát:** Bidirectional sync map task Done sang incident Resolved.
+**Observation:** Bidirectional sync maps task `Done` to incident `Resolved`.
 
-**Xử lý:** Dừng rule sai; khôi phục incident state từ nguồn có thẩm quyền; chuyển sang field ownership mapping và audit.
+**Handling:** Halt the faulty rule; restore incident state from the authoritative source; switch to field ownership mapping and audit.
 
-### Tình huống F — Permission mismatch
+### Scenario F — Permission Mismatch
 
-**Quan sát:** Integration bot tạo task trong project công khai, description chứa impact summary nhạy cảm.
+**Observation:** Integration bot creates a task in a public project with a description containing a sensitive impact summary.
 
-**Xử lý:** Giới hạn access, redaction, đánh giá exposure theo policy, sửa project mapping và token scope.
+**Handling:** Restrict access, redact, evaluate exposure per policy, fix project mapping and token scope.
 
-### Tình huống G — Work system unavailable trong incident SEV1
+### Scenario G — Work System Unavailable During SEV1 Incident
 
-**Quan sát:** Task API không hoạt động; action item cần theo dõi ngay.
+**Observation:** Task API is down; action items need immediate tracking.
 
-**Xử lý:** Dùng manual fallback template trong incident record, giữ action ID và reconcile sau; không trì hoãn mitigation chỉ vì task chưa tạo.
+**Handling:** Use the manual fallback template inside the incident record, retain action IDs, and reconcile later; do not delay mitigation just because tasks cannot be created.
 
-### Tình huống H — Postmortem action quá hạn và incident tái diễn
+### Scenario H — Postmortem Action Overdue and Incident Recurs
 
-**Quan sát:** Corrective action bị blocked nhiều tuần; cùng lỗi xảy ra lại.
+**Observation:** Corrective action was blocked for weeks; the same failure recurs.
 
-**Xử lý:** Escalate owner/risk manager, liên kết incident mới với problem/action cũ, đánh giá priority và hiệu quả governance.
+**Handling:** Escalate to owner/risk manager, link the new incident to the old problem/action, and reassess priority and governance effectiveness.
 
-## 23. Diễn tập và postmortem
+## 23. Drills and Postmortems
 
-### 23.1. Sáu bài tabletop
+### 23.1. Six Tabletop Exercises
 
-**Bài tập A — Tạo task khi incident đang active.** Nhóm xác định action nào cần task, owner, deadline, relation và acceptance criteria.
+**Exercise A — Creating tasks during an active incident.** The team identifies which actions require tasks, owners, deadlines, relations, and acceptance criteria.
 
-**Bài tập B — Incident resolved, remediation chưa xong.** Nhóm chứng minh incident state và task state được giữ riêng, residual risk có owner.
+**Exercise B — Incident resolved, remediation unfinished.** The team proves incident state and task state remain separate and residual risk has an owner.
 
-**Bài tập C — Webhook duplicate và stale update.** Nhóm dùng idempotency key, version guard và conflict queue để không tạo task trùng/ghi đè.
+**Exercise C — Duplicate webhooks and stale updates.** The team uses idempotency keys, version guards, and conflict queues to prevent duplicate tasks or overwrites.
 
-**Bài tập D — Work system unavailable.** Nhóm vận hành manual fallback, lưu external reference và reconcile khi hệ thống hoạt động lại.
+**Exercise D — Work system unavailable.** The team operates the manual fallback, stores external references, and reconciles once the system recovers.
 
-**Bài tập E — Task DONE nhưng hiệu quả chưa chứng minh.** Nhóm thiết kế verification gate và chỉ số recurrence/risk reduction.
+**Exercise E — Task DONE without proven effectiveness.** The team designs verification gates and recurrence/risk-reduction metrics.
 
-**Bài tập F — Quyền truy cập sai.** Nhóm xử lý data minimization, project permissions, token rotation và audit.
+**Exercise F — Incorrect access permissions.** The team handles data minimization, project permissions, token rotation, and auditing.
 
-### 23.2. Câu hỏi postmortem
+### 23.2. Postmortem Questions
 
-- Incident action có được chuyển thành work item đủ cụ thể?
-- Source of truth theo field có được định nghĩa?
-- Severity và priority có bị trộn?
-- Incident state có bị task status thay đổi?
-- Task có owner, acceptance criteria, deadline và dependency?
-- Duplicate webhook/partial success có được xử lý idempotent?
-- Conflict/stale update có version guard?
-- Work item permissions có phù hợp incident data classification?
-- Manual fallback có audit và reconcile?
-- Postmortem action DONE có được verified?
-- Overdue action có escalation và risk owner?
-- Integration health/lag/error có dashboard và alert?
+- Were incident actions converted into sufficiently concrete work items?
+- Was a per-field source of truth defined?
+- Were severity and priority conflated?
+- Was incident state altered by task status?
+- Did tasks have owners, acceptance criteria, deadlines, and dependencies?
+- Were duplicate webhooks/partial successes handled idempotently?
+- Did conflicts/stale updates have version guards?
+- Did work item permissions match incident data classifications?
+- Was manual fallback audited and reconciled?
+- Were `DONE` postmortem actions verified?
+- Did overdue actions have escalation and a risk owner?
+- Did integration health/lag/errors have dashboards and alerts?
 
-Hành động cải tiến nên có owner, deadline và tiêu chí nghiệm thu: mapping contract versioning, idempotency registry, field ownership matrix, task template, manual fallback, access review, conflict dashboard, verified-action gate và remediation governance. Tập trung vào thiết kế hệ thống và quy trình, không quy lỗi cho cá nhân.
+Improvement actions require owners, deadlines, and acceptance criteria: mapping contract versioning, idempotency registry, field ownership matrix, task templates, manual fallback, access reviews, conflict dashboards, verified-action gates, and remediation governance. Focus on system and process design, not blaming individuals.
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- [ ] Phân biệt incident, task, bug, problem, change, postmortem action và epic.
-- [ ] Chọn mô hình parent/link/project phù hợp với hai workflow.
-- [ ] Relation có semantic rõ và link registry giữ external IDs.
-- [ ] Source of truth được định nghĩa theo từng field.
-- [ ] Severity incident tách biệt priority work item.
-- [ ] Incident state tách biệt task status.
-- [ ] Status mapping hỗ trợ state không tương đương và không tự đóng incident.
-- [ ] Task có action, acceptance criteria, owner/team, deadline và incident reference.
-- [ ] Postmortem actions có verification criteria và risk owner.
-- [ ] Assignment/handoff lưu actor, timestamp và acceptance.
-- [ ] One-way/bidirectional sync được chọn có chủ đích.
-- [ ] Idempotency, retry/backoff, event ordering và loop prevention được triển khai.
-- [ ] Conflict resolution dùng field ownership/version guard.
-- [ ] Webhook có polling/reconciliation fallback.
-- [ ] DLQ/error queue có owner, dashboard và replay runbook.
-- [ ] Integration identity dùng least privilege, secret rotation và audit.
-- [ ] Data minimization và project permissions bảo vệ incident context.
-- [ ] Change approval/deployment evidence được liên kết đúng lifecycle.
-- [ ] Manual fallback hoạt động khi một hệ thống unavailable.
-- [ ] Metrics đo sync lag, duplicate, conflict, overdue và verified action.
-- [ ] Có contract tests, failure injection, tabletop và canary rollout.
-- [ ] Postmortem actions được theo dõi đến khi hiệu quả được xác minh.
+- [ ] Distinguish incident, task, bug, problem, change, postmortem action, and epic.
+- [ ] Select parent/link/project model suited to both workflows.
+- [ ] Relations have clear semantics and link registry holds external IDs.
+- [ ] Source of truth is defined per field.
+- [ ] Incident severity is separated from work item priority.
+- [ ] Incident state is separated from task status.
+- [ ] Status mapping supports non-equivalent states and never auto-closes incidents.
+- [ ] Tasks include action, acceptance criteria, owner/team, deadline, and incident reference.
+- [ ] Postmortem actions have verification criteria and a risk owner.
+- [ ] Assignments/handoffs log actor, timestamp, and acceptance.
+- [ ] One-way vs. bidirectional sync is chosen intentionally.
+- [ ] Idempotency, retry/backoff, event ordering, and loop prevention are implemented.
+- [ ] Conflict resolution uses field ownership/version guards.
+- [ ] Webhooks have a polling/reconciliation fallback.
+- [ ] DLQ/error queues have owners, dashboards, and replay runbooks.
+- [ ] Integration identities use least privilege, secret rotation, and auditing.
+- [ ] Data minimization and project permissions protect incident context.
+- [ ] Change approvals/deployment evidence are properly linked across the lifecycle.
+- [ ] Manual fallback works when either system is unavailable.
+- [ ] Metrics measure sync lag, duplicates, conflicts, overdue items, and verified actions.
+- [ ] Contract tests, failure injection, tabletops, and canary rollouts are in place.
+- [ ] Postmortem actions are tracked until effectiveness is verified.
 
-**Ghi nhớ:** Tích hợp tốt biến quyết định và bài học trong incident thành công việc có owner, deadline và bằng chứng hoàn tất. Giữ incident và task là hai entity riêng, xác định source of truth theo từng trường, đồng bộ có idempotency/version/audit, và theo dõi corrective action tới khi hiệu quả được xác minh. Một incident có thể đã resolved trong khi remediation còn mở; một task có thể DONE trong khi incident vẫn đang điều tra.
+**Remember:** Good integration turns incident decisions and lessons into work with an owner, deadline, and proof of completion. Keep incidents and tasks as distinct entities, define a per-field source of truth, synchronize with idempotency/versioning/auditing, and track corrective actions until effectiveness is verified. An incident may be resolved while remediation remains open; a task may be `DONE` while the incident is still under investigation.

@@ -1,17 +1,17 @@
-# Thực hiện Blue-Green bằng hai nhóm máy và kiểm soát điểm chuyển lưu lượng
+# Implementing Blue-Green with Two Machine Groups and Controlling the Traffic Switch Point
 
-Blue-Green là chiến lược triển khai duy trì hai nhóm máy chủ độc lập: nhóm **Blue** đang phục vụ phiên bản hiện tại và nhóm **Green** chạy phiên bản mới. Nhóm triển khai chuẩn bị Green, xác minh sức khỏe và hành trình nghiệp vụ, sau đó chuyển điểm định tuyến để traffic đi sang Green. Nếu bản mới gặp lỗi và trạng thái dữ liệu vẫn tương thích, traffic có thể được chuyển trở lại Blue trong thời gian ngắn.
+Blue-Green is a deployment strategy that maintains two independent server groups: the **Blue** group serving the current version and the **Green** group running the new version. The deployment team prepares Green, verifies its health and business journeys, and then switches the routing point so traffic flows to Green. If the new release fails and data state remains compatible, traffic can be shifted back to Blue rapidly.
 
-Bài học này thuộc chương **Máy ảo và máy chủ** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ thiết kế hai nhóm máy, tạo môi trường Green từ image/config đã kiểm soát, xác định điểm chuyển traffic qua load balancer/reverse proxy/DNS, chuẩn bị health check và connection draining, thực hiện cutover có điều kiện, quan sát sau chuyển đổi và rollback.
+This lesson belongs to the **VMs and Servers** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. Learners will design two machine groups, build the Green environment from controlled images/configurations, select a traffic switch point via load balancer/reverse proxy/DNS, prepare health checks and connection draining, perform conditional cutover, observe post-switch behavior, and execute rollback.
 
-## 1. Blue-Green hoạt động như thế nào?
+## 1. How Does Blue-Green Work?
 
-Blue-Green duy trì hai nhóm máy có khả năng chạy cùng ứng dụng:
+Blue-Green maintains two machine groups capable of running the same application:
 
-- **Blue:** nhóm đang nhận traffic production.
-- **Green:** nhóm mới được dựng và kiểm tra trước khi nhận traffic production.
+- **Blue:** the group currently serving production traffic.
+- **Green:** the newly provisioned group tested before receiving production traffic.
 
-Một thời điểm chỉ một nhóm thường được chọn làm nhóm phục vụ chính, nhưng hai nhóm có thể cùng chạy trong giai đoạn chuẩn bị và rollback window. Điểm chuyển lưu lượng (traffic switch point) là thành phần quyết định request được gửi tới nhóm nào: load balancer, reverse proxy, gateway, service discovery hoặc DNS.
+At any given moment, typically only one group is designated as the primary serving pool, though both groups coexist during preparation and the rollback window. The **traffic switch point** is the component deciding which group receives requests: a load balancer, reverse proxy, gateway, service discovery, or DNS.
 
 ~~~text
                          Users
@@ -32,59 +32,59 @@ Một thời điểm chỉ một nhóm thường được chọn làm nhóm ph�
                  DB / Cache / Queue / APIs
 ~~~
 
-Trước cutover, điểm định tuyến gửi traffic production tới Blue. Green được dựng từ artifact và cấu hình đã xác định, chạy warm-up và kiểm tra qua đường truy cập riêng. Khi các gate đạt, traffic switch point được cập nhật để chuyển request sang Green. Blue được giữ lại trong thời gian rollback đã định nghĩa.
+Before cutover, the routing point directs production traffic to Blue. Green is provisioned from defined artifacts and configurations, warmed up, and tested over a private access path. Once gates pass, the traffic switch point is updated to send requests to Green. Blue is retained for a defined rollback window.
 
-Blue-Green không tự bảo đảm rollback an toàn. Nếu Green đã ghi dữ liệu mà Blue không hiểu, hoặc đã phát event/side effect không thể đảo, việc chuyển traffic về Blue có thể làm hệ thống sai trạng thái. Database, cache, queue và hợp đồng API phải tương thích trong thời gian hai nhóm cùng tồn tại.
+Blue-Green does not automatically guarantee safe rollback. If Green has written data Blue cannot understand, or emitted irreversible events/side effects, shifting traffic back to Blue can leave the system in an inconsistent state. Databases, caches, queues, and API contracts must remain compatible while both groups coexist.
 
-## 2. Vì sao triển khai bằng hai nhóm máy?
+## 2. Why Deploy Using Two Machine Groups?
 
-Với máy ảo hoặc máy chủ vật lý, nhóm máy có thể là:
+For VMs or physical servers, machine groups can be:
 
-- Hai Auto Scaling Group hoặc Managed Instance Group.
-- Hai tập VM được quản lý bằng Terraform/Ansible hoặc công cụ provisioning.
-- Hai server pool trong load balancer.
-- Hai cụm máy độc lập trong hai subnet hoặc availability zone.
-- Hai bộ instance được tạo từ cùng một golden image nhưng khác release/config revision.
+- Two Auto Scaling Groups or Managed Instance Groups.
+- Two sets of VMs managed by Terraform/Ansible or provisioning tools.
+- Two server pools in a load balancer.
+- Two independent clusters across subnets or availability zones.
+- Two sets of instances launched from the same golden image structure but different release/config revisions.
 
-Tách nhóm giúp đội triển khai chuẩn bị bản mới trong khi nhóm hiện tại tiếp tục phục vụ. Nó cũng tạo một ranh giới rõ để kiểm tra và chuyển traffic. Tuy nhiên, hai nhóm cần đủ tài nguyên và phải được cấu hình đồng nhất về network, IAM, firewall, monitoring, certificate và dependency access.
+Separating groups allows the team to prepare the new release while the current version keeps serving. It also creates a clean boundary for validation and traffic shifting. However, both groups require sufficient resources and consistent configuration across networking, IAM, firewalls, monitoring, certificates, and dependency access.
 
-### Các thành phần trong một Blue-Green release
+### Components of a Blue-Green Release
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Image/artifact | Định nghĩa chính xác phiên bản ứng dụng được cài trên VM |
-| Configuration revision | Xác định cấu hình, feature flag và secret version của từng nhóm |
-| Blue machine group | Nhóm ổn định đang nhận traffic |
-| Green machine group | Nhóm mới được dựng và warm trước cutover |
-| Traffic switch point | Chọn backend pool nhận traffic production |
-| Health check | Xác minh máy và ứng dụng đủ điều kiện nhận request |
-| Monitoring | So sánh lỗi, độ trễ, lưu lượng, saturation và nghiệp vụ |
-| Shared state | Database, cache, queue, object storage hoặc session |
-| Release controller/runbook | Điều phối build, verify, cutover, rollback và lưu bằng chứng |
+| Image/artifact | Defines the exact application version installed on VMs |
+| Configuration revision | Specifies configuration, feature flags, and secret versions per group |
+| Blue machine group | Stable group currently serving traffic |
+| Green machine group | New group provisioned and warmed before cutover |
+| Traffic switch point | Selects which backend pool receives production traffic |
+| Health check | Verifies machines and application qualify to accept requests |
+| Monitoring | Compares errors, latency, traffic, saturation, and business KPIs |
+| Shared state | Database, cache, queue, object storage, or sessions |
+| Release controller/runbook | Coordinates build, verification, cutover, rollback, and evidence retention |
 
-## 3. Xây hai nhóm máy từ cùng một nguồn chuẩn
+## 3. Building Two Groups from One Standard Source
 
-Blue và Green nên được tạo từ image bất biến hoặc quy trình provisioning có thể lặp lại. Không nên cấu hình thủ công từng máy vì drift giữa các instance có thể khiến kết quả test không đại diện cho cả nhóm.
+Blue and Green should be created from immutable images or repeatable provisioning workflows. Never configure individual machines manually, as drift between instances can make test results unrepresentative of the group.
 
-Một VM group cần xác định:
+A VM group must specify:
 
-- Image ID, image version hoặc checksum.
-- Application build/commit và package version.
-- Operating system, kernel và runtime.
-- Startup service/systemd unit hoặc Windows service.
-- Config revision và secret references.
-- Security group/firewall/network route.
-- IAM/service identity và quyền truy cập dependency.
-- Disk layout, mount, log path và certificate.
-- Monitoring agent, log shipping và alert labels.
-- Instance type, CPU/memory/disk/network capacity.
-- Health check endpoint và port.
+- Image ID, image version, or checksum.
+- Application build/commit and package version.
+- Operating system, kernel, and runtime.
+- Startup service/systemd unit or Windows service.
+- Config revision and secret references.
+- Security group/firewall/network routes.
+- IAM/service identity and dependency permissions.
+- Disk layout, mounts, log paths, and certificates.
+- Monitoring agents, log shipping, and alert labels.
+- Instance type and CPU/memory/disk/network capacity.
+- Health check endpoint and port.
 
-### Image bất biến và cấu hình theo revision
+### Immutable Images and Revisioned Configuration
 
-Ưu tiên tạo image mới cho Green thay vì cập nhật package trực tiếp trên từng VM đang chạy. Image bất biến giúp xác định chính xác thành phần nào đã được kiểm thử.
+Prefer building a new image for Green rather than updating packages directly on running VMs. Immutable images establish exactly which components were tested.
 
-Ví dụ metadata cho một nhóm:
+Example metadata for a group:
 
 ~~~yaml
 release:
@@ -98,71 +98,71 @@ release:
   group: green
 ~~~
 
-Đây là metadata minh họa, không phải định dạng bắt buộc của cloud provider. Không ghi secret value vào metadata; chỉ ghi version ID hoặc reference an toàn.
+This metadata is illustrative, not a mandatory cloud provider format. Never store secret values in metadata; record only safe version IDs or references.
 
-Nếu Green dùng OS patch, runtime, certificate hoặc instance type khác Blue, hãy ghi rõ và kiểm thử các khác biệt đó. Một lần cutover có thể đồng thời thay cả ứng dụng lẫn hạ tầng; khi có lỗi sẽ khó xác định nguyên nhân.
+If Green changes OS patches, runtime, certificates, or instance type compared to Blue, document and test those differences explicitly. A single cutover changing both application and infrastructure simultaneously makes root-cause analysis harder on failure.
 
-## 4. Chuẩn bị capacity cho hai nhóm
+## 4. Capacity Planning for Two Groups
 
-Blue-Green thường cần đủ capacity để giữ Blue hoạt động trong khi Green được dựng. Nếu Green cần phục vụ toàn bộ production traffic sau cutover, Green phải có khả năng đáp ứng peak load theo mục tiêu đã định.
+Blue-Green typically requires enough capacity to keep Blue operating while Green is provisioned. If Green must handle all production traffic post-cutover, Green must support the target peak load.
 
-Ước lượng đơn giản:
+Simple estimate:
 
 $$
 C_{total} = C_{Blue} + C_{Green}
 $$
 
-Trong rollback window, cả hai nhóm có thể cùng tiêu thụ compute, disk, network và chi phí license. Nếu Blue giữ 100% capacity và Green được dựng thêm với capacity tương đương, chi phí compute tạm thời có thể gần gấp đôi phần ứng dụng đó, chưa tính shared dependency.
+During the rollback window, both groups consume compute, disk, network, and licensing costs. Keeping Blue at 100% capacity while provisioning Green at equivalent capacity can temporarily nearly double compute costs for that application tier, excluding shared dependencies.
 
-### Capacity checklist
+### Capacity Checklist
 
-- Green có đủ số máy và instance type để phục vụ tải dự kiến?
-- Có đủ IP, subnet address, quota, VM quota và disk quota?
-- Load balancer có giới hạn backend/target/connection không?
-- Database có đủ connection và query capacity khi cả Blue/Green cùng chạy?
-- Cache, broker và downstream API có chịu được warm-up từ Green?
-- Autoscaling policy của Green có được cấu hình và kiểm thử?
-- License có cho phép hai nhóm cùng chạy trong overlap window?
-- Có đủ capacity nếu phải chuyển toàn bộ traffic về Blue hoặc Green?
+- Does Green have sufficient instances and instance types for expected load?
+- Are there enough IPs, subnet addresses, VM quotas, and disk quotas?
+- Does the load balancer have backend/target/connection limits?
+- Does the database have enough connections and query capacity while both Blue and Green run?
+- Can caches, brokers, and downstream APIs withstand Green's warm-up?
+- Is Green's autoscaling policy configured and tested?
+- Do licenses permit running both groups concurrently during the overlap window?
+- Is capacity sufficient if all traffic must revert to Blue or move to Green?
 
-Không dùng Blue-Green nếu Green chỉ đủ sức chạy smoke test nhưng không đủ sức nhận traffic production. Nếu cần giảm chi phí, có thể dựng Green nhỏ hơn để kiểm tra một phần, nhưng phải scale tới capacity mục tiêu và chờ Ready trước cutover.
+Do not use Blue-Green if Green is sized only for smoke tests and lacks production capacity. To save cost, Green can initially run smaller for partial checks, provided it is scaled to target capacity and Ready before cutover.
 
-## 5. Xác định traffic switch point
+## 5. Selecting the Traffic Switch Point
 
-Traffic switch point là nơi quyết định request đi tới Blue hay Green. Chọn điểm này theo kiến trúc và yêu cầu chuyển đổi.
+The traffic switch point determines whether requests route to Blue or Green. Choose it based on architecture and cutover requirements.
 
-| Điểm chuyển | Cách hoạt động | Ưu điểm | Hạn chế |
+| Switch Point | How It Works | Pros | Limitations |
 | --- | --- | --- | --- |
-| Layer 7 load balancer | Đổi backend pool/target group hoặc listener rule | Health check, routing theo host/path và cutover nhanh | Phụ thuộc thời gian cập nhật control plane và connection draining |
-| Reverse proxy | Đổi upstream pool trong Nginx/HAProxy/Envoy | Kiểm soát tại edge, có thể reload cấu hình | Cần nhiều proxy đồng bộ và reload an toàn |
-| API gateway | Đổi route/backend hoặc service destination | Hỗ trợ rule, auth và quan sát theo route | Cần kiểm tra propagation và cache |
-| DNS | Đổi record sang IP/hostname của Green | Đơn giản, phù hợp chuyển endpoint ở mức tên miền | DNS cache/TTL làm cutover và rollback không tức thời |
-| Virtual IP/floating IP | Gán địa chỉ ảo sang nhóm mới | Client không cần đổi hostname | Cần network/failover control và tránh IP conflict |
-| Service discovery | Đổi danh sách instance/endpoint được client tra cứu | Có thể cập nhật theo service | Client cache và connection pool có thể giữ endpoint cũ |
+| Layer 7 load balancer | Switches backend pool/target group or listener rule | Health checks, host/path routing, fast cutover | Depends on control-plane propagation and connection draining |
+| Reverse proxy | Switches upstream pool in Nginx/HAProxy/Envoy | Edge control, supports config reload | Requires syncing multiple proxies and safe reloads |
+| API gateway | Changes route/backend or service destination | Supports rules, auth, per-route observability | Must check propagation and caching |
+| DNS | Points record to Green's IP/hostname | Simple, fits domain-level endpoint switches | DNS caching/TTL prevents instantaneous cutover and rollback |
+| Virtual IP/floating IP | Reassigns virtual IP to the new group | Clients keep same hostname/IP | Requires network/failover control and IP conflict prevention |
+| Service discovery | Updates instance/endpoint list queried by clients | Updates per service | Client caches and connection pools may retain old endpoints |
 
-### Ưu tiên một điểm chuyển có thể kiểm soát
+### Prefer an Observable, Controllable Switch Point
 
-Với ứng dụng web/API, load balancer hoặc gateway thường là điểm chuyển dễ quan sát vì có thể:
+For web/API applications, a load balancer or gateway is usually the most observable switch point because it can:
 
-- Kiểm tra health của từng backend.
-- Chọn backend pool rõ ràng.
-- Giữ listener/public endpoint ổn định.
-- Điều khiển connection draining.
-- Ghi log backend đã xử lý request.
-- Đổi route và xác minh kết quả ngay sau cutover.
+- Check individual backend health.
+- Select backend pools explicitly.
+- Keep the listener/public endpoint stable.
+- Control connection draining.
+- Log which backend handled each request.
+- Switch routes and verify results right after cutover.
 
-DNS có thể phù hợp khi thay endpoint toàn vùng hoặc chuyển hệ thống lớn, nhưng không nên coi TTL là cam kết rằng mọi client sẽ đổi địa chỉ đúng thời điểm.
+DNS may suit region-wide endpoint moves or major migrations, but never treat TTL as a guarantee that all clients switch addresses on schedule.
 
-## 6. Chuẩn bị Blue và Green trong load balancer
+## 6. Preparing Blue and Green in the Load Balancer
 
-Một mô hình phổ biến tạo hai backend pool:
+A common setup defines two backend pools:
 
-- **checkout-blue:** các VM đang chạy v4.
-- **checkout-green:** các VM đang chạy v5.
+- **checkout-blue:** VMs running v4.
+- **checkout-green:** VMs running v5.
 
-Listener production ban đầu forward tới Blue. Green được kiểm tra qua listener nội bộ, hostname test hoặc route giới hạn. Khi gate đạt, listener production chuyển sang Green.
+The production listener initially forwards to Blue. Green is validated via an internal listener, test hostname, or restricted route. Once gates pass, the production listener switches to Green.
 
-### Mẫu cấu hình khái niệm
+### Conceptual Configuration Pattern
 
 ~~~text
 Production listener :443
@@ -180,125 +180,125 @@ After cutover:
   rollback standby -> checkout-blue
 ~~~
 
-Tên target group và cách cấu hình phụ thuộc load balancer. Không cần đổi public DNS nếu listener và hostname được giữ ổn định.
+Target group names and configuration mechanics depend on the load balancer. Public DNS need not change if the listener and hostname remain stable.
 
-### Health check cần kiểm tra gì?
+### What Should Health Checks Verify?
 
-Health check của load balancer nên kiểm tra ứng dụng có thể nhận traffic. Tùy service, endpoint có thể xác minh:
+Load balancer health checks should verify that the application can accept traffic. Depending on the service, the endpoint can check:
 
-- Process và HTTP listener hoạt động.
-- Config/secret critical đã load.
-- Dependency bắt buộc có thể truy cập hoặc fallback đã sẵn sàng.
-- Warm-up quan trọng hoàn tất.
-- Instance không ở trạng thái Draining.
+- Process and HTTP listener are active.
+- Critical configuration/secrets are loaded.
+- Required dependencies are reachable or fallbacks are ready.
+- Critical warm-up is complete.
+- The instance is not in a Draining state.
 
-Không để health check thực hiện truy vấn nặng hoặc side effect. Nếu endpoint chỉ trả 200 khi process mở cổng, load balancer có thể gửi traffic tới máy chưa sẵn sàng.
+Do not perform heavy queries or side effects in health checks. If an endpoint returns 200 merely because the port is open, the load balancer may route traffic to unready machines.
 
-### Health check và readiness khác nhau
+### Health Check vs. Readiness
 
-VM agent/monitoring có thể báo máy đang chạy, nhưng ứng dụng vẫn chưa Ready. Tương tự, load balancer health check có thể thành công trong khi một journey nghiệp vụ lỗi. Dùng nhiều lớp xác minh: VM health, application readiness, synthetic journey và metric production.
+VM agents/monitoring may report a machine as running while the application is not yet Ready. Similarly, load balancer health checks can succeed while a business journey fails. Combine verification layers: VM health, application readiness, synthetic journeys, and production metrics.
 
-## 7. Chuẩn bị Green trước khi cutover
+## 7. Preparing Green Before Cutover
 
-Green cần được dựng và kiểm tra trong khi Blue vẫn phục vụ. Một quy trình chuẩn bị:
+Green must be built and verified while Blue continues serving. Preparation sequence:
 
-1. Provision VM từ image đã duyệt.
-2. Gắn network, firewall, IAM và service identity.
-3. Cài hoặc khởi chạy application package.
-4. Nạp config revision và secret version.
-5. Kiểm tra certificate, DNS, TLS và kết nối dependency.
-6. Tạo connection pool và warm-up cache cần thiết.
-7. Đăng ký Green vào backend pool ở trạng thái chưa nhận production traffic.
-8. Chờ health check ổn định.
-9. Chạy smoke test và critical business journey qua đường kiểm tra riêng.
-10. So sánh metric của Green với baseline và xác nhận capacity.
+1. Provision VMs from the approved image.
+2. Attach networks, firewalls, IAM, and service identities.
+3. Install or launch the application package.
+4. Load the config revision and secret versions.
+5. Verify certificates, DNS, TLS, and dependency connectivity.
+6. Establish connection pools and warm required caches.
+7. Register Green in the backend pool without production traffic.
+8. Wait for health checks to stabilize.
+9. Run smoke tests and critical business journeys over the private test path.
+10. Compare Green's metrics against baseline and confirm capacity.
 
-Không để synthetic request tạo giao dịch thật. Dùng test tenant, sandbox provider hoặc read-only flow. Nếu phải ghi dữ liệu, dùng idempotency key và cleanup/reconciliation đã được chuẩn bị.
+Never let synthetic requests create real transactions. Use test tenants, provider sandboxes, or read-only flows. If data must be written, use idempotency keys and prepared cleanup/reconciliation.
 
-### Warm-up nhưng không gây tải lên hệ thống chung
+### Warm-up Without Overloading Shared Systems
 
-Green có thể truy cập database, Redis hoặc API giống Blue. Warm-up quá mạnh có thể làm shared dependency quá tải trước khi cutover.
+Green may access the same database, Redis, or APIs as Blue. Aggressive warm-up can overload shared dependencies prior to cutover.
 
-Giới hạn:
+Limit:
 
-- Số connection được mở đồng thời.
-- Số cache key được nạp và batch size.
-- Tốc độ query/read từ database.
-- Số request smoke chạy song song.
-- Tốc độ autoscaling của Green.
-- Số worker hoặc scheduler được phép chạy.
+- Concurrent connections opened.
+- Cache keys loaded and batch sizes.
+- Database read/query rates.
+- Parallel smoke requests.
+- Green autoscaling speed.
+- Active workers or schedulers permitted.
 
-Nếu Blue và Green cùng chạy worker, đảm bảo không xử lý cùng một job hoặc phát side effect trùng. Có thể tắt scheduler/consumer trên Green cho tới khi cutover hoặc dùng cơ chế leader/lease/idempotency phù hợp.
+If Blue and Green both run workers, ensure neither processes the same job or triggers duplicate side effects. Disable schedulers/consumers on Green until cutover or use appropriate leader/lease/idempotency mechanisms.
 
-## 8. Kiểm tra phiên bản và dữ liệu trước cutover
+## 8. Checking Versions and Data Compatibility Before Cutover
 
-Blue-Green cho phép hai phiên bản cùng tồn tại, vì vậy shared state phải tương thích.
+Blue-Green allows two versions to coexist, so shared state must remain compatible.
 
-Kiểm tra:
+Check:
 
-- Blue và Green có cùng đọc/ghi schema database trong overlap window?
-- Green có ghi field hoặc enum mà Blue không hiểu?
-- Event do Green phát có được consumer hiện tại xử lý?
-- Cache key/format có namespace theo version không?
-- Session/token có dùng được giữa hai nhóm?
-- Job/worker có thể chạy ở cả hai nhóm không?
-- Migration có thể rollback hoặc cần roll-forward?
-- Side effect như payment, email, shipment có được idempotent?
+- Do Blue and Green read/write the same database schema during the overlap window?
+- Does Green write fields or enums that Blue cannot parse?
+- Can current consumers process events emitted by Green?
+- Are cache keys/formats namespaced by version?
+- Do sessions/tokens work across both groups?
+- Can jobs/workers run safely on both groups?
+- Can migrations roll back, or do they require rolling forward?
+- Are side effects like payments, emails, and shipments idempotent?
 
-### Expand–migrate–contract
+### Expand–Migrate–Contract
 
-Khi thay database schema:
+When modifying database schemas:
 
-1. Expand schema để cả Blue và Green đều hoạt động được.
-2. Deploy Green với code hiểu schema cũ và mới theo kế hoạch.
-3. Backfill dữ liệu có checkpoint và đối soát.
-4. Cutover traffic khi các invariant đạt.
-5. Giữ schema cũ trong rollback window.
-6. Chỉ contract sau khi Blue không còn là phương án rollback và mọi consumer cũ đã dừng.
+1. Expand the schema so both Blue and Green operate properly.
+2. Deploy Green with code supporting both old and new schemas as planned.
+3. Backfill data with checkpoints and reconciliation.
+4. Cut over traffic once invariants hold.
+5. Keep the old schema throughout the rollback window.
+6. Contract only after Blue is no longer a rollback target and all old consumers have stopped.
 
-Nếu Green đã ghi dữ liệu không tương thích, Blue có thể không phải rollback target hợp lệ. Việc giữ máy Blue không đồng nghĩa giữ được khả năng quay lại.
+If Green has written incompatible data, Blue may no longer be a valid rollback target. Keeping Blue VMs alive does not guarantee the ability to revert.
 
-## 9. Cutover: chuyển traffic từ Blue sang Green
+## 9. Cutover: Shifting Traffic from Blue to Green
 
-Cutover cần có người chịu trách nhiệm, gate đo được và một phương án dừng. Không nên chuyển traffic chỉ vì Green đã boot thành công.
+Cutover requires an accountable owner, measurable gates, and a halt plan. Never switch traffic merely because Green booted successfully.
 
-### Pre-cutover checklist
+### Pre-Cutover Checklist
 
-- Release ID, image digest và config revision của Green đã được xác nhận.
-- Tất cả VM Green cần thiết đang healthy.
-- Green có đủ capacity cho traffic dự kiến.
-- Application readiness và smoke test đạt.
-- Critical business journey đạt.
-- Database/API/event/cache compatibility được xác nhận.
-- Shared dependency còn headroom.
-- Monitoring/alert có thể phân biệt Blue và Green.
-- Rollback target Blue còn healthy và tương thích state.
-- Connection draining và session behavior đã được kiểm tra.
-- Người quyết định cutover và người theo dõi sau cutover đã sẵn sàng.
+- Green's release ID, image digest, and config revision are verified.
+- All required Green VMs are healthy.
+- Green has capacity for expected traffic.
+- Application readiness and smoke tests pass.
+- Critical business journeys pass.
+- Database/API/event/cache compatibility is confirmed.
+- Shared dependencies retain sufficient headroom.
+- Monitoring/alerts distinguish Blue from Green.
+- Rollback target Blue remains healthy and state-compatible.
+- Connection draining and session behaviors are verified.
+- Cutover decision-maker and post-cutover observers are ready.
 
-### Trình tự cutover
+### Cutover Sequence
 
-1. Freeze thay đổi ngoài release đang thực hiện.
-2. Chụp lại trạng thái Blue/Green, routing weight và metric baseline.
-3. Xác nhận Blue đang phục vụ ổn định và Green vẫn Ready.
-4. Cập nhật listener/backend target để production chuyển sang Green.
-5. Xác minh request mới thực sự tới Green.
-6. Theo dõi lỗi, latency, traffic, saturation và business metric.
-7. Drain connection cũ tới Blue theo timeout đã định nghĩa.
-8. Giữ Blue sẵn sàng trong rollback window.
-9. Chỉ kết thúc release khi soak gate đạt và ownership được bàn giao.
+1. Freeze changes outside the active release.
+2. Capture Blue/Green state, routing weights, and baseline metrics.
+3. Confirm Blue is serving stably and Green remains Ready.
+4. Update the listener/backend target so production shifts to Green.
+5. Verify new requests actually arrive at Green.
+6. Monitor errors, latency, traffic, saturation, and business metrics.
+7. Drain existing connections on Blue within the defined timeout.
+8. Keep Blue ready during the rollback window.
+9. Close the release only when soak gates pass and ownership is handed over.
 
-### Chuyển traffic toàn bộ hay theo tỷ lệ?
+### Full Switch or Weighted Shift?
 
-Blue-Green thường được mô tả là chuyển toàn bộ traffic tại một điểm. Một số load balancer cho phép chuyển theo tỷ lệ hoặc tăng dần. Khi chuyển từng phần, cách vận hành có thể kết hợp với Canary: Green nhận một phần traffic để đánh giá rồi mới nhận toàn bộ.
+Blue-Green is often described as switching 100% of traffic at once. Some load balancers support weighted or gradual shifts. Shifting partially combines Blue-Green with Canary: Green handles a fraction of traffic for validation before taking 100%.
 
-Nếu cần canary percentage, phải xác minh load balancer thực sự hỗ trợ weighted routing và có thể quan sát traffic share. Đổi target group không mặc định tạo ra một bước chuyển 10%/50%.
+If using canary percentages, verify the load balancer truly supports weighted routing and exposes traffic share metrics. Switching a target group does not automatically produce a 10%/50% step.
 
-## 10. Kiểm soát điểm chuyển lưu lượng bằng reverse proxy
+## 10. Controlling the Traffic Switch Point with a Reverse Proxy
 
-Trong một số hệ thống VM tự quản lý, reverse proxy như Nginx hoặc HAProxy đứng trước hai nhóm máy. Proxy nhận traffic từ client rồi chuyển tới upstream Blue hoặc Green.
+In some self-managed VM setups, a reverse proxy such as Nginx or HAProxy sits in front of both machine groups, forwarding client traffic to either the Blue or Green upstream.
 
-### Ví dụ Nginx upstream
+### Nginx Upstream Example
 
 ~~~nginx
 upstream checkout_blue {
@@ -324,197 +324,197 @@ server {
 }
 ~~~
 
-Trong ví dụ, production đang forward tới Blue. Để cutover, thay upstream trong proxy_pass sang checkout_green, kiểm tra cấu hình rồi reload theo quy trình đã kiểm thử. Cấu hình thực tế cần bổ sung TLS, timeout, logging, retry policy, health check chủ động và bảo vệ endpoint.
+In this example, production forwards to Blue. To cut over, change the upstream in `proxy_pass` to `checkout_green`, validate configuration, and reload following a tested procedure. Real production configs require TLS, timeouts, logging, retry policies, active health checks, and endpoint protection.
 
-### Reload proxy an toàn
+### Safe Proxy Reload
 
-Trước reload:
+Before reloading:
 
-1. Validate syntax bằng lệnh kiểm tra cấu hình của proxy.
-2. Xác nhận tất cả proxy node nhận cùng revision.
-3. Kiểm tra upstream Green reachable từ từng proxy.
-4. Lưu cấu hình trước cutover để có thể phục hồi.
-5. Reload graceful theo cơ chế của proxy.
-6. Kiểm tra request mới và connection cũ.
+1. Validate syntax using the proxy's config test command.
+2. Confirm all proxy nodes receive the same revision.
+3. Verify the Green upstream is reachable from every proxy.
+4. Save the pre-cutover config for fast restoration.
+5. Perform a graceful reload per proxy mechanics.
+6. Verify new requests and existing connections.
 
-Nếu có nhiều reverse proxy, thay đổi trên một node không có nghĩa toàn bộ edge đã chuyển. Theo dõi revision và trạng thái từng proxy/region.
+With multiple reverse proxies, updating one node does not switch the entire edge. Track revisions and status across every proxy/region.
 
-## 11. DNS cutover và những giới hạn
+## 11. DNS Cutover and Its Limitations
 
-DNS cutover thay record của hostname production từ endpoint Blue sang Green. Cách này có thể đơn giản với hệ thống có endpoint public hoặc global, nhưng propagation không đồng bộ.
+DNS cutover changes the production hostname's record from Blue's endpoint to Green's. This can be simple for public or global endpoints, but propagation is asynchronous.
 
-Các yếu tố ảnh hưởng:
+Influencing factors:
 
-- TTL của record.
-- Cache DNS của resolver, OS và ứng dụng.
-- Connection pooling và keep-alive.
-- Client hard-code IP hoặc dùng resolver riêng.
+- Record TTL.
+- DNS caching in resolvers, OSes, and applications.
+- Connection pooling and keep-alive.
+- Clients hard-coding IPs or using custom resolvers.
 - DNS negative caching.
-- Global load balancer và health-based routing.
+- Global load balancers and health-based routing.
 
-Giảm TTL trước cutover có thể giúp một số client đổi nhanh hơn, nhưng không bảo đảm mọi client bỏ cache đúng TTL. Cần kiểm tra từ nhiều resolver và đo request thực tế tới từng nhóm.
+Lowering TTL ahead of cutover helps some clients switch faster, but does not guarantee every client drops cached entries when the TTL expires. Test from multiple resolvers and measure actual requests hitting each group.
 
-### Khi rollback bằng DNS
+### Rolling Back via DNS
 
-Đổi record trở lại Blue cũng chịu các giới hạn cache tương tự. Trong thời gian hội tụ, một phần client vẫn có thể đi tới Green. Vì vậy, Blue và Green cần cùng tồn tại đủ lâu và cả hai phải có khả năng xử lý request hợp lệ trong overlap window.
+Switching the record back to Blue faces the same caching delays. During convergence, some clients may still hit Green. Thus, Blue and Green must coexist long enough and both must process valid requests throughout the overlap window.
 
-Với yêu cầu cutover/rollback nhanh, load balancer hoặc gateway thường cung cấp khả năng kiểm soát backend trực tiếp và quan sát tốt hơn DNS thuần.
+For rapid cutover/rollback, load balancers or gateways generally provide direct backend control and better observability than pure DNS.
 
-## 12. Connection draining, session và request đang chạy
+## 12. Connection Draining, Sessions, and In-Flight Requests
 
-Sau khi đổi routing, connection hiện có có thể vẫn kết nối tới Blue:
+After switching routing, existing connections may stay open to Blue:
 
 - HTTP keep-alive.
 - HTTP/2 multiplexed streams.
-- gRPC long-lived connection.
-- WebSocket.
-- TCP connection của client hoặc service-to-service.
-- Session sticky theo cookie hoặc source IP.
+- Long-lived gRPC connections.
+- WebSockets.
+- Client or service-to-service TCP connections.
+- Cookie- or source-IP-based sticky sessions.
 
-Connection draining cho phép request hiện tại hoàn tất trong khi ngừng gửi request mới tới Blue. Cần xác định timeout tối đa và cách xử lý kết nối dài.
+Connection draining allows current requests to complete while blocking new requests to Blue. Define a maximum timeout and rules for long-lived connections.
 
-### Session state
+### Session State
 
-Nếu session được lưu trong memory của từng VM, người dùng có thể mất session khi chuyển sang Green. Giải pháp:
+If sessions are stored in each VM's local memory, users can lose sessions upon switching to Green. Solutions:
 
-- Dùng shared session store.
-- Dùng signed token stateless với key rotation tương thích.
-- Đồng bộ session theo cơ chế đã kiểm thử.
-- Duy trì affinity trong thời gian chuyển tiếp nếu phù hợp, nhưng không để sticky routing giữ user ở backend lỗi.
+- Use a shared session store.
+- Use stateless signed tokens with compatible key rotation.
+- Synchronize sessions via a tested mechanism.
+- Preserve affinity during transition if appropriate, without pinning users to a failing backend.
 
-Cache local có thể lạnh ở Green; cần warm-up hoặc fallback. Không xóa cache dùng chung chỉ để chuyển phiên bản.
+Local caches may start cold on Green; warm them up or ensure safe fallback. Never flush a shared cache merely for a version switch.
 
-### Request in-flight
+### In-Flight Requests
 
-Trước khi dừng Blue:
+Before stopping Blue:
 
-1. Ngừng nhận request mới.
-2. Chờ request hiện tại hoàn tất trong giới hạn.
-3. Đảm bảo transaction commit/rollback đúng.
-4. Worker không ack message trước khi xử lý hoàn tất.
-5. Ghi nhận request timeout/cancel và idempotency.
-6. Chỉ terminate máy sau khi drain gate đạt hoặc timeout được xử lý theo runbook.
+1. Stop accepting new requests.
+2. Wait for current requests to finish within limits.
+3. Ensure transactions commit or roll back cleanly.
+4. Prevent workers from acking messages before processing completes.
+5. Handle request timeouts/cancellations and idempotency.
+6. Terminate machines only after drain gates pass or timeouts are handled per runbook.
 
-## 13. Worker, scheduler và tác vụ nền trong Blue-Green
+## 13. Workers, Schedulers, and Background Tasks in Blue-Green
 
-Blue-Green thường dễ hình dung với web/API nhưng có rủi ro riêng cho worker:
+Blue-Green is straightforward for web/API tiers, but poses distinct risks for workers:
 
-- Nếu Blue và Green cùng chạy scheduler, job có thể được tạo hai lần.
-- Nếu cả hai nhóm cùng consume queue, message có thể được xử lý đồng thời.
-- Nếu Green chạy cron migration hoặc cleanup, dữ liệu có thể bị thay đổi trước cutover.
-- Nếu worker mới ack message theo semantics khác, rollback consumer cũ có thể làm sai trạng thái.
+- If Blue and Green run schedulers simultaneously, jobs can be enqueued twice.
+- If both groups consume the same queue, messages may be processed concurrently.
+- If Green runs cron migrations or cleanups, data can be altered before cutover.
+- If new workers ack messages with different semantics, reverting to old consumers can corrupt state.
 
-Một số cách kiểm soát:
+Controls:
 
-- Tắt scheduler/consumer trên Green khi dựng standby.
-- Chỉ bật worker Green tại cutover theo thứ tự đã định.
-- Dùng leader election, lease hoặc queue consumer group đúng semantics.
-- Dùng idempotency key và deduplication.
-- Giữ event schema tương thích giữa Blue/Green.
-- Theo dõi lag, retry, DLQ và oldest message age.
+- Keep schedulers/consumers disabled on Green while building standby.
+- Enable Green workers at cutover in a defined sequence.
+- Use leader election, leases, or queue consumer groups with proper semantics.
+- Use idempotency keys and deduplication.
+- Keep event schemas compatible between Blue and Green.
+- Monitor lag, retries, DLQs, and oldest message age.
 
-Không giả định chuyển HTTP traffic đồng nghĩa chuyển ownership của background jobs. Worker cutover cần một gate riêng.
+Never assume switching HTTP traffic transfers ownership of background jobs. Worker cutover requires a separate gate.
 
-## 14. Rollback từ Green về Blue
+## 14. Rolling Back from Green to Blue
 
-Rollback có thể nhanh nếu Blue vẫn chạy, còn healthy và tương thích với state hiện tại. Nhưng cần phân biệt:
+Rollback can be fast if Blue remains running, healthy, and state-compatible. Distinguish:
 
-- **Traffic rollback:** chuyển request mới về Blue.
-- **Application rollback:** khởi chạy lại artifact cũ nếu Blue đã dừng.
-- **Data recovery:** sửa/khôi phục state nếu Green đã ghi dữ liệu không tương thích.
-- **Compensation:** xử lý side effect nghiệp vụ đã xảy ra.
+- **Traffic rollback:** routing new requests back to Blue.
+- **Application rollback:** restarting the old artifact if Blue was stopped.
+- **Data recovery:** repairing/restoring state if Green wrote incompatible data.
+- **Compensation:** resolving business side effects that already occurred.
 
-### Khi nào chuyển traffic về Blue?
+### When to Shift Traffic Back to Blue?
 
-- Error rate hoặc timeout của Green vượt gate.
-- p95/p99 latency vi phạm SLO.
-- Green gây saturation hoặc làm shared dependency quá tải.
-- Business journey hoặc data correctness thất bại.
-- Một dependency quan trọng không tương thích.
-- Release có regression nghiêm trọng và Blue vẫn an toàn.
+- Green's error rate or timeouts breach gates.
+- p95/p99 latency violates SLOs.
+- Green causes saturation or overloads shared dependencies.
+- Business journeys or data correctness fail.
+- A critical dependency proves incompatible.
+- The release introduces a severe regression while Blue remains safe.
 
-### Trình tự rollback traffic
+### Traffic Rollback Sequence
 
-1. Pause mọi bước promote và giữ lại telemetry.
-2. Xác nhận Blue còn healthy và đủ capacity.
-3. Kiểm tra schema, event và side effect Green đã tạo.
-4. Chuyển traffic production về Blue qua cùng traffic switch point.
-5. Xác minh request mới đi tới Blue và Green giảm traffic.
-6. Drain connection còn lại tới Green theo policy.
-7. Theo dõi SLO và business metric trên Blue.
-8. Đối soát giao dịch, queue và dữ liệu phát sinh trong thời gian Green phục vụ.
-9. Giữ Green isolated để điều tra; không xóa trước khi cần thu thập bằng chứng.
+1. Pause all promotion steps and preserve telemetry.
+2. Confirm Blue is still healthy with sufficient capacity.
+3. Check schemas, events, and side effects created by Green.
+4. Route production traffic back to Blue through the same traffic switch point.
+5. Verify new requests hit Blue and Green's traffic drops.
+6. Drain remaining connections on Green per policy.
+7. Monitor SLOs and business metrics on Blue.
+8. Reconcile transactions, queues, and data produced while Green served.
+9. Keep Green isolated for investigation; do not delete before collecting evidence.
 
-### Khi không thể rollback về Blue
+### When Rolling Back to Blue Is Impossible
 
-Nếu Green đã contract schema, ghi enum mới, thay đổi format session hoặc phát event mà Blue không hiểu, chuyển traffic về Blue có thể làm hệ thống lỗi nặng hơn. Khi đó:
+If Green contracted schemas, wrote new enums, altered session formats, or emitted events Blue cannot parse, shifting traffic back to Blue can worsen outages. In that case:
 
-- Giữ traffic ở trạng thái an toàn hoặc giảm phạm vi.
-- Tắt feature gây lỗi nếu có thể.
-- Roll-forward một bản sửa tương thích.
-- Dùng adapter/consumer hỗ trợ schema mới.
-- Thực hiện data repair hoặc compensation có kiểm soát.
+- Keep traffic in a safe state or limit exposure.
+- Disable the offending feature if possible.
+- Roll forward a compatible fix.
+- Deploy adapters/consumers supporting the new schema.
+- Perform controlled data repair or compensation.
 
-Giữ Blue chạy không đồng nghĩa Blue luôn là recovery target hợp lệ.
+Keeping Blue running does not mean Blue is always a valid recovery target.
 
-## 15. Giữ Blue trong rollback window
+## 15. Retaining Blue During the Rollback Window
 
-Sau cutover, không nên terminate Blue ngay nếu cần khả năng rollback. Xác định rollback window dựa trên:
+Post-cutover, do not terminate Blue immediately if rollback capability is needed. Determine the rollback window based on:
 
-- Thời gian soak và quan sát SLO.
-- Chu kỳ batch/cron/queue quan trọng.
-- TTL session/token/cache.
-- Replication lag và data reconciliation.
-- Khả năng tương thích schema/event.
-- Mức độ rủi ro nghiệp vụ.
-- Chi phí duy trì hai nhóm máy.
+- Soak duration and SLO observation.
+- Critical batch/cron/queue cycles.
+- Session/token/cache TTLs.
+- Replication lag and data reconciliation.
+- Schema/event compatibility.
+- Business risk level.
+- Cost of running two machine groups.
 
-Trong rollback window:
+During the rollback window:
 
-- Giữ image/artifact và config revision của Blue.
-- Giữ VM ở trạng thái đủ khả năng nhận traffic nếu cần.
-- Duy trì health check nhưng tránh chạy job/consumer trùng.
-- Theo dõi drift, patch và certificate expiry.
-- Xác minh Blue không bị mất credential hoặc network access.
-- Ghi rõ điều kiện kết thúc rollback window.
+- Retain Blue's image/artifact and config revision.
+- Keep VMs capable of receiving traffic if needed.
+- Maintain health checks without running duplicate jobs/consumers.
+- Watch for drift, patches, and certificate expiration.
+- Verify Blue has not lost credentials or network access.
+- Clearly define exit criteria for closing the rollback window.
 
-Nếu cần giảm chi phí, có thể scale Blue xuống mức standby sau khi đã đánh giá thời gian khởi động lại và capacity. Điều này làm rollback chậm hơn; cần ghi rõ RTO thực tế và kiểm thử trước.
+To cut costs, Blue can be scaled down to standby after evaluating restart time and capacity. That slows rollback; document the actual RTO and test it beforehand.
 
-## 16. Quan sát Blue và Green bằng cùng bộ metric
+## 16. Observing Blue and Green with Identical Metrics
 
-So sánh hai nhóm trên cùng metric semantics và cửa sổ thời gian:
+Compare both groups using identical metric semantics and time windows:
 
-| Tín hiệu | Metric | Câu hỏi |
+| Signal | Metric | Question |
 | --- | --- | --- |
-| Errors | 4xx/5xx theo semantics, timeout, business failure | Green có lỗi mới so với Blue không? |
-| Latency | p50/p95/p99 theo route và dependency | Green có tail latency xấu hơn không? |
-| Traffic | Request rate, route mix, response bytes, connection | Traffic đã thực sự chuyển tới Green chưa? |
-| Saturation | CPU, memory, disk, network, pool, queue | Green có đủ headroom và có làm shared dependency quá tải không? |
-| Business | Checkout success, order state, payment outcome | Người dùng có hoàn tất nghiệp vụ đúng không? |
+| Errors | 4xx/5xx by semantics, timeouts, business failures | Does Green introduce new errors compared to Blue? |
+| Latency | p50/p95/p99 by route and dependency | Does Green show worse tail latency? |
+| Traffic | Request rate, route mix, response bytes, connections | Has traffic actually shifted to Green? |
+| Saturation | CPU, memory, disk, network, pools, queues | Does Green have headroom and avoid overloading shared dependencies? |
+| Business | Checkout success, order state, payment outcomes | Are users completing business workflows properly? |
 
-Gắn release ID, machine group, image digest, config revision, region và backend pool vào telemetry. Tránh label có cardinality cao như user ID, order ID hoặc request ID.
+Tag telemetry with release ID, machine group, image digest, config revision, region, and backend pool. Avoid high-cardinality labels like user ID, order ID, or request ID.
 
-### So sánh công bằng
+### Fair Comparisons
 
-Nếu Green chỉ nhận synthetic traffic, không thể so sánh RPS/CPU tổng với Blue đang phục vụ production. Dùng latency/error của smoke test để xác minh chức năng, sau đó quan sát Green dưới traffic production hoặc traffic đại diện có kiểm soát. Chuẩn hóa theo route mix và số request.
+If Green handles only synthetic traffic, total RPS/CPU cannot be compared fairly with Blue serving production. Use smoke test latency/errors to validate functionality, then observe Green under controlled production or representative traffic. Normalize by route mix and request volume.
 
-### Dashboard cutover
+### Cutover Dashboard
 
-Dashboard nên có:
+Dashboards should display:
 
-- Traffic share Blue/Green theo phút.
-- Healthy/unhealthy VM theo backend pool.
-- Error rate và latency theo group/release.
-- CPU/memory/network/disk theo instance group.
-- Database connections và query latency từ cả hai nhóm.
-- Cache hit/miss và cache warm-up progress.
-- Queue lag, consumer status và DLQ.
-- Business success rate và reconciliation.
-- Cutover/rollback event annotation trên timeline.
+- Blue/Green traffic share per minute.
+- Healthy/unhealthy VMs per backend pool.
+- Error rates and latency per group/release.
+- CPU/memory/network/disk per instance group.
+- Database connections and query latency from both groups.
+- Cache hit/miss ratios and warm-up progress.
+- Queue lag, consumer status, and DLQs.
+- Business success rates and reconciliation.
+- Cutover/rollback event annotations on the timeline.
 
-## 17. Tự động hóa cutover với gate và approval
+## 17. Automating Cutover with Gates and Approvals
 
-Pipeline có thể tự động chuẩn bị Green, chạy kiểm tra và đề xuất cutover. Điểm chuyển production nên tuân theo gate và quyền điều phối phù hợp.
+Pipelines can automatically build Green, run checks, and propose cutover. The production switch should enforce gates and appropriate orchestration approvals.
 
 ~~~text
 Build immutable image
@@ -559,107 +559,107 @@ Accept  Route back to Blue
 release and reconcile
 ~~~
 
-### Gate tự động có thể kiểm tra
+### Automated Gates Can Verify
 
-- Tất cả VM Green trong target inventory đã healthy.
-- Image digest/config revision đúng release record.
-- Smoke tests và critical journey đạt.
-- Error/latency của Green không vượt ngưỡng.
-- Capacity và shared dependency còn headroom.
-- Database migration và compatibility gate đạt.
-- Traffic switch point có thể đổi và có đường rollback.
-- Blue còn đủ capacity và state tương thích.
+- All Green VMs in target inventory are healthy.
+- Image digest/config revision matches the release record.
+- Smoke tests and critical journeys pass.
+- Green errors/latency stay within thresholds.
+- Capacity and shared dependencies have headroom.
+- Database migration and compatibility gates pass.
+- Traffic switch point is updatable with an active rollback path.
+- Blue retains sufficient capacity and compatible state.
 
-Không tự động rollback chỉ dựa trên một metric nhiễu. Với lỗi nghiêm trọng như data corruption hoặc payment duplication, có thể cần containment ngay và mở incident. Ngưỡng, cửa sổ và hành động phải được định nghĩa trước.
+Do not trigger automated rollback off a single noisy metric. For severe defects such as data corruption or duplicate payments, immediate containment and incident escalation may be required. Thresholds, windows, and actions must be defined upfront.
 
-## 18. Rủi ro thường gặp khi triển khai Blue-Green trên VM
+## 18. Common Risks in VM Blue-Green Deployments
 
-| Rủi ro | Nguyên nhân | Kiểm soát |
+| Risk | Cause | Control |
 | --- | --- | --- |
-| Green healthy nhưng cutover lỗi | Listener/route/target group cấu hình sai | Test route riêng, xác minh backend và listener trước |
-| Một số proxy vẫn gửi tới Blue | Proxy fleet chưa nhận config mới | Theo dõi proxy revision và request backend thực tế |
-| DNS cutover không đồng nhất | Resolver/client cache | Giữ cả hai endpoint hoạt động trong convergence window |
-| Green thiếu capacity | Chỉ dựng đủ cho smoke test | Scale và kiểm tra load/capacity trước cutover |
-| Shared DB quá tải | Blue và Green cùng warm hoặc mở pool lớn | Tính connection budget và giới hạn warm-up |
-| Session bị mất | Session local không chia sẻ | Shared session hoặc token tương thích |
-| Job chạy trùng | Worker/scheduler hoạt động ở cả hai nhóm | Điều phối ownership, lease và idempotency |
-| Rollback gây lỗi dữ liệu | Green ghi schema/event Blue không hiểu | Expand–migrate–contract và giữ compatibility window |
-| Connection cũ không drain | Keep-alive, gRPC, WebSocket hoặc timeout dài | Drain policy và deadline rõ |
-| Blue không còn khởi động được | Secret/certificate/network đã bị thu hồi | Giữ dependencies và kiểm tra standby định kỳ |
-| Hai nhóm drift | Cập nhật thủ công khác nhau | Image/config immutable và configuration inventory |
-| Chi phí tăng ngoài dự kiến | Giữ cả hai nhóm và license quá lâu | Đặt rollback window, owner và cleanup gate |
+| Green healthy yet cutover fails | Misconfigured listener/route/target group | Test private route and verify backends/listeners beforehand |
+| Some proxies still route to Blue | Proxy fleet out of sync on config | Track proxy revisions and actual backend request logs |
+| Uneven DNS cutover | Resolver/client caching | Keep both endpoints active throughout convergence window |
+| Green lacks capacity | Provisioned only for smoke tests | Scale and load/capacity-test prior to cutover |
+| Shared DB overloaded | Blue and Green warm or open large pools together | Budget connections and throttle warm-up |
+| Lost sessions | Unshared local sessions | Shared session store or compatible tokens |
+| Duplicate jobs | Workers/schedulers active in both groups | Coordinate ownership, leases, and idempotency |
+| Rollback corrupts data | Green wrote schema/events unreadable by Blue | Expand–migrate–contract and enforce compatibility windows |
+| Old connections fail to drain | Keep-alive, gRPC, WebSockets, or long timeouts | Explicit drain policies and deadlines |
+| Blue fails to serve on rollback | Secrets/certificates/network revoked | Preserve dependencies and test standby periodically |
+| Two groups drift | Different manual updates | Immutable images/configs and configuration inventory |
+| Unexpected cost spike | Retaining both groups and licenses too long | Set rollback window, owner, and cleanup gates |
 
-## 19. Thực hành: Blue-Green cho Checkout API trên hai nhóm VM
+## 19. Lab: Blue-Green for Checkout API on Two VM Groups
 
-**Bối cảnh:** Checkout API v4 đang chạy trên nhóm Blue gồm 4 VM. Nhóm phát hành v5 trên nhóm Green gồm 4 VM. Cả hai nhóm dùng cùng database và Pricing Service. Load balancer có thể chọn backend pool Blue hoặc Green. Green cần warm cache và kiểm tra connection pool trước khi nhận traffic.
+**Context:** Checkout API v4 runs on a 4-VM Blue group. The team is releasing v5 on a 4-VM Green group. Both groups share the same database and Pricing Service. The load balancer can route between Blue and Green backend pools. Green must warm caches and verify connection pools before taking traffic.
 
-### Phần A — Chuẩn bị hai nhóm
+### Part A — Prepare Both Groups
 
-1. Ghi image digest, application version và config revision của Blue.
-2. Tạo Green từ image v5 bất biến, áp dụng cấu hình/secret revision đã kiểm tra.
-3. Kiểm tra network, IAM, firewall, certificate và dependency access.
-4. Xác nhận Green đủ 4 VM healthy và capacity tương đương mục tiêu.
-5. Giới hạn warm-up để không làm quá tải database/cache.
-6. Đảm bảo worker/scheduler trên Green chưa tạo side effect trùng.
+1. Record Blue's image digest, application version, and config revision.
+2. Provision Green from the immutable v5 image with verified config/secret revisions.
+3. Verify networking, IAM, firewalls, certificates, and dependency access.
+4. Confirm Green has 4 healthy VMs matching target capacity.
+5. Rate-limit warm-up to avoid overloading the database/cache.
+6. Ensure workers/schedulers on Green do not cause duplicate side effects.
 
-### Phần B — Xác minh Green
+### Part B — Verify Green
 
-1. Đăng ký Green vào backend pool standby.
-2. Chạy health check từ load balancer.
-3. Gọi smoke test qua route nội bộ tới Green.
-4. Chạy checkout journey với test identity và dữ liệu an toàn.
-5. Đối soát order record, event và payment sandbox nếu có.
-6. Kiểm tra error, latency, CPU, memory, pool và queue.
-7. Xác nhận v4 và v5 cùng tương thích với database schema hiện tại.
+1. Register Green in the standby backend pool.
+2. Run load balancer health checks.
+3. Run smoke tests over an internal route to Green.
+4. Execute the checkout journey using a test identity and safe data.
+5. Reconcile order records, events, and payment sandbox entries if present.
+6. Inspect errors, latency, CPU, memory, pools, and queues.
+7. Confirm both v4 and v5 are compatible with the current database schema.
 
-### Phần C — Cutover
+### Part C — Cutover
 
-1. Ghi lại baseline Blue và release ID.
-2. Xác nhận Blue vẫn healthy và có thể nhận lại traffic.
-3. Đổi listener/backend pool từ Blue sang Green.
-4. Xác minh request production tới Green qua backend log/metric.
-5. Theo dõi traffic share, error rate, p95/p99 và dependency load.
-6. Drain kết nối cũ tới Blue.
-7. Giữ Blue trong rollback window.
+1. Record Blue baseline and release ID.
+2. Confirm Blue remains healthy and ready to accept traffic back.
+3. Switch the listener/backend pool from Blue to Green.
+4. Verify production requests arrive at Green via backend logs/metrics.
+5. Monitor traffic share, error rates, p95/p99, and dependency load.
+6. Drain existing connections to Blue.
+7. Retain Blue throughout the rollback window.
 
-### Phần D — Rollback thử nghiệm
+### Part D — Rollback Drill
 
-1. Trong môi trường thực hành, mô phỏng lỗi ở Green bằng test flag hoặc dependency lỗi có kiểm soát.
-2. Xác định gate không đạt và quyết định rollback.
-3. Kiểm tra Blue còn tương thích với state Green đã tạo.
-4. Chuyển listener về Blue và xác minh request mới.
-5. Theo dõi SLO, session, queue và data reconciliation.
-6. Ghi rõ thời gian chuyển, request in-flight và giới hạn rollback.
+1. In the lab environment, simulate a Green failure using a test flag or controlled dependency fault.
+2. Identify the failing gate and decide to roll back.
+3. Verify Blue remains compatible with state created by Green.
+4. Switch the listener back to Blue and verify new requests.
+5. Monitor SLOs, sessions, queues, and data reconciliation.
+6. Record switch duration, in-flight requests, and rollback limits.
 
-### Phiếu ghi kết quả
+### Record Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Retain |
 | --- | --- |
-| Blue inventory | VM ID, image digest, config revision và health |
-| Green inventory | VM ID, image digest, config revision và health |
-| Capacity | Instance count/type, CPU/memory, DB connection và shared dependency headroom |
-| Traffic switch | Listener/route/backend pool trước và sau cutover |
-| Readiness | Health check, smoke test và critical journey |
-| Data compatibility | Schema, event, cache, session và side effect |
-| Cutover | Thời điểm, traffic convergence, drain và metric |
-| Rollback | Điều kiện kích hoạt, route trở lại, thời gian và verification |
-| Soak | Error, latency, traffic, saturation và business SLI |
-| Closure | Rollback window, cleanup gate, owner và release evidence |
+| Blue inventory | VM IDs, image digest, config revision, and health |
+| Green inventory | VM IDs, image digest, config revision, and health |
+| Capacity | Instance count/type, CPU/memory, DB connections, shared dependency headroom |
+| Traffic switch | Listener/route/backend pool before and after cutover |
+| Readiness | Health checks, smoke tests, and critical journeys |
+| Data compatibility | Schemas, events, caches, sessions, and side effects |
+| Cutover | Timestamp, traffic convergence, drain, and metrics |
+| Rollback | Trigger condition, return route, duration, and verification |
+| Soak | Errors, latency, traffic, saturation, and business SLIs |
+| Closure | Rollback window, cleanup gate, owner, and release evidence |
 
-## 20. Tiêu chí hoàn thành bài thực hành
+## 20. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Giải thích mô hình hai nhóm máy Blue và Green.
-2. Xây dựng hai nhóm từ image và configuration revision có thể truy vết.
-3. Tính capacity và chi phí trong giai đoạn hai nhóm cùng chạy.
-4. Chọn traffic switch point phù hợp giữa load balancer, reverse proxy, gateway, DNS hoặc service discovery.
-5. Cấu hình health check và xác minh Green trước cutover.
-6. Bảo đảm database, API, cache, session và event tương thích giữa hai nhóm.
-7. Thực hiện cutover có checklist, gate và quan sát backend thực tế.
-8. Xử lý connection draining, request in-flight và worker ownership.
-9. Rollback traffic về Blue và xác minh state/side effect.
-10. Duy trì rollback window và quyết định thời điểm cleanup nhóm cũ.
-11. Đọc dashboard theo group/release và ghi lại bằng chứng cutover.
+1. Explain the two-group Blue and Green model.
+2. Build both groups from traceable images and configuration revisions.
+3. Estimate capacity and cost while both groups run concurrently.
+4. Select an appropriate traffic switch point among load balancer, reverse proxy, gateway, DNS, or service discovery.
+5. Configure health checks and verify Green prior to cutover.
+6. Ensure database, API, cache, session, and event compatibility across both groups.
+7. Execute cutover using checklists, gates, and actual backend observation.
+8. Handle connection draining, in-flight requests, and worker ownership.
+9. Roll back traffic to Blue and verify state/side effects.
+10. Maintain the rollback window and decide when to clean up the old group.
+11. Read dashboards by group/release and record cutover evidence.
 
-Blue-Green bằng hai nhóm máy giúp chuẩn bị phiên bản mới trong khi phiên bản hiện tại vẫn phục vụ, sau đó chuyển traffic tại một điểm điều khiển có thể quan sát. Hiệu quả của chiến lược phụ thuộc vào capacity của Green, health gate, routing convergence, connection draining và khả năng tương thích của shared state. Chỉ kết thúc release khi Green đã được xác minh dưới tải phù hợp, rollback window được xử lý và đội vận hành có đủ bằng chứng để tiếp nhận.
+Blue-Green with two machine groups allows preparing the new version while the current version continues serving, then switching traffic at an observable control point. Its effectiveness depends on Green's capacity, health gates, routing convergence, connection draining, and shared-state compatibility. Close a release only after Green is verified under appropriate load, the rollback window is resolved, and operations has complete evidence for handover.

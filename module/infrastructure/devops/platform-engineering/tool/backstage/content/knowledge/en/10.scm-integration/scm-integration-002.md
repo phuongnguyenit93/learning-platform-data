@@ -1,14 +1,14 @@
-# Cấu hình GitHub, GitLab, Bitbucket hoặc Azure DevOps theo provider được chọn
+# Configuring GitHub, GitLab, Bitbucket, or Azure DevOps by selected provider
 
-## 1. SCM integration trong Backstage là gì?
+## 1. What is an SCM integration in Backstage?
 
-SCM (Source Code Management) integration kết nối Backstage với hệ thống quản lý mã nguồn như **GitHub, GitLab, Bitbucket hoặc Azure DevOps**. Integration cho phép các thành phần của Backstage nhận biết URL repository, đọc file metadata, lấy nội dung tài liệu, truy cập API của nhà cung cấp và thực hiện một số thao tác Git cần thiết cho quy trình phát triển phần mềm.
+An SCM (Source Code Management) integration connects Backstage with source control systems such as **GitHub, GitLab, Bitbucket, or Azure DevOps**. Integrations allow Backstage components to recognize repository URLs, read metadata files, fetch documentation contents, call provider APIs, and execute Git operations required for software development workflows.
 
-Trong module **DEVOPS_BACKSTAGE**, SCM là một phần nền tảng của developer portal. Software Catalog đọc `catalog-info.yaml` từ repository; Software Templates tạo mã nguồn và publish repository mới; TechDocs lấy tài liệu từ source repository; các plugin DevOps hiển thị liên kết và thông tin dự án. Khi tích hợp SCM đúng, người phát triển có thể thực hiện nhiều công việc từ portal mà vẫn dùng repository làm nguồn quản lý mã nguồn.
+In the **DEVOPS_BACKSTAGE** module, SCM is a foundational pillar of the developer portal. The Software Catalog reads `catalog-info.yaml` from repositories; Software Templates generate source code and publish new repositories; TechDocs fetches documentation from source repositories; DevOps plugins display links and project information. With proper SCM integration, developers can perform many tasks from the portal while keeping repositories as the source of truth for source code.
 
-Backstage hỗ trợ nhiều provider, nhưng **mỗi provider có cấu hình và kiểu credential riêng**. Tổ chức có thể chọn một provider làm nền tảng chính hoặc cấu hình nhiều provider nếu hệ thống thực tế đang dùng song song. Không cần khai báo cả bốn chỉ để hoàn thành một portal.
+Backstage supports multiple providers, though **each provider has its own configuration and credential types**. An organization may pick a single primary platform or configure multiple providers if systems run in parallel. You do not need to declare all four just to complete a portal.
 
-Một integration thường được cấu hình ở root `app-config.yaml`:
+An integration is typically configured at the root of `app-config.yaml`:
 
 ```yaml
 integrations:
@@ -17,43 +17,43 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Mỗi key dưới `integrations` là cấu hình cho một nhà cung cấp. Các plugin/core feature dùng cấu hình này thông qua các integration API chung của Backstage. Tham khảo [tổng quan SCM integrations](https://backstage.io/docs/integrations/).
+Each key under `integrations` configures one provider. Plugins and core features consume this configuration via Backstage's shared integration APIs. See [SCM integrations overview](https://backstage.io/docs/integrations/).
 
-## 2. Phân biệt SCM integration, đăng nhập và quyền của người dùng
+## 2. Distinguishing SCM integration, sign-in, and user permissions
 
-Ba cơ chế thường bị nhầm lẫn:
+Three mechanisms are frequently confused:
 
-| Cơ chế | Cấu hình/vị trí | Mục đích |
+| Mechanism | Configuration/location | Purpose |
 | --- | --- | --- |
-| **SCM integration** | `integrations.github`, `integrations.gitlab`, `integrations.bitbucketCloud`, `integrations.bitbucketServer`, `integrations.azure` | Giúp Backstage nhận diện provider/host, đọc repository và thực hiện thao tác được hỗ trợ bằng credential của integration |
-| **User authentication** | `auth.providers` và sign-in resolver ở auth backend | Xác thực người dùng đăng nhập vào Backstage và ánh xạ danh tính bên ngoài thành Backstage user |
-| **Delegated SCM authentication** | `ScmAuthApi` / `ScmIntegrationsApi` ở frontend | Xin credential phù hợp để một thao tác SCM thực hiện thay mặt người dùng khi tính năng hỗ trợ |
+| **SCM integration** | `integrations.github`, `integrations.gitlab`, `integrations.bitbucketCloud`, `integrations.bitbucketServer`, `integrations.azure` | Enables Backstage to recognize providers/hosts, read repositories, and execute supported operations using the integration's credentials |
+| **User authentication** | `auth.providers` and sign-in resolvers in the auth backend | Authenticates users signing into Backstage and maps external identities to Backstage users |
+| **Delegated SCM authentication** | `ScmAuthApi` / `ScmIntegrationsApi` in the frontend | Requests appropriate credentials to execute an SCM operation on behalf of the user when supported by the feature |
 
-Ví dụ, `integrations.github.token` có thể cho phép backend đọc một repository private. Điều đó không tự cấu hình nút đăng nhập bằng GitHub. Ngược lại, cấu hình GitHub OAuth cho đăng nhập cũng không mặc nhiên cấp cho backend quyền đọc mọi repository hoặc publish mã nguồn.
+For example, `integrations.github.token` can allow the backend to read a private repository. That does not automatically configure a GitHub sign-in button. Conversely, configuring GitHub OAuth for sign-in does not automatically grant the backend permission to read every repository or publish source code.
 
-Backstage dùng `ScmAuthApi` để xác thực SCM theo resource đang truy cập. API này được dùng bởi những tính năng như Scaffolder và Catalog Import. New Frontend System đăng ký mặc định các provider GitHub, GitLab, Azure DevOps, Bitbucket Server và Bitbucket Cloud; ứng dụng frontend classic có thể cần đăng ký API factory tương ứng. Xem [Authentication in Backstage](https://backstage.io/docs/auth/) và tài liệu [ScmAuthApi](https://backstage.io/api/stable/interfaces/_backstage_integration-react.ScmAuthApi.html).
+Backstage uses `ScmAuthApi` to authenticate SCM access based on the resource being accessed. This API is used by features such as Scaffolder and Catalog Import. The New Frontend System registers GitHub, GitLab, Azure DevOps, Bitbucket Server, and Bitbucket Cloud providers by default; classic frontend apps may need to register the corresponding API factory. See [Authentication in Backstage](https://backstage.io/docs/auth/) and the [ScmAuthApi](https://backstage.io/api/stable/interfaces/_backstage_integration-react.ScmAuthApi.html) documentation.
 
-Khi cấu hình đăng nhập, provider phải có sign-in resolver phù hợp để ánh xạ external identity tới user entity của Backstage. Không coi token đọc repository là danh tính người dùng và không dùng một credential quản trị chung cho mọi người.
+When configuring sign-in, the provider must have a suitable sign-in resolver to map the external identity to a Backstage user entity. Do not treat a repository-reading token as a user identity, and do not share a single administrative credential across everyone.
 
-## 3. Chuẩn bị cấu hình và credential
+## 3. Preparing configuration and credentials
 
-Trước khi cấu hình provider, xác định:
+Before configuring a provider, determine:
 
-1. Provider đang dùng là GitHub, GitLab, Bitbucket Cloud, Bitbucket Server/Data Center hay Azure DevOps Services/Server.
-2. Host chính xác, ví dụ `github.com`, `gitlab.com`, `bitbucket.org`, `bitbucket.corp.example` hoặc `dev.azure.com`.
-3. Backstage cần quyền gì: chỉ đọc Catalog metadata, đọc organization/user, tạo repository, push commit hay mở pull/merge request.
-4. Credential sẽ được cấp từ secret manager, biến môi trường hoặc managed identity nào.
-5. Những package/backend module nào cần cài để hỗ trợ discovery hoặc publish repository.
+1. Whether the provider is GitHub, GitLab, Bitbucket Cloud, Bitbucket Server/Data Center, or Azure DevOps Services/Server.
+2. The exact host, such as `github.com`, `gitlab.com`, `bitbucket.org`, `bitbucket.corp.example`, or `dev.azure.com`.
+3. What permissions Backstage needs: reading Catalog metadata only, reading organizations/users, creating repositories, pushing commits, or opening pull/merge requests.
+4. Which secret manager, environment variable, or managed identity will provide the credential.
+5. Which packages/backend modules must be installed to support discovery or repository publishing.
 
-Credential nên có quyền tối thiểu theo đúng chức năng. Nếu portal chỉ cần đọc `catalog-info.yaml`, không cấp quyền quản trị organization hoặc xóa repository. Nếu Software Templates cần tạo repository và workflow, cấp thêm đúng quyền ghi mà action tương ứng yêu cầu.
+Credentials should have the minimum permissions required for the function. If the portal only needs to read `catalog-info.yaml`, do not grant organization admin or repository deletion permissions. If Software Templates need to create repositories and workflows, grant only the write permissions required by the corresponding actions.
 
-Không ghi token, app password, client secret hoặc private key trực tiếp vào file YAML được commit. Dùng placeholder biến môi trường hoặc secret mechanism của nền tảng triển khai, ví dụ `${GITHUB_TOKEN}`. Chỉ backend runtime được đọc secret; không đưa credential vào React component, frontend bundle, template parameter hoặc log.
+Never write tokens, app passwords, client secrets, or private keys directly into YAML files committed to Git. Use environment variable placeholders or your deployment platform's secret mechanism, such as `${GITHUB_TOKEN}`. Only the backend runtime should read secrets; never place credentials in React components, frontend bundles, template parameters, or logs.
 
-## 4. Cấu hình GitHub và GitHub Enterprise
+## 4. Configuring GitHub and GitHub Enterprise
 
 ### GitHub.com
 
-Đối với GitHub.com, cấu hình phổ biến là:
+For GitHub.com, a common configuration is:
 
 ```yaml
 integrations:
@@ -62,21 +62,21 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Backstage tự thêm public GitHub provider khi khởi động để hỗ trợ truy cập ẩn danh. Chỉ cần khai báo `github.com` khi muốn cung cấp token hoặc tùy chỉnh cấu hình provider. Khi có token, integration sử dụng token cho các request API/raw tương ứng.
+Backstage automatically adds a public GitHub provider at startup to support anonymous access. You only need to declare `github.com` when supplying a token or customizing provider configuration. When a token is provided, the integration uses it for the corresponding API/raw requests.
 
-Scope của token phụ thuộc mục đích:
+Token scopes depend on purpose:
 
-| Mục đích | Quyền/scopes cần xem xét |
+| Purpose | Permissions/scopes to review |
 | --- | --- |
-| Đọc Component metadata từ repository private | `repo` đối với PAT theo hướng dẫn GitHub integration |
-| Đọc dữ liệu organization | `read:org`, `read:user`, `user:email` theo tính năng sử dụng |
-| Publish repository bằng Software Templates | `repo`; thêm `workflow` nếu template tạo GitHub Actions workflow |
+| Read Component metadata from private repositories | `repo` for PATs per the GitHub integration guide |
+| Read organization data | `read:org`, `read:user`, `user:email` depending on features used |
+| Publish repositories via Software Templates | `repo`; add `workflow` if templates create GitHub Actions workflows |
 
-Với GitHub organization, Backstage cũng hỗ trợ GitHub App. GitHub App có authorization model rõ hơn và rate limit cao hơn trong nhiều tình huống. Khi vận hành production ở quy mô lớn, hãy đánh giá GitHub App thay cho một PAT dùng chung lâu dài. Chi tiết scope và GitHub App được mô tả trong [GitHub Locations](https://backstage.io/docs/integrations/github/locations/) và [GitHub Apps](https://backstage.io/docs/integrations/github/github-apps/).
+For GitHub organizations, Backstage also supports GitHub Apps. A GitHub App provides a clearer authorization model and higher rate limits in many scenarios. For large-scale production operations, evaluate a GitHub App instead of a long-lived shared PAT. Scope details and GitHub Apps are described in [GitHub Locations](https://backstage.io/docs/integrations/github/locations/) and [GitHub Apps](https://backstage.io/docs/integrations/github/github-apps/).
 
 ### GitHub Enterprise Server
 
-Nếu dùng GitHub Enterprise, khai báo host và các endpoint tương ứng:
+If using GitHub Enterprise, declare the host and corresponding endpoints:
 
 ```yaml
 integrations:
@@ -87,13 +87,13 @@ integrations:
       token: ${GITHUB_ENTERPRISE_TOKEN}
 ```
 
-`host` là hostname được dùng để so khớp repository URL. `apiBaseUrl` trỏ tới API v3; `rawBaseUrl` trỏ tới endpoint tải nội dung raw. Với GitHub Enterprise, cần khai báo ít nhất một trong hai URL này; nếu dùng token thì API base URL được ưu tiên. Endpoint thực tế tùy cách cài GitHub Enterprise của tổ chức, nên xác minh với quản trị GitHub trước khi triển khai.
+`host` is the hostname used to match repository URLs. `apiBaseUrl` points to the v3 API; `rawBaseUrl` points to the endpoint for fetching raw contents. For GitHub Enterprise, at least one of these two URLs must be declared; if a token is used, the API base URL takes precedence. Actual endpoints depend on how your organization installed GitHub Enterprise, so verify with your GitHub administrator before deployment.
 
-Có thể khai báo nhiều entry dưới `github` nếu portal kết nối nhiều GitHub Enterprise host. Mỗi host cần token và endpoint đúng với instance tương ứng.
+Multiple entries can be declared under `github` if the portal connects to multiple GitHub Enterprise hosts. Each host requires a token and endpoints matching its respective instance.
 
-## 5. Cấu hình GitLab.com và GitLab self-managed
+## 5. Configuring GitLab.com and self-managed GitLab
 
-GitLab integration hỗ trợ GitLab.com và GitLab tự quản lý. Cấu hình GitLab.com cơ bản:
+The GitLab integration supports both GitLab.com and self-managed GitLab. Basic GitLab.com configuration:
 
 ```yaml
 integrations:
@@ -102,7 +102,7 @@ integrations:
       token: ${GITLAB_TOKEN}
 ```
 
-Với GitLab self-managed, khai báo host và API URL:
+For self-managed GitLab, declare the host and API URL:
 
 ```yaml
 integrations:
@@ -113,15 +113,15 @@ integrations:
       token: ${GITLAB_SELF_MANAGED_TOKEN}
 ```
 
-`host` xác định GitLab instance; `apiBaseUrl` là URL API. Nếu không khai báo `baseUrl`, Backstage mặc định dùng `https://{host}`. GitLab.com public provider được thêm tự động; chỉ cần entry khi cần credential hoặc host riêng.
+`host` identifies the GitLab instance; `apiBaseUrl` is the API URL. If `baseUrl` is omitted, Backstage defaults to `https://{host}`. The public GitLab.com provider is added automatically; an entry is only needed when credentials or a private host are required.
 
-Tài liệu Backstage hiện nêu token GitLab integration cần các scope `api`, `read_repository` và `write_repository`. Tuy nhiên, nên rà soát tính năng thực tế và chính sách token của GitLab instance, tạo credential chuyên dụng với phạm vi project/group cần thiết và thời hạn phù hợp. Nếu chỉ đọc metadata, không cấp quyền quản trị hoặc quyền ghi không cần thiết. Khi có yêu cầu publish, kiểm tra quyền ghi cho action tương ứng.
+Current Backstage documentation notes that a GitLab integration token requires `api`, `read_repository`, and `write_repository` scopes. However, review your actual features and GitLab instance token policies, and create dedicated credentials scoped to the required projects/groups with appropriate expiration. If reading metadata only, do not grant admin or unnecessary write permissions. When publishing is required, verify write permissions for the relevant actions.
 
-GitLab integration được mô tả trong [GitLab Locations](https://backstage.io/docs/integrations/gitlab/locations/). Đối với GitLab tự quản lý, hãy kiểm tra URL API, TLS certificate, reverse proxy và network access từ backend.
+The GitLab integration is documented in [GitLab Locations](https://backstage.io/docs/integrations/gitlab/locations/). For self-managed GitLab, verify the API URL, TLS certificates, reverse proxies, and network access from the backend.
 
-## 6. Cấu hình Bitbucket Cloud
+## 6. Configuring Bitbucket Cloud
 
-Bitbucket Cloud dùng key `bitbucketCloud`. Cách cấu hình được khuyến nghị trong tài liệu hiện tại là API token gắn với username/email của tài khoản:
+Bitbucket Cloud uses the `bitbucketCloud` key. The recommended approach in current documentation is an API token paired with the account's username/email:
 
 ```yaml
 integrations:
@@ -130,17 +130,17 @@ integrations:
       token: ${BITBUCKET_CLOUD_API_TOKEN}
 ```
 
-`username` trong ví dụ API token là email của tài khoản Bitbucket Cloud. Tài liệu cũng mô tả các cách credential khác:
+In the API token example, `username` is the email address of the Bitbucket Cloud account. Documentation also describes other credential methods:
 
 ```yaml
-# Cấu hình cũ dùng App Password
+# Legacy configuration using App Password
 integrations:
   bitbucketCloud:
     - username: ${BITBUCKET_USERNAME}
       appPassword: ${BITBUCKET_APP_PASSWORD}
 ```
 
-Hoặc dùng OAuth 2.0 client credentials:
+Or using OAuth 2.0 client credentials:
 
 ```yaml
 integrations:
@@ -149,13 +149,13 @@ integrations:
       clientSecret: ${BITBUCKET_OAUTH_CLIENT_SECRET}
 ```
 
-Tài liệu Backstage hiện khuyến nghị API token; App Password là phương thức legacy. Một Atlassian Account API key không thay thế được các credential mà integration này hỗ trợ. Bitbucket Cloud public provider được thêm tự động, nên chỉ khai báo entry khi cần credential.
+Current Backstage documentation recommends API tokens; App Password is a legacy method. An Atlassian Account API key does not replace the credentials supported by this integration. The public Bitbucket Cloud provider is added automatically, so declare an entry only when credentials are needed.
 
-Bitbucket Cloud và Bitbucket Server là hai integration khác nhau. Dùng nhầm key `bitbucketServer` cho `bitbucket.org` hoặc `bitbucketCloud` cho một instance self-hosted sẽ khiến URL không được xử lý theo cấu hình mong đợi. Xem [Bitbucket Cloud Locations](https://backstage.io/docs/integrations/bitbucketCloud/locations/).
+Bitbucket Cloud and Bitbucket Server are two distinct integrations. Misusing `bitbucketServer` for `bitbucket.org` or `bitbucketCloud` for a self-hosted instance will prevent URLs from being handled according to the expected configuration. See [Bitbucket Cloud Locations](https://backstage.io/docs/integrations/bitbucketCloud/locations/).
 
-## 7. Cấu hình Bitbucket Server hoặc Data Center
+## 7. Configuring Bitbucket Server or Data Center
 
-Với Bitbucket Server/Data Center tự quản lý, dùng key `bitbucketServer`, host của instance và API base URL. Cách dùng personal access token:
+For self-managed Bitbucket Server/Data Center, use the `bitbucketServer` key, the instance host, and the API base URL. Using a personal access token:
 
 ```yaml
 integrations:
@@ -165,7 +165,7 @@ integrations:
       token: ${BITBUCKET_SERVER_TOKEN}
 ```
 
-Nếu instance sử dụng Basic Authentication, có thể cấu hình username/password:
+If the instance uses Basic Authentication, you can configure username/password:
 
 ```yaml
 integrations:
@@ -176,15 +176,15 @@ integrations:
       password: ${BITBUCKET_SERVER_PASSWORD}
 ```
 
-Token có thể được dùng thay password theo cơ chế HTTP access token mà Bitbucket Server hỗ trợ. Chọn một phương thức xác thực phù hợp với phiên bản và chính sách của instance; không cấu hình đồng thời nhiều loại credential không cần thiết.
+A token can be used in place of a password via the HTTP access token mechanism supported by Bitbucket Server. Choose one authentication method appropriate for your instance version and policy; do not configure multiple credential types simultaneously unnecessarily.
 
-Đối với self-hosted instance, xác nhận `apiBaseUrl` đúng context path nếu Bitbucket được triển khai dưới đường dẫn khác root. Kiểm tra certificate nội bộ, proxy và quyền đọc repository từ user/token của integration. Tài liệu chính thức: [Bitbucket Server Locations](https://backstage.io/docs/integrations/bitbucketServer/locations/).
+For self-hosted instances, confirm `apiBaseUrl` includes the right context path if Bitbucket is deployed under a non-root path. Verify internal certificates, proxies, and repository read permissions for the integration's user/token. Official documentation: [Bitbucket Server Locations](https://backstage.io/docs/integrations/bitbucketServer/locations/).
 
-## 8. Cấu hình Azure DevOps Services và Azure DevOps Server
+## 8. Configuring Azure DevOps Services and Azure DevOps Server
 
-Azure DevOps integration sử dụng key `azure`. Với Azure DevOps Services, host phổ biến là `dev.azure.com`. Cơ chế credential hiện hỗ trợ service principal, certificate, managed identity và PAT trong những trường hợp còn phù hợp.
+The Azure DevOps integration uses the `azure` key. For Azure DevOps Services, the common host is `dev.azure.com`. Supported credential mechanisms include service principals, certificates, managed identities, and PATs where still appropriate.
 
-### Service principal với client secret
+### Service principal with client secret
 
 ```yaml
 integrations:
@@ -196,11 +196,11 @@ integrations:
           tenantId: ${AZURE_TENANT_ID}
 ```
 
-Service principal cần được cấp quyền truy cập organization/project/repository Azure DevOps tương ứng. `clientId`, `clientSecret` và `tenantId` lấy từ Entra ID app registration/service principal đã được cấp quyền.
+The service principal must be granted access to the corresponding Azure DevOps organization/project/repository. `clientId`, `clientSecret`, and `tenantId` come from the authorized Entra ID app registration/service principal.
 
 ### Managed identity
 
-Nếu backend chạy trên Azure resource có managed identity, có thể tránh quản lý client secret. Ví dụ system-assigned managed identity:
+If the backend runs on an Azure resource with a managed identity, you can avoid managing client secrets. System-assigned managed identity example:
 
 ```yaml
 integrations:
@@ -210,11 +210,11 @@ integrations:
         - clientId: system-assigned
 ```
 
-Với user-assigned managed identity, `clientId` là client ID của managed identity. Identity vẫn phải được cấp quyền trong Azure DevOps organization.
+For a user-assigned managed identity, `clientId` is the managed identity's client ID. The identity must still be granted permissions in the Azure DevOps organization.
 
 ### Personal Access Token
 
-PAT vẫn được hỗ trợ trong một số tình huống, ví dụ Azure DevOps Server hoặc môi trường chưa thể chuyển sang Entra credentials:
+PATs remain supported in certain scenarios, such as Azure DevOps Server or environments not yet ready to migrate to Entra credentials:
 
 ```yaml
 integrations:
@@ -226,17 +226,17 @@ integrations:
           personalAccessToken: ${AZURE_DEVOPS_PAT}
 ```
 
-**Lưu ý về vòng đời PAT:** tài liệu Azure DevOps integration hiện đánh dấu PAT là deprecated đối với Azure DevOps Services (`dev.azure.com` và `*.visualstudio.com`). Microsoft thông báo global PAT sẽ bị retire ngày **27-01-2027**; organization-scoped PAT vẫn hoạt động, nhưng Entra ID service principal hoặc managed identity được khuyến nghị cho production. Backstage cũng có thể log cảnh báo khi cấu hình PAT trên Azure DevOps Services. PAT vẫn được hỗ trợ cho Azure DevOps Server on-premises.
+**Note on PAT lifecycle:** current Azure DevOps integration documentation marks PATs as deprecated for Azure DevOps Services (`dev.azure.com` and `*.visualstudio.com`). Microsoft announced that global PATs will be retired on **2027-01-27**; organization-scoped PATs still work, but Entra ID service principals or managed identities are recommended for production. Backstage may also log warnings when PATs are configured for Azure DevOps Services. PATs remain supported for on-premises Azure DevOps Server.
 
-Microsoft Entra credentials chỉ hoạt động với host `dev.azure.com`. Nếu đang dùng host legacy `*.visualstudio.com`, cần chuyển integration host và repository URLs sang `dev.azure.com` trước khi chuyển sang Entra credentials. Với nhiều Azure DevOps organization, có thể khai báo credential entries riêng và giới hạn bằng trường `organizations`.
+Microsoft Entra credentials only work with the `dev.azure.com` host. If you are using legacy `*.visualstudio.com` hosts, migrate the integration host and repository URLs to `dev.azure.com` before switching to Entra credentials. For multiple Azure DevOps organizations, separate credential entries can be declared and scoped using the `organizations` field.
 
-Tài liệu chính thức và các ví dụ service principal, managed identity, PAT được cập nhật tại [Azure DevOps Locations](https://backstage.io/docs/integrations/azure/locations/).
+Official documentation and updated examples for service principals, managed identities, and PATs are available at [Azure DevOps Locations](https://backstage.io/docs/integrations/azure/locations/).
 
-## 9. Chọn provider và cấu hình nhiều host
+## 9. Selecting providers and configuring multiple hosts
 
-Một tổ chức có thể dùng nhiều SCM provider, ví dụ GitHub cho sản phẩm mới, GitLab cho một số dự án nội bộ và Azure DevOps cho hệ thống legacy. Trong trường hợp đó, khai báo từng provider ở root `integrations`, nhưng mỗi entry cần host và credential chính xác.
+An organization might use multiple SCM providers—for example, GitHub for new products, GitLab for internal projects, and Azure DevOps for legacy systems. In that case, declare each provider under root `integrations`, ensuring every entry has the exact host and credentials.
 
-Ví dụ rút gọn cho hai provider:
+Condensed example for two providers:
 
 ```yaml
 integrations:
@@ -250,28 +250,28 @@ integrations:
       token: ${GITLAB_TOKEN}
 ```
 
-Không khai báo một token duy nhất dùng cho mọi host trừ khi provider và tổ chức có chủ đích hỗ trợ cách đó. Host mapping phải khớp URL repository được dùng trong `catalog.locations`, `catalog-info.yaml`, TechDocs và Software Templates.
+Do not declare a single token for all hosts unless the provider and organization intentionally support it. Host mappings must match repository URLs used in `catalog.locations`, `catalog-info.yaml`, TechDocs, and Software Templates.
 
-Quyết định chọn provider nên dựa trên:
+Provider selection decisions should be based on:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Questions to answer |
 | --- | --- |
-| Hệ thống đang vận hành | Source code hiện được lưu ở đâu? Có nhiều host/instance không? |
-| Authentication | Provider hỗ trợ token, App, OAuth, service principal hay managed identity nào? |
-| Catalog | Backstage cần đọc file từ repository, import thủ công hay tự động discovery organization? |
-| Scaffolder | Template cần tạo repo, push code, tạo PR/MR hay cấu hình pipeline? |
-| Governance | Ai sở hữu credential, ai được publish và cách thu hồi quyền ra sao? |
-| Vận hành | Rate limit, proxy, TLS, audit và rotation được quản lý thế nào? |
+| Operating systems | Where is source code currently stored? Are there multiple hosts/instances? |
+| Authentication | Does the provider support tokens, Apps, OAuth, service principals, or managed identities? |
+| Catalog | Does Backstage need to read files from repositories, import manually, or run automatic organization discovery? |
+| Scaffolder | Do templates need to create repos, push code, create PRs/MRs, or configure pipelines? |
+| Governance | Who owns the credentials, who is allowed to publish, and how is access revoked? |
+| Operations | How are rate limits, proxies, TLS, auditing, and rotation managed? |
 
-Chỉ cấu hình provider mà tổ chức thực sự sử dụng. Cấu hình thừa làm tăng số credential cần bảo trì và bề mặt quyền truy cập.
+Configure only the providers your organization actually uses. Redundant configurations increase the number of credentials to maintain and expand the access surface.
 
-## 10. Kết nối SCM với Software Catalog
+## 10. Connecting SCM with Software Catalog
 
-SCM integration giúp Catalog đọc descriptor từ repository, nhưng **chỉ cấu hình integration chưa tự động đưa tất cả repository vào Catalog**. Cần chọn cách đăng ký hoặc discovery phù hợp.
+An SCM integration lets the Catalog read descriptors from repositories, but **configuring an integration alone does not automatically bring all repositories into the Catalog**. You must choose an appropriate registration or discovery approach.
 
-### Static location hoặc đăng ký thủ công
+### Static locations or manual registration
 
-Ví dụ location trỏ tới `catalog-info.yaml` trong GitHub:
+Example location pointing to `catalog-info.yaml` in GitHub:
 
 ```yaml
 catalog:
@@ -282,21 +282,21 @@ catalog:
         - allow: [Component]
 ```
 
-URL cần đúng định dạng mà GitHub integration hỗ trợ. Backend dùng integration đã cấu hình để đọc nội dung; entity được ingest qua Catalog processing pipeline.
+The URL must match the format supported by the GitHub integration. The backend uses the configured integration to read the contents; the entity is ingested through the Catalog processing pipeline.
 
-### Discovery theo organization
+### Organization-based discovery
 
-Với nhiều repository, có thể dùng discovery provider để tìm các file `catalog-info.yaml` theo organization/project. Ví dụ GitHub discovery cần cài `@backstage/plugin-catalog-backend-module-github`, thêm module vào backend và cấu hình `catalog.providers.github`. GitLab và các provider khác cũng có hướng dẫn discovery tương ứng.
+With many repositories, you can use a discovery provider to find `catalog-info.yaml` files across organizations/projects. For example, GitHub discovery requires installing `@backstage/plugin-catalog-backend-module-github`, adding the module to the backend, and configuring `catalog.providers.github`. GitLab and other providers have corresponding discovery guides.
 
-Discovery provider là một thành phần riêng, không tự xuất hiện chỉ vì đã khai báo `integrations.github`. Cần cài đúng package/backend module và cấu hình schedule, organization, branch, repository filters, catalog path theo nguồn thực tế.
+A discovery provider is a separate component and does not appear automatically simply because `integrations.github` is declared. You must install the right package/backend module and configure the schedule, organization, branch, repository filters, and catalog path according to your actual sources.
 
-Khi dùng Catalog, nên giữ `catalog-info.yaml` cùng source code và để team sở hữu repository cập nhật metadata qua pull/merge request. Đây là cách duy trì source of truth và review thay đổi owner/lifecycle trong Git workflow thông thường.
+When using the Catalog, keep `catalog-info.yaml` alongside the source code and let repository-owning teams update metadata via pull/merge requests. This maintains a source of truth and allows reviewing owner/lifecycle changes within standard Git workflows.
 
-## 11. Kết nối SCM với Software Templates và Scaffolder
+## 11. Connecting SCM with Software Templates and Scaffolder
 
-Software Templates thường tạo project mới, ghi file sinh ra vào repository, publish repository và đăng ký entity vào Catalog. Để publish tới provider đã chọn, backend cần module action tương ứng.
+Software Templates typically create new projects, write generated files to a repository, publish the repository, and register the entity in the Catalog. To publish to the selected provider, the backend needs the corresponding action module.
 
-Các action modules chính thức gồm:
+Official action modules include:
 
 | Provider | Scaffolder backend module |
 | --- | --- |
@@ -306,7 +306,7 @@ Các action modules chính thức gồm:
 | Bitbucket Server | `@backstage/plugin-scaffolder-backend-module-bitbucket-server` |
 | Azure DevOps | `@backstage/plugin-scaffolder-backend-module-azure` |
 
-Trong new backend system, sau khi cài package, đăng ký module vào backend entrypoint. Ví dụ với GitHub:
+In the new backend system, after installing the package, register the module at the backend entrypoint. GitHub example:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -319,9 +319,9 @@ backend.add(import('@backstage/plugin-scaffolder-backend-module-github'));
 backend.start();
 ```
 
-Chỉ thêm module của provider được dùng. Với GitLab, Bitbucket hoặc Azure DevOps, thay bằng package tương ứng trong bảng. Một số dự án legacy backend đăng ký actions qua cách khởi tạo khác; cần làm theo backend system và phiên bản thực tế của repository.
+Add only the modules for providers in use. For GitLab, Bitbucket, or Azure DevOps, substitute the corresponding package from the table. Some legacy backend projects register actions via different initialization patterns; follow the backend system and exact version in your repository.
 
-Trong Software Template, action publish tương ứng có thể là `publish:github`, `publish:gitlab`, action Bitbucket hoặc Azure DevOps được module cung cấp. Ví dụ GitHub:
+In a Software Template, the corresponding publish action may be `publish:github`, `publish:gitlab`, or the Bitbucket/Azure DevOps actions provided by the module. GitHub example:
 
 ```yaml
 steps:
@@ -340,20 +340,20 @@ steps:
       catalogInfoPath: /catalog-info.yaml
 ```
 
-Ví dụ này minh họa luồng GitHub; các field input và output phụ thuộc action/module version và quyền credential. Không copy nguyên `repoUrl` của GitHub sang provider khác. Hãy dùng action reference chính thức của module được cài.
+This example illustrates the GitHub flow; input and output fields depend on the action/module version and credential permissions. Do not copy GitHub's `repoUrl` format verbatim to other providers. Use the official action reference of the installed module.
 
-Scaffolder cần credential phù hợp để publish. Tùy cấu hình, action có thể sử dụng integration credential của backend hoặc credential được ủy quyền từ người dùng. Nếu bật yêu cầu SCM user credentials cho các mutation action trong phiên bản Backstage hỗ trợ, cần chuẩn bị luồng lấy credential và thông báo rõ cho người dùng trước khi chạy template.
+Scaffolder requires suitable credentials to publish. Depending on configuration, an action may use the backend's integration credential or a user-delegated credential. If requiring SCM user credentials for mutation actions is enabled in supported Backstage versions, prepare the credential retrieval flow and inform users clearly before running templates.
 
-## 12. Frontend APIs cho SCM và Catalog Import
+## 12. Frontend APIs for SCM and Catalog Import
 
-Frontend plugin thường cần hai khả năng:
+Frontend plugins typically require two capabilities:
 
-- `ScmIntegrationsApi` để nhận biết URL thuộc provider nào và áp dụng cấu hình tương ứng.
-- `ScmAuthApi` để yêu cầu credential phù hợp với SCM resource khi thao tác cần delegated user access.
+- `ScmIntegrationsApi` to identify which provider a URL belongs to and apply the corresponding configuration.
+- `ScmAuthApi` to request credentials matching the SCM resource when an operation needs delegated user access.
 
-Trong ứng dụng frontend classic, API factory mặc định có thể được đăng ký qua `ScmAuth.createDefaultApiFactory()` từ `@backstage/integration-react`. New Frontend System đăng ký mặc định các provider được hỗ trợ. Nếu tổ chức chỉ cho phép một tập provider cụ thể, có thể tạo custom `ScmAuthApi` chỉ chứa các provider đó theo tài liệu authentication.
+In classic frontend apps, the default API factory can be registered via `ScmAuth.createDefaultApiFactory()` from `@backstage/integration-react`. The New Frontend System registers supported providers by default. If your organization permits only a specific subset of providers, you can create a custom `ScmAuthApi` containing only those providers per the authentication documentation.
 
-Ví dụ import API helper trong app classic:
+Example importing the API helper in a classic app:
 
 ```ts
 import {
@@ -363,24 +363,24 @@ import {
 export const scmAuthApiFactory = ScmAuth.createDefaultApiFactory();
 ```
 
-Đây chỉ là trích đoạn thể hiện API; vị trí đăng ký factory phụ thuộc cấu trúc `apis.ts` và frontend system của ứng dụng. Không đăng ký factory trùng với factory đã được new frontend system tự tạo.
+This is only a snippet showing the API; where the factory is registered depends on your `apis.ts` structure and frontend system. Do not register a duplicate factory over one already automatically created by the new frontend system.
 
-Catalog Import dùng tích hợp SCM để nhận URL và đọc descriptor từ repository. Người dùng có thể chọn một repository hoặc đường dẫn metadata, nhưng backend vẫn cần quyền đọc repository và Catalog phải cho phép kind entity tương ứng. Đăng nhập thành công không bảo đảm user có quyền đọc mọi repository private.
+Catalog Import uses the SCM integration to accept URLs and read descriptors from repositories. Users can pick a repository or metadata path, though the backend still requires repository read access and the Catalog must allow the corresponding entity kind. A successful login does not guarantee a user has permission to read every private repository.
 
-## 13. Kiểm tra cấu hình và kết nối provider
+## 13. Validating configuration and provider connectivity
 
-Sau khi khai báo integration, kiểm tra theo từng lớp thay vì chỉ nhìn thấy cấu hình YAML:
+After declaring an integration, verify layer by layer rather than just inspecting YAML syntax:
 
-1. **Config validation:** xác nhận key và cấu trúc đúng schema của provider trong phiên bản Backstage đang dùng.
-2. **Credential presence:** xác nhận biến môi trường/secret được cấp cho backend mà không in giá trị ra log.
-3. **Network and TLS:** backend truy cập được host, API endpoint, proxy và certificate của SCM.
-4. **Read test:** thử đọc một repository và file `catalog-info.yaml` mà credential được phép truy cập.
-5. **Catalog ingestion:** đăng ký location hoặc bật discovery provider; kiểm tra entity xuất hiện và không có ingestion error.
-6. **Write test:** nếu có Software Templates, chạy template thử nghiệm để tạo repository/PR trong project sandbox.
-7. **Permission test:** xác nhận người dùng không được cấp quyền không thể publish hoặc thao tác vượt phạm vi.
-8. **Rotation test:** xoay vòng credential thử nghiệm, cập nhật secret và xác minh backend tiếp tục hoạt động.
+1. **Config validation:** confirm keys and structure match the provider schema in your current Backstage version.
+2. **Credential presence:** confirm environment variables/secrets are provided to the backend without printing values to logs.
+3. **Network and TLS:** confirm the backend can reach the SCM host, API endpoint, proxy, and certificates.
+4. **Read test:** try reading a repository and `catalog-info.yaml` file that the credential is allowed to access.
+5. **Catalog ingestion:** register a location or enable a discovery provider; verify the entity appears with no ingestion errors.
+6. **Write test:** if using Software Templates, run a test template to create a repository/PR in a sandbox project.
+7. **Permission test:** confirm unauthorized users cannot publish or act out of scope.
+8. **Rotation test:** perform a test credential rotation, update the secret, and verify the backend continues operating.
 
-Có thể dùng config checker của Backstage CLI nếu repository có script phù hợp:
+You can use the Backstage CLI config checker if your repository has an appropriate script:
 
 ```bash
 yarn backstage-cli config:check --lax --strict \
@@ -388,89 +388,89 @@ yarn backstage-cli config:check --lax --strict \
   --config app-config.production.yaml
 ```
 
-Đây là ví dụ theo CLI hiện tại; tham số và scripts cần phù hợp phiên bản được pin trong repository. Config checker xác minh cấu trúc và schema cấu hình, nhưng không thay thế kiểm tra credential, network, quyền repository hoặc hành động publish thực tế.
+This example reflects the current CLI; flags and scripts must align with the version pinned in your repository. The config checker validates configuration structure and schema, but does not replace verifying credentials, networking, repository permissions, or actual publishing actions.
 
-### Lỗi thường gặp
+### Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| URL repository không được nhận diện | Sai hostname hoặc provider key không khớp | Kiểm tra host trong URL và `integrations` |
-| GitHub/GitLab trả `401` | Token thiếu, sai, hết hạn hoặc secret chưa được inject | Kiểm tra secret presence và credential rotation |
-| Provider trả `403` | Token hợp lệ nhưng thiếu scope/project permission | Cấp đúng quyền tối thiểu cho tác vụ cần thiết |
-| Repository private không đọc được | Backend chưa có integration credential hoặc URL sai dạng | Kiểm tra integration reader, host và URL format |
-| Catalog không thấy entity | Chưa đăng ký location/discovery hoặc descriptor sai | Kiểm tra Catalog provider, location và ingestion errors |
-| Scaffolder báo không có publish action | Chưa cài/đăng ký provider action module | Kiểm tra dependency và backend registration |
-| Publish tạo repo được nhưng push thất bại | Credential thiếu quyền ghi hoặc branch policy chặn | Kiểm tra token scope, repository permission và branch rules |
-| Frontend yêu cầu auth nhưng backend đọc được | Delegated user auth và backend integration token là hai cơ chế khác nhau | Kiểm tra ScmAuthApi và credential flow của action |
-| Self-hosted provider lỗi TLS | CA nội bộ chưa được trust hoặc endpoint sai | Cấu hình trust store/proxy theo chuẩn triển khai |
-| Rate limit | PAT hoặc app credential dùng chung cho quá nhiều request | Đánh giá GitHub App, credential theo workload và cache/schedule |
+| Repository URL not recognized | Wrong hostname or mismatched provider key | Check the host in the URL and `integrations` |
+| GitHub/GitLab returns `401` | Token missing, incorrect, expired, or secret not injected | Check secret presence and credential rotation |
+| Provider returns `403` | Valid token but missing scope/project permission | Grant the minimum permissions required for the task |
+| Private repository unreadable | Backend lacks integration credential or wrong URL format | Check the integration reader, host, and URL format |
+| Catalog does not show entity | Missing location/discovery registration or invalid descriptor | Check Catalog provider, location, and ingestion errors |
+| Scaffolder reports missing publish action | Provider action module not installed/registered | Check dependencies and backend registration |
+| Publish creates repo but push fails | Credential lacks write permission or blocked by branch policy | Check token scopes, repository permissions, and branch rules |
+| Frontend prompts for auth while backend can read | Delegated user auth and backend integration tokens are separate mechanisms | Check `ScmAuthApi` and the action's credential flow |
+| Self-hosted provider TLS error | Internal CA not trusted or wrong endpoint | Configure trust store/proxy per deployment standards |
+| Rate limit | Shared PAT or app credential making too many requests | Evaluate GitHub App, per-workload credentials, and caching/schedules |
 
-## 14. Bảo mật và vận hành SCM integrations
+## 14. Security and operations for SCM integrations
 
-Credential SCM thường có thể đọc source code hoặc tạo repository, do đó cần quản lý như secret có ảnh hưởng tới chuỗi cung ứng phần mềm:
+SCM credentials can often read source code or create repositories, so manage them like secrets that impact the software supply chain:
 
-- Tạo credential riêng cho Backstage thay vì dùng token cá nhân của nhân viên.
-- Cấp scope/project access nhỏ nhất đáp ứng Catalog read, org import hoặc Scaffolder publish.
-- Ưu tiên GitHub App cho tổ chức GitHub lớn; ưu tiên Entra service principal/managed identity cho Azure DevOps Services production.
-- Dùng secret manager hoặc workload identity; không commit token vào `app-config.yaml`, template YAML, `catalog-info.yaml` hay tài liệu.
-- Tách credential read-only với credential có quyền ghi nếu kiến trúc cho phép.
-- Giới hạn ai được thực thi Software Template tạo repository và ai được chỉnh sửa template publish action.
-- Theo dõi audit log của SCM provider và Backstage; không ghi Authorization header, token hoặc private key vào application log.
-- Có quy trình revoke/rotate khi nhân sự thay đổi, credential hết hạn hoặc phát hiện rò rỉ.
-- Kiểm tra branch protection, repository visibility và quyền tạo workflow để template không thể phát hành mã nguồn vượt chính sách.
-- Dùng sandbox project/organization để kiểm thử publish action trước khi cấp quyền production.
+- Create dedicated credentials for Backstage rather than using employee personal tokens.
+- Grant the smallest scope/project access covering Catalog reads, org imports, or Scaffolder publishing.
+- Prefer GitHub Apps for large GitHub organizations; prefer Entra service principals/managed identities for production Azure DevOps Services.
+- Use a secret manager or workload identity; never commit tokens to `app-config.yaml`, template YAML, `catalog-info.yaml`, or documentation.
+- Separate read-only credentials from write-capable credentials where architecture permits.
+- Restrict who can execute Software Templates that create repositories and who can edit template publish actions.
+- Monitor SCM provider and Backstage audit logs; never log Authorization headers, tokens, or private keys in application logs.
+- Maintain a revoke/rotate process for personnel changes, credential expiration, or suspected leaks.
+- Enforce branch protection, repository visibility, and workflow creation permissions so templates cannot publish code violating policy.
+- Use sandbox projects/organizations to test publish actions before granting production permissions.
 
-Đối với Azure DevOps Services, ưu tiên Entra ID credential vì PAT đang trong lộ trình loại bỏ; đối với Bitbucket Cloud, ưu tiên API token thay cho App Password legacy. Với mọi provider, credential hợp lệ không thay thế việc kiểm tra quyền của người dùng Backstage và policy của repository.
+For Azure DevOps Services, prioritize Entra ID credentials because PATs are on a deprecation path; for Bitbucket Cloud, prioritize API tokens over legacy App Passwords. For all providers, valid credentials do not replace Backstage user authorization checks and repository policies.
 
-## 15. Bài thực hành tích hợp một SCM provider
+## 15. Hands-on lab: integrating an SCM provider
 
-Chọn đúng provider mà tổ chức đang dùng và thực hiện trong repository thử nghiệm:
+Select the provider used by your organization and practice in a test repository:
 
-1. Xác định host và loại dịch vụ: SaaS hay self-hosted; ghi lại API endpoint và repository URL mẫu.
-2. Tạo credential dành riêng cho Backstage với quyền đọc repository thử nghiệm; chỉ cấp quyền ghi nếu cần kiểm thử Scaffolder.
-3. Lưu credential trong secret manager hoặc môi trường chạy backend; khai báo placeholder tương ứng trong `app-config.yaml`.
-4. Cấu hình đúng integration key và các trường provider-specific như `host`, `apiBaseUrl`, `rawBaseUrl`, `username` hoặc `credentials`.
-5. Chạy config check và khởi động backend; xác nhận không có lỗi parse hoặc thiếu secret.
-6. Thêm một `catalog-info.yaml` thử nghiệm vào Catalog bằng location/import; xác minh entity được ingest.
-7. Nếu cần discovery, cài provider module tương ứng và cấu hình organization/project, path, filters và schedule.
-8. Nếu cần publish, cài Scaffolder action module của provider, tạo template thử nghiệm và publish vào sandbox repository.
-9. Kiểm tra frontend SCM APIs/credential flow nếu Catalog Import hoặc template yêu cầu delegated auth.
-10. Thu hồi credential thử nghiệm, kiểm tra rotation và xác nhận log không chứa secret.
+1. Identify the host and service type: SaaS or self-hosted; record the API endpoint and sample repository URL.
+2. Create a dedicated credential for Backstage with read access to the test repository; only grant write access if testing Scaffolder.
+3. Store the credential in a secret manager or backend runtime environment; declare the corresponding placeholder in `app-config.yaml`.
+4. Configure the correct integration key and provider-specific fields such as `host`, `apiBaseUrl`, `rawBaseUrl`, `username`, or `credentials`.
+5. Run config check and start the backend; confirm there are no parse errors or missing secrets.
+6. Add a test `catalog-info.yaml` to the Catalog via location/import; verify the entity is ingested.
+7. If discovery is needed, install the corresponding provider module and configure organization/project, path, filters, and schedule.
+8. If publishing is needed, install the provider's Scaffolder action module, create a test template, and publish to a sandbox repository.
+9. Test frontend SCM APIs/credential flows if Catalog Import or templates require delegated auth.
+10. Revoke the test credential, test rotation, and confirm logs contain no secrets.
 
-Ghi kết quả:
+Record results:
 
-| Hạng mục | Giá trị cần ghi |
+| Item | Value to record |
 | --- | --- |
 | Provider/host | ... |
 | Integration key | ... |
 | Authentication method | ... |
-| Scope/quyền được cấp | ... |
+| Granted scopes/permissions | ... |
 | Catalog read test | PASS / FAIL |
-| Discovery (nếu dùng) | PASS / FAIL / N/A |
-| Scaffolder publish (nếu dùng) | PASS / FAIL / N/A |
+| Discovery (if used) | PASS / FAIL / N/A |
+| Scaffolder publish (if used) | PASS / FAIL / N/A |
 | Credential rotation | PASS / FAIL |
 | Secret exposure check | PASS / FAIL |
 
-## 16. Checklist và tiêu chí hoàn thành
+## 16. Checklist and completion criteria
 
-Trước khi đưa SCM integration vào production, hãy xác nhận:
+Before moving an SCM integration to production, confirm:
 
-- [ ] Đã chọn đúng provider và host; phân biệt Bitbucket Cloud với Bitbucket Server và Azure DevOps Services với Server.
-- [ ] Cấu hình provider nằm dưới root `integrations` của `app-config.yaml` được backend nạp.
-- [ ] Các trường provider-specific đúng schema và phiên bản Backstage hiện tại.
-- [ ] Credential được cấp qua secret mechanism và không xuất hiện trong source, frontend bundle hoặc log.
-- [ ] Token/app/identity có quyền tối thiểu cho Catalog read, organization import hoặc publish action tương ứng.
-- [ ] SCM integration được phân biệt với auth provider sign-in và delegated user credentials.
-- [ ] Catalog location/discovery được cấu hình riêng; không giả định integration tự ingest mọi repository.
-- [ ] Scaffolder backend đã cài và đăng ký action module cho provider cần publish.
-- [ ] Frontend `ScmAuthApi`/`ScmIntegrationsApi` được đăng ký phù hợp với frontend system.
-- [ ] Có kiểm tra read, write, permission, TLS/network và credential rotation trong môi trường sandbox.
-- [ ] Có quy trình audit, revoke và rotation credential.
-- [ ] Với Azure DevOps Services, đã có kế hoạch chuyển khỏi PAT sang Entra credentials; với Bitbucket Cloud, ưu tiên API token thay App Password legacy.
+- [ ] Selected the right provider and host; distinguished Bitbucket Cloud from Bitbucket Server and Azure DevOps Services from Server.
+- [ ] Provider configuration resides under root `integrations` in the `app-config.yaml` loaded by the backend.
+- [ ] Provider-specific fields match the schema and current Backstage version.
+- [ ] Credentials are supplied via a secret mechanism and do not appear in source code, frontend bundles, or logs.
+- [ ] Tokens/apps/identities have minimum permissions for Catalog reads, organization imports, or publish actions.
+- [ ] SCM integration is distinguished from auth provider sign-in and delegated user credentials.
+- [ ] Catalog locations/discovery are configured separately; do not assume the integration automatically ingests all repositories.
+- [ ] Scaffolder backend has installed and registered action modules for providers requiring publish.
+- [ ] Frontend `ScmAuthApi`/`ScmIntegrationsApi` are registered appropriately for the frontend system.
+- [ ] Tested reads, writes, permissions, TLS/networking, and credential rotation in a sandbox environment.
+- [ ] Auditing, revocation, and credential rotation processes are in place.
+- [ ] For Azure DevOps Services, there is a plan to migrate from PATs to Entra credentials; for Bitbucket Cloud, API tokens are preferred over legacy App Passwords.
 
-Người học hoàn thành chủ đề **Tích hợp SCM — Cấu hình GitHub, GitLab, Bitbucket hoặc Azure DevOps theo provider được chọn** khi có thể chọn đúng provider, cấu hình credential và host, kết nối Catalog đọc repository, tích hợp Scaffolder publish action và phân biệt rõ quyền backend với danh tính người dùng. Đây là nền tảng để **DEVOPS_BACKSTAGE** kết nối source code, metadata sở hữu, Software Templates và TechDocs thành một quy trình tự phục vụ có kiểm soát.
+Learners complete the topic **SCM Integration — Configuring GitHub, GitLab, Bitbucket, or Azure DevOps by selected provider** when they can select the right provider, configure credentials and hosts, connect the Catalog to read repositories, integrate Scaffolder publish actions, and clearly distinguish backend permissions from user identities. This forms the foundation for **DEVOPS_BACKSTAGE** to connect source code, ownership metadata, Software Templates, and TechDocs into a controlled self-service workflow.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage Integrations — Overview](https://backstage.io/docs/integrations/)
 - [GitHub Locations](https://backstage.io/docs/integrations/github/locations/)

@@ -1,59 +1,59 @@
-# Sự kiện quay lại, tiếp tục, xác nhận và hủy
+# Back, Continue, Confirm, and Cancel Events
 
-Trong chương **Event và transition**, bài này xây dựng các thao tác điều hướng thường gặp của một hành trình nhiều bước: người dùng tiếp tục từ biểu mẫu sang màn hình rà soát, quay lại để sửa dữ liệu, xác nhận để hoàn tất hoặc hủy quy trình. Spring Web Flow biểu diễn các thao tác đó bằng event và transition gắn với từng state. Nhờ vậy, luồng xử lý của module **SPRING_WEB_FLOW** được mô hình hóa rõ ràng qua state, event, transition và subflow, thay vì để controller tự quyết định bước kế tiếp bằng nhiều nhánh điều kiện.
+In the **Events and Transitions** chapter, this lesson implements the common navigation actions of a multi-step journey: the user continues from a form to a review screen, goes back to edit data, confirms to finish, or cancels the workflow. Spring Web Flow models these operations as events and transitions attached to each state. As a result, the control flow of the **SPRING_WEB_FLOW** module is cleanly modeled through states, events, transitions, and subflows instead of letting controllers pick the next step via sprawling conditional branches.
 
-Một nút bấm chỉ gửi đi một event. Chính định nghĩa flow mới quyết định event đó có ý nghĩa gì ở state hiện tại và sẽ chuyển đến đâu. Phân biệt hai phần này giúp bạn thiết kế hành trình dễ đọc, kiểm thử được và giữ dữ liệu xuyên suốt phiên làm việc.
+A button only sends an event. The flow definition itself decides what that event means in the current state and where it leads. Separating these two parts helps you design journeys that are readable, testable, and preserve data throughout the session.
 
-## Kết quả cần đạt
+## Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa event do view gửi lên và transition trong flow definition.
-- Khai báo các event tiếp tục, quay lại, xác nhận và hủy.
-- Gửi event từ biểu mẫu JSP bằng tên tham số theo quy ước của Spring Web Flow.
-- Giữ dữ liệu biểu mẫu khi người dùng quay lại state trước.
-- Đặt thao tác nghiệp vụ tại thời điểm xác nhận và xử lý hủy theo đúng vòng đời của quy trình.
-- Chẩn đoán các lỗi thường gặp khi event không khớp transition hoặc request không tiếp tục đúng flow execution.
+- Explain the relationship between view-submitted events and transitions in a flow definition.
+- Declare continue, back, confirm, and cancel events.
+- Fire events from JSP forms using Spring Web Flow's parameter naming convention.
+- Preserve form data when the user returns to a previous state.
+- Place business operations at confirmation time and handle cancellation per the workflow's lifecycle.
+- Diagnose common errors when events fail to match transitions or requests fail to resume the proper flow execution.
 
-## 1. Event và transition phối hợp như thế nào?
+## 1. How Do Events and Transitions Work Together?
 
-**Event** là tín hiệu mô tả điều người dùng vừa yêu cầu, chẳng hạn **continue**, **return**, **confirm** hoặc **cancel**. **Transition** là quy tắc trong flow definition nhận event đó và chỉ định state đích. Một event không tự điều hướng đến state nào; nó cần có transition phù hợp tại state đang hoạt động.
+An **event** is a signal describing what the user just requested, such as **continue**, **return**, **confirm**, or **cancel**. A **transition** is a rule in the flow definition that receives that event and specifies the target state. An event does not navigate to any state by itself; it needs a matching transition in the active state.
 
-Ví dụ, khi người dùng đang ở state **edit**:
+For example, when the user is in the **edit** state:
 
-- Event **continue** chuyển đến state **review**.
-- Event **cancel** chuyển đến trạng thái kết thúc **cancelled**.
+- The **continue** event moves to the **review** state.
+- The **cancel** event moves to the **cancelled** end state.
 
-Khi người dùng đang ở state **review**:
+When the user is in the **review** state:
 
-- Event **return** chuyển ngược về **edit**.
-- Event **confirm** thực hiện thao tác xác nhận và chuyển đến **completed**.
-- Event **cancel** kết thúc quy trình đang thực hiện.
+- The **return** event moves back to **edit**.
+- The **confirm** event runs the confirmation operation and moves to **completed**.
+- The **cancel** event terminates the active workflow.
 
-Các event này là tên do ứng dụng quy ước. Spring Web Flow không tự gán sẵn ý nghĩa nghiệp vụ cho từ **continue**, **return**, **confirm** hay **cancel**. Ý nghĩa được xác định bởi transition của từng state. Vì thế, cùng một event **cancel** có thể được khai báo ở nhiều state và cùng dẫn đến một state kết thúc.
+These event names are application-defined conventions. Spring Web Flow attaches no built-in business meaning to the words **continue**, **return**, **confirm**, or **cancel**. Their meaning is defined by each state's transitions. Hence, the same **cancel** event can be declared in multiple states and all lead to one end state.
 
-Quá trình xử lý một thao tác có thể hình dung như sau:
+Processing a user action can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng thao tác trên view] --> B[Form gửi event cùng flow execution]
-    B --> C[Spring Web Flow tiếp tục execution hiện tại]
-    C --> D{Event có transition tại state hiện tại?}
-    D -->|Có| E[Chạy action của transition nếu có]
-    E --> F[Chuyển sang state đích]
-    F --> G{State đích}
-    G -->|View-state| H[Hiển thị view tiếp theo]
-    G -->|End-state| I[Kết thúc flow]
-    D -->|Không| J[Kiểm tra event name và transition]
+    A[User acts on the view] --> B[Form sends event with flow execution]
+    B --> C[Spring Web Flow resumes current execution]
+    C --> D{Does event have a transition in current state?}
+    D -->|Yes| E[Run transition action if present]
+    E --> F[Move to target state]
+    F --> G{Target state}
+    G -->|View-state| H[Render next view]
+    G -->|End-state| I[End flow]
+    D -->|No| J[Check event name and transitions]
 ~~~
 
-Một request tiếp tục flow cần gắn với đúng flow execution. View của Spring Web Flow cung cấp URL thực thi hiện tại; form phải gửi request về URL đó để hệ thống biết cần tiếp tục phiên luồng nào. Nếu tự thay action bằng một URL khởi chạy mới, ứng dụng có thể tạo flow execution khác thay vì xử lý event trên luồng đang mở.
+A flow continuation request must bind to the exact flow execution. Spring Web Flow views supply the current execution URL; forms must submit requests to that URL so the system knows which workflow instance to resume. Replacing `action` with a fresh launch URL can spawn a new flow execution instead of handling the event in the open journey.
 
-## 2. Khai báo flow có bốn thao tác
+## 2. Declaring a Flow with Four Actions
 
-Giả sử ứng dụng có quy trình tạo đơn hàng. Người dùng nhập thông tin người nhận ở màn hình đầu, xem lại thông tin ở màn hình xác nhận, sau đó xác nhận hoặc hủy.
+Suppose an application has an order-creation workflow. The user enters recipient details on the first screen, reviews them on the confirmation screen, and then confirms or cancels.
 
-Tạo flow XML, ví dụ **order-flow.xml**:
+Create a flow XML file, e.g. **order-flow.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -85,117 +85,117 @@ Tạo flow XML, ví dụ **order-flow.xml**:
 </flow>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| **order** | Đối tượng dữ liệu của quy trình, được khai báo ở cấp flow để có thể dùng qua nhiều state. |
-| **edit** | View-state nhập hoặc chỉnh sửa thông tin. |
-| **review** | View-state hiển thị dữ liệu để người dùng rà soát. |
-| **continue** | Đi từ **edit** sang **review**. |
-| **return** | Đi từ **review** về **edit**. |
-| **confirm** | Gọi dịch vụ nghiệp vụ để xác nhận, sau đó đi đến **completed** nếu thao tác thành công. |
-| **cancel** | Đi đến **cancelled** và kết thúc flow. |
+| **order** | Workflow data object, declared at flow level so it can span multiple states. |
+| **edit** | `view-state` for entering or editing details. |
+| **review** | `view-state` displaying data for user review. |
+| **continue** | Moves from **edit** to **review**. |
+| **return** | Moves from **review** back to **edit**. |
+| **confirm** | Calls the domain service to confirm, then moves to **completed** if successful. |
+| **cancel** | Moves to **cancelled** and terminates the flow. |
 
-Phần tử **var** khai báo đối tượng dữ liệu ở phạm vi flow. Do đó, khi transition **return** đưa người dùng từ **review** về **edit**, đối tượng **order** vẫn thuộc cùng flow execution. Người dùng có thể chỉnh sửa dữ liệu đã nhập thay vì phải bắt đầu một quy trình mới.
+The **var** element declares a flow-scoped data object. Thus, when the **return** transition brings the user from **review** back to **edit**, the **order** object stays inside the same flow execution. Users can adjust previously entered fields instead of restarting the process.
 
-**end-state** biểu thị điểm kết thúc của flow. Trong ví dụ, **completed** và **cancelled** có view riêng để thông báo kết quả cho người dùng. Việc chuyển đến end-state kết thúc flow execution hiện tại sau khi xử lý kết quả của quy trình.
+**end-state** marks the termination point of a flow. Here, **completed** and **cancelled** have dedicated views to show the outcome to the user. Entering an end-state terminates the current flow execution after handling the workflow outcome.
 
-Lệnh **orderService.confirm(order)** là điểm gọi nghiệp vụ minh họa. Bean **orderService** phải được Spring cấu hình và có phương thức tương ứng. Nếu việc xác nhận có thể thất bại do dữ liệu thay đổi, hết hàng hoặc vi phạm quy tắc nghiệp vụ, dịch vụ cần báo lỗi theo cách ứng dụng xử lý được; chỉ chuyển sang màn hình thành công sau khi thao tác nghiệp vụ thực sự hoàn tất.
+The **orderService.confirm(order)** expression illustrates a business service call. The **orderService** bean must be configured in Spring with the matching method. If confirmation can fail due to changed data, out-of-stock items, or business rule violations, the service must report errors in a way the application handles; only transition to the success screen once the business operation has truly completed.
 
-## 3. Gửi event từ biểu mẫu
+## 3. Firing Events from Forms
 
-Trong view của Spring Web Flow, tên nút submit có thể dùng quy ước **_eventId_<tên-event>**. Phần tên sau **_eventId_** chính là event ID mà transition sẽ nhận.
+In Spring Web Flow views, submit button names can follow the **_eventId_<event-name>** convention. The part after **_eventId_** is the exact event ID that the transition receives.
 
-### Màn hình nhập dữ liệu
+### Input Screen
 
-Ví dụ JSP **order/edit.jsp**:
+Example JSP **order/edit.jsp**:
 
 ~~~jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h1>Thông tin đơn hàng</h1>
+<h1>Order Details</h1>
 
 <form:form modelAttribute="order"
            action="${flowExecutionUrl}"
            method="post">
 
-    <label for="recipientName">Tên người nhận</label>
+    <label for="recipientName">Recipient Name</label>
     <form:input id="recipientName" path="recipientName"/>
 
-    <label for="deliveryAddress">Địa chỉ giao hàng</label>
+    <label for="deliveryAddress">Delivery Address</label>
     <form:input id="deliveryAddress" path="deliveryAddress"/>
 
     <button type="submit"
             name="_eventId_continue"
-            value="continue">Tiếp tục</button>
+            value="continue">Next</button>
 
     <button type="submit"
             name="_eventId_cancel"
-            value="cancel">Hủy</button>
+            value="cancel">Cancel</button>
 </form:form>
 ~~~
 
-Nút **Tiếp tục** gửi event **continue**. Spring Web Flow tìm transition có **on="continue"** trong state **edit** và chuyển đến **review**. Nút **Hủy** gửi event **cancel**, làm flow đi đến end-state **cancelled**.
+The **Next** button sends the **continue** event. Spring Web Flow finds the transition with **on="continue"** in the **edit** state and transitions to **review**. The **Cancel** button sends the **cancel** event, moving the flow to the **cancelled** end-state.
 
-Thuộc tính **action="${flowExecutionUrl}"** hướng biểu mẫu về URL của flow execution hiện tại. Khi hiển thị view, Spring Web Flow cung cấp URL này cùng thông tin nhận diện execution. Giữ URL thực thi là điều cần thiết để request POST tiếp tục đúng flow đang chạy.
+The **action="${flowExecutionUrl}"** attribute targets the current flow execution's URL. When rendering the view, Spring Web Flow supplies this URL along with the execution identifier. Preserving the execution URL is essential so POST requests resume the right active flow.
 
-Thuộc tính **modelAttribute="order"** liên kết biểu mẫu với đối tượng **order** đã khai báo trong flow. Các trường **recipientName** và **deliveryAddress** cần có thuộc tính tương ứng cùng getter/setter trong lớp **OrderForm**. Nếu ứng dụng bật bảo vệ CSRF của Spring Security, biểu mẫu cũng phải gửi CSRF token theo cấu hình bảo mật của ứng dụng.
+The **modelAttribute="order"** attribute binds the form to the **order** object declared in the flow. The **recipientName** and **deliveryAddress** fields require corresponding properties and getters/setters in the **OrderForm** class. If Spring Security CSRF protection is enabled, the form must also include the CSRF token per your application's security configuration.
 
-### Màn hình rà soát và xác nhận
+### Review and Confirmation Screen
 
-Ví dụ JSP **order/review.jsp**:
+Example JSP **order/review.jsp**:
 
 ~~~jsp
-<h1>Kiểm tra thông tin đơn hàng</h1>
+<h1>Review Order Details</h1>
 
-<p>Người nhận: ${order.recipientName}</p>
-<p>Địa chỉ: ${order.deliveryAddress}</p>
+<p>Recipient: ${order.recipientName}</p>
+<p>Address: ${order.deliveryAddress}</p>
 
 <form action="${flowExecutionUrl}" method="post">
     <button type="submit"
             name="_eventId_return"
-            value="return">Quay lại chỉnh sửa</button>
+            value="return">Back to Edit</button>
 
     <button type="submit"
             name="_eventId_confirm"
-            value="confirm">Xác nhận đơn hàng</button>
+            value="confirm">Confirm Order</button>
 
     <button type="submit"
             name="_eventId_cancel"
-            value="cancel">Hủy quy trình</button>
+            value="cancel">Cancel Workflow</button>
 </form>
 ~~~
 
-Mỗi nút gửi một event riêng. Người dùng chọn **Quay lại chỉnh sửa** thì flow quay về **edit**; chọn **Xác nhận đơn hàng** thì transition **confirm** chạy lời gọi dịch vụ; chọn **Hủy quy trình** thì flow kết thúc tại **cancelled**.
+Each button fires its own event. Clicking **Back to Edit** returns the flow to **edit**; clicking **Confirm Order** runs the **confirm** transition's service call; clicking **Cancel Workflow** ends the flow at **cancelled**.
 
-Tên event phải khớp với thuộc tính **on** trong flow XML. Ví dụ, nút có tên **_eventId_return** sẽ gửi event **return**, không phải **back**. Nếu đổi tên event trong view, phải cập nhật transition tương ứng.
+Event names must match the **on** attribute in flow XML. For instance, a button named **_eventId_return** fires **return**, not **back**. If you rename an event in the view, update the corresponding transition too.
 
-## 4. Giữ dữ liệu khi quay lại
+## 4. Preserving Data When Going Back
 
-Quay lại là một transition bình thường trong flow. Nó không có nghĩa là trình duyệt tự tải lại trang trước đó. Khi người dùng gửi event **return**, Spring Web Flow chuyển flow execution từ state **review** về state **edit**.
+Going back is an ordinary transition in the flow. It does not mean the browser merely reloads a cached page. When the user submits the **return** event, Spring Web Flow transitions the flow execution from **review** back to **edit**.
 
-Trong ví dụ, đối tượng **order** được khai báo ở cấp flow nên dữ liệu được giữ trong suốt flow execution. Người dùng có thể sửa một trường rồi tiếp tục sang màn hình rà soát lần nữa.
+In our example, **order** is declared at flow scope, so its data persists across the flow execution. The user can edit one field and proceed to the review screen once more.
 
-Cần phân biệt phạm vi dữ liệu:
+Distinguish data scopes:
 
-| Phạm vi | Vòng đời và cách dùng |
+| Scope | Lifetime and Usage |
 |---|---|
-| **viewScope** | Dữ liệu gắn với một view-state; phù hợp cho trạng thái tạm thời của riêng màn hình đó. |
-| **flowScope** | Dữ liệu tồn tại trong flow execution; phù hợp với biểu mẫu cần được giữ qua nhiều state. |
-| **conversationScope** | Dữ liệu dùng chung trong phạm vi conversation có chứa flow; phù hợp khi các flow liên quan cần chia sẻ thông tin. |
+| **viewScope** | Data tied to a single `view-state`; suited for temporary state belonging only to that screen. |
+| **flowScope** | Data living throughout a flow execution; suited for forms retained across multiple states. |
+| **conversationScope** | Data shared across a conversation containing a flow; suited when related flows need to share information. |
 
-Đối tượng được khai báo bằng **var** ở cấp flow như ví dụ thuộc phạm vi flow. Nếu đặt dữ liệu chỉ trong **viewScope**, khi rời state và quay lại, bạn không nên mặc định rằng dữ liệu đó vẫn còn nguyên. Hãy chọn scope theo đúng thời gian sống cần thiết của dữ liệu.
+An object declared with flow-level **var**, as shown above, lives in flow scope. If you place data solely in **viewScope**, do not assume that data remains intact after leaving the state and coming back. Choose the scope matching the required lifetime of the data.
 
-Không nên dùng event quay lại để tạo một flow execution mới. Cách đó có thể làm mất dữ liệu đang giữ trong execution cũ và tạo ra hai hành trình độc lập. Hãy gửi event về URL của execution hiện tại.
+Never use a back event to start a brand-new flow execution. Doing so loses data held in the old execution and spawns two independent journeys. Always send events to the current execution's URL.
 
-Ngoài ra, nút quay lại của ứng dụng nên được kiểm thử riêng với nút Back của trình duyệt. Lịch sử trình duyệt có thể hiển thị lại nội dung cũ hoặc gửi lại request trước đó; nó không thay thế transition **return** trong state machine.
+In addition, test the application's Back button separately from the browser's Back button. Browser history can re-display stale content or resubmit an earlier request; it does not replace a **return** transition in the state machine.
 
-## 5. Xác nhận và hủy phải có ý nghĩa nghiệp vụ rõ ràng
+## 5. Confirm and Cancel Must Have Clear Business Semantics
 
-Event **confirm** thường là điểm chuyển từ dữ liệu tạm sang một hành động nghiệp vụ có hiệu lực, chẳng hạn tạo đơn hàng, đặt chỗ hoặc ghi nhận giao dịch. Vì vậy, không nên xem việc người dùng bấm nút là bằng chứng rằng nghiệp vụ đã được xác nhận. Dịch vụ phía máy chủ vẫn phải kiểm tra dữ liệu, quyền thực hiện và các điều kiện hiện tại trước khi ghi nhận kết quả.
+The **confirm** event is usually the boundary where temporary form data turns into a binding business operation—such as placing an order, booking a reservation, or recording a transaction. Therefore, never treat a button click as proof that the operation is valid. Server-side services must still verify data, user permissions, and current preconditions before persisting results.
 
-Trong flow mẫu, thao tác xác nhận được gọi ngay trong transition:
+In the sample flow, confirmation is invoked right inside the transition:
 
 ~~~xml
 <transition on="confirm" to="completed">
@@ -203,49 +203,49 @@ Trong flow mẫu, thao tác xác nhận được gọi ngay trong transition:
 </transition>
 ~~~
 
-Lệnh **evaluate** chạy khi transition được kích hoạt. Nếu dịch vụ xác nhận thành công, flow đi đến **completed**. Nếu dịch vụ ném exception hoặc phát hiện điều kiện không hợp lệ, ứng dụng cần có chiến lược xử lý lỗi phù hợp để người dùng nhận được thông báo và có thể tiếp tục hoặc sửa dữ liệu. Không nên hiển thị màn hình thành công trước khi thao tác xác nhận hoàn tất.
+The **evaluate** command runs when the transition triggers. If the service confirms successfully, the flow advances to **completed**. If the service throws an exception or detects invalid conditions, the application needs an error-handling strategy so the user sees a message and can continue or fix data. Never show a success screen before the confirmation action has completed.
 
-Với thao tác có thể bị gửi lặp do người dùng nhấn đúp, tải lại trang hoặc mạng chập chờn, dịch vụ nghiệp vụ nên bảo vệ tính lặp an toàn (idempotency). Ví dụ, một mã đơn hàng hoặc mã yêu cầu duy nhất có thể được dùng để tránh tạo hai đơn hàng từ cùng một ý định xác nhận. Việc bảo vệ này thuộc tầng nghiệp vụ và lưu trữ; chỉ ẩn nút sau lần bấm đầu không đủ để bảo đảm không có thao tác trùng.
+For actions susceptible to duplicate submissions via double-clicks, page reloads, or flaky networks, domain services should enforce safe repeatability (idempotency). For instance, a unique order key or request token can prevent creating two orders from one confirmation intent. This safeguard belongs in the business and persistence layers; merely disabling a button after the first click is not enough to guarantee no duplicates occur.
 
-Event **cancel** cũng cần được định nghĩa theo ngữ cảnh:
+The **cancel** event must also be defined in context:
 
-- Nếu người dùng chỉ rời một biểu mẫu chưa lưu, hủy có thể kết thúc flow và bỏ dữ liệu tạm.
-- Nếu flow đang giữ tài nguyên tạm như chỗ đặt trước hoặc một bản nháp đã lưu, hủy có thể cần gọi dịch vụ giải phóng hoặc đánh dấu bản nháp đã hủy.
-- Nếu đơn hàng đã được xác nhận, việc hủy đơn hàng là một nghiệp vụ khác, có thể cần kiểm tra trạng thái, quyền, phí hoặc quy tắc hoàn tác. Không nên dùng transition kết thúc flow chưa xác nhận để giả lập việc hủy một giao dịch đã có hiệu lực.
+- If the user is simply leaving an unsaved form, cancelling can end the flow and discard temporary data.
+- If the flow holds temporary resources like a reservation lock or saved draft, cancelling may need to call a service to release the lock or mark the draft cancelled.
+- If an order has already been confirmed, cancelling that order is a separate business workflow requiring status checks, permissions, fees, or reversal rules. Never use an unconfirmed-flow end transition to mimic cancelling an already-committed transaction.
 
-Trong flow mẫu, **cancelled** chỉ có nghĩa là quy trình đang mở đã kết thúc theo lựa chọn hủy. Nó không tự động hoàn tác một giao dịch đã ghi vào hệ thống.
+In the sample flow, **cancelled** simply means the open workflow ended by cancellation. It does not automatically roll back a transaction already committed to the system.
 
-## 6. Kiểm thử bốn event
+## 6. Testing All Four Events
 
-Hãy kiểm tra từng event trong đúng state phát sinh, sau đó kiểm tra dữ liệu và trạng thái đích. Bảng dưới đây là ma trận kiểm thử tối thiểu cho flow **order**:
+Test each event in the exact state where it fires, then verify the data and resulting state. Below is a minimum test matrix for the **order** flow:
 
-| State hiện tại | Event gửi lên | Kết quả mong đợi |
+| Current State | Sent Event | Expected Result |
 |---|---|---|
-| **edit** | **continue** | Sang **review**, dữ liệu đã nhập được hiển thị để rà soát. |
-| **edit** | **cancel** | Kết thúc flow tại **cancelled**. |
-| **review** | **return** | Trở lại **edit**, dữ liệu trong flow vẫn được giữ. |
-| **review** | **confirm** | Dịch vụ xác nhận được gọi; nếu thành công, flow đến **completed**. |
-| **review** | **cancel** | Kết thúc flow tại **cancelled** theo chính sách hủy của quy trình. |
+| **edit** | **continue** | Moves to **review**; entered data is shown for review. |
+| **edit** | **cancel** | Terminates flow at **cancelled**. |
+| **review** | **return** | Returns to **edit**; data in flow is preserved. |
+| **review** | **confirm** | Confirmation service is called; on success, flow reaches **completed**. |
+| **review** | **cancel** | Terminates flow at **cancelled** per workflow cancellation policy. |
 
-Khi kiểm thử bằng trình duyệt, hãy quan sát URL thực thi và giữ cookie phiên giữa các request. Khi kiểm thử tự động, nên mô phỏng chuỗi POST trên cùng flow execution thay vì chỉ kiểm tra từng URL độc lập. Các assertion nên xác nhận cả state hoặc view kết quả, dữ liệu được giữ sau khi quay lại và lời gọi nghiệp vụ xác nhận chỉ xảy ra khi event **confirm** được gửi.
+When testing in a browser, inspect the execution URL and preserve session cookies between requests. In automated tests, simulate the sequence of POSTs on the same flow execution rather than testing isolated URLs. Assertions should verify the resulting state or view, data preservation after going back, and that the confirmation service runs only when the **confirm** event is sent.
 
-Một số tình huống lỗi cần kiểm tra:
+Error scenarios to test:
 
-| Biểu hiện | Nguyên nhân cần xem xét |
+| Symptom | Causes to Investigate |
 |---|---|
-| Bấm nút nhưng không chuyển state | Tên tham số không đúng quy ước, event ID không khớp transition hoặc form không gửi POST. |
-| Request mở một flow mới | Form gửi đến URL khởi chạy thay vì **flowExecutionUrl** của execution hiện tại. |
-| Quay lại nhưng mất dữ liệu | Dữ liệu được đặt trong scope có vòng đời ngắn hơn flow, hoặc form binding không cập nhật đúng đối tượng. |
-| Xác nhận hai lần tạo hai kết quả | Dịch vụ nghiệp vụ chưa xử lý request lặp an toàn. |
-| Hủy nhưng tài nguyên tạm vẫn còn | Quy trình hủy chưa gọi thao tác giải phóng hoặc dọn dẹp cần thiết. |
-| Người dùng quay lại sau khi flow đã kết thúc | Execution cũ không còn là quy trình đang hoạt động; cần khởi chạy quy trình mới hoặc hiển thị trạng thái kết quả phù hợp. |
+| Clicking button does not change state | Wrong parameter naming convention, event ID mismatch with transition, or form not submitting POST. |
+| Request launches a new flow | Form submits to the launch URL instead of the current execution's **flowExecutionUrl**. |
+| Going back loses data | Data stored in a scope shorter-lived than the flow, or form binding did not update the target object. |
+| Confirming twice produces two results | Business service does not handle duplicate requests safely (idempotently). |
+| Cancelling leaves temporary resources behind | Cancellation path omitted required release or cleanup actions. |
+| User navigates back after flow already ended | Old execution is no longer active; start a fresh workflow or show an appropriate completion status. |
 
-## 7. Nguyên tắc thiết kế transition dễ bảo trì
+## 7. Principles for Designing Maintainable Transitions
 
-Hãy đặt tên event theo hành động người dùng hiểu được, giữ cách đặt tên nhất quán giữa view và flow XML. Một event nên biểu đạt ý định, còn transition xác định ý định đó hợp lệ ở state nào và dẫn đến đâu.
+Name events after actions users understand, keeping naming consistent between views and flow XML. An event expresses intent, while a transition specifies in which state that intent is valid and where it leads.
 
-Đặt thao tác nghiệp vụ có tác động dữ liệu tại transition phù hợp hoặc trong action-state riêng khi quy trình cần nhiều nhánh thành công, thất bại. Các kiểm tra quan trọng như quyền xác nhận, tính hợp lệ của dữ liệu và trạng thái đơn hàng phải được thực hiện phía máy chủ. View chỉ gửi tín hiệu; nó không quyết định kết quả nghiệp vụ.
+Place data-mutating business operations on the appropriate transition or inside a dedicated `action-state` whenever the workflow needs multiple success/failure branches. Critical checks—such as confirmation authorization, data validity, and order status—must happen on the server side. The view only fires signals; it never decides business outcomes.
 
-Giữ dữ liệu cần dùng qua nhiều màn hình trong **flowScope** hoặc scope phù hợp, và chỉ đưa dữ liệu vào **conversationScope** khi thật sự cần chia sẻ giữa các flow liên quan. Tách riêng ý nghĩa của **cancel** trong flow chưa hoàn tất với nghiệp vụ hủy một giao dịch đã xác nhận. Điều này giúp transition thể hiện đúng vòng đời của quy trình.
+Store multi-screen data in **flowScope** or another suitable scope, and place data in **conversationScope** only when it truly needs to be shared across related flows. Keep the meaning of **cancel** in an incomplete flow separate from the business workflow of cancelling an already-confirmed transaction. This ensures transitions accurately reflect the workflow's lifecycle.
 
-Khi cần mở rộng hành trình, bạn có thể đưa một nhóm bước dùng chung vào subflow, chẳng hạn quy trình xác thực địa chỉ hoặc chọn phương thức thanh toán. Flow cha vẫn chịu trách nhiệm cho các event điều hướng cấp cao như tiếp tục, quay lại, xác nhận và hủy; subflow xử lý phần công việc chuyên biệt rồi trả kết quả cho flow cha.
+When expanding the journey, extract shared groups of steps into subflows—such as address verification or payment method selection. The parent flow stays responsible for high-level navigation events like continue, back, confirm, and cancel; the subflow handles specialized work and returns its outcome to the parent flow.

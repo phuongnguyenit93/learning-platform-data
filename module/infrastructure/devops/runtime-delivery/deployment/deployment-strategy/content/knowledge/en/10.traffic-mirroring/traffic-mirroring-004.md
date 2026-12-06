@@ -1,175 +1,175 @@
-# Ngăn ghi dữ liệu, thanh toán hoặc gửi thông báo lặp do tác dụng phụ
+# Preventing Duplicate Data Writes, Payments, or Notifications from Side Effects
 
-> **Chương:** Sao chép lưu lượng  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
-> **Phạm vi:** thiết kế traffic mirroring/shadow traffic để kiểm tra phiên bản mới mà không lặp giao dịch hoặc tạo tác dụng phụ; cô lập database, payment, notification, queue, webhook và các dependency bên ngoài trên Kubernetes hoặc cloud.
+> **Chapter:** Traffic Mirroring  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
+> **Scope:** designing traffic mirroring/shadow traffic to test a new version without duplicating transactions or creating side effects; isolating databases, payments, notifications, queues, webhooks, and external dependencies on Kubernetes or cloud.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích traffic mirroring sao chép request tới môi trường shadow và vì sao response của shadow không thay thế response production.
-2. Nhận diện các tác dụng phụ có thể xảy ra khi request được thực thi hai lần.
-3. Thiết kế ranh giới cô lập để bản sao request không ghi vào production database, không thu tiền và không gửi email/SMS/push thật.
-4. Cấu hình shadow mode, dependency stub/sandbox, queue riêng và chính sách network egress.
-5. Xác minh bằng log, metric và audit rằng không có side effect production từ traffic được mirror.
-6. Dừng mirror và xử lý sự cố nếu môi trường shadow vô tình gọi dependency hoặc ghi dữ liệu thật.
+1. Explain how traffic mirroring copies requests to a shadow environment and why shadow responses do not replace production responses.
+2. Identify side effects that can occur when a request is executed twice.
+3. Design isolation boundaries so copied requests do not write to production databases, charge money, or send real emails/SMS/push notifications.
+4. Configure shadow mode, dependency stubs/sandboxes, dedicated queues, and network egress policies.
+5. Verify via logs, metrics, and audits that no production side effects originate from mirrored traffic.
+6. Stop mirroring and handle incidents if the shadow environment accidentally calls dependencies or writes real data.
 
-## 2. Traffic mirroring hoạt động như thế nào?
+## 2. How does traffic mirroring work?
 
-**Traffic mirroring** (còn gọi là shadow traffic) là kỹ thuật sao chép một bản request đang đi vào hệ thống thật rồi gửi bản sao đó tới một backend khác để kiểm tra hành vi của phiên bản mới. Backend production vẫn xử lý request gốc và trả response cho người dùng. Response từ backend shadow thường bị bỏ qua, không được trả lại cho người dùng.
+**Traffic mirroring** (also called shadow traffic) is a technique that copies an incoming live request and sends that copy to another backend to test the behavior of a new version. The production backend still processes the original request and returns the response to users. Responses from the shadow backend are normally discarded and not returned to users.
 
-Ví dụ, Gateway nhận request tạo đơn hàng:
+For example, the Gateway receives an order creation request:
 
-1. Request gốc được gửi tới `checkout-api:v1`.
-2. Gateway gửi một bản sao của request tới `checkout-api:v2-shadow`.
-3. v1 xử lý giao dịch thật và trả response cho client.
-4. v2-shadow xử lý bản sao để quan sát lỗi, latency, truy vấn hoặc kết quả tính toán.
-5. Gateway bỏ qua response shadow; kết quả shadow chỉ được ghi vào hệ thống quan sát thử nghiệm.
+1. The original request is sent to `checkout-api:v1`.
+2. The Gateway sends a copy of the request to `checkout-api:v2-shadow`.
+3. v1 processes the real transaction and returns the response to the client.
+4. v2-shadow processes the copy to observe errors, latency, queries, or calculation results.
+5. The Gateway discards the shadow response; shadow results are recorded only in the experimental observability system.
 
 ```text
                          +--> checkout-api v1 (production)
 Client --> Gateway ------|       |
-                         |       +--> DB production
-                         |       +--> Payment thật
-                         |       +--> Notification thật
+                         |       +--> Production DB
+                         |       +--> Real Payment
+                         |       +--> Real Notification
                          |       |
-                         |       +--> Response về client
+                         |       +--> Response to client
                          |
                          +-- mirror copy --> checkout-api v2-shadow
                                                   |
-                                                  +--> Shadow DB riêng
+                                                  +--> Separate Shadow DB
                                                   +--> Payment stub/sandbox
                                                   +--> Notification sink
                                                   +--> Shadow queue
                                                   |
-                                                  +--> Kết quả chỉ phục vụ quan sát
-                                                       (không trả về client)
+                                                  +--> Results for observation only
+                                                       (not returned to client)
 ```
 
-Điểm quan trọng: Gateway chỉ sao chép request. Nó **không tự biến ứng dụng shadow thành read-only**, không tự chặn lệnh SQL ghi dữ liệu, không tự ngăn thanh toán hoặc gửi thông báo. Nếu v2-shadow chạy cùng code nghiệp vụ và cùng credentials/dependency production, nó có thể thực hiện cùng side effect thêm một lần nữa.
+Key point: the Gateway only copies requests. It **does not automatically make the shadow application read-only**, does not automatically block write SQL commands, and does not automatically prevent payments or notifications. If v2-shadow runs the same business code with production credentials and dependencies, it can execute the exact same side effects a second time.
 
-Do đó, mục tiêu của thiết kế an toàn là:
+Therefore, the goal of a safe design is:
 
-> **Cho phép bản sao request đi qua logic cần kiểm thử, đồng thời chặn hoặc thay thế mọi tác dụng phụ có thể ảnh hưởng người dùng và dữ liệu production.**
+> **Allow copied requests to traverse the logic under test while blocking or substituting all side effects that could affect users and production data.**
 
-Traffic mirroring khác Canary. Với Canary, một phần request thật được chuyển sang phiên bản mới và response của phiên bản đó được trả cho người dùng. Với mirroring, request gốc vẫn do Stable xử lý; shadow chỉ quan sát và không được quyền tạo thêm tác động production.
+Traffic mirroring differs from Canary. With Canary, a portion of real requests shifts to the new version and its responses are returned to users. With mirroring, original requests remain handled by Stable; shadow only observes and has no authority to create additional production impact.
 
-## 3. Những tác dụng phụ có thể bị lặp
+## 3. Side effects that can be duplicated
 
-Không chỉ request POST mới có rủi ro. Một endpoint được thiết kế là GET cũng có thể ghi log nghiệp vụ, cập nhật last-seen, tăng counter hoặc kích hoạt hành động ngoài dự kiến. Phải kiểm tra hành vi thực tế của ứng dụng và dependency, không dựa duy nhất vào HTTP method.
+POST requests are not the only risky ones. An endpoint designed as GET might still write business logs, update last-seen timestamps, increment counters, or trigger unexpected actions. Always inspect actual application and dependency behavior rather than relying solely on HTTP methods.
 
-| Thành phần | Side effect có thể lặp | Hậu quả |
+| Component | Side effects that can duplicate | Consequence |
 |---|---|---|
-| Database | INSERT/UPDATE/DELETE, trigger, stored procedure | Đơn hàng, bản ghi hoặc số dư bị tạo/sửa hai lần |
-| Payment gateway | Authorize, capture, refund, charge | Khách hàng bị giữ tiền hoặc thu tiền hai lần |
-| Email/SMS/push | Gửi xác nhận, OTP, nhắc thanh toán | Người dùng nhận thông báo trùng hoặc thông tin thử nghiệm |
-| Message broker | Publish event, enqueue job | Worker xử lý đơn hàng hoặc thanh toán lặp |
-| Webhook/API bên ngoài | Gọi đối tác, CRM, ERP, vận chuyển | Đối tác nhận lệnh trùng và tạo tác động thật |
-| Object storage | Ghi/xóa file, tạo báo cáo | File production bị ghi đè hoặc xóa |
-| Cache/session | Ghi key, xóa cache, cập nhật session | Người dùng bị đăng xuất hoặc dữ liệu cache bị sai |
-| Scheduler/worker | Cron, retry, background job | Một công việc định kỳ được chạy hai lần |
-| Audit/billing | Ghi usage, tính phí, phát hóa đơn | Số liệu tính phí và đối soát sai |
+| Database | INSERT/UPDATE/DELETE, triggers, stored procedures | Orders, records, or balances created/modified twice |
+| Payment gateway | Authorize, capture, refund, charge | Customers have funds held or charged twice |
+| Email/SMS/push | Confirmations, OTPs, payment reminders | Users receive duplicate notifications or test info |
+| Message broker | Publish events, enqueue jobs | Workers process orders or payments twice |
+| Webhooks/external APIs | Calling partners, CRM, ERP, shipping | Partners receive duplicate commands and act on them |
+| Object storage | Writing/deleting files, generating reports | Production files overwritten or deleted |
+| Cache/session | Writing keys, invalidating cache, updating sessions | Users logged out or cache data corrupted |
+| Scheduler/worker | Cron, retries, background jobs | Periodic jobs executed twice |
+| Audit/billing | Recording usage, billing, issuing invoices | Billing and reconciliation figures corrupted |
 
-Một request tạo đơn có thể kéo theo nhiều tác dụng phụ: ghi order, giữ tồn kho, authorize payment, publish event và gửi email. Chỉ chặn một lời gọi payment là chưa đủ nếu shadow vẫn ghi đơn hoặc publish event vào queue production.
+A single order creation request can trigger multiple side effects: writing the order, reserving inventory, authorizing payment, publishing events, and sending emails. Blocking only the payment call is insufficient if shadow still writes orders or publishes events to production queues.
 
-## 4. Thiết kế ranh giới an toàn cho môi trường shadow
+## 4. Designing safety boundaries for the shadow environment
 
-Một môi trường shadow an toàn nên có nhiều lớp bảo vệ. Không phụ thuộc duy nhất vào một biến môi trường hoặc một header để ngăn side effect.
+A safe shadow environment should have defense in depth. Do not rely on a single environment variable or a single header to prevent side effects.
 
-### 4.1. Tách biệt runtime và danh tính
+### 4.1. Separating runtime and identity
 
-- Chạy shadow workload trong namespace, service account hoặc workload identity riêng.
-- Dùng image/version và cấu hình riêng để có thể xác định request shadow trong log.
-- Không gắn production payment key, notification credential hoặc quyền ghi DB production vào Pod shadow.
-- Cấp quyền tối thiểu: chỉ đọc dữ liệu cần thiết từ nguồn được phê duyệt; quyền ghi chỉ tồn tại trong tài nguyên shadow riêng.
-- Tách secret, IAM role, cloud service account và network policy giữa Stable và Shadow.
+- Run shadow workloads in a dedicated namespace, service account, or workload identity.
+- Use a dedicated image/version and configuration so shadow requests are identifiable in logs.
+- Never attach production payment keys, notification credentials, or production DB write permissions to shadow Pods.
+- Grant least privilege: read only needed data from approved sources; write permissions exist only on isolated shadow resources.
+- Separate secrets, IAM roles, cloud service accounts, and network policies between Stable and Shadow.
 
-Nếu shadow Pod dùng cùng service account có quyền ghi production DB như Pod thật, một lỗi cấu hình trong ứng dụng có thể gây side effect dù đã bật shadow mode.
+If a shadow Pod uses the same service account with write access to the production DB as a live Pod, a configuration mistake in the app can cause side effects even when shadow mode is enabled.
 
-### 4.2. Cô lập dependency và dữ liệu
+### 4.2. Isolating dependencies and data
 
 | Dependency | Production | Shadow |
 |---|---|---|
-| Database | DB production | Snapshot đã làm sạch, read replica chỉ đọc hoặc DB shadow riêng |
-| Payment | Tài khoản và credentials live | Stub giả lập hoặc tài khoản sandbox |
-| Notification | Email/SMS/push provider thật | Sink/inbox nội bộ, không gửi ra ngoài |
-| Message broker | Topic/queue production | Broker/namespace/topic riêng |
-| Webhook | Endpoint đối tác thật | Mock server hoặc endpoint kiểm thử |
-| Object storage | Bucket production | Bucket shadow với lifecycle riêng |
-| Cache | Cache production | Cache namespace/cluster riêng |
-| Scheduler | Job production | Tắt scheduler shadow hoặc dùng lịch kiểm thử độc lập |
+| Database | Production DB | Sanitized snapshot, read-only replica, or dedicated shadow DB |
+| Payment | Live account and credentials | Mock stub or sandbox account |
+| Notification | Real email/SMS/push provider | Internal sink/inbox, no external delivery |
+| Message broker | Production topics/queues | Dedicated broker/namespace/topics |
+| Webhook | Real partner endpoint | Mock server or test endpoint |
+| Object storage | Production bucket | Shadow bucket with separate lifecycle |
+| Cache | Production cache | Separate cache namespace/cluster |
+| Scheduler | Production jobs | Disable shadow scheduler or use an independent test schedule |
 
-Không để shadow dùng chung tài nguyên chỉ vì tên service giống nhau. Nếu buộc phải dùng một dependency dùng chung, phải xác định rõ thao tác nào chỉ đọc và enforce bằng quyền ở tầng dependency.
+Never let shadow share resources simply because service names match. If a shared dependency is unavoidable, specify which operations are read-only and enforce them via permissions at the dependency layer.
 
-### 4.3. Chặn egress tới dịch vụ có tác dụng phụ
+### 4.3. Blocking egress to side-effecting services
 
-Một lớp bảo vệ quan trọng là giới hạn kết nối outbound của shadow. Nếu ứng dụng bị cấu hình nhầm payment endpoint production, network policy hoặc egress gateway vẫn có thể chặn kết nối.
+An important safeguard is restricting outbound connections from shadow. If the application is misconfigured with a production payment endpoint, a network policy or egress gateway can still block the connection.
 
-Nên áp dụng:
+Apply:
 
-- Default-deny egress cho workload shadow.
-- Chỉ mở DNS và các endpoint nội bộ được phê duyệt.
-- Chỉ cho phép payment sandbox, notification sink và shadow broker khi thực sự cần.
-- Chặn domain/IP của payment production, email/SMS provider và webhook đối tác.
-- Theo dõi log từ egress gateway/firewall để phát hiện kết nối bị chặn.
+- Default-deny egress for shadow workloads.
+- Open only DNS and approved internal endpoints.
+- Allow payment sandboxes, notification sinks, and shadow brokers only when actually needed.
+- Block domains/IPs of production payment providers, email/SMS providers, and partner webhooks.
+- Monitor egress gateway/firewall logs to detect blocked connection attempts.
 
-Không dựa duy nhất vào DNS allowlist nếu ứng dụng có thể kết nối bằng IP trực tiếp hoặc qua proxy khác. Chính sách mạng phải phù hợp CNI, service mesh, cloud firewall và kiến trúc egress thực tế.
+Do not rely solely on DNS allowlists if the app can connect via raw IP or an alternate proxy. Network policies must fit the actual CNI, service mesh, cloud firewall, and egress architecture.
 
-## 5. Ngăn ghi dữ liệu production
+## 5. Preventing production data writes
 
-Database là nơi dễ tạo tác dụng phụ âm thầm nhất. Một shadow request có thể chạy thành công và trả kết quả đúng, nhưng đồng thời tạo thêm order, thay đổi inventory hoặc cập nhật trạng thái production.
+The database is where silent side effects happen most easily. A shadow request can succeed and return expected calculation results while simultaneously inserting duplicate orders, altering inventory, or updating production state.
 
-### 5.1. Ba cách an toàn để xử lý database
+### 5.1. Three safe approaches for handling databases
 
-**Cách A — Đọc từ nguồn production ở chế độ chỉ đọc**
+**Approach A — Read from production sources in read-only mode**
 
-Shadow có thể cần dữ liệu gần production để so sánh kết quả. Khi đó:
+Shadow may need near-production data to compare results. In that case:
 
-- Dùng read replica hoặc snapshot được phê duyệt.
-- Cấp database user chỉ có quyền SELECT trên schema cần thiết.
-- Không cấp quyền INSERT, UPDATE, DELETE, DDL, EXECUTE thủ tục có side effect hoặc quyền quản trị.
-- Dùng dữ liệu đã masking/tokenization nếu có thông tin nhạy cảm.
-- Kiểm tra replica lag và giới hạn truy vấn để shadow không làm ảnh hưởng tải đọc production.
+- Use an approved read replica or snapshot.
+- Grant the database user `SELECT` privileges only on required schemas.
+- Do not grant `INSERT`, `UPDATE`, `DELETE`, `DDL`, `EXECUTE` on side-effecting procedures, or admin privileges.
+- Use masked/tokenized data if sensitive information is present.
+- Monitor replica lag and cap queries so shadow does not hurt production read capacity.
 
-Chỉ cấu hình transaction read-only trong ứng dụng là chưa đủ nếu database credential vẫn có quyền ghi. Quyền ở DB và network cần enforce độc lập.
+Configuring read-only transactions in application code alone is insufficient if the database credentials still hold write permissions. Enforce permissions independently at the DB and network layers.
 
-**Cách B — Ghi vào shadow database riêng**
+**Approach B — Write to a dedicated shadow database**
 
-Nếu cần kiểm tra logic ghi, hãy dùng DB riêng có schema tương thích với phiên bản mới:
+If write logic must be tested, use a separate DB with a schema compatible with the new version:
 
-- Mỗi môi trường hoặc release có thể có namespace/database riêng.
-- Dùng credentials chỉ ghi được vào DB shadow.
-- Tách storage, backup, retention và dữ liệu kiểm thử.
-- Reset dữ liệu theo quy trình để tránh lần mirror trước làm sai kết quả lần sau.
-- Không dùng chung trigger, extension hoặc linked server có thể gọi ra production.
+- Each environment or release can have its own namespace/database.
+- Use credentials that can write only to the shadow DB.
+- Separate storage, backups, retention, and test data.
+- Reset data per procedure so prior mirror runs do not skew subsequent tests.
+- Never share triggers, extensions, or linked servers that can reach production.
 
-Cách này giúp kiểm tra SQL, constraint và transaction mà không sửa dữ liệu thật.
+This tests SQL, constraints, and transactions without modifying live data.
 
-**Cách C — No-op hoặc dry-run cho thao tác ghi**
+**Approach C — No-op or dry-run for write operations**
 
-Nếu mục tiêu là kiểm tra logic trước khi commit, có thể triển khai chế độ dry-run trong application:
+If the goal is testing logic prior to commit, implement a dry-run mode in the application:
 
-1. Chạy validation và tính toán.
-2. Tạo command/result dự kiến trong bộ nhớ hoặc audit shadow.
-3. Không commit transaction production.
-4. Không phát event hoặc gọi side effect bên ngoài.
-5. Ghi kết quả so sánh vào hệ thống quan sát riêng.
+1. Run validation and calculations.
+2. Build intended commands/results in memory or a shadow audit store.
+3. Do not commit production transactions.
+4. Do not emit events or trigger external side effects.
+5. Record comparison outputs in a dedicated observability system.
 
-Dry-run phải được thiết kế rõ trong code. Chỉ rollback transaction ở cuối request không đủ an toàn nếu trong transaction có trigger, external procedure hoặc side effect ngoài DB.
+Dry-run must be explicitly designed in code. Simply rolling back a transaction at the end of a request is unsafe if triggers, external procedures, or non-DB side effects occur inside the transaction.
 
-### 5.2. Không dùng chung transaction với request gốc
+### 5.2. Never share transactions with original requests
 
-Request mirror là một request độc lập. Nó không nên tham gia transaction của request production, không chia sẻ transaction ID có thể commit dữ liệu thật và không nhận quyền ghi từ connection pool production.
+A mirrored request is independent. It must not join the production request's transaction, share a transaction ID capable of committing live data, or draw write permissions from production connection pools.
 
-Nếu shadow cần đối chiếu trạng thái sau request gốc, hãy đọc từ replica/snapshot hoặc truyền một snapshot dữ liệu được kiểm soát. Không cho shadow cập nhật lại record production chỉ để “đồng bộ trạng thái”.
+If shadow needs to verify state after the original request, read from a replica/snapshot or pass a controlled data snapshot. Never allow shadow to update production records just to "sync state."
 
-### 5.3. Kiểm tra quyền bằng database
+### 5.3. Checking permissions at the database layer
 
-Một cấu hình mẫu về mặt nguyên tắc:
+A conceptual sample configuration:
 
 ```sql
--- Ví dụ minh họa trên PostgreSQL:
+-- Illustrative PostgreSQL example:
 CREATE ROLE checkout_shadow_reader LOGIN PASSWORD 'SET_VIA_SECRET_MANAGER';
 GRANT CONNECT ON DATABASE checkout_readonly TO checkout_shadow_reader;
 GRANT USAGE ON SCHEMA public TO checkout_shadow_reader;
@@ -178,39 +178,39 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO checkout_shadow_reader;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
 GRANT SELECT ON TABLES TO checkout_shadow_reader;
 
--- Không cấp INSERT, UPDATE, DELETE, TRUNCATE hoặc quyền sở hữu schema.
+-- Do not grant INSERT, UPDATE, DELETE, TRUNCATE, or schema ownership.
 ```
 
-Đây là ví dụ quyền đọc, không phải script dùng nguyên trạng cho mọi hệ quản trị. Cần điều chỉnh owner, schema, default privileges và quyền trên sequence/view/function theo DB thực tế. Đặc biệt, một hàm được cấp EXECUTE có thể có side effect; không cấp quyền gọi hàm tùy tiện.
+This is a read-privilege example, not an as-is script for every DBMS. Adjust owners, schemas, default privileges, and sequence/view/function permissions for your actual DB. In particular, a function granted `EXECUTE` can cause side effects; do not grant function execution casually.
 
-### 5.4. Kiểm chứng không có ghi production
+### 5.4. Verifying zero production writes
 
-Bằng chứng nên đến từ nhiều nơi:
+Evidence should come from multiple sources:
 
-- Audit log/database activity không có INSERT/UPDATE/DELETE từ shadow identity.
-- Connection shadow chỉ trỏ tới read replica hoặc database shadow đã khai báo.
-- DB role shadow không có quyền ghi.
-- Egress/network policy không cho Pod kết nối endpoint DB production có quyền ghi.
-- So sánh số lượng order/inventory/balance trước và sau mirror trong môi trường kiểm thử hoặc qua audit phù hợp.
+- Database audit/activity logs show zero `INSERT`/`UPDATE`/`DELETE` from shadow identities.
+- Shadow connections point strictly to declared read replicas or shadow databases.
+- Shadow DB roles lack write privileges.
+- Egress/network policies prevent Pods from reaching writable production DB endpoints.
+- Order/inventory/balance counts before and after mirroring match in test environments or via proper audits.
 
-Không chỉ tìm chuỗi “shadow” trong log ứng dụng. Kiểm tra danh tính kết nối ở tầng DB để phát hiện cấu hình sai.
+Do not merely search for the string "shadow" in application logs. Inspect connection identities at the DB layer to catch misconfigurations.
 
-## 6. Ngăn thanh toán lặp
+## 6. Preventing duplicate payments
 
-Payment là side effect có mức độ nghiêm trọng cao. Một request authorize/capture được mirror sang shadow có thể tạo giao dịch thứ hai nếu shadow sử dụng production API key hoặc endpoint live.
+Payments are high-severity side effects. A mirrored authorize/capture request sent to shadow can create a second charge if shadow uses production API keys or live endpoints.
 
-### 6.1. Quy tắc bắt buộc
+### 6.1. Mandatory rules
 
-- Shadow không được có production payment credential.
-- Không cho phép egress tới endpoint live của payment provider.
-- Dùng fake adapter hoặc sandbox account riêng nếu cần kiểm tra luồng tích hợp.
-- Đánh dấu giao dịch sandbox rõ ràng, không sử dụng dữ liệu thẻ thật.
-- Không thực hiện capture/refund thật từ môi trường shadow.
-- Ghi log mọi lần adapter payment được gọi và xác nhận đích đến là stub/sandbox.
+- Shadow must never hold production payment credentials.
+- Egress to live payment provider endpoints must be blocked.
+- Use a fake adapter or separate sandbox account to test integration flows.
+- Mark sandbox transactions clearly; never use real card data.
+- Never perform real captures/refunds from the shadow environment.
+- Log every payment adapter call and confirm the destination is a stub/sandbox.
 
-### 6.2. Thay payment adapter trong shadow mode
+### 6.2. Swapping the payment adapter in shadow mode
 
-Ứng dụng nên gọi qua abstraction, ví dụ `PaymentGateway`. Ở production, adapter dùng provider thật; ở shadow, adapter được thay bằng stub hoặc sandbox:
+Applications should call through an abstraction, such as `PaymentGateway`. In production, the adapter uses the real provider; in shadow, it is swapped for a stub or sandbox:
 
 ```javascript
 class ShadowPaymentGateway {
@@ -233,39 +233,39 @@ class ShadowPaymentGateway {
 }
 ```
 
-Mã trên chỉ minh họa hợp đồng adapter. ID shadow cần namespace riêng và không được ghi vào bảng giao dịch production. Nếu cần kiểm thử protocol với payment provider, cấu hình sandbox credentials và endpoint tách biệt; không chỉ đổi một flag nhưng giữ live key.
+This code only illustrates the adapter contract. Shadow IDs need a dedicated namespace and must not be written to production transaction tables. To test protocol integration with a payment provider, configure separate sandbox credentials and endpoints; never toggle a flag while keeping live keys.
 
-### 6.3. Idempotency key không thay thế cô lập
+### 6.3. Idempotency keys do not replace isolation
 
-Idempotency key giúp provider nhận diện một thao tác lặp và có thể trả lại kết quả cũ thay vì thực hiện charge lần nữa, nếu provider hỗ trợ và key được quản lý đúng. Tuy nhiên:
+Idempotency keys help providers recognize duplicate operations and return prior results instead of charging again, provided the provider supports them and keys are managed properly. However:
 
-- Shadow request có thể dùng key khác và tạo giao dịch mới.
-- Provider có thể giới hạn phạm vi key theo merchant/account hoặc thời gian.
-- Không phải API nào cũng hỗ trợ idempotency.
-- Một request khác có thể thực hiện side effect ở DB hoặc hệ thống khác dù payment không bị charge lặp.
+- Shadow requests might generate different keys and create new transactions.
+- Providers may scope keys by merchant/account or expiration window.
+- Not all APIs support idempotency.
+- Other actions in the request can still cause DB or downstream side effects even if payment is not double-charged.
 
-Vì vậy, idempotency là lớp bảo vệ cho giao dịch thật, không phải lý do để cho traffic mirror gọi payment production. Shadow nên bị chặn khỏi live payment trước khi dựa vào bất kỳ cơ chế chống trùng nào.
+Thus, idempotency is a safeguard for real transactions, not a justification to let mirrored traffic hit live payment systems. Shadow must be blocked from live payments before relying on any deduplication mechanism.
 
-## 7. Ngăn gửi email, SMS và push notification lặp
+## 7. Preventing duplicate emails, SMS, and push notifications
 
-Thông báo thường được gửi bất đồng bộ qua queue hoặc provider SDK. Khi mirror request tạo đơn hàng, cả v1 và v2 có thể enqueue một thông báo xác nhận.
+Notifications are often sent asynchronously via queues or provider SDKs. When mirroring an order-creation request, both v1 and v2 may enqueue confirmation notifications.
 
-### 7.1. Dùng notification sink
+### 7.1. Using a notification sink
 
-Thay vì gửi tới người nhận thật, shadow dùng một trong các cách:
+Instead of delivering to real recipients, shadow uses one of these:
 
-- Email sink bắt mọi thư và hiển thị trong inbox thử nghiệm.
-- SMS provider sandbox hoặc mock server không gửi ra mạng viễn thông.
-- Push notification stub ghi payload vào dashboard nội bộ.
-- Adapter lưu notification intent vào shadow table để so sánh nội dung.
+- An email sink capturing all messages into a test inbox.
+- An SMS provider sandbox or mock server that does not transmit over telecom networks.
+- A push notification stub writing payloads to an internal dashboard.
+- An adapter storing notification intents in a shadow table to compare contents.
 
-Không dùng địa chỉ email hoặc số điện thoại thật trong dữ liệu thử nghiệm. Nếu cần kiểm tra template, dùng recipient giả lập và domain nội bộ.
+Never use real email addresses or phone numbers in test data. If templates must be tested, use synthetic recipients and internal domains.
 
-### 7.2. Tách credentials và endpoint
+### 7.2. Separating credentials and endpoints
 
-Shadow không được có API key production của email/SMS/push provider. Network egress phải chặn endpoint live. Cấu hình provider nên được kiểm tra ở startup và fail-closed nếu shadow mode mà phát hiện live credential.
+Shadow must not possess production API keys for email/SMS/push providers. Network egress must block live endpoints. Provider configurations should be validated at startup and fail-closed if live credentials are detected in shadow mode.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 runtime:
@@ -279,11 +279,11 @@ events:
   publishMode: shadow-only
 ```
 
-Các key trên là cấu hình minh họa; ứng dụng phải thực sự enforce chúng. Chỉ thêm `mode: shadow` vào ConfigMap mà code không đọc hoặc adapter vẫn dùng live endpoint thì không tạo ra bảo vệ.
+These keys are illustrative; the application must actively enforce them. Merely putting `mode: shadow` in a ConfigMap without code reading it or while adapters still target live endpoints provides zero protection.
 
-### 7.3. Kiểm tra cả thông báo được enqueue
+### 7.3. Checking enqueued notifications as well
 
-Ngay cả khi SDK gửi email đã được stub, nếu shadow vẫn publish event `OrderCreated` vào topic production, consumer production có thể gửi thông báo thật. Vì vậy phải kiểm tra toàn bộ chuỗi:
+Even if the email-sending SDK is stubbed, if shadow still publishes an `OrderCreated` event to a production topic, production consumers can send real notifications. Check the entire chain:
 
 ```text
 Shadow request
@@ -292,56 +292,56 @@ Shadow request
     -> Shadow consumer
     -> Notification sink
 
-Không được đi vào:
+Must NOT enter:
 Production outbox / topic
     -> Production consumer
-    -> Email/SMS/Push provider live
+    -> Live Email/SMS/Push provider
 ```
 
-## 8. Cô lập message broker, webhook và background job
+## 8. Isolating message brokers, webhooks, and background jobs
 
-### 8.1. Queue và event broker
+### 8.1. Queues and event brokers
 
-- Dùng broker, namespace hoặc topic riêng cho shadow.
-- Không dùng production consumer group hoặc subscription.
-- Không publish event shadow vào topic production.
-- Tách dead-letter queue và retry queue.
-- Tắt auto-forward, bridge hoặc connector có thể chuyển message shadow về production.
-- Gắn release ID và shadow request ID để truy vết.
+- Use a dedicated broker, namespace, or topic for shadow.
+- Never use production consumer groups or subscriptions.
+- Never publish shadow events to production topics.
+- Separate dead-letter queues and retry queues.
+- Disable auto-forwards, bridges, or connectors that could forward shadow messages back to production.
+- Attach release IDs and shadow request IDs for traceability.
 
-Nếu cần kiểm tra consumer logic, chạy consumer shadow với quyền đọc topic shadow. Không tạo consumer group mới trên topic production nếu consumer có thể thực hiện side effect thật.
+To test consumer logic, run shadow consumers with access only to shadow topics. Never create new consumer groups on production topics if consumers can perform real side effects.
 
-### 8.2. Webhook và API đối tác
+### 8.2. Webhooks and partner APIs
 
-Các webhook như vận chuyển, CRM, ERP hoặc đối tác thanh toán cần mock endpoint hoặc sandbox. Chặn egress tới host production và xác minh DNS/proxy không thể chuyển request sang endpoint thật.
+Webhooks such as shipping, CRM, ERP, or payment partners require mock endpoints or sandboxes. Block egress to production hosts and verify DNS/proxies cannot route requests to live endpoints.
 
-Nếu cần kiểm tra chữ ký webhook, dùng secret test riêng. Không forward chữ ký hoặc token production vào môi trường shadow.
+To test webhook signatures, use dedicated test secrets. Never forward production signatures or tokens into the shadow environment.
 
-### 8.3. Background worker và scheduler
+### 8.3. Background workers and schedulers
 
-Một Pod shadow có thể khởi động cron, scheduler hoặc consumer tự động khi startup. Khi mirror traffic, request có thể tạo job và worker shadow xử lý job đó thêm một lần.
+A shadow Pod might start cron jobs, schedulers, or consumers automatically on startup. During traffic mirroring, requests might enqueue jobs that shadow workers process a second time.
 
-Biện pháp:
+Measures:
 
-- Tắt scheduler/cron trong shadow deployment.
-- Chỉ bật worker shadow khi queue riêng và handler không có side effect production.
-- Dùng namespace/job queue riêng.
-- Kiểm tra init container và startup hook không chạy migration hoặc task production.
-- Không cho shadow tạo Kubernetes CronJob hoặc cloud scheduled task dùng chung danh tính production.
+- Disable schedulers/cron in the shadow deployment.
+- Enable shadow workers only on dedicated queues where handlers have zero production side effects.
+- Use separate namespaces/job queues.
+- Verify init containers and startup hooks do not run production migrations or tasks.
+- Prevent shadow from creating Kubernetes CronJobs or cloud scheduled tasks sharing production identities.
 
-## 9. Xây dựng shadow mode trong ứng dụng
+## 9. Building shadow mode into the application
 
-Traffic router không hiểu đầy đủ nghiệp vụ. Cần một chế độ thực thi trong ứng dụng để các adapter có side effect biết phải xử lý thế nào.
+Traffic routers do not understand full business logic. An execution mode inside the application tells side-effecting adapters how to behave.
 
-### 9.1. Phân biệt nguồn request ở ranh giới tin cậy
+### 9.1. Distinguishing request sources at trusted boundaries
 
-Có thể truyền metadata như `X-Shadow-Request: true` hoặc request context nội bộ để log và chọn adapter. Nhưng header do client bên ngoài tự gửi không phải bằng chứng đáng tin cậy.
+Metadata like `X-Shadow-Request: true` or internal request context can be passed for logging and adapter selection. However, headers sent by external clients are untrusted evidence.
 
-Gateway cần xóa header cùng tên từ request bên ngoài, sau đó tự gắn metadata trên bản mirror. Ứng dụng chỉ tin metadata từ Gateway/identity đã xác thực. Không dùng một header đơn lẻ làm cơ chế bảo mật; quyền DB, credentials và network policy vẫn phải chặn side effect.
+The Gateway must strip matching headers from external requests, then attach metadata onto mirrored copies itself. Applications trust metadata only from authenticated Gateways/identities. Never use a lone header as a security mechanism; DB permissions, credentials, and network policies must still block side effects.
 
-### 9.2. Side-effect adapter
+### 9.2. Side-effect adapters
 
-Đóng gói các thao tác có tác động bên ngoài vào interface rõ ràng:
+Encapsulate external operations behind clear interfaces:
 
 - `PaymentGateway`
 - `NotificationSender`
@@ -351,19 +351,19 @@ Gateway cần xóa header cùng tên từ request bên ngoài, sau đó tự g�
 - `InventoryWriter`
 - `Audit/BillingClient`
 
-Trong shadow mode, mỗi adapter dùng stub, sink, sandbox hoặc storage riêng. Mặc định không cấu hình được adapter an toàn thì ứng dụng nên từ chối khởi động hoặc từ chối xử lý shadow request, thay vì fallback về production.
+In shadow mode, each adapter uses a stub, sink, sandbox, or isolated storage. By default, if a safe adapter cannot be configured, the application should refuse to start or reject shadow requests rather than falling back to production.
 
-### 9.3. Không dựa vào kiểm tra rải rác trong business logic
+### 9.3. Do not rely on scattered checks in business logic
 
-Một cách dễ lỗi là thêm điều kiện “nếu shadow thì bỏ qua” ở một số vị trí. Một đường code mới có thể quên điều kiện và gửi payment thật. Tốt hơn là:
+An error-prone approach is sprinkling "if shadow then skip" conditions in a few places. A new code path can easily omit the check and trigger a real payment. Better practices:
 
-1. Dùng dependency injection để chọn adapter ngay tại composition root.
-2. Dùng credentials và network policy riêng.
-3. Tách cấu hình production/shadow và validate lúc startup.
-4. Có test đảm bảo shadow không thể khởi tạo live adapter.
-5. Có audit metric đếm các thao tác bị sink/stub chặn.
+1. Use dependency injection to select adapters right at the composition root.
+2. Use separate credentials and network policies.
+3. Separate production/shadow configs and validate at startup.
+4. Write tests proving shadow cannot instantiate live adapters.
+5. Emit audit metrics counting operations intercepted by sinks/stubs.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```javascript
 function buildDependencies(config) {
@@ -385,11 +385,11 @@ function buildDependencies(config) {
 }
 ```
 
-Đây là ví dụ kiến trúc. Trong hệ thống thật, việc chọn mode phải dựa trên workload identity/cấu hình được kiểm soát, và credentials live không được mount vào shadow Pod để một lỗi code không thể chọn nhầm adapter production.
+This is an architectural example. In real systems, mode selection must rely on controlled workload identity/configuration, and live credentials must never be mounted into shadow Pods so a code bug cannot accidentally instantiate a production adapter.
 
-## 10. Ví dụ cô lập workload shadow trên Kubernetes
+## 10. Example of isolating shadow workloads on Kubernetes
 
-Giả sử namespace `checkout-shadow` chỉ nhận request mirror từ Gateway nội bộ. Deployment shadow dùng adapter giả lập, DB shadow và không có production secret.
+Suppose namespace `checkout-shadow` only receives mirrored requests from an internal Gateway. The shadow Deployment uses mock adapters, a shadow DB, and no production secrets.
 
 ```yaml
 apiVersion: apps/v1
@@ -436,11 +436,11 @@ spec:
             failureThreshold: 3
 ```
 
-Manifest này giả định ứng dụng có triển khai các adapter tương ứng. Secret `checkout-shadow-db` chỉ chứa kết nối DB shadow. Không mount secret production hoặc payment live vào namespace này.
+This manifest assumes the application implements the corresponding adapters. Secret `checkout-shadow-db` holds only the shadow DB connection. Never mount production or live payment secrets into this namespace.
 
 ### 10.1. Default-deny egress
 
-Một NetworkPolicy minh họa chặn mọi kết nối outbound từ Pod shadow:
+An illustrative NetworkPolicy blocking all outbound connections from shadow Pods:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -457,75 +457,75 @@ spec:
   egress: []
 ```
 
-Chính sách này là lớp chặn nghiêm ngặt; với CNI hỗ trợ NetworkPolicy, Pod được chọn không thể kết nối outbound, kể cả DNS. Nếu shadow cần DNS hoặc truy cập DB shadow/notification sink, phải thêm các rule hẹp chỉ cho phép đích cần thiết, ví dụ DNS trong namespace hệ thống và service có label/namespace cụ thể. Không mở egress tới toàn bộ Internet hoặc subnet production để “cho chạy được”.
+This policy is a strict block; with a NetworkPolicy-capable CNI, selected Pods cannot make outbound connections, including DNS. If shadow needs DNS or access to the shadow DB/notification sink, add narrow rules permitting only necessary destinations, such as DNS in the system namespace and specific labeled/namespaced services. Never open egress to the entire Internet or production subnets just "to make it run."
 
-NetworkPolicy chỉ có hiệu lực nếu CNI thực thi nó. Với cloud hoặc service mesh, cần thêm egress firewall, security group, service entry hoặc policy tương ứng. Kiểm tra từ chính Pod shadow rằng endpoint payment/notification production không thể truy cập.
+NetworkPolicy takes effect only if enforced by the CNI. On cloud or service meshes, add matching egress firewalls, security groups, service entries, or policies. Test from inside the shadow Pod that production payment/notification endpoints are unreachable.
 
-### 10.2. Service và route dành riêng cho mirror
+### 10.2. Dedicated Service and route for mirroring
 
-- Tạo Service riêng cho shadow.
-- Gateway chỉ gửi bản sao tới Service shadow, không đưa Service shadow vào route trả response production.
-- Không public Ingress trực tiếp cho shadow.
-- Chỉ Gateway/service account được quyền gọi endpoint shadow.
-- Áp dụng rate limit và concurrency limit để mirror không làm quá tải cluster.
+- Create a separate Service for shadow.
+- Gateway sends copies only to the shadow Service; never include the shadow Service in production response-serving routes.
+- Do not expose a public Ingress directly to shadow.
+- Only the Gateway/authorized service account may call the shadow endpoint.
+- Apply rate limits and concurrency limits so mirroring does not overload the cluster.
 
-Nếu router không hỗ trợ bỏ qua response shadow, cần cấu hình đúng chế độ mirror/asynchronous của sản phẩm. Không tạo hai upstream thông thường rồi cân bằng tải 50/50, vì đó là traffic splitting chứ không phải mirroring.
+If the router does not support discarding shadow responses, configure the product's proper mirror/asynchronous mode. Never create two regular upstreams and load-balance 50/50, as that is traffic splitting rather than mirroring.
 
-## 11. Giảm tải và bảo vệ dữ liệu khi sao chép traffic
+## 11. Reducing load and protecting data when mirroring traffic
 
-### 11.1. Sampling và rate limit
+### 11.1. Sampling and rate limits
 
-Không nhất thiết mirror 100% request. Có thể:
+You do not need to mirror 100% of requests. You can:
 
-- Lấy mẫu 1%, 5% hoặc theo loại endpoint.
-- Ưu tiên request đại diện cho luồng quan trọng.
-- Loại bỏ request có payload lớn hoặc chứa dữ liệu nhạy cảm nếu chưa có phương án masking.
-- Giới hạn QPS, concurrency, timeout và queue của shadow.
-- Bỏ mirror khi shadow quá tải thay vì làm chậm request production.
+- Sample 1%, 5%, or by endpoint type.
+- Prioritize requests representing critical flows.
+- Drop requests with large payloads or sensitive data if masking is unavailable.
+- Cap shadow QPS, concurrency, timeouts, and queues.
+- Drop mirror copies when shadow overloads rather than slowing production requests.
 
-Sampling không được khiến nhóm traffic quan trọng bị bỏ sót mà không có kiểm thử bổ sung. Ghi rõ tỷ lệ thực tế và điều kiện lọc để diễn giải kết quả.
+Sampling must not leave important traffic groups untested without supplemental testing. Document the actual rate and filter criteria when interpreting results.
 
-### 11.2. Giảm thiểu dữ liệu nhạy cảm
+### 11.2. Minimizing sensitive data
 
-Bản sao request có thể chứa access token, cookie, địa chỉ, số điện thoại, email, dữ liệu thanh toán hoặc thông tin cá nhân. Trước khi mirror:
+Request copies may carry access tokens, cookies, addresses, phone numbers, emails, payment details, or personal info. Before mirroring:
 
-- Chỉ forward header cần thiết; bỏ cookie/session token và credential production.
-- Mask/tokenize trường nhạy cảm trong body nếu vẫn có thể kiểm thử.
-- Dùng synthetic identity hoặc token riêng cho shadow.
-- Hạn chế quyền truy cập log, trace và shadow database.
-- Đặt retention ngắn và quy trình xóa dữ liệu thử nghiệm.
-- Không ghi full payload vào log mặc định.
+- Forward only necessary headers; strip cookies/session tokens and production credentials.
+- Mask/tokenize sensitive body fields if testing remains meaningful.
+- Use synthetic identities or dedicated tokens for shadow.
+- Restrict read permissions for logs, traces, and shadow databases.
+- Set short retention and test-data deletion workflows.
+- Do not log full payloads by default.
 
-Nếu việc masking làm thay đổi logic cần kiểm thử, dùng snapshot dữ liệu đã được phê duyệt hoặc test fixture có kiểm soát. Không lấy dữ liệu production nguyên trạng rồi mở rộng quyền truy cập cho môi trường shadow.
+If masking alters the logic under test, use an approved data snapshot or controlled test fixture. Never take raw production data and broaden access permissions for the shadow environment.
 
-### 11.3. Không làm ảnh hưởng production
+### 11.3. Protecting production from impact
 
-Mirror thêm request có nghĩa là tăng tải cho network, Gateway, cluster và có thể cho dependency đọc. Theo dõi:
+Mirroring extra requests means added load on the network, Gateway, cluster, and possibly read dependencies. Monitor:
 
-- CPU/memory của shadow và Gateway.
-- DB read QPS, replication lag và connection pool.
-- Network bandwidth, packet loss và request timeout.
-- Queue depth của hệ thống mirror.
-- Error rate và latency của request gốc.
+- Shadow and Gateway CPU/memory.
+- DB read QPS, replication lag, and connection pools.
+- Network bandwidth, packet loss, and request timeouts.
+- Mirror system queue depth.
+- Original request error rates and latency.
 
-Nếu mirror làm tăng latency hoặc saturation của production, giảm sampling hoặc tắt mirror. Request gốc luôn được ưu tiên hơn bản sao.
+If mirroring increases production latency or saturation, lower sampling or turn off mirroring. Original requests always take precedence over copies.
 
-## 12. So sánh kết quả shadow mà không thực hiện side effect
+## 12. Comparing shadow results without executing side effects
 
-Mục tiêu là so sánh hành vi v1 và v2, không phải để cả hai ghi cùng một trạng thái thật.
+The goal is comparing v1 and v2 behavior, not letting both mutate the same real state.
 
-Có thể so sánh:
+You can compare:
 
-- Response status và response body đã loại bỏ field không ổn định.
-- Kết quả tính toán như phí, chiết khấu, thuế, tồn kho dự kiến.
-- SQL query plan, số truy vấn, latency và lỗi schema.
-- Event payload dự kiến trước khi publish.
-- Notification content được tạo trong sink.
-- Quyết định business rule và mã lỗi.
+- Response statuses and response bodies after removing unstable fields.
+- Calculated values such as fees, discounts, taxes, and projected inventory.
+- SQL query plans, query counts, latency, and schema errors.
+- Intended event payloads before publishing.
+- Notification contents generated in the sink.
+- Business rule decisions and error codes.
 
-Không so sánh trực tiếp những trường biến động như timestamp, generated ID hoặc thứ tự field nếu chúng không có ý nghĩa nghiệp vụ. Chuẩn hóa kết quả trước khi diff.
+Do not compare volatile fields like timestamps, generated IDs, or field ordering directly if they carry no business meaning. Normalize results before diffing.
 
-Ví dụ:
+Example:
 
 ```text
 Request ID: req-123
@@ -548,131 +548,131 @@ Comparison:
   -> do not update production order or charge payment
 ```
 
-Nếu v2 tính giảm giá khác, ghi discrepancy vào shadow result store để đội phát triển phân tích. Không gọi API điều chỉnh đơn hoặc charge lại để “xác nhận” kết quả.
+If v2 calculates a different discount, log the discrepancy in the shadow result store for developers to analyze. Never call an order adjustment API or re-charge to "confirm" the result.
 
-## 13. Kiểm chứng rằng shadow không tạo side effect production
+## 13. Proving shadow causes zero production side effects
 
-Một lần thử mirror chỉ được xem là an toàn khi có bằng chứng từ tầng ứng dụng và hạ tầng.
+A mirror run is considered safe only with evidence from both application and infrastructure layers.
 
-| Kiểm tra | Bằng chứng mong đợi | Nơi xác minh |
+| Check | Expected evidence | Where to verify |
 |---|---|---|
-| Database production | Không có write từ shadow identity | DB audit/activity log, DB role |
-| Payment live | Không có request từ shadow workload | Egress log, provider dashboard, credential inventory |
-| Email/SMS/push | Không có delivery từ shadow | Provider delivery log, notification sink |
-| Production queue | Không có publish từ shadow identity | Broker ACL/audit, topic metrics |
-| Webhook đối tác | Không có kết nối outbound tới endpoint live | Firewall/egress log |
-| Object storage | Không có write/delete vào bucket production | IAM audit và storage access log |
-| Shadow database | Có dữ liệu thử nghiệm đúng release/request ID | Shadow DB audit |
-| Shadow notification sink | Payload được ghi nhận nhưng không gửi ra ngoài | Sink dashboard |
-| Traffic gốc | Response production vẫn do Stable trả và không tăng latency đáng kể | Gateway metrics và trace |
+| Production database | Zero writes from shadow identity | DB audit/activity logs, DB roles |
+| Live payments | Zero requests from shadow workload | Egress logs, provider dashboard, credential inventory |
+| Email/SMS/push | Zero deliveries from shadow | Provider delivery logs, notification sink |
+| Production queues | Zero publishes from shadow identity | Broker ACLs/audits, topic metrics |
+| Partner webhooks | Zero outbound connections to live endpoints | Firewall/egress logs |
+| Object storage | Zero writes/deletes to production buckets | IAM audits and storage access logs |
+| Shadow database | Test data matching release/request IDs | Shadow DB audit |
+| Shadow notification sink | Payloads captured without external delivery | Sink dashboard |
+| Original traffic | Production responses still served by Stable without significant latency increase | Gateway metrics and traces |
 
-Nên có test tự động kiểm tra:
+Automate tests verifying:
 
-1. Shadow Pod không thể đọc production payment/notification secrets.
-2. Shadow DB role không có quyền ghi production.
-3. Network policy chặn endpoint live.
-4. Gọi payment/notification adapter trong shadow chỉ tạo record trong stub/sink.
-5. Publish event trong shadow chỉ xuất hiện ở shadow topic.
-6. Tắt shadow mode hoặc thiếu cấu hình an toàn phải fail-closed.
+1. Shadow Pods cannot read production payment/notification secrets.
+2. Shadow DB roles lack production write permissions.
+3. Network policies block live endpoints.
+4. Calling payment/notification adapters in shadow only creates records in stubs/sinks.
+5. Publishing events in shadow appears only in shadow topics.
+6. Disabling shadow mode or missing safe configuration fails closed.
 
-Đừng chỉ kiểm tra “không thấy email” bằng inbox. Provider có thể đã nhận request nhưng chưa giao thành công. Cần đối chiếu cả provider request/delivery log và egress log.
+Do not simply check an inbox for "no emails seen." The provider might have received a request and not delivered it yet. Cross-check provider request/delivery logs and egress logs.
 
-## 14. Runbook khi phát hiện shadow đã tạo side effect
+## 14. Runbook when shadow is found to have caused side effects
 
-Nếu phát hiện request mirror đã chạm dependency production, hành động theo thứ tự:
+If a mirrored request touches a production dependency, act in order:
 
-1. **Dừng mirror ngay** tại Gateway/service mesh/cloud load balancer để không tạo thêm bản sao.
-2. **Chặn egress** của shadow workload tới payment, notification, webhook, broker và DB production.
-3. **Thu thập bằng chứng:** request ID, trace ID, release ID, Pod identity, DB audit, payment provider log, notification/broker log.
-4. **Xác định phạm vi:** số request đã mirror, thời điểm, loại side effect, đối tượng dữ liệu và giao dịch liên quan.
-5. **Không tự động xóa hoặc hoàn tiền** khi chưa đối soát. Refund, cancel order hoặc xóa record cũng là side effect cần được phê duyệt và ghi audit.
-6. **Đối soát và compensation:** làm việc với owner nghiệp vụ/provider để xử lý charge, email, đơn hàng hoặc message bị lặp theo runbook phù hợp.
-7. **Khôi phục môi trường shadow:** bỏ live credential, sửa adapter, policy và test; chỉ bật mirror lại sau khi các kiểm tra không-side-effect PASS.
-8. **Ghi nhận nguyên nhân và phòng ngừa:** xác định lớp kiểm soát nào bị thiếu, cập nhật test và cảnh báo.
+1. **Stop mirroring immediately** at the Gateway/service mesh/cloud load balancer to halt further copies.
+2. **Block egress** from shadow workloads to production payments, notifications, webhooks, brokers, and DBs.
+3. **Collect evidence:** request IDs, trace IDs, release ID, Pod identity, DB audits, payment provider logs, notification/broker logs.
+4. **Determine scope:** count of mirrored requests, timestamps, side-effect types, affected data records, and related transactions.
+5. **Do not auto-delete or refund** before reconciling. Refunds, order cancellations, or record deletions are themselves side effects requiring approval and audit trails.
+6. **Reconcile and compensate:** coordinate with business owners/providers to resolve duplicate charges, emails, orders, or messages per proper runbook.
+7. **Remediate the shadow environment:** strip live credentials, fix adapters, policies, and tests; re-enable mirroring only after zero-side-effect checks PASS.
+8. **Document root cause and prevention:** identify which control failed and update tests and alerts.
 
-Nếu có khả năng thanh toán thật hoặc dữ liệu nhạy cảm bị tác động, kích hoạt quy trình incident/security tương ứng. Việc xóa Pod shadow không thu hồi giao dịch, email hoặc event đã phát.
+If real payments or sensitive data may be affected, trigger the corresponding incident/security process. Deleting shadow Pods does not undo transactions, emails, or events already emitted.
 
-## 15. Bài thực hành: mirror checkout-api v2 mà không tạo giao dịch lặp
+## 15. Practice: mirroring checkout-api v2 without duplicating transactions
 
-**Bối cảnh:** `checkout-api:v1` đang xử lý đơn hàng production. Đội phát triển muốn mirror 5% request sang `checkout-api:v2-shadow` để so sánh cách tính phí và khuyến mãi. Request có thể tạo đơn, giữ tồn kho, gọi payment, publish event và gửi email.
+**Context:** `checkout-api:v1` is processing production orders. The team wants to mirror 5% of requests to `checkout-api:v2-shadow` to compare fee and promotion calculations. Requests can create orders, reserve inventory, call payments, publish events, and send emails.
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ luồng request gốc và request mirror, chỉ rõ response nào được trả cho client.
-2. Liệt kê mọi side effect trong luồng tạo đơn: DB, inventory, payment, event, notification, webhook và worker.
-3. Tạo namespace và service account riêng cho shadow.
-4. Cấu hình shadow DB riêng hoặc read-only replica; xác minh DB role không có quyền ghi production.
-5. Thay payment adapter bằng stub hoặc sandbox account; chứng minh không có production payment credential.
-6. Thay notification sender bằng sink; kiểm tra email/SMS/push chỉ được ghi vào inbox thử nghiệm.
-7. Tách broker/topic và consumer group; bảo đảm không có event shadow trong production topic.
-8. Tắt scheduler và worker có thể chạy job production.
-9. Áp dụng egress policy, sau đó thử kết nối tới payment live và notification provider; kết quả phải bị chặn.
-10. Mirror một tập request đã chọn, so sánh response/business calculation v1-v2 và lưu discrepancy vào shadow store.
-11. Đối chiếu DB audit, provider log, broker audit và egress log để chứng minh không có side effect production.
-12. Mô phỏng cấu hình sai endpoint payment live trong staging; xác nhận network/credential policy vẫn ngăn request.
-13. Dừng mirror, thu hồi tài nguyên thử nghiệm và ghi báo cáo.
+1. Diagram the original and mirrored request flows, indicating which response returns to the client.
+2. List every side effect in the order creation flow: DB, inventory, payment, event, notification, webhook, and worker.
+3. Create a dedicated namespace and service account for shadow.
+4. Configure a separate shadow DB or read-only replica; verify the DB role has zero production write rights.
+5. Replace the payment adapter with a stub or sandbox account; prove zero production payment credentials exist.
+6. Replace the notification sender with a sink; verify emails/SMS/push write only to the test inbox.
+7. Separate broker/topics and consumer groups; ensure no shadow events enter production topics.
+8. Disable schedulers and workers capable of running production jobs.
+9. Apply egress policies, then attempt connections to live payment and notification providers; connections must be blocked.
+10. Mirror a selected batch of requests, compare v1-v2 responses/business calculations, and save discrepancies to a shadow store.
+11. Cross-check DB audits, provider logs, broker audits, and egress logs to prove zero production side effects.
+12. Simulate misconfiguring a live payment endpoint in staging; confirm network/credential policies still block the request.
+13. Stop mirroring, reclaim test resources, and write the report.
 
-### Mẫu bảng kiểm thử
+### Sample test matrix
 
-| Thử nghiệm | Kết quả mong đợi | Bằng chứng |
+| Test | Expected result | Evidence |
 |---|---|---|
-| Mirror request đọc | v1 trả response cho client; v2 chỉ tạo shadow result | Gateway trace |
-| Mirror request tạo đơn | v2 không ghi production order | DB audit |
-| Shadow gọi payment adapter | Stub trả simulated; không charge live | Adapter log và provider log |
-| Shadow tạo notification | Sink lưu payload; không gửi email/SMS/push | Sink dashboard và provider log |
-| Shadow publish event | Chỉ có event trong shadow topic | Broker audit |
-| Shadow gọi webhook live | Kết nối bị chặn | Egress log |
-| Shadow ghi dữ liệu thử nghiệm | Chỉ xuất hiện ở shadow DB | Shadow DB audit |
-| Shadow vượt quota tải | Mirror bị giảm/bỏ; request gốc vẫn ổn định | Gateway metrics |
+| Mirror read request | v1 returns response to client; v2 produces only shadow result | Gateway trace |
+| Mirror order-creation request | v2 does not write production order | DB audit |
+| Shadow calls payment adapter | Stub returns simulated; zero live charges | Adapter logs and provider logs |
+| Shadow creates notification | Sink stores payload; zero emails/SMS/push sent | Sink dashboard and provider logs |
+| Shadow publishes event | Events appear only in shadow topic | Broker audit |
+| Shadow calls live webhook | Connection blocked | Egress logs |
+| Shadow writes test data | Appears only in shadow DB | Shadow DB audit |
+| Shadow exceeds load quota | Mirroring throttled/dropped; original requests stay stable | Gateway metrics |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Gateway chỉ bỏ qua response shadow, vậy đã đủ ngăn side effect chưa?**  
-   *Chưa. Backend shadow vẫn thực thi code và có thể ghi DB, charge payment hoặc gửi thông báo nếu có quyền và dependency production.*
+1. **The Gateway discards shadow responses—is that enough to prevent side effects?**  
+   *No. The shadow backend still executes code and can write DBs, charge payments, or send notifications if given production permissions and dependencies.*
 
-2. **Có thể dùng idempotency key để cho shadow gọi payment production không?**  
-   *Không. Idempotency không bảo đảm mọi side effect được chống trùng và không thay thế việc chặn live credentials/egress.*
+2. **Can idempotency keys be used to let shadow call production payments?**  
+   *No. Idempotency does not guarantee deduplication of all side effects and does not replace blocking live credentials/egress.*
 
-3. **Vì sao DB transaction rollback ở cuối request không đủ an toàn?**  
-   *Trigger, stored procedure, message publish hoặc external API có thể đã tạo side effect ngoài transaction.*
+3. **Why is rolling back the DB transaction at request end insufficient?**  
+   *Triggers, stored procedures, message publishes, or external APIs may have already produced side effects outside the transaction.*
 
-4. **Shadow có thể dùng production read replica không?**  
-   *Có thể nếu được phê duyệt, chỉ đọc, giới hạn tải và bảo vệ dữ liệu; không được dùng credential ghi hoặc kết nối tới primary với quyền ghi.*
+4. **Can shadow use a production read replica?**  
+   *Yes, if approved, read-only, load-capped, and data-protected; it must never use write credentials or connect to primary with write rights.*
 
-5. **Tại sao phải tách queue và consumer group?**  
-   *Nếu shadow publish vào topic production, consumer thật có thể xử lý event và tạo tác động ngoài ý muốn.*
+5. **Why separate queues and consumer groups?**  
+   *If shadow publishes to production topics, real consumers can process the events and create unintended actions.*
 
-6. **Khi nào được bật lại mirror sau sự cố?**  
-   *Sau khi xác định nguyên nhân, thu hồi quyền/credential live, xác minh DB, payment, notification, queue và egress isolation bằng kiểm thử.*
+6. **When can mirroring be re-enabled after an incident?**  
+   *After identifying root cause, revoking live permissions/credentials, and verifying DB, payment, notification, queue, and egress isolation via tests.*
 
-## 16. Checklist trước khi bật traffic mirroring
+## 16. Checklist before enabling traffic mirroring
 
-**Luồng traffic**
+**Traffic flow**
 
-- [ ] Request gốc vẫn được Stable xử lý và trả response.
-- [ ] Response shadow bị bỏ qua, không tham gia load balancing thông thường.
-- [ ] Có sampling, rate limit và giới hạn concurrency.
-- [ ] Có request ID/trace ID để truy vết bản sao.
+- [ ] Original requests still processed and answered by Stable.
+- [ ] Shadow responses discarded, excluded from regular load balancing.
+- [ ] Sampling, rate limits, and concurrency limits configured.
+- [ ] Request ID/trace ID present to trace copies.
 
-**Cô lập side effect**
+**Side-effect isolation**
 
-- [ ] Shadow chạy với namespace/service account riêng.
-- [ ] Không có production payment/notification credential.
-- [ ] Database production chỉ đọc hoặc hoàn toàn không được kết nối; mọi write dùng shadow DB riêng.
-- [ ] Payment dùng stub/sandbox, không gọi endpoint live.
-- [ ] Notification dùng sink, không gửi email/SMS/push thật.
-- [ ] Event/queue, consumer group và DLQ được tách riêng.
-- [ ] Webhook, storage, cache và worker được cô lập.
-- [ ] Scheduler/cron production không chạy trong shadow.
-- [ ] Egress policy chặn dependency production có side effect.
+- [ ] Shadow runs with a dedicated namespace/service account.
+- [ ] Zero production payment/notification credentials present.
+- [ ] Production database is read-only or completely unreachable; all writes use a separate shadow DB.
+- [ ] Payments use stubs/sandboxes, never calling live endpoints.
+- [ ] Notifications use sinks, never sending real emails/SMS/push.
+- [ ] Events/queues, consumer groups, and DLQs are separated.
+- [ ] Webhooks, storage, caches, and workers are isolated.
+- [ ] Production schedulers/cron do not run in shadow.
+- [ ] Egress policies block side-effecting production dependencies.
 
-**Kiểm chứng và vận hành**
+**Verification and operations**
 
-- [ ] Đã thử quyền DB, payment adapter, notification sink và broker ACL.
-- [ ] Đã xác minh bằng audit log/provider log rằng không có side effect production.
-- [ ] Payload/header/credential nhạy cảm được loại bỏ hoặc masking phù hợp.
-- [ ] Shadow load không ảnh hưởng latency và capacity production.
-- [ ] Có nút dừng mirror và runbook xử lý sự cố.
-- [ ] Chỉ bật lại sau khi kiểm tra an toàn đạt và owner chấp thuận.
+- [ ] Tested DB permissions, payment adapters, notification sinks, and broker ACLs.
+- [ ] Verified via audit logs/provider logs that zero production side effects occurred.
+- [ ] Sensitive payloads/headers/credentials stripped or properly masked.
+- [ ] Shadow load does not affect production latency or capacity.
+- [ ] Mirror kill switch and incident runbook in place.
+- [ ] Re-enable only after safety checks pass and owner approves.
 
-**Kết luận:** traffic mirroring cho phép kiểm tra phiên bản mới bằng request thật mà không thay đổi response người dùng, nhưng bản sao vẫn thực thi code và có thể tạo side effect. Muốn ngăn ghi dữ liệu, thanh toán hoặc gửi thông báo lặp, phải cô lập danh tính, database, payment, notification, queue, webhook và network egress; dùng stub/sink/sandbox cho thao tác ngoài hệ thống; sau đó chứng minh bằng audit log và kiểm thử rằng shadow không thể tác động production.
+**Conclusion:** traffic mirroring lets you test a new version with real requests without changing user responses, but copies still execute code and can produce side effects. To prevent duplicate data writes, payments, or notifications, isolate identities, databases, payments, notifications, queues, webhooks, and network egress; use stubs/sinks/sandboxes for external operations; and prove via audit logs and tests that shadow cannot affect production.

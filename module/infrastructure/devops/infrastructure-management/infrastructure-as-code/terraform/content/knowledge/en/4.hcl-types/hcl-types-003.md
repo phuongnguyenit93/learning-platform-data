@@ -1,51 +1,51 @@
-# Phân biệt list, set, map, tuple và object
+# Distinguishing list, set, map, tuple, and object
 
-Trong HCL, một giá trị có kiểu dữ liệu xác định cách Terraform lưu trữ, truy cập và kiểm tra giá trị đó. Năm kiểu thường gặp là `list`, `set`, `map`, `tuple` và `object`. Chúng có vẻ gần nhau vì đều có thể chứa nhiều giá trị, nhưng khác nhau ở thứ tự phần tử, khả năng trùng lặp, cách truy cập và cấu trúc dữ liệu.
+In HCL, a value's data type determines how Terraform stores, accesses, and validates it. Five commonly used types are `list`, `set`, `map`, `tuple`, and `object`. They may look similar because all of them can hold multiple values, but they differ in element ordering, duplicate handling, access patterns, and data structure.
 
-Khi viết cấu hình Terraform, chọn đúng kiểu giúp khai báo đầu vào rõ ràng, phát hiện dữ liệu sai sớm và tạo biểu thức dễ đọc. Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, các kiểu này xuất hiện trong input variable, local value, output, module interface và biểu thức lặp để mô tả hạ tầng có thể tái sử dụng.
+When writing Terraform configurations, choosing the right type keeps input declarations clear, catches invalid data early, and produces readable expressions. In module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, these types appear in input variables, local values, outputs, module interfaces, and iteration expressions to describe reusable infrastructure.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt collection types (`list`, `set`, `map`) với structural types (`tuple`, `object`).
-- Chọn kiểu phù hợp với dữ liệu có thứ tự, dữ liệu duy nhất hoặc dữ liệu có thuộc tính định danh.
-- Khai báo type constraint cho variable và output bằng HCL.
-- Truy cập, chuyển đổi và lặp qua các giá trị đúng cách.
-- Tránh lỗi thường gặp do ép kiểu, thứ tự không xác định hoặc cấu trúc đầu vào không khớp.
+- Distinguish collection types (`list`, `set`, `map`) from structural types (`tuple`, `object`).
+- Choose the appropriate type for ordered data, unique data, or data with named attributes.
+- Declare type constraints for variables and outputs in HCL.
+- Access, convert, and iterate over values properly.
+- Avoid common errors caused by type coercion, indeterminate ordering, or mismatched input structures.
 
-## 1. Nhìn tổng thể năm kiểu dữ liệu
+## 1. Overview of the Five Data Types
 
-Terraform chia năm kiểu này thành hai nhóm chính:
+Terraform groups these five types into two main categories:
 
-- **Collection types:** `list`, `set`, `map`. Các phần tử thuộc cùng một kiểu phần tử; cách tổ chức khác nhau.
-- **Structural types:** `tuple`, `object`. Kiểu dữ liệu mô tả cấu trúc và kiểu của từng vị trí hoặc từng thuộc tính.
+- **Collection types:** `list`, `set`, `map`. Elements share the same element type; they differ in how elements are organized.
+- **Structural types:** `tuple`, `object`. Types that describe the structure and the specific type of each position or attribute.
 
-| Kiểu | Nhóm | Đặc điểm | Cách truy cập phổ biến |
+| Type | Category | Characteristics | Common access pattern |
 | --- | --- | --- | --- |
-| `list(T)` | Collection | Dãy có thứ tự, cho phép phần tử trùng lặp; mọi phần tử có kiểu `T`. | Chỉ số bắt đầu từ `0`. |
-| `set(T)` | Collection | Tập phần tử duy nhất, không đảm bảo thứ tự; mọi phần tử có kiểu `T`. | Kiểm tra thành viên hoặc lặp qua tập hợp. |
-| `map(T)` | Collection | Các cặp khóa chuỗi và giá trị kiểu `T`; khóa là duy nhất. | Truy cập bằng khóa hoặc dấu chấm với khóa hợp lệ. |
-| `tuple([T1, T2, ...])` | Structural | Dãy có số vị trí và kiểu riêng cho từng vị trí; có thể chứa các kiểu khác nhau. | Chỉ số bắt đầu từ `0`. |
-| `object({ ... })` | Structural | Tập thuộc tính có tên; mỗi thuộc tính có kiểu được khai báo riêng. | Truy cập bằng tên thuộc tính. |
+| `list(T)` | Collection | Ordered sequence, allows duplicate elements; all elements have type `T`. | Zero-based index. |
+| `set(T)` | Collection | Set of unique elements, no guaranteed order; all elements have type `T`. | Membership check or iteration over the set. |
+| `map(T)` | Collection | String keys paired with values of type `T`; keys are unique. | Access by key or dot notation for valid identifier keys. |
+| `tuple([T1, T2, ...])` | Structural | Sequence with fixed positions and individual types per position; can contain mixed types. | Zero-based index. |
+| `object({ ... })` | Structural | Group of named attributes; each attribute has its own declared type. | Access by attribute name. |
 
-Điểm cần nhớ: `list` và `tuple` đều có thứ tự; `set` không có thứ tự; `map` và `object` đều có khóa/tên thuộc tính nhưng khác ở tính đồng nhất của kiểu giá trị và cách khai báo cấu trúc.
+Key points to remember: `list` and `tuple` are both ordered; `set` is unordered; `map` and `object` both have keys/attribute names, but differ in value-type homogeneity and how the structure is declared.
 
-## 2. List: dãy phần tử có thứ tự
+## 2. List: Ordered Sequence of Elements
 
-`list(T)` phù hợp khi cần giữ thứ tự và có thể có phần tử trùng lặp. Mọi phần tử trong list phải có cùng kiểu `T` sau khi Terraform áp dụng các chuyển đổi kiểu hợp lệ.
+`list(T)` is suitable when preserving order matters and duplicate elements may occur. Every element in a list must share the same type `T` after Terraform applies valid type conversions.
 
-Ví dụ khai báo một danh sách vùng triển khai:
+Example declaring a list of deployment regions:
 
 ```hcl
 variable "regions" {
-  description = "Các vùng cần xử lý theo thứ tự ưu tiên"
+  description = "Regions to process in priority order"
   type        = list(string)
   default     = ["ap-southeast-1", "ap-northeast-1", "ap-southeast-1"]
 }
 ```
 
-Giá trị trên giữ cả ba phần tử theo đúng thứ tự, kể cả vùng `ap-southeast-1` xuất hiện hai lần. Truy cập phần tử bằng chỉ số:
+The value above keeps all three elements in exact order, even though `ap-southeast-1` appears twice. Access elements by index:
 
 ```hcl
 locals {
@@ -55,9 +55,9 @@ locals {
 }
 ```
 
-List thích hợp cho danh sách subnet theo thứ tự, các bước triển khai, danh sách CIDR cần giữ nguyên vị trí hoặc cấu hình cần truy cập theo chỉ số. Nếu thứ tự không có ý nghĩa và các phần tử cần duy nhất, hãy cân nhắc `set`.
+Lists fit ordered subnet lists, deployment steps, CIDR lists that must preserve position, or configurations accessed by index. If order does not matter and elements must be unique, consider `set`.
 
-Các thao tác thường dùng:
+Common operations:
 
 ```hcl
 locals {
@@ -67,13 +67,13 @@ locals {
 }
 ```
 
-`concat` nối các list tương thích; `contains` kiểm tra một giá trị có nằm trong collection hay không. Cần kiểm tra list có phần tử trước khi truy cập một chỉ số cụ thể, nếu không biểu thức có thể lỗi vì index nằm ngoài phạm vi.
+`concat` joins compatible lists; `contains` checks whether a value exists in a collection. Verify that a list contains enough elements before accessing a specific index, or the expression can fail with an out-of-range index error.
 
-## 3. Set: tập phần tử duy nhất
+## 3. Set: Collection of Unique Elements
 
-`set(T)` phù hợp khi thứ tự không quan trọng và mỗi giá trị chỉ cần xuất hiện một lần. Terraform loại bỏ phần tử trùng khi chuyển đổi sang set.
+`set(T)` is suitable when order does not matter and each value should appear only once. Terraform removes duplicates when converting to a set.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -87,13 +87,13 @@ locals {
 }
 ```
 
-`local.unique_regions` chỉ chứa hai vùng duy nhất. Không nên dựa vào vị trí của một phần tử trong set: set không cung cấp cam kết về thứ tự. Vì vậy, không truy cập set bằng chỉ số như `local.unique_regions[0]`.
+`local.unique_regions` contains only two unique regions. Do not rely on an element's position in a set: sets make no ordering guarantees. Therefore, you cannot index into a set like `local.unique_regions[0]`.
 
-Khai báo variable có kiểu set:
+Declaring a variable of type set:
 
 ```hcl
 variable "allowed_cidrs" {
-  description = "Các CIDR được phép; thứ tự không có ý nghĩa"
+  description = "Allowed CIDRs; order is not significant"
   type        = set(string)
   default = [
     "10.20.0.0/16",
@@ -103,9 +103,9 @@ variable "allowed_cidrs" {
 }
 ```
 
-Terraform có thể chuyển giá trị mặc định dạng list sang set theo type constraint; giá trị trùng sẽ được loại bỏ. Dùng set cho danh sách security group ID, tên nhóm, feature flag hoặc tập giá trị được phép khi thứ tự không ảnh hưởng kết quả.
+Terraform can convert a list default value into a set according to the type constraint; duplicate values are removed. Use sets for lists of security group IDs, group names, feature flags, or allowed values where order does not affect the outcome.
 
-Các hàm và biểu thức thường dùng:
+Common functions and expressions:
 
 ```hcl
 locals {
@@ -115,17 +115,17 @@ locals {
 }
 ```
 
-`tolist` chuyển set thành list để dùng trong ngữ cảnh cần list. Vì set không có thứ tự được bảo đảm, không dùng vị trí của list sau chuyển đổi làm định danh nghiệp vụ. Nếu cần thứ tự ổn định theo ý muốn, hãy khai báo list và sắp xếp dữ liệu một cách tường minh.
+`tolist` converts a set into a list for contexts that require a list. Because sets have no guaranteed order, do not treat list indices after conversion as business identifiers. If you need a deterministic order, declare a list and sort the data explicitly.
 
-## 4. Map: tập cặp khóa và giá trị
+## 4. Map: Collection of Key-Value Pairs
 
-`map(T)` là tập các cặp khóa chuỗi và giá trị cùng kiểu `T`. Khóa phải duy nhất. Map phù hợp khi cần tra cứu theo tên, chẳng hạn ánh xạ môi trường tới vùng hoặc ánh xạ tên dịch vụ tới cấu hình.
+`map(T)` is a collection of string keys paired with values of the same type `T`. Keys must be unique. Maps are ideal for lookups by name, such as mapping environments to regions or service names to configurations.
 
-Ví dụ map các môi trường tới region:
+Example mapping environments to regions:
 
 ```hcl
 variable "region_by_environment" {
-  description = "Vùng triển khai theo tên môi trường"
+  description = "Deployment region by environment name"
   type        = map(string)
   default = {
     dev  = "ap-southeast-1"
@@ -141,11 +141,11 @@ locals {
 }
 ```
 
-Có thể truy cập map bằng dấu ngoặc vuông với khóa chuỗi. Với khóa là tên định danh hợp lệ, cũng có thể dùng cú pháp dấu chấm, ví dụ `var.region_by_environment.prod`. Dấu ngoặc vuông rõ ràng hơn khi khóa được tính từ biến hoặc chứa ký tự đặc biệt.
+You can access a map using square brackets with a string key. If the key is a valid identifier, dot notation also works, such as `var.region_by_environment.prod`. Square brackets are clearer when keys are computed from variables or contain special characters.
 
-Giá trị của một map phải cùng kiểu. Nếu mỗi dịch vụ có các thuộc tính khác kiểu như port dạng number, enabled dạng bool và tags dạng map, hãy dùng `map(object({...}))` thay vì cố khai báo một map có giá trị không đồng nhất.
+All values in a map must share the same type. If each service has attributes of different types—such as `port` as a number, `enabled` as a bool, and `tags` as a map—use `map(object({...}))` instead of trying to declare a map with heterogeneous values.
 
-Ví dụ map các dịch vụ tới object cấu hình:
+Example mapping services to configuration objects:
 
 ```hcl
 variable "services" {
@@ -167,17 +167,17 @@ variable "services" {
 }
 ```
 
-Ở đây giá trị của map cùng có kiểu `object` với hai thuộc tính đã khai báo. Mỗi object có thể chứa giá trị port và enabled khác nhau, nhưng cấu trúc của các object phải đáp ứng cùng type constraint.
+Here, the map values share the same `object` type with two declared attributes. Each object can have different `port` and `enabled` values, but the structure of every object must satisfy the same type constraint.
 
-## 5. Tuple: dãy có kiểu riêng theo vị trí
+## 5. Tuple: Sequence with Per-Position Types
 
-`tuple([T1, T2, ...])` mô tả một dãy có số vị trí xác định và kiểu riêng cho từng vị trí. Khác với list, các phần tử của tuple không bắt buộc cùng kiểu.
+`tuple([T1, T2, ...])` describes a sequence with a fixed number of positions and an individual type for each position. Unlike a list, elements of a tuple do not all need to have the same type.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "service_descriptor" {
-  description = "Tên dịch vụ, số cổng và trạng thái bật"
+  description = "Service name, port number, and enabled state"
   type        = tuple([string, number, bool])
   default     = ["catalog-api", 8080, true]
 }
@@ -189,11 +189,11 @@ locals {
 }
 ```
 
-Phần tử thứ nhất phải phù hợp với `string`, phần tử thứ hai với `number`, phần tử thứ ba với `bool`. Tuple có thể chứa các kiểu khác nhau nhưng vị trí và độ dài là một phần của kiểu. Truy cập sai chỉ số hoặc truyền thiếu/thừa phần tử sẽ không đáp ứng type constraint.
+The first element must conform to `string`, the second to `number`, and the third to `bool`. A tuple can hold different types, but position and length are part of the type itself. Accessing an invalid index or passing too few or too many elements will fail the type constraint.
 
-Tuple hữu ích cho cấu trúc cố định, dữ liệu trả về có số vị trí nhỏ hoặc biểu thức cần ghép các giá trị có kiểu khác nhau. Trong giao diện module dùng lâu dài, object thường dễ đọc và ít gây nhầm hơn tuple vì tên thuộc tính thể hiện ý nghĩa của từng giá trị.
+Tuples are useful for fixed structures, return values with a small number of positions, or expressions that combine values of different types. For long-lived module interfaces, objects are usually easier to read and less error-prone than tuples because attribute names express the meaning of each value.
 
-Ví dụ cùng dữ liệu nhưng dùng tuple:
+Example with the same data using a tuple:
 
 ```hcl
 locals {
@@ -204,17 +204,17 @@ locals {
 }
 ```
 
-Biểu thức tuple literal có thể chứa các kiểu khác nhau. Khi cần bảo đảm cấu trúc chính xác cho đầu vào từ người dùng module, hãy khai báo type constraint tường minh thay vì chỉ dựa vào giá trị literal.
+Tuple literal expressions can contain different types. When you need to guarantee an exact structure for inputs from module users, declare an explicit type constraint rather than relying solely on literal values.
 
-## 6. Object: tập thuộc tính có tên
+## 6. Object: Collection of Named Attributes
 
-`object({ ... })` mô tả một cấu trúc có tên thuộc tính và kiểu riêng cho từng thuộc tính. Object phù hợp với cấu hình có nhiều trường liên quan nhưng khác kiểu, ví dụ thông tin một máy ảo hoặc một dịch vụ.
+`object({ ... })` describes a structure with named attributes and an individual type for each attribute. Objects suit configurations with multiple related fields of different types, such as details of a virtual machine or service.
 
-Ví dụ khai báo cấu hình máy ảo:
+Example declaring a virtual machine profile:
 
 ```hcl
 variable "vm_profile" {
-  description = "Thông số máy ảo cho môi trường thực hành"
+  description = "Virtual machine specifications for lab environment"
   type = object({
     name          = string
     instance_type = string
@@ -242,9 +242,9 @@ locals {
 }
 ```
 
-Các thuộc tính được truy cập bằng tên, giúp biểu thức dễ hiểu hơn việc ghi nhớ vị trí trong tuple. Type constraint yêu cầu các thuộc tính đã khai báo có giá trị tương thích với kiểu tương ứng.
+Attributes are accessed by name, making expressions easier to understand than memorizing positions in a tuple. The type constraint requires the declared attributes to have values compatible with their respective types.
 
-Với Terraform hiện đại, có thể dùng `optional(...)` để khai báo thuộc tính object không bắt buộc. Ví dụ:
+In modern Terraform, you can use `optional(...)` to declare non-required object attributes. Example:
 
 ```hcl
 variable "application" {
@@ -256,21 +256,21 @@ variable "application" {
 }
 ```
 
-Khi người gọi không truyền `replicas`, Terraform dùng giá trị mặc định `1`; khi không truyền `allowed_sources`, Terraform dùng set rỗng. Nếu dùng `optional(T)` mà không có giá trị mặc định, thuộc tính bị bỏ qua sẽ nhận `null`. Hãy chọn phiên bản Terraform phù hợp với cú pháp đang dùng và mô tả rõ giá trị mặc định trong tài liệu module.
+When a caller omits `replicas`, Terraform uses the default value `1`; when `allowed_sources` is omitted, Terraform uses an empty set. If you use `optional(T)` without a default value, an omitted attribute receives `null`. Ensure your Terraform version supports the syntax in use and clearly document defaults in your module documentation.
 
-## 7. So sánh cách truy cập và trường hợp sử dụng
+## 7. Comparing Access Patterns and Use Cases
 
-| Nhu cầu | Kiểu nên cân nhắc | Vì sao |
+| Requirement | Type to consider | Why |
 | --- | --- | --- |
-| Giữ thứ tự danh sách subnet hoặc bước triển khai | `list(string)` hoặc `list(T)` | Có chỉ số và bảo toàn thứ tự khai báo. |
-| Lưu các CIDR hoặc tên duy nhất | `set(string)` | Loại bỏ trùng lặp, không phụ thuộc thứ tự. |
-| Tra cứu vùng theo môi trường | `map(string)` | Khóa mô tả tên môi trường, giá trị cùng kiểu string. |
-| Lưu một số trường cố định theo vị trí, khác kiểu | `tuple([...])` | Mỗi vị trí có kiểu riêng và độ dài cố định. |
-| Mô tả một đối tượng có nhiều thuộc tính khác kiểu | `object({...})` | Tên thuộc tính thể hiện ý nghĩa và kiểu được kiểm tra riêng. |
-| Nhiều đối tượng có cùng cấu trúc, tra cứu bằng tên | `map(object({...}))` | Khóa định danh từng đối tượng, object mô tả cấu trúc. |
-| Danh sách nhiều đối tượng có cùng cấu trúc và giữ thứ tự | `list(object({...}))` | Phần tử có cùng schema, thứ tự được bảo toàn. |
+| Preserve order of subnet list or deployment steps | `list(string)` or `list(T)` | Indexed and preserves declared order. |
+| Store unique CIDRs or names | `set(string)` | Eliminates duplicates, order-independent. |
+| Look up region by environment | `map(string)` | Keys identify environment names, values share string type. |
+| Store a fixed number of positional fields of different types | `tuple([...])` | Each position has its own type and fixed length. |
+| Describe an object with multiple attributes of different types | `object({...})` | Attribute names convey meaning and each type is checked individually. |
+| Multiple objects with the same structure, looked up by name | `map(object({...}))` | Keys identify each object, object defines the schema. |
+| Ordered list of multiple objects with the same structure | `list(object({...}))` | Elements share the same schema and order is preserved. |
 
-Ví dụ truy cập theo từng kiểu:
+Access examples for each type:
 
 ```hcl
 locals {
@@ -281,24 +281,24 @@ locals {
 }
 ```
 
-Không áp dụng index cho set; không truy cập thuộc tính object bằng khóa tùy ý không được khai báo; không giả định map có thứ tự theo cách bạn viết trong file. Khi cần thứ tự, hãy dùng list hoặc sắp xếp các khóa trước khi tạo list.
+Do not index into a set; do not access undeclared arbitrary keys on an object; do not assume a map preserves the order written in a file. When ordering is needed, use a list or sort the keys before constructing a list.
 
-## 8. Chuyển đổi kiểu dữ liệu
+## 8. Type Conversion
 
-Terraform có thể tự chuyển đổi một số kiểu tương thích khi gán giá trị vào biến hoặc thuộc tính có type constraint. Ví dụ, một giá trị số được cung cấp dưới dạng chuỗi có thể được chuyển sang number nếu chuỗi biểu diễn hợp lệ. Việc chuyển đổi giúp cấu hình linh hoạt, nhưng cũng có thể che giấu đầu vào không đúng ý định.
+Terraform can automatically convert some compatible types when assigning values to variables or attributes with type constraints. For instance, a numeric value supplied as a string can be converted to `number` if it is a valid numeric representation. Automatic conversion adds flexibility, though it can also mask unintended inputs.
 
-Các hàm chuyển đổi thường dùng:
+Common conversion functions:
 
-| Hàm | Chuyển đổi | Lưu ý |
+| Function | Conversion | Notes |
 | --- | --- | --- |
-| `tolist(value)` | Chuyển thành list | Nếu đầu vào là set, thứ tự không được đảm bảo như thứ tự khai báo ban đầu. |
-| `toset(value)` | Chuyển thành set | Phần tử trùng bị loại bỏ; không còn cam kết thứ tự. |
-| `tomap(value)` | Chuyển thành map | Các giá trị phải có thể quy về cùng kiểu phần tử. |
-| `tostring(value)` | Chuyển thành string | Chỉ dùng khi biểu diễn chuỗi là điều mong muốn. |
-| `tonumber(value)` | Chuyển thành number | Giá trị đầu vào phải biểu diễn được thành số. |
-| `tobool(value)` | Chuyển thành bool | Giá trị phải chuyển được thành true hoặc false. |
+| `tolist(value)` | Converts to list | If the input is a set, original declaration order is not guaranteed. |
+| `toset(value)` | Converts to set | Duplicate elements are removed; order is no longer guaranteed. |
+| `tomap(value)` | Converts to map | Values must be convertible to a single common element type. |
+| `tostring(value)` | Converts to string | Use only when string representation is intended. |
+| `tonumber(value)` | Converts to number | Input value must represent a valid number. |
+| `tobool(value)` | Converts to bool | Value must be convertible to `true` or `false`. |
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -309,15 +309,15 @@ locals {
 }
 ```
 
-`list` và `tuple` có thể chuyển đổi cho nhau nếu các phần tử đáp ứng được một kiểu chung hoặc kiểu đích. `map` và `object` cũng có thể chuyển đổi khi cấu trúc phù hợp. Khi chuyển một map sang object, các thuộc tính không được khai báo trong object đích có thể bị loại bỏ. Vì vậy, không nên dựa vào chuyển đổi ngầm để giữ lại dữ liệu ngoài schema.
+`list` and `tuple` can convert to one another if the elements satisfy a common or target type. `map` and `object` can also convert when their structures are compatible. When converting a map or extra-key object to a stricter target `object`, attributes not declared in the target object may be dropped. Therefore, do not rely on implicit conversions to preserve out-of-schema data.
 
-Khai báo type constraint càng cụ thể càng tốt. Nếu module yêu cầu `set(string)`, hãy chuyển list sang set tại ranh giới đầu vào hoặc khai báo kiểu đầu vào đúng ngay từ đầu. Tránh chuyển đổi liên tục giữa nhiều kiểu vì làm mất thông tin về thứ tự hoặc tính duy nhất.
+Declare type constraints as specifically as possible. If a module expects `set(string)`, convert a list to a set at the input boundary or declare the right input type from the start. Avoid repeatedly converting back and forth between types, as that discards ordering or uniqueness information.
 
-## 9. Lặp qua collection và structural values
+## 9. Iterating Over Collection and Structural Values
 
-`for` expression tạo ra một giá trị mới từ các phần tử của collection hoặc cấu trúc. Dạng dấu ngoặc vuông tạo tuple; dạng dấu ngoặc nhọn tạo object hoặc map tùy cấu trúc kết quả.
+A `for` expression creates a new value from the elements of a collection or structure. Square brackets produce a tuple; curly braces produce an object or map depending on the result structure.
 
-Ví dụ chuyển danh sách tên vùng thành danh sách nhãn:
+Example transforming a list of region names into a list of labels:
 
 ```hcl
 locals {
@@ -327,7 +327,7 @@ locals {
 }
 ```
 
-Ví dụ tạo map từ danh sách dịch vụ:
+Example building a map from a list of services:
 
 ```hcl
 variable "service_names" {
@@ -342,7 +342,7 @@ locals {
 }
 ```
 
-Nếu cần loại phần tử, thêm điều kiện `if`:
+To filter elements, add an `if` clause:
 
 ```hcl
 locals {
@@ -353,9 +353,9 @@ locals {
 }
 ```
 
-`for_each` trong resource hoặc module chấp nhận map hoặc set của string. Nó không nhận list trực tiếp. Nếu đầu vào là list tên duy nhất, có thể chuyển thành set; nếu cần giá trị cấu hình cho mỗi phần tử, dùng map với khóa ổn định:
+`for_each` on a resource or module accepts a map or a set of strings. It does not accept a list directly. If the input is a list of unique names, convert it to a set; if each element needs its own configuration values, use a map with stable keys:
 
-Ví dụ dưới đây dùng `local_file` để tạo một file cấu hình cho mỗi dịch vụ đang bật. Root module cần khai báo provider `hashicorp/local`; `var.services` là `map(object({...}))` đã khai báo ở phần 4:
+The example below uses `local_file` to create a configuration file for each enabled service. The root module needs to declare the `hashicorp/local` provider; `var.services` is the `map(object({...}))` declared in section 4:
 
 ```hcl
 terraform {
@@ -378,30 +378,30 @@ resource "local_file" "service_config" {
 }
 ```
 
-Trong ví dụ, `each.key` là khóa dịch vụ; `each.value` là object cấu hình của dịch vụ đó. Khóa map trở thành một phần địa chỉ resource trong state, vì vậy nên chọn khóa ổn định và có ý nghĩa. Nếu dùng set(string), mỗi phần tử string là một khóa và cũng phải ổn định.
+In this example, `each.key` is the service key, and `each.value` is that service's configuration object. Map keys become part of the resource address in state, so choose stable, meaningful keys. If using `set(string)`, each string element is a key and must also be stable.
 
-## 10. Null, giá trị rỗng và any
+## 10. Null, Empty Values, and any
 
-`null` biểu thị không có giá trị hoặc muốn bỏ qua một đối số tùy chọn. Nó không giống collection rỗng:
+`null` represents the absence of a value or an intent to omit an optional argument. It is not the same as an empty collection:
 
-- `[]` là list hoặc tuple rỗng tùy ngữ cảnh suy luận kiểu.
-- `toset([])` là set rỗng.
-- `{}` là object hoặc map rỗng tùy ngữ cảnh suy luận kiểu.
-- `null` biểu thị không có giá trị.
+- `[]` is an empty list or tuple depending on type inference context.
+- `toset([])` is an empty set.
+- `{}` is an empty object or map depending on type inference context.
+- `null` represents no value.
 
-Trong module, phân biệt rõ `null` và collection rỗng để quyết định có bỏ qua thuộc tính, dùng mặc định hay xử lý không có phần tử. Ví dụ, `length([])` là `0`, còn truy cập thuộc tính của `null` thường gây lỗi nếu không xử lý trước.
+In modules, clearly distinguish `null` from empty collections to decide whether to omit an attribute, apply a default, or handle zero items. For instance, `length([])` is `0`, whereas accessing an attribute on `null` typically causes an error unless handled beforehand.
 
-`any` trong type constraint không phải một kiểu giá trị cụ thể. Nó là placeholder cho biết Terraform có thể chọn kiểu phù hợp dựa trên giá trị truyền vào. Dùng `any` khi module thực sự không cần hiểu cấu trúc của giá trị, chẳng hạn chuyển tiếp một cấu hình opaque tới nơi khác. Nếu module cần truy cập thuộc tính, phần tử hoặc áp dụng phép toán cụ thể, nên khai báo `object`, `map`, `list` hay kiểu phù hợp để Terraform kiểm tra sớm.
+`any` in a type constraint is not a concrete value type. It is a placeholder indicating that Terraform can infer a suitable type based on the passed value. Use `any` when a module genuinely does not need to know the value's structure, such as forwarding an opaque configuration elsewhere. If the module needs to access attributes, elements, or apply specific operations, declare `object`, `map`, `list`, or another concrete type so Terraform can validate early.
 
-## 11. Kiểm tra giá trị bằng Terraform Console
+## 11. Inspecting Values with Terraform Console
 
-`terraform console` cho phép đánh giá biểu thức trong ngữ cảnh cấu hình hiện tại. Sau khi khai báo variable hoặc local, chạy:
+`terraform console` lets you evaluate expressions within the current configuration context. After declaring variables or locals, run:
 
 ```bash
 terraform console
 ```
 
-Thử một số biểu thức:
+Try a few expressions:
 
 ```hcl
 var.regions
@@ -412,25 +412,25 @@ var.vm_profile.name
 length(var.allowed_cidrs)
 ```
 
-Console hữu ích để kiểm tra kết quả của phép chuyển đổi, truy cập thuộc tính và biểu thức `for` trước khi đưa chúng vào resource. Nếu cấu hình có variable bắt buộc chưa được cấp giá trị, hãy truyền biến phù hợp khi chạy console hoặc dùng file biến của môi trường thực hành.
+The console is helpful for testing conversion results, attribute lookups, and `for` expressions before placing them in resources. If the configuration has required variables without values, pass the appropriate variables when launching the console or use your lab environment's variable file.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Variable yêu cầu `list(string)` nhưng nhận giá trị không chuyển được sang string | Phần tử không tương thích với kiểu phần tử yêu cầu | Kiểm tra từng phần tử và chuẩn hóa kiểu ở nơi nhập dữ liệu. |
-| Set có ít phần tử hơn list ban đầu | Các giá trị trùng đã bị loại bỏ khi chuyển sang set | Đây là hành vi dự kiến; dùng list nếu cần giữ bản sao trùng. |
-| Không thể truy cập set bằng `[0]` | Set không hỗ trợ truy cập theo chỉ số | Dùng `for`, `contains` hoặc chuyển sang list nếu thực sự cần thứ tự. |
-| Lỗi khi truy cập tuple | Chỉ số vượt độ dài hoặc giá trị đầu vào không đúng cấu trúc | Kiểm tra số phần tử và kiểu từng vị trí. |
-| Thiếu thuộc tính object hoặc sai kiểu thuộc tính | Giá trị đầu vào không đáp ứng schema | Bổ sung thuộc tính, sửa kiểu hoặc khai báo `optional(...)` khi phù hợp. |
-| `for_each` báo không chấp nhận list | `for_each` cần map hoặc set(string) | Chuyển list tên duy nhất sang `toset(...)` hoặc xây map có khóa ổn định. |
-| Kết quả chuyển đổi set sang list đổi vị trí | Set không có thứ tự được bảo đảm | Không dùng index làm định danh; nếu cần thứ tự, khai báo list hoặc sắp xếp rõ ràng. |
+| Variable expects `list(string)` but received a value not convertible to string | Element is incompatible with the required element type | Inspect each element and normalize types at the data source. |
+| Set has fewer elements than the original list | Duplicate values were removed when converting to a set | This is expected behavior; use a list if duplicates must be kept. |
+| Cannot access a set with `[0]` | Sets do not support index-based access | Use `for`, `contains`, or convert to a list if order is truly needed. |
+| Error accessing a tuple | Index exceeds length or input does not match expected structure | Verify element count and the type at each position. |
+| Missing object attribute or wrong attribute type | Input value does not satisfy the schema | Add the attribute, fix the type, or declare `optional(...)` where appropriate. |
+| `for_each` reports it cannot accept a list | `for_each` requires a map or `set(string)` | Convert a list of unique names with `toset(...)` or build a map with stable keys. |
+| Converting a set to a list changes item order | Sets have no guaranteed order | Do not use index as an identifier; if order matters, declare a list or sort explicitly. |
 
-Khi gặp lỗi, đọc thông báo Terraform để xác định giá trị nào không đáp ứng type constraint. `terraform validate` kiểm tra tính hợp lệ của cấu hình, còn `terraform plan` giúp kiểm tra biểu thức trong ngữ cảnh giá trị đầu vào và provider. Không giải quyết lỗi bằng cách đổi mọi biến sang `any`; điều đó làm giảm khả năng phát hiện dữ liệu sai.
+When errors occur, read the Terraform message to see which value fails the type constraint. `terraform validate` checks configuration validity, while `terraform plan` evaluates expressions in the context of input values and providers. Do not work around errors by changing every variable to `any`; that weakens early detection of invalid data.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-Tạo một root module nhỏ để mô tả cấu hình dịch vụ. Khai báo các biến sau:
+Create a small root module to describe a service configuration. Declare the following variables:
 
 ```hcl
 variable "service_names" {
@@ -470,25 +470,25 @@ variable "health_check" {
 }
 ```
 
-Thực hiện các yêu cầu:
+Complete these tasks:
 
-1. Dùng `terraform console` để hiển thị `var.service_names` và `toset(var.service_names)`, giải thích vì sao số phần tử thay đổi.
-2. Truy cập port của `api` bằng `var.ports_by_service["api"]`.
-3. Truy cập tên và số replica từ `var.service_profile` bằng cú pháp thuộc tính.
-4. Truy cập đường dẫn health check từ `var.health_check[0]` và thời gian timeout từ `[1]`.
-5. Tạo một local map bằng `for` expression để ánh xạ mỗi service name thành `true`.
-6. Thử thay đổi một giá trị đầu vào thành kiểu không phù hợp và quan sát lỗi type constraint.
-7. Giải thích khi nào nên chọn list, set, map, tuple hoặc object cho dữ liệu trên.
+1. Use `terraform console` to display `var.service_names` and `toset(var.service_names)`, and explain why the element count changes.
+2. Access the port for `api` using `var.ports_by_service["api"]`.
+3. Access the name and replica count from `var.service_profile` using attribute syntax.
+4. Access the health check path via `var.health_check[0]` and the timeout via `[1]`.
+5. Create a local map using a `for` expression to map each service name to `true`.
+6. Try changing an input value to an incompatible type and observe the type constraint error.
+7. Explain when to choose `list`, `set`, `map`, `tuple`, or `object` for the data above.
 
-Sau thực hành, chạy `terraform fmt -check` và `terraform validate`. Ghi lại các biểu thức đã thử cùng kết quả mong đợi; không cần tạo tài nguyên cloud cho bài tập về kiểu dữ liệu.
+After completing the exercise, run `terraform fmt -check` and `terraform validate`. Record the tested expressions along with their expected outputs; no cloud resources need to be created for this data-type exercise.
 
-## Tự kiểm tra
+## Self-Check
 
-- Điểm khác nhau quan trọng nhất giữa list và set là gì?
-- Vì sao map phù hợp với dữ liệu tra cứu theo tên, còn object phù hợp với cấu trúc có schema cố định?
-- Tuple khác list ở cách xác định kiểu của từng phần tử như thế nào?
-- Khi nào nên dùng `map(object({...}))`?
-- Điều gì xảy ra với phần tử trùng khi chuyển list sang set?
-- Vì sao không nên dựa vào thứ tự của set?
-- `any` có phải là kiểu dữ liệu cụ thể giống string hoặc number không?
-- Vì sao `for_each` không nhận list trực tiếp và cần khóa ổn định?
+- What is the most important difference between `list` and `set`?
+- Why is `map` suitable for name-based lookup data, while `object` is suitable for structures with a fixed schema?
+- How does `tuple` differ from `list` in how element types are specified?
+- When should you use `map(object({...}))`?
+- What happens to duplicate elements when converting a list to a set?
+- Why should you not rely on the ordering of a set?
+- Is `any` a concrete data type like `string` or `number`?
+- Why does `for_each` not accept a list directly and instead require stable keys?

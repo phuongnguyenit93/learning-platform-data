@@ -1,32 +1,32 @@
-# Thực hành truy vấn trạng thái đơn hàng bằng request-response
+# Practice: Querying Order Status with Request-Response
 
-Trong hệ thống bán hàng, client thường cần hỏi server trạng thái hiện tại của một đơn hàng: đơn đã được tiếp nhận, thanh toán, giao cho đơn vị vận chuyển hay đã giao thành công. Đây là một truy vấn có đầu vào đơn và kết quả đơn, vì vậy kiểu tương tác RSocket `request-response` là lựa chọn phù hợp.
+In an e-commerce system, a client often needs to ask the server for the current status of an order: whether the order has been accepted, paid, handed over to a carrier, or delivered successfully. This is a query with a single input and a single result, so the RSocket `request-response` interaction model is an appropriate choice.
 
-Trong bài thực hành này, ta xây dựng một RSocket server bằng Spring Boot với route `orders.status`, sau đó viết client Java gửi mã đơn hàng và nhận đúng một phản hồi. Bài tập tập trung vào luồng dữ liệu từ client tới handler và quay lại, cách biểu diễn kết quả nghiệp vụ, xử lý lỗi và kiểm thử publisher reactive.
+In this hands-on lesson, we build an RSocket server with Spring Boot exposing the `orders.status` route, then write a Java client that sends an order ID and receives exactly one response. The exercise focuses on the data flow from client to handler and back, how to represent business outcomes, error handling, and testing reactive publishers.
 
-## 1. Mục tiêu và hợp đồng tương tác
+## 1. Objectives and interaction contract
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Chọn `request-response` cho thao tác truy vấn có một request và tối đa một response.
-- Khai báo route RSocket bằng `@MessageMapping` trong Spring.
-- Gửi payload từ client bằng `RSocketRequester`.
-- Nhận kết quả dưới dạng `Mono` và xử lý kết quả bất đồng bộ.
-- Phân biệt trạng thái đơn hàng không tồn tại với lỗi giao tiếp hoặc lỗi xử lý.
-- Kiểm thử kết quả bằng Reactor Test.
+- Choose `request-response` for a query operation with one request and at most one response.
+- Declare an RSocket route using `@MessageMapping` in Spring.
+- Send payloads from a client using `RSocketRequester`.
+- Receive results as a `Mono` and handle results asynchronously.
+- Distinguish a non-existent order status from communication errors or processing errors.
+- Test results using Reactor Test.
 
-Hợp đồng của ví dụ:
+Contract for the example:
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
 | Route | `orders.status` |
-| Request | `OrderStatusRequest` gồm `orderId` |
-| Response | `OrderStatusResponse` gồm `orderId`, `status`, `updatedAt`, `message` |
-| Kiểu tương tác | Request-response |
+| Request | `OrderStatusRequest` containing `orderId` |
+| Response | `OrderStatusResponse` containing `orderId`, `status`, `updatedAt`, `message` |
+| Interaction model | Request-response |
 | Transport | TCP |
-| Số response | Tối đa một response cho mỗi request |
+| Response count | At most one response per request |
 
-Ví dụ request:
+Request example:
 
 ```json
 {
@@ -34,22 +34,22 @@ Ví dụ request:
 }
 ```
 
-Ví dụ response:
+Response example:
 
 ```json
 {
   "orderId": "ORD-1002",
   "status": "SHIPPED",
   "updatedAt": "2026-11-22T08:30:00Z",
-  "message": "Đơn hàng đã được bàn giao cho đơn vị vận chuyển"
+  "message": "Order has been handed over to the shipping carrier"
 }
 ```
 
-`status` là trạng thái nghiệp vụ do ứng dụng quy định. Có thể dùng các giá trị `CREATED`, `PAID`, `PACKING`, `SHIPPED`, `DELIVERED`, `CANCELLED` và `NOT_FOUND`. Các giá trị này không phải mã lỗi chuẩn của giao thức RSocket.
+`status` is an application-defined business status. Values such as `CREATED`, `PAID`, `PACKING`, `SHIPPED`, `DELIVERED`, `CANCELLED`, and `NOT_FOUND` can be used. These values are not standard RSocket protocol error codes.
 
-## 2. Request-response hoạt động như thế nào?
+## 2. How does request-response work?
 
-Client gửi frame `REQUEST_RESPONSE` trên một stream RSocket. Server xử lý request và trả về tối đa một frame `PAYLOAD` response; response đánh dấu hoàn tất bằng cờ `COMPLETE`. Nếu xử lý thất bại, stream kết thúc bằng frame `ERROR`.
+The client sends a `REQUEST_RESPONSE` frame on an RSocket stream. The server processes the request and returns at most one `PAYLOAD` response frame; the response marks completion with the `COMPLETE` flag. If processing fails, the stream ends with an `ERROR` frame.
 
 ```mermaid
 sequenceDiagram
@@ -57,20 +57,20 @@ sequenceDiagram
     participant S as RSocket Server
     participant O as OrderStatusService
     C->>S: REQUEST_RESPONSE orders.status
-    Note over C,S: Payload chứa orderId
+    Note over C,S: Payload contains orderId
     S->>O: findStatus(orderId)
     O-->>S: OrderStatusResponse
     S-->>C: PAYLOAD response
-    Note over C,S: Stream kết thúc sau một response
+    Note over C,S: Stream ends after one response
 ```
 
-Trong Spring, client thường thấy kết quả dưới dạng `Mono<OrderStatusResponse>`. `Mono` biểu diễn tối đa một phần tử hoặc một lỗi. Nó không phải một danh sách và cũng không phải luồng cập nhật liên tục.
+In Spring, the client usually sees the result as `Mono<OrderStatusResponse>`. `Mono` represents at most one element or an error. It is neither a list nor a continuous stream of updates.
 
-Nếu yêu cầu nghiệp vụ cần nhận nhiều lần thay đổi trạng thái của đơn hàng theo thời gian, `request-stream` sẽ phù hợp hơn. Bài này chỉ hỏi trạng thái tại thời điểm truy vấn nên dùng request-response.
+If the business requirement needs to receive multiple order status changes over time, `request-stream` would be more suitable. This lesson only queries the status at query time, so request-response is used.
 
-## 3. Chuẩn bị dự án Spring Boot
+## 3. Preparing the Spring Boot project
 
-Tạo một ứng dụng Spring Boot có dependency RSocket. Với Gradle và Spring Boot dependency management đã được cấu hình, dependency chính có thể khai báo như sau:
+Create a Spring Boot application with the RSocket dependency. With Gradle and Spring Boot dependency management configured, the primary dependencies can be declared as follows:
 
 ```groovy
 dependencies {
@@ -80,20 +80,20 @@ dependencies {
 }
 ```
 
-Starter cung cấp tích hợp RSocket cho Spring Boot. Ứng dụng dùng Jackson hoặc message codec tương ứng để chuyển DTO Java thành payload và ngược lại. Hãy bảo đảm client và server thống nhất định dạng dữ liệu, thông thường là JSON trong ví dụ này.
+The starter provides RSocket integration for Spring Boot. The application uses Jackson or the corresponding message codec to convert Java DTOs into payloads and vice versa. Ensure the client and server agree on the data format, typically JSON in this example.
 
-Cấu hình server trong `src/main/resources/application.properties`:
+Configure the server in `src/main/resources/application.properties`:
 
 ```properties
 spring.rsocket.server.transport=tcp
 spring.rsocket.server.port=7000
 ```
 
-Server sẽ lắng nghe kết nối RSocket qua TCP trên cổng `7000`. Nếu cổng đã được ứng dụng khác sử dụng, hãy chọn một cổng khác và cập nhật địa chỉ client tương ứng.
+The server will listen for RSocket connections over TCP on port `7000`. If the port is already used by another application, choose a different port and update the client address accordingly.
 
-## 4. Khai báo request và response DTO
+## 4. Declaring request and response DTOs
 
-Tạo hai kiểu dữ liệu để mô tả hợp đồng. Đặt mỗi `public record` trong một file Java riêng (`OrderStatusRequest.java` và `OrderStatusResponse.java`). Dùng Java record giúp DTO ngắn gọn và bất biến:
+Create two data types to describe the contract. Place each `public record` in its own Java file (`OrderStatusRequest.java` and `OrderStatusResponse.java`). Using Java records keeps DTOs concise and immutable:
 
 ```java
 import java.time.Instant;
@@ -110,13 +110,13 @@ public record OrderStatusResponse(
 }
 ```
 
-`OrderStatusRequest` chỉ mang thông tin cần thiết để tra cứu. `OrderStatusResponse` trả về mã đơn, trạng thái hiện tại, thời điểm cập nhật và thông điệp hiển thị. Trong ứng dụng lớn, nên đưa các DTO vào package contract riêng để client và server có thể chia sẻ hoặc quản lý phiên bản hợp đồng rõ ràng.
+`OrderStatusRequest` carries only the information needed for the lookup. `OrderStatusResponse` returns the order ID, current status, update timestamp, and display message. In a larger application, place DTOs in a separate contract package so client and server can share or version the contract clearly.
 
-Không nên trả toàn bộ entity đơn hàng nếu client chỉ cần trạng thái. Response tối giản giảm lượng dữ liệu truyền, tránh vô tình lộ các trường nội bộ và giúp hợp đồng API ổn định hơn khi mô hình lưu trữ thay đổi.
+Avoid returning the entire order entity when the client only needs the status. A minimal response reduces transmitted data, prevents accidentally exposing internal fields, and keeps the API contract more stable when the storage model evolves.
 
-## 5. Xây dựng service tra cứu trạng thái
+## 5. Building the status lookup service
 
-Để tập trung vào RSocket, ta dùng dữ liệu mẫu trong bộ nhớ. Trong hệ thống thật, service có thể truy vấn database hoặc gọi một dịch vụ đơn hàng khác theo API reactive.
+To stay focused on RSocket, we use in-memory sample data. In a real system, the service can query a database or call another order service via a reactive API.
 
 ```java
 import java.time.Instant;
@@ -131,19 +131,19 @@ public class OrderStatusService {
         "ORD-1001", new OrderStatusResponse(
             "ORD-1001", "PAID",
             Instant.parse("2026-11-22T08:00:00Z"),
-            "Đơn hàng đã được thanh toán"
+            "Order has been paid"
         ),
         "ORD-1002", new OrderStatusResponse(
             "ORD-1002", "SHIPPED",
             Instant.parse("2026-11-22T08:30:00Z"),
-            "Đơn hàng đã được bàn giao cho đơn vị vận chuyển"
+            "Order has been handed over to the shipping carrier"
         )
     );
 
     public Mono<OrderStatusResponse> findStatus(String orderId) {
         if (orderId == null || orderId.isBlank()) {
             return Mono.error(
-                new IllegalArgumentException("orderId không được để trống")
+                new IllegalArgumentException("orderId must not be blank")
             );
         }
 
@@ -156,17 +156,17 @@ public class OrderStatusService {
             orderId,
             "NOT_FOUND",
             null,
-            "Không tìm thấy đơn hàng"
+            "Order not found"
         ));
     }
 }
 ```
 
-Ví dụ trả `NOT_FOUND` như một response nghiệp vụ để client có thể hiển thị kết quả truy vấn bình thường. Ngược lại, `orderId` trống là request không hợp lệ nên service phát lỗi. Trong hệ thống thật, cần thống nhất quy ước lỗi với client: trường hợp nào là kết quả nghiệp vụ, trường hợp nào kết thúc stream bằng lỗi RSocket.
+The example returns `NOT_FOUND` as a business response so the client can display the query result normally. Conversely, a blank `orderId` is an invalid request, so the service emits an error. In a real system, agree on the error convention with the client: which cases are business outcomes and which terminate the stream with an RSocket error.
 
-## 6. Tạo RSocket endpoint bằng @MessageMapping
+## 6. Creating an RSocket endpoint with @MessageMapping
 
-Tạo controller để nhận request trên route `orders.status`:
+Create a controller to receive requests on the `orders.status` route:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -191,13 +191,13 @@ public class OrderStatusController {
 }
 ```
 
-Spring đọc route từ metadata RSocket, chuyển data payload thành `OrderStatusRequest`, sau đó gọi phương thức handler. Giá trị `Mono<OrderStatusResponse>` được Spring chuyển thành response cho tương tác request-response.
+Spring reads the route from the RSocket metadata, converts the data payload into `OrderStatusRequest`, and invokes the handler method. The `Mono<OrderStatusResponse>` value is converted by Spring into the response for the request-response interaction.
 
-Tên route là hợp đồng giữa client và server. Nếu client gửi `order.status` trong khi server đăng ký `orders.status`, kết nối vẫn có thể được thiết lập nhưng request không tìm thấy handler phù hợp. Hãy quản lý route như một phần của API contract và tránh viết chuỗi route rải rác trong nhiều nơi.
+The route name is a contract between client and server. If the client sends `order.status` while the server registers `orders.status`, the connection can still be established, but the request will not find a matching handler. Manage routes as part of the API contract and avoid scattering route strings in multiple places.
 
-## 7. Viết client bằng RSocketRequester
+## 7. Writing a client with RSocketRequester
 
-Client tạo kết nối tới server, gửi request lên route và yêu cầu giải mã response thành `OrderStatusResponse`:
+The client creates a connection to the server, sends the request to the route, and requests decoding the response into `OrderStatusResponse`:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -221,11 +221,11 @@ public class OrderStatusClient {
 }
 ```
 
-Constructor dùng `.block()` để ví dụ đơn giản hóa việc tạo client đồng bộ. Trong ứng dụng reactive, nên tạo kết nối dưới dạng `Mono<RSocketRequester>` rồi ghép với pipeline nghiệp vụ, hoặc khởi tạo và quản lý requester ở lifecycle phù hợp. Không gọi `block()` trên event-loop thread.
+The constructor uses `.block()` so the example keeps synchronous client creation simple. In a reactive application, create the connection as a `Mono<RSocketRequester>` and compose it into the business pipeline, or initialize and manage the requester at an appropriate lifecycle point. Do not call `block()` on an event-loop thread.
 
-Phương thức `findStatus` trả về `Mono`, do đó chưa chặn thread và chỉ thực thi khi publisher được subscribe. Có thể sử dụng kết quả trong một service khác bằng cách ghép `flatMap`, `map` hoặc các toán tử Reactor thay vì chặn để lấy giá trị ngay lập tức.
+The `findStatus` method returns a `Mono`, so it does not block a thread and executes only when the publisher is subscribed to. You can use the result in another service by composing `flatMap`, `map`, or other Reactor operators instead of blocking to get the value immediately.
 
-Ví dụ chạy client độc lập trong một tác vụ dòng lệnh:
+Example of running the client standalone in a command-line task:
 
 ```java
 OrderStatusClient client = new OrderStatusClient("localhost", 7000);
@@ -235,38 +235,38 @@ client.findStatus("ORD-1002")
     .block();
 ```
 
-Đây là cách gọi thuận tiện để minh họa và thử nghiệm thủ công. Ứng dụng chạy lâu dài cần quản lý vòng đời kết nối và đóng tài nguyên RSocket khi dừng. Không tạo một kết nối mới cho mỗi lần truy vấn nếu có thể tái sử dụng một requester đang hoạt động.
+This is a convenient way to demonstrate and test manually. A long-running application must manage connection lifecycles and close RSocket resources upon shutdown. Do not create a new connection for each query when an active requester can be reused.
 
-## 8. Chạy thử luồng request-response
+## 8. Trying out the request-response flow
 
-Khởi chạy Spring Boot server trước. Khi server đã lắng nghe trên TCP port `7000`, chạy client và truy vấn `ORD-1002`.
+Start the Spring Boot server first. Once the server is listening on TCP port `7000`, run the client and query `ORD-1002`.
 
-Luồng xử lý diễn ra như sau:
+The processing flow runs as follows:
 
-1. Client kết nối TCP và hoàn tất setup RSocket.
-2. Client gửi request lên route `orders.status` với payload chứa `orderId = ORD-1002`.
-3. Spring ánh xạ route tới `OrderStatusController.getStatus`.
-4. Controller gọi `OrderStatusService.findStatus`.
-5. Service trả về một `OrderStatusResponse` trong `Mono`.
-6. Spring mã hóa response thành payload RSocket và gửi về client.
-7. Client giải mã payload thành `OrderStatusResponse`; stream kết thúc sau response đó.
+1. The client connects via TCP and completes RSocket setup.
+2. The client sends a request to route `orders.status` with a payload containing `orderId = ORD-1002`.
+3. Spring maps the route to `OrderStatusController.getStatus`.
+4. The controller calls `OrderStatusService.findStatus`.
+5. The service returns an `OrderStatusResponse` inside a `Mono`.
+6. Spring encodes the response into an RSocket payload and sends it back to the client.
+7. The client decodes the payload into `OrderStatusResponse`; the stream ends after that response.
 
-Kết quả mong đợi có trạng thái `SHIPPED`:
+Expected output has status `SHIPPED`:
 
 ```text
 OrderStatusResponse[
   orderId=ORD-1002,
   status=SHIPPED,
   updatedAt=2026-11-22T08:30:00Z,
-  message=Đơn hàng đã được bàn giao cho đơn vị vận chuyển
+  message=Order has been handed over to the shipping carrier
 ]
 ```
 
-Thử truy vấn `ORD-1001` để nhận trạng thái `PAID`. Thử truy vấn `ORD-9999` để nhận `NOT_FOUND`. Ba kết quả này chứng minh client và server thống nhất route, payload và response schema.
+Try querying `ORD-1001` to receive status `PAID`. Try querying `ORD-9999` to receive `NOT_FOUND`. These three outcomes demonstrate that client and server agree on the route, payload, and response schema.
 
-## 9. Kiểm thử publisher bằng StepVerifier
+## 9. Testing the publisher with StepVerifier
 
-Có thể kiểm tra publisher client mà không cần gọi `.block()` bằng Reactor Test. Khi server đang chạy, kiểm thử tương tác thật qua RSocket như sau:
+You can test the client publisher without calling `.block()` using Reactor Test. With the server running, test the real interaction over RSocket as follows:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -295,19 +295,19 @@ class OrderStatusClientIntegrationTest {
 }
 ```
 
-Đây là integration test yêu cầu server mẫu đang chạy ở `localhost:7000`. Trong bộ kiểm thử tự động của dự án, nên khởi tạo server cho test bằng cấu hình test phù hợp và quản lý việc đóng requester sau khi kiểm thử để tránh rò rỉ kết nối.
+This is an integration test requiring the sample server to be running at `localhost:7000`. In a project's automated test suite, start the server for tests using an appropriate test configuration and manage closing the requester after the test to avoid leaking connections.
 
-Ngoài trường hợp thành công, nên kiểm thử thêm:
+Beyond the happy path, also test:
 
-- Mã đơn không tồn tại trả về `NOT_FOUND` theo hợp đồng nghiệp vụ.
-- `orderId` rỗng làm publisher phát lỗi validation.
-- Server không hoạt động khiến thao tác connect hoặc request phát lỗi transport.
-- Client gửi sai route khiến tương tác không được ánh xạ tới handler.
-- Payload không tương thích codec khiến quá trình giải mã thất bại.
+- A non-existent order ID returns `NOT_FOUND` per the business contract.
+- A blank `orderId` causes the publisher to emit a validation error.
+- An inactive server causes connect or request operations to emit a transport error.
+- A wrong route sent by the client prevents the interaction from mapping to a handler.
+- A codec-incompatible payload causes decoding to fail.
 
-## 10. Xử lý timeout và lỗi ở client
+## 10. Handling timeouts and errors on the client
 
-Một truy vấn trạng thái thường cần thời hạn phản hồi rõ ràng. Có thể áp dụng `timeout` cho publisher và ghi log lỗi:
+A status query usually needs a clear response time limit. You can apply `timeout` to the publisher and log errors:
 
 ```java
 import java.time.Duration;
@@ -317,39 +317,39 @@ Mono<OrderStatusResponse> result = requester.route("orders.status")
     .retrieveMono(OrderStatusResponse.class)
     .timeout(Duration.ofSeconds(3))
     .doOnError(error -> log.warn(
-        "Không thể truy vấn trạng thái đơn hàng", error
+        "Unable to query order status", error
     ));
 ```
 
-Timeout ở client kết thúc việc chờ của publisher theo thời hạn đã đặt. Tùy thời điểm và trạng thái stream, việc hủy tương tác có thể được gửi tới peer. Timeout không chứng minh server chưa xử lý request; server có thể đã hoàn thành nhưng phản hồi đến muộn. Với truy vấn đọc trạng thái, có thể cân nhắc retry có giới hạn nếu phù hợp tải hệ thống. Không retry vô hạn vì điều đó có thể làm tăng tải khi server đang quá tải.
+Client-side timeout terminates the publisher's wait at the configured duration. Depending on timing and stream state, interaction cancellation may be sent to the peer. A timeout does not prove the server failed to process the request; the server may have completed, with the reply arriving late. For read-only status queries, bounded retries can be considered if appropriate for system load. Do not retry infinitely, as that can amplify load when the server is overloaded.
 
-Nên phân biệt các nhóm kết quả:
+Distinguish between result categories:
 
-| Tình huống | Biểu hiện phía client | Hướng xử lý |
+| Scenario | Client-side manifestation | Handling approach |
 |---|---|---|
-| Tìm thấy đơn | `Mono` phát một response | Hiển thị trạng thái |
-| Không tìm thấy đơn | Response có `status = NOT_FOUND` | Thông báo không tồn tại |
-| Request không hợp lệ | `Mono` phát lỗi | Kiểm tra dữ liệu đầu vào |
-| Server hoặc transport lỗi | `Mono` phát lỗi kết nối/giao thức | Ghi log, kiểm tra kết nối và áp dụng retry có giới hạn nếu phù hợp |
-| Hết thời gian chờ | `TimeoutException` ở phía client | Hiển thị trạng thái chưa lấy được; không suy đoán đơn hàng thất bại |
+| Order found | `Mono` emits one response | Display status |
+| Order not found | Response has `status = NOT_FOUND` | Report non-existence |
+| Invalid request | `Mono` emits an error | Validate input data |
+| Server or transport error | `Mono` emits connection/protocol error | Log, check connection, and apply bounded retry if appropriate |
+| Wait timeout expired | `TimeoutException` on client side | Display that status could not be retrieved; do not assume order failed |
 
-Đừng biến mọi lỗi thành `NOT_FOUND`. Lỗi kết nối, timeout hoặc lỗi server không nói lên rằng đơn hàng không tồn tại. Nếu gộp chúng thành cùng một response, client sẽ hiển thị sai trạng thái nghiệp vụ.
+Do not turn all errors into `NOT_FOUND`. Connection errors, timeouts, or server errors do not mean the order does not exist. Collapsing them into the same response causes the client to display the wrong business state.
 
-## 11. Các lưu ý khi đưa vào ứng dụng thật
+## 11. Notes for production applications
 
-Ví dụ dùng map trong bộ nhớ chỉ nhằm minh họa. Khi chuyển sang hệ thống thực, cần chú ý một số điểm:
+The in-memory map example is solely for illustration. When moving to a real system, pay attention to several points:
 
-- **Nguồn dữ liệu:** dùng repository hoặc service nghiệp vụ để truy vấn trạng thái hiện tại; tránh truy vấn đồng bộ chặn event loop.
-- **Hợp đồng DTO:** quản lý phiên bản request/response và định dạng JSON hoặc codec khác giữa client, server.
-- **Bảo mật:** xác thực client, kiểm tra quyền xem đơn hàng theo người dùng/tenant và bảo vệ transport bằng TLS.
-- **Quan sát:** ghi route, correlation ID, thời gian xử lý, kết quả và loại lỗi; không ghi token hoặc payload nhạy cảm.
-- **Kết nối:** tái sử dụng requester, đặt timeout hợp lý và quản lý đóng kết nối theo lifecycle ứng dụng.
-- **Mở rộng:** nếu cần nhận cập nhật liên tục, bổ sung route stream riêng thay vì biến request-response thành polling không giới hạn.
+- **Data source:** use a repository or business service to query current status; avoid synchronous queries that block the event loop.
+- **DTO contract:** manage request/response versioning and JSON or other codec formats between client and server.
+- **Security:** authenticate clients, verify permission to view orders per user/tenant, and protect transport with TLS.
+- **Observability:** log route, correlation ID, processing duration, outcome, and error type; do not log tokens or sensitive payloads.
+- **Connections:** reuse the requester, set reasonable timeouts, and manage closing connections according to the application lifecycle.
+- **Scaling:** if continuous updates are needed, add a dedicated stream route instead of turning request-response into unbounded polling.
 
-Một request-response trả về trạng thái tại thời điểm server xử lý request. Nó không bảo đảm client sẽ tự nhận các thay đổi xảy ra sau thời điểm đó. Nếu giao diện cần luôn hiển thị trạng thái mới nhất, có thể kết hợp truy vấn ban đầu bằng request-response với subscription request-stream để nhận các thay đổi tiếp theo.
+A request-response returns the status at the moment the server processes the request. It does not guarantee the client will automatically receive changes occurring after that point. If a UI needs to always display the latest status, you can combine an initial request-response query with a request-stream subscription to receive subsequent changes.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Truy vấn trạng thái đơn hàng là ví dụ điển hình cho `request-response`: client gửi một request chứa mã đơn hàng, server xử lý và trả tối đa một response. Trong Spring, `@MessageMapping("orders.status")` ánh xạ route tới handler; `RSocketRequester` gửi request và nhận kết quả dưới dạng `Mono<OrderStatusResponse>`.
+Querying order status is a classic example of `request-response`: the client sends one request containing an order ID, and the server processes it and returns at most one response. In Spring, `@MessageMapping("orders.status")` maps the route to the handler; `RSocketRequester` sends the request and receives the result as a `Mono<OrderStatusResponse>`.
 
-Khi thiết kế hợp đồng, hãy phân biệt kết quả nghiệp vụ như `NOT_FOUND` với lỗi giao tiếp hoặc lỗi xử lý. Kiểm thử cả trường hợp thành công, dữ liệu không hợp lệ, route sai và timeout sẽ giúp xác nhận luồng realtime hoạt động đúng từ transport, setup, route đến payload và response.
+When designing the contract, distinguish business outcomes like `NOT_FOUND` from communication or processing errors. Testing success cases, invalid data, wrong routes, and timeouts helps verify that the realtime flow works properly across transport, setup, route, payload, and response.

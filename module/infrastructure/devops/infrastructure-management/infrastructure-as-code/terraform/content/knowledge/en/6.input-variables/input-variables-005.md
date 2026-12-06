@@ -1,12 +1,12 @@
-# Thiết kế biến object và map cho cấu hình nhiều tài nguyên
+# Designing Object and Map Variables for Multi-Resource Configurations
 
-Khi một dự án Terraform quản lý nhiều tài nguyên có cấu trúc tương tự, việc tạo một biến riêng cho từng tài nguyên khiến cấu hình dài, khó mở rộng và dễ thiếu nhất quán. Biến kiểu **object** và **map** cho phép gom các giá trị liên quan thành một cấu trúc có thể kiểm tra kiểu, truyền vào module và duyệt bằng **for_each**.
+When a Terraform project manages multiple resources with similar structures, creating a separate variable for each resource makes the configuration long, hard to scale, and prone to inconsistency. **object** and **map** variables allow grouping related values into a structure that can be type-checked, passed into modules, and iterated with **for_each**.
 
-Bài học này tập trung vào cách chọn giữa object và map, thiết kế các kiểu lồng nhau như **map(object(...))**, khai báo thuộc tính tùy chọn, kiểm tra dữ liệu đầu vào và dùng các cấu trúc đó để quản lý nhiều tài nguyên. Ví dụ xuyên suốt sử dụng một object triển khai chứa thông tin môi trường và một map các dịch vụ cần tạo.
+This lesson focuses on choosing between object and map, designing nested types such as **map(object(...))**, declaring optional attributes, validating input data, and using those structures to manage multiple resources. The running example uses a deployment object containing environment details and a map of services to create.
 
-## 1. Vì sao cần object và map?
+## 1. Why Are object and map Needed?
 
-Giả sử một hệ thống cần tạo nhiều máy ảo. Mỗi máy có tên, loại instance, subnet và một số tag riêng. Nếu khai báo biến riêng cho từng máy, cấu hình sẽ nhanh chóng phình to:
+Suppose a system needs to create multiple virtual machines. Each machine has a name, instance type, subnet, and some individual tags. Declaring separate variables for each machine causes the configuration to grow rapidly:
 
 ~~~hcl
 variable "api_instance_type" {
@@ -26,9 +26,9 @@ variable "worker_subnet_id" {
 }
 ~~~
 
-Cách này buộc người viết phải thêm nhiều biến mỗi khi có tài nguyên mới. Các giá trị cùng mô tả một đối tượng cũng bị tách rời, khiến việc truyền dữ liệu vào module và lặp resource trở nên phức tạp.
+This approach forces authors to add multiple variables whenever a new resource is added. Values describing the same entity are also split apart, complicating passing data into modules and iterating over resources.
 
-Thay vào đó, có thể gom các thuộc tính của một máy vào object, rồi dùng map để lưu nhiều máy theo tên:
+Instead, you can group the attributes of one machine into an object, then use a map to store multiple machines by name:
 
 ~~~hcl
 variable "instances" {
@@ -39,7 +39,7 @@ variable "instances" {
 }
 ~~~
 
-Một giá trị đầu vào có thể chứa nhiều instance:
+A single input value can contain multiple instances:
 
 ~~~hcl
 instances = {
@@ -55,33 +55,33 @@ instances = {
 }
 ~~~
 
-Map cung cấp khóa để định danh từng instance; object cung cấp cấu trúc thuộc tính thống nhất cho mỗi phần tử. Terraform có thể duyệt map để tạo một resource cho mỗi khóa.
+The map provides keys to identify each instance; the object provides a uniform attribute structure for each element. Terraform can iterate over the map to create one resource per key.
 
-## 2. Phân biệt map và object
+## 2. Distinguishing map and object
 
-Map và object đều lưu dữ liệu theo cặp khóa – giá trị, nhưng chúng phục vụ hai mục đích khác nhau.
+Both map and object store data in key–value pairs, but they serve two different purposes.
 
-| Tiêu chí | map | object |
+| Criterion | map | object |
 |---|---|---|
-| Khóa | Các khóa chuỗi có thể thay đổi theo dữ liệu đầu vào | Tên thuộc tính được xác định trong kiểu |
-| Cấu trúc | Mọi giá trị trong map phải có cùng một kiểu phần tử | Mỗi thuộc tính có thể có kiểu riêng |
-| Số lượng thuộc tính | Có thể có nhiều khóa tùy dữ liệu | Có tập thuộc tính được khai báo trước |
-| Mục đích | Lưu tập hợp phần tử cùng loại được định danh bằng khóa | Mô tả một cấu trúc dữ liệu có schema rõ ràng |
-| Ví dụ | Tên dịch vụ ánh xạ tới cấu hình dịch vụ | Cấu hình triển khai gồm region, environment và tags |
+| Keys | String keys that can vary with input data | Attribute names defined in the type |
+| Structure | Every value in the map must share the same element type | Each attribute can have its own type |
+| Number of attributes | Can have as many keys as the data provides | Has a predefined set of declared attributes |
+| Purpose | Store a collection of similar elements identified by key | Describe a data structure with an explicit schema |
+| Example | Service names mapped to service configurations | Deployment configuration with region, environment, and tags |
 
-### 2.1. map(T): tập hợp khóa có giá trị cùng kiểu
+### 2.1. map(T): A Collection of Keys with Values of the Same Type
 
-Cú pháp kiểu tổng quát:
+General type syntax:
 
 ~~~hcl
 map(TYPE)
 ~~~
 
-Ví dụ map các chuỗi:
+Example of a map of strings:
 
 ~~~hcl
 variable "subnet_ids" {
-  description = "Subnet ID theo tên khu vực"
+  description = "Subnet IDs by zone name"
   type        = map(string)
 
   default = {
@@ -91,7 +91,7 @@ variable "subnet_ids" {
 }
 ~~~
 
-Cấu hình có thể truy cập một giá trị theo khóa:
+The configuration can access a value by key:
 
 ~~~hcl
 locals {
@@ -99,11 +99,11 @@ locals {
 }
 ~~~
 
-Các giá trị của **map(string)** đều phải chuyển đổi được về kiểu string. Một map không phù hợp nếu mỗi khóa cần chứa một cấu trúc có nhiều thuộc tính với kiểu khác nhau.
+Values in **map(string)** must all be convertible to string. A map is not suitable if each key needs to hold a structure containing multiple attributes with different types.
 
-### 2.2. object({...}): cấu trúc có thuộc tính được định nghĩa trước
+### 2.2. object({...}): A Structure with Predefined Attributes
 
-Cú pháp:
+Syntax:
 
 ~~~hcl
 object({
@@ -112,7 +112,7 @@ object({
 })
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "deployment" {
@@ -125,7 +125,7 @@ variable "deployment" {
 }
 ~~~
 
-Một giá trị object tương ứng:
+A matching object value:
 
 ~~~hcl
 deployment = {
@@ -136,13 +136,13 @@ deployment = {
 }
 ~~~
 
-Mỗi thuộc tính có kiểu riêng. Cấu trúc này phù hợp khi module cần một hợp đồng đầu vào ổn định, ví dụ thông tin môi trường, cấu hình kết nối hoặc thông số triển khai.
+Each attribute has its own type. This structure fits when a module needs a stable input contract, such as environment details, connection settings, or deployment parameters.
 
-Tên thuộc tính và kiểu dữ liệu phải được khai báo trong type constraint. Khi Terraform chuyển đổi dữ liệu đầu vào sang object có kiểu cụ thể, các thuộc tính không có trong schema đích có thể bị loại bỏ. Vì vậy, cần khai báo đầy đủ những thuộc tính mà module thực sự sử dụng và không dựa vào các khóa ngoài schema.
+Attribute names and data types must be declared in the type constraint. When Terraform converts input data into an object with a specific type, attributes not present in the target schema may be discarded. Therefore, declare all attributes that the module actually uses and do not rely on keys outside the schema.
 
-### 2.3. map(object({...})): nhiều phần tử cùng một cấu trúc
+### 2.3. map(object({...})): Multiple Elements Sharing One Structure
 
-Đây là kiểu rất hữu ích khi cần tạo nhiều tài nguyên cùng loại:
+This type is very useful when creating multiple resources of the same kind:
 
 ~~~hcl
 variable "services" {
@@ -154,9 +154,9 @@ variable "services" {
 }
 ~~~
 
-Map cho phép thêm hoặc xóa dịch vụ bằng cách thay đổi dữ liệu đầu vào. Mỗi phần tử vẫn phải tuân theo object schema đã khai báo.
+The map allows adding or removing services by changing input data. Each element must still conform to the declared object schema.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 services = {
@@ -174,11 +174,11 @@ services = {
 }
 ~~~
 
-Kiểu **map(object(...))** kết hợp hai đặc tính: khóa map linh hoạt để định danh nhiều phần tử, còn schema object giữ cấu trúc của từng phần tử nhất quán.
+The **map(object(...))** type combines two traits: flexible map keys to identify multiple elements, while the object schema keeps each element's structure consistent.
 
-### 2.4. object lồng map
+### 2.4. An object Containing a Nested map
 
-Có thể dùng object cho cấu trúc cấp cao và map cho nhóm tài nguyên có số lượng linh hoạt:
+You can use an object for the top-level structure and a map for a resource group with a variable count:
 
 ~~~hcl
 variable "deployment" {
@@ -194,27 +194,27 @@ variable "deployment" {
 }
 ~~~
 
-Trong ví dụ này, **region**, **environment** và **tags** là các thuộc tính cố định của một lần triển khai. **services** là map có thể chứa số lượng dịch vụ khác nhau.
+In this example, **region**, **environment**, and **tags** are fixed attributes of a deployment. **services** is a map that can contain varying numbers of services.
 
-Đây là mẫu thiết kế thường gặp: object bên ngoài xác định hợp đồng cấu hình của module; map bên trong đại diện cho tập tài nguyên cần lặp.
+This is a common design pattern: the outer object defines the module's configuration contract; the inner map represents the set of resources to iterate over.
 
-## 3. Khai báo thuộc tính tùy chọn với optional()
+## 3. Declaring Optional Attributes with optional()
 
-Không phải mọi phần tử đều cần cung cấp tất cả thuộc tính. Terraform hỗ trợ **optional()** trong object type constraint để khai báo thuộc tính có thể bỏ qua.
+Not every element needs to supply all attributes. Terraform supports **optional()** in object type constraints to declare attributes that can be omitted.
 
-Cú pháp:
+Syntax:
 
 ~~~hcl
 optional(TYPE)
 optional(TYPE, DEFAULT)
 ~~~
 
-- **optional(TYPE)** cho phép bỏ qua thuộc tính; nếu không có giá trị, thuộc tính nhận **null**.
-- **optional(TYPE, DEFAULT)** cho phép bỏ qua thuộc tính và dùng giá trị mặc định đã khai báo. Giá trị mặc định cũng được dùng khi thuộc tính nhận **null**.
+- **optional(TYPE)** allows omitting the attribute; if no value is given, the attribute receives **null**.
+- **optional(TYPE, DEFAULT)** allows omitting the attribute and uses the declared default value. The default value is also used when the attribute receives **null**.
 
-Tính năng optional object attributes có từ Terraform 1.3.0. Dự án sử dụng cú pháp này cần đặt ràng buộc phiên bản Terraform tương ứng.
+Optional object attributes have been available since Terraform 1.3.0. Projects using this syntax should set the corresponding Terraform version constraint.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "service" {
@@ -227,7 +227,7 @@ variable "service" {
 }
 ~~~
 
-Khi người dùng chỉ truyền:
+When the user only passes:
 
 ~~~hcl
 service = {
@@ -235,9 +235,9 @@ service = {
 }
 ~~~
 
-Terraform áp dụng giá trị mặc định cho **instance_type** và **enabled**. Thuộc tính **description** không có default nên nhận **null**.
+Terraform applies default values for **instance_type** and **enabled**. The **description** attribute has no default, so it receives **null**.
 
-Có thể dùng giá trị tùy chọn trong biểu thức:
+Optional values can be used in expressions:
 
 ~~~hcl
 locals {
@@ -245,7 +245,7 @@ locals {
 }
 ~~~
 
-Nếu có thể, nên khai báo default ngay trong **optional()** để các biểu thức phía sau đơn giản hơn:
+If possible, declare the default directly in **optional()** so downstream expressions are simpler:
 
 ~~~hcl
 variable "service" {
@@ -256,9 +256,9 @@ variable "service" {
 }
 ~~~
 
-### 3.1. Thuộc tính tùy chọn lồng nhau
+### 3.1. Nested Optional Attributes
 
-Một object có thể chứa map tùy chọn, hoặc map có các phần tử là object với thuộc tính tùy chọn:
+An object can contain an optional map, or a map can have object elements with optional attributes:
 
 ~~~hcl
 variable "services" {
@@ -273,17 +273,17 @@ variable "services" {
 }
 ~~~
 
-Mỗi dịch vụ bắt buộc khai báo **instance_type** và **subnet_id**. Nếu không truyền **enabled**, Terraform xem dịch vụ là được bật. Nếu không truyền **tags**, Terraform dùng map rỗng.
+Each service must declare **instance_type** and **subnet_id**. If **enabled** is omitted, Terraform treats the service as enabled. If **tags** is omitted, Terraform uses an empty map.
 
-Nhờ đặt default cho thuộc tính tùy chọn, resource có thể tham chiếu trực tiếp **each.value.enabled** và **each.value.tags** mà không cần xử lý riêng trường hợp null.
+By setting defaults on optional attributes, resources can reference **each.value.enabled** and **each.value.tags** directly without handling null cases separately.
 
-## 4. Kiểm tra dữ liệu đầu vào bằng validation
+## 4. Validating Input Data with validation
 
-Type constraint kiểm tra hình dạng và kiểu dữ liệu. Tuy nhiên, một giá trị có kiểu đúng vẫn có thể không hợp lệ về nghiệp vụ. Ví dụ, tên môi trường có thể là một chuỗi bất kỳ nhưng hệ thống chỉ cho phép **dev**, **staging** và **prod**.
+Type constraints check the shape and data types. However, a value with the right type may still be invalid under business rules. For example, an environment name can be any string, yet the system only allows **dev**, **staging**, and **prod**.
 
-Khối **validation** trong biến đầu vào giúp kiểm tra các quy tắc đó và trả về thông báo dễ hiểu.
+A **validation** block in an input variable checks those rules and returns clear messages.
 
-### 4.1. Kiểm tra thuộc tính của object
+### 4.1. Validating Object Attributes
 
 ~~~hcl
 variable "deployment" {
@@ -297,21 +297,21 @@ variable "deployment" {
       ["dev", "staging", "prod"],
       var.deployment.environment
     )
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 
   validation {
     condition     = length(trimspace(var.deployment.region)) > 0
-    error_message = "region không được để trống."
+    error_message = "region cannot be empty."
   }
 }
 ~~~
 
-**contains(list, value)** kiểm tra một giá trị có nằm trong danh sách hay không. **trimspace()** loại bỏ khoảng trắng ở hai đầu chuỗi trước khi kiểm tra độ dài.
+**contains(list, value)** checks whether a value is in a list. **trimspace()** strips leading and trailing whitespace from a string before checking its length.
 
-### 4.2. Kiểm tra mọi phần tử trong map(object)
+### 4.2. Validating Every Element in a map(object)
 
-Có thể dùng biểu thức **for** để duyệt từng phần tử, sau đó dùng **alltrue()** để xác nhận tất cả điều kiện đều đúng:
+You can use a **for** expression to iterate over each element, then use **alltrue()** to confirm all conditions hold:
 
 ~~~hcl
 variable "services" {
@@ -330,39 +330,39 @@ variable "services" {
       try(length(trimspace(service.subnet_id)) > 0, false)
     ])
 
-    error_message = "Mỗi service phải có tên, instance_type và subnet_id hợp lệ."
+    error_message = "Each service must have a valid name, instance_type, and subnet_id."
   }
 }
 ~~~
 
-Cách kiểm tra hoạt động như sau:
+How this check works:
 
-1. Biểu thức **for** duyệt từng cặp khóa và object trong map.
-2. Mỗi phần tử tạo ra một kết quả boolean.
-3. **alltrue()** trả về true khi mọi kết quả đều true.
-4. Nếu có phần tử không đạt điều kiện, Terraform báo **error_message**.
+1. The **for** expression iterates over each key and object pair in the map.
+2. Each element produces a boolean result.
+3. **alltrue()** returns true when all results are true.
+4. If an element fails the condition, Terraform reports **error_message**.
 
-**alltrue([])** trả về true. Vì vậy, map rỗng được chấp nhận trong ví dụ này. Nếu module yêu cầu ít nhất một dịch vụ, hãy bổ sung điều kiện **length(var.services) > 0**.
+**alltrue([])** returns true. Therefore, an empty map is accepted in this example. If the module requires at least one service, add the condition **length(var.services) > 0**.
 
-### 4.3. Kết hợp nhiều validation
+### 4.3. Combining Multiple Validations
 
-Một biến có thể có nhiều khối **validation**, mỗi khối kiểm tra một nhóm quy tắc. Nên tách các điều kiện độc lập để thông báo lỗi chỉ rõ vấn đề, thay vì gộp tất cả thành một biểu thức khó đọc.
+A variable can have multiple **validation** blocks, each checking a group of rules. Separate independent conditions so error messages pinpoint the issue rather than combining everything into one hard-to-read expression.
 
-Có thể kiểm tra:
+You can validate:
 
-- Giá trị thuộc một danh sách được cho phép.
-- Chuỗi không rỗng sau khi loại bỏ khoảng trắng.
-- Số lượng phần tử nằm trong giới hạn.
-- Mỗi phần tử trong map có các thuộc tính bắt buộc.
-- CIDR hoặc định dạng dữ liệu phù hợp với yêu cầu.
+- Values belong to an allowed list.
+- Strings are non-empty after trimming whitespace.
+- Element counts fall within limits.
+- Each element in a map has required attributes.
+- CIDRs or data formats meet requirements.
 
-Validation kiểm tra dữ liệu đầu vào trong Terraform. Nó không thay thế kiểm tra quyền truy cập, khả năng tồn tại của subnet hoặc sự hỗ trợ của loại instance trên region đích.
+Validation checks input data inside Terraform. It does not replace checking permissions, subnet existence, or whether an instance type is supported in the target region.
 
-## 5. Dùng map(object) để tạo nhiều tài nguyên với for_each
+## 5. Using map(object) to Create Multiple Resources with for_each
 
-Khi một map có các khóa ổn định, **for_each** có thể tạo một instance resource cho mỗi phần tử. Mỗi instance được truy cập qua **each.key** và **each.value**.
+When a map has stable keys, **for_each** can create one resource instance per element. Each instance is accessed through **each.key** and **each.value**.
 
-Ví dụ khai báo biến:
+Variable declaration example:
 
 ~~~hcl
 variable "services" {
@@ -377,18 +377,18 @@ variable "services" {
 }
 
 variable "ami_id" {
-  description = "AMI ID dùng cho các EC2 instance"
+  description = "AMI ID used for EC2 instances"
   type        = string
 }
 
 variable "common_tags" {
-  description = "Tag áp dụng cho mọi dịch vụ"
+  description = "Tags applied to all services"
   type        = map(string)
   default     = {}
 }
 ~~~
 
-Dùng **for_each** để tạo instance:
+Using **for_each** to create instances:
 
 ~~~hcl
 resource "aws_instance" "service" {
@@ -408,25 +408,25 @@ resource "aws_instance" "service" {
 }
 ~~~
 
-Trong resource:
+In the resource:
 
-- **for_each** nhận một map chỉ gồm những dịch vụ có **enabled = true**.
-- **each.key** là tên dịch vụ, ví dụ **api** hoặc **worker**.
-- **each.value.instance_type** lấy loại EC2 instance.
-- **each.value.subnet_id** chọn subnet cho instance.
-- **merge()** kết hợp tag chung, tag riêng và tag **Name** theo khóa map.
+- **for_each** receives a map containing only services with **enabled = true**.
+- **each.key** is the service name, such as **api** or **worker**.
+- **each.value.instance_type** retrieves the EC2 instance type.
+- **each.value.subnet_id** selects the subnet for the instance.
+- **merge()** combines common tags, specific tags, and the **Name** tag from the map key.
 
-Kết quả được lưu trong state với địa chỉ dạng **aws_instance.service["api"]**. Khóa map trở thành một phần của địa chỉ resource, vì vậy tên khóa nên ổn định và mang ý nghĩa nghiệp vụ. Đổi khóa có thể khiến Terraform xem instance cũ bị loại bỏ và instance mới được tạo, trừ khi thực hiện quy trình chuyển địa chỉ state phù hợp.
+The result is stored in state at addresses like **aws_instance.service["api"]**. Map keys become part of the resource address, so key names should be stable and carry business meaning. Changing a key may cause Terraform to treat the old instance as removed and create a new instance, unless an appropriate state address move workflow is performed.
 
-Các khóa của **for_each** phải xác định được ở thời điểm plan. Không dùng ID chỉ có sau apply làm khóa map; hãy dùng tên hoặc định danh đã biết trước để Terraform xác định tập instance cần tạo.
+The keys of **for_each** must be known at plan time. Do not use IDs that only exist after apply as map keys; use names or pre-known identifiers so Terraform can determine the set of instances to create.
 
-### 5.1. Lấy kết quả thành map output
+### 5.1. Returning Results as a Map Output
 
-Có thể công bố ID của tất cả instance qua output:
+You can expose the IDs of all instances via an output:
 
 ~~~hcl
 output "service_instance_ids" {
-  description = "EC2 instance ID theo tên dịch vụ"
+  description = "EC2 instance IDs by service name"
   value = {
     for name, instance in aws_instance.service :
     name => instance.id
@@ -434,11 +434,11 @@ output "service_instance_ids" {
 }
 ~~~
 
-Output trả về map có cùng khóa dịch vụ và giá trị là ID của instance tương ứng. Module gọi có thể dùng output này để kết nối với các thành phần khác.
+The output returns a map with the same service keys and the corresponding instance IDs as values. Calling modules can use this output to connect with other components.
 
-### 5.2. Kết hợp map với merge và biểu thức for
+### 5.2. Combining Maps with merge and for Expressions
 
-Ngoài tạo resource, biểu thức **for** có thể chuyển đổi dữ liệu trước khi truyền vào module:
+Besides creating resources, **for** expressions can transform data before passing it into a module:
 
 ~~~hcl
 locals {
@@ -459,24 +459,24 @@ locals {
 }
 ~~~
 
-**keys()** lấy danh sách khóa; **for** lọc phần tử hoặc tạo map mới; **merge()** kết hợp các map tag. Nên dùng local có tên rõ ràng để diễn đạt từng bước biến đổi và tái sử dụng kết quả.
+**keys()** gets the list of keys; **for** filters elements or builds a new map; **merge()** combines tag maps. Use clearly named locals to express each transformation step and reuse results.
 
-## 6. Ví dụ hoàn chỉnh: cấu hình triển khai nhiều dịch vụ
+## 6. Complete Example: Multi-Service Deployment Configuration
 
-Ví dụ này dùng một object cấp cao chứa region, môi trường, tag chung và map dịch vụ. Mỗi dịch vụ có cấu hình EC2 riêng và có thể được bật hoặc tắt.
+This example uses a top-level object containing the region, environment, common tags, and a map of services. Each service has its own EC2 configuration and can be enabled or disabled.
 
-### 6.1. Khai báo biến
+### 6.1. Variable Declarations
 
-Tệp **variables.tf**:
+File **variables.tf**:
 
 ~~~hcl
 variable "ami_id" {
-  description = "AMI ID hợp lệ trong AWS region được chọn"
+  description = "Valid AMI ID in the selected AWS region"
   type        = string
 }
 
 variable "deployment" {
-  description = "Cấu hình triển khai và danh sách dịch vụ"
+  description = "Deployment configuration and list of services"
   nullable    = false
 
   type = object({
@@ -497,12 +497,12 @@ variable "deployment" {
       ["dev", "staging", "prod"],
       var.deployment.environment
     )
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 
   validation {
     condition     = length(trimspace(var.deployment.region)) > 0
-    error_message = "region không được để trống."
+    error_message = "region cannot be empty."
   }
 
   validation {
@@ -513,16 +513,16 @@ variable "deployment" {
       try(length(trimspace(service.subnet_id)) > 0, false)
     ])
 
-    error_message = "Mỗi dịch vụ phải có tên, instance_type và subnet_id hợp lệ."
+    error_message = "Each service must have a valid name, instance_type, and subnet_id."
   }
 }
 ~~~
 
-**nullable = false** yêu cầu toàn bộ biến **deployment** phải có giá trị. Các thuộc tính **common_tags**, **enabled** và **tags** có default nên người gọi có thể bỏ qua chúng.
+**nullable = false** requires the entire **deployment** variable to have a value. The **common_tags**, **enabled**, and **tags** attributes have defaults so callers can omit them.
 
-### 6.2. Cấu hình provider và resource
+### 6.2. Provider and Resource Configuration
 
-Tệp **main.tf**:
+File **main.tf**:
 
 ~~~hcl
 terraform {
@@ -563,7 +563,7 @@ resource "aws_instance" "service" {
 }
 
 output "instance_ids" {
-  description = "Instance ID theo tên dịch vụ đang bật"
+  description = "Instance IDs by enabled service name"
   value = {
     for name, instance in aws_instance.service :
     name => instance.id
@@ -571,11 +571,11 @@ output "instance_ids" {
 }
 ~~~
 
-Resource **aws_instance.service** chỉ tạo instance cho các phần tử có **enabled = true**. Khi thay đổi cấu hình map, Terraform có thể thêm, cập nhật hoặc loại bỏ instance tương ứng trong plan.
+The **aws_instance.service** resource only creates instances for elements with **enabled = true**. When modifying the map configuration, Terraform can add, update, or remove the corresponding instances in the plan.
 
-### 6.3. Cung cấp dữ liệu trong terraform.tfvars
+### 6.3. Providing Data in terraform.tfvars
 
-Tệp **terraform.tfvars**:
+File **terraform.tfvars**:
 
 ~~~hcl
 ami_id = "ami-0123456789abcdef0"
@@ -608,15 +608,15 @@ deployment = {
 }
 ~~~
 
-Các ID trong ví dụ là giá trị minh họa. Khi thực hành, thay AMI ID và subnet ID bằng giá trị thực sự tồn tại trong tài khoản và region đang dùng. Terraform cần thông tin xác thực AWS có quyền phù hợp. Lệnh **terraform plan** giúp xem trước instance nào sẽ được tạo; chỉ apply sau khi xác nhận tài khoản, region, chi phí và thay đổi dự kiến.
+The IDs in the example are illustrative values. When practicing, replace the AMI ID and subnet IDs with values that actually exist in your active account and region. Terraform needs AWS credentials with appropriate permissions. The **terraform plan** command previews which instances will be created; only apply after confirming the account, region, cost, and planned changes.
 
-Với dữ liệu mẫu, **api** được bật nên xuất hiện trong map resource sau khi lọc. **worker** có **enabled = false** nên không được tạo. Nếu bỏ thuộc tính **enabled** khỏi **api**, giá trị mặc định **true** được sử dụng.
+With the sample data, **api** is enabled and therefore appears in the filtered resource map. **worker** has **enabled = false**, so it is not created. If the **enabled** attribute is omitted from **api**, the default value **true** is used.
 
-## 7. Truyền object và map vào module con
+## 7. Passing object and map into a Child Module
 
-Module giúp đóng gói logic hạ tầng và tái sử dụng giữa nhiều root module. Biến object và map tạo thành giao diện đầu vào rõ ràng cho module.
+Modules package infrastructure logic and enable reuse across multiple root modules. Object and map variables form a clear input interface for a module.
 
-Ví dụ root module truyền cấu hình triển khai cho module **compute**:
+Example of a root module passing the deployment configuration to a **compute** module:
 
 ~~~hcl
 module "compute" {
@@ -627,7 +627,7 @@ module "compute" {
 }
 ~~~
 
-Module con khai báo biến có cùng cấu trúc cần thiết:
+The child module declares a variable with the required structure:
 
 ~~~hcl
 variable "deployment" {
@@ -646,89 +646,89 @@ variable "deployment" {
 }
 ~~~
 
-Việc truyền toàn bộ object giúp module con nhận một cấu hình nhất quán. Nếu module con chỉ cần một phần dữ liệu, có thể thiết kế input nhỏ hơn để giảm phụ thuộc vào cấu trúc bên ngoài. Không nên sao chép quá nhiều thuộc tính không sử dụng vào giao diện module.
+Passing the entire object gives the child module a consistent configuration. If the child module only needs part of the data, design a smaller input to reduce coupling to the external structure. Avoid copying too many unused attributes into the module interface.
 
-## 8. Chọn cấu trúc dữ liệu phù hợp
+## 8. Choosing the Right Data Structure
 
-Có thể dùng các quy tắc sau để chọn kiểu:
+You can use the following rules to choose types:
 
-| Nhu cầu | Kiểu phù hợp | Ví dụ |
+| Need | Suitable Type | Example |
 |---|---|---|
-| Một tập hợp khóa có giá trị cùng kiểu | **map(string)** hoặc **map(number)** | Map subnet ID, port, CIDR |
-| Một đối tượng có các thuộc tính cố định, khác kiểu | **object({...})** | Region, environment, replica |
-| Nhiều tài nguyên cùng schema | **map(object({...}))** | Nhiều EC2 instance hoặc dịch vụ |
-| Một cấu hình cấp cao chứa nhiều nhóm dữ liệu | **object({...})** với map lồng nhau | Deployment có services và common_tags |
-| Một danh sách có thứ tự và có thể lặp giá trị | **list(TYPE)** | Danh sách CIDR hoặc tên AZ |
-| Một tập hợp không cần thứ tự và không lặp | **set(TYPE)** | Tập tên nhóm hoặc ID duy nhất |
+| A set of keys with values of the same type | **map(string)** or **map(number)** | Map of subnet IDs, ports, CIDRs |
+| An object with fixed attributes of different types | **object({...})** | Region, environment, replica |
+| Multiple resources with the same schema | **map(object({...}))** | Multiple EC2 instances or services |
+| A top-level configuration containing multiple data groups | **object({...})** with nested maps | Deployment with services and common_tags |
+| An ordered list that may contain duplicate values | **list(TYPE)** | List of CIDRs or AZ names |
+| An unordered collection without duplicates | **set(TYPE)** | Set of unique group names or IDs |
 
-Không nên chọn **map(any)** chỉ vì muốn chấp nhận mọi cấu trúc. Trong type constraint, **any** là một placeholder để Terraform tìm kiểu phù hợp cho giá trị; nó không biến map thành một vùng chứa tùy ý các kiểu không liên quan. Khi cấu trúc đã biết, hãy khai báo kiểu cụ thể để lỗi đầu vào được phát hiện sớm và giao diện module dễ hiểu.
+Do not choose **map(any)** simply to accept any structure. In a type constraint, **any** is a placeholder for Terraform to find a matching type for the values; it does not turn a map into an arbitrary container of unrelated types. When the structure is known, declare specific types so input errors are caught early and the module interface stays clear.
 
-## 9. Các lỗi thường gặp khi thiết kế object và map
+## 9. Common Mistakes When Designing object and map
 
-### Các phần tử trong map không cùng cấu trúc
+### Elements in a map Do Not Share the Same Structure
 
-Nếu khai báo **map(object({...}))**, mỗi phần tử cần đáp ứng object schema. Một dịch vụ thiếu thuộc tính bắt buộc hoặc có kiểu sai sẽ làm Terraform từ chối giá trị đầu vào. Hãy dùng **optional()** cho thuộc tính thực sự có thể bỏ qua và đặt default có chủ đích.
+If **map(object({...}))** is declared, each element must satisfy the object schema. A service missing a required attribute or having a wrong type causes Terraform to reject the input value. Use **optional()** for attributes that can genuinely be omitted and set intentional defaults.
 
-### Dùng map khi cần một cấu trúc có schema cố định
+### Using map When a Fixed-Schema Structure Is Needed
 
-Nếu cấu hình luôn có các thuộc tính **region**, **environment** và **services**, một object cấp cao thường thể hiện hợp đồng rõ hơn một map không mô tả được kiểu từng trường.
+If the configuration always has **region**, **environment**, and **services** attributes, a top-level object expresses the contract more clearly than a map that cannot describe per-field types.
 
-### Dùng object cho danh sách khóa thay đổi thường xuyên
+### Using object for a List of Frequently Changing Keys
 
-Nếu mỗi khóa là một tài nguyên mới do người dùng thêm hoặc xóa, map thường phù hợp hơn. Object phù hợp với một tập thuộc tính cố định.
+If each key is a new resource added or removed by users, a map is usually more suitable. An object fits a fixed set of attributes.
 
-### Quên xử lý thuộc tính optional nhận null
+### Forgetting to Handle optional Attributes Receiving null
 
-Với **optional(TYPE)** không có default, thuộc tính bị bỏ qua sẽ nhận **null**. Nếu resource cần giá trị cụ thể, hãy dùng **optional(TYPE, DEFAULT)** hoặc xử lý null bằng biểu thức điều kiện hay hàm phù hợp.
+With **optional(TYPE)** without a default, an omitted attribute receives **null**. If a resource needs a specific value, use **optional(TYPE, DEFAULT)** or handle null using conditional expressions or appropriate functions.
 
-### Dùng khóa map không ổn định cho for_each
+### Using Unstable Map Keys for for_each
 
-Khóa map trở thành một phần địa chỉ resource trong state. Nếu khóa thay đổi theo ID được tạo sau apply hoặc theo dữ liệu dễ thay đổi, Terraform có thể xem đó là resource khác. Ưu tiên khóa có ý nghĩa nghiệp vụ và ổn định như **api**, **worker**, **database**.
+Map keys become part of the resource address in state. If a key changes based on an ID created after apply or volatile data, Terraform may treat it as a different resource. Prefer stable keys with business meaning such as **api**, **worker**, **database**.
 
-### Không kiểm tra dữ liệu trước khi tạo resource
+### Not Validating Data Before Creating Resources
 
-Kiểu string không đảm bảo subnet ID tồn tại hoặc instance type được hỗ trợ trong region. Dùng validation để kiểm tra quy tắc có thể kiểm tra từ đầu vào; dùng plan và provider để phát hiện các vấn đề liên quan đến nền tảng.
+The string type does not guarantee a subnet ID exists or an instance type is supported in a region. Use validation to check rules verifiable from inputs; use plan and providers to catch platform-level issues.
 
-### Gộp map tag sai thứ tự
+### Merging Tag Maps in the Wrong Order
 
-Trong **merge(map1, map2, ...)**, giá trị ở map sau ghi đè khóa trùng ở map trước. Đặt thứ tự có chủ đích để xác định tag nào có quyền ưu tiên. Ví dụ, tag **Name** do module sinh có thể được đặt cuối để đảm bảo nhất quán.
+In **merge(map1, map2, ...)**, values in later maps override matching keys in earlier maps. Order them intentionally to determine which tag takes precedence. For example, a module-generated **Name** tag can be placed last to ensure consistency.
 
-## 10. Bảo vệ dữ liệu đầu vào và state
+## 10. Protecting Input Data and State
 
-Object và map có thể chứa nhiều loại dữ liệu, kể cả thông tin nhạy cảm. Nếu biến chứa secret, có thể đánh dấu **sensitive = true** để Terraform che giá trị trong một số đầu ra CLI:
+Objects and maps can hold many kinds of data, including sensitive information. If a variable contains secrets, you can mark **sensitive = true** so Terraform masks values in certain CLI outputs:
 
 ~~~hcl
 variable "service_secrets" {
-  description = "Thông tin bí mật được cấp cho dịch vụ"
+  description = "Secret information provided to services"
   type        = map(string)
   sensitive   = true
 }
 ~~~
 
-Nhãn **sensitive** chỉ kiểm soát cách Terraform hiển thị giá trị trong các đầu ra được hỗ trợ. Giá trị vẫn có thể được lưu trong state hoặc plan file. Vì vậy, cần bảo vệ backend, plan artifact và quyền truy cập repository.
+The **sensitive** label only controls how Terraform displays values in supported outputs. Values may still be stored in state or plan files. Therefore, protect the backend, plan artifacts, and repository access permissions.
 
-Không nên đánh dấu toàn bộ map dùng làm khóa **for_each** là sensitive nếu Terraform cần hiển thị hoặc xác định khóa resource từ map đó. Tách secret thành biến riêng, chỉ truyền vào đúng thuộc tính cần dùng và giới hạn quyền đọc state.
+Do not mark an entire map used as **for_each** keys as sensitive if Terraform needs to display or determine resource keys from that map. Separate secrets into a dedicated variable, pass them only into the specific attributes that need them, and restrict state read permissions.
 
-Đối với dữ liệu không bí mật, hãy giới hạn schema, xác thực đầu vào và tránh lưu các trường không cần thiết. Cấu trúc object rõ ràng giúp người gọi biết chính xác dữ liệu nào được module tiếp nhận.
+For non-secret data, constrain schemas, validate inputs, and avoid storing unnecessary fields. A clear object structure tells callers exactly what data the module accepts.
 
-## 11. Quy trình thiết kế biến cho module nhiều tài nguyên
+## 11. Workflow for Designing Variables for a Multi-Resource Module
 
-Khi thiết kế giao diện đầu vào, có thể thực hiện theo thứ tự:
+When designing an input interface, you can follow this sequence:
 
-1. Xác định thuộc tính dùng chung cho toàn bộ lần triển khai, ví dụ region, environment và common tags.
-2. Xác định nhóm tài nguyên có thể tăng hoặc giảm số lượng, rồi mô hình hóa thành map.
-3. Mô tả cấu trúc của mỗi phần tử bằng object với type constraint cụ thể.
-4. Chọn thuộc tính bắt buộc và thuộc tính tùy chọn; chỉ đặt default khi có giá trị mặc định hợp lý.
-5. Viết validation cho quy tắc nghiệp vụ có thể kiểm tra trước khi gọi provider.
-6. Dùng **for_each** với khóa ổn định để tạo các resource.
-7. Dùng **merge**, **for** và local value để chuẩn hóa dữ liệu chung và dữ liệu riêng.
-8. Công bố output dưới dạng map để module gọi có thể tham chiếu theo khóa.
-9. Chạy **terraform fmt**, **terraform validate** và **terraform plan** để kiểm tra cấu hình cũng như tác động dự kiến.
+1. Identify attributes shared across the entire deployment, such as region, environment, and common tags.
+2. Identify resource groups that can scale up or down in count, and model them as maps.
+3. Describe the structure of each element using an object with explicit type constraints.
+4. Choose required and optional attributes; only set defaults when reasonable default values exist.
+5. Write validations for business rules that can be checked before calling providers.
+6. Use **for_each** with stable keys to create resources.
+7. Use **merge**, **for**, and local values to normalize shared and resource-specific data.
+8. Expose outputs as maps so calling modules can reference items by key.
+9. Run **terraform fmt**, **terraform validate**, and **terraform plan** to verify the configuration and expected impact.
 
-Một giao diện tốt cho phép người gọi thêm một phần tử mới bằng cách cập nhật dữ liệu đầu vào, trong khi cấu trúc resource và module vẫn giữ nguyên.
+A good interface lets callers add a new element simply by updating input data while keeping the resource and module structure unchanged.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**object** mô tả một cấu trúc có các thuộc tính và kiểu dữ liệu được xác định trước. **map(T)** mô tả một tập hợp khóa linh hoạt với các giá trị cùng kiểu. **map(object({...}))** kết hợp hai ý tưởng: mỗi khóa định danh một tài nguyên, còn object định nghĩa các thuộc tính mà tài nguyên đó cần.
+**object** describes a structure with predefined attributes and data types. **map(T)** describes a flexible collection of keys with values of the same type. **map(object({...}))** combines both ideas: each key identifies a resource, while the object defines the attributes that resource needs.
 
-Khi thiết kế cấu hình nhiều tài nguyên, hãy dùng object cho hợp đồng cấu hình, map cho tập phần tử có số lượng thay đổi, **optional()** cho thuộc tính có thể bỏ qua và validation cho quy tắc đầu vào. Khi kết hợp với **for_each**, các cấu trúc này giúp module Terraform mở rộng dễ dàng mà vẫn giữ kiểu dữ liệu, địa chỉ resource và luồng cấu hình rõ ràng.
+When designing multi-resource configurations, use objects for configuration contracts, maps for variable-count element sets, **optional()** for omissible attributes, and validation for input rules. Combined with **for_each**, these structures make Terraform modules easy to extend while keeping data types, resource addresses, and configuration flow clear.

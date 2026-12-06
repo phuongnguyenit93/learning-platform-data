@@ -1,95 +1,95 @@
-# Biểu diễn byte, chuỗi và Base64 theo từng endpoint
+# Representing Bytes, Strings, and Base64 by Endpoint
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi ứng dụng Java giao tiếp HashiCorp Vault qua **Spring Vault**, một giá trị có thể trải qua nhiều dạng biểu diễn: **byte** trong bộ nhớ, **chuỗi** theo một charset như UTF-8, **Base64** để đưa byte vào JSON, hoặc **PEM** để truyền chứng chỉ. Cùng một kiểu Java `String` nhưng ý nghĩa của dữ liệu lại khác nhau tùy endpoint: `plaintext` của Transit là chuỗi Base64, `ciphertext` của Transit là chuỗi opaque do Vault định nghĩa, còn `certificate` của PKI thường là văn bản PEM.
+When a Java application communicates with HashiCorp Vault through **Spring Vault**, a value can pass through several representations: **bytes** in memory, a **string** in a charset such as UTF-8, **Base64** to carry bytes inside JSON, or **PEM** to transport certificates. Even with the same Java `String` type, the meaning of the data varies by endpoint: Transit's `plaintext` is a Base64 string, Transit's `ciphertext` is a Vault-defined opaque string, and PKI's `certificate` is typically PEM text.
 
-Nhầm lẫn các biểu diễn dẫn đến lỗi thật: dữ liệu mã hóa hai lần, ký sai byte, giải mã bằng charset mặc định của máy, cố Base64-decode ciphertext Transit, hoặc làm rò rỉ private key trong log.
+Confusing these representations causes real bugs: double-encoding data, signing the wrong bytes, decoding with the host's default charset, trying to Base64-decode Transit ciphertext, or leaking private keys into logs.
 
-Bài thuộc chương **Ánh xạ dữ liệu** của module **SPRING_VAULT**, tập trung vào cách Java sử dụng `VaultTemplate`/`VaultOperations` để trao đổi dữ liệu với các endpoint Vault. Sau bài học, bạn có thể:
+This lesson belongs to the **Data Mapping** chapter of the **SPRING_VAULT** module, focusing on how Java uses `VaultTemplate`/`VaultOperations` to exchange data with Vault endpoints. After completing it, you will be able to:
 
-1. Phân biệt byte thô, chuỗi Unicode, biểu diễn UTF-8, chuỗi Base64 và ciphertext.
-2. Chọn đúng cách encode/decode theo hợp đồng của **KV**, **Transit**, **PKI** và một số endpoint hệ thống.
-3. Sử dụng `StandardCharsets.UTF_8`, `Base64` của Java và kiểm tra dữ liệu đầu vào mà không phụ thuộc charset máy.
-4. Đọc `VaultResponse`/`Map<String, Object>` với kiểm tra kiểu thay vì ép nhầm `String` thành `byte[]`.
-5. Hiểu vì sao PEM chứa Base64 nhưng không nên Base64-decode toàn bộ văn bản chứng chỉ.
-6. Thiết kế kiểm thử round-trip, trường hợp Unicode/binary lỗi, kiểm thử tích hợp và quy tắc không ghi secrets vào log.
+1. Distinguish raw bytes, Unicode strings, UTF-8 byte representations, Base64 strings, and ciphertext.
+2. Choose the right encoding/decoding approach per the contract of **KV**, **Transit**, **PKI**, and selected system endpoints.
+3. Use `StandardCharsets.UTF_8`, Java's `Base64`, and input validation without relying on the machine's default charset.
+4. Read `VaultResponse`/`Map<String, Object>` with type checks instead of mistakenly casting `String` to `byte[]`.
+5. Understand why PEM embeds Base64 yet you should not Base64-decode the entire certificate text.
+6. Design round-trip tests, invalid Unicode/binary test cases, integration tests, and rules that keep secrets out of logs.
 
-> **Bối cảnh:** Ứng dụng đã được cấu hình kết nối Vault và xác thực theo workload phù hợp với Vault policy. Phần mã dùng dữ liệu giả. Spring Vault còn hỗ trợ các chủ đề như KV secrets, token/lease lifecycle, Transit encryption, PKI, xử lý lỗi, quan sát và kiểm thử tích hợp; bài này chỉ giải thích **biểu diễn dữ liệu** trong các luồng đó. Việc encode thành Base64 không thay thế TLS, policy hay cơ chế quản lý secrets.
+> **Context:** The application is already configured to connect to Vault and authenticate appropriately for its workload under a Vault policy. Code examples use dummy data. Spring Vault also covers topics such as KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, observability, and integration testing; this lesson explains **data representation** across those flows. Base64 encoding does not replace TLS, policies, or secrets management.
 
-## 1. Bốn khái niệm phải tách bạch
+## 1. Four Concepts That Must Stay Separate
 
-Giả sử cần bảo vệ thông điệp `"hello"`. Trong Java, chuỗi, byte và Base64 là những thứ khác nhau:
+Suppose you need to protect the message `"hello"`. In Java, strings, bytes, and Base64 are distinct things:
 
 ```text
-Chuỗi Java:                  "hello"
+Java String:                 "hello"
         │ getBytes(UTF_8)
         ▼
-Byte UTF-8:                  68 65 6c 6c 6f (hex)
+UTF-8 Bytes:                 68 65 6c 6c 6f (hex)
         │ Base64 encode
         ▼
-Văn bản Base64:              "aGVsbG8="
-        │ đưa vào JSON (theo hợp đồng endpoint)
+Base64 Text:                 "aGVsbG8="
+        │ put into JSON (per endpoint contract)
         ▼
 JSON string:                 {"plaintext": "aGVsbG8="}
         │ Vault Transit encrypt
         ▼
-Ciphertext Vault:            "vault:v1:..." (ví dụ định dạng, không phải giá trị thật)
+Vault Ciphertext:            "vault:v1:..." (format illustration, not a real value)
 ```
 
-Chuỗi `"aGVsbG8="` có thể đảo lại thành byte `hello` mà không cần khóa. Ngược lại, ciphertext Transit cần khóa và quyền thực hiện thao tác giải mã của Vault.
+The string `"aGVsbG8="` can be reversed back to the bytes `hello` without any key. By contrast, Transit ciphertext requires a Vault key and decryption permissions.
 
-| Khái niệm | Bản chất | Ví dụ | Có bảo mật tự thân? |
+| Concept | Nature | Example | Inherently Secure? |
 |---|---|---|---|
-| `byte[]` | Dãy byte nhị phân | `[0x68, 0x65, 0x6C, 0x6C, 0x6F]` | Không |
-| `String` | Chuỗi ký tự trong Java | `"hello"`, `"Xin chào"` | Không |
-| UTF-8 | Quy tắc mã hóa ký tự thành byte | `"hello" → 68 65 6c 6c 6f` | Không |
-| Base64 | Quy tắc biểu diễn byte bằng ký tự ASCII | `68 65 6c 6c 6f → aGVsbG8=` | Không |
-| Mã hóa bí mật | Phép biến đổi cần khóa và thuật toán | Ciphertext Vault Transit | Bảo vệ tính bí mật theo thiết kế mật mã |
-| PEM | Văn bản có header/footer, thường bao Base64 của DER | `-----BEGIN CERTIFICATE-----` | Không mặc nhiên bảo mật |
+| `byte[]` | Binary byte sequence | `[0x68, 0x65, 0x6C, 0x6C, 0x6F]` | No |
+| `String` | Sequence of characters in Java | `"hello"`, `"Xin chào"` | No |
+| UTF-8 | Character-to-byte encoding rule | `"hello" → 68 65 6c 6c 6f` | No |
+| Base64 | Rule representing bytes as ASCII characters | `68 65 6c 6c 6f → aGVsbG8=` | No |
+| Cryptographic encryption | Transformation requiring a key and algorithm | Vault Transit ciphertext | Protects confidentiality by cryptographic design |
+| PEM | Text with header/footer, typically wrapping Base64 of DER | `-----BEGIN CERTIFICATE-----` | Not inherently confidential |
 
-**Base64 không phải encryption.** Không đưa một password vào Base64 rồi coi là đã bảo vệ password; bất kỳ bên nào đọc được giá trị Base64 đều có thể giải mã ra byte gốc.
+**Base64 is not encryption.** Do not Base64-encode a password and treat it as protected; anyone who reads the Base64 value can decode the original bytes.
 
-### 1.1. “String” không cho biết nội dung có phải text
+### 1.1. A `String` Type Does Not Tell You the Content Is Plain Text
 
-Một API có thể trả `String` chứa:
+An API can return a `String` containing:
 
-- Văn bản UTF-8 bình thường: hostname, username, tên role.
-- Base64 của bytes: `plaintext` do Transit decrypt trả về.
-- Ciphertext dạng opaque: `"vault:vN:..."`.
-- PEM có dòng BEGIN/END và các ký tự Base64 ở giữa.
-- Token hoặc lease ID được coi là chuỗi opaque, không được tự giải mã Base64.
+- Normal UTF-8 text: hostname, username, role name.
+- Base64 of bytes: `plaintext` returned by Transit decrypt.
+- Opaque ciphertext: `"vault:vN:..."`.
+- PEM with BEGIN/END lines and Base64 characters in between.
+- Tokens or lease IDs treated as opaque strings—never Base64-decode them speculatively.
 
-**Quy tắc đúng là đọc tài liệu của từng endpoint và field**, không suy ra phép chuyển đổi chỉ từ kiểu Java `String`.
+**The right rule is to read the documentation for each endpoint and field**, rather than inferring transformations from the Java `String` type alone.
 
-### 1.2. JSON có kiểu string, không có byte array chuẩn
+### 1.2. JSON Has Strings, Not a Native Byte Array Type
 
-JSON định nghĩa string, number, boolean, null, object và array; nó không có primitive `binary`. Nếu phải đưa byte vào JSON, API thường chọn một biểu diễn **chuỗi** như Base64 hoặc hex. Một số mapper có thể tự serialize `byte[]` thành Base64, nhưng đây là hành vi của bộ chuyển đổi, không phải hợp đồng chung cho mọi endpoint Vault.
+JSON defines string, number, boolean, null, object, and array; it has no `binary` primitive. To transport bytes in JSON, APIs typically choose a **string** encoding such as Base64 or hex. Some mappers can auto-serialize `byte[]` to Base64, but that is converter behavior rather than a universal contract across every Vault endpoint.
 
-## 2. Bảng tra nhanh theo endpoint
+## 2. Quick Endpoint Reference Table
 
-| Endpoint/nhóm API | Trường thường gặp | Kiểu trên wire | Cách hiểu ở Java |
+| Endpoint / API Group | Common Field | Wire Representation | How Java Interprets It |
 |---|---|---|---|
-| KV v2 `secret/data/:path` | `data.data.api_key` | JSON string thông thường | `String`; không tự decode Base64 |
-| KV v2 lưu binary theo quy ước ứng dụng | `data.data.blob_base64` | JSON string Base64 do **bên ghi quy định** | `String → Base64.getDecoder() → byte[]` |
-| Transit `transit/encrypt/:key` | Request `plaintext` | **Base64 của plaintext bytes** | UTF-8 encode (nếu là text), rồi Base64 encode |
-| Transit `transit/encrypt/:key` | Response `ciphertext` | Chuỗi ciphertext Vault, thường có tiền tố `vault:v...` | Giữ nguyên `String`, không decode Base64 toàn chuỗi |
-| Transit `transit/decrypt/:key` | Request `ciphertext` | Chuỗi ciphertext Vault | Gửi nguyên chuỗi được trả về lúc encrypt |
-| Transit `transit/decrypt/:key` | Response `plaintext` | **Base64 của plaintext bytes** | Base64 decode thành byte, chỉ tạo `String` nếu xác định đó là text |
-| Transit dùng key dẫn xuất | Field `context` | Base64 của context bytes | Encode đúng byte context; cách bắt buộc phụ thuộc cấu hình key |
-| PKI `pki/issue/:role` | `certificate`, `issuing_ca` | Thường là văn bản PEM | Giữ nguyên PEM String hoặc parse bằng API X.509 |
-| PKI cấp private key qua issue | `private_key` (khi endpoint tạo/trả khóa) | Văn bản khóa, thường PEM | Xử lý như dữ liệu cực kỳ nhạy cảm, không log |
-| PKI response chain | `ca_chain` | JSON array chứa certificate PEM | `List<?>`, kiểm tra từng phần tử `String` |
-| Hệ thống `sys/tools/random` | `random_bytes` | Chuỗi theo `format` request/endpoint, ví dụ Base64 hoặc hex | Decode theo format đã yêu cầu |
-| Auth/Token | `client_token`, `lease_id` | Opaque string | Giữ nguyên, không đoán là Base64 |
+| KV v2 `secret/data/:path` | `data.data.api_key` | Normal JSON string | `String`; do not auto-decode Base64 |
+| KV v2 storing binary by app convention | `data.data.blob_base64` | Base64 JSON string **defined by the writer** | `String → Base64.getDecoder() → byte[]` |
+| Transit `transit/encrypt/:key` | Request `plaintext` | **Base64 of plaintext bytes** | UTF-8 encode (if text), then Base64 encode |
+| Transit `transit/encrypt/:key` | Response `ciphertext` | Vault ciphertext string, typically prefixed `vault:v...` | Keep as `String`; do not Base64-decode the whole string |
+| Transit `transit/decrypt/:key` | Request `ciphertext` | Vault ciphertext string | Send back the exact string returned by encrypt |
+| Transit `transit/decrypt/:key` | Response `plaintext` | **Base64 of plaintext bytes** | Base64-decode to bytes; build a `String` only if known to be text |
+| Transit with derived keys | Field `context` | Base64 of context bytes | Encode the exact context bytes; requirement depends on key config |
+| PKI `pki/issue/:role` | `certificate`, `issuing_ca` | Typically PEM text | Keep PEM String or parse with X.509 APIs |
+| PKI issuing a private key | `private_key` (when endpoint generates/returns key) | Key text, typically PEM | Handle as highly sensitive data; never log |
+| PKI response chain | `ca_chain` | JSON array of PEM certificates | `List<?>`, check each element is `String` |
+| System `sys/tools/random` | `random_bytes` | String per requested `format`, e.g., Base64 or hex | Decode according to the requested format |
+| Auth/Token | `client_token`, `lease_id` | Opaque string | Keep intact; never assume Base64 |
 
-Các đường dẫn trên là ví dụ với mount mặc định/thường dùng. Mount Transit, PKI hay KV có thể được đặt tên khác; chính sách Vault phải cho phép chính xác thao tác và path thực tế.
+The paths above are examples using default/common mounts. Transit, PKI, or KV mounts may be named differently; Vault policies must permit the exact operation and actual path.
 
-**Điểm cần nhớ:** `plaintext` không có cùng biểu diễn ở mọi bước, và `ciphertext` không đồng nghĩa với chuỗi Base64 của plaintext. Hãy theo hợp đồng field của endpoint.
+**Key takeaway:** `plaintext` does not share the same representation at every step, and `ciphertext` is not Base64-encoded plaintext. Follow each endpoint's field contract.
 
-## 3. Chuyển `String` và `byte[]` bằng UTF-8 trong Java
+## 3. Converting Between `String` and `byte[]` Using UTF-8 in Java
 
-Khi plaintext là văn bản, cần chọn charset để biến ký tự thành byte. Dùng `UTF-8` tường minh thay vì `getBytes()` không tham số hoặc `new String(bytes)` không chỉ định charset:
+When plaintext is text, explicitly pick a charset to turn characters into bytes. Always specify `UTF-8` rather than calling no-arg `getBytes()` or `new String(bytes)` without a charset:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -104,15 +104,15 @@ String roundTrip = new String(
 
 System.out.println(message.equals(roundTrip)); // true
 
-// Chỉ xóa bản sao byte sau khi không còn sử dụng.
+// Zero out this byte copy only after it is no longer needed.
 Arrays.fill(utf8Bytes, (byte) 0);
 ```
 
-Với ký tự ngoài ASCII như `"à"`, một ký tự có thể chiếm nhiều byte UTF-8. Vì vậy `String.length()` không đại diện cho số byte mà endpoint nhận được. Khi áp dụng giới hạn `N bytes`, hãy kiểm tra kích thước sau khi encode UTF-8 chứ không chỉ đếm ký tự Java.
+With non-ASCII characters such as `"à"`, a single character can occupy multiple UTF-8 bytes. Consequently, `String.length()` does not equal the byte count received by an endpoint. When enforcing an `N bytes` limit, measure the length after UTF-8 encoding rather than counting Java characters.
 
-### 3.1. Byte không phải text thì không nên ép thành String
+### 3.1. Non-Text Bytes Should Not Be Forced into a String
 
-Một file DER, khóa nhị phân, số ngẫu nhiên hoặc giá trị giải mã từ Transit có thể chứa các byte không phải UTF-8 hợp lệ. Nếu dùng:
+A DER file, binary key, random bytes, or decrypted Transit output may contain bytes that are not valid UTF-8. If you write:
 
 ```java
 String maybeText = new String(
@@ -120,9 +120,9 @@ String maybeText = new String(
         StandardCharsets.UTF_8);
 ```
 
-Java có thể thay những byte UTF-8 sai bằng ký tự thay thế. Chuyển ngược lại từ `String` có thể **không** khôi phục byte ban đầu. Đừng lấy byte tùy ý rồi “đổi sang String cho tiện”.
+Java may replace invalid UTF-8 sequences with replacement characters. Converting back from that `String` can **fail** to recover the original bytes. Never take arbitrary bytes and "turn them into a String for convenience".
 
-Khi yêu cầu nghiêm ngặt là *dữ liệu phải là UTF-8 hợp lệ*, dùng decoder báo lỗi:
+When the contract strictly requires *valid UTF-8 text*, use a reporting decoder:
 
 ```java
 import java.nio.ByteBuffer;
@@ -142,20 +142,20 @@ static String decodeUtf8Strict(byte[] bytes)
 }
 ```
 
-Nếu `decodeUtf8Strict(...)` thất bại, đầu vào không được chấp nhận như văn bản UTF-8 theo hợp đồng này. Không tự thay bằng charset của máy hoặc `ISO-8859-1` để lẩn tránh lỗi trừ khi endpoint thực sự quy định mã hóa đó.
+If `decodeUtf8Strict(...)` fails, the input is rejected as non-UTF-8 text under this contract. Do not substitute the host's default charset or `ISO-8859-1` to work around errors unless the endpoint explicitly specifies that encoding.
 
-### 3.2. String chứa secrets tồn tại trong bộ nhớ
+### 3.2. Secret Strings Persist in Memory
 
-`String` của Java là đối tượng bất biến; ứng dụng không thể bảo đảm xóa sạch nội dung của nó theo ý muốn. `byte[]` có thể được ghi đè bằng `Arrays.fill` sau sử dụng, nhưng cũng không đảm bảo mọi bản sao bên trong thư viện/heap đã bị xóa. Vì vậy:
+Java `String`s are immutable; an application cannot reliably wipe their contents on demand. A `byte[]` can be overwritten with `Arrays.fill` after use, though even then there is no guarantee every internal library or heap copy was cleared. Therefore:
 
-- Giữ plaintext trong bộ nhớ ngắn nhất có thể và không tạo nhiều bản sao không cần thiết.
-- Không đưa String/byte chứa secret vào log, exception message hoặc trace.
-- Tránh dùng `toString()` tự sinh trên DTO/record có password hoặc API key.
-- Chỉ dùng byte thay vì String khi API và nhu cầu xử lý cho phép; JSON Base64 vẫn tạo ra biểu diễn text ở biên giao tiếp.
+- Keep plaintext in memory for as short a time as possible and avoid unnecessary copies.
+- Never place secret Strings or bytes into logs, exception messages, or traces.
+- Avoid auto-generated `toString()` methods on DTOs/records containing passwords or API keys.
+- Prefer bytes over Strings whenever the API and processing logic allow; Base64 JSON still produces a text representation at the wire boundary.
 
-## 4. Base64 chuẩn của Java: encode và decode
+## 4. Standard Java `Base64`: Encoding and Decoding
 
-Java cung cấp `java.util.Base64`. Với Vault Transit, biểu diễn field `plaintext` theo yêu cầu Base64 thông thường nên dùng **basic Base64** của Java:
+Java provides `java.util.Base64`. For Vault Transit, representing `plaintext` as standard Base64 should use Java's **basic Base64**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -172,33 +172,33 @@ String restored = new String(decoded, StandardCharsets.UTF_8);
 System.out.println(restored.equals(input)); // true
 ```
 
-`Base64.getEncoder()` dùng bảng ký tự Base64 cơ bản; `getDecoder()` là decoder tương ứng. `encodeToString` tạo ra chuỗi ASCII hợp lệ để đặt trong trường JSON mà endpoint yêu cầu.
+`Base64.getEncoder()` uses the basic Base64 alphabet; `getDecoder()` is its matching decoder. `encodeToString` yields a valid ASCII string suitable for JSON fields expected by the endpoint.
 
-### 4.1. Base64 basic, URL-safe và MIME khác nhau
+### 4.1. Basic, URL-Safe, and MIME Base64 Differ
 
-| Biến thể Java | Chữ ký | Khi nào phù hợp |
+| Java Variant | API | When Appropriate |
 |---|---|---|
-| Basic | `Base64.getEncoder()/getDecoder()` | Các JSON field yêu cầu Base64 tiêu chuẩn, như Transit `plaintext` |
-| URL-safe | `Base64.getUrlEncoder()/getUrlDecoder()` | Khi API cụ thể quy định Base64URL, dùng ký tự `-` và `_` |
-| MIME | `Base64.getMimeEncoder()/getMimeDecoder()` | Dữ liệu theo định dạng MIME có thể có xuống dòng |
+| Basic | `Base64.getEncoder()/getDecoder()` | JSON fields requiring standard Base64, such as Transit `plaintext` |
+| URL-safe | `Base64.getUrlEncoder()/getUrlDecoder()` | When a specific API mandates Base64URL, using `-` and `_` |
+| MIME | `Base64.getMimeEncoder()/getMimeDecoder()` | MIME-formatted data that may include line breaks |
 
-Không tự thay basic bằng URL-safe hoặc MIME “cho đẹp URL”: cùng dãy byte có thể cho chuỗi khác ở các ký tự `+`, `/`, `-`, `_`. Vault Transit yêu cầu Base64 cho nội dung, không phải tùy ý Base64URL. Nếu tài liệu của một endpoint cho phép format riêng, làm đúng format được ghi trong request và response.
+Do not swap basic for URL-safe or MIME "to look nicer in URLs": the same bytes yield different characters (`+`, `/`, `-`, `_`). Vault Transit requires standard Base64 for payloads, not arbitrary Base64URL. If an endpoint documents a custom format, match the exact documented format on both requests and responses.
 
-**Padding:** Base64 chuẩn thường có `=` ở cuối để đệm đến độ dài chia hết cho bốn, ví dụ `"aGVsbG8="`. Một số decoder chấp nhận dữ liệu bỏ padding; nếu giao thức yêu cầu dạng chuẩn/canonical, hãy xác nhận cả biểu diễn chứ không chỉ decode được.
+**Padding:** Standard Base64 typically ends with `=` padding to a multiple of four characters, such as `"aGVsbG8="`. Some decoders accept unpadded inputs; if a protocol requires canonical padding, validate the encoded form explicitly rather than checking only that it decodes.
 
-### 4.2. Base64 làm dữ liệu dài hơn
+### 4.2. Base64 Expands Data Size
 
-Với `n` byte, chuỗi Base64 có padding thường dài `4 × ceil(n / 3)` ký tự. Ví dụ:
+For `n` bytes, a padded Base64 string is typically `4 × ceil(n / 3)` characters long. For example:
 
-- 3 byte → 4 ký tự Base64.
-- 5 byte (`"hello"`) → 8 ký tự.
-- 1.024 byte → 1.368 ký tự.
+- 3 bytes → 4 Base64 characters.
+- 5 bytes (`"hello"`) → 8 characters.
+- 1,024 bytes → 1,368 characters.
 
-Độ dài Base64 lớn hơn dữ liệu gốc khoảng một phần ba trước khi tính overhead JSON. Khi lưu/tải khối binary lớn, cần xem giới hạn kích thước request, giới hạn ứng dụng và giải pháp lưu trữ phù hợp; Vault KV không phải dịch vụ lưu file lớn.
+Base64 length is roughly one-third larger than the raw data before accounting for JSON overhead. When storing or transferring large binary blobs, consider request size limits, application limits, and appropriate storage solutions; Vault KV is not a bulk file store.
 
-### 4.3. Không echo dữ liệu Base64 khi lỗi
+### 4.3. Do Not Echo Base64 Data on Errors
 
-`Base64.getDecoder().decode(...)` có thể ném `IllegalArgumentException` nếu chuỗi không đúng format. Với secrets, không đưa chuỗi đầu vào vào thông báo lỗi:
+`Base64.getDecoder().decode(...)` throws `IllegalArgumentException` on malformed input. For secrets, never include the input string in error messages:
 
 ```java
 import java.util.Arrays;
@@ -209,16 +209,16 @@ static byte[] decodeRequiredBase64(
 
     if (!(value instanceof String encoded) || encoded.isBlank()) {
         throw new IllegalArgumentException(
-                field + " phải là chuỗi Base64 không rỗng");
+                field + " must be a non-empty Base64 string");
     }
     if (maxBytes <= 0) {
-        throw new IllegalArgumentException("Giới hạn byte không hợp lệ");
+        throw new IllegalArgumentException("Invalid byte limit");
     }
 
-    // Giới hạn sớm để tránh allocate quá nhiều bộ nhớ cho input lớn.
+    // Early bound check to avoid allocating excessive memory for oversized input.
     if (encoded.length() > 4L * ((maxBytes + 2L) / 3L) + 4L) {
         throw new IllegalArgumentException(
-                field + " vượt giới hạn kích thước");
+                field + " exceeds size limit");
     }
 
     byte[] decoded;
@@ -226,28 +226,28 @@ static byte[] decodeRequiredBase64(
         decoded = Base64.getDecoder().decode(encoded);
     } catch (IllegalArgumentException invalidBase64) {
         throw new IllegalArgumentException(
-                field + " không phải Base64 hợp lệ");
+                field + " is not valid Base64");
     }
 
     if (decoded.length > maxBytes) {
         Arrays.fill(decoded, (byte) 0);
         throw new IllegalArgumentException(
-                field + " vượt giới hạn sau giải mã");
+                field + " exceeds decoded size limit");
     }
     return decoded;
 }
 ```
 
-Helper minh họa giới hạn kích thước và bảo vệ nội dung lỗi; giá trị `maxBytes` nên xuất phát từ hợp đồng và giới hạn tài nguyên của hệ thống. Nó không thực hiện encryption hay xác minh tính xác thực dữ liệu. Nếu cần Base64 canonical, có thể kiểm tra chuỗi mã hóa lại bằng encoder tương ứng theo chính sách đã chọn.
+This helper demonstrates size bounds and safe error messages; `maxBytes` should come from your system's contract and resource limits. It performs neither encryption nor authenticity verification. If canonical Base64 is required, re-encode with the corresponding encoder per your policy.
 
-## 5. KV v2: JSON value không tự là Base64
+## 5. KV v2: JSON Values Are Not Automatically Base64
 
-KV v2 lưu một object JSON; secret có thể chứa string, number, boolean, object lồng nhau và array. Ví dụ:
+KV v2 stores a JSON object; a secret can hold strings, numbers, booleans, nested objects, and arrays. For example:
 
 ```json
 {
   "data": {
-    "api_token": "<gia-tri-bi-mat>",
+    "api_token": "<secret-value>",
     "enabled": true,
     "retry_count": 3,
     "endpoint": "https://internal.example"
@@ -255,9 +255,9 @@ KV v2 lưu một object JSON; secret có thể chứa string, number, boolean, o
 }
 ```
 
-Đây là phần **request body** minh họa khi ghi KV v2 qua endpoint HTTP `secret/data/services/billing`. Các trường `api_token` và `endpoint` là **text bình thường**. Việc response được truyền bằng JSON qua HTTPS không có nghĩa chúng đã được Base64 encode.
+This illustrates the **request body** when writing to KV v2 via the HTTP endpoint `secret/data/services/billing`. The `api_token` and `endpoint` fields are **plain text**. Transporting JSON over HTTPS does not mean individual fields are Base64-encoded.
 
-### 5.1. Đọc dữ liệu KV bằng Spring Vault
+### 5.1. Reading KV Data with Spring Vault
 
 ```java
 import java.util.Map;
@@ -271,25 +271,25 @@ VaultKeyValueOperations kv = vaultOperations.opsForKeyValue(
 
 VaultResponse response = kv.get("services/billing");
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Không tìm thấy billing secret");
+    throw new IllegalStateException("Billing secret not found");
 }
 
 Map<String, Object> data = response.getRequiredData();
 Object tokenValue = data.get("api_token");
 if (!(tokenValue instanceof String token) || token.isBlank()) {
-    throw new IllegalArgumentException("api_token không hợp lệ");
+    throw new IllegalArgumentException("Invalid api_token");
 }
 
-// Dùng token trong thành phần thực sự cần; không log token hoặc data.
+// Use token only in components that actually need it; do not log token or data.
 ```
 
-Với API KV mức cao, `getData()` ở ví dụ này trỏ đến **dữ liệu nghiệp vụ**; khi đọc trực tiếp endpoint `vaultOperations.read("secret/data/services/billing")`, phản hồi KV v2 có thêm object `data` chứa `data` và `metadata`. Đừng nhầm lớp bọc JSON với quy tắc Base64 của một field.
+With the high-level KV API, `getData()` in this example points directly to the **business data**; when reading the raw endpoint via `vaultOperations.read("secret/data/services/billing")`, the KV v2 response wraps `data` and `metadata` inside an outer `data` object. Never confuse JSON wrapper layers with per-field Base64 rules.
 
-**Không giải mã `api_token` bằng Base64 theo phỏng đoán.** Token phải được xử lý theo hợp đồng của hệ thống phát hành nó. Một chuỗi có các ký tự hợp lệ cho Base64 không chứng minh nó được cố ý mã hóa theo Base64.
+**Never Base64-decode `api_token` on a hunch.** Tokens must be handled according to the issuing system's contract. A string containing valid Base64 characters does not prove it was intentionally Base64-encoded.
 
-### 5.2. Khi cần lưu dữ liệu binary vào KV
+### 5.2. When Storing Binary Data in KV
 
-Giả sử ứng dụng quyết định lưu một blob nhị phân nhỏ dưới dạng Base64. Đây là **hợp đồng do ứng dụng đặt ra**, không phải tự động cho mọi field KV:
+Suppose an application decides to store a small binary blob as Base64. That is an **application-defined contract**, not an automatic property of every KV field:
 
 ```json
 {
@@ -299,13 +299,13 @@ Giả sử ứng dụng quyết định lưu một blob nhị phân nhỏ dướ
 }
 ```
 
-`"AAECAwQ="` là Base64 của năm byte `00 01 02 03 04`, không phải một ciphertext. Quy tắc giải mã:
+`"AAECAwQ="` is Base64 for the five bytes `00 01 02 03 04`, not a ciphertext. Decoding rule:
 
 ```java
 Map<String, Object> data = response.getRequiredData();
 
 if (!"base64".equals(data.get("encoding"))) {
-    throw new IllegalArgumentException("encoding không được hỗ trợ");
+    throw new IllegalArgumentException("Unsupported encoding");
 }
 
 byte[] blob = decodeRequiredBase64(
@@ -314,26 +314,26 @@ byte[] blob = decodeRequiredBase64(
         64 * 1024);
 
 try {
-    // Chuyển byte đến consumer được phép dùng binary.
-    // Không ép blob thành String khi không có hợp đồng charset.
+    // Pass bytes to an authorized binary consumer.
+    // Do not force blob into a String without a charset contract.
 } finally {
     java.util.Arrays.fill(blob, (byte) 0);
 }
 ```
 
-Các đoạn code dùng cùng biến `response` để minh họa luồng đọc; trong ứng dụng thật hãy dùng response từ **path chứa blob**, không dùng response từ `services/billing` nếu schema của nó không có `blob_base64`. Mỗi path cần schema và giới hạn dữ liệu cụ thể.
+The snippets reuse the `response` variable name to illustrate the reading pattern; in real applications, read from the **path containing the blob**, not `services/billing` if its schema lacks `blob_base64`. Each path requires its own explicit schema and size limits.
 
-Nếu DTO có thuộc tính `byte[]`, một số bộ chuyển đổi JSON (ví dụ Jackson mặc định trong nhiều cấu hình) có thể ánh xạ một chuỗi Base64 thành byte array. Nhưng kết quả đó **phụ thuộc converter được cấu hình**, không làm cho mọi `String` trong KV tự thành byte[] và không thay thế kiểm tra encoding hoặc kích thước.
+If a DTO declares a `byte[]` property, some JSON converters (such as Jackson in many default setups) map a Base64 string to a byte array automatically. However, that behavior **depends on the configured converter**—it does not turn every `String` in KV into a `byte[]` and does not replace encoding or size validation.
 
-## 6. Transit encrypt: request `plaintext` là Base64, response `ciphertext` là opaque
+## 6. Transit Encrypt: Request `plaintext` Is Base64, Response `ciphertext` Is Opaque
 
-Transit secrets engine cho phép ứng dụng yêu cầu Vault mã hóa dữ liệu bằng khóa do Vault quản lý, thay vì tải khóa mã hóa về ứng dụng. Với endpoint HTTP:
+The Transit secrets engine lets applications ask Vault to encrypt data using Vault-managed keys instead of downloading encryption keys to the application. For the HTTP endpoint:
 
 ```text
 POST /v1/transit/encrypt/:name
 ```
 
-Trường `plaintext` trong request là **Base64 của plaintext bytes**. Ví dụ mã hóa năm byte `hello`:
+The `plaintext` field in the request is **Base64 of the plaintext bytes**. For example, encrypting the five bytes `hello`:
 
 ```json
 {
@@ -341,7 +341,7 @@ Trường `plaintext` trong request là **Base64 của plaintext bytes**. Ví d�
 }
 ```
 
-Phản hồi rút gọn:
+Abbreviated response:
 
 ```json
 {
@@ -351,14 +351,14 @@ Phản hồi rút gọn:
 }
 ```
 
-Giá trị `vault:v1:...` chỉ minh họa cấu trúc **ciphertext được Vault tạo ra**, không phải ciphertext thật có thể giải mã. Phần `v1` trong ciphertext là thông tin phiên bản khóa/định dạng của Transit, **không phải** storage version KV v2 và cũng không phải JSON schema version.
+`vault:v1:...` only illustrates the **Vault-generated ciphertext** format, not a real decryptable ciphertext. The `v1` prefix inside the ciphertext denotes Transit's key/format version—**not** a KV v2 storage version and **not** a JSON schema version.
 
-### 6.1. Quy trình từng bước
+### 6.1. Step-by-Step Flow
 
 ```text
-Ứng dụng Java
+Java Application
     │
-    ├─ Nội dung dạng String (nếu thực sự là text)
+    ├─ String content (if genuinely text)
     │      └─ getBytes(UTF_8)
     │              ▼
     │           byte[]
@@ -376,11 +376,11 @@ Giá trị `vault:v1:...` chỉ minh họa cấu trúc **ciphertext được Vau
                        Opaque String
 ```
 
-Không thực hiện `Base64.getDecoder().decode(ciphertext)`. Nếu cần giải mã, gửi **nguyên chuỗi** đó tới endpoint Transit decrypt với đúng khóa và ngữ cảnh (nếu có).
+Never run `Base64.getDecoder().decode(ciphertext)`. To decrypt, send **that exact string** to the Transit decrypt endpoint with the right key and context (if applicable).
 
-### 6.2. Ví dụ Java gọi Transit qua `VaultOperations.write(...)`
+### 6.2. Java Example Calling Transit via `VaultOperations.write(...)`
 
-Đoạn mã dùng endpoint HTTP thông qua `VaultOperations` để cho thấy rõ hợp đồng JSON của Transit. Giả sử Transit được mount tại `transit`, đã có khóa `orders-key` và workload có quyền encrypt:
+This snippet calls the HTTP endpoint through `VaultOperations` to make Transit's JSON contract explicit. Assume Transit is mounted at `transit`, key `orders-key` exists, and the workload has encrypt permission:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -407,24 +407,24 @@ static String encryptText(
 static String requireStringData(
         VaultResponse response, String field) {
     if (response == null || response.getData() == null) {
-        throw new IllegalStateException("Vault không trả dữ liệu");
+        throw new IllegalStateException("Vault returned no data");
     }
     Object value = response.getRequiredData().get(field);
     if (!(value instanceof String text) || text.isBlank()) {
         throw new IllegalStateException(
-                "Vault không trả trường " + field + " hợp lệ");
+                "Vault did not return a valid " + field + " field");
     }
     return text;
 }
 ```
 
-Ví dụ mang tính giáo dục; nếu `text` chứa secret, việc tạo `String` và chuỗi Base64 có thể để lại bản sao trong bộ nhớ. Trong ứng dụng cần kiểm soát chặt bí mật, API dạng byte và vòng đời dữ liệu nên được thiết kế riêng. Tuyệt đối không log `text`, `plaintextBase64`, response hoặc payload.
+This example is educational; if `text` contains a secret, creating `String` and Base64 copies can leave artifacts in memory. In applications with strict secret-handling requirements, design byte-oriented APIs and memory lifecycles deliberately. Never log `text`, `plaintextBase64`, responses, or payloads.
 
-Spring Vault cũng có API cấp cao dành cho Transit qua `VaultOperations.opsForTransit()`; overload và cách biểu diễn dữ liệu có thể phụ thuộc phiên bản Spring Vault. Bài này dùng đường `VaultOperations.write` để giải thích rõ yêu cầu field của Vault HTTP API, không mặc định mọi overload cấp cao đều nhận plaintext/Base64 theo cùng kiểu.
+Spring Vault also offers a high-level Transit API via `VaultOperations.opsForTransit()`; available overloads and data representations depend on the Spring Vault version. This lesson uses `VaultOperations.write` to make the Vault HTTP API's field requirements explicit rather than assuming every high-level overload takes plaintext/Base64 identically.
 
-### 6.3. Lưu ý với `context`
+### 6.3. Note on `context`
 
-Một số Transit key được cấu hình để dẫn xuất khóa theo context. Khi endpoint yêu cầu field `context`, giá trị này cũng là **Base64 của context bytes**:
+Some Transit keys are configured for key derivation using a context. When the endpoint expects a `context` field, that value is likewise **Base64 of the context bytes**:
 
 ```java
 String contextBase64 = Base64.getEncoder().encodeToString(
@@ -435,11 +435,11 @@ Map<String, Object> body = Map.of(
         "context", contextBase64);
 ```
 
-Đoạn trên chỉ minh họa cách tạo hai giá trị chuỗi và giả định `plaintextBase64` đã được tạo. **Đừng coi context là mật khẩu thay cho khóa**, hoặc tự thêm context ngẫu nhiên rồi giả định giải mã vẫn hoạt động. Các thao tác encrypt/decrypt phải đáp ứng đúng yêu cầu về context của key được cấu hình.
+This snippet merely shows how to construct the two string values and assumes `plaintextBase64` has already been created. **Do not treat context as a password replacing the key**, or supply arbitrary random contexts assuming decryption will still work. Encrypt and decrypt operations must satisfy the configured key's exact context rules.
 
-## 7. Transit decrypt: trả byte gốc qua field Base64
+## 7. Transit Decrypt: Returning Original Bytes via a Base64 Field
 
-Để giải mã, ứng dụng gửi **chuỗi ciphertext Vault** tới:
+To decrypt, the application sends the **Vault ciphertext string** to:
 
 ```text
 POST /v1/transit/decrypt/:name
@@ -453,7 +453,7 @@ Request:
 }
 ```
 
-Khi giải mã thành công, response có trường `plaintext` là **Base64 của byte ban đầu**:
+Upon successful decryption, the response's `plaintext` field is **Base64 of the original bytes**:
 
 ```json
 {
@@ -463,21 +463,21 @@ Khi giải mã thành công, response có trường `plaintext` là **Base64 c�
 }
 ```
 
-Do đó luồng Java chính xác là:
+Therefore, the correct Java flow is:
 
 ```text
 Opaque Vault ciphertext
-        │ gửi nguyên String đến Transit decrypt
+        │ send exact String to Transit decrypt
         ▼
 response.data.plaintext (Base64 String)
         │ Base64.getDecoder().decode(...)
         ▼
 byte[] clearBytes
-        ├── Nếu byte là UTF-8 text → strict decode → String
-        └── Nếu byte là binary    → giữ byte[], không tự chuyển String
+        ├── If bytes are UTF-8 text → strict decode → String
+        └── If bytes are binary     → keep byte[], do not auto-convert to String
 ```
 
-### 7.1. Ví dụ Java nhận dữ liệu giải mã
+### 7.1. Java Example Receiving Decrypted Data
 
 ```java
 import java.util.Base64;
@@ -491,7 +491,7 @@ static byte[] decryptBytes(
 
     if (ciphertext == null || ciphertext.isBlank()) {
         throw new IllegalArgumentException(
-                "Thiếu ciphertext");
+                "Missing ciphertext");
     }
 
     VaultResponse response = vault.write(
@@ -508,9 +508,9 @@ static byte[] decryptBytes(
 }
 ```
 
-`requireStringData` và `decodeRequiredBase64` là các helper đã được giới thiệu ở mục trước. Với key có context bắt buộc, request decrypt cần đúng context (và các tham số liên quan) như khi encrypt. Nếu không, Vault có thể từ chối giải mã hoặc trả lỗi xác thực dữ liệu theo cấu hình key.
+`requireStringData` and `decodeRequiredBase64` are the helpers introduced earlier. For keys requiring a context, the decrypt request must pass the exact matching context (and related parameters) used during encryption; otherwise, Vault rejects decryption or reports an authentication failure per key settings.
 
-Ví dụ sử dụng trong bài thực hành:
+Practice usage example:
 
 ```java
 String ciphertext = encryptText(vaultOperations, "hello");
@@ -518,59 +518,59 @@ byte[] clear = decryptBytes(vaultOperations, ciphertext);
 
 try {
     String restored = decodeUtf8Strict(clear);
-    System.out.println("Khôi phục đúng: " + restored.equals("hello"));
+    System.out.println("Restored accurately: " + restored.equals("hello"));
 } finally {
     java.util.Arrays.fill(clear, (byte) 0);
 }
 ```
 
-**Chỉ dùng dữ liệu giả như `"hello"` trong log/test.** Với plaintext thật, không in ra chuỗi đã giải mã. `decodeUtf8Strict` trong ví dụ có thể ném `CharacterCodingException`; phương thức gọi phải khai báo hoặc xử lý checked exception này.
+**Only use dummy data like `"hello"` in logs/tests.** For real plaintext, never print decrypted strings. `decodeUtf8Strict` in the example can throw `CharacterCodingException`; callers must declare or handle this checked exception.
 
-### 7.2. Những field Transit khác dễ gây nhầm
+### 7.2. Other Easily Confused Transit Fields
 
-| Trường/endpoint Transit | Biểu diễn thông dụng | Sai lầm cần tránh |
+| Transit Field / Endpoint | Common Representation | Mistake to Avoid |
 |---|---|---|
-| `plaintext` trong encrypt | Base64 bytes | Gửi trực tiếp `"hello"` mà không Base64 encode |
-| `ciphertext` trong encrypt/decrypt | Opaque `vault:vN:...` string | Cố decode toàn chuỗi như Base64 |
-| `plaintext` trả về từ decrypt | Base64 bytes | Dùng nguyên chuỗi `"aGVsbG8="` như văn bản người dùng |
-| `context` | Base64 bytes | Đưa text thô hoặc thay context giữa hai lượt |
-| `transit/rewrap/:name` request `ciphertext` | Opaque Vault ciphertext | Decode plaintext về ứng dụng trước khi rewrap một cách không cần thiết |
-| `transit/sign/:name` request `input` | Base64 bytes theo hợp đồng endpoint | Nhầm “bytes cần ký” với biểu diễn String đã đổi charset |
-| `transit/verify/:name` | Input/signature theo hợp đồng riêng của verify | Coi signature `vault:vN:...` là cùng kiểu với plaintext Base64 |
+| `plaintext` in encrypt | Base64 bytes | Sending `"hello"` directly without Base64 encoding |
+| `ciphertext` in encrypt/decrypt | Opaque `vault:vN:...` string | Trying to decode the whole string as Base64 |
+| `plaintext` returned by decrypt | Base64 bytes | Treating `"aGVsbG8="` directly as user text |
+| `context` | Base64 bytes | Passing raw text or changing context between calls |
+| `transit/rewrap/:name` request `ciphertext` | Opaque Vault ciphertext | Decrypting plaintext back to the app unnecessarily before rewrapping |
+| `transit/sign/:name` request `input` | Base64 bytes per endpoint contract | Confusing "bytes to sign" with a re-encoded String representation |
+| `transit/verify/:name` | Input/signature per verify's contract | Treating `vault:vN:...` signatures like Base64 plaintext |
 
-Với sign, verify, HMAC hay key derivation, cần kiểm tra thêm trường `hash_algorithm`, `prehashed`, `context` và các tùy chọn key tương ứng; không tự áp dụng một quy tắc duy nhất cho mọi field chỉ vì cùng thuộc Transit. Luồng ở đây tập trung vào encrypt/decrypt.
+For sign, verify, HMAC, or key derivation, also check `hash_algorithm`, `prehashed`, `context`, and key-specific options; do not apply one blanket rule to every field just because it belongs to Transit. The flow here focuses on encrypt/decrypt.
 
-## 8. PKI: chứng chỉ PEM là text có Base64 bên trong
+## 8. PKI: PEM Certificates Are Text Containing Base64 Inside
 
-PKI secrets engine cấp và quản lý chứng chỉ. Khi gọi endpoint cấp chứng chỉ, ví dụ:
+The PKI secrets engine issues and manages certificates. When calling an issuance endpoint, such as:
 
 ```text
 POST /v1/pki/issue/:role
 ```
 
-response thường có các field như `certificate`, `issuing_ca`, `ca_chain`, `serial_number`, và trong trường hợp Vault tạo key, có thể có `private_key`.
+the response commonly includes fields like `certificate`, `issuing_ca`, `ca_chain`, `serial_number`, and—when Vault generates the key—`private_key`.
 
-Một chuỗi PEM có hình thức:
+A PEM string looks like:
 
 ```text
 -----BEGIN CERTIFICATE-----
-MIIB... (nội dung Base64 minh họa, không phải chứng chỉ hợp lệ)
+MIIB... (illustrative Base64 content, not a valid certificate)
 -----END CERTIFICATE-----
 ```
 
-**PEM không phải chuỗi Base64 thuần.** Nó có header/footer, newline và phần Base64 mã hóa **DER bytes** ở giữa. Vì vậy không làm:
+**PEM is not a raw Base64 string.** It has headers/footers, line breaks, and Base64 encoding of **DER bytes** in the middle. Therefore, do not write:
 
 ```java
-// SAI: toàn bộ PEM không phải input hợp lệ cho basic Base64 decoder.
+// WRONG: the full PEM is not valid input for the basic Base64 decoder.
 // byte[] certificate = Base64.getDecoder().decode(pemText);
 ```
 
-Hai cách xử lý thông dụng:
+Two common ways to handle it:
 
-1. Giữ nguyên **PEM String** khi consumer thực sự chấp nhận PEM, ví dụ một phần cấu hình TLS.
-2. Parse PEM bằng API X.509 trong Java hoặc thư viện PKI phù hợp để thu được `X509Certificate` và kiểm tra thuộc tính/chứng chỉ.
+1. Keep the **PEM String** intact when the consumer natively expects PEM, such as parts of TLS configuration.
+2. Parse the PEM using Java's X.509 APIs or a suitable PKI library to obtain an `X509Certificate` and inspect its attributes.
 
-### 8.1. Đọc PEM certificate bằng Java
+### 8.1. Reading a PEM Certificate in Java
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -585,7 +585,7 @@ static X509Certificate parseCertificatePem(String pem)
 
     if (pem == null || pem.isBlank()) {
         throw new IllegalArgumentException(
-                "certificate phải là PEM không rỗng");
+                "certificate must be a non-empty PEM");
     }
 
     byte[] encodedText = pem.getBytes(StandardCharsets.US_ASCII);
@@ -600,11 +600,11 @@ static X509Certificate parseCertificatePem(String pem)
 }
 ```
 
-`CertificateFactory` với `X.509` hỗ trợ đọc chứng chỉ ở dạng mã hóa X.509 phù hợp; nó không tự tạo trust hay xác nhận rằng chứng chỉ được CA mong muốn tin cậy. Kiểm tra chain, hostname/SAN, thời hạn, EKU/key usage, thu hồi và trust anchor tùy kịch bản TLS. Với dữ liệu PEM nhiều chứng chỉ, cần parse theo cấu trúc tương ứng thay vì đọc mỗi chứng chỉ đầu tiên rồi cho rằng đã có chain đầy đủ.
+`CertificateFactory` with `X.509` parses certificates in supported X.509 encodings; it does not establish trust or verify that the certificate is trusted by your target CA. Validate the chain, hostname/SAN, validity period, EKU/key usage, revocation, and trust anchors according to your TLS scenario. For multi-certificate PEM payloads, parse the entire sequence rather than reading only the first certificate and assuming you have the full chain.
 
-### 8.2. Lấy chứng chỉ từ phản hồi PKI
+### 8.2. Extracting a Certificate from a PKI Response
 
-Ví dụ qua `VaultOperations.write`, giả sử role `service-cert` và policy phù hợp:
+Example using `VaultOperations.write`, assuming role `service-cert` and matching policy:
 
 ```java
 import java.util.Map;
@@ -619,29 +619,29 @@ VaultResponse issued = vaultOperations.write(
 String pem = requireStringData(issued, "certificate");
 X509Certificate certificate = parseCertificatePem(pem);
 
-// Có thể đọc certificate.getNotAfter() để quan sát hạn chứng chỉ.
-// Không log toàn bộ response; có thể có private_key nhạy cảm.
+// You can read certificate.getNotAfter() to inspect expiration.
+// Do not log the full response; it may contain a sensitive private_key.
 ```
 
-Đoạn này là ví dụ API mức thấp; Spring Vault cũng có API PKI cấp cao phù hợp với một số nghiệp vụ. Endpoint issue có thể trả private key nếu tạo key server-side; tùy cách cấp chứng chỉ/CSR, nội dung response có thể khác. **Không xem `private_key` là metadata an toàn để log** và không nhét nó vào một DTO dùng để ghi trace chung.
+This illustrates the low-level API; Spring Vault also provides high-level PKI APIs for some workflows. The issue endpoint may return a private key if generated server-side; response contents vary depending on issuance/CSR mode. **Never treat `private_key` as safe metadata to log** and never place it into a DTO logged in general traces.
 
-### 8.3. DER, PEM và private key
+### 8.3. DER, PEM, and Private Keys
 
-| Dạng | Biểu diễn | Cách xử lý đúng |
+| Form | Representation | Correct Handling |
 |---|---|---|
-| DER certificate | Byte nhị phân theo ASN.1 DER | Đưa bytes vào `CertificateFactory` hoặc thư viện phù hợp |
-| PEM certificate | Văn bản BEGIN/END + Base64 DER | Giữ nguyên PEM hoặc dùng parser nhận PEM |
-| PEM private key | Văn bản BEGIN/END của key, có thể có cấu trúc/định dạng khác nhau | Chỉ parse với công cụ/định dạng khóa đúng, giới hạn truy cập |
-| `ca_chain` trong JSON PKI | Thường là mảng PEM certificate | Kiểm tra `List<?>` rồi từng `String`; không coi là một blob Base64 |
-| `serial_number` | Chuỗi định danh serial theo API | Không tự Base64-decode |
+| DER certificate | Binary bytes per ASN.1 DER | Pass bytes to `CertificateFactory` or an appropriate library |
+| PEM certificate | BEGIN/END text + Base64 DER | Keep PEM intact or use a PEM-aware parser |
+| PEM private key | BEGIN/END key text, potentially varying formats | Parse only with the proper key tool/format and restrict access |
+| `ca_chain` in PKI JSON | Typically an array of PEM certificates | Validate `List<?>` and each `String`; do not treat as a single Base64 blob |
+| `serial_number` | API-formatted serial identifier string | Do not Base64-decode |
 
-Một số endpoint PKI trả **raw PEM body** thay vì JSON, ví dụ URL chứa `/pem` theo API cụ thể. `VaultOperations.read(...)` dành cho mô hình phản hồi JSON không phải lúc nào cũng phù hợp để đọc một body PEM thuần. Hãy chọn HTTP client/response body type đúng với endpoint đó; không giả định mọi URL dưới mount `pki` đều trả `VaultResponse` có `data` map.
+Some PKI endpoints return a **raw PEM body** instead of JSON, such as URLs ending in `/pem` per the specific API. `VaultOperations.read(...)`, designed for JSON response models, is not always suited for reading a plain PEM body. Select the HTTP client/response body type matching that endpoint; never assume every URL under a `pki` mount returns a `VaultResponse` with a `data` map.
 
-## 9. Các endpoint khác: format theo request, không theo “cảm giác”
+## 9. Other Endpoints: Follow the Request Format, Not Guesswork
 
-Vault có các endpoint hệ thống hỗ trợ tạo dữ liệu ngẫu nhiên hoặc thao tác encoding với format được khai báo trong request. Ví dụ nhóm `sys/tools/random` có thể trả `random_bytes` theo format như Base64 hoặc hex.
+Vault offers system endpoints for generating random bytes or encoding operations using a format declared in the request. For example, `sys/tools/random` can return `random_bytes` in formats such as Base64 or hex.
 
-Giả sử API response cung cấp:
+Suppose the API response returns:
 
 ```json
 {
@@ -651,34 +651,34 @@ Giả sử API response cung cấp:
 }
 ```
 
-Nếu **đã yêu cầu Base64**, có thể decode bằng `Base64.getDecoder()`. Nếu format là hex, chuỗi phải được giải mã theo **hex**, không phải Base64. Nếu endpoint trả raw body, cần đọc body dưới dạng bytes hoặc text theo content type tương ứng.
+If **Base64 was requested**, decode with `Base64.getDecoder()`. If the format is hex, decode as **hex**, not Base64. If an endpoint returns a raw body, read the body as bytes or text according to its content type.
 
-Đừng áp dụng `Base64.getDecoder()` chỉ vì response chứa một `String` “trông giống Base64”. Với token và lease ID, giá trị có thể là opaque token hoặc identifier; mọi cố gắng “giải mã” không được endpoint quy định có thể làm hỏng dữ liệu.
+Never call `Base64.getDecoder()` just because a response contains a `String` that "looks like Base64". For tokens and lease IDs, values may be opaque tokens or identifiers; attempting an undocumented decode corrupts the data.
 
-## 10. Khi nào dùng `String`, `byte[]`, DTO và Map?
+## 10. When to Use `String`, `byte[]`, DTO, or Map
 
-| Trường hợp | Kiểu Java gợi ý | Ghi chú |
+| Case | Recommended Java Type | Notes |
 |---|---|---|
-| KV field hostname | `String` | Không decode Base64 |
-| KV field binary theo quy ước `blob_base64` | `String` ở DTO wire; `byte[]` sau decode | Kiểm tra kích thước và format trước khi sử dụng |
-| Plaintext trước Transit encrypt | `byte[]` nếu dữ liệu nhị phân; `String` nếu là text | Nếu là text, chỉ định UTF-8 trước khi Base64 |
-| Transit ciphertext | `String` | Chuỗi opaque; không Base64-decode toàn chuỗi |
-| Transit decrypt plaintext response | `String` Base64 tại ranh giới wire → `byte[]` | Chỉ chuyển thành text nếu chắc chắn dữ liệu là UTF-8 |
-| PKI certificate PEM | `String` hoặc `X509Certificate` | Parse PEM; không coi toàn chuỗi là Base64 |
-| PKI private key | Kiểu key riêng hoặc biểu diễn bảo mật của thư viện | Giới hạn truy cập, tránh log, quản lý vòng đời |
-| Các field cùng schema trong một phản hồi | DTO có kiểu | Cần validator, không chỉ dựa vào JSON mapping |
-| Field động chưa rõ kiểu | `Map<String, Object>` | Kiểm tra runtime bằng `instanceof` |
+| KV hostname field | `String` | Do not Base64-decode |
+| KV binary field by convention `blob_base64` | `String` on wire DTO; `byte[]` after decoding | Validate size and format before use |
+| Plaintext before Transit encrypt | `byte[]` if binary; `String` if text | If text, specify UTF-8 explicitly before Base64 |
+| Transit ciphertext | `String` | Opaque string; do not Base64-decode the whole string |
+| Transit decrypt plaintext response | Base64 `String` at wire boundary → `byte[]` | Convert to text only when guaranteed to be UTF-8 |
+| PKI PEM certificate | `String` or `X509Certificate` | Parse PEM; do not treat the whole string as Base64 |
+| PKI private key | Dedicated key type or library secure container | Restrict access, never log, manage lifecycle |
+| Fixed-schema fields in a response | Typed DTO | Still requires validation beyond JSON mapping |
+| Dynamic fields with unknown schema | `Map<String, Object>` | Runtime checks via `instanceof` |
 
-### 10.1. Không ép `String` thành `byte[]` qua cast
+### 10.1. Do Not Cast `String` Directly to `byte[]`
 
-Trong response `VaultResponse` chưa định kiểu, JSON string thường được deserialize thành Java `String`. Đoạn sau sai:
+In an untyped `VaultResponse`, a JSON string deserializes to a Java `String`. The following is wrong:
 
 ```java
-// Sai: String và byte[] là hai kiểu Java khác nhau.
+// Wrong: String and byte[] are two different Java types.
 // byte[] value = (byte[]) data.get("blob_base64");
 ```
 
-Phải xác định field là text hay encoded binary:
+Determine whether the field is plain text or encoded binary:
 
 ```java
 Object raw = data.get("blob_base64");
@@ -688,11 +688,11 @@ byte[] bytes = decodeRequiredBase64(
         64 * 1024);
 ```
 
-Và không lẫn **decode Base64** với **decode UTF-8**: Base64 trả ra bytes, còn UTF-8 decoder trả ra ký tự từ bytes.
+And never confuse **Base64 decoding** with **UTF-8 decoding**: Base64 produces bytes from ASCII text, whereas a UTF-8 decoder produces characters from bytes.
 
-### 10.2. Tránh tự động double-encode hoặc double-decode
+### 10.2. Avoid Accidental Double-Encoding or Double-Decoding
 
-Giả sử nguồn `String` đã chứa Base64 của bytes:
+Suppose a source `String` already holds Base64 of bytes:
 
 ```java
 String alreadyEncoded = "aGVsbG8=";
@@ -700,47 +700,47 @@ String wrong = Base64.getEncoder().encodeToString(
         alreadyEncoded.getBytes(StandardCharsets.UTF_8));
 ```
 
-`wrong` là Base64 của chữ `"aGVsbG8="`, **không phải** Base64 của bytes `hello`. Transit decrypt một giá trị đã bị double-encode sẽ trả về bytes của chuỗi Base64 trung gian, dẫn đến dữ liệu bị lệch.
+`wrong` is Base64 of the literal characters `"aGVsbG8="`, **not** Base64 of the bytes `hello`. Transit-decrypting a double-encoded value returns the bytes of the intermediate Base64 string, resulting in corrupted data.
 
-Một nguyên tắc thiết kế hữu ích: đặt tên biến theo **nội dung + biểu diễn**, ví dụ `plaintextBytes`, `plaintextBase64`, `vaultCiphertext`, `certificatePem`, `derBytes`. Tránh những tên quá chung như `data`, `value` hoặc `encoded` trong mã xử lý mật mã.
+A helpful design habit: name variables by **content + representation**, such as `plaintextBytes`, `plaintextBase64`, `vaultCiphertext`, `certificatePem`, `derBytes`. Avoid vague names like `data`, `value`, or `encoded` in cryptographic code.
 
-## 11. Xử lý lỗi: phân biệt lỗi encoding và lỗi Vault
+## 11. Error Handling: Distinguishing Encoding Errors from Vault Errors
 
-| Nhóm lỗi | Ví dụ | Nên xử lý ra sao |
+| Error Category | Example | Recommended Handling |
 |---|---|---|
-| Input text/UTF-8 | Dữ liệu binary không phải UTF-8 hợp lệ | Báo dữ liệu sai định dạng; không tự đoán charset |
-| Base64 | Chuỗi có ký tự hoặc padding không phù hợp | Bắt lỗi decode, báo tên trường; không echo nội dung |
-| Mapping JSON | Expected string nhưng nhận object/list/null | Kiểm tra kiểu, từ chối hoặc có quy tắc rõ |
-| KV path/schema | Không có path hoặc field `blob_base64` | Phân biệt path không tồn tại với field thiếu |
-| Transit quyền/khóa | Key không tồn tại, policy từ chối, context không đúng | Xử lý theo lỗi endpoint; không thay bằng kết quả Base64 rỗng |
-| PKI response/PEM | Chứng chỉ không parse được hoặc field `certificate` thiếu | Phân biệt lỗi parser với lỗi issuance/permission |
-| Lỗi kết nối/TLS/Vault | HTTP/network exception | Không coi là dữ liệu sai Base64 |
-| Kích thước vượt giới hạn | Blob có hàng triệu ký tự | Từ chối sớm theo policy tài nguyên |
+| UTF-8 text input | Binary data is not valid UTF-8 | Report malformed data; never guess a charset |
+| Base64 | String has invalid characters or padding | Catch decode failure, report field name; never echo input |
+| JSON mapping | Expected string, received object/list/null | Validate type; reject or apply explicit rules |
+| KV path/schema | Missing path or `blob_base64` field | Distinguish nonexistent path from missing field |
+| Transit permissions/key | Missing key, policy denial, wrong context | Handle per endpoint error; never substitute empty Base64 bytes |
+| PKI response/PEM | Unparseable certificate or missing `certificate` field | Separate parser failure from issuance/permission error |
+| Connectivity/TLS/Vault error | HTTP/network exception | Do not treat as malformed Base64 data |
+| Size limit exceeded | Blob with millions of characters | Reject early under resource policy |
 
-Không viết:
+Never write:
 
 ```java
 try {
     return Base64.getDecoder().decode(encoded);
 } catch (Exception ignored) {
-    return new byte[0]; // Không an toàn: che lỗi dữ liệu.
+    return new byte[0]; // Unsafe: hides data errors.
 }
 ```
 
-Một field chứa secret không hợp lệ thường phải làm thao tác phụ thuộc nó thất bại có kiểm soát, thay vì thay bằng giá trị rỗng. Tránh tự động retry không giới hạn khi lỗi thuộc dữ liệu; retry chỉ hữu ích với một số lỗi tạm thời và phải theo chính sách của ứng dụng.
+An invalid secret field should normally cause dependent operations to fail cleanly rather than substituting an empty byte array. Avoid unbounded automatic retries on data errors; retries only make sense for selected transient failures under application policy.
 
-### 11.1. Logging và quan sát an toàn
+### 11.1. Safe Logging and Observability
 
-- Không log plaintext, Base64 plaintext, ciphertext chứa dữ liệu nhạy cảm, `private_key`, response KV/Transit/PKI nguyên bản hay DTO có token.
-- Không đưa payload vào exception message hoặc label metric; chỉ ghi tên field/endpoint category và lý do khái quát.
-- Không tin rằng ciphertext/Base64 “an toàn để log”; ciphertext vẫn có thể lộ ngữ cảnh, khóa/phiên bản, tần suất thao tác hoặc dữ liệu nhạy cảm theo chính sách vận hành.
-- Với Transit, có thể theo dõi thành công/thất bại, latency, nhóm lỗi, nhưng phải kiểm soát đường dẫn, tên key và request ID theo phân quyền quan sát.
-- Với PKI, hạn chứng chỉ và serial có thể cần giám sát nhưng vẫn nên tránh phát tán thông tin không cần thiết ra log công khai.
-- Chuyển mã ở Java không tự renew token Vault, gia hạn lease của credential động hay thực hiện rotation.
+- Never log plaintext, Base64 plaintext, sensitive ciphertext, `private_key`, raw KV/Transit/PKI responses, or DTOs containing tokens.
+- Never put payloads into exception messages or metric labels; log only field/endpoint category names and general reasons.
+- Never assume ciphertext or Base64 is "safe to log"; ciphertext can still expose context, key/version metadata, call frequency, or sensitive data under operational policies.
+- For Transit, you may track success/failure, latency, and error categories while controlling paths, key names, and request IDs under observability permissions.
+- For PKI, certificate expiration and serials may need monitoring while avoiding unnecessary broadcast into public logs.
+- Encoding conversions in Java do not renew Vault tokens, extend dynamic credential leases, or perform rotation.
 
-## 12. Kiểm thử: round-trip và contract từng endpoint
+## 12. Testing: Round-Trips and Per-Endpoint Contracts
 
-### 12.1. Unit test UTF-8 và Base64
+### 12.1. UTF-8 and Base64 Unit Tests
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -793,43 +793,43 @@ class BinaryEncodingTest {
 }
 ```
 
-Các test minh họa giả định hai helper `decodeUtf8Strict` và `decodeRequiredBase64` nằm trong một utility có thể truy cập từ class kiểm thử (hoặc được gọi qua tên class). Không sử dụng secret thật trong test fixture. Đừng assert/log chuỗi plaintext thật khi triển khai.
+These illustrative tests assume `decodeUtf8Strict` and `decodeRequiredBase64` reside in a utility accessible from the test class (or invoked via class name). Never use real secrets in test fixtures. Never assert or log real plaintext strings in production tests.
 
-### 12.2. Ma trận kiểm thử contract
+### 12.2. Contract Test Matrix
 
-| Đường đọc/ghi | Input thử nghiệm | Kỳ vọng |
+| Read/Write Path | Test Input | Expectation |
 |---|---|---|
-| UTF-8 | Chuỗi tiếng Việt có dấu | Encode và strict decode trả chuỗi ban đầu |
-| Base64 | Bytes chứa `0x00` và `0xFF` | Round-trip giữ nguyên bytes |
-| Base64 | Dữ liệu sai alphabet hoặc vượt giới hạn | Bị từ chối, không in đầu vào |
-| KV v2 | JSON string chứa token | Đọc thành `String`, không tự Base64 decode |
-| KV v2 `blob_base64` | Base64 của bytes nhị phân | Đọc String rồi decode theo schema |
-| Transit encrypt | Plaintext UTF-8 bytes đã Base64 encode | Vault trả opaque `ciphertext` |
-| Transit decrypt | Ciphertext được encrypt trước đó | Vault trả Base64 plaintext, decode thành bytes ban đầu |
-| Transit decrypt | Ciphertext giả hoặc context sai | Lỗi endpoint; không trả byte rỗng |
-| PKI issue | Role cấp chứng chỉ hợp lệ với quyền phù hợp | `certificate` là PEM có thể parse, không log response |
-| PKI issue | Field certificate sai kiểu hoặc PEM hỏng | Báo lỗi mapping/parser |
-| Auth/Lease | Token hoặc lease ID opaque | Không suy đoán format, không decode |
+| UTF-8 | Accented Vietnamese string | Encode and strict decode return original string |
+| Base64 | Bytes containing `0x00` and `0xFF` | Round-trip preserves exact bytes |
+| Base64 | Invalid alphabet or oversized data | Rejected without printing input |
+| KV v2 | JSON string holding a token | Read as `String`; not auto-Base64-decoded |
+| KV v2 `blob_base64` | Base64 of binary bytes | Read String then decode per schema |
+| Transit encrypt | Base64-encoded UTF-8 plaintext bytes | Vault returns opaque `ciphertext` |
+| Transit decrypt | Previously encrypted ciphertext | Vault returns Base64 plaintext; decodes to original bytes |
+| Transit decrypt | Fake ciphertext or wrong context | Endpoint error; never returns empty bytes |
+| PKI issue | Valid cert-issuing role with matching permissions | `certificate` is parseable PEM; response not logged |
+| PKI issue | Wrong type for certificate field or corrupted PEM | Mapping/parser error reported |
+| Auth/Lease | Opaque token or lease ID | Format not guessed; not decoded |
 
-### 12.3. Kiểm thử tích hợp với Vault cô lập
+### 12.3. Integration Testing Against an Isolated Vault
 
-Unit test của Java chỉ kiểm tra encode/decode; nó không chứng minh endpoint của Vault chấp nhận payload hoặc policy đã đúng. Với môi trường Vault thử nghiệm:
+Java unit tests only verify encoding/decoding; they do not prove Vault endpoints accept payloads or that policies are configured properly. Against a test Vault environment:
 
-1. Tạo/mount KV v2 và Transit/PKI cần dùng, cấp policy chỉ đủ quyền cho workload kiểm thử.
-2. Lưu/read một secret KV có trường `blob_base64` dùng bytes giả, xác nhận dữ liệu khôi phục đúng.
-3. Tạo Transit key thử nghiệm, encrypt bytes Unicode/binary, decrypt và kiểm tra `byte[]` bằng `assertArrayEquals`; không đưa dữ liệu sản xuất vào test.
-4. Xác minh ciphertext có thể gửi nguyên chuỗi tới decrypt mà không xử lý như Base64.
-5. Kiểm thử lỗi do thiếu quyền, thiếu key, context sai hoặc cấu hình Transit không phù hợp; phân biệt chúng với `IllegalArgumentException` của Base64.
-6. Nếu có PKI test role, cấp chứng chỉ thử nghiệm, parse PEM và kiểm tra thời hạn/issuer theo policy test.
-7. Kiểm tra log, tracing, CI output không chứa plaintext Base64, API key, private key, token hoặc response đầy đủ.
+1. Configure/mount KV v2 and needed Transit/PKI engines, granting minimal policies for the test workload.
+2. Write/read a KV secret with a `blob_base64` field using dummy bytes and confirm accurate recovery.
+3. Create a test Transit key, encrypt Unicode and binary bytes, decrypt them, and verify `byte[]` with `assertArrayEquals`; never put production data in tests.
+4. Verify ciphertext passes straight back to decrypt without being treated as Base64.
+5. Test errors from missing permissions, missing keys, wrong context, or invalid Transit configuration; distinguish them from Base64 `IllegalArgumentException`.
+6. If a PKI test role exists, issue a test certificate, parse the PEM, and inspect validity/issuer per test policy.
+7. Verify logs, traces, and CI output contain no Base64 plaintext, API keys, private keys, tokens, or full responses.
 
-Nếu môi trường không có PKI role/Transit key tương ứng, không tạo quyền rộng hoặc sinh secret thật chỉ để chạy bài học. Có thể dùng mock/unit tests cho phần Java và kiểm thử tích hợp trên hạ tầng thử nghiệm đã được phê duyệt.
+If your environment lacks a PKI role or Transit key, never create overly broad permissions or real secrets just to run exercises. Use mocks/unit tests for the Java layer and run integration tests only on approved test infrastructure.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1 — Tìm điểm sai của một lời gọi Transit
+### Exercise 1 — Finding the Bug in a Transit Call
 
-Một đoạn mã gửi:
+A snippet sends:
 
 ```java
 vaultOperations.write(
@@ -837,23 +837,23 @@ vaultOperations.write(
         Map.of("plaintext", "Xin chào"));
 ```
 
-Hãy giải thích vì sao field `plaintext` chưa đáp ứng biểu diễn mà endpoint yêu cầu. Viết lại thành thao tác UTF-8 → Base64 và cho biết khi giải mã phải khôi phục nội dung bằng những bước nào.
+Explain why `plaintext` does not satisfy the endpoint's expected representation. Rewrite it as UTF-8 → Base64 and list the steps needed to recover the original content during decryption.
 
-**Gợi ý:** `String.getBytes(StandardCharsets.UTF_8)` trước `Base64.getEncoder().encodeToString(...)`. Response decrypt trả Base64 plaintext; decode về byte rồi chỉ tạo String khi plaintext là UTF-8 text.
+**Hint:** `String.getBytes(StandardCharsets.UTF_8)` before `Base64.getEncoder().encodeToString(...)`. The decrypt response returns Base64 plaintext; decode back to bytes and construct a String only when plaintext is UTF-8 text.
 
-### Bài tập 2 — Dữ liệu nhị phân không phải text
+### Exercise 2 — Non-Text Binary Data
 
-Cho bytes:
+Given bytes:
 
 ```java
 byte[] content = {0, 1, 2, (byte) 0xFF};
 ```
 
-Viết Java encode theo Base64 rồi decode, kiểm tra bằng `Arrays.equals(...)` hoặc `assertArrayEquals(...)`. Vì sao không nên tạo `new String(content, UTF_8)` để lưu tạm? Hãy thử strict UTF-8 decoder xem có chấp nhận `0xFF` ở vị trí cuối không.
+Write Java to Base64-encode and decode them, verifying with `Arrays.equals(...)` or `assertArrayEquals(...)`. Why should you not build `new String(content, UTF_8)` for temporary storage? Test whether a strict UTF-8 decoder accepts the trailing `0xFF`.
 
-### Bài tập 3 — Phân biệt KV, Transit và PKI
+### Exercise 3 — Distinguishing KV, Transit, and PKI
 
-Xem ba giá trị giả định:
+Examine three hypothetical values:
 
 ```text
 KV field api_token:        "aGVsbG8="
@@ -861,31 +861,31 @@ Transit ciphertext:       "vault:v1:..."
 PKI certificate:          "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"
 ```
 
-Giá trị nào **có thể** Base64-decode theo hợp đồng? Với `api_token`, vì sao chuỗi có dáng Base64 vẫn chưa đủ để quyết định giải mã? Với PEM, nên dùng parser nào trong Java?
+Which value **may** be Base64-decoded under its contract? For `api_token`, why is looking like Base64 insufficient to decide to decode it? For PEM, which Java parser should be used?
 
-**Định hướng:** KV token là chuỗi opaque nếu schema không nói khác; Transit ciphertext gửi nguyên chuỗi tới Vault decrypt; PEM đưa vào parser X.509 hoặc consumer chấp nhận PEM thay vì decode toàn bộ.
+**Guidance:** KV tokens are opaque strings unless the schema specifies otherwise; Transit ciphertext is passed verbatim to Vault decrypt; PEM is passed to an X.509 parser or a PEM-capable consumer rather than decoded as one Base64 block.
 
-### Bài tập 4 — Review code chống lộ secrets
+### Exercise 4 — Code Review Against Secret Exposure
 
-Một service đang log `VaultResponse` sau Transit decrypt và log `PKI private_key` để debug. Hãy đề xuất các thay đổi: điều gì có thể log thay thế, cách chẩn đoán lỗi Base64/PEM mà không lộ payload và cách kiểm thử để tránh log rò rỉ.
+A service logs `VaultResponse` after Transit decrypt and logs `PKI private_key` for debugging. Propose changes: what can be logged instead, how to diagnose Base64/PEM errors without exposing payloads, and how to test against log leaks.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-- `String`, UTF-8 bytes và Base64 là các lớp biểu diễn khác nhau; Base64 **không phải encryption**.
-- Chọn `StandardCharsets.UTF_8` tường minh khi chuyển văn bản ↔ byte; dữ liệu binary không nên được tự động biến thành text.
-- Với KV v2, field JSON bình thường không tự mang ý nghĩa Base64. Chỉ decode khi schema field hoặc endpoint quy định.
-- Transit `encrypt.plaintext` và `decrypt.plaintext` dùng Base64 bytes; Transit `ciphertext` là **opaque Vault string**, không decode toàn chuỗi như Base64.
-- PKI `certificate` thường là PEM: văn bản có Base64 của DER bên trong, phải parse đúng định dạng; private key không được log.
-- Token, lease ID và version/key identifier có ý nghĩa riêng; không suy ra chúng là Base64 chỉ từ ký tự.
-- Dù dùng `VaultTemplate`, DTO hay raw `VaultOperations.write`, vẫn phải kiểm tra kiểu, kích thước, encoding, lỗi endpoint và policy. Không log plaintext, Base64 secrets, ciphertext hoặc PEM private key.
+- `String`, UTF-8 bytes, and Base64 are separate representation layers; Base64 **is not encryption**.
+- Choose `StandardCharsets.UTF_8` explicitly when converting between text and bytes; binary data must not be silently turned into text.
+- In KV v2, ordinary JSON fields do not automatically mean Base64. Decode only when the field schema or endpoint contract dictates.
+- Transit `encrypt.plaintext` and `decrypt.plaintext` carry Base64 bytes; Transit `ciphertext` is an **opaque Vault string**—do not Base64-decode the full string.
+- PKI `certificate` is typically PEM: text wrapping Base64-encoded DER inside, requiring proper format parsing; never log private keys.
+- Tokens, lease IDs, and version/key identifiers have their own semantics; never infer they are Base64 from characters alone.
+- Whether using `VaultTemplate`, DTOs, or raw `VaultOperations.write`, always validate types, sizes, encodings, endpoint errors, and policies. Never log plaintext, Base64 secrets, ciphertext, or PEM private keys.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV, Transit và các API hỗ trợ secrets engines.
-- [Spring Vault — VaultOperations](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultOperations.html): thao tác đọc/ghi qua VaultTemplate.
-- [HashiCorp Vault — Transit Secrets Engine API](https://developer.hashicorp.com/vault/api-docs/secret/transit): `plaintext`, `ciphertext`, `context` và encrypt/decrypt.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): biểu diễn JSON và lớp `data`/`metadata`.
-- [HashiCorp Vault — PKI Secrets Engine API](https://developer.hashicorp.com/vault/api-docs/secret/pki): `certificate`, `ca_chain`, `private_key` và cấp chứng chỉ.
-- [HashiCorp Vault — System Tools API](https://developer.hashicorp.com/vault/api-docs/system/tools): format dữ liệu của các công cụ hệ thống.
-- [Java SE — `Base64`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Base64.html): các encoder/decoder basic, URL-safe và MIME.
-- [Java SE — `StandardCharsets`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): cách dùng UTF-8 tường minh.
+- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV, Transit, and secrets engine APIs.
+- [Spring Vault — VaultOperations](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultOperations.html): read/write operations via `VaultTemplate`.
+- [HashiCorp Vault — Transit Secrets Engine API](https://developer.hashicorp.com/vault/api-docs/secret/transit): `plaintext`, `ciphertext`, `context`, and encrypt/decrypt.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): JSON representation and `data`/`metadata` layers.
+- [HashiCorp Vault — PKI Secrets Engine API](https://developer.hashicorp.com/vault/api-docs/secret/pki): `certificate`, `ca_chain`, `private_key`, and certificate issuance.
+- [HashiCorp Vault — System Tools API](https://developer.hashicorp.com/vault/api-docs/system/tools): data formats for system tools.
+- [Java SE — `Base64`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Base64.html): basic, URL-safe, and MIME encoders/decoders.
+- [Java SE — `StandardCharsets`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): explicit UTF-8 usage.

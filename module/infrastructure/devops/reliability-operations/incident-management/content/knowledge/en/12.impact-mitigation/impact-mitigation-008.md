@@ -1,252 +1,252 @@
-# Tạm dừng tác vụ nền hoặc nguồn tải không thiết yếu
+# Pausing Background Jobs or Non-Essential Load Sources
 
-Khi dịch vụ gặp sự cố, nhiều request quan trọng có thể bị chậm không phải do chính mã xử lý request đó mà vì **tác vụ nền (*background jobs*) và các nguồn tải thứ yếu đang tranh cùng tài nguyên**. Một job tạo báo cáo chạy truy vấn lớn có thể chiếm connection của database; worker lập chỉ mục có thể gây quá tải I/O; pipeline phân tích có thể làm cạn quota của API chung với đường thanh toán. Trong những trường hợp đó, **tạm dừng có kiểm soát phần việc chưa cấp thiết** có thể giải phóng năng lực và giữ cho luồng nghiệp vụ chính tiếp tục hoạt động.
+During a service incident, critical requests may slow down not because of the request-handling code itself, but because **background jobs and secondary load sources are competing for the same resources**. A reporting job running large queries can consume database connections; an indexing worker can overload I/O; an analytics pipeline can exhaust an external API quota shared with checkout. In those cases, **controlled pausing of non-urgent work** frees capacity and keeps core business flows running.
 
-Bài học thuộc chương **Giảm thiểu tác động** của module `DEVOPS_INCIDENT_MANAGEMENT`, gắn với quá trình phát hiện và phân cấp sự cố, điều phối *Incident Command*, điều tra, áp dụng biện pháp giảm thiểu, xác nhận khôi phục và truyền thông khẩn cấp. Các quyết định tạm dừng cũng phải được ghi vào nhật ký sự cố, bàn giao ca trực và sau đó được phân tích qua postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Impact Mitigation** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module, tied to incident detection and severity classification, *Incident Command* coordination, investigation, applying mitigation, confirming recovery, and emergency communication. Pause decisions must also be logged in the incident record, handed off across shifts, and analyzed later in blameless postmortems, runbook improvements, and response drills.
 
-**Điểm cốt lõi:** Tạm dừng tác vụ không đồng nghĩa hủy hay xóa công việc, và tác vụ chạy nền không đồng nghĩa với tác vụ *không thiết yếu*. Quyết định đúng phải bảo vệ tính toàn vẹn dữ liệu, nghĩa vụ nghiệp vụ và khả năng xử lý phần công việc còn tồn.
+**Key principle:** Pausing tasks does not mean canceling or deleting work, and "background" does not mean *non-essential*. Good decisions must protect data integrity, business obligations, and the ability to drain pending work.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện nguồn tải nền góp phần khuếch đại sự cố, đồng thời phân biệt tác vụ có thể hoãn với tác vụ bắt buộc phải tiếp tục.
-2. Chọn đúng điểm tạm dừng: lịch kích hoạt, nguồn phát, nhận việc, consumer, worker concurrency hoặc một tenant/loại job.
-3. Đánh giá rủi ro của việc dừng tác vụ đang chạy: checkpoint, ACK, lease, retry, thời hạn lưu giữ, backlog và dữ liệu đã ghi.
-4. Xây dựng quyết định tạm dừng có giới hạn thời gian, người chịu trách nhiệm, tiêu chí dừng và kế hoạch khôi phục.
-5. Xác minh tác động lên luồng chính và xử lý backlog an toàn trước khi tuyên bố dịch vụ được khôi phục.
+1. Identify background load sources amplifying an incident and distinguish deferrable tasks from mandatory ones.
+2. Choose the right pause point: trigger schedule, producer, intake, consumer, worker concurrency, or a specific tenant/job class.
+3. Evaluate the risks of stopping running tasks: checkpoints, ACKs, leases, retries, retention limits, backlogs, and already-written data.
+4. Formulate time-bounded pause decisions with an owner, stop criteria, and a recovery plan.
+5. Verify impact on core flows and drain backlog safely before declaring the service recovered.
 
-## 1. Tác vụ nền tạo áp lực lên dịch vụ như thế nào?
+## 1. How Background Jobs Pressure a Service
 
-*Background workload* là công việc không nhất thiết được thực hiện trong vòng đời đồng bộ của một request người dùng: scheduled jobs, queue consumers, batch processing, indexing, ETL, report generation, video transcoding, email delivery, data synchronization và nhiều loại worker khác.
+*Background workload* is work not necessarily performed within the synchronous lifecycle of a user request: scheduled jobs, queue consumers, batch processing, indexing, ETL, report generation, video transcoding, email delivery, data synchronization, and various workers.
 
-Tách khỏi đường HTTP **không có nghĩa tách khỏi tài nguyên**. Tác vụ nền vẫn có thể dùng cùng:
+Being off the HTTP path **does not mean being isolated from resources**. Background jobs can still share:
 
-- CPU, memory, network bandwidth và disk I/O.
-- Connection pool, transaction lock, read replica hoặc writer database.
-- Cache, search cluster, object storage và quota API nhà cung cấp ngoài.
-- Queue broker, thread pool, giới hạn kết nối và tài nguyên autoscaling.
-- Khóa phân tán, semaphore, scheduler và những bảng dữ liệu được người dùng truy cập trực tiếp.
+- CPU, memory, network bandwidth, and disk I/O.
+- Connection pools, transaction locks, read replicas, or the writer database.
+- Caches, search clusters, object storage, and third-party API quotas.
+- Queue brokers, thread pools, connection limits, and autoscaling capacity.
+- Distributed locks, semaphores, schedulers, and database tables accessed directly by users.
 
-### Ví dụ đường lan truyền
+### Propagation Path Example
 
 ```mermaid
 flowchart LR
-    A["Scheduler chạy báo cáo lớn"] --> B["Report workers"]
-    B --> C[("Database / connection pool chung")]
-    D["Người dùng đặt hàng"] --> E["Checkout API"]
+    A["Scheduler triggers heavy reports"] --> B["Report workers"]
+    B --> C[("Shared database / connection pool")]
+    D["Users place orders"] --> E["Checkout API"]
     E --> C
-    C --> F["Connection bão hòa, lock chờ lâu"]
-    F --> G["Checkout timeout / retry"]
+    C --> F["Connections saturate, long lock waits"]
+    F --> G["Checkout timeouts / retries"]
     G --> E
-    H["Tạm dừng báo cáo có kiểm soát"] -. "Giảm yêu cầu mới" .-> B
+    H["Controlled report pause"] -. "Reduces new requests" .-> B
 ```
 
-Trong tình huống trên, giải phóng tài nguyên dành cho checkout có thể nhanh hơn việc vội vàng thay đổi database. Tuy nhiên, **phải xác minh bằng metric, trace hoặc phân tích truy vấn** rằng report workers thật sự góp phần chiếm tài nguyên. Hai biểu đồ tăng đồng thời chưa đủ chứng minh quan hệ nhân quả.
+Here, freeing resources for checkout can be faster than rushing database changes. However, **verify via metrics, traces, or query analysis** that report workers truly contribute to resource contention. Two graphs rising simultaneously are not enough to prove causation.
 
-### Nhìn quá tải bằng ba đường số liệu
+### Viewing Overload Through Three Metric Lanes
 
-| Nhóm | Câu hỏi cần hỏi | Ví dụ bằng chứng |
+| Group | Questions to Ask | Example Evidence |
 |---|---|---|
-| **Nguồn công việc** | Công việc đến từ đâu, khi nào, tăng bao nhiêu? | Job được schedule, enqueue rate, report exports, batch window, retry rate |
-| **Điểm nghẽn** | Chúng tranh tài nguyên gì với luồng chính? | DB connections, lock wait, disk I/O, CPU, queue saturation, quota bên thứ ba |
-| **Tác động nghiệp vụ** | Người dùng thực sự bị ảnh hưởng thế nào? | Tỉ lệ checkout thành công, p95/p99, thời gian cập nhật dữ liệu, trạng thái thanh toán |
+| **Work source** | Where does work come from, when, and how much grew? | Scheduled jobs, enqueue rate, report exports, batch windows, retry rate |
+| **Bottleneck** | Which resource do they contest with core flows? | DB connections, lock waits, disk I/O, CPU, queue saturation, third-party quotas |
+| **Business impact** | How are users actually affected? | Checkout success rate, p95/p99, data freshness, payment states |
 
-Không chọn biện pháp chỉ vì số lượng job đang chạy cao. Một job nhẹ có thể vô hại, trong khi vài truy vấn phức tạp có thể làm nghẽn database. Mục tiêu là **giảm áp lực ở đúng điểm nghẽn và bảo vệ kết quả người dùng**, không đơn thuần làm đồ thị số lượng worker giảm về 0.
+Do not pick actions merely because running-job counts look high. Many lightweight jobs may be harmless, while a few complex queries can stall the database. Aim to **relieve pressure at the exact bottleneck and protect user outcomes**, not simply drive worker graphs to zero.
 
-## 2. Phân loại: tác vụ nào được phép tạm dừng?
+## 2. Classification: Which Tasks May Be Paused?
 
-Sự khác biệt quan trọng nhất là **độ khẩn cấp và tác dụng nghiệp vụ**, không phải công việc chạy đồng bộ hay bất đồng bộ.
+The critical distinction is **urgency and business effect**, not synchronous vs. asynchronous execution.
 
-| Loại công việc | Ví dụ | Có thể tạm dừng? | Điều phải xác minh |
+| Job Type | Examples | Can Pause? | What Must Be Verified |
 |---|---|---|---|
-| **Không thiết yếu, có thể tái tạo** | Làm mới gợi ý, tổng hợp dashboard thử nghiệm, tạo thumbnail phụ | Thường có thể, nếu đã thiết kế chế độ OFF | Dữ liệu nguồn còn, không tạo gánh nặng mới hoặc mất chức năng trọng yếu |
-| **Có thể hoãn nhưng có hạn** | Xuất báo cáo khách hàng, tính điểm thưởng sau mua, email hóa đơn theo lịch | Chỉ trong giới hạn đã được nghiệp vụ chấp thuận | Deadline, TTL, hợp đồng dịch vụ, quyền lợi người dùng, khả năng đối soát |
-| **Luồng chính xử lý bất đồng bộ** | Hoàn tất thanh toán, khóa tồn kho, đồng bộ trạng thái đơn hàng | **Không tự coi là tùy chọn** | Cam kết đã nhận yêu cầu, tính đúng đắn, idempotency và trạng thái chưa rõ |
-| **An toàn, bảo mật, tuân thủ** | Thu hồi quyền truy cập, xử lý cảnh báo gian lận, ghi sự kiện kiểm toán bắt buộc | Thường không được dừng tùy tiện | Nghĩa vụ bảo mật/pháp lý, cơ chế thay thế được phê duyệt |
-| **Phục hồi và duy trì dữ liệu** | Replication, CDC, backup, retention/cleanup có hạn thời gian, bầu leader | Chỉ theo runbook chuyên biệt | RPO/RTO, tính toàn vẹn, tăng log/đĩa, độ trễ nhân bản, điều kiện khôi phục |
+| **Non-essential, regenerable** | Refreshing recommendations, experimental dashboard rollups, secondary thumbnails | Usually yes, if OFF mode is designed | Source data persists, creates no new burden or core feature loss |
+| **Deferrable with deadlines** | Customer report exports, post-purchase loyalty points, scheduled invoice emails | Only within business-approved bounds | Deadlines, TTLs, SLAs, user entitlements, reconciliation capability |
+| **Async core business flow** | Payment finalization, inventory locking, order state sync | **Never assume optional** | Intake commitments, correctness, idempotency, unknown states |
+| **Safety, security, compliance** | Access revocation, fraud alerts, mandatory audit logging | Usually must not stop arbitrarily | Security/legal obligations, approved fallback mechanism |
+| **Data maintenance & recovery** | Replication, CDC, backups, time-bound retention/cleanup, leader election | Only per specialized runbook | RPO/RTO, integrity, log/disk growth, replication lag, recovery conditions |
 
-Ví dụ, công việc gửi **email marketing** có thể chờ; công việc gửi thông báo bảo mật, mã xác thực hoặc hóa đơn theo nghĩa vụ thì không tự động được xem là loại bỏ được. Job **đồng bộ tồn kho** có thể chạy nền nhưng lại quyết định người dùng có đặt hàng đúng hay không.
+For instance, **marketing emails** can wait; security alerts, verification codes, or legally required invoices cannot simply be treated as droppable. **Inventory synchronization** may run in the background yet directly governs whether users can place accurate orders.
 
-### Ma trận quyết định theo hai trục
+### Two-Axis Decision Matrix
 
-Đánh giá từng loại job theo:
+Evaluate each job type on:
 
-1. **Thiệt hại nếu tạm dừng:** mất chức năng gì, quyền lợi nào bị trì hoãn, có vượt thời hạn không, có vi phạm yêu cầu an toàn/dữ liệu không?
-2. **Lợi ích kỳ vọng ở điểm nghẽn:** giảm được bao nhiêu connection, CPU, I/O hoặc quota *đang cản luồng chính*?
+1. **Harm if paused:** what feature is lost, which entitlement is delayed, will deadlines break, or are safety/data rules violated?
+2. **Expected bottleneck relief:** how many connections, CPU, I/O, or quotas *currently blocking core flows* will be freed?
 
-| | **Lợi ích giảm tải rõ, đáng kể** | **Lợi ích giảm tải thấp hoặc chưa rõ** |
+| | **Clear, Significant Relief** | **Low or Unclear Relief** |
 |---|---|---|
-| **Thiệt hại khi hoãn thấp** | Ưu tiên xem xét dừng có kiểm soát; đo trước/sau | Không vội thay đổi; xác minh nguồn tải hoặc chọn biện pháp khác |
-| **Thiệt hại khi hoãn cao** | Chỉ tạm dừng khi có phương án an toàn/được phê duyệt, hoặc cần ngăn hậu quả lớn hơn | Không dừng theo cảm tính; điều tra và escalations tới owner nghiệp vụ/dữ liệu |
+| **Low Harm from Deferral** | Prioritize controlled pause; measure before/after | Do not rush changes; verify load source or pick another option |
+| **High Harm from Deferral** | Pause only with safe/approved alternative, or to prevent greater harm | Do not stop by gut feel; investigate and escalate to business/data owners |
 
-Ma trận là **công cụ hỗ trợ suy luận**, không thay quy trình SEV hoặc quyền phê duyệt của tổ chức. Một tác vụ nền có thể trở thành ưu tiên cao vì backlog đã gần vượt hạn giao hàng, dù lúc bắt đầu sự cố nó chỉ là “thứ yếu”.
+This matrix is a **reasoning aid**, not a substitute for organizational SEV rules or approval authorities. A background task can become high priority mid-incident if backlog approaches its delivery deadline, even if it started as "secondary."
 
-## 3. “Tạm dừng” ở đâu? Sáu điểm điều khiển khác nhau
+## 3. Where to "Pause"? Six Different Control Points
 
-Trong một pipeline, có nhiều điểm có thể ngừng hoặc giảm luồng công việc. Chọn sai điểm có thể làm queue tăng vô hạn hoặc làm gián đoạn tác vụ đang ghi dữ liệu.
+A pipeline has several points where work can be stopped or throttled. Picking the wrong spot can grow queues endlessly or interrupt active data writes.
 
 ```mermaid
 flowchart LR
-    T["Timer / Scheduler"] --> P["Producer / API nhận việc"]
+    T["Timer / Scheduler"] --> P["Producer / Intake API"]
     P --> Q[("Queue / durable storage")]
     Q --> C["Consumer / Dispatcher"]
     C --> W["Worker / Job execution"]
     W --> DB[("Database / downstream")]
-    T -. "A: Ngừng lịch mới" .-> T
-    P -. "B: Ngừng nhận / giảm nguồn phát" .-> P
+    T -. "A: Stop new schedules" .-> T
+    P -. "B: Stop intake / slow producer" .-> P
     C -. "C: Pause intake" .-> C
     W -. "D: Drain / concurrency limit" .-> W
 ```
 
-### 3.1. Ngừng lịch kích hoạt mới (*suspend scheduling*)
+### 3.1. Suspend New Schedules (*Suspend Scheduling*)
 
-**Tác dụng:** không tạo thêm phiên chạy định kỳ. Hữu ích khi báo cáo nặng, job bảo trì hoặc batch có thể hoãn.
+**Effect:** stops creating new periodic runs. Useful for heavy reports, maintenance jobs, or deferrable batches.
 
-**Không tự bảo đảm:** những job đã được tạo hoặc đang chạy sẽ dừng. Ví dụ, trong các hệ thống orchestration như Kubernetes CronJob, thao tác suspend lịch thường tác động tới **lượt tạo Job tương lai**, không tự xóa mọi Job đã tồn tại. Khi mở lịch lại, cần xác minh chính sách về những mốc chạy bị bỏ lỡ, concurrency và lịch bắt đầu tiếp theo để tránh tạo một đợt tải dồn.
+**Not guaranteed:** already-created or running jobs stop automatically. For example, in orchestrators like Kubernetes CronJob, suspending a schedule usually stops **future Job creation** without deleting existing Jobs. When resuming schedules, check missed-run policies, concurrency rules, and next start times to avoid a catch-up load burst.
 
-### 3.2. Dừng hoặc giới hạn **producer**
+### 3.2. Stop or Throttle **Producers**
 
-**Tác dụng:** ngăn thêm công việc vào queue. Nếu producer là API công khai, cần phản hồi đúng hợp đồng (ví dụ trả lỗi tạm thời hoặc giới hạn tốc độ) thay vì thông báo “đã nhận” khi công việc chưa được lưu.
+**Effect:** prevents new work from entering the queue. If the producer is a public API, return contractually accurate responses (e.g., temporary error or rate limit) rather than claiming "accepted" when work is not saved.
 
-**Rủi ro:** producer ngoài quyền kiểm soát có thể liên tục retry; chặn producer đang tạo bản ghi nghiệp vụ bắt buộc có thể gây mất yêu cầu nếu không có phương án bền vững.
+**Risk:** uncontrolled external producers may keep retrying; blocking producers creating mandatory business records can drop requests without durable buffering.
 
-### 3.3. Tạm ngừng **consumer/dispatcher**
+### 3.3. Pause **Consumers/Dispatchers**
 
-**Tác dụng:** giảm tải xử lý ở downstream khi consumer tranh connection hoặc CPU. Message có thể vẫn được giữ trong broker.
+**Effect:** cuts downstream processing load when consumers contend for connections or CPU. Messages stay buffered in the broker.
 
-**Rủi ro:** queue tiếp tục tăng nếu producer không giảm tốc. Cần kiểm tra retention, queue byte limit, tuổi message lâu nhất và khả năng broker chịu tải. Pause của một consumer instance chưa chắc áp dụng cho toàn bộ consumer group; cơ chế partition assignment, lease hoặc rebalance phụ thuộc nền tảng.
+**Risk:** queues keep growing if producers do not slow down. Check retention, byte limits, oldest message age, and broker capacity. Pausing one consumer instance may not stop the entire consumer group; partition assignment, leases, or rebalancing depend on the platform.
 
-### 3.4. Giảm **worker concurrency**
+### 3.4. Reduce **Worker Concurrency**
 
-**Tác dụng:** giảm số tác vụ đồng thời, có thể giữ một dòng xử lý nhỏ đủ để hạn chế backlog mà không làm nghẽn database. Thường phù hợp hơn tắt hoàn toàn khi công việc có deadline.
+**Effect:** lowers simultaneous tasks while keeping a trickle of progress to slow backlog growth without saturating the database. Often better than a full stop when jobs have deadlines.
 
-**Rủi ro:** số worker ít nhưng mỗi job quá nặng vẫn có thể làm nghẽn downstream; nếu tăng đồng thời trên nhiều pod, tổng số connection có thể vẫn vượt ngưỡng. Cần tính giới hạn **toàn cụm**, không chỉ trên một tiến trình.
+**Risk:** fewer workers running very heavy queries can still bottleneck downstream; scaling across many pods can still push total connections over limits. Calculate **cluster-wide** limits, not per-process alone.
 
-### 3.5. Dừng an toàn tác vụ đang chạy (*graceful drain*)
+### 3.5. Safe Stop of Running Tasks (*Graceful Drain*)
 
-**Tác dụng:** ngừng nhận tác vụ mới, cho tác vụ hiện có đạt checkpoint/commit hoặc kết thúc theo một thời hạn hợp lý, rồi mới dừng worker.
+**Effect:** stops pulling new tasks and lets active tasks reach a checkpoint/commit or finish within a reasonable grace period before stopping workers.
 
-**Rủi ro:** tác vụ có thể giữ lock quá lâu, không hỗ trợ cancellation/checkpoint hoặc đã gọi bên thứ ba. Khi cần chặn ghi sai dữ liệu ngay, không thể chờ mọi tác vụ chạy hết; cần phương án fencing hoặc từ chối ghi đã thiết kế.
+**Risk:** tasks may hold locks too long, lack cancellation/checkpoint support, or have called third parties. When corrupted writes must stop immediately, you cannot wait indefinitely for tasks to finish; use designed fencing or write rejection.
 
-### 3.6. Hủy/terminate bắt buộc
+### 3.6. Forced Termination / Kill
 
-Chỉ cân nhắc khi nguy cơ của việc tiếp tục chạy lớn hơn nguy cơ gián đoạn, và đã đánh giá tác dụng phụ. **Kill process, scale to zero hoặc xóa pod không đồng nghĩa “pause an toàn”.** Job đang ghi có thể bị cắt giữa chừng; queue có thể giao lại message dẫn đến chạy trùng; một phần dữ liệu đã được commit trước khi tiến trình bị kết thúc.
+Consider only when continuing execution poses greater harm than interruption, after assessing side effects. **Killing processes, scaling to zero, or deleting pods does not equal a "safe pause."** Writing jobs can be cut mid-way; queues can redeliver messages and double-run them; partial writes may have already committed before termination.
 
-| Hành động | Ngăn tạo việc mới? | Ngăn xử lý việc mới? | Dừng việc đang chạy? | Bằng chứng cần có |
+| Action | Stops New Work Creation? | Stops New Work Processing? | Stops Running Work? | Required Evidence |
 |---|---|---|---|---|
-| Suspend scheduler | Thường có, đối với lịch đã chọn | Không nhất thiết | Không | Lịch đã dừng và số job mới không tăng |
-| Pause producer | Có, tại nguồn được điều khiển | Không | Không | Enqueue rate từ nguồn giảm |
-| Pause consumer | Không | Có, theo phạm vi pause | Tùy triển khai; thường không tự bảo đảm | Dequeue và downstream QPS giảm, trạng thái in-flight rõ |
-| Giới hạn concurrency | Không | Có giới hạn | Không tự hủy | Số job active và connection giảm |
-| Drain worker | Không | Có ở worker đó | Kết thúc/hoàn checkpoint có kiểm soát | In-flight về mức chấp nhận, ACK/commit đúng |
-| Force terminate | Không | Có tại process bị dừng | Có thể cắt ngang | Kế hoạch phục hồi trạng thái/đối soát/replay |
+| Suspend scheduler | Usually yes, for chosen schedules | Not necessarily | No | Schedule paused and new job count flat |
+| Pause producer | Yes, at controlled source | No | No | Enqueue rate from source drops |
+| Pause consumer | No | Yes, within pause scope | Implementation-dependent; not auto-guaranteed | Dequeue and downstream QPS drop, in-flight state clear |
+| Limit concurrency | No | Bounded | Does not auto-cancel | Active jobs and connections drop |
+| Drain worker | No | Yes on that worker | Finishes/checkpoints under control | In-flight drops to acceptable level, ACKs/commits clean |
+| Force terminate | No | Yes on stopped processes | Can cut mid-execution | State recovery / reconciliation / replay plan |
 
-**Không chọn lệnh thao tác trước khi xác định semantics của hệ thống đang dùng.** Một “pause” trong bộ lập lịch có thể rất khác “pause” của consumer API hoặc “scale down” trên orchestration.
+**Never choose a command before checking your system's exact semantics.** "Pause" in a scheduler can differ drastically from "pause" in a consumer API or "scale down" in an orchestrator.
 
-## 4. Giữ công việc và dữ liệu an toàn trong thời gian dừng
+## 4. Keeping Work and Data Safe While Paused
 
-Đây là phần dễ bị bỏ sót nhất. Dừng báo cáo có thể tương đối đơn giản, nhưng dừng worker vừa xử lý thanh toán vừa ghi queue có thể gây sai lệch rất khó sửa.
+This is the easiest part to overlook. Pausing reports may be straightforward, whereas stopping workers that handle payments and write queues can cause hard-to-repair discrepancies.
 
-### 4.1. Phân biệt các trạng thái công việc
+### 4.1. Distinguishing Job States
 
-Một job có thể ở các trạng thái:
+A job can exist in multiple states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Scheduled
-    Scheduled --> Queued: Lịch kích hoạt / tiếp nhận
-    Queued --> Running: Consumer nhận công việc
-    Running --> Completed: Side effect và trạng thái được xác nhận
-    Running --> Queued: Chưa ACK / retry an toàn
-    Running --> Paused: Checkpoint được lưu
-    Paused --> Queued: Tiếp tục với checkpoint
-    Running --> Unknown: Mất kết nối sau thao tác có tác dụng phụ
-    Unknown --> Reconciled: Tra cứu / đối soát
-    Reconciled --> Completed: Đã xác nhận thành công
-    Reconciled --> Queued: Thật sự chưa thực hiện, retry an toàn
+    Scheduled --> Queued: Schedule triggers / accepted
+    Queued --> Running: Consumer claims job
+    Running --> Completed: Side effect and state confirmed
+    Running --> Queued: Un-ACKed / safe retry
+    Running --> Paused: Checkpoint saved
+    Paused --> Queued: Resumed from checkpoint
+    Running --> Unknown: Connection lost after side-effecting call
+    Unknown --> Reconciled: Lookup / reconciliation
+    Reconciled --> Completed: Confirmed succeeded
+    Reconciled --> Queued: Confirmed not executed, safe retry
 ```
 
-Đây là **sơ đồ khái niệm**. Không phải hệ thống queue nào cũng hỗ trợ trạng thái `Paused` hoặc lưu checkpoint. Có nơi chỉ tồn tại các trạng thái “đã giao, chưa ACK, đã ACK”, và trạng thái `Unknown` phải được ứng dụng tự theo dõi.
+This is a **conceptual diagram**. Not every queue system supports a `Paused` state or checkpoints. Some only track "delivered, un-ACKed, ACKed," leaving `Unknown` states for the application to track itself.
 
-### 4.2. ACK và xử lý ít nhất một lần (*at-least-once*)
+### 4.2. ACKs and At-Least-Once Processing
 
-Nhiều hệ thống queue có thể giao lại message khi worker ngừng trước ACK hoặc hết lease/visibility timeout. Nếu worker đã ghi dữ liệu nhưng **chưa ACK**, việc chạy lại có thể ghi thêm lần nữa. Vì thế:
+Many queues redeliver messages if a worker stops before ACKing or its lease/visibility timeout expires. If a worker wrote data yet **did not ACK**, re-running can write twice. Therefore:
 
-- Xác định **điểm commit tác dụng nghiệp vụ** và **điểm ACK**; tránh ACK trước khi bảo đảm công việc được thực hiện/lưu bền vững.
-- Dùng *idempotency key*, unique constraint hoặc cơ chế deduplication có ý nghĩa nghiệp vụ để tránh tác dụng phụ trùng.
-- Phân biệt lỗi tạm thời với kết quả **không xác định**; client timeout không chứng minh thao tác thanh toán hoặc ghi bên ngoài thất bại.
-- Đối soát với hệ thống đích trước khi replay các công việc có tác dụng phụ như thu tiền, tạo hóa đơn hoặc gửi email bắt buộc.
-- Hiểu rõ giao dịch giữa database và queue; không khẳng định có “exactly once” end-to-end chỉ dựa trên tùy chọn của một broker.
+- Identify the **business side-effect commit point** and **ACK point**; avoid ACKing before ensuring work is executed/durably stored.
+- Use *idempotency keys*, unique constraints, or business-meaningful deduplication to avoid duplicate side effects.
+- Distinguish transient errors from **unknown** outcomes; client timeouts do not prove payment or external writes failed.
+- Reconcile with target systems before replaying side-effecting work like charging, invoicing, or mandatory emails.
+- Understand database-to-queue transaction boundaries; never claim end-to-end "exactly once" solely from a broker checkbox.
 
-### 4.3. Lease, lock, heartbeat và checkpoint
+### 4.3. Leases, Locks, Heartbeats, and Checkpoints
 
-Một job dài có thể giữ lock/lease với thời gian sống và gia hạn heartbeat. Khi tạm dừng worker, lease có thể hết hạn và một worker khác nhận cùng công việc. Nếu job trước vẫn đang ghi bên ngoài, có nguy cơ hai bên cùng tác động.
+Long jobs may hold leases/locks with TTLs renewed by heartbeats. When pausing workers, leases can expire and another worker may pick up the same job. If the first job is still writing externally, two workers can act simultaneously.
 
-Trước khi dừng nên biết:
+Before stopping, know:
 
-1. Job hiện tại có đạt checkpoint nhất quán không?
-2. Có thể ngừng **nhận việc mới** nhưng cho job đang chạy hoàn tất không?
-3. Nếu phải chấm dứt, hệ thống có cơ chế *fencing token*, lease ownership hoặc bảo vệ idempotency không?
-4. Worker mới có kiểm tra trạng thái cuối trước khi thử lại không?
-5. Làm thế nào biết các task “in-flight” đã dừng hoặc an toàn để tiếp tục?
+1. Do running jobs reach consistent checkpoints?
+2. Can you stop **claiming new work** while letting running jobs finish?
+3. If forced termination is required, does the system have *fencing tokens*, lease ownership, or idempotency guards?
+4. Do new workers verify final state before retrying?
+5. How do you know in-flight tasks stopped or are safe to resume?
 
-Đừng dùng `SIGKILL`, lệnh xóa pod hoặc thao tác tương đương chỉ vì chúng làm số process giảm nhanh. Với khẩn cấp có nguy cơ ghi sai dữ liệu, có thể cần chặn ở nguồn ghi hoặc cơ chế fencing an toàn thay vì chờ drain vô thời hạn.
+Never use `SIGKILL`, pod deletion, or equivalents simply because they drop process counts fast. In emergencies risking corrupted writes, blocking at the write source or safe fencing may be needed instead of waiting indefinitely to drain.
 
-### 4.4. Retention, TTL, backlog và cam kết xử lý
+### 4.4. Retention, TTL, Backlog, and Processing Commitments
 
-Tạm dừng consumer nhưng để producer tiếp tục gửi sẽ làm backlog tăng. Đặc biệt cần theo dõi **tuổi message lâu nhất**, không chỉ số lượng message. Một queue có 100.000 message rất nhỏ có thể xử lý nhanh; 100 message chứa tác vụ nhiều giờ lại có nguy cơ quá hạn.
+Pausing consumers while producers keep sending grows backlog. Watch **oldest message age**, not just message count. A queue with 100,000 tiny messages may clear quickly; 100 multi-hour jobs risk missing deadlines.
 
-Giả sử:
+Suppose:
 
-- Producer ghi \(\lambda = 400\) job/giây.
-- Trong thời gian tạm dừng, consumer xử lý \(\mu = 0\) job/giây.
-- Tạm dừng 10 phút.
+- Producer writes \(\lambda = 400\) jobs/second.
+- During pause, consumers process \(\mu = 0\) jobs/second.
+- Pause lasts 10 minutes.
 
-Backlog tăng xấp xỉ:
-
-\[
-\Delta B = (\lambda-\mu)t = 400\times600 = 240.000\ \text{job}.
-\]
-
-Nếu khi mở lại, tổng tốc độ xử lý an toàn là 700 job/giây nhưng producer tiếp tục tạo 400 job/giây, phần công suất ròng dành để tiêu backlog chỉ là 300 job/giây. **Thời gian dọn hết backlog lý thuyết** (với tải và tốc độ không đổi) là:
+Backlog grows by roughly:
 
 \[
-T_{\mathrm{drain}}\approx\frac{240.000}{700-400}=800\ \text{giây}.
+\Delta B = (\lambda-\mu)t = 400\times600 = 240{,}000\ \text{jobs}.
 \]
 
-Đây là ví dụ tính toán, **không phải dự báo vận hành**: còn retry, lỗi, giới hạn của downstream, chi phí job khác nhau, quota và điều kiện thay đổi theo thời gian. Công thức chỉ có ý nghĩa khi **tốc độ xử lý bền vững lớn hơn tốc độ đến**. Nếu \(\mu\leq\lambda\), backlog không thể tự tiêu trong điều kiện đó.
+If upon reopening, safe total throughput is 700 jobs/second while producers still emit 400 jobs/second, net capacity to drain backlog is 300 jobs/second. **Theoretical drain time** (assuming constant rates) is:
 
-**Rủi ro giới hạn lưu giữ:** nếu message có TTL hoặc queue retention ngắn hơn tổng thời gian chờ và xử lý, một phần công việc có thể hết hạn trước khi được thực hiện. Cần biết giới hạn thời gian, dung lượng, DLQ, chính sách xử lý poison message và nghĩa vụ nghiệp vụ. Không xóa queue để báo backlog giảm.
+\[
+T_{\mathrm{drain}}\approx\frac{240{,}000}{700-400}=800\ \text{seconds}.
+\]
 
-### 4.5. Độ mới dữ liệu, đồng bộ và tác vụ bắt buộc
+This is an illustrative calculation, **not an operational forecast**: retries, errors, downstream limits, varying job costs, quotas, and shifting conditions apply. The formula only holds when **sustainable throughput exceeds arrival rate**. If \(\mu\leq\lambda\), backlog cannot drain under those conditions.
 
-Một số tác vụ nhìn như “batch” thực chất duy trì tính đúng đắn hoặc khả năng phục hồi:
+**Retention limit risk:** if message TTL or queue retention is shorter than total wait plus processing time, work can expire before execution. Know time limits, storage caps, DLQs, poison-message policies, and business obligations. Never purge queues to report shrinking backlog.
 
-- Chậm *CDC/replication* có thể làm bản sao không đủ dữ liệu khi failover.
-- Dừng cleanup quá lâu có thể làm đầy ổ đĩa, quá hạn retention hoặc giữ lock.
-- Dừng cập nhật trạng thái đơn có thể làm khách hàng thấy dữ liệu cũ hoặc đặt lại giao dịch.
-- Dừng xử lý gian lận/thu hồi quyền có thể tạo rủi ro bảo mật trực tiếp.
+### 4.5. Data Freshness, Sync, and Mandatory Tasks
 
-Với các luồng này, cần chuyên gia sở hữu hệ thống và tiêu chí an toàn rõ ràng; có thể chọn **giảm nhịp hoặc giới hạn tài nguyên** thay vì dừng hoàn toàn, hoặc dành quota riêng để chúng không ảnh hưởng checkout.
+Some tasks that look like "batches" actually maintain correctness or recoverability:
 
-## 5. Chọn chiến lược giảm tải: dừng hoàn toàn hay giới hạn?
+- Delaying *CDC/replication* can leave replicas too stale for failover.
+- Stopping cleanup too long can fill disks, breach retention, or hold locks.
+- Stopping order-status updates can show stale data or trigger duplicate orders.
+- Stopping fraud/access-revocation processing creates direct security risks.
 
-| Cách xử lý | Lợi ích | Phù hợp khi | Điều phải giám sát |
+For these flows, involve system owners and clear safety criteria; choose **throttling or resource capping** instead of full stops, or dedicate isolated quotas so they do not hurt checkout.
+
+## 5. Choosing Load-Reduction Strategy: Full Stop or Throttling?
+
+| Approach | Benefit | Best Fit When | What to Monitor |
 |---|---|---|---|
-| **Dừng lịch mới** | Ngăn burst định kỳ tiếp theo | Scheduler tạo batch lớn, không gấp | Lịch bị bỏ lỡ, job đang chạy, số phiên tích tụ |
-| **Giảm concurrency** | Giữ tiến độ tối thiểu và tránh bão hòa downstream | Job có deadline/retention, worker có quota | Active jobs, DB connections, latency, backlog age |
-| **Pause consumer** | Cắt tải xử lý tức thời | Hàng đợi bền vững, còn headroom/retention | Enqueue rate, queue size/age, lease/rebalance |
-| **Pause producer** | Ngăn backlog tăng tại nguồn | Producer kiểm soát được và có cơ chế phản hồi đúng | Nhu cầu bị từ chối, retry, nghĩa vụ nhận việc |
-| **Cô lập tenant/loại job** | Giảm blast radius với phần khỏe | Xác định rõ noisy tenant hoặc job lỗi | Công bằng, quota, dòng việc ưu tiên còn hoạt động |
-| **Load shedding tại biên** | Bảo vệ điểm nghẽn khi không đủ năng lực | Không thể nhận thêm việc mà vẫn giữ SLO/tính đúng đắn | Tỉ lệ từ chối và tác động người dùng |
-| **Force stop khẩn cấp** | Ngăn thao tác nguy hiểm đang chạy | Tiếp tục chạy gây tổn hại lớn hơn rủi ro dừng | Trạng thái không xác định, giao dịch dở, hồi phục |
+| **Stop new schedules** | Prevents next periodic burst | Scheduler launches heavy, non-urgent batches | Missed schedules, running jobs, accumulated runs |
+| **Lower concurrency** | Preserves minimal progress without saturating downstream | Jobs have deadlines/retention, workers support quotas | Active jobs, DB connections, latency, backlog age |
+| **Pause consumers** | Cuts processing load immediately | Durable queue with headroom/retention remaining | Enqueue rate, queue size/age, leases/rebalances |
+| **Pause producers** | Stops backlog growth at the source | Controllable producer with proper error feedback | Rejected demand, retries, intake commitments |
+| **Isolate tenant/job type** | Shrinks blast radius on healthy parts | Noisy tenant or buggy job class clearly identified | Fairness, quotas, priority flows still running |
+| **Edge load shedding** | Protects bottleneck when out of capacity | Cannot admit more work while preserving SLO/correctness | Rejection rate and user impact |
+| **Emergency force stop** | Stops active dangerous operation | Continuing execution harms more than interruption | Indeterminate states, half-done transactions, recovery |
 
-**Đường xử lý ít rủi ro thường là giảm phát sinh công việc mới trước**, rồi drain hoặc giới hạn những công việc đang chạy. Nhưng đây không phải quy tắc cứng: nếu worker đang ghi sai dữ liệu, cần ưu tiên cô lập ngay khả năng ghi và xử lý hậu quả.
+**The lower-risk path is usually curbing new work generation first**, then draining or throttling active work. Still, that is not rigid: if workers are actively writing corrupted data, prioritize isolating write authority immediately and handling consequences.
 
-### Mã giả cho worker hỗ trợ dừng có kiểm soát
+### Pseudocode for a Worker Supporting Controlled Pause
 
-Đoạn mã sau chỉ minh họa *nguyên tắc thiết kế*. Nó không mô tả SDK queue cụ thể và cần bổ sung quản lý timeout, cancellation, idempotency và transaction trước khi dùng thực tế:
+The snippet below illustrates *design principles* only. It does not represent a specific queue SDK and needs timeout, cancellation, idempotency, and transaction handling before real use:
 
 ```python
 async def worker_loop(queue, control, processor):
@@ -255,326 +255,326 @@ async def worker_loop(queue, control, processor):
             await control.wait_until_resumed_or_shutdown()
             continue
 
-        job = await queue.reserve_next()  # Có lease/visibility tùy broker.
+        job = await queue.reserve_next()  # Lease/visibility depends on broker.
         if job is None:
             continue
 
         try:
-            # Xử lý phải hỗ trợ idempotency và ghi nhận kết quả bền vững.
+            # Processing must be idempotent and persist outcomes durably.
             await processor.run_idempotently(job)
-            await queue.ack(job)  # Chỉ ACK theo đúng hợp đồng của hệ thống.
+            await queue.ack(job)  # ACK strictly per system contract.
         except RetryableError:
             await queue.release_with_backoff(job)
         except UnknownExternalOutcome:
-            # Không retry tác dụng phụ khi chưa đối soát trạng thái.
+            # Never retry side effects before reconciling state.
             await processor.mark_for_reconciliation(job)
 
-    # Đường shutdown thực tế phải chờ/drain công việc in-flight có giới hạn.
+    # Real shutdown paths must wait/drain in-flight work within bounds.
 ```
 
-Mã giả này đặt kiểm tra pause **trước khi nhận job mới**. Cách xử lý lỗi và thứ tự ghi trạng thái–ACK tùy hệ thống; vẫn có cửa sổ giữa lúc tác dụng phụ thành công và ACK không tới được broker. Do đó, không coi mã ví dụ là bảo đảm exactly-once. Cần xem xét tình huống worker bị kill ở từng điểm và kiểm thử retry/idempotency.
+This pseudocode checks pause **before claiming a new job**. Error handling and state-write vs. ACK ordering depend on the system; a window still exists between side-effect success and lost ACK. Never treat sample code as an exactly-once guarantee. Evaluate worker kills at every line and test retries/idempotency.
 
-## 6. Quy trình ra quyết định trong Incident Command
+## 6. Decision Workflow in Incident Command
 
 ```mermaid
 flowchart TD
-    A["Phát hiện tác động lên luồng nghiệp vụ chính"] --> B["Đo nguồn tải nền và điểm nghẽn chung"]
-    B --> C["Phân loại job: thiết yếu / có thể hoãn"]
-    C --> D["Chọn vị trí pause, giảm concurrency hoặc backpressure"]
-    D --> E{"Tính đúng đắn, deadline và giữ công việc có an toàn?"}
-    E -->|Chưa rõ| F["Tham vấn owner nghiệp vụ/dữ liệu, chọn biện pháp khác"]
+    A["Detect impact on core business flow"] --> B["Measure background load sources and shared bottlenecks"]
+    B --> C["Classify jobs: essential vs. deferrable"]
+    C --> D["Choose pause point, concurrency limit, or backpressure"]
+    D --> E{"Are correctness, deadlines, and job retention safe?"}
+    E -->|Unclear| F["Consult business/data owner, pick alternative"]
     F --> D
-    E -->|Có| G["IC chốt owner, phạm vi, thời hạn và ngưỡng dừng"]
-    G --> H["Ngừng nhận mới, drain/giảm xử lý theo kế hoạch"]
-    H --> I["Xác minh tải giảm và luồng chính cải thiện"]
-    I --> J{"Backlog/dữ liệu và luồng chính trong giới hạn?"}
-    J -->|Không| K["Dừng/điều chỉnh, xử lý rủi ro hoặc escalations"]
+    E -->|Yes| G["IC locks owner, scope, timebox, and stop thresholds"]
+    G --> H["Stop new intake, drain/throttle processing per plan"]
+    H --> I["Verify load drops and core flow improves"]
+    I --> J{"Are backlog/data and core flow within bounds?"}
+    J -->|No| K["Stop/adjust, address risks, or escalate"]
     K --> D
-    J -->|Có| L["Theo dõi, thông báo, chuẩn bị mở lại theo giai đoạn"]
-    L --> M["Đối soát, xử lý backlog, cải tiến runbook/postmortem"]
+    J -->|Yes| L["Monitor, communicate, prepare staged reopening"]
+    L --> M["Reconcile, drain backlog, improve runbook/postmortem"]
 ```
 
-### Bước 1 — Xác định tác động và mức nghiêm trọng
+### Step 1 — Determine Impact and Severity
 
-Incident Commander (IC) ghi nhận chức năng nào đang lỗi, số nhóm người dùng bị ảnh hưởng, dữ liệu có đang sai không và tốc độ lan rộng. Dùng thang SEV/Priority theo quy định của tổ chức; không dùng một ngưỡng CPU hoặc RPS chung để tự gán cấp độ.
+The Incident Commander (IC) records which functions fail, affected user segments, whether data is corrupting, and spread rate. Use the organization's SEV/Priority scale; never auto-assign severity from a single CPU or RPS threshold.
 
-*Technical lead* kiểm tra **request thành công của luồng chính, p95/p99, DB connection, lock wait, queue age, worker concurrency, retry rate, downstream quota**, phân tách theo API, tenant, vùng và loại tác vụ khi hợp lý.
+The *Technical lead* inspects **core flow successful requests, p95/p99, DB connections, lock waits, queue age, worker concurrency, retry rate, and downstream quotas**, segmented by API, tenant, region, and task type where meaningful.
 
-### Bước 2 — Xác định tác vụ gây tranh chấp và phần có thể hoãn
+### Step 2 — Pinpoint Contending Tasks and Deferrable Work
 
-Đưa ra giả thuyết cụ thể như: “Report workers vừa tăng concurrency, giữ nhiều connection và làm checkout timeout; giảm số job báo cáo mới dự kiến giải phóng pool.” Kiểm tra tính phù hợp bằng trace, lịch triển khai/job, metric database và cấu trúc dependency.
+State a concrete hypothesis, such as: "Report workers just raised concurrency, holding connections and timing out checkout; throttling new report jobs should free pool capacity." Verify fit with traces, deploy/job schedules, DB metrics, and dependency maps.
 
-Với mỗi loại việc định dừng, kiểm tra **owner nghiệp vụ, cam kết thời hạn, tác dụng dữ liệu và khả năng tái xử lý**. Nếu chưa biết nó có bắt buộc không, không tự coi “worker nền” là được phép tắt. Mời người phụ trách dữ liệu, bảo mật hoặc tài chính khi liên quan.
+For every job type considered for pausing, check **business owner, deadline commitments, data effects, and reprocessability**. If unsure whether it is mandatory, do not assume a "background worker" is safe to turn off. Bring in data, security, or finance owners when relevant.
 
-### Bước 3 — Chốt điểm pause, phạm vi, thời gian và ngưỡng
+### Step 3 — Lock Pause Point, Scope, Duration, and Thresholds
 
-Các quyết định tối thiểu gồm:
+Minimum decisions include:
 
-- **Phạm vi:** tên job, queue, consumer group, scheduler, tenant, môi trường và vùng.
-- **Hành vi mong muốn:** dừng tạo mới, tạm ngừng lấy job hay giảm concurrency xuống mức an toàn nào.
-- **Trạng thái trước:** rule scheduler, số worker, quota, phiên bản deploy, queue retention, backlog, in-flight và số connection.
-- **Ngưỡng an toàn:** backlog age/size, deadline, DLQ, DB connections, tỷ lệ lỗi giao dịch, độ trễ, thời gian tối đa chấp nhận trạng thái pause.
-- **Phương án thất bại:** khi tác vụ vẫn chạy, queue gần đầy, lỗi chính không giảm hoặc xuất hiện sai dữ liệu thì xử lý gì.
-- **Điểm kiểm tra lại:** mốc thời gian do IC đặt, owner và người nhận bàn giao khi đổi ca.
+- **Scope:** job name, queue, consumer group, scheduler, tenant, environment, and region.
+- **Desired behavior:** stop new creation, pause pulling jobs, or lower concurrency to a specific safe level.
+- **Before state:** schedule rules, worker count, quotas, deploy version, queue retention, backlog, in-flight, and connections.
+- **Safety thresholds:** backlog age/size, deadlines, DLQ, DB connections, transaction error rate, latency, maximum acceptable pause duration.
+- **Failure plan:** what to do if jobs keep running, queues near full, core errors persist, or data errors appear.
+- **Re-evaluation checkpoint:** IC-set review time, owner, and shift handoff contact.
 
-Không nên ghi “dừng đến khi hết sự cố” mà không có mốc review. Một chế độ giảm tải mất owner có thể tồn tại nhiều ngày, khiến báo cáo/hóa đơn quá hạn hoặc bản sao dữ liệu tụt xa.
+Never write "pause until incident ends" without a review checkpoint. An ownerless throttle can linger for days, causing overdue reports/invoices or lagging data replicas.
 
-### Bước 4 — Thực thi có điều phối và audit
+### Step 4 — Execute with Coordination and Audit
 
-*Technical lead/on-call* triển khai theo công cụ vận hành đã được phê duyệt. Ví dụ:
+The *Technical lead/on-call* executes via approved operational tools. For example:
 
-1. Ngăn job mới được schedule hoặc giảm nguồn producer nếu an toàn.
-2. Giảm intake của consumer, giới hạn concurrency và để job đang chạy hoàn tất/checkpoint theo runbook.
-3. Nếu cần dừng mạnh, làm rõ nguy cơ in-flight, lease, retry và quyền ghi trước khi terminate.
-4. Ghi mốc thay đổi, người thực hiện, cấu hình cũ/mới, lý do và bằng chứng kỳ vọng.
+1. Stop new scheduled jobs or curb producers if safe.
+2. Reduce consumer intake, cap concurrency, and let active jobs finish/checkpoint per runbook.
+3. If hard stop is needed, clarify in-flight, lease, retry, and write-authority risks before terminating.
+4. Record change timestamp, operator, old/new config, reason, and expected evidence.
 
-Tránh nhiều người cùng dừng scheduler, scale worker và chỉnh queue policy ở nhiều chỗ không có nhật ký thống nhất. **Đổi cấu hình thành công không có nghĩa nguồn tải thực sự đã dừng**: cron job cũ có thể vẫn chạy, consumer khác vẫn nhận cùng queue, sidecar/worker ở vùng khác vẫn phát request.
+Avoid multiple people stopping schedulers, scaling workers, and editing queue policies in separate places without a unified log. **Successful config changes do not mean the load source actually stopped**: old cron jobs may still run, other consumers may read the same queue, or sidecars/workers in another region may still send requests.
 
-### Bước 5 — Xác minh ba lớp bằng chứng
+### Step 5 — Verify Three Layers of Evidence
 
-| Lớp | Điều cần xác minh | Ví dụ |
+| Layer | What to Verify | Example |
 |---|---|---|
-| **Điều khiển** | Chính sách pause/limit đã được lưu và nhận bởi thành phần liên quan? | Scheduler không phát job mới, cấu hình concurrency đã được áp dụng |
-| **Tải thực tế** | Số tác vụ in-flight, dequeue QPS, DB query/connections và retry có giảm? | Report DB QPS giảm, connection pool không còn bão hòa |
-| **Kết quả nghiệp vụ** | Checkout/luồng chính phục hồi, dữ liệu vẫn đúng, backlog chưa mất hoặc vượt hạn? | Tỉ lệ đơn hợp lệ tăng, age queue nằm trong giới hạn, không có giao dịch trùng |
+| **Control** | Is the pause/limit policy saved and received by target components? | Scheduler spawns no new jobs; concurrency config applied |
+| **Actual load** | Did in-flight tasks, dequeue QPS, DB queries/connections, and retries drop? | Report DB QPS falls; connection pool no longer saturated |
+| **Business outcome** | Did checkout/core flow recover, data stay accurate, and backlog stay intact within limits? | Valid order rate rises, queue age stays bounded, zero duplicate transactions |
 
-Nếu job count giảm nhưng database còn quá tải do retry của API hoặc transaction lock khác, biện pháp chưa đạt mục tiêu. Nếu luồng chính xanh nhưng hàng nghìn tác vụ bắt buộc sắp hết hạn, **chưa thể kết luận trạng thái ổn định đủ an toàn**.
+If job counts drop yet the database stays overloaded from API retries or other transaction locks, the measure missed its goal. If the core flow turns green while thousands of mandatory tasks approach expiration, **you cannot conclude a safely stable state**.
 
-### Bước 6 — Truyền thông, duy trì và khôi phục
+### Step 6 — Communicate, Maintain, and Restore
 
-*Communications lead* nói rõ việc gì tạm chậm hoặc không khả dụng, luồng chính có đang được phục hồi hay chưa, và mốc cập nhật tiếp. Đội trực duy trì theo dõi backlog/retention cho tới khi có thể mở lại, giao owner ở mỗi lần bàn giao.
+The *Communications lead* clearly states what is temporarily slowed or unavailable, whether core flows are recovering, and the next update time. On-call keeps watching backlog/retention until reopening is safe, preserving an owner across every shift handoff.
 
-Khi điểm nghẽn được xử lý, khôi phục **theo mức** để tránh một đợt tải dồn. Đối soát công việc tồn và trạng thái chưa rõ trước khi xác nhận hoàn tất. Điều tra nguyên nhân, cải thiện quota/bulkhead, cảnh báo, lịch batch và runbook sau sự cố.
+Once the bottleneck clears, restore **in stages** to avoid a catch-up wave. Reconcile backlog and unknown states before confirming completion. Post-incident, investigate causes and improve quotas/bulkheads, alerts, batch schedules, and runbooks.
 
-## 7. Tình huống xuyên suốt: tạm dừng job báo cáo bảo vệ checkout
+## 7. End-to-End Scenario: Pausing Report Jobs to Protect Checkout
 
-**Bối cảnh giả định:** Nền tảng thương mại điện tử có API checkout, Report Export Service và một database dùng chung. Trong giờ bán hàng cao điểm, một chiến dịch báo cáo theo lịch làm tăng query dài. Checkout bắt đầu timeout, người dùng không hoàn tất thanh toán. Đội trực xác nhận report jobs có thể chậm tối đa theo một cửa sổ đã được nghiệp vụ chấp thuận, và nguồn dữ liệu xuất báo cáo còn nguyên.
+**Hypothetical context:** An e-commerce platform has Checkout API, Report Export Service, and a shared database. During peak shopping hours, a scheduled reporting campaign drives up long queries. Checkout starts timing out and users fail payments. On-call confirms report jobs can slip up to a business-approved window and source export data stays intact.
 
-Các số liệu dưới đây chỉ để thực hành đánh giá; **không phải ngưỡng chuẩn hay SLO mặc định**.
+Metrics below are for practicing evaluation only; **not standard thresholds or default SLOs**.
 
-| Thời điểm | Bằng chứng | Hành động / nhận định |
+| Time | Evidence | Action / Assessment |
 |---|---|---|
-| 14:02 | Checkout 5xx tăng từ dưới 0,5% lên 11%; p95 đạt 5,5 giây | IC mở sự cố và xác định luồng checkout là ưu tiên |
-| 14:05 | DB connection gần giới hạn; report workers tăng từ 10 lên 80 job đồng thời | Xây dựng giả thuyết tranh chấp tài nguyên |
-| 14:07 | Truy vết cho thấy truy vấn report chiếm nhiều connection, checkout chờ connection | Bằng chứng đủ để thử giảm tải báo cáo |
-| 14:09 | Ngừng tạo batch báo cáo mới; giảm concurrency consumer về ngân sách đã thử nghiệm | Ngăn tải mới, vẫn xử lý có giới hạn để không làm backlog tăng quá nhanh |
-| 14:13 | Report query QPS và DB connection giảm; checkout 5xx xuống khoảng 2% | Đã có hiệu quả kỹ thuật, tiếp tục kiểm tra người dùng |
-| 14:18 | Checkout 5xx gần mức nền; tỉ lệ đơn hợp lệ phục hồi; report queue tăng | Kết luận luồng chính **đang phục hồi**, báo cáo đang suy giảm |
-| 14:25 | Báo cáo tồn vẫn trong giới hạn lưu giữ và deadline; không có báo cáo bị mất | Cho phép tiếp tục pause có kiểm soát và đặt mốc đánh giá |
-| Sau ổn định | Sửa truy vấn nặng/tách quota; tăng consumer từ từ, đối soát job | Khôi phục tính năng và giải quyết nguyên nhân lâu dài |
+| 14:02 | Checkout 5xx jumps from <0.5% to 11%; p95 hits 5.5s | IC opens incident and prioritizes checkout flow |
+| 14:05 | DB connections near limit; report workers climbed from 10 to 80 concurrent jobs | Forms resource contention hypothesis |
+| 14:07 | Traces show report queries holding many connections while checkout waits | Sufficient evidence to test throttling reports |
+| 14:09 | Stop new scheduled report batches; lower consumer concurrency to pre-tested budget | Prevents new load while keeping bounded progress so backlog grows slower |
+| 14:13 | Report query QPS and DB connections drop; checkout 5xx falls to ~2% | Technical effect achieved; continue checking user outcomes |
+| 14:18 | Checkout 5xx near baseline; valid order rate recovers; report queue grows | Conclude core flow **recovering**, reporting degraded |
+| 14:25 | Pending reports remain within retention and deadline bounds; zero lost reports | Permits maintaining controlled pause with review checkpoint |
+| Post-stabilization | Fix heavy queries / separate quotas; ramp consumers slowly, reconcile jobs | Restore features and resolve long-term cause |
 
-### Vì sao không xóa các report job?
+### Why Not Delete the Report Jobs?
 
-Khách hàng đã yêu cầu báo cáo và nhận mã theo dõi. Xóa queue khiến hệ thống không thực hiện cam kết, trong khi biểu đồ backlog có thể trông đẹp hơn. Phương án đúng là **giữ bản ghi công việc**, nêu trạng thái “đang chờ”, theo dõi deadline, giảm concurrency theo năng lực database và xử lý lại khi an toàn.
+Customers already requested reports and received tracking IDs. Purging the queue breaks commitments just to make backlog charts look pretty. The right approach is **preserving job records**, showing "pending" status, monitoring deadlines, throttling concurrency to DB capacity, and processing when safe.
 
-### Nếu việc tạm dừng không giúp checkout?
+### What If Pausing Does Not Help Checkout?
 
-Khi report QPS đã giảm nhưng checkout vẫn chậm, IC cần đánh giá lại giả thuyết: còn lock của transaction khác, cache miss, retry storm hay vấn đề network? Không tiếp tục dừng thêm các tác vụ quan trọng chỉ vì biện pháp đầu tiên không có tác dụng. Phương án có thể chuyển sang cô lập dependency, giới hạn request ở checkout hoặc rollback bản triển khai lỗi tùy bằng chứng.
+If report QPS drops yet checkout stays slow, the IC must revisit the hypothesis: are other transaction locks, cache misses, retry storms, or network issues involved? Never keep stopping critical tasks just because the first measure failed. Pivot to dependency isolation, checkout rate limiting, or rolling back a faulty release based on evidence.
 
-## 8. Tình huống đặc biệt: tạm dừng consumer xử lý thanh toán
+## 8. Special Case: Pausing Payment-Processing Consumers
 
-Một sự cố Payment Gateway gây timeout. Consumer nhận job “thu tiền” đang retry; mỗi lần retry có nguy cơ tạo lệnh thanh toán trùng. Đề xuất tắt toàn bộ consumer để bảo vệ nhà cung cấp.
+A Payment Gateway incident causes timeouts. Consumers processing "charge" jobs are retrying; every retry risks creating duplicate charges. Someone proposes turning off all consumers to protect the provider.
 
-Đây **không** phải job không thiết yếu. Dừng consumer có thể đúng nếu cần ngăn lỗi lặp và giao dịch trùng, nhưng cần một kế hoạch chuyên biệt:
+This is **not** a non-essential job. Stopping consumers may be right to halt repeated errors and duplicate charges, yet requires a dedicated plan:
 
-1. Cô lập nguồn phát retry và tạm chặn công việc mới ở điểm an toàn.
-2. Đánh dấu các giao dịch đã gửi tới gateway nhưng chưa có phản hồi là **trạng thái chưa rõ**, không coi là thất bại.
-3. Tra cứu trạng thái qua ID/idempotency key và đối soát với nhà cung cấp trước khi chạy lại.
-4. Bảo toàn queue và nghĩa vụ phản hồi người dùng; không ACK giả hoặc xóa job.
-5. Chỉ khôi phục consumer khi có cơ chế tránh tác dụng phụ trùng, giới hạn concurrency và theo dõi giao dịch đúng.
+1. Isolate the retry source and safely pause new intake.
+2. Mark transactions sent to the gateway without definitive responses as **unknown state**, never as failed.
+3. Query status via ID/idempotency key and reconcile with the provider before re-running.
+4. Preserve queues and user response obligations; never fake-ACK or delete jobs.
+5. Resume consumers only with duplicate-prevention controls, bounded concurrency, and accurate transaction monitoring.
 
-Nếu tổ chức không có đường bảo đảm an toàn, lựa chọn tạm từ chối giao dịch mới với thông điệp trung thực có thể tốt hơn việc tiếp tục tạo thanh toán sai. Quyết định cần IC phối hợp người hiểu thanh toán và dữ liệu, không dựa vào nhãn “worker nền”.
+If safety cannot be assured, intentionally rejecting new transactions with an honest message can beat continuing to issue erroneous charges. Decisions require the IC working with payment and data experts, not relying on the label "background worker."
 
-## 9. Tình huống đặc biệt: tạm dừng đồng bộ và tác vụ bảo trì
+## 9. Special Case: Pausing Sync and Maintenance Tasks
 
-Các hệ thống dữ liệu thường có job chạy nền như CDC, replication, compaction, cleanup và backup. Việc tạm dừng có thể giảm I/O trong ngắn hạn nhưng tạo **rủi ro tăng theo thời gian**:
+Data systems run background jobs like CDC, replication, compaction, cleanup, and backups. Pausing them may cut short-term I/O yet introduces **risks that compound over time**:
 
-| Công việc | Lợi ích ngắn hạn nếu giảm nhịp | Nguy cơ nếu dừng không kiểm soát |
+| Task | Short-Term Benefit of Throttling | Risk of Uncontrolled Stop |
 |---|---|---|
-| **CDC / dữ liệu phân tích** | Giảm ghi vào search/warehouse | Replication lag tăng, log tồn kéo dài, dữ liệu khách hàng lỗi thời |
-| **Replica đồng bộ/failover** | Có thể giảm tải network hoặc storage | RPO tăng, failover mất dữ liệu, bản sao không còn an toàn để promote |
-| **Backup/snapshot** | Giảm I/O giờ cao điểm | Mất khả năng phục hồi nếu vượt cửa sổ bảo vệ, thiếu điểm khôi phục |
-| **Compaction/cleanup** | Giảm I/O hoặc CPU tạm thời | Log/đĩa đầy, lock tăng, retention hoặc yêu cầu tuân thủ bị vi phạm |
-| **Reindex/search refresh** | Giảm tải search/database | Kết quả tìm kiếm cũ, chi phí catch-up cao, backlog khó tiêu |
+| **CDC / analytics sync** | Reduces writes to search/warehouse | Rising replication lag, growing log retention, stale customer data |
+| **Sync/failover replicas** | Can ease network or storage load | Growing RPO, failover data loss, replica unsafe to promote |
+| **Backups/snapshots** | Cuts peak-hour I/O | Loss of recoverability past protection window, missing restore points |
+| **Compaction/cleanup** | Temporarily lowers I/O or CPU | Full logs/disks, rising locks, breached retention or compliance rules |
+| **Reindex/search refresh** | Eases search/DB load | Stale search results, high catch-up cost, hard-to-drain backlog |
 
-Do đó, **không đặt tất cả tác vụ “maintenance” vào một danh sách stop**. Chủ sở hữu phải xác nhận giới hạn thời gian, cơ chế khôi phục và tác động lên RPO/RTO, lưu trữ và luật/quy định nếu có. Đôi khi **giảm concurrency, chuyển lịch hoặc giới hạn I/O** an toàn hơn tắt hoàn toàn.
+Therefore, **never lump all "maintenance" tasks into one stop list**. Owners must confirm time limits, recovery mechanisms, and impacts on RPO/RTO, storage, and compliance rules. Often **lowering concurrency, rescheduling, or throttling I/O** is safer than turning them off completely.
 
-## 10. Mẫu runbook tạm dừng tải nền
+## 10. Sample Runbook for Pausing Background Load
 
-Mẫu YAML dưới đây là **nhật ký quyết định minh họa**, không phải cấu hình tự thực thi hay lệnh dành cho một orchestrator cụ thể. Mỗi giá trị production phải dựa trên kiểm chứng của hệ thống thực.
+The YAML template below is an **illustrative decision log**, not auto-executable config or commands for a specific orchestrator. Production values must rest on verification of the real system.
 
 ```yaml
 incident_id: "INC-EXAMPLE-608"
 service: "checkout-and-reporting"
 phase: "impact_mitigation"
-incident_commander: "IC ca trực"
+incident_commander: "On-duty IC"
 technical_owner: "On-call backend"
-business_owner: "Owner xuất báo cáo"
+business_owner: "Report export owner"
 communications_owner: "Communications lead"
 impact:
-  user_journey: "Checkout, thanh toán hợp lệ"
-  observed: "Checkout p95/5xx tăng; DB connections gần trần"
-  data_integrity: "Đang kiểm tra trạng thái giao dịch chưa rõ"
-hypothesis: "Report worker tranh connection/IO của database chung"
+  user_journey: "Checkout, valid payments"
+  observed: "Checkout p95/5xx rising; DB connections near ceiling"
+  data_integrity: "Checking transactions in unknown states"
+hypothesis: "Report workers contend for shared database connections/IO"
 workload_to_pause:
   job_type: "report-export"
   source: "Report scheduler -> durable queue -> report worker"
-  scope: "Production; nhóm job xuất báo cáo chưa gấp"
+  scope: "Production; non-urgent report export jobs"
   excluded_workloads:
-    - "Giao dịch checkout và xử lý trạng thái thanh toán"
-    - "Tác vụ bảo mật, backup/replication bắt buộc"
+    - "Checkout transactions and payment state processing"
+    - "Mandatory security, backup/replication tasks"
   action:
-    - "Ngừng tạo batch report mới trong scheduler"
-    - "Giảm consumer concurrency tới quota đã được kiểm thử"
-  in_flight: "Dừng nhận mới, cho job đang chạy commit/checkpoint an toàn"
-before_state: "Ghi rule lịch, quota, số in-flight và revision"
+    - "Stop creating new batch reports in scheduler"
+    - "Reduce consumer concurrency to pre-tested quota"
+  in_flight: "Stop new claims, let active jobs commit/checkpoint safely"
+before_state: "Record schedule rules, quotas, in-flight count, and revision"
 storage_safety:
   queue_is_durable: true
-  retention: "Kiểm tra giá trị thực tế của broker"
-  backlog_age: "Theo dõi tuổi message lâu nhất"
-  ack_and_retry: "Theo giao thức của consumer; chống tác dụng phụ trùng"
-  checkpoints: "Xác minh trước khi dừng job đang chạy"
+  retention: "Verify actual broker value"
+  backlog_age: "Monitor oldest message age"
+  ack_and_retry: "Per consumer protocol; prevent duplicate side effects"
+  checkpoints: "Verify before stopping running jobs"
 expected_effect:
-  - "Report query QPS và DB connection giảm"
-  - "Checkout success rate/p95 hồi phục"
+  - "Report query QPS and DB connections drop"
+  - "Checkout success rate/p95 recover"
 verification:
-  - "Số job mới, số job active, số connection/report queries"
-  - "Checkout p95/5xx và tỷ lệ giao dịch hoàn tất đúng"
-  - "Queue depth/age, TTL, DLQ và số job missing/duplicate"
-  - "Trạng thái job in-flight và các giao dịch chưa rõ"
+  - "New jobs, active jobs, report query connections"
+  - "Checkout p95/5xx and valid transaction completion rate"
+  - "Queue depth/age, TTL, DLQ, and missing/duplicate job count"
+  - "In-flight job state and indeterminate transactions"
 stop_conditions:
-  - "Checkout không cải thiện trong cửa sổ theo dõi"
-  - "Backlog có nguy cơ vượt retention hoặc deadline nghiệp vụ"
-  - "Phát hiện mất/trùng dữ liệu hoặc job bắt buộc bị chặn"
-failure_response: "Dừng điều chỉnh, tái đánh giá nguồn tải và phương án an toàn"
-remaining_impact: "Báo cáo có thể nhận chậm và hoàn thành muộn"
-review_at: "Mốc do IC xác định, cập nhật tại bàn giao ca"
+  - "Checkout fails to improve within observation window"
+  - "Backlog risks breaching retention or business deadlines"
+  - "Lost/duplicate data or blocked mandatory jobs detected"
+failure_response: "Halt adjustments, re-evaluate load sources and safe options"
+remaining_impact: "Reports may queue slowly and finish late"
+review_at: "Checkpoint set by IC, updated at shift handoff"
 restore:
   prerequisites:
-    - "Luồng checkout ổn định và DB có headroom"
-    - "Công việc tồn, giới hạn thời gian và retry đã được đánh giá"
-  approach: "Mở lịch và tăng concurrency từng mức, đo tải/độ trễ"
-  completion: "Đối soát job đã nhận, job hoàn tất và việc còn chậm"
+    - "Checkout flow stable and DB has headroom"
+    - "Backlog, time limits, and retries evaluated"
+  approach: "Re-enable schedules and raise concurrency in steps, measure load/latency"
+  completion: "Reconcile received jobs, completed jobs, and delayed items"
 follow_up:
-  - "Tách quota/pool giữa report và checkout"
-  - "Bổ sung cảnh báo queue age, consumer lag, DB pool"
-  - "Thử diễn tập pause/resume, cập nhật runbook và postmortem"
+  - "Separate quotas/pools between reports and checkout"
+  - "Add alerts for queue age, consumer lag, DB pool"
+  - "Rehearse pause/resume, update runbook and postmortem"
 ```
 
-Trong runbook thực tế nên có **đường dẫn thao tác được phê duyệt, quyền vận hành, nơi xem job in-flight/queue, policy ACK/lease, chủ sở hữu và mốc hết hạn của biện pháp tình thế**. Không đưa token, mật khẩu hoặc dữ liệu cá nhân vào runbook.
+Real runbooks should include **approved operational paths, operator permissions, where to inspect in-flight jobs/queues, ACK/lease policies, owners, and expiration times for stopgap measures**. Never put tokens, passwords, or personal data in runbooks.
 
-## 11. Xác minh việc tạm dừng thành công
+## 11. Verifying a Pause Succeeded
 
-Đánh giá theo **ba kết quả đồng thời**: tải lên điểm nghẽn thực sự giảm, luồng nghiệp vụ chính hồi phục và công việc bị hoãn vẫn được bảo toàn trong giới hạn chấp nhận.
+Evaluate across **three simultaneous outcomes**: bottleneck load genuinely dropped, core business flow recovered, and deferred work remains safely preserved within acceptable bounds.
 
-| Kết quả | Chỉ số/bằng chứng | Dấu hiệu thất bại |
+| Outcome | Metrics / Evidence | Signs of Failure |
 |---|---|---|
-| **Pause có hiệu lực** | Lịch không phát job mới; dequeue rate và worker active giảm đúng mức | Rule đã đổi nhưng job cũ hoặc worker vùng khác vẫn chạy |
-| **Điểm nghẽn giảm áp** | DB connection/lock wait, I/O, downstream QPS, retry giảm | Worker giảm nhưng DB vẫn chạm trần |
-| **Luồng chính hồi phục** | Tỷ lệ checkout thành công, độ trễ, lỗi và kết quả giao dịch đúng | HTTP 200 tăng nhưng giao dịch chưa hoàn tất |
-| **Công việc tồn an toàn** | Enqueue/dequeue, backlog age/depth, DLQ, retention, deadline | Message hết TTL, queue bị xóa, job bị ACK sớm |
-| **Dữ liệu đúng** | Không thiếu/trùng side effect, trạng thái in-flight rõ | Retry tạo tác dụng phụ trùng, mất event |
-| **Khả năng phục hồi** | Có kế hoạch xử lý backlog, sức chứa và người chịu trách nhiệm | Biện pháp pause bị quên, backlog lớn hơn năng lực xử lý |
+| **Pause took effect** | Scheduler spawns no new jobs; dequeue rate and active workers drop as intended | Rule changed yet old jobs or another region's workers still run |
+| **Bottleneck relieved** | DB connections/lock waits, I/O, downstream QPS, retries drop | Workers stopped yet DB still hits ceiling |
+| **Core flow recovered** | Valid checkout rate, latency, errors, transaction outcomes accurate | HTTP 200 rises while transactions stay incomplete |
+| **Backlog safe** | Enqueue/dequeue, backlog age/depth, DLQ, retention, deadlines | Messages expire TTL, queues purged, jobs prematurely ACKed |
+| **Data accurate** | Zero missing/duplicate side effects, in-flight states clear | Retries cause duplicate effects, lost events |
+| **Recoverability** | Backlog drain plan, capacity, and accountable owner exist | Pause forgotten, backlog exceeds processing capacity |
 
-### Phân biệt “giảm tải” và “mất việc”
+### Distinguishing "Load Reduction" from "Lost Work"
 
-Nếu queue trống vì message hết hạn hoặc bị chuyển DLQ hàng loạt, không thể coi đã xử lý thành công. Nếu worker không còn chạy nhưng database vẫn đầy vì transaction cũ giữ lock, tải **chưa** được giải phóng như kỳ vọng. Đo toàn bộ chuỗi: producer → queue → consumer → downstream → kết quả nghiệp vụ.
+If a queue empties because messages expired or bulk-moved to a DLQ, you cannot call it processed. If workers stopped yet the database remains full from old lock-holding transactions, load has **not** cleared as expected. Measure the entire chain: producer → queue → consumer → downstream → business outcome.
 
-Đối với công việc theo chu kỳ, cần quan sát qua khoảng thời gian đủ dài để biết *job scheduler có thực sự dừng hay chỉ chưa đến lượt chạy tiếp theo*. Một đợt batch theo giờ có thể không lộ vấn đề sau vài phút.
+For periodic jobs, observe long enough to confirm the *job scheduler truly stopped rather than simply waiting for its next scheduled run*. Hourly batches may not reveal issues within a few minutes.
 
-## 12. Khôi phục: mở lại ít một và xử lý nợ công việc
+## 12. Recovery: Reopening Incrementally and Draining Work Debt
 
-Khi điểm nghẽn được kiểm soát, việc mở lại có thể gây **đợt tải thứ hai** nếu nhiều producer, consumer và job bị lỡ cùng khởi động. Cách làm an toàn là tính cả **lưu lượng mới** và **công việc tồn** trong ngân sách năng lực.
+Once bottlenecks clear, reopening can trigger a **second load wave** if producers, consumers, and missed jobs all start at once. The safe approach budgets for both **new incoming traffic** and **backlog** within capacity.
 
-### Các bước khôi phục
+### Recovery Steps
 
-1. **Xác minh nguyên nhân đã được giảm/khắc phục.** Database có headroom, retry storm được chặn, truy vấn nặng đã tối ưu hoặc có giới hạn tài nguyên riêng.
-2. **Kiểm kê backlog.** Số job, tuổi lâu nhất, deadline, poison message, message đang chờ ACK, lease hết hạn, nguồn producer còn phát hay không.
-3. **Ưu tiên công việc cần xử lý trước.** Đặt hạn nghiệp vụ và tính đúng đắn lên trước những job có thể tái tạo; chỉ thay đổi thứ tự nếu hợp đồng cho phép.
-4. **Tăng tốc từ từ.** Mở consumer concurrency từng bước, kiểm tra DB connections, lock wait, p95 checkout và tốc độ dọn backlog.
-5. **Mở lại scheduler có kiểm soát.** Hiểu chính sách “missed runs”: có chạy bù nhiều kỳ hay bỏ qua, có cần ngăn job trùng và *thundering herd* không.
-6. **Đối soát kết quả.** Job đã được nhận phải có trạng thái hợp lệ; kiểm tra missing/duplicate side effects và quyền lợi khách hàng.
-7. **Giao tiếp và đóng vòng lặp.** Cập nhật người dùng bị trễ, ghi thời điểm phục hồi, gỡ workaround, tạo action item postmortem và cải thiện diễn tập.
+1. **Verify root cause is reduced/resolved.** Database has headroom, retry storms stopped, heavy queries optimized or capped in separate quotas.
+2. **Inventory backlog.** Job count, oldest age, deadlines, poison messages, un-ACKed messages, expired leases, whether producers keep emitting.
+3. **Prioritize urgent work first.** Put business deadlines and correctness ahead of regenerable jobs; reorder only if contracts permit.
+4. **Ramp up gradually.** Raise consumer concurrency in steps while watching DB connections, lock waits, checkout p95, and drain speed.
+5. **Re-enable schedulers carefully.** Understand "missed runs" policy: whether skipped runs fire catch-up bursts or are skipped, and whether duplicate-job and *thundering herd* guards are needed.
+6. **Reconcile results.** Accepted jobs must hold valid states; check missing/duplicate side effects and customer entitlements.
+7. **Communicate and close loop.** Update delayed users, record recovery time, remove workarounds, create postmortem action items, and improve drills.
 
-### Không có “nút resume an toàn” cho mọi nền tảng
+### No Single "Safe Resume Button" Across All Platforms
 
-Khi mở scheduler, một số công cụ có thể tạo lượt chạy bị bỏ lỡ; một số khác chỉ bắt đầu từ lịch kế tiếp. Consumer khi trở lại có thể xử lý lại message chưa ACK, và worker cache lạnh có thể gây burst tới database. **Phải biết semantics của nền tảng thật và kiểm thử trong điều kiện tương tự**. Không dùng một lệnh chung cho mọi queue hoặc scheduler mà không đọc runbook tương ứng.
+Upon unpausing a scheduler, some tools fire missed runs immediately while others wait for the next scheduled slot. Resumed consumers may reprocess un-ACKed messages, and cold-cache workers can burst the database. **Know your real platform's semantics and test under similar conditions.** Never run one generic command across every queue or scheduler without reading its runbook.
 
-### Ngưỡng dừng khi khôi phục
+### Stop Thresholds During Recovery
 
-Nếu checkout lại chậm, database gần bão hòa, queue retry tăng, hoặc xuất hiện ghi trùng, **ngừng tăng concurrency** và quay về giới hạn đã xác minh an toàn. Tái đánh giá tác vụ ưu tiên và khả năng xử lý trong deadline. Không cố xử lý hết backlog bằng mọi giá nếu hậu quả là luồng chính lại ngừng hoạt động.
+If checkout slows down again, the database nears saturation, queue retries rise, or duplicate writes appear, **stop raising concurrency** and return to a verified safe limit. Re-evaluate job priorities and deadline feasibility. Never clear backlog at any cost if the consequence is breaking the core flow again.
 
-## 13. Truyền thông và bàn giao ca trực
+## 13. Communication and Shift Handoff
 
-Tạm dừng công việc nền có thể không làm API chính lỗi, nhưng vẫn tác động đến khách hàng hoặc bộ phận nội bộ: báo cáo tới muộn, điểm thưởng chậm, dữ liệu tìm kiếm chưa cập nhật. Trạng thái sự cố phải phản ánh **phần suy giảm còn tồn**.
+Pausing background work may not break primary APIs, yet still affects customers or internal teams: delayed reports, lagging loyalty points, stale search indexes. Incident status must reflect **remaining degradation**.
 
-Ví dụ cập nhật nội bộ:
+Example internal update:
 
-> “Checkout đang bị chậm do database bị tranh chấp tài nguyên. Đội ứng trực đã tạm dừng lịch tạo báo cáo mới và giảm concurrency của report worker theo kế hoạch đã kiểm chứng. Tải database và tỷ lệ giao dịch thành công đang được theo dõi; việc xuất báo cáo có thể hoàn tất chậm. Chưa xác nhận khôi phục đầy đủ. Cập nhật tiếp theo theo mốc Incident Commander đã thống nhất.”
+> "Checkout is slowing down due to database resource contention. On-call paused new report-export schedules and lowered report worker concurrency per our tested plan. Database load and transaction success rates are under observation; report exports may finish late. Full recovery is not yet confirmed. Next update at the checkpoint agreed by the Incident Commander."
 
-Khi đã có bằng chứng:
+Once evidence arrives:
 
-> “Luồng checkout đã trở lại ngưỡng chấp nhận trong cửa sổ quan sát hiện tại. Xuất báo cáo vẫn đang được xử lý giới hạn để bảo vệ database. Đội đang theo dõi tuổi backlog và sẽ mở lại từng bước khi hệ thống có đủ năng lực.”
+> "Checkout has returned to acceptable bounds during the current observation window. Report exports remain throttled to protect the database. The team is watching backlog age and will reopen gradually once sufficient capacity is verified."
 
-Khi đổi ca, bàn giao tối thiểu: **tác vụ/rule đang bị dừng, lý do, giá trị cũ/mới, owner, thời gian bắt đầu, backlog hiện tại và tuổi lâu nhất, deadline nghiệp vụ, điều kiện mở lại, đường kiểm chứng và các tác vụ chưa rõ trạng thái**. Một biện pháp tình thế thiếu owner có thể trở thành sự cố chậm dữ liệu kéo dài.
+At shift change, hand off at minimum: **paused tasks/rules, reason, old/new values, owner, start time, current backlog and oldest age, business deadlines, re-enable conditions, verification path, and unknown-state jobs**. An ownerless stopgap can turn into a prolonged data-delay incident.
 
-## 14. Những ngộ nhận thường gặp
+## 14. Common Misconceptions
 
-| Ngộ nhận | Hệ quả | Cách xử lý phù hợp |
+| Misconception | Consequence | Appropriate Practice |
 |---|---|---|
-| “Chạy nền nghĩa là không thiết yếu.” | Có thể dừng thanh toán, bảo mật, replication hoặc tác vụ theo cam kết | Phân loại dựa trên nghiệp vụ, dữ liệu và deadline |
-| “Pause scheduler là dừng hết job.” | Job đã tạo hoặc đang chạy vẫn tiêu tài nguyên | Kiểm tra từng lớp scheduler, queue, consumer, in-flight |
-| “Scale worker về 0 không mất dữ liệu.” | Job bị cắt, lease/ACK không rõ, side effect trùng | Dừng intake, drain/checkpoint khi an toàn, đối soát |
-| “Queue càng nhiều càng an toàn vì có buffer.” | Hết TTL, quota storage hoặc không thể xử lý trước hạn | Giám sát tuổi backlog, retention và năng lực drain |
-| “CPU giảm nghĩa là checkout hồi phục.” | DB lock hoặc retry vẫn làm người dùng thất bại | Đo outcome nghiệp vụ, p95, lỗi và dữ liệu |
-| “Tắt consumer sẽ ngăn queue tăng.” | Producer có thể vẫn gửi liên tục | Dùng backpressure/giới hạn producer và quota queue |
-| “Bật lại mọi worker càng nhanh càng tốt.” | Burst làm DB và phụ thuộc quá tải lần nữa | Tăng concurrency theo bậc, giám sát và có ngưỡng dừng |
-| “Có thể ACK/xóa job lỗi để backlog về 0.” | Mất yêu cầu hợp lệ, vi phạm nghĩa vụ hoặc không đối soát được | Giữ message, phân loại, DLQ có quy trình replay, đối soát |
-| “Tắt được rồi không cần truyền thông.” | Báo cáo/điểm thưởng/nhập dữ liệu có thể bị chậm mà khách hàng không biết | Công bố phần suy giảm, mốc review và owner |
+| "Background means non-essential." | May stop payments, security, replication, or SLA tasks | Classify by business role, data, and deadlines |
+| "Pausing the scheduler stops all jobs." | Already-created or running jobs keep consuming resources | Check every layer: scheduler, queue, consumer, in-flight |
+| "Scaling workers to 0 loses no data." | Interrupted jobs, unclear leases/ACKs, duplicate side effects | Stop intake, drain/checkpoint safely, reconcile |
+| "Bigger queues are safer because of buffering." | TTL expiration, storage quotas, or missed deadlines | Monitor backlog age, retention, and drain capacity |
+| "CPU dropped so checkout recovered." | DB locks or retries may still fail users | Measure business outcomes, p95, errors, and data |
+| "Stopping consumers prevents queue growth." | Producers may keep pushing nonstop | Apply backpressure/producer limits and queue quotas |
+| "Turn all workers back on as fast as possible." | Burst overloads DB and dependencies again | Ramp concurrency in steps with monitoring and stop criteria |
+| "ACK/delete failing jobs to zero the backlog." | Drops valid requests, breaks commitments, prevents reconciliation | Retain messages, classify, replay via DLQ procedures, reconcile |
+| "Once stopped, no communication needed." | Reports/loyalty/imports delay without user awareness | Announce degraded parts, review checkpoints, and owner |
 
-## 15. Bài tập ứng dụng
+## 15. Applied Exercises
 
-**Tình huống A — Dừng lịch hay dừng worker?** Một cron job xuất báo cáo tạo 20 job mới mỗi 5 phút. Đội trực đã tắt lịch nhưng CPU database vẫn cao trong 30 phút và queue vẫn được tiêu thụ.
+**Scenario A — Stop scheduler or stop workers?** A report-export cron job creates 20 new jobs every 5 minutes. On-call paused the schedule, yet DB CPU stays high after 30 minutes and the queue keeps draining.
 
-*Gợi ý:* Tắt lịch chỉ chặn job mới. Cần kiểm tra các job đã tồn tại, consumer đang chạy, in-flight và các luồng producer khác. Nếu báo cáo có thể hoãn, cân nhắc giảm concurrency hoặc drain worker, đồng thời theo dõi tuổi queue và deadline.
+*Hint:* Pausing the schedule only blocks new jobs. Check existing jobs, active consumers, in-flight tasks, and other producer paths. If reports can wait, lower concurrency or drain workers while tracking queue age and deadlines.
 
-**Tình huống B — Xử lý email đã gửi nhưng chưa ACK.** Một worker gửi email xác nhận rồi bị timeout trước khi ACK message. Sau khi worker khởi động lại, message được giao lần nữa.
+**Scenario B — Email sent yet un-ACKed.** A worker sent a confirmation email and timed out before ACKing the message. After restarting, the message is redelivered.
 
-*Gợi ý:* Timeout/thiếu ACK không chứng minh email chưa gửi. Cần cơ chế tra cứu hoặc idempotency/deduplication phù hợp với nhà cung cấp và hợp đồng ứng dụng. Không replay mù quáng nếu email trùng có hậu quả nghiệp vụ.
+*Hint:* Timeout/missing ACK does not prove the email was not sent. Use provider lookups or idempotency/deduplication matching vendor and application contracts. Do not replay blindly if duplicate emails carry business harm.
 
-**Tình huống C — Tạm dừng CDC trong giờ cao điểm.** CDC dùng nhiều I/O trên database. Đội đề nghị dừng 6 giờ để cứu checkout, trong khi hệ thống DR dùng bản sao để failover và log chỉ có dung lượng giới hạn.
+**Scenario C — Pausing CDC during peak hours.** CDC consumes heavy DB I/O. The team proposes stopping it for 6 hours to save checkout, while DR relies on that replica for failover and log retention is bounded.
 
-*Gợi ý:* Không xem CDC là tác vụ không thiết yếu. Cần kiểm tra retention log, replication lag, RPO, vai trò DR và giới hạn tác động; phối hợp owner dữ liệu. Có thể chọn giảm nhịp/giới hạn tài nguyên hoặc phương án khác, không dừng tùy tiện.
+*Hint:* Never treat CDC as non-essential. Check log retention, replication lag, RPO, DR role, and impact limits; coordinate with data owners. Consider throttling/capping resources or other options rather than stopping arbitrarily.
 
-**Tình huống D — Mở lại 100% sau khi CPU giảm.** Consumer báo cáo bị dừng 25 phút, tích 300.000 job. Checkout vừa ổn định. Một thành viên định mở mọi consumer cùng lúc để kịp deadline.
+**Scenario D — Reopening 100% once CPU drops.** Report consumers were paused for 25 minutes, accumulating 300,000 jobs. Checkout just stabilized. Someone plans to launch all consumers at once to meet deadlines.
 
-*Gợi ý:* Ước tính backlog và công suất xử lý ròng, xác minh hạn thực tế, tăng concurrency theo mức đã kiểm thử, theo dõi DB pool, lock wait, checkout và queue age. Có thể ưu tiên job sắp quá hạn theo hợp đồng. Dừng tăng nếu luồng chính xấu đi.
+*Hint:* Estimate backlog and net drain capacity, verify real deadlines, raise concurrency by tested increments, watch DB pools, lock waits, checkout, and queue age. Prioritize near-deadline jobs if contracts permit. Stop ramping if core flows worsen.
 
-**Tình huống E — Có thể tắt job điểm thưởng?** Job cập nhật điểm thưởng tranh connection với đặt hàng. Sự kiện mua hàng đã lưu trong queue bền vững nhưng một số khách hàng sẽ dùng điểm ngay trong đơn tiếp theo.
+**Scenario E — Can loyalty point jobs be paused?** Loyalty update jobs compete with ordering for connections. Purchase events are saved in a durable queue, yet some customers spend earned points immediately on their next order.
 
-*Gợi ý:* Cần phối hợp owner nghiệp vụ để làm rõ quyền lợi và tính đúng đắn của số dư điểm. Hoãn xử lý có thể khiến người dùng mất quyền sử dụng hợp lệ; cân nhắc ưu tiên job theo deadline, tách quota hoặc tạm hiển thị trạng thái đang cập nhật thay vì đơn giản tắt hết.
+*Hint:* Work with business owners to clarify entitlements and balance accuracy. Deferring processing can block valid customer redemptions; consider deadline-based priority, dedicated quotas, or displaying an updating-balance notice instead of shutting everything off.
 
-## 16. Checklist dùng trong ca trực
+## 16. On-Call Shift Checklist
 
-**Trước khi tạm dừng**
+**Before pausing**
 
-- [ ] Xác minh luồng nghiệp vụ chính đang lỗi và nguồn tải nền thực sự góp phần gây nghẽn.
-- [ ] Phân loại job theo tính khẩn cấp, dữ liệu, nghĩa vụ, SLA/deadline và khả năng tái xử lý.
-- [ ] Chọn đúng điểm: scheduler, producer, consumer, concurrency hay drain/stop đang chạy.
-- [ ] Kiểm tra queue durability, retention/TTL, backlog age, ACK/lease/checkpoint, idempotency và giao dịch chưa rõ.
-- [ ] Ghi giá trị cũ, owner, phạm vi, thời hạn, tín hiệu thành công và điều kiện dừng.
+- [ ] Verify core business flow is failing and background load actually contributes to the bottleneck.
+- [ ] Classify jobs by urgency, data, obligations, SLA/deadlines, and reprocessability.
+- [ ] Pick the right point: scheduler, producer, consumer, concurrency, or draining/stopping active jobs.
+- [ ] Check queue durability, retention/TTL, backlog age, ACK/lease/checkpoint, idempotency, and unknown transactions.
+- [ ] Record old values, owner, scope, time limit, success signals, and stop conditions.
 
-**Sau khi tạm dừng**
+**After pausing**
 
-- [ ] Xác minh job mới, in-flight, QPS và connection thực tế giảm theo giả thuyết.
-- [ ] Đo tỉ lệ giao dịch chính hoàn tất đúng, độ trễ, lỗi và tài nguyên downstream.
-- [ ] Theo dõi queue depth/age, deadline, DLQ, tác vụ mất/trùng và dữ liệu lỗi thời.
-- [ ] Công bố chức năng đang bị chậm, mốc đánh giá và chủ sở hữu tình thế.
-- [ ] Khi ổn định, xử lý backlog theo từng mức, đối soát công việc và mở lại lịch đúng semantics.
-- [ ] Gỡ biện pháp tạm, cập nhật runbook và postmortem không đổ lỗi; diễn tập pause/resume.
+- [ ] Verify new jobs, in-flight, QPS, and connections actually drop per hypothesis.
+- [ ] Measure core transaction completion accuracy, latency, errors, and downstream resources.
+- [ ] Watch queue depth/age, deadlines, DLQs, lost/duplicate jobs, and stale data.
+- [ ] Announce slowed functions, review checkpoints, and interim owner.
+- [ ] Once stable, drain backlog in steps, reconcile jobs, and resume schedules per platform semantics.
+- [ ] Remove temporary measures, update runbook and blameless postmortem; drill pause/resume.
 
-## Ghi nhớ
+## Takeaways
 
-**Tạm dừng tải nền không thiết yếu là biện pháp phân bổ lại năng lực xử lý, không phải xóa bỏ trách nhiệm với công việc đã nhận.** Muốn ứng cứu an toàn, phải xác định tác vụ nào thực sự có thể hoãn, dừng ở đúng điểm, nắm trạng thái in-flight và bảo đảm queue cùng dữ liệu không bị mất hoặc nhân đôi. Thành công không đo bằng số worker bị tắt mà bằng **luồng chính phục hồi, tài nguyên hạ nguồn ổn định và backlog còn khả năng xử lý trong thời hạn**.
+**Pausing non-essential background load reallocates processing capacity—it does not erase responsibility for accepted work.** Safe response means knowing what can truly wait, stopping at the right point, understanding in-flight state, and ensuring queues and data are neither lost nor duplicated. Success is measured not by stopped-worker counts, but by **core flow recovery, stable downstream resources, and backlog remaining drainable within deadlines**.
 
-Trong Incident Command, mọi quyết định pause cần có lý do, người chịu trách nhiệm, điều kiện dừng và thời gian đánh giá lại. Khi nguồn lỗi đã được khống chế, mở lại có giới hạn, đối soát các nghĩa vụ còn tồn và chuyển bài học về scheduler, concurrency, retry, dữ liệu và runbook thành cải tiến lâu dài qua postmortem và diễn tập.
+In Incident Command, every pause needs a rationale, owner, stop conditions, and re-evaluation time. Once the error source is contained, reopen under bounds, reconcile pending obligations, and convert lessons on schedulers, concurrency, retries, data, and runbooks into lasting improvements via postmortems and drills.

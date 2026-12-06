@@ -1,114 +1,114 @@
-# Đặt giới hạn lưu trạng thái sau khi cửa sổ kết thúc
+# Setting State Retention Limits After Window End
 
-> **Chương:** Thời gian và cửa sổ  
+> **Chapter:** Time and Windows  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Xác định khi nào một cửa sổ đã đủ điều kiện phát kết quả, khi nào còn chấp nhận sự kiện đến muộn, khi nào chốt kết quả, và khi nào có thể xóa trạng thái mà không làm sai hợp đồng xử lý.
+> **Focus:** Determining when a window is eligible to emit results, until when late events are accepted, when results are finalized, and when state can be deleted without breaking the processing contract.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **window end**, **watermark**, **on-time emission**, **allowed lateness**, **finalization**, **state retention/TTL** và **physical cleanup**.
-2. Viết một hợp đồng lưu state với thời hạn rõ ràng theo **event time**, có chính sách riêng cho bản ghi đến muộn, replay, correction và backfill.
-3. Lý giải vì sao **cửa sổ đã kết thúc theo thời gian không đồng nghĩa có thể xóa ngay state**, và vì sao một window được gắn `FINAL` cũng không tự chứng minh mọi sự kiện tương lai đều đã tới.
-4. Tính giới hạn số cửa sổ đang giữ, số khóa, kích thước accumulator, lịch sử dedup và ảnh hưởng của watermark/partition chậm đến bộ nhớ.
-5. Thiết kế **dọn state** cùng cơ chế checkpoint, sink idempotent, output version và các ngưỡng backpressure; tránh khởi tạo lại cửa sổ đã bị chốt khi gặp sự kiện cũ.
-6. Viết ví dụ **Java 17 với Collections và Stream API** mô phỏng cửa sổ 5 phút, chờ dữ liệu muộn 2 phút, lưu state thêm 1 phút, cập nhật kết quả theo phiên bản rồi giải phóng state.
-7. Kiểm thử những tình huống biên trong **batch, streaming và hệ thống phân tán**, bao gồm watermark nhảy mốc, sự kiện đúng biên, crash/replay, session merge, TTL và late-event policy.
+1. Distinguish **window end**, **watermark**, **on-time emission**, **allowed lateness**, **finalization**, **state retention/TTL**, and **physical cleanup**.
+2. Write a state-retention contract with explicit **event-time** deadlines, covering dedicated policies for late records, replays, corrections, and backfills.
+3. Explain why **a window reaching its time end does not mean state can immediately be deleted**, and why even a window marked `FINAL` does not prove no future late events will arrive.
+4. Bound active window count, key count, accumulator footprint, dedup history, and the memory impact of slow watermarks/partitions.
+5. Design **state cleanup** alongside checkpoints, idempotent sinks, output versions, and backpressure caps; prevent old events from resurrecting already-finalized windows.
+6. Write a **Java 17 example with Collections and the Stream API** simulating 5-minute windows, 2-minute allowed lateness, 1-minute extra state hold, versioned output updates, and state eviction.
+7. Test edge cases across **batch, streaming, and distributed systems**, including watermark jumps, exact boundaries, crash/replay, session merges, TTL, and late-event policies.
 
-## 1. Vấn đề: cửa sổ kết thúc lúc 10:05, vậy khi nào được xóa state?
+## 1. Problem: The Window Ended at 10:05 — When Can We Delete State?
 
-Giả sử pipeline tính tổng doanh thu theo SKU trong cửa sổ **5 phút theo event time**:
+Suppose a pipeline sums revenue by SKU in **5-minute event-time windows**:
 
 ~~~text
 Window W0 = [10:00, 10:05)
-  PEN  10:01 → 100 đơn vị
-  BOOK 10:02 →  50 đơn vị
-  PEN  10:04 →  30 đơn vị
+  PEN  10:01 → 100 units
+  BOOK 10:02 →  50 units
+  PEN  10:04 →  30 units
 ~~~
 
-Đến khi hệ thống quan sát watermark đạt **10:05**, nó có thể phát kết quả đúng giờ:
+When the system observes the watermark reaching **10:05**, it can emit the on-time results:
 
 ~~~text
 W0 / PEN  = 130
 W0 / BOOK = 50
 ~~~
 
-Nhưng lúc **10:05:20**, một sự kiện hợp lệ xảy ra lúc **10:04:50** mới được giao tới pipeline:
+However, at **10:05:20**, a valid event that occurred at **10:04:50** arrives at the pipeline:
 
 ~~~text
 PEN, occurredAt=10:04:50, value=20
 ~~~
 
-Nếu đã xóa state lúc watermark vừa đạt 10:05, pipeline không còn tổng 130 để cập nhật thành **150**. Nó có thể đánh rơi sự kiện, mở một accumulator mới thành 20, hoặc cộng sai vào cửa sổ 10:05–10:10.
+If state was deleted the moment the watermark hit 10:05, the pipeline no longer has `130` to revise to **150**. It would drop the event, open a fresh accumulator showing `20`, or wrongly add it to the 10:05–10:10 window.
 
-Ngược lại, nếu giữ **mọi cửa sổ mãi mãi**, bộ nhớ của hệ thống chạy liên tục sẽ tăng theo số khóa và số cửa sổ đã qua. Khi gặp hàng triệu khóa, thiết kế này có thể gây **GC, checkpoint lớn, backpressure và hết bộ nhớ**.
+Conversely, keeping **every window forever** makes memory in a long-running system grow continuously with keys and past windows. With millions of keys, that causes **GC pressure, huge checkpoints, backpressure, and out-of-memory failures**.
 
-**Bài toán thực tế:** chọn một **horizon chấp nhận thay đổi** và một **horizon lưu state** vừa đáp ứng yêu cầu dữ liệu muộn, vừa có giới hạn tài nguyên, đồng thời đưa ra hành vi được xác định cho những sự kiện đến sau horizon đó.
+**Practical problem:** choose a **mutation-acceptance horizon** and a **state-retention horizon** that satisfy late-data needs within bounded resources, while specifying deterministic behavior for events arriving beyond those horizons.
 
-### 1.1. Vị trí của state trong DATA_PROCESSING
+### 1.1. Role of State in DATA_PROCESSING
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn event"] --> B["Decode, parse, validate"]
-    B --> C["Chuẩn hóa key + event time"]
+    A["Event source"] --> B["Decode, parse, validate"]
+    B --> C["Normalize key + event time"]
     C --> D["Dedup / filter"]
-    D --> E["Gán event vào window"]
-    E --> F["Cập nhật keyed window state"]
-    F --> G["Phát snapshot/version"]
-    F --> H["Timer + watermark"]
+    D --> E["Assign event to window"]
+    E --> F["Update keyed window state"]
+    F --> G["Emit snapshot/version"]
+    F --> H["Timers + watermarks"]
     H --> I["Finalization"]
     I --> J["State cleanup"]
-    B -->|Sai hợp đồng| Q["Quarantine"]
-    E -->|Quá muộn| L["Late-event policy"]
+    B -->|Contract violation| Q["Quarantine"]
+    E -->|Too late| L["Late-event policy"]
 ~~~
 
-Window state thường giữ kết quả **gom nhóm/tổng hợp** cho từng `(key,window)`; dedup, join và metadata cửa sổ có thể cần những vùng state **khác**. Xóa một map của aggregate không có nghĩa toàn bộ trạng thái liên quan của pipeline đã được giải phóng.
+Window state typically holds **grouped/aggregated** metrics per `(key,window)`; deduplication, joins, and window metadata may require **separate** state structures. Deleting one aggregate map does not automatically free every related piece of pipeline state.
 
-## 2. Những khái niệm thời gian phải tách biệt
+## 2. Time Concepts That Must Stay Separate
 
-| Khái niệm | Ý nghĩa | Không được đồng nhất với |
+| Concept | Meaning | Must not be equated with |
 | --- | --- | --- |
-| **Event time** | Thời điểm nghiệp vụ gắn với sự kiện | Thời điểm message tới consumer |
-| **Processing time** | Thời điểm processor xử lý/đếm giờ | Thời điểm sự kiện thật sự xảy ra |
-| **Window end** | Biên trên loại trừ của một khoảng thời gian | Thời điểm đã nhận đủ mọi sự kiện thuộc window |
-| **Watermark** | Tín hiệu tiến độ event time theo ngữ nghĩa engine/nguồn | Global log offset hay chứng cứ tuyệt đối không còn late event |
-| **On-time emission** | Bản kết quả phát tại mốc hoàn thành đúng giờ quy định | Kết quả bất biến vĩnh viễn |
-| **Allowed lateness** | Horizon cho phép update/retraction đối với window đã qua mốc on-time | Khoảng lưu state query hoặc retention của broker |
-| **Finalization** | Mốc ứng dụng/engine không còn nhận sửa window theo chính sách hiện hành | Xóa vật lý state hoặc xóa bản báo cáo đã lưu |
-| **State retention/TTL** | Thời hạn giữ một phần state đã định | Tự động bảo đảm replay/idempotency của toàn hệ |
-| **Cleanup** | Tác vụ xóa state vật lý hoặc đánh dấu có thể thu gom | Thời điểm cần xóa dữ liệu ở sink |
-| **Sink retention** | Thời gian giữ kết quả đã công bố | Thời gian giữ state tính toán trong processor |
+| **Event time** | Business timestamp attached to the event | When the message arrived at consumer |
+| **Processing time** | When the processor processes or measures wall time | When the event actually happened |
+| **Window end** | Exclusive upper bound of a time interval | Time when all window events are guaranteed present |
+| **Watermark** | Event-time progress signal per engine/source semantics | Global log offset or absolute proof no late events remain |
+| **On-time emission** | Result emitted at the designated on-time milestone | Permanently immutable result |
+| **Allowed lateness** | Horizon permitting updates/retractions after on-time emission | Query-state retention or broker retention |
+| **Finalization** | Milestone where app/engine stops accepting edits under current policy | Physical state deletion or deleting published reports |
+| **State retention/TTL** | Retention duration for a specific piece of state | Automatic end-to-end replay/idempotency guarantee |
+| **Cleanup** | Physical state deletion or marking for garbage collection | When sink data should be deleted |
+| **Sink retention** | How long published outputs are stored | How long working state stays in the processor |
 
-Trong thực tế, một số framework dùng tên timer, trigger, allowed lateness, state TTL hoặc cleanup khác nhau. Bài này định nghĩa **hợp đồng minh họa riêng** để phân biệt các mốc; không nên suy rằng bất kỳ framework nào cũng triển khai chính xác các mốc bằng cùng API.
+In practice, frameworks vary in naming timers, triggers, allowed lateness, state TTL, and cleanup. This lesson defines an **explicit illustrative contract** to distinguish each milestone; never assume every framework exposes these exact milestones via the same API.
 
-### 2.1. Cửa sổ nửa kín
+### 2.1. Half-Open Windows
 
-Một tumbling window 5 phút có dạng:
+A 5-minute tumbling window has the form:
 
 \[
 W_0=[10{:}00,10{:}05),\qquad
 W_1=[10{:}05,10{:}10)
 \]
 
-Sự kiện có `eventTime = 10:04:59.999` thuộc **W0**; sự kiện tại **đúng 10:05:00** thuộc **W1**. Khoảng nửa kín tránh một sự kiện ở biên bị tính vào hai cửa sổ liền nhau.
+An event with `eventTime = 10:04:59.999` belongs to **W0**; an event at **exact 10:05:00** belongs to **W1**. Half-open intervals prevent boundary events from being counted in two adjacent windows.
 
-### 2.2. Cửa sổ kết thúc theo event time chưa chắc đã đóng với processor
+### 2.2. A Window Ending in Event Time May Not Be Closed in the Processor
 
-Nếu đồng hồ tường trên máy đã là **10:06**, không thể từ đó suy rằng watermark theo event time đã đi qua **10:05**. Một partition nguồn có thể chậm, mất kết nối hoặc vẫn phát sự kiện mang timestamp cũ.
+If the machine wall clock shows **10:06**, you cannot infer the event-time watermark has passed **10:05**. A source partition may lag, disconnect, or still emit events carrying older timestamps.
 
-Đối với xử lý event time, trạng thái “cửa sổ đã có thể phát/chốt” phải dựa trên **quy tắc tiến độ event time của hệ thống**, không đơn giản lấy `Instant.now()` so với `windowEnd`.
+In event-time processing, whether a window can emit or close must follow **the system's event-time progress rules**, not simply comparing `Instant.now()` against `windowEnd`.
 
-## 3. Hợp đồng ba mốc: phát on-time, chốt final, dọn state
+## 3. Three-Milestone Contract: On-Time Emission, Finalization, and Cleanup
 
-Đặt:
+Let:
 
-- \(E\): **endExclusive** của cửa sổ.
-- \(W\): watermark hiện tại, tiến không lùi trong phạm vi xử lý.
-- \(L\): thời gian chấp nhận late event sau end.
-- \(H\): thời gian lưu state bổ sung **sau final** cho mục đích query/chẩn đoán/đối chiếu.
+- \(E\): **endExclusive** of the window.
+- \(W\): current watermark, non-decreasing within processing scope.
+- \(L\): duration accepting late events past end.
+- \(H\): extra state hold duration **post-finalization** for queries, diagnostics, or reconciliation.
 
-Với hợp đồng của bài:
+Under this lesson's contract:
 
 \[
 T_{\mathrm{onTime}}=E
@@ -122,247 +122,247 @@ T_{\mathrm{final}}=E+L
 T_{\mathrm{cleanup}}=E+L+H
 \]
 
-Một `window/key` có state sẽ trải qua các mốc:
+A stateful `window/key` passes through:
 
-| Điều kiện của watermark | Trạng thái logic | Có được nhận sự kiện cho window? | Có thể làm gì? |
+| Watermark condition | Logical state | May events update the window? | Allowed actions |
 | --- | --- | --- | --- |
-| \(W<E\) | `OPEN` | Có, nếu event hợp lệ | Cập nhật accumulator |
-| \(E\le W<E+L\) | `ON_TIME_EMITTED` | Có theo late policy | Phát revision/upsert nếu đóng góp đổi |
-| \(E+L\le W<E+L+H\) | `FINAL_RETAINED` | **Không** theo hợp đồng này | Giữ state để truy vấn/đối soát, không sửa |
-| \(W\ge E+L+H\) | `CLEANED` | **Không** | Thu gom state tính toán; giữ metadata/sink theo chính sách khác |
+| \(W<E\) | `OPEN` | Yes, if valid | Update accumulator |
+| \(E\le W<E+L\) | `ON_TIME_EMITTED` | Yes, per late policy | Emit revision/upsert if contribution changed |
+| \(E+L\le W<E+L+H\) | `FINAL_RETAINED` | **No** under this contract | Retain state for query/reconciliation, read-only |
+| \(W\ge E+L+H\) | `CLEANED` | **No** | Purge working state; retain metadata/sink per separate policy |
 
-**Biên được tính nhất quán:** với điều kiện trong bảng, một sự kiện đến khi **`W == E + L`** đã **quá muộn**. Không diễn giải “allowed lateness 2 phút” thành có thể nhận thay đổi đến bất cứ lúc nào trên đồng hồ tường trước 10:07.
+**Consistent boundary check:** under the table conditions, an event arriving when **`W == E + L`** is already **too late**. Never interpret "2-minute allowed lateness" as allowing edits at any wall-clock time before 10:07.
 
-### 3.1. Ví dụ cụ thể
+### 3.1. Concrete Example
 
-Cho W0 là `[10:00,10:05)` và:
+Let `W0` be `[10:00,10:05)` with:
 
 ~~~text
-WINDOW_SIZE      = 5 phút
-ALLOWED_LATENESS = 2 phút
-POST_FINAL_HOLD  = 1 phút
+WINDOW_SIZE      = 5 minutes
+ALLOWED_LATENESS = 2 minutes
+POST_FINAL_HOLD  = 1 minute
 ~~~
 
-Ta có:
+Timeline:
 
 ~~~text
 10:00                  10:05        10:07       10:08
   |----------------------|------------|-----------|
      W0: event time      ON_TIME      FINAL       CLEANUP
-                         cho phép     từ chối     xóa state
-                         late update  late event  xử lý
+                         allow late   reject      purge working
+                         updates      late events state
 ~~~
 
-Ví dụ:
+Walkthrough:
 
-- Watermark tiến tới **10:05**: phát snapshot on-time cho các key đã thấy trong W0.
-- Một sự kiện W0 đến khi watermark **10:05:30**: còn nằm trong horizon chấp nhận, được thêm vào state và phát bản cập nhật.
-- Watermark tới **10:07**: phát `FINAL`, từ đây từ chối các thay đổi W0 mới theo policy.
-- Watermark tới **10:08**: xóa accumulator và dedup state của W0 khỏi processor.
+- Watermark advances to **10:05**: emit on-time snapshots for keys observed in W0.
+- A W0 event arrives at watermark **10:05:30**: still inside the acceptance horizon, added to state, emitting an updated version.
+- Watermark reaches **10:07**: emit `FINAL`; from here on, reject new W0 edits per policy.
+- Watermark reaches **10:08**: purge W0's accumulators and dedup state from the processor.
 
-**Thời điểm giữa 10:07 và 10:08**, state vẫn tồn tại nhưng **không được sửa**. Đây là một thiết kế giữ lại có chủ đích, không phải cửa sổ “mở lại”.
+**Between 10:07 and 10:08**, state still exists yet **is immutable**. This is an intentional hold period, not a "reopened" window.
 
-### 3.2. `H = 0` có hợp lệ không?
+### 3.2. Is `H = 0` Valid?
 
-Có thể. Nếu không có nhu cầu giữ state sau final, đặt \(H=0\) và xóa ngay sau khi chốt, **sau khi** kết quả đã được bảo toàn theo hợp đồng commit/checkpoint.
+Yes. If there is no need to retain state post-finalization, set \(H=0\) and clean up immediately upon finalizing, **after** outputs are safely preserved per commit/checkpoint contract.
 
-Một số ứng dụng chọn \(H>0\) để debug hoặc phục vụ truy vấn trạng thái cuối trong processor. Điều này tiêu tốn bộ nhớ và **không làm allowed lateness dài thêm**.
+Some applications pick \(H>0\) for debugging or querying finalized state directly in the processor. This consumes memory and **does not extend allowed lateness**.
 
-### 3.3. `FINAL` là quyết định hợp đồng, không phải chân lý tuyệt đối
+### 3.3. `FINAL` Is a Contract Decision, Not Absolute Truth
 
-Watermark và late-event horizon phản ánh **giả định/điều kiện vận hành**. Dữ liệu có timestamp cũ có thể tới **sau** khi window final, chẳng hạn do mạng, nguồn khôi phục, dữ liệu nhập muộn hoặc backfill.
+Watermarks and late-event horizons reflect **operational assumptions/conditions**. Data with older timestamps can arrive **after** finalization due to networks, source recovery, manual late entry, or backfills.
 
-Khi ấy hệ thống cần chính sách:
+The system therefore needs a policy:
 
-- Bỏ và ghi chỉ số theo nguồn (chỉ phù hợp khi nghiệp vụ chấp nhận mất phần đóng góp muộn).
-- Chuyển sang nhánh `TOO_LATE`/quarantine có khả năng audit.
-- Đưa vào quy trình **backfill/recompute** và công bố phiên bản mới.
-- Đánh dấu báo cáo đã chốt cần correction ngoài luồng.
+- Drop and track metrics against source (appropriate only when business tolerates losing late contributions).
+- Route to an auditable `TOO_LATE`/quarantine branch.
+- Trigger a **backfill/recompute** workflow publishing a new version.
+- Flag finalized reports as needing out-of-band correction.
 
-Không có lựa chọn đúng cho mọi ứng dụng. Báo cáo tiền, giao dịch hoặc tồn kho có thể không được phép âm thầm bỏ dữ liệu muộn.
+No single choice fits every application. Monetary, transaction, or inventory reports generally forbid silently dropping late data.
 
-## 4. TTL của state khác allowed lateness và khác retention của sink
+## 4. State TTL Differs from Allowed Lateness and Sink Retention
 
-Một nguồn lỗi phổ biến là đặt `state.ttl = 5 minutes` rồi cho rằng window 5 phút sẽ được xử lý đúng.
+A frequent bug is setting `state.ttl = 5 minutes` and assuming a 5-minute window will process properly.
 
-Nếu một window bắt đầu 10:00, kết thúc 10:05 và cho late event tới watermark 10:07, TTL 5 phút tính từ **lần cập nhật đầu tiên lúc 10:00** có thể hết hạn **trước khi window được chốt**. Hệ thống có thể mất state khi vẫn còn phải nhận late events.
+If a window starts at 10:00, ends at 10:05, and permits late events until watermark 10:07, a 5-minute TTL measured from **the first update at 10:00** expires **before the window even finalizes**. The system loses state while still obligated to accept late events.
 
-### 4.1. Những clock dùng cho TTL
+### 4.1. Clocks Driving TTL
 
-| Kiểu giới hạn | Đồng hồ/cơ sở tiến độ | Rủi ro |
+| Limit type | Clock / progress basis | Risk |
 | --- | --- | --- |
-| **Event-time cleanup** | Watermark và mốc end/final/cleanup | State giữ lâu khi watermark đứng yên |
-| **Processing-time TTL** | Thời gian chạy của processor | Có thể xóa trước khi event time đủ điều kiện final |
-| **Idle timeout** | Thời gian không có event của key | Một key ít hoạt động vẫn có window chưa chốt |
-| **Checkpoint/sink retention** | Chính sách lưu trữ bền vững | Không phản ánh tự động late-event horizon |
-| **Dedup TTL** | Theo event age, processing age hoặc horizon replay | Replay sau TTL có thể được tính lần nữa |
+| **Event-time cleanup** | Watermarks and end/final/cleanup milestones | State held long if watermark stalls |
+| **Processing-time TTL** | Processor runtime elapsed clock | Can expire state before event time is ready to finalize |
+| **Idle timeout** | Time since last event for a key | Quiet keys can still have unfinalized windows |
+| **Checkpoint/sink retention** | Durable storage retention rules | Does not automatically reflect late-event horizons |
+| **Dedup TTL** | Event age, processing age, or replay horizon | Replays past TTL can get recounted |
 
-Đừng trộn lẫn các TTL vào một tham số tên chung `retentionMinutes`. Một tài liệu thiết kế nên chỉ rõ **đối tượng cần giữ, đồng hồ bắt đầu, điều kiện xóa, nguồn quyết định và hậu quả của dữ liệu tới sau đó**.
+Never lump all TTLs into one generic `retentionMinutes` parameter. Design docs should specify **which state is retained, when its clock starts, eviction conditions, triggering mechanism, and consequences for subsequent arrivals**.
 
-### 4.2. Cần phân biệt ít nhất bốn loại state
+### 4.2. Separate at Least Four Kinds of State
 
-| Loại state | Nội dung điển hình | Điều kiện dọn gợi ý |
+| State kind | Typical contents | Suggested cleanup condition |
 | --- | --- | --- |
-| **Window accumulator** | Count, sum, min/max, histogram | Khi không còn nhận sửa window và output đã an toàn |
-| **Dedup state** | Event ID, source position, fingerprint | Theo horizon replay/idempotency **được cam kết**, có thể dài hơn window |
-| **Join/reference state** | Bản ghi từ nguồn khác chờ join | Theo thời gian chờ join, update/retraction và chính sách lateness riêng |
-| **Sink/result state** | Snapshot final, version, audit manifest | Theo quy định báo cáo, truy vấn, kiểm toán và backfill |
+| **Window accumulator** | Count, sum, min/max, histogram | Once edits stop and outputs are durable |
+| **Dedup state** | Event ID, source position, fingerprint | Across the **committed** replay/idempotency horizon, potentially longer than the window |
+| **Join/reference state** | Records from another stream awaiting match | By join wait window, update/retraction, and its own lateness policy |
+| **Sink/result state** | Final snapshots, versions, audit manifests | Per reporting, query, audit, and backfill rules |
 
-Một pipeline có thể xóa **accumulator W0** nhưng vẫn cần giữ **idempotency key** lâu hơn để chống trùng khi nguồn phát lại. Ngược lại, nếu toàn bộ sự kiện có timestamp W0 sau final đều bị từ chối, thì dedup **cục bộ cho W0** có thể được xóa cùng window; phải chứng minh điều đó phù hợp với hợp đồng.
+A pipeline may purge **W0's accumulator** while retaining **idempotency keys** longer to guard against source redeliveries. Conversely, if every event targeting W0 past final is rejected anyway, **W0-scoped** dedup state can purge with the window—provided you prove that fits the contract.
 
-### 4.3. Xóa vật lý có thể không xảy ra đúng lúc mốc logic
+### 4.3. Physical Deletion May Lag Logical Milestones
 
-Trong engine thực tế, state expiration có thể được thực hiện **lười** khi đọc/ghi, theo background compaction hoặc timer. Do đó:
+In real engines, state expiration often happens **lazily** on reads/writes, via background compaction, or on timer sweeps. Consequently:
 
-- **Không chấp nhận late event sau final** là điều kiện logic.
-- **Giải phóng bytes trên đĩa/RAM đúng thời điểm** là hoạt động tài nguyên có thể trễ.
+- **Refusing late events post-final** is a logical condition.
+- **Freeing bytes on disk/RAM on the dot** is a resource action that may lag.
 
-Nếu thiết kế yêu cầu “mọi state biến mất chính xác tại 10:08:00”, phải xác nhận engine/backend có bảo đảm đó không. Không nên suy từ `TTL=1 minute` rằng tất cả bản ghi đã được xóa vật lý ngay vào giây cuối của phút ấy.
+If a design demands "all bytes vanish at exact 10:08:00," verify whether the engine/backend actually provides that guarantee. Do not infer from `TTL=1 minute` that every record is physically erased at the 60th second.
 
-## 5. Chính sách cho sự kiện đến sau khi window đã chốt
+## 5. Policy for Events Arriving After Window Finalization
 
-Sau `FINAL`, nhận một sự kiện có event time thuộc window cũ đặt ra câu hỏi: **giữ nguyên final hay cập nhật lại lịch sử?**
+Receiving an event whose event time falls in an old window after `FINAL` raises the question: **preserve final or revise history?**
 
-| Chính sách | Cách xử lý | Khi có thể phù hợp | Phải công bố |
+| Policy | Handling | When appropriate | Must disclose |
 | --- | --- | --- | --- |
-| `DROP_WITH_METRIC` | Không thay state, đếm too-late | Chỉ số realtime chấp nhận sai lệch late | Tỷ lệ bỏ, phạm vi bảo đảm |
-| `SIDE_OUTPUT` | Chuyển bản ghi sang kênh trễ | Cần audit/điều tra và xử lý riêng | Đường tái xử lý, retention |
-| `QUARANTINE` | Giữ bản ghi với reason và lineage | Bản ghi trễ là vi phạm SLA dữ liệu | Quy trình xử lý và phê duyệt |
-| `BACKFILL` | Tái tính lịch sử từ nguồn chuẩn | Báo cáo cần completeness cao | Phiên bản báo cáo thay thế và đối soát |
-| `RETRACTION`/`REVISION` | Rút/cập nhật kết quả đã công bố | Sink và người dùng hỗ trợ bản sửa | Khóa, version, thứ tự áp dụng |
+| `DROP_WITH_METRIC` | Do not alter state; count `tooLate` | Real-time metrics tolerating late omission | Drop rate, scope of guarantee |
+| `SIDE_OUTPUT` | Divert record to late channel | Auditing/investigation and separate processing needed | Reprocessing path, retention |
+| `QUARANTINE` | Hold record with reason and lineage | Late record violates data SLA | Resolution workflow and approval |
+| `BACKFILL` | Recompute history from canonical source | Reports require high completeness | Replacement report version and reconciliation |
+| `RETRACTION`/`REVISION` | Retract/update published output | Sink and consumers support revisions | Key, version, application order |
 
-**Không tự tạo lại `window state` rỗng** sau khi đã cleanup chỉ vì một sự kiện cũ đến. Nếu W0 đã chốt với 150, tạo một state mới tổng=20 rồi phát `W0=20` là ghi đè sai; phát thêm `W0 delta=20` cũng có thể sai nếu sự kiện là replay.
+**Never recreate empty `window state`** after cleanup simply because an old event arrived. If W0 finalized at 150, creating fresh state at `total=20` and emitting `W0=20` overwrites history wrongly; emitting `W0 delta=20` can also be wrong if the event was a replay.
 
-### 5.1. `TOO_LATE` và `INVALID` khác nhau
+### 5.1. `TOO_LATE` and `INVALID` Are Different
 
-Một sự kiện có timestamp hợp lệ 10:04 nhưng tới sau khi watermark đạt 10:07 không sai cú pháp hay số tiền. Nó là sự kiện **quá muộn theo hợp đồng window**.
+An event with valid timestamp `10:04` arriving after watermark `10:07` has neither syntax errors nor invalid money. It is **overdue under the window contract**.
 
-Một timestamp không parse được, quantity âm trái contract hoặc value overflow là **invalid** trước khi xét lateness. Tách các nhóm giúp vận hành thấy:
+An unparseable timestamp, negative quantity violating contract, or arithmetic overflow is **`INVALID`** before lateness is even checked. Separating these helps operations tell:
 
-- Nguồn có chất lượng dữ liệu kém hay không?
-- Watermark/allowed lateness có phù hợp với độ trễ thực tế không?
-- Có sự kiện nào bị mất khỏi báo cáo chính thức?
+- Whether source data quality is broken.
+- Whether watermarks/allowed lateness match real source latency.
+- Whether valid events are missing from official reports.
 
-### 5.2. Replay sau cleanup và giữ lịch sử dedup
+### 5.2. Replays Past Cleanup and Retaining Dedup History
 
-Giả sử `E-01` từng được cộng 100 vào W0. Sau cleanup, nguồn phát lại cùng event:
+Suppose `E-01` contributed 100 to W0. After cleanup, the source redelivers the same event:
 
-- Nếu policy từ chối **mọi sự kiện W0 sau final**, nó sẽ bị đánh dấu `TOO_LATE`, **không mở lại state**.
-- Nếu hệ thống vẫn cho phép backfill hay revision muộn, cần biết `E-01` đã được tính trước đó, hoặc phải **tái tính từ nguồn canonical**. Nếu không, có nguy cơ đếm trùng.
+- If policy rejects **all W0 events after final**, it is flagged `TOO_LATE` and **does not reopen state**.
+- If the system still permits backfills or late revisions, it must know `E-01` was already counted, or **recompute from canonical sources**. Otherwise it risks double-counting.
 
-Không nói “dedup có TTL bằng window size” như một quy tắc chung. **Horizon dedup phải đủ để đáp ứng horizon mà cùng event còn có thể tạo tác động ở sink.**
+Never claim "dedup TTL equals window size" as a universal rule. **The dedup horizon must cover the entire horizon during which the same event can still produce sink effects.**
 
-## 6. Xác định giới hạn bộ nhớ từ khóa, số cửa sổ và lateness
+## 6. Bounding Memory from Keys, Windows, and Lateness
 
-Gọi:
+Let:
 
-- \(K\): số khóa hoạt động đồng thời.
-- \(D\): độ dài tumbling window.
+- \(K\): concurrently active keys.
+- \(D\): tumbling window length.
 - \(L\): allowed lateness.
 - \(H\): post-final retention.
-- \(B\): số byte state trung bình trên một `(key,window)` **bao gồm overhead đã ước lượng**.
+- \(B\): average state bytes per `(key,window)` **including estimated overhead**.
 
-Với tốc độ tiến watermark đều, các cửa sổ có thể cùng tồn tại trong vùng horizon:
+Under steady watermark progression, windows coexist inside horizon:
 
 \[
 R=D+L+H
 \]
 
-Một **ước lượng minh họa** cho số window đang giữ trên mỗi khóa:
+An **illustrative estimate** for retained windows per key:
 
 \[
 N_{\mathrm{windows/key}}\approx
 \left\lceil\frac{D+L+H}{D}\right\rceil
 \]
 
-Nếu \(D=5\) phút, \(L=2\) phút, \(H=1\) phút thì:
+With \(D=5\) minutes, \(L=2\) minutes, \(H=1\) minute:
 
 \[
 \left\lceil\frac{5+2+1}{5}\right\rceil=2
 \]
 
-Đây là **ước lượng theo mô hình tumbling, đồng đều và watermark tiến đều**, không phải một hard bound cho mọi engine. Tại các mốc biên, số window có state có thể phụ thuộc thứ tự tạo/xóa và các key không hoạt động. Các event timestamp ở tương lai rất xa, checkpoint bị giữ, state stale hoặc nguồn đứng watermark có thể làm số state thực **vượt ước lượng**.
+This is an **estimate under a uniform tumbling model with steady watermarks**, not a hard bound for every engine. At boundaries, live stateful windows depend on creation/cleanup order and inactive keys. Far-future event timestamps, pinned checkpoints, stale state, or stalled watermarks can push actual state **above this estimate**.
 
-Với \(K=100000\) khóa và trung bình \(B=240\) byte trên mỗi `(key,window)`, một ước lượng thô:
+With \(K=100{,}000\) keys and average \(B=240\) bytes per `(key,window)`, a rough estimate is:
 
 \[
 M\approx K\times2\times240
-=48000000\ {\rm bytes}\approx45{,}8\ {\rm MiB}
+=48{,}000{,}000\ {\rm bytes}\approx45.8\ {\rm MiB}
 \]
 
-**Không dùng con số này làm ngân sách heap đã được đo.** Nó chưa kể:
+**Do not treat this number as a measured heap budget.** It omits:
 
-- Dedup IDs, hash tables, state store index, Java object headers và GC metadata.
-- Serialized state, checkpoint, copies/replicas, pending writes và compaction.
-- Join/side output, late-event buffer, network queue và các cửa sổ session/sliding.
-- Skew/hot keys và hệ số dữ liệu đỉnh cao hơn trung bình.
+- Dedup IDs, hash tables, state-store indexes, Java object headers, and GC metadata.
+- Serialized state, checkpoints, replicas, pending writes, and compaction.
+- Joins/side outputs, late-event buffers, network queues, and sliding/session windows.
+- Skew/hot keys and peak-to-average ratios.
 
-### 6.1. Sliding window và session window có chi phí khác
+### 6.1. Sliding and Session Windows Have Different Costs
 
-- **Tumbling:** sự kiện thường thuộc một cửa sổ không chồng lấn ở một độ dài cố định.
-- **Sliding:** một sự kiện có thể thuộc **nhiều cửa sổ**, số đóng góp/state có thể lớn hơn tumbling tùy slide và size.
-- **Session:** cửa sổ có biên **phụ thuộc khoảng cách giữa sự kiện**; một late event có thể **nối hai session** và buộc merge state/retact output.
+- **Tumbling:** each event typically enters one non-overlapping fixed-length window.
+- **Sliding:** one event can enter **multiple windows**; contributions and state scale with slide and size.
+- **Session:** window edges **depend on inter-event spacing**; a late event can **bridge two sessions**, forcing state merges and output retractions.
 
-Không được áp dụng công thức tumbling như hard limit cho mọi loại cửa sổ.
+Never apply the tumbling formula as a hard limit across all window types.
 
-### 6.2. Watermark đứng yên là rủi ro giữ state
+### 6.2. Stalled Watermarks Are a State-Growth Risk
 
-Nếu cleanup chỉ dựa trên event-time watermark mà watermark **không tiến**:
+When cleanup depends solely on event-time watermarks and the watermark **stops advancing**:
 
-1. Các mốc final/cleanup không được kích hoạt.
-2. State cũ không tự được giải phóng theo đồng hồ tường.
-3. Sự kiện thuộc các window mới hoặc key mới có thể tiếp tục tạo state, làm memory tăng.
+1. Finalization/cleanup milestones never trigger.
+2. Old state does not expire on the wall clock.
+3. Events for newer windows or keys keep allocating state, growing memory.
 
-Hệ thống phân tán có thể cần **idle-partition detection**, nguồn watermark policy và giới hạn queue/memory; mọi cơ chế “đẩy watermark hộ” đều phải được cân nhắc với rủi ro **loại nhầm dữ liệu đến muộn**.
+Distributed systems may require **idle-partition detection**, source watermark policies, and queue/memory caps; any mechanism that "pushes watermarks along" must be weighed against the risk of **falsely dropping late data**.
 
-### 6.3. Quy định giới hạn cứng khi tài nguyên không đủ
+### 6.3. Enforcing Hard Limits When Resources Run Out
 
-Ví dụ một worker có thể đặt:
+A worker might enforce limits such as:
 
 ~~~text
 maxActiveWindowsPerWorker = 250000
 maxDedupEntriesPerWorker  = 2000000
 maxPendingBytes           = 256 MiB
-maxCheckpointDuration     = ngưỡng SLO đã phê duyệt
+maxCheckpointDuration     = approved SLO threshold
 ~~~
 
-Đây là **giá trị minh họa, không phải mức mặc định được khuyến nghị**. Khi chạm giới hạn, không được tự xóa state chưa final để “giải phóng RAM”.
+These are **illustrative values, not recommended defaults**. Upon hitting a cap, never delete unfinalized state just to "free RAM."
 
-Chiến lược đúng hơn có thể là **backpressure, spill/state backend khác, tăng partition, giảm độ giữ lại sau final, hoặc đổi chính sách lateness với sự phê duyệt nghiệp vụ**.
+Better responses include **backpressure, disk spill / another state backend, adding partitions, trimming post-final retention, or revising lateness policy with business sign-off**.
 
-## 7. Xử lý đóng cửa sổ không đồng nghĩa xóa ngay
+## 7. Closing a Window Does Not Mean Deleting Immediately
 
-Một thiết kế an toàn nên tách các bước:
+A safe design separates the steps:
 
 ~~~mermaid
 flowchart TD
-    A["OPEN: nhận event hợp lệ"] --> B{"watermark >= end?"}
-    B -->|Chưa| A
-    B -->|Có| C["Emit ON_TIME snapshot"]
-    C --> D["Cho phép late update khi W < end+L"]
-    D -->|Late hợp lệ| E["Update state + emit revision"]
+    A["OPEN: accept valid events"] --> B{"watermark >= end?"}
+    B -->|No| A
+    B -->|Yes| C["Emit ON_TIME snapshot"]
+    C --> D["Allow late updates while W < end+L"]
+    D -->|Valid late| E["Update state + emit revision"]
     E --> D
-    D -->|W >= end+L| F["Emit FINAL + chốt window"]
-    F --> G["Giữ state thêm H, không nhận sửa"]
-    G -->|W >= end+L+H| I["Cleanup state khi output đã an toàn"]
-    F --> J["Từ chối/side-output late beyond policy"]
+    D -->|W >= end+L| F["Emit FINAL + lock window"]
+    F --> G["Hold state extra H, read-only"]
+    G -->|W >= end+L+H| I["Cleanup state once outputs durable"]
+    F --> J["Reject/side-output late beyond policy"]
     I --> J
 ~~~
 
-### 7.1. “Đã gửi FINAL” vẫn có thể chưa được phép xóa
+### 7.1. Even After Emitting `FINAL`, Deletion May Wait
 
-Ngay cả khi event-time timer cho biết có thể chốt, processor còn phải xét:
+Even when an event-time timer fires finalization, the processor must check:
 
-- Sink đã chấp nhận kết quả `FINAL` theo hợp đồng hay chưa?
-- Checkpoint đã bảo toàn state và offset/nguồn liên quan chưa?
-- Kết quả có bị ghi thành nhiều bản duplicate khi retry không?
-- Có cleanup timer/metadata cần lưu cho crash recovery không?
+- Did the sink acknowledge the `FINAL` result per contract?
+- Did checkpoints persist the associated state and source offsets?
+- Could retries write duplicate outputs?
+- Must cleanup timers/metadata persist for crash recovery?
 
-Ví dụ: emit `FINAL W0=150` thành công ở sink nhưng crash trước checkpoint. Sau restart, processor có thể replay late event và phát lại FINAL. Nếu sink chỉ `APPEND` cộng số tiền, tổng sẽ sai. Sink nên hiểu các bản ghi là **snapshot/upsert có phiên bản**, hoặc dùng transaction/idempotency tương ứng.
+For instance, emitting `FINAL W0=150` to a sink and crashing before checkpointing causes the restarted processor to replay late events and re-emit `FINAL`. If the sink merely `APPEND`s sums, totals break. Sinks should treat outputs as **versioned snapshots/upserts** or use matching transactions/idempotency.
 
-### 7.2. Xóa có điều kiện theo acknowledgment/commit
+### 7.2. Conditional Cleanup Tied to Acknowledgments/Commits
 
-Một số kiến trúc cần **điều kiện kép**:
+Some architectures enforce a **compound condition**:
 
 ~~~text
 eligibleForCleanup =
@@ -371,67 +371,67 @@ eligibleForCleanup =
     AND state/offsetCheckpointConsistent
 ~~~
 
-Không nhất thiết mọi engine biểu diễn điều kiện dưới dạng boolean trong code; nhiều framework phối hợp qua checkpoint và operator lifecycle. Nhưng thiết kế phải nêu được **bằng chứng nào cho phép dọn state mà không mất dữ liệu cần thiết để phục hồi**.
+Not every engine expresses this as an explicit boolean in user code; many coordinate via checkpoints and operator lifecycles. Still, the design must identify **what proof permits purging state without losing recoverability**.
 
-### 7.3. Nếu publish `FINAL` thất bại?
+### 7.3. What If Publishing `FINAL` Fails?
 
-Không đổi `window.state=SUCCESS` rồi xóa tất cả thông tin cần để retry. Có thể:
+Never flip `window.state=SUCCESS` and delete everything needed for retry. Instead:
 
-- Giữ window trong `FINAL_PENDING_COMMIT`.
-- Persist snapshot và idempotency key để retry.
-- Dừng tiến độ/điều tiết upstream hoặc checkpoint theo cơ chế engine.
-- Chuyển lỗi sang đường vận hành nếu hết retry budget.
+- Hold the window in `FINAL_PENDING_COMMIT`.
+- Persist the snapshot and idempotency key for retry.
+- Stall progress / apply upstream backpressure or checkpoint per engine rules.
+- Escalate to operations once retry budgets exhaust.
 
-**Lỗi sink và quá muộn của event là hai loại vấn đề khác nhau.** Cái thứ nhất cần phục hồi công bố; cái thứ hai cần hợp đồng dữ liệu.
+**Sink failures and late events are separate failure domains.** The former needs output recovery; the latter needs a data contract.
 
-## 8. Ví dụ thực hành: cửa sổ 5 phút, L=2 phút, H=1 phút
+## 8. Hands-On Example: 5-Minute Window, L=2 Minutes, H=1 Minute
 
-Ta xây một bộ xử lý mô phỏng cho **hai khóa `A`,`B`**. Mỗi event có:
+We build a simulated processor for **two keys `A`, `B`**. Each event carries:
 
-- `eventId`: định danh duy nhất **trong phạm vi `(key,window)`** ở ví dụ.
-- `key`: `A` hoặc `B`.
-- `eventTime`: `Instant` theo UTC.
-- `amount`: số nguyên dương; tổng dùng `Math.addExact`.
+- `eventId`: unique **within `(key,window)`** in the example.
+- `key`: `A` or `B`.
+- `eventTime`: UTC `Instant`.
+- `amount`: positive integer; sums use `Math.addExact`.
 
-**Lưu ý:** Nếu nguồn cam kết ID **toàn cục** hoặc có thể phát cùng ID vào một window khác, production cần dedup xuyên window với phạm vi/horizon tương ứng. Ở bài này, dedup được giữ **trong state của `(key,window)`**.
+**Note:** if the source guarantees **global** IDs or can emit the same ID into another window, production requires cross-window deduplication over a matching scope/horizon. Here, dedup lives **inside `(key,window)` state**.
 
-### 8.1. Dòng sự kiện và tiến độ watermark
+### 8.1. Event Sequence and Watermark Progression
 
-| Bước | Hành động | Watermark tại lúc nhận | Kết quả |
+| Step | Action | Watermark on arrival | Outcome |
 | --- | --- | --- | --- |
 | 1 | `E-01 A 10:01 +100` | 10:00 | Accepted W0/A |
 | 2 | `E-02 B 10:02 +50` | 10:00 | Accepted W0/B |
 | 3 | `E-03 A 10:04:30 +30` | 10:00 | Accepted W0/A |
-| 4 | Replay `E-02` giống hệt | 10:00 | `DUPLICATE`, không cộng |
-| 5 | `E-02` cùng ID, amount=70 | 10:00 | `CONFLICT`, không cộng |
-| 6 | Nâng watermark lên **10:05** | 10:05 | `ON_TIME`: W0/A=130, W0/B=50 |
-| 7 | `E-04 A 10:04:50 +20` | 10:05 | Accepted late; W0/A thành **150**, phát revision |
+| 4 | Identical replay `E-02` | 10:00 | `DUPLICATE`, not added |
+| 5 | `E-02` same ID, amount=70 | 10:00 | `CONFLICT`, not added |
+| 6 | Advance watermark to **10:05** | 10:05 | `ON_TIME`: W0/A=130, W0/B=50 |
+| 7 | `E-04 A 10:04:50 +20` | 10:05 | Accepted late; W0/A becomes **150**, emit revision |
 | 8 | `E-05 A 10:06 +40` | 10:05 | Accepted W1/A |
-| 9 | Nâng watermark lên **10:07** | 10:07 | `FINAL`: W0/A=150, W0/B=50 |
-| 10 | `E-06 B 10:03 +10` | 10:07 | `TOO_LATE`, không sửa W0 |
-| 11 | Nâng watermark lên **10:08** | 10:08 | Cleanup state W0/A và W0/B |
-| 12 | Replay `E-01 A 10:01 +100` | 10:08 | `TOO_LATE`, không mở lại W0 |
-| 13 | Watermark lên **10:10** | 10:10 | `ON_TIME`: W1/A=40 |
-| 14 | Watermark lên **10:12** | 10:12 | `FINAL`: W1/A=40 |
-| 15 | Watermark lên **10:13** | 10:13 | Cleanup state W1/A |
+| 9 | Advance watermark to **10:07** | 10:07 | `FINAL`: W0/A=150, W0/B=50 |
+| 10 | `E-06 B 10:03 +10` | 10:07 | `TOO_LATE`, does not alter W0 |
+| 11 | Advance watermark to **10:08** | 10:08 | Cleanup state for W0/A and W0/B |
+| 12 | Replay `E-01 A 10:01 +100` | 10:08 | `TOO_LATE`, does not reopen W0 |
+| 13 | Watermark to **10:10** | 10:10 | `ON_TIME`: W1/A=40 |
+| 14 | Watermark to **10:12** | 10:12 | `FINAL`: W1/A=40 |
+| 15 | Watermark to **10:13** | 10:13 | Cleanup state for W1/A |
 
-**Các mốc trong cột watermark là tiến độ event time do bộ mô phỏng điều khiển**, không phải thời điểm đồng hồ thực tế của một máy.
+**Watermark values are simulator-driven event-time progress**, not wall-clock timestamps on a machine.
 
-### 8.2. Bản kết quả được công bố
+### 8.2. Published Results
 
-| `(key,window)` | ON_TIME | Update sau on-time | FINAL | Cleanup |
+| `(key,window)` | ON_TIME | Post-on-time update | FINAL | Cleanup |
 | --- | ---: | ---: | ---: | --- |
 | `(A,[10:00,10:05))` | 130 | 150 | **150** | 10:08 |
 | `(B,[10:00,10:05))` | 50 | — | **50** | 10:08 |
 | `(A,[10:05,10:10))` | 40 | — | **40** | 10:13 |
 
-Tổng ba kết quả **FINAL**:
+Sum of the three **FINAL** results:
 
 \[
 150+50+40=240
 \]
 
-Đối soát số **delivery lần nhận**:
+Reconciliation of **delivery attempts**:
 
 \[
 9=5_{\mathrm{accepted}}+
@@ -440,7 +440,7 @@ Tổng ba kết quả **FINAL**:
 2_{\mathrm{tooLate}}
 \]
 
-Trong 5 accepted có **1 sự kiện được chấp nhận sau ON_TIME nhưng trước FINAL**. Có 3 nhóm `(key,window)` nhận dữ liệu, nên kết thúc ví dụ kỳ vọng:
+Among the 5 accepted, **1 was accepted after `ON_TIME` yet before `FINAL`**. Three `(key,window)` groups received data, so end-of-run expectations are:
 
 ~~~text
 onTimeEmissions=3
@@ -450,38 +450,38 @@ cleanedWindows=3
 activeWindowStates=0
 ~~~
 
-### 8.3. Phải phát phiên bản, không cộng các snapshot
+### 8.3. Emit Versions, Do Not Sum Snapshots
 
-Với W0/A:
+For W0/A:
 
 ~~~text
 ON_TIME  version=1 amount=130
 REVISION version=2 amount=150
-FINAL   version=3 amount=150
+FINAL    version=3 amount=150
 ~~~
 
-Đó là **ba snapshot cùng khóa kết quả `(A,W0)`**, không phải ba delta được phép cộng. Sink dạng upsert có thể giữ **bản phiên bản cao nhất**; downstream không được cộng `130+150+150` thành 430.
+These are **three snapshots of the same result key `(A,W0)`**, not three deltas to sum. An upsert sink retains **the highest version**; downstream must never compute `130+150+150 = 430`.
 
-Nếu dùng sink chỉ nhận delta, giao thức phải khác: phiên bản/sự kiện delta duy nhất và khả năng idempotent, hoặc retraction rõ. Ví dụ Java chọn **snapshot versioned** để minh họa.
+Delta-only sinks require a different protocol: unique delta versions/IDs with idempotency, or explicit retractions. The Java example demonstrates **versioned snapshots**.
 
-## 9. Java 17: phát kết quả, nhận late update rồi dọn state
+## 9. Java 17: Emit, Accept Late Updates, and Clean Up State
 
-Chương trình dùng:
+The program uses:
 
-- `Instant` và `Duration` để biểu diễn thời gian; không đoán epoch seconds/millis.
-- `record KeyWindow(key,start)` làm khóa của state.
-- `TreeMap<KeyWindow,WindowState>` lưu state theo khóa/cửa sổ.
-- `Map<eventId,Fingerprint>` nhận diện duplicate và conflict **trong window còn mở**.
-- `advanceWatermark(...)` kích hoạt `ON_TIME`, `FINAL`, `CLEANUP` theo hợp đồng ở mục 3.
-- `Math.addExact` kiểm tra các phép cộng và số phiên bản.
-- `List<Emission>` cùng `Map<KeyWindow,Emission>` mô phỏng lịch sử phát và bản cuối ở sink.
-- Stream API để đối soát số lần nhận và tổng các **snapshot FINAL**, không cộng những snapshot trung gian.
+- `Instant` and `Duration` for time; no guessing epoch seconds vs. millis.
+- `record KeyWindow(key,start)` as state key.
+- `TreeMap<KeyWindow,WindowState>` to retain state by key/window.
+- `Map<eventId,Fingerprint>` to detect duplicates and conflicts **while window remains open**.
+- `advanceWatermark(...)` to trigger `ON_TIME`, `FINAL`, `CLEANUP` per Section 3's contract.
+- `Math.addExact` to guard additions and version numbers.
+- `List<Emission>` and `Map<KeyWindow,Emission>` simulating emission history and final sink state.
+- Stream API to reconcile received deliveries and sum **FINAL snapshots**, avoiding summing intermediate snapshots.
 
-**Phạm vi demo:** xử lý tuần tự, watermark được cung cấp thủ công, state và sink ở RAM, không có broker/checkpoint/transaction. Chương trình tập trung vào **thời hạn nhận late event và dọn state**, không thay thế một stream processing framework.
+**Demo scope:** sequential processing, manually supplied watermarks, in-RAM state and sink, no brokers/checkpoints/transactions. It focuses on **late-event acceptance deadlines and state cleanup**, not replacing a stream processing framework.
 
-### 9.1. Chương trình hoàn chỉnh
+### 9.1. Complete Program
 
-Lưu thành **WindowStateRetentionDemo.java**, biên dịch bằng Java 17 trở lên:
+Save as **WindowStateRetentionDemo.java**, compile with Java 17+:
 
 ~~~java
 import java.time.Duration;
@@ -530,7 +530,7 @@ public class WindowStateRetentionDemo {
         boolean onTimeEmitted = false;
         boolean finalized = false;
 
-        // Chinh xac trong pham vi key+window khi state con ton tai.
+        // Exact within key+window scope while state still exists.
         final Map<String, Fingerprint> seen = new HashMap<>();
     }
 
@@ -578,8 +578,8 @@ public class WindowStateRetentionDemo {
             }
 
             KeyWindow window = windowOf(event);
-            // Check deadline TRUOC khi tao state.
-            // Neu da final/cleanup thi khong duoc mo lai window.
+            // Check deadline BEFORE creating state.
+            // Once final/cleaned, never reopen the window.
             if (!watermark.isBefore(window.finalAt())) {
                 tooLate = Math.addExact(tooLate, 1L);
                 return "TOO_LATE";
@@ -599,7 +599,7 @@ public class WindowStateRetentionDemo {
                 return "CONFLICT";
             }
 
-            // Stage phep cong co kiem tra truoc khi thay state.
+            // Stage checked additions before mutating state.
             long nextCount = Math.addExact(state.eventCount, 1L);
             long nextSum = Math.addExact(
                 state.amountSum, event.amount());
@@ -610,10 +610,10 @@ public class WindowStateRetentionDemo {
             state.amountSum = nextSum;
             accepted = nextAccepted;
 
-            // Late so voi moc ON_TIME, nhung CHUA qua final.
+            // Late relative to ON_TIME milestone, yet BEFORE final.
             boolean afterOnTime = !watermark.isBefore(window.end());
             if (afterOnTime) {
-                // Upsert ca khi key moi xuat hien muon lan dau.
+                // Upsert even if a new key appears late for the first time.
                 state.onTimeEmitted = true;
                 emit("LATE_UPSERT", window, state);
                 lateUpserts = Math.addExact(lateUpserts, 1L);
@@ -657,7 +657,7 @@ public class WindowStateRetentionDemo {
             watermark = next;
             System.out.println("watermark=" + watermark);
 
-            // Khong dung forEach roi xoa Map truc tiep.
+            // Do not use forEach and remove directly from Map.
             Iterator<Map.Entry<KeyWindow, WindowState>> it =
                 states.entrySet().iterator();
             while (it.hasNext()) {
@@ -727,7 +727,7 @@ public class WindowStateRetentionDemo {
     public static void main(String[] args) {
         Engine engine = new Engine();
 
-        // W0=[10:00,10:05). L=2 phut. H=1 phut.
+        // W0=[10:00,10:05). L=2 minutes. H=1 minute.
         Event e1 = e(
             "E-01", "A", "2026-11-01T10:01:00Z", 100);
         Event e2 = e(
@@ -757,7 +757,7 @@ public class WindowStateRetentionDemo {
 
         engine.advanceWatermark(
             Instant.parse("2026-11-01T10:08:00Z"));
-        deliver(engine, e1); // Replay cu SAU cleanup.
+        deliver(engine, e1); // Old replay AFTER cleanup.
 
         engine.advanceWatermark(
             Instant.parse("2026-11-01T10:10:00Z"));
@@ -842,16 +842,16 @@ public class WindowStateRetentionDemo {
 }
 ~~~
 
-Chạy trong thư mục có JDK 17:
+Run inside a directory with JDK 17:
 
 ~~~bash
 javac WindowStateRetentionDemo.java
 java WindowStateRetentionDemo
 ~~~
 
-### 9.2. Các dòng đầu ra quan trọng
+### 9.2. Key Output Lines
 
-Để dễ theo dõi, dưới đây là **những dòng đầu ra tiêu biểu**, theo thứ tự xảy ra trong chương trình; còn các dòng `receive` và `watermark` trung gian vẫn được chương trình in:
+For readability, below are **the key output lines** in execution order; intermediate `receive` and `watermark` lines are also printed by the program:
 
 ~~~text
 emit=ON_TIME window=2026-11-01T10:00:00Z key=A version=1 count=2 amount=130
@@ -871,9 +871,9 @@ finalTotal=240
 readback=PASS
 ~~~
 
-### 9.3. Tại sao E-06 và replay E-01 không mở lại state?
+### 9.3. Why Didn't E-06 and Replayed E-01 Reopen State?
 
-Ở thời điểm E-06 được nhận, watermark đã là **10:07**, bằng ngưỡng \(E+L\) của W0. Chương trình kiểm tra:
+When E-06 arrives, the watermark is already **10:07**, equal to W0's \(E+L\) threshold. The program checks:
 
 ~~~java
 if (!watermark.isBefore(window.finalAt())) {
@@ -881,234 +881,234 @@ if (!watermark.isBefore(window.finalAt())) {
 }
 ~~~
 
-**Trước khi** gọi `states.computeIfAbsent(...)`. Vì vậy, không có state mới bị tạo khi window đã final; sau cleanup thì điều kiện vẫn đúng.
+**Before** calling `states.computeIfAbsent(...)`. Hence no new state is allocated once finalized; after cleanup, the condition still holds.
 
-Đây là **rào chắn logic** bảo vệ ngữ nghĩa, độc lập với việc vật lý của state W0 còn trong RAM hay đã được xóa.
+This is a **logical guardrail** protecting semantics independently of whether W0's physical state is still in RAM or deleted.
 
-### 9.4. Vì sao `latestSnapshots` sống lâu hơn window state?
+### 9.4. Why Does `latestSnapshots` Outlive Window State?
 
-Trong demo, `latest` mô phỏng **bản kết quả đã công bố ở sink**, còn `states` là **working state** của processor. Sau cleanup, `states` rỗng nhưng `latest` vẫn giữ 3 kết quả FINAL để kiểm chứng.
+In the demo, `latest` simulates **published results at the sink**, while `states` is the processor's **working state**. After cleanup, `states` is empty yet `latest` retains the 3 `FINAL` results for verification.
 
-Ở production, bộ lưu kết quả sẽ có **chính sách retention và chi phí tài nguyên riêng**; không nên dùng chính `Map` trong RAM của demo làm hệ lưu báo cáo bền vững.
+In production, result storage has its **own retention policy and resource costs**; never use the demo's in-RAM `Map` as a durable reporting store.
 
-### 9.5. Giới hạn và điểm cần nâng cấp
+### 9.5. Limitations and Upgrade Points
 
-- `Engine.advanceWatermark` nhận watermark **được cung cấp thủ công**; không tự tính từ partition hoặc đồng hồ.
-- `TreeMap` chứa state trong RAM; `latest` và `history` cũng nằm trong RAM, không có transaction hay checkpoint qua crash.
-- Trình tự `emit → update map → cleanup` không phải một atomic transaction với sink thực tế.
-- Logic late event sau on-time dùng **versioned upsert**; sink thật phải triển khai kiểm tra version hoặc idempotency.
-- Nếu một key **lần đầu xuất hiện sau on-time nhưng trước final**, code phát `LATE_UPSERT` phiên bản 1. Đây là **lần công bố đầu của key đó**, không phải yêu cầu sink phải có bản on-time trước.
-- `seen` dedup theo `(key,window)` và chỉ tồn tại đến cleanup; production có thể cần dedup horizon dài hơn/namespace toàn cục.
-- Với `EVENT_TIME` quá xa miền hỗ trợ, các phép cộng `Instant.plus(...)` có thể ném lỗi; dữ liệu thật nên kiểm tra miền timestamp trong validation.
-- State sau cleanup không hỗ trợ tự sửa lịch sử; muốn backfill phải có nguồn chuẩn và giao thức snapshot/revision khác.
-- Không có sliding/session windows hoặc join state trong chương trình; chúng được phân tích riêng ở các phần sau.
+- `Engine.advanceWatermark` accepts **manually supplied** watermarks; it does not derive them from partitions or clocks.
+- `TreeMap` holds state in RAM; `latest` and `history` also live in RAM with no crash recovery transactions or checkpoints.
+- `emit → update map → cleanup` is not an atomic transaction against a real sink.
+- Late events after `ON_TIME` use **versioned upserts**; real sinks must enforce version checks or idempotency.
+- If a key **appears for the first time after on-time yet before final**, the code emits `LATE_UPSERT` version 1. This is the **first emission for that key**, without requiring a prior on-time emission at the sink.
+- `seen` deduplicates within `(key,window)` and lives only until cleanup; production may need a longer or globally namespaced dedup horizon.
+- For extreme `EVENT_TIME` values near range limits, `Instant.plus(...)` can throw; real inputs need timestamp-range validation.
+- Post-cleanup state does not support automatic historical edits; backfills require canonical sources and a separate snapshot/revision protocol.
+- No sliding/session windows or join state appear here; those are analyzed in their own sections.
 
-## 10. Sliding windows, session windows và timer cleanup
+## 10. Sliding Windows, Session Windows, and Timer Cleanup
 
-### 10.1. Sliding window: một sự kiện có thể thuộc nhiều window
+### 10.1. Sliding Windows: One Event Can Belong to Many Windows
 
-Ví dụ cửa sổ dài **10 phút**, trượt mỗi **2 phút**. Một sự kiện có thể đóng góp vào **5 cửa sổ** (ở vị trí bên trong một khoảng điển hình). State có thể tăng đáng kể so với tumbling.
+Suppose a **10-minute** window slides every **2 minutes**. One event can contribute to **5 windows** (at interior positions). State grows significantly compared to tumbling.
 
-Với sliding windows, cần:
+With sliding windows:
 
-- Tính đúng tập cửa sổ mà sự kiện thuộc về.
-- Tạo timer/cleanup **cho từng cửa sổ**, hoặc dùng cấu trúc pane/aggregation tối ưu nhưng tương đương ngữ nghĩa.
-- Nếu một late event còn thuộc 3 window chưa final nhưng 2 window đã final, xử lý theo late policy cho **từng window**, không chỉ một quyết định chung.
-- Đối soát rằng một sự kiện đóng góp vào nhiều window là **đúng định nghĩa**, không phải duplicate trong cùng window.
+- Compute the exact set of windows each event belongs to.
+- Schedule timers/cleanups **per window**, or use an optimized pane/aggregation structure with equivalent semantics.
+- If a late event hits 3 unfinalized windows and 2 finalized windows, enforce late policy **per window**, not one blanket decision.
+- Verify that one event contributing to multiple windows is **by definition**, not duplicate counting within one window.
 
-### 10.2. Session window: cuối cửa sổ có thể thay đổi
+### 10.2. Session Windows: Window End Can Shift
 
-Với session gap 10 phút:
+With a 10-minute session gap:
 
 ~~~text
-Event A lúc 10:00
-Event B lúc 10:05
-Event C lúc 10:20
+Event A at 10:00
+Event B at 10:05
+Event C at 10:20
 ~~~
 
-Có thể có session thứ nhất chứa A/B và session thứ hai chứa C, tùy định nghĩa gap và tính inclusive/exclusive của engine.
+You initially have a first session for A/B and a second for C, depending on inclusive/exclusive gap semantics.
 
-Nhưng nếu một late event xuất hiện lúc **10:13**, khoảng cách giữa B và late event là 8 phút, giữa late event và C là 7 phút; nó có thể **nối hai session** thành một.
+Yet if a late event arrives at **10:13**, spacing from B is 8 minutes and to C is 7 minutes; it can **merge both sessions** into one.
 
-Vì vậy, với session window:
+Therefore, for session windows:
 
-- `windowEnd` có thể thay đổi khi event mới xuất hiện.
-- Cleanup timer cũ có thể cần hủy/ghi đè sau khi session merge.
-- Aggregate hai session cần gộp theo phép toán tương thích.
-- Các bản kết quả đã phát có thể phải **retract** trước khi công bố session hợp nhất.
+- `windowEnd` can shift when new events arrive.
+- Old cleanup timers may need cancellation/replacement after sessions merge.
+- Aggregates of two sessions merge under compatible operators.
+- Previously emitted outputs may require **retraction** before publishing the merged session.
 
-**Không áp dụng một timer cố định theo end ban đầu** cho session có thể mở rộng hoặc hợp nhất.
+**Never lock a fixed cleanup timer to an initial end time** on sessions that can expand or merge.
 
-### 10.3. Timer trùng và callback sau recovery
+### 10.3. Duplicate Timers and Post-Recovery Callbacks
 
-Một số framework có thể tái đăng ký hoặc khôi phục timer cùng state sau checkpoint. Thiết kế nên làm callback **idempotent theo phiên bản/mốc**:
+Some frameworks re-register or restore timers with state after checkpoints. Design callbacks to be **idempotent by version/milestone**:
 
-- Nếu `ON_TIME` đã phát cho version 1, không phát lần nữa như một delta mới.
-- Nếu `FINAL` đã commit, callback lặp không được xóa nhầm một state vừa tái khởi tạo thuộc epoch khác.
-- Nếu timer cleanup chạy sau khi window đã được chuyển giao partition, owner cũ phải bị **fence** hoặc không còn quyền ghi.
+- If `ON_TIME` already emitted for version 1, do not re-emit it as a new delta.
+- If `FINAL` committed, a duplicate callback must not delete newly initialized state belonging to a later epoch.
+- If a cleanup timer fires after partition ownership migrated, the stale owner must be **fenced** or stripped of write authority.
 
-Timer nên mang khóa đầy đủ `(key,window,run/epoch)` hoặc thông tin tương đương tùy framework; tránh dùng chỉ `key` rồi dọn nhầm window mới.
+Timers should carry the full key `(key,window,run/epoch)` or framework equivalent; never key solely by `key` and risk purging a newer window.
 
-## 11. Window state sau final trong hệ thống phân tán
+## 11. Window State Post-Final in Distributed Systems
 
-### 11.1. Mỗi partition có tiến độ event time riêng
+### 11.1. Each Partition Has Independent Event-Time Progress
 
-Một nguồn có 3 partition:
+A source has 3 partitions:
 
 ~~~text
 P0 watermark = 10:10
 P1 watermark = 10:08
-P2 watermark = 10:02  (đang chậm)
+P2 watermark = 10:02  (lagging)
 ~~~
 
-Watermark hợp nhất của một operator nhiều input có thể bị ràng buộc bởi **partition chậm nhất**, tùy ngữ nghĩa engine. Nếu dùng mốc 10:10 của P0 để dọn mọi state, có nguy cơ bỏ dữ liệu từ P2 còn ở 10:02.
+A multi-input operator's merged watermark is typically constrained by the **slowest partition**, per engine semantics. Using P0's `10:10` to purge all state risks dropping data from P2 still at `10:02`.
 
-**Không lấy watermark lớn nhất của các partition làm tiến độ hợp nhất** khi engine không cam kết điều đó. Cần hiểu:
+**Never take the highest partition watermark as merged progress** unless the engine explicitly guarantees it. Understand:
 
-- Watermark được sinh ở đâu và truyền thế nào?
-- Partition idle có được phát hiện/loại khỏi phép tính hợp nhất tạm thời không?
-- Nếu partition quay lại, late-event policy xử lý dữ liệu cũ thế nào?
-- Có transaction/cross-partition barrier nào cần chờ không?
+- Where watermarks originate and how they propagate.
+- Whether idle partitions are detected and temporarily excluded from merging.
+- When a partition resumes, how late policy treats old events.
+- Whether cross-partition barriers or transactions must be awaited.
 
-### 11.2. State owner và rescaling
+### 11.2. State Ownership and Rescaling
 
-Khi tăng số worker, một `(key,window)` có thể chuyển owner. State migration phải bảo toàn:
+When scaling worker counts, a `(key,window)` can change owner. State migration must preserve:
 
-1. Accumulator và phiên bản output đã phát.
-2. Dedup history cần thiết.
-3. Dấu `ON_TIME`/`FINAL` và timer cleanup.
-4. Nguồn offset/checkpoint tương ứng.
-5. Fencing để worker cũ không còn quyền cập nhật sau khi chuyển giao.
+1. Accumulators and published output versions.
+2. Necessary dedup history.
+3. `ON_TIME`/`FINAL` flags and cleanup timers.
+4. Matching source offsets/checkpoints.
+5. Fencing so stale workers cannot mutate state post-handoff.
 
-Nếu chỉ chuyển `sum` mà quên `finalized` hoặc `outputVersion`, owner mới có thể phát bản snapshot sai hoặc mở lại window đã chốt.
+Migrating `sum` while losing `finalized` or `outputVersion` causes the new owner to emit wrong snapshots or reopen locked windows.
 
-### 11.3. Checkpoint phải nhất quán với việc thu gom
+### 11.3. Checkpoints Must Stay Consistent with Eviction
 
-Kịch bản rủi ro:
+Risk scenario:
 
 ~~~text
-10:07  Emit FINAL W0=150 ra sink thành công
-10:08  Xóa W0 state khỏi RAM
-10:08  Crash trước checkpoint state/output liên quan
-Restart: khôi phục snapshot cũ, phát lại sự kiện hoặc timer
+10:07  Emit FINAL W0=150 to sink successfully
+10:08  Delete W0 state from RAM
+10:08  Crash before state/output checkpoint persists
+Restart: restores old snapshot, replays events or timers
 ~~~
 
-Nếu sink đã append FINAL mà processor phát lại nó, downstream có thể tính trùng. Một thiết kế đúng cần **transactional sink hoặc idempotent upsert** cùng source progress/state checkpoint phù hợp. Khi chưa bảo đảm, đừng đánh dấu xóa state đã được checkpoint bền vững chỉ dựa vào thao tác `Map.remove()`.
+If the sink appended `FINAL` and the processor re-emits it, downstream double-counts. A sound design pairs **transactional sinks or idempotent upserts** with coordinated source-progress/state checkpoints. Without those guarantees, never treat `Map.remove()` as durably persisted cleanup.
 
-## 12. Batch, micro-batch và streaming khác nhau ở đâu?
+## 12. How Do Batch, Micro-Batch, and Streaming Differ?
 
-| Khía cạnh | Batch hữu hạn | Micro-batch | Streaming liên tục |
+| Aspect | Finite batch | Micro-batch | Continuous streaming |
 | --- | --- | --- | --- |
-| **Phạm vi input** | Snapshot/range đã đóng | Các đoạn offset/epoch | Luồng chưa biết điểm cuối |
-| **Cửa sổ** | Có thể tính lại từ toàn batch | Phải giữ window giữa các batch | Keyed window state lâu dài |
-| **Kết thúc** | Khi đủ toàn bộ input + đối soát | Khi micro-batch commit | Theo window/watermark và contract |
-| **Dữ liệu đến muộn** | Rerun/backfill batch | Có thể cập nhật window cũ ở batch kế tiếp | Late updates/retractions |
-| **Retention** | Có thể giải phóng sau khi job commit | Xóa state ở mốc watermark/checkpoint an toàn | TTL/timers/state backend |
-| **Recovery** | Restart/rerun job | Replay micro-batch và state | Checkpoint + replay source |
-| **Backpressure** | Chunk size, I/O và staging quota | Batch size/frequency | Bounded queues và state budget |
+| **Input scope** | Closed snapshot/range | Offset/epoch slices | Unbounded stream |
+| **Windows** | Recomputable over whole batch | State carried across batches | Long-lived keyed window state |
+| **Completion** | When all input + reconciliation finishes | When micro-batch commits | By window/watermark and contract |
+| **Late data** | Rerun/backfill batch | Later batch can update older window | Late updates/retractions |
+| **Retention** | Released after job commits | Purged at safe watermark/checkpoint marks | TTL/timers/state backend |
+| **Recovery** | Restart/rerun job | Replay micro-batch and state | Checkpoints + source replay |
+| **Backpressure** | Chunk size, I/O, staging quotas | Batch size/frequency | Bounded queues and state budgets |
 
-### 12.1. Batch một lần có cần allowed lateness không?
+### 12.1. Does a One-Shot Batch Need Allowed Lateness?
 
-Nếu batch đọc **một snapshot bất biến, đã đủ mọi dữ liệu thuộc kỳ**, không cần chờ late event trong chính lần tính đó; nó có thể tạo báo cáo cuối rồi giải phóng state sau khi commit.
+If a batch reads **an immutable snapshot containing all data for the period**, it needs no late-event waiting within that run; it produces the final report and frees state after commit.
 
-Tuy nhiên, nếu nguồn có thể bổ sung dữ liệu lịch sử trong các batch sau, nghiệp vụ vẫn cần **cơ chế backfill/revision**. Không nhầm “đã xử lý hết file snapshot” với “sẽ không bao giờ có dữ liệu lịch sử mới”.
+However, if the source can supply additional historical data in future batches, the business still needs a **backfill/revision mechanism**. Never confuse "processed all files in snapshot" with "no historical data will ever arrive later."
 
-### 12.2. Micro-batch: giữ state xuyên nhiều lần chạy
+### 12.2. Micro-Batch: Keeping State Across Runs
 
-Ví dụ W0 có sự kiện trong micro-batch #10, on-time trong #11 và late update trong #12. Nếu xóa window state sau #11 vì “lô #11 đã xong”, #12 không thể cập nhật tổng.
+Suppose W0 has events in micro-batch #10, `ON_TIME` in #11, and a late update in #12. Deleting window state after #11 because "batch #11 finished" leaves #12 unable to update the total.
 
-Micro-batch cần:
+Micro-batches need:
 
-- State backend tồn tại giữa những lô.
-- Offset/epoch checkpoint nhất quán với state.
-- Watermark, lateness và retention theo **toàn luồng**, không theo tuổi riêng của một micro-batch.
-- Sink upsert/transaction để retry một batch không nhân đôi các snapshot/delta.
+- A state backend persisting across runs.
+- Offset/epoch checkpoints aligned with state.
+- Watermarks, lateness, and retention scoped **to the whole stream**, not a single micro-batch's age.
+- Sink upserts/transactions so batch retries never duplicate snapshots/deltas.
 
-### 12.3. Streaming: cleanup là điều kiện để chạy lâu dài
+### 12.3. Streaming: Cleanup Is Required to Run Indefinitely
 
-Với luồng vô hạn, số window cũ tăng liên tục nếu không có cleanup. Do đó state lifecycle là **phần của thuật toán**, không chỉ một mẹo tối ưu bộ nhớ.
+On unbounded streams, old windows pile up without cleanup. State lifecycle is therefore **part of the algorithm**, not just a memory-tuning trick.
 
-Nhưng giảm lateness từ 2 phút xuống 10 giây để giảm state sẽ làm thay đổi tập sự kiện được chấp nhận. Đây là **thay đổi contract đầu ra**, không chỉ thay đổi cấu hình GC.
+Yet shrinking lateness from 2 minutes to 10 seconds to save memory changes the accepted event set. That is an **output contract change**, not merely a GC tweak.
 
-## 13. Chọn allowed lateness và retention bằng dữ liệu vận hành
+## 13. Choosing Allowed Lateness and Retention from Operational Data
 
-### 13.1. Đo độ trễ theo event time
+### 13.1. Measuring Event-Time Delay
 
-Một đại lượng quan sát hữu ích:
+A useful metric:
 
 \[
 deliveryLag = processingReceivedAt - eventTime
 \]
 
-Đại lượng này **không luôn không âm** nếu đồng hồ producer lệch hoặc eventTime biểu diễn một mốc tương lai; phải xác minh semantics và đồng bộ đồng hồ trước khi dùng.
+This quantity **is not always non-negative** if producer clocks skew or `eventTime` holds future values; verify clock sync and semantics before trusting it.
 
-Thay vì tùy chọn “2 phút có vẻ đủ”, hãy phân tích:
+Rather than guessing "2 minutes feels fine," analyze:
 
-- Phân bố lag p50/p90/p99/p99.9 và đuôi dài theo nguồn.
-- Thời gian mạng lỗi, restart/replay và backfill theo chu kỳ.
-- Partition chậm/idle, watermark policy và skew.
-- Tác động nghiệp vụ khi một event bị xếp `TOO_LATE`.
-- Số key/window, kích thước state, checkpoint và SLO độ trễ báo cáo.
+- p50/p90/p99/p99.9 lag distributions and tail behavior per source.
+- Outage durations, restart/replays, and periodic backfills.
+- Slow/idle partitions, watermark policies, and skew.
+- Business impact of classifying an event `TOO_LATE`.
+- Key/window counts, state footprint, checkpoints, and report latency SLOs.
 
-### 13.2. Lựa chọn có đánh đổi
+### 13.2. Trade-Offs
 
-| Quyết định | Lợi ích | Cái giá |
+| Decision | Benefit | Cost |
 | --- | --- | --- |
-| **L nhỏ** | Chốt nhanh, giữ ít state hơn | Nhiều late rejection/recompute hơn |
-| **L lớn** | Nhận được nhiều late events | State lâu hơn, final chậm, nhiều revisions |
-| **H=0** | Xóa sớm sau final | Ít khả năng truy vấn/debug state trong processor |
-| **H lớn** | Có thời gian đối chiếu/troubleshoot | Tăng live set/checkpoint/storage |
-| **Side-output + backfill** | Có thể giảm state online nhưng vẫn có đường sửa lịch sử | Hạ tầng vận hành và versioning phức tạp |
-| **Giữ dedup lâu hơn window** | Giảm nguy cơ replay tính trùng qua horizon dài | Tốn state và cần retention quản trị |
+| **Small L** | Fast finalization, smaller state | More late rejections / recomputations |
+| **Large L** | Captures more late events | Larger state, slower finalization, more revisions |
+| **H=0** | Early post-final deletion | Less ability to query/debug live processor state |
+| **Large H** | Time for reconciliation/troubleshooting | Higher live set / checkpoints / storage |
+| **Side-output + backfill** | Bounds online state while retaining repair path | More complex ops and versioning |
+| **Longer dedup than window** | Prevents replay double-counting over longer horizons | Extra state requiring governed retention |
 
-Không thể chọn tối ưu chỉ theo lượng RAM. Cần định nghĩa **sai lệch chấp nhận được**, mục tiêu thời gian có final, chi phí vận hành và bằng chứng chất lượng dữ liệu.
+You cannot optimize purely for RAM. Define **acceptable error bounds**, target finalization time, operational costs, and data-quality evidence.
 
-### 13.3. Nhiều tầng thời hạn
+### 13.3. Layered Retention Tiers
 
-Một chính sách production có thể gồm:
+A production policy might combine:
 
 ~~~text
-window D              = 5 phút
-allowed lateness L    = 2 phút event time
-post-final hold H     = 1 phút event time
-dedup horizon         = 24 giờ hoặc theo source replay policy
-quarantine retention  = 30 ngày theo quản trị dữ liệu
-report retention      = 1 năm theo quy định nghiệp vụ
+window D              = 5 minutes
+allowed lateness L    = 2 event-time minutes
+post-final hold H     = 1 event-time minute
+dedup horizon         = 24 hours or per source replay policy
+quarantine retention  = 30 days per data governance
+report retention      = 1 year per business regulation
 ~~~
 
-Các giá trị ngoài D/L/H ở đây là **ví dụ minh họa**, không phải lời khuyên mặc định. Mỗi tầng cần owner, cách đo mốc và hậu quả khi hết hạn.
+Values beyond D/L/H here are **illustrative examples**, not defaults. Each tier needs an owner, measurement basis, and expiration behavior.
 
-## 14. Kiểm thử các mốc biên
+## 14. Testing Boundary Milestones
 
-### 14.1. Bảng kiểm thử time semantics
+### 14.1. Time Semantics Test Table
 
-| Tình huống | Kỳ vọng theo hợp đồng bài |
+| Scenario | Expectation under lesson contract |
 | --- | --- |
-| Event tại `10:04:59.999` | Thuộc W0 `[10:00,10:05)` |
-| Event tại `10:05:00.000` | Thuộc W1 `[10:05,10:10)` |
-| `W=10:04:59.999` | W0 chưa phát on-time |
-| `W=10:05:00.000` | W0 phát `ON_TIME` cho key có state |
-| Event W0 đến khi `W=10:06:59.999` | Vẫn có thể cập nhật/revision |
-| Event W0 đến khi `W=10:07:00.000` | `TOO_LATE`, không thay W0 |
-| `W=10:07:00.000` | W0 phát `FINAL`, state vẫn được giữ H |
-| `W=10:07:59.999` | W0 chưa đạt cleanup |
-| `W=10:08:00.000` | W0 đủ điều kiện cleanup |
-| Event W0 đến sau khi cleanup | Không mở state mới; late policy |
-| Watermark nhảy thẳng từ 10:04 đến 10:09 | Xử lý các mốc logic cần thiết, bảo đảm output/commit trước cleanup |
-| Watermark giảm từ 10:07 về 10:06 | Từ chối trong mô phỏng hoặc theo cơ chế engine, không đảo final |
-| Sink lỗi khi emit FINAL | Không ghi job/window thành công rồi xóa state không thể phục hồi |
-| Crash giữa emit và checkpoint | Replay an toàn với idempotent sink/state recovery |
-| Key mới có event W0 sau on-time nhưng trước final | `LATE_UPSERT` tạo snapshot key có version |
-| Duplicate trong window còn state | Không tăng count/sum |
-| Same-ID conflict trong window | Báo conflict, không tự ghi đè |
-| Replay sau dedup TTL nhưng trong horizon còn nhận event | Phải có cơ chế chống trùng khác hoặc chấp nhận thay đổi hợp đồng |
-| Event thuộc sliding windows nhiều mốc | Xử lý lateness từng window |
-| Session late event nối hai session | Merge và retraction, không cleanup theo timer cũ |
-| Partition watermark đứng | Theo dõi state tăng và backpressure/idle policy |
+| Event at `10:04:59.999` | Belongs to W0 `[10:00,10:05)` |
+| Event at `10:05:00.000` | Belongs to W1 `[10:05,10:10)` |
+| `W=10:04:59.999` | W0 has not emitted on-time |
+| `W=10:05:00.000` | W0 emits `ON_TIME` for keys with state |
+| W0 event arrives at `W=10:06:59.999` | Still eligible for update/revision |
+| W0 event arrives at `W=10:07:00.000` | `TOO_LATE`, does not alter W0 |
+| `W=10:07:00.000` | W0 emits `FINAL`, state retained for `H` |
+| `W=10:07:59.999` | W0 not yet eligible for cleanup |
+| `W=10:08:00.000` | W0 eligible for cleanup |
+| W0 event arrives after cleanup | Does not open new state; late policy applies |
+| Watermark jumps from 10:04 to 10:09 | Processes required milestones, commits output before cleanup |
+| Watermark drops from 10:07 to 10:06 | Rejected in simulation or per engine; never un-finalizes |
+| Sink fails emitting `FINAL` | Never mark job/window successful and delete unrecoverable state |
+| Crash between emit and checkpoint | Safe replay via idempotent sink / state recovery |
+| New key gets W0 event post-on-time, pre-final | `LATE_UPSERT` emits versioned key snapshot |
+| Duplicate inside open stateful window | Does not increment count/sum |
+| Same-ID conflict inside window | Flags conflict, never overwrites silently |
+| Replay past dedup TTL while events still accepted | Requires another dedup guard or contract update |
+| Event hits sliding windows at varied phases | Handles lateness per window |
+| Session late event bridges two sessions | Merges and retracts; never cleans up by stale timer |
+| Partition watermark stalls | Monitors state growth and backpressure/idle policy |
 
-### 14.2. Những bất biến cần đối soát
+### 14.2. Invariants to Reconcile
 
-Với mỗi keyed window hợp lệ:
+For each valid keyed window:
 
 \[
 aggregate_{k,w}=
@@ -1116,7 +1116,7 @@ aggregate_{k,w}=
 amount(e)
 \]
 
-và:
+and:
 
 \[
 N_{\mathrm{input}}=
@@ -1127,139 +1127,139 @@ N_{\mathrm{tooLate}}+
 N_{\mathrm{invalid}}
 \]
 
-Sau cleanup, **đối soát trên output FINAL/snapshot đã lưu** hoặc nguồn canonical, không chỉ trên state đang sống (vì state đã được chủ động xóa).
+After cleanup, **reconcile against persisted `FINAL`/snapshot outputs** or canonical sources—not solely against live working state (which was intentionally purged).
 
-### 14.3. Property testing
+### 14.3. Property Testing
 
-Để tăng độ tin cậy:
+For stronger assurance:
 
-1. Tạo một tập event với event ID và event time xác định.
-2. Tính **oracle** tổng theo window từ subset được hợp đồng chấp nhận.
-3. Xáo arrival order trong phạm vi watermark/lateness cho phép.
-4. Thêm duplicate/conflict; kiểm tra không thay state hợp lệ.
-5. Cho watermark tiến qua các biên, kể cả bước nhảy lớn.
-6. So `FINAL` theo `(key,window)` và version với oracle.
-7. Kiểm tra state cũ không được tạo lại sau cleanup.
-8. Mô phỏng crash ngay trước/sau emit FINAL hoặc cleanup; xác minh recovery.
+1. Generate an event set with deterministic event IDs and event times.
+2. Compute an **oracle** sum per window over the contract-accepted subset.
+3. Permute arrival order within watermark/lateness limits.
+4. Inject duplicates and conflicts; verify valid state stays unchanged.
+5. Advance watermarks across boundaries, including large jumps.
+6. Compare `FINAL` by `(key,window)` and version against the oracle.
+7. Verify old state never resurrects after cleanup.
+8. Inject crashes right before/after emitting `FINAL` or cleanup; verify recovery.
 
-**Đừng chỉ kiểm tra tổng cuối bằng một con số.** Hai window có thể sai bù trừ nhau. Phải so theo **key + window + version**, cùng các count lỗi và phạm vi đầu vào.
+**Never verify only a single grand total.** Two windows can have offsetting errors. Compare by **key + window + version**, plus error counts and input scopes.
 
-## 15. Giám sát và cảnh báo vòng đời state
+## 15. Monitoring and Alerting State Lifecycle
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `active_keyed_windows` | Số `(key,window)` đang có state |
-| `state_bytes`, `state_backend_disk_bytes` | Kích thước state RAM/đĩa |
-| `dedup_entries`, `dedup_state_bytes` | Chi phí chống replay |
-| `open_windows`, `final_retained_windows` | Phân biệt state còn sửa với state chỉ giữ thêm H |
-| `watermark_lag`, `idle_partitions` | Vì sao cleanup chưa tiến |
-| `on_time_emissions`, `late_upserts`, `final_emissions` | Số lần công bố/đổi phiên bản |
-| `too_late_count`, `late_event_age_p95` | Phần dữ liệu vượt lateness |
-| `cleanup_due_count`, `cleanup_completed_count` | Có chậm dọn state vật lý không |
-| `cleanup_delay_seconds` | Trễ từ lúc đủ điều kiện đến lúc giải phóng |
-| `checkpoint_age`, `checkpoint_duration` | State có được lưu và khôi phục kịp không |
-| `sink_revision_conflicts`, `publish_failures` | Rủi ro output sai/không đồng bộ |
-| `consumer_lag`, `backpressure_events`, `queue_depth` | Tải đầu vào so với khả năng xử lý |
-| `memory_budget_exceeded_count` | Có vượt ngân sách state không |
-| `reconciliation_mismatch_count` | Aggregate final lệch nguồn/oracle |
+| `active_keyed_windows` | Count of `(key,window)` holding state |
+| `state_bytes`, `state_backend_disk_bytes` | RAM/disk state footprint |
+| `dedup_entries`, `dedup_state_bytes` | Replay-protection footprint |
+| `open_windows`, `final_retained_windows` | Separates mutable state from `H`-retained state |
+| `watermark_lag`, `idle_partitions` | Why cleanup isn't advancing |
+| `on_time_emissions`, `late_upserts`, `final_emissions` | Emission and revision counts |
+| `too_late_count`, `late_event_age_p95` | Overdue data metrics |
+| `cleanup_due_count`, `cleanup_completed_count` | Whether physical cleanup lags |
+| `cleanup_delay_seconds` | Delay from eligibility to actual purge |
+| `checkpoint_age`, `checkpoint_duration` | Whether state persists and recovers in time |
+| `sink_revision_conflicts`, `publish_failures` | Risk of bad/unsynced outputs |
+| `consumer_lag`, `backpressure_events`, `queue_depth` | Ingress pressure vs. processing capacity |
+| `memory_budget_exceeded_count` | State budget breaches |
+| `reconciliation_mismatch_count` | Final aggregates diverging from source/oracle |
 
-### 15.1. Alert đúng lý do
+### 15.1. Alert on the Right Root Cause
 
-`active_keyed_windows` tăng có thể do:
+Rising `active_keyed_windows` can mean:
 
-- **Nhiều khóa mới hợp lệ:** tăng quy mô nghiệp vụ.
-- **Watermark đứng:** timer cleanup chưa chạy.
-- **L/H tăng:** chính sách giữ state lâu hơn.
-- **Cleanup lỗi:** state đã đủ điều kiện nhưng chưa được xóa.
-- **Dedup/reference state giữ quá lâu:** không phải vấn đề của accumulator.
+- **More valid keys:** organic business growth.
+- **Stalled watermark:** cleanup timers aren't firing.
+- **Increased L/H:** longer retention policy.
+- **Broken cleanup:** eligible state isn't getting purged.
+- **Oversized dedup/reference state:** not an accumulator problem.
 
-Các nguyên nhân cần hành động khác nhau. Không tự đặt cron xóa state cũ theo processing time khi chưa chứng minh điều kiện final.
+Each cause calls for a different fix. Never add a processing-time cron job deleting old state without proving finalization conditions hold.
 
-### 15.2. Data quality sau khi chốt
+### 15.2. Post-Finalization Data Quality
 
-Nếu `too_late_count` tăng đột biến sau đổi watermark policy, phải xem:
+If `too_late_count` spikes after changing watermark policy, inspect:
 
-- Có nguồn bị lag/replay không?
-- Watermark có tiến quá nhanh do cấu hình idle partition không?
-- Event timestamp có sai múi giờ hoặc đơn vị epoch không?
-- Có nguồn bổ sung lịch sử mà pipeline chưa có cơ chế backfill không?
+- Source lag or replays.
+- Watermarks advancing too fast due to idle-partition config.
+- Wrong timezone or epoch units on event timestamps.
+- A historical backfill source lacking a dedicated pipeline path.
 
-Sự kiện bị đánh `TOO_LATE` có thể là **tín hiệu pipeline/nguồn có vấn đề**, không đơn giản là “dữ liệu xấu” của người tạo event.
+`TOO_LATE` events can signal **pipeline or upstream issues**, not merely "bad data" from producers.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Đúng 10:05 theo đồng hồ tường thì cửa sổ event time 10:00–10:05 đã đủ.” | Phải xét watermark và hợp đồng nguồn. |
-| “Window end là lúc được xóa ngay state.” | Có thể cần allowed lateness và retention/commit. |
-| “ON_TIME là kết quả bất biến.” | Có thể có late update/revision trước final. |
-| “FINAL chứng minh tuyệt đối không còn sự kiện cũ.” | FINAL là chốt theo policy, late ngoài horizon vẫn có thể tới. |
-| “Allowed lateness và TTL là một tham số.” | Lateness quyết định khả năng nhận sửa, TTL quyết định lưu/thu gom state. |
-| “Giữ state sau final nghĩa là late event vẫn được cộng.” | Không theo hợp đồng bài; retained state có thể chỉ để query/debug. |
-| “Xóa vật lý xảy ra chính xác khi đến TTL.” | Backend có thể lazy cleanup/compaction. |
-| “Giảm RAM bằng cách xóa sớm hơn là tối ưu thuần túy.” | Có thể làm thay đổi tính đầy đủ và chất lượng kết quả. |
-| “Sau cleanup cứ gặp event cũ thì tạo accumulator mới.” | Có thể làm hỏng kết quả đã chốt; cần late policy. |
-| “Dedup state luôn xóa cùng window.” | Chỉ đúng khi replay horizon/contract cho phép. |
-| “Sink giữ report 1 năm nên processor phải giữ state 1 năm.” | Hai retention khác nhau, quản lý độc lập. |
-| “Watermark là global offset của broker.” | Watermark là tiến độ event time, offset là vị trí log. |
-| “Lấy watermark lớn nhất trong ba partition để cleanup nhanh.” | Có nguy cơ xóa trước khi partition chậm cung cấp dữ liệu. |
-| “Một event sliding chỉ thuộc một cửa sổ.” | Có thể thuộc nhiều cửa sổ và cần cập nhật từng state. |
-| “Session cleanup timer luôn bất biến.” | Late events có thể làm session mở rộng/hợp nhất. |
-| “Ghi FINAL xong rồi xóa RAM là exactly-once.” | Phải phối hợp sink idempotency/transaction và checkpoint/offset. |
-| “Một con số tổng đúng chứng minh mọi cửa sổ đúng.” | Các window có thể sai bù trừ; cần đối soát theo `(key,window)`. |
+| "At 10:05 wall clock, the 10:00–10:05 event-time window is complete." | Must check watermarks and source contracts. |
+| "Window end is when state can immediately be deleted." | May need allowed lateness and retention/commit confirmation. |
+| "`ON_TIME` is immutable." | Late updates/revisions can precede finalization. |
+| "`FINAL` proves absolutely no old events remain." | `FINAL` is policy-based; out-of-horizon arrivals still occur. |
+| "Allowed lateness and TTL are one setting." | Lateness governs edit eligibility; TTL governs state retention/eviction. |
+| "Retaining state after final means late events still add." | Not under this contract; retained state may be query/debug-only. |
+| "Physical deletion happens the instant TTL expires." | Backends often clean up lazily or during compaction. |
+| "Saving RAM by evicting sooner is a pure optimization." | It alters completeness and output semantics. |
+| "After cleanup, just create a new accumulator on old events." | Corrupts finalized reports; apply late policies instead. |
+| "Dedup state always expires with the window." | True only if replay horizon and contract permit. |
+| "Sink retains reports 1 year so processor must retain state 1 year." | They are separate retention tiers managed independently. |
+| "Watermarks equal global broker offsets." | Watermarks measure event time; offsets measure log positions. |
+| "Pick the highest watermark among three partitions to clean up faster." | Risks purging state before slow partitions deliver events. |
+| "A sliding event belongs to one window." | It spans multiple windows and updates each state. |
+| "Session cleanup timers never move." | Late events can extend or merge sessions. |
+| "Write `FINAL` and drop RAM equals exactly-once." | Must coordinate sink idempotency/transactions and checkpoints/offsets. |
+| "One right grand total proves all windows right." | Offsetting errors can hide across windows; reconcile by `(key,window)`. |
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Phân biệt window end, watermark, allowed lateness, finalization, TTL và cleanup.
-2. Với W0 `[10:00,10:05)`, L=2 phút, H=1 phút, hãy ghi chính xác ba mốc ON_TIME, FINAL và CLEANUP.
-3. Khi watermark bằng **10:06:59.999**, một event W0 mới được nhận có được cộng không? Khi watermark bằng **10:07:00** thì sao?
-4. Vì sao watermark đạt end của window không chứng minh mọi sự kiện đã tới?
-5. `state.ttl = 5 phút` tính từ lần cập nhật đầu có luôn phù hợp cửa sổ 5 phút cho phép late 2 phút không?
-6. W0 đã ON_TIME là 130, rồi nhận thêm amount 20 hợp lệ. Snapshot cập nhật nên là bao nhiêu? Downstream có được cộng 130 với 150 không?
-7. W0 đã FINAL rồi cleanup. Một replay E-01 tới với event time 10:01. Điều gì phải xảy ra để không tạo tổng sai?
-8. Vì sao có thể xóa window accumulator nhưng vẫn giữ dedup history hoặc sink report lâu hơn?
-9. Tại sao một late event có thể tác động nhiều sliding windows với trạng thái final khác nhau?
-10. Một session có event A lúc 10:05 và C lúc 10:20, late event B lúc 10:13. Với session gap 10 phút, rủi ro là gì?
-11. Nếu watermark của P0=10:10, P1=10:08, P2=10:02, có được dùng 10:10 để xóa mọi window state không?
-12. Nếu state đã phát FINAL nhưng crash trước checkpoint, những gì có thể xảy ra khi replay? Cần cơ chế nào để tránh tác động trùng?
-13. Vì sao mô hình \(K\times\lceil(D+L+H)/D\rceil\times B\) không phải hard bound bộ nhớ cho mọi trường hợp?
-14. Với ví dụ 9 lần nhận, có bao nhiêu accepted, duplicate, conflict, too-late và kết quả cuối của 3 keyed windows?
-15. Vì sao `activeWindowStates=0` sau cleanup không đồng nghĩa kết quả báo cáo đã bị xóa?
-16. Nếu hệ thống muốn báo cáo chính xác tuyệt đối nhưng vẫn chốt nhanh, có phương án gì ngoài việc giữ mọi window trong RAM mãi mãi?
-17. Một nguồn dùng epoch seconds nhưng parser hiểu là milliseconds. Lỗi đó có thể ảnh hưởng window lifecycle ra sao?
-18. Khi đổi `allowedLateness` từ 2 phút xuống 10 giây, đây là tối ưu tài nguyên hay thay đổi hợp đồng kết quả?
+1. Distinguish window end, watermark, allowed lateness, finalization, TTL, and cleanup.
+2. For W0 `[10:00,10:05)`, `L=2 minutes`, `H=1 minute`, write the exact `ON_TIME`, `FINAL`, and `CLEANUP` milestones.
+3. At watermark **10:06:59.999**, is a newly arrived W0 event added? What about at watermark **10:07:00**?
+4. Why doesn't the watermark reaching window end prove all events arrived?
+5. Does `state.ttl = 5 minutes` from first update always fit a 5-minute window with 2-minute allowed lateness?
+6. W0 emitted `ON_TIME` at 130, then receives a valid +20. What should the updated snapshot be? Can downstream add 130 and 150?
+7. W0 reached `FINAL` and cleaned up. Replayed `E-01` arrives with event time 10:01. What must happen to avoid wrong totals?
+8. Why might you delete window accumulators yet retain dedup history or sink reports longer?
+9. Why can one late event hit multiple sliding windows in different finalization states?
+10. A session has event A at 10:05 and C at 10:20; late event B arrives at 10:13. With a 10-minute session gap, what is the risk?
+11. If `P0=10:10`, `P1=10:08`, `P2=10:02`, can you use 10:10 to delete all window state?
+12. If state emitted `FINAL` and crashed before checkpointing, what can happen on replay? What prevents duplicate effects?
+13. Why is \(K\times\lceil(D+L+H)/D\rceil\times B\) not a hard memory bound in all cases?
+14. In the 9-delivery example, how many accepted, duplicate, conflict, too-late events, and what are the final totals of the 3 keyed windows?
+15. Why doesn't `activeWindowStates=0` post-cleanup mean published report results were deleted?
+16. If the business wants absolute accuracy alongside fast closure without holding every window in RAM forever, what options exist?
+17. A source emits epoch seconds while the parser reads milliseconds. How does that break the window lifecycle?
+18. When changing `allowedLateness` from 2 minutes to 10 seconds, is that a resource optimization or an output contract change?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. `end` là biên window; watermark là tiến độ event time; lateness cho biết window còn nhận sửa tới khi nào; final là mốc chốt logic; TTL/retention nói về giữ state; cleanup là thu gom vật lý.
-2. **ON_TIME 10:05, FINAL 10:07, CLEANUP 10:08** theo watermark.
-3. **Có** khi W còn nhỏ hơn 10:07 và event hợp lệ; **không** khi W đúng 10:07 theo hợp đồng biên này.
-4. Vì nguồn có thể chậm, mạng lỗi, replay/backfill và watermark mang bảo đảm theo policy chứ không phải chứng minh toán học mọi event cũ biến mất.
-5. **Không.** TTL tính từ lần cập nhật có thể hết trước final, làm mất state còn cần nhận sửa.
-6. **150**; hai số 130 và 150 là **hai snapshot cùng khóa**, phải upsert theo version, không cộng thành 280.
-7. Không mở lại accumulator. Áp dụng `TOO_LATE`/side-output/backfill theo chính sách, giữ dedup/lineage phù hợp nếu cho phép sửa lịch sử.
-8. Vì bản ghi/ID có thể còn replay và báo cáo có thời gian lưu/query/kiểm toán riêng, không phụ thuộc accumulator online.
-9. Một event có thể thuộc nhiều sliding windows; từng window có mốc end/final riêng nên cần xử lý lateness riêng.
-10. Late B có thể **nối hai session**; phải merge state, điều chỉnh output và hủy/đổi timer cleanup cũ.
-11. **Không tự động.** Phải theo ngữ nghĩa watermark hợp nhất/idle policy của engine; partition chậm có thể còn sự kiện cũ.
-12. Replay có thể phát lại FINAL hoặc cộng delta hai lần. Cần checkpoint state/offset và sink có transaction/idempotency/versioned upsert.
-13. Vì bỏ qua dedup, join, backend/GC overhead, sliding/session, watermark đứng, future timestamps, partition skew và checkpoint copies.
-14. **5 accepted, 1 duplicate, 1 conflict, 2 too-late**; FINAL W0/A=**150**, W0/B=**50**, W1/A=**40**, tổng=**240**.
-15. Processor đã giải phóng **working state**, còn sink/report storage có lifecycle riêng và có thể giữ các bản FINAL đã publish.
-16. Dùng side-output + backfill từ nguồn chuẩn, lưu trữ kết quả versioned, state backend ngoài RAM và chính sách correction được quy định.
-17. Event có thể bị gán nhầm vào cửa sổ sai hàng chục năm, khiến timer/late policy và cleanup sai hoàn toàn; phải kiểm tra đơn vị trước window assignment.
-18. **Cả hai**, nhưng quan trọng là **thay đổi ngữ nghĩa tập sự kiện được chấp nhận**, cần đánh giá/chấp thuận nghiệp vụ và đo late rejection.
+1. `end` is the window edge; watermark is event-time progress; lateness sets edit duration; final is logical closure; TTL/retention governs keeping state; cleanup is physical reclamation.
+2. **ON_TIME 10:05, FINAL 10:07, CLEANUP 10:08** by watermark.
+3. **Yes** while `W < 10:07` for valid events; **no** at exact `W = 10:07` under this boundary contract.
+4. Sources can lag, networks fail, replays/backfills happen, and watermarks provide policy progress rather than mathematical proof no old events exist.
+5. **No.** TTL from first update can expire before finalization, losing state still needed for edits.
+6. **150**; 130 and 150 are **two snapshots of one key**, requiring versioned upsert rather than summing to 280.
+7. Never reopen the accumulator. Apply `TOO_LATE`/side-output/backfill per policy, keeping suitable dedup/lineage if historical edits are allowed.
+8. IDs may still replay and reports have independent storage/query/audit lifetimes outside online accumulators.
+9. One event spans multiple sliding windows, each having its own end/final milestones requiring per-window lateness handling.
+10. Late B can **bridge two sessions**; must merge state, adjust outputs, and cancel/update stale cleanup timers.
+11. **Not automatically.** Follow merged-watermark/idle policies of your engine; the slow partition can still hold older events.
+12. Replay may re-emit `FINAL` or double-apply deltas. Needs state/offset checkpoints and transactional/idempotent/versioned-upsert sinks.
+13. Because it ignores dedup, joins, backend/GC overhead, sliding/sessions, stalled watermarks, future timestamps, partition skew, and checkpoint copies.
+14. **5 accepted, 1 duplicate, 1 conflict, 2 too-late**; FINAL `W0/A=150`, `W0/B=50`, `W1/A=40`, total **240**.
+15. The processor freed **working state**, whereas sink/report storage has its own lifecycle retaining published `FINAL` results.
+16. Side outputs + canonical backfills, versioned result storage, out-of-RAM state backends, and documented correction policies.
+17. Events land in windows decades off, wrecking timers, late policies, and cleanup; validate units before window assignment.
+18. **Both**, but fundamentally it **changes the semantics of the accepted event set**, requiring business sign-off and late-rejection monitoring.
 
-## Ghi nhớ
+## Takeaway
 
-- **Window end, on-time, final và cleanup là những mốc khác nhau.** Một window có thể đã phát kết quả nhưng vẫn cần giữ state cho late update.
-- **Allowed lateness quyết định khi còn được sửa kết quả**; post-final retention quyết định giữ state thêm bao lâu, **không tự kéo dài thời gian nhận late event**.
-- **Cleanup là cả một quyết định logic lẫn hoạt động vật lý**; backend có thể thu gom lười, nhưng không được mở lại cửa sổ đã chốt chỉ vì state đã bị xóa.
-- **Dedup, join, accumulator và sink result có vòng đời khác nhau**; không dùng một TTL cho tất cả khi phạm vi replay/correction khác nhau.
-- **Watermark đứng, partition chậm và sliding/session windows** có thể làm state tăng vượt ước lượng đơn giản; cần memory budget, backpressure, checkpoint và giám sát.
-- **Snapshot phiên bản cao thay thế snapshot cũ** khi phát revision/final. Retry/correction cần idempotency, không cộng nhiều bản công bố của cùng window.
-- Trong **batch, micro-batch, streaming và xử lý phân tán**, không công bố `FINAL` hoặc dọn state cho đến khi **tính đầy đủ theo hợp đồng, state/checkpoint và sink** được xử lý nhất quán.
+- **Window end, on-time, final, and cleanup are distinct milestones.** A window can emit results yet still require state for late updates.
+- **Allowed lateness governs how long results can still change**; post-final retention governs holding state longer **without extending late-event acceptance**.
+- **Cleanup is both a logical decision and a physical action**; backends may collect lazily, yet closed windows must never reopen merely because state was purged.
+- **Dedup, joins, accumulators, and sink results have distinct lifecycles**; never apply one TTL across all when replay/correction horizons differ.
+- **Stalled watermarks, slow partitions, and sliding/session windows** can push state well above simple estimates; enforce memory budgets, backpressure, checkpoints, and monitoring.
+- **Higher-version snapshots replace older snapshots** when emitting revisions or finals. Retries and corrections require idempotency rather than summing multiple emissions of one window.
+- Across **batch, micro-batch, streaming, and distributed processing**, never emit `FINAL` or purge state until **contracted completeness, state/checkpoints, and sink durability** are handled consistently.
 
-Trong **DATA_PROCESSING**, giới hạn lưu state sau khi cửa sổ kết thúc là một phần của **hợp đồng tính đúng dữ liệu**, không chỉ là nút điều chỉnh RAM. Hãy xác định rõ **khi nào còn nhận sự kiện, khi nào ngừng sửa kết quả, khi nào được xóa state và cách phục hồi nếu dữ liệu đến sau mốc ấy** trước khi triển khai pipeline chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp.
+In **DATA_PROCESSING**, setting post-window state retention limits is part of **the data-correctness contract**, not merely a RAM knob. Specify **until when events are accepted, when result edits stop, when state can be deleted, and how to recover arrivals past that point** before building pipelines for normalization, filtering, transformation, joining, grouping, and aggregation.

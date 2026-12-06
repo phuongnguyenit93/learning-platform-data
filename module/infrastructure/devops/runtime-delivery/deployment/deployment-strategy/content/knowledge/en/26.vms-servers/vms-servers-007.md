@@ -1,207 +1,207 @@
-# Quản lý thứ tự nâng cấp khi dịch vụ có vai trò leader hoặc quorum
+# Managing Upgrade Order When Services Have Leader or Quorum Roles
 
-> **Chương: Máy ảo và máy chủ.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này tập trung vào dịch vụ stateful chạy trên VM/máy chủ có leader, follower và quorum: xác định thứ tự nâng cấp, chuyển quyền leader có kiểm soát, duy trì đa số thành viên và tránh split-brain hoặc mất dữ liệu.
+> **Chapter: VMs and Servers.** In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk; practice shifting traffic, health checking, observing releases, ensuring data compatibility, and rolling back on Kubernetes or cloud. This lesson focuses on stateful services running on VMs/servers with leaders, followers, and quorums: determining upgrade order, performing controlled leadership transfer, maintaining a majority of members, and avoiding split-brain or data loss.
 
-## 1. Vì sao thứ tự nâng cấp quan trọng?
+## 1. Why Does Upgrade Order Matter?
 
-Với ứng dụng stateless, có thể thay nhiều instance nếu load balancer còn đủ backend khỏe. Với một cụm database, consensus service hoặc hệ thống lưu trữ phân tán, mỗi node có thể giữ một phần dữ liệu, tham gia bầu leader hoặc bỏ phiếu để xác nhận commit. Dừng nhầm node hoặc nâng cấp đồng thời quá nhiều thành viên có thể làm cụm mất quorum.
+For stateless applications, multiple instances can be replaced as long as the load balancer retains enough healthy backends. For a database cluster, consensus service, or distributed storage system, each node may hold a shard of data, participate in leader election, or vote to commit operations. Stopping the wrong node or upgrading too many members concurrently can cause the cluster to lose quorum.
 
-Ví dụ một cụm có ba voter:
+Consider a three-voter cluster:
 
-- Một node đang giữ vai trò leader.
-- Hai node còn lại là follower và giữ bản sao dữ liệu.
-- Cụm cần ít nhất hai voter hoạt động để duy trì đa số.
+- One node currently serves as leader.
+- The other two nodes are followers holding data replicas.
+- The cluster requires at least two active voters to maintain a majority.
 
-Nếu dừng một follower để nâng cấp, hai voter còn lại vẫn có quorum. Nếu trong lúc đó dừng tiếp leader hoặc follower còn lại, cụm chỉ còn một voter và không thể tiếp tục các thao tác cần quorum. Một thao tác “restart nhanh” trên từng máy vì vậy có thể biến thành outage toàn cụm nếu không kiểm soát thứ tự và thời điểm.
+Stopping one follower for an upgrade leaves two voters, preserving quorum. If the leader or the remaining follower is also stopped during that window, only one voter remains and the cluster cannot continue quorum-dependent operations. A "quick restart" on each machine can therefore escalate into a cluster-wide outage if order and timing are not controlled.
 
-Mục tiêu của nâng cấp theo thứ tự là:
+The goals of ordered upgrades are:
 
-- Duy trì quorum trong suốt quá trình.
-- Chỉ có số thành viên không sẵn sàng nằm trong giới hạn chịu lỗi.
-- Giữ ít nhất một leader hợp lệ và có khả năng commit khi cụm yêu cầu.
-- Đảm bảo node quay lại đã bắt kịp dữ liệu trước khi dừng node tiếp theo.
-- Không để hai leader cùng ghi vào một miền dữ liệu.
-- Giữ tương thích phiên bản trong thời gian cụm chạy hỗn hợp.
-- Có đường phục hồi được kiểm chứng nếu nâng cấp thất bại.
+- Maintain quorum throughout the entire process.
+- Keep unavailable members strictly within fault tolerance limits.
+- Preserve at least one valid leader capable of committing writes when required by the cluster.
+- Ensure a returning node catches up on data before stopping the next node.
+- Prevent two leaders from writing to the same data domain simultaneously.
+- Maintain version compatibility while the cluster runs mixed versions.
+- Have a verified recovery path if an upgrade fails.
 
-## 2. Phân biệt leader, follower, voter và quorum
+## 2. Distinguishing Leader, Follower, Voter, and Quorum
 
-Các hệ thống có cách gọi khác nhau, nhưng thường có những vai trò sau:
+Different systems use different terminology, yet commonly share these roles:
 
-| Thành phần | Vai trò | Ý nghĩa khi nâng cấp |
+| Component | Role | Upgrade Implications |
 | --- | --- | --- |
-| Leader/Primary | Điều phối ghi, replication hoặc quyết định trạng thái | Cần chuyển quyền có kiểm soát trước khi bảo trì node đang giữ vai trò này |
-| Follower/Replica | Nhận bản sao log/dữ liệu từ leader và có thể phục vụ đọc | Thường được nâng cấp trước leader hiện tại nếu mixed-version được hỗ trợ |
-| Voter | Thành viên có phiếu trong thuật toán consensus | Phải duy trì đủ phiếu để đạt đa số |
-| Non-voting replica | Giữ bản sao nhưng không tham gia quorum | Có thể nâng cấp độc lập hơn, nhưng vẫn cần kiểm tra replication/capacity |
-| Witness | Thành viên bỏ phiếu hoặc cung cấp phiếu theo thiết kế của sản phẩm | Chỉ tính vào quorum nếu giao thức cấu hình nó là voter; witness có thể không giữ bản sao dữ liệu đầy đủ |
-| Observer/learner | Theo dõi hoặc đồng bộ nhưng chưa bỏ phiếu | Không được tính vào số voter cần thiết trừ khi được promote theo quy trình chính thức |
+| Leader/Primary | Coordinates writes, replication, or state decisions | Requires controlled leadership transfer before maintaining the host holding this role |
+| Follower/Replica | Receives log/data copies from the leader and may serve reads | Typically upgraded before the current leader if mixed-version operation is supported |
+| Voter | Member with a vote in the consensus algorithm | Must maintain enough votes for a majority |
+| Non-voting replica | Holds a data copy without participating in quorum | Can be upgraded more independently, though replication/capacity must still be checked |
+| Witness | Member that votes or acts as a tie-breaker per product design | Counts toward quorum only if configured as a voter; a witness may not hold full data copies |
+| Observer/learner | Observes or syncs without voting yet | Does not count toward required voters unless formally promoted |
 
-Leader thường cũng là một voter, nhưng không phải mọi hệ thống đều dùng cùng mô hình. Không suy luận quorum chỉ từ số máy đang chạy hoặc số replica hiển thị trong dashboard. Phải xác định membership và voting configuration thực tế của sản phẩm.
+A leader is usually also a voter, though not all systems follow identical models. Do not infer quorum solely from the number of running machines or replicas shown on a dashboard. Always determine the product's actual membership and voting configuration.
 
-### 2.1. Quorum là gì?
+### 2.1. What Is Quorum?
 
-Trong một cụm consensus dùng đa số đơn giản, nếu có \(N\) voter thì số phiếu tối thiểu để đạt quorum là:
+In a consensus cluster using a simple majority, with \(N\) voters, the minimum votes required for quorum are:
 
 \[
 Q = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-Số voter có thể mất mà vẫn còn đa số:
+Number of voters that can be lost while retaining a majority:
 
 \[
 F = N - Q = \left\lfloor \frac{N-1}{2} \right\rfloor
 \]
 
-Ví dụ:
+Examples:
 
-| Voter đang cấu hình | Quorum cần | Voter có thể unavailable | Nhận xét |
+| Configured Voters | Required Quorum | Unavailable Voters Tolerated | Notes |
 | ---: | ---: | ---: | --- |
-| 2 | 2 | 0 | Mất một voter là mất quorum |
-| 3 | 2 | 1 | Chịu được một voter lỗi |
-| 4 | 3 | 1 | Thêm một voter so với cụm 3 nhưng không tăng số lỗi chịu được |
-| 5 | 3 | 2 | Chịu được hai voter lỗi |
-| 6 | 4 | 2 | Chịu được hai voter lỗi |
+| 2 | 2 | 0 | Losing one voter loses quorum |
+| 3 | 2 | 1 | Tolerates one failed voter |
+| 4 | 3 | 1 | Adding one voter over a 3-node cluster does not increase fault tolerance |
+| 5 | 3 | 2 | Tolerates two failed voters |
+| 6 | 4 | 2 | Tolerates two failed voters |
 
-Quorum chỉ là điều kiện về số phiếu trong cấu hình membership; nó không tự đảm bảo node còn lại đủ CPU, disk, network hoặc bản sao dữ liệu để phục vụ tải. Một cụm còn quorum nhưng quá tải vẫn có thể không đáp ứng SLA.
+Quorum is strictly a vote-count condition in membership configuration; it does not automatically guarantee remaining nodes have enough CPU, disk, network, or data copies to carry the load. A cluster with quorum can still violate SLAs if overloaded.
 
-### 2.2. Không phải replica nào cũng là voter
+### 2.2. Not Every Replica Is a Voter
 
-Một database có thể có một primary và nhiều asynchronous replica. Một hệ thống Raft có voter, learner và member. Một cụm có witness có thể đạt quorum với số data-bearing node ít hơn. Cần dùng đúng thuật ngữ và công cụ của sản phẩm để xác định:
+A database may have one primary and multiple asynchronous replicas. A Raft system has voters, learners, and members. A cluster with a witness can achieve quorum with fewer data-bearing nodes. Use the product's exact terminology and tooling to verify:
 
-- Ai có quyền bỏ phiếu?
-- Ai đang giữ leader?
-- Replica nào đã bắt kịp log?
-- Node nào có thể được promote?
-- Có joint-consensus hoặc reconfiguration đang diễn ra không?
+- Who holds voting rights?
+- Who currently holds leadership?
+- Which replicas have caught up on logs?
+- Which nodes are eligible for promotion?
+- Is joint-consensus or reconfiguration currently underway?
 
-Không tự cộng tất cả VM đang chạy vào số quorum member.
+Never blindly sum all running VMs as quorum members.
 
-## 3. Quy tắc nền tảng khi nâng cấp cụm có quorum
+## 3. Core Rules for Upgrading Quorum-Based Clusters
 
-1. Xác minh cluster khỏe và quorum ổn định trước khi bắt đầu.
-2. Kiểm tra version-skew policy của sản phẩm.
-3. Chỉ bảo trì một voter tại một thời điểm, trừ khi tài liệu sản phẩm và thiết kế fault domain chứng minh một cách khác an toàn.
-4. Chờ node quay lại membership, đồng bộ dữ liệu và đạt trạng thái healthy trước khi chuyển sang node tiếp theo.
-5. Không nâng cấp leader đang phục vụ trước khi thực hiện graceful leadership transfer hoặc quy trình failover được hỗ trợ.
-6. Không ép một node cũ hoặc node đã mất liên lạc trở thành leader bằng thao tác thủ công tùy tiện.
-7. Không xóa member, thay voting configuration hoặc bootstrap cluster mới nếu chưa có quy trình cụ thể.
-8. Giữ khả năng rollback phần mềm trong thời gian schema/on-disk format vẫn tương thích.
+1. Verify the cluster is healthy and quorum is stable before starting.
+2. Check the product's version-skew policy.
+3. Maintain only one voter at a time unless product documentation and fault-domain design prove a wider batch is safe.
+4. Wait for the node to rejoin membership, sync data, and reach healthy status before moving to the next node.
+5. Never upgrade the active leader without first performing a graceful leadership transfer or supported failover procedure.
+6. Never arbitrarily force a stale or partitioned node to become leader via manual overrides.
+7. Never remove members, alter voting configuration, or bootstrap a new cluster without an explicit procedure.
+8. Preserve software rollback capability while schemas/on-disk formats remain compatible.
 
-Đây là nguyên tắc vận hành chung, không phải thứ tự bắt buộc cho mọi sản phẩm. Một số sản phẩm yêu cầu nâng cấp leader trước, nâng cấp control plane theo thứ tự riêng hoặc có quy trình rolling upgrade đặc thù. Hướng dẫn của nhà cung cấp cho đúng phiên bản và topology luôn là điều kiện bắt buộc.
+These are general operational principles, not a mandatory sequence for every product. Certain products require upgrading the leader first, upgrading the control plane in a specific order, or following specialized rolling-upgrade steps. Vendor guidance for your exact version and topology is always mandatory.
 
-## 4. Lập bản đồ cụm trước khi chọn thứ tự
+## 4. Mapping the Cluster Before Choosing an Order
 
-Trước maintenance, lập inventory cho từng node:
+Before maintenance, compile an inventory for every node:
 
-| Trường | Nội dung cần biết |
+| Field | Required Details |
 | --- | --- |
 | Node identity | Hostname, VM ID, IP, rack/zone/region |
 | Cluster role | Leader, follower, voter, learner, witness, observer |
 | Software version | OS, runtime, cluster software, database engine |
 | Data state | Log index/term, replication position, lag, snapshot state |
-| Capacity | CPU, memory, disk, IOPS, network, connection pool |
+| Capacity | CPU, memory, disk, IOPS, network, connection pools |
 | Dependencies | Storage, DNS, load balancer, KMS, broker, monitoring |
 | Maintenance method | Live migration, drain, service stop, reboot, package upgrade |
-| Recovery | Snapshot/backup, rejoin procedure, rebuild procedure, fencing |
+| Recovery | Snapshots/backups, rejoin procedure, rebuild procedure, fencing |
 
-Sơ đồ topology cần thể hiện cả failure domain. Ba voter cùng nằm trên một host hoặc cùng một rack có thể mất đồng thời dù về logic chúng là ba node riêng. Phân bố theo host/rack/zone và kiểm tra anti-affinity giúp quorum có ý nghĩa khi xảy ra sự cố hạ tầng.
+Topology diagrams must also capture failure domains. Three voters sharing the same host or rack can fail simultaneously even though they are three distinct logical nodes. Distributing across hosts/racks/zones and verifying anti-affinity ensures quorum remains meaningful during infrastructure failures.
 
-### 4.1. Xác định leader và membership tại thời điểm thực hiện
+### 4.1. Identifying Leader and Membership at Execution Time
 
-Leader có thể thay đổi ngay trước maintenance do election hoặc failover. Không dùng một sơ đồ cũ để quyết định node nào cần nâng cấp. Ghi nhận:
+Leadership can shift right before maintenance due to an election or failover. Never rely on a stale diagram to pick which node to upgrade. Record:
 
-- Leader hiện tại và term/epoch/lease nếu sản phẩm cung cấp.
-- Danh sách voter đang tham gia.
-- Quorum requirement hiện tại.
-- Node đang lag, degraded hoặc đang recovery.
-- Thành viên đang join/leave hoặc reconfiguration.
+- Current leader and term/epoch/lease if provided by the product.
+- List of participating voters.
+- Current quorum requirement.
+- Nodes lagging, degraded, or recovering.
+- Members currently joining/leaving or reconfiguring.
 
-Nếu cụm đang degraded, có member mất kết nối hoặc replication lag bất thường, hoãn nâng cấp thường an toàn hơn việc tiếp tục theo lịch.
+If the cluster is degraded, missing members, or showing abnormal replication lag, deferring the upgrade is usually safer than forcing the schedule.
 
-## 5. Kiểm tra version compatibility trước khi rolling upgrade
+## 5. Verifying Version Compatibility Before a Rolling Upgrade
 
-Trong quá trình nâng cấp tuần tự, cụm có thể chạy đồng thời phiên bản cũ và mới. Điều này chỉ an toàn nếu sản phẩm hỗ trợ version skew đó.
+During sequential upgrades, the cluster runs old and new versions concurrently. This is safe only if the product supports that version skew.
 
-Kiểm tra:
+Verify:
 
-- Phiên bản cũ có thể giao tiếp với phiên bản mới không?
-- Giao thức replication/consensus có tương thích hai chiều không?
-- Node mới có thể đọc log hoặc snapshot do node cũ tạo không?
-- Node cũ có thể đọc format dữ liệu do node mới ghi không?
-- Có yêu cầu nâng cấp tối đa một minor version mỗi lần không?
-- Có phiên bản trung gian bắt buộc không?
-- Có feature flag hoặc protocol feature phải bật sau khi mọi node được nâng cấp không?
-- Có migration on-disk/schema không thể downgrade không?
+- Can old versions communicate with new versions?
+- Are replication/consensus protocols bidirectionally compatible?
+- Can new nodes read logs or snapshots created by old nodes?
+- Can old nodes read data formats written by new nodes?
+- Is there a maximum step of one minor version at a time?
+- Is an intermediate upgrade version required?
+- Are there feature flags or protocol features that must stay disabled until every node is upgraded?
+- Are there non-downgradable on-disk/schema migrations?
 
-### 5.1. Ma trận tương thích minh họa
+### 5.1. Illustrative Compatibility Matrix
 
-| Thành phần | Cũ đọc dữ liệu mới | Mới đọc dữ liệu cũ | Cũ và mới giao tiếp trong cluster |
+| Component | Old Reads New Data | New Reads Old Data | Old & New Communicate in Cluster |
 | --- | --- | --- | --- |
-| Binary/protocol | Phải xác minh | Phải xác minh | Phải xác minh theo version-skew policy |
-| Database schema | Cần kiểm tra field/type/enum | Cần kiểm tra backward compatibility | Có thể cùng ghi trong migration window |
-| Replication log | Kiểm tra record format và feature marker | Kiểm tra log cũ | Kiểm tra protocol và capability negotiation |
-| Snapshot/backup | Kiểm tra restore bằng binary cũ | Kiểm tra restore bằng binary mới | Không giả định snapshot format tương thích |
-| Client/API | Client cũ có hiểu response mới không? | Client mới có dùng API cũ được không? | Kiểm tra mixed-client support |
+| Binary/protocol | Must verify | Must verify | Must verify per version-skew policy |
+| Database schema | Must verify fields/types/enums | Must verify backward compatibility | May co-write during migration window |
+| Replication log | Check record formats and feature markers | Check old logs | Check protocol and capability negotiation |
+| Snapshot/backup | Test restore with old binary | Test restore with new binary | Never assume snapshot format compatibility |
+| Client/API | Can old clients parse new responses? | Can new clients use old APIs? | Verify mixed-client support |
 
-Nếu version mới tự động nâng cấp format lưu trữ theo cách binary cũ không đọc được, giữ image cũ không đồng nghĩa có thể rollback. Cần trì hoãn bước irreversible cho tới khi rollback window kết thúc hoặc có kế hoạch restore/forward-fix.
+If the new version automatically upgrades on-disk formats in a way the old binary cannot read, keeping the old image does not enable rollback. Defer irreversible steps until the rollback window closes or a restore/forward-fix plan is ready.
 
-## 6. Chuẩn bị trước maintenance
+## 6. Pre-Maintenance Preparation
 
-### 6.1. Điều kiện đầu vào
+### 6.1. Entry Criteria
 
-- [ ] Cluster healthy và quorum có đủ số voter hoạt động.
-- [ ] Leader ổn định, không có election loop.
-- [ ] Replication lag nằm trong ngưỡng cho phép.
-- [ ] Không có node đang rebuild, rebalance hoặc recovery.
-- [ ] Disk còn đủ chỗ cho log, snapshot, package và rollback.
-- [ ] Capacity còn đủ khi một node vắng mặt.
-- [ ] Không có incident hoặc thay đổi lớn trùng lịch.
-- [ ] Version-skew và upgrade path đã được xác nhận.
-- [ ] Backup/PITR đã hoàn tất và restore test có bằng chứng.
-- [ ] Có người vận hành, người phê duyệt và kênh liên lạc.
+- [ ] Cluster is healthy and quorum has enough active voters.
+- [ ] Leader is stable with no election loops.
+- [ ] Replication lag is within acceptable bounds.
+- [ ] No node is rebuilding, rebalancing, or recovering.
+- [ ] Disks have enough free space for logs, snapshots, packages, and rollback.
+- [ ] Capacity suffices with one node absent.
+- [ ] No concurrent incidents or overlapping major changes.
+- [ ] Version-skew and upgrade path confirmed.
+- [ ] Backups/PITR completed with verified restore test evidence.
+- [ ] Operator, approver, and communication channels ready.
 
-### 6.2. Backup và recovery point
+### 6.2. Backups and Recovery Points
 
-Với stateful service, backup cần nhất quán theo cơ chế của sản phẩm:
+For stateful services, backups must be consistent according to the product's mechanism:
 
-- Database: backup vật lý/logical và point-in-time recovery nếu hỗ trợ.
-- Consensus store: snapshot theo công cụ được hỗ trợ và bảo vệ membership metadata.
-- File/object data: snapshot/versioning và checksum.
-- VM: snapshot disk nhất quán với application nếu sản phẩm yêu cầu quiesce hoặc flush.
+- Databases: physical/logical backups and point-in-time recovery if supported.
+- Consensus stores: snapshots via supported tooling preserving membership metadata.
+- File/object data: snapshots/versioning and checksums.
+- VMs: application-consistent disk snapshots if the product requires quiescing or flushing.
 
-Snapshot VM đơn thuần không luôn tương đương backup application-consistent. Một snapshot của từng node trong cụm ở các thời điểm khác nhau có thể tạo ra trạng thái không thể khởi động nếu restore đồng loạt. Không restore một member snapshot vào cụm đang hoạt động nếu tài liệu sản phẩm không hướng dẫn.
+A raw VM snapshot is not always equivalent to an application-consistent backup. Snapshots taken across cluster nodes at different instants may produce an unbootable state if restored together. Never restore a single member snapshot into a live cluster unless product docs instruct doing so.
 
-### 6.3. Kế hoạch bảo trì
+### 6.3. Maintenance Plan
 
-Release plan cần ghi:
+The release plan should document:
 
-- Node order và lý do chọn thứ tự.
+- Node order and rationale.
 - Leader transfer target.
-- Người theo dõi quorum/replication.
-- Thời gian timeout cho stop/start/rejoin/catch-up.
-- Điều kiện dừng giữa các node.
-- Hành động nếu leader không thể chuyển.
-- Rollback package và giới hạn downgrade.
-- Điều kiện tiếp tục hoặc hủy maintenance.
+- Person monitoring quorum/replication.
+- Timeouts for stop/start/rejoin/catch-up.
+- Pause criteria between nodes.
+- Actions if leadership cannot transfer.
+- Rollback packages and downgrade limits.
+- Criteria to proceed or abort maintenance.
 
-## 7. Thứ tự phổ biến: nâng cấp follower trước, leader sau
+## 7. Common Order: Upgrade Followers First, Leader Last
 
-Khi sản phẩm hỗ trợ mixed-version và follower có thể nâng cấp trước, một mẫu rolling upgrade phổ biến là:
+When the product supports mixed versions and followers can upgrade first, a common rolling upgrade pattern is:
 
-1. Nâng cấp một follower.
-2. Chờ follower rejoin, bắt kịp replication và healthy.
-3. Nâng cấp follower tiếp theo theo cùng quy trình.
-4. Chọn một follower đã nâng cấp, đồng bộ đầy đủ làm target leadership transfer.
-5. Chuyển leader một cách graceful sang target đó.
-6. Xác minh term/leader mới, quorum và read/write path.
-7. Nâng cấp node trước đây là leader (hiện đã thành follower).
-8. Hoàn tất các thành viên còn lại theo quy tắc của sản phẩm.
-9. Kiểm tra toàn cụm và chỉ bật protocol/schema feature mới ở thời điểm được hỗ trợ.
+1. Upgrade one follower.
+2. Wait for the follower to rejoin, catch up on replication, and report healthy.
+3. Upgrade the next follower using the same steps.
+4. Select an upgraded, fully synced follower as the leadership transfer target.
+5. Gracefully transfer leadership to that target.
+6. Verify the new term/leader, quorum, and read/write paths.
+7. Upgrade the former leader (now a follower).
+8. Complete remaining members per product rules.
+9. Verify the entire cluster and enable new protocol/schema features only when supported.
 
-Mẫu này tránh restart trực tiếp leader đang xử lý ghi. Tuy nhiên, một số sản phẩm yêu cầu thứ tự khác; không áp dụng máy móc nếu upgrade guide chỉ định leader hoặc control-plane node trước.
+This pattern avoids restarting an active leader serving writes. However, certain products mandate a different order; never apply this mechanically if the upgrade guide specifies leader or control-plane nodes first.
 
-### 7.1. Sơ đồ thứ tự
+### 7.1. Order Diagram
 
 ~~~text
 Initial:
@@ -233,385 +233,385 @@ Final:
   All members upgraded; quorum and business checks pass.
 ~~~
 
-Với cụm ba voter, khi một node đang offline, hai voter còn lại vừa đủ quorum. Trong khoảng này cụm không chịu thêm được lỗi voter nào. Vì vậy phải chờ node quay lại và bắt kịp trước khi nâng cấp node kế tiếp.
+In a three-voter cluster, while one node is offline, the two remaining voters barely satisfy quorum. During that interval, the cluster cannot tolerate another voter failure. Therefore, always wait for the upgraded node to return and catch up before touching the next node.
 
-## 8. Nâng cấp một follower theo từng bước
+## 8. Upgrading a Follower Step by Step
 
-### Bước 1 — Chọn follower phù hợp
+### Step 1 — Select an Eligible Follower
 
-Chọn node:
+Select a node that:
 
-- Đang healthy và replication lag thấp.
-- Không phải leader.
-- Không đang chạy backup, rebalance hoặc tác vụ bảo trì khác.
-- Có thể rời cluster tạm thời mà vẫn duy trì quorum.
-- Có đủ capacity và đường mạng để rejoin.
+- Is healthy with low replication lag.
+- Is not the leader.
+- Is not running backups, rebalances, or other maintenance.
+- Can leave the cluster temporarily while preserving quorum.
+- Has sufficient capacity and networking to rejoin.
 
-Không chọn follower duy nhất có bản sao đầy đủ/đã đồng bộ nếu các node khác chưa có dữ liệu tương đương.
+Do not pick the sole follower holding a complete/in-sync copy if other nodes lack equivalent data.
 
-### Bước 2 — Drain hoặc đưa vào maintenance mode
+### Step 2 — Drain or Enter Maintenance Mode
 
-Hành động tùy loại workload:
+Actions depend on workload type:
 
-- Ngừng nhận kết nối đọc mới qua load balancer nếu node phục vụ read traffic.
-- Chờ request đang chạy hoàn tất hoặc timeout theo policy.
-- Pause consumer/job nếu node đang xử lý queue.
-- Bật maintenance mode theo cơ chế của database/cluster manager.
-- Xác nhận node không còn là target của scheduler hoặc health-based routing.
+- Stop accepting new read connections via the load balancer if the node serves read traffic.
+- Wait for in-flight requests to complete or time out per policy.
+- Pause consumers/jobs if the node processes queues.
+- Enable maintenance mode using the database/cluster manager's mechanism.
+- Confirm the node is no longer targeted by schedulers or health-based routing.
 
-Drain traffic ứng dụng không thay thế việc giữ quorum. Node vẫn có thể cần tham gia voting cho tới lúc dừng; kiểm tra trạng thái membership trước khi stop process.
+Draining application traffic does not substitute for maintaining quorum. The node may still need to vote up until it stops; verify membership state before stopping the process.
 
-### Bước 3 — Dừng và nâng cấp node
+### Step 3 — Stop and Upgrade the Node
 
-Thực hiện theo upgrade guide của sản phẩm:
+Follow the product's upgrade guide:
 
-- Dừng service theo thứ tự dependency được tài liệu hóa.
-- Nâng package/runtime/OS hoặc cluster software trong phạm vi đã duyệt.
-- Giữ nguyên data directory và permission nếu quy trình yêu cầu.
-- Không xóa WAL, Raft log, transaction log hoặc member metadata để “làm sạch”.
-- Kiểm tra cấu hình, certificate, file owner và disk mount.
+- Stop services in the documented dependency order.
+- Upgrade packages/runtime/OS or cluster software within approved scope.
+- Preserve data directories and permissions as required.
+- Never delete WALs, Raft logs, transaction logs, or member metadata to "clean up".
+- Verify configurations, certificates, file ownership, and disk mounts.
 
-Với VM, nếu cần reboot host hoặc guest, xác nhận node khác còn đủ quorum và capacity trước khi khởi động lại.
+For VMs, if host or guest reboots are required, confirm remaining nodes preserve quorum and capacity before rebooting.
 
-### Bước 4 — Rejoin và catch up
+### Step 4 — Rejoin and Catch Up
 
-Sau khi start:
+After starting:
 
-- Node phải xuất hiện đúng identity/member ID.
-- Node phải được nhận là follower/replica hoặc learner đúng trạng thái.
-- Replication lag/commit index phải bắt kịp trong ngưỡng.
-- Không có lỗi format, permission, disk, certificate hoặc network.
-- Readiness và health check đạt liên tục trong thời gian quan sát.
+- The node must appear with its proper identity/member ID.
+- The node must be recognized in the right follower/replica or learner state.
+- Replication lag/commit index must catch up within thresholds.
+- No format, permission, disk, certificate, or network errors appear.
+- Readiness and health checks pass continuously across the observation window.
 
-Không bắt đầu node tiếp theo chỉ vì service process đã chạy. Một follower đang replay log hoặc snapshot có thể chưa đủ điều kiện chịu tải hay bỏ phiếu.
+Do not proceed to the next node merely because the service process started. A follower replaying logs or snapshots may not yet be fit to carry load or vote.
 
-### Bước 5 — Đưa node trở lại phục vụ
+### Step 5 — Return the Node to Service
 
-Khi đã bắt kịp:
+Once caught up:
 
-- Cho phép node nhận read traffic nếu vai trò hỗ trợ.
-- Resume consumer/scheduler theo ownership policy.
-- Xác nhận request, replication và error rate ổn định.
-- Ghi version thực tế và thời điểm hoàn tất.
+- Allow the node to receive read traffic if its role supports it.
+- Resume consumers/schedulers per ownership policy.
+- Confirm request, replication, and error rates are stable.
+- Record the actual version and completion timestamp.
 
-Chỉ sau đó mới tiến hành node tiếp theo.
+Only then move to the next node.
 
-## 9. Chuyển leader có kiểm soát
+## 9. Controlled Leadership Transfer
 
-Leader transfer (graceful switchover) chủ động chuyển vai trò leader sang một member phù hợp. Nó khác với việc tắt đột ngột leader và chờ election.
+Leader transfer (graceful switchover) proactively moves leadership to a qualified member. It differs from abruptly killing the leader and waiting for an election.
 
-### 9.1. Điều kiện chọn target
+### 9.1. Criteria for Selecting the Target
 
-Target nên:
+The target should:
 
-- Là voter/member hợp lệ theo giao thức.
-- Đã đồng bộ tới log/commit position cần thiết.
-- Có phiên bản tương thích và được phép trở thành leader.
-- Có capacity, disk và network tốt.
-- Không nằm trong maintenance window kế tiếp.
-- Không có lỗi replication hoặc health.
+- Be a valid voter/member under the protocol.
+- Be synced up to the required log/commit position.
+- Run a compatible version eligible to become leader.
+- Have healthy capacity, disk, and network.
+- Not be scheduled for the next maintenance window.
+- Show no replication or health errors.
 
-Một follower lag nhiều không nên được promote chỉ vì nó vừa nâng cấp xong.
+A heavily lagging follower should never be promoted merely because it was upgraded first.
 
-### 9.2. Trình tự transfer
+### 9.2. Transfer Sequence
 
-1. Kiểm tra quorum và trạng thái target.
-2. Đảm bảo target đã bắt kịp dữ liệu theo yêu cầu.
-3. Dùng cơ chế switchover/election chính thức của sản phẩm.
-4. Chờ leader mới được bầu và term/epoch/lease thay đổi hợp lệ.
-5. Xác minh node cũ đã hạ vai trò và không còn quyền ghi.
-6. Kiểm tra client endpoint, connection pool và write transaction.
-7. Theo dõi election stability trước khi bảo trì node cũ.
+1. Verify quorum and target health.
+2. Confirm the target has caught up on data as required.
+3. Invoke the product's official switchover/election mechanism.
+4. Wait for the new leader to be elected and term/epoch/lease to advance properly.
+5. Verify the old node stepped down and no longer holds write authority.
+6. Check client endpoints, connection pools, and write transactions.
+7. Monitor election stability before maintaining the old node.
 
-Không tự sửa metadata để ép target thành leader nếu giao thức chưa xác nhận transfer. Leader mới phải được quorum công nhận.
+Never edit metadata directly to force a target into leadership if the protocol has not confirmed the transfer. The new leader must be recognized by quorum.
 
-### 9.3. Fencing và split-brain
+### 9.3. Fencing and Split-Brain
 
-Trong network partition, node cũ có thể nghĩ mình vẫn là leader trong khi phần còn lại đã bầu leader mới. Nếu cả hai cùng nhận ghi, có nguy cơ split-brain.
+During a network partition, the old node might believe it is still leader while the majority elected a new leader. If both accept writes, split-brain occurs.
 
-Fencing là cơ chế ngăn node cũ tiếp tục ghi sau khi mất quyền sở hữu:
+Fencing prevents the old node from continuing to write after losing ownership:
 
-- Lease/term/epoch được kiểm tra trước thao tác ghi.
-- Storage reservation hoặc fencing token nếu sản phẩm hỗ trợ.
-- Power fencing/STONITH trong cluster manager phù hợp.
-- Thu hồi network/storage access của node cũ khi cần.
-- Đảm bảo client chỉ ghi vào endpoint/leader hợp lệ.
+- Lease/term/epoch validation before writes.
+- Storage reservations or fencing tokens if supported by the product.
+- Power fencing/STONITH in appropriate cluster managers.
+- Revoking the old node's network/storage access when required.
+- Ensuring clients write only to the valid endpoint/leader.
 
-Không chỉ dựa vào việc “đã đổi DNS” hoặc “đã stop service” nếu node cũ có thể khởi động lại hoặc còn đường ghi tới storage. Khi chưa chứng minh được node cũ đã bị fence, không đưa node mới vào trạng thái ghi có thể gây xung đột.
+Do not rely merely on "DNS updated" or "service stopped" if the old node could restart or retain a write path to storage. Until the old node is proven fenced, avoid placing a new node into conflicting write status.
 
-## 10. Nâng cấp node trước đây là leader
+## 10. Upgrading the Former Leader
 
-Sau khi leader transfer thành công, node cũ đã trở thành follower. Lúc này:
+After leader transfer succeeds, the old node is now a follower. At this point:
 
-1. Xác nhận leader mới ổn định và quorum đầy đủ.
-2. Drain read/client traffic nếu node cũ còn nhận.
-3. Kiểm tra replication lag của node cũ.
-4. Dừng và nâng cấp node theo upgrade guide.
-5. Khởi động lại với membership/identity hiện có.
-6. Chờ node rejoin và catch up.
-7. Xác nhận node không tự trở thành leader trái với kế hoạch hoặc gây election loop.
+1. Confirm the new leader is stable and quorum is intact.
+2. Drain read/client traffic if the old node still receives any.
+3. Check the old node's replication lag.
+4. Stop and upgrade the node per the upgrade guide.
+5. Restart with existing membership/identity.
+6. Wait for the node to rejoin and catch up.
+7. Verify the node does not unexpectedly reclaim leadership or trigger an election loop.
 
-Nếu node cũ khởi động với data directory stale hoặc member ID không khớp, không tự xóa dữ liệu rồi add lại. Xác định quy trình rejoin/rebuild chính thức trước khi thay đổi state.
+If the old node boots with a stale data directory or mismatched member ID, do not wipe data and re-add it blindly. Determine the official rejoin/rebuild procedure before modifying state.
 
-## 11. Nâng cấp witness, learner và non-voting replica
+## 11. Upgrading Witnesses, Learners, and Non-Voting Replicas
 
-Các vai trò không bỏ phiếu có thể không ảnh hưởng trực tiếp đến quorum khi dừng, nhưng vẫn có thể quan trọng cho recovery, read capacity hoặc replication.
+Non-voting roles may not directly impact quorum when stopped, yet remain vital for recovery, read capacity, or replication.
 
-- **Learner:** nâng cấp theo quy trình cho phép learner theo kịp và promote; không promote khi lag.
-- **Witness:** xác minh có thuộc voting configuration và ảnh hưởng quorum thế nào trước khi dừng.
-- **Non-voting replica:** kiểm tra có đang phục vụ read traffic, backup hoặc failover target không.
-- **Observer:** có thể dùng để xác minh version/protocol, nhưng không coi nó là voter thay thế nếu chưa được promote chính thức.
+- **Learner:** upgrade via procedures allowing it to catch up before promotion; never promote while lagging.
+- **Witness:** verify whether it sits in voting configuration and how stopping it impacts quorum.
+- **Non-voting replica:** check whether it serves read traffic, backups, or failover targets.
+- **Observer:** useful for verifying versions/protocols, but never treat it as a replacement voter until formally promoted.
 
-Không nâng cấp tất cả non-voting replica cùng lúc nếu chúng là bản sao phục hồi duy nhất hoặc cần để duy trì read capacity.
+Do not upgrade all non-voting replicas simultaneously if they represent the sole recovery copy or are needed to sustain read capacity.
 
-## 12. Nâng cấp OS hoặc hypervisor trên VM/server cluster
+## 12. Upgrading OS or Hypervisors on VM/Server Clusters
 
-Nâng cấp OS/kernel/hypervisor có thể làm node reboot hoặc mất network/storage trong một khoảng thời gian. Với cluster có leader/quorum, xử lý role trước khi bảo trì host:
+OS/kernel/hypervisor upgrades can trigger node reboots or temporary network/storage loss. For clusters with leaders/quorums, handle cluster roles before host maintenance:
 
-1. Xác định VM/service trên host và vai trò của chúng.
-2. Nếu node đang là leader, transfer leadership trước.
-3. Kiểm tra voter khác đủ quorum và capacity.
-4. Drain workload/traffic theo cơ chế của ứng dụng.
-5. Live-migrate VM nếu nền tảng hỗ trợ và ứng dụng cho phép.
-6. Patch/reboot host theo từng host, không reboot đồng thời nhiều failure domain.
-7. Xác minh VM, network, storage path và service membership sau khi host trở lại.
-8. Chờ replication catch-up và health ổn định.
-9. Chuyển sang host tiếp theo.
+1. Identify all VMs/services on the host and their roles.
+2. If a node is leader, transfer leadership first.
+3. Confirm remaining voters maintain quorum and capacity.
+4. Drain workloads/traffic using application mechanisms.
+5. Live-migrate VMs if supported by the platform and permitted by the application.
+6. Patch/reboot hosts one at a time; never reboot across multiple failure domains concurrently.
+7. Verify VMs, networking, storage paths, and service membership after the host returns.
+8. Wait for replication catch-up and steady health.
+9. Advance to the next host.
 
-Live migration có thể giảm thời gian dừng VM nhưng không thay thế kiểm tra quorum. Một VM vẫn có thể bị mất network, storage path hoặc clock synchronization trong lúc chuyển host. Với stateful database, cần theo dõi replication và fencing như khi reboot bình thường.
+Live migration reduces VM downtime but does not eliminate quorum checks. A VM can still lose network, storage paths, or clock sync during host migration. For stateful databases, monitor replication and fencing just as during a normal reboot.
 
-### 12.1. Không bảo trì theo thứ tự rack một cách máy móc
+### 12.1. Do Not Maintain Strictly by Rack Order
 
-Nếu hai voter nằm trên cùng rack/zone, reboot rack đó có thể làm mất quorum dù mỗi host riêng lẻ có thể nâng cấp. Lập lịch theo failure domain và membership, không chỉ theo danh sách hostname.
+If two voters sit on the same rack/zone, rebooting that rack breaks quorum even if each individual host upgrades cleanly. Schedule by failure domain and membership, not alphabetically by hostname.
 
-## 13. Thứ tự nâng cấp phụ thuộc loại dịch vụ
+## 13. Upgrade Order Depends on Service Type
 
-| Loại dịch vụ | Thành phần cần quan tâm | Thứ tự thường gặp khi sản phẩm hỗ trợ |
+| Service Type | Key Components | Common Order When Supported by Product |
 | --- | --- | --- |
-| Raft/consensus store | Voter, learner, leader, log/term | Một follower/voter mỗi lần; chờ catch-up; transfer leader; nâng cấp node leader cũ |
-| Primary/replica database | Primary, synchronous/asynchronous replica, replication lag | Replica trước; switchover primary; nâng cấp primary cũ; kiểm tra replication mode |
-| Message broker cluster | Controller/broker, partition leader, replica ISR/quorum | Theo rolling-upgrade guide; đảm bảo replica đủ và partition quorum trước mỗi broker |
-| Distributed storage | Metadata leader, monitor/voter, data node | Metadata/quorum member theo hướng dẫn; data node theo rebalance/capacity |
-| Hypervisor/VM host cluster | Host, VM placement, HA manager | Drain/migrate một host; patch/reboot; xác minh workload; tiếp tục host khác |
-| Active-passive service | Active node, standby, shared storage | Kiểm tra standby; switchover; nâng cấp node passive; failback theo kế hoạch |
+| Raft/consensus store | Voters, learners, leader, log/term | One follower/voter at a time; wait for catch-up; transfer leader; upgrade former leader |
+| Primary/replica database | Primary, sync/async replicas, replication lag | Replicas first; switchover primary; upgrade old primary; verify replication mode |
+| Message broker cluster | Controllers/brokers, partition leaders, ISR/quorum replicas | Follow rolling-upgrade guide; ensure sufficient replicas and partition quorum before each broker |
+| Distributed storage | Metadata leader, monitors/voters, data nodes | Metadata/quorum members per guide; data nodes per rebalance/capacity |
+| Hypervisor/VM host cluster | Hosts, VM placement, HA manager | Drain/migrate one host; patch/reboot; verify workloads; proceed to next host |
+| Active-passive service | Active node, standby, shared storage | Verify standby; switchover; upgrade passive node; fail back per plan |
 
-Đây là các mẫu để lập kế hoạch, không phải lệnh nâng cấp chung. Tên role, quorum và thứ tự bắt buộc thay đổi theo sản phẩm, phiên bản và topology.
+These are planning patterns, not universal upgrade commands. Exact role names, quorum rules, and required order vary by product, version, and topology.
 
-## 14. Những việc không nên làm trong rolling upgrade có quorum
+## 14. What Not to Do During a Quorum Rolling Upgrade
 
-- Không dừng hai voter cùng lúc trong cụm ba voter.
-- Không dừng leader và follower khác trong cùng khoảng mà không tính quorum.
-- Không nâng cấp tiếp khi node vừa trở lại nhưng còn replication lag.
-- Không force election liên tục để “thử cho chạy”.
-- Không bootstrap một cluster mới từ node cũ trong khi cluster cũ vẫn có thể hoạt động.
-- Không xóa log/snapshot/member metadata để sửa lỗi join nếu chưa hiểu nguyên nhân.
-- Không thay đổi voting membership đồng thời với nâng cấp binary nếu chưa có kế hoạch riêng.
-- Không cho hai node cùng dùng một identity/member ID.
-- Không bỏ qua fencing khi node cũ có thể vẫn ghi.
-- Không downgrade binary sau khi on-disk format hoặc protocol đã vượt giới hạn tương thích.
+- Never stop two voters concurrently in a three-voter cluster.
+- Never stop the leader and another follower in the same window without checking quorum.
+- Never proceed to the next node while a recently returned node still has replication lag.
+- Never repeatedly force elections to "try to make it work".
+- Never bootstrap a new cluster from an old node while the existing cluster is recoverable.
+- Never delete logs/snapshots/member metadata to fix join errors without understanding the root cause.
+- Never alter voting membership at the same time as binary upgrades unless explicitly planned.
+- Never let two nodes share the same identity/member ID.
+- Never skip fencing when an old node might still write.
+- Never downgrade binaries once on-disk formats or protocols exceed compatibility bounds.
 
-## 15. Quan sát trong suốt quá trình
+## 15. Observability Throughout the Process
 
-Dashboard và alert cần thể hiện ít nhất:
+Dashboards and alerts must display at least:
 
-| Chỉ báo | Cần theo dõi | Dấu hiệu phải dừng |
+| Indicator | What to Monitor | Stop Signal |
 | --- | --- | --- |
-| Voter availability | Số voter healthy so với quorum cần | Voter healthy chạm ngưỡng quorum hoặc thấp hơn |
-| Leader stability | Leader ID, term/epoch, election count | Leader thay đổi liên tục hoặc không có leader hợp lệ |
-| Replication | Lag, log index, commit index, replay rate | Lag tăng hoặc node không bắt kịp |
-| Write availability | Commit success, rejected write, transaction latency | Write fail hoặc commit timeout tăng mạnh |
-| Network | RTT, packet loss, partition, DNS | Node mất liên lạc hoặc heartbeat không ổn định |
-| Storage | Disk free, IOPS, fsync latency, queue depth | Disk gần đầy hoặc write latency tăng |
-| Host | CPU, memory, steal, kernel error | Host quá tải hoặc reboot loop |
-| Client | Connection reset, retry, p95/p99 | Retry storm hoặc client ghi sai endpoint |
-| Data integrity | Checksum, transaction consistency, invariant | Có mismatch hoặc record không hợp lệ |
+| Voter availability | Healthy voters vs. required quorum | Healthy voters hit or drop near quorum minimum |
+| Leader stability | Leader ID, term/epoch, election count | Frequent leader flips or no valid leader |
+| Replication | Lag, log index, commit index, replay rate | Rising lag or node failing to catch up |
+| Write availability | Commit success, rejected writes, transaction latency | Spike in write failures or commit timeouts |
+| Network | RTT, packet loss, partitions, DNS | Unreachable nodes or unstable heartbeats |
+| Storage | Free disk, IOPS, fsync latency, queue depth | Disk nearing full or rising write latency |
+| Host | CPU, memory, steal, kernel errors | Host overload or reboot loops |
+| Client | Connection resets, retries, p95/p99 | Retry storms or clients writing to wrong endpoint |
+| Data integrity | Checksums, transaction consistency, invariants | Mismatches or invalid records |
 
-Tách metric theo node, role, version và failure domain. Một dashboard tổng “cluster healthy” có thể che một follower đang lag hoặc một voter sắp mất khả năng bỏ phiếu.
+Segment metrics by node, role, version, and failure domain. An aggregate "cluster healthy" status can hide a lagging follower or a voter about to lose voting capability.
 
-### 15.1. Gate trước khi nâng cấp node tiếp theo
+### 15.1. Gate Before Upgrading the Next Node
 
-Chỉ tiếp tục khi tất cả điều kiện cần đều đạt:
+Advance only when all required conditions pass:
 
-- Quorum đủ và không có reconfiguration chưa hoàn tất.
-- Leader ổn định.
-- Node vừa nâng cấp đã rejoin đúng membership.
-- Replication/log catch-up hoàn tất theo ngưỡng.
-- Request/transaction và data invariant đạt.
-- Resource headroom đủ cho lần bảo trì tiếp theo.
-- Không có alert nghiêm trọng chưa giải quyết.
+- Quorum is intact with no pending reconfiguration.
+- Leadership is stable.
+- The recently upgraded node rejoined with proper membership.
+- Replication/log catch-up completed within thresholds.
+- Requests/transactions and data invariants pass.
+- Resource headroom suffices for the next maintenance step.
+- No unresolved critical alerts exist.
 
-Đặt thời gian ổn định tối thiểu phù hợp với workload. Một node vừa xuất hiện trong membership không có nghĩa đã an toàn để tiếp tục.
+Allow a minimum stabilization period suited to the workload. Simply seeing a node appear in membership does not mean it is safe to continue.
 
-## 16. Xử lý khi một bước nâng cấp thất bại
+## 16. Handling Step Failures During Upgrades
 
-### 16.1. Follower không rejoin
+### 16.1. Follower Fails to Rejoin
 
-- Dừng kế hoạch nâng cấp node tiếp theo.
-- Kiểm tra version, config, certificate, network, disk và member identity.
-- Xem log/replication position và snapshot state.
-- Xác minh quorum hiện tại còn đủ.
-- Dùng quy trình rollback/rejoin chính thức cho đúng sản phẩm.
-- Nếu cần rebuild replica, lấy dữ liệu từ leader/quorum hợp lệ và xác minh trước khi promote.
+- Halt upgrades for subsequent nodes.
+- Inspect version, config, certificates, network, disk, and member identity.
+- Check logs/replication position and snapshot state.
+- Confirm remaining quorum is intact.
+- Use the product's official rollback/rejoin procedure.
+- If rebuilding the replica is required, seed data from a valid leader/quorum and verify before promotion.
 
-Không force-add node với state cũ nếu có thể tạo member duplicate hoặc log conflict.
+Never force-add a node with stale state if doing so could create duplicate members or log conflicts.
 
-### 16.2. Leader transfer thất bại
+### 16.2. Leader Transfer Fails
 
-- Giữ nguyên leader hiện tại nếu nó vẫn khỏe.
-- Không dừng node leader để ép election.
-- Kiểm tra target lag, voting membership, version compatibility và network.
-- Chọn target khác chỉ khi đủ điều kiện và được giao thức hỗ trợ.
-- Nếu không thể transfer an toàn, dừng nâng cấp leader và xin cửa sổ bảo trì/upgrade path khác.
+- Leave the current leader in place if it remains healthy.
+- Do not stop the leader node just to force an election.
+- Inspect target lag, voting membership, version compatibility, and networking.
+- Pick an alternate target only if eligible and supported by the protocol.
+- If safe transfer fails, pause leader upgrade and request a different maintenance window/upgrade path.
 
-### 16.3. Quorum bị mất
+### 16.3. Quorum Is Lost
 
-- Dừng mọi thao tác nâng cấp và restart.
-- Không khởi động đồng loạt tất cả node bằng cấu hình mới.
-- Không force bootstrap một cluster mới hoặc xóa member metadata.
-- Bảo toàn data directory, log và snapshot.
-- Xác định partition, node có state mới nhất và fencing status.
-- Thực hiện quy trình disaster recovery/restore do sản phẩm hỗ trợ.
+- Stop all upgrade and restart actions immediately.
+- Do not boot all nodes simultaneously with new configurations.
+- Do not force-bootstrap a new cluster or delete member metadata.
+- Preserve data directories, logs, and snapshots.
+- Identify network partitions, the node with the latest state, and fencing status.
+- Execute the product-supported disaster recovery/restore procedure.
 
-Khôi phục quorum là thao tác stateful có rủi ro cao. Phải xác định nguồn dữ liệu có thẩm quyền và ngăn node cũ tiếp tục ghi trước khi khôi phục membership.
+Quorum recovery is a high-risk stateful operation. Identify the authoritative data source and block old nodes from writing before restoring membership.
 
-### 16.4. Phát hiện split-brain
+### 16.4. Split-Brain Detected
 
-- Cô lập hoặc fence node không còn quyền leader.
-- Chặn client và writer đi tới endpoint không hợp lệ.
-- Xác định term/epoch/lease và log commit của các phía.
-- Không tự merge hai lịch sử ghi nếu không có quy trình conflict resolution.
-- Đối soát dữ liệu và downstream side effect.
-- Chỉ đưa một leader hợp lệ trở lại phục vụ sau khi có quyết định recovery.
+- Isolate or fence the node lacking valid leadership authority.
+- Block clients and writers from reaching the invalid endpoint.
+- Inspect terms/epochs/leases and committed logs on all sides.
+- Never merge divergent write histories without a formal conflict-resolution procedure.
+- Reconcile data and downstream side effects.
+- Return only one authoritative leader to service after a recovery decision.
 
-## 17. Rollback phần mềm và giới hạn downgrade
+## 17. Software Rollback and Downgrade Limits
 
-Rollback một node về binary cũ có thể không an toàn nếu:
+Rolling a node back to an old binary may be unsafe if:
 
-- Node mới đã nâng cấp on-disk format.
-- Protocol feature mới đã được bật trong cluster.
-- Log/snapshot mới không đọc được bởi binary cũ.
-- Schema đã bỏ field hoặc đổi semantics.
-- Membership metadata đã thay đổi.
+- The new node upgraded the on-disk format.
+- New protocol features were enabled cluster-wide.
+- New logs/snapshots cannot be read by the old binary.
+- Schemas dropped fields or changed semantics.
+- Membership metadata changed.
 
-Trước khi nâng cấp, phải xác định downgrade support và thời điểm không thể quay lại. Nếu không thể downgrade, kế hoạch phục hồi cần dùng forward-fix, restore có kiểm soát hoặc rebuild node theo hướng dẫn.
+Before upgrading, verify downgrade support and the point of no return. When downgrading is unsupported, recovery must use a forward-fix, controlled restore, or node rebuild per official guidance.
 
-### 17.1. Rollback một node khác với rollback cả cụm
+### 17.1. Rolling Back One Node vs. Rolling Back the Entire Cluster
 
-Nếu một follower mới lỗi nhưng quorum còn khỏe, có thể rebuild hoặc đưa node đó về phiên bản hỗ trợ theo quy trình. Không tự động downgrade leader hoặc tất cả node cùng lúc. Nếu một protocol upgrade đã được commit ở cấp cluster, một node cũ có thể không được phép rejoin.
+If one newly upgraded follower fails while quorum remains healthy, that node can be rebuilt or reverted to a supported version per procedure. Never downgrade the leader or all nodes concurrently without guidance. Once a cluster-wide protocol upgrade commits, older nodes may be barred from rejoining.
 
-### 17.2. Không phục hồi data directory từ snapshot tùy tiện
+### 17.2. Never Restore Data Directories from Arbitrary Snapshots
 
-Snapshot VM/disk có thể chứa term, log position và membership metadata cũ. Khởi động snapshot cũ như một member đang hoạt động có thể gây xung đột hoặc split-brain. Dùng restore/rejoin flow chính thức; nếu phải restore toàn cụm, cô lập các node cũ và thực hiện theo quy trình disaster recovery.
+VM/disk snapshots can hold stale terms, log positions, and membership metadata. Booting an old snapshot as an active member can cause conflicts or split-brain. Use official restore/rejoin flows; if restoring the entire cluster, isolate old nodes and follow disaster recovery procedures.
 
-## 18. Kết hợp với Recreate, Rolling Update, Blue-Green và Canary
+## 18. Combining with Recreate, Rolling Update, Blue-Green, and Canary
 
-Với dịch vụ có quorum, deployment strategy ở lớp ứng dụng không tự giải quyết thứ tự nâng cấp thành viên stateful.
+For quorum-based services, application-layer deployment strategies do not automatically resolve stateful member upgrade order.
 
-| Chiến lược | Cách dùng với leader/quorum service | Rủi ro chính |
+| Strategy | Usage with Leader/Quorum Services | Primary Risk |
 | --- | --- | --- |
-| Recreate | Chỉ dùng khi chấp nhận dừng toàn cụm và có quy trình offline recovery/maintenance rõ | Mất quorum và downtime toàn dịch vụ |
-| Rolling Update | Nâng cấp một member tại một thời điểm, chờ catch-up trước member tiếp theo | Vượt giới hạn unavailable voter hoặc version skew không hợp lệ |
-| Blue-Green | Có thể dựng cluster độc lập, đồng bộ dữ liệu và chuyển client endpoint có kiểm soát | Không để hai cluster cùng ghi một logical dataset; cần fencing và replication/cutover plan |
-| Canary | Có thể canary lớp API/client hoặc non-voting replica; chỉ đưa voter version mới vào quorum khi skew được hỗ trợ | Mixed-version consensus/protocol hoặc canary tạo side effect ngoài dự kiến |
+| Recreate | Use only when full-cluster downtime is acceptable with clear offline recovery/maintenance steps | Quorum loss and full service outage |
+| Rolling Update | Upgrade one member at a time, waiting for catch-up before the next | Exceeding unavailable voter tolerance or invalid version skew |
+| Blue-Green | Provision an independent cluster, sync data, and switch client endpoints cleanly | Never let two clusters write to one logical dataset; requires fencing and replication/cutover plan |
+| Canary | Canary the API/client tier or a non-voting replica; admit new-version voters into quorum only when skew is supported | Mixed-version consensus/protocol issues or unintended canary side effects |
 
-### 18.1. Blue-Green không có nghĩa nhân đôi leader trong cùng cluster
+### 18.1. Blue-Green Does Not Mean Running Two Leaders in One Cluster
 
-Không tạo hai leader độc lập cùng ghi một database hoặc shared storage rồi gọi đó là Blue-Green. Nếu cần hai cluster song song, chúng phải có identity/membership riêng và cơ chế replication/cutover rõ. Tại thời điểm chuyển ghi, phải xác định một phía có quyền writer và fence phía còn lại.
+Never run two independent leaders writing to the same database or shared storage and call it Blue-Green. Parallel clusters must maintain separate identities/memberships and explicit replication/cutover mechanisms. At write cutover, designate one authoritative writer and fence the other side.
 
-### 18.2. Canary voter cần thận trọng
+### 18.2. Be Cautious with Canary Voters
 
-Canary một API stateless có thể giới hạn traffic theo cohort. Canary một voter trong consensus cluster lại thay đổi thành phần tham gia giao thức. Chỉ thực hiện nếu nhà cung cấp hỗ trợ version skew và quy trình nâng cấp từng voter; không dùng tỷ lệ traffic HTTP làm thước đo an toàn quorum.
+Canarying a stateless API can constrain traffic by cohort. Canarying a voter inside a consensus cluster alters protocol participants. Proceed only if the vendor supports version skew and per-voter upgrades; never use HTTP traffic ratios as a proxy for quorum safety.
 
-## 19. Bài thực hành: nâng cấp cụm ba voter trên VM
+## 19. Lab Exercise: Upgrading a Three-Voter Cluster on VMs
 
-### Bối cảnh
+### Context
 
-Một dịch vụ metadata chạy trên ba VM:
+A metadata service runs across three VMs:
 
-| VM | Vai trò | Phiên bản | Trạng thái |
+| VM | Role | Version | Status |
 | --- | --- | --- | --- |
 | vm-a | Leader, voter | 4.8 | Healthy |
 | vm-b | Follower, voter | 4.8 | Healthy |
 | vm-c | Follower, voter | 4.8 | Healthy |
 
-Quorum cần hai phiếu. Nhóm muốn nâng cấp lên 4.9. Tài liệu release xác nhận phiên bản 4.8 và 4.9 có thể cùng tồn tại trong một rolling upgrade; node 4.9 có thể đọc log 4.8; rollback binary chỉ được hỗ trợ trước khi bật protocol feature mới.
+Quorum requires two votes. The team plans to upgrade to 4.9. Release notes confirm 4.8 and 4.9 can coexist during a rolling upgrade; 4.9 nodes can read 4.8 logs; binary rollback is supported only before enabling the new protocol feature.
 
-### Nhiệm vụ
+### Tasks
 
-1. Tính số voter tối thiểu cần hoạt động và số voter có thể dừng cùng lúc.
-2. Chọn thứ tự nâng cấp ba VM.
-3. Xác định điều kiện trước khi nâng cấp vm-b và vm-c.
-4. Chọn target để chuyển leader khỏi vm-a.
-5. Xác định lúc nào được nâng cấp vm-a.
-6. Nêu các metric và business check cần quan sát.
-7. Xác định điều kiện khiến rollback binary không còn an toàn.
+1. Calculate the minimum active voters and how many voters may be stopped concurrently.
+2. Choose the upgrade order for the three VMs.
+3. Define preconditions before upgrading `vm-b` and `vm-c`.
+4. Select the target for transferring leadership off `vm-a`.
+5. Determine when `vm-a` may be upgraded.
+6. List metrics and business checks to observe.
+7. Identify the condition after which binary rollback becomes unsafe.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-Với ba voter, quorum là hai và chỉ một voter có thể unavailable tại một thời điểm. Bắt đầu bằng vm-b: dừng/nâng cấp, chờ rejoin và catch up. Tiếp tục vm-c sau khi vm-b healthy và quorum ổn định. Khi vm-b hoặc vm-c đã nâng cấp, đồng bộ đầy đủ và đủ điều kiện leader, thực hiện graceful transfer từ vm-a sang node đó. Xác minh leader mới và write path trước khi nâng cấp vm-a, lúc này vm-a đã là follower.
+With three voters, quorum is two and only one voter may be unavailable at a time. Start with `vm-b`: stop/upgrade, then wait for rejoin and catch-up. Proceed to `vm-c` once `vm-b` is healthy and quorum is stable. Once `vm-b` or `vm-c` is upgraded, fully synced, and eligible for leadership, perform a graceful leadership transfer from `vm-a` to that node. Verify the new leader and write path before upgrading `vm-a`, which is now a follower.
 
-Trong mỗi bước, theo dõi voter availability, leader/term, replication lag, commit progress, write success, disk latency, network và data invariant. Không nâng cấp node tiếp theo nếu node trước còn lag hoặc election chưa ổn định. Sau khi cả ba node lên 4.9, xác minh membership, client behavior và backup. Trước khi bật protocol feature mới, giữ nguyên rollback window nếu cần; sau khi feature hoặc on-disk format mới không tương thích được bật, không downgrade binary 4.8 trừ khi release guide xác nhận hỗ trợ.
+At each step, watch voter availability, leader/term, replication lag, commit progress, write success, disk latency, network, and data invariants. Do not advance to the next node while the previous node lags or elections are unsettled. Once all three nodes reach 4.9, verify membership, client behavior, and backups. Retain the rollback window before enabling the new protocol feature if needed; once incompatible features or on-disk formats are enabled, never downgrade to 4.8 unless the release guide explicitly supports it.
 
-## 20. Bài thực hành: leader transfer không thành công
+## 20. Lab Exercise: Failed Leader Transfer
 
-### Bối cảnh
+### Context
 
-Sau khi hai follower được nâng cấp, vm-a vẫn là leader cũ. vm-b đã bắt kịp nhưng vm-c còn lag. Lệnh graceful transfer tới vm-b trả lỗi timeout. Cluster vẫn có quorum và ghi được.
+After both followers are upgraded, `vm-a` remains the old leader. `vm-b` has caught up while `vm-c` still lags. The graceful transfer command to `vm-b` returns a timeout error. The cluster still holds quorum and accepts writes.
 
-### Nhiệm vụ
+### Tasks
 
-1. Có nên stop vm-a để ép vm-b thành leader không?
-2. Những điều kiện nào cần kiểm tra trên vm-b?
-3. Nên xử lý vm-c đang lag thế nào?
-4. Khi nào phải dừng maintenance?
+1. Should you stop `vm-a` to force `vm-b` to become leader?
+2. What conditions should be checked on `vm-b`?
+3. How should lagging `vm-c` be handled?
+4. When must maintenance stop?
 
-### Gợi ý lời giải
+### Suggested Solution
 
-Không stop vm-a chỉ để ép election. Giữ leader hiện tại vì cluster vẫn khỏe và có quorum. Kiểm tra vm-b có đủ commit/log position, đúng voter membership, version tương thích, network ổn định và được phép nhận leadership. Kiểm tra lý do transfer timeout trong log và trạng thái election/term. Xử lý replication lag của vm-c theo runbook, không đồng thời restart nó. Nếu không thể transfer sau khi đã xác minh, hoãn nâng cấp leader và dừng maintenance ở trạng thái ổn định.
+Do not stop `vm-a` merely to force an election. Keep the current leader because the cluster remains healthy with quorum. Verify whether `vm-b` has matching commit/log position, valid voter membership, compatible version, stable networking, and leadership eligibility. Inspect logs for transfer timeout causes and check election/term state. Resolve replication lag on `vm-c` per runbook without restarting it concurrently. If transfer still fails after verification, defer the leader upgrade and halt maintenance in a stable state.
 
-## 21. Checklist nâng cấp leader/quorum service
+## 21. Leader/Quorum Service Upgrade Checklist
 
-### Trước nâng cấp
+### Before Upgrade
 
-- [ ] Đã xác định leader, voter, learner, witness và non-voting replica.
-- [ ] Đã tính quorum theo voting configuration thực tế.
-- [ ] Đã kiểm tra fault domain, host/rack/zone và capacity.
-- [ ] Cluster healthy, leader ổn định, replication lag trong ngưỡng.
-- [ ] Đã xác nhận version-skew và upgrade path của sản phẩm.
-- [ ] Backup/snapshot/PITR và restore procedure đã được kiểm chứng.
-- [ ] Có node order, leader transfer target, timeout và stop condition.
-- [ ] Có fencing/recovery plan và owner trực.
+- [ ] Identified leaders, voters, learners, witnesses, and non-voting replicas.
+- [ ] Calculated quorum from actual voting configuration.
+- [ ] Checked failure domains, hosts/racks/zones, and capacity.
+- [ ] Cluster healthy, leader stable, replication lag within bounds.
+- [ ] Confirmed product version-skew and upgrade path.
+- [ ] Verified backups/snapshots/PITR and restore procedures.
+- [ ] Defined node order, leader transfer target, timeouts, and stop conditions.
+- [ ] Prepared fencing/recovery plan and on-call owner.
 
-### Với mỗi node
+### For Each Node
 
-- [ ] Node được chọn đúng vai trò và không phải leader cần giữ.
-- [ ] Quorum vẫn đủ nếu node unavailable.
-- [ ] Traffic/consumer được drain hoặc pause phù hợp.
-- [ ] Dừng/nâng cấp theo tài liệu sản phẩm.
-- [ ] Node rejoin đúng member identity.
-- [ ] Replication/log catch-up hoàn tất.
-- [ ] Health, resource và data invariant ổn định.
-- [ ] Chỉ sau đó mới bắt đầu node tiếp theo.
+- [ ] Selected node matches planned role and is not an active leader needing preservation.
+- [ ] Quorum remains satisfied while this node is unavailable.
+- [ ] Traffic/consumers drained or paused appropriately.
+- [ ] Stopped/upgraded per product documentation.
+- [ ] Node rejoined with the proper member identity.
+- [ ] Replication/log catch-up completed.
+- [ ] Health, resources, and data invariants stabilized.
+- [ ] Only then proceed to the next node.
 
-### Leader transfer
+### Leader Transfer
 
-- [ ] Target là voter hợp lệ và đã bắt kịp dữ liệu.
-- [ ] Dùng graceful transfer/election procedure được hỗ trợ.
-- [ ] Leader/term/epoch mới được xác minh.
-- [ ] Node cũ đã mất quyền ghi và được fence nếu cần.
-- [ ] Client endpoint và write transaction hoạt động.
+- [ ] Target is an eligible voter fully caught up on data.
+- [ ] Used supported graceful transfer/election procedure.
+- [ ] New leader/term/epoch verified.
+- [ ] Old node lost write authority and fenced if needed.
+- [ ] Client endpoints and write transactions verified.
 
-### Hoàn tất và recovery
+### Completion and Recovery
 
-- [ ] Tất cả node có version mong muốn.
-- [ ] Quorum, replication và leader stability đạt.
-- [ ] Business transaction, backup và restore path được xác minh.
-- [ ] Không còn node cũ hoặc job bảo trì chạy ngoài kế hoạch.
-- [ ] Downgrade/rollback boundary được ghi nhận.
-- [ ] Release record, audit và maintenance report được lưu.
+- [ ] All nodes run the target version.
+- [ ] Quorum, replication, and leader stability verified.
+- [ ] Business transactions, backups, and restore paths verified.
+- [ ] No old nodes or maintenance jobs running unexpectedly.
+- [ ] Downgrade/rollback boundaries documented.
+- [ ] Release record, audit logs, and maintenance report archived.
 
-## Ghi nhớ
+## Key Takeaways
 
-Với dịch vụ có leader hoặc quorum, thứ tự nâng cấp là một phần của cơ chế bảo vệ dữ liệu. Xác định đúng voter và quorum, nâng cấp từng member theo version-skew policy, chờ node rejoin/catch-up rồi mới tiếp tục. Nếu sản phẩm hỗ trợ follower-first, hãy nâng cấp follower trước, chuyển leadership có kiểm soát sang một follower đã đồng bộ rồi mới nâng cấp node từng là leader.
+For services with leaders or quorums, upgrade order is part of the data-protection mechanism. Identify exact voters and quorum, upgrade one member at a time per version-skew policy, wait for rejoin/catch-up before advancing. Where the product supports follower-first upgrades, upgrade followers first, perform a controlled leadership transfer to a synced follower, and only then upgrade the former leader.
 
-Không restart nhiều voter cùng lúc, không force election hoặc bootstrap cluster tùy tiện và không để node cũ tiếp tục ghi sau khi mất quyền leader. Theo dõi quorum, term, replication lag, write success, storage và data integrity ở từng bước. Blue-Green/Canary ở lớp ứng dụng không thay thế quy tắc membership của consensus cluster. Chỉ kết thúc maintenance khi toàn cụm healthy, dữ liệu được đối chiếu và giới hạn rollback/downgrade đã rõ.
+Never restart multiple voters simultaneously, never force elections or arbitrarily bootstrap clusters, and never allow an old node to keep writing after losing leadership. Monitor quorum, terms, replication lag, write success, storage, and data integrity at every step. Application-layer Blue-Green/Canary never replaces consensus cluster membership rules. Close maintenance only once the whole cluster is healthy, data is reconciled, and rollback/downgrade boundaries are clear.

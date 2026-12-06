@@ -1,98 +1,98 @@
-# Phân biệt MyBatis lõi, MyBatis-Spring và Spring Boot Starter
+# Distinguishing Core MyBatis, MyBatis-Spring, and Spring Boot Starter
 
-Trong ứng dụng Java, MyBatis giúp lập trình viên chủ động viết SQL, truyền tham số vào câu lệnh và ánh xạ kết quả truy vấn về đối tượng. Khi thêm Spring hoặc Spring Boot, công việc này vẫn do MyBatis thực hiện. Những thư viện tích hợp bổ sung cách khởi tạo thành phần, cung cấp Mapper cho ứng dụng và phối hợp phiên làm việc với giao dịch.
+In a Java application, MyBatis helps developers actively write SQL, pass parameters into statements, and map query results back to objects. When adding Spring or Spring Boot, that work is still performed by MyBatis. Integration libraries add ways to initialize components, expose Mappers to the application, and coordinate sessions with transactions.
 
-Vì vậy, cần phân biệt ba thành phần theo trách nhiệm:
+Therefore, the three components should be distinguished by responsibility:
 
-- **MyBatis lõi** thực thi cơ chế ánh xạ SQL và làm việc với JDBC.
-- **MyBatis-Spring** kết nối MyBatis với container và cơ chế giao dịch của Spring.
-- **MyBatis Spring Boot Starter** cung cấp tập phụ thuộc và tự cấu hình để dùng MyBatis trong ứng dụng Spring Boot với ít cấu hình thủ công hơn.
+- **Core MyBatis** executes the SQL mapping mechanism and interacts with JDBC.
+- **MyBatis-Spring** connects MyBatis with Spring's container and transaction mechanism.
+- **MyBatis Spring Boot Starter** provides the integration dependency bundle and auto-configuration for using MyBatis in a Spring Boot application with less manual setup.
 
-Bài học thuộc phần định hướng sử dụng MyBatis. Mục tiêu là nhận diện thành phần cần dùng, hiểu ai quản lý `SqlSession` và chọn đúng nơi cấu hình trước khi đi sâu vào Mapper, SQL động, `resultMap`, TypeHandler, cache hay batch.
+This lesson belongs to the orientation section of using MyBatis. The goal is to identify which components are needed, understand who manages `SqlSession`, and choose the right place for configuration before diving into Mappers, dynamic SQL, `resultMap`, TypeHandlers, caching, or batching.
 
-## 1. Quan hệ giữa ba thành phần
+## 1. Relationship Between the Three Components
 
-Có thể hình dung quan hệ phụ thuộc thường gặp như sau:
+The typical dependency relationship can be visualized as follows:
 
 ```text
-Ứng dụng Spring Boot dùng MyBatis
+Spring Boot application using MyBatis
     |
     +-- MyBatis Spring Boot Starter
             |
-            +-- Tự cấu hình MyBatis theo bean và thuộc tính của ứng dụng
+            +-- Auto-configures MyBatis from application beans and properties
             |
             +-- MyBatis-Spring
                     |
-                    +-- Tích hợp Mapper, SqlSession và giao dịch với Spring
+                    +-- Integrates Mappers, SqlSession, and transactions with Spring
                     |
-                    +-- MyBatis lõi
+                    +-- Core MyBatis
                             |
-                            +-- SQL, tham số, resultMap, TypeHandler, Executor
+                            +-- SQL, parameters, resultMap, TypeHandler, Executor
                                     |
-                                    +-- JDBC -> Cơ sở dữ liệu
+                                    +-- JDBC -> Database
 ```
 
-Sơ đồ mô tả các lớp trách nhiệm, không phải yêu cầu mọi chương trình Java phải dùng đủ ba thành phần. Ứng dụng Java thuần có thể sử dụng MyBatis lõi trực tiếp. Ứng dụng Spring không dùng Boot có thể sử dụng MyBatis-Spring cùng MyBatis lõi.
+The diagram describes layers of responsibility, not a requirement that every Java program must use all three components. A plain Java application can use core MyBatis directly. A Spring application without Boot can use MyBatis-Spring alongside core MyBatis.
 
-| Tiêu chí | MyBatis lõi | MyBatis-Spring | MyBatis Spring Boot Starter |
+| Criterion | Core MyBatis | MyBatis-Spring | MyBatis Spring Boot Starter |
 | --- | --- | --- | --- |
-| Tọa độ phụ thuộc chính | `org.mybatis:mybatis` | `org.mybatis:mybatis-spring` | `org.mybatis.spring.boot:mybatis-spring-boot-starter` |
-| Trách nhiệm chính | Nạp câu lệnh, bind tham số, ánh xạ kết quả, thực thi qua JDBC | Tạo và cung cấp thành phần MyBatis dưới dạng bean; tham gia giao dịch Spring | Bổ sung phụ thuộc tích hợp và tự cấu hình theo điều kiện trong ứng dụng Boot |
-| Thành phần tiêu biểu | `SqlSessionFactoryBuilder`, `SqlSessionFactory`, `SqlSession`, `Configuration` | `SqlSessionFactoryBean`, `SqlSessionTemplate`, `MapperFactoryBean`, `@MapperScan` | Cấu hình tự động và các thuộc tính `mybatis.*` |
-| Nơi định nghĩa SQL | XML Mapper, annotation hoặc SQL provider | Tiếp tục dùng SQL của MyBatis lõi | Tiếp tục dùng SQL của MyBatis lõi |
-| Quản lý phiên phổ biến | Ứng dụng mở, commit/rollback và đóng phiên | Cơ chế tích hợp phối hợp phiên với Spring | Cơ chế MyBatis-Spring do Boot cấu hình |
-| Phụ thuộc Spring | Không bắt buộc | Có | Có, trong môi trường Spring Boot |
+| Main dependency coordinates | `org.mybatis:mybatis` | `org.mybatis:mybatis-spring` | `org.mybatis.spring.boot:mybatis-spring-boot-starter` |
+| Primary responsibility | Load statements, bind parameters, map results, execute over JDBC | Create and expose MyBatis components as beans; participate in Spring transactions | Add integration dependencies and conditionally auto-configure in a Boot application |
+| Representative components | `SqlSessionFactoryBuilder`, `SqlSessionFactory`, `SqlSession`, `Configuration` | `SqlSessionFactoryBean`, `SqlSessionTemplate`, `MapperFactoryBean`, `@MapperScan` | Auto-configuration and `mybatis.*` properties |
+| Where SQL is defined | XML Mappers, annotations, or SQL providers | Continues using core MyBatis SQL | Continues using core MyBatis SQL |
+| Common session management | Application opens, commits/rolls back, and closes sessions | Integration mechanism coordinates sessions with Spring | MyBatis-Spring mechanism configured by Boot |
+| Spring dependency | Not required | Yes | Yes, in a Spring Boot environment |
 
-Starter không cung cấp một ngôn ngữ SQL riêng. Cũng không có yêu cầu phải viết lại `resultMap` hoặc TypeHandler chỉ vì chuyển từ cấu hình MyBatis-Spring thủ công sang Starter.
+The Starter does not introduce a separate SQL language. Nor is there any requirement to rewrite `resultMap` or TypeHandlers just because you switched from manual MyBatis-Spring configuration to the Starter.
 
-### 1.1. Tên tương tự nhưng khác vai trò
+### 1.1. Similar Names, Different Roles
 
-`SqlSessionFactory` là interface của MyBatis lõi. `SqlSessionFactoryBean` là thành phần tích hợp Spring dùng để tạo ra một `SqlSessionFactory`. Hậu tố `Bean` ở đây gắn với cơ chế `FactoryBean` của Spring.
+`SqlSessionFactory` is an interface from core MyBatis. `SqlSessionFactoryBean` is a Spring integration component used to produce a `SqlSessionFactory`. The `Bean` suffix here relates to Spring's `FactoryBean` mechanism.
 
-Tương tự, `SqlSessionTemplate` thuộc MyBatis-Spring và triển khai interface `SqlSession`. Nó điều phối việc lấy, sử dụng và giải phóng phiên theo ngữ cảnh Spring, thay vì đại diện cho một phiên cơ sở dữ liệu cố định tồn tại suốt vòng đời ứng dụng.
+Similarly, `SqlSessionTemplate` belongs to MyBatis-Spring and implements the `SqlSession` interface. It coordinates obtaining, using, and releasing sessions according to the Spring context, rather than representing a single fixed database session lasting the entire application lifetime.
 
-Việc một interface Mapper được inject vào service cũng không có nghĩa Mapper đó là một lớp triển khai do lập trình viên viết. MyBatis tạo proxy cho Mapper; lớp tích hợp giúp đăng ký và cung cấp proxy đó qua Spring.
+Injecting a Mapper interface into a service does not mean the Mapper is a developer-written implementation class either. MyBatis generates a proxy for the Mapper; the integration layer registers and provides that proxy through Spring.
 
-## 2. MyBatis lõi chịu trách nhiệm gì?
+## 2. What Is Core MyBatis Responsible For?
 
-MyBatis lõi xử lý các công việc sát với truy cập dữ liệu:
+Core MyBatis handles tasks close to data access:
 
-1. Đọc cấu hình và đăng ký Mapper.
-2. Tìm mapped statement tương ứng với lời gọi Mapper.
-3. Tạo SQL, bao gồm xử lý các thành phần SQL động nếu được khai báo.
-4. Bind tham số vào JDBC statement thông qua các TypeHandler thích hợp.
-5. Thực thi câu lệnh và ánh xạ kết quả sang Java theo `resultType` hoặc `resultMap`.
-6. Cung cấp cơ chế cache và kiểu thực thi, chẳng hạn thực thi thông thường hoặc batch.
+1. Reading configuration and registering Mappers.
+2. Looking up the mapped statement corresponding to a Mapper call.
+3. Producing SQL, including processing dynamic SQL elements if declared.
+4. Binding parameters into JDBC statements via appropriate TypeHandlers.
+5. Executing statements and mapping results to Java according to `resultType` or `resultMap`.
+6. Providing caching mechanisms and execution styles, such as regular or batch execution.
 
-Ví dụ, ánh xạ cột `product_name` vào thuộc tính `name` là trách nhiệm của cấu hình MyBatis. Việc lấy `DataSource` từ Spring là vấn đề tích hợp. Việc đọc khóa `mybatis.mapper-locations` trong `application.yml` là công việc của tích hợp Boot.
+For example, mapping the `product_name` column to the `name` property is the responsibility of MyBatis configuration. Obtaining a `DataSource` from Spring is an integration concern. Reading the `mybatis.mapper-locations` key in `application.yml` is the job of Boot integration.
 
-Trong cách dùng Java thuần, vòng đời phổ biến là:
+In plain Java usage, the common lifecycle is:
 
 ```text
-Đọc cấu hình
-    -> xây dựng SqlSessionFactory
-    -> mở SqlSession cho một đơn vị công việc
-    -> lấy Mapper và thực thi SQL
-    -> commit hoặc rollback khi cần
-    -> đóng SqlSession
+Read configuration
+    -> build SqlSessionFactory
+    -> open SqlSession for a unit of work
+    -> obtain Mapper and execute SQL
+    -> commit or roll back as needed
+    -> close SqlSession
 ```
 
-`SqlSessionFactory` thường được tạo một lần cho một cấu hình nguồn dữ liệu rồi tái sử dụng. `SqlSession` thông thường, chẳng hạn `DefaultSqlSession`, không được chia sẻ đồng thời giữa nhiều luồng. Một Mapper lấy trực tiếp từ phiên đó cũng gắn với vòng đời của phiên.
+`SqlSessionFactory` is typically created once per data source configuration and reused. A regular `SqlSession`, such as `DefaultSqlSession`, must not be shared concurrently across multiple threads. A Mapper obtained directly from that session is also tied to the session's lifecycle.
 
-## 3. Bộ ví dụ dùng chung
+## 3. Shared Example Set
 
-Để thấy rõ khác biệt cấu hình, ba phương án bên dưới dùng cùng mô hình và SQL. Các đoạn mã là ví dụ minh họa để đặt trong dự án phù hợp; chỉ chọn một phương án cấu hình ứng dụng.
+To show configuration differences clearly, the three options below use the same model and SQL. The code snippets are illustrative examples meant to be placed in an appropriate project; choose only one application configuration option.
 
-Giả định:
+Assumptions:
 
-- Ứng dụng có JDBC driver PostgreSQL trên classpath và cơ sở dữ liệu có thể kết nối.
-- Các phiên bản Java, MyBatis, Spring và Spring Boot, nếu sử dụng, được chọn tương thích với nhau trong cấu hình build.
-- Các giá trị kết nối được cung cấp qua biến môi trường `DEMO_JDBC_URL`, `DEMO_JDBC_USER`, `DEMO_JDBC_PASSWORD`.
-- Schema và dữ liệu ví dụ đã được tạo trước khi chạy thao tác truy cập dữ liệu.
+- The application has the PostgreSQL JDBC driver on the classpath and a reachable database.
+- Versions of Java, MyBatis, Spring, and Spring Boot (if used) are chosen to be compatible with one another in the build configuration.
+- Connection values are provided via environment variables `DEMO_JDBC_URL`, `DEMO_JDBC_USER`, and `DEMO_JDBC_PASSWORD`.
+- The schema and sample data have already been created before running data access operations.
 
-Starter không thay thế JDBC driver. Các tọa độ thư viện trong bài cũng không ấn định phiên bản: cần dùng bộ phiên bản phù hợp với dự án và cơ chế quản lý phụ thuộc của dự án đó.
+The Starter does not replace the JDBC driver. The library coordinates in this lesson do not prescribe versions either: use a version set compatible with the project and its dependency management.
 
-### 3.1. Bảng dữ liệu
+### 3.1. Data Table
 
 ```sql
 CREATE TABLE product (
@@ -106,7 +106,7 @@ VALUES (1, 'Keyboard', 750000.00),
        (2, 'Mouse', 250000.00);
 ```
 
-### 3.2. Đối tượng Java
+### 3.2. Java Object
 
 ```java
 package com.example.catalog.model;
@@ -144,7 +144,7 @@ public class Product {
 }
 ```
 
-### 3.3. Interface Mapper
+### 3.3. Mapper Interface
 
 ```java
 package com.example.catalog.mapper;
@@ -163,11 +163,11 @@ public interface ProductMapper {
 }
 ```
 
-`@Param` thuộc MyBatis lõi, dùng để đặt tên tham số cho SQL. Ví dụ đặt tên rõ ràng để không phụ thuộc cách biên dịch hoặc suy luận tên tham số Java.
+`@Param` belongs to core MyBatis and names parameters for SQL. The example names them explicitly so it does not rely on compilation flags or Java parameter name inference.
 
 ### 3.4. XML Mapper
 
-Đặt tài nguyên tại `src/main/resources/mappers/ProductMapper.xml`:
+Place the resource at `src/main/resources/mappers/ProductMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -195,17 +195,17 @@ public interface ProductMapper {
 </mapper>
 ```
 
-`namespace` phải khớp tên đầy đủ của interface; `id` của câu lệnh phải khớp tên phương thức. Với `updatePrice`, MyBatis trả về số dòng bị tác động để phía nghiệp vụ kiểm tra kết quả cập nhật.
+`namespace` must match the fully qualified name of the interface; statement `id` must match the method name. For `updatePrice`, MyBatis returns the number of affected rows so business logic can verify the update outcome.
 
-Các biểu thức `#{id}` và `#{price}` được bind thành tham số JDBC. Chúng không phải cú pháp của Spring. `resultMap` cũng tiếp tục có hiệu lực trong cả ba cách cấu hình.
+The `#{id}` and `#{price}` expressions are bound as JDBC parameters. They are not Spring syntax. `resultMap` also remains valid across all three configuration approaches.
 
-## 4. Phương án A: dùng MyBatis lõi trong Java thuần
+## 4. Option A: Using Core MyBatis in Plain Java
 
-Ứng dụng cần MyBatis lõi và JDBC driver. Không cần Spring chỉ để sử dụng Mapper hoặc XML Mapper.
+The application needs core MyBatis and the JDBC driver. Spring is not required just to use Mappers or XML Mappers.
 
-### 4.1. Cấu hình MyBatis
+### 4.1. MyBatis Configuration
 
-Đặt `mybatis-config.xml` trong thư mục tài nguyên:
+Place `mybatis-config.xml` in the resources directory:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -231,9 +231,9 @@ Các biểu thức `#{id}` và `#{price}` được bind thành tham số JDBC. C
 </configuration>
 ```
 
-`JDBC` và `POOLED` trong ví dụ là các thành phần cấu hình của MyBatis lõi. Các placeholder `${jdbc.*}` ở file cấu hình được nhận từ `Properties` khi tạo factory. Đây là cơ chế thay thế thuộc tính cấu hình; không nên nhầm nó với cách nội suy `${...}` trong câu SQL.
+`JDBC` and `POOLED` in the example are core MyBatis configuration components. The `${jdbc.*}` placeholders in the configuration file come from `Properties` when building the factory. This is configuration property substitution; do not confuse it with `${...}` interpolation inside SQL statements.
 
-### 4.2. Mở phiên và điều khiển giao dịch
+### 4.2. Opening a Session and Controlling Transactions
 
 ```java
 package com.example.catalog;
@@ -267,7 +267,7 @@ public class CoreDemo {
                 int first = mapper.updatePrice(1L, new BigDecimal("700000.00"));
                 int second = mapper.updatePrice(2L, new BigDecimal("230000.00"));
                 if (first != 1 || second != 1) {
-                    throw new IllegalStateException("Không tìm thấy đủ hai sản phẩm");
+                    throw new IllegalStateException("Both products were not found");
                 }
                 session.commit();
             } catch (RuntimeException ex) {
@@ -278,33 +278,33 @@ public class CoreDemo {
     }
 
     private static String requiredEnv(String name) {
-        return Objects.requireNonNull(System.getenv(name), "Thiếu biến " + name);
+        return Objects.requireNonNull(System.getenv(name), "Missing variable " + name);
     }
 }
 ```
 
-`openSession(false)` chỉ rõ phiên không dùng auto-commit. Hai lần cập nhật nằm trong đơn vị công việc do ứng dụng quản lý: thành công thì commit; lỗi thì rollback; `try-with-resources` đóng phiên.
+`openSession(false)` explicitly disables auto-commit on the session. Both updates are inside an application-managed unit of work: commit on success; roll back on error; `try`-with-resources closes the session.
 
-Việc đăng ký tài nguyên Mapper trong cấu hình cho phép MyBatis nạp câu lệnh và liên kết với interface có `namespace` tương ứng. Trong một ứng dụng chạy lâu dài, factory cần được giữ lại để dùng chung, thay vì xây dựng lại cho mỗi yêu cầu.
+Registering the Mapper resource in the configuration lets MyBatis load the statements and link them to the interface with the matching `namespace`. In a long-running application, the factory should be retained for shared reuse instead of rebuilt per request.
 
-Cách này phù hợp với chương trình Java thuần hoặc công cụ xử lý dữ liệu nhỏ khi ứng dụng chủ động quản lý tài nguyên và giao dịch. Khi chương trình mở rộng, trách nhiệm quản lý đó vẫn phải được thực hiện đầy đủ.
+This approach suits plain Java programs or small data-processing tools where the application actively manages resources and transactions. As the program scales, that management responsibility must still be fulfilled completely.
 
-## 5. Phương án B: dùng MyBatis-Spring trong ứng dụng Spring
+## 5. Option B: Using MyBatis-Spring in a Spring Application
 
-Khi ứng dụng đã dùng Spring, ta thường muốn inject `ProductMapper` vào service và dùng `@Transactional` cho ranh giới nghiệp vụ. MyBatis-Spring cung cấp cầu nối này.
+When an application already uses Spring, we typically want to inject `ProductMapper` into services and use `@Transactional` for business boundaries. MyBatis-Spring provides this bridge.
 
-Ngoài MyBatis lõi và JDBC driver, phương án sau cần MyBatis-Spring cùng các thành phần Spring cho container, JDBC và giao dịch, chẳng hạn `spring-context` và `spring-jdbc` với các phụ thuộc liên quan. Không cần Spring Boot để sử dụng chúng.
+Besides core MyBatis and the JDBC driver, the following approach needs MyBatis-Spring along with Spring components for the container, JDBC, and transactions, such as `spring-context` and `spring-jdbc` with their associated dependencies. Spring Boot is not required to use them.
 
-### 5.1. Những thành phần được bổ sung
+### 5.1. Added Components
 
-- `SqlSessionFactoryBean` tạo factory từ `DataSource`, Mapper XML và các cấu hình liên quan.
-- `SqlSessionTemplate` điều phối lời gọi MyBatis với phiên được quản lý theo ngữ cảnh Spring; nó có thể được dùng chung giữa các luồng theo thiết kế tích hợp.
-- `@MapperScan` đăng ký các interface Mapper thành bean để inject.
-- Transaction manager của Spring điều khiển giao dịch; MyBatis-Spring tham gia giao dịch đó thay vì tự tạo một ranh giới độc lập cho mỗi thao tác.
+- `SqlSessionFactoryBean` creates the factory from `DataSource`, Mapper XMLs, and related settings.
+- `SqlSessionTemplate` coordinates MyBatis calls with sessions managed in the Spring context; it can be shared across threads by integration design.
+- `@MapperScan` registers Mapper interfaces as beans for injection.
+- Spring's transaction manager controls the transaction; MyBatis-Spring participates in that transaction rather than creating an independent boundary for every operation.
 
-MyBatis-Spring còn hỗ trợ chuyển các ngoại lệ truy cập dữ liệu thích hợp sang hệ thống `DataAccessException` của Spring qua cơ chế dịch ngoại lệ. Điều đó không làm mất nhu cầu phân tích nguyên nhân JDBC hoặc SQL gốc khi xử lý lỗi.
+MyBatis-Spring also supports translating appropriate data access exceptions into Spring's `DataAccessException` hierarchy via exception translation. That does not remove the need to analyze the underlying JDBC or SQL root cause when handling errors.
 
-### 5.2. Cấu hình Spring bằng Java
+### 5.2. Spring Configuration in Java
 
 ```java
 package com.example.catalog.springplain;
@@ -366,11 +366,11 @@ public class PersistenceConfig {
 }
 ```
 
-`DriverManagerDataSource` được dùng để ví dụ ngắn và dễ theo dõi; nó không phải connection pool. Ứng dụng cần pooling có thể cung cấp một `DataSource` có pool phù hợp mà không phải đổi interface Mapper hoặc SQL.
+`DriverManagerDataSource` is used to keep the example short and easy to follow; it is not a connection pool. Applications needing pooling can supply an appropriate pooled `DataSource` without changing the Mapper interface or SQL.
 
-Factory và transaction manager ở đây dùng **cùng một `DataSource`**. Đây là điều kiện quan trọng để chúng phối hợp trong cùng giao dịch. `SqlSessionFactoryBean` mặc định sử dụng cơ chế giao dịch tích hợp Spring của MyBatis-Spring; không chuyển nguyên cấu hình `<environments>` dùng `JDBC` ở phương án Java thuần vào ví dụ này.
+The factory and transaction manager here use **the same `DataSource`**. This is a critical condition for them to coordinate within the same transaction. `SqlSessionFactoryBean` defaults to MyBatis-Spring's Spring-integrated transaction mechanism; do not copy the `<environments>` configuration using `JDBC` from the plain Java approach into this example.
 
-### 5.3. Service với ranh giới giao dịch
+### 5.3. Service with Transaction Boundaries
 
 ```java
 package com.example.catalog.service;
@@ -399,13 +399,13 @@ public class PriceService {
 
     private void updateRequired(long id, BigDecimal price) {
         if (mapper.updatePrice(id, price) != 1) {
-            throw new IllegalStateException("Không tìm thấy sản phẩm " + id);
+            throw new IllegalStateException("Product not found: " + id);
         }
     }
 }
 ```
 
-Ví dụ gọi service từ container Spring:
+Example invoking the service from the Spring container:
 
 ```java
 try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext(
@@ -418,55 +418,55 @@ try (var context = new org.springframework.context.annotation.AnnotationConfigAp
 }
 ```
 
-Đoạn gọi dùng cú pháp `var`, nên cần Java hỗ trợ cú pháp này. Service được lấy từ Spring để lời gọi đi qua proxy giao dịch. Nếu lần cập nhật thứ hai phát sinh `IllegalStateException`, giao dịch rollback cả thay đổi thứ nhất.
+The calling snippet uses `var`, so a Java version supporting this syntax is required. The service is retrieved from Spring so the call passes through the transaction proxy. If the second update throws `IllegalStateException`, the transaction rolls back the first change as well.
 
-Mặc định của `@Transactional` là rollback khi có `RuntimeException` hoặc `Error` thoát khỏi phương thức qua interceptor giao dịch. Checked exception cần được xem xét với quy tắc rollback tương ứng, chẳng hạn `rollbackFor`, nếu nghiệp vụ yêu cầu. Việc bắt rồi bỏ qua ngoại lệ có thể làm thay đổi kết quả mong đợi.
+By default, `@Transactional` rolls back when a `RuntimeException` or `Error` exits the method through the transaction interceptor. Checked exceptions must be handled with appropriate rollback rules, such as `rollbackFor`, if business logic requires it. Catching and swallowing an exception can alter the expected outcome.
 
-Trong mô hình proxy thông thường, lời gọi một phương thức `@Transactional` từ phương thức khác trong cùng đối tượng không tự đi qua proxy. Chỉ thêm annotation vào mã nguồn chưa đủ để bảo đảm ranh giới giao dịch đã được áp dụng.
+In the standard proxy model, calling a `@Transactional` method from another method within the same object does not go through the proxy automatically. Simply adding the annotation in source code is not enough to guarantee the transaction boundary is applied.
 
-### 5.4. Điều gì xảy ra khi gọi Mapper?
+### 5.4. What Happens When Calling the Mapper?
 
 ```text
-Bên gọi
-    -> proxy giao dịch của Spring
+Caller
+    -> Spring transaction proxy
     -> PriceService
-    -> Mapper được inject
+    -> Injected Mapper
     -> SqlSessionTemplate
-    -> SqlSession gắn với giao dịch hiện tại
-    -> Executor của MyBatis
-    -> JDBC Connection của DataSource
+    -> SqlSession bound to current transaction
+    -> MyBatis Executor
+    -> JDBC Connection from DataSource
 ```
 
-Trong giao dịch Spring với cấu hình phù hợp, MyBatis-Spring phối hợp việc dùng phiên và connection với giao dịch hiện hành. Khi giao dịch kết thúc, cơ chế quản lý tài nguyên thực hiện commit/rollback và giải phóng tài nguyên tương ứng.
+Inside a properly configured Spring transaction, MyBatis-Spring coordinates session and connection usage with the active transaction. When the transaction ends, the resource management mechanism performs commit/rollback and releases the corresponding resources.
 
-Vì thế, service không gọi `commit()`, `rollback()` hoặc `close()` trên `SqlSessionTemplate`. Cũng không mở thêm một `SqlSession` thủ công chỉ để thực thi SQL trong phương thức nghiệp vụ đã được Spring quản lý.
+Therefore, the service does not call `commit()`, `rollback()`, or `close()` on `SqlSessionTemplate`. Nor does it manually open another `SqlSession` just to execute SQL inside a business method already managed by Spring.
 
-Nếu gọi Mapper qua cơ chế này bên ngoài giao dịch Spring, mỗi lời gọi được quản lý và hoàn tất riêng; không được giả định hai lần gọi liên tiếp sẽ tự tạo thành một giao dịch nghiệp vụ chung. Với cấu hình chuẩn của `SqlSessionTemplate`, lời gọi ngoài giao dịch được commit sau khi thực thi thành công.
+If a Mapper is invoked through this mechanism outside a Spring transaction, each call is managed and completed individually; do not assume two consecutive calls automatically form a shared business transaction. Under standard `SqlSessionTemplate` configuration, calls outside a transaction are committed after successful execution.
 
-## 6. Phương án C: dùng MyBatis Spring Boot Starter
+## 6. Option C: Using MyBatis Spring Boot Starter
 
-Starter phù hợp khi ứng dụng sử dụng Spring Boot và muốn khai thác cơ chế tự cấu hình của Boot. Thay vì tự viết toàn bộ `PersistenceConfig` ở phần trước, ứng dụng khai báo Starter, cung cấp nguồn dữ liệu và chỉ rõ phạm vi Mapper cần dùng.
+The Starter fits when the application uses Spring Boot and wants to leverage Boot's auto-configuration. Instead of manually writing the entire `PersistenceConfig` from the previous section, the application declares the Starter, supplies the data source, and specifies the Mapper scope to use.
 
-Với cấu hình Boot phù hợp, Starter có thể:
+With suitable Boot configuration, the Starter can:
 
-- Sử dụng `DataSource` có trong Spring context.
-- Tạo `SqlSessionFactory` nếu ứng dụng chưa tự cung cấp factory tương ứng và thỏa điều kiện cấu hình.
-- Tạo `SqlSessionTemplate` khi phù hợp với các bean hiện có.
-- Áp dụng các thuộc tính `mybatis.*` và hỗ trợ đăng ký Mapper.
+- Use the `DataSource` present in the Spring context.
+- Create `SqlSessionFactory` if the application has not supplied its own factory and configuration conditions are met.
+- Create `SqlSessionTemplate` when appropriate alongside existing beans.
+- Apply `mybatis.*` properties and support Mapper registration.
 
-Boot và các thành phần JDBC/giao dịch liên quan cung cấp phần tự cấu hình nguồn dữ liệu và transaction manager khi đủ điều kiện. Không nên quy mọi chức năng của Spring Boot cho riêng Starter MyBatis.
+Boot and the associated JDBC/transaction components provide data source and transaction manager auto-configuration when conditions are met. You should not attribute every Spring Boot feature solely to the MyBatis Starter.
 
-### 6.1. Phụ thuộc và cấu hình
+### 6.1. Dependencies and Configuration
 
-Phụ thuộc tích hợp chính là:
+The main integration dependency is:
 
 ```text
 org.mybatis.spring.boot:mybatis-spring-boot-starter
 ```
 
-Dự án cũng cần JDBC driver PostgreSQL. Phiên bản Starter phải phù hợp với dòng Spring Boot của dự án; không suy ra sự tương thích chỉ từ việc số phiên bản của hai thư viện trông giống nhau. Đồng thời, không tự thêm các phiên bản MyBatis-Spring hoặc MyBatis lõi khác với bộ phụ thuộc đã chọn khi chưa có lý do và kiểm chứng tương thích.
+The project also needs the PostgreSQL JDBC driver. The Starter version must align with the project's Spring Boot line; do not infer compatibility merely because two library version numbers look similar. Likewise, do not manually add different versions of MyBatis-Spring or core MyBatis from the chosen dependency set without a valid reason and compatibility verification.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -479,18 +479,18 @@ mybatis:
   mapper-locations: classpath*:mappers/**/*.xml
 ```
 
-Các khóa có vai trò khác nhau:
+The keys have distinct roles:
 
-| Khóa | Vai trò |
+| Key | Role |
 | --- | --- |
-| `spring.datasource.*` | Cung cấp thông tin để cấu hình `DataSource` trong ứng dụng Boot |
-| `mybatis.mapper-locations` | Chỉ vị trí tài nguyên XML chứa các câu lệnh và ánh xạ MyBatis |
+| `spring.datasource.*` | Supplies information to configure `DataSource` in the Boot application |
+| `mybatis.mapper-locations` | Specifies locations of XML resources containing MyBatis statements and mappings |
 
-Trong ví dụ, không cần khai báo lại `mybatis-config.xml` của phương án Java thuần. `DataSource` do Spring quản lý; các Mapper XML vẫn là tài nguyên riêng được nạp vào factory.
+In this example, there is no need to redeclare `mybatis-config.xml` from the plain Java option. `DataSource` is managed by Spring; Mapper XMLs remain separate resources loaded into the factory.
 
-Nếu cần cấu hình MyBatis bằng file XML trong Boot, có thể sử dụng `mybatis.config-location` với một file cấu hình thích hợp cho môi trường Spring. Cần phân biệt file cấu hình chung này với các file Mapper được trỏ bởi `mybatis.mapper-locations`. Không dùng cấu hình `<environments>` của ứng dụng Java thuần để tạo thêm một nguồn dữ liệu ngoài cơ chế quản lý của Spring.
+If you need XML-based MyBatis configuration in Boot, you can use `mybatis.config-location` with a configuration file suited to a Spring environment. Distinguish this global configuration file from Mapper files pointed to by `mybatis.mapper-locations`. Do not use the plain Java `<environments>` configuration to create another data source outside Spring's management.
 
-### 6.2. Khai báo phạm vi Mapper rõ ràng
+### 6.2. Declaring Mapper Scope Explicitly
 
 ```java
 package com.example.catalog;
@@ -509,95 +509,95 @@ public class CatalogApplication {
 }
 ```
 
-Ở phương án Boot, dùng lớp khởi động này cùng `PriceService` và bộ Mapper chung; không đưa thêm `PersistenceConfig` của phương án Spring thủ công vào cùng ứng dụng. Nếu giữ cả hai cấu hình, các bean tự khai báo có thể thay đổi hoặc làm mất tác dụng của một số phần tự cấu hình, khiến ví dụ không còn minh họa cách dùng Starter tối thiểu.
+In the Boot option, use this startup class together with `PriceService` and the shared Mappers; do not include `PersistenceConfig` from the manual Spring option in the same application. Keeping both configurations may cause manually declared beans to override or disable parts of auto-configuration, so the example would no longer illustrate minimal Starter usage.
 
-`@MapperScan` xác định package của `ProductMapper` để tìm interface cần đăng ký. Khi sử dụng cơ chế quét mặc định của Starter, một cách khác là đánh dấu các interface bằng `org.apache.ibatis.annotations.Mapper` trong phạm vi package được Boot xác định. Ví dụ:
+`@MapperScan` specifies `ProductMapper`'s package to locate interfaces to register. When using the Starter's default scanning mechanism, another approach is marking interfaces with `org.apache.ibatis.annotations.Mapper` within the package scope scanned by Boot. Example:
 
 ```java
 @org.apache.ibatis.annotations.Mapper
 public interface ProductMapper {
-    // Các phương thức Mapper của ứng dụng.
+    // Application Mapper methods.
 }
 ```
 
-Đây là hai cách đăng ký cần lựa chọn và hiểu phạm vi quét, không phải yêu cầu bắt buộc đặt cả hai annotation. Với ví dụ hoàn chỉnh trong bài, `@MapperScan` đã đăng ký interface nên không cần thêm `@Mapper`.
+These are two registration approaches to choose from while understanding scan scope, not a requirement to place both annotations. In the complete example in this lesson, `@MapperScan` already registers the interface so `@Mapper` is unnecessary.
 
-Cần tách bạch hai công việc:
+Keep two tasks separate:
 
-- **Quét interface Mapper** để có bean phục vụ dependency injection.
-- **Nạp Mapper XML** để có câu lệnh và `resultMap` cho interface đó.
+- **Scanning Mapper interfaces** to provide beans for dependency injection.
+- **Loading Mapper XMLs** to provide statements and `resultMap`s for those interfaces.
 
-Một interface đã được quét vẫn có thể thiếu câu SQL nếu tài nguyên XML chưa được nạp. Ngược lại, một file XML nằm trên classpath không tự bảo đảm ứng dụng đã có bean Mapper để inject ở mọi cấu hình.
+A scanned interface can still lack SQL statements if the XML resource has not been loaded. Conversely, an XML file on the classpath does not guarantee the application has a Mapper bean to inject in all configurations.
 
-### 6.3. Tự cấu hình có điều kiện
+### 6.3. Conditional Auto-Configuration
 
-Tự cấu hình hoạt động dựa trên môi trường và các bean hiện hữu. Vì vậy cần chú ý:
+Auto-configuration operates based on the environment and existing beans. Therefore, note:
 
-- Có `DataSource` phù hợp thì việc tạo factory tự động mới có nền tảng để thực hiện. Khi có nhiều `DataSource`, cần xác định nguồn mặc định hoặc cấu hình rõ factory và nhóm Mapper tương ứng.
-- Khi ứng dụng tự cung cấp `SqlSessionFactory` hoặc `SqlSessionTemplate`, một số bean mặc định sẽ không được tạo lại. Không giả định mọi thuộc tính `mybatis.*` đều tự áp dụng vào một factory mà ứng dụng tự xây dựng hoàn toàn.
-- Với nhiều cơ sở dữ liệu, cần ghép đúng `DataSource`, factory/template, transaction manager và phạm vi Mapper. Một Starter không tự suy ra ranh giới nghiệp vụ giữa các nguồn dữ liệu.
+- A suitable `DataSource` must exist as the foundation for automatic factory creation. When multiple `DataSource`s exist, specify a primary source or explicitly configure the corresponding factories and Mapper groups.
+- When the application supplies its own `SqlSessionFactory` or `SqlSessionTemplate`, some default beans will not be created. Do not assume all `mybatis.*` properties automatically apply to a factory built entirely manually by the application.
+- With multiple databases, pair each source's `DataSource`, factory/template, transaction manager, and Mapper scope accurately. A Starter does not infer business boundaries between data sources on its own.
 
-Starter giúp giảm cấu hình ban đầu. Quyền quyết định SQL, mô hình ánh xạ và giao dịch nghiệp vụ vẫn thuộc về cấu hình và mã của ứng dụng.
+The Starter reduces initial setup boilerplate. Decisions regarding SQL, mapping models, and business transactions still belong to the application's configuration and code.
 
-## 7. So sánh vòng đời phiên và giao dịch
+## 7. Comparing Session and Transaction Lifecycles
 
-| Tình huống | Phiên được lấy từ đâu? | Ai quyết định hoàn tất giao dịch? | Cách sử dụng đúng |
+| Scenario | Where does the session come from? | Who decides transaction completion? | Correct usage |
 | --- | --- | --- | --- |
-| Java thuần dùng `openSession(false)` | Ứng dụng mở trực tiếp từ factory | Mã ứng dụng gọi commit/rollback | Đóng phiên sau đơn vị công việc; không dùng chung phiên giữa các luồng |
-| Spring dùng Mapper trong `@Transactional` | MyBatis-Spring phối hợp với ngữ cảnh giao dịch | Spring transaction manager theo ranh giới đã thiết lập | Inject Mapper; gọi service qua cơ chế giao dịch của Spring |
-| Spring dùng Mapper ngoài giao dịch | Cơ chế tích hợp quản lý riêng cho lời gọi | `SqlSessionTemplate` hoàn tất lời gọi ngoài giao dịch theo cơ chế của nó | Không kỳ vọng nhiều lời gọi tự có tính nguyên tử chung |
-| Boot Starter trong `@Transactional` | Vẫn là cơ chế MyBatis-Spring | Vẫn là transaction manager của Spring | Hiểu bean và điều kiện tự cấu hình; khai báo ranh giới nghiệp vụ |
+| Plain Java using `openSession(false)` | Application opens directly from factory | Application code calls commit/rollback | Close session after unit of work; do not share sessions across threads |
+| Spring using Mapper inside `@Transactional` | MyBatis-Spring coordinates with transaction context | Spring transaction manager per configured boundaries | Inject Mapper; call service through Spring's transaction mechanism |
+| Spring using Mapper outside a transaction | Integration mechanism manages per call | `SqlSessionTemplate` completes non-transactional calls per its mechanism | Do not expect multiple calls to automatically share atomicity |
+| Boot Starter inside `@Transactional` | Still the MyBatis-Spring mechanism | Still Spring's transaction manager | Understand beans and auto-configuration conditions; declare business boundaries |
 
-`SqlSessionTemplate` có thể được dùng chung không có nghĩa mọi lời gọi dùng một `SqlSession` hay một JDBC connection duy nhất. Tính an toàn của template đến từ cách nó điều phối phiên, không phải từ việc biến `DefaultSqlSession` thành đối tượng có thể chia sẻ tùy ý.
+`SqlSessionTemplate` being shareable does not mean every call uses a single `SqlSession` or a single JDBC connection. The template's safety comes from how it coordinates sessions, not from turning `DefaultSqlSession` into an object that can be arbitrarily shared.
 
-Sự khác biệt vòng đời cũng ảnh hưởng đến các chủ đề nâng cao. Chẳng hạn cache cấp một của MyBatis gắn với `SqlSession`; không thể chỉ nhìn một bean Mapper dùng chung rồi kết luận các lần gọi ngoài giao dịch cùng dùng một cache phiên. Batch và cache vẫn là tính năng của lõi, nhưng kết quả thực tế còn phụ thuộc cách tổ chức phiên và giao dịch.
+Lifecycle differences also affect advanced topics. For instance, MyBatis's first-level cache is bound to `SqlSession`; you cannot look at a shared Mapper bean and conclude that calls outside a transaction share the same session cache. Batching and caching remain core features, yet actual behavior still depends on how sessions and transactions are structured.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Confusions
 
-### 8.1. “Có Starter thì không cần viết SQL”
+### 8.1. "With the Starter, You Don't Need to Write SQL"
 
-Starter không sinh ra các truy vấn nghiệp vụ như một hệ thống repository tự suy luận tên phương thức. Với MyBatis trong phạm vi bài này, ứng dụng vẫn khai báo statement thông qua XML, annotation hoặc SQL provider. Nếu `ProductMapper.updatePrice` không có statement tương ứng, thêm Starter không giải quyết được lỗi đó.
+The Starter does not generate business queries like a repository system that infers queries from method names. With MyBatis within this lesson's scope, the application still declares statements via XML, annotations, or SQL providers. If `ProductMapper.updatePrice` lacks a corresponding statement, adding the Starter will not fix that error.
 
-### 8.2. “Đã có `@Mapper` thì tự có giao dịch”
+### 8.2. "Having `@Mapper` Gives You Transactions Automatically"
 
-`@Mapper` là dấu hiệu nhận diện interface trong cơ chế đăng ký phù hợp. Nó không mở giao dịch nghiệp vụ. Hai lần cập nhật cần cùng thành công hoặc cùng thất bại phải nằm trong ranh giới giao dịch được thiết lập đúng.
+`@Mapper` is a marker for identifying interfaces under the matching registration mechanism. It does not open a business transaction. Two updates that must succeed or fail together must sit inside properly configured transaction boundaries.
 
-### 8.3. “XML Mapper là cấu hình kết nối cơ sở dữ liệu”
+### 8.3. "XML Mapper Is Database Connection Configuration"
 
-XML Mapper chứa statement và ánh xạ. Trong Java thuần, cấu hình môi trường có thể nằm ở `mybatis-config.xml`. Trong Spring/Boot, `DataSource` thường do Spring quản lý. Không trộn lẫn các vai trò chỉ vì tất cả đều là file cấu hình.
+An XML Mapper holds statements and mappings. In plain Java, environment configuration can live in `mybatis-config.xml`. In Spring/Boot, `DataSource` is usually managed by Spring. Do not mix up roles just because they are all configuration files.
 
-### 8.4. “Thêm `@Transactional` ở đâu cũng được”
+### 8.4. "Adding `@Transactional` Anywhere Works"
 
-Annotation cần cơ chế xử lý giao dịch hoạt động, bean được quản lý và lời gọi đi qua đường áp dụng giao dịch phù hợp. Việc tự tạo `new PriceService(...)`, tự mở phiên khác hoặc gọi nội bộ trong cùng đối tượng có thể khiến thao tác chạy ngoài ranh giới dự kiến.
+The annotation requires active transaction management, a managed bean, and calls routed through the proper transaction-applying proxy path. Manually calling `new PriceService(...)`, opening a separate session, or making self-invocations within the same object can cause operations to run outside the intended boundary.
 
-### 8.5. “Starter tự tạo bảng và tối ưu truy vấn”
+### 8.5. "The Starter Auto-Creates Tables and Optimizes Queries"
 
-Starter không tự suy schema từ `Product`, không tạo index dựa trên câu truy vấn và không tự loại bỏ N+1. Tạo schema cần cơ chế khởi tạo hoặc migration được cấu hình riêng. Tối ưu SQL vẫn cần đo đạc, xem kế hoạch thực thi và kiểm thử với dữ liệu phù hợp.
+The Starter does not infer schemas from `Product`, create indexes from queries, or eliminate N+1. Creating schemas requires separate initialization or migration mechanisms. SQL optimization still requires measurement, reviewing execution plans, and testing with appropriate data.
 
-## 9. Chẩn đoán theo đúng lớp trách nhiệm
+## 9. Diagnosing by Responsibility Layer
 
-Khi ứng dụng lỗi, hãy xác định vấn đề thuộc lớp nào trước khi thay thư viện hoặc thêm cấu hình.
+When the application fails, identify which layer the issue belongs to before swapping libraries or adding configuration.
 
-| Biểu hiện | Lớp cần kiểm tra trước | Điểm kiểm tra cụ thể |
+| Symptom | Layer to check first | Specific items to verify |
 | --- | --- | --- |
-| Không inject được `ProductMapper` | Đăng ký bean qua Spring/MyBatis-Spring | Package quét, `@MapperScan`, annotation nhận diện, cấu hình đã được nạp |
-| `Invalid bound statement (not found)` | Đăng ký statement của MyBatis lõi | Mapper XML đã nạp chưa; `namespace` và `id` có khớp interface/phương thức không |
-| Không tạo được `DataSource` hoặc không kết nối được | Cấu hình JDBC/Spring Boot và cơ sở dữ liệu | Driver, URL, biến môi trường, quyền kết nối, trạng thái máy chủ |
-| Ánh xạ thiếu hoặc sai thuộc tính | Cấu hình MyBatis lõi | Tên cột, `resultMap`, kiểu Java, TypeHandler và giá trị thực tế |
-| Lần cập nhật trước không rollback khi lần sau lỗi | Tích hợp giao dịch | Service có được gọi qua proxy không; cùng `DataSource` không; có nuốt ngoại lệ không |
-| Khai báo thuộc tính nhưng factory không nhận | Cách tạo factory trong Boot | Factory do tự cấu hình tạo hay ứng dụng tự khai báo; thuộc tính có được áp dụng vào factory đó không |
+| Cannot inject `ProductMapper` | Bean registration via Spring/MyBatis-Spring | Scan packages, `@MapperScan`, marker annotations, loaded configuration |
+| `Invalid bound statement (not found)` | Core MyBatis statement registration | Is the Mapper XML loaded; do `namespace` and `id` match the interface/method? |
+| Cannot create `DataSource` or cannot connect | JDBC/Spring Boot and database config | Driver, URL, environment variables, connection permissions, server status |
+| Missing or wrong mapped properties | Core MyBatis configuration | Column names, `resultMap`, Java types, TypeHandlers, and actual values |
+| First update did not roll back when second failed | Transaction integration | Is the service called through a proxy; same `DataSource`; any swallowed exceptions? |
+| Property declared but factory ignores it | How the factory is created in Boot | Is the factory auto-configured or manually declared; are properties applied to it? |
 
-Ví dụ kiểm chứng giao dịch với bộ dữ liệu trên: gọi `changeTwoPrices(1L, ..., 999L, ...)` khi sản phẩm `999` không tồn tại. Với ranh giới giao dịch Spring được áp dụng đúng, cập nhật cho sản phẩm `1` phải được rollback khi service ném `IllegalStateException`. Cần kiểm tra giá trị đã lưu bằng một thao tác đọc độc lập sau khi giao dịch kết thúc; chỉ nhìn thấy annotation hoặc không thấy lỗi khởi động chưa chứng minh được hành vi rollback.
+Example to verify transactions with the dataset above: call `changeTwoPrices(1L, ..., 999L, ...)` when product `999` does not exist. With Spring transaction boundaries properly applied, the update for product `1` must roll back when the service throws `IllegalStateException`. Verify the persisted value using an independent read operation after the transaction finishes; merely seeing the annotation or seeing no startup errors does not prove rollback behavior.
 
-## 10. Chọn thành phần theo môi trường ứng dụng
+## 10. Choosing Components Based on Application Environment
 
-| Môi trường | Cách tiếp cận phù hợp | Trách nhiệm cần nắm |
+| Environment | Suitable approach | Responsibilities to grasp |
 | --- | --- | --- |
-| Java thuần, CLI hoặc ví dụ học JDBC/MyBatis | Bắt đầu từ MyBatis lõi | Tạo factory, quản lý session, commit/rollback và đóng tài nguyên |
-| Ứng dụng Spring không sử dụng Boot | MyBatis lõi kết hợp MyBatis-Spring | Khai báo bean, Mapper scanning, `DataSource` và transaction manager |
-| Ứng dụng Spring Boot | Starter tương thích với phiên bản Boot của dự án | Cấu hình thuộc tính, phạm vi Mapper, ranh giới giao dịch và điều kiện tự cấu hình |
-| Spring/Boot với nhiều nguồn dữ liệu hoặc yêu cầu tùy biến | Dùng tích hợp Spring và khai báo rõ các thành phần cần kiểm soát | Ghép đúng Mapper với factory/template và transaction manager của từng nguồn |
+| Plain Java, CLI, or JDBC/MyBatis learning examples | Start with core MyBatis | Create factory, manage sessions, commit/rollback, and close resources |
+| Spring application without Boot | Core MyBatis combined with MyBatis-Spring | Declare beans, Mapper scanning, `DataSource`, and transaction manager |
+| Spring Boot application | Starter compatible with the project's Boot version | Configure properties, Mapper scope, transaction boundaries, and auto-config conditions |
+| Spring/Boot with multiple data sources or custom needs | Use Spring integration and explicitly declare components needing control | Pair Mappers with each source's factory/template and transaction manager |
 
-Khi chuyển từ cấu hình Spring thủ công sang Starter, phần thường được giản lược là mã tạo bean. Câu SQL, interface Mapper và `resultMap` có thể tiếp tục sử dụng nếu giữ nguyên hợp đồng ánh xạ. Cần kiểm chứng lại cách nạp tài nguyên, nguồn dữ liệu và hành vi giao dịch sau khi thay cấu hình.
+When migrating from manual Spring configuration to the Starter, the part usually simplified is bean-creation boilerplate. SQL statements, Mapper interfaces, and `resultMap`s can continue to be used if the mapping contract stays unchanged. Resource loading, data sources, and transaction behavior must be re-verified after changing configuration.
 
-Ba trách nhiệm cần nhớ là: **MyBatis lõi xử lý SQL và ánh xạ; MyBatis-Spring phối hợp với Spring; Starter chuẩn bị và tự cấu hình cách tích hợp trong Spring Boot.** Nắm được ranh giới đó giúp xác định đúng nơi cấu hình, tránh quản lý phiên sai và đọc lỗi truy cập dữ liệu có căn cứ.
+The three responsibilities to remember are: **core MyBatis handles SQL and mapping; MyBatis-Spring coordinates with Spring; the Starter prepares and auto-configures integration in Spring Boot.** Grasping these boundaries helps pinpoint where to configure, avoid mismanaging sessions, and diagnose data access errors systematically.

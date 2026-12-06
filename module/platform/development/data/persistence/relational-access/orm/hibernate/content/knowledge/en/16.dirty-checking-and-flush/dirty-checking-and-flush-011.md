@@ -1,10 +1,10 @@
-# Tránh gọi flush hoặc clear theo thói quen khi chưa rõ mục đích
+# Avoid Calling flush or clear Habitually Without a Clear Purpose
 
-Trong Hibernate, một lỗi thiết kế phổ biến là thêm `entityManager.flush()` ngay sau mỗi lệnh `persist()`, `merge()` hoặc setter; hoặc gọi `entityManager.clear()` sau mọi truy vấn vì cho rằng như vậy “dọn cache cho sạch”. Hai thao tác này **không sai tự thân**. Chúng chỉ trở nên có hại khi người lập trình không xác định được **mục đích, ranh giới transaction, trạng thái của entity và hậu quả đối với những thay đổi đang chờ**.
+In Hibernate, a common design mistake is adding `entityManager.flush()` right after every `persist()`, `merge()`, or setter; or calling `entityManager.clear()` after every query thinking that "cleans the cache". Neither operation **is inherently wrong**. They only become harmful when developers do not clearly understand **the purpose, transaction boundaries, entity states, and consequences for pending changes**.
 
-**`flush()`** yêu cầu Hibernate đồng bộ các thay đổi từ persistence context xuống database bằng các câu SQL cần thiết, nhưng **không commit transaction**. **`clear()`** làm tất cả entities trong persistence context trở thành **detached** và giải phóng thông tin quản lý tương ứng; nó **không tự flush trước** và có thể khiến các thay đổi chưa được đồng bộ không còn được ghi. Cả hai can thiệp vào cơ chế **dirty checking** và **transactional write-behind** mà Hibernate vốn đã tự điều phối.
+**`flush()`** instructs Hibernate to synchronize changes from the persistence context down to the database using the required SQL statements, without **committing the transaction**. **`clear()`** turns all entities in the persistence context into **detached** state and releases the corresponding management metadata; it **does not auto-flush beforehand** and can cause unsynchronized changes to no longer be written. Both intervene in **dirty checking** and **transactional write-behind** that Hibernate already coordinates automatically.
 
-Một đoạn code đúng thường ngắn hơn:
+Proper code is usually shorter:
 
 ~~~java
 @Transactional
@@ -13,26 +13,26 @@ public void changePrice(long productId, BigDecimal newPrice) {
     if (product == null) {
         throw new IllegalArgumentException("Product not found");
     }
-    product.changePrice(newPrice); // managed entity được dirty checking
-    // Không cần flush() hoặc clear() theo thói quen.
+    product.changePrice(newPrice); // managed entity is dirty-checked
+    // No need to call flush() or clear() out of habit.
 }
 ~~~
 
-Ở cuối transaction, transaction manager/Hibernate thực hiện việc flush thích hợp và commit. Đó là cách dùng cơ bản nên hiểu trước khi tối ưu hoặc thêm explicit flush/clear.
+At the end of the transaction, the transaction manager/Hibernate performs the appropriate flush and commits. That is the baseline usage to understand before optimizing or adding explicit flush/clear calls.
 
-> **Phạm vi:** Ví dụ dùng `jakarta.persistence` và Hibernate ORM 6.x; với Hibernate 5, import thường là `javax.persistence`. Các trường hợp Spring được ghi rõ là Spring-managed, không phải JPA bắt buộc. Chi tiết Hibernate flush trước query, SQL batch và thời điểm cấp khóa sinh tự động phụ thuộc provider version, generator, flush mode, query API và DB dialect. Câu SQL trong bài chỉ minh họa semantics, không phải dạng SQL duy nhất.
+> **Scope:** Examples use `jakarta.persistence` and Hibernate ORM 6.x; with Hibernate 5, imports are typically `javax.persistence`. Spring examples are explicitly noted as Spring-managed, not mandatory JPA. Specifics of Hibernate flushing before queries, SQL batching, and auto-generated key timing depend on provider version, generator, flush mode, query API, and DB dialect. SQL statements in this article illustrate semantics, not the sole SQL form.
 
-## 1. Năm thuật ngữ cần tách bạch
+## 1. Five terms to keep separate
 
-| Khái niệm | Ý nghĩa | Không có nghĩa |
+| Concept | Meaning | Does NOT mean |
 |---|---|---|
-| **Persistence context** | Tập entity managed, identity map, loaded state và metadata dirty/collection. | Không phải kho cache dùng chung vĩnh viễn giữa mọi session. |
-| **Dirty checking** | Xác định state managed đã thay đổi so với trạng thái nền hoặc metadata dirty. | Không đồng nghĩa gửi UPDATE ngay sau mỗi setter. |
-| **Flush** | Đồng bộ những thay đổi chờ của context thành SQL phù hợp trong transaction. | Không xác nhận commit, không đóng session, không detach entities. |
-| **Clear** | Bỏ quản lý **tất cả** entity trong context; những object được giữ ở Java trở thành detached. | Không flush, không rollback, không xóa row DB, không xóa cache cấp hai. |
-| **Commit** | Xác nhận transaction database theo semantics của DB/transaction manager. | Không nhất thiết chỉ thực hiện một SQL hoặc tự biến Java object thành detached ngay lúc đó. |
+| **Persistence context** | Set of managed entities, identity map, loaded state, and dirty/collection metadata. | Not a permanent shared cache across all sessions. |
+| **Dirty checking** | Determines which managed state changed relative to baseline state or dirty metadata. | Not sending UPDATE immediately after every setter. |
+| **Flush** | Synchronizes pending context changes into SQL within the transaction. | Does not confirm commit, close session, or detach entities. |
+| **Clear** | Stops managing **all** entities in the context; references held in Java become detached. | Does not flush, roll back, delete DB rows, or clear second-level cache. |
+| **Commit** | Confirms the database transaction per DB/transaction manager semantics. | Does not necessarily run only one SQL statement or detach Java objects right then. |
 
-Một cách đọc nhanh:
+A quick view:
 
 ~~~text
 find() / persist() / changePrice()
@@ -54,14 +54,14 @@ find() / persist() / changePrice()
       DB transaction confirmed
 
 clear()  --X--> managed state
-           (detach, không tự lưu)
+           (detaches, does not auto-save)
 ~~~
 
-Nếu entity vẫn managed, Hibernate có đủ thông tin để theo dõi nó. Gọi `clear()` là chủ động phá bỏ quan hệ quản lý này. Gọi `flush()` là chủ động đặt một điểm đồng bộ SQL. Cả hai đều nên xuất phát từ yêu cầu cụ thể.
+While an entity remains managed, Hibernate has enough information to track it. Calling `clear()` intentionally breaks this management relationship. Calling `flush()` intentionally places a SQL synchronization point. Both should stem from concrete needs.
 
-## 2. Mô hình ví dụ dùng xuyên suốt
+## 2. Running example model
 
-Giả sử hệ thống quản lý hàng hóa có bảng:
+Suppose a catalog management system has the table:
 
 ~~~sql
 CREATE SEQUENCE product_seq START WITH 1 INCREMENT BY 1;
@@ -142,9 +142,9 @@ public class Product {
 }
 ~~~
 
-`@Version` cung cấp optimistic locking: ở lần update entity thích hợp, Hibernate có thể sử dụng version đã load để phát hiện có transaction khác ghi đè. Trong bài, việc có `@Version` giúp giải thích vì sao một lỗi constraint hoặc optimistic locking có thể xuất hiện tại flush/commit, nhưng nó không thay đổi ý nghĩa của `flush()` và `clear()`.
+`@Version` provides optimistic locking: on an eligible entity update, Hibernate can use the loaded version to detect overwrites by another transaction. Here, having `@Version` helps explain why constraint or optimistic locking errors can surface at flush/commit, without changing the meaning of `flush()` and `clear()`.
 
-## 3. Kịch bản cơ bản: chỉ sửa managed entity, không gọi thêm gì
+## 3. Baseline scenario: edit managed entity only, call nothing extra
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -160,14 +160,14 @@ product.changePrice(new BigDecimal("120.00"));
 tx.commit();
 ~~~
 
-Giả định `EntityManager` được ứng dụng quản lý và dùng transaction `RESOURCE_LOCAL`. Với managed object, chuỗi logic thường là:
+Assuming an application-managed `EntityManager` using a `RESOURCE_LOCAL` transaction. With a managed object, the logical flow is typically:
 
-1. `find()` trả entity managed (từ persistence context, cache thích hợp hoặc SQL).
-2. `changePrice()` thay đổi giá trị Java; Hibernate có thể giữ loaded-state snapshot và thông tin dirty.
-3. Khi transaction commit, Hibernate flush nếu cần, phát hiện price đã thay đổi và gửi SQL update.
-4. DB commit transaction.
+1. `find()` returns a managed entity (from persistence context, applicable cache, or SQL).
+2. `changePrice()` updates the Java value; Hibernate retains loaded-state snapshot and dirty tracking info.
+3. When the transaction commits, Hibernate flushes if needed, detects that price changed, and sends the SQL update.
+4. The DB commits the transaction.
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 SELECT id, sku, display_name, unit_price, active, version
@@ -179,11 +179,11 @@ SET unit_price = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Lệnh update có thể chứa thêm các cột tùy `@DynamicUpdate`, metadata và SQL shape. Điểm cần nhớ: **không có lời gọi `update()` hoặc `flush()` của ứng dụng vẫn có thể ghi thay đổi đúng**.
+The update statement may include additional columns depending on `@DynamicUpdate`, metadata, and SQL shape. Key takeaway: **without any application call to `update()` or `flush()`, changes still save properly**.
 
-### Vì sao không cần flush ngay sau setter?
+### Why is there no need to flush right after a setter?
 
-Vì Hibernate không thiết kế để mọi setter = một SQL update. Nó gom state cuối trong context rồi đồng bộ ở flush boundary. Nếu cùng entity bị đổi 3 lần trong transaction:
+Because Hibernate is not designed so every setter = one SQL update. It collects final state in the context and synchronizes at flush boundaries. If the same entity is edited 3 times in a transaction:
 
 ~~~java
 product.changePrice(new BigDecimal("110.00"));
@@ -191,45 +191,45 @@ product.rename("New Product Name");
 product.changePrice(new BigDecimal("120.00"));
 ~~~
 
-Hibernate thường chỉ cần cập nhật **state cuối cùng** ở flush, không phải ba lần update tương ứng từng dòng Java. Gọi flush sau từng setter có thể làm mất cơ hội gộp thay đổi và tăng overhead.
+Hibernate usually only needs to update the **final state** at flush, not three updates corresponding to each Java line. Flushing after every setter forfeits coalescing and adds overhead.
 
-## 4. `flush()` thực sự làm gì?
+## 4. What does `flush()` actually do?
 
-`entityManager.flush()` yêu cầu đồng bộ trạng thái persistence context với database. Theo mapping và pending operations, Hibernate có thể:
+`entityManager.flush()` requests synchronizing persistence context state with the database. Depending on mapping and pending operations, Hibernate can:
 
-- Lấy loaded/current state và xác định dirty fields của managed entities.
-- Lập/xử lý các insert/update/delete actions trong Hibernate ActionQueue.
-- Ghi thay đổi association/collection/join table khi cần.
-- Thực hiện optimistic-locking checks và để database kiểm tra một số constraint ngay lúc SQL chạy.
-- Phát JDBC statements, có thể theo batch nếu thích hợp.
-- Cập nhật thông tin quản lý nội bộ sau khi flush thành công.
+- Inspect loaded/current state and identify dirty fields on managed entities.
+- Schedule/process insert/update/delete actions in Hibernate's `ActionQueue`.
+- Write association/collection/join-table changes as needed.
+- Perform optimistic-locking checks and let the database check applicable constraints at SQL execution time.
+- Emit JDBC statements, possibly batched when eligible.
+- Update internal tracking metadata after flush succeeds.
 
-Ví dụ:
+Example:
 
 ~~~java
 tx.begin();
 Product product = entityManager.find(Product.class, 42L);
 product.changePrice(new BigDecimal("120.00"));
 
-entityManager.flush();   // Có thể phát UPDATE tại đây.
+entityManager.flush();   // Can emit UPDATE here.
 
-// Entity vẫn managed; transaction vẫn đang mở.
+// Entity stays managed; transaction remains open.
 product.rename("Updated Name");
 
-tx.commit();             // Có thể cần flush thêm cho tên mới rồi commit.
+tx.commit();             // May need another flush for the new name, then commits.
 ~~~
 
-Một explicit flush **không đóng cửa** khả năng phát sinh SQL tiếp theo. Nếu code tiếp tục thay đổi managed entities sau flush, một flush khác có thể cần diễn ra trước commit.
+An explicit flush **does not close the door** on subsequent SQL. If code keeps modifying managed entities after flush, another flush may be needed before commit.
 
-### Flush không phải “đồng bộ hết mọi thứ về phiên bản mới nhất”
+### Flush is not "sync everything to latest version"
 
-Flush chủ yếu có hướng **Java persistence context → database**. Nó không tự kéo dữ liệu mới nhất từ database vào tất cả objects. Để lấy lại state DB cho entity managed khi phù hợp, dùng `refresh()`; để bỏ state managed, dùng `clear()`/`detach()`; mỗi API có hậu quả khác.
+Flush primarily flows **Java persistence context → database**. It does not pull fresh data from the database into all objects. To reload DB state into a managed entity when appropriate, use `refresh()`; to drop managed state, use `clear()`/`detach()`; each API has different consequences.
 
-### Flush có bắt buộc chạy SQL?
+### Must flush always execute SQL?
 
-Không. Nếu không có pending changes cần đồng bộ, explicit flush có thể không gửi update/insert/delete nào. Dù vậy, nó vẫn có thể đi qua công việc kiểm tra và lifecycle hooks cần thiết; không nên thêm nó như một “câu thần chú an toàn” rồi mặc định không có chi phí.
+No. If there are no pending changes needing synchronization, an explicit flush may send no updates, inserts, or deletes. Even so, it can still run inspection work and lifecycle hooks; do not add it as a "safety incantation" assuming zero cost.
 
-## 5. Flush khác commit: ví dụ rollback sau flush
+## 5. Flush differs from commit: rollback after flush example
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -238,33 +238,33 @@ tx.begin();
 Product product = entityManager.find(Product.class, 42L);
 product.changePrice(new BigDecimal("999.00"));
 
-entityManager.flush(); // SQL UPDATE có thể đã chạy.
-tx.rollback();          // UPDATE bị hủy theo transaction DB.
+entityManager.flush(); // SQL UPDATE may have executed.
+tx.rollback();          // UPDATE is undone in DB transaction.
 ~~~
 
-Sau rollback, Java object `product` có thể vẫn đang giữ giá `999.00`, nhưng row trong database không được commit giá đó. Không được lấy state của object sau rollback làm bằng chứng DB đã lưu dữ liệu.
+After rollback, Java object `product` may still hold price `999.00`, yet the database row never committed that price. Do not take post-rollback object state as proof the DB persisted the data.
 
 ~~~text
 Java state:  999.00
        |
      FLUSH
        |
-DB transaction: UPDATE price=999.00 (chưa commit)
+DB transaction: UPDATE price=999.00 (uncommitted)
        |
     ROLLBACK
        |
-Committed DB state: giữ giá cũ
+Committed DB state: keeps old price
 ~~~
 
-Do đó, nếu cần đảm bảo transaction đã hoàn tất, điều kiện phải dựa vào **commit outcome**, không phải “flush không ném exception”. Lỗi vẫn có thể xuất hiện khi commit, ví dụ deferred constraint, deadlock hoặc mất kết nối khiến kết quả commit không chắc chắn.
+Thus, verifying transaction completion must rely on **commit outcome**, not "flush threw no exception". Errors can still occur at commit, such as deferred constraints, deadlocks, or connection drops rendering commit outcome uncertain.
 
-### Transaction atomicity không biến flush thành savepoint
+### Transaction atomicity does not turn flush into a savepoint
 
-Gọi `flush()` rồi sau đó tiếp tục thực hiện các thao tác khác không có nghĩa phần trước đã được commit “riêng”. Muốn tách giao dịch phải thiết kế transaction boundary phù hợp. Flush không tự tạo một đơn vị commit con, cũng không bảo đảm có thể phục hồi riêng phần sau bằng cách “undo flush”.
+Calling `flush()` and continuing with further operations does not mean the prior part committed "separately". To split transactions, design proper transaction boundaries. Flush does not create a nested commit unit, nor guarantee the ability to roll back only the later part by "undoing flush".
 
-## 6. `clear()` thực sự làm gì?
+## 6. What does `clear()` actually do?
 
-`entityManager.clear()` làm persistence context không còn quản lý những entities trước đó. Các Java references vẫn có thể tồn tại, nhưng những objects ấy trở thành detached đối với context hiện tại.
+`entityManager.clear()` stops the persistence context from managing previously managed entities. Java references may still exist, yet those objects become detached from the current context.
 
 ~~~java
 Product product = entityManager.find(Product.class, 42L);
@@ -275,27 +275,27 @@ entityManager.clear();
 System.out.println(entityManager.contains(product)); // false
 ~~~
 
-Những thông tin quản lý liên quan entity/collection được giải phóng hoặc tách khỏi context. Nếu sau clear bạn gọi `find(Product.class, 42L)`, Hibernate có thể trả một Java instance khác được load lại từ DB/cache, chứ không tự biến `product` trước đó thành managed.
+Entity/collection management tracking is released or detached from the context. Calling `find(Product.class, 42L)` after clear can make Hibernate return a different Java instance reloaded from DB/cache, rather than making the old `product` managed again.
 
-### Clear không phải thao tác “xóa dữ liệu”
+### Clear is not a "delete data" operation
 
 ~~~java
 entityManager.clear();
 ~~~
 
-không dịch thành:
+does not translate to:
 
 ~~~sql
 DELETE FROM product;
 ~~~
 
-Nó cũng không mặc định xóa second-level cache hay query cache. Nó chỉ tác động đến **persistence context hiện tại**. Vì vậy tên `clear()` dễ gây hiểu nhầm nếu không nắm rõ nó “clear cái gì”.
+Nor does it by default clear second-level cache or query cache. It affects only the **current persistence context**. Hence the name `clear()` can mislead if you do not know *what* it clears.
 
-### Clear khác close
+### Clear differs from close
 
-`clear()` giữ EntityManager/Session có thể tiếp tục dùng; `close()` kết thúc EntityManager/Session application-managed theo semantics tương ứng. Trong Spring/JTA, không tự gọi close trên một context do framework sở hữu.
+`clear()` leaves the `EntityManager`/`Session` usable; `close()` terminates an application-managed `EntityManager`/`Session` per its semantics. In Spring/JTA, never call close manually on a framework-owned context.
 
-## 7. Rủi ro lớn nhất: `clear()` trước `flush()` làm mất thay đổi
+## 7. Biggest risk: `clear()` before `flush()` discards changes
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -304,11 +304,11 @@ tx.begin();
 Product product = entityManager.find(Product.class, 42L);
 product.changePrice(new BigDecimal("130.00"));
 
-entityManager.clear(); // Tách entity; thay đổi chưa flush có thể bị bỏ.
+entityManager.clear(); // Detaches entity; unflushed changes may be dropped.
 tx.commit();
 ~~~
 
-Giả định không có flush tự động trước clear. `product` đã đổi giá trong Java, nhưng vì entity bị detached và context không còn quản lý pending dirty state ấy, commit có thể không phát `UPDATE`. Người dùng sẽ thấy “setter chạy thành công, transaction commit không lỗi, nhưng DB không thay đổi”.
+Assuming no auto-flush occurred before clear, `product` changed its price in Java, yet because the entity became detached and the context no longer manages that pending dirty state, commit may emit no `UPDATE`. Developers observe "setter succeeded, transaction committed without error, yet DB did not update".
 
 ~~~text
 Before:
@@ -321,14 +321,14 @@ clear():
   detached Product/42, DB price=100, Java price=130
 
 commit:
-  không còn pending dirty update của Product/42 để flush
+  no pending dirty update left for Product/42 to flush
 ~~~
 
-### Quy tắc thực tế
+### Practical rule
 
-**Nếu cần giữ những thay đổi managed đang chờ trước khi clear, phải có một ranh giới đồng bộ phù hợp** — thường là `flush()` thành công trong transaction rồi mới `clear()`. Nhưng đừng biến nguyên tắc ấy thành “luôn gọi flush + clear sau mọi thao tác”: ở luồng CRUD bình thường, **không cần clear** nên cũng không cần cặp thao tác này.
+**If pending managed changes must be kept before clearing, ensure a proper synchronization boundary** — usually a successful `flush()` inside the transaction before `clear()`. However, do not turn that rule into "always call flush + clear after every operation": in normal CRUD flows, **clear is unnecessary**, so the pair is unnecessary too.
 
-### Cẩn thận với entity mới đã `persist()`
+### Caution with newly `persist()`ed entities
 
 ~~~java
 tx.begin();
@@ -340,26 +340,26 @@ entityManager.clear();
 tx.commit();
 ~~~
 
-Với generator `SEQUENCE`, Hibernate có thể đã cấp ID trước khi INSERT. Nhưng nếu insert còn nằm trong pending actions chưa flush, clear có thể bỏ thao tác pending. **`newProduct.getId() != null` không bảo đảm row đã insert hoặc commit**. Với `IDENTITY`, insert có thể diễn ra sớm hơn để nhận generated key, nên outcome quan sát có thể khác; đừng dựa vào một trường hợp mà suy ra clear là an toàn.
+With `SEQUENCE`, Hibernate may have assigned the ID before INSERT. Yet if the insert still sits in pending unflushed actions, clear can discard the pending operation. **`newProduct.getId() != null` does not guarantee the row was inserted or committed.** With `IDENTITY`, insert may run earlier to get the generated key, so observed outcome differs; do not generalize from one case that clear is safe.
 
-## 8. Một bảng so sánh các API dễ nhầm
+## 8. Comparison table of easily confused APIs
 
-| API | Gửi SQL pending? | Entity còn managed sau lời gọi? | Mục tiêu |
+| API | Sends pending SQL? | Entity still managed afterward? | Purpose |
 |---|---|---|---|
-| `flush()` | Có thể, nếu có thay đổi | **Có** | Đồng bộ pending changes với DB trong transaction. |
-| `clear()` | **Không tự động** | **Không**, toàn bộ bị detach | Bỏ mọi managed state của context. |
-| `detach(entity)` | Không tự động | Entity chỉ định không còn managed | Tách một entity; có thể cascade DETACH theo mapping. |
-| `refresh(entity)` | Đọc lại state DB theo semantics provider | **Có** | Thay state managed bằng dữ liệu được tải lại. |
-| `merge(detached)` | Có thể dẫn đến SQL khi flush | **Managed instance được trả về** | Copy state detached vào managed instance. |
-| `remove(managed)` | Lập pending deletion, SQL khi flush thích hợp | Entity bị đánh dấu removed | Xóa entity theo lifecycle/transaction. |
-| `commit()` | Thường liên quan flush trước/tại commit | Tùy scope/context ownership | Xác nhận transaction. |
-| `close()` | Không thay thế commit | Context kết thúc | Giải phóng tài nguyên/đóng application-managed context. |
+| `flush()` | Yes, if changes exist | **Yes** | Synchronizes pending changes with DB inside transaction. |
+| `clear()` | **Does not auto-flush** | **No**, all detached | Drops all managed state from context. |
+| `detach(entity)` | Does not auto-flush | Specified entity is no longer managed | Detaches one entity; may cascade DETACH per mapping. |
+| `refresh(entity)` | Re-reads DB state per provider semantics | **Yes** | Replaces managed state with reloaded DB data. |
+| `merge(detached)` | Can lead to SQL on flush | **Returned managed instance** | Copies detached state into a managed instance. |
+| `remove(managed)` | Schedules pending deletion, SQL at appropriate flush | Entity marked removed | Deletes entity per lifecycle/transaction. |
+| `commit()` | Usually flushes before/at commit | Depends on scope/context ownership | Confirms transaction. |
+| `close()` | Does not replace commit | Context ends | Releases resources/closes application-managed context. |
 
-**Thường gặp nhất:** gọi `flush()` thay cho `commit()`, hoặc gọi `clear()` thay cho `refresh()`. Hai nhầm lẫn này có thể dẫn đến dữ liệu chưa commit hoặc thay đổi chưa flush bị bỏ qua.
+**Most common mistakes:** calling `flush()` instead of `commit()`, or calling `clear()` instead of `refresh()`. These two mix-ups lead to uncommitted data or silently dropped unflushed changes.
 
-## 9. Hibernate có thể flush tự động: hiểu `AUTO` trước
+## 9. Hibernate can flush automatically: understand `AUTO` first
 
-JPA có `FlushModeType.AUTO` và `FlushModeType.COMMIT`; Hibernate native còn các flush modes khác theo API/phiên bản. Với `AUTO`, provider phải bảo đảm những query cần nhìn các thay đổi đang chờ được xử lý nhất quán theo semantics JPA. Hibernate thường đánh giá sự chồng lấn giữa **tables/query spaces** liên quan query và pending entity actions để quyết định có flush trước query hay không.
+JPA has `FlushModeType.AUTO` and `FlushModeType.COMMIT`; native Hibernate has additional flush modes depending on API/version. Under `AUTO`, the provider must ensure queries needing pending changes see them consistently per JPA semantics. Hibernate usually evaluates overlap between **tables/query spaces** involved in the query and pending entity actions to decide whether to flush before the query.
 
 ~~~java
 tx.begin();
@@ -380,11 +380,11 @@ Long count = entityManager.createQuery(
 tx.commit();
 ~~~
 
-Query đọc `Product`, nơi có pending update. Trong chế độ thích hợp, Hibernate có thể flush trước SELECT count để kết quả phản ánh state cần thiết trong transaction.
+The query reads `Product`, where a pending update exists. Under the appropriate mode, Hibernate can flush before SELECT count so the result reflects required in-transaction state.
 
-### Không phải mọi query đều flush
+### Not every query flushes
 
-Giả sử trong một mapping khác, pending update chỉ ảnh hưởng `product` còn query chỉ đọc `country_reference`:
+Suppose in another mapping, pending updates touch only `product` while a query reads only `country_reference`:
 
 ~~~java
 entityManager.createQuery(
@@ -393,19 +393,19 @@ entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Hibernate có thể không cần flush pending Product changes trước query này nếu không có overlap. Với native SQL qua JPA `EntityManager`, quy tắc flush có thể khác Hibernate `Session` native; không sao chép kết luận từ một API sang mọi API.
+Hibernate may skip flushing pending Product changes before this query if there is no overlap. With native SQL via JPA `EntityManager`, flush rules can differ from native Hibernate `Session`; do not copy conclusions from one API blindly to all APIs.
 
-### COMMIT flush mode là gì?
+### What is COMMIT flush mode?
 
-`FlushModeType.COMMIT` có thể trì hoãn flush đến commit; theo đặc tả JPA, ảnh hưởng của pending changes lên kết quả query trước khi flush có thể không xác định trong các trường hợp. Đừng đổi sang COMMIT chỉ để che lỗi “quá nhiều SQL”: cần chứng minh query semantics vẫn đúng.
+`FlushModeType.COMMIT` can defer flushing until commit; per the JPA specification, the effect of pending changes on query results prior to flush can be unspecified in certain cases. Do not switch to COMMIT merely to suppress "too much SQL": verify query semantics remain correct.
 
-### Có cần tự flush ngay trước mọi truy vấn không?
+### Do you need to manually flush before every query?
 
-Không. Nếu dùng flush mode chuẩn và transaction đúng, Hibernate thường biết khi nào cần đồng bộ cho query. Explicit flush có thể tạo round trip không cần thiết trước query chỉ đọc bảng không liên quan hoặc trước khi unit of work hoàn tất.
+No. Using standard flush mode and proper transactions, Hibernate usually knows when to synchronize for queries. Explicit flushes can create unnecessary round trips before queries reading unrelated tables or before the unit of work finishes.
 
-## 10. Vì sao “flush sau mọi persist()” thường không cần thiết?
+## 10. Why is "flush after every persist()" usually unnecessary?
 
-Ví dụ code với 100 entity mới:
+Example with 100 new entities:
 
 ~~~java
 tx.begin();
@@ -420,24 +420,24 @@ for (int i = 0; i < 100; i++) {
 tx.commit();
 ~~~
 
-Với generator cho phép cấp ID trước insert, Hibernate có thể đưa insert vào ActionQueue và thực hiện những statement phù hợp tại flush/commit. Nếu bật batching, các insert cùng SQL shape có cơ hội được gửi theo JDBC batch.
+With a generator allowing pre-insert ID allocation, Hibernate can queue inserts in `ActionQueue` and execute statements appropriately at flush/commit. When batching is enabled, inserts sharing a SQL shape can be sent in JDBC batches.
 
-Nếu thêm:
+If you add:
 
 ~~~java
 for (int i = 0; i < 100; i++) {
     entityManager.persist(new Product(...));
-    entityManager.flush(); // 100 điểm đồng bộ thay vì một/lô.
+    entityManager.flush(); // 100 sync points instead of one/batched.
 }
 ~~~
 
-thì khả năng gom các inserts thành một batch lớn bị phá vỡ, số lần dirty checking/flush overhead tăng và các constraint/callbacks xảy ra sớm hơn. Đây có thể là thay đổi hiệu năng đáng kể khi nhiều thao tác cùng nằm trong một transaction.
+the chance to batch inserts together is broken, dirty-checking/flush overhead multiplies, and constraints/callbacks run prematurely. That can be a substantial performance regression when many operations share one transaction.
 
-**Ngoại lệ có chủ đích:** khi cần phát hiện constraint vi phạm tại một mốc cụ thể hoặc cần SQL đã chạy trước một thao tác database phụ thuộc nó, explicit flush có thể đúng. Không nhầm tình huống đó với thói quen gọi flush trong mọi repository method.
+**Intentional exception:** when detecting constraint violations at a specific point or needing SQL executed before a dependent DB operation, explicit flush can be right. Do not confuse that case with calling flush inside every repository method by habit.
 
-## 11. Gọi flush quá sớm có thể đổi thời điểm lỗi xuất hiện
+## 11. Flushing too early can shift when errors appear
 
-Giả sử có unique constraint trên `product.sku`. Hai entity mới dùng cùng SKU:
+Suppose `product.sku` has a unique constraint. Two new entities share the same SKU:
 
 ~~~java
 tx.begin();
@@ -448,21 +448,21 @@ entityManager.persist(
     new Product("DUP-001", "Second", new BigDecimal("20.00"))
 );
 
-entityManager.flush(); // Có thể phát sinh unique constraint violation.
+entityManager.flush(); // Can raise unique constraint violation.
 tx.commit();
 ~~~
 
-Nếu không flush tường minh, exception có thể xảy ra khi commit-triggered flush. Gọi flush sớm giúp biết lỗi sớm hơn, nhưng **không chứng minh lỗi chỉ có thể xảy ra ở flush**: deferred constraints và các điều kiện DB khác vẫn có thể bị từ chối khi commit.
+Without an explicit flush, the exception would occur at the commit-triggered flush. Early flushing surfaces the error sooner, yet **does not prove errors can only occur at flush**: deferred constraints and other DB checks can still fail at commit.
 
-### Sau lỗi flush có thể tiếp tục được không?
+### Can you continue after a flush error?
 
-Thông thường **không nên tiếp tục dùng persistence context/transaction đã gặp Hibernate/JDBC exception trong quá trình flush**. Transaction có thể bị đánh dấu rollback-only hoặc DB có thể đang ở trạng thái aborted. Hãy rollback, kết thúc unit of work và bắt đầu lại với một persistence context/transaction phù hợp.
+Normally **you should not keep using a persistence context/transaction that hit a Hibernate/JDBC exception during flush**. The transaction may be marked rollback-only or the DB may be in an aborted transaction state. Roll back, end the unit of work, and restart with a fresh persistence context/transaction.
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
 tx.begin();
 try {
-    // ghi nhiều entity...
+    // write multiple entities...
     entityManager.flush();
     tx.commit();
 } catch (RuntimeException failure) {
@@ -477,13 +477,13 @@ try {
 }
 ~~~
 
-Đoạn code áp dụng cho `RESOURCE_LOCAL`. Với Spring/JTA, framework xử lý transaction; đừng tự gọi `entityManager.getTransaction()` và rollback khi context do container sở hữu.
+This applies to `RESOURCE_LOCAL`. With Spring/JTA, the framework handles transactions; never manually invoke `entityManager.getTransaction()` and rollback on a container-owned context.
 
-### Đừng flush để “thử xem dữ liệu hợp lệ” rồi tiếp tục trên Session hỏng
+### Do not flush to "probe validity" and then keep going on a broken Session
 
-Nếu constraint violation xảy ra, bắt exception rồi `clear()` để “xóa lỗi” không làm transaction hợp lệ trở lại. `clear()` chỉ tách objects; nó không sửa constraint, không rollback DB transaction và không xóa rollback-only flag.
+If a constraint violation occurs, catching the exception and calling `clear()` to "clear the error" does not make the transaction valid again. `clear()` only detaches objects; it does not fix constraints, roll back the DB transaction, or clear the rollback-only flag.
 
-## 12. `clear()` sau mọi query có thể phá lợi ích identity map
+## 12. `clear()` after every query breaks identity map benefits
 
 ~~~java
 Product a = entityManager.find(Product.class, 42L);
@@ -491,30 +491,30 @@ entityManager.clear();
 Product b = entityManager.find(Product.class, 42L);
 ~~~
 
-Ở hai lần find, Hibernate không còn first-level managed object từ lần đầu khi lần thứ hai chạy. Nó có thể cần load lại từ DB hoặc second-level cache, gây công việc dư thừa. Đồng thời:
+Across these two finds, Hibernate no longer has the first-level managed object when the second runs. It may have to reload from the DB or second-level cache, causing redundant work. Meanwhile:
 
 ~~~java
-System.out.println(a == b); // thường false
+System.out.println(a == b); // usually false
 System.out.println(entityManager.contains(a)); // false
 System.out.println(entityManager.contains(b)); // true
 ~~~
 
-Trong cùng transaction, nếu code đang giữ reference `a` và tiếp tục sửa `a`, dirty checking không theo dõi nó nữa. Từ đây dễ phát sinh bug mà người viết code quy cho “Hibernate không update”.
+Within the same transaction, if code keeps holding reference `a` and continues modifying `a`, dirty checking no longer tracks it. This easily spawns bugs that developers blame on "Hibernate didn't update".
 
-### Lợi ích identity map bị mất
+### Identity map benefits lost
 
-Persistence context đảm bảo một managed instance theo entity key trong context. Nó cũng giúp:
+The persistence context guarantees one managed instance per entity key within the context. It also:
 
-- Tránh hydrate lại entity cùng ID ở nhiều điểm của unit of work.
-- Duy trì tính nhất quán của object graph khi code truy cập association từ nhiều đường.
-- Theo dõi loaded state để lập update khi cần.
-- Giữ relationship changes/cascade trong cùng unit of work.
+- Avoids re-hydrating entities with the same ID across multiple points in the unit of work.
+- Preserves object graph consistency when traversing associations along multiple paths.
+- Tracks loaded state to schedule updates when needed.
+- Preserves relationship changes/cascades within the unit of work.
 
-Gọi clear theo thói quen phá các lợi ích đó mà không chắc tiết kiệm được chi phí đáng kể.
+Habitual clearing destroys those benefits without necessarily saving meaningful cost.
 
-## 13. Đừng dùng clear để “đọc lại dữ liệu mới nhất” khi còn pending writes
+## 13. Do not use clear to "re-read fresh data" while pending writes exist
 
-Giả sử transaction đang sửa hai sản phẩm:
+Suppose a transaction is modifying two products:
 
 ~~~java
 Product p1 = entityManager.find(Product.class, 1L);
@@ -526,56 +526,56 @@ entityManager.clear();
 Product reloaded = entityManager.find(Product.class, 1L);
 ~~~
 
-Nếu chưa flush, thay đổi trên cả hai có thể không được ghi. Lập trình viên chỉ muốn reload product 1 nhưng lại làm **mọi managed entities** bị detach.
+Without a flush beforehand, changes to both may go unwritten. The developer only wanted to reload product 1, yet caused **all managed entities** to become detached.
 
-### Dùng refresh khi muốn đồng bộ một entity từ DB
+### Use refresh when wanting to sync one entity from the DB
 
 ~~~java
 Product p = entityManager.find(Product.class, 42L);
 entityManager.refresh(p);
 ~~~
 
-`refresh()` lấy lại state từ DB cho entity managed; nó có thể **ghi đè pending edits trên chính entity đó**. Cần xác định ý định rõ ràng: cập nhật từ DB và chấp nhận mất local changes, hay giữ pending edits rồi commit?
+`refresh()` re-fetches state from the DB for a managed entity; it can **overwrite pending edits on that entity**. Clarify intent: update from DB and accept losing local edits, or keep pending edits and commit?
 
-### Dùng detach khi chỉ muốn tách một entity
+### Use detach when wanting to unmanage just one entity
 
 ~~~java
 entityManager.detach(p);
 ~~~
 
-`detach(p)` tác động đến entity được chỉ định (và những entity thuộc cascade DETACH nếu mapping yêu cầu), nhỏ hơn phạm vi `clear()`. Tuy nhiên, những thay đổi chưa flush trên entity bị detach cũng có thể không được lưu. Việc chọn detach thay clear không tự giải quyết vấn đề mất pending changes; nó chỉ làm **phạm vi tác động hẹp hơn**.
+`detach(p)` affects only the specified entity (and entities cascaded by DETACH if mapped), narrower in scope than `clear()`. However, unflushed edits on the detached entity can still be lost. Choosing detach over clear does not solve losing pending changes; it merely **narrows the blast radius**.
 
-## 14. Clear không thay thế “reset transaction”
+## 14. Clear is not a "transaction reset"
 
-Nếu một transaction gặp lỗi hoặc bị đánh dấu rollback-only:
+If a transaction failed or was marked rollback-only:
 
 ~~~java
 entityManager.clear();
 ~~~
 
-không chuyển transaction từ rollback-only thành có thể commit. Tương tự, clear không tự:
+does not turn a rollback-only transaction into a committable one. Likewise, clear does not:
 
-- Rollback SQL đã flush.
-- Mở một transaction mới.
-- Xóa lock DB đang nắm giữ.
-- Xác nhận hay hủy commit.
-- Khôi phục constraint đã vi phạm.
+- Roll back already-flushed SQL.
+- Open a new transaction.
+- Release held DB locks.
+- Confirm or cancel a commit.
+- Undo a violated constraint.
 
-Muốn xử lý transaction lỗi, cần **rollback theo ownership** và kết thúc context không còn an toàn rồi tạo unit of work mới. Sau rollback, cả entity state trong Java và trạng thái DB đã commit cần được hiểu riêng; object có thể vẫn mang field/ID đã thay đổi dù DB không lưu chúng.
+To handle a failed transaction, **roll back per ownership**, close the unsafe context, and create a new unit of work. After rollback, consider Java entity state and committed DB state separately; objects may still hold modified fields/IDs even though the DB never stored them.
 
-## 15. Khi nào explicit flush thực sự hữu ích?
+## 15. When is explicit flush genuinely useful?
 
-Một số trường hợp hợp lý:
+Valid scenarios:
 
-| Nhu cầu cụ thể | Vì sao flush có ích? | Điều kiện/cảnh báo |
+| Specific need | Why flush helps | Conditions/warnings |
 |---|---|---|
-| **Kiểm tra constraint tại một điểm xác định** | Buộc pending insert/update được gửi để DB kiểm tra những constraint áp dụng khi statement chạy. | Constraint trì hoãn có thể chờ đến commit; lỗi phải rollback. |
-| **SQL đã chạy trước một thao tác JDBC/native riêng** | Native code/trigger cần thấy dữ liệu đã được DB nhận trong cùng transaction. | Kiểm tra cùng connection/transaction; flush không đồng nghĩa commit. |
-| **Chia batch lớn thành các đợt ghi** | Sau mỗi lô, gửi SQL và có thể tiếp theo clear để giảm kích thước context. | Chỉ clear sau flush thành công, xử lý detached refs/cascade. |
-| **Đo/test SQL tại ranh giới chủ động** | Test muốn quan sát constraint hoặc SQL ngay, không chờ commit. | Không rải trong production chỉ để log đẹp. |
-| **Đảm bảo SQL pending đã chạy trước một thao tác phụ thuộc DB** | Ví dụ thủ tục trong cùng transaction cần đọc row mới. | Cần xác nhận flush/order/trigger semantics. |
+| **Check constraints at a specific point** | Forces pending inserts/updates to DB so statement-time constraints are checked. | Deferred constraints may wait until commit; errors must roll back. |
+| **SQL must run before direct JDBC/native work** | Native code/triggers need DB to already see data in the same transaction. | Verify same connection/transaction; flush is not commit. |
+| **Chunk large batches into write waves** | Sends SQL per chunk, optionally followed by clear to bound context size. | Clear only after successful flush; handle detached refs/cascades. |
+| **Measure/test SQL at an intentional boundary** | Tests wanting to observe constraints or SQL immediately without waiting for commit. | Do not scatter in production just for tidy logs. |
+| **Ensure pending SQL ran before DB-dependent logic** | E.g., a stored procedure in the same transaction must read the new row. | Verify flush/order/trigger semantics. |
 
-Ví dụ một thao tác sử dụng cùng transaction database sau khi tạo entity:
+Example of a same-transaction operation after creating an entity:
 
 ~~~java
 tx.begin();
@@ -583,7 +583,7 @@ Product p = new Product(
     "EXT-001", "External product", new BigDecimal("10.00")
 );
 entityManager.persist(p);
-entityManager.flush(); // Cần row đã INSERT trước khi native SQL phụ thuộc nó.
+entityManager.flush(); // Need row INSERTed before dependent native SQL.
 
 Object result = entityManager.createNativeQuery(
     "select count(*) from product where id = :id"
@@ -593,26 +593,26 @@ Object result = entityManager.createNativeQuery(
 tx.commit();
 ~~~
 
-Với JPA AUTO flush, query native có thể tự kích hoạt flush trong một số cấu hình; explicit flush ở ví dụ là **ranh giới có chủ đích** nếu ứng dụng cần bảo đảm thứ tự ghi trước một thao tác khác. Không lấy nó làm quy tắc mọi native query đều phải có flush đi kèm.
+With JPA AUTO flush, native queries may auto-trigger flush in some setups; explicit flush in the example serves as an **intentional boundary** if the app must guarantee write order before another operation. Do not turn it into a rule that every native query requires a companion flush.
 
-## 16. Khi nào explicit clear thực sự hữu ích?
+## 16. When is explicit clear genuinely useful?
 
-Các trường hợp có lý do:
+Justified cases:
 
-1. **Batch lớn:** sau khi flush thành công một phần công việc, tách managed entities để hạn chế memory/dirty-check overhead.
-2. **Bulk HQL/JPQL/native DML:** một thao tác bên ngoài entity state tracking đã cập nhật DB và context có thể giữ các objects stale; sau khi xử lý pending writes, clear/refresh theo yêu cầu.
-3. **Yêu cầu loại bỏ state cũ của toàn context:** ứng dụng thực sự muốn reload toàn bộ graph trong unit of work hoặc chuyển sang một giai đoạn dữ liệu khác.
-4. **Một số quy trình import/ETL có lifecycle được kiểm soát:** khi các objects đã xử lý không còn cần được giữ managed.
+1. **Large batches:** after successfully flushing a chunk of work, detach managed entities to limit memory/dirty-check overhead.
+2. **Bulk HQL/JPQL/native DML:** an operation outside entity state tracking updated the DB and the context may hold stale objects; after handling pending writes, clear/refresh as needed.
+3. **Needing to discard stale state of the whole context:** the application genuinely wants to reload the full graph in the unit of work or transition to a different data phase.
+4. **Controlled import/ETL pipelines:** when processed objects no longer need to stay managed.
 
-Đặc biệt, **không clear chỉ vì số lần gọi find lớn** nếu chưa biết memory profile, transaction size, cách Hibernate quản lý context, và ứng dụng còn cần managed references hay không.
+In particular, **do not clear solely because `find` is called many times** without checking memory profile, transaction size, Hibernate's context behavior, and whether managed references are still needed.
 
-### Có thể dùng transaction mới thay clear không?
+### Can a new transaction replace clear?
 
-Nhiều khi **đúng**. Thiết kế các unit of work ngắn, rõ ràng và để framework quản lý EntityManager theo transaction giúp lifecycle sạch hơn so với một context rất dài rồi chủ động clear ở những thời điểm tùy ý. Tuy nhiên, chia transaction thay đổi tính atomicity của nghiệp vụ; không tự tách một giao dịch nguyên tử chỉ vì muốn tiết kiệm RAM.
+Often **yes**. Designing short, clean units of work and letting the framework manage `EntityManager` per transaction keeps lifecycles cleaner than a huge context cleared arbitrarily. However, splitting transactions alters business atomicity; never break an atomic transaction merely to save RAM.
 
-## 17. Batch processing: trường hợp thường cần cả flush và clear
+## 17. Batch processing: the classic case needing both flush and clear
 
-Khi import hoặc cập nhật hàng chục nghìn row, persistence context có thể giữ quá nhiều managed objects và loaded-state snapshots nếu không có ranh giới lô.
+When importing or updating tens of thousands of rows, the persistence context can accumulate excessive managed objects and loaded-state snapshots without chunk boundaries.
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -627,34 +627,34 @@ for (int i = 0; i < rows.size(); i++) {
     entityManager.persist(product);
 
     if ((i + 1) % batchSize == 0) {
-        entityManager.flush(); // Gửi pending INSERT theo lô.
-        entityManager.clear(); // Bỏ managed state đã xử lý.
+        entityManager.flush(); // Send pending INSERTs in batch.
+        entityManager.clear(); // Drop processed managed state.
     }
 }
 
-entityManager.flush(); // Đảm bảo phần dư cuối cùng được đồng bộ.
+entityManager.flush(); // Ensure trailing remainder is synchronized.
 tx.commit();
 ~~~
 
-Mẫu này phù hợp nhất khi các entities đã được xử lý **không còn cần managed state** ở những vòng lặp sau, và domain không có quan hệ/cascade đang phụ thuộc các references bị detach.
+This pattern works best when processed entities **no longer need managed state** in later iterations, and the domain lacks relationships/cascades depending on detached references.
 
-### Không nhầm kích thước batch với transaction boundary
+### Do not confuse batch size with transaction boundary
 
-Trong code trên, mọi lô vẫn nằm trong **một transaction**. Nếu vòng lặp ghi 10.000 row rồi lỗi ở cuối, rollback có thể hủy toàn bộ dữ liệu trong transaction (giả sử các bảng tham gia cùng database transaction), dù đã gọi flush nhiều lần.
+In the code above, all chunks remain in **one transaction**. If the loop writes 10,000 rows and fails near the end, rollback can undo all data in the transaction (assuming tables participate in the same DB transaction), even though flush ran many times.
 
-Muốn commit từng lô là thiết kế **nhiều transactions**, với trade-off rằng các lô trước có thể đã commit khi lô sau thất bại. Điều đó đòi hỏi idempotency, restart/resume, error tracking và nghiệp vụ chấp nhận partial progress.
+Committing each chunk requires designing **multiple transactions**, with the trade-off that earlier chunks may already be committed if a later chunk fails. That demands idempotency, restart/resume, error tracking, and business acceptance of partial progress.
 
-### Với Spring
+### With Spring
 
-Trong Spring service dùng `@Transactional`, tránh tự gọi transaction begin/commit như ví dụ `RESOURCE_LOCAL`. Có thể gọi `entityManager.flush()/clear()` trong transaction được Spring quản lý khi batch thật sự cần, hoặc dùng framework batch orchestration phù hợp.
+In a Spring service with `@Transactional`, avoid manually invoking transaction begin/commit as in the `RESOURCE_LOCAL` example. You can call `entityManager.flush()/clear()` inside a Spring-managed transaction when a batch genuinely needs it, or use appropriate framework batch orchestration.
 
-### Với relationships
+### With relationships
 
-Nếu một parent managed giữ `List<Child>`, gọi clear giữa lúc đang xây graph có thể detach parent; các child được thêm sau đó không được cascade như khi parent còn managed. Hãy sắp xếp batch theo các aggregate độc lập, hoặc dùng chiến lược khác để không làm rời một graph đang cần ghi nguyên tử.
+If a managed parent holds `List<Child>`, calling clear mid-way while building the graph detaches the parent; children added afterward will not cascade as when the parent was managed. Organize batches around independent aggregates, or use another strategy so an atomic graph is not fragmented.
 
-## 18. Vì sao dùng IDENTITY có thể làm SQL insert sớm dù không flush?
+## 18. Why can IDENTITY cause early SQL insert even without flush?
 
-Với:
+With:
 
 ~~~java
 @Id
@@ -662,52 +662,52 @@ Với:
 private Long id;
 ~~~
 
-database sinh khóa khi `INSERT`. Hibernate thường phải thực hiện insert sớm để lấy ID, mặc dù còn chưa gọi `flush()` rõ ràng; trong một số tình huống có thể trì hoãn theo context/API. Với `SEQUENCE`, ID thường được lấy trước và INSERT có thể chờ flush.
+the database generates the key upon `INSERT`. Hibernate usually must execute the insert early to obtain the ID, even before explicit `flush()` is called; in some cases it may defer depending on context/API. With `SEQUENCE`, the ID is usually obtained beforehand and INSERT can wait for flush.
 
-Vì vậy:
+Therefore:
 
 ~~~java
 entityManager.persist(product);
 System.out.println(product.getId());
 ~~~
 
-không cho biết toàn bộ SQL đã chạy hay database đã commit. Khi nghiên cứu hiệu năng hoặc giải thích tại sao flush không tạo thêm insert, cần xem **ID generation strategy** và SQL log.
+does not prove all SQL ran or the database committed. When studying performance or explaining why flush produced no extra inserts, inspect the **ID generation strategy** and SQL logs.
 
-Một lưu ý khác: IDENTITY thường hạn chế JDBC batching của Hibernate đối với entity inserts do mỗi insert cần generated key. Do đó thêm explicit flush/clear không “kích hoạt” batching vốn bị giới hạn bởi generator.
+Another note: `IDENTITY` often restricts Hibernate's JDBC batching for entity inserts because each insert needs its generated key. Adding explicit flush/clear will not "unlock" batching limited by the generator.
 
-## 19. Bulk HQL UPDATE: vì sao đôi khi phải clear sau đó?
+## 19. Bulk HQL UPDATE: why is clear sometimes needed afterward?
 
-Bulk JPQL/HQL DML không đồng bộ từng managed entity như việc gọi setter:
+Bulk JPQL/HQL DML does not synchronize individual managed entities like calling setters:
 
 ~~~java
 tx.begin();
 Product product = entityManager.find(Product.class, 42L);
-// product.active trong Java vẫn là true.
+// product.active in Java is still true.
 
 int changed = entityManager.createQuery(
     "update Product p set p.active = false where p.id = :id"
 ).setParameter("id", 42L)
  .executeUpdate();
 
-// Managed product có thể vẫn giữ active=true.
+// Managed product may still hold active=true.
 tx.commit();
 ~~~
 
-SQL bulk update đã tác động database nhưng entity object có thể vẫn cũ trong context. Đó là **stale managed state**.
+The SQL bulk update modified the database, yet the entity object in context can stay stale. That is **stale managed state**.
 
-### Luồng có chủ đích khi bulk update
+### Intentional flow with bulk update
 
 ~~~java
 tx.begin();
 
-entityManager.flush(); // Chỉ nếu còn pending changes cần ghi trước bulk DML.
+entityManager.flush(); // Only if pending changes must be written before bulk DML.
 
 int changed = entityManager.createQuery(
     "update Product p set p.active = false where p.id = :id"
 ).setParameter("id", 42L)
  .executeUpdate();
 
-entityManager.clear(); // Chấp nhận detach toàn context để tránh dùng state cũ.
+entityManager.clear(); // Accept detaching whole context to avoid using stale state.
 
 Product refreshedByReload =
     entityManager.find(Product.class, 42L);
@@ -715,19 +715,19 @@ Product refreshedByReload =
 tx.commit();
 ~~~
 
-Ở đây cặp flush/clear **có lý do cụ thể**: flush bảo vệ pending writes trước bulk DML, clear tránh dùng stale objects sau bulk DML. Nhưng nó vẫn có chi phí và phạm vi tác động toàn context; nếu chỉ một entity bị ảnh hưởng và không muốn detach toàn bộ, `refresh(entity)` có thể phù hợp hơn.
+Here the flush/clear pair **has concrete justification**: flush protects pending writes before bulk DML, and clear prevents using stale objects afterward. Still, it has cost and context-wide blast radius; if only one entity is affected and full detachment is undesirable, `refresh(entity)` may fit better.
 
-### Bulk update và @Version
+### Bulk update and @Version
 
-JPQL bulk update thông thường không tự áp dụng optimistic version checks/increments theo cách Hibernate thực hiện khi dirty-check từng managed entity. Nếu ứng dụng cần concurrency control, phải thiết kế bulk update với điều kiện/version handling phù hợp. Không gọi clear rồi mặc định optimistic locking đã được giải quyết.
+Ordinary JPQL bulk updates do not automatically enforce optimistic version checks/increments the way Hibernate does when dirty-checking managed entities. If concurrency control is needed, design bulk updates with explicit conditions/version handling. Never call clear assuming optimistic locking was handled.
 
-### Bulk DELETE còn khó hơn
+### Bulk DELETE is even trickier
 
-Nếu bulk delete xóa row DB nhưng context còn managed entity đại diện row đó, getter trên object có thể tiếp tục trả state cũ; commit hoặc những thao tác sau có thể thất bại nếu ORM cố update/delete cùng row. Ranh giới context sau bulk DML phải được quyết định rõ.
+If bulk delete removes a DB row while the context still holds a managed entity for that row, getters on the object can keep returning stale state; commit or subsequent operations can fail if the ORM tries to update/delete that row. Context boundaries around bulk DML must be explicitly managed.
 
-## 20. Native SQL, stored procedure và JDBC trong cùng transaction
+## 20. Native SQL, stored procedures, and JDBC in the same transaction
 
-Một service có thể trộn ORM với SQL trực tiếp:
+A service may mix ORM with direct SQL:
 
 ~~~java
 Product p = new Product(
@@ -735,11 +735,11 @@ Product p = new Product(
 );
 entityManager.persist(p);
 
-// Ở một bước sau, code muốn gọi stored procedure hoặc native SQL
-// cần row mới đã có trên DB trong cùng transaction.
+// At a later step, code wants to call a stored procedure or native SQL
+// that needs the new row present in the DB within the same transaction.
 ~~~
 
-Nếu stored procedure dùng đúng transaction/connection và cần thấy row Hibernate chưa insert, explicit flush có thể là ranh giới hợp lý:
+If the stored procedure shares the exact same transaction/connection and needs to see the row Hibernate has not yet inserted, an explicit flush can be a sensible boundary:
 
 ~~~java
 entityManager.flush();
@@ -749,24 +749,24 @@ entityManager.createNativeQuery(
  .getSingleResult();
 ~~~
 
-**Nhưng không đảm bảo một kết nối DB khác cũng nhìn thấy row**: với transaction chưa commit và isolation thông thường, connection khác không thấy uncommitted changes. Flush không “publish dữ liệu” ra ngoài transaction.
+**However, this does not make another DB connection see the row**: with an uncommitted transaction under normal isolation, other connections do not see uncommitted changes. Flush does not "publish data" outside the transaction.
 
-### Điều phối transaction là điều kiện quan trọng
+### Transaction coordination is critical
 
-Nếu ứng dụng vô tình dùng một JDBC connection khác không cùng transaction khi gọi thủ tục, `flush()` không sửa được vấn đề visibility/atomicity. Cần đảm bảo các thao tác có cùng transaction boundary và connection enlistment phù hợp.
+If the application accidentally uses a different JDBC connection outside the transaction when calling the procedure, `flush()` cannot fix visibility or atomicity. Ensure operations share the same transaction boundary and connection enlistment.
 
-### Native DML và state stale
+### Native DML and stale state
 
-Native `UPDATE`/`DELETE` không tự cập nhật mọi managed fields trong context. Sau native DML, lựa chọn `refresh` hoặc `clear` phải căn cứ phạm vi entity bị tác động và liệu còn pending writes hay không.
+Native `UPDATE`/`DELETE` statements do not automatically update managed fields in the context. After native DML, choosing `refresh` or `clear` must consider which entities were affected and whether pending writes remain.
 
-## 21. Spring Data JPA: save(), saveAndFlush() và flush()
+## 21. Spring Data JPA: save(), saveAndFlush(), and flush()
 
-Trong Spring Data JPA, người mới học thường thay mọi `repository.save(entity)` bằng `repository.saveAndFlush(entity)` vì nghĩ “save chưa lưu”. Thực tế:
+In Spring Data JPA, beginners often replace every `repository.save(entity)` with `repository.saveAndFlush(entity)` thinking "save hasn't saved yet". In reality:
 
-- `save(entity)` thường gọi JPA `persist()` hoặc `merge()` tùy trạng thái entity, đăng ký/thực hiện thao tác trong persistence context.
-- `saveAndFlush(entity)` gọi save rồi yêu cầu flush; điều này có thể đưa SQL đến DB sớm **nhưng không tự commit transaction đang mở**.
-- `repository.flush()` đồng bộ pending changes trong persistence context theo semantics JPA.
-- `saveAllAndFlush(entities)` có thể flush sau khi xử lý danh sách; không nên dùng nếu yêu cầu chỉ là đăng ký nhiều entities để commit một lần.
+- `save(entity)` usually calls JPA `persist()` or `merge()` depending on entity state, registering/applying work in the persistence context.
+- `saveAndFlush(entity)` invokes save and immediately requests flush; this can send SQL to the DB early **yet does not commit an open transaction**.
+- `repository.flush()` synchronizes pending changes in the persistence context per JPA semantics.
+- `saveAllAndFlush(entities)` flushes after processing the list; do not use it if you merely need to register multiple entities to commit together.
 
 ~~~java
 @Service
@@ -782,16 +782,16 @@ public class ProductService {
         Product product = repository.findById(id)
             .orElseThrow();
         product.changePrice(newPrice);
-        // Không cần saveAndFlush() vì product đã managed.
+        // No need for saveAndFlush() since product is already managed.
     }
 }
 ~~~
 
-Trong một transaction, Hibernate dirty checking xử lý thay đổi ở cuối. `saveAndFlush()` có thể hợp lý khi thực sự cần constraint/SQL side effect được áp dụng trước một bước khác. Không dùng nó như phương pháp mặc định cho mọi update.
+Within a transaction, Hibernate dirty checking handles the change at the end. `saveAndFlush()` makes sense when constraints/SQL side effects genuinely must take effect before a subsequent step. Do not use it as the default for every update.
 
 ### `@Modifying(clearAutomatically, flushAutomatically)`
 
-Spring Data JPA hỗ trợ:
+Spring Data JPA supports:
 
 ~~~java
 @Modifying(
@@ -804,13 +804,13 @@ Spring Data JPA hỗ trợ:
 int deactivateBulk(@Param("id") Long id);
 ~~~
 
-Đây là một cấu hình có thể hữu ích với bulk DML vì nó giải quyết hai vấn đề có chủ đích: flush pending changes trước bulk update và clear context sau bulk update để tránh stale objects.
+This configuration can be helpful with bulk DML because it addresses two deliberate concerns: flushing pending changes before the bulk update and clearing the context afterward to avoid stale objects.
 
-**Đổi lại**, `clearAutomatically = true` làm **mọi managed entities trong context** bị detach, không chỉ Product được update. Cần hiểu service workflow trước khi bật, và không đặt annotation này trên mọi method theo thói quen. Nó là extension của Spring Data, không phải annotation JPA chung.
+**In return**, `clearAutomatically = true` detaches **all managed entities in the context**, not only the updated `Product`. Understand the service workflow before enabling it, and do not place it on every method out of habit. It is a Spring Data extension, not a standard JPA annotation.
 
-## 22. Cấu hình read-only và thay thế bằng projection
+## 22. Read-only configuration and replacing with projections
 
-Nếu endpoint chỉ cần xem thông tin sản phẩm, không phải mọi lần đọc đều cần giữ hàng nghìn managed entities và dirty-checking metadata:
+If an endpoint only needs to view product information, not every read needs thousands of managed entities and dirty-checking metadata:
 
 ~~~java
 public record ProductView(
@@ -831,27 +831,27 @@ List<ProductView> views = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Giả định record có package đúng `com.example.dto`. DTO projection trả các giá trị cần cho API mà không cần tạo managed Product entity cho từng row. Điều này thường phù hợp hơn việc load entity rồi `clear()` ngay sau query.
+Assuming the record is in package `com.example.dto`. DTO projections return only the values needed by the API without creating managed `Product` entities for every row. This is usually far better than loading entities and immediately calling `clear()` after the query.
 
 ### Read-only mode
 
-Hibernate native có khả năng `Session.setDefaultReadOnly(true)` và read-only hints. Với entity read-only, Hibernate có thể giảm loaded-state snapshot/dirty checking đối với simple properties theo semantics hỗ trợ.
+Native Hibernate provides `Session.setDefaultReadOnly(true)` and read-only hints. For read-only entities, Hibernate can reduce loaded-state snapshots/dirty checking for simple properties under supported semantics.
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
     session.setDefaultReadOnly(true);
     Product p = session.find(Product.class, 42L);
-    // Chỉ đọc, không dự kiến ghi state của p.
+    // Read-only, not expecting to write p's state.
 }
 ~~~
 
-Spring `@Transactional(readOnly = true)` là hint/transaction setting có thể tối ưu một số cơ chế, nhưng không tự bảo đảm mọi ghi DB bị chặn trong mọi cấu hình. Không thay permission/DB access rules bằng readOnly flag.
+Spring `@Transactional(readOnly = true)` is a hint/transaction setting that can optimize certain behaviors, yet does not guarantee all DB writes are blocked in every configuration. Do not substitute a `readOnly` flag for permissions/DB access rules.
 
-**Kết luận:** nếu mục tiêu là giảm overhead của một read path, cân nhắc projection hoặc read-only mode phù hợp trước, thay vì gọi clear sau từng entity.
+**Conclusion:** if the goal is reducing read-path overhead, consider projections or an appropriate read-only mode first, instead of calling clear after every entity.
 
-## 23. `flush()` không sửa được vấn đề N+1 hoặc lazy loading
+## 23. `flush()` does not fix N+1 or lazy loading
 
-Ví dụ:
+Example:
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -864,32 +864,32 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Nếu `lines` là lazy collection, code có thể gây thêm query trên từng order (N+1). Gọi `entityManager.flush()` trước vòng lặp không làm Hibernate tự fetch tất cả `lines` hiệu quả hơn.
+If `lines` is a lazy collection, the code can emit an extra query per order (N+1). Calling `entityManager.flush()` before the loop will not make Hibernate fetch all `lines` more efficiently.
 
-Các lựa chọn liên quan đến N+1 là:
+Options addressing N+1 include:
 
-- JPQL `join fetch` khi cần cả collection và hiểu giới hạn pagination.
-- Hibernate batch fetching qua `@BatchSize` hoặc default batch fetch size.
-- DTO/projection/aggregate query nếu chỉ cần `count` hoặc field chọn lọc.
-- Fetch plan phù hợp với use case.
+- JPQL `join fetch` when needing the collection and respecting pagination limits.
+- Hibernate batch fetching via `@BatchSize` or default batch fetch size.
+- DTO/projection/aggregate queries if only needing `count` or selected fields.
+- A fetch plan tailored to the use case.
 
-Tương tự, gọi `clear()` trước khi truy cập lazy collection có thể gây `LazyInitializationException` hoặc khiến data không còn được tải qua context ban đầu; nó không phải cách “refresh lazy”.
+Likewise, calling `clear()` before accessing a lazy collection can cause `LazyInitializationException` or prevent loading through the original context; it is not a way to "refresh lazy" fields.
 
-### Lazy loading sau clear
+### Lazy loading after clear
 
 ~~~java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, orderId);
 entityManager.clear();
 
 int count = order.getLines().size();
-// Nếu lines chưa initialized, có thể gây LazyInitializationException.
+// If lines is uninitialized, can throw LazyInitializationException.
 ~~~
 
-Đây là hậu quả trực tiếp của detach, không phải lỗi `@OneToMany`. Nếu code cần collection, hãy fetch nó đúng lúc context còn quản lý entity, hoặc trả DTO đã chứa dữ liệu cần thiết.
+This is a direct consequence of detaching, not an `@OneToMany` bug. If code needs the collection, fetch it while the context still manages the entity, or return a DTO already containing the required data.
 
-## 24. Clear có thể phá graph và cascade giữa chừng
+## 24. Clear can break graphs and cascades mid-operation
 
-Giả sử:
+Suppose:
 
 ~~~java
 @Entity
@@ -913,27 +913,27 @@ PurchaseOrder order = entityManager.find(
     PurchaseOrder.class, orderId
 );
 
-// Thao tác A: thêm hoặc chỉnh con, cần cascade/dirty tracking.
+// Step A: add or edit child, requiring cascade/dirty tracking.
 entityManager.clear();
 
-// Thao tác B: tiếp tục sửa order đang được giữ trong biến Java.
-// Nhưng order giờ detached!
+// Step B: keep editing order held in the Java variable.
+// Yet order is now detached!
 tx.commit();
 ~~~
 
-Nếu chưa flush trước clear, thao tác A có thể không được ghi. Thao tác B sau clear không tự được dirty-checked. Với lazy collections chưa initialized, truy cập cũng có thể lỗi.
+Without flushing before clear, Step A may not be saved. Step B after clear is not dirty-checked automatically. With uninitialized lazy collections, accessing them may also fail.
 
-### `orphanRemoval` không phải bảo vệ trước clear
+### `orphanRemoval` does not protect against clear
 
-Nếu loại một child khỏi collection managed và định xóa orphan, nhưng `clear()` trước khi Hibernate đồng bộ hành động, việc xóa có thể không diễn ra. `orphanRemoval = true` không tự biến mọi `List.remove` thành SQL DELETE đã commit ngay lập tức.
+If you remove a child from a managed collection intending to delete the orphan, yet call `clear()` before Hibernate synchronizes the action, the deletion may never happen. `orphanRemoval = true` does not turn every `List.remove` into an immediately committed SQL DELETE.
 
-### Gọi clear sau flush có an toàn tuyệt đối?
+### Is calling clear after flush completely safe?
 
-Không. Flush rồi clear có thể giữ những SQL đã gửi trong transaction, nhưng các references đã detached. Nếu code sau đó thay đổi parent/child, sử dụng cascade, truy cập lazy field hoặc gọi remove trên detached object, semantics không còn giống lúc managed. Hãy thiết kế **điểm kết thúc công việc với graph** trước khi clear.
+No. Flush then clear keeps already-sent SQL within the transaction, yet the references are now detached. If code subsequently modifies parent/child, relies on cascades, accesses lazy fields, or calls remove on a detached object, semantics no longer match managed behavior. Plan a **clean completion point for the graph** before clearing.
 
-## 25. Clear và optimistic locking
+## 25. Clear and optimistic locking
 
-`@Version` giúp Hibernate phát hiện xung đột khi update managed entity. Nhưng:
+`@Version` helps Hibernate detect conflicts when updating a managed entity. However:
 
 ~~~java
 Product p = entityManager.find(Product.class, 42L);
@@ -941,17 +941,17 @@ entityManager.clear();
 p.changePrice(new BigDecimal("155.00"));
 ~~~
 
-không có dirty checking trên `p` sau clear. Không có SQL update thì cũng không có optimistic-locking check gắn với thay đổi đó.
+has no dirty checking on `p` after clear. Without a SQL update, there is no optimistic-locking check attached to that change.
 
-Ngược lại, nếu application merge một detached object có version cũ vào context mới, Hibernate có thể phát hiện stale state ở merge/flush/commit tùy mapping và phiên bản. Điều đó là một quy trình khác — **clear không phải công tắc reset version**.
+Conversely, if the application merges a detached object with a stale version into a new context, Hibernate can detect the stale state at merge/flush/commit depending on mapping and version. That is a separate workflow — **clear is not a version-reset switch**.
 
-### Bẫy “flush để tránh lost update”
+### The "flush early to avoid lost updates" trap
 
-Flush sớm không thay thế optimistic locking hoặc transaction isolation. Transaction A flush price 120 nhưng chưa commit; transaction B có thể đọc/cập nhật theo isolation và locking rules. Sử dụng `@Version`, DB constraints, locking hoặc atomic SQL thích hợp để bảo vệ invariant, không phụ thuộc việc flush sớm để “thắng” các giao dịch khác.
+Flushing early does not replace optimistic locking or transaction isolation. Transaction A flushes price 120 without committing; Transaction B can read/update per isolation and locking rules. Use `@Version`, DB constraints, locking, or atomic SQL to protect invariants, rather than relying on early flushes to "win" against other transactions.
 
-## 26. Sự khác nhau giữa clear và evict/detach
+## 26. Difference between clear and evict/detach
 
-Hibernate native API có `Session.evict(entity)`, JPA dùng `EntityManager.detach(entity)`. Cả hai biểu diễn việc tách entity cụ thể khỏi context, với các quy tắc cascade/tình huống tương ứng. `clear()` tác động toàn context.
+Native Hibernate API has `Session.evict(entity)`, while JPA uses `EntityManager.detach(entity)`. Both represent detaching a specific entity from the context, subject to cascade/context rules. `clear()` affects the entire context.
 
 ~~~java
 Product p1 = entityManager.find(Product.class, 1L);
@@ -962,66 +962,66 @@ System.out.println(entityManager.contains(p1)); // false
 System.out.println(entityManager.contains(p2)); // true
 ~~~
 
-Nếu chỉ muốn bỏ quản lý Product#1, `detach` hẹp hơn `clear`. Nhưng cũng phải đảm bảo đã flush những thay đổi ở p1 cần được giữ. Trong Hibernate, việc tách parent có collections/cascade cần hiểu ảnh hưởng tới graph.
+If you only want to stop managing `Product#1`, `detach` is narrower than `clear`. Still, ensure any edits on `p1` meant to be kept were flushed beforehand. In Hibernate, detaching a parent with collections/cascades requires understanding the effect on the graph.
 
-### Evict second-level cache không phải clear first-level cache
+### Evicting second-level cache is not clearing first-level cache
 
-Hibernate có APIs làm mất hiệu lực cache cấp hai như `SessionFactory.getCache().evictEntityData(...)`. Đây là vấn đề khác `Session.clear()`. Nếu một external system sửa DB, làm mới dữ liệu có thể đòi phối hợp first-level context, second-level cache và transaction isolation; gọi clear alone không chắc đảm bảo freshness khi cache cấp hai chứa stale state.
+Hibernate provides APIs to invalidate second-level cache such as `SessionFactory.getCache().evictEntityData(...)`. That is distinct from `Session.clear()`. If an external system modifies the DB, refreshing data may require coordinating first-level context, second-level cache, and transaction isolation; calling clear alone does not ensure freshness when the second-level cache holds stale state.
 
-## 27. Thời điểm gọi flush ảnh hưởng trigger, generated value và constraint
+## 27. Flush timing affects triggers, generated values, and constraints
 
-Database có thể có trigger hoặc generated columns:
+The database may have triggers or generated columns:
 
 ~~~sql
--- Ý tưởng schema:
--- Product INSERT làm DB trigger cập nhật thống kê hoặc audit row.
+-- Schema idea:
+-- Product INSERT fires a DB trigger updating statistics or an audit row.
 ~~~
 
-Khi `persist()` chỉ đăng ký insert chưa gửi SQL, trigger chưa chạy. Một `flush()` có thể khiến INSERT chạy và trigger có thể thực thi trong transaction. Nhưng:
+When `persist()` only registers an insert without sending SQL yet, the trigger has not run. A `flush()` can execute the INSERT so the trigger executes inside the transaction. However:
 
-1. Dữ liệu do trigger tạo cũng có thể chưa commit.
-2. Hibernate entity trong Java chưa chắc tự có mọi giá trị do trigger cập nhật nếu mapping không khai báo generated/readback thích hợp.
-3. SQL ở kết nối khác có thể chưa thấy những thay đổi chưa commit.
-4. Một constraint hoãn đến commit vẫn có thể phát hiện lỗi sau flush.
+1. Data created by the trigger may still be uncommitted.
+2. The Java Hibernate entity does not automatically receive every trigger-updated value unless the mapping declares appropriate generated/readback settings.
+3. SQL on other connections may not yet see uncommitted changes.
+4. Constraints deferred until commit can still fail after flush.
 
-Nếu nghiệp vụ cần giá trị generated từ DB, xem mapping của các generated attributes, `refresh`/returning support hoặc API thích hợp thay vì thêm flush rồi tin mọi field Java tự đổi.
+If business logic needs DB-generated values, inspect generated-attribute mappings, `refresh`/returning support, or suitable APIs rather than adding flush and expecting all Java fields to update magically.
 
-### Thời điểm SQL có thể chạy sớm vì ID generator
+### When SQL can execute early due to ID generators
 
-Với IDENTITY, INSERT thường cần chạy để có generated key ngay; sequence có thể cấp ID trước INSERT; table generator có hoạt động SQL riêng. Vì vậy “không gọi flush” không đồng nghĩa “chắc chắn không có SQL nào trước commit”.
+With `IDENTITY`, INSERT usually must run immediately to obtain the generated key; `SEQUENCE` can allocate IDs before INSERT; table generators run their own SQL work. Thus "did not call flush" does not mean "definitely no SQL ran before commit".
 
-## 28. Đo hiệu năng trước khi tối ưu flush/clear
+## 28. Measure performance before optimizing flush/clear
 
-Những chỉ số nên quan sát:
+Metrics to observe:
 
-| Triệu chứng | Giả thuyết | Kiểm chứng |
+| Symptom | Hypothesis | Verification |
 |---|---|---|
-| Nhiều SQL UPDATE cho một entity | Gọi flush nhiều lần giữa các setter hoặc callback/query triggers | SQL log theo transaction, Hibernate statistics. |
-| Nhiều câu INSERT đơn lẻ | IDENTITY hạn chế batching, SQL shape khác nhau, explicit flush per item | JDBC batch metrics, ID generator, driver log. |
-| Memory tăng theo số row import | Persistence context giữ nhiều managed entities/snapshots | Heap profile và số entities managed, batch flush/clear. |
-| CPU cao lúc commit | Dirty checking nhiều managed objects hoặc collection graph lớn | Profiling, transaction size, read-only/projection. |
-| SQL select lặp lại cùng ID | Gọi clear hoặc tạo nhiều contexts vô ích | Cache hit logs, Session lifecycle. |
-| LazyInitializationException sau clear | Entity/collection trở thành detached trước khi truy cập | Fetch plan và vị trí clear. |
-| DB không update dù setter chạy | Entity detached sau clear/detach, read-only/immutable | `contains()`, SQL logs, transaction boundaries. |
+| Multiple SQL UPDATEs for one entity | Multiple flushes between setters or callback/query triggers | Per-transaction SQL logs, Hibernate statistics. |
+| Many individual INSERTs | IDENTITY restricts batching, varied SQL shapes, explicit flush per item | JDBC batch metrics, ID generator, driver logs. |
+| Memory grows with imported rows | Persistence context retains many managed entities/snapshots | Heap profile and managed entity count, chunked flush/clear. |
+| High CPU at commit | Dirty checking many managed objects or large collection graphs | Profiling, transaction size, read-only/projections. |
+| Repeated SQL selects for same ID | Calling clear or creating contexts needlessly | Cache hit logs, Session lifecycle. |
+| `LazyInitializationException` after clear | Entity/collection became detached before access | Fetch plan and clear placement. |
+| DB not updating despite setters running | Entity detached after clear/detach, read-only/immutable | `contains()`, SQL logs, transaction boundaries. |
 
-Có thể bật:
+You can enable:
 
 ~~~properties
-# Ví dụ Spring Boot / Hibernate 6 trong môi trường thử nghiệm:
+# Spring Boot / Hibernate 6 example in a test environment:
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 hibernate.generate_statistics=true
 ~~~
 
-Tên logger và cách cấu hình statistics có thể khác theo phiên bản/framework. Log bind values có thể lộ dữ liệu nhạy cảm; không bật TRACE không kiểm soát ở production.
+Logger names and statistics configuration may vary by version/framework. Logging bind values can expose sensitive data; do not enable TRACE uncontrolled in production.
 
-### Một lưu ý quan trọng
+### An important note
 
-Số dòng SQL logger in ra **không luôn bằng số network round trips**; JDBC batching, driver rewriting và database protocol có thể khác. Nếu tối ưu batch, cần quan sát statistics, throughput và JDBC/DB metrics thay vì chỉ đếm dòng log.
+The number of SQL logger lines printed **does not always equal network round trips**; JDBC batching, driver rewriting, and database protocols can differ. When tuning batches, inspect statistics, throughput, and JDBC/DB metrics rather than only counting log lines.
 
-## 29. Anti-pattern: repository luôn `flush()` sau mỗi phương thức
+## 29. Anti-pattern: repository always calls `flush()` after every method
 
-Ví dụ không nên dùng mặc định:
+Example to avoid by default:
 
 ~~~java
 @Repository
@@ -1032,12 +1032,12 @@ class ProductRepositoryCustom {
     public void changePrice(long id, BigDecimal price) {
         Product p = em.find(Product.class, id);
         p.changePrice(price);
-        em.flush(); // Bắt buộc caller chịu một ranh giới SQL không cần thiết.
+        em.flush(); // Forces an unnecessary SQL boundary on the caller.
     }
 }
 ~~~
 
-Nếu caller dùng:
+If the caller runs:
 
 ~~~java
 @Transactional
@@ -1048,22 +1048,22 @@ public void updateManyProducts(List<PriceChange> changes) {
 }
 ~~~
 
-thì flush xảy ra mỗi lần gọi repository, làm mất cơ hội Hibernate gom nhiều thay đổi trong transaction. Repository cũng vô tình quyết định thời điểm constraint được kiểm tra và SQL side effects xảy ra, dù transaction thuộc service.
+then flush runs on every repository call, forfeiting Hibernate's ability to coalesce changes in the transaction. The repository also inadvertently dictates when constraints are checked and SQL side effects occur, even though the service owns the transaction.
 
-Một thiết kế thường rõ hơn:
+A clearer design:
 
 ~~~java
 public void changePrice(long id, BigDecimal price) {
     Product p = em.find(Product.class, id);
     if (p == null) throw new IllegalArgumentException("Missing product");
     p.changePrice(price);
-    // Caller/transaction manager kiểm soát flush boundary.
+    // Caller/transaction manager controls the flush boundary.
 }
 ~~~
 
-Nếu một phương thức thực sự cần SQL đã chạy trước khi trả kết quả, hãy biểu đạt yêu cầu đó rõ ràng trong tên/API và giải thích tại sao; đừng rải flush ở mọi write method.
+If a method genuinely needs SQL executed before returning, express that requirement clearly in its name/API and explain why; do not sprinkle flush into every write method.
 
-## 30. Anti-pattern: `flush(); clear();` sau mỗi lần save
+## 30. Anti-pattern: `flush(); clear();` after every save
 
 ~~~java
 @Transactional
@@ -1074,42 +1074,42 @@ public void saveProduct(Product product) {
 }
 ~~~
 
-Thoạt nhìn giống “save rồi giải phóng bộ nhớ”. Nhưng:
+At first glance it looks like "save and free memory". Yet:
 
-- Mất khả năng gom SQL cùng transaction của caller.
-- Tất cả managed entities khác, không chỉ `product`, đều bị detached.
-- Caller có thể giữ references và tiếp tục sửa nhưng không được dirty checking.
-- Lazy associations có thể không còn tải được.
-- Một giao dịch lớn có thể cần nhiều vòng load lại cùng entity.
-- Flush không phải commit, nên `product` chưa chắc đã được lưu vĩnh viễn dù method trả về.
+- Loses SQL coalescing across the caller's transaction.
+- Detaches all other managed entities, not just `product`.
+- Callers may hold references and keep modifying them without dirty checking.
+- Lazy associations may stop loading.
+- A larger transaction may end up reloading the same entity multiple times.
+- Flush is not commit, so `product` is not guaranteed permanently saved even after the method returns.
 
-Trong một service transaction bình thường, thường chỉ cần `persist()` hoặc thay đổi managed state rồi để transaction manager flush/commit. Cặp flush/clear thuộc **batch processing hoặc quy trình state management cụ thể**, không phải chuẩn CRUD.
+In a normal service transaction, usually `persist()` or mutating managed state is enough, letting the transaction manager handle flush/commit. The flush/clear pair belongs to **batch processing or specialized state-management workflows**, not standard CRUD.
 
-## 31. Anti-pattern: `clear()` để né optimistic-locking exception
+## 31. Anti-pattern: `clear()` to dodge optimistic-locking exceptions
 
-Giả sử transaction A load Product#42 với version 2, transaction B commit update version 3. A sửa và flush, gặp optimistic-locking exception.
+Suppose Transaction A loads `Product#42` at version 2, while Transaction B commits an update to version 3. A modifies and flushes, hitting an optimistic-locking exception.
 
-Sai:
+Wrong:
 
 ~~~java
 try {
     entityManager.flush();
 } catch (OptimisticLockException ex) {
     entityManager.clear();
-    // tiếp tục commit transaction cũ - KHÔNG NÊN
+    // continue committing the old transaction - DO NOT DO THIS
 }
 ~~~
 
-`clear()` không thay đổi row version trong DB, không sửa transaction rollback-only và không quyết định chiến lược giải quyết conflict. Sau lỗi:
+`clear()` does not change row version in the DB, does not clear rollback-only status, and does not establish a conflict resolution strategy. After the error:
 
-1. Rollback/kết thúc unit of work hiện tại theo framework.
-2. Chọn retry có giới hạn và idempotency nếu nghiệp vụ cho phép.
-3. Trong transaction mới, load state mới.
-4. Kiểm tra quy tắc merge/xung đột và thực hiện lại thao tác khi hợp lệ.
+1. Roll back/end the current unit of work per framework.
+2. Perform bounded, idempotent retries if business rules allow.
+3. In a fresh transaction, load fresh state.
+4. Check merge/conflict rules and reapply the operation when valid.
 
-Không “nuốt” optimistic-locking error rồi giả định mọi thứ đã commit.
+Do not "swallow" an optimistic-locking error and assume everything committed.
 
-## 32. Anti-pattern: ép flush để lấy ID mà không hiểu generator
+## 32. Anti-pattern: forcing flush to get an ID without understanding the generator
 
 ~~~java
 entityManager.persist(product);
@@ -1117,38 +1117,38 @@ entityManager.flush();
 Long id = product.getId();
 ~~~
 
-Với `SEQUENCE`, Hibernate thường có thể cấp ID ngay trong `persist()`, nên flush chỉ để lấy ID có thể không cần. Với `IDENTITY`, Hibernate thường insert để lấy key và ID có thể xuất hiện trước explicit flush theo bối cảnh. Với assigned ID/UUID, ID có thể đã được cấp khi tạo object.
+With `SEQUENCE`, Hibernate can usually assign the ID right inside `persist()`, so flushing just to get the ID may be unnecessary. With `IDENTITY`, Hibernate usually inserts to obtain the key, so the ID can appear before explicit flush depending on context. With assigned IDs/UUIDs, the ID is already populated at object construction.
 
-Điều quan trọng là hiểu **chiến lược sinh ID của entity** và yêu cầu thật:
+What matters is understanding the **entity's ID generation strategy** and actual requirement:
 
-- Muốn có ID để tạo association trong cùng persistence context? ORM thường có thể quản lý thứ tự insert và FK.
-- Muốn row thật sự đã tồn tại để native SQL trong cùng transaction tham chiếu? Có thể cần flush.
-- Muốn row chắc chắn đã commit để service khác đọc? Flush **không đủ**, cần commit và isolation/communication phù hợp.
+- Need the ID to wire associations in the same persistence context? The ORM usually manages insert order and FKs.
+- Need the row actually present in the DB for native SQL in the same transaction to reference it? Flush may be needed.
+- Need the row committed for another service to read it? Flush **is not enough**; commit and proper isolation/communication are required.
 
-Gọi flush theo thói quen để lấy ID có thể khiến code trông đúng trong một generator nhưng gây overhead và rối transaction boundary.
+Habitually flushing to get an ID can appear harmless under one generator while causing overhead and muddying transaction boundaries.
 
-## 33. Phân biệt flush với `savepoint` và retry
+## 33. Distinguishing flush from `savepoint` and retries
 
-Một số hệ quản trị hỗ trợ transaction savepoint. Hibernate flush **không tạo savepoint**; nó chỉ gửi SQL.
+Some DBMSs support transaction savepoints. Hibernate flush **does not create a savepoint**; it only sends SQL.
 
 ~~~text
 BEGIN TX
   persist(A)
-  flush()          <-- SQL INSERT(A) đã chạy trong transaction
+  flush()          <-- SQL INSERT(A) ran in transaction
   persist(B)
-  flush()          <-- SQL INSERT(B) có thể lỗi
+  flush()          <-- SQL INSERT(B) may fail
 ROLLBACK
 ~~~
 
-Nếu rollback toàn transaction, cả A và B không được commit. Muốn rollback một phần sau savepoint đòi hỏi một chiến lược transaction/JDBC riêng và phải xử lý sự lệch giữa persistence context với DB khi thực hiện savepoint rollback. Không coi việc rollback SQL ở savepoint là Hibernate tự hoàn nguyên tất cả Java managed state/snapshots.
+Rolling back the whole transaction leaves neither A nor B committed. Partial rollback to a savepoint requires a dedicated transaction/JDBC strategy and resolving divergence between the persistence context and the DB on savepoint rollback. Do not assume rolling back SQL at a savepoint automatically reverts all Java managed state/snapshots in Hibernate.
 
-### Retry sau exception
+### Retrying after an exception
 
-Nếu transaction gặp lỗi SQL, cách an toàn thường là kết thúc context lỗi và chạy lại nghiệp vụ trong transaction mới; không gọi `clear()` rồi retry vài câu SQL trên context/transaction đang ở trạng thái không xác định.
+If a transaction hits a SQL error, the safe path is usually ending the failed context and rerunning business logic in a fresh transaction; never call `clear()` and retry partial SQL on a context/transaction in an indeterminate state.
 
-## 34. Tài nguyên và thời gian sống của persistence context
+## 34. Resources and persistence context lifetime
 
-Trong ứng dụng request/transaction-scoped EntityManager, một transaction thường có thời gian sống ngắn:
+In applications using request/transaction-scoped `EntityManager`s, a transaction typically has a short lifetime:
 
 ~~~text
 HTTP request
@@ -1156,21 +1156,21 @@ HTTP request
   +-- service @Transactional
         |
         +-- find / persist / mutate
-        +-- lazy loading khi còn transaction
+        +-- lazy loading while transaction active
         +-- flush at needed boundary / commit
         |
       transaction ends
 ~~~
 
-Nếu context kết thúc đúng lúc, ít cần gọi clear thủ công. Ngược lại, extended persistence contexts hoặc các batch jobs giữ Session rất lâu có thể khiến managed state tăng, vì thế cần kế hoạch flush/clear/detach hoặc chia transaction có chủ đích.
+When the context closes promptly, manual clearing is rarely needed. Conversely, extended persistence contexts or long-running batch jobs keeping a Session open a long time can accumulate managed state, calling for deliberate flush/clear/detach planning or splitting transactions.
 
-### Không nhầm OSIV với nhu cầu clear
+### Do not confuse OSIV with needing clear
 
-Open Session in View có thể giữ persistence context mở trong lúc render response, cho phép lazy loading trong view nhưng cũng có những trade-off như phát SQL ngoài service transaction và khó dự đoán query count. Gọi clear ở cuối controller không giải quyết thiết kế fetch/transaction; thường rõ hơn là tạo DTO đầy đủ trong service và đóng transaction ở ranh giới phù hợp.
+Open Session in View can keep the persistence context open during response rendering, allowing lazy loading in views at the cost of trade-offs such as SQL firing outside service transactions and unpredictable query counts. Calling clear at the end of a controller does not fix fetch/transaction design; it is usually cleaner to assemble complete DTOs inside the service and close transactions at proper boundaries.
 
-## 35. Cách viết service có ranh giới rõ, không rải flush/clear
+## 35. Writing services with clean boundaries without scattering flush/clear
 
-Ví dụ một nghiệp vụ đổi giá nhiều sản phẩm, yêu cầu **atomicity**:
+Example of a multi-product price update requiring **atomicity**:
 
 ~~~java
 @Service
@@ -1195,29 +1195,29 @@ public class PriceService {
             product.changePrice(change.newPrice());
         }
 
-        // Không cần explicit flush hay clear.
-        // Transaction manager xử lý commit/rollback.
+        // No explicit flush or clear needed.
+        // The transaction manager handles commit/rollback.
     }
 }
 
 public record PriceChange(long productId, BigDecimal newPrice) {}
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Business transaction bao trùm mọi thay đổi.
-- Nếu validation thất bại trước flush, không cần “undo từng update”.
-- Hibernate có thể lập các SQL updates theo unit of work.
-- Mọi entity được quản lý xuyên suốt method.
-- Không cần caller biết chi tiết flush mode hoặc detached state.
+- The business transaction covers all changes.
+- If validation fails before flush, no need to "undo individual updates".
+- Hibernate can plan SQL updates per unit of work.
+- All entities remain managed throughout the method.
+- Callers do not need to know flush mode or detached state details.
 
-Nếu yêu cầu đổi sang **mỗi 100 row commit một transaction**, đây là **một nghiệp vụ/processing contract khác** và phải được thiết kế rõ (kết quả từng lô, retry, idempotency), không chỉ thêm `flush(); clear()` vào vòng lặp.
+If the requirement changes to **committing one transaction per 100 rows**, that is a **different business/processing contract** that must be explicitly designed (per-chunk outcomes, retries, idempotency), not merely adding `flush(); clear()` inside the loop.
 
-## 36. Kiểm thử tác động của flush có chủ đích
+## 36. Testing the effects of deliberate flush
 
-### Test A — Managed update không cần explicit flush
+### Test A — Managed update needs no explicit flush
 
-Trong transaction test:
+In a test transaction:
 
 ~~~java
 tx.begin();
@@ -1231,9 +1231,9 @@ assert reloaded.getUnitPrice()
     .compareTo(new BigDecimal("125.00")) == 0;
 ~~~
 
-Với test thực tế, dùng JUnit/AssertJ thay vì Java `assert` nếu runtime chưa bật `-ea`, và chuẩn bị dữ liệu/transaction teardown rõ. Mục tiêu là chứng minh commit-triggered flush có thể ghi state mà application không cần gọi flush sau setter.
+In real tests, use JUnit/AssertJ instead of Java `assert` in case `-ea` is off, and prepare clear data/transaction teardown. The goal is demonstrating that commit-triggered flush writes state without the app calling flush after setters.
 
-### Test B — Flush rồi rollback không lưu lâu dài
+### Test B — Flush then rollback does not persist
 
 ~~~java
 tx.begin();
@@ -1243,9 +1243,9 @@ entityManager.flush();
 tx.rollback();
 ~~~
 
-Trong transaction/context mới, query DB và xác nhận giá chưa commit. Đừng dùng chính object `p` sau rollback làm nguồn kết quả DB.
+In a new transaction/context, query the DB and verify the price did not commit. Do not use the `p` object itself after rollback as evidence of DB state.
 
-### Test C — Clear trước flush bỏ thay đổi
+### Test C — Clear before flush discards changes
 
 ~~~java
 tx.begin();
@@ -1255,9 +1255,9 @@ entityManager.clear();
 tx.commit();
 ~~~
 
-Reload trong context mới; với mapping thông thường, không có UPDATE cho thay đổi đang bị detach. Test này làm rõ clear không phải commit hoặc flush.
+Reload in a new context; under normal mapping, there is no UPDATE for the detached edit. This test clarifies that clear is neither commit nor flush.
 
-### Test D — Flush sớm làm lỗi constraint xuất hiện sớm
+### Test D — Early flush surfaces constraint errors earlier
 
 ~~~java
 tx.begin();
@@ -1267,14 +1267,14 @@ entityManager.persist(
 entityManager.persist(
     new Product("DUP-SKU", "B", new BigDecimal("20.00"))
 );
-entityManager.flush(); // Dự kiến unique violation ở flush hoặc DB.
+entityManager.flush(); // Expect unique violation at flush or DB.
 ~~~
 
-Sau exception, rollback/kết thúc context. Không nuốt exception rồi tiếp tục chạy test khác trên Session đó.
+After the exception, roll back/end the context. Do not swallow the exception and continue running more tests on that Session.
 
-## 37. Kiểm thử tác động của clear có chủ đích
+## 37. Testing the effects of deliberate clear
 
-### Test E — Clear tách mọi entities
+### Test E — Clear detaches all entities
 
 ~~~java
 tx.begin();
@@ -1289,9 +1289,9 @@ assert !entityManager.contains(second);
 tx.rollback();
 ~~~
 
-Nếu muốn chỉ tách một entity, thử `detach(first)` để so sánh; `second` vẫn managed nếu không bị cascade/detach theo mapping.
+To detach just one entity, try `detach(first)` to compare; `second` stays managed unless cascaded by detach per mapping.
 
-### Test F — Bulk UPDATE tạo managed state cũ
+### Test F — Bulk UPDATE creates stale managed state
 
 ~~~java
 tx.begin();
@@ -1302,77 +1302,77 @@ entityManager.createQuery(
 ).setParameter("id", 42L)
  .executeUpdate();
 
-// p có thể còn giữ field active cũ.
-entityManager.refresh(p); // Tải lại DB state theo mapping/isolation.
+// p may still hold the old active field.
+entityManager.refresh(p); // Reload DB state per mapping/isolation.
 
 tx.commit();
 ~~~
 
-Lặp lại với `clear()` rồi `find()` mới trong một transaction được kiểm soát. Mục tiêu là quan sát lý do thật sự cần refresh/clear sau bulk DML chứ không coi clear là bước bắt buộc của mọi query.
+Repeat using `clear()` followed by a fresh `find()` inside a controlled transaction. The goal is observing why refresh/clear is genuinely needed after bulk DML, rather than treating clear as mandatory after every query.
 
-### Test G — Batch và managed count
+### Test G — Batch and managed count
 
-Import vài nghìn entities theo hai cách:
+Import several thousand entities in two ways:
 
-1. `persist()` toàn bộ trong một transaction, chỉ commit cuối.
-2. `persist()` theo nhóm 50, `flush()` rồi `clear()` ở điểm kết thúc mỗi nhóm.
+1. `persist()` all in one transaction, committing only at the end.
+2. `persist()` in chunks of 50, `flush()` then `clear()` at the end of each chunk.
 
-Theo dõi heap memory, SQL statements, JDBC batching và total duration. Dữ liệu test phải phù hợp schema; thử cùng generator/dialect/connection pool để so sánh có ý nghĩa. Bài thử không nhằm khẳng định cách 2 luôn nhanh hơn; nó thể hiện trade-off memory, flush overhead và batch execution.
+Monitor heap memory, SQL statements, JDBC batching, and total duration. Test data must match the schema; keep generator/dialect/connection pool identical for a meaningful comparison. The experiment is not meant to prove Option 2 is always faster; it illustrates the trade-off between memory, flush overhead, and batch execution.
 
-## 38. Checklist tự hỏi trước khi gọi
+## 38. Self-question checklist before calling
 
-**Trước khi viết `flush()`**, hãy trả lời:
+**Before writing `flush()`**, answer:
 
-1. Có cần **SQL đã được gửi xuống database ngay tại dòng này** không? Vì sao?
-2. ORM/transaction manager có tự flush trước query/commit đủ cho nhu cầu chưa?
-3. Đây có phải một unit of work mà việc flush sớm sẽ chia nhỏ cơ hội batching?
-4. Nếu flush ném exception, đã có rollback/error boundary phù hợp chưa?
-5. Có đang nhầm “SQL đã chạy” với “transaction đã commit” không?
+1. Does **SQL genuinely need to be sent to the database right at this line**? Why?
+2. Does the ORM/transaction manager already auto-flush before queries/commit enough for the requirement?
+3. Is this a unit of work where early flushing fragments batching opportunities?
+4. If flush throws an exception, are proper rollback/error boundaries in place?
+5. Are you confusing "SQL executed" with "transaction committed"?
 
-**Trước khi viết `clear()`**, hãy trả lời:
+**Before writing `clear()`**, answer:
 
-1. Có thật sự muốn **detach toàn bộ managed entities** trong context này không?
-2. Mọi pending changes cần giữ đã được flush/commit ở boundary phù hợp chưa?
-3. Code sau có còn dùng những entity references ấy để sửa field, cascade, lazy load hoặc remove không?
-4. Có thể dùng `detach(entity)` hay `refresh(entity)` với phạm vi hẹp hơn không?
-5. Nếu mục tiêu là giảm RAM, đã đo context size/heap và chọn batch size phù hợp chưa?
-6. Nếu mục tiêu là tránh stale state sau bulk DML, đã xác định đúng tập entities bị tác động và transaction semantics chưa?
+1. Do you truly want to **detach every managed entity** in this context?
+2. Have all pending changes that must be kept already been flushed/committed at the right boundary?
+3. Will subsequent code still use those entity references to edit fields, cascade, lazy-load, or remove?
+4. Would `detach(entity)` or `refresh(entity)` with narrower scope work instead?
+5. If the goal is reducing RAM, have you measured context size/heap and picked a suitable batch size?
+6. If the goal is avoiding stale state after bulk DML, have you identified affected entities and transaction semantics?
 
-Nếu không trả lời được lý do trực tiếp, **bỏ lời gọi tường minh và để Hibernate/transaction manager quản lý** thường là điểm bắt đầu an toàn hơn.
+If you cannot answer with a direct reason, **omitting the explicit call and letting Hibernate/the transaction manager handle it** is usually the safer starting point.
 
-## 39. Bảng quyết định nhanh cho các tình huống phổ biến
+## 39. Quick decision table for common scenarios
 
-| Tình huống | Có cần explicit flush? | Có cần explicit clear? | Cách ưu tiên |
+| Scenario | Need explicit flush? | Need explicit clear? | Preferred approach |
 |---|---|---|---|
-| Sửa một field của managed entity trong `@Transactional` | **Thường không** | **Không** | Để dirty checking và commit xử lý. |
-| `persist()` một entity mới | Thường không | Không | Để flush/commit theo transaction; hiểu ID generator. |
-| `persist()` nhiều entities nhỏ trong một transaction | Thường không | Không | Gom unit of work, cân nhắc batching khi cần. |
-| Import hàng trăm nghìn row, context tăng quá lớn | **Có thể có**, theo lô | **Có thể có**, sau flush | Batch boundary rõ ràng; xử lý detached state. |
-| Cần native SQL trong **cùng transaction** thấy INSERT pending | **Có thể cần** | Thường không | Flush trước dependency, kiểm tra connection. |
-| Muốn DB constraint được kiểm tra trước bước tiếp theo | **Có thể cần** | Không | Explicit flush rồi xử lý lỗi/rollback. |
-| HQL/JPQL SELECT bình thường với AUTO flush | Thường không | Không | Để provider quyết định flush phù hợp. |
-| Bulk HQL UPDATE/DELETE làm stale managed entities | Có thể cần **trước** bulk | Có thể cần **sau** bulk | Flush pending writes; clear/refresh theo phạm vi. |
-| Muốn tải lại **một** managed entity | Không vì mục tiêu reload | Không bắt buộc | `refresh(entity)` nếu phù hợp. |
-| Muốn bỏ quản lý **một** entity | Không tự động | Không | `detach(entity)`; nhớ pending changes. |
-| Muốn “giảm số SQL SELECT” | Không | **Không** | Fetch plan, projections, batch fetching, identity map. |
-| Gặp Hibernate/JDBC exception khi flush | Không gọi lại một cách mù quáng | Clear không sửa lỗi | Rollback và tạo unit of work mới. |
-| Đã flush nhưng chưa commit | Đã thực hiện | Không phải bước commit | Commit/rollback theo transaction. |
+| Edit a field on a managed entity in `@Transactional` | **Usually no** | **No** | Let dirty checking and commit handle it. |
+| `persist()` a new entity | Usually no | No | Let transaction handle flush/commit; know your ID generator. |
+| `persist()` many small entities in one transaction | Usually no | No | Coalesce in unit of work, consider batching when needed. |
+| Import hundreds of thousands of rows, context grows too large | **Possibly**, per chunk | **Possibly**, after flush | Clear batch boundaries; handle detached state. |
+| Native SQL in the **same transaction** needs to see pending INSERT | **Possibly needed** | Usually no | Flush before dependency; verify same connection. |
+| Want DB constraints checked before next step | **Possibly needed** | No | Explicit flush then handle errors/rollback. |
+| Normal HQL/JPQL SELECT with AUTO flush | Usually no | No | Let provider decide appropriate flush. |
+| Bulk HQL UPDATE/DELETE leaves managed entities stale | Possibly **before** bulk | Possibly **after** bulk | Flush pending writes; scoped clear/refresh. |
+| Want to reload **one** managed entity | Not for reloading | Not required | `refresh(entity)` if appropriate. |
+| Want to stop managing **one** entity | Not automatically | No | `detach(entity)`; remember pending changes. |
+| Want to "reduce SQL SELECT count" | No | **No** | Fetch plans, projections, batch fetching, identity map. |
+| Hit Hibernate/JDBC exception at flush | Do not blindly retry | Clear does not fix errors | Roll back and start a fresh unit of work. |
+| Already flushed but not committed | Done | Not a commit step | Commit/roll back per transaction. |
 
-Đây là gợi ý về ý định nghiệp vụ, không phải danh sách lệnh phải chạy. Một project có extended persistence context, flush mode MANUAL hoặc infrastructure khác cần quy tắc riêng, nhưng nguyên tắc **tường minh về mục đích** vẫn giữ nguyên.
+These are intent-based guidelines, not a mandatory checklist of calls to insert. Projects with extended persistence contexts, `MANUAL` flush mode, or custom infrastructure need specific rules, yet the principle of **explicit purpose** remains the same.
 
-## 40. Mô hình tư duy cuối cùng
+## 40. Final mental model
 
 ~~~mermaid
 flowchart TD
-    A["Muốn gọi flush() hoặc clear()?"] --> B{"Mục tiêu là gì?"}
-    B -- "Chỉ sửa managed entity bình thường" --> C["Không gọi theo thói quen; để transaction/dirty checking xử lý"]
-    B -- "Cần SQL chạy ngay trong transaction" --> D["flush() có chủ đích; nhớ chưa commit"]
-    B -- "Muốn giải phóng managed state theo lô" --> E["flush() thành công rồi clear() khi không còn cần refs managed"]
-    B -- "Muốn bỏ quản lý một entity" --> F["detach(entity) thay vì clear() toàn context"]
-    B -- "Muốn đọc lại DB state" --> G["refresh(entity) hoặc transaction/context mới"]
-    B -- "Bulk DML gây stale context" --> H["Xử lý pending writes, rồi refresh/clear theo phạm vi"]
-    B -- "Gặp flush exception" --> I["Rollback, kết thúc unit of work; clear không chữa transaction"]
-    C --> J["Kiểm tra SQL/transaction behavior theo workload"]
+    A["Want to call flush() or clear()?"] --> B{"What is the goal?"}
+    B -- "Just normal edits on managed entities" --> C["Do not call out of habit; let transaction/dirty checking handle it"]
+    B -- "Need SQL executed now in transaction" --> D["Intentional flush(); remember not committed yet"]
+    B -- "Free managed state in batches" --> E["Successful flush() then clear() when managed refs are no longer needed"]
+    B -- "Unmanage a single entity" --> F["detach(entity) instead of clearing whole context"]
+    B -- "Re-read DB state" --> G["refresh(entity) or new transaction/context"]
+    B -- "Bulk DML left stale context" --> H["Handle pending writes, then scoped refresh/clear"]
+    B -- "Hit flush exception" --> I["Roll back, end unit of work; clear does not heal transaction"]
+    C --> J["Verify SQL/transaction behavior against workload"]
     D --> J
     E --> J
     F --> J
@@ -1381,6 +1381,6 @@ flowchart TD
     I --> J
 ~~~
 
-**Quy tắc thực hành quan trọng nhất:** `flush()` và `clear()` không phải cặp lệnh “lưu và dọn” cần gọi sau mọi thao tác Hibernate. Với managed entities trong một transaction bình thường, Hibernate đã có **persistence context, dirty checking, write-behind và flush tại các ranh giới cần thiết**. Explicit flush chỉ nên đặt khi cần bảo đảm SQL pending được gửi tại một thời điểm xác định; explicit clear chỉ nên dùng khi thật sự muốn bỏ managed state của context, hiểu rõ dữ liệu chưa flush và hậu quả detached.
+**Most important practical rule:** `flush()` and `clear()` are not a "save and clean" pair to call after every Hibernate operation. For managed entities inside a normal transaction, Hibernate already has a **persistence context, dirty checking, write-behind, and flushing at necessary boundaries**. Explicit flush should only be placed when pending SQL must be guaranteed at a specific point; explicit clear should only be used when you genuinely intend to drop the context's managed state, fully understanding unflushed data and detached consequences.
 
-Nếu mục tiêu là tối ưu hiệu năng, hãy đo SQL, batching, context memory và transaction duration. Nếu mục tiêu là giải quyết dữ liệu stale, hãy phân biệt refresh, detach, clear và transaction mới. Nếu mục tiêu là xử lý lỗi, rollback đúng boundary — **không dùng clear như công cụ xóa exception**. Khi mỗi lời gọi `flush()` hay `clear()` đều có lý do cụ thể, code vừa đơn giản hơn vừa tránh được các lỗi tinh vi về mất thay đổi, cập nhật trễ, lazy loading và tính nguyên tử giao dịch.
+If the goal is optimizing performance, measure SQL, batching, context memory, and transaction duration. If the goal is resolving stale data, distinguish refresh, detach, clear, and new transactions. If the goal is handling errors, roll back at the proper boundary — **never use clear as an exception-eraser**. When every `flush()` or `clear()` call has a concrete justification, code becomes simpler and avoids subtle bugs involving lost updates, delayed writes, lazy loading failures, and broken transaction atomicity.

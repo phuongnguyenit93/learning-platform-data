@@ -1,200 +1,200 @@
-# Thiết kế trạng thái sự cố và điều kiện chuyển trạng thái
+# Designing Incident States and Transition Conditions
 
-Hãy hình dung một sự cố thanh toán: tỷ lệ giao dịch thất bại tăng cao, đội trực rollback bản triển khai và biểu đồ lỗi nhanh chóng xanh trở lại. Nếu hệ thống quản lý incident tự động chuyển ngay sang **Đã giải quyết**, người điều phối có thể ngừng theo dõi dù vẫn còn hàng nghìn giao dịch trong hàng đợi chưa được xử lý. Ngược lại, nếu ticket cứ ở trạng thái **Đang điều tra** trong suốt quá trình ứng phó, nhóm liên quan không biết khi nào đã giảm thiểu, khi nào cần theo dõi ổn định và khi nào có thể đóng.
+Imagine a payment incident: transaction failure rate spikes, the on-call team rolls back the deployment, and the error chart quickly turns green again. If the incident management system automatically transitions immediately to **Resolved**, coordinators may stop watching even while thousands of transactions remain stuck in the processing queue. Conversely, if the ticket stays in **Investigating** throughout the entire response, related teams cannot tell when mitigation has taken effect, when stability monitoring is underway, or when closure is safe.
 
-Trong chủ đề **Vòng đời sự cố** của module **DEVOPS_INCIDENT_MANAGEMENT**, thiết kế trạng thái không chỉ là đặt tên các cột trên bảng công việc. Đó là cách chuyển các quyết định vận hành — phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận phục hồi và đóng sự cố — thành **những chuyển trạng thái có điều kiện rõ ràng, bằng chứng kiểm chứng được và người chịu trách nhiệm**. Truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó cũng cần bám vào các quyết định đó.
+Within the **Incident Lifecycle** topic of the **DEVOPS_INCIDENT_MANAGEMENT** module, state design is not just naming columns on a workboard. It is how operational decisions—detection, impact severity triage, Incident Command organization, investigation, mitigation, recovery verification, and incident closure—are translated into **state transitions with explicit conditions, verifiable evidence, and clear accountability**. Emergency communication, blameless postmortems, runbook improvements, and response drills also rely on those decisions.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-Sau bài này, bạn có thể thiết kế một state machine tối thiểu cho incident; định nghĩa điều kiện vào/ra cho từng trạng thái; phân quyền chuyển trạng thái; kiểm soát trường hợp tái phát, nhầm cảnh báo, xử lý trùng lặp; và ghi lịch sử có thể kiểm toán. Bạn cũng có thể đánh giá một quy trình sẵn có dựa trên các câu hỏi: **trạng thái đang mô tả điều gì, ai được thay đổi, dựa vào bằng chứng nào và hệ quả của thay đổi là gì?**
+After this lesson, you can design a minimal state machine for incidents; define entry and exit conditions for each state; assign transition permissions; handle recurrences, false alerts, and duplicates; and record an auditable history. You can also evaluate an existing workflow using four questions: **what does the state describe, who is allowed to change it, based on what evidence, and what are the side effects of changing it?**
 
-## 1. “Trạng thái incident” cần đại diện cho điều gì?
+## 1. What Should an "Incident State" Represent?
 
-Trạng thái incident mô tả **vị trí hiện tại của hoạt động điều phối ứng phó**, không phải chỉ số sức khỏe duy nhất của một thành phần kỹ thuật. Ví dụ:
+An incident state describes **the current position of response coordination**, not a single health metric of a technical component. For example:
 
-| Khía cạnh | Câu hỏi trả lời | Ví dụ giá trị |
+| Dimension | Question Answered | Example Values |
 |---|---|---|
-| **Incident workflow state** | Đội ứng phó đang ở bước quyết định nào? | `RESPONDING`, `MONITORING`, `RESOLVED`. |
-| **Severity** | Sự cố nghiêm trọng đến đâu, cần huy động ở mức nào? | SEV1, SEV2, SEV3. |
-| **User impact** | Người dùng hiện bị ảnh hưởng ở mức nào? | 20% checkout lỗi; ảnh hưởng đã giảm còn 0,4%. |
-| **Technical hypothesis** | Điều gì có thể gây ra lỗi? | Đường định tuyến vừa triển khai có dấu hiệu timeout. |
-| **Customer communication** | Người dùng đã nhận cập nhật gì? | Investigating, Identified, Monitoring, Resolved trên status page. |
-| **Follow-up** | Việc sửa chữa dài hạn đang đến đâu? | Postmortem đang soạn; runbook đang cập nhật. |
+| **Incident workflow state** | Which decision step is the response team currently in? | `RESPONDING`, `MONITORING`, `RESOLVED`. |
+| **Severity** | How severe is the incident and what mobilization level is needed? | SEV1, SEV2, SEV3. |
+| **User impact** | To what extent are users currently affected? | 20% checkout errors; impact reduced to 0.4%. |
+| **Technical hypothesis** | What might be causing the fault? | Newly deployed routing path shows timeout signals. |
+| **Customer communication** | What updates have users received? | Investigating, Identified, Monitoring, Resolved on the status page. |
+| **Follow-up** | Where do long-term remediation tasks stand? | Postmortem being drafted; runbook being updated. |
 
-Không nên gộp các khía cạnh vào một trường như `SEV1_MITIGATED_WAITING_CUSTOMER_UPDATE`. Làm vậy khiến số lượng trạng thái tăng nhanh, khó tự động hóa và làm mờ ý nghĩa. Một incident **SEV1 vẫn có thể ở trạng thái MONITORING**; một incident **RESOLVED vẫn có hành động postmortem chưa hoàn thành**. Các chiều thông tin nên được lưu độc lập và liên kết trong cùng hồ sơ.
+Do not collapse multiple dimensions into one field like `SEV1_MITIGATED_WAITING_CUSTOMER_UPDATE`. Doing so multiplies states rapidly, hinders automation, and blurs meaning. A **SEV1 incident can still be in MONITORING**; a **RESOLVED incident can still have incomplete postmortem actions**. Separate dimensions should be stored independently and linked within the same record.
 
-**Nguyên tắc mô hình hóa:** trạng thái thể hiện **cam kết/điểm kiểm soát** của quy trình; còn công việc “đang xem log”, “đang rollback”, “đợi người phụ trách” thường là **hoạt động hoặc hành động**, không nhất thiết là trạng thái mới.
+**Modeling principle:** states represent **process commitments/checkpoints**; activities like "reading logs," "running rollback," or "waiting for an owner" are usually **actions or tasks**, not new workflow states.
 
-### Những thuộc tính làm nên một trạng thái hữu ích
+### Attributes of a Useful State
 
-Một trạng thái nên có đủ bốn thành phần:
+Each state should have four complete elements:
 
-1. **Ý nghĩa vận hành**: đọc tên là biết đội đang phải làm gì và điều gì chưa được khẳng định.
-2. **Điều kiện vào**: điều gì đã được xác nhận hoặc quyết định để chuyển tới trạng thái đó.
-3. **Điều kiện ra**: bằng chứng nào cho phép chuyển sang bước tiếp theo hoặc quay lại ứng phó.
-4. **Trách nhiệm và hệ quả**: ai được phép chuyển, cần ghi nhận gì, ai phải được thông báo.
+1. **Operational meaning**: reading the name tells the team what they must do and what is not yet confirmed.
+2. **Entry criteria**: what has been confirmed or decided to transition into this state.
+3. **Exit criteria**: what evidence allows moving to the next step or returning to active response.
+4. **Accountability and side effects**: who is authorized to transition, what must be recorded, and who must be notified.
 
-Nếu hai trạng thái có cùng điều kiện vào/ra và cùng trách nhiệm, cần cân nhắc gộp. Nếu một trạng thái không xác định được lúc nào kết thúc, cần sửa lại tiêu chí thay vì thêm vô số nhãn “in progress”.
+If two states share the same entry/exit conditions and accountability, consider merging them. If a state has no clear ending condition, fix its criteria instead of adding endless "in progress" labels.
 
-## 2. Chọn bộ trạng thái tối thiểu
+## 2. Choosing a Minimal State Set
 
-Một mô hình tham khảo cho dịch vụ đang vận hành production:
+A reference model for production operations:
 
-| Trạng thái | Ý nghĩa | Điều **chưa** được phép kết luận |
+| State | Meaning | What Must **Not** Be Concluded Yet |
 |---|---|---|
-| **DECLARED** – đã công bố incident | Tác động hoặc nguy cơ đủ để kích hoạt quy trình; incident có ID, mức độ tạm thời và người tiếp nhận. | Chưa cần biết nguyên nhân gốc; chưa thể nói đã phục hồi. |
-| **RESPONDING** – đang ứng phó | Incident Command đang điều phối điều tra và hành động giảm thiểu; có kế hoạch, người thực hiện và nhịp cập nhật. | Thực hiện rollback hay deploy xong chưa có nghĩa đã giảm thiểu thành công. |
-| **MONITORING** – đang xác minh phục hồi | Tác động đã giảm đến mức cho phép theo dõi; đội đang kiểm chứng ổn định, luồng nghiệp vụ và hậu quả tồn đọng. | Alert tắt chưa đồng nghĩa đã phục hồi hoàn toàn. |
-| **RESOLVED** – đã xác nhận phục hồi | Đã thỏa các tiêu chí phục hồi, có bằng chứng và quyết định xác nhận. | Chưa chắc postmortem đã xong hoặc mọi biện pháp dài hạn đã triển khai. |
-| **CLOSED** – đã đóng điều phối | Đã hoàn tất việc ghi nhận, truyền thông và bàn giao những việc tồn dư; chế độ điều phối khẩn cấp kết thúc. | Không đồng nghĩa hệ thống đã khắc phục nguyên nhân gốc vĩnh viễn. |
-| **CANCELLED** – hủy khai báo không hợp lệ | Bản ghi được xác nhận là false positive, tạo nhầm hoặc trùng và đã được ghi lý do/liên kết. | Không phải cách “đóng nhanh” một sự cố **đã có tác động thật**. |
+| **DECLARED** – incident declared | Impact or risk is sufficient to activate the process; the incident has an ID, provisional severity, and owner. | Root cause need not be known; cannot yet claim recovery. |
+| **RESPONDING** – active response | Incident Command is coordinating investigation and mitigation actions; plan, owners, and update cadence exist. | Completing a rollback or deployment does not mean mitigation succeeded. |
+| **MONITORING** – verifying recovery | Impact has dropped to a level permitting observation; the team is verifying stability, business flows, and lingering consequences. | Alerts clearing does not equal full recovery. |
+| **RESOLVED** – recovery confirmed | Recovery criteria are satisfied with supporting evidence and formal confirmation. | Does not mean the postmortem is finished or all long-term fixes are deployed. |
+| **CLOSED** – coordination closed | Documentation, communications, and handoff of remaining tasks are complete; emergency coordination ends. | Does not mean the underlying root cause is permanently fixed. |
+| **CANCELLED** – invalid declaration cancelled | The record is confirmed as a false positive, accidental creation, or duplicate, with reason and links recorded. | Not a shortcut to "quickly close" an incident that **had real impact**. |
 
-**Phát hiện/triage trước khi declare** có thể là luồng alert hoặc sự kiện vận hành, chưa phải incident chính thức. Một số tổ chức muốn có `SUSPECTED` hoặc `TRIAGING` trong cùng công cụ; cách đó hợp lý nếu hoạt động tiếp nhận cần được kiểm toán. Nhưng cần xác định rõ đây là **trạng thái trước khi incident được công bố**, không được tính như `DECLARED` trong KPI công bố sự cố.
+**Pre-declaration detection/triage** can live in the alert or operational event stream rather than as a formal incident. Some organizations add `SUSPECTED` or `TRIAGING` in the same tool; that makes sense if triage activity requires auditing. However, make clear it is a **pre-declaration state** and do not count it as `DECLARED` in incident declaration KPIs.
 
-**DECLARED có thể rất ngắn.** Người trực xác nhận vai trò và chuyển ngay sang `RESPONDING`. Không nên đặt thủ tục nhập liệu dài làm chậm công bố; các trường chưa biết được ghi “unknown” rồi cập nhật sau.
+**DECLARED can be very brief.** The responder confirms roles and transitions immediately to `RESPONDING`. Do not put long mandatory forms in the way of declaring; mark unknown fields as "unknown" and update them later.
 
-### Các hoạt động có thể đồng thời
+### Concurrent Activities
 
-Trong `RESPONDING`, một người điều tra log, người khác rollback, Communications Lead cập nhật khách hàng và Scribe ghi timeline. Nếu biến từng hoạt động thành trạng thái, đội sẽ phải lựa chọn một nhãn trong khi nhiều việc đang diễn ra. Mô hình hiệu quả giữ **một state cho điểm kiểm soát** và dùng **action log/task** cho các công việc song song.
+During `RESPONDING`, one engineer inspects logs, another rolls back, the Communications Lead updates customers, and the Scribe captures the timeline. Turning each activity into a state forces the team to pick a single label while parallel work runs. An effective model keeps **one state for the checkpoint** and uses an **action log/task list** for concurrent work.
 
-Trong `MONITORING`, điều tra nguyên nhân vẫn có thể tiếp tục; trạng thái này chỉ cho biết **đang xác minh điều kiện phục hồi**, không phải đội kỹ thuật đã dừng làm việc.
+During `MONITORING`, root-cause investigation can still continue; this state merely indicates **recovery criteria are being verified**, not that engineering has stopped working.
 
-## 3. Sơ đồ chuyển trạng thái
+## 3. State Transition Diagram
 
 ```mermaid
 flowchart TD
-    S["Alert / báo cáo / quan sát"] --> T{"Đủ tiêu chí công bố?"}
-    T -->|"Chưa"| N["Ghi event, triage và theo dõi"]
+    S["Alert / report / observation"] --> T{"Meets declaration criteria?"}
+    T -->|"No"| N["Log event, triage, and watch"]
     N --> S
-    T -->|"Có"| D["DECLARED"]
-    D -->|"Chỉ định điều phối, mở ứng phó"| R["RESPONDING"]
-    D -->|"Chứng minh khai báo không hợp lệ"| X["CANCELLED"]
-    R -->|"Giảm ảnh hưởng có bằng chứng"| M["MONITORING"]
-    M -->|"Tái phát hoặc mất điều kiện theo dõi"| R
-    M -->|"Đạt tiêu chí xác minh phục hồi"| V["RESOLVED"]
-    V -->|"Tái phát trước khi đóng"| R
-    V -->|"Đã truyền thông và bàn giao"| C["CLOSED"]
-    C -->|"Tác động mới sau khi đóng"| L["Incident mới có liên kết"]
+    T -->|"Yes"| D["DECLARED"]
+    D -->|"Assign coordination, begin response"| R["RESPONDING"]
+    D -->|"Proven invalid declaration"| X["CANCELLED"]
+    R -->|"Impact reduced with evidence"| M["MONITORING"]
+    M -->|"Recurrence or monitoring conditions lost"| R
+    M -->|"Recovery verification criteria met"| V["RESOLVED"]
+    V -->|"Recurrence before closure"| R
+    V -->|"Communicated and handed off"| C["CLOSED"]
+    C -->|"New impact after closure"| L["New linked incident"]
 ```
 
-Sơ đồ mô tả **luồng mặc định**. Nếu một incident được công bố khi ảnh hưởng đã tự hết, tổ chức có thể cho phép chuyển tắt `DECLARED → MONITORING` với lý do và bằng chứng. Không nên cứng nhắc yêu cầu bấm qua các trạng thái không phản ánh thực tế. Ngược lại, **đường tắt đến RESOLVED/CLOSED** cần kiểm soát chặt vì dễ bỏ qua xác minh tác động tồn dư.
+The diagram shows the **default flow**. If an incident is declared after impact has already self-resolved, the organization may allow a shortcut `DECLARED → MONITORING` with rationale and evidence. Do not rigidly force clicks through states that contradict reality. Conversely, **shortcuts to RESOLVED/CLOSED** need strict controls because they easily skip verifying lingering impact.
 
-Các chuyển trạng thái phải được nhìn như **sự kiện có thời điểm và điều kiện**; bản thân việc sửa cột của ticket không phải bằng chứng rằng điều kiện đã thỏa.
+Transitions should be treated as **events with timestamps and conditions**; dragging a ticket column alone is not evidence that the conditions were satisfied.
 
-## 4. Xây dựng bảng điều kiện chuyển trạng thái (transition policy)
+## 4. Building a Transition Policy Table
 
-Trong thiết kế, mỗi transition có thể mô tả bằng một bộ quy tắc:
+In design, each transition can be described by a rule tuple:
 
 `(from_state, to_state, trigger, guards, actor, evidence, side_effects)`
 
-- **Trigger**: sự kiện hoặc yêu cầu mở chuyển trạng thái, chẳng hạn “IC yêu cầu bắt đầu theo dõi”.
-- **Guards (điều kiện chặn)**: mệnh đề phải đúng **trước khi** chuyển; thiếu bằng chứng thì không được chuyển.
-- **Actor/authority**: người hoặc hệ thống được quyền ra quyết định.
-- **Evidence**: số liệu, tài liệu hoặc xác nhận chứng minh guard.
-- **Side effects**: hành động đi kèm như ghi timeline, thông báo cho nhóm, mở checklist và cập nhật nhịp trực.
+- **Trigger**: event or request initiating a transition, e.g., "IC requests entering monitoring."
+- **Guards (blocking conditions)**: predicates that must hold **before** transitioning; without evidence, the transition is rejected.
+- **Actor/authority**: person or system authorized to make the decision.
+- **Evidence**: metrics, artifacts, or confirmations proving the guard is satisfied.
+- **Side effects**: accompanying actions such as timeline entries, team notifications, opening checklists, and updating on-call cadence.
 
-### Bảng chuyển trạng thái tham khảo
+### Reference Transition Table
 
-| Chuyển | Trigger | Điều kiện cần có | Người quyết định / đầu ra |
+| Transition | Trigger | Required Conditions | Decision Maker / Output |
 |---|---|---|---|
-| **Event → DECLARED** | Tác động/đe dọa vượt ngưỡng, cần ứng phó có điều phối. | Có mô tả tác động đã biết, severity tạm thời, người nhận trách nhiệm; không cần nguyên nhân gốc. | On-call có thẩm quyền hoặc cơ chế khai báo tự động; tạo ID, kênh, timestamp. |
-| **DECLARED → RESPONDING** | Bắt đầu điều phối thực tế. | Có IC (hoặc người tạm nhận vai trò), Technical Lead/SME phù hợp, ưu tiên và nhịp cập nhật. | IC xác nhận người phụ trách và kế hoạch hành động đầu tiên. |
-| **DECLARED → CANCELLED** | Xác minh khai báo không phải incident hợp lệ hoặc trùng bản ghi. | Có lý do, bằng chứng; nếu trùng phải liên kết bản ghi gốc; không có tác động thật bị che giấu. | IC/người được phân quyền hủy; lưu lịch sử, thông báo người đã nhận tín hiệu. |
-| **RESPONDING → MONITORING** | Biện pháp giảm thiểu đã có hiệu quả. | Chỉ số tác động cải thiện đáng kể; nguy cơ tức thời được kiểm soát; có kế hoạch quan sát và tiêu chí phục hồi. | IC trên cơ sở xác minh của Technical Lead; ghi mốc và dashboard. |
-| **MONITORING → RESPONDING** | Lỗi tái phát, tác động lan rộng hoặc xuất hiện nguy cơ không kiểm soát. | Bằng chứng vi phạm tiêu chí monitoring hoặc điều kiện nghiệp vụ quan trọng. | IC kích hoạt lại ứng phó; cập nhật severity và thông báo nếu cần. |
-| **MONITORING → RESOLVED** | Hoàn tất xác minh phục hồi. | SLI/luồng nghiệp vụ đạt ngưỡng, ổn định đủ thời gian, backlog/hậu quả đã xử lý hoặc có phương án riêng phù hợp; bên liên quan xác nhận. | IC quyết định; lưu bằng chứng, thời điểm phục hồi và phạm vi. |
-| **RESOLVED → RESPONDING** | Tái phát trước khi đóng. | Tác động mới cùng đợt, vẫn thuộc phạm vi sự cố đang quản lý. | IC ghi sự kiện tái phát, khởi động lại điều phối. |
-| **RESOLVED → CLOSED** | Hoàn tất thủ tục đóng. | Đã truyền thông phục hồi, cập nhật timeline, phân công postmortem/follow-up, không còn điều phối khẩn cấp cần duy trì. | IC hoặc người được ủy quyền đóng; lưu owner và thời hạn công việc còn mở. |
-| **CLOSED → incident liên kết mới** | Có ảnh hưởng trở lại sau khi đã đóng. | Được xác nhận là sự kiện ảnh hưởng mới theo quy tắc nội bộ. | Tạo ID mới, liên kết với incident trước, mở quy trình công bố mới. |
+| **Event → DECLARED** | Impact/threat crosses threshold, needs coordinated response. | Known impact description, provisional severity, assigned owner; root cause not required. | Authorized on-call or automated declaration rule; creates ID, channel, timestamp. |
+| **DECLARED → RESPONDING** | Active coordination begins. | IC (or acting IC) assigned, relevant Technical Lead/SME, priorities, and update cadence. | IC confirms owners and first action plan. |
+| **DECLARED → CANCELLED** | Verified invalid incident declaration or duplicate record. | Reason and evidence; if duplicate, link to canonical record; no real impact concealed. | IC/authorized person cancels; preserves history and notifies signal recipients. |
+| **RESPONDING → MONITORING** | Mitigation action shows verified effect. | Impact metrics improved substantially; immediate risk controlled; observation plan and recovery criteria exist. | IC based on Technical Lead verification; logs timestamp and dashboard. |
+| **MONITORING → RESPONDING** | Error recurs, impact spreads, or uncontrolled risk appears. | Evidence violating monitoring criteria or critical business conditions. | IC reactivates response; updates severity and notices if needed. |
+| **MONITORING → RESOLVED** | Recovery verification complete. | SLIs/business flows within thresholds, stable across duration, backlog/data checked or appropriately handled; stakeholders confirm. | IC decides; records evidence, recovery timestamp, and scope. |
+| **RESOLVED → RESPONDING** | Recurrence before closure. | New impact from the same episode within the managed incident's scope. | IC logs recurrence event and restarts coordination. |
+| **RESOLVED → CLOSED** | Closure steps completed. | Recovery notice sent, timeline updated, postmortem/follow-up assigned, emergency coordination no longer needed. | IC or authorized person closes; records owners and due dates for open work. |
+| **CLOSED → new linked incident** | Impact returns after closure. | Confirmed as a new impact event per internal rules. | Creates new ID, links to prior incident, opens new declaration flow. |
 
-**Ngưỡng và thời gian trong guard là chính sách của dịch vụ, không phải hằng số cho mọi hệ thống.** Ví dụ, checkout có thể yêu cầu 15 phút ổn định và đối soát giao dịch; hệ thống xử lý batch chạy hàng giờ cần quan sát qua một chu kỳ xử lý đại diện. Nên đặt điều kiện vào runbook gắn với SLO và mức độ rủi ro.
+**Thresholds and durations in guards are service policies, not universal constants.** For example, checkout might require 15 minutes of stability and transaction reconciliation; an hourly batch system requires observation across a representative processing cycle. Place these conditions in runbooks tied to SLOs and risk levels.
 
-### Không phải chuyển trạng thái nào cũng cần chờ công cụ
+### Not Every Transition Needs to Wait for the Tool
 
-Trong SEV1, IC có thể quyết định qua cầu họp: “Chuyển sang MONITORING từ 10:05, xin mọi người kiểm tra backlog”. Nếu công cụ ghi incident đang lỗi, người ghi timeline có thể lưu quyết định vào kênh chính và đồng bộ sau. Cần tách **thời điểm quyết định có hiệu lực** và **thời điểm dữ liệu được đồng bộ** để tránh sai lệch báo cáo.
+During a SEV1, the IC might decide on the bridge call: "Moving to MONITORING as of 10:05, please verify the backlog." If the incident tracking tool is down, the Scribe can record the decision in the primary fallback channel and sync later. Separate **when the decision took effect** from **when the data was synced** to avoid skewing reports.
 
-## 5. Định nghĩa guard để không chuyển nhầm
+## 5. Defining Guards to Prevent Wrong Transitions
 
-Guard tốt phải **quan sát được, có thể xác nhận và gắn với tác động**. Đừng viết “mọi người cảm thấy đã ổn” hoặc “không thấy alert đỏ” vì khó kiểm tra.
+Good guards must be **observable, verifiable, and tied to impact**. Avoid writing "everyone feels it's fine" or "no red alerts seen" because they are hard to verify.
 
-### 5.1. Guard: từ RESPONDING sang MONITORING
+### 5.1. Guard: From RESPONDING to MONITORING
 
-Ví dụ một quy tắc minh họa cho checkout:
+Illustrative policy for checkout:
 
-- Thao tác rollback, tắt feature flag hoặc chuyển hướng đã hoàn tất và không tạo lỗi thứ cấp rõ ràng.
-- Tỷ lệ giao dịch checkout thành công **cải thiện bền vững** so với giai đoạn sự cố; tỷ lệ lỗi và độ trễ không còn ở mức gây gián đoạn nghiêm trọng.
-- Chỉ số xử lý nền không tiếp tục suy thoái; nếu còn backlog thì **đang giảm và có người chịu trách nhiệm**.
-- Có **cửa sổ theo dõi**, nhóm chỉ số, kiểm tra end-to-end và người phụ trách xác minh.
-- Communications Lead biết trạng thái đang được theo dõi; không công bố phục hồi khi chưa xác nhận.
+- Rollback, feature-flag disablement, or traffic reroute completed without introducing obvious secondary faults.
+- Checkout transaction success rate **improved sustainably** compared to the incident peak; error rate and latency are no longer severely disruptive.
+- Background processing metrics are not degrading further; any remaining backlog is **draining and has an assigned owner**.
+- An **observation window**, metric set, end-to-end checks, and verification owner are defined.
+- The Communications Lead knows the state is under observation; recovery is not announced before confirmation.
 
-Đây là điều kiện để **chuyển sang theo dõi phục hồi**, không phải để nói đã giải quyết. Nếu backlog vẫn tăng mất kiểm soát dù API hết lỗi, nên giữ `RESPONDING` và tiếp tục giảm thiểu.
+These are conditions to **enter recovery monitoring**, not to claim the issue is resolved. If the backlog continues growing uncontrollably even though API errors stopped, stay in `RESPONDING` and keep mitigating.
 
-### 5.2. Guard: từ MONITORING sang RESOLVED
+### 5.2. Guard: From MONITORING to RESOLVED
 
-Đây là **cổng kiểm soát nghiêm ngặt nhất** vì nhiều hệ thống sẽ giảm paging và thông báo phục hồi sau khi đạt trạng thái này.
+This is the **strictest control gate** because many systems reduce paging and publish recovery notices once this state is reached.
 
-| Nhóm bằng chứng | Câu hỏi bắt buộc | Cách chứng minh ví dụ |
+| Evidence Group | Mandatory Question | Example Proof |
 |---|---|---|
-| **SLI/SLO** | Tỷ lệ lỗi, độ trễ, khả dụng đã về ngưỡng chấp nhận? | Dashboard và truy vấn có phạm vi, độ phân giải, cửa sổ thời gian xác định. |
-| **Luồng nghiệp vụ** | Người dùng có thực sự hoàn thành tác vụ chính? | Kiểm thử thanh toán end-to-end, kiểm tra tổng giao dịch thành công. |
-| **Phạm vi từng ảnh hưởng** | Vùng, tenant, phiên bản, phương thức thanh toán bị ảnh hưởng đều đã được xét? | Đối chiếu kết quả theo từng phân đoạn đủ lưu lượng đại diện. |
-| **Xử lý nền và dữ liệu** | Có đơn treo, hàng đợi tồn, xử lý trùng hoặc sai lệch dữ liệu? | Backlog/lag, dead-letter queue, đối soát, trạng thái retry. |
-| **Độ ổn định** | Tín hiệu đạt chuẩn trong cửa sổ theo dõi phù hợp? | Ví dụ 15–20 phút, hoặc chu kỳ nghiệp vụ đầy đủ nếu hệ thống ít traffic. |
-| **Tác động còn sót** | Tồn tại khách hàng hoặc dữ liệu vẫn bị ảnh hưởng không? | Danh sách ngoại lệ đã giải quyết hoặc có quy trình tiếp tục rõ ràng và không còn vi phạm tiêu chí phục hồi. |
-| **Xác nhận** | Ai đã xác minh và ai chịu trách nhiệm quyết định? | Technical Lead, đại diện nghiệp vụ nếu cần, IC ghi quyết định. |
+| **SLI/SLO** | Have error rate, latency, and availability returned within acceptable thresholds? | Dashboard and query with explicit scope, resolution, and time window. |
+| **Business flow** | Can users actually complete the core task? | End-to-end payment tests, verification of successful transaction totals. |
+| **Previously affected scope** | Have all affected regions, tenants, versions, and payment methods been checked? | Breakdown of results across every segment with representative traffic. |
+| **Background processing and data** | Are there stuck orders, queued backlogs, duplicate writes, or data discrepancies? | Backlog/lag, dead-letter queue, reconciliation, retry status. |
+| **Stability** | Did signals stay compliant throughout the observation window? | E.g., 15–20 minutes, or a full business cycle for low-traffic systems. |
+| **Residual impact** | Are any customers or records still affected? | Exception list resolved or covered by a clear follow-up process that no longer breaches recovery criteria. |
+| **Confirmation** | Who verified and who owns the decision? | Technical Lead, business representative if needed, IC records the decision. |
 
-**Chú ý:** “Có ticket xử lý tồn dư” không tự động hợp thức hóa việc declare resolved. Nếu tác động với người dùng vẫn diễn ra và vượt ngưỡng phục hồi, phải giữ incident đang xử lý. Việc bàn giao tồn dư chỉ phù hợp khi phần đó **không còn gây tác động vận hành cần điều phối khẩn cấp** và đã được đánh giá rủi ro có người sở hữu.
+**Note:** "There is a follow-up ticket for the remainder" does not automatically legitimize declaring resolved. If user impact persists and exceeds recovery criteria, keep the incident active. Handing off residual work is appropriate only when it **no longer causes operational impact requiring emergency coordination** and has a risk-assessed owner.
 
-### 5.3. Guard: từ RESOLVED sang CLOSED
+### 5.3. Guard: From RESOLVED to CLOSED
 
-Đóng sự cố nên kiểm tra:
+Before closing an incident, check:
 
-1. Quyết định `RESOLVED` đã có bằng chứng và thời điểm phục hồi, không còn nghi ngờ tái phát cần quản lý như một sự cố đang hoạt động.
-2. Đã gửi thông báo phục hồi tới các bên đã được thông báo sự cố theo chính sách; không dùng `CLOSED` làm thay thế việc gửi thông báo.
-3. Timeline và các quyết định quan trọng đã được ghi: ai làm gì, lúc nào, kết quả ra sao.
-4. Biện pháp tạm thời đã được ghi rõ, cùng rủi ro còn lại và kế hoạch dỡ bỏ nếu cần.
-5. Việc postmortem, sửa lâu dài, kiểm soát alert/runbook đã có **người sở hữu và thời hạn**, không cần đợi toàn bộ hoàn thành.
-6. Nhóm trực và stakeholder biết kênh nào nhận vấn đề phát sinh sau khi đóng.
+1. The `RESOLVED` decision has supporting evidence and a recovery timestamp, with no suspected recurrence requiring active incident management.
+2. Recovery notice has been sent to parties who received incident notifications per policy; never use `CLOSED` as a substitute for sending the notice.
+3. The timeline and key decisions are recorded: who did what, when, and with what outcome.
+4. Temporary workarounds are documented alongside residual risks and a removal plan if needed.
+5. Postmortem, long-term fixes, and alert/runbook checks have **owners and due dates**—without waiting for all of them to finish.
+6. On-call teams and stakeholders know which channel handles issues arising after closure.
 
-Một hệ thống có thể tổ chức postmortem vài ngày sau khi đóng. Vì vậy, trường `postmortem_status` nên **độc lập** với `incident_state`.
+A team might hold the postmortem several days after closure. Thus, `postmortem_status` should be **independent** of `incident_state`.
 
-## 6. Invariant: điều luôn phải đúng bất kể chuyển trạng thái nào
+## 6. Invariants: What Must Always Hold Regardless of Transition
 
-Guard trả lời “được chuyển hay không”; **invariant** là nguyên tắc dữ liệu/quy trình không được phá vỡ:
+Guards answer "is this transition allowed?"; **invariants** are data and process rules that must never be violated:
 
-- **Một incident có một trạng thái workflow hiện hành** tại mỗi thời điểm và **một ID bền vững** để mọi hệ thống tham chiếu.
-- **Mọi thay đổi trạng thái phải có thời điểm, người/hệ thống thực hiện, trạng thái trước/sau và lý do**; không được xóa lịch sử chuyển cũ.
-- **Severity là thuộc tính riêng** và có thể thay đổi trong `RESPONDING` hoặc `MONITORING`; thay severity không tự động chuyển state.
-- **Trạng thái và bằng chứng phải tương thích**: một incident `RESOLVED` phải có quyết định xác nhận phục hồi và bằng chứng tương ứng; `CLOSED` phải có điều kiện đóng đạt.
-- **Mốc thời gian nghiệp vụ và mốc ghi vào công cụ là hai trường khác nhau khi cần**; không tự viết lại `impact_started_at` bằng `declared_at`.
-- **Hành động ảnh hưởng nhiều người** (declare, hồi phục, tái phát, đóng) cần kích hoạt nhịp truyền thông và ghi timeline tương ứng.
-- **Trạng thái kết thúc không được biến mất**: hủy nhầm hay gộp trùng cũng cần lịch sử và đường dẫn tới incident đúng.
-- **Khi trạng thái không chắc chắn hoặc tiêu chí phục hồi chưa đủ, giữ quyền điều phối đang hoạt động** và ghi rõ người chịu trách nhiệm bước tiếp theo.
+- **One incident has one current workflow state** at any moment and **one immutable ID** for all systems to reference.
+- **Every state change must record timestamp, actor/system, prior/new states, and reason**; historical transitions must never be deleted.
+- **Severity is a separate attribute** that can change during `RESPONDING` or `MONITORING`; changing severity does not automatically change workflow state.
+- **State and evidence must stay consistent**: a `RESOLVED` incident must have a recovery confirmation decision and matching evidence; `CLOSED` must satisfy closure conditions.
+- **Business timestamps and tool-recording timestamps are separate fields when needed**; never overwrite `impact_started_at` with `declared_at`.
+- **High-visibility transitions** (declare, recover, recur, close) must trigger corresponding communication cadences and timeline entries.
+- **Terminal states must not vanish**: accidental cancellations or duplicate merges still require history and links to the canonical incident.
+- **When state is uncertain or recovery criteria are unmet, keep coordination active** and name the owner for the next step.
 
-Mô hình phải cho phép **lặp lại kiểm tra cùng một điều kiện mà không phát sinh bản ghi trùng**: ví dụ một webhook gửi hai lần `resolve` không được tạo hai thông báo phục hồi hoặc hai timestamp khác nhau.
+The model must be **idempotent when re-evaluating the same condition**: for instance, a webhook delivering `resolve` twice must not generate two recovery announcements or two conflicting timestamps.
 
-## 7. Phân quyền và trách nhiệm khi chuyển trạng thái
+## 7. Permissions and Accountability on State Transitions
 
-Nếu mọi người đều có thể tự đổi bất kỳ trạng thái nào, quy trình sẽ mất ý nghĩa. Nhưng nếu chỉ một tài khoản quản trị mới được declare, đội ứng phó có thể mất phút quý giá. Quyền hạn nên đi cùng loại quyết định và mức độ khẩn cấp.
+If anyone can flip any state at will, the workflow loses meaning. Yet if only an admin account can declare, responders lose precious minutes. Permissions should match decision type and urgency.
 
-| Vai trò | Quyền/đóng góp hợp lý | Giới hạn nên làm rõ |
+| Role | Appropriate Permissions / Contributions | Boundaries to Clarify |
 |---|---|---|
-| **On-call** | Nhận tín hiệu, đánh giá ban đầu và **declare ngay** theo tiêu chí; có thể tạm làm IC. | Không được trì hoãn declare chỉ vì chưa biết nguyên nhân; cập nhật owner khi bàn giao. |
-| **Incident Commander (IC)** | Quyết định chuyển `RESPONDING`, `MONITORING`, `RESOLVED`, `CLOSED`; chỉ định vai trò và nhịp truyền thông. | Không nên tự xác minh mọi metric nếu thiếu chuyên môn; cần bằng chứng kỹ thuật. |
-| **Technical Lead/SME** | Cung cấp số liệu, kết quả thử nghiệm, đánh giá rủi ro biện pháp và xác nhận kỹ thuật cho guard. | Không đơn phương đánh `RESOLVED` nếu quy trình đòi IC xác nhận. |
-| **Communications Lead** | Phối hợp thông báo khi declare, monitoring, hồi phục, tái phát; ghi thời điểm thông báo. | Trạng thái status page không được tự động thay đổi workflow khi chưa thỏa guard. |
-| **Scribe** | Ghi timeline, bằng chứng, nguồn và lịch sử quyết định; phát hiện thiếu thông tin. | Ghi nhận sự kiện không đồng nghĩa có quyền phê duyệt transition. |
-| **Tự động hóa/bot** | Tạo incident theo rule, yêu cầu xác nhận, gửi notification, kiểm tra guard máy đo được, lưu sự kiện. | Không tự đánh `RESOLVED` chỉ vì một alert đã hết; cần chính sách và xác nhận phù hợp. |
+| **On-call** | Receive signals, run initial triage, and **declare immediately** per criteria; can act as interim IC. | Must not delay declaring due to unknown root cause; update owner on handoff. |
+| **Incident Commander (IC)** | Decide transitions to `RESPONDING`, `MONITORING`, `RESOLVED`, `CLOSED`; assign roles and communication cadence. | Should not unilaterally validate every metric without domain expertise; rely on technical evidence. |
+| **Technical Lead/SME** | Provide metrics, test results, mitigation risk assessments, and technical sign-off for guards. | Should not unilaterally mark `RESOLVED` if policy requires IC confirmation. |
+| **Communications Lead** | Coordinate notices on declaration, monitoring, recovery, recurrence; record send timestamps. | Status page updates must not automatically alter workflow state before guards pass. |
+| **Scribe** | Record timeline, evidence, sources, and decision history; flag missing information. | Logging an event does not grant authority to approve transitions. |
+| **Automation/bot** | Create incidents by rule, request acknowledgments, send notifications, check machine-measurable guards, log events. | Must not auto-mark `RESOLVED` solely because an alert cleared; require proper policy and confirmation. |
 
-Đối với bảo mật, mất dữ liệu, an toàn hoặc các hệ thống có quy định nghiêm ngặt, có thể cần thêm nhóm chuyên trách phê duyệt hành động rủi ro hoặc thông báo. Tuy nhiên, quyền công bố khẩn cấp vẫn cần rõ để không làm chậm việc phối hợp.
+For security, data loss, safety, or heavily regulated systems, specialized teams may need to approve high-risk actions or external notices. Even then, emergency declaration authority must remain clear so coordination is never delayed.
 
-**Bàn giao IC** không nên tạo trạng thái mới “đang chờ bàn giao”: ghi `commander_changed` như một sự kiện có người giao, người nhận, thời điểm và xác nhận; incident vẫn ở trạng thái hiện tại.
+**IC handoff** should not invent a new "pending handoff" state: record `commander_changed` as an event with outgoing IC, incoming IC, timestamp, and acknowledgment; the incident remains in its current workflow state.
 
-## 8. Thiết kế sự kiện chuyển trạng thái và lịch sử kiểm toán
+## 8. Designing Transition Events and Audit History
 
-Một state machine đáng tin cậy không chỉ lưu giá trị hiện tại; nó lưu được **chuỗi quyết định**. Trong hệ thống nhỏ có thể dùng bảng lịch sử, trong hệ thống lớn có thể dùng event log. Cách lưu khác nhau nhưng nội dung tối thiểu giống nhau.
+A reliable state machine stores not only the current value, but also the **chain of decisions**. Smaller systems can use a history table; larger systems can use an event log. Storage mechanisms differ, while the minimum payload remains the same.
 
-### Mẫu event cho một transition
+### Sample Event for a Transition
 
 ```yaml
 incident_id: INC-2026-041
@@ -204,31 +204,31 @@ from_state: RESPONDING
 to_state: MONITORING
 effective_at: '2026-12-01T09:29:00+07:00'
 recorded_at: '2026-12-01T09:29:08+07:00'
-actor: 'IC-ca-truc'
-reason: 'Rollback đã có hiệu quả; tỷ lệ checkout lỗi giảm rõ rệt'
+actor: 'On-call-IC'
+reason: 'Rollback effective; checkout error rate dropped sharply'
 guard_evaluation:
   mitigation_evidence: pass
   monitoring_plan: pass
   recovery_confirmation: not_yet
 evidence:
-  - 'Dashboard SLI checkout giai đoạn 09:20-09:29'
-  - 'Kết quả kiểm tra giao dịch synthetic'
+  - 'Checkout SLI dashboard for 09:20-09:29'
+  - 'Synthetic transaction check results'
 next_review_at: '2026-12-01T09:35:00+07:00'
 version_before: 7
 version_after: 8
 ```
 
-Đây là **schema minh họa** do bài học thiết kế, không phải cấu hình sẵn có của bất kỳ công cụ incident cụ thể nào. Khi triển khai, các liên kết evidence phải trỏ tới dữ liệu thật, bảo đảm quyền truy cập và tránh lưu dữ liệu khách hàng nhạy cảm vào thông báo công khai.
+This is an **illustrative schema** designed for this lesson, not a built-in configuration of any specific incident tool. In production, evidence links must point to real data with proper access controls, avoiding sensitive customer data in public notices.
 
-### Phân biệt thời điểm thay đổi thực tế và thời điểm ghi hệ thống
+### Distinguishing Effective Time from Recorded Time
 
-`effective_at` cho biết **quyết định vận hành có hiệu lực**; `recorded_at` cho biết **hệ thống đã lưu lúc nào**. Hai mốc có thể khác khi ứng phó qua điện thoại hoặc công cụ sự cố không khả dụng. Khi thống kê thời gian ứng phó, cần dùng quy ước nhất quán, ghi dấu các mốc điều chỉnh thủ công.
+`effective_at` tells **when the operational decision took effect**; `recorded_at` tells **when the system persisted it**. The two can diverge during phone-bridge responses or incident tool outages. When calculating response durations, apply a consistent convention and flag manual backfills.
 
-Sự kiện nên dùng timestamp ISO 8601 có offset hoặc UTC, kèm liên kết nguồn. Nếu log cho thấy ảnh hưởng bắt đầu trước lúc declare, chỉnh `impact_started_at` bằng **sự kiện hiệu chỉnh có lý do**, không sửa lặng lẽ rồi mất lịch sử. Hệ thống nên đồng bộ đồng hồ để thứ tự trong timeline đáng tin cậy.
+Events should use ISO 8601 timestamps with offset or UTC, along with source links. If logs later reveal impact began before declaration, adjust `impact_started_at` via a **reasoned correction event** instead of silently overwriting history. Synchronize system clocks so timeline ordering stays trustworthy.
 
-## 9. Quy tắc chuyển trạng thái có thể tự động hóa
+## 9. Automatable Transition Policies
 
-Ta có thể mô tả policy dưới dạng dữ liệu để các đội cùng kiểm tra, ngay cả khi hệ thống thực tế triển khai bằng Jira, PagerDuty, ServiceNow hay công cụ tự xây. Ví dụ sau là **YAML khái niệm**, không chạy trực tiếp trong các sản phẩm đó:
+Policies can be expressed as data so teams can review them consistently, even when implemented across Jira, PagerDuty, ServiceNow, or custom tools. The following is **conceptual YAML**, not runnable directly in those products:
 
 ```yaml
 incident_workflow:
@@ -295,9 +295,9 @@ incident_workflow:
       require: [no_qualifying_incident, reason_recorded]
 ```
 
-Các tên guard ở trên phải được **định nghĩa bằng điều kiện thực tế** của từng dịch vụ. Ví dụ, `service_sli_healthy` có thể được kiểm tra qua bảng SLO/SLI; `backlog_and_data_checked` cần người phụ trách nghiệp vụ nếu hệ thống có đối soát; `observation_window_completed` phải có độ dài và tiêu chí khởi động lại cửa sổ khi tái phát.
+These guard names must be **defined by concrete conditions** for each service. For instance, `service_sli_healthy` can be evaluated via SLO/SLI tables; `backlog_and_data_checked` requires a business owner if reconciliation applies; `observation_window_completed` must specify duration and reset rules upon recurrence.
 
-### Ví dụ logic kiểm tra trước khi resolve
+### Example Verification Logic Before Resolving
 
 ```text
 request_transition(incident, target = RESOLVED, actor):
@@ -318,151 +318,151 @@ request_transition(incident, target = RESOLVED, actor):
     emit_recovery_communication_request()
 ```
 
-Đây là **pseudocode trình bày ý tưởng**, không phải chương trình triển khai trực tiếp. Việc “đủ cửa sổ ổn định” phải đo trên dữ liệu có độ phủ đại diện. Nếu lưu lượng rất thấp, nên bổ sung synthetic tests hoặc quan sát qua chu kỳ nghiệp vụ thay vì xem vài request thành công là đủ.
+This is **illustrative pseudocode**, not production-ready code. "Completed stability window" must be measured over representative traffic. If traffic is very low, add synthetic tests or observe across a full business cycle instead of treating a couple of successful requests as sufficient.
 
-### Tránh lỗi kỹ thuật trong tự động hóa
+### Avoiding Technical Pitfalls in Automation
 
-- **Race condition:** hai người bấm hai transition khác nhau; sử dụng phiên bản bản ghi (optimistic concurrency) hoặc cơ chế cập nhật nguyên tử để từ chối chuyển trên trạng thái cũ.
-- **Duplicate webhook:** hệ thống gửi lại sự kiện; dùng `event_id` hoặc khóa idempotency để không ghi và thông báo hai lần.
-- **Mất thông báo:** commit thay đổi state thành công nhưng gửi notification thất bại; lưu yêu cầu gửi riêng và retry có kiểm soát, thay vì làm mất lịch sử.
-- **Dữ liệu quan sát chưa đủ:** metric xanh nhưng chỉ có 2 request; guard nên trả “insufficient evidence” thay vì tự động pass.
-- **Tự đóng khi alert tự hết:** rule cảnh báo không còn vi phạm là tín hiệu cho IC xem xét `MONITORING`, chưa đủ thay cho xác nhận nghiệp vụ và backlog.
-- **Quyền admin quá rộng:** tài khoản vận hành công cụ có thể sửa state, nhưng policy vẫn phải kiểm tra thẩm quyền quyết định, lưu actor và lý do.
+- **Race conditions:** two responders trigger different transitions concurrently; use record versioning (optimistic concurrency) or atomic updates to reject transitions based on stale state.
+- **Duplicate webhooks:** the system redelivers an event; use `event_id` or idempotency keys so state changes and notifications are not duplicated.
+- **Lost notifications:** committing the state change succeeds while sending the notification fails; persist notification outbox jobs and retry in a controlled way instead of dropping history.
+- **Insufficient observation data:** metrics look green with only 2 requests; guards should return "insufficient evidence" rather than passing automatically.
+- **Auto-closing when an alert clears:** a monitoring rule leaving firing state is a signal for the IC to consider `MONITORING`, not a replacement for business and backlog verification.
+- **Overly broad admin permissions:** tool admins may be able to edit state, yet policy should still enforce decision authority, recording actor and reason.
 
-## 10. Tình huống xuyên suốt: rollback tốt nhưng sự cố tái phát
+## 10. End-to-End Scenario: Rollback Helps, Then the Incident Recurs
 
-Giả định checkout tại vùng A có tỷ lệ lỗi nền khoảng 0,2%. Một đợt triển khai khiến lỗi tăng lên 18%. Đội trực dùng state machine ở mục 2 và tiêu chí theo dõi **20 phút ổn định, giao dịch end-to-end thành công, backlog được xử lý**. Các ngưỡng và thời gian chỉ nhằm minh họa, không phải chuẩn mặc định.
+Assume checkout in region A has a ~0.2% baseline error rate. A deployment drives errors to 18%. The on-call team uses the state machine from Section 2 and verification criteria requiring **20 minutes of stability, successful end-to-end transactions, and drained backlog**. Thresholds and durations are illustrative only, not universal defaults.
 
-| Mốc (UTC+07:00) | Tín hiệu hoặc quyết định | State sau sự kiện | Vì sao chuyển / không chuyển |
+| Timestamp (UTC+07:00) | Signal or Decision | State After Event | Why Transition / Not Transition |
 |---|---|---|---|
-| **09:02** | Checkout bắt đầu lỗi. | Chưa declare | `impact_started_at` được ước lượng sau khi điều tra log. |
-| **09:07** | Monitoring phát hiện tỷ lệ lỗi tăng. | Chưa declare | On-call tiếp nhận và triage. |
-| **09:14** | On-call công bố SEV2, chỉ định IC. | **DECLARED** | Có bằng chứng tác động, ID và người phụ trách. |
-| **09:15** | IC mở cầu họp, phân việc Technical Lead và Communications Lead. | **RESPONDING** | Đã có điều phối và nhịp cập nhật. |
-| **09:25** | Rollback; lỗi giảm nhanh, queue tồn đọng vẫn lớn. | **RESPONDING** | Chưa đủ bằng chứng biện pháp ổn định; tiếp tục xem queue. |
-| **09:29** | Lỗi dưới ngưỡng theo dõi, queue đang giảm, giao dịch mới thành công. | **MONITORING** | Có kế hoạch và chủ sở hữu xác minh; chưa tuyên bố phục hồi. |
-| **09:34** | Một dependency lỗi trở lại, 7% giao dịch thất bại. | **RESPONDING** | Guard phục hồi bị vi phạm; IC mở lại ứng phó ngay. |
-| **09:37** | Điều chỉnh circuit breaker và giới hạn retry an toàn. | **RESPONDING** | Đang kiểm tra hiệu quả và tác động phụ. |
-| **09:42** | Thành công và latency ổn định, backlog tiếp tục giảm. | **MONITORING** | Bắt đầu lại cửa sổ theo dõi 20 phút từ 09:42. |
-| **10:02** | Đã đủ 20 phút, kiểm tra giao dịch đầu-cuối và backlog đạt tiêu chí. | **RESOLVED** | IC có xác nhận kỹ thuật và bằng chứng phục hồi. |
-| **10:10** | Gửi thông báo phục hồi, bàn giao postmortem và rủi ro còn lại. | **CLOSED** | Đã đạt điều kiện đóng; đầu việc dài hạn có owner. |
+| **09:02** | Checkout starts failing. | Undeclared | `impact_started_at` estimated later from log investigation. |
+| **09:07** | Monitoring detects rising error rate. | Undeclared | On-call acknowledges and triages. |
+| **09:14** | On-call declares SEV2, assigns IC. | **DECLARED** | Impact evidence, ID, and owner established. |
+| **09:15** | IC opens bridge, assigns Technical Lead and Communications Lead. | **RESPONDING** | Coordination and update cadence established. |
+| **09:25** | Rollback completes; errors drop rapidly, queue backlog still large. | **RESPONDING** | Insufficient evidence of stability; continue watching queue. |
+| **09:29** | Errors below monitoring threshold, queue draining, new transactions succeed. | **MONITORING** | Verification plan and owner in place; recovery not yet announced. |
+| **09:34** | A dependency fails again, 7% of transactions fail. | **RESPONDING** | Recovery guard violated; IC reopens active response immediately. |
+| **09:37** | Circuit breaker tuned and safe retry limits applied. | **RESPONDING** | Verifying effectiveness and checking for side effects. |
+| **09:42** | Success rate and latency stabilize, backlog continues draining. | **MONITORING** | Restart 20-minute stability window from 09:42. |
+| **10:02** | Full 20 minutes elapsed, end-to-end checks and backlog meet criteria. | **RESOLVED** | IC holds technical sign-off and recovery evidence. |
+| **10:10** | Recovery notice sent, postmortem and residual risks handed off. | **CLOSED** | Closure criteria met; long-term items have owners. |
 
-Từ ví dụ này rút ra:
+Key takeaways from this example:
 
-- **Tại 09:25**, rollout đã được hoàn tác, nhưng không được chuyển thẳng `RESOLVED`: thao tác hoàn thành khác với tác động đã hết.
-- **Tại 09:29**, đủ điều kiện chuyển `MONITORING` dù còn việc xử lý nền, vì tác động đã giảm và queue đang cải thiện có kế hoạch; **chưa** đủ điều kiện xác nhận phục hồi.
-- **Tại 09:34**, tái phát làm **cửa sổ ổn định bị mất hiệu lực**. Tự động tính tiếp từ 09:29 sẽ sai.
-- **Tại 10:02**, đạt các guard phục hồi dựa trên chất lượng dịch vụ và nghiệp vụ; đến **10:10** mới đóng sau truyền thông/bàn giao.
+- **At 09:25**, the rollout was reverted, but transitioning straight to `RESOLVED` is forbidden: action completion differs from impact resolution.
+- **At 09:29**, entering `MONITORING` is justified even with background work left, because user impact dropped and the queue is draining under a plan; it is **not** enough to confirm recovery.
+- **At 09:34**, recurrence **invalidates the stability window**. Continuing to count from 09:29 would be wrong.
+- **At 10:02**, recovery guards pass based on service quality and business checks; **10:10** closes after communication and handoff.
 
-Nếu lấy `impact_started_at = 09:02` và `recovered_at = 10:02`, thời gian từ ảnh hưởng đến phục hồi là **60 phút**. Đây là một thời lượng của incident cụ thể, **không phải MTTR trung bình**. Mốc bắt đầu phục hồi/đóng trong hệ thống đo lường phải được định nghĩa thống nhất để so sánh giữa các incident.
+Using `impact_started_at = 09:02` and `recovered_at = 10:02`, impact-to-recovery duration is **60 minutes**. This is the duration of one specific incident, **not mean MTTR**. Recovery and closure anchors in measurement systems must be defined consistently to compare across incidents.
 
-### Mẫu nhật ký transition cho tình huống
+### Sample Transition Log for the Scenario
 
 ```text
-09:14  CREATE    -> DECLARED    IC=oncall; SEV2; impact checkout vùng A
-09:15  DECLARED  -> RESPONDING  Bridge opened; TL/Comms assigned
-09:29  RESPONDING -> MONITORING Rollback effective; queue draining
-09:34  MONITORING -> RESPONDING Regression: checkout failures 7%
-09:42  RESPONDING -> MONITORING Stable after circuit breaker
-10:02  MONITORING -> RESOLVED  20m stable; E2E+backlog checks passed
-10:10  RESOLVED -> CLOSED      Recovery announced; follow-ups assigned
+09:14  CREATE     -> DECLARED    IC=oncall; SEV2; impact checkout region A
+09:15  DECLARED   -> RESPONDING  Bridge opened; TL/Comms assigned
+09:29  RESPONDING -> MONITORING  Rollback effective; queue draining
+09:34  MONITORING -> RESPONDING  Regression: checkout failures 7%
+09:42  RESPONDING -> MONITORING  Stable after circuit breaker
+10:02  MONITORING -> RESOLVED    20m stable; E2E+backlog checks passed
+10:10  RESOLVED   -> CLOSED      Recovery announced; follow-ups assigned
 ```
 
-Để phân tích chính xác, các dòng này nên có thêm **ngày, múi giờ, actor, liên kết bằng chứng, phiên bản và thời điểm ghi**. Tình huống minh họa rút gọn chúng cho dễ đọc.
+For accurate analysis, these entries should also include **date, timezone, actor, evidence links, version, and recorded time**. The scenario shortens them for readability.
 
-## 11. Các trường hợp ngoại lệ cần thiết kế trước
+## 11. Edge Cases to Design For Upfront
 
-### 11.1. Cảnh báo sai, sự cố trùng và hủy khai báo
+### 11.1. False Positives, Duplicates, and Cancelled Declarations
 
-**False positive** là khi tín hiệu không phản ánh sự cố cần công bố. Nếu đã `DECLARED`, có thể chuyển `CANCELLED` với lý do và bằng chứng. Việc hủy **không xóa** timeline.
+**False positive** means a signal does not reflect a declarable incident. If already `DECLARED`, transition to `CANCELLED` with reason and evidence. Cancelling **must not delete** the timeline.
 
-**Duplicate** là hai incident record mô tả cùng một sự cố thật. Nên chọn một bản ghi gốc, liên kết bản ghi trùng và ghi lý do hủy/merge. Không gọi một sự cố thật là “false positive” chỉ vì nó được tạo trùng.
+**Duplicate** means two incident records describe the same real incident. Pick one canonical record, link the duplicate, and record the cancel/merge reason. Never label a real incident as "false positive" merely because a duplicate record was created.
 
-**Sự cố từng ảnh hưởng thật** nhưng đã tự phục hồi trước khi đội kịp xử lý không phải false positive. Vẫn cần ghi nhận tác động, xác minh và đóng theo chính sách (có thể sử dụng lối rút gọn được phê duyệt).
+**An incident that truly had impact** but self-recovered before the team could act is not a false positive. It still requires recording the impact, verifying stability, and closing per policy (potentially using an approved fast-track path).
 
-### 11.2. Sự cố đã hết trước khi được công bố
+### 11.2. Incident Ended Before Declaration
 
-Ví dụ batch làm sai dữ liệu lúc 02:00, tự dừng lúc 02:10, nhưng đến 09:00 đội mới phát hiện qua đối soát. Khi declare lúc 09:15, có thể không cần một giai đoạn `RESPONDING` dài để giảm thiểu lỗi đang chạy; **vẫn phải đánh giá hậu quả dữ liệu, sửa sai và xác nhận phục hồi**. Nếu cho phép đường tắt `DECLARED → MONITORING`, phải có lý do rõ và owner xác minh. Không thay `impact_started_at` bằng giờ declare để giữ thứ tự trạng thái đẹp.
+For example, a batch job corrupts data at 02:00 and stops on its own at 02:10, yet the team only discovers it via reconciliation at 09:00. Upon declaring at 09:15, a long `RESPONDING` phase for active mitigation may not be needed; **you must still assess data impact, remediate corrupted records, and confirm recovery**. If allowing a shortcut `DECLARED → MONITORING`, document the reason and verification owner. Never shift `impact_started_at` to declaration time just to keep state timestamps tidy.
 
-### 11.3. Tái phát sau RESOLVED hoặc CLOSED
+### 11.3. Recurrence After RESOLVED or CLOSED
 
-- Khi còn `RESOLVED` và đang chờ đóng, **tái phát của cùng đợt** thường có thể chuyển `RESOLVED → RESPONDING` với event giải thích lý do mở lại.
-- Khi đã `CLOSED`, tốt nhất tạo **incident mới có liên kết** nếu đó là đợt ảnh hưởng mới, giúp giữ nguyên báo cáo thời lượng của incident trước.
-- Một số tổ chức cho phép **reopen CLOSED** trong cửa sổ ngắn vì công cụ hoặc chính sách đặc thù. Nếu dùng, phải có guard, actor, lý do, event lịch sử và quy tắc tính lại KPI được tài liệu hóa.
+- While still `RESOLVED` and awaiting closure, **recurrence of the same wave** can usually transition `RESOLVED → RESPONDING` with an event explaining why it reopened.
+- Once `CLOSED`, it is usually best to create a **new linked incident** for a new impact wave, preserving duration reporting on the prior incident.
+- Some organizations allow **reopening CLOSED** within a short window due to tooling or specific policies. If used, document guards, actor, reason, history event, and KPI recalculation rules.
 
-Không nên âm thầm sửa `CLOSED` thành `RESPONDING` rồi làm mất dấu vết: người dùng có thể đã nhận thông báo phục hồi và cần thông báo về tái phát.
+Never silently flip `CLOSED` back to `RESPONDING` and erase the trail: users may already have received a recovery notice and need an update about the recurrence.
 
-### 11.4. Phục hồi từng phần hoặc nhiều vùng
+### 11.4. Partial or Multi-Region Recovery
 
-Một vùng có thể đã phục hồi trong khi vùng khác còn lỗi. Nếu incident bao trùm cả hai, **không chuyển toàn cục sang RESOLVED** khi một nhánh còn vi phạm tiêu chí ảnh hưởng. Giữ `RESPONDING` hoặc `MONITORING` theo mức rủi ro tổng thể, đồng thời ghi trạng thái phục hồi **theo vùng/tenant/luồng nghiệp vụ**.
+One region may recover while another still fails. If one incident covers both, **do not transition globally to RESOLVED** while any branch violates impact criteria. Stay in `RESPONDING` or `MONITORING` according to overall risk, while tracking recovery status **per region/tenant/business flow**.
 
-Nếu hai nhóm ảnh hưởng có nguyên nhân hoặc lịch xử lý độc lập rõ ràng, có thể tách incident và liên kết theo chính sách. Quyết định tách cần bảo toàn timeline, tránh “đóng nhờ tách” để che tác động còn lại.
+If two impact groups clearly have independent causes or remediation schedules, split into linked incidents per policy. Splitting must preserve timelines and avoid "closing via split" to hide remaining impact.
 
-### 11.5. Incident phòng ngừa và diễn tập
+### 11.5. Preventive Incidents and Drills
 
-Canary cảnh báo trước khi người dùng chịu ảnh hưởng có thể tạo sự kiện phòng ngừa hoặc near miss. Hệ thống nên có `incident_kind` (ví dụ `production`, `preventive`, `exercise`) độc lập với state để dữ liệu diễn tập không làm méo chỉ số sự cố thực. Nếu chạy diễn tập Incident Command, test các đường quay lại `RESPONDING`, lỗi thông báo và chuyển giao IC theo kịch bản đã chuẩn bị.
+Canaries alerting before users are affected can create preventive events or near misses. Systems should have an `incident_kind` field (e.g., `production`, `preventive`, `exercise`) independent of workflow state so drill data does not distort production metrics. During Incident Command drills, test returning to `RESPONDING`, notification failures, and IC handoffs against prepared scenarios.
 
-### 11.6. Mất công cụ quản lý sự cố
+### 11.6. Incident Management Tool Outage
 
-Khi công cụ ghi incident đang lỗi, IC phải tiếp tục điều phối qua kênh dự phòng; ghi các quyết định và timestamp có thể đối chiếu rồi đồng bộ sau. State machine là **quy tắc ra quyết định**, không phụ thuộc tuyệt đối vào một giao diện. Runbook nên định nghĩa nơi lưu thay thế, ai cập nhật bù và cách xử lý bản ghi trùng khi công cụ hồi phục.
+When the incident tracking tool fails, the IC must keep coordinating over a fallback channel; log decisions and reconcilable timestamps and sync afterward. A state machine is a **decision rule**, not strictly dependent on one UI. Runbooks should specify the fallback log location, who backfills updates, and how duplicates are reconciled once the tool recovers.
 
-## 12. Liên kết trạng thái điều phối với truyền thông
+## 12. Linking Coordination States to Communications
 
-Trạng thái workflow và trạng thái trang thông báo có thể dùng nhãn giống nhau nhưng **không đồng nhất**. Một status page có thể hiển thị `Investigating → Identified → Monitoring → Resolved`, còn quy trình nội bộ dùng `DECLARED → RESPONDING → MONITORING → RESOLVED → CLOSED`.
+Workflow states and status page states may share similar names yet **are not identical**. A status page may display `Investigating → Identified → Monitoring → Resolved`, while internal workflows use `DECLARED → RESPONDING → MONITORING → RESOLVED → CLOSED`.
 
-| Workflow nội bộ | Thông điệp phù hợp | Lưu ý |
+| Internal Workflow | Appropriate Message | Notes |
 |---|---|---|
-| `DECLARED` | “Chúng tôi đang điều tra tác động đến…” | Công bố sớm phạm vi đã biết, thời điểm cập nhật kế tiếp; chưa kết luận nguyên nhân. |
-| `RESPONDING` | “Đội kỹ thuật đang thực hiện biện pháp giảm thiểu…” | Cập nhật mức ảnh hưởng và bước tiếp; thay đổi severity cần được truyền đúng đối tượng. |
-| `MONITORING` | “Chỉ số đã cải thiện, đang theo dõi và xác minh…” | Không viết “đã khôi phục hoàn toàn” nếu backlog/dữ liệu còn cần kiểm tra. |
-| `RESOLVED` | “Dịch vụ được xác nhận phục hồi lúc…” | Nêu rõ thời điểm, phạm vi, tác động tồn dư và cách liên hệ nếu cần. |
-| `CLOSED` | Thông thường là cập nhật vận hành nội bộ. | Không nhất thiết công bố thêm cho khách hàng nếu đã thông báo phục hồi đầy đủ. |
-| `CANCELLED` | Sửa/cập nhật thông tin đã phát trước đó nếu cần. | Không xóa im lặng một thông báo sự cố đã gửi. |
+| `DECLARED` | "We are investigating impact to..." | State known scope and next update time early; do not conclude root cause yet. |
+| `RESPONDING` | "Engineering is applying a mitigation..." | Update impact level and next step; severity changes must reach the right audience. |
+| `MONITORING` | "Metrics have improved; we are monitoring and verifying..." | Do not write "fully restored" if backlog/data checks remain. |
+| `RESOLVED` | "The service is confirmed recovered as of..." | State timestamp, scope, residual impact, and how to contact support if needed. |
+| `CLOSED` | Usually an internal operational update. | External update unnecessary if recovery was already thoroughly communicated. |
+| `CANCELLED` | Correct/update previously sent notices if applicable. | Never silently delete an incident notice that was already sent. |
 
-Nên kích hoạt nhắc Communications Lead khi state thay đổi, nhưng nội dung phát ra vẫn phải được kiểm tra theo chính sách. Đặc biệt, **chuyển từ MONITORING quay lại RESPONDING** là sự kiện quan trọng có thể đòi thông báo tái phát ngay, không đợi kỳ cập nhật thông thường.
+Trigger reminders for the Communications Lead on state transitions, while still verifying outgoing copy against policy. In particular, **moving from MONITORING back to RESPONDING** is a critical event that may require an immediate recurrence notice rather than waiting for the regular update cadence.
 
-## 13. Chuyển mô hình thành runbook và kiểm thử bằng diễn tập
+## 13. Turning the Model into Runbooks and Testing with Drills
 
-State machine chỉ hữu ích nếu người trực có thể dùng dưới áp lực. Mỗi runbook nên trả lời ngắn gọn:
+A state machine only helps if responders can execute it under pressure. Every runbook should concisely answer:
 
-1. **Khi nào declare?** Ngưỡng ảnh hưởng, quyền người trực, cách tạo incident và escalation khi không liên lạc được IC.
-2. **Khi nào sang RESPONDING?** Cách chỉ định vai trò, kênh phối hợp, kế hoạch giảm thiểu và nhịp cập nhật.
-3. **Khi nào sang MONITORING?** Chỉ số nào chứng minh giảm ảnh hưởng; cách kiểm tra hậu quả tồn đọng; ai theo dõi và trong bao lâu.
-4. **Khi nào RESOLVED?** Tiêu chí phục hồi theo SLI/nghiệp vụ/phạm vi; cửa sổ ổn định; người xác nhận; liên kết bằng chứng.
-5. **Khi nào CLOSED?** Thông báo, timeline, follow-up có owner/deadline, bàn giao kênh hỗ trợ.
-6. **Nếu hồi phục thất bại?** Dấu hiệu tái phát, cách quay về RESPONDING, khởi động lại monitoring window và thông báo stakeholder.
-7. **Nếu công cụ lỗi?** Kênh dự phòng, nơi lưu sự kiện và cơ chế đồng bộ sau.
+1. **When to declare?** Impact thresholds, on-call authority, how to create an incident, and escalation if the IC is unreachable.
+2. **When to enter RESPONDING?** How to assign roles, coordination channel, mitigation plan, and update cadence.
+3. **When to enter MONITORING?** Which metrics prove reduced impact; how to check lingering consequences; who monitors and for how long.
+4. **When to mark RESOLVED?** Recovery criteria across SLIs/business flows/scope; stability window; confirmer; evidence links.
+5. **When to mark CLOSED?** Notices, timeline, follow-ups with owners/deadlines, support handoff.
+6. **What if recovery fails?** Signs of recurrence, how to return to RESPONDING, resetting the monitoring window, and stakeholder notices.
+7. **What if tooling fails?** Fallback channels, where to log events, and post-recovery sync process.
 
-### Bộ tình huống kiểm thử state machine
+### State Machine Test Scenarios
 
-| Tình huống diễn tập | Kỳ vọng của workflow |
+| Drill Scenario | Expected Workflow Behavior |
 |---|---|
-| Cảnh báo thật, IC chưa biết nguyên nhân gốc. | Cho phép `DECLARED`; không chặn vì thiếu root cause. |
-| Có hành động rollback hoàn tất nhưng 5xx vẫn cao. | Từ chối `RESPONDING → MONITORING`. |
-| Alert hết đỏ nhưng giao dịch nền chưa được xử lý. | Từ chối `MONITORING → RESOLVED` nếu tiêu chí nghiệp vụ còn vi phạm. |
-| Mất tín hiệu metric, không rõ hệ thống phục hồi chưa. | Guard trả “chưa đủ bằng chứng”; yêu cầu kiểm tra nguồn khác. |
-| Lỗi quay lại giữa cửa sổ theo dõi. | `MONITORING → RESPONDING`, ghi tái phát, cập nhật truyền thông, reset cửa sổ. |
-| Hai IC thao tác chuyển trạng thái đồng thời. | Chỉ một transition hợp lệ được commit; thao tác khác phải đọc lại trạng thái mới. |
-| Bot gửi cùng sự kiện `resolve` hai lần. | Một thay đổi trạng thái, một thông báo phục hồi; không nhân đôi event. |
-| Bản ghi trùng cùng incident. | Liên kết về bản ghi gốc, hủy bản trùng có lý do, không mất timeline. |
-| Postmortem chưa hoàn thành nhưng dịch vụ đã phục hồi. | Có thể `CLOSED` sau khi follow-up có owner/deadline theo chính sách. |
-| Sự cố tái phát sau khi đã CLOSED. | Mở incident liên kết mới hoặc cơ chế reopen đã quy định, giữ lịch sử. |
+| Real alert, IC does not yet know root cause. | Allow `DECLARED`; do not block for missing root cause. |
+| Rollback completes, yet 5xx stays high. | Reject `RESPONDING → MONITORING`. |
+| Alerts clear, yet background transactions remain unprocessed. | Reject `MONITORING → RESOLVED` if business criteria still fail. |
+| Telemetry drops out, recovery uncertain. | Guard returns "insufficient evidence"; require checking alternate sources. |
+| Errors return mid-observation window. | `MONITORING → RESPONDING`, log recurrence, update comms, reset window. |
+| Two ICs attempt concurrent transitions. | Only one valid transition commits; the other must re-read current state. |
+| Bot delivers identical `resolve` event twice. | Single state change, single recovery notice; no duplicate events. |
+| Duplicate records for the same incident. | Link to canonical record, cancel duplicate with reason, keep timeline intact. |
+| Postmortem unfinished while service has recovered. | Allow `CLOSED` once follow-ups have owners/deadlines per policy. |
+| Issue recurs after CLOSED. | Open a new linked incident or follow defined reopen mechanism, preserving history. |
 
-Trong diễn tập, nên giao một người quan sát: ghi lại **state nào được yêu cầu, guard nào đã thiếu, ai xác nhận và thời gian chuyển**. Đây là dữ liệu cụ thể để cải tiến runbook, monitoring và phân quyền, thay vì đánh giá bằng cảm giác “diễn tập có vẻ ổn”.
+During drills, assign an observer to record **which state was requested, which guard was missing, who confirmed, and transition times**. That provides concrete data to refine runbooks, monitoring, and permissions rather than relying on a vague sense that "the drill went fine."
 
-## 14. Checklist thiết kế trước khi đưa workflow vào sử dụng
+## 14. Pre-Rollout Design Checklist
 
-- [ ] Mỗi state có ý nghĩa vận hành, điều kiện vào/ra và một chủ sở hữu quyết định rõ.
-- [ ] Severity, mức ảnh hưởng, trạng thái truyền thông và postmortem được lưu riêng khỏi `incident_state`.
-- [ ] Quy tắc declare cho phép khởi động nhanh dù chưa biết root cause.
-- [ ] Mọi chuyển trạng thái quan trọng có guard đo được hoặc bằng chứng con người xác nhận.
-- [ ] `MONITORING → RESOLVED` xét cả SLI, luồng nghiệp vụ, backlog/dữ liệu, phạm vi ảnh hưởng và độ ổn định.
-- [ ] Có đường quay lại `RESPONDING` khi tái phát; quy định rõ cách tính lại cửa sổ theo dõi.
-- [ ] Có quy tắc xử lý false positive, duplicate, phục hồi trước khi phát hiện, nhiều vùng và sự cố sau đóng.
-- [ ] Có quyền chuyển trạng thái, nguồn chứng cứ, timestamp, event history và cơ chế chống cập nhật đồng thời.
-- [ ] Chuyển trạng thái kích hoạt nhịp truyền thông phù hợp; không đồng nhất công bố nội bộ với status page.
-- [ ] Thao tác đóng yêu cầu timeline, thông báo và follow-up có owner; không đòi hoàn thành mọi sửa chữa dài hạn.
-- [ ] Runbook có kênh dự phòng khi hệ thống quản lý incident không khả dụng.
-- [ ] Đã diễn tập ít nhất một đường phục hồi thành công và một đường tái phát, kiểm tra hệ thống ghi nhận đúng.
+- [ ] Every state has an operational meaning, entry/exit criteria, and one clear decision owner.
+- [ ] Severity, impact level, communication state, and postmortem status are stored separately from `incident_state`.
+- [ ] Declaration rules enable fast mobilization even without knowing root cause.
+- [ ] All critical transitions have measurable guards or human-verified evidence.
+- [ ] `MONITORING → RESOLVED` evaluates SLIs, business flows, backlog/data, blast radius, and stability.
+- [ ] A path back to `RESPONDING` exists on recurrence, with explicit rules for resetting observation windows.
+- [ ] Policies exist for false positives, duplicates, recovery before detection, multi-region impact, and post-closure recurrence.
+- [ ] Transition permissions, evidence sources, timestamps, event history, and concurrency controls are implemented.
+- [ ] State transitions trigger appropriate communication cadences; internal declaration is distinct from status page updates.
+- [ ] Closure requires timeline, notices, and follow-ups with owners, without requiring all long-term fixes to be complete.
+- [ ] Runbooks include fallback channels when incident tooling is unavailable.
+- [ ] Practiced at least one successful recovery path and one recurrence path in drills, verifying accurate system logging.
 
-**Điểm cần nhớ:** State machine cho incident là bản hợp đồng vận hành giữa người trực, Incident Commander, nhóm kỹ thuật và truyền thông. **State** mô tả quyết định hiện tại; **guard** yêu cầu bằng chứng để quyết định được chấp nhận; **event log** cho phép kiểm chứng sau này. Một workflow tốt giúp đội hành động nhanh lúc chưa biết hết thông tin, thận trọng khi xác nhận phục hồi và giữ trách nhiệm rõ ràng sau khi đóng sự cố.
+**Key takeaway:** An incident state machine is an operational contract between on-call responders, the Incident Commander, engineering teams, and communications. **States** represent current decisions; **guards** demand evidence before decisions are accepted; **event logs** enable post-hoc verification. A well-designed workflow lets teams move fast amid uncertainty, verify carefully before declaring recovery, and maintain clear accountability after incident closure.

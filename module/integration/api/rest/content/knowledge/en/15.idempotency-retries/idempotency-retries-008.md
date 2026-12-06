@@ -1,24 +1,24 @@
-# Phạm vi khóa, fingerprint yêu cầu và phát hiện tái sử dụng sai
+# Key Scope, Request Fingerprinting, and Detecting Improper Reuse
 
-## 1. Một khóa giống nhau chưa chắc là cùng một ý định
+## 1. The Same Key Does Not Automatically Mean the Same Intent
 
-Giả sử client gọi **POST /api/v1/orders**. Database đã tạo đơn hàng **ord-501**, nhưng kết nối đứt trước khi client nhận phản hồi **201 Created**. Client retry với cùng **Idempotency-Key**. API cần nhận diện đây là lần gửi lại của **cùng ý định tạo đơn**, không tạo **ord-502**.
+Suppose a client calls **POST /api/v1/orders**. The database creates order **ord-501**, yet the connection drops before the client receives **201 Created**. The client retries with the same **Idempotency-Key**. The API must recognize this as a resubmission of the **same order-creation intent**, rather than creating **ord-502**.
 
-Ngược lại, một client có thể vô tình tái sử dụng khóa của đơn đầu cho đơn khác. Nếu server cứ trả kết quả cũ, client sẽ tưởng đơn mới đã được tạo; nếu cứ tạo đơn mới, cơ chế chống trùng mất tác dụng. Bài toán nằm ở ba quyết định:
+Conversely, a client might accidentally reuse the first order's key for a different order. If the server blindly replays the old outcome, the client believes the new order was created; if it creates a new order, deduplication breaks. The problem hinges on three decisions:
 
-1. **Phạm vi khóa (key scope):** một khóa là duy nhất đối với tenant, người dùng và loại thao tác nào?
-2. **Fingerprint của request:** hai request có cùng khóa có mang cùng hiệu ứng nghiệp vụ không?
-3. **Phát hiện tái sử dụng sai:** khi khóa đã gắn với một request khác, API từ chối và giải thích ra sao?
+1. **Key scope:** for which tenant, user, and operation kind is a key unique?
+2. **Request fingerprint:** do two requests sharing a key carry the same business effect?
+3. **Misuse detection:** when a key is bound to a different request, how does the API reject and explain it?
 
-Bài này thuộc chương **Lũy đẳng và thử lại** của module **INTEGRATION_API_REST**: thiết kế REST dựa trên resource, URI, phương thức/mã HTTP và hợp đồng dữ liệu; thực hành idempotency, bảo mật, OpenAPI và kiểm thử bằng Java/Spring.
+This lesson belongs to the **Idempotency and Retries** chapter of the **INTEGRATION_API_REST** module: designing REST APIs via resources, URIs, HTTP methods/codes, and data contracts; practicing idempotency, security, OpenAPI, and testing in Java/Spring.
 
-Sau bài học, bạn cần có thể thiết kế scope, canonical fingerprint, lưu trạng thái xử lý có tính nguyên tử, phân biệt retry hợp lệ với reuse sai, xử lý timeout sau commit và chứng minh hiệu quả bằng integration test đồng thời.
+After this lesson, you should be able to design key scopes, canonical fingerprints, atomic state persistence, distinguish valid retries from improper reuse, handle post-commit timeouts, and prove correctness through concurrent integration tests.
 
-> Các lựa chọn ví dụ như **409 Conflict** cho key mismatch và **48 giờ** lưu record là **quy ước của API minh họa**, không phải quy tắc mặc định được mọi server HTTP thực thi. Đội thiết kế phải công bố mã lỗi, TTL và hành vi replay nhất quán.
+> Choices like **409 Conflict** for key mismatches and **48-hour** record retention are **conventions of this illustrative API**, not default rules enforced by every HTTP server. Design teams must publish consistent error codes, TTLs, and replay behaviors.
 
-## 2. Hợp đồng HTTP làm điểm xuất phát
+## 2. Starting From the HTTP Contract
 
-Client tạo một khóa mới cho mỗi **ý định nghiệp vụ**, giữ nguyên khóa trong mọi lần thử lại của ý định đó.
+Clients mint a fresh key for each **business intent** and preserve it across all retries of that intent.
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -35,7 +35,7 @@ Idempotency-Key: b0264990-ace7-4721-b420-c53dbf761d81
 }
 ~~~
 
-Phản hồi lần đầu sau khi tạo thành công:
+First response upon successful creation:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -51,15 +51,15 @@ Cache-Control: no-store
 }
 ~~~
 
-Retry với **cùng key**, **cùng scope** và **cùng fingerprint** sẽ nhận lại kết quả đã lưu, ví dụ **201 Created** với cùng **Location: /api/v1/orders/ord-501** và cùng body. Hệ thống không tạo thêm đơn hoặc phát thêm sự kiện nghiệp vụ tạo đơn.
+Retrying with the **same key**, **same scope**, and **same fingerprint** returns the stored outcome—e.g., **201 Created** with the same **Location: /api/v1/orders/ord-501** and body. The system neither creates another order nor emits duplicate order-creation business events.
 
-**Idempotency-Key không làm POST trở thành phương thức idempotent mặc định của HTTP.** Đó là một hợp đồng bổ sung giữa client và server; cả hai phải thống nhất quy tắc key, phạm vi, thời hạn và xung đột.
+**Idempotency-Key does not turn POST into a default HTTP-idempotent method.** It is an additional contract between client and server; both sides must agree on key rules, scope, retention, and conflict semantics.
 
-## 3. Scope: khóa thuộc về ai và thao tác nào?
+## 3. Scope: Whose Key Is It and For Which Operation?
 
-Nếu chỉ lưu **key → response** trong một bảng chung, hai tenant có cùng chuỗi key có thể vô tình nhận nhầm kết quả của nhau. Một key cũng có thể bị dùng lại cho thao tác khác như tạo thanh toán, hoàn tiền hoặc shipment.
+Storing **key → response** in a single flat table risks letting two tenants with matching key strings receive each other's outcomes. A key could also collide across different operations like payments, refunds, or shipments.
 
-Hợp đồng của bài này chọn:
+This lesson's contract defines:
 
 ~~~text
 idempotencyIdentity = (
@@ -71,39 +71,39 @@ idempotencyIdentity = (
 operationId = "orders.create.v1"
 ~~~
 
-Ví dụ:
+Examples:
 
-| Scope | Kết luận |
+| Scope | Conclusion |
 | --- | --- |
-| **(T1, orders.create.v1, K-001)** | Một ý định thuộc T1 tạo đơn |
-| **(T2, orders.create.v1, K-001)** | Scope khác; không replay kết quả của T1 |
-| **(T1, shipments.create.v1, K-001)** | Operation khác; không replay kết quả tạo đơn |
-| **(T1, orders.create.v1, K-001)** lần hai | Cùng scope; cần so fingerprint |
+| **(T1, orders.create.v1, K-001)** | One intent under T1 to create an order |
+| **(T2, orders.create.v1, K-001)** | Different scope; never replays T1's outcome |
+| **(T1, shipments.create.v1, K-001)** | Different operation; never replays order creation |
+| **(T1, orders.create.v1, K-001)** second call | Same scope; must compare fingerprints |
 
-**authenticatedTenantId** phải đến từ principal/token đã xác thực hoặc membership đã kiểm tra. Không được tin giá trị tenant do client tự gửi trong body rồi dùng nó để đọc idempotency record.
+**authenticatedTenantId** must come from a verified principal/token or checked membership. Never trust a client-supplied tenant field in the request body to look up idempotency records.
 
-### Chọn tenant hay principal làm phạm vi?
+### Scoping by Tenant vs. Principal
 
-Nếu một người tạo đơn và một service account thuộc cùng tenant được phép retry thay, scope **theo tenant** có thể phù hợp hơn scope theo access token hoặc ID người dùng. Ngược lại, nếu hai người trong một tenant không được phép xem dữ liệu của nhau, cần đưa boundary sở hữu vào scope hoặc kiểm soát quyền chặt chẽ khi tra/replay.
+If a human user creates an order and a service account in the same tenant is allowed to retry on their behalf, **tenant-level** scoping may suit better than access-token or user-ID scoping. Conversely, if two users in one tenant must never view each other's data, include ownership boundaries in the scope or enforce strict authorization checks during lookup/replay.
 
-**Scope không thay authorization.** Một key đúng không phải vé truy cập: server phải kiểm tra người gọi **hiện tại** có quyền tạo/xem kết quả trong phạm vi đó, nhất là sau khi tài khoản bị thu hồi quyền.
+**Scope does not replace authorization.** A matching key is not an access pass: the server must check whether the **current** caller is authorized to create/view outcomes in that scope, particularly after permissions are revoked.
 
-### Không phụ thuộc mù quáng vào raw URL
+### Avoid Blindly Coupling to Raw URLs
 
-**POST /v1/orders** và **POST /api/v1/orders** có thể là cùng thao tác sau reverse proxy. Nếu key scope được tạo từ raw URL mà không chuẩn hóa, client có thể gửi lại qua đường dẫn khác rồi bị coi là lệnh mới. Dùng **operationId do server định nghĩa** giúp ổn định hợp đồng qua thay đổi gateway.
+**POST /v1/orders** and **POST /api/v1/orders** might route to the same operation behind a reverse proxy. If scope derives from raw unnormalized URLs, a client retrying via an alternate path could be treated as a new command. Using a **server-defined `operationId`** keeps contracts stable across gateway changes.
 
-Ngược lại, **staging** và **production** phải có phạm vi/lưu trữ idempotency tách biệt; không chia sẻ record chỉ vì URL hoặc key trùng nhau. Nếu thay đổi ngữ nghĩa operation khi nâng phiên bản, cần xem xét operationId/version, không để key cũ vô tình ràng buộc một thao tác mới không tương thích.
+Conversely, **staging** and **production** must maintain isolated idempotency scopes/stores; never share records merely because URLs or keys match. When upgrading API versions alters operation semantics, update `operationId`/version so old keys cannot accidentally bind incompatible commands.
 
-## 4. Fingerprint: định danh nội dung nghiệp vụ, không phải byte JSON
+## 4. Fingerprint: Identifying Business Meaning, Not Raw JSON Bytes
 
-**Fingerprint** là giá trị do server tính từ thông tin quyết định hiệu ứng của request. Với tạo đơn, những trường ảnh hưởng kết quả gồm:
+A **fingerprint** is a server-computed digest of the fields governing the request's effect. For order creation, outcome-affecting inputs include:
 
-- **sku** sau khi chuẩn hóa theo hợp đồng.
+- **sku** after contract normalization.
 - **quantity**.
 - **shippingAddressId**.
-- Những trường khác nếu có: **couponCode**, **currency**, delivery option, thông số query hoặc header mang ý nghĩa nghiệp vụ.
+- Any other relevant inputs: **couponCode**, **currency**, delivery option, query parameters, or business-significant headers.
 
-Hai body này có thể tương đương vì thứ tự thuộc tính JSON không làm thay đổi giá trị:
+These two bodies can be equivalent because JSON property ordering carries no semantic difference:
 
 ~~~json
 {"sku":"BOOK-42","quantity":2,"shippingAddressId":"addr-17"}
@@ -113,29 +113,29 @@ Hai body này có thể tương đương vì thứ tự thuộc tính JSON khôn
 {"shippingAddressId":"addr-17","quantity":2,"sku":"BOOK-42"}
 ~~~
 
-Nếu băm trực tiếp **raw HTTP body bytes**, chúng sẽ có hash khác nhau không cần thiết. Cách tốt hơn: **parse JSON → validate thành DTO có kiểu → chuẩn hóa theo quy tắc thực thi → serialize canonical → hash**.
+Hashing **raw HTTP body bytes** directly produces unnecessary mismatches. Better flow: **parse JSON → validate into typed DTO → normalize per execution rules → canonical serialize → hash**.
 
-| Thay đổi request | Fingerprint nên thế nào? | Lý do |
+| Request Change | How Should Fingerprint Behave? | Why |
 | --- | --- | --- |
-| Chỉ đảo thứ tự thuộc tính hoặc thêm whitespace JSON | **Giống** | Không đổi ý nghĩa JSON object |
-| Thay quantity từ 2 thành 3 | **Khác** | Đổi số lượng đơn |
-| Đổi shippingAddressId | **Khác** | Đổi địa chỉ giao hàng |
-| SKU từ book-42 sang BOOK-42 | **Có thể giống** | Chỉ khi business thực sự normalize SKU không phân biệt hoa/thường |
-| Đổi couponCode có hiệu lực | **Khác** | Đổi giá/ưu đãi |
-| Thay trace ID, thời điểm retry hoặc access token | **Thường giống** | Không ảnh hưởng cùng ý định nghiệp vụ |
-| Gửi thêm trường JSON không được hỗ trợ | **Từ chối theo schema** | Không âm thầm bỏ qua input client tưởng có tác động |
+| Reordering JSON keys or adding whitespace | **Identical** | JSON object meaning unchanged |
+| Changing quantity from 2 to 3 | **Different** | Alters order quantity |
+| Changing `shippingAddressId` | **Different** | Alters delivery destination |
+| Changing SKU `book-42` to `BOOK-42` | **Possibly identical** | Only if business logic truly normalizes SKUs case-insensitively |
+| Changing an active `couponCode` | **Different** | Alters pricing/discount |
+| Changing trace ID, retry timestamp, or access token | **Usually identical** | Does not alter business intent |
+| Adding unsupported extra JSON fields | **Reject per schema** | Never silently ignore input the client thinks matters |
 
-**Bất biến quan trọng:** thuật toán canonicalization phải **khớp logic lưu dữ liệu**. Nếu fingerprint coi hai SKU tương đương nhưng service lại lưu theo hai cách khác nhau, hash sẽ không phản ánh hiệu ứng. Không chuẩn hóa quá mức: thứ tự mảng, chữ hoa/thường hay khoảng trắng có thể có ý nghĩa đối với một số tài nguyên.
+**Critical invariant:** canonicalization must **match persistence logic**. If the fingerprint treats two SKUs as identical while the service stores them distinctly, the hash fails to reflect the effect. Never over-normalize: array order, casing, or whitespace may be meaningful for certain resources.
 
-### Fingerprint của API cần có phiên bản
+### API Fingerprints Need Versioning
 
-Giả sử API bổ sung **deliveryMethod** sau triển khai mới. Request cũ trong TTL chưa có field đó có thể bị coi mismatch nếu triển khai mới dùng canonical form khác.
+Suppose an API adds **deliveryMethod** in a new release. In-flight keys within the TTL lacking that field could look mismatched if a new deployment changes canonical serialization.
 
-Nên lưu **fingerprintVersion** (ví dụ 1), giữ thuật toán tương ứng để so request retry của key cũ, dùng version mới cho key mới. Việc thay đổi canonicalization qua rolling deployment phải được kiểm thử như một thay đổi hợp đồng, không chỉ là refactor.
+Store **`fingerprintVersion`** (e.g., `1`), keeping the old algorithm for retries of existing keys and using the new version for fresh keys. Test canonicalization changes across rolling deployments as contract changes, not trivial refactors.
 
-## 5. Reuse sai: chặn trước khi chạy nghiệp vụ
+## 5. Improper Reuse: Block Before Running Business Logic
 
-Client giữ nguyên key nhưng đổi quantity:
+Client keeps the same key yet changes quantity:
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -149,7 +149,7 @@ Idempotency-Key: b0264990-ace7-4721-b420-c53dbf761d81
 }
 ~~~
 
-API minh họa chọn **409 Conflict**, với Problem Details có mã ổn định:
+This illustrative API returns **409 Conflict** with a Problem Details payload and stable code:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -160,32 +160,32 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/idempotency-key-reused",
   "title": "Idempotency key reused",
   "status": 409,
-  "detail": "Khóa đã gắn với một yêu cầu có nội dung nghiệp vụ khác.",
+  "detail": "This key is already associated with a request having different business content.",
   "code": "IDEMPOTENCY_KEY_REUSED"
 }
 ~~~
 
-Một số API dùng **422** cho trường hợp này; mã phải được chọn và tài liệu hóa thống nhất. Trong bài này dùng **409** để phân biệt xung đột scope/key và kiểm thử được.
+Some APIs use **422** for this scenario; choose one code and document it consistently. Here we use **409** to denote scoped key conflicts cleanly and testably.
 
-**Không thực thi lệnh mới và không replay 201 cũ khi fingerprint khác.** Nếu replay kết quả cũ, client có thể hiểu nhầm rằng đơn quantity=3 đã được tạo; nếu tạo mới, cơ chế idempotency đã bị phá.
+**Never execute the new command and never replay the prior 201 when fingerprints differ.** Replaying the old outcome misleads the client into thinking quantity=3 was created; creating a new order breaks idempotency.
 
-### Mismatch khác trạng thái đang xử lý
+### Distinguishing Mismatches From In-Progress States
 
-| Scope/key | Fingerprint | Record | Response/hành vi |
+| Scope/Key | Fingerprint | Record | Response / Behavior |
 | --- | --- | --- | --- |
-| Chưa có | Hợp lệ | Chưa có | Claim, tạo và lưu kết quả |
-| Đã có | Giống | **COMPLETED** | Replay 201, Location và body |
-| Đã có | Khác | **COMPLETED** | **409 IDEMPOTENCY_KEY_REUSED** |
-| Đã có | Giống | **IN_PROGRESS** | Chờ hữu hạn hoặc **409 IDEMPOTENCY_IN_PROGRESS** theo contract |
-| Đã có | Khác | **IN_PROGRESS** | **409 IDEMPOTENCY_KEY_REUSED** |
-| Key mới | Bất kỳ hợp lệ | Chưa có trong scope đó | Ý định mới; vẫn phải kiểm tra business uniqueness |
-| Key trùng chuỗi, scope khác | Bất kỳ | Record độc lập | Không replay xuyên tenant/operation |
+| Absent | Valid | None | Claim, create, and store outcome |
+| Present | Match | **COMPLETED** | Replay 201, Location, and body |
+| Present | Mismatch | **COMPLETED** | **409 IDEMPOTENCY_KEY_REUSED** |
+| Present | Match | **IN_PROGRESS** | Bounded wait or **409 IDEMPOTENCY_IN_PROGRESS** per contract |
+| Present | Mismatch | **IN_PROGRESS** | **409 IDEMPOTENCY_KEY_REUSED** |
+| Fresh key | Any valid | Absent in that scope | New intent; still enforce business uniqueness |
+| Identical key string, different scope | Any | Independent record | Never replay across tenants/operations |
 
-Nếu API trả **409 IN_PROGRESS**, có thể kèm **Retry-After** và cho client retry cùng key/payload sau backoff. **409 KEY_REUSED không phải tín hiệu để retry mù quáng**; client phải kiểm tra key, payload và ý định người dùng.
+If returning **409 IN_PROGRESS**, consider adding **Retry-After** so the client retries with the same key/payload after backoff. **409 KEY_REUSED is never a signal to blindly retry**; the client must inspect key, payload, and user intent.
 
-## 6. Điểm claim phải nguyên tử
+## 6. The Claim Point Must Be Atomic
 
-Các request cùng key có thể vào hai API pod cùng lúc. Code kiểu sau có race condition:
+Requests sharing a key can arrive at two API pods simultaneously. Code like this has a race condition:
 
 ~~~text
 if key does not exist:
@@ -193,9 +193,9 @@ if key does not exist:
     saveKey()
 ~~~
 
-Hai pod cùng thấy key chưa tồn tại, cùng tạo hai đơn. Cơ chế đúng cần **unique constraint hoặc thao tác claim nguyên tử** tại nguồn dữ liệu có thẩm quyền, không chỉ một cache hoặc khóa trong từng JVM.
+Both pods see the key absent and create two orders. Proper implementation requires a **unique constraint or atomic claim** at the authoritative datastore—never an in-JVM cache or lock.
 
-Một bảng minh họa PostgreSQL:
+Illustrative PostgreSQL table:
 
 ~~~sql
 CREATE TABLE idempotency_records (
@@ -214,9 +214,9 @@ CREATE TABLE idempotency_records (
 );
 ~~~
 
-Key **(tenant_id, operation_id, idem_key)** biểu diễn chính xác scope được định nghĩa ở phần 3. Với account/user boundary phức tạp, schema phải mở rộng theo chính sách đã quyết định.
+Primary key **(tenant_id, operation_id, idem_key)** mirrors the exact scope defined in Section 3. For finer user/account boundaries, expand the schema to match your policy.
 
-Claim bằng SQL PostgreSQL:
+Claiming via PostgreSQL SQL:
 
 ~~~sql
 INSERT INTO idempotency_records (
@@ -230,22 +230,22 @@ ON CONFLICT (tenant_id, operation_id, idem_key)
 DO NOTHING;
 ~~~
 
-- Nếu thêm được **1 row**, request giành quyền thực thi.
-- Nếu thêm **0 row**, scope/key đã có: đọc fingerprint/state đã commit và xử lý theo bảng phần 5.
-- Nếu database lỗi/timeout, **không tự coi claim đã thành công**.
+- If **1 row** is inserted, this request won execution ownership.
+- If **0 rows** are inserted, the scope/key already exists: read the committed fingerprint/state and branch per Section 5.
+- On database error/timeout, **never assume the claim succeeded**.
 
-### Cùng transaction cho order, outbox và kết quả
+### Single Transaction for Order, Outbox, and Outcome
 
-Nếu tạo đơn là giao dịch đồng bộ ngắn trong cùng database, giữ ba hiệu ứng trong **một transaction**:
+If order creation is a short synchronous transaction in the same database, group all three effects into **one transaction**:
 
 ~~~text
 BEGIN TRANSACTION
-  Claim key bằng unique insert.
-  Nếu key đã tồn tại: so fingerprint/state; không tạo order.
+  Claim key via unique insert.
+  If key already exists: compare fingerprint/state; do not create order.
 
-  Nếu claim thành công:
+  If claim succeeded:
     INSERT order.
-    INSERT outbox event OrderCreated.
+    INSERT OrderCreated outbox event.
     UPDATE idempotency_records
       SET state = COMPLETED,
           http_status = 201,
@@ -254,19 +254,19 @@ BEGIN TRANSACTION
 COMMIT TRANSACTION
 ~~~
 
-Như vậy **order, outbox và response mapping cùng commit hoặc cùng rollback**. Nếu HTTP response bị mất sau commit, retry đọc được kết quả gốc. Không ghi order xong rồi mới lưu idempotency record trong một transaction khác.
+Thus **order, outbox, and response mapping commit or roll back atomically**. If the HTTP response drops post-commit, retries read the original result. Never write the order first and persist the idempotency record in a separate transaction.
 
-Trong **PostgreSQL READ COMMITTED**, request tranh một unique key có thể chờ transaction đối thủ hoàn tất; nếu claim không thêm row, câu **SELECT tiếp theo** có thể thấy record đã commit. Với isolation level hoặc database khác, cần kiểm chứng snapshot/locking và cơ chế retry transaction.
+Under **PostgreSQL READ COMMITTED**, a request contending on a unique key waits for the competing transaction to finish; when the claim inserts zero rows, the **subsequent SELECT** sees the committed record. On other isolation levels or databases, verify snapshot/locking semantics and transaction retry rules.
 
-**IN_PROGRESS:** trong mô hình một transaction ngắn, state này thường chưa thể thấy như bản ghi đã commit giữa chừng. Nếu cần job chạy lâu và **commit claim trước**, phải thêm lease/owner token, timeout, reconciler và fencing để tránh hai worker xử lý cùng lúc. Không áp dụng mô hình transaction ngắn cho workflow nhiều giờ mà thiếu cơ chế phục hồi.
+**IN_PROGRESS:** in a short single-transaction model, this state is usually invisible between commits. If long-running jobs require **committing the claim upfront**, add leases/owner tokens, timeouts, reconcilers, and fencing so two workers never run concurrently. Never apply the short-transaction pattern without recovery to multi-hour workflows.
 
-### Hệ thống bên ngoài transaction
+### Systems Outside the Transaction
 
-Nếu tạo đơn còn gọi payment gateway hoặc gửi webhook, DB transaction không thể rollback side effect bên ngoài. Dùng **transactional outbox**, event ID, idempotency của đối tác và reconciliation. Kết quả cần bảo vệ là **một hiệu ứng nghiệp vụ**, không chỉ một row trong bảng orders.
+If order creation calls a payment gateway or dispatches webhooks, DB transactions cannot roll back external side effects. Use **transactional outboxes**, event IDs, partner idempotency, and reconciliation. Protect **one business effect**, not merely one row in `orders`.
 
-## 7. Java: tính fingerprint theo dữ liệu đã chuẩn hóa
+## 7. Java: Computing Fingerprints Over Normalized Data
 
-Ví dụ request DTO trong Java 17+:
+Example request DTO in Java 17+:
 
 ~~~java
 public record CreateOrderRequest(
@@ -276,7 +276,7 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-Hàm hash sau không phụ thuộc thứ tự property trong raw JSON vì nhận **DTO đã parse và validate**. Dạng canonical dùng mã hóa Base64url từng chuỗi để không nhập nhằng khi dữ liệu có ký tự phân cách.
+The hash function below ignores raw JSON property order because it operates on a **parsed, validated DTO**. Canonicalization encodes each string in Base64url to eliminate delimiter ambiguities.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -315,13 +315,13 @@ public final class OrderFingerprint {
 }
 ~~~
 
-Code mẫu chỉ đúng khi **OrderService cũng lưu SKU bằng cùng quy tắc chuẩn hóa**, và **mọi input ảnh hưởng đơn hàng** đều có mặt trong canonical string. Nếu bổ sung coupon, currency hoặc delivery option, cập nhật fingerprint và version. Với payload lồng nhau, dùng một canonical serialization được định nghĩa và kiểm thử; không tự nối raw JSON.
+This sample is sound only if **`OrderService` persists SKUs using the exact same normalization rules**, and **every order-affecting input** appears in the canonical string. If adding coupons, currency, or delivery options, update the fingerprint and increment its version. For nested payloads, define and test a formal canonical serialization—never splice raw JSON strings.
 
-Hash giúp so sánh gọn, **không tự mã hóa nội dung**. Một hash của input có entropy thấp vẫn có thể bị thử đoán nếu bị lộ; hạn chế quyền đọc bảng, không log raw payload/hash tùy tiện và tuân chính sách dữ liệu.
+Hashing aids compact comparison; it **does not encrypt content**. Low-entropy inputs remain vulnerable to guessing if leaked; restrict table read access, avoid carelessly logging raw payloads/hashes, and follow data-protection rules.
 
-## 8. Spring: tách HTTP, claim và transaction
+## 8. Spring: Separating HTTP, Claiming, and Transactions
 
-### 8.1. Service (minh họa abstraction)
+### 8.1. Service (Abstraction Illustration)
 
 ~~~java
 public record StoredAttempt(
@@ -344,7 +344,7 @@ public class CreateOrderService {
     private final OrderRepository orders;
     private final OutboxRepository outbox;
 
-    // Constructor injection được lược bỏ.
+    // Constructor injection omitted.
 
     @Transactional
     public CreateOrderResult create(
@@ -388,9 +388,9 @@ public class CreateOrderService {
 }
 ~~~
 
-**IdempotencyStore**, **OrderRepository**, **OutboxRepository**, **Order** và **serializeCreateResponse** là thành phần ứng dụng tự định nghĩa; ví dụ tập trung vào thuật toán. IdempotencyStore phải triển khai claim nguyên tử theo phần 6; **cùng transaction thật** với dữ liệu order và outbox, không phải ba lời gọi sang ba database không có transaction chung.
+**`IdempotencyStore`, `OrderRepository`, `OutboxRepository`, `Order`, and `serializeCreateResponse` are application-defined components**; this example focuses on the algorithm. `IdempotencyStore` must implement atomic claiming per Section 6 **in the exact same real transaction** as order and outbox writes—never three independent calls to separate databases with no shared transaction.
 
-Khi key đã có, cần kiểm tra **fingerprint_ver** trong bản ghi để dùng đúng thuật toán của version đó. Các tác động tới service bên ngoài cần outbox/workflow và chống lặp ở downstream, không gọi tùy tiện bên trong transaction rồi coi như có rollback.
+When a key already exists, check **`fingerprint_ver`** on the stored row to apply that version's algorithm. External-service effects require outboxes/workflows and downstream deduplication rather than relying on DB rollback.
 
 ### 8.2. Controller
 
@@ -401,7 +401,7 @@ public class OrderController {
     private final CreateOrderService service;
     private final TenantAccess tenantAccess;
 
-    // Constructor injection được lược bỏ.
+    // Constructor injection omitted.
 
     @PostMapping
     public ResponseEntity<String> create(
@@ -413,7 +413,7 @@ public class OrderController {
         if (key == null || !key.matches("[A-Za-z0-9_-]{8,120}")) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
-                "Idempotency-Key thiếu hoặc sai định dạng");
+                "Idempotency-Key is missing or malformed");
         }
 
         String tenant =
@@ -429,9 +429,9 @@ public class OrderController {
 }
 ~~~
 
-Ví dụ chọn một định dạng key có độ dài giới hạn; có thể dùng UUID. Trong dự án thực, cần import Spring MVC/Security/Validation, cấu hình JSON DTO, transaction, Problem Details và quy tắc phát hiện **header trùng**. Đừng tự động lấy tenant từ request chưa xác thực hoặc dùng key như token thay cho kiểm tra quyền.
+This sample enforces a length-bounded key pattern; UUIDs work well too. In real projects, add Spring MVC/Security/Validation imports, JSON DTO configs, transactions, Problem Details, and rules rejecting **duplicate headers**. Never read tenants from unauthenticated inputs or treat keys as authorization tokens.
 
-### 8.3. Hai lỗi 409 khác nhau
+### 8.3. Two Distinct 409 Errors
 
 ~~~java
 @RestControllerAdvice
@@ -441,7 +441,7 @@ public class IdempotencyErrorHandler {
     ResponseEntity<ProblemDetail> reused() {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.CONFLICT,
-            "Khóa đã dùng cho yêu cầu có nội dung khác.");
+            "Key already used for a request with different content.");
         p.setType(URI.create(
             "https://api.example.com/problems/idempotency-key-reused"));
         p.setProperty("code", "IDEMPOTENCY_KEY_REUSED");
@@ -452,7 +452,7 @@ public class IdempotencyErrorHandler {
     ResponseEntity<ProblemDetail> inProgress() {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.CONFLICT,
-            "Yêu cầu cùng khóa vẫn đang được xử lý.");
+            "A request with this key is still being processed.");
         p.setType(URI.create(
             "https://api.example.com/problems/idempotency-in-progress"));
         p.setProperty("code", "IDEMPOTENCY_IN_PROGRESS");
@@ -463,31 +463,31 @@ public class IdempotencyErrorHandler {
 }
 ~~~
 
-Trong một ứng dụng Spring Boot, cần xác minh serializer/exception configuration trả **application/problem+json**, đồng thời bảo đảm error body không tiết lộ fingerprint, nội dung request đã lưu hoặc thông tin tenant khác. Hai mã **code** khác nhau giúp client biết **IN_PROGRESS có thể retry theo hợp đồng**, còn **KEY_REUSED phải sửa ý định/key**, không retry mù.
+In Spring Boot, verify serializer/exception handling emits **`application/problem+json`** while ensuring error payloads never leak stored fingerprints, prior request content, or other tenants' data. Two distinct **`code`** values tell clients **`IN_PROGRESS` can be retried per contract**, whereas **`KEY_REUSED` requires fixing intent/key** rather than blind retrying.
 
-## 9. TTL, timeout và deployment mới
+## 9. TTL, Timeouts, and Rolling Deployments
 
-Nếu server giữ record **48 giờ**, retry cùng key trong thời gian đó có thể tra được kết quả. Sau khi record hết hạn và bị xóa, server **có thể không nhận ra lệnh cũ**; gửi lại POST có nguy cơ tạo đơn mới.
+If the server retains records for **48 hours**, retries with the same key inside that window retrieve the outcome. Once records expire and get purged, the server **may no longer recognize the old command**; resending POST risks creating a duplicate order.
 
-Vì vậy TTL phải dựa trên thời gian client offline, timeout của job, khả năng retry và mức độ nghiêm trọng của việc tạo trùng. Với thanh toán/hoàn tiền, có thể cần một **business reference duy nhất** tồn tại lâu hơn TTL của idempotency cache.
+Size TTL based on offline client durations, job timeouts, retry windows, and duplication severity. Payments and refunds often need a **unique business reference** outliving the idempotency cache TTL.
 
-Các failure mode phải có giải pháp:
+Every failure mode needs a defined path:
 
-| Sự cố | Cách xử lý |
+| Incident | Handling |
 | --- | --- |
-| Commit order thành công, response HTTP mất | Retry cùng scope/key tra kết quả đã commit |
-| Transaction rollback trước commit | Không ghi order hoặc kết quả completed giả; retry an toàn |
-| Client gửi key cũ sau TTL | Theo contract; cần business reference/reconciliation nếu không thể chấp nhận tạo trùng |
-| Record IN_PROGRESS tồn tại quá lâu | Reconciler/lease/fencing; không xóa tùy tiện khi việc thực thi chưa rõ |
-| Rolling deploy đổi thuật toán fingerprint | Dùng **fingerprint_ver** đã lưu cho key cũ |
-| Kết quả đã lưu chứa dữ liệu người dùng nay mất quyền | Kiểm tra authz hiện tại trước replay |
-| Client đổi key sau timeout | Có thể là ý định mới; phải hỏi trạng thái trước khi tạo |
+| Order committed, HTTP response lost | Retry same scope/key retrieves committed outcome |
+| Transaction rolled back pre-commit | Neither order nor false completed result written; safe to retry |
+| Client sends old key post-TTL | Per contract; requires business reference/reconciliation if duplicates are unacceptable |
+| `IN_PROGRESS` record lingers too long | Reconciler/lease/fencing; never delete casually while execution is unknown |
+| Rolling deploy changes fingerprint algorithm | Use stored **`fingerprint_ver`** for existing keys |
+| Stored result holds data user lost access to | Enforce current authorization before replaying |
+| Client swaps key after timeout | May form a new intent; query status before creating |
 
-**Một lỗi 5xx sau POST không chứng minh DB chưa commit.** Có thể lỗi xảy ra khi đóng kết nối hoặc serialize response. Client nên dùng cùng key khi retry trong chính sách cho phép, hoặc truy vấn business reference/operation status nếu kết quả chưa rõ.
+**A 5xx after POST does not prove the DB did not commit.** The fault could occur while closing the socket or serializing the response. Clients should retry with the same key per policy or query the business reference/operation status when uncertain.
 
-## 10. Kiểm thử sát scope và fingerprint
+## 10. Testing Scope and Fingerprints Thoroughly
 
-### 10.1. MockMvc: một key nhưng đổi lượng hàng
+### 10.1. MockMvc: Same Key with Altered Quantity
 
 ~~~java
 @Test
@@ -524,31 +524,31 @@ void sameKeyDifferentQuantityReturnsConflict() throws Exception {
 }
 ~~~
 
-Test giả định có endpoint GET, dữ liệu test riêng và principal có quyền ở tenant tương ứng. Phải kiểm tra thêm **số row trong database** và **outbox event**; chỉ đọc lại đơn đầu chưa đủ chứng minh không có đơn phụ.
+This test assumes a GET endpoint, test fixtures, and an authorized principal in that tenant. Always assert **database row counts** and **outbox events** too; merely reading the first order does not prove no extra order was inserted.
 
-### 10.2. Ma trận kiểm thử
+### 10.2. Test Matrix
 
-| Kịch bản | Bằng chứng |
+| Scenario | Evidence |
 | --- | --- |
-| Key mới, request hợp lệ | 201 + Location + đúng một order/outbox |
-| Cùng scope/key, JSON đảo thứ tự field | Replay cùng order, không tạo mới |
-| Cùng scope/key, đổi quantity | 409 KEY_REUSED, không tạo mới |
-| Cùng scope/key, đổi shippingAddressId | 409 KEY_REUSED |
-| Cùng payload, **key mới** | Ý định mới; có thể tạo order thứ hai nếu nghiệp vụ cho phép |
-| Cùng chuỗi key nhưng **tenant khác** | Không replay chéo tenant; authz và business uniqueness vẫn áp dụng |
-| Cùng chuỗi key nhưng **operation khác** | Scope độc lập theo contract |
-| Hai request đồng thời cùng key/payload | Một commit; response replay hoặc nhánh in-progress hợp lệ |
-| Hai request đồng thời cùng key nhưng khác payload | Một request thắng; request kia bị từ chối mismatch |
-| Commit thành công, response 201 bị mất | Retry nhận lại Location cũ, không tạo mới |
-| Lỗi trước commit | Rollback nhất quán |
-| TTL hết hoặc client offline lâu | Hành vi đúng chính sách, cơ chế đối soát hoạt động |
-| Thay fingerprint version sau deploy | Key cũ vẫn được so theo version lưu |
-| Thiếu hoặc có nhiều header Idempotency-Key | 400/validation theo contract |
-| Quyền bị thu hồi trước lần retry | Không replay dữ liệu trái quyền |
+| New key, valid request | 201 + Location + exactly one order/outbox |
+| Same scope/key, reordered JSON fields | Replays same order, creates no duplicate |
+| Same scope/key, changed quantity | 409 KEY_REUSED, creates no duplicate |
+| Same scope/key, changed `shippingAddressId` | 409 KEY_REUSED |
+| Same payload, **new key** | New intent; creates second order if business rules allow |
+| Same key string, **different tenant** | No cross-tenant replay; authz and business uniqueness still apply |
+| Same key string, **different operation** | Independent scopes per contract |
+| Two concurrent requests, same key/payload | One commit; replay or valid in-progress response |
+| Two concurrent requests, same key, different payloads | One wins; other rejected as mismatch |
+| Commit succeeds, 201 response lost | Retry gets original Location, creates no duplicate |
+| Failure pre-commit | Clean rollback |
+| TTL expired or prolonged offline client | Follows policy; reconciliation works |
+| Fingerprint version upgraded after deploy | Old keys still checked using stored version |
+| Missing or duplicate `Idempotency-Key` headers | 400/validation per contract |
+| Permissions revoked before retry | Never replays unauthorized data |
 
-### 10.3. Concurrency test cần database thật
+### 10.3. Concurrency Tests Require a Real Database
 
-Dùng PostgreSQL test container hoặc database tương đương, đưa **hai request cùng scope/key** vào hai thread gần như đồng thời bằng barrier; nếu có thể, gọi qua **hai instance API**. Kiểm tra:
+Use a PostgreSQL Testcontainer or equivalent real DB, firing **two requests sharing scope/key** from two threads synchronized by a barrier—ideally against **two API instances**. Assert:
 
 ~~~text
 SELECT COUNT(*)
@@ -556,20 +556,20 @@ FROM idempotency_records
 WHERE tenant_id = :tenant AND operation_id = :op
   AND idem_key = :key;
 
-Kỳ vọng: 1
+Expected: 1
 
 SELECT COUNT(*) FROM orders WHERE create_intent_ref = :intent;
-Kỳ vọng: 1 (nếu bảng có business intent reference)
+Expected: 1 (if table carries a business intent reference)
 
 SELECT COUNT(*) FROM outbox WHERE event_key = :intent;
-Kỳ vọng: 1
+Expected: 1
 ~~~
 
-Nếu chưa có **create_intent_ref**, test phải đối chiếu những order ID được ánh xạ tới record idempotency và xác minh không có order thứ hai sinh từ cặp request. Đừng chỉ test **201 rồi replay 201** tuần tự: một implementation kiểu kiểm tra trước rồi insert có thể pass mọi test tuần tự nhưng tạo trùng dưới tải đồng thời.
+If `orders` lacks `create_intent_ref`, cross-check order IDs linked to the idempotency record and verify no second order originated from the pair. Never stop at sequential **201 then 201 replay** tests: a check-then-insert bug passes every sequential test while creating duplicates under concurrent load.
 
-## 11. OpenAPI và hướng dẫn client
+## 11. OpenAPI and Client Guidance
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Condensed OpenAPI 3.1 excerpt:
 
 ~~~yaml
 openapi: 3.1.0
@@ -580,13 +580,13 @@ paths:
   /api/v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn với Idempotency-Key
+      summary: Create an order with Idempotency-Key
       description: >
-        Key mới cho mỗi ý định, giữ nguyên khi retry.
-        Scope: tenant đã xác thực + orders.create.v1 + key.
-        Cùng key và cùng fingerprint đã hoàn tất: replay 201.
-        Cùng key nhưng request nghiệp vụ khác: 409 KEY_REUSED.
-        Retention minh họa: 48 giờ.
+        Use a fresh key per intent and preserve it on retries.
+        Scope: authenticated tenant + orders.create.v1 + key.
+        Same key and fingerprint once completed: replays 201.
+        Same key with different business request: 409 KEY_REUSED.
+        Illustrative retention: 48 hours.
       parameters:
         - in: header
           name: Idempotency-Key
@@ -610,7 +610,7 @@ paths:
                 shippingAddressId: { type: string, minLength: 1 }
       responses:
         '201':
-          description: Tạo thành công hoặc replay kết quả tạo đã lưu
+          description: Created successfully or replayed stored creation outcome
           headers:
             Location:
               schema: { type: string, format: uri-reference }
@@ -625,13 +625,13 @@ paths:
                   quantity: { type: integer }
                   status: { type: string }
         '400':
-          description: Request hoặc key không hợp lệ
+          description: Invalid request or key
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
         '403':
-          description: Không có quyền
+          description: Forbidden
         '409':
-          description: KEY_REUSED hoặc IN_PROGRESS; phân biệt bằng code
+          description: KEY_REUSED or IN_PROGRESS; distinguished by code
           content:
             application/problem+json:
               schema:
@@ -645,19 +645,19 @@ paths:
                     enum: [IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_IN_PROGRESS]
 ~~~
 
-Phải bổ sung security scheme, lỗi 429/5xx và schema thực tế khi triển khai. Nếu client retry khi gặp **IN_PROGRESS**, sử dụng **cùng key và payload**, backoff và hạn tổng; không tạo key mới chỉ để “thoát” xung đột. Nếu KEY_REUSED, dừng và xem có đang gửi **ý định mới** với key cũ hay không.
+Add security schemes, 429/5xx responses, and real schemas before shipping. When clients retry on **IN_PROGRESS**, keep the **exact same key and payload**, use backoff and overall limits—never mint a new key just to "escape" a conflict. On `KEY_REUSED`, halt and inspect whether a **new intent** accidentally reused an old key.
 
-## 12. Bảo mật và theo dõi reuse sai
+## 12. Security and Monitoring Improper Reuse
 
-Key nên có entropy tốt, chẳng hạn UUID ngẫu nhiên; **không chứa password, email, số thẻ, token hoặc thông tin cá nhân**. Key không thay thế authz; server kiểm tra quyền trước khi tìm/replay kết quả.
+Keys should carry high entropy, such as random UUIDs; **never embed passwords, emails, card numbers, tokens, or PII**. Keys do not replace authorization; verify permissions before querying/replaying outcomes.
 
-Về vận hành, theo dõi số lượt replay, tỷ lệ **KEY_REUSED** và **IN_PROGRESS**, thời gian xử lý, record sắp hết TTL, lỗi concurrent claim. Đột biến **KEY_REUSED** có thể do SDK tạo key sai, frontend reuse key cho lần mua mới, rolling deploy đổi canonicalization hoặc hành vi lạm dụng.
+Operationally, monitor replay counts, **KEY_REUSED** and **IN_PROGRESS** rates, processing latencies, records nearing TTL, and concurrent claim failures. A spike in **KEY_REUSED** can signal broken SDK key generation, frontend reuse across distinct purchases, rolling-deploy canonicalization drift, or abuse.
 
-Không đưa raw key/payload vào **metric label** gây high cardinality hoặc lộ dữ liệu; nếu cần log để tra cứu sự cố, áp giới hạn quyền, masking/HMAC và retention phù hợp. Trường **response_json** lưu trong database có thể chứa dữ liệu khách hàng, nên cần bảo vệ và xóa theo chính sách.
+Never place raw keys/payloads in **metric labels**, which creates high cardinality and data leaks; for incident debugging logs, apply access controls, masking/HMAC, and retention limits. Because **`response_json`** stored in the database may contain customer data, secure and purge it per policy.
 
-## 13. Bài thực hành: hoàn tiền có idempotency
+## 13. Hands-On Exercise: Idempotent Refunds
 
-Một API **POST /api/v1/refund-requests** nhận:
+An API **POST /api/v1/refund-requests** accepts:
 
 ~~~json
 {
@@ -668,26 +668,26 @@ Một API **POST /api/v1/refund-requests** nhận:
 }
 ~~~
 
-Yêu cầu: hai service account cùng tenant có thể retry cùng ý định nếu được phân quyền; đổi amountMinor hoặc reasonCode dưới cùng key phải bị từ chối; thao tác hoàn tiền với đối tác không được nhân đôi.
+Requirements: two service accounts in the same tenant may retry the same intent if authorized; altering `amountMinor` or `reasonCode` under the same key must be rejected; partner refund execution must never duplicate.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Định nghĩa scope: tenant/account, operation **refunds.create.v1**, key; giải thích vì sao paymentId phải có trong fingerprint hoặc scope.
-2. Viết canonical DTO và fingerprint có version; xét currency, amountMinor và mọi trường ảnh hưởng hoàn tiền.
-3. Lập ma trận xử lý key mới, cùng key/cùng fingerprint, cùng key/khác fingerprint, in-progress, khác tenant.
-4. Viết HTTP transcript cho lần đầu thành công, retry hợp lệ và mismatch. Nếu hoàn tiền chưa hoàn tất, giải thích khi nào dùng **202 Accepted** cùng operation resource thay vì 201.
-5. Thiết kế unique constraint, transaction, outbox, idempotency của payment gateway và reconciliation.
-6. Viết controller/service Spring, Problem Details và ít nhất **8 test**: concurrent claim, đổi amount, đổi reason, khác tenant, response mất, key hết TTL, deploy fingerprint version mới, bị thu hồi quyền.
-7. Lựa chọn thời hạn lưu dựa trên rủi ro tài chính; nêu cơ chế business reference ngăn trùng sau TTL.
+1. Define scope: tenant/account, operation **`refunds.create.v1`**, key; explain why `paymentId` belongs in the fingerprint or scope.
+2. Write a versioned canonical DTO and fingerprint covering currency, `amountMinor`, and every refund-affecting field.
+3. Build a decision matrix for fresh key, same key/fingerprint, same key/different fingerprint, in-progress, and cross-tenant.
+4. Write HTTP transcripts for initial success, valid retry, and mismatch. If refunds run asynchronously, explain when to use **202 Accepted** with an operation resource instead of 201.
+5. Design unique constraints, transactions, outbox, payment-gateway idempotency, and reconciliation.
+6. Write Spring controller/service, Problem Details, and at least **8 tests**: concurrent claim, changed amount, changed reason, cross-tenant, lost response, expired TTL, new fingerprint version rollout, and revoked permission.
+7. Choose retention duration based on financial risk; define business references preventing post-TTL duplicates.
 
-**Sản phẩm:** hợp đồng HTTP, scope/fingerprint, sơ đồ trạng thái, mã Spring, schema SQL, ma trận test và ADR ngắn về độ bền, chi phí, bảo mật.
+**Deliverables:** HTTP contract, scope/fingerprint spec, state diagram, Spring code, SQL schema, test matrix, and a short ADR covering durability, cost, and security.
 
-## 14. Tổng kết
+## 14. Summary
 
-Một endpoint có Idempotency-Key chỉ an toàn khi có đủ ba yếu tố:
+An endpoint using `Idempotency-Key` is safe only when all three pillars hold:
 
-- **Scope đúng:** ràng buộc key với chủ thể nghiệp vụ và operation đã được xác thực.
-- **Fingerprint đúng:** cùng key chỉ được replay khi request mang cùng ý nghĩa; khác request phải được phát hiện và chặn.
-- **Commit nguyên tử:** đúng một business effect và một kết quả có thể tra cứu sau retry, kể cả khi phản hồi đầu đã mất.
+- **Proper scope:** binds keys to authenticated business principals and operations.
+- **Proper fingerprint:** replays only when the request carries identical meaning; catches and blocks altered requests.
+- **Atomic commit:** ensures at most one business effect and one retrievable outcome on retry, even when initial responses are lost.
 
-**Đừng đồng nhất “cùng chuỗi key” với “cùng ý định”.** Định nghĩa scope, so fingerprint và kiểm thử concurrency giúp API phân biệt retry hợp lệ với tái sử dụng sai, từ đó tránh tạo trùng, bỏ sót thao tác và rò dữ liệu.
+**Never equate "same key string" with "same intent".** Defining scopes, comparing fingerprints, and testing concurrency allow APIs to separate valid retries from improper reuse—preventing duplicates, dropped operations, and data leaks.

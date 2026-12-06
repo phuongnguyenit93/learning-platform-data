@@ -1,22 +1,22 @@
-# Trách nhiệm của thư viện so với trách nhiệm vận hành Vault
+# Library Responsibilities vs. Vault Operational Responsibilities
 
-> **Chương:** Bản đồ Spring Vault  
-> **Trọng tâm:** Spring Vault giúp ứng dụng Java **giao tiếp** với HashiCorp Vault. Việc Vault được triển khai an toàn, luôn sẵn sàng, có auth method, role, policy, secrets engine, audit và kế hoạch khôi phục thuộc trách nhiệm vận hành. Ứng dụng vẫn phải bảo vệ secret sau khi nhận, quản lý vòng đời các đối tượng đang sử dụng và xử lý lỗi đúng.
+> **Chapter:** Spring Vault Map  
+> **Focus:** Spring Vault helps Java applications **communicate** with HashiCorp Vault. Deploying Vault securely and keeping it highly available—with auth methods, roles, policies, secrets engines, auditing, and recovery plans—is an operational responsibility. Meanwhile, the application must still protect secrets after receiving them, manage the lifecycle of objects using them, and handle errors properly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân định trách nhiệm giữa **Spring Vault library**, **đội phát triển ứng dụng**, **đội vận hành Vault** và **đội an ninh/nền tảng**.
-2. Giải thích vì sao `VaultTemplate` hoạt động tốt không có nghĩa Vault server đã được cấu hình an toàn hoặc có khả năng khôi phục khi sự cố.
-3. Liệt kê những việc phải thực hiện ở Vault server: TLS, auth methods, roles, policies, secrets engines, audit, HA, seal/unseal, backup, DR và giám sát.
-4. Mô tả hợp đồng tích hợp giữa hai bên gồm mount path, danh tính workload, policy, token TTL, secret lease, rotation, error handling và mức độ sẵn sàng.
-5. Đọc ví dụ mã Java, policy HCL và luồng xác thực để xác định trách nhiệm khi KV v2 trả 403, token hết hạn hoặc Database credential bị thu hồi.
-6. Thiết kế kế hoạch kiểm thử tích hợp và diễn tập sự cố theo đúng ranh giới trách nhiệm.
+1. Delineate responsibilities among the **Spring Vault library**, **application development teams**, **Vault operations teams**, and **security/platform teams**.
+2. Explain why `VaultTemplate` working properly does not mean the Vault server is configured securely or ready to recover from outages.
+3. List what must be handled on the Vault server: TLS, auth methods, roles, policies, secrets engines, auditing, HA, seal/unseal, backups, DR, and monitoring.
+4. Describe the two-sided integration contract covering mount paths, workload identity, policies, token TTLs, secret leases, rotation, error handling, and availability levels.
+5. Read Java code examples, HCL policies, and authentication flows to assign responsibility when KV v2 returns 403, a token expires, or Database credentials are revoked.
+6. Design an integration test plan and incident drills aligned with exact responsibility boundaries.
 
-## 1. Tình huống mở đầu: thêm dependency rồi vẫn nhận 403
+## 1. Opening Scenario: Dependency Added, Yet Still Getting 403
 
-Một nhóm phát triển triển khai `orders-service` bằng Spring Boot. Nhóm thêm Spring Vault, inject `VaultOperations` và gọi KV v2:
+A development team deploys `orders-service` using Spring Boot. They add Spring Vault, inject `VaultOperations`, and call KV v2:
 
 ~~~java
 VaultResponse response = vault
@@ -24,35 +24,35 @@ VaultResponse response = vault
     .get("prod/orders/payment");
 ~~~
 
-Ứng dụng biên dịch và kết nối HTTPS được đến Vault, nhưng Vault trả **403 permission denied**. Có người nói: “Spring Vault không hoạt động”. Thực tế, đường đi của yêu cầu có thể vẫn đúng:
+The application compiles and establishes an HTTPS connection to Vault, yet Vault returns **403 permission denied**. Someone says: "Spring Vault doesn't work." In reality, the request pipeline may be working properly:
 
-- Java đã gọi đúng `VaultOperations` và HTTP client đã kết nối tới Vault.
-- Vault đã nhận token hợp lệ của workload.
-- Token lại **không có capability `read` trên `secret/data/prod/orders/payment`**.
+- Java invoked `VaultOperations` properly and the HTTP client connected to Vault.
+- Vault received a valid workload token.
+- That token simply **lacks the `read` capability on `secret/data/prod/orders/payment`**.
 
-Sửa phù hợp là đối chiếu **role → policy → API path** trong Vault với hợp đồng truy cập của workload. Không cần đổi sang root token, bỏ TLS hoặc sửa client để “bỏ qua” quyền. Nếu cấu hình mount/path Java sai, đội ứng dụng phải sửa code/cấu hình của mình; nếu policy chưa cấp đúng quyền được phê duyệt, đội quản trị Vault phải thay policy.
+The proper fix is to reconcile **role → policy → API path** in Vault with the workload's access contract. Do not switch to a root token, disable TLS, or hack the client to "bypass" authorization. If the Java mount/path config is wrong, the application team must fix its code/config; if the policy is missing an approved permission, the Vault admin team must update the policy.
 
-Tình huống này cho thấy **khả năng gọi API** và **quyền được Vault cho phép** là hai phần việc khác nhau.
+This scenario shows that **being able to call the API** and **being authorized by Vault** are two separate pieces of work.
 
-## 2. Mô hình trách nhiệm tổng thể
+## 2. Overall Responsibility Model
 
 ~~~mermaid
 flowchart LR
-    subgraph APP["Ứng dụng Spring Boot (JVM)"]
+    subgraph APP["Spring Boot Application (JVM)"]
         B["Business code<br/>Controller / Service"]
         C["Spring Vault client<br/>VaultOperations / VaultTemplate"]
         M["Authentication / SessionManager<br/>HTTP client + TLS"]
-        B -->|"Gọi API Java"| C
+        B -->|"Calls Java API"| C
         C --> M
     end
 
-    W["Nền tảng workload<br/>ServiceAccount / IAM / AppRole bootstrap"] -->|"Bằng chứng danh tính"| M
+    W["Workload platform<br/>ServiceAccount / IAM / AppRole bootstrap"] -->|"Identity proof"| M
 
     subgraph VAULT["Vault server / cluster"]
         A["Auth methods<br/>role, token, entity"]
         P["ACL policies<br/>path + capability"]
         E["Secrets engines<br/>KV / Database / Transit / PKI"]
-        O["Hạ tầng vận hành<br/>HA, seal, storage, backup, audit"]
+        O["Operational infrastructure<br/>HA, seal, storage, backup, audit"]
         A --> P
         P --> E
         O --> A
@@ -61,71 +61,71 @@ flowchart LR
 
     M <-->|"HTTPS /v1/..."| A
     M <-->|"HTTPS /v1/..."| P
-    E -.->|"Nếu là Database engine"| D[("Cơ sở dữ liệu đích")]
-    B -->|"Dùng credential đã cấp"| D
+    E -.->|"If Database engine"| D[("Target Database")]
+    B -->|"Uses issued credentials"| D
 ~~~
 
-Các mũi tên quan trọng:
+Key arrows:
 
-1. Từ `Controller/Service` đến `VaultOperations` là **lời gọi bên trong JVM**.
-2. Từ Spring Vault client đến Vault là **HTTPS qua mạng**, chịu ảnh hưởng của DNS, TLS, latency và tình trạng cluster.
-3. Việc cho phép request là **quyết định phía Vault server**, theo token và ACL policy trên path thực tế.
-4. Khi một API key, DB password hoặc plaintext được trả về, nó nằm trong **bộ nhớ ứng dụng**. Vault không thể tự ngăn code Java ghi giá trị đó vào log hoặc response của REST API.
-5. Các engine khác nhau có tác động khác nhau lên hệ thống đích: KV lưu secret, Database có thể phát hành tài khoản DB, Transit thực hiện thao tác mật mã, PKI phát hành chứng chỉ.
+1. From `Controller/Service` to `VaultOperations` is an **in-JVM method call**.
+2. From the Spring Vault client to Vault is **HTTPS over the network**, subject to DNS, TLS, latency, and cluster health.
+3. Allowing a request is a **Vault server decision**, based on the token and ACL policy for the actual path.
+4. Once an API key, DB password, or plaintext is returned, it lives in **application memory**. Vault cannot stop Java code from printing that value into logs or REST API responses.
+5. Different engines affect target systems differently: KV stores secrets, Database can issue DB accounts, Transit performs cryptographic operations, and PKI issues certificates.
 
-### Bốn chủ thể trong mô hình thực tế
+### Four Actors in a Real-World Model
 
-| Chủ thể | Nhiệm vụ chính | Điều không nên giả định |
+| Actor | Primary Duties | What Must Not Be Assumed |
 |---|---|---|
-| **Thư viện Spring Vault** | Cung cấp API Java, chuyển request/response, cơ chế xác thực và quản lý phiên/lease theo cấu hình | Không tự tạo Vault cluster, bảo đảm HA hoặc quyết định role/policy |
-| **Nhóm phát triển ứng dụng** | Chỉ định nhu cầu secret, gọi đúng API, bảo vệ dữ liệu đã đọc, xử lý timeout/rotation và cập nhật client đang dùng secret | Không thể coi đọc secret thành công là đã bảo mật toàn bộ nghiệp vụ |
-| **Đội vận hành Vault / Platform / SRE** | Triển khai Vault, TLS, storage, HA, seal/unseal, backup/DR, auth/mount, audit, monitor, capacity | Không thể đảm bảo ứng dụng không log plaintext hoặc cập nhật đúng connection pool |
-| **Đội an ninh/quản trị quyền** | Định nghĩa và phê duyệt quyền, identity trust, rotation, tiêu chuẩn audit và kiểm soát thay đổi | Policy chỉ giới hạn quyền API Vault; không thay phân quyền SQL hay authorization của Spring Security |
+| **Spring Vault library** | Provides Java APIs, translates requests/responses, authentication mechanisms, and configured session/lease management | Does not create a Vault cluster, ensure HA, or decide roles/policies |
+| **Application dev team** | Specifies secret needs, calls proper APIs, protects read data, handles timeouts/rotation, and updates secret-consuming clients | Cannot treat successfully reading a secret as securing the entire business flow |
+| **Vault Ops / Platform / SRE** | Deploys Vault, TLS, storage, HA, seal/unseal, backup/DR, auth/mounts, auditing, monitoring, capacity | Cannot prevent applications from logging plaintext or ensure pools update properly |
+| **Security / Access Governance** | Defines and approves permissions, identity trust, rotation, audit standards, and change control | Policies only restrict Vault API access; they do not replace SQL grants or Spring Security authorization |
 
-Một tổ chức nhỏ có thể để một nhóm đảm nhiệm nhiều vai trò. **Ranh giới trách nhiệm vẫn cần rõ**, ngay cả khi cùng một người vừa phát triển Java vừa vận hành Vault.
+A smaller organization may have one team wear multiple hats. **Responsibility boundaries still need clarity**, even when the same engineer writes Java and operates Vault.
 
-## 3. Ma trận trách nhiệm: ai phải tạo ra điều kiện để code chạy?
+## 3. Responsibility Matrix: Who Must Establish the Conditions for Code to Run?
 
-| Công việc | Bên chịu trách nhiệm chính | Spring Vault hỗ trợ đến đâu? | Bằng chứng cần kiểm tra |
+| Task | Primary Responsible Party | How Far Does Spring Vault Help? | Evidence to Verify |
 |---|---|---|---|
-| Chuẩn bị Vault server, storage và HA | Vault Ops / Platform | Chỉ kết nối đến endpoint | Endpoint ổn định, health và failover được thử |
-| Khởi tạo cluster, seal/unseal hoặc auto-unseal | Vault Ops, Security | Không thực hiện thay quá trình vận hành | Quy trình khóa/mở khóa và recovery được kiểm thử |
-| Cấu hình TLS/CA, DNS, network policy | Platform / Vault Ops | Java HTTP client sử dụng TLS/trust đã cấu hình | TLS handshake và hostname verification thành công |
-| Bật auth method Kubernetes/AppRole/IAM | Vault Ops / Security | `ClientAuthentication` thực hiện login ở client | Workload đúng role đăng nhập được, role sai bị chặn |
-| Viết policy, bind role và giới hạn TTL | Security / Vault Ops | Gửi token cùng yêu cầu đến path | Audit/policy test chứng minh capability đúng, không thừa |
-| Bật KV v2/Database/Transit/PKI tại mount | Vault Ops | API phù hợp từng engine | Mount type/version và backend cấu hình đúng |
-| Nạp secret tĩnh, thiết lập DB role/Transit key/PKI role | Chủ sở hữu secret + Vault Ops | Đọc/ghi/gọi API khi có quyền | Quy trình phát hành, kiểm soát thay đổi, xác minh downstream |
-| Lập trình `VaultOperations`, exception handling, cache | App Dev | Cung cấp interface/implementation | Integration test đúng path, test lỗi timeout/403/404 |
-| Quản lý Vault login token trong JVM | App Dev + library, với chính sách của Vault Ops | `SessionManager`/`ClientAuthentication` | Test expired/revoked/renewal theo loại token |
-| Quản lý Database lease và thay pool | App Dev + Vault Ops/DBA | `SecretLeaseContainer` có thể hỗ trợ renew/rotate theo đăng ký | Test credential mới, connection pool rollover và revoke |
-| Bật audit devices, bảo vệ sink và kiểm tra audit | Vault Ops / Security | Client có thể thêm correlation metadata phù hợp, không bật thay audit server | Audit pipeline hoạt động; log không lộ secret |
-| Giám sát sức khỏe/backup/restore/DR | Vault Ops / SRE | Client báo lỗi, metrics ứng dụng | Alert, recovery drill và khả năng phục hồi |
-| Bảo vệ secret trong heap, log, trace và REST response | App Dev | Không thể ngăn tùy ý code khác tiết lộ secret | Test không lộ token/password/plaintext |
-| Kiểm soát quyền người dùng truy cập API nghiệp vụ | App Dev/Security, ví dụ Spring Security | Không xử lý authorization của caller REST | Web/method security và object ownership test |
+| Provision Vault server, storage, and HA | Vault Ops / Platform | Only connects to the endpoint | Stable endpoint, health checks, and failover tested |
+| Initialize cluster, seal/unseal or auto-unseal | Vault Ops, Security | Does not perform operational procedures | Lock/unlock and recovery procedures tested |
+| Configure TLS/CA, DNS, network policies | Platform / Vault Ops | Java HTTP client uses configured TLS/trust | TLS handshake and hostname verification succeed |
+| Enable Kubernetes/AppRole/IAM auth method | Vault Ops / Security | `ClientAuthentication` performs client login | Authorized role logs in; wrong role is blocked |
+| Write policies, bind roles, cap TTLs | Security / Vault Ops | Sends token with requests to paths | Audit/policy tests prove exact, minimal capabilities |
+| Enable KV v2/Database/Transit/PKI at mounts | Vault Ops | Engine-specific APIs | Correct mount type/version and backend config |
+| Load static secrets, create DB roles/Transit keys/PKI roles | Secret owner + Vault Ops | Reads/writes/invokes API when authorized | Issuance workflow, change control, downstream verification |
+| Code `VaultOperations`, exception handling, caching | App Dev | Provides interfaces/implementations | Integration tests for valid paths and timeout/403/404 handling |
+| Manage Vault login tokens in JVM | App Dev + library, under Vault Ops policy | `SessionManager`/`ClientAuthentication` | Tests for expired/revoked/renewal per token type |
+| Manage Database leases and pool rollover | App Dev + Vault Ops/DBA | `SecretLeaseContainer` can assist registered renew/rotate | Tests for new credentials, pool rollover, and revocation |
+| Enable audit devices, protect sinks, inspect audits | Vault Ops / Security | Client may add safe correlation metadata; cannot enable server auditing | Audit pipeline works; logs leak no secrets |
+| Monitor health/backup/restore/DR | Vault Ops / SRE | Client reports errors and app metrics | Alerts, recovery drills, and restoration capability |
+| Protect secrets in heap, logs, traces, REST responses | App Dev | Cannot stop arbitrary code from leaking secrets | Tests confirming zero token/password/plaintext leaks |
+| Control end-user access to business APIs | App Dev/Security, e.g., Spring Security | Does not handle REST caller authorization | Web/method security and object-ownership tests |
 
-**Bài học thực hành:** “Thêm Spring Vault” giải quyết phần **kết nối và sử dụng API từ Java**. Hạ tầng Vault và hợp đồng quyền phải sẵn sàng để request được thực thi hợp pháp và tin cậy.
+**Practical lesson:** "Adding Spring Vault" solves **connecting to and calling Vault APIs from Java**. Vault infrastructure and the permission contract must be in place for requests to run legitimately and reliably.
 
-## 4. Những phần thuộc vận hành HashiCorp Vault
+## 4. What Belongs to HashiCorp Vault Operations
 
-### 4.1. Triển khai server, storage, HA và seal
+### 4.1. Deploying Servers, Storage, HA, and Sealing
 
-Vault chạy thành một tiến trình/cụm độc lập, dùng storage backend và mô hình HA phù hợp. Với Vault tự quản lý, đội vận hành phải:
+Vault runs as an independent process/cluster using an appropriate storage backend and HA model. For self-managed Vault, operations teams must:
 
-- Cấu hình node, listener, storage, địa chỉ API/cluster, khóa TLS, DNS/network và load balancer/service discovery nếu dùng.
-- Khởi tạo Vault an toàn, quản lý unseal/recovery material theo quy trình phân quyền và lưu giữ; lựa chọn auto-unseal (nếu dùng) và bảo vệ quyền tới KMS/HSM tương ứng.
-- Xử lý trạng thái **sealed**: khi Vault sealed, client không thể đơn giản thêm retry để lấy secret; cần khôi phục tình trạng server theo quy trình vận hành.
-- Thiết kế topology HA, quorum, vùng lỗi và khả năng thay node; đánh giá hành vi failover đối với ứng dụng đang có request.
-- Có chiến lược snapshot/backup, kiểm tra khôi phục và diễn tập DR; bản sao backup là tài sản nhạy cảm phải mã hóa, kiểm soát quyền và retention.
+- Configure nodes, listeners, storage, API/cluster addresses, TLS keys, DNS/networking, and load balancers/service discovery if used.
+- Initialize Vault securely, manage unseal/recovery material under dual-control/storage procedures, or configure auto-unseal (if used) and protect access to the corresponding KMS/HSM.
+- Handle the **sealed** state: when Vault is sealed, clients cannot simply add more retries to fetch secrets; the server must be restored per operational runbooks.
+- Design HA topology, quorum, failure domains, and node replacement; evaluate failover behavior for in-flight application requests.
+- Maintain a snapshot/backup strategy, restore verification, and DR drills; backups are sensitive assets requiring encryption, access control, and retention policies.
 
-Spring Vault có thể kết nối thông qua địa chỉ Vault API được công bố; nó **không giữ unseal key, tự mở khóa cluster, quản lý quorum hoặc tạo bản sao backup**.
+Spring Vault connects via the published Vault API address; it **never holds unseal keys, unseals clusters, manages quorum, or creates backups**.
 
-Với Vault được cung cấp dưới dạng dịch vụ quản lý, một phần hạ tầng (như vận hành node/storage/HA) có thể do nhà cung cấp đảm nhiệm theo hợp đồng. Khách hàng vẫn cần xác định ai quản lý **auth roles, policies, secrets engines, identity trust, audit, rotation, ứng dụng và bài kiểm thử DR**; không mặc nhiên cho rằng mọi trách nhiệm đều chuyển giao.
+With managed Vault services, part of the infrastructure (such as node/storage/HA operations) may be handled by the provider under contract. Customers must still establish who manages **auth roles, policies, secrets engines, identity trust, auditing, rotation, applications, and DR testing**; never assume every responsibility is offloaded.
 
-### 4.2. Auth method, workload identity và token policy
+### 4.2. Auth Methods, Workload Identity, and Token Policies
 
-Khi ứng dụng chạy trên Kubernetes, có thể sử dụng ServiceAccount token để đăng nhập với **Kubernetes auth method** của Vault. Đội vận hành cần cấu hình endpoint auth, kết nối/trust với Kubernetes, role ràng buộc ServiceAccount và namespace cùng policies phù hợp; đội ứng dụng/nền tảng triển khai pod với danh tính đúng.
+When an application runs on Kubernetes, it can use a ServiceAccount token to log in via Vault's **Kubernetes auth method**. Operations teams configure the auth endpoint, Kubernetes connectivity/trust, roles bound to ServiceAccounts and namespaces, and appropriate policies; application/platform teams deploy pods with the right identity.
 
-Ví dụ hợp đồng danh tính, không phải lệnh tự cấu hình server:
+Example identity contract—not a server auto-configuration command:
 
 ~~~yaml
 workload: orders-service
@@ -138,56 +138,56 @@ vaultPolicies:
 vaultTokenTtl: defined-by-role-and-server-policy
 ~~~
 
-Các tên chỉ là ví dụ kiến trúc. Việc Vault phát hành token còn phụ thuộc bằng chứng danh tính hợp lệ, ràng buộc auth role, cấu hình token và tình trạng server. Code Java **không nên có root token hoặc unseal key** để tự vượt qua quá trình xác thực.
+Names are architectural illustrations. Whether Vault issues a token still depends on valid identity proof, auth role constraints, token settings, and server state. Java code **must not hold root tokens or unseal keys** to bypass authentication.
 
-Phân biệt:
+Distinguish:
 
-- **Auth method:** xác minh workload và phát Vault token.
-- **Token:** chứng từ dùng để gọi Vault API, có policy/TTL và điều kiện gia hạn/thu hồi.
-- **Policy:** quy tắc Vault kiểm tra trên API path với capabilities như `read`, `create`, `update`, `list` và `delete`.
-- **Spring `ClientAuthentication`:** cách Java cung cấp bằng chứng hoặc dùng token để tạo session; **không phải** policy engine.
+- **Auth method:** verifies the workload and issues a Vault token.
+- **Token:** credential sent to call Vault APIs, carrying policies/TTL and renewal/revocation conditions.
+- **Policy:** Vault rule evaluated against API paths with capabilities such as `read`, `create`, `update`, `list`, and `delete`.
+- **Spring `ClientAuthentication`:** how Java supplies identity proof or uses a token to establish a session; **not** a policy engine.
 
-### 4.3. Mount và cấu hình secrets engines
+### 4.3. Mounts and Secrets Engine Configuration
 
-Chọn engine theo nghiệp vụ:
+Choose engines by business need:
 
-| Engine | Việc Vault Ops/Security phải cấu hình | Việc ứng dụng phải làm |
+| Engine | What Vault Ops/Security Must Configure | What the Application Must Do |
 |---|---|---|
-| **KV v2** | Enable mount/version, ACL data/metadata paths, retention/delete/destroy policy, quyền đọc/ghi | Dùng đúng mount + key logic, xử lý field/version thiếu, refresh khi key đổi |
-| **Database** | Kết nối backend, database role/SQL grants, TTL/max TTL, khả năng revoke và secret backend credentials | Xin credential, theo dõi lease, cập nhật datasource/pool khi renew/reissue |
-| **Transit** | Tạo key, loại key, quyền encrypt/decrypt/rewrap/rotate, bảo vệ key lifecycle | Gửi payload đúng format, giữ ciphertext, không log plaintext, xử lý key version |
-| **PKI** | CA/issuer/roles, allowed names, TTL, chain, CRL/OCSP theo cấu hình và chính sách | Xin/ký certificate, giữ private key an toàn, nạp lại TLS context trước hạn |
-| **Auth/token** | Auth mounts, roles, policies, TTL/max TTL/renewability, identity mappings | Login bằng workload, dùng session hợp lệ, xử lý expire/revoke |
+| **KV v2** | Enable mount/version, data/metadata ACL paths, retention/delete/destroy policies, read/write rights | Use exact mount + logical key, handle missing fields/versions, refresh on key change |
+| **Database** | Backend connection, database roles/SQL grants, TTL/max TTL, revocation capability, backend admin credentials | Request credentials, track leases, update datasource/pool on renew/reissue |
+| **Transit** | Create keys, key types, encrypt/decrypt/rewrap/rotate rights, protect key lifecycle | Send properly formatted payloads, store ciphertext, never log plaintext, handle key versions |
+| **PKI** | CA/issuers/roles, allowed names, TTL, chain, CRL/OCSP per config and policy | Request/sign certificates, protect private keys, reload TLS context before expiry |
+| **Auth/token** | Auth mounts, roles, policies, TTL/max TTL/renewability, identity mappings | Log in as workload, maintain valid session, handle expiry/revocation |
 
-Một mount chẳng hạn `secret/` **không mặc nhiên tồn tại** trên mọi Vault server; tên mount và loại engine do quản trị viên cấu hình. Khi đổi mount, cả client path và policy path cần được đối chiếu, không chỉ đổi một đoạn chuỗi trong Java.
+A mount such as `secret/` **does not automatically exist** on every Vault server; mount names and engine types are configured by administrators. When changing a mount, align both client paths and policy paths—do not just edit one string in Java.
 
-### 4.4. Audit, giám sát và quản trị thay đổi
+### 4.4. Auditing, Monitoring, and Change Management
 
-Vault cung cấp audit devices và các nguồn quan sát ở phía server. Đội vận hành phải bật, bảo vệ và giám sát audit sinks, bảo đảm hệ thống ghi nhận yêu cầu có cơ chế hạn chế lộ dữ liệu nhạy cảm theo chính sách. Hệ thống cần phân biệt **log truy cập API**, **sức khỏe cluster**, **lỗi auth/policy**, **latency/throughput** và **tuổi thọ token/lease**.
+Vault provides server-side audit devices and observability signals. Operations teams must enable, protect, and monitor audit sinks, ensuring request logging complies with sensitive-data protection policies. Systems should distinguish **API access logs**, **cluster health**, **auth/policy errors**, **latency/throughput**, and **token/lease lifetimes**.
 
-Mọi thay đổi auth role, policy, mount, Transit key, PKI issuer hoặc Database role nên được review, quản lý phiên bản và thử nghiệm. Có thể sử dụng hạ tầng dưới dạng mã (IaC) và quy trình triển khai của tổ chức; Spring Vault không thay thế quy trình kiểm soát thay đổi hạ tầng.
+Every change to auth roles, policies, mounts, Transit keys, PKI issuers, or Database roles should be reviewed, version-controlled, and tested. Infrastructure as Code (IaC) and organizational deployment pipelines work well here; Spring Vault does not replace infrastructure change control.
 
-## 5. Thư viện Spring Vault thực sự làm gì?
+## 5. What Does the Spring Vault Library Actually Do?
 
-Spring Vault là client library trong ứng dụng Java. Các abstraction chính:
+Spring Vault is a client library inside the Java application. Primary abstractions:
 
-| API hoặc thành phần | Vai trò tại client | Điều kiện phải có ở phía Vault |
+| API or Component | Client-Side Role | Vault-Side Prerequisites |
 |---|---|---|
-| `VaultOperations` | Interface đọc/ghi/xóa/gọi operations | Token có quyền với path |
-| `VaultTemplate` | Implementation đồng bộ thực hiện request, mapping response và phối hợp session/transport | Vault API có thể kết nối và secrets engine đúng |
-| `VaultEndpoint` | Xác định URL host/port/scheme của server | DNS, listener và TLS phù hợp |
-| `ClientAuthentication` | Chiến lược lấy login token hoặc dùng token đã có | Auth method, trust/role và credential bootstrap hợp lệ |
-| `SessionManager` | Cung cấp token cho các Vault requests | TTL, renewability và điều kiện theo policy |
-| `LifecycleAwareSessionManager` | Hỗ trợ vòng đời/renew token đăng nhập đủ điều kiện | Server cho phép renew; token không bị revoke |
-| `VaultKeyValueOperations` | API KV v1/v2 ở mức mount + key logic | Mount KV đúng version; `read`/`write` theo path |
-| `SecretLeaseContainer` | Theo dõi và quản lý lease cho paths/secret đã đăng ký | Engine phát lease/renew/revoke theo cấu hình |
-| `VaultPropertySource` | Đưa dữ liệu Vault vào `Environment` của Spring | Secret/config context có quyền đọc |
+| `VaultOperations` | Interface for read/write/delete/engine operations | Token authorized for target path |
+| `VaultTemplate` | Synchronous implementation executing requests, response mapping, and session/transport coordination | Reachable Vault API and matching secrets engine |
+| `VaultEndpoint` | Specifies server host/port/scheme URL | Working DNS, listener, and TLS |
+| `ClientAuthentication` | Strategy to obtain a login token or supply an existing token | Configured auth method, trust/role, and valid bootstrap credentials |
+| `SessionManager` | Provides tokens to Vault requests | TTL, renewability, and policy constraints |
+| `LifecycleAwareSessionManager` | Supports lifecycle/renewal for eligible login tokens | Server allows renewal; token not revoked |
+| `VaultKeyValueOperations` | KV v1/v2 API at mount + logical key level | Matching KV mount version; `read`/`write` on path |
+| `SecretLeaseContainer` | Tracks and manages leases for registered secrets/paths | Engine issues/renews/revokes leases per configuration |
+| `VaultPropertySource` | Exposes Vault data into Spring's `Environment` | Secret/config context authorized for reading |
 
-Spring Cloud Vault có thể dùng cơ chế client này để nạp config từ Vault qua Config Data, chẳng hạn `spring.config.import: vault://`. Điều đó cũng **không** khiến Spring sở hữu Vault server hoặc tự đảm nhiệm backup, audit hay policy.
+Spring Cloud Vault can use these client mechanisms to load config from Vault via Config Data, such as `spring.config.import: vault://`. Even so, that **does not** give Spring ownership of the Vault server or responsibility for backups, auditing, or policies.
 
-### 5.1. Một ví dụ Java chỉ làm đúng trách nhiệm client
+### 5.1. A Java Example Doing Only the Client's Job
 
-Giả sử Vault Ops đã bật KV v2 tại mount `secret`, key logic `prod/orders/payment` và cấp policy đọc cho `orders-service`. Đội ứng dụng chỉ cần inject client đã cấu hình và dùng đúng key:
+Assume Vault Ops has enabled KV v2 at mount `secret`, logical key `prod/orders/payment`, and granted read policy to `orders-service`. The application team simply injects the configured client and uses the exact key:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -222,20 +222,20 @@ public class PaymentSecretGateway {
 }
 ~~~
 
-Mã trên minh họa code dùng `VaultOperations`; nó **giả định bean đã có** với endpoint, TLS và workload authentication đúng. Mã không tự cấu hình Vault auth method, không tạo `secret/` và không đặt chính sách truy cập.
+The code above demonstrates calling `VaultOperations`; it **assumes the bean already exists** with proper endpoint, TLS, and workload authentication. The code does not configure Vault auth methods, create `secret/`, or set access policies.
 
-### 5.2. Phần còn thiếu ở server: policy HCL
+### 5.2. The Missing Server Piece: HCL Policy
 
-Vault operator/security có thể cấp policy tối thiểu:
+Vault operators/security can grant a minimal policy:
 
 ~~~hcl
-# KV v2 mount secret/, key logic prod/orders/payment.
+# KV v2 mount secret/, logical key prod/orders/payment.
 path "secret/data/prod/orders/payment" {
   capabilities = ["read"]
 }
 ~~~
 
-So sánh ba đường dẫn:
+Compare the three paths:
 
 ~~~text
 Spring KV API:   get("prod/orders/payment")
@@ -243,39 +243,39 @@ Vault HTTP API:  GET /v1/secret/data/prod/orders/payment
 Vault policy:    secret/data/prod/orders/payment
 ~~~
 
-Đoạn `data/` thuộc KV v2 API; `/v1/` là prefix HTTP **không được đưa vào Vault policy**. Thư viện có thể giúp Java không cần tự ghép HTTP path ở API KV cấp cao, nhưng policy vẫn được kiểm tra phía server.
+The `data/` segment belongs to the KV v2 API; `/v1/` is an HTTP prefix that **must not appear in Vault policies**. The library saves Java from manually assembling HTTP paths in the high-level KV API, yet policy evaluation still happens server-side.
 
-Nếu ứng dụng cần `list` KV v2, quyền thường phải nằm trên `secret/metadata/...`, không tự xuất hiện từ quyền `read`. Một số cơ chế auto-detection backend cũng có thể truy cập endpoint nội bộ như `sys/internal/ui/mounts/...`; cần kiểm tra behavior theo phiên bản thật trước khi mở quyền bổ sung.
+If the application needs KV v2 `list`, that capability normally applies to `secret/metadata/...` and does not follow automatically from `read`. Some backend auto-detection mechanisms may also call internal endpoints such as `sys/internal/ui/mounts/...`; verify exact version behavior before granting extra permissions.
 
-### 5.3. Spring Vault không tự quản lý vòng đời mọi đối tượng của ứng dụng
+### 5.3. Spring Vault Does Not Manage Every Application Object's Lifecycle
 
-`VaultTemplate` lấy được một database password không có nghĩa nó đã **thay password trong HikariCP**, đóng connection cũ hoặc chuyển giao transaction. Tương tự, `SecretLeaseContainer` có thể tạo sự kiện khi credential/lease thay đổi, nhưng ứng dụng phải **đăng ký đúng paths** và tích hợp sự kiện vào nơi tiêu thụ secret.
+`VaultTemplate` fetching a database password does not mean it **swapped the password inside HikariCP**, closed old connections, or drained transactions. Likewise, `SecretLeaseContainer` can emit events when credentials/leases change, yet the application must **register the exact paths** and wire those events into secret consumers.
 
-Một giá trị được Spring Cloud Vault nạp vào `Environment` cũng không làm mọi bean giữ giá trị cũ tự động cập nhật. Trong hầu hết hệ thống, ứng dụng phải thiết kế rõ thời điểm refresh/rebuild và cách xử lý downtime.
+A value loaded into `Environment` by Spring Cloud Vault does not automatically update beans already holding old values either. In most systems, the application must explicitly design refresh/rebuild timing and outage handling.
 
-## 6. Hợp đồng tích hợp giữa App Dev và Vault Ops
+## 6. Integration Contract Between App Dev and Vault Ops
 
-Trước khi viết service, hai nhóm nên xác định một **integration contract**. Mục tiêu là mọi team nhìn cùng một định nghĩa, test được và biết nơi báo lỗi.
+Before writing services, both teams should define an **integration contract**. The goal is that every team shares one definition, can test it, and knows where to route errors.
 
-| Thuộc tính | Ví dụ cho `orders-service` | Ai quyết định/xác minh? |
+| Attribute | Example for `orders-service` | Who Decides / Verifies? |
 |---|---|---|
-| Vault endpoint | `https://vault.internal.example:8200` | Vault Ops công bố; App Dev kiểm tra TLS/kết nối |
-| Auth method/mount | Kubernetes tại `auth/kubernetes` | Platform/Security cấu hình; App Dev dùng đúng |
-| Workload identity | ServiceAccount `orders-runtime`, namespace `prod` | Platform cấp; Security ràng buộc role |
+| Vault endpoint | `https://vault.internal.example:8200` | Published by Vault Ops; App Dev verifies TLS/connectivity |
+| Auth method/mount | Kubernetes at `auth/kubernetes` | Configured by Platform/Security; App Dev matches it |
+| Workload identity | ServiceAccount `orders-runtime`, namespace `prod` | Provisioned by Platform; Security binds role |
 | Vault auth role | `orders-role` | Vault Ops/Security |
-| Login token TTL | Theo role/policy được phê duyệt | Vault Ops; App Dev kiểm thử expired/renew |
-| KV engine | KV v2, mount `secret` | Vault Ops tạo; App Dev dùng `KV_2` |
-| KV key logic | `prod/orders/payment` | Chủ sở hữu secret và App Dev thống nhất |
-| Vault ACL path | `secret/data/prod/orders/payment` | Security cấp `read` |
-| Dữ liệu trả về | Field `api-key`, không chứa các field không cần thiết | Chủ sở hữu secret quy định schema |
-| Rotation | Đối tác phát hành key mới; ứng dụng refresh theo kế hoạch | Chủ sở hữu secret và App Dev phối hợp |
-| Timeout/retry | Giới hạn theo SLO, đặc tính endpoint | App Dev + SRE |
-| Quan sát/audit | Các lỗi theo loại, không log secret | App Dev phát metrics; Vault Ops quản lý audit |
-| Diễn tập khôi phục | Khi Vault unavailable/sealed/token revoke | SRE/Vault Ops phối hợp App Dev |
+| Login token TTL | Per approved role/policy | Vault Ops; App Dev tests expiration/renewal |
+| KV engine | KV v2, mount `secret` | Created by Vault Ops; App Dev uses `KV_2` |
+| KV logical key | `prod/orders/payment` | Agreed by secret owner and App Dev |
+| Vault ACL path | `secret/data/prod/orders/payment` | Security grants `read` |
+| Returned data | Field `api-key`, excluding unnecessary fields | Secret owner defines schema |
+| Rotation | Partner issues new key; app refreshes per plan | Secret owner and App Dev coordinate |
+| Timeouts/retries | Bounded per SLO and endpoint semantics | App Dev + SRE |
+| Observability/audit | Categorized errors, zero secret logging | App Dev emits metrics; Vault Ops manages audit |
+| Recovery drills | Vault unavailable / sealed / token revoked | SRE/Vault Ops together with App Dev |
 
-Hợp đồng này cần sống trong hệ thống tài liệu và quy trình thay đổi của tổ chức. Khi đổi tên mount, role, KV version hoặc auth method, cập nhật **cả cấu hình client, policy, integration test và kế hoạch deploy**.
+This contract should live in the organization's documentation and change-management process. Whenever mount names, roles, KV versions, or auth methods change, update **client configuration, policies, integration tests, and deployment plans together**.
 
-### 6.1. Luồng triển khai phối hợp
+### 6.1. Coordinated Deployment Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -285,230 +285,230 @@ sequenceDiagram
     participant APP as App Dev
     participant CI as Pipeline / Test Vault
 
-    APP->>SEC: Đề xuất workload + dữ liệu cần đọc + thao tác
-    SEC-->>OPS: Phê duyệt role/policy tối thiểu
-    OPS->>OPS: Chuẩn bị auth, mount, policy, secret/engine
+    APP->>SEC: Propose workload + needed data + operations
+    SEC-->>OPS: Approve least-privilege role/policy
+    OPS->>OPS: Provision auth, mount, policy, secret/engine
     OPS-->>APP: Contract: endpoint, mount, path, TTL, role
-    APP->>CI: Build app với Vault client config
-    CI->>OPS: Test login/path/policy trên môi trường test
-    OPS-->>CI: Allow/deny và audit theo cấu hình
-    CI-->>APP: Kết quả integration/negative tests
-    APP->>OPS: Thống nhất giám sát và runbook trước rollout
+    APP->>CI: Build app with Vault client config
+    CI->>OPS: Test login/path/policy in test environment
+    OPS-->>CI: Allow/deny and audit per configuration
+    CI-->>APP: Integration and negative test results
+    APP->>OPS: Align monitoring and runbooks before rollout
 ~~~
 
-Một quy trình hiệu quả phải có **negative test**: service đọc được chính secret của nó nhưng **không đọc được** secret của service khác. Login thành công đơn lẻ chưa đủ chứng minh least privilege.
+An effective workflow must include **negative tests**: the service reads its own secret yet **cannot read** another service's secret. A standalone login test is not enough to prove least privilege.
 
-## 7. Vòng đời token và lease: trách nhiệm ở hai đầu
+## 7. Token and Lease Lifecycles: Responsibilities on Both Ends
 
-### 7.1. Vault login token
+### 7.1. Vault Login Tokens
 
-Đội Vault Ops quyết định auth method, điều kiện trust, TTL/max TTL, khả năng renew và policy của token. `ClientAuthentication` cung cấp cơ chế đăng nhập cho Java; `SessionManager` làm việc với token đã nhận. `LifecycleAwareSessionManager` có thể hỗ trợ gia hạn token hợp lệ; tuy nhiên không phải loại token nào cũng renewable hoặc có thể renew vô hạn.
+Vault Ops decides auth methods, trust rules, TTL/max TTL, renewability, and token policies. `ClientAuthentication` supplies Java's login mechanism; `SessionManager` handles obtained tokens. `LifecycleAwareSessionManager` can help renew eligible tokens, though not every token type is renewable or renewable indefinitely.
 
-**Hết hạn Vault token** nghĩa là client có thể không gọi được Vault tiếp cho tới khi renew hoặc login lại hợp lệ. Token bị revoke có thể tác động tới các lease liên quan; ứng dụng cần kiểm tra điều đó theo engine/trường hợp cụ thể.
+**Vault token expiration** means the client may be unable to call Vault further until a valid renewal or re-login occurs. A revoked token can also impact associated leases; verify engine- and case-specific behavior.
 
-### 7.2. Database dynamic credential và lease
+### 7.2. Dynamic Database Credentials and Leases
 
-Đội vận hành cấu hình Database engine connection, role phát account, các quyền SQL, default/max TTL và hành vi revoke. Khi app đọc:
+Operations configures the Database engine connection, account-issuing roles, SQL grants, default/max TTLs, and revocation behavior. When the app reads:
 
 ~~~text
 GET /v1/database/creds/orders-reader
 ~~~
 
-Vault có thể trả username/password động, `lease_id`, `lease_duration` và `renewable`. Lease này có vòng đời riêng với Vault login token.
+Vault can return a dynamic username/password, `lease_id`, `lease_duration`, and `renewable`. This lease has a separate lifecycle from the Vault login token.
 
 ~~~mermaid
 flowchart TB
-    ISSUE["Vault Database engine<br/>issue credential A + lease"] --> POOLA["Spring datasource/pool A"]
-    POOLA --> TX["Transaction đang chạy"]
-    EXP{"A gần hết lease?"} -->|"Renew được"| RENEW["Renew có giới hạn<br/>theo policy"]
-    EXP -->|"Không renew"| NEW["Issue credential B"]
+    ISSUE["Vault Database engine<br/>issues credential A + lease"] --> POOLA["Spring datasource/pool A"]
+    POOLA --> TX["In-flight transactions"]
+    EXP{"A nearing lease expiry?"} -->|"Renewable"| RENEW["Bounded renewal<br/>per policy"]
+    EXP -->|"Non-renewable"| NEW["Issue credential B"]
     RENEW --> POOLA
-    NEW --> POOLB["Ứng dụng tạo pool B<br/>dành cho kết nối mới"]
-    POOLB --> CUT["Drain pool A / chuyển traffic"]
+    NEW --> POOLB["App creates pool B<br/>for new connections"]
+    POOLB --> CUT["Drain pool A / shift traffic"]
     TX --> CUT
-    CUT --> REVOKE["Revoke/expire A<br/>theo chiến lược"]
+    CUT --> REVOKE["Revoke/expire A<br/>per strategy"]
 ~~~
 
-Hành vi thực tế của connection đang mở khi credential bị revoke phụ thuộc database, driver, pool và backend; không suy diễn mọi socket đang có lập tức đóng. Spring Vault hỗ trợ theo dõi lease ở mức client, **nhưng không thể thay thế thiết kế của datasource**.
+How already open connections behave when a credential is revoked depends on the database, driver, pool, and backend; do not assume every open socket closes immediately. Spring Vault helps track leases on the client side, **yet cannot replace datasource design**.
 
-### 7.3. KV rotation, Transit key và PKI certificate
+### 7.3. KV Rotation, Transit Keys, and PKI Certificates
 
-| Loại thay đổi | Vault Ops / chủ sở hữu secret | App Dev |
+| Change Type | Vault Ops / Secret Owner | App Dev |
 |---|---|---|
-| **API key KV v2** | Cấp/nhập version mới, phối hợp thu hồi tại đối tác, retention các version cũ | Invalidate cache/reload client, kiểm tra lỗi 401 từ nhà cung cấp |
-| **Transit key rotation** | Kiểm soát key versions, quyền encrypt/decrypt/rewrap và giới hạn decrypt versions | Lưu ciphertext, rewrap hoặc mã hóa lại dữ liệu cũ khi cần, không log plaintext |
-| **PKI certificate** | CA/role/TTL/chain/revocation và cấp phát hợp lệ | Bảo vệ private key, cấp lại, thay keystore/TLS context và kết nối đang dùng |
-| **Database dynamic creds** | Lease/TTL/revoke, SQL grants/backend account management | Xin credential mới, cập nhật connection pool, xử lý sự cố khi đổi |
+| **KV v2 API key** | Issues/stores new version, coordinates revocation at partner, manages old version retention | Invalidates cache/reloads client, monitors 401s from provider |
+| **Transit key rotation** | Controls key versions, encrypt/decrypt/rewrap rights, and minimum decryption versions | Stores ciphertext, rewraps or re-encrypts old data as needed, never logs plaintext |
+| **PKI certificate** | Manages CA/roles/TTLs/chains/revocation and valid issuance | Protects private keys, re-issues, swaps keystore/TLS context and active connections |
+| **Dynamic Database creds** | Manages leases/TTL/revocation, SQL grants, and backend account management | Requests fresh credentials, updates connection pools, handles rollover errors |
 
-**KV version khác lease TTL, lease TTL khác Vault token TTL.** Transit ciphertext không mang lease DB; certificate có hạn hiệu lực X.509 và chu trình thay TLS context riêng. Một quy trình rotation chung áp máy móc cho mọi engine sẽ gây lỗi.
+**KV version differs from lease TTL, and lease TTL differs from Vault token TTL.** Transit ciphertext carries no DB lease; certificates have X.509 validity windows and their own TLS context swap cycle. Applying one mechanical rotation procedure to every engine will fail.
 
-## 8. Xử lý sự cố: xác định đúng đội và hành động
+## 8. Incident Handling: Pinpointing the Right Team and Action
 
-### Bảng chẩn đoán nhanh
+### Quick Diagnostic Table
 
-| Triệu chứng quan sát | Kiểm tra đầu tiên | Trách nhiệm chính | Không nên làm |
+| Observed Symptom | Check First | Primary Responsibility | What NOT to Do |
 |---|---|---|---|
-| Ứng dụng không có bean `VaultOperations` | Dependency, config, bean wiring, profile | App Dev | Thay role Vault khi ứng dụng chưa gọi API |
-| DNS/connect timeout tới Vault | Endpoint, DNS, network policy, route | Platform/SRE cùng App Dev | Hard-code secret để bỏ qua lỗi mà không có phương án an toàn |
-| TLS handshake fail | CA trust, hostname, certificate, clock | Platform/Vault Ops + App Dev | Tắt TLS verification |
-| Auth login bị từ chối | Workload identity, auth role, audience/trust, token source | Security/Vault Ops/Platform | Chuyển sang root token |
-| Vault trả 403 tại KV read | Token/policy trên API path, KV v1/v2, role | Security/Vault Ops, App Dev xác nhận path | Cấp `path "*"` hoặc retry mãi với token cũ |
-| Vault trả 404 hoặc field trống | Key/mount/version, schema response, dữ liệu bị xóa | Secret Owner + App Dev + Vault Ops | Coi 404 như 403, hoặc lấy giá trị mặc định không an toàn |
-| Vault ở trạng thái sealed | Health/seal state, quá trình unseal/auto-unseal | Vault Ops/SRE | Mong `VaultTemplate` mở seal |
-| Vault 5xx/429 hoặc quá tải | Cluster/engine health, rate limits, latency | Vault Ops/SRE; App Dev giảm tải | Retry vô hạn hoặc retry thao tác cấp phát không idempotent |
-| Login token expired/revoked | TTL, renewability, auth strategy, session | App Dev + Vault Ops | Giả định token không bao giờ hết hạn |
-| Database credential không còn hợp lệ | Lease/revoke/role và connection pool | App Dev + Vault Ops/DBA | Chỉ gia hạn Vault token rồi bỏ qua DB lease |
-| Transit encrypt lỗi | Key/role/policy, payload encoding, crypto engine | App Dev + Vault Ops | Lưu plaintext khi Vault unavailable |
-| PKI cert hết hạn | PKI TTL/role/issuer và cơ chế reload TLS | Vault Ops + App Dev | Chỉ cấp cert mới mà không nạp vào process |
-| Audit không có sự kiện | Audit device/sink/permissions và đường đi request | Vault Ops/Security | Tin rằng log client thay thế được audit server |
+| App lacks `VaultOperations` bean | Dependencies, config, bean wiring, profiles | App Dev | Change Vault roles before the app even calls the API |
+| DNS / connect timeout to Vault | Endpoint, DNS, network policies, routing | Platform/SRE with App Dev | Hard-code secrets to bypass errors without a safe plan |
+| TLS handshake fails | CA trust, hostname, certificate, clock | Platform/Vault Ops + App Dev | Disable TLS verification |
+| Auth login denied | Workload identity, auth role, audience/trust, token source | Security/Vault Ops/Platform | Switch to a root token |
+| Vault returns 403 on KV read | Token/policy on API path, KV v1/v2, role | Security/Vault Ops; App Dev confirms path | Grant `path "*"` or retry forever with old token |
+| Vault returns 404 or empty field | Key/mount/version, response schema, deleted data | Secret Owner + App Dev + Vault Ops | Treat 404 as 403, or fall back to insecure defaults |
+| Vault is sealed | Health/seal state, unseal/auto-unseal process | Vault Ops/SRE | Expect `VaultTemplate` to unseal Vault |
+| Vault 5xx/429 or overloaded | Cluster/engine health, rate limits, latency | Vault Ops/SRE; App Dev sheds load | Retry infinitely or retry non-idempotent issuance |
+| Login token expired/revoked | TTL, renewability, auth strategy, session | App Dev + Vault Ops | Assume tokens never expire |
+| Database credentials invalid | Lease/revocation/role and connection pool | App Dev + Vault Ops/DBA | Renew only the Vault token while ignoring the DB lease |
+| Transit encrypt error | Key/role/policy, payload encoding, crypto engine | App Dev + Vault Ops | Store plaintext when Vault is unavailable |
+| PKI cert expired | PKI TTL/role/issuer and TLS reload mechanism | Vault Ops + App Dev | Issue a new cert without loading it into the process |
+| Missing audit events | Audit device/sink/permissions and request path | Vault Ops/Security | Believe client logs can replace server auditing |
 
-Không nên gộp mọi lỗi vào một exception “không có secret”. Ví dụ:
+Do not collapse every error into a single "secret not found" exception. For instance:
 
-- **403:** Vault đã từ chối quyền; cần kiểm tra policy/role/path, retry cùng quyền thường không đổi kết quả.
-- **404:** mount, key, version hoặc resource không có; cần kiểm tra dữ liệu và phiên bản backend.
-- **TLS/network:** client không hoàn tất yêu cầu an toàn; sửa hạ tầng hoặc cấu hình tin cậy.
-- **5xx/429/timeout:** có thể tạm thời; chọn retry hữu hạn, backoff + jitter và xem xét tính idempotent của endpoint.
+- **403:** Vault denied authorization; inspect policy/role/path—retrying with the same permissions rarely changes the outcome.
+- **404:** mount, key, version, or resource is missing; inspect backend data and version.
+- **TLS/network:** the client could not complete a secure call; fix infrastructure or trust configuration.
+- **5xx/429/timeout:** possibly transient; use bounded retries with backoff + jitter mindful of endpoint idempotency.
 
-Với dữ liệu bắt buộc để xác thực hoặc mã hóa, khi Vault không sẵn sàng hoặc policy từ chối, ứng dụng nên **fail closed** theo nghiệp vụ. Điều đó có nghĩa từ chối thao tác phụ thuộc secret thay vì tự bỏ qua xác thực/mã hóa hoặc sử dụng credential mặc định.
+For data required for authentication or encryption, when Vault is unavailable or policies deny access, the application should **fail closed** according to business rules. That means rejecting the secret-dependent operation instead of skipping authentication/encryption or using default credentials.
 
-### 8.1. Một runbook ngắn cho lỗi 403 KV v2
+### 8.1. A Short Runbook for a KV v2 403 Error
 
-1. **App Dev:** xác nhận operation dùng `opsForKeyValue("secret", KV_2).get("prod/orders/payment")` và endpoint đúng. Không log giá trị token.
-2. **Vault Ops/Security:** xác định danh tính và policies của token từ dữ liệu kiểm toán/kiểm tra an toàn; đối chiếu `read` trên `secret/data/prod/orders/payment`.
-3. **Security:** nếu quyền đó đã được phê duyệt nhưng thiếu, sửa policy/role qua change process; nếu quyền chưa được phép, yêu cầu ứng dụng đổi thiết kế.
-4. **App Dev + CI:** chạy lại test đọc đúng path và negative test không đọc được secret ngoài scope.
-5. **SRE:** theo dõi 403/error rate và xác nhận không còn lặp lại ở môi trường triển khai.
+1. **App Dev:** confirm the operation calls `opsForKeyValue("secret", KV_2).get("prod/orders/payment")` against the right endpoint. Never log the token value.
+2. **Vault Ops/Security:** determine the token's identity and policies via safe audit/inspection tools; verify `read` on `secret/data/prod/orders/payment`.
+3. **Security:** if that permission was approved yet missing, update the policy/role via change control; if unapproved, require the application to adjust its design.
+4. **App Dev + CI:** re-run the positive read test and negative out-of-scope secret tests.
+5. **SRE:** monitor 403/error rates and confirm the error stops recurring in the deployed environment.
 
-Không ghi nguyên token, secret hoặc response plaintext vào ticket/runbook. Thông tin chẩn đoán nên gồm service, environment, operation, status và path ở mức phù hợp chính sách tổ chức.
+Never paste raw tokens, secrets, or plaintext responses into tickets or runbooks. Diagnostic details should include service, environment, operation, status, and path only to the extent permitted by organizational policy.
 
-## 9. Sẵn sàng cao, khôi phục và hành vi ứng dụng khi Vault gián đoạn
+## 9. High Availability, Recovery, and Application Behavior During Vault Outages
 
-Vault là một phụ thuộc hạ tầng trọng yếu. **HA server** và **chịu lỗi ở client** bổ sung nhau nhưng không thay thế nhau.
+Vault is a critical infrastructure dependency. **Server HA** and **client resilience** complement each other, yet neither replaces the other.
 
-### Phía Vault Ops cần
+### What Vault Ops Needs
 
-- Theo dõi trạng thái cluster, quorum/storage, leader/standby hoặc mô hình active nodes theo khả năng edition/triển khai.
-- Bảo vệ TLS, network access và những dependencies như KMS/auto-unseal.
-- Có backup/snapshot và quy trình khôi phục đã **thử trên môi trường cô lập**, với mục tiêu RPO/RTO rõ ràng.
-- Diễn tập failover, khôi phục khi sealed, lỗi storage, mất một vùng hạ tầng và sai cấu hình policy/engine.
-- Bảo đảm audit sinks có sẵn và không tạo điểm đơn lỗi ngoài thiết kế.
+- Monitor cluster status, quorum/storage, leader/standby or active nodes per edition/deployment capabilities.
+- Protect TLS, network access, and dependencies like KMS/auto-unseal.
+- Maintain backups/snapshots and recovery procedures **tested in isolated environments** with clear RPO/RTO targets.
+- Drill failovers, sealed-state recovery, storage errors, zone outages, and policy/engine misconfigurations.
+- Ensure audit sinks stay available without introducing unintended single points of failure.
 
-### Phía ứng dụng cần
+### What the Application Needs
 
-- Thiết lập connect/read timeouts, giới hạn retry phù hợp, tránh thác request dồn vào Vault khi Vault lỗi.
-- Giới hạn số lần lấy secret theo request; đánh giá cache cho KV tĩnh, nhưng tránh cache vĩnh viễn một credential có khả năng bị thu hồi.
-- Xác định startup behavior khi cấu hình bắt buộc không thể đọc: fail có kiểm soát hoặc degraded mode **chỉ khi nghiệp vụ cho phép**.
-- Với Transit hoặc PKI đang cần hoạt động runtime, xử lý lỗi rõ ràng vì không thể tùy ý tự thực hiện crypto bằng key không được cấp.
-- Thiết kế refresh/rotation và nạp lại client/datasource/TLS context; không dựa vào restart ngẫu nhiên để sửa hết hạn credential.
+- Configure connect/read timeouts and appropriate retry limits, avoiding retry storms that hammer a struggling Vault.
+- Limit secret fetches per request; evaluate caching for static KV, while avoiding caching revocable credentials indefinitely.
+- Define startup behavior when mandatory config cannot be read: controlled failure, or degraded mode **only when business policy allows**.
+- For runtime Transit or PKI dependencies, fail explicitly because the app cannot invent local cryptography with unissued keys.
+- Design refresh/rotation and reload clients/datasources/TLS contexts; never rely on random restarts to fix expired credentials.
 
-Một cache KV tĩnh không thể thay chức năng của Database lease; một ciphertext đã nhận trước đó không cho phép tiếp tục gọi Transit decrypt khi Vault vắng mặt. Cần phân biệt **dữ liệu đang có** và **quyền/tác vụ phải yêu cầu lại từ Vault**.
+A static KV cache cannot replace a Database lease; a previously received ciphertext does not allow calling Transit decrypt when Vault is down. Distinguish **data already held** from **permissions or operations that must be requested again from Vault**.
 
-## 10. Giám sát và kiểm toán: hai phía nhìn cùng sự cố
+## 10. Monitoring and Auditing: Both Sides Watching the Same Incident
 
-### 10.1. Chỉ số phía ứng dụng
+### 10.1. Application-Side Signals
 
-Theo dõi số request đến Vault theo nhóm operation, latency, tỷ lệ timeout, 403/404/5xx, tần suất login/renew, thời gian gần hết hạn credential/certificate, số lần refresh cache và tỷ lệ lỗi nghiệp vụ downstream. Metric labels nên là thông tin đã đánh giá an toàn như service, loại thao tác, environment và status code.
+Track Vault request counts by operation group, latency, timeout rates, 403/404/5xx counts, login/renewal frequency, proximity to credential/certificate expiry, cache refresh counts, and downstream business error rates. Metric labels should carry vetted metadata such as service, operation type, environment, and status code.
 
-Không đưa API key, Vault token, private key, Transit plaintext, database password hay nội dung response vào **logs, traces hoặc metrics labels**. Bảo vệ `/actuator/env`, `/actuator/configprops`, heap dump và các công cụ debug có thể truy cập dữ liệu nhạy cảm.
+Never put API keys, Vault tokens, private keys, Transit plaintext, database passwords, or response payloads into **logs, traces, or metric labels**. Protect `/actuator/env`, `/actuator/configprops`, heap dumps, and debugging tools that could expose sensitive data.
 
-### 10.2. Chỉ số và audit phía Vault
+### 10.2. Vault-Side Signals and Auditing
 
-Đội vận hành theo dõi sức khỏe node, storage, seal state, auth failures, policy denials, audit delivery, TTL/lease hoạt động, latency engine và resource utilization. Vault audit giúp truy vết request/response theo cấu hình audit device và khả năng bảo vệ dữ liệu; **không thay thế** việc kiểm tra các secret đã bị ứng dụng in ra log.
+Operations monitors node health, storage, seal state, auth failures, policy denials, audit delivery, active TTLs/leases, engine latency, and resource utilization. Vault auditing traces requests and responses per audit device configuration and data-protection rules; it **does not replace** verifying that applications never print secrets into logs.
 
-### 10.3. Phối hợp phân tích nguyên nhân gốc
+### 10.3. Joint Root-Cause Analysis
 
-Một yêu cầu thất bại có thể trải qua bốn tầng:
+A failed request can traverse four layers:
 
 ~~~text
 REST user request
   -> Spring Security / business authorization
   -> Spring Vault client: auth, session, TLS, timeout
   -> Vault server: auth method, token, policy, secrets engine
-  -> Hệ thống đích: PostgreSQL / payment / TLS peer
+  -> Target system: PostgreSQL / payment / TLS peer
 ~~~
 
-Lỗi 403 do Vault khác lỗi 403 do Spring Security ở REST API. Credential DB do Vault cấp thành công vẫn có thể bị DB từ chối vì SQL grants hoặc lease đã hết. Tổ chức phải gắn **owner xử lý sự cố cho từng tầng** và định nghĩa correlation ID/metrics an toàn để ghép các sự kiện mà không lộ secret.
+A `403` from Vault differs from a `403` from Spring Security at the REST API. DB credentials issued successfully by Vault can still be rejected by the DB due to SQL grants or an expired lease. Organizations must assign an **incident owner per layer** and define safe correlation IDs/metrics to join events without leaking secrets.
 
-## 11. Kiểm thử tích hợp: chứng minh cả hợp đồng, không chỉ code gọi hàm
+## 11. Integration Testing: Prove the Contract, Not Just Function Calls
 
-Unit test mock `VaultOperations` chỉ chứng minh code đọc đúng field và xử lý response giả. Để xác nhận tích hợp thật, cần Vault server **cô lập dành cho test** với auth, policy và mount được dựng tương đương môi trường mục tiêu; khi thử Database secrets engine, cần database test phù hợp.
+Unit tests mocking `VaultOperations` only prove code reads fields and handles synthetic responses. To verify real integration, you need an **isolated test-only Vault server** with auth, policies, and mounts mirroring the target environment; when testing the Database secrets engine, pair it with an appropriate test database.
 
-| Bài kiểm thử | App Dev kiểm tra | Vault Ops/Security cung cấp/xác minh |
+| Test Case | App Dev Verifies | Vault Ops/Security Provisions / Verifies |
 |---|---|---|
-| **Kết nối TLS** | Client trust CA, hostname verification, timeout | Listener/certificate và chính sách mạng |
-| **Auth workload** | Login bằng identity đúng; xử lý 401/403 của auth | Auth mount/role gắn đúng namespace/service account |
-| **KV v2 read** | `VaultOperations` dùng đúng key logic và phân tích response | Mount version, `read` trên `secret/data/...` |
-| **Negative policy** | App không nhận secret ngoài scope | Role/policy deny ngoài path phê duyệt |
-| **Token revoke/expire** | Session reconnect/renew hoặc fail theo thiết kế | Token TTL/renewability và thử revoke |
-| **DB dynamic creds** | Xin credential mới, thay pool, xử lý lease hết hạn | Database engine role, TTL/revoke thực tế |
-| **Transit encrypt** | Base64 payload, ciphertext, không fallback plaintext | Key/role, quyền encrypt nhưng không decrypt nếu không cần |
-| **PKI issuance/rotation** | Nhận certificate, reload TLS context, kết nối mới thành công | PKI CA/role, TTL và revocation |
-| **Vault failover/unavailable** | Timeout/retry hữu hạn và degraded/fail closed | HA/failover, seal/health, backup recovery |
-| **Audit và dữ liệu nhạy cảm** | Log/trace/metrics không chứa secret | Audit pipeline nhận được sự kiện cần thiết |
+| **TLS connection** | Client CA trust, hostname verification, timeouts | Listener/certificates and network policies |
+| **Workload auth** | Login with right identity; handle auth 401/403 | Auth mount/role bound to exact namespace/service account |
+| **KV v2 read** | `VaultOperations` uses logical key and parses response | Mount version, `read` on `secret/data/...` |
+| **Negative policy** | App cannot read out-of-scope secrets | Role/policy denies paths outside approval |
+| **Token revoke/expire** | Session reconnects/renews or fails per design | Token TTL/renewability and revocation behavior |
+| **DB dynamic creds** | Requests fresh credentials, cycles pool, handles expired lease | Database engine role, actual TTL/revocation |
+| **Transit encrypt** | Base64 payload, ciphertext, zero plaintext fallback | Key/role, encrypt-only permission without decrypt if unneeded |
+| **PKI issuance/rotation** | Receives certificate, reloads TLS context, new connections succeed | PKI CA/role, TTL, and revocation |
+| **Vault failover/outage** | Timeouts/bounded retries and degraded/fail-closed behavior | HA/failover, seal/health, backup recovery |
+| **Audit and sensitive data** | Logs/traces/metrics contain zero secrets | Audit pipeline captures expected events |
 
-Test nên có dữ liệu giả và không dùng token/credential sản xuất. Các bài diễn tập failover, sealed state và DR cần thực hiện trên môi trường/hạ tầng được cho phép và lên kế hoạch riêng; không chủ động tác động một Vault production chỉ để kiểm tra ứng dụng.
+Tests must use synthetic data and never production tokens or credentials. Failover, sealed-state, and DR drills must run in authorized, scheduled test environments—never disrupt a production Vault merely to test an application.
 
-### Ví dụ yêu cầu chấp nhận đối với release
+### Example Release Acceptance Criterion
 
 ~~~text
 GIVEN:
-  orders-service xác thực bằng ServiceAccount orders-runtime
-  Vault KV v2 tại secret/
-  Key prod/orders/payment có field api-key giả
-  Policy chỉ cho read key đó
+  orders-service authenticates with ServiceAccount orders-runtime
+  Vault KV v2 at secret/
+  Key prod/orders/payment has fake api-key field
+  Policy grants read only on that key
 
 WHEN:
-  ứng dụng gọi PaymentSecretGateway.getPaymentApiKey()
+  application calls PaymentSecretGateway.getPaymentApiKey()
 
 THEN:
-  nhận được field api-key với giá trị test
-  không có secret trong log/REST response
-  truy cập secret của service khác bị Vault từ chối
-  token hết hạn và Vault timeout được xử lý đúng chính sách
+  returns api-key field with test value
+  zero secrets appear in logs or REST responses
+  accessing another service's secret is denied by Vault
+  token expiration and Vault timeouts obey policy
 ~~~
 
-Kịch bản này đòi hỏi **hai phía cùng hoạt động**. Không thể chứng minh policy deny chỉ bằng mock Java, cũng không thể chứng minh bảo vệ bộ nhớ/log chỉ bằng server audit.
+This scenario requires **both sides working together**. You cannot prove a policy denial solely with Java mocks, nor prove memory/log protection solely via server audits.
 
-## 12. Bài tập phân định trách nhiệm
+## 12. Responsibility-Boundary Exercises
 
-### Tình huống A — Service kết nối được nhưng không đọc được secret
+### Scenario A — Service Connects, Yet Cannot Read Secret
 
-Vault trả 403 dù token còn hiệu lực. Hãy xác minh mount KV v2, key logic, policy `secret/data/...` và role được gắn vào workload. **Vault Ops/Security** chịu trách nhiệm cấp đúng quyền đã duyệt; **App Dev** chịu trách nhiệm gửi đúng path và xử lý lỗi không tiết lộ secret.
+Vault returns 403 even though the token is valid. Verify the KV v2 mount, logical key, `secret/data/...` policy, and role bound to the workload. **Vault Ops/Security** owns granting approved permissions; **App Dev** owns sending the exact path and handling errors without leaking secrets.
 
-### Tình huống B — Vault server sealed sau một sự cố hạ tầng
+### Scenario B — Vault Server Seals After an Infrastructure Incident
 
-Nhiều service cùng không thể đọc secret. Mã `VaultTemplate` và policy không thay đổi. **Vault Ops/SRE** xác minh cluster, KMS/auto-unseal và quy trình unseal/recovery. **App Dev** đảm bảo startup/runtime timeout, retry có giới hạn và trạng thái degraded/fail-closed phù hợp.
+Multiple services simultaneously fail to read secrets. `VaultTemplate` code and policies have not changed. **Vault Ops/SRE** inspects the cluster, KMS/auto-unseal, and unseal/recovery procedures. **App Dev** ensures startup/runtime timeouts, bounded retries, and appropriate degraded/fail-closed behavior.
 
-### Tình huống C — DB credentials vừa được rotate nhưng ứng dụng vẫn dùng account cũ
+### Scenario C — DB Credentials Rotated, Yet Application Still Uses Old Account
 
-Vault đã cấp credential mới theo role nhưng connection pool giữ username/password cũ. **App Dev** phải tái tạo/cập nhật datasource và quản lý kết nối; **Vault Ops/DBA** kiểm tra lease/revoke và quyền SQL. Không thể quy lỗi chỉ cho `SecretLeaseContainer`.
+Vault issued fresh credentials under the role, yet the connection pool retains the old username/password. **App Dev** must recreate/update the datasource and manage connections; **Vault Ops/DBA** verifies leases/revocation and SQL grants. You cannot blame `SecretLeaseContainer` alone.
 
-### Tình huống D — Không thể giải mã dữ liệu sau khi Transit key thay phiên bản
+### Scenario D — Cannot Decrypt Data After Transit Key Version Changes
 
-Kiểm tra Transit key version, quyền decrypt/rewrap, chính sách min decryption version và quy trình rewrap dữ liệu cũ. **Vault Ops/Security** quyết định key policy và giới hạn phiên bản; **App Dev** quản lý ciphertext, migration và xử lý lỗi. Không tự lưu plaintext vì thao tác decrypt bị từ chối.
+Check the Transit key version, decrypt/rewrap permissions, minimum decryption version policy, and old-data rewrap workflow. **Vault Ops/Security** governs key policies and version bounds; **App Dev** manages ciphertext, migrations, and error handling. Never store plaintext just because decryption was denied.
 
-### Tình huống E — Audit phía Vault đầy đủ nhưng secret vẫn bị lộ
+### Scenario E — Vault Auditing Is Complete, Yet Secret Still Leaks
 
-Service trả nguyên API key trong JSON response của REST endpoint. Vault đã kiểm tra token/policy đúng; **App Dev/Security** phải sửa authorization và luồng trả dữ liệu. Audit Vault không thể ngăn service đã được phép đọc secret tự tiết lộ dữ liệu cho người khác.
+The service returns the raw API key inside a REST endpoint's JSON response. Vault checked the token and policy properly; **App Dev/Security** must fix authorization and response serialization. Vault auditing cannot stop a service authorized to read a secret from handing it out to others.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Spring Vault có thể thay Vault Ops bật auth method và tạo HA cluster không? Vì sao?
-2. `VaultTemplate` làm gì, còn Vault server quyết định điều gì khi request trả 403?
-3. Trong KV v2, `get("prod/orders/payment")` tương ứng policy path nào nếu mount là `secret/`?
-4. Vì sao `LifecycleAwareSessionManager` và `SecretLeaseContainer` không thay thế kế hoạch làm mới datasource?
-5. Khi cluster sealed, ai cần thực hiện thao tác khôi phục và ứng dụng nên phản ứng thế nào?
-6. Đội nào chịu trách nhiệm với việc một API key đã đọc bị in vào log? Vault audit có ngăn được không?
-7. Vì sao diễn tập HA/DR và kiểm thử negative policy phải được thực hiện ngoài unit test mock Java?
-8. Với Transit và PKI, điều gì thuộc Vault key/certificate policy và điều gì thuộc mã ứng dụng sử dụng kết quả?
+1. Can Spring Vault replace Vault Ops in enabling auth methods and building an HA cluster? Why or why not?
+2. What does `VaultTemplate` do versus what does the Vault server decide when a request returns 403?
+3. In KV v2, which policy path corresponds to `get("prod/orders/payment")` if the mount is `secret/`?
+4. Why don't `LifecycleAwareSessionManager` and `SecretLeaseContainer` replace a datasource refresh plan?
+5. When a cluster seals, who performs recovery actions and how should applications respond?
+6. Which team owns preventing a retrieved API key from being logged? Can Vault auditing stop it?
+7. Why must HA/DR drills and negative policy tests run outside mocked Java unit tests?
+8. With Transit and PKI, what belongs to Vault key/certificate policy versus application code consuming the results?
 
-## 13. Tổng kết
+## 13. Summary
 
-Spring Vault là **thư viện client** trong JVM: nó giúp ứng dụng Java dùng `VaultTemplate`/`VaultOperations`, xác thực theo workload và trao đổi với Vault qua HTTP/TLS. HashiCorp Vault server là **hệ thống thực thi quyền và quản lý bí mật**: server cần auth methods, roles, policies, mounts, storage, HA, seal management, audit, backup và vận hành an toàn.
+Spring Vault is a **client library** inside the JVM: it helps Java applications use `VaultTemplate`/`VaultOperations`, authenticate by workload identity, and talk to Vault over HTTP/TLS. The HashiCorp Vault server is the **policy-enforcement and secret-management system**: the server requires auth methods, roles, policies, mounts, storage, HA, seal management, auditing, backups, and secure operations.
 
-Điểm giao nhau là **hợp đồng tích hợp** gồm identity, auth role, token TTL, mount/path, capability, response schema, lease/rotation và hành vi khi lỗi. Đội vận hành tạo các điều kiện tin cậy; Spring Vault thực hiện lời gọi; đội ứng dụng chịu trách nhiệm bảo vệ dữ liệu và vận hành đúng các client, pool và TLS context sau khi nhận secret. Chỉ khi ba phần này phối hợp, việc đưa secret ra khỏi mã nguồn mới thực sự cải thiện kiểm soát truy cập và vòng đời.
+The meeting point is the **integration contract** covering identity, auth roles, token TTLs, mounts/paths, capabilities, response schemas, leases/rotation, and error behavior. Operations establishes trusted infrastructure; Spring Vault executes calls; the application team protects data and properly operates clients, pools, and TLS contexts after receiving secrets. Only when all three work together does moving secrets out of source code genuinely improve access control and lifecycle management.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Vault — Reference Documentation](https://docs.spring.io/spring-vault/reference/)
 - [Spring Vault — VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
@@ -526,4 +526,4 @@ Spring Vault là **thư viện client** trong JVM: nó giúp ứng dụng Java d
 - [HashiCorp Vault — Transit Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/transit)
 - [HashiCorp Vault — PKI Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/pki)
 
-> **Lưu ý khi triển khai:** Chính xác những vai trò nào do đội nội bộ hay nhà cung cấp quản lý phụ thuộc hình thức Vault self-managed/managed, phiên bản và hợp đồng dịch vụ. Các tên role, mount, path và địa chỉ ở bài chỉ là dữ liệu giả để học. Phải đối chiếu tài liệu phiên bản thực tế và kiểm thử trên môi trường riêng trước khi áp dụng cho production.
+> **Deployment Note:** Exactly which duties are handled by internal teams versus a provider depends on self-managed vs. managed Vault, version, and service agreements. Role names, mounts, paths, and addresses in this lesson are synthetic placeholders for learning. Always consult version-matched documentation and test in an isolated environment before applying to production.

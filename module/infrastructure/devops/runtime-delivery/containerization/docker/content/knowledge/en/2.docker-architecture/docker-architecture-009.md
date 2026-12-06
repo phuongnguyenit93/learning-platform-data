@@ -1,26 +1,26 @@
-# Linux container, Windows container và yêu cầu tương thích hệ điều hành
+# Linux Containers, Windows Containers, and OS Compatibility Requirements
 
-Một image tạo bằng Docker không tự động chạy được trên mọi máy có lệnh `docker`. Ví dụ, image `nginx` cho Linux thường chạy trên máy Windows có Docker Desktop vì Docker Desktop cung cấp **môi trường Linux** phía sau. Ngược lại, image dùng `mcr.microsoft.com/windows/servercore` cần **môi trường Windows container** phù hợp. Với Windows container, ngay cả hai máy cùng chạy Windows vẫn có thể không tương thích vì khác phiên bản kernel.
+An image built with Docker cannot automatically run on every machine that has the `docker` command. For example, a Linux `nginx` image normally runs on a Windows machine with Docker Desktop because Docker Desktop provides a **Linux environment** underneath. Conversely, an image built on `mcr.microsoft.com/windows/servercore` requires a compatible **Windows container environment**. With Windows containers, even two machines both running Windows may be incompatible due to differing kernel versions.
 
-Bài này làm rõ quan hệ giữa **hệ điều hành host, kernel, image, kiến trúc CPU và cơ chế isolation**. Đây là kiến thức nền để sử dụng Docker Engine, Dockerfile, BuildKit và Compose đúng cách, đồng thời giúp chẩn đoán những lỗi triển khai liên quan đến hệ điều hành.
+This lesson clarifies the relationship between **host OS, kernel, image, CPU architecture, and isolation mechanisms**. This is foundational knowledge for using Docker Engine, Dockerfiles, BuildKit, and Compose properly, and for diagnosing OS-related deployment failures.
 
-## 1. Container chứa những gì và chia sẻ những gì?
+## 1. What Does a Container Contain and What Does It Share?
 
-**Container image** chứa các lớp hệ thống tệp ở *user space*: ứng dụng, thư viện, công cụ và metadata cần thiết. Khi chạy, runtime tạo tiến trình được cô lập với các tiến trình khác. Trong mô hình container thông thường, tiến trình đó **sử dụng kernel của host**; image không mang theo kernel độc lập.
+A **container image** contains *user-space* filesystem layers: the application, libraries, tools, and required metadata. At runtime, the runtime creates processes isolated from other processes. In the standard container model, those processes **use the host's kernel**; the image does not carry an independent kernel.
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Vai trò | Điều cần nhớ |
+| Concept | Role | Key Takeaway |
 | --- | --- | --- |
-| **Host OS / kernel** | Cung cấp system call, quản lý tiến trình, bộ nhớ, mạng, quyền truy cập | Đặt ra ranh giới tương thích hệ điều hành của container |
-| **Base image / user space** | Cung cấp thư viện và công cụ ở môi trường bên trong container | `ubuntu`, `alpine`, `servercore` không biến host thành hệ điều hành tương ứng |
-| **Container runtime** | Tạo và quản lý tiến trình cô lập dựa trên kernel/môi trường có sẵn | Không tự phiên dịch mọi system call giữa Linux và Windows |
+| **Host OS / kernel** | Provides system calls, manages processes, memory, networking, and permissions | Sets the OS compatibility boundary for containers |
+| **Base image / user space** | Provides libraries and tools for the environment inside the container | `ubuntu`, `alpine`, and `servercore` do not convert the host into that OS |
+| **Container runtime** | Creates and manages isolated processes atop the available kernel/environment | Does not automatically translate every system call between Linux and Windows |
 
-Ví dụ, image Ubuntu chạy trên máy chủ Fedora Linux dùng **kernel của Fedora host**, không có một Ubuntu kernel riêng. Lệnh `cat /etc/os-release` bên trong container có thể cho thấy Ubuntu, trong khi `uname -r` phản ánh phiên bản Linux kernel mà container đang sử dụng. Điều này hoàn toàn bình thường.
+For example, an Ubuntu image running on a Fedora Linux host uses the **Fedora host's kernel**, not a separate Ubuntu kernel. Running `cat /etc/os-release` inside the container reports Ubuntu, whereas `uname -r` reflects the Linux kernel version the container is using. This is completely normal.
 
 ```mermaid
 flowchart TB
-    subgraph L["Linux host hoặc môi trường Linux VM"]
+    subgraph L["Linux host or Linux VM environment"]
         K["Linux kernel"]
         C1["Container A: Alpine user space"]
         C2["Container B: Ubuntu user space"]
@@ -41,156 +41,156 @@ flowchart TB
     end
 ```
 
-Trong sơ đồ, hai container Linux chia sẻ cùng Linux kernel. Windows container với **process isolation** chia sẻ Windows kernel của host; với **Hyper-V isolation**, container chạy trong utility VM có kernel Windows riêng. Đây là các mô hình vận hành khác nhau, dù người dùng đều có thể thao tác bằng `docker run`.
+In the diagram, the two Linux containers share the same Linux kernel. Windows containers with **process isolation** share the host's Windows kernel; with **Hyper-V isolation**, the container runs inside a utility VM with its own Windows kernel. These are distinct operational models, even though users interact with all of them via `docker run`.
 
-## 2. Linux container hoạt động như thế nào?
+## 2. How Do Linux Containers Work?
 
-### 2.1. Cơ chế cô lập trên Linux
+### 2.1. Isolation Mechanisms on Linux
 
-Linux container thông thường dựa vào những cơ chế của Linux kernel:
+Standard Linux containers rely on Linux kernel features:
 
-- **Namespaces:** tạo góc nhìn cô lập về process ID, network, mount point, hostname, user ID... tùy cấu hình.
-- **cgroups:** đo lường và giới hạn tài nguyên như CPU, bộ nhớ, số tiến trình.
-- **Capabilities, seccomp, Linux Security Modules:** giúp giảm đặc quyền và hạn chế hành vi của tiến trình khi được cấu hình phù hợp.
-- **Filesystem layers, bind mount, volume:** cung cấp hệ thống tệp cho ứng dụng và các vị trí lưu dữ liệu cần tồn tại lâu hơn vòng đời container.
+- **Namespaces:** create isolated views of process IDs, networking, mount points, hostnames, user IDs, etc., depending on configuration.
+- **cgroups:** meter and limit resources such as CPU, memory, and process count.
+- **Capabilities, seccomp, Linux Security Modules:** reduce privileges and restrict process behavior when properly configured.
+- **Filesystem layers, bind mounts, volumes:** provide filesystems for the app and storage locations for data that must outlive the container lifecycle.
 
-Do cùng dùng kernel host, hai image Linux có thể sử dụng các bản phân phối khác nhau trên **một Linux host**. Tuy nhiên, ứng dụng vẫn phụ thuộc vào khả năng của kernel thực tế. Một image cần kernel feature hoặc system call mà host không hỗ trợ có thể không hoạt động, dù tag image và kiến trúc CPU đều đúng.
+Because they share the host kernel, two Linux images can run different distributions on **one Linux host**. However, applications still depend on actual kernel capabilities. An image requiring a kernel feature or system call unsupported by the host may fail to run, even when image tag and CPU architecture match.
 
-### 2.2. Dùng image Ubuntu không có nghĩa là thay kernel host
+### 2.2. Using an Ubuntu Image Does Not Swap the Host Kernel
 
-Trên một Docker Engine đang chạy Linux container, có thể thử:
+On a Docker Engine running Linux containers, you can test:
 
 ```bash
 docker run --rm ubuntu:24.04 sh -c 'cat /etc/os-release; uname -s; uname -r'
 ```
 
-Kết quả thường thể hiện phân phối Ubuntu ở `/etc/os-release`, nhưng `uname -s` vẫn là `Linux` và kernel release do **môi trường Linux chạy Docker Engine** cung cấp. Nếu đang dùng Docker Desktop trên Windows, kernel hiển thị ở đây là kernel của môi trường Linux được Docker Desktop sử dụng, **không phải Windows NT kernel**.
+The output shows the Ubuntu distribution in `/etc/os-release`, yet `uname -s` remains `Linux` and the kernel release comes from the **Linux environment running Docker Engine**. When using Docker Desktop on Windows, the kernel shown here belongs to Docker Desktop's Linux environment, **not the Windows NT kernel**.
 
-### 2.3. Linux container trên Windows và macOS
+### 2.3. Linux Containers on Windows and macOS
 
-- **Linux host:** Docker Engine thường sử dụng trực tiếp Linux kernel của host.
-- **Windows với Docker Desktop ở chế độ Linux containers:** container chạy trong môi trường Linux được cung cấp bởi cơ chế ảo hóa phù hợp, phổ biến là WSL 2 hoặc backend VM được hỗ trợ. Lệnh Docker CLI có thể chạy trong PowerShell, nhưng daemon và tiến trình Linux nằm ở môi trường Linux.
-- **macOS với Docker Desktop:** Linux containers chạy trên môi trường Linux ảo hóa vì kernel macOS không phải Linux kernel.
-- **Windows Server không có môi trường Linux hỗ trợ:** không thể lấy Linux image rồi chạy nó như Windows process container; cần VM/host Linux hoặc giải pháp phù hợp.
+- **Linux host:** Docker Engine usually uses the host's Linux kernel directly.
+- **Windows with Docker Desktop in Linux containers mode:** containers run inside a Linux environment provided by an appropriate virtualization mechanism, commonly WSL 2 or a supported VM backend. Docker CLI commands run in PowerShell, while the daemon and Linux processes live in the Linux environment.
+- **macOS with Docker Desktop:** Linux containers run on a virtualized Linux environment because the macOS kernel is not a Linux kernel.
+- **Windows Server without a supported Linux environment:** you cannot take a Linux image and run it as a Windows process container; a Linux VM/host or suitable solution is required.
 
-**Điểm dễ nhầm:** Có thể gõ `docker run alpine` trong PowerShell trên Windows **không đồng nghĩa** với việc Linux container đang chia sẻ Windows kernel. Docker CLI là giao diện điều khiển; nơi thực thi container phải được kiểm tra riêng.
+**Common confusion:** being able to run `docker run alpine` in PowerShell on Windows **does not mean** the Linux container is sharing the Windows kernel. Docker CLI is the control interface; where containers execute must be checked separately.
 
-## 3. Windows container và hai chế độ isolation
+## 3. Windows Containers and Two Isolation Modes
 
-Windows container dành cho ứng dụng cần **Windows user space/API**, ví dụ ứng dụng phụ thuộc Windows PowerShell, Windows service/API hoặc một số workload .NET Framework. Không phải ứng dụng Windows nào cũng phù hợp để đóng container; các phần mềm yêu cầu giao diện desktop tương tác hay thành phần kernel/driver đặc biệt có thể không đáp ứng mô hình Windows container.
+Windows containers target apps needing **Windows user space/APIs**, such as apps depending on Windows PowerShell, Windows services/APIs, or certain .NET Framework workloads. Not every Windows app suits containerization; software requiring interactive desktop UI or specialized kernel/driver components may not fit the Windows container model.
 
-Microsoft cung cấp một số nhóm Windows base image với phạm vi API khác nhau:
+Microsoft provides several Windows base image families with differing API surface areas:
 
-| Base image | Đặc điểm thường gặp | Khi nào cân nhắc |
+| Base Image | Typical Characteristics | When to Consider |
 | --- | --- | --- |
-| **Nano Server** | Gọn, diện API Windows tối thiểu | Ứng dụng tương thích với Nano Server, dịch vụ .NET hiện đại có image hỗ trợ |
-| **Server Core** | Nhiều thành phần và Windows API hơn Nano Server | Ứng dụng Windows cần khả năng tương thích cao hơn; nhiều workload .NET Framework |
-| **Windows / Windows Server** | Phạm vi thành phần hệ điều hành rộng hơn nhưng image lớn hơn | Chỉ dùng khi ứng dụng thật sự cần các API hoặc thành phần có trong image này |
+| **Nano Server** | Compact, minimal Windows API surface | Apps compatible with Nano Server, modern .NET services with supported images |
+| **Server Core** | More components and Windows APIs than Nano Server | Windows apps needing broader compatibility; many .NET Framework workloads |
+| **Windows / Windows Server** | Broader OS component coverage but much larger image size | Use only when the app truly requires APIs or components present only in this image |
 
-Không chọn base image chỉ theo dung lượng: cần xác minh ứng dụng có sử dụng các API, thư viện và dịch vụ mà image cung cấp hay không. Tag như `ltsc2022` hoặc `ltsc2025` thể hiện dòng phiên bản Windows tương ứng, có ý nghĩa quan trọng đối với khả năng chạy trên host.
+Do not choose a base image by size alone: verify whether the app uses APIs, libraries, and services provided by that image. Tags like `ltsc2022` or `ltsc2025` denote the corresponding Windows release line, which matters greatly for compatibility on the host.
 
-### 3.1. Process isolation
+### 3.1. Process Isolation
 
-Ở chế độ **process isolation**, Windows container chia sẻ kernel Windows với host. Windows sử dụng các cơ chế cô lập tiến trình, hệ thống tệp, registry, network và tài nguyên. Mô hình này thường có chi phí chạy thấp hơn Hyper-V isolation, nhưng **mức độ tương thích phiên bản host/image chặt chẽ** vì kernel được chia sẻ.
+In **process isolation** mode, Windows containers share the Windows kernel with the host. Windows applies process, filesystem, registry, network, and resource isolation mechanisms. This model typically has lower runtime overhead than Hyper-V isolation, yet **host/image version compatibility is strict** because the kernel is shared.
 
-Chỉ chạy ví dụ sau trên Docker Engine đã cấu hình **Windows containers** và Windows host hỗ trợ image Windows Server 2022 ở chế độ process isolation:
+Run the following example only on a Docker Engine configured for **Windows containers** and a Windows host supporting Windows Server 2022 images in process isolation mode:
 
 ```powershell
 docker run --rm --isolation=process mcr.microsoft.com/windows/servercore:ltsc2022 cmd /c ver
 ```
 
-Nếu host Windows hoặc bản dựng không nằm trong tổ hợp được hỗ trợ, container có thể không khởi tạo được. Không nên thử khắc phục bằng cách thêm `--privileged` hay sửa Dockerfile tùy tiện; trước hết phải kiểm tra phiên bản host, base image và isolation mode.
+If the Windows host or build does not fall within a supported combination, the container may fail to initialize. Do not attempt to fix this by adding `--privileged` or tweaking the Dockerfile arbitrarily; first check host version, base image, and isolation mode.
 
-### 3.2. Hyper-V isolation
+### 3.2. Hyper-V Isolation
 
-Ở chế độ **Hyper-V isolation**, mỗi Windows container chạy bên trong một **utility VM được tối ưu hóa** với Windows kernel riêng. Cách này tạo ranh giới cô lập mạnh hơn so với process isolation và cho phép **nhiều tổ hợp phiên bản host/image** hơn.
+In **Hyper-V isolation** mode, each Windows container runs inside an **optimized utility VM** with its own Windows kernel. This builds a stronger isolation boundary than process isolation and permits **more host/image version combinations**.
 
 ```powershell
 docker run --rm --isolation=hyperv mcr.microsoft.com/windows/servercore:ltsc2022 cmd /c ver
 ```
 
-Lệnh yêu cầu Windows host phù hợp, chức năng Hyper-V/ảo hóa được bật và tổ hợp host/image nằm trong **ma trận được Microsoft hỗ trợ**. Hyper-V isolation không có nghĩa là bất kỳ image Windows đời nào cũng chạy được trên bất kỳ host Windows nào. Nó cũng **không biến image Linux thành Windows image**.
+This command requires a suitable Windows host, Hyper-V/virtualization features enabled, and a host/image pairing within **Microsoft's supported matrix**. Hyper-V isolation does not mean any Windows image of any generation runs on any Windows host. Nor does it **turn a Linux image into a Windows image**.
 
-| Tiêu chí | Windows process isolation | Windows Hyper-V isolation |
+| Criterion | Windows Process Isolation | Windows Hyper-V Isolation |
 | --- | --- | --- |
-| Kernel Windows | Chia sẻ kernel của host | Có kernel Windows riêng trong utility VM |
-| Mức độ cô lập | Cô lập ở mức tiến trình và tài nguyên | Thêm ranh giới máy ảo |
-| Tương thích phiên bản | Phụ thuộc chặt vào ma trận host/image | Thường linh hoạt hơn, vẫn có giới hạn hỗ trợ |
-| Chi phí khởi tạo/tài nguyên | Thường thấp hơn | Thường cao hơn do lớp VM |
-| Điều kiện vận hành | Windows container host và phiên bản tương thích | Ngoài điều kiện Windows container host còn cần khả năng Hyper-V/ảo hóa |
+| Windows kernel | Shares the host's kernel | Dedicated Windows kernel inside a utility VM |
+| Isolation level | Process and resource-level isolation | Adds a virtual machine boundary |
+| Version compatibility | Tightly bound to host/image matrix | Often more flexible, still subject to support bounds |
+| Startup/resource overhead | Typically lower | Typically higher due to VM layer |
+| Operational prerequisites | Windows container host and compatible OS version | Beyond Windows container host, requires Hyper-V/virtualization capability |
 
-**Không đánh đồng Hyper-V isolation với Docker Desktop chạy Linux containers trong WSL 2.** Cả hai đều liên quan đến môi trường ảo hóa, nhưng một bên cô lập **Windows container** bằng Windows kernel riêng, bên kia cung cấp **Linux kernel** để chạy Linux container.
+**Do not equate Hyper-V isolation with Docker Desktop running Linux containers in WSL 2.** Both involve virtualization, yet one isolates **Windows containers** with a dedicated Windows kernel while the other provides a **Linux kernel** to run Linux containers.
 
-## 4. Ma trận tương thích theo hệ điều hành host
+## 4. Compatibility Matrix by Host Operating System
 
-| Nơi Docker Engine thực thi container | Linux image | Windows image | Giải thích |
+| Where Docker Engine Executes Containers | Linux Image | Windows Image | Explanation |
 | --- | --- | --- | --- |
-| Linux host native | **Có**, nếu CPU/runtime tương thích | **Không** theo cách chạy container native thông thường | Linux kernel không cung cấp Windows kernel ABI |
-| Windows Docker Desktop, chế độ **Linux containers** | **Có**, trong backend Linux phù hợp | **Không** trên daemon Linux đang chọn | CLI chạy trên Windows nhưng daemon/container nằm ở Linux environment |
-| Windows host, chế độ **Windows containers** | **Không** trên daemon Windows đang chọn | **Có điều kiện**, theo edition, image version, CPU và isolation mode | Windows kernel/API và ma trận tương thích quyết định khả năng chạy |
-| macOS với Docker Desktop | **Có**, trong Linux VM/backend được hỗ trợ | **Không** theo cơ chế native của Docker Desktop | macOS không cung cấp Windows kernel |
-| Kubernetes cluster có Linux node và Windows node | Linux image trên Linux node | Windows image trên Windows node tương thích | Bộ lập lịch phải đặt workload lên đúng loại node và đáp ứng các ràng buộc build/arch |
+| Native Linux host | **Yes**, if CPU/runtime match | **No** via ordinary native container execution | Linux kernel does not provide the Windows kernel ABI |
+| Windows Docker Desktop, **Linux containers** mode | **Yes**, in suitable Linux backend | **No** on the selected Linux daemon | CLI runs on Windows while daemon/containers live in the Linux environment |
+| Windows host, **Windows containers** mode | **No** on the selected Windows daemon | **Conditionally yes**, per edition, image version, CPU, and isolation mode | Windows kernel/API and compatibility matrix govern execution |
+| macOS with Docker Desktop | **Yes**, in supported Linux VM/backend | **No** via Docker Desktop's native mechanism | macOS does not provide a Windows kernel |
+| Kubernetes cluster with Linux and Windows nodes | Linux images on Linux nodes | Windows images on compatible Windows nodes | Scheduler must place workloads on matching node types and satisfy build/arch constraints |
 
-Từ “có” trong bảng nghĩa là **có thể chạy khi cấu hình và phần cứng đáp ứng yêu cầu**, không bảo đảm mọi image hoặc mọi tính năng ứng dụng đều tương thích. Ví dụ, một image Linux cần CPU `amd64` không mặc nhiên chạy native trên node `arm64`.
+"Yes" in the table means **can run when configuration and hardware satisfy requirements**, not a guarantee every image or app feature works. For example, a Linux image requiring an `amd64` CPU does not run natively on an `arm64` node.
 
-### Windows Desktop: chuyển chế độ không chuyển đổi image
+### Windows Desktop: Switching Modes Does Not Convert Images
 
-Trong Docker Desktop trên Windows, người dùng có thể chọn **Switch to Linux containers** hoặc **Switch to Windows containers** nếu phiên bản Windows, cách cài đặt và môi trường đáp ứng điều kiện. Docker Desktop hiện hỗ trợ Windows containers ở **all-users installation**; cài đặt per-user không cung cấp chức năng đó. Các tùy chọn trong giao diện có thể khác nhau theo phiên bản.
+In Docker Desktop on Windows, users can pick **Switch to Linux containers** or **Switch to Windows containers** if the Windows edition, installation method, and environment meet requirements. Docker Desktop currently supports Windows containers in an **all-users installation**; per-user installations do not provide that capability. Exact UI menu options may vary by version.
 
-Chuyển chế độ nghĩa là đổi **Docker daemon/backend mà CLI đang kết nối đến**. Nó không làm cho một Linux image trở thành Windows image, cũng không sửa mã nguồn hoặc dependency của ứng dụng.
+Switching modes means changing **which Docker daemon/backend the CLI connects to**. It does not convert a Linux image into a Windows image, nor fix application source code or dependencies.
 
-Trước khi chạy ví dụ, dùng:
+Before running examples, check:
 
 ```bash
 docker context show
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ```
 
-Kết quả `linux/amd64` có nghĩa là **Docker Engine đang chọn** báo OS type Linux và CPU architecture `amd64`; không đủ để kết luận hệ điều hành của laptop là Linux. Một máy Windows có backend Linux cũng trả về OS type `linux`.
+Output `linux/amd64` means the **currently selected Docker Engine** reports OS type Linux and CPU architecture `amd64`; this is not enough to conclude the laptop itself runs Linux. A Windows machine using a Linux backend also reports OS type `linux`.
 
-## 5. Vì sao phiên bản Windows host và image lại quan trọng?
+## 5. Why Do Windows Host and Image Versions Matter?
 
-Linux kernel thường có chính sách tương thích user-space ở mức nhất định, nhờ đó các image từ nhiều bản phân phối có thể dùng chung Linux host. Windows có ràng buộc khác: **Windows user mode và kernel mode liên kết chặt hơn**, nên base image Windows và host phải tuân thủ quy tắc tương thích cụ thể.
+The Linux kernel maintains relatively broad user-space compatibility policies, enabling images from diverse distros to share a Linux host. Windows carries a different constraint: **Windows user mode and kernel mode are more tightly coupled**, so Windows base images and hosts must follow specific compatibility rules.
 
-Ví dụ Windows version `10.0.20348.2402` có thể được tách thành `major.minor.build.revision`:
+For example, Windows version `10.0.20348.2402` breaks down as `major.minor.build.revision`:
 
-- `10.0` là major/minor.
-- `20348` là build, gắn với dòng Windows Server 2022.
-- `2402` là revision, phản ánh một mức cập nhật.
+- `10.0` is major/minor.
+- `20348` is the build, tied to the Windows Server 2022 line.
+- `2402` is the revision, reflecting an update level.
 
-Với **Windows process isolation**, quy tắc cơ bản là phiên bản Windows container image phải phù hợp với phiên bản Windows host. Microsoft có **ngoại lệ được hỗ trợ** và những quy tắc riêng về build/revision, vì vậy không dùng một câu “phải giống toàn bộ số phiên bản” cho mọi trường hợp.
+With **Windows process isolation**, the baseline rule is that the Windows container image version must match the Windows host version. Microsoft maintains **supported exceptions** and specific build/revision rules, so do not apply a blanket "every version digit must match" rule across every case.
 
-| Tình huống minh họa | Process isolation | Hyper-V isolation | Lý do |
+| Illustrative Scenario | Process Isolation | Hyper-V Isolation | Reason |
 | --- | --- | --- | --- |
-| Windows Server 2022 host + image `ltsc2022` | Được hỗ trợ | Được hỗ trợ | Cùng dòng Windows Server 2022 |
-| Windows Server 2022 host + image `ltsc2019` | Không được hỗ trợ | Được hỗ trợ | Khác build; Hyper-V cung cấp kernel phù hợp cho image |
-| Windows Server 2025 host + image `ltsc2022` | Được hỗ trợ theo ma trận hiện hành | Được hỗ trợ | Trường hợp được Microsoft liệt kê cho Windows Server 2025 |
-| Windows Server 2019 host + image `ltsc2022` | Không được hỗ trợ | Không được hỗ trợ | Host cũ hơn không đáp ứng tổ hợp này |
+| Windows Server 2022 host + `ltsc2022` image | Supported | Supported | Same Windows Server 2022 release line |
+| Windows Server 2022 host + `ltsc2019` image | Not supported | Supported | Build mismatch; Hyper-V supplies a matching kernel for the image |
+| Windows Server 2025 host + `ltsc2022` image | Supported per current matrix | Supported | Case explicitly listed by Microsoft for Windows Server 2025 |
+| Windows Server 2019 host + `ltsc2022` image | Not supported | Not supported | Older host cannot satisfy this combination |
 
-Đối với **Windows Server 2016**, khác *revision* giữa host và image có thể làm container không khởi động được. Từ Windows Server 2019 (dòng 1809) trở đi, cùng build nhưng khác revision **không nhất thiết cần trùng tuyệt đối**. Riêng Windows client như Windows 11 có các ngoại lệ/điều kiện khác; đừng tự suy rộng quy tắc Windows Server cho Windows 10/11.
+On **Windows Server 2016**, a *revision* mismatch between host and image can prevent containers from starting. From Windows Server 2019 (1809) onward, matching build with differing revision **does not necessarily require an exact revision match**. Windows client editions like Windows 11 have separate exceptions and conditions; do not generalize Windows Server rules blindly to Windows 10/11.
 
-> **Nguồn quyết định khi triển khai thật:** kiểm tra bảng [Windows container version compatibility](https://learn.microsoft.com/en-us/virtualization/windowscontainers/deploy-containers/version-compatibility) của Microsoft theo **phiên bản host cụ thể** và **isolation mode**. Bảng có thể được cập nhật theo vòng đời hỗ trợ Windows.
+> **Authoritative source for real deployments:** check Microsoft's [Windows container version compatibility](https://learn.microsoft.com/en-us/virtualization/windowscontainers/deploy-containers/version-compatibility) table for your **exact host version** and **isolation mode**. The table can change over Windows support lifecycles.
 
-### Lấy version thực tế thay vì đoán từ tên tag
+### Inspect Actual Versions Rather Than Guessing from Tags
 
-Trên Windows host, dùng PowerShell để lấy phiên bản OS:
+On a Windows host, use PowerShell to read the OS version:
 
 ```powershell
 [System.Environment]::OSVersion.Version
 Get-ComputerInfo | Select-Object WindowsProductName, OsVersion, OsBuildNumber
 ```
 
-Sau khi đã pull image, kiểm tra metadata (lệnh chạy trên shell có Docker CLI):
+After pulling the image, inspect metadata (run in a shell with Docker CLI):
 
 ```bash
 docker image inspect --format '{{.Os}}/{{.Architecture}} OSVersion={{.OsVersion}}' mcr.microsoft.com/windows/servercore:ltsc2022
 ```
 
-Trường `OsVersion` đặc biệt hữu ích với image Windows. Nếu chưa pull được vì engine đang ở Linux mode, có thể kiểm tra thông tin từ registry hoặc đổi sang Windows container backend hợp lệ rồi thực hiện. Tag `ltsc2022` là dấu hiệu về dòng OS, nhưng khi xử lý lỗi tương thích nên kiểm tra **metadata cụ thể của image** và ma trận hỗ trợ thay vì chỉ nhìn tên image.
+The `OsVersion` field is especially useful for Windows images. If you cannot pull yet because the engine is in Linux mode, inspect registry metadata or switch to a valid Windows container backend first. Tags like `ltsc2022` hint at the OS line, but when troubleshooting compatibility always inspect **specific image metadata** and the support matrix rather than relying solely on tag names.
 
-## 6. Tương thích nền tảng còn bao gồm kiến trúc CPU và thư viện
+## 6. Platform Compatibility Also Includes CPU Architecture and Libraries
 
-Một nền tảng image thường được mô tả bởi dạng:
+An image platform is typically expressed in the form:
 
 ```text
 <os>/<architecture>[/<variant>]
@@ -200,18 +200,18 @@ linux/arm/v7
 windows/amd64
 ```
 
-| Yếu tố | Ví dụ | Hậu quả khi không tương thích |
+| Factor | Example | Consequence of Mismatch |
 | --- | --- | --- |
-| **OS/kernel ABI** | `linux` so với `windows` | Tiến trình không dùng được API/system call của kernel đích |
-| **CPU architecture** | `amd64` so với `arm64` | Binary không được CPU thực thi native; có thể gặp `exec format error` |
-| **CPU feature/variant** | ARM variant, tập lệnh AVX trên x86 | Binary đòi hỏi tập lệnh mà CPU không có sẽ lỗi khi chạy |
-| **User-space ABI** | `glibc` so với `musl` trong các Linux image | Binary liên kết động có thể thiếu loader/thư viện, dù đều là Linux |
-| **Windows build/API** | `ltsc2019`, `ltsc2022`, `ltsc2025` | Process isolation có thể bị chặn vì host/image Windows không hỗ trợ nhau |
-| **Runtime và quyền hệ thống** | Linux capabilities, Windows API, user/ACL | Ứng dụng có thể chạy nhưng thiếu quyền hoặc chức năng cần thiết |
+| **OS/kernel ABI** | `linux` vs. `windows` | Processes cannot use target kernel APIs/system calls |
+| **CPU architecture** | `amd64` vs. `arm64` | Binary cannot execute natively on the CPU; may trigger `exec format error` |
+| **CPU feature/variant** | ARM variant, AVX instructions on x86 | Binaries requiring missing CPU instructions crash at runtime |
+| **User-space ABI** | `glibc` vs. `musl` across Linux images | Dynamically linked binaries may lack loader/libraries despite both being Linux |
+| **Windows build/API** | `ltsc2019`, `ltsc2022`, `ltsc2025` | Process isolation may be blocked because host/image Windows builds do not support each other |
+| **Runtime and system permissions** | Linux capabilities, Windows APIs, user/ACLs | App may launch yet lack required permissions or features |
 
-### 6.1. Multi-platform image hoạt động như thế nào?
+### 6.1. How Do Multi-Platform Images Work?
 
-Registry có thể lưu một **image index/manifest list** trỏ tới các image riêng cho từng nền tảng. Cùng một tên image như `example.com/team/api:1.0` có thể bao gồm cả `linux/amd64` và `linux/arm64`. Khi pull, Docker chọn biến thể phù hợp với nền tảng mà **daemon** đang dùng nếu registry cung cấp biến thể tương ứng.
+A registry can store an **image index/manifest list** pointing to separate images for each platform. One image name such as `example.com/team/api:1.0` can encompass both `linux/amd64` and `linux/arm64`. When pulling, Docker picks the variant matching the **daemon's** platform if the registry offers one.
 
 ```mermaid
 flowchart TD
@@ -224,52 +224,52 @@ flowchart TD
     C --> F["Compatible Windows environment"]
 ```
 
-**Một tag chung không có nghĩa là một binary dùng được ở mọi nơi**: mỗi manifest trỏ đến artifact được build cho môi trường của nó. Image index chỉ hỗ trợ **lựa chọn biến thể**; nó không tự biến một image Linux thành Windows image.
+**A shared tag does not mean a single binary runs everywhere**: each manifest points to artifacts built for its target environment. An image index only enables **variant selection**; it does not turn a Linux image into a Windows image.
 
-Xem nền tảng của image trên registry khi hỗ trợ manifest index:
+Inspect platforms of an image on a registry when manifest index inspection is supported:
 
 ```bash
 docker buildx imagetools inspect alpine:latest
 ```
 
-Xem nền tảng của image đã có trong local image store:
+Inspect the platform of an image already in the local image store:
 
 ```bash
 docker image inspect --format '{{.Os}}/{{.Architecture}}' alpine:latest
 ```
 
-**Chú ý:** `docker image inspect` thông thường mô tả một image cụ thể đang có ở local; `docker buildx imagetools inspect` hữu ích để thấy nhiều biến thể được registry công bố. Các tag `latest` trong ví dụ chỉ tiện thử nghiệm, không thích hợp để bảo đảm tính lặp lại của bản phát hành.
+**Note:** standard `docker image inspect` describes a single concrete image present locally; `docker buildx imagetools inspect` is useful for seeing all variants published in a registry. `latest` tags in examples are convenient for testing only and unsuitable for guaranteeing reproducible releases.
 
-### 6.2. Cờ `--platform` làm được gì?
+### 6.2. What Does the `--platform` Flag Do?
 
 ```bash
-# Chọn đúng biến thể Linux amd64 nếu image có hỗ trợ:
+# Select the Linux amd64 variant explicitly if the image supports it:
 docker run --rm --platform linux/amd64 alpine:latest uname -m
 ```
 
-`--platform` yêu cầu nền tảng của image/container. Nó **không cài hệ điều hành khác**. Nếu máy sử dụng `arm64`, việc chạy binary `amd64` chỉ thành công khi môi trường có cơ chế giả lập phù hợp, chẳng hạn QEMU cho Linux; nếu không có, có thể gặp lỗi kiến trúc. Giả lập cũng có chi phí hiệu năng và không tương đương chạy native.
+`--platform` requests the platform of the image/container. It **does not install another operating system**. On an `arm64` machine, running an `amd64` binary succeeds only if the environment provides an emulation mechanism such as QEMU for Linux; without it, architecture errors occur. Emulation also adds performance overhead and is not equivalent to native execution.
 
-Đặc biệt, `--platform windows/amd64` trên daemon Linux **không tự khởi tạo Windows kernel**. Tương tự, một manifest `linux/amd64` không thể chạy như Windows process container trên daemon Windows.
+In particular, `--platform windows/amd64` on a Linux daemon **will not create a Windows kernel**. Likewise, a `linux/amd64` manifest cannot run as a Windows process container on a Windows daemon.
 
-### 6.3. BuildKit/Buildx tạo image đa kiến trúc
+### 6.3. Building Multi-Architecture Images with BuildKit/Buildx
 
-Khi ứng dụng và Dockerfile hỗ trợ cả hai kiến trúc, có thể dùng Buildx:
+When the application and Dockerfile support both architectures, you can use Buildx:
 
 ```bash
-# Thay registry.example.com/team/api:1.0 bằng image có quyền push thực tế.
+# Replace registry.example.com/team/api:1.0 with an image you have permission to push.
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   -t registry.example.com/team/api:1.0 \
   --push .
 ```
 
-Lệnh này yêu cầu builder có năng lực build các nền tảng được chỉ định, image store/registry thích hợp và quyền push. Build có thể dùng builder native, cross-compilation hoặc giả lập tùy cấu hình. Chỉ khai báo hai platform **không bảo đảm code, dependency nhị phân và các bước `RUN` tương thích cả hai kiến trúc**.
+This command requires a builder capable of building the requested platforms, an appropriate image store/registry, and push permissions. Builds can use native builders, cross-compilation, or emulation depending on configuration. Simply listing two platforms **does not guarantee code, binary dependencies, and `RUN` steps are compatible across both architectures**.
 
-Việc build cùng lúc image **Linux và Windows** phức tạp hơn build nhiều kiến trúc Linux: cần môi trường build thích hợp cho từng OS, Dockerfile/base image tương thích và cấu hình builder hỗ trợ. Không nên mặc định một Linux builder có thể tạo/chạy image Windows chỉ bằng cờ `--platform`.
+Building **Linux and Windows** images together is more complex than multi-arch Linux builds: it requires suitable build environments for each OS, compatible Dockerfiles/base images, and supporting builder configurations. Do not assume a Linux builder can create or run Windows images merely via `--platform`.
 
-## 7. Dockerfile cho Linux và Windows không dùng chung tùy ý
+## 7. Linux and Windows Dockerfiles Are Not Arbitrarily Interchangeable
 
-### 7.1. Ví dụ Dockerfile Linux
+### 7.1. Linux Dockerfile Example
 
 ```dockerfile
 FROM python:3.13-slim
@@ -281,9 +281,9 @@ EXPOSE 8080
 CMD ["python", "app.py"]
 ```
 
-Image có **Linux user space**; ứng dụng cần tương thích với Python/runtime và các thư viện trong image. File này không tạo ra image Windows dù được build bằng Docker CLI trên một laptop Windows dùng Linux backend.
+The image has a **Linux user space**; the application must match the Python/runtime and libraries in the image. This file does not produce a Windows image even if built using the Docker CLI on a Windows laptop running a Linux backend.
 
-### 7.2. Ví dụ Dockerfile Windows
+### 7.2. Windows Dockerfile Example
 
 ```dockerfile
 # escape=`
@@ -294,25 +294,25 @@ COPY start.cmd C:\app\start.cmd
 CMD ["cmd.exe", "/S", "/C", "C:\\app\\start.cmd"]
 ```
 
-Ví dụ yêu cầu một file `start.cmd` hợp lệ ở thư mục build và một môi trường build Windows container tương thích. Dòng `FROM` xác định **Windows base image**; không thể chạy image này trên Docker Engine Linux. Khi đóng gói ứng dụng thực, cần xác định rõ Windows base image có cung cấp đúng API/framework ứng dụng yêu cầu hay không.
+This example requires a valid `start.cmd` in the build context and a compatible Windows container build environment. The `FROM` line chooses a **Windows base image**; this image cannot run on Linux Docker Engine. When packaging real applications, confirm the Windows base image provides the exact APIs/frameworks the app needs.
 
-Một số điểm cần kiểm tra khi chuyển Dockerfile giữa hai môi trường:
+Items to verify when porting Dockerfiles between the two environments:
 
-| Khía cạnh | Linux container | Windows container |
+| Aspect | Linux Container | Windows Container |
 | --- | --- | --- |
-| Đường dẫn | `/app/config.json` | `C:\app\config.json` hoặc đường dẫn theo cú pháp Windows |
-| Shell mặc định phổ biến | `/bin/sh -c` | `cmd /S /C` với Dockerfile Windows khi không cấu hình lại |
-| File thực thi | ELF Linux, script có shebang phù hợp | PE Windows, `.exe`, `.cmd` hoặc PowerShell khi image cung cấp |
-| User/permission | UID/GID, mode bit, Linux capabilities | Windows user, ACL, registry và các quyền theo môi trường Windows |
-| Base image | `alpine`, `debian`, `ubuntu`, runtime Linux | `nanoserver`, `servercore`, runtime Windows phù hợp |
+| Paths | `/app/config.json` | `C:\app\config.json` or Windows-syntax paths |
+| Common default shell | `/bin/sh -c` | `cmd /S /C` for Windows Dockerfiles unless reconfigured |
+| Executables | Linux ELF, scripts with proper shebang | Windows PE, `.exe`, `.cmd`, or PowerShell when provided by image |
+| Users/permissions | UID/GID, mode bits, Linux capabilities | Windows users, ACLs, registry, and Windows-model permissions |
+| Base images | `alpine`, `debian`, `ubuntu`, Linux runtimes | `nanoserver`, `servercore`, appropriate Windows runtimes |
 
-**Cần chú ý cú pháp:** đường dẫn Windows có dấu `\`, và các lệnh trong Dockerfile phụ thuộc shell đang dùng. Trong ví dụ, chỉ thị `escape` ở đầu Dockerfile chọn dấu backtick làm ký tự escape của parser để giữ nguyên dấu gạch chéo ngược trong đường dẫn Windows; chuỗi JSON ở `CMD` vẫn phải escape dấu `\` theo cú pháp JSON. Cấu hình `COPY`, `RUN` và `CMD` cần được kiểm tra trên nền tảng thực, không chỉ qua bước phân tích cú pháp.
+**Pay attention to syntax:** Windows paths contain `\`, and Dockerfile commands depend on the active shell. In the example, the `escape` parser directive at the top selects backtick as the escape character to preserve backslashes in Windows paths; JSON strings in `CMD` must still escape `\` per JSON syntax. `COPY`, `RUN`, and `CMD` settings should be tested on the real target platform, not just syntax-checked.
 
-## 8. Docker Compose và Kubernetes phải triển khai đúng loại node
+## 8. Docker Compose and Kubernetes Must Deploy to the Right Node Type
 
-### 8.1. Compose không tự cung cấp kernel khác
+### 8.1. Compose Does Not Supply a Different Kernel
 
-Compose có thể chỉ định platform:
+Compose can specify a platform:
 
 ```yaml
 services:
@@ -321,11 +321,11 @@ services:
     platform: linux/amd64
 ```
 
-Trường `platform` giúp chọn biến thể image và yêu cầu nền tảng tương ứng. Nếu Docker Engine đang dùng Windows container backend, cấu hình trên **không biến backend thành Linux**. Nếu đang chạy Linux ARM64, `linux/amd64` có thể cần cơ chế giả lập và cần cân nhắc hiệu năng. Với production, ưu tiên build image native cho nền tảng host khi khả thi.
+The `platform` field selects the image variant and requests the matching platform. If Docker Engine is using a Windows container backend, this setting **does not turn the backend into Linux**. If running Linux ARM64, `linux/amd64` may require emulation with performance trade-offs. For production, prefer building native images for host platforms where feasible.
 
-### 8.2. Kubernetes mixed-OS cluster
+### 8.2. Kubernetes Mixed-OS Clusters
 
-Kubernetes có thể có node Linux và Windows, nhưng **mỗi Pod phải được chạy trên node hỗ trợ loại container của nó**. Khi lập lịch, cần xét cả OS, CPU architecture và các yêu cầu dành riêng cho Windows version. Ví dụ một Pod Linux:
+Kubernetes can include both Linux and Windows nodes, yet **each Pod must be scheduled onto a node supporting its container type**. Scheduling must account for OS, CPU architecture, and Windows-version-specific constraints. Example Linux Pod:
 
 ```yaml
 apiVersion: v1
@@ -341,7 +341,7 @@ spec:
       image: nginx:stable
 ```
 
-Ví dụ Pod Windows, chỉ dùng khi cluster có Windows node và image/OS version phù hợp:
+Example Windows Pod, used only when the cluster has compatible Windows nodes and matching image/OS versions:
 
 ```yaml
 apiVersion: v1
@@ -360,19 +360,19 @@ spec:
       command: ["cmd.exe", "/S", "/C", "ping -t 127.0.0.1"]
 ```
 
-Hai manifest chỉ minh họa việc **chọn node theo OS**. Manifest Windows còn phải ràng buộc đúng Windows build (ví dụ qua node label mà cluster hỗ trợ) và các thuộc tính workload theo tài liệu Kubernetes/Windows node; nhãn `kubernetes.io/os: windows` **một mình chưa bảo đảm** image Windows chạy được trên node có build bất kỳ. Chế độ triển khai do cloud cung cấp cũng có thể chỉ hỗ trợ một số OS/architecture nhất định.
+Both manifests merely illustrate **selecting nodes by OS**. Windows manifests must also constrain the exact Windows build (e.g., via cluster-supported node labels) and workload attributes per Kubernetes/Windows node docs; `kubernetes.io/os: windows` **alone does not guarantee** a Windows image runs on an arbitrary Windows node build. Cloud-managed deployment modes may also support only certain OS/architecture combinations.
 
-## 9. Chẩn đoán lỗi không tương thích theo quy trình
+## 9. Step-by-Step Troubleshooting for Incompatibility Errors
 
-Khi container không pull được, không khởi động hoặc chạy rồi thoát, đừng mặc định lỗi thuộc mã ứng dụng. Hãy xác minh các tầng từ ngoài vào trong:
+When a container fails to pull, start, or exits immediately, do not assume the bug is in application code. Verify layers from the outside in:
 
-1. **Daemon đang chạy ở OS mode nào?** Kiểm tra `docker context show` và `docker info --format '{{.OSType}}/{{.Architecture}}'`.
-2. **Image có biến thể nào?** Kiểm tra image index từ registry bằng `docker buildx imagetools inspect IMAGE`, hoặc inspect image đã pull.
-3. **OS và CPU architecture có khớp không?** Phân biệt lỗi `linux`/`windows` với lỗi `amd64`/`arm64`.
-4. **Nếu là Windows image, base image và host version có tương thích không?** Tra bảng Microsoft theo process/Hyper-V isolation. Kiểm tra cả yêu cầu Hyper-V nếu định dùng mode này.
-5. **Nếu container khởi động được, user space và ứng dụng có phù hợp không?** Kiểm tra runtime, thư viện động, quyền, path, entrypoint, network và volume.
+1. **Which OS mode is the daemon running?** Check `docker context show` and `docker info --format '{{.OSType}}/{{.Architecture}}'`.
+2. **Which variants does the image have?** Check the registry image index with `docker buildx imagetools inspect IMAGE`, or inspect a pulled image.
+3. **Do OS and CPU architecture match?** Distinguish `linux`/`windows` mismatches from `amd64`/`arm64` mismatches.
+4. **If it is a Windows image, are the base image and host version compatible?** Check Microsoft's table for process/Hyper-V isolation. Also verify Hyper-V requirements if using that mode.
+5. **If the container starts, are user space and the app compatible?** Check runtime, dynamic libraries, permissions, paths, entrypoint, networking, and volumes.
 
-Các lệnh gợi ý:
+Suggested commands:
 
 ```bash
 docker context show
@@ -384,80 +384,80 @@ docker logs CONTAINER
 docker inspect CONTAINER
 ```
 
-`IMAGE` và `CONTAINER` là tên/ID cần thay; một số lệnh chỉ chạy được khi image hoặc container đã tồn tại. Nếu lỗi xảy ra **trước khi container được tạo**, `docker logs` không thể giúp: cần đọc thông báo lỗi từ `docker pull`, `docker run` hoặc hệ thống điều phối.
+`IMAGE` and `CONTAINER` are placeholders for real names/IDs; some commands work only after the image or container exists. If failure happens **before container creation**, `docker logs` cannot help: inspect error messages from `docker pull`, `docker run`, or the orchestrator.
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Remediation |
 | --- | --- | --- |
-| `no matching manifest for ...` | Tag không có biến thể OS/arch được yêu cầu | Kiểm tra manifest list; chọn image đúng platform hoặc build thêm biến thể |
-| `image operating system windows cannot be used on this platform` hoặc lỗi OS tương tự | Đang dùng Linux daemon cho Windows image, hay ngược lại | Xác định Docker context/backend; dùng đúng Windows hoặc Linux environment |
-| `exec format error` | Binary/entrypoint khác CPU architecture, script thiếu shebang hoặc format không phù hợp | Inspect platform; xem file thực thi và shebang; build/pull đúng architecture |
-| Windows container báo host và image OS không tương thích | Sai Windows build hoặc tổ hợp isolation mode không hỗ trợ | So sánh OS version, Windows base image; tra ma trận; cân nhắc Hyper-V khi được hỗ trợ |
-| Windows container khởi động nhưng chương trình báo thiếu DLL/API | Base image quá gọn hoặc app cần thành phần Windows khác | Xác minh dependency; chọn Server Core/image tương thích và build lại |
-| Linux app chạy trên Debian image nhưng lỗi trên Alpine | Binary phụ thuộc `glibc`, loader hoặc thư viện không có trong Alpine/musl | Dùng base image phù hợp hoặc build binary tương thích môi trường đích |
-| Chạy được trên laptop nhưng fail trên ARM server | Registry chỉ có `linux/amd64`, hoặc binary phụ thuộc instruction set khác | Phát hành `linux/arm64`; kiểm tra bằng image index và chạy thử native |
-| Container chạy nhưng mount/config lỗi | Path separator, filesystem semantics, permissions, line endings khác OS | Kiểm tra bind mount, encoding, ACL, đường dẫn, CRLF/LF và quyền user |
+| `no matching manifest for ...` | Tag lacks a variant for the requested OS/arch | Check manifest list; choose a matching platform image or build the missing variant |
+| `image operating system windows cannot be used on this platform` or similar OS error | Using a Linux daemon for a Windows image, or vice versa | Identify Docker context/backend; switch to the right Windows or Linux environment |
+| `exec format error` | Binary/entrypoint differs in CPU architecture, script lacks shebang, or invalid binary format | Inspect platform; inspect executable and shebang; build/pull matching architecture |
+| Windows container reports incompatible host and image OS | Mismatched Windows build or unsupported isolation mode combination | Compare OS version and Windows base image; check matrix; consider Hyper-V where supported |
+| Windows container starts yet program reports missing DLL/API | Base image too minimal or app needs extra Windows components | Verify dependencies; pick Server Core/compatible image and rebuild |
+| Linux app runs on Debian image yet fails on Alpine | Binary depends on `glibc`, loader, or libraries missing in Alpine/musl | Use a suitable base image or build a binary compatible with target environment |
+| Works on laptop yet fails on ARM server | Registry only contains `linux/amd64`, or binary requires other instruction sets | Publish `linux/arm64`; verify via image index and test natively |
+| Container runs yet mounts/configs fail | Path separators, filesystem semantics, permissions, line endings differ across OSes | Check bind mounts, encoding, ACLs, paths, CRLF/LF, and user permissions |
 
-### Phân tích tình huống 1: Windows laptop pull image Linux
+### Scenario Analysis 1: Windows Laptop Pulls a Linux Image
 
-Một lập trình viên mở PowerShell và chạy `docker run nginx`. Lệnh thành công dù Windows không có Linux kernel native. Đường đi thực tế: **PowerShell → Docker CLI → Docker Desktop Linux backend → Linux kernel → Linux container**. Nếu chuyển sang Windows container backend và thử lại cùng Linux image, việc chạy sẽ thất bại vì backend được chọn không hỗ trợ image Linux đó.
+A developer opens PowerShell and runs `docker run nginx`. It succeeds even though Windows has no native Linux kernel. Actual path: **PowerShell → Docker CLI → Docker Desktop Linux backend → Linux kernel → Linux container**. Switching to the Windows container backend and retrying the same Linux image will fail because the selected backend does not support Linux images.
 
-### Phân tích tình huống 2: Windows Server 2022 chạy image `ltsc2019`
+### Scenario Analysis 2: Windows Server 2022 Running an `ltsc2019` Image
 
-Ứng dụng Windows build trên Server Core `ltsc2019`, được đưa sang host Windows Server 2022. Ở **process isolation**, đây là tổ hợp không được hỗ trợ; thử `--isolation=hyperv` có thể là hướng hợp lệ nếu host đáp ứng yêu cầu. Giải pháp bền vững khác là nâng base image, rebuild và kiểm thử ứng dụng với `ltsc2022`; không đổi tag một cách hình thức.
+A Windows app built on Server Core `ltsc2019` is deployed to a Windows Server 2022 host. Under **process isolation**, this combination is unsupported; trying `--isolation=hyperv` can be a valid path if the host meets requirements. Another sustainable solution is upgrading the base image, rebuilding, and testing the app on `ltsc2022`; do not merely re-tag cosmetically.
 
-### Phân tích tình huống 3: CI x86-64, production ARM64
+### Scenario Analysis 3: x86-64 CI, ARM64 Production
 
-CI build image `linux/amd64` và push một tag duy nhất. Node production `linux/arm64` pull image sẽ không có biến thể phù hợp, hoặc dùng giả lập nếu môi trường hỗ trợ. Cần thiết kế pipeline BuildKit/Buildx tạo `linux/amd64` và `linux/arm64`, kiểm thử mỗi biến thể, rồi xuất image index tới registry. Việc chạy ổn định trên ARM64 cần kiểm tra cả dependency và hiệu năng thực tế.
+CI builds a `linux/amd64` image and pushes a single tag. A `linux/arm64` production node pulling that image either finds no matching variant or falls back to emulation if supported. Build a BuildKit/Buildx pipeline producing both `linux/amd64` and `linux/arm64`, test each variant, and push an image index to the registry. Stable ARM64 execution still requires verifying dependencies and real-world performance.
 
-## 10. Những khác biệt cần tính trong thiết kế bảo mật và vận hành
+## 10. Differences to Account for in Security and Operations Design
 
-Ranh giới hệ điều hành ảnh hưởng trực tiếp tới bảo mật, tài nguyên và quy trình phát hành:
+OS boundaries directly affect security, resources, and release pipelines:
 
-- **Cập nhật kernel:** Linux container thừa hưởng kernel của Linux host/backend; cập nhật các gói trong image không thay cho vá kernel host. Windows process container cũng phụ thuộc Windows host kernel; khi dùng Hyper-V isolation, cần quản lý cả image và thành phần host theo chính sách cập nhật tương ứng.
-- **Quyền tối thiểu:** Linux ưu tiên tránh chạy root, giới hạn capabilities, seccomp/LSM phù hợp. Windows sử dụng tài khoản/quyền và ACL theo mô hình Windows; không bê nguyên lệnh `chmod`, `setcap` hoặc UID/GID sang Windows Dockerfile.
-- **Mount và volume:** khác nhau về cú pháp path, phân quyền, case sensitivity và metadata filesystem. Khi chuyển môi trường cần kiểm thử bind mount, file share và dữ liệu bền vững.
-- **Resource limits:** cả Linux và Windows containers hỗ trợ một số giới hạn tài nguyên nhưng cách thực thi và tính năng cụ thể tùy OS/backend/isolation mode. Tham số tương đương về tên chưa chắc có cùng hành vi.
-- **Supply chain:** base image Linux và Windows có chu kỳ cập nhật, CVE, kích thước và nguồn phát hành khác nhau. Cần quét đúng biến thể image, ghim digest phù hợp, quản lý tag và kiểm tra khả năng khôi phục/rollback theo OS.
-- **CI/CD:** builder và runner phải hỗ trợ target OS/arch; pipeline test trên Linux không xác nhận ứng dụng Windows container hoạt động. Image multi-arch nên được kiểm thử trên host native đại diện cho sản xuất.
+- **Kernel patching:** Linux containers inherit the Linux host/backend kernel; updating packages inside an image does not replace patching the host kernel. Windows process containers also depend on the Windows host kernel; with Hyper-V isolation, both images and host components must be managed under corresponding patch policies.
+- **Least privilege:** Linux favors avoiding root, limiting capabilities, and appropriate seccomp/LSM profiles. Windows uses Windows accounts, privileges, and ACLs; do not blindly port `chmod`, `setcap`, or UID/GID instructions into a Windows Dockerfile.
+- **Mounts and volumes:** differ in path syntax, permissions, case sensitivity, and filesystem metadata. When changing environments, test bind mounts, file shares, and persistent storage.
+- **Resource limits:** both Linux and Windows containers support resource limits, yet enforcement details and specific features vary by OS/backend/isolation mode. Similarly named flags may not behave identically.
+- **Supply chain:** Linux and Windows base images have distinct update cadences, CVEs, sizes, and publishers. Scan the exact platform variant, pin digests appropriately, manage tags, and validate rollback per OS.
+- **CI/CD:** builders and runners must support the target OS/arch; a Linux test pipeline does not validate a Windows container app. Multi-arch images should be tested on native hosts representative of production.
 
-## 11. Chọn Linux hay Windows container?
+## 11. Choosing Linux or Windows Containers
 
-| Nhu cầu | Gợi ý lựa chọn | Vì sao |
+| Need | Suggested Choice | Why |
 | --- | --- | --- |
-| API mới viết bằng Go, Java, Node.js, Python hoặc .NET hiện đại và tương thích Linux | **Linux container** | Hệ sinh thái base image đa dạng, triển khai thuận tiện trên phần lớn hạ tầng Linux |
-| Ứng dụng phụ thuộc Windows API hoặc .NET Framework chỉ được hỗ trợ trên Windows | **Windows container** sau khi kiểm chứng dependency | Cần Windows user space và kernel tương thích |
-| Máy Windows dùng để phát triển ứng dụng chạy Linux trên production | **Docker Desktop Linux containers** | Môi trường chạy tương đồng hơn với production Linux |
-| Windows Server production với workload Windows | **Windows container host** đúng version; cân nhắc isolation mode | Phù hợp Windows API và yêu cầu vận hành phiên bản host/image |
-| Ứng dụng phải chạy trên cả AMD64 và ARM64 | **Multi-platform image** và kiểm thử từng biến thể | Đúng CPU architecture, tránh phụ thuộc vào giả lập |
-| Cần trộn ứng dụng Linux và Windows trong một hệ thống lớn | **Các node/môi trường phù hợp cho từng OS** | Mỗi container vẫn cần kernel và cấu hình tương thích |
+| New API written in Go, Java, Node.js, Python, or modern Linux-compatible .NET | **Linux container** | Rich base image ecosystem, convenient deployment across most Linux infrastructure |
+| App relying on Windows APIs or .NET Framework supported only on Windows | **Windows container** after verifying dependencies | Requires Windows user space and a compatible kernel |
+| Windows workstation developing apps that run on Linux in production | **Docker Desktop Linux containers** | Runtime environment matches Linux production more closely |
+| Windows Server production with Windows workloads | **Windows container host** of matching version; evaluate isolation mode | Matches Windows APIs and host/image version operational requirements |
+| App must run on both AMD64 and ARM64 | **Multi-platform image** testing every variant | Matches native CPU architecture, avoiding reliance on emulation |
+| Mixing Linux and Windows apps in one larger system | **Dedicated nodes/environments per OS** | Each container still requires a matching kernel and configuration |
 
-Đừng quyết định chỉ vì máy lập trình đang dùng Windows hay Linux. Câu hỏi quan trọng là **ứng dụng phụ thuộc vào API hệ điều hành nào**, môi trường production dùng **OS/kernel và kiến trúc nào**, và đội ngũ có thể vận hành/cập nhật nền tảng đó hay không.
+Do not decide based solely on whether a developer's machine runs Windows or Linux. The critical questions are **which OS APIs the app depends on**, **which OS/kernel and architecture production uses**, and whether the team can operate and patch that platform.
 
-## 12. Bài tập kiểm tra và gợi ý đáp án
+## 12. Review Exercises and Suggested Answers
 
-1. Một image `ubuntu:24.04` chạy trên Docker Desktop ở máy Windows. Nó dùng kernel Linux hay kernel Windows? Kernel đó đến từ đâu?
-2. Vì sao image Server Core `ltsc2019` không thể mặc nhiên chạy ở process isolation trên Windows Server 2022, dù cả hai đều là Windows?
-3. `--platform linux/amd64` có giúp Docker Engine Linux chạy image `windows/amd64` không? Giải thích.
-4. Khi chuyển từ `debian` sang `alpine`, app báo thiếu dynamic loader. Đây là lỗi kernel, OS/arch hay user-space ABI?
-5. Node Kubernetes Linux `arm64` có thể chạy Pod từ image `linux/amd64` không? Cần kiểm tra điều kiện nào và nên cải thiện pipeline ra sao?
-6. Đội phát triển có image Windows `ltsc2022` và hai host Windows Server 2019, Windows Server 2022. Hãy chọn host/mode thích hợp theo ma trận hỗ trợ.
+1. An `ubuntu:24.04` image runs on Docker Desktop on a Windows PC. Does it use a Linux kernel or Windows kernel? Where does that kernel come from?
+2. Why can't a Server Core `ltsc2019` image run in process isolation on Windows Server 2022 by default, even though both are Windows?
+3. Does `--platform linux/amd64` let a Linux Docker Engine run a `windows/amd64` image? Explain.
+4. When migrating from `debian` to `alpine`, an app reports a missing dynamic loader. Is this a kernel, OS/arch, or user-space ABI issue?
+5. Can an `arm64` Linux Kubernetes node run a Pod from a `linux/amd64` image? What conditions must be checked and how should the pipeline be improved?
+6. A team has a `ltsc2022` Windows image and two hosts: Windows Server 2019 and Windows Server 2022. Pick the appropriate host/mode per the support matrix.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Dùng **Linux kernel** của backend Linux/VM mà Docker Desktop cung cấp; không dùng Windows NT kernel của laptop.
-2. **Process isolation chia sẻ kernel Windows host** và bị ràng buộc bởi ma trận version; Windows Server 2022 + image `ltsc2019` không được hỗ trợ ở chế độ này.
-3. **Không.** `--platform` chọn biến thể image/CPU; nó không cung cấp Windows kernel cho Linux daemon.
-4. Đây là **khác biệt user-space ABI/runtime library**, ví dụ `glibc` và `musl`, dù cả hai image đều chạy Linux.
-5. Native thì không nếu chỉ có binary `amd64`; có thể cần giả lập với giới hạn tương ứng. Nên build/test và push biến thể `linux/arm64` vào image index.
-6. Windows Server 2022 hỗ trợ `ltsc2022` ở process/Hyper-V isolation. Windows Server 2019 không hỗ trợ `ltsc2022` trong cả hai mode theo ma trận Microsoft; phải đổi host hoặc xây lại image tương thích.
+1. Uses the **Linux kernel** of the Linux backend/VM provided by Docker Desktop; does not use the laptop's Windows NT kernel.
+2. **Process isolation shares the host Windows kernel** and is bound by the version matrix; Windows Server 2022 + `ltsc2019` image is unsupported in that mode.
+3. **No.** `--platform` selects an image/CPU variant; it does not supply a Windows kernel to a Linux daemon.
+4. It is a **user-space ABI/runtime library difference**, such as `glibc` vs. `musl`, even though both images run Linux.
+5. Not natively if only `amd64` binaries exist; emulation may be needed with corresponding trade-offs. Build, test, and push a `linux/arm64` variant into the image index.
+6. Windows Server 2022 supports `ltsc2022` in process/Hyper-V isolation. Windows Server 2019 does not support `ltsc2022` in either mode per Microsoft's matrix; switch hosts or rebuild a compatible image.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): cách định nghĩa platform, image index, BuildKit/Buildx và điều kiện build nhiều nền tảng.
-- [Docker Docs — Install Docker Desktop on Windows](https://docs.docker.com/desktop/setup/install/windows-install/): backend Linux/Windows, điều kiện cài đặt và chuyển chế độ.
-- [Docker Docs — WSL 2 backend](https://docs.docker.com/desktop/features/wsl/): cách Linux containers hoạt động với Docker Desktop trên Windows.
-- [Microsoft Learn — Isolation modes](https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/hyperv-container): process isolation và Hyper-V isolation.
-- [Microsoft Learn — Windows container version compatibility](https://learn.microsoft.com/en-us/virtualization/windowscontainers/deploy-containers/version-compatibility): ma trận host/image Windows theo phiên bản.
-- [Microsoft Learn — Windows container requirements](https://learn.microsoft.com/en-us/virtualization/windowscontainers/deploy-containers/system-requirements): điều kiện host Windows và ảo hóa.
+- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): defining platforms, image indexes, BuildKit/Buildx, and multi-platform build prerequisites.
+- [Docker Docs — Install Docker Desktop on Windows](https://docs.docker.com/desktop/setup/install/windows-install/): Linux/Windows backends, installation prerequisites, and mode switching.
+- [Docker Docs — WSL 2 backend](https://docs.docker.com/desktop/features/wsl/): how Linux containers work with Docker Desktop on Windows.
+- [Microsoft Learn — Isolation modes](https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/hyperv-container): process isolation and Hyper-V isolation.
+- [Microsoft Learn — Windows container version compatibility](https://learn.microsoft.com/en-us/virtualization/windowscontainers/deploy-containers/version-compatibility): host/image Windows compatibility matrix by version.
+- [Microsoft Learn — Windows container requirements](https://learn.microsoft.com/en-us/virtualization/windowscontainers/deploy-containers/system-requirements): Windows host and virtualization prerequisites.
 
-Khi phát hành ứng dụng, cần kiểm tra **đồng thời OS/kernel, Windows build nếu có, CPU architecture, user-space ABI và chức năng runtime**. Kiểm tra metadata image cùng môi trường thực thi trước khi đổi Dockerfile hoặc lệnh triển khai sẽ giúp loại trừ nhanh những lỗi tương thích khó nhận thấy.
+When releasing applications, check **simultaneously the OS/kernel, Windows build if applicable, CPU architecture, user-space ABI, and runtime capabilities**. Checking image metadata and the execution environment before modifying Dockerfiles or deployment commands quickly eliminates subtle compatibility bugs.

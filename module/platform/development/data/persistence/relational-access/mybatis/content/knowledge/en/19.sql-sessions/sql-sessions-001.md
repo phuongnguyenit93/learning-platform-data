@@ -1,23 +1,23 @@
-# Mở phiên với lựa chọn auto-commit và mức cô lập
+# Opening a Session with Auto-Commit and Isolation Level Options
 
-`SqlSession` là điểm làm việc với mapper, câu lệnh SQL và giao dịch trong MyBatis. Khi mở session bằng `SqlSessionFactory`, hai lựa chọn quan trọng là auto-commit và mức cô lập giao dịch. Auto-commit quyết định cách kết thúc giao dịch sau các câu lệnh; mức cô lập quyết định những thay đổi đồng thời nào một giao dịch được quan sát theo khả năng của cơ sở dữ liệu.
+`SqlSession` is the working point for mappers, SQL statements, and transactions in MyBatis. When opening a session with `SqlSessionFactory`, two important options are auto-commit and transaction isolation level. Auto-commit determines how transactions end after statements; the isolation level determines which concurrent changes a transaction is allowed to observe according to the database's capabilities.
 
-Các ví dụ quản lý session thủ công trong bài giả định ứng dụng dùng MyBatis trực tiếp với `JdbcTransactionFactory`. Khi dùng MyBatis–Spring và transaction do Spring quản lý, cần đi theo ranh giới giao dịch của Spring thay vì tự điều khiển session như các ví dụ thủ công.
+The manual session management examples in this lesson assume the application uses MyBatis directly with `JdbcTransactionFactory`. When using MyBatis–Spring with Spring-managed transactions, follow Spring's transaction boundaries instead of controlling the session manually as in the manual examples.
 
-## 1. Session, kết nối và giao dịch không phải cùng một khái niệm
+## 1. Session, connection, and transaction are not the same concept
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `SqlSessionFactory` | Tạo các session theo cấu hình MyBatis |
-| `SqlSession` | Cung cấp mapper, thực thi câu lệnh, giữ local cache và phối hợp giao dịch |
-| JDBC `Connection` | Kết nối mà JDBC dùng để thực thi SQL |
-| Giao dịch cơ sở dữ liệu | Đơn vị commit/rollback và môi trường nhất quán của các thao tác |
+| `SqlSessionFactory` | Creates sessions according to the MyBatis configuration |
+| `SqlSession` | Provides mappers, executes statements, holds local cache, and coordinates transactions |
+| JDBC `Connection` | The connection that JDBC uses to execute SQL |
+| Database transaction | The commit/rollback unit and consistency environment for operations |
 
-Một factory thường được tái sử dụng theo vòng đời ứng dụng. Một `SqlSession` thủ công thường có phạm vi một đơn vị công việc và được đóng sau khi hoàn tất. Không chia sẻ một raw `SqlSession` giữa các luồng.
+A factory is typically reused across the application lifecycle. A manual `SqlSession` typically has the scope of a single unit of work and is closed upon completion. Do not share a raw `SqlSession` across threads.
 
-Mở session không nhất thiết đồng nghĩa kết nối đã được lấy ngay. Với cơ chế JDBC thông thường, MyBatis có thể trì hoãn việc lấy kết nối và áp dụng một số thiết lập tới lúc thực sự cần kết nối. Vì vậy, một lỗi thiết lập isolation có thể xuất hiện khi dùng session lần đầu, không chỉ ngay tại dòng `openSession(...)`.
+Opening a session does not necessarily mean a connection is acquired immediately. With standard JDBC behavior, MyBatis can defer acquiring the connection and applying certain settings until a connection is actually needed. Therefore, an isolation setting error may appear when the session is first used, not necessarily right on the `openSession(...)` line.
 
-## 2. Các overload thường dùng
+## 2. Commonly used overloads
 
 ```java
 factory.openSession();
@@ -26,34 +26,34 @@ factory.openSession(true);
 factory.openSession(TransactionIsolationLevel.READ_COMMITTED);
 ```
 
-| Lời gọi | Auto-commit | Isolation được yêu cầu |
+| Call | Auto-commit | Requested isolation |
 | --- | --- | --- |
-| `openSession()` | `false` | Không ghi đè mức mặc định qua tham số mở session |
-| `openSession(false)` | `false` | Dùng mức hiện hành/mặc định của kết nối theo cấu hình |
-| `openSession(true)` | `true` | Dùng mức hiện hành/mặc định của kết nối theo cấu hình |
-| `openSession(level)` | `false` | Yêu cầu mức `level` |
-| `openSession(executorType, level)` | `false` | Yêu cầu mức `level` và chọn executor |
+| `openSession()` | `false` | Does not override the default level via a session-open parameter |
+| `openSession(false)` | `false` | Uses the connection's current/default level per configuration |
+| `openSession(true)` | `true` | Uses the connection's current/default level per configuration |
+| `openSession(level)` | `false` | Requests level `level` |
+| `openSession(executorType, level)` | `false` | Requests level `level` and selects the executor |
 
-`TransactionIsolationLevel` thuộc package:
+`TransactionIsolationLevel` belongs to the package:
 
 ```java
 import org.apache.ibatis.session.TransactionIsolationLevel;
 ```
 
-Một điểm dễ nhầm: `openSession(level)` không có nghĩa bật auto-commit; overload này dùng auto-commit false.
+A common point of confusion: `openSession(level)` does not mean auto-commit is enabled; this overload uses auto-commit false.
 
-`SqlSessionFactory` không có overload thông thường dạng `openSession(boolean autoCommit, TransactionIsolationLevel level)`. Không viết một lời gọi ghép tham số theo suy đoán. Nếu có nhu cầu phối hợp khác với các overload có sẵn, cần cấu hình kết nối/giao dịch phù hợp hoặc dùng một `Connection` đã được chuẩn bị theo hợp đồng quản lý tài nguyên rõ ràng.
+`SqlSessionFactory` does not have a standard overload of the form `openSession(boolean autoCommit, TransactionIsolationLevel level)`. Do not write a guessed combined-parameter call. If you need a combination different from the available overloads, configure the connection/transaction appropriately or use a prepared `Connection` under a clear resource management contract.
 
-## 3. Auto-commit false: chủ động kết thúc đơn vị công việc
+## 3. Auto-commit false: explicitly ending a unit of work
 
-Cách mở thường dùng cho một nghiệp vụ gồm nhiều thao tác ghi:
+Common way to open a session for an operation involving multiple write actions:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session = factory.openSession(false)) {
     try {
         ProductMapper mapper = session.getMapper(ProductMapper.class);
         mapper.updatePrice(42L, new java.math.BigDecimal("150000"));
-        mapper.updateDisplayName(42L, "Bàn phím cơ");
+        mapper.updateDisplayName(42L, "Mechanical keyboard");
 
         session.commit();
     } catch (RuntimeException exception) {
@@ -63,15 +63,15 @@ try (org.apache.ibatis.session.SqlSession session = factory.openSession(false)) 
 }
 ```
 
-Đây là hình dạng quản lý giao dịch; `ProductMapper` và các câu lệnh update tương ứng là phần ứng dụng cần định nghĩa.
+This is the transaction management pattern; `ProductMapper` and the corresponding update statements are what the application needs to define.
 
-Nếu cả hai thao tác thuộc cùng giao dịch trên cơ sở dữ liệu hỗ trợ giao dịch, commit xác nhận chúng cùng nhau. Khi thao tác thứ hai thất bại trước commit, rollback có thể hủy thao tác đầu chưa được commit.
+If both operations belong to the same transaction on a database that supports transactions, commit confirms them together. When the second operation fails before commit, rollback can cancel the first uncommitted operation.
 
-Không coi việc thoát khỏi khối `try` hoặc gọi `close()` là một yêu cầu commit. Với session thủ công có ghi dữ liệu, cần kết thúc giao dịch rõ ràng. `try-with-resources` bảo đảm session được đóng, nhưng nó không thay quyết định nghiệp vụ về commit hay rollback.
+Do not treat exiting the `try` block or calling `close()` as a commit request. With a manual session that writes data, end the transaction explicitly. `try-with-resources` ensures the session is closed, but it does not replace the business decision of whether to commit or rollback.
 
-MyBatis theo dõi trạng thái cần commit/rollback của các câu lệnh nó quản lý. Nếu chạy JDBC trực tiếp qua connection hoặc dùng những kiểu SQL có tác dụng phụ ngoài luồng thông thường, cần hiểu thêm các overload `commit(force)`/`rollback(force)` và cơ chế giao dịch; không giả định mọi thay đổi bên ngoài mapper đều được tự phát hiện.
+MyBatis tracks the commit/rollback-needed state of the statements it manages. If you run JDBC directly through the connection or use SQL patterns with side effects outside the normal flow, you need to understand the `commit(force)`/`rollback(force)` overloads and the transaction mechanism; do not assume all changes outside a mapper are automatically detected.
 
-## 4. Auto-commit true: mỗi statement có ranh giới riêng
+## 4. Auto-commit true: each statement has its own boundary
 
 ```java
 try (org.apache.ibatis.session.SqlSession session = factory.openSession(true)) {
@@ -81,17 +81,17 @@ try (org.apache.ibatis.session.SqlSession session = factory.openSession(true)) {
 }
 ```
 
-Với auto-commit JDBC, mỗi statement được hoàn tất theo ranh giới tự động của kết nối. Nếu câu trừ tiền đã commit mà câu cộng tiền thất bại, gọi rollback sau đó không hoàn tác được câu trước đã commit.
+With JDBC auto-commit, each statement is completed along the connection's automatic boundary. If the debit statement has already committed and the credit statement fails, calling rollback afterward cannot undo the previously committed statement.
 
-Không dùng auto-commit true cho ví dụ chuyển tiền nếu yêu cầu là cả hai thay đổi cùng thành công hoặc cùng thất bại. Gọi `session.commit()` ở cuối cũng không ghép lại những statement đã được auto commit thành một giao dịch nguyên tử.
+Do not use auto-commit true for the transfer example if the requirement is that both changes succeed or fail together. Calling `session.commit()` at the end also does not combine already auto-committed statements into a single atomic transaction.
 
-Một phương thức mapper không nhất thiết tương ứng đúng một statement JDBC trong mọi trường hợp, ví dụ có truy vấn lồng. Vì vậy, hiểu auto-commit theo hoạt động của kết nối và statement, không theo số method Java được gọi.
+One mapper method does not necessarily correspond to exactly one JDBC statement in all cases, such as when there are nested queries. Therefore, understand auto-commit in terms of connection and statement behavior, not the number of Java methods called.
 
-Auto-commit true không đồng nghĩa với chỉ đọc. Nó vẫn có thể thực thi các lệnh ghi mà quyền cơ sở dữ liệu và câu SQL cho phép. Ngược lại, auto-commit false cũng không có nghĩa một session luôn phải ghi dữ liệu.
+Auto-commit true is not synonymous with read-only. It can still execute write commands permitted by database privileges and the SQL statement. Conversely, auto-commit false does not mean a session must always write data.
 
-## 5. Ví dụ hoàn chỉnh: chuyển số dư trong một giao dịch
+## 5. Complete example: transferring a balance in one transaction
 
-Mapper dùng hai phép cập nhật nguyên tử:
+Mapper using two atomic updates:
 
 ```java
 package example.persistence;
@@ -114,7 +114,7 @@ public interface AccountMapper {
 }
 ```
 
-Dịch vụ dùng MyBatis trực tiếp:
+Service using MyBatis directly:
 
 ```java
 package example.service;
@@ -165,60 +165,60 @@ public final class TransferService {
 }
 ```
 
-Ví dụ giả định mapper đã được đăng ký, bảng `account` hỗ trợ giao dịch, số dư và tham số có kiểu số phù hợp, và sử dụng executor thực thi thông thường. Overload nhận `READ_COMMITTED` mở session với auto-commit false.
+The example assumes the mapper is registered, the `account` table supports transactions, the balance and parameters have appropriate numeric types, and the standard execution executor is used. The overload taking `READ_COMMITTED` opens the session with auto-commit false.
 
-Điều kiện `balance >= #{amount}` nằm trong chính lệnh trừ tiền. Nó tránh thiết kế đọc số dư ra Java rồi ghi lại một giá trị tuyệt đối mà không có cơ chế kiểm soát đồng thời tương ứng.
+The `balance >= #{amount}` condition is placed inside the debit command itself. It avoids a design that reads the balance into Java and writes back an absolute value without a corresponding concurrency control mechanism.
 
-Tính nguyên tử của hai cập nhật đến từ giao dịch; việc không trừ quá số dư đến từ cấu trúc lệnh cập nhật và điều kiện. Isolation là một phần của thiết kế đồng thời, không thay thế cả hai điều đó.
+Atomicity of the two updates comes from the transaction; preventing overdrafts comes from the structure and condition of the update command. Isolation is one part of concurrency design and does not replace either of those two.
 
-Trong tải đồng thời, vẫn có thể xảy ra deadlock hoặc lỗi buộc hủy giao dịch. Nếu nghiệp vụ cần retry, phải retry toàn bộ đơn vị công việc theo một chính sách phù hợp, không chỉ chạy lại câu thứ hai sau khi câu đầu đã thuộc một giao dịch lỗi.
+Under concurrent load, deadlocks or errors forcing transaction cancellation can still occur. If the business logic requires retries, retry the entire unit of work according to an appropriate policy—do not merely rerun the second statement after the first statement already belonged to a failed transaction.
 
-## 6. Isolation điều khiển những gì có thể quan sát
+## 6. Isolation controls what can be observed
 
-Các hiện tượng thường dùng để giải thích isolation:
+Phenomena commonly used to explain isolation:
 
-| Hiện tượng | Ví dụ |
+| Phenomenon | Example |
 | --- | --- |
-| Dirty read | Đọc thay đổi của một giao dịch khác chưa commit |
-| Non-repeatable read | Đọc lại cùng dòng và thấy giá trị đã được giao dịch khác commit thay đổi |
-| Phantom read | Chạy lại cùng điều kiện tập hợp và thấy các dòng khớp thay đổi do giao dịch khác |
+| Dirty read | Reading uncommitted changes of another transaction |
+| Non-repeatable read | Re-reading the same row and seeing a value changed by another committed transaction |
+| Phantom read | Re-running the same set condition and seeing matching rows changed by another transaction |
 
-Các mức JDBC phổ biến:
+Common JDBC levels:
 
-| Mức | Cách hiểu theo mô hình tiêu chuẩn |
+| Level | Interpretation under the standard model |
 | --- | --- |
-| `READ_UNCOMMITTED` | Có thể cho phép dirty read; hệ quản trị có thể cung cấp hành vi mạnh hơn |
-| `READ_COMMITTED` | Không đọc dữ liệu chưa commit; các lần đọc có thể thấy những commit khác nhau |
-| `REPEATABLE_READ` | Ngăn dirty read và non-repeatable read theo mức bảo đảm tiêu chuẩn; xử lý phantom phụ thuộc mô hình cụ thể |
-| `SERIALIZABLE` | Yêu cầu kết quả tương đương một thứ tự thực thi tuần tự của các giao dịch thành công |
+| `READ_UNCOMMITTED` | May allow dirty reads; the DBMS may provide stronger behavior |
+| `READ_COMMITTED` | Does not read uncommitted data; separate reads may see different commits |
+| `REPEATABLE_READ` | Prevents dirty reads and non-repeatable reads per standard guarantees; phantom handling depends on the specific model |
+| `SERIALIZABLE` | Requires results equivalent to a serial execution order of successful transactions |
 
-Bảng là mô hình giải thích, không phải mô tả chi tiết mọi hệ quản trị. Cơ sở dữ liệu dùng MVCC hoặc locking khác nhau, có thể cung cấp bảo đảm mạnh hơn mức tối thiểu và có những loại xung đột riêng.
+This table is an explanatory model, not a detailed specification of every DBMS. Databases use MVCC or locking differently, may provide guarantees stronger than the minimum, and have their own types of conflicts.
 
-MyBatis chuyển yêu cầu isolation xuống cơ chế giao dịch/JDBC phù hợp; nó không tự thực hiện một thuật toán isolation thay cho cơ sở dữ liệu.
+MyBatis forwards the isolation request down to the appropriate transaction/JDBC mechanism; it does not implement an isolation algorithm itself in place of the database.
 
-## 7. Mở session với mức cô lập cụ thể
+## 7. Opening a session with a specific isolation level
 
 ```java
 try (org.apache.ibatis.session.SqlSession session = factory.openSession(
         org.apache.ibatis.session.TransactionIsolationLevel.REPEATABLE_READ)) {
     ReportMapper mapper = session.getMapper(ReportMapper.class);
-    // Thực hiện các truy vấn thuộc cùng đơn vị công việc.
+    // Execute queries belonging to the same unit of work.
 }
 ```
 
-Lựa chọn này yêu cầu mức isolation cho kết nối của session và dùng auto-commit false. Cơ sở dữ liệu/driver phải hỗ trợ hoặc xử lý yêu cầu theo cách được tài liệu của hệ thống xác định.
+This option requests the isolation level for the session's connection and uses auto-commit false. The database/driver must support or handle the request as defined by that system's documentation.
 
-Không phải mọi mức đều được mọi hệ quản trị thực thi giống nhau. Một mức có thể không được hỗ trợ, được ánh xạ thành một mức khác hoặc có những giới hạn đặc thù. Nếu isolation là điều kiện đúng đắn của nghiệp vụ, hãy xác minh trên đúng hệ quản trị triển khai và kiểm thử đồng thời thực tế.
+Not every level is enforced the same way by every DBMS. A level may be unsupported, mapped to another level, or have specific limitations. If isolation is a correctness requirement for the business logic, verify it on the actual target DBMS and perform real concurrency testing.
 
-Mức cao hơn không chỉ là một lựa chọn “an toàn hơn” không có chi phí. Nó có thể làm tăng chờ khóa, xung đột hoặc yêu cầu retry. Chọn theo hiện tượng cần tránh và khả năng chấp nhận đồng thời của nghiệp vụ.
+A higher level is not simply a "safer" choice with no cost. It can increase lock contention, conflicts, or retry requirements. Choose based on the phenomena to avoid and the business concurrency tolerance.
 
-## 8. Mức mặc định đến từ đâu?
+## 8. Where does the default level come from?
 
-Khi dùng `openSession()` hoặc `openSession(false)`, không có tham số isolation mới được yêu cầu qua overload này. Hành vi thực tế phụ thuộc vào kết nối từ `DataSource`, cấu hình pool và mặc định của cơ sở dữ liệu.
+When using `openSession()` or `openSession(false)`, no new isolation parameter is requested through that overload. Actual behavior depends on the connection from the `DataSource`, pool configuration, and database defaults.
 
-Không nên suy luận rằng mọi ứng dụng MyBatis mặc định đều dùng `READ_COMMITTED`. MyBatis không thay thế các thiết lập của pool và cơ sở dữ liệu bằng một giá trị thống nhất cho mọi môi trường.
+Do not infer that every MyBatis application defaults to `READ_COMMITTED`. MyBatis does not replace pool and database settings with a uniform value across all environments.
 
-Khi cần chẩn đoán kết nối thật, có thể đọc:
+When diagnosing the actual connection, you can inspect:
 
 ```java
 java.sql.Connection connection = session.getConnection();
@@ -226,99 +226,99 @@ boolean autoCommit = connection.getAutoCommit();
 int jdbcIsolation = connection.getTransactionIsolation();
 ```
 
-Đây là việc lấy thông tin từ kết nối; `getConnection()` cũng có thể làm MyBatis thực sự lấy kết nối nếu trước đó chưa có. Không tự gọi `connection.close()` giữa lúc session còn sở hữu công việc, và không thay đổi thiết lập giao dịch giữa chừng mà không có một thiết kế quản lý rõ ràng.
+This retrieves information from the connection; `getConnection()` can also cause MyBatis to actually acquire the connection if it had not done so yet. Do not call `connection.close()` manually while the session still owns the work, and do not change transaction settings mid-flight without a clear management design.
 
-Thiết lập isolation nên được chọn trước khi bắt đầu các thao tác của đơn vị công việc. Thay đổi sau khi giao dịch đã hoạt động có thể bị từ chối hoặc gây hành vi phụ thuộc driver/cơ sở dữ liệu.
+Isolation should be chosen before starting the operations of the unit of work. Changing it after a transaction is already active may be rejected or cause driver/database-dependent behavior.
 
-## 9. Khi truyền một Connection có sẵn
+## 9. When passing an existing Connection
 
-`SqlSessionFactory` có overload:
+`SqlSessionFactory` has the overload:
 
 ```java
 SqlSession session = factory.openSession(connection);
 ```
 
-Cách này khác việc yêu cầu factory lấy một kết nối mới từ `DataSource`. Trạng thái auto-commit và isolation của kết nối đầu vào cần được chuẩn bị, kiểm tra và phối hợp với `TransactionFactory` đang dùng.
+This differs from asking the factory to obtain a new connection from the `DataSource`. The auto-commit and isolation state of the input connection must be prepared, verified, and coordinated with the `TransactionFactory` in use.
 
-Không giả định MyBatis sẽ tự chuyển mọi connection truyền vào thành auto-commit false hoặc đặt lại isolation theo ý định chưa khai báo. Đồng thời, phải xác định ai đóng hoặc trả kết nối về pool. Với cơ chế giao dịch JDBC thông thường, việc đóng session có thể đóng kết nối được giao cho nó; với giao dịch quản lý bên ngoài, hợp đồng có thể khác.
+Do not assume MyBatis will automatically switch every passed-in connection to auto-commit false or reset isolation according to an undeclared intent. At the same time, determine who closes or returns the connection to the pool. With the standard JDBC transaction mechanism, closing the session may close the connection handed to it; with externally managed transactions, the contract may differ.
 
-Chỉ dùng overload này khi có lý do cụ thể và hiểu rõ quyền sở hữu tài nguyên. Với phần lớn luồng MyBatis trực tiếp, chọn overload từ factory cùng cấu hình `DataSource` thống nhất sẽ dễ quản lý hơn.
+Only use this overload when there is a specific reason and you clearly understand resource ownership. For most direct MyBatis flows, choosing a factory overload with a consistent `DataSource` configuration is easier to manage.
 
-## 10. Local cache có thể che hành vi isolation khi thử nghiệm
+## 10. Local cache can mask isolation behavior during testing
 
-Một session có local cache. Nếu chạy lại cùng một truy vấn với cùng tham số, MyBatis có thể trả kết quả đã lưu thay vì gửi một statement mới tới cơ sở dữ liệu.
+A session has a local cache. If you run the same query with the same parameters again, MyBatis can return the stored result instead of sending a new statement to the database.
 
-Vì vậy, một thử nghiệm như:
+Therefore, a test like:
 
 ```text
-T1 đọc số dư
-T2 cập nhật và commit
-T1 đọc lại cùng câu truy vấn
+T1 reads balance
+T2 updates and commits
+T1 runs the same query again
 ```
 
-chưa đủ để kết luận isolation đang giữ nguyên giá trị. T1 có thể chỉ đọc lại local cache.
+is not enough to conclude that isolation is preserving the value. T1 might simply be reading from the local cache again.
 
-Khi kiểm thử isolation, cần bảo đảm lần đọc thực sự tới cơ sở dữ liệu, chẳng hạn quản lý local cache bằng `clearCache()` hoặc cấu hình phạm vi phù hợp cho bài test, đồng thời không để cache cấp hai đáp ứng truy vấn ngoài dự kiến.
+When testing isolation, ensure the read actually hits the database—for example, manage the local cache using `clearCache()` or configure an appropriate scope for the test, while also ensuring second-level cache does not serve the query unexpectedly.
 
 ```java
 session.clearCache();
 ```
 
-Lệnh này xóa local cache MyBatis; nó không đổi isolation và không làm mới snapshot mà cơ sở dữ liệu đã xác lập cho giao dịch. Hai lớp cơ chế cần được quan sát riêng.
+This command clears the MyBatis local cache; it does not change isolation and does not refresh the snapshot the database has established for the transaction. The two layers of mechanisms must be observed separately.
 
-Mỗi giao dịch thử nghiệm nên dùng session và kết nối riêng, với các điểm đồng bộ rõ giữa các thao tác. Không dùng chung một session ở hai luồng để mô phỏng hai giao dịch.
+Each test transaction should use its own session and connection, with explicit synchronization points between operations. Do not share a single session across two threads to simulate two transactions.
 
-## 11. Khi Spring quản lý giao dịch
+## 11. When Spring manages transactions
 
-Trong ứng dụng MyBatis–Spring, thường inject mapper và xác lập giao dịch tại service:
+In a MyBatis–Spring application, you typically inject mappers and establish transactions at the service layer:
 
 ```java
 @org.springframework.transaction.annotation.Transactional(
     isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED
 )
 public void transfer(long fromId, long toId, java.math.BigDecimal amount) {
-    // Kiểm tra đầu vào và gọi mapper đã inject.
+    // Validate input and call the injected mapper.
 }
 ```
 
-Trong luồng này, transaction manager cùng thành phần tích hợp quản lý connection và ranh giới commit/rollback. Không tự `openSession(true)` bên trong service để thay đổi auto-commit, và không tự gọi `commit()` trên session do Spring quản lý.
+In this flow, the transaction manager and integration components manage the connection and commit/rollback boundaries. Do not call `openSession(true)` inside the service to alter auto-commit, and do not manually call `commit()` on a Spring-managed session.
 
-`SqlSessionTemplate` là thành phần tích hợp có hợp đồng dùng khác với raw `SqlSession` thủ công; không lấy quy tắc chia sẻ raw session để suy ra cách quản lý bean mapper trong Spring.
+`SqlSessionTemplate` is an integration component with a usage contract different from a manual raw `SqlSession`; do not apply raw session sharing rules to deduce how mapper beans are managed in Spring.
 
-Nếu phương thức tham gia một giao dịch đã có, isolation hiệu lực còn phụ thuộc giao dịch bên ngoài và propagation. Đặt một annotation bên trong không mặc nhiên thay isolation của một giao dịch đang hoạt động.
+If a method joins an existing transaction, the effective isolation also depends on the outer transaction and propagation. Placing an annotation on an inner method does not automatically change the isolation of an already active transaction.
 
-`readOnly` cũng là một lựa chọn khác với auto-commit và isolation. Không dùng ba khái niệm này thay thế nhau khi cấu hình giao dịch.
+`readOnly` is also an option distinct from auto-commit and isolation. Do not use these three concepts interchangeably when configuring transactions.
 
-## 12. Những lỗi thường gặp
+## 12. Common pitfalls
 
-| Tình huống | Nguyên nhân cần kiểm tra |
+| Situation | Cause to check |
 | --- | --- |
-| Ghi dữ liệu xong nhưng không thấy sau khi đóng session | Session không auto commit và chưa commit |
-| Nghiệp vụ thất bại nhưng một phần dữ liệu đã lưu | Auto-commit true hoặc các thao tác nằm trên các giao dịch khác nhau |
-| `openSession(level)` bị hiểu là auto commit | Overload này thực tế dùng auto-commit false |
-| Dùng một overload boolean + isolation không tồn tại | Ghép chữ ký API theo suy đoán |
-| Thử isolation nhưng luôn thấy cùng đối tượng | Local cache hoặc cache cấp hai có thể đang đáp ứng truy vấn |
-| Đổi isolation không có hiệu lực mong đợi | Driver/hệ quản trị, thời điểm thay đổi hoặc giao dịch bên ngoài |
-| Chia sẻ session gây hành vi khó đoán | Raw `SqlSession` không dành cho nhiều luồng dùng chung |
-| Spring service mở thêm session thủ công | Có thể tách câu lệnh khỏi giao dịch đang được Spring quản lý |
+| Data is written but not visible after closing the session | Session was not auto-commit and was never committed |
+| Operation fails but partial data is saved | Auto-commit true or operations ran in different transactions |
+| `openSession(level)` assumed to auto-commit | That overload actually uses auto-commit false |
+| Using a non-existent boolean + isolation overload | Guessing an API signature |
+| Testing isolation always sees the same object | Local cache or second-level cache may be serving the query |
+| Changing isolation has no expected effect | Driver/DBMS behavior, timing of change, or an outer transaction |
+| Sharing a session causes unpredictable behavior | Raw `SqlSession` is not intended for concurrent use across threads |
+| Spring service manually opens another session | May separate statements from the Spring-managed transaction |
 
-Không chữa một vấn đề giao dịch bằng cách bật auto-commit để “thấy dữ liệu ngay”. Nếu nhiều thao tác cần tính nguyên tử, cách sửa phải giữ được ranh giới commit/rollback đó.
+Do not fix a transaction issue by turning on auto-commit to "see data immediately." If multiple operations require atomicity, the fix must preserve that commit/rollback boundary.
 
-## 13. Kiểm thử lựa chọn session
+## 13. Testing session options
 
-Một bộ kiểm thử phù hợp nên có:
+An appropriate test suite should include:
 
-1. Session auto-commit false: ghi rồi rollback, xác nhận dữ liệu không được lưu.
-2. Session auto-commit false: ghi rồi commit, đọc bằng session khác để xác nhận.
-3. Nghiệp vụ nhiều thao tác: gây lỗi sau thao tác đầu, xác nhận toàn bộ phần chưa commit được rollback.
-4. Auto-commit true trong một tình huống minh họa: xác nhận rollback sau đó không hủy statement đã commit.
-5. Isolation: dùng hai session riêng, thứ tự chạy có đồng bộ, và bảo đảm các lần đọc không chỉ dùng cache MyBatis.
-6. Spring integration nếu có: kiểm tra mapper thực sự tham gia transaction của service.
+1. Auto-commit false session: write then rollback, verify data is not saved.
+2. Auto-commit false session: write then commit, read with another session to verify.
+3. Multi-operation flow: trigger a failure after the first operation, verify all uncommitted work is rolled back.
+4. Auto-commit true in an illustrative scenario: verify a subsequent rollback does not undo an already committed statement.
+5. Isolation: use two separate sessions, synchronized execution order, and ensure reads do not just hit MyBatis cache.
+6. Spring integration if present: verify the mapper actually participates in the service's transaction.
 
-Kiểm tra trạng thái giao dịch bằng dữ liệu quan sát từ một kết nối khác khi phù hợp, không chỉ bằng đối tượng còn trong local cache của session đã ghi.
+Verify transaction state by observing data from another connection where appropriate, not just via objects remaining in the writing session's local cache.
 
-## 14. Chọn session theo đơn vị công việc
+## 14. Choosing a session per unit of work
 
-Với một nghiệp vụ gồm nhiều câu lệnh cần cùng thành công, mở session không auto commit, dùng isolation đã được xác định cho nghiệp vụ, rồi commit hoặc rollback tại một ranh giới rõ. Với môi trường Spring, đặt ranh giới đó ở cơ chế transaction mà ứng dụng đã sử dụng.
+For an operation consisting of multiple statements that must succeed together, open a non-auto-commit session, use the isolation level determined for the operation, and then commit or rollback at a clear boundary. In a Spring environment, place that boundary in the transaction mechanism already used by the application.
 
-Giữ riêng ba câu hỏi: session sống bao lâu, khi nào giao dịch kết thúc và giao dịch được phép quan sát những thay đổi đồng thời nào. Khi trả lời rõ cả ba, lựa chọn `openSession(...)` trở thành một phần có thể kiểm chứng của thiết kế dữ liệu thay vì một tùy chọn được đặt theo thói quen.
+Keep three questions separate: how long the session lives, when the transaction ends, and which concurrent changes the transaction is allowed to observe. When all three are answered clearly, choosing `openSession(...)` becomes a verifiable part of data design rather than a habit-driven option.

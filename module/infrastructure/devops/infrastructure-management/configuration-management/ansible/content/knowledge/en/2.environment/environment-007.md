@@ -1,43 +1,43 @@
-# Tra cứu cấu hình bằng ansible-config và tài liệu bằng ansible-doc
+# Inspecting Configuration with `ansible-config` and Documentation with `ansible-doc`
 
-## 1. Vì sao cần hai công cụ tra cứu?
+## 1. Why Do We Need Two Lookup Tools?
 
-Khi vận hành Ansible, có hai nhóm câu hỏi thường gặp:
+When operating Ansible, two categories of questions come up frequently:
 
-- **“Ansible đang được cấu hình như thế nào?”** Ví dụ: Ansible đọc `ansible.cfg` nào, inventory mặc định ở đâu, có bao nhiêu tiến trình chạy song song, hoặc biến môi trường nào đang thay đổi cấu hình.
-- **“Module hoặc plugin này dùng như thế nào?”** Ví dụ: `ansible.builtin.copy` cần tham số gì, plugin `ssh` hoạt động ra sao, cách viết một task hợp lệ, hoặc lookup plugin cung cấp dữ liệu gì.
+- **"How is Ansible currently configured?"** For example: which `ansible.cfg` is Ansible reading, where is the default inventory, how many parallel processes run, or which environment variable is altering settings?
+- **"How is this module or plugin used?"** For example: what parameters does `ansible.builtin.copy` require, how does the `ssh` plugin work, how do you write a valid task, or what data does a lookup plugin provide?
 
-Ansible cung cấp hai lệnh tích hợp chạy trên **control node** để trả lời trực tiếp các câu hỏi đó:
+Ansible provides two built-in commands that run on the **control node** to answer these questions directly:
 
-| Công cụ | Mục đích chính | Câu hỏi điển hình |
+| Tool | Primary Purpose | Typical Question |
 | --- | --- | --- |
-| `ansible-config` | Liệt kê và kiểm tra thiết lập cấu hình, giá trị mặc định, giá trị hiện tại và nguồn thiết lập | “Giá trị `DEFAULT_FORKS` hiện là bao nhiêu, vì sao?” |
-| `ansible-doc` | Hiển thị tài liệu của module, plugin, keyword và các thành phần có sẵn trong môi trường Ansible | “Module `ansible.builtin.template` yêu cầu `src` và `dest` như thế nào?” |
+| `ansible-config` | Lists and inspects configuration settings, default values, current values, and sources | "What is `DEFAULT_FORKS` currently set to, and why?" |
+| `ansible-doc` | Displays documentation for modules, plugins, keywords, and components available in the Ansible environment | "How does `ansible.builtin.template` expect `src` and `dest`?" |
 
-Bài học thuộc chương **Môi trường** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Việc tra cứu chính xác hai nguồn thông tin này là nền tảng trước khi làm việc với inventory, playbook, module, Jinja2, roles, collections, Vault hoặc triển khai thay đổi đồng loạt trên nhiều máy.
+This lesson belongs to the **Environment** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. Looking up both sources accurately forms the baseline before working with inventories, playbooks, modules, Jinja2, roles, collections, Vault, or rolling out changes across multiple machines.
 
-> **Điểm cần nhớ:** `ansible-config` mô tả *cấu hình của quá trình chạy Ansible*; `ansible-doc` mô tả *cách sử dụng thành phần Ansible*. Không công cụ nào tự động thay đổi cấu hình trên managed node khi bạn chỉ dùng các lệnh tra cứu trong bài này.
+> **Key takeaway:** `ansible-config` describes *the configuration of the Ansible run itself*; `ansible-doc` describes *how to use an Ansible component*. Neither tool modifies managed nodes when you only run the inspection commands covered in this lesson.
 
-## 2. Kiểm tra môi trường trước khi tra cứu
+## 2. Checking the Environment Before Looking Things Up
 
-Mở terminal **trên control node** có cài `ansible-core` hoặc gói `ansible`, rồi kiểm tra:
+Open a terminal **on the control node** with `ansible-core` or the `ansible` package installed, and check:
 
 ```bash
-# Phiên bản và thông tin môi trường chạy
+# Version and runtime environment info
 ansible --version
 
-# Trợ giúp và phiên bản của công cụ cấu hình
+# Help and version of the config tool
 ansible-config --help
 ansible-config --version
 
-# Trợ giúp và phiên bản của công cụ tài liệu
+# Help and version of the documentation tool
 ansible-doc --help
 ansible-doc --version
 ```
 
-Kết quả `ansible --version` thường chứa phiên bản `ansible-core`, vị trí `config file` đang nhận diện, thư mục module và đường dẫn executable. Điều này hữu ích khi một máy có nhiều môi trường Python, virtual environment hoặc Execution Environment: một câu lệnh chạy trong môi trường khác có thể nhìn thấy **bộ cấu hình và collection khác**.
+`ansible --version` output typically includes the `ansible-core` version, recognized `config file` location, module directories, and executable path. This helps when a machine has multiple Python environments, virtual environments, or Execution Environments: running a command in a different environment can expose a **different set of configs and collections**.
 
-Ví dụ minh họa (giá trị đường dẫn và phiên bản có thể khác):
+Illustrative example (paths and versions vary):
 
 ```text
 ansible [core X.Y.Z]
@@ -45,125 +45,125 @@ ansible [core X.Y.Z]
   ...
 ```
 
-Nếu `ansible` hoặc `ansible-doc` không được nhận diện, trước tiên kiểm tra môi trường cài đặt và PATH đang sử dụng. Không nên đoán các tham số của bản Ansible đang chạy chỉ dựa vào hướng dẫn của một phiên bản khác.
+If `ansible` or `ansible-doc` is not recognized, check your installation environment and active `PATH` first. Do not guess parameter names for your running Ansible release based solely on guides written for another version.
 
-## 3. Ansible chọn file ansible.cfg nào?
+## 3. Which `ansible.cfg` File Does Ansible Choose?
 
-Ansible có thể lấy thiết lập từ file cấu hình định dạng INI, biến môi trường, tùy chọn CLI, keyword trong playbook và biến Ansible. Riêng **chọn file `ansible.cfg`**, Ansible tìm theo thứ tự:
+Ansible can read settings from INI configuration files, environment variables, CLI options, playbook keywords, and Ansible variables. Specifically for **selecting an `ansible.cfg` file**, Ansible searches in order:
 
-1. Đường dẫn được chỉ định trong biến môi trường `ANSIBLE_CONFIG`, nếu có.
-2. File `ansible.cfg` trong **thư mục làm việc hiện tại**.
-3. File `~/.ansible.cfg` trong home directory.
-4. File `/etc/ansible/ansible.cfg`.
+1. The path specified in the `ANSIBLE_CONFIG` environment variable, if set.
+2. `ansible.cfg` in the **current working directory**.
+3. `~/.ansible.cfg` in the home directory.
+4. `/etc/ansible/ansible.cfg`.
 
-Ansible chọn **file đầu tiên tìm thấy**, không tự gộp các file trên. Một lưu ý bảo mật: trong điều kiện thông thường, Ansible bỏ qua `ansible.cfg` nằm trong thư mục làm việc có quyền ghi cho mọi người (`world-writable`). Nếu dùng `ANSIBLE_CONFIG` để chọn file tường minh thì cần bảo đảm đường dẫn và quyền file được kiểm soát.
+Ansible picks the **first file found** and does not merge the files above. One security note: under normal conditions, Ansible ignores an `ansible.cfg` located in a world-writable working directory. If you use `ANSIBLE_CONFIG` to choose a file explicitly, make sure the path and file permissions are properly controlled.
 
-Sơ đồ tra cứu:
+Lookup flow:
 
 ```mermaid
 flowchart TD
-    A["Khởi chạy Ansible trên control node"] --> B{"Có ANSIBLE_CONFIG?"}
-    B -->|Có| C["Dùng file được chỉ định"]
-    B -->|Không| D{"Có ansible.cfg ở CWD<br/>và thư mục an toàn?"}
-    D -->|Có| E["Dùng ./ansible.cfg"]
-    D -->|Không| F{"Có ~/.ansible.cfg?"}
-    F -->|Có| G["Dùng ~/.ansible.cfg"]
-    F -->|Không| H{"Có /etc/ansible/ansible.cfg?"}
-    H -->|Có| I["Dùng /etc/ansible/ansible.cfg"]
-    H -->|Không| J["Dùng giá trị mặc định<br/>và các nguồn cấu hình khác"]
+    A["Launch Ansible on control node"] --> B{"Is ANSIBLE_CONFIG set?"}
+    B -->|Yes| C["Use the specified file"]
+    B -->|No| D{"Does ansible.cfg exist in CWD<br/>and is directory safe?"}
+    D -->|Yes| E["Use ./ansible.cfg"]
+    D -->|No| F{"Does ~/.ansible.cfg exist?"}
+    F -->|Yes| G["Use ~/.ansible.cfg"]
+    F -->|No| H{"Does /etc/ansible/ansible.cfg exist?"}
+    H -->|Yes| I["Use /etc/ansible/ansible.cfg"]
+    H -->|No| J["Use defaults<br/>and other config sources"]
 ```
 
-Thứ tự trên **chỉ áp dụng khi chọn file cấu hình**. Trong nhóm thiết lập cấu hình, biến môi trường liên quan thường ưu tiên hơn giá trị trong `ansible.cfg`; nhiều hành vi lại còn có thể bị ghi đè bởi tham số dòng lệnh, keyword trong playbook hoặc biến của host. Vì thế, nhìn vào một file `ansible.cfg` chưa đủ để kết luận cách mọi task sẽ thực thi.
+The order above **applies only to choosing the configuration file**. Among configuration settings, relevant environment variables usually take precedence over values in `ansible.cfg`; many behaviors can also be overridden by CLI arguments, playbook keywords, or host variables. Thus, looking at `ansible.cfg` alone is not enough to conclude how every task will run.
 
-## 4. Tra cứu bằng ansible-config
+## 4. Inspecting Configuration with `ansible-config`
 
-### 4.1. Năm thao tác chính
+### 4.1. Five Main Actions
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 ansible-config <action> [options]
 ```
 
-| Action | Công dụng | Lệnh điển hình |
+| Action | Purpose | Typical Command |
 | --- | --- | --- |
-| `list` | Xem các thiết lập được hỗ trợ, mô tả, kiểu dữ liệu, giá trị mặc định và cách cấu hình | `ansible-config list` |
-| `dump` | Xem giá trị cấu hình hiện tại sau khi xử lý nguồn cấu hình liên quan | `ansible-config dump` |
-| `view` | Xem nội dung file cấu hình được chọn | `ansible-config view` |
-| `init` | Sinh bản mẫu cấu hình để tham khảo | `ansible-config init --disabled` |
-| `validate` | Kiểm tra cấu hình bằng cơ chế xác thực của phiên bản Ansible đang dùng | `ansible-config validate` |
+| `list` | View supported settings, descriptions, data types, defaults, and how to configure them | `ansible-config list` |
+| `dump` | View current configuration values after processing relevant configuration sources | `ansible-config dump` |
+| `view` | View contents of the selected configuration file | `ansible-config view` |
+| `init` | Generate a reference configuration template | `ansible-config init --disabled` |
+| `validate` | Check configuration using the validation mechanism of the active Ansible version | `ansible-config validate` |
 
-Những action này có thể hỗ trợ thêm `-c`/`--config` để chỉ định file cấu hình; `list`, `dump`, `init` và `validate` hỗ trợ tùy chọn định dạng; một số action hỗ trợ `-t`/`--type` để tập trung vào loại plugin. Kiểm tra `ansible-config <action> --help` để biết tùy chọn phù hợp phiên bản hiện tại.
+These actions can accept `-c`/`--config` to specify a configuration file; `list`, `dump`, `init`, and `validate` support format options; some actions accept `-t`/`--type` to focus on a plugin type. Check `ansible-config <action> --help` for options supported in your current version.
 
-### 4.2. list: “Có những thiết lập nào?”
+### 4.2. `list`: "Which Settings Exist?"
 
 ```bash
-# Liệt kê các cấu hình Ansible có thể hỗ trợ
+# List Ansible settings supported by this environment
 ansible-config list
 
-# Giới hạn vào nhóm cấu hình lõi (base)
+# Limit to core (base) settings
 ansible-config list -t base
 
-# Tập trung vào loại plugin kết nối
+# Focus on connection plugin types
 ansible-config list -t connection
 ```
 
-Đầu ra `list` hữu ích khi bạn muốn tìm **tên cấu hình chính xác**, mô tả, giá trị mặc định, khóa INI và biến môi trường tương ứng. Ví dụ, cấu hình liên quan số worker song song có tên nội bộ `DEFAULT_FORKS`, được khai báo thông qua khóa `forks` trong `[defaults]` hoặc biến môi trường phù hợp.
+`list` output is useful when finding the **exact setting name**, description, default value, INI key, and corresponding environment variable. For example, the setting controlling parallel worker count has the internal name `DEFAULT_FORKS`, configured via the `forks` key under `[defaults]` or the corresponding environment variable.
 
-Tùy chọn `-t` liên quan **loại cấu hình/plugin**, không phải hostname hay nhóm inventory. Danh sách cấu hình được hiển thị có thể phụ thuộc phiên bản Ansible và các plugin/collection đã cài.
+The `-t` option refers to the **configuration/plugin type**, not a hostname or inventory group. Which settings appear depends on your Ansible version and installed plugins/collections.
 
-### 4.3. dump: “Giá trị nào đang có hiệu lực trong lớp cấu hình?”
+### 4.3. `dump`: "Which Values Are Effective in the Config Layer?"
 
 ```bash
-# Xem toàn bộ giá trị cấu hình đang được tải
+# View all loaded configuration values
 ansible-config dump
 
-# Chỉ hiện mục khác giá trị mặc định, thuận tiện khi điều tra
+# Show only items differing from defaults, convenient for debugging
 ansible-config dump --only-changed
 
-# Xem cấu hình dựa trên một file chỉ định
+# Inspect settings based on a specific file
 ansible-config dump -c ./ansible.cfg
 
-# Xem thiết lập của loại plugin kết nối
+# Inspect settings for connection plugins
 ansible-config dump -t connection
 ```
 
-Một số dòng đầu ra có thể có hình thức như sau (**chỉ là minh họa**, giá trị và cách ghi nguồn có thể thay đổi theo phiên bản):
+Sample output lines might look like (**illustrative only**; values and source labels vary by version):
 
 ```text
 DEFAULT_FORKS(default) = 5
 DEFAULT_HOST_LIST(/path/to/ansible.cfg) = ['/path/to/inventory.ini']
 ```
 
-Phần trong ngoặc giúp nhận biết nguồn giá trị, chẳng hạn mặc định, file cấu hình hoặc biến môi trường. Dùng `--only-changed` khi bạn muốn giảm nhiễu và xác định các thiết lập đang khác mặc định.
+The text in parentheses identifies the value's source, such as default, a config file, or an environment variable. Use `--only-changed` to cut noise and highlight settings differing from defaults.
 
-**Giới hạn quan trọng:** `ansible-config dump` phản ánh lớp **configuration settings** mà Ansible đang nạp. Nó **không mô phỏng toàn bộ ngữ cảnh của một task hoặc host**. Ví dụ, `ansible_user` đặt trong inventory có thể ghi đè cấu hình tài khoản kết nối, và `-i` khi chạy playbook có thể thay đổi inventory được dùng. Muốn điều tra hành vi theo host, cần kiểm tra thêm inventory, playbook, biến và tham số thực thi.
+**Important limitation:** `ansible-config dump` reflects the **configuration settings** layer loaded by Ansible. It **does not simulate the full context of a task or host**. For instance, `ansible_user` in an inventory can override the default login account setting, and `-i` when running a playbook can change the active inventory. To investigate per-host behavior, inspect inventories, playbooks, variables, and execution flags as well.
 
-### 4.4. view: “Nội dung file cấu hình được chọn là gì?”
+### 4.4. `view`: "What Is Inside the Selected Config File?"
 
 ```bash
-# Hiện nội dung file cấu hình hiện tại, nếu có
+# Display the contents of the active config file, if any
 ansible-config view
 
-# Xem một file cụ thể
+# View a specific file
 ansible-config view -c ./ansible.cfg
 ```
 
-Lệnh này trả lời “file chứa gì?”; `dump` phù hợp hơn khi cần biết “giá trị cấu hình đang được Ansible hiểu như thế nào?”. Nếu giá trị trong file khác giá trị do `dump` báo, hãy kiểm tra biến môi trường, đường dẫn file đang được chọn và nguồn cấu hình có ưu tiên cao hơn.
+This command answers "what is written in the file?"; `dump` is better when you need to know "how is Ansible interpreting the config values?". If a value in the file differs from what `dump` reports, check environment variables, the selected file path, and higher-precedence config sources.
 
-### 4.5. init: “Tạo bản mẫu ansible.cfg như thế nào?”
+### 4.5. `init`: "How to Generate a Reference `ansible.cfg`?"
 
 ```bash
-# Tạo mẫu ở file mới để xem các lựa chọn cấu hình
+# Generate a template in a new file to inspect available options
 ansible-config init --disabled > ansible-reference.cfg
 
-# Tạo mẫu rộng hơn, bao gồm thiết lập của các loại plugin
+# Generate a broader template including plugin-type settings
 ansible-config init --disabled -t all > ansible-all-reference.cfg
 ```
 
-`--disabled` khiến các mục được comment, giúp bạn xem chú thích và chọn các khóa cần bật. Hai lệnh trên **ghi file ở thư mục hiện tại** và shell có thể ghi đè file cùng tên; chỉ dùng các tên đích chưa tồn tại hoặc đã được chủ động chuẩn bị. Đừng sao chép toàn bộ bản mẫu thành cấu hình hoạt động nếu không hiểu từng thiết lập: cấu hình tối thiểu dễ bảo trì hơn.
+`--disabled` comments out entries so you can read comments and choose which keys to enable. Both commands **write files in the current directory** and the shell may overwrite existing files of the same name; only target unused filenames or intentionally prepared paths. Do not copy an entire template as an active config without understanding each setting: minimal configs are easier to maintain.
 
-Ví dụ một `ansible.cfg` nhỏ cho dự án:
+Example minimal `ansible.cfg` for a project:
 
 ```ini
 [defaults]
@@ -172,23 +172,23 @@ forks = 10
 roles_path = ./roles
 ```
 
-Với nhiều thiết lập dạng đường dẫn, Ansible diễn giải đường dẫn tương đối dựa trên vị trí file `ansible.cfg` đã chọn. Quy tắc có ngoại lệ theo từng cấu hình; hãy kiểm tra định nghĩa cụ thể qua `ansible-config list` hoặc tài liệu tương ứng.
+For many path settings, Ansible resolves relative paths relative to the location of the selected `ansible.cfg`. Exceptions exist per setting; check specific definitions via `ansible-config list` or official docs.
 
-### 4.6. validate: “File cấu hình có vấn đề không?”
+### 4.6. `validate`: "Are There Issues with the Config File?"
 
 ```bash
-# Kiểm tra cấu hình đang được chọn
+# Validate the active config
 ansible-config validate
 
-# Kiểm tra một file được chỉ định rõ
+# Validate a specifically indicated file
 ansible-config validate -c ./ansible.cfg
 ```
 
-Action `validate` xuất hiện trong các phiên bản Ansible hiện hành; nếu bản đang cài không có action này, hãy kiểm tra `ansible-config --help` và dùng các cơ chế kiểm tra mà bản đó hỗ trợ. Việc kiểm tra cấu hình không thay thế `ansible-playbook --syntax-check`, kết nối thực tế, xác minh quyền hoặc chạy thử thay đổi.
+The `validate` action exists in current Ansible versions; if your installed version lacks this action, check `ansible-config --help` and use the validation checks your version supports. Validating config does not replace `ansible-playbook --syntax-check`, real connectivity checks, privilege verification, or dry-run testing.
 
-## 5. Thực hành phân biệt file cấu hình và giá trị hiện tại
+## 5. Hands-On: Distinguishing Config Files from Active Values
 
-Giả sử dự án có cấu hình:
+Suppose a project has:
 
 ```ini
 # ansible.cfg
@@ -197,67 +197,67 @@ inventory = ./inventory.ini
 forks = 10
 ```
 
-Trên Linux/macOS, thực hiện ở thư mục dự án:
+On Linux/macOS, run in the project directory:
 
 ```bash
-# Xác nhận Ansible đang chọn file nào
+# Confirm which file Ansible selects
 ansible --version
 
-# Xem nội dung file vừa chọn
+# Inspect contents of the selected file
 ansible-config view
 
-# Xem các thiết lập thay đổi so với mặc định
+# Inspect settings changed from defaults
 ansible-config dump --only-changed
 
-# Chỉ dùng một giá trị biến môi trường cho lần gọi cụ thể
+# Apply an environment variable value for one specific invocation
 ANSIBLE_FORKS=3 ansible-config dump --only-changed
 ```
 
-Ở lệnh cuối, `ANSIBLE_FORKS` được đặt cho **tiến trình lệnh đó**; giá trị `forks` trong file không đổi. Đây là một thí nghiệm để thấy biến môi trường có thể ghi đè thiết lập từ file. Vì đầu ra có thể dài, bạn có thể lọc thủ công mục `DEFAULT_FORKS`. Việc định dạng câu lệnh đặt biến môi trường trong ví dụ theo chuẩn shell POSIX; PowerShell và các shell khác có cú pháp đặt biến riêng.
+In the last command, `ANSIBLE_FORKS` is set for **that command process only**; the `forks` value in the file stays unchanged. This experiment demonstrates that environment variables can override file settings. Since output can be long, filter manually for `DEFAULT_FORKS`. The inline variable syntax above follows POSIX shell conventions; PowerShell and other shells use their own syntax for setting environment variables.
 
-**Điểm dễ nhầm:** `-c` của `ansible-config dump -c ./ansible.cfg` nghĩa là **chỉ định file cấu hình**. Trong `ansible-playbook -c ssh`, `-c` lại mang ý nghĩa **connection type**. Luôn đối chiếu trợ giúp của chính lệnh đang chạy.
+**Common pitfall:** `-c` in `ansible-config dump -c ./ansible.cfg` means **specify the config file**. In `ansible-playbook -c ssh`, `-c` means **connection type**. Always check `--help` for the exact command you are running.
 
-## 6. Tra cứu bằng ansible-doc
+## 6. Inspecting Documentation with `ansible-doc`
 
-### 6.1. Tra cứu module mặc định
+### 6.1. Looking Up Default Modules
 
-`ansible-doc` đọc tài liệu đi kèm những plugin/module mà môi trường Ansible **có khả năng tìm thấy**. Mặc định, loại được tra cứu là `module`:
+`ansible-doc` reads documentation bundled with plugins/modules that the Ansible environment **can find**. By default, the plugin type queried is `module`:
 
 ```bash
-# Liệt kê module và mô tả ngắn
+# List modules and short descriptions
 ansible-doc -l
 
-# Tương đương, nêu rõ loại module
+# Equivalent, explicitly specifying type module
 ansible-doc -t module -l
 
-# Đọc toàn bộ tài liệu module dùng để sao chép file
+# Read full docs for the file-copy module
 ansible-doc ansible.builtin.copy
 
-# Xem dạng snippet thuận tiện chèn vào playbook
+# View a snippet suitable for inserting into a playbook
 ansible-doc -s ansible.builtin.copy
 ```
 
-Tài liệu module thường có phần mô tả, danh sách **options** (tham số), kiểu dữ liệu, bắt buộc hay không, giá trị mặc định, ghi chú, ví dụ và **return values** (giá trị trả về). Không phải mọi module có cấu trúc đầu ra hoàn toàn giống nhau.
+Module documentation typically includes a description, a list of **options** (parameters), data types, required flags, defaults, notes, examples, and **return values**. Not every module has an identical output structure.
 
-Khi tìm một module, hãy chú ý:
+When checking a module, pay attention to:
 
-1. **Tên đầy đủ (FQCN):** `ansible.builtin.copy`, `ansible.builtin.template` hay `ansible.builtin.apt`. FQCN giúp làm rõ module thuộc collection nào.
-2. **Tham số bắt buộc:** ví dụ `dest` của `ansible.builtin.copy`, và những điều kiện giữa `src` với `content`.
-3. **Kiểu và giá trị hợp lệ:** `bool`, `path`, `list`, các lựa chọn như `present`/`absent` tùy module.
-4. **Idempotency, check mode, diff mode:** mức hỗ trợ là đặc tính **của từng module**, không được giả định giống nhau.
-5. **Yêu cầu runtime:** chẳng hạn nhiều module Linux cần Python trên managed node; một số plugin có logic thực thi trên control node.
+1. **Fully Qualified Collection Name (FQCN):** `ansible.builtin.copy`, `ansible.builtin.template`, or `ansible.builtin.apt`. FQCN clarifies which collection owns the module.
+2. **Required parameters:** such as `dest` for `ansible.builtin.copy`, and mutual/conditional rules between `src` and `content`.
+3. **Valid types and choices:** `bool`, `path`, `list`, or choices like `present`/`absent` depending on the module.
+4. **Idempotency, check mode, diff mode:** support levels are **per-module** properties; never assume all modules support them identically.
+5. **Runtime requirements:** for instance, many Linux modules need Python on the managed node; some plugins run logic on the control node.
 
-### 6.2. Đọc snippet và chuyển thành task đúng ngữ cảnh
+### 6.2. Reading Snippets and Writing Context-Appropriate Tasks
 
-`ansible-doc -s` cho snippet của các loại plugin được hỗ trợ, gồm module; snippet không phải lúc nào cũng là một playbook hoàn chỉnh. Ví dụ tự xây dựng sau khi tra cứu `ansible.builtin.copy`:
+`ansible-doc -s` prints snippets for supported plugin types, including modules; snippets are not always complete playbooks. Example constructed after checking `ansible.builtin.copy`:
 
 ```yaml
 ---
-- name: Quan ly file cau hinh tren web server
+- name: Manage config file on web servers
   hosts: web
   become: true
   tasks:
-    - name: Trien khai cau hinh ung dung
+    - name: Deploy application config
       ansible.builtin.copy:
         src: files/app.conf
         dest: /etc/myapp/app.conf
@@ -266,133 +266,133 @@ Khi tìm một module, hãy chú ý:
         mode: '0644'
 ```
 
-Trong ví dụ này, `src` là nguồn file phía control node (trong ngữ cảnh của task), `dest` là đường dẫn trên managed node. Người học có thể đọc `ansible-doc ansible.builtin.copy` để kiểm tra các tùy chọn liên quan symlink, backup, checksum, quyền file và mức hỗ trợ `--check`/`--diff`. Thư mục đích `/etc/myapp` cần tồn tại hoặc được tạo bằng task phù hợp.
+In this example, `src` is the source file on the control node (in task context), and `dest` is the path on the managed node. You can read `ansible-doc ansible.builtin.copy` to check options related to symlinks, backups, checksums, file permissions, and `--check`/`--diff` support. The target directory `/etc/myapp` must exist or be created by an appropriate task.
 
-Để tra cứu module dựng cấu hình bằng Jinja2:
+To look up the Jinja2 template rendering module:
 
 ```bash
 ansible-doc ansible.builtin.template
 ansible-doc -s ansible.builtin.template
 ```
 
-Đọc phần `src` và `dest` rồi phân biệt: `template` **render nội dung Jinja2** thành file ở máy đích; `copy` sao chép nội dung theo yêu cầu module. Lựa chọn đúng module giúp playbook rõ mục đích và dễ chạy lại.
+Read `src` and `dest` and distinguish: `template` **renders Jinja2 content** into a file on the target machine; `copy` copies content as instructed by the module. Choosing the right module keeps playbooks clear and repeatable.
 
-### 6.3. Chọn đúng loại plugin bằng -t
+### 6.3. Selecting the Right Plugin Type with `-t`
 
-`ansible-doc` không chỉ dành cho module. Tùy chọn `-t` cho biết loại thành phần bạn muốn xem:
+`ansible-doc` is not limited to modules. `-t` specifies the component type you want to view:
 
-| Loại tra cứu | Câu lệnh ví dụ | Dùng khi |
+| Lookup Type | Example Command | When to Use |
 | --- | --- | --- |
-| **Module** | `ansible-doc -t module ansible.builtin.copy` | Cần biết tham số của task |
-| **Connection plugin** | `ansible-doc -t connection ansible.builtin.ssh` | Tìm các tùy chọn kết nối SSH |
-| **Lookup plugin** | `ansible-doc -t lookup ansible.builtin.env` | Cần lấy dữ liệu từ môi trường của control node |
-| **Inventory plugin** | `ansible-doc -t inventory ansible.builtin.ini` | Xem cách parse một loại inventory |
-| **Keyword** | `ansible-doc -t keyword become` | Muốn hiểu một keyword trong playbook |
-| **Filter plugin** | `ansible-doc -t filter ansible.builtin.default` | Xem một bộ lọc Jinja2 |
+| **Module** | `ansible-doc -t module ansible.builtin.copy` | Need task parameters |
+| **Connection plugin** | `ansible-doc -t connection ansible.builtin.ssh` | Looking up SSH connection options |
+| **Lookup plugin** | `ansible-doc -t lookup ansible.builtin.env` | Need data from the control node environment |
+| **Inventory plugin** | `ansible-doc -t inventory ansible.builtin.ini` | Checking how an inventory format is parsed |
+| **Keyword** | `ansible-doc -t keyword become` | Understanding a playbook keyword |
+| **Filter plugin** | `ansible-doc -t filter ansible.builtin.default` | Inspecting a Jinja2 filter |
 
-Ví dụ khi cần tìm plugin thay vì biết sẵn tên:
+Examples when searching for plugins rather than knowing the exact name beforehand:
 
 ```bash
-# Liệt kê lookup plugin
+# List lookup plugins
 ansible-doc -t lookup -l
 
-# Liệt kê connection plugin
+# List connection plugins
 ansible-doc -t connection -l
 
-# Tra cứu cụ thể một lookup plugin
+# Inspect a specific lookup plugin
 ansible-doc -t lookup ansible.builtin.env
 
-# Tra cứu keyword của playbook
+# Inspect a playbook keyword
 ansible-doc -t keyword become
 ```
 
-Một số loại khác được `ansible-doc` hỗ trợ có thể gồm `become`, `callback`, `strategy`, `test`, `role`, `vars`, `shell`, `cache` và nhóm plugin mạng. Danh sách chính xác phụ thuộc phiên bản; xem `ansible-doc --help`. Tùy chọn `-s` hiện được tài liệu hỗ trợ cho `module`, `lookup` và `inventory`; không nên dùng `-s` cho mọi loại plugin một cách mặc định.
+Other types supported by `ansible-doc` can include `become`, `callback`, `strategy`, `test`, `role`, `vars`, `shell`, `cache`, and network plugin groups. The exact list depends on your version; check `ansible-doc --help`. The `-s` option is currently documented for `module`, `lookup`, and `inventory`; do not use `-s` on every plugin type by default.
 
-### 6.4. Lọc danh sách và xuất dữ liệu cho công cụ khác
+### 6.4. Filtering Lists and Exporting Data for Tooling
 
 ```bash
-# Danh sách module được Ansible tìm thấy
+# List modules found by Ansible
 ansible-doc -t module -l
 
-# Xem tên plugin cùng đường dẫn file nguồn
+# View plugin names alongside source file paths
 ansible-doc -t module -F
 
-# Xuất tài liệu module dưới dạng JSON
+# Export module documentation as JSON
 ansible-doc -t module -j ansible.builtin.copy
 ```
 
-`-F` hữu ích khi một module/plugin bị trùng tên hoặc bạn cần biết nó đến từ bản cài đặt nào. `-j` giúp công cụ khác đọc cấu trúc tài liệu; JSON hiển thị mô tả module, không phản ánh giá trị thực của một host đang chạy.
+`-F` is helpful when module/plugin names collide or when you need to see which installation provides it. `-j` lets other tools consume structured documentation; JSON represents module docs, not live state from a running host.
 
-Trong dự án sử dụng collections, tên ngắn có thể gây mơ hồ. Ví dụ một module thuộc `community.general` chỉ xuất hiện khi collection phù hợp đã được cài đặt và ở đường dẫn mà môi trường Ansible tìm thấy. Dùng **FQCN** khi viết playbook và tra cứu tài liệu để giảm nhầm lẫn giữa các collection.
+In projects using collections, short names can be ambiguous. For example, a module in `community.general` appears only when that collection is installed in a path Ansible searches. Use **FQCN** when writing playbooks and reading docs to avoid confusion across collections.
 
-## 7. Tình huống thực tế: cấu hình và tài liệu tác động đến playbook thế nào?
+## 7. Real-World Scenario: How Config and Docs Affect Playbooks
 
-Giả sử nhóm vận hành cần triển khai hai web server qua inventory, dùng template Jinja2 và một role cài đặt Nginx. Một kỹ sư thấy máy của mình chạy song song 10 host, trong khi pipeline CI chỉ chạy 5 host; một kỹ sư khác không nhớ module `template` có hỗ trợ `mode` hay không.
+Suppose an operations team needs to deploy two web servers via an inventory using a Jinja2 template and an Nginx installation role. One engineer sees 10 hosts running in parallel locally, while CI runs only 5; another engineer forgets whether the `template` module supports `mode`.
 
-Quy trình tìm nguyên nhân:
+Troubleshooting workflow:
 
 ```mermaid
 flowchart TD
-    Q["Bắt đầu kiểm tra sự khác biệt"] --> A{"Khác hành vi chạy<br/>hay chưa rõ cú pháp task?"}
-    A -->|"Khác hành vi chạy"| B["ansible --version<br/>ansible-config view"]
+    Q["Start investigating discrepancy"] --> A{"Runtime behavior differs<br/>or task syntax unclear?"}
+    A -->|"Runtime behavior differs"| B["ansible --version<br/>ansible-config view"]
     B --> C["ansible-config dump --only-changed"]
-    C --> D["Kiểm tra file, biến môi trường,<br/>CLI, inventory và biến host"]
-    A -->|"Chưa rõ cú pháp task"| E["ansible-doc -t module ansible.builtin.template"]
-    E --> F["Xem options, examples, return values"]
-    F --> G["Viết task theo FQCN và<br/>kiểm tra playbook"]
-    D --> H["Đối chiếu kết quả trên môi trường dự kiến"]
+    C --> D["Check file, env vars,<br/>CLI, inventory, and host vars"]
+    A -->|"Task syntax unclear"| E["ansible-doc -t module ansible.builtin.template"]
+    E --> F["Check options, examples, return values"]
+    F --> G["Write task with FQCN and<br/>validate playbook"]
+    D --> H["Verify results in the target environment"]
     G --> H
 ```
 
-Kết quả tra cứu được kết hợp:
+Combining the lookup results:
 
-- Với vấn đề số tiến trình, `ansible-config dump` cho biết giá trị `forks` trong lớp cấu hình và nguồn liên quan; cần kiểm tra thêm tham số `-f`/`--forks` của `ansible-playbook` vì CLI có thể ghi đè cấu hình.
-- Với module template, `ansible-doc ansible.builtin.template` cho biết tham số và giới hạn sử dụng; kỹ sư có thể tạo task render file dưới `/etc/...` với `become` đúng quyền.
-- Với roles và collections, nếu không thấy module cần dùng trong `ansible-doc -l`, cần kiểm tra bộ collection đã được cài trong môi trường điều khiển. Module nằm trong collection khác có thể có tên FQCN và yêu cầu runtime khác.
-- Với dữ liệu nhạy cảm, `ansible-doc` có thể chỉ ra module nào xử lý tham số chứa mật khẩu; quản lý bí mật bằng Vault hoặc secret store và dùng `no_log: true` trong task thích hợp. Không đưa giá trị bí mật vào ví dụ hoặc output log công khai.
+- For concurrency, `ansible-config dump` reveals the `forks` value in the configuration layer and its source; also check `-f`/`--forks` passed to `ansible-playbook`, since CLI flags can override config.
+- For the template module, `ansible-doc ansible.builtin.template` shows parameters and usage limits; the engineer can write a task rendering files under `/etc/...` with proper `become` privileges.
+- For roles and collections, if a required module is missing from `ansible-doc -l`, inspect which collections are installed in the control environment. Modules in another collection may have different FQCNs and runtime requirements.
+- For sensitive data, `ansible-doc` can point out parameters accepting passwords; manage secrets via Vault or a secret store and use `no_log: true` on appropriate tasks. Never put secrets in examples or public log outputs.
 
-## 8. Các lỗi phổ biến và cách xác định nguyên nhân
+## 8. Common Errors and Root-Cause Diagnosis
 
-| Triệu chứng | Nguyên nhân cần nghĩ đến | Bước kiểm tra |
+| Symptom | Potential Cause | Check Step |
 | --- | --- | --- |
-| `ansible-config view` hiển thị file khác mong đợi | `ANSIBLE_CONFIG` đang trỏ nơi khác; thư mục làm việc thay đổi | `ansible --version` để xem `config file`; kiểm tra môi trường chạy |
-| Chỉnh `ansible.cfg` nhưng hành vi không đổi | Đang sửa file không được chọn, hoặc giá trị bị nguồn ưu tiên cao hơn ghi đè | `ansible-config dump --only-changed`; đối chiếu biến môi trường, CLI và biến host |
-| `ansible-config dump` không thể hiện tài khoản SSH như mong đợi | Tài khoản nằm trong `ansible_user` của inventory/playbook, không đơn thuần là config lõi | Kiểm tra inventory và biến Ansible của host đang chạy |
-| `ansible-doc <name>` không tìm được module | Sai FQCN, thiếu collection, khác Python environment hoặc đường dẫn collection | `ansible --version`, `ansible-doc -l`, tên collection cần cài |
-| `ansible-doc -s` báo tùy chọn không hợp lệ | Plugin type không hỗ trợ snippet hoặc dùng sai tổ hợp tham số | `ansible-doc --help`, chạy `ansible-doc -t <type> <name>` đầy đủ |
-| Tham số hợp lệ trên laptop nhưng lỗi trong CI | Phiên bản ansible-core, collection hoặc runtime khác nhau | Kiểm tra phiên bản, kết quả `ansible-doc` và đường dẫn plugin ở hai môi trường |
-| `ansible-config validate` không được nhận diện | Bản Ansible cũ hơn hoặc cách cung cấp CLI khác | `ansible-config --help`, nâng cấp có kiểm soát hoặc dùng cách kiểm tra mà phiên bản đó hỗ trợ |
+| `ansible-config view` shows an unexpected file | `ANSIBLE_CONFIG` points elsewhere; working directory changed | `ansible --version` to see `config file`; inspect execution environment |
+| Editing `ansible.cfg` does not change behavior | Editing an unselected file, or a higher-precedence source overrides the value | `ansible-config dump --only-changed`; compare env vars, CLI, and host vars |
+| `ansible-config dump` does not show the expected SSH user | Account comes from `ansible_user` in inventory/playbook, not just core config | Inspect inventory and Ansible variables for the active host |
+| `ansible-doc <name>` cannot find module | Wrong FQCN, missing collection, different Python environment, or wrong collection path | `ansible --version`, `ansible-doc -l`, collection name to install |
+| `ansible-doc -s` reports invalid option | Plugin type does not support snippets or invalid flag combination | `ansible-doc --help`, run full `ansible-doc -t <type> <name>` |
+| Parameters work on laptop but fail in CI | Different `ansible-core`, collection, or runtime versions | Compare versions, `ansible-doc` output, and plugin paths in both environments |
+| `ansible-config validate` not recognized | Older Ansible version or different CLI build | `ansible-config --help`, upgrade carefully or use checks supported by that version |
 
-### Các ngộ nhận cần tránh
+### Misconceptions to Avoid
 
-**“Đọc ansible.cfg là biết mọi thiết lập có hiệu lực.”** Cần phân biệt file đang được chọn, biến môi trường, tham số CLI, keyword và biến của host; chúng có thứ tự ưu tiên khác nhau.
+**"Reading `ansible.cfg` tells you every effective setting."** Distinguish the selected file, environment variables, CLI flags, keywords, and host variables; they have different precedence levels.
 
-**“ansible-config dump là báo cáo đầy đủ mọi biến playbook.”** `dump` nói về các thiết lập cấu hình mà công cụ quản lý. Biến inventory, `hostvars`, `extra-vars` và tham số truyền thẳng cho module cần được kiểm tra qua các nguồn riêng.
+**"`ansible-config dump` reports every playbook variable."** `dump` covers tool-level configuration settings. Inventory variables, `hostvars`, `extra-vars`, and module-specific parameters must be checked in their respective sources.
 
-**“ansible-doc luôn liệt kê mọi module trên Internet.”** Công cụ đọc tài liệu của plugin/module tìm thấy trong môi trường cài đặt hiện tại. Tài liệu website có thể liệt kê collection mà control node chưa cài.
+**"`ansible-doc` lists every module on the Internet."** It reads documentation for plugins/modules found in the current installation. Website docs may list collections not yet installed on your control node.
 
-**“ansible-doc -s tạo playbook chạy được ngay.”** Snippet là khung tham số; còn cần `hosts`, vị trí task, biến, quyền, files/templates liên quan và kiểm tra thực tế.
+**"`ansible-doc -s` produces a ready-to-run playbook."** A snippet is only a parameter skeleton; you still need `hosts`, task placement, variables, permissions, associated files/templates, and actual testing.
 
-**“Kiểm tra cấu hình xong là đủ an toàn để triển khai.”** Vẫn cần đối chiếu inventory, dùng `--syntax-check`, `--check`/`--diff` khi module hỗ trợ, giới hạn phạm vi và xác minh kết quả.
+**"Checking config is enough to deploy safely."** You still need to verify inventories, use `--syntax-check`, run `--check`/`--diff` where supported, limit scope, and verify outcomes.
 
-## 9. Bài thực hành tự kiểm chứng
+## 9. Self-Verification Practice Exercise
 
-Thực hành trong một thư mục thử nghiệm trên control node có Ansible. Mỗi bước cho ra một bằng chứng quan sát được:
+Practice in a test directory on a control node with Ansible installed. Each step yields observable evidence:
 
-1. Chạy `ansible --version` và ghi lại đường dẫn `config file`, phiên bản `ansible-core`.
-2. Dùng `ansible-config list` tìm cấu hình `DEFAULT_FORKS`; xác định khóa INI và biến môi trường tương ứng.
-3. Chuẩn bị một file `ansible.cfg` nhỏ với `forks = 10`; dùng `ansible-config dump -c ./ansible.cfg --only-changed` để tìm giá trị nhận được. Không ghi đè file của dự án đang dùng.
-4. Chạy lại với biến môi trường `ANSIBLE_FORKS` khác giá trị trong file, quan sát nguồn và giá trị khi `dump` hiển thị.
-5. Dùng `ansible-doc ansible.builtin.copy` và `ansible-doc -s ansible.builtin.copy` để xác định `src`, `dest`, `mode`, rồi tự viết một task triển khai file có quyền rõ ràng.
-6. Dùng `ansible-doc -t lookup ansible.builtin.env` và giải thích vì sao lookup này đọc môi trường trên **control node**, không phải tự động đọc biến môi trường trên managed node.
-7. Dùng `ansible-doc -t keyword become`, phân biệt keyword này với tham số module và với quyền đăng nhập ban đầu.
+1. Run `ansible --version` and note the `config file` path and `ansible-core` version.
+2. Use `ansible-config list` to locate `DEFAULT_FORKS`; identify its INI key and corresponding environment variable.
+3. Prepare a small `ansible.cfg` with `forks = 10`; run `ansible-config dump -c ./ansible.cfg --only-changed` to observe the resolved value. Do not overwrite your active project's file.
+4. Re-run with `ANSIBLE_FORKS` set differently from the file value and observe the source and value printed by `dump`.
+5. Use `ansible-doc ansible.builtin.copy` and `ansible-doc -s ansible.builtin.copy` to identify `src`, `dest`, and `mode`, then write a task deploying a file with explicit permissions.
+6. Run `ansible-doc -t lookup ansible.builtin.env` and explain why this lookup reads the **control node** environment rather than automatically reading environment variables on managed nodes.
+7. Run `ansible-doc -t keyword become` and distinguish this keyword from module parameters and initial login privileges.
 
-**Tiêu chí hoàn thành:** bạn chỉ ra được Ansible lấy file cấu hình ở đâu, phân biệt giá trị mặc định và giá trị bị ghi đè, đọc được tài liệu một module/plugin theo FQCN, và giải thích được vì sao hai control node có thể chạy cùng một playbook nhưng cho kết quả khác nhau khi cấu hình, collection hoặc phiên bản không đồng nhất.
+**Completion criteria:** you can show where Ansible obtains its config file, distinguish default values from overridden values, read module/plugin docs by FQCN, and explain why two control nodes running the same playbook can produce different outcomes when configs, collections, or versions diverge.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Ansible — ansible-config CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-config.html): action `list`, `dump`, `view`, `init`, `validate` và các tùy chọn.
-- [Ansible — ansible-doc CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-doc.html): tra cứu module, plugin, keyword, snippet, đường dẫn và định dạng JSON.
-- [Ansible — Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): danh mục và cơ chế cấu hình.
-- [Ansible — Precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): thứ tự ưu tiên của config, CLI, playbook và variables.
-- [Ansible — Configuring Ansible](https://docs.ansible.com/projects/ansible/latest/intro_configuration.html): cách tạo và tổ chức `ansible.cfg`.
+- [Ansible — ansible-config CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-config.html): `list`, `dump`, `view`, `init`, `validate` actions and options.
+- [Ansible — ansible-doc CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-doc.html): inspecting modules, plugins, keywords, snippets, paths, and JSON format.
+- [Ansible — Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): settings catalog and configuration mechanisms.
+- [Ansible — Precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): precedence of config, CLI, playbooks, and variables.
+- [Ansible — Configuring Ansible](https://docs.ansible.com/projects/ansible/latest/intro_configuration.html): creating and organizing `ansible.cfg`.

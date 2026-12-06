@@ -1,89 +1,89 @@
-# Đọc condition để xác minh Gateway hoặc route được chấp nhận và hoạt động
+# Reading Conditions to Verify Gateway or Route Acceptance and Readiness
 
-## 1. Bài toán: YAML hợp lệ nhưng đường truy cập chưa hoạt động
+## 1. The problem: valid YAML, yet access still does not work
 
-Một đội triển khai API theo mô hình Kubernetes Gateway API. Sau khi chạy `kubectl apply`, cả `Gateway` và `HTTPRoute` đều được tạo thành công. Tuy nhiên, thử `curl` tới hostname ứng dụng chỉ nhận HTTP 404, 503 hoặc timeout. Một thành viên nhìn thấy `Accepted=True` và kết luận mạng đã hoạt động; một thành viên khác thấy `Programmed=True` nên cho rằng backend chắc chắn sẵn sàng.
+A team deploys an API using Kubernetes Gateway API. After running `kubectl apply`, both `Gateway` and `HTTPRoute` are created cleanly. Yet running `curl` against the application hostname returns HTTP 404, 503, or times out. One team member sees `Accepted=True` and concludes networking works; another sees `Programmed=True` and assumes the backend is definitely ready.
 
-Cả hai kết luận đều **chưa đủ cơ sở**. Trong Gateway API, **trạng thái khai báo**, **trạng thái controller đã chấp nhận**, **trạng thái cấu hình data plane**, và **khả năng trả lời request thực tế** là các bước khác nhau.
+Both conclusions are **unsubstantiated**. In Gateway API, **declarative state**, **controller acceptance**, **data-plane configuration**, and **real request handling** are separate steps.
 
-Đường đi mong muốn có thể được mô tả:
+The desired path can be described as:
 
 ```text
-GatewayClass được controller chấp nhận
-  -> Gateway dùng GatewayClass, có listener khả dụng
-    -> HTTPRoute gắn đúng Gateway/listener và được chấp nhận
-      -> backendRefs hợp lệ, Service có endpoints
-        -> controller lập trình cấu hình data plane
-          -> DNS/LB/network/TLS/Host/path đi được
-            -> HTTP response từ đúng ứng dụng
+GatewayClass accepted by controller
+  -> Gateway uses GatewayClass, has usable listeners
+    -> HTTPRoute binds to right Gateway/listener and is accepted
+      -> backendRefs valid, Service has endpoints
+        -> controller programs data-plane config
+          -> DNS/LB/network/TLS/Host/path reachable
+            -> HTTP response from the right application
 ```
 
-Đây là một bài trong chương **Ingress và Gateway**, thuộc module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Bài gắn cơ chế quản lý trạng thái mong muốn với Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và vận hành an toàn của workload trên cluster.
+This is a lesson in the **Ingress and Gateway** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It connects desired-state management with Pods, Deployments, Services, networking, storage, scheduling, RBAC, and safe workload operations on clusters.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tìm đúng mảng `conditions` của `GatewayClass`, `Gateway`, **từng listener** và **từng parent của HTTPRoute**.
-2. Diễn giải `type`, `status`, `reason`, `message`, `observedGeneration` và `lastTransitionTime`.
-3. Phân biệt `Accepted`, `Programmed`, `ResolvedRefs` và `Conflicted`; hiểu ý nghĩa khi condition `False`, `Unknown` hoặc chưa xuất hiện.
-4. Kiểm tra `metadata.generation` so với `observedGeneration` để phát hiện status còn cũ sau khi sửa spec.
-5. Phân tích `parentRefs`, `controllerName`, `allowedRoutes`, listener hostname/protocol và `ReferenceGrant`.
-6. Giải thích vì sao `Accepted=True` không bảo đảm **tất cả rules/backends hợp lệ** hoặc HTTP end-to-end đã sẵn sàng.
-7. Dùng `kubectl get -o yaml/jsonpath`, `kubectl describe` và `jq` (nếu đã cài) để điều tra có hệ thống.
-8. Thực hành kiểm tra trạng thái trên Gateway có sẵn và, khi được phép, tạo một HTTPRoute/Service backend nhỏ để kiểm chứng.
-9. Thiết kế bước xác nhận rollout và cảnh báo dựa trên **status mới nhất kết hợp HTTP synthetic test**, không chỉ kiểm tra lệnh `apply` trả thành công.
+1. Locate the exact `conditions` arrays on `GatewayClass`, `Gateway`, **individual listeners**, and **individual parents of HTTPRoute**.
+2. Interpret `type`, `status`, `reason`, `message`, `observedGeneration`, and `lastTransitionTime`.
+3. Distinguish `Accepted`, `Programmed`, `ResolvedRefs`, and `Conflicted`; understand what `False`, `Unknown`, or absent conditions mean.
+4. Compare `metadata.generation` against `observedGeneration` to catch stale status after editing specs.
+5. Analyze `parentRefs`, `controllerName`, `allowedRoutes`, listener hostname/protocol, and `ReferenceGrant`.
+6. Explain why `Accepted=True` does not guarantee **all rules/backends are valid** or end-to-end HTTP is ready.
+7. Use `kubectl get -o yaml/jsonpath`, `kubectl describe`, and `jq` (if installed) to investigate systematically.
+8. Practice inspecting status on an existing Gateway and, when permitted, creating a small HTTPRoute/backend Service to verify.
+9. Design rollout verification and alerts based on **fresh status combined with HTTP synthetic tests**, never solely on `apply` returning zero.
 
-> **An toàn:** Các địa chỉ `*.example`, tên controller và kết quả status trong bài là dữ liệu minh họa. Lab **không cài Gateway API CRDs/controller**, không tạo GatewayClass cấp cluster, không sửa các listener trên Gateway dùng chung và không tự cấp public load balancer. Chỉ tạo tài nguyên trong namespace riêng khi đội nền tảng xác nhận một Gateway thử nghiệm được phép nhận route đó.
+> **Safety:** `*.example` addresses, controller names, and status outputs in this lesson are illustrative data. The lab **does not install Gateway API CRDs/controllers**, create cluster-wide GatewayClasses, edit listeners on shared Gateways, or provision public load balancers. Create resources in a dedicated namespace only when the platform team confirms an authorized test Gateway can accept that route.
 
-## 2. Vị trí của conditions trong mô hình Gateway API
+## 2. Where conditions live in the Gateway API model
 
-### 2.1. Bốn tầng trách nhiệm
+### 2.1. Four layers of responsibility
 
-Một kiến trúc phổ biến:
+A common architecture:
 
 ```mermaid
 flowchart TB
-    GC["GatewayClass (cluster-scoped)"] -->|"spec.gatewayClassName"| GW["Gateway: listener HTTP/HTTPS"]
+    GC["GatewayClass (cluster-scoped)"] -->|"spec.gatewayClassName"| GW["Gateway: HTTP/HTTPS listener"]
     GW -->|"spec.parentRefs"| ROUTE["HTTPRoute: hostname/path/rules"]
     ROUTE -->|"backendRefs"| SVC["Service: port + EndpointSlice"]
-    SVC --> POD["Pod ứng dụng Ready"]
+    SVC --> POD["Ready application Pod"]
     CTRL["Gateway API controller"] -. "reconcile GatewayClass/Gateway/Route" .-> GC
     CTRL -. "program" .-> DP["LB / proxy / data plane"]
-    CLIENT["Client HTTP(S)"] --> DP
+    CLIENT["HTTP(S) Client"] --> DP
     DP --> SVC
 ```
 
-**GatewayClass** định danh lớp implementation qua `spec.controllerName`. **Gateway** yêu cầu listener và endpoint mạng. **HTTPRoute** mô tả luật gắn với Gateway/listener, lựa chọn backend Service. **Controller** quan sát các tài nguyên thuộc phạm vi phụ trách để lập trình data plane.
+**GatewayClass** identifies the implementation class via `spec.controllerName`. **Gateway** requests listeners and network endpoints. **HTTPRoute** declares attachment rules to Gateways/listeners and selects backend Services. The **Controller** watches resources within its scope to program the data plane.
 
-Gateway API giúp thể hiện kết quả reconcile thông qua `status`. Điều này giúp người triển khai phân biệt vấn đề **cấu hình được nhận hay chưa** với vấn đề **traffic thực có đi không**.
+Gateway API surfaces reconciliation results through `status`. This lets operators distinguish **whether config was accepted** from **whether live traffic flows**.
 
-### 2.2. Không phải object nào cũng có `status.conditions` ở cùng đường dẫn
+### 2.2. Not every object stores `status.conditions` at the same path
 
-| Đối tượng | Đường dẫn cần đọc | Nội dung |
+| Object | Path to read | Contents |
 | --- | --- | --- |
-| `GatewayClass` | `status.conditions[]` | Lớp controller có được chấp nhận không |
-| `Gateway` | `status.conditions[]` | Gateway được nhận và cấu hình vào data plane tới đâu |
-| `Gateway` | `status.listeners[].conditions[]` | Trạng thái **riêng từng listener**: cổng, protocol, hostname, refs |
-| `Gateway` | `status.listeners[].attachedRoutes` | Số route attach theo ngữ nghĩa API, **không phải** số endpoint HTTP khỏe |
-| `Gateway` | `status.addresses[]` | Địa chỉ đã được controller ghi nhận/bind, nếu có |
-| `HTTPRoute` | `status.parents[].conditions[]` | Trạng thái route **theo từng parent/controller** |
-| `HTTPRoute` | `status.parents[].parentRef` và `controllerName` | Parent và controller mà nhóm conditions này mô tả |
+| `GatewayClass` | `status.conditions[]` | Whether the controller class is accepted |
+| `Gateway` | `status.conditions[]` | How far the Gateway is accepted and programmed into the data plane |
+| `Gateway` | `status.listeners[].conditions[]` | Status **per individual listener**: port, protocol, hostname, refs |
+| `Gateway` | `status.listeners[].attachedRoutes` | Count of attached routes per API semantics, **not** healthy HTTP endpoints |
+| `Gateway` | `status.addresses[]` | Addresses recorded/bound by the controller, if any |
+| `HTTPRoute` | `status.parents[].conditions[]` | Route status **per parent/controller** |
+| `HTTPRoute` | `status.parents[].parentRef` and `controllerName` | Which parent and controller this condition group describes |
 
-**Lỗi phổ biến:** chạy `kubectl get httproute NAME -o jsonpath='{.status.conditions}'`, thấy rỗng rồi kết luận controller chưa cập nhật. HTTPRoute không đặt trạng thái per-parent ở đường dẫn đó; bạn cần `status.parents[]`.
+**Common mistake:** running `kubectl get httproute NAME -o jsonpath='{.status.conditions}'`, seeing empty output, and assuming the controller hasn't updated it. HTTPRoute does not place per-parent status at that path; you need `status.parents[]`.
 
-### 2.3. Một Route có thể có nhiều parents
+### 2.3. A Route can have multiple parents
 
-`HTTPRoute.spec.parentRefs` có thể tham chiếu nhiều Gateway, thậm chí nhiều listener bằng `sectionName`. Route có thể được chấp nhận ở Gateway A nhưng bị từ chối ở Gateway B.
+`HTTPRoute.spec.parentRefs` can reference multiple Gateways, or even multiple listeners via `sectionName`. A Route may be accepted on Gateway A yet rejected on Gateway B.
 
-Do đó:
+Therefore:
 
-- Không lấy một condition đầu tiên bất kỳ rồi áp lên **mọi** Gateway.
-- Đọc `parentRef.name`, `parentRef.namespace`, `parentRef.sectionName` (nếu có) và `controllerName` cùng conditions.
-- Nếu có nhiều phần tử `status.parents[]`, **đánh giá từng phần tử riêng** với đúng parent mà client sẽ đi qua.
-- Nếu route không có phần tử status tương ứng, có thể controller chưa xử lý hoặc parent không nằm trong phạm vi controller; **không** tự diễn giải thành `Accepted=False`.
+- Never grab an arbitrary first condition and apply it to **every** Gateway.
+- Inspect `parentRef.name`, `parentRef.namespace`, `parentRef.sectionName` (if set), and `controllerName` alongside conditions.
+- When `status.parents[]` has multiple entries, **evaluate each entry individually** for the exact parent clients traverse.
+- If the route lacks a matching status entry, the controller may not have processed it yet or the parent is outside controller scope; **never** assume `Accepted=False` automatically.
 
-## 3. Cấu trúc một Kubernetes condition
+## 3. Anatomy of a Kubernetes condition
 
-Ví dụ một condition **giả lập** của Gateway:
+A **mock** Gateway condition example:
 
 ```yaml
 status:
@@ -96,33 +96,33 @@ status:
       lastTransitionTime: "2026-11-29T01:00:00Z"
 ```
 
-| Field | Cách đọc | Sai lầm cần tránh |
+| Field | How to read | Pitfall to avoid |
 | --- | --- | --- |
-| `type` | Điều kiện được đánh giá, ví dụ `Accepted` | Không coi mọi type là có cùng ngữ nghĩa |
-| `status` | Chuỗi `"True"`, `"False"` hoặc `"Unknown"` | Không nhầm `Unknown` với `False`; cũng không suy rỗng là True |
-| `reason` | Mã nguyên nhân ngắn, ví dụ `Accepted`, `Pending`, `BackendNotFound` | Không phụ thuộc một mã reason không có trong implementation cụ thể |
-| `message` | Mô tả dành cho người vận hành | Có thể thay đổi theo controller/version; không dùng như API contract cố định |
-| `observedGeneration` | Generation của **đối tượng đang đọc** mà controller đã quan sát lúc ghi condition | Nếu thấp hơn `metadata.generation`, condition có thể phản ánh spec cũ |
-| `lastTransitionTime` | Thời điểm trạng thái condition chuyển đổi | Không phải lần cuối controller reconcile, và không phải đo latency HTTP |
+| `type` | Condition being evaluated, e.g. `Accepted` | Never treat every type as having the same polarity |
+| `status` | String `"True"`, `"False"`, or `"Unknown"` | Never confuse `Unknown` with `False`; never assume absent means True |
+| `reason` | Short programmatic reason code, e.g. `Accepted`, `Pending`, `BackendNotFound` | Never depend on a reason string absent in your specific implementation |
+| `message` | Operator-facing description | Can change across controllers/versions; not a fixed API contract |
+| `observedGeneration` | Generation of the **inspected object** observed when writing the condition | If lower than `metadata.generation`, the condition may reflect an old spec |
+| `lastTransitionTime` | Timestamp when the condition status last flipped | Not the last controller reconcile time, and not HTTP latency |
 
-### 3.1. `True`, `False`, `Unknown` và không có condition
+### 3.1. `True`, `False`, `Unknown`, and absent conditions
 
-| Kết quả | Diễn giải hợp lý |
+| Result | Reasonable interpretation |
 | --- | --- |
-| `Accepted=True` | Controller nhận phần cấu hình đủ hợp lệ để có thể tạo tác động; không nhất thiết mọi backend đều hợp lệ |
-| `Accepted=False` | Phần cấu hình không được chấp nhận ở scope đó; xem `reason/message` |
-| `Accepted=Unknown` | Controller chưa thể xác định hoặc status đang chờ xử lý; xem thêm scope/controller |
-| Condition không xuất hiện | Không tự suy True/False; có thể chưa được controller cập nhật, ngoài scope hoặc khác mức API |
-| `ResolvedRefs=False` | Có ít nhất một tham chiếu không hợp lệ/không được phép, dù route có thể vẫn `Accepted=True` |
-| `Conflicted=True` trên listener | Phát hiện xung đột listener; khác chiều dấu với các condition “thành công” |
+| `Accepted=True` | Controller accepted enough valid config to take effect; not necessarily all backends are valid |
+| `Accepted=False` | Config was rejected in that scope; inspect `reason/message` |
+| `Accepted=Unknown` | Controller cannot determine yet or status is pending; check scope/controller |
+| Condition absent | Do not infer True/False; may not be updated yet, out of scope, or different API level |
+| `ResolvedRefs=False` | At least one reference is invalid/unpermitted, even if the route still reports `Accepted=True` |
+| `Conflicted=True` on listener | Listener conflict detected; opposite polarity from "success" conditions |
 
-Một condition mang dấu **tích cực** như `Accepted` thường mong đợi `True`. Condition mang ý nghĩa **sự cố** như `Conflicted` lại mong đợi `False` hoặc không có điều kiện sự cố, tùy implementation/spec. Đừng đặt alert “mọi condition phải True”.
+Positive-polarity conditions like `Accepted` expect `True`. Fault-polarity conditions like `Conflicted` expect `False` or absence of conflict depending on implementation/spec. Never write alerts expecting "every condition must be True."
 
-### 3.2. `observedGeneration` là chìa khóa tránh đọc trạng thái cũ
+### 3.2. `observedGeneration` is the key to avoiding stale status
 
-`metadata.generation` thường tăng khi `spec` của object thay đổi. Controller cập nhật `observedGeneration` trong conditions để báo nó đã xử lý generation nào.
+`metadata.generation` increments whenever an object's `spec` changes. Controllers update `observedGeneration` inside conditions to report which generation they processed.
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -134,46 +134,46 @@ status:
       observedGeneration: 4
 ```
 
-**Không được kết luận** `Accepted=True` này mô tả bản spec ở generation 5. Đây là **status cũ** theo quan hệ generation; phải đợi controller reconcile hoặc điều tra vì sao chưa cập nhật.
+**You cannot conclude** this `Accepted=True` describes the spec at generation 5. It is **stale status** relative to generation; wait for controller reconciliation or investigate why it hasn't updated.
 
-Kiểm tra:
+Verification:
 
 ```text
 metadata.generation == condition.observedGeneration
-    -> condition đã được ghi cho generation hiện tại
+    -> condition was written for the current generation
 
 metadata.generation > condition.observedGeneration
-    -> condition chưa phản ánh bản spec hiện tại
+    -> condition does not yet reflect the current spec
 
-condition bị thiếu observedGeneration / không có status
-    -> không đủ bằng chứng xác nhận controller đã xử lý bản spec hiện tại
+condition missing observedGeneration / empty status
+    -> insufficient evidence to confirm controller processed current spec
 ```
 
-**Nuance:** Gateway, GatewayClass và HTTPRoute là **ba object khác nhau**, mỗi object có `metadata.generation` riêng. Khi xem `HTTPRoute.status.parents[].conditions[]`, so với `HTTPRoute.metadata.generation`, **không** so với generation của Gateway. Khi xem `Gateway.status.listeners[].conditions[]`, so với `Gateway.metadata.generation`.
+**Nuance:** Gateway, GatewayClass, and HTTPRoute are **three distinct objects**, each with its own `metadata.generation`. When inspecting `HTTPRoute.status.parents[].conditions[]`, compare against `HTTPRoute.metadata.generation`, **not** the Gateway's generation. When inspecting `Gateway.status.listeners[].conditions[]`, compare against `Gateway.metadata.generation`.
 
-### 3.3. `lastTransitionTime` không thay thế `observedGeneration`
+### 3.3. `lastTransitionTime` does not replace `observedGeneration`
 
-Nếu controller reconcile nhiều lần mà condition vẫn ở `True`, `lastTransitionTime` có thể **không đổi**. Đây là điều bình thường: nó ghi **thời điểm chuyển trạng thái**, không ghi “kiểm tra gần nhất”.
+If a controller reconciles repeatedly while a condition stays `True`, `lastTransitionTime` will **remain unchanged**. That is normal: it marks **when the status last transitioned**, not "last checked."
 
-Không kết luận điều kiện cũ chỉ từ `lastTransitionTime` có tuổi lớn, và không kết luận điều kiện mới chỉ vì timestamp mới. Hãy xem:
+Never judge status as stale solely from an old `lastTransitionTime`, nor fresh solely from a recent timestamp. Always inspect:
 
-1. `metadata.generation` của object.
-2. `observedGeneration` của **condition cần dùng**.
+1. The object's `metadata.generation`.
+2. `observedGeneration` of the **exact condition**.
 3. `status`, `reason`, `message`.
-4. Sự thay đổi gần nhất của controller/config nếu đáng ngờ.
-5. Traffic thực tế và telemetry.
+4. Recent controller/config changes if suspicious.
+5. Real traffic and telemetry.
 
-### 3.4. Status là quan sát bất đồng bộ
+### 3.4. Status is observed asynchronously
 
-`kubectl apply` có thể được API server chấp nhận trước khi controller đọc spec và cập nhật status. Trong cửa sổ đó, `status.conditions` có thể chưa có hoặc ghi generation cũ.
+`kubectl apply` succeeds at the API server before the controller reads the spec and updates status. During that window, `status.conditions` may be missing or show an old generation.
 
-Đừng viết pipeline giả định `apply` thành công là Gateway đã hoạt động ngay. Sử dụng bước kiểm tra với timeout có giới hạn theo SLO, rồi chạy end-to-end smoke test. Không polling vô hạn hoặc thử dồn request lên controller khi môi trường đang lỗi.
+Never write pipelines assuming `apply` succeeding means the Gateway is instantly live. Poll with a bounded timeout aligned with SLOs, then run end-to-end smoke tests. Never poll infinitely or hammer the controller when the environment is broken.
 
-## 4. Đọc `GatewayClass.status.conditions`
+## 4. Reading `GatewayClass.status.conditions`
 
-### 4.1. GatewayClass phải được implementation nhận
+### 4.1. GatewayClass must be accepted by an implementation
 
-Ví dụ **khái niệm**:
+**Conceptual** example:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -192,58 +192,58 @@ status:
       message: "Managed by the configured Gateway controller"
 ```
 
-Đây là **ảnh chụp spec + status để học**, không phải manifest để áp dụng: người dùng thường không ghi `status` bằng `kubectl apply`; controller là bên quản lý status subresource. `example.com/gateway-controller` là identifier giả.
+This is a **spec + status snapshot for learning**, not a manifest to apply: users do not write `status` via `kubectl apply`; controllers manage the status subresource. `example.com/gateway-controller` is a fake identifier.
 
-`GatewayClass Accepted=True` với generation mới cho biết controller đã nhận lớp Gateway đó trong phạm vi có thể. **Nó chưa cho biết Gateway cụ thể nào đang có listener, địa chỉ hoặc HTTPRoute.**
+`GatewayClass Accepted=True` at the latest generation indicates the controller accepted that Gateway class within its scope. **It does not indicate whether any specific Gateway has listeners, addresses, or HTTPRoutes.**
 
-### 4.2. Trường `supportedFeatures` (nếu implementation công bố)
+### 4.2. The `supportedFeatures` field (if published by implementation)
 
-Một số phiên bản/implementation có `GatewayClass.status.supportedFeatures[]` để công bố tính năng như `HTTPRoute` hoặc những extension cụ thể.
+Some versions/implementations expose `GatewayClass.status.supportedFeatures[]` listing capabilities such as `HTTPRoute` or specific extensions.
 
-Khi cần route/filter ngoài phần core, kiểm tra:
+When relying on non-core routes/filters, inspect:
 
-- Implementation/controller và version.
-- `supportedFeatures` nếu có.
-- Conformance report/tài liệu chính thức của controller.
-- Trạng thái `Accepted`/`ResolvedRefs` thực tế khi cấu hình được thử trong lab.
+- Exact implementation/controller and version.
+- `supportedFeatures` if present.
+- Official conformance reports/documentation for the controller.
+- Live `Accepted`/`ResolvedRefs` status when testing the config in a lab.
 
-Không coi việc `GatewayClass` được chấp nhận là cam kết mọi loại Route hoặc filter nâng cao đều được hỗ trợ.
+Never assume `GatewayClass` being accepted promises every Route kind or advanced filter is supported.
 
-### 4.3. GatewayClass không có condition hoặc `Accepted=False`
+### 4.3. GatewayClass has no condition or `Accepted=False`
 
-Các khả năng:
+Possible causes:
 
-- GatewayClass đang chờ controller.
-- `spec.controllerName` không có implementation đang quản lý.
-- Controller không khỏe hoặc không đủ quyền cập nhật status.
-- Tham số `spec.parametersRef` không hợp lệ/không được hỗ trợ.
-- GatewayClass ngoài phạm vi/số instance controller được phép nhận.
+- GatewayClass is waiting for a controller.
+- `spec.controllerName` has no running implementation managing it.
+- Controller is unhealthy or lacks permissions to update status.
+- `spec.parametersRef` is invalid or unsupported.
+- GatewayClass exceeds allowed scope/instance limits for the controller.
 
-Với quyền chỉ đọc:
+Read-only check:
 
 ```bash
 kubectl --context=kind-lab-k8s get gatewayclasses
 kubectl --context=kind-lab-k8s get gatewayclass lab-gateway-class -o yaml
 ```
 
-Thay tên class bằng **tên thật được trả về**; lệnh trên sẽ `NotFound` nếu cluster không có class giả minh họa. Không tự tạo GatewayClass để “chữa” status; đó là tài nguyên cấp cluster cần đội nền tảng quản trị.
+Replace the class name with the **real name returned**; the second command returns `NotFound` if the cluster lacks the illustrative dummy class. Never create a GatewayClass to "fix" status; that cluster-scoped resource must be managed by the platform team.
 
-## 5. Đọc `Gateway.status.conditions` và `status.addresses`
+## 5. Reading `Gateway.status.conditions` and `status.addresses`
 
-### 5.1. `Accepted` khác `Programmed`
+### 5.1. `Accepted` vs. `Programmed`
 
-Gateway thường có các condition trọng tâm:
+Gateway typically carries two core conditions:
 
-| Condition | Khi `True` diễn giải được gì? | Điều nó chưa chứng minh |
+| Condition | What `True` tells you | What it does not prove |
 | --- | --- | --- |
-| `Accepted` | Cấu hình Gateway được implementation chấp nhận ở mức phù hợp | Listener/TLS/backend riêng lẻ và traffic thực đã hoàn toàn ổn |
-| `Programmed` | Controller đã truyền/lập trình cấu hình được chấp nhận vào datapath tới mức implementation báo cáo | Public DNS, client reachability, HTTP 200, Pod backend Ready |
-| `Ready` nếu có | Một số implementation/version cung cấp tín hiệu bổ sung | Không thay thế tài liệu controller hoặc synthetic traffic test |
-| Các condition bổ sung | Chi tiết về địa chỉ, listener hoặc lỗi theo API/implementation | Không có một tập condition mở rộng giống nhau trên mọi cluster |
+| `Accepted` | Gateway config was accepted by the implementation as valid | Individual listeners/TLS/backends and real traffic are working |
+| `Programmed` | Controller pushed/programmed accepted config into the datapath to the extent reported | Public DNS, client reachability, HTTP 200, Ready backend Pods |
+| `Ready` if present | Extra signal provided by some implementations/versions | Does not replace controller docs or synthetic traffic tests |
+| Additional conditions | Details about addresses, listeners, or errors per API/implementation | No uniform set of extended conditions across every cluster |
 
-Theo mô hình Gateway API, **`Programmed=True` không nhất thiết có nghĩa data plane đã sẵn sàng trả request ngay lập tức**; nó là mốc controller đã lập trình cấu hình và lưu lượng được kỳ vọng sẵn sàng sau đó. Vì vậy đây là **bằng chứng control-plane**, không phải phép thử ứng dụng.
+Under the Gateway API model, **`Programmed=True` does not strictly guarantee the data plane is instantly ready to serve requests**; it marks that the controller programmed the config and traffic is expected to become ready shortly after. Thus it is **control-plane evidence**, not an application test.
 
-### 5.2. Ví dụ Gateway với HTTP listener
+### 5.2. Gateway example with an HTTP listener
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -265,11 +265,11 @@ spec:
           - kind: HTTPRoute
 ```
 
-**Không áp dụng manifest minh họa lên cluster chưa được phê duyệt.** Tạo Gateway có thể kích hoạt controller cấp load balancer hoặc tài nguyên cloud thật, làm phát sinh chi phí hoặc public exposure.
+**Never apply illustrative manifests to unapproved clusters.** Creating a Gateway can trigger the controller to provision real load balancers or cloud resources, incurring costs or public exposure.
 
-`allowedRoutes.namespaces.from: Same` chỉ cho route **cùng namespace với Gateway** attach theo listener này; nếu HTTPRoute ở namespace khác, việc có `parentRefs.namespace` trỏ tới Gateway **không đủ** để được chấp nhận.
+`allowedRoutes.namespaces.from: Same` permits only routes in the **same namespace as the Gateway** to attach to this listener; if an HTTPRoute in another namespace sets `parentRefs.namespace` to the Gateway, that **is not enough** to be accepted.
 
-### 5.3. Ví dụ status minh họa của Gateway
+### 5.3. Illustrative Gateway status example
 
 ```yaml
 metadata:
@@ -320,41 +320,41 @@ status:
           message: "Listener references resolved"
 ```
 
-Đây là **trích đoạn status tổng hợp**, không phải output một controller có thật. Địa chỉ `192.0.2.20` thuộc dải dành cho tài liệu; nó không phải IP public của Gateway lab.
+This is a **synthesized status snippet**, not output from a specific live controller. Address `192.0.2.20` belongs to the documentation IP range, not a real lab Gateway public IP.
 
-Các kết luận hợp lệ:
+Valid conclusions:
 
-- Gateway và listener đã được controller đánh dấu Accepted/Programmed cho generation 2.
-- Listener có một Route được tính vào `attachedRoutes` theo cách API/implementation đang báo cáo.
-- Status có một địa chỉ đã bind/công bố.
-- **Chưa thể kết luận** từ status rằng DNS đã trỏ đúng, port 80 reachable, HTTPRoute backend sẵn sàng hoặc GET tới hostname trả đúng ứng dụng.
+- Gateway and listener are marked Accepted/Programmed for generation 2.
+- The listener counts one attached Route in `attachedRoutes` as reported by API/implementation.
+- Status reports one bound/published address.
+- **You cannot conclude** from status alone that DNS points here, port 80 is reachable, HTTPRoute backends are ready, or `GET` to the hostname returns the right app.
 
-### 5.4. `status.addresses` không phải phép thử network
+### 5.4. `status.addresses` is not a network test
 
-Khi có địa chỉ IP/hostname trong `Gateway.status.addresses`:
+When `Gateway.status.addresses` lists an IP/hostname:
 
-- Đó là địa chỉ được implementation báo cáo là gắn với Gateway.
-- Địa chỉ có thể là **private** và chỉ reachable từ một mạng phù hợp.
-- Network ACL, security groups, LB listener, DNS và TLS có thể vẫn sai.
-- Có controller không cung cấp địa chỉ theo cách bạn dự đoán, hoặc cung cấp chậm.
-- Cấu hình nhiều listener/port vẫn phải xem riêng, không chỉ lấy một địa chỉ.
+- It is the address reported as bound to the Gateway by the implementation.
+- It may be **private**, reachable only from specific networks.
+- Network ACLs, security groups, LB listeners, DNS, and TLS can still be misconfigured.
+- Some controllers do not populate addresses as you might expect, or populate them slowly.
+- Multi-listener/multi-port setups still need per-listener inspection rather than grabbing one address.
 
-Trạng thái có address + `Programmed=True` là **bước để chọn nơi smoke test**, không phải thay thế smoke test.
+Having an address plus `Programmed=True` tells you **where to point your smoke test**, not a replacement for the smoke test.
 
-## 6. Đọc condition của **từng listener**: chỗ dễ bị bỏ sót
+## 6. Reading **per-listener** conditions: an easily missed spot
 
 ### 6.1. `Gateway.status.listeners[]`
 
-Một Gateway có thể có listener `http:80` và `https:443`. Gateway overall `Accepted=True` chưa đủ để khẳng định **cả hai** listener đều hợp lệ.
+A Gateway may define listeners `http:80` and `https:443`. Overall Gateway `Accepted=True` is not enough to prove **both** listeners are valid.
 
-Mỗi entry `status.listeners[]` gắn với `name` của listener, có thể chứa:
+Each `status.listeners[]` entry maps to a listener `name` and can contain:
 
-- `conditions[]`: `Accepted`, `Programmed`, `ResolvedRefs`, `Conflicted` hoặc điều kiện khác tùy API/implementation.
-- `attachedRoutes`: số route được xem là attach ở listener.
-- `supportedKinds[]`: những loại Route listener hỗ trợ theo implementation.
-- Tên listener để đối chiếu `spec.listeners[].name`.
+- `conditions[]`: `Accepted`, `Programmed`, `ResolvedRefs`, `Conflicted`, or other conditions per API/implementation.
+- `attachedRoutes`: count of routes considered attached to this listener.
+- `supportedKinds[]`: Route kinds supported on this listener per implementation.
+- Listener `name` matching `spec.listeners[].name`.
 
-Ví dụ:
+Example:
 
 ```yaml
 status:
@@ -378,49 +378,49 @@ status:
           message: "Listener configuration is not valid"
 ```
 
-Nếu đang điều tra HTTPS, bạn phải đọc listener `https`. Gateway-level status hoặc listener `http` thành công **không phủ nhận** lỗi listener `https`.
+When debugging HTTPS, inspect the `https` listener. Healthy Gateway-level status or a working `http` listener **does not rule out** an invalid `https` listener.
 
-### 6.2. `Conflicted` khi các listener không phân biệt được
+### 6.2. `Conflicted` when listeners cannot be distinguished
 
-Hai listener có tổ hợp port/protocol/hostname xung đột theo quy tắc Gateway API có thể bị implementation đánh dấu **`Conflicted=True`**. Việc xung đột được xử lý theo spec/version và chế độ listener đang dùng, không phải lúc nào cũng có một listener “thắng” khi khai báo trùng trong cùng Gateway.
+Two listeners with conflicting port/protocol/hostname combinations per Gateway API rules can be marked **`Conflicted=True`** by the implementation. Conflict resolution follows spec/version and listener mode; there is not always a single "winning" listener when duplicates exist in one Gateway.
 
 Checklist:
 
-1. Đọc toàn bộ `spec.listeners[]` (name, protocol, port, hostname, TLS).
-2. Đọc `status.listeners[].conditions[]` theo từng name.
-3. Tìm `Conflicted=True`, `Accepted=False`, `ResolvedRefs=False` hoặc `Programmed=False/Unknown`.
-4. Nếu có cơ chế listener bổ sung/extension, kiểm tra các tài nguyên liên quan theo API đang cài.
-5. Chỉnh thiết kế listener có kiểm soát; không đổi listener shared production chỉ để thử.
+1. Inspect all `spec.listeners[]` (`name`, `protocol`, `port`, `hostname`, `tls`).
+2. Inspect `status.listeners[].conditions[]` by `name`.
+3. Look for `Conflicted=True`, `Accepted=False`, `ResolvedRefs=False`, or `Programmed=False/Unknown`.
+4. If listener extensions exist, check related resources per installed API.
+5. Update listener design in a controlled way; never modify shared production listeners just to experiment.
 
-**`Conflicted=True` là tín hiệu lỗi**, không phải dấu hiệu thành công.
+**`Conflicted=True` is a fault signal**, not a success signal.
 
-### 6.3. `ResolvedRefs=False` ở listener
+### 6.3. `ResolvedRefs=False` on a listener
 
-Với HTTPS listener, ví dụ sai `certificateRefs` (Secret không có, sai namespace hoặc không được phép theo policy/API) có thể làm một số reference không được giải quyết. Khi gặp:
+For HTTPS listeners, bad `certificateRefs` (missing Secret, wrong namespace, or disallowed by policy/API) can keep references from resolving. When this happens:
 
-- Đọc `spec.listeners[].tls.certificateRefs[]`.
-- Kiểm tra Secret TLS có tồn tại, type/keys và namespace theo quy tắc reference.
-- Với reference cross-namespace, xác minh có cơ chế cấp phép phù hợp theo spec/controller nếu được hỗ trợ.
-- Không in `Secret.data` hoặc private key ra terminal/ticket.
-- Kiểm tra `reason/message` và condition generation mới nhất.
+- Inspect `spec.listeners[].tls.certificateRefs[]`.
+- Verify the TLS Secret exists with the right type/keys and namespace per reference rules.
+- For cross-namespace references, verify proper authorization mechanisms per spec/controller if supported.
+- Never print `Secret.data` or private keys into terminals/tickets.
+- Inspect `reason/message` and the latest condition generation.
 
-Một listener vẫn có thể được đánh dấu Accepted ở mức nào đó trong khi một reference lỗi, vì API có thể hỗ trợ **cấu hình hợp lệ một phần**. Đừng dùng một condition thay thế mọi điều kiện khác.
+A listener may still report Accepted to some degree while one reference fails, since the API can support **partially valid configs**. Never let one condition substitute for checking all of them.
 
-### 6.4. `attachedRoutes` không bằng số Pod Ready
+### 6.4. `attachedRoutes` does not equal Ready Pod count
 
-`attachedRoutes: 2` nghĩa là controller báo số Route attach theo tiêu chí Gateway API/implementation. Nó **không** trực tiếp đo:
+`attachedRoutes: 2` means the controller reports two Routes attached under Gateway API/implementation criteria. It **does not** directly measure:
 
-- Số Service backend.
-- Số `EndpointSlice`.
-- Số Pod Ready.
-- Số request HTTP thành công.
-- Số hostname được DNS công bố.
+- Number of backend Services.
+- Number of `EndpointSlice`s.
+- Number of Ready Pods.
+- Successful HTTP requests.
+- Hostnames published in DNS.
 
-Một Route attach có thể vẫn trỏ tới backend sai hoặc endpoint rỗng. Hãy luôn đọc **HTTPRoute parent conditions** và kiểm tra Service/Pod độc lập.
+An attached Route can still point to a nonexistent backend or empty endpoints. Always inspect **HTTPRoute parent conditions** and check Service/Pods independently.
 
-## 7. HTTPRoute: status nằm trong `parents[]`, không ở root
+## 7. HTTPRoute: status lives inside `parents[]`, not at root
 
-### 7.1. Một HTTPRoute hợp lệ trỏ tới Gateway
+### 7.1. A valid HTTPRoute pointing to a Gateway
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -449,15 +449,15 @@ spec:
           port: 8080
 ```
 
-Giải thích:
+Explanation:
 
-- `parentRefs` nói Route **muốn gắn** vào Gateway `ingress-platform/shared-gateway`, listener tên `http`.
-- `hostnames[]` cần có phần giao với hostname listener theo quy tắc Gateway API.
-- `backendRefs` chọn Service `orders/orders-service` ở cổng Service 8080. Trường `group: ""` là core API group, và `kind: Service` có thể được lược bỏ theo default.
-- Backend Service cùng namespace Route không cần `ReferenceGrant`, nhưng attachment vào Gateway ở namespace khác vẫn cần `allowedRoutes` của listener chấp thuận namespace Route.
-- Manifest hợp lệ theo schema **không chứng minh** `shared-gateway` tồn tại, listener hợp lệ hoặc controller đã nhận.
+- `parentRefs` states the Route **wants to attach** to Gateway `ingress-platform/shared-gateway`, listener `http`.
+- `hostnames[]` must intersect with the listener hostname per Gateway API rules.
+- `backendRefs` selects Service `orders/orders-service` on Service port 8080. `group: ""` denotes the core API group, and `kind: Service` may be omitted per defaults.
+- A backend Service in the Route's own namespace needs no `ReferenceGrant`, though attaching to a Gateway in another namespace still requires listener `allowedRoutes` to permit the Route's namespace.
+- A schema-valid manifest **does not prove** `shared-gateway` exists, the listener is valid, or the controller picked it up.
 
-### 7.2. Ví dụ `HTTPRoute.status.parents[]`
+### 7.2. Illustrative `HTTPRoute.status.parents[]` example
 
 ```yaml
 metadata:
@@ -488,31 +488,31 @@ status:
           message: "Backend references resolved"
 ```
 
-Đây là **trích đoạn status minh họa**. Các implementation có thể báo thêm `Programmed` cho Route hoặc condition khác. Khi chỉ có `Accepted` và `ResolvedRefs`, không tự giả định `Programmed=True` ở Route; hãy đọc status thực tế và controller docs.
+This is an **illustrative status snippet**. Implementations may also report `Programmed` on Routes or other conditions. When only `Accepted` and `ResolvedRefs` appear, do not assume `Programmed=True` on the Route; read actual status and controller docs.
 
-Với bản trạng thái trên:
+From the status above:
 
-- Route được controller được nêu trong `controllerName` đánh dấu chấp nhận.
-- Các reference được controller ghi nhận hợp lệ.
-- `observedGeneration: 3` khớp Route `metadata.generation: 3`.
-- **Chưa biết** backend Pod có Ready, HTTP data plane có nhận route, DNS/TLS và request end-to-end có thành công không.
+- The Route is marked accepted by the controller named in `controllerName`.
+- References are recorded as valid by the controller.
+- `observedGeneration: 3` matches Route `metadata.generation: 3`.
+- **Still unknown:** whether backend Pods are Ready, the HTTP data plane loaded the route, or DNS/TLS and end-to-end requests succeed.
 
-### 7.3. `parentRef` phải khớp **parent đang điều tra**
+### 7.3. `parentRef` must match the **parent under investigation**
 
-Không chỉ so sánh tên Gateway:
+Do not compare Gateway name alone:
 
-- `group` và `kind` thường là `gateway.networking.k8s.io` / `Gateway`.
-- `name`: tên Gateway.
-- `namespace`: nếu bỏ trong spec thì mặc định cùng namespace Route; trong status có thể được biểu diễn tường minh hoặc theo mặc định API.
-- `sectionName`: nếu chỉ định, gắn tới listener cụ thể theo name.
-- `port`: nếu dùng, có thể chọn các listener theo port; cần đọc semantics cùng `sectionName`.
-- `controllerName`: identifier controller báo status cho entry này.
+- `group` and `kind` are normally `gateway.networking.k8s.io` / `Gateway`.
+- `name`: Gateway name.
+- `namespace`: if omitted in spec, defaults to the Route's namespace; in status it may be populated explicitly or follow API defaults.
+- `sectionName`: if specified, binds to a specific listener by name.
+- `port`: if used, selects listeners by port; check combined semantics with `sectionName`.
+- `controllerName`: identifier of the controller reporting status for this entry.
 
-Một Route có nhiều parentRefs có thể có một entry `Accepted=True` và một entry `Accepted=False`. Đừng lấy trường `status.parents[0].conditions[0]` rồi coi là “route đã chấp nhận ở mọi nơi”.
+A Route with multiple `parentRefs` can have one entry `Accepted=True` and another `Accepted=False`. Never read `status.parents[0].conditions[0]` and treat it as "route accepted everywhere."
 
-### 7.4. `Accepted=True` không đồng nghĩa **mọi backend valid**
+### 7.4. `Accepted=True` does not mean **every backend is valid**
 
-Ví dụ Route có một backend tồn tại và một backend Service sai tên. Một controller tuân theo ngữ nghĩa Gateway API có thể báo:
+Suppose a Route lists one existing backend and one misspelled Service name. A controller following Gateway API semantics can report:
 
 ```yaml
 conditions:
@@ -529,28 +529,28 @@ conditions:
     message: "One backend Service cannot be found"
 ```
 
-Tại sao? **Một phần rule có thể vẫn có thể được lập trình**, trong khi reference khác không hợp lệ. Đối với HTTPRoute, một backend bị invalid có thể khiến phần request được chọn vào backend đó nhận lỗi HTTP, dù các backend hợp lệ vẫn phục vụ.
+Why? **Part of the rules can still be programmed**, while another reference is invalid. For an HTTPRoute, an invalid backend can cause requests directed to that backend to fail HTTP while other valid backends continue serving.
 
-Vì vậy điều kiện cần kiểm tra là **`Accepted=True` *và* `ResolvedRefs=True` cho đúng parent/generation**, thêm `Programmed` nếu implementation báo, rồi kiểm tra request thực tế. Ngay cả bộ condition đẹp này cũng không đảm bảo SLO data plane.
+Thus the check requires **`Accepted=True` *and* `ResolvedRefs=True` for the exact parent/generation**, plus `Programmed` if reported by the implementation, followed by live request tests. Even clean conditions do not guarantee data-plane SLOs.
 
-### 7.5. Không có `status.parents[]` có nghĩa gì?
+### 7.5. What does missing `status.parents[]` mean?
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-1. Controller chưa reconcile Route hoặc đang lỗi.
-2. `parentRefs` trỏ đến Gateway không tồn tại, sai namespace/name.
-3. GatewayClass không do controller đang quan sát quản lý; Route **nằm ngoài scope**.
-4. Controller không đủ quyền watch Route/parent hoặc không hỗ trợ Route kind.
-5. Route mới tạo, status chưa kịp cập nhật.
-6. Controller/CRD/version có bất đồng tương thích.
+1. Controller hasn't reconciled the Route yet or is failing.
+2. `parentRefs` points to a nonexistent Gateway or wrong namespace/name.
+3. GatewayClass is not managed by any active controller; the Route is **out of scope**.
+4. Controller lacks permissions to watch Routes/parents or does not support the Route kind.
+5. Newly created Route whose status hasn't updated yet.
+6. Controller/CRD/version compatibility mismatch.
 
-**Quan trọng:** Gateway API quy định controller không ghi status cho tài nguyên ngoài phạm vi nó quản lý. Nếu parentRef không chỉ tới một Gateway thuộc scope, có thể **không có entry status để báo lỗi**. Khi vậy, phải đối chiếu `spec.parentRefs` với các Gateway thật và kiểm tra controller/class; đừng đợi một condition `Accepted=False` chắc chắn sẽ xuất hiện.
+**Important:** Gateway API specifies that controllers do not write status for resources outside their managed scope. If `parentRef` does not target an in-scope Gateway, there may be **no status entry reporting an error**. In that case, compare `spec.parentRefs` against actual Gateways and verify controller/class rather than waiting indefinitely for `Accepted=False`.
 
-## 8. Những cấu hình khiến Route bị từ chối hoặc reference không hợp lệ
+## 8. Configurations that cause Route rejection or invalid references
 
-### 8.1. `allowedRoutes`: Gateway quyết định ai được gắn
+### 8.1. `allowedRoutes`: Gateway decides who attaches
 
-Listener có thể giới hạn loại Route và namespace:
+A listener can restrict Route kinds and namespaces:
 
 ```yaml
 listeners:
@@ -564,23 +564,23 @@ listeners:
         - kind: HTTPRoute
 ```
 
-Với `from: Same`, chỉ HTTPRoute **cùng namespace Gateway** mới được attach listener này. Nếu HTTPRoute khác namespace trỏ vào Gateway, nó có thể bị từ chối với `Accepted=False` và reason như `NotAllowedByListeners` (nếu controller có thể quan sát và ghi status).
+With `from: Same`, only HTTPRoutes in the **same namespace as the Gateway** may attach to this listener. If an HTTPRoute in another namespace points to the Gateway, it may be rejected with `Accepted=False` and a reason like `NotAllowedByListeners` (if the controller watches it and writes status).
 
-Đối với mô hình namespace khác nhau, một listener có thể dùng `from: Selector` cùng `selector.matchLabels` trên Namespace, hoặc `from: All` nếu được phép bởi chính sách. Không nới `allowedRoutes` trên Gateway public dùng chung chỉ để vượt lỗi lab.
+For cross-namespace patterns, a listener can use `from: Selector` with `selector.matchLabels` on Namespaces, or `from: All` if allowed by policy. Never relax `allowedRoutes` on a shared public Gateway just to bypass a lab error.
 
-### 8.2. `ReferenceGrant` khác `allowedRoutes`
+### 8.2. `ReferenceGrant` vs. `allowedRoutes`
 
-Hai chiều cấp phép không giống nhau:
+The two authorization directions are distinct:
 
-| Tham chiếu | Ai cho phép? | Ví dụ |
+| Reference | Who permits it? | Example |
 | --- | --- | --- |
-| **HTTPRoute khác namespace gắn vào Gateway** | `Gateway.spec.listeners[].allowedRoutes` | `orders/route` gắn `ingress-platform/shared-gateway` |
-| **HTTPRoute tham chiếu Service backend khác namespace** | `ReferenceGrant` trong **namespace đích chứa Service**, khi API yêu cầu | `orders/route` gửi tới `catalog/catalog-service` |
-| **Listener dùng Secret TLS namespace khác** | Quy tắc reference tương ứng của Gateway API/controller, có thể cần `ReferenceGrant` | Gateway dùng cert ở namespace khác nếu được hỗ trợ |
+| **Cross-namespace HTTPRoute attaches to Gateway** | `Gateway.spec.listeners[].allowedRoutes` | `orders/route` attaches to `ingress-platform/shared-gateway` |
+| **HTTPRoute references cross-namespace backend Service** | `ReferenceGrant` in **target namespace holding the Service**, when required by API | `orders/route` sends traffic to `catalog/catalog-service` |
+| **Listener uses cross-namespace TLS Secret** | Matching Gateway API/controller reference rules, potentially needing `ReferenceGrant` | Gateway uses cert in another namespace if supported |
 
-`ReferenceGrant` **không** phải cách cấp quyền cho HTTPRoute gắn Gateway ở namespace khác; trường hợp đó dùng `allowedRoutes`. Ngược lại, `allowedRoutes` **không** thay thế `ReferenceGrant` khi Route muốn trỏ Service khác namespace.
+`ReferenceGrant` is **not** how you let an HTTPRoute attach to a Gateway in another namespace; use `allowedRoutes` for that. Conversely, `allowedRoutes` **does not** replace `ReferenceGrant` when a Route targets a cross-namespace Service.
 
-### 8.3. Ví dụ `ReferenceGrant` (chỉ để học)
+### 8.3. `ReferenceGrant` example (for study only)
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1beta1
@@ -599,78 +599,78 @@ spec:
       name: catalog-service
 ```
 
-Ví dụ này cho phép HTTPRoute trong namespace `orders` tham chiếu Service `catalog-service` thuộc namespace `catalog` theo phạm vi Grant. Đây là resource bảo mật được quản trị **ở namespace đích**; không tự áp dụng trên production.
+This permits HTTPRoutes in `orders` to reference Service `catalog-service` in `catalog` within grant bounds. This is a security resource governed **in the target namespace**; do not apply blindly to production.
 
-Với backendRef trỏ đến Service `catalog/catalog-service` mà không có Grant phù hợp, route có thể có `Accepted=True` nhưng `ResolvedRefs=False` với reason như `RefNotPermitted`. Phải xem cả namespace, name, kind và port; `ReferenceGrant` không chứng minh Service có Pod Ready.
+When `backendRef` targets `catalog/catalog-service` without a matching Grant, the route may report `Accepted=True` yet `ResolvedRefs=False` with a reason like `RefNotPermitted`. Check namespace, name, kind, and port; `ReferenceGrant` does not prove the Service has Ready Pods.
 
-**Tính tương thích:** Một số Gateway API CRDs/implementation khác phiên bản có thể hỗ trợ phiên bản `ReferenceGrant` khác; trước khi apply hãy kiểm tra `kubectl api-resources` và schema cụ thể. Bài lab chính **không** cần ReferenceGrant.
+**Compatibility:** Different Gateway API CRD/implementation versions may serve different `ReferenceGrant` versions; check `kubectl api-resources` and exact schemas before applying. The main lab **does not** need ReferenceGrant.
 
-### 8.4. Listener hostname và Route hostname không giao nhau
+### 8.4. Listener hostname and Route hostnames do not intersect
 
-Nếu listener đặt `hostname: shop.apps.example` mà Route khai báo `hostnames: [api.apps.example]`, controller không có hostname chung để attach route cho traffic của listener đó. Khi có scope phù hợp, status Route có thể nêu `Accepted=False` với reason liên quan hostname/listener như `NoMatchingListenerHostname`.
+If the listener sets `hostname: shop.apps.example` while the Route sets `hostnames: [api.apps.example]`, the controller has no shared hostname to attach that route onto the listener's traffic. When in scope, Route status may report `Accepted=False` with a hostname/listener reason such as `NoMatchingListenerHostname`.
 
-Tương tự, `sectionName: https` không khớp bất kỳ listener tên `https` nào có thể khiến `Accepted=False` hoặc không có entry như kỳ vọng tùy scope/implementation. Luôn đối chiếu **tên, protocol, port, hostname và allowedRoutes** của listener thật.
+Similarly, `sectionName: https` matching no listener named `https` can yield `Accepted=False` or no status entry depending on scope/implementation. Always check the real listener's **name, protocol, port, hostname, and `allowedRoutes`**.
 
-### 8.5. `ResolvedRefs=False` với backend
+### 8.5. `ResolvedRefs=False` on backends
 
-Các lý do thường gặp:
+Common reasons:
 
-- `BackendNotFound`: Service đích không tồn tại trong namespace được tham chiếu.
-- `RefNotPermitted`: cross-namespace reference thiếu `ReferenceGrant` phù hợp.
-- `InvalidKind`: kind tham chiếu không hợp lệ/không được hỗ trợ trong vị trí đó.
-- `UnsupportedProtocol`: backend protocol không được implementation hỗ trợ theo cấu hình.
-- Các reason khác do API/controller quy định.
+- `BackendNotFound`: target Service does not exist in the referenced namespace.
+- `RefNotPermitted`: cross-namespace reference lacks a matching `ReferenceGrant`.
+- `InvalidKind`: referenced kind is invalid/unsupported in that position.
+- `UnsupportedProtocol`: backend protocol is unsupported by the implementation in this config.
+- Other API/controller-defined reasons.
 
-Không suy ra exact reason chỉ từ câu chữ bài học: đọc `message` của condition thực, tên controller, API version và log/Events nếu cần. Khi một backend sai, **không tự xóa Route** nếu các backend khác đang phục vụ production; sửa trong source of truth theo kế hoạch an toàn.
+Never infer exact reasons solely from lesson wording: read the actual condition `message`, controller name, API version, and logs/Events when needed. When one backend is broken, **do not delete the Route** if other backends are serving production traffic; fix the source of truth under a safe change plan.
 
-## 9. Diễn giải tập conditions như một quy trình quyết định
+## 9. Interpreting conditions as a decision workflow
 
-### 9.1. Không dùng một “boolean healthy” cho mọi Gateway API object
+### 9.1. Do not use a single "healthy boolean" across all Gateway API objects
 
-Một cách đọc có hệ thống:
+Systematic reading workflow:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu: object và parent cụ thể"] --> G{"observedGeneration có khớp metadata.generation?"}
-    G -->|Không hoặc thiếu| WAIT["Chưa có status mới nhất; kiểm tra controller/scope"]
-    G -->|Có| ACC{"Accepted=True?"}
-    ACC -->|False/Unknown/absent| REASON["Đọc reason/message, class/parent/listener"]
-    ACC -->|Có| REF{"ResolvedRefs của scope cần xét?"}
-    REF -->|False| FIX["Sửa backend/Secret/Grant, chưa coi route hoàn toàn hợp lệ"]
-    REF -->|True hoặc không áp dụng| PROG{"Programmed điều kiện scope có báo không?"}
-    PROG -->|False/Unknown| DP["Kiểm tra controller và dataplane programming"]
-    PROG -->|True hoặc không được báo| TEST["Kiểm tra address, listener, endpoints, HTTP(S) thực"]
-    TEST --> GOOD{"Response đúng backend, SLO đạt?"}
-    GOOD -->|Có| DONE["Xác minh hoạt động tại thời điểm đo"]
-    GOOD -->|Không| NET["Kiểm tra DNS/TLS/LB/Service/NetworkPolicy/app"]
+    A["Start: specific object and parent"] --> G{"Does observedGeneration match metadata.generation?"}
+    G -->|No or missing| WAIT["No latest status yet; check controller/scope"]
+    G -->|Yes| ACC{"Accepted=True?"}
+    ACC -->|False/Unknown/absent| REASON["Inspect reason/message, class/parent/listener"]
+    ACC -->|Yes| REF{"ResolvedRefs for scope in question?"}
+    REF -->|False| FIX["Fix backend/Secret/Grant; do not assume full route validity"]
+    REF -->|True or N/A| PROG{"Is Programmed reported for scope?"}
+    PROG -->|False/Unknown| DP["Inspect controller and dataplane programming"]
+    PROG -->|True or unreported| TEST["Verify address, listener, endpoints, real HTTP(S)"]
+    TEST --> GOOD{"Expected backend response, SLO met?"}
+    GOOD -->|Yes| DONE["Verified working at measurement time"]
+    GOOD -->|No| NET["Inspect DNS/TLS/LB/Service/NetworkPolicy/app"]
 ```
 
-Sơ đồ chỉ là khung tư duy; **không phải mọi condition áp dụng tại mọi cấp**. Chẳng hạn `GatewayClass` tập trung `Accepted`; HTTPRoute tập trung per-parent `Accepted` và `ResolvedRefs`; `Gateway` thường có `Accepted` và `Programmed`.
+This diagram is a reasoning framework; **not every condition applies at every tier**. For instance, `GatewayClass` focuses on `Accepted`; HTTPRoute focuses on per-parent `Accepted` and `ResolvedRefs`; `Gateway` typically reports `Accepted` and `Programmed`.
 
-### 9.2. Ma trận kết luận
+### 9.2. Conclusion matrix
 
-| Dấu hiệu | Điều có thể kết luận | Việc phải làm tiếp |
+| Signal | Valid conclusion | Next step |
 | --- | --- | --- |
-| `Accepted=True`, generation khớp | Cấu hình được controller nhận ở scope đó | Xem references, listener và data plane |
-| `Accepted=True`, `ResolvedRefs=False` | Có phần cấu hình hợp lệ, nhưng ít nhất một reference sai | Đọc reason/message, Service/Grant/Secret |
-| `Accepted=False`, `NotAllowedByListeners` | Route không được listener cho phép attach | Xác minh namespace/kind/allowedRoutes |
-| `Accepted=False`, listener hostname không giao | Route không hợp với listener đã chọn | Sửa hostnames/sectionName theo owner |
-| `Programmed=False/Unknown` ở Gateway | Chưa có xác nhận lập trình dataplane thành công | Xem controller, LB, listener, Events |
-| `Programmed=True` ở Gateway | Controller báo đã lập trình config | Kiểm tra network và HTTP từ vị trí client |
-| Status generation cũ | Chưa có status cho spec hiện tại | Đợi có hạn, kiểm tra controller/scope/RBAC |
-| Không có `status.parents[]` cho Route | Chưa có bằng chứng parent controller xử lý | Kiểm tra parentRef, class, controller health |
-| `attachedRoutes=1` | Listener báo một Route được attach | Kiểm tra Route refs, Service endpoints và request |
-| `addresses[]` có IP | Gateway báo địa chỉ đã bind | Kiểm tra LB reachability, firewall, DNS và listener |
-| Mọi status “đẹp”, HTTP 503 | Vấn đề có thể ở upstream/data plane | EndpointSlice, readiness, proxy logs và network |
-| HTTP 200 nhưng status cũ | Luồng test đang phục vụ, nhưng trạng thái mới chưa được xác minh | Đọc spec/observedGeneration, kiểm tra traffic đúng revision |
+| `Accepted=True`, generation matches | Config accepted by controller in that scope | Inspect references, listener, and data plane |
+| `Accepted=True`, `ResolvedRefs=False` | Partial config valid, at least one ref invalid | Read `reason/message`, Service/Grant/Secret |
+| `Accepted=False`, `NotAllowedByListeners` | Route disallowed from attaching to listener | Verify namespace/kind/`allowedRoutes` |
+| `Accepted=False`, non-intersecting hostname | Route incompatible with chosen listener | Fix `hostnames`/`sectionName` per owner |
+| `Programmed=False/Unknown` on Gateway | No confirmation dataplane programming succeeded | Inspect controller, LB, listener, Events |
+| `Programmed=True` on Gateway | Controller reports config programmed | Test network and HTTP from client vantage point |
+| Stale generation in status | No status yet for current spec | Wait with timeout; check controller/scope/RBAC |
+| Missing `status.parents[]` on Route | No evidence parent controller processed Route | Check `parentRef`, class, controller health |
+| `attachedRoutes=1` | Listener reports one Route attached | Check Route refs, Service endpoints, and requests |
+| `addresses[]` shows IP | Gateway reports bound address | Test LB reachability, firewall, DNS, listener |
+| All statuses look good, HTTP 503 | Issue likely upstream/data plane | EndpointSlice, readiness, proxy logs, network |
+| HTTP 200 yet stale status | Serving path works, yet latest state unverified | Check spec/`observedGeneration`, verify traffic hits right revision |
 
-**Không đánh đồng “config đã được nhận” với “route đủ an toàn để public”.** Security policy, TLS và authentication vẫn cần đánh giá độc lập.
+**Do not equate "config accepted" with "route safe for public exposure."** Security policies, TLS, and authentication still require independent verification.
 
-## 10. Các lệnh `kubectl` đọc status theo đúng cấp
+## 10. `kubectl` commands to read status at the right level
 
-### 10.1. Xác định API/controller trước
+### 10.1. Identify API/controller first
 
-Các lệnh chỉ đọc, cần quyền phù hợp:
+Read-only commands requiring appropriate permissions:
 
 ```bash
 kubectl config current-context
@@ -680,11 +680,11 @@ kubectl --context=kind-lab-k8s get gateways -A
 kubectl --context=kind-lab-k8s get httproutes -A
 ```
 
-Nếu CRDs chưa được cài, `kubectl get gatewayclasses` có thể báo Kubernetes không nhận resource type. **Đừng tự cài Gateway API CRDs hoặc controller trên cluster dùng chung**; đó là bước của đội nền tảng và cần ma trận tương thích.
+If CRDs are absent, `kubectl get gatewayclasses` reports that Kubernetes does not recognize the resource type. **Never self-install Gateway API CRDs or controllers on shared clusters**; that is a platform team operation requiring a compatibility matrix.
 
-### 10.2. Đọc GatewayClass
+### 10.2. Read GatewayClass
 
-Thay `APPROVED_CLASS` bằng tên thật:
+Replace `APPROVED_CLASS` with a real name:
 
 ```bash
 kubectl --context=kind-lab-k8s \
@@ -695,11 +695,11 @@ kubectl --context=kind-lab-k8s \
   -o jsonpath='{.metadata.generation}{"\n"}{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.observedGeneration}{"\n"}{end}'
 ```
 
-Dòng đầu in generation của object; mỗi dòng sau in `type status reason observedGeneration`. Đây là bước kiểm tra thô **không tự đối chiếu bằng máy**, nhưng đủ để người vận hành so sánh.
+The first line prints the object's generation; each following line prints `type status reason observedGeneration`. This raw check **does not auto-compare generations by machine**, yet gives operators clear side-by-side numbers.
 
-### 10.3. Đọc Gateway và listener
+### 10.3. Read Gateway and listeners
 
-Thay `GATEWAY_NAMESPACE`/`GATEWAY_NAME`:
+Replace `GATEWAY_NAMESPACE`/`GATEWAY_NAME`:
 
 ```bash
 kubectl --context=kind-lab-k8s -n GATEWAY_NAMESPACE \
@@ -714,11 +714,11 @@ kubectl --context=kind-lab-k8s -n GATEWAY_NAMESPACE \
   -o jsonpath='{range .status.listeners[*]}LISTENER={.name} ATTACHED={.attachedRoutes}{"\n"}{range .conditions[*]}  {.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.observedGeneration}{"\n"}{end}{end}'
 ```
 
-Nếu listener statuses chưa xuất hiện, không coi chúng là đã thành công. Kiểm tra GatewayClass, Gateway-level status và quyền/health controller.
+If listener statuses haven't appeared, never assume they succeeded. Check GatewayClass, Gateway-level status, and controller health/permissions.
 
-### 10.4. Đọc từng parent của HTTPRoute
+### 10.4. Read each parent of HTTPRoute
 
-Thay `ROUTE_NAMESPACE`/`ROUTE_NAME`:
+Replace `ROUTE_NAMESPACE`/`ROUTE_NAME`:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ROUTE_NAMESPACE \
@@ -729,11 +729,11 @@ kubectl --context=kind-lab-k8s -n ROUTE_NAMESPACE \
   -o jsonpath='{.metadata.generation}{"\n"}{range .status.parents[*]}PARENT={.parentRef.name} NS={.parentRef.namespace} SECTION={.parentRef.sectionName} CONTROLLER={.controllerName}{"\n"}{range .conditions[*]}  {.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.observedGeneration}{"\n"}{end}{end}'
 ```
 
-Các field optional như `parentRef.namespace` hoặc `sectionName` có thể in rỗng; cần hiểu default theo API và so với `spec.parentRefs`, không coi rỗng là lỗi tự động.
+Optional fields such as `parentRef.namespace` or `sectionName` may print empty; understand API defaults and compare against `spec.parentRefs` rather than treating blank fields as errors automatically.
 
-### 10.5. Dùng `jq` để phân tích có cấu trúc (tùy chọn)
+### 10.5. Using `jq` for structured analysis (optional)
 
-Nếu đã có `jq` trên máy quản trị, ví dụ đọc conditions route kèm parent:
+If `jq` is installed on your admin machine, inspect route conditions alongside parents:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ROUTE_NAMESPACE \
@@ -753,35 +753,35 @@ jq -r '
 '
 ```
 
-Đây là thao tác **chỉ đọc**, không yêu cầu quyền sửa cluster. `jq` là công cụ ngoài Kubernetes; nếu chưa cài, dùng `kubectl get -o yaml` hoặc JSONPath ở trên.
+This is **read-only**, needing no cluster write rights. `jq` is an external tool outside Kubernetes; if unavailable, use `kubectl get -o yaml` or the JSONPath commands above.
 
-**Giới hạn:** Output từ script chỉ in conditions. Nó không tự kiểm tra controller đang khỏe, không kiểm tra parent entry bạn cần có mặt, và không chứng minh request HTTP thành công. Không dùng output này làm tiêu chí duy nhất để mở traffic production.
+**Limitation:** Script output prints conditions only. It does not check controller health, verify your intended parent entry is present, or prove HTTP requests succeed. Never use this output as the sole gate to send production traffic.
 
-### 10.6. `kubectl describe` và `gwctl`
+### 10.6. `kubectl describe` and `gwctl`
 
-`kubectl describe gateway ...` hoặc `kubectl describe httproute ...` có thể hiển thị condition, reason và Events theo cách dễ đọc, nhưng CustomResource đôi khi không được trình bày đầy đủ. `kubectl get -o yaml/json` vẫn là đường xác minh rõ ràng.
+`kubectl describe gateway ...` or `kubectl describe httproute ...` can display conditions, reasons, and Events readably, though CustomResources sometimes omit nested details. `kubectl get -o yaml/json` remains the clearest verification path.
 
-Dự án Gateway API có `gwctl` để khám phá quan hệ và trạng thái giữa các resource. Nếu tổ chức đã cấp công cụ này, dùng theo hướng dẫn/capability tương ứng; bài không giả định `gwctl` luôn có sẵn hoặc được phép kết nối cluster.
+The Gateway API project offers `gwctl` to explore relationships and status across resources. If provided by your organization, use it per guidance/capabilities; this lesson does not assume `gwctl` is installed or allowed against your cluster.
 
-## 11. Từ status sang bằng chứng **HTTP end-to-end**
+## 11. From status to **end-to-end HTTP** evidence
 
-### 11.1. Mức xác nhận theo lớp
+### 11.1. Verification levels by layer
 
 ```mermaid
 flowchart LR
-    API["API object được tạo"] --> ACC["Conditions Accepted / ResolvedRefs"]
+    API["API object created"] --> ACC["Conditions Accepted / ResolvedRefs"]
     ACC --> PROG["Controller Programmed"]
-    PROG --> LISTEN["Địa chỉ + listener nhận kết nối"]
-    LISTEN --> RT["Host/path khớp HTTPRoute"]
-    RT --> EP["Service có endpoints Ready"]
-    EP --> APP["HTTP(S) response đúng nội dung"]
+    PROG --> LISTEN["Address + listener accept connections"]
+    LISTEN --> RT["Host/path match HTTPRoute"]
+    RT --> EP["Service has Ready endpoints"]
+    EP --> APP["HTTP(S) response returns right content"]
 ```
 
-Một bước trước có thể thành công mà bước sau thất bại. **Kết luận “hoạt động” chỉ nên dựa trên phép kiểm thử tại đường client thực tế** và trạng thái controller/ứng dụng tương ứng, không dựa một condition.
+An earlier step can succeed while a later step fails. **Concluding "it works" must rely on live client-path testing** and matching controller/app state, never on a single condition.
 
-### 11.2. Kiểm tra backend trước khi quy lỗi Gateway
+### 11.2. Check backends before blaming Gateway
 
-Một Service backend có thể tồn tại mà không có endpoint Ready:
+A backend Service can exist without Ready endpoints:
 
 ```bash
 kubectl --context=kind-lab-k8s -n APP_NAMESPACE \
@@ -792,11 +792,11 @@ kubectl --context=kind-lab-k8s -n APP_NAMESPACE \
   get pods -o wide
 ```
 
-Thay toàn bộ placeholder. Nếu Service selector/port sai hoặc Pod bị `ImagePullBackOff`/`CrashLoopBackOff`, `HTTPRoute ResolvedRefs=True` vẫn có thể được ghi khi Service reference **tồn tại hợp lệ**. Nó không phải health check của ứng dụng.
+Replace all placeholders. If Service selector/port is wrong or Pods are in `ImagePullBackOff`/`CrashLoopBackOff`, `HTTPRoute ResolvedRefs=True` can still be reported as long as the Service reference **exists validly**. It is not an application health check.
 
-### 11.3. Kiểm tra Host header trên listener HTTP được cấp phép
+### 11.3. Test Host headers on an authorized HTTP listener
 
-Khi đã có **địa chỉ ingress có thể truy cập từ máy thử nghiệm** và một Route HTTP chỉ dùng cho lab:
+Once you have a **gateway address reachable from your test machine** and a lab-only HTTP Route:
 
 ```bash
 curl --connect-timeout 5 -m 15 -v \
@@ -804,19 +804,19 @@ curl --connect-timeout 5 -m 15 -v \
   http://APPROVED_GATEWAY_IP/
 ```
 
-Thay `APPROVED_GATEWAY_IP` bằng IP thật đã xác minh, hostname bằng host được Gateway/listener/Route cho phép. Nếu không có HTTP listener trên port 80, **không** dùng phép thử này trên một HTTPS listener. Một số Gateway chỉ có địa chỉ private hoặc khác port; cần dùng đúng entrypoint.
+Replace `APPROVED_GATEWAY_IP` with the verified real IP and hostname with a host permitted by Gateway/listener/Route. If there is no HTTP listener on port 80, **do not** run this test against an HTTPS listener. Some Gateways use private addresses or other ports; target the exact entry point.
 
-Kiểm tra:
+Verify:
 
-- TCP kết nối tới đúng địa chỉ/port.
-- HTTP Host trùng với `HTTPRoute.spec.hostnames` và Gateway listener.
-- Response code/body/headers đúng **backend dự kiến**, không chỉ là một `200` chung chung của proxy.
-- Gateway access/error logs và application logs nếu có quyền.
-- Độ trễ, mức độ sẵn sàng và lỗi lặp lại trong cửa sổ quan sát.
+- TCP connects to the right address/port.
+- HTTP Host matches `HTTPRoute.spec.hostnames` and Gateway listener.
+- Response code/body/headers match the **expected backend**, not just a generic proxy `200`.
+- Gateway access/error logs and application logs if permitted.
+- Latency, availability, and repeated failures across the observation window.
 
-### 11.4. Với HTTPS phải kiểm chứng certificate/SNI
+### 11.4. For HTTPS, verify certificate/SNI
 
-Nếu listener là HTTPS, đã có hostname và certificate hợp lệ:
+If the listener is HTTPS with a valid hostname and certificate:
 
 ```bash
 curl --connect-timeout 5 -m 15 -v \
@@ -824,29 +824,29 @@ curl --connect-timeout 5 -m 15 -v \
   https://status-demo.apps.example/
 ```
 
-`--resolve` giữ hostname trong URL và TLS SNI nhưng kết nối tới IP chỉ định. Không dùng `curl -k` để che lỗi chứng chỉ khi xác nhận production readiness. Nếu certificate/hostname không hợp lệ hoặc Secret TLS chưa sẵn sàng, sửa certificate và listener theo quy trình thay vì bỏ xác minh TLS.
+`--resolve` keeps the hostname in the URL and TLS SNI while connecting to the specified IP. Never use `curl -k` to hide certificate errors when validating production readiness. If certificate/hostname are invalid or the TLS Secret isn't ready, fix the certificate and listener via proper workflows instead of skipping TLS verification.
 
-### 11.5. Những điều smoke test vẫn chưa bảo đảm
+### 11.5. What a smoke test still does not guarantee
 
-Một lần HTTP 200 từ client **không đảm bảo**:
+One HTTP 200 from a client **does not guarantee**:
 
-- Mọi zone/node/replica đều phục vụ như nhau.
-- Tất cả host/path/filter của Route được kiểm thử.
-- Load balancer health/rollout hoàn toàn ổn định.
-- Certificate không sắp hết hạn.
-- Upstream không có lỗi 5xx rải rác khi tải tăng.
+- All zones/nodes/replicas serve identically.
+- Every Route host/path/filter has been tested.
+- Load balancer health/rollout is completely stable.
+- Certificates aren't about to expire.
+- Upstreams won't throw sporadic 5xx under load.
 
-Với production, cần synthetic checks theo từng failure domain và các chỉ số lưu lượng thực tế (error rate, latency, traffic) cùng nguồn status mới nhất.
+For production, run synthetic checks across failure domains plus real traffic metrics (error rate, latency, volume) paired with fresh status.
 
-## 12. Lab A — Kiểm tra GatewayClass, Gateway và Route có sẵn (chỉ đọc)
+## 12. Lab A — Inspect existing GatewayClass, Gateway, and Routes (read-only)
 
-Lab A có thể thực hiện nếu cluster lab đã cài Gateway API CRDs và người dùng có quyền đọc. **Không yêu cầu tạo bất kỳ resource** nào.
+Lab A can run whenever the lab cluster has Gateway API CRDs installed and you have read permissions. **Requires creating zero resources.**
 
-### 12.1. Điều kiện ban đầu
+### 12.1. Initial conditions
 
-- Dùng cluster **dev/lab** được phê duyệt, không phải production.
-- Ví dụ sử dụng context `kind-lab-k8s`; thay bằng tên context thực tế.
-- Nếu `get gatewayclasses` hoặc `get gateways -A` bị RBAC từ chối, hỏi đội nền tảng danh sách được phép; **không tự cấp cluster-admin**.
+- Use an approved **dev/lab** cluster, never production.
+- Examples use context `kind-lab-k8s`; swap in your real context name.
+- If `get gatewayclasses` or `get gateways -A` is denied by RBAC, ask the platform team for the permitted list; **never grant yourself `cluster-admin`**.
 
 ```bash
 kubectl config get-contexts
@@ -859,18 +859,18 @@ kubectl --context=kind-lab-k8s get gateways -A
 kubectl --context=kind-lab-k8s get httproutes -A
 ```
 
-Nếu không có Gateway API CRDs/controller, **dừng ở bài phân tích status mẫu**, không tự cài hệ thống mạng mới vào cluster đang dùng chung.
+If Gateway API CRDs/controllers are absent, **stop at the sample status analysis sections** rather than installing new networking components onto a shared cluster.
 
-### 12.2. Xác định một GatewayClass có controller thực
+### 12.2. Identify a GatewayClass with an actual controller
 
-Chọn một class đã tồn tại và có quyền đọc:
+Pick an existing class you can read:
 
 ```bash
 kubectl --context=kind-lab-k8s \
   get gatewayclass APPROVED_CLASS -o yaml
 ```
 
-Ghi:
+Record:
 
 ```text
 class name:
@@ -878,71 +878,71 @@ spec.controllerName:
 metadata.generation:
 status.conditions[type=Accepted]:
 condition.observedGeneration:
-controller version / scope (do đội nền tảng xác nhận):
+controller version / scope (confirmed by platform team):
 ```
 
-Nếu `Accepted=False/Unknown` hoặc observedGeneration cũ, **không** mặc định class đã hoạt động. Kiểm tra controller health/parameters và nguồn status.
+If `Accepted=False/Unknown` or `observedGeneration` is stale, **do not** assume the class works. Check controller health/parameters and status origin.
 
-### 12.3. Đọc Gateway cụ thể
+### 12.3. Inspect a specific Gateway
 
-Chọn Gateway do đội nền tảng cho phép đọc:
+Pick a Gateway the platform team permits reading:
 
 ```bash
 kubectl --context=kind-lab-k8s -n GATEWAY_NAMESPACE \
   get gateway GATEWAY_NAME -o yaml
 ```
 
-Bảng tự ghi:
+Fill in:
 
-| Dữ kiện | Giá trị đọc từ cluster |
+| Fact | Value observed from cluster |
 | --- | --- |
 | `spec.gatewayClassName` | ... |
 | `metadata.generation` | ... |
 | `status.conditions[Accepted]` | ... |
 | `status.conditions[Programmed]` | ... |
 | `status.addresses[]` | ... |
-| Tên từng listener, port, protocol | ... |
+| Each listener's name, port, protocol | ... |
 | `status.listeners[].conditions[]` | ... |
-| `allowedRoutes` của listener | ... |
-| `attachedRoutes` từng listener | ... |
+| Listener `allowedRoutes` | ... |
+| `attachedRoutes` per listener | ... |
 
-Đánh giá listener dự định dùng, **không** chỉ Gateway tổng. Nếu listener bị `Conflicted=True` hoặc `ResolvedRefs=False`, liên hệ chủ sở hữu Gateway; không sửa controller/listener shared để thử.
+Evaluate the intended listener, **not** only the overall Gateway. If the listener shows `Conflicted=True` or `ResolvedRefs=False`, contact the Gateway owner; never edit shared controllers/listeners to test.
 
-### 12.4. Đọc Route đã được cấp phép
+### 12.4. Inspect an authorized Route
 
-Nếu có một HTTPRoute thuộc namespace lab và được phép xem:
+If an HTTPRoute exists in a lab namespace you can view:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ROUTE_NAMESPACE \
   get httproute ROUTE_NAME -o yaml
 ```
 
-Đối chiếu:
+Cross-check:
 
-1. `spec.parentRefs` có chỉ đúng Gateway/listener không?
-2. `status.parents[]` có entry tương ứng không?
-3. `controllerName` có trùng controller owner của GatewayClass không?
-4. `Accepted=True` và `ResolvedRefs=True` cho parent/generation đang xét không?
-5. Nếu `Programmed` có mặt, giá trị là gì?
-6. Backend Service có tồn tại và có endpoints Ready không?
-7. Có đường client test HTTP(S) được đội nền tảng cho phép không?
+1. Does `spec.parentRefs` point to the right Gateway/listener?
+2. Does `status.parents[]` have a matching entry?
+3. Does `controllerName` match the GatewayClass owner controller?
+4. Are `Accepted=True` and `ResolvedRefs=True` for that parent/generation?
+5. If `Programmed` is present, what is its value?
+6. Does the backend Service exist with Ready endpoints?
+7. Is there a client HTTP(S) test path approved by the platform team?
 
-**Điểm hoàn thành lab A:** Nêu kết luận theo từng tầng, ví dụ “route accepted/references resolved nhưng chưa chứng minh khả năng truy cập ngoài cluster”, thay vì một chữ `healthy` không có bằng chứng.
+**Lab A completion criterion:** state conclusions per layer, e.g., "route accepted/references resolved, external cluster access not yet proven," rather than a single unsubstantiated word `healthy`.
 
-## 13. Lab B (tùy chọn) — Tạo HTTPRoute nhỏ trên Gateway lab đã được phê duyệt
+## 13. Lab B (optional) — Create a small HTTPRoute on an approved lab Gateway
 
-Lab B chỉ làm khi **tất cả điều kiện** dưới đây được xác nhận:
+Run Lab B only when **all conditions** below are confirmed:
 
-- Gateway API CRDs và controller **đã được cài và hoạt động**.
-- Đội nền tảng có **Gateway lab hiện hữu** cho phép HTTPRoute từ namespace riêng, với listener/hostname/port đã biết.
-- Bạn có quyền tạo Namespace, ConfigMap, Deployment, Service, HTTPRoute trong namespace lab.
-- Route/hostname không làm lộ backend không được phép hoặc xung đột route đang phục vụ.
-- Cluster có thể pull `nginx:stable-alpine` và có đủ tài nguyên tối thiểu.
-- Gateway/entrypoint cho phép kiểm thử ở vị trí người học, hoặc lab chỉ dừng ở status.
+- Gateway API CRDs and controller **are already installed and healthy**.
+- The platform team provides an **existing lab Gateway** permitting HTTPRoutes from a dedicated namespace, with known listener/hostname/port.
+- You have permission to create Namespace, ConfigMap, Deployment, Service, HTTPRoute in the lab namespace.
+- The Route/hostname will not expose unauthorized backends or conflict with active routes.
+- Cluster can pull `nginx:stable-alpine` and has minimal spare capacity.
+- The Gateway/entrypoint permits learner testing, or the lab stops at status inspection.
 
-**Không tạo Gateway mới chỉ để làm bài này:** tạo Gateway có thể cấp public LB thật hoặc chi phí cloud. Nếu không có Gateway lab phù hợp, bỏ qua lab B và dùng các ví dụ status ở mục 5–9.
+**Do not create a new Gateway solely for this exercise:** creating a Gateway can provision a real public LB or incur cloud costs. If no suitable lab Gateway exists, skip Lab B and study the status examples in Sections 5–9.
 
-### 13.1. Xác minh `allowedRoutes` và hostname trước khi ghi
+### 13.1. Verify `allowedRoutes` and hostname before writing
 
 ```bash
 kubectl config current-context
@@ -952,20 +952,20 @@ kubectl --context=kind-lab-k8s \
   get gatewayclass APPROVED_CLASS -o yaml
 ```
 
-Xác nhận:
+Confirm:
 
-- Gateway listener `name`, `protocol`, `port` và `hostname`.
-- Listener `allowedRoutes.namespaces` có cho phép namespace sẽ tạo hay không.
-- Listener `allowedRoutes.kinds` chấp nhận `HTTPRoute`.
-- Hostname lab được phê duyệt và có phần giao với listener.
-- Không có route khác tranh chấp hostname/path.
-- Địa chỉ/đường truy cập HTTP(S) có được cấp phép cho lab không.
+- Gateway listener `name`, `protocol`, `port`, and `hostname`.
+- Whether listener `allowedRoutes.namespaces` allows the namespace you will create.
+- Listener `allowedRoutes.kinds` accepts `HTTPRoute`.
+- Lab hostname is approved and intersects the listener.
+- No other route claims the same hostname/path.
+- HTTP(S) access address/path is permitted for the lab.
 
-Ví dụ bên dưới giả định một listener HTTP tên `http`, cho phép namespace mới; **nếu cluster khác thì phải thay manifest cho khớp**, không tự chỉnh listener dùng chung.
+Examples below assume an HTTP listener named `http` permitting the new namespace; **if your cluster differs, adjust your manifest to match**—never edit shared listeners.
 
-### 13.2. Namespace và backend tự chứa
+### 13.2. Dedicated namespace and self-contained backend
 
-Tạo namespace riêng:
+Create a dedicated namespace:
 
 ```bash
 kubectl --context=kind-lab-k8s create namespace gateway-status-lab
@@ -973,9 +973,9 @@ kubectl --context=kind-lab-k8s -n gateway-status-lab \
   auth can-i create httproutes.gateway.networking.k8s.io
 ```
 
-Nếu namespace đã tồn tại, dừng và xác minh owner/resources trước khi dùng; không ghi đè namespace của người khác.
+If the namespace already exists, stop and check owner/resources before using it; never overwrite someone else's namespace.
 
-Lưu `gateway-status-backend.yaml`:
+Save `gateway-status-backend.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1045,7 +1045,7 @@ spec:
       targetPort: http
 ```
 
-Áp dụng khi đúng context/namespace đã được xác nhận:
+Apply once context/namespace are confirmed:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server \
@@ -1060,11 +1060,11 @@ kubectl --context=kind-lab-k8s -n gateway-status-lab \
   get endpointslices -l kubernetes.io/service-name=status-web
 ```
 
-Nếu Service không có endpoint Ready, phải sửa backend **trước khi** thử Gateway. Việc Deployment Ready cho biết app cơ bản hoạt động ở Pod; chưa chứng minh controller có đường tới đó.
+If the Service lacks Ready endpoints, fix the backend **before** testing the Gateway. Deployment Ready proves the basic app works inside the Pod; it does not prove the controller can reach it.
 
-### 13.3. HTTPRoute gắn vào Gateway lab **đã tồn tại**
+### 13.3. HTTPRoute attaching to the **existing** lab Gateway
 
-Lưu `gateway-status-route.yaml`, thay **tất cả placeholder** theo Gateway đã được phê duyệt:
+Save `gateway-status-route.yaml`, replacing **all placeholders** per the approved Gateway:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -1089,9 +1089,9 @@ spec:
           port: 80
 ```
 
-**Không áp dụng bản có placeholder.** Thay Gateway name/namespace, listener name và hostname lab đúng với `allowedRoutes` và listener. Nếu listener chỉ phục vụ một hostname hoặc yêu cầu TLS, chọn hostname/protocol tương thích. Không sửa Gateway shared để ép nó nhận route không được cấp phép.
+**Never apply the version with placeholders.** Substitute the real Gateway name/namespace, listener name, and lab hostname matching `allowedRoutes` and the listener. If the listener serves only a specific hostname or requires TLS, use compatible hostname/protocol. Never edit a shared Gateway to force it to accept an unpermitted route.
 
-Dùng server dry-run trước khi ghi:
+Use server dry-run before writing:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server \
@@ -1102,9 +1102,9 @@ kubectl --context=kind-lab-k8s -n gateway-status-lab \
   get httproute status-demo -o yaml
 ```
 
-Server dry-run kiểm tra schema/admission **chứ không chứng minh controller Accepted**. Sau `apply`, controller cần thời gian reconcile bất đồng bộ.
+Server dry-run validates schema/admission **rather than proving controller `Accepted`**. After `apply`, the controller needs time to reconcile asynchronously.
 
-### 13.4. Đọc status và đối chiếu generation
+### 13.4. Inspect status and compare generations
 
 ```bash
 kubectl --context=kind-lab-k8s -n gateway-status-lab \
@@ -1115,20 +1115,20 @@ kubectl --context=kind-lab-k8s -n GATEWAY_NAMESPACE \
   get gateway GATEWAY_NAME -o yaml
 ```
 
-Thay `GATEWAY_NAMESPACE` và `GATEWAY_NAME` bằng parent thực. Với route đã được nhận, kỳ vọng:
+Replace `GATEWAY_NAMESPACE` and `GATEWAY_NAME` with the real parent. When the route is accepted, expect:
 
-- Có entry `status.parents[]` trỏ tới đúng Gateway/controller.
-- `Accepted=True` cho parent đó.
-- `ResolvedRefs=True` nếu backend Service cùng namespace tồn tại và các ref hợp lệ.
-- `observedGeneration` của conditions bằng `metadata.generation` của Route.
-- Gateway và listener phù hợp có conditions mới nhất; `attachedRoutes` có thể tăng theo các Route attach được.
-- `Programmed` có thể xuất hiện tùy cấp/implementation, và phải diễn giải đúng ngữ nghĩa.
+- A `status.parents[]` entry pointing to the right Gateway/controller.
+- `Accepted=True` for that parent.
+- `ResolvedRefs=True` if the same-namespace backend Service exists and refs are valid.
+- `observedGeneration` in conditions equals Route `metadata.generation`.
+- Gateway and matching listener show up-to-date conditions; `attachedRoutes` may increment with attached Routes.
+- `Programmed` may appear per level/implementation and must be interpreted accurately.
 
-Nếu bị `Accepted=False`, đọc `reason/message` trước khi sửa; rất có thể namespace bị `allowedRoutes` chặn hoặc hostname/sectionName không khớp. Không nới listener shared hoặc tạo `ReferenceGrant` không cần thiết chỉ để làm lab.
+If `Accepted=False`, inspect `reason/message` before editing; most likely the namespace is blocked by `allowedRoutes` or hostname/`sectionName` mismatches. Never relax shared listeners or create unnecessary `ReferenceGrant` objects just to complete the lab.
 
-### 13.5. Kiểm chứng traffic nếu endpoint được phép
+### 13.5. Verify traffic if an endpoint is permitted
 
-Chỉ khi có endpoint của Gateway lab và listener là HTTP:
+Only when a lab Gateway endpoint exists and the listener is HTTP:
 
 ```bash
 curl --connect-timeout 5 -m 15 -v \
@@ -1136,131 +1136,131 @@ curl --connect-timeout 5 -m 15 -v \
   http://APPROVED_GATEWAY_IP/
 ```
 
-Kỳ vọng body có `GATEWAY STATUS LAB OK`. Nếu route dùng HTTPS, kiểm tra SNI/certificate bằng cách thích hợp ở mục 11; không chuyển sang HTTP chỉ vì tiện thử.
+Expect body containing `GATEWAY STATUS LAB OK`. If the route uses HTTPS, verify SNI/certificate via the method in Section 11; never downgrade to HTTP solely for convenience.
 
-Phân biệt kết quả:
+Distinguishing outcomes:
 
-| Quan sát | Kết luận |
+| Observation | Conclusion |
 | --- | --- |
-| `Accepted=True`, `ResolvedRefs=True`; `curl` thành công | Route được nhận và **đường test cụ thể** hoạt động |
-| `Accepted=True`, `ResolvedRefs=True`; `curl` timeout | Xem Gateway address, LB/firewall, listener, DNS, dataplane |
-| `Accepted=True`, `ResolvedRefs=False` | Sửa ref/backend theo reason/message trước khi kết luận |
-| `Accepted=False` | Sửa attachment/listener/host/rule theo reason; không tự sửa Gateway shared |
-| Không có `status.parents[]` | Kiểm tra parentRef/class/controller scope và thời gian reconcile |
-| `curl` trả 404 nhưng status hợp lệ | Host/path chưa khớp, controller chưa cập nhật hoặc app/proxy trả 404 |
-| `curl` trả 503 | Backend endpoints/proxy dataplane/health cần điều tra; không suy toàn bộ từ code |
+| `Accepted=True`, `ResolvedRefs=True`; `curl` succeeds | Route accepted and **that specific test path** works |
+| `Accepted=True`, `ResolvedRefs=True`; `curl` times out | Inspect Gateway address, LB/firewall, listener, DNS, dataplane |
+| `Accepted=True`, `ResolvedRefs=False` | Fix ref/backend per `reason/message` before drawing conclusions |
+| `Accepted=False` | Fix attachment/listener/host/rule per reason; never edit shared Gateway |
+| No `status.parents[]` | Inspect `parentRef`/class/controller scope and reconciliation lag |
+| `curl` returns 404 yet status looks healthy | Host/path mismatch, controller hasn't synced, or app/proxy returned 404 |
+| `curl` returns 503 | Backend endpoints/proxy dataplane/health need debugging; never guess solely from status code |
 
-### 13.6. Không cố tạo lỗi trên Gateway production
+### 13.6. Do not intentionally induce errors on production Gateways
 
-Để học condition âm tính, có thể **đọc ví dụ status ở mục 7–9** thay vì áp dụng Route cố tình thiếu backend lên một Gateway đang phục vụ thật. Nếu có Gateway **riêng** cho fault-injection và đã được phê duyệt, bài thực hành nâng cao có thể mô phỏng `BackendNotFound`/`NotAllowedByListeners`. Không thuộc yêu cầu lab cơ bản này.
+To study negative conditions, **read the status examples in Sections 7–9** rather than applying a deliberately broken Route onto a live Gateway. If a **dedicated** fault-injection Gateway exists and is approved, advanced practice can simulate `BackendNotFound`/`NotAllowedByListeners`. That is outside this basic lab's requirements.
 
-## 14. Bảng xử lý sự cố condition theo lớp
+## 14. Layered condition troubleshooting table
 
-### 14.1. Runbook điều tra theo thứ tự
+### 14.1. Sequential investigation runbook
 
-1. **Đúng context/namespace và object?** Ghi tên, UID, `metadata.generation`, thời điểm thay đổi.
-2. **Gateway API/controller đã tồn tại?** Kiểm tra CRDs, GatewayClass `Accepted` và owner `spec.controllerName`.
-3. **Gateway có được nhận và lập trình?** Xem `status.conditions[]`, địa chỉ và `observedGeneration`.
-4. **Listener dự định dùng có hợp lệ?** Xem tên/protocol/port/hostname/allowedRoutes cùng `status.listeners[]`.
-5. **HTTPRoute được parent controller nhận không?** Đối chiếu `spec.parentRefs` với `status.parents[]`, `Accepted`, `ResolvedRefs` và generation.
-6. **Tham chiếu hợp lệ?** Kiểm tra Service, backend port, ReferenceGrant khi có cross-namespace backend, TLS Secret nếu listener dùng.
-7. **Ứng dụng sẵn sàng?** Service selector, EndpointSlice, Pod readiness/logs, NetworkPolicy.
-8. **Data plane/entrypoint hoạt động?** LB address, route, firewall, DNS, TLS, HTTP Host/path, proxy logs.
-9. **Sửa ở source of truth:** manifest/GitOps/controller policy theo quyền; không patch live tùy tiện.
-10. **Xác minh sau sửa:** conditions cho generation mới + response đúng backend từ đường client thật, theo dõi lỗi và rollback nếu cần.
+1. **Right context/namespace and object?** Record name, UID, `metadata.generation`, last edit time.
+2. **Do Gateway API/controller exist?** Check CRDs, GatewayClass `Accepted`, and owner `spec.controllerName`.
+3. **Is Gateway accepted and programmed?** Inspect `status.conditions[]`, addresses, and `observedGeneration`.
+4. **Is the target listener valid?** Inspect name/protocol/port/hostname/`allowedRoutes` plus `status.listeners[]`.
+5. **Did parent controller accept HTTPRoute?** Cross-check `spec.parentRefs` with `status.parents[]`, `Accepted`, `ResolvedRefs`, and generation.
+6. **Are references valid?** Inspect Service, backend port, ReferenceGrant if cross-namespace backend exists, TLS Secret if listener uses it.
+7. **Is the application ready?** Service selector, EndpointSlice, Pod readiness/logs, NetworkPolicy.
+8. **Are data plane/entry point working?** LB address, routes, firewalls, DNS, TLS, HTTP Host/path, proxy logs.
+9. **Fix in the source of truth:** manifest/GitOps/controller policy per permissions; avoid ad-hoc live patches.
+10. **Verify after fix:** conditions at new generation + right backend response from a real client path; monitor errors and roll back if needed.
 
-### 14.2. Bảng triệu chứng điển hình
+### 14.2. Typical symptom matrix
 
-| Triệu chứng | Cần kiểm tra | Hướng xử lý |
+| Symptom | What to inspect | Remediation direction |
 | --- | --- | --- |
-| Không tìm thấy GatewayClass | CRDs/chưa cài API, thiếu RBAC, sai tên | Đội nền tảng xác minh API/controller và quyền |
-| GatewayClass `Accepted=False` | Controller/parametersRef/identifier | Đọc reason/message, controller owner |
-| Gateway `Accepted=Unknown` kéo dài | Controller chưa reconcile, RBAC hoặc scope | Health/controller events, generation |
-| Gateway `Programmed=False` | Lập trình LB/proxy/listener chưa hoàn tất | Dataplane/controller logs, provider quotas |
-| Gateway `Programmed=True` nhưng không có traffic | Address/reachability/DNS/firewall/TLS/app | Synthetic HTTP ở đúng listener/path |
-| Gateway listener `Conflicted=True` | Port/protocol/hostname/listener rules xung đột | Kiểm tra toàn bộ listeners và policy |
-| Listener `ResolvedRefs=False` | TLS Secret/kind/reference không hợp lệ | Sửa refs, không in secret data |
-| Listener `attachedRoutes=0` | Route chưa attach, parentRefs/allowedRoutes/hostname | Đọc Route parent conditions và listener spec |
-| Route không có `status.parents[]` | Sai parentRef, controller ngoài scope hoặc chưa reconcile | Kiểm tra Gateway existence, class/controller |
-| Route `Accepted=False` `NotAllowedByListeners` | Gateway không cho namespace/kind attach | Xác minh allowedRoutes, không tự nới public gateway |
-| Route `Accepted=False` `NoMatchingListenerHostname` | Hostname/sectionName không phù hợp | So route host với listener hostname |
-| Route `Accepted=True`, `ResolvedRefs=False` | Backend thiếu hoặc thiếu ReferenceGrant | Đọc `BackendNotFound`/`RefNotPermitted` |
-| Route `Accepted=True`, HTTP 404 | Route chưa được lập trình, Host/path mismatch, proxy/app 404 | So hostname, listener, status mới và logs |
-| Route status tốt, HTTP 503 | Service có thể không có backend Ready | Kiểm tra EndpointSlice, readiness, proxy logs |
-| HTTP 200, condition generation cũ | Controller chưa xác nhận spec mới | Kiểm tra revision/đường test, đợi reconcile |
-| Một parent hoạt động, parent khác lỗi | Mỗi `status.parents[]` độc lập | Phân tích đúng parent/controller |
-| TLS handshake failure | Certificate/SNI/listener/TLS mode | Xác minh hostname, cert SAN và Secret |
-| Route sau rollout vẫn trỏ backend cũ | Status generation/Controller cache, Service refs, GitOps race | So spec hiện tại, status, endpoints và dataplane |
+| GatewayClass not found | CRDs/API not installed, missing RBAC, wrong name | Platform team confirms API/controller and permissions |
+| GatewayClass `Accepted=False` | Controller/`parametersRef`/identifier | Read `reason/message`, controller owner |
+| Gateway `Accepted=Unknown` persistently | Controller not reconciling, RBAC, or scope | Controller health/events, generation |
+| Gateway `Programmed=False` | LB/proxy/listener programming incomplete | Dataplane/controller logs, provider quotas |
+| Gateway `Programmed=True` yet no traffic | Address/reachability/DNS/firewall/TLS/app | Synthetic HTTP to exact listener/path |
+| Gateway listener `Conflicted=True` | Conflicting port/protocol/hostname/listener rules | Inspect all listeners and policy |
+| Listener `ResolvedRefs=False` | Invalid TLS Secret/kind/reference | Fix refs without printing secret data |
+| Listener `attachedRoutes=0` | Route unattached, `parentRefs`/`allowedRoutes`/hostname | Read Route parent conditions and listener spec |
+| Route lacks `status.parents[]` | Wrong `parentRef`, out-of-scope controller, or unreconciled | Check Gateway existence, class/controller |
+| Route `Accepted=False` `NotAllowedByListeners` | Gateway disallows namespace/kind attachment | Check `allowedRoutes`; never relax public gateway arbitrarily |
+| Route `Accepted=False` `NoMatchingListenerHostname` | Hostname/`sectionName` incompatible | Compare route host with listener hostname |
+| Route `Accepted=True`, `ResolvedRefs=False` | Missing backend or missing ReferenceGrant | Read `BackendNotFound`/`RefNotPermitted` |
+| Route `Accepted=True`, HTTP 404 | Route not programmed yet, Host/path mismatch, proxy/app 404 | Compare hostname, listener, fresh status, and logs |
+| Route status healthy, HTTP 503 | Service likely lacks Ready backends | Inspect EndpointSlice, readiness, proxy logs |
+| HTTP 200 yet stale condition generation | Controller hasn't confirmed new spec | Check revision/test path; wait for reconcile |
+| One parent works, another fails | Each `status.parents[]` is independent | Analyze the exact parent/controller |
+| TLS handshake failure | Certificate/SNI/listener/TLS mode | Verify hostname, cert SAN, and Secret |
+| Route post-rollout still hits old backend | Stale generation/controller cache, Service refs, GitOps race | Compare current spec, status, endpoints, dataplane |
 
-### 14.3. Ý nghĩa của `kubectl get` tổng quan
+### 14.3. Meaning of overview `kubectl get` tables
 
-Các bảng `kubectl get gateways` hay `kubectl get httproutes` có thể tóm tắt `ADDRESS`, hostnames hoặc conditions theo cột do CRD định nghĩa. Cột tóm tắt thường **không thể hiện đầy đủ mọi condition ở mọi parent/listener**.
+`kubectl get gateways` or `kubectl get httproutes` tables summarize `ADDRESS`, hostnames, or conditions via CRD-defined columns. Summary columns rarely **display every condition across every parent/listener**.
 
-Vì vậy trong incident:
+Therefore during incidents:
 
-- Dùng bảng để **chọn object**.
-- Dùng `get -o yaml/json` để **đọc status đầy đủ**.
-- Dùng `describe`/Events và controller logs khi status không đủ.
-- Dùng HTTP(S) synthetic test để **xác nhận dataplane**.
+- Use summary tables to **pick objects**.
+- Use `get -o yaml/json` to **read full status**.
+- Use `describe`/Events and controller logs when status is insufficient.
+- Use HTTP(S) synthetic tests to **verify the dataplane**.
 
-Không xem một cột “Accepted” của công cụ dưới dạng tóm tắt là bằng chứng duy nhất cho toàn bộ hệ thống.
+Never treat a summary "Accepted" column as sole proof for the entire system.
 
-## 15. Automation, giám sát và tiêu chí rollout
+## 15. Automation, monitoring, and rollout criteria
 
-### 15.1. Điều kiện “configuration reconciled” nên viết rõ
+### 15.1. "Configuration reconciled" checks should be explicit
 
-Với một Gateway cụ thể, bước xác minh cấu hình có thể yêu cầu:
+For a specific Gateway, configuration verification can require:
 
-- `GatewayClass Accepted=True` và observedGeneration hiện tại.
-- `Gateway Accepted=True` và `Programmed=True` cho generation hiện tại (theo condition của implementation).
-- Listener HTTP/HTTPS đang dùng `Accepted=True`, `Programmed=True` nếu được báo và không có `Conflicted=True`.
-- HTTPRoute có entry `status.parents[]` **đúng parent/controller** với `Accepted=True`, `ResolvedRefs=True` cho route generation hiện tại.
-- Không có condition lỗi liên quan route/backend/listener mà SLO yêu cầu phải xử lý.
+- `GatewayClass Accepted=True` at current `observedGeneration`.
+- `Gateway Accepted=True` and `Programmed=True` at current generation (per implementation conditions).
+- Target HTTP/HTTPS listeners showing `Accepted=True`, `Programmed=True` if reported, and no `Conflicted=True`.
+- HTTPRoute has a `status.parents[]` entry **for the right parent/controller** with `Accepted=True` and `ResolvedRefs=True` at the Route's current generation.
+- No error conditions on route/backend/listener required by SLOs.
 
-**Đây là điều kiện về cấu hình**, không phải hết quy trình. Sau đó phải có bước request test.
+**This covers configuration only**, not the full workflow. Live request verification must still follow.
 
-### 15.2. Điều kiện “traffic ready” nên bao gồm bằng chứng độc lập
+### 15.2. "Traffic ready" checks should include independent evidence
 
-Đối với production:
+For production:
 
-1. Đường mạng client phù hợp đến Gateway listener.
-2. TLS chain/hostname và redirect/auth nếu cần.
-3. HTTP status/body/headers của **backend mong đợi** trên host/path cụ thể.
-4. EndpointSlice có backend Ready và metrics ứng dụng phù hợp.
-5. Error rate/latency dưới ngưỡng SLO trong thời gian quan sát.
-6. Nếu đa zone/node, có health checks đại diện từ những vị trí quan trọng.
-7. Có rollback và người chịu trách nhiệm khi một phần control plane/data plane lệch nhau.
+1. Valid client network path to the Gateway listener.
+2. TLS chain/hostname and redirects/auth if required.
+3. HTTP status/body/headers from the **expected backend** on concrete hosts/paths.
+4. Service EndpointSlice has Ready backends and healthy app metrics.
+5. Error rates/latency below SLO thresholds over an observation window.
+6. Multi-zone/multi-node health checks representing critical locations.
+7. Rollback plan and assigned owners if control plane and data plane diverge.
 
-**Không gọi một route là “Healthy” chỉ vì `Programmed=True`** nếu HTTP(S) probe từ client quan trọng đang thất bại.
+**Never label a route "Healthy" solely because `Programmed=True`** if HTTP(S) probes from key clients are failing.
 
-### 15.3. Giám sát status không dùng số lượng condition True
+### 15.3. Monitor status by condition type, not by counting True conditions
 
-Một hệ thống cảnh báo nên:
+An alerting system should:
 
-- Truy xuất từng condition **theo type** và scope (GatewayClass/Gateway/listener/Route parent).
-- Cảnh báo generation chậm cập nhật bất thường sau thay đổi.
-- Phân biệt `False`, `Unknown`, missing status và negative-polarity errors.
-- Gắn owner/controller, namespace, Gateway, listener và Route vào alert.
-- Kết hợp controller error metrics, proxy 5xx, DNS/TLS failures và endpoint health.
-- Giảm false positives bằng thời gian chờ reconcile hợp lý, không đánh báo động tức thời mỗi lần `apply`.
-- Tránh chứa Secret value, token/cookie hoặc dữ liệu nhạy cảm trong logs/traces.
+- Query each condition **by type** and scope (GatewayClass/Gateway/listener/Route parent).
+- Alert when generation updates lag abnormally after a change.
+- Distinguish `False`, `Unknown`, absent status, and negative-polarity errors.
+- Tag alerts with owner/controller, namespace, Gateway, listener, and Route.
+- Combine controller error metrics, proxy 5xx, DNS/TLS failures, and endpoint health.
+- Reduce false positives using reasonable reconciliation grace windows rather than firing instantly on every `apply`.
+- Keep Secret values, tokens/cookies, and sensitive data out of logs/traces.
 
-### 15.4. Kiểm soát quyền và phạm vi
+### 15.4. Permissions and scope governance
 
-Với môi trường nhiều nhóm:
+In multi-team environments:
 
-- Đội nền tảng quản GatewayClass, listener/Gateway shared và controller.
-- Đội ứng dụng quản HTTPRoute/Service/Deployment trong namespace được phép.
-- `allowedRoutes` giới hạn namespace có thể attach vào listener.
-- `ReferenceGrant` do namespace **đích** quản lý khi chấp nhận backend refs cross-namespace.
-- RBAC/admission và policy bảo mật kiểm soát ai có thể làm lộ Service ra gateway public.
-- Không tự tạo Gateways/Listeners công khai hoặc đổi hostname của ứng dụng khác để kiểm thử condition.
+- Platform manages GatewayClass, shared Gateways/listeners, and controllers.
+- App teams manage HTTPRoutes/Services/Deployments in permitted namespaces.
+- `allowedRoutes` restricts which namespaces may attach to listeners.
+- `ReferenceGrant` is managed by **target** namespaces when approving cross-namespace backend refs.
+- RBAC/admission and security policies govern who can expose Services via public gateways.
+- Never spin up public Gateways/Listeners or hijack another app's hostname just to test conditions.
 
-Đọc status thường không cần quyền ghi; không tự dùng cluster-admin khi chỉ cần `get/list/describe` Gateway/Route và Service.
+Reading status rarely requires write rights; never reach for `cluster-admin` when `get/list/describe` on Gateways/Routes and Services suffice.
 
-## 16. Cleanup lab và các lưu ý an toàn
+## 16. Lab cleanup and safety notes
 
-Nếu đã thực hiện lab B, trước khi dọn xác nhận chỉ có resource thử nghiệm của bài:
+If you ran Lab B, verify before cleanup that only test resources from this lesson exist:
 
 ```bash
 kubectl config current-context
@@ -1269,57 +1269,57 @@ kubectl --context=kind-lab-k8s -n gateway-status-lab \
 kubectl --context=kind-lab-k8s get namespace gateway-status-lab
 ```
 
-**Chỉ khi** namespace `gateway-status-lab` được tạo riêng cho bài, không có dữ liệu/workload của người khác và có quyền xóa:
+**Only if** namespace `gateway-status-lab` was created solely for this exercise, holds no other users' data/workloads, and you have deletion rights:
 
 ```bash
 kubectl --context=kind-lab-k8s delete namespace gateway-status-lab
 ```
 
-Việc xóa namespace yêu cầu xóa **mọi resource namespaced** trong đó. Nếu namespace dùng chung, không xóa cả namespace; chỉ xóa đúng HTTPRoute/Service/Deployment/ConfigMap lab đã xác minh ownership.
+Deleting a namespace deletes **all namespaced resources** inside it. If using a shared namespace, do not delete the namespace; delete only the lab HTTPRoute/Service/Deployment/ConfigMap whose ownership you verified.
 
-**Không xóa** GatewayClass, Gateway shared, controller, TLS Secret, `ReferenceGrant` của nhóm khác hoặc cloud load balancer để “dọn lab”. Những tài nguyên đó không được bài này tạo ra.
+**Never delete** GatewayClass, shared Gateways, controllers, TLS Secrets, another team's `ReferenceGrant`, or cloud load balancers to "clean up a lab." Those resources were not created by this lesson.
 
-## 17. Bài tập và tình huống kiểm tra
+## 17. Exercises and verification scenarios
 
-### Bài 1 — `observedGeneration` và trạng thái cũ
+### Exercise 1 — `observedGeneration` and stale status
 
-`Gateway.metadata.generation=7`. `status.conditions[Accepted]` có `status=True`, `observedGeneration=6`, còn `Programmed=True`, `observedGeneration=7`. Có được nói Gateway hiện tại đã được chấp nhận và lập trình hoàn toàn không? Cần xác minh thêm điều gì?
+`Gateway.metadata.generation=7`. `status.conditions[Accepted]` has `status=True`, `observedGeneration=6`, while `Programmed=True`, `observedGeneration=7`. Can you state that the current Gateway is fully accepted and programmed? What else must be verified?
 
-### Bài 2 — Route có hai parent
+### Exercise 2 — Route with two parents
 
-HTTPRoute gắn Gateway A và B. Entry A có `Accepted=True`/`ResolvedRefs=True`; entry B có `Accepted=False` với reason `NotAllowedByListeners`. Bạn nên báo trạng thái theo cấu trúc nào? HTTP tới endpoint A thành công có chứng minh endpoint B hoạt động không?
+An HTTPRoute attaches to Gateways A and B. Entry A has `Accepted=True`/`ResolvedRefs=True`; entry B has `Accepted=False` with reason `NotAllowedByListeners`. How should you report status structurally? Does HTTP succeeding at endpoint A prove endpoint B works?
 
-### Bài 3 — `Accepted=True` nhưng backend sai
+### Exercise 3 — `Accepted=True` yet broken backend
 
-Một Route có hai backendRefs cùng weight, Service thứ hai không tồn tại. Condition ở parent là `Accepted=True`, `ResolvedRefs=False`, `reason=BackendNotFound`. Vì sao không mâu thuẫn? Hãy mô tả rủi ro với traffic và cách sửa an toàn.
+A Route has two equal-weight `backendRefs`, and the second Service does not exist. Parent conditions show `Accepted=True`, `ResolvedRefs=False`, `reason=BackendNotFound`. Why isn't this a contradiction? Describe the traffic risk and how to fix it safely.
 
-### Bài 4 — Không có `status.parents[]`
+### Exercise 4 — Missing `status.parents[]`
 
-Bạn tạo HTTPRoute tham chiếu `ingress-platform/unknown-gateway` nhưng Route status rỗng. Có thể chờ chắc chắn một `Accepted=False` xuất hiện không? Phải kiểm tra `parentRefs`, GatewayClass/controller scope và namespace nào?
+You create an HTTPRoute referencing `ingress-platform/unknown-gateway`, yet Route status is empty. Can you reliably wait for `Accepted=False` to appear? Which `parentRefs`, GatewayClass/controller scope, and namespace must be checked?
 
-### Bài 5 — Listener conflict
+### Exercise 5 — Listener conflict
 
-Gateway có hai listener trùng port/protocol/hostname theo cách API coi là không phân biệt được. Một listener báo `Conflicted=True`. Tại sao không thể coi `status.addresses[]` có IP là bằng chứng cả hai listener đều hoạt động?
+A Gateway has two listeners with identical port/protocol/hostname so the API considers them indistinguishable. One listener reports `Conflicted=True`. Why can't `status.addresses[]` having an IP serve as proof that both listeners work?
 
-### Bài 6 — `allowedRoutes` và `ReferenceGrant`
+### Exercise 6 — `allowedRoutes` and `ReferenceGrant`
 
-HTTPRoute thuộc namespace `orders` gắn Gateway namespace `edge` và trỏ backend Service ở namespace `catalog`. Hãy chỉ ra **hai quyền tham chiếu khác nhau** cần xét: `allowedRoutes` ở đâu, `ReferenceGrant` do namespace nào cấp? Vì sao chỉ tạo một trong hai là chưa đủ?
+An HTTPRoute in namespace `orders` attaches to a Gateway in namespace `edge` and targets a backend Service in namespace `catalog`. Point out the **two separate reference permissions** involved: where does `allowedRoutes` live, and which namespace issues `ReferenceGrant`? Why is creating only one of them insufficient?
 
-### Bài 7 — Gateway Programmed nhưng HTTP timeout
+### Exercise 7 — Gateway Programmed yet HTTP times out
 
-Gateway báo `Accepted=True`, `Programmed=True`, `addresses[0]=IP`; HTTPRoute báo `Accepted=True`, `ResolvedRefs=True`. `curl` tới IP từ laptop timeout. Liệt kê cách kiểm tra private/public address, firewall, LB listener, Route Host, Service endpoints và DNS.
+Gateway reports `Accepted=True`, `Programmed=True`, `addresses[0]=IP`; HTTPRoute reports `Accepted=True`, `ResolvedRefs=True`. `curl` to the IP from your laptop times out. List how to check private/public address, firewalls, LB listener, Route Host, Service endpoints, and DNS.
 
-### Bài 8 — HTTP 503 sau rollout backend
+### Exercise 8 — HTTP 503 after backend rollout
 
-Gateway và Route conditions vẫn tốt nhưng Deployment backend vừa rolling update, tạm thời không có Pod Ready. Vì sao `ResolvedRefs=True` không thay thế readiness? Bạn cần đọc những trường Service/EndpointSlice/Pod nào?
+Gateway and Route conditions remain green, yet the backend Deployment just rolled out and temporarily has zero Ready Pods. Why does `ResolvedRefs=True` not substitute for readiness? Which Service/EndpointSlice/Pod fields must you inspect?
 
-### Bài 9 — Tính đúng đắn của script CI
+### Exercise 9 — Correctness of a CI script
 
-Một CI pipeline đọc `.status.parents[0].conditions[0].status=="True"` rồi thông báo route healthy. Hãy nêu ít nhất năm lỗi thiết kế và đề xuất tiêu chí tốt hơn bằng scope, condition type, generation và HTTP probe.
+A CI pipeline checks `.status.parents[0].conditions[0].status=="True"` and declares the route healthy. Identify at least five design flaws and propose better criteria using scope, condition type, generation, and HTTP probes.
 
-### Bài 10 — Đọc dữ liệu status minh họa
+### Exercise 10 — Reading illustrative status data
 
-Cho trạng thái:
+Given status:
 
 ```yaml
 metadata:
@@ -1342,30 +1342,30 @@ status:
           lastTransitionTime: "2026-11-29T03:00:00Z"
 ```
 
-Hãy viết kết luận **hai câu** phân biệt điều được chấp nhận và lỗi permission reference. Đưa ra ba lệnh/nguồn chỉ đọc để tìm Gateway listener, backend namespace và ReferenceGrant. Không dùng tên `example.com/gateway-controller` giả để dò cluster thật.
+Write a **two-sentence** conclusion distinguishing what was accepted from the reference permission error. Provide three read-only commands/sources to inspect the Gateway listener, backend namespace, and ReferenceGrant. Do not use the fake `example.com/gateway-controller` name to query a real cluster.
 
-### Bài 11 — Một bản ghi status lâu không đổi
+### Exercise 11 — A status record unchanged for a long time
 
-`lastTransitionTime` của `Accepted=True` là 30 ngày trước, `metadata.generation=2` và `observedGeneration=2`, controller vẫn khỏe. Có phải status chắc chắn stale không? Tại sao timestamp này không mang ý nghĩa “controller kiểm tra lần cuối”?
+`lastTransitionTime` for `Accepted=True` is 30 days old, `metadata.generation=2` and `observedGeneration=2`, and the controller is healthy. Is the status definitely stale? Why doesn't this timestamp mean "last checked by controller"?
 
-### Bài 12 — Viết runbook xác nhận production rollout
+### Exercise 12 — Writing a production rollout verification runbook
 
-Lập runbook có hai giai đoạn: (1) **control plane/configuration** — GatewayClass, Gateway, listener, HTTPRoute parent conditions/generation; (2) **data plane/application** — DNS/TLS, HTTP(S) request, đúng backend, error rate/latency và rollback. Nêu bằng chứng nào cần lưu cho ca trực và điều kiện dừng rollout khi test thất bại.
+Write a two-phase runbook: (1) **control plane/configuration** — GatewayClass, Gateway, listener, HTTPRoute parent conditions/generation; (2) **data plane/application** — DNS/TLS, HTTP(S) request, right backend, error rate/latency, and rollback. State what evidence should be saved for on-call and the stop-rollout criteria when tests fail.
 
-## 18. Ghi nhớ trọng tâm và tài liệu tham khảo
+## 18. Key takeaways and references
 
-- **Không có một field “Gateway healthy” duy nhất.** Phải kiểm tra từng cấp GatewayClass, Gateway, listener và HTTPRoute per-parent.
-- **`Accepted=True` là chấp nhận cấu hình đủ để xử lý**, không đảm bảo mọi backend valid, data plane đang phục vụ hoặc client kết nối được.
-- **`Programmed=True` là mốc controller đã lập trình dataplane**, không phải chứng minh HTTP 200 hoặc TLS/public DNS đúng.
-- **`ResolvedRefs=True` nói các references hợp lệ**, không nói backend Pod Ready. `ResolvedRefs=False` cần đọc `reason/message`; Route có thể vẫn `Accepted=True`.
-- **`Conflicted=True` ở listener là tín hiệu sự cố**, khác chiều với Accepted/Programmed.
-- **`observedGeneration` phải so với `metadata.generation` của đúng object**, kể cả status listener/parent; status cũ không xác minh spec mới.
-- **`HTTPRoute.status.parents[]` có thể chứa nhiều entry**, mỗi entry tương ứng parent/controller. Không đoán từ phần tử đầu tiên.
-- **Không có route parent status** có thể là do parentRef sai hoặc ngoài controller scope, không phải `Accepted=False` mặc định.
-- **`allowedRoutes` cho phép attachment Route → Gateway**, còn **`ReferenceGrant`** dùng cho cross-namespace references như Route → Service backend.
-- **Vận hành an toàn:** đọc status trước, xác minh controller và backend, rồi kiểm tra end-to-end HTTP(S). Không tạo Gateway/LB public hoặc sửa Gateway shared chỉ để tập lab.
+- **There is no single "Gateway healthy" field.** Inspect each tier: GatewayClass, Gateway, listener, and per-parent HTTPRoute.
+- **`Accepted=True` means configuration is valid enough to process**, not that all backends are valid, the data plane is serving, or clients can connect.
+- **`Programmed=True` marks that the controller programmed the dataplane**, not proof of HTTP 200 or valid TLS/public DNS.
+- **`ResolvedRefs=True` means references are valid**, not that backend Pods are Ready. `ResolvedRefs=False` requires reading `reason/message`; the Route may still show `Accepted=True`.
+- **`Conflicted=True` on a listener is a fault signal**, opposite in polarity to Accepted/Programmed.
+- **`observedGeneration` must be compared against `metadata.generation` of the exact same object**, including listener/parent statuses; stale status does not verify a new spec.
+- **`HTTPRoute.status.parents[]` can contain multiple entries**, one per parent/controller. Never generalize from the first element.
+- **Missing route parent status** can stem from a wrong `parentRef` or being outside controller scope, not necessarily `Accepted=False`.
+- **`allowedRoutes` permits Route → Gateway attachment**, whereas **`ReferenceGrant`** authorizes cross-namespace references such as Route → backend Service.
+- **Safe operations:** read status first, verify controller and backend, then test end-to-end HTTP(S). Never create public Gateways/LBs or alter shared Gateways just to run a lab.
 
-### Tài liệu chính thức và tham khảo
+### Official documentation and references
 
 - [Gateway API — Troubleshooting and Status](https://gateway-api.sigs.k8s.io/docs/concepts/troubleshooting/)
 - [Gateway API — GatewayClass](https://gateway-api.sigs.k8s.io/reference/api-types/gatewayclass/)

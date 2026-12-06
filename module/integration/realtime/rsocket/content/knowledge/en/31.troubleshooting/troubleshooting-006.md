@@ -1,17 +1,17 @@
-# Bộ đệm tăng khi bên nhận chậm hoặc nguồn phát không tuân theo nhu cầu
+# Buffer Growth When Receivers Are Slow or Sources Ignore Demand
 
-Trong một pipeline reactive, bộ đệm thường tăng khi dữ liệu đi vào nhanh hơn tốc độ downstream xử lý. Tình trạng này có thể xuất hiện trong RSocket request-stream, event stream từ broker, callback của thư viện cũ hoặc các operator có hàng đợi bất đồng bộ.
+In a reactive pipeline, buffers commonly grow when data enters faster than downstream can process it. This situation can occur in RSocket request-streams, broker event streams, legacy library callbacks, or operators backed by asynchronous queues.
 
-Hai nguyên nhân cần phân biệt:
+Two root causes must be distinguished:
 
-- **Consumer chậm:** nguồn phát tuân thủ Reactive Streams, nhưng subscriber yêu cầu hoặc xử lý dữ liệu chậm. Demand/backpressure có thể làm nguồn giảm tốc độ; tuy nhiên các ranh giới bất đồng bộ vẫn có thể giữ một lượng phần tử đã được request trước.
-- **Producer không tuân thủ demand hoặc không thể tạm dừng:** nguồn nóng, callback hoặc API bên ngoài tiếp tục phát dù downstream không có demand. Dữ liệu phải được buffer, drop, coalesce hoặc từ chối theo chính sách rõ ràng.
+- **Slow consumer:** the source honors Reactive Streams, yet the subscriber requests or processes data slowly. Demand/backpressure can slow the source down; however, asynchronous boundaries may still hold a prefetched batch of items.
+- **Producer ignoring demand or unable to pause:** hot sources, callbacks, or external APIs continue emitting even when downstream has no demand. Data must be buffered, dropped, coalesced, or rejected under an explicit policy.
 
-Backpressure không làm cho một nguồn dữ liệu vô hạn tự biến mất và cũng không làm tăng năng lực xử lý của consumer. Nếu tốc độ trung bình của producer luôn lớn hơn tốc độ tiêu thụ, một hàng đợi không giới hạn chỉ trì hoãn thời điểm hết bộ nhớ. Cần tìm đúng ranh giới đang tích lũy dữ liệu, đo tốc độ vào/ra và chọn chính sách có giới hạn.
+Backpressure does not make an infinite data stream disappear nor does it increase consumer capacity. If the producer's average rate permanently exceeds the consumption rate, an unbounded queue merely delays running out of memory. Locate the exact boundary accumulating data, measure ingress/egress rates, and enforce a bounded policy.
 
-## 1. Hiểu demand và hàng đợi trong Reactive Streams
+## 1. Understand Demand and Queues in Reactive Streams
 
-Trong Reactive Streams, subscriber gửi request(n) để báo số phần tử có thể nhận. Publisher tuân thủ hợp đồng không được phát nhiều phần tử hơn tổng demand đã nhận. Khi subscriber xử lý xong một phần tử, nó có thể yêu cầu thêm.
+In Reactive Streams, a subscriber sends request(n) to declare how many items it can accept. A compliant Publisher must not emit more items than total demand received. Once the subscriber finishes processing an item, it can request more.
 
 ~~~mermaid
 sequenceDiagram
@@ -22,48 +22,48 @@ sequenceDiagram
     O->>P: request(prefetch)
     P-->>O: onNext(A)
     P-->>O: onNext(B)
-    Note over O: Giữ phần tử đã request trong queue nếu downstream chưa lấy
+    Note over O: Hold requested items in queue if downstream has not pulled them
     O-->>C: onNext(A)
     O-->>C: onNext(B)
     C->>O: request(2)
-    O->>P: request thêm
+    O->>P: request more
 ~~~
 
-Các operator có thể request trước một số phần tử để giữ pipeline hoạt động liên tục. Ví dụ publishOn chuyển tín hiệu sang scheduler khác và dùng queue ở ranh giới thread; flatMap có thể chạy nhiều inner publisher đồng thời và prefetch dữ liệu từ từng inner publisher.
+Operators may pre-request a batch of items to keep the pipeline fed smoothly. For example, publishOn switches signals to another scheduler using a queue at the thread boundary; flatMap can run multiple inner publishers concurrently and prefetch from each inner publisher.
 
-Vì vậy, ngay cả khi mọi Publisher đều tuân thủ demand, vẫn có thể thấy một lượng dữ liệu đang chờ trong queue. Điều cần điều tra là queue có giới hạn không, có được tiêu thụ dần không và có tăng liên tục khi tải ổn định hay không.
+Therefore, even when every Publisher honors demand, items can still sit in queues. What needs investigation is whether those queues are bounded, whether they drain over time, and whether they grow continuously under steady load.
 
-## 2. Phân biệt consumer chậm và producer vi phạm demand
+## 2. Distinguish Slow Consumers from Demand-Violating Producers
 
-Không phải mọi queue tăng đều là lỗi giao thức. Hãy xác định nguồn phát thuộc loại nào:
+Not every growing queue indicates a protocol violation. Identify what kind of source is emitting:
 
-| Loại nguồn | Hành vi | Cách xử lý chính |
+| Source type | Behavior | Primary handling |
 |---|---|---|
-| Publisher reactive tuân thủ demand | Chỉ phát trong phạm vi request | Kiểm tra tốc độ xử lý, prefetch và queue của operator |
-| Nguồn nóng (hot source) | Phát theo sự kiện bên ngoài, không chờ subscriber | Buffer có giới hạn, drop, latest hoặc điều tiết ở adapter |
-| Callback API imperative | Gọi callback bất kể downstream có demand | Đưa callback qua bounded queue hoặc cơ chế pause/resume |
-| Publisher không tuân thủ Reactive Streams | Phát nhiều hơn demand | Sửa nguồn; nếu không kiểm soát được, cô lập và bảo vệ tại adapter |
-| Nhiều subscriber dùng chung nguồn | Subscriber có tốc độ khác nhau | Chọn semantics multicast và chính sách cho subscriber chậm |
+| Reactive demand-compliant Publisher | Emits only within requested count | Check processing speed, prefetch, and operator queues |
+| Hot source | Emits on external events without waiting for subscribers | Bounded buffer, drop, latest, or adapter-level throttling |
+| Imperative callback API | Invokes callbacks regardless of downstream demand | Bridge callbacks via a bounded queue or pause/resume mechanism |
+| Non-compliant Reactive Streams Publisher | Emits beyond demand | Fix source; if out of your control, isolate and guard at the adapter |
+| Multiple subscribers sharing a source | Subscribers run at different speeds | Choose multicast semantics and slow-subscriber policies |
 
-Một producer phát theo tốc độ cố định không nhất thiết vi phạm Reactive Streams. Nó chỉ vi phạm nếu triển khai Publisher mà phát onNext vượt demand. Nếu producer là nguồn ngoài giao thức như callback hoặc UDP feed, vấn đề là adapter chưa chuyển đổi nguồn đó sang một Publisher có backpressure.
+A producer emitting at a fixed rate is not necessarily violating Reactive Streams. It violates the contract only if it implements Publisher and emits onNext beyond demand. If the producer is an external non-reactive source such as a callback or UDP feed, the gap is that the adapter has not wrapped it into a backpressure-aware Publisher.
 
-## 3. Dấu hiệu nhận biết buffer đang tăng
+## 3. Signs of Growing Buffers
 
-Các dấu hiệu thường thấy:
+Common indicators:
 
-- Heap hoặc direct memory tăng theo thời gian dù số request đang hoạt động không đổi.
-- Latency p95/p99 tăng dần, trong khi throughput hoàn tất không tăng tương ứng.
-- Queue depth tăng liên tục hoặc không giảm sau khi tải đầu vào giảm.
-- Consumer xử lý CPU cao, blocking I/O hoặc gọi dịch vụ phụ thuộc chậm.
-- Các lỗi overflow xuất hiện khi dùng bounded buffer.
-- Khi client hủy stream, listener hoặc tác vụ phía server vẫn tiếp tục chạy.
-- Một số subscriber chậm làm các subscriber khác bị chậm theo khi dùng multicast policy không phù hợp.
+- Heap or direct memory climbs over time while active request count remains flat.
+- p95/p99 latency creeps upward while completion throughput stays flat.
+- Queue depth rises continuously or fails to drain after input load drops.
+- Consumer experiences high CPU, blocking I/O, or slow downstream service calls.
+- Overflow errors appear when using bounded buffers.
+- When clients cancel streams, server-side listeners or tasks keep running.
+- One slow subscriber drags down other subscribers due to an unsuitable multicast policy.
 
-Đừng chỉ nhìn tổng heap. Một queue có thể giữ tham chiếu tới payload lớn, buffer Netty hoặc object đồ thị sâu. Đếm số phần tử chưa đủ; cần theo dõi cả số byte ước tính và kích thước payload.
+Do not watch total heap alone. A queue can hold references to large payloads, Netty buffers, or deep object graphs. Counting elements is insufficient; track estimated bytes and payload sizes as well.
 
-## 4. Lần theo ranh giới tạo queue
+## 4. Trace Queue-Creating Boundaries
 
-Hãy đọc pipeline từ nguồn tới subscriber và đánh dấu nơi có thể tích lũy:
+Read the pipeline from source to subscriber and mark every place where items can accumulate:
 
 ~~~mermaid
 flowchart TD
@@ -74,27 +74,27 @@ flowchart TD
     D[onBackpressureBuffer]
     E[serialize / transport]
     F[RSocket client demand]
-    G[UI hoặc downstream consumer]
+    G[UI or downstream consumer]
     SRC --> A --> B --> C --> D --> E --> F --> G
     B -.-> Q1[Prefetch queue]
     C -.-> Q2[Concurrent inner queues]
     D -.-> Q3[Explicit buffer]
 ~~~
 
-Các câu hỏi chẩn đoán:
+Diagnostic questions:
 
-1. Queue đầu tiên tăng nằm ở operator nào hoặc adapter nào?
-2. Nguồn có nhận request(n) và có tuân thủ số lượng đó không?
-3. Downstream đang request chậm hay đã ngừng request?
-4. Có blocking call trong map, doOnNext hoặc callback không?
-5. publishOn, flatMap, buffer, cache, replay hoặc collectList có giữ dữ liệu không?
-6. Khi subscription cancel, nguồn và tài nguyên upstream có dừng không?
+1. Which operator or adapter owns the first queue that grows?
+2. Does the source receive request(n) and honor that count?
+3. Is downstream requesting slowly or has it stopped requesting?
+4. Are there blocking calls inside map, doOnNext, or callbacks?
+5. Are publishOn, flatMap, buffer, cache, replay, or collectList retaining data?
+6. When the subscription cancels, do upstream sources and resources stop?
 
-Đừng thêm onBackpressureBuffer() ở cuối pipeline trước khi biết dữ liệu đang được giữ ở đâu. Thêm một queue mới có thể che dấu nguyên nhân và làm bộ nhớ tăng nhanh hơn.
+Do not slap onBackpressureBuffer() onto the end of a pipeline before knowing where data is backing up. Adding another queue can mask the cause and accelerate memory exhaustion.
 
-## 5. Đo tốc độ vào, tốc độ ra và demand
+## 5. Measure Ingress Rate, Egress Rate, and Demand
 
-Một cách chẩn đoán đơn giản là đếm phần tử ở các ranh giới quan trọng:
+A straightforward diagnostic step is counting items at key boundaries:
 
 ~~~java
 Flux<ProcessedOrderEvent> monitored = source
@@ -111,38 +111,38 @@ Flux<ProcessedOrderEvent> monitored = source
     );
 ~~~
 
-Ví dụ giả định orderProcessor.process trả về Mono<ProcessedOrderEvent>. recordRequested ghi nhận demand đi qua vị trí doOnRequest; do publishOn có thể request theo prefetch, đây không nhất thiết là demand ban đầu của UI/client. Hàm này nên xử lý Long.MAX_VALUE như demand không giới hạn thay vì cộng số đó vào một counter thông thường. Bộ đếm received tăng khi event đi qua nguồn, còn processed chỉ tăng sau khi công việc nghiệp vụ hoàn tất.
+This example assumes orderProcessor.process returns Mono<ProcessedOrderEvent>. recordRequested captures demand passing the doOnRequest point; since publishOn requests by prefetch, this is not necessarily the UI/client's original demand. That function should handle Long.MAX_VALUE as unbounded demand rather than adding it to a regular counter. The received counter increments as events leave the source, whereas processed increments only once business work completes.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Cách diễn giải |
+| Metric | Interpretation |
 |---|---|
-| events received/s | Tốc độ dữ liệu đi vào |
-| events processed/s | Tốc độ hoàn tất xử lý |
-| queue depth | Số phần tử đang chờ |
-| estimated queued bytes | Dung lượng payload đang giữ |
-| outstanding demand | Nhu cầu đã yêu cầu nhưng chưa nhận |
-| dropped events | Số phần tử bị loại bỏ |
-| overflow count | Số lần vượt giới hạn buffer |
-| processing duration | Thời gian xử lý mỗi phần tử |
-| active subscriptions | Số stream đang hoạt động |
-| cancelled subscriptions | Số stream đã bị hủy |
+| events received/s | Rate of incoming data |
+| events processed/s | Rate of completed processing |
+| queue depth | Number of waiting items |
+| estimated queued bytes | Payload volume currently retained |
+| outstanding demand | Requested but not yet received items |
+| dropped events | Count of discarded items |
+| overflow count | Number of times buffer capacity was exceeded |
+| processing duration | Processing latency per item |
+| active subscriptions | Count of live streams |
+| cancelled subscriptions | Count of cancelled streams |
 
-Nếu tốc độ vào liên tục lớn hơn tốc độ ra, queue sẽ tăng. Nếu tốc độ trung bình bằng nhau nhưng có burst ngắn, buffer hữu hạn có thể hấp thụ burst. Đây là khác biệt giữa burst tạm thời và mất cân bằng năng lực kéo dài.
+If ingress rate consistently exceeds egress rate, queues will grow. If average rates match yet short bursts occur, a finite buffer can absorb the burst. That is the difference between temporary bursts and sustained capacity imbalance.
 
-Có thể ước tính thời gian để buffer đầy:
+You can estimate time until a buffer fills:
 
 \[
 T_{\text{full}} \approx \frac{C - Q_0}{R_{\text{in}} - R_{\text{out}}}
 \]
 
-Trong đó C là capacity theo phần tử, Q0 là số phần tử đang có, Rin là tốc độ vào và Rout là tốc độ ra. Công thức chỉ có ý nghĩa khi Rin lớn hơn Rout và tốc độ tương đối ổn định. Ví dụ queue còn 400 slot, producer nhanh hơn consumer 200 event/giây thì queue có thể đầy sau khoảng 2 giây. Với payload kích thước khác nhau, cần tính thêm byte budget thay vì chỉ đếm event.
+Where C is item capacity, Q0 is current queued items, Rin is ingress rate, and Rout is egress rate. This formula only makes sense when Rin exceeds Rout and rates are fairly steady. For example, if a queue has 400 slots left and the producer outpaces the consumer by 200 events/second, the queue fills in roughly 2 seconds. With variable payload sizes, calculate a byte budget instead of counting events alone.
 
-## 6. Kiểm tra các operator có prefetch
+## 6. Inspect Operators with Prefetch
 
 ### publishOn
 
-publishOn chuyển việc xử lý các operator downstream sang scheduler khác. Nó cần queue để bàn giao tín hiệu giữa thread. Có thể chỉ định prefetch thay vì dùng giá trị mặc định:
+publishOn shifts downstream operators onto another scheduler. It needs a queue to hand off signals across threads. You can specify prefetch explicitly rather than relying on defaults:
 
 ~~~java
 Flux<OrderEvent> events = source
@@ -150,11 +150,11 @@ Flux<OrderEvent> events = source
     .map(this::transform);
 ~~~
 
-Prefetch nhỏ làm giảm số phần tử được giữ trước ở ranh giới đó, nhưng có thể giảm throughput nếu consumer xử lý nhanh và phải chờ request bổ sung thường xuyên. Chọn giá trị bằng benchmark và quan sát queue, latency, CPU.
+Smaller prefetch reduces the number of pre-buffered items at that boundary, though it can reduce throughput if fast consumers wait frequently for replenishments. Tune the value through benchmarking while watching queue depth, latency, and CPU.
 
 ### flatMap
 
-flatMap cho phép nhiều inner publisher chạy đồng thời. Concurrency và prefetch ảnh hưởng tổng số phần tử có thể đang được xử lý hoặc chờ:
+flatMap runs multiple inner publishers concurrently. Both concurrency and prefetch affect total items in flight or queued:
 
 ~~~java
 Flux<PaymentResult> results = commands.flatMap(
@@ -164,17 +164,17 @@ Flux<PaymentResult> results = commands.flatMap(
 );
 ~~~
 
-Ví dụ giới hạn tối đa 8 inner publisher đang hoạt động và prefetch 16 phần tử cho mỗi inner publisher. Đây không phải giới hạn byte; nếu mỗi phần tử rất lớn, bộ nhớ vẫn có thể đáng kể. Nếu thứ tự phải được giữ, cân nhắc concatMap hoặc một chiến lược tuần tự khác.
+This example caps active inner publishers at 8 with a prefetch of 16 items per inner publisher. This is not a byte cap; if individual items are large, memory consumption can still be substantial. If ordering must be preserved, consider concatMap or another sequential strategy.
 
-### Các operator giữ nhiều dữ liệu
+### Operators Retaining Large Amounts of Data
 
-Các operator như collectList, cache, replay, buffer hoặc window có thể giữ dữ liệu theo mục đích thiết kế. Với stream vô hạn, collectList() không hoàn tất cho tới khi nguồn complete và có thể tích lũy vô hạn. Không dùng các operator giữ toàn bộ lịch sử cho stream dài nếu không có giới hạn hoặc chính sách lưu trữ.
+Operators such as collectList, cache, replay, buffer, or window retain data by design. On unbounded streams, collectList() never completes until the source finishes and can grow without bound. Never use full-history operators on long-lived streams without explicit bounds or retention policies.
 
-## 7. Giới hạn buffer thay vì dùng hàng đợi vô hạn
+## 7. Bound Buffers Instead of Using Unbounded Queues
 
-onBackpressureBuffer() không tham số có thể giữ dữ liệu chờ downstream mà không đặt giới hạn hữu ích cho ứng dụng. Nếu nguồn có thể phát liên tục trong khi consumer chậm, queue có thể làm cạn bộ nhớ.
+Parameterless onBackpressureBuffer() can retain data waiting for downstream without a practical application limit. If a source keeps emitting while the consumer lags, the queue can exhaust memory.
 
-Dùng buffer có giới hạn và định nghĩa rõ hành vi khi đầy:
+Use a bounded buffer and define explicit behavior when full:
 
 ~~~java
 Flux<OrderEvent> buffered = hotSource
@@ -184,26 +184,26 @@ Flux<OrderEvent> buffered = hotSource
     );
 ~~~
 
-Overload giới hạn kích thước ở ví dụ này phát lỗi overflow khi buffer vượt dung lượng; callback dùng để ghi nhận phần tử gây overflow. Hãy xác minh overload và hành vi chính xác theo phiên bản Reactor đang dùng. Khi buffer đầy, lỗi cần được xử lý ở tầng thích hợp và hiển thị bằng metric/alert.
+The size-bounded overload in this example emits an overflow error when the buffer exceeds capacity; the callback records the overflowing element. Verify the exact overload and behavior for your Reactor version. When the buffer fills, handle the error at the appropriate layer and surface metrics/alerts.
 
-Giới hạn theo số phần tử chưa chắc giới hạn bộ nhớ nếu payload có kích thước khác nhau. Với payload lớn hoặc không đồng nhất, nên giới hạn kích thước message, ước tính byte đang giữ và đặt giới hạn ở tầng adapter hoặc queue có byte budget.
+Bounding by item count does not bound memory when payload sizes vary. For large or variable payloads, cap message size, estimate retained bytes, and enforce limits at the adapter or in a byte-budgeted queue.
 
-Buffer hữu hạn hấp thụ burst trong khoảng thời gian ngắn. Nó không giải quyết được tình huống producer luôn nhanh hơn consumer.
+Finite buffers absorb brief bursts. They cannot fix a producer that is permanently faster than its consumer.
 
-## 8. Chọn chính sách khi consumer chậm
+## 8. Choose a Policy for Slow Consumers
 
-Không có một chính sách overflow phù hợp cho mọi loại dữ liệu. Hãy quyết định dữ liệu có thể mất hay không và consumer cần lịch sử hay chỉ cần trạng thái mới nhất.
+No single overflow strategy fits every data type. Decide whether data may be dropped and whether consumers need full history or only the latest state.
 
-| Chính sách | Reactor operator / cách làm | Khi phù hợp | Đánh đổi |
+| Strategy | Reactor operator / approach | When appropriate | Trade-off |
 |---|---|---|---|
-| Giữ mọi phần tử trong giới hạn | onBackpressureBuffer(maxSize, ...) | Burst ngắn, sự kiện không được mất trong giới hạn đã chọn | Overflow cần xử lý; buffer đầy thì stream lỗi |
-| Bỏ phần tử mới khi không có demand | onBackpressureDrop(...) | Telemetry hoặc cập nhật có thể bỏ | Mất dữ liệu mới |
-| Chỉ giữ phần tử mới nhất | onBackpressureLatest() | Snapshot, giá trị trạng thái hiện tại | Bỏ các trạng thái trung gian |
-| Làm chậm producer | Propagate demand hoặc pause/resume nguồn | Producer có thể điều tiết | Có thể làm chậm toàn pipeline |
-| Ghi bền vững rồi đọc theo cursor | Durable broker/log/database | Cần replay và không muốn giữ toàn bộ trong RAM | Tăng độ phức tạp và I/O |
-| Từ chối sớm | Overflow/error hoặc reject tại ingress | Hệ thống cần giới hạn tải rõ ràng | Caller phải retry hoặc xử lý lỗi |
+| Keep all items within a limit | onBackpressureBuffer(maxSize, ...) | Short bursts, zero loss allowed within cap | Overflow must be handled; full buffer errors the stream |
+| Drop newest when no demand | onBackpressureDrop(...) | Telemetry or droppable updates | Loses new data |
+| Keep only latest item | onBackpressureLatest() | Snapshots, current state values | Drops intermediate states |
+| Slow down producer | Propagate demand or pause/resume source | Producer supports throttling | Can slow the entire pipeline |
+| Persist then read by cursor | Durable broker/log/database | Replay needed without holding all in RAM | Higher complexity and I/O |
+| Reject early | Overflow/error or ingress rejection | System needs explicit load limits | Caller must retry or handle error |
 
-Ví dụ bỏ phần tử khi downstream chưa sẵn sàng:
+Example dropping items when downstream is unready:
 
 ~~~java
 Flux<MetricEvent> metricsStream = hotMetrics
@@ -212,20 +212,20 @@ Flux<MetricEvent> metricsStream = hotMetrics
     );
 ~~~
 
-Ví dụ chỉ giữ snapshot mới nhất:
+Example keeping only the latest snapshot:
 
 ~~~java
 Flux<AccountSnapshot> latestSnapshot = hotSnapshots
     .onBackpressureLatest();
 ~~~
 
-Không dùng drop/latest cho command thanh toán, cập nhật tồn kho hoặc sự kiện audit nếu nghiệp vụ yêu cầu không mất dữ liệu. Với dữ liệu cần giữ đầy đủ, dùng producer flow control hoặc lưu trữ bền vững thay vì hy vọng RAM đủ lớn.
+Never use drop or latest for payment commands, inventory updates, or audit events if business requirements prohibit data loss. For data that must never be lost, use producer flow control or durable storage instead of hoping RAM suffices.
 
-## 9. Xử lý nguồn nóng hoặc callback không hỗ trợ backpressure
+## 9. Handle Hot Sources or Callbacks Without Backpressure
 
-Một API callback có thể gọi listener bất cứ lúc nào, bất kể subscriber đã request bao nhiêu phần tử. Khi bridge loại nguồn này vào Reactor, cần tạo một ranh giới có dung lượng giới hạn và xử lý kết quả phát.
+A callback API can invoke listeners at any time regardless of subscriber demand. When bridging such sources into Reactor, establish a bounded boundary and inspect emit outcomes.
 
-Ví dụ dùng unicast sink với queue hữu hạn:
+Example using a unicast sink backed by a bounded queue:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -254,59 +254,59 @@ public final class EventBridge {
         Sinks.EmitResult result,
         OrderEvent event
     ) {
-        // Ghi metric và áp dụng chính sách reject, retry hoặc drop.
+        // Record metrics and apply reject, retry, or drop policy.
     }
 }
 ~~~
 
-Unicast sink chỉ cho phép một subscriber. Queue ArrayBlockingQueue đặt giới hạn số event được giữ. Khi queue đầy, tryEmitNext có thể trả về FAIL_OVERFLOW; producer adapter phải kiểm tra và xử lý kết quả đó. Các kết quả như FAIL_ZERO_SUBSCRIBER, FAIL_CANCELLED, FAIL_TERMINATED hoặc FAIL_NON_SERIALIZED cũng cần được phân loại theo tình huống. Đặc biệt, nếu nhiều callback thread gọi sink đồng thời, hãy serialize việc phát hoặc xử lý FAIL_NON_SERIALIZED theo chính sách retry có giới hạn. Không bỏ qua EmitResult vì như vậy dữ liệu có thể mất mà không có metric hoặc log.
+A unicast sink allows only one subscriber. ArrayBlockingQueue caps how many events are buffered. When the queue fills, tryEmitNext can return FAIL_OVERFLOW; the producer adapter must inspect and handle that outcome. Outcomes like FAIL_ZERO_SUBSCRIBER, FAIL_CANCELLED, FAIL_TERMINATED, or FAIL_NON_SERIALIZED must also be classified by scenario. In particular, if multiple callback threads emit concurrently, serialize emissions or handle FAIL_NON_SERIALIZED with a bounded retry policy. Never ignore EmitResult, or data may vanish without metrics or logs.
 
-Nếu callback có thể pause/resume, hãy nối trạng thái queue với API điều tiết nguồn: tạm dừng khi queue đạt high-water mark và tiếp tục khi queue xuống low-water mark. Nếu nguồn không thể tạm dừng, phải chọn drop, reject, persist hoặc chấp nhận lỗi có kiểm soát.
+If the callback source supports pause/resume, wire queue depth to the source's throttling API: pause at a high-water mark and resume at a low-water mark. If the source cannot pause, choose between dropping, rejecting, persisting, or controlled failure.
 
-Với nhiều subscriber, cần chọn sink multicast phù hợp và xác định subscriber chậm ảnh hưởng tới subscriber khác như thế nào. Không thay unicast bằng multicast một cách máy móc vì semantics về buffering và subscriber mới có thể khác.
+For multiple subscribers, select an appropriate multicast sink and determine how a slow subscriber affects others. Do not mechanically swap unicast for multicast, because buffering and late-subscriber semantics differ.
 
-## 10. Phân biệt queue của ứng dụng và flow control của RSocket
+## 10. Distinguish Application Queues from RSocket Flow Control
 
-RSocket request-stream và request-channel có demand được truyền qua giao thức bằng REQUEST_N. Khi subscriber yêu cầu thêm dữ liệu, phía gửi có thể tiếp tục phát theo demand. Khi subscriber hủy stream, CANCEL báo kết thúc tương tác.
+RSocket request-stream and request-channel propagate demand across the wire via REQUEST_N. When a subscriber asks for more data, the sender may continue emitting within that demand. When the subscriber cancels the stream, CANCEL ends the interaction.
 
-Điều này không đồng nghĩa transport TCP/WebSocket tự biết ứng dụng đã xử lý xong payload. TCP flow control điều tiết byte giữa hai socket; RSocket demand điều tiết payload giữa hai đầu RSocket; queue của ứng dụng có thể nằm trước hoặc sau cả hai lớp.
+This does not mean TCP/WebSocket transports know when the application finishes processing a payload. TCP flow control paces bytes between sockets; RSocket demand paces payloads between RSocket peers; application queues can exist before or after both layers.
 
 ~~~mermaid
 flowchart TD
-    P[Producer trong service]
-    Q[Queue/operator của server]
+    P[Producer in service]
+    Q[Server queue/operators]
     RS[RSocket stream]
-    NET[TCP hoặc WebSocket transport]
-    CQ[Queue phía client]
+    NET[TCP or WebSocket transport]
+    CQ[Client queue]
     C[Consumer/UI]
     P --> Q --> RS --> NET --> CQ --> C
     C -. REQUEST_N .-> RS
     C -. CANCEL .-> RS
 ~~~
 
-Nếu client nhận payload nhanh nhưng xử lý UI chậm, client có thể đã request trước nhiều phần tử. Hãy xem demand do subscriber phát ra, prefetch ở client và hàng đợi do ứng dụng tạo. Nếu server queue tăng, kiểm tra demand nhận từ peer và các operator phía server. Nếu client queue tăng, kiểm tra tốc độ xử lý client và số phần tử client đã request.
+If a client receives payloads quickly yet renders UI slowly, the client may have pre-requested too many items. Inspect subscriber demand, client prefetch, and application-level queues. If server queues grow, inspect demand received from the peer and server-side operators. If client queues grow, inspect client processing speed and how many items the client requested.
 
-Với Spring RSocket, Flux trả về từ @MessageMapping được kết nối với demand của tương tác. Tránh tự gọi subscribe() bên trong handler vì subscription tách rời có thể không còn chịu cancellation/demand của RSocket request.
+In Spring RSocket, a Flux returned from `@MessageMapping` is wired to the interaction's demand. Avoid calling subscribe() inside handlers, as detached subscriptions lose RSocket request cancellation and demand propagation.
 
-## 11. Xử lý nhiều subscriber với tốc độ khác nhau
+## 11. Handle Multiple Subscribers Running at Different Speeds
 
-Một stream multicast có thể phục vụ nhiều subscriber, trong đó một subscriber nhanh và một subscriber chậm. Cần chọn chính sách:
+A multicast stream may serve multiple subscribers, with one fast and one slow. Choose an explicit policy:
 
-- Tất cả subscriber phải nhận đủ mọi event: subscriber chậm có thể làm tăng buffering hoặc làm chậm publisher chung.
-- Subscriber độc lập: mỗi subscriber có queue và giới hạn riêng; phải giới hạn tổng bộ nhớ theo số subscriber.
-- Subscriber chỉ cần snapshot mới nhất: dùng latest/coalescing semantics.
-- Subscriber có thể bỏ event: drop theo subscriber và ghi metric riêng.
+- All subscribers must receive every event: a slow subscriber can raise buffering or throttle the shared publisher.
+- Independent subscribers: each subscriber gets its own queue and cap; total memory must be budgeted across subscriber count.
+- Subscribers only need the latest snapshot: use latest/coalescing semantics.
+- Subscribers may drop events: drop per subscriber and track per-subscriber metrics.
 
-Không để một subscriber chậm giữ queue vô hạn cho toàn bộ nhóm. Với fan-out lớn, tính ngân sách bộ nhớ theo subscriber count × queue capacity × payload size, rồi đặt giới hạn kết nối hoặc giới hạn số subscriber.
+Never let one slow subscriber hold an unbounded queue for the whole group. For large fan-outs, budget memory as subscriber count × queue capacity × payload size, and enforce connection or subscriber limits.
 
-Nếu một subscriber hủy, kiểm tra nguồn dùng chung còn subscriber khác hay không. Chỉ đóng upstream khi không còn consumer theo đúng chính sách ownership, ví dụ ref-count hoặc connection manager.
+When one subscriber cancels, check whether the shared source still has other subscribers. Close upstream only when no consumers remain according to an explicit ownership policy such as ref-counting or a connection manager.
 
-## 12. Điều tiết producer bằng high-water và low-water mark
+## 12. Throttle Producers with High-Water and Low-Water Marks
 
-Với nguồn có thể pause/resume, dùng hai ngưỡng để tránh bật/tắt liên tục:
+For sources supporting pause/resume, use two thresholds to avoid rapid oscillation:
 
-- **High-water mark:** khi queue đạt ngưỡng này, yêu cầu producer tạm dừng.
-- **Low-water mark:** khi queue giảm xuống ngưỡng thấp hơn, cho phép producer tiếp tục.
+- **High-water mark:** when queue depth reaches this threshold, ask the producer to pause.
+- **Low-water mark:** when queue depth drops to this lower threshold, allow the producer to resume.
 
 ~~~java
 if (queueDepth >= HIGH_WATER_MARK && producer.isRunning()) {
@@ -318,13 +318,13 @@ if (queueDepth <= LOW_WATER_MARK && producer.isPaused()) {
 }
 ~~~
 
-Đoạn code là pseudocode vì API pause/resume tùy loại broker hoặc nguồn ngoài. Chọn low-water thấp hơn high-water để tạo hysteresis. Khi pause, vẫn cần tính dữ liệu đang trên đường truyền hoặc callback đã được xếp hàng nhưng chưa thực thi.
+This snippet is pseudocode since pause/resume APIs depend on the broker or external source. Set the low-water mark below the high-water mark to introduce hysteresis. When pausing, account for in-flight data or callbacks already queued but not yet executed.
 
-Nếu nguồn không có pause/resume, có thể điều tiết tại ingress bằng semaphore, giới hạn concurrency, rate limit hoặc trả lỗi quá tải. Hãy để producer biết khi hệ thống không thể nhận thêm dữ liệu thay vì âm thầm tăng queue.
+If a source lacks pause/resume, throttle at ingress using semaphores, concurrency caps, rate limits, or overload errors. Signal back to producers when the system cannot accept more work rather than silently growing queues.
 
-## 13. Dùng giới hạn concurrency và batch
+## 13. Use Concurrency Limits and Batching
 
-Một consumer chậm có thể bị quá tải bởi quá nhiều tác vụ chạy song song. Giới hạn concurrency thường hiệu quả hơn việc tăng prefetch:
+A slow consumer can be overwhelmed by excessive parallel tasks. Limiting concurrency is often more effective than increasing prefetch:
 
 ~~~java
 Flux<PaymentResult> results = paymentCommands
@@ -335,9 +335,9 @@ Flux<PaymentResult> results = paymentCommands
     );
 ~~~
 
-Ở đây tối đa 8 lệnh được xử lý đồng thời, mỗi inner publisher có prefetch 1. Giá trị thực tế phải dựa trên khả năng database/service downstream và yêu cầu thứ tự. Nếu thứ tự tuyệt đối quan trọng, cân nhắc concatMap.
+Here at most 8 commands run concurrently, each inner publisher prefetching 1 item. Real values should reflect downstream database/service capacity and ordering requirements. If strict ordering matters, consider concatMap.
 
-Nếu consumer có thể xử lý theo lô, gom một batch hữu hạn:
+If the consumer can process in batches, collect bounded batches:
 
 ~~~java
 import java.time.Duration;
@@ -349,11 +349,11 @@ Flux<List<OrderEvent>> batches = events.bufferTimeout(
 );
 ~~~
 
-Batch giảm overhead cho consumer nhưng làm tăng latency của phần tử đầu batch và giữ nhiều phần tử cùng lúc. Đặt cả giới hạn số phần tử lẫn thời gian chờ, và cân nhắc kích thước byte nếu event có payload lớn.
+Batching cuts per-item consumer overhead, yet increases latency for the first item in a batch and holds multiple items in memory simultaneously. Set both item-count and time limits, and factor in byte size if payloads are large.
 
-## 14. Kiểm tra nguồn phát không tuân thủ demand bằng TestPublisher
+## 14. Test Non-Compliant Sources with TestPublisher
 
-Reactor TestPublisher có chế độ non-compliant để cố ý mô phỏng publisher vi phạm Reactive Streams. Ví dụ REQUEST_OVERFLOW cho phép nguồn phát onNext vượt demand:
+Reactor's TestPublisher has a non-compliant mode to intentionally simulate publishers that violate Reactive Streams. For example, REQUEST_OVERFLOW lets the source emit onNext beyond demand:
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -371,41 +371,41 @@ StepVerifier.create(source.flux(), 0)
     .verify();
 ~~~
 
-Đây là test phòng thủ để thấy nguồn vi phạm có thể đẩy dữ liệu dù subscriber chưa request. Không dùng non-compliant TestPublisher cho test nghiệp vụ thông thường. Trong production, ưu tiên sửa publisher hoặc cô lập nguồn ngoài bằng adapter có giới hạn và kiểm tra overflow.
+This is a defensive test showing how a violating source can push data even when the subscriber has not requested anything. Do not use non-compliant TestPublishers for normal business tests. In production, prefer fixing the publisher or isolating external sources with bounded, overflow-checked adapters.
 
-## 15. Chẩn đoán theo triệu chứng
+## 15. Diagnose by Symptom
 
-| Triệu chứng | Khả năng cần kiểm tra | Hành động |
+| Symptom | Likely cause to check | Action |
 |---|---|---|
-| Queue tăng đều dù tải ổn định | Producer rate lớn hơn consumer rate | Giảm tốc độ vào, tăng năng lực xử lý hoặc persist |
-| Queue tăng sau publishOn | Scheduler downstream chậm hoặc prefetch quá lớn | Đo thời gian xử lý và thử prefetch nhỏ hơn |
-| Queue tăng theo số inner publisher | flatMap concurrency/prefetch cao | Giới hạn concurrency và prefetch |
-| Heap tăng khi stream chạy lâu | Buffer không giới hạn, collectList, cache hoặc replay | Đặt capacity/retention và kiểm tra object retention |
-| Chỉ một client chậm làm cả nhóm chậm | Multicast policy giữ theo subscriber chậm | Tách queue/chính sách theo subscriber hoặc latest/drop |
-| Overflow khi broker/callback burst | Adapter không có bounded queue hoặc pause/resume | Giới hạn queue và xử lý emit failure |
-| Queue còn tăng sau CANCEL | Subscription bị tách hoặc cleanup không chạy | Compose pipeline, kiểm tra cancellation và resource cleanup |
-| CPU thấp nhưng latency tăng | Queueing hoặc dependency bên ngoài chậm | Đo queue wait time và downstream latency |
-| CPU cao và throughput không tăng | Quá nhiều concurrency, context switch hoặc serialization | Profile CPU và giảm concurrency/prefetch |
+| Queue climbs steadily under steady load | Producer rate exceeds consumer rate | Reduce ingress rate, scale processing, or persist |
+| Queue grows after publishOn | Slow downstream scheduler or excessive prefetch | Measure processing latency and try smaller prefetch |
+| Queue grows with inner publisher count | High flatMap concurrency/prefetch | Cap concurrency and prefetch |
+| Heap climbs on long-running streams | Unbounded buffer, collectList, cache, or replay | Enforce capacity/retention and audit object retention |
+| One slow client slows the whole group | Multicast policy paced to slowest subscriber | Isolate per-subscriber queues/policies or use latest/drop |
+| Overflow on broker/callback bursts | Adapter lacks bounded queue or pause/resume | Bound queue and handle emit failures |
+| Queue keeps growing after CANCEL | Detached subscription or missing cleanup | Compose pipeline; verify cancellation and resource cleanup |
+| Low CPU yet high latency | Queueing or slow external dependency | Measure queue wait time and downstream latency |
+| High CPU and flat throughput | Excessive concurrency, context switching, or serialization | Profile CPU and lower concurrency/prefetch |
 
-## 16. Quy trình xử lý sự cố
+## 16. Incident Troubleshooting Workflow
 
-Khi phát hiện queue hoặc memory tăng, thực hiện theo thứ tự:
+When detecting growing queues or memory, proceed in order:
 
-1. Ghi lại thời điểm, route, số stream, tốc độ event vào/ra và kích thước payload.
-2. Xác định queue nằm ở operator, adapter, broker client, RSocket peer hay UI.
-3. Kiểm tra demand và request pattern; xác nhận nguồn có tuân thủ demand không.
-4. Đo processing time, queue wait time, CPU, heap/direct memory và GC.
-5. Kiểm tra các operator có prefetch, buffer, replay hoặc concurrency cao.
-6. Nếu nguồn là callback/hot source, thêm bounded queue và xử lý overflow.
-7. Chọn buffer, drop, latest, pause/resume, persist hoặc reject theo yêu cầu dữ liệu.
-8. Kiểm tra cancellation và cleanup khi client ngắt kết nối.
-9. Chạy lại với burst ngắn và tải kéo dài để phân biệt queue hấp thụ burst với mất cân bằng lâu dài.
+1. Record timestamp, route, stream count, ingress/egress event rates, and payload sizes.
+2. Locate whether the queue lives in an operator, adapter, broker client, RSocket peer, or UI.
+3. Inspect demand and request patterns; confirm whether the source honors demand.
+4. Measure processing time, queue wait time, CPU, heap/direct memory, and GC.
+5. Audit operators with prefetch, buffering, replay, or high concurrency.
+6. If the source is a callback/hot source, add a bounded queue and handle overflow.
+7. Choose buffer, drop, latest, pause/resume, persist, or reject per data guarantees.
+8. Verify cancellation and cleanup when clients disconnect.
+9. Retest with short bursts and sustained load to distinguish burst absorption from chronic imbalance.
 
-Không giải quyết sự cố bằng cách tăng heap trước khi hiểu tốc độ vào/ra. Tăng heap có thể kéo dài thời gian trước khi OOM nhưng cũng làm GC pause dài hơn và không sửa được queue không giới hạn.
+Do not resolve the incident by increasing heap size before understanding ingress/egress rates. Larger heaps delay OOM, lengthen GC pauses, and leave unbounded queues unfixed.
 
-## 17. Kiểm thử giới hạn và overflow
+## 17. Test Limits and Overflow
 
-Một test cần xác minh cả trường hợp bình thường lẫn khi buffer đầy. Với nguồn nóng, có thể dùng TestPublisher để phát theo bước và StepVerifier để kiểm tra chính sách drop hoặc error:
+Tests should verify both normal behavior and full-buffer behavior. For hot sources, use TestPublisher to emit step by step and StepVerifier to verify drop or error policies:
 
 ~~~java
 TestPublisher<Integer> source = TestPublisher.create();
@@ -419,34 +419,34 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Ví dụ minh họa nguồn phát ba phần tử khi downstream chưa request phần tử nào. Operator yêu cầu nguồn và giữ tối đa hai phần tử; phần tử thứ ba làm buffer overflow nên pipeline kết thúc bằng lỗi. Test chỉ xác nhận lỗi overflow, không giả định hai phần tử đã buffer sẽ được phát trước terminal signal. Trong test dự án, xác nhận rõ prefetch và request ban đầu để assertion không phụ thuộc giả định sai.
+This example illustrates a source emitting three items while downstream has requested none. The operator requests from the source and buffers up to two items; the third overflows the buffer, terminating the pipeline with an error. The test only verifies the overflow error without assuming the two buffered items are emitted prior to the terminal signal. In project tests, explicitly verify prefetch and initial requests so assertions do not rely on false assumptions.
 
-Các trường hợp nên kiểm thử:
+Cases worth testing:
 
-- Burst nhỏ hơn capacity được giữ đầy đủ.
-- Burst vượt capacity tạo overflow đúng chính sách.
-- Drop/latest chỉ bỏ dữ liệu theo semantics đã chọn.
-- Consumer tiếp tục request thì queue giảm.
-- Cancel dừng nguồn và giải phóng resource.
-- Một subscriber chậm không làm rò dữ liệu hoặc giữ queue vô hạn.
-- Payload lớn không vượt byte budget dù số phần tử còn dưới capacity.
+- Bursts smaller than capacity are retained completely.
+- Bursts exceeding capacity trigger overflow per policy.
+- Drop/latest discard only according to chosen semantics.
+- Queues drain once consumers resume requesting.
+- Cancel stops the source and releases resources.
+- One slow subscriber does not leak data or hold an unbounded queue.
+- Large payloads stay within byte budgets even when item count is below capacity.
 
-## 18. Checklist phòng ngừa
+## 18. Prevention Checklist
 
-- Mọi queue do ứng dụng tạo đều có capacity hoặc retention policy.
-- Không dùng buffer vô hạn cho stream dài hoặc nguồn nóng không kiểm soát.
-- Prefetch và concurrency được cấu hình có chủ đích.
-- Tốc độ vào, tốc độ xử lý, queue depth và overflow được đo.
-- Nguồn ngoài được bridge qua adapter có bounded queue.
-- Emit failure không bị bỏ qua.
-- Chọn drop/latest chỉ khi nghiệp vụ cho phép mất dữ liệu.
-- Dữ liệu cần giữ đầy đủ được điều tiết hoặc lưu bền vững.
-- RSocket handler compose publisher và tôn trọng demand/cancellation.
-- Cancellation giải phóng listener, queue và resource upstream.
-- Có test cho burst, sustained overload, overflow và slow consumer.
+- Every application-created queue has a capacity or retention policy.
+- Unbounded buffers are never used for long-lived streams or uncontrolled hot sources.
+- Prefetch and concurrency are configured deliberately.
+- Ingress rate, processing rate, queue depth, and overflow are instrumented.
+- External sources are bridged through adapters with bounded queues.
+- Emit failures are never silently ignored.
+- Drop/latest is chosen only where business rules allow data loss.
+- Data requiring zero loss is throttled or persisted durably.
+- RSocket handlers compose publishers and respect demand/cancellation.
+- Cancellation frees upstream listeners, queues, and resources.
+- Tests cover bursts, sustained overload, overflow, and slow consumers.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Bộ đệm tăng là dấu hiệu dữ liệu đang chờ lâu hơn khả năng tiêu thụ hiện tại. Với Publisher tuân thủ Reactive Streams, kiểm tra demand, prefetch, scheduler và concurrency. Với nguồn nóng hoặc callback không hỗ trợ backpressure, cần tạo ranh giới có giới hạn và quyết định rõ buffer, drop, latest, pause/resume, persist hoặc reject.
+Buffer growth indicates data waiting longer than current consumption capacity can drain it. For Reactive Streams-compliant Publishers, inspect demand, prefetch, schedulers, and concurrency. For hot sources or callbacks without backpressure, build bounded boundaries and decide explicitly among buffering, dropping, keeping latest, pause/resume, persisting, or rejecting.
 
-Buffer chỉ hấp thụ burst ngắn. Nếu producer liên tục nhanh hơn consumer, phải điều tiết tốc độ vào, tăng năng lực xử lý hoặc thay đổi cách lưu trữ. Trong RSocket, theo dõi riêng demand của stream, queue của ứng dụng và flow control của TCP/WebSocket để tìm đúng nơi tích lũy. Giới hạn queue, đo tốc độ vào/ra và kiểm thử overflow giúp hệ thống realtime giữ được bộ nhớ ổn định khi tải tăng.
+Buffers only absorb brief bursts. If producers consistently outrun consumers, throttle ingress, increase processing capacity, or change persistence patterns. In RSocket, track stream demand, application queues, and TCP/WebSocket flow control separately to pinpoint where items accumulate. Bounding queues, measuring ingress/egress rates, and testing overflow keep realtime systems memory-stable under rising load.

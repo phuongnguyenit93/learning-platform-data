@@ -1,317 +1,317 @@
-# Phân biệt kích thước image truyền qua registry với dung lượng trên đĩa
+# Distinguishing Image Transfer Size Over a Registry from Disk Size
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi build và triển khai container, một image thường được nhắc đến bằng một con số kích thước. Tuy nhiên, con số hiển thị trên registry, lượng dữ liệu phải truyền qua mạng và dung lượng mà image chiếm trên máy chạy có thể khác nhau đáng kể. Nếu không phân biệt các cách đo này, nhóm vận hành dễ ước lượng sai thời gian pull, dung lượng đĩa cần cấp hoặc chi phí lưu trữ.
+When building and deploying containers, an image is often referred to by a single size figure. However, the number displayed on a registry, the amount of data transferred over the network, and the disk space an image consumes on a runtime host can differ substantially. Without distinguishing these measurements, operations teams can easily misestimate pull times, required disk capacity, or storage costs.
 
-Bài học thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, tập trung vào cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; người học cũng thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Vì vậy, việc hiểu kích thước image cần nối được ba giai đoạn: image được đóng gói và nén để phân phối, các layer được lưu và giải nén trên host, rồi container tạo thêm dữ liệu trong writable layer hoặc volume.
+This lesson belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, focusing on how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while learners also practice building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. Understanding image size connects three stages: how an image is packaged and compressed for distribution, how layers are stored and unpacked on a host, and how containers generate additional data in writable layers or volumes.
 
-Bài học này phân biệt các đại lượng sau:
+This lesson distinguishes the following quantities:
 
-- **Kích thước blob truyền qua registry:** số byte của nội dung layer được phân phối, thường là dữ liệu đã nén.
-- **Kích thước nội dung filesystem sau giải nén:** tổng kích thước logic của các tệp trong các layer.
-- **Dung lượng lưu trữ trên host:** phần dung lượng thực tế mà content store, snapshotter, writable layer, volume, log và cache chiếm trên thiết bị.
-- **Dung lượng tải thực tế:** số byte phải tải trong một lần pull, phụ thuộc vào layer đã có, manifest nền tảng được chọn và cơ chế phân phối.
+- **Blob size transferred via registry:** byte count of distributed layer content, typically compressed data.
+- **Unpacked filesystem content size:** total logical size of files across the layers.
+- **Storage usage on the host:** actual disk space consumed by the content store, snapshotter, writable layers, volumes, logs, and caches on the storage device.
+- **Actual download volume:** bytes that must be fetched during a pull, depending on already-present layers, selected platform manifest, and distribution mechanism.
 
-Các số liệu này có liên quan nhưng không thể thay thế cho nhau.
+These metrics are related, yet they cannot be used interchangeably.
 
-## 2. Image gồm manifest, config và các layer
+## 2. Images Consist of Manifest, Config, and Layers
 
-OCI image được mô tả bằng các đối tượng có liên kết qua descriptor và digest. Với một image manifest, những thành phần quan trọng gồm:
+An OCI image consists of objects linked via descriptors and digests. For an image manifest, the primary components are:
 
-- **Manifest:** chứa descriptor trỏ đến image config và các layer.
-- **Image config:** mô tả cấu hình mặc định của image, lịch sử build và danh sách DiffID của các layer filesystem ở dạng không nén.
-- **Layer blob:** dữ liệu filesystem được đóng gói, thường là tar archive và có thể được nén bằng gzip hoặc zstd.
-- **Image index:** có thể trỏ đến nhiều manifest cho các nền tảng khác nhau, chẳng hạn Linux AMD64 và Linux ARM64.
+- **Manifest:** holds descriptors pointing to the image config and layers.
+- **Image config:** describes default image configuration, build history, and the list of DiffIDs for uncompressed filesystem layers.
+- **Layer blobs:** packaged filesystem data, typically tar archives that may be compressed with gzip or zstd.
+- **Image index:** may point to multiple manifests for different platforms, such as Linux AMD64 and Linux ARM64.
 
-Một descriptor của layer có trường size và digest xác định blob được phân phối. Với layer nén, size và digest của descriptor tương ứng với blob nén được lưu trong registry. Trong image config, rootfs.diff_ids ghi digest của nội dung layer không nén theo định dạng tar stream. Vì thế, digest của blob phân phối và DiffID trong config không nhất thiết giống nhau.
+A layer descriptor has `size` and `digest` fields identifying the distributed blob. For compressed layers, the descriptor's `size` and `digest` correspond to the compressed blob stored in the registry. Inside the image config, `rootfs.diff_ids` records digests of uncompressed layer contents as tar streams. Hence, the distributed blob digest and the DiffID in config do not necessarily match.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart TD
-    I["OCI image index (nếu đa nền tảng)"] --> M["Image manifest cho nền tảng"]
+    I["OCI image index (if multi-platform)"] --> M["Image manifest for platform"]
     M --> C["Image config"]
     M --> L1["Layer blob 1: tar + compression"]
     M --> L2["Layer blob 2: tar + compression"]
     M --> L3["Layer blob 3: tar + compression"]
-    C --> D["rootfs.diff_ids: digest layer không nén"]
+    C --> D["rootfs.diff_ids: uncompressed layer digests"]
 ~~~
 
-Các layer thường được xếp chồng theo thứ tự để tạo filesystem cuối cùng. Một layer có thể thêm, sửa hoặc xóa đường dẫn so với lớp trước. Image là cấu trúc logic của các lớp và metadata, không phải một bản sao đầy đủ của máy chủ.
+Layers are stacked in order to form the final filesystem. A layer can add, modify, or delete paths relative to the preceding layer. An image is a logical structure of layers and metadata, not a full host machine clone.
 
-## 3. Kích thước truyền qua registry là gì?
+## 3. What Is the Registry Transfer Size?
 
-### 3.1. Blob nén và số byte truyền
+### 3.1. Compressed Blobs and Transferred Bytes
 
-Registry phân phối các blob được tham chiếu trong manifest. Với layer nén, kích thước blob là kích thước dữ liệu đã nén. Đây thường là đại lượng gần với lượng dữ liệu cần tải cho layer khi máy đích chưa có blob tương ứng.
+Registries distribute blobs referenced in the manifest. For compressed layers, the blob size is the compressed data size. This closely approximates the amount of data downloaded for a layer when the target host does not yet have that blob.
 
-Ví dụ, một layer có filesystem logic 100 MB có thể được nén thành blob 35 MB. Nếu máy đích chưa có layer đó, registry gửi khoảng 35 MB dữ liệu blob (chưa tính giao thức, header, TLS, retry và các thành phần phụ trợ khác). Sau khi giải nén, layer có thể tạo ra 100 MB nội dung filesystem.
+For example, a layer with 100 MB of logical filesystem content may compress down to a 35 MB blob. If the destination machine lacks that layer, the registry sends roughly 35 MB of blob data (excluding protocol overhead, headers, TLS, retries, and auxiliary transfers). Once unpacked, the layer yields 100 MB of filesystem content.
 
-Tỷ lệ nén phụ thuộc vào dữ liệu:
+Compression ratios depend on content:
 
-- Tệp văn bản, JSON, log mẫu và thư viện có nhiều cấu trúc lặp thường nén tốt.
-- Tệp đã nén như JPEG, MP4, ZIP hoặc một số artifact nhị phân có thể giảm ít khi nén thêm.
-- Một image có nhiều tệp trùng lặp hoặc tương tự có thể được hưởng lợi từ layer dùng chung và cache.
-- Thuật toán và mức nén được chọn khi build ảnh hưởng đến kích thước blob, thời gian CPU để nén/giải nén và khả năng tương thích runtime.
+- Text files, JSON, sample logs, and libraries with repetitive patterns generally compress well.
+- Already compressed files such as JPEG, MP4, ZIP, or certain binary artifacts shrink very little when compressed again.
+- Images with repeated or shared structures benefit from layer sharing and caching.
+- Compression algorithms and levels chosen at build time impact blob size, CPU time for compression/decompression, and runtime compatibility.
 
-### 3.2. Không phải lần pull nào cũng tải toàn bộ image
+### 3.2. Not Every Pull Downloads the Entire Image
 
-Một lần pull chỉ cần tải những blob chưa có trong content store của host hoặc chưa được cung cấp bởi snapshotter phù hợp. Nếu nhiều image dùng chung một layer có cùng digest, layer đó có thể được tái sử dụng. Khi cập nhật một image, máy thường chỉ cần tải các layer mới hoặc khác so với nội dung đã lưu.
+A pull only needs to fetch blobs missing from the host's content store or not already supplied by a suitable snapshotter. When multiple images share a layer with an identical digest, that layer can be reused. When updating an image, the host typically downloads only new or changed layers relative to locally stored content.
 
-Lượng dữ liệu tải thực tế vì vậy phụ thuộc vào:
+Actual downloaded volume therefore depends on:
 
-- Manifest được chọn theo kiến trúc và hệ điều hành của máy đích.
-- Những layer có trong content store cục bộ.
-- Digest của blob và khả năng tái sử dụng nội dung giữa các image.
-- Cơ chế lazy-pull hoặc tải theo nhu cầu nếu snapshotter/runtime hỗ trợ.
-- Số lần retry, cách chia luồng tải và overhead giao thức.
+- The manifest selected for the target host's architecture and operating system.
+- Layers already present in the local content store.
+- Blob digests and content reuse across images.
+- Lazy-pull or on-demand fetching mechanisms if supported by the snapshotter/runtime.
+- Retries, concurrent download streams, and protocol overhead.
 
-Không nên lấy tổng kích thước logic của image làm dự báo trực tiếp cho lưu lượng mạng của mỗi lần pull.
+Never treat an image's total logical size as a direct forecast of network traffic for every pull.
 
-### 3.3. Image đa nền tảng
+### 3.3. Multi-Platform Images
 
-Một tag có thể trỏ đến image index chứa manifest cho nhiều nền tảng. Khi pull, client thường chọn manifest phù hợp với hệ điều hành và kiến trúc máy đích. Vì thế, lượng blob tải cho Linux AMD64 có thể khác Linux ARM64.
+A tag may point to an image index containing manifests for multiple platforms. During a pull, the client usually selects the manifest matching the target machine's OS and architecture. Consequently, downloaded blob volume for Linux AMD64 can differ from Linux ARM64.
 
-Khi so sánh kích thước image, cần xác định đang so sánh một manifest cụ thể hay toàn bộ image index. Công cụ hoặc giao diện registry có thể trình bày kích thước theo cách khác nhau: một nền tảng, tổng các nền tảng hoặc từng manifest. Hãy đọc chi tiết manifest thay vì giả định một con số luôn đại diện cho mọi kiến trúc.
+When comparing image sizes, clarify whether you are comparing one specific platform manifest or the entire image index. Tools or registry UIs may display sizes differently: a single platform, a sum across platforms, or per manifest. Inspect manifest details rather than assuming one number represents every architecture.
 
-## 4. Kích thước nội dung sau giải nén
+## 4. Unpacked Content Size
 
-Khi layer blob được tải về, image service hoặc snapshotter cần chuẩn bị filesystem để container sử dụng. Trong cách triển khai phổ biến, dữ liệu layer được giải nén thành các tệp và thư mục, sau đó các lớp được ghép theo thứ tự.
+Once layer blobs are downloaded, the image service or snapshotter prepares the filesystem for container use. In common implementations, layer data is unpacked into files and directories, and layers are stacked in order.
 
-Kích thước filesystem logic sau giải nén thường lớn hơn blob nén. Sự khác biệt này có thể lớn với các lớp chứa văn bản, package hoặc thư viện có khả năng nén cao. Ngược lại, với dữ liệu đã nén, hai đại lượng có thể gần nhau.
+Unpacked logical filesystem size is usually larger than compressed blobs. This gap can be substantial for layers containing text, packages, or highly compressible libraries. Conversely, for pre-compressed data, the two numbers may be close.
 
-Kích thước logic của layer cũng không đồng nhất với số block thực sự được cấp phát trên thiết bị. Ví dụ:
+A layer's logical size is also not identical to the actual blocks allocated on disk. For example:
 
-- Filesystem có thể dùng block size và metadata riêng.
-- Tệp sparse có kích thước logic lớn nhưng chỉ chiếm một phần block vật lý.
-- Filesystem compression, deduplication hoặc reflink có thể làm thay đổi dung lượng thực tế.
-- Snapshotter có thể dùng copy-on-write hoặc cơ chế lưu trữ riêng thay vì sao chép toàn bộ dữ liệu.
+- Filesystems have their own block sizes and metadata overhead.
+- Sparse files have large logical sizes while occupying fewer physical blocks.
+- Filesystem compression, deduplication, or reflinks change real physical usage.
+- Snapshotters may use copy-on-write or custom storage mechanisms instead of copying all data.
 
-Do đó, cần phân biệt **uncompressed layer size**, **filesystem apparent size** và **allocated disk blocks** khi đọc số liệu.
+Therefore, distinguish **uncompressed layer size**, **filesystem apparent size**, and **allocated disk blocks** when reading metrics.
 
-## 5. Dung lượng image trên host
+## 5. Image Disk Usage on the Host
 
-### 5.1. Content store và snapshotter
+### 5.1. Content Store and Snapshotter
 
-Host có thể lưu các blob nén trong content store và đồng thời có bản filesystem đã giải nén để snapshotter tạo root filesystem cho container. Cách lưu chính xác phụ thuộc container runtime, snapshotter và cấu hình lưu trữ.
+A host may store compressed blobs in a content store while simultaneously maintaining unpacked filesystem representations for the snapshotter to construct container root filesystems. Exact storage depends on the container runtime, snapshotter, and storage configuration.
 
-Với một số cách triển khai, host giữ cả blob gốc và dữ liệu đã giải nén. Điều đó có nghĩa dung lượng trên đĩa có thể lớn hơn tổng blob nén tải về. Một số snapshotter hoặc cơ chế lazy-pull có thể lưu trữ và tải dữ liệu theo cách khác, nên không thể áp dụng một hệ số cố định cho mọi runtime.
+In some setups, the host retains both original blobs and unpacked data. This means disk consumption can exceed the total downloaded compressed blobs. Certain snapshotters or lazy-pull setups store and fetch data differently, so no fixed multiplier applies to all runtimes.
 
-Snapshotter quản lý các snapshot filesystem. Các snapshot có thể dùng chung dữ liệu nền và chỉ ghi phần thay đổi nhờ copy-on-write. Cơ chế này giúp tránh sao chép toàn bộ filesystem cho từng container, nhưng dung lượng thực tế còn phụ thuộc số lượng tệp bị thay đổi, cách filesystem cấp phát block và số snapshot còn tồn tại.
+Snapshotters manage filesystem snapshots. Snapshots can share base data and record only deltas via copy-on-write. This avoids duplicating the whole filesystem per container, though actual disk usage depends on modified files, filesystem block allocation, and how many snapshots exist.
 
-### 5.2. Writable layer của container
+### 5.2. Container Writable Layers
 
-Image layers thường được coi là nội dung chỉ đọc. Khi tạo container, runtime có thể thêm writable layer để lưu các thay đổi phát sinh trong vòng đời container, chẳng hạn:
+Image layers are generally treated as read-only content. When creating a container, the runtime can add a writable layer to store changes arising during the container lifecycle, such as:
 
-- Tệp log được ứng dụng ghi vào filesystem container.
-- File cache hoặc tệp tạm.
-- File cấu hình được tạo hoặc sửa lúc chạy.
-- Các bản sao tệp được ghi đè theo cơ chế copy-up của snapshotter.
+- Log files written by the application into the container filesystem.
+- Cache or temporary files.
+- Configuration files generated or modified at runtime.
+- File copies overwritten via snapshotter copy-up.
 
-Với OverlayFS, khi một tiến trình sửa một tệp nằm ở lower layer, filesystem có thể copy-up tệp đó vào upper layer trước khi sửa. Vì vậy, một thay đổi nhỏ về nội dung có thể làm phát sinh dung lượng bằng cả tệp được copy-up, tùy thao tác và cơ chế filesystem.
+With OverlayFS, when a process modifies a file residing in a lower layer, the filesystem may copy up that file to the upper layer before editing. Thus, a tiny content edit can consume space equal to the entire copied-up file, depending on the operation and filesystem behavior.
 
-Writable layer thuộc vòng đời container. Xóa container có thể làm mất dữ liệu trong lớp ghi này. Dữ liệu cần tồn tại lâu dài nên được lưu trên volume hoặc hệ thống lưu trữ bên ngoài.
+The writable layer belongs to the container's lifecycle. Removing the container can discard data in that writable layer. Data requiring persistence should be stored on volumes or external storage systems.
 
-### 5.3. Volume và dữ liệu bên ngoài image
+### 5.3. Volumes and Data Outside Images
 
-Volume thường có vòng đời độc lập với image và container. Khi gắn volume vào container, dữ liệu volume được lưu ở vùng lưu trữ do runtime hoặc plugin quản lý. Dung lượng volume không nên cộng nhầm vào kích thước image.
+Volumes typically have lifecycles independent of images and containers. When a volume is attached to a container, volume data resides in storage managed by the runtime or storage plugin. Volume capacity must never be mistakenly added to image size.
 
-Một host chạy container còn cần dung lượng cho:
+A container host also requires disk space for:
 
-- Volume và bind mount.
-- Log container và log hệ thống.
-- Build cache và cache tải image.
-- Metadata của runtime và snapshotter.
-- Tệp tạm, dữ liệu ứng dụng và các artifact vận hành.
+- Volumes and bind mounts.
+- Container logs and system logs.
+- Build caches and image download caches.
+- Runtime and snapshotter metadata.
+- Temp files, application data, and operational artifacts.
 
-Khi máy chủ đầy đĩa, nguyên nhân có thể là log hoặc volume tăng liên tục dù image không thay đổi. Việc quản lý dung lượng cần xem toàn bộ các nhóm này.
+When a host runs out of disk space, the cause may be growing logs or volumes even when images have not changed. Capacity management must cover all of these categories.
 
-## 6. Ví dụ tính kích thước qua từng giai đoạn
+## 6. Example Size Breakdown Across Stages
 
-Giả sử một image có ba layer. Bảng sau dùng số liệu giả định để minh họa sự khác nhau giữa blob nén và nội dung filesystem sau giải nén:
+Suppose an image has three layers. The following table uses hypothetical numbers to illustrate the difference between compressed blobs and unpacked filesystem content:
 
-| Layer | Nội dung ví dụ | Kích thước logic sau giải nén | Blob nén truyền qua registry |
+| Layer | Example content | Unpacked logical size | Compressed blob via registry |
 |---|---|---:|---:|
-| Layer 1 | Base runtime và thư viện hệ thống | 100 MB | 38 MB |
-| Layer 2 | Dependency của ứng dụng | 50 MB | 18 MB |
-| Layer 3 | Artifact ứng dụng và cấu hình mặc định | 20 MB | 9 MB |
-| **Tổng** | | **170 MB** | **65 MB** |
+| Layer 1 | Base runtime and system libraries | 100 MB | 38 MB |
+| Layer 2 | Application dependencies | 50 MB | 18 MB |
+| Layer 3 | Application artifact and default config | 20 MB | 9 MB |
+| **Total** | | **170 MB** | **65 MB** |
 
-Nếu host chưa có layer nào và pull đầy đủ manifest này, lượng blob cần tải xấp xỉ 65 MB, chưa tính overhead giao thức. Nội dung filesystem logic sau giải nén là 170 MB.
+If a host has none of these layers and pulls this manifest completely, the blob payload to download is roughly 65 MB, excluding protocol overhead. The unpacked logical filesystem content is 170 MB.
 
-Nếu runtime lưu cả blob nén và filesystem đã giải nén, phần lưu trữ liên quan đến image có thể xấp xỉ 235 MB trước metadata, snapshot và các chi phí filesystem khác. Nếu runtime chỉ giữ một dạng dữ liệu, dùng lazy-pull hoặc snapshotter có cơ chế chia sẻ, con số sẽ khác.
+If the runtime retains both compressed blobs and unpacked filesystems, image-related storage can be around 235 MB before metadata, snapshots, and other filesystem overhead. If the runtime retains only one form, uses lazy-pull, or uses a sharing snapshotter, the numbers will differ.
 
-Giả sử một container tiếp tục ghi thêm 12 MB vào writable layer và volume ứng dụng tăng thêm 40 MB. Khi đó, tổng dung lượng host dành cho workload có thể tăng thêm các phần này, nhưng 12 MB và 40 MB không phải là kích thước của image đã push lên registry.
+Suppose a container then writes 12 MB to its writable layer and an application volume grows by 40 MB. Total host usage for the workload increases by these amounts, yet 12 MB and 40 MB are not part of the image pushed to the registry.
 
-Ví dụ cho thấy bốn con số có thể đồng thời đúng:
+This example shows how four different numbers can simultaneously be true:
 
-- 65 MB blob nén được tải từ registry.
-- 170 MB filesystem logic sau giải nén.
-- Khoảng 235 MB cho blob và filesystem nếu host giữ cả hai dạng.
-- 287 MB cho các thành phần vừa nêu nếu cộng thêm 12 MB writable layer và 40 MB volume, chưa tính metadata hoặc overhead khác.
+- 65 MB of compressed blobs downloaded from the registry.
+- 170 MB of unpacked logical filesystem.
+- Roughly 235 MB for blobs plus filesystem if the host stores both representations.
+- 287 MB across those components when adding 12 MB writable layer and 40 MB volume, excluding metadata or other overhead.
 
-Các số liệu chỉ mang tính minh họa. Để ước lượng production, phải đo trên runtime, snapshotter, filesystem và dữ liệu thực tế.
+These numbers are illustrative only. For production sizing, measure on your actual runtime, snapshotter, filesystem, and workload data.
 
-## 7. Layer dùng chung ảnh hưởng đến dung lượng như thế nào?
+## 7. How Do Shared Layers Affect Disk Usage?
 
-### 7.1. Tái sử dụng theo digest
+### 7.1. Content Reuse by Digest
 
-Image A và image B có thể cùng tham chiếu một base layer. Nếu nội dung blob giống hệt nhau, digest của chúng giống nhau. Registry có thể lưu một blob dùng chung, còn host có thể tải và lưu blob một lần rồi tái sử dụng cho cả hai image.
+Image A and Image B can reference the same base layer. When blob bytes are identical, their digests match. A registry can store a single shared blob, and a host can download and store that blob once and reuse it for both images.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
     R["Registry"] --> B["Base layer: digest X"]
     B --> A["Image A"]
     B --> C["Image B"]
-    A --> A1["Layer ứng dụng A"]
-    C --> C1["Layer ứng dụng B"]
+    A --> A1["App A layer"]
+    C --> C1["App B layer"]
 ~~~
 
-Nếu hai image có chung base layer 38 MB đã được tải về host, khi pull image thứ hai, host chỉ cần tải những layer mới còn thiếu. Tuy nhiên, nếu layer được tạo lại với nội dung khác, dù các tệp bên trong có vẻ giống nhau, digest có thể khác và không còn tái sử dụng chính xác blob đó.
+If both images share a 38 MB base layer already present on the host, pulling the second image requires downloading only the missing new layers. However, if a layer is rebuilt with different byte contents—even if the files inside look similar—its digest changes and that exact blob cannot be reused.
 
-### 7.2. Không cộng kích thước từng image để suy ra dung lượng đĩa
+### 7.2. Do Not Sum Individual Image Sizes to Infer Disk Usage
 
-Giả sử image A có base layer 38 MB và layer riêng 18 MB; image B cũng dùng base layer 38 MB nhưng có layer riêng 12 MB. Tổng kích thước riêng từng image nếu cộng theo danh sách là 56 + 50 = 106 MB. Nhưng phần blob duy nhất có thể chỉ là 38 + 18 + 12 = 68 MB nếu base layer được chia sẻ và chỉ lưu một lần.
+Suppose image A has a 38 MB base layer and an 18 MB unique layer; image B shares the 38 MB base layer with a 12 MB unique layer. Summing each listed image size yields 56 + 50 = 106 MB. Yet unique blob storage can be just 38 + 18 + 12 = 68 MB if the base layer is shared and stored once.
 
-Cần phân biệt:
+Distinguish:
 
-- **Per-image virtual/cumulative size:** tổng kích thước các layer mà image tham chiếu.
-- **Unique size:** phần dữ liệu chỉ được image đó sử dụng và chưa được chia sẻ với image khác.
-- **Shared size:** phần dữ liệu được nhiều image cùng tham chiếu.
-- **Physical disk usage:** block thực tế được cấp phát sau khi tính snapshotter, filesystem, cache và metadata.
+- **Per-image virtual/cumulative size:** sum of sizes of all layers referenced by that image.
+- **Unique size:** data used exclusively by that image and not shared with others.
+- **Shared size:** data referenced jointly by multiple images.
+- **Physical disk usage:** actual blocks allocated after accounting for snapshotters, filesystems, caches, and metadata.
 
-Các công cụ có thể dùng thuật ngữ hơi khác nhau. Đọc chú thích của công cụ trước khi so sánh số liệu.
+Different tools may use slightly different terminology. Read a tool's documentation before comparing metrics.
 
-## 8. Đọc các lệnh Docker để đo đúng đại lượng
+## 8. Reading Docker Commands to Measure the Right Quantities
 
-### 8.1. Liệt kê image và kích thước hiển thị
+### 8.1. Listing Images and Displayed Sizes
 
 ~~~bash
 docker image ls
 ~~~
 
-Cột SIZE của Docker hiển thị kích thước tích lũy của các layer trong image theo cách Docker báo cáo. Đây là kích thước logic của các layer mà image tham chiếu, không phải số byte chắc chắn sẽ tải trong lần pull tiếp theo và cũng không phải phép đo chính xác dung lượng block duy nhất trên host.
+Docker's `SIZE` column shows the cumulative size of layers in an image as reported by Docker. This is the logical size of layers referenced by the image—not the exact bytes guaranteed to transfer on the next pull, nor an exact measure of unique blocks on the host.
 
-Nếu nhiều image dùng chung layer, cộng SIZE của từng dòng có thể đếm lặp phần dữ liệu dùng chung.
+When multiple images share layers, summing `SIZE` across rows double-counts shared data.
 
-### 8.2. Xem shared size và unique size
+### 8.2. Viewing Shared Size and Unique Size
 
 ~~~bash
 docker system df
 docker system df -v
 ~~~
 
-Lệnh đầu cung cấp tổng quan dung lượng Docker sử dụng cho image, container, volume và build cache. Tùy chọn chi tiết hiển thị thông tin từng image, gồm phần dung lượng dùng chung và phần riêng theo cách Docker tính toán. Đây là điểm bắt đầu hữu ích để xác định image nào có nhiều dữ liệu riêng và image nào dùng chung nhiều layer.
+The first command gives an overview of disk usage across images, containers, volumes, and build cache. The verbose option shows per-image details, including shared and unique sizes as calculated by Docker. This is a helpful starting point to see which images hold large unique data and which share many layers.
 
-Các số liệu của Docker phản ánh cách Docker quản lý tài nguyên. Chúng không nhất thiết bằng dung lượng vật lý đo từ filesystem, nhất là khi có snapshotter, filesystem compression hoặc cơ chế lưu trữ khác.
+Docker metrics reflect Docker's resource tracking. They do not necessarily match raw physical filesystem usage, especially with snapshotters, filesystem compression, or alternative storage backends.
 
-### 8.3. Xem kích thước container
+### 8.3. Viewing Container Sizes
 
 ~~~bash
 docker ps --size
 ~~~
 
-Cột SIZE hiển thị kích thước writable layer của container; phần virtual size có thể bao gồm dữ liệu image chỉ đọc cộng với writable layer. Các container từ cùng image có thể cùng tham chiếu image layers nhưng có writable layer khác nhau.
+The `SIZE` column displays the container's writable layer size; virtual size may include read-only image data plus the writable layer. Containers from the same image can share image layers while having different writable layer sizes.
 
-Đừng nhầm dung lượng writable layer với dung lượng volume. Dữ liệu được ghi vào volume hoặc bind mount thường không được tính như dữ liệu writable layer của container.
+Do not confuse writable layer size with volume size. Data written to volumes or bind mounts is generally excluded from the container's writable layer metrics.
 
-### 8.4. Xem metadata và layer DiffID
+### 8.4. Inspecting Metadata and Layer DiffIDs
 
 ~~~bash
 docker image inspect orders-api:1.0
 ~~~
 
-Kết quả inspect có thể cung cấp thông tin RootFS và danh sách layer DiffID. Các DiffID này đại diện digest của layer filesystem không nén. Để kiểm tra descriptor và kích thước blob nén trong manifest, cần đọc manifest từ registry bằng công cụ phù hợp, ví dụ:
+Inspect output provides `RootFS` details and the list of layer DiffIDs. These DiffIDs represent digests of uncompressed filesystem layers. To check compressed blob descriptors and sizes in the manifest, inspect the manifest on the registry using an appropriate tool, such as:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/orders-api:1.0
 ~~~
 
-Công cụ hiển thị thông tin image trên registry và các manifest nền tảng. Để xem trường size của từng descriptor ở dạng raw, có thể dùng công cụ OCI/registry chuyên dụng hoặc truy vấn manifest theo Distribution API. Hãy bảo đảm đang đọc đúng manifest platform khi so sánh.
+This displays registry image details and platform manifests. To inspect raw descriptor `size` fields, use dedicated OCI/registry tools or query manifests via the Distribution API. Make sure you inspect the right platform manifest when comparing numbers.
 
-## 9. Ước lượng dung lượng và băng thông khi triển khai
+## 9. Estimating Disk Capacity and Bandwidth for Deployments
 
-### 9.1. Ước lượng băng thông pull
+### 9.1. Estimating Pull Bandwidth
 
-Để dự báo lưu lượng pull, xác định manifest mà node sẽ chọn và tổng kích thước các blob mà node chưa có. Không cộng layer đã có trong content store. Nếu node mới hoàn toàn, tổng blob nén của manifest là điểm ước lượng ban đầu.
+To estimate pull traffic, identify which manifest a node will select and sum the sizes of blobs not yet on that node. Exclude layers already in the content store. For a clean node, the manifest's total compressed blob size gives an initial estimate.
 
-Thời gian tải lý tưởng có thể ước lượng bằng:
+Ideal download time can be approximated as:
 
 \[
 T \approx \frac{S_{\text{transfer}}}{B_{\text{effective}}}
 \]
 
-Trong đó:
+Where:
 
-- \(S_{\text{transfer}}\) là tổng byte cần truyền cho các blob còn thiếu.
-- \(B_{\text{effective}}\) là thông lượng mạng thực tế mà node dành được cho quá trình pull.
+- \(S_{\text{transfer}}\) is total bytes to transfer for missing blobs.
+- \(B_{\text{effective}}\) is effective network throughput available to the node for pulling.
 
-Thời gian thực tế còn chịu ảnh hưởng bởi độ trễ registry, số request, giới hạn băng thông, tải đồng thời, retry, giải nén và ghi dữ liệu xuống đĩa. Với nhiều node mới cùng pull một image lớn, cần xem xét cache cấp node, registry mirror hoặc cơ chế phân phối image của nền tảng.
+Real-world duration is also affected by registry latency, request counts, bandwidth limits, concurrent load, retries, decompression, and disk writes. When many fresh nodes pull a large image concurrently, consider node-level caching, registry mirrors, or platform image distribution mechanisms.
 
-### 9.2. Ước lượng dung lượng đĩa
+### 9.2. Estimating Disk Capacity
 
-Dung lượng host cần cấp không chỉ dựa trên blob tải về. Có thể lập ngân sách theo nhóm:
+Host disk provisioning must not rely solely on downloaded blob sizes. Budget capacity by category:
 
-| Nhóm dung lượng | Cách ước lượng |
+| Capacity category | Estimation approach |
 |---|---|
-| Blob image | Tổng blob nén cần giữ trong content store, sau khi loại phần dùng chung |
-| Snapshot/filesystem image | Dữ liệu layer đã giải nén hoặc snapshot mà runtime cần |
-| Writable layer | Mức ghi tối đa hoặc mức ghi dự kiến trong vòng đời container |
-| Volume và bind mount | Dữ liệu ứng dụng cần giữ, tăng trưởng và bản sao lưu cục bộ nếu có |
-| Log và dữ liệu tạm | Chính sách retention, tốc độ phát sinh và giới hạn log |
-| Build cache | Số lượng build, cache retention và dung lượng cache được phép giữ |
-| Metadata và dự phòng | Metadata runtime/filesystem, cập nhật image và phần dung lượng trống vận hành |
+| Image blobs | Total compressed blobs retained in content store, excluding shared portions |
+| Image snapshots/filesystem | Unpacked layer data or snapshots required by the runtime |
+| Writable layers | Maximum or expected write volume over container lifecycles |
+| Volumes and bind mounts | Application data needing persistence, growth, and local backups if any |
+| Logs and temp data | Retention policies, generation rates, and log size limits |
+| Build cache | Build frequency, cache retention, and permitted cache size |
+| Metadata and headroom | Runtime/filesystem metadata, image updates, and operational free space |
 
-Không nên cấp đĩa bằng đúng kích thước image hiển thị. Cần có khoảng trống cho pull image mới trong lúc rollout, giữ lại phiên bản cũ để rollback và tăng trưởng của volume/log.
+Never provision disk space equal merely to displayed image sizes. Leave headroom for pulling new images during rollouts, retaining older versions for rollbacks, and growth in volumes and logs.
 
-### 9.3. Pull mới và cập nhật phiên bản
+### 9.3. Fresh Pulls and Version Updates
 
-Trong rollout, node có thể phải giữ image cũ trong khi tải image mới. Nếu các layer nền dùng chung, phần dung lượng tăng thêm có thể nhỏ hơn kích thước đầy đủ của image mới. Nếu base image thay đổi lớn, phần layer mới cần lưu có thể tăng đáng kể.
+During rollouts, a node may retain an old image while pulling a new one. If base layers are shared, incremental storage growth can be smaller than the full size of the new image. If the base image changed significantly, newly stored layers can grow considerably.
 
-Sau khi triển khai, việc xóa tag hoặc container không nhất thiết xóa ngay mọi blob. Một blob có thể còn được image khác tham chiếu, hoặc còn được giữ bởi cache, snapshot hay chính sách garbage collection. Runtime thường chỉ thu hồi nội dung không còn được tham chiếu khi chạy quy trình dọn dẹp phù hợp.
+After deployment, removing a tag or container does not necessarily delete every blob immediately. A blob may still be referenced by another image or kept by caches, snapshots, or garbage collection policies. Runtimes typically reclaim unreferenced content only when appropriate cleanup procedures run.
 
-## 10. Những yếu tố làm số đo khác nhau
+## 10. Factors That Cause Measurements to Differ
 
-Khi hai công cụ đưa ra kích thước khác nhau, hãy kiểm tra những yếu tố sau:
+When two tools report different sizes, check these factors:
 
-1. **Nén:** một công cụ báo blob nén, công cụ khác báo layer không nén.
-2. **Manifest nền tảng:** mỗi kiến trúc có thể dùng các layer khác nhau.
-3. **Layer dùng chung:** một công cụ tính tổng cho từng image, công cụ khác tính unique/shared.
-4. **Snapshotter:** dữ liệu có thể được lưu dưới dạng blob, thư mục giải nén, snapshot copy-on-write hoặc lazy-pull.
-5. **Writable layer:** thay đổi runtime có thể làm container tăng dung lượng dù image không đổi.
-6. **Volume và bind mount:** dữ liệu ứng dụng nằm ngoài image nhưng vẫn chiếm đĩa host.
-7. **Build cache:** các layer hoặc artifact chưa được gắn với image hiện tại có thể vẫn chiếm đĩa.
-8. **Filesystem:** metadata, block allocation, sparse file, compression và deduplication ảnh hưởng số block thực tế.
-9. **Garbage collection:** blob không còn được tham chiếu có thể chưa được thu hồi ngay.
-10. **Công cụ đo:** một số công cụ báo apparent size, một số báo allocated size, một số báo dung lượng do runtime quản lý.
+1. **Compression:** one tool reports compressed blobs while another reports uncompressed layers.
+2. **Platform manifest:** each architecture can use different layers.
+3. **Shared layers:** one tool sums per image while another separates unique/shared usage.
+4. **Snapshotter:** data may be stored as blobs, unpacked directories, copy-on-write snapshots, or lazy-pull blocks.
+5. **Writable layer:** runtime writes can expand container footprint even when the image is unchanged.
+6. **Volumes and bind mounts:** application data sits outside images yet consumes host disk.
+7. **Build cache:** layers or artifacts not attached to current images may still consume disk.
+8. **Filesystem:** metadata, block allocation, sparse files, compression, and deduplication affect actual block counts.
+9. **Garbage collection:** unreferenced blobs may not be reclaimed immediately.
+10. **Measurement tool:** some tools report apparent size, some allocated size, and others runtime-managed capacity.
 
-Ví dụ, registry báo 65 MB nhưng Docker image ls báo 170 MB không nhất thiết là lỗi. Một bên có thể báo blob nén, bên kia báo tổng layer logic sau giải nén. Nếu host dùng cả blob content store và snapshot đã giải nén, dung lượng đĩa có thể còn cao hơn hai con số đó cộng lại.
+For example, a registry reporting 65 MB while `docker image ls` reports 170 MB is not necessarily a bug. One may report compressed blobs while the other reports unpacked logical layers. If the host retains both a blob content store and unpacked snapshots, disk usage can even exceed the sum of those two figures.
 
-## 11. Thực hành đo một image từ registry đến host
+## 11. Hands-On Lab: Measuring an Image from Registry to Host
 
-Bài thực hành sau giúp so sánh số liệu trước và sau khi pull. Cần có Docker Engine, quyền truy cập registry và một image mà người học có quyền tải. Thay giá trị image tham chiếu bằng repository và tag phù hợp.
+The following lab compares metrics before and after pulling an image. You need Docker Engine, registry access, and an image you are permitted to pull. Replace the image reference with an appropriate repository and tag.
 
-### Bước 1: kiểm tra trạng thái trước khi pull
+### Step 1: Check State Before Pulling
 
 ~~~bash
 docker image ls
 docker system df -v
 ~~~
 
-Ghi lại image đã có, shared size, unique size và tổng dung lượng Docker đang sử dụng. Nếu image đã tồn tại, chọn một image/tag chưa có hoặc dùng node thử nghiệm sạch để quan sát lượng tải ban đầu.
+Record existing images, shared size, unique size, and total Docker disk usage. If the image already exists locally, pick an uncached image/tag or use a clean test node to observe initial download volume.
 
-### Bước 2: pull image
+### Step 2: Pull the Image
 
 ~~~bash
 docker pull registry.example.com/team/orders-api:1.0
 ~~~
 
-Ghi lại các layer được tải hoặc báo đã có sẵn. Layer đã có thường không cần truyền lại. Kết quả pull giúp quan sát số liệu theo từng layer nhưng chưa phải phép đo block vật lý chính xác.
+Note which layers are downloaded versus reported as already existing. Existing layers normally do not need re-transferring. Pull output helps observe per-layer metrics, though it is not an exact physical block measurement.
 
-### Bước 3: xem image và metadata
+### Step 3: Inspect the Image and Metadata
 
 ~~~bash
 docker image ls registry.example.com/team/orders-api
@@ -319,9 +319,9 @@ docker image inspect registry.example.com/team/orders-api:1.0
 docker system df -v
 ~~~
 
-Đối chiếu SIZE của image, RootFS DiffID và phần shared/unique do Docker báo cáo. Nếu cần so sánh với registry, kiểm tra manifest và descriptor size của đúng platform.
+Compare image `SIZE`, `RootFS` DiffIDs, and shared/unique figures reported by Docker. To compare against the registry, check the manifest and descriptor sizes for the exact platform.
 
-### Bước 4: chạy container và tạo dữ liệu ghi thử
+### Step 4: Run a Container and Generate Test Writes
 
 ~~~bash
 docker run -d --name image-size-lab registry.example.com/team/orders-api:1.0
@@ -329,36 +329,36 @@ docker ps --size
 docker stats image-size-lab
 ~~~
 
-Nếu image không có tiến trình mặc định phù hợp hoặc ứng dụng thoát ngay, hãy dùng image thử nghiệm có tiến trình chạy lâu và công cụ ghi tệp. Quan sát writable layer tăng khi ứng dụng ghi dữ liệu vào filesystem container. Không dùng volume nếu mục tiêu là đo writable layer; sau đó thực hiện một lượt riêng với volume để phân biệt dung lượng hai nơi.
+If the image lacks a suitable default process or exits immediately, use a test image with a long-running process and file-writing tools. Watch the writable layer grow as the application writes to the container filesystem. Do not attach a volume if your goal is measuring the writable layer; then perform a separate run with a volume to distinguish capacity between the two locations.
 
-### Bước 5: dọn dẹp
+### Step 5: Clean Up
 
 ~~~bash
 docker stop image-size-lab
 docker rm image-size-lab
 ~~~
 
-Chỉ xóa image hoặc cache thử nghiệm khi đã xác nhận không còn workload khác sử dụng. Việc xóa container không tự động đồng nghĩa toàn bộ blob image dùng chung đã bị xóa.
+Only remove test images or caches once you confirm no other workloads rely on them. Removing a container does not automatically delete shared image blobs.
 
-## 12. Thực hành tốt khi tối ưu kích thước và dung lượng
+## 12. Best Practices for Optimizing Size and Capacity
 
-Một số lựa chọn build và vận hành có thể giảm dữ liệu truyền hoặc lưu trữ:
+Several build and operational choices reduce transferred and stored data:
 
-- **Dùng multi-stage build:** giữ compiler và công cụ build ở stage riêng, chỉ chép artifact runtime cần thiết sang stage cuối.
-- **Chọn base image phù hợp:** tránh đưa package, shell hoặc công cụ không cần thiết vào image production; cân nhắc khả năng vá lỗi và chẩn đoán.
-- **Tối ưu thứ tự layer:** đặt các bước ít thay đổi trước để tăng khả năng tái sử dụng cache; gộp thao tác cài và dọn package cache trong cùng bước khi phù hợp.
-- **Không ghi secret vào layer:** xóa secret ở layer sau không xóa nội dung đã được lưu trong layer trước. Dùng secret mount hoặc cơ chế cấp secret trong build/runtime.
-- **Giảm build context:** dùng .dockerignore để loại thư mục build thừa, repository metadata, log và tệp cục bộ không cần thiết.
-- **Dùng digest và quản lý phiên bản:** triển khai đúng nội dung image đã kiểm thử, giúp truy vết và tái sử dụng layer rõ ràng.
-- **Giữ registry cache hợp lý:** dùng registry mirror hoặc cache theo chính sách khi nhiều node thường xuyên pull chung image.
-- **Quản lý log, volume và writable layer:** đặt retention, quota và quy trình dọn dẹp; tránh ghi dữ liệu bền vững vào writable layer.
-- **Theo dõi garbage collection:** thu hồi image và blob không còn tham chiếu theo công cụ runtime, tránh xóa thủ công dữ liệu mà runtime đang quản lý.
-- **Đo trên host thật:** so sánh cả thời gian pull, CPU giải nén, dung lượng filesystem và mức tăng writable/volume thay vì chỉ tối ưu một con số.
+- **Use multi-stage builds:** keep compilers and build tools in separate stages, copying only necessary runtime artifacts to the final stage.
+- **Choose suitable base images:** avoid shipping unneeded packages, shells, or tools in production images; weigh patching and debugging needs.
+- **Optimize layer order:** place infrequently changing steps first to maximize cache reuse; combine package installs and cache cleanup in the same step where appropriate.
+- **Never write secrets into layers:** deleting a secret in a later layer does not erase content stored in earlier layers. Use secret mounts or build/runtime secret mechanisms.
+- **Shrink the build context:** use `.dockerignore` to exclude unnecessary build directories, repository metadata, logs, and local files.
+- **Use digests and manage versions:** deploy exact tested image contents, keeping provenance and layer reuse clear.
+- **Maintain sensible registry caching:** use registry mirrors or caching policies when many nodes frequently pull common images.
+- **Manage logs, volumes, and writable layers:** set retention, quotas, and cleanup jobs; avoid writing persistent data into writable layers.
+- **Monitor garbage collection:** reclaim unreferenced images and blobs via runtime tools instead of manually deleting runtime-managed data.
+- **Measure on real hosts:** compare pull times, decompression CPU, filesystem usage, and writable/volume growth rather than optimizing a single number.
 
-Image nhỏ hơn thường giúp truyền nhanh và giảm dung lượng lưu trữ, nhưng không nên loại bỏ các công cụ hoặc thư viện cần thiết cho bảo mật, chứng thư, khả năng vận hành và vá lỗi. Mục tiêu là loại bỏ nội dung thừa trong khi giữ nguyên khả năng chạy và bảo trì ứng dụng.
+Smaller images generally transfer faster and reduce storage costs, yet you should not strip out tools or libraries needed for security, certificates, operability, and patching. The goal is removing excess content while preserving application execution and maintainability.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Kích thước image truyền qua registry thường phản ánh các blob layer đã nén. Kích thước filesystem sau giải nén lớn hơn hoặc khác tùy nội dung và thuật toán nén. Dung lượng trên host còn phụ thuộc content store, snapshotter, layer dùng chung, writable layer, volume, log, cache, metadata và cách filesystem cấp phát block.
+Image size transferred over a registry typically reflects compressed layer blobs. Unpacked filesystem size is larger or differs depending on content and compression algorithms. Disk usage on a host also depends on the content store, snapshotter, shared layers, writable layers, volumes, logs, caches, metadata, and filesystem block allocation.
 
-Khi đánh giá một image, hãy xác định rõ đang đo blob nén, nội dung layer không nén, dung lượng riêng của image, phần layer dùng chung hay block thực tế trên đĩa. Dùng manifest để hiểu kích thước blob, công cụ runtime để xem shared/unique và writable layer, cùng công cụ filesystem để kiểm tra dung lượng thực tế. Phân biệt đúng các đại lượng này giúp dự báo băng thông pull, cấp dung lượng cho node, quản lý rollout và tránh dọn nhầm dữ liệu còn được workload sử dụng.
+When evaluating an image, specify clearly whether you are measuring compressed blobs, uncompressed layer content, unique image usage, shared layers, or actual allocated disk blocks. Use manifests to understand blob sizes, runtime tools to inspect shared/unique and writable layer usage, and filesystem tools to measure physical usage. Distinguishing these quantities helps forecast pull bandwidth, size nodes properly, manage rollouts, and avoid deleting data still needed by active workloads.

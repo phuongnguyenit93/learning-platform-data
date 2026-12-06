@@ -1,42 +1,42 @@
-# Thứ tự publish, enqueue, delivery và hoàn tất nghiệp vụ
+# Publish, Enqueue, Delivery, and Business Completion Order
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **thứ tự phát (publish order)**, **thứ tự vào queue (enqueue order)**, **thứ tự giao (delivery order)** và **thứ tự hoàn tất công việc (business completion order)** trong RabbitMQ.
-- Chỉ rõ **điều kiện FIFO thực sự**: publish tuần tự trên cùng AMQP channel, thứ tự enqueue ở từng queue, delivery tới consumer, và những giới hạn do concurrency, requeue/redelivery, priority hoặc nhiều channel.
-- Giải thích vì sao **publisher confirms** và **consumer acknowledgements** không tự chứng minh công việc hoàn tất theo đúng thứ tự.
-- Thiết kế xử lý sự kiện có quan hệ nhân quả theo `orderId`/`aggregateId` bằng **sequence number, version, idempotency**, single active consumer, phân vùng queue và cơ chế xử lý sự kiện đến sớm/muộn.
-- Phân biệt **message priority** với **consumer priority**, cũng như tác động của prefetch, classic/quorum queue và RabbitMQ 4.3 đến thứ tự giao.
-- Viết và kiểm thử Java Client hoặc Spring AMQP để thấy **delivery vẫn theo FIFO nhưng completion có thể đảo thứ tự**.
+- Distinguish **publish order**, **enqueue order**, **delivery order**, and **business completion order** in RabbitMQ.
+- Specify the **true FIFO conditions**: sequential publishing on the same AMQP channel, enqueue order per queue, delivery to consumers, and the limitations caused by concurrency, requeue/redelivery, priority, or multiple channels.
+- Explain why **publisher confirms** and **consumer acknowledgements** do not by themselves prove that work completed in order.
+- Design causally ordered event processing per `orderId`/`aggregateId` using **sequence numbers, versions, idempotency**, single active consumer, queue partitioning, and mechanisms for handling early/late events.
+- Distinguish **message priority** from **consumer priority**, as well as the impact of prefetch, classic/quorum queues, and RabbitMQ 4.3 on delivery order.
+- Write and test Java Client or Spring AMQP code to observe that **delivery can remain FIFO while completion can occur out of order**.
 
-## 1. Một câu chuyện: “đã publish đúng thứ tự” mà kết quả vẫn sai
+## 1. A Story: "Published in Order" Yet the Result Is Still Wrong
 
-Order Service thực hiện ba chuyển đổi trạng thái cho đơn hàng `ord-9001`:
+The Order Service performs three state transitions for order `ord-9001`:
 
-| Thời điểm phát dự kiến | Sự kiện | Sequence của đơn hàng | Kết quả nghiệp vụ mong muốn |
+| Expected Publish Time | Event | Order Sequence | Desired Business Result |
 |---|---|---:|---|
-| T1 | `order.created.v1` | 1 | Tạo đơn hàng |
-| T2 | `order.paid.v1` | 2 | Ghi nhận đã thanh toán |
-| T3 | `order.shipped.v1` | 3 | Ghi nhận đã giao vận |
+| T1 | `order.created.v1` | 1 | Create order |
+| T2 | `order.paid.v1` | 2 | Record payment |
+| T3 | `order.shipped.v1` | 3 | Record shipment |
 
-Giả sử publisher gọi `basicPublish` cho sự kiện 1, rồi 2, rồi 3. Queue Billing/Order Projection có thể nhận delivery theo thứ tự 1 → 2 → 3, nhưng nếu có ba worker chạy song song:
+Suppose the publisher calls `basicPublish` for event 1, then 2, then 3. The Billing/Order Projection queue may receive deliveries in order 1 → 2 → 3, but if three workers run concurrently:
 
 ```text
-Consumer A nhận event seq=1 → gọi DB chậm 800 ms
-Consumer B nhận event seq=2 → commit sau 100 ms
-Consumer C nhận event seq=3 → commit sau 200 ms
+Consumer A receives event seq=1 → slow DB call takes 800 ms
+Consumer B receives event seq=2 → commits after 100 ms
+Consumer C receives event seq=3 → commits after 200 ms
 
-Thứ tự deliver:  1 → 2 → 3
-Thứ tự COMMIT:   2 → 3 → 1
+Delivery order:  1 → 2 → 3
+COMMIT order:    2 → 3 → 1
 ```
 
-Nếu ứng dụng không có kiểm soát version/state transition, trạng thái cuối có thể bị ghi đè về **CREATED** sau khi đã **SHIPPED**. RabbitMQ không thể ngăn một transaction DB ở worker khác commit muộn.
+If the application has no version/state transition checks, the final state may be overwritten back to **CREATED** after already being **SHIPPED**. RabbitMQ cannot prevent a DB transaction in another worker from committing late.
 
-**Bài học cốt lõi:** RabbitMQ cung cấp các quy tắc thứ tự ở **những ranh giới cụ thể**. Muốn đảm bảo **thứ tự nghiệp vụ**, phải thiết kế thêm ở tầng xử lý và database.
+**Core lesson:** RabbitMQ provides ordering rules at **specific boundaries**. To guarantee **business ordering**, additional design is required at the processing and database layers.
 
-## 2. Bốn thứ tự khác nhau
+## 2. Four Different Orders
 
 ```mermaid
 flowchart LR
@@ -49,34 +49,34 @@ flowchart LR
     C -.->|"consumer ACK"| Q
 ```
 
-| Mốc | Định nghĩa | Bên quyết định | Điều có thể làm thứ tự khác |
+| Milestone | Definition | Who Decides | What Can Make the Order Differ |
 |---|---|---|---|
-| **Publish order** | Thứ tự các thao tác publish nhìn từ producer/channel | Ứng dụng publisher, channel, network | Nhiều publisher, thread/channel, outbox workers |
-| **Enqueue order** | Thứ tự message được một queue cụ thể chấp nhận/xếp vào | Exchange routing + queue | Nhiều channel xen kẽ, message không route, queue priority |
-| **Delivery order** | Thứ tự broker giao message tới consumer(s) | Queue, consumer scheduling, prefetch | Nhiều consumer, priority, requeue, redelivery |
-| **Business completion order** | Thứ tự commit DB/call API/ACK theo hợp đồng ứng dụng | Worker, transaction, downstream | Job dài/ngắn, concurrency, retries, locks, crash |
+| **Publish order** | Order of publish operations seen from the producer/channel | Publisher application, channel, network | Multiple publishers, threads/channels, outbox workers |
+| **Enqueue order** | Order in which messages are accepted/placed into a specific queue | Exchange routing + queue | Interleaving across channels, unrouted messages, queue priority |
+| **Delivery order** | Order in which the broker delivers messages to consumer(s) | Queue, consumer scheduling, prefetch | Multiple consumers, priority, requeue, redelivery |
+| **Business completion order** | Order in which DB commits/API calls/ACKs finish per application contract | Worker, transaction, downstream | Short/long jobs, concurrency, retries, locks, crashes |
 
-### 2.1. Publish order không phải một “đồng hồ toàn cục”
+### 2.1. Publish Order Is Not a "Global Clock"
 
-Nếu **một publisher** dùng **một AMQP channel** và gửi tuần tự A, B, C, RabbitMQ đảm bảo các message đó được **enqueue trong cùng thứ tự trên từng queue đích** mà chúng được route tới. Đây là điều kiện quan trọng được mô tả trong [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues).
+If **one publisher** uses **one AMQP channel** and sends A, B, C sequentially, RabbitMQ guarantees those messages are **enqueued in the same order on each destination queue** they are routed to. This is the key condition described in [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues).
 
-Nhưng nếu có hai producer hoặc hai channel:
+However, if there are two producers or two channels:
 
 ```text
 Channel P1: A1 → A2 → A3
 Channel P2: B1 → B2 → B3
 
-Một queue có thể enqueue:
+A queue may enqueue:
   A1, B1, B2, A2, A3, B3
 
-Hoặc một kiểu xen kẽ hợp lệ khác.
+Or another valid interleaving.
 ```
 
-**Không có lời hứa rằng toàn broker sẽ xếp A1–A3 trước B1–B3** chỉ vì clock của Producer P1 ghi timestamp sớm hơn. Một thứ tự toàn cục giữa các publisher độc lập cần có **sequencer/order authority** hoặc cơ chế ứng dụng chuyên biệt.
+**There is no promise that the entire broker will place A1–A3 before B1–B3** just because Producer P1's clock recorded an earlier timestamp. A global order across independent publishers requires a **sequencer/order authority** or a dedicated application mechanism.
 
-### 2.2. Enqueue order có phạm vi từng queue
+### 2.2. Enqueue Order Is Scoped per Queue
 
-Một event có thể được exchange route tới **nhiều queue độc lập**:
+An event may be routed by an exchange to **multiple independent queues**:
 
 ```mermaid
 flowchart LR
@@ -89,75 +89,75 @@ flowchart LR
     Q3 --> C3["Analytics consumer"]
 ```
 
-Khi cùng một channel publish A rồi B và cả hai route vào cả ba queue, mỗi queue có thứ tự enqueue A trước B trong các điều kiện bình thường. Nhưng ba queue có **tốc độ tiêu thụ/ACK riêng**:
+When the same channel publishes A then B and both route into all three queues, each queue has an enqueue order of A before B under normal conditions. However, the three queues have **independent consumption/ACK speeds**:
 
-- Billing có thể xử lý xong B rất muộn.
-- Notification có thể ACK cả hai trước khi Billing nhận A.
-- Analytics có thể ngừng chạy và giữ backlog.
+- Billing may finish processing B very late.
+- Notification may ACK both before Billing even receives A.
+- Analytics may stop running and accumulate a backlog.
 
-Không có một **thứ tự hoàn tất liên queue** được RabbitMQ tự đồng bộ.
+There is no **cross-queue completion order** automatically synchronized by RabbitMQ.
 
-### 2.3. Delivery order khác completion order
+### 2.3. Delivery Order Differs from Completion Order
 
-Với một queue không có priority và chưa có requeue, broker thường dequeue/giao theo **FIFO enqueue order**. Nhưng nếu queue có nhiều consumer, **thứ tự giao tổng** không đồng nghĩa thứ tự **mỗi consumer nhận**, càng không đồng nghĩa thứ tự **commit**.
+For a queue without priority and without requeues, the broker typically dequeues/delivers in **FIFO enqueue order**. However, if a queue has multiple consumers, the **overall delivery order** is not the order **each consumer receives**, let alone the **commit** order.
 
-Ví dụ:
+For example:
 
 ```text
 Queue:       A → B → C → D
 Consumer 1:  A        C
 Consumer 2:      B        D
 
-Delivery tổng từ queue: A, B, C, D (FIFO)
-Consumer 1 nhận:        A, C
-Consumer 2 nhận:        B, D
-Thứ tự hoàn tất có thể: B, D, A, C
+Overall delivery from queue: A, B, C, D (FIFO)
+Consumer 1 receives:         A, C
+Consumer 2 receives:         B, D
+Possible completion order:   B, D, A, C
 ```
 
-Mỗi consumer chỉ thấy **phân tập** delivery được phân phối cho mình. Việc thấy consumer 2 hoàn tất B trước A của consumer 1 không có nghĩa broker đã enqueue sai.
+Each consumer only sees the **subset** of deliveries dispatched to it. Observing consumer 2 finish B before consumer 1 finishes A does not mean the broker enqueued them incorrectly.
 
-### 2.4. “ACK sau” khác “commit sau”
+### 2.4. "ACK Later" Differs from "Commit Later"
 
-Một callback có thể:
+A callback may:
 
-1. Nhận event B.
-2. Ghi DB và commit.
-3. Gửi `basicAck`.
+1. Receive event B.
+2. Write to the DB and commit.
+3. Send `basicAck`.
 
-Trong khi callback A đã nhận trước nhưng đang bị block. **Thứ tự ACK có thể phản ánh completion ở ứng dụng**, nhưng ngay cả ACK cũng không phải proof cho mọi tác dụng phụ ngoài DB đã hoàn tất. Nếu code ACK trước commit, thứ tự ACK còn có thể **không liên quan đến kết quả đúng**.
+Meanwhile, callback A received its message earlier but is blocked. **ACK order can reflect application completion**, but even ACK is not proof that every side effect outside the DB has completed. If code ACKs before committing, ACK order may even be **unrelated to the correct outcome**.
 
-## 3. Điều kiện FIFO nên diễn đạt như thế nào?
+## 3. How Should FIFO Conditions Be Stated?
 
-RabbitMQ mô tả queue là một tập hợp có thứ tự và **cố gắng giữ FIFO** trong các điều kiện phù hợp. Cách phát biểu an toàn cho bài thực hành AMQP 0-9-1:
+RabbitMQ describes a queue as an ordered collection and **attempts to preserve FIFO** under suitable conditions. A safe way to state this for AMQP 0-9-1 practice:
 
-> Nếu A rồi B được publish tuần tự trên cùng một channel, và cả hai đều được route tới cùng một queue bình thường, thì queue đó enqueue A trước B. Với một consumer hoạt động tuần tự, không priority, không requeue/redelivery chen vào, các lần giao đầu có thể được quan sát theo FIFO A rồi B. Điều đó **chưa chứng minh** nghiệp vụ hoàn tất theo cùng thứ tự nếu ứng dụng tự xử lý bất đồng bộ.
+> If A then B are published sequentially on the same channel, and both are routed to the same normal queue, then that queue enqueues A before B. With a single sequential consumer, no priority, and no intervening requeue/redelivery, initial deliveries can be observed in FIFO order A then B. That **does not prove** business work completes in the same order if the application processes asynchronously.
 
-### 3.1. Những giả định cần công khai
+### 3.1. Assumptions That Must Be Explicit
 
-- Exchange tồn tại, binding khớp và **cả hai message thực sự đến cùng queue**.
-- Producer gửi **tuần tự trên một channel**, không publish từ nhiều thread thiếu đồng bộ hoặc nhiều channel.
-- Queue không bật **message priority** làm thay đổi thứ tự delivery.
-- Không có consumer khác **requeue** message hoặc channel khác làm redelivery chen vào.
-- Bài đo tách rõ **lần giao đầu** và **delivery lại**.
-- Nếu muốn giữ **thứ tự hoàn tất**, consumer không để các job cùng khóa nghiệp vụ commit ngoài thứ tự.
+- The exchange exists, bindings match, and **both messages actually reach the same queue**.
+- The producer sends **sequentially on one channel**, without unsynchronized publishing from multiple threads or multiple channels.
+- The queue does not enable **message priority** that alters delivery order.
+- No other consumer **requeues** messages or other channels cause intervening redeliveries.
+- Measurements clearly separate **initial delivery** from **redelivery**.
+- To preserve **completion order**, the consumer must not allow jobs sharing a business key to commit out of order.
 
-### 3.2. Những điều kiện làm thay đổi kết quả quan sát
+### 3.2. Conditions That Change the Observed Result
 
-| Tình huống | Publish | Enqueue | Delivery | Completion |
+| Scenario | Publish | Enqueue | Delivery | Completion |
 |---|---|---|---|---|
-| Một channel, một queue, một consumer đồng bộ, prefetch=1 | A→B→C | A→B→C | A→B→C | Thường A→B→C nếu ACK sau commit |
-| Một channel, nhiều consumer | A→B→C | A→B→C | Phân phối giữa consumers | Có thể C→B→A |
-| Hai publisher channels | Hai chuỗi riêng | Xen kẽ giữa hai chuỗi | Theo thứ tự queue đã hình thành | Có thể đảo tiếp |
-| Một message bị NACK/requeue | Không đổi publish ban đầu | Thứ tự queue chịu ảnh hưởng tái xếp | Có thể redeliver không như lần đầu | Retry có thể hoàn tất sau message mới |
-| Priority queue | A→B→C | Queue chấp nhận publish | Ưu tiên có thể vượt FIFO | Vẫn phụ thuộc worker |
-| Một consumer nhưng xử lý bất đồng bộ theo thread pool | A→B→C | A→B→C | Callback có thể nhận FIFO | Worker commit ngoài thứ tự |
-| Single Active Consumer + callback tuần tự | A→B→C | A→B→C | Một consumer active nhận | Dễ giữ thứ tự hơn, vẫn phải xử lý retry/failure |
+| One channel, one queue, one synchronous consumer, prefetch=1 | A→B→C | A→B→C | A→B→C | Usually A→B→C if ACK follows commit |
+| One channel, multiple consumers | A→B→C | A→B→C | Distributed among consumers | Could be C→B→A |
+| Two publisher channels | Two separate sequences | Interleaved between the two sequences | Follows the formed queue order | Can invert further |
+| One message NACKed/requeued | Initial publish unchanged | Queue order affected by re-queuing | May redeliver out of initial order | Retry may finish after newer messages |
+| Priority queue | A→B→C | Queue accepts publishes | Higher priority can bypass FIFO | Still depends on workers |
+| One consumer but async processing via thread pool | A→B→C | A→B→C | Callback may receive FIFO | Workers commit out of order |
+| Single Active Consumer + sequential callback | A→B→C | A→B→C | One active consumer receives | Easier to preserve order, still must handle retry/failure |
 
-**Cảnh báo:** “Một consumer” không tự động nghĩa “một công việc nghiệp vụ đang chạy”. Nếu callback chỉ submit sang executor rồi trả về, nhiều job vẫn có thể chạy/commit song song. Muốn xử lý tuần tự, phải giữ **một pipeline thực thi tuần tự và ACK sau hoàn tất**.
+**Warning:** "One consumer" does not automatically mean "one business task running at a time." If the callback merely submits to an executor and returns, multiple jobs can still run/commit concurrently. To process sequentially, you must maintain **a sequential execution pipeline and ACK after completion**.
 
-## 4. Publisher: một channel, nhiều channel và kết quả confirms
+## 4. Publisher: Single Channel, Multiple Channels, and Confirms Results
 
-### 4.1. Gửi tuần tự trên cùng channel
+### 4.1. Sending Sequentially on the Same Channel
 
 ```java
 channel.confirmSelect();
@@ -176,73 +176,73 @@ for (int sequence = 1; sequence <= 5; sequence++) {
 channel.waitForConfirmsOrDie(10_000);
 ```
 
-Ở đây `buildJson` và `propertiesFor` là helper minh họa, được triển khai đầy đủ ở lab Java phía sau. Điều kiện chính là **một channel, một luồng publish có thứ tự**. `waitForConfirmsOrDie` không thay đổi thứ tự enqueue mà chỉ cung cấp bằng chứng broker đã nhận trách nhiệm theo confirms.
+Here `buildJson` and `propertiesFor` are illustrative helpers, fully implemented in the Java lab later on. The main condition is **one channel, one ordered publishing thread**. `waitForConfirmsOrDie` does not alter enqueue order; it only provides evidence that the broker accepted responsibility according to confirms.
 
-### 4.2. Publisher confirms không phải “bộ sắp xếp thứ tự”
+### 4.2. Publisher Confirms Are Not an "Order Sorter"
 
-Trong confirm mode, broker gửi `basic.ack` hoặc `basic.nack` cho publisher với **publish sequence number** và `multiple`. Confirm callbacks có thể không đến đúng thứ tự từng lần publish, đặc biệt khi queue/persistence khác nhau.
+In confirm mode, the broker sends `basic.ack` or `basic.nack` to the publisher with a **publish sequence number** and `multiple`. Confirm callbacks may not arrive in the exact order of each publish, especially when queue/persistence conditions differ.
 
 ```text
 Publish seqNo 10: event A
 Publish seqNo 11: event B
 Publish seqNo 12: event C
 
-Confirm ACK(12, multiple=false) có thể được quan sát
-trước khi một ACK riêng cho seqNo 10.
+Confirm ACK(12, multiple=false) may be observed
+before an individual ACK for seqNo 10.
 ```
 
-**Không dùng thứ tự callback confirms để quyết định thứ tự nghiệp vụ.** Tương quan xác nhận theo `publishSeqNo` thuộc **publisher channel**, lưu event ID và xử lý ACK/NACK/timeout độc lập.
+**Do not use the order of confirm callbacks to decide business order.** Correlate confirmations by `publishSeqNo` scoped to the **publisher channel**, store the event ID, and handle ACK/NACK/timeout independently.
 
-### 4.3. Nhiều producer hoặc outbox workers
+### 4.3. Multiple Producers or Outbox Workers
 
-Nếu Order Service có hai instance publish cùng `orderId` từ hai channel, không có thứ tự tổng tự nhiên:
+If the Order Service has two instances publishing the same `orderId` from two channels, there is no natural total order:
 
 ```text
-Instance A phát order.updated seq=2
-Instance B phát order.updated seq=3
+Instance A publishes order.updated seq=2
+Instance B publishes order.updated seq=3
 
-Broker nhận seq=3 trước seq=2 là điều có thể xảy ra,
-kể cả nếu seq=2 có createdAt sớm hơn.
+It is possible for the broker to receive seq=3 before seq=2,
+even if seq=2 has an earlier createdAt.
 ```
 
-Để giữ thứ tự theo `orderId`:
+To preserve ordering per `orderId`:
 
-- Áp dụng **transactional outbox có sequence/version thuộc aggregate**.
-- Cho mỗi partition/key có **một cơ chế quyết định thứ tự publish** (sequencer/serializing worker).
-- Consumer so sánh **version/expected sequence** trước khi cập nhật state.
-- Nếu kết quả publish chưa rõ rồi retry, chấp nhận **duplicate**, dùng idempotency và quy trình gap resolution.
+- Apply **transactional outbox with per-aggregate sequence/version**.
+- Have **one mechanism per partition/key that determines publish order** (a sequencer/serializing worker).
+- Consumers compare **version/expected sequence** before updating state.
+- If a publish outcome is unknown and retried, accept **duplicates**, using idempotency and gap resolution procedures.
 
-Nếu chỉ đặt `createdAt` theo clock của từng instance, clock skew và race transaction có thể khiến timestamp không phản ánh thứ tự nhân quả. Một **sequence monotonic do nguồn trạng thái có thẩm quyền cấp** thường đáng tin cậy hơn.
+If you rely solely on `createdAt` from each instance's clock, clock skew and transaction races can cause timestamps not to reflect causal order. A **monotonic sequence issued by the authoritative state source** is generally more reliable.
 
-### 4.4. Mandatory return và missing bindings
+### 4.4. Mandatory Return and Missing Bindings
 
-Publish A, B trên một channel không có nghĩa **cả hai queue nhận đủ**. Nếu routing key của B không khớp binding Billing, B có thể không được enqueue vào queue Billing dù broker đã xử lý publish.
+Publishing A and B on one channel does not mean **both queues receive all messages**. If B's routing key does not match Billing's binding, B may not be enqueued into Billing even though the broker processed the publish.
 
-Với `mandatory=true`, `basic.return` giúp phát hiện lần publish **không route đến queue nào** theo cơ chế áp dụng, nhưng không phát hiện **thiếu một queue mong đợi** khi vẫn có queue khác nhận.
+With `mandatory=true`, `basic.return` helps detect publishes **routed to no queue at all** under the applied mechanism, but it does not detect **a missing expected queue** when another queue still receives the message.
 
-Để kiểm tra thứ tự A→B ở Billing, cần **xác thực cả topology/binding và luồng sự kiện Billing**, không chỉ đếm publisher confirm ACK.
+To verify A→B order at Billing, you must **verify both the topology/bindings and Billing's event stream**, not just count publisher confirm ACKs.
 
-## 5. Enqueue: exchange, bindings và thứ tự riêng từng queue
+## 5. Enqueue: Exchanges, Bindings, and Per-Queue Ordering
 
-Exchange **định tuyến** message, không phải một cơ sở dữ liệu transaction của tất cả consumer groups. Với topic exchange, một publish có thể đi tới nhiều queue; với direct exchange và routing key, message đến những queue có binding phù hợp.
+An exchange **routes** messages; it is not a transactional database across all consumer groups. With a topic exchange, a single publish can go to multiple queues; with a direct exchange and routing key, the message reaches queues with matching bindings.
 
-### 5.1. Một event vào hai queue khác nhau
+### 5.1. One Event into Two Different Queues
 
 ```text
-Publisher một channel:
+Single-channel publisher:
   A(seq=1) → B(seq=2) → C(seq=3)
 
 Exchange lab.ordering.events:
-  Binding queue Billing      : order.changed
-  Binding queue Audit        : order.changed
+  Billing queue binding      : order.changed
+  Audit queue binding        : order.changed
 
 Billing queue: A → B → C
 Audit queue  : A → B → C
 ```
 
-Khi hai queue nhận cả A, B, C và không có tính năng ưu tiên/requeue ảnh hưởng, **enqueue order trên từng queue** phản ánh thứ tự publisher channel. Nhưng thứ tự **drain/consume/commit** của hai queue hoàn toàn độc lập.
+When both queues receive A, B, and C without affecting priority or requeue features, **enqueue order on each queue** reflects the publisher channel order. However, the **drain/consume/commit** order of the two queues is completely independent.
 
-### 5.2. Không phải mọi sự kiện đều vào mọi queue
+### 5.2. Not Every Event Goes to Every Queue
 
 ```text
 Publisher:
@@ -255,33 +255,33 @@ Billing queue:        A, B
 Shipping queue:          B, C
 ```
 
-Không tồn tại một chuỗi `A,B,C` đầy đủ ở mỗi queue nếu binding chỉ định tuyến một phần. Nếu một bài toán yêu cầu **mỗi service nhận đủ toàn bộ thay đổi**, cần binding rõ và kiểm thử topology phù hợp.
+A complete `A,B,C` sequence does not exist on each queue if bindings only route partially. If a problem requires **every service to receive all state changes**, explicit bindings and appropriate topology testing are required.
 
-### 5.3. Delay, TTL, DLX và retry tạo những luồng thứ tự khác
+### 5.3. Delay, TTL, DLX, and Retries Create Different Order Streams
 
-Một message bị reject rồi đi qua retry queue với TTL có thể quay lại queue gốc **sau** những message được publish mới.
+A rejected message routed through a retry queue with TTL can return to the original queue **after** newly published messages.
 
 ```text
-Main queue nhận:  A → B → C
-Consumer xử lý A thành công.
-B lỗi transient → gửi sang retry sau 30 giây.
-Consumer xử lý C trước.
-Sau 30 giây B quay lại.
+Main queue receives: A → B → C
+Consumer processes A successfully.
+B hits transient error → sent to 30-second retry.
+Consumer processes C first.
+After 30 seconds B returns.
 
 Completion: A → C → B
 ```
 
-Đây có thể là hành vi hợp lệ khi thiết kế retry, nhưng **không thể dùng để bảo đảm strict business order** nếu B là điều kiện tiên quyết của C. Muốn giữ quan hệ nhân quả, consumer phải **giữ C chờ/đưa vào buffer** hoặc dùng pipeline phân vùng tuần tự theo khóa.
+This can be valid behavior when designing retries, but it **cannot guarantee strict business order** if B is a prerequisite for C. To preserve causality, the consumer must **hold/buffer C** or use a sequentially partitioned pipeline per key.
 
-### 5.4. Queue không phải nhật ký lịch sử vô hạn
+### 5.4. A Queue Is Not an Infinite Historical Log
 
-Queue có retention/TTL, max-length, DLX, delete/purge và các cơ chế xử lý backlog. Consumer group mới tạo **không tự nhận lại các message đã được các queue cũ ACK**. Nếu bài toán cần phát lại và kiểm tra thứ tự theo lịch sử lâu dài, cân nhắc **RabbitMQ Streams** hoặc event store ngoài broker với chính sách retention/offset được thiết kế.
+Queues have retention/TTL, max-length, DLX, delete/purge, and backlog handling mechanisms. A newly created consumer group **does not automatically re-receive messages already ACKed by old queues**. If a problem requires replay and long-term historical order inspection, consider **RabbitMQ Streams** or an external event store with designed retention and offset policies.
 
-## 6. Delivery: competing consumers và prefetch
+## 6. Delivery: Competing Consumers and Prefetch
 
-Một queue có thể có nhiều consumer đang hoạt động (competing consumers). RabbitMQ phân phối delivery trong phạm vi QoS/prefetch, nhưng **các consumer không cùng nhận một message** chỉ vì cùng đăng ký queue.
+A queue can have multiple active consumers (competing consumers). RabbitMQ distributes deliveries within QoS/prefetch limits, but **consumers do not all receive the same message** merely by subscribing to the same queue.
 
-### 6.1. Hai consumer, công việc khác thời lượng
+### 6.1. Two Consumers, Different Work Durations
 
 ```mermaid
 sequenceDiagram
@@ -292,34 +292,34 @@ sequenceDiagram
     Q-->>A: delivery seq=1
     Q-->>B: delivery seq=2
     B->>DB: COMMIT seq=2
-    B->>Q: basic.ack(tag trên channel B)
+    B->>Q: basic.ack(tag on channel B)
     Q-->>B: delivery seq=3
     B->>DB: COMMIT seq=3
-    B->>Q: basic.ack(tag tiếp theo trên channel B)
+    B->>Q: basic.ack(next tag on channel B)
     A->>DB: COMMIT seq=1
-    A->>Q: basic.ack(tag trên channel A)
+    A->>Q: basic.ack(tag on channel A)
 ```
 
-**Các con số delivery tag trong sơ đồ chỉ minh họa** (mỗi channel có dãy tag riêng); không nên giả định seq của message bằng delivery tag. Sơ đồ mô tả **completion 2 → 3 → 1** ngay cả khi queue đã giao 1 → 2 → 3.
+**Delivery tag numbers in the diagram are illustrative only** (each channel has its own tag sequence); do not assume a message's `seq` equals its delivery tag. The diagram illustrates **completion 2 → 3 → 1** even though the queue delivered 1 → 2 → 3.
 
-### 6.2. Prefetch ảnh hưởng số message đang ở worker
+### 6.2. Prefetch Affects How Many Messages Reside at Workers
 
-Với hai consumer mỗi bên `prefetch=10`, có thể có khoảng 20 delivery unacked. Một consumer xử lý chậm có thể giữ nhiều message chưa hoàn tất. Prefetch cao **không đảm bảo FIFO completion**; nó thường làm tăng số công việc có thể đang xử lý hoặc chờ ở phía client.
+With two consumers each having `prefetch=10`, there can be around 20 unacked deliveries. A slow consumer can hold many unfinished messages. A high prefetch **does not guarantee FIFO completion**; it typically increases the amount of work in progress or waiting on the client side.
 
 ```java
-channel.basicQos(1); // Một outstanding delivery trên consumer này.
+channel.basicQos(1); // One outstanding delivery on this consumer.
 channel.basicConsume(
         "lab.ordering.fifo", false,
         onDelivery, onCancel);
 ```
 
-`prefetch=1` giúp giữ một công việc in-flight trên mỗi consumer nhưng **nếu queue có hai consumer**, vẫn có hai công việc chạy đồng thời. Để tuần tự cho toàn queue, cần **một consumer active** (hoặc cơ chế Single Active Consumer) **và xử lý tuần tự bên trong consumer**.
+`prefetch=1` helps keep one in-flight job per consumer, but **if the queue has two consumers**, two jobs still run concurrently. To serialize across the entire queue, you need **one active consumer** (or Single Active Consumer) **and sequential processing inside the consumer**.
 
-### 6.3. Consumer priority không phải message priority
+### 6.3. Consumer Priority Is Not Message Priority
 
-RabbitMQ hỗ trợ **consumer priority**: một consumer priority cao có thể được chọn nhận delivery trước consumer thấp khi nó sẵn sàng; consumer priority thấp chỉ được dùng khi nhóm cao bị block, ví dụ đã đầy prefetch. Đây là **ưu tiên chọn người nhận**, không phải ưu tiên sắp xếp message.
+RabbitMQ supports **consumer priority**: a higher-priority consumer can be selected to receive deliveries before a lower-priority one when ready; low-priority consumers are used only when the high-priority group is blocked, e.g., when prefetch is full. This is **recipient selection priority**, not message ordering priority.
 
-Ví dụ đăng ký consumer priority bằng arguments:
+Example of registering consumer priority via arguments:
 
 ```java
 Map<String, Object> args = new HashMap<>();
@@ -335,11 +335,11 @@ channel.basicConsume(
         cancelCallback);
 ```
 
-Đây là **minh họa overload Java Client**; cần import các kiểu `Map`/`HashMap` và xử lý lifecycle thực tế. Không nhầm `x-priority` của consumer registration với `basic.properties.priority` do publisher gắn vào từng message.
+This is an **illustrative Java Client overload**; `Map`/`HashMap` imports and real lifecycle handling are needed. Do not confuse `x-priority` on consumer registration with `basic.properties.priority` attached by the publisher to each message.
 
-### 6.4. Ngay cả một consumer cũng có thể commit sai thứ tự
+### 6.4. Even One Consumer Can Commit Out of Order
 
-Ví dụ một callback nhận seq 1, 2, 3 đúng thứ tự, rồi submit cho executor:
+Suppose a callback receives seq 1, 2, 3 in order, then submits them to an executor:
 
 ```java
 executor.submit(() -> process(event1)); // 800 ms
@@ -347,81 +347,81 @@ executor.submit(() -> process(event2)); // 100 ms
 executor.submit(() -> process(event3)); // 200 ms
 ```
 
-Nếu executor có ba worker, **kết quả commit có thể 2 → 3 → 1**. Một consumer ở RabbitMQ không tự bảo đảm thứ tự hoàn tất bên trong application.
+If the executor has three workers, **the commit result can be 2 → 3 → 1**. A single consumer in RabbitMQ does not automatically guarantee completion order inside the application.
 
-### 6.5. ACK không phải thứ tự nghiệp vụ
+### 6.5. ACK Is Not Business Order
 
-Consumer ACK nghĩa broker có thể hoàn tất **delivery trên queue đó**. Trong ứng dụng chuẩn, ACK nên xảy ra **sau khi xử lý thành công hoặc xác định event đã được xử lý idempotently**.
+A consumer ACK means the broker can finalize **the delivery on that queue**. In a proper application, ACK should occur **after processing succeeds or the event is confirmed to have been processed idempotently**.
 
-Tuy nhiên:
+However:
 
-- ACK có thể xảy ra sau DB commit với độ trễ network.
-- Một consumer khác có thể ACK delivery được giao muộn hơn trước.
-- Nếu ứng dụng ACK trước commit, thứ tự ACK không phản ánh dữ liệu đúng.
-- Sau khi commit nhưng trước ACK, connection có thể đứt và message được **redeliver**.
+- ACK can occur after DB commit with network delay.
+- Another consumer can ACK a later delivery first.
+- If the application ACKs before commit, ACK order does not reflect correct data.
+- After commit but before ACK, the connection can drop and the message is **redelivered**.
 
-Vì thế không dùng thứ tự ACK để đồng bộ các database hoặc làm một “total order ledger”.
+Therefore, do not use ACK order to synchronize databases or act as a "total order ledger."
 
-## 7. Requeue và redelivery: điều kiện FIFO bị phá vỡ ở đâu?
+## 7. Requeue and Redelivery: Where FIFO Conditions Break
 
-RabbitMQ có thể đưa message chưa được ACK về trạng thái sẵn sàng khi:
+RabbitMQ can return unacked messages to the ready state when:
 
-- Consumer gọi `basicNack(deliveryTag,false,true)`.
-- Consumer gọi `basicReject(deliveryTag,true)`.
-- Channel/connection đóng khi còn unacked.
-- Consumer/cấu hình phục hồi làm message được giao lại theo chính sách.
+- The consumer calls `basicNack(deliveryTag,false,true)`.
+- The consumer calls `basicReject(deliveryTag,true)`.
+- A channel/connection closes while unacked deliveries remain.
+- Consumer/recovery configuration causes messages to be redelivered according to policy.
 
-### 7.1. Một vòng đời redelivery
+### 7.1. A Redelivery Lifecycle
 
 ```text
-Queue có A, B, C.
-Consumer A nhận A nhưng transaction lỗi tạm thời.
-Consumer B nhận B, C và commit nhanh.
-Consumer A NACK A với requeue=true.
-A được broker đưa lại queue và có thể được giao lại.
+Queue has A, B, C.
+Consumer A receives A but transaction hits transient error.
+Consumer B receives B, C and commits quickly.
+Consumer A NACKs A with requeue=true.
+A is returned to the queue by the broker and can be redelivered.
 
-Thứ tự completion: B, C, A (hoặc một biến thể khác).
+Completion order: B, C, A (or another variation).
 ```
 
-RabbitMQ cố gắng đưa message về vị trí ban đầu trong queue **khi có thể**; khi nhiều consumer cùng ACK/requeue đồng thời, nó có thể được đặt gần đầu queue. Dù vậy, **thứ tự quan sát của từng consumer** và thứ tự hoàn tất không được đảm bảo như lần giao đầu.
+RabbitMQ attempts to return the message to its original position in the queue **when possible**; when multiple consumers ACK/requeue concurrently, it may be placed near the head of the queue. Even so, the **order observed by each consumer** and completion order are not guaranteed to match the initial delivery.
 
-**Không diễn giải “requeue luôn thêm vào cuối queue” như một quy tắc chung** của RabbitMQ hiện đại. Vị trí thực tế phụ thuộc cơ chế và trạng thái queue.
+**Do not interpret "requeue always appends to the tail of the queue" as a universal rule** in modern RabbitMQ. The actual position depends on queue mechanisms and state.
 
-### 7.2. Cờ `redeliver`
+### 7.2. The `redeliver` Flag
 
-Java Client cung cấp:
+Java Client provides:
 
 ```java
 boolean redelivered = delivery.getEnvelope().isRedeliver();
 ```
 
-`redelivered=true` cho biết broker đang phát lại delivery theo cơ chế AMQP, nhưng **không phải số lần xử lý nghiệp vụ**. Nếu publisher tự gửi lại cùng `eventId` do confirm timeout, bản publish mới có thể được giao lần đầu với `redelivered=false` dù business event đã từng được xử lý.
+`redelivered=true` indicates the broker is redelivering according to AMQP mechanics, but it is **not a business processing count**. If the publisher resends the same `eventId` due to a confirm timeout, the new publish can be delivered for the first time with `redelivered=false` even though the business event was already processed.
 
-Do đó deduplication phải dùng **`eventId`/`aggregateId`/version** và dữ liệu bền vững, không dựa riêng vào cờ redelivery.
+Hence deduplication must use **`eventId`/`aggregateId`/version** and durable data, not the redelivery flag alone.
 
-### 7.3. Requeue tức thì có thể tạo vòng lặp nóng
+### 7.3. Immediate Requeue Can Create a Hot Loop
 
 ```java
-channel.basicNack(tag, false, true); // Có thể giao lại gần như ngay.
+channel.basicNack(tag, false, true); // Can redeliver almost immediately.
 ```
 
-Khi lỗi cố định (JSON sai, schema không hỗ trợ), consumer cứ NACK/requeue có thể khiến những message khác chờ lâu và phá tiến độ xử lý. Khi lỗi tạm thời, cần **retry giới hạn, backoff, DLX/parking và quy trình replay**.
+For permanent errors (malformed JSON, unsupported schema), repeatedly NACKing/requeuing can stall other messages and degrade progress. For transient errors, use **bounded retries, backoff, DLX/parking, and replay procedures**.
 
-Nhưng nếu event C **phụ thuộc** event B, chuyển B sang retry sau 30 giây rồi xử lý C ngay có thể gây sai nghiệp vụ. Phải chọn **chiến lược gap/order resolution**, không chỉ cấu hình retry queue.
+However, if event C **depends on** event B, moving B to a 30-second retry and immediately processing C can cause business corruption. You must choose a **gap/order resolution strategy**, not just configure a retry queue.
 
-### 7.4. Với quorum queue, delivery limit cũng tác động
+### 7.4. With Quorum Queues, Delivery Limit Also Applies
 
-RabbitMQ quorum queues có thể cấu hình **delivery limit** để tránh message bị retry mãi. Tài liệu RabbitMQ hiện hành còn khuyến nghị đặt delivery limit phù hợp khi cần quản lý requeue/ordering. Một message vượt limit có thể bị dead-letter hoặc loại theo cấu hình.
+RabbitMQ quorum queues can configure a **delivery limit** to prevent messages from retrying forever. Current RabbitMQ documentation also recommends setting an appropriate delivery limit when managing requeue/ordering. A message exceeding the limit may be dead-lettered or dropped per configuration.
 
-**Không thể suy từ “quorum queue” rằng mọi lần retry luôn giữ strict completion order.** Nếu consumer xử lý song song, nếu message vào DLQ hoặc consumer cố ý nhảy qua gap, nghiệp vụ vẫn có thể hoàn tất ngoài thứ tự.
+**You cannot infer from "quorum queue" that all retries always preserve strict completion order.** If consumers process in parallel, if a message goes to DLQ, or if a consumer intentionally skips a gap, business work can still finish out of order.
 
-## 8. Message priority: thay đổi thứ tự delivery có chủ đích
+## 8. Message Priority: Intentionally Changing Delivery Order
 
-Trong một queue bình thường, FIFO là kỳ vọng cơ bản. **Priority queue** thay đổi quy tắc này để ưu tiên một số message.
+In a normal queue, FIFO is the baseline expectation. A **priority queue** alters this rule to prioritize certain messages.
 
-### 8.1. Classic queue với `x-max-priority`
+### 8.1. Classic Queue with `x-max-priority`
 
-Với **classic queue** được khai báo hỗ trợ priority:
+For a **classic queue** declared with priority support:
 
 ```java
 Map<String, Object> args = new HashMap<>();
@@ -431,7 +431,7 @@ channel.queueDeclare(
         true, false, false, args);
 ```
 
-Publisher gắn:
+Publisher sets:
 
 ```java
 AMQP.BasicProperties properties =
@@ -442,23 +442,23 @@ AMQP.BasicProperties properties =
                 .build();
 ```
 
-Khi high-priority message còn **ready**, nó có thể được giao trước message low-priority đã vào queue trước. Nhưng nếu low-priority message đã được giao và nằm unacked ở consumer, priority **không giật lại delivery** đang xử lý.
+While a high-priority message is still **ready**, it can be delivered ahead of a low-priority message that entered the queue earlier. However, if the low-priority message was already delivered and sits unacked at a consumer, priority **does not preempt the delivery** currently in flight.
 
-**Lưu ý hiệu năng:** classic priority queue cần tài nguyên cho nhiều mức ưu tiên; tài liệu RabbitMQ khuyến nghị **ít mức ưu tiên**, thường 2–4, thay vì tạo hàng trăm mức.
+**Performance note:** classic priority queues consume resources per priority level; RabbitMQ documentation recommends **few priority levels**, typically 2–4, rather than creating hundreds of levels.
 
-### 8.2. Quorum queue và thay đổi ở RabbitMQ 4.3
+### 8.2. Quorum Queues and Changes in RabbitMQ 4.3
 
-Theo [RabbitMQ — Priority Support](https://www.rabbitmq.com/docs/priority):
+According to [RabbitMQ — Priority Support](https://www.rabbitmq.com/docs/priority):
 
-- RabbitMQ **4.3 trở đi** hỗ trợ **32 mức priority chặt chẽ 0–31** trên quorum queues.
-- Với quorum queue, priority được hỗ trợ **mặc định**, không khai báo `x-max-priority`; thuộc tính này dành cho classic queue.
-- Priority ngoài khoảng 0–31 được giới hạn về biên theo cơ chế broker.
-- Message quorum không gắn priority được xử lý như **priority 4**; classic queue thường mặc định như priority 0.
-- Các phiên bản **quorum 4.0–4.2** dùng hai nhóm priority (normal/high) với phân phối tương đối, **không phải** strict 32 mức.
+- RabbitMQ **4.3 and later** supports **32 strict priority levels 0–31** on quorum queues.
+- For quorum queues, priority is supported **by default** without declaring `x-max-priority`; that argument is for classic queues.
+- Priorities outside 0–31 are clamped to the bounds per broker mechanics.
+- Quorum messages without a priority set are treated as **priority 4**; classic queues typically default to priority 0.
+- **Quorum versions 4.0–4.2** used two priority buckets (normal/high) with proportional dispatch, **not** strict 32 levels.
 
-Đây là điểm phụ thuộc phiên bản cần kiểm tra khi nâng cấp: **cùng một chuỗi publish** có thể được giao khác sau khi thay queue type hoặc nâng RabbitMQ.
+This is a version-dependent detail to check when upgrading: **the same publish sequence** may be delivered differently after changing queue type or upgrading RabbitMQ.
 
-### 8.3. Priority có thể làm “vượt hàng”
+### 8.3. Priority Can "Jump the Line"
 
 ```text
 Enqueue:
@@ -466,37 +466,37 @@ Enqueue:
   B(priority=1)
   C(priority=3)
 
-Khi cả ba đang READY và consumer bắt đầu nhận:
-  C có thể được giao trước A, B.
+When all three are READY and a consumer starts receiving:
+  C may be delivered before A and B.
 
-Nhưng nếu A đã được giao trước khi C xuất hiện:
-  C không tự thu hồi A khỏi consumer.
+But if A was already delivered before C appeared:
+  C does not reclaim A from the consumer.
 ```
 
-Quorum queues từ 4.3 dùng strict priority, vì vậy **luồng high-priority liên tục** có thể làm low-priority chờ rất lâu; khi cần tài nguyên tối thiểu cho từng nhóm, cân nhắc **queue riêng theo lớp ưu tiên** và scheduler/quota thay vì chỉ một queue strict priority.
+Quorum queues from 4.3 use strict priority, so a **continuous stream of high-priority messages** can starve low-priority ones for a very long time; when minimum capacity is needed per group, consider **separate queues per priority class** and a scheduler/quota rather than a single strict priority queue.
 
-### 8.4. Priority không phải thứ tự nhân quả
+### 8.4. Priority Is Not Causal Order
 
-Nếu `order.shipped(seq=3)` có priority cao hơn `order.paid(seq=2)`, queue có thể giao `seq=3` trước `seq=2`. Đó là **mâu thuẫn** với nghiệp vụ nếu SHIPPING phải diễn ra sau PAYMENT.
+If `order.shipped(seq=3)` has higher priority than `order.paid(seq=2)`, the queue may deliver `seq=3` before `seq=2`. That **contradicts** business logic if SHIPPING must follow PAYMENT.
 
-**Quy tắc thiết kế:** không dùng message priority để thay thế sequence/version cho sự kiện có phụ thuộc nhân quả. Chỉ dùng priority khi việc vượt hàng là **hợp lệ về nghiệp vụ**, ví dụ thumbnail khẩn cấp so với thumbnail batch không liên quan.
+**Design rule:** never use message priority as a substitute for sequence/version on events with causal dependencies. Use priority only when jumping the line is **valid for business logic**, such as urgent thumbnails versus unrelated batch thumbnails.
 
-## 9. Single Active Consumer: giảm độ phức tạp khi cần xử lý tuần tự
+## 9. Single Active Consumer: Reducing Complexity for Sequential Processing
 
-RabbitMQ hỗ trợ **Single Active Consumer (SAC)** cho classic và quorum queues. Một queue có thể có nhiều consumer đã đăng ký để dự phòng, nhưng tại một thời điểm chỉ **một consumer active** được broker chọn nhận delivery. Nếu consumer active không còn, consumer chờ có thể được chọn thay thế.
+RabbitMQ supports **Single Active Consumer (SAC)** for classic and quorum queues. A queue can have multiple registered consumers for standby, but at any given time only **one active consumer** is selected by the broker to receive deliveries. If the active consumer disappears, a waiting consumer can be promoted as replacement.
 
-### 9.1. Topology có SAC
+### 9.1. Topology with SAC
 
 ```mermaid
 flowchart LR
     P["Publisher"] --> E{"Exchange"}
     E --> Q[("Queue<br/>x-single-active-consumer=true")]
-    Q -->|"chỉ một active"| A["Consumer A<br/>ACTIVE"]
-    Q -.->|"chờ failover"| B["Consumer B<br/>STANDBY"]
-    Q -.->|"chờ failover"| C["Consumer C<br/>STANDBY"]
+    Q -->|"only one active"| A["Consumer A<br/>ACTIVE"]
+    Q -.->|"waiting for failover"| B["Consumer B<br/>STANDBY"]
+    Q -.->|"waiting for failover"| C["Consumer C<br/>STANDBY"]
 ```
 
-Khai báo bằng **queue argument tại thời điểm tạo queue**:
+Declared via a **queue argument at queue creation time**:
 
 ```java
 Map<String, Object> arguments = new HashMap<>();
@@ -508,55 +508,55 @@ channel.queueDeclare(
         arguments);
 ```
 
-**Không đổi** queue đã tồn tại từ SAC=false sang SAC=true bằng cách redeclare khác arguments: RabbitMQ có thể trả `PRECONDITION_FAILED`. Tài liệu RabbitMQ chỉ rõ SAC được bật khi **declare queue**, không phải một policy có thể tùy tiện đảo ở runtime.
+**Do not change** an existing queue from SAC=false to SAC=true by redeclaring with different arguments: RabbitMQ may return `PRECONDITION_FAILED`. RabbitMQ documentation explicitly states SAC is enabled when **declaring the queue**, not as a policy that can be arbitrarily toggled at runtime.
 
-### 9.2. SAC không tự động bảo đảm completion order
+### 9.2. SAC Does Not Automatically Guarantee Completion Order
 
-Để giữ thứ tự nghiệp vụ với SAC, ứng dụng còn cần:
+To preserve business order with SAC, the application also needs:
 
-1. Consumer active xử lý **tuần tự**, không đẩy nhiều job cùng `orderId` vào worker pool song song.
-2. Dùng `basicQos(1)` hoặc giới hạn in-flight phù hợp nếu strict sequential workflow là yêu cầu.
-3. Commit transaction rồi mới `basicAck`; không ACK ngay sau khi chỉ đẩy job sang executor.
-4. Với failover và requeue/redelivery, vẫn phải **kiểm tra sequence/version, duplicate**.
-5. Không dùng message priority làm vượt thứ tự những sự kiện có quan hệ nhân quả.
+1. The active consumer processes **sequentially**, not dispatching multiple jobs for the same `orderId` to a parallel worker pool.
+2. Use `basicQos(1)` or an appropriate in-flight limit if a strict sequential workflow is required.
+3. Commit the transaction before calling `basicAck`; do not ACK immediately after submitting a job to an executor.
+4. For failover and requeue/redelivery, still **check sequence/version and duplicates**.
+5. Do not use message priority to let causally dependent events bypass each other.
 
-Nếu active consumer nhận seq 1, 2, 3 với prefetch=10 rồi xử lý cả ba qua executor song song, SAC **chỉ giới hạn số consumer nhận**, không cấm application commit 3 trước 1.
+If the active consumer receives seq 1, 2, 3 with prefetch=10 and processes all three concurrently via an executor, SAC **only limits the number of receiving consumers**, not preventing the application from committing 3 before 1.
 
-### 9.3. SAC khác exclusive consumer
+### 9.3. SAC Differs from Exclusive Consumer
 
-Một `exclusive` consumer có cơ chế giới hạn đăng ký khác SAC. SAC được thiết kế để có **standby consumers** và failover ở broker; với quorum queue, RabbitMQ bỏ qua exclusive flag của `basic.consume` nên dùng SAC khi muốn chế độ một consumer active.
+An `exclusive` consumer restricts subscriptions differently from SAC. SAC is designed to have **standby consumers** and broker-managed failover; for quorum queues, RabbitMQ ignores the exclusive flag of `basic.consume`, so use SAC when a single active consumer mode is desired.
 
-### 9.4. SAC khi consumer chết
+### 9.4. SAC When a Consumer Dies
 
-Nếu active consumer chết khi còn message unacked, broker có thể requeue/redeliver các delivery đó khi consumer khác được promote. Trạng thái nghiệp vụ đã commit trước khi ACK có thể bị xử lý lại.
+If the active consumer dies while holding unacked messages, the broker may requeue/redeliver those deliveries when another consumer is promoted. Business state already committed before the ACK may be processed again.
 
-**SAC là một phần của giải pháp ordering/availability, không phải exactly-once business effect.** Cần idempotency và xử lý gap trong DB như các phần sau.
+**SAC is part of an ordering/availability solution, not an exactly-once business effect.** Idempotency and gap handling in the DB are still required as shown in later sections.
 
-### 9.5. Một active consumer có thể tạo bottleneck
+### 9.5. One Active Consumer Can Become a Bottleneck
 
-Nếu một queue chỉ có một active consumer và mỗi transaction mất 500 ms, throughput thực tế có thể gần 2 job/giây khi xử lý tuần tự, dù có 10 standby consumers. Để scale nhưng giữ thứ tự **theo aggregate**, nên **phân vùng** các aggregate độc lập sang nhiều queue, mỗi queue có một active consumer.
+If a queue has only one active consumer and each transaction takes 500 ms, actual throughput is roughly 2 jobs/second when processed sequentially, even with 10 standby consumers. To scale while preserving ordering **per aggregate**, **partition** independent aggregates across multiple queues, each with a single active consumer.
 
-## 10. Giữ thứ tự theo `orderId`, không nhất thiết theo toàn hệ thống
+## 10. Preserving Order per `orderId`, Not Necessarily System-Wide
 
-Trong nhiều nghiệp vụ, ta không cần một **total order toàn cục** giữa mọi đơn hàng. Ta chỉ cần:
+In many domains, a **global total order** across all orders is unnecessary. We only need:
 
 ```text
 Order A: A1 → A2 → A3
 Order B: B1 → B2 → B3
 
-Hợp lệ:
+Valid:
   A1, B1, B2, A2, A3, B3
 
-Không hợp lệ:
-  A2 trước A1 (đối với Order A)
-  B3 trước B2 (đối với Order B)
+Invalid:
+  A2 before A1 (for Order A)
+  B3 before B2 (for Order B)
 ```
 
-Đây là **per-key/aggregate ordering**. Nó cho phép tăng concurrency giữa những khóa độc lập trong khi vẫn bảo vệ quan hệ nhân quả trong từng khóa.
+This is **per-key/aggregate ordering**. It increases concurrency across independent keys while protecting causal order within each key.
 
-### 10.1. Phân vùng cố định theo khóa nghiệp vụ
+### 10.1. Fixed Partitioning by Business Key
 
-Ví dụ chia thành bốn queue:
+For example, splitting into four queues:
 
 ```text
 Partition count = 4
@@ -568,7 +568,7 @@ orderId=ord-9002 → partition 0
 orderId=ord-9003 → partition 2
 ```
 
-Những số partition ở trên **chỉ minh họa**; kết quả thực tế phụ thuộc hàm hash.
+The partition numbers above are **illustrative only**; actual results depend on the hash function.
 
 ```mermaid
 flowchart LR
@@ -583,11 +583,11 @@ flowchart LR
     Q3 --> C3["SAC / sequential worker 3"]
 ```
 
-**Điều kiện:** tất cả sự kiện của **cùng `orderId`** phải tới **cùng partition** trong suốt giai đoạn liên quan, và publisher phải phát chúng theo đúng sequence hoặc consumer phải kiểm soát gap.
+**Condition:** all events for the **same `orderId`** must reach the **same partition** throughout the relevant period, and the publisher must emit them in proper sequence or the consumer must enforce gap checks.
 
-### 10.2. Dùng deterministic routing key
+### 10.2. Using a Deterministic Routing Key
 
-Với direct exchange có bốn binding:
+With a direct exchange having four bindings:
 
 ```text
 Routing key partition.0 → Queue order.partition.0
@@ -596,7 +596,7 @@ Routing key partition.2 → Queue order.partition.2
 Routing key partition.3 → Queue order.partition.3
 ```
 
-Publisher tính partition theo `orderId`, không theo `eventId` (vì mỗi event của cùng order có ID khác nhau):
+The publisher computes the partition from `orderId`, not `eventId` (since each event of the same order has a different ID):
 
 ```java
 int partition = Math.floorMod(orderId.hashCode(), 4);
@@ -610,32 +610,32 @@ channel.basicPublish(
         body);
 ```
 
-`String.hashCode()` là hàm ổn định theo nội dung chuỗi trong Java nhưng **không nên coi nó là chuẩn cross-language** cho mọi hệ thống. Nếu nhiều ngôn ngữ cùng publish, dùng **một thuật toán hash được quy định tường minh** (và test vectors) hoặc cung cấp partition ID qua contract.
+`String.hashCode()` is stable per string content in Java, but **should not be treated as cross-language standard** for all systems. If multiple languages publish, use **an explicitly specified hash algorithm** (with test vectors) or provide the partition ID through the contract.
 
-### 10.3. Plugin hash exchange và hạn chế vận hành
+### 10.3. Hash Exchange Plugins and Operational Constraints
 
-RabbitMQ có các cơ chế/plugin exchange phục vụ **hash routing** khi được bật trong môi trường phù hợp (ví dụ family consistent/modulus hash exchange). Chúng có thể giảm logic phân vùng phía publisher, nhưng **không thay thế** việc quản lý số partition, chuyển mapping khi scale và kiểm tra sequence nghiệp vụ.
+RabbitMQ has exchange mechanisms/plugins for **hash routing** when enabled in appropriate environments (such as the consistent/modulus hash exchange family). They can reduce publisher-side partitioning logic, but **do not replace** managing partition counts, migrating mappings when scaling, and checking business sequences.
 
-Nếu dùng plugin, xác minh broker có cài/bật đúng plugin trong cluster trước khi thiết kế hoặc triển khai; không giả định mọi broker đều có sẵn.
+If using a plugin, verify that the broker has the right plugin installed/enabled across the cluster before designing or deploying; never assume every broker has it enabled by default.
 
-### 10.4. Thay đổi số partition cần migration
+### 10.4. Changing Partition Count Requires Migration
 
-Nếu đổi từ 4 thành 8 partition bằng phép `hash(key) mod N`, **nhiều orderId sẽ chuyển queue**. Khi đó event cũ của một order còn ở partition cũ có thể chưa xử lý, trong khi event mới đã đến partition mới.
+If changing from 4 to 8 partitions via `hash(key) mod N`, **many orderIds will move to different queues**. Old events for an order might remain unprocessed in the old partition while new events arrive at the new partition.
 
-Các chiến lược phù hợp:
+Appropriate strategies:
 
-- Dừng/giảm publish, drain các partition cũ cho những key bị chuyển rồi bật mapping mới.
-- Dùng routing/epoch version và kiểm soát quá trình chuyển.
-- Có sequence validation/buffering trong DB để phát hiện event đến sai thứ tự sau migration.
-- Tài liệu hóa số partition và thuật toán hash như một phần **hợp đồng vận hành**, không phải tham số tùy tiện thay đổi.
+- Pause/throttle publishing, drain old partitions for affected keys, then enable the new mapping.
+- Use routing/epoch versions and control the cutover process.
+- Include sequence validation/buffering in the DB to detect out-of-order arrivals after migration.
+- Document the partition count and hash algorithm as part of the **operational contract**, not an arbitrary parameter to tweak casually.
 
-### 10.5. “Một queue mỗi order” thường không hiệu quả
+### 10.5. "One Queue per Order" Is Usually Inefficient
 
-Tạo hàng triệu queue cho hàng triệu `orderId` có thể gây chi phí metadata, connection, quản trị và scheduling lớn. Phân vùng thành số queue **hữu hạn** thường thực tế hơn. Chọn số partition theo throughput, độ lệch phân phối (hot keys), memory và khả năng vận hành.
+Creating millions of queues for millions of `orderId`s incurs massive metadata, connection, management, and scheduling overhead. Partitioning into a **bounded** number of queues is generally more practical. Choose the partition count based on throughput, key distribution skew (hot keys), memory, and operability.
 
-## 11. Thiết kế hợp đồng sự kiện có sequence/version
+## 11. Designing an Event Contract with Sequence/Version
 
-Để xử lý tin cậy khi có duplicate, gap và delivery lệch thứ tự, event nên có **định danh và sequence ổn định do nguồn sự thật cấp**:
+To process reliably amid duplicates, gaps, and out-of-order deliveries, an event should carry a **stable identifier and sequence issued by the source of truth**:
 
 ```json
 {
@@ -652,20 +652,20 @@ Tạo hàng triệu queue cho hàng triệu `orderId` có thể gây chi phí me
 }
 ```
 
-| Field | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| `eventId` | Nhận dạng **cùng một event** qua retry/republish | Không đổi ID khi thử gửi lại |
-| `aggregateId` | Nhóm sự kiện có thứ tự tương đối | Nên dùng khóa nghiệp vụ bền vững |
-| `sequence` | Thứ tự nhân quả **trên một aggregate** | Nguồn dữ liệu có thẩm quyền cấp tăng đơn điệu |
-| `schemaVersion` | Xác định hợp đồng decode/validate | Không đồng nghĩa sequence nghiệp vụ |
-| `occurredAt` | Tracing, audit, timeline | Clock giữa instance có thể lệch |
-| `payload.status` | Dữ liệu ứng dụng | Cần kiểm tra state transitions |
+| `eventId` | Identifies the **same event** across retries/republishes | Do not change ID when retrying |
+| `aggregateId` | Groups events that have relative ordering | Should use a durable business key |
+| `sequence` | Causal order **within one aggregate** | Monotonically incremented by authoritative data source |
+| `schemaVersion` | Identifies decode/validation contract | Not equivalent to business sequence |
+| `occurredAt` | Tracing, audit, timeline | Clocks across instances may skew |
+| `payload.status` | Application data | State transitions must be validated |
 
-**Không dùng** `deliveryTag`, publish confirm sequence number hoặc timestamp client thay cho `aggregate.sequence`.
+**Do not use** `deliveryTag`, publish confirm sequence numbers, or client timestamps in place of `aggregate.sequence`.
 
-### 11.1. Cấp sequence ở nguồn thế nào?
+### 11.1. How Is the Sequence Assigned at the Source?
 
-Một cách dùng optimistic locking trong database Order Service:
+One approach uses optimistic locking in the Order Service database:
 
 ```sql
 UPDATE orders
@@ -675,31 +675,31 @@ WHERE order_id = :order_id
   AND version = :expected_version;
 ```
 
-Nếu số row update là 1, event tương ứng có `sequence=expected_version+1`. Nếu update 0 row, transaction phải xử lý conflict/đọc lại trạng thái; **không tự tăng số sequence ở memory và publish song song**.
+If 1 row is updated, the corresponding event has `sequence=expected_version+1`. If 0 rows are updated, the transaction must handle the conflict/re-read state; **do not increment sequence numbers in memory and publish concurrently**.
 
-Trong cùng transaction, lưu event vào **transactional outbox**; worker publish theo sequence của aggregate, và consumer vẫn xác minh sequence.
+In the same transaction, store the event in a **transactional outbox**; workers publish in aggregate sequence order, and consumers still verify the sequence.
 
-### 11.2. Sequence không cần liên tục toàn cục
+### 11.2. Sequence Does Not Need to Be Globally Contiguous
 
-`orderId=ord-9001` có thể nhận sequence 1, 2, 3. `ord-9002` có sequence 1, 2. Không cần `seq=1..N` chung cho mọi đơn hàng. Cấp một sequence toàn cục thường gây coordination/bottleneck mà nghiệp vụ không yêu cầu.
+`orderId=ord-9001` can receive sequences 1, 2, 3. `ord-9002` has sequences 1, 2. A shared `seq=1..N` across all orders is unnecessary. Issuing a global sequence typically introduces coordination/bottlenecks not required by business logic.
 
-## 12. Ba chiến lược khi event tới không đúng thứ tự
+## 12. Three Strategies When Events Arrive Out of Order
 
-### 12.1. Chiến lược A — xử lý tuần tự theo khóa, không cho vượt
+### 12.1. Strategy A — Process Sequentially per Key, Do Not Skip Ahead
 
-Với event có quan hệ nhân quả nghiêm ngặt:
+For events with strict causal dependencies:
 
 ```text
 expectedSeq(orderId) = 2
-Nhận seq=2 → apply, commit, expectedSeq=3
-Nhận seq=3 → apply, commit, expectedSeq=4
+Receive seq=2 → apply, commit, expectedSeq=3
+Receive seq=3 → apply, commit, expectedSeq=4
 ```
 
-Nếu nhận seq=3 trước seq=2, consumer **chưa áp dụng seq=3**. Nó phải giữ ở trạng thái chờ bền vững hoặc theo một chính sách retry phù hợp. Đây là lựa chọn tốt cho state transitions không giao hoán (thu tiền, hủy đơn, phát hành hóa đơn).
+If seq=3 arrives before seq=2, the consumer **does not apply seq=3 yet**. It must hold it in a durable waiting state or follow an appropriate retry policy. This is a good choice for non-commutative state transitions (charging money, canceling orders, issuing invoices).
 
-### 12.2. Chiến lược B — snapshot version, lấy phiên bản mới nhất
+### 12.2. Strategy B — Versioned Snapshot, Take the Latest Version
 
-Nếu mỗi event là **snapshot đầy đủ của trạng thái hiện tại**, ví dụ:
+If each event is a **full snapshot of the current state**, for example:
 
 ```json
 {
@@ -710,7 +710,7 @@ Nếu mỗi event là **snapshot đầy đủ của trạng thái hiện tại**
 }
 ```
 
-Consumer có thể áp dụng **version lớn hơn** và bỏ snapshot stale:
+The consumer can apply **higher versions** and discard stale snapshots:
 
 ```sql
 INSERT INTO product_projections (product_id, version, name, price_vnd)
@@ -722,47 +722,47 @@ SET version = EXCLUDED.version,
 WHERE product_projections.version < EXCLUDED.version;
 ```
 
-Nếu version 15 đến trước version 14, phiên bản 14 có thể được **bỏ qua an toàn chỉ khi bản 15 chứa toàn bộ trạng thái cần thiết**. Không áp dụng logic này cho delta dạng “trừ tồn kho 1” hoặc “thu thêm 50.000đ”, vì bỏ seq=14 sẽ mất một thay đổi cần thiết.
+If version 15 arrives before version 14, version 14 can be **safely skipped only if version 15 contains the complete required state**. Do not apply this logic to deltas such as "decrement stock by 1" or "charge an additional 50,000 VND," because skipping seq=14 would lose a required change.
 
-### 12.3. Chiến lược C — buffer/gap detection bền vững
+### 12.3. Strategy C — Durable Buffer / Gap Detection
 
-Nếu phải xử lý đủ mọi delta theo sequence nhưng delivery có thể đến lệch:
+If every delta must be processed in sequence order, yet deliveries may arrive out of order:
 
 ```text
 DB lastAppliedSeq(orderId)=1
-Nhận seq=3 → lưu PENDING(seq=3), ACK sau khi lưu bền vững
-Nhận seq=2 → apply seq=2
-Đọc PENDING(seq=3) → apply seq=3
+Receive seq=3 → store PENDING(seq=3), ACK after durable save
+Receive seq=2 → apply seq=2
+Read PENDING(seq=3) → apply seq=3
 DB lastAppliedSeq=3
 ```
 
-**ACK seq=3 sau khi buffer bền vững không có nghĩa nghiệp vụ seq=3 đã áp dụng.** Lúc đó trách nhiệm lưu/khôi phục đã chuyển sang **pending event store** của ứng dụng. Cần monitoring gap, worker drain, retry và SLA.
+**ACKing seq=3 after durable buffering does not mean seq=3's business effect has been applied.** Responsibility for storage/recovery has shifted to the application's **pending event store**. Gap monitoring, drain workers, retries, and SLAs are required.
 
-Nếu chỉ giữ seq=3 trong **RAM** rồi ACK, process crash có thể làm mất event. Buffer để ACK sớm chỉ được coi là an toàn khi có **lưu trữ bền vững, transaction và quy trình áp dụng lại**.
+If seq=3 is only kept in **RAM** before ACKing, a process crash will lose the event. Buffering for early ACK is safe only when backed by **durable storage, transactions, and a replay/reapply mechanism**.
 
-### 12.4. Bảng quyết định
+### 12.4. Decision Table
 
-| Tình huống | Nên chọn |
+| Scenario | Recommended Choice |
 |---|---|
-| Order state transitions, seq phải đủ | Tuần tự theo key + gap buffer hoặc retry có chặn đúng |
- Full-state snapshot cập nhật search index | Versioned upsert, bỏ snapshot cũ |
- Email gửi một lần theo event | Dedupe theo event ID; có thể không cần total order |
- Event audit cần lịch sử đầy đủ | Event log/stream + sequence/offset và retention |
- Nhiều đơn hàng độc lập cần scale | Hash partition theo aggregate + SAC/tuần tự trong partition |
- Ưu tiên công việc độc lập không có causal dependencies | Priority queue hoặc queue theo lớp SLA |
+| Order state transitions, every seq required | Per-key sequential + gap buffer or properly blocking retry |
+| Full-state snapshot updating search index | Versioned upsert, ignore older snapshots |
+| Send email once per event | Dedupe by event ID; total order may not be needed |
+| Audit events needing full history | Event log/stream + sequence/offset and retention |
+| Many independent orders needing scale | Hash partition by aggregate + SAC/sequential per partition |
+| Prioritizing independent jobs with no causal dependencies | Priority queue or SLA-tiered queues |
 
-**Không áp dụng một chính sách duy nhất cho mọi event.** Phân biệt **delta cần mọi bước**, **snapshot ghi đè được**, **side effect idempotent** và **event không phụ thuộc** trước khi thiết kế queue.
+**Do not apply a single policy to all events.** Distinguish **deltas requiring every step**, **overwritable snapshots**, **idempotent side effects**, and **independent events** before designing queues.
 
-## 13. Lab Java Client — cùng publish order nhưng hai queue hoàn tất khác nhau
+## 13. Java Client Lab — Same Publish Order, Two Queues Complete Differently
 
-Lab này xuất bản **12 sự kiện có thứ tự** trên **một channel** đến direct exchange. Cả hai queue nhận cùng chuỗi:
+This lab publishes **12 ordered events** on **one channel** to a direct exchange. Both queues receive the same sequence:
 
-- `lab.ordering.fifo`: cấu hình **Single Active Consumer**, chạy với `prefetch=1` và một callback xử lý tuần tự.
-- `lab.ordering.concurrent`: queue thông thường, có **hai consumer cạnh tranh** trên hai channel/connection độc lập, xử lý nhanh chậm khác nhau.
+- `lab.ordering.fifo`: configured with **Single Active Consumer**, running with `prefetch=1` and one sequential processing callback.
+- `lab.ordering.concurrent`: standard queue with **two competing consumers** on two independent channels/connections, processing at different speeds.
 
 ```mermaid
 flowchart LR
-    P["Publisher<br/>seq 1..12 một channel"] --> E{"Direct exchange<br/>order.changed"}
+    P["Publisher<br/>seq 1..12 single channel"] --> E{"Direct exchange<br/>order.changed"}
     E --> F[("lab.ordering.fifo<br/>SAC")]
     E --> C[("lab.ordering.concurrent")]
     F --> FW["FIFO worker<br/>prefetch=1"]
@@ -773,19 +773,19 @@ flowchart LR
     FW --> L
 ```
 
-**Kết quả cần hiểu:** queue có thể cùng enqueue theo thứ tự 1..12, nhưng những worker trên queue `concurrent` có thể hoàn tất ngoài thứ tự vì nhiều consumer. Đây là lab **quan sát hành vi**, không phải chứng minh một scheduling cụ thể luôn xuất hiện trong mọi lần chạy.
+**Expected takeaway:** both queues can enqueue in order 1..12, yet workers on the `concurrent` queue can complete out of order due to multiple consumers. This is a **behavior-observation** lab, not a guarantee that one specific scheduling interleaving will appear on every run.
 
-### 13.1. Môi trường thực hành
+### 13.1. Lab Environment
 
-- Java 17+, dependency `com.rabbitmq:amqp-client` và `com.fasterxml.jackson.core:jackson-databind`.
-- RabbitMQ ở `localhost:5672`, vhost `rabbitmq_lab`.
-- Tài khoản `lab_student` được cấp quyền phù hợp trên các tài nguyên `lab.ordering.*`.
-- Mật khẩu lấy từ biến môi trường `RABBITMQ_PASSWORD`; không commit mật khẩu vào repository.
-- Chỉ dùng **vhost lab cô lập**, không purge/xóa queue production.
+- Java 17+, dependencies `com.rabbitmq:amqp-client` and `com.fasterxml.jackson.core:jackson-databind`.
+- RabbitMQ at `localhost:5672`, vhost `rabbitmq_lab`.
+- Account `lab_student` granted appropriate permissions on `lab.ordering.*` resources.
+- Password read from the `RABBITMQ_PASSWORD` environment variable; do not commit passwords to the repository.
+- Use only an **isolated lab vhost**; do not purge/delete production queues.
 
-Lab tạo queue bằng `queueDeclare`. Nếu đã có queue cùng tên nhưng arguments không tương đương, RabbitMQ có thể báo `PRECONDITION_FAILED`; hãy dùng **tên lab mới** hoặc kế hoạch migration thay vì tùy tiện xóa dữ liệu.
+The lab creates queues with `queueDeclare`. If a queue with the same name already exists with non-equivalent arguments, RabbitMQ may report `PRECONDITION_FAILED`; use **new lab names** or a migration plan rather than arbitrarily deleting data.
 
-### 13.2. Publisher: tạo topology và gửi seq 1..12
+### 13.2. Publisher: Create Topology and Send seq 1..12
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -895,23 +895,23 @@ public class OrderingLabPublisher {
 }
 ```
 
-**Những điểm quan trọng:**
+**Key points:**
 
-1. Cả 12 message dùng **cùng một publish channel** và được gửi tuần tự.
-2. Hai queue nhận cùng routing key; mỗi queue có **enqueue order riêng** 1..12.
-3. `x-single-active-consumer=true` chỉ được khai báo cho queue FIFO; không tạo thêm message.
-4. Queue parking nhận message reject theo DLX **nếu routing hoạt động**; reject với `requeue=false` không tự làm công việc lỗi biến mất có thể khôi phục ngoài chính sách đó.
-5. Publisher bật **confirm mode** và `mandatory=true`; đó là tín hiệu ở ranh giới broker, **không phải thứ tự hoàn tất nghiệp vụ**.
-6. `runId` phân biệt các đợt lab để quan sát; trong production **retry cùng event không tạo eventId mới**.
+1. All 12 messages use **the same publish channel** and are sent sequentially.
+2. Both queues receive the same routing key; each queue has its own **enqueue order** 1..12.
+3. `x-single-active-consumer=true` is declared only for the FIFO queue; it does not duplicate messages.
+4. The parking queue receives rejected messages via DLX **if routing works**; rejecting with `requeue=false` does not make failed work recoverable outside that policy.
+5. The publisher enables **confirm mode** and `mandatory=true`; that is a broker-boundary signal, **not business completion order**.
+6. `runId` separates lab runs for observation; in production, **retrying the same event does not generate a new eventId**.
 
-### 13.3. Consumer: chọn chế độ `fifo` hoặc `concurrent`
+### 13.3. Consumer: Choose `fifo` or `concurrent` Mode
 
-Chương trình sau có hai mode:
+The following program has two modes:
 
-- `fifo`: một consumer trên queue có SAC, `prefetch=1`.
-- `concurrent`: hai consumer độc lập đọc cùng queue thường, mỗi consumer `prefetch=1`.
+- `fifo`: one consumer on a SAC-enabled queue, `prefetch=1`.
+- `concurrent`: two independent consumers reading the same normal queue, each with `prefetch=1`.
 
-Nó ghi log theo **thời điểm bắt đầu và kết thúc** để thấy thứ tự khác nhau.
+It logs **start and completion timestamps** to reveal the different orders.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -979,7 +979,7 @@ public class OrderingLabConsumer {
             ConnectionFactory factory, CountDownLatch done)
             throws Exception {
 
-        // Hai connection riêng để callback có thể xử lý đồng thời.
+        // Two separate connections so callbacks can process concurrently.
         try (Connection connA = factory.newConnection();
              Connection connB = factory.newConnection();
              Channel channelA = connA.createChannel();
@@ -1017,7 +1017,7 @@ public class OrderingLabConsumer {
                 || !json.path("sequence").isIntegralNumber()
                 || !json.path("sequence").canConvertToInt()
                 || !json.path("eventId").isTextual()) {
-            // Chỉ trong lab: đẩy message lỗi tới parking qua DLX.
+            // Lab only: send malformed message to parking via DLX.
             channel.basicReject(tag, false);
             done.countDown();
             return;
@@ -1029,16 +1029,16 @@ public class OrderingLabConsumer {
                 worker, seq, tag, delivery.getEnvelope().isRedeliver());
 
         try {
-            // seq=1 chậm để có thể quan sát seq=2 hoàn tất trước.
+            // Make seq=1 slow so seq=2 can be observed completing earlier.
             Thread.sleep(seq == 1 ? 2_500 : 120);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            // Không ACK job chưa hoàn tất.
+            // Do not ACK unfinished work.
             return;
         }
 
-        // Lab mô phỏng completion bằng việc sleep/log.
-        // Production: transaction/idempotency phải commit trước ACK.
+        // Lab simulates completion by sleeping/logging.
+        // Production: transaction/idempotency must commit before ACK.
         System.out.printf(
                 "COMMIT %-8s seq=%02d%n", worker, seq);
         channel.basicAck(tag, false);
@@ -1047,27 +1047,27 @@ public class OrderingLabConsumer {
 }
 ```
 
-**Phạm vi ví dụ:** ở đây chữ `COMMIT` trong log **chỉ mô phỏng completion**; chương trình chưa ghi database. Không áp dụng trực tiếp cho payment/invoice production. Nếu thêm transaction thật, phải có retry, idempotency, shutdown và cơ chế kiểm soát sequence.
+**Example scope:** here the word `COMMIT` in logs **only simulates completion**; the program does not write to a database. Do not apply directly to production payments/invoices. If adding real transactions, you must include retries, idempotency, shutdown handling, and sequence control.
 
-### 13.4. Quy trình chạy và quan sát
+### 13.4. Execution and Observation Procedure
 
-1. Chạy `OrderingLabPublisher` **khi chưa có consumer khác của lab**, để cả hai queue nhận cùng 12 event.
-2. Chạy `OrderingLabConsumer fifo`, quan sát log `START` và `COMMIT` seq 1..12.
-3. Chạy `OrderingLabConsumer concurrent`, quan sát cách hai worker chia delivery và thời điểm `COMMIT`.
-4. So sánh **enqueue theo cùng publish channel** với **completion timeline** ở hai queue.
-5. Nếu muốn thử lại, có thể publish một `runId` mới; lưu ý message từ những lượt chạy trước còn tồn tại nếu chưa được xử lý.
+1. Run `OrderingLabPublisher` **while no other lab consumers are running**, so both queues receive the same 12 events.
+2. Run `OrderingLabConsumer fifo`, observing `START` and `COMMIT` logs for seq 1..12.
+3. Run `OrderingLabConsumer concurrent`, observing how the two workers split deliveries and their `COMMIT` timestamps.
+4. Compare **enqueue order from the single publish channel** with the **completion timeline** on the two queues.
+5. To retry, you can publish a new `runId`; note that unprocessed messages from previous runs may still exist.
 
-Trong lab `fifo` với một worker và prefetch=1, dự kiến completion tuần tự 1..12 khi không có lỗi. Trong lab `concurrent`, do seq 1 cố ý xử lý chậm và có hai consumer, seq 2 hoặc các seq sau **có thể hoàn tất trước seq 1**. Kết quả cụ thể còn phụ thuộc scheduler và lúc hai subscription bắt đầu.
+In the `fifo` lab with one worker and prefetch=1, sequential completion 1..12 is expected when there are no errors. In the `concurrent` lab, because seq 1 is intentionally slow and there are two consumers, seq 2 or later sequences **may finish before seq 1**. Exact outcomes depend on the scheduler and when the two subscriptions start.
 
-### 13.5. Một queue, nhiều consumer không tạo bản sao
+### 13.5. One Queue, Multiple Consumers Does Not Create Copies
 
-`lab.ordering.concurrent` có hai consumer. Mỗi message trong queue này được giao cho **một** consumer tại thời điểm delivery thông thường; không phải worker A và B mỗi bên đều thấy 12 event.
+`lab.ordering.concurrent` has two consumers. Each message in this queue is delivered to **one** consumer during normal delivery; workers A and B do not each receive 12 events.
 
-Nếu một delivery bị NACK hoặc channel chết, nó có thể được giao lại cho consumer khác. **Nhận lặp do redelivery** khác với **pub/sub nhiều queue**; đây là hai tình huống không nên trộn khi đánh giá ordering.
+If a delivery is NACKed or a channel dies, it may be redelivered to another consumer. **Duplicate receipt due to redelivery** differs from **multi-queue pub/sub**; these two scenarios must not be conflated when evaluating ordering.
 
-### 13.6. Quan sát bằng CLI
+### 13.6. Observing via CLI
 
-Giả sử RabbitMQ lab chạy trong container `rabbitmq-lab`:
+Assuming the lab RabbitMQ runs in container `rabbitmq-lab`:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_exchanges -p rabbitmq_lab name type
@@ -1076,17 +1076,17 @@ docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name type consu
 docker exec rabbitmq-lab rabbitmqctl list_consumers -p rabbitmq_lab
 ```
 
-CLI cho thấy queue, bindings, consumer count và ready/unacked. Nó **không tự ghi thứ tự hoàn tất transaction nghiệp vụ**; phải kết hợp logs có `eventId`, `aggregateId`, `sequence` và dấu transaction/DB.
+The CLI shows queues, bindings, consumer counts, and ready/unacked counts. It **does not automatically record business transaction completion order**; you must combine it with logs containing `eventId`, `aggregateId`, `sequence`, and transaction/DB traces.
 
-### 13.7. Không dùng `basic.get` để “chứng minh strict FIFO”
+### 13.7. Do Not Use `basic.get` to "Prove Strict FIFO"
 
-RabbitMQ khuyến nghị tránh `basic.get` polling khi muốn bảo vệ thứ tự với mô hình queue/SAC. Polling và cơ chế retry/cancellation có thể làm thay đổi cách quan sát delivery; dùng `basic.consume` và một pipeline xử lý tuần tự để kiểm tra thứ tự trong bài lab.
+RabbitMQ recommends avoiding `basic.get` polling when preserving ordering with queue/SAC models. Polling and retry/cancellation behavior can alter how deliveries are observed; use `basic.consume` and a sequential processing pipeline to test ordering in the lab.
 
-## 14. Spring AMQP — listener tuần tự và listener song song
+## 14. Spring AMQP — Sequential Listeners and Parallel Listeners
 
-Với Spring Boot và `spring-boot-starter-amqp`, `@RabbitListener` được quản lý bởi listener container. **Concurrency của container** quyết định số consumer subscriptions, còn **prefetch** quyết định số delivery outstanding trên mỗi consumer. Hai thuộc tính này ảnh hưởng khả năng có nhiều transaction cùng chạy.
+With Spring Boot and `spring-boot-starter-amqp`, `@RabbitListener` is managed by a listener container. **Container concurrency** determines the number of consumer subscriptions, while **prefetch** determines the number of outstanding deliveries per consumer. Both attributes affect whether multiple transactions can run concurrently.
 
-### 14.1. Factory tuần tự cho queue cần thứ tự
+### 14.1. Sequential Factory for Queues Requiring Ordering
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -1125,14 +1125,14 @@ class OrderingListenerFactoryConfig {
 }
 ```
 
-| Factory | Consumer count | Prefetch mỗi consumer | Phù hợp với |
+| Factory | Consumer Count | Prefetch per Consumer | Suitable For |
 |---|---:|---:|---|
-| `orderedFactory` | 1 | 1 | Một queue/partition cần xử lý tuần tự |
-| `parallelFactory` | 2–4 | 8 | Công việc độc lập, không cần commit FIFO |
+| `orderedFactory` | 1 | 1 | A queue/partition requiring sequential processing |
+| `parallelFactory` | 2–4 | 8 | Independent work not requiring FIFO commit |
 
-**Không hiểu nhầm:** `orderedFactory` giới hạn một consumer **trong một instance Spring**. Nếu chạy nhiều instance cùng queue và không bật SAC, vẫn có **nhiều consumer cạnh tranh**. Muốn bảo đảm một active consumer **trên queue xuyên nhiều instance**, dùng queue có `x-single-active-consumer=true` hoặc cơ chế phối hợp tương đương.
+**Do not misunderstand:** `orderedFactory` limits consumers to one **within a single Spring instance**. If multiple instances run against the same queue without SAC enabled, there are still **multiple competing consumers**. To guarantee a single active consumer **across multiple instances on a queue**, use a queue with `x-single-active-consumer=true` or an equivalent coordination mechanism.
 
-### 14.2. Spring topology: queue SAC riêng
+### 14.2. Spring Topology: Dedicated SAC Queue
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -1167,9 +1167,9 @@ class OrderingSpringTopology {
 }
 ```
 
-Ví dụ này dùng queue Spring **khác tên lab Java** để tránh redeclare khác optional arguments. **Cần nhớ:** queue hiện chưa cấu hình DLX/parking; nếu code reject `requeue=false`, message có thể bị loại. Trong production, thiết lập DLX, retry và retention/policy trước khi triển khai.
+This example uses Spring queue names **different from the Java lab** to avoid redeclaring with conflicting optional arguments. **Remember:** these queues do not yet configure DLX/parking; if code rejects with `requeue=false`, messages may be discarded. In production, configure DLX, retries, and retention/policies before deployment.
 
-### 14.3. Sử dụng listener MANUAL
+### 14.3. Using a MANUAL Listener
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -1195,13 +1195,13 @@ class OrderedSpringListener {
         long tag = message.getMessageProperties().getDeliveryTag();
         OrderChanged event = parser.parse(message);
 
-        // Đồng transaction: apply, dedupe hoặc buffer nếu gap.
-        // Service phải return sau COMMIT.
+        // Same transaction: apply, dedupe, or buffer on gap.
+        // Service must return after COMMIT.
         OrderProjectionService.Outcome outcome =
                 service.accept(event);
 
-        // ACK thành công nếu APPLIED/DUPLICATE
-        // hoặc đã PERSIST event vào pending buffer an toàn.
+        // ACK success if APPLIED/DUPLICATE
+        // or safely PERSISTED event into pending buffer.
         channel.basicAck(tag, false);
         System.out.printf(
                 "ACK event=%s seq=%d outcome=%s%n",
@@ -1210,11 +1210,11 @@ class OrderedSpringListener {
 }
 ```
 
-**Đoạn listener này sử dụng các class `OrderChanged`, `OrderEventParser` và `OrderProjectionService` định nghĩa ngay sau đây**. Với lỗi parse/transaction, method ném exception và **không ACK trước**; container phải có error handler/retry/parking phù hợp, không để unacked hoặc requeue nóng không giới hạn.
+**This listener uses `OrderChanged`, `OrderEventParser`, and `OrderProjectionService` defined immediately below.** On parse/transaction errors, the method throws an exception and **does not ACK beforehand**; the container must have an appropriate error handler/retry/parking setup rather than leaving messages unacked or endlessly hot-requeuing.
 
-### 14.4. DDL: projection và pending buffer
+### 14.4. DDL: Projection and Pending Buffer
 
-Chọn PostgreSQL làm ví dụ. Bảng `order_projection` theo dõi sequence đã áp dụng; `pending_order_events` lưu bền vững event đến sớm hơn tiền nhiệm:
+Using PostgreSQL as an example. The `order_projection` table tracks the applied sequence; `pending_order_events` durably stores events arriving earlier than their predecessor:
 
 ```sql
 CREATE TABLE order_projection (
@@ -1233,14 +1233,14 @@ CREATE TABLE pending_order_events (
 );
 ```
 
-**Giả định hợp đồng lab:**
+**Lab contract assumptions:**
 
-- `sequence` là số nguyên dương, tăng từ 1 và **không bị bỏ bước** đối với mỗi `orderId`.
-- Payload biểu diễn một thay đổi status đơn giản, không phải lệnh thanh toán.
-- Nguồn dữ liệu đảm bảo một `(orderId,sequence)` chỉ có **một nội dung canonical**; nếu có hai payload khác nhau cùng sequence, phải báo conflict, không tùy tiện ghi đè.
-- Những trạng thái hợp lệ và state-transition rules thực tế phải được kiểm tra thêm trong production.
+- `sequence` is a positive integer starting from 1 with **no skipped steps** for each `orderId`.
+- The payload represents a simple status change, not a payment command.
+- The data source guarantees one `(orderId,sequence)` has **only one canonical content**; if two different payloads share a sequence, report a conflict rather than overwriting arbitrarily.
+- Valid states and real state-transition rules must be additionally validated in production.
 
-### 14.5. DTO và parser
+### 14.5. DTO and Parser
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -1303,9 +1303,9 @@ class OrderEventParser {
 }
 ```
 
-**Không parse `sequence` bằng ép chuỗi sang số rồi chấp nhận tùy tiện.** Với dữ liệu điều khiển quan hệ nhân quả, phải validate kiểu, miền giá trị, schema version và tên status được phép.
+**Do not parse `sequence` by loosely casting arbitrary strings to numbers.** For data controlling causal relationships, validate types, value ranges, schema version, and allowed status values.
 
-### 14.6. Transaction: apply đúng thứ tự, buffer gap và drain các event liền kề
+### 14.6. Transaction: Apply in Order, Buffer Gaps, and Drain Contiguous Events
 
 ```java
 import java.util.List;
@@ -1325,7 +1325,7 @@ class OrderProjectionService {
 
     @Transactional
     public Outcome accept(OrderChanged event) {
-        // Tạo row placeholder nếu đây là lần đầu nhìn thấy orderId.
+        // Create placeholder row if this is the first time seeing orderId.
         jdbc.update(
                 """
                 INSERT INTO order_projection
@@ -1334,7 +1334,7 @@ class OrderProjectionService {
                 ON CONFLICT (order_id) DO NOTHING
                 """, event.orderId());
 
-        // Serialize mọi event cùng orderId qua row-level lock.
+        // Serialize all events for the same orderId via row-level lock.
         long last = jdbc.queryForObject(
                 """
                 SELECT last_sequence FROM order_projection
@@ -1342,13 +1342,13 @@ class OrderProjectionService {
                 """, Long.class, event.orderId());
 
         if (event.sequence() <= last) {
-            // Đã áp dụng một version bằng hoặc mới hơn.
-            // Production cần audit nếu cùng seq nhưng payload mâu thuẫn.
+            // Already applied an equal or newer version.
+            // Production should audit if same seq has conflicting payload.
             return Outcome.DUPLICATE_OR_OLD;
         }
 
         if (event.sequence() > last + 1) {
-            // Gap: chưa được apply. Lưu BỀN VỮNG rồi mới ACK.
+            // Gap: cannot apply yet. Save DURABLY before ACKing.
             int inserted = jdbc.update(
                     """
                     INSERT INTO pending_order_events
@@ -1360,8 +1360,8 @@ class OrderProjectionService {
                     event.eventId(), event.status());
 
             if (inserted == 0) {
-                // Nếu cùng seq đã nằm trong pending, xác minh
-                // đây đúng là cùng event, không che mâu thuẫn.
+                // If same seq is already pending, verify
+                // it is the same event, not hiding a conflict.
                 String existing = jdbc.queryForObject(
                         """
                         SELECT event_id FROM pending_order_events
@@ -1376,11 +1376,11 @@ class OrderProjectionService {
             return Outcome.BUFFERED;
         }
 
-        // Đúng next expected sequence.
+        // Exact next expected sequence.
         applyOne(event.orderId(), event.sequence(), event.status());
         long applied = event.sequence();
 
-        // Tiếp tục xử lý các event pending liên tiếp sau gap.
+        // Continue processing consecutive pending events after the gap.
         while (true) {
             long expected = applied + 1;
             List<Pending> found = jdbc.query(
@@ -1424,48 +1424,48 @@ class OrderProjectionService {
 }
 ```
 
-Đây là một **mẫu giáo dục** nhấn mạnh ba ranh giới:
+This is an **educational pattern** highlighting three boundaries:
 
-1. **Row lock** bảo vệ hai instance cùng xử lý một `orderId` không cập nhật projection đồng thời ngoài thứ tự.
-2. `sequence > last+1` được **ghi vào pending table cùng DB transaction**, sau đó listener mới ACK message RabbitMQ; business state chưa được áp dụng.
-3. Khi sequence thiếu đến, transaction apply nó và **drain các pending liền kề**, commit rồi mới ACK delivery mới.
+1. **Row lock** prevents two instances processing the same `orderId` from updating the projection concurrently out of order.
+2. `sequence > last+1` is **written to the pending table within the same DB transaction**, after which the listener ACKs the RabbitMQ message; business state is not yet applied.
+3. When the missing sequence arrives, the transaction applies it and **drains consecutive pending events**, committing before ACKing the new delivery.
 
-**Ví dụ quan sát:**
-
-```text
-Nhận seq=1 → apply 1, commit, ACK
-Nhận seq=3 → pending(3), commit buffer, ACK
-Nhận seq=2 → apply 2, drain pending(3), commit, ACK
-
-Projection cuối: last_sequence=3, status từ event seq=3
-Pending: rỗng
-```
-
-**Chưa bao gồm:** xác minh đầy đủ payload trùng event ID, kiểm tra state transitions (`PAID` trước `SHIPPED`), giới hạn pending/gap timeout, outbox phát sự kiện sau projection, error handler retry và cơ chế quét pending sau restart. Trong production, nếu sequence 2 **không bao giờ đến**, seq 3 sẽ kẹt ở pending: cần **alert, đối soát/backfill và chính sách xử lý gap**, không chỉ ACK rồi quên.
-
-### 14.7. Vì sao transaction cần nằm ở bean khác?
-
-Với Spring `@Transactional`, lời gọi qua Spring proxy thường cần gọi method **từ bean khác**. Nếu gọi `this.accept(...)` bên trong cùng service theo self-invocation, transaction có thể không được áp dụng như mong đợi.
-
-Trong ví dụ, `OrderedSpringListener` là bean khác gọi `OrderProjectionService.accept`, vì vậy điểm commit xảy ra trước khi method listener đi đến `basicAck`.
-
-### 14.8. Trường hợp ACK bị mất sau commit
+**Observed example:**
 
 ```text
-Event seq=2 được apply, DB COMMIT
-   ↓
-Consumer gửi basic.ack(tag=42) nhưng connection mất
-   ↓
-Broker redeliver cùng event seq=2 với delivery tag mới
-   ↓
-Service thấy seq ≤ last_sequence, không apply lần hai
-   ↓
-ACK delivery mới sau transaction
+Receive seq=1 → apply 1, commit, ACK
+Receive seq=3 → pending(3), commit buffer, ACK
+Receive seq=2 → apply 2, drain pending(3), commit, ACK
+
+Final projection: last_sequence=3, status from event seq=3
+Pending: empty
 ```
 
-**Không dùng delivery tag làm khóa chống trùng.** Delivery tag chỉ có phạm vi channel; event có thể được broker phát lại với tag khác, hoặc publisher tự gửi lại cùng event ID khi confirm timeout.
+**Not included:** full payload verification for duplicate event IDs, state transition validation (`PAID` before `SHIPPED`), pending/gap timeout limits, an outbox emitting post-projection events, error handler retries, and pending sweep recovery after restarts. In production, if sequence 2 **never arrives**, seq 3 remains stuck in pending: **alerts, reconciliation/backfill, and a gap-handling policy** are needed, not just ACK and forget.
 
-### 14.9. Cấu hình Spring Boot và publisher
+### 14.7. Why Must the Transaction Live in Another Bean?
+
+With Spring `@Transactional`, calls through a Spring proxy normally require invoking the method **from another bean**. Calling `this.accept(...)` via self-invocation inside the same service may prevent the transaction from being applied as expected.
+
+In this example, `OrderedSpringListener` is a separate bean calling `OrderProjectionService.accept`, so the commit point occurs before the listener method reaches `basicAck`.
+
+### 14.8. Case Where ACK Is Lost After Commit
+
+```text
+Event seq=2 applied, DB COMMIT
+   ↓
+Consumer sends basic.ack(tag=42) but connection drops
+   ↓
+Broker redelivers same event seq=2 with new delivery tag
+   ↓
+Service sees seq ≤ last_sequence, does not apply a second time
+   ↓
+ACK new delivery after transaction
+```
+
+**Do not use delivery tag as the deduplication key.** Delivery tags are channel-scoped; an event may be redelivered by the broker with a different tag, or republished by the publisher with the same event ID on confirm timeout.
+
+### 14.9. Spring Boot and Publisher Configuration
 
 ```yaml
 spring:
@@ -1481,17 +1481,17 @@ spring:
       mandatory: true
 ```
 
-**Khi dùng `orderedFactory`, cấu hình prefetch/ACK từ factory có hiệu lực cho listener đó.** Nếu dùng auto-configured listener container thay vì bean tường minh, các thuộc tính `spring.rabbitmq.listener.simple.*` sẽ tham gia. Không để hai nơi cấu hình mâu thuẫn mà không biết factory nào hoạt động.
+**When using `orderedFactory`, prefetch/ACK settings on the factory take effect for that listener.** If using an auto-configured listener container instead of an explicit bean, `spring.rabbitmq.listener.simple.*` properties apply. Do not leave conflicting configuration in two places without knowing which factory is active.
 
-Publisher dùng `RabbitTemplate` có thể đưa event tới `lab.ordering.spring.commands` với routing key `order.changed` và `CorrelationData(eventId)`. **Publisher confirm** ở đây chứng minh broker xử lý publish theo semantics, **không chứng minh thứ tự commit DB**; thứ tự nghiệp vụ vẫn được kiểm soát bằng aggregate sequence/transaction.
+A publisher using `RabbitTemplate` can send events to `lab.ordering.spring.commands` with routing key `order.changed` and `CorrelationData(eventId)`. **Publisher confirm** here proves the broker handled the publish per its semantics, **not DB commit order**; business ordering is still enforced by aggregate sequence/transaction.
 
-## 15. Vận hành: giám sát bốn mốc thứ tự
+## 15. Operations: Monitoring the Four Ordering Milestones
 
-Trong production, chỉ thấy queue depth và consumer count là **chưa đủ** để xác minh business ordering. Nên theo dõi cả bốn mốc với **event ID, aggregate ID và sequence**, đồng thời tránh đưa dữ liệu nhạy cảm vào logs.
+In production, observing queue depth and consumer count alone is **insufficient** to verify business ordering. Monitor all four milestones using **event ID, aggregate ID, and sequence**, while avoiding logging sensitive data.
 
-### 15.1. Log có cấu trúc
+### 15.1. Structured Logging
 
-Ví dụ một log nhận message:
+Example of a message receipt log:
 
 ```json
 {
@@ -1507,7 +1507,7 @@ Ví dụ một log nhận message:
 }
 ```
 
-Log sau transaction:
+Post-transaction log:
 
 ```json
 {
@@ -1522,30 +1522,30 @@ Log sau transaction:
 }
 ```
 
-Ở đây outcome `BUFFERED` **không đồng nghĩa** seq 3 đã áp dụng. Nó chỉ có nghĩa record pending đã được transaction commit, sẵn sàng cho cơ chế replay/drain sau khi seq 2 đến.
+Here outcome `BUFFERED` **does not mean** seq 3 has been applied. It only means the pending record was committed in a transaction, ready for the replay/drain mechanism after seq 2 arrives.
 
-### 15.2. Những chỉ số thực sự có ích
+### 15.2. Metrics That Actually Help
 
-| Chỉ số | Đọc như thế nào? | Rủi ro nó gợi ý |
+| Metric | How to Interpret | Risk It Indicates |
 |---|---|---|
-| `messages_ready` | Message còn chờ tại queue | Producer nhanh hơn consumer hoặc consumer down |
-| `messages_unacknowledged` | Message đã giao nhưng chưa ACK | Transaction chậm, prefetch cao, callback kẹt |
-| Deliver/ack rates | Tốc độ giao/xác nhận | Backlog và khả năng tiêu thụ |
-| Redelivery rate | Message được phát lại | Failover, lost ACK, retry loop |
-| Consumer count/active flag | Bao nhiêu consumer đăng ký; ai active khi SAC | SAC failover, nhiều active ngoài dự kiến |
-| Last sequence applied theo `aggregateId` | Tiến độ business projection | Có gap, stale update hay không |
-| Pending events/gap age | Số event đến sớm còn chờ | Thiếu tiền nhiệm hoặc outbox publish lỗi |
-| Out-of-order arrival rate | Tỷ lệ nhận seq > expected | Multi publisher/retry/partition mapping |
-| Duplicate suppression rate | Event cũ đã xử lý nhận lại | Lost ACK hoặc producer republish |
-| Business commit latency | Thời gian commit DB | Lock contention, downstream bottleneck |
-| Publisher confirm/return rates | Tình trạng broker nhận/route message | Thiếu binding, broker chậm, failed publish |
-| Priority distribution | Bao nhiêu message ở từng priority | Low-priority starvation, thay đổi SLA |
+| `messages_ready` | Messages waiting in the queue | Producer faster than consumer, or consumer down |
+| `messages_unacknowledged` | Messages delivered but not yet ACKed | Slow transactions, high prefetch, stuck callbacks |
+| Deliver/ack rates | Delivery and acknowledgement rates | Backlog and consumption capacity |
+| Redelivery rate | Messages redelivered | Failover, lost ACK, retry loops |
+| Consumer count/active flag | Registered consumers; who is active under SAC | SAC failover, unexpected multiple active consumers |
+| Last sequence applied per `aggregateId` | Business projection progress | Whether gaps or stale updates exist |
+| Pending events/gap age | Early-arriving events still waiting | Missing predecessor or failed outbox publish |
+| Out-of-order arrival rate | Rate of receiving seq > expected | Multi-publisher/retry/partition mapping |
+| Duplicate suppression rate | Previously processed old events received again | Lost ACK or producer republish |
+| Business commit latency | DB commit duration | Lock contention, downstream bottleneck |
+| Publisher confirm/return rates | Broker acceptance/routing status | Missing bindings, slow broker, failed publishes |
+| Priority distribution | Message counts at each priority | Low-priority starvation, SLA changes |
 
-**Cần phân biệt:** một queue có `ready=0` không chứng minh chưa có publish; consumer có thể đã nhận/ACK. Ngược lại, một event được ACK không chứng minh đã áp dụng business state nếu ứng dụng **chuyển trách nhiệm sang pending store** như mẫu phần 14.
+**Distinguish carefully:** a queue with `ready=0` does not prove nothing was published; consumers may have received/ACKed. Conversely, an ACKed event does not prove business state was applied if the application **handed responsibility off to a pending store** as in the Section 14 pattern.
 
-### 15.3. Các lệnh RabbitMQ CLI trong lab
+### 15.3. RabbitMQ CLI Commands in the Lab
 
-Giả sử container RabbitMQ đặt tên `rabbitmq-lab`, vhost `rabbitmq_lab`:
+Assuming the RabbitMQ container is named `rabbitmq-lab`, vhost `rabbitmq_lab`:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_exchanges -p rabbitmq_lab name type durable
@@ -1554,181 +1554,181 @@ docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name type consu
 docker exec rabbitmq-lab rabbitmqctl list_consumers -p rabbitmq_lab
 ```
 
-Để thấy consumer active khi SAC, dùng **RabbitMQ Management UI/API** hoặc thông tin consumer `active` của CLI ở phiên bản hỗ trợ. Lệnh quản trị này yêu cầu quyền phù hợp; **không cấp user consumer quyền quản trị toàn cluster** chỉ để kiểm tra status.
+To see the active consumer under SAC, use the **RabbitMQ Management UI/API** or the consumer `active` field in CLI on supported versions. These admin commands require appropriate permissions; **do not grant consumer users cluster-wide admin rights** just to inspect status.
 
-### 15.4. Tracing qua nhiều dịch vụ
+### 15.4. Cross-Service Tracing
 
-Một trace end-to-end nên liên kết:
+An end-to-end trace should link:
 
 ```text
 Order DB commit + outbox insert
     ↓ eventId/aggregateId/sequence
 Publisher basic.publish
-    ↓ publisher sequence number (chỉ theo channel)
+    ↓ publisher sequence number (per channel only)
 Broker publisher confirm / basic.return
     ↓ queue enqueue / deliver
-Consumer deliveryTag (chỉ theo channel)
+Consumer deliveryTag (per channel only)
     ↓ parse / duplicate check / gap detection
 DB business commit / BUFFERED
     ↓
 Consumer basic.ack / retry / dead-letter
 ```
 
-**Không dùng** publish sequence number hay delivery tag thay cho `eventId`, vì chúng gắn với channel và có thể thay đổi khi reconnect.
+**Do not use** publish sequence numbers or delivery tags in place of `eventId`, as they are bound to a channel and change upon reconnect.
 
-### 15.5. Quan sát failover
+### 15.5. Observing Failover
 
-Với SAC queue, khi active consumer chết, một standby có thể được promote. Khi failover:
+With a SAC queue, when the active consumer dies, a standby may be promoted. During failover:
 
-- Message unacked có thể redeliver.
-- Chuỗi delivery được quan sát bởi worker mới có thể bao gồm các event đã xử lý một phần trước đó.
-- Không dùng timestamp của callback như nguồn truth về sequence.
-- Kiểm tra DB `last_sequence` và pending buffer trước khi apply, thay vì tự “resume tại message kế tiếp” bằng biến memory.
+- Unacked messages may be redelivered.
+- The delivery sequence observed by the new worker may include events partially processed earlier.
+- Do not use callback timestamps as the source of truth for sequence.
+- Check DB `last_sequence` and the pending buffer before applying, rather than "resuming at the next message" using an in-memory variable.
 
-## 16. Ma trận kiểm thử thứ tự
+## 16. Ordering Test Matrix
 
-| ID | Kịch bản | Kết quả và kiểm tra cần thực hiện |
+| ID | Scenario | Expected Result and Verification Needed |
 |---|---|---|
-| T1 | Một publisher channel gửi A→B→C vào một queue thường | Enqueue order là A→B→C theo RabbitMQ FIFO |
-| T2 | Một publisher channel route A→B đến hai queue | Mỗi queue enqueue A trước B, nhưng consume/commit độc lập |
-| T3 | Hai publisher channels gửi hai chuỗi khác nhau | Các chuỗi có thể xen kẽ ở queue; không có global total order |
-| T4 | Message B không khớp binding của Billing | Billing chỉ nhận các message route đúng; không suy enqueue B |
-| T5 | Một consumer, prefetch=1, xử lý đồng bộ | Lần giao đầu và completion thường tuần tự khi không có lỗi/priority |
-| T6 | Hai consumer, mỗi consumer prefetch=1 | Broker có thể giao A/B cho hai worker khác nhau; completion có thể đảo |
-| T7 | Một consumer nhưng dispatch sang executor nhiều thread | Completion có thể đảo dù callback nhận FIFO |
-| T8 | Consumer A giữ A lâu, B xử lý B nhanh | B có thể commit trước A |
-| T9 | A bị NACK và requeue=true | A có thể redeliver; completion không còn bắt buộc FIFO |
-| T10 | A commit xong, ACK bị mất | A có thể redeliver; idempotency ngăn tác dụng phụ trùng |
-| T11 | `redelivered=false` nhưng eventId đã từng xử lý | Producer có thể đã republish; không dựa vào redeliver flag |
-| T12 | Classic priority queue với low A rồi high B đều ready | B có thể được giao trước A |
-| T13 | Low A đã delivered rồi high B mới enqueue | Priority không thu hồi A khỏi consumer |
-| T14 | Quorum queue RabbitMQ 4.3 với high/low priority | Strict priority 0–31, có thể low-priority starvation |
-| T15 | Quorum queue RabbitMQ 4.0–4.2 | Priority không có strict 32 levels giống 4.3 |
-| T16 | SAC queue có hai registered consumers | Một active, một standby; failover có thể xảy ra |
-| T17 | SAC nhưng callback tự tạo nhiều async job | Không thể suy từ SAC rằng DB commit FIFO |
-| T18 | Queue có một active consumer prefetch=1 | Hạn chế concurrency delivery; vẫn kiểm tra retry/failure |
-| T19 | Hai orderId khác nhau được hash sang các partition | Có thể xử lý đồng thời giữa khóa độc lập |
-| T20 | Đổi số partition từ 4→8 khi còn backlog | Có nguy cơ cùng orderId chạy qua hai queue; cần migration |
-| T21 | Projection nhận seq=3 trong khi last=1 | Buffer seq=3 bền vững, ACK sau buffer commit nếu policy cho phép |
-| T22 | Projection sau đó nhận seq=2 | Apply seq=2 rồi drain seq=3, last=3 |
-| T23 | Projection nhận lại seq=2 sau last=3 | Bỏ qua side effect cũ theo version/contract, ACK delivery mới |
-| T24 | Hai event khác ID cùng aggregate và sequence nhưng payload mâu thuẫn | Phải phát hiện conflict/audit; không ghi đè âm thầm |
-| T25 | Full-state snapshot version 15 đến trước 14 | Có thể upsert 15 và bỏ 14 nếu contract snapshot đầy đủ |
-| T26 | Delta “trừ tồn kho 1” version 15 đến trước 14 | Không bỏ 14 chỉ vì cũ hơn; phải đảm bảo áp dụng đủ delta |
-| T27 | Outbox publish seq=3 trước seq=2 | Consumer phát hiện gap, không áp dụng trạng thái sai |
-| T28 | Spring hai instance mỗi cái concurrency=1 cùng queue, không SAC | Tổng hai consumers; không tự bảo đảm một active |
-| T29 | SAC + quorum + redelivery | Cần quản lý delivery limit/requeue và kiểm tra business sequence |
-| T30 | Pending buffer quá lâu không có seq tiền nhiệm | Cảnh báo, đối soát/backfill và giới hạn pending, không coi ACK là business complete |
+| T1 | One publisher channel sends A→B→C to a normal queue | Enqueue order is A→B→C per RabbitMQ FIFO |
+| T2 | One publisher channel routes A→B to two queues | Each queue enqueues A before B, but consume/commit are independent |
+| T3 | Two publisher channels send two different sequences | Sequences may interleave in the queue; no global total order |
+| T4 | Message B does not match Billing's binding | Billing receives only matched messages; do not assume B was enqueued |
+| T5 | One consumer, prefetch=1, synchronous processing | Initial delivery and completion are typically sequential without errors/priority |
+| T6 | Two consumers, each prefetch=1 | Broker may deliver A/B to different workers; completion may invert |
+| T7 | One consumer dispatching to a multi-thread executor | Completion may invert even though callbacks receive FIFO |
+| T8 | Consumer A holds A long, B processes B quickly | B may commit before A |
+| T9 | A is NACKed with requeue=true | A may redeliver; completion is no longer guaranteed FIFO |
+| T10 | A commits, ACK is lost | A may redeliver; idempotency prevents duplicate side effects |
+| T11 | `redelivered=false` but eventId already processed | Producer may have republished; do not rely on redeliver flag |
+| T12 | Classic priority queue with ready low A then high B | B may be delivered before A |
+| T13 | Low A already delivered, then high B enqueued | Priority does not revoke A from the consumer |
+| T14 | Quorum queue RabbitMQ 4.3 with high/low priority | Strict priority 0–31, possible low-priority starvation |
+| T15 | Quorum queue RabbitMQ 4.0–4.2 | Priority lacks 4.3's strict 32 levels |
+| T16 | SAC queue with two registered consumers | One active, one standby; failover can occur |
+| T17 | SAC where callback spawns multiple async jobs | Cannot infer DB commit FIFO from SAC |
+| T18 | Queue with one active consumer prefetch=1 | Limits delivery concurrency; still test retries/failures |
+| T19 | Two different orderIds hashed to partitions | Independent keys can be processed concurrently |
+| T20 | Changing partition count 4→8 with existing backlog | Risk of same orderId traversing two queues; migration required |
+| T21 | Projection receives seq=3 while last=1 | Durably buffer seq=3, ACK after buffer commit if policy allows |
+| T22 | Projection subsequently receives seq=2 | Apply seq=2 then drain seq=3, last=3 |
+| T23 | Projection re-receives seq=2 after last=3 | Skip old side effect per version/contract, ACK new delivery |
+| T24 | Two events with different IDs, same aggregate and sequence, conflicting payloads | Must detect conflict/audit; do not silently overwrite |
+| T25 | Full-state snapshot version 15 arrives before 14 | Can upsert 15 and skip 14 if contract is a complete snapshot |
+| T26 | Delta "decrement stock 1" version 15 arrives before 14 | Do not skip 14 just because it is older; ensure all deltas apply |
+| T27 | Outbox publishes seq=3 before seq=2 | Consumer detects gap, does not apply invalid state |
+| T28 | Two Spring instances each concurrency=1 on same queue, no SAC | Two total consumers; single active not guaranteed |
+| T29 | SAC + quorum + redelivery | Must manage delivery limit/requeue and verify business sequence |
+| T30 | Pending buffer waits too long without predecessor seq | Alert, reconcile/backfill, and bound pending; do not treat ACK as business complete |
 
-**Thực hành các trường hợp crash/requeue/priority trong môi trường lab riêng.** Không ACK nhầm các message tài chính, xóa queue có dữ liệu thật hoặc cố tình làm cluster production mất quorum.
+**Practice crash/requeue/priority cases in a dedicated lab environment.** Never accidentally ACK financial messages, delete queues containing real data, or intentionally cause a production cluster to lose quorum.
 
-## 17. Bài tập thực hành có đáp án
+## 17. Practice Exercises with Answers
 
-### Bài 1 — Bốn thứ tự khác nhau
+### Exercise 1 — Four Different Orders
 
-Publisher gửi A→B→C trên một channel. Queue enqueue A→B→C. Hai consumer nhận:
+A publisher sends A→B→C on one channel. The queue enqueues A→B→C. Two consumers receive:
 
 ```text
 Consumer 1: A (800 ms), C (100 ms)
 Consumer 2: B (100 ms)
 ```
 
-**Câu hỏi:** có thể B hoàn tất trước A không? Điều đó có chứng minh RabbitMQ đã sai FIFO không?
+**Question:** Can B finish before A? Does that prove RabbitMQ violated FIFO?
 
-**Đáp án:** Có, B có thể commit trước A vì được xử lý trên worker khác. Không chứng minh queue enqueue hay dequeue sai thứ tự.
+**Answer:** Yes, B can commit before A because it is processed on a different worker. It does not prove queue enqueue or dequeue ordering was wrong.
 
-### Bài 2 — Nhiều publisher channels
+### Exercise 2 — Multiple Publisher Channels
 
-Publisher P1 phát A1, A2 trên Channel A; publisher P2 phát B1, B2 trên Channel B. Hai publishers độc lập.
+Publisher P1 emits A1, A2 on Channel A; publisher P2 emits B1, B2 on Channel B. The two publishers are independent.
 
-**Câu hỏi:** có thể queue thấy `A1,B1,B2,A2` không?
+**Question:** Can the queue see `A1,B1,B2,A2`?
 
-**Đáp án:** Có. Thứ tự trong từng chuỗi cùng channel được giữ tương đối ở queue, nhưng các chuỗi trên những channel khác nhau có thể xen kẽ.
+**Answer:** Yes. Relative order within each same-channel sequence is preserved at the queue, while sequences across different channels can interleave.
 
-### Bài 3 — Hai queue độc lập
+### Exercise 3 — Two Independent Queues
 
-Billing và Notification có queue riêng cùng binding cho `order.created`. Billing chậm, Notification nhanh.
+Billing and Notification have separate queues sharing a binding for `order.created`. Billing is slow, Notification is fast.
 
-**Câu hỏi:** Notification ACK xong A và B có khiến Billing tự ACK A/B không?
+**Question:** Does Notification ACKing A and B cause Billing to automatically ACK A/B?
 
-**Đáp án:** Không. Delivery/acknowledgement và tốc độ tiêu thụ là **độc lập theo từng queue/consumer group**.
+**Answer:** No. Delivery/acknowledgement and consumption speed are **independent per queue/consumer group**.
 
-### Bài 4 — Ưu tiên có phá thứ tự nghiệp vụ?
+### Exercise 4 — Does Priority Break Business Order?
 
-`order.shipped(seq=3)` có priority 9, `order.paid(seq=2)` priority 1, cả hai đang ready.
+`order.shipped(seq=3)` has priority 9, `order.paid(seq=2)` has priority 1, and both are ready.
 
-**Câu hỏi:** có nên đặt hai mức này trên cùng priority queue khi Shipping phụ thuộc Payment?
+**Question:** Should both levels share the same priority queue when Shipping depends on Payment?
 
-**Đáp án:** Không nên. Priority có thể giao seq=3 trước seq=2, trái causal dependency. Nên partition theo orderId + sequence hoặc thiết kế state machine phát hiện gap.
+**Answer:** No. Priority can deliver seq=3 before seq=2, violating causal dependency. Partition by `orderId` + sequence or design a gap-detecting state machine instead.
 
-### Bài 5 — SAC không phải cách thần kỳ
+### Exercise 5 — SAC Is Not a Silver Bullet
 
-Queue bật `x-single-active-consumer=true`, nhưng active consumer submit cùng lúc 20 job vào executor 20 thread rồi ACK ngay.
+A queue enables `x-single-active-consumer=true`, but the active consumer submits 20 jobs simultaneously to a 20-thread executor and ACKs immediately.
 
-**Câu hỏi:** có được xem là xử lý đúng thứ tự không?
+**Question:** Is this considered in-order processing?
 
-**Đáp án:** Không. SAC chỉ đảm bảo một consumer active nhận delivery; executor vẫn có thể commit khác thứ tự và ACK trước khi hoàn tất có thể làm mất công việc khi crash. Cần tuần tự thực thi/ACK sau commit.
+**Answer:** No. SAC only ensures one active consumer receives deliveries; the executor can still commit out of order, and ACKing before completion risks losing work on crash. Sequential execution and ACK after commit are required.
 
-### Bài 6 — Per-key ordering
+### Exercise 6 — Per-Key Ordering
 
-Có bốn queue, partition bằng `stableHash(orderId) mod 4`. Một orderId luôn route tới cùng queue.
+There are four queues partitioned by `stableHash(orderId) mod 4`. A given `orderId` always routes to the same queue.
 
-**Câu hỏi:** có cần orderId=ord-9001 hoàn tất trước ord-9002 không?
+**Question:** Must `orderId=ord-9001` complete before `ord-9002`?
 
-**Đáp án:** Không nếu hai đơn độc lập. Điều cần giữ là sequence tăng đúng **trong từng orderId**; các orderId khác nhau có thể xử lý song song.
+**Answer:** Not if the two orders are independent. What must be preserved is strictly increasing sequence **within each `orderId`**; different orderIds can be processed concurrently.
 
-### Bài 7 — Nhận event có gap
+### Exercise 7 — Receiving an Event with a Gap
 
-DB lưu `lastAppliedSeq=1`. Consumer nhận seq=3 rồi seq=2.
+The DB stores `lastAppliedSeq=1`. The consumer receives seq=3 then seq=2.
 
-**Câu hỏi:** xử lý cách nào để vừa không mất seq=3 vừa không áp dụng 3 trước 2?
+**Question:** How do you avoid losing seq=3 while also not applying 3 before 2?
 
-**Đáp án:** Lưu seq=3 vào pending table bền vững trong transaction, chỉ ACK delivery sau commit buffer (nếu kiến trúc cho phép), sau đó nhận seq=2, apply 2 rồi drain seq=3. Theo dõi gap quá lâu bằng alert/backfill.
+**Answer:** Store seq=3 in a durable pending table within a transaction, ACK delivery only after buffer commit (if architecture permits), then receive seq=2, apply 2, and drain seq=3. Monitor long-lived gaps with alerts/backfill.
 
-### Bài 8 — Snapshot và delta
+### Exercise 8 — Snapshot vs. Delta
 
-Hai message cập nhật số lượng:
+Two messages update inventory quantity:
 
 ```text
 Snapshot V14: stock=12
 Snapshot V15: stock=11
 
-Hoặc hai delta:
+Or two deltas:
 Delta V14: stock -= 1
 Delta V15: stock -= 1
 ```
 
-**Câu hỏi:** nếu V15 đến trước V14, có thể bỏ V14 trong hai trường hợp không?
+**Question:** If V15 arrives before V14, can V14 be skipped in both cases?
 
-**Đáp án:** Với snapshot đầy đủ, có thể dùng versioned upsert và bỏ bản 14 khi bản 15 đã được áp dụng. Với delta, bỏ V14 làm sai số lượng; phải áp dụng đủ cả hai đúng trình tự/logic tương đương.
+**Answer:** For a full snapshot, versioned upsert can be used and V14 skipped once V15 is applied. For deltas, skipping V14 produces the wrong quantity; both must be applied in proper order/equivalent logic.
 
-### Bài 9 — Mất ACK sau commit
+### Exercise 9 — Lost ACK After Commit
 
-Order Projection đã apply seq=2 rồi connection mất trước consumer ACK. RabbitMQ phát lại cùng event với delivery tag mới.
+Order Projection applies seq=2, then the connection drops before consumer ACK. RabbitMQ redelivers the same event with a new delivery tag.
 
-**Câu hỏi:** dùng delivery tag cũ hay event ID/sequence để nhận ra duplicate?
+**Question:** Should the old delivery tag or the event ID/sequence be used to recognize the duplicate?
 
-**Đáp án:** Dùng event ID/aggregate sequence, không dùng delivery tag. ACK delivery mới **trên channel mới sau khi kiểm tra trạng thái DB**.
+**Answer:** Use event ID/aggregate sequence, not the delivery tag. ACK the new delivery **on the new channel after verifying DB state**.
 
-### Bài 10 — Thay đổi partition count
+### Exercise 10 — Changing Partition Count
 
-Đang có bốn partition, muốn lên tám để scale. Chưa drain message cũ.
+There are four partitions, and you want to scale to eight. Old messages have not drained yet.
 
-**Câu hỏi:** chỉ sửa modulo 4→8 ở publisher có an toàn ordering cho từng orderId không?
+**Question:** Is simply changing modulo 4→8 in the publisher safe for per-`orderId` ordering?
 
-**Đáp án:** Không. Một orderId có thể chuyển queue khi event cũ vẫn ở queue trước, gây xử lý song song/lệch thứ tự. Cần migration/routing epoch, drain hoặc gap guard.
+**Answer:** No. An `orderId` may switch queues while old events are still in the previous queue, causing concurrent/out-of-order processing. A migration/routing epoch, drain, or gap guard is required.
 
-### Bài 11 — Thứ tự callback confirm
+### Exercise 11 — Confirm Callback Order
 
-Publisher gửi A, B, C; callback confirm ACK cho C được quan sát trước một ACK riêng cho A.
+A publisher sends A, B, C; the confirm ACK callback for C is observed before an individual ACK for A.
 
-**Câu hỏi:** có nên kết luận C đã được consumer commit trước A?
+**Question:** Should you conclude C was committed by the consumer before A?
 
-**Đáp án:** Không. Confirms chỉ thuộc ranh giới publisher–broker, không phản ánh DB transaction hay consumer acknowledgement.
+**Answer:** No. Confirms belong only to the publisher–broker boundary and do not reflect DB transactions or consumer acknowledgements.
 
-### Bài 12 — Quan sát bằng logs
+### Exercise 12 — Observing via Logs
 
-Cho ba log:
+Given three logs:
 
 ```text
 PUBLISHED event=E1 seq=1
@@ -1736,104 +1736,104 @@ DELIVERED event=E2 seq=2
 BUSINESS_COMMITTED event=E2 seq=2
 ```
 
-**Câu hỏi:** từ đó có thể kết luận E1 đã được apply chưa?
+**Question:** From these logs, can we conclude E1 was already applied?
 
-**Đáp án:** Chưa. Cần trace và DB state của E1, kiểm tra pending gap/rollback/ACK/retry; một log publish không xác nhận completion.
+**Answer:** Not yet. You need E1's trace and DB state to check for pending gaps/rollbacks/ACKs/retries; a publish log does not confirm completion.
 
-## 18. Câu hỏi ôn tập nhanh
+## 18. Quick Review Questions
 
-**Câu 1.** Publish A rồi B trên cùng AMQP channel có bảo đảm A được enqueue trước B ở queue mà cả hai được route tới không?
+**Q1.** Does publishing A then B on the same AMQP channel guarantee A is enqueued before B in a queue to which both are routed?
 
-**Đáp án:** Có, trong điều kiện A/B đều được route tới cùng queue và publisher gửi tuần tự trên channel. Đây **không** phải bảo đảm global order giữa nhiều channels.
+**A:** Yes, provided A/B are both routed to the same queue and the publisher sends sequentially on that channel. This is **not** a global ordering guarantee across multiple channels.
 
-**Câu 2.** Hai publisher channels có thể xen kẽ message trong một queue không?
+**Q2.** Can two publisher channels interleave messages in a single queue?
 
-**Đáp án:** Có. Mỗi channel có chuỗi publish riêng, còn việc xen kẽ giữa channels phụ thuộc thời điểm broker tiếp nhận/routing.
+**A:** Yes. Each channel has its own publish sequence, while interleaving across channels depends on when the broker receives and routes them.
 
-**Câu 3.** Một queue có hai consumer có nghĩa hai consumer cùng nhận mỗi message một lần?
+**Q3.** Does a queue with two consumers mean both consumers receive each message once?
 
-**Đáp án:** Không. Họ là competing consumers và chia các delivery; nếu hai dịch vụ cần đủ event, phải có queue riêng.
+**A:** No. They are competing consumers and share deliveries; if two services need all events, each needs its own queue.
 
-**Câu 4.** RabbitMQ FIFO enqueue có đồng nghĩa FIFO DB commit khi có hai workers không?
+**Q4.** Does RabbitMQ FIFO enqueue imply FIFO DB commit when there are two workers?
 
-**Đáp án:** Không. Worker xử lý thời lượng khác nhau có thể commit ngoài thứ tự.
+**A:** No. Workers with different processing durations can commit out of order.
 
-**Câu 5.** `prefetch=1` với hai consumers có bảo đảm chỉ một message đang xử lý trên toàn queue không?
+**Q5.** Does `prefetch=1` with two consumers guarantee only one message is processing across the whole queue?
 
-**Đáp án:** Không. Mỗi consumer có thể nhận một delivery; hai consumer có thể xử lý song song.
+**A:** No. Each consumer can receive one delivery; two consumers can process concurrently.
 
-**Câu 6.** Single Active Consumer có giúp giữ thứ tự completion nếu callback submit sang 20 thread không?
+**Q6.** Does Single Active Consumer preserve completion order if the callback submits to 20 threads?
 
-**Đáp án:** Không. SAC giới hạn số consumer active nhận message, không giới hạn thread nghiệp vụ bên trong process.
+**A:** No. SAC limits how many active consumers receive messages, not business threads inside the process.
 
-**Câu 7.** Requeue có luôn đẩy message về cuối queue không?
+**Q7.** Does requeue always push a message to the tail of the queue?
 
-**Đáp án:** Không. RabbitMQ cố đưa về vị trí ban đầu nếu có thể hoặc gần đầu queue; thứ tự quan sát có thể đổi bởi requeue, ACK và concurrent consumers.
+**A:** No. RabbitMQ attempts to restore the original position when possible or place it near the head; observed order can change due to requeues, ACKs, and concurrent consumers.
 
-**Câu 8.** Cờ `redelivered=false` có chứng minh event chưa từng được xử lý không?
+**Q8.** Does the `redelivered=false` flag prove an event has never been processed?
 
-**Đáp án:** Không. Publisher có thể republish cùng `eventId` tạo một message delivery lần đầu.
+**A:** No. The publisher may republish the same `eventId`, creating a first-time delivery for that message.
 
-**Câu 9.** Message priority và consumer priority có cùng ý nghĩa không?
+**Q9.** Do message priority and consumer priority mean the same thing?
 
-**Đáp án:** Không. Message priority thay đổi thứ tự chọn **message ready**; consumer priority ảnh hưởng chọn **consumer nhận**.
+**A:** No. Message priority changes selection order among **ready messages**; consumer priority affects selecting the **receiving consumer**.
 
-**Câu 10.** Quorum queue RabbitMQ 4.3 có strict message priority không?
+**Q10.** Do RabbitMQ 4.3 quorum queues have strict message priority?
 
-**Đáp án:** Có, với 32 mức 0–31 và semantics priority riêng; không dùng `x-max-priority` như classic queue.
+**A:** Yes, with 32 levels 0–31 and distinct priority semantics; they do not use `x-max-priority` like classic queues.
 
-**Câu 11.** Mỗi orderId được hash về một partition có tự bảo đảm event seq=3 không đến trước seq=2 không?
+**Q11.** Does hashing each `orderId` to one partition automatically prevent seq=3 from arriving before seq=2?
 
-**Đáp án:** Không nếu producer gửi sai thứ tự hoặc có retry/migration. Partition giúp serialize luồng xử lý nhưng **sequence validation vẫn cần**.
+**A:** Not if the producer sends out of order or during retries/migrations. Partitioning serializes the processing lane, but **sequence validation is still required**.
 
-**Câu 12.** Dùng `occurredAt` của các producer khác nhau có đáng tin cậy hơn aggregate sequence không?
+**Q12.** Is `occurredAt` from different producers more reliable than aggregate sequence?
 
-**Đáp án:** Không. Clock skew và race có thể đảo timestamp; sequence do nguồn sự thật cấp phù hợp hơn với quan hệ nhân quả.
+**A:** No. Clock skew and races can invert timestamps; a sequence issued by the source of truth better fits causal order.
 
-**Câu 13.** Nếu snapshot version 15 đến trước 14, có thể bỏ version 14 không?
+**Q13.** If snapshot version 15 arrives before 14, can version 14 be skipped?
 
-**Đáp án:** Có thể **nếu bản 15 là snapshot đầy đủ** và business contract cho phép lấy bản mới nhất. Không áp dụng cho non-commutative deltas.
+**A:** Yes, **if version 15 is a complete snapshot** and the business contract allows taking the latest state. This does not apply to non-commutative deltas.
 
-**Câu 14.** Nếu event seq=3 đã được ACK sau khi lưu pending DB, có nghĩa nghiệp vụ đã apply seq=3?
+**Q14.** If event seq=3 is ACKed after saving to a pending DB table, does that mean seq=3 was applied to business state?
 
-**Đáp án:** Không. ACK lúc này chỉ hợp lệ khi trách nhiệm xử lý đã được chuyển sang **pending store bền vững** với quy trình drain/reconcile rõ ràng.
+**A:** No. At that point ACKing is valid only because processing responsibility was transferred to a **durable pending store** with explicit drain/reconciliation procedures.
 
-**Câu 15.** Vì sao outbox vẫn cần kiểm soát thứ tự theo aggregate?
+**Q15.** Why does an outbox still need per-aggregate order control?
 
-**Đáp án:** Nhiều outbox workers có thể publish các rows thuộc cùng `orderId` trên các channels khác nhau và bị xen kẽ; cần sequencer/claim theo key hoặc version validation downstream.
+**A:** Multiple outbox workers can publish rows for the same `orderId` on different channels and interleave; a per-key sequencer/claim or downstream version validation is needed.
 
-**Câu 16.** Publisher confirm ACK có bảo đảm consumer đã xử lý event trước đó không?
+**Q16.** Does a publisher confirm ACK guarantee that consumers have already processed earlier events?
 
-**Đáp án:** Không. Confirm chỉ ở ranh giới broker; business completion phải xem trạng thái consumer và database.
+**A:** No. Confirms apply only at the broker boundary; business completion depends on consumer and database state.
 
-**Câu 17.** Vì sao chuyển modulo partition từ 4 sang 8 khi đang có backlog có rủi ro?
+**Q17.** Why is switching modulo partitioning from 4 to 8 while a backlog exists risky?
 
-**Đáp án:** Một aggregate có thể tạm xuất hiện ở hai queue, dẫn tới xử lý song song/lệch thứ tự. Cần migration plan và gap detection.
+**A:** An aggregate can temporarily appear in two queues, leading to concurrent/out-of-order processing. A migration plan and gap detection are needed.
 
-**Câu 18.** Nếu một event bị reject/dead-letter, có chắc workflow vẫn giữ được strict ordering?
+**Q18.** If an event is rejected/dead-lettered, is strict workflow ordering still guaranteed?
 
-**Đáp án:** Không. Những event phụ thuộc phía sau có thể vượt; cần chặn bằng sequence/gap state hoặc cơ chế scheduling phù hợp.
+**A:** No. Dependent later events may jump ahead; you must block via sequence/gap state or appropriate scheduling mechanisms.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-Các hành vi về ordering và priority phụ thuộc **RabbitMQ version, queue type, AMQP client và mô hình concurrency**. Đối chiếu tài liệu chính thức:
+Ordering and priority behaviors depend on **RabbitMQ version, queue type, AMQP client, and concurrency model**. Cross-check with official documentation:
 
-- [RabbitMQ — Queues, Message Ordering](https://www.rabbitmq.com/docs/queues): FIFO enqueue khi publish trên một channel, nhiều channels xen kẽ, redelivery, SAC và streams.
-- [RabbitMQ — Broker Semantics](https://www.rabbitmq.com/docs/semantics): những điều kiện thứ tự theo AMQP 0-9-1 và RabbitMQ ordering behavior.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): competing consumers, Single Active Consumer, consumer priorities và lifecycle.
-- [RabbitMQ — Priority Support](https://www.rabbitmq.com/docs/priority): classic `x-max-priority`, quorum strict priority từ 4.3, interaction với prefetch và starvation.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, requeue, ACK/NACK và publisher confirms.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): cửa sổ delivery unacked theo consumer.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, delivery limits, Single Active Consumer và priority theo phiên bản.
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): append-only log, offsets, retention và replay.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicPublish`, `basicConsume`, ACK, recovery và channel handling.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): số consumer trong Simple/Direct listener containers.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): prefetch, acknowledgement modes và container attributes.
+- [RabbitMQ — Queues, Message Ordering](https://www.rabbitmq.com/docs/queues): FIFO enqueue when publishing on one channel, multi-channel interleaving, redelivery, SAC, and streams.
+- [RabbitMQ — Broker Semantics](https://www.rabbitmq.com/docs/semantics): ordering conditions under AMQP 0-9-1 and RabbitMQ ordering behavior.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): competing consumers, Single Active Consumer, consumer priorities, and lifecycle.
+- [RabbitMQ — Priority Support](https://www.rabbitmq.com/docs/priority): classic `x-max-priority`, quorum strict priority since 4.3, prefetch interaction, and starvation.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, requeue, ACK/NACK, and publisher confirms.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): per-consumer unacked delivery windows.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, delivery limits, Single Active Consumer, and version-specific priorities.
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): append-only log, offsets, retention, and replay.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicPublish`, `basicConsume`, ACK, recovery, and channel handling.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): consumer counts in Simple/Direct listener containers.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): prefetch, acknowledgement modes, and container attributes.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Thứ tự publish, enqueue, delivery và hoàn tất nghiệp vụ là bốn thứ tự khác nhau.** RabbitMQ có quy tắc FIFO enqueue cho message được publish tuần tự trên **một channel** và route tới **cùng queue**, nhưng nhiều channels có thể xen kẽ; nhiều consumers, priority và redelivery có thể làm thứ tự giao/quan sát khác đi. Quan trọng nhất, ngay cả khi delivery FIFO, **DB commit có thể đảo thứ tự** do xử lý song song, retries hoặc downstream latency.
+**Publish, enqueue, delivery, and business completion order are four distinct orders.** RabbitMQ enforces FIFO enqueue rules for messages published sequentially on **one channel** and routed to **the same queue**, but multiple channels can interleave; multiple consumers, priority, and redeliveries can alter observed delivery order. Most importantly, even when deliveries are FIFO, **DB commits can invert order** due to parallel processing, retries, or downstream latency.
 
-Để giữ thứ tự theo yêu cầu nghiệp vụ, trước hết xác định **phạm vi order**: toàn hệ thống hay theo `aggregateId`. Với công việc phụ thuộc nhau, cân nhắc **Single Active Consumer + prefetch phù hợp + xử lý tuần tự**, hoặc **partition theo khóa nghiệp vụ** để scale, kèm `eventId`, `sequence/version`, idempotency và gap detection. Snapshot đầy đủ có thể dùng versioned upsert; còn event delta phải được áp dụng đủ và có kiểm soát thứ tự. **Publisher confirms, consumer ACK, quorum queue và message priority không tự giải quyết thứ tự hoàn tất nghiệp vụ**.
+To preserve ordering per business requirements, first define the **ordering scope**: system-wide or per `aggregateId`. For dependent work, consider **Single Active Consumer + appropriate prefetch + sequential processing**, or **partition by business key** to scale, paired with `eventId`, `sequence/version`, idempotency, and gap detection. Full snapshots can use versioned upserts; delta events must be applied completely and in controlled order. **Publisher confirms, consumer ACKs, quorum queues, and message priority do not by themselves guarantee business completion order**.
 
-Với RabbitMQ Java Client hoặc Spring AMQP, hãy kiểm thử cả **normal path, concurrent workers, redelivery, failover, outbox retry, priority và chuyển partition**. Kết hợp giám sát pending gaps, DB commit latency, ready/unacked, consumer activity, DLQ và reconciliation để hệ thống tích hợp bất đồng bộ vừa chịu tải, vừa duy trì được **trạng thái nghiệp vụ nhất quán khi message đến sớm, đến muộn hoặc được giao lại**.
+With RabbitMQ Java Client or Spring AMQP, test **normal paths, concurrent workers, redelivery, failover, outbox retries, priority, and partition migrations**. Combine monitoring of pending gaps, DB commit latency, ready/unacked counts, consumer activity, DLQ, and reconciliation so your asynchronous integration system handles load while maintaining **consistent business state when messages arrive early, arrive late, or are redelivered**.

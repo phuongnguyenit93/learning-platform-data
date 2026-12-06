@@ -1,35 +1,35 @@
-# Thực hành đọc lỗi kiểu dữ liệu và xác định vị trí cấu hình sai
+# Practicing Reading Data Type Errors and Pinpointing Misconfigurations
 
-Terraform dùng HCL để mô tả tài nguyên, biến đầu vào, giá trị cục bộ và các biểu thức tính toán. Khi một giá trị không phù hợp với kiểu mà cấu hình hoặc provider yêu cầu, Terraform phát ra diagnostic để chỉ ra vấn đề. Đọc đúng diagnostic giúp xác định lỗi nằm ở khai báo kiểu, giá trị đầu vào, biểu thức trung gian hay thuộc tính của resource.
+Terraform uses HCL to describe resources, input variables, local values, and computed expressions. When a value does not match the type required by the configuration or provider, Terraform emits a diagnostic indicating the problem. Reading diagnostics accurately helps pinpoint whether the fault lies in a type declaration, input value, intermediate expression, or resource attribute.
 
-Trong quy trình quản lý hạ tầng bằng Terraform, lỗi kiểu dữ liệu thường xuất hiện khi nhiều thành viên cùng xây dựng module, truyền biến qua các module con hoặc kết nối cấu hình HCL với schema của provider. Một giá trị có thể trông hợp lý khi đọc bằng mắt nhưng vẫn sai kiểu, sai cấu trúc hoặc nằm ở sai vị trí. Vì vậy, cần kiểm tra cả thông báo lỗi lẫn đường đi của giá trị trong cấu hình.
+In Terraform infrastructure workflows, data type errors often surface when multiple team members build modules together, pass variables through child modules, or connect HCL configurations to provider schemas. A value may look reasonable to the eye yet have the wrong type, wrong structure, or live in the wrong place. Therefore, inspect both the error message and the value's path through the configuration.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận biết các kiểu dữ liệu nguyên thủy và kiểu phức hợp trong HCL.
-- Đọc phần thông báo, vị trí tệp, dòng, cột và đường dẫn thuộc tính trong diagnostic.
-- Phân biệt lỗi cú pháp, lỗi kiểu, lỗi ràng buộc biến và lỗi schema của provider.
-- Lần theo giá trị từ tệp `.tfvars` qua biến đầu vào, local, module và resource.
-- Dùng `terraform validate`, `terraform plan` và `terraform console` để khoanh vùng lỗi.
-- Sửa lỗi bằng cách làm cho cấu trúc dữ liệu đúng với hợp đồng kiểu đã khai báo.
+- Recognize primitive and complex data types in HCL.
+- Read the message, file path, line, column, and attribute path in a diagnostic.
+- Distinguish syntax errors, type errors, variable constraint errors, and provider schema errors.
+- Trace a value from `.tfvars` files through input variables, locals, modules, and resources.
+- Use `terraform validate`, `terraform plan`, and `terraform console` to isolate errors.
+- Fix errors by aligning data structures with declared type contracts.
 
-## 1. Những kiểu dữ liệu thường gặp trong HCL
+## 1. Common Data Types in HCL
 
-Terraform có các kiểu nguyên thủy và kiểu phức hợp. Kiểu dữ liệu của biến hoặc biểu thức quyết định giá trị nào được chấp nhận và cách Terraform xử lý giá trị đó.
+Terraform has primitive and complex types. A variable or expression's data type determines which values are accepted and how Terraform processes them.
 
-| Nhóm | Kiểu | Ý nghĩa | Ví dụ |
+| Category | Type | Meaning | Example |
 | --- | --- | --- | --- |
-| Nguyên thủy | `string` | Chuỗi ký tự | `"web-server"` |
-| Nguyên thủy | `number` | Số nguyên hoặc số thực | `3`, `2.5` |
-| Nguyên thủy | `bool` | Giá trị đúng hoặc sai | `true`, `false` |
-| Giá trị đặc biệt | `null` | Không có giá trị; thường dùng để biểu thị thuộc tính không được cung cấp | `null` |
-| Phức hợp | `list(T)` | Danh sách có thứ tự, các phần tử cùng kiểu `T` | `["api", "worker"]` |
-| Phức hợp | `set(T)` | Tập hợp các phần tử cùng kiểu `T`, không bảo đảm thứ tự và không giữ phần tử trùng | `toset(["api", "worker"])` |
-| Phức hợp | `map(T)` | Tập hợp cặp khóa và giá trị cùng kiểu `T` | `{dev = "small", prod = "large"}` |
-| Phức hợp | `tuple([...])` | Dãy có vị trí cố định, mỗi vị trí có thể có kiểu riêng | `["api", 3, true]` |
-| Phức hợp | `object({...})` | Đối tượng có tên thuộc tính và kiểu riêng cho từng thuộc tính | `{name = "api", replicas = 3}` |
+| Primitive | `string` | Character string | `"web-server"` |
+| Primitive | `number` | Integer or decimal number | `3`, `2.5` |
+| Primitive | `bool` | True or false value | `true`, `false` |
+| Special value | `null` | Absence of value; commonly used to indicate an omitted attribute | `null` |
+| Complex | `list(T)` | Ordered list of elements of the same type `T` | `["api", "worker"]` |
+| Complex | `set(T)` | Set of elements of the same type `T`, unordered and deduplicated | `toset(["api", "worker"])` |
+| Complex | `map(T)` | Collection of key-value pairs with values of the same type `T` | `{dev = "small", prod = "large"}` |
+| Complex | `tuple([...])` | Sequence with fixed positions, where each position can have its own type | `["api", 3, true]` |
+| Complex | `object({...})` | Object with named attributes and individual types per attribute | `{name = "api", replicas = 3}` |
 
-Ví dụ khai báo các biến:
+Example variable declarations:
 
 ```hcl
 variable "service_name" {
@@ -53,30 +53,30 @@ variable "labels" {
 }
 ```
 
-Hợp đồng kiểu của biến cho Terraform biết dữ liệu đầu vào cần có hình dạng nào. Ví dụ, `ports` là một danh sách số; `labels` là một map mà mọi giá trị đều là chuỗi. Nếu dữ liệu không thể chuyển đổi về kiểu yêu cầu, Terraform sẽ báo lỗi.
+A variable's type contract tells Terraform what shape input data must have. For instance, `ports` is a list of numbers; `labels` is a map where every value is a string. If input data cannot convert to the required type, Terraform reports an error.
 
-### List, tuple, map và object khác nhau thế nào?
+### How do list, tuple, map, and object differ?
 
-Các kiểu này đều có thể được biểu diễn bằng cú pháp dấu ngoặc trong HCL, nhưng chúng có ý nghĩa khác nhau:
+All of these types can be written with bracket or brace syntax in HCL, yet they mean different things:
 
-- `list(string)` chứa nhiều phần tử cùng kiểu và truy cập phần tử theo chỉ số, ví dụ `var.names[0]`.
-- `tuple([string, number])` có số vị trí và kiểu của từng vị trí được xác định, ví dụ `var.settings[0]` là chuỗi còn `var.settings[1]` là số.
-- `map(string)` truy cập bằng khóa, ví dụ `var.labels["team"]`.
-- `object({ name = string, replicas = number })` truy cập bằng tên thuộc tính, ví dụ `var.service.name`.
+- `list(string)` holds multiple elements of the same type, accessed by index such as `var.names[0]`.
+- `tuple([string, number])` has fixed positions with per-position types, e.g., `var.settings[0]` is a string and `var.settings[1]` is a number.
+- `map(string)` is accessed by key, e.g., `var.labels["team"]`.
+- `object({ name = string, replicas = number })` is accessed by attribute name, e.g., `var.service.name`.
 
-Terraform có thể tự chuyển đổi giữa một số kiểu tương thích trong ngữ cảnh cần thiết. Ví dụ, một chuỗi biểu diễn được số có thể được chuyển thành `number` khi gán vào biến có kiểu số. Tuy nhiên, chuyển đổi không phải lúc nào cũng thực hiện được và việc chuyển đổi thành công cũng không bảo đảm giá trị có ý nghĩa đúng với nghiệp vụ. Nên khai báo và truyền đúng kiểu ngay từ nguồn.
+Terraform can automatically convert between some compatible types when needed. For example, a string representing a number can convert to `number` when assigned to a numeric variable. However, conversion is not always possible, and a successful conversion does not guarantee business validity. Declare and pass the right type from the source whenever possible.
 
-## 2. Cách đọc một diagnostic của Terraform
+## 2. How to Read a Terraform Diagnostic
 
-Diagnostic thường có các thành phần sau:
+A diagnostic typically includes these components:
 
-1. **Tiêu đề lỗi:** tên nhóm lỗi, chẳng hạn `Invalid value for input variable` hoặc `Incorrect attribute value type`.
-2. **Vị trí:** tên tệp, số dòng và đôi khi cả khoảng cột, ví dụ `on variables.tf line 12`.
-3. **Ngữ cảnh:** đoạn cấu hình liên quan và dấu chỉ vị trí mà Terraform xác định.
-4. **Giải thích:** kiểu Terraform mong đợi, kiểu hoặc cấu trúc nhận được, cùng đường dẫn đến phần tử không phù hợp nếu có.
-5. **Gợi ý:** cách kiểm tra hoặc hướng sửa trong một số loại lỗi.
+1. **Error summary:** the error category, such as `Invalid value for input variable` or `Incorrect attribute value type`.
+2. **Location:** filename, line number, and sometimes column range, such as `on variables.tf line 12`.
+3. **Context:** the relevant configuration snippet and location markers highlighted by Terraform.
+4. **Explanation:** the type Terraform expected, the type or structure received, and the path to the mismatched element if applicable.
+5. **Hint:** troubleshooting steps or suggested fixes for certain error categories.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Error: Invalid value for input variable
@@ -88,49 +88,49 @@ The given value is not suitable for var.replicas declared at
 variables.tf:1,1-20: a number is required.
 ```
 
-Khi đọc ví dụ này, có thể lần theo thông tin như sau:
+Reading this example, you can trace the details as follows:
 
-- Terraform đang báo lỗi với biến `replicas`.
-- Giá trị được truyền từ `terraform.tfvars`, dòng 4.
-- Giá trị hiện tại là chuỗi `"many"`.
-- Khai báo biến trong `variables.tf` yêu cầu `number`.
-- Cần kiểm tra cả nơi truyền giá trị và nơi khai báo kiểu, sau đó sửa nguồn dữ liệu theo ý nghĩa thực tế của biến.
+- Terraform is reporting an error on variable `replicas`.
+- The value was supplied from `terraform.tfvars`, line 4.
+- The current value is the string `"many"`.
+- The variable declaration in `variables.tf` requires a `number`.
+- Check both where the value is passed and where the type is declared, then fix the data source to match the variable's intended meaning.
 
-Đừng chỉ đọc dòng đầu tiên của lỗi. Phần đường dẫn, dòng và tên biến thường cho biết nơi cần bắt đầu điều tra. Với lỗi cấu trúc lồng nhau, phần giải thích có thể nêu `attribute "network"`, `element 0` hoặc một khóa cụ thể để chỉ ra vị trí sâu hơn trong giá trị.
+Do not read only the first line of an error. The path, line numbers, and variable name tell you where to begin investigating. For nested structure errors, the explanation may mention `attribute "network"`, `element 0`, or a specific key to pinpoint a deeper location inside the value.
 
-## 3. Phân biệt nơi phát sinh lỗi
+## 3. Identifying Where an Error Originates
 
-Một giá trị thường đi qua nhiều lớp trước khi đến resource. Lỗi có thể xuất hiện ở một trong các lớp sau:
+A value typically passes through multiple layers before reaching a resource. Errors can occur at any of these layers:
 
 ```mermaid
 flowchart TD
-    A[Tệp .tfvars hoặc biến môi trường] --> B[Input variable của module]
-    B --> C[Local và biểu thức HCL]
-    C --> D[Input variable của module con]
-    D --> E[Thuộc tính resource hoặc data source]
-    E --> F[Schema của provider]
+    A[.tfvars file or environment variable] --> B[Module input variable]
+    B --> C[Locals and HCL expressions]
+    C --> D[Child module input variable]
+    D --> E[Resource or data source attribute]
+    E --> F[Provider schema]
 ```
 
-| Nơi phát sinh | Dấu hiệu thường gặp | Cách bắt đầu kiểm tra |
+| Origin | Common symptoms | Where to start checking |
 | --- | --- | --- |
-| Tệp `.tfvars` hoặc `-var` | Diagnostic chỉ tới tệp giá trị đầu vào, nhắc tên `var.x`. | So sánh giá trị thực tế với `type` của biến. |
-| Khai báo `variable` | Diagnostic nhắc kiểu của biến hoặc giá trị mặc định. | Kiểm tra `type`, `default`, `nullable` và `validation`. |
-| Biểu thức trong `locals` | Diagnostic trỏ vào biểu thức, hàm hoặc phép truy cập thuộc tính. | Kiểm tra kiểu của từng toán hạng và kiểu kết quả mong muốn. |
-| Lời gọi module | Diagnostic nhắc input của module con hoặc vị trí gọi module. | Đối chiếu giá trị truyền vào với khai báo biến ở module được gọi. |
-| Thuộc tính resource/data source | Diagnostic nhắc thuộc tính không nhận kiểu đang truyền. | Đọc schema và tài liệu của resource trong đúng phiên bản provider. |
-| Hàm HCL | Diagnostic nhắc tên hàm và đối số không hợp lệ. | Kiểm tra số lượng đối số, kiểu đầu vào và kiểu trả về của hàm. |
+| `.tfvars` file or `-var` | Diagnostic points to the input values file and names `var.x`. | Compare the actual value against the variable's `type`. |
+| `variable` declaration | Diagnostic mentions variable type or default value. | Check `type`, `default`, `nullable`, and `validation`. |
+| Expression in `locals` | Diagnostic points to an expression, function, or attribute lookup. | Check each operand's type and expected result type. |
+| Module call | Diagnostic mentions a child module input or module call site. | Compare passed values with variable declarations in the called module. |
+| Resource/data source attribute | Diagnostic reports attribute cannot accept passed type. | Check schema and docs for the resource in the exact provider version. |
+| HCL function | Diagnostic names a function and invalid argument. | Check argument count, input types, and return type of the function. |
 
-Một module con có thể khai báo biến đúng kiểu nhưng module cha truyền dữ liệu sai hình dạng. Trong trường hợp đó, vị trí lỗi có thể trỏ tới lời gọi module hoặc phần khai báo input của module con. Cần đọc cả hai phía của hợp đồng: nơi khai báo biến và nơi cung cấp giá trị.
+A child module may declare a variable type properly while the parent module passes data of the wrong shape. In that case, the error location may point to either the module call or the child module's input declaration. Inspect both sides of the contract: where the variable is declared and where the value is provided.
 
-## 4. Thực hành 1: giá trị chuỗi được truyền vào biến số
+## 4. Lab 1: Passing a String Value to a Number Variable
 
-Tạo một cấu hình tối giản để quan sát lỗi.
+Create a minimal configuration to observe the error.
 
 **variables.tf**
 
 ```hcl
 variable "replicas" {
-  description = "Số lượng instance cần tạo"
+  description = "Number of instances to create"
   type        = number
 }
 ```
@@ -141,32 +141,32 @@ variable "replicas" {
 replicas = "many"
 ```
 
-Chạy:
+Run:
 
 ```bash
 terraform init
 terraform plan
 ```
 
-Terraform không thể chuyển chuỗi `"many"` thành một số nên báo lỗi khi kiểm tra giá trị của biến. Đường dẫn trong diagnostic cho biết biến nào không hợp lệ và tệp nào đã cung cấp giá trị.
+Terraform cannot convert `"many"` into a number, so it reports an error while checking the variable's value. The path in the diagnostic identifies which variable is invalid and which file supplied the value.
 
-Nếu nghiệp vụ thật sự cần số lượng instance, sửa giá trị đầu vào thành số:
+If the business requirement truly expects an instance count, fix the input value to a number:
 
 ```hcl
 replicas = 3
 ```
 
-Nếu giá trị ban đầu là chuỗi chứa chữ số, chẳng hạn `"3"`, Terraform có thể chuyển đổi chuỗi đó thành số trong ngữ cảnh tương thích. Dù vậy, với tệp cấu hình do nhóm quản lý, nên viết `3` để thể hiện đúng kiểu và tránh nhầm lẫn.
+If the original value was a numeric string such as `"3"`, Terraform can convert it to a number in compatible contexts. Even so, in team-managed configuration files, write `3` directly to reflect the true type and prevent confusion.
 
-**Cách suy luận:** biến khai báo `number`, vì vậy cần kiểm tra kiểu và ý nghĩa của giá trị ở nguồn. Không nên đổi biến sang `string` chỉ để làm biến mất thông báo lỗi nếu module thực sự cần một con số để tính toán `count`, kích thước hoặc số lượng bản sao.
+**Reasoning:** the variable declares `number`, so verify the type and meaning of the value at the source. Do not change the variable to `string` just to silence the error if the module genuinely needs a number for `count`, sizing, or replica counts.
 
-## 5. Thực hành 2: lỗi nằm sâu trong list hoặc map
+## 5. Lab 2: Errors Nested Inside a List or Map
 
-Với kiểu phức hợp, giá trị ngoài cùng có thể đúng dạng nhưng một phần tử bên trong lại sai kiểu.
+With complex types, the outer shape may match while an inner element has the wrong type.
 
-### Ví dụ list(number)
+### `list(number)` Example
 
-Khai báo:
+Declaration:
 
 ```hcl
 variable "ports" {
@@ -174,25 +174,25 @@ variable "ports" {
 }
 ```
 
-Giá trị đầu vào:
+Input value:
 
 ```hcl
 ports = [80, "https"]
 ```
 
-Terraform có thể chuyển chuỗi biểu diễn số thành số, nhưng không thể chuyển `"https"` thành `number`. Diagnostic thường mô tả phần tử không phù hợp, chẳng hạn `element 1`, vì chỉ số list bắt đầu từ 0.
+Terraform can convert numeric strings into numbers, but cannot convert `"https"` into `number`. The diagnostic typically identifies the invalid element—such as `element 1`, since list indices are zero-based.
 
-Nếu biến này đại diện cho cổng mạng, giá trị đúng phải là các số cổng:
+If this variable represents network ports, the valid value uses port numbers:
 
 ```hcl
 ports = [80, 443]
 ```
 
-Nếu mục đích là lưu tên giao thức, hãy dùng một biến khác có kiểu `list(string)` thay vì trộn số cổng và tên giao thức trong cùng danh sách.
+If the intent is storing protocol names, use a separate variable of type `list(string)` instead of mixing port numbers and protocol names in the same list.
 
-### Ví dụ map(number)
+### `map(number)` Example
 
-Khai báo:
+Declaration:
 
 ```hcl
 variable "instance_sizes" {
@@ -200,7 +200,7 @@ variable "instance_sizes" {
 }
 ```
 
-Giá trị đầu vào:
+Input value:
 
 ```hcl
 instance_sizes = {
@@ -209,9 +209,9 @@ instance_sizes = {
 }
 ```
 
-Khóa `production` có giá trị không chuyển đổi được thành số. Khi diagnostic nhắc khóa hoặc phần tử của map, hãy mở đúng nhánh dữ liệu đó. Nếu `large` là tên loại máy, cấu trúc biến cần được thiết kế lại thành `map(string)` hoặc thành `map(object(...))` với thuộc tính biểu diễn riêng kích thước và số lượng.
+The `production` key has a value that cannot convert to a number. When a diagnostic mentions a map key or element, inspect that exact branch of data. If `"large"` represents an instance size name, redesign the variable as `map(string)` or `map(object(...))` with separate attributes for size and count.
 
-Ví dụ dùng object để tách các thuộc tính có ý nghĩa khác nhau:
+Example using an object to separate attributes with distinct meanings:
 
 ```hcl
 variable "instance_profiles" {
@@ -222,7 +222,7 @@ variable "instance_profiles" {
 }
 ```
 
-Giá trị tương ứng:
+Corresponding value:
 
 ```hcl
 instance_profiles = {
@@ -233,11 +233,11 @@ instance_profiles = {
 }
 ```
 
-Thiết kế này giúp Terraform kiểm tra từng thuộc tính và diagnostic có thể chỉ rõ thuộc tính nào không phù hợp.
+This design lets Terraform validate each attribute individually, and diagnostics can pinpoint exactly which attribute does not match.
 
-## 6. Thực hành 3: object thiếu hoặc sai thuộc tính
+## 6. Lab 3: Missing or Mistyped Object Attributes
 
-Object phù hợp khi một giá trị có nhiều thuộc tính với ý nghĩa và kiểu khác nhau. Ví dụ:
+Objects fit values with multiple attributes of different meanings and types. Example:
 
 ```hcl
 variable "service" {
@@ -249,7 +249,7 @@ variable "service" {
 }
 ```
 
-Giá trị đúng:
+Valid value:
 
 ```hcl
 service = {
@@ -259,7 +259,7 @@ service = {
 }
 ```
 
-Giá trị sai kiểu:
+Mistyped value:
 
 ```hcl
 service = {
@@ -269,11 +269,11 @@ service = {
 }
 ```
 
-Diagnostic có thể chỉ tới `attribute "replicas"` và yêu cầu `number`. Hãy đối chiếu tên thuộc tính với kiểu được khai báo trong object. Nếu thuộc tính được gõ sai tên, ví dụ `replica` thay vì `replicas`, Terraform có thể báo thiếu thuộc tính bắt buộc hoặc bỏ qua thuộc tính không thuộc cấu trúc mong đợi tùy phép chuyển đổi object đang thực hiện. Cần so sánh toàn bộ tên thuộc tính, không chỉ sửa kiểu của giá trị.
+The diagnostic can point to `attribute "replicas"` and report that a `number` is required. Match attribute names against the declared object types. If an attribute name is misspelled—such as `replica` instead of `replicas`—Terraform may report a missing required attribute or drop the unrecognized attribute depending on the object conversion taking place. Compare all attribute names rather than fixing only the value type.
 
-### Thuộc tính tùy chọn
+### Optional Attributes
 
-Khi một thuộc tính thực sự có thể vắng mặt, có thể khai báo `optional` trong kiểu object:
+When an attribute can legitimately be absent, declare `optional` inside the object type:
 
 ```hcl
 variable "service" {
@@ -285,17 +285,17 @@ variable "service" {
 }
 ```
 
-Nếu không truyền `description`, Terraform đặt thuộc tính tùy chọn này thành `null`. Có thể cung cấp giá trị mặc định cho thuộc tính tùy chọn:
+If `description` is omitted, Terraform sets this optional attribute to `null`. You can also supply a default for an optional attribute:
 
 ```hcl
 description = optional(string, "Managed by Terraform")
 ```
 
-Chỉ dùng thuộc tính tùy chọn khi việc vắng mặt có ý nghĩa hợp lệ trong thiết kế module. Không biến một trường bắt buộc thành tùy chọn chỉ để che một lỗi dữ liệu đầu vào.
+Use optional attributes only when absence has a valid meaning in the module design. Do not turn a required field into an optional one merely to hide an input data error.
 
-## 7. Thực hành 4: nhầm lẫn giữa map, list và object
+## 7. Lab 4: Confusing Map, List, and Object
 
-Một lỗi phổ biến là dùng đúng giá trị nhưng sai cấu trúc. Ví dụ, cấu hình cần map theo tên môi trường:
+A common mistake is supplying valid values in the wrong structure. For example, a configuration expects a map keyed by environment name:
 
 ```hcl
 variable "regions" {
@@ -303,7 +303,7 @@ variable "regions" {
 }
 ```
 
-Giá trị phù hợp:
+Appropriate value:
 
 ```hcl
 regions = {
@@ -312,38 +312,38 @@ regions = {
 }
 ```
 
-Nếu truyền list:
+If a list is passed instead:
 
 ```hcl
 regions = ["ap-southeast-1", "ap-southeast-2"]
 ```
 
-Terraform có thể chuyển đổi một số cấu trúc tương thích, nhưng list không thể hiện khóa môi trường như hợp đồng map mong muốn. Không nên dựa vào chuyển đổi ngầm để giữ một cấu trúc mơ hồ. Hãy sửa đầu vào thành map hoặc đổi kiểu biến và cách truy cập nếu dữ liệu thật sự là danh sách.
+Terraform can convert some compatible structures, but a list does not express environment keys as required by the map contract. Do not rely on implicit conversions to keep an ambiguous structure. Fix the input to a map, or update the variable type and access pattern if the data is genuinely a list.
 
-So sánh cách truy cập:
+Comparing access patterns:
 
 ```hcl
 locals {
-  # List: truy cập bằng chỉ số
+  # List: accessed by index
   first_region = var.region_list[0]
 
-  # Map: truy cập bằng khóa
+  # Map: accessed by key
   prod_region = var.regions["production"]
 
-  # Object: truy cập bằng tên thuộc tính
+  # Object: accessed by attribute name
   service_name = var.service.name
 }
 ```
 
-Khi diagnostic nhắc `Invalid index` hoặc `Unsupported attribute`, lỗi có thể nằm ở cách truy cập giá trị chứ không phải giá trị đầu vào. Hãy xác định kiểu của biểu thức bên trái trước khi sửa chỉ số hoặc tên thuộc tính.
+When a diagnostic reports `Invalid index` or `Unsupported attribute`, the fault may lie in how the value is accessed rather than the input value itself. Check the type of the expression on the left before changing the index or attribute name.
 
-## 8. Thực hành 5: sai kiểu ở count, for_each và biểu thức điều kiện
+## 8. Lab 5: Wrong Types in count, for_each, and Conditional Expressions
 
-Một số đối số meta-argument có yêu cầu kiểu riêng. Đây là các vị trí thường gặp lỗi khi người học nhầm giá trị đúng về mặt nội dung với giá trị đúng về mặt kiểu.
+Certain meta-arguments have specific type requirements. These are frequent spots where learners confuse a semantically plausible value with the required data type.
 
-### `count` cần một số nguyên không âm
+### `count` requires a non-negative integer
 
-Ví dụ sai:
+Incorrect example:
 
 ```hcl
 variable "create_instance" {
@@ -356,7 +356,7 @@ resource "example_instance" "app" {
 }
 ```
 
-`count` cần số lượng instance, trong khi `var.create_instance` là boolean. Nếu chỉ cần tạo 0 hoặc 1 instance, chuyển boolean thành số bằng biểu thức điều kiện:
+`count` expects an instance count, whereas `var.create_instance` is a boolean. To create either 0 or 1 instance, convert the boolean to a number using a conditional expression:
 
 ```hcl
 resource "example_instance" "app" {
@@ -364,9 +364,9 @@ resource "example_instance" "app" {
 }
 ```
 
-### `for_each` cần map hoặc set(string)
+### `for_each` requires a map or `set(string)`
 
-Ví dụ sai:
+Incorrect example:
 
 ```hcl
 variable "instance_count" {
@@ -379,11 +379,11 @@ resource "example_instance" "app" {
 }
 ```
 
-`for_each` cần một map hoặc set chuỗi để tạo địa chỉ instance ổn định theo khóa hoặc phần tử. Nếu mục đích là tạo một số lượng instance xác định, dùng `count`. Nếu mỗi instance có cấu hình riêng, truyền map hoặc set phù hợp cho `for_each`.
+`for_each` requires a map or set of strings to generate stable instance addresses from keys or elements. If the goal is creating a fixed number of instances, use `count`. If each instance has distinct settings, pass a suitable map or set to `for_each`.
 
-### Hai nhánh conditional cần có kiểu kết quả tương thích
+### Both branches of a conditional must have compatible result types
 
-Biểu thức điều kiện có dạng `condition ? true_value : false_value`. Terraform phải xác định một kiểu kết quả có thể dùng cho cả hai nhánh. Ví dụ sau trộn một list chuỗi với một chuỗi đơn:
+A conditional expression has the form `condition ? true_value : false_value`. Terraform must determine a single result type usable across both branches. The following example mixes a list of strings with a single string:
 
 ```hcl
 locals {
@@ -391,7 +391,7 @@ locals {
 }
 ```
 
-Hai nhánh không biểu diễn cùng một cấu trúc. Nếu `targets` luôn phải là danh sách, hãy trả về list ở cả hai nhánh:
+The two branches do not represent the same structure. If `targets` must always be a list, return a list in both branches:
 
 ```hcl
 locals {
@@ -399,11 +399,11 @@ locals {
 }
 ```
 
-Khi đọc lỗi conditional, hãy so sánh kiểu của nhánh đúng và nhánh sai, sau đó xác định kiểu mà phần cấu hình phía sau cần nhận.
+When reading a conditional error, compare the types of the true and false branches, then verify what type downstream configuration expects.
 
-## 9. Thực hành 6: lỗi kiểu trong biểu thức và hàm HCL
+## 9. Lab 6: Type Errors in HCL Expressions and Functions
 
-Hàm HCL có yêu cầu về kiểu đối số. Ví dụ, `keys` nhận map và trả về danh sách khóa:
+HCL functions impose argument type requirements. For example, `keys` takes a map and returns a list of keys:
 
 ```hcl
 locals {
@@ -411,12 +411,12 @@ locals {
 }
 ```
 
-Nếu `var.services` được khai báo là `list(string)`, biểu thức truyền list vào hàm yêu cầu map. Diagnostic có thể chỉ tới lời gọi `keys(...)`. Hãy kiểm tra khai báo biến và ý định của biểu thức:
+If `var.services` is declared as `list(string)`, the expression passes a list into a function expecting a map. The diagnostic may point to the `keys(...)` call. Check both the variable declaration and the expression's intent:
 
-- Nếu dữ liệu cần khóa và giá trị, khai báo `map(...)`.
-- Nếu dữ liệu chỉ là danh sách tên, dùng trực tiếp list hoặc các hàm dành cho collection phù hợp.
+- If the data needs keys and values, declare `map(...)`.
+- If the data is simply a list of names, use the list directly or functions meant for that collection type.
 
-Các hàm chuyển đổi như `tostring`, `tonumber`, `tolist`, `toset` và `tomap` có thể làm rõ ý định chuyển kiểu:
+Conversion functions such as `tostring`, `tonumber`, `tolist`, `toset`, and `tomap` clarify conversion intent:
 
 ```hcl
 locals {
@@ -426,9 +426,9 @@ locals {
 }
 ```
 
-Chuyển đổi tường minh chỉ phù hợp khi giá trị nguồn có thể chuyển đổi và ngữ nghĩa của kiểu đích là đúng. `tonumber("web")` vẫn không thể tạo ra một số. `toset` loại bỏ phần tử trùng và không giữ thứ tự, nên không được dùng thay `list` nếu thứ tự hoặc số lần lặp có ý nghĩa.
+Explicit conversion is valid only when the source value is convertible and the target type's semantics are right. `tonumber("web")` still cannot produce a number. `toset` removes duplicates and discards ordering, so it should not replace `list` if order or multiplicity matters.
 
-Với dữ liệu không đáng tin cậy hoặc được đọc từ tệp ngoài, có thể kiểm tra khả năng chuyển đổi bằng `can` trong biểu thức validation:
+For untrusted data or values read from external files, check convertibility with `can` inside a validation expression:
 
 ```hcl
 variable "port_text" {
@@ -436,18 +436,18 @@ variable "port_text" {
 
   validation {
     condition     = can(tonumber(var.port_text))
-    error_message = "port_text phải là chuỗi biểu diễn được một số."
+    error_message = "port_text must be a string representing a valid number."
   }
 }
 ```
 
-`can` giúp kiểm tra liệu biểu thức có đánh giá thành công hay không trong ngữ cảnh phù hợp. Nó không thay thế việc khai báo kiểu chính xác và không sửa được lỗi cú pháp hoặc mọi lỗi tĩnh trong cấu hình.
+`can` tests whether an expression evaluates cleanly in the appropriate context. It does not replace proper type declarations, nor can it fix syntax errors or all static configuration issues.
 
-## 10. `null`, giá trị mặc định và thuộc tính không được cung cấp
+## 10. `null`, Default Values, and Unprovided Attributes
 
-`null` biểu thị không có giá trị. Trong nhiều ngữ cảnh, Terraform hiểu `null` như việc bỏ qua một đối số hoặc thuộc tính tùy chọn để provider hoặc cấu hình áp dụng hành vi mặc định. Tuy nhiên, điều này phụ thuộc vào vị trí và schema của thuộc tính.
+`null` represents no value. In many contexts, Terraform treats `null` as omitting an optional argument or attribute so the provider or configuration applies default behavior. However, exact behavior depends on the location and the attribute's schema.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "description" {
@@ -456,7 +456,7 @@ variable "description" {
 }
 ```
 
-Biến trên có thể nhận `null` theo mặc định. Nếu khai báo `nullable = false`, biến không được nhận giá trị null:
+This variable defaults to `null`. If `nullable = false` is set, the variable cannot accept `null`:
 
 ```hcl
 variable "environment" {
@@ -465,28 +465,28 @@ variable "environment" {
 }
 ```
 
-Khi diagnostic nhắc giá trị null không hợp lệ, hãy kiểm tra:
+When a diagnostic reports an invalid null value, check:
 
-- Biến có `default = null` hay không.
-- Nguồn truyền biến có thực sự cung cấp giá trị hay không.
-- Biến có `nullable = false` hay không.
-- Thuộc tính ở resource có chấp nhận bỏ trống theo schema provider hay không.
-- Một local hoặc biểu thức điều kiện có trả về `null` trong một nhánh hay không.
+- Whether the variable has `default = null`.
+- Whether the variable source actually supplied a value.
+- Whether the variable sets `nullable = false`.
+- Whether the resource attribute allows omission in the provider schema.
+- Whether a local or conditional expression returns `null` in one branch.
 
-Không tự động thay `null` bằng chuỗi rỗng `""`, số `0` hoặc `false`. Mỗi giá trị có ý nghĩa riêng. Chọn giá trị thay thế dựa trên quy tắc nghiệp vụ của module.
+Do not blindly replace `null` with an empty string `""`, `0`, or `false`. Each value has its own meaning. Choose replacement values based on the module's business rules.
 
-## 11. Dùng công cụ để khoanh vùng lỗi
+## 11. Using Tools to Isolate Errors
 
-Các lệnh Terraform cung cấp góc nhìn khác nhau. Chọn lệnh theo câu hỏi cần trả lời.
+Different Terraform commands offer different views. Pick the command matching the question you need to answer.
 
-| Lệnh | Giúp kiểm tra | Giới hạn cần nhớ |
+| Command | Checks | Limitations to remember |
 | --- | --- | --- |
-| `terraform fmt -check` | Định dạng tệp HCL. | Không kiểm tra đầy đủ tính đúng đắn về kiểu hoặc nghiệp vụ. |
-| `terraform validate` | Cú pháp, cấu trúc và tính nhất quán nội bộ của cấu hình trong thư mục đã khởi tạo. | Không thay thế việc kiểm tra với giá trị đầu vào và môi trường thực tế bằng plan. |
-| `terraform plan` | Đánh giá cấu hình với biến đầu vào, state và provider để lập kế hoạch thay đổi. | Có thể cần backend, credential và kết nối tới nền tảng; không thực hiện apply. |
-| `terraform console` | Thử biểu thức và quan sát giá trị hoặc kiểu trong ngữ cảnh cấu hình. | Không thay thế plan hoặc kiểm tra schema từ provider trong mọi trường hợp. |
+| `terraform fmt -check` | HCL file formatting. | Does not fully verify type or business correctness. |
+| `terraform validate` | Syntax, structure, and internal configuration consistency in an initialized directory. | Does not replace testing against real inputs and environments with `plan`. |
+| `terraform plan` | Evaluates configuration with input variables, state, and providers to plan changes. | May require backends, credentials, and platform connectivity; does not apply. |
+| `terraform console` | Tests expressions and inspects values or types in the configuration context. | Does not replace `plan` or provider schema checks in all scenarios. |
 
-### Bước 1: kiểm tra cú pháp và cấu trúc
+### Step 1: check syntax and structure
 
 ```bash
 terraform fmt -check -recursive
@@ -494,23 +494,23 @@ terraform init
 terraform validate
 ```
 
-`fmt` kiểm tra định dạng. `init` chuẩn bị provider và module. `validate` kiểm tra cấu hình sau khi thư mục làm việc được khởi tạo. Nếu validate báo lỗi, đọc file và dòng trước khi chuyển sang kiểm tra dữ liệu runtime.
+`fmt` checks formatting. `init` prepares providers and modules. `validate` checks the configuration once the working directory is initialized. If `validate` reports errors, read the file and line numbers before investigating runtime data.
 
-### Bước 2: chạy plan với đúng bộ biến
+### Step 2: run plan with the right variable set
 
 ```bash
 terraform plan -var-file="development.tfvars"
 ```
 
-Nếu lỗi chỉ xuất hiện khi chạy plan, hãy kiểm tra tệp biến, biến môi trường `TF_VAR_...`, đối số `-var` và giá trị mặc định. Đảm bảo lệnh đang dùng đúng workspace và đúng tệp biến của môi trường cần kiểm tra.
+If an error appears only during `plan`, check variable files, `TF_VAR_...` environment variables, `-var` arguments, and default values. Confirm the command uses the intended workspace and the right variable file for the target environment.
 
-### Bước 3: quan sát biểu thức trong console
+### Step 3: inspect expressions in the console
 
 ```bash
 terraform console -var-file="development.tfvars"
 ```
 
-Trong console, có thể đánh giá một biểu thức hoặc xem kiểu của giá trị:
+Inside the console, evaluate an expression or inspect a value's type:
 
 ```hcl
 var.service
@@ -519,28 +519,28 @@ var.service.replicas
 type(var.service.replicas)
 ```
 
-Hàm `type` hữu ích trong Terraform console để xem cấu trúc kiểu thực tế của một biểu thức. Nó phục vụ việc chẩn đoán tương tác và không phải hàm để gọi trong cấu hình `.tf` thông thường.
+The `type` function is helpful in Terraform console for viewing the actual inferred type structure of an expression. It is meant for interactive diagnostics rather than normal `.tf` configuration files.
 
-Nếu cấu hình không thể khởi tạo console vì lỗi hiện tại, hãy giảm ví dụ xuống một cấu hình nhỏ, giữ lại biến và biểu thức liên quan, rồi kiểm tra từng phần. Không chỉnh sửa trực tiếp dữ liệu state để thử nghiệm lỗi kiểu.
+If the configuration cannot initialize the console due to an existing error, isolate the issue into a minimal configuration keeping only the relevant variables and expressions, then test piece by piece. Never edit state files directly to experiment with type errors.
 
-## 12. Quy trình lần theo lỗi từ thông báo đến dòng cấu hình
+## 12. Workflow for Tracing an Error from Message to Configuration Line
 
-Khi gặp lỗi kiểu dữ liệu, thực hiện lần lượt:
+When encountering a data type error, proceed in order:
 
-1. **Đọc tên diagnostic.** Xác định lỗi liên quan input variable, resource attribute, function argument, index hay conditional expression.
-2. **Ghi lại vị trí.** Mở đúng tệp và dòng mà Terraform chỉ ra; nếu lỗi nhắc biến được khai báo ở tệp khác, mở thêm khai báo đó trong cùng phạm vi dự án.
-3. **Xác định kiểu mong đợi.** Đọc `type` của variable, kiểu kết quả của biểu thức hoặc schema provider của thuộc tính.
-4. **Xác định giá trị thực tế.** Kiểm tra `.tfvars`, biến môi trường, giá trị mặc định, local hoặc input truyền từ module cha.
-5. **Lần theo cấu trúc lồng nhau.** Nếu diagnostic nêu `attribute`, `element` hoặc khóa map, đi đúng nhánh đó trong dữ liệu.
-6. **Sửa tại nguồn phù hợp.** Chỉnh giá trị đầu vào, khai báo kiểu hoặc biểu thức dựa trên ý nghĩa mong muốn.
-7. **Chạy lại kiểm tra.** Dùng `terraform validate` và `terraform plan` với cùng bộ biến để xác nhận lỗi đã hết và thay đổi dự kiến vẫn đúng.
-8. **Review diff.** Kiểm tra việc sửa kiểu không làm thay đổi ngoài ý muốn số lượng resource, khóa `for_each`, giá trị mặc định hoặc thuộc tính được gửi tới provider.
+1. **Read the diagnostic summary.** Determine whether it involves an input variable, resource attribute, function argument, index, or conditional expression.
+2. **Note the location.** Open the exact file and line Terraform points to; if the error references a variable declared in another file, open that declaration within the same project scope as well.
+3. **Identify the expected type.** Read the variable's `type`, the expression's expected result type, or the attribute's provider schema.
+4. **Identify the actual value.** Inspect `.tfvars`, environment variables, defaults, locals, or inputs passed from a parent module.
+5. **Follow nested structures.** If the diagnostic specifies an `attribute`, `element`, or map key, trace that exact branch of the data.
+6. **Fix at the appropriate source.** Adjust the input value, type declaration, or expression according to intended semantics.
+7. **Re-run checks.** Run `terraform validate` and `terraform plan` with the same variables to confirm the error is resolved and planned changes remain accurate.
+8. **Review the diff.** Verify that fixing the type did not unintentionally alter resource counts, `for_each` keys, default values, or attributes sent to the provider.
 
-Nếu lỗi xuất hiện trong module con, hãy lần theo chuỗi: biến của module cha → biểu thức truyền vào lời gọi module → khai báo biến của module con → biểu thức sử dụng biến trong module con. Cách này giúp tránh sửa nhầm nơi chỉ hiển thị lỗi mà không phải nguồn dữ liệu sai.
+If an error appears in a child module, trace the chain: parent module variable -> expression passed into module call -> child module variable declaration -> expression using the variable in the child module. This avoids patching a symptom site instead of the actual bad data source.
 
-## 13. Bài tập tổng hợp: sửa cấu hình dịch vụ
+## 13. Comprehensive Exercise: Fixing a Service Configuration
 
-Xét cấu hình sau:
+Examine the following configuration:
 
 **variables.tf**
 
@@ -566,16 +566,16 @@ service = {
 }
 ```
 
-Hãy phân tích từng thuộc tính:
+Analyze each attribute:
 
-| Thuộc tính | Kiểu yêu cầu | Giá trị đang truyền | Vấn đề |
+| Attribute | Required type | Supplied value | Issue |
 | --- | --- | --- | --- |
-| `name` | `string` | `"orders-api"` | Phù hợp. |
-| `replicas` | `number` | `"three"` | Không thể chuyển thành số. |
-| `enabled` | `bool` | `"yes"` | Không phải biểu diễn boolean hợp lệ để chuyển đổi. |
-| `ports` | `list(number)` | `[80, "https"]` | Phần tử thứ hai không thể chuyển thành số. |
+| `name` | `string` | `"orders-api"` | Valid. |
+| `replicas` | `number` | `"three"` | Cannot convert to a number. |
+| `enabled` | `bool` | `"yes"` | Not a valid boolean representation for conversion. |
+| `ports` | `list(number)` | `[80, "https"]` | Second element cannot convert to a number. |
 
-Một phiên bản sửa nếu mục đích là tạo ba bản sao, bật dịch vụ và mở cổng 80 cùng 443:
+A corrected version if the intent is running three replicas, enabling the service, and opening ports 80 and 443:
 
 ```hcl
 service = {
@@ -586,7 +586,7 @@ service = {
 }
 ```
 
-Sau khi sửa, chạy:
+After fixing, run:
 
 ```bash
 terraform fmt -check -recursive
@@ -594,34 +594,34 @@ terraform validate
 terraform plan -var-file="terraform.tfvars"
 ```
 
-Nếu cấu hình còn resource sử dụng các thuộc tính này, kiểm tra biểu thức tương ứng có đúng ý nghĩa: `replicas` được dùng cho số lượng, `enabled` điều khiển điều kiện tạo tài nguyên và `ports` được truyền vào thuộc tính có schema nhận danh sách số. Một plan không còn lỗi kiểu vẫn cần được review về hành vi hạ tầng trước khi apply.
+If the configuration also has resources consuming these attributes, verify that each expression matches its intended meaning: `replicas` controls instance count, `enabled` governs conditional resource creation, and `ports` goes to an attribute whose schema accepts a list of numbers. Even a plan with zero type errors must be reviewed for infrastructure behavior before applying.
 
-## 14. Những cách sửa dễ gây lỗi thứ cấp
+## 14. Quick Fixes That Cause Secondary Bugs
 
-| Cách sửa vội | Vì sao rủi ro | Cách làm tốt hơn |
+| Hasty fix | Why it is risky | Better approach |
 | --- | --- | --- |
-| Đổi mọi biến thành `string`. | Làm mất thông tin kiểu; các phép tính và meta-argument vẫn cần số, boolean hoặc collection phù hợp. | Giữ kiểu phản ánh ý nghĩa dữ liệu. |
-| Bọc giá trị bằng `tostring` hoặc `tonumber` để hết lỗi. | Có thể tạo chuyển đổi sai ngữ nghĩa hoặc phát sinh lỗi runtime khi dữ liệu không chuyển đổi được. | Xác minh dữ liệu nguồn và chỉ chuyển kiểu khi có lý do rõ ràng. |
-| Thay `null` bằng `""`, `0` hoặc `false` tùy tiện. | Thay đổi hành vi mặc định và có thể tạo resource với giá trị không mong muốn. | Xác định ý nghĩa của trường không có giá trị. |
-| Đổi list thành set để loại phần tử trùng. | Set không giữ thứ tự và có thể làm thay đổi cách ánh xạ phần tử. | Chọn collection theo yêu cầu về thứ tự, tính duy nhất và khóa. |
-| Nới kiểu object hoặc dùng `any` cho tất cả biến. | Làm hợp đồng module yếu đi và lỗi có thể xuất hiện muộn ở nơi sử dụng. | Khai báo kiểu cụ thể; chỉ dùng kiểu động khi module thực sự cần nhận nhiều hình dạng dữ liệu. |
-| Sửa resource chỉ vì diagnostic trỏ vào resource. | Giá trị sai có thể bắt nguồn từ tfvars hoặc module cha. | Lần ngược đường đi của giá trị đến nguồn phát sinh. |
+| Changing every variable to `string`. | Loses type information; arithmetic and meta-arguments still need numbers, booleans, or collections. | Keep types reflecting data semantics. |
+| Wrapping values in `tostring` or `tonumber` to silence errors. | Can cause semantically wrong conversions or runtime errors when values are unconvertible. | Verify source data and convert only with clear justification. |
+| Arbitrarily replacing `null` with `""`, `0`, or `false`. | Changes default behavior and can provision resources with unintended values. | Clarify what an absent field should mean. |
+| Switching `list` to `set` to eliminate duplicates. | Sets do not preserve order and can change how items map. | Pick collections based on ordering, uniqueness, and key requirements. |
+| Loosening object types or using `any` for all variables. | Weakens the module contract and pushes failures downstream to usage sites. | Declare explicit types; use dynamic types only when the module genuinely accepts multiple shapes. |
+| Editing the resource solely because the diagnostic pointed there. | Bad data may originate from `.tfvars` or a parent module. | Trace the value path back to its origin. |
 
-`any` là một ràng buộc kiểu động dùng trong một số tình huống cần chấp nhận nhiều dạng dữ liệu; nó không phải lựa chọn mặc định để né việc thiết kế kiểu. Khi dùng `any`, module vẫn cần kiểm tra và sử dụng giá trị một cách nhất quán.
+`any` is a dynamic type constraint meant for situations requiring multiple data shapes; it is not a default escape hatch to avoid type design. Even when using `any`, modules must inspect and use values consistently.
 
-## 15. Checklist khi review lỗi kiểu dữ liệu
+## 15. Checklist When Reviewing Data Type Errors
 
-Trước khi đánh dấu một lỗi đã được xử lý, hãy tự kiểm tra:
+Before marking an error resolved, verify:
 
-- Đã đọc toàn bộ diagnostic, gồm tên lỗi, file, dòng và phần mô tả kiểu mong đợi chưa?
-- Đã xác định giá trị đến từ `.tfvars`, biến môi trường, default, local hay module cha chưa?
-- Đã đối chiếu `type` của variable với cấu trúc thực tế của giá trị chưa?
-- Với list, map hoặc object lồng nhau, đã kiểm tra đúng phần tử, khóa và thuộc tính được nêu trong lỗi chưa?
-- Nếu lỗi nằm ở resource, đã đối chiếu schema của đúng provider và phiên bản provider chưa?
-- Việc sửa có giữ đúng ý nghĩa nghiệp vụ và không làm thay đổi ngoài ý muốn `count`, `for_each` hoặc địa chỉ resource không?
-- Đã chạy lại `terraform validate` và `terraform plan` với đúng bộ biến chưa?
-- Đã review diff cấu hình và plan trước khi yêu cầu apply chưa?
+- Have you read the entire diagnostic, including summary, file, line, and expected type description?
+- Have you identified whether the value comes from `.tfvars`, environment variables, defaults, locals, or a parent module?
+- Have you checked the variable's `type` against the value's actual structure?
+- For nested lists, maps, or objects, have you inspected the exact element, key, or attribute named in the error?
+- If the error is on a resource, have you checked the schema for the exact provider and provider version?
+- Does the fix preserve business intent without inadvertently changing `count`, `for_each`, or resource addresses?
+- Have you re-run `terraform validate` and `terraform plan` with the appropriate variable set?
+- Have you reviewed the configuration and plan diff before requesting apply?
 
-## Kết luận
+## Conclusion
 
-Đọc lỗi kiểu dữ liệu trong Terraform là quá trình đối chiếu giá trị thực tế với hợp đồng kiểu tại nơi sử dụng. Diagnostic cung cấp tên lỗi, vị trí và đường dẫn tới phần tử không phù hợp; việc lần theo dữ liệu từ tệp biến qua module, local và resource giúp tìm đúng nguồn sai. Kết hợp khai báo kiểu cụ thể, chuyển đổi có chủ đích, `terraform validate`, `terraform plan` và `terraform console` giúp sửa lỗi có căn cứ và giữ cho cấu hình hạ tầng dễ hiểu, dễ kiểm thử và an toàn khi review.
+Reading data type errors in Terraform is the process of comparing actual values against the type contract where they are used. Diagnostics provide the error summary, location, and path to the mismatched element; tracing data from variable files through modules, locals, and resources locates the true source of the fault. Combining explicit type declarations, intentional conversions, `terraform validate`, `terraform plan`, and `terraform console` makes fixes well-founded and keeps infrastructure configurations clear, testable, and safe to review.

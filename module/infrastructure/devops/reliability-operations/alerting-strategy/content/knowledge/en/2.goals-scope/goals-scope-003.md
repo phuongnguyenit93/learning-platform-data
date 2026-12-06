@@ -1,137 +1,137 @@
-# Xác định điều kiện cần đánh thức người trực ngay lập tức
+# Determining Conditions That Require Immediate On-Call Paging
 
-Trong **DEVOPS_ALERTING_STRATEGY**, mục tiêu của cảnh báo vận hành là giúp đội ngũ nhận ra sự cố đủ sớm để giảm ảnh hưởng tới người dùng. Một cảnh báo đánh thức người trực (page) tạo ra gián đoạn có chủ ý: người nhận có thể đang ngoài giờ, đang nghỉ hoặc đang xử lý việc khác. Vì vậy, chỉ nên page khi tình huống cần một người có trách nhiệm phản ứng ngay và phản ứng đó có khả năng thay đổi kết quả.
+In **DEVOPS_ALERTING_STRATEGY**, the goal of operational alerting is to help teams recognize incidents early enough to reduce user impact. An alert that wakes up the on-call engineer (a page) creates an intentional interruption: the recipient may be off-hours, resting, or handling other work. Therefore, you should only page when a situation requires an accountable person to respond immediately and that response can change the outcome.
 
-Quyết định page cần dựa trên sức khỏe dịch vụ, mức độ ảnh hưởng thực tế hoặc sắp xảy ra, và mục tiêu dịch vụ (SLO). CPU cao, một pod khởi động lại hay một lần kiểm tra thất bại có thể là tín hiệu điều tra hữu ích, nhưng tự chúng chưa chứng minh rằng cần đánh thức con người.
+Paging decisions must be grounded in service health, actual or imminent impact, and Service Level Objectives (SLOs). High CPU, a pod restart, or a single failed check can be useful investigation signals, but by themselves they do not prove that a human needs to be woken up.
 
-## 1. Phân biệt page với cảnh báo thông thường
+## 1. Distinguishing a Page from a Standard Alert
 
-Một tín hiệu giám sát cho biết hệ thống đang có điều gì đó khác thường. Một cảnh báo page phải trả lời thêm ba câu hỏi:
+A monitoring signal indicates something unusual is happening in the system. A paging alert must answer three additional questions:
 
-1. **Có ảnh hưởng đáng kể tới người dùng hoặc hoạt động kinh doanh không?** Ví dụ: người dùng không thể đăng nhập, thanh toán thất bại, API quan trọng vượt mục tiêu độ trễ hoặc dữ liệu không được xử lý đúng hạn.
-2. **Có cần hành động của con người ngay bây giờ không?** Nếu chờ tới giờ làm việc tiếp theo, phạm vi ảnh hưởng hoặc thiệt hại có tăng đáng kể không?
-3. **Người trực có thể làm gì để cải thiện tình hình không?** Có hành động giảm thiểu, chuyển hướng lưu lượng, khôi phục thành phần, dừng một thay đổi hoặc kích hoạt quy trình ứng phó phù hợp không?
+1. **Is there significant impact on users or business operations?** For example: users cannot log in, payments are failing, a critical API exceeds latency targets, or data is not processed on time.
+2. **Is human action required right now?** If you wait until the next business hours, will the scope of impact or damage grow significantly?
+3. **Can the on-call responder do something to improve the situation?** Are there mitigations, traffic shifts, component recoveries, change rollbacks, or response procedures to invoke?
 
-Thông thường, chỉ page khi cả ba câu trả lời đều là “có”. Một rủi ro nghiêm trọng và có căn cứ sắp gây ảnh hưởng lớn cũng có thể cần page trước khi người dùng bắt đầu báo lỗi; không phải đợi sự cố lan rộng mới hành động. Ngược lại, nếu không có hành động khẩn cấp nào có thể thực hiện, tín hiệu nên được ghi nhận để điều tra hoặc xử lý theo lịch.
+Normally, only page when all three answers are "yes." A severe, well-substantiated risk of imminent major impact may also warrant a page before users begin reporting errors; you do not have to wait for an incident to spread before acting. Conversely, if no urgent action can be taken, the signal should be recorded for scheduled investigation or follow-up.
 
-| Loại thông báo | Khi nào dùng | Kỳ vọng với người nhận |
+| Notification Type | When to Use | Expectation for Recipient |
 |---|---|---|
-| Page | Ảnh hưởng nghiêm trọng hoặc sắp xảy ra, cần người phản ứng ngay | Xác nhận tiếp nhận và bắt đầu xử lý trong thời hạn trực |
-| Ticket hoặc thông báo theo giờ làm việc | Có vấn đề cần khắc phục nhưng chưa cần can thiệp ngay | Điều tra và xử lý theo mức ưu tiên đã thống nhất |
-| Dashboard hoặc log | Cần quan sát xu hướng, chẩn đoán hoặc lưu bằng chứng | Chủ động tra cứu khi điều tra hoặc rà soát |
+| Page | Severe or imminent impact requiring immediate human response | Acknowledge receipt and begin handling within on-call SLA |
+| Ticket or business-hours notification | Issue needing remediation without requiring immediate intervention | Investigate and resolve according to agreed priority |
+| Dashboard or log | Trend observation, diagnosis, or evidence retention | Proactively consult during investigations or reviews |
 
-Không nên biến mọi cảnh báo thành page. Nếu mọi dao động nhỏ đều đánh thức người trực, đội ngũ sẽ dần bỏ qua cảnh báo, phản ứng chậm hơn khi có sự cố thật và khó duy trì lịch trực bền vững.
+Do not turn every alert into a page. If every minor fluctuation wakes the on-call engineer, teams gradually tune out alerts, respond more slowly to real incidents, and struggle to sustain a healthy on-call rotation.
 
-## 2. Đo mức độ ảnh hưởng tới người dùng
+## 2. Measuring User Impact
 
-Hãy bắt đầu từ hành vi mà người dùng cần thực hiện, sau đó chọn tín hiệu phản ánh trực tiếp hành vi đó. Với một dịch vụ web hoặc API, các tín hiệu thường hữu ích gồm:
+Start from the behavior users need to perform, then select signals that directly reflect that behavior. For a web service or API, useful signals typically include:
 
-- **Tính sẵn sàng:** tỷ lệ yêu cầu hợp lệ được xử lý thành công; khả năng đăng nhập, tìm kiếm, thanh toán hoặc hoàn tất một luồng nghiệp vụ quan trọng.
-- **Độ trễ:** thời gian phản hồi của yêu cầu, đặc biệt là các phân vị cao như p95 hoặc p99 khi độ trễ của một nhóm người dùng có thể bị che khuất bởi giá trị trung bình.
-- **Tính chính xác và toàn vẹn:** kết quả trả về sai, giao dịch bị ghi nhận hai lần, dữ liệu bị mất hoặc trạng thái không nhất quán.
-- **Khả năng xử lý đúng hạn:** tuổi của công việc lâu nhất trong hàng đợi, độ trễ xử lý sự kiện hoặc nguy cơ bỏ lỡ thời hạn nghiệp vụ.
-- **Sức chứa và khả năng phục hồi:** dấu hiệu cạn tài nguyên hoặc mất dự phòng khi chúng cho thấy dịch vụ sắp không thể đáp ứng tải.
+- **Availability:** proportion of valid requests handled successfully; ability to log in, search, pay, or complete a critical business flow.
+- **Latency:** request response time, especially high percentiles like p95 or p99 where latency affecting a subset of users can be masked by averages.
+- **Accuracy and integrity:** incorrect returned results, duplicate recorded transactions, lost data, or inconsistent state.
+- **Timeliness:** age of the oldest queued job, event processing delay, or risk of missing a business deadline.
+- **Capacity and resilience:** signs of resource exhaustion or loss of redundancy indicating the service is about to lose the ability to handle load.
 
-Đánh giá ảnh hưởng theo nhiều chiều, không chỉ nhìn vào một phần trăm:
+Evaluate impact across multiple dimensions rather than looking at a single percentage:
 
-- **Phạm vi:** một người dùng, một tenant, một vùng địa lý hay toàn bộ dịch vụ.
-- **Mức độ:** thao tác bị chậm, bị lỗi tạm thời hay hoàn toàn không thể thực hiện.
-- **Thời gian:** ảnh hưởng kéo dài bao lâu và có đang tăng nhanh không.
-- **Tầm quan trọng:** luồng nghiệp vụ có phải chức năng cốt lõi, có thời hạn hoặc có tác động dây chuyền không.
+- **Scope:** a single user, a tenant, a geographic region, or the entire service.
+- **Severity:** operations are slow, failing intermittently, or completely unavailable.
+- **Duration:** how long impact has lasted and whether it is accelerating.
+- **Criticality:** whether the business flow is core, time-sensitive, or has cascading effects.
 
-Kết hợp tỷ lệ với số lượng tuyệt đối. Chẳng hạn, tỷ lệ lỗi 50% từ hai yêu cầu có thể chỉ là một mẫu quá nhỏ; ngược lại, 1% lỗi trên hàng triệu yêu cầu có thể ảnh hưởng tới rất nhiều người. Với dịch vụ ít lưu lượng, có thể dùng số lỗi tối thiểu, kiểm tra tổng hợp (synthetic check) hoặc tín hiệu từ luồng nghiệp vụ để tránh kết luận từ một mẫu không đủ lớn.
+Combine rates with absolute counts. For instance, a 50% error rate across two requests may simply be too small a sample; conversely, a 1% error rate across millions of requests can affect a great many people. For low-traffic services, use minimum error counts, synthetic checks, or business-flow signals to avoid drawing conclusions from an insufficiently large sample.
 
-## 3. Dùng SLO và error budget để xác định mức khẩn cấp
+## 3. Using SLOs and Error Budgets to Determine Urgency
 
-SLO mô tả mức độ tin cậy mà dịch vụ cam kết đạt được trong một khoảng thời gian. SLI là phép đo dùng để đánh giá SLO, ví dụ tỷ lệ yêu cầu thành công hoặc tỷ lệ yêu cầu hoàn tất dưới ngưỡng độ trễ. Phần lỗi được SLO cho phép trong kỳ được gọi là **error budget**.
+An SLO describes the reliability level a service commits to achieve over a time period. An SLI is the measurement used to evaluate the SLO, such as the ratio of successful requests or requests completing under a latency threshold. The portion of errors permitted by the SLO within the period is called the **error budget**.
 
-Tốc độ tiêu thụ error budget (burn rate) giúp so sánh tình hình hiện tại với mức lỗi cho phép:
+The error budget burn rate helps compare the current situation against the permitted error level:
 
 \[
-\text{burn rate} = \frac{\text{error ratio quan sát được}}{\text{error ratio cho phép theo SLO}}
+\text{burn rate} = \frac{\text{observed error ratio}}{\text{SLO-allowed error ratio}}
 \]
 
-Ví dụ, một dịch vụ có SLO 99,9% trong 30 ngày cho phép error ratio là 0,1%. Nếu error ratio quan sát được là 1,44%, burn rate bằng 14,4 lần. Nếu tốc độ đó kéo dài một giờ, dịch vụ tiêu thụ khoảng 2% error budget của chu kỳ 30 ngày:
+For example, a service with a 99.9% SLO over 30 days allows an error ratio of 0.1%. If the observed error ratio is 1.44%, the burn rate is 14.4x. If that rate persists for one hour, the service consumes roughly 2% of the 30-day cycle's error budget:
 
 \[
-14{,}4 \times \frac{1\text{ giờ}}{30 \times 24\text{ giờ}} = 2\%
+14.4 \times \frac{1\text{ hour}}{30 \times 24\text{ hours}} = 2\%
 \]
 
-Burn rate cao trong một khoảng ngắn có thể báo hiệu sự cố đang làm cạn ngân sách lỗi rất nhanh. Burn rate thấp hơn nhưng kéo dài có thể cho thấy chất lượng dịch vụ đang suy giảm dai dẳng. Vì vậy, cảnh báo SLO thường kết hợp **cửa sổ ngắn** để phát hiện thay đổi nhanh và **cửa sổ dài** để xác nhận ảnh hưởng có ý nghĩa. Ví dụ tham khảo thường dùng cho SLO 30 ngày là burn rate 14,4 lần trên cặp cửa sổ 5 phút/1 giờ, hoặc 6 lần trên cặp 30 phút/6 giờ. Đây là điểm khởi đầu để thiết kế, không phải ngưỡng áp dụng máy móc cho mọi dịch vụ.
+A high burn rate over a short interval can signal an incident rapidly exhausting the error budget. A lower but sustained burn rate can indicate persistent service quality degradation. Therefore, SLO alerting commonly combines a **short window** to detect rapid changes and a **long window** to confirm meaningful impact. Commonly referenced starting points for a 30-day SLO include a 14.4x burn rate on a 5-minute/1-hour window pair, or 6x on a 30-minute/6-hour pair. These are design starting points, not thresholds to apply mechanically to every service.
 
-Khi chọn ngưỡng, cần xác định rõ:
+When selecting thresholds, clearly define:
 
-1. SLI nào đại diện cho trải nghiệm người dùng và yêu cầu nào được tính vào mẫu số.
-2. SLO áp dụng cho dịch vụ, luồng nghiệp vụ hay nhóm người dùng nào.
-3. Mức tiêu thụ error budget nào đủ nhanh để cần phản ứng ngay.
-4. Cửa sổ ngắn và dài nào giúp loại bỏ dao động nhất thời nhưng vẫn phát hiện sự cố kịp lúc.
+1. Which SLI represents user experience and which requests count in the denominator.
+2. Which service, business flow, or user group the SLO applies to.
+3. What error budget burn rate is fast enough to require immediate response.
+4. Which short and long windows filter transient noise while still catching incidents in time.
 
-Không page chỉ vì một chỉ số vừa vượt SLO trong một mẫu nhỏ. Hãy xác nhận lưu lượng đủ lớn, dùng các cửa sổ đo phù hợp và kiểm tra xem tín hiệu có phản ánh tác động thật hay không. Với lỗi nghiêm trọng như mất hoàn toàn khả năng thanh toán hoặc sai lệch dữ liệu, có thể cần ngưỡng phát hiện trực tiếp và nhanh hơn thay vì chờ đủ thời gian để burn rate tích lũy.
+Do not page merely because a metric briefly crosses an SLO over a small sample. Confirm sufficient traffic volume, use appropriate measurement windows, and check whether the signal reflects real impact. For catastrophic failures such as complete loss of payment capability or data corruption, faster direct detection thresholds may be needed instead of waiting for burn rate to accumulate.
 
-## 4. Gắn mức độ nghiêm trọng với hành động cần thiết
+## 4. Mapping Severity to Required Action
 
-Mức độ nghiêm trọng nên mô tả ảnh hưởng và thời hạn phản ứng, không chỉ mô tả tên kỹ thuật của thành phần bị lỗi. Một cách phân loại tham khảo:
+Severity levels should describe impact and response deadlines, not simply the technical name of a failing component. A reference classification:
 
-| Mức | Điều kiện điển hình | Cách xử lý |
+| Level | Typical Conditions | Handling |
 |---|---|---|
-| P1 – Khẩn cấp | Dịch vụ cốt lõi ngừng hoạt động hoặc suy giảm diện rộng; dữ liệu có nguy cơ mất/sai; nhiều người dùng không thể hoàn tất luồng quan trọng | Page ngay cho đội chịu trách nhiệm; điều phối ứng phó sự cố theo quy trình |
-| P2 – Cao | Ảnh hưởng có giới hạn nhưng đang tăng, không có giải pháp thay thế phù hợp hoặc sắp vi phạm thời hạn nghiệp vụ | Page đội trực nếu cần hành động trong ca trực hiện tại; đánh giá phạm vi và xu hướng |
-| P3 – Bình thường | Có bất thường hoặc suy giảm nhỏ, ổn định; chưa cần can thiệp ngoài giờ | Tạo ticket hoặc thông báo theo giờ làm việc; theo dõi trên dashboard |
-| P4 – Thông tin | Sự kiện vận hành, thay đổi trạng thái hoặc tín hiệu phục vụ chẩn đoán | Ghi log hoặc hiển thị trên dashboard |
+| P1 – Critical | Core service down or broadly degraded; data at risk of loss/corruption; many users unable to complete critical flows | Page the accountable team immediately; coordinate incident response per procedure |
+| P2 – High | Limited impact that is growing, no suitable workaround, or approaching a business deadline | Page on-call if action is required during the current shift; assess scope and trend |
+| P3 – Normal | Minor, stable anomaly or degradation; off-hours intervention not yet needed | Create a ticket or business-hours notification; monitor on dashboard |
+| P4 – Informational | Operational event, state change, or diagnostic signal | Log or display on dashboard |
 
-Tên mức và thời hạn xác nhận phải khớp với chính sách trực của tổ chức. Không gán P1 chỉ vì một máy chủ quan trọng báo đỏ; hãy xem dịch vụ có dự phòng không, người dùng có bị ảnh hưởng không và liệu có hành động khẩn cấp nào cần thực hiện không.
+Level names and acknowledgment deadlines must match your organization's on-call policy. Do not assign P1 simply because an important host turns red; check whether the service has redundancy, whether users are affected, and whether urgent action is needed.
 
-## 5. Đặt ngưỡng để cảnh báo có thể tin cậy
+## 5. Setting Thresholds for Reliable Alerting
 
-Một điều kiện page tốt cần mô tả được tín hiệu, phạm vi, cửa sổ đánh giá và tiêu chí xác nhận. Khi thiết kế, hãy cân nhắc các nguyên tắc sau:
+A good paging condition specifies the signal, scope, evaluation window, and confirmation criteria. When designing, consider the following principles:
 
-- **Ưu tiên triệu chứng người dùng:** tỷ lệ giao dịch thất bại hoặc độ trễ của API thường có ý nghĩa trực tiếp hơn CPU, bộ nhớ hay số lần restart. Chỉ page theo nguyên nhân hạ tầng khi nó cho thấy ảnh hưởng hiện tại hoặc nguy cơ sắp xảy ra.
-- **Dùng cửa sổ và thời gian duy trì phù hợp:** một đỉnh lỗi kéo dài vài giây có thể tự phục hồi; lỗi kéo dài hoặc tăng nhanh cần được phát hiện. Với sự cố nghiêm trọng, không đặt thời gian chờ dài đến mức làm chậm ứng phó.
-- **Kiểm tra lượng mẫu:** đặt số yêu cầu tối thiểu hoặc một tín hiệu xác nhận độc lập để tránh page do lưu lượng quá thấp.
-- **Tránh che khuất nhóm bị ảnh hưởng:** xem xét theo vùng, tenant, phiên bản hoặc luồng nghiệp vụ khi số liệu tổng hợp có thể làm loãng sự cố cục bộ.
-- **Có hysteresis:** dùng ngưỡng phục hồi hoặc khoảng ổn định riêng để cảnh báo không liên tục bật/tắt khi chỉ số dao động sát ngưỡng.
-- **Đính kèm ngữ cảnh:** cảnh báo cần chỉ rõ dịch vụ, môi trường, vùng bị ảnh hưởng, mức độ, SLI/SLO liên quan, chủ sở hữu và đường dẫn runbook.
+- **Prioritize user-facing symptoms:** failed transaction rates or API latency are usually more directly meaningful than CPU, memory, or restart counts. Only page on infrastructure causes when they indicate current or imminent impact.
+- **Use appropriate windows and sustain durations:** an error spike lasting a few seconds may self-recover; sustained or accelerating errors must be caught. For severe incidents, avoid long wait times that delay response.
+- **Check sample volume:** set minimum request counts or an independent confirmation signal to avoid paging on very low traffic.
+- **Avoid masking affected segments:** slice by region, tenant, version, or business flow when aggregate metrics can dilute localized incidents.
+- **Include hysteresis:** use separate recovery thresholds or stabilization intervals so alerts do not flap around the boundary.
+- **Attach context:** alerts should specify the service, environment, affected region, severity, relevant SLI/SLO, owner, and runbook link.
 
-Ví dụ logic minh họa cho một dịch vụ giao dịch quan trọng:
+Illustrative logic for a critical transaction service:
 
 ```text
-PAGE khi:
-  burn_rate_cua_so_5_phut >= 14.4
-  VÀ burn_rate_cua_so_1_gio >= 14.4
-  VÀ so_yeu_cau_hop_le >= nguong_mau_toi_thieu
-  VÀ dich_vu_dang_o_moi_truong_production
+PAGE when:
+  burn_rate_5m_window >= 14.4
+  AND burn_rate_1h_window >= 14.4
+  AND valid_request_count >= minimum_sample_threshold
+  AND service_environment == production
 
-Mức độ: P1 hoặc P2 theo phạm vi ảnh hưởng
-Người nhận: đội sở hữu dịch vụ trong lịch trực
-Ngữ cảnh: SLI bị vi phạm, vùng/luồng bị ảnh hưởng, liên kết dashboard và runbook
+Severity: P1 or P2 depending on impact scope
+Recipient: service-owning team on the on-call schedule
+Context: violated SLI, affected region/flow, dashboard and runbook links
 ```
 
-Các con số trong ví dụ chỉ minh họa cách kết hợp nhiều điều kiện. Cần hiệu chỉnh theo SLO, lưu lượng, mức độ quan trọng và thời gian phản ứng mà dịch vụ thực sự yêu cầu.
+The numbers in the example only illustrate how multiple conditions combine. Tune them based on the SLO, traffic, criticality, and response time the service actually requires.
 
-## 6. Ví dụ quyết định page hay không page
+## 6. Examples of Page vs. No-Page Decisions
 
-| Tình huống | Quyết định | Lý do |
+| Situation | Decision | Reason |
 |---|---|---|
-| Tỷ lệ thanh toán thất bại tăng mạnh trên nhiều vùng và burn rate SLO vượt ngưỡng nhanh | Page | Luồng nghiệp vụ cốt lõi bị ảnh hưởng; hành động giảm thiểu ngay có thể hạn chế thiệt hại |
-| Một replica khởi động lại nhưng các replica còn lại khỏe, độ trễ và tỷ lệ thành công vẫn bình thường | Không page | Có sự kiện cần quan sát, nhưng chưa có bằng chứng về ảnh hưởng người dùng hoặc nhu cầu can thiệp ngay |
-| CPU đạt 95% trong thời gian ngắn nhưng dịch vụ còn đủ năng lực và SLI vẫn tốt | Không page chỉ dựa trên CPU | Đây là tín hiệu tài nguyên; cần theo dõi xu hướng hoặc kết hợp với dấu hiệu cạn sức chứa và suy giảm dịch vụ |
-| Tuổi của công việc lâu nhất trong hàng đợi tăng liên tục và sắp vượt thời hạn xử lý cam kết | Page nếu cần can thiệp ngay | Độ trễ hàng đợi phản ánh nguy cơ bỏ lỡ thời hạn nghiệp vụ; số lượng công việc đơn thuần có thể không đủ để kết luận |
-| Một lần synthetic check thất bại ở một điểm đo, các điểm khác và lưu lượng thật vẫn bình thường | Xác minh hoặc cảnh báo mức thấp | Có thể là lỗi riêng của điểm đo; cần kiểm tra lặp lại hoặc tín hiệu độc lập trước khi đánh thức người trực |
+| Payment failure rate surges across multiple regions and SLO burn rate crosses threshold rapidly | Page | Core business flow is impacted; immediate mitigation can limit damage |
+| One replica restarts while remaining replicas are healthy; latency and success rates remain normal | Do not page | An observable event occurred, but there is no evidence of user impact or need for immediate intervention |
+| CPU briefly hits 95% while the service retains capacity and SLIs remain healthy | Do not page on CPU alone | Resource signal; track trends or pair with capacity exhaustion and service degradation indicators |
+| Age of oldest job in queue increases steadily and is about to breach committed processing SLA | Page if immediate intervention is needed | Queue delay reflects risk of missing a business deadline; job count alone may be inconclusive |
+| One synthetic check fails at a single probe while other probes and live traffic remain normal | Verify or low-severity alert | May be a probe-specific issue; require repeated checks or independent signals before waking on-call |
 
-Các ví dụ cho thấy cùng một chỉ số có thể dẫn đến quyết định khác nhau tùy theo dự phòng, phạm vi ảnh hưởng, thời gian kéo dài và khả năng hành động. Mục tiêu là phát hiện sự cố có ý nghĩa với người dùng, không phải làm cho mọi biểu đồ luôn xanh.
+These examples show that the same metric can lead to different decisions depending on redundancy, impact scope, duration, and actionability. The goal is to detect user-meaningful incidents, not to keep every chart permanently green.
 
-## 7. Kiểm tra một điều kiện page trước khi đưa vào trực
+## 7. Validating a Paging Condition Before On-Call Rollout
 
-Trước khi bật page cho một cảnh báo mới, hãy xác nhận các điểm sau:
+Before enabling paging for a new alert, confirm the following:
 
-- [ ] Có mô tả rõ trải nghiệm người dùng hoặc mục tiêu dịch vụ đang bị đe dọa.
-- [ ] Có ngưỡng đo được, cửa sổ đánh giá và điều kiện xác nhận phù hợp với lưu lượng.
-- [ ] Có lý do cần phản ứng ngay; chờ tới giờ làm việc tiếp theo sẽ làm tăng rủi ro hoặc ảnh hưởng.
-- [ ] Người nhận có quyền và khả năng thực hiện hành động giảm thiểu.
-- [ ] Có đội sở hữu, mức độ nghiêm trọng và runbook phù hợp.
-- [ ] Có cách phân biệt sự cố thật với lỗi đo lường, bảo trì hoặc một thành phần đã có dự phòng.
-- [ ] Có tiêu chí phục hồi để page được đóng khi dịch vụ ổn định trở lại.
+- [ ] The threatened user experience or service objective is clearly described.
+- [ ] Measurable thresholds, evaluation windows, and confirmation criteria fit the traffic profile.
+- [ ] There is a clear reason immediate response is needed; waiting until next business hours would increase risk or impact.
+- [ ] Recipients have authority and capability to execute mitigation steps.
+- [ ] An owning team, severity level, and suitable runbook are in place.
+- [ ] Real incidents can be distinguished from measurement errors, maintenance, or redundant-component failovers.
+- [ ] Recovery criteria exist so the page closes once the service stabilizes.
 
-Sau khi triển khai, theo dõi số page ngoài giờ, tỷ lệ page không cần hành động, thời gian xác nhận và thời gian giảm thiểu sự cố. Nếu người trực thường xuyên nhận cảnh báo nhưng không có hành động cụ thể, hãy xem lại ngưỡng, SLI, phạm vi hoặc mức độ của cảnh báo. Nếu sự cố người dùng xảy ra mà không có page, hãy xác định tín hiệu nào đã bỏ sót ảnh hưởng và điều chỉnh điều kiện phát hiện.
+After rollout, track off-hours page count, non-actionable page ratio, acknowledgment time, and time to mitigate. If on-call engineers frequently receive pages without clear actions, revisit thresholds, SLIs, scope, or severity. If user-facing incidents occur without paging, identify which signal missed the impact and refine detection conditions.
 
-Một chiến lược tốt đánh thức đúng người vào đúng thời điểm với thông tin đủ để bắt đầu xử lý. Tiêu chí cốt lõi luôn là mức độ ảnh hưởng tới người dùng, tốc độ rủi ro tăng lên và giá trị của hành động con người ngay lúc đó.
+A solid strategy wakes the right people at the right time with enough information to begin acting. The core criteria are always user impact, how rapidly risk is escalating, and the value of human intervention at that exact moment.

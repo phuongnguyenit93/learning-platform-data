@@ -1,96 +1,96 @@
-# Kiểm soát shell injection và dữ liệu không tin cậy trong Ansible
+# Controlling Shell Injection and Untrusted Data in Ansible
 
-Ansible giúp tự động hóa cấu hình hạ tầng bằng inventory, kết nối SSH/WinRM, playbook, module, Jinja2, roles, collections và Vault. Tuy nhiên, **dữ liệu được đưa vào playbook không phải lúc nào cũng đáng tin**. Một tên file từ inventory, giá trị `--extra-vars`, kết quả API, output từ máy được quản lý hoặc thông tin pull request có thể bị biến thành **cú pháp lệnh** nếu được nối thẳng vào một câu lệnh shell.
+Ansible automates infrastructure configuration using inventories, SSH/WinRM connections, playbooks, modules, Jinja2, roles, collections, and Vault. However, **data supplied to a playbook is not always trustworthy**. A filename from an inventory, an `--extra-vars` value, an API response, output from a managed machine, or pull request metadata can turn into **command syntax** if concatenated directly into a shell command.
 
-Ví dụ, task có vẻ đơn giản:
+For example, a seemingly simple task:
 
 ~~~yaml
-# VÍ DỤ KHÔNG AN TOÀN — không sử dụng trong môi trường thực.
-- name: Tìm chuỗi trong log bằng shell
+# INSECURE EXAMPLE — do not use in production environments.
+- name: Search string in log using shell
   ansible.builtin.shell: "grep {{ search_term }} /var/log/example-app/app.log"
 ~~~
 
-Nếu `search_term` do người khác nhập và có ký tự đặc biệt của shell, nội dung này không còn là một đối số tìm kiếm thuần túy. Shell có thể phân tách nó thành lệnh, chuyển hướng output hoặc thực hiện biểu thức khác. Nếu task dùng `become: true`, lệnh ngoài dự kiến còn có thể chạy với đặc quyền cao trên managed node.
+If `search_term` comes from user input and contains shell metacharacters, it stops being a plain search argument. The shell can split it into separate commands, redirect output, or evaluate additional expressions. If the task uses `become: true`, unexpected commands can even run with elevated privileges on the managed node.
 
-**Hướng phòng vệ ưu tiên:** không cần shell thì **không gọi shell**; dùng module chuyên dụng hoặc `ansible.builtin.command` với `argv`. Nếu thật sự cần shell, giới hạn cấu trúc lệnh ở phần code đáng tin, dùng `ansible.builtin.quote` cho **từng đối số POSIX**, kiểm tra schema/allowlist và rà soát quyền thực thi. Đừng xem `no_log`, Ansible Vault hoặc `--check` là biện pháp ngăn shell injection.
+**Primary defensive approach:** if you do not need a shell, **do not invoke a shell**; use dedicated modules or `ansible.builtin.command` with `argv`. When a shell is genuinely required, keep the command structure in trusted code, apply `ansible.builtin.quote` to **each POSIX argument**, enforce schema/allowlist validation, and review execution privileges. Never treat `no_log`, Ansible Vault, or `--check` as defenses against shell injection.
 
-Bài thuộc chương **Bảo mật** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Mục tiêu là giúp bạn thiết kế playbook và CI/CD an toàn khi tự động hóa cấu hình nhiều máy nhất quán, đặc biệt tại ranh giới giữa **dữ liệu không tin cậy, quyền thực thi trên control node và quyền trên managed nodes**.
+This lesson belongs to the **Security** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Its goal is to help you design secure playbooks and CI/CD pipelines for consistent multi-host configuration automation, especially at the boundary between **untrusted data, control node execution rights, and managed node privileges**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích đường đi của dữ liệu từ inventory, variables, CI, API và kết quả module tới shell hoặc ứng dụng đích.
-2. Phân biệt **shell injection**, **argument/option injection**, **path traversal**, **template/config injection** và **SSRF**; hiểu tại sao các biện pháp phòng vệ khác nhau.
-3. Chọn `ansible.builtin.command` với `argv` thay cho `ansible.builtin.shell`, `raw`, `script` hoặc `lookup('pipe')` khi không cần shell.
-4. Áp dụng `ansible.builtin.quote` đúng phạm vi **một đối số shell POSIX** và hiểu giới hạn của nó.
-5. Kiểm tra kiểu, allowlist, đường dẫn, lệnh được phép và quyền của runtime trước khi dùng input.
-6. Hiểu việc lookup, filter, action/callback plugins có thể chạy **trên control node**, không phải trên máy đích.
-7. Dùng `assert`, `stat`, module declarative, `no_log` và kiểm thử dữ liệu đối kháng trên môi trường lab.
-8. Phân biệt hướng xử lý trên Windows PowerShell/CMD với shell POSIX.
-9. Tạo checklist an toàn cho code review và triển khai qua CI/CD.
+1. Explain data flow paths from inventories, variables, CI, APIs, and module outputs into shells or target applications.
+2. Distinguish **shell injection**, **argument/option injection**, **path traversal**, **template/config injection**, and **SSRF**, and understand why their defenses differ.
+3. Choose `ansible.builtin.command` with `argv` over `ansible.builtin.shell`, `raw`, `script`, or `lookup('pipe')` whenever shell features are unnecessary.
+4. Apply `ansible.builtin.quote` strictly within its scope of **one POSIX shell argument** and recognize its limitations.
+5. Validate types, allowlists, paths, permitted executables, and runtime privileges before using inputs.
+6. Understand that lookup, filter, action, and callback plugins can run **on the control node**, not on target machines.
+7. Apply `assert`, `stat`, declarative modules, `no_log`, and adversarial data testing in lab environments.
+8. Distinguish handling rules for Windows PowerShell/CMD from POSIX shells.
+9. Build a security checklist for code review and CI/CD deployment.
 
-## 2. Hiểu ranh giới tin cậy của dữ liệu
+## 2. Understanding Data Trust Boundaries
 
-Một giá trị là **không tin cậy** nếu người hoặc hệ thống khác có thể tác động tới nó mà không có cùng quyền/trách nhiệm như tác giả playbook. Đừng đánh giá mức tin cậy chỉ dựa vào đuôi `.yml` hoặc việc dữ liệu đã đi qua Ansible.
+A value is **untrusted** if another person or system can influence it without sharing the same privileges and accountability as the playbook author. Never judge trustworthiness solely by a `.yml` extension or because data has already passed through Ansible.
 
-| Nguồn dữ liệu | Ví dụ | Vì sao cần kiểm tra? |
+| Data Source | Example | Why Must It Be Checked? |
 |---|---|---|
-| Inventory hoặc `group_vars` | `archive_name`, `target_path`, `hostname` | Có thể bị sửa qua PR, dynamic inventory hoặc nguồn quản trị khác |
-| `--extra-vars` | `release_id`, `user_filter` | Có độ ưu tiên cao và có thể ghi đè biến dự án nếu không kiểm soát |
-| Survey từ Controller | Tên user, nhãn triển khai, path | Input người dùng không mặc nhiên là cú pháp lệnh an toàn |
-| CI variables/webhook/PR metadata | Branch name, file name, release tag | Contributor có thể điều khiển các trường này |
-| API/HTTP response | Path, URL, JSON field | Phản hồi từ hệ thống bên ngoài có thể sai hoặc bị thay đổi |
-| `register.stdout` / `set_fact` | Output của lệnh, ứng dụng, host facts | Managed node có thể bị xâm nhập hoặc trả dữ liệu ngoài dự kiến |
-| Lookup plugins | `env`, `file`, `pipe`, custom lookups | Nhiều lookup chạy trên control node với quyền của runner |
-| Collections/roles/plugins bên ngoài | Tên lệnh, callback, action plugin | Code được tải về có thể thực thi trên controller hoặc managed node |
+| Inventory or `group_vars` | `archive_name`, `target_path`, `hostname` | Can be edited via PRs, dynamic inventory, or external admin sources |
+| `--extra-vars` | `release_id`, `user_filter` | Holds high precedence and can override project variables if unrestricted |
+| Controller surveys | Username, deployment label, path | User inputs are not inherently safe command syntax |
+| CI variables/webhooks/PR metadata | Branch name, filename, release tag | Contributors can control these fields |
+| API/HTTP responses | Path, URL, JSON field | External systems may return malformed or tampered data |
+| `register.stdout` / `set_fact` | Command output, app output, host facts | Managed nodes may be compromised or return unexpected output |
+| Lookup plugins | `env`, `file`, `pipe`, custom lookups | Many lookups run on the control node with runner privileges |
+| External collections/roles/plugins | Command names, callbacks, action plugins | Downloaded code can execute on the controller or managed nodes |
 
-Ví dụ: `release_id` được build pipeline tự sinh không phải lúc nào cũng an toàn. Nếu PR có thể sửa script sinh release ID, giá trị cuối cùng vẫn bắt nguồn từ một vùng ít tin cậy.
+For example: a `release_id` generated by a build pipeline is not automatically safe. If a PR can modify the script generating release IDs, the resulting value still originates from a lower-trust zone.
 
-### Sơ đồ đường đi của dữ liệu
+### Data flow diagram
 
 ~~~mermaid
 flowchart LR
-    A["Inventory, extra-vars, PR<br/>API / stdout / lookup"] --> B["Jinja2 đánh giá biểu thức"]
-    B --> C{"Dữ liệu đi đến đâu?"}
-    C --> D["Module declarative<br/>copy, file, uri..."]
-    C --> E["command argv<br/>không gọi shell"]
-    C --> F["shell / raw / pipe lookup<br/>thực thi chuỗi lệnh"]
-    D --> G["Còn rủi ro về path, URL,<br/>format, quyền, target semantics"]
-    E --> H["Không có shell injection<br/>vẫn có option/argument injection"]
-    F --> I["Có nguy cơ shell injection<br/>nếu nối input chưa bảo vệ"]
+    A["Inventory, extra-vars, PR<br/>API / stdout / lookup"] --> B["Jinja2 evaluates expressions"]
+    B --> C{"Where does the data go?"}
+    C --> D["Declarative modules<br/>copy, file, uri..."]
+    C --> E["command argv<br/>bypasses shell"]
+    C --> F["shell / raw / pipe lookup<br/>executes command string"]
+    D --> G["Remaining risks: paths, URLs,<br/>formats, permissions, target semantics"]
+    E --> H["No shell injection<br/>option/argument injection still possible"]
+    F --> I["Risk of shell injection<br/>if unguarded input is concatenated"]
 ~~~
 
-**Điểm mấu chốt:** Cùng một chuỗi `foo; bar` là dữ liệu vô hại khi truyền như một đối số literal, nhưng có thể mang nghĩa cú pháp khi đi qua shell. Dữ liệu không “tự biến thành lệnh”; rủi ro phát sinh tại **nơi diễn giải dữ liệu thành cú pháp của một ngôn ngữ khác**.
+**Key takeaway:** The same string `foo; bar` is harmless data when passed as a literal argument, yet carries syntactic meaning when parsed by a shell. Data does not "turn into commands by itself"; risk arises wherever **data is interpreted as syntax of another language**.
 
-## 3. Shell injection khác argument injection như thế nào?
+## 3. How Does Shell Injection Differ from Argument Injection?
 
 ### Shell injection
 
-Shell trên Linux/POSIX nhận một chuỗi lệnh rồi xử lý các ký hiệu như:
+A Linux/POSIX shell receives a command string and interprets tokens such as:
 
-- `;`, `&&`, `||`: nối hoặc quyết định có chạy lệnh khác.
-- `|`: tạo pipeline.
-- `>`, `>>`, `<`: chuyển hướng input/output.
-- `$()`, dấu backtick: thực hiện command substitution.
-- `*`, `?`: glob trên các tên file.
-- Khoảng trắng, quote, xuống dòng: ảnh hưởng tới cách tách và phân tích cú pháp.
+- `;`, `&&`, `||`: chain or conditionally execute additional commands.
+- `|`: create pipelines.
+- `>`, `>>`, `<`: redirect input/output.
+- `$()`, backticks: perform command substitution.
+- `*`, `?`: glob over filenames.
+- Whitespace, quotes, newlines: alter tokenization and parsing.
 
-Giả sử một giá trị minh họa:
+Consider an illustrative value:
 
 ~~~yaml
 search_term: "ERROR; printf DEMO"
 ~~~
 
-Khi được nối vào shell không qua quoting, ký tự `;` có thể chuyển phần `printf DEMO` thành một lệnh riêng. Đây là ví dụ *chỉ để học*; không chèn payload vào hệ thống production để thử.
+When concatenated into a shell without quoting, `;` can turn `printf DEMO` into a separate command. This example is *strictly educational*; never inject test payloads against production systems.
 
 ### Argument/option injection
 
-Ngay cả khi **không sử dụng shell**, một chương trình vẫn có thể diễn giải input như option hoặc subcommand:
+Even **without invoking a shell**, a program can interpret inputs as options or subcommands:
 
 ~~~yaml
-# Có thể gây sai hành vi nếu user_value bắt đầu bằng dấu -
-- name: Gọi chương trình không qua shell nhưng chưa tách option
+# Can misbehave if user_value starts with -
+- name: Invoke program without shell yet without separating options
   ansible.builtin.command:
     argv:
       - /usr/bin/grep
@@ -98,12 +98,12 @@ Ngay cả khi **không sử dụng shell**, một chương trình vẫn có th�
       - /var/log/example-app/app.log
 ~~~
 
-Nếu `user_value` là `-R`, chương trình có thể xem đó là một flag thay vì mẫu cần tìm. `argv` bảo vệ khỏi **shell parsing**, nhưng không thay đổi parser của `grep`.
+If `user_value` is `-R`, the program may treat it as a flag instead of a search pattern. `argv` protects against **shell parsing**, yet does not alter `grep`'s own argument parser.
 
-Giải pháp khi chương trình hỗ trợ dấu phân tách `--`:
+Solution when a program supports the `--` end-of-options delimiter:
 
 ~~~yaml
-- name: Xem input như một chuỗi tìm kiếm literal
+- name: Treat input strictly as a literal search string
   ansible.builtin.command:
     argv:
       - /usr/bin/grep
@@ -118,53 +118,53 @@ Giải pháp khi chương trình hỗ trợ dấu phân tách `--`:
   no_log: true
 ~~~
 
-Ở đây:
+Here:
 
-- `-F`: tìm chuỗi cố định, không hiểu pattern như regular expression.
-- `--`: báo hết option; chuỗi sau đó là operand, kể cả bắt đầu bằng `-`.
-- `argv`: Ansible gửi một danh sách đối số, không chạy qua shell.
-- `expand_argument_vars: false`: giữ các chuỗi kiểu `$HOME` nguyên văn; tùy chọn này có từ **ansible-core 2.16**. Với phiên bản cũ cần kiểm tra khả năng tương thích và chọn thiết kế phù hợp.
-- `grep` trả `0` khi có kết quả và `1` khi không có kết quả; `2` trở lên thường là lỗi. `failed_when` cho phép coi không tìm thấy là kết quả thông thường.
-- `no_log: true` tránh in nội dung log và chuỗi tìm kiếm nếu chúng có thể nhạy cảm.
+- `-F`: searches fixed literal strings rather than regular expression patterns.
+- `--`: marks end of options; subsequent tokens are operands even if starting with `-`.
+- `argv`: Ansible passes an explicit argument list without invoking a shell.
+- `expand_argument_vars: false`: preserves strings like `$HOME` verbatim; supported starting in **ansible-core 2.16**. On older versions, verify compatibility and adapt accordingly.
+- `grep` exits `0` on match and `1` on no match; `2` or higher indicates errors. `failed_when` treats "not found" as a normal outcome.
+- `no_log: true` avoids printing log matches or search terms if they could be sensitive.
 
-**Không phải mọi chương trình đều hỗ trợ `--`.** Một số command-line tools hoặc subcommands diễn giải tham số khác nhau. Cần đọc tài liệu ứng dụng và kiểm tra cả những trường hợp input bắt đầu bằng `-`, `@`, dấu gạch chéo hoặc tên subcommand đặc biệt.
+**Not every program supports `--`.** Some CLI tools or subcommands parse arguments differently. Consult the tool's documentation and test edge inputs beginning with `-`, `@`, slashes, or special subcommand names.
 
-## 4. Lựa chọn đầu tiên: module chuyên dụng thay vì shell
+## 4. First Choice: Dedicated Modules Instead of Shell
 
-| Nhiệm vụ | Cách rủi ro hơn | Cách ưu tiên |
+| Task | Riskier Approach | Preferred Approach |
 |---|---|---|
-| Tạo thư mục/tệp | `shell: mkdir ...` | `ansible.builtin.file` |
-| Copy/ghi file | `shell: echo ... > ...` | `ansible.builtin.copy` hoặc `template` |
-| Quản lý package | `shell: apt/yum ...` với chuỗi tự ghép | `ansible.builtin.apt`, `dnf` hoặc package module phù hợp |
-| Quản lý service | `shell: systemctl ...` | `ansible.builtin.service` hoặc `systemd_service` |
-| Gọi API HTTP | `shell: curl ...` | `ansible.builtin.uri` |
-| Tải file từ URL tin cậy | `shell: wget ...` | `ansible.builtin.get_url` |
-| Đọc metadata file | `shell: stat ...` | `ansible.builtin.stat` |
-| Tìm file | `shell: find ...` | `ansible.builtin.find` |
-| Sửa một dòng config | `shell: sed -i ...` | `ansible.builtin.lineinfile`/`replace` với pattern rõ |
-| Tạo user | `shell: useradd ...` | `ansible.builtin.user` |
-| Chạy executable không cần pipe/glob | `ansible.builtin.shell` | **`ansible.builtin.command` với `argv`** |
+| Create directory/file | `shell: mkdir ...` | `ansible.builtin.file` |
+| Copy/write files | `shell: echo ... > ...` | `ansible.builtin.copy` or `template` |
+| Manage packages | `shell: apt/yum ...` with concatenated string | `ansible.builtin.apt`, `dnf`, or appropriate package module |
+| Manage services | `shell: systemctl ...` | `ansible.builtin.service` or `systemd_service` |
+| Call HTTP API | `shell: curl ...` | `ansible.builtin.uri` |
+| Download file from trusted URL | `shell: wget ...` | `ansible.builtin.get_url` |
+| Read file metadata | `shell: stat ...` | `ansible.builtin.stat` |
+| Find files | `shell: find ...` | `ansible.builtin.find` |
+| Edit one config line | `shell: sed -i ...` | `ansible.builtin.lineinfile`/`replace` with strict patterns |
+| Create user | `shell: useradd ...` | `ansible.builtin.user` |
+| Run executable without pipes/globs | `ansible.builtin.shell` | **`ansible.builtin.command` with `argv`** |
 
-Lợi ích của module chuyên dụng không chỉ là giảm injection: chúng thường có logic idempotence, check mode, diff, kiểm soát owner/mode và kiểu dữ liệu rõ hơn.
+Dedicated modules offer more than injection reduction: they provide idempotence, check mode, diffs, owner/mode controls, and clearer data typing.
 
-**Giới hạn:** module chuyên dụng cũng có thể nhận một **URL, path hoặc nội dung file nguy hiểm**. Chuyển từ `curl` sang `uri` xử lý rủi ro shell parsing, nhưng nếu URL do user kiểm soát, vẫn phải ngăn yêu cầu truy cập endpoint nội bộ không được phép.
+**Limitation:** dedicated modules can still receive **dangerous URLs, paths, or file contents**. Switching from `curl` to `uri` eliminates shell parsing risk, yet if the URL is user-controlled, you must still block requests to unauthorized internal endpoints.
 
-## 5. `ansible.builtin.command` và `argv`
+## 5. `ansible.builtin.command` and `argv`
 
-### 5.1. Hai cách gọi khác nhau
+### 5.1. Two different ways to invoke it
 
-Kém bền vững khi đối số có khoảng trắng:
+Fragile when arguments contain whitespace:
 
 ~~~yaml
-- name: Dùng cmd dạng chuỗi
+- name: Use string-form cmd
   ansible.builtin.command:
     cmd: "/usr/bin/grep -F {{ user_value }} /var/log/example-app/app.log"
 ~~~
 
-Chương trình vẫn **không chạy qua shell**, nhưng cách Ansible tách chuỗi command thành argument có thể không phản ánh operand người viết mong muốn. Dùng `argv` để biểu đạt ranh giới từng đối số:
+The program still **does not run via a shell**, yet Ansible's splitting of the command string into arguments may not preserve operand boundaries as intended. Use `argv` to declare each argument boundary explicitly:
 
 ~~~yaml
-- name: Dùng argv cho từng tham số riêng biệt
+- name: Use argv for separate arguments
   ansible.builtin.command:
     argv:
       - /usr/bin/grep
@@ -176,35 +176,35 @@ Chương trình vẫn **không chạy qua shell**, nhưng cách Ansible tách ch
   changed_when: false
 ~~~
 
-Không ghép tất cả thành một chuỗi rồi cho vào `argv[1]`:
+Never concatenate everything into a single string inside `argv[1]`:
 
 ~~~yaml
-# KHÔNG ĐÚNG: đây là một đối số duy nhất, không phải ba đối số.
+# INCORRECT: this passes one single argument, not three separate arguments.
 argv:
   - /usr/bin/grep
   - "-F -- {{ user_value }}"
   - /var/log/example-app/app.log
 ~~~
 
-### 5.2. Khi nào `argv` vẫn chưa đủ?
+### 5.2. When is `argv` still not enough?
 
-`argv` không thể tự bảo vệ nếu:
+`argv` cannot protect you if:
 
-- Bạn gọi **shell interpreter** như `/bin/sh -c` hoặc `bash -c` với nội dung do user kiểm soát. Lúc này shell vẫn diễn giải input.
-- Chương trình thực thi đối số như **code**: `python -c`, `node -e`, `awk`, `sed` script, SQL query, Terraform expression.
-- Chương trình hiểu operand như **option, subcommand hoặc đường dẫn đặc biệt**.
-- Chương trình thực hiện network request, ghi file hoặc thay đổi quyền theo dữ liệu đầu vào.
-- Bản thân executable được lấy từ biến không tin cậy, ví dụ `argv[0] = {{ user_executable }}`.
-- Đường dẫn được nhận là symlink trỏ ra ngoài vùng cho phép.
+- You invoke a **shell interpreter** like `/bin/sh -c` or `bash -c` with user-controlled strings. The shell still parses the input.
+- The program executes arguments as **code**: `python -c`, `node -e`, `awk`, `sed` scripts, SQL queries, Terraform expressions.
+- The program treats operands as **options, subcommands, or special paths**.
+- The program makes network requests, writes files, or alters permissions based on inputs.
+- The executable itself comes from an untrusted variable, e.g., `argv[0] = {{ user_executable }}`.
+- A received path is a symlink pointing outside the permitted area.
 
-Vì vậy, ngoài `argv`, cần kiểm tra **executable cố định, option allowlist, operand schema và quyền tài khoản chạy**.
+Therefore, alongside `argv`, enforce **fixed executables, option allowlists, operand schemas, and least-privilege execution accounts**.
 
-## 6. Nếu bắt buộc dùng shell: `quote` đúng phạm vi
+## 6. When Shell Is Unavoidable: Scope `quote` Properly
 
-Một số công việc cần pipeline, redirect hoặc cú pháp shell. Ansible có filter `ansible.builtin.quote` sử dụng cơ chế quoting tương ứng `shlex.quote` của Python, dành cho **POSIX shell**.
+Some tasks require pipelines, redirections, or shell syntax. Ansible provides `ansible.builtin.quote`, backed by Python's `shlex.quote`, designed for **POSIX shells**.
 
 ~~~yaml
-- name: Đếm số dòng chứa một chuỗi literal
+- name: Count lines matching a literal string
   ansible.builtin.shell: >-
     /usr/bin/grep -F -- {{ search_term | ansible.builtin.quote }}
     /var/log/example-app/app.log | /usr/bin/wc -l
@@ -213,12 +213,12 @@ Một số công việc cần pipeline, redirect hoặc cú pháp shell. Ansible
   no_log: true
 ~~~
 
-Ở đây `search_term` được quote thành **một token shell POSIX**. Cấu trúc pipeline và đường dẫn cố định do playbook tin cậy quyết định. Tuy nhiên, đây vẫn là pipeline: exit status mặc định thường là status của lệnh cuối `wc`, nên lỗi của `grep` có thể không làm task thất bại.
+Here `search_term` is quoted as **one POSIX shell token**. Pipeline structure and fixed paths come from the trusted playbook. Still, because it is a pipeline, the exit code defaults to the last command (`wc`), so `grep` errors may not fail the task.
 
-Nếu thật sự cần `bash` cùng `pipefail` trên một host có Bash:
+If `bash` with `pipefail` is genuinely needed on a host with Bash:
 
 ~~~yaml
-- name: Đếm kết quả và không bỏ qua lỗi pipeline
+- name: Count results without ignoring pipeline errors
   ansible.builtin.shell: |
     set -o pipefail
     /usr/bin/grep -F -- {{ search_term | ansible.builtin.quote }} /var/log/example-app/app.log |
@@ -230,101 +230,101 @@ Nếu thật sự cần `bash` cùng `pipefail` trên một host có Bash:
   no_log: true
 ~~~
 
-Với `pipefail`, `grep` trả `1` khi không khớp vẫn khiến task thất bại; nếu đó là trạng thái bình thường, phải xử lý return code có chủ đích. Vì thế **phương án `command/argv` và kiểm tra `rc` riêng thường đơn giản hơn**.
+With `pipefail`, `grep` returning `1` for no match still fails the task; if no match is a normal case, handle return codes deliberately. Consequently, **`command/argv` with explicit `rc` handling is usually simpler**.
 
-### Ba giới hạn quan trọng của `quote`
+### Three critical limits of `quote`
 
-1. Nó bảo vệ **một đối số shell POSIX**, không làm sạch toàn bộ câu lệnh. Nếu gọi `quote` lên nguyên script có sẵn shell metacharacters, bạn có thể làm script mất ý nghĩa hoặc vẫn giữ lỗi ở chỗ nối khác.
-2. Nó **không** ngăn chương trình diễn giải một operand như `--delete`, tùy ứng dụng. Dùng `--` hoặc allowlist khi chương trình có parser option.
-3. Nó **không** phải bộ lọc dành cho PowerShell, Windows `cmd.exe`, SQL, JSON, YAML, regex, URL, HTML hay DSL cấu hình dịch vụ. Mỗi ngữ cảnh cần cách tạo dữ liệu an toàn riêng.
+1. It protects **a single POSIX shell argument**, not an entire command script. Calling `quote` on a whole script containing metacharacters breaks the script or leaves other concatenation points exposed.
+2. It **does not** stop a program from treating an operand like `--delete` as an option, depending on the tool. Use `--` or allowlists for option-parsing tools.
+3. It is **not** meant for PowerShell, Windows `cmd.exe`, SQL, JSON, YAML, regexes, URLs, HTML, or service config DSLs. Each target context needs its own safe encoding.
 
-### Vì sao tự bọc nháy đôi chưa đủ?
+### Why wrapping in double quotes manually is not enough
 
 ~~~yaml
-# KHÔNG AN TOÀN nếu search_term có cú pháp shell phù hợp
+# INSECURE if search_term contains suitable shell syntax
 ansible.builtin.shell: 'grep "{{ search_term }}" /var/log/example-app/app.log'
 ~~~
 
-Dấu nháy kép của shell POSIX vẫn cho phép một số phép mở rộng như command substitution. Do đó, **đừng dùng “thêm một cặp nháy” như bằng chứng ngăn injection**. Dùng `argv` nếu không cần shell; nếu cần, quote đúng từng argument.
+POSIX shell double quotes still allow expansions such as command substitution. Therefore, **never treat "adding a pair of quotes" as injection protection**. Use `argv` when a shell is unnecessary; otherwise quote every argument properly.
 
-## 7. Dữ liệu không tin cậy và đường dẫn: tránh path traversal
+## 7. Untrusted Data and Paths: Avoiding Path Traversal
 
-Nếu input người dùng xác định nơi ghi, xóa hoặc giải nén file, vấn đề có thể là **ghi ra ngoài thư mục được phép** chứ không phải shell injection.
+When user input determines where files are written, deleted, or extracted, the risk may be **writing outside authorized directories** rather than shell injection.
 
 ~~~yaml
-# KHÔNG AN TOÀN nếu release_name có chứa ../ hoặc đường dẫn tuyệt đối
-- name: Ghi theo tên bản phát hành không kiểm soát
+# INSECURE if release_name contains ../ or an absolute path
+- name: Write using unchecked release name
   ansible.builtin.copy:
     src: artifact.txt
     dest: "/srv/releases/{{ release_name }}/artifact.txt"
 ~~~
 
-Một giá trị chứa `../` có thể thay đổi nơi ghi thực tế. Ngoài ra, đường dẫn dưới `/srv/releases` có thể chứa **symlink** dẫn ra ngoài thư mục tin cậy. `copy` không phải sandbox bảo vệ file system.
+A value containing `../` can redirect the write destination. Moreover, paths under `/srv/releases` could contain **symlinks** pointing outside the trusted directory. `copy` is not a filesystem sandbox.
 
-### Cách tổ chức tốt hơn
+### Better structure
 
-1. Đặt **thư mục gốc cố định** trong playbook hoặc chính sách đã duyệt.
-2. Nhận input như **mã định danh**, không phải đường dẫn tùy ý.
-3. Áp dụng **allowlist ký tự** và độ dài theo yêu cầu nghiệp vụ.
-4. Xác minh loại đối tượng và symlink hiện có bằng `stat follow: false`.
-5. Không cho user input quyết định `state: absent`, thao tác xóa đệ quy hoặc file root-owned mà không có xác nhận.
-6. Giới hạn user của task, quyền directory, mount/ACL; nhớ rằng check trước/sau riêng rẽ vẫn có thể gặp race nếu đối tượng bị thay giữa hai thao tác.
+1. Fix a **trusted root directory** in the playbook or approved policy.
+2. Accept inputs as **identifiers**, not arbitrary paths.
+3. Enforce a **character allowlist** and length limit matching business rules.
+4. Verify object types and existing symlinks using `stat follow: false`.
+5. Never let user inputs drive `state: absent`, recursive deletions, or root-owned files without explicit validation.
+6. Restrict the task user, directory permissions, mounts/ACLs; remember separate pre-check and write tasks can still race if an object changes in between.
 
-Ví dụ preflight:
+Preflight example:
 
 ~~~yaml
-- name: Kiểm tra release ID như một định danh ngắn
+- name: Validate release ID as a short identifier
   ansible.builtin.assert:
     that:
       - release_id is match('^[a-z][a-z0-9_-]{0,31}$')
-    fail_msg: "release_id chỉ được có chữ thường, số, _ hoặc -; tối đa 32 ký tự."
+    fail_msg: "release_id may contain only lowercase letters, digits, _, or -; max 32 chars."
 
-- name: Kiểm tra thư mục release chưa bị symlink chiếm chỗ
+- name: Check release directory is not occupied by a symlink
   ansible.builtin.stat:
     path: "/srv/releases/{{ release_id }}"
     follow: false
   register: release_stat
 
-- name: Chặn đường dẫn đã tồn tại nhưng không phải thư mục thật
+- name: Reject pre-existing path that is not a real directory
   ansible.builtin.assert:
     that:
       - >-
         not release_stat.stat.exists or
         (release_stat.stat.isdir | default(false))
-    fail_msg: "Đường dẫn release đã tồn tại dưới loại không được phép."
+    fail_msg: "Release path already exists with a disallowed type."
 ~~~
 
-**Lưu ý:** Regex là một lớp kiểm soát cho chính `release_id`, không kiểm soát toàn bộ filesystem. Nếu `/srv/releases` hoặc thư mục cha do người khác có quyền ghi, attacker có thể thay symlink giữa check và ghi. Dùng owner/mode phù hợp, tránh thư mục cha world-writable và cân nhắc triển khai trên nơi lưu trữ đáng tin.
+**Note:** Regex validates `release_id` itself, not the entire filesystem. If `/srv/releases` or a parent directory is writable by others, an attacker could swap a symlink between the check and the write. Enforce proper ownership/modes, avoid world-writable parent directories, and deploy onto trusted storage.
 
-### Trường hợp xóa file
+### File deletion case
 
 ~~~yaml
-# NGUY HIỂM: không dùng khi đường dẫn đến từ nguồn chưa được xác thực.
-- name: Không xóa đường dẫn tự do
+# DANGEROUS: never use when paths come from unverified sources.
+- name: Do not delete arbitrary paths
   ansible.builtin.file:
     path: "{{ arbitrary_target_path }}"
     state: absent
 ~~~
 
-`state: absent` với directory có thể xóa đệ quy. **Chỉ nhận resource ID thuộc danh sách đã duyệt**, xây path từ root cố định, rà soát symlink và có chính sách rollback/backup. Việc biến input thành `argv` **không liên quan** đến an toàn của thao tác `file state: absent`.
+`state: absent` on a directory deletes recursively. **Accept only resource IDs from an approved list**, construct paths from a fixed root, check symlinks, and maintain rollback/backup policies. Passing an input via `argv` is **irrelevant** to the safety of `file state: absent`.
 
-## 8. URL, endpoint và SSRF: không có shell vẫn có rủi ro
+## 8. URLs, Endpoints, and SSRF: Risks Exist Without Any Shell
 
-Một URL do input quyết định có thể khiến Ansible truy cập địa chỉ nội bộ hoặc endpoint nhạy cảm mà người nhập không được phép gọi. Đây có thể là **server-side request forgery (SSRF)** hoặc sử dụng sai credential, không phải shell injection.
+An input-controlled URL can make Ansible reach internal addresses or sensitive endpoints that the caller is not authorized to invoke. That is **server-side request forgery (SSRF)** or credential misuse, not shell injection.
 
 ~~~yaml
-# Chưa an toàn nếu URL từ người dùng chưa được kiểm tra.
-- name: Gọi URL tùy ý từ managed node
+# Unsafe if user URL is not validated.
+- name: Fetch arbitrary URL from managed node
   ansible.builtin.uri:
     url: "{{ user_supplied_url }}"
     method: GET
 ~~~
 
-Để kiểm soát, ánh xạ **tên thao tác** sang các URL đã được phê duyệt:
+To control it, map **operation names** to pre-approved URLs:
 
 ~~~yaml
 ---
-- name: Kiểm tra một endpoint thuộc allowlist
+- name: Check an allowlisted endpoint
   hosts: app_servers
   gather_facts: false
 
@@ -335,12 +335,12 @@ Một URL do input quyết định có thể khiến Ansible truy cập địa c
       status: https://api.example.internal/v1/status
 
   tasks:
-    - name: Chỉ cho phép thao tác đã khai báo
+    - name: Allow only declared actions
       ansible.builtin.assert:
         that:
           - api_action in allowed_api_endpoints
 
-    - name: Gọi endpoint đã được chọn sẵn
+    - name: Call pre-selected endpoint
       ansible.builtin.uri:
         url: "{{ allowed_api_endpoints[api_action] }}"
         method: GET
@@ -352,36 +352,36 @@ Một URL do input quyết định có thể khiến Ansible truy cập địa c
       changed_when: false
 ~~~
 
-`api.example.internal` là địa chỉ minh họa, không phải một dịch vụ được triển khai sẵn. `follow_redirects: none` giúp không tự chạy theo redirect tới host khác; `use_proxy: false` chỉ phù hợp khi policy mạng quy định kết nối trực tiếp. Vẫn phải kiểm soát DNS, firewall, proxy được dùng ở các tác vụ khác và quyền của managed node.
+`api.example.internal` is an illustrative address, not a live service. `follow_redirects: none` prevents silently following redirects to other hosts; `use_proxy: false` fits only when network policy dictates direct access. DNS, firewalls, proxies used elsewhere, and managed node permissions must still be controlled.
 
-**Không dùng regex kiểu `^https://` làm biện pháp allowlist duy nhất:** HTTPS xác minh mã hóa/kết nối nhưng không chứng minh endpoint đúng phạm vi tổ chức.
+**Never rely on regexes like `^https://` as your sole allowlist:** HTTPS confirms encryption/transport, not that the endpoint belongs to an authorized organizational scope.
 
-## 9. Input độc hại trong template, cấu hình và dữ liệu có cấu trúc
+## 9. Malicious Input in Templates, Configs, and Structured Data
 
-Jinja2 tạo chuỗi output cho nhiều loại file. Dữ liệu đầu vào có thể làm thay đổi **ngữ nghĩa của định dạng đích** ngay cả khi không có shell.
+Jinja2 generates text output for many file formats. Input data can alter **target format semantics** even without a shell.
 
-Ví dụ template có một dòng:
+Example single-line template:
 
 ~~~text
 server_name = {{ server_name }}
 ~~~
 
-Nếu `server_name` chứa ký tự xuống dòng hoặc cú pháp riêng của ứng dụng, file kết quả có thể thêm directive không mong đợi. **Quoting của shell không giải quyết được vấn đề định dạng config**.
+If `server_name` contains a newline or application-specific syntax, the output file can gain unintended directives. **Shell quoting does not solve config format injection.**
 
-Cách phòng vệ:
+Defenses:
 
-- Kiểm tra schema: hostname, port, user, list, enum, path theo ngữ cảnh cụ thể.
-- Khi sinh JSON/YAML, dùng serialization filter phù hợp như `to_json`, `to_nice_yaml` thay vì ghép chuỗi cấu trúc tùy ý.
-- Với ngôn ngữ config đặc thù (Nginx, systemd, HAProxy, SQL), sử dụng template đã duyệt và validation bằng công cụ của ứng dụng.
-- Không biến một input thành tên lệnh/directive tùy ý; ánh xạ input đã duyệt sang một cấu trúc cố định.
-- Chỉ dùng template/role/plugin từ nguồn tin cậy khi chạy với quyền cao trên Controller.
+- Validate schemas: hostnames, ports, users, lists, enums, and paths per context.
+- When generating JSON/YAML, use serialization filters like `to_json` or `to_nice_yaml` instead of hand-assembling structured text.
+- For specialized config languages (Nginx, systemd, HAProxy, SQL), use vetted templates and validate with the application's own checker.
+- Never let inputs become arbitrary directives or command names; map validated inputs into fixed structures.
+- Use templates/roles/plugins only from trusted sources when running with high privileges on the Controller.
 
-### Ví dụ kiểm tra file cấu hình trước khi thay thế
+### Example validating a config file before replacing it
 
-Với **một file sudoers hợp lệ** được quản lý theo chính sách:
+For **a policy-managed valid sudoers file**:
 
 ~~~yaml
-- name: Cài file sudoers đã được duyệt và kiểm tra cú pháp
+- name: Install approved sudoers file after syntax validation
   ansible.builtin.template:
     src: templates/ops-sudoers.j2
     dest: /etc/sudoers.d/ops-automation
@@ -393,34 +393,34 @@ Với **một file sudoers hợp lệ** được quản lý theo chính sách:
   diff: false
 ~~~
 
-`template.validate` gọi trình kiểm tra với đường dẫn tệp tạm qua `%s` trước khi thay file chính thức. Theo tài liệu module, lệnh validate được chạy **không qua shell**, nên không dùng pipe hoặc expansion trong `validate`. Bản thân template vẫn phải có schema và phạm vi dữ liệu đáng tin. Với cấu hình sudoers, hãy thử trên lab và có đường phục hồi độc lập trước khi thay đổi production.
+`template.validate` invokes the validator with the temporary file path via `%s` before replacing the target file. Per module documentation, the `validate` command runs **without a shell**, so do not use pipes or shell expansions inside `validate`. The template itself must still enforce trusted schemas and data bounds. For sudoers changes, test in a lab and maintain an independent recovery path before touching production.
 
-## 10. Lookup và plugin có thể chạy trên control node
+## 10. Lookups and Plugins Can Run on the Control Node
 
-Rất nhiều hành động trong Ansible **không chỉ diễn ra trên managed node**:
+Many actions in Ansible **do not run only on managed nodes**:
 
-- Lookup như `ansible.builtin.env`, `ansible.builtin.file`, `ansible.builtin.pipe` thường hoạt động trên **controller**.
-- Filter plugins và một số action plugins có thể chạy Python bên trong tiến trình điều khiển.
-- `delegate_to: localhost` khiến task chạy trên control node.
-- Dynamic inventory và scripts của CI có thể chạy **trước khi** playbook kết nối tới host.
+- Lookups like `ansible.builtin.env`, `ansible.builtin.file`, and `ansible.builtin.pipe` normally execute on the **controller**.
+- Filter plugins and certain action plugins execute Python inside the controller process.
+- `delegate_to: localhost` executes the task on the control node.
+- Dynamic inventory and CI scripts can run **before** the playbook even connects to hosts.
 
-Đây là vấn đề lớn trong CI: nếu runner có Vault password/SSH key production, mã PR chưa được tin cậy có thể tác động ngay trên control node.
+This is a major CI concern: if a runner holds production Vault passwords or SSH keys, untrusted PR code can act directly on the control node.
 
-### `lookup('pipe')` là một điểm đặc biệt nguy hiểm
+### `lookup('pipe')` is an especially dangerous hotspot
 
-Lookup `ansible.builtin.pipe` **chạy lệnh thông qua shell trên control node**. Dùng dữ liệu không tin cậy trong chuỗi lệnh có thể gây shell injection trên **máy chạy Ansible**, không phải managed node.
+`ansible.builtin.pipe` **runs commands through a shell on the control node**. Passing untrusted data into its command string can cause shell injection on **the machine running Ansible**, not the managed node.
 
 ~~~yaml
-# VÍ DỤ KHÔNG AN TOÀN: lookup('pipe') gọi shell ở controller
-- name: Không ghép user input vào pipe lookup
+# INSECURE EXAMPLE: lookup('pipe') runs a shell on the controller
+- name: Do not concatenate user input into pipe lookup
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.pipe', 'printf ' ~ user_value) }}"
 ~~~
 
-Trong trường hợp cần đọc một file trên controller, **ưu tiên `lookup('ansible.builtin.file', path)`** nếu `path` đã được allowlist. Nếu cần thực thi chương trình để lấy dữ liệu, ưu tiên một task `ansible.builtin.command` với `argv`, `delegate_to: localhost`, `become: false`, và `register`; vẫn phải kiểm soát nội dung argv và quyền của runner.
+When reading a file on the controller, **prefer `lookup('ansible.builtin.file', path)`** with an allowlisted `path`. When an executable must run to retrieve data, prefer an `ansible.builtin.command` task with `argv`, `delegate_to: localhost`, `become: false`, and `register`, while still governing `argv` contents and runner privileges.
 
 ~~~yaml
-- name: Chạy executable cố định ở controller mà không qua shell
+- name: Run fixed executable on controller without shell
   ansible.builtin.command:
     argv:
       - /usr/bin/id
@@ -430,35 +430,35 @@ Trong trường hợp cần đọc một file trên controller, **ưu tiên `loo
   register: controller_identity
   changed_when: false
 
-- name: Chỉ xem tên tài khoản thực thi
+- name: Display only the execution account name
   ansible.builtin.debug:
     msg: "Controller account: {{ controller_identity.stdout | trim }}"
 ~~~
 
-Ví dụ này không truyền dữ liệu không tin cậy; nó minh họa **nơi thực thi**. Khi thêm input, kiểm tra cùng các lớp schema/option/path như với managed node.
+This example passes no untrusted data; it illustrates **execution location**. When adding inputs, apply the exact same schema, option, and path checks used for managed nodes.
 
-### Dữ liệu giống Jinja2 và `!unsafe`
+### Jinja2-like data and `!unsafe`
 
-Ansible hỗ trợ kiểu YAML `!unsafe` để giữ một chuỗi **không được đánh giá lại như template Jinja2**:
+Ansible supports the YAML tag `!unsafe` to keep a string **from being re-evaluated as a Jinja2 template**:
 
 ~~~yaml
 ---
-# Đây là dữ liệu literal, không phải yêu cầu chạy lookup.
+# Literal data, not a request to execute a lookup.
 incoming_literal: !unsafe '{{ lookup("ansible.builtin.env", "SECRET_NAME") }}'
 ~~~
 
-`!unsafe` có ích khi nguồn dữ liệu cần giữ nguyên ký tự `{{ ... }}`, nhưng **không phải một bộ lọc shell**. Nếu sau đó nối `incoming_literal` vào `ansible.builtin.shell` không qua quoting, nguy cơ injection ở shell vẫn tồn tại.
+`!unsafe` helps when data must preserve literal `{{ ... }}` characters, yet it is **not a shell filter**. If `incoming_literal` is later concatenated into `ansible.builtin.shell` without quoting, shell injection risk remains.
 
-Ngoài ra, một người có thể sửa chính playbook hoặc plugin đã có quyền chạy code không phải “input cần escape” nữa: **đó là mã chưa tin cậy**. Chạy test PR trong runner cô lập, không có production credential hoặc mạng quản trị; không hy vọng `!unsafe` giải quyết mọi rủi ro từ code PR.
+Furthermore, anyone able to edit playbooks or plugins themselves already has code-execution rights—it is no longer "input to escape": **it is untrusted code**. Run PR tests in isolated runners without production credentials or management network access; never expect `!unsafe` to neutralize untrusted PR code.
 
-## 11. Windows: PowerShell/CMD không dùng quy tắc POSIX
+## 11. Windows: PowerShell/CMD Do Not Follow POSIX Rules
 
-Trên Windows, dùng `ansible.windows.win_command` nếu chỉ cần chạy executable; dùng `ansible.windows.win_shell` khi thật sự cần PowerShell hoặc CMD syntax. Filter `ansible.builtin.quote` được thiết kế cho POSIX shell, **không được dùng làm cách escape chuẩn cho PowerShell hoặc `cmd.exe`**.
+On Windows, use `ansible.windows.win_command` when only running an executable; use `ansible.windows.win_shell` only when PowerShell or CMD syntax is genuinely required. The `ansible.builtin.quote` filter is built for POSIX shells and **must never be used as escaping for PowerShell or `cmd.exe`**.
 
-### Cách 1 — `ansible.windows.win_command` với `argv`
+### Option 1 — `ansible.windows.win_command` with `argv`
 
 ~~~yaml
-- name: Chạy executable Windows với các argument tách biệt
+- name: Run Windows executable with separated arguments
   ansible.windows.win_command:
     argv:
       - C:\Windows\System32\whoami.exe
@@ -466,12 +466,12 @@ Trên Windows, dùng `ansible.windows.win_command` nếu chỉ cần chạy exec
   changed_when: false
 ~~~
 
-`win_command.argv` được hỗ trợ từ **ansible.windows 1.11.0**. Nó escape đối số theo quy tắc ứng dụng Win32 C thông thường; **một số chương trình có parser riêng** nên vẫn cần kiểm tra option và hành vi thực tế. Không phải mọi Windows utility hiểu `--` như công cụ POSIX.
+`win_command.argv` has been supported since **ansible.windows 1.11.0**. It escapes arguments according to standard Win32 C application rules; **some programs implement custom parsers**, so check options and actual behavior. Not every Windows utility recognizes `--` like POSIX tools.
 
-### Cách 2 — `win_powershell` truyền parameters thay vì ghép code
+### Option 2 — `win_powershell` passing parameters instead of concatenating code
 
 ~~~yaml
-- name: Kiểm tra file Windows bằng tham số riêng
+- name: Check Windows file using explicit parameters
   ansible.windows.win_powershell:
     script: |
       param(
@@ -484,57 +484,57 @@ Trên Windows, dùng `ansible.windows.win_command` nếu chỉ cần chạy exec
   changed_when: false
 ~~~
 
-Phần `script` là code **cố định từ nguồn tin cậy**; giá trị `requested_windows_file` được đưa qua `parameters`. `-LiteralPath` tránh PowerShell hiểu wildcard như pattern. Vẫn cần allowlist path và quyền để tránh người dùng yêu cầu đọc một file bất kỳ trên Windows.
+The `script` is **fixed code from a trusted source**; `requested_windows_file` is supplied via `parameters`. `-LiteralPath` stops PowerShell from treating wildcards as patterns. Still enforce path allowlists and permissions so users cannot probe arbitrary Windows files.
 
-Với credential, `ansible.windows.win_powershell` có `sensitive_parameters`, nhưng vẫn phải cấp từ Vault/secret manager và hạn chế nơi script xuất dữ liệu. Không in giá trị secret trong `Write-Output` hoặc log.
+For credentials, `ansible.windows.win_powershell` provides `sensitive_parameters`, yet still obtain them from Vault/a secret manager and limit where scripts write output. Never print secrets via `Write-Output` or logs.
 
-**Không viết:**
+**Do not write:**
 
 ~~~yaml
-# KHÔNG AN TOÀN: input được nhúng vào source code PowerShell.
+# INSECURE: input is embedded into PowerShell source code.
 ansible.windows.win_shell: "Get-Content '{{ requested_windows_file }}'"
 ~~~
 
-Một chuỗi trông như quote đơn vẫn có thể bị phá bởi ký tự đặc biệt của PowerShell, hoặc mang ý nghĩa glob/path khác. Dùng module phù hợp và tham số tách biệt.
+Even strings inside single quotes can be broken by PowerShell special characters or interpreted as globs/alternate paths. Use appropriate modules and separated parameters.
 
-## 12. Bảo vệ quyền thực thi và giới hạn tác động
+## 12. Protecting Execution Privileges and Blast Radius
 
-Ngay cả khi input được escape đúng, chương trình vẫn có thể làm việc nguy hiểm **theo đúng yêu cầu** nếu quyền quá rộng. Ví dụ: đưa một đường dẫn bất kỳ tới lệnh xóa file chạy bằng root không cần injection vẫn có thể xóa dữ liệu ngoài phạm vi.
+Even when inputs are properly escaped, a program can still perform dangerous actions **strictly as instructed** if privileges are too broad. For instance, passing an arbitrary path to a root-owned file deletion command needs no injection to delete out-of-scope data.
 
-| Quyền/bối cảnh | Rủi ro | Biện pháp |
+| Privilege / Context | Risk | Safeguard |
 |---|---|---|
-| `become: true` trên mọi task | Thao tác sai input chạy với đặc quyền cao | Chỉ nâng quyền ở task cần thiết, dùng user/ACL tối thiểu |
-| Runner CI có credential prod | Lookup/PR code có thể đọc hoặc sử dụng bí mật | Tách PR runner và trusted deployment runner |
-| Inventory chọn được host tùy ý | Task hợp lệ chạy trên host sai | Kiểm soát `hosts`, `--limit`, inventory source, RBAC |
-| `delegate_to: localhost` với input PR | Thao tác xảy ra trên control node | Đảm bảo runner ít quyền và code đã được review |
-| Directory writable bởi user không tin cậy | Bị thay symlink hoặc file giữa kiểm tra và ghi | Chặn quyền ghi và kiểm tra loại đối tượng |
-| Arbitrary file deletion | Xóa dữ liệu ngoài scope dù không qua shell | Path allowlist, thay quyền, phê duyệt và backup |
-| API token có quyền rộng | Lệnh `uri` hợp lệ vẫn thao tác quá phạm vi | Token theo scope, allowlist endpoint và kiểm tra hành động |
+| `become: true` on all tasks | Bad input runs with high privileges | Escalate only on needed tasks; use minimal users/ACLs |
+| CI runner with prod credentials | Lookups/PR code can read or abuse secrets | Separate PR runners from trusted deployment runners |
+| Inventory picking arbitrary hosts | Valid tasks hit the wrong hosts | Enforce `hosts`, `--limit`, inventory origins, RBAC |
+| `delegate_to: localhost` with PR input | Execution occurs on control node | Keep runners low-privilege and review code |
+| Directory writable by untrusted users | Symlinks or files swapped between check and write | Remove write access and verify object types |
+| Arbitrary file deletion | Out-of-scope deletion even without shell | Path allowlists, lower privileges, approvals, backups |
+| Broadly scoped API token | Valid `uri` task acts out of bounds | Scoped tokens, endpoint allowlists, action checks |
 
-### Vì sao `no_log` không phải lớp chống injection?
+### Why is `no_log` not an injection defense?
 
-`no_log: true` yêu cầu Ansible không in kết quả task qua callback thông thường. Nó **không** làm cho chuỗi lệnh được quote, không chặn interpreter thực thi lệnh và không thu hồi quyền root. Tương tự, Ansible Vault **mã hóa khi lưu trữ**, không ngăn code đang có Vault password sử dụng plaintext.
+`no_log: true` tells Ansible not to print task results through standard callbacks. It **does not** quote command strings, does not stop interpreters from running injected commands, and does not revoke root access. Likewise, Ansible Vault **encrypts at rest**, rather than stopping code holding the Vault password from misusing plaintext.
 
-Đặt `no_log` cho task thao tác secret và kiểm soát diff/log, **nhưng phải ngăn input trở thành lệnh ngay từ thiết kế**.
+Apply `no_log` to secret-handling tasks and control diffs/logs, **while preventing inputs from becoming commands by design**.
 
-## 13. Bài thực hành hoàn chỉnh: kiểm tra log an toàn bằng `argv`
+## 13. Complete Lab: Safe Log Search Using `argv`
 
-Tình huống: nhóm vận hành muốn cho phép người dùng chọn **một trong hai file log** và một từ khóa tìm kiếm đã hợp lệ, rồi báo **có/không có từ khóa**. Không cho input quyết định executable, tham số có tác động ghi/xóa hoặc path tự do. Ví dụ chạy trên lab Linux có `/usr/bin/grep` và hai file log tương ứng.
+Scenario: an operations team wants to let callers choose **one of two log files** and a validated search keyword, reporting **whether the keyword is present**. Callers must never choose the executable, pass write/delete flags, or specify arbitrary paths. The example runs on a Linux lab with `/usr/bin/grep` and two corresponding log files.
 
-### 13.1. Inventory minh họa
+### 13.1. Illustrative inventory
 
 ~~~ini
 [log_targets]
 lab01 ansible_host=192.0.2.31
 ~~~
 
-`192.0.2.31` chỉ là địa chỉ dành cho tài liệu. Thay bằng host lab có quyền truy cập.
+`192.0.2.31` is a documentation address only. Replace it with an authorized lab host.
 
 ### 13.2. Playbook `safe-search.yml`
 
 ~~~yaml
 ---
-- name: Tìm từ khóa trong log mà không gọi shell
+- name: Search keyword in logs without invoking a shell
   hosts: log_targets
   gather_facts: false
   become: false
@@ -547,37 +547,37 @@ lab01 ansible_host=192.0.2.31
       audit: /var/log/example-app/audit.log
 
   pre_tasks:
-    - name: Đảm bảo các biến đầu vào được khai báo
+    - name: Ensure input variables are defined
       ansible.builtin.assert:
         that:
           - log_key is defined
           - search_term is defined
-        fail_msg: "Thiếu log_key hoặc search_term."
+        fail_msg: "Missing log_key or search_term."
 
-    - name: Kiểm tra schema và lựa chọn file
+    - name: Validate schema and file selection
       ansible.builtin.assert:
         that:
           - log_key is string
           - log_key in allowed_log_files
           - search_term is string
           - search_term is match('^[A-Za-z0-9 _.:/-]{1,80}$')
-        fail_msg: "Tên log hoặc từ khóa không thuộc allowlist."
+        fail_msg: "Log name or search keyword is not in allowlist."
         quiet: true
 
-    - name: Kiểm tra file log thật trước khi sử dụng
+    - name: Verify real log file before using
       ansible.builtin.stat:
         path: "{{ allowed_log_files[log_key] }}"
         follow: false
       register: log_stat
 
-    - name: Yêu cầu file log là regular file, không phải symlink
+    - name: Require log file to be a regular file, not a symlink
       ansible.builtin.assert:
         that:
           - log_stat.stat.isreg | default(false)
-        fail_msg: "Log được chọn không tồn tại hoặc không phải file thường."
+        fail_msg: "Selected log does not exist or is not a regular file."
 
   tasks:
-    - name: Tìm chuỗi cố định và chỉ chấp nhận return code hợp lệ
+    - name: Search fixed string and accept only valid return codes
       ansible.builtin.command:
         argv:
           - /usr/bin/grep
@@ -592,92 +592,92 @@ lab01 ansible_host=192.0.2.31
       failed_when: grep_result.rc not in [0, 1]
       no_log: true
 
-    - name: Chỉ xuất boolean, không in nội dung log
+    - name: Output only boolean without printing log contents
       ansible.builtin.debug:
         msg:
           - "Log category: {{ log_key }}"
           - "Match found: {{ grep_result.rc == 0 }}"
 ~~~
 
-**Điều kiện môi trường:** Nếu file log thuộc root và người dùng Ansible không có quyền đọc, task sẽ thất bại. Không chữa bằng `become: true` vô điều kiện; tạo tài khoản/nhóm được phép đọc log theo chính sách. Hai log path ở trên là ví dụ và cần tồn tại trước khi chạy.
+**Environment prerequisite:** If the log files are root-owned and the Ansible user lacks read rights, the task will fail. Never "fix" this with unconditional `become: true`; provision a dedicated log-reading account or group per policy. Both log paths above are examples and must exist before running.
 
-### 13.3. Phân tích các lớp bảo vệ
+### 13.3. Analyzing the defense layers
 
-1. **Preflight kiểm tra có biến và kiểu.** Không giả định `is defined` đồng nghĩa kiểu/nội dung hợp lệ.
-2. **Allowlist lựa chọn file.** Input `log_key` là `app` hoặc `audit`, không phải path người dùng tùy ý.
-3. **`stat follow: false`.** Từ chối nếu target là symlink; quyền thư mục cha vẫn cần quản lý để chống race.
-4. **Executable cố định.** Người dùng không được cung cấp tên binary hoặc script để thực thi.
-5. **`argv`.** Từ khóa không đi qua POSIX shell, dù trong nó có ký tự shell.
-6. **`-F` + `--`.** Từ khóa là literal, không trở thành regex hoặc option.
-7. **`expand_argument_vars: false`.** Giữ giá trị kiểu `$HOME` nguyên văn; yêu cầu ansible-core 2.16 trở lên.
-8. **`-q` và `no_log`.** Hạn chế đưa nội dung log nhạy cảm vào output; thông báo cuối chỉ có boolean.
-9. **`changed_when: false`.** Đây là tác vụ kiểm tra chỉ đọc, không nên báo đã cấu hình host.
-10. **`failed_when`.** Phân biệt không khớp (rc 1) với lỗi thực thi (rc khác 0/1).
+1. **Preflight checks variable presence and types.** Never assume `is defined` implies valid types or content.
+2. **Allowlist selects the file.** `log_key` accepts only `app` or `audit`, never an arbitrary user path.
+3. **`stat follow: false`.** Rejects targets that are symlinks; parent directory permissions must still prevent races.
+4. **Fixed executable.** Callers cannot choose which binary or script runs.
+5. **`argv`.** The keyword never passes through a POSIX shell, even if it contains shell characters.
+6. **`-F` + `--`.** The keyword stays a literal string rather than becoming a regex or flag.
+7. **`expand_argument_vars: false`.** Preserves `$HOME`-like strings verbatim; requires `ansible-core 2.16+`.
+8. **`-q` and `no_log`.** Keeps sensitive log contents out of output; final debug prints only a boolean.
+9. **`changed_when: false`.** Read-only check must not report host modifications.
+10. **`failed_when`.** Separates no-match (`rc` 1) from execution errors (`rc` other than 0/1).
 
-### 13.4. Các trường hợp kiểm thử
+### 13.4. Test cases
 
-| Đầu vào | Kết quả kỳ vọng | Lý do |
+| Input | Expected Result | Rationale |
 |---|---|---|
-| `log_key=app`, `search_term=ERROR` | Chạy grep và báo boolean | Schema và allowlist hợp lệ |
-| `log_key=audit` | Chỉ chọn file audit | Chỉ một trong hai path cố định |
-| `log_key=../../etc` | Fail ở preflight | Không phải key trong allowlist |
-| `search_term="--help"` | Fail theo regex bài lab | Không thuộc schema của nghiệp vụ |
-| `search_term="ERROR; printf DEMO"` | Fail theo regex bài lab | Không cho dấu `;` qua input, dù `argv` vốn không chạy shell |
-| File path là symlink | Fail ở `stat` | Không chấp nhận symlink làm nguồn log |
-| File không tồn tại | Fail ở `stat` | Chặn kiểm tra trên nguồn sai |
-| Không tìm thấy pattern | Return code 1 được chấp nhận | Kết quả boolean false |
-| Binary thiếu hoặc file không đọc được | Task fail | Không biến lỗi thật thành “không tìm thấy” |
+| `log_key=app`, `search_term=ERROR` | Runs grep and reports boolean | Schema and allowlist valid |
+| `log_key=audit` | Selects audit log only | One of two fixed paths |
+| `log_key=../../etc` | Fails in preflight | Not an allowlisted key |
+| `search_term="--help"` | Fails lab regex | Outside business input schema |
+| `search_term="ERROR; printf DEMO"` | Fails lab regex | Disallows `;` in input, even though `argv` avoids shell |
+| File path is a symlink | Fails in `stat` check | Rejects symlinks as log sources |
+| File missing | Fails in `stat` check | Blocks checking missing/wrong target |
+| Pattern not found | Return code 1 accepted | Boolean false outcome |
+| Missing binary or unreadable file | Task fails | Does not mask real errors as "not found" |
 
-Đối với sản phẩm thực tế, có thể mở rộng tập ký tự đầu vào nếu nhu cầu nghiệp vụ yêu cầu. **Allowlist của bài là quyết định nghiệp vụ, không phải điều kiện bắt buộc để `argv` an toàn khỏi shell injection.** Dù chấp nhận dấu `;` làm dữ liệu, `argv` vẫn giữ nó là một argument; cần bảo đảm các lớp option, path và output như đã phân tích.
+In real products, character sets can be widened if business requirements demand it. **The lab's regex allowlist is a business policy choice, not a prerequisite for `argv` to stop shell injection.** Even if `;` were allowed as data, `argv` keeps it as one literal argument; you still need the option, path, and output layers analyzed above.
 
-### 13.5. Chạy trên lab
+### 13.5. Running in the lab
 
 ~~~bash
-# Kiểm tra cấu trúc
+# Validate syntax
 ansible-playbook -i inventory.ini safe-search.yml --syntax-check
 
-# Chạy bằng input lab bình thường
+# Run with normal lab input
 ansible-playbook -i inventory.ini safe-search.yml \
   -e '{"log_key":"app","search_term":"ERROR"}'
 
-# Kiểm tra từ khóa không được phép; kỳ vọng FAIL ở preflight
+# Test disallowed keyword; expected to FAIL in preflight
 ansible-playbook -i inventory.ini safe-search.yml \
   -e '{"log_key":"app","search_term":"ERROR; printf DEMO"}'
 ~~~
 
-Không dùng mẫu thử trên production; chỉ dùng log giả, không có credential thật. `--check` không thay thế kiểm thử thực tế và thường không chạy `command` nếu không có `creates`/`removes`; các module khác nhau có mức hỗ trợ check mode khác nhau.
+Never run test payloads on production; use dummy logs and no real credentials. `--check` does not replace live tests and usually skips `command` tasks lacking `creates`/`removes`; check-mode behavior differs across modules.
 
-## 14. Kiểm thử âm tính thay vì chỉ thử dữ liệu “đẹp”
+## 14. Negative Testing Instead of Testing Only "Happy Path" Data
 
-Một playbook có thể chạy đúng với `search_term=ERROR` nhưng vẫn không an toàn với input khác. Bộ kiểm thử bảo mật nên bao gồm:
+A playbook can work cleanly with `search_term=ERROR` yet remain unsafe against adversarial inputs. Security test suites should include:
 
-- **Dấu phân tách shell:** `;`, `|`, `&&`, dấu xuống dòng.
-- **Command substitution:** chuỗi chứa cú pháp kiểu `$()`, nhưng chỉ dùng dữ liệu giả, không chạy mã nguy hiểm.
-- **Option injection:** chuỗi bắt đầu bằng `-`, `--` hoặc option đặc biệt của chương trình.
-- **Path traversal:** `../`, đường dẫn tuyệt đối, symlink, path rất dài.
-- **Wildcard/regex:** `*`, `?`, `[]`, pattern có chi phí xử lý cao.
-- **Kiểu không mong đợi:** `null`, boolean, list, dict thay vì string.
-- **Encoding:** ký tự Unicode, control characters, CR/LF, chuỗi rỗng và whitespace.
-- **Biên phạm vi:** string dài bất thường, quá nhiều phần tử, số âm hoặc ngoài giới hạn.
-- **Nguồn biến:** extra-vars có override giá trị bảo vệ hay không, CI runner có cấp secret cho PR hay không.
+- **Shell separators:** `;`, `|`, `&&`, newlines.
+- **Command substitution:** strings containing `$()` syntax using strictly harmless dummy strings, never dangerous payloads.
+- **Option injection:** strings starting with `-`, `--`, or program-specific options.
+- **Path traversal:** `../`, absolute paths, symlinks, overly long paths.
+- **Wildcards/regexes:** `*`, `?`, `[]`, computationally expensive patterns.
+- **Unexpected types:** `null`, booleans, lists, dicts instead of strings.
+- **Encoding:** Unicode characters, control characters, CR/LF, empty strings, whitespace.
+- **Boundary values:** abnormally long strings, excessive items, negative or out-of-range numbers.
+- **Variable sources:** whether extra-vars can override protective variables, and whether CI runners expose secrets to PRs.
 
-### Bảng phân loại kết quả test
+### Test outcome classification table
 
-| Test | Đường đi mong muốn |
+| Test | Expected Behavior |
 |---|---|
-| Input hợp lệ | Được chấp nhận, thực thi đúng một thao tác được phép |
-| Input sai schema | Fail sớm tại `assert`, không thay đổi hệ thống |
-| Input chứa ký tự shell nhưng được phép theo nghiệp vụ | Vẫn là **dữ liệu literal**, không thành lệnh mới |
-| Input bắt đầu bằng dấu `-` | Không bị biến thành option nếu chưa được allowlist |
-| Path trỏ ra ngoài vùng được phép | Bị từ chối, không ghi/xóa ngoài scope |
-| Endpoint khác allowlist | Không gửi request; không vô tình lộ token |
-| Controller không có quyền production trong PR | Mọi nỗ lực từ code PR không thể dùng credential/network prod |
+| Valid input | Accepted; executes one authorized operation |
+| Invalid schema | Fails early at `assert` without modifying systems |
+| Input containing shell chars permitted by business rules | Remains **literal data**, never spawns new commands |
+| Input beginning with `-` | Not parsed as an option unless explicitly allowlisted |
+| Path pointing outside permitted zone | Rejected; no writes/deletes out of scope |
+| Non-allowlisted endpoint | No request sent; no token leaked |
+| Controller lacks prod rights during PR | Any PR code attempt cannot access prod credentials/network |
 
-Không “kiểm thử injection” bằng lệnh phá hoại hoặc secret thật. Dùng chuỗi marker vô hại trong **lab cô lập** và kiểm tra các task bị từ chối đúng chỗ, không tạo file ngoài dự kiến.
+Never "test injection" with destructive commands or real secrets. Use harmless marker strings in an **isolated lab** and verify tasks reject bad inputs at the right gate without creating unexpected files.
 
-## 15. CI/CD: mã PR không tin cậy khác với dữ liệu không tin cậy
+## 15. CI/CD: Untrusted PR Code Differs from Untrusted Data
 
-Một PR có thể chứa **code thực thi được**, chẳng hạn:
+A PR can contain **executable code**, such as:
 
 ~~~text
 playbooks/site.yml
@@ -690,137 +690,137 @@ requirements.yml
 .github/workflows/validate.yml
 ~~~
 
-Nếu CI chạy `ansible-lint`, `ansible-playbook --syntax-check` hoặc cài dependency từ PR trên runner **có Vault password, SSH key và network production**, người gửi PR có thể có nhiều cách chạy mã hơn là shell injection qua một biến.
+If CI runs `ansible-lint`, `ansible-playbook --syntax-check`, or installs PR dependencies on a runner **holding production Vault passwords, SSH keys, and network access**, the PR author has far broader execution paths than shell injection through a single variable.
 
-Ranh giới an toàn:
+Security boundaries:
 
-1. **PR validation:** runner cô lập, token tối thiểu, không production Vault/SSH/API credential, không truy cập mạng quản trị.
-2. **Code review:** kiểm tra task `shell`/`raw`/`pipe`, plugin, executable, dynamic inventory, workflow và dependencies.
-3. **Protected branch:** chỉ deploy mã đã hợp nhất theo policy, ghim toolchain/collections và image Execution Environment.
-4. **Production deployment:** runner riêng được cấp quyền tối thiểu, secrets cấp khi chạy, canary, health gate, audit và rollback.
-5. **Logs:** `no_log`/`diff: false` ở task nhạy cảm, giới hạn artifacts, không ghi command hoặc stdout chứa secret.
+1. **PR validation:** isolated runner, minimal tokens, zero production Vault/SSH/API credentials, no management network access.
+2. **Code review:** inspect `shell`/`raw`/`pipe` tasks, plugins, executables, dynamic inventories, workflows, and dependencies.
+3. **Protected branches:** deploy only policy-merged code, pinning toolchains, collections, and Execution Environment images.
+4. **Production deployment:** dedicated least-privilege runner, runtime-injected secrets, canary, health gates, auditing, and rollback.
+5. **Logs:** `no_log`/`diff: false` on sensitive tasks, restricted artifacts, no logged commands or stdout holding secrets.
 
-**Đừng giao cho `no_log` nhiệm vụ chống mã độc:** nó không cản kẻ có quyền chạy code sử dụng token trong bộ nhớ hoặc kết nối tới máy đích.
+**Do not task `no_log` with stopping malicious code:** it cannot prevent anyone who has code-execution rights from using tokens in memory or connecting to target machines.
 
-## 16. Lỗi thường gặp và cách sửa
+## 16. Common Mistakes and Fixes
 
-| Vấn đề | Vì sao sai | Hướng xử lý |
+| Issue | Why It Is Wrong | Fix |
 |---|---|---|
-| Nối `{{ input }}` vào `shell` | Input có thể thành cú pháp shell | Dùng module hoặc `command argv` |
-| Bao input trong nháy kép thủ công | Không chặn mọi phép mở rộng shell | `quote` cho từng POSIX argument hoặc bỏ shell |
-| Dùng `command` rồi cho input vào `bash -c` | Lớp shell vẫn được gọi | Không dùng `-c` với input chưa tin cậy |
-| Dùng `argv` nhưng operand bắt đầu bằng `-` | Parser ứng dụng coi là option | `--` nếu hỗ trợ, allowlist |
-| Gọi binary lấy từ input | Người dùng chọn chương trình chạy | Executable cố định/allowlist |
-| Chuyển `curl` sang `uri` nhưng URL tự do | Vẫn có thể SSRF hoặc gửi token sai host | Endpoint allowlist, TLS, redirect policy |
-| Cho user chọn `dest` bất kỳ | Có thể overwrite file nhạy cảm | Root cố định, ID allowlist, kiểm tra symlink |
-| Kiểm tra `is defined` là đủ | Biến có thể null/sai kiểu/sai phạm vi | Schema, type, range, enum |
-| Bật `become: true` cho mọi task | Lỗi input có đặc quyền cao | Nâng quyền từng task, RBAC |
-| `lookup('pipe')` với input PR | Shell chạy trên controller | Tránh pipe; lookup chuyên dụng hoặc command argv ở localhost |
-| Dùng `quote` POSIX cho PowerShell | Ngữ pháp khác nhau | `win_command argv`/`win_powershell parameters` |
-| In cả `register` hoặc secret vào debug | Có thể lộ dữ liệu | `no_log`, in status không nhạy cảm |
-| Chỉ dựa vào `--check` | Check mode có giới hạn | Test thật trên lab, kiểm tra postconditions |
-| Chạy PR trên runner có prod credentials | Code PR có thể thực thi ở controller | Tách runner và trust boundary |
+| Concatenating `{{ input }}` into `shell` | Input can become shell syntax | Use dedicated modules or `command argv` |
+| Manually wrapping input in double quotes | Does not block all shell expansions | `quote` per POSIX argument or drop the shell |
+| Using `command` to pass input into `bash -c` | Shell interpreter is still invoked | Never use `-c` with untrusted inputs |
+| Using `argv` with operands starting with `-` | App parser treats operand as option | Use `--` if supported and allowlists |
+| Selecting binary from variable input | User chooses which program runs | Fixed/allowlisted executable |
+| Switching `curl` to `uri` with free-form URL | Still vulnerable to SSRF or token misdirection | Endpoint allowlist, TLS, redirect policy |
+| Letting users pick arbitrary `dest` | Can overwrite sensitive files | Fixed root, ID allowlists, symlink checks |
+| Checking `is defined` alone | Variable may be null, wrong type, or out of range | Validate schema, type, range, and enum |
+| Setting `become: true` on all tasks | Bad input actions run with high privileges | Task-level escalation, RBAC |
+| `lookup('pipe')` with PR input | Runs shell on the controller | Avoid pipe; dedicated lookups or `command argv` on localhost |
+| Using POSIX `quote` for PowerShell | Different escaping syntax | Use `win_command argv` / `win_powershell parameters` |
+| Printing full `register` or secrets in `debug` | Can leak sensitive data | Apply `no_log`, print only safe statuses |
+| Relying solely on `--check` | Check mode has limitations | Real lab tests, verify postconditions |
+| Running PRs on runners with prod credentials | PR code can execute on controller | Separate runners and trust boundaries |
 
-## 17. Checklist trước khi chạy playbook với dữ liệu ngoài
+## 17. Pre-Run Checklist for Playbooks Consuming External Data
 
-| Câu hỏi kiểm tra | Nếu chưa rõ |
+| Verification Question | If Unclear |
 |---|---|
-| Input nào đến từ inventory/PR/survey/API và ai có thể sửa? | Truy vết nguồn dữ liệu và quyền sửa |
-| Input có đi vào shell hoặc một ngôn ngữ khác không? | Xác định nơi parser diễn giải dữ liệu |
-| Có thể thay `shell` bằng module hoặc `command argv`? | Ưu tiên bỏ shell |
-| Có `--`/allowlist cho argument và option không? | Rà soát cú pháp ứng dụng đích |
-| Có đang chạy `sh -c`, `python -c`, `eval` hoặc plugin tùy chỉnh? | Xem đó là thực thi code, không phải data |
-| Path/URL có được giới hạn trong phạm vi phê duyệt? | Dùng mapping cố định và xác minh resource |
-| Task có `become` hoặc `delegate_to: localhost` không? | Kiểm tra bề mặt đặc quyền |
-| Có symlink, race, file ngoài thư mục gốc? | Đặt quyền thư mục, kiểm tra metadata |
-| Template có thể nhận directive bất hợp lệ không? | Schema + validate cấu hình |
-| Có task xuất input/secret vào log/diff không? | Kiểm soát `no_log` và `diff` |
-| Test có bao gồm dấu shell, option, path, Unicode và sai kiểu? | Thêm negative tests trên lab |
-| PR runner có thể thấy secret hoặc prod network không? | Cô lập trước khi chạy mã PR |
+| Which inputs come from inventory/PR/survey/API, and who can edit them? | Trace data origins and edit rights |
+| Does any input enter a shell or another language? | Identify every parser interpreting data |
+| Can `shell` be replaced with a module or `command argv`? | Prefer eliminating the shell |
+| Are `--` delimiters and allowlists enforced for args/options? | Inspect target tool's parsing syntax |
+| Are `sh -c`, `python -c`, `eval`, or custom plugins invoked? | Treat as code execution, not data |
+| Are paths and URLs constrained within approved bounds? | Use fixed mappings and verify resources |
+| Does the task use `become` or `delegate_to: localhost`? | Inspect privilege surfaces |
+| Could symlinks, races, or out-of-root files exist? | Lock down directory modes, inspect metadata |
+| Can templates receive invalid directives? | Enforce schema + config validation |
+| Do tasks leak inputs/secrets into logs or diffs? | Enforce `no_log` and `diff` controls |
+| Do tests cover shell chars, flags, paths, Unicode, and bad types? | Add negative tests in the lab |
+| Can PR runners reach secrets or prod networks? | Isolate before running PR code |
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Sửa lệnh không an toàn
+### Exercise 1 — Fixing an unsafe command
 
-Cho task:
+Given the task:
 
 ~~~yaml
-- name: Tìm tên người dùng trong file
+- name: Search username in file
   ansible.builtin.shell: "grep {{ username }} /etc/passwd"
 ~~~
 
-Hãy viết lại bằng `ansible.builtin.command`, `argv`, `-F`, `--` và điều kiện xử lý rc 0/1. Giải thích vì sao với input bắt đầu bằng dấu `-` bạn vẫn cần kiểm tra option injection.
+Rewrite it using `ansible.builtin.command`, `argv`, `-F`, `--`, and handling rc 0/1. Explain why inputs starting with `-` still require checking for option injection.
 
-### Bài 2 — Nhận diện điểm chạy trên controller
+### Exercise 2 — Identifying controller execution
 
-Một playbook có:
+A playbook contains:
 
 ~~~yaml
-- name: Lấy output bằng pipe lookup
+- name: Fetch output via pipe lookup
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.pipe', dynamic_command) }}"
 ~~~
 
-Giải thích shell được chạy ở đâu, tại sao `become: false` của managed node không phải biện pháp đủ, và cách thay bằng task ở controller với executable cố định + `argv`.
+Explain where the shell runs, why `become: false` for managed nodes is insufficient, and how to replace it with a controller-side task using a fixed executable + `argv`.
 
-### Bài 3 — Tạo allowlist path
+### Exercise 3 — Building a path allowlist
 
-Một nhóm có ứng dụng với thư mục `/srv/releases`. Người dùng chỉ được cung cấp release ID dạng `build_123` hoặc `release-42`. Hãy viết `assert` kiểm tra kiểu, biểu thức chính quy, độ dài; sau đó dùng `stat follow: false` để từ chối symlink và file có sẵn sai loại.
+A team has an application using `/srv/releases`. Users may supply only release IDs formatted like `build_123` or `release-42`. Write `assert` checks for type, regex, and length; then use `stat follow: false` to reject symlinks and pre-existing wrong file types.
 
-### Bài 4 — Phân tích code trên Windows
+### Exercise 4 — Analyzing Windows code
 
-Sửa:
+Refactor:
 
 ~~~yaml
-- name: Ví dụ PowerShell kém an toàn
+- name: Weakly secured PowerShell example
   ansible.windows.win_shell: "Test-Path '{{ requested_path }}'"
 ~~~
 
-Sang `ansible.windows.win_powershell` với `parameters` và `Test-Path -LiteralPath`. Vẫn phải kiểm tra điều gì khi giá trị path được cho là dữ liệu literal?
+into `ansible.windows.win_powershell` using `parameters` and `Test-Path -LiteralPath`. What must still be checked even when the path value is treated as literal data?
 
-### Bài 5 — Kiểm tra SSRF
+### Exercise 5 — Mitigating SSRF
 
-Bạn có API nội bộ cho phép hai thao tác `health` và `status`. Hãy cho người dùng chọn tên thao tác thay vì tự cung cấp URL. Kết hợp `assert`, ánh xạ URL cố định, `validate_certs: true` và `follow_redirects: none`; giải thích vì sao chỉ yêu cầu HTTPS không đủ.
+You have an internal API allowing two operations: `health` and `status`. Let callers pick the operation name instead of supplying a URL. Combine `assert`, a fixed URL mapping, `validate_certs: true`, and `follow_redirects: none`; explain why requiring HTTPS alone is insufficient.
 
-### Bài 6 — Thiết kế pipeline an toàn
+### Exercise 6 — Designing a safe pipeline
 
-Dự án có PR thay role, filter plugins và `requirements.yml`. Hãy thiết kế job PR validation và job production deployment tách nhau. Job nào được quyền xem Vault password và kết nối host production? Vì sao `ansible-lint` trong job PR vẫn phải chạy ở runner không có secret?
+A project receives PRs modifying roles, filter plugins, and `requirements.yml`. Design separate PR validation and production deployment jobs. Which job gets the Vault password and production host access? Why must `ansible-lint` in PR jobs still run on a secret-free runner?
 
-### Câu hỏi ôn tập
+### Review questions
 
-1. `ansible.builtin.command` có sử dụng shell mặc định trên Linux không?
-2. Vì sao `argv` an toàn hơn chuỗi `cmd` khi operand có khoảng trắng?
-3. `argv` có ngăn program option injection không?
-4. Filter `ansible.builtin.quote` dùng cho shell nào?
-5. `no_log: true` có chặn shell injection không?
-6. Vì sao `lookup('ansible.builtin.pipe')` đặc biệt rủi ro trong CI?
-7. `!unsafe` có thể giữ nguyên chuỗi Jinja2; nó có chống injection vào shell không?
-8. Vì sao `uri` với một URL do người dùng nhập vẫn có rủi ro dù không gọi shell?
-9. Cách ngăn input viết file ra ngoài `/srv/releases` là gì?
-10. Khác biệt giữa `win_command.argv` và `win_powershell.parameters`?
-11. Vì sao `--check --diff` không thay thế negative tests trên lab?
-12. Vì sao bảo vệ runner production quan trọng kể cả khi mọi task đều có `no_log`?
+1. Does `ansible.builtin.command` invoke a shell by default on Linux?
+2. Why is `argv` safer than string `cmd` when operands contain whitespace?
+3. Does `argv` stop program option injection?
+4. Which shell is `ansible.builtin.quote` built for?
+5. Does `no_log: true` prevent shell injection?
+6. Why is `lookup('ansible.builtin.pipe')` especially risky in CI?
+7. `!unsafe` keeps Jinja2 strings literal; does it prevent shell injection?
+8. Why does `uri` with a user-supplied URL still pose risks even without invoking a shell?
+9. How do you stop inputs from writing files outside `/srv/releases`?
+10. How do `win_command.argv` and `win_powershell.parameters` differ?
+11. Why does `--check --diff` not replace negative tests in a lab?
+12. Why does securing production runners still matter even if every task sets `no_log`?
 
-**Gợi ý đáp án:** (1) Không; (2) tách từng đối số rõ ràng; (3) không; (4) POSIX shell; (5) không; (6) chạy shell trên controller; (7) không; (8) URL tùy ý có thể trỏ tới endpoint trái phép/SSRF; (9) root cố định, ID allowlist, quyền thư mục, xử lý symlink; (10) cùng truyền dữ liệu không trộn vào source code nhưng quy tắc áp dụng khác; (11) check mode không phản ánh mọi hiệu ứng; (12) code có quyền truy cập secret vẫn có thể sử dụng nó dù output được che.
+**Answer hints:** (1) No; (2) separates each argument cleanly; (3) no; (4) POSIX shells; (5) no; (6) runs a shell on the controller; (7) no; (8) arbitrary URLs can hit unauthorized endpoints/SSRF; (9) fixed root, ID allowlist, directory permissions, symlink checks; (10) both keep data separate from source code, yet escaping/binding rules differ; (11) check mode does not simulate all effects; (12) code with access to secrets can still misuse them even when output is suppressed.
 
-## 19. Tóm tắt
+## 19. Summary
 
-- **Dữ liệu không tin cậy có thể đến từ inventory, extra-vars, CI, API, stdout hoặc plugin**, không chỉ từ một form nhập liệu.
-- **Ưu tiên module chuyên dụng hoặc `ansible.builtin.command argv`** để tách argument khỏi shell; `argv` vẫn phải kết hợp kiểm soát option/operand.
-- Khi thật sự phải dùng POSIX shell, dùng **`ansible.builtin.quote` cho từng đối số**, không coi quoting là thay thế cho kiểm tra schema và quyền.
-- Đừng quên các interpreter khác: PowerShell/CMD, Jinja2, SQL, config DSL, regex và URL cần quy tắc bảo vệ phù hợp.
-- **Lookup, filter, action plugins và một số task chạy trên controller**; PR code chưa được tin cậy không được phép chạy với production credentials/network.
-- Giới hạn path, URL, executable, quyền `become`, kiểm soát symlink, log và secret. Dùng negative tests trên lab cùng preflight/postconditions để tránh phát hành playbook chỉ “đúng với dữ liệu đẹp”.
+- **Untrusted data can originate from inventories, extra-vars, CI, APIs, stdout, or plugins**, not only web forms.
+- **Prefer dedicated modules or `ansible.builtin.command argv`** to keep arguments separate from shells; `argv` still needs option/operand controls.
+- When a POSIX shell is truly required, apply **`ansible.builtin.quote` to each argument**, never treating quoting as a substitute for schema validation and access controls.
+- Remember other interpreters: PowerShell/CMD, Jinja2, SQL, config DSLs, regexes, and URLs each require appropriate safeguards.
+- **Lookups, filters, action plugins, and delegated tasks run on the controller**; untrusted PR code must never execute with production credentials or network access.
+- Constrain paths, URLs, executables, `become` rights, symlinks, logs, and secrets. Pair negative lab tests with preflight/postcondition checks rather than shipping playbooks tested only on "clean data."
 
-## Tài liệu chính thức tham khảo
+## Official References
 
-- [Ansible — `ansible.builtin.command`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/command_module.html): `argv`, `expand_argument_vars` và giới hạn check mode.
-- [Ansible — `ansible.builtin.shell`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/shell_module.html): cú pháp shell, cách sử dụng `quote` và khuyến nghị ưu tiên `command`.
-- [Ansible — `ansible.builtin.quote`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/quote_filter.html): POSIX shell quoting thông qua `shlex.quote`.
-- [Ansible — `ansible.builtin.pipe lookup`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/pipe_lookup.html): shell chạy trên controller và yêu cầu bảo vệ input.
-- [Ansible — Advanced playbook syntax](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_advanced_syntax.html): kiểu `!unsafe` và ngăn đánh giá lại dữ liệu như Jinja2.
-- [Ansible — `ansible.builtin.template`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): `validate: ... %s`, quyền file và kiểm tra cấu hình trước thay thế.
-- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): URL, TLS, redirects và proxy.
-- [Ansible — `ansible.windows.win_command`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_command_module.html): `argv` và giới hạn escaping trên Windows.
-- [Ansible — `ansible.windows.win_powershell`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_powershell_module.html): `parameters`, `sensitive_parameters` và cách chạy script tin cậy.
-- [Ansible — Security best practices for modules](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_modules_best_practices.html): hạn chế shell và xử lý dữ liệu đầu vào.
+- [Ansible — `ansible.builtin.command`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/command_module.html): `argv`, `expand_argument_vars`, and check-mode limits.
+- [Ansible — `ansible.builtin.shell`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/shell_module.html): shell syntax, `quote` usage, and preferring `command`.
+- [Ansible — `ansible.builtin.quote`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/quote_filter.html): POSIX shell quoting via `shlex.quote`.
+- [Ansible — `ansible.builtin.pipe lookup`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/pipe_lookup.html): controller-side shell execution and input protection.
+- [Ansible — Advanced playbook syntax](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_advanced_syntax.html): `!unsafe` tag and preventing Jinja2 re-evaluation.
+- [Ansible — `ansible.builtin.template`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): `validate: ... %s`, file permissions, and pre-replacement config checks.
+- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): URLs, TLS, redirects, and proxies.
+- [Ansible — `ansible.windows.win_command`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_command_module.html): `argv` and Windows escaping caveats.
+- [Ansible — `ansible.windows.win_powershell`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_powershell_module.html): `parameters`, `sensitive_parameters`, and running trusted scripts.
+- [Ansible — Security best practices for modules](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_modules_best_practices.html): avoiding shells and validating inputs.

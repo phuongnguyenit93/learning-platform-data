@@ -1,56 +1,56 @@
-# Xử lý quan hệ tới entity mới chưa được lưu
+# Handling Associations to New Unsaved Entities
 
-## 1. Tình huống: entity A tham chiếu entity B chưa được lưu
+## 1. Scenario: Entity A References Unsaved Entity B
 
-Trong ứng dụng dùng Jakarta Persistence (JPA), các entity thường liên kết với nhau qua `@ManyToOne`, `@OneToOne`, `@OneToMany` hoặc `@ManyToMany`. Một tình huống thường gặp là chương trình tạo **hai object mới** bằng `new`, nối chúng với nhau trong bộ nhớ, nhưng chỉ gọi `EntityManager.persist()` cho **một** object.
+In applications using Jakarta Persistence (JPA), entities often link to one another via `@ManyToOne`, `@OneToOne`, `@OneToMany`, or `@ManyToMany`. A common situation is when a program creates **two new objects** with `new`, links them in memory, yet calls `EntityManager.persist()` on only **one** object.
 
-Ví dụ, một đơn hàng mới tham chiếu một khách hàng mới:
+For example, a new order references a new customer:
 
 ```java
 Customer customer = new Customer("Mai Nguyen");
 PurchaseOrder order = new PurchaseOrder(customer);
 
-// Chỉ yêu cầu JPA lưu Order:
+// Only asks JPA to save Order:
 entityManager.persist(order);
 ```
 
-Nếu `PurchaseOrder.customer` là quan hệ `@ManyToOne` **không khai báo cascade `PERSIST`**, JPA không mặc nhiên lưu `Customer`. Đến lúc ORM cần ghi khóa ngoại, nó có thể gặp một đối tượng **transient/new** chưa có hàng tương ứng và chưa được quản lý. Kết quả có thể là ngoại lệ liên quan “unsaved transient instance”, lỗi ràng buộc khóa ngoại hoặc lỗi đồng bộ khác, tùy mapping, provider và thời điểm flush.
+If `PurchaseOrder.customer` is a `@ManyToOne` relationship **without cascade `PERSIST`**, JPA does not automatically save `Customer`. When the ORM needs to write the foreign key, it may encounter a **transient/new** object that has no corresponding row and is not managed. The outcome can be an exception related to "unsaved transient instance", a foreign key constraint error, or another synchronization failure, depending on mapping, provider, and flush timing.
 
-**Điểm cốt lõi:** tạo một object Java và gán nó vào thuộc tính quan hệ **không đồng nghĩa** object đó đã được persist.
+**Core point:** creating a Java object and assigning it to a relationship attribute **does not mean** that object has been persisted.
 
 ```text
-Bộ nhớ Java                                 Database
+Java Memory                                 Database
 ─────────────────────────                   ──────────────────────
 new PurchaseOrder                              purchase_orders
     customer ──────────> new Customer           customers
-                          (chưa persist)
+                          (not persisted)
 
-em.persist(order), không cascade PERSIST
+em.persist(order), no cascade PERSIST
           |
           v
-Order có thể được quản lý
-Customer vẫn NEW (chưa managed)
+Order can become managed
+Customer remains NEW (not managed)
           |
           v
-Khi đồng bộ FK: thiếu bản ghi/ID hợp lệ cho Customer
+When synchronizing FK: missing valid record/ID for Customer
 ```
 
-Để xử lý đúng, phải biết **vòng đời của từng entity**, **phía sở hữu quan hệ** và **chính sách lan truyền thao tác persistence**. Bài học tập trung vào cách xử lý quan hệ trỏ tới entity mới chưa được lưu, đặc biệt khi kết hợp entity mới với entity đã tồn tại trong cơ sở dữ liệu.
+To handle this properly, you must know **each entity's lifecycle**, **the owning side of the relationship**, and **the persistence propagation policy**. This lesson focuses on handling associations pointing to new unsaved entities, especially when combining new entities with entities already existing in the database.
 
-## 2. Phân biệt ba loại đối tượng trước khi xử lý quan hệ
+## 2. Distinguishing Three Types of Objects Before Handling Associations
 
-Trước khi quyết định gọi `persist`, `merge` hay `find`, cần xác định đối tượng đầu cuối của quan hệ thực sự ở trạng thái nào.
+Before deciding whether to call `persist`, `merge`, or `find`, determine which state the target object at the end of the relationship is actually in.
 
-| Trạng thái | Cách xuất hiện phổ biến | Có đang được EntityManager hiện tại theo dõi? | Điều cần nhớ |
+| State | How It Commonly Appears | Tracked by Current EntityManager? | What to Remember |
 |---|---|---|---|
-| **New/transient** | `new Customer(...)` | Không | Chưa được đưa vào persistence context; không tự được INSERT chỉ vì bị tham chiếu |
-| **Managed** | `em.find(...)`, `em.persist(newEntity)` | Có | Provider theo dõi thay đổi; có thể sử dụng làm target của association trong cùng context |
-| **Detached** | Được tải ở context cũ, sau `detach`/`clear`/`close` | Không | Có thể đại diện hàng đã tồn tại, nhưng object không đang managed |
-| **Removed** | `em.remove(managedEntity)` | Không ở trạng thái managed bình thường | Đang được đánh dấu xóa; tham chiếu mới đến nó có thể không hợp lệ |
+| **New/transient** | `new Customer(...)` | No | Not yet added to persistence context; not auto-INSERTed merely by being referenced |
+| **Managed** | `em.find(...)`, `em.persist(newEntity)` | Yes | Provider tracks changes; can be used as an association target within the same context |
+| **Detached** | Loaded in an old context, after `detach`/`clear`/`close` | No | May represent an existing row, yet the object is not currently managed |
+| **Removed** | `em.remove(managedEntity)` | Not in normal managed state | Marked for deletion; new references to it may be invalid |
 
-Một object có ID khác null **chưa đủ** để suy ra nó là managed hay thậm chí đã tồn tại trong database. Ngược lại, một entity mới dùng UUID tự gán có thể đã có giá trị ID trước khi persist nhưng vẫn là transient.
+An object having a non-null ID **is not enough** to infer it is managed or even that it exists in the database. Conversely, a new entity using a self-assigned UUID can already have an ID value before persist while still being transient.
 
-### 2.1. Kiểm tra managed state bằng `contains`
+### 2.1. Checking Managed State with `contains`
 
 ```java
 Customer customer = new Customer("Mai Nguyen");
@@ -62,13 +62,13 @@ em.persist(customer);
 System.out.println(em.contains(customer)); // true.
 ```
 
-`EntityManager.contains(entity)` kiểm tra **chính instance đó** đang được quản lý trong persistence context hiện tại hay không. Nó **không** kiểm tra hàng database có tồn tại hoặc một entity khác có cùng ID hay không.
+`EntityManager.contains(entity)` checks whether **that exact instance** is managed in the current persistence context. It does **not** check whether a database row exists or whether another entity has the same ID.
 
-`contains=false` có thể là new, detached, removed hoặc managed trong context khác. Vì vậy, không được dùng quy tắc đơn giản “nếu !contains thì persist” khi dữ liệu có thể là detached.
+`contains=false` can mean new, detached, removed, or managed in another context. Therefore, never use a naive rule like "if `!contains`, call persist" when data could be detached.
 
-### 2.2. Tại sao quan hệ tới transient entity là vấn đề?
+### 2.2. Why Is an Association to a Transient Entity a Problem?
 
-Trong cơ sở dữ liệu quan hệ, một association thường tương ứng với **foreign key** hoặc **join table**. Để lưu `Order.customer`, database cần một giá trị khóa ngoại hợp lệ:
+In a relational database, an association usually corresponds to a **foreign key** or **join table**. To save `Order.customer`, the database needs a valid foreign key value:
 
 ```text
 customers
@@ -86,18 +86,18 @@ purchase_orders
 +----+-------------+
 ```
 
-Nếu `Customer` chưa được persist và ID do database sinh, tại lúc dựng graph:
+If `Customer` has not been persisted and the ID is database-generated, when constructing the graph:
 
 ```java
 Customer customer = new Customer("Mai Nguyen");
-System.out.println(customer.getId()); // null với generated Long ID.
+System.out.println(customer.getId()); // null with generated Long ID.
 ```
 
-Không có một `customer_id` đã được xác lập để ORM điền vào hàng order. JPA cần hoặc **persist Customer trước/đồng thời theo một kế hoạch phù hợp**, hoặc **dùng một Customer managed đã tồn tại**, hoặc thay đổi mô hình để quan hệ có thể tạm thời không có target.
+There is no established `customer_id` for the ORM to populate into the order row. JPA needs either to **persist Customer before/together under a suitable plan**, or **use an existing managed Customer**, or change the model so the relationship can temporarily have no target.
 
-## 3. Một ví dụ lỗi điển hình với `@ManyToOne`
+## 3. A Classic Error Example with `@ManyToOne`
 
-Xét hai entity sau.
+Consider these two entities.
 
 **`Customer.java`**
 
@@ -127,7 +127,7 @@ public class Customer {
 
     public Customer(String fullName) {
         if (fullName == null || fullName.isBlank()) {
-            throw new IllegalArgumentException("Tên khách hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid customer name");
         }
         this.fullName = fullName;
     }
@@ -173,7 +173,7 @@ public class PurchaseOrder {
 
     public PurchaseOrder(Customer customer) {
         if (customer == null) {
-            throw new IllegalArgumentException("Cần có khách hàng");
+            throw new IllegalArgumentException("Customer is required");
         }
         this.customer = customer;
     }
@@ -188,7 +188,7 @@ public class PurchaseOrder {
 }
 ```
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE customers (
@@ -205,7 +205,7 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-### 3.1. Code chỉ persist Order
+### 3.1. Code That Only Persists Order
 
 ```java
 Customer customer = new Customer("Mai Nguyen"); // transient
@@ -213,28 +213,28 @@ PurchaseOrder order = new PurchaseOrder(customer); // transient
 
 em.getTransaction().begin();
 
-em.persist(order); // Order được yêu cầu persist.
+em.persist(order); // Order is requested to persist.
 
-em.flush();         // Tình huống thiếu Customer rất dễ lộ ra ở đây.
+em.flush();         // Missing Customer easily surfaces here.
 em.getTransaction().commit();
 ```
 
-Không có `cascade=PERSIST` trên `PurchaseOrder.customer`, cũng không có `em.persist(customer)`. Vì vậy, việc gọi `em.persist(order)` **không được hiểu là yêu cầu JPA tạo cả khách hàng**.
+There is no `cascade=PERSIST` on `PurchaseOrder.customer`, nor `em.persist(customer)`. Thus, calling `em.persist(order)` **is not interpreted as asking JPA to also create the customer**.
 
-Trong Hibernate, một biến thể lỗi thường được mô tả bằng thông điệp kiểu:
+In Hibernate, one error variant is commonly described with a message like:
 
 ```text
 object references an unsaved transient instance
 save the transient instance before flushing
 ```
 
-Provider có thể dùng loại exception/thông báo khác, hoặc phát hiện lỗi ngay ở `persist` thay vì đợi `flush`. Với khóa ngoại `NOT NULL`, database cũng có thể từ chối câu INSERT không có FK hợp lệ. Không nên phụ thuộc một tên exception Hibernate cụ thể khi viết logic JPA portable.
+Providers may use different exception/message types, or detect the error right at `persist` instead of waiting for `flush`. With a `NOT NULL` foreign key, the database can also reject an INSERT lacking a valid FK. Do not rely on a specific Hibernate exception name when writing portable JPA logic.
 
-### 3.2. Vì sao lỗi có thể xuất hiện lúc flush?
+### 3.2. Why Can the Error Appear at Flush Time?
 
-`persist` trước hết thay đổi **vòng đời JPA**: entity từ new thành managed. ORM có thể chưa gửi SQL ngay ở dòng gọi phương thức. Khi `flush` hoặc transaction commit, provider mới cần đồng bộ object graph thành `INSERT`/`UPDATE` và phải có khóa ngoại hợp lệ.
+`persist` first changes the **JPA lifecycle**: moving an entity from new to managed. The ORM may not send SQL immediately on that method call line. At `flush` or transaction commit, the provider must synchronize the object graph into `INSERT`/`UPDATE` statements and requires valid foreign keys.
 
-Với `GenerationType.IDENTITY`, ORM thường cần INSERT để nhận ID từ database, nên một số thao tác có thể xảy ra sớm hơn. Với `SEQUENCE`, ORM thường có thể lấy ID trước INSERT. **Không được kết luận mọi provider sẽ báo lỗi tại cùng một điểm.**
+With `GenerationType.IDENTITY`, the ORM usually needs to INSERT to receive the ID from the database, so some operations may occur earlier. With `SEQUENCE`, the ORM can often obtain the ID before INSERT. **Do not assume every provider will report the error at the exact same point.**
 
 ```text
 new Customer + new Order
@@ -242,24 +242,24 @@ new Customer + new Order
     em.persist(Order)
           |
           v
-Persistence context nhận Order
+Persistence context accepts Order
           |
-          +--- có cascade PERSIST tới Customer? --- Có ---> Persist Customer
-          |                                           |
-          Không                                       |
-          |                                           |
-          v                                           v
-Khi flush cần customer_id                       Có thể xác lập FK
+          +--- cascade PERSIST to Customer? --- Yes ---> Persist Customer
+          |                                       |
+          No                                      |
+          |                                       |
+          v                                       v
+At flush, customer_id is needed                FK can be established
           |
           v
-Lỗi transient reference/constraint nếu không có target hợp lệ
+Transient reference/constraint error if no valid target
 ```
 
-Trong ví dụ này, cách sửa nên dựa trên **ý nghĩa nghiệp vụ của Customer**, không phải chỉ dựa trên cách tránh exception.
+In this example, the fix should be based on the **business meaning of Customer**, not solely on avoiding the exception.
 
-## 4. Giải pháp 1: persist entity đích một cách tường minh
+## 4. Solution 1: Explicitly Persist the Target Entity
 
-Nếu service có trách nhiệm **tạo mới cả Customer lẫn PurchaseOrder**, có thể quản lý hai thao tác persistence rõ ràng:
+If the service is responsible for **creating both a new Customer and a new PurchaseOrder**, manage the two persistence operations explicitly:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -281,63 +281,63 @@ try {
 }
 ```
 
-Đoạn mã minh họa Java SE với `EntityManager` được cấu hình transaction `RESOURCE_LOCAL`. Để chạy cần import `jakarta.persistence.EntityTransaction` và một `EntityManager em` đang mở. Trong Jakarta EE hoặc Spring, transaction có thể do container/framework quản lý.
+This Java SE snippet illustrates an `EntityManager` configured with `RESOURCE_LOCAL` transactions. Running it requires importing `jakarta.persistence.EntityTransaction` and an open `EntityManager em`. In Jakarta EE or Spring, transactions may be container/framework-managed.
 
-Giải thích thứ tự logic:
+Logical order explained:
 
-1. Tạo Customer transient.
-2. Gọi `persist(customer)`, khiến Customer trở thành managed.
-3. Tạo Order với tham chiếu tới Customer **đang managed**.
-4. Gọi `persist(order)`.
-5. Khi flush/commit, ORM có thể sắp xếp thao tác tạo Customer và Order sao cho FK trỏ đến hàng hợp lệ.
+1. Create transient `Customer`.
+2. Call `persist(customer)`, making `Customer` managed.
+3. Create `Order` referencing the **managed** `Customer`.
+4. Call `persist(order)`.
+5. At flush/commit, the ORM can order the Customer and Order creation operations so the FK points to a valid row.
 
-Không bắt buộc phải gọi `em.flush()` sau `persist(customer)` trong mọi trường hợp để lấy ID. Với `IDENTITY`, nhà cung cấp xử lý thời điểm cần INSERT; với `SEQUENCE`, ID có thể được cấp trước. Khi cả hai object đang managed trong cùng một context và quan hệ được mapping đúng, ORM có đủ thông tin để lập kế hoạch lưu phụ thuộc.
+It is not mandatory to call `em.flush()` after `persist(customer)` in every case just to get the ID. With `IDENTITY`, the provider handles when INSERT is needed; with `SEQUENCE`, the ID can be allocated beforehand. When both objects are managed in the same context and the relationship is mapped properly, the ORM has enough information to schedule dependent saves.
 
-### 4.1. Ưu điểm của persist tường minh
+### 4.1. Advantages of Explicit Persist
 
-- **Rõ ý định nghiệp vụ:** service tạo Customer thật, sau đó tạo Order.
-- **Không thay đổi chính sách cascade toàn cục:** phù hợp khi Customer là entity có vòng đời độc lập.
-- **Kiểm soát thao tác:** có thể validate uniqueness, phân quyền và các quy tắc trước khi lưu.
-- **Dễ phân biệt tạo mới với sử dụng lại:** khách hàng mới được persist; khách hàng cũ được tải bằng ID.
+- **Clear business intent:** the service genuinely creates a Customer, then creates an Order.
+- **No global cascade policy changes:** suitable when `Customer` is an entity with an independent lifecycle.
+- **Operational control:** allows validating uniqueness, authorization, and rules before saving.
+- **Easy to distinguish creation vs. reuse:** new customers are persisted; existing customers are loaded by ID.
 
-Ví dụ thực tế: Order có thể bị xóa nhưng Customer vẫn phải tồn tại để xem lịch sử hoặc tạo đơn tiếp. Vì vậy, không nên gắn `CascadeType.ALL` vào `Order.customer` chỉ để tự động lưu khách hàng mới; `ALL` bao gồm cả `REMOVE`, có thể khiến xóa một Order dẫn đến yêu cầu xóa Customer.
+Real-world example: an Order may be deleted while the Customer must remain for viewing history or placing future orders. Therefore, do not attach `CascadeType.ALL` to `Order.customer` just to auto-save new customers; `ALL` includes `REMOVE`, which could cause deleting an Order to request deleting the Customer.
 
-### 4.2. Phân biệt “đích mới” và “đích đã tồn tại”
+### 4.2. Distinguishing a "New Target" from an "Existing Target"
 
-Nếu request cung cấp `customerId` của khách hàng hiện có, **không tạo `new Customer(...)` giả rồi cố persist**:
+If a request supplies the `customerId` of an existing customer, **do not construct a fake `new Customer(...)` and try to persist it**:
 
 ```java
-// Không phải cách an toàn để liên kết khách hàng đã tồn tại:
-Customer customer = new Customer("Tên từ client");
-// customer chỉ là object mới, không được nhận diện là hàng đã tồn tại.
+// Not a safe way to link an existing customer:
+Customer customer = new Customer("Name from client");
+// customer is just a new object, not recognized as an existing row.
 ```
 
-Thay vào đó:
+Instead:
 
 ```java
 Customer customer = em.find(Customer.class, customerId);
 
 if (customer == null) {
-    throw new IllegalArgumentException("Khách hàng không tồn tại");
+    throw new IllegalArgumentException("Customer not found");
 }
 
 PurchaseOrder order = new PurchaseOrder(customer);
 em.persist(order);
 ```
 
-Với `find`, Customer được managed trong context hiện tại. Ứng dụng cũng có thể sử dụng `getReference` khi chỉ cần FK và có chính sách xử lý hàng không tồn tại phù hợp, nhưng reference **không phải** bằng chứng database đã có hàng.
+With `find`, `Customer` becomes managed in the current context. Applications can also use `getReference` when only the FK is needed and proper missing-row handling exists, though a reference is **not** proof the database has the row.
 
-## 5. Giải pháp 2: dùng `cascade=PERSIST` cho entity phụ thuộc vòng đời
+## 5. Solution 2: Use `cascade=PERSIST` for Lifecycle-Dependent Entities
 
-Trong một số quan hệ, việc persist cha và các con mới **là một thao tác nghiệp vụ duy nhất**. Ví dụ một Order được tạo cùng nhiều dòng OrderLine; line không có ý nghĩa nếu không thuộc Order.
+In some relationships, persisting a parent and new children **is a single business operation**. For example, an `Order` is created along with multiple `OrderLine` items; lines have no meaning without belonging to an `Order`.
 
-Khi đó, `cascade=CascadeType.PERSIST` có thể diễn đạt đúng quy tắc:
+Here, `cascade=CascadeType.PERSIST` can accurately express the rule:
 
-> Khi yêu cầu persist Order, hãy lan truyền persist tới các OrderLine mới đang thuộc quan hệ.
+> When requesting to persist Order, propagate persist to new OrderLines belonging to the relationship.
 
-### 5.1. Mapping Order–OrderLine hai chiều
+### 5.1. Bidirectional Order–OrderLine Mapping
 
-**`PurchaseOrder.java` — các phần chính của ví dụ này**
+**`PurchaseOrder.java` — key parts for this example**
 
 ```java
 @Entity
@@ -360,7 +360,7 @@ public class PurchaseOrder {
 
     public void addLine(OrderLine line) {
         if (line == null) {
-            throw new IllegalArgumentException("Line không hợp lệ");
+            throw new IllegalArgumentException("Invalid line");
         }
         lines.add(line);
         line.setOrder(this);
@@ -398,7 +398,7 @@ public class OrderLine {
 
     public OrderLine(String sku, int quantity) {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("Dữ liệu line không hợp lệ");
+            throw new IllegalArgumentException("Invalid line data");
         }
         this.sku = sku;
         this.quantity = quantity;
@@ -410,16 +410,16 @@ public class OrderLine {
 }
 ```
 
-Ví dụ dùng các import `jakarta.persistence.*` và `java.util.List`, `java.util.ArrayList`, `java.util.Collections` tương ứng.
+The example uses the corresponding imports `jakarta.persistence.*` and `java.util.List`, `java.util.ArrayList`, `java.util.Collections`.
 
-**Hai điểm độc lập phải đúng:**
+**Two independent things must be right:**
 
-- `cascade=PERSIST` ở `PurchaseOrder.lines` giúp lan truyền thao tác lưu từ cha sang con.
-- `OrderLine.order` là **owning side** của FK `order_lines.order_id` vì khai báo `@ManyToOne` và `@JoinColumn`. Helper `addLine` phải thiết lập trường này.
+- `cascade=PERSIST` on `PurchaseOrder.lines` propagates the save operation from parent to children.
+- `OrderLine.order` is the **owning side** of the `order_lines.order_id` FK because it declares `@ManyToOne` and `@JoinColumn`. The `addLine` helper must set this field.
 
-Chỉ có cascade mà bỏ gán `line.order = order` **không bảo đảm khóa ngoại được ghi**. Chỉ gán `line.order` mà không persist child/cascade **không bảo đảm child được lưu**. Cả hai trách nhiệm cần được giải quyết.
+Having cascade without setting `line.order = order` **does not guarantee the foreign key is written**. Setting `line.order` without persisting the child/cascading **does not guarantee the child is saved**. Both responsibilities must be fulfilled.
 
-### 5.2. Tạo cả graph rồi persist một lần
+### 5.2. Build the Whole Graph Then Persist Once
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
@@ -432,7 +432,7 @@ order.addLine(mouse);
 
 em.getTransaction().begin();
 try {
-    em.persist(order); // PERSIST cascade tới keyboard và mouse.
+    em.persist(order); // PERSIST cascades to keyboard and mouse.
     em.getTransaction().commit();
 } catch (RuntimeException ex) {
     if (em.getTransaction().isActive()) {
@@ -442,9 +442,9 @@ try {
 }
 ```
 
-Với mapping trên, ý định là **một Order mới cùng hai OrderLine mới**. Cả cha và con được đưa vào vòng đời persistence thông qua `persist(order)` và cascade.
+With the mapping above, the intent is **one new Order with two new OrderLines**. Both parent and children enter the persistence lifecycle via `persist(order)` and cascade.
 
-Một schema tương ứng:
+A corresponding schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -462,73 +462,73 @@ CREATE TABLE order_lines (
 );
 ```
 
-ORM cần tạo Order để xác lập ID rồi ghi các dòng hàng với `order_id` phù hợp. Chuỗi SQL cụ thể tùy generator, dialect và provider; về mặt logic, chỉ nên commit khi các ràng buộc FK được thỏa mãn.
+The ORM needs to create `Order` to establish its ID and then write the order lines with the appropriate `order_id`. The exact SQL sequence depends on generator, dialect, and provider; logically, it should only commit when FK constraints are satisfied.
 
-### 5.3. Tại sao cascade thường đặt từ cha sang con?
+### 5.3. Why Is Cascade Usually Placed from Parent to Child?
 
-Vì OrderLine **thuộc vòng đời của Order**, việc tạo Order cùng các dòng hàng là một use case nhất quán. Ngược lại, một Order tham chiếu Customer thường chỉ là **quan hệ tới thực thể dùng lại**. Hai mối quan hệ đều có thể biểu diễn bằng các annotation JPA, nhưng **cascade phải phản ánh lifecycle ownership**, không chỉ hướng foreign key.
+Because `OrderLine` **belongs to Order's lifecycle**, creating an Order with its lines is a single cohesive use case. Conversely, an `Order` referencing a `Customer` is usually an **association to a reused entity**. Both relationships can be expressed with JPA annotations, yet **cascade must reflect lifecycle ownership**, not merely foreign key direction.
 
-| Quan hệ | Entity đích có vòng đời độc lập? | Chính sách persist khởi đầu |
+| Relationship | Does Target Entity Have an Independent Lifecycle? | Initial Persist Policy |
 |---|---|---|
-| Order → Customer | Thường có | Persist Customer tường minh nếu tạo mới; tìm Customer managed nếu có sẵn |
-| Order → OrderLine | Thường không | Cascade `PERSIST` từ Order sang các line có thể hợp lý |
-| UserAccount → UserPreferences riêng | Thường không | Cascade `PERSIST` qua `@OneToOne` có thể hợp lý |
-| BlogPost → Tag dùng chung | Có | Tìm/persist Tag riêng, không tự cascade `ALL` |
-| Project → ProjectMembership | Membership phụ thuộc Project, User độc lập | Có thể cascade tới Membership; không cascade remove tới User |
+| Order → Customer | Usually yes | Persist Customer explicitly if creating new; find managed Customer if existing |
+| Order → OrderLine | Usually no | Cascade `PERSIST` from Order to lines can be reasonable |
+| UserAccount → Dedicated UserPreferences | Usually no | Cascade `PERSIST` over `@OneToOne` can be reasonable |
+| BlogPost → Shared Tag | Yes | Find/persist Tag separately; do not blindly cascade `ALL` |
+| Project → ProjectMembership | Membership depends on Project, User is independent | Can cascade to Membership; do not cascade remove to User |
 
-Các gợi ý trên phụ thuộc domain. Một hệ thống có thể có quy tắc khác, nhưng **không nên bật cascade chỉ để làm hết lỗi transient** khi vòng đời dữ liệu không cho phép.
+These suggestions depend on the domain. A system may have different rules, yet **you should never enable cascade just to silence a transient error** when data lifecycles do not permit it.
 
-## 6. Hiểu đúng `CascadeType.PERSIST`, `ALL` và các loại cascade khác
+## 6. Understanding `CascadeType.PERSIST`, `ALL`, and Other Cascade Types
 
-Annotation quan hệ JPA có thể khai báo:
+A JPA relationship annotation can declare:
 
 ```java
 @OneToMany(cascade = CascadeType.PERSIST)
 private List<OrderLine> lines;
 ```
 
-Các loại cascade liên quan:
+Related cascade types:
 
-| CascadeType | Thao tác trên entity nguồn | Tác động lan truyền |
+| CascadeType | Operation on Source Entity | Propagated Effect |
 |---|---|---|
-| `PERSIST` | `em.persist(parent)` | Persist entity đích mới theo association |
-| `MERGE` | `em.merge(parent)` | Merge trạng thái entity đích theo semantics merge |
-| `REMOVE` | `em.remove(parent)` | Remove entity đích có quan hệ phù hợp |
-| `REFRESH` | `em.refresh(parent)` | Làm mới entity liên quan |
-| `DETACH` | `em.detach(parent)` | Detach entity liên quan |
-| `ALL` | Mọi thao tác trên | Bao gồm `PERSIST`, `MERGE`, `REMOVE`, `REFRESH` và `DETACH` |
+| `PERSIST` | `em.persist(parent)` | Persists new target entities per association |
+| `MERGE` | `em.merge(parent)` | Merges target entity state per merge semantics |
+| `REMOVE` | `em.remove(parent)` | Removes target entities with matching relationship |
+| `REFRESH` | `em.refresh(parent)` | Refreshes related entities |
+| `DETACH` | `em.detach(parent)` | Detaches related entities |
+| `ALL` | All operations above | Includes `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, and `DETACH` |
 
-**`CascadeType.ALL` không phải đồng nghĩa `PERSIST`.** Nó còn lan truyền `REMOVE`, có thể gây xóa dữ liệu ngoài ý định.
+**`CascadeType.ALL` is not synonymous with `PERSIST`.** It also propagates `REMOVE`, which can cause unintended data deletion.
 
-Ví dụ:
+Example:
 
 ```java
-// Cần đánh giá kỹ: xóa Order có thể kéo theo xóa Customer.
+// Evaluate carefully: deleting Order can cascade-delete Customer.
 @ManyToOne(cascade = CascadeType.ALL)
 private Customer customer;
 ```
 
-Nếu Customer được nhiều Order tham chiếu, chính sách này thường không phù hợp.
+If `Customer` is referenced by multiple Orders, this policy is usually inappropriate.
 
-### 6.1. Cascade chỉ tác động qua quan hệ được khai báo
+### 6.1. Cascade Only Acts Through Declared Relationships
 
-Nếu `Order` tham chiếu `Customer` nhưng cascade chỉ được khai báo từ `Customer` đến `Address`, việc persist Order **không tự lan truyền** qua mọi đường trong object graph.
+If `Order` references `Customer`, yet cascade is only declared from `Customer` to `Address`, persisting `Order` **does not automatically propagate** across every path in the object graph.
 
-JPA xét cascade theo những association được mapping và theo từng loại thao tác. Nó không thực hiện `persist` đệ quy cho mọi object có thể truy cập bằng Java reference bất kể annotation.
+JPA evaluates cascades strictly along mapped associations and by operation type. It does not recursively `persist` every object reachable by Java references regardless of annotations.
 
-### 6.2. Cascade và owning side là hai khái niệm khác nhau
+### 6.2. Cascade and Owning Side Are Two Different Concepts
 
 ```text
-Persist cha ─────────────> CascadeType.PERSIST ───> Entity con trở thành managed
+Persist parent ──────────> CascadeType.PERSIST ───> Child entity becomes managed
 
-Ghi foreign key ─────────> Owning side của association ─> Cột FK đúng
+Write foreign key ───────> Owning side of association ─> Correct FK column
 ```
 
-Ví dụ `@OneToMany(mappedBy="order", cascade=PERSIST)` nằm ở phía inverse vẫn có thể lan truyền persist, nhưng **FK được quyết định bởi `OrderLine.order`**. Cascade không “đổi ownership” sang phía khai báo nó.
+For example, `@OneToMany(mappedBy="order", cascade=PERSIST)` on the inverse side can still propagate persist, yet **the FK is governed by `OrderLine.order`**. Cascade does not "move ownership" to the side declaring it.
 
-### 6.3. Orphan removal không phải cách lưu entity mới
+### 6.3. Orphan Removal Is Not a Way to Save New Entities
 
-`orphanRemoval=true` là cơ chế xóa entity con **khi bị gỡ khỏi quan hệ sở hữu vòng đời**, không phải phương án thay thế `cascade=PERSIST`.
+`orphanRemoval=true` is a mechanism to delete a child entity **when removed from a lifecycle-owning relationship**, not a substitute for `cascade=PERSIST`.
 
 ```java
 @OneToMany(
@@ -539,16 +539,16 @@ Ví dụ `@OneToMany(mappedBy="order", cascade=PERSIST)` nằm ở phía inverse
 private List<OrderLine> lines;
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `cascade=PERSIST` hỗ trợ **tạo** OrderLine cùng Order.
-- `orphanRemoval=true` hỗ trợ **xóa** OrderLine khi line đang được quản lý và bị gỡ khỏi association theo semantics thích hợp.
+- `cascade=PERSIST` supports **creating** `OrderLine` along with `Order`.
+- `orphanRemoval=true` supports **deleting** `OrderLine` when the line is managed and removed from the association under appropriate semantics.
 
-Một OrderLine mới bị thêm rồi gỡ khỏi list trước khi được persist không nên được coi là một managed orphan mà JPA chắc chắn sẽ xóa. Orphan removal có các giới hạn với entity new/detached/removed. Hãy nắm rõ trạng thái thay vì trông chờ annotation tự giải quyết mọi biến thể.
+A new `OrderLine` added and then removed from the list before ever being persisted should not be treated as a managed orphan that JPA will definitely delete. Orphan removal has state limitations with new/detached/removed entities. Understand the states rather than expecting annotations to resolve every variant automatically.
 
-## 7. Khi entity cha đã managed và bổ sung entity con mới
+## 7. When the Parent Entity Is Already Managed and a New Child Is Added
 
-Không phải lúc nào Order và OrderLine cũng được tạo trong một lần. Có thể Order đã nằm trong database và đã managed:
+Order and OrderLine are not always created in a single shot. An Order may already exist in the database and be managed:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 42L);
@@ -557,38 +557,38 @@ OrderLine newLine = new OrderLine("HEADSET", 1);
 order.addLine(newLine);
 ```
 
-Tại đây:
+Here:
 
-- `order` là managed nếu `find` tìm thấy và context còn hoạt động.
-- `newLine` ban đầu là transient.
-- `order.addLine(newLine)` đổi **object graph trong bộ nhớ**, thiết lập owning side qua helper.
-- Nếu mapping có cascade `PERSIST`, JPA có thể lan truyền persistence tới child theo quy tắc cascade khi `persist`/flush được thực hiện.
-- Không nên dựa vào `em.contains(newLine)` chắc chắn thành `true` ngay **sau lời gọi addLine**: chỉ thêm collection Java không phải một lệnh EntityManager trực tiếp.
+- `order` is managed if `find` found it and the context is active.
+- `newLine` is initially transient.
+- `order.addLine(newLine)` modifies the **in-memory object graph**, setting the owning side via the helper.
+- If the mapping has cascade `PERSIST`, JPA can propagate persistence to the child per cascade rules when `persist`/flush executes.
+- Do not rely on `em.contains(newLine)` becoming `true` immediately **right after the `addLine` call**: merely adding to a Java collection is not a direct `EntityManager` command.
 
-Nếu service muốn quản lý chính xác thời điểm child trở thành managed, cách rõ ràng là:
+If the service wants to control precisely when the child becomes managed, a clear approach is:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 42L);
 
 if (order == null) {
-    throw new IllegalArgumentException("Order không tồn tại");
+    throw new IllegalArgumentException("Order does not exist");
 }
 
 OrderLine newLine = new OrderLine("HEADSET", 1);
 order.addLine(newLine);
 
-em.persist(newLine); // Tường minh, không phụ thuộc điểm cascade được duyệt.
+em.persist(newLine); // Explicit, independent of when cascade is traversed.
 ```
 
-Đoạn này diễn ra trong transaction phù hợp và vẫn cần helper thiết lập `newLine.order`. Nếu `em.persist(order)` được gọi khi Order đã managed, quy tắc cascade PERSIST cũng có thể được áp dụng qua relation; nhưng gọi persist trên managed parent không phải thao tác tạo parent mới.
+This runs inside an appropriate transaction and still needs the helper setting `newLine.order`. Calling `em.persist(order)` when `Order` is already managed can also apply cascade PERSIST across the relation; however, calling persist on a managed parent is not a new-parent creation operation.
 
-**Một thực hành dễ kiểm soát:** khi thêm child mới vào aggregate đã tồn tại, chọn rõ một trong hai convention: cascade qua aggregate được thiết kế đúng hoặc persist child tường minh trong service. Đừng lẫn lộn giữa “thêm phần tử vào list” và “đảm bảo row child được INSERT”.
+**A controllable practice:** when adding a new child to an existing aggregate, pick one clear convention: cascade through a properly designed aggregate or explicitly persist the child in the service. Do not confuse "adding an element to a list" with "ensuring the child row is INSERTed".
 
-## 8. `@ManyToOne` tới entity mới: vì sao phải thận trọng với cascade?
+## 8. `@ManyToOne` to a New Entity: Why Be Cautious with Cascade?
 
-### 8.1. Trường hợp target có vòng đời độc lập
+### 8.1. Case Where Target Has an Independent Lifecycle
 
-Ví dụ nhân viên mới được gán vào một phòng ban cũng vừa được tạo. Hai entity này cùng mới, nhưng `Department` có vòng đời độc lập với `Employee`. Nếu đặt `cascade=ALL` trên `Employee.department`, khi xóa Employee có thể yêu cầu xóa Department đang có nhiều nhân viên khác.
+For example, a new employee is assigned to a department that was also just created. Both entities are new, yet `Department` has an independent lifecycle from `Employee`. Placing `cascade=ALL` on `Employee.department` means deleting an Employee could attempt to delete a Department containing many other employees.
 
 ```java
 @Entity
@@ -604,7 +604,7 @@ public class Employee {
 }
 ```
 
-Một service tạo phòng ban rồi tạo nhân viên có thể làm:
+A service creating a department and then an employee can do:
 
 ```java
 Department department = new Department("Engineering");
@@ -614,38 +614,38 @@ Employee employee = new Employee("An", department);
 em.persist(employee);
 ```
 
-Trường hợp chọn phòng ban đã tồn tại:
+Case selecting an existing department:
 
 ```java
 Department department =
     em.find(Department.class, requestedDepartmentId);
 
 if (department == null) {
-    throw new IllegalArgumentException("Department không tồn tại");
+    throw new IllegalArgumentException("Department does not exist");
 }
 
 Employee employee = new Employee("An", department);
 em.persist(employee);
 ```
 
-Hai đoạn chỉ minh họa thứ tự thao tác; `Department` và `Employee` cần constructor/mapping phù hợp trong dự án. Ý chính: **service quyết định khi nào tạo Department**, thay vì mặc định Employee chịu trách nhiệm lifecycle của Department.
+These two snippets only illustrate operation ordering; `Department` and `Employee` need appropriate constructors/mappings in a project. The key point: **the service decides when to create Department**, instead of letting `Employee` take responsibility for `Department`'s lifecycle.
 
-### 8.2. Có được đặt cascade PERSIST lên ManyToOne không?
+### 8.2. Can You Place Cascade PERSIST on ManyToOne?
 
-Về mặt annotation JPA, cascade `PERSIST` có thể được khai báo trên `@ManyToOne` nếu đúng semantics. Nhưng điều đó có nghĩa persist Employee có thể yêu cầu persist Department được tham chiếu. Cần trả lời:
+In JPA annotations, `cascade = PERSIST` can be declared on `@ManyToOne` if semantics warrant it. However, that means persisting `Employee` can request persisting the referenced `Department`. You must answer:
 
-- Employee có thực sự “sở hữu việc tạo” Department không?
-- Department có thể đã tồn tại và được dùng chung không?
-- Mã nghiệp vụ có lúc nhận Department detached thay vì new không?
-- Có muốn Employee tự tạo Department khi chưa tìm thấy một mã? Điều này có đúng quy tắc unique/concurrency không?
+- Does `Employee` truly "own the creation" of `Department`?
+- Can `Department` already exist and be shared?
+- Might business code ever receive a detached `Department` instead of a new one?
+- Do you want `Employee` to auto-create a `Department` if a code is not found? Does that obey uniqueness/concurrency rules?
 
-Đặc biệt, cascade `PERSIST` không phải công cụ upsert mặc định. Một Department detached cùng ID không tự trở thành “một Department mới cần tạo”; cố persist nó có thể ném lỗi hoặc vi phạm PK, tùy trạng thái và provider.
+In particular, cascade `PERSIST` is not a default upsert tool. A detached `Department` with an ID does not become "a new Department to create"; trying to persist it can throw an error or violate PK constraints, depending on state and provider.
 
-## 9. `@OneToOne`: entity mới phụ thuộc cha
+## 9. `@OneToOne`: New Entity Dependent on Parent
 
-Một trường hợp phù hợp với cascade là tài khoản mới có hồ sơ riêng. `UserProfile` không được chia sẻ bởi nhiều `UserAccount`.
+A case suited for cascade is a new account with its own profile. `UserProfile` is not shared across multiple `UserAccount`s.
 
-**`UserAccount` sở hữu FK tới profile (một phương án đơn giản):**
+**`UserAccount` owns the FK to profile (one simple option):**
 
 ```java
 @Entity
@@ -677,7 +677,7 @@ public class UserAccount {
 }
 ```
 
-**`UserProfile` không cần reference ngược nếu mapping đơn hướng:**
+**`UserProfile` needs no back-reference for a unidirectional mapping:**
 
 ```java
 @Entity
@@ -700,22 +700,22 @@ public class UserProfile {
 }
 ```
 
-Tạo mới:
+Creating new:
 
 ```java
 UserProfile profile = new UserProfile("Mai");
 UserAccount account = new UserAccount(profile);
 
-em.persist(account); // PERSIST cascade tới profile.
+em.persist(account); // PERSIST cascades to profile.
 ```
 
-Provider có thể lưu Profile trước để nhận `profile.id` rồi lưu Account với `profile_id`; giao dịch phải bảo đảm FK hợp lệ. Cột `profile_id` ở bảng `user_accounts` có `UNIQUE` để một Profile không bị liên kết như profile của nhiều account.
+The provider can save `Profile` first to obtain `profile.id` and then save `Account` with `profile_id`; the transaction must ensure a valid FK. The `profile_id` column in `user_accounts` has `UNIQUE` so one `Profile` cannot be linked as the profile of multiple accounts.
 
-Không nên suy ra `@OneToOne` tự động sinh cascade; nếu bỏ `cascade=PERSIST`, account tham chiếu profile mới có thể gặp cùng bài toán transient như các quan hệ khác. Ngoài ra, một mô hình `@OneToOne` chia sẻ primary key dùng `@MapsId` có cách mapping khác và đòi hỏi quản lý derived identity phù hợp.
+Do not assume `@OneToOne` automatically implies cascade; omitting `cascade=PERSIST` leaves an account referencing a new profile facing the same transient problem as other relationships. Additionally, a `@OneToOne` sharing a primary key via `@MapsId` has a different mapping and requires managing derived identity appropriately.
 
-## 10. `@ManyToMany`: liên kết với đối tượng mới trong tập dùng chung
+## 10. `@ManyToMany`: Linking to a New Object in a Shared Set
 
-Ví dụ một bài viết có nhiều thẻ và một thẻ gắn được với nhiều bài viết. Quan hệ:
+For example, an article has many tags and a tag can be attached to many articles. Mapping:
 
 ```java
 @Entity
@@ -739,7 +739,7 @@ public class Article {
 }
 ```
 
-`Tag` có khóa và tên duy nhất:
+`Tag` has a key and unique name:
 
 ```java
 @Entity
@@ -765,7 +765,7 @@ public class Tag {
 }
 ```
 
-Khi tạo Article với Tag chưa được lưu:
+When creating an `Article` with an unsaved `Tag`:
 
 ```java
 Article article = new Article();
@@ -773,12 +773,12 @@ Tag tag = new Tag("jpa");
 
 article.addTag(tag);
 
-em.persist(article); // Không cascade PERSIST tới Tag trong mapping này.
+em.persist(article); // No cascade PERSIST to Tag in this mapping.
 ```
 
-Lúc ghi bảng nối, provider cần `tag_id` hợp lệ. Nếu Tag là transient, đây cũng là tình huống association tới entity mới chưa được persist.
+When writing the join table, the provider needs a valid `tag_id`. If `Tag` is transient, this is also an association to an unsaved new entity.
 
-### 10.1. Cách xử lý khi Tag thực sự mới
+### 10.1. Handling When Tag Is Genuinely New
 
 ```java
 Tag tag = new Tag("jpa");
@@ -789,11 +789,11 @@ article.addTag(tag);
 em.persist(article);
 ```
 
-Entity Tag được quản lý riêng và Article chỉ tham chiếu nó. Khi flush, JPA có thể ghi hàng `tags`, `articles` và `article_tags` theo quan hệ phụ thuộc.
+The `Tag` entity is managed separately and `Article` merely references it. On flush, JPA can write `tags`, `articles`, and `article_tags` rows according to dependency order.
 
-### 10.2. Cách xử lý khi Tag đã tồn tại
+### 10.2. Handling When Tag Already Exists
 
-Không nên cố tạo Tag mới mỗi lần người dùng nhập `"jpa"`. Nên tìm Tag bằng mã đã chuẩn hóa trong giao dịch, dùng instance managed:
+You should not try to create a new `Tag` every time a user enters `"jpa"`. Look up the `Tag` by normalized code within the transaction and use the managed instance:
 
 ```java
 Tag tag = em.createQuery(
@@ -807,19 +807,19 @@ article.addTag(tag);
 em.persist(article);
 ```
 
-`getSingleResult()` có thể ném `NoResultException` nếu không tìm thấy, nên service thực tế phải xử lý nhánh “không có tag” và tạo Tag mới **theo chính sách nghiệp vụ**. Với nhiều transaction cùng tạo cùng tag code, constraint `UNIQUE(code)` ở database phải bảo vệ dữ liệu; kiểm tra ở Java không loại bỏ race condition.
+`getSingleResult()` can throw `NoResultException` if not found, so a real service must handle the "tag not found" branch and create a new `Tag` **according to business policy**. With concurrent transactions creating the same tag code, the database `UNIQUE(code)` constraint must protect data; checking in Java does not eliminate race conditions.
 
-### 10.3. Vì sao thường không cascade REMOVE trên ManyToMany?
+### 10.3. Why Usually Not Cascade REMOVE on ManyToMany?
 
-Tag có thể thuộc hàng nghìn Article. Nếu thêm `cascade=ALL` vào `Article.tags`, xóa một Article có thể lan truyền `REMOVE` tới Tag; đây thường là sai semantics.
+A `Tag` may belong to thousands of Articles. Adding `cascade=ALL` to `Article.tags` means deleting one `Article` could propagate `REMOVE` to `Tag`; this is usually semantically wrong.
 
-Tạo mới một Tag trong cùng service rồi thêm vào Article **không đòi hỏi** bật cascade xóa. Với quan hệ chia sẻ, ưu tiên lưu target tường minh hoặc lấy managed target; giữ vòng đời của Article và Tag độc lập.
+Creating a new `Tag` in the same service and adding it to `Article` **does not require** enabling delete cascade. For shared relationships, prefer persisting the target explicitly or retrieving a managed target; keep `Article` and `Tag` lifecycles independent.
 
-## 11. Entity mới và detached entity là hai vấn đề khác nhau
+## 11. New Entities and Detached Entities Are Two Different Problems
 
-Một nguồn lỗi phổ biến là API đưa vào một object có ID nhưng không được quản lý trong context hiện tại.
+A common bug source is an API passing in an object with an ID that is not managed in the current context.
 
-### 11.1. Detached có thể mang ID của hàng đã lưu
+### 11.1. Detached Can Carry the ID of an Existing Row
 
 ```java
 Customer detached;
@@ -831,32 +831,32 @@ try {
     em1.close();
 }
 
-// Ở persistence context khác:
+// In another persistence context:
 EntityManager em2 = emf.createEntityManager();
 ```
 
-`detached` có thể mang ID 10 và dữ liệu đầy đủ, nhưng `em2.contains(detached)` là false. Đây **không phải** một Customer mới cần gọi `em2.persist(detached)`.
+`detached` may carry ID 10 and full data, yet `em2.contains(detached)` is false. This is **not** a new `Customer` that should be passed to `em2.persist(detached)`.
 
-Nếu chỉ muốn Order tham chiếu khách hàng ID 10, có thể tải managed instance:
+If you only want `Order` to reference customer ID 10, load the managed instance:
 
 ```java
 Customer managedCustomer =
     em2.find(Customer.class, detached.getId());
 
 if (managedCustomer == null) {
-    throw new IllegalArgumentException("Khách hàng không tồn tại");
+    throw new IllegalArgumentException("Customer does not exist");
 }
 
 PurchaseOrder order = new PurchaseOrder(managedCustomer);
 em2.persist(order);
 ```
 
-Cách này tránh việc persist một detached object và tránh merge toàn bộ trạng thái Customer chỉ để lấy khóa ngoại.
+This avoids persisting a detached object and avoids merging the entire `Customer` state just to obtain the foreign key.
 
-### 11.2. `merge` sao chép trạng thái, không biến đối số thành managed
+### 11.2. `merge` Copies State; It Does Not Make the Argument Managed
 
 ```java
-Customer detached = /* lấy từ context đã đóng */ ...;
+Customer detached = /* obtained from closed context */ ...;
 
 Customer managed = em.merge(detached);
 
@@ -864,11 +864,11 @@ System.out.println(em.contains(detached)); // false.
 System.out.println(em.contains(managed));  // true.
 ```
 
-`merge` trả về instance managed tương ứng. Đối số vẫn detached. Với graph có association, `cascade=MERGE` có thể lan truyền merge tới các entity liên quan theo mapping. Với entity new, merge có thể tạo managed copy và insert sau đó theo semantics của JPA.
+`merge` returns the corresponding managed instance. The argument remains detached. In a graph with associations, `cascade=MERGE` can propagate merge to related entities per mapping. For a new entity, merge can create a managed copy and insert it later per JPA semantics.
 
-Nhưng **`merge` không phải cách sửa mặc định cho mọi lỗi “unsaved transient instance”**. Khi application chỉ muốn tạo Customer mới, `persist` thể hiện ý định trực tiếp hơn. Khi chỉ muốn tham chiếu Customer đã tồn tại, `find`/`getReference` hoặc một reference managed tương ứng thường phù hợp hơn việc merge Customer từ JSON client.
+However, **`merge` is not the default fix for every "unsaved transient instance" error**. When the application simply wants to create a new `Customer`, `persist` expresses intent more directly. When only referencing an existing `Customer`, `find`/`getReference` or an appropriate managed reference is usually better than merging a `Customer` from client JSON.
 
-### 11.3. `getReference` cho target đã biết ID
+### 11.3. `getReference` for a Target with a Known ID
 
 ```java
 Customer customerReference =
@@ -878,11 +878,11 @@ PurchaseOrder order = new PurchaseOrder(customerReference);
 em.persist(order);
 ```
 
-`getReference` có thể tránh SELECT tức thì để tải toàn bộ Customer. Nhưng provider có thể trả lazy proxy và **không phải lúc nào kiểm tra sự tồn tại ngay**. Nếu ID không tồn tại, lỗi có thể xảy ra khi truy cập proxy hoặc khi FK được ghi. Cần kiểm tra authorization và xử lý ID không tồn tại theo yêu cầu nghiệp vụ.
+`getReference` can avoid an immediate SELECT to load the whole `Customer`. However, the provider may return a lazy proxy and **does not always check existence immediately**. If the ID does not exist, errors can occur when accessing the proxy or writing the FK. Validate authorization and handle missing IDs per business requirements.
 
-Không dùng `getReference` với một ID tùy ý chưa có hàng rồi tưởng rằng JPA sẽ tự tạo Customer mới.
+Do not pass an arbitrary non-existent ID to `getReference` thinking JPA will auto-create a new `Customer`.
 
-## 12. ID tự cấp, ID tự sinh và hiện tượng “có ID nhưng chưa lưu”
+## 12. Assigned IDs, Generated IDs, and "Has ID Yet Unsaved"
 
 ### 12.1. Generated ID
 
@@ -892,16 +892,16 @@ Không dùng `getReference` với một ID tùy ý chưa có hàng rồi tưởn
 private Long id;
 ```
 
-Với một entity mới:
+For a new entity:
 
 ```java
 Customer customer = new Customer("An");
-// customer.getId() thường null lúc này.
+// customer.getId() is usually null right now.
 ```
 
-Trước persist, target mới không được quản lý. Lưu entity đích hoặc cascade PERSIST phù hợp giúp JPA tạo khóa hợp lệ theo database.
+Before persist, the new target is unmanaged. Saving the target entity or applying appropriate cascade PERSIST lets JPA create a valid database key.
 
-### 12.2. Assigned ID hoặc UUID tự cấp
+### 12.2. Assigned ID or Self-Generated UUID
 
 ```java
 @Entity
@@ -916,29 +916,29 @@ public class ApiClient {
 }
 ```
 
-Entity mới này **đã có ID** ngay sau constructor nhưng chưa được persist. Nếu một entity khác tham chiếu `ApiClient`, vấn đề transient vẫn tồn tại:
+This new entity **already has an ID** right after the constructor yet has not been persisted. If another entity references `ApiClient`, the transient problem still exists:
 
 ```java
-ApiClient client = new ApiClient(); // ID khác null.
+ApiClient client = new ApiClient(); // Non-null ID.
 System.out.println(em.contains(client)); // false.
 ```
 
-Một foreign key có giá trị UUID vẫn sẽ vi phạm FK nếu hàng đích chưa tồn tại và không được INSERT trong transaction. Không kiểm tra “`id != null`” để quyết định target chắc chắn đã được lưu.
+A foreign key with a UUID value will still violate the FK if the target row does not exist and is not INSERTed in the transaction. Do not check "`id != null`" to decide whether a target has definitely been saved.
 
-### 12.3. Khi biết ID nhưng chưa biết target tồn tại
+### 12.3. Knowing an ID Without Knowing Whether Target Exists
 
-Một ID đến từ API chỉ là **giá trị đầu vào**. Service cần xác minh nó đại diện đúng entity có thể được liên kết. Các lựa chọn gồm:
+An ID coming from an API is just an **input value**. The service needs to verify it represents a valid entity eligible to be linked. Options include:
 
-- `find` để đọc và kiểm tra target trong persistence context.
-- `getReference` khi phù hợp và cho phép để FK/việc truy cập sau xác nhận, kèm xử lý lỗi rõ ràng.
-- Truy vấn theo business key như `email`/`code` với unique constraint.
-- Tạo entity mới có chủ đích, `persist` và xử lý trường hợp trùng unique key.
+- `find` to read and verify the target in the persistence context.
+- `getReference` when appropriate and permitted to defer verification to FK/access, with clear error handling.
+- Query by business key such as `email`/`code` backed by a unique constraint.
+- Intentionally create a new entity, `persist` it, and handle duplicate unique key cases.
 
-**Không tự diễn dịch ID tùy ý thành một entity managed.**
+**Never interpret an arbitrary ID as a managed entity.**
 
-## 13. `@OneToMany` đơn hướng, bảng nối và các ràng buộc trung gian
+## 13. Unidirectional `@OneToMany`, Join Tables, and Intermediate Constraints
 
-Trong quan hệ `@OneToMany` **đơn hướng**, parent chỉ có collection các child:
+In a **unidirectional** `@OneToMany` relationship, the parent only holds a collection of children:
 
 ```java
 @Entity
@@ -957,75 +957,75 @@ public class Project {
 }
 ```
 
-Khi `Project` và `Task` đều mới, cascade `PERSIST` có thể giúp JPA tạo Task mới rồi ghi các hàng trong `project_tasks`. Vẫn cần schema bảo vệ cardinality và FK như mong muốn.
+When both `Project` and `Task` are new, cascade `PERSIST` can help JPA create new Tasks and then write rows in `project_tasks`. You still need schema constraints protecting desired cardinality and FKs.
 
-Nếu thay bằng `@JoinColumn(name="project_id")` trên collection, FK được lưu ở bảng Task; provider có thể dùng thứ tự `INSERT`/`UPDATE` phụ thuộc vào cách mapping. Với FK `NOT NULL`, có thể gặp lỗi nếu provider INSERT Task khi cột FK chưa được điền rồi UPDATE sau.
+If replaced with `@JoinColumn(name="project_id")` on the collection, the FK resides on the `Task` table; the provider may use an `INSERT`/`UPDATE` order depending on the mapping. With a `NOT NULL` FK, errors can occur if the provider INSERTs `Task` before populating the FK column and tries to UPDATE afterward.
 
-Điều cần phân biệt:
+What to distinguish:
 
-1. **Entity mới chưa được lưu:** cần persist/cascade để có hàng Task.
-2. **Association chưa được thiết lập đúng:** cần mapping owning side hoặc join table/FK phù hợp.
-3. **Schema cấm trạng thái trung gian:** cần chọn mapping và chuỗi ghi tương thích ràng buộc.
+1. **New entity not yet saved:** requires persist/cascade to create the `Task` row.
+2. **Association not set properly:** requires mapping the owning side or appropriate join table/FK.
+3. **Schema forbids intermediate states:** requires choosing a mapping and write sequence compatible with constraints.
 
-Một lỗi về FK `NOT NULL` không phải lúc nào cũng được sửa bằng cách thêm cascade; đôi khi cascade đã có, nhưng **owning side** hoặc cách tổ chức SQL mới là vấn đề. Với quan hệ cha–con thường xuyên cần FK non-null, mô hình hai chiều `@ManyToOne` ở child làm owning side có thể dễ dự đoán hơn.
+A `NOT NULL` FK error is not always fixed by adding cascade; sometimes cascade is already present, while the **owning side** or SQL sequencing is the real issue. For parent–child relationships routinely needing a non-null FK, a bidirectional model with `@ManyToOne` on the child as the owning side can be more predictable.
 
-## 14. Những lỗi và thông báo thường gặp
+## 14. Common Errors and Messages
 
-Tên exception cụ thể phụ thuộc JPA provider, thời điểm thao tác và cách framework bọc lỗi. Một số kiểu gặp với Hibernate:
+Exact exception names depend on the JPA provider, operation timing, and framework exception wrapping. Some patterns seen with Hibernate:
 
-| Triệu chứng | Nguyên nhân có thể | Điều nên xem |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| “object references an unsaved transient instance” | Entity đang lưu tham chiếu tới transient target không được persist | Quan hệ nào trỏ tới object mới, có cascade PERSIST hoặc persist tường minh không |
-| `TransientPropertyValueException` | Property/association tham chiếu transient entity trong tình huống không lưu được | Field quan hệ, nullability, target lifecycle |
-| `TransientObjectException` | Provider gặp transient entity tại thao tác cần reference persistent | Trạng thái object, cách gọi thao tác, mapping |
-| Lỗi `not-null property references a null or transient value` | FK hoặc property bắt buộc chưa có giá trị hợp lệ | `@JoinColumn(nullable=false)`, owning side và schema |
-| Database FK violation | FK được ghi không trỏ đến hàng hợp lệ | Target có tồn tại và được commit/insert trong cùng transaction không |
-| Duplicate primary/unique key | Persist object mới nhưng hàng tương ứng đã tồn tại | Phân biệt new với existing; unique constraint; race condition |
-| “detached entity passed to persist” | Object cũ có ID, đang detached nhưng bị xử lý như new | Tải managed target hoặc dùng merge đúng ý định |
-| “multiple representations of same entity” | Graph có nhiều object khác nhau đại diện cùng identity | Không trộn managed/detached duplicate cùng context/merge một cách tùy tiện |
-| Lỗi khi flush dù persist không báo | SQL được hoãn hoặc cascade được xử lý khi flush | Quan sát toàn bộ chuỗi thao tác và ràng buộc DB |
-| SQL INSERT child thiếu parent FK | Chỉ sửa inverse collection, không thiết lập owning side | Helper đồng bộ hai phía, `line.setOrder(order)` |
+| "object references an unsaved transient instance" | Persisting entity references an unpersisted transient target | Which relationship points to a new object; is cascade PERSIST or explicit persist present |
+| `TransientPropertyValueException` | Property/association references transient entity in an unsavable situation | Relationship field, nullability, target lifecycle |
+| `TransientObjectException` | Provider encountered a transient entity in an operation needing a persistent reference | Object state, operation call, mapping |
+| `not-null property references a null or transient value` | Required FK or property lacks a valid value | `@JoinColumn(nullable=false)`, owning side, and schema |
+| Database FK violation | Written FK does not point to a valid row | Does target exist and get committed/inserted in the same transaction |
+| Duplicate primary/unique key | Persisting new object whose corresponding row already exists | Distinguish new vs. existing; unique constraint; race condition |
+| "detached entity passed to persist" | Old object with ID, detached, treated as new | Load managed target or use merge intentionally |
+| "multiple representations of same entity" | Graph contains multiple distinct objects representing the same identity | Do not arbitrarily mix duplicate managed/detached instances in same context/merge |
+| Error at flush even though persist succeeded | SQL deferred or cascade processed at flush | Inspect full operation sequence and DB constraints |
+| Child SQL INSERT missing parent FK | Only modified inverse collection, did not set owning side | Bidirectional sync helper, `line.setOrder(order)` |
 
-Một số thông báo trên là **đặc thù Hibernate**, không phải một bộ exception thống nhất mà mọi JPA provider phải phát ra. Trong ứng dụng portable, việc hiểu **quan hệ, lifecycle và lỗi dữ liệu** quan trọng hơn việc chỉ bắt một tên exception.
+Several messages above are **Hibernate-specific**, not a uniform set of exceptions required of every JPA provider. In portable applications, understanding **relationships, lifecycle, and data errors** matters more than catching one specific exception name.
 
-### 14.1. Đừng chữa triệu chứng bằng cascade bừa bãi
+### 14.1. Do Not Treat Symptoms with Indiscriminate Cascade
 
-Nếu thấy:
+If you see:
 
 ```text
 save the transient instance before flushing
 ```
 
-không nên ngay lập tức thêm:
+do not immediately add:
 
 ```java
 @ManyToOne(cascade = CascadeType.ALL)
 private Customer customer;
 ```
 
-Cách này có thể làm INSERT hoạt động nhưng tạo nguy cơ xóa Customer khi Order bị xóa, hoặc cascade các thao tác khác tới đối tượng dùng chung. Hãy xác định target cần tạo mới hay phải được tìm trong database; chỉ thêm **đúng loại cascade** nếu nó phản ánh ranh giới vòng đời nghiệp vụ.
+That may make the INSERT work yet creates the risk of deleting `Customer` when `Order` is deleted, or cascading other operations to shared objects. Determine whether the target should be created new or found in the database; only add **the exact needed cascade type** if it reflects business lifecycle boundaries.
 
-### 14.2. Đừng coi ngoại lệ thiếu FK là lỗi duy nhất
+### 14.2. Do Not Assume Missing-FK Exceptions Are the Only Failure Mode
 
-Một entity có thể được persist thành công nhưng quan hệ không như ý nếu mapping không đồng bộ hai phía. Ví dụ:
+An entity can persist successfully yet have unintended relationship state if the mapping is not synchronized on both sides. Example:
 
 ```java
 order.getLines().add(line);
-// Thiếu line.setOrder(order) ở owning side.
+// Missing line.setOrder(order) on the owning side.
 ```
 
-Với FK nullable, dòng hàng có thể tồn tại mà `order_id` là null. Với FK not-null, flush có thể thất bại. Sửa cascade không giải quyết việc **chưa gán phía sở hữu**.
+With a nullable FK, the order line may exist with `order_id` as null. With a not-null FK, flush can fail. Changing cascade does not fix **failing to set the owning side**.
 
-## 15. Điều gì xảy ra với transaction khi flush thất bại?
+## 15. What Happens to the Transaction When Flush Fails?
 
-Giả sử flow:
+Suppose the flow is:
 
 ```java
 em.getTransaction().begin();
 
 try {
     em.persist(order);
-    em.flush(); // Ném lỗi vì transient association / FK.
+    em.flush(); // Throws error due to transient association / FK.
     em.getTransaction().commit();
 } catch (RuntimeException ex) {
     if (em.getTransaction().isActive()) {
@@ -1035,39 +1035,39 @@ try {
 }
 ```
 
-Khi một thao tác persistence thất bại, transaction có thể bị đánh dấu rollback-only hoặc trở nên không thể tiếp tục theo cách an toàn. **Không cố sửa object rồi tiếp tục commit chính transaction bị lỗi** như một cách hồi phục phổ quát.
+When a persistence operation fails, the transaction may be marked rollback-only or become unsafe to continue. **Do not try to patch the object and continue committing the same failed transaction** as a general recovery pattern.
 
-Một hướng an toàn là:
+A safe approach:
 
-1. Ghi nhận ngoại lệ và thông tin association gây lỗi.
-2. Rollback transaction đang thất bại.
-3. Không dùng lại một persistence context đã bị lỗi như thể chưa có gì xảy ra.
-4. Mở transaction/context hợp lệ cho một lần xử lý mới theo quy ước framework.
-5. Sửa nguyên nhân: persist target, dùng managed target, thay mapping owning side hoặc điều chỉnh schema/logic.
+1. Log the exception and association details causing the failure.
+2. Roll back the failing transaction.
+3. Do not reuse a failed persistence context as if nothing happened.
+4. Open a valid transaction/context for a fresh attempt per framework conventions.
+5. Fix the root cause: persist target, use managed target, fix owning-side mapping, or adjust schema/logic.
 
-Sau rollback, object Java có thể vẫn có ID hoặc field đã đổi trong bộ nhớ dù database không commit. Không dựa vào giá trị ID trên Java object để kết luận một hàng đã được lưu thành công.
+After rollback, Java objects may still retain IDs or modified fields in memory even though the database did not commit. Do not rely on ID values on Java objects to conclude a row saved successfully.
 
-### 15.1. `flush` khác `commit`
+### 15.1. `flush` vs. `commit`
 
-- `persist`: đưa entity new vào quản lý theo semantics JPA.
-- `flush`: yêu cầu đồng bộ các thao tác chờ sang database trong transaction.
-- `commit`: hoàn tất transaction và xác nhận thay đổi nếu thành công.
+- `persist`: brings a new entity under management per JPA semantics.
+- `flush`: requests synchronizing pending operations to the database within the transaction.
+- `commit`: completes the transaction and confirms changes if successful.
 
-Một transient association có thể bị phát hiện ở một trong các bước này tùy provider. `flush` hữu ích trong **môi trường thử nghiệm** để thấy lỗi sớm hơn, nhưng không phải một cách tự động sửa quan hệ.
+A transient association can be detected at any of these steps depending on the provider. `flush` is useful in **test environments** to surface errors earlier, yet it is not a mechanism that automatically fixes relationships.
 
-### 15.2. Không dựa vào SQL ordering ngẫu nhiên
+### 15.2. Do Not Rely on Accidental SQL Ordering
 
-Việc tự gọi `em.flush()` sau mỗi `persist` có thể làm luồng chậm và không cần thiết. Với mapping hợp lệ và graph được quản lý đúng, ORM thường có thể lập kế hoạch thứ tự thao tác theo dependency.
+Calling `em.flush()` after every `persist` can slow down flows unnecessarily. With valid mappings and properly managed graphs, the ORM can usually plan operation ordering by dependencies.
 
-Nhưng nếu schema đòi hỏi những trạng thái trung gian không thể đáp ứng bởi mapping đang dùng (ví dụ FK NOT NULL trong unidirectional OneToMany được ghi qua nhiều bước), cần **đổi mapping hoặc quy trình ghi** thay vì rải `flush` khắp service.
+However, if the schema forbids intermediate states that the current mapping cannot satisfy (such as a `NOT NULL` FK in a unidirectional `OneToMany` written in multiple steps), **change the mapping or write workflow** rather than scattering `flush` across services.
 
-## 16. Xử lý tạo mới trong Spring Data JPA
+## 16. Handling Creation in Spring Data JPA
 
-### 16.1. `save()` không tự cứu mọi transient association
+### 16.1. `save()` Does Not Automatically Rescue Every Transient Association
 
-Trong Spring Data JPA, repository có `save(entity)`. Tùy trạng thái new của entity và cơ chế phát hiện ID/version, việc lưu thường được thực hiện qua `persist` hoặc `merge`.
+In Spring Data JPA, repositories provide `save(entity)`. Depending on the entity's newness state and ID/version detection mechanisms, saving is typically carried out via `persist` or `merge`.
 
-Nhưng:
+However:
 
 ```java
 PurchaseOrder order = new PurchaseOrder(new Customer("Mai"));
@@ -1075,13 +1075,13 @@ PurchaseOrder order = new PurchaseOrder(new Customer("Mai"));
 orderRepository.save(order);
 ```
 
-không có nghĩa framework chắc chắn sẽ tạo Customer mới. Nó vẫn dựa vào **mapping JPA và cascade**, cùng trạng thái entity và đường thực thi cụ thể.
+does not mean the framework will definitely create the new `Customer`. It still relies on **JPA mappings and cascades**, along with entity state and the specific execution path.
 
-Cũng không nên coi `@Transactional` là phép bật tự động persist toàn bộ object graph. Transaction đảm bảo ranh giới công việc, chứ **không thay thế chính sách cascade hoặc persist target tường minh**.
+Nor should `@Transactional` be treated as an auto-persist switch for the entire object graph. Transactions define the unit-of-work boundary; they **do not replace cascade policies or explicit target persistence**.
 
-### 16.2. Service tách hai use case: khách hàng mới và khách hàng hiện có
+### 16.2. Service Separating Two Use Cases: New Customer vs. Existing Customer
 
-**Use case A — tạo khách hàng mới cùng đơn hàng:**
+**Use case A — create a new customer along with an order:**
 
 ```java
 @Service
@@ -1098,17 +1098,17 @@ public class PurchaseOrderService {
         PurchaseOrder order = new PurchaseOrder(customer);
         em.persist(order);
 
-        // Với IDENTITY, provider có thể phải INSERT để biết ID;
-        // giá trị ID được sử dụng theo vòng đời của generator.
+        // With IDENTITY, the provider may need to INSERT to know the ID;
+        // the ID value is used per generator lifecycle.
         em.flush();
         return order.getId();
     }
 }
 ```
 
-Đây là ví dụ với Spring `@Service`, `@Transactional` và `jakarta.persistence.PersistenceContext`; trong ứng dụng thật cần imports và ràng buộc dữ liệu thích hợp.
+This example uses Spring `@Service`, `@Transactional`, and `jakarta.persistence.PersistenceContext`; real applications require appropriate imports and data constraints.
 
-**Use case B — tạo đơn cho khách hàng đã tồn tại:**
+**Use case B — create an order for an existing customer:**
 
 ```java
 @Transactional
@@ -1116,7 +1116,7 @@ public Long createForExistingCustomer(Long customerId) {
     Customer customer = em.find(Customer.class, customerId);
 
     if (customer == null) {
-        throw new IllegalArgumentException("Customer không tồn tại");
+        throw new IllegalArgumentException("Customer does not exist");
     }
 
     PurchaseOrder order = new PurchaseOrder(customer);
@@ -1126,11 +1126,11 @@ public Long createForExistingCustomer(Long customerId) {
 }
 ```
 
-Hai đường xử lý cho thấy rõ: **tạo mới** và **tham chiếu dữ liệu có sẵn** không phải một việc. Điều này tránh API vô tình tạo trùng customer do client gửi object chưa managed.
+The two paths show clearly: **creating new** and **referencing existing data** are not the same operation. This prevents APIs from accidentally creating duplicate customers because a client sent an unmanaged object.
 
-### 16.3. DTO/command giúp tránh graph không rõ trạng thái
+### 16.3. DTOs/Commands Avoid Ambiguous-State Graphs
 
-Thay vì nhận nguyên một entity graph từ HTTP request:
+Instead of receiving a whole entity graph from an HTTP request:
 
 ```json
 {
@@ -1144,7 +1144,7 @@ Thay vì nhận nguyên một entity graph từ HTTP request:
 }
 ```
 
-có thể dùng command rõ nghĩa:
+use an explicit command:
 
 ```json
 {
@@ -1155,19 +1155,19 @@ có thể dùng command rõ nghĩa:
 }
 ```
 
-Service sẽ:
+The service will:
 
-1. Kiểm tra quyền với customer ID 10.
-2. Tải `Customer` managed hiện có.
-3. Tạo `PurchaseOrder` mới.
-4. Tạo các `OrderLine` transient mới thuộc Order.
-5. Persist Order và cascade PERSIST tới các line theo mapping phù hợp.
+1. Check permissions for customer ID 10.
+2. Load the existing managed `Customer`.
+3. Create a new `PurchaseOrder`.
+4. Create new transient `OrderLine` instances belonging to `Order`.
+5. Persist `Order` and cascade PERSIST to lines per appropriate mapping.
 
-Thiết kế này không yêu cầu deserialize một `Customer` detached hoặc transient rồi nhờ JPA đoán “tạo mới hay tham chiếu hàng cũ”.
+This design avoids deserializing a detached or transient `Customer` and asking JPA to guess "create new or reference existing row".
 
-## 17. Ràng buộc database và tính nhất quán
+## 17. Database Constraints and Consistency
 
-### 17.1. `@JoinColumn(nullable=false)` không phải toàn bộ bảo vệ
+### 17.1. `@JoinColumn(nullable=false)` Is Not the Entire Protection
 
 ```java
 @ManyToOne(optional = false)
@@ -1175,18 +1175,18 @@ Thiết kế này không yêu cầu deserialize một `Customer` detached hoặc
 private Customer customer;
 ```
 
-Metadata JPA thể hiện association bắt buộc, nhưng database vẫn nên có:
+JPA metadata expresses a required association, yet the database should still have:
 
 ```sql
 customer_id BIGINT NOT NULL
     REFERENCES customers(id)
 ```
 
-**NOT NULL** bảo đảm FK không trống. **FOREIGN KEY** bảo đảm giá trị FK trỏ đến hàng hợp lệ. Cả hai có nhiệm vụ khác nhau, và không annotation nào tự biến transient entity thành một target đã lưu.
+**NOT NULL** ensures the FK is not empty. **FOREIGN KEY** ensures the FK value points to a valid row. Both have distinct responsibilities, and neither annotation automatically turns a transient entity into a saved target.
 
-### 17.2. Bean Validation khác cascade persistence
+### 17.2. Bean Validation vs. Persistence Cascade
 
-Có thể gặp:
+You may encounter:
 
 ```java
 @NotNull
@@ -1195,17 +1195,17 @@ Có thể gặp:
 private Customer customer;
 ```
 
-`@NotNull` và `@Valid` thuộc Bean Validation, không phải tương đương `cascade=CascadeType.PERSIST` của JPA.
+`@NotNull` and `@Valid` belong to Bean Validation, not equivalents to JPA's `cascade=CascadeType.PERSIST`.
 
-- `@NotNull` xác nhận tham chiếu không null theo validation.
-- `@Valid` có thể yêu cầu validation đệ quy vào object liên quan.
-- `cascade=PERSIST` quyết định có lan truyền thao tác lưu JPA hay không.
+- `@NotNull` verifies the reference is non-null during validation.
+- `@Valid` can request recursive validation into the related object.
+- `cascade=PERSIST` decides whether to propagate JPA save operations.
 
-Một Customer transient có thể vượt qua validation tên/email nhưng **vẫn chưa được persist**. Validation hợp lệ không bảo đảm khóa ngoại hợp lệ.
+A transient `Customer` can pass name/email validation while **still not yet persisted**. Valid validation does not guarantee a valid foreign key.
 
-### 17.3. Unique constraint và race condition
+### 17.3. Unique Constraints and Race Conditions
 
-Nếu hai transaction cùng tạo Customer với email giống nhau, cả hai có thể kiểm tra “chưa có” trước khi insert. Chỉ kiểm tra ở Java không giải quyết concurrency. Hãy đặt unique constraint trên natural key cần duy nhất và xử lý lỗi tạo trùng theo domain.
+If two transactions concurrently create a `Customer` with the same email, both may check "not yet present" before inserting. Java-only checks do not solve concurrency. Place a unique constraint on the natural key that must be unique and handle duplicate-creation errors at the domain level.
 
 ```sql
 ALTER TABLE customers
@@ -1215,15 +1215,15 @@ CREATE UNIQUE INDEX uq_customers_email
     ON customers(email);
 ```
 
-Nếu muốn tái sử dụng Customer đã tồn tại, nên xác định khóa nghiệp vụ phù hợp và một quy trình lookup/create được bảo vệ khỏi race, không cứ gặp transient exception là thêm cascade PERSIST.
+If you want to reuse an existing `Customer`, define an appropriate business key and a race-safe lookup/create workflow, rather than adding cascade PERSIST whenever encountering a transient exception.
 
-## 18. Khi nào nên đổi thiết kế thay vì tự động persist?
+## 18. When Should You Change the Design Instead of Auto-Persisting?
 
-Một số object “chưa được lưu” là dấu hiệu mô hình dữ liệu chưa rõ.
+Some "unsaved" objects indicate an unclear data model.
 
-### 18.1. Entity con có thật sự là entity độc lập?
+### 18.1. Is the Child Object Truly an Independent Entity?
 
-Nếu một `Address` chỉ chứa street/city/zip và hoàn toàn phụ thuộc vào `Customer`, cân nhắc `@Embeddable` thay vì `@OneToOne` hoặc `@ManyToOne`:
+If an `Address` only holds street/city/zip and belongs entirely to `Customer`, consider `@Embeddable` instead of `@OneToOne` or `@ManyToOne`:
 
 ```java
 @Embeddable
@@ -1243,83 +1243,83 @@ public class Customer {
 }
 ```
 
-`Address` ở đây là **value object được nhúng**, không phải entity riêng. Khi tạo Customer, không cần `persist(address)` vì JPA lưu các field Address như một phần hàng Customer.
+`Address` here is an **embedded value object**, not a separate entity. When creating `Customer`, there is no need to `persist(address)` because JPA stores `Address` fields as part of the `Customer` row.
 
-Không phải cứ có class Java riêng thì phải tạo `@Entity` với ID và cascade.
+Not every separate Java class needs to be an `@Entity` with an ID and cascades.
 
-### 18.2. Dùng business key tham chiếu thay vì entity mới
+### 18.2. Reference by Business Key Instead of a New Entity
 
-Nếu `Order` tham chiếu một quốc gia đã có trong bảng `countries`, API gửi `countryCode="VN"` không có nghĩa nên tạo `new Country("VN")` rồi cascade persist. Nên tìm Country theo mã hoặc tham chiếu existing entity đúng cách; ràng buộc unique ở bảng countries bảo vệ tính duy nhất.
+If `Order` references an existing country in a `countries` table, an API sending `countryCode="VN"` does not mean you should construct `new Country("VN")` and cascade persist. Look up `Country` by code or reference the existing entity properly; a unique constraint on `countries` protects uniqueness.
 
-### 18.3. Association có metadata riêng
+### 18.3. Associations with Their Own Metadata
 
-Nếu Order và Product liên kết với số lượng/đơn giá/trạng thái, một `@ManyToMany` trực tiếp không đủ. Tạo một `OrderItem` entity trung gian với hai `@ManyToOne`. Khi Order mới có Item mới:
+If `Order` and `Product` link with quantity/unit price/status, a direct `@ManyToMany` is insufficient. Create an intermediate `OrderItem` entity with two `@ManyToOne` associations. When a new `Order` has a new `Item`:
 
-- OrderItem có thể được persist theo cascade từ Order.
-- Product thường là entity shared, được tìm managed theo ID.
-- Không cascade REMOVE từ OrderItem tới Product.
+- `OrderItem` can be persisted via cascade from `Order`.
+- `Product` is normally a shared entity, looked up as managed by ID.
+- Do not cascade REMOVE from `OrderItem` to `Product`.
 
-Mô hình đúng làm luồng persist dễ hiểu hơn và tránh transient Product được tạo nhầm từ dữ liệu client.
+The right model makes persist flows clearer and prevents transient `Product` records from being accidentally created from client data.
 
-### 18.4. Các entity được tạo ở nhiều hệ thống khác nhau
+### 18.4. Entities Created in Separate Systems
 
-Nếu target được tạo ở dịch vụ khác và chỉ có external ID, JPA không thể cascade qua ranh giới microservice để “persist” một entity ở database bên ngoài. Cần lưu reference/foreign ID theo thiết kế tích hợp, xác thực sự tồn tại qua API/event nếu cần, và xử lý tính nhất quán cuối cùng. `CascadeType.PERSIST` chỉ nói về **persistence context/JPA mapping hiện tại**, không phải distributed transaction hoặc cơ chế tạo object từ xa.
+If the target is created in another service and only an external ID exists, JPA cannot cascade across microservice boundaries to "persist" an entity in an external database. Store a reference/foreign ID per integration design, validate existence via API/events if needed, and handle eventual consistency. `CascadeType.PERSIST` only pertains to the **current persistence context/JPA mapping**, not distributed transactions or remote object creation.
 
-## 19. Một quy trình suy luận khi gặp transient association
+## 19. A Reasoning Process When Encountering a Transient Association
 
-Khi gặp thông báo “unsaved transient instance” hoặc flush thất bại vì liên kết tới entity mới, có thể đi theo trình tự:
+When encountering an "unsaved transient instance" message or flush failure due to linking a new entity, follow these steps:
 
-1. **Xác định field quan hệ** được nêu trong lỗi, ví dụ `PurchaseOrder.customer` hoặc `OrderLine.order`.
-2. **Xác định target instance** là new, managed, detached hay removed; không chỉ xem ID null hay không.
-3. **Xác định intent nghiệp vụ:** có muốn tạo target mới không, hay phải sử dụng một entity đã tồn tại?
-4. **Xác định ownership vòng đời:** target là child độc quyền, entity chia sẻ hay một value object?
-5. **Chọn thao tác tạo:** gọi `persist(target)` tường minh hoặc chỉ định `cascade=PERSIST` trên association phù hợp.
-6. **Kiểm tra owning side:** FK được điều khiển bởi field nào? Với `mappedBy` cần gán phía owning side, không chỉ đổi inverse collection.
-7. **Kiểm tra ID:** generated/assigned/derived identity, thời điểm ID được tạo và khả năng provider định tuyến INSERT.
-8. **Kiểm tra schema:** FK, NOT NULL, UNIQUE, JOIN TABLE và dữ liệu có sẵn.
-9. **Kiểm tra transaction:** tất cả thao tác có nằm trong cùng transaction/persistence context hợp lệ không?
-10. **Xử lý lỗi và rollback:** không tiếp tục commit transaction đã thất bại; sửa logic rồi thử lại trong context phù hợp.
-11. **Nếu từ API:** tránh merge/persist nguyên object graph không rõ trạng thái; dùng DTO/command và tải target managed.
-12. **Nếu lỗi tái diễn:** quan sát SQL thực tế, xác định đó là thiếu persist, thiếu owning side hay constraint/ordering issue.
+1. **Identify the relationship field** named in the error, such as `PurchaseOrder.customer` or `OrderLine.order`.
+2. **Determine the target instance's state**: new, managed, detached, or removed; do not judge solely by whether ID is null.
+3. **Determine business intent:** do you want to create a new target, or must you use an existing entity?
+4. **Determine lifecycle ownership:** is the target an exclusive child, a shared entity, or a value object?
+5. **Choose the creation operation:** call `persist(target)` explicitly or specify `cascade=PERSIST` on the appropriate association.
+6. **Check the owning side:** which field controls the FK? With `mappedBy`, set the owning side, not just the inverse collection.
+7. **Check IDs:** generated/assigned/derived identity, ID assignment timing, and the provider's ability to order INSERTs.
+8. **Check schema:** FK, NOT NULL, UNIQUE, JOIN TABLE, and existing data.
+9. **Check transaction:** are all operations inside the same valid transaction/persistence context?
+10. **Handle errors and roll back:** do not keep committing a failed transaction; fix logic and retry in an appropriate context.
+11. **If from an API:** avoid merging/persisting raw ambiguous object graphs; use DTOs/commands and load managed targets.
+12. **If the error recurs:** inspect actual SQL to distinguish missing persist, unset owning side, or constraint/ordering issues.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Tình huống | Cách xử lý khởi đầu | Tránh |
+| Scenario | Initial Approach | Avoid |
 |---|---|---|
-| Order mới tham chiếu Customer mới được tạo hợp lệ | `persist(customer)` rồi `persist(order)` trong cùng transaction | Thêm `cascade=ALL` vào ManyToOne chỉ để hết lỗi |
-| Order mới tham chiếu Customer đã có ID | `find`/managed reference cho Customer, rồi persist Order | Tạo Customer transient giả và persist |
-| Order mới có các OrderLine mới thuộc quyền sở hữu | `@OneToMany(cascade=PERSIST)` và helper set owning side | Chỉ thêm line vào inverse list |
-| Order đã managed được thêm một line mới | `persist(line)` tường minh hoặc sử dụng cascade đúng cơ chế | Giả định `list.add` tự lưu line ngay |
-| Article mới có Tag mới nhưng Tag là shared | Persist hoặc resolve Tag riêng trước khi liên kết | `CascadeType.REMOVE`/`ALL` trên ManyToMany |
-| Entity nhận từ context khác có cùng ID | Tải managed target hoặc merge có chủ đích | `persist(detached)` như entity mới |
-| Target có UUID assigned nhưng chưa persist | Persist target hoặc cascade PERSIST phù hợp | Cho rằng ID khác null chứng minh row đã có |
-| Target chỉ là value object phụ thuộc entity | Cân nhắc `@Embeddable` | Tạo entity và cascade phức tạp không cần thiết |
-| FK bắt buộc và INSERT child thiếu parent | Thiết lập owning side, mapping và thứ tự ghi phù hợp | Bỏ NOT NULL vô điều kiện ở production |
+| New Order references a validly newly created Customer | `persist(customer)` then `persist(order)` in same transaction | Adding `cascade=ALL` to ManyToOne just to clear errors |
+| New Order references an existing Customer by ID | `find`/managed reference for Customer, then persist Order | Creating a fake transient Customer and persisting |
+| New Order has owned new OrderLines | `@OneToMany(cascade=PERSIST)` and helper setting owning side | Adding lines only to inverse list |
+| Managed Order gets a new line added | Explicit `persist(line)` or properly designed cascade | Assuming `list.add` immediately saves the line |
+| New Article has a new Tag, yet Tag is shared | Persist or resolve Tag separately before linking | `CascadeType.REMOVE`/`ALL` on ManyToMany |
+| Entity from another context with same ID | Load managed target or merge intentionally | `persist(detached)` as a new entity |
+| Target has assigned UUID yet unpersisted | Persist target or appropriate cascade PERSIST | Assuming non-null ID proves row exists |
+| Target is merely a dependent value object | Consider `@Embeddable` | Creating unnecessary entity and complex cascades |
+| Required FK and child INSERT lacks parent | Set owning side, mapping, and write order properly | Dropping NOT NULL unconditionally in production |
 
-## 20. Các lỗi tư duy thường gặp
+## 20. Common Conceptual Mistakes
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Correct Understanding |
 |---|---|
-| “Có tham chiếu Java thì ORM tự lưu object đích.” | Chỉ lưu khi target được persist tường minh hoặc thao tác persistence được cascade đúng. |
-| “`@ManyToOne` tự động cascade PERSIST.” | Mặc định không tự lan truyền persist nếu không cấu hình cascade tương ứng. |
-| “`cascade=ALL` là cách sửa mọi lỗi transient.” | ALL bao gồm REMOVE và các thao tác khác, có thể gây mất dữ liệu shared entity. |
-| “`@OneToMany(mappedBy=...)` đã đủ thiết lập FK.” | Phải cập nhật owning side, thường là `@ManyToOne` ở child. |
-| “Có ID khác null thì chắc chắn đã lưu.” | Assigned ID/UUID có thể tồn tại trên transient object; detached cũng có ID. |
-| “`em.contains(entity)==false` thì cứ `persist(entity)`.” | False còn gồm detached, removed và object từ context khác. |
-| “Không cần transaction nếu đã bật cascade.” | Cascade không thay thế transaction và rollback. |
-| “`em.persist(parent)` trả về bình thường thì toàn graph hợp lệ.” | Lỗi có thể chỉ lộ ra ở flush/commit. |
-| “`@Valid` cũng là cascade persistence.” | Bean Validation cascade và JPA cascade là hai cơ chế khác nhau. |
-| “`merge` biến object detached đầu vào thành managed.” | Managed object là giá trị trả về; input vẫn detached. |
-| “`getReference` chắc chắn hàng target có thật.” | Proxy có thể chưa kiểm tra existence; FK/lazy access có thể báo lỗi sau. |
-| “Gỡ child khỏi list thì child mới chưa lưu sẽ bị ORM xóa.” | Orphan removal có giới hạn trạng thái và không phải cách quản lý new entity nói chung. |
-| “FK lỗi thì chỉ cần cho nullable.” | Cần xét domain invariants, owning side, SQL sequencing và transaction. |
-| “Cùng một cascade dùng cho mọi quan hệ.” | Quyền sở hữu vòng đời của OrderLine khác Customer, Tag, Department. |
+| "Having a Java reference makes the ORM auto-save the target object." | Only saved when target is explicitly persisted or persistence operation is properly cascaded. |
+| "`@ManyToOne` automatically cascades PERSIST." | By default it does not propagate persist unless configured with corresponding cascade. |
+| "`cascade=ALL` fixes every transient error." | ALL includes REMOVE and other operations, risking loss of shared entities. |
+| "`@OneToMany(mappedBy=...)` is enough to set the FK." | You must update the owning side, typically `@ManyToOne` on the child. |
+| "Having a non-null ID guarantees it is saved." | Assigned IDs/UUIDs can exist on transient objects; detached objects also have IDs. |
+| "If `em.contains(entity)==false`, just `persist(entity)`." | False also covers detached, removed, and objects from other contexts. |
+| "No transaction needed once cascade is enabled." | Cascade does not replace transactions and rollbacks. |
+| "`em.persist(parent)` returning normally means the whole graph is valid." | Errors may only surface at flush/commit. |
+| "`@Valid` is also persistence cascade." | Bean Validation cascade and JPA cascade are two separate mechanisms. |
+| "`merge` turns the detached input object into managed." | The managed object is the return value; input remains detached. |
+| "`getReference` guarantees the target row really exists." | A proxy may not check existence; FK/lazy access can fail later. |
+| "Removing a child from the list makes the ORM delete an unsaved child." | Orphan removal has state limits and is not how new entities are generally managed. |
+| "If FK errors, just make it nullable." | Check domain invariants, owning side, SQL sequencing, and transactions. |
+| "Use the same cascade for every relationship." | Lifecycle ownership of OrderLine differs from Customer, Tag, Department. |
 
-## 21. Bài thực hành
+## 21. Practice Exercises
 
-### Bài 1 — Cố ý tạo lỗi transient ở ManyToOne
+### Exercise 1 — Intentionally Reproduce a Transient Error on ManyToOne
 
-Tạo `Customer` và `PurchaseOrder` như phần 3, FK `purchase_orders.customer_id NOT NULL`. Trong transaction:
+Create `Customer` and `PurchaseOrder` as in section 3, with `purchase_orders.customer_id NOT NULL` FK. In a transaction:
 
 ```java
 Customer customer = new Customer("Mai");
@@ -1329,85 +1329,85 @@ em.persist(order);
 em.flush();
 ```
 
-Quan sát thời điểm và loại lỗi provider. Giải thích vì sao JPA không tự tạo Customer.
+Observe the timing and provider error type. Explain why JPA does not automatically create `Customer`.
 
-### Bài 2 — Sửa bằng persist tường minh
+### Exercise 2 — Fix with Explicit Persist
 
-Chạy lại tình huống trên nhưng thêm:
+Re-run the scenario above, adding:
 
 ```java
 em.persist(customer);
 em.persist(order);
 ```
 
-trong cùng transaction. Kiểm tra dữ liệu sau commit: phải có Customer và Order, với FK trỏ đúng ID. So sánh số SQL được phát và thời điểm ID xuất hiện.
+within the same transaction. Verify data after commit: both `Customer` and `Order` must exist, with the FK pointing to the right ID. Compare the number of SQL statements emitted and when the ID appears.
 
-### Bài 3 — Tạo OrderLine bằng cascade
+### Exercise 3 — Creating OrderLine via Cascade
 
-Tạo `PurchaseOrder` mới, hai `OrderLine` mới, khai báo `cascade=PERSIST` tại `Order.lines` và `mappedBy="order"`. Dùng helper `order.addLine(line)` đồng bộ hai phía rồi gọi `em.persist(order)`.
+Create a new `PurchaseOrder` and two new `OrderLine`s, declaring `cascade=PERSIST` on `Order.lines` and `mappedBy="order"`. Use helper `order.addLine(line)` to sync both sides and call `em.persist(order)`.
 
-Đối chiếu ba kết quả:
+Compare three outcomes:
 
-1. Đã bật cascade và set owning side.
-2. Có cascade nhưng không set `line.order`.
-3. Đã set owning side nhưng bỏ cascade và không persist line.
+1. Cascade enabled and owning side set.
+2. Cascade enabled without setting `line.order`.
+3. Owning side set without cascade and without persisting lines.
 
-Tự giải thích ba tác dụng khác nhau của cascade, owning side và database FK.
+Explain the three distinct roles of cascade, owning side, and database FK.
 
-### Bài 4 — Thêm child vào parent đã managed
+### Exercise 4 — Adding a Child to a Managed Parent
 
-Tải một Order đã có ID bằng `em.find`; tạo một OrderLine transient, thêm vào collection và quan sát `em.contains(newLine)` trước/sau `em.persist(newLine)` và sau flush.
+Load an existing `Order` by ID using `em.find`; create a transient `OrderLine`, add it to the collection, and observe `em.contains(newLine)` before/after `em.persist(newLine)` and after flush.
 
-Thử phương án dựa vào cascade PERSIST theo mapping provider đang dùng. Giải thích vì sao một lệnh Java `list.add` không phải lệnh persist.
+Try the approach relying on cascade PERSIST per your provider's mapping. Explain why a Java `list.add` call is not a persist command.
 
-### Bài 5 — Existing target và detached target
+### Exercise 5 — Existing Target vs. Detached Target
 
-Tải Customer bằng `em1` rồi đóng context, giữ object detached. Trong `em2`, thử phân biệt việc:
+Load `Customer` with `em1`, close the context, and keep the detached object. In `em2`, compare:
 
-- Lấy managed Customer qua `em2.find(Customer.class, detached.getId())`.
-- Gọi `em2.merge(detached)` và sử dụng **giá trị trả về**.
-- Gọi `em2.persist(detached)` như thể object mới.
+- Getting managed `Customer` via `em2.find(Customer.class, detached.getId())`.
+- Calling `em2.merge(detached)` and using **the return value**.
+- Calling `em2.persist(detached)` as if it were a new object.
 
-Quan sát khác biệt trạng thái và xử lý ngoại lệ trong môi trường thử nghiệm. Không coi ba cách là tương đương.
+Observe state differences and exception handling in your test environment. Do not treat the three approaches as equivalent.
 
-### Bài 6 — Tag shared và ManyToMany
+### Exercise 6 — Shared Tag and ManyToMany
 
-Tạo hai Article cùng tham chiếu một Tag `"jpa"`. Persist Tag một lần rồi gắn instance managed cho các Article. Đặt unique constraint theo `tag.code`.
+Create two `Article`s referencing the same `Tag` `"jpa"`. Persist `Tag` once and attach the managed instance to both `Article`s. Place a unique constraint on `tag.code`.
 
-Giải thích vì sao không nên bật `cascade=REMOVE` từ Article tới Tag; xóa một Article không được xóa Tag mà Article khác vẫn sử dụng.
+Explain why `cascade=REMOVE` should not be enabled from `Article` to `Tag`; deleting an `Article` must not delete a `Tag` still used by other `Article`s.
 
-### Bài 7 — Assigned UUID vẫn là transient
+### Exercise 7 — Assigned UUID Is Still Transient
 
-Tạo một `ApiClient` có UUID cấp trong constructor nhưng chưa persist. Một entity khác trỏ tới ApiClient đó qua association. Kiểm tra `id != null`, `em.contains(client)` và tác động khi flush nếu không persist client.
+Create an `ApiClient` whose UUID is assigned in the constructor yet not persisted. Have another entity point to that `ApiClient` via an association. Check `id != null`, `em.contains(client)`, and the effect at flush if `client` is not persisted.
 
-Giải thích vì sao ID đã tồn tại trong Java không bảo đảm foreign key hợp lệ.
+Explain why an existing ID in Java does not guarantee a valid foreign key.
 
-### Bài 8 — So sánh lỗi FK với lỗi thiếu cascade
+### Exercise 8 — Comparing FK Errors with Missing Cascade Errors
 
-Tạo hai thí nghiệm:
+Create two experiments:
 
-- Một Order trỏ tới Customer transient, không cascade PERSIST.
-- Một Order đã persist, nhưng collection OrderLine phía inverse được thêm child không thiết lập `line.order`.
+- An `Order` pointing to a transient `Customer`, without cascade PERSIST.
+- A persisted `Order`, where the inverse `OrderLine` collection receives a child without setting `line.order`.
 
-Quan sát lỗi và SQL. Xác định lỗi nào do **target chưa được persist**, lỗi nào do **owning side chưa thiết lập**. Cả hai có thể dẫn đến ràng buộc FK thất bại, nhưng cách sửa khác nhau.
+Observe the errors and SQL. Identify which error comes from **unpersisted target** and which comes from **unset owning side**. Both can cause FK constraints to fail, yet the fixes differ.
 
-### Bài 9 — API command
+### Exercise 9 — API Command
 
-Thiết kế endpoint tạo Order với payload chỉ có `customerId` và danh sách dòng hàng `sku/quantity`. Mô tả service:
+Design an endpoint creating an `Order` with a payload containing only `customerId` and a list of `sku/quantity` items. Describe the service:
 
-1. Validate quyền và dữ liệu.
-2. Tải Customer managed.
-3. Tạo Order mới.
-4. Tạo OrderLine mới bằng helper.
-5. Persist Order và cascade PERSIST tới các line.
-6. Commit và trả về ID.
+1. Validate permissions and input data.
+2. Load managed `Customer`.
+3. Create new `Order`.
+4. Create new `OrderLine`s via helper.
+5. Persist `Order` and cascade PERSIST to lines.
+6. Commit and return ID.
 
-Vì sao dùng ID thay vì deserialize toàn bộ Customer từ client sẽ làm vòng đời entity rõ ràng hơn?
+Why does using an ID instead of deserializing an entire `Customer` from the client make the entity lifecycle clearer?
 
-## 22. Ghi nhớ cốt lõi
+## 22. Core Takeaways
 
-**Một entity mới được gán vào trường quan hệ vẫn là transient cho đến khi JPA nhận được thao tác persist thích hợp.** Muốn lưu quan hệ hợp lệ, cần **tạo/lấy entity đích đúng vòng đời**, đồng thời **thiết lập phía sở hữu quan hệ** để foreign key hoặc join table được ghi chính xác.
+**A new entity assigned to a relationship field remains transient until JPA receives an appropriate persist operation.** To save a valid relationship, you must **create/fetch the target entity in the right lifecycle**, while also **setting the owning side of the relationship** so the foreign key or join table is written accurately.
 
-Hai cách xử lý chính là **`em.persist(target)` tường minh** khi service chủ động tạo entity đích, hoặc **`cascade=CascadeType.PERSIST`** khi entity đích thật sự phụ thuộc vào vòng đời entity nguồn. Với entity dùng chung như Customer, Department, Product hoặc Tag, thường nên tìm target đã tồn tại hoặc persist nó theo một use case riêng, không bật `CascadeType.ALL` bừa bãi.
+The two primary approaches are **explicit `em.persist(target)`** when the service intentionally creates the target entity, or **`cascade=CascadeType.PERSIST`** when the target entity genuinely depends on the source entity's lifecycle. For shared entities such as Customer, Department, Product, or Tag, usually look up the existing target or persist it in its own use case, rather than enabling `CascadeType.ALL` indiscriminately.
 
-Hãy phân biệt rõ **new** với **detached**, **managed state** với **database existence**, **cascade** với **owning side**, và **flush** với **commit**. Khi gặp lỗi transient reference, đừng chỉ sửa annotation: hãy truy ra ý định nghiệp vụ, trạng thái từng object, cấu trúc FK và transaction để chọn một cách lưu nhất quán, tránh tạo trùng hoặc xóa nhầm dữ liệu.
+Clearly distinguish **new** from **detached**, **managed state** from **database existence**, **cascade** from **owning side**, and **flush** from **commit**. When encountering a transient reference error, do not merely tweak annotations: trace business intent, each object's state, FK structure, and transaction boundaries to choose a consistent persistence strategy and avoid creating duplicates or deleting data by mistake.

@@ -1,35 +1,35 @@
-# Khả năng lưu đệm (cacheable) và quan hệ với phương thức
+# Cacheability and its relationship with HTTP methods
 
-**Cacheable** trong HTTP nói đến **khả năng một response được lưu và sử dụng lại để đáp ứng request sau**, thay vì lần nào cũng phải chuyển request tới origin server và truyền lại toàn bộ representation. Tuy nhiên, cần phân biệt ba câu hỏi: **phương thức HTTP có ngữ nghĩa caching được định nghĩa không**, **response cụ thể có đủ điều kiện lưu không**, và **response đã lưu có còn đủ điều kiện được tái sử dụng cho request hiện tại không**. Chỉ trả lời “GET cacheable” là chưa đủ để thiết kế cache đúng.
+**Cacheable** in HTTP refers to **whether a response can be stored and reused to satisfy subsequent requests**, instead of forwarding every request to the origin server and re-transmitting the entire representation. However, three questions must be separated: **does the HTTP method define caching semantics**, **is the specific response eligible to be stored**, and **is the stored response still eligible to be reused for the current request**. Simply answering "GET is cacheable" is insufficient to design caching correctly.
 
-Ví dụ, client gửi `GET /catalog/products/42` và nhận `200 OK` với `Cache-Control: public, max-age=60`. Một cache phù hợp có thể trả lại representation đã lưu cho GET tương ứng trong khoảng freshness hợp lệ. Nếu client gửi `PUT /catalog/products/42` làm thay đổi sản phẩm và cache quan sát response thành công, bản GET cũ cần bị **vô hiệu hóa** theo quy tắc HTTP caching. **Bản response của PUT không vì thế trở thành response cacheable**, dù PUT là phương thức idempotent.
+For example, a client sends `GET /catalog/products/42` and receives `200 OK` with `Cache-Control: public, max-age=60`. A compliant cache can return the stored representation for matching GETs within the valid freshness lifetime. If the client sends `PUT /catalog/products/42` modifying the product and the cache observes the success response, the stale GET entry must be **invalidated** under HTTP caching rules. **The PUT response itself does not thereby become a cacheable response**, even though PUT is idempotent.
 
-Có hai điều dễ nhầm khác: **OPTIONS là safe và idempotent nhưng response không cacheable theo HTTP Semantics**, trong khi **POST không safe nhưng có một trường hợp response được cache theo điều kiện rất cụ thể**. PATCH cũng có ngoại lệ riêng trong RFC 5789. Để hiểu đúng, phải xem cả **method, URI, request headers, status, response headers, body, validator, cache key và luồng request qua proxy/CDN**.
+Two other common misconceptions: **OPTIONS is safe and idempotent yet its responses are not cacheable under HTTP Semantics**, whereas **POST is not safe yet has a case where its response can be cached under very specific conditions**. PATCH also has its own exception in RFC 5789. To get it right, inspect **method, URI, request headers, status, response headers, body, validators, cache keys, and request routing through proxies/CDNs**.
 
-Bài nằm trong chương **Phương thức HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Theo mục tiêu module, ta sẽ đi qua hành trình HTTP request-response với URL, method, status code, header, body, phiên bản HTTP và kết nối; thực hành đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải để client-server giao tiếp đúng ngữ nghĩa.
+This lesson belongs to the **HTTP Methods** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. Following the module goals, we walk through the HTTP request-response journey with URL, method, status codes, headers, body, HTTP versions, and connections; and practice reading messages, analyzing caching, redirects, content negotiation, and transport errors so client and server communicate semantically.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **method cacheability**, **response cacheability**, **freshness** và **khả năng reuse sau validation**.
-- Đọc đúng quan hệ giữa cache và các method **GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE, CONNECT**.
-- Giải thích điều kiện đặc biệt để một response **POST/PATCH** được dùng cho **GET/HEAD** về sau mà **không tự động tái sử dụng cho POST/PATCH**.
-- Sử dụng `Cache-Control`, `ETag`, `Last-Modified`, `If-None-Match`, `Age`, `Expires`, `Vary` và `Content-Location`.
-- Hiểu vô hiệu hóa cache sau **unsafe method**, cùng các hạn chế khi có proxy/CDN hoặc nhiều tầng cache.
-- Chẩn đoán `200`, `304`, `206`, `404`, `301/308` và các tình huống redirect, content negotiation, dữ liệu cá nhân hoặc lỗi kết nối.
-- Thực hành với `curl`, ví dụ HTTP message và Java `HttpClient`.
+- Distinguish **method cacheability**, **response cacheability**, **freshness**, and **reusability after validation**.
+- Read accurately the relationship between caching and **GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE, and CONNECT**.
+- Explain the special conditions allowing a **POST/PATCH** response to serve subsequent **GET/HEAD** requests while **not automatically serving another POST/PATCH**.
+- Use `Cache-Control`, `ETag`, `Last-Modified`, `If-None-Match`, `Age`, `Expires`, `Vary`, and `Content-Location`.
+- Understand cache invalidation after **unsafe methods**, along with limitations across proxies/CDNs or multi-tier caches.
+- Diagnose `200`, `304`, `206`, `404`, `301/308`, and scenarios involving redirects, content negotiation, personal data, or connection errors.
+- Practice using `curl`, HTTP message examples, and Java `HttpClient`.
 
-## 1. Cache trong HTTP là gì và ai có thể giữ bản sao?
+## 1. What is HTTP caching and who can hold a copy?
 
-Một request HTTP thông thường đi từ client qua các thành phần trung gian đến origin server. **Cache** giữ các response đủ điều kiện để có thể trả lời request tương lai nhanh hơn hoặc tiết kiệm băng thông.
+A typical HTTP request travels from client through intermediaries to the origin server. **Caches** hold eligible responses to answer future requests faster or save bandwidth.
 
-Các vị trí cache thường gặp:
+Common cache locations:
 
-- **Browser cache**: bản lưu của client trên thiết bị người dùng, có thể phục vụ resource mà không cần tải lại qua mạng.
-- **Forward proxy/cache của mạng tổ chức**: có thể phục vụ nhiều client nếu chính sách cho phép.
-- **Reverse proxy hoặc CDN**: cache đứng trước origin, phục vụ request từ nhiều người dùng.
-- **Cache trong ứng dụng**: Redis, in-memory cache hay database query cache; có thể được thiết kế riêng nhưng **không tự động tuân thủ đầy đủ mọi quy tắc HTTP cache**.
+- **Browser cache**: client-side storage on the user's device, able to serve resources without fetching over the network again.
+- **Enterprise forward proxy/cache**: may serve multiple clients when policy allows.
+- **Reverse proxy or CDN**: cache positioned in front of origin, serving requests from many users.
+- **Application-level cache**: Redis, in-memory caches, or database query caches; custom-designed and **do not automatically obey all HTTP caching rules**.
 
-Sơ đồ một GET cache hit:
+Diagram of a GET cache hit:
 
 ```mermaid
 sequenceDiagram
@@ -40,36 +40,36 @@ sequenceDiagram
     K->>O: GET /catalog/products/42
     O-->>K: 200 + Cache-Control + body
     K-->>C: 200 + body
-    C->>K: GET /catalog/products/42 lần nữa
-    K-->>C: 200 + bản đang fresh
-    Note over O: Origin có thể không nhận GET thứ hai
+    C->>K: GET /catalog/products/42 again
+    K-->>C: 200 + fresh stored copy
+    Note over O: Origin may never receive the second GET
 ```
 
-**Cache hit**: đáp ứng request từ bản đã lưu. **Cache miss**: không có bản dùng được, cần liên hệ upstream/origin. **Revalidation**: có bản lưu nhưng cần hỏi origin xem nó còn dùng được không; thường thực hiện bằng conditional GET.
+**Cache hit**: satisfying a request from a stored copy. **Cache miss**: no usable entry exists, requiring upstream/origin contact. **Revalidation**: a stored copy exists, yet the origin must be asked whether it is still valid; typically performed via conditional GET.
 
-Cần tách hai trường hợp:
+Separate two distinct realms:
 
-| Cơ chế | Có phải HTTP cache chuẩn? | Ví dụ |
+| Mechanism | Standard HTTP cache? | Example |
 |---|---|---|
-| Browser/shared HTTP cache | Có, chịu các quy tắc HTTP caching và policy của triển khai | Lưu response GET có `Cache-Control` |
-| CDN cache theo chuẩn HTTP | Có thể, nhưng thường có thêm quy tắc riêng | Cache GET, purge theo key |
-| Cache business object trong Redis | Không tự động; phải do ứng dụng quản lý | Lưu `ProductDto` theo ID |
-| CORS preflight cache của browser | **Cơ chế riêng**, không phải HTTP response cache thông thường | `Access-Control-Max-Age` cho OPTIONS preflight |
+| Browser/shared HTTP cache | Yes, subject to HTTP caching rules and implementation policy | Storing a GET response with `Cache-Control` |
+| HTTP-compliant CDN cache | Possible, though often adds custom rules | Caching GET, purging by key |
+| Redis business-object cache | Not automatically; managed by application | Storing `ProductDto` by ID |
+| Browser CORS preflight cache | **Separate mechanism**, not normal HTTP response caching | `Access-Control-Max-Age` for OPTIONS preflight |
 
-Nội dung bài tập trung vào **HTTP caching**. Các nguyên tắc vô hiệu hóa trong ứng dụng hoặc CDN không nhìn thấy request ghi cần được giải quyết bằng thiết kế triển khai riêng.
+This lesson focuses on **HTTP caching**. Application-layer invalidation or CDNs that do not observe write requests must be addressed through dedicated deployment designs.
 
-## 2. Bốn điều kiện khác nhau: có thể cache, được lưu, còn fresh, được reuse
+## 2. Four distinct conditions: cacheable, stored, fresh, reusable
 
-Một response **có thể được lưu đệm** không có nghĩa mọi cache sẽ lập tức lưu hoặc có thể trả lại nó cho mọi request tương lai.
+That a response **can be cached** does not mean every cache will store it immediately or return it for every future request.
 
-| Câu hỏi | Ý nghĩa | Cần kiểm tra |
+| Question | Meaning | What to inspect |
 |---|---|---|
-| **Method cho phép caching?** | HTTP có định nghĩa cách lưu/tái sử dụng response của method không? | GET, HEAD; điều kiện riêng POST/PATCH |
-| **Response được lưu không?** | Bản này vượt qua các yêu cầu lưu trữ không? | Status cuối, directive như `no-store`, shared/private, authorization |
-| **Response còn fresh không?** | Bản lưu có còn trong thời hạn sử dụng mà không phải revalidate? | `Cache-Control: max-age`, `s-maxage`, `Expires`, `Date`, `Age` |
-| **Response có match request hiện tại không?** | Key và các biến thể có phù hợp? Có phải validation trước reuse? | Method, target URI, `Vary`, credentials, `If-None-Match` |
+| **Does the method allow caching?** | Does HTTP define how to store/reuse responses for this method? | GET, HEAD; special POST/PATCH conditions |
+| **Is the response stored?** | Did this specific response pass storage rules? | Final status, directives like `no-store`, shared/private, authorization |
+| **Is the response fresh?** | Is the stored copy still within its lifetime without revalidation? | `Cache-Control: max-age`, `s-maxage`, `Expires`, `Date`, `Age` |
+| **Does it match the current request?** | Do the key and variants align? Is validation needed before reuse? | Method, target URI, `Vary`, credentials, `If-None-Match` |
 
-### 2.1. Một response đủ điều kiện lưu nhưng đã stale
+### 2.1. A response eligible for storage that has become stale
 
 ```http
 HTTP/1.1 200 OK
@@ -80,45 +80,45 @@ ETag: "product-v3"
 {"id":42,"name":"Keyboard","stock":8}
 ```
 
-Trong thời gian phù hợp, cache có thể phục vụ bản này mà không gọi origin. Khi bản hết freshness, cache **không mặc nhiên xóa nó**. Bản stale có thể được **revalidate** với `If-None-Match: "product-v3"`; nếu nhận `304 Not Modified`, cache có thể tiếp tục dùng body đã lưu theo quy tắc cập nhật metadata.
+Within the valid window, a cache can serve this copy without contacting origin. Once its freshness expires, the cache **does not automatically discard it**. A stale copy can be **revalidated** using `If-None-Match: "product-v3"`; on receiving `304 Not Modified`, the cache can continue serving the stored body after updating metadata per rules.
 
-Đây là lý do **cacheable khác fresh**. Cũng không phải mọi response stale đều được phép phát lại trong lúc chờ origin: cần xem các directive và quy tắc dùng dữ liệu stale.
+This is why **cacheable differs from fresh**. Nor is every stale response allowed to be served while awaiting origin: check directives and stale-serving rules.
 
-### 2.2. Không đồng nhất cache hit với “server đã chạy request”
+### 2.2. Do not equate a cache hit with "the server ran the request"
 
-Khi cache phục vụ GET từ bản lưu, origin có thể **không nhận request mới**. Vì vậy không thiết kế nghiệp vụ cần chạy mỗi lần người dùng xem trang ở một handler GET rồi kỳ vọng chắc chắn xảy ra; vừa sai tư duy cache, vừa dễ vi phạm thuộc tính safe nếu tác động đó là giao dịch nghiệp vụ.
+When a cache serves GET from storage, the origin may **receive no new request**. Therefore, never put business logic that must run on every page view inside a GET handler expecting guaranteed execution; that violates both caching principles and safety if the action is a business transaction.
 
-## 3. Quan hệ giữa phương thức và cacheability
+## 3. Relationship between methods and cacheability
 
-Các method có thuộc tính **safe**, **idempotent** và **cacheable** khác nhau. Đây là các khái niệm độc lập về ý nghĩa.
+Methods have distinct **safe**, **idempotent**, and **cacheable** properties. These concepts are semantically independent.
 
-| Method | Safe? | Idempotent? | Khả năng cache của response |
+| Method | Safe? | Idempotent? | Response cacheability |
 |---|---|---|---|
-| **GET** | Có | Có | **Có**, khi response đáp ứng các điều kiện lưu/tái sử dụng |
-| **HEAD** | Có | Có | **Có**, dùng cho HEAD và có thể hỗ trợ cập nhật metadata GET lưu sẵn |
-| **POST** | Không | Không mặc định | **Có điều kiện đặc biệt**: freshness rõ ràng + `Content-Location` bằng URI đích |
-| **PUT** | Không | Có | **Không cacheable**; có thể làm mất hiệu lực response GET/HEAD cũ |
-| **PATCH** | Không | Không mặc định | **Có điều kiện đặc biệt theo RFC 5789**: freshness rõ ràng + `Content-Location` bằng URI đích |
-| **DELETE** | Không | Có | **Không cacheable**; có thể làm mất hiệu lực response GET/HEAD cũ |
-| **OPTIONS** | Có | Có | **Không cacheable** theo HTTP Semantics |
-| **TRACE** | Có | Có | **Không cacheable** theo HTTP Semantics |
-| **CONNECT** | Không | Không mặc định | **Không cacheable**; response thành công chuyển sang tunnel |
+| **GET** | Yes | Yes | **Yes**, when response satisfies storage/reuse rules |
+| **HEAD** | Yes | Yes | **Yes**, used for HEAD and can help freshen stored GET metadata |
+| **POST** | No | Not by default | **Under special conditions**: explicit freshness + `Content-Location` equal to target URI |
+| **PUT** | No | Yes | **Not cacheable**; may invalidate stale GET/HEAD responses |
+| **PATCH** | No | Not by default | **Under special conditions per RFC 5789**: explicit freshness + `Content-Location` equal to target URI |
+| **DELETE** | No | Yes | **Not cacheable**; may invalidate stale GET/HEAD responses |
+| **OPTIONS** | Yes | Yes | **Not cacheable** under HTTP Semantics |
+| **TRACE** | Yes | Yes | **Not cacheable** under HTTP Semantics |
+| **CONNECT** | No | Not by default | **Not cacheable**; success response transitions to tunnel |
 
-Trong RFC 9110, các **caching semantics thông dụng** được định nghĩa cho **GET, HEAD và POST**; PATCH có định nghĩa cacheability bổ sung trong RFC 5789. Phương thức mở rộng chỉ được xem là cacheable khi ngữ nghĩa của nó cho phép và các điều kiện caching liên quan được thỏa mãn; **không tự suy từ việc có response body hoặc status 200**.
+In RFC 9110, **general caching semantics** are defined for **GET, HEAD, and POST**; PATCH adds cacheability definitions in RFC 5789. Extension methods are only considered cacheable when their semantics allow it and caching requirements are met; **never infer cacheability merely from having a response body or a 200 status**.
 
-Ví dụ các kết luận sai:
+Examples of false conclusions:
 
-- “GET safe nên mọi response GET đều cache được.” **Sai**: response có thể mang `no-store`, không phù hợp shared cache hoặc không đáp ứng các điều kiện khác.
-- “PUT idempotent nên lưu response PUT để phục vụ GET.” **Sai**: response PUT không cacheable theo HTTP Semantics.
-- “POST không safe nên tuyệt đối không thể có response cacheable.” **Sai**: tồn tại ngoại lệ với điều kiện chặt chẽ.
-- “OPTIONS safe nên browser HTTP cache có thể dùng response OPTIONS.” **Sai**: CORS preflight có cache riêng, không biến response OPTIONS thành cacheable thông thường.
-- “304 không có body nên không có gì để cache.” **Sai về cách hiểu**: 304 là một tín hiệu validation cho representation đã lưu; cache ghép metadata theo quy tắc.
+- "GET is safe so every GET response can be cached." **False**: a response can carry `no-store`, be ineligible for shared caches, or violate other conditions.
+- "PUT is idempotent so store the PUT response to serve GET." **False**: PUT responses are not cacheable under HTTP Semantics.
+- "POST is unsafe so its responses can never be cached." **False**: a strictly constrained exception exists.
+- "OPTIONS is safe so the browser HTTP cache can reuse OPTIONS responses." **False**: CORS preflight uses its own separate cache, not standard HTTP response caching.
+- "304 has no body so there is nothing to cache." **Misunderstanding**: 304 is a validation signal for an already stored representation; the cache merges updated metadata per rules.
 
-**Tính an toàn** trả lời câu hỏi client có yêu cầu thay đổi trạng thái không. **Tính lũy đẳng** trả lời tác động của cùng request khi lặp lại. **Khả năng lưu đệm** trả lời việc một response có thể được lưu/tái sử dụng thế nào. Không dùng một thuộc tính để suy ra hai thuộc tính còn lại.
+**Safety** asks whether the client requested a state change. **Idempotency** describes the effect of repeating identical requests. **Cacheability** governs how a response can be stored and reused. Never use one property to deduce the other two.
 
-## 4. GET: trường hợp cache phổ biến nhất
+## 4. GET: the most common caching case
 
-`GET` yêu cầu lấy representation của tài nguyên. Đây là phương thức có ngữ nghĩa caching được sử dụng rộng rãi nhất.
+`GET` requests a resource representation. It is the method with the most widely used caching semantics.
 
 Request:
 
@@ -129,7 +129,7 @@ Accept: application/json
 
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -141,36 +141,36 @@ Content-Length: 37
 {"id":42,"name":"Keyboard","stock":8}
 ```
 
-Trong ví dụ:
+In this example:
 
-1. **`GET`** là method có thể có response cacheable.
-2. **URI đích** xác định bản representation cần lưu.
-3. **`200 OK`** là response thành công, có body JSON.
-4. **`Content-Type`** cho biết media type của body.
-5. **`Cache-Control: public, max-age=60`** chỉ dẫn freshness và khả năng sử dụng trong shared cache nếu các điều kiện khác thỏa.
-6. **`ETag`** giúp validation khi bản lưu đã stale.
-7. **`Content-Length`** là số byte ASCII của body mẫu; với ký tự Unicode, phải đo octet UTF-8, không đo số ký tự.
+1. **`GET`** is a method eligible for cacheable responses.
+2. **Target URI** identifies the representation to store.
+3. **`200 OK`** is a successful response carrying a JSON body.
+4. **`Content-Type`** indicates the media type of the body.
+5. **`Cache-Control: public, max-age=60`** states freshness and eligibility for shared caches if other conditions hold.
+6. **`ETag`** enables validation once the stored copy becomes stale.
+7. **`Content-Length`** is the ASCII byte length of the sample body; for Unicode characters, measure UTF-8 octets, not character count.
 
-Cần lưu ý: response HTTP/1.1 thật còn có framing, `Date` do origin/proxy thêm và các metadata tùy implementation; ví dụ được rút gọn để tập trung vào cache.
+Note: real HTTP/1.1 responses also carry framing, `Date` added by origin/proxy, and implementation-specific metadata; the example is simplified to focus on caching.
 
-### 4.1. Cache key: method + target URI + biến thể
+### 4.1. Cache key: method + target URI + variants
 
-Một cache phải xác định response nào tương ứng request nào. Theo RFC 9111, **primary cache key** gồm **request method và target URI**. `Vary` có thể mở rộng điều kiện so khớp sang một số request header đã ảnh hưởng việc chọn representation.
+A cache must match which stored response belongs to which request. Under RFC 9111, the **primary cache key** consists of the **request method and target URI**. `Vary` can extend matching criteria to specific request headers that influenced representation selection.
 
-Ví dụ hai URI:
+Example of two URIs:
 
 ```text
 GET /catalog/products/42
 GET /catalog/products/42?currency=VND
 ```
 
-là **hai target URI khác nhau**. Hai GET cùng URI nhưng khác `Accept-Language` có thể cần lưu biến thể riêng khi server trả `Vary: Accept-Language`. Nếu cache key bỏ qua một tham số ảnh hưởng dữ liệu, có nguy cơ phục vụ sai representation.
+These are **two distinct target URIs**. Two GETs to the same URI with different `Accept-Language` values may require separate cached variants when the server returns `Vary: Accept-Language`. If a cache key ignores a parameter affecting data, it risks serving the wrong representation.
 
-Đặc biệt: **URL fragment** như `#details` không được gửi tới HTTP origin như một phần request target; nó không phải khóa phân biệt representation HTTP tại server.
+Specifically: a **URL fragment** like `#details` is not transmitted to the HTTP origin as part of the request target; it is not an HTTP server-side representation key.
 
-### 4.2. Không phải GET nào cũng được lưu
+### 4.2. Not every GET is stored
 
-Ví dụ response riêng tư:
+Example private response:
 
 ```http
 HTTP/1.1 200 OK
@@ -180,11 +180,11 @@ Cache-Control: no-store
 {"accountId":"u42","balance":1000}
 ```
 
-`no-store` yêu cầu cache không lưu thông điệp theo quy tắc áp dụng. Đây vẫn là **GET**, method có ngữ nghĩa cacheability, nhưng **response cụ thể không đủ điều kiện lưu**. Phân biệt thuộc tính method với directive của từng response.
+`no-store` instructs caches not to store the message under applicable rules. This is still **GET**, a method with caching semantics, yet **this specific response is ineligible for storage**. Separate method properties from per-response directives.
 
-## 5. HEAD: metadata có thể được cache và giúp làm mới bản GET lưu sẵn
+## 5. HEAD: metadata can be cached and helps freshen stored GET entries
 
-`HEAD` yêu cầu metadata tương ứng với GET nhưng **không nhận response content**. Ví dụ:
+`HEAD` requests the metadata matching GET **without receiving response content**. Example:
 
 ```http
 HEAD /manual.pdf HTTP/1.1
@@ -198,40 +198,40 @@ Cache-Control: public, max-age=300
 
 ```
 
-`Content-Length: 5242880` có thể nói về kích thước body **GET tương ứng**, dù response HEAD không gửi 5 MiB PDF.
+`Content-Length: 5242880` can report the size of the **corresponding GET body**, even though HEAD sends no 5 MiB PDF.
 
-**Response HEAD cacheable** theo quy tắc HTTP. Một response HEAD có thể:
+**HEAD responses are cacheable** per HTTP rules. A HEAD response can:
 
-- Đáp ứng một request HEAD sau đó nếu bản lưu phù hợp và còn fresh.
-- Cung cấp metadata và validator để **cập nhật một response GET đã lưu**, theo quy tắc “freshening responses with HEAD” của RFC 9111, khi các điều kiện so khớp được đáp ứng.
-- Giúp client kiểm tra kiểu nội dung, kích thước hoặc phiên bản mà không tải body.
+- Satisfy a subsequent HEAD request if the stored entry matches and remains fresh.
+- Provide metadata and validators to **update an already stored GET response**, under RFC 9111's "freshening responses with HEAD" rules, when matching conditions hold.
+- Let clients verify content type, size, or version without downloading the body.
 
-Tuy nhiên, **HEAD không tạo ra body GET còn thiếu**. Nếu cache chỉ có response HEAD, nó không được tự coi metadata ấy là một representation đầy đủ để trả cho GET. Nếu validator/metadata không khớp với body GET đã lưu, cache cần xử lý bản lưu theo quy tắc phù hợp, không ghép metadata của tài nguyên mới vào body cũ một cách mù quáng.
+However, **HEAD does not fabricate a missing GET body**. If a cache only holds a HEAD response, it must not treat that metadata alone as a complete representation for GET. If metadata/validators mismatch the stored GET body, the cache must handle the stored entry per rules rather than blindly splicing new metadata onto an old body.
 
-### 5.1. Ví dụ HEAD kiểm tra validator
+### 5.1. Example of HEAD checking validators
 
 ```text
-Cache từng lưu:
-  GET /manual.pdf → body PDF + ETag "manual-v8"
+Cache previously stored:
+  GET /manual.pdf → PDF body + ETag "manual-v8"
 
-Lúc khác cache nhận:
-  HEAD /manual.pdf → ETag "manual-v8", metadata hợp lệ
+Later, cache receives:
+  HEAD /manual.pdf → ETag "manual-v8", valid metadata
 
-Cache có thể dùng HEAD để cập nhật metadata của GET đã lưu
-  theo điều kiện RFC 9111, nhưng không có PDF mới từ HEAD.
+Cache may use HEAD to freshen the stored GET's metadata
+  under RFC 9111 rules, though no new PDF arrives from HEAD.
 ```
 
-Đừng suy rằng gửi HEAD vào origin luôn làm mới mọi CDN cùng lúc. Cache chỉ có thể xử lý những message nó thực sự nhận được và quy tắc triển khai còn phụ thuộc vào key, validator và trạng thái bản lưu.
+Never assume sending HEAD to origin refreshes all CDNs simultaneously. A cache can only act on messages it actually receives, and behavior still depends on keys, validators, and entry state.
 
-## 6. POST: response có thể cache trong điều kiện chặt chẽ
+## 6. POST: responses are cacheable under strict conditions
 
-`POST` thường yêu cầu tài nguyên đích **xử lý nội dung request theo ngữ nghĩa riêng**. Nó **không safe** và **không idempotent mặc định**: ví dụ `POST /orders` lặp hai lần có thể tạo hai đơn. Tuy vậy, RFC 9110 có một ngoại lệ quan trọng:
+`POST` normally asks the target resource to **process request content according to its own semantics**. It is **not safe** and **not idempotent by default**: for instance, sending `POST /orders` twice can create two orders. Nevertheless, RFC 9110 provides an important exception:
 
-> Response của POST **chỉ cacheable khi có freshness information rõ ràng và `Content-Location` bằng URI đích của POST**. Response đã cache như vậy có thể được dùng cho một **GET hoặc HEAD tương ứng sau này**, chứ **không dùng để tự trả lời POST tiếp theo**.
+> A POST response is **cacheable only when it includes explicit freshness information and a `Content-Location` matching the target URI of the POST**. Such a cached response may satisfy a **subsequent corresponding GET or HEAD**, **never another POST**.
 
-### 6.1. Ví dụ POST cập nhật bản tổng hợp và trả representation của URI đích
+### 6.1. Example of POST updating a summary and returning the target URI's representation
 
-Giả sử một API cho phép yêu cầu xây lại báo cáo tại `/reports/summary` rồi trả về representation của chính tài nguyên ấy:
+Suppose an API allows requesting a summary rebuild at `/reports/summary` and returns the current representation of that resource:
 
 ```http
 POST /reports/summary HTTP/1.1
@@ -242,7 +242,7 @@ Content-Length: 16
 {"rebuild":true}
 ```
 
-Nếu server thực sự trả representation hiện tại của **đúng URI đích**:
+If the server genuinely returns the current representation of **that exact target URI**:
 
 ```http
 HTTP/1.1 200 OK
@@ -255,17 +255,17 @@ Content-Length: 32
 {"month":"2026-11","orders":250}
 ```
 
-Điều kiện chính:
+Key requirements:
 
-1. **Freshness rõ ràng**: ví dụ `Cache-Control: max-age=60`.
-2. **`Content-Location` bằng URI đích**: `/reports/summary`, cho biết response được trình bày như representation của URI ấy, không phải một resource mới tùy ý.
-3. **Thỏa các quy tắc caching còn lại**: không có `no-store`, không vi phạm shared-cache authorization, key và các điều kiện khác.
+1. **Explicit freshness**: e.g., `Cache-Control: max-age=60`.
+2. **`Content-Location` matching target URI**: `/reports/summary`, indicating the response is presented as the representation of that URI, not an arbitrary new resource.
+3. **Satisfies remaining caching rules**: no `no-store`, no shared-cache auth violations, proper keys, and other conditions.
 
-Khi đủ điều kiện, cache **có thể sử dụng representation này để đáp ứng GET/HEAD sau đó** tới `/reports/summary`. Điều này **không** có nghĩa mọi proxy đều triển khai tối ưu hóa đó, và càng **không** cho phép bỏ qua một POST tiếp theo chỉ vì request body giống nhau.
+When met, caches **may reuse this representation to serve subsequent GET/HEAD requests** to `/reports/summary`. This **does not** mean every proxy implements this optimization, and certainly **does not** permit skipping a subsequent POST just because the request body matches.
 
-**Đặc biệt với POST có body mang tham số truy vấn**, phải bảo đảm representation trả về thật sự có nghĩa là representation của target URI. Nếu hai POST khác body nhưng cùng `/reports/summary` có thể trả những kết quả không tương ứng với GET cùng URI, việc tùy tiện đặt `Content-Location` bằng target sẽ gây sai semantics/cache key. Cân nhắc đưa dữ liệu định danh representation vào URI hoặc tắt caching nếu không thể bảo đảm nhất quán.
+**Especially when POST carries query parameters in its body**, ensure the returned representation genuinely represents the target URI. If two POSTs with different bodies to `/reports/summary` return results inconsistent with a GET to that URI, setting `Content-Location` to the target breaks cache keys/semantics. Consider encoding identifying parameters into the URI or disabling caching if consistency cannot be guaranteed.
 
-### 6.2. POST tạo đơn hàng và Location khác Content-Location
+### 6.2. Order-creation POST and Location vs. Content-Location
 
 ```http
 POST /orders HTTP/1.1
@@ -283,20 +283,20 @@ Content-Type: application/json
 {"id":123,"status":"CREATED"}
 ```
 
-**`Location: /orders/123`** thường chỉ URI của tài nguyên được tạo. Nó **không đồng nghĩa** `Content-Location: /orders`. Không tự coi response POST tạo đơn là một cacheable response của `GET /orders/123` chỉ vì có Location.
+**`Location: /orders/123`** usually indicates the URI of the created resource. It is **not synonymous** with `Content-Location: /orders`. Never treat an order-creation POST response as a cacheable response for `GET /orders/123` merely because `Location` is present.
 
-Muốn hỗ trợ người dùng xem đơn, server có thể redirect bằng `303 See Other` để client gửi GET tới `/orders/123`. GET sau đó có cache policy riêng, phù hợp với quyền truy cập và dữ liệu của người dùng. **POST tạo đơn không tự được tái sử dụng để đáp ứng POST lặp**; nghiệp vụ chống trùng cần idempotency key hoặc cơ chế khác được API định nghĩa.
+To let users view the order, the server can redirect with `303 See Other` so the client sends GET to `/orders/123`. That subsequent GET has its own caching policy appropriate to user permissions and data sensitivity. **Order-creation POSTs are never reused to answer repeated POSTs**; deduplication requires an idempotency key or another API-defined mechanism.
 
-## 7. PATCH: ngoại lệ caching được định nghĩa trong RFC 5789
+## 7. PATCH: caching exception defined in RFC 5789
 
-`PATCH` yêu cầu áp dụng tập thay đổi do **patch document** mô tả. Response PATCH **không được cache mặc định**, nhưng RFC 5789 cho phép một trường hợp cụ thể:
+`PATCH` requests applying a set of changes described by a **patch document**. PATCH responses are **not cacheable by default**, yet RFC 5789 allows a specific case:
 
-- Response có **freshness information rõ ràng**.
-- Response có **`Content-Location` bằng Request-URI của PATCH**, thể hiện nội dung trả về là representation của tài nguyên đích.
-- Các điều kiện HTTP caching khác cũng được thỏa mãn.
-- Response PATCH lưu được **chỉ có thể dùng để đáp ứng GET/HEAD về sau**, **không dùng để đáp ứng PATCH khác**.
+- The response has **explicit freshness information**.
+- The response has **`Content-Location` equal to the PATCH Request-URI**, indicating the returned content is a representation of the target resource.
+- Other HTTP caching requirements are satisfied.
+- A stored PATCH response **may only serve subsequent GET/HEAD requests**, **never another PATCH**.
 
-Ví dụ:
+Example:
 
 ```http
 PATCH /profiles/u42 HTTP/1.1
@@ -307,7 +307,7 @@ Content-Length: 22
 {"displayName":"Linh"}
 ```
 
-Server áp dụng thành công và trả representation hiện tại của đúng tài nguyên:
+Server applies it and returns the updated representation of that resource:
 
 ```http
 HTTP/1.1 200 OK
@@ -320,26 +320,26 @@ Content-Length: 33
 {"id":"u42","displayName":"Linh"}
 ```
 
-Vì dữ liệu hồ sơ riêng tư, ví dụ dùng `private` để phân biệt cache riêng của client với shared cache. Trong trường hợp API thực sự thỏa điều kiện RFC 5789/9111, response có thể là nguồn representation dùng cho GET/HEAD sau này. **Không suy rằng một response `204 No Content` có thể tạo body GET cacheable**: `204` không có content để tái sử dụng thành representation GET.
+Because profile data is personal, the example uses `private` to separate client-private caches from shared caches. Where an API genuinely meets RFC 5789/9111 conditions, the response can populate representations for future GET/HEAD requests. **Never assume a `204 No Content` response creates a cacheable GET body**: `204` has no content to reuse as a GET representation.
 
-### 7.1. JSON Patch/JSON Merge Patch không quyết định caching một mình
+### 7.1. JSON Patch / JSON Merge Patch do not decide caching on their own
 
-| Nội dung PATCH | Media type | Hành vi patch | Có tự làm response cacheable không? |
+| PATCH content | Media type | Patch behavior | Automatically makes response cacheable? |
 |---|---|---|---|
-| `[{"op":"replace","path":"/name","value":"Linh"}]` | `application/json-patch+json` | Thay một giá trị theo JSON Pointer | Không |
-| `{"displayName":"Linh"}` | `application/merge-patch+json` | Áp dụng merge patch lên object | Không |
+| `[{"op":"replace","path":"/name","value":"Linh"}]` | `application/json-patch+json` | Replaces a value via JSON Pointer | No |
+| `{"displayName":"Linh"}` | `application/merge-patch+json` | Applies merge patch to object | No |
 
-Media type mô tả **cách server thực hiện thay đổi**, không phải quyền được cache. Muốn cache PATCH response theo ngoại lệ, còn cần freshness và `Content-Location` khớp với URI đích.
+The media type describes **how the server executes changes**, not eligibility for caching. Caching a PATCH response under the exception still requires freshness and a `Content-Location` matching the target URI.
 
-### 7.2. Atomicity, idempotency và caching là ba chuyện khác nhau
+### 7.2. Atomicity, idempotency, and caching are three separate concerns
 
-Theo RFC 5789, một PATCH phải được áp dụng **nguyên tử** (tất cả thay đổi hoặc không gì). Nhưng method PATCH **không idempotent mặc định**: thao tác thêm phần tử mảng có thể tạo trùng khi lặp lại. Và response PATCH **chỉ cacheable có điều kiện**. Ba thuộc tính này không thay thế nhau.
+Under RFC 5789, a PATCH must be applied **atomically** (all changes or none). Yet PATCH is **not idempotent by default**: array-append operations can create duplicates when repeated. And PATCH responses are **only conditionally cacheable**. None of these three properties substitutes for another.
 
-## 8. PUT và DELETE: response không cacheable, nhưng có thể vô hiệu hóa cache cũ
+## 8. PUT and DELETE: responses are uncacheable, yet invalidate stale cache entries
 
-`PUT` tạo/thay thế trạng thái tại URI đích; `DELETE` yêu cầu gỡ liên kết của tài nguyên đích với chức năng hiện tại. Cả hai đều **idempotent** theo ngữ nghĩa HTTP, nhưng **không safe**, và response của chúng **không cacheable**.
+`PUT` creates/replaces state at the target URI; `DELETE` asks to disassociate the target resource from its current functionality. Both are **idempotent** in HTTP semantics, yet **not safe**, and their responses are **not cacheable**.
 
-### 8.1. PUT không tạo một response GET cacheable
+### 8.1. PUT does not create a cacheable GET response
 
 ```http
 PUT /catalog/products/42 HTTP/1.1
@@ -349,7 +349,7 @@ Content-Type: application/json
 {"id":42,"name":"Keyboard","stock":9}
 ```
 
-Server thành công:
+Server succeeds:
 
 ```http
 HTTP/1.1 204 No Content
@@ -357,11 +357,11 @@ Cache-Control: max-age=600
 
 ```
 
-**Không dùng `max-age=600` để biến response PUT thành bản GET cacheable**. Method PUT không có response caching semantics như GET. Header có thể xuất hiện trong response nhưng không trao cho cache quyền tái sử dụng PUT response như representation GET.
+**Do not expect `max-age=600` to turn a PUT response into a cacheable GET entry**. PUT lacks GET-style response caching semantics. The header may appear in the response, yet grants caches no authority to reuse the PUT response as a GET representation.
 
-Mặt khác, một PUT thành công có thể khiến bản `GET /catalog/products/42` cache trước đó lỗi thời. HTTP cache quan sát response non-error cho unsafe method sẽ thực hiện **invalidation** theo RFC 9111.
+Conversely, a successful PUT can render an earlier cached `GET /catalog/products/42` stale. An HTTP cache observing a non-error response for an unsafe method performs **invalidation** per RFC 9111.
 
-### 8.2. DELETE cũng không có response cacheable
+### 8.2. DELETE also has no cacheable response
 
 ```http
 DELETE /catalog/products/42 HTTP/1.1
@@ -371,23 +371,23 @@ HTTP/1.1 204 No Content
 
 ```
 
-Sau một DELETE thành công, cache đã lưu response GET cho URI đích phải xử lý invalidation khi quan sát được request/response. Client GET sau đó có thể thấy `404 Not Found` hoặc `410 Gone`, **nhưng điều đó không chứng minh dữ liệu đã bị xóa vật lý khỏi backup**.
+After a successful DELETE, a cache storing a GET response for the target URI must perform invalidation when it observes the request/response. A subsequent GET may see `404 Not Found` or `410 Gone`, **though that does not prove data was physically erased from backups**.
 
-`404` và `410` được xem xét như **response của GET về sau**, với quy tắc caching riêng; chúng không biến response DELETE thành cacheable.
+`404` and `410` are evaluated as **subsequent GET responses** with their own caching rules; they do not make DELETE responses cacheable.
 
-## 9. Unsafe methods và quy tắc cache invalidation
+## 9. Unsafe methods and cache invalidation rules
 
-Theo [RFC 9111, mục 4.4](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.4), cache quan sát **non-error response** cho một request với **unsafe method** phải vô hiệu hóa những stored responses liên quan đến **target URI** theo quy tắc chuẩn. Những URI chỉ bởi `Location` hoặc `Content-Location` có thể nằm trong phạm vi invalidation nếu thỏa điều kiện, đặc biệt không được gây invalidation tùy tiện sang host khác.
+Under [RFC 9111, Section 4.4](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.4), a cache observing a **non-error response** for an **unsafe method** request must invalidate stored responses associated with the **target URI** per standard rules. URIs indicated by `Location` or `Content-Location` may also fall within invalidation scope if conditions hold, notably prohibiting arbitrary cross-host invalidation.
 
-Các method thường gây invalidation:
+Methods that typically trigger invalidation:
 
-- **POST** khi yêu cầu một thao tác có thể thay đổi trạng thái.
-- **PUT** khi tạo hoặc thay thế representation.
-- **PATCH** khi áp dụng thay đổi từng phần.
-- **DELETE** khi gỡ quan hệ tài nguyên.
-- Các **unsafe method mở rộng** được cache nhận biết là không an toàn.
+- **POST** when requesting a potentially state-changing operation.
+- **PUT** when creating or replacing a representation.
+- **PATCH** when applying partial changes.
+- **DELETE** when removing a resource association.
+- **Extension unsafe methods** recognized by the cache as unsafe.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
@@ -396,111 +396,111 @@ sequenceDiagram
     participant O as Origin
     C->>K: GET /catalog/products/42
     K->>O: GET /catalog/products/42
-    O-->>K: 200 + ETag "v3" + body cũ
-    K-->>C: 200 + body cũ
-    C->>K: PUT /catalog/products/42 + body mới
+    O-->>K: 200 + ETag "v3" + old body
+    K-->>C: 200 + old body
+    C->>K: PUT /catalog/products/42 + new body
     K->>O: PUT /catalog/products/42
     O-->>K: 204 No Content
-    Note over K: Invalidate bản GET lưu cho target URI
+    Note over K: Invalidate stored GET for target URI
     K-->>C: 204 No Content
     C->>K: GET /catalog/products/42
-    K->>O: GET /catalog/products/42 vì bản cũ đã bị invalidated
-    O-->>K: 200 + ETag "v4" + body mới
-    K-->>C: 200 + body mới
+    K->>O: GET /catalog/products/42 because old entry was invalidated
+    O-->>K: 200 + ETag "v4" + new body
+    K-->>C: 200 + new body
 ```
 
-**Non-error response** nói đến response cho thấy request unsafe đã được xử lý ở mức không phải lỗi, theo quy tắc chuẩn. Đừng mặc định `500` luôn khiến cache invalidated, nhưng cũng **đừng suy `500` chứng minh server chưa commit**: có thể đã có một lỗi sau khi trạng thái bị thay đổi. Các hệ thống quan trọng cần cơ chế invalidation/đối soát nghiệp vụ đáng tin cậy bổ sung.
+**Non-error response** refers to a response indicating the unsafe request was handled at a non-error level per standard rules. Do not assume `500` always triggers cache invalidation, yet also **never assume `500` proves the server did not commit**: a failure may have occurred after state mutated. Critical systems need additional reliable invalidation/business reconciliation mechanisms.
 
-### 9.1. Cache chỉ invalidated những gì nó biết
+### 9.1. A cache only invalidates what it can see
 
-Một điểm triển khai cực kỳ quan trọng: cache chỉ có thể tự thực thi quy tắc invalidation khi nó **quan sát được request/response** tương ứng hoặc được thông báo theo cơ chế riêng.
+A crucial deployment point: a cache can only apply invalidation rules automatically to requests/responses it **actually observes** or is explicitly notified about.
 
 ```text
 Client ── GET ──► CDN ──► Origin
-Client ── PUT ──────────► Origin (bỏ qua CDN)
+Client ── PUT ──────────► Origin (bypasses CDN)
 ```
 
-Nếu PUT đi thẳng origin còn CDN không biết việc ghi, bản GET cũ tại CDN **có thể vẫn còn fresh theo timer của nó**. Đây là một lý do CDN thường cung cấp purge API, webhook invalidation, versioned URL hoặc chiến lược TTL giới hạn.
+If PUT goes straight to the origin while the CDN never sees the write, the CDN's old GET copy **can stay fresh until its timer expires**. That is one reason CDNs offer purge APIs, invalidation webhooks, versioned URLs, or bounded TTL strategies.
 
-**Không suy rằng HTTP sẽ tự phát tán một sự kiện xóa cache đến mọi proxy/CDN trên Internet.** RFC 9111 quy định hành vi cache với những thông điệp cache thực sự xử lý; các tầng cache độc lập vẫn cần phối hợp.
+**Never assume HTTP automatically broadcasts cache-eviction events to every proxy/CDN on the Internet.** RFC 9111 specifies cache behavior for messages the cache actually handles; independent cache tiers still need explicit coordination.
 
-### 9.2. URI khác nhau có thể chỉ cùng dữ liệu
+### 9.2. Different URIs can display the same data
 
-`GET /products/42`, `GET /catalog?category=keyboard` và `GET /home` có thể đều hiển thị cùng sản phẩm. PUT/DELETE tới `/products/42` không có nghĩa HTTP chuẩn tự biết mọi URL phụ thuộc và invalidated tất cả. API cần quy hoạch key, purge theo tag, cập nhật dữ liệu dẫn xuất hoặc dùng TTL phù hợp.
+`GET /products/42`, `GET /catalog?category=keyboard`, and `GET /home` can all show the same product. PUT/DELETE to `/products/42` does not mean standard HTTP automatically knows every dependent URL and invalidates them all. APIs need thoughtful key planning, tag-based purges, derived data updates, or well-chosen TTLs.
 
-## 10. Cache-Control: các directive hay gặp và những hiểu lầm
+## 10. Cache-Control: common directives and misconceptions
 
-**`Cache-Control`** là response/request header quan trọng cho HTTP caching. Nó không tự thay đổi ý nghĩa method, nhưng cho cache biết cách lưu, validation và sử dụng bản lưu.
+**`Cache-Control`** is the primary response/request header for HTTP caching. It does not change method semantics, yet instructs caches on storage, validation, and reuse.
 
-| Directive | Ý nghĩa khái quát | Lưu ý |
+| Directive | General meaning | Notes |
 |---|---|---|
-| `max-age=60` | Freshness lifetime được chỉ định là 60 giây | Còn phải xét tuổi hiện tại và các điều kiện khác |
-| `s-maxage=120` | Freshness lifetime riêng cho **shared cache** | Có ưu tiên áp dụng trong shared cache so với `max-age` |
-| `public` | Cho phép shared cache xem xét lưu trong các tình huống được chuẩn cho phép | Không vượt qua các điều kiện khác, không tự bỏ qua bảo mật |
-| `private` | Response chỉ dành cho cache riêng, không cho shared cache lưu theo quy tắc | Phù hợp với nhiều dữ liệu cá nhân |
-| `no-store` | Yêu cầu không lưu request/response liên quan theo quy tắc | Mạnh hơn `no-cache` về việc lưu |
-| `no-cache` | **Có thể lưu**, nhưng phải revalidate thành công trước khi reuse | Không nghĩa là “không lưu” |
-| `must-revalidate` | Khi stale phải revalidate thành công trước khi dùng lại theo quy tắc | Hữu ích khi không cho phục vụ stale tùy tiện |
-| `max-age=0` trong request | Client yêu cầu bản tối đa 0 giây tuổi theo chỉ dẫn | Không đồng nhất mọi trường hợp với `no-store` |
-| `only-if-cached` trong request | Client chỉ muốn cache trả lời, không truy cập upstream | Có thể dẫn tới `504 Gateway Timeout` nếu không có bản phù hợp |
+| `max-age=60` | Specified freshness lifetime of 60 seconds | Must still account for current age and other rules |
+| `s-maxage=120` | Freshness lifetime specifically for **shared caches** | Takes precedence over `max-age` in shared caches |
+| `public` | Allows shared caches to consider storing in spec-permitted scenarios | Does not override other rules or bypass security |
+| `private` | Response is for private cache only; shared caches must not store per rules | Suits most personal data |
+| `no-store` | Requests not storing the associated request/response per rules | Stronger than `no-cache` regarding storage |
+| `no-cache` | **May be stored**, yet must successfully revalidate before reuse | Does not mean "do not store" |
+| `must-revalidate` | Once stale, must successfully revalidate before reuse per rules | Useful when arbitrary stale serving is forbidden |
+| `max-age=0` in request | Client requests a copy at most 0 seconds old per directive | Not identical in all respects to `no-store` |
+| `only-if-cached` in request | Client wants only a cached answer, without contacting upstream | Can lead to `504 Gateway Timeout` if no usable entry exists |
 
-### 10.1. no-cache khác no-store
+### 10.1. no-cache differs from no-store
 
-Đây là lỗi hiểu phổ biến nhất:
+This is the most common misunderstanding:
 
 ```http
 Cache-Control: no-cache
 ```
 
-**Không có nghĩa “đừng bao giờ lưu”.** Cache có thể lưu response, nhưng trước khi dùng lại phải xác thực (revalidate) theo quy tắc. Ví dụ nếu có ETag, cache hỏi origin và nhận `304 Not Modified` rồi dùng body đã lưu.
+**Does not mean "never store."** A cache may store the response, yet before reusing it must revalidate per rules. For instance, with an ETag, the cache queries origin, receives `304 Not Modified`, and uses the stored body.
 
-Trong khi:
+Meanwhile:
 
 ```http
 Cache-Control: no-store
 ```
 
-yêu cầu cache không lưu thông điệp theo các quy tắc áp dụng. Với dữ liệu cực nhạy cảm, cũng cần biện pháp bảo vệ ở ứng dụng và thiết bị; `no-store` là **chỉ dẫn HTTP**, không phải cơ chế xóa sạch mọi log, memory dump hoặc browser history.
+directs caches not to store the message under applicable rules. For highly sensitive data, combine with application and device-level protections; `no-store` is an **HTTP directive**, not a tool that wipes logs, memory dumps, or browser history.
 
-### 10.2. private khác public
+### 10.2. private differs from public
 
 ```http
 Cache-Control: private, max-age=60
 ```
 
-Response có thể được lưu trong **private cache** như browser của người dùng, nhưng không được shared cache lưu theo quy tắc. Điều này phù hợp với nhiều API trả dữ liệu tài khoản.
+The response may be stored in a **private cache** such as the user's browser, yet must not be stored by shared caches per rules. This suits most APIs returning account data.
 
 ```http
 Cache-Control: public, max-age=60
 ```
 
-Chỉ nên dùng cho representation được phép chia sẻ rộng rãi. **Không đánh dấu dữ liệu riêng tư là public chỉ để CDN nhanh hơn**.
+Use only for representations safe to share broadly. **Never mark private data public just to make a CDN faster.**
 
-### 10.3. s-maxage và phân biệt cache riêng/chung
+### 10.3. s-maxage and separating private vs. shared caches
 
-Trong một response có:
+In a response containing:
 
 ```http
 Cache-Control: public, max-age=30, s-maxage=120
 ```
 
-Browser/private cache thường xét `max-age=30`, trong khi shared cache có thể dùng `s-maxage=120` theo quy tắc. Không áp dụng máy móc nếu response còn những directive, authorization hoặc điều kiện khác ảnh hưởng khả năng lưu.
+Browsers/private caches normally evaluate `max-age=30`, whereas shared caches can use `s-maxage=120` per rules. Never apply this mechanically if the response also contains directives, authorization, or conditions affecting storage.
 
-## 11. Freshness: max-age, Expires, Date và Age
+## 11. Freshness: max-age, Expires, Date, and Age
 
-**Freshness** mô tả khoảng thời gian cache có thể xem representation là mới đủ để dùng theo quy tắc, không hỏi origin mỗi lần. Nó không có nghĩa dữ liệu ở origin không thể đổi trong khoảng ấy.
+**Freshness** describes the window during which a cache can treat a representation as new enough to serve per rules without querying origin each time. It does not guarantee origin data stayed unchanged during that window.
 
-Các header thường gặp:
+Common headers:
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| `Date` | Thời điểm tạo HTTP response do server cung cấp |
-| `Cache-Control: max-age=N` | Chỉ định freshness lifetime N giây |
-| `Expires` | Thời điểm hết hạn tuyệt đối, nếu không bị directive ưu tiên ghi đè |
-| `Age` | Ước tính thời gian response đã tồn tại trong các cache kể từ khi được tạo/validated |
-| `ETag` / `Last-Modified` | Validator giúp kiểm tra bản stale còn dùng được không |
+| `Date` | Timestamp when the HTTP response was generated by the server |
+| `Cache-Control: max-age=N` | Specifies a freshness lifetime of N seconds |
+| `Expires` | Absolute expiration timestamp, if not overridden by higher-priority directives |
+| `Age` | Estimated time the response has existed in caches since generation/validation |
+| `ETag` / `Last-Modified` | Validators helping verify whether a stale copy remains usable |
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -511,30 +511,30 @@ ETag: "catalog-v12"
 
 ```
 
-Trong cách tính minh họa đơn giản, response đã có **ước tính tuổi 30 giây**, nên sẽ còn khoảng **90 giây** trong freshness lifetime 120 giây, trước khi xét các yếu tố tính tuổi và delay khác theo RFC 9111. Không coi phép trừ đơn giản này là thuật toán thay thế công thức tính `current_age` đầy đủ của chuẩn.
+In a simplified illustrative calculation, the response has an **estimated age of 30 seconds**, leaving roughly **90 seconds** of its 120-second freshness lifetime before accounting for full RFC 9111 `current_age` and delay formulas. Do not treat this simple subtraction as replacing the full specification formula.
 
-### 11.1. Expires so với max-age
+### 11.1. Expires vs. max-age
 
 ```http
 Cache-Control: max-age=120
 Expires: Sun, 29 Nov 2026 11:00:00 GMT
 ```
 
-Khi có `max-age` hợp lệ, nó thường có ưu tiên hơn `Expires` cho freshness lifetime. `Expires` vẫn hữu ích với các client/hệ thống cũ, nhưng không nên tạo hai giá trị mâu thuẫn mà không có lý do.
+When a valid `max-age` is present, it generally takes precedence over `Expires` for freshness lifetime. `Expires` remains helpful for legacy clients/systems, though avoid emitting conflicting values without reason.
 
 ### 11.2. Heuristic freshness
 
-Nếu response không có freshness rõ ràng, RFC 9111 cho phép **cache ước lượng freshness (heuristic)** trong những điều kiện giới hạn, đặc biệt với một số status cho phép heuristic caching. Cache có thể dựa trên `Last-Modified` và quy tắc triển khai.
+When a response lacks explicit freshness info, RFC 9111 permits **caches to estimate freshness (heuristic)** under bounded conditions, especially for statuses allowing heuristic caching. Caches may base estimates on `Last-Modified` and implementation rules.
 
-**Không giả định “không có Cache-Control là tuyệt đối không cache” hoặc “không có Cache-Control thì được cache mãi”.** Kết quả tùy status, method, header, shared/private policy và các quy tắc mặc định. Với API nghiệp vụ quan trọng, nên gửi cache policy minh bạch, tránh dựa vào heuristic.
+**Never assume "no `Cache-Control` means never cached" or "no `Cache-Control` means cached forever."** Outcomes depend on status, method, headers, shared/private policy, and defaults. For important business APIs, emit explicit caching policies rather than relying on heuristics.
 
-## 12. ETag, Last-Modified và 304: tái xác thực response đã lưu
+## 12. ETag, Last-Modified, and 304: revalidating stored responses
 
-Khi bản GET đã lưu stale, cache có thể gửi request **có điều kiện** để tránh tải lại toàn bộ body.
+Once a stored GET entry becomes stale, a cache can send a **conditional** request to avoid re-downloading the entire body.
 
-### 12.1. Conditional GET với If-None-Match
+### 12.1. Conditional GET with If-None-Match
 
-Giả sử cache có:
+Suppose the cache holds:
 
 ```http
 HTTP/1.1 200 OK
@@ -545,7 +545,7 @@ Cache-Control: public, max-age=60
 {"count":42}
 ```
 
-Khi cần kiểm tra:
+When revalidation is needed:
 
 ```http
 GET /catalog HTTP/1.1
@@ -554,7 +554,7 @@ If-None-Match: "catalog-v12"
 
 ```
 
-Nếu representation hiện tại vẫn khớp validator cho yêu cầu này:
+If the current representation still matches the validator for this request:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -563,26 +563,26 @@ Cache-Control: public, max-age=60
 
 ```
 
-**`304` không có response content.** Cache cập nhật metadata theo RFC 9111 và dùng representation body đã lưu khi phù hợp. Nó không cần server gửi JSON lần nữa.
+**`304` carries no response content.** The cache updates metadata per RFC 9111 and serves the stored representation body when appropriate. It avoids asking the server to resend JSON.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant K as Cache
     participant O as Origin
-    Note over K: Đã lưu GET body + ETag v12, nay stale
+    Note over K: Holds GET body + ETag v12, now stale
     C->>K: GET /catalog
     K->>O: GET /catalog + If-None-Match v12
     O-->>K: 304 Not Modified + metadata
-    Note over K: Cập nhật metadata, giữ body từ bản lưu hợp lệ
-    K-->>C: 200 OK + body đã lưu
+    Note over K: Update metadata, keep body from valid stored copy
+    K-->>C: 200 OK + stored body
 ```
 
-Một cache có thể đáp lại client bằng `200` cùng body đã lưu ngay cả khi nó vừa nhận `304` từ origin, vì **`304` phục vụ revalidation giữa cache và origin**, còn client nhận representation đầy đủ nếu cần. Nếu chính client gửi conditional GET với ETag, nó có thể trực tiếp nhận `304` và dùng bản lưu của mình.
+A cache can return `200` with the stored body to the client even though it just received `304` from origin, because **`304` handles revalidation between cache and origin**, while the client receives the full representation if needed. If the client itself sent the conditional GET with ETag, it can directly receive `304` and use its own stored copy.
 
-### 12.2. If-Modified-Since và Last-Modified
+### 12.2. If-Modified-Since and Last-Modified
 
 ```http
 GET /catalog HTTP/1.1
@@ -591,32 +591,32 @@ If-Modified-Since: Sun, 29 Nov 2026 09:30:00 GMT
 
 ```
 
-Server có thể dùng `Last-Modified` để xác định representation có thay đổi không. So với ETag, mốc thời gian có thể có giới hạn độ phân giải và đồng hồ, vì vậy **ETag thường phù hợp hơn cho so sánh phiên bản chính xác**.
+The server can use `Last-Modified` to determine whether the representation changed. Compared to ETag, timestamps can suffer resolution limits and clock skew, so **ETag is usually better for precise version matching**.
 
-Trong conditional GET, khi cả `If-None-Match` và `If-Modified-Since` cùng có mặt, `If-None-Match` được ưu tiên theo quy tắc precondition. Không gộp hai cơ chế như thể chúng luôn được tính độc lập.
+In conditional GET, when both `If-None-Match` and `If-Modified-Since` are present, `If-None-Match` takes precedence under precondition rules. Do not treat the two checks as always evaluated independently.
 
-### 12.3. If-None-Match khác If-Match
+### 12.3. If-None-Match differs from If-Match
 
-| Header | Thường dùng khi | Ý nghĩa |
+| Header | Commonly used when | Meaning |
 |---|---|---|
-| `If-None-Match: "v12"` | GET/HEAD revalidation | Nếu representation không đổi, có thể nhận `304` |
-| `If-Modified-Since` | GET/HEAD revalidation | Kiểm tra theo thời gian sửa đổi |
-| `If-Match: "v12"` | PUT/PATCH/DELETE có điều kiện | Chỉ thực hiện nếu phiên bản hiện tại khớp ETag mạnh |
-| `If-None-Match: *` | PUT create-only | Chỉ tạo khi target chưa có representation hiện tại, theo hợp đồng |
+| `If-None-Match: "v12"` | GET/HEAD revalidation | If representation unchanged, may receive `304` |
+| `If-Modified-Since` | GET/HEAD revalidation | Check against modification timestamp |
+| `If-Match: "v12"` | Conditional PUT/PATCH/DELETE | Execute only if current version matches strong ETag |
+| `If-None-Match: *` | Create-only PUT | Create only if target has no current representation, per contract |
 
-`If-Match` dùng **so sánh mạnh** của ETag; `If-None-Match` có **quy tắc so sánh yếu** cho điều kiện không khớp. Không dùng revalidation GET như một cách thay thế chống lost update cho thao tác ghi.
+`If-Match` uses **strong comparison** of ETags; `If-None-Match` uses **weak comparison rules** for non-matching conditions. Never use GET revalidation as a substitute for lost-update protection on write operations.
 
-## 13. Vary và content negotiation: cùng URI chưa chắc cùng representation
+## 13. Vary and content negotiation: same URI does not guarantee same representation
 
-Một URL có thể trả nhiều biến thể:
+A single URL can return multiple variants:
 
-- `Accept: application/json` nhận JSON.
-- `Accept: text/html` nhận HTML.
-- `Accept-Language: vi` nhận tiếng Việt.
-- `Accept-Language: en` nhận tiếng Anh.
-- `Accept-Encoding: gzip` nhận body nén theo content coding được hỗ trợ.
+- `Accept: application/json` receives JSON.
+- `Accept: text/html` receives HTML.
+- `Accept-Language: vi` receives Vietnamese.
+- `Accept-Language: en` receives English.
+- `Accept-Encoding: gzip` receives a body compressed with the supported content coding.
 
-Server có thể công bố:
+The server can advertise:
 
 ```http
 HTTP/1.1 200 OK
@@ -628,59 +628,59 @@ Cache-Control: public, max-age=300
 {"message":"Xin chào"}
 ```
 
-**`Vary`** nói những request header nào đã tham gia lựa chọn representation. Cache phải áp dụng quy tắc so khớp các header được nêu khi chọn stored response cho một request mới.
+**`Vary`** tells caches which request headers participated in selecting the representation. Caches must match those listed headers when selecting a stored response for a new request.
 
-Ví dụ:
+Example:
 
 ```text
 GET /greetings
   Accept-Language: vi
-  → response tiếng Việt, Vary: Accept-Language
+  → Vietnamese response, Vary: Accept-Language
 
 GET /greetings
   Accept-Language: en
-  → response tiếng Anh
+  → English response
 
-Nếu cache bỏ qua Vary, người dùng có thể nhận nhầm biến thể.
+If cache ignores Vary, users may receive the wrong variant.
 ```
 
-Không phải mọi trường hợp phân biệt user/tenant đều giải quyết được chỉ bằng `Vary`. Với dữ liệu riêng tư, vẫn cần authorization, cache key phù hợp và `Cache-Control: private` hoặc `no-store`. Không đưa mọi loại header vào `Vary` chỉ để “cho chắc”: nó làm phân mảnh cache và có thể gây hành vi không mong muốn.
+Not every user/tenant distinction can be solved solely with `Vary`. For private data, you still need authorization, proper cache keys, and `Cache-Control: private` or `no-store`. Never throw every possible header into `Vary` "just to be safe": that fragments caches and causes unintended behavior.
 
-### 13.1. Vary: * đặc biệt
+### 13.1. Special `Vary: *`
 
-`Vary: *` mang nghĩa không thể xác định điều kiện chọn representation bằng danh sách request header thông thường; cache không được dùng bản response ấy để đáp ứng request tiếp theo theo cách so khớp bình thường. Khi API cần cache có hiệu quả, nên thiết kế lựa chọn representation có thể mô tả bằng request header hữu hạn hoặc URI riêng.
+`Vary: *` means representation selection cannot be described by a standard list of request headers; caches must not reuse that response for subsequent requests under normal matching rules. When an API needs effective caching, design representation selection around finite request headers or distinct URIs.
 
-### 13.2. Content-Type khác Accept
+### 13.2. Content-Type differs from Accept
 
-`Accept` là header request nói client muốn **response media type** nào. `Content-Type` trong request có body, ví dụ POST/PATCH, mô tả **media type của body gửi lên**. Response `Content-Type` mô tả body thực trả về. Không đánh đồng ba vai trò khi phân tích cache và content negotiation.
+`Accept` is a request header stating which **response media type** the client wants. `Content-Type` in requests with a body (like POST/PATCH) describes the **media type of the submitted body**. Response `Content-Type` describes the actual returned body. Never conflate these three roles when analyzing caching and content negotiation.
 
-## 14. Status code nào thường đáng chú ý với cache?
+## 14. Which status codes matter most for caching?
 
-Method không phải điều kiện duy nhất: **status** ảnh hưởng khả năng lưu và cách reuse response.
+Method is not the sole factor: **status** shapes storage eligibility and how responses are reused.
 
-| Status | Quan hệ với cache |
+| Status | Relationship with caching |
 |---|---|
-| `200 OK` | Rất thường gặp với GET, có thể cache nếu các điều kiện thỏa |
-| `203 Non-Authoritative Information` | Có quy tắc caching/heuristic theo chuẩn |
-| `204 No Content` | Không có body, một số tình huống có thể cache theo method/status, nhưng không tạo representation body để đáp ứng GET đầy đủ |
-| `206 Partial Content` | Có thể lưu/tái sử dụng **range response** theo quy tắc riêng |
-| `301 Moved Permanently` | Thường cho phép heuristic caching theo chuẩn |
-| `302 Found` | Có thể cache khi đủ điều kiện/freshness rõ ràng; không mặc định mọi trường hợp |
-| `303 See Other` | Cần kiểm tra cache policy và ngữ nghĩa redirect; không mặc định như GET 200 |
-| `304 Not Modified` | Dùng để làm mới metadata của response đã lưu; **không chứa body** |
-| `307 Temporary Redirect` | Có thể cache theo điều kiện/freshness thích hợp |
-| `308 Permanent Redirect` | Thường cho phép heuristic caching theo chuẩn |
-| `404 Not Found` | **Có thể được cache**, thường gọi là negative caching, theo điều kiện |
-| `405 Method Not Allowed` | Có các quy tắc heuristic caching của status, nhưng vẫn phải xét method và response |
-| `410 Gone` | Có thể được cache theo điều kiện/status |
-| `429 Too Many Requests` | Không được suy tự động cache từ status; xem directive và quy tắc áp dụng |
-| `500/502/503/504` | Không tự kết luận “được cache vì có status”; xét rules và policy |
+| `200 OK` | Very common for GET; cacheable when conditions are met |
+| `203 Non-Authoritative Information` | Has standard caching/heuristic rules |
+| `204 No Content` | Carries no body; cacheable in some scenarios per method/status, yet cannot provide a body to serve full GETs |
+| `206 Partial Content` | May store/reuse **range responses** under dedicated rules |
+| `301 Moved Permanently` | Usually permits heuristic caching per standard |
+| `302 Found` | Cacheable when explicit conditions/freshness hold; not by default |
+| `303 See Other` | Check cache policy and redirect semantics; not identical to GET 200 |
+| `304 Not Modified` | Freshens metadata of a stored response; **contains no body** |
+| `307 Temporary Redirect` | Cacheable under appropriate conditions/freshness |
+| `308 Permanent Redirect` | Usually permits heuristic caching per standard |
+| `404 Not Found` | **Can be cached** (often called negative caching) under conditions |
+| `405 Method Not Allowed` | Has status-level heuristic caching rules, yet still depends on method and response |
+| `410 Gone` | Can be cached per conditions/status |
+| `429 Too Many Requests` | Do not assume automatic caching from status; inspect directives and applicable rules |
+| `500/502/503/504` | Do not conclude "cacheable because it has a status"; check rules and policy |
 
-### 14.1. 404 không phải lúc nào cũng được hỏi origin lại ngay
+### 14.1. 404 may not immediately hit origin again
 
-Một response `GET /missing` trả `404 Not Found` có thể được cache. Do đó sau khi ứng dụng tạo một tài nguyên **đã từng bị 404**, client có thể còn nhận negative cache cũ nếu không có invalidation hoặc TTL thích hợp.
+A `GET /missing` response returning `404 Not Found` can be cached. Consequently, after creating a resource **that previously returned 404**, clients may still see a stale negative cache entry without invalidation or an appropriate TTL.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -688,17 +688,17 @@ Cache-Control: public, max-age=30
 
 ```
 
-Một cache phù hợp có thể giữ response này trong khoảng freshness quy định. Khi debugging “vừa tạo xong nhưng GET còn 404”, hãy kiểm tra cache hit, TTL, URI và đường đi PUT/POST, không mặc định origin còn chưa tạo.
+A compliant cache may retain this response for the specified freshness lifetime. When debugging "just created yet GET still returns 404," inspect cache hits, TTLs, URIs, and PUT/POST routing rather than assuming origin failed to create it.
 
-### 14.2. Redirect có thể bị cache
+### 14.2. Redirects can be cached
 
-`301` và `308` có thể được lưu theo quy tắc, khiến client tiếp tục chuyển hướng đến URI mới ngay cả khi cấu hình origin thay đổi. `302` và `307` thường cần điều kiện freshness rõ ràng để được cache theo mong muốn. Thiết kế redirect cho tài nguyên cần xem xét thời gian hiệu lực, đặc biệt khi thay đổi hệ thống.
+`301` and `308` can be stored per rules, causing clients to keep redirecting to the old target URI even after origin config changes. `302` and `307` generally require explicit freshness conditions to be cached as intended. When designing resource redirects, weigh lifetime carefully, especially during migrations.
 
-**Không kết luận rằng response 301/308 cacheable thì mọi method ở URI mới đều an toàn để retry.** Redirect có thể thay URI đích và đôi khi hành vi method khác nhau tùy status; caching redirect khác với idempotency của thao tác ghi.
+**Do not conclude that because a 301/308 redirect is cacheable, every method at the new URI is safe to retry.** Redirects can alter target URIs and occasionally method handling depending on status; redirect caching differs from write idempotency.
 
-## 15. Range requests: 206 Partial Content và việc ghép bản lưu
+## 15. Range requests: 206 Partial Content and combining stored slices
 
-HTTP GET có thể yêu cầu một phần representation qua `Range`, hữu ích cho tải tệp lớn hoặc resume download.
+HTTP GET can request part of a representation via `Range`, useful for large downloads or resuming downloads.
 
 ```http
 GET /videos/tutorial.mp4 HTTP/1.1
@@ -707,7 +707,7 @@ Range: bytes=0-1023
 
 ```
 
-Nếu server hỗ trợ range và đáp ứng:
+If the server supports ranges and honors it:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -716,12 +716,12 @@ Content-Range: bytes 0-1023/8192
 ETag: "video-v4"
 Content-Length: 1024
 
-...1024 octet đầu...
+...first 1024 octets...
 ```
 
-`206` **không phải một representation đầy đủ**. Cache có thể lưu partial response hoặc kết hợp nhiều range theo quy tắc của RFC 9111, nhưng phải xác minh validator và tính hợp lệ của các mảnh trước khi ghép. Không được lấy duy nhất 1024 byte đầu rồi trả như body đầy đủ cho một GET không có `Range`.
+`206` **is not a complete representation**. Caches can store partial responses or combine multiple ranges under RFC 9111 rules, yet must verify validators and slice compatibility before combining. Never serve just the first 1024 bytes as the full body for a GET without `Range`.
 
-### 15.1. If-Range giúp tránh ghép phiên bản khác nhau
+### 15.1. If-Range prevents splicing different versions
 
 ```http
 GET /videos/tutorial.mp4 HTTP/1.1
@@ -731,13 +731,13 @@ If-Range: "video-v4"
 
 ```
 
-`If-Range` yêu cầu server chỉ trả range nếu representation vẫn phù hợp validator; nếu không, server có thể trả toàn bộ representation mới theo quy tắc. Điều này giúp tránh ghép byte của hai phiên bản tệp khác nhau.
+`If-Range` asks the server to return the range only if the representation still matches the validator; otherwise, the server can return the full new representation per rules. This prevents mixing bytes from two different file versions.
 
-**Range là cơ chế đọc từng phần của GET**, không phải cho phép dùng `Content-Range` để ghi một phần bằng PUT thông thường. Hai chiều truyền dữ liệu có ngữ nghĩa khác nhau.
+**Range is a partial-read mechanism for GET**, not permission to use `Content-Range` for partial writes via ordinary PUT. Both directions carry distinct semantics.
 
-## 16. Redirect, cache và phương thức sau chuyển hướng
+## 16. Redirects, caching, and methods after redirection
 
-Một request GET có thể nhận redirect:
+A GET request can receive a redirect:
 
 ```http
 GET /docs/latest HTTP/1.1
@@ -748,17 +748,17 @@ Location: /docs/2026
 
 ```
 
-Cache có thể lưu response chuyển hướng theo các điều kiện của status và cache policy. Client theo `Location` rồi gửi một GET mới tới URI đích; representation của URI mới có chính sách cache riêng.
+Caches can store redirect responses depending on status conditions and cache policy. The client follows `Location` with a new GET to the target URI; the target URI's representation carries its own cache policy.
 
-| Redirect | Điều cần nhớ về method | Điều cần nhớ về cache |
+| Redirect | Method notes | Cache notes |
 |---|---|---|
-| `301` | Di chuyển lâu dài; có ngoại lệ lịch sử khi chuyển POST thành GET ở một số client | Có thể cache theo quy tắc status |
-| `302` | Tạm thời; một số client có hành vi chuyển POST thành GET theo lịch sử | Dùng freshness rõ ràng nếu cần cache |
-| `303` | Thường dẫn client truy xuất kết quả bằng GET | Response ở URI kết quả có chính sách cache riêng |
-| `307` | Theo redirect phải giữ method | Cache theo điều kiện thích hợp, không làm method ghi thành safe |
-| `308` | Theo redirect phải giữ method | Có thể cache theo quy tắc status |
+| `301` | Permanent move; historical exception switching POST to GET in some clients | Cacheable per status rules |
+| `302` | Temporary; some clients switch POST to GET historically | Use explicit freshness if caching is desired |
+| `303` | Usually directs client to retrieve result via GET | Result URI's response has its own cache policy |
+| `307` | Must preserve method when following | Cache per applicable conditions; does not make write methods safe |
+| `308` | Must preserve method when following | Cacheable per status rules |
 
-Một pattern quan trọng là **POST/Redirect/GET (PRG)**:
+An important pattern is **POST/Redirect/GET (PRG)**:
 
 ```mermaid
 sequenceDiagram
@@ -767,15 +767,15 @@ sequenceDiagram
     C->>S: POST /orders
     S-->>C: 303 See Other + Location: /orders/123
     C->>S: GET /orders/123
-    S-->>C: 200 + response cache policy của đơn hàng
-    Note over C: Refresh trang kết quả không tự lặp POST
+    S-->>C: 200 + order response cache policy
+    Note over C: Refreshing result page does not repeat POST
 ```
 
-**PRG không biến POST thành cacheable/idempotent.** Nó chỉ tách lệnh tạo/chỉnh sửa khỏi việc đọc kết quả bằng GET. Với dữ liệu đơn hàng cá nhân, GET response cần `private`/`no-store` hoặc policy phù hợp.
+**PRG does not make POST cacheable or idempotent.** It merely separates the create/edit command from reading the outcome via GET. For personal order data, the GET response needs `private`/`no-store` or an appropriate policy.
 
-## 17. CORS preflight: OPTIONS có cache riêng nhưng không phải HTTP cache
+## 17. CORS preflight: OPTIONS has its own cache, not the HTTP cache
 
-Với request cross-origin từ trình duyệt, một số method/header yêu cầu **CORS preflight**. Browser có thể gửi:
+For cross-origin browser requests, certain methods/headers trigger a **CORS preflight**. The browser may send:
 
 ```http
 OPTIONS /profiles/u42 HTTP/1.1
@@ -786,7 +786,7 @@ Access-Control-Request-Headers: authorization,content-type
 
 ```
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 204 No Content
@@ -798,27 +798,27 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-Ở đây **`Access-Control-Max-Age`** hướng dẫn **CORS preflight cache** của browser theo Fetch Standard. Nó **không biến response OPTIONS thành cacheable theo HTTP Semantics** và không đồng nghĩa với `Cache-Control: max-age=600` của response GET.
+Here **`Access-Control-Max-Age`** configures the browser's **CORS preflight cache** per the Fetch Standard. It **does not make OPTIONS responses cacheable under HTTP Semantics** and is not equivalent to `Cache-Control: max-age=600` on a GET response.
 
-| Cơ chế | Câu hỏi nó giải quyết | Header chính |
+| Mechanism | Question it answers | Primary headers |
 |---|---|---|
-| HTTP cache GET | Có thể reuse representation của tài nguyên không? | `Cache-Control`, `ETag`, `Age`, `Vary` |
-| CORS preflight cache | Browser có thể reuse kết quả kiểm tra chính sách cross-origin không? | `Access-Control-Max-Age` và CORS headers |
-| Authorization của API | Caller có quyền đọc/ghi tài nguyên không? | Credentials, token, cookie và logic server |
+| HTTP GET cache | Can a resource representation be reused? | `Cache-Control`, `ETag`, `Age`, `Vary` |
+| CORS preflight cache | Can the browser reuse a cross-origin policy check? | `Access-Control-Max-Age` and CORS headers |
+| API authorization | Does the caller have permission to read/write the resource? | Credentials, tokens, cookies, and server logic |
 
-**CORS preflight thành công không chứng minh PATCH thật đã cập nhật thành công**, và kết quả preflight cache không được dùng như một representation GET của tài nguyên.
+**A successful CORS preflight does not prove the actual PATCH succeeded**, and a preflight cache entry must never be used as a GET representation of the resource.
 
-## 18. HTTP/1.1, HTTP/2 và HTTP/3: cache semantics không đổi
+## 18. HTTP/1.1, HTTP/2, and HTTP/3: caching semantics remain unchanged
 
-Các phiên bản HTTP khác nhau về framing và kết nối, nhưng **ngữ nghĩa method, status, Cache-Control, ETag, Vary và caching cơ bản vẫn áp dụng**.
+HTTP versions differ in framing and connections, yet **method semantics, status, `Cache-Control`, `ETag`, `Vary`, and core caching still apply**.
 
-| Phiên bản | Hình thức thông điệp | Cache cần hiểu |
+| Version | Message form | What caches must understand |
 |---|---|---|
-| **HTTP/1.1** | Request line, headers, body; framing bằng `Content-Length`, chunked hoặc quy tắc hợp lệ khác | Cache dựa vào method/URI/headers/status, không dựa vào một lần đọc TCP |
-| **HTTP/2** | Pseudo-headers và HEADERS/DATA frames trên nhiều stream TCP | Cache dùng method `:method`, target `:scheme`/`:authority`/`:path` và response metadata |
-| **HTTP/3** | HTTP trên QUIC streams/frames | Ngữ nghĩa caching giữ nguyên, không phụ thuộc packet QUIC |
+| **HTTP/1.1** | Request line, headers, body; framed by `Content-Length`, chunked, or other valid rules | Cache keys use method/URI/headers/status, not a single TCP read |
+| **HTTP/2** | Pseudo-headers and HEADERS/DATA frames across multiplexed TCP streams | Cache uses `:method`, target `:scheme`/`:authority`/`:path`, and response metadata |
+| **HTTP/3** | HTTP over QUIC streams/frames | Caching semantics stay identical, independent of QUIC packets |
 
-Ví dụ request GET theo hình thức pseudo-header:
+Example GET request in pseudo-header form:
 
 ```text
 :method = GET
@@ -828,47 +828,47 @@ Ví dụ request GET theo hình thức pseudo-header:
 accept = application/json
 ```
 
-Response vẫn có `:status = 200` và các header caching tương ứng. HTTP/2 và HTTP/3 không dùng `Transfer-Encoding: chunked` của HTTP/1.1 để phân ranh giới body; thư viện HTTP nên xử lý framing.
+The response still carries `:status = 200` and corresponding caching headers. HTTP/2 and HTTP/3 do not use HTTP/1.1's `Transfer-Encoding: chunked` to delimit bodies; let the HTTP library handle framing.
 
-### 18.1. TLS và proxy không tạo ra cache policy
+### 18.1. TLS and proxies do not create cache policies
 
-HTTPS bảo vệ đường truyền, nhưng **không tự bảo đảm browser sẽ không lưu dữ liệu nhạy cảm**. Proxy không giải mã TLS end-to-end thông thường sẽ không thể áp dụng HTTP cache cho nội dung HTTPS bên trong tunnel, trừ khi có cơ chế chặn/giải mã hợp lệ; trong khi CDN/reverse proxy có thể kết thúc TLS ở edge rồi cache response theo cấu hình của hệ thống.
+HTTPS protects traffic in transit, yet **does not guarantee browsers will refrain from storing sensitive data**. A proxy that does not decrypt normal end-to-end TLS cannot apply HTTP caching to HTTPS content inside the tunnel unless authorized interception/decryption is configured; meanwhile, a CDN/reverse proxy terminates TLS at the edge and caches responses per system config.
 
-Một cache hit cũng không phải một lần request origin mới. Khi phân tích logs, cần đối chiếu tầng browser, CDN, reverse proxy và origin thay vì suy từ số lượng socket kết nối.
+A cache hit is also not a new request to origin. When analyzing logs, cross-reference browser, CDN, reverse proxy, and origin layers rather than guessing from socket counts.
 
-### 18.2. Lỗi kết nối khác status HTTP
+### 18.2. Connection errors differ from HTTP statuses
 
-- **DNS/TCP/QUIC/TLS/timeout trước response:** client không có HTTP status hợp lệ.
-- **`304 Not Modified`:** có response HTTP, phục vụ revalidation, không có content.
-- **`502/504` từ gateway:** có HTTP response từ intermediary; chưa đủ nói origin có hay không có representation mới.
-- **Origin `200` nhưng CDN vẫn trả body cũ:** có thể do freshness, invalidation hoặc cache key cấu hình sai, không nhất thiết origin sai.
+- **DNS/TCP/QUIC/TLS/timeout before a response:** the client has no valid HTTP status.
+- **`304 Not Modified`:** an HTTP response exists, serving revalidation, with no content.
+- **`502/504` from gateway:** an HTTP response from an intermediary exists; insufficient alone to know whether origin has a new representation.
+- **Origin `200` yet CDN still serves old body:** likely caused by freshness, invalidation, or misconfigured cache keys, not necessarily an origin bug.
 
-## 19. An toàn dữ liệu khi dùng shared/private cache
+## 19. Data safety when using shared and private caches
 
-Cache có thể phục vụ nhiều người dùng. Sai cấu hình có thể làm dữ liệu của tài khoản A đến người dùng B, **dù GET là safe và idempotent**.
+Caches can serve many users. Misconfiguration can expose Account A's data to User B, **even though GET is safe and idempotent**.
 
-Các nguyên tắc:
+Principles:
 
-1. **Dữ liệu công khai:** chỉ bật shared cache khi response được phép chia sẻ, cache key đầy đủ và headers phù hợp.
-2. **Dữ liệu cá nhân:** cân nhắc `Cache-Control: private` hoặc `no-store`, và tránh cache chung chứa thông tin người dùng.
-3. **Authorization:** shared cache nhận request có header `Authorization` phải tuân thủ các hạn chế lưu/tái sử dụng của RFC 9111; những directive cho phép chia sẻ có điều kiện không thay thế xác thực/phân quyền.
-4. **Cookie:** sự có mặt của `Cookie` không tự động ngăn mọi HTTP cache theo chuẩn; endpoint vẫn phải xuất cache policy đúng để không lộ nội dung cá nhân.
-5. **Vary và key:** dùng các điều kiện chọn representation thực sự cần thiết; đừng cache nhầm theo URI khi body phụ thuộc tenant, currency hoặc quyền.
-6. **Query string:** URI có query parameter vẫn có thể được cache nếu đáp ứng quy tắc; đừng cho rằng query string tự bảo vệ dữ liệu nhạy cảm.
-7. **Invalidation:** thao tác ghi cập nhật dữ liệu dùng chung có thể cần purge cả các trang danh sách, tổng hợp và biến thể, vượt phạm vi invalidation mặc định theo URI đích.
-8. **Bảo vệ log:** cache header, URI và query có thể xuất hiện trong log; tránh nhúng password hoặc token vào URL.
-9. **Kiểm tra Origin/CORS:** CORS điều khiển khả năng script cross-origin đọc response, **không thay thế** HTTP caching policy hay quyền truy cập.
-10. **Giảm rủi ro stale:** với dữ liệu nhạy cảm về thời gian như số dư/giá giao dịch, quyết định TTL, revalidation và consistency theo hợp đồng nghiệp vụ.
+1. **Public data:** enable shared caching only when the response is safe to share, cache keys are complete, and headers are accurate.
+2. **Private data:** consider `Cache-Control: private` or `no-store`, and keep user-specific info out of shared caches.
+3. **Authorization:** shared caches handling requests with `Authorization` must follow RFC 9111 storage/reuse restrictions; directives allowing conditional sharing never replace auth/authorization.
+4. **Cookies:** presence of `Cookie` does not automatically disable all HTTP caching under the standard; endpoints must still emit accurate cache policies to avoid exposing personal content.
+5. **Vary and keys:** include the exact headers affecting representation selection; never cache solely by URI if the body varies by tenant, currency, or permissions.
+6. **Query strings:** URIs with query parameters remain cacheable when rules match; never assume query strings shield sensitive data.
+7. **Invalidation:** writes updating shared data may require purging list, summary, and variant pages beyond the target URI's default invalidation scope.
+8. **Log hygiene:** cache headers, URIs, and queries can end up in logs; avoid embedding passwords or tokens in URLs.
+9. **Check Origin/CORS:** CORS controls cross-origin script reads; it **does not replace** HTTP caching policies or access control.
+10. **Minimize stale risk:** for time-sensitive data such as balances or trading prices, choose TTLs, revalidation, and consistency per business contract.
 
-### 19.1. Không coi no-store là giải pháp xóa dữ liệu vật lý
+### 19.1. Do not treat no-store as physical data erasure
 
-`Cache-Control: no-store` hướng dẫn cache không lưu theo HTTP. Nó **không yêu cầu** database, logging system, backup, browser download folder hoặc các thành phần ngoài HTTP cache xóa sạch dữ liệu vật lý. Nếu ứng dụng có chính sách xóa dữ liệu, cần triển khai và xác minh riêng.
+`Cache-Control: no-store` instructs HTTP caches not to store data. It **does not instruct** databases, logging systems, backups, browser download folders, or components outside HTTP caches to physically wipe data. If the application has data-deletion policies, implement and verify them separately.
 
-## 20. Thực hành với cURL: quan sát status, cache headers và 304
+## 20. Hands-on with cURL: observing statuses, cache headers, and 304
 
-Các domain `example.com`/`api.example.com` dưới đây chỉ để minh họa. Không giả định các endpoint tồn tại thật. Nên thử trên môi trường test được kiểm soát.
+`example.com`/`api.example.com` domains below are illustrative only. Do not assume live endpoints exist. Practice in a controlled test environment.
 
-### 20.1. GET và quan sát response cache policy
+### 20.1. GET and inspecting response cache policy
 
 ```bash
 curl -i \
@@ -876,31 +876,31 @@ curl -i \
   'https://api.example.com/catalog/products/42'
 ```
 
-Đọc `Cache-Control`, `ETag`, `Last-Modified`, `Vary`, `Date`, `Age` và status. **`-i` in headers và body**; nó không chuyển GET thành HEAD.
+Read `Cache-Control`, `ETag`, `Last-Modified`, `Vary`, `Date`, `Age`, and status. **`-i` prints headers and body**; it does not turn GET into HEAD.
 
-Để kiểm tra qua intermediary, có thể gọi hai lần và so sánh `Age` hoặc các header chẩn đoán mà CDN cung cấp theo triển khai. Tuy nhiên, **cURL thông thường không có browser HTTP cache tự động**, nên hai lệnh cURL độc lập có thể vẫn gửi hai request đến server/CDN dù response có `max-age`.
+To inspect intermediaries, run twice and compare `Age` or CDN diagnostic headers. Note that **standard cURL has no automatic browser HTTP cache**, so two separate cURL commands still send two network requests to server/CDN even when `max-age` is set.
 
-### 20.2. Conditional GET bằng ETag
+### 20.2. Conditional GET using ETag
 
 ```bash
-# Giả sử GET trước đó trả ETag: "product-v3"
+# Suppose the previous GET returned ETag: "product-v3"
 curl -i \
   -H 'If-None-Match: "product-v3"' \
   'https://api.example.com/catalog/products/42'
 ```
 
-Nếu server nhận validator tương ứng với representation hiện tại, nó có thể trả `304 Not Modified` mà không có body. **cURL không tự có representation cached trước đó**, nên bạn phải tự giữ body từ GET trước nếu muốn quan sát nội dung.
+If the server matches the validator against the current representation, it can return `304 Not Modified` with no body. **cURL does not retain the previously cached representation**, so save the body from the earlier GET yourself if you need to view content.
 
-### 20.3. HEAD chỉ đọc metadata
+### 20.3. HEAD reading metadata only
 
 ```bash
 curl -I \
   'https://api.example.com/catalog/products/42'
 ```
 
-`-I` gửi HEAD thật; `Content-Length` có thể mô tả body GET tương ứng, nhưng HEAD không tải body. Không nhầm với `curl -i`.
+`-I` sends an actual HEAD; `Content-Length` may describe the corresponding GET body, yet HEAD downloads no body. Do not confuse with `curl -i`.
 
-### 20.4. Request no-cache và no-store
+### 20.4. Request no-cache and no-store
 
 ```bash
 curl -i \
@@ -912,9 +912,9 @@ curl -i \
   'https://api.example.com/catalog/products/42'
 ```
 
-Đây là **request directives** do client gửi, không tự sửa response cache policy mà origin công bố. `no-cache` yêu cầu validation khi reuse theo quy tắc; `no-store` yêu cầu không lưu thông điệp liên quan. Kết quả cụ thể còn phụ thuộc cache, request path và cấu hình.
+These are client-sent **request directives**; they do not rewrite the response cache policy advertised by origin. `no-cache` requires validation before reuse per rules; `no-store` directs not storing the message. Exact outcomes still depend on caches, request path, and configuration.
 
-### 20.5. So sánh content negotiation
+### 20.5. Comparing content negotiation
 
 ```bash
 curl -i \
@@ -926,22 +926,22 @@ curl -i \
   'https://api.example.com/greetings'
 ```
 
-Nếu origin chọn representation theo ngôn ngữ, kiểm tra `Vary: Accept-Language`. Nếu CDN/bộ cache dùng chung trả sai ngôn ngữ, nguyên nhân có thể là cache key hoặc `Vary` chưa được tôn trọng.
+If origin chooses representations by language, verify `Vary: Accept-Language`. If a CDN/shared cache returns the wrong language, cache keys or `Vary` handling may be misconfigured.
 
-### 20.6. Debug đường đi và redirect
+### 20.6. Debugging path and redirects
 
 ```bash
 curl -v -i --max-time 10 \
   'https://api.example.com/docs/latest'
 ```
 
-`-v` giúp quan sát connection, request/response headers và redirect. Không mặc định `-L` khi cần phân tích từng response `3xx`; nếu theo redirect, xem URI mới và cache policy của cả redirect lẫn representation đích.
+`-v` shows connection steps, request/response headers, and redirects. Avoid `-L` by default when analyzing individual `3xx` responses; when following redirects, inspect the new URI and cache policy of both the redirect and target representation.
 
-Trong Windows PowerShell 5.1, có thể dùng `curl.exe` để gọi cURL thực thay vì alias `curl`. Dấu `\` nối dòng trong ví dụ dùng shell Unix; với PowerShell, dùng cú pháp phù hợp hoặc viết lệnh thành một dòng.
+In Windows PowerShell 5.1, use `curl.exe` to invoke real cURL rather than the `curl` alias. `\` line continuations follow Unix shell syntax; in PowerShell, use matching syntax or write on one line.
 
-## 21. Java HttpClient (Java 11+): conditional GET và reuse body đã lưu
+## 21. Java HttpClient (Java 11+): conditional GET and reusing stored bodies
 
-`java.net.http.HttpClient` giúp gửi request, đọc response status/headers và điều kiện cache, nhưng **không nên giả định JDK HttpClient tự cung cấp một browser-like persistent HTTP cache cho ứng dụng**. Ví dụ dưới đây **tự giữ representation và ETag trong bộ nhớ** để minh họa revalidation.
+`java.net.http.HttpClient` helps send requests and inspect response statuses/headers and cache directives, yet **do not assume the JDK HttpClient provides a full browser-like persistent HTTP cache out of the box**. The example below **stores the representation and ETag in memory manually** to illustrate revalidation.
 
 ```java
 import java.io.IOException;
@@ -976,7 +976,7 @@ public class ConditionalGetExample {
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 
         if (first.statusCode() != 200) {
-            System.out.println("GET thất bại: " + first.statusCode());
+            System.out.println("GET failed: " + first.statusCode());
             return;
         }
 
@@ -987,7 +987,7 @@ public class ConditionalGetExample {
                 + first.headers().firstValue("Cache-Control").orElse("(absent)"));
 
         if (etag == null) {
-            System.out.println("Không có ETag để gửi conditional GET.");
+            System.out.println("No ETag to send conditional GET.");
             return;
         }
 
@@ -1004,32 +1004,32 @@ public class ConditionalGetExample {
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 
         if (next.statusCode() == 304) {
-            // 304 không có body; dùng lại bản đã lưu sau validation hợp lệ.
-            System.out.println("Body giữ lại: " + storedBody);
+            // 304 has no body; reuse stored copy after valid validation.
+            System.out.println("Retained body: " + storedBody);
         } else if (next.statusCode() == 200) {
             storedBody = next.body();
-            System.out.println("Body mới: " + storedBody);
+            System.out.println("New body: " + storedBody);
         } else {
-            System.out.println("Status cần xử lý: " + next.statusCode());
+            System.out.println("Status to handle: " + next.statusCode());
         }
     }
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `.GET()` chọn method GET, có ngữ nghĩa cacheability.
-- ETag ở response đầu được dùng trong `If-None-Match` của request tiếp theo.
-- `304` **không có JSON body mới**; ví dụ giữ `storedBody` đã lưu. Nếu nhận `200`, dùng body mới.
-- `Redirect.NEVER` giúp quan sát redirect thay vì tự theo sang URI mới không được kiểm tra.
-- `Cache-Control` được in để phân tích; ví dụ **chưa phải cache implementation đầy đủ**: nó không tự tính freshness, `Age`, `Vary`, authentication, `no-store` hoặc eviction. Với thực tế, phải có cache đúng chuẩn hoặc dùng thư viện/hệ thống phù hợp.
-- Khi `client.send(...)` ném `IOException`/`InterruptedException` trước response, chưa có status HTTP để phân tích; không tự gọi đó là `500`.
+- `.GET()` selects the GET method, carrying caching semantics.
+- The ETag from the first response is sent in `If-None-Match` on the next request.
+- `304` **has no new JSON body**; the example keeps `storedBody`. On `200`, it uses the new body.
+- `Redirect.NEVER` inspects redirects rather than silently following to an unverified URI.
+- `Cache-Control` is printed for analysis; this example **is not a complete cache implementation**: it does not calculate freshness, `Age`, `Vary`, authentication rules, `no-store`, or eviction. In production, use a spec-compliant cache or appropriate library/system.
+- When `client.send(...)` throws `IOException`/`InterruptedException` before a response, there is no HTTP status to analyze; do not label it `500`.
 
-Dùng domain `example.com` trong code chỉ để minh họa cú pháp; kết quả thực phụ thuộc một API do bạn kiểm soát. Không lưu dữ liệu nhạy cảm ở `storedBody` trên thực tế nếu cache policy không cho phép.
+Using `example.com` here is for syntax illustration only; real execution requires an API you control. Never store sensitive data in `storedBody` in production if cache policy forbids it.
 
-### 21.1. HEAD và phản hồi không có content
+### 21.1. HEAD and contentless responses
 
-Nếu muốn quan sát HEAD bằng Java:
+To observe HEAD in Java:
 
 ```java
 HttpRequest head = HttpRequest.newBuilder()
@@ -1045,138 +1045,138 @@ System.out.println(meta.headers()
         .firstValue("ETag").orElse("(absent)"));
 ```
 
-Đoạn này dùng lại biến `uri` và `client` từ ví dụ trên. Response HEAD không có body, nhưng vẫn có status và metadata. **Không lấy một response HEAD đơn lẻ để tạo body GET chưa từng được tải**.
+This snippet reuses `uri` and `client` from above. A HEAD response has no body, yet still provides status and metadata. **Never use a standalone HEAD response to fabricate a GET body that was never downloaded.**
 
-## 22. Quy trình chẩn đoán cache theo method
+## 22. Method-aware cache diagnostic workflow
 
-Khi client phản ánh “dữ liệu cũ”, “không cache được” hoặc “cache nhầm người”, thực hiện các bước:
+When clients report "stale data," "not caching," or "cached another user's data," walk through these steps:
 
-1. **Xác định method thật**: GET/HEAD hay POST/PUT/PATCH/DELETE/OPTIONS? Đừng suy method từ tên endpoint.
-2. **Kiểm tra target URI và cache key**: scheme, authority, path, query có đúng không? Có biến thể theo `Vary`?
-3. **Đọc status trước**: `200`/`206`/`304`/`404`/redirect? Body có thực sự đầy đủ không?
-4. **Đọc response directives**: `Cache-Control` có `no-store`, `private`, `no-cache`, `max-age`, `s-maxage` không?
-5. **Tính freshness đúng**: `Age`, `Date`, `Expires` và thời điểm phát sinh response có nghĩa gì? Có bị stale?
-6. **Kiểm tra validators**: `ETag`, `Last-Modified`, `If-None-Match`; `304` có được ghép với đúng body đã lưu?
-7. **Kiểm tra quyền và dữ liệu cá nhân**: shared cache có thấy `Authorization`/cookie? Có làm lộ representation của user khác?
-8. **Nếu POST/PATCH được kỳ vọng cache**: có **freshness rõ ràng** và `Content-Location` **bằng URI đích**, response có thật sự là representation của URI ấy không?
-9. **Nếu vừa có PUT/PATCH/POST/DELETE**: cache có quan sát response non-error và invalidated URI tương ứng? Có nhiều URL phụ thuộc hoặc nhiều CDN?
-10. **Nếu có redirect**: có cache ở `301/308` cũ, URI mới, vòng redirect hoặc method đổi không?
-11. **Nếu có proxy/CDN**: xác định cache layer nào trả kết quả, đường request ghi có đi qua layer đó không?
-12. **Nếu lỗi kết nối**: có HTTP response chưa hay chỉ timeout/TLS? Không nhầm `502/504` của gateway với trạng thái ứng dụng của origin.
+1. **Identify the real method**: GET/HEAD or POST/PUT/PATCH/DELETE/OPTIONS? Do not guess method from endpoint names.
+2. **Check target URI and cache key**: Are scheme, authority, path, and query accurate? Are there `Vary` variants?
+3. **Read status first**: `200`/`206`/`304`/`404`/redirect? Is the body actually complete?
+4. **Read response directives**: Does `Cache-Control` contain `no-store`, `private`, `no-cache`, `max-age`, or `s-maxage`?
+5. **Compute freshness properly**: What do `Age`, `Date`, `Expires`, and response generation time indicate? Is it stale?
+6. **Check validators**: `ETag`, `Last-Modified`, `If-None-Match`; was `304` paired with the right stored body?
+7. **Check permissions and personal data**: Did a shared cache see `Authorization`/cookies? Did one user's representation leak to another?
+8. **If POST/PATCH is expected to cache**: Does it have **explicit freshness** and **`Content-Location` equal to target URI**, and is the response truly that URI's representation?
+9. **If PUT/PATCH/POST/DELETE just ran**: Did the cache observe the non-error response and invalidate matching URIs? Are there multiple dependent URLs or CDNs?
+10. **If redirected**: Is an old `301/308` cached, is the new URI involved, is there a redirect loop, or did the method change?
+11. **If proxy/CDN is in path**: Identify which cache layer served the response, and whether write requests traverse that layer.
+12. **If connection errored**: Was an HTTP response received, or only timeout/TLS? Never confuse gateway `502/504` with origin application state.
 
-### Bảng lỗi thường gặp
+### Common troubleshooting table
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra và khắc phục |
+| Symptom | Likely root cause | How to inspect and fix |
 |---|---|---|
-| GET trả bản cũ dù origin đã cập nhật | Cache còn fresh hoặc invalidation không tới CDN | Kiểm tra TTL, `Age`, purge, đường đi request ghi |
-| GET luôn gọi origin | `no-store`, `no-cache`, stale/revalidation hoặc cache không hỗ trợ | Đọc response directives và thực tế cache hit/miss |
-| Browser cache nhưng cURL gọi lại vẫn tải mạng | cURL không có browser cache tự động | Phân biệt browser cache với network/CDN cache |
-| `304` mà client báo không có JSON | Client không giữ representation đã cache | Kết hợp 304 với body lưu hợp lệ hoặc lấy GET đầy đủ |
-| `HEAD 200` bị hiểu là đã tải file | HEAD không có response content | Không parse body, chỉ đọc metadata |
-| POST có `max-age` nhưng không dùng được cho GET | Thiếu/mismatch `Content-Location` hoặc không phải representation của target | Kiểm tra hai điều kiện đặc biệt và hợp đồng |
-| PATCH trả `204` nhưng kỳ vọng cache body mới | `204` không có body | GET lại hoặc server trả representation theo hợp đồng |
-| PUT response có `max-age` nhưng không cache được | PUT response không cacheable | Dùng GET/HEAD với cache policy phù hợp |
-| OPTIONS preflight được browser reuse | Nhầm preflight cache với HTTP cache | Đọc `Access-Control-Max-Age` riêng |
-| GET tiếng Anh nhận bản tiếng Việt | Thiếu hoặc bị bỏ qua `Vary: Accept-Language` | Sửa origin header/cache key |
-| GET user B nhận dữ liệu user A | Shared cache lưu representation cá nhân | Sửa authorization, `private`/`no-store`, key và CDN config |
-| GET sau tạo mới còn `404` | Negative caching của 404 trước đó | Kiểm tra TTL, purge/invalidation và origin |
-| Download dùng `Range` nhận dữ liệu sai | Ghép partial responses khác phiên bản | Kiểm tra `206`, `Content-Range`, ETag/`If-Range` |
-| Redirect vĩnh viễn vẫn trỏ URL cũ | `301/308` có thể được cache | Kiểm tra cache redirect và policy chuyển đổi |
-| GET trả `504` khi `only-if-cached` | Không có stored response dùng được | Tìm bản phù hợp hoặc bỏ ràng buộc only-if-cached |
-| Lỗi DNS/TLS bị gọi là HTTP 500 | Không có response HTTP từ server | Phân biệt transport error với HTTP status |
+| GET returns old copy despite origin update | Cache still fresh or invalidation missed CDN | Check TTL, `Age`, purge, and write request path |
+| GET always hits origin | `no-store`, `no-cache`, stale/revalidation, or unsupported cache | Inspect response directives and cache hit/miss logs |
+| Browser caches yet repeated cURL hits network | cURL lacks automatic browser cache | Distinguish browser cache from network/CDN cache |
+| `304` yet client reports missing JSON | Client did not retain cached representation | Pair `304` with valid stored body or fetch full GET |
+| `HEAD 200` mistaken as file downloaded | HEAD carries no response content | Do not parse body; read metadata only |
+| POST has `max-age` yet cannot serve GET | Missing/mismatched `Content-Location` or not target's representation | Check the two special conditions and contract |
+| PATCH returns `204` yet client expects cached new body | `204` has no body | Re-GET or have server return representation per contract |
+| PUT response has `max-age` yet isn't cached | PUT responses are not cacheable | Use GET/HEAD with appropriate cache policy |
+| OPTIONS preflight reused by browser | Confusing preflight cache with HTTP cache | Inspect `Access-Control-Max-Age` separately |
+| English GET receives Vietnamese copy | Missing or ignored `Vary: Accept-Language` | Fix origin header/cache key |
+| User B's GET receives User A's data | Shared cache stored personal representation | Fix auth, `private`/`no-store`, key, and CDN config |
+| GET after creation still returns `404` | Negative caching of earlier `404` | Check TTL, purge/invalidation, and origin |
+| `Range` download yields corrupted data | Combining partial responses from different versions | Check `206`, `Content-Range`, ETag/`If-Range` |
+| Permanent redirect still points to old URL | `301/308` may be cached | Check redirect caching and migration policy |
+| GET returns `504` with `only-if-cached` | No usable stored response exists | Find matching entry or remove `only-if-cached` constraint |
+| DNS/TLS error labeled HTTP 500 | No HTTP response from server | Separate transport failures from HTTP statuses |
 
-## 23. Tình huống tự kiểm tra
+## 23. Self-check scenarios
 
-**Câu 1.** GET nhận `Cache-Control: no-store`. Có thể nói “method GET không cacheable” không?
+**Question 1.** GET receives `Cache-Control: no-store`. Can you say "the GET method is not cacheable"?
 
-*Đáp án:* Không. GET có ngữ nghĩa cacheability, nhưng **response cụ thể** có chỉ dẫn không lưu, nên cache không được lưu theo quy tắc.
+*Answer:* No. GET has caching semantics, yet **that specific response** carries a directive forbidding storage, so caches must not store it per rules.
 
-**Câu 2.** Một response GET có `Cache-Control: no-cache`. Cache có được giữ nó trên đĩa không?
+**Question 2.** A GET response has `Cache-Control: no-cache`. May a cache keep it on disk?
 
-*Đáp án:* Có thể lưu, nhưng phải revalidate thành công trước khi dùng lại. `no-cache` không đồng nghĩa `no-store`.
+*Answer:* Yes, it may store it, yet must successfully revalidate before reusing it. `no-cache` is not synonymous with `no-store`.
 
-**Câu 3.** HEAD trả `200`, `Content-Length: 5242880` và không có body. Có lỗi gì không?
+**Question 3.** HEAD returns `200`, `Content-Length: 5242880`, and no body. Is anything broken?
 
-*Đáp án:* Không. Content-Length có thể mô tả body GET tương ứng; response HEAD không gửi content. Cache không được dùng HEAD metadata đơn lẻ thay cho body GET.
+*Answer:* No. `Content-Length` can describe the corresponding GET body; HEAD responses send no content. Caches must not substitute standalone HEAD metadata for a GET body.
 
-**Câu 4.** PUT trả `204` kèm `Cache-Control: max-age=600`. Có thể cache PUT response để trả GET trong 10 phút không?
+**Question 4.** PUT returns `204` with `Cache-Control: max-age=600`. Can you cache the PUT response to serve GET for 10 minutes?
 
-*Đáp án:* Không. Response PUT không cacheable theo HTTP Semantics. PUT thành công còn có thể vô hiệu hóa bản GET cache cũ ở URI đích.
+*Answer:* No. PUT responses are not cacheable under HTTP Semantics. A successful PUT also invalidates stale cached GET entries at the target URI.
 
-**Câu 5.** POST trả `200` với `Cache-Control: max-age=60` nhưng không có `Content-Location`. Đủ điều kiện dùng response ấy cho GET không?
+**Question 5.** POST returns `200` with `Cache-Control: max-age=60` without `Content-Location`. Is that enough to reuse the response for GET?
 
-*Đáp án:* Không đủ điều kiện đặc biệt của POST. Cần freshness rõ ràng và `Content-Location` bằng target URI, cùng các quy tắc caching khác.
+*Answer:* Insufficient for POST's special exception. Explicit freshness and `Content-Location` equal to the target URI are required, alongside other caching rules.
 
-**Câu 6.** Response POST thỏa điều kiện cache riêng và đã lưu. Có thể dùng nó để bỏ qua POST thứ hai giống hệt không?
+**Question 6.** A POST response satisfies the special caching exception and is stored. Can it be used to skip a second identical POST?
 
-*Đáp án:* Không. Ngoại lệ cho phép dùng representation đã cache để đáp ứng **GET/HEAD sau này**, không cho phép tự đáp ứng POST lặp. POST không idempotent mặc định.
+*Answer:* No. The exception allows reusing the cached representation to answer **subsequent GET/HEAD requests**, not to answer repeated POSTs. POST is not idempotent by default.
 
-**Câu 7.** PATCH trả representation mới với `Content-Location` trùng URI đích và freshness rõ ràng. Cache có thể dùng representation ấy cho method nào?
+**Question 7.** PATCH returns the new representation with `Content-Location` matching the target URI and explicit freshness. For which methods can a cache reuse that representation?
 
-*Đáp án:* GET hoặc HEAD sau đó theo điều kiện RFC 5789/9111, không dùng để đáp ứng một PATCH mới.
+*Answer:* Subsequent GET or HEAD under RFC 5789/9111 conditions, never to satisfy another PATCH.
 
-**Câu 8.** OPTIONS là safe/idempotent. Vậy browser HTTP cache có thể reuse OPTIONS response nhờ `Access-Control-Max-Age`?
+**Question 8.** OPTIONS is safe/idempotent. So can browser HTTP cache reuse OPTIONS responses thanks to `Access-Control-Max-Age`?
 
-*Đáp án:* Không theo cơ chế HTTP response cache. `Access-Control-Max-Age` điều khiển **CORS preflight cache riêng** theo Fetch, không biến OPTIONS thành cacheable theo HTTP Semantics.
+*Answer:* Not under standard HTTP response caching. `Access-Control-Max-Age` governs the **separate CORS preflight cache** per Fetch, without making OPTIONS cacheable under HTTP Semantics.
 
-**Câu 9.** GET nhận `304 Not Modified`, response không có body. Client có cần tải lại toàn bộ JSON không?
+**Question 9.** GET receives `304 Not Modified`, with no body. Does the client need to re-download the entire JSON?
 
-*Đáp án:* Nếu có representation lưu hợp lệ tương ứng validator, có thể dùng lại body đã lưu sau khi cập nhật metadata theo quy tắc; nếu không có bản body, không thể tạo JSON từ `304`.
+*Answer:* If a valid stored representation matching the validator exists, the stored body can be reused after updating metadata per rules; without a stored body, JSON cannot be constructed from `304`.
 
-**Câu 10.** Một response `GET /missing` là `404 Not Found`. Nó có thể được cache không?
+**Question 10.** A `GET /missing` response is `404 Not Found`. Can it be cached?
 
-*Đáp án:* Có thể, theo quy tắc/status và cache policy. Đó là **negative caching**; cần xét TTL/invalidation khi tài nguyên được tạo về sau.
+*Answer:* Possibly, depending on rules/status and cache policy. That is **negative caching**; consider TTL/invalidation if the resource is created later.
 
-**Câu 11.** Hai GET cùng URI nhưng có `Accept-Language` khác nhau. Cache có được trả cùng body không?
+**Question 11.** Two GETs to the same URI carry different `Accept-Language` headers. Can the cache return the same body?
 
-*Đáp án:* Chỉ khi representation phù hợp theo `Vary` và quy tắc chọn representation. Nếu server chọn nội dung theo ngôn ngữ và gửi `Vary: Accept-Language`, cache cần tôn trọng điều kiện này.
+*Answer:* Only if the representation matches per `Vary` and representation-selection rules. If the server chooses content by language and sends `Vary: Accept-Language`, the cache must respect that condition.
 
-**Câu 12.** Một PUT cập nhật sản phẩm đi thẳng origin, nhưng GET được CDN cache. HTTP có tự thông báo mọi CDN toàn cầu phải purge không?
+**Question 12.** A PUT updating a product goes directly to origin, while GET is cached by a CDN. Does HTTP automatically tell every CDN worldwide to purge?
 
-*Đáp án:* Không. Cache chỉ có thể tự invalidated theo request/response nó quan sát hoặc cơ chế purge riêng. Cần thiết kế phối hợp cache layers.
+*Answer:* No. A cache can only self-invalidate from requests/responses it observes or via custom purge mechanisms. Design explicit coordination across cache layers.
 
-**Câu 13.** Một response có `Cache-Control: private, max-age=60`. Shared CDN có thể lưu cho nhiều user không?
+**Question 13.** A response carries `Cache-Control: private, max-age=60`. May a shared CDN store it for multiple users?
 
-*Đáp án:* Không theo quy tắc private; cache riêng có thể lưu nếu các điều kiện khác thỏa. Dữ liệu cá nhân cần chính sách quyền phù hợp.
+*Answer:* Not under `private` rules; private caches may store it if other conditions hold. Personal data requires appropriate authorization policies.
 
-**Câu 14.** `GET /video` trả `206 Partial Content` cho byte 0–1023. Có thể dùng 1024 byte đó để đáp ứng GET toàn bộ 8192 byte không?
+**Question 14.** `GET /video` returns `206 Partial Content` for bytes 0–1023. Can those 1024 bytes be used to answer a full 8192-byte GET?
 
-*Đáp án:* Không. Chỉ là một phần representation; việc lưu/ghép range cần tuân thủ quy tắc validator và partial response.
+*Answer:* No. That is only a partial representation; storing/combining ranges must obey validator and partial-response rules.
 
-**Câu 15.** Client gửi `GET` với `If-None-Match: "v12"`, origin trả `304`. Có thể kết luận origin vừa cập nhật trạng thái nghiệp vụ không?
+**Question 15.** A client sends `GET` with `If-None-Match: "v12"` and origin returns `304`. Can you conclude the origin just updated business state?
 
-*Đáp án:* Không. Đây là cache validation của phương thức đọc; `304` không chứa representation mới và không yêu cầu cập nhật nghiệp vụ.
+*Answer:* No. That is read-method cache validation; `304` contains no new representation and requests no business update.
 
-**Câu 16.** Hai request GET giống URI, response khác nhau theo quyền user. Có thể dùng `Cache-Control: public` với một key chỉ gồm URI được không?
+**Question 16.** Two GET requests to the same URI yield different responses by user permissions. Can you use `Cache-Control: public` with a URI-only cache key?
 
-*Đáp án:* Không nên: có nguy cơ rò rỉ dữ liệu. Phải thiết kế authorization, private/shared policy và key/variant đúng với representation, hoặc dùng `no-store`.
+*Answer:* No: that risks leaking data. Enforce authorization, private/shared policies, and keys/variants matching the representation, or use `no-store`.
 
-**Câu 17.** Một response 301/308 có thể được cache, nhưng API vừa chuyển URL đích. Tại sao client vẫn dùng URL cũ?
+**Question 17.** A 301/308 response can be cached, and the API just changed the destination URL. Why do clients still hit the old URL?
 
-*Đáp án:* Browser/cache có thể giữ redirect lâu dài theo freshness/heuristic. Cần kiểm tra cache redirect và chính sách thay đổi URI.
+*Answer:* Browsers/caches may keep permanent redirects per freshness/heuristics. Check redirect caching and migration policies.
 
-**Câu 18.** GET lỗi chứng chỉ TLS trước khi nhận HTTP response. Có thể gọi đó là `HTTP 500` rồi xử lý bằng HTTP cache policy không?
+**Question 18.** A GET fails TLS certificate validation before receiving an HTTP response. Can you call it `HTTP 500` and apply HTTP cache policies?
 
-*Đáp án:* Không. Đây là lỗi bảo mật/kết nối trước response HTTP. Không có status HTTP hợp lệ để phân tích caching.
+*Answer:* No. That is a security/connection failure prior to an HTTP response. There is no valid HTTP status for caching analysis.
 
-## 24. Ghi nhớ để áp dụng
+## 24. Key takeaways
 
-**“Cacheable” không phải một công tắc bật/tắt chỉ phụ thuộc tên method.** GET và HEAD có ngữ nghĩa caching tiêu chuẩn; POST có ngoại lệ với **freshness rõ ràng và `Content-Location` bằng target URI**, còn PATCH có điều kiện tương tự theo RFC 5789. **PUT, DELETE, OPTIONS, TRACE và CONNECT không có response cacheable theo HTTP Semantics**; OPTIONS preflight có **cache riêng của CORS**, không phải HTTP cache thông thường.
+**"Cacheable" is not a simple toggle determined solely by method name.** GET and HEAD carry standard caching semantics; POST has an exception requiring **explicit freshness and `Content-Location` equal to target URI**, and PATCH has a similar condition under RFC 5789. **PUT, DELETE, OPTIONS, TRACE, and CONNECT do not have cacheable responses under HTTP Semantics**; OPTIONS preflight uses a **separate CORS cache**, not standard HTTP caching.
 
-Muốn biết một response được phục vụ từ cache hay không, đọc **method + target URI + status + Cache-Control + Age + ETag/Last-Modified + Vary + các điều kiện quyền**. Một bản lưu có thể còn fresh, đã stale nhưng revalidate được, hoặc không được lưu vì `no-store`/`private` hay các giới hạn khác. `304 Not Modified` không có body mà giúp tái sử dụng representation đã lưu; `404` và redirect cũng có những tình huống cache được.
+To tell whether a response can be served from cache, inspect **method + target URI + status + `Cache-Control` + `Age` + `ETag`/`Last-Modified` + `Vary` + permission rules**. A stored entry may be fresh, stale yet revalidatable, or barred from storage by `no-store`/`private` or other constraints. `304 Not Modified` carries no body yet enables reusing a stored representation; `404` and redirects also have cacheable cases.
 
-Khi có request unsafe thành công như POST/PUT/PATCH/DELETE, cache **quan sát được request/response** phải invalidated những URI phù hợp theo RFC 9111, nhưng nhiều tầng CDN/ứng dụng có thể cần purge hoặc đồng bộ riêng. Đừng dùng tính safe/idempotent để suy cacheability; đừng dùng cache như cơ chế chống gửi trùng POST/PATCH; và đừng coi response GET cacheable là giấy phép lưu/chia sẻ dữ liệu cá nhân.
+When a successful unsafe request like POST/PUT/PATCH/DELETE executes, caches **that observe the request/response** must invalidate matching URIs per RFC 9111, though multi-tier CDNs and application caches often need explicit purges or synchronization. Never deduce cacheability from safety/idempotency; never treat caching as duplicate-submission protection for POST/PATCH; and never treat a cacheable GET response as permission to store or share personal data.
 
-Trong hành trình client-server, caching là sự kết hợp của **HTTP method semantics**, **response metadata**, **trạng thái cache**, **quyền truy cập** và **kiến trúc đường truyền**. Thiết kế đúng giúp giảm latency và băng thông mà không đánh đổi tính đúng đắn hoặc an toàn thông tin.
+Across the client–server journey, caching weaves together **HTTP method semantics**, **response metadata**, **cache state**, **access control**, and **network topology**. Proper design cuts latency and bandwidth without compromising correctness or information security.
 
-### Tài liệu chuẩn để tra cứu
+### Standards for further reference
 
-- [RFC 9110 — HTTP Semantics, mục 9.2.3 Methods and Caching](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.3): phương thức và khả năng lưu response.
-- [RFC 9110 — mục 9.3.1 GET](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1), [mục 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2) và [mục 9.3.3 POST](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.3): GET/HEAD cacheability và điều kiện đặc biệt của POST.
-- [RFC 9110 — mục 9.3.4 PUT](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.4), [mục 9.3.5 DELETE](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5) và [mục 9.3.7 OPTIONS](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.7): response không cacheable và method semantics.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): điều kiện lưu, freshness, revalidation, Age, Vary, shared cache, invalidation.
-- [RFC 9111 — mục 4.3 Validation](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3) và [mục 4.4 Invalidation](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.4): conditional GET/HEAD và unsafe-method invalidation.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html): điều kiện cache đặc biệt của PATCH response.
-- [RFC 7233 / RFC 9110 — Range Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-14): range/`206 Partial Content` và validators.
-- [Fetch Standard — CORS-preflight cache](https://fetch.spec.whatwg.org/): `Access-Control-Max-Age` và preflight cache riêng của browser.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): cơ chế truyền không thay ngữ nghĩa cache của HTTP.
+- [RFC 9110 — HTTP Semantics, Section 9.2.3 Methods and Caching](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.3): methods and response storage eligibility.
+- [RFC 9110 — Section 9.3.1 GET](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1), [Section 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2), and [Section 9.3.3 POST](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.3): GET/HEAD cacheability and POST's special conditions.
+- [RFC 9110 — Section 9.3.4 PUT](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.4), [Section 9.3.5 DELETE](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5), and [Section 9.3.7 OPTIONS](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.7): non-cacheable responses and method semantics.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): storage rules, freshness, revalidation, Age, Vary, shared caches, and invalidation.
+- [RFC 9111 — Section 4.3 Validation](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3) and [Section 4.4 Invalidation](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.4): conditional GET/HEAD and unsafe-method invalidation.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html): special caching conditions for PATCH responses.
+- [RFC 7233 / RFC 9110 — Range Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-14): range/`206 Partial Content` and validators.
+- [Fetch Standard — CORS-preflight cache](https://fetch.spec.whatwg.org/): `Access-Control-Max-Age` and browser's separate preflight cache.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): transports that do not alter HTTP caching semantics.

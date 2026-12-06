@@ -1,52 +1,52 @@
-# Kiểm chứng thư viện đã xuất bản từ một dự án sử dụng độc lập
+# Verifying a Published Library from an Independent Consumer Project
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một pipeline Gradle báo `BUILD SUCCESSFUL`, hoặc Sonatype Nexus Repository hiển thị JAR trong **Browse**, chưa chứng minh rằng **một dự án khác** có thể sử dụng thư viện đó. Bản publish có thể thiếu POM, sai tọa độ, thiếu Gradle Module Metadata, mất dependency bắc cầu, chỉ có trong cache của người tạo, hoặc không tải được bằng quyền đọc của consumer.
+A Gradle pipeline reporting `BUILD SUCCESSFUL`, or Sonatype Nexus Repository showing a JAR in **Browse**, does not yet prove that **another project** can actually consume that library. The publication might lack a POM, carry wrong coordinates, omit Gradle Module Metadata, drop transitive dependencies, exist only in the author's local cache, or be unreadable using consumer read credentials.
 
-Trong chương **Gradle** của module vận hành Sonatype Nexus Repository, bài này xây một phép thử **consumer độc lập**: thư viện được build và publish bằng Gradle sang Maven hosted trên Nexus; một dự án Gradle hoàn toàn tách biệt sẽ lấy chính phiên bản đã publish qua Maven group, biên dịch, thực thi chức năng thật và xác minh dependency graph, metadata, checksum, quyền truy cập cùng khả năng lặp lại trên CI.
+In the **Gradle** chapter of the Sonatype Nexus Repository operations module, this lesson builds an **independent consumer** test: the library is built and published with Gradle to a Nexus Maven hosted repo; a completely separate Gradle project fetches that exact published version through a Maven group, compiles, executes real functionality, and verifies the dependency graph, metadata, checksums, permissions, and repeatability in CI.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Xác định **định danh phát hành** bằng `groupId:artifactId:version` và URL của JAR/POM/`.module`.
-- Tạo consumer Gradle **không** dùng `project(...)`, `includeBuild(...)`, `mavenLocal()`, file JAR cục bộ hoặc cache ấm của nhà phát triển.
-- Cấu hình repository chỉ đọc trong `settings.gradle(.kts)`, dùng tài khoản/token giới hạn quyền.
-- Kiểm chứng thư viện bằng **compile + run + dependency graph** và cả `api`/transitive dependencies.
-- Phân biệt "publish thành công", "có artifact", "consumer resolve được", "chạy đúng" và "có thể triển khai lại cùng nội dung".
-- Thiết kế smoke test ở CI và quy trình chẩn đoán lỗi `401/403/404`, metadata, variant, bytecode và cache.
+- Identify **release identity** via `groupId:artifactId:version` and the URLs for JAR, POM, and `.module`.
+- Create a Gradle consumer **without** `project(...)`, `includeBuild(...)`, `mavenLocal()`, local JAR files, or a warm developer cache.
+- Configure read-only repositories in `settings.gradle(.kts)` using least-privilege accounts/tokens.
+- Verify a library through **compile + run + dependency graph**, including `api` and transitive dependencies.
+- Distinguish "publish succeeded," "artifact exists," "consumer resolves," "runs correctly," and "re-deployable with identical bytes."
+- Design CI smoke tests and diagnose `401/403/404`, metadata, variant, bytecode, and caching errors.
 
-> **Phạm vi:** Nexus Repository 3.x cung cấp Maven hosted/proxy/group; Gradle hiện đại với `java-library`, `maven-publish` và `application`. Các tọa độ, hostname và version dưới đây là dữ liệu giả lập có thể thay bằng thông tin của doanh nghiệp. Mục tiêu chính là **thử nghiệm độc lập**, không phải viết lại cấu hình publish cho mọi dự án.
+> **Scope:** Nexus Repository 3.x providing Maven hosted/proxy/group repositories; modern Gradle with `java-library`, `maven-publish`, and `application`. Coordinates, hostnames, and versions below are illustrative and should be replaced with enterprise values. The goal is **independent verification**, not rewriting every project's publishing setup.
 
-## 1. Vì sao phải kiểm chứng từ dự án độc lập?
+## 1. Why Verify from an Independent Project?
 
-Một build đa module có thể thành công nhờ những điều kiện không tồn tại ở consumer bên ngoài:
+A multi-module build can pass under shortcuts unavailable to external consumers:
 
-- Gradle resolve `project(":billing-sdk")` trực tiếp từ source/class output, không đi qua Nexus.
-- Developer dùng `mavenLocal()` nên tải bản đã `publishToMavenLocal`, dù bản trên Nexus chưa tồn tại.
-- Runner có cache `~/.gradle/caches`, che giấu lỗi quyền, metadata hoặc proxy upstream.
-- CI publish JAR nhưng quên publish POM/dependencies, khiến ứng dụng khác biên dịch được một phần rồi lỗi runtime.
-- Consumer có quyền admin vô tình tải được package mà tài khoản production không được đọc.
-- Cùng version đã bị ghi đè, khiến consumer dùng binary khác bản đã kiểm thử.
+- Gradle resolves `project(":billing-sdk")` directly from source/compiled classes, bypassing Nexus altogether.
+- Developers enable `mavenLocal()`, loading artifacts from `publishToMavenLocal` even when Nexus lacks the release.
+- Runners reuse warm `~/.gradle/caches`, masking permission, metadata, or upstream proxy failures.
+- CI publishes a JAR without a POM/dependencies, letting downstream projects partially compile before failing at runtime.
+- A consumer accidentally holds admin rights, succeeding where production read accounts lack permission.
+- The same version gets silently overwritten, leaving consumers running different bytes than what passed testing.
 
-Vì vậy hãy tách rõ năm tầng nghiệm thu:
+Therefore, separate acceptance into five distinct layers:
 
-| Tầng | Điều cần chứng minh | Phép thử thích hợp |
+| Layer | What Must Be Proven | Appropriate Verification |
 |---|---|---|
-| **Tạo gói** | Gradle tạo được JAR và metadata publication | Build/test và task `generatePomFileFor...`/`publish...` |
-| **Lưu trữ** | Nexus hosted thực sự chứa đúng version và file cần thiết | Browse/API và HTTP GET vào hosted |
-| **Phân phối** | Consumer đọc được qua group/endpoint thực tế và service account chỉ đọc | Resolve từ runner/cache riêng |
-| **Tương thích** | Public API, transitive deps, variants hoạt động | Consumer `compileJava`, `run`, kiểm tra graph |
-| **Tính toàn vẹn & tái lập** | Bản tải đúng bytes đã chấp thuận, không đổi khi tái sử dụng | SHA-256, Gradle verification, kiểm tra version/metadata và CI repeat |
+| **Packaging** | Gradle builds the JAR and publication metadata | Build/test and `generatePomFileFor...`/`publish...` tasks |
+| **Storage** | Nexus hosted actually stores the right version and files | Browse/API and HTTP GET on hosted |
+| **Distribution** | Consumers read via the live group endpoint using read-only service accounts | Resolution on an isolated runner/cache |
+| **Compatibility** | Public API, transitive deps, and variants work | Consumer `compileJava`, `run`, and graph inspection |
+| **Integrity & Reproducibility** | Downloaded bytes match approved bits and never drift on reuse | SHA-256, Gradle verification, version/metadata checks, and CI repeats |
 
-Chỉ khi các tầng được kiểm chứng bằng **cấu hình và quyền giống consumer thực tế**, thư viện mới nên được tuyên bố đủ điều kiện chia sẻ.
+Only after every layer passes under **consumer-equivalent config and permissions** should a library be declared ready for consumption.
 
-## 2. Luồng publish → consume qua Nexus
+## 2. Publish → Consume Flow Through Nexus
 
-Giả sử công ty có thư viện Java **billing-sdk** thuộc nhóm Payments và một ứng dụng **invoice-consumer** do nhóm khác sở hữu.
+Suppose the company has a Java library **billing-sdk** owned by the Payments team and an application **invoice-consumer** owned by another team.
 
 ~~~mermaid
 flowchart LR
-    subgraph Producer["Dự án A: billing-sdk"]
+    subgraph Producer["Project A: billing-sdk"]
       Code["Source + build.gradle.kts"]
       Test["Gradle test / jar"]
       Pub["maven-publish"]
@@ -54,48 +54,48 @@ flowchart LR
     end
     subgraph Nexus["Sonatype Nexus Repository"]
       Host["maven-releases (hosted)"]
-      Group["maven-public (group đọc)"]
+      Group["maven-public (read group)"]
       Proxy["maven-central-proxy"]
       Host --> Group
       Proxy --> Group
     end
-    subgraph Consumer["Dự án B: invoice-consumer"]
+    subgraph Consumer["Project B: invoice-consumer"]
       Settings["settings.gradle.kts: Nexus URL"]
       Resolve["Gradle resolve dependency"]
       Run["compile / run / verify"]
       Settings --> Resolve --> Run
     end
-    Pub -->|"Write credential, publish version 1.4.0"| Host
-    Group -->|"Read-only credential"| Resolve
+    Pub -->|"Write credentials, publish version 1.4.0"| Host
+    Group -->|"Read-only credentials"| Resolve
     Proxy --> External["Maven Central upstream"]
 ~~~
 
-**Chú ý:** Mũi tên từ proxy lên upstream là luồng lấy gói ngoài, không phải consumer truy cập Internet trực tiếp. `maven-public` cần chứa `maven-releases` và nguồn chứa các transitive dependencies. Không mặc định một group luôn chứa tất cả repository cần thiết; thành viên và thứ tự do đội quản trị Nexus cấu hình.
+**Note:** the arrow from proxy to upstream represents fetching external packages—not the consumer hitting the Internet directly. `maven-public` must include `maven-releases` as well as sources for transitive dependencies. Never assume a group contains every required repository; Nexus administrators control group members and ordering.
 
-### Hợp đồng tích hợp
+### Integration Contract
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Example Value |
 |---|---|
 | Library coordinates | `com.acme.billing:billing-sdk:1.4.0` |
-| Producer source | Repository Git A: `billing-sdk` |
+| Producer source | Git repository A: `billing-sdk` |
 | Publish destination | `https://nexus.example.org/repository/maven-releases/` |
 | Consumer read endpoint | `https://nexus.example.org/repository/maven-public/` |
 | Expected main artifact | `billing-sdk-1.4.0.jar` |
-| Expected descriptors | `billing-sdk-1.4.0.pom`, thường có `billing-sdk-1.4.0.module` |
+| Expected descriptors | `billing-sdk-1.4.0.pom`, usually `billing-sdk-1.4.0.module` |
 | Required transitive API dependency | `org.apache.commons:commons-lang3:3.17.0` |
-| Consumer result | In ra `CONSUMER_OK INV-1042/VND` |
-| CI identity | Producer có quyền publish hosted; consumer chỉ có quyền đọc group |
-| Release policy | Không ghi đè `1.4.0`, ghi lại SHA-256 và commit tạo bản phát hành |
+| Consumer output | Prints `CONSUMER_OK INV-1042/VND` |
+| CI identities | Producer holds hosted publish rights; consumer holds group read-only rights |
+| Release policy | No overwriting `1.4.0`; record SHA-256 and release commit |
 
-Thư viện **không cần** có thật ở hostname ví dụ; người học phải thay giá trị theo môi trường Nexus đang sử dụng.
+The example library **does not need to exist** at the placeholder hostname; learners should substitute real values from their active Nexus environment.
 
-## 3. Tạo publication minh họa trong dự án thư viện
+## 3. Illustrative Publication in the Library Project
 
-Phần này mô tả đủ dữ kiện để hiểu producer, nhưng **nghiệm thu chính nằm ở dự án B**. Nếu thư viện của tổ chức đã publish, có thể bỏ qua khâu tạo thư viện và chỉ dùng tọa độ/bằng chứng từ release owner.
+This section outlines producer details for context, though **primary acceptance testing happens in Project B**. If your organization already published a library, skip creating the library and rely on the release owner's coordinates and evidence.
 
-### 3.1. Producer Java library và metadata công bố
+### 3.1. Producer Java Library and Published Metadata
 
-Giả định cấu trúc:
+Assumed layout:
 
 ~~~text
 billing-sdk/                       # Git repository A
@@ -123,7 +123,7 @@ group = "com.acme.billing"
 version = "1.4.0"
 
 dependencies {
-    // Pair xuất hiện trong public method của BillingFormatter.
+    // Pair appears in BillingFormatter's public method signature.
     api("org.apache.commons:commons-lang3:3.17.0")
 }
 
@@ -146,7 +146,7 @@ publishing {
 }
 ~~~
 
-Ví dụ producer có nguồn lớp Java:
+Example producer Java class:
 
 ~~~java
 package com.acme.billing;
@@ -162,40 +162,40 @@ public final class BillingFormatter {
 }
 ~~~
 
-Lựa chọn `api(...)` ở đây **có chủ đích**: `Pair` xuất hiện trong chữ ký public method, nên consumer phải nhìn thấy `commons-lang3` trên **compileClasspath**. Nếu producer ghi nhầm `implementation` cho dependency lộ ra từ public API, bản publish có thể khiến consumer bị lỗi biên dịch. Với thư viện thông thường, ưu tiên `implementation` cho dependency chỉ dùng bên trong.
+Choosing `api(...)` here is **intentional**: `Pair` appears in the public method signature, so consumers require `commons-lang3` on **`compileClasspath`**. If the producer mistakenly declared `implementation` for a dependency exposed in the public API, the published library could cause consumer compilation errors. For ordinary internal dependencies, prefer `implementation`.
 
-Thực tế, producer còn cần cấu hình Java toolchain, test, định dạng release và chính sách an ninh. Ví dụ tập trung vào publication và hợp đồng sử dụng, không đại diện một quy trình release hoàn chỉnh.
+In practice, producers also configure Java toolchains, tests, release rules, and security checks. This example focuses on publication and consumer contracts rather than a complete release pipeline.
 
-### 3.2. Publish vào hosted và ghi lại bằng chứng
+### 3.2. Publishing to Hosted and Recording Evidence
 
-Trước khi chạy, xác nhận `maven-releases` là **Maven 2 hosted**, chấp nhận release và có quyền publish theo đúng service account. Nexus Maven group thường dành cho đọc; **không upload vào group** khi chỉ cần cơ chế Maven hosted chuẩn.
+Before running, confirm `maven-releases` is **Maven 2 hosted**, accepts releases, and allows publishing from the service account. Nexus Maven groups serve reads; **never upload to a group** for standard Maven hosted workflows.
 
-Trong job release được bảo vệ:
+In a protected release job:
 
 ~~~bash
-# Biến ORG_GRADLE_PROJECT_* được cấp từ secret store của CI:
+# ORG_GRADLE_PROJECT_* variables injected by the CI secret store:
 # ORG_GRADLE_PROJECT_nexusPublishUser
 # ORG_GRADLE_PROJECT_nexusPublishPassword
 
 ./gradlew --no-daemon clean build publish
 ~~~
 
-Lệnh được mô tả, **không chạy** trong bài học này. `publish` thuộc `maven-publish`; với publication `mavenJava` và repository `nexusReleases`, Gradle tạo task publish tương ứng. Phải đọc log xác nhận **upload tới URL hosted**, không nhầm với `publishToMavenLocal`.
+These commands are described **for reference, not run** during lesson authoring. `publish` belongs to `maven-publish`; with publication `mavenJava` and repository `nexusReleases`, Gradle creates the corresponding publish task. Check logs to confirm **upload went to the hosted URL**, not `publishToMavenLocal`.
 
-Lưu thông tin bàn giao từ Producer A cho Consumer B:
+Handover metadata from Producer A to Consumer B:
 
-1. Tọa độ chính xác `com.acme.billing:billing-sdk:1.4.0`.
-2. URL **đọc** được cấp cho consumer (Maven group), không chỉ URL upload.
-3. Commit/tag của bản release, phiên bản Gradle/JDK, thời điểm publish và ID job.
-4. SHA-256 của JAR, cùng POM và Gradle Module Metadata (`.module`) nếu được xuất bản.
-5. Phiên bản Java tối thiểu, public API cần test, danh sách transitive dependencies và hạn mức truy cập.
-6. Chính sách retention/immutability để CI có thể tải lại đúng phiên bản trong tương lai.
+1. Exact coordinates `com.acme.billing:billing-sdk:1.4.0`.
+2. Consumer **read** URL (Maven group), not just the upload URL.
+3. Release commit/tag, Gradle/JDK versions, publish timestamp, and job ID.
+4. SHA-256 of the JAR, plus POM and Gradle Module Metadata (`.module`) if published.
+5. Minimum Java version, public API under test, transitive dependencies, and access scopes.
+6. Retention/immutability policies guaranteeing CI can re-download the exact version later.
 
-## 4. Kiểm tra artifact trên Nexus trước khi tạo consumer
+## 4. Inspecting Artifacts in Nexus Before Creating the Consumer
 
-### 4.1. Tính URL từ GAV
+### 4.1. Deriving URLs from GAV
 
-Maven layout biến dấu chấm trong groupId thành dấu `/`:
+Maven layout converts dots in groupId to `/` slashes:
 
 ~~~text
 com.acme.billing
@@ -210,34 +210,34 @@ com/acme/billing/billing-sdk/1.4.0/billing-sdk-1.4.0.jar
 com/acme/billing/billing-sdk/1.4.0/billing-sdk-1.4.0.module
 ~~~
 
-Kết hợp base URL với từng path để GET. Với một publication Gradle chuẩn tạo từ Java component, `.module` thường được publish **cùng POM**. Nhưng có thể nó bị tắt theo cấu hình task, do legacy tool không hỗ trợ hoặc do lỗi publish; **không khẳng định mọi Maven artifact đều phải có `.module`**. Nếu muốn giữ metadata dành riêng cho Gradle, xem phần dưới.
+Combine the base URL with each path for HTTP GET checks. Standard Gradle publications from a Java component normally emit `.module` **alongside the POM**, though it may be absent if disabled, unsupported by legacy tooling, or missing due to a failed upload—**never assume every Maven artifact must have `.module`**. See below for how Gradle uses module metadata.
 
-### 4.2. Kiểm tra POM, JAR và Gradle Module Metadata
+### 4.2. Checking POM, JAR, and Gradle Module Metadata
 
-Mở **Browse** trong Nexus rồi chọn `maven-releases` để xem path, hoặc thử download qua group bằng tài khoản chỉ đọc. Một ví dụ không chứa secret:
+Open **Browse** in Nexus on `maven-releases` to inspect paths, or test downloads through the group using a read-only account. Secret-free example:
 
 ~~~bash
 BASE="https://nexus.example.org/repository/maven-public"
 GAV_PATH="com/acme/billing/billing-sdk/1.4.0"
 
-# Nếu endpoint public-read, có thể thử không có credentials.
+# If the endpoint allows public read, test without credentials.
 curl -fsS -o billing-sdk-1.4.0.pom \
   "$BASE/$GAV_PATH/billing-sdk-1.4.0.pom"
 
 curl -fsS -o billing-sdk-1.4.0.jar \
   "$BASE/$GAV_PATH/billing-sdk-1.4.0.jar"
 
-# Tệp .module có thể vắng mặt nếu publication không phát hành.
+# .module may be absent if not emitted by the publication.
 curl -fsS -o billing-sdk-1.4.0.module \
   "$BASE/$GAV_PATH/billing-sdk-1.4.0.module"
 ~~~
 
-**Nếu Nexus private:** không chạy nguyên văn mà thiếu credential. Dùng account **read-only**, CLI hỗ trợ token từ secret store, và tránh lộ mật khẩu trong lịch sử shell, URL hoặc logs. Không ghi trực tiếp token vào ví dụ hoặc repository. Các tệp được tải bằng `curl` chỉ phục vụ kiểm tra; Gradle consumer bên dưới phải tự resolve qua endpoint thật để tránh phụ thuộc artifact tải sẵn.
+**If Nexus is private:** do not run verbatim without credentials. Use a **read-only** account via tools reading tokens from a secret store, keeping passwords out of shell history, URLs, and logs. Never embed tokens in examples or repositories. Files pulled with `curl` are solely for inspection; the Gradle consumer below must resolve directly from the live endpoint rather than consuming pre-downloaded local files.
 
-Trong POM, đối chiếu `groupId`, `artifactId`, `version` và dependency:
+In the POM, verify `groupId`, `artifactId`, `version`, and dependencies:
 
 ~~~xml
-<!-- Đoạn trích minh họa từ POM, không phải toàn bộ nội dung XML -->
+<!-- Illustrative POM excerpt, not full XML content -->
 <groupId>com.acme.billing</groupId>
 <artifactId>billing-sdk</artifactId>
 <version>1.4.0</version>
@@ -251,33 +251,33 @@ Trong POM, đối chiếu `groupId`, `artifactId`, `version` và dependency:
 </dependencies>
 ~~~
 
-Vì thư viện dùng `java-library` và khai báo `api`, POM sinh ra thể hiện dependency API bằng Maven `compile` scope; với `implementation`, dependency thường được publish sang `runtime` scope. Nội dung chi tiết có thể bị thay đổi bởi version mapping, BOM, custom POM và publication settings; **hãy đọc POM thực tế** thay vì tự suy nó giống y ví dụ.
+Because the library uses `java-library` and `api`, the generated POM puts the API dependency in Maven `compile` scope; `implementation` dependencies usually publish under `runtime` scope. Details can change with version mapping, BOMs, custom POM blocks, and publication settings—**always read the actual POM** instead of assuming it matches examples.
 
-`billing-sdk-1.4.0.module` là **Gradle Module Metadata**, thông thường chứa các variant `apiElements`, `runtimeElements` và dependency theo variant. Gradle có thể dùng metadata này để chọn classpath chính xác hơn cách chỉ đọc POM. Bản `.module` **không thay** POM; hai định dạng thường cùng tồn tại để Gradle và Maven đều có thể tiêu thụ thư viện.
+`billing-sdk-1.4.0.module` is **Gradle Module Metadata**, typically describing `apiElements` and `runtimeElements` variants and per-variant dependencies. Gradle uses it to pick classpaths more accurately than POMs alone. `.module` **does not replace** the POM; both normally coexist so Gradle and Maven consumers work cleanly.
 
-### 4.3. Đừng kết luận chỉ từ kết quả Browse
+### 4.3. Do Not Conclude from Browse Alone
 
-| Quan sát | Kết luận có thể rút ra | Điều còn chưa được chứng minh |
+| Observation | What It Proves | What Remains Unproven |
 |---|---|---|
-| Nexus Browse có JAR | Asset đã được ghi nhận tại repo đang xem | Consumer có quyền download qua group và chạy được |
-| GET POM trả 200 | POM sẵn tại endpoint được thử | Nội dung transitive dependency và JAR có đúng không |
-| GET JAR trả 200 | Binary đã được trả qua endpoint thử | Bytecode/JDK/public API có tương thích không |
-| GET `.module` trả 200 | Gradle Module Metadata hiện hữu | Variant đã mô tả đúng mọi consumer target chưa |
-| Dự án A `build` pass | Thư viện biên dịch/test thành công ở producer | POM/metadata/publish/consumer độc lập có hoạt động không |
-| CI A `publish` pass | Client báo upload thành công | Nexus group đã có member, consumer read-only đủ quyền chưa |
+| Nexus Browse lists the JAR | Asset is stored in that repository | Whether consumers have group read rights and can run it |
+| GET POM returns 200 | POM is reachable at tested endpoint | Whether transitive dependencies and JAR contents are valid |
+| GET JAR returns 200 | Binary served over tested endpoint | Whether bytecode/JDK/public API are compatible |
+| GET `.module` returns 200 | Gradle Module Metadata exists | Whether variants accurately serve all consumer targets |
+| Project A `build` passes | Library compiles/tests in producer | Whether POM/metadata/publish/independent consumers work |
+| CI A `publish` passes | Client reported upload success | Whether Nexus group includes it and read-only consumers have access |
 
-Cần tiếp tục với **dự án B độc lập**.
+Proceed to **independent Project B**.
 
-## 5. Tạo dự án tiêu thụ hoàn toàn tách biệt
+## 5. Creating a Completely Separate Consumer Project
 
-### 5.1. Chống các “lối tắt” làm sai kết quả
+### 5.1. Eliminating "Shortcuts" That Skew Results
 
-Đặt consumer trong **một repository Git hoặc thư mục không nằm trong build composite/multi-project của producer**:
+Place the consumer in **a separate Git repository or directory outside the producer's multi-project or composite build**:
 
 ~~~text
 workspace/
-├── billing-sdk/               # Source producer A
-└── invoice-consumer/          # Source consumer B, build độc lập
+├── billing-sdk/               # Producer A source
+└── invoice-consumer/          # Consumer B source, independent build
     ├── settings.gradle.kts
     ├── build.gradle.kts
     ├── gradlew / gradlew.bat
@@ -285,23 +285,23 @@ workspace/
     └── src/main/java/com/acme/consumer/Main.java
 ~~~
 
-Consumer **không** sử dụng:
+The consumer must **never** use:
 
-- `implementation(project(":billing-sdk"))` (đây là dependency trong cùng build).
-- `includeBuild("../billing-sdk")` hoặc dependency substitution trỏ vào source producer.
-- `mavenLocal()`, `flatDir`, `files("../billing-sdk/build/libs/...")`, hoặc classpath tự trỏ đến JAR vừa build.
-- Maven/Gradle cache của producer hay cache global đã có sẵn artifact cần kiểm chứng.
-- Credential của tài khoản publish/administrator khi chỉ cần quyền đọc.
+- `implementation(project(":billing-sdk"))` (resolves within the same build).
+- `includeBuild("../billing-sdk")` or dependency substitutions pointing to producer source.
+- `mavenLocal()`, `flatDir`, `files("../billing-sdk/build/libs/...")`, or classpath entries pointing to freshly built JARs.
+- The producer's Maven/Gradle cache or a shared global cache already holding the artifact.
+- Publish or administrator credentials when read-only access suffices.
 
-Nếu ứng dụng thật có dùng composite builds hoặc `buildSrc`, hãy tạo một **test consumer độc lập** chuyên để xác minh artifact đã xuất bản. Không thay đổi kiến trúc dự án thật chỉ nhằm làm được phép thử.
+If a real application uses composite builds or `buildSrc`, create a dedicated **standalone test consumer** specifically to verify published artifacts rather than altering production architecture just to run tests.
 
-### 5.2. settings.gradle.kts: chỉ cho phép nguồn đã duyệt
+### 5.2. settings.gradle.kts: Permitting Only Approved Sources
 
 ~~~kotlin
 pluginManagement {
-    // Với ví dụ dùng plugin "application" tích hợp Gradle thì không cần
-    // repository plugin ngoài. Dự án thật dùng plugin bên thứ ba cần
-    // cấu hình Nexus Maven group cho plugin marker/implementation.
+    // Gradle's built-in "application" plugin needs no external plugin repository.
+    // Real projects using third-party plugins should configure a Nexus
+    // Maven group for plugin markers and implementations.
     repositories {
         maven {
             url = uri("https://nexus.example.org/repository/gradle-plugins/")
@@ -327,16 +327,16 @@ dependencyResolutionManagement {
 rootProject.name = "invoice-consumer"
 ~~~
 
-Hai điểm cần xác nhận:
+Two points to verify:
 
-1. `maven-public` là Maven **group**, có member `maven-releases` và proxy chứa `commons-lang3`. Một lần resolve có thể cần nhiều gói ngoài cùng JAR nội bộ.
-2. Nếu Nexus cho phép anonymous read, có thể **bỏ khối credentials** hoàn toàn; nếu yêu cầu auth thì cung cấp từ Gradle properties/CI secret store. Việc dùng `.orNull` chỉ nhằm minh họa truy xuất cấu hình — không đảm bảo server sẽ chấp nhận credential rỗng.
+1. `maven-public` is a Maven **group** containing `maven-releases` and the proxy serving `commons-lang3`. Resolving one internal JAR may pull multiple external packages.
+2. If Nexus permits anonymous reads, **remove the `credentials` block** entirely; if auth is required, inject values from Gradle properties or the CI secret store. Using `.orNull` merely demonstrates property reading—it does not make a server accept empty credentials.
 
-`RepositoriesMode.FAIL_ON_PROJECT_REPOS` ngăn các subproject/plugin thêm **project dependency repositories** khác; nó **không thay thế** kiểm soát `pluginManagement`, `buildscript.repositories`, init scripts, Gradle Wrapper distribution URL hoặc egress mạng. Trên production, chính sách toàn tổ chức cần bao phủ các đường ngoài đó.
+`RepositoriesMode.FAIL_ON_PROJECT_REPOS` stops subprojects and plugins from adding **project dependency repositories**; it **does not replace** controls over `pluginManagement`, `buildscript.repositories`, init scripts, Gradle Wrapper distribution URLs, or network egress. Production governance must cover those paths as well.
 
-Nếu dự án không dùng external plugin, có thể lược bỏ hẳn `pluginManagement` trong ví dụ consumer đơn giản. Nếu có, vị trí khối này phải hợp lệ ở đầu settings theo hướng dẫn Gradle.
+If the consumer uses no external plugins, omit `pluginManagement` entirely in simple test consumers. When present, it must sit at the top of settings per Gradle rules.
 
-### 5.3. build.gradle.kts: dùng tọa độ đã publish
+### 5.3. build.gradle.kts: Using Published Coordinates
 
 ~~~kotlin
 plugins {
@@ -352,11 +352,11 @@ application {
 }
 ~~~
 
-Không khai báo `repositories { ... }` ở đây vì settings đã quản lý tập trung. Và **không thêm trực tiếp `org.apache.commons:commons-lang3`**: bài kiểm chứng muốn chứng minh `commons-lang3` được truyền qua **metadata của thư viện** (do producer công bố là `api`).
+Do not declare `repositories { ... }` here—settings centralizes it. And **do not add `org.apache.commons:commons-lang3` directly**: this test specifically verifies that `commons-lang3` flows transitively through **library metadata** (published as `api` by the producer).
 
-### 5.4. Java consumer thật sự gọi API được publish
+### 5.4. Java Consumer Actually Calling the Published API
 
-Tạo `src/main/java/com/acme/consumer/Main.java`:
+Create `src/main/java/com/acme/consumer/Main.java`:
 
 ~~~java
 package com.acme.consumer;
@@ -380,17 +380,17 @@ public final class Main {
 }
 ~~~
 
-Nếu project B biên dịch được khi **không khai báo `commons-lang3` trực tiếp**, nghĩa là API dependency đã được truyền qua metadata được Gradle resolve (và namespace `Pair` có trên compile classpath). Nếu chạy được và in:
+If Project B compiles **without declaring `commons-lang3` directly**, the API dependency propagated properly through Gradle-resolved metadata (placing `Pair` on the compile classpath). If execution succeeds and prints:
 
 ~~~text
 CONSUMER_OK INV-1042/VND
 ~~~
 
-thì đã có bằng chứng kết nối public API và runtime dependency của một bản thư viện đã xuất bản. Đó vẫn chưa phải bằng chứng đầy đủ về tương thích ngược, tính toàn vẹn hay mọi môi trường sản xuất.
+you have confirmed public API linkage and runtime dependencies for the published library—though not yet full backward compatibility, integrity across all targets, or production readiness.
 
-### 5.5. Phiên bản Groovy DSL tương đương
+### 5.5. Equivalent Groovy DSL Version
 
-Nếu consumer dùng Groovy, đặt trong `settings.gradle`:
+If the consumer uses Groovy, put in `settings.gradle`:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -410,7 +410,7 @@ dependencyResolutionManagement {
 rootProject.name = 'invoice-consumer'
 ~~~
 
-Và `build.gradle`:
+And `build.gradle`:
 
 ~~~groovy
 plugins {
@@ -426,28 +426,28 @@ application {
 }
 ~~~
 
-Chọn **một DSL** và dùng nhất quán. Không giữ cả `settings.gradle` lẫn `settings.gradle.kts` và kỳ vọng Gradle kết hợp chúng.
+Pick **one DSL** and stick to it. Never keep both `settings.gradle` and `settings.gradle.kts` expecting Gradle to merge them.
 
-## 6. Chạy consumer bằng môi trường và danh tính độc lập
+## 6. Running the Consumer in an Isolated Environment and Identity
 
-### 6.1. Tạo/chuẩn bị Gradle Wrapper
+### 6.1. Preparing the Gradle Wrapper
 
-Giả định consumer có Gradle Wrapper (`gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, `gradle-wrapper.properties`) đã được quản lý trong Git. Nếu đây là dự án mới, dùng Gradle phù hợp để tạo Wrapper theo hướng dẫn chính thức trước khi thử; không chép wrapper JAR tùy tiện từ nguồn lạ.
+Assume the consumer tracks a Gradle Wrapper (`gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, `gradle-wrapper.properties`) in Git. For a fresh project, generate the Wrapper using an approved Gradle distribution rather than copying wrapper JARs from unverified locations.
 
-**Lưu ý:** URL `distributionUrl` của Wrapper tải **Gradle distribution** theo cơ chế riêng, **không đi qua** `dependencyResolutionManagement`. Trong mạng hạn chế, phải chuẩn bị distribution hợp lệ hoặc cấu hình mirror được phê duyệt. Lỗi tải Gradle Wrapper **chưa phải lỗi** Maven repository của Nexus.
+**Note:** the Wrapper's `distributionUrl` fetches the **Gradle distribution** through its own mechanism and **bypasses** `dependencyResolutionManagement`. In restricted networks, provide an approved distribution or internal mirror. A Wrapper download failure **is not** a Nexus Maven repository failure.
 
-### 6.2. Truyền quyền đọc qua CI
+### 6.2. Supplying Read Permissions via CI
 
-Ví dụ các biến môi trường **do CI secret store cấp**, không ghi giá trị thật vào script hay Git:
+Example environment variables **injected by the CI secret store**, never committed to scripts or Git:
 
 ~~~text
 ORG_GRADLE_PROJECT_nexusReadUser       = (CI read-only username)
 ORG_GRADLE_PROJECT_nexusReadPassword   = (CI read-only token)
 ~~~
 
-Gradle đọc `ORG_GRADLE_PROJECT_...` thành project properties. Có thể dùng `~/.gradle/gradle.properties` trên máy developer, nhưng tệp chứa secret phải được bảo vệ và **không commit**. Không dùng `--info`/`--debug` để in cả môi trường hoặc log URL kèm thông tin xác thực; chỉ chia sẻ log đã che secret.
+Gradle turns `ORG_GRADLE_PROJECT_...` into project properties. On developer machines, `~/.gradle/gradle.properties` works similarly if file permissions are restricted and **uncommitted**. Never run `--info`/`--debug` to dump entire environments or credentialed URLs; sanitize logs before sharing.
 
-Đường đi của danh tính:
+Identity flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -456,41 +456,41 @@ sequenceDiagram
     participant Nexus as Nexus Maven group
     participant Hosted as Nexus Maven hosted
     participant Proxy as Nexus Maven proxy
-    CI->>Gradle: Chạy Wrapper + read-only credentials
+    CI->>Gradle: Run Wrapper + read-only credentials
     Gradle->>Nexus: Resolve billing-sdk:1.4.0
-    Nexus->>Hosted: Tìm POM/JAR/.module nội bộ
-    Hosted-->>Gradle: Metadata + binary qua group
+    Nexus->>Hosted: Locate internal POM/JAR/.module
+    Hosted-->>Gradle: Metadata + binary via group
     Gradle->>Nexus: Resolve commons-lang3:3.17.0
-    Nexus->>Proxy: Tìm dependency upstream/cache
-    Proxy-->>Gradle: POM/JAR qua group
+    Nexus->>Proxy: Locate upstream/cached dependency
+    Proxy-->>Gradle: POM/JAR via group
     Gradle->>Gradle: compileJava / run
-    Gradle-->>CI: CONSUMER_OK hoặc lỗi
+    Gradle-->>CI: CONSUMER_OK or failure
 ~~~
 
-Sơ đồ mô tả trách nhiệm logic; các request thực tế có thể được phục vụ từ cache ở những điểm khác nhau.
+This diagram illustrates logical responsibilities; real requests may be served from caches at different hops.
 
-### 6.3. Chạy với cache Gradle riêng
+### 6.3. Running with an Isolated Gradle Cache
 
-Một phép thử đáng tin cậy nên được chạy trên runner riêng hoặc dùng một `GRADLE_USER_HOME` mới, không chia sẻ cache với thư viện:
+A reliable test runs on a dedicated runner or with a fresh `GRADLE_USER_HOME` sharing no cache with the producer:
 
 ~~~bash
-# Ví dụ shell Unix, thực thi trong thư mục invoice-consumer.
-# Nên dùng đường dẫn cache tạm trong CI do runner quản lý.
+# Unix shell example, executed inside the invoice-consumer directory.
+# In CI, use a runner-managed temporary cache directory.
 export GRADLE_USER_HOME="$(mktemp -d)"
 
 ./gradlew --no-daemon --version
 ./gradlew --no-daemon clean run
 ~~~
 
-Trên Windows, dùng `gradlew.bat` và biến môi trường tương ứng, hoặc chạy trong runner Windows có sandbox riêng. Đối với runner không có mạng tải Wrapper distribution, tải bản Wrapper đã được kiểm chứng vào môi trường theo chính sách; tuyệt đối không lách bằng cách đưa JAR của producer vào classpath consumer.
+On Windows, use `gradlew.bat` and Windows environment variables, or run inside an isolated Windows runner. On air-gapped runners that cannot reach public Wrapper URLs, pre-stage a verified Wrapper distribution per policy—never work around it by dropping the producer's JAR into the consumer classpath.
 
-**Tiêu chí PASS cốt lõi:** Từ consumer độc lập, build có thể resolve `billing-sdk:1.4.0` qua Nexus bằng quyền đọc, biên dịch được API và chạy ra `CONSUMER_OK INV-1042/VND`. Nếu chỉ chạy `./gradlew dependencies` mà không compile/run, chưa kiểm tra hết runtime.
+**Core PASS criterion:** from the independent consumer, the build resolves `billing-sdk:1.4.0` from Nexus with read-only permissions, compiles against the API, and outputs `CONSUMER_OK INV-1042/VND`. Running `./gradlew dependencies` without compiling and executing leaves runtime unverified.
 
-## 7. Kiểm tra dependency graph, metadata và variant
+## 7. Inspecting the Dependency Graph, Metadata, and Variants
 
-### 7.1. Xem dependency được chọn ở compile và runtime
+### 7.1. Checking Selected Compile and Runtime Dependencies
 
-Trong consumer:
+In the consumer:
 
 ~~~bash
 ./gradlew --no-daemon dependencies --configuration compileClasspath
@@ -505,226 +505,226 @@ Trong consumer:
   --dependency commons-lang3
 ~~~
 
-Những thông tin cần ghi:
+What to record:
 
-- Gradle resolve đúng `com.acme.billing:billing-sdk:1.4.0`, không có ký hiệu chọn version khác do conflict.
-- `commons-lang3:3.17.0` xuất hiện trên `compileClasspath` và `runtimeClasspath` theo lời hứa API của producer, trừ khi consumer đặt dependency constraints/platform làm chọn version khác; nếu khác, phải giải thích rõ.
-- Log/provenance chỉ ra metadata được lấy qua endpoint group Nexus, không phải `mavenLocal` hoặc file path.
-- Không có missing dependency, variant mismatch hay classpath error.
+- Gradle resolves exact `com.acme.billing:billing-sdk:1.4.0` with no conflict-resolution bump to another version.
+- `commons-lang3:3.17.0` appears on both `compileClasspath` and `runtimeClasspath` as promised by the producer's `api` declaration, unless the consumer applies constraints/platforms selecting another version—if it differs, document why.
+- Logs/provenance show metadata fetched from the Nexus group endpoint, not `mavenLocal` or a local file path.
+- Zero missing dependencies, variant mismatches, or classpath errors.
 
-Gradle có thể chọn phiên bản transitive cao hơn theo conflict resolution. Vì vậy ví dụ kỳ vọng `3.17.0` chỉ chắc khi không có constraint khác; hãy ghi lại **selected version** và giải thích resolution reason, không kết luận sai ngay khi phiên bản chọn khác version khai báo.
+Gradle's conflict resolution may upgrade a transitive dependency to a higher version. Thus expecting `3.17.0` assumes no conflicting constraints exist; always record the **selected version** and resolution reason rather than treating every version bump as a failure.
 
-### 7.2. Sự khác biệt giữa POM và .module
+### 7.2. Differences Between POM and .module
 
-| Nội dung | POM của Maven | Gradle Module Metadata |
+| Aspect | Maven POM | Gradle Module Metadata |
 |---|---|---|
-| Tọa độ | Có `groupId`, `artifactId`, `version` | Có component identity |
-| Dependencies | Maven scopes như `compile`, `runtime` | Dependency theo từng variant |
-| Thuộc tính variant | Hạn chế | Hỗ trợ attributes, capabilities, rich constraints |
-| Công cụ tiêu thụ | Maven và nhiều công cụ khác | Gradle và các consumer hỗ trợ định dạng |
-| Lợi ích nghiệm thu | Bảo đảm tương thích Maven cơ bản | Phát hiện bất thường ở việc chọn variant cho Gradle |
+| Coordinates | Has `groupId`, `artifactId`, `version` | Has component identity |
+| Dependencies | Maven scopes (`compile`, `runtime`) | Per-variant dependencies |
+| Variant attributes | Limited | Supports attributes, capabilities, rich constraints |
+| Consumers | Maven and many tools | Gradle and format-aware consumers |
+| Acceptance benefit | Validates baseline Maven compatibility | Catches anomalies in Gradle variant selection |
 
-Với publication chuẩn của `maven-publish`, Gradle thường xuất bản `.module` song song với POM. POM có thể có dấu chỉ dẫn rằng Gradle Module Metadata tồn tại, và Gradle consumer thường ưu tiên metadata này khi có. Nếu chỉ có POM, Gradle vẫn có thể dùng Maven metadata để suy variant, nhưng một số tính năng dành riêng cho Gradle không còn được mô tả đầy đủ.
+With standard `maven-publish` publications, Gradle emits `.module` alongside the POM. The POM carries a marker indicating Gradle Module Metadata exists, and Gradle consumers generally prefer `.module` when present. With POM-only artifacts, Gradle falls back to deriving variants from Maven metadata, though Gradle-specific features cannot be conveyed completely.
 
-Khi cùng một GAV tiêu thụ bởi cả Maven và Gradle, cần thử **ít nhất một client cho mỗi hệ sinh thái** nếu có yêu cầu tương thích chéo. Bài này tập trung Gradle consumer độc lập.
+When the same GAV serves both Maven and Gradle consumers, test **at least one client from each ecosystem** if cross-ecosystem compatibility is required. This lesson focuses on an independent Gradle consumer.
 
-### 7.3. Kiểm chứng API vs implementation
+### 7.3. Verifying API vs. Implementation
 
-Giả sử producer thay:
+Suppose the producer mistakenly switches to:
 
 ~~~kotlin
 dependencies {
-    // Sai với ví dụ này nếu Pair vẫn nằm trong public method signature:
+    // Wrong for this example while Pair remains in the public method signature:
     implementation("org.apache.commons:commons-lang3:3.17.0")
 }
 ~~~
 
-Khi đó, trong dự án consumer, `Pair` có thể không nằm trên `compileClasspath` (do implementation dependency không được xuất bản như API); `compileJava` có thể báo thiếu type. Đây là lỗi **thiết kế public API/publication**, không phải lỗi kho Nexus nếu POM/.module phản ánh chính xác những gì producer khai báo.
+In the consumer project, `Pair` disappears from `compileClasspath` (since implementation dependencies are not exported as API), causing `compileJava` to fail with a missing type error. That is a **public API / publication design bug**, not a Nexus bug—POM/`.module` faithfully reflected what the producer declared.
 
-Ngược lại, một dependency được sử dụng chỉ trong phần nội bộ thư viện nên ở `implementation` để tránh rò rỉ không cần thiết vào API consumer. Bằng thử nghiệm consumer, người làm thư viện mới xác minh được hợp đồng hai bên, thay vì chỉ nhìn kết quả compile của producer.
+Conversely, dependencies used solely internally should stay in `implementation` to avoid leaking into consumer APIs. Independent consumer testing verifies the two-sided contract in ways producer-only builds cannot.
 
-### 7.4. Binary/JDK compatibility
+### 7.4. Binary and JDK Compatibility
 
-Nếu producer biên dịch bytecode bằng JDK cao hơn runtime consumer, có thể gặp `UnsupportedClassVersionError`; nếu Gradle Java variant metadata không tương thích, quá trình resolve có thể báo **No matching variant** trước cả lúc chạy.
+If the producer compiles bytecode targeting a newer JDK than the consumer's runtime, the consumer hits `UnsupportedClassVersionError`; if Gradle Java variant attributes mismatch, resolution fails with **No matching variant** before execution.
 
-Do đó biên bản nghiệm thu phải lưu: **JDK target/toolchain của producer, Gradle/JDK của consumer và môi trường runtime dự kiến**. Không chỉ kiểm tra trên máy producer. Nếu thư viện hỗ trợ Java 17, thử một consumer chạy Java 17 thật, thay vì build mọi thứ trên Java 21 rồi suy có tương thích ngược.
+Acceptance records must capture: **producer JDK target/toolchain, consumer Gradle/JDK versions, and target runtime environment**. Never test only on the producer's machine. If a library claims Java 17 support, test a consumer running real Java 17 rather than building everything on Java 21 and assuming backward compatibility.
 
-## 8. Kiểm chứng tính toàn vẹn và tính lặp lại
+## 8. Verifying Integrity and Repeatability
 
-### 8.1. Bản release phải có định danh ổn định
+### 8.1. Releases Must Have Stable Identities
 
-Phiên bản `1.4.0` chỉ thực sự ổn định khi repository **không cho ghi đè tùy ý**. Một bản Maven SNAPSHOT có thể thay đổi theo thời gian và metadata timestamp; phù hợp integration nhưng không nên dùng làm bằng chứng bất biến cho phát hành production.
+Version `1.4.0` is truly stable only when the repository **forbids arbitrary overwrites**. Maven SNAPSHOTs mutate over time via timestamped builds—useful for integration, unsuitable as immutable production evidence.
 
-Một quy trình nên ghi:
+Release records should capture:
 
-- GAV, JAR/POM/`.module` tương ứng và SHA-256 của binary.
-- Commit/tag, build ID, người phê duyệt và trạng thái test/scan.
-- Repository hosted lưu bản gốc và group consumer sử dụng.
-- Lịch retention/backup bảo đảm artifact còn tồn tại khi cần rollback.
+- GAV, corresponding JAR/POM/`.module`, and binary SHA-256.
+- Commit/tag, build ID, approver, and test/scan status.
+- Target hosted repository storing the original and the group used by consumers.
+- Retention/backup schedules ensuring the artifact stays available for rollbacks.
 
-Nếu consumer lặp lại sau một tháng tải được **cùng version** nhưng SHA-256 khác, phải coi là sự kiện cần điều tra (overwrite, corruption, nguồn resolve khác hoặc publication mới) chứ không mặc định hợp lệ.
+If a repeat consumer run one month later downloads the **same version** with a different SHA-256, treat it as an incident (overwrite, corruption, source shift, or rogue publication), never as normal.
 
-### 8.2. Gradle dependency verification
+### 8.2. Gradle Dependency Verification
 
-Gradle hỗ trợ `gradle/verification-metadata.xml` để kiểm tra SHA-256 và/hoặc chữ ký của artifact, POM và `.module`. Với consumer đã kiểm chứng nguồn tin cậy, có thể tạo baseline:
+Gradle supports `gradle/verification-metadata.xml` to verify SHA-256 checksums and/or signatures on artifacts, POMs, and `.module` files. Once a consumer has verified trusted sources, you can generate a baseline:
 
 ~~~bash
-# Chạy tại project consumer sau khi đã xác minh nguồn artifact.
+# Run in the consumer project after verifying artifact provenance.
 ./gradlew --write-verification-metadata sha256 help
 ~~~
 
-**Cảnh báo:** Tạo file checksum tự động sẽ chấp nhận đúng **những bytes đang được server trả về lúc đó**. Nếu gói đã bị đánh tráo, thao tác bootstrap cũng ghi nhận checksum độc hại. Phải **review** kết quả, so checksum với nguồn release đáng tin cậy/đường độc lập và quản lý file trong Git. Đừng chỉ tạo rồi coi là chứng chỉ bảo mật.
+**Warning:** auto-generating checksums records **whatever bytes the server returned at that moment**. If a package was already tampered with, bootstrapping trusts the compromised checksum. Always **review** the generated file, cross-check hashes against trusted release records/independent channels, and commit it to Git—never treat blind generation as a security seal.
 
-Trong chế độ verification nghiêm ngặt, thay artifact hoặc metadata đã pin bằng nội dung khác có thể làm build fail; điều này giúp phát hiện thay đổi không mong muốn. Với SNAPSHOT/changing modules, hashes có thể đổi sau lần publish mới và cần một chính sách xác minh thích hợp; không nên chữa verification failure bằng cách tắt kiểm tra toàn bộ CI.
+Under strict verification, substituting different artifact/metadata bytes fails the build, catching silent mutations. For SNAPSHOTs or changing modules, hashes shift across publishes and require tailored policies; never fix a verification failure by disabling verification across CI.
 
-### 8.3. Cache và các phép thử sai
+### 8.3. Caching and Misleading Tests
 
-| Phép thử | Có chứng minh Nexus đọc tốt không? | Lưu ý |
+| Test | Proves Nexus Read Path Works? | Note |
 |---|---|---|
-| Build producer dùng `project(...)` | **Không** | Đi tắt qua source |
-| Consumer dùng `mavenLocal()` | **Không chắc** | Có thể lấy artifact cục bộ |
-| Consumer cache Gradle đã ấm | **Không chắc** | Có thể không cần gọi Nexus |
-| `--offline run` thành công | **Không** | Dùng các gói đã cache |
-| Consumer mới, cache riêng, qua group và read-only account | **Có bằng chứng mạnh** | Vẫn cần quan sát access log/egress và checksum |
-| `--refresh-dependencies` | Chỉ hỗ trợ kiểm tra lại cache | Không bảo đảm tải lại toàn bộ binary giống runner sạch |
-| GET JAR trả 200 nhưng consumer compile fail | **Không đủ** | Có thể sai metadata/JDK/API |
+| Producer builds with `project(...)` | **No** | Shortcuts directly to source |
+| Consumer uses `mavenLocal()` | **Uncertain** | May read local artifacts |
+| Consumer has warm Gradle cache | **Uncertain** | May skip calling Nexus |
+| `--offline run` passes | **No** | Reads cached packages only |
+| Fresh consumer, isolated cache, via group with read-only account | **Strong evidence** | Still correlate access logs/egress and checksums |
+| `--refresh-dependencies` | Helps re-verify cache only | Does not match a clean runner's full binary fetch |
+| GET JAR returns 200 yet consumer compile fails | **Insufficient** | Metadata, JDK, or API may still be broken |
 
-Trong CI nên có một job thử nghiệm trên runner sạch **không chia sẻ cache** cho ít nhất một bản release của thư viện. Một số job phát triển thường ngày vẫn có thể dùng cache vì hiệu năng; bài kiểm chứng độc lập nên chạy ở tần suất và thời điểm được policy quy định.
+CI should run at least one **cache-isolated clean runner** verification job for library releases. Routine dev jobs can keep caches for speed, while independent verification runs on a policy-defined cadence or release gate.
 
-## 9. Tiêu chí đạt và bảng bằng chứng
+## 9. Acceptance Criteria and Evidence Table
 
-Một bản nghiệm thu đơn giản có thể lưu như sau:
+A concise acceptance record can look like:
 
-| Tiêu chí | Bằng chứng kỳ vọng | PASS khi |
+| Criterion | Expected Evidence | PASS When |
 |---|---|---|
-| Tọa độ và hosted | GAV + URL release + Nexus Browse | JAR/POM đúng version xuất hiện |
-| Đường đọc group | Nexus group membership + HTTP response | Consumer tải qua group bằng quyền read-only |
-| Consumer độc lập | Repo Git/đường dẫn và settings của B | Không dùng source, local JAR, mavenLocal hoặc build substitution |
-| Clean cache | Runner/GRADLE_USER_HOME riêng | Không dựa vào cache producer |
-| Build API | `compileJava` | Biên dịch được `BillingFormatter` |
-| Transitive API | `compileClasspath` + `dependencyInsight` | Commons Lang có mặt đúng phạm vi |
-| Runtime | `./gradlew run` | In đúng `CONSUMER_OK INV-1042/VND` |
-| Metadata | POM/`.module`, selected variant nếu có | Dependency và variant phù hợp |
-| Integrity | SHA-256 + metadata verification | Hash khớp bản phát hành đã duyệt |
-| Security | Role Nexus và CI secret scope | Không cần credential publish/admin |
-| Tái lập | Chạy lại với same GAV trên runner khác | Nội dung/behavior đúng, không bị overwrite |
-| Phục hồi | Retention/backup owner | Release còn phục vụ trong kỳ rollback |
+| Coordinates & hosted | GAV + release URL + Nexus Browse | Expected version JAR/POM present |
+| Group read path | Nexus group membership + HTTP response | Consumer downloads via group using read-only creds |
+| Independent consumer | Separate Git repo/path and B's settings | No source refs, local JARs, `mavenLocal`, or build substitutions |
+| Clean cache | Dedicated runner / `GRADLE_USER_HOME` | Independent of producer cache |
+| Build API | `compileJava` | Compiles against `BillingFormatter` |
+| Transitive API | `compileClasspath` + `dependencyInsight` | Commons Lang present in expected scope |
+| Runtime | `./gradlew run` | Prints exact `CONSUMER_OK INV-1042/VND` |
+| Metadata | POM/`.module`, selected variants if any | Accurate dependencies and variants |
+| Integrity | SHA-256 + metadata verification | Hash matches approved release |
+| Security | Nexus roles and CI secret scope | No publish/admin credentials required |
+| Repeatability | Re-run same GAV on another runner | Identical behavior/contents, zero overwrites |
+| Recoverability | Retention/backup owner | Release remains servable throughout rollback window |
 
-**Lưu ý:** PASS của consumer trên Gradle hiện hành chưa chứng minh Maven consumer, Android, Kotlin Multiplatform, Java module system hay mọi JDK mục tiêu đều tương thích. Mở rộng ma trận cho những nền tảng mà thư viện tuyên bố hỗ trợ.
+**Note:** passing on modern Gradle does not automatically verify Maven consumers, Android, Kotlin Multiplatform, Java modules, or every target JDK. Expand the test matrix to cover every platform the library promises to support.
 
-### Ví dụ phiếu ghi nhận
+### Sample Verification Log
 
 ~~~text
-Consumer project: invoice-consumer (repo Git B)
+Consumer project: invoice-consumer (Git repo B)
 Tested artifact: com.acme.billing:billing-sdk:1.4.0
 Read endpoint: https://nexus.example.org/repository/maven-public/
 Authentication: read-only CI service account
-Gradle/JDK: <điền phiên bản đã dùng>
-Cache isolation: GRADLE_USER_HOME riêng
+Gradle/JDK: <fill in actual versions used>
+Cache isolation: isolated GRADLE_USER_HOME
 Hosted browse: PASS
 POM/JAR: PASS
-.module: PASS hoặc lý do không phát hành
+.module: PASS or reason omitted
 compileClasspath: billing-sdk + commons-lang3 (selected version)
 compileJava: PASS
 run: CONSUMER_OK INV-1042/VND
-SHA-256: <điền hash thực tế từ nguồn đã duyệt>
-CI job / commit: <điền>
-Result: PASS hoặc FAIL và lỗi cụ thể
+SHA-256: <fill in actual hash from approved source>
+CI job / commit: <fill in>
+Result: PASS or FAIL with specific error
 ~~~
 
-Không điền hash hoặc version giả rồi lưu thành bằng chứng production: mọi trường cần được thu thập từ một lần chạy thật.
+Never fabricate hashes or version numbers for production evidence: every field must come from an actual run.
 
-## 10. Quy trình CI nghiệm thu khi publish thư viện
+## 10. CI Verification Workflow Upon Library Release
 
-Thay vì trộn bài test consumer vào source của producer và dùng `project(...)`, tạo một bước **sau publish** hoặc một pipeline riêng nhận tọa độ phát hành.
+Instead of embedding consumer tests inside the producer's source with `project(...)`, add a **post-publish** stage or standalone pipeline triggered with the published coordinates.
 
 ~~~mermaid
 flowchart TD
     Commit["Commit/tag Producer A"] --> Build["Gradle build + test"]
-    Build --> Gate{"Test/scan/release gate đạt?"}
-    Gate -->|Không| Stop["Không publish release"]
-    Gate -->|Có| Publish["Gradle maven-publish -> Nexus hosted"]
-    Publish --> Record["Ghi version, SHA-256, commit và POM/.module"]
-    Record --> Consumer["Chạy repo B với runner/cache riêng"]
-    Consumer --> Resolve["Resolve qua Nexus group, read-only token"]
+    Build --> Gate{"Test/scan/release gate passed?"}
+    Gate -->|No| Stop["Abort release publish"]
+    Gate -->|Yes| Publish["Gradle maven-publish -> Nexus hosted"]
+    Publish --> Record["Record version, SHA-256, commit, and POM/.module"]
+    Record --> Consumer["Run repo B on isolated runner/cache"]
+    Consumer --> Resolve["Resolve via Nexus group, read-only token"]
     Resolve --> Compile["compileJava + dependencyInsight + run"]
-    Compile --> Result{"Behavior, transitive, hash đạt?"}
-    Result -->|Có| Approved["Đánh dấu bản phát hành đủ điều kiện tiêu thụ"]
-    Result -->|Không| Incident["Chặn quảng bá; điều tra publication/metadata/Nexus"]
+    Compile --> Result{"Behavior, transitives, hash OK?"}
+    Result -->|Yes| Approved["Mark release ready for consumption"]
+    Result -->|No| Incident["Block announcement; investigate publication/metadata/Nexus"]
 ~~~
 
-**Phân công trách nhiệm:**
+**Division of responsibilities:**
 
-- **Producer owner:** public API, versioning, ABI/JDK, publication metadata, mã nguồn và unit tests.
-- **Platform/Nexus owner:** hosted/proxy/group, routing, TLS, RBAC, cache, retention và vận hành kho.
-- **CI/Release owner:** thời điểm publish, secret, gate, chạy consumer độc lập và lưu báo cáo.
-- **Consumer owner:** kiểm tra tương thích theo phiên bản/JDK/hành vi mà ứng dụng cần, không tự kết luận dựa trên kết quả producer.
+- **Producer owner:** public API, versioning, ABI/JDK targets, publication metadata, source code, and unit tests.
+- **Platform/Nexus owner:** hosted/proxy/group setup, routing, TLS, RBAC, caching, retention, and storage operations.
+- **CI/Release owner:** publish gating, secrets, isolated consumer runs, and archiving verification reports.
+- **Consumer owner:** validating version/JDK/behavioral compatibility in their application rather than relying solely on producer tests.
 
-### Tách quyền và rủi ro của artifact tạm
+### Separating Permissions and Risks of Staging Artifacts
 
-Nếu doanh nghiệp chỉ cho release được upload sau toàn bộ gate, có thể kiểm chứng ở **hosted staging/candidate** trước khi chuyển thành release. Bước promotion/copy/upload lại phải được hỗ trợ với format và đảm bảo **cùng bytes**, metadata và provenance — không “rebuild một bản mới” sau khi test rồi coi là đã nghiệm thu. Cách triển khai promotion tùy phiên bản Nexus và workflow của tổ chức.
+If company policy forbids uploading releases until all gates pass, verify inside a **hosted staging/candidate** repository before promoting to release. Promotion/copying/re-uploading must be supported for the format and guarantee **identical bytes**, metadata, and provenance—never "rebuild a fresh copy" after testing and call it verified. Promotion mechanics depend on your Nexus edition and workflow.
 
-Khi một phiên bản release đã được công bố và không được ghi đè, nếu consumer test thất bại hãy **chặn thông báo phát hành**, xử lý nguyên nhân và phát hành version sửa mới nếu cần. Không chỉnh JAR/POM trong blob store hoặc xóa ngẫu nhiên các file trên máy Nexus.
+Once an immutable release has been published and cannot be overwritten, if the consumer test fails, **halt release announcements**, fix the root cause, and publish a patched new version. Never edit JAR/POM files inside the blob store or delete random files on the Nexus host.
 
-## 11. Bảng chẩn đoán sự cố
+## 11. Troubleshooting Matrix
 
-| Triệu chứng trong consumer | Nguyên nhân cần kiểm tra | Bên phụ trách |
+| Symptom in Consumer | Causes to Check | Responsible Team |
 |---|---|---|
-| `Could not find com.acme.billing:billing-sdk:1.4.0` | Sai GAV, producer chưa publish, group không chứa hosted, version bị xóa | Producer + Nexus |
-| HTTP `401` | Token read thiếu/sai, credential không được CI cấp, auth realm/URL sai | CI/identity + Nexus |
-| HTTP `403` | Account không có quyền read/browse cần thiết; policy repository chặn | Nexus RBAC |
-| `404` trên POM/JAR nhưng Nexus Browse có component | Sai group URL, asset thiếu, group member/negative cache | Nexus + producer |
-| JAR tải được, `Pair` không tìm thấy | `commons-lang3` không nằm trong API transitive metadata, sai variant/POM | Producer |
-| `No matching variant` | Java/Gradle attributes, target JVM không tương thích hoặc metadata sai | Producer + consumer |
-| `UnsupportedClassVersionError` | Producer bytecode mới hơn JDK runtime | Producer + consumer/runtime |
-| `NoClassDefFoundError` lúc chạy | Thiếu dependency runtime, variant sai, nội dung package không đầy đủ | Producer + consumer |
-| Build qua `mavenLocal` được, qua Nexus fail | Chỉ có local publish; chưa upload đúng hosted/group | Producer CI |
-| Consumer cũ chạy được, CI sạch lỗi | Cache local che lỗi, wrapper/plugin repo thiếu, quyền CI khác | CI + Nexus |
-| Hash JAR không khớp bản duyệt | Overwrite, sai nguồn, corruption hoặc artifact đã đổi | Platform/security + release |
-| Có POM nhưng `.module` thiếu | Metadata publishing bị tắt, publish thiếu hoặc tool legacy | Producer; xác định consumer có cần `.module` không |
-| Dynamic version chọn bản không mong đợi | `latest`/version range, conflict resolution, metadata/cache | Consumer/producer |
-| Publish thành công nhưng consumer không thấy | Sai group membership, client cache, policy phiên bản hoặc quyền | Nexus/CI |
-| Consumer thiếu dependency chỉ khi dùng offline | Cache chưa có transitive dependency | Consumer CI; không kết luận Nexus lỗi nếu offline |
+| `Could not find com.acme.billing:billing-sdk:1.4.0` | Wrong GAV, unpublished, group missing hosted member, version deleted | Producer + Nexus |
+| HTTP `401` | Missing/invalid read token, CI omitted credentials, wrong realm/URL | CI/Identity + Nexus |
+| HTTP `403` | Account lacks read/browse privileges; repository policy blocked | Nexus RBAC |
+| `404` on POM/JAR yet visible in Nexus Browse | Wrong group URL, missing asset, group member or negative cache | Nexus + Producer |
+| JAR downloads, `Pair` not found | `commons-lang3` missing from API transitive metadata, wrong variant/POM | Producer |
+| `No matching variant` | Incompatible Java/Gradle attributes, target JVM, or broken metadata | Producer + Consumer |
+| `UnsupportedClassVersionError` | Producer compiled bytecode newer than consumer JDK | Producer + Consumer/Runtime |
+| `NoClassDefFoundError` at runtime | Missing runtime dependency, wrong variant, incomplete package contents | Producer + Consumer |
+| Passes with `mavenLocal`, fails via Nexus | Published locally only; missing from remote hosted/group | Producer CI |
+| Old consumer passes, clean CI fails | Local cache hid missing wrapper/plugin repo or different CI permissions | CI + Nexus |
+| JAR hash mismatches approved build | Overwrite, wrong source, corruption, or altered artifact | Platform/Security + Release |
+| POM present yet `.module` missing | Metadata publishing disabled, partial upload, or legacy tool | Producer (check if consumer needs `.module`) |
+| Dynamic version picks unexpected build | `latest`/version range, conflict resolution, metadata/cache | Consumer / Producer |
+| Publish passed yet consumer misses update | Wrong group membership, client cache, version policy, or permissions | Nexus / CI |
+| Consumer lacks dependencies only when offline | Cache lacks transitive dependencies | Consumer CI (not a Nexus outage) |
 
-### Tình huống A — Producer build tốt, consumer thiếu Pair
+### Scenario A — Producer Builds Fine, Consumer Lacks Pair
 
-Producer dùng `implementation("org.apache.commons:commons-lang3:3.17.0")`, trong khi public API trả về `Pair`. Consumer không tự khai báo Commons Lang nên `compileJava` thất bại. Cách xử lý là xem lại ranh giới API: đổi khai báo producer sang `api` khi đúng về kiến trúc, publish **version mới** và lặp lại phép thử. Nexus không thể tự suy ra dependency nào nên là API.
+Producer used `implementation("org.apache.commons:commons-lang3:3.17.0")` while returning `Pair` in a public API. The consumer does not declare Commons Lang directly, so `compileJava` fails. Fix the API boundary: change producer declaration to `api` when architecturally appropriate, publish a **new version**, and re-test. Nexus cannot guess which dependencies belong to the public API.
 
-### Tình huống B — Nexus Browse có gói nhưng runner báo 404
+### Scenario B — Package Visible in Nexus Browse, Runner Hits 404
 
-Kiểm tra URL của consumer có đúng `maven-public` không; member group có chứa `maven-releases` không; artifact nằm đúng path của `com/acme/billing/billing-sdk/1.4.0` không; service account có được đọc không; negative cache ở proxy/group hay local Gradle cache có ảnh hưởng không. Nếu chỉ xuất hiện trong hosted nhưng không ở group consumer dùng, **không sửa build source để copy JAR vào workspace**.
+Check whether the consumer URL points to `maven-public`; whether the group includes `maven-releases`; whether the artifact sits at `com/acme/billing/billing-sdk/1.4.0`; whether the service account has read rights; and whether negative caches or stale local Gradle caches are involved. If it exists in hosted yet not in the consumer's group, **never hack the build script to copy local JARs into the workspace**.
 
-### Tình huống C — Build chỉ thành công trên máy tác giả
+### Scenario C — Build Passes Only on the Author's Machine
 
-Máy tác giả có `publishToMavenLocal` và `mavenLocal()`; CI độc lập không có JAR nên fail. Đây là phát hiện đúng của bài test. Chỉ cấp quyền read và trỏ consumer tới Nexus group, không sao chép local Maven repo sang CI như một cách “chữa” quy trình publish.
+The author's laptop ran `publishToMavenLocal` and enabled `mavenLocal()`; independent CI lacks the JAR and fails. That means the consumer test caught a real gap. Grant read access and point consumers to the Nexus group—never copy local Maven repos onto CI runners as a "fix."
 
-### Tình huống D — Metadata hoặc checksum sai
+### Scenario D — Metadata or Checksum Mismatch
 
-Nexus có bản version 1.4.0 nhưng SHA-256 khác bản producer lưu sau phát hành. Dừng phát hành/tiêu thụ mới theo mức độ ảnh hưởng, đối chiếu repository origin, task publish, policy overwrite và log. Nếu metadata hỏng, dùng task hỗ trợ của Nexus sau backup và review; **không sửa blob hoặc database trực tiếp**. Phải phát hành version mới khi không thể bảo đảm cùng bytes của bản đã được chấp thuận.
+Nexus serves version 1.4.0 with a different SHA-256 than the producer recorded at release. Pause consumption/rollout per severity, trace repository origin, publish tasks, overwrite policy, and logs. If metadata is corrupt, run Nexus repair tasks only after backups and review—**never edit blobs or databases directly**. Release a new version if identical approved bytes cannot be guaranteed.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**Sai lầm 1 — Test consumer ngay trong producer multi-project.** Điều đó chỉ xác minh source/classpath nội bộ, không chứng minh Nexus phân phối được artifact.
+**Mistake 1 — Testing consumption inside the producer's multi-project build.** That only checks internal source/classpath wiring, never Nexus artifact distribution.
 
-**Sai lầm 2 — Xem `publishToMavenLocal` là bằng chứng release.** Đây chỉ là xuất bản vào local Maven repository. Consumer CI độc lập không nhìn thấy nó.
+**Mistake 2 — Treating `publishToMavenLocal` as release proof.** It writes solely to the local Maven repo; independent CI consumers never see it.
 
-**Sai lầm 3 — Chỉ tải JAR bằng `curl` rồi kết luận đạt.** POM, transitive dependencies, variant metadata, JDK và runtime có thể vẫn lỗi.
+**Mistake 3 — Downloading the JAR with `curl` and declaring success.** POMs, transitive dependencies, variant metadata, JDK compatibility, and runtime behavior remain untested.
 
-**Sai lầm 4 — Dùng cùng tài khoản admin cho publisher và consumer.** Quyền thật của ứng dụng CI/CD chưa được thử; đồng thời tăng rủi ro lộ quyền ghi/xóa.
+**Mistake 4 — Sharing one admin account for publisher and consumer.** Real CI/CD consumer permissions go untested while increasing write/delete exposure.
 
-**Sai lầm 5 — Cấu hình `mavenCentral()` hoặc `mavenLocal()` làm fallback không kiểm soát.** Một dependency có thể được lấy từ nguồn khác Nexus, phá khả năng truy xuất provenance và policy.
+**Mistake 5 — Leaving uncontrolled `mavenCentral()` or `mavenLocal()` fallbacks.** Dependencies may resolve outside Nexus, breaking provenance tracking and policy enforcement.
 
-**Sai lầm 6 — Dùng `1.+`, `latest.release` hoặc SNAPSHOT để nghiệm thu release cố định.** Bản được chọn có thể thay đổi trong lần chạy sau; dùng GAV cụ thể và checksum được ghi nhận.
+**Mistake 6 — Using `1.+`, `latest.release`, or SNAPSHOTs to verify a fixed release.** Selected builds can shift on later runs; always pin exact GAVs and record checksums.
 
-**Sai lầm 7 — Không kiểm thử consumer có Java thấp hơn producer.** JAR có thể publish hoàn hảo nhưng không chạy được trong runtime của khách hàng.
+**Mistake 7 — Failing to test consumers on a lower JDK than the producer.** A JAR can publish cleanly yet crash on the customer's runtime.
 
-**Sai lầm 8 — Kiểm chứng chỉ trên runner đã cache đủ mọi gói.** Hãy có ít nhất một thử nghiệm độc lập với cache riêng và xác minh truy cập mạng thực tế.
+**Mistake 8 — Testing only on runners with warm caches.** Always include at least one clean-cache test verifying real network resolution.
 
-## 13. Bài tập thực hành
+## 13. Practical Exercises
 
-### Bài 1 — Thiết kế consumer độc lập
+### Exercise 1 — Designing an Independent Consumer
 
-Một thư viện đã publish với tọa độ:
+A published library has coordinates:
 
 ~~~text
 groupId:    org.example.finance
@@ -733,70 +733,70 @@ version:    2.6.0
 Maven read: https://nexus.example.org/repository/maven-company/
 ~~~
 
-Hãy viết `settings.gradle.kts`, `build.gradle.kts` cho một ứng dụng console độc lập, chỉ sử dụng Maven group này và `FAIL_ON_PROJECT_REPOS`. Tạo mã Java gọi một public method có thật của thư viện. Nêu rõ cách cấp read-only token và cách chứng minh `mavenLocal()` không được dùng.
+Write `settings.gradle.kts` and `build.gradle.kts` for an independent console app using solely this Maven group and `FAIL_ON_PROJECT_REPOS`. Write Java code calling a real public method of the library. Explain how read-only tokens are injected and how to prove `mavenLocal()` is unused.
 
-**Đáp án định hướng:** settings khai báo đúng một Maven group được phép; build chỉ có `implementation("org.example.finance:tax-rules:2.6.0")`; consumer riêng repo Git/Gradle user home, chạy `compileJava` và `run` với account read-only. Method cụ thể cần lấy từ API đã phát hành, không tự đoán.
+**Reference solution:** settings declares only the approved Maven group; build declares `implementation("org.example.finance:tax-rules:2.6.0")`; consumer lives in a separate Git repo with an isolated Gradle user home, running `compileJava` and `run` under a read-only account. Exact method names come from the published API, never guessed.
 
-### Bài 2 — Phân tích bắc cầu API
+### Exercise 2 — Analyzing Transitive API Dependencies
 
-Producer có public method trả về một kiểu `Pair` từ `commons-lang3`, nhưng khai báo `implementation`. Consumer không khai báo `commons-lang3` mà dùng kiểu trả về. Dự đoán lỗi có thể xảy ra trên `compileClasspath` và cách sửa.
+A producer has a public method returning `Pair` from `commons-lang3` yet declared `implementation`. The consumer uses the return type without declaring `commons-lang3`. Predict the error on `compileClasspath` and how to resolve it.
 
-**Đáp án định hướng:** transitive dependency của public API có thể thiếu trên compile classpath. Producer xem lại `api`/publication metadata, phát hành một version mới và chạy lại consumer; không nên thêm dependency vào consumer để che lỗi library contract.
+**Reference solution:** transitive public API dependencies disappear from compile classpath. The producer must fix `api`/publication metadata, release a new version, and re-run consumer verification; never patch the consumer by adding dependencies to mask a broken library contract.
 
-### Bài 3 — Phân biệt mức bằng chứng
+### Exercise 3 — Ranking Evidence Sufficiency
 
-Xếp các kết quả theo mức đủ/không đủ để nghiệm thu:
+Classify these observations as sufficient or insufficient for release sign-off:
 
-1. Producer `./gradlew build` pass.
-2. Nexus Browse thấy JAR.
-3. HTTP GET POM + JAR qua group bằng read-only account đều 200.
-4. Consumer Gradle độc lập, cache sạch, compile/run thành công.
-5. Chạy lại sau một tuần với version/hash không đổi.
-6. Consumer JDK thấp nhất được hỗ trợ chạy đúng.
+1. Producer `./gradlew build` passes.
+2. Nexus Browse displays the JAR.
+3. HTTP GET on POM + JAR via group with read-only creds both return 200.
+4. Independent Gradle consumer, clean cache, compiles and runs cleanly.
+5. Re-running a week later yields unchanged version/hash.
+6. Consumer runs cleanly on the lowest supported JDK.
 
-**Đáp án định hướng:** (1) và (2) chỉ kiểm tra cục bộ/tình trạng kho; (3) chứng minh đường phân phối cơ bản; (4) chứng minh tương thích chức năng theo môi trường thử; (5) giúp xác minh tính lặp lại/toàn vẹn; (6) bổ sung bảo đảm JDK. Để nghiệm thu production, cần tập hợp các bằng chứng phù hợp yêu cầu sản phẩm, không chọn một mục riêng lẻ.
+**Reference solution:** (1) and (2) check local/storage state only; (3) proves basic HTTP distribution; (4) proves functional compatibility in the tested environment; (5) helps verify repeatability/integrity; (6) adds JDK baseline assurance. Production sign-off requires the combined evidence set matching product requirements rather than any single check alone.
 
-### Bài 4 — Lập pipeline nghiệm thu
+### Exercise 4 — Designing a Verification Pipeline
 
-Đề xuất job CI chạy sau publication của `billing-sdk`:
+Outline a CI job triggered after publishing `billing-sdk`:
 
-- Nhận tọa độ/version từ kết quả release.
-- Checkout consumer repo B với quyền hạn riêng.
-- Chạy Gradle Wrapper trên runner/cachedir tách biệt.
-- Cấp chỉ **read token**, resolve qua Nexus group.
-- Chạy `compileJava`, `dependencyInsight`, `run`; xác minh `CONSUMER_OK`.
-- Ghi commit, Gradle/JDK version, checksum, task log và CI job ID.
-- Dừng thông báo release nếu bất kỳ điều kiện nào không đạt.
+- Receives coordinates/version from the release output.
+- Checks out consumer repo B with isolated permissions.
+- Runs the Gradle Wrapper on an isolated runner/cache directory.
+- Injects only a **read token** and resolves through the Nexus group.
+- Executes `compileJava`, `dependencyInsight`, and `run`; asserts `CONSUMER_OK`.
+- Records commit, Gradle/JDK versions, checksums, task logs, and CI job ID.
+- Halts release announcements if any check fails.
 
-Chỉ ra cách xử lý khi group không chứa hosted, token hết hạn hoặc artifact cần rollback đã bị xóa do retention quá ngắn.
+Describe how to handle cases where the group lacks the hosted repo, tokens expire, or rollback artifacts were purged by overly aggressive retention.
 
-## 14. Checklist nghiệm thu bản thư viện
+## 14. Library Acceptance Checklist
 
-- [ ] Producer công bố **GAV chính xác** và file JAR/POM; `.module` nếu Gradle Module Metadata được sử dụng.
-- [ ] Hosted đúng Maven format, version policy và quyền publish; group consumer chứa hosted cùng nguồn transitive dependency cần thiết.
-- [ ] Consumer đặt ở **dự án Git/build riêng**, không dùng `project(...)`, `includeBuild`, `mavenLocal()` hay local JAR.
-- [ ] Dùng `settings.gradle(.kts)` cho endpoint đọc và `FAIL_ON_PROJECT_REPOS` khi cần hạn chế project repositories.
-- [ ] Credential consumer chỉ có **read**, không mang admin/publish token; secret không xuất hiện trong log/Git.
-- [ ] Gradle Wrapper và JDK được xác định; runner có cache riêng hoặc môi trường sạch.
-- [ ] `compileJava` qua consumer thành công và gọi được **public API thật**.
-- [ ] Transitive `api` xuất hiện trên compile classpath, runtime dependencies xuất hiện ở runtime classpath.
-- [ ] `run` hoặc integration test thực thi hành vi mong đợi.
-- [ ] POM và Gradle Module Metadata (nếu có) mô tả đúng dependencies, version và variants.
-- [ ] SHA-256 hoặc dependency verification khớp bản publish được phê duyệt; không ghi đè release cũ.
-- [ ] Đã thử môi trường/JDK tối thiểu được hỗ trợ và client khác nếu sản phẩm có cam kết tương thích.
-- [ ] CI có job nghiệm thu độc lập, lưu bằng chứng và chặn release khi tiêu chí không đạt.
-- [ ] Retention và backup của Nexus giữ đủ release cho rollback; có runbook khi thiếu artifact/metadata.
+- [ ] Producer publishes **exact GAV** and JAR/POM (plus `.module` when Gradle Module Metadata is used).
+- [ ] Hosted repo has the right Maven format, version policy, and publish rights; consumer group contains hosted and required transitive sources.
+- [ ] Consumer resides in a **separate Git repo/build**, without `project(...)`, `includeBuild`, `mavenLocal()`, or local JARs.
+- [ ] `settings.gradle(.kts)` configures the read endpoint and `FAIL_ON_PROJECT_REPOS` where enforcement is needed.
+- [ ] Consumer credentials hold **read-only** access, never publish/admin tokens; zero secrets in logs or Git.
+- [ ] Gradle Wrapper and JDK versions are pinned; runner uses an isolated cache or clean environment.
+- [ ] Consumer `compileJava` passes while calling **real public APIs**.
+- [ ] Transitive `api` dependencies appear on compile classpath; runtime dependencies appear on runtime classpath.
+- [ ] `run` or integration tests verify expected runtime behavior.
+- [ ] POM and Gradle Module Metadata (if present) accurately reflect dependencies, versions, and variants.
+- [ ] SHA-256 or dependency verification matches the approved release; old releases are never overwritten.
+- [ ] Tested on the minimum supported JDK/environment and other supported clients if cross-ecosystem compatibility is promised.
+- [ ] CI runs an independent verification job, archives evidence, and blocks release promotion on failures.
+- [ ] Nexus retention and backups preserve releases throughout rollback windows; runbooks exist for missing artifacts/metadata.
 
-## Tài liệu tham khảo
+## References
 
-- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): publish tới Maven repository, POM và publication.
-- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): metadata theo variants và tương tác với POM.
-- [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): phân biệt `api` và `implementation`.
-- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): khai báo repository tập trung và `FAIL_ON_PROJECT_REPOS`.
-- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies` và `dependencyInsight`.
-- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): xác minh SHA-256, PGP và verification metadata.
-- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): cache, `--refresh-dependencies`, dynamic/changing modules.
-- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): chạy application với `run`.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): phân phối Gradle version cho consumer và CI.
-- [Sonatype — Nexus Repository](https://help.sonatype.com/en/sonatype-nexus-repository.html): repository hosted/proxy/group, quyền đọc và quản lý artifact.
-- [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven format, cấu hình release/snapshot và đường đọc/ghi.
+- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): publishing to Maven repositories, POMs, and publications.
+- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): variant metadata and POM interaction.
+- [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): distinguishing `api` and `implementation`.
+- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): centralized repositories and `FAIL_ON_PROJECT_REPOS`.
+- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies` and `dependencyInsight`.
+- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): SHA-256, PGP, and verification metadata.
+- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): caching, `--refresh-dependencies`, dynamic/changing modules.
+- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): running applications with `run`.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): distributing Gradle versions for consumers and CI.
+- [Sonatype — Nexus Repository](https://help.sonatype.com/en/sonatype-nexus-repository.html): hosted/proxy/group repositories, read permissions, and artifact management.
+- [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven format, release/snapshot configuration, and read/write paths.

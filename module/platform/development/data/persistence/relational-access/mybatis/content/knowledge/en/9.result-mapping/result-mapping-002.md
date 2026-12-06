@@ -1,23 +1,23 @@
-# Sử dụng bí danh cột để thể hiện hợp đồng kết quả
+# Using Column Aliases to Express the Result Contract
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách đưa kết quả truy vấn về đối tượng Java. Giữa hai phía đó có một hợp đồng: câu SQL trả về những dữ liệu nào, dưới những tên nào và các tên ấy được ánh xạ vào thuộc tính nào. Bí danh cột, thường viết bằng `AS`, giúp thể hiện hợp đồng này ngay trong danh sách `SELECT`.
+In MYBATIS, the application takes ownership of writing SQL and declaring how query results map to Java objects. Between those two sides lies a contract: which data the SQL query returns, under what names, and which properties those names map to. Column aliases, usually written with `AS`, help express this contract right inside the `SELECT` list.
 
-Bài học thuộc chương **Ánh xạ kết quả**, tập trung vào cách đặt bí danh có ý nghĩa, tránh tên trùng khi join và giữ quan hệ giữa SQL với DTO/resultMap rõ ràng. Đây là nền tảng để tiếp tục dùng Mapper, SqlSession, truy vấn động và tích hợp Spring Boot mà vẫn kiểm soát hình dạng dữ liệu trả về.
+This lesson belongs to the **Result Mapping** chapter and focuses on writing meaningful aliases, avoiding duplicate names in joins, and keeping the relationship between SQL and DTOs/`resultMap` clear. This is the foundation for using Mappers, `SqlSession`, dynamic queries, and Spring Boot integration while keeping full control over the shape of returned data.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tên cột vật lý, bí danh bảng, nhãn cột kết quả và thuộc tính Java.
-- Dùng bí danh để mô tả vai trò nghiệp vụ của dữ liệu.
-- Ánh xạ kết quả bằng `resultMap` hoặc ánh xạ tự động có quy ước rõ ràng.
-- Tránh nhãn cột trùng trong phép join.
-- Nhận biết thay đổi nào giữ hợp đồng kết quả và thay đổi nào làm nó bị phá vỡ.
-- Kiểm chứng cả nhãn, kiểu, giá trị và khả năng `NULL` của dữ liệu trả về.
+- Distinguish physical column names, table aliases, result column labels, and Java properties.
+- Use aliases to describe the domain role of data.
+- Map results using `resultMap` or auto-mapping with clear conventions.
+- Avoid duplicate column labels in joins.
+- Recognize which changes preserve the result contract and which ones break it.
+- Verify the label, type, value, and `NULL` possibility of returned data.
 
-## 2. Bí danh cột là tên của dữ liệu trong kết quả
+## 2. A Column Alias Is the Name of Data in the Result
 
-Xét câu truy vấn:
+Consider the query:
 
 ```sql
 SELECT
@@ -25,38 +25,38 @@ SELECT
 FROM customer c;
 ```
 
-Có bốn khái niệm khác nhau:
+There are four distinct concepts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `customer` | Bảng nguồn trong cơ sở dữ liệu |
-| `c` | Bí danh bảng để viết biểu thức SQL ngắn và rõ |
-| `full_name` | Cột vật lý được đọc |
-| `buyer_display_name` | Nhãn của cột trong tập kết quả |
+| `customer` | Source table in the database |
+| `c` | Table alias for writing shorter, clearer SQL expressions |
+| `full_name` | Physical column being read |
+| `buyer_display_name` | Label of the column in the result set |
 
-Nếu DTO có thuộc tính `buyerDisplayName`, MyBatis cần một quy tắc nối nhãn `buyer_display_name` với thuộc tính đó. Có thể khai báo trực tiếp bằng `resultMap` hoặc dùng quy ước tự động phù hợp.
+If the DTO has a `buyerDisplayName` property, MyBatis needs a rule connecting the `buyer_display_name` label to that property. You can declare it directly with `resultMap` or use an appropriate auto-mapping convention.
 
-Bí danh không đổi tên cột trong schema. Câu truy vấn phía trên không tạo ra một cột vật lý mới tên `buyer_display_name`, cũng không làm các câu `UPDATE` tự biết phải ghi vào `full_name`.
+Aliases do not rename columns in the schema. The query above does not create a new physical column named `buyer_display_name`, nor does it make `UPDATE` statements automatically know to write to `full_name`.
 
-### 2.1. Hợp đồng kết quả không chỉ có tên
+### 2.1. A result contract is more than just names
 
-Một cột kết quả cần được hiểu qua nhiều khía cạnh:
+A result column needs to be understood across multiple dimensions:
 
 ```text
 buyer_display_name
-    tên/nhãn: tên hiển thị của người mua
-    kiểu: chuỗi
-    khả năng NULL: có thể NULL nếu truy vấn không tìm được người mua
-    ý nghĩa: tên của người mua, không phải tên người bán
+    name/label: display name of the buyer
+    type: string
+    nullability: nullable if the query finds no buyer
+    meaning: buyer's name, not seller's name
 ```
 
-Hai truy vấn cùng đặt `AS buyer_display_name` nhưng một truy vấn đọc tên người mua, truy vấn kia đọc tên người bán vẫn có hợp đồng ngữ nghĩa khác nhau. Bí danh giúp công bố ý định; tính đúng của biểu thức nguồn vẫn là trách nhiệm của người viết SQL.
+Two queries that both specify `AS buyer_display_name`, where one reads the buyer's name and the other reads the seller's name, still have different semantic contracts. An alias announces intent; the correctness of the source expression remains the responsibility of the SQL author.
 
-## 3. Vì sao không chỉ dùng tên cột gốc?
+## 3. Why Not Just Use Original Column Names?
 
-### 3.1. Cùng một tên có nhiều vai trò
+### 3.1. One name having multiple roles
 
-Bảng đơn hàng và bảng khách hàng có thể cùng có `id`, `status`, `created_at`. Câu truy vấn:
+The order table and the customer table may both have `id`, `status`, and `created_at`. The query:
 
 ```sql
 SELECT
@@ -69,9 +69,9 @@ JOIN customer c
     ON c.id = po.buyer_id;
 ```
 
-không có tên cột nguồn mơ hồ vì đã ghi tiền tố bảng. Tuy nhiên, các nhãn kết quả vẫn có thể là `id`, `status`, `id`, `status`.
+has no ambiguous source column names because table prefixes are specified. However, the result labels can still be `id`, `status`, `id`, `status`.
 
-Bí danh bảng giải quyết câu hỏi **đọc từ bảng nào**; bí danh cột giải quyết câu hỏi **dữ liệu trả về mang vai trò gì**:
+Table aliases answer **which table to read from**; column aliases answer **what role the returned data plays**:
 
 ```sql
 SELECT
@@ -84,33 +84,33 @@ JOIN customer c
     ON c.id = po.buyer_id;
 ```
 
-Không trông chờ MyBatis tự suy ra vai trò của hai cột tên `id` từ thứ tự chúng xuất hiện. Truy cập kết quả bằng nhãn trùng không tạo ra một hợp đồng ánh xạ nên dựa vào.
+Do not expect MyBatis to infer the roles of two columns named `id` from the order in which they appear. Accessing results by duplicate labels does not establish a mapping contract you should rely on.
 
-### 3.2. Biểu thức không có tên phù hợp với Java
+### 3.2. Expressions lack Java-friendly names
 
-Các biểu thức như:
+Expressions like:
 
 ```sql
 COALESCE(po.total_amount, 0)
 ```
 
-cần một nhãn ổn định nếu được đưa vào DTO:
+need a stable label if included in a DTO:
 
 ```sql
 COALESCE(po.total_amount, 0) AS normalized_total
 ```
 
-Nếu không đặt alias, tên mà JDBC metadata cung cấp cho biểu thức có thể khó đọc hoặc phụ thuộc cơ sở dữ liệu. Không nên dùng nguyên chuỗi biểu thức làm tên hợp đồng ở phía Java.
+Without an alias, the name JDBC metadata provides for an expression can be hard to read or database-dependent. You should not use the raw expression string as the contract name on the Java side.
 
-### 3.3. Tên vật lý và tên dùng trong một use case khác nhau
+### 3.3. Physical names and use-case names differ
 
-Cột `customer.full_name` có thể đóng vai trò `buyer_display_name` trong màn hình đơn hàng, nhưng là `recipient_name` trong một màn hình giao nhận khác nếu mô hình nghiệp vụ thực sự sử dụng nó theo vai trò đó.
+The `customer.full_name` column may act as `buyer_display_name` on an order screen, while acting as `recipient_name` on another delivery screen if the business model genuinely uses it in that role.
 
-Một alias có nghĩa theo use case giúp DTO phản ánh dữ liệu mà màn hình hoặc dịch vụ đang cần. Nó không buộc toàn bộ dự án dùng chung một tên quá tổng quát như `name`.
+An alias meaningful to the use case helps the DTO reflect the data that the screen or service needs. It avoids forcing the whole project to share an overly generic name like `name`.
 
-## 4. Ví dụ hoàn chỉnh: hợp đồng kết quả của đơn hàng
+## 4. Complete Example: Order Result Contract
 
-### 4.1. Schema minh họa
+### 4.1. Illustrative schema
 
 ```sql
 CREATE TABLE customer (
@@ -127,9 +127,9 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Ví dụ cho phép `buyer_id` và `total_amount` là `NULL` để làm rõ cách hợp đồng kết quả biểu diễn giá trị chưa có. Schema thực tế có thể áp dụng ràng buộc khác theo nghiệp vụ.
+The example allows `buyer_id` and `total_amount` to be `NULL` to illustrate how the result contract represents absent values. Production schemas may apply different constraints based on business rules.
 
-### 4.2. DTO Java
+### 4.2. Java DTO
 
 ```java
 package com.example.order;
@@ -185,7 +185,7 @@ public class OrderSummary {
 }
 ```
 
-Dùng `Long` cho `buyerId` để thể hiện trường hợp không có người mua trong phép nối ngoài. `BigDecimal` phù hợp với giá trị tiền thập phân của ví dụ. Alias chỉ đặt tên; nó không tự chọn kiểu Java thay cho mô hình và cơ chế ánh xạ.
+`Long` is used for `buyerId` to represent the case where there is no buyer in an outer join. `BigDecimal` fits the decimal monetary value in the example. Aliases only assign names; they do not automatically choose Java types in place of the model and mapping mechanism.
 
 ### 4.3. Mapper interface
 
@@ -199,7 +199,7 @@ public interface OrderMapper {
 }
 ```
 
-### 4.4. Mapper XML với alias và resultMap
+### 4.4. Mapper XML with aliases and `resultMap`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -235,29 +235,29 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Đọc ánh xạ theo chuỗi:
+Trace the mapping chain:
 
 ```text
 purchase_order.id
-    → nhãn order_id
+    → label order_id
     → resultMap column="order_id"
     → OrderSummary.orderId
 
 customer.full_name
-    → nhãn buyer_display_name
+    → label buyer_display_name
     → resultMap column="buyer_display_name"
     → OrderSummary.buyerDisplayName
 ```
 
-`column` trong `resultMap` tham chiếu nhãn cột kết quả khi MyBatis sử dụng column label, không phải biểu thức `c.full_name` trong SQL. Vì vậy, không khai báo `column="c.full_name"` chỉ vì biểu thức nguồn có tiền tố bảng.
+`column` in `resultMap` references the result column label when MyBatis uses column labels, not the SQL expression `c.full_name`. Therefore, do not declare `column="c.full_name"` just because the source expression has a table prefix.
 
-`autoMapping="false"` giúp ví dụ chỉ ánh xạ các thuộc tính đã khai báo. Nó không phải một bộ kiểm tra tự động rằng mọi cột bắt buộc đều hiện diện hoặc mọi trường đã nhận đúng giá trị; phần kiểm chứng hợp đồng vẫn cần được thực hiện.
+`autoMapping="false"` ensures the example maps only the declared properties. It is not an automatic validator that all required columns are present or that all fields received correct values; contract verification still needs to be performed.
 
-## 5. useColumnLabel và tên JDBC cung cấp
+## 5. `useColumnLabel` and Names Provided by JDBC
 
-JDBC phân biệt tên cột nguồn với nhãn cột trong kết quả. MyBatis có cấu hình `useColumnLabel` để quyết định cách lấy thông tin tên cột từ metadata.
+JDBC distinguishes the source column name from the result column label. MyBatis has the `useColumnLabel` setting to determine how to retrieve column name metadata.
 
-Một fragment cấu hình thể hiện ý định dùng nhãn:
+A configuration fragment expressing the intent to use labels:
 
 ```xml
 <settings>
@@ -265,9 +265,9 @@ Một fragment cấu hình thể hiện ý định dùng nhãn:
 </settings>
 ```
 
-Khi thiết kế hợp đồng dựa trên `AS buyer_display_name`, hãy bảo đảm cách cấu hình và driver thực tế sử dụng nhãn như mong đợi. Không thay đổi `useColumnLabel` trên toàn dự án chỉ để sửa một Mapper mà chưa đánh giá những ánh xạ khác.
+When designing a contract based on `AS buyer_display_name`, ensure the actual configuration and driver use labels as expected. Do not change `useColumnLabel` project-wide just to fix one Mapper without evaluating other mappings.
 
-Với các vấn đề liên quan đến tên do driver trả về, có thể quan sát metadata trong một kiểm thử JDBC chẩn đoán:
+For issues involving names returned by the driver, you can inspect metadata in a diagnostic JDBC test:
 
 ```java
 java.sql.ResultSetMetaData metadata = resultSet.getMetaData();
@@ -281,13 +281,13 @@ for (int index = 1; index <= metadata.getColumnCount(); index++) {
 }
 ```
 
-Đoạn mã giả định `resultSet` đang mở. Nó giúp phân biệt cột nguồn và nhãn mà driver cung cấp; không thay thế phép kiểm thử qua Mapper.
+This snippet assumes `resultSet` is open. It helps distinguish the source column from the label provided by the driver; it does not replace testing through the Mapper.
 
-## 6. Alias khi dùng ánh xạ tự động
+## 6. Aliases When Using Auto-Mapping
 
-Với một DTO phẳng, có thể chọn `resultType` thay cho `resultMap`, miễn là quy tắc ghép tên rõ ràng.
+For a flat DTO, you can choose `resultType` instead of `resultMap`, provided the name-matching rules are clear.
 
-### 6.1. Alias khớp tên thuộc tính Java
+### 6.1. Aliases matching Java property names
 
 ```xml
 <select id="findSummaryById"
@@ -305,13 +305,13 @@ Với một DTO phẳng, có thể chọn `resultType` thay cho `resultMap`, mi�
 </select>
 ```
 
-Đây là phương án thay thế cho statement cùng `id` ở ví dụ trước, không khai báo đồng thời hai statement trùng nhau trong một namespace.
+This is an alternative to the statement with the same `id` in the previous example; do not declare two duplicate statements in one namespace.
 
-Cơ sở dữ liệu có thể chuẩn hóa chữ hoa/thường của identifier không được quote; MyBatis có quy tắc ghép tên tự động của nó. Hãy kiểm tra theo cơ sở dữ liệu và driver thực tế, đặc biệt khi kết quả còn được dùng ở nơi yêu cầu chính xác cách viết khóa.
+Databases may normalize the casing of unquoted identifiers; MyBatis has its own automatic name-matching rules. Test against the actual database and driver, especially when results are also used where exact key casing matters.
 
-### 6.2. Alias snake_case kết hợp quy ước camelCase
+### 6.2. `snake_case` aliases combined with `camelCase` convention
 
-Có thể giữ các alias như `order_id`, `buyer_display_name` và bật:
+You can keep aliases like `order_id`, `buyer_display_name` and enable:
 
 ```xml
 <settings>
@@ -320,37 +320,37 @@ Có thể giữ các alias như `order_id`, `buyer_display_name` và bật:
 </settings>
 ```
 
-Khi ánh xạ tự động hoạt động theo cấu hình này, tên chứa dấu gạch dưới có thể được ghép với thuộc tính camelCase tương ứng.
+When auto-mapping runs under this configuration, underscore-separated names can be matched to the corresponding camelCase properties.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `mapUnderscoreToCamelCase` là quy tắc ghép tên ở lớp ánh xạ.
-- Alias là tên mà câu SQL công bố trong kết quả.
-- Tên cột thật trong `WHERE`, `JOIN`, `INSERT`, `UPDATE` vẫn phải đúng với schema.
+- `mapUnderscoreToCamelCase` is a name-matching rule in the mapping layer.
+- An alias is the name the SQL query publishes in its result.
+- Actual column names in `WHERE`, `JOIN`, `INSERT`, and `UPDATE` must still match the schema.
 
-Nếu đã có `resultMap` khai báo `column="buyer_display_name"` và `property="buyerDisplayName"`, quan hệ đó đã tường minh; không cần dựa vào việc tự đổi dấu gạch dưới cho thuộc tính này.
+If a `resultMap` already declares `column="buyer_display_name"` and `property="buyerDisplayName"`, that relationship is already explicit; there is no need to rely on underscore conversion for that property.
 
-### 6.3. Chọn một hợp đồng dễ lần theo
+### 6.3. Choose an easily traceable contract
 
-`resultType` với alias rõ phù hợp với nhiều DTO đơn giản. `resultMap` hữu ích khi tên khác nhiều, có quan hệ lồng nhau, kiểu tùy chỉnh hoặc muốn công bố rõ từng cặp cột–thuộc tính.
+`resultType` with clear aliases works well for many simple DTOs. `resultMap` is useful when names differ significantly, when there are nested relationships or custom types, or when you want to explicitly publish every column–property pair.
 
-Đừng vừa dựa vào alias, vừa đổi cấu hình tự động, vừa thêm ánh xạ riêng một cách không nhất quán khiến người đọc không biết cơ chế nào đang quyết định kết quả.
+Avoid inconsistently mixing aliases, global auto-mapping settings, and custom mappings in a way that leaves readers unsure which mechanism determines the result.
 
-## 7. Đặt tên alias theo vai trò, giữ nhãn duy nhất
+## 7. Name Aliases by Role, Keep Labels Unique
 
-Một tập quy ước dễ áp dụng:
+A practical set of conventions:
 
-| Nhu cầu | Alias có ý nghĩa | Alias nên cân nhắc lại |
+| Need | Meaningful alias | Alias to reconsider |
 | --- | --- | --- |
-| Mã đơn hàng | `order_id` | `id1` |
-| Mã người mua | `buyer_id` | `id2` |
-| Tên người mua | `buyer_display_name` | `name` khi còn có người bán |
-| Tổng tiền | `total_amount` | `value` |
-| Số dòng chi tiết | `line_count` | `count` không rõ đếm gì |
+| Order ID | `order_id` | `id1` |
+| Buyer ID | `buyer_id` | `id2` |
+| Buyer name | `buyer_display_name` | `name` when there is also a seller |
+| Total amount | `total_amount` | `value` |
+| Number of line items | `line_count` | `count` without stating what is counted |
 
-### 7.1. Cùng một bảng, hai vai trò
+### 7.1. Same table, two roles
 
-Một đơn hàng có thể tham chiếu cùng bảng `customer` qua vai trò người mua và người nhận:
+An order can reference the same `customer` table in both buyer and recipient roles:
 
 ```sql
 SELECT
@@ -366,15 +366,15 @@ LEFT JOIN customer recipient
     ON recipient.id = po.recipient_id;
 ```
 
-Ví dụ mở rộng giả định schema có cột `recipient_id`. Alias bảng thể hiện nguồn theo vai trò; alias cột giữ vai trò ấy trong kết quả để DTO không bị nhầm người.
+This extended example assumes the schema has a `recipient_id` column. Table aliases express the source by role; column aliases preserve that role in the result so the DTO does not mix up the people.
 
-### 7.2. Tránh từ khóa và cách quote khó di chuyển
+### 7.2. Avoid keywords and non-portable quoting
 
-Ưu tiên những tên rõ, ít phụ thuộc quy tắc quote identifier của một hệ quản trị, chẳng hạn `order_id` thay vì một tên dễ xung đột như `order`.
+Prefer clear names that depend less on a particular database's identifier quoting rules, such as `order_id` instead of a conflict-prone name like `order`.
 
-Nếu cần quote alias, dùng cú pháp mà cơ sở dữ liệu đang dùng hỗ trợ. Không xem dấu nháy đơn dành cho chuỗi là một quy ước quote identifier có thể dùng giống nhau ở mọi hệ quản trị.
+If you must quote an alias, use the syntax supported by the database in use. Do not treat single quotes meant for string literals as an identifier quoting convention usable across all database engines.
 
-### 7.3. Không alias trùng ngay trong cùng phép chiếu
+### 7.3. Do not duplicate aliases within the same projection
 
 ```sql
 SELECT
@@ -382,11 +382,11 @@ SELECT
     recipient.id AS person_id
 ```
 
-Hai nhãn giống nhau vẫn gây nhập nhằng dù đã có `AS`. Alias cần duy nhất trong phạm vi hợp đồng kết quả đang ánh xạ, trừ khi có một thiết kế đặc thù đã xử lý rõ bằng cơ chế khác.
+Two identical labels still cause ambiguity even with `AS`. Aliases need to be unique within the scope of the result contract being mapped, unless a specialized design explicitly handles it by another mechanism.
 
-## 8. Alias cho biểu thức và phép tổng hợp
+## 8. Aliases for Expressions and Aggregations
 
-### 8.1. Đặt tên thể hiện ý nghĩa sau biến đổi
+### 8.1. Name to reflect meaning after transformation
 
 ```sql
 SELECT
@@ -395,13 +395,13 @@ SELECT
 FROM purchase_order po;
 ```
 
-`normalized_total` thể hiện đây là giá trị đã áp dụng quy tắc thay `NULL` bằng `0`. Nếu tiếp tục đặt là `total_amount`, cần bảo đảm phía sử dụng hiểu hợp đồng đã thay đổi từ “có thể chưa có tổng tiền” thành “luôn có số, dùng 0 khi thiếu”.
+`normalized_total` indicates this is a value with the rule replacing `NULL` with `0` applied. If you continue naming it `total_amount`, ensure consumers understand the contract changed from "total amount may be absent" to "always numeric, using 0 when missing".
 
-`COALESCE` không phải trang trí cho tên cột: nó thay đổi giá trị và khả năng `NULL` của kết quả. Chỉ dùng khi quy tắc này đúng với nghiệp vụ.
+`COALESCE` is not decoration for a column name: it alters the value and nullability of the result. Use it only when that rule matches business logic.
 
-### 8.2. Phân biệt loại số đếm
+### 8.2. Distinguish count semantics
 
-Với bảng `order_line` có khóa `id` và khóa ngoại `order_id`, một truy vấn thống kê có thể là:
+With an `order_line` table having key `id` and foreign key `order_id`, a summary query might be:
 
 ```sql
 SELECT
@@ -413,21 +413,21 @@ LEFT JOIN order_line ol
 GROUP BY po.id;
 ```
 
-`line_count` đếm các dòng chi tiết có `ol.id` không null. Trong phép nối ngoài này, dùng `COUNT(*)` sẽ đếm cả dòng kết quả phía đơn hàng khi không có chi tiết phù hợp, nên không có cùng ý nghĩa.
+`line_count` counts line items with non-null `ol.id`. In this outer join, using `COUNT(*)` would count the order-side result row when there are no matching lines, so it does not have the same meaning.
 
-DTO thống kê nên có thuộc tính và kiểu phù hợp cho số đếm, chẳng hạn `Long lineCount`, với ánh xạ được kiểm tra trên môi trường sử dụng. Alias không tự làm hai biểu thức tổng hợp trở nên tương đương.
+A summary DTO should have an appropriate property and type for the count, such as `Long lineCount`, with mapping verified in the target environment. An alias does not make two aggregate expressions equivalent.
 
-### 8.3. Alias không sửa số dòng của truy vấn
+### 8.3. Aliases do not fix query row count
 
-Join trực tiếp một đơn hàng với nhiều dòng chi tiết có thể trả nhiều dòng cho một đơn hàng. Đặt `AS order_id` không làm kết quả tự có đúng một dòng cho mỗi đơn hàng.
+Directly joining one order with multiple order lines can return multiple rows for one order. Writing `AS order_id` does not make the result automatically have one row per order.
 
-Hợp đồng kết quả phải xét cả số lượng và ý nghĩa các dòng. Nếu DTO là một bản tóm tắt mỗi đơn hàng, cần truy vấn tổng hợp hoặc một thiết kế ánh xạ quan hệ phù hợp, không chỉ đổi tên cột.
+The result contract must account for both the number and meaning of rows. If the DTO is a summary per order, an aggregate query or an appropriate relationship mapping design is required, not just renaming columns.
 
-## 9. Alias có phạm vi sử dụng trong SQL
+## 9. Aliases Have Scope Rules in SQL
 
-Không mặc định alias của danh sách `SELECT` có thể được dùng ở mọi mệnh đề trong cùng truy vấn.
+Do not assume an alias in the `SELECT` list can be used in every clause of the same query.
 
-Ví dụ sau không phải một cách viết có thể dựa vào trên mọi cơ sở dữ liệu:
+The following example is not reliable across all databases:
 
 ```sql
 SELECT
@@ -436,7 +436,7 @@ FROM purchase_order
 WHERE normalized_total > 0;
 ```
 
-Trong nhiều hệ quản trị, `WHERE` ở cùng cấp truy vấn không tham chiếu được alias vừa khai báo trong `SELECT`. Có thể viết lại biểu thức:
+In many database engines, `WHERE` at the same query level cannot reference an alias just declared in `SELECT`. You can rewrite the expression:
 
 ```sql
 SELECT
@@ -445,7 +445,7 @@ FROM purchase_order
 WHERE COALESCE(total_amount, 0) > 0;
 ```
 
-Hoặc đưa phép chiếu thành một truy vấn con:
+Or wrap the projection as a subquery:
 
 ```sql
 SELECT
@@ -460,57 +460,57 @@ FROM (
 WHERE summary.normalized_total > 0;
 ```
 
-Nhiều cơ sở dữ liệu cho phép dùng alias trong `ORDER BY`, nhưng quy tắc với `GROUP BY`, `HAVING` hoặc cách xử lý tên trùng có thể khác. Khi viết Mapper, hãy theo đúng dialect mà ứng dụng sử dụng.
+Many databases allow aliases in `ORDER BY`, while rules for `GROUP BY`, `HAVING`, or duplicate name handling may vary. When writing Mappers, follow the exact SQL dialect used by the application.
 
-## 10. Giữ hợp đồng khi schema hoặc DTO thay đổi
+## 10. Preserving the Contract When Schema or DTO Changes
 
-### 10.1. Đổi tên cột nguồn, giữ nhãn kết quả
+### 10.1. Rename source column, keep result label
 
-Giả sử cột `customer.full_name` đổi thành `customer.display_name`, nhưng phía Java vẫn cần `buyerDisplayName`.
+Suppose `customer.full_name` is renamed to `customer.display_name`, while Java still needs `buyerDisplayName`.
 
-Có thể sửa biểu thức nguồn và giữ alias:
+You can update the source expression and keep the alias:
 
 ```sql
 c.display_name AS buyer_display_name
 ```
 
-`resultMap` đọc `buyer_display_name` vẫn thể hiện cùng hợp đồng tên. Điều này giúp giới hạn ảnh hưởng của đổi tên vật lý đến nơi cần thay đổi.
+A `resultMap` reading `buyer_display_name` still expresses the same name contract. This helps limit the impact of physical renaming to where changes are needed.
 
-Alias không tự cập nhật migration, câu ghi hoặc các Mapper khác. Nó chỉ giữ một ranh giới tên cho truy vấn này.
+An alias does not automatically update migrations, write statements, or other Mappers. It only maintains a naming boundary for this query.
 
-### 10.2. Đổi alias, chưa đổi ánh xạ
+### 10.2. Change alias without updating mapping
 
-Nếu SQL đổi thành:
+If SQL changes to:
 
 ```sql
 c.full_name AS buyer_name
 ```
 
-nhưng `resultMap` vẫn chờ:
+but `resultMap` still expects:
 
 ```xml
 <result property="buyerDisplayName" column="buyer_display_name" />
 ```
 
-thì hai phía đã không còn thống nhất. SQL vẫn có thể chạy và trả một dòng, nhưng thuộc tính Java không còn được điền đúng như mong đợi, tùy cơ chế và cấu hình ánh xạ.
+then the two sides no longer agree. SQL can still run and return a row, but the Java property will no longer be populated as expected, depending on the mapping mechanism and configuration.
 
-Không đánh giá một thay đổi Mapper chỉ bằng tiêu chí “truy vấn không báo lỗi”. Hợp đồng tên cần được đối chiếu với đối tượng nhận.
+Do not judge a Mapper change solely by the criterion "the query does not throw an error." The name contract must be verified against the receiving object.
 
-### 10.3. Giữ alias nhưng đổi ý nghĩa hoặc kiểu
+### 10.3. Keep alias while changing meaning or type
 
-Đổi từ `po.total_amount AS total_amount` sang một biểu thức tính tiền sau khuyến mại có thể là thay đổi nghiệp vụ dù alias không đổi. Đổi kiểu biểu thức cũng có thể ảnh hưởng TypeHandler và kiểu Java.
+Changing from `po.total_amount AS total_amount` to a post-promotion calculation expression can be a business change even if the alias stays the same. Changing the expression type can also affect the `TypeHandler` and Java type.
 
-Khi review, đọc cả biểu thức nguồn, không chỉ đọc những tên sau `AS`.
+During review, read the source expression as well, not just the names after `AS`.
 
-### 10.4. Thêm cột khi dùng SELECT *
+### 10.4. Adding columns when using `SELECT *`
 
-`SELECT *` làm hình dạng kết quả phụ thuộc vào toàn bộ cột của các bảng nguồn, tăng nguy cơ tên trùng hoặc vô tình đưa thêm dữ liệu vào luồng xử lý. Danh sách tường minh với alias có nghĩa làm hợp đồng ổn định và dễ xem thay đổi hơn.
+`SELECT *` ties the result shape directly to all columns of the source tables, increasing the risk of duplicate names or inadvertently bringing extra data into the processing flow. An explicit list with meaningful aliases keeps the contract stable and makes changes easier to inspect.
 
-Điều này không tự bảo đảm truy vấn nhanh: kế hoạch thực thi còn phụ thuộc điều kiện, index, join và thống kê. Lợi ích trực tiếp của alias là giao tiếp và ánh xạ dữ liệu rõ ràng.
+This does not by itself guarantee fast queries: execution plans still depend on predicates, indexes, joins, and statistics. The direct benefit of aliases is clear communication and data mapping.
 
-## 11. Bí danh không thay cho tham số SQL
+## 11. Aliases Do Not Replace SQL Parameters
 
-Alias là một phần cấu trúc SQL. Giá trị tham số là dữ liệu được liên kết. Hai thứ không thể thay thế lẫn nhau:
+An alias is part of the SQL structure. A parameter value is bound data. The two are not interchangeable:
 
 ```sql
 SELECT total_amount AS total_amount
@@ -518,17 +518,17 @@ FROM purchase_order
 WHERE id = ?;
 ```
 
-Trong Mapper, `#{id}` liên kết giá trị của điều kiện. `#{columnName}` không biến một chuỗi thành tên cột hoặc alias.
+In a Mapper, `#{id}` binds the value of a condition. `#{columnName}` does not turn a string into a column name or alias.
 
-Nếu màn hình cho phép chọn cách sắp xếp, không đưa nguyên chuỗi do người dùng gửi vào `${sortColumn}`. Hãy ánh xạ lựa chọn hợp lệ sang các biểu thức hoặc alias đã định nghĩa trong SQL. `AS` không làm chuỗi SQL động trở nên an toàn.
+If a screen lets the user choose a sort option, do not pass raw user input into `${sortColumn}`. Map valid choices to pre-defined expressions or aliases in SQL. `AS` does not make dynamic SQL string interpolation safe.
 
-Một hợp đồng kết quả cũng không nên đổi nhãn tùy ý theo mỗi yêu cầu nếu phía nhận luôn là cùng một DTO cố định. Khi hình dạng dữ liệu thật sự thay đổi, cần mô hình và cơ chế ánh xạ phù hợp cho thay đổi đó.
+Nor should a result contract arbitrarily change labels per request if the receiver is always the same fixed DTO. When the data shape genuinely changes, use a model and mapping mechanism appropriate for that change.
 
-## 12. Kiểm chứng hợp đồng alias trong ứng dụng
+## 12. Verifying the Alias Contract in the Application
 
-Một kiểm thử tích hợp nên quan sát kết quả qua Mapper thật. Dữ liệu thử cần phân biệt các vai trò, đặc biệt khi hai bảng hoặc hai phép nối có những cột cùng tên.
+An integration test should observe results through the real Mapper. Test data needs to distinguish roles, especially when two tables or two joins have columns with the same name.
 
-Ví dụ bộ dữ liệu:
+Example dataset:
 
 ```text
 customer.id = 20
@@ -540,7 +540,7 @@ purchase_order.status = PAID
 purchase_order.total_amount = 125000.00
 ```
 
-Các kỳ vọng qua Mapper:
+Assertions through the Mapper:
 
 ```java
 OrderSummary summary = mapper.findSummaryById(100L);
@@ -558,23 +558,23 @@ assertEquals(
 );
 ```
 
-Ví dụ dùng các hàm assert của framework kiểm thử, giả định schema, dữ liệu và Mapper đã được chuẩn bị. So sánh `BigDecimal` theo giá trị số ở đây tránh gắn kỳ vọng vào scale ngoài yêu cầu của ca thử.
+The example uses test framework assertions and assumes the schema, data, and Mapper are prepared. Comparing `BigDecimal` by numeric value avoids coupling expectations to scale beyond the test case requirement.
 
-Nên có thêm các tình huống theo phạm vi truy vấn:
+Additional cases should match the query's scope:
 
-- Một đơn hàng có người mua để xác nhận các trường được điền đúng.
-- Một đơn hàng không có `buyer_id` để xác nhận `buyerId`, `buyerDisplayName` có thể `null` đúng như hợp đồng `LEFT JOIN`.
-- Giá trị `total_amount` là `NULL` nếu schema cho phép, để kiểm tra có giữ hay chuẩn hóa `NULL` theo quyết định thiết kế.
-- Khi có cả người mua và người nhận, dùng tên và id khác nhau để phát hiện ánh xạ nhầm vai trò.
-- Khi thay nguồn cột nhưng giữ alias, kiểm tra thuộc tính Java vẫn mang cùng ý nghĩa.
+- An order with a buyer to confirm fields are populated properly.
+- An order without `buyer_id` to confirm `buyerId` and `buyerDisplayName` can be `null` as required by the `LEFT JOIN` contract.
+- A `NULL` `total_amount` value if the schema allows it, to test whether `NULL` is preserved or normalized per design decision.
+- When both buyer and recipient exist, use distinct names and IDs to detect role-swapping mapping bugs.
+- When changing a column source while keeping the alias, verify the Java property still carries the same meaning.
 
-Chỉ kiểm tra `summary != null` không phát hiện được việc một alias bị đổi khiến các thuộc tính còn `null` hoặc nhận sai dữ liệu.
+Checking only `summary != null` will not detect an alias change that leaves properties `null` or populated with the wrong data.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1: đặt nhãn theo vai trò
+### Exercise 1: Label by role
 
-Cho truy vấn:
+Given the query:
 
 ```sql
 SELECT
@@ -587,52 +587,52 @@ LEFT JOIN customer c
     ON c.id = po.buyer_id;
 ```
 
-Hãy:
+Tasks:
 
-1. Đặt alias duy nhất cho từng cột.
-2. Chọn tên thuộc tính Java tương ứng.
-3. Viết `resultMap` thể hiện đầy đủ các cặp ánh xạ.
-4. Giải thích vì sao thêm `po.` và `c.` chưa đủ để giải quyết tên trùng trong kết quả.
+1. Assign a unique alias to each column.
+2. Choose corresponding Java property names.
+3. Write a `resultMap` expressing all mapping pairs completely.
+4. Explain why adding `po.` and `c.` is not enough to resolve duplicate names in the result.
 
-### Bài tập 2: tìm điểm lệch hợp đồng
+### Exercise 2: Find the contract mismatch
 
-SQL trả:
+SQL returns:
 
 ```sql
 SELECT c.full_name AS customer_label
 FROM customer c;
 ```
 
-Ánh xạ khai báo:
+Mapping declares:
 
 ```xml
 <result property="buyerDisplayName" column="buyer_display_name" />
 ```
 
-Hãy sửa một trong hai phía để thống nhất hợp đồng, rồi chỉ ra kiểu kiểm thử có thể phát hiện lỗi trước khi sửa.
+Fix one of the two sides to align the contract, then identify what kind of test can catch the bug before fixing it.
 
-### Bài tập 3: bảo toàn ý nghĩa NULL
+### Exercise 3: Preserve `NULL` semantics
 
-So sánh:
+Compare:
 
 ```sql
 po.total_amount AS total_amount
 ```
 
-và:
+and:
 
 ```sql
 COALESCE(po.total_amount, 0) AS total_amount
 ```
 
-Trong tình huống nào thay đổi này chỉ đơn giản hóa dữ liệu hiển thị, và trong tình huống nào nó làm mất thông tin “chưa xác định”? Hãy chọn tên alias và kiểu DTO phù hợp với quyết định của bạn.
+In what situation does this change merely simplify display data, and in what situation does it lose "unknown/not yet determined" information? Choose an alias name and DTO type matching your decision.
 
-### Bài tập 4: schema thay đổi
+### Exercise 4: Schema change
 
-Cột `full_name` đổi thành `display_name`. Hãy cập nhật truy vấn để DTO `OrderSummary` không phải đổi tên thuộc tính, đồng thời liệt kê những câu lệnh khác ngoài `SELECT` có thể cần cập nhật theo migration.
+The `full_name` column is renamed to `display_name`. Update the query so the `OrderSummary` DTO does not need to rename its property, and list other statements besides `SELECT` that may need updates following the migration.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Bí danh cột là một phần của hợp đồng kết quả giữa SQL và Java. Hãy đặt nhãn theo vai trò nghiệp vụ, giữ mỗi nhãn rõ ràng và ánh xạ nhất quán bằng `resultMap` hoặc quy ước tự động đã chọn.
+Column aliases are part of the result contract between SQL and Java. Name labels by domain role, keep each label unambiguous, and map consistently using `resultMap` or the chosen auto-mapping convention.
 
-Một hợp đồng tốt còn thể hiện đúng kiểu, khả năng `NULL`, ý nghĩa giá trị và số dòng trả về. Alias giúp làm những điều đó dễ nhìn thấy; phép kiểm chứng qua Mapper xác nhận kết quả thực sự đáp ứng hợp đồng.
+A solid contract also reflects the right type, nullability, value semantics, and returned row count. Aliases make those aspects visible; testing through the Mapper verifies that actual results fulfill the contract.

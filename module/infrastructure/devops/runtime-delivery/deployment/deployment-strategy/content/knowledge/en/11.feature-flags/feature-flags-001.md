@@ -1,116 +1,116 @@
-# Tách bật tính năng khỏi triển khai mã bằng cờ tính năng (feature flag)
+# Decoupling Feature Enablement from Code Deployment Using Feature Flags
 
-Một phiên bản ứng dụng có thể được triển khai lên production nhưng tính năng mới bên trong vẫn chưa được bật cho người dùng. **Feature flag** (cờ tính năng) là cơ chế điều khiển hành vi của ứng dụng bằng một giá trị cấu hình có thể thay đổi độc lập với việc build và deploy mã. Nhờ đó, nhóm có thể đưa mã mới lên môi trường, kiểm tra trong phạm vi nhỏ, bật theo nhóm người dùng hoặc tắt nhanh khi có sự cố mà không cần tạo một bản build mới cho mỗi lần thay đổi trạng thái tính năng.
+An application version can be deployed to production while the new feature inside it is not yet enabled for users. A **feature flag** is a mechanism that controls application behavior using a configuration value that can be changed independently of building and deploying code. As a result, a team can ship new code to an environment, verify it in a small scope, enable it by user group, or turn it off quickly during an incident without creating a new build for every feature state change.
 
-Bài học này thuộc chương **Cờ tính năng** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, module giúp người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro. Nội dung tập trung vào cách tách triển khai mã khỏi phát hành tính năng, lựa chọn loại flag, đánh giá người dùng, quản lý cấu hình và vòng đời flag, kết hợp feature flag với chiến lược deployment và thực hành bật/tắt tính năng an toàn trên Kubernetes hoặc cloud.
+This lesson belongs to the **Feature Flags** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, a module that helps learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. The content focuses on decoupling code deployment from feature release, choosing flag types, evaluating users, managing flag configuration and lifecycle, combining feature flags with deployment strategies, and practicing safe feature toggling on Kubernetes or the cloud.
 
-## 1. Phân biệt deploy mã và bật tính năng
+## 1. Distinguishing Code Deployment from Feature Enablement
 
-Trong quy trình truyền thống, một lần deploy thường đồng thời đưa mã mới vào production và làm cho hành vi mới xuất hiện với mọi người dùng. Cách này khiến thời điểm phát hành và thời điểm kích hoạt gắn chặt với nhau. Nếu tính năng có lỗi, nhóm có thể phải rollback cả ứng dụng dù phần lớn thay đổi khác trong release vẫn tốt.
+In a traditional workflow, a single deployment usually puts new code into production and exposes the new behavior to all users at the same time. This tightly couples release timing with activation timing. If a feature has a bug, the team may have to roll back the entire application even if most other changes in the release are healthy.
 
-Feature flag tạo ra một lớp điều khiển giữa mã đã triển khai và hành vi được thực thi:
+A feature flag creates a control layer between deployed code and executed behavior:
 
 ```text
-Build và deploy mã v2
+Build and deploy v2 code
           |
           v
-Mã mới có mặt trong production
+New code is present in production
           |
           v
-Đọc trạng thái feature flag
+Read feature flag state
           |
      +----+----+
      |         |
    OFF        ON
      |         |
      v         v
-Hành vi cũ   Hành vi mới
+Old behavior  New behavior
 ```
 
-Ví dụ, nhóm triển khai `checkout-api:v2` có cả logic tính phí vận chuyển mới và logic cũ. Ban đầu flag `new_shipping_pricing` ở trạng thái `false`, vì vậy người dùng tiếp tục thấy kết quả từ logic cũ. Sau khi kiểm thử và xác nhận, nhóm bật flag cho nhân viên nội bộ, sau đó một nhóm khách hàng nhỏ rồi mở rộng.
+For example, a team deploys `checkout-api:v2`, which contains both the new shipping fee calculation logic and the old logic. Initially, the `new_shipping_pricing` flag is `false`, so users continue to see results from the old logic. After testing and verification, the team enables the flag for internal staff, then a small group of customers, and then expands further.
 
-| Hoạt động | Điều thay đổi | Cần deploy lại mã? |
+| Activity | What Changes | Requires Code Redeployment? |
 | --- | --- | --- |
-| Build/deploy | Artifact, image, Pod hoặc instance được thay đổi | Có |
-| Bật/tắt feature flag | Hành vi được chọn trong mã đã triển khai | Thường không, nếu ứng dụng hỗ trợ cập nhật flag động |
-| Thay đổi cấu hình hạ tầng | Replica, CPU/RAM, route, network policy hoặc storage | Tùy thay đổi |
-| Rollback ứng dụng | Phiên bản artifact hoặc cấu hình triển khai quay về bản trước | Có thao tác triển khai lại/đổi revision |
+| Build/deploy | Artifact, image, Pod, or instance is changed | Yes |
+| Toggle feature flag | Selected behavior inside already-deployed code | Usually no, if the application supports dynamic flag updates |
+| Infrastructure config change | Replicas, CPU/RAM, routes, network policies, or storage | Depends on the change |
+| Application rollback | Artifact version or deployment config reverts to a previous version | Requires redeployment/revision change |
 
-Feature flag không thay thế deployment strategy. Rolling Update vẫn quyết định cách thay Pod; Blue-Green vẫn quyết định cách chuyển môi trường; Canary vẫn điều khiển phạm vi traffic. Flag quyết định đoạn hành vi nào được chạy bên trong phiên bản đang nhận request.
+Feature flags do not replace deployment strategies. Rolling Update still decides how Pods are replaced; Blue-Green still decides how environments are switched; Canary still controls traffic scope. Flags decide which behavior path runs inside the version receiving requests.
 
-## 2. Các lợi ích và giới hạn của feature flag
+## 2. Benefits and Limitations of Feature Flags
 
-Feature flag hữu ích khi nhóm cần:
+Feature flags are useful when a team needs to:
 
-- Triển khai mã trước khi tính năng sẵn sàng cho toàn bộ người dùng.
-- Tách lịch deploy khỏi lịch phát hành sản phẩm.
-- Bật tính năng cho nhân viên, beta tester, tenant hoặc tỷ lệ người dùng được chọn.
-- Tắt nhanh một hành vi lỗi bằng kill switch trong khi giữ ứng dụng hoạt động.
-- Chạy thử nghiệm A/B với các biến thể có kiểm soát.
-- Thực hiện migration theo nhiều bước, chẳng hạn chuyển dần từ service cũ sang service mới.
-- Giảm rủi ro khi kết hợp Canary hoặc Blue-Green với các thay đổi hành vi.
+- Deploy code before a feature is ready for all users.
+- Decouple the deployment schedule from the product release schedule.
+- Enable a feature for employees, beta testers, tenants, or a selected percentage of users.
+- Quickly turn off faulty behavior with a kill switch while keeping the application running.
+- Run A/B experiments with controlled variants.
+- Perform multi-step migrations, such as gradually shifting from an old service to a new service.
+- Reduce risk when combining Canary or Blue-Green with behavioral changes.
 
-Flag cũng tạo thêm độ phức tạp. Mỗi flag có thể tạo ra nhiều nhánh hành vi, nhiều tổ hợp cần kiểm thử và nhiều cấu hình có thể lệch giữa môi trường. Flag tồn tại lâu có thể trở thành mã chết hoặc làm cho logic khó hiểu. Nếu không có chủ sở hữu, ngày hết hạn và quy trình dọn dẹp, hệ thống sẽ tích lũy nhiều flag không còn ai biết trạng thái mong muốn.
+Flags also introduce complexity. Each flag can create multiple behavior branches, multiple combinations that need testing, and configurations that can drift between environments. Long-lived flags can become dead code or make logic harder to understand. Without owners, expiration dates, and a cleanup process, the system accumulates flags whose intended state no one remembers.
 
-Flag không sửa được một lỗi trong mã đã triển khai nếu lỗi xảy ra trước khi kiểm tra flag, nằm ở khởi tạo ứng dụng hoặc ở dependency chung. Flag cũng không tự đảo ngược dữ liệu đã ghi, migration phá hủy hay message đã phát. Cần xác định phạm vi tác động của từng flag và cách phục hồi dữ liệu riêng.
+Flags cannot fix a bug in deployed code if the error occurs before the flag check, during application startup, or in a shared dependency. Flags also do not automatically reverse written data, destructive migrations, or emitted messages. Each flag's blast radius and separate data recovery approach must be defined.
 
-## 3. Phân loại feature flag theo mục đích
+## 3. Classifying Feature Flags by Purpose
 
-Không phải flag nào cũng có vòng đời hoặc yêu cầu vận hành giống nhau. Phân loại giúp chọn cách đặt tên, quyền thay đổi, thời hạn và chiến lược kiểm thử.
+Not all flags share the same lifecycle or operational requirements. Classification helps determine naming conventions, change permissions, lifetimes, and testing strategies.
 
-| Loại flag | Mục đích | Ví dụ | Vòng đời thường gặp |
+| Flag Type | Purpose | Example | Typical Lifecycle |
 | --- | --- | --- | --- |
-| **Release flag** | Ẩn tính năng chưa phát hành hoặc mở dần theo kế hoạch | `new_checkout_flow` | Tạm thời; xóa sau khi tính năng ổn định |
-| **Operational flag / kill switch** | Bật/tắt hành vi để bảo vệ dịch vụ khi có sự cố | `disable_recommendation_enrichment` | Có thể dài hạn; cần chủ sở hữu và runbook |
-| **Experiment flag** | Chia người dùng vào các biến thể để đo kết quả | `checkout_button_variant` | Theo thời gian thử nghiệm; xóa sau khi kết luận |
-| **Permission flag** | Kiểm soát tính năng theo quyền, gói dịch vụ hoặc hợp đồng | `advanced_export_enabled` | Có thể dài hạn; phải phối hợp authorization |
-| **Migration flag** | Điều khiển chuyển dần giữa hai implementation hoặc dependency | `read_from_new_catalog` | Tạm thời; xóa sau khi chuyển đổi hoàn tất |
+| **Release flag** | Hide an unreleased feature or roll it out gradually as planned | `new_checkout_flow` | Temporary; removed after the feature stabilizes |
+| **Operational flag / kill switch** | Toggle behavior on/off to protect the service during an incident | `disable_recommendation_enrichment` | Can be long-lived; requires an owner and runbook |
+| **Experiment flag** | Split users into variants to measure outcomes | `checkout_button_variant` | Tied to experiment duration; removed after conclusion |
+| **Permission flag** | Control features by role, service plan, or contract | `advanced_export_enabled` | Can be long-lived; must coordinate with authorization |
+| **Migration flag** | Control gradual transition between two implementations or dependencies | `read_from_new_catalog` | Temporary; removed after migration completes |
 
-Không dùng feature flag làm cơ chế phân quyền duy nhất. Flag có thể quyết định tính năng được hiển thị hoặc đường xử lý được chọn, nhưng API vẫn phải xác thực người dùng và kiểm tra quyền ở server. Một client sửa JavaScript hoặc gửi request trực tiếp không được phép vượt qua kiểm soát truy cập.
+Do not use feature flags as the sole authorization mechanism. A flag can decide which feature is displayed or which processing path is selected, but the API must still authenticate the user and check permissions on the server. A client modifying JavaScript or sending direct requests must never bypass access control.
 
-### Chọn đúng loại flag
+### Choosing the Right Flag Type
 
-- Dùng release flag khi mã đã deploy nhưng sản phẩm chưa muốn công bố tính năng.
-- Dùng kill switch cho một khả năng có thể cần tắt nhanh để bảo vệ SLO hoặc dependency.
-- Dùng experiment flag khi cần gán cohort ổn định và đo kết quả theo giả thuyết.
-- Dùng permission flag để phản ánh quyền sử dụng đã được xác định từ hệ thống entitlement/authorization.
-- Dùng migration flag để kiểm soát việc đọc/ghi qua hệ thống cũ và mới trong thời gian chuyển đổi.
+- Use a release flag when code is already deployed but the product team is not ready to announce the feature.
+- Use a kill switch for a capability that may need to be shut off quickly to protect SLOs or dependencies.
+- Use an experiment flag when you need stable cohort assignment and hypothesis-driven measurement.
+- Use a permission flag to reflect usage rights already determined by an entitlement/authorization system.
+- Use a migration flag to control reads/writes across old and new systems during a transition.
 
-Nếu một flag đang đảm nhiệm nhiều mục đích, ví dụ vừa kiểm soát quyền truy cập vừa làm kill switch, nên tách các quyết định đó để tránh người vận hành tắt nhầm quyền nghiệp vụ khi chỉ muốn giảm tải một dependency.
+If a single flag is serving multiple purposes—for example, controlling access permissions while also acting as a kill switch—split those decisions so operators do not accidentally revoke business entitlements when they only intend to shed load on a dependency.
 
-## 4. Thiết kế flag và quy tắc đặt tên
+## 4. Flag Design and Naming Conventions
 
-Tên flag nên mô tả hành vi hoặc mục tiêu, không gắn cứng với số phiên bản triển khai. Tên như `use_v2` nhanh chóng mất ý nghĩa khi có `v3`; tên như `new_shipping_pricing` mô tả được hành vi được điều khiển.
+Flag names should describe the behavior or goal rather than being hardcoded to deployment version numbers. A name like `use_v2` quickly loses meaning once `v3` exists; a name like `new_shipping_pricing` describes the controlled behavior.
 
-Một quy ước hữu ích:
+A helpful set of conventions:
 
-- Dùng tên ngắn, rõ và theo một kiểu chữ thống nhất, ví dụ `new_checkout_flow`.
-- Tránh tên mơ hồ như `enable_feature`, `test_flag` hoặc `temporary`.
-- Đặt flag ở phạm vi dịch vụ hoặc domain phù hợp để tránh trùng tên.
-- Ghi mô tả, loại flag, owner, ngày tạo, mục tiêu, ngày xem xét và điều kiện xóa.
-- Phân biệt giá trị mặc định khi không đọc được hệ thống flag với giá trị đang cấu hình trong control plane.
+- Use short, clear names in a consistent casing style, e.g., `new_checkout_flow`.
+- Avoid vague names like `enable_feature`, `test_flag`, or `temporary`.
+- Scope flags to the appropriate service or domain to avoid name collisions.
+- Record description, flag type, owner, creation date, goal, review date, and removal conditions.
+- Distinguish the default value when the flag system cannot be read from the configured value in the control plane.
 
-Ví dụ metadata cho một flag:
+Example metadata for a flag:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 | --- | --- |
 | Key | `new_shipping_pricing` |
 | Service | `checkout-api` |
 | Type | Release flag |
-| Owner | Nhóm Checkout |
+| Owner | Checkout Team |
 | Default | `false` |
-| Rollout | Nội bộ → 5% → 25% → 100% |
-| Created | Ngày tạo flag |
-| Review / expiry | Ngày đánh giá hoặc xóa dự kiến |
-| Rollback behavior | Tắt flag để quay về logic cũ nếu dữ liệu tương thích |
+| Rollout | Internal → 5% → 25% → 100% |
+| Created | Flag creation date |
+| Review / expiry | Planned review or removal date |
+| Rollback behavior | Disable flag to revert to old logic if data is compatible |
 
-Tên flag không nên tiết lộ dữ liệu cá nhân, tên khách hàng hoặc thông tin bảo mật. Giá trị flag cũng không phải nơi lưu secret, token hoặc dữ liệu nghiệp vụ.
+Flag names should not expose personal data, customer names, or security information. Flag values are also not a place to store secrets, tokens, or business data.
 
-## 5. Đọc và đánh giá flag trong ứng dụng
+## 5. Reading and Evaluating Flags in the Application
 
-Ứng dụng cần một cách truy xuất trạng thái flag. Có thể dùng cấu hình tĩnh theo môi trường, service quản lý flag tập trung hoặc SDK hỗ trợ đánh giá flag theo user/tenant. Lựa chọn phụ thuộc yêu cầu cập nhật động, số lượng service, độ trễ, tính sẵn sàng và khả năng audit.
+The application needs a way to retrieve flag states. Options include static environment-based config, a centralized flag management service, or an SDK that evaluates flags by user/tenant. The choice depends on dynamic update requirements, service count, latency, availability, and auditability.
 
-Ví dụ logic đơn giản:
+Simple logic example:
 
 ```javascript
 async function calculateShipping(order, context) {
@@ -128,23 +128,23 @@ async function calculateShipping(order, context) {
 }
 ```
 
-Giá trị `false` ở đây là fallback nếu SDK không có giá trị hoặc không đánh giá được flag. Với flag điều khiển tính năng mới có rủi ro cao, fallback thường nên giữ hành vi đã biết là ổn định. Với kill switch, fallback cần được chọn theo hậu quả của việc bật hay tắt; không có một mặc định phù hợp cho mọi loại flag.
+The `false` value here is the fallback if the SDK has no value or fails to evaluate the flag. For flags controlling high-risk new features, the fallback should usually preserve known-stable behavior. For a kill switch, the fallback must be chosen based on the consequences of enabling vs. disabling; no single default fits all flag types.
 
-### Tránh gọi flag service trên mọi request nếu không cần
+### Avoid Calling the Flag Service on Every Request When Unnecessary
 
-SDK thường duy trì cache cục bộ hoặc nhận cập nhật cấu hình theo streaming/polling. Điều này giảm độ trễ và tránh làm mỗi request phụ thuộc vào một network call tới flag service. Tuy nhiên, cache có thể cũ trong một khoảng thời gian. Cần hiểu:
+SDKs typically maintain a local cache or receive configuration updates via streaming/polling. This reduces latency and avoids making every request depend on a network call to the flag service. However, the cache can be stale for some period. You need to understand:
 
-- Cấu hình được cập nhật theo push hay polling.
-- Thời gian tối đa một instance có thể giữ giá trị cũ.
-- Hành vi khi SDK mất kết nối hoặc khởi động lần đầu chưa tải được cấu hình.
-- Cách xác minh tất cả replica đã nhận cùng một phiên bản cấu hình.
-- Cách ghi nhận flag key, variant và configuration version vào telemetry.
+- Whether configuration updates arrive via push or polling.
+- The maximum time an instance can hold a stale value.
+- Behavior when the SDK loses connectivity or starts up for the first time before fetching config.
+- How to verify that all replicas have received the same config version.
+- How to record flag key, variant, and configuration version in telemetry.
 
-Với quyết định cần nhất quán trong một workflow, nên đánh giá flag một lần ở ranh giới phù hợp và truyền kết quả/variant theo context đáng tin cậy. Nếu mỗi service tự đánh giá với cache khác nhau, một workflow có thể dùng nhiều biến thể ngoài dự kiến.
+For decisions that must remain consistent within a workflow, evaluate the flag once at the appropriate boundary and pass the result/variant through a trusted context. If each service evaluates independently with different caches, a single workflow might unexpectedly mix multiple variants.
 
-## 6. Đánh giá flag theo user, tenant hoặc thuộc tính
+## 6. Evaluating Flags by User, Tenant, or Attributes
 
-Flag có thể áp dụng cho tất cả người dùng hoặc chỉ một nhóm. Bộ đánh giá thường nhận một context gồm các thuộc tính cần thiết, ví dụ:
+Flags can apply to all users or only a specific group. Evaluators usually accept a context containing required attributes, for example:
 
 ```json
 {
@@ -156,178 +156,178 @@ Flag có thể áp dụng cho tất cả người dùng hoặc chỉ một nhóm
 }
 ```
 
-Đây là dữ liệu minh họa. Chỉ truyền những thuộc tính thực sự cần cho rule; không đưa email, số điện thoại hoặc thông tin nhạy cảm vào context nếu không có cơ sở cần thiết. Có thể dùng ID nội bộ hoặc khóa giả danh để phân nhóm.
+This is illustrative data. Pass only the attributes actually needed by the rules; do not include email addresses, phone numbers, or sensitive information in the context without valid justification. Internal IDs or pseudonymous keys can be used for grouping.
 
-Ví dụ rule:
+Example rules:
 
-| Điều kiện | Kết quả flag |
+| Condition | Flag Result |
 | --- | --- |
-| Môi trường development | Bật cho nhóm phát triển |
-| User thuộc nhóm nhân viên nội bộ | Bật |
-| Tenant nằm trong danh sách beta | Bật |
-| 5% user được chọn ổn định | Bật cho cohort Canary |
-| Các trường hợp còn lại | Tắt |
+| Development environment | Enabled for the development team |
+| User belongs to internal staff group | Enabled |
+| Tenant is on the beta list | Enabled |
+| 5% of users deterministically selected | Enabled for Canary cohort |
+| All other cases | Disabled |
 
-Để cohort ổn định, hệ thống thường dùng hashing hoặc persistent assignment theo khóa user/tenant. Nếu tỷ lệ rollout thay đổi, cần quyết định có giữ nhóm đã được gán trước đó hay phân nhóm lại. Với tenant, cần đánh giá phân phối tải vì một tenant lớn có thể tạo lượng request vượt xa tỷ lệ dự kiến.
+To keep cohorts stable, systems typically use hashing or persistent assignment keyed by user/tenant. When rollout percentages change, decide whether to retain previously assigned groups or reassign them. For tenants, evaluate load distribution because one large tenant can generate traffic far exceeding the expected percentage.
 
-Không tin thuộc tính do client tự khai báo nếu nó quyết định quyền hoặc cohort đặc biệt. Gateway hoặc backend cần lấy user/tenant từ identity đã xác thực và loại bỏ các header giả mạo.
+Do not trust client-declared attributes if they determine privileges or special cohorts. The gateway or backend must extract user/tenant from authenticated identity and strip spoofed headers.
 
-## 7. Kết hợp feature flag với Rolling Update, Blue-Green và Canary
+## 7. Combining Feature Flags with Rolling Update, Blue-Green, and Canary
 
-Feature flag điều khiển hành vi trong mã; deployment strategy điều khiển cách phiên bản được đưa vào cluster hoặc nhận traffic. Kết hợp đúng giúp giảm rủi ro, nhưng cũng tạo thêm trạng thái cần kiểm soát.
+Feature flags control behavior inside code; deployment strategies control how versions are introduced into a cluster or receive traffic. Combining them properly reduces risk, though it also introduces additional states to control.
 
-| Chiến lược triển khai | Vai trò của feature flag | Ví dụ |
+| Deployment Strategy | Role of Feature Flag | Example |
 | --- | --- | --- |
-| Recreate | Giữ hành vi mới tắt khi Pod mới khởi động; bật sau khi kiểm tra | Deploy `v2` trong cửa sổ bảo trì, sau đó bật tính năng mới |
-| Rolling Update | Cho phép Pod cũ/mới cùng chạy nhưng chỉ bật hành vi mới khi tương thích | `v2` deploy trước với flag OFF; bật sau khi mọi Pod hỗ trợ flag |
-| Blue-Green | Kiểm tra Green khi flag OFF, sau đó bật flag cho Green trước hoặc sau cutover theo kế hoạch | Green được smoke test với code mới nhưng hành vi cũ, rồi kích hoạt tính năng |
-| Canary | Kết hợp traffic cohort và flag cohort để giới hạn người dùng thử | Chỉ user thuộc beta cohort nhận hành vi mới dù request đã tới `v2` |
+| Recreate | Keep new behavior off while new Pods start; enable after verification | Deploy `v2` during maintenance window, then turn on new feature |
+| Rolling Update | Allow old/new Pods to coexist while enabling new behavior only when compatible | Deploy `v2` first with flag OFF; enable once all Pods support the flag |
+| Blue-Green | Test Green with flag OFF, then enable flag for Green before or after cutover as planned | Green undergoes smoke tests with new code but old behavior, then feature is activated |
+| Canary | Combine traffic cohort and flag cohort to limit test users | Only beta-cohort users receive new behavior even when requests reach `v2` |
 
-Không nên dùng flag như một cách giả lập routing nếu mục tiêu là kiểm tra hạ tầng hoặc network path. Một request vẫn có thể vào cùng Pod nhưng flag chọn hành vi khác; điều này khác với việc định tuyến request tới hai phiên bản độc lập.
+Do not use a flag to simulate routing if the goal is to test infrastructure or network paths. A request may still hit the same Pod while a flag selects different behavior; that is different from routing requests to two independent versions.
 
-### Tránh trạng thái không tương thích giữa Pod
+### Avoiding Incompatible States Between Pods
 
-Trong Rolling Update, có thể có Pod `v1` chưa biết flag key và Pod `v2` có code mới. Nếu flag service bật flag ngay lập tức, một số request có thể chạy code mới trong Pod không hỗ trợ. Vì vậy, dùng trình tự:
+During a Rolling Update, `v1` Pods that do not yet recognize the flag key may coexist with `v2` Pods running the new code. If the flag service turns the flag on immediately, some requests may hit Pods that do not support the new path. Therefore, follow this sequence:
 
-1. Deploy code có khả năng hiểu flag nhưng giữ flag OFF.
-2. Chờ mọi Pod/worker liên quan đã chạy phiên bản hỗ trợ flag.
-3. Xác minh metric theo release và readiness.
-4. Bật flag theo cohort hoặc tỷ lệ đã định.
-5. Theo dõi và có thể tắt flag nếu cần.
+1. Deploy code capable of reading the flag while keeping the flag OFF.
+2. Wait until all relevant Pods/workers are running the flag-aware version.
+3. Verify release metrics and readiness.
+4. Enable the flag for the planned cohort or percentage.
+5. Monitor and disable the flag if needed.
 
-Nếu không thể bảo đảm các phiên bản cùng hiểu flag hoặc cùng schema, cần giữ flag OFF cho tới khi rollout hoàn tất hoặc thiết kế tương thích giữa các phiên bản.
+If you cannot guarantee that coexisting versions understand the flag or schema consistently, keep the flag OFF until rollout completes or design cross-version compatibility.
 
-## 8. Dùng flag làm kill switch
+## 8. Using Flags as a Kill Switch
 
-Kill switch là flag vận hành cho phép vô hiệu hóa một tính năng hoặc đường xử lý khi có sự cố. Ví dụ, nếu hệ thống gợi ý sản phẩm gọi một dependency đang quá tải, nhóm có thể tắt `recommendation_enrichment` để API chính tiếp tục phục vụ.
+A kill switch is an operational flag that disables a feature or processing path during an incident. For example, if product recommendations call an overloaded dependency, the team can disable `recommendation_enrichment` so the main API keeps serving.
 
-Một kill switch cần có:
+A kill switch requires:
 
-- Hành vi OFF được định nghĩa rõ: bỏ qua dependency, dùng fallback hay trả kết quả tối giản.
-- Giá trị fallback an toàn nếu flag service không khả dụng.
-- Người/nhóm có quyền thay đổi và audit log.
-- Dashboard thể hiện trạng thái flag và số request đi qua từng nhánh.
-- Runbook ghi điều kiện kích hoạt, người quyết định và cách xác nhận sau khi tắt.
-- Kiểm thử định kỳ để bảo đảm flag vẫn có tác dụng và không bị mã mới bỏ qua.
+- Clearly defined OFF behavior: skip dependency, use fallback, or return minimal results.
+- A safe fallback value if the flag service is unavailable.
+- Designated personnel/teams with change permissions and audit logging.
+- Dashboards showing flag status and request counts per branch.
+- A runbook documenting activation criteria, decision-makers, and post-disable verification steps.
+- Periodic drills/tests to ensure the flag still works and has not been bypassed by new code.
 
-Kill switch không nên là nút tắt chung cho toàn ứng dụng nếu chỉ một dependency hoặc một chức năng có vấn đề. Chia nhỏ phạm vi giúp giảm tác động tới các luồng không liên quan.
+A kill switch should not be a single global off-switch for the entire application when only one dependency or function is failing. Narrowing the scope limits impact on unrelated flows.
 
-Không đặt thao tác tắt flag sau một đường xử lý đã bị treo hoặc phụ thuộc vào chính dependency đang lỗi. Flag cần được đánh giá đủ sớm và có đường cập nhật không phụ thuộc vào thành phần cần vô hiệu hóa.
+Do not place the flag check after a path that is already hung or dependent on the failing dependency itself. The flag must be evaluated early enough and have an update path independent of the component being disabled.
 
-## 9. Quản lý cấu hình và quyền thay đổi flag
+## 9. Managing Configuration and Flag Change Permissions
 
-Flag có thể ảnh hưởng trực tiếp tới hành vi production, vì vậy thay đổi flag cũng là một thay đổi vận hành cần kiểm soát. Hệ thống quản lý flag nên hỗ trợ phân quyền, môi trường, audit và lịch sử cấu hình.
+Flags can directly affect production behavior, so changing a flag is an operational change that must be controlled. A flag management system should support access control, environment separation, auditing, and configuration history.
 
-Các nguyên tắc nên áp dụng:
+Recommended principles:
 
-- **Tách môi trường:** development, staging và production có cấu hình riêng; không tự động sao chép trạng thái production sang môi trường khác.
-- **Least privilege:** người dùng chỉ được thay đổi flag trong phạm vi dịch vụ/môi trường được giao.
-- **Audit:** ghi ai thay đổi, thời điểm, giá trị trước/sau và lý do.
-- **Review:** flag ảnh hưởng tới thanh toán, dữ liệu hoặc quyền truy cập cần có quy trình phê duyệt phù hợp.
-- **Change history:** có thể xem và khôi phục cấu hình trước đó.
-- **Validation:** kiểm tra rule, context và giá trị mặc định trước khi áp dụng.
-- **Secret management:** không lưu credential hoặc khóa bí mật trong flag value.
+- **Environment isolation:** development, staging, and production have separate configs; never automatically copy production state to other environments or vice versa.
+- **Least privilege:** users can only modify flags within their assigned service/environment scope.
+- **Audit:** record who changed what, when, before/after values, and reason.
+- **Review:** flags affecting payments, data, or access control require an appropriate approval workflow.
+- **Change history:** ability to view and restore previous configurations.
+- **Validation:** check rules, context, and default values before applying.
+- **Secret management:** never store credentials or secret keys in flag values.
 
-Với flag có tác động lớn, nên có giới hạn tỷ lệ hoặc phạm vi bật tối đa để tránh một thao tác nhầm mở tính năng cho toàn bộ người dùng. Cần có quy trình khẩn cấp riêng nhưng vẫn ghi audit sau khi thực hiện.
+For high-impact flags, enforce rate or max-exposure limits to prevent an accidental click from enabling a feature for all users. Maintain a separate emergency procedure that still records audit trails afterward.
 
-## 10. Tương thích dữ liệu khi bật hoặc tắt flag
+## 10. Data Compatibility When Toggling Flags On or Off
 
-Tắt flag chỉ chuyển luồng xử lý trong mã. Nó không tự hoàn tác dữ liệu đã được ghi khi flag bật.
+Turning a flag off only switches the execution path in code. It does not automatically undo data already written while the flag was on.
 
-Ví dụ, `new_shipping_pricing` đã ghi thêm cột `pricing_version` hoặc phát event mới. Nếu sau đó tắt flag và quay về logic cũ, hệ thống cũ vẫn phải đọc được bản ghi và event đã được tạo. Cần kiểm tra:
+For example, `new_shipping_pricing` may have populated a new `pricing_version` column or emitted a new event. If you later turn off the flag and revert to old logic, the old system must still be able to read records and events already created. Check:
 
-- Flag OFF có đọc được dữ liệu do flag ON tạo ra không?
-- Có cần giữ cả cột/schema cũ và mới trong cửa sổ rollback không?
-- Có thao tác ghi nào không thể đảo ngược như charge tiền, gửi email hoặc phát webhook không?
-- Event mới có tương thích với consumer cũ không?
-- Nếu bật lại flag, trạng thái dữ liệu có nhất quán không?
-- Có cần backfill, đối soát hoặc migration riêng khi kết thúc rollout không?
+- Can the OFF path read data produced by the ON path?
+- Do both old and new columns/schemas need to be preserved during the rollback window?
+- Are there irreversible writes such as charging cards, sending emails, or firing webhooks?
+- Are new events compatible with old consumers?
+- If the flag is turned back on later, will data state remain consistent?
+- Is separate backfill, reconciliation, or migration required at the end of rollout?
 
-Với thay đổi schema, tiếp tục dùng **expand → migrate → contract**. Thêm cấu trúc mới theo cách tương thích, triển khai code có thể đọc cả hai dạng, backfill và đối soát, rồi chỉ xóa cấu trúc cũ sau khi hết cửa sổ rollback và không còn consumer phụ thuộc.
+For schema changes, continue using **expand → migrate → contract**. Add new structures in a backward-compatible way, deploy code that can read both formats, backfill and reconcile, and only drop old structures after the rollback window expires and no consumers depend on them.
 
-Không dùng feature flag để che một migration phá hủy đã chạy. Nếu dữ liệu mới không thể đọc bởi code cũ, cần roll forward hoặc phương án phục hồi dữ liệu có kiểm soát.
+Do not use a feature flag to mask a destructive migration that has already run. If new data cannot be read by old code, you need a roll-forward fix or a controlled data recovery plan.
 
-## 11. Kiểm thử các trạng thái flag
+## 11. Testing Flag States
 
-Một flag làm tăng số nhánh có thể chạy trong ứng dụng. Với một flag boolean đơn giản, đã có hai trạng thái; với nhiều flag, số tổ hợp có thể tăng nhanh. Không phải tổ hợp nào cũng hợp lệ, vì vậy cần xác định ma trận kiểm thử theo rủi ro.
+A flag increases the number of possible execution branches in an application. A single boolean flag creates two states; multiple flags can cause combinations to grow rapidly. Not all combinations are valid, so define a risk-based test matrix.
 
-| Trường hợp | Mục tiêu kiểm tra |
+| Case | Test Objective |
 | --- | --- |
-| Flag OFF | Hành vi cũ vẫn hoạt động và không gọi đường xử lý mới |
-| Flag ON | Hành vi mới chạy đúng với dữ liệu hợp lệ và trường hợp biên |
-| Flag không tồn tại | Ứng dụng dùng fallback đã định nghĩa |
-| Flag service mất kết nối | Request tiếp tục theo chính sách cache/fallback; không treo vô hạn |
-| Cấu hình cập nhật giữa lúc chạy | Các instance hội tụ trong thời gian chấp nhận được |
-| User/tenant đổi context | Không áp dụng nhầm cohort hoặc rò rỉ trạng thái giữa tenant |
-| Kill switch được bật | Đường xử lý nguy hiểm dừng và fallback hoạt động |
-| Rollback code | Phiên bản cũ xử lý được dữ liệu đã tạo khi flag ON |
+| Flag OFF | Old behavior continues working and never invokes the new path |
+| Flag ON | New behavior works properly with valid inputs and edge cases |
+| Missing flag | Application uses the defined fallback |
+| Flag service disconnected | Requests proceed per cache/fallback policy without hanging indefinitely |
+| Runtime config update | Instances converge within an acceptable timeframe |
+| User/tenant context switch | No misapplied cohorts or cross-tenant state leakage |
+| Kill switch triggered | Risky path stops and fallback operates properly |
+| Code rollback | Old version handles data created while flag was ON |
 
-Nên có unit test cho cả nhánh ON/OFF, integration test với SDK/config provider và smoke test cho các luồng nghiệp vụ. Đối với flag theo cohort, kiểm tra cả user thuộc và không thuộc cohort, cũng như trường hợp thiếu identity.
+Write unit tests for both ON and OFF branches, integration tests with the SDK/config provider, and smoke tests for business flows. For cohort-based flags, test both included and excluded users as well as missing-identity cases.
 
-Không nhất thiết chạy toàn bộ tổ hợp của mọi flag nếu số lượng lớn. Có thể phân loại flag theo mức độ ảnh hưởng, chọn các tổ hợp quan trọng và tự động phát hiện flag đã hết hạn để dọn dẹp.
+You do not necessarily need to test every combination of every flag when there are many. Classify flags by impact, pick critical combinations, and automatically detect expired flags for cleanup.
 
-## 12. Quan sát flag trong production
+## 12. Observing Flags in Production
 
-Metric ứng dụng nên thể hiện phiên bản mã và trạng thái flag/variant liên quan. Nếu chỉ ghi `release=v2`, nhóm có thể không biết request đang chạy nhánh mới hay cũ.
+Application metrics should expose both the code version and the relevant flag/variant state. If telemetry only logs `release=v2`, the team cannot tell whether a request ran the new or old branch.
 
-Các thông tin hữu ích gồm:
+Useful telemetry fields include:
 
 - `service`, `release_id`, `environment`.
-- `flag_key` và `variant` hoặc trạng thái ON/OFF.
-- Cohort hoặc nhóm tenant ở dạng định danh giả danh, không phải thông tin cá nhân rõ.
-- Request count, error rate và latency theo nhánh.
-- Kết quả nghiệp vụ: đơn thành công, giao dịch thất bại, tỷ lệ hoàn tất workflow.
-- Lỗi đánh giá flag, thời gian cache và phiên bản cấu hình.
+- `flag_key` and `variant` or ON/OFF state.
+- Pseudonymous cohort or tenant group identifier—never raw personal information.
+- Request count, error rate, and latency broken down by branch.
+- Business outcomes: successful orders, failed transactions, workflow completion rates.
+- Flag evaluation errors, cache age, and configuration version.
 
-Tránh đưa user ID, email, token hoặc giá trị context nhạy cảm vào metric label vì có thể tạo cardinality cao và rò rỉ dữ liệu. Dùng trace/log có kiểm soát hoặc ID giả danh khi cần điều tra.
+Avoid putting user IDs, emails, tokens, or sensitive context values into metric labels, as this creates high cardinality and leaks data. Use controlled traces/logs or pseudonymous IDs when investigating.
 
-Khi bật flag, quan sát cả nhánh ON lẫn OFF và so sánh với baseline. Nếu chỉ nhìn tổng metric, lỗi trong một cohort nhỏ có thể bị che khuất bởi lưu lượng còn lại.
+When enabling a flag, observe both ON and OFF branches and compare against baseline. Looking only at aggregate metrics can allow errors in a small cohort to be masked by the rest of the traffic.
 
-## 13. Vòng đời flag và dọn dẹp
+## 13. Flag Lifecycle and Cleanup
 
-Flag không nên tồn tại vô thời hạn nếu nó chỉ phục vụ một đợt phát hành. Mỗi flag cần vòng đời và người chịu trách nhiệm.
+A flag should not live indefinitely if it only exists for a release. Every flag needs a lifecycle and an accountable owner.
 
 ```text
-Đề xuất flag
+Propose flag
      |
      v
-Tạo key, owner, loại và ngày xem xét
+Create key, owner, type, and review date
      |
      v
-Deploy code với trạng thái OFF
+Deploy code with flag OFF
      |
      v
-Kiểm thử và mở theo cohort
+Test and roll out by cohort
      |
      v
-Đánh giá / mở rộng / tắt
+Evaluate / expand / disable
      |
      v
-Chốt hành vi mặc định
+Lock in default behavior
      |
      v
-Xóa nhánh cũ và flag khỏi code/config
+Remove old branch and flag from code/config
      |
      v
-Kiểm thử, deploy và cập nhật tài liệu
+Test, deploy, and update documentation
 ```
 
-Quy trình kết thúc flag:
+Flag retirement process:
 
-1. Xác nhận tính năng đã được phát hành hoàn toàn hoặc thử nghiệm đã kết thúc.
-2. Chọn hành vi mặc định cuối cùng và cập nhật cấu hình.
-3. Xóa nhánh code không còn dùng, SDK evaluation và rule không còn cần thiết.
-4. Xóa flag khỏi control plane sau khi các phiên bản ứng dụng không còn tham chiếu.
-5. Chạy test và deploy để bảo đảm mã không còn phụ thuộc flag.
-6. Cập nhật owner/status trong danh mục flag hoặc release record.
+1. Confirm the feature is fully released or the experiment has concluded.
+2. Choose the final default behavior and update configuration.
+3. Remove unused code branches, SDK evaluations, and obsolete rules.
+4. Delete the flag from the control plane once running application versions no longer reference it.
+5. Run tests and deploy to verify the codebase no longer depends on the flag.
+6. Update owner/status in the flag catalog or release record.
 
-Không xóa flag ở control plane trước khi mọi instance đã ngừng tham chiếu nếu SDK có thể trả về fallback ngoài dự kiến. Ngược lại, không giữ nhánh code cũ mãi sau khi flag luôn ON; nhánh thừa làm tăng chi phí bảo trì và số trạng thái cần kiểm thử.
+Do not delete a flag from the control plane before all instances have stopped referencing it if the SDK might return an unexpected fallback. Conversely, do not leave old code branches around forever after a flag is permanently ON; leftover branches increase maintenance cost and test state explosion.
 
-Operational flag hoặc permission flag có thể cần tồn tại dài hạn, nhưng vẫn cần owner, review định kỳ và tài liệu về hành vi khi ON/OFF.
+Operational flags or permission flags may need to stay long-term, but they still require an owner, periodic reviews, and documentation of ON/OFF behavior.
 
-## 14. Ví dụ triển khai flag trên Kubernetes
+## 14. Example Flag Implementation on Kubernetes
 
-Kubernetes ConfigMap có thể cung cấp giá trị cấu hình đơn giản cho ứng dụng. Ví dụ:
+A Kubernetes ConfigMap can provide simple configuration values to an application. For example:
 
 ```yaml
 apiVersion: v1
@@ -339,7 +339,7 @@ data:
   NEW_SHIPPING_PRICING: "false"
 ```
 
-Deployment có thể đọc giá trị qua biến môi trường:
+A Deployment can read the value via environment variables:
 
 ```yaml
 apiVersion: apps/v1
@@ -368,88 +368,88 @@ spec:
                   key: NEW_SHIPPING_PRICING
 ```
 
-Ví dụ trên dùng ConfigMap để minh họa. Biến môi trường trong container thường được đọc khi process khởi động; sửa ConfigMap không tự cập nhật biến môi trường của process đang chạy. Có thể cần restart Pod hoặc dùng cơ chế reload cấu hình riêng. Nếu cần bật/tắt nhanh mà không restart, dùng flag service/SDK hoặc ứng dụng theo dõi file/config update với semantics được kiểm thử.
+This example uses a ConfigMap for illustration. Environment variables inside a container are typically read at process startup; editing a ConfigMap does not automatically update environment variables in running processes. You may need to restart Pods or use a dedicated config-reload mechanism. If you need fast toggling without restarts, use a flag service/SDK or have the application watch file/config updates with tested semantics.
 
-ConfigMap không phải kho secret và không cung cấp đầy đủ tính năng phân nhóm, audit hay rollout theo user. Với flag production cần thay đổi thường xuyên, hãy cân nhắc hệ thống quản lý feature flag chuyên dụng hoặc control plane cấu hình có phân quyền.
+A ConfigMap is not a secrets store and does not natively provide cohort targeting, auditing, or per-user rollouts. For production flags that change frequently, consider a dedicated feature flag management system or a role-controlled configuration control plane.
 
-### Tách flag theo môi trường
+### Separating Flags by Environment
 
-Không dùng chung một ConfigMap hoặc project flag cho development và production nếu điều đó có thể khiến thao tác thử nghiệm ảnh hưởng production. Mỗi môi trường nên có cấu hình riêng, tên/ID môi trường rõ ràng và quyền truy cập tương ứng. Trước khi bật flag production, xác minh đúng service, project và environment.
+Do not share a single ConfigMap or flag project between development and production if experimental changes could affect production. Each environment should have its own config, distinct environment name/ID, and matching access permissions. Before toggling a production flag, verify the exact service, project, and environment.
 
-## 15. Quy trình bật tính năng an toàn
+## 15. Safe Feature Enablement Workflow
 
-Một quy trình có thể áp dụng cho release flag:
+A workflow you can apply to release flags:
 
-1. **Chuẩn bị:** xác định owner, mục tiêu, nhóm người dùng, ngưỡng thành công và điều kiện tắt.
-2. **Deploy:** triển khai mã có nhánh ON/OFF; giữ flag OFF mặc định.
-3. **Xác minh nền:** kiểm tra mọi Pod/worker hỗ trợ flag và có cùng schema/cấu hình cần thiết.
-4. **Internal enablement:** bật cho nhân viên hoặc nhóm kiểm thử được chọn.
-5. **Canary enablement:** mở cho cohort nhỏ; theo dõi lỗi, latency, tài nguyên và kết quả nghiệp vụ theo flag variant.
-6. **Progressive rollout:** tăng phạm vi theo từng chặng khi đủ mẫu và mọi ngưỡng đạt.
-7. **Full release:** bật cho toàn bộ đối tượng đủ điều kiện và tiếp tục quan sát sau khi mở rộng.
-8. **Cleanup:** chốt hành vi mặc định, xóa nhánh cũ và flag tạm thời sau thời hạn đã định.
+1. **Prepare:** define owner, goal, target user groups, success thresholds, and disable criteria.
+2. **Deploy:** deploy code containing ON/OFF branches; keep flag OFF by default.
+3. **Verify baseline:** check that all Pods/workers support the flag and share the required schema/config.
+4. **Internal enablement:** turn on for employees or selected test groups.
+5. **Canary enablement:** open to a small cohort; monitor errors, latency, resources, and business outcomes by flag variant.
+6. **Progressive rollout:** expand scope in stages once sample sizes are sufficient and thresholds are met.
+7. **Full release:** enable for all eligible targets and keep monitoring after expansion.
+8. **Cleanup:** lock in default behavior, remove old branches and temporary flags past the scheduled deadline.
 
-Nếu phát hiện lỗi, tắt flag theo runbook, xác minh nhánh cũ hoạt động và kiểm tra dữ liệu do nhánh mới đã tạo. Nếu lỗi nằm trong code dùng chung hoặc khởi tạo process, cần rollback ứng dụng hoặc phát hành bản sửa; tắt flag có thể không đủ.
+If an error occurs, disable the flag per the runbook, verify the old branch works, and inspect data written by the new branch. If the bug resides in shared code or process startup, roll back the application or ship a fix; turning off the flag may not be enough.
 
-## 16. Thực hành: tách triển khai và phát hành tính năng tính phí vận chuyển
+## 16. Lab: Decoupling Deployment and Release of Shipping Pricing
 
-**Bối cảnh:** `checkout-api:v1` đang tính phí theo quy tắc hiện tại. Nhóm phát triển `v2` với thuật toán mới và thêm flag `new_shipping_pricing`. Ứng dụng chạy ba replica trên Kubernetes; database được dùng chung và cần tương thích với cả hai nhánh.
+**Scenario:** `checkout-api:v1` currently calculates shipping fees using existing rules. The team develops `v2` with a new algorithm and adds the `new_shipping_pricing` flag. The application runs three replicas on Kubernetes; the database is shared and must remain compatible with both branches.
 
-### Phần A — Thiết kế flag
+### Part A — Flag Design
 
-1. Ghi mục đích, loại flag, owner, default, nhóm người dùng và ngày xem xét.
-2. Xác định nhánh OFF tiếp tục dùng logic cũ và nhánh ON dùng logic mới.
-3. Xác định các metric cần theo dõi: lỗi, p95, phí tính ra, đơn tạo thành công và chênh lệch đối soát.
-4. Xác định điều kiện bật, tăng tỷ lệ, dừng và rollback.
+1. Document purpose, flag type, owner, default, target groups, and review date.
+2. Define that the OFF branch keeps using legacy logic and the ON branch uses new logic.
+3. Define metrics to track: errors, p95, calculated fees, successful orders, and reconciliation discrepancies.
+4. Define criteria to enable, increase percentage, halt, and roll back.
 
-### Phần B — Deploy mã khi flag OFF
+### Part B — Deploy Code with Flag OFF
 
-1. Triển khai `checkout-api:v2` với flag OFF.
-2. Xác minh tất cả Pod Ready và đang chạy cùng release hỗ trợ flag.
-3. Gọi luồng checkout và xác nhận kết quả vẫn theo logic cũ.
-4. Kiểm tra flag service/config provider; xác nhận fallback khi không đọc được cấu hình.
+1. Deploy `checkout-api:v2` with the flag OFF.
+2. Verify all Pods are Ready and running the same flag-aware release.
+3. Invoke the checkout flow and confirm results still follow legacy logic.
+4. Test the flag service/config provider; verify fallback when configuration cannot be read.
 
-### Phần C — Bật theo cohort
+### Part C — Cohort Enablement
 
-1. Bật flag cho nhóm nhân viên nội bộ.
-2. Kiểm tra tính phí trên bộ dữ liệu đại diện và so sánh với kết quả mong đợi.
-3. Mở cho cohort nhỏ, ví dụ 5% user được gán ổn định.
-4. Quan sát metric riêng cho nhánh ON/OFF và kiểm tra dữ liệu đã ghi.
-5. Tăng phạm vi theo từng chặng khi đủ mẫu và ngưỡng đạt.
+1. Enable the flag for internal staff.
+2. Validate fee calculations against a representative dataset and compare with expected outputs.
+3. Open to a small cohort, e.g., 5% deterministically assigned users.
+4. Monitor separate metrics for ON/OFF branches and inspect written records.
+5. Expand scope in stages once sample size and thresholds are satisfied.
 
-### Phần D — Thử kill switch
+### Part D — Test the Kill Switch
 
-Trong môi trường thực hành, tạo một lỗi có kiểm soát ở nhánh ON, ví dụ kết quả tính phí vượt ngưỡng sai lệch đã định. Tắt flag và xác minh request mới quay về logic cũ. Kiểm tra request đang xử lý, cache flag, mọi replica và dữ liệu đã được ghi bởi nhánh mới.
+In the lab environment, inject a controlled error in the ON branch, such as fee calculations exceeding a defined deviation threshold. Turn off the flag and verify new requests return to legacy logic. Check in-flight requests, flag cache, all replicas, and data already written by the new branch.
 
-### Phần E — Kết thúc vòng đời flag
+### Part E — End the Flag Lifecycle
 
-Sau khi tính năng ổn định và được phát hành toàn bộ, chọn logic mới làm hành vi mặc định, xóa nhánh cũ và flag release khỏi code. Chạy test, deploy bản dọn dẹp và cập nhật danh mục flag. Nếu flag là kill switch dài hạn, giữ lại nhưng chuyển sang quy trình vận hành có owner và runbook.
+Once the feature is stable and fully released, set the new logic as the default behavior and remove the legacy branch and release flag from code. Run tests, deploy the cleanup build, and update the flag catalog. If the flag is a long-term kill switch, keep it but transition it to an operational process with an owner and runbook.
 
-### Phiếu ghi kết quả
+### Result Record Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Record |
 | --- | --- |
-| Flag | Key, type, owner, default, environment và ngày review |
-| Deploy | Release/image, số Pod hỗ trợ flag và thời điểm rollout |
-| Trạng thái ban đầu | Flag OFF; hành vi cũ hoạt động |
-| Cohort | User/tenant được bật, quy tắc gán và tỷ lệ |
-| Chỉ số | Error rate, p95/p99, CPU/RAM và kết quả nghiệp vụ theo variant |
-| Kill switch | Thời gian thay đổi, thời gian hội tụ và kết quả sau khi tắt |
-| Dữ liệu | Schema, bản ghi/event đã tạo và khả năng tương thích khi OFF |
-| Cleanup | Nhánh code, flag tạm thời và cấu hình đã dọn hoặc lý do giữ lại |
+| Flag | Key, type, owner, default, environment, and review date |
+| Deployment | Release/image, number of flag-aware Pods, and rollout timestamp |
+| Initial state | Flag OFF; old behavior working |
+| Cohort | Enabled users/tenants, assignment rules, and percentage |
+| Metrics | Error rate, p95/p99, CPU/RAM, and business outcomes by variant |
+| Kill switch | Toggle timestamp, convergence time, and post-disable behavior |
+| Data | Schema, created records/events, and compatibility when OFF |
+| Cleanup | Code branches, temporary flags, and configs removed or justification to keep |
 
-## 17. Tiêu chí hoàn thành bài thực hành
+## 17. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete this lesson when they can:
 
-1. Giải thích sự khác nhau giữa deploy mã và bật tính năng.
-2. Phân loại release, operational, experiment, permission và migration flag.
-3. Thiết kế key, default, owner, cohort, thời hạn và điều kiện tắt.
-4. Triển khai mã với flag OFF rồi bật độc lập theo nhóm người dùng.
-5. Kết hợp feature flag với Rolling Update, Blue-Green hoặc Canary mà không tạo trạng thái Pod không tương thích.
-6. Dùng kill switch và xác minh hành vi fallback khi flag service mất kết nối.
-7. Theo dõi metric theo release và flag variant; bảo vệ context và dữ liệu người dùng.
-8. Giải thích vì sao tắt flag không tự hoàn tác dữ liệu hoặc side effect đã xảy ra.
-9. Dọn release flag đúng thời điểm và duy trì owner/runbook cho operational flag.
+1. Explain the difference between deploying code and enabling a feature.
+2. Classify release, operational, experiment, permission, and migration flags.
+3. Design keys, defaults, owners, cohorts, expiration dates, and disable conditions.
+4. Deploy code with flags OFF, then enable independently by user group.
+5. Combine feature flags with Rolling Update, Blue-Green, or Canary without creating incompatible Pod states.
+6. Use a kill switch and verify fallback behavior when the flag service disconnects.
+7. Track metrics by release and flag variant while protecting context and user data.
+8. Explain why disabling a flag does not automatically undo data or side effects that have already occurred.
+9. Clean up release flags on time and maintain owners/runbooks for operational flags.
 
-Feature flag tách thời điểm mã được triển khai khỏi thời điểm hành vi mới được kích hoạt. Khi được thiết kế với fallback rõ ràng, cohort ổn định, telemetry theo nhánh và vòng đời có owner, flag giúp nhóm phát hành từng bước và phản ứng nhanh khi tính năng mới gây vấn đề. Hiệu quả đó chỉ đạt được khi nhóm vẫn kiểm soát tương thích dữ liệu, quyền thay đổi và việc dọn các flag đã hết mục đích.
+Feature flags decouple when code is deployed from when new behavior is activated. When designed with clear fallbacks, stable cohorts, per-branch telemetry, and an owned lifecycle, flags let teams release incrementally and respond rapidly when a new feature causes trouble. That effectiveness is only realized when teams also control data compatibility, change permissions, and cleanup of flags that have served their purpose.

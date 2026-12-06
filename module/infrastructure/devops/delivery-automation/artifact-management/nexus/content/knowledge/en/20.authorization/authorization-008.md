@@ -1,31 +1,31 @@
-# Tránh cấp wildcard hoặc quyền quản trị cho tài khoản CI
+# Avoiding Wildcard or Administrative Permissions for CI Accounts
 
-## 1. Vì sao tài khoản CI không nên có quyền quản trị?
+## 1. Why Shouldn't CI Accounts Have Administrative Permissions?
 
-Máy build và pipeline release thường cần đọc dependency, tải base image hoặc đẩy package lên một repository hosted. Những thao tác đó không yêu cầu quyền quản trị toàn bộ **Sonatype Nexus Repository**. Tuy nhiên, trong thực tế, một pipeline bị lỗi 403 đôi khi được xử lý bằng cách gán role administrator hoặc privilege wildcard để “chạy cho nhanh”.
+Build machines and release pipelines typically need to read dependencies, pull base images, or push packages to a hosted repository. Those operations do not require administrative privileges across all of **Sonatype Nexus Repository**. In practice, however, a pipeline returning 403 is sometimes "fixed" by assigning an administrator role or wildcard privileges to "get it working quickly."
 
-Đây là quyết định nguy hiểm. Nếu token CI bị lộ hoặc runner bị chiếm quyền, kẻ tấn công có thể tận dụng quyền của account để đọc package riêng tư, thay thế artifact, xóa nội dung, sửa repository, thay đổi user/role hoặc tạo thêm đường truy cập.
+This is a dangerous decision. If a CI token is leaked or a runner is compromised, an attacker can leverage the account's permissions to read private packages, replace artifacts, delete content, modify repositories, alter users/roles, or create additional access paths.
 
-Trong Nexus, quyền được cấp qua privilege và role theo mô hình RBAC. Các quyền thường **cộng dồn**: một role read-only không thể phủ định privilege add/delete được cấp từ role khác. Wildcard có thể bao gồm nhiều action hơn dự kiến; quyền quản trị còn cho phép thay đổi chính sách và danh tính trong repository manager.
+In Nexus, permissions are granted through privileges and roles under RBAC. Permissions are generally **additive**: a read-only role cannot negate `add`/`delete` privileges granted by another role. Wildcards can encompass more actions than expected; administrative privileges also permit modifying policies and identities in the repository manager.
 
-Bài học thuộc chương **Phân quyền**, trong module vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành. Trọng tâm là thiết kế role CI tối thiểu, nhận diện wildcard/admin privilege, giới hạn theo repository/namespace, kiểm thử quyền được phép và bị từ chối, đồng thời xử lý an toàn khi pipeline nhận 403.
+This lesson belongs to the **Authorization** chapter of the Sonatype Nexus Repository operations module for managing, distributing, and controlling artifacts in build and release pipelines. It focuses on designing minimal CI roles, spotting wildcard/admin privileges, scoping by repository/namespace, testing allowed and denied permissions, and safely resolving 403 errors in pipelines.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao CI runner và release pipeline không nên dùng nx-admin hoặc wildcard toàn cục.
-2. Phân biệt read, browse, add, edit, delete và repository-admin privilege.
-3. Tạo role riêng cho build reader, publisher và metadata auditor.
-4. Dùng repository view privilege hoặc content selector để giới hạn phạm vi.
-5. Phát hiện privilege nguy hiểm trong role kế thừa, anonymous user và nested role.
-6. Xác minh effective permissions bằng positive/negative test thay vì thử cấp admin.
+1. Explain why CI runners and release pipelines must not use `nx-admin` or global wildcards.
+2. Distinguish `read`, `browse`, `add`, `edit`, `delete`, and repository-admin privileges.
+3. Create dedicated roles for build readers, publishers, and metadata auditors.
+4. Use repository view privileges or content selectors to restrict scope.
+5. Detect dangerous privileges in inherited roles, the anonymous user, and nested roles.
+6. Verify effective permissions via positive/negative tests instead of trying admin grants.
 
-> **Phạm vi:** Ví dụ dùng Nexus Repository 3. Tên privilege và tính năng có thể phụ thuộc format, repository đã tạo và phiên bản Nexus. Đối chiếu Security → Privileges, Roles và API Reference của instance thực tế trước khi thay đổi quyền.
+> **Scope:** Examples use Nexus Repository 3. Privilege names and features may depend on format, created repositories, and Nexus version. Cross-check Security → Privileges, Roles, and your instance's API Reference before changing permissions.
 
-## 2. Hiểu mô hình RBAC và nguyên tắc quyền cộng dồn
+## 2. Understanding the RBAC Model and Additive Permissions
 
-Nexus mô hình hóa phân quyền theo chuỗi:
+Nexus models authorization along a chain:
 
 ~~~mermaid
 flowchart TD
@@ -38,11 +38,11 @@ flowchart TD
     CHECK --> ALLOW["Allow if a matching privilege grants action"]
 ~~~
 
-Privilege là quyền cụ thể trên chức năng hoặc nội dung. Role gom các privilege theo mục đích. User/service identity có thể nhận nhiều role trực tiếp hoặc thông qua group/realm. Khi request đến Nexus, quyền hiệu lực được tính từ các quyền được cấp.
+A privilege is a specific permission on a feature or content. A role groups privileges by purpose. A user/service identity can receive multiple roles directly or through groups/realms. When a request reaches Nexus, effective permissions are computed from granted permissions.
 
-### 2.1. Quyền được cấp không phải quy tắc deny
+### 2.1. Granted Permissions Are Not Deny Rules
 
-Sonatype mô tả rõ: privilege cấp quyền truy cập, không dùng để thu hồi quyền do privilege khác đã cấp. Ví dụ:
+Sonatype clearly states: privileges grant access rather than revoking permissions granted by other privileges. Example:
 
 ~~~text
 Role A:
@@ -52,63 +52,63 @@ Role B:
   nx-repository-view-maven2-maven-public-*
 ~~~
 
-Identity mang cả hai role có các quyền của Role B. Role A không thể giới hạn Role B thành read-only. Một role “CI-Restricted” rỗng hoặc chỉ chứa read cũng không thể vô hiệu hóa quyền nx-admin/wildcard đã được gán từ role khác.
+An identity carrying both roles holds all permissions of Role B. Role A cannot restrict Role B to read-only. An empty "CI-Restricted" role or a read-only role also cannot disable `nx-admin`/wildcard permissions assigned through another role.
 
-**Quy tắc thiết kế:** muốn thu hẹp quyền, phải gỡ privilege/role rộng khỏi toàn bộ đường cấp quyền. Không tạo thêm một role hẹp với hy vọng nó sẽ ghi đè role rộng.
+**Design rule:** to narrow permissions, remove the broad privilege/role from every grant path. Never add a narrow role hoping it will override a broad role.
 
-### 2.2. Phân biệt các nhóm privilege
+### 2.2. Distinguishing Privilege Groups
 
-| Nhóm | Mục đích | Ví dụ |
+| Group | Purpose | Example |
 |---|---|---|
-| Application | Dùng chức năng của repository manager | Quản lý user, role, task, settings |
-| Repository view | Truy cập nội dung của một repository/format | Read, browse, add, edit, delete |
-| Repository admin | Quản trị cấu hình repository | Tạo/sửa/xóa repository hoặc cấu hình theo format |
-| Content selector | Truy cập phần nội dung được lọc trong repository | Chỉ một namespace/path được chọn |
-| Script | Dùng Groovy script-related API | Browse/read/edit/run script |
-| Wildcard | Khớp nhiều permission bằng wildcard pattern | nx-all, nx-repository-view-*-* |
+| Application | Use repository manager features | Manage users, roles, tasks, settings |
+| Repository view | Access content of a repository/format | Read, browse, add, edit, delete |
+| Repository admin | Administer repository configuration | Create/edit/delete repositories or format configs |
+| Content selector | Access filtered content within a repository | Only a selected namespace/path |
+| Script | Use Groovy script-related APIs | Browse/read/edit/run scripts |
+| Wildcard | Match multiple permissions via wildcard pattern | nx-all, nx-repository-view-*-* |
 
-Không đánh đồng repository-view với repository-admin. Một account có thể cần publish artifact vào hosted (repository-view add) nhưng không cần quyền thay đổi URL, blob store, deployment policy hoặc member của repository (repository-admin).
+Do not equate `repository-view` with `repository-admin`. An account may need to publish artifacts to hosted (`repository-view` `add`) without needing permission to change URLs, blob stores, deployment policies, or repository members (`repository-admin`).
 
-Nguồn: [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html), [Privileges](https://help.sonatype.com/en/privileges.html).
+Sources: [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html), [Privileges](https://help.sonatype.com/en/privileges.html).
 
-## 3. Hiểu từng action trước khi cấp
+## 3. Understanding Each Action Before Granting
 
-Các action thường gặp trong repository view và content selector:
+Common actions in repository views and content selectors:
 
-| Action | Ý nghĩa | Build reader | Publisher |
+| Action | Meaning | Build Reader | Publisher |
 |---|---|---:|---:|
-| read | Tải nội dung/artifact | Có | Có thể cần để verify |
-| browse | Xem danh sách/nội dung trong UI/search, không tải artifact | Khi chỉ cần metadata | Thường không đủ để publish |
-| add | Thêm content vào repository | Không | Có, trên hosted target |
-| edit | Sửa content đã có qua HTTP PUT hoặc thao tác tương ứng | Không | Chỉ khi thực sự cần |
-| delete | Xóa content hoặc cấu hình tùy privilege type | Không | Không cấp mặc định |
-| create | Tạo item/cấu hình trong application privilege | Không | Không cấp mặc định |
-| update | Cập nhật cấu hình repository manager qua UI/API | Không | Không cấp mặc định |
-| * | Wildcard nhóm action được privilege type hỗ trợ | Không | Tránh dùng cho CI thông thường |
+| read | Download content/artifacts | Yes | May be needed to verify |
+| browse | View list/content in UI/search, no artifact download | When only metadata needed | Usually insufficient to publish |
+| add | Add content to repository | No | Yes, on target hosted |
+| edit | Modify existing content via HTTP PUT or matching operation | No | Only when genuinely needed |
+| delete | Delete content or config depending on privilege type | No | Not granted by default |
+| create | Create items/configs in application privileges | No | Not granted by default |
+| update | Update repository manager config via UI/API | No | Not granted by default |
+| * | Wildcard group of actions supported by privilege type | No | Avoid for routine CI |
 
-Một số điểm dễ nhầm:
+Common points of confusion:
 
-- read cho phép tải nội dung nhưng không tự cấp browse.
-- browse cho phép hiển thị/duyệt nội dung nhưng không cho tải artifact.
-- add cho phép upload/thêm content; không tự cấp edit hoặc delete.
-- edit trong repository-view và edit trong repository-admin có phạm vi khác nhau.
-- * trong một privilege type bao gồm các action của loại privilege đó; permission wildcard tổng quát có thể rộng tới mức quản trị toàn instance.
+- `read` allows downloading content but does not automatically grant `browse`.
+- `browse` allows displaying/navigating content but does not allow downloading artifacts.
+- `add` allows uploading/adding content; it does not automatically grant `edit` or `delete`.
+- `edit` in `repository-view` and `edit` in `repository-admin` have different scopes.
+- `*` in a privilege type includes the actions of that privilege type; general wildcard permissions can be broad enough to administer the entire instance.
 
-Từ Nexus 3.76.0, Sonatype bổ sung luồng search/browse không cần read trong trường hợp chỉ xem nội dung. Có thể dùng nx-search-read cùng repository browse privilege để xem kết quả mà không cấp quyền download. Trên phiên bản cũ hơn, search có thể yêu cầu read và làm lộ khả năng tải artifact ngoài dự kiến.
+Starting in Nexus 3.76.0, Sonatype added a search/browse flow without `read` for metadata-only inspection. You can use `nx-search-read` with repository `browse` privileges to view results without granting download permissions. On older versions, search could require `read` and expose unexpected download capabilities.
 
-Nguồn: [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html).
+Source: [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html).
 
-## 4. Những quyền rộng cần nhận diện và tránh trong CI
+## 4. Broad Permissions to Identify and Avoid in CI
 
-### 4.1. nx-admin và nx-all
+### 4.1. nx-admin and nx-all
 
-Role mặc định nx-admin có quyền quản trị rộng trên Nexus. Application privilege nx-all cấp wildcard permission nexus:*, bao phủ chức năng của repository manager. Không gán các role/privilege này cho build, test, package scan hoặc release job thông thường.
+The default role `nx-admin` holds broad administrative permissions on Nexus. Application privilege `nx-all` grants the wildcard permission `nexus:*`, covering repository manager functions. Do not assign these roles/privileges to routine build, test, package scan, or release jobs.
 
-Một pipeline có nx-admin có thể vượt xa nhu cầu publish artifact: sửa user/role, thay repository configuration, thay quyền truy cập và thao tác quản trị. Khi credential bị compromise, phạm vi tác động là cả Nexus instance chứ không chỉ một package.
+A pipeline with `nx-admin` far exceeds artifact publishing needs: it can modify users/roles, change repository configurations, alter access permissions, and perform administrative tasks. If credentials are compromised, the blast radius is the entire Nexus instance rather than a single package.
 
-### 4.2. Wildcard repository view
+### 4.2. Wildcard Repository View
 
-Các privilege mặc định có thể sinh theo từng repository, ví dụ:
+Default privileges can be generated per repository, for example:
 
 ~~~text
 nx-repository-view-maven2-maven-public
@@ -116,59 +116,59 @@ nx-repository-view-maven2-*
 nx-repository-view-*-*
 ~~~
 
-Privilege đầu tiên bao gồm action của repository Maven cụ thể. Hai ví dụ sau rộng hơn theo format hoặc nhiều repository. Đặc biệt, nx-repository-view-*-* cấp quyền repository-view trên mọi format/repository theo action được privilege bao gồm.
+The first privilege covers actions for a specific Maven repository. The next two are broader across a format or multiple repositories. In particular, `nx-repository-view-*-*` grants repository-view permissions across all formats/repositories for the actions included in the privilege.
 
-Không dùng wildcard repository view để chữa một lỗi 403 trên duy nhất một hosted repository. Tạo privilege cụ thể theo format, repository và action.
+Do not use wildcard repository view privileges to fix a 403 error on a single hosted repository. Create a privilege scoped to the exact format, repository, and actions.
 
-### 4.3. Wildcard repository admin
+### 4.3. Wildcard Repository Admin
 
-Repository admin privilege kiểm soát cấu hình repository. Wildcard repository-admin có thể cho phép quản trị nhiều repository/format. CI publish artifact không cần thay:
+Repository admin privileges control repository configuration. A wildcard `repository-admin` can permit administering many repositories/formats. CI publishing artifacts does not need to modify:
 
-- Remote URL của proxy.
-- Blob store.
-- Routing/member order của group.
-- Deployment policy.
-- Repository format, connector hoặc cấu hình security.
+- Proxy remote URLs.
+- Blob stores.
+- Group routing/member order.
+- Deployment policies.
+- Repository formats, connectors, or security configurations.
 
-Vì vậy không cấp repository-admin wildcard cho release pipeline.
+Therefore, do not grant `repository-admin` wildcards to release pipelines.
 
-### 4.4. Quyền quản lý user có thể trở thành đường leo thang
+### 4.4. User Management Permissions Can Become an Escalation Path
 
-Sonatype cảnh báo nexus:users:update có thể tương đương quyền admin: người có privilege này có thể sửa role của bất kỳ user nào, kể cả chính mình, rồi tự gán nx-admin qua REST API. Đây là quyền đặc biệt nhạy cảm.
+Sonatype warns that `nexus:users:update` can be equivalent to admin permissions: anyone holding this privilege can edit any user's roles—including their own—and grant themselves `nx-admin` via the REST API. This is a particularly sensitive permission.
 
-Không cấp nx-users-all, nx-users-update hoặc privilege tương đương cho pipeline build/publish. Quyền quản lý identity chỉ dành cho luồng quản trị được kiểm soát, có owner, approval và audit.
+Do not grant `nx-users-all`, `nx-users-update`, or equivalent privileges to build/publish pipelines. Identity management permissions belong strictly to controlled administrative workflows with owners, approvals, and auditing.
 
-### 4.5. Các quyền nhạy cảm khác
+### 4.5. Other Sensitive Permissions
 
-| Quyền | Rủi ro khi cấp cho CI |
+| Permission | Risk When Granted to CI |
 |---|---|
-| nx-roles-all / roles update | Có thể sửa role và mở rộng quyền của identity khác |
-| nx-privileges-all / privilege update | Có thể tạo/sửa quyền truy cập |
-| nx-users-all / users update | Có thể sửa account/role và tự nâng quyền |
-| nx-repository-admin-*-* | Thay đổi cấu hình nhiều repository |
-| nx-script-* với run | Chạy script quản trị tùy theo privilege |
-| nx-tasks-all hoặc quyền task rộng | Chạy/sửa tác vụ quản trị |
-| nx-security-* hoặc realm/LDAP configuration | Thay đổi cơ chế xác thực/phân quyền |
-| nx-all / nx-admin | Quản trị toàn instance |
+| nx-roles-all / roles update | Can modify roles and expand another identity's permissions |
+| nx-privileges-all / privilege update | Can create/edit access permissions |
+| nx-users-all / users update | Can edit accounts/roles and self-escalate permissions |
+| nx-repository-admin-*-* | Modify configurations of many repositories |
+| nx-script-* with run | Execute administrative scripts per privilege |
+| nx-tasks-all or broad task permissions | Run/edit administrative tasks |
+| nx-security-* or realm/LDAP configuration | Modify authentication/authorization mechanisms |
+| nx-all / nx-admin | Instance-wide administration |
 
-Tên và danh sách privilege thay đổi theo Nexus release; hãy rà soát permission string trong UI/API hiện tại, không dựa duy nhất vào một danh sách hard-code.
+Privilege names and lists vary by Nexus release; review actual permission strings in the current UI/API rather than relying solely on a hard-coded list.
 
-Nguồn: [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html), [Sonatype – Roles](https://help.sonatype.com/en/roles.html).
+Sources: [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html), [Sonatype – Roles](https://help.sonatype.com/en/roles.html).
 
-## 5. Thiết kế role hẹp theo loại pipeline
+## 5. Designing Narrow Roles by Pipeline Type
 
-Không bắt đầu bằng câu hỏi “CI cần role nào?”, hãy liệt kê request mà job thực sự phải gửi.
+Do not start with "Which role does CI need?"—list the exact requests the job actually has to send.
 
-### 5.1. Build reader
+### 5.1. Build Reader
 
-Một CI job chỉ restore dependency từ Maven group:
+A CI job only restoring dependencies from a Maven group:
 
 ~~~text
 Role: ci-payments-maven-read
   nx-repository-view-maven2-maven-public-read
 ~~~
 
-Nếu job cần hiển thị danh sách artifact trong UI/search mà không tải file, cân nhắc:
+If a job needs to display artifact lists in the UI/search without downloading files, consider:
 
 ~~~text
 Role: ci-payments-metadata-browse
@@ -176,11 +176,11 @@ Role: ci-payments-metadata-browse
   nx-repository-view-maven2-maven-public-browse
 ~~~
 
-Đây là hai mục đích khác nhau. Đừng cấp read chỉ vì job cần tìm metadata nếu Nexus version hỗ trợ browse/search riêng.
+These are two distinct purposes. Do not grant `read` merely because a job needs to query metadata if your Nexus version supports separated browse/search.
 
-### 5.2. Release publisher
+### 5.2. Release Publisher
 
-Job phát hành version release vào một hosted repository:
+A job releasing versions into a hosted repository:
 
 ~~~text
 Role: ci-payments-release-publish
@@ -188,20 +188,20 @@ Role: ci-payments-release-publish
   nx-repository-view-maven2-payments-releases-read
 ~~~
 
-Read chỉ được thêm nếu job cần xác minh/tải lại artifact sau publish. Không thêm edit/delete mặc định. Tùy format/client, privilege thực tế có thể cần thêm action riêng; thử publish package test để xác định tối thiểu.
+`read` is added only if the job needs to verify/re-download artifacts after publishing. Do not add `edit`/`delete` by default. Depending on format/client, real privileges may need specific actions; test publishing a test package to determine the minimum set.
 
-### 5.3. Snapshot/nightly publisher
+### 5.3. Snapshot/Nightly Publisher
 
-Tách snapshot khỏi release:
+Separate snapshots from releases:
 
 ~~~text
 Role: ci-payments-snapshot-publish
   nx-repository-view-maven2-payments-snapshots-add
 ~~~
 
-Không cấp quyền add vào payments-releases nếu nightly chỉ phát hành snapshot. Hosted repository riêng giúp đặt deployment policy và cleanup khác nhau.
+Do not grant `add` on `payments-releases` if nightly builds only publish snapshots. Separate hosted repositories let you apply different deployment policies and cleanup rules.
 
-### 5.4. Docker pull-only và push
+### 5.4. Docker Pull-Only and Push
 
 ~~~text
 Role: ci-container-pull
@@ -212,25 +212,25 @@ Role: ci-container-push
   nx-repository-view-docker-docker-releases-read
 ~~~
 
-Privilege suffix và repository ID phải khớp đúng repository đã tạo. Docker connector/path routing có thể ảnh hưởng endpoint client gọi, nhưng không phải lý do cấp repository admin hoặc wildcard view.
+Privilege suffixes and repository IDs must match the exact created repositories. Docker connectors/path routing can affect which endpoints clients call, but are not reasons to grant repository admin or wildcard view.
 
-### 5.5. Quyền cho các vai trò khác
+### 5.5. Permissions for Other Roles
 
-| Role | Quyền tối thiểu cần xem xét | Không cấp mặc định |
+| Role | Minimal Permissions to Consider | Do Not Grant by Default |
 |---|---|---|
-| Package scanner | Read repository cần quét | Add/edit/delete/admin |
-| Inventory/reporting | Search + browse nếu chỉ lấy metadata | Read/download nếu không cần |
-| Promotion job | Read nguồn và add đích đã duyệt | Wildcard add hoặc repository admin |
-| Cleanup automation | Delete đúng repository/nội dung trong scope | Delete mọi repository, nx-admin |
-| Repository configuration automation | Privilege admin cụ thể cho repository được giao | nx-all hoặc wildcard repository-admin |
+| Package scanner | Read repositories to scan | Add/edit/delete/admin |
+| Inventory/reporting | Search + browse if fetching metadata only | Read/download if unneeded |
+| Promotion job | Read source and add to approved target | Wildcard add or repository admin |
+| Cleanup automation | Delete on scoped repository/content | Delete across all repositories, nx-admin |
+| Repository configuration automation | Specific admin privileges for assigned repositories | nx-all or wildcard repository-admin |
 
-Cleanup và promotion có thể gây tác động lớn. Nếu bắt buộc cấp delete hoặc edit, dùng identity riêng, chỉ chạy ở workflow bảo vệ, review thao tác và lưu audit trail.
+Cleanup and promotion carry high impact. If `delete` or `edit` is strictly required, use a separate identity, run only in protected workflows, review operations, and preserve an audit trail.
 
-## 6. Dùng Content Selector để thu hẹp namespace
+## 6. Using Content Selectors to Narrow Namespaces
 
-Repository view privilege áp dụng lên toàn bộ nội dung trong repository. Nếu nhiều team chia sẻ một hosted repository nhưng chỉ được publish namespace của mình, có thể cân nhắc **Content Selector**.
+Repository view privileges apply to all content in a repository. If multiple teams share a hosted repository yet should only publish to their own namespaces, consider a **Content Selector**.
 
-Chuỗi cấu hình:
+Configuration chain:
 
 ~~~text
 Content Selector
@@ -242,18 +242,18 @@ Role
 User / service identity
 ~~~
 
-### 6.1. Khi nào cần selector?
+### 6.1. When Are Selectors Needed?
 
-- Một Maven hosted chứa nhiều groupId và team chỉ được deploy vào groupId của họ.
-- Raw repository có thư mục artifact theo team/project.
-- Một repository format hỗ trợ selector và metadata/path đủ để lọc đúng nội dung.
-- Muốn giới hạn browse/read/edit/delete/add theo một phạm vi hẹp hơn toàn repository.
+- A Maven hosted repository contains multiple `groupId`s and teams should only deploy to their own `groupId`.
+- A Raw repository has artifact folders per team/project.
+- A repository format supports selectors and its metadata/paths suffice to filter the right content.
+- You want to restrict `browse`/`read`/`edit`/`delete`/`add` to a scope narrower than the whole repository.
 
-Không phải format nào cũng có cùng thuộc tính selector. CSEL expression phải được kiểm tra với metadata/path thực tế của format; đừng sao chép selector Maven cho Docker hoặc NuGet mà không xác minh.
+Not all formats expose the same selector attributes. CSEL expressions must be tested against actual format metadata/paths; do not copy a Maven selector to Docker or NuGet without verification.
 
-### 6.2. Ví dụ thiết kế namespace Maven
+### 6.2. Maven Namespace Design Example
 
-Giả sử repository hosted company-releases chứa:
+Suppose hosted repository `company-releases` contains:
 
 ~~~text
 com/acme/payments/...
@@ -261,29 +261,29 @@ com/acme/platform/...
 com/acme/identity/...
 ~~~
 
-Team Payments chỉ được thêm nội dung trong namespace com.acme.payments. Operator tạo selector bằng CSEL syntax phù hợp với Maven component/path trên phiên bản Nexus, sau đó tạo repository content selector privilege cho action add/read cần thiết và gán vào role của service identity Payments.
+Team Payments should only add content under `com.acme.payments`. The operator creates a selector using CSEL syntax matching Maven components/paths for their Nexus version, then creates a repository content selector privilege for the required `add`/`read` actions and assigns it to the Payments service identity's role.
 
-Không tự điền expression chưa kiểm thử rồi cấp quyền production. Dùng Content Selector preview/test trong UI, kiểm tra cả ví dụ phải match và không được match; kiểm tra URL upload thực tế của client và các file metadata mà format cần tạo.
+Do not enter untested expressions and immediately grant production permissions. Use Content Selector preview/test in the UI, check both cases that must match and cases that must not match, and check the client's actual upload URLs and metadata files required by the format.
 
-### 6.3. Giới hạn của selector
+### 6.3. Selector Limitations
 
-- Selector không thay thế authentication; client vẫn cần credential.
-- Selector không tự cấp quyền nếu role chưa chứa privilege dựa trên selector.
-- Selector không thể phủ định một privilege repository-wide đã cấp từ role khác.
-- Một số thao tác metadata/format cần thêm quyền hoặc đường dẫn ngoài namespace tưởng tượng.
-- Nếu selector match sai hoặc quá rộng, scope thực tế có thể lớn hơn mục tiêu.
+- Selectors do not replace authentication; clients still need credentials.
+- Selectors do not grant permissions on their own if a role does not hold the selector-based privilege.
+- Selectors cannot negate a repository-wide privilege already granted by another role.
+- Some metadata/format operations require additional permissions or paths beyond the expected namespace.
+- If a selector matches inaccurately or too broadly, effective scope can exceed intent.
 
-**Kiểm thử bắt buộc:** identity được phép thao tác trên namespace của team; bị từ chối khi thử namespace khác; không có role khác cấp quyền rộng làm kết quả test sai.
+**Mandatory tests:** the identity can operate on its team's namespace; it is denied when trying another namespace; no other role grants broad permissions that skew test results.
 
-Nguồn: [Sonatype – Content Selectors](https://help.sonatype.com/en/content-selectors.html), [Privileges](https://help.sonatype.com/en/privileges.html).
+Sources: [Sonatype – Content Selectors](https://help.sonatype.com/en/content-selectors.html), [Privileges](https://help.sonatype.com/en/privileges.html).
 
-## 7. Group repository và anonymous access có thể mở rộng phạm vi
+## 7. Repository Groups and Anonymous Access Can Expand Scope
 
-### 7.1. Read trên group cho phép đọc member qua group endpoint
+### 7.1. Group Read Allows Reading Members via the Group Endpoint
 
-Nexus group repository kết hợp hosted/proxy member dưới một endpoint. Khi identity có read/browse trên group, nó có thể truy cập nội dung của member **thông qua URL group**, ngay cả khi không có quyền gọi trực tiếp URL member. Quyền group không tự cấp direct permission vào member.
+Nexus group repositories combine hosted/proxy members under one endpoint. When an identity has `read`/`browse` on a group, it can access member content **through the group URL**, even without permission to call member URLs directly. Group permissions do not automatically grant direct permissions on members.
 
-Ví dụ:
+Example:
 
 ~~~text
 Group: maven-public
@@ -294,9 +294,9 @@ Identity:
   nx-repository-view-maven2-maven-public-read
 ~~~
 
-Identity có thể tải nội dung từ company-internal-hosted qua group. Nếu group được cấp cho mọi CI/team nhưng member chứa package hạn chế, group đã trở thành ranh giới dữ liệu quá rộng.
+The identity can download content from `company-internal-hosted` through the group. If the group is granted to all CI/teams while a member holds restricted packages, the group becomes an overly broad data boundary.
 
-Thiết kế tách:
+Separated design:
 
 ~~~text
 maven-public
@@ -311,104 +311,104 @@ maven-identity
   - identity-internal-hosted
 ~~~
 
-Chỉ cấp read cho group phù hợp với team. Kiểm tra nested group/member order và quyền anonymous.
+Grant `read` only to the group appropriate for each team. Check nested groups/member order and anonymous permissions.
 
-### 7.2. Anonymous user
+### 7.2. Anonymous User
 
-Một số instance bật anonymous access để cho phép tải package công khai. Nếu anonymous user được gán role mặc định có browse/read trên mọi repository, tất cả content trong phạm vi đó có thể bị đọc mà không cần credential.
+Some instances enable anonymous access to allow downloading public packages. If the anonymous user is assigned a default role with `browse`/`read` across all repositories, all content in that scope can be read without credentials.
 
-Khi cần anonymous access:
+When anonymous access is needed:
 
-1. Xác định chính xác repository public.
-2. Tạo role anonymous riêng chỉ có read/browse trên repository public đó.
-3. Gỡ role anonymous rộng mặc định nếu chính sách yêu cầu hạn chế.
-4. Kiểm tra anonymous access qua endpoint trực tiếp và group.
-5. Xác minh hosted private không đọc được khi không có credential.
+1. Identify exact public repositories.
+2. Create a dedicated anonymous role with `read`/`browse` only on those public repositories.
+3. Remove the broad default anonymous role if policy requires restriction.
+4. Test anonymous access via direct and group endpoints.
+5. Verify private hosted repositories cannot be read without credentials.
 
-Không vô hiệu hóa bảo vệ private repository chỉ vì một số package public cần cho phép restore không xác thực.
+Do not leave private repositories unprotected just because some public packages need unauthenticated restores.
 
-Nguồn: [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html), [Sonatype Support – Grant anonymous access to a specific repository](https://support.sonatype.com/hc/en-us/articles/360050779593-How-to-grant-anonymous-access-to-a-specific-repository).
+Sources: [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html), [Sonatype Support – Grant anonymous access to a specific repository](https://support.sonatype.com/hc/en-us/articles/360050779593-How-to-grant-anonymous-access-to-a-specific-repository).
 
-## 8. Cách rà soát role hiệu lực trước khi cấp cho CI
+## 8. How to Audit Effective Roles Before Granting to CI
 
-Một role có tên read-only không chứng minh account thực sự read-only. Cần kiểm tra cả role lồng, group/realm mapping và anonymous access.
+A role named `read-only` does not prove an account is actually read-only. Inspect nested roles, group/realm mappings, and anonymous access.
 
-### 8.1. Rà soát privilege theo thứ tự
+### 8.1. Auditing Privileges in Order
 
-1. Mở Settings → Security → Users và xác định account/service identity.
-2. Kiểm tra các role được gán trực tiếp.
-3. Mở từng role, kiểm tra toàn bộ privilege và nested role.
-4. Tìm privilege có ký tự wildcard, nx-all, nx-admin hoặc repository-admin.
-5. Kiểm tra role được cấp qua LDAP/IdP group.
-6. Kiểm tra account có nx-users-update, nx-roles-all, nx-privileges-all, nx-script-run hoặc quyền quản trị khác không.
-7. Kiểm tra anonymous user và nhóm default.
-8. Ghi effective permission theo repository/action vào biên bản.
+1. Open Settings → Security → Users and locate the account/service identity.
+2. Check directly assigned roles.
+3. Open each role and inspect all privileges and nested roles.
+4. Look for privileges containing wildcard characters, `nx-all`, `nx-admin`, or `repository-admin`.
+5. Check roles granted through LDAP/IdP groups.
+6. Check whether the account holds `nx-users-update`, `nx-roles-all`, `nx-privileges-all`, `nx-script-run`, or other admin permissions.
+7. Check the anonymous user and default roles/groups.
+8. Record effective permissions by repository/action in a review log.
 
-### 8.2. Tìm dấu hiệu wildcard
+### 8.2. Spotting Wildcard Indicators
 
-Trong Settings → Security → Privileges/Roles, rà soát các permission string:
+Under Settings → Security → Privileges/Roles, review permission strings:
 
-| Mẫu cần xem xét | Mức độ cần review |
+| Pattern to Inspect | Review Priority |
 |---|---|
-| nexus:* / nx-all | Quản trị toàn instance |
-| nx-admin | Role administrator mặc định |
-| nexus:repository-view:*:*:* | Mọi repository-view action trong nhiều format/repository |
-| nexus:repository-admin:*:*:* | Quản trị repository trên phạm vi rộng |
-| nexus:users:update | Có khả năng thay đổi role và tự nâng quyền |
-| nexus:roles:* / nexus:privileges:* | Quản lý cơ chế phân quyền |
-| nexus:script:*:run | Thực thi script được cấu hình |
-| nexus:tasks:* | Quản lý/chạy task theo phạm vi privilege |
+| nexus:* / nx-all | Instance-wide administration |
+| nx-admin | Default administrator role |
+| nexus:repository-view:*:*:* | All repository-view actions across many formats/repositories |
+| nexus:repository-admin:*:*:* | Broad repository administration |
+| nexus:users:update | Potential to edit roles and self-escalate |
+| nexus:roles:* / nexus:privileges:* | Managing authorization mechanisms |
+| nexus:script:*:run | Executing configured scripts |
+| nexus:tasks:* | Managing/running tasks per privilege scope |
 
-Không phải mọi dấu * đều có cùng scope; wildcard trong privilege content selector có thể chỉ áp dụng các action trên selector/repository được chọn. Đọc permission string đầy đủ và privilege type, không đánh giá chỉ dựa vào tên hiển thị.
+Not every `*` carries the same scope; wildcards in a content selector privilege may only apply actions on the selected selector/repository. Read the full permission string and privilege type rather than judging solely by display name.
 
-### 8.3. Tạo inventory quyền
+### 8.3. Building a Permission Inventory
 
 | Identity | Roles | Repository | Read | Browse | Add | Edit | Delete | Admin |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| ci-payments-build | ci-payments-read | maven-public | Có | Không | Không | Không | Không | Không |
-| ci-payments-release | ci-payments-publish | payments-releases | Có | Không | Có | Không | Không | Không |
-| scan-images | container-scan-read | docker-group | Có | Không | Không | Không | Không | Không |
-| nexus-audit | metadata-browse | selected repos | Không | Có | Không | Không | Không | Không |
+| ci-payments-build | ci-payments-read | maven-public | Yes | No | No | No | No | No |
+| ci-payments-release | ci-payments-publish | payments-releases | Yes | No | Yes | No | No | No |
+| scan-images | container-scan-read | docker-group | Yes | No | No | No | No | No |
+| nexus-audit | metadata-browse | selected repos | No | Yes | No | No | No | No |
 
-Điền theo kết quả effective permission, không chỉ theo dự định của role. Nếu một quyền được kế thừa từ group khác, phải ghi nhận nguồn cấp quyền.
+Populate based on actual effective permissions, not just role intent. If a permission is inherited from another group, record the grant source.
 
-## 9. Quy trình xử lý 403 mà không cấp wildcard
+## 9. Workflow for Fixing 403 Without Granting Wildcards
 
-### 9.1. Chẩn đoán
+### 9.1. Diagnosis
 
-Khi CI trả 403:
+When CI returns 403:
 
-1. Lấy HTTP method, request path và repository ID từ log client đã loại bỏ secret.
-2. Xác định thao tác là download, search/browse, upload, PUT edit hay delete.
-3. Xác định format và endpoint: hosted, proxy hay group.
-4. Xác minh account/token mà client thật sự gửi.
-5. Kiểm tra role trực tiếp, nested role, LDAP/IdP mapping và effective permission.
-6. Kiểm tra deployment policy, repository state, content selector và routing.
-7. Cấp đúng privilege còn thiếu; chạy lại positive và negative tests.
+1. Extract the HTTP method, request path, and repository ID from secret-scrubbed client logs.
+2. Determine whether the operation is download, search/browse, upload, PUT edit, or delete.
+3. Identify the format and endpoint: hosted, proxy, or group.
+4. Verify which account/token the client actually sent.
+5. Check direct roles, nested roles, LDAP/IdP mappings, and effective permissions.
+6. Check deployment policy, repository state, content selectors, and routing.
+7. Grant only the missing privilege; rerun positive and negative tests.
 
-403 không phải lúc nào cũng là thiếu quyền đơn giản. Deployment policy có thể chặn redeploy; repository có thể không hỗ trợ thao tác; content selector có thể không match; proxy hoặc reverse proxy có thể trả response khác. Phân biệt nguyên nhân trước khi sửa role.
+403 does not always mean a simple missing permission. Deployment policy can block redeploys; a repository may not support an operation; a content selector may not match; a proxy or reverse proxy may return different responses. Identify the cause before changing roles.
 
-### 9.2. Phân biệt 401, 403, 404 và 405
+### 9.2. Distinguishing 401, 403, 404, and 405
 
-| Mã | Diễn giải cần kiểm tra | Bước đầu |
+| Code | Interpretation to Check | First Step |
 |---|---|---|
-| 401 | Credential thiếu, sai hoặc không được chấp nhận | Authentication method, token, realm, URL |
-| 403 | Identity đã được nhận diện nhưng action bị từ chối hoặc policy chặn | Role, privilege, selector, deployment policy |
-| 404 | Sai endpoint hoặc tài nguyên không có/không hiển thị | Repository path, format, package/version, group |
-| 405 | HTTP method không được endpoint hỗ trợ | Client/protocol, upload API, method |
+| 401 | Missing, wrong, or unaccepted credentials | Authentication method, token, realm, URL |
+| 403 | Identity recognized, but action denied or policy blocked | Roles, privileges, selectors, deployment policy |
+| 404 | Wrong endpoint or resource missing/hidden | Repository path, format, package/version, group |
+| 405 | HTTP method unsupported by endpoint | Client/protocol, upload API, method |
 
-Không tự động biến 401/403 thành quyền admin. Ghi lại request đã làm lộ lỗi và thử bằng account có quyền vừa đủ trong staging.
+Do not automatically turn 401/403 into admin permissions. Record the failing request and test with a minimally scoped account in staging.
 
-### 9.3. Sửa role theo diff nhỏ nhất
+### 9.3. Fixing Roles with the Smallest Diff
 
-Trước:
+Before:
 
 ~~~text
 ci-payments-release
   nx-admin
 ~~~
 
-Sau:
+After:
 
 ~~~text
 ci-payments-release
@@ -416,44 +416,44 @@ ci-payments-release
   nx-repository-view-maven2-payments-releases-read
 ~~~
 
-Role cụ thể phải được điều chỉnh theo format/endpoint thực tế. Khi thay, xóa quyền rộng khỏi mọi role/group mapping đã cấp cho account; thêm role hẹp không làm quyền rộng tự biến mất.
+Specific roles must match real formats/endpoints. When replacing, remove the broad permission from every role/group mapping assigned to the account; adding a narrow role does not make broad permissions disappear.
 
-## 10. Kiểm thử positive và negative permissions
+## 10. Positive and Negative Permission Testing
 
-Kiểm thử quyền bị từ chối có giá trị ngang với kiểm thử thao tác thành công. Nếu chỉ kiểm tra publish được, ta chưa biết token có xóa repository khác hay thay package team khác được không.
+Testing denied permissions is as valuable as testing successful operations. If you only test that publishing works, you do not know whether the token can delete other repositories or overwrite another team's packages.
 
-### 10.1. Ma trận kiểm thử đề xuất
+### 10.1. Suggested Test Matrix
 
-| Test | Build reader | Release publisher | Kỳ vọng |
+| Test | Build Reader | Release Publisher | Expected |
 |---|---|---|---|
-| Download dependency từ group được cấp | Cho phép | Cho phép nếu role có read | 200/restore thành công |
-| Download từ private group không được cấp | Từ chối | Từ chối | 401/403 theo cấu hình |
-| Publish vào release hosted được giao | Từ chối | Cho phép | 403 / publish thành công |
-| Publish vào hosted của team khác | Từ chối | Từ chối | 403 |
-| Delete artifact | Từ chối | Từ chối | 403 |
-| Sửa repository configuration | Từ chối | Từ chối | 403 |
-| Tạo user/role hoặc thay role | Từ chối | Từ chối | 403 |
-| Gọi script admin | Từ chối | Từ chối | 403 |
+| Download dependency from granted group | Allow | Allow if role has read | 200/restore succeeds |
+| Download from ungranted private group | Deny | Deny | 401/403 per config |
+| Publish to assigned release hosted | Deny | Allow | 403 / publish succeeds |
+| Publish to another team's hosted | Deny | Deny | 403 |
+| Delete artifact | Deny | Deny | 403 |
+| Modify repository configuration | Deny | Deny | 403 |
+| Create user/role or edit roles | Deny | Deny | 403 |
+| Invoke admin scripts | Deny | Deny | 403 |
 
-Kết quả 401 hay 403 có thể thay đổi theo authentication realm, anonymous configuration và cách endpoint che giấu tài nguyên. Điều quan trọng là thao tác không được phép thực sự thất bại và không làm thay đổi trạng thái repository.
+Whether the response is 401 or 403 can vary by authentication realm, anonymous configuration, and how endpoints hide resources. What matters is that unauthorized operations genuinely fail and leave repository state unchanged.
 
-### 10.2. Kiểm thử bằng API/client
+### 10.2. Testing via API/Clients
 
-Ưu tiên client chính thức để kiểm thử:
+Prefer official clients for testing:
 
-- Maven/Gradle: resolve dependency và deploy package test.
-- npm: npm ci và npm publish vào hosted lab.
-- NuGet: dotnet restore và dotnet nuget push.
-- Docker: pull base image và push image lab.
-- Raw: GET/PUT đúng path được cấp.
+- Maven/Gradle: resolve dependencies and deploy a test package.
+- npm: `npm ci` and `npm publish` to a lab hosted repo.
+- NuGet: `dotnet restore` and `dotnet nuget push`.
+- Docker: pull base image and push lab image.
+- Raw: GET/PUT on granted paths.
 
-Với mỗi account, thêm request vào repository khác để chứng minh scope giới hạn. Không dùng thao tác delete production làm test âm tính; dùng staging/test repository hoặc API kiểm tra quyền không gây thay đổi.
+For each account, add a request targeting a different repository to prove scope boundaries. Do not use production deletes for negative testing; use staging/test repositories or non-mutating permission checks.
 
-### 10.3. Kiểm tra effective role qua REST API
+### 10.3. Inspecting Effective Roles via REST API
 
-Nexus Security Management API cung cấp endpoint để đọc user, role, privilege và các quan hệ. Tùy phiên bản, API có thể phân trang hoặc yêu cầu quyền quản lý security.
+The Nexus Security Management API provides endpoints to read users, roles, privileges, and relationships. Depending on version, APIs may paginate or require security management permissions.
 
-Ví dụ endpoint chỉ đọc cần tra trong API Reference của instance:
+Example read-only endpoints to look up in your instance's API Reference:
 
 ~~~http
 GET /service/rest/v1/security/users
@@ -461,15 +461,15 @@ GET /service/rest/v1/security/roles
 GET /service/rest/v1/security/privileges
 ~~~
 
-Không giả định danh sách role trả về đã giải quyết đầy đủ mọi nested/external group permission nếu không kiểm tra response schema và identity provider mapping. Kết hợp API, UI và request test để xác minh effective permission.
+Do not assume returned role lists fully resolve all nested/external group permissions without checking response schemas and identity provider mappings. Combine API, UI, and test requests to verify effective permissions.
 
-Nguồn: [Sonatype – Security Management API](https://help.sonatype.com/en/security-management-api.html), [API Reference](https://help.sonatype.com/en/api-reference.html).
+Sources: [Sonatype – Security Management API](https://help.sonatype.com/en/security-management-api.html), [API Reference](https://help.sonatype.com/en/api-reference.html).
 
-## 11. Ví dụ pipeline an toàn
+## 11. Safe Pipeline Example
 
-### 11.1. Tách read và publish secret
+### 11.1. Separating Read and Publish Secrets
 
-GitHub Actions minh họa:
+Illustrative GitHub Actions workflow:
 
 ~~~yaml
 name: build-and-release
@@ -509,65 +509,65 @@ jobs:
           ./mvnw -B deploy
 ~~~
 
-Workflow minh họa ranh giới: build job nhận reader token, release job nhận publisher token và chạy trong protected environment. Các script cấu hình phải tạo settings.xml tạm từ secret store, không in credential và dọn file sau job. Cần cấu hình branch/tag protection, environment reviewer và quyền thay đổi workflow phù hợp; chỉ điều kiện tag không đủ bảo vệ secret production.
+The workflow illustrates the boundary: the `build` job receives a reader token, while the `release` job receives a publisher token and runs inside a protected environment. Configuration scripts must generate temporary `settings.xml` files from the secret store without printing credentials and clean up files afterward. Configure branch/tag protection, environment reviewers, and workflow edit controls appropriately; a tag condition alone is insufficient to protect production secrets.
 
-### 11.2. Quyền trên Nexus tương ứng
+### 11.2. Corresponding Nexus Permissions
 
-| Secret | Role | Repository scope |
+| Secret | Role | Repository Scope |
 |---|---|---|
 | NEXUS_READ_TOKEN | ci-payments-maven-read | maven-public |
 | NEXUS_RELEASE_TOKEN | ci-payments-release-publish | payments-releases |
 
-Release job có thể cần read trên group nếu phải resolve dependency. Khi đó thêm đúng read privilege trên group; không cấp wildcard hoặc nx-admin.
+A release job may also need `read` on a group if it must resolve dependencies. If so, add only the exact `read` privilege on the group; never grant wildcards or `nx-admin`.
 
-### 11.3. Dọn credential runtime
+### 11.3. Cleaning Up Runtime Credentials
 
-- Dùng file tạm có quyền chỉ owner đọc.
-- Không chạy set -x hoặc in settings.xml.
-- Tránh truyền password trong command line nếu process list/log có thể quan sát.
-- Cleanup trong trap/finally và xóa credential helper/config sau job.
-- Dùng ephemeral runner cho job có quyền publish.
-- Kiểm soát quyền chỉnh sửa workflow và script CI.
+- Use temporary files with owner-only read permissions.
+- Never run `set -x` or print `settings.xml`.
+- Avoid passing passwords on the command line if process lists/logs are observable.
+- Clean up in `trap`/`finally` and delete credential helpers/configs after the job.
+- Use ephemeral runners for jobs with publish permissions.
+- Control permissions to edit CI workflows and scripts.
 
-## 12. Review và loại bỏ quyền dư thừa
+## 12. Reviewing and Removing Excess Permissions
 
-### 12.1. Review định kỳ
+### 12.1. Periodic Reviews
 
-Theo chu kỳ hoặc sau thay đổi team/CI:
+Periodically or after team/CI changes:
 
-1. Liệt kê service identities và owner.
-2. Lấy toàn bộ role trực tiếp và kế thừa.
-3. Tìm nx-admin, nx-all, wildcard repository view/admin và privilege quản lý user/role.
-4. Đối chiếu với pipeline/job còn chạy.
-5. Kiểm tra Last Used/audit/request logs nếu có.
-6. Gỡ role/token không còn dùng sau khi xác nhận owner.
-7. Chạy lại positive/negative tests sau thay đổi.
+1. List service identities and owners.
+2. Collect all direct and inherited roles.
+3. Look for `nx-admin`, `nx-all`, wildcard repository view/admin, and user/role management privileges.
+4. Cross-check against active pipelines/jobs.
+5. Check Last Used/audit/request logs if available.
+6. Remove unused roles/tokens after confirming with owners.
+7. Rerun positive/negative tests after changes.
 
-Không revoke token chỉ vì không thấy request trong một khoảng ngắn nếu workload chạy theo lịch tháng/quý. Liên hệ owner hoặc đối chiếu scheduler trước khi thu hồi.
+Do not revoke a token simply because no requests appear over a short window if the workload runs monthly/quarterly. Contact the owner or check schedulers before revoking.
 
-### 12.2. Quy trình loại bỏ quyền rộng
+### 12.2. Workflow for Removing Broad Permissions
 
-1. Xác định nguồn gán quyền rộng (role trực tiếp, nested role, external group, default role).
-2. Tạo role hẹp với privilege repository/action cần thiết.
-3. Gán role hẹp cho identity.
-4. Kiểm thử workflow trong staging/canary.
-5. Gỡ quyền wildcard/admin khỏi mọi đường kế thừa.
-6. Chạy lại negative tests để xác nhận không còn quyền thừa.
-7. Lưu change record và người phê duyệt.
+1. Identify the grant source of broad permissions (direct role, nested role, external group, default role).
+2. Create narrow roles with the required repository/action privileges.
+3. Assign the narrow roles to the identity.
+4. Test the workflow in staging/canary.
+5. Remove wildcard/admin permissions from all inheritance paths.
+6. Rerun negative tests to confirm no excess permissions remain.
+7. Record the change record and approver.
 
-Thứ tự này giảm thời gian gián đoạn nhưng không để trạng thái quyền rộng tồn tại sau khi chuyển đổi. Có thể dùng change window khi việc gỡ quyền ảnh hưởng release đang chạy.
+This order minimizes downtime while ensuring no broad-permission state persists after cutover. Use a change window if removing permissions affects active releases.
 
-## 13. Lab: sửa một CI account đang có nx-admin
+## 13. Lab: Fixing a CI Account Currently Holding nx-admin
 
-### Tình huống
+### Scenario
 
-Pipeline Maven có service identity ci-orders-release. Hiện account được gán role nx-admin vì trước đây gặp lỗi 403 khi deploy package. Yêu cầu mới: chỉ resolve từ maven-public và publish artifact vào orders-releases.
+A Maven pipeline has service identity `ci-orders-release`. Currently the account is assigned `nx-admin` because it previously hit a 403 error when deploying packages. New requirement: only resolve from `maven-public` and publish artifacts to `orders-releases`.
 
-### Bước 1 — Ghi quyền hiện tại
+### Step 1 — Record Current Permissions
 
-Kiểm tra user, role trực tiếp, role lồng và external group. Ghi lại mọi privilege rộng, đặc biệt nx-admin/nx-all và repository-admin wildcard.
+Inspect the user, direct roles, nested roles, and external groups. Record every broad privilege, especially `nx-admin`/`nx-all` and `repository-admin` wildcards.
 
-### Bước 2 — Tạo role hẹp
+### Step 2 — Create Narrow Roles
 
 ~~~text
 Role: ci-orders-read
@@ -578,121 +578,121 @@ Role: ci-orders-publish
   nx-repository-view-maven2-orders-releases-read
 ~~~
 
-Tên repository và privilege phải khớp instance. Nếu client cần thêm metadata/action, xác minh từng request rồi mới bổ sung.
+Repository and privilege names must match the instance. If the client needs additional metadata/actions, verify each request before adding them.
 
-### Bước 3 — Gán role và kiểm thử canary
+### Step 3 — Assign Roles and Run Canary Tests
 
-Tạm gán role hẹp, xác minh pipeline canary có thể resolve và deploy package version test. Kiểm tra Browse/component/asset và tải lại artifact.
+Temporarily assign the narrow roles and verify a canary pipeline can resolve and deploy a test package version. Check Browse/components/assets and re-download the artifact.
 
-### Bước 4 — Gỡ nx-admin
+### Step 4 — Remove nx-admin
 
-Gỡ nx-admin khỏi account và mọi group/nested role cấp quyền tương đương. Rà soát xem user có nx-users-update hoặc nx-roles-all từ nguồn khác hay không.
+Remove `nx-admin` from the account and any groups/nested roles granting equivalent permissions. Check whether the user holds `nx-users-update` or `nx-roles-all` from another source.
 
-### Bước 5 — Negative test
+### Step 5 — Negative Tests
 
-Thử bằng account lab hoặc môi trường staging:
+Test using a lab account or staging environment:
 
-- Publish sang other-team-releases: phải bị từ chối.
-- Delete artifact: phải bị từ chối.
-- Sửa repository config: phải bị từ chối.
-- Thay role user: phải bị từ chối.
+- Publish to `other-team-releases`: must be denied.
+- Delete artifact: must be denied.
+- Modify repository config: must be denied.
+- Edit user roles: must be denied.
 
-### Bước 6 — Ghi nhận
+### Step 6 — Record Results
 
-| Trường | Trước | Sau |
+| Field | Before | After |
 |---|---|---|
 | Role | nx-admin | ci-orders-read, ci-orders-publish |
-| Read scope | Toàn instance | maven-public |
-| Publish scope | Toàn instance | orders-releases |
-| Delete/admin | Có thể có | Không |
+| Read scope | Whole instance | maven-public |
+| Publish scope | Whole instance | orders-releases |
+| Delete/admin | Potentially yes | No |
 | Owner | Team Orders | Team Orders |
-| Test | Pipeline có quyền rộng | Positive/negative tests đạt |
+| Test | Pipeline had broad permissions | Positive/negative tests pass |
 
-Không đóng change chỉ vì build xanh; phải chứng minh quyền ngoài phạm vi bị từ chối.
+Do not close the change merely because the build turns green; prove that out-of-scope permissions are denied.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| CI 403 khi tải dependency | Thiếu read trên group/member, sai role hoặc URL | Kiểm tra endpoint, format và read privilege |
-| CI 403 khi publish | Thiếu add trên hosted, gửi nhầm group URL hoặc policy cấm redeploy | Kiểm tra hosted target, add privilege, version/deployment policy |
-| Role read-only nhưng vẫn push được | Một role/group khác cấp add hoặc wildcard | Rà soát effective roles và nested/external groups |
-| Gỡ read role nhưng vẫn tải được | Một privilege khác hoặc anonymous access vẫn cấp read | Kiểm tra mọi đường cấp quyền và anonymous role |
-| Browse được nhưng download 403 | Chỉ có browse, thiếu read | Chỉ thêm read nếu workload thực sự cần download |
-| Search 403 dù browse có | Thiếu nx-search-read hoặc version có behavior khác | Kiểm tra Nexus version và search privilege |
-| User tự nâng được quyền | Có nx-users-update/users admin permission | Thu hồi privilege, kiểm tra audit và role changes |
-| CI có repository admin nhưng không publish được | Repository-view add vẫn thiếu hoặc endpoint/action không đúng | Phân biệt repository-admin với repository-view |
-| Group đọc được private member | Private repository nằm trong group mà identity có read | Tách group hoặc thu hẹp member/access |
-| Anonymous tải được package private | Anonymous role có read rộng hoặc group chứa private member | Hạn chế anonymous role và group |
-| Selector không cho upload | Expression không match path/metadata, privilege thiếu action | Preview selector và kiểm tra client request path |
-| Gỡ wildcard làm pipeline hỏng | Pipeline phụ thuộc quyền dư thừa trước đó | Ghi request, thêm privilege cụ thể rồi kiểm thử lại |
+| CI 403 when downloading dependencies | Missing read on group/member, wrong role, or URL | Check endpoint, format, and read privilege |
+| CI 403 when publishing | Missing add on hosted, hitting group URL by mistake, or policy forbids redeploy | Check hosted target, add privilege, version/deployment policy |
+| Read-only role yet can still push | Another role/group grants add or wildcard | Audit effective roles and nested/external groups |
+| Read role removed yet still downloads | Another privilege or anonymous access still grants read | Check all grant paths and anonymous role |
+| Can browse yet download 403 | Has only browse, missing read | Add read only if workload genuinely needs downloads |
+| Search 403 despite having browse | Missing `nx-search-read` or different version behavior | Check Nexus version and search privileges |
+| User can self-escalate permissions | Holds `nx-users-update`/users admin permission | Revoke privilege, audit logs and role changes |
+| CI has repository admin yet cannot publish | Still missing `repository-view` `add` or wrong endpoint/action | Distinguish `repository-admin` from `repository-view` |
+| Group reads private member | Private repository placed inside a group the identity reads | Split groups or narrow members/access |
+| Anonymous downloads private packages | Anonymous role has broad read or group contains private member | Restrict anonymous role and groups |
+| Selector blocks upload | Expression fails to match path/metadata, privilege missing action | Preview selector and inspect client request path |
+| Removing wildcard breaks pipeline | Pipeline relied on previous excess permissions | Capture request, add specific privilege, retest |
 
-## 15. Checklist trước khi duyệt CI permission
+## 15. Checklist Before Approving CI Permissions
 
-### Identity và role
+### Identity and Roles
 
-- [ ] Account có owner/team và mục đích rõ ràng.
-- [ ] Build reader và release publisher được tách khi có thể.
-- [ ] Không gán nx-admin, nx-all hoặc wildcard repository-wide.
-- [ ] Không có users-update, roles-all, privileges-all hoặc script-run không cần thiết.
-- [ ] Đã kiểm tra nested role và external group mapping.
+- [ ] Account has a clear owner/team and purpose.
+- [ ] Build reader and release publisher are separated where possible.
+- [ ] No `nx-admin`, `nx-all`, or repository-wide wildcards assigned.
+- [ ] No unnecessary `users-update`, `roles-all`, `privileges-all`, or `script-run`.
+- [ ] Nested roles and external group mappings checked.
 
-### Repository và namespace
+### Repository and Namespace
 
-- [ ] Read chỉ trên group/repository cần dùng.
-- [ ] Add chỉ trên hosted target cần publish.
-- [ ] Edit/delete chỉ cấp khi có use case cụ thể.
-- [ ] Group không làm lộ private member.
-- [ ] Anonymous role chỉ đọc repository public đã duyệt.
-- [ ] Content selector được kiểm tra match và non-match nếu dùng.
+- [ ] Read only on required groups/repositories.
+- [ ] Add only on target hosted repositories requiring publish.
+- [ ] Edit/delete granted only for concrete use cases.
+- [ ] Groups do not expose private members.
+- [ ] Anonymous role reads only approved public repositories.
+- [ ] Content selectors tested for match and non-match if used.
 
-### Kiểm thử và audit
+### Testing and Auditing
 
-- [ ] Positive tests: restore/download/publish trong phạm vi được cấp thành công.
-- [ ] Negative tests: read/publish/delete/admin ngoài phạm vi bị từ chối.
-- [ ] Không chỉ dựa vào tên role để kết luận quyền hiệu lực.
-- [ ] Change có owner, reviewer và record.
-- [ ] Có lịch review role/token và xử lý quyền dư thừa.
-- [ ] Pipeline không log secret hoặc credential file.
+- [ ] Positive tests: restore/download/publish within granted scope succeed.
+- [ ] Negative tests: out-of-scope read/publish/delete/admin are denied.
+- [ ] Effective permissions are not judged by role name alone.
+- [ ] Changes have owner, reviewer, and change record.
+- [ ] Schedule exists to review roles/tokens and remove excess permissions.
+- [ ] Pipelines do not log secrets or credential files.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Một user có role read-only và role wildcard add/delete. Role read-only có hạn chế được role wildcard không?
+**Question 1.** A user has a read-only role and a wildcard add/delete role. Does the read-only role restrict the wildcard role?
 
-*Gợi ý:* Không. Quyền Nexus được cấp cộng dồn; phải gỡ privilege rộng khỏi mọi đường gán.
+*Hint:* No. Nexus permissions are additive; broad privileges must be removed from all assignment paths.
 
-**Câu 2.** Tại sao CI publish package không cần repository-admin privilege?
+**Question 2.** Why does CI publishing a package not require `repository-admin` privileges?
 
-*Gợi ý:* Publish là thêm artifact vào nội dung repository, thường cần repository-view add. Repository-admin thay đổi cấu hình repository.
+*Hint:* Publishing adds artifacts to repository content, typically needing `repository-view` `add`. `Repository-admin` modifies repository configuration.
 
-**Câu 3.** Vì sao nx-users-update được xem là quyền nhạy cảm tương đương admin?
+**Question 3.** Why is `nx-users-update` considered a sensitive permission equivalent to admin?
 
-*Gợi ý:* Người có quyền này có thể thay đổi role của user khác, kể cả chính mình, và tự gán nx-admin qua API.
+*Hint:* Holders of this permission can modify roles of other users, including themselves, and grant themselves `nx-admin` via the API.
 
-**Câu 4.** Build reader có browse nhưng không có read. Điều gì được phép và bị chặn?
+**Question 4.** A build reader has `browse` without `read`. What is allowed and what is blocked?
 
-*Gợi ý:* Có thể xem/duyệt metadata theo privilege, nhưng không tải artifact.
+*Hint:* Can view/browse metadata per privilege, but cannot download artifacts.
 
-**Câu 5.** User không có direct read trên hosted nhưng có read trên group chứa hosted. User có tải package hosted qua group được không?
+**Question 5.** A user has no direct `read` on a hosted repository, yet has `read` on a group containing that hosted repository. Can the user download hosted packages through the group?
 
-*Gợi ý:* Có thể, vì group privilege cho phép truy cập nội dung member thông qua group endpoint; direct member access vẫn là phạm vi riêng.
+*Hint:* Yes, because group privileges allow accessing member content through the group endpoint; direct member access remains a separate scope.
 
-**Câu 6.** Khi CI nhận 403, vì sao không nên gán nx-admin ngay?
+**Question 6.** When CI receives 403, why shouldn't `nx-admin` be assigned immediately?
 
-*Gợi ý:* 403 có thể do endpoint, method, content selector, deployment policy hoặc thiếu đúng một action; cần xác định request và cấp quyền hẹp.
+*Hint:* 403 may stem from endpoint, method, content selector, deployment policy, or a single missing action; identify the request and grant narrow permissions.
 
-### Ghi nhớ cuối bài
+### Final Takeaways
 
-Tránh wildcard và quyền quản trị cho CI bằng cách **thiết kế quyền từ workload và request thực tế**. Dùng repository-view read cho reader, add trên đúng hosted cho publisher, browse/search khi chỉ cần metadata, và content selector khi phải giới hạn namespace. Kiểm tra cả role kế thừa, group, anonymous access và privilege quản lý identity. Vì quyền Nexus cộng dồn, cách duy nhất để bỏ quyền rộng là loại bỏ nó khỏi mọi nguồn gán; sau đó chứng minh bằng cả positive lẫn negative tests.
+Avoid wildcards and administrative privileges for CI by **designing permissions from actual workloads and requests**. Use `repository-view` `read` for readers, `add` on the exact hosted repository for publishers, `browse`/`search` when only metadata is needed, and content selectors when namespaces must be restricted. Check inherited roles, groups, anonymous access, and identity management privileges. Because Nexus permissions are additive, the only way to remove broad permissions is to remove them from every grant source; then prove it with both positive and negative tests.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-1. [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html): RBAC, least privilege, access review và nguyên tắc quyền cộng dồn.
-2. [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html): action, wildcard, repository view/admin, browse/read và privilege mặc định.
-3. [Sonatype – Roles](https://help.sonatype.com/en/roles.html): tạo role, gán privilege và nested roles.
-4. [Sonatype – Content Selectors](https://help.sonatype.com/en/content-selectors.html): giới hạn quyền theo path/namespace.
-5. [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): quyền qua group và repository member.
-6. [Sonatype – Users](https://help.sonatype.com/en/users.html): user, security realm và anonymous identity.
-7. [Sonatype – Security Management API](https://help.sonatype.com/en/security-management-api.html): quản lý users, roles, privileges và content selectors.
-8. [Sonatype – API Reference](https://help.sonatype.com/en/api-reference.html): REST endpoints cho security management.
-9. [Sonatype Support – Grant anonymous access to a specific repository](https://support.sonatype.com/hc/en-us/articles/360050779593-How-to-grant-anonymous-access-to-a-specific-repository): thu hẹp anonymous read/browse theo repository.
+1. [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html): RBAC, least privilege, access reviews, and additive permissions.
+2. [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html): actions, wildcards, repository view/admin, browse/read, and default privileges.
+3. [Sonatype – Roles](https://help.sonatype.com/en/roles.html): creating roles, assigning privileges, and nested roles.
+4. [Sonatype – Content Selectors](https://help.sonatype.com/en/content-selectors.html): scoping permissions by path/namespace.
+5. [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): permissions through groups and repository members.
+6. [Sonatype – Users](https://help.sonatype.com/en/users.html): users, security realms, and anonymous identity.
+7. [Sonatype – Security Management API](https://help.sonatype.com/en/security-management-api.html): managing users, roles, privileges, and content selectors.
+8. [Sonatype – API Reference](https://help.sonatype.com/en/api-reference.html): REST endpoints for security management.
+9. [Sonatype Support – Grant anonymous access to a specific repository](https://support.sonatype.com/hc/en-us/articles/360050779593-How-to-grant-anonymous-access-to-a-specific-repository): narrowing anonymous read/browse per repository.

@@ -1,36 +1,36 @@
-# Quản lý phiên bản template và cam kết tương thích cho người dùng
+# Managing Template Versions and Compatibility Commitments for Users
 
-## 1. Vì sao Software Template cần versioning?
+## 1. Why Do Software Templates Need Versioning?
 
-Trong module **DEVOPS_BACKSTAGE**, Software Templates cung cấp các golden path để lập trình viên khởi tạo service, website, thư viện, API hoặc cấu hình hạ tầng theo chuẩn của tổ chức. Một template có thể tạo repository, sinh mã nguồn, thêm CI/CD workflow, tạo Dockerfile, cấu hình deployment, sinh `catalog-info.yaml` và đăng ký Component vào Software Catalog.
+In the **DEVOPS_BACKSTAGE** module, Software Templates provide golden paths for developers to bootstrap services, websites, libraries, APIs, or infrastructure configs following organizational standards. A template can create a repository, generate source code, add CI/CD workflows, generate a Dockerfile, configure deployment, produce `catalog-info.yaml`, and register the Component in the Software Catalog.
 
-Template là một hợp đồng giữa đội Platform và người sử dụng. Lập trình viên cung cấp các tham số theo form; template biến các tham số thành một bộ mã nguồn và cấu hình có thể vận hành. Nếu template thay đổi mà không có chính sách tương thích, một lần chạy mới có thể tạo ra cấu trúc khác với lần trước, action có thể không còn nhận input cũ, hoặc pipeline mới có thể yêu cầu runtime mà nhóm ứng dụng chưa hỗ trợ.
+A template is a contract between the Platform team and its users. Developers supply parameters through the form; the template turns those parameters into runnable code and configuration. If a template changes without a compatibility policy, a new run might produce a different structure than before, an action might stop accepting old inputs, or a new pipeline might require a runtime that application teams do not yet support.
 
-Quản lý phiên bản template giúp tổ chức trả lời:
+Template versioning helps the organization answer:
 
-- Người dùng đang chọn phiên bản golden path nào?
-- Thay đổi nào tương thích ngược và thay đổi nào buộc người dùng chuyển đổi?
-- Template mới hỗ trợ phiên bản Backstage, action và runtime nào?
-- Người dùng đã tạo service từ template cũ có được cập nhật tự động không?
-- Khi ngừng template cũ, làm sao để người dùng có thời gian migration?
+- Which version of the golden path are users picking?
+- Which changes are backward-compatible and which force users to migrate?
+- Which Backstage, action, and runtime versions does the new template support?
+- Are services created from an old template automatically updated?
+- When retiring an old template, how do we give users time to migrate?
 
-**Mục tiêu của bài học:** xây dựng chiến lược versioning có thể kiểm soát, xác định cam kết tương thích cho form/action/mã nguồn được sinh ra, phát hành phiên bản mới song song với phiên bản cũ, kiểm thử trước khi công bố và quản lý deprecation có lộ trình.
+**Lesson objective:** establish a controlled versioning strategy, define compatibility commitments for forms/actions/generated source code, release new versions alongside older ones, test before publishing, and manage deprecation with a clear roadmap.
 
-## 2. Phân biệt các loại phiên bản trong Backstage
+## 2. Distinguishing Version Types in Backstage
 
-Trước khi thiết kế versioning, cần tách các khái niệm dễ bị nhầm:
+Before designing versioning, separate concepts that are easily confused:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Template API version | `scaffolder.backstage.io/v1beta3` | Phiên bản schema/contract mà Scaffolder dùng để đọc Template entity |
-| Template EntityRef | `template:default/nodejs-service-v2` | Định danh entity trong Software Catalog |
-| Template release version | `2.1.0` | Phiên bản do tổ chức tự quản lý theo chính sách, ví dụ SemVer |
-| Template lifecycle | `experimental`, `production`, `deprecated` | Giai đoạn sử dụng, không phải số phiên bản |
-| Template type | `service`, `website`, `library` | Loại artifact mà template tạo ra |
-| Backstage release | `1.x.y` | Phiên bản nền tảng Backstage |
-| Action package/version | Phiên bản package chứa custom action | Phiên bản implementation của action mà template gọi |
+| Template API version | `scaffolder.backstage.io/v1beta3` | Schema/contract version Scaffolder uses to parse the Template entity |
+| Template EntityRef | `template:default/nodejs-service-v2` | Entity identifier in the Software Catalog |
+| Template release version | `2.1.0` | Version managed by the organization under policy, e.g., SemVer |
+| Template lifecycle | `experimental`, `production`, `deprecated` | Usage stage, not a version number |
+| Template type | `service`, `website`, `library` | Kind of artifact the template produces |
+| Backstage release | `1.x.y` | Version of the Backstage platform |
+| Action package/version | Version of package containing custom actions | Implementation version of actions invoked by the template |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -43,20 +43,20 @@ spec:
   lifecycle: production
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `apiVersion` chọn schema của Scaffolder Template.
-- `metadata.name` tham gia tạo EntityRef của template.
-- `spec.type` mô tả loại Component được tạo.
-- `spec.lifecycle` mô tả giai đoạn sử dụng.
+- `apiVersion` selects the Scaffolder Template schema.
+- `metadata.name` contributes to the template's EntityRef.
+- `spec.type` describes the kind of Component created.
+- `spec.lifecycle` describes its usage stage.
 
-Không trường nào trong bốn trường trên tự động mang nghĩa release `2.1.0`.
+None of these four fields automatically conveys release `2.1.0`.
 
-### 2.1. Backstage không cung cấp trường version SemVer chuẩn cho Template entity
+### 2.1. Backstage Does Not Provide a Standard SemVer Field for Template Entities
 
-Schema Template hiện hành `scaffolder.backstage.io/v1beta3` có các trường như `spec.owner`, `spec.type`, `spec.lifecycle`, `spec.parameters`, `spec.steps`, `spec.output`, `spec.secrets` và `spec.presentation`. Schema chuẩn không định nghĩa `spec.version` như một bộ quản lý phiên bản phát hành template.
+The current Template schema `scaffolder.backstage.io/v1beta3` includes fields such as `spec.owner`, `spec.type`, `spec.lifecycle`, `spec.parameters`, `spec.steps`, `spec.output`, `spec.secrets`, and `spec.presentation`. The standard schema does not define `spec.version` as a release version manager for templates.
 
-Vì vậy, nếu tổ chức cần SemVer, cần tự quy ước cách lưu và công bố version. Một cách đơn giản là dùng annotation thuộc namespace của tổ chức:
+Therefore, if your organization needs SemVer, you must establish a convention for storing and publishing versions. One simple approach uses annotations under your organization's namespace:
 
 ~~~yaml
 metadata:
@@ -66,49 +66,49 @@ metadata:
     acme.org/compatibility-contract: node-service-v2
 ~~~
 
-Các annotation trên là convention riêng, không phải tính năng versioning tự động của Backstage. Catalog lưu metadata; việc so sánh version, kiểm tra tương thích, tạo release note hoặc chặn phiên bản cũ cần được xây dựng trong quy trình phát hành của tổ chức.
+These annotations are an internal convention, not a built-in Backstage versioning feature. The Catalog stores metadata; comparing versions, checking compatibility, generating release notes, or blocking outdated versions must be built into the organization's release process.
 
-### 2.2. EntityRef không phải release version
+### 2.2. EntityRef Is Not a Release Version
 
-EntityRef được tạo từ kind, namespace và name:
+An EntityRef is formed from kind, namespace, and name:
 
 ~~~text
 template:default/nodejs-service-v2
 ~~~
 
-Nếu nội dung template thay đổi nhưng giữ nguyên `metadata.name`, Catalog vẫn xem đó là cùng một entity logic. EntityRef không tự cho biết người dùng đã chạy release nào.
+If template contents change while keeping the same `metadata.name`, the Catalog still treats it as the same logical entity. An EntityRef alone does not indicate which release a user ran.
 
-Ngược lại, có thể tạo EntityRef riêng cho các major version:
+Conversely, you can create separate EntityRefs for major versions:
 
 ~~~text
 template:default/nodejs-service-v1
 template:default/nodejs-service-v2
 ~~~
 
-Cách này giúp v1 và v2 cùng tồn tại trong Catalog để người dùng có thể tiếp tục tạo service theo hợp đồng cũ trong thời gian chuyển đổi.
+This approach lets v1 and v2 coexist in the Catalog so users can continue creating services under the old contract during the migration window.
 
-## 3. Xác định hợp đồng tương thích của một template
+## 3. Defining a Template's Compatibility Contract
 
-Template không chỉ là một file YAML. Hợp đồng với người dùng bao gồm nhiều lớp:
+A template is more than a single YAML file. The contract with users spans multiple layers:
 
-| Lớp hợp đồng | Thành phần | Thay đổi có thể gây breaking |
+| Contract Layer | Components | Potentially Breaking Changes |
 | --- | --- | --- |
-| Identity | EntityRef, tên template và location | Đổi tên template làm thay đổi ref mà người dùng/bookmark/tích hợp đang sử dụng |
-| Form parameters | Tên field, kiểu, required, enum, default, validation | Đổi tên field, đổi kiểu hoặc thêm field bắt buộc |
-| Templating expressions | `${{ parameters.* }}`, `${{ steps.*.output.* }}`, filters | Đổi tên output/action hoặc thay đổi kiểu dữ liệu |
-| Action contract | Action ID, input schema, output schema | Xóa action, đổi input bắt buộc hoặc đổi output mà template đang dùng |
-| Generated repository | Thư mục, file, module, package, API | Đổi cấu trúc khiến script hoặc quy trình hiện có không chạy |
-| Runtime | Node.js, Java, Python, base image, framework | Nâng phiên bản runtime làm ứng dụng cũ không build được |
-| CI/CD | Workflow, pipeline variables, deployment stages | Đổi tên secret/variable hoặc thay đổi điều kiện release |
-| Catalog metadata | EntityRef, owner, tags, annotations, relations | Đổi quy ước khiến Catalog không còn nhận diện entity hoặc owner |
-| Security | Secrets, credentials, permission, action allowlist | Nới quyền, thay đổi cách cấp token hoặc làm lộ secret |
-| Platform compatibility | Backstage API version, Scaffolder actions và custom field extensions | Template gọi action/extension không có trong backend hiện tại |
+| Identity | EntityRef, template name, and location | Renaming the template breaks refs used by bookmarks or integrations |
+| Form parameters | Field names, types, `required`, `enum`, `default`, validation | Renaming fields, changing types, or adding required fields |
+| Templating expressions | `${{ parameters.* }}`, `${{ steps.*.output.* }}`, filters | Renaming outputs/actions or changing data types |
+| Action contract | Action ID, input schema, output schema | Removing actions, changing required inputs, or altering outputs consumed by templates |
+| Generated repository | Folders, files, modules, packages, APIs | Restructuring so existing scripts or workflows fail |
+| Runtime | Node.js, Java, Python, base image, framework | Upgrading runtime so older apps fail to build |
+| CI/CD | Workflows, pipeline variables, deployment stages | Renaming secrets/variables or altering release conditions |
+| Catalog metadata | EntityRef, owner, tags, annotations, relations | Changing conventions so the Catalog fails to recognize entities or owners |
+| Security | Secrets, credentials, permissions, action allowlists | Loosening permissions, changing token provisioning, or leaking secrets |
+| Platform compatibility | Backstage API version, Scaffolder actions, custom field extensions | Template calling actions/extensions missing from the current backend |
 
-Một template có thể vẫn hợp lệ về YAML nhưng phá vỡ hợp đồng của repository được sinh ra. Do đó, kiểm tra tương thích phải bao gồm cả template definition, action implementations và artifact đầu ra.
+A template can remain valid YAML while still breaking the generated repository's contract. Compatibility testing must therefore cover the template definition, action implementations, and generated artifacts.
 
-### 3.1. Hợp đồng form parameters
+### 3.1. Form Parameter Contract
 
-Ví dụ template v1 yêu cầu:
+Suppose template v1 requires:
 
 ~~~yaml
 parameters:
@@ -125,7 +125,7 @@ parameters:
         title: Owner
 ~~~
 
-Nếu v2 thêm một field optional:
+If v2 adds an optional field:
 
 ~~~yaml
       description:
@@ -134,21 +134,21 @@ Nếu v2 thêm một field optional:
         default: ''
 ~~~
 
-thay đổi này thường tương thích ngược vì người dùng cũ không cần cung cấp thêm input.
+this change is usually backward-compatible because existing callers do not have to supply extra inputs.
 
-Nếu v2 thêm `runtimeVersion` vào danh sách `required` mà không có default hoặc cơ chế chuyển đổi, template có thể không còn chấp nhận dữ liệu đầu vào cũ. Đây là thay đổi có khả năng breaking.
+If v2 adds `runtimeVersion` to `required` without a default or conversion mechanism, the template may reject legacy input payloads. That is a potentially breaking change.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Giữ nguyên tên và kiểu của field đã công bố.
-- Thêm field mới dưới dạng optional khi có thể.
-- Dùng default hợp lý để giảm yêu cầu nhập liệu mới.
-- Không đổi ý nghĩa của một field mà vẫn giữ nguyên tên.
-- Khi phải đổi tên/kiểu, phát hành major version mới và mô tả mapping.
+- Preserve names and types of published fields.
+- Add new fields as optional whenever possible.
+- Supply sensible defaults to reduce new input burdens.
+- Do not change the meaning of a field while keeping its name.
+- When renaming/retyping is unavoidable, publish a new major version and document the mapping.
 
-### 3.2. Hợp đồng action
+### 3.2. Action Contract
 
-Mỗi step tham chiếu action bằng ID và truyền input:
+Each step references an action by ID and passes inputs:
 
 ~~~yaml
 steps:
@@ -160,13 +160,13 @@ steps:
       defaultBranch: main
 ~~~
 
-Template phụ thuộc vào:
+The template depends on:
 
-- Action ID `publish:github` có được đăng ký hay không.
-- Input `repoUrl` và `defaultBranch` có đúng schema hay không.
-- Output mà step sau sử dụng có còn tồn tại và đúng kiểu hay không.
+- Whether action ID `publish:github` is registered.
+- Whether inputs `repoUrl` and `defaultBranch` conform to its schema.
+- Whether outputs used by later steps still exist with the right type.
 
-Ví dụ step đăng ký Catalog có thể dùng output từ step publish:
+For instance, the Catalog registration step may rely on the publish step's output:
 
 ~~~yaml
   - id: register
@@ -177,133 +177,133 @@ Ví dụ step đăng ký Catalog có thể dùng output từ step publish:
       catalogInfoPath: /catalog-info.yaml
 ~~~
 
-Nếu custom action đổi output từ `repoContentsUrl` sang `repositoryContentsUrl` mà không duy trì alias hoặc migration path, template đang dùng output cũ sẽ hỏng. Hãy version hóa action contract cùng template contract.
+If a custom action renames output `repoContentsUrl` to `repositoryContentsUrl` without maintaining an alias or migration path, templates consuming the old output will break. Version action contracts alongside template contracts.
 
-## 4. Áp dụng SemVer cho template release
+## 4. Applying SemVer to Template Releases
 
-Backstage không tự áp dụng SemVer cho template. Tổ chức có thể dùng quy ước SemVer để người dùng hiểu mức độ thay đổi:
+Backstage does not enforce SemVer on templates automatically. Organizations can adopt SemVer conventions so users understand change impact:
 
 ~~~text
 MAJOR.MINOR.PATCH
 2.1.3
 │ │ │
-│ │ └─ Sửa lỗi, không thay đổi hợp đồng công bố
-│ └─── Bổ sung tương thích ngược
-└───── Thay đổi không tương thích
+│ │ └─ Bug fix without changing the published contract
+│ └─── Backward-compatible addition
+└───── Incompatible change
 ~~~
 
 ### 4.1. MAJOR
 
-Tăng major khi có thay đổi khiến người dùng hoặc hệ thống đang dựa vào hợp đồng cũ cần sửa đổi:
+Bump major when a change forces users or systems relying on the old contract to adapt:
 
-- Xóa hoặc đổi tên parameter đã công bố.
-- Đổi kiểu dữ liệu hoặc làm field optional thành required.
-- Xóa action, đổi action ID hoặc thay đổi input/output không tương thích.
-- Đổi cấu trúc repository khiến script/CI hiện tại không còn chạy.
-- Thay runtime/framework theo cách không tương thích với workload cũ.
-- Thay đổi owner, permission hoặc cách cấp credential khiến workflow cũ phải cấu hình lại.
+- Removing or renaming a published parameter.
+- Changing data types or turning an optional field into required.
+- Removing an action, changing an action ID, or making incompatible input/output changes.
+- Restructuring generated repositories such that existing scripts/CI fail.
+- Changing runtime/framework in ways incompatible with older workloads.
+- Changing owner, permissions, or credential provisioning so old workflows require reconfiguration.
 
-Ví dụ: `nodejs-service 1.x` sinh ứng dụng Node.js 20 với npm; `2.0.0` chuyển sang Node.js 24, pnpm và workflow deployment mới yêu cầu người dùng cập nhật pipeline.
+Example: `nodejs-service 1.x` scaffolds Node.js 20 apps with npm; `2.0.0` switches to Node.js 24, pnpm, and a new deployment workflow requiring pipeline updates.
 
 ### 4.2. MINOR
 
-Tăng minor khi bổ sung tính năng mà người dùng hiện tại có thể tiếp tục dùng hợp đồng cũ:
+Bump minor when adding capabilities while existing users can continue using the old contract:
 
-- Thêm parameter optional có default.
-- Thêm file README hoặc workflow kiểm tra bổ sung mà không làm hỏng build cũ.
-- Thêm tùy chọn observability hoặc health check mặc định an toàn.
-- Bổ sung output link mới mà không xóa output cũ.
-- Thêm action tùy chọn hoặc bước có điều kiện.
+- Adding an optional parameter with a default.
+- Adding documentation files or extra verification workflows without breaking existing builds.
+- Adding safe opt-in observability or health check options.
+- Adding new output links without removing existing outputs.
+- Adding an optional action or conditional step.
 
-Ví dụ: từ `1.3.0` lên `1.4.0`, template thêm lựa chọn bật OpenTelemetry nhưng mặc định giữ nguyên hành vi trước đó.
+Example: from `1.3.0` to `1.4.0`, the template adds an option to enable OpenTelemetry while preserving prior default behavior.
 
 ### 4.3. PATCH
 
-Tăng patch khi sửa lỗi mà không thay đổi hợp đồng đã công bố:
+Bump patch for bug fixes that do not alter the published contract:
 
-- Sửa sai đường dẫn file sinh ra.
-- Sửa lỗi escape biến hoặc nội dung template.
-- Cập nhật nội dung README sai.
-- Sửa bug trong cấu hình CI mà không đổi giao diện hoặc yêu cầu đầu vào.
+- Fixing an incorrect generated file path.
+- Fixing variable escaping or template content typos.
+- Correcting inaccurate README text.
+- Fixing a CI config bug without altering interfaces or input requirements.
 
-Nếu bản sửa thay đổi behavior mà người dùng đang dựa vào, cần đánh giá lại mức độ tương thích thay vì mặc định coi là patch.
+If a fix alters behavior users depend on, re-evaluate compatibility impact instead of treating it as a patch by default.
 
-### 4.4. Ví dụ changelog
+### 4.4. Example Changelog
 
 ~~~markdown
 # Node.js Service Template
 
 ## 2.0.0
-- BREAKING: Chuyển runtime mặc định từ Node.js 20 sang Node.js 24.
-- BREAKING: Đổi package manager từ npm sang pnpm.
-- Thay pipeline deploy theo chuẩn Platform v2.
-- Thêm hướng dẫn migration từ v1.
+- BREAKING: Changed default runtime from Node.js 20 to Node.js 24.
+- BREAKING: Switched package manager from npm to pnpm.
+- Replaced deploy pipeline with Platform v2 standard.
+- Added migration guide from v1.
 
 ## 1.4.0
-- Thêm tùy chọn bật OpenTelemetry, mặc định tắt.
-- Thêm workflow kiểm tra dependency.
+- Added option to enable OpenTelemetry, disabled by default.
+- Added dependency check workflow.
 
 ## 1.3.1
-- Sửa lỗi biến môi trường trong Dockerfile.
-- Không thay đổi parameter hoặc output contract.
+- Fixed environment variable bug in Dockerfile.
+- No changes to parameters or output contract.
 ~~~
 
-## 5. Chọn chiến lược phát hành và EntityRef
+## 5. Choosing Release Strategies and EntityRefs
 
-Có ba cách thường dùng. Có thể kết hợp chúng tùy nhu cầu về số lượng template và khả năng tái lập.
+Three approaches are common. They can be combined depending on template count and reproducibility needs.
 
-### 5.1. Một EntityRef cho kênh stable
+### 5.1. Single EntityRef for a Stable Channel
 
-Ví dụ:
+Example:
 
 ~~~text
 template:default/nodejs-service
 ~~~
 
-EntityRef giữ ổn định; đội Platform cập nhật nội dung theo các release `1.3.0`, `1.4.0`, `1.4.1`. Annotation ghi release đang được publish.
+The EntityRef stays stable; the Platform team updates contents across releases `1.3.0`, `1.4.0`, `1.4.1`. Annotations record the published release.
 
-Ưu điểm:
+Pros:
 
-- Danh sách template gọn.
-- Người dùng luôn nhìn thấy bản stable hiện tại.
-- Đội Platform dễ cập nhật bản vá.
+- Clean template catalog list.
+- Users always see the current stable version.
+- Easy for Platform teams to roll out patches.
 
-Hạn chế:
+Cons:
 
-- Cùng một ref có thể chạy nội dung khác nhau theo thời điểm.
-- Khó tái lập chính xác template cũ nếu source không được pin.
-- Người dùng cần ghi lại release version ở thời điểm tạo.
+- The same ref can execute different contents over time.
+- Harder to reproduce exact old templates unless sources are pinned.
+- Users must record the release version at creation time.
 
-Phù hợp khi tổ chức muốn một golden path mặc định và chấp nhận cập nhật minor/patch thường xuyên.
+Suitable when the organization wants one default golden path and accepts frequent minor/patch updates.
 
-### 5.2. EntityRef riêng cho từng major version
+### 5.2. Separate EntityRef per Major Version
 
-Ví dụ:
+Example:
 
 ~~~text
 template:default/nodejs-service-v1
 template:default/nodejs-service-v2
 ~~~
 
-Mỗi major version có descriptor, source và contract riêng. Có thể cập nhật minor/patch trong cùng major nếu vẫn tương thích ngược theo chính sách.
+Each major version has its own descriptor, source, and contract. Minor/patch updates can occur within the same major if kept backward-compatible per policy.
 
-Ưu điểm:
+Pros:
 
-- Người dùng có thể tiếp tục chọn major version cũ trong thời gian migration.
-- Breaking changes không âm thầm thay đổi form hoặc artifact của ref cũ.
-- Dễ thông báo lịch deprecation theo major.
+- Users can continue picking the older major version during migration.
+- Breaking changes do not silently alter forms or artifacts on the old ref.
+- Easy to announce deprecation schedules per major version.
 
-Hạn chế:
+Cons:
 
-- Catalog có nhiều template entity hơn.
-- Đội Platform phải duy trì nhiều phiên bản song song.
-- Cần quy trình dọn phiên bản đã hết thời hạn hỗ trợ.
+- More Template entities in the Catalog.
+- Platform team must maintain multiple versions in parallel.
+- Requires a cleanup process once support windows end.
 
-Đây thường là lựa chọn phù hợp cho golden paths quan trọng như service production, deployment hoặc data pipeline.
+Often the right choice for critical golden paths such as production services, deployments, or data pipelines.
 
-### 5.3. EntityRef bất biến cho từng release
+### 5.3. Immutable EntityRef per Release
 
-Nếu cần tái lập chính xác, có thể tạo ref cho từng release:
+When strict reproducibility is needed, create a ref for every release:
 
 ~~~text
 template:default/nodejs-service-v1-3-0
@@ -311,21 +311,21 @@ template:default/nodejs-service-v1-4-0
 template:default/nodejs-service-v2-0-0
 ~~~
 
-Mỗi entity trỏ tới một Git tag hoặc commit bất biến. Cách này dễ audit và tái lập nhưng số lượng entity tăng nhanh. Có thể dùng cho template có yêu cầu kiểm soát chặt hoặc phục vụ migration quan trọng.
+Each entity points to an immutable Git tag or commit. This is straightforward to audit and reproduce, though entity counts grow rapidly. Useful for templates with strict compliance controls or major migrations.
 
-### 5.4. Bảng chọn chiến lược
+### 5.4. Strategy Selection Matrix
 
-| Nhu cầu | Chiến lược |
+| Need | Strategy |
 | --- | --- |
-| Luôn dùng bản stable mới nhất | Một ref stable |
-| Duy trì hai major version trong thời gian migration | Một ref cho mỗi major |
-| Tái lập đúng nội dung từng lần phát hành | Ref bất biến cho từng release hoặc lưu Git commit SHA |
-| Template thử nghiệm cho nhóm Platform | Ref riêng với tag `experimental` |
-| Template đã ngừng sử dụng | Giữ ref trong thời hạn deprecation, sau đó retire theo policy |
+| Always use latest stable release | One stable ref |
+| Maintain two major versions during migration | One ref per major version |
+| Reproduce exact contents of any release | Immutable ref per release or record Git commit SHA |
+| Experimental template for Platform team | Separate ref tagged `experimental` |
+| Retired template | Keep ref through deprecation window, then retire per policy |
 
-## 6. Gắn version và source provenance vào Template
+## 6. Attaching Version and Source Provenance to Templates
 
-Ví dụ Template release `2.1.0`:
+Example Template release `2.1.0`:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -334,7 +334,7 @@ metadata:
   name: nodejs-service-v2
   namespace: default
   title: Node.js Service
-  description: Tạo Node.js service theo Platform Golden Path v2
+  description: Create a Node.js service following Platform Golden Path v2
   tags:
     - golden-path
     - nodejs
@@ -394,11 +394,11 @@ spec:
         catalogInfoPath: /catalog-info.yaml
 ~~~
 
-Ví dụ tập trung vào metadata version và cấu trúc contract; cần bổ sung các trường parameters, action inputs và cấu hình GitHub đúng với backend của tổ chức. Annotation `acme.org/template-version` và `acme.org/compatibility-contract` là convention tự quản lý.
+This example focuses on version metadata and contract structure; fill in parameters, action inputs, and GitHub config matching your organization's backend. Annotations `acme.org/template-version` and `acme.org/compatibility-contract` are self-managed conventions.
 
-### 6.1. Ghim source vào Git tag hoặc commit
+### 6.1. Pinning Source to a Git Tag or Commit
 
-Không nên để một release đã công bố trỏ tới branch `main` nếu cần khả năng tái lập. Có thể đăng ký location theo Git tag:
+Avoid pointing a published release at the `main` branch if reproducibility is required. Register the location by Git tag:
 
 ~~~yaml
 catalog:
@@ -409,13 +409,13 @@ catalog:
         - allow: [Template]
 ~~~
 
-Tag `v2.1.0` cần được bảo vệ theo chính sách repository. Nếu yêu cầu audit cao, ghi cả commit SHA trong release manifest hoặc annotation để có thể truy nguyên chính xác nội dung đã phát hành.
+The `v2.1.0` tag should be protected via repository policies. For high-audit environments, record the commit SHA in the release manifest or annotation so the exact released content can always be traced.
 
-Khi template được cập nhật, Catalog có thể cần refresh Location để đọc descriptor mới. Không nên sửa tag đã công bố để trỏ sang nội dung khác; hãy tạo release tag mới.
+When a template is updated, the Catalog may need a Location refresh to read the new descriptor. Never move an already published tag to point to different content; create a new release tag instead.
 
-### 6.2. Ghi lại template version trong repository được sinh ra
+### 6.2. Recording Template Version in Generated Repositories
 
-Template nên thêm provenance vào `catalog-info.yaml` hoặc một file manifest để người vận hành biết repository được tạo từ template nào:
+Templates should write provenance into `catalog-info.yaml` or a manifest file so operators know which template produced the repository:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -432,84 +432,84 @@ spec:
   owner: group:default/team-payments
 ~~~
 
-Các annotation `acme.org/*` là metadata do tổ chức định nghĩa, không phải relation/version fields mặc định của Catalog. Chúng giúp truy vết nguồn khởi tạo và hỗ trợ chiến dịch migration. Không đưa token, secret hoặc thông tin cá nhân vào provenance.
+The `acme.org/*` annotations are organization-defined metadata, not default Catalog relation/version fields. They help trace scaffolding provenance and assist migration campaigns. Never write tokens, secrets, or personal info into provenance.
 
-## 7. Cam kết tương thích với người dùng
+## 7. Compatibility Commitments to Users
 
-Một template release nên công bố tối thiểu:
+A template release should publish at minimum:
 
-| Nội dung | Cam kết cần nêu |
+| Item | Commitment to State |
 | --- | --- |
-| Tên và EntityRef | Người dùng chọn template nào và ref có ổn định không |
-| Release version | SemVer hoặc quy ước phiên bản nội bộ |
-| Template API version | Schema `scaffolder.backstage.io/v1beta3` hoặc phiên bản tương ứng |
-| Backstage compatibility | Khoảng phiên bản Backstage/Scaffolder đã được kiểm thử |
-| Action dependencies | Action ID và module/package cần có |
-| Input contract | Field bắt buộc, optional, default và enum |
-| Generated artifact | Runtime, package manager, cấu trúc thư mục và CI/CD |
-| Security contract | Credential, secret, permission và quyền tạo repository |
-| Support window | Thời gian hỗ trợ và ngày dự kiến deprecate |
-| Migration path | Hướng dẫn nâng cấp và cách xử lý repository đã tạo |
+| Name and EntityRef | Which template users pick and whether the ref is stable |
+| Release version | SemVer or internal versioning convention |
+| Template API version | `scaffolder.backstage.io/v1beta3` or matching schema version |
+| Backstage compatibility | Tested range of Backstage/Scaffolder versions |
+| Action dependencies | Required action IDs and modules/packages |
+| Input contract | Required/optional fields, defaults, and enums |
+| Generated artifact | Runtime, package manager, directory layout, and CI/CD |
+| Security contract | Credentials, secrets, permissions, and repo creation privileges |
+| Support window | Support duration and planned deprecation date |
+| Migration path | Upgrade guide and handling for already-created repositories |
 
-### 7.1. Template API version khác với template release
+### 7.1. Template API Version Differs from Template Release
 
-`apiVersion: scaffolder.backstage.io/v1beta3` cho biết cách Backstage parse Template entity. Đây không phải `3.0.0` của golden path.
+`apiVersion: scaffolder.backstage.io/v1beta3` tells Backstage how to parse the Template entity. It is not version `3.0.0` of your golden path.
 
-Khi nâng cấp schema/API version:
+When upgrading the schema/API version:
 
-- Đọc migration guide của Backstage/Scaffolder.
-- Kiểm tra thay đổi cấu trúc parameters, steps, expressions và actions.
-- Xác minh plugin/backend hiện tại hỗ trợ API version mới.
-- Không đổi `apiVersion` chỉ để biểu thị template release.
+- Read the Backstage/Scaffolder migration guide.
+- Check changes to parameters, steps, expressions, and actions.
+- Verify the current plugin/backend supports the new API version.
+- Do not change `apiVersion` merely to signify a template release.
 
-Template v1.4.0 và v2.1.0 hoàn toàn có thể cùng dùng `scaffolder.backstage.io/v1beta3`.
+Template v1.4.0 and v2.1.0 can both use `scaffolder.backstage.io/v1beta3`.
 
-### 7.2. Backstage release và package compatibility
+### 7.2. Backstage Releases and Package Compatibility
 
-Backstage có release line và package versioning riêng; version của một package không nhất thiết trùng với version của toàn bộ Backstage. Template còn phụ thuộc vào các Scaffolder actions và custom field extensions được đăng ký trong backend.
+Backstage maintains separate release lines and package versioning; an individual package version does not necessarily match the overall Backstage version. Templates also depend on Scaffolder actions and custom field extensions registered in the backend.
 
-Số phiên bản release chính của dự án Backstage có dạng `major.minor.patch`, nhưng chính sách release của toàn dự án không tuân theo SemVer một cách đầy đủ: một minor release vẫn có thể chứa breaking changes. Các package riêng lẻ được version hóa theo SemVer và có changelog riêng. Vì vậy, khi ghi ma trận tương thích, hãy ghi rõ Backstage release, package/action versions và API contract đã kiểm thử; đừng suy luận rằng nâng minor Backstage luôn không breaking.
+Main Backstage project release numbers follow `major.minor.patch`, yet the overall project release policy does not strictly follow SemVer: a minor release may still introduce breaking changes. Individual packages are versioned with SemVer and maintain separate changelogs. Therefore, when publishing a compatibility matrix, specify the tested Backstage release, package/action versions, and API contracts; do not assume Backstage minor upgrades are always non-breaking.
 
-Release manifest nên ghi:
+Release manifests should note:
 
-- Backstage release đã kiểm thử.
-- Phiên bản các package Scaffolder/action quan trọng.
-- Các custom actions bắt buộc và schema tương ứng.
-- Phiên bản Node.js/runtime của ứng dụng được sinh ra.
+- Tested Backstage release.
+- Versions of key Scaffolder/action packages.
+- Required custom actions and their schemas.
+- Node.js/runtime version of generated applications.
 
-Đừng cam kết template chạy trên mọi Backstage version chỉ vì YAML dùng `v1beta3`. Cần kiểm thử đúng tổ hợp plugin/action mà hệ thống sẽ triển khai.
+Do not promise a template works on every Backstage version merely because the YAML uses `v1beta3`. Test the exact plugin/action combination your environment deploys.
 
-## 8. Thay đổi tương thích và không tương thích
+## 8. Compatible vs. Incompatible Changes
 
-| Thay đổi | Mức độ gợi ý | Ghi chú |
+| Change | Suggested Level | Notes |
 | --- | --- | --- |
-| Thêm parameter optional có default | MINOR | Người dùng cũ vẫn có thể chạy |
-| Thêm file tài liệu hoặc test không làm thay đổi build | MINOR/PATCH | Tùy thay đổi có mở rộng contract hay chỉ sửa lỗi |
-| Sửa lỗi template expression | PATCH | Nếu không đổi kết quả đã công bố |
-| Đổi tên parameter | MAJOR | Form và expressions cũ không còn hợp lệ |
-| Đổi type string thành number | MAJOR | Input và template expressions cần cập nhật |
-| Field optional thành required | MAJOR | Người dùng cũ thiếu giá trị |
-| Xóa action hoặc đổi action ID | MAJOR | Step cũ không còn thực thi |
-| Đổi tên output mà step sau sử dụng | MAJOR | Phải giữ alias hoặc phát hành major |
-| Đổi Node.js runtime | Tùy phạm vi | MAJOR nếu làm ứng dụng hiện tại không tương thích |
-| Thêm bước scan bảo mật không cần input mới | MINOR | Nếu không phá pipeline và có xử lý lỗi rõ |
-| Thay credential từ integration token sang user token | Có thể MAJOR | Ảnh hưởng quyền và cách vận hành |
-| Đổi default branch của repository | Tùy contract | MAJOR nếu automation đang phụ thuộc tên cũ |
+| Add optional parameter with default | MINOR | Existing users can still run |
+| Add docs or tests without altering build | MINOR/PATCH | Depends on whether contract expands or just fixes bugs |
+| Fix template expression bug | PATCH | If published outputs do not change |
+| Rename parameter | MAJOR | Legacy forms and expressions break |
+| Change type `string` to `number` | MAJOR | Inputs and template expressions need updates |
+| Make optional field required | MAJOR | Existing users lack required value |
+| Remove action or rename action ID | MAJOR | Existing steps fail to run |
+| Rename output used by later steps | MAJOR | Must keep alias or bump major |
+| Change Node.js runtime | Depends on scope | MAJOR if existing apps lose compatibility |
+| Add security scan step needing no new input | MINOR | If pipeline stays intact and errors are clear |
+| Switch credentials from integration token to user token | Potentially MAJOR | Impacts permissions and operations |
+| Change repository default branch | Depends on contract | MAJOR if automation relies on old name |
 
-Không phải mọi thay đổi file đều có cùng mức độ. Hãy đánh giá theo tác động thực tế tới form, action, generated repository, runtime và quy trình vận hành.
+Not all file edits carry the same impact. Assess based on actual effects on forms, actions, generated repositories, runtimes, and operations.
 
-## 9. Deprecation và migration giữa các phiên bản
+## 9. Deprecation and Migration Between Versions
 
-Khi phát hành major mới, nên duy trì bản cũ song song trong một khoảng thời gian. Ví dụ:
+When releasing a new major version, maintain the previous version in parallel for a transition period. Example:
 
 ~~~yaml
-# Template v1 còn được giữ để migration
+# Template v1 kept during migration window
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: nodejs-service-v1
   title: Node.js Service (v1 - Legacy)
-  description: Phiên bản cũ. Hãy chuyển sang Node.js Service v2 trước 2027-06-30.
+  description: Legacy version. Please migrate to Node.js Service v2 before 2027-06-30.
   tags:
     - nodejs
     - deprecated
@@ -518,7 +518,7 @@ spec:
   type: service
   lifecycle: deprecated
   parameters:
-    # Giữ contract cũ trong thời gian hỗ trợ
+    # Keep old contract during support window
     - title: Service information
       required:
         - name
@@ -527,25 +527,25 @@ spec:
           type: string
 ~~~
 
-`spec.lifecycle: deprecated` và tag `deprecated` là tín hiệu cho người dùng biết template đang được ngừng hỗ trợ. Chúng không tự động chặn task execution và cũng không xóa Template entity khỏi Catalog.
+`spec.lifecycle: deprecated` and the `deprecated` tag signal to users that the template is being retired. They do not automatically block task execution or remove the Template entity from the Catalog.
 
-### 9.1. Lộ trình deprecation
+### 9.1. Deprecation Roadmap
 
-Một lộ trình nên có các mốc rõ ràng:
+A roadmap should define explicit milestones:
 
-| Giai đoạn | Hành động |
+| Phase | Action |
 | --- | --- |
-| Announcement | Công bố major mới, breaking changes, owner và ngày kết thúc hỗ trợ |
-| Migration available | Phát hành v2, cung cấp hướng dẫn và ví dụ chuyển đổi |
-| Deprecation | Đánh dấu v1 là deprecated, giữ khả năng chạy trong thời hạn công bố |
-| Restricted | Có thể giới hạn người dùng mới hoặc yêu cầu approval cho v1 bằng Permission Policy |
-| Retirement | Ngừng nhận task mới và loại location/entity theo quy trình đã thông báo |
+| Announcement | Publish new major version, breaking changes, owner, and end-of-support date |
+| Migration available | Release v2 with upgrade guides and migration examples |
+| Deprecation | Mark v1 as `deprecated` while keeping it runnable during the announced window |
+| Restricted | Optionally restrict new usage or require approval for v1 via Permission Policy |
+| Retirement | Stop accepting new tasks and remove location/entity per announced process |
 
-Không nên xóa v1 ngay khi v2 xuất hiện. Một số nhóm cần thời gian để nâng cấp pipeline, runtime hoặc quy trình vận hành.
+Do not delete v1 immediately when v2 launches. Teams need lead time to upgrade pipelines, runtimes, or operational processes.
 
-### 9.2. Ẩn template deprecated khỏi danh sách mặc định
+### 9.2. Hiding Deprecated Templates from the Default List
 
-Frontend Scaffolder có thể lọc hoặc nhóm template theo tag/lifecycle. Ví dụ legacy JSX frontend:
+The Scaffolder frontend can filter or group templates by tag/lifecycle. Legacy JSX frontend example:
 
 ~~~tsx
 <ScaffolderPage
@@ -555,36 +555,36 @@ Frontend Scaffolder có thể lọc hoặc nhóm template theo tag/lifecycle. V�
 />
 ~~~
 
-Với New Frontend System, có thể cấu hình `templateFilter` trên extension `sub-page:scaffolder/templates` bằng entity predicate query. Cách cấu hình phụ thuộc frontend system đang dùng.
+In the New Frontend System, you can configure `templateFilter` on the `sub-page:scaffolder/templates` extension using an entity predicate query. Exact configuration depends on your frontend system.
 
-Lưu ý: ẩn template trong danh sách chỉ là UI behavior. Người dùng có thể gọi API hoặc dùng một đường dẫn khác nếu backend vẫn cho phép. Muốn ngừng chạy v1, hãy dùng Scaffolder Permission Framework để kiểm soát task creation, template parameters/steps/actions và các quyền liên quan; sau đó mới retire template source.
+Note: hiding templates in the list is purely UI behavior. Users can still call the API or navigate via direct URLs if the backend permits it. To block running v1, use the Scaffolder Permission Framework to restrict task creation, template parameters/steps/actions, and related permissions, then retire the template source.
 
-### 9.3. Hướng dẫn migration
+### 9.3. Migration Guide
 
-Hướng dẫn v1 sang v2 nên có:
+A v1-to-v2 migration guide should include:
 
-1. Các parameter cũ và parameter tương ứng ở v2.
-2. Field bị đổi tên/đổi kiểu và giá trị thay thế.
-3. Action ID đã thay đổi và module mới cần cài.
-4. File/đường dẫn trong repository đã đổi.
-5. Runtime, package manager và CI/CD variables cần cập nhật.
-6. Cách chuyển owner, secrets và permission.
-7. Cách kiểm thử trước khi merge migration.
-8. Cách rollback nếu pipeline hoặc deployment thất bại.
+1. Old parameters and their v2 counterparts.
+2. Renamed/retyped fields and replacement values.
+3. Changed action IDs and newly required modules.
+4. Changed files/paths in generated repositories.
+5. Runtime, package manager, and CI/CD variables needing updates.
+6. How to transition owner, secrets, and permissions.
+7. How to test before merging migrations.
+8. How to roll back if pipelines or deployments fail.
 
-Template mới không tự cập nhật repository đã tạo trước đó. Nếu muốn đưa service hiện hữu lên baseline mới, cần một quy trình riêng như pull request automation, codemod, Renovate, workflow nâng cấp hoặc migration script có kiểm soát.
+A new template does not automatically update previously generated repositories. Bringing existing services up to the new baseline requires a dedicated workflow such as pull request automation, codemods, Renovate, upgrade workflows, or controlled migration scripts.
 
-## 10. Ghi nhận template đã tạo ra entity nào
+## 10. Tracking Which Template Created Which Entity
 
-Để quản lý tương thích dài hạn, cần biết repository/service được tạo từ template nào và release nào. Có thể:
+To manage long-term compatibility, you need to know which template and release produced each repository/service. You can:
 
-- Ghi EntityRef và release version vào annotation của `catalog-info.yaml`.
-- Sinh file `platform-template.yaml` trong repository chứa provenance và contract version.
-- Ghi template version vào commit message hoặc release manifest.
-- Dùng audit event/task metadata của Scaffolder nếu tổ chức đã cấu hình.
-- Duy trì báo cáo các repository theo template version để lập kế hoạch migration.
+- Write the EntityRef and release version into annotations in `catalog-info.yaml`.
+- Generate a `platform-template.yaml` file in the repository recording provenance and contract version.
+- Include the template version in commit messages or a release manifest.
+- Use Scaffolder audit events/task metadata if configured by your organization.
+- Maintain inventory reports grouping repositories by template version to plan migrations.
 
-Ví dụ manifest riêng:
+Example custom manifest:
 
 ~~~yaml
 template:
@@ -601,168 +601,168 @@ generated:
     packageManager: pnpm
 ~~~
 
-Manifest này là file do tổ chức định nghĩa, không phải file chuẩn bắt buộc của Backstage. Nó giúp công cụ kiểm kê biết repository được sinh từ release nào và có thể xác định nhóm cần migration khi phát hành major mới.
+This manifest is an organization-defined file, not a mandatory Backstage standard. It enables inventory tools to identify which release scaffolded a repository and target teams needing migration on major releases.
 
-## 11. Kiểm thử template trước khi phát hành
+## 11. Testing Templates Before Release
 
-Một release template cần kiểm tra cả YAML, form, action và repository được sinh ra.
+Every template release requires validating YAML, forms, actions, and generated repositories.
 
-### 11.1. Validate descriptor
+### 11.1. Validate the Descriptor
 
-Kiểm tra:
+Check:
 
-- `apiVersion` được Scaffolder hiện tại hỗ trợ.
-- `kind: Template` và `metadata.name` hợp lệ.
-- `spec.type`, `spec.owner`, `spec.parameters`, `spec.steps` đúng schema.
-- Tất cả action IDs đã được đăng ký trong backend.
-- Các expression tham chiếu đúng parameter và step output.
-- Các secrets được khai báo theo schema phù hợp.
+- `apiVersion` is supported by current Scaffolder.
+- `kind: Template` and `metadata.name` are valid.
+- `spec.type`, `spec.owner`, `spec.parameters`, and `spec.steps` conform to schema.
+- All action IDs are registered in the backend.
+- Expressions reference valid parameters and step outputs.
+- Secrets are declared under an appropriate schema.
 
-### 11.2. Dùng Template Editor và dry run
+### 11.2. Use Template Editor and Dry Run
 
-Template Editor trong Scaffolder cho phép tải thư mục template, chỉnh form, xem trước và chạy dry-run để quan sát file được sinh ra cùng log từng action. Đường dẫn mặc định thường là `/create/edit`.
+Scaffolder's Template Editor lets you load a template directory, edit the form, preview it, and run dry-run to inspect generated files and per-action logs. The default route is usually `/create/edit`.
 
-Dry run chỉ mô phỏng đúng những action có hỗ trợ. Custom action cần khai báo `supportsDryRun: true` và xử lý `ctx.isDryRun` để không thực hiện side effect thật trong chế độ thử nghiệm. Không coi một dry run thành công là bằng chứng publish/deploy thật sẽ thành công.
+Dry-run simulates only actions that support it. Custom actions must declare `supportsDryRun: true` and handle `ctx.isDryRun` so they avoid real side effects during testing. Never treat a successful dry-run as proof that real publish/deploy runs will succeed.
 
-### 11.3. Test action contract
+### 11.3. Test Action Contracts
 
-Với custom action, nên kiểm thử:
+For custom actions, test:
 
-- Input hợp lệ và không hợp lệ.
-- Output schema và tên output được template sử dụng.
-- Lỗi từ Git provider, registry hoặc API ngoài.
-- Hành vi retry/cancel nếu action có side effect.
-- Idempotency nếu Scaffolder task recovery/retry có thể chạy lại action.
-- Dry-run không tạo repository, secret hoặc tài nguyên thật.
+- Valid and invalid inputs.
+- Output schemas and output keys consumed by templates.
+- Errors from Git providers, registries, or external APIs.
+- Retry/cancellation behavior if the action has side effects.
+- Idempotency if Scaffolder task recovery/retry re-invokes the action.
+- Dry-run creating no real repositories, secrets, or resources.
 
-### 11.4. Kiểm thử artifact đầu ra
+### 11.4. Test Generated Artifacts
 
-Sau khi chạy template trong staging:
+After running the template in staging:
 
-1. Build mã nguồn được sinh.
-2. Chạy unit/integration tests.
-3. Chạy lint, dependency/security scan.
-4. Kiểm tra Dockerfile và image build.
-5. Chạy CI workflow.
-6. Kiểm tra deployment manifest và health checks.
-7. Kiểm tra `catalog-info.yaml` và owner/entity registration.
-8. Xác nhận secret không bị ghi vào repository hoặc task log.
+1. Build generated source code.
+2. Run unit/integration tests.
+3. Run linting and dependency/security scans.
+4. Check Dockerfile and image build.
+5. Run the CI workflow.
+6. Verify deployment manifests and health checks.
+7. Verify `catalog-info.yaml` and owner/entity registration.
+8. Confirm no secrets appear in the repository or task logs.
 
-### 11.5. Ma trận tương thích
+### 11.5. Compatibility Matrix
 
-Ví dụ ma trận release:
+Example release matrix:
 
-| Template release | Backstage/Scaffolder đã kiểm thử | Action contract | Generated runtime | Trạng thái |
+| Template Release | Tested Backstage/Scaffolder | Action Contract | Generated Runtime | Status |
 | --- | --- | --- | --- | --- |
-| `1.4.x` | Backstage 1.5x, Scaffolder tương ứng | `publish:github` schema v1 | Node.js 20 | Maintenance |
-| `2.0.x` | Backstage 1.5x trở lên theo CI | `publish:github` schema v1, platform action v2 | Node.js 24, pnpm | Stable |
-| `3.0.0-rc.1` | Backstage next trong staging | Platform action v3 | Node.js 24, pnpm | Preview |
+| `1.4.x` | Backstage 1.5x, matching Scaffolder | `publish:github` schema v1 | Node.js 20 | Maintenance |
+| `2.0.x` | Backstage 1.5x+ per CI | `publish:github` schema v1, platform action v2 | Node.js 24, pnpm | Stable |
+| `3.0.0-rc.1` | Backstage next in staging | Platform action v3 | Node.js 24, pnpm | Preview |
 
-Các giá trị trong bảng chỉ minh họa cách ghi ma trận; tổ chức cần thay bằng phiên bản thực tế đã kiểm thử. Không công bố một khoảng tương thích rộng hơn bằng chứng CI.
+Values in this table illustrate formatting only; substitute versions actually tested in your CI. Never advertise compatibility broader than CI evidence supports.
 
-## 12. Kiểm soát bảo mật khi phát hành template
+## 12. Security Controls During Template Releases
 
-Template có thể thực thi action tạo repository, thay đổi cấu hình, mở pull request hoặc gọi API hệ thống. Do đó, versioning cũng phải giữ ổn định security contract:
+Templates can run actions that create repositories, alter configurations, open pull requests, or call system APIs. Versioning must also keep the security contract stable:
 
-- Không đưa token/secret vào skeleton hoặc default parameter.
-- Dùng secret schema để khai báo dữ liệu bí mật cần có; không hiển thị secret trong form output hoặc task logs.
-- Giới hạn action được đăng ký và quyền mà action có thể sử dụng.
-- Kiểm tra permission cho task creation, task read/cancel, template parameters, steps và actions.
-- Dùng SCM user credentials hoặc integration credentials theo chính sách tổ chức; không mặc định cấp quyền quá rộng.
-- Kiểm tra repository target, namespace và environment trước khi thực hiện publish/deploy.
-- Khi release mới thay đổi credential model, coi đó là thay đổi hợp đồng và công bố migration.
+- Never put tokens/secrets in skeletons or default parameters.
+- Use secret schemas to declare required secrets; never display secrets in form outputs or task logs.
+- Limit registered actions and the privileges those actions can exercise.
+- Enforce permissions for task creation, task read/cancel, template parameters, steps, and actions.
+- Use SCM user credentials or integration credentials per org policy; avoid overly broad default permissions.
+- Validate target repository, namespace, and environment before executing publish/deploy.
+- When a new release alters the credential model, treat it as a contract change and publish migration guidance.
 
-Template tags như `experimental`, `stable` hoặc `deprecated` chỉ giúp phân loại/hiển thị. Chúng không thay thế Permission Framework và không phải ranh giới bảo mật.
+Template tags such as `experimental`, `stable`, or `deprecated` only help categorize/display templates. They do not replace the Permission Framework and are not a security boundary.
 
-## 13. Vận hành release trong DEVOPS_BACKSTAGE
+## 13. Operating Releases in DEVOPS_BACKSTAGE
 
-Một quy trình phát hành thực tế:
+A practical release workflow:
 
 ~~~mermaid
 flowchart TD
-    D["Đề xuất thay đổi template"] --> C["Phân loại tác động contract"]
+    D["Propose template change"] --> C["Classify contract impact"]
     C --> V{"Breaking change?"}
-    V -->|Không| M["Tăng MINOR/PATCH"]
-    V -->|Có| N["Tạo major EntityRef mới"]
+    V -->|No| M["Bump MINOR/PATCH"]
+    V -->|Yes| N["Create new major EntityRef"]
     M --> T["Validate + unit/dry-run"]
     N --> T
-    T --> I["Integration test và build artifact"]
-    I --> R{"Tất cả kiểm tra đạt?"}
-    R -->|Không| F["Sửa lỗi / giữ release cũ"]
-    R -->|Có| G["Gắn Git tag bất biến và changelog"]
+    T --> I["Integration test and artifact build"]
+    I --> R{"All checks pass?"}
+    R -->|No| F["Fix issues / keep old release"]
+    R -->|Yes| G["Create immutable Git tag & changelog"]
     G --> P["Publish/refresh Catalog Template"]
-    P --> O["Thông báo owner và người dùng"]
-    O --> W["Theo dõi task và repository được tạo"]
-    W --> X["Deprecate/retire bản cũ theo lịch"]
+    P --> O["Notify owners and users"]
+    O --> W["Monitor tasks and created repositories"]
+    W --> X["Deprecate/retire old version on schedule"]
 ~~~
 
-### 13.1. Release checklist
+### 13.1. Release Checklist
 
-- [ ] Template có owner chịu trách nhiệm.
-- [ ] Release version và compatibility contract đã được ghi.
-- [ ] EntityRef và Git source tag/commit được xác định.
-- [ ] Changelog nêu rõ added, changed, fixed và breaking changes.
-- [ ] Form parameters không bị đổi ngoài dự kiến.
-- [ ] Action IDs, input/output schemas và custom fields đã được kiểm tra.
-- [ ] Dry run và integration test đã hoàn thành.
-- [ ] Artifact đầu ra build/test/deploy được trong staging.
-- [ ] Security/permission/secret handling đã được rà soát.
-- [ ] Catalog location đã được refresh và template hiển thị đúng.
-- [ ] Generated repository ghi nhận template provenance.
-- [ ] Có kế hoạch rollback, support window và deprecation nếu cần.
+- [ ] Template has an accountable owner.
+- [ ] Release version and compatibility contract are recorded.
+- [ ] EntityRef and Git source tag/commit are identified.
+- [ ] Changelog details added, changed, fixed, and breaking changes.
+- [ ] Form parameters have no unintended changes.
+- [ ] Action IDs, input/output schemas, and custom fields have been verified.
+- [ ] Dry-run and integration tests are complete.
+- [ ] Generated artifacts build/test/deploy in staging.
+- [ ] Security/permissions/secret handling have been reviewed.
+- [ ] Catalog location is refreshed and the template displays accurately.
+- [ ] Generated repositories record template provenance.
+- [ ] Rollback, support window, and deprecation plans exist if needed.
 
-## 14. Các lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Template cũ biến mất sau khi publish bản mới | Cùng EntityRef bị cập nhật nội dung hoặc location cũ bị gỡ | Dùng EntityRef riêng cho major version cần duy trì song song |
-| Template hiển thị version sai | Annotation không được cập nhật cùng Git tag | Tạo release manifest và kiểm tra metadata trong CI |
-| Người dùng không chạy được template sau nâng cấp Backstage | API version/action/custom field không tương thích | Kiểm tra ma trận Backstage/Scaffolder và migration |
-| Template mới không xuất hiện trong Catalog | Location chưa được refresh hoặc Catalog chưa ingest | Refresh Location và kiểm tra processing errors |
-| Template v2 phá repository cũ | Nghĩ template sẽ tự cập nhật repository đã sinh | Dùng PR automation/codemod/migration workflow riêng |
-| Form không nhận input cũ | Parameter bị đổi tên, kiểu hoặc required | Giữ alias/default hoặc phát hành major mới |
-| Step lỗi sau khi đổi custom action | Action ID/input/output không tương thích | Giữ contract cũ hoặc version hóa action |
-| UI ẩn template deprecated nhưng API vẫn chạy | Chỉ lọc ở frontend | Dùng Scaffolder Permission Framework và retire source theo quy trình |
-| Dry run tạo side effect | Custom action không xử lý `ctx.isDryRun` | Implement `supportsDryRun` và test action |
-| Không truy nguyên được template đã tạo service | Không ghi release provenance | Thêm annotation/manifest vào repository output |
+| Old template vanishes after publishing new version | Same EntityRef overwritten or old location removed | Use separate EntityRefs for major versions needing parallel support |
+| Template displays wrong version | Annotations not updated alongside Git tag | Generate release manifest and check metadata in CI |
+| Users cannot run template after Backstage upgrade | API version/action/custom field incompatibility | Check Backstage/Scaffolder compatibility matrix and migrate |
+| New template does not appear in Catalog | Location not refreshed or Catalog failed ingestion | Refresh Location and inspect processing errors |
+| Template v2 breaks old repositories | Assuming templates auto-update previously scaffolded repos | Use dedicated PR automation/codemods/migration workflows |
+| Form rejects old inputs | Parameter renamed, retyped, or made required | Keep alias/default or publish new major version |
+| Step fails after changing custom action | Incompatible action ID/input/output | Preserve old contract or version the action |
+| UI hides deprecated template yet API still executes it | Filtered only in frontend | Use Scaffolder Permission Framework and retire source per policy |
+| Dry-run causes side effects | Custom action ignores `ctx.isDryRun` | Implement `supportsDryRun` and test action |
+| Cannot trace which template created a service | Missing release provenance | Add provenance annotations/manifest to output repositories |
 
-## 15. Nguyên tắc thiết kế cho DEVOPS_BACKSTAGE
+## 15. Design Principles for DEVOPS_BACKSTAGE
 
-1. **Tách schema version khỏi release version:** `apiVersion` là format; SemVer là quy ước của tổ chức.
-2. **Giữ EntityRef ổn định có chủ đích:** dùng ref riêng cho major version khi cần song song.
-3. **Định nghĩa compatibility contract:** form, action, generated repository, runtime, CI/CD và security đều thuộc hợp đồng.
-4. **Không phá input đã công bố:** thêm optional/default trước khi cân nhắc field required.
-5. **Version hóa action contract:** giữ ổn định action ID và output mà template khác đang dùng.
-6. **Ghim source release:** dùng Git tag/commit bất biến để tái lập.
-7. **Ghi provenance:** repository đầu ra cần biết template ref, release version và contract.
-8. **Kiểm thử artifact, không chỉ YAML:** build, test, scan và deploy thử repository được sinh.
-9. **Deprecate có thời hạn:** phát hành bản mới song song, cung cấp migration và ngày retire.
-10. **Không nhầm UI filter với authorization:** permission phải được thực thi ở backend.
-11. **Không kỳ vọng template tự nâng cấp code cũ:** dùng migration/PR automation riêng.
-12. **Công bố đúng mức tương thích đã kiểm thử:** không hứa hỗ trợ phiên bản Backstage/action chưa được CI xác minh.
+1. **Separate schema version from release version:** `apiVersion` is the format; SemVer is an organizational convention.
+2. **Keep EntityRefs intentionally stable:** use separate refs for major versions when running in parallel.
+3. **Define compatibility contracts:** forms, actions, generated repositories, runtimes, CI/CD, and security all belong to the contract.
+4. **Do not break published inputs:** add optional fields with defaults before introducing required fields.
+5. **Version action contracts:** keep action IDs and outputs consumed by templates stable.
+6. **Pin release sources:** use immutable Git tags/commits for reproducibility.
+7. **Record provenance:** output repositories should record template ref, release version, and contract.
+8. **Test artifacts, not just YAML:** build, test, scan, and deploy generated repositories.
+9. **Deprecate with a timeline:** run new versions in parallel with migration guides and retirement dates.
+10. **Do not confuse UI filters with authorization:** permissions must be enforced on the backend.
+11. **Do not expect templates to upgrade legacy code:** use dedicated migration/PR automation.
+12. **Publish only tested compatibility ranges:** never claim Backstage/action compatibility unverified by CI.
 
-## 16. Bài thực hành định hướng
+## 16. Guided Practical Exercise
 
-Giả sử DEVOPS_BACKSTAGE có template `nodejs-service-v1` đang tạo service Node.js 20, npm và GitHub Actions. Nhóm Platform muốn phát hành v2 dùng Node.js 24, pnpm, OpenTelemetry và pipeline deploy chuẩn mới.
+Suppose DEVOPS_BACKSTAGE has template `nodejs-service-v1` creating services with Node.js 20, npm, and GitHub Actions. The Platform team wants to release v2 using Node.js 24, pnpm, OpenTelemetry, and a new standardized deploy pipeline.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Ghi nhận EntityRef, Git source, release version và contract hiện tại của v1.
-2. Xác định parameter/action/output và các file mà người dùng đang phụ thuộc.
-3. Phân loại thay đổi: runtime, package manager và pipeline có breaking change hay không.
-4. Tạo Template entity `nodejs-service-v2` với release `2.0.0`, giữ v1 hoạt động song song.
-5. Ghim v1/v2 vào Git tag tương ứng và thêm annotation version/compatibility contract.
-6. Bổ sung provenance vào `catalog-info.yaml` của repository được sinh.
-7. Dùng Template Editor/dry-run để kiểm tra form và file output.
-8. Chạy integration test publish vào organization thử nghiệm, build và deploy staging.
-9. Viết changelog và migration guide cho repository được tạo từ v1.
-10. Đánh dấu v1 là deprecated, công bố support window và theo dõi nhóm còn dùng v1.
-11. Dùng permission policy nếu cần hạn chế việc tạo project mới từ v1 trước khi retire.
-12. Xây workflow mở pull request nâng cấp Node.js, package manager và CI cho repository hiện hữu.
+1. Record the current EntityRef, Git source, release version, and contract of v1.
+2. Identify parameters/actions/outputs and generated files that users depend on.
+3. Classify changes: determine whether runtime, package manager, and pipeline are breaking changes.
+4. Create Template entity `nodejs-service-v2` at release `2.0.0`, keeping v1 active in parallel.
+5. Pin v1/v2 to matching Git tags and add version/compatibility contract annotations.
+6. Add provenance to `catalog-info.yaml` in generated repositories.
+7. Use Template Editor/dry-run to validate forms and output files.
+8. Run integration tests publishing to a test organization, building, and deploying to staging.
+9. Write a changelog and migration guide for repositories created from v1.
+10. Mark v1 as deprecated, publish a support window, and track teams still using v1.
+11. Apply permission policies if needed to restrict new project creation from v1 prior to retirement.
+12. Build a workflow opening pull requests to upgrade Node.js, package manager, and CI for existing repositories.
 
-**Kết quả mong đợi:** người học có thể thiết kế chiến lược versioning cho Software Templates, phân biệt Template API version với release version, xác định breaking changes, công bố cam kết tương thích, phát hành nhiều phiên bản song song và xây lộ trình deprecation/migration an toàn cho người dùng.
+**Expected outcome:** learners can design a versioning strategy for Software Templates, separate Template API versions from release versions, classify breaking changes, publish compatibility commitments, operate multiple versions in parallel, and build safe deprecation/migration paths for users.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Software Templates Overview](https://backstage.io/docs/features/software-templates/)
 - [Backstage – Adding your own Templates](https://backstage.io/docs/features/software-templates/adding-templates/)

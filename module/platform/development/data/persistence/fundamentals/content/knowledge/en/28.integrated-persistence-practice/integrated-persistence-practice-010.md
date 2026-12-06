@@ -1,36 +1,36 @@
-# Thực hiện migration có backfill và kiểm chứng tương thích
+# Executing Migrations with Backfill and Compatibility Verification
 
-Một hệ thống Java đang lưu tên hiển thị của người dùng trong cột **profiles.display_name**. Đội sản phẩm muốn chuyển sang **profiles.preferred_name** để thống nhất cách đặt tên trong API và mô hình dữ liệu. Thay đổi tưởng như đơn giản: thêm cột, copy dữ liệu, đổi code, xóa cột cũ. Tuy nhiên, nếu triển khai rolling deployment, trong một khoảng thời gian **V1 vẫn đọc/ghi display_name trong khi V2 đã đọc/ghi preferred_name**. Nếu copy xong rồi một instance V1 tiếp tục sửa tên, hai cột có thể lệch nhau. Một deploy tưởng là thành công có thể gây mất cập nhật, trả tên cũ hoặc làm bản rollback không chạy được.
+A Java system currently stores a user's display name in **`profiles.display_name`**. The product team wants to switch to **`profiles.preferred_name`** to unify naming across APIs and data models. The change looks simple: add a column, copy the data, update code, drop the old column. Yet under rolling deployments, for some window **V1 continues reading/writing `display_name` while V2 already reads/writes `preferred_name`**. If an instance of V1 updates a name after the copy runs, the two columns drift apart. A seemingly successful deployment can lose updates, serve stale names, or render rollbacks broken.
 
-Đây là bài **thực hành tổng hợp** của module **DATA_PERSISTENCE_FUNDAMENTALS**, áp dụng kiến thức về schema, SQL, giao dịch, lock, tính nhất quán, Java JDBC, kiểm thử, vận hành và sao lưu để giải quyết một lần tiến hóa dữ liệu thực tế. Mục tiêu không chỉ là viết được lệnh ALTER TABLE, mà là **đưa hệ thống qua nhiều phiên bản tương thích, backfill an toàn trong khi có traffic, chứng minh dữ liệu đúng, và chỉ contract khi đủ điều kiện**.
+This is an **Integrated Persistence Practice** lesson in the **DATA_PERSISTENCE_FUNDAMENTALS** module, applying schemas, SQL, transactions, locks, consistency, Java JDBC, testing, operations, and backups to solve a real data-evolution problem. The goal is not merely writing `ALTER TABLE`, but **guiding the system across multiple compatible versions, backfilling safely under live traffic, verifying data accuracy, and contracting only when conditions are met**.
 
-Ví dụ tập trung vào **PostgreSQL, Spring JDBC và Flyway**, với SQL minh họa có thể chuyển thành migration scripts trong một dự án được cấu hình phù hợp. Không có script nào trong bài được tự động thực thi trên hệ thống production. Các mốc triển khai V1–V4 và dữ liệu là giả định; mỗi hệ thống cần kiểm tra phiên bản PostgreSQL, driver, công cụ migration, quyền hạn, tải và kế hoạch phục hồi trước khi áp dụng.
+Examples focus on **PostgreSQL, Spring JDBC, and Flyway**, with illustrative SQL scripts convertible into migration files inside a properly configured project. No script in this lesson executes automatically against production. Deployment stages V1–V4 and sample rows are hypothetical; every system must verify its PostgreSQL version, drivers, migration tools, privileges, load, and recovery plan before applying changes.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau khi hoàn thành, người học có thể:
+After completing this lesson, learners can:
 
-- Lập **hợp đồng tương thích** giữa ứng dụng V1, V2, V3, V4 và schema theo từng pha.
-- Thiết kế migration **expand → backfill → validate → contract** mà không buộc tất cả instance nâng cấp đồng thời.
-- Phân biệt **schema migration** (DDL), **data backfill** (DML theo lô), **application rollout** và **cleanup/contract**.
-- Bảo vệ dữ liệu khỏi **writer cũ hoạt động sau backfill**, bằng cơ chế đồng bộ hai chiều trong cửa sổ tương thích hoặc chiến lược tương đương đã chứng minh.
-- Viết và vận hành backfill giới hạn batch, giao dịch ngắn, có **FOR UPDATE SKIP LOCKED**, tiến độ, retry và điều kiện hoàn tất.
-- Kiểm chứng **giá trị cũ/mới khớp nhau, không còn NULL, old/new read-write đều hoạt động**, kể cả có cập nhật cạnh tranh.
-- Triển khai ràng buộc **NOT VALID → VALIDATE CONSTRAINT** và đánh giá thời điểm đặt **NOT NULL**.
-- Xây dựng kiểm thử Java/PostgreSQL trên database thật, phát hiện lỗi ở thứ tự rollout và khả năng rollback.
-- Chuẩn bị runbook quan sát, phản ứng khi migration dở dang, giảm tải backfill và loại bỏ đường truy cập cột cũ.
+- Define a **compatibility contract** across application versions V1, V2, V3, V4 and schema phases.
+- Design **expand → backfill → validate → contract** migrations without forcing simultaneous upgrades across all instances.
+- Separate **schema migrations** (DDL), **data backfills** (batched DML), **application rollouts**, and **cleanup/contraction**.
+- Protect data from **legacy writers operating after backfill**, using two-way synchronization during the compatibility window or an equivalent proven strategy.
+- Implement and operate bounded-batch, short-transaction backfills using **`FOR UPDATE SKIP LOCKED`**, progress tracking, retries, and completion gates.
+- Verify **old/new values match, zero `NULL`s remain, and both old and new read/write paths work**, even under concurrent updates.
+- Apply **`NOT VALID` → `VALIDATE CONSTRAINT`** checks and evaluate when to enforce **`NOT NULL`**.
+- Build Java/PostgreSQL tests on a real database catching rollout-order and rollback bugs.
+- Prepare operational runbooks for observability, handling stalled migrations, throttling backfills, and retiring legacy column access.
 
-## 2. Bài toán và hợp đồng nghiệp vụ
+## 2. Problem and Business Contract
 
-Giả sử hệ thống hồ sơ có API:
+Suppose a profile service exposes APIs:
 
 ~~~text
-GET /profiles/{id}       -> tên hiển thị hiện tại
-PATCH /profiles/{id}     -> thay đổi tên hiển thị
-POST /profiles           -> tạo hồ sơ mới
+GET /profiles/{id}       -> current display name
+PATCH /profiles/{id}     -> update display name
+POST /profiles           -> create new profile
 ~~~
 
-Trước thay đổi:
+Before the change:
 
 ~~~sql
 SELECT id, display_name
@@ -38,7 +38,7 @@ FROM public.profiles
 WHERE tenant_id = ? AND id = ?;
 ~~~
 
-Đích đến:
+Target state:
 
 ~~~sql
 SELECT id, preferred_name
@@ -46,64 +46,64 @@ FROM public.profiles
 WHERE tenant_id = ? AND id = ?;
 ~~~
 
-Trong ví dụ, **preferred_name mang chính xác cùng ý nghĩa nghiệp vụ với display_name**; chỉ đổi hợp đồng lưu trữ và tên trường phía Java. Đây là lựa chọn có chủ đích để tập trung vào migration, không biến bài thực hành thành bài toán khó về việc suy ra họ/tên hay chuyển đổi dữ liệu không thể đảo ngược.
+In this example, **`preferred_name` carries the exact same business meaning as `display_name`**; only the storage contract and Java field name change. That deliberate choice keeps focus on migration mechanics rather than turning the exercise into name splitting or irreversible data transformations.
 
-Bất biến bắt buộc:
+Mandatory invariants:
 
-1. Với một hồ sơ đang hoạt động, tên phải **không NULL**.
-2. Trong giai đoạn hai cột cùng tồn tại, những thay đổi đã commit phải được nhìn thấy **nhất quán qua cả display_name và preferred_name**, sau khi backfill hoàn tất.
-3. Mọi câu truy vấn sửa dữ liệu phải bảo vệ **tenant_id** và quyền truy cập tương ứng.
-4. Một lần chạy backfill không được tự ý **ghi đè tên mới hơn** vừa được request hợp lệ cập nhật.
-5. Rolling deployment không được yêu cầu dừng tất cả phiên bản cũ ngay lập tức.
-6. Không xóa dữ liệu nguồn trước khi có đủ bằng chứng rằng ứng dụng và job không còn cần nó.
+1. For every active profile, the name must be **non-`NULL`**.
+2. While both columns coexist, committed changes must appear **consistently across both `display_name` and `preferred_name`** once backfill completes.
+3. Every write query must enforce **`tenant_id`** and corresponding access rights.
+4. A backfill run must never silently **overwrite a newer name** updated by a valid live request.
+5. Rolling deployments must not require shutting down all legacy instances at once.
+6. Never drop source data until sufficient evidence confirms apps and jobs no longer need it.
 
-**Tên hai cột đồng bộ không đồng nghĩa chống mọi lost update giữa hai người dùng.** Nếu hai request cố sửa cùng hồ sơ với dữ liệu cũ, hệ thống vẫn cần version check, khóa hoặc quy tắc last-writer-wins theo nghiệp vụ. Migration chỉ phải bảo đảm không phát sinh thêm sự lệch giữa hai biểu diễn của cùng một giá trị.
+**Keeping two columns synchronized does not prevent lost updates between two users.** If two requests try to edit the same profile using stale reads, the system still needs version checks, locks, or business last-writer-wins rules. The migration itself simply guarantees no extra drift arises between the two representations of the same value.
 
-## 3. Bốn phiên bản ứng dụng trong một migration
+## 3. Four Application Versions in One Migration
 
-| Phiên bản | Cách đọc | Cách ghi | Điều kiện schema |
+| Version | Read Path | Write Path | Schema Prerequisite |
 | --- | --- | --- | --- |
-| **V1 – legacy** | display_name | display_name | Cột cũ tồn tại |
-| **V2 – tương thích** | COALESCE(preferred_name, display_name) | preferred_name (trigger đồng bộ cột cũ) | Hai cột + trigger |
-| **V3 – đích trung gian** | preferred_name | preferred_name | preferred_name đã được backfill/validate; vẫn giữ cột cũ |
-| **V4 – sau contract** | preferred_name | preferred_name | Cột cũ đã được xóa an toàn |
+| **V1 – legacy** | `display_name` | `display_name` | Old column exists |
+| **V2 – transitional** | `COALESCE(preferred_name, display_name)` | `preferred_name` (trigger syncs old column) | Both columns + trigger |
+| **V3 – intermediate target** | `preferred_name` | `preferred_name` | `preferred_name` backfilled/validated; old column still kept |
+| **V4 – post-contract** | `preferred_name` | `preferred_name` | Old column safely dropped |
 
-Mỗi phiên bản không nhất thiết là một bản phát hành ứng dụng mới hoàn toàn; chúng đại diện cho **hợp đồng truy cập dữ liệu**. Nếu repository, batch job và API sử dụng các câu SQL khác nhau, tất cả đều phải được đưa vào ma trận.
+These versions need not correspond to monolithic releases; they represent **data-access contracts**. If repositories, batch jobs, and APIs issue different SQL statements, every single one must appear in the compatibility matrix.
 
-Trong khoảng V1/V2 hoặc V1/V3 chạy cùng:
+While V1/V2 or V1/V3 coexist:
 
 ~~~text
-V1 instance -- đọc/ghi display_name --+
-                                      |
-                                      v
-                              PostgreSQL profiles
-                         display_name | preferred_name
-                                      ^
-                                      |
-V2/V3 instance -- đọc/ghi preferred_name
+V1 instance -- read/write display_name ---+
+                                          |
+                                          v
+                                 PostgreSQL profiles
+                            display_name | preferred_name
+                                          ^
+                                          |
+V2/V3 instance -- read/write preferred_name
 
-Trigger ở DB đồng bộ hai cột trong cùng row transaction.
+DB trigger keeps both columns synchronized within the same row transaction.
 ~~~
 
-Đây là **một phương án kỹ thuật cho migration này**, không phải khuyến nghị dùng trigger cho mọi thay đổi. Nếu không dùng trigger, đội ngũ phải có cơ chế khác chứng minh **mọi writer cũ đã được nâng cấp trước khi giá trị mới được coi là nguồn chính**, hoặc thiết kế dual-write đáng tin cậy theo từng giai đoạn.
+This is **one technical pattern for this migration**, not a blanket recommendation to use triggers for every change. Without a trigger, the team needs another proven mechanism—such as verifying **all old writers were retired before treating the new column as authoritative**, or phased dual-writes.
 
-## 4. Chuẩn bị môi trường thực hành
+## 4. Preparing the Practice Environment
 
-Thành phần:
+Components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **PostgreSQL test** | Thực thi DDL, trigger, transaction và batch backfill thật |
-| **pgJDBC** | Truy cập SQL theo JDBC |
-| **Spring JDBC** | Viết repository V1/V2/V3 và kiểm thử API |
-| **Flyway** | Quản lý lịch sử schema migration có version |
-| **JUnit 5 + Testcontainers** | Chạy các bản ứng dụng giả lập trên PostgreSQL độc lập |
-| **HikariCP / DataSource** | Mô phỏng connection pool và transaction boundaries |
-| **Metrics/logs** | Theo dõi số hàng còn thiếu, lỗi, throughput, lock và WAL |
+| **Test PostgreSQL** | Executes real DDL, triggers, transactions, and batched backfills |
+| **pgJDBC** | JDBC SQL connectivity |
+| **Spring JDBC** | Implements V1/V2/V3 repositories and API tests |
+| **Flyway** | Tracks versioned schema migration history |
+| **JUnit 5 + Testcontainers** | Runs simulated app versions against an isolated PostgreSQL instance |
+| **HikariCP / DataSource** | Simulates connection pools and transaction boundaries |
+| **Metrics/logs** | Monitors remaining `NULL` counts, errors, throughput, locks, and WAL |
 
-Không được hiểu bài thực hành như yêu cầu dùng tất cả công cụ cùng lúc. Với một ứng dụng JDBC thuần, vẫn có thể chứng minh logic bằng PostgreSQL và JUnit. Trong môi trường production, **phương thức chạy migration, quyền DDL và chính sách release** phải phù hợp hạ tầng thực tế.
+This practice does not require every tool at once; plain JDBC with PostgreSQL and JUnit suffices to prove the logic. In production, **migration execution methods, DDL privileges, and release policies** must align with your actual infrastructure.
 
-### 4.1. Schema V1 làm mốc
+### 4.1. Baseline V1 Schema
 
 ~~~sql
 CREATE TABLE public.profiles (
@@ -123,9 +123,9 @@ VALUES
     (20, 'Chi');
 ~~~
 
-Bảng này là fixture dạy học; thực tế cần schema riêng, quyền user, migration baseline và constraints/index theo workload. Dữ liệu về tên là dữ liệu giả. **Không chạy CREATE TABLE hay INSERT trực tiếp lên production** khi chưa có kế hoạch và quyền thao tác.
+This table is a teaching fixture; real systems need dedicated schemas, role privileges, baseline migrations, and workload-appropriate constraints/indexes. Names are synthetic. **Never run `CREATE TABLE` or `INSERT` straight against production** without an approved plan and authorization.
 
-### 4.2. Truy vấn xác nhận trạng thái ban đầu
+### 4.2. Initial State Verification Query
 
 ~~~sql
 SELECT id, tenant_id, display_name
@@ -133,22 +133,22 @@ FROM public.profiles
 ORDER BY id;
 ~~~
 
-Kỳ vọng có ba hồ sơ thuộc hai tenant. **preferred_name chưa tồn tại**; bất kỳ phiên bản ứng dụng nào tham chiếu đến nó trước bước expand đều sẽ lỗi.
+Expect three profiles across two tenants. **`preferred_name` does not exist yet**; any application version referencing it prior to the expand step will fail.
 
-## 5. Preflight trước khi triển khai schema
+## 5. Preflight Before Running Schema Changes
 
-Trước khi chạy bất kỳ migration nào, cần trả lời:
+Before running any migration, answer:
 
-- Hiện có bao nhiêu instance Java V1, bao nhiêu worker/cron/script quản trị vẫn dùng **display_name**?
-- Có câu **SELECT *** được ánh xạ theo vị trí cột, hoặc code dựa vào danh sách cột cố định không?
-- Có **view, trigger, function, stored procedure, CDC pipeline, report, ETL hoặc read replica** phụ thuộc tên cột không?
-- Có **backup có thể restore** và phương án khôi phục sau DDL/data mistake chưa?
-- Các table lớn bao nhiêu, có partition không, tốc độ ghi và transaction dài hiện tại thế nào?
-- Sự thay đổi có ảnh hưởng **RPO, RTO, replication lag, WAL, locking** không?
-- User chạy Flyway có quyền **ALTER TABLE, CREATE FUNCTION, CREATE TRIGGER** nhưng không quá quyền không cần thiết?
-- Các phiên bản PostgreSQL được dùng ở production, staging và CI có tương thích với cú pháp migration không?
+- How many Java V1 instances, workers, cron jobs, or admin scripts still read/write **`display_name`**?
+- Are there any **`SELECT *`** queries mapped by column position or relying on fixed column lists?
+- Do any **views, triggers, functions, stored procedures, CDC pipelines, reports, ETL jobs, or read replicas** depend on the column name?
+- Are **restorable backups** and a recovery plan ready for DDL or data mistakes?
+- How large is the table, is it partitioned, and what are current write rates and long-running transaction durations?
+- Will the change affect **RPO, RTO, replication lag, WAL, or locking**?
+- Does the Flyway user hold **`ALTER TABLE`, `CREATE FUNCTION`, and `CREATE TRIGGER`** privileges without excessive extra permissions?
+- Do PostgreSQL versions across production, staging, and CI match the migration syntax?
 
-Chạy quan sát có kiểm soát:
+Run controlled observations:
 
 ~~~sql
 SELECT count(*) AS total_profiles
@@ -159,57 +159,57 @@ FROM pg_stat_user_tables
 WHERE relname = 'profiles';
 ~~~
 
-**n_live_tup/n_dead_tup là thống kê ước lượng**, không thay cho COUNT chính xác. Một COUNT trên bảng cực lớn có thể tạo I/O đáng kể; hãy lập ngân sách cho lần kiểm chứng hoặc dùng phương pháp lấy mẫu có giới hạn trước khi quét toàn bảng.
+**`n_live_tup`/`n_dead_tup` are estimated statistics**, not replacements for exact `COUNT`s. Running `COUNT` on a massive table causes noticeable I/O; budget verification runs or use bounded sampling before full scans.
 
-## 6. Thứ tự triển khai tổng thể
+## 6. Overall Rollout Order
 
 ~~~text
-P0: DB schema V1 + ứng dụng V1
+P0: DB schema V1 + application V1
         |
         v
-P1: EXPAND: thêm preferred_name nullable + trigger đồng bộ
-        |   V1 vẫn chạy được
+P1: EXPAND: add nullable preferred_name + sync trigger
+        |   V1 continues working
         v
-P2: Deploy V2 dần: đọc fallback, ghi preferred_name
-        |   V1 và V2 có thể chạy đồng thời
+P2: Roll out V2 gradually: fallback reads, writes preferred_name
+        |   V1 and V2 can run side by side
         v
-P3: BACKFILL: cập nhật mọi hàng cũ còn preferred_name NULL
-        |   giới hạn từng batch, commit, đo lỗi/tiến độ
+P3: BACKFILL: update all legacy rows where preferred_name IS NULL
+        |   bounded batches, commits, error/progress tracking
         v
-P4: VALIDATE: 0 NULL, 0 mismatch, ràng buộc được kiểm chứng
+P4: VALIDATE: 0 NULLs, 0 mismatches, constraints validated
         |
         v
-P5: Deploy V3: chỉ đọc/ghi preferred_name
-        |   cột cũ và trigger vẫn được giữ để rollback
+P5: Deploy V3: read/write only preferred_name
+        |   old column and trigger kept for rollback window
         v
-P6: CONTRACT: chắc chắn không còn V1/V2/job tham chiếu cột cũ
-        |   xóa trigger/function và display_name
+P6: CONTRACT: confirm zero V1/V2/jobs reference old column
+        |   drop trigger/function and display_name
         v
-P7: V4 + vận hành/backup theo schema mới
+P7: V4 + operations/backups aligned with new schema
 ~~~
 
-**Không gộp tất cả bước vào một migration SQL/transaction khổng lồ.** P1 là schema change ngắn; P3 có thể chạy hàng giờ hoặc nhiều ngày theo workload; P4 đo dữ liệu; P6 là thay đổi phá tương thích cần gate riêng.
+**Never lump all phases into one giant SQL migration or transaction.** P1 is a brief schema change; P3 may run for hours or days depending on workload; P4 verifies data; P6 is a breaking change requiring a dedicated approval gate.
 
-## 7. Pha EXPAND: thêm cột không phá V1
+## 7. EXPAND Phase: Adding the Column Without Breaking V1
 
-Một file Flyway ví dụ tên **V2__expand_profile_preferred_name.sql**:
+An example Flyway file named **`V2__expand_profile_preferred_name.sql`**:
 
 ~~~sql
 ALTER TABLE public.profiles
 ADD COLUMN preferred_name TEXT;
 ~~~
 
-Đây là thay đổi **additive**: V1 vẫn có thể dùng display_name như trước. Với PostgreSQL, thêm cột nullable không có DEFAULT thường là thao tác metadata tương đối nhanh, nhưng **ALTER TABLE vẫn cần khóa DDL** và có thể phải chờ transaction dài. Không suy rằng nó luôn không khóa hoặc luôn hoàn thành tức thì.
+This is an **additive** change: V1 keeps using `display_name` undisturbed. In PostgreSQL, adding a nullable column without a `DEFAULT` is typically a fast metadata operation, yet **`ALTER TABLE` still acquires a DDL lock** and can queue behind long-running transactions. Never assume it is always lock-free or instant.
 
-Các nguyên tắc:
+Guidelines:
 
-1. Đặt **lock_timeout** cho quá trình DDL theo chính sách deploy để migration thất bại có kiểm soát khi bị chặn.
-2. Chạy một migration coordinator; tránh nhiều instance đồng thời cố thực hiện DDL ngoài sự điều phối Flyway.
-3. Nếu lỗi do lock timeout, kiểm tra blocker rồi chạy lại theo quy trình; không tự kill một backend chỉ vì migration chờ.
-4. Không đặt **NOT NULL** ngay lúc thêm cột vì hàng cũ chưa có dữ liệu mới.
-5. Không xóa display_name và không yêu cầu V1 đổi SQL trong cùng release.
+1. Set **`lock_timeout`** for DDL per deployment policy so blocked migrations fail cleanly.
+2. Run a single migration coordinator; avoid multiple instances racing to apply DDL outside Flyway coordination.
+3. On lock timeout, inspect blockers and retry per procedure; never kill random backends just because a migration waited.
+4. Never apply **`NOT NULL`** when adding the column while legacy rows still lack values.
+5. Never drop `display_name` or require V1 SQL changes in the same release.
 
-Truy vấn sau expand:
+Post-expand check:
 
 ~~~sql
 SELECT id, display_name, preferred_name
@@ -217,11 +217,11 @@ FROM public.profiles
 ORDER BY id;
 ~~~
 
-Với hàng cũ, **preferred_name hiện NULL**. Đây là trạng thái dự kiến cho đến khi backfill; ứng dụng V2 phải có fallback trong thời gian đó.
+On existing rows, **`preferred_name` is currently `NULL`**. That is expected until backfill completes; V2 relies on fallback logic in the meantime.
 
-## 8. Chặn writer cũ làm lệch dữ liệu trong giai đoạn chuyển tiếp
+## 8. Stopping Legacy Writers from Causing Drift During Transition
 
-Giả sử chỉ thêm cột rồi chạy:
+Suppose you add the column and simply run:
 
 ~~~sql
 UPDATE public.profiles
@@ -229,21 +229,21 @@ SET preferred_name = display_name
 WHERE preferred_name IS NULL;
 ~~~
 
-Ngay sau đó, V1 vẫn đang chạy:
+Moments later, a live V1 instance runs:
 
 ~~~sql
 UPDATE public.profiles
-SET display_name = 'Tên mới từ V1'
+SET display_name = 'New name from V1'
 WHERE id = 1;
 ~~~
 
-Nếu không có đồng bộ, cột preferred_name vẫn chứa **giá trị cũ**. V2 đọc preferred_name sẽ trả thông tin lỗi thời ngay cả khi backfill từng báo **100%**.
+Without synchronization, `preferred_name` retains the **stale value**. V2 reading `preferred_name` serves outdated data even after the backfill reported **100%**.
 
-Vì vậy, với rolling deployment có V1 thực sự còn quyền ghi, **chỉ chạy backfill rồi đổi sang đọc cột mới là không đủ**. Một giải pháp trong bài này là **BEFORE INSERT OR UPDATE trigger** đồng bộ hai hướng ở DB, trong cùng transaction đã thay đổi hồ sơ.
+Therefore, during rolling deployments where V1 still writes, **running backfill and switching reads to the new column is not enough**. One solution in this lesson is a **`BEFORE INSERT OR UPDATE` trigger** performing two-way synchronization inside the DB within the mutating transaction.
 
-## 9. Trigger đồng bộ hai chiều trong pha chuyển tiếp
+## 9. Two-Way Sync Trigger During the Transition Phase
 
-Một migration SQL tiếp theo, ví dụ **V3__sync_profile_names.sql**:
+A subsequent SQL migration, e.g. **`V3__sync_profile_names.sql`**:
 
 ~~~sql
 CREATE OR REPLACE FUNCTION public.sync_profile_name_columns()
@@ -278,7 +278,7 @@ BEGIN
         ELSIF NEW.preferred_name IS DISTINCT FROM OLD.preferred_name THEN
             NEW.display_name := NEW.preferred_name;
         ELSIF NEW.preferred_name IS NULL THEN
-            -- Chạm hàng legacy chưa backfill: đồng bộ ngay khi UPDATE.
+            -- Touching an un-backfilled legacy row: sync immediately on UPDATE.
             NEW.preferred_name := NEW.display_name;
         END IF;
     END IF;
@@ -293,74 +293,74 @@ FOR EACH ROW
 EXECUTE FUNCTION public.sync_profile_name_columns();
 ~~~
 
-**Trigger này là mẫu dạy học cho một phép đổi tên cột bảo toàn ý nghĩa**, không phải template cho mọi kiểu thay đổi dữ liệu. Nó được thiết kế để xử lý cả INSERT và UPDATE với giá trị thuộc V1/V2, và từ chối trường hợp một statement cố ghi hai cột khác nhau.
+**This trigger is a teaching pattern for a semantics-preserving column rename**, not a universal template for arbitrary data migrations. It handles `INSERT` and `UPDATE` from both V1 and V2 and rejects any statement attempting to write two conflicting values simultaneously.
 
-### 9.1. Phân tích từng trường hợp
+### 9.1. Case-by-Case Breakdown
 
-| Thao tác | Kết quả kỳ vọng |
+| Operation | Expected Outcome |
 | --- | --- |
-| V1 INSERT chỉ display_name | Trigger điền preferred_name trước khi kiểm tra NOT NULL của display_name |
-| V2 INSERT chỉ preferred_name | Trigger điền display_name để V1 vẫn đọc được |
-| V1 UPDATE chỉ display_name | Trigger sao chép giá trị mới sang preferred_name |
-| V2 UPDATE chỉ preferred_name | Trigger sao chép giá trị mới sang display_name |
-| UPDATE cả hai cột bằng cùng giá trị | Chấp nhận |
-| UPDATE cả hai cột bằng hai giá trị khác nhau | Từ chối bằng lỗi có chủ đích |
-| Hàng cũ preferred_name NULL được UPDATE một cột không liên quan | Trigger bổ sung preferred_name từ display_name |
-| Backfill ghi preferred_name từ display_name | Hai giá trị tương ứng; trigger giữ đồng bộ |
+| V1 `INSERT` setting only `display_name` | Trigger populates `preferred_name` before `display_name` `NOT NULL` check |
+| V2 `INSERT` setting only `preferred_name` | Trigger populates `display_name` so V1 can still read it |
+| V1 `UPDATE` changing only `display_name` | Trigger copies new value to `preferred_name` |
+| V2 `UPDATE` changing only `preferred_name` | Trigger copies new value to `display_name` |
+| `UPDATE` setting both columns to the same value | Accepted |
+| `UPDATE` setting both columns to different values | Rejected with explicit error |
+| Un-backfilled legacy row (`preferred_name IS NULL`) updated on unrelated column | Trigger fills `preferred_name` from `display_name` |
+| Backfill copies `display_name` into `preferred_name` | Both values match; trigger preserves consistency |
 
-**IS DISTINCT FROM** cần thiết vì so sánh **NULL** bằng dấu bằng thông thường có kết quả unknown. Việc dùng phép so sánh NULL-safe giúp trường hợp hàng cũ chưa backfill được xử lý rõ ràng.
+**`IS DISTINCT FROM`** is essential because comparing **`NULL`** with `=` yields `UNKNOWN`. Using NULL-safe comparison ensures un-backfilled rows behave cleanly.
 
-### 9.2. Giới hạn và chi phí
+### 9.2. Limitations and Costs
 
-- Trigger tăng chi phí ghi và độ phức tạp; phải đo thời gian, replication/WAL và hành vi khi import hàng loạt.
-- Trigger **không ngăn last-writer-wins** giữa hai giao dịch cùng sửa tên; cần **version check/optimistic locking** nếu không được phép ghi đè.
-- Các writers dùng COPY, bulk SQL, stored procedure hoặc đặc quyền đặc biệt cần được kiểm thử riêng; **không được tắt trigger** trong quá trình import/backfill mà không có thiết kế thay thế.
-- Cần thống nhất cách chuẩn hóa chuỗi, NULL, whitespace và encoding; ví dụ giả định hai cột có cùng nghĩa và kiểu.
-- Khi migration kết thúc, trigger phải được loại bỏ **sau khi không còn writer cần cột cũ**, không loại sớm chỉ để tiết kiệm CPU.
+- Triggers add write latency and complexity; measure timing, replication/WAL volume, and bulk-import behavior.
+- Triggers **do not prevent last-writer-wins** across two users concurrently editing a name; add **version checks/optimistic locking** if concurrent overwrites must be rejected.
+- Writers using `COPY`, bulk SQL, stored procedures, or elevated privileges need dedicated testing; **never disable triggers** during imports/backfills without an equivalent safeguard.
+- Align string normalization, `NULL` rules, whitespace, and encoding; this example assumes identical type and meaning.
+- Once migration finishes, remove the trigger **only after zero writers depend on the old column**, never prematurely just to save CPU.
 
-## 10. Các câu SQL smoke test ngay sau EXPAND
+## 10. SQL Smoke Tests Immediately After EXPAND
 
-Trong database **dành riêng cho kiểm thử**, chạy:
+In a **dedicated test database**, run:
 
 ~~~sql
--- Tạo bằng giao diện của V1.
+-- Create via V1 contract.
 INSERT INTO public.profiles(tenant_id, display_name)
 VALUES (10, 'Old API insert')
 RETURNING id, display_name, preferred_name;
 
--- Tạo bằng giao diện của V2.
+-- Create via V2 contract.
 INSERT INTO public.profiles(tenant_id, preferred_name)
 VALUES (10, 'New API insert')
 RETURNING id, display_name, preferred_name;
 
--- Sửa như V1, trigger phải cập nhật cả hai cột.
+-- Update like V1; trigger must sync both columns.
 UPDATE public.profiles
 SET display_name = 'Updated from legacy'
 WHERE tenant_id = 10 AND display_name = 'Old API insert'
 RETURNING id, display_name, preferred_name;
 
--- Sửa như V2, trigger phải cập nhật cả hai cột.
+-- Update like V2; trigger must sync both columns.
 UPDATE public.profiles
 SET preferred_name = 'Updated from new'
 WHERE tenant_id = 10 AND preferred_name = 'New API insert'
 RETURNING id, display_name, preferred_name;
 ~~~
 
-Với từng câu có **RETURNING**, xác nhận hai cột bằng nhau. Đây là smoke test **trên fixture**, không phải dữ liệu production. Trong production, dùng kiểm thử application và telemetry an toàn; không tạo hồ sơ giả vào bảng người dùng thật mà thiếu quy trình dọn dẹp.
+For every `RETURNING` statement, verify both columns match. This is a smoke test **on fixtures**, never production data. In production, rely on application checks and safe telemetry rather than inserting dummy rows into live user tables without cleanup.
 
-Kiểm tra trường hợp mâu thuẫn:
+Test conflicting writes:
 
 ~~~sql
--- Phải thất bại trên dữ liệu test vì hai giá trị khác nhau.
+-- Must fail on test data because the two values disagree.
 INSERT INTO public.profiles(tenant_id, display_name, preferred_name)
 VALUES (10, 'A', 'B');
 ~~~
 
-Sau exception PostgreSQL trong transaction, phải **ROLLBACK** hoặc rollback tới savepoint thích hợp trước khi chạy câu SQL khác trên cùng connection.
+After a PostgreSQL exception inside a transaction, always **`ROLLBACK`** (or roll back to a proper savepoint) before executing further SQL on that connection.
 
-## 11. Mã Java V1: hợp đồng cột cũ
+## 11. Java V1 Code: Legacy Column Contract
 
-Một repository JDBC tối giản:
+Minimal JDBC repository:
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -394,9 +394,9 @@ public final class ProfileRepositoryV1 {
 }
 ~~~
 
-Code V1 không biết preferred_name tồn tại, nhưng vẫn chạy được sau EXPAND vì cột cũ được giữ và trigger đồng bộ. **tenantId phải xuất phát từ ngữ cảnh xác thực/ủy quyền**, không tin tùy ý header của client. Ví dụ chưa trình bày toàn bộ validation, optimistic version hoặc mapping lỗi not-found.
+V1 code is unaware of `preferred_name`, yet keeps working after EXPAND because the old column remains and the trigger syncs writes. **`tenantId` must come from authenticated/authorized context**, never blindly trusted from client headers. This snippet omits full validation, optimistic versioning, and not-found error mapping.
 
-## 12. Mã Java V2: đọc fallback, ghi cột mới
+## 12. Java V2 Code: Fallback Reads, New-Column Writes
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -430,40 +430,40 @@ public final class ProfileRepositoryV2 {
 }
 ~~~
 
-**COALESCE** đảm bảo V2 đọc được hàng legacy chưa backfill. Khi V2 ghi preferred_name, trigger cập nhật display_name trong cùng transaction; V1 sẽ nhìn thấy giá trị sau commit.
+**`COALESCE`** ensures V2 reads un-backfilled legacy rows cleanly. When V2 writes `preferred_name`, the trigger updates `display_name` in the same transaction so V1 observes the change after commit.
 
-Nếu V2 cần tạo mới:
+When V2 inserts a new row:
 
 ~~~sql
 INSERT INTO public.profiles(tenant_id, preferred_name)
 VALUES (?, ?);
 ~~~
 
-Trigger BEFORE INSERT phải còn hoạt động để điền **display_name**, vì schema V1 vẫn có ràng buộc **display_name NOT NULL**.
+The `BEFORE INSERT` trigger must be active to populate **`display_name`**, because V1 schema still enforces **`display_name NOT NULL`**.
 
-Lưu ý:
+Notes:
 
-- V2 **chỉ được deploy sau khi P1 thêm cột và P1/P2 bật trigger**. Nếu code dùng preferred_name trước DDL, ứng dụng gặp lỗi undefined column.
-- Fallback chỉ giải quyết hàng chưa backfill; nó không thay thế đồng bộ khi **writer V1 tiếp tục ghi**.
-- Nếu V2 dùng JPA entity mapping, cần kiểm tra **dynamic update, dirty checking và INSERT columns** để code ORM không vô tình ghi cả hai cột khác nhau.
-- API nên giữ cấu trúc response tương thích với client, không đồng thời đổi contract HTTP và DB khi không bắt buộc.
+- V2 **must deploy only after P1 adds the column and P1/P2 enables the trigger**. Querying `preferred_name` prior to DDL throws undefined-column errors.
+- Fallback reads handle only un-backfilled rows; they do not synchronize writes from **active V1 writers**.
+- If V2 uses JPA entity mappings, check **dynamic updates, dirty checking, and `INSERT` column lists** so the ORM never accidentally writes conflicting values to both columns.
+- Keep HTTP response structures compatible for clients rather than changing HTTP contracts and DB columns simultaneously unless necessary.
 
-## 13. Ma trận tương thích từng cặp phiên bản
+## 13. Pairwise Compatibility Matrix
 
-| Schema / app | V1 | V2 | V3 |
+| Schema / App | V1 | V2 | V3 |
 | --- | --- | --- | --- |
-| S0: chỉ display_name | **Đạt** | **Không đạt**: thiếu preferred_name | **Không đạt** |
-| S1: hai cột + trigger, backfill dở | **Đạt** | **Đạt** nhờ COALESCE + trigger | **Chưa đạt**: có NULL |
-| S2: hai cột + trigger, backfill và validation xong | **Đạt** | **Đạt** | **Đạt** |
-| S3: chỉ preferred_name | **Không đạt** | **Không đạt** do V2 còn nhắc display_name trong COALESCE | **Đạt** |
+| S0: `display_name` only | **Pass** | **Fail**: missing `preferred_name` | **Fail** |
+| S1: both columns + trigger, partial backfill | **Pass** | **Pass** via `COALESCE` + trigger | **Not ready**: contains `NULL`s |
+| S2: both columns + trigger, backfill & validation done | **Pass** | **Pass** | **Pass** |
+| S3: `preferred_name` only | **Fail** | **Fail** because V2 references `display_name` in `COALESCE` | **Pass** |
 
-Ma trận trên là **hợp đồng cần chứng minh bằng test**, không chỉ là sơ đồ lý thuyết. Đặc biệt: V2 **vẫn phụ thuộc cột cũ khi đọc**, nên **không được contract khi còn instance V2**, dù mọi hàng đã được backfill và V2 chỉ ghi cột mới.
+This matrix is a **contract to prove with tests**, not just a theoretical table. Specifically, V2 **still depends on the old column when reading**, so **never contract while any V2 instance remains running**, even if all rows are backfilled and V2 writes only the new column.
 
-Để không bị mắc kẹt lúc rollback, mỗi thay đổi phá tương thích phải có một **cửa sổ quan sát** trước khi xóa cột cũ.
+To avoid getting trapped during rollbacks, maintain an **observation window** before dropping the old column on every breaking change.
 
-## 14. BACKFILL: chia hàng triệu bản ghi thành các lô nhỏ
+## 14. BACKFILL: Splitting Millions of Rows into Small Batches
 
-Sau khi trigger đã hoạt động và V2 có thể rollout, nhiều hàng V1 đã tồn tại sẽ có preferred_name NULL. Backfill theo batch:
+Once the trigger is active and V2 can roll out, existing V1 rows still have `preferred_name IS NULL`. Backfill in batches:
 
 ~~~sql
 WITH batch AS (
@@ -482,36 +482,36 @@ WHERE p.id = batch.id
 RETURNING p.id;
 ~~~
 
-Chạy câu SQL trên **trong một transaction ngắn**, rồi COMMIT. Lặp lại cho đến khi đã xử lý hết những hàng thiếu.
+Execute this inside **a short transaction**, then `COMMIT`. Repeat until no missing rows remain.
 
-**Tại sao phải SKIP LOCKED?**
+**Why `SKIP LOCKED`?**
 
-- Nếu một request đang cập nhật hồ sơ, backfill không cần chờ khóa của nó lâu; có thể bỏ qua hàng ấy và xử lý trong lượt tiếp theo.
-- Nhiều worker backfill có thể tránh tranh cùng một hàng, nếu orchestration được thiết kế đúng.
-- Câu UPDATE trên hàng được khóa dùng giá trị **display_name của hàng tại thời điểm UPDATE**; cùng row lock và trigger giúp tránh ghi đè thiếu kiểm soát lên update đang thực thi.
+- If a live request is currently updating a profile, backfill does not wait on its lock; it skips that row and picks it up in a later pass.
+- Multiple backfill workers can avoid contending on the exact same rows when orchestration is properly designed.
+- Updating the locked row reads **`display_name` at the moment of `UPDATE`**; combining the row lock with the trigger prevents overwriting an active update.
 
-**SKIP LOCKED không tạo snapshot toàn cục và không bảo đảm hàng được quét theo thứ tự tuyệt đối**. Nó phù hợp công việc backfill có thể xử lý lại/idempotent, không phù hợp dùng làm một API phân trang yêu cầu thứ tự/bản chụp ổn định.
+**`SKIP LOCKED` does not create a global snapshot and does not guarantee strict scan order.** It fits idempotent backfill jobs, never pagination APIs needing stable ordering or consistent snapshots.
 
-### 14.1. Những lỗi cần tránh
+### 14.1. Mistakes to Avoid
 
 ~~~sql
--- Không nên thực hiện trên bảng rất lớn trong một transaction:
+-- Never run across a huge table in one single transaction:
 UPDATE public.profiles
 SET preferred_name = display_name
 WHERE preferred_name IS NULL;
 ~~~
 
-Một UPDATE khổng lồ có thể giữ nhiều row locks, sinh WAL lớn, làm tăng replication lag, tốn disk và kéo dài rollback khi có lỗi. Cần đo kích thước và tốc độ trên môi trường tương đương trước khi chọn batch size.
+One massive `UPDATE` holds huge numbers of row locks, floods WAL, spikes replication lag, consumes disk, and takes ages to roll back on failure. Measure row size and throughput in a comparable environment before picking batch sizes.
 
 ~~~sql
--- KHÔNG an toàn khi writer cũ vẫn đang hoạt động nếu không có đồng bộ:
+-- UNSAFE while legacy writers run without synchronization:
 UPDATE public.profiles
 SET preferred_name = display_name;
 ~~~
 
-Không nên viết đè mọi hàng đã có preferred_name. Giới hạn **WHERE preferred_name IS NULL** để không vô tình đặt lại dữ liệu mới hoặc hợp thức hóa một trạng thái đang mâu thuẫn.
+Never blindly overwrite rows that already have `preferred_name`. Filter **`WHERE preferred_name IS NULL`** so you never accidentally revert newer data or paper over conflicting states.
 
-## 15. Java JDBC: thực thi một batch trong transaction
+## 15. Java JDBC: Executing One Batch in a Transaction
 
 ~~~java
 import java.sql.Connection;
@@ -528,7 +528,7 @@ public final class ProfileBackfill {
 
     public int runOneBatch(int batchSize) throws SQLException {
         if (batchSize < 1 || batchSize > 1000) {
-            throw new IllegalArgumentException("batchSize ngoài giới hạn");
+            throw new IllegalArgumentException("batchSize out of bounds");
         }
 
         String sql = """
@@ -571,18 +571,18 @@ public final class ProfileBackfill {
 }
 ~~~
 
-Đây là lớp thực thi **một batch**, không phải toàn bộ scheduler. Trong hệ thống thật phải có giới hạn worker, deadline, quan sát, cancellation, ghi nhận progress và cơ chế dừng khi database bị tải cao. **setQueryTimeout** là timeout của JDBC statement theo driver, không phải giới hạn tổng thời gian job.
+This class executes **a single batch**, not the whole scheduler. Real systems need worker limits, deadlines, observability, cancellation, progress tracking, and load-based throttling. **`setQueryTimeout`** is a per-JDBC-statement driver timeout, not an overall job deadline.
 
-Nếu một COMMIT mất phản hồi do lỗi mạng, client có thể không biết batch đã commit chưa. Vì thao tác **chỉ ghi preferred_name khi NULL** và trigger đồng bộ, có thể chạy lại batch an toàn theo điều kiện dữ liệu của bài thực hành; tuy vậy, hệ thống vẫn phải xác minh trạng thái DB và không coi mọi thao tác ETL đều idempotent như thế.
+If `COMMIT` loses its response due to a network error, the caller may not know whether the batch committed. Because this operation **writes `preferred_name` only when `NULL`** and the trigger syncs updates, rerunning the batch is safe under this lab's rules; even so, always verify DB state rather than assuming every ETL step is automatically idempotent.
 
-## 16. Orchestration và điều kiện backfill hoàn tất
+## 16. Orchestration and Backfill Completion Criteria
 
-Một worker có thể gọi **runOneBatch(500)** liên tục, giảm tốc khi PostgreSQL/replica chịu tải và ghi metrics. Nhưng **updated = 0 không đủ chứng minh đã hoàn tất**: nếu các hàng còn thiếu đang bị transaction khác khóa, SKIP LOCKED có thể bỏ qua tất cả.
+A worker can loop `runOneBatch(500)`, throttling down when PostgreSQL or replicas face load, while emitting metrics. However, **`updated = 0` alone does not prove completion**: if remaining `NULL` rows are currently locked by active transactions, `SKIP LOCKED` skips all of them.
 
-Quy trình tốt:
+A solid workflow:
 
-1. Chạy từng batch, commit, đo **rows_updated, elapsed_ms, retries, SQLSTATE**.
-2. Khi nhiều lượt trả 0, dừng sinh công việc dồn dập và kiểm tra backlog thực:
+1. Run batches, commit, and record **`rows_updated`, `elapsed_ms`, `retries`, `SQLSTATE`**.
+2. When consecutive runs return 0, stop busy-looping and inspect the real backlog:
 
 ~~~sql
 SELECT count(*) AS pending
@@ -590,15 +590,15 @@ FROM public.profiles
 WHERE preferred_name IS NULL;
 ~~~
 
-3. Nếu còn hàng, chờ/backoff rồi thử lại hoặc điều tra lock/transaction lâu; không đánh dấu hoàn thành.
-4. Khi pending = 0, kiểm tra **mismatch** giữa hai cột và chạy kiểm chứng cùng các ứng dụng V1/V2 đang hoạt động.
-5. Có một **cửa sổ quan sát** sau khi backfill báo 0, để phát hiện writer/trigger/path bất thường trước khi thêm ràng buộc chặt.
+3. If rows remain, wait/backoff and retry or investigate long-held locks; do not mark complete.
+4. Once `pending = 0`, check for **mismatches** between the columns and verify live V1/V2 traffic.
+5. Maintain an **observation window** after hitting 0 to catch stray writers or trigger anomalies before tightening constraints.
 
-Lưu ý **COUNT toàn bảng** có thể tốn I/O trên bảng lớn. Chọn tần suất hợp lý, đặc biệt tránh COUNT sau mỗi batch 500 hàng. Có thể dùng metrics tiến độ để theo dõi liên tục, còn COUNT chính xác làm gate kiểm chứng theo lịch.
+Note that **full-table `COUNT`s** incur heavy I/O on large tables. Space them sensibly—avoid running `COUNT` after every 500-row batch. Track progress via job metrics continuously, reserving exact `COUNT` checks for scheduled validation gates.
 
-## 17. Kiểm chứng dữ liệu trước khi công bố backfill hoàn tất
+## 17. Verifying Data Before Declaring Backfill Complete
 
-Một job báo **processed = tổng số hàng từ một snapshot** chưa đủ để bảo đảm mọi hàng còn đúng sau khi có writer đồng thời. Hãy xây dựng các truy vấn kiểm chứng rõ ràng:
+A job reporting **`processed = total snapshot rows`** does not prove all rows stayed clean under concurrent writers. Write explicit verification queries:
 
 ~~~sql
 SELECT
@@ -612,16 +612,16 @@ SELECT
 FROM public.profiles;
 ~~~
 
-Sau backfill và khi trigger hoạt động đúng, kỳ vọng:
+Once backfill and triggers work properly, expect:
 
 ~~~text
 missing_new_name = 0
 mismatched_names = 0
 ~~~
 
-**IS DISTINCT FROM** phát hiện cả trường hợp một bên NULL, không bỏ sót vì ba giá trị logic TRUE/FALSE/UNKNOWN của SQL. Từ đó, một hàng bị lệch sẽ là tín hiệu lỗi cần điều tra thay vì âm thầm chọn cột nào đó để che bất thường.
+**`IS DISTINCT FROM`** catches single-sided `NULL`s that plain `=`/`<>` miss under SQL three-valued logic (`TRUE`/`FALSE`/`UNKNOWN`). Any mismatched row signals a bug to investigate rather than silently picking one column to mask it.
 
-Để tìm những hàng cụ thể trên database test hoặc truy vấn điều tra có kiểm soát:
+To inspect specific offending rows in a test DB or authorized investigation:
 
 ~~~sql
 SELECT id, tenant_id, display_name, preferred_name
@@ -631,26 +631,26 @@ ORDER BY id
 LIMIT 100;
 ~~~
 
-Trong production, giá trị tên là dữ liệu cá nhân. Chỉ hiển thị chi tiết cho vai trò được phép, không đưa toàn bộ dữ liệu vào metrics/traces/logs; metrics chỉ cần số lượng và xu hướng, còn mẫu điều tra cần quyền truy cập và retention phù hợp.
+In production, user names are personal data. Expose row details only to authorized roles and never dump raw names into metrics, traces, or logs; metrics need only counts and trends, while diagnostic queries require proper access controls and retention.
 
-### 17.1. Kiểm tra không chỉ tổng số, mà còn hành vi
+### 17.1. Verify Behavior, Not Just Totals
 
-Test dữ liệu tĩnh không bắt được một writer cũ bất ngờ bật lại sau vài phút. Cần kiểm tra:
+Static data checks won't catch a dormant legacy writer waking up minutes later. Verify:
 
-- **V1 INSERT** với chỉ display_name: trigger điền preferred_name.
-- **V2 INSERT** với chỉ preferred_name: trigger điền display_name.
-- **V1 UPDATE sau khi một hàng đã backfill**: preferred_name thay đổi theo.
-- **V2 UPDATE**: display_name thay đổi theo.
-- **V1 và V2 cùng UPDATE một hàng**: sau khi các transaction commit, hai cột vẫn giống nhau.
-- **UPDATE hai cột mâu thuẫn**: bị từ chối theo thiết kế.
-- **DELETE** và đọc theo tenant: không phát sinh thay đổi quyền hoặc rò dữ liệu.
-- **Ứng dụng V1/V2 sau deploy**: không có lỗi undefined column, NULL không mong muốn hoặc query plan thoái hóa nghiêm trọng.
+- **V1 `INSERT`** with `display_name` only: trigger populates `preferred_name`.
+- **V2 `INSERT`** with `preferred_name` only: trigger populates `display_name`.
+- **V1 `UPDATE` on an already-backfilled row**: `preferred_name` updates accordingly.
+- **V2 `UPDATE`**: `display_name` updates accordingly.
+- **Concurrent V1 and V2 `UPDATE` on the same row**: once both commit, both columns match.
+- **Conflicting `UPDATE` setting differing values**: rejected by design.
+- **`DELETE` and tenant-scoped reads**: no authorization bypass or data leak.
+- **Post-deploy V1/V2 apps**: no undefined-column errors, unexpected `NULL`s, or severe query plan regressions.
 
-**Quan hệ đồng bộ hai cột** khác với **thứ tự cập nhật nghiệp vụ**. Nếu V1 và V2 cùng thay đổi một trường, kết quả cuối có thể là giá trị của transaction commit sau theo cơ chế DB. Muốn không bỏ qua chỉnh sửa của người dùng khác phải có thêm optimistic version check hoặc conflict workflow.
+**Two-column synchronization** differs from **business update ordering**. If V1 and V2 update the same field concurrently, the final value follows the DB commit order. To prevent overwriting another user's edits, add optimistic `version` checks or conflict workflows.
 
-## 18. Thêm ràng buộc dữ liệu theo cách có thể kiểm soát
+## 18. Tightening Data Constraints Safely
 
-Chỉ sau khi backfill hoàn tất và xác minh không còn NULL/mismatch, hãy chuyển từ trạng thái mềm sang ràng buộc cứng. Với PostgreSQL:
+Only after backfill finishes and zero `NULL`s/mismatches are verified should you move from soft invariants to hard constraints. In PostgreSQL:
 
 ~~~sql
 ALTER TABLE public.profiles
@@ -661,22 +661,22 @@ ALTER TABLE public.profiles
 VALIDATE CONSTRAINT profiles_preferred_name_present;
 ~~~
 
-**NOT VALID** cho phép thêm CHECK mà chưa quét kiểm chứng toàn bộ hàng cũ ngay thời điểm tạo constraint, nhưng **constraint vẫn được thực thi đối với những INSERT/UPDATE mới**. Nếu còn một hàng cũ preferred_name NULL và code UPDATE cột không liên quan, trigger trong ví dụ sẽ điền preferred_name trước khi constraint kiểm tra; tuy vậy tốt nhất vẫn hoàn tất backfill trước để giảm rủi ro.
+**`NOT VALID`** adds the `CHECK` without immediately scanning all legacy rows, yet **still enforces the constraint on all new `INSERT`/`UPDATE`s**. If an un-backfilled row with `preferred_name IS NULL` has an unrelated column updated, our trigger populates `preferred_name` before the constraint executes; even so, finishing backfill first minimizes risk.
 
-**VALIDATE CONSTRAINT** thực hiện kiểm tra dữ liệu hiện có. Nó vẫn cần scan bảng và dùng locks phù hợp, nhưng thường có mức ảnh hưởng đến thao tác ghi thấp hơn nhiều thay đổi DDL yêu cầu khóa mạnh. Phải kiểm tra phiên bản PostgreSQL, thời lượng và tải thực; **không gọi nó là thao tác luôn không khóa**.
+**`VALIDATE CONSTRAINT`** verifies existing rows. It scans the table and acquires appropriate locks, yet typically impacts live writes far less than DDL needing exclusive locks. Test your PostgreSQL version, duration, and live load; **never call it universally lock-free**.
 
-Khi đã validate và đủ điều kiện, có thể đặt NOT NULL cho cột:
+Once validated and eligible, set the column `NOT NULL`:
 
 ~~~sql
 ALTER TABLE public.profiles
 ALTER COLUMN preferred_name SET NOT NULL;
 ~~~
 
-Trên một số phiên bản PostgreSQL, sự tồn tại của CHECK đã được validate chứng minh preferred_name không NULL có thể giúp tránh full-table scan ở bước SET NOT NULL; nhưng bước này vẫn cần **DDL lock** và có hành vi phụ thuộc phiên bản. Không khẳng định luôn tức thời trên bảng lớn.
+On recent PostgreSQL versions, a validated `CHECK` proving `preferred_name IS NOT NULL` can allow `SET NOT NULL` to skip a full table scan; still, this step acquires a **DDL lock** and varies by version. Never assume it is always instantaneous on huge tables.
 
-### 18.1. Ràng buộc nhất quán hai biểu diễn
+### 18.1. Enforcing Equality Across Both Representations
 
-Trong cửa sổ migration, muốn DB chặn mọi thay đổi mới làm hai cột không khớp, có thể bổ sung sau khi backfill:
+During the migration window, to have the DB reject any write causing drift after backfill:
 
 ~~~sql
 ALTER TABLE public.profiles
@@ -687,13 +687,13 @@ ALTER TABLE public.profiles
 VALIDATE CONSTRAINT profiles_name_columns_equal;
 ~~~
 
-Ràng buộc này làm rõ contract rằng hai cột cùng mang một ý nghĩa. **Trigger xử lý đồng bộ**, còn **CHECK** phát hiện trạng thái sai nếu một code path vô tình ghi khác nhau hoặc trigger bị thay thế sai.
+This constraint documents the contract that both columns carry the same meaning. **The trigger performs synchronization**, while **`CHECK`** catches bugs if any path writes conflicting values or alters the trigger improperly.
 
-Cần lưu ý trước khi áp constraint: một migration/script đặc biệt hoặc bulk import từng bỏ qua trigger sẽ làm UPDATE/INSERT bị từ chối. **Fail-fast là điều mong muốn cho correctness**, nhưng phải có runbook và thử nghiệm để tránh bất ngờ khi triển khai.
+Remember before adding this constraint: any special script or bulk import bypassing the trigger will have mismatched `UPDATE`/`INSERT`s rejected. **Fail-fast protects correctness**, provided your runbook and tests prevent deployment surprises.
 
-## 19. V3: chuyển hoàn toàn sang cột mới sau validation
+## 19. V3: Switching Exclusively to the New Column After Validation
 
-Khi dữ liệu đã đủ, ứng dụng V3 chỉ tham chiếu preferred_name:
+Once data is validated, V3 reads and writes only `preferred_name`:
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -727,18 +727,18 @@ public final class ProfileRepositoryV3 {
 }
 ~~~
 
-V3 **không còn tham chiếu display_name** ở bất kỳ câu SQL nào. Trong lúc rolling deployment V1/V2/V3, cột cũ và trigger vẫn tồn tại, nên:
+V3 **never references `display_name`** in any SQL statement. During rolling deployment across V1/V2/V3, the old column and trigger remain intact, so:
 
-- V1 tiếp tục đọc/ghi display_name.
-- V2 tiếp tục đọc COALESCE và ghi preferred_name.
-- V3 chỉ đọc/ghi preferred_name.
-- Trigger giữ hai biểu diễn thống nhất cho đến khi hết giai đoạn chuyển tiếp.
+- V1 keeps reading/writing `display_name`.
+- V2 keeps reading `COALESCE` and writing `preferred_name`.
+- V3 reads/writes `preferred_name` exclusively.
+- The trigger keeps both columns consistent until the transition ends.
 
-**Không contract ngay khi phiên bản V3 đầu tiên khởi động.** Phải xác minh tất cả instance, background jobs, task queues, batch tools, consumer và kế hoạch rollback đã không còn phụ thuộc cột cũ. Một instance V2 sống sót sau rollout vẫn sẽ lỗi nếu cột display_name bị xóa.
+**Never contract right when the first V3 pod starts.** Verify every instance, background job, task queue, batch tool, consumer, and rollback requirement is free of the old column. Any lingering V2 instance will break once `display_name` is dropped.
 
-## 20. CONTRACT: xóa cột cũ khi và chỉ khi đã hết phụ thuộc
+## 20. CONTRACT: Dropping the Old Column Only When Dependencies Are Gone
 
-Sau thời gian quan sát và khi mọi code path chỉ dùng preferred_name, một migration contract minh họa:
+After an observation period and confirming all code paths use `preferred_name` exclusively, an illustrative contract migration:
 
 ~~~sql
 BEGIN;
@@ -754,14 +754,14 @@ DROP COLUMN display_name;
 COMMIT;
 ~~~
 
-Nếu đã bổ sung CHECK so sánh hai cột ở mục 18, trước khi DROP COLUMN phải xử lý dependency:
+If you added the equality `CHECK` constraint from section 18, drop that dependency before `DROP COLUMN`:
 
 ~~~sql
 ALTER TABLE public.profiles
 DROP CONSTRAINT IF EXISTS profiles_name_columns_equal;
 ~~~
 
-**Thứ tự đúng của migration contract** phải đặt DROP CONSTRAINT so sánh **trước** khi xóa cột display_name (và cùng transaction nếu cần). Không copy riêng khối đầu mà bỏ qua dependency thực tế. Một script đầy đủ cho trạng thái đã có constraint sẽ là:
+**The exact contract order** must drop the equality `CHECK` **before** dropping `display_name` (in the same transaction if desired). Do not blindly copy the first block while forgetting active dependencies. A complete script when that constraint exists is:
 
 ~~~sql
 BEGIN;
@@ -776,19 +776,19 @@ ALTER TABLE public.profiles DROP COLUMN display_name;
 COMMIT;
 ~~~
 
-Trong production phải kiểm tra **views, functions, triggers khác, index, grants, policies và consumer** còn nhắc display_name không. Nếu còn dependency, PostgreSQL có thể từ chối DROP COLUMN hoặc ứng dụng sẽ lỗi sau deploy. **Không dùng CASCADE để xóa bừa các dependency**; cần xác định từng đối tượng và chủ sở hữu.
+In production, inspect **views, functions, other triggers, indexes, grants, RLS policies, and downstream consumers** for references to `display_name`. Remaining dependencies either block `DROP COLUMN` or break consumers post-deploy. **Never use `CASCADE` blindly to wipe dependencies**; audit each object and owner explicitly.
 
-Các DDL contract có thể cần khóa mạnh. Cần lập lịch, đặt lock timeout, theo dõi blockers và kế hoạch quay lại nếu lock không lấy được; đừng biến deploy schema thành gián đoạn kéo dài vì chờ transaction cũ.
+Contract DDL can require strong locks. Schedule appropriately, set `lock_timeout`, watch blockers, and plan aborts if locks fail rather than causing an outage behind an old transaction.
 
-### 20.1. Vì sao contract thường không có rollback tức thời?
+### 20.1. Why Contraction Usually Has No Instant Rollback
 
-Khi đã DROP display_name, phiên bản V1 và V2 **không thể hoạt động bằng SQL cũ**. Rollback ứng dụng về V1 hoặc V2 lúc này sẽ lỗi. Ngoài ra, tái tạo một cột display_name rỗng không có nghĩa đã tái tạo ngay dữ liệu, constraints, index và hành vi như trước.
+Once `display_name` is dropped, V1 and V2 **can no longer run their SQL**. Rolling back application binaries to V1 or V2 immediately fails. Moreover, re-adding an empty `display_name` column does not magically restore its historical data, constraints, indexes, and behavior.
 
-Vì vậy, contract cần một quyết định release riêng: **chấm dứt cửa sổ rollback về những binary cũ**, có bản dự phòng dữ liệu phù hợp và cam kết không còn caller phụ thuộc schema cũ.
+Hence contraction is a distinct release milestone: **closing the rollback window to legacy binaries**, backed by verified backups and proof no callers depend on the old schema.
 
-## 21. Flyway: tách migration có version khỏi backfill vận hành
+## 21. Flyway: Separating Versioned Migrations from Operational Backfills
 
-Một cấu trúc file mô tả ý tưởng:
+Illustrative file layout:
 
 ~~~text
 db/migration/
@@ -799,67 +799,67 @@ db/migration/
   V5__contract_display_name.sql
 ~~~
 
-**Đây là những tên file ví dụ, không phải file được tạo trong nhiệm vụ này.** Một dự án thật có thể dùng version có timestamp hoặc prefix khác theo chuẩn chung. Cần chú ý thứ tự: **V4 chỉ được chạy sau khi backfill đã hoàn tất**, và **V5 chỉ sau rollout V3 hoàn toàn**. Nếu ứng dụng luôn auto-run mọi pending Flyway migration khi khởi động, việc đóng gói V4/V5 sớm trong cùng artifact có thể làm chúng chạy **trước khi gate dữ liệu/deploy được phê duyệt**.
+**These are example filenames, not files to create in this repository.** Real projects often use timestamps or team-standard prefixes. Mind the gating order: **V4 must run only after backfill finishes**, and **V5 only after V3 is fully rolled out**. If applications auto-run all pending Flyway migrations on startup, bundling V4/V5 prematurely in the same artifact can execute them **before data/rollout gates pass**.
 
-Một cách triển khai:
+A clean rollout sequence:
 
-1. Release schema expand (V2, V3) được áp bởi migration coordinator.
+1. Apply expand schema (V2, V3) via the migration coordinator.
 2. Deploy V2 application.
-3. Chạy **backfill job riêng có checkpoints/metrics**, không đặt hàng triệu UPDATE vào một Flyway script mặc định chạy một transaction lớn.
-4. Khi kiểm chứng dữ liệu PASS, mới cho phép migration constraint V4 vào luồng chạy.
-5. Deploy V3 application hoàn toàn, xác nhận hết dependency cũ và hết cửa sổ rollback V1/V2.
-6. Chỉ sau đó mới cho phép V5 contract.
+3. Run a **separate checkpointed/monitored backfill job**—never embed millions of `UPDATE`s inside a default single-transaction Flyway script.
+4. Once data validation passes, release V4 constraint migration.
+5. Deploy V3 application fully, verify zero legacy dependencies, and close the V1/V2 rollback window.
+6. Only then release V5 contraction.
 
-Flyway ghi lịch sử DDL migrations; nó **không chứng minh backfill đúng hoặc deployment không còn phiên bản cũ**. Cần lưu tiến độ và bằng chứng ngoài lịch sử schema, ví dụ qua job metrics, change record hoặc bảng điều phối an toàn được hệ thống quản lý.
+Flyway records DDL migration history; it **does not prove backfill accuracy or that old app instances are gone**. Record progress and gate evidence externally via job metrics, change logs, or managed coordination tables.
 
-**Không sửa nội dung migration versioned đã chạy** trên một môi trường để “cho nhanh”. Nếu cần thay đổi, thường tạo migration version mới theo quy trình và xử lý checksum/history hợp lệ; không tự ý chỉnh lịch sử production.
+**Never edit a versioned migration that has already executed** in an environment as a “quick fix.” Issue a new versioned migration per process and maintain valid checksum/history records; never tamper with production migration history directly.
 
-## 22. Xử lý backfill khi ứng dụng tiếp tục ghi
+## 22. Handling Backfill While Applications Keep Writing
 
-Xét chuỗi sự kiện sau:
+Consider this sequence:
 
 ~~~text
-T0: Hàng id=42, display_name='An', preferred_name=NULL.
-T1: Worker backfill khóa id=42.
-T2: V1 muốn đổi display_name='An mới', phải chờ row lock.
-T3: Backfill đặt preferred_name='An', COMMIT.
-T4: V1 UPDATE display_name='An mới'.
-    Trigger trong transaction V1 đặt preferred_name='An mới'.
-T5: V1 COMMIT.
+T0: Row id=42, display_name='An', preferred_name=NULL.
+T1: Backfill worker locks id=42.
+T2: V1 wants to set display_name='New An', waits on row lock.
+T3: Backfill sets preferred_name='An', COMMITs.
+T4: V1 executes UPDATE display_name='New An'.
+    Trigger in V1's transaction sets preferred_name='New An'.
+T5: V1 COMMITs.
 
-Cuối cùng: cả hai cột = 'An mới'.
+Final state: both columns = 'New An'.
 ~~~
 
-Nếu thứ tự đảo lại:
+If the order flips:
 
 ~~~text
-T1: V1 UPDATE display_name='An mới' và trigger điền preferred_name.
-T2: V1 COMMIT.
-T3: Worker backfill tìm WHERE preferred_name IS NULL.
-    Hàng này không còn thuộc tập cần backfill.
+T1: V1 updates display_name='New An' and trigger populates preferred_name.
+T2: V1 COMMITs.
+T3: Backfill worker queries WHERE preferred_name IS NULL.
+    Row is no longer in the backfill set.
 ~~~
 
-**Hai lịch đều giữ cùng kết quả mong muốn** nhờ trigger và điều kiện WHERE. Nếu không có trigger, lịch thứ nhất có thể khiến preferred_name trở nên stale sau UPDATE của V1.
+**Both schedules preserve the expected outcome** thanks to the trigger and `WHERE` predicate. Without the trigger, the first schedule could leave `preferred_name` stale after V1's update.
 
-### 22.1. Không backfill bằng cách đọc cũ ở Java rồi UPDATE vô điều kiện
+### 22.1. Never Backfill by Reading Old Rows into Java and Running Unconditional `UPDATE`s
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~text
-SELECT id, display_name FROM profiles   (đọc 10.000 hàng)
-... xử lý trên Java trong 2 phút ...
+SELECT id, display_name FROM profiles   (reads 10,000 rows)
+... Java processes for 2 minutes ...
 UPDATE profiles SET preferred_name = ? WHERE id = ?
 ~~~
 
-Giữa lúc SELECT và UPDATE, tên có thể đã thay đổi. Nếu code không kiểm tra version/state, nó có thể đặt preferred_name theo **giá trị đã cũ**. Với bài thực hành này, nên để database **đọc display_name tại thời điểm UPDATE và giữ row lock trong một transaction ngắn**. Nếu bắt buộc chuyển đổi ở Java, dùng version compare-and-set hoặc thiết kế chụp dữ liệu/đối soát riêng.
+Between `SELECT` and `UPDATE`, the user's name may have changed. Without version/state checks, Java writes **stale values** into `preferred_name`. In this practice, let the database **read `display_name` at `UPDATE` time while holding the row lock inside a short transaction**. If Java transformation is unavoidable, use version CAS or dedicated snapshot/reconciliation logic.
 
-### 22.2. Không tắt trigger để backfill cho nhanh
+### 22.2. Never Disable Triggers to Speed Up Backfills
 
-Tắt trigger có thể gây mất đồng bộ khi V1/V2 ghi đồng thời, và cần quyền cao. Trước khi đánh đổi bất kỳ safeguard nào để tối ưu throughput, phải có phương án tương đương được chứng minh và kiểm thử dưới contention. Với migration không cho phép dừng writer, **tính đúng là điều kiện ưu tiên**.
+Disabling triggers breaks synchronization during concurrent V1/V2 writes and requires elevated privileges. Before sacrificing any safeguard for throughput, establish and test an equivalent concurrency-safe alternative. In zero-downtime migrations, **correctness comes first**.
 
-## 23. JUnit 5 và Testcontainers: kiểm thử compatibility trên DB thật
+## 23. JUnit 5 and Testcontainers: Compatibility Testing on Real DBs
 
-Khung test Java với PostgreSQL Testcontainers:
+Java test skeleton using PostgreSQL Testcontainers:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -892,8 +892,8 @@ class ProfileMigrationCompatibilityIT {
 
     @Test
     void oldWriterAndNewReaderSeeSameValue() throws Exception {
-        // Fixture/bootstrap chạy V1, V2 và V3 SQL migrations
-        // trước khi vào test này; ví dụ bằng Flyway trong @BeforeAll.
+        // Fixture/bootstrap runs V1, V2, and V3 SQL migrations
+        // before this test, e.g. via Flyway in @BeforeAll.
         try (Connection oldConnection = connect();
              Connection newConnection = connect()) {
 
@@ -913,7 +913,7 @@ class ProfileMigrationCompatibilityIT {
                     UPDATE public.profiles SET display_name = ?
                     WHERE tenant_id = ? AND id = ?
                     """)) {
-                rename.setString(1, "An từ V1");
+                rename.setString(1, "An from V1");
                 rename.setLong(2, 10L);
                 rename.setLong(3, id);
                 assertEquals(1, rename.executeUpdate());
@@ -929,8 +929,8 @@ class ProfileMigrationCompatibilityIT {
                 read.setLong(2, id);
                 try (ResultSet rs = read.executeQuery()) {
                     assertTrue(rs.next());
-                    assertEquals("An từ V1", rs.getString(1));
-                    assertEquals("An từ V1", rs.getString(2));
+                    assertEquals("An from V1", rs.getString(1));
+                    assertEquals("An from V1", rs.getString(2));
                 }
             }
         }
@@ -938,399 +938,399 @@ class ProfileMigrationCompatibilityIT {
 }
 ~~~
 
-**Khung test chưa độc lập chạy ngay**: phải thêm dependency Testcontainers/JUnit/pgJDBC, bootstrap Flyway migrations **trước test** và cô lập fixture giữa các test. Đừng chạy migration contract V5 trong test này, vì nó cố ý cần cả cột cũ và mới.
+**This skeleton does not run standalone as-is**: supply Testcontainers/JUnit/pgJDBC dependencies, run Flyway migrations **before the test**, and isolate fixtures between tests. Do not run contract migration V5 inside this test, as it intentionally tests coexistence of old and new columns.
 
-Testcontainers giúp test **PostgreSQL thật** thay vì mock DB hoặc H2, nhưng không tự tái tạo production load, IAM, replication, disk performance và deployment topology. Cần kết hợp CI integration test với staging rehearsal.
+Testcontainers exercises **real PostgreSQL** instead of mocks or H2, yet does not reproduce production load, IAM, replication, disk I/O, or deployment topology. Pair CI integration tests with staging rehearsals.
 
-## 24. Kiểm thử hai writer đồng thời
+## 24. Testing Two Concurrent Writers
 
-Một test cần chứng minh bất biến **hai cột luôn bằng nhau sau commit**, kể cả khi V1/V2 cùng UPDATE một hàng:
+A test should prove the invariant that **both columns always match after commit**, even when V1 and V2 update the same row concurrently:
 
 ~~~text
 Fixture: id=42, display_name=preferred_name='Start'
 
 Worker A:
-  Connection A độc lập
+  Independent Connection A
   UPDATE profiles SET display_name='Legacy write' WHERE id=42
 
 Worker B:
-  Connection B độc lập
+  Independent Connection B
   UPDATE profiles SET preferred_name='New write' WHERE id=42
 
 Coordinator:
-  CountDownLatch hoặc CyclicBarrier cho hai worker bắt đầu gần nhau.
-  Chờ cả hai commit bằng Future.get(timeout).
-  Đọc bằng Connection C mới.
+  CountDownLatch or CyclicBarrier starts both workers together.
+  Wait for both commits via Future.get(timeout).
+  Read via fresh Connection C.
 
 Assertion:
   display_name = preferred_name.
-  Giá trị cuối thuộc tập {'Legacy write','New write'}.
+  Final value is in {'Legacy write', 'New write'}.
 ~~~
 
-**Không assert cứng worker A hoặc B phải thắng** nếu không chủ động điều phối thứ tự commit. PostgreSQL dùng row locks để tuần tự hóa hai UPDATE cùng hàng; trigger đảm bảo cột tương ứng cũng được cập nhật. Khi cả hai thay cùng một trường theo ý định nghiệp vụ khác nhau, lần ghi đến sau vẫn có thể ghi đè lần trước: hãy thêm **version** hoặc điều kiện precondition nếu nghiệp vụ không cho phép.
+**Never hard-assert that Worker A or B must win** unless you explicitly control commit ordering. PostgreSQL serializes both row updates via row locks; the trigger keeps the paired column synchronized. When both users alter the same logical field concurrently, last-commit wins unless you add **version checks** or preconditions per business requirements.
 
-Các test đồng thời còn cần:
+Concurrency tests must also:
 
-- Tạo **hai physical/logical connections độc lập**, pool có ít nhất hai connection khả dụng.
-- Dùng **CountDownLatch với timeout** để điều phối, không dựa vào Thread.sleep.
-- Đặt statement/transaction timeout cho ca deadlock/failure.
-- Dùng ID fixture riêng và **commit dữ liệu trước khi worker đọc**.
-- Đóng thread, connection và transaction trong finally khi assertion thất bại.
-- Kiểm tra cuối cùng bằng connection **mới**, tránh identity map hoặc snapshot cũ.
+- Open **two independent connections**, ensuring a pool of at least size 2.
+- Coordinate via **`CountDownLatch` with timeouts**, never `Thread.sleep`.
+- Set statement/transaction timeouts for deadlock/failure safety.
+- Use dedicated fixture IDs and **commit seed data before workers read**.
+- Close threads, connections, and transactions in `finally` if assertions fail.
+- Verify final state on a **fresh** connection, avoiding stale caches or snapshots.
 
-## 25. Ma trận CI bắt buộc trước release
+## 25. Mandatory CI Matrix Before Release
 
-| Bài test | Schema | Ứng dụng/luồng | Kỳ vọng |
+| Test | Schema | App/Flow | Expected Outcome |
 | --- | --- | --- | --- |
-| T1 | S0 legacy | V1 | Tạo, đọc, sửa hoạt động |
-| T2 | S1 expanded | V1 | Không lỗi, trigger đồng bộ ghi mới |
-| T3 | S1 expanded, có hàng cũ NULL | V2 | Đọc COALESCE đúng, UPDATE không lệch |
-| T4 | S1 expanded, đang backfill | V1 + V2 | Không mất đồng bộ khi ghi đồng thời |
-| T5 | S2 validated | V1 + V2 + V3 | Cả ba đọc/ghi theo hợp đồng |
-| T6 | S2 validated | V3 | Không truy vấn display_name ở bất kỳ code path nào |
-| T7 | S3 contracted | V3/V4 | Hoạt động đúng chỉ với preferred_name |
-| T8 | S3 contracted | V1/V2 | **Kỳ vọng không tương thích**; xác nhận điều kiện rollback đã hết |
-| T9 | S1/S2 | Backfill crash giữa chừng | Chạy lại an toàn, cuối cùng NULL=0/mismatch=0 |
-| T10 | S1/S2 | Hai writers cạnh tranh | Hai cột nhất quán; nếu dùng version thì conflict đúng |
-| T11 | S1/S2 | Payload NULL hoặc hai cột mâu thuẫn | Constraint/trigger từ chối theo hợp đồng |
-| T12 | S1/S2 | Import/batch/consumer cũ | Không bỏ qua trigger hay ghi sai cột |
+| T1 | S0 legacy | V1 | Create, read, update work |
+| T2 | S1 expanded | V1 | No errors; trigger syncs new writes |
+| T3 | S1 expanded, legacy `NULL` rows present | V2 | `COALESCE` reads work; updates stay synced |
+| T4 | S1 expanded, active backfill | V1 + V2 | Zero drift under concurrent writes |
+| T5 | S2 validated | V1 + V2 + V3 | All three read/write per contract |
+| T6 | S2 validated | V3 | Zero references to `display_name` anywhere |
+| T7 | S3 contracted | V3/V4 | Works using `preferred_name` only |
+| T8 | S3 contracted | V1/V2 | **Expected incompatibility**; confirms rollback window closed |
+| T9 | S1/S2 | Backfill crashes midway | Safe to resume; reaches `NULL=0`/`mismatch=0` |
+| T10 | S1/S2 | Two competing writers | Columns stay consistent; version conflicts behave right if used |
+| T11 | S1/S2 | `NULL` payload or conflicting two-column write | Constraint/trigger rejects per contract |
+| T12 | S1/S2 | Legacy imports/batches/consumers | None bypass triggers or write wrong column |
 
-**Ma trận không có nghĩa mọi nhánh phải chạy trong cùng một JVM.** Với các release cũ, có thể chạy container/binary tương ứng với schema stage được dựng bằng Flyway; dùng test fixture thực và assertions từ API hoặc DB.
+**This matrix does not require running every version inside one JVM.** Older releases can run as separate containers/binaries against Flyway-staged schemas using real fixtures and API/DB assertions.
 
-Đừng lẫn:
+Keep four concerns distinct:
 
-- **Compatibility test**: phiên bản này có hoạt động trên schema kia không?
-- **Data correctness test**: trạng thái dữ liệu có đúng và đồng bộ không?
-- **Performance test**: thời gian query/lock/WAL/throughput có đáp ứng giới hạn không?
-- **Operational test**: migration có resume sau crash và dừng an toàn khi DB quá tải không?
+- **Compatibility tests**: does app version X work against schema stage Y?
+- **Data correctness tests**: is stored data valid and synchronized?
+- **Performance tests**: do query latency, locks, WAL, and throughput stay within bounds?
+- **Operational tests**: does migration resume after crashes and throttle safely under DB load?
 
-Để chấp nhận deploy, cần ít nhất bằng chứng cho **bốn nhóm**, không chỉ compilation và schema migration đã chạy.
+Before deploying, require evidence across **all four groups**, not just green compilation and a migration dry run.
 
-## 26. Fault injection và khả năng tiếp tục backfill
+## 26. Fault Injection and Backfill Resumability
 
-Một backfill đã commit theo batch phải chịu được crash. Bài test:
+A batched backfill must survive crashes cleanly. Test steps:
 
-1. Tạo 2.000 hàng legacy trước khi expand (preferred_name ban đầu NULL).
-2. Chạy schema expand và trigger.
-3. Chạy **một batch 500** rồi COMMIT.
-4. Giả lập worker chết hoặc process restart.
-5. Khởi động worker khác, tiếp tục chạy câu UPDATE với **WHERE preferred_name IS NULL**.
-6. Khi không còn batch hữu ích, kiểm chứng **pending = 0**, **mismatch = 0**.
-7. Chạy lại toàn bộ job lần nữa; không được làm mất giá trị đã đúng.
+1. Seed 2,000 legacy rows before expand (`preferred_name` initially `NULL`).
+2. Run schema expand and trigger.
+3. Run **one batch of 500** and `COMMIT`.
+4. Simulate worker crash or process restart.
+5. Start a new worker and continue updating **`WHERE preferred_name IS NULL`**.
+6. Once batches stop finding work, verify **`pending = 0`** and **`mismatch = 0`**.
+7. Re-run the whole job once more; confirm no valid values are corrupted.
 
-Những lỗi bổ sung cần thử:
+Additional faults to test:
 
-| Điểm lỗi | Kỳ vọng |
+| Fault Point | Expected Behavior |
 | --- | --- |
-| Worker crash trước COMMIT | Transaction rollback, hàng chưa xử lý sẽ được chạy lại |
-| Worker crash sau COMMIT trước ghi metrics | Job có thể lặp lại an toàn, metrics có thể cập nhật sau |
-| Connection mất khi COMMIT phản hồi | Không suy đoán; kiểm chứng DB, chạy lại theo điều kiện idempotent |
-| Một hàng bị khóa dài | SKIP LOCKED bỏ qua, job quay lại sau, không báo hoàn tất sớm |
-| Trigger ném lỗi | Batch rollback và ghi SQLSTATE, không bỏ qua sai lệch |
-| Replica lag quá ngưỡng | Throttle/pause backfill, không tự tăng tốc |
-| Câu query bị statement timeout | Rollback batch, backoff, retry hữu hạn |
-| Instance V1 cập nhật sau backfill | Trigger cập nhật preferred_name, không tạo mismatch |
-| Deployment V3 trước validate | Gate chặn; nếu đã xảy ra, xác định hàng NULL và rollback code |
-| Contract trong khi còn V2 | Phải bị gate ngăn từ trước, không coi là lỗi có thể bỏ qua |
+| Worker crashes before `COMMIT` | Transaction rolls back; skipped rows get picked up on next run |
+| Worker crashes after `COMMIT` before recording metrics | Safe to rerun job; metrics catch up |
+| Connection lost on `COMMIT` response | Never guess; check DB and rerun idempotently |
+| Row held under a long lock | `SKIP LOCKED` skips it; job revisits later without finishing early |
+| Trigger throws error | Batch rolls back and logs `SQLSTATE`; never suppresses drift |
+| Replica lag exceeds threshold | Backfill throttles/pauses rather than accelerating |
+| Query hits `statement_timeout` | Batch rolls back, backs off, retries within budget |
+| V1 instance updates post-backfill | Trigger updates `preferred_name`, leaving zero drift |
+| V3 deployed before validation | Blocked by gate; if violated, locate `NULL` rows and roll back code |
+| Contracted while V2 remains | Prevented by gate beforehand; never ignored |
 
-Một yếu tố quan trọng: **một batch đã commit không rollback chỉ vì batch tiếp theo lỗi**. Vì vậy phải chủ động chọn migration operation **idempotent** và có trạng thái tiến độ, thay vì trông chờ một transaction bao trùm cả triệu hàng.
+Key rule: **a committed batch does not roll back when a subsequent batch fails**. That is why migration operations must be **idempotent** and progress-tracked rather than relying on one giant transaction wrapping millions of rows.
 
-## 27. Kiểm soát tài nguyên khi backfill bảng lớn
+## 27. Resource Control When Backfilling Large Tables
 
-Mỗi batch có tác động tới PostgreSQL:
+Every batch imposes cost on PostgreSQL:
 
-- UPDATE sinh phiên bản hàng mới dưới MVCC và có thể tăng **dead tuples**.
-- WAL tăng, replica có thể bị lag; backup/archive cần đủ dung lượng.
-- Index trên những cột thay đổi có thể phát sinh chi phí cập nhật tùy kế hoạch HOT update và trạng thái page.
-- Transaction giữ row locks cho đến COMMIT; batch quá lớn gây contention.
-- Autovacuum cần cơ hội dọn phiên bản cũ; long-running transactions khác có thể cản việc dọn.
-- CPU, I/O và connection pool cho backfill có thể cạnh tranh với API request.
+- `UPDATE` creates new MVCC row versions and generates **dead tuples**.
+- WAL volume rises, replicas can lag, and backup/archive storage needs headroom.
+- Indexes covering modified columns incur maintenance overhead depending on HOT updates and page fill.
+- Transactions hold row locks until `COMMIT`; oversized batches increase contention.
+- Autovacuum needs room to reclaim dead tuples; unrelated long transactions hinder cleanup.
+- CPU, I/O, and backfill pool connections compete with live API traffic.
 
-Một bộ thông số ban đầu **để thử nghiệm**, không phải chuẩn cố định:
+Initial tuning parameters **to test** (not fixed defaults):
 
 ~~~text
-batch size:         100–500 rows, điều chỉnh theo payload/I/O
-workers:            1 trước, tăng dần nếu throughput/lag ổn định
-statement timeout: theo p99 batch đo được và operational deadline
-sleep/backoff:      điều chỉnh theo lock, WAL và replica lag
+batch size:         100–500 rows, tuned to payload and I/O
+workers:            start with 1, scale only if throughput/lag remain healthy
+statement timeout:  calibrated to measured p99 batch time and operational deadline
+sleep/backoff:      tuned to lock waits, WAL rate, and replica lag
 pause thresholds:   pool pending, replica lag, WAL disk, error rate
 ~~~
 
-Đo **rows/sec, batch p95/p99 latency, transaction duration, lock waits, WAL bytes, replica lag, dead tuples và API latency**. Nếu batch chạy nhanh trong test 1.000 hàng, không suy rằng production 100 triệu hàng sẽ có cùng footprint.
+Measure **rows/sec, batch p95/p99 latency, transaction duration, lock waits, WAL bytes, replica lag, dead tuples, and API latency**. Fast batches on a 1,000-row test never prove a 100-million-row production run has the same footprint.
 
-**Chọn batch size theo cả số hàng và kích thước dữ liệu**. Với trường TEXT rất lớn hoặc chuyển đổi JSON/BLOB, 500 hàng có thể nặng hơn nhiều so với bảng hồ sơ trong ví dụ.
+**Size batches by both row count and row byte size.** For wide `TEXT`, `JSON`, or `BLOB` rows, 500 rows can hit far harder than our simple profile table.
 
-## 28. Rủi ro PostgreSQL DDL và ranh giới lock
+## 28. PostgreSQL DDL Risks and Lock Boundaries
 
-Những câu lệnh schema cần lập kế hoạch riêng:
+Schema statements needing explicit planning:
 
-| Thao tác | Loại rủi ro | Kiểm soát |
+| Operation | Risk Profile | Control |
 | --- | --- | --- |
-| ADD COLUMN nullable | Có thể chờ khóa metadata/DDL | Lock timeout, chạy ngắn, preflight |
-| CREATE TRIGGER/FUNCTION | Thay đổi đường ghi, có thể chờ khóa | Smoke tests V1/V2 ngay sau migration |
-| ADD CHECK ... NOT VALID | Bắt đầu chặn writes không phù hợp | Chạy sau backfill/gate theo kế hoạch |
-| VALIDATE CONSTRAINT | Scan dữ liệu, tiêu thụ I/O | Theo dõi load/lag, thử staging |
-| SET NOT NULL | DDL lock và có thể scan tùy version | Kiểm tra CHECK đã validate và kế hoạch vận hành |
-| DROP COLUMN | Phá tương thích với ứng dụng cũ | Chỉ sau inventory và hết rollback window |
-| CREATE INDEX | Có thể ảnh hưởng writer; CONCURRENTLY có quy tắc transaction riêng | Lập migration độc lập khi cần |
+| `ADD COLUMN` nullable | Can queue behind metadata/DDL locks | `lock_timeout`, brief run, preflight |
+| `CREATE TRIGGER`/`FUNCTION` | Alters write path; can wait for locks | Immediate V1/V2 smoke tests post-migration |
+| `ADD CHECK ... NOT VALID` | Begins enforcing on new writes | Run post-backfill/gate per plan |
+| `VALIDATE CONSTRAINT` | Scans table, consumes I/O | Watch load/lag; rehearse in staging |
+| `SET NOT NULL` | DDL lock; may scan depending on version | Verify validated `CHECK` and rollout plan |
+| `DROP COLUMN` | Breaks compatibility with older apps | Only after full inventory and rollback window closure |
+| `CREATE INDEX` | Affects writers; `CONCURRENTLY` has tx rules | Run as an independent migration when needed |
 
-Nếu chuyển đổi thực tế cần index mới trên preferred_name, cân nhắc:
+If the target state actually needs a new index on `preferred_name`, consider:
 
 ~~~sql
 CREATE INDEX CONCURRENTLY profiles_preferred_name_idx
 ON public.profiles(preferred_name);
 ~~~
 
-**CREATE INDEX CONCURRENTLY không được chạy bên trong transaction block PostgreSQL thông thường**. Một số migration frameworks yêu cầu đánh dấu migration không transactional; Flyway cần cấu hình tương thích. Lệnh vẫn tiêu thụ tài nguyên và có thể để lại invalid index nếu thất bại; phải theo dõi và xử lý đúng trước khi retry.
+**`CREATE INDEX CONCURRENTLY` cannot execute inside a standard PostgreSQL transaction block**. Many migration frameworks require flagging such migrations non-transactional; configure Flyway accordingly. The build still consumes resources and can leave an invalid index if it fails; monitor and clean up before retrying.
 
-Trong bài đổi tên cột demo này, không có truy vấn WHERE theo preferred_name nên **không mặc định cần index chỉ trên tên**. Thêm index không đúng nhu cầu làm tăng chi phí ghi/backfill.
+In this column-rename demo, no `WHERE` clause filters on `preferred_name`, so **no name-only index is needed by default**. Unnecessary indexes slow down both live writes and the backfill.
 
-## 29. Rollback theo từng pha, không giả định chạy ngược DDL
+## 29. Phased Rollbacks Without Assuming Reversible DDL
 
-| Thời điểm gặp sự cố | Có thể làm gì? | Giới hạn |
+| When Failure Strikes | What Can You Do? | Constraints |
 | --- | --- | --- |
-| Sau EXPAND, V1 vẫn chạy | Giữ cột mới chưa dùng; sửa trigger hoặc tạm dừng rollout V2 | Không được xóa dữ liệu cũ theo phản xạ |
-| V2 lỗi khi một phần instance đã rollout | Rollback V2 về V1, vẫn giữ hai cột + trigger | V1 cần cột cũ và hành vi trigger đúng |
-| Backfill chạy dở | Tạm dừng job, giữ schema, sửa nguyên nhân, chạy lại idempotent | Các batch đã commit vẫn tồn tại |
-| Validation thất bại | Dừng gate; tìm NULL/mismatch và nguyên nhân | Không đặt NOT NULL hoặc rollout V3 khi chưa sửa |
-| V3 lỗi trước contract | Rollback V3 về V2 hoặc V1 theo ma trận | Cột cũ + trigger phải còn |
-| Sau contract đã DROP display_name | **Không rollback trực tiếp về V1/V2** | Có thể cần forward-fix hoặc recovery plan riêng |
+| After EXPAND, V1 still active | Leave unused new column; fix trigger or pause V2 rollout | Never reflexively wipe old data |
+| V2 fails during partial rollout | Roll V2 back to V1 while keeping both columns + trigger | V1 needs old column and working trigger |
+| Backfill stalls midway | Pause job, keep schema, fix cause, resume idempotently | Committed batches remain |
+| Validation fails | Hold gate; locate `NULL`s/mismatches and root cause | Do not apply `NOT NULL` or deploy V3 until fixed |
+| V3 fails before contract | Roll V3 back to V2 or V1 per matrix | Old column + trigger must still exist |
+| After contract dropped `display_name` | **Cannot roll back directly to V1/V2** | Needs forward-fix or dedicated recovery plan |
 
-Đừng dùng một câu **UPDATE preferred_name = display_name** toàn bảng để “rollback dữ liệu” nếu trong thời gian đó có writer mới. Nó có thể ghi đè những thay đổi hợp lệ. Trong migration demo, trước contract hai cột đồng bộ bằng trigger; cách rollback ứng dụng tốt nhất thường là **chuyển code về V1 trong khi vẫn giữ schema expanded**, không reverse data backfill.
+Never run a table-wide **`UPDATE preferred_name = display_name`** to “roll back data” while new writers are active—you will overwrite valid updates. Before contraction, both columns stay synced via the trigger; the safest application rollback is **reverting binaries to V1 on the expanded schema**, not reversing the backfill data.
 
-Một migration sửa schema sai nên ưu tiên **roll-forward có kiểm soát** nếu thay đổi còn bảo toàn dữ liệu và phụ thuộc; restore backup/PITR chỉ khi có đánh giá đầy đủ dữ liệu hợp lệ được ghi sau mốc phục hồi. Khôi phục toàn database về mốc cũ có thể làm mất các transaction nghiệp vụ không liên quan.
+When a schema migration breaks something, prefer a **controlled roll-forward** if data and dependencies remain intact; reach for backup/PITR restores only after weighing all valid transactions committed after the restore target. Restoring an entire database rolls back unrelated business transactions too.
 
-## 30. Kiểm tra tương thích không chỉ là SQL trả 200
+## 30. Compatibility Verification Is More Than HTTP 200
 
-Một API GET trả 200 nhưng lấy từ cache có thể che lỗi database. Một migration tốt cần kiểm chứng:
+A `GET` returning `200` from a cache can mask database breakage. Verify:
 
-- **Read-after-write**: V1 ghi, V2/V3 đọc cùng dữ liệu đã commit trên primary theo hợp đồng.
-- **Write-after-read**: V2 sửa, V1 đọc đúng dữ liệu trước khi hết cửa sổ cũ.
-- **Cross-tenant isolation**: tenant 10 không sửa/đọc hồ sơ tenant 20.
-- **NULL/empty/Unicode**: giá trị phù hợp constraint, không tự cắt mất dấu tiếng Việt.
-- **Concurrency**: V1/V2 cùng UPDATE một hàng; không tạo mismatch.
-- **Schema rollback compatibility**: ứng dụng cũ hoạt động trên expanded schema trước contract.
-- **ORM/JPA**: nếu các entity mapping dùng @Column hoặc @Version, flush/clear và query cache không giữ cột cũ sau contract.
-- **Prepared statement caches**: session/pool tái sử dụng câu SQL cũ cần được quan sát và tái khởi tạo theo rollout.
-- **CDC/ETL/reporting**: downstream schema mappings được cập nhật theo kế hoạch, không chỉ API Java.
-- **Replica**: đọc từ replica có thể trễ WAL nên không dùng nó làm bằng chứng duy nhất ngay sau write.
+- **Read-after-write**: V1 writes, V2/V3 read matching committed data on primary per contract.
+- **Write-after-read**: V2 updates, V1 reads accurately while legacy window lasts.
+- **Cross-tenant isolation**: tenant 10 cannot read or modify tenant 20 profiles.
+- **`NULL`/empty/Unicode**: values satisfy constraints and never truncate accented Vietnamese characters.
+- **Concurrency**: V1 and V2 update the same row concurrently without creating drift.
+- **Schema rollback compatibility**: old binaries run cleanly on expanded schema before contraction.
+- **ORM/JPA**: entity mappings (`@Column`, `@Version`), flush/clear behavior, and query caches drop legacy column references before contraction.
+- **Prepared statement caches**: monitor and recycle pooled statement caches across rollouts.
+- **CDC/ETL/reporting**: update downstream schema consumers per plan, not just Java APIs.
+- **Replicas**: replica lag means replica reads alone cannot prove immediate post-write sync.
 
-**Kiểm thử tương thích là quan hệ giữa binary, schema và dữ liệu**, không chỉ giữa Java class và kiểu cột.
+**Compatibility spans binary, schema, and data**, not just Java types versus SQL column types.
 
-## 31. Quan sát tiến độ và đặt release gates
+## 31. Progress Observability and Release Gates
 
-Dashboard tối thiểu:
+Minimum dashboard:
 
-| Giai đoạn | Tín hiệu | Điều kiện quyết định |
+| Phase | Signals | Gate Condition |
 | --- | --- | --- |
-| Expand | Migration version applied, DDL lock wait, errors | V1 vẫn hoạt động, trigger smoke PASS |
-| V2 rollout | Lỗi SQL, API p99, instance versions, mismatches | V1/V2 cùng chạy đúng và không regression |
-| Backfill | Rows updated, batches/sec, pending, failures | Tiến độ tăng, không tạo tải quá mức |
-| Validate | NULL count, mismatch count, constraint validation | Đều 0 và validation PASS |
-| V3 rollout | V3 readiness, V1/V2 còn lại, dependency inventory | Tất cả code path hỗ trợ chỉ preferred_name |
-| Contract | No legacy queries, approved rollback boundary | Không còn binary/job/report phụ thuộc cột cũ |
-| Post-contract | DB errors, business metrics, backup restore proof | Không có truy vấn cột cũ; nghiệp vụ ổn định |
+| Expand | Applied migration version, DDL lock wait, errors | V1 stays healthy; trigger smoke tests PASS |
+| V2 rollout | SQL errors, API p99, active app versions, mismatches | V1/V2 coexist cleanly without regressions |
+| Backfill | Rows updated, batches/sec, pending count, failures | Steady progress without overloading DB |
+| Validate | `NULL` count, mismatch count, constraint state | Zero defects and validation PASS |
+| V3 rollout | V3 readiness, remaining V1/V2 pods, dependency audit | All paths exclusively use `preferred_name` |
+| Contract | Zero legacy queries, approved rollback closure | Zero binaries/jobs/reports touch old column |
+| Post-contract | DB errors, business metrics, backup restore proof | No missing-column errors; business stable |
 
-Cảnh báo nên phát khi:
+Alert immediately when:
 
-- **preferred_name IS DISTINCT FROM display_name** tăng lại sau khi được xác nhận 0.
-- Backfill không tiến triển trong khi pending > 0.
-- Lock waits, WAL disk usage hoặc replica lag vượt ngưỡng của workload.
-- SQLSTATE liên quan missing column, constraint violation hoặc timeout tăng sau deploy.
-- Có instance V1/V2 vẫn chạy khi gần thời điểm contract.
+- **`preferred_name IS DISTINCT FROM display_name`** turns non-zero after reaching 0.
+- Backfill stops making progress while `pending > 0`.
+- Lock waits, WAL disk usage, or replica lag cross workload limits.
+- Missing-column, constraint-violation, or timeout `SQLSTATE`s rise post-deploy.
+- V1/V2 instances linger near the contract gate.
 
-Thay vì bật **SELECT COUNT(*)** mỗi giây trên bảng lớn, dùng metrics tiến độ job, sự kiện lỗi và các đợt reconciliation scan theo chu kỳ. Nếu dữ liệu nhạy cảm, không xuất tên/tenant ID từng người vào log/telemetry.
+Instead of polling **`SELECT COUNT(*)`** every second on massive tables, drive alerts from job progress metrics, error events, and periodic reconciliation scans. For sensitive data, keep personal names and per-user tenant IDs out of logs and telemetry labels.
 
-## 32. Runbook triển khai được kiểm chứng
+## 32. Verified Deployment Runbook
 
 ~~~text
 CHANGE: rename profiles.display_name -> preferred_name
 OWNER: migration team + SRE + application team
 SCOPE: PostgreSQL primary, Java API, consumers, reports
 PRECONDITION:
-  Backup/restore plan được thử
-  Schema/DB version xác nhận
-  Chỉ một migration coordinator
-  V1 health/API baseline có số liệu
+  Backup/restore plan rehearsed
+  Schema/DB version verified
+  Single migration coordinator
+  V1 health/API baseline recorded
 
 PHASE 1 - EXPAND
   Deploy ADD preferred_name + sync trigger
-  Kiểm tra V1 INSERT/UPDATE/SELECT và mismatch
-  Nếu lỗi: dừng V2 rollout, sửa bằng migration mới
+  Verify V1 INSERT/UPDATE/SELECT and zero mismatches
+  If errors: halt V2 rollout, fix via new migration
 
 PHASE 2 - V2
   Canary V2 -> rolling V2
-  Kiểm tra V1/V2 co-existence, pool, SQL errors
-  Giữ cột cũ cho rollback
+  Verify V1/V2 coexistence, pool health, SQL errors
+  Keep legacy column for rollback
 
 PHASE 3 - BACKFILL
-  Khởi chạy job batch 100–500 với giới hạn worker
-  Theo dõi pending/rows per sec/WAL/lag/locks
-  Pause khi vượt ngưỡng
-  Chạy đến khi pending = 0; chạy reconciliation
+  Launch batch 100–500 job with bounded workers
+  Monitor pending/rows per sec/WAL/lag/locks
+  Pause if thresholds exceeded
+  Run until pending = 0; run reconciliation
 
 PHASE 4 - VALIDATE
   missing_new_name = 0
   mismatched_names = 0
-  ADD CHECK NOT VALID, VALIDATE; SET NOT NULL khi được duyệt
-  Ghi lại kết quả kiểm thử DB/app
+  ADD CHECK NOT VALID, VALIDATE; SET NOT NULL once approved
+  Record DB/app verification results
 
 PHASE 5 - V3
-  Deploy V3 chỉ tham chiếu preferred_name
-  Theo dõi ở cửa sổ rollback
-  Inventory: API, batch, analytics, CDC, old workers
+  Deploy V3 referencing preferred_name only
+  Monitor through rollback window
+  Inventory: API, batch, analytics, CDC, legacy workers
 
-PHASE 6 - CONTRACT (quyết định riêng)
-  Xác nhận không còn app V1/V2/SQL cũ
-  Chấp nhận không rollback binary V1/V2 trực tiếp nữa
-  Drop constraint so sánh, trigger/function, display_name
-  Xác minh V3/V4 và backup/restore theo schema đích
+PHASE 6 - CONTRACT (separate release decision)
+  Confirm zero V1/V2 apps or legacy SQL remain
+  Accept closing direct V1/V2 binary rollback
+  Drop equality constraint, trigger/function, display_name
+  Verify V3/V4 and backup/restore on target schema
 
 CLOSE:
-  Lưu migration versions, số liệu, lỗi, owner, timestamps
-  Ghi lessons learned và điều kiện hoàn tất
+  Archive migration versions, metrics, errors, owners, timestamps
+  Document lessons learned and completion sign-off
 ~~~
 
-Mỗi pha nên có **người chịu trách nhiệm, phê duyệt, deadline, rollback/stop criteria và người có quyền thao tác**. Chạy từng pha theo gate; không đặt P1–P6 vào cùng một script không có cơ hội quan sát và dừng.
+Every phase needs an **owner, approver, deadline, stop/rollback criteria, and authorized operator**. Advance phase by phase through explicit gates; never pack P1–P6 into one automated script with no pause to observe and halt.
 
-## 33. Các lỗi thiết kế cần tránh
+## 33. Design Mistakes to Avoid
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Better Approach |
 | --- | --- | --- |
-| Đổi tên cột bằng RENAME rồi deploy cùng lúc | V1 không còn cột cũ khi còn instance chạy | Expand hai cột và contract có gate |
-| Chỉ chạy một UPDATE copy dữ liệu | Writer V1 sau backfill làm preferred_name stale | Trigger/đồng bộ trong cửa sổ tương thích |
-| Đưa NOT NULL vào EXPAND | Hàng cũ thiếu dữ liệu, migration/ghi có thể lỗi | Thêm nullable trước, backfill, validate rồi NOT NULL |
-| V2 đọc preferred_name không fallback | Hàng cũ chưa backfill trả NULL | COALESCE hoặc gate trước deploy |
-| Backfill trong một transaction hàng triệu UPDATE | Locks/WAL/rollback quá lớn | Batch hữu hạn, commit và rate limit |
-| Dùng SKIP LOCKED rồi 0 rows là kết thúc | Có thể còn hàng đang bị khóa | Kiểm pending độc lập và retry |
-| Copy giá trị cũ qua Java trong thời gian dài | Ghi đè thay đổi mới | UPDATE tại DB theo row lock/condition |
-| Tắt trigger để import nhanh | Hai cột lệch khi V1/V2 ghi | Giữ ràng buộc hoặc thiết kế đồng bộ thay thế |
-| Chỉ test một application version | Bỏ sót incompatibility lúc rolling | Test ma trận V1/V2/V3 × schema |
-| Đếm hàng bằng SELECT COUNT mỗi batch | Tạo I/O thừa trên bảng lớn | Metrics và reconciliation scan định kỳ |
-| Contract khi còn V2 | COALESCE vẫn tham chiếu display_name | Kiểm toàn bộ code paths trước DROP |
-| Thay checksum Flyway migration đã chạy | Mất kiểm soát lịch sử schema | Migration version mới theo quy trình |
-| Tin test H2 chứng minh semantics Postgres | Khác MVCC/locking/DDL | Testcontainers PostgreSQL thực |
-| Không xét CDC/ETL/reporting | Downstream lỗi sau contract | Inventory dependency đầy đủ |
-| Rollback về V1 sau DROP COLUMN | V1 lỗi query thiếu display_name | Kết thúc rollback window trước contract |
-| Chỉ kiểm tra API 200 | Cache hoặc path ít dùng che lỗi | Read/write, constraints, jobs, database validations |
+| Renaming column via `RENAME` alongside deploy | Breaks running V1 instances missing old column | Expand two columns and contract behind a gate |
+| Running one copy `UPDATE` without sync | V1 writes post-backfill make `preferred_name` stale | Trigger or dual-write sync during compatibility window |
+| Adding `NOT NULL` during EXPAND | Legacy rows lack values; migration/writes fail | Add nullable first, backfill, validate, then `NOT NULL` |
+| V2 reads `preferred_name` without fallback | Un-backfilled legacy rows return `NULL` | `COALESCE` or backfill gate prior to V2 |
+| Backfilling millions of rows in one transaction | Massive locks, WAL, and rollback overhead | Bounded batches, short commits, rate limiting |
+| Stopping when `SKIP LOCKED` returns 0 rows | Remaining `NULL` rows may just be locked | Check `pending` separately and retry |
+| Copying stale values in Java over minutes | Overwrites recent live updates | `UPDATE` in DB using row locks and fresh reads |
+| Disabling triggers to speed up imports | V1/V2 writes diverge columns | Keep safeguards or use proven sync alternative |
+| Testing only one app version | Misses rolling-deploy incompatibilities | Test V1/V2/V3 × schema matrix |
+| Running `SELECT COUNT` after every batch | Unnecessary I/O on huge tables | Track job metrics + periodic reconciliation scans |
+| Contracting while V2 still runs | `COALESCE` still references `display_name` | Audit all code paths before `DROP` |
+| Editing checksums on already-applied Flyway scripts | Loses schema history integrity | Issue a new migration version per workflow |
+| Trusting H2 tests for Postgres semantics | Different MVCC, locking, and DDL rules | Use real PostgreSQL via Testcontainers |
+| Ignoring CDC/ETL/reporting | Downstream consumers break post-contract | Inventory all data dependencies |
+| Rolling back to V1 after `DROP COLUMN` | V1 queries fail on missing `display_name` | Close rollback window intentionally before contract |
+| Checking only HTTP `200` | Caches or unused paths hide broken queries | Test reads, writes, constraints, jobs, and DB invariants |
 
-## 34. Bài tập thực hành và câu hỏi kiểm tra
+## 34. Practice Exercises and Self-Check Questions
 
-### Bài 1. Thứ tự an toàn
+### Exercise 1. Safe Ordering
 
-Bạn được giao thêm **preferred_name** vào bảng có hai triệu hồ sơ đang có traffic V1. Có nên deploy V2 trước khi ADD COLUMN không?
+You must add **`preferred_name`** to a 2-million-profile table receiving live V1 traffic. Should you deploy V2 before running `ADD COLUMN`?
 
-**Gợi ý:** Không. EXPAND schema + trigger trước, smoke test V1, sau đó mới deploy V2 đọc fallback.
+**Hint:** No. Run EXPAND schema + trigger first, smoke-test V1, then deploy V2 with fallback reads.
 
-### Bài 2. Vì sao backfill không đủ?
+### Exercise 2. Why Isn't Backfill Alone Enough?
 
-Sau khi UPDATE toàn bộ preferred_name, V1 vẫn ghi display_name. Nêu ví dụ một hàng bị stale.
+After updating `preferred_name` on all rows, V1 still writes `display_name`. Give an example of a row going stale.
 
-**Gợi ý:** V1 đổi tên từ A thành B nhưng preferred_name vẫn A nếu không có đồng bộ; V2 đọc tên cũ.
+**Hint:** V1 renames a profile from A to B; without sync, `preferred_name` stays A and V2 serves stale data.
 
-### Bài 3. NULL ở cột mới
+### Exercise 3. `NULL` in the New Column
 
-Tại sao không đặt preferred_name NOT NULL ngay khi ADD COLUMN?
+Why avoid setting `preferred_name NOT NULL` immediately during `ADD COLUMN`?
 
-**Gợi ý:** Hàng legacy chưa có dữ liệu mới. Thêm nullable, backfill, kiểm chứng rồi áp constraint.
+**Hint:** Legacy rows lack values yet. Add nullable, backfill, validate, then tighten constraints.
 
-### Bài 4. Hai chiều INSERT
+### Exercise 4. Two-Way `INSERT`
 
-V2 chỉ gửi INSERT preferred_name, trong khi display_name vẫn NOT NULL. Làm sao tương thích V1?
+V2 inserts only `preferred_name`, while `display_name` is still `NOT NULL`. How does compatibility with V1 hold?
 
-**Gợi ý:** BEFORE INSERT trigger điền display_name trước khi kiểm tra ràng buộc; cần test transaction thật.
+**Hint:** The `BEFORE INSERT` trigger populates `display_name` before constraints run; verify in real transaction tests.
 
-### Bài 5. UPDATE cạnh tranh
+### Exercise 5. Concurrent `UPDATE`s
 
-V1 và V2 cùng đổi tên một hồ sơ. Trigger giúp điều gì và không giúp điều gì?
+V1 and V2 update the same profile's name concurrently. What does the trigger guarantee, and what does it not?
 
-**Gợi ý:** Hai cột được đồng bộ trong transaction; nó không thay thế version check để ngăn lost update theo nghiệp vụ.
+**Hint:** Both columns match inside the transaction; it does not replace version checks for preventing business lost updates.
 
-### Bài 6. SKIP LOCKED
+### Exercise 6. `SKIP LOCKED`
 
-Worker backfill trả 0 rows, nhưng query kiểm chứng vẫn thấy 12 hàng preferred_name NULL. Có phải tất cả đã hoàn tất?
+The backfill worker gets 0 rows, yet a verification query finds 12 rows with `preferred_name IS NULL`. Is backfill finished?
 
-**Gợi ý:** Chưa. Hàng có thể đang bị khóa hoặc job khác xử lý; backoff và chạy lại, không đặt gate PASS.
+**Hint:** No. Those rows may be locked or held by active transactions; back off and retry without passing the gate.
 
-### Bài 7. Idempotency của backfill
+### Exercise 7. Backfill Idempotency
 
-Job commit 500 hàng rồi crash. Có nên reset preferred_name của mọi hàng về NULL để chạy lại?
+A job commits 500 rows and crashes. Should you reset every row's `preferred_name` back to `NULL` to restart cleanly?
 
-**Gợi ý:** Không. Chỉ xử lý hàng NULL còn lại, giữ các batch đã commit; kiểm mismatch sau cùng.
+**Hint:** No. Process only remaining `NULL` rows, keep committed batches, and verify zero mismatches at the end.
 
-### Bài 8. Constraint NOT VALID
+### Exercise 8. `NOT VALID` Constraints
 
-CHECK preferred_name IS NOT NULL NOT VALID có cho phép một INSERT mới chứa preferred_name NULL không?
+Does `CHECK preferred_name IS NOT NULL NOT VALID` allow a new `INSERT` with `preferred_name` set to `NULL`?
 
-**Gợi ý:** Không mặc định; NOT VALID bỏ kiểm tra toàn bộ hàng cũ lúc ADD, nhưng vẫn áp constraint lên những row INSERT/UPDATE mới.
+**Hint:** Not by default; `NOT VALID` skips scanning existing rows when added, yet still enforces the rule on all new `INSERT`/`UPDATE`s.
 
-### Bài 9. V2 sau contract
+### Exercise 9. V2 After Contraction
 
-V2 ghi preferred_name nhưng đọc COALESCE(preferred_name, display_name). Nó có chạy sau khi DROP display_name không?
+V2 writes `preferred_name` and reads `COALESCE(preferred_name, display_name)`. Will it still run after `DROP display_name`?
 
-**Gợi ý:** Không. V2 vẫn có tham chiếu SQL tới cột đã xóa.
+**Hint:** No. V2's SQL still references the dropped column.
 
-### Bài 10. Rủi ro snapshot ứng dụng
+### Exercise 10. Application Snapshot Risk
 
-Backfill SELECT 1.000 hàng vào Java, xử lý 2 phút rồi ghi preferred_name theo dữ liệu cũ. Có thể hỏng ở đâu?
+A backfill selects 1,000 rows into Java, transforms them for 2 minutes, and writes `preferred_name` from those values. How can it break?
 
-**Gợi ý:** Người dùng có thể đổi display_name ở giữa; backfill dựa trên stale snapshot. Ưu tiên UPDATE tại DB dưới row lock và điều kiện cụ thể.
+**Hint:** Users may have updated `display_name` in between; Java overwrites with stale reads. Prefer DB-side `UPDATE`s under row locks and conditions.
 
-### Bài 11. Rollback
+### Exercise 11. Rollbacks
 
-V3 gặp lỗi trước contract và cột cũ còn được trigger đồng bộ. Có thể rollback về V2 không? Còn sau contract?
+V3 hits a bug before contraction while the trigger still syncs the old column. Can you roll back to V2? What about after contraction?
 
-**Gợi ý:** Trước contract có thể theo ma trận; sau DROP display_name không thể rollback V2 trực tiếp.
+**Hint:** Before contraction, yes per the matrix; after dropping `display_name`, V2 cannot roll back directly.
 
-### Bài 12. Flyway và backfill
+### Exercise 12. Flyway and Backfills
 
-Có nên đưa một UPDATE 100 triệu hàng và DROP COLUMN vào cùng một migration Flyway tự chạy khi startup?
+Should you put a 100-million-row `UPDATE` and `DROP COLUMN` inside one Flyway startup migration?
 
-**Gợi ý:** Không. Tách DDL, backfill vận hành theo batch và contract có gate riêng.
+**Hint:** No. Separate DDL, batched operational backfills, and gated contraction.
 
-### Bài 13. CI matrix
+### Exercise 13. CI Matrix
 
-Một test V3 trên schema S3 pass. Có đủ chứng minh rolling deployment V1/V2/V3 trên S2 an toàn không?
+A test running V3 against schema S3 passes. Does that prove rolling deployment of V1/V2/V3 on S2 is safe?
 
-**Gợi ý:** Chưa. Cần test từng cặp version-schema, cả read/write và concurrency.
+**Hint:** No. Test every active version-schema pair across reads, writes, and concurrency.
 
-### Bài 14. Tải PostgreSQL
+### Exercise 14. PostgreSQL Load
 
-Backfill tăng throughput nhưng replica lag tăng mạnh, API p99 chậm. Nên làm gì?
+Backfill throughput rises, yet replica lag spikes and API p99 degrades. What should you do?
 
-**Gợi ý:** Pause/throttle worker, giảm batch/concurrency, điều tra WAL/I/O/locks. Không tăng tốc vì chỉ nhìn phần trăm đã hoàn tất.
+**Hint:** Pause/throttle the worker, reduce batch size/concurrency, and inspect WAL/I/O/locks. Never speed up blindly just watching percentage completion.
 
-### Bài 15. Security
+### Exercise 15. Security
 
-Một job backfill chạy bằng tài khoản superuser và log toàn bộ display_name để debug. Những vấn đề gì?
+A backfill job runs as superuser and logs every `display_name` for debugging. What are the problems?
 
-**Gợi ý:** Quyền quá rộng và rò dữ liệu cá nhân. Dùng role đủ quyền, log count/ID có kiểm soát, retention rõ ràng.
+**Hint:** Excessive privileges and PII leakage. Use least-privilege roles, log bounded counts/IDs cleanly, and enforce retention.
 
-## 35. Checklist nghiệm thu migration
+## 35. Migration Acceptance Checklist
 
-1. **Mục tiêu:** xác định rõ hai cột có cùng ý nghĩa, hay cần transform có thể mất dữ liệu?
-2. **Bất biến:** NULL, mismatch, tenant scope, đồng thời và thứ tự update được định nghĩa?
-3. **Inventory:** mọi API, batch, consumer, report, view, trigger, CDC đều đã được rà soát?
-4. **Backup:** có bản sao kiểm chứng restore và phương án sự cố DDL/data corruption?
-5. **EXPAND:** chỉ thêm thành phần backward-compatible; V1 smoke PASS?
-6. **Sync:** có cơ chế ngăn V1 ghi cột cũ làm stale cột mới sau backfill?
-7. **V2:** đọc fallback và ghi mới, không tham chiếu cột chưa được thêm?
-8. **Backfill:** batch hữu hạn, transaction ngắn, rate limit, metrics, pause/resume?
-9. **Race:** test old/new writers trong khi backfill chạy và sau khi hoàn tất?
-10. **Progress:** không coi 0 updated dưới SKIP LOCKED là hoàn tất khi chưa kiểm pending?
-11. **Data check:** missing_new_name = 0, mismatched_names = 0, có điều tra mẫu?
-12. **Constraints:** CHECK NOT VALID/VALIDATE, NOT NULL và locks được lập kế hoạch?
-13. **V3:** chỉ dùng preferred_name, không còn COALESCE với cột cũ ở mọi path?
-14. **Contract:** không còn V1/V2/job/SQL cũ; hết cửa sổ rollback binary cũ?
-15. **Flyway:** lịch sử migrations hợp lệ, không tự chạy contract sớm?
-16. **Performance:** DB locks, WAL, replication lag, bloat, autovacuum, pool được theo dõi?
-17. **Testing:** PostgreSQL thật, matrix version × schema, fault injection, concurrency và correctness?
-18. **Security:** role tối thiểu, tenant isolation, redaction, audit và retention?
-19. **Release gates:** owner, thresholds, approvals, incident stop/rollback decision rõ ràng?
-20. **Post-deploy:** bằng chứng V4 hoạt động, không có query cột cũ và backup/schema mới dùng được?
+1. **Goal:** confirmed both columns share meaning, or designed explicit loss-free transformations?
+2. **Invariants:** `NULL`, mismatch, tenant scope, concurrency, and update ordering defined?
+3. **Inventory:** all APIs, batches, consumers, reports, views, triggers, and CDC checked?
+4. **Backups:** verified restorable backup and DDL/data-corruption recovery plan ready?
+5. **EXPAND:** strictly backward-compatible additions; V1 smoke tests PASS?
+6. **Sync:** mechanism in place preventing post-backfill V1 writes from leaving stale values?
+7. **V2:** fallback reads and new writes active, referencing no unadded columns?
+8. **Backfill:** bounded batches, short transactions, rate limits, metrics, pause/resume ready?
+9. **Races:** tested old/new writers concurrently both during and after backfill?
+10. **Progress:** never treating 0 rows under `SKIP LOCKED` as done without checking `pending`?
+11. **Data checks:** `missing_new_name = 0`, `mismatched_names = 0`, sample discrepancies investigated?
+12. **Constraints:** `CHECK NOT VALID`/`VALIDATE`, `NOT NULL`, and lock behavior planned?
+13. **V3:** uses `preferred_name` exclusively, with no `COALESCE` fallback left anywhere?
+14. **Contract:** zero V1/V2/jobs/legacy SQL left; legacy binary rollback window intentionally closed?
+15. **Flyway:** migration history valid without running contraction prematurely?
+16. **Performance:** DB locks, WAL, replication lag, bloat, autovacuum, and pools monitored?
+17. **Testing:** real PostgreSQL, version × schema matrix, fault injection, concurrency, and correctness?
+18. **Security:** least-privilege roles, tenant isolation, log redaction, auditing, and retention?
+19. **Release gates:** explicit owners, thresholds, approvals, and stop/rollback decisions?
+20. **Post-deploy:** V4 verified healthy, zero legacy-column queries, and new-schema backups verified?
 
-## 36. Tổng kết
+## 36. Summary
 
-**Thực hiện migration có backfill và kiểm chứng tương thích** là một quy trình triển khai nhiều pha, không phải một câu ALTER TABLE hay UPDATE đơn lẻ. Với ví dụ chuyển **display_name → preferred_name**, cần **EXPAND** để V1 vẫn hoạt động, **đồng bộ writes cũ/mới** trong cửa sổ rolling deployment, **BACKFILL** theo batch có transaction ngắn và điều kiện có thể chạy lại, **VALIDATE** dữ liệu/constraints, rồi mới deploy code chỉ dùng cột mới và thực hiện **CONTRACT**.
+**Executing a migration with backfill and compatibility verification** is a multi-phase rollout process, never a lone `ALTER TABLE` or `UPDATE`. In our **`display_name → preferred_name`** example, you must **EXPAND** so V1 stays functional, **synchronize old and new writes** across the rolling-deployment window, **BACKFILL** in short-transaction idempotent batches, **VALIDATE** data and constraints, deploy code using the new column exclusively, and only then **CONTRACT**.
 
-Điểm khó nhất thường không nằm ở SQL copy ban đầu, mà ở những khoảng chuyển tiếp: V1 ghi sau backfill, worker crash giữa batch, replica chậm, V2 đọc fallback, trigger/constraint không thống nhất, hoặc contract trong khi vẫn còn code cũ. Vì vậy, hãy chứng minh bằng **ma trận tương thích, kiểm thử PostgreSQL thật, truy vấn đối soát, fault injection và release gates**, đồng thời giữ rollback window đến khi đã sẵn sàng chấp nhận thay đổi phá tương thích. Một migration được coi là thành công khi **dữ liệu đúng, ứng dụng cũ/mới hoạt động theo cam kết, hệ thống phục hồi được sau lỗi và tài nguyên vận hành nằm trong giới hạn**, chứ không chỉ khi công cụ migration báo success.
+The hardest bugs rarely hide in the initial copy SQL—they emerge in transition windows: V1 writing after backfill, workers crashing mid-batch, lagging replicas, V2 fallback reads, mismatched triggers/constraints, or premature contraction while old callers linger. Prove safety using a **compatibility matrix, real PostgreSQL tests, reconciliation queries, fault injection, and release gates**, keeping the rollback window open until ready for breaking changes. A migration succeeds only when **data is accurate, old and new applications honor contracts, failures recover cleanly, and operational load stays bounded**—not merely when a migration CLI reports success.

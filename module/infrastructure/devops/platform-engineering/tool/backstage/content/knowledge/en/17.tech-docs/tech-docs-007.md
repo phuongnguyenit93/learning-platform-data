@@ -1,43 +1,43 @@
-# Tạo tài liệu trong môi trường phát triển và đọc qua TechDocs Reader
+# Creating Documentation in Development and Reading via TechDocs Reader
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách TechDocs áp dụng mô hình docs-like-code trong Backstage.
-- Tạo cấu trúc tài liệu tối thiểu bằng Markdown, `mkdocs.yml` và `docs/index.md`.
-- Khai báo `backstage.io/techdocs-ref` để liên kết tài liệu với Catalog entity.
-- Dùng `@techdocs/cli` để preview tài liệu trong môi trường phát triển.
-- Phân biệt vai trò của documentation engine, TechDocs backend, publisher và TechDocs Reader.
-- Mở tài liệu của Component từ trang entity trong Backstage.
-- Phân biệt cách build local phục vụ phát triển với cách build/publish qua CI/CD.
-- Chẩn đoán các lỗi phổ biến khi tài liệu không xuất hiện hoặc Reader không tải được nội dung.
+- Explain how TechDocs applies the docs-like-code model in Backstage.
+- Create a minimal documentation structure with Markdown, `mkdocs.yml`, and `docs/index.md`.
+- Declare `backstage.io/techdocs-ref` to link documentation with a Catalog entity.
+- Use `@techdocs/cli` to preview documentation in a development environment.
+- Distinguish the roles of the documentation engine, TechDocs backend, publisher, and TechDocs Reader.
+- Open a Component's documentation from its entity page in Backstage.
+- Distinguish local development builds from CI/CD build/publish workflows.
+- Diagnose common errors when documentation does not appear or Reader cannot load content.
 
-## 1. TechDocs đưa tài liệu kỹ thuật vào developer portal
+## 1. TechDocs brings technical documentation into the developer portal
 
-Trong một dự án phần mềm, tài liệu thường nằm rải rác ở wiki, ổ đĩa cá nhân, trang nội bộ hoặc trong repository. Khi mã nguồn thay đổi, tài liệu ở nơi khác dễ bị quên cập nhật. Lập trình viên phải tự tìm đúng trang, kiểm tra phiên bản và xác định tài liệu có thuộc service đang làm việc hay không.
+In a software project, documentation is often scattered across wikis, personal drives, internal pages, or inside repositories. When source code changes, documentation elsewhere is easily forgotten. Developers must hunt for the right page, check the version, and determine whether the document applies to the service they are working on.
 
-**TechDocs** giải quyết vấn đề này bằng mô hình **docs-like-code**: tài liệu được viết bằng Markdown và lưu cùng repository của phần mềm. Nhóm phát triển review thay đổi tài liệu bằng Git, pull request và quy trình CI/CD giống như khi review mã nguồn. Backstage tạo website tài liệu từ các file đó và hiển thị ngay trong trang Catalog entity.
+**TechDocs** solves this with the **docs-like-code** model: documentation is written in Markdown and stored in the same repository as the software. Development teams review documentation changes via Git, pull requests, and CI/CD pipelines just like reviewing source code. Backstage builds a documentation website from those files and displays it right on the Catalog entity page.
 
-Với module **DEVOPS_BACKSTAGE**, TechDocs kết nối ba phần của trải nghiệm developer portal:
+With the **DEVOPS_BACKSTAGE** module, TechDocs connects three parts of the developer portal experience:
 
-- **Software Catalog** xác định Component, owner và vị trí nguồn tài liệu.
-- **Repository** lưu Markdown, cấu hình MkDocs và lịch sử thay đổi.
-- **TechDocs Reader** hiển thị website tài liệu trong giao diện Backstage.
+- **Software Catalog** identifies the Component, owner, and documentation source location.
+- **Repository** stores Markdown, MkDocs configuration, and change history.
+- **TechDocs Reader** renders the documentation website inside the Backstage UI.
 
-Lập trình viên có thể mở một Component trong Catalog, chọn tab TechDocs và đọc tài liệu gắn với service đó. Họ không cần nhớ một URL wiki riêng hoặc tìm tài liệu trong một hệ thống không liên kết với metadata ownership.
+Developers can open a Component in the Catalog, choose the TechDocs tab, and read the documentation attached to that service. They do not need to remember a separate wiki URL or search in a system disconnected from ownership metadata.
 
-## 2. Các thành phần của một TechDocs site
+## 2. Components of a TechDocs site
 
-Với cấu hình MkDocs mặc định, một Component cần ba thành phần cơ bản:
+With default MkDocs configuration, a Component needs three basic parts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `mkdocs.yml` | Khai báo tên site, cấu trúc navigation và cấu hình MkDocs |
-| `docs/` | Thư mục chứa các trang Markdown và tài nguyên của tài liệu |
-| `docs/index.md` | Trang bắt đầu của site |
+| `mkdocs.yml` | Declares site name, navigation structure, and MkDocs settings |
+| `docs/` | Directory containing Markdown pages and documentation assets |
+| `docs/index.md` | Starting page of the site |
 
-Một repository tối thiểu có dạng:
+A minimal repository looks like:
 
 ~~~text
 orders-api/
@@ -53,115 +53,115 @@ orders-api/
 └── ...
 ~~~
 
-Tên thư mục `docs` là quy ước phổ biến, không phải bắt buộc. Có thể đổi thư mục tài liệu bằng cấu hình `docs_dir` trong `mkdocs.yml`. Dù dùng cấu trúc nào, các đường dẫn trong navigation phải khớp với vị trí file thực tế.
+The folder name `docs` is a common convention, not mandatory. You can change the documentation folder using the `docs_dir` setting in `mkdocs.yml`. Whatever structure you use, paths in navigation must match actual file locations.
 
-Tài liệu nên nằm gần mã nguồn mà nó mô tả. Ví dụ:
+Documentation should live near the source code it describes. Examples include:
 
-- Hướng dẫn bắt đầu và chạy service.
-- Sơ đồ kiến trúc, dependency và luồng dữ liệu.
-- API contract và ví dụ tích hợp.
-- Quy trình deploy, rollback, backup và vận hành.
-- Cách xử lý lỗi và liên hệ owner.
+- Getting started and running the service.
+- Architecture diagrams, dependencies, and data flows.
+- API contracts and integration examples.
+- Deployment, rollback, backup, and operational procedures.
+- Troubleshooting steps and owner contacts.
 
-## 3. Khai báo cấu hình MkDocs
+## 3. Declaring MkDocs configuration
 
-Tạo file `mkdocs.yml` ở root của repository:
+Create `mkdocs.yml` at the repository root:
 
 ~~~yaml
 site_name: Orders API
-site_description: Tài liệu phát triển và vận hành Orders API
+site_description: Development and operations documentation for Orders API
 
 nav:
-  - Tổng quan: index.md
-  - Bắt đầu: getting-started.md
-  - Kiến trúc: architecture.md
-  - Vận hành:
-      - Xử lý sự cố: operations/troubleshooting.md
+  - Overview: index.md
+  - Getting Started: getting-started.md
+  - Architecture: architecture.md
+  - Operations:
+      - Troubleshooting: operations/troubleshooting.md
 
 plugins:
   - techdocs-core
 ~~~
 
-Các trường cần hiểu:
+Fields to understand:
 
-- `site_name`: tên website tài liệu.
-- `site_description`: mô tả ngắn về site.
-- `nav`: cây điều hướng hiển thị trong Reader.
-- `plugins`: các plugin MkDocs được dùng khi build.
-- `techdocs-core`: plugin tích hợp các tính năng và cấu hình phù hợp với TechDocs.
+- `site_name`: name of the documentation website.
+- `site_description`: short description of the site.
+- `nav`: navigation tree displayed in Reader.
+- `plugins`: MkDocs plugins used during build.
+- `techdocs-core`: plugin integrating features and settings tailored for TechDocs.
 
-Trong một số cấu hình Backstage, TechDocs tự động thêm plugin `techdocs-core` khi thiếu. Khai báo tường minh trong repository giúp người đọc hiểu site được chuẩn bị cho TechDocs và giúp cấu hình dễ dự đoán hơn.
+In some Backstage configurations, TechDocs automatically adds the `techdocs-core` plugin if missing. Declaring it explicitly in the repository helps readers understand the site is prepared for TechDocs and makes configuration more predictable.
 
-### 3.1. Tạo trang bắt đầu
+### 3.1. Creating the starting page
 
-Tạo file `docs/index.md`:
+Create `docs/index.md`:
 
 ~~~markdown
 # Orders API
 
-Orders API tiếp nhận và quản lý vòng đời đơn hàng.
+Orders API receives and manages the order lifecycle.
 
-## Nội dung tài liệu
+## Documentation contents
 
-- [Bắt đầu phát triển](getting-started.md)
-- [Kiến trúc hệ thống](architecture.md)
-- [Xử lý sự cố](operations/troubleshooting.md)
+- [Getting Started](getting-started.md)
+- [System Architecture](architecture.md)
+- [Troubleshooting](operations/troubleshooting.md)
 
 ## Owner
 
-Nhóm Payments Platform chịu trách nhiệm phát triển và vận hành service.
+The Payments Platform team is responsible for developing and operating this service.
 ~~~
 
-Tạo thêm file `docs/getting-started.md`:
+Also create `docs/getting-started.md`:
 
 ~~~markdown
-# Bắt đầu phát triển
+# Getting Started with Development
 
-## Yêu cầu
+## Prerequisites
 
-- Node.js theo phiên bản dự án quy định
-- Quyền truy cập repository
-- Các biến môi trường dành cho môi trường phát triển
+- Node.js per project specification
+- Repository access
+- Environment variables for the development environment
 
-## Chạy service
+## Running the service
 
-1. Cài dependencies.
-2. Chuẩn bị cấu hình local.
-3. Chạy lệnh phát triển của dự án.
-4. Gọi health endpoint để xác nhận service hoạt động.
+1. Install dependencies.
+2. Prepare local configuration.
+3. Run the project's development command.
+4. Call the health endpoint to confirm the service is up.
 
-## Kiểm thử
+## Testing
 
-Chạy unit test và integration test theo hướng dẫn trong repository.
+Run unit tests and integration tests per instructions in the repository.
 ~~~
 
-Navigation trong `mkdocs.yml` và liên kết Markdown cần trỏ tới đúng file. MkDocs sẽ báo lỗi nếu một trang được khai báo trong navigation nhưng không tồn tại.
+Navigation in `mkdocs.yml` and Markdown links must point to valid files. MkDocs reports an error if a page declared in navigation does not exist.
 
-### 3.2. Tổ chức tài liệu theo nhu cầu người đọc
+### 3.2. Organizing documentation by reader needs
 
-Một cấu trúc tài liệu dễ dùng thường bắt đầu bằng những câu hỏi mà người đọc cần giải quyết:
+An easy-to-use documentation structure typically starts with the questions readers need answered:
 
-| Nhóm nội dung | Câu hỏi của người đọc |
+| Content group | Reader question |
 | --- | --- |
-| Overview | Service này làm gì? Ai sở hữu? |
-| Getting started | Tôi cần gì để chạy service? |
-| Architecture | Các thành phần giao tiếp với nhau ra sao? |
-| Development | Tôi thay đổi và kiểm thử mã nguồn thế nào? |
-| Deployment | Làm sao đưa phiên bản mới lên môi trường? |
-| Operations | Làm sao theo dõi, xử lý lỗi và khôi phục? |
+| Overview | What does this service do? Who owns it? |
+| Getting started | What do I need to run the service? |
+| Architecture | How do components communicate with one another? |
+| Development | How do I modify and test the source code? |
+| Deployment | How do I deploy a new version to an environment? |
+| Operations | How do I monitor, troubleshoot, and recover? |
 
-Không nên biến `index.md` thành một danh sách link dài mà không có mô tả. Trang đầu cần cho người đọc biết service giải quyết vấn đề gì, bắt đầu ở đâu và tìm trợ giúp từ nhóm nào.
+Do not turn `index.md` into a long list of links without descriptions. The home page should tell readers what problem the service solves, where to start, and which team to contact for help.
 
-## 4. Liên kết TechDocs với Software Catalog entity
+## 4. Linking TechDocs with a Software Catalog entity
 
-TechDocs cần biết tài liệu thuộc về entity nào và lấy source files ở đâu. Với Component có `catalog-info.yaml` ở root của repository, thêm annotation:
+TechDocs needs to know which entity the documentation belongs to and where to fetch source files. For a Component with `catalog-info.yaml` at the repository root, add the annotation:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: orders-api
-  description: Service quản lý vòng đời đơn hàng
+  description: Order lifecycle management service
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -170,87 +170,87 @@ spec:
   owner: group:default/payments-platform
 ~~~
 
-`backstage.io/techdocs-ref` là annotation xác định vị trí nguồn tài liệu mà TechDocs dùng để tải về và tạo site.
+`backstage.io/techdocs-ref` is the annotation specifying the documentation source location that TechDocs uses to fetch files and build the site.
 
-Với giá trị `dir:.`, nguồn tài liệu nằm trong cùng repository với file Catalog descriptor, bắt đầu từ thư mục hiện tại. Đây là cách đơn giản cho docs-like-code vì mã nguồn, metadata và tài liệu cùng được version control.
+With `dir:.`, the documentation source lives in the same repository as the Catalog descriptor file, starting from the current directory. This is simple for docs-like-code because source code, metadata, and documentation are version-controlled together.
 
-Một số dạng tham chiếu nguồn khác có thể dùng URL hoặc location phù hợp với source provider. Khi repository nằm trên SCM riêng tư, Catalog và TechDocs backend cần được cấu hình integration/credential đủ quyền đọc repository.
+Other source reference forms can use URLs or locations supported by the source provider. When a repository is on a private SCM, the Catalog and TechDocs backend must be configured with integrations/credentials that have read permissions for the repository.
 
-### 4.1. Annotation khác với Catalog location
+### 4.1. Annotation differs from Catalog location
 
-Hai cấu hình này giải quyết hai việc khác nhau:
+These two settings solve two different problems:
 
-- Catalog location giúp Backstage tìm và ingest entity descriptor như `catalog-info.yaml`.
-- `backstage.io/techdocs-ref` giúp TechDocs tìm source files để build tài liệu cho entity đó.
+- Catalog location helps Backstage find and ingest entity descriptors like `catalog-info.yaml`.
+- `backstage.io/techdocs-ref` helps TechDocs find source files to build documentation for that entity.
 
-Một Component có thể xuất hiện trong Catalog nhưng chưa có TechDocs site nếu annotation thiếu, sai hoặc source không truy cập được.
+A Component can appear in the Catalog without having a TechDocs site if the annotation is missing, wrong, or the source is inaccessible.
 
-### 4.2. Kiểm tra entity reference và owner
+### 4.2. Checking entity reference and owner
 
-Khi tài liệu được gắn với Component, hãy kiểm tra:
+When documentation is attached to a Component, verify:
 
-- `metadata.name` đúng với entity cần đăng ký.
-- Namespace và kind của entity đúng với tham chiếu được dùng trong hệ thống.
-- `spec.owner` trỏ tới User hoặc Group đã có trong Catalog.
-- `backstage.io/techdocs-ref` trỏ tới repository/path thực tế.
-- Repository chứa `mkdocs.yml` và thư mục tài liệu.
+- `metadata.name` matches the entity to register.
+- The entity's namespace and kind match references used across the system.
+- `spec.owner` points to a User or Group already in the Catalog.
+- `backstage.io/techdocs-ref` points to the actual repository/path.
+- The repository contains `mkdocs.yml` and the documentation directory.
 
-Owner giúp người đọc biết ai chịu trách nhiệm cập nhật nội dung khi service đổi API, kiến trúc hoặc quy trình vận hành.
+Owner helps readers know who is responsible for updating content when the service changes APIs, architecture, or operational procedures.
 
-## 5. Phát triển tài liệu tại máy local
+## 5. Developing documentation on a local machine
 
-Khi đang viết Markdown, cần xem kết quả navigation, theme, code block, hình ảnh và liên kết trước khi mở pull request. TechDocs CLI cung cấp lệnh `serve` để preview site trong môi trường gần với Backstage.
+While writing Markdown, you need to check navigation, theme, code blocks, images, and links before opening a pull request. TechDocs CLI provides the `serve` command to preview the site in a Backstage-like environment.
 
-Tại root của repository, chạy:
+At the repository root, run:
 
 ~~~bash
 npx @techdocs/cli serve
 ~~~
 
-Lệnh này khởi động:
+This command starts:
 
-- Documentation engine preview server, mặc định ở cổng `8000`.
-- Một Backstage preview app, mặc định ở cổng `3000`.
+- A documentation engine preview server, by default on port `8000`.
+- A Backstage preview app, by default on port `3000`.
 
-Backstage preview app dùng TechDocs API cục bộ để lấy nội dung từ preview server của engine. Vì vậy, bạn có thể kiểm tra cách tài liệu được hiển thị trong giao diện kiểu Backstage Reader thay vì chỉ nhìn HTML do MkDocs phục vụ trực tiếp.
+The Backstage preview app uses a local TechDocs API to fetch content from the engine preview server. This lets you inspect how documentation renders inside a Backstage Reader-style UI rather than just viewing HTML served directly by MkDocs.
 
-Preview app này cung cấp môi trường gần với Backstage để kiểm tra nội dung. Giao diện và hành vi có thể khác với portal thực tế của tổ chức, đặc biệt nếu ứng dụng đã tùy biến theme, route hoặc TechDocs addons.
+This preview app provides an environment close to Backstage for checking content. Appearance and behavior may differ from your organization's actual portal, especially if the app customizes themes, routes, or TechDocs addons.
 
-### 5.1. Docker và chế độ chạy local
+### 5.1. Docker and local execution mode
 
-Mặc định, `techdocs-cli serve` dùng Docker và image TechDocs để bảo đảm MkDocs cùng plugin cần thiết có sẵn. Máy phát triển cần Docker hoạt động và có thể tải image.
+By default, `techdocs-cli serve` uses Docker and the TechDocs image to ensure MkDocs and required plugins are available. The developer machine needs Docker running and able to pull images.
 
-Nếu đã cài documentation engine và dependencies phù hợp trong môi trường local, có thể chạy:
+If you have already installed a compatible documentation engine and dependencies locally, you can run:
 
 ~~~bash
 npx @techdocs/cli serve --no-docker
 ~~~
 
-Khi dùng `--no-docker`, CLI chạy engine trong môi trường hiện tại. Bạn phải tự cài phiên bản MkDocs, `mkdocs-techdocs-core` và các plugin cần thiết tương thích với cấu hình dự án.
+When using `--no-docker`, the CLI runs the engine in the current environment. You must install MkDocs, `mkdocs-techdocs-core`, and required plugins compatible with the project configuration yourself.
 
-Nếu muốn chỉ chạy server preview của MkDocs mà không có Backstage preview app, CLI còn có `serve:raw`. Lệnh này hữu ích để kiểm tra riêng engine, nhưng để xác minh trải nghiệm TechDocs Reader thì nên dùng `serve`.
+If you only want to run MkDocs's preview server without the Backstage preview app, the CLI also offers `serve:raw`. This command is useful for testing the engine alone, whereas `serve` should be used to verify the TechDocs Reader experience.
 
-### 5.2. Vòng lặp chỉnh sửa và preview
+### 5.2. Edit and preview loop
 
-Quy trình phát triển thường ngày:
+Daily development workflow:
 
-1. Mở repository service.
-2. Sửa file trong `docs/` hoặc `mkdocs.yml`.
-3. Giữ `techdocs-cli serve` đang chạy.
-4. Mở Backstage preview ở `http://localhost:3000`.
-5. Kiểm tra navigation, nội dung, hình ảnh, code block và liên kết.
-6. Sửa nội dung rồi tải lại trang để xem thay đổi.
-7. Khi hoàn tất, chạy build kiểm tra trước khi commit.
+1. Open the service repository.
+2. Edit files in `docs/` or `mkdocs.yml`.
+3. Keep `techdocs-cli serve` running.
+4. Open the Backstage preview at `http://localhost:3000`.
+5. Check navigation, content, images, code blocks, and links.
+6. Edit content and reload the page to inspect changes.
+7. When finished, run a build check before committing.
 
-Nếu thay đổi không được cập nhật, kiểm tra log của CLI và engine. Với preview dùng Docker, CLI sử dụng image hiện có trên máy và không tự động pull image mới trong mỗi lần chạy. Nếu image cũ gây lỗi reload hoặc thiếu dependency, cập nhật image theo quy trình quản lý Docker của nhóm.
+If changes do not update, check CLI and engine logs. With Docker-based preview, the CLI uses the image currently on the machine and does not automatically pull a newer image on every run. If an old image causes reload errors or missing dependencies, update the image per the team's Docker management process.
 
-## 6. Đọc tài liệu qua TechDocs Reader
+## 6. Reading documentation via TechDocs Reader
 
-TechDocs Reader là lớp giao diện đọc tài liệu trong Backstage. Nó không phải là công cụ viết Markdown và cũng không phải documentation engine.
+TechDocs Reader is the documentation reading UI layer in Backstage. It is neither a Markdown authoring tool nor a documentation engine.
 
-Với ứng dụng mới được tạo bằng template mặc định `@backstage/create-app`, TechDocs thường đã được cài đặt và kết nối ở cả frontend lẫn backend. Nếu đang dùng ứng dụng cũ hoặc đã tùy biến, hãy xác nhận plugin frontend `@backstage/plugin-techdocs`, backend `@backstage/plugin-techdocs-backend` và trang entity có phần hiển thị TechDocs phù hợp với frontend system của ứng dụng.
+For new apps created with the default `@backstage/create-app` template, TechDocs is usually already installed and wired in both frontend and backend. If using an older or customized app, confirm the `@backstage/plugin-techdocs` frontend plugin, `@backstage/plugin-techdocs-backend` backend plugin, and that the entity page includes the TechDocs display component matching the app's frontend system.
 
-Khi người dùng mở một TechDocs site, Reader gửi request tới plugin `techdocs-backend` với định danh entity và đường dẫn trang hiện tại. Backend lấy các file site đã được generate từ publisher/storage rồi trả về để Reader hiển thị trong Backstage.
+When a user opens a TechDocs site, Reader sends a request to the `techdocs-backend` plugin with the entity identifier and current page path. The backend retrieves the generated site files from the publisher/storage and returns them for Reader to display in Backstage.
 
 ~~~mermaid
 flowchart LR
@@ -265,47 +265,47 @@ flowchart LR
     Catalog[Software Catalog entity] --> Reader
 ~~~
 
-Các bước đọc trong Backstage:
+Steps to read in Backstage:
 
-1. Mở **Catalog**.
-2. Tìm Component, ví dụ `orders-api`.
-3. Mở trang entity của Component.
-4. Chọn tab hoặc khu vực **TechDocs**.
-5. Dùng navigation để mở trang bắt đầu, kiến trúc, hướng dẫn phát triển hoặc vận hành.
+1. Open **Catalog**.
+2. Find the Component, e.g. `orders-api`.
+3. Open the Component's entity page.
+4. Select the **TechDocs** tab or section.
+5. Use navigation to open getting started, architecture, development, or operations pages.
 
-Reader nhận diện site thông qua entity. Người đọc có thể đi từ thông tin Component, owner và quan hệ trong Catalog tới tài liệu liên quan.
+Reader identifies the site via the entity. Readers can navigate seamlessly from Component details, owner, and Catalog relationships to related documentation.
 
-### 6.1. Reader hiển thị site đã generate
+### 6.1. Reader displays generated sites
 
-TechDocs engine tạo các file tĩnh như HTML, CSS, JSON và hình ảnh. TechDocs còn cần file metadata như `techdocs_metadata.json` để hiển thị site đúng cách. Vì thế, nên dùng `techdocs-cli` hoặc TechDocs container để tạo output theo định dạng TechDocs mong đợi.
+The TechDocs engine creates static files such as HTML, CSS, JSON, and images. TechDocs also needs metadata files like `techdocs_metadata.json` to display the site properly. Therefore, use `techdocs-cli` or the TechDocs container to produce output in the format TechDocs expects.
 
-Reader lấy file qua backend, sau đó áp dụng các transformer để điều chỉnh HTML trước khi render. TechDocs loại bỏ JavaScript khỏi HTML được đưa vào Backstage vì lý do bảo mật. Không nên dựa vào JavaScript tùy ý trong tài liệu để tạo chức năng tương tác.
+Reader fetches files via the backend, then applies transformers to adjust HTML before rendering. TechDocs strips JavaScript from HTML brought into Backstage for security reasons. Do not rely on arbitrary JavaScript in documentation for interactive features.
 
-### 6.2. Khi nào Reader không thấy tài liệu?
+### 6.2. When does Reader fail to find documentation?
 
-Nếu entity page không có tab TechDocs hoặc Reader báo lỗi, hãy kiểm tra lần lượt:
+If the entity page has no TechDocs tab or Reader reports an error, check in order:
 
-- Component đã được đăng ký trong Catalog chưa?
-- Annotation `backstage.io/techdocs-ref` có đúng không?
-- Source repository có thể được backend truy cập không?
-- `mkdocs.yml` có nằm ở vị trí mà CLI/backend mong đợi không?
-- `docs/index.md` có tồn tại không?
-- Site đã được generate và publish chưa?
-- Backend đang đọc đúng publisher/storage chưa?
+- Is the Component registered in the Catalog?
+- Is the `backstage.io/techdocs-ref` annotation correct?
+- Can the backend access the private source repository?
+- Is `mkdocs.yml` in the location CLI/backend expects?
+- Does `docs/index.md` exist?
+- Has the site been generated and published?
+- Is the backend reading from the right publisher/storage?
 
-Việc mở được Markdown trong Git không chứng minh rằng TechDocs site đã được generate hoặc Reader có thể tải được site.
+Being able to open Markdown in Git does not prove that a TechDocs site has been generated or that Reader can load it.
 
-## 7. Cấu hình TechDocs trong môi trường phát triển
+## 7. Configuring TechDocs in the development environment
 
-TechDocs có ba nhóm cấu hình chính:
+TechDocs has three primary configuration groups:
 
-| Cấu hình | Vai trò |
+| Setting | Role |
 | --- | --- |
-| `builder` | Chọn nơi tạo tài liệu: TechDocs backend hay pipeline bên ngoài |
-| `generator` | Chọn documentation engine và cách chạy engine |
-| `publisher` | Chọn nơi lưu các file site đã generate |
+| `builder` | Selects where documentation is built: TechDocs backend or external pipeline |
+| `generator` | Selects the documentation engine and how the engine runs |
+| `publisher` | Selects where generated site files are stored |
 
-Một cấu hình cơ bản thường gặp trong `app-config.yaml`:
+A common basic configuration in `app-config.yaml`:
 
 ~~~yaml
 techdocs:
@@ -316,17 +316,17 @@ techdocs:
     type: 'local'
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `builder: local`: TechDocs backend tạo site, publish vào storage và phục vụ Reader.
-- `generator.runIn: docker`: backend chạy generator trong Docker image TechDocs.
-- `publisher.type: local`: site được lưu trên filesystem của Backstage server.
+- `builder: local`: TechDocs backend builds the site, publishes to storage, and serves Reader.
+- `generator.runIn: docker`: backend runs the generator inside the TechDocs Docker image.
+- `publisher.type: local`: site is stored on the Backstage server's filesystem.
 
-Cấu hình này tiện để bắt đầu phát triển hoặc thử nghiệm. Với `builder: local` và `publisher: local`, lần đầu Reader yêu cầu tài liệu, backend có thể thực hiện quá trình generate và lưu site vào thư mục local được cấu hình.
+This configuration is convenient to begin development or experimentation. With `builder: local` and `publisher: local`, the first time Reader requests documentation, the backend can perform generation and save the site into the configured local directory.
 
-### 7.1. Chạy generator local thay cho Docker
+### 7.1. Running the generator locally instead of Docker
 
-Trong một số môi trường phát triển hoặc containerized deployment, chạy Docker bên trong container Backstage có thể không phù hợp. Có thể cấu hình generator chạy trực tiếp trong môi trường:
+In some development environments or containerized deployments, running Docker inside the Backstage container may not be suitable. You can configure the generator to run directly in the environment:
 
 ~~~yaml
 techdocs:
@@ -337,65 +337,65 @@ techdocs:
     type: 'local'
 ~~~
 
-Khi đó môi trường phải cài các dependencies tương thích, bao gồm MkDocs và `mkdocs-techdocs-core`. Nếu tài liệu dùng plugin hoặc công cụ bổ sung, chúng cũng phải có trong môi trường build.
+The environment must then have compatible dependencies installed, including MkDocs and `mkdocs-techdocs-core`. If documentation uses additional plugins or tools, those must also be present in the build environment.
 
-Không nên đổi `runIn` sang `local` rồi kỳ vọng Backstage tự cài các package còn thiếu. Hãy quản lý phiên bản Python, MkDocs và plugin trong môi trường phát triển/build.
+Do not switch `runIn` to `local` expecting Backstage to automatically install missing packages. Manage Python, MkDocs, and plugin versions in the development/build environment.
 
-## 8. Phân biệt local preview, local builder và external builder
+## 8. Distinguishing local preview, local builder, and external builder
 
-Ba khái niệm dễ bị nhầm:
+Three easily confused concepts:
 
-| Cách chạy | Mục đích | Nơi tạo site |
+| Execution mode | Purpose | Where site is built |
 | --- | --- | --- |
-| `techdocs-cli serve` | Preview trong lúc viết tài liệu | Máy phát triển |
-| `techdocs.builder: local` | Backstage tự generate khi cần phục vụ entity | TechDocs backend |
-| `techdocs.builder: external` | Backstage đọc site do pipeline bên ngoài generate và publish | CI/CD pipeline |
+| `techdocs-cli serve` | Preview while writing documentation | Developer machine |
+| `techdocs.builder: local` | Backstage auto-generates on demand to serve an entity | TechDocs backend |
+| `techdocs.builder: external` | Backstage reads site generated and published by an external pipeline | CI/CD pipeline |
 
-`techdocs-cli serve` là công cụ preview. Nó không có nghĩa Backstage production đã chuyển sang builder local hay external.
+`techdocs-cli serve` is a preview tool. Running it does not mean production Backstage uses local or external builder.
 
-### 8.1. Local builder phù hợp khi nào?
+### 8.1. When is local builder appropriate?
 
-Local builder phù hợp cho:
+The local builder is appropriate for:
 
-- Thử nghiệm TechDocs trong Backstage mới cài.
-- Phát triển module hoặc kiểm tra cấu hình ban đầu.
-- Môi trường nhỏ với số lượng tài liệu và tải thấp.
-- Tìm lỗi giữa source Markdown, MkDocs và Reader.
+- Trying out TechDocs on a newly installed Backstage instance.
+- Developing modules or testing initial configurations.
+- Small environments with low documentation volume and traffic.
+- Debugging issues between Markdown source, MkDocs, and Reader.
 
-Đây là cách đơn giản để có trải nghiệm end-to-end mà chưa cần thiết lập storage và pipeline riêng.
+It is a simple way to get an end-to-end experience without setting up dedicated storage and pipelines yet.
 
-### 8.2. External builder phù hợp khi nào?
+### 8.2. When is external builder appropriate?
 
-Với môi trường production, Backstage khuyến nghị generate tài liệu trong CI/CD gắn với repository. Pipeline tạo site tĩnh rồi publish lên storage như AWS S3, Google Cloud Storage hoặc Azure Blob Storage. TechDocs backend đọc site từ storage và trả cho Reader.
+For production environments, Backstage recommends generating documentation in CI/CD tied to the repository. The pipeline builds a static site and publishes it to storage like AWS S3, Google Cloud Storage, or Azure Blob Storage. The TechDocs backend reads the site from storage and returns it to Reader.
 
-Ưu điểm:
+Benefits:
 
-- Build tài liệu gắn với commit và pull request cụ thể.
-- Lỗi tài liệu có thể chặn pipeline trước khi phát hành.
-- Backend Backstage không phải chạy generator cho mọi request đọc tài liệu.
-- Storage ngoài có thể dùng chung cho nhiều instance Backstage.
-- Có thể mở rộng độc lập giữa build và serving.
+- Documentation builds are tied to specific commits and pull requests.
+- Documentation errors can block the pipeline before release.
+- The Backstage backend does not have to run the generator for documentation read requests.
+- External storage can be shared across multiple Backstage instances.
+- Build and serving can scale independently.
 
-Trong cấu hình external, TechDocs Reader về cơ bản là trải nghiệm đọc site đã được tạo và lưu ở publisher. Việc sửa Markdown trong Git không làm site production thay đổi ngay; pipeline cần generate và publish phiên bản mới.
+In the external configuration, TechDocs Reader is essentially an experience for reading sites already generated and stored in the publisher. Editing Markdown in Git does not immediately change the production site; the pipeline must generate and publish a new version.
 
-## 9. Build và publish tài liệu trong CI/CD
+## 9. Building and publishing documentation in CI/CD
 
-TechDocs CLI có hai lệnh chính cho pipeline:
+TechDocs CLI has two main commands for pipelines:
 
-- `generate`: tạo site tĩnh từ source.
-- `publish`: đưa site đã tạo lên storage publisher.
+- `generate`: creates a static site from source.
+- `publish`: uploads the generated site to a storage publisher.
 
-Ví dụ pipeline chạy trong môi trường CI Linux:
+Example pipeline running in a Linux CI environment:
 
 ~~~bash
-# Cài TechDocs CLI và dependencies của MkDocs
+# Install TechDocs CLI and MkDocs dependencies
 npm install -g @techdocs/cli
 python -m pip install "mkdocs-techdocs-core==1.*"
 
-# Tạo site từ source trong repository
+# Generate site from repository source
 techdocs-cli generate --no-docker --verbose
 
-# Publish site lên AWS S3
+# Publish site to AWS S3
 techdocs-cli publish \
   --publisher-type awsS3 \
   --storage-name "$TECHDOCS_S3_BUCKET_NAME" \
@@ -403,165 +403,165 @@ techdocs-cli publish \
   --skip-if-unchanged
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `TECHDOCS_S3_BUCKET_NAME` là biến môi trường do CI cung cấp.
-- `--entity` có định dạng `namespace/kind/name` của Catalog entity.
-- `--skip-if-unchanged` cho phép bỏ qua upload nếu nội dung được generate không thay đổi so với phiên bản đã publish.
+- `TECHDOCS_S3_BUCKET_NAME` is an environment variable provided by CI.
+- `--entity` uses the `namespace/kind/name` format of the Catalog entity.
+- `--skip-if-unchanged` allows skipping upload if generated content is unchanged compared to the already-published version.
 
-Lệnh `generate` tự tính content hash để nhận diện nội dung site. Khi dùng `--skip-if-unchanged` ở bước publish, CLI có thể so sánh etag và bỏ qua upload không cần thiết.
+The `generate` command automatically computes a content hash to identify site content. When using `--skip-if-unchanged` during publish, the CLI compares etags and skips unnecessary uploads.
 
-### 9.1. Quyền đọc và quyền ghi storage
+### 9.1. Storage read and write permissions
 
-Với kiến trúc external:
+In the external architecture:
 
-- CI/CD cần quyền **write** để publish site.
-- TechDocs backend cần quyền **read** để lấy site và phục vụ Reader.
-- Người dùng Backstage truy cập tài liệu thông qua backend theo cấu hình của hệ thống.
+- CI/CD needs **write** permission to publish the site.
+- TechDocs backend needs **read** permission to retrieve the site and serve Reader.
+- Backstage users access documentation through the backend according to system configuration.
 
-Không nên cấp quyền ghi storage cho TechDocs backend nếu nó chỉ cần đọc. Hãy giữ bucket/container riêng tư và giới hạn credential theo đúng nhiệm vụ của từng thành phần.
+Do not grant storage write permissions to the TechDocs backend if it only needs to read. Keep buckets/containers private and scope credentials strictly to each component's role.
 
-### 9.2. Gắn build với thay đổi tài liệu
+### 9.2. Tying builds to documentation changes
 
-Pipeline có thể chạy khi thay đổi:
+Pipelines can run on changes to:
 
-- File trong thư mục `docs/`.
+- Files in the `docs/` directory.
 - `mkdocs.yml`.
-- `catalog-info.yaml` nếu annotation hoặc entity reference thay đổi.
-- Các file nguồn khác được MkDocs include trong quá trình build.
+- `catalog-info.yaml` if annotations or entity references change.
+- Other source files included by MkDocs during builds.
 
-Một pipeline tài liệu tốt nên:
+A good documentation pipeline should:
 
-1. Checkout đúng commit.
-2. Cài engine và plugin đã pin phiên bản.
-3. Generate site.
-4. Dừng pipeline nếu build có lỗi hoặc warning quan trọng.
-5. Publish site đúng entity.
-6. Lưu log và commit/build identifier để điều tra khi cần.
+1. Check out the exact commit.
+2. Install version-pinned engine and plugins.
+3. Generate the site.
+4. Fail the pipeline on errors or critical warnings.
+5. Publish the site under the exact entity.
+6. Retain logs and commit/build identifiers for investigation when needed.
 
-## 10. Kiểm tra chất lượng tài liệu trước khi đưa vào Reader
+## 10. Checking documentation quality before bringing it into Reader
 
-Trước khi merge pull request, nên kiểm tra cả nội dung và cách render:
+Before merging a pull request, verify both content and rendering:
 
-| Hạng mục | Điều cần xác nhận |
+| Item | What to confirm |
 | --- | --- |
-| Entry point | `docs/index.md` tồn tại và có nội dung định hướng |
-| Navigation | Mọi đường dẫn trong `mkdocs.yml` đều tồn tại |
-| Markdown links | Liên kết nội bộ trỏ tới trang đúng |
-| Images | File ảnh có trong repository và đường dẫn hợp lệ |
-| Code blocks | Ngôn ngữ khai báo đúng, ví dụ có thể đọc và chạy |
-| Entity metadata | Annotation TechDocs trỏ đúng source |
-| Ownership | Component có owner phù hợp |
-| Build | TechDocs CLI generate thành công |
-| Reader | Site hiển thị đúng trong Backstage preview |
-| Secrets | Không có token, mật khẩu hoặc thông tin nhạy cảm trong tài liệu |
+| Entry point | `docs/index.md` exists and provides orientation |
+| Navigation | All paths in `mkdocs.yml` exist |
+| Markdown links | Internal links point to the right pages |
+| Images | Image files are in the repository and paths are valid |
+| Code blocks | Languages are declared properly; examples are readable and runnable |
+| Entity metadata | TechDocs annotation points to the right source |
+| Ownership | Component has an appropriate owner |
+| Build | TechDocs CLI generate succeeds |
+| Reader | Site displays properly in Backstage preview |
+| Secrets | No tokens, passwords, or sensitive data in documentation |
 
-Tài liệu kỹ thuật thường chứa lệnh terminal, URL nội bộ, sơ đồ kiến trúc và thông tin vận hành. Hãy review nội dung như review mã nguồn: kiểm tra độ chính xác, mức độ cần thiết và đối tượng có quyền đọc.
+Technical documentation often contains terminal commands, internal URLs, architecture diagrams, and operational details. Review content just like source code: check accuracy, necessity, and intended audience permissions.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common issues and troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| CLI báo không tìm thấy `mkdocs.yml` | Chạy lệnh ngoài root repository hoặc file cấu hình chưa được tạo | Chuyển tới root chứa `mkdocs.yml` |
-| Build báo thiếu `docs/index.md` | Chưa tạo trang entry point hoặc `docs_dir` trỏ sai | Tạo index hoặc sửa cấu hình docs directory |
-| Navigation báo không tìm thấy trang | Tên file hoặc đường dẫn trong `nav` sai | So khớp đường dẫn với cấu trúc thư mục |
-| Entity không có TechDocs tab | Entity chưa có annotation hoặc frontend chưa được cấu hình TechDocs | Kiểm tra entity và cài đặt frontend |
-| Reader báo không tìm thấy site | Chưa generate/publish hoặc sai entity reference | Kiểm tra task/pipeline, storage và `--entity` |
-| Reader không tải được source riêng tư | Backend thiếu SCM integration hoặc credential đọc repository | Kiểm tra quyền đọc repository |
-| CLI preview không chạy | Docker chưa hoạt động hoặc image không có | Khởi động Docker hoặc dùng `--no-docker` với dependencies đã cài |
-| Thay đổi Markdown không xuất hiện | Preview server chưa reload hoặc đang dùng image cũ | Kiểm tra log, khởi động lại preview và cập nhật image khi cần |
-| Site production vẫn là phiên bản cũ | Pipeline chưa publish phiên bản mới | Kiểm tra trigger, generate và publish job |
-| Plugin MkDocs bị loại khỏi build | Plugin chưa nằm trong danh sách được phép của TechDocs | Dùng plugin được hỗ trợ hoặc cấu hình allowlist có kiểm soát |
-| Ảnh hoặc link hỏng trong Reader | Đường dẫn tương đối không đúng với vị trí trang/site | Kiểm tra URL sau khi build và navigation |
-| Symlink làm build thất bại | Link tượng trưng trỏ ra ngoài source tree | Đảm bảo symlink resolve bên trong repository source |
+| CLI reports `mkdocs.yml` not found | Running outside repository root or config file not yet created | Move to root containing `mkdocs.yml` |
+| Build reports missing `docs/index.md` | Entry page not created or `docs_dir` points elsewhere | Create index or fix docs directory setting |
+| Navigation reports page not found | Filename or path in `nav` is wrong | Cross-check paths with directory structure |
+| Entity lacks TechDocs tab | Entity lacks annotation or frontend lacks TechDocs config | Check entity and frontend installation |
+| Reader reports site not found | Not generated/published yet or wrong entity reference | Check tasks/pipelines, storage, and `--entity` |
+| Reader cannot load private source | Backend lacks SCM integration or repository read credentials | Check repository read permissions |
+| CLI preview fails to run | Docker not running or image missing | Start Docker or use `--no-docker` with installed dependencies |
+| Markdown changes do not appear | Preview server did not reload or using old image | Check logs, restart preview, and update image if needed |
+| Production site remains stale | Pipeline has not published a new version | Check triggers, generate, and publish jobs |
+| MkDocs plugin stripped from build | Plugin not on TechDocs allowlist | Use supported plugin or configure controlled allowlist |
+| Broken image or link in Reader | Relative path wrong for page/site location | Check URLs after build and navigation |
+| Symlink breaks build | Symbolic link points outside source tree | Ensure symlink resolves inside the repository source |
 
-Không nên sửa lỗi Reader bằng cách chỉ thay đổi giao diện. Hãy xác định lỗi xảy ra ở source, engine, publisher, backend hay frontend trước khi thay đổi cấu hình.
+Do not try to fix Reader errors by tweaking UI alone. Identify whether the fault is in source, engine, publisher, backend, or frontend before changing configuration.
 
-## 12. Quy trình thực hành end-to-end
+## 12. End-to-end hands-on workflow
 
-Thực hiện bài tập với một Component có tên `orders-api`:
+Complete this exercise with a Component named `orders-api`:
 
-1. Tạo hoặc mở repository của Component.
-2. Xác nhận `catalog-info.yaml` có `backstage.io/techdocs-ref: dir:.`.
-3. Tạo `mkdocs.yml` ở root repository.
-4. Tạo thư mục `docs/` và file `docs/index.md`.
-5. Thêm ít nhất hai trang, ví dụ `getting-started.md` và `architecture.md`.
-6. Cập nhật `nav` trong `mkdocs.yml`.
-7. Chạy `npx @techdocs/cli serve` ở root repository.
-8. Mở Backstage preview tại `http://localhost:3000`.
-9. Kiểm tra Reader hiển thị nội dung và navigation đúng.
-10. Sửa một đoạn Markdown, kiểm tra preview reload.
-11. Chạy generate để xác nhận site có thể build.
-12. Commit thay đổi và mở pull request theo quy trình của nhóm.
-13. Sau khi merge, xác nhận pipeline production đã publish site và mở lại Component trong Backstage.
+1. Create or open the Component's repository.
+2. Confirm `catalog-info.yaml` has `backstage.io/techdocs-ref: dir:.`.
+3. Create `mkdocs.yml` at the repository root.
+4. Create the `docs/` directory and `docs/index.md`.
+5. Add at least two pages, e.g. `getting-started.md` and `architecture.md`.
+6. Update `nav` in `mkdocs.yml`.
+7. Run `npx @techdocs/cli serve` at the repository root.
+8. Open the Backstage preview at `http://localhost:3000`.
+9. Verify Reader displays content and navigation properly.
+10. Edit a Markdown section and check preview reload.
+11. Run generate to confirm the site builds.
+12. Commit changes and open a pull request per team workflow.
+13. After merge, confirm the production pipeline published the site and reopen the Component in Backstage.
 
-Kết quả mong đợi: Component có nguồn tài liệu rõ ràng, site được generate thành công và người dùng đọc được tài liệu qua TechDocs Reader.
+Expected result: The Component has a clear documentation source, the site builds successfully, and users can read documentation via TechDocs Reader.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-### Bài tập A — Tạo TechDocs site tối thiểu
+### Exercise A — Create a minimal TechDocs site
 
-Một repository đã có Component trong Catalog nhưng chưa có tài liệu.
+A repository already has a Component in the Catalog but has no documentation yet.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `mkdocs.yml` với `site_name` và `nav`.
-2. Tạo `docs/index.md`.
-3. Thêm annotation `backstage.io/techdocs-ref: dir:.`.
-4. Giải thích vai trò của từng file trong cấu trúc.
+1. Create `mkdocs.yml` with `site_name` and `nav`.
+2. Create `docs/index.md`.
+3. Add the `backstage.io/techdocs-ref: dir:.` annotation.
+4. Explain the role of each file in the structure.
 
-### Bài tập B — Preview trong môi trường phát triển
+### Exercise B — Preview in development environment
 
-Bạn đã tạo tài liệu nhưng muốn kiểm tra trong giao diện giống Backstage trước khi mở pull request.
+You have written documentation and want to inspect it in a Backstage-like UI before opening a pull request.
 
-Yêu cầu:
+Requirements:
 
-1. Chạy `npx @techdocs/cli serve`.
-2. Mô tả hai server được khởi động và cổng mặc định.
-3. Giải thích khi nào dùng `--no-docker`.
-4. Phân biệt `serve` và `serve:raw`.
+1. Run `npx @techdocs/cli serve`.
+2. Describe the two servers started and their default ports.
+3. Explain when to use `--no-docker`.
+4. Distinguish `serve` and `serve:raw`.
 
-### Bài tập C — Tìm nguyên nhân Reader không hiển thị
+### Exercise C — Find why Reader does not display
 
-Component xuất hiện trong Catalog nhưng tab TechDocs báo không tìm thấy site.
+A Component appears in the Catalog but the TechDocs tab reports site not found.
 
-Yêu cầu:
+Requirements:
 
-1. Kiểm tra annotation và đường dẫn source.
-2. Kiểm tra `mkdocs.yml` và `docs/index.md`.
-3. Xác định site đã được generate và publish chưa.
-4. Kiểm tra backend có quyền đọc source/storage không.
-5. Vẽ luồng request từ Reader tới `techdocs-backend`.
+1. Check the annotation and source path.
+2. Check `mkdocs.yml` and `docs/index.md`.
+3. Determine whether the site has been generated and published.
+4. Check whether the backend has read permission to source/storage.
+5. Diagram the request flow from Reader to `techdocs-backend`.
 
-### Bài tập D — Chọn local hay external builder
+### Exercise D — Choose local or external builder
 
-Một nhóm có 15 service và muốn đưa TechDocs vào môi trường production chạy nhiều Backstage replicas.
+A team has 15 services and wants to deploy TechDocs to production running multiple Backstage replicas.
 
-Yêu cầu:
+Requirements:
 
-1. Phân tích nhược điểm khi dùng local filesystem publisher.
-2. Đề xuất CI/CD generate và publish site lên object storage.
-3. Phân biệt quyền storage của CI và TechDocs backend.
-4. Giải thích vì sao Reader vẫn có thể giữ nguyên khi chuyển từ local sang external builder.
+1. Analyze drawbacks of using the local filesystem publisher.
+2. Propose CI/CD generating and publishing sites to object storage.
+3. Distinguish storage permissions for CI and TechDocs backend.
+4. Explain why Reader can remain unchanged when switching from local to external builder.
 
-### Bài tập E — Thiết kế pull request cho tài liệu
+### Exercise E — Design a pull request for documentation
 
-Một thay đổi API làm các ví dụ trong tài liệu không còn đúng.
+An API change makes examples in the documentation inaccurate.
 
-Yêu cầu:
+Requirements:
 
-1. Xác định những trang cần cập nhật.
-2. Đề xuất checklist review Markdown, navigation và hình ảnh.
-3. Thiết kế pipeline kiểm tra build trước khi merge.
-4. Xác định cách kiểm tra nội dung mới xuất hiện trong TechDocs Reader sau khi publish.
+1. Identify which pages need updating.
+2. Propose a checklist for reviewing Markdown, navigation, and images.
+3. Design a pipeline checking the build before merging.
+4. Define how to verify new content appears in TechDocs Reader after publishing.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-TechDocs dùng mô hình docs-like-code: tài liệu Markdown được lưu cùng repository, `mkdocs.yml` định nghĩa site/navigation và `backstage.io/techdocs-ref` liên kết source với Catalog entity. `techdocs-cli serve` hỗ trợ preview trong môi trường phát triển; TechDocs engine tạo site tĩnh; publisher lưu site; TechDocs Reader đọc site qua `techdocs-backend` và hiển thị trong Backstage.
+TechDocs uses the docs-like-code model: Markdown documentation is stored with the repository, `mkdocs.yml` defines site/navigation, and `backstage.io/techdocs-ref` links the source with a Catalog entity. `techdocs-cli serve` supports previewing in development; the TechDocs engine generates the static site; the publisher stores the site; TechDocs Reader reads the site via `techdocs-backend` and displays it in Backstage.
 
-Hãy dùng local preview để phát hiện lỗi sớm khi viết tài liệu. Khi đưa vào production, nên build và publish trong CI/CD, dùng storage phù hợp và giới hạn credential theo quyền cần thiết. Khi đó tài liệu trở thành một phần có thể review, version hóa và truy cập trực tiếp từ developer portal.
+Use local preview to catch issues early while writing documentation. When moving to production, build and publish in CI/CD, use appropriate storage, and scope credentials to required permissions. Documentation then becomes a reviewable, versioned asset accessible directly from the developer portal.
 
-## Tài liệu chính thức để đối chiếu
+## Official reference documentation
 
 - [TechDocs Overview](https://backstage.io/docs/features/techdocs/)
 - [Creating and Publishing Documentation](https://backstage.io/docs/features/techdocs/creating-and-publishing/)

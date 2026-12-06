@@ -1,15 +1,15 @@
-# Gán SQL NULL với kiểu dữ liệu phù hợp trong JDBC
+# Binding SQL NULL with the Appropriate Data Type in JDBC
 
-## 1. Vì sao `NULL` cần được gán đúng kiểu?
+## 1. Why does `NULL` need to be bound with the right type?
 
-Trong **JDBC (Java Database Connectivity)**, ứng dụng Java gửi truy vấn đến cơ sở dữ liệu quan hệ qua các API như `Connection` và `PreparedStatement`. Câu SQL có thể chứa dấu giữ chỗ `?`; trước khi thực thi, ứng dụng phải truyền **một giá trị hoặc SQL `NULL`** cho từng tham số.
+In **JDBC (Java Database Connectivity)**, Java applications send queries to a relational database through APIs such as `Connection` and `PreparedStatement`. An SQL statement can contain `?` placeholders; before execution, the application must pass **a value or SQL `NULL`** for each parameter.
 
-SQL `NULL` biểu diễn **giá trị thiếu hoặc không xác định** theo ngữ nghĩa SQL. Nó không phải số `0`, chuỗi rỗng `""`, `false` hay từ khóa Java `null` được tự động hiểu thành một kiểu SQL duy nhất.
+SQL `NULL` represents a **missing or unknown value** in SQL semantics. It is not the number `0`, the empty string `""`, `false`, or a Java `null` keyword automatically understood as a single universal SQL type.
 
-Ví dụ, các cột sau có thể cùng nhận `NULL` nhưng có kiểu rất khác nhau:
+For example, the following columns may all accept `NULL` yet have very different types:
 
 ```sql
--- Cấu trúc minh họa; cú pháp thực tế có thể khác theo DBMS.
+-- Illustrative schema; actual syntax may vary by DBMS.
 CREATE TABLE employees (
     id BIGINT PRIMARY KEY,
     nickname VARCHAR(120),
@@ -19,52 +19,52 @@ CREATE TABLE employees (
 );
 ```
 
-Khi chưa có biệt danh, người quản lý, tiền thưởng hoặc ngày nghỉ việc, ứng dụng có thể muốn lưu `NULL` vào các cột tương ứng. **Kiểu SQL mà driver phải dùng để gắn `NULL` vẫn cần phù hợp với kiểu của cột hoặc biểu thức đích.**
+When an employee has no nickname, manager, bonus, or leave date yet, the application may want to store `NULL` in those columns. **The SQL type that the driver must use to bind `NULL` still needs to match the type of the target column or expression.**
 
-Đây là nhiệm vụ của `PreparedStatement.setNull(parameterIndex, sqlType)`. Phương thức cung cấp cả **vị trí** tham số lẫn **mã kiểu dữ liệu SQL**, giúp driver biết phải truyền giá trị trống như thế nào.
+This is the job of `PreparedStatement.setNull(parameterIndex, sqlType)`. The method provides both the parameter **position** and the **SQL data type code**, letting the driver know how to transmit the absent value.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java<br/>nickname = null"] --> B["PreparedStatement"]
-    C["1: vị trí tham số"] --> B
-    D["Types.VARCHAR: kiểu SQL"] --> B
-    B --> E["JDBC driver<br/>mã hóa typed NULL"]
-    E --> F[("DBMS<br/>cột VARCHAR nhận SQL NULL")]
+    A["Java application<br/>nickname = null"] --> B["PreparedStatement"]
+    C["1: parameter position"] --> B
+    D["Types.VARCHAR: SQL type"] --> B
+    B --> E["JDBC driver<br/>encodes typed NULL"]
+    E --> F[("DBMS<br/>VARCHAR column receives SQL NULL")]
 ```
 
-**Nguyên tắc xuyên suốt:** lựa chọn kiểu cho `setNull` dựa trên **kiểu SQL mà tham số đại diện**, không dựa vào kiểu Java của biến trống, vì một biến Java `null` tự nó không nói được kiểu SQL cần dùng.
+**Guiding principle:** choose the type for `setNull` based on the **SQL type that the parameter represents**, not on the Java type of the null variable, because a Java `null` variable on its own conveys no SQL type.
 
-## 2. Phân biệt ba khái niệm dễ nhầm
+## 2. Distinguishing three easily confused concepts
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Java `null` | `String nickname = null;` | Biến tham chiếu Java chưa trỏ đến đối tượng |
-| SQL `NULL` | `UPDATE employees SET nickname = NULL` | Giá trị không xác định/không có trong mô hình SQL |
-| Kiểu SQL của một tham số `NULL` | `setNull(1, Types.VARCHAR)` | Thông tin cho driver/DBMS biết tham số trống thuộc kiểu nào |
+| Java `null` | `String nickname = null;` | A Java reference variable not pointing to any object |
+| SQL `NULL` | `UPDATE employees SET nickname = NULL` | An unknown or absent value in the SQL model |
+| SQL type of a `NULL` parameter | `setNull(1, Types.VARCHAR)` | Tells the driver/DBMS which type the empty parameter belongs to |
 
-Với JDBC, không nên viết:
+With JDBC, avoid writing:
 
 ```java
-// Không phải cách gắn tham số JDBC:
-statement.setString(1, "NULL");  // Gửi chuỗi bốn ký tự N-U-L-L.
-statement.setString(1, "");      // Gửi chuỗi rỗng, không phải SQL NULL.
+// Not how JDBC parameters are bound:
+statement.setString(1, "NULL");  // Sends the four-character string N-U-L-L.
+statement.setString(1, "");      // Sends an empty string, not SQL NULL.
 ```
 
-Việc lưu chuỗi rỗng có thể có ngữ nghĩa riêng tùy DBMS: chẳng hạn một số hệ quản trị coi chuỗi ký tự rỗng là `NULL` ở một số kiểu dữ liệu. Vì vậy, ứng dụng phải phân biệt **giá trị rỗng theo nghiệp vụ** với **không có giá trị**, sau đó dùng phương thức gắn tham số phù hợp với hệ quản trị đích.
+Storing an empty string may have DBMS-specific semantics: for instance, some DBMSs treat an empty character string as `NULL` for certain data types. Therefore, the application must distinguish a **business empty value** from **no value**, then use the binding method appropriate for the target DBMS.
 
-## 3. Phương thức chuẩn: `PreparedStatement.setNull`
+## 3. Standard method: `PreparedStatement.setNull`
 
-Chữ ký quan trọng nhất:
+The primary signature:
 
 ```java
 void setNull(int parameterIndex, int sqlType) throws SQLException;
 ```
 
-- `parameterIndex` là **vị trí dấu `?`**, đếm từ **1**, theo thứ tự xuất hiện trong câu SQL.
-- `sqlType` là một mã kiểu JDBC trong lớp `java.sql.Types`, ví dụ `Types.VARCHAR`, `Types.BIGINT`, `Types.DECIMAL` hoặc `Types.DATE`.
-- Phương thức có thể ném `SQLException` nếu vị trí không hợp lệ, trạng thái statement không phù hợp hoặc driver gặp lỗi khi gắn kiểu dữ liệu.
+- `parameterIndex` is the **`?` position**, counted from **1**, in order of appearance in the SQL statement.
+- `sqlType` is a JDBC type code from `java.sql.Types`, such as `Types.VARCHAR`, `Types.BIGINT`, `Types.DECIMAL`, or `Types.DATE`.
+- The method may throw `SQLException` if the index is invalid, the statement state is unsuitable, or the driver encounters an error binding the type.
 
-Ví dụ cập nhật một biệt danh thành SQL `NULL`:
+Example updating a nickname to SQL `NULL`:
 
 ```java
 import java.sql.Connection;
@@ -86,13 +86,13 @@ public class EmployeeNickname {
 }
 ```
 
-Ở đây, dấu `?` thứ nhất đại diện cho cột `nickname VARCHAR(120)` nên dùng `Types.VARCHAR`; dấu thứ hai là ID nên được gắn bằng `setLong`. Kết quả trả về của `executeUpdate()` là số hàng được DBMS báo đã chịu tác động.
+Here, the first `?` represents the `nickname VARCHAR(120)` column so `Types.VARCHAR` is used; the second is the ID so it is bound with `setLong`. The return value of `executeUpdate()` is the number of affected rows reported by the DBMS.
 
-Không dùng `Types.NULL` như lựa chọn mặc định cho **mọi** cột. Hằng số này không nói rõ kiểu thực tế của tham số đích, và việc driver/DBMS suy ra kiểu trong một biểu thức bất kỳ có thể không hoạt động như mong muốn.
+Do not use `Types.NULL` as a default choice for **every** column. That constant does not specify the actual type of the target parameter, and driver/DBMS type inference inside an arbitrary expression may not work as expected.
 
-## 4. Bảng chọn kiểu `java.sql.Types` thông dụng
+## 4. Table of common `java.sql.Types` mappings
 
-| Kiểu cột/biểu thức SQL | Mã kiểu JDBC thường phù hợp | Giá trị Java khi có dữ liệu |
+| SQL Column / Expression Type | Commonly Suitable JDBC Type Code | Java Value When Present |
 | --- | --- | --- |
 | `CHAR`, `VARCHAR` | `Types.CHAR`, `Types.VARCHAR` | `String` |
 | `NCHAR`, `NVARCHAR` | `Types.NCHAR`, `Types.NVARCHAR` | `String` |
@@ -101,18 +101,18 @@ Không dùng `Types.NULL` như lựa chọn mặc định cho **mọi** cột. H
 | `SMALLINT` | `Types.SMALLINT` | `Short` / `short` |
 | `DECIMAL(p,s)`, `NUMERIC(p,s)` | `Types.DECIMAL`, `Types.NUMERIC` | `BigDecimal` |
 | `REAL`, `DOUBLE PRECISION` | `Types.REAL`, `Types.DOUBLE` | `Float`, `Double` |
-| `BOOLEAN` hoặc kiểu boolean tương ứng | `Types.BOOLEAN` / `Types.BIT` tùy schema | `Boolean` |
-| `DATE` | `Types.DATE` | `LocalDate` hoặc `java.sql.Date` |
-| `TIME` | `Types.TIME` | `LocalTime` hoặc `java.sql.Time` |
-| `TIMESTAMP` | `Types.TIMESTAMP` | `LocalDateTime`, `Timestamp` theo ngữ nghĩa |
-| `TIMESTAMP WITH TIME ZONE` | `Types.TIMESTAMP_WITH_TIMEZONE` khi hỗ trợ | Thường `OffsetDateTime` |
+| `BOOLEAN` or corresponding boolean type | `Types.BOOLEAN` / `Types.BIT` depending on schema | `Boolean` |
+| `DATE` | `Types.DATE` | `LocalDate` or `java.sql.Date` |
+| `TIME` | `Types.TIME` | `LocalTime` or `java.sql.Time` |
+| `TIMESTAMP` | `Types.TIMESTAMP` | `LocalDateTime`, `Timestamp` per semantics |
+| `TIMESTAMP WITH TIME ZONE` | `Types.TIMESTAMP_WITH_TIMEZONE` when supported | Usually `OffsetDateTime` |
 | `BINARY`, `VARBINARY` | `Types.BINARY`, `Types.VARBINARY` | `byte[]` |
-| `BLOB`, `CLOB` | `Types.BLOB`, `Types.CLOB` | Dữ liệu nhị phân/văn bản lớn |
-| `ARRAY`, `STRUCT`, kiểu riêng DBMS | `Types.ARRAY`, `Types.STRUCT`, có thể `Types.OTHER` | Phụ thuộc kiểu SQL và driver |
+| `BLOB`, `CLOB` | `Types.BLOB`, `Types.CLOB` | Large binary/character data |
+| `ARRAY`, `STRUCT`, DBMS-specific type | `Types.ARRAY`, `Types.STRUCT`, possibly `Types.OTHER` | Depends on SQL type and driver |
 
-Các cặp ánh xạ là **định hướng chọn kiểu**, không phải cam kết mọi DBMS hỗ trợ đầy đủ từng mã JDBC. Đặc biệt, `BOOLEAN`, kiểu thời gian có múi giờ, kiểu mảng, JSON/JSONB, UUID, enum hoặc cấu trúc tự định nghĩa cần đối chiếu schema, tài liệu driver và hệ quản trị sử dụng.
+These mapping pairs are **guidelines for selecting types**, not a guarantee that every DBMS supports every JDBC code completely. In particular, `BOOLEAN`, timezone-aware temporal types, arrays, JSON/JSONB, UUID, enums, or user-defined structures must be checked against the schema, driver documentation, and target DBMS.
 
-Ví dụ cụ thể:
+Concrete example:
 
 ```java
 statement.setNull(1, Types.VARCHAR);  // nickname VARCHAR
@@ -121,13 +121,13 @@ statement.setNull(3, Types.DECIMAL);  // bonus_amount DECIMAL
 statement.setNull(4, Types.DATE);     // leave_date DATE
 ```
 
-Đoạn mã giả định một `PreparedStatement` có ít nhất bốn vị trí tham số tương ứng theo đúng thứ tự cột. Không gắn theo tên cột bằng API này: `PreparedStatement` sử dụng vị trí `?`.
+This snippet assumes a `PreparedStatement` with at least four parameter positions matching the column order. You cannot bind by column name with this API: `PreparedStatement` uses `?` positions.
 
-## 5. Gán cả giá trị thường và `NULL` trong cùng câu SQL
+## 5. Binding both normal values and `NULL` in the same SQL statement
 
-Trong chương trình thực tế, một trường có thể có giá trị ở request này nhưng bằng `null` ở request khác. Cần xử lý **cả hai nhánh** một cách nhất quán.
+In real applications, a field may have a value in one request and be `null` in another. **Both branches** must be handled consistently.
 
-Ví dụ sửa thông tin nhân viên trong bảng đã khai báo ở mục 1:
+Example updating employee information in the table declared in Section 1:
 
 ```java
 import java.math.BigDecimal;
@@ -188,80 +188,80 @@ public final class EmployeeUpdater {
 }
 ```
 
-Đây là Java sử dụng JDBC chuẩn; đoạn mã giả định `connection` đã mở và caller sở hữu vòng đời của nó. `PreparedStatement` được đóng bằng `try-with-resources`, trong khi `Connection` **không bị đóng ở helper** vì được nhận từ bên ngoài.
+This is standard Java using JDBC; the snippet assumes `connection` is already open and the caller owns its lifecycle. `PreparedStatement` is closed via `try-with-resources`, while `Connection` is **not closed inside the helper** because it was passed in from outside.
 
-Các điểm đáng chú ý:
+Notable points:
 
-1. Kiểu truyền vào `setNull` khớp **kiểu cột SQL**, không chọn tất cả là `VARCHAR` chỉ vì dữ liệu đi từ một JSON request.
-2. `Long`, `BigDecimal` và `LocalDate` là các kiểu tham chiếu có thể bằng Java `null`; kiểu nguyên thủy `long` không thể chứa `null`.
-3. Nếu có giá trị, dùng `setLong`, `setBigDecimal`, `setDate` hoặc phương thức tương ứng để giữ ngữ nghĩa kiểu dữ liệu.
-4. Biến `employeeId` là bắt buộc nên được gắn trực tiếp bằng `setLong`.
-5. Phần SQL có năm dấu `?` nên phải đặt đúng **năm tham số** trước khi thực thi.
+1. The type passed to `setNull` matches the **SQL column type**; do not choose `VARCHAR` for everything just because data comes from a JSON request.
+2. `Long`, `BigDecimal`, and `LocalDate` are reference types that can be Java `null`; primitive `long` cannot hold `null`.
+3. When a value is present, use `setLong`, `setBigDecimal`, `setDate`, or the corresponding method to preserve data-type semantics.
+4. `employeeId` is required, so it is bound directly with `setLong`.
+5. The SQL has five `?` marks, so all **five parameters** must be set before execution.
 
-**Ý nghĩa của API cập nhật:** ví dụ trên xem Java `null` là yêu cầu **ghi SQL `NULL` vào cột**. Nếu bạn đang làm HTTP PATCH, cần phân biệt “thuộc tính không được gửi” với “thuộc tính được gửi nhưng có giá trị null”; hai trạng thái này không thể biểu diễn bằng một biến nullable đơn thuần.
+**Update API semantics:** the example above treats Java `null` as a request to **write SQL `NULL` into the column**. If you are implementing HTTP PATCH, you must distinguish "property omitted" from "property sent with value null"; those two states cannot be represented by a single plain nullable variable.
 
-## 6. Gán `NULL` bằng `setObject` có chỉ định kiểu
+## 6. Binding `NULL` via typed `setObject`
 
-Ngoài `setNull`, JDBC còn có các phương thức `setObject` cho phép yêu cầu kiểu SQL đích:
+Besides `setNull`, JDBC provides `setObject` overloads that accept a target SQL type:
 
 ```java
-// Dùng mã kiểu int của java.sql.Types.
+// Using an int type code from java.sql.Types.
 statement.setObject(1, null, Types.VARCHAR);
 
-// JDBC 4.2: dùng enum java.sql.JDBCType (SQLType).
+// JDBC 4.2: using the java.sql.JDBCType (SQLType) enum.
 statement.setObject(2, null, java.sql.JDBCType.DECIMAL);
 ```
 
-`JDBCType` là một triển khai của `java.sql.SQLType`; các overload nhận `SQLType` xuất hiện trong JDBC 4.2. Khả năng hỗ trợ thật sự còn phụ thuộc phiên bản JDK và driver. Với nhiệm vụ đơn giản **gán SQL `NULL`**, `setNull(index, Types.X)` thường là cách dễ đọc nhất.
+`JDBCType` is an implementation of `java.sql.SQLType`; overloads accepting `SQLType` were introduced in JDBC 4.2. Actual support depends on the JDK version and driver. For the simple task of **binding SQL `NULL`**, `setNull(index, Types.X)` is usually the most readable option.
 
-So sánh:
+Comparison:
 
-| Cách gọi | Đánh giá |
+| Call | Assessment |
 | --- | --- |
-| `setNull(1, Types.VARCHAR)` | Rõ ràng về ý định gán SQL `NULL` kiểu `VARCHAR` |
-| `setObject(1, null, Types.VARCHAR)` | Có kiểu SQL tường minh; có thể dùng |
-| `setObject(1, null, JDBCType.VARCHAR)` | Có kiểu SQL tường minh theo JDBC 4.2; phụ thuộc hỗ trợ driver |
-| `setObject(1, null)` | Thiếu kiểu SQL chỉ định; khả năng suy luận tùy driver/ngữ cảnh, không nên mặc định |
-| `setString(1, null)` | Một số driver xử lý như NULL kiểu chuỗi; `setNull` thể hiện ý định rõ hơn khi chủ động gán NULL |
-| `setString(1, "NULL")` | **Sai ý định:** lưu chuỗi ký tự `NULL` |
+| `setNull(1, Types.VARCHAR)` | Clear intent to bind a `VARCHAR` SQL `NULL` |
+| `setObject(1, null, Types.VARCHAR)` | Has explicit SQL type; usable |
+| `setObject(1, null, JDBCType.VARCHAR)` | Has explicit SQL type per JDBC 4.2; depends on driver support |
+| `setObject(1, null)` | Missing specified SQL type; inference varies by driver/context, do not rely on it |
+| `setString(1, null)` | Some drivers treat it as a string NULL; `setNull` expresses intent more clearly when explicitly setting NULL |
+| `setString(1, "NULL")` | **Wrong intent:** stores the literal string `NULL` |
 
-Trong một số biểu thức SQL, chẳng hạn phép so sánh hoặc hàm nhận tham số chưa có ngữ cảnh kiểu, DBMS có thể không suy ra được kiểu của `?`. Gắn kiểu SQL tường minh giúp driver biết dữ liệu cần gửi, nhưng câu SQL vẫn phải hợp lệ với quy tắc suy diễn kiểu của DBMS; đôi khi cần thêm ép kiểu SQL rõ ràng phù hợp hệ quản trị.
+In certain SQL expressions, such as comparisons or functions taking parameters without clear type context, the DBMS may be unable to infer the type of `?`. Specifying an explicit SQL type tells the driver what to send, though the SQL must still satisfy the DBMS's type inference rules; sometimes an explicit SQL cast appropriate for the DBMS is also required.
 
-## 7. `setNull` có tham số `typeName` cho kiểu đặc thù
+## 7. `setNull` with `typeName` for specialized types
 
-JDBC còn định nghĩa:
+JDBC also defines:
 
 ```java
 void setNull(int parameterIndex, int sqlType, String typeName)
         throws SQLException;
 ```
 
-`typeName` cung cấp tên kiểu SQL khi cần phân biệt một **kiểu do người dùng/DBMS định nghĩa**, ví dụ kiểu cấu trúc, kiểu đặc thù hoặc kiểu có tên. Việc sử dụng tên kiểu và mã `Types` phụ thuộc driver, không có một giá trị `typeName` dùng chung cho mọi DBMS.
+`typeName` supplies the SQL type name when distinguishing a **user-defined or DBMS-defined type**, such as a structured type, specialized type, or named type. Usage of type names and `Types` codes is driver-dependent; there is no single `typeName` value portable across all DBMSs.
 
-Ví dụ minh họa cú pháp (không phải tên kiểu có sẵn trong mọi DBMS):
+Syntax illustration (not a built-in type name in every DBMS):
 
 ```java
-// Chỉ có ý nghĩa nếu DBMS định nghĩa kiểu address_type
-// và driver hỗ trợ gắn NULL của kiểu STRUCT đó.
+// Only meaningful if the DBMS defines address_type
+// and the driver supports binding NULL for that STRUCT type.
 statement.setNull(1, Types.STRUCT, "address_type");
 ```
 
-Với các kiểu như PostgreSQL `uuid` / `jsonb`, array có tên hoặc kiểu tùy biến, hãy xác định rõ kiểu cột và phương thức gắn tham số được driver hỗ trợ. Không mặc định mọi kiểu riêng đều có thể dùng một giá trị `Types.OTHER` hoặc một tên kiểu bất kỳ. Nếu JDBC chuẩn không đáp ứng, một số driver cung cấp đối tượng hoặc API riêng; cần kiểm tra tài liệu của driver.
+For types like PostgreSQL `uuid` / `jsonb`, named arrays, or custom types, verify the exact column type and binding method supported by your driver. Do not assume every custom type can use `Types.OTHER` or an arbitrary type name. If standard JDBC does not cover it, some drivers provide custom objects or APIs; consult the driver documentation.
 
-## 8. SQL `NULL` trong `WHERE`: `= ?` không có nghĩa là `IS NULL`
+## 8. SQL `NULL` in `WHERE`: `= ?` does not mean `IS NULL`
 
-Một sai lầm thường gặp là gán `NULL` cho tham số của biểu thức `column = ?` rồi kỳ vọng nhận những hàng có cột đó bằng `NULL`:
+A common mistake is binding `NULL` to a parameter in `column = ?` and expecting rows where that column is `NULL`:
 
 ```sql
--- Nếu ? được gắn SQL NULL, điều kiện này không chọn các hàng NULL.
+-- If ? is bound to SQL NULL, this condition will not select NULL rows.
 SELECT id
 FROM employees
 WHERE manager_id = ?;
 ```
 
-Trong SQL, `NULL` tuân theo **logic ba giá trị**: `TRUE`, `FALSE` và `UNKNOWN`. So sánh `manager_id = NULL` là `UNKNOWN`, kể cả khi `manager_id` của hàng cũng đang là `NULL`. Mệnh đề `WHERE` chỉ giữ những hàng có điều kiện nhận `TRUE`.
+In SQL, `NULL` follows **three-valued logic**: `TRUE`, `FALSE`, and `UNKNOWN`. Comparing `manager_id = NULL` evaluates to `UNKNOWN`, even when the row's `manager_id` is also `NULL`. The `WHERE` clause only keeps rows where the condition evaluates to `TRUE`.
 
-Để tìm những hàng thiếu quản lý, dùng:
+To find rows without a manager, use:
 
 ```sql
 SELECT id
@@ -269,11 +269,11 @@ FROM employees
 WHERE manager_id IS NULL;
 ```
 
-Để tìm những hàng **có** quản lý, dùng `IS NOT NULL`. Tương tự, `NULL <> NULL` không cho `TRUE`; `COUNT(column)` bỏ qua các giá trị NULL còn `COUNT(*)` đếm hàng.
+To find rows that **have** a manager, use `IS NOT NULL`. Likewise, `NULL <> NULL` does not evaluate to `TRUE`; `COUNT(column)` ignores NULL values whereas `COUNT(*)` counts rows.
 
-### 8.1. Chọn SQL theo dữ liệu lọc
+### 8.1. Choosing SQL based on filter input
 
-Nếu tham số lọc `managerId` có ý nghĩa “null thì tìm người chưa có quản lý”, chọn **một trong hai câu SQL**:
+If a filter parameter `managerId` means "when null, find employees with no manager", select **one of two SQL statements**:
 
 ```java
 public static long countEmployees(
@@ -294,23 +294,23 @@ public static long countEmployees(
 }
 ```
 
-Ví dụ này dùng hai **câu SQL cố định do ứng dụng kiểm soát**, không nối dữ liệu đầu vào vào chuỗi SQL. Cần bổ sung các import `java.sql.Connection`, `PreparedStatement`, `ResultSet`, `SQLException` khi đặt trong file độc lập.
+This example uses two **fixed SQL statements controlled by the application**, without concatenating input into SQL strings. Add imports for `java.sql.Connection`, `PreparedStatement`, `ResultSet`, and `SQLException` when placing it in a standalone file.
 
-### 8.2. Đừng nhầm `NULL` làm giá trị truyền và `NULL` trong điều kiện
+### 8.2. Do not confuse `NULL` as an assigned value with `NULL` in a condition
 
 ```sql
--- Hợp lệ nếu muốn gán cột thành NULL:
+-- Valid if you want to set a column to NULL:
 UPDATE employees SET manager_id = ? WHERE id = ?;
 
--- Không có ý nghĩa tìm hàng manager_id NULL bằng so sánh =:
+-- Not meaningful for finding rows with NULL manager_id via = comparison:
 SELECT id FROM employees WHERE manager_id = ?;
 ```
 
-Trong câu `UPDATE` đầu tiên, `setNull(1, Types.BIGINT)` có mục tiêu rõ ràng: **ghi NULL** vào cột. Trong câu `SELECT` thứ hai, gán NULL cho `?` không thể thay thế `IS NULL`. Ngữ nghĩa của **vị trí SQL chứa tham số** quyết định kết quả, không chỉ kiểu được gắn.
+In the first `UPDATE` statement, `setNull(1, Types.BIGINT)` has a clear purpose: **write NULL** to the column. In the second `SELECT` statement, binding NULL to `?` cannot replace `IS NULL`. The semantics of the **SQL position containing the parameter** determine the result, not just the bound type.
 
-## 9. Giá trị mặc định, `NOT NULL` và ba trạng thái cập nhật
+## 9. Default values, `NOT NULL`, and three-state updates
 
-`setNull` chỉ gán một giá trị SQL `NULL`; nó **không bỏ qua cột** và **không yêu cầu DBMS dùng DEFAULT**. Ví dụ:
+`setNull` only binds an SQL `NULL` value; it **does not omit the column** and **does not tell the DBMS to use DEFAULT**. For example:
 
 ```sql
 CREATE TABLE notification_settings (
@@ -320,27 +320,27 @@ CREATE TABLE notification_settings (
 );
 ```
 
-Với `INSERT INTO notification_settings(account_id, locale, email_opt_in) VALUES (?, ?, ?)`:
+With `INSERT INTO notification_settings(account_id, locale, email_opt_in) VALUES (?, ?, ?)`:
 
-- Nếu truyền `setNull(2, Types.VARCHAR)`, ứng dụng đang yêu cầu **lưu NULL** vào `locale`, miễn ràng buộc cho phép.
-- Nếu **bỏ cột `locale` khỏi câu INSERT**, DBMS có thể áp dụng DEFAULT theo định nghĩa cột.
-- Với cột `email_opt_in BOOLEAN NOT NULL`, `setNull(3, Types.BOOLEAN)` sẽ khiến DBMS từ chối nếu constraint được thực thi.
+- Passing `setNull(2, Types.VARCHAR)` instructs the database to **store NULL** in `locale`, provided constraints allow it.
+- **Omitting `locale` from the INSERT** lets the DBMS apply the column's DEFAULT definition.
+- For `email_opt_in BOOLEAN NOT NULL`, `setNull(3, Types.BOOLEAN)` will be rejected by the DBMS if the constraint is enforced.
 
-Một API cập nhật từng phần cần phân biệt:
+A partial-update API must distinguish:
 
-| Trạng thái trong request | Ý định nghiệp vụ thường gặp | Hành vi SQL phù hợp |
+| Request State | Typical Business Intent | Appropriate SQL Behavior |
 | --- | --- | --- |
-| Thuộc tính không xuất hiện | Giữ nguyên giá trị cũ | Không cập nhật cột đó |
-| Thuộc tính xuất hiện với `null` | Xóa giá trị, nếu schema cho phép | `SET column = NULL` hoặc `setNull` trên tham số |
-| Thuộc tính xuất hiện với giá trị | Ghi giá trị mới | Gắn giá trị bằng `setXxx` |
+| Property not present | Keep existing value | Do not update that column |
+| Property present with `null` | Clear value, if schema allows | `SET column = NULL` or `setNull` on parameter |
+| Property present with a value | Write new value | Bind value with `setXxx` |
 
-Không nên mặc định một biến nullable đủ mô tả cả “không gửi trường” và “đã gửi trường null”. Có thể dùng DTO chứa cờ hiện diện, mô hình patch riêng hoặc cấu trúc giữ được thông tin trường có xuất hiện hay không.
+Do not assume a single nullable variable suffices to represent both "field not sent" and "field sent as null". Use a DTO with presence flags, a dedicated patch model, or a structure that preserves whether the field appeared.
 
-## 10. Gán `NULL` với dữ liệu ngày giờ, số thập phân và kiểu đặc biệt
+## 10. Binding `NULL` for date/time, decimal, and special types
 
-### 10.1. Ngày giờ
+### 10.1. Date and time
 
-Phân biệt `DATE` (ngày), `TIME` (giờ) và `TIMESTAMP` (ngày giờ) khi chọn kiểu `NULL`:
+Distinguish `DATE` (date), `TIME` (time), and `TIMESTAMP` (date-time) when selecting a `NULL` type:
 
 ```java
 ps.setNull(1, Types.DATE);       // leave_date DATE
@@ -348,33 +348,33 @@ ps.setNull(2, Types.TIME);       // shift_start TIME
 ps.setNull(3, Types.TIMESTAMP);  // scheduled_at TIMESTAMP
 ```
 
-Nếu schema dùng `TIMESTAMP WITH TIME ZONE` và driver hỗ trợ JDBC 4.2 tương ứng, có thể cần `Types.TIMESTAMP_WITH_TIMEZONE`. Không coi mọi kiểu timestamp có cùng cách xử lý múi giờ trên mọi DBMS.
+If the schema uses `TIMESTAMP WITH TIME ZONE` and the driver supports the corresponding JDBC 4.2 mapping, `Types.TIMESTAMP_WITH_TIMEZONE` may be required. Do not assume all timestamp types handle timezones identically across every DBMS.
 
-### 10.2. Số thập phân
+### 10.2. Decimal numbers
 
-Với số tiền hoặc thuế, `DECIMAL(p,s)` thường thích hợp cho dữ liệu có độ chính xác thập phân. Khi chưa có tiền thưởng:
+For money or taxes, `DECIMAL(p,s)` is typically appropriate for data requiring exact decimal precision. When there is no bonus yet:
 
 ```java
 ps.setNull(1, Types.DECIMAL);
 ```
 
-Khi có giá trị:
+When a value exists:
 
 ```java
 ps.setBigDecimal(1, new java.math.BigDecimal("1250.75"));
 ```
 
-`setNull` không tự quyết định precision/scale của cột. Những ràng buộc này được áp dụng theo kiểu dữ liệu và quy tắc DBMS; ứng dụng vẫn cần kiểm tra phạm vi và quy tắc nghiệp vụ.
+`setNull` does not dictate column precision/scale. Those constraints are enforced by the data type and DBMS rules; the application still needs to validate ranges and business rules.
 
-### 10.3. Array, JSON, UUID và dữ liệu do DBMS định nghĩa
+### 10.3. Array, JSON, UUID, and DBMS-defined data
 
-Các loại như `ARRAY`, `UUID`, JSON/JSONB hoặc enum có thể yêu cầu API và kiểu dữ liệu đặc thù. Chẳng hạn, một DBMS có thể biểu diễn UUID bằng kiểu riêng thay vì `VARCHAR`; nếu chọn `Types.VARCHAR` cho tham số nullable ở đây, đôi khi driver hoặc DBMS từ chối hoặc yêu cầu ép kiểu.
+Types such as `ARRAY`, `UUID`, JSON/JSONB, or enums may require specialized APIs and data types. For example, a DBMS might represent UUIDs with a dedicated type rather than `VARCHAR`; choosing `Types.VARCHAR` for a nullable parameter there may cause the driver or DBMS to reject it or require a cast.
 
-Hướng xử lý là xác định kiểu thực tế trong schema, kiểm tra driver hỗ trợ những mã `Types` và overload nào, rồi viết adapter riêng nếu phải xử lý kiểu vendor-specific. Không nên “thử đại `Types.OTHER`” cho mọi trường hợp.
+The right approach is to identify the actual type in the schema, verify which `Types` codes and overloads the driver supports, and write a dedicated adapter if vendor-specific types must be handled. Do not blindly "try `Types.OTHER`" for everything.
 
-## 11. Đọc `SQL NULL` từ `ResultSet` cũng phải đúng cách
+## 11. Reading `SQL NULL` from `ResultSet` also must be done right
 
-Gán `NULL` khi **ghi** và nhận `NULL` khi **đọc** là hai nhiệm vụ khác nhau. JDBC có sự khác biệt quan trọng giữa getter cho kiểu nguyên thủy và getter trả đối tượng:
+Binding `NULL` when **writing** and receiving `NULL` when **reading** are two separate tasks. JDBC has an important difference between primitive getters and object-returning getters:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -390,47 +390,47 @@ try (PreparedStatement ps = connection.prepareStatement(
                     rs.getBigDecimal("bonus_amount");
 
             System.out.println(managerIsNull
-                    ? "Chưa có người quản lý"
-                    : "Quản lý ID: " + managerId);
-            System.out.println("Thưởng: " + bonus);
+                    ? "No manager assigned"
+                    : "Manager ID: " + managerId);
+            System.out.println("Bonus: " + bonus);
         }
     }
 }
 ```
 
-Nếu `manager_id` là SQL `NULL` thì `getLong(...)` trả về `0`; **chỉ** `rs.wasNull()` ngay sau lần đọc đó phân biệt được “thiếu giá trị” với “giá trị thật bằng 0”. `wasNull()` nói về **cột vừa đọc gần nhất**, vì vậy trong ví dụ nó được gọi trước `getBigDecimal`.
+If `manager_id` is SQL `NULL`, `getLong(...)` returns `0`; **only** `rs.wasNull()` immediately after that read distinguishes "missing value" from "actual value 0". `wasNull()` refers to the **most recently read column**, which is why in the example it is called before `getBigDecimal`.
 
-Với getter đối tượng như `getBigDecimal` hoặc `getString`, SQL `NULL` thường được trả về thành Java `null`. JDBC còn hỗ trợ `getObject(..., Class<T>)` cho một số kiểu và driver; cần kiểm tra khả năng hỗ trợ nếu muốn ánh xạ trực tiếp sang `Long`, `LocalDate` hoặc các kiểu riêng.
+For object getters like `getBigDecimal` or `getString`, SQL `NULL` is generally returned as Java `null`. JDBC also supports `getObject(..., Class<T>)` for certain types and drivers; check support if you want direct mapping to `Long`, `LocalDate`, or specialized types.
 
-## 12. Lỗi thường gặp và cách xác định nguyên nhân
+## 12. Common errors and root-cause diagnosis
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Driver báo không xác định kiểu của tham số NULL | Dùng `setObject(index, null)` hoặc SQL thiếu ngữ cảnh kiểu | Dùng `setNull(index, Types.X)`; kiểm tra kiểu SQL và cast phù hợp |
-| Lỗi chuyển đổi kiểu hoặc `SQLException` khi bind | Mã `Types` không phù hợp cột hay driver | Đối chiếu schema, driver, mã kiểu SQL thực tế |
-| Cột chứa chuỗi `"NULL"` | Truyền chuỗi thay vì SQL NULL | Dùng `setNull`, phân biệt chuỗi và giá trị thiếu |
-| Query không trả hàng khi tìm cột bằng NULL | Dùng `WHERE column = ?` với tham số NULL | Dùng `IS NULL` hoặc câu SQL có ngữ nghĩa đúng |
-| Vi phạm `NOT NULL` | Cố gán NULL vào cột không cho phép | Kiểm tra đầu vào, schema và quy tắc nghiệp vụ |
-| Giá trị DEFAULT không được dùng | Gắn NULL tường minh trong INSERT | Bỏ cột hoặc dùng `DEFAULT` theo cú pháp DBMS |
-| Tham số đầu tiên không được gắn như dự định | Đếm vị trí `?` từ 0 hoặc sai thứ tự | Đếm từ 1, gắn mọi tham số trước execute |
-| Đọc cột nullable ra số 0 gây hiểu nhầm | Dùng `getInt/getLong` mà bỏ qua `wasNull` | Gọi `wasNull()` ngay sau getter đó |
-| SQL đặc thù như UUID/JSONB không nhận `VARCHAR` | Kiểu riêng cần binding/cast riêng của DBMS | Theo tài liệu driver và schema thực tế |
-| PATCH có trường bị xóa ngoài ý muốn | Nhầm “không xuất hiện” với “xuất hiện có null” | Mô hình hóa rõ ba trạng thái cập nhật |
+| Driver reports unknown type for NULL parameter | Using `setObject(index, null)` or SQL lacks type context | Use `setNull(index, Types.X)`; check SQL type and add cast if needed |
+| Type conversion error or `SQLException` during bind | `Types` code mismatches column or driver | Check schema, driver, and actual SQL type code |
+| Column stores the string `"NULL"` | Passed string instead of SQL NULL | Use `setNull`, distinguish strings from missing values |
+| Query returns no rows when matching NULL column | Used `WHERE column = ?` with a NULL parameter | Use `IS NULL` or SQL with the right semantics |
+| `NOT NULL` violation | Attempted to bind NULL into a non-nullable column | Check inputs, schema, and business rules |
+| DEFAULT value is not used | Explicitly bound NULL in INSERT | Omit the column or use `DEFAULT` per DBMS syntax |
+| First parameter not bound as intended | Counted `?` from 0 or wrong order | Count from 1, bind all parameters before execute |
+| Reading nullable column gives confusing 0 | Used `getInt/getLong` without `wasNull` | Call `wasNull()` immediately after that getter |
+| Vendor types like UUID/JSONB reject `VARCHAR` | Custom type needs DBMS-specific binding/cast | Follow driver docs and actual schema |
+| PATCH clears fields unintentionally | Confused "omitted" with "present as null" | Explicitly model three-state updates |
 
-Khi JDBC ném `SQLException`, có thể quan sát `getSQLState()`, `getErrorCode()` và `getMessage()`, đồng thời ghi lại **loại kiểu SQL và vị trí tham số** ở mức log an toàn. Tránh log giá trị nhạy cảm hoặc thông tin đăng nhập cơ sở dữ liệu. SQLState và mã lỗi cụ thể phụ thuộc driver và DBMS.
+When JDBC throws a `SQLException`, inspect `getSQLState()`, `getErrorCode()`, and `getMessage()`, and log the **SQL type and parameter position** at a safe logging level. Avoid logging sensitive values or database credentials. Exact SQLState and error codes depend on the driver and DBMS.
 
-## 13. Một quy trình gắn tham số nullable đáng tin cậy
+## 13. A reliable workflow for binding nullable parameters
 
-Trước khi viết lệnh `setNull`, thực hiện lần lượt:
+Before writing a `setNull` call, follow these steps in order:
 
-1. **Xác định ý nghĩa nghiệp vụ của null.** Trường không có giá trị, muốn xóa giá trị hay muốn giữ nguyên?
-2. **Đọc schema của cột hoặc kiểu biểu thức SQL.** Ví dụ `BIGINT`, `DECIMAL`, `DATE` hoặc kiểu DBMS tùy biến.
-3. **Chọn mã `java.sql.Types` tương ứng.** Ưu tiên `Types.BIGINT` cho BIGINT, `Types.DECIMAL` cho DECIMAL, `Types.DATE` cho DATE.
-4. **Nếu Java value là null, gọi `setNull`; nếu không, gọi `setXxx` tương ứng.** Không chuyển dữ liệu thành chuỗi một cách tùy tiện.
-5. **Xem lại vị trí `?` và điều kiện SQL.** Đặc biệt không dùng `= ?` để tìm cột bằng SQL NULL.
-6. **Kiểm tra constraint và hành vi driver bằng tình huống thật.** Bao gồm NOT NULL, DEFAULT, kiểu vendor-specific và dữ liệu ngày giờ.
+1. **Determine the business meaning of null.** Is the field absent, cleared, or left unchanged?
+2. **Check the column schema or SQL expression type.** For example, `BIGINT`, `DECIMAL`, `DATE`, or a custom DBMS type.
+3. **Choose the matching `java.sql.Types` code.** Prefer `Types.BIGINT` for BIGINT, `Types.DECIMAL` for DECIMAL, `Types.DATE` for DATE.
+4. **If the Java value is null, call `setNull`; otherwise call the matching `setXxx`.** Do not arbitrarily convert values to strings.
+5. **Review `?` positions and SQL conditions.** Especially avoid `= ?` to match SQL NULL.
+6. **Verify constraints and driver behavior with real scenarios.** Include NOT NULL, DEFAULT, vendor-specific types, and date/time values.
 
-Để code ngắn gọn hơn mà vẫn rõ kiểu dữ liệu, có thể viết một helper nhỏ cho từng trường hợp thường dùng:
+To keep code concise while keeping types explicit, you can write small helpers for common cases:
 
 ```java
 import java.sql.PreparedStatement;
@@ -462,34 +462,34 @@ public final class NullableBindings {
 }
 ```
 
-Tên helper nhắc lại kiểu SQL cần gắn. Tuy nhiên, không dùng `setNullableLong` cho một cột `INTEGER` chỉ vì mã Java được lưu trong `Long`: **schema SQL vẫn là nguồn xác định loại dữ liệu của tham số**.
+The helper name reiterates the SQL type being bound. However, do not use `setNullableLong` for an `INTEGER` column just because Java holds the ID in a `Long`: **the SQL schema remains the source of truth for the parameter's data type**.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Cột `manager_id BIGINT` nullable; biến Java `Long managerId` bằng `null`. Gắn giá trị thế nào?
+**Question 1.** Column `manager_id BIGINT` is nullable; Java variable `Long managerId` is `null`. How should it be bound?
 
-**Trả lời:** Gọi `statement.setNull(index, Types.BIGINT)` tại đúng vị trí tham số; nếu khác null dùng `setLong(index, managerId)`.
+**Answer:** Call `statement.setNull(index, Types.BIGINT)` at the exact parameter position; if non-null, use `setLong(index, managerId)`.
 
-**Câu 2.** `setString(index, "NULL")` có ghi SQL NULL không?
+**Question 2.** Does `setString(index, "NULL")` write SQL NULL?
 
-**Trả lời:** Không. Đây là chuỗi chứa bốn ký tự, khác SQL NULL. Dùng `setNull(index, Types.VARCHAR)` nếu ý định là giá trị thiếu.
+**Answer:** No. That is a four-character string, distinct from SQL NULL. Use `setNull(index, Types.VARCHAR)` if the intent is a missing value.
 
-**Câu 3.** Vì sao `WHERE manager_id = ?` với tham số SQL NULL không trả các hàng có `manager_id IS NULL`?
+**Question 3.** Why does `WHERE manager_id = ?` with an SQL NULL parameter fail to return rows where `manager_id IS NULL`?
 
-**Trả lời:** So sánh bằng với NULL có giá trị `UNKNOWN` trong logic ba giá trị SQL; dùng `IS NULL` để lọc các hàng thiếu giá trị.
+**Answer:** Equality comparison with NULL yields `UNKNOWN` in SQL three-valued logic; use `IS NULL` to filter rows missing a value.
 
-**Câu 4.** Cột có `DEFAULT 'vi'`. Nếu `INSERT` gắn NULL tường minh, DBMS có tự áp dụng DEFAULT không?
+**Question 4.** A column has `DEFAULT 'vi'`. If an `INSERT` explicitly binds NULL, does the DBMS automatically apply DEFAULT?
 
-**Trả lời:** Không mặc định. Gắn NULL là yêu cầu lưu NULL. Muốn dùng default cần bỏ cột khỏi danh sách chèn hoặc dùng cú pháp DEFAULT thích hợp.
+**Answer:** Not by default. Binding NULL requests storing NULL. To use the default, omit the column from the insert column list or use appropriate `DEFAULT` syntax.
 
-**Câu 5.** Có thể dùng `setObject(index, null)` cho mọi kiểu dữ liệu không?
+**Question 5.** Can `setObject(index, null)` be used for all data types?
 
-**Trả lời:** Không nên giả định. Thiếu kiểu đích có thể gây khó suy diễn; ưu tiên `setNull(index, Types.X)` hoặc overload `setObject` có kiểu SQL tường minh.
+**Answer:** Do not assume so. Lacking a target type can hinder type inference; prefer `setNull(index, Types.X)` or a `setObject` overload with an explicit SQL type.
 
-**Câu 6.** `rs.getInt("bonus_count")` trả 0. Làm sao biết là SQL NULL hay số 0 thật?
+**Question 6.** `rs.getInt("bonus_count")` returns 0. How do you tell whether it was SQL NULL or an actual 0?
 
-**Trả lời:** Gọi ngay `rs.wasNull()` sau lần đọc `getInt` đó. Nó trả `true` nếu cột vừa đọc là SQL NULL.
+**Answer:** Call `rs.wasNull()` immediately after that `getInt` call. It returns `true` if the column just read was SQL NULL.
 
-## 15. Ghi nhớ
+## 15. Takeaway
 
-**SQL NULL không tự mang thông tin kiểu dữ liệu rõ ràng từ biến Java `null`.** Trong truy vấn tham số JDBC, `PreparedStatement.setNull(index, Types.X)` giúp biểu thị đúng cả **giá trị trống** và **kiểu SQL đích**. Hãy chọn mã `Types` dựa trên schema, sử dụng `setXxx` khi có dữ liệu, phân biệt `IS NULL` với `= ?`, và kiểm tra constraint/DEFAULT của DBMS. Những thói quen này giúp mã truy cập dữ liệu quan hệ chính xác, dễ đọc và ít phụ thuộc vào suy luận kiểu ngầm của driver.
+**SQL NULL does not carry explicit data-type information from a Java `null` variable on its own.** In JDBC parameterized queries, `PreparedStatement.setNull(index, Types.X)` accurately conveys both the **empty value** and the **target SQL type**. Choose `Types` codes from the schema, use `setXxx` when a value is present, distinguish `IS NULL` from `= ?`, and verify DBMS constraints and `DEFAULT` behavior. These habits keep relational data access code accurate, readable, and less dependent on implicit driver type inference.

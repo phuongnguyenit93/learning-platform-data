@@ -1,72 +1,72 @@
-# Ảnh hưởng của trạng thái phiên và resume đến việc đổi máy chủ
+# Impact of Session State and Resume on Switching Servers
 
-## Bối cảnh: kết nối lại không đồng nghĩa có thể tiếp tục cùng phiên
+## Context: Reconnecting Does Not Mean Resuming the Same Session
 
-RSocket giữ kết nối hai chiều và cho phép nhiều interaction cùng chạy trên một connection. Trong triển khai có cân bằng tải, load balancer thường chọn một node khi client mở TCP hoặc WebSocket connection. Các stream RSocket sau đó được multiplex trên connection đó và cùng đi tới node đã được chọn.
+RSocket keeps a bidirectional connection open and allows multiple interactions to run concurrently on one connection. In a load-balanced deployment, the load balancer typically picks a node when the client opens the TCP or WebSocket connection. Subsequent RSocket streams are multiplexed on that connection and all go to the selected node.
 
-Khi connection bị đứt, client có thể kết nối lại. Nhưng nếu kết nối mới được chuyển tới node khác, node mới có thể không biết phiên RSocket cũ, không có bộ đệm frame chưa được xác nhận và không giữ trạng thái cần để tiếp tục các stream đang chạy.
+When the connection drops, the client can reconnect. However, if the new connection is routed to a different node, the new node may not know the old RSocket session, lack the buffer of unacknowledged frames, and not hold the state needed to continue running streams.
 
-RSocket Resume cho phép hai peer khôi phục một session sau khi transport bị gián đoạn, trong giới hạn trạng thái Resume còn được lưu giữ. Để Resume thành công, node nhận kết nối lại phải tìm được trạng thái phiên tương ứng. Điều này tạo ra yêu cầu trực tiếp với chiến lược cân bằng tải:
+RSocket Resume enables two peers to restore a session after a transport interruption, within the bounds of retained Resume state. For Resume to succeed, the node accepting the reconnection must find the corresponding session state. This imposes direct requirements on the load-balancing strategy:
 
-- Giữ client quay lại đúng node đang sở hữu session.
-- Hoặc chia sẻ/khôi phục trạng thái Resume giữa các node theo cách nhất quán.
-- Nếu không thể Resume, tạo session mới và khôi phục tiến trình nghiệp vụ bằng cursor hoặc checkpoint ở tầng ứng dụng.
+- Route the client back to the exact node owning the session.
+- Or share/restore Resume state across nodes consistently.
+- If Resume is impossible, create a new session and recover business progress via an application-layer cursor or checkpoint.
 
-Bài học này phân biệt connection affinity, trạng thái session RSocket và trạng thái nghiệp vụ; giải thích quá trình Resume khi client đổi backend; so sánh sticky session với shared state; và trình bày cách thiết kế failover, timeout, rolling deployment và kiểm thử.
+This lesson distinguishes connection affinity, RSocket session state, and application state; explains the Resume flow when a client switches backends; compares sticky sessions against shared state; and shows how to design failover, timeouts, rolling deployments, and testing.
 
-## 1. Phân biệt connection, RSocket session và trạng thái ứng dụng
+## 1. Distinguishing Connection, RSocket Session, and Application State
 
-Ba lớp trạng thái có vòng đời và cách phục hồi khác nhau.
+Three layers of state have different lifecycles and recovery mechanisms.
 
-| Lớp | Nội dung | Phạm vi tồn tại |
+| Layer | Contents | Lifetime Scope |
 |---|---|---|
-| Transport connection | TCP socket hoặc WebSocket đang mở, địa chỉ peer và trạng thái mạng | Từ lúc connect đến khi transport đóng |
-| RSocket session | Resume token, vị trí frame, buffer gửi/nhận và trạng thái interaction cần cho Resume | Trong thời gian session còn hiệu lực |
-| Application state | Danh tính người dùng, subscription, cursor, checkpoint, transaction, công việc đang chạy | Theo hợp đồng và kho lưu trữ của ứng dụng |
+| Transport connection | Open TCP socket or WebSocket, peer address, and network state | From connect until transport closes |
+| RSocket session | Resume token, frame positions, send/receive buffers, and interaction state needed for Resume | While the session remains valid |
+| Application state | User identity, subscriptions, cursors, checkpoints, transactions, in-flight work | Per application contract and storage |
 
-Một transport connection có thể bị đóng trong khi RSocket session vẫn còn khả năng Resume. Ngược lại, session có thể hết hạn dù client vẫn có thể mở một transport connection mới.
+A transport connection can close while the RSocket session still remains resumable. Conversely, the session can expire even though the client can still open a new transport connection.
 
-RSocket session cũng không phải bản sao toàn bộ trạng thái Java của ứng dụng. Resume không tự khôi phục:
+An RSocket session is also not a snapshot of all Java application state. Resume does not automatically restore:
 
-- Đối tượng trong heap của node cũ.
-- Một transaction database đang mở.
-- Subscription tới Kafka hoặc broker nếu subscription đó chỉ tồn tại trong process cũ.
-- Requester registry hoặc cache riêng của node.
-- Công việc nghiệp vụ đã chạy dở nhưng chưa lưu trạng thái.
-- Checkpoint mà ứng dụng chưa ghi bền vững.
+- Objects in the old node's heap.
+- An open database transaction.
+- Subscriptions to Kafka or a broker if those subscriptions existed only inside the old process.
+- Node-local requester registries or caches.
+- Partially executed business work whose state has not been persisted.
+- Checkpoints the application has not durably written.
 
-Các trạng thái đó cần được quản lý riêng. Vì vậy, thiết kế HA phải trả lời hai câu hỏi: có thể tiếp tục session giao thức không, và nếu không thể thì ứng dụng có thể tiếp tục nghiệp vụ từ đâu?
+Those states must be managed separately. Thus, an HA design must answer two questions: can the protocol session be resumed, and if not, where can the application resume business processing?
 
-## 2. Load balancer chọn node ở cấp connection
+## 2. Load Balancers Select Nodes at the Connection Level
 
-Một RSocket connection có thể mang nhiều request-response, fire-and-forget, request-stream và request-channel. Với TCP proxy hoặc WebSocket proxy thông thường, load balancer chọn backend khi thiết lập transport connection.
+A single RSocket connection can carry many request-response, fire-and-forget, request-stream, and request-channel interactions. With a standard TCP proxy or WebSocket proxy, the load balancer picks a backend when establishing the transport connection.
 
 ~~~mermaid
 flowchart TD
     C["RSocket Client"] --> LB["Load Balancer"]
     LB -->|Connection A| N1["Node A"]
     LB -->|Connection B| N2["Node B"]
-    N1 --> S1["Nhiều RSocket stream trên connection A"]
-    N2 --> S2["Nhiều RSocket stream trên connection B"]
+    N1 --> S1["Multiple RSocket streams on connection A"]
+    N2 --> S2["Multiple RSocket streams on connection B"]
 ~~~
 
-Các stream trên cùng một connection không tự động được chia sang các node khác nhau. Chúng được multiplex qua connection và được xử lý bởi peer ở đầu bên kia của connection.
+Streams on the same connection are not automatically split across different nodes. They are multiplexed over the connection and processed by the peer at the other end of that connection.
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- Cân bằng tải thường xảy ra khi tạo connection mới.
-- Một connection tồn tại lâu có thể giữ tải trên node ban đầu trong thời gian dài.
-- Số connection không phản ánh đầy đủ tải CPU, số stream hoặc throughput.
-- Khi connection bị ngắt và client reconnect, load balancer có thể chọn node khác.
-- Việc chọn node khác không tự động chuyển session state từ node cũ.
+- Load balancing usually happens when creating a new connection.
+- A long-lived connection can pin load onto the original node for a long time.
+- Connection count does not fully reflect CPU load, stream count, or throughput.
+- When a connection drops and the client reconnects, the load balancer may select a different node.
+- Selecting a different node does not automatically transfer session state from the old node.
 
-Không nên coi một TCP load balancer là bộ định tuyến từng RSocket route. Nếu muốn phân phối từng interaction sang nhiều backend, cần một kiến trúc proxy hoặc gateway hiểu giao thức và có mô hình quản lý session phù hợp.
+Do not treat a TCP load balancer as an individual RSocket route router. Distributing individual interactions across multiple backends requires a protocol-aware proxy or gateway architecture with an appropriate session management model.
 
-## 3. Điều gì xảy ra khi client reconnect và gửi RESUME?
+## 3. What Happens When a Client Reconnects and Sends RESUME?
 
-Khi Resume được bật và transport bị gián đoạn, client có thể mở transport mới rồi yêu cầu tiếp tục session cũ. Hai peer dùng resume token và vị trí frame để xác định trạng thái nào đã được peer nhận.
+When Resume is enabled and the transport is interrupted, the client can open a new transport and request to continue the old session. Both peers use the resume token and frame positions to determine what state the peer has already received.
 
-Luồng khái quát:
+General flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -75,78 +75,78 @@ sequenceDiagram
     participant A as Node A
     participant B as Node B
 
-    C->>LB: Kết nối ban đầu
+    C->>LB: Initial connection
     LB->>A: TCP/WebSocket connection
-    C->>A: SETUP + Resume được cấu hình
-    A-->>C: Session hoạt động
-    C->>A: Nhiều RSocket interaction
-    Note over C,A: Transport bị gián đoạn
-    C->>LB: Mở transport mới và yêu cầu RESUME
-    LB->>B: Chọn backend khác
-    C->>B: RESUME token + vị trí frame
-    B->>B: Tìm trạng thái session
-    alt B có trạng thái Resume hợp lệ
+    C->>A: SETUP + Resume configured
+    A-->>C: Session active
+    C->>A: Multiple RSocket interactions
+    Note over C,A: Transport interrupted
+    C->>LB: Open new transport and request RESUME
+    LB->>B: Select different backend
+    C->>B: RESUME token + frame positions
+    B->>B: Look up session state
+    alt B has valid Resume state
         B-->>C: RESUME_OK
-        B-->>C: Phát lại frame còn thiếu
-        C-->>B: Tiếp tục session
-    else B không có trạng thái session
-        B-->>C: RESUME_REJECTED hoặc lỗi Resume
-        C->>LB: Tạo session mới
-        C->>B: SETUP mới và khôi phục nghiệp vụ
+        B-->>C: Replay missing frames
+        C-->>B: Continue session
+    else B lacks session state
+        B-->>C: RESUME_REJECTED or Resume error
+        C->>LB: Create new session
+        C->>B: New SETUP and business recovery
     end
 ~~~
 
-Resume không chỉ là reconnect TCP. Client phải gửi thông tin Resume theo giao thức; server phải tìm được session tương ứng và có đủ trạng thái để tiếp tục.
+Resume is more than TCP reconnect. The client must send protocol-level Resume information; the server must locate the matching session and hold enough state to continue.
 
-Nếu node B không có session state của node A, nó không thể tự suy ra buffer và vị trí frame chỉ từ việc client gửi lại một token. Trong trường hợp đó, Resume bị từ chối hoặc không thể hoàn tất. Client cần xử lý kết quả này bằng fallback phù hợp.
+If node B lacks node A's session state, it cannot reconstruct buffers and frame positions merely from a token resent by the client. In that case, Resume is rejected or cannot complete. The client must handle that result with an appropriate fallback.
 
-### Frame nào có thể được phát lại?
+### Which Frames Can Be Replayed?
 
-Resume sử dụng vị trí frame mà mỗi peer đã nhận để xác định phần dữ liệu cần truyền lại. Các frame còn nằm trong buffer Resume và chưa được peer xác nhận ở cấp giao thức có thể được phát lại.
+Resume uses the frame positions received by each peer to identify what data needs retransmission. Frames still in the Resume buffer and not yet acknowledged at the protocol layer by the peer can be replayed.
 
-Đây là phục hồi ở tầng giao thức. Nó không có nghĩa mọi event đã được commit vào database của consumer. Một payload có thể đã đến ứng dụng nhưng process crash trước khi commit; hoặc ứng dụng đã commit nhưng trạng thái nhận frame chưa được bảo toàn như mong đợi trong tình huống lỗi. Vì vậy, dữ liệu nghiệp vụ vẫn cần event ID, idempotency và checkpoint nếu không được phép mất hoặc lặp tác dụng phụ.
+This is protocol-level recovery. It does not mean every event has been committed to the consumer's database. A payload may have reached the application, yet the process crashed before committing; or the application committed, yet frame reception state was not preserved as expected during a failure. Therefore, business data still requires event IDs, idempotency, and checkpoints if losing or duplicating side effects is unacceptable.
 
-## 4. Những trạng thái cần có để Resume thành công
+## 4. State Required for Successful Resume
 
-Một session có thể cần lưu các thông tin như:
+A session may need to retain information such as:
 
-- Resume token nhận diện session.
-- Vị trí frame gửi và nhận ở mỗi hướng.
-- Buffer các frame đã gửi nhưng chưa được peer xác nhận.
-- Thông tin cần thiết để tiếp tục các interaction đang mở.
-- Trạng thái timeout, session duration và giới hạn buffer.
-- Các thông tin giao thức khác mà implementation sử dụng để khôi phục session.
+- Resume token identifying the session.
+- Sent and received frame positions in each direction.
+- Buffer of sent frames not yet acknowledged by the peer.
+- Information needed to continue open interactions.
+- Timeout state, session duration, and buffer limits.
+- Other protocol state used by the implementation to restore the session.
 
-Chi tiết cấu trúc phụ thuộc implementation RSocket. Ứng dụng không nên tự tạo một bản ghi đơn giản chỉ chứa token rồi giả định đã sao lưu đủ session state.
+Exact data structures depend on the RSocket implementation. Applications should never create a naive record holding only the token and assume full session state has been backed up.
 
-### Resume store mặc định và shared store
+### Default Resume Store vs. Shared Store
 
-Nếu Resume store chỉ nằm trong bộ nhớ của node, session chỉ có thể được tiếp tục khi reconnect quay lại node còn giữ trạng thái đó và trạng thái chưa hết hạn.
+If the Resume store resides only in node memory, a session can only resume when a reconnect returns to the node still holding that state and before the state expires.
 
-Muốn hỗ trợ reconnect sang node khác, implementation cần có cơ chế chia sẻ hoặc khôi phục trạng thái Resume giữa các node. Một số implementation cung cấp SPI hoặc extension để thay Resume store; khả năng dùng shared store và các yêu cầu dữ liệu cụ thể phụ thuộc phiên bản.
+To support reconnecting to a different node, the implementation needs a mechanism to share or restore Resume state across nodes. Some implementations expose an SPI or extension to replace the Resume store; shared-store support and exact data requirements depend on the version.
 
-Shared store phải lưu đủ thông tin mà implementation cần, không chỉ một mapping token sang node. Nếu session buffer hoặc frame position không được chia sẻ đúng, node đích vẫn không thể Resume an toàn.
+A shared store must retain everything the implementation requires, not just a token-to-node mapping. If session buffers or frame positions are not shared properly, the target node still cannot Resume safely.
 
-### Yêu cầu nhất quán của shared state
+### Consistency Requirements for Shared State
 
-Shared store phải xử lý đúng các thao tác cạnh tranh:
+A shared store must handle concurrent operations properly:
 
-- Ghi frame mới và cập nhật vị trí gửi.
-- Ghi nhận frame peer đã nhận.
-- Xóa dữ liệu đã được xác nhận.
-- Đọc và khôi phục session khi reconnect.
-- Ngăn hai node cùng nhận quyền sở hữu một session.
-- Hết hạn session và giải phóng buffer.
+- Writing new frames and updating send positions.
+- Recording frames received by the peer.
+- Evicting acknowledged data.
+- Reading and restoring the session upon reconnect.
+- Preventing two nodes from claiming ownership of the same session simultaneously.
+- Expiring sessions and freeing buffers.
 
-Nếu replication bất đồng bộ làm node B đọc trạng thái cũ, B có thể replay thiếu hoặc sai frame. Nếu hai node cùng xử lý một token, chúng có thể ghi đè trạng thái của nhau. Cần atomic ownership hoặc lease, cập nhật có thứ tự và chính sách fencing phù hợp.
+If asynchronous replication causes node B to read stale state, B may replay missing or wrong frames. If two nodes process the same token concurrently, they can overwrite each other's state. Atomic ownership or leases, ordered updates, and proper fencing policies are required.
 
-Không tự triển khai shared Resume store bằng một bảng key-value đơn giản nếu chưa hiểu đầy đủ contract của implementation. Resume store là một phần của protocol state, nên lỗi nhất quán có thể gây lỗi khó phục hồi hơn một lần reconnect thất bại.
+Never build a custom shared Resume store out of a simple key-value table without fully understanding the implementation's contract. The Resume store is part of protocol state, so consistency bugs can cause failures harder to recover from than a failed reconnect.
 
-## 5. Chiến lược 1: sticky session hoặc connection affinity
+## 5. Strategy 1: Sticky Sessions or Connection Affinity
 
-Sticky session cố gắng đưa các lần reconnect của cùng client về node ban đầu.
+Sticky sessions attempt to route reconnects from the same client back to its original node.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -156,31 +156,31 @@ flowchart LR
     LB -->|Affinity key B| N2["Node B"]
 ~~~
 
-Nếu Node A vẫn hoạt động và còn session state, client reconnect về Node A có cơ hội Resume thành công mà không cần chia sẻ trạng thái giữa các node.
+If Node A is still running and retains the session state, a client reconnecting to Node A has a chance to Resume successfully without sharing state across nodes.
 
-### Cách tạo affinity
+### Ways to Create Affinity
 
-Tùy transport và hạ tầng, có thể dùng:
+Depending on transport and infrastructure, you can use:
 
-- Cookie affinity cho WebSocket handshake nếu cookie được giữ qua reconnect.
-- Hash theo địa chỉ nguồn hoặc một định danh ổn định do proxy nhìn thấy.
-- TLS client certificate identity nếu proxy có thể sử dụng danh tính đã xác thực.
-- Routing key ở gateway hoặc service discovery.
-- Session directory để ánh xạ một định danh session tới node sở hữu.
+- Cookie affinity for WebSocket handshakes if cookies are preserved across reconnects.
+- Hashing by source address or a stable identifier visible to the proxy.
+- TLS client certificate identity if the proxy can leverage authenticated identities.
+- A routing key at the gateway or service discovery layer.
+- A session directory mapping a session identifier to its owning node.
 
-Không phải cách nào cũng phù hợp với mọi transport. Với TCP proxy thông thường, load balancer không nhìn thấy cookie HTTP. Với WebSocket, cookie có thể được dùng khi handshake nhưng resume token nằm trong frame RSocket sau khi WebSocket đã upgrade. Một HTTP proxy thông thường không thể dựa vào token trong frame để chọn backend nếu nó không hiểu giao thức RSocket.
+Not every method fits every transport. With a standard TCP proxy, the load balancer cannot see HTTP cookies. With WebSocket, cookies can be used during the handshake, whereas the resume token travels inside RSocket frames after the WebSocket has upgraded. A standard HTTP proxy cannot inspect the token inside frames to choose a backend unless it understands the RSocket protocol.
 
-Hash theo source IP cũng có giới hạn: nhiều client có thể dùng chung NAT, địa chỉ IP có thể thay đổi khi chuyển mạng, và một nhóm client có thể dồn tải lên một node.
+Source IP hashing also has limitations: many clients may share a NAT, IP addresses change across network transitions, and a group of clients can skew load onto one node.
 
-### Sticky session không giải quyết node failure
+### Sticky Sessions Do Not Solve Node Failure
 
-Nếu Node A chết, affinity có thể vẫn cố đưa client về A hoặc chọn node khác nhưng node mới không có session state. Sticky session chỉ giúp reconnect quay về cùng owner khi owner còn sống.
+If Node A dies, affinity may still try sending the client to A or route it to another node, yet the new node lacks session state. Sticky sessions only help reconnects return to the owner while the owner is alive.
 
-Vì vậy, sticky session là cách giảm xác suất phải chuyển session giữa node; nó không phải cơ chế HA đầy đủ. Cần có fallback application recovery và có thể cần shared state nếu muốn chịu được mất node.
+Thus, sticky sessions reduce the probability of cross-node session movement; they are not a full HA mechanism. You need fallback application recovery and potentially shared state to survive node loss.
 
-## 6. Chiến lược 2: shared hoặc replicated Resume state
+## 6. Strategy 2: Shared or Replicated Resume State
 
-Trong mô hình này, các node có thể truy cập trạng thái Resume chung. Client reconnect tới Node B; B tìm session bằng token, đọc frame positions và buffer, sau đó tiếp tục session nếu state còn hợp lệ.
+In this model, nodes access shared Resume state. A client reconnects to Node B; B looks up the session by token, reads frame positions and buffers, and continues the session if the state is still valid.
 
 ~~~mermaid
 flowchart TD
@@ -189,140 +189,140 @@ flowchart TD
     LB --> B["Node B"]
     A <--> R["Shared Resume Store"]
     B <--> R
-    A -->|Lưu session state| R
-    B -->|Khôi phục session state| R
+    A -->|Persist session state| R
+    B -->|Restore session state| R
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Client có thể reconnect tới node khác.
-- Node failure ít phụ thuộc vào session state trong heap của node cũ.
-- Có thể drain hoặc thay node trong rolling deployment dễ hơn.
-- Phân phối connection mới linh hoạt hơn.
+- Clients can reconnect to different nodes.
+- Node failures depend less on session state in the old node's heap.
+- Draining or replacing nodes during rolling deployments is easier.
+- Distributing new connections is more flexible.
 
-Đổi lại, shared state tạo thêm yêu cầu về latency, consistency, availability và dung lượng lưu trữ. Mỗi frame có thể làm tăng hoạt động đọc/ghi hoặc buffer tùy implementation. Nếu shared store trở thành bottleneck hoặc bị lỗi, khả năng Resume của toàn cluster cũng bị ảnh hưởng.
+In return, shared state adds latency, consistency, availability, and storage requirements. Every frame may increase reads/writes or buffering depending on the implementation. If the shared store becomes a bottleneck or fails, cluster-wide Resume capability is also affected.
 
-### Không phải mọi shared store đều tương thích
+### Not Every Shared Store Is Compatible
 
-Cần kiểm tra implementation RSocket đang dùng có cho phép tùy chỉnh Resume store hay không, dữ liệu nào phải được lưu và các node cần đồng bộ cấu hình nào. Với RSocket Java, hãy kiểm tra API ResumeStore/ResumeStoreFactory của đúng phiên bản trước khi xây dựng custom store.
+Verify whether your RSocket implementation permits customizing the Resume store, what data must be persisted, and what configurations nodes must synchronize. With RSocket Java, inspect the `ResumeStore`/`ResumeStoreFactory` APIs of your exact version before building a custom store.
 
-Không giả định có thể dùng Redis hoặc database bất kỳ làm Resume store chỉ bằng cách lưu resume token. Store cần đáp ứng semantics của implementation về frame buffer, vị trí và lifecycle session.
+Do not assume any Redis or database instance can act as a Resume store just by storing the resume token. The store must satisfy the implementation's semantics for frame buffers, positions, and session lifecycles.
 
-### Những điều kiện để chia sẻ an toàn
+### Conditions for Safe Sharing
 
-- Tất cả node tương thích về phiên bản giao thức và định dạng Resume state.
-- Resume token không bị ánh xạ nhầm giữa các session.
-- Một session chỉ có một owner hoạt động tại một thời điểm, hoặc store có cơ chế phối hợp an toàn.
-- Ghi vị trí và buffer có thứ tự nhất quán.
-- Session expiry được áp dụng nhất quán trên toàn cluster.
-- Có giới hạn dung lượng cho buffer và số session.
-- Khi store mất dữ liệu hoặc không khả dụng, client có đường fallback rõ ràng.
+- All nodes are compatible on protocol version and Resume state format.
+- Resume tokens cannot collide or mis-map across sessions.
+- A session has only one active owner at a time, or the store enforces safe coordination.
+- Position and buffer writes are consistently ordered.
+- Session expiry is enforced consistently across the cluster.
+- Capacity limits exist for buffers and session counts.
+- When the store loses data or is unavailable, clients have a clear fallback path.
 
-## 7. Chiến lược 3: định tuyến reconnect về session owner
+## 7. Strategy 3: Routing Reconnects to the Session Owner
 
-Một kiến trúc khác là duy trì session directory:
+Another architecture maintains a session directory:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| session key/token reference | Định danh session theo cách an toàn |
-| owner node | Node đang giữ session |
-| lease/heartbeat | Xác định owner còn sống |
-| expiresAt | Hạn sử dụng của mapping |
-| generation/fencing token | Ngăn owner cũ tiếp tục ghi sau khi bị thay thế |
+| session key/token reference | Safely identifies the session |
+| owner node | Node currently holding the session |
+| lease/heartbeat | Verifies the owner is still alive |
+| expiresAt | Expiration time of the mapping |
+| generation/fencing token | Prevents an old owner from continuing to write after replacement |
 
-Khi client reconnect, một thành phần định tuyến tìm owner và chuyển connection tới node đó.
+When a client reconnects, a routing component looks up the owner and forwards the connection to that node.
 
-Cách này có thể kết hợp với sticky session. Nếu owner còn sống, reconnect quay lại đúng node. Nếu owner đã chết, directory cần đánh dấu owner không còn hợp lệ và chọn một trong hai đường:
+This can be combined with sticky sessions. If the owner is alive, reconnects return to that node. If the owner has died, the directory marks the owner invalid and takes one of two paths:
 
-1. Khôi phục session từ shared Resume state trên node mới.
-2. Từ chối Resume và yêu cầu client tạo session mới, sau đó khôi phục nghiệp vụ bằng application checkpoint.
+1. Restore the session from shared Resume state on a new node.
+2. Reject Resume and require the client to create a new session, then recover business work via application checkpoints.
 
-### Giới hạn của proxy thông thường
+### Limitations of Standard Proxies
 
-Resume token nằm trong giao thức RSocket, không phải một HTTP header mặc định mà mọi load balancer đều hiểu. Một TCP proxy hoặc WebSocket reverse proxy thông thường không thể tự đọc và định tuyến theo token nếu không terminate/parse giao thức.
+The resume token resides inside the RSocket protocol, not as a default HTTP header understood by every load balancer. A standard TCP proxy or WebSocket reverse proxy cannot read and route on the token itself without terminating/parsing the protocol.
 
-Nếu dùng protocol-aware gateway để đọc token, cần bảo vệ token, tránh ghi log, giới hạn quyền truy cập và bảo đảm gateway không làm sai semantics của TLS hoặc frame. Có thể dùng một routing key riêng được cấp ở tầng kết nối nếu kiến trúc hỗ trợ, nhưng key đó phải được xác thực và liên kết an toàn với session.
+If using a protocol-aware gateway to read tokens, protect the token, avoid logging it, restrict access, and ensure the gateway does not break TLS or frame semantics. You can use a separate routing key issued at the connection layer if the architecture supports it, provided that key is authenticated and securely bound to the session.
 
-## 8. Resume và application recovery giải quyết hai bài toán khác nhau
+## 8. Resume and Application Recovery Solve Two Different Problems
 
-Resume giúp tiếp tục session giao thức và phát lại frame còn nằm trong trạng thái Resume. Application recovery giúp khôi phục công việc nghiệp vụ khi session không thể tiếp tục hoặc khi ứng dụng cần xác nhận dữ liệu đã commit.
+Resume continues a protocol session and replays frames still in Resume state. Application recovery restores business work when the session cannot continue or when the application must verify committed data.
 
-| Tình huống | RSocket Resume | Application recovery |
+| Situation | RSocket Resume | Application Recovery |
 |---|---|---|
-| TCP connection đứt ngắn, session còn state | Có thể tiếp tục session | Có thể không cần tạo subscription mới |
-| Reconnect về node khác không có session state | Thất bại | Mở session mới và đọc từ checkpoint |
-| Node cũ chết, state chỉ ở memory | Không thể khôi phục từ node khác | Khôi phục nếu event log/checkpoint còn |
-| Client đã commit event nhưng ACK nghiệp vụ mất | Resume không chứng minh commit | Deduplicate event và gửi lại ACK |
-| Session hết thời hạn | Không thể Resume session cũ | Resubscribe từ cursor/checkpoint |
-| Application handler hoặc broker consumer bị restart | Không tự khôi phục object nghiệp vụ | Khởi tạo lại từ durable state |
+| Brief TCP drop, session still holds state | Can continue session | May avoid creating new subscriptions |
+| Reconnect to another node lacking session state | Fails | Open new session and read from checkpoint |
+| Old node dies, state was memory-only | Cannot recover on another node | Recover if event log/checkpoint remains |
+| Client committed event but business ACK lost | Resume does not prove commit | Deduplicate event and resend ACK |
+| Session expires | Cannot resume old session | Resubscribe from cursor/checkpoint |
+| Application handler or broker consumer restarts | Does not automatically restore business objects | Reinitialize from durable state |
 
-Một thiết kế bền vững thường kết hợp cả hai:
+A resilient design usually combines both:
 
-1. Dùng Resume để xử lý gián đoạn transport ngắn.
-2. Dùng application checkpoint để tiếp tục khi Resume không còn khả năng.
-3. Dùng event ID và idempotency để chịu được duplicate.
-4. Dùng durable event log hoặc nguồn có cursor để phát lại dữ liệu.
-5. Không coi protocol Resume là bảo đảm exactly-once cho side effect nghiệp vụ.
+1. Use Resume to handle brief transport interruptions.
+2. Use application checkpoints to continue when Resume is no longer possible.
+3. Use event IDs and idempotency to tolerate duplicates.
+4. Use a durable event log or cursor-capable source to replay data.
+5. Never treat protocol Resume as an exactly-once guarantee for business side effects.
 
-Ví dụ, client đang đọc event đến offset 500. Transport bị ngắt và reconnect về node khác. Nếu Resume thành công, session tiếp tục theo frame positions. Nếu Resume thất bại, client mở request-stream mới với cursor ứng dụng đã commit, ví dụ offset 497. Event 498-500 có thể được phát lại; client deduplicate và chỉ xác nhận checkpoint sau khi transaction đã commit.
+For example, a client is reading events up to offset 500. Transport drops and reconnects to a different node. If Resume succeeds, the session continues by frame positions. If Resume fails, the client opens a new request-stream using its committed application cursor, say offset 497. Events 498–500 can be replayed; the client deduplicates and only advances its checkpoint after the transaction commits.
 
-## 9. Thời hạn Resume, buffer và cửa sổ reconnect
+## 9. Resume Retention, Buffers, and Reconnect Windows
 
-Resume chỉ có thể thành công khi trạng thái session còn tồn tại và đủ dữ liệu để tiếp tục. Cần cấu hình các giới hạn có chủ đích:
+Resume can succeed only while session state still exists and holds enough data to continue. Configure explicit bounds:
 
-- **Session duration:** thời gian session được giữ sau khi transport mất kết nối.
-- **Stream timeout:** thời gian một stream có thể chờ hoặc tồn tại theo chính sách implementation.
-- **Resume buffer capacity:** số byte hoặc frame có thể giữ để replay.
-- **Keepalive interval:** chu kỳ kiểm tra peer còn hoạt động.
-- **Reconnect retry window:** khoảng thời gian client tiếp tục thử kết nối lại.
-- **Store retention:** thời gian shared store giữ trạng thái session.
+- **Session duration:** how long a session is kept after transport disconnects.
+- **Stream timeout:** how long a stream may wait or live per implementation policy.
+- **Resume buffer capacity:** how many bytes or frames can be retained for replay.
+- **Keepalive interval:** cadence for checking peer liveness.
+- **Reconnect retry window:** how long the client keeps attempting to reconnect.
+- **Store retention:** how long a shared store retains session state.
 
-Các giới hạn cần tương thích. Nếu client retry trong 10 phút nhưng server chỉ giữ session 2 phút, phần lớn retry sẽ không thể Resume. Nếu giữ session quá lâu, buffer và metadata của nhiều session có thể chiếm bộ nhớ hoặc dung lượng store.
+Bounds must align. If the client retries for 10 minutes while the server retains sessions for only 2 minutes, most retries will fail to Resume. If sessions are held too long, buffers and metadata across many sessions can exhaust memory or store capacity.
 
-### Ước lượng buffer
+### Buffer Estimation
 
-Một ước lượng sơ bộ cho buffer gửi là:
+A rough estimate for the send buffer is:
 
 \[
 B \approx \lambda \times \bar{s} \times T
 \]
 
-Trong đó:
+Where:
 
-- \(\lambda\): tốc độ frame hoặc payload được tạo mỗi giây.
-- \(\bar{s}\): kích thước trung bình của mỗi frame.
-- \(T\): khoảng thời gian cần giữ dữ liệu để Resume.
+- \(\lambda\): rate of frames or payloads generated per second.
+- \(\bar{s}\): average size per frame.
+- \(T\): duration data must be retained for Resume.
 
-Ví dụ, nếu một session tạo 100 payload/giây, mỗi payload trung bình 2 KB và giữ dữ liệu 30 giây, buffer lý thuyết khoảng 6 MB cho session đó, chưa tính overhead và metadata. 1.000 session ở mức này có thể cần khoảng 6 GB nếu mọi session đều giữ buffer tối đa. Cần đo bằng workload thực và áp dụng giới hạn, vì không phải mọi frame đều nằm trong buffer cùng lúc.
+For example, if one session produces 100 payloads/second averaging 2 KB each and retains data for 30 seconds, the theoretical buffer is roughly 6 MB for that session, excluding overhead and metadata. 1,000 sessions at this rate could require about 6 GB if every session holds its maximum buffer. Measure with real workloads and enforce caps, since not every frame sits in the buffer simultaneously.
 
-### Khi buffer đầy
+### When the Buffer Fills Up
 
-Nếu peer bị mất kết nối lâu hoặc tạo dữ liệu nhanh hơn khả năng xác nhận, buffer có thể đạt giới hạn. Implementation có thể từ chối thêm dữ liệu, kết thúc session hoặc khiến Resume không thể tiếp tục tùy chính sách. Không nên giả định buffer sẽ tự mở rộng vô hạn.
+If the peer stays disconnected too long or produces data faster than acknowledgments arrive, the buffer can hit its limit. Depending on policy, the implementation may reject more data, terminate the session, or make Resume impossible. Never assume the buffer grows without limit.
 
-Ứng dụng cần có metrics về buffer occupancy, số session gần chạm giới hạn, Resume rejection và fallback recovery.
+Applications need metrics for buffer occupancy, sessions approaching limits, Resume rejections, and fallback recoveries.
 
-## 10. Cấu hình client, server và load balancer
+## 10. Configuring Client, Server, and Load Balancer
 
-Resume phải được cấu hình ở cả hai peer theo API và khả năng của implementation. Client cần bật Resume và reconnect theo retry policy; server cần giữ trạng thái session đủ lâu và cung cấp Resume store phù hợp.
+Resume must be configured on both peers per implementation APIs and capabilities. The client must enable Resume and reconnect under a retry policy; the server must retain session state long enough and supply an appropriate Resume store.
 
-Tên API và cách tạo custom store thay đổi theo phiên bản RSocket Java. Hãy kiểm tra Javadoc của đúng artifact trước khi dùng method hoặc constructor cụ thể; không giả định có một thuộc tính Spring Boot chung tên spring.rsocket.resume.* cho mọi phiên bản.
+API names and custom store creation vary across RSocket Java versions. Check the Javadoc of your exact artifact before using specific methods or constructors; do not assume a universal `spring.rsocket.resume.*` Spring Boot property exists across all versions.
 
-### Các tham số cần thống nhất
+### Parameters to Align
 
-| Thành phần | Tham số/chính sách | Mục tiêu |
+| Component | Parameter/Policy | Goal |
 |---|---|---|
-| Client | Resume enabled | Yêu cầu tiếp tục session khi transport reconnect |
-| Client | Retry có backoff và jitter | Tránh reconnect storm |
-| Client | Resume window | Thời gian tối đa client tiếp tục thử |
-| Server | Resume enabled | Chấp nhận khôi phục session |
-| Server | Session duration | Giữ session state đủ lâu |
-| Server | Resume store | Lưu frame position và buffer theo implementation |
-| Cả hai | Resume token/session contract | Nhận diện đúng session |
-| Load balancer | TCP/WebSocket timeout | Không cắt connection đang hoạt động ngoài dự kiến |
-| Load balancer | Affinity/routing | Đưa reconnect tới owner hoặc node có shared state |
-| Cluster | Node drain và health check | Ngừng nhận connection mới có kiểm soát |
+| Client | Resume enabled | Request session continuation on transport reconnect |
+| Client | Retries with backoff and jitter | Avoid reconnect storms |
+| Client | Resume window | Maximum time client keeps trying |
+| Server | Resume enabled | Allow session restoration |
+| Server | Session duration | Retain session state long enough |
+| Server | Resume store | Persist frame positions and buffers per implementation |
+| Both | Resume token/session contract | Identify the exact session |
+| Load balancer | TCP/WebSocket timeout | Do not drop active connections unexpectedly |
+| Load balancer | Affinity/routing | Route reconnects to the owner or a node with shared state |
+| Cluster | Node drain and health checks | Stop accepting new connections cleanly |
 
-Ví dụ bảng cấu hình ứng dụng minh họa (đây là mô hình tham số của hệ thống, không phải các property Spring Boot chuẩn):
+Illustrative application configuration model (this is a system parameter model, not standard Spring Boot properties):
 
 ~~~yaml
 rsocket:
@@ -342,165 +342,165 @@ rsocket:
     idle-timeout: 90s
 ~~~
 
-Giá trị trên chỉ minh họa. Cần chọn timeout và buffer dựa trên latency, tốc độ phát dữ liệu, thời gian gián đoạn cần chịu đựng và dung lượng cluster.
+The values above are illustrative. Choose timeouts and buffers based on latency, data production rate, outage tolerance duration, and cluster capacity.
 
-### TCP load balancer
+### TCP Load Balancer
 
-Với TCP, load balancer nên:
+For TCP, the load balancer should:
 
-- Giữ nguyên một backend cho mỗi connection đã mở.
-- Cho phép connection sống lâu và có timeout idle phù hợp keepalive.
-- Hỗ trợ reconnect tới owner nếu dùng affinity.
-- Có health check để ngừng gửi connection mới tới node không khỏe.
-- Không cắt đồng loạt mọi connection khi cấu hình hoặc node thay đổi nếu có thể drain có kiểm soát.
+- Keep a single backend for each opened connection.
+- Allow long-lived connections and set idle timeouts compatible with keepalive.
+- Support reconnecting to the owner when affinity is used.
+- Run health checks to stop sending new connections to unhealthy nodes.
+- Avoid dropping all connections simultaneously on config or node changes when controlled draining is possible.
 
-### WebSocket load balancer
+### WebSocket Load Balancer
 
-Với WebSocket, cần hỗ trợ HTTP Upgrade và giữ nguyên connection sau handshake. Cookie hoặc header của handshake có thể hỗ trợ affinity nếu client gửi lại khi reconnect. Tuy nhiên, resume token được trao đổi trong frame RSocket sau khi WebSocket đã mở; proxy HTTP thông thường không tự hiểu token đó.
+For WebSocket, it must support HTTP Upgrade and keep connections intact after the handshake. Handshake cookies or headers can assist affinity if the client resends them on reconnect. However, the resume token is exchanged inside RSocket frames after the WebSocket opens; standard HTTP proxies do not inspect that token automatically.
 
-Hãy kiểm tra idle timeout của proxy, hỗ trợ ping/pong và việc proxy có giữ frame hai chiều đúng cách không. Không giả định một HTTP session hoặc cookie đồng nghĩa với RSocket session Resume.
+Check proxy idle timeouts, ping/pong support, and whether the proxy preserves bidirectional frames properly. Do not assume an HTTP session or cookie is equivalent to RSocket session Resume.
 
-## 11. Rolling deployment và connection draining
+## 11. Rolling Deployments and Connection Draining
 
-RSocket connection thường sống lâu hơn một HTTP request. Khi deploy phiên bản mới, node cũ có thể vẫn giữ nhiều session và stream đang chạy.
+RSocket connections typically outlive HTTP requests. When deploying a new version, old nodes may still hold many active sessions and running streams.
 
-Một quy trình drain có thể gồm:
+A drain procedure can include:
 
-1. Đánh dấu node không nhận connection mới.
-2. Tiếp tục phục vụ connection hiện có trong một khoảng grace period.
-3. Ngừng tạo subscription hoặc công việc mới theo chính sách.
-4. Cho client cơ hội hoàn tất hoặc reconnect có kiểm soát.
-5. Nếu Resume state được chia sẻ, cho phép reconnect tới node mới.
-6. Nếu Resume state chỉ local, client cần fallback application recovery sau khi node cũ đóng.
-7. Đóng connection còn lại trước deadline shutdown.
+1. Mark the node so it does not receive new connections.
+2. Keep serving existing connections during a grace period.
+3. Stop creating new subscriptions or work per policy.
+4. Give clients an opportunity to finish or reconnect cleanly.
+5. If Resume state is shared, allow reconnecting to new nodes.
+6. If Resume state is local only, clients must fall back to application recovery after the old node closes.
+7. Close remaining connections before the shutdown deadline.
 
-Không terminate process ngay khi bắt đầu deploy nếu cần bảo toàn session state trong memory. Nếu buộc phải restart nhanh, hãy thông báo cho client hoặc để client xử lý Resume rejection và resubscribe từ checkpoint.
+Do not terminate the process immediately at deploy start if in-memory session state must be preserved. If a fast restart is unavoidable, notify clients or let clients handle Resume rejection and resubscribe from checkpoints.
 
-### Tránh reconnect storm
+### Avoiding Reconnect Storms
 
-Khi một node bị loại khỏi cluster, hàng nghìn client có thể reconnect gần như đồng thời. Dùng exponential backoff, jitter và giới hạn số lần thử trong một cửa sổ. Server mới cũng cần giới hạn tốc độ accept connection và tốc độ khôi phục session.
+When a node leaves the cluster, thousands of clients may reconnect nearly simultaneously. Use exponential backoff, jitter, and attempt limits within a window. New servers should also cap connection acceptance rates and session restoration rates.
 
-Không retry liên tục với khoảng delay cố định rất ngắn. Điều đó có thể làm node mới quá tải ngay khi vừa khởi động.
+Never retry continuously with a very short fixed delay. That can overload new nodes the moment they start up.
 
-## 12. Cân bằng tải theo connection có thể gây lệch tải
+## 12. Connection-Based Load Balancing Can Skew Load
 
-Vì một connection có thể chứa nhiều stream dài hạn, round-robin theo connection count không nhất thiết cân bằng CPU hoặc throughput.
+Because one connection can carry many long-lived streams, round-robin by connection count does not necessarily balance CPU or throughput.
 
-Ví dụ:
+Example:
 
-| Node | Connection | Active stream | Throughput |
+| Node | Connections | Active streams | Throughput |
 |---|---:|---:|---:|
-| Node A | 100 | 2.000 | 80 MB/s |
+| Node A | 100 | 2,000 | 80 MB/s |
 | Node B | 100 | 300 | 12 MB/s |
 | Node C | 100 | 450 | 18 MB/s |
 
-Số connection bằng nhau nhưng tải khác nhau đáng kể. Khi cân bằng tải, cần đo:
+Connection counts are equal, yet load varies drastically. When balancing load, measure:
 
-- Active connection và active stream.
-- Request/response rate.
+- Active connections and active streams.
+- Request/response rates.
 - Payload bytes per second.
-- CPU, heap và GC pause.
+- CPU, heap, and GC pauses.
 - Resume buffer usage.
-- Shared store latency và error rate.
-- Số reconnect và Resume attempt theo node.
-- Số session đang chờ hoặc bị từ chối Resume.
+- Shared store latency and error rates.
+- Reconnect and Resume attempt counts per node.
+- Pending or rejected Resume sessions.
 
-Có thể giới hạn số stream hoặc tải trên mỗi connection, giới hạn subscription theo principal, hoặc điều chỉnh cách client tạo connection. Tuy nhiên, mở nhiều connection chỉ để cân bằng tải có thể làm tăng chi phí handshake, memory và quản lý session. Hãy đo trước khi thay đổi.
+You can cap streams or load per connection, limit subscriptions per principal, or tune how clients open connections. However, opening many connections just to balance load increases handshake, memory, and session management overhead. Measure before changing.
 
-## 13. Khi nào chọn sticky session, shared state hoặc application recovery?
+## 13. When to Choose Sticky Sessions, Shared State, or Application Recovery?
 
-| Điều kiện | Chiến lược phù hợp |
+| Condition | Appropriate Strategy |
 |---|---|
-| Node ít thay đổi, session ngắn, chấp nhận reconnect mới khi node chết | Sticky session + application recovery |
-| Cần Resume khi transport đứt nhưng node vẫn sống | Affinity về cùng node |
-| Cần chuyển session qua node khác khi node cũ còn sống hoặc đang drain | Shared Resume state hoặc session-owner routing |
-| Cần chịu được node chết hoàn toàn | Shared/replicated Resume state nếu implementation hỗ trợ, cộng application recovery |
-| Không cần giữ stream giao thức, chỉ cần tiếp tục dữ liệu nghiệp vụ | New session + checkpoint/replay có thể đơn giản hơn |
-| Nguồn dữ liệu không có durable log/cursor | Cần thiết kế lại nguồn hoặc chấp nhận giới hạn khôi phục |
+| Nodes rarely change, sessions are short, fresh reconnect on node death is acceptable | Sticky session + application recovery |
+| Need Resume on transport drop while the node stays alive | Affinity to the same node |
+| Need to move sessions across nodes while the old node is alive or draining | Shared Resume state or session-owner routing |
+| Need to survive complete node death | Shared/replicated Resume state if supported by implementation, plus application recovery |
+| No need to keep protocol stream, only need to continue business data | New session + checkpoint/replay can be simpler |
+| Data source lacks a durable log/cursor | Redesign the source or accept recovery limitations |
 
-Không nhất thiết phải triển khai shared Resume store cho mọi hệ thống. Nếu stream có thể mở lại nhanh từ checkpoint và không cần giữ nguyên interaction đang chạy, application recovery có thể đơn giản và đáng tin cậy hơn.
+A shared Resume store is not necessary for every system. If streams can reopen quickly from a checkpoint and keeping the exact running interaction alive is unnecessary, application recovery can be simpler and more reliable.
 
-Ngược lại, nếu cần duy trì session lâu dài với nhiều stream đang mở và muốn tiếp tục frame mà không khởi tạo lại interaction, Resume và session affinity/shared state có giá trị rõ ràng.
+Conversely, if long-lived sessions with many open streams must continue frames without reinitializing interactions, Resume with session affinity/shared state provides clear value.
 
-## 14. Kiểm thử Resume và đổi node
+## 14. Testing Resume and Node Switching
 
-Kiểm thử chỉ với một client/server trên localhost không đủ để chứng minh khả năng Resume qua load balancer. Cần có ít nhất hai node và một proxy hoặc test router có thể thay đổi backend.
+Testing solely with one client/server on localhost does not prove Resume behavior across a load balancer. You need at least two nodes and a proxy or test router capable of switching backends.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Transport đứt rồi reconnect về cùng node | Resume thành công nếu session còn hiệu lực |
-| Reconnect về node khác, không có shared state | Resume bị từ chối hoặc fallback có kiểm soát |
-| Reconnect về node khác có shared Resume state | Resume thành công nếu state nhất quán và còn hạn |
-| Node owner chết, state chỉ ở memory | Không Resume; application recovery tiếp tục từ checkpoint |
-| Node owner chết, shared state còn | Node khác có thể khôi phục nếu implementation hỗ trợ và store đủ state |
-| Session hết retention | Resume bị từ chối, client mở session mới |
-| Resume buffer đầy | Có hành vi giới hạn rõ ràng và metrics |
-| Shared store chậm hoặc lỗi | Không tạo trạng thái session sai; fallback theo policy |
-| Hai reconnect đồng thời dùng cùng token | Chỉ một session owner được chấp nhận |
-| Rolling deployment | Node drain không gây mất dữ liệu nghiệp vụ |
-| Client reconnect đồng loạt | Backoff/jitter ngăn reconnect storm |
-| Application ACK bị mất | Duplicate được xử lý idempotent sau replay |
+| Transport drops then reconnects to same node | Resume succeeds if session is still valid |
+| Reconnects to another node, no shared state | Resume is rejected or falls back cleanly |
+| Reconnects to another node with shared Resume state | Resume succeeds if state is consistent and unexpired |
+| Owner node dies, memory-only state | No Resume; application recovery continues from checkpoint |
+| Owner node dies, shared state intact | Another node can recover if implementation supports it and store has full state |
+| Session retention expires | Resume rejected, client opens new session |
+| Resume buffer fills up | Clear bounded behavior and metrics |
+| Shared store slow or failing | No corrupted session state; fallback per policy |
+| Two concurrent reconnects using same token | Only one session owner accepted |
+| Rolling deployment | Node drain causes no business data loss |
+| Simultaneous client reconnects | Backoff/jitter prevents reconnect storms |
+| Application ACK lost | Duplicates handled idempotently after replay |
 
-### Test chuyển node có shared store
+### Node-Switch Test with Shared Store
 
-Một integration test nên thực hiện:
+An integration test should:
 
-1. Khởi động Node A và Node B với cấu hình Resume tương thích.
-2. Client kết nối qua load balancer và được định tuyến tới Node A.
-3. Mở một request-stream dài hạn và nhận một số payload.
-4. Làm gián đoạn transport.
-5. Buộc load balancer định tuyến reconnect tới Node B.
-6. Client gửi RESUME với token của session cũ.
-7. Xác nhận Node B tìm được state và trả RESUME_OK.
-8. Xác nhận các frame còn thiếu được phát lại theo protocol.
-9. Xác nhận stream tiếp tục mà không tạo session nghiệp vụ trùng.
+1. Start Node A and Node B with compatible Resume configurations.
+2. Have the client connect through the load balancer and route to Node A.
+3. Open a long-lived request-stream and receive several payloads.
+4. Interrupt the transport.
+5. Force the load balancer to route the reconnect to Node B.
+6. Client sends `RESUME` with the old session's token.
+7. Verify Node B locates state and returns `RESUME_OK`.
+8. Verify missing frames are replayed per protocol.
+9. Verify the stream continues without creating a duplicate business session.
 
-### Test fallback khi Resume thất bại
+### Fallback Test When Resume Fails
 
-Một test khác nên xóa session state hoặc làm Node A mất hoàn toàn rồi reconnect về Node B:
+Another test should delete session state or kill Node A completely and then reconnect to Node B:
 
-1. Client đang đọc tới event có cursor 500.
-2. Node A bị dừng và không còn Resume state.
-3. Client nhận Resume rejection hoặc lỗi reconnect.
-4. Client tạo session RSocket mới.
-5. Client đăng ký lại từ application checkpoint đã commit, ví dụ 497.
-6. Event 498-500 có thể được phát lại.
-7. Client deduplicate và không lặp tác dụng phụ.
-8. Client tiếp tục ACK checkpoint mới.
+1. Client is reading up to event cursor 500.
+2. Node A is stopped and its Resume state is gone.
+3. Client receives Resume rejection or reconnect failure.
+4. Client creates a new RSocket session.
+5. Client resubscribes from its committed application checkpoint, say 497.
+6. Events 498–500 may be replayed.
+7. Client deduplicates and avoids repeating side effects.
+8. Client continues ACKing new checkpoints.
 
-Test này quan trọng hơn việc chỉ kiểm tra một lần Resume thành công, vì nó xác nhận ứng dụng vẫn có thể phục hồi khi điều kiện giao thức không còn đáp ứng.
+This test matters more than verifying a single successful Resume because it proves the application still recovers when protocol-level resumption is no longer possible.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Nghĩ reconnect tự giữ session | Client tạo session mới và mất interaction cũ | Bật Resume ở hai peer và giữ session state |
-| Round-robin reconnect sang node bất kỳ | Node đích không tìm thấy session | Dùng affinity, owner routing hoặc shared state |
-| Chỉ chia sẻ resume token | Thiếu frame buffer và vị trí cần để Resume | Chia sẻ đầy đủ state theo contract implementation |
-| Nghĩ sticky session chịu được node chết | Session local vẫn mất khi owner chết | Bổ sung shared state hoặc application recovery |
-| Dùng Resume thay checkpoint nghiệp vụ | Không bảo đảm database đã commit | Dùng application ACK, event ID và checkpoint |
-| Dùng một Redis key đơn giản làm Resume store | Có thể sai thứ tự, race hoặc thiếu dữ liệu protocol | Triển khai đúng Resume store contract của implementation |
-| Dùng source IP làm affinity duy nhất | NAT và thay đổi mạng gây đổi owner hoặc lệch tải | Chọn routing identity ổn định hơn |
-| Cho rằng HTTP proxy đọc được Resume token | Reconnect có thể đến sai node | Dùng affinity handshake, session directory hoặc protocol-aware gateway |
-| Giữ session quá lâu và buffer không giới hạn | Tăng heap hoặc shared-store usage | Giới hạn TTL, buffer và số session |
-| Idle timeout nhỏ hơn keepalive window | Proxy cắt connection đang hoạt động | Đồng bộ timeout và keepalive |
-| Deploy node rồi kill ngay | Mất session state local | Drain, Resume shared state hoặc fallback checkpoint |
-| Retry đồng loạt không jitter | Reconnect storm làm node mới quá tải | Exponential backoff và jitter |
-| Chỉ đo số connection | Không thấy node có nhiều stream nặng | Đo active stream, throughput, CPU và buffer |
-| Không kiểm thử Resume rejection | Client có thể mắc kẹt sau node failure | Kiểm thử fallback tạo session mới và replay |
+| Thinking reconnect preserves session automatically | Client creates a new session and loses old interactions | Enable Resume on both peers and preserve session state |
+| Round-robin reconnect to an arbitrary node | Destination node cannot find the session | Use affinity, owner routing, or shared state |
+| Sharing only the resume token | Missing frame buffers and positions needed for Resume | Share full state per implementation contract |
+| Thinking sticky sessions survive node death | Local sessions are still lost when owner dies | Add shared state or application recovery |
+| Using Resume instead of business checkpoints | Does not guarantee database commit | Use application ACKs, event IDs, and checkpoints |
+| Using a simple Redis key as a Resume store | Risk of reordering, races, or missing protocol data | Implement the full Resume store contract of the implementation |
+| Using source IP as sole affinity | NAT and network changes cause owner switches or skewed load | Choose a more stable routing identity |
+| Assuming HTTP proxies read Resume tokens | Reconnects can hit the wrong node | Use handshake affinity, a session directory, or a protocol-aware gateway |
+| Retaining sessions too long with unbounded buffers | Increases heap or shared-store usage | Cap TTL, buffer size, and session counts |
+| Idle timeout smaller than keepalive window | Proxy drops active connections | Align timeouts and keepalive |
+| Deploying a node and killing it immediately | Loses local session state | Drain, share Resume state, or fall back to checkpoints |
+| Simultaneous retries without jitter | Reconnect storm overloads new nodes | Exponential backoff and jitter |
+| Measuring only connection count | Misses nodes holding many heavy streams | Measure active streams, throughput, CPU, and buffers |
+| Not testing Resume rejection | Clients may get stuck after node failures | Test fallback to new sessions and replay |
 
-## Kết luận
+## Conclusion
 
-Trạng thái phiên quyết định việc một client có thể tiếp tục RSocket session khi load balancer chuyển kết nối sang máy chủ khác hay không. Một connection mới chỉ là transport mới; để Resume thành công, node đích phải tìm được resume token và toàn bộ trạng thái giao thức cần thiết, gồm frame positions và buffer còn hiệu lực.
+Session state determines whether a client can continue an RSocket session when a load balancer routes a connection to a different server. A new connection is only a new transport; for Resume to succeed, the target node must find the resume token and all required protocol state, including valid frame positions and buffers.
 
-Sticky session giúp client quay lại node sở hữu session khi node đó còn sống. Shared Resume state hoặc session-owner routing có thể hỗ trợ chuyển node, nhưng đòi hỏi implementation hỗ trợ và cơ chế lưu trữ nhất quán. Khi Resume không thể thực hiện, client cần tạo session mới và khôi phục nghiệp vụ từ application checkpoint hoặc cursor, đồng thời xử lý duplicate bằng idempotency.
+Sticky sessions help clients return to the session-owning node while that node remains alive. Shared Resume state or session-owner routing can support switching nodes, but requires implementation support and consistent storage. When Resume is impossible, clients must create a new session and recover business work from an application checkpoint or cursor while handling duplicates idempotently.
 
-Hãy thiết kế load balancer ở cấp connection, đặt timeout phù hợp với keepalive, drain node có kiểm soát, giới hạn Resume window và buffer, đo tải theo active stream thay vì chỉ số connection, và kiểm thử cả Resume thành công lẫn fallback sau node failure. Nhờ đó, hệ thống có thể mở rộng ngang mà vẫn kiểm soát được tính liên tục của session và dữ liệu nghiệp vụ.
+Design load balancing at the connection level, align timeouts with keepalive, drain nodes cleanly, cap Resume windows and buffers, measure load by active streams instead of connection count alone, and test both successful Resume and post-failure fallback. That way, the system can scale horizontally while maintaining control over session and business data continuity.
 
-## Tài liệu tham khảo
+## References
 
-- [RSocket Protocol — Resume và Session](https://rsocket.io/about/protocol/)
+- [RSocket Protocol — Resume and Session](https://rsocket.io/about/protocol/)
 - [RSocket Java](https://github.com/rsocket/rsocket-java)
 - [RSocket Core API](https://javadoc.io/doc/io.rsocket/rsocket-core/latest/index.html)
 - [Spring Framework — RSocket Messaging](https://docs.spring.io/spring-framework/reference/rsocket.html)
-- [Project Reactor — Retry và Backpressure](https://projectreactor.io/docs/core/release/reference/)
+- [Project Reactor — Retry and Backpressure](https://projectreactor.io/docs/core/release/reference/)

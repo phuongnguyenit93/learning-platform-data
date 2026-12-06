@@ -1,22 +1,22 @@
-# Kiểm thử migration, Envers và các khả năng phụ thuộc Dialect
+# Testing Migrations, Envers, and Dialect-Dependent Capabilities
 
-Một ứng dụng Hibernate có thể chạy ổn trên database phát triển nhưng thất bại khi triển khai production vì schema migration không tạo đúng bảng audit, kiểu dữ liệu khác nhau giữa các DBMS, sequence/identity được khai báo sai, hoặc một truy vấn Envers dựa vào khả năng SQL mà Dialect và phiên bản database không hỗ trợ.
+A Hibernate application can run fine on a development database yet fail in production because schema migrations failed to build audit tables, data types differ across DBMSs, sequences/identities were misconfigured, or an Envers query relies on SQL capabilities unsupported by the Dialect and database version.
 
-Khi dùng Hibernate Envers, schema không chỉ gồm các bảng nghiệp vụ. Nó còn có revision table (thường là `REVINFO`), các audit tables (`*_AUD`), audit join tables cho một số collection/association, cột revision metadata, index và constraint liên quan. Mỗi thay đổi mapping có thể kéo theo thay đổi ở nhiều bảng. Một migration chỉ sửa bảng chính nhưng bỏ quên audit schema có thể khiến ứng dụng chạy được một số thao tác rồi mới lỗi khi persist, xóa entity hoặc truy vấn lịch sử.
+When using Hibernate Envers, the schema does not stop at business tables. It also includes a revision table (typically `REVINFO`), audit tables (`*_AUD`), audit join tables for certain collections/associations, revision metadata columns, indexes, and related constraints. Every mapping change can ripple across multiple tables. A migration updating only the main table while forgetting the audit schema can let the app run certain operations and fail later when persisting, deleting entities, or querying history.
 
-**Kiểm thử migration, Envers và Dialect cần kiểm tra ba hợp đồng cùng lúc:**
+**Testing migrations, Envers, and Dialects must verify three contracts simultaneously:**
 
-1. **Hợp đồng schema:** Flyway/Liquibase tạo đúng cấu trúc bảng, khóa, index, kiểu dữ liệu và revision metadata.
-2. **Hợp đồng ORM/audit:** Hibernate và Envers ghi, đọc, truy vấn lịch sử đúng với mapping đang triển khai.
-3. **Hợp đồng DBMS/Dialect:** SQL, generator, kiểu dữ liệu, locking, constraints và DDL thực sự được database production hỗ trợ.
+1. **Schema contract:** Flyway/Liquibase builds the right table structures, keys, indexes, data types, and revision metadata.
+2. **ORM/audit contract:** Hibernate and Envers write, read, and query history accurately under the deployed mappings.
+3. **DBMS/Dialect contract:** SQL, generators, data types, locking, constraints, and DDL are genuinely supported by the production database.
 
-Bài học hướng dẫn cách kiểm tra schema Envers qua nhiều lần nâng cấp, thay đổi audit strategy, revision entity, quan hệ và kiểu dữ liệu; cách kiểm tra những tính năng phụ thuộc Dialect; cách dùng Testcontainers và migrations thật; và cách tránh những test chỉ pass vì H2 hoặc Hibernate tự tạo schema trong môi trường thử nghiệm.
+This lesson explains how to test Envers schemas across upgrades, audit strategy changes, revision entities, relationships, and data types; how to verify Dialect-dependent features; how to use Testcontainers with real migrations; and how to avoid tests that pass only because H2 or Hibernate auto-generated schemas in the test environment.
 
 ---
 
-## 1. Phân biệt bốn thành phần trong một persistence deployment
+## 1. Distinguish Four Components in a Persistence Deployment
 
-Một hệ thống thường có các lớp:
+A system typically involves these layers:
 
 ```text
 Java entities + Hibernate mappings
@@ -35,21 +35,21 @@ Java entities + Hibernate mappings
   Schema created by Flyway/Liquibase
 ```
 
-Mỗi lớp có thể đúng riêng nhưng không tương thích với lớp còn lại.
+Each layer can look fine alone yet conflict with another layer.
 
-Ví dụ:
-- Entity khai báo `@Audited` nhưng migration chưa tạo `purchase_orders_AUD`.
-- Migration tạo audit table nhưng thiếu `REV` hoặc khóa ghép đúng.
-- Mapping dùng UUID native nhưng DBMS/schema đang lưu `CHAR(36)`.
-- Envers chuyển sang `ValidityAuditStrategy` nhưng audit tables không có `REVEND`.
-- Một test chạy trên H2 thành công trong khi production PostgreSQL dùng partial index, JSONB hoặc deferred constraints.
-- Hibernate tự tạo schema cho test nên test không kiểm tra Flyway migration.
+Examples:
+- Entity declares `@Audited`, yet migrations never created `purchase_orders_AUD`.
+- Migration created the audit table without `REV` or the right composite key.
+- Mapping uses native UUID while DBMS/schema stores `CHAR(36)`.
+- Envers switches to `ValidityAuditStrategy`, yet audit tables lack `REVEND`.
+- A test passes on H2 while production PostgreSQL uses partial indexes, JSONB, or deferred constraints.
+- Hibernate generates the test schema, causing tests to skip checking Flyway migrations.
 
-Vì vậy, integration test phải khởi động từ **database trống hoặc schema ở phiên bản cũ**, chạy migrations thật, bootstrap Hibernate/Envers với đúng Dialect và thực hiện thao tác ORM thực tế.
+Therefore, integration tests must start from an **empty database or an older schema version**, run real migrations, bootstrap Hibernate/Envers with the right Dialect, and perform real ORM operations.
 
-## 2. Envers tạo thêm những đối tượng schema nào?
+## 2. Which Extra Schema Objects Does Envers Require?
 
-Giả sử entity:
+Suppose an entity:
 
 ```java
 @Entity
@@ -65,7 +65,7 @@ public class PurchaseOrder {
 }
 ```
 
-Một schema Envers phổ biến có dạng:
+A common Envers schema looks like:
 
 ```text
 purchase_orders
@@ -85,52 +85,52 @@ REVINFO
   REVTSTMP
 ```
 
-Tên thực tế phụ thuộc:
+Actual names depend on:
 - `@AuditTable`.
-- `org.hibernate.envers.audit_table_suffix` và prefix.
-- Naming strategy.
-- Schema/catalog mapping.
-- Revision entity custom.
+- `org.hibernate.envers.audit_table_suffix` and prefix.
+- Naming strategies.
+- Schema/catalog mappings.
+- Custom revision entities.
 - Audit strategy.
 - Hibernate/Envers version.
 
-Không hard-code `_AUD` hoặc `REVINFO` vào tooling nếu dự án đã cấu hình tên khác.
+Do not hard-code `_AUD` or `REVINFO` into tooling if the project configures custom names.
 
-### 2.1. Vai trò các cột thường gặp
+### 2.1. Common Column Roles
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
-| Entity ID columns | Nhận diện entity được audit |
-| `REV` | Revision bắt đầu có hiệu lực của audit row |
-| `REVTYPE` | Loại thay đổi: add, modify hoặc delete |
-| Audited property columns | Giá trị các thuộc tính được audit |
-| `REVEND` | Revision kết thúc hiệu lực khi dùng Validity strategy |
-| Modified flags | Đánh dấu property thay đổi nếu bật `withModifiedFlag` |
-| Revision metadata | Timestamp, actor/tenant metadata nếu custom revision entity |
+| Entity ID columns | Identifies the audited entity |
+| `REV` | Revision where the audit row takes effect |
+| `REVTYPE` | Change type: add, modify, or delete |
+| Audited property columns | Values of audited properties |
+| `REVEND` | Ending revision when using Validity strategy |
+| Modified flags | Marks changed properties if `withModifiedFlag` is enabled |
+| Revision metadata | Timestamp, actor/tenant metadata if using custom revision entity |
 
-`REVTYPE` thường được biểu diễn bằng mã Envers, không nên dựa vào một chuỗi tự đặt. API Envers cung cấp `RevisionType` để diễn giải.
+`REVTYPE` is normally represented by Envers's internal code; do not rely on a custom string. Envers provides `RevisionType` in its API to interpret it.
 
-### 2.2. Audit primary key thường là khóa ghép
+### 2.2. Audit Primary Keys Are Usually Composite Keys
 
-Một audit table thường có primary key gồm entity identifier và revision:
+An audit table normally has a primary key combining the entity identifier and revision:
 
 ```sql
 PRIMARY KEY (id, REV)
 ```
 
-Nếu entity có composite ID, audit primary key có thể gồm tất cả ID components cộng revision.
+If the entity has a composite ID, the audit primary key typically includes all ID components plus the revision.
 
-Không tạo PK chỉ trên `id`: một entity cần nhiều audit rows ở các revisions khác nhau.
+Never create a PK on `id` alone: one entity requires multiple audit rows across revisions.
 
-### 2.3. Revision foreign key
+### 2.3. Revision Foreign Keys
 
-Audit row thường tham chiếu revision metadata table qua `REV`. DDL và constraint cụ thể cần được kiểm tra theo Envers version, audit strategy và schema-generation settings.
+Audit rows normally reference the revision metadata table via `REV`. Specific DDL and constraints must match your Envers version, audit strategy, and schema-generation settings.
 
-Đừng tự giả định mọi association FK trong bảng live đều được tái tạo y hệt trong audit table. Audit schema có mục đích temporal riêng; một số historical references không nên bị FK ràng buộc vào live table có thể bị xóa.
+Do not assume every association FK on the live table is mirrored identically on the audit table. Audit schemas serve temporal purposes; certain historical references should not be FK-constrained to live tables whose rows may be deleted.
 
-## 3. Thống nhất phiên bản Hibernate ORM và Envers
+## 3. Align Hibernate ORM and Envers Versions
 
-Dependency phải được quản lý đồng bộ:
+Dependencies must be kept aligned:
 
 ```kotlin
 dependencies {
@@ -139,9 +139,9 @@ dependencies {
 }
 ```
 
-Trong ứng dụng thật, dùng Hibernate BOM hoặc dependency management của Spring Boot để hai modules có version tương thích. Không nâng `hibernate-envers` độc lập lên một version khác `hibernate-core` chỉ để lấy một annotation hoặc bug fix.
+In real applications, use the Hibernate BOM or Spring Boot dependency management so both modules share compatible versions. Never bump `hibernate-envers` independently to a different version from `hibernate-core` just to pick up an annotation or bug fix.
 
-Một test có thể in ra version runtime để hỗ trợ chẩn đoán:
+A diagnostic test can print the runtime version:
 
 ```java
 String hibernateVersion =
@@ -150,11 +150,11 @@ String hibernateVersion =
 System.out.println(hibernateVersion);
 ```
 
-Đừng dùng một số version trong test assertion nếu build cho phép patch upgrade; thay vào đó, ghi nhận version và chạy compatibility suite trên version được pin trong build.
+Do not put a version literal into test assertions if the build allows patch upgrades; instead log the version and run compatibility suites on the build-pinned version.
 
-### 3.1. Kiểm tra dependency graph
+### 3.1. Inspecting the Dependency Graph
 
-Trong Gradle:
+In Gradle:
 
 ```shell
 ./gradlew dependencyInsight \
@@ -166,78 +166,78 @@ Trong Gradle:
   --configuration runtimeClasspath
 ```
 
-Mục tiêu là xác nhận:
-- Một version runtime được chọn cho core.
-- Envers cùng dòng version.
-- Không có dependency transitively kéo một Hibernate version cũ.
-- CI và production artifact dùng cùng dependency resolution.
+Goal: confirm:
+- One runtime version is resolved for core.
+- Envers matches that exact version line.
+- No transitive dependency pulls in an older Hibernate version.
+- CI and production artifacts share the exact dependency resolution.
 
-Các lệnh chỉ phục vụ kiểm tra dependency; worker STEP 4 không chạy Gradle task cho dự án.
+These commands are strictly for dependency inspection; STEP 4 workers do not execute Gradle tasks for projects.
 
-## 4. Flyway/Liquibase phải sở hữu schema production
+## 4. Flyway/Liquibase Must Own the Production Schema
 
-Nếu dự án quản lý schema bằng migrations, cấu hình Hibernate thường dùng:
+When projects manage schemas via migrations, Hibernate is typically configured as:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 spring.flyway.enabled=true
 ```
 
-Hoặc dùng Liquibase theo dự án.
+Or Liquibase per the project.
 
-Tránh dùng `ddl-auto=update` để tự sửa schema production. Với Envers, schema audit có thể thay đổi cùng mapping và audit strategy; một thay đổi tự động không được review có thể gây mất dữ liệu hoặc tạo cấu trúc không nhất quán.
+Avoid `ddl-auto=update` to auto-mutate production schemas. With Envers, audit schemas evolve alongside mappings and audit strategies; unreviewed automatic schema edits risk data loss or inconsistent structures.
 
-Trong integration test:
-1. Khởi động DBMS đúng loại.
-2. Chạy migrations.
-3. Bootstrap Hibernate với `ddl-auto=validate`.
+In integration tests:
+1. Start the matching DBMS.
+2. Run migrations.
+3. Bootstrap Hibernate with `ddl-auto=validate`.
 4. Persist/modify/delete audited entities.
-5. Đọc lịch sử bằng `AuditReader`.
-6. Kiểm tra constraints, indexes và dữ liệu audit.
+5. Read history via `AuditReader`.
+6. Inspect constraints, indexes, and audit data.
 
-### 4.1. `validate` không thay thế migration tests
+### 4.1. `validate` Does Not Replace Migration Tests
 
-Hibernate schema validation hữu ích để phát hiện một số khác biệt mapping/schema, nhưng không nên coi nó là bộ xác minh đầy đủ cho:
-- Tất cả index và partial index.
-- Mọi FK/unique constraint.
-- Check constraints và deferrable behavior.
+Hibernate schema validation catches certain mapping/schema mismatches, yet should not be treated as complete verification for:
+- All indexes and partial indexes.
+- All FK/unique constraints.
+- Check constraints and deferrable behavior.
 - Partitioning.
-- Trigger/function.
-- Extension của DBMS.
-- Dữ liệu lịch sử và backfill.
-- Các đối tượng schema do ứng dụng tự quản lý.
+- Triggers/functions.
+- DBMS extensions.
+- Historical data and backfills.
+- Application-managed schema objects.
 
-Hãy kiểm tra DDL bằng database metadata hoặc truy vấn catalog của DBMS khi invariant quan trọng.
+Inspect DDL via database metadata or DBMS catalog queries whenever invariants are critical.
 
-## 5. Tạo reference schema Envers để đối chiếu
+## 5. Generating an Envers Reference Schema for Comparison
 
-Một cách thực tế là dùng đúng Hibernate/Envers version, mapping và Dialect để tạo schema reference trong một database test riêng. Có thể dùng Hibernate schema tooling/export hoặc bootstrap test schema theo quy trình dự án.
+A practical technique is using the exact Hibernate/Envers version, mappings, and Dialect to generate a reference schema in a separate test database. You can use Hibernate schema tooling/export or project test bootstrapping.
 
-Mục tiêu:
-- Biết Hibernate/Envers mong đợi audit tables/cột nào.
-- So sánh với Flyway/Liquibase migrations.
-- Nhận diện thay đổi sau khi nâng Hibernate.
-- Kiểm tra naming strategy và custom revision entity.
+Goals:
+- See which audit tables/columns Hibernate/Envers expects.
+- Diff against Flyway/Liquibase migrations.
+- Spot changes after Hibernate upgrades.
+- Verify naming strategies and custom revision entities.
 
-Không lấy DDL do Hibernate sinh tự động làm migration production mà không review. Generated DDL là **đầu vào để đối chiếu**, còn migrations cần được version-control và kiểm soát rõ.
+Never treat Hibernate-generated DDL as production migrations without review. Generated DDL is a **comparison reference**, while real migrations must be version-controlled and explicitly reviewed.
 
-### 5.1. Schema diff phải dùng cùng điều kiện
+### 5.1. Schema Diffs Must Match Conditions
 
-Khi so sánh reference schema với migration schema, giữ giống:
-- Hibernate ORM và Envers version.
-- Dialect và database version.
+When comparing a reference schema against migration schemas, keep identical:
+- Hibernate ORM and Envers versions.
+- Dialect and database version.
 - Naming strategy.
 - Default schema/catalog.
 - `@AuditTable`, `@SecondaryTable`, collection mappings.
-- Audit strategy và modified flags.
+- Audit strategy and modified flags.
 - Revision entity.
 - Custom types/converters.
 
-Nếu một trong các yếu tố khác nhau, diff có thể phản ánh configuration drift thay vì lỗi migration.
+If any factor differs, the diff may reflect configuration drift rather than a migration bug.
 
-## 6. Migration thêm một entity vào Envers
+## 6. Migration Adding an Entity to Envers
 
-Giả sử trước đây `Customer` chưa được audit:
+Suppose `Customer` was previously unaudited:
 
 ```java
 @Entity
@@ -249,7 +249,7 @@ public class Customer {
 }
 ```
 
-Sau đó bật:
+Then auditing is enabled:
 
 ```java
 @Entity
@@ -262,7 +262,7 @@ public class Customer {
 }
 ```
 
-Migration cần tạo audit table và bảo đảm revision table tồn tại:
+The migration must create the audit table and ensure the revision table exists:
 
 ```sql
 CREATE TABLE customers_AUD (
@@ -274,20 +274,20 @@ CREATE TABLE customers_AUD (
 );
 ```
 
-Đây chỉ là DDL minh họa; kiểu `REV`, tên cột và FK cần khớp revision entity, generator, naming strategy và database cụ thể.
+This is illustrative DDL; `REV` type, column names, and FKs must match your revision entity, generator, naming strategy, and database.
 
-### 6.1. Bật audit không tạo lịch sử quá khứ
+### 6.1. Enabling Auditing Does Not Create Past History
 
-Nếu Customer đã có 5 năm dữ liệu nhưng Envers chỉ được bật hôm nay, các thay đổi trước thời điểm đó không tự xuất hiện trong `_AUD`.
+If Customer has 5 years of data yet Envers is enabled today, prior changes do not appear in `_AUD` automatically.
 
-Có thể:
-- Chấp nhận audit bắt đầu từ deployment mới.
-- Tạo baseline revision cho current state với quy trình có kiểm soát.
-- Backfill từ một nguồn lịch sử độc lập đáng tin cậy.
+Options:
+- Accept auditing starting from the new deployment.
+- Create a controlled baseline revision for current state.
+- Backfill from a trusted independent historical source.
 
-Không tạo hàng loạt revision giả bằng cách copy current row vào mọi revision cũ. Điều đó sẽ trình bày sai lịch sử.
+Never fabricate fake revisions by copying current rows across old revisions. Doing so misrepresents history.
 
-## 7. Thêm một audited property: cập nhật cả live và audit schema
+## 7. Adding an Audited Property: Update Both Live and Audit Schemas
 
 Entity:
 
@@ -304,11 +304,11 @@ public class Customer {
 }
 ```
 
-Migration thường cần thêm column vào cả:
+Migrations typically must add the column to both:
 - `customers.preferred_language`.
 - `customers_AUD.preferred_language`.
 
-Ví dụ:
+Example:
 
 ```sql
 ALTER TABLE customers
@@ -318,71 +318,71 @@ ALTER TABLE customers_AUD
 ADD COLUMN preferred_language VARCHAR(20);
 ```
 
-Nếu field có NOT NULL/default:
-- Xác định giá trị cho rows live cũ.
-- Xác định ý nghĩa lịch sử của các audit rows cũ.
-- Không tự điền giá trị hiện tại vào mọi revision nếu giá trị đó chưa được biết ở thời điểm lịch sử.
+If the field has NOT NULL/default:
+- Determine values for existing live rows.
+- Determine the historical meaning for older audit rows.
+- Do not populate current values into every historical revision if the value was unknown historically.
 
-### 7.1. Không bịa historical values khi backfill
+### 7.1. Never Fabricate Historical Values When Backfilling
 
-Giả sử `preferredLanguage` chỉ được thêm vào năm 2026. Việc backfill `"vi"` vào tất cả audit rows từ năm 2020 khiến lịch sử trông như người dùng luôn có preference đó.
+Suppose `preferredLanguage` was introduced in 2026. Backfilling `"vi"` into all audit rows from 2020 makes history falsely claim the user always held that preference.
 
-Các lựa chọn trung thực:
-- Giữ `NULL` cho revisions trước thời điểm field được biết.
-- Dùng một trạng thái “unknown” nếu domain phân biệt rõ.
-- Tạo một baseline revision.
-- Lưu metadata về thời điểm bắt đầu thu thập thuộc tính.
+Honest options:
+- Keep `NULL` for revisions prior to when the field existed.
+- Use an explicit "unknown" state if the domain distinguishes it.
+- Create a baseline revision.
+- Store metadata indicating when the attribute began being tracked.
 
-Schema migration có thể đúng kỹ thuật nhưng vẫn làm sai ý nghĩa dữ liệu nếu backfill không đúng.
+A schema migration can be technically valid yet corrupt data semantics if backfilled dishonestly.
 
-## 8. Rename, remove và thay đổi `@NotAudited`
+## 8. Renaming, Removing, and Changing `@NotAudited`
 
-Khi rename field:
+When renaming a field:
 
 ```java
 private String displayName;
 ```
 
-thành:
+to:
 
 ```java
 private String legalName;
 ```
 
-hãy xem:
-- Live column có rename hay copy/backfill?
-- Audit column có rename tương ứng?
-- Các historical rows có cần giữ giá trị cũ?
-- Envers naming strategy có thay đổi column name không?
-- Code đọc revisions cũ có cần compatibility mapping?
+check:
+- Is the live column renamed or copied/backfilled?
+- Is the audit column renamed accordingly?
+- Should historical rows preserve old values?
+- Does the Envers naming strategy alter column names?
+- Does code reading older revisions need compatibility mappings?
 
-Khi bỏ `@Audited` hoặc thêm `@NotAudited`, Envers có thể ngừng ghi field đó trong các revisions tương lai, nhưng các cột/giá trị lịch sử cũ không tự biến mất. Việc xóa cột audit là quyết định retention và compatibility, không chỉ là refactor Java.
+When removing `@Audited` or adding `@NotAudited`, Envers stops recording that field in future revisions, yet old audit columns/values do not vanish automatically. Dropping audit columns is a retention and compatibility decision, not just a Java refactor.
 
-### 8.1. Thay đổi mapping của association
+### 8.1. Changing Association Mapping Modes
 
-Nếu chuyển relation từ audited target sang:
+If switching a relation from an audited target to:
 
 ```java
 @Audited(targetAuditMode = RelationTargetAuditMode.NOT_AUDITED)
 ```
 
-hoặc ngược lại, hãy kiểm tra:
-- Historical FK values đã có.
-- Target audit tables có đầy đủ history hay chưa.
-- Target bị hard-delete có được resolve không.
-- Hibernate version có thay đổi semantics.
-- API trả historical graph có chấp nhận current target không.
+or vice versa, verify:
+- Existing historical FK values.
+- Whether target audit tables contain complete history.
+- Whether hard-deleted targets can still resolve.
+- Whether the Hibernate version alters semantics.
+- Whether APIs returning historical graphs accept current target state.
 
-Một thay đổi annotation có thể thay đổi kết quả truy vấn lịch sử dù không có migration DDL lớn.
+A single annotation change can alter historical query outcomes without major DDL migrations.
 
-## 9. Migration audit strategy: Default và Validity
+## 9. Migrating Audit Strategies: Default vs. Validity
 
-Envers có hai audit strategies phổ biến:
+Envers has two common audit strategies:
 
-- `DefaultAuditStrategy`: truy vấn phiên bản có hiệu lực bằng revision bắt đầu, thường cần tìm revision lớn nhất không vượt quá revision mục tiêu.
-- `ValidityAuditStrategy`: lưu thêm revision kết thúc để biểu diễn khoảng hiệu lực của audit row.
+- `DefaultAuditStrategy`: queries the effective version by start revision, typically searching for the highest revision not exceeding the target revision.
+- `ValidityAuditStrategy`: also stores an end revision representing the effective interval of an audit row.
 
-Minh họa:
+Illustration:
 
 ```text
 Default:
@@ -394,31 +394,31 @@ Validity:
   id=42, REV=8, REVEND=NULL, status=PAID
 ```
 
-Cấu hình audit strategy qua Envers settings, ví dụ:
+Configure the audit strategy via Envers settings, e.g.:
 
 ```properties
 org.hibernate.envers.audit_strategy=\
 org.hibernate.envers.strategy.ValidityAuditStrategy
 ```
 
-Tên class và setting cần khớp Envers version đang dùng.
+Class names and settings must match your Envers version.
 
-### 9.1. Bật Validity cần schema mới
+### 9.1. Enabling Validity Requires New Schema
 
-Audit tables phải có cột revision-end theo mapping/configuration, thường là `REVEND`; nếu bật lưu timestamp của revision kết thúc, có thể cần thêm `REVEND_TSTMP`.
+Audit tables must include the end-revision column per mapping/config, typically `REVEND`; if end-revision timestamps are enabled, `REVEND_TSTMP` may also be needed.
 
-Migration phải:
-1. Thêm cột với kiểu tương ứng revision ID.
-2. Tạo index phù hợp nếu cần.
-3. Xác định cách backfill các khoảng hiệu lực cũ.
-4. Xác minh row cuối mỗi entity có end revision null.
-5. Kiểm tra các audit queries ở revision trước/sau chuyển đổi.
+The migration must:
+1. Add the column with a type matching the revision ID.
+2. Create appropriate indexes if needed.
+3. Define how prior validity intervals are backfilled.
+4. Confirm each entity's latest row has a null end revision.
+5. Test audit queries at revisions before and after the switch.
 
-Chỉ đổi property mà không đổi schema sẽ dẫn tới lỗi SQL khi Envers cố cập nhật revision kết thúc.
+Flipping the property without migrating the schema causes SQL errors when Envers tries updating end revisions.
 
-### 9.2. Backfill REVEND không phải điền một hằng số
+### 9.2. Backfilling REVEND Is Not Filling One Constant
 
-Với mỗi entity identifier, audit rows cần được sắp theo `REV`; một row kết thúc tại revision bắt đầu của row tiếp theo, theo semantics Validity strategy.
+For each entity identifier, audit rows must be ordered by `REV`; each row ends at the start revision of the next row per Validity strategy semantics.
 
 Pseudo SQL:
 
@@ -433,21 +433,21 @@ SET REVEND = (
 );
 ```
 
-Với composite IDs, partition/group condition phải chứa **mọi ID components**. Nếu có delete revisions hoặc nhiều bảng/association audit, backfill phải theo đúng audit strategy semantics và kiểm thử trước trên bản sao dữ liệu.
+With composite IDs, the partition/group condition must include **all ID components**. If delete revisions or multiple audited tables/associations exist, backfills must follow exact audit strategy semantics and be tested on a data copy first.
 
-Không chạy một update chung chỉ dựa trên `id` nếu entity có composite key.
+Never run a generic update matching only `id` when an entity has a composite key.
 
-### 9.3. Chi phí write khác nhau
+### 9.3. Write Costs Differ
 
-Default strategy thường thêm audit rows khi entity thay đổi. Validity strategy còn cập nhật audit row trước đó để đặt `REVEND`. Điều này có thể tăng write work, lock contention và deadlock scenarios trên entities thay đổi nhiều.
+Default strategy normally inserts audit rows on entity changes. Validity strategy also updates the previous audit row to set `REVEND`. This increases write work, lock contention, and deadlock potential on frequently mutated entities.
 
-Test concurrency và query plans trước khi đổi strategy vì lý do performance.
+Test concurrency and query plans before switching strategies for performance reasons.
 
-## 10. Custom revision entity và migration REVINFO
+## 10. Custom Revision Entities and Migrating REVINFO
 
-Envers mặc định dùng revision metadata entity/table. Ứng dụng có thể custom revision entity để thêm actor, tenant hoặc correlation metadata.
+Envers uses a default revision metadata entity/table. Applications can customize the revision entity to add actor, tenant, or correlation metadata.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -468,31 +468,31 @@ public class AuditRevision {
 }
 ```
 
-Imports annotation Envers cần dùng đúng package/version. `UserRevisionListener` phải implement contract revision listener tương ứng.
+Envers annotation imports must match the exact package/version. `UserRevisionListener` must implement the corresponding revision listener contract.
 
-Khi chuyển từ revision table mặc định sang custom:
-- Cập nhật mapping revision entity.
-- Migration tạo bảng/cột mới.
-- Kiểu revision number phải tương thích với `REV` trong mọi audit table.
-- Generator/sequence phải được tạo đúng.
-- Foreign keys hoặc revision lookups phải trỏ đúng table.
-- Existing revisions cần được migrate hoặc giữ compatibility.
+When switching from the default revision table to a custom one:
+- Update revision entity mappings.
+- Migrate to create the new table/columns.
+- Ensure revision number type is compatible with `REV` in all audit tables.
+- Create generators/sequences properly.
+- Point foreign keys or revision lookups to the new table.
+- Migrate existing revisions or preserve compatibility.
 
-### 10.1. Không đổi revision ID type tùy tiện
+### 10.1. Do Not Arbitrarily Change Revision ID Type
 
-Nếu audit tables dùng `REV INTEGER` mà custom revision entity chuyển sang `Long/BIGINT`, phải migrate toàn bộ audit tables, sequence và foreign keys có liên quan. Kiểm tra overflow và database generator semantics.
+If audit tables use `REV INTEGER` and a custom revision entity switches to `Long/BIGINT`, migrate all audit tables, sequences, and related foreign keys. Check overflow and database generator semantics.
 
-Revision number là khóa được tham chiếu rộng; thay đổi nó có thể ảnh hưởng toàn bộ lịch sử.
+Revision numbers are widely referenced keys; changing them affects the entire history.
 
-### 10.2. Actor metadata phải có fallback
+### 10.2. Actor Metadata Must Have a Fallback
 
-Background jobs, batch imports và system operations không có logged-in user. Revision listener cần biểu diễn actor system/job một cách rõ ràng, không dereference request context null.
+Background jobs, batch imports, and system operations have no logged-in user. Revision listeners should represent system/job actors explicitly rather than dereferencing a null request context.
 
-Không ghi token hoặc PII không cần thiết vào revision table. Revision metadata thường được giữ lâu và có thể được truy cập qua nhiều audit queries.
+Never write tokens or unnecessary PII into revision tables. Revision metadata is typically retained long-term and exposed across many audit queries.
 
-## 11. Thêm modified flags
+## 11. Adding Modified Flags
 
-Envers có thể lưu flags cho biết property nào thay đổi:
+Envers can store flags indicating which properties changed:
 
 ```java
 @Audited(withModifiedFlag = true)
@@ -505,7 +505,7 @@ public class Customer {
 }
 ```
 
-Audit table có thể có các columns tương tự:
+The audit table may include columns like:
 
 ```text
 displayName
@@ -514,49 +514,49 @@ status
 status_MOD
 ```
 
-Tên suffix có thể cấu hình. Khi bật global hoặc per-entity/per-property modified flags, migration phải thêm đúng columns cho các audit tables tương ứng.
+Suffix names are configurable. When enabling modified flags globally or per entity/property, migrations must add matching columns to the corresponding audit tables.
 
 Test:
-- Thay đổi `displayName`, xác nhận flag đúng.
-- Chỉ thay `status`, xác nhận flag khác.
-- Không thay field, xác nhận semantics flag.
-- Test null-to-value và value-to-null.
-- Test collection changes nếu dựa vào modified flags cho collection.
+- Change `displayName`, verify flag accuracy.
+- Change only `status`, verify the other flag.
+- Leave fields unchanged, verify flag semantics.
+- Test null-to-value and value-to-null.
+- Test collection changes if relying on modified flags for collections.
 
-Không chỉ kiểm tra column tồn tại; hãy query revisions và xác nhận flag có ý nghĩa đúng.
+Do not merely check the column exists; query revisions and confirm flag meanings are right.
 
-## 12. Delete revisions và `store_data_at_delete`
+## 12. Delete Revisions and `store_data_at_delete`
 
-Khi audited entity bị xóa, Envers ghi revision có loại DELETE (`DEL`). Setting phổ biến:
+When an audited entity is deleted, Envers writes a DELETE (`DEL`) revision. A common setting:
 
 ```properties
 org.hibernate.envers.store_data_at_delete=true
 ```
 
-có thể lưu các property values ở delete revision theo behavior Envers.
+persists property values in the delete revision per Envers behavior.
 
-Migration/test cần xem:
-- Audit columns có tồn tại.
-- Delete row có đúng `REVTYPE`.
-- Property values có null hay giữ dữ liệu theo setting.
-- Historical `AuditReader.find()` trước/sau delete.
-- Associations tới target bị xóa.
+Migrations/tests must check:
+- Audit columns exist.
+- Delete rows carry the right `REVTYPE`.
+- Property values are null or retained per setting.
+- Historical `AuditReader.find()` before/after delete.
+- Associations pointing to deleted targets.
 - Storage/PII implications.
 
-Đừng mặc định xóa live row đồng nghĩa audit row chứa đầy đủ snapshot của entity bị xóa; behavior phụ thuộc setting và version.
+Never assume deleting a live row means the audit row holds a full snapshot of the deleted entity; behavior depends on settings and version.
 
-## 13. Audit join tables và collection tables
+## 13. Audit Join Tables and Collection Tables
 
-Các mapping:
+Mappings such as:
 - `@ManyToMany`.
 - `@ElementCollection`.
-- Unidirectional `@OneToMany` với `@JoinColumn`.
+- Unidirectional `@OneToMany` with `@JoinColumn`.
 - Embeddable collections.
 - Secondary tables.
 
-có thể tạo audit tables riêng hoặc audit join tables theo Envers mapping.
+can require dedicated audit tables or audit join tables per Envers mappings.
 
-Ví dụ live table:
+Live table example:
 
 ```text
 customer_roles
@@ -564,7 +564,7 @@ customer_roles
   role_id
 ```
 
-Audit storage có thể là:
+Audit storage may look like:
 
 ```text
 customer_roles_AUD
@@ -574,57 +574,57 @@ customer_roles_AUD
   REVTYPE
 ```
 
-Schema thực tế phụ thuộc association mapping, naming strategy, collection type và Envers version.
+Exact schema depends on association mapping, naming strategy, collection type, and Envers version.
 
-### 13.1. Kiểm thử membership, không chỉ kiểm thử entity fields
+### 13.1. Test Membership, Not Just Entity Fields
 
 Scenario:
-1. Tạo Customer và Role.
-2. Gán Role A.
-3. Commit và lưu revision.
-4. Thêm Role B.
-5. Commit và lưu revision.
-6. Xóa Role A khỏi collection.
+1. Create Customer and Role.
+2. Assign Role A.
+3. Commit and record revision.
+4. Add Role B.
+5. Commit and record revision.
+6. Remove Role A from the collection.
 7. Commit.
-8. Đọc Customer tại ba revisions và assert tập role IDs.
+8. Load Customer at all three revisions and assert role ID sets.
 
-Nếu chỉ assert `Customer_AUD` có row mà không kiểm tra audit join table, test có thể bỏ sót lỗi collection history.
+Asserting only that `Customer_AUD` has rows without checking audit join tables can miss broken collection histories.
 
-### 13.2. `@AuditJoinTable` cần migration tương ứng
+### 13.2. `@AuditJoinTable` Requires Matching Migrations
 
-Một số unidirectional collection mappings cần audit join table. Nếu đặt tên/schema tùy chỉnh qua `@AuditJoinTable`, migration phải dùng đúng tên và columns. Đừng nhầm audit join table với live JPA `@JoinTable`.
+Certain unidirectional collection mappings need an audit join table. If customized via `@AuditJoinTable`, migrations must use the exact custom name and columns. Never confuse the audit join table with the live JPA `@JoinTable`.
 
-## 14. Secondary tables và inheritance
+## 14. Secondary Tables and Inheritance
 
-Nếu entity dùng:
+When entities use:
 - `@SecondaryTable`.
 - `@Inheritance`.
 - `@MappedSuperclass`.
 - `@Embeddable`.
-- Joined inheritance hoặc table-per-class.
+- Joined or table-per-class inheritance.
 
-Envers schema có thể phức tạp hơn một bảng `_AUD` đơn giản.
+Envers schemas can be more complex than a simple `_AUD` table.
 
-Test cần:
-- Mỗi bảng live có audit representation phù hợp.
-- PK columns tương ứng được giữ.
-- Inheritance discriminator/joins được xử lý đúng.
-- Audit queries cho subclass và base type trả kết quả mong đợi.
-- Migration thêm field ở superclass/embeddable cập nhật đúng audit tables.
-- Không xóa audit column dùng chung khi chỉ một subclass bỏ audit.
+Tests must verify:
+- Every live table has an appropriate audit representation.
+- Corresponding PK columns are preserved.
+- Inheritance discriminators/joins are handled cleanly.
+- Audit queries on subclasses and base types return expected results.
+- Migrations adding superclass/embeddable fields update all relevant audit tables.
+- Shared audit columns are not dropped when only one subclass disables auditing.
 
-Không suy schema audit chỉ từ tên class entity; hãy dùng generated reference schema và integration test.
+Do not infer audit schemas solely from entity class names; use a generated reference schema and integration tests.
 
-## 15. Composite identifiers trong audit schema
+## 15. Composite Identifiers in Audit Schemas
 
-Entity có:
+An entity with:
 
 ```java
 @EmbeddedId
 private CustomerDocumentId id;
 ```
 
-thì audit table cần chứa mọi ID components và revision:
+requires its audit table to carry all ID components plus revision:
 
 ```text
 customer_document_AUD
@@ -636,7 +636,7 @@ customer_document_AUD
   ...
 ```
 
-Primary key thường tương ứng:
+Primary key typically matches:
 
 ```sql
 PRIMARY KEY (
@@ -648,17 +648,17 @@ PRIMARY KEY (
 ```
 
 Test:
-- Hai entities cùng một component nhưng khác component còn lại.
-- Query history bằng toàn bộ ID.
-- Audit rows không ghi đè nhau.
-- Revision join đúng.
-- Validity backfill partition đúng theo toàn bộ composite ID.
+- Two entities sharing one component while differing on another.
+- Querying history using the full ID.
+- Audit rows do not overwrite one another.
+- Revision joins match properly.
+- Validity backfills partition accurately across all composite ID columns.
 
-Composite ID migration dễ sai khi chỉ thêm một key column vào live table mà quên `_AUD`, join tables hoặc indexes.
+Composite ID migrations often break when adding a key column only to the live table while forgetting `_AUD`, join tables, or indexes.
 
-## 16. Dialect là gì và nó quyết định những gì?
+## 16. What Is a Dialect and What Does It Control?
 
-Hibernate `Dialect` mô tả cách Hibernate giao tiếp SQL với một họ database. Nó ảnh hưởng tới:
+A Hibernate `Dialect` describes how Hibernate speaks SQL to a database family. It affects:
 - SQL syntax.
 - Identity/sequence support.
 - Limit/offset syntax.
@@ -668,48 +668,48 @@ Hibernate `Dialect` mô tả cách Hibernate giao tiếp SQL với một họ da
 - Functions/operators.
 - DDL capabilities.
 - Batch/returning behavior.
-- Null ordering và một số query transformations.
+- Null ordering and certain query transformations.
 
-Dialect không thay thế việc biết **DBMS product và version cụ thể**. Một database cùng họ nhưng khác version có thể hỗ trợ feature khác nhau; extension/plugin cũng có thể làm thay đổi capabilities.
+A Dialect does not replace knowing the **specific DBMS product and version**. Databases in the same family across versions can support different features; extensions/plugins also alter capabilities.
 
-### 16.1. Không dùng H2 làm đại diện cho mọi Dialect
+### 16.1. Do Not Use H2 as a Proxy for All Dialects
 
-H2 có thể chạy một số SQL tương tự PostgreSQL/Oracle/MySQL, nhưng compatibility mode không biến nó thành database đó.
+H2 can run SQL resembling PostgreSQL/Oracle/MySQL, yet compatibility mode does not transform it into those databases.
 
-Khác biệt thường xuất hiện ở:
+Differences routinely surface in:
 - UUID, JSON, ARRAY.
 - Identity/sequence.
 - Partial/functional indexes.
 - Deferred constraints.
-- DDL transactional behavior.
+- Transactional DDL behavior.
 - Locking/isolation.
 - `RETURNING`.
-- Timestamp/time zone.
+- Timestamp/time zones.
 - Quoted identifiers.
 - Collation/case sensitivity.
 - Generated columns.
 
-Dùng Testcontainers với đúng DBMS cho những behavior phụ thuộc Dialect.
+Use Testcontainers with the exact DBMS for Dialect-dependent behaviors.
 
-## 17. Chọn Dialect theo runtime database
+## 17. Selecting Dialect Based on the Runtime Database
 
-Hibernate hiện đại thường có thể suy ra Dialect từ JDBC metadata. Nếu phải cấu hình thủ công, dùng class phù hợp với DBMS/version và Hibernate line đang chạy.
+Modern Hibernate normally infers the Dialect from JDBC metadata. When configuring manually, pick the class matching your DBMS/version and Hibernate release line.
 
-Không copy một class Dialect cũ từ Hibernate 5 vào Hibernate 6/7 chỉ vì tên tương tự. Một số dialect-specific classes đã thay đổi, bị deprecated hoặc được hợp nhất theo version.
+Never copy an old Dialect class from Hibernate 5 into Hibernate 6/7 merely because the name looks similar. Several dialect-specific classes changed, became deprecated, or were consolidated across versions.
 
-Test startup phải xác nhận:
-- JDBC URL trỏ đúng DBMS.
-- Driver version phù hợp.
-- Hibernate nhận đúng Dialect.
-- Database server version đúng expectation.
-- Migration và schema dùng cùng database.
-- Không có test profile override vô tình ép Dialect khác.
+Startup tests should confirm:
+- JDBC URL points to the right DBMS.
+- Driver version is compatible.
+- Hibernate detects the right Dialect.
+- Database server version matches expectations.
+- Migrations and schemas use the same database.
+- No test profile overrides accidentally force another Dialect.
 
-### 17.1. Không chỉ assert tên Dialect
+### 17.1. Do Not Assert Only the Dialect Name
 
-Một assertion về class name không chứng minh DB server hỗ trợ một extension hoặc feature. Kiểm tra capability thực tế bằng DDL/query trên server version đang chạy.
+Asserting the Dialect class name does not prove the DB server supports a given extension or feature. Verify real capabilities via DDL/queries against the running server version.
 
-Ví dụ, PostgreSQL JSONB support còn phụ thuộc:
+For example, PostgreSQL JSONB support depends on:
 - PostgreSQL server version.
 - JDBC driver.
 - Hibernate JSON mapping.
@@ -717,17 +717,17 @@ Ví dụ, PostgreSQL JSONB support còn phụ thuộc:
 - Migrations.
 - Query operators/indexes.
 
-## 18. Kiểm thử ID generators theo Dialect
+## 18. Testing ID Generators per Dialect
 
-Các DBMS có khác biệt về:
+DBMSs differ in:
 - `IDENTITY`/auto-increment syntax.
-- Sequence creation/next value syntax.
+- Sequence creation/next-value syntax.
 - Pooled sequence allocation.
 - Generated key retrieval.
 - Batch insert support.
-- Sequence cache and gaps.
+- Sequence caching and gaps.
 
-Migration có thể tạo sequence:
+A migration may create a sequence:
 
 ```sql
 CREATE SEQUENCE purchase_order_seq
@@ -735,7 +735,7 @@ CREATE SEQUENCE purchase_order_seq
     INCREMENT BY 50;
 ```
 
-Nếu mapping:
+If mapped as:
 
 ```java
 @SequenceGenerator(
@@ -745,90 +745,90 @@ Nếu mapping:
 )
 ```
 
-thì generator increment và optimizer assumptions phải tương thích.
+then generator increments and optimizer assumptions must align.
 
-Test trên DBMS thật:
-1. Persist nhiều entities.
+Test on a real DBMS:
+1. Persist multiple entities.
 2. Flush/commit.
-3. Kiểm tra IDs unique.
+3. Confirm IDs are unique.
 4. Restart EntityManagerFactory.
-5. Persist tiếp, xác nhận không trùng.
-6. Dùng hai transactions/instances đồng thời nếu throughput quan trọng.
-7. Rollback và chấp nhận sequence gaps.
+5. Persist more and confirm no collisions.
+6. Use two concurrent transactions/instances if throughput matters.
+7. Roll back and accept sequence gaps.
 
-Không yêu cầu IDs liên tục vì sequence caching/allocation/rollback có thể để gaps.
+Never demand contiguous IDs since sequence caching/allocation/rollbacks naturally leave gaps.
 
-## 19. Kiểu UUID và migration audit columns
+## 19. UUID Types and Migrating Audit Columns
 
-Java UUID có thể được lưu bằng:
+Java UUIDs can be stored via:
 - Native UUID type.
 - Binary representation.
 - Character string.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 @Id
 private UUID id;
 ```
 
-Kiểu column được chọn theo Hibernate version, Dialect và mapping configuration. Live table và audit table phải dùng type tương thích.
+Column types are chosen based on Hibernate version, Dialect, and mapping config. Live tables and audit tables must use compatible types.
 
 Test:
 - Insert UUID.
-- Đọc lại bằng `find`.
-- Đọc historical revision.
-- Kiểm tra schema metadata.
-- Test index/PK.
-- Kiểm tra native SQL binding nếu dùng.
-- Kiểm tra migration upgrade từ kiểu cũ.
+- Reload via `find`.
+- Read historical revisions.
+- Inspect schema metadata.
+- Test indexes/PKs.
+- Test native SQL bindings if used.
+- Test migration upgrades from older types.
 
-Không đổi `CHAR(36)` sang native UUID chỉ bằng cách đổi Java mapping; cần migration chuyển dữ liệu và update audit schema cùng lúc.
+Never switch `CHAR(36)` to native UUID just by changing Java mappings; migrate data and update the audit schema simultaneously.
 
-## 20. Boolean và converter phụ thuộc DBMS
+## 20. Booleans and DBMS-Dependent Converters
 
-Một Java boolean có thể map thành:
+A Java boolean can map to:
 - Native `BOOLEAN`.
 - `BIT`.
 - Numeric.
-- `CHAR` qua converter.
+- `CHAR` via converter.
 
-Nếu entity có:
+If an entity has:
 
 ```java
 @Convert(converter = YesNoConverter.class)
 private Boolean active;
 ```
 
-audit table cũng phải lưu biểu diễn tương thích converter. Migration phải thêm cột đúng SQL type/length và test cả true/false/null nếu mapping cho phép null.
+the audit table must also store a converter-compatible representation. Migrations must add columns with the right SQL type/length and test `true`/`false`/null when nullable.
 
-Đừng giả định `BOOLEAN` là SQL type được mọi DBMS hỗ trợ giống nhau. Một số hệ thống dùng `NUMBER(1)` hoặc `CHAR(1)`.
+Never assume `BOOLEAN` is supported identically by every DBMS. Some systems use `NUMBER(1)` or `CHAR(1)`.
 
-## 21. Decimal precision và scale trong lịch sử
+## 21. Decimal Precision and Scale in History
 
-Một property:
+A property:
 
 ```java
 @Column(precision = 19, scale = 4)
 private BigDecimal amount;
 ```
 
-cần audit column có precision/scale phù hợp. Nếu live table dùng `NUMERIC(19,4)` nhưng audit table chỉ `NUMERIC(10,2)`, lịch sử có thể:
-- Tràn giá trị.
-- Làm tròn.
-- Báo lỗi khi insert audit row.
-- Khác kết quả giữa DBMS.
+needs an audit column with matching precision/scale. If the live table uses `NUMERIC(19,4)` while the audit table uses `NUMERIC(10,2)`, history may:
+- Overflow.
+- Round.
+- Fail on audit row insert.
+- Differ across DBMSs.
 
 Test:
-- Giá trị biên lớn nhất theo domain.
-- Số chữ số thập phân tối đa.
-- Rounding policy.
+- Maximum domain boundary values.
+- Maximum decimal places.
+- Rounding policies.
 - Null handling.
-- Đọc lại historical values bằng `BigDecimal.compareTo` hoặc assertion phù hợp scale contract.
+- Reloading historical values via `BigDecimal.compareTo` or assertions matching the scale contract.
 
-Không dùng `double` để xác nhận dữ liệu tài chính.
+Never use `double` to verify financial data.
 
-## 22. Timestamp, timezone và độ chính xác
+## 22. Timestamps, Timezones, and Precision
 
 Java types:
 - `Instant`.
@@ -836,34 +836,34 @@ Java types:
 - `OffsetDateTime`.
 - `ZonedDateTime`.
 
-có semantics khác nhau. Dialect có thể map chúng vào timestamp without time zone, timestamp with time zone hoặc representation khác theo Hibernate settings.
+have distinct semantics. Dialects may map them to timestamp without time zone, timestamp with time zone, or another representation per Hibernate settings.
 
-Revision timestamp của Envers cũng cần được kiểm tra:
-- Unit milliseconds/epoch semantics.
+Envers revision timestamps also need checking:
+- Millisecond/epoch unit semantics.
 - DB column type.
 - Timezone normalization.
 - Precision (seconds/millis/micros).
 - Clock source.
-- DST boundary.
-- Serialization khi đọc revision metadata.
+- DST boundaries.
+- Serialization when reading revision metadata.
 
-### 22.1. Test round-trip, không chỉ test column type
+### 22.1. Test Round Trips, Not Just Column Types
 
-Tạo timestamp có offset khác UTC, persist, commit, đọc lại bằng context mới và assert **instant semantics** nếu domain yêu cầu instant. Đừng so sánh `toString()` nếu format/offset representation khác nhưng instant tương đương.
+Create a timestamp with a non-UTC offset, persist, commit, reload in a fresh context, and assert **instant semantics** if the domain requires instants. Do not compare `toString()` when format/offset representations differ for equivalent instants.
 
-Test lịch sử:
-1. Persist entity tại một timestamp.
+Test history:
+1. Persist entity at a timestamp.
 2. Update timestamp.
-3. Đọc revision cũ.
-4. So sánh với giá trị mong đợi sau round-trip DB.
+3. Read old revision.
+4. Compare against expected DB round-trip values.
 
-### 22.2. Envers revision timestamp khác entity timestamp
+### 22.2. Envers Revision Timestamp Differs from Entity Timestamp
 
-`@RevisionTimestamp` ghi thời điểm revision theo Envers. Nó không tự bằng `createdAt` hoặc `updatedAt` của entity. Không dùng hai field thay thế nhau trong báo cáo pháp lý nếu semantics khác nhau.
+`@RevisionTimestamp` records when Envers created the revision. It does not automatically equal the entity's `createdAt` or `updatedAt`. Never swap the two fields in compliance reports if their semantics differ.
 
-## 23. JSON, ARRAY và custom JDBC types
+## 23. JSON, ARRAY, and Custom JDBC Types
 
-Hibernate có thể hỗ trợ JSON mapping theo version/Dialect, ví dụ:
+Hibernate can support JSON mappings per version/Dialect, e.g.:
 
 ```java
 @JdbcTypeCode(SqlTypes.JSON)
@@ -871,92 +871,92 @@ Hibernate có thể hỗ trợ JSON mapping theo version/Dialect, ví dụ:
 private Map<String, Object> metadata;
 ```
 
-Đoạn này minh họa một mapping PostgreSQL-oriented; `columnDefinition` và `SqlTypes.JSON` phải phù hợp DBMS/version.
+This illustrates a PostgreSQL-oriented mapping; `columnDefinition` and `SqlTypes.JSON` must match your DBMS/version.
 
 Test:
 - Live table column type.
 - Audit table column type.
 - Insert JSON object.
 - Modify nested content.
-- Commit và đọc revision cũ/mới.
-- Query JSON operators nếu application dùng.
-- Index GIN/functional indexes nếu cần.
-- Migration thay đổi JSON shape.
-- Null JSON vs SQL NULL semantics.
+- Commit and read old/new revisions.
+- Query JSON operators if used by the app.
+- GIN/functional indexes if needed.
+- Migrations changing JSON shape.
+- JSON null vs. SQL NULL semantics.
 
-### 23.1. Không chỉ test serialize/deserialize
+### 23.1. Do Not Test Only Serialize/Deserialize
 
-Envers phải lưu giá trị type đó vào audit table. Một custom type có thể hoạt động với live entity nhưng không hoạt động như kỳ vọng khi copy value sang audit entity/table.
+Envers must store that type into the audit table. A custom type may work on the live entity yet fail when copying values into the audit entity/table.
 
-Kiểm tra end-to-end qua `AuditReader`, không chỉ Jackson unit test.
+Verify end-to-end through `AuditReader`, not merely Jackson unit tests.
 
-### 23.2. ARRAY và database-specific types
+### 23.2. ARRAY and Database-Specific Types
 
-SQL ARRAY, enum types, spatial types, ranges hoặc vendor-specific types phụ thuộc Dialect, driver và custom mapping. Testcontainers phải dùng DBMS hỗ trợ thật; H2 compatibility mode không chứng minh production type behavior.
+SQL ARRAY, enum types, spatial types, ranges, or vendor-specific types depend on Dialect, driver, and custom mappings. Testcontainers must run a real supporting DBMS; H2 compatibility mode does not prove production type behavior.
 
-## 24. LOB, binary và large text trong audit schema
+## 24. LOB, Binary, and Large Text in Audit Schemas
 
-Nếu entity có:
+If an entity has:
 - `@Lob byte[]`.
 - `Blob`/`Clob`.
 - Large text.
 - Document content.
 
-audit history có thể làm dữ liệu tăng nhanh. Test:
+audit history can expand rapidly. Test:
 - Live/audit column types.
-- Streaming vs eager materialization.
+- Streaming vs. eager materialization.
 - JDBC driver limits.
 - Transaction duration.
 - Revision read behavior.
 - Retention/partitioning.
 - Storage duplication.
 
-Không mặc định Envers là kho lưu file tối ưu. Thường nên audit metadata, content hash/version và object storage reference theo thiết kế; nội dung file cần retention riêng.
+Do not assume Envers is an optimal file store. Usually audit metadata, content hashes/versions, and object storage references per design; file payloads need separate retention.
 
-## 25. Identifier quoting, reserved words và naming strategy
+## 25. Identifier Quoting, Reserved Words, and Naming Strategies
 
-Một entity field tên `order`, `user`, `group` có thể xung đột reserved words của DBMS. Tên được tạo ra có thể cần quoting.
+Entity fields named `order`, `user`, or `group` can collide with DBMS reserved words. Generated names may need quoting.
 
-Hibernate naming strategies cũng có thể chuyển:
-- `purchaseOrder` thành `purchase_order`.
-- `REVTYPE` theo configured audit naming.
-- Join columns thành tên khác.
+Hibernate naming strategies can also transform:
+- `purchaseOrder` into `purchase_order`.
+- `REVTYPE` per configured audit naming.
+- Join columns into different names.
 - Schema/catalog names.
 
-Migration viết thủ công phải khớp tên thực tế sau physical naming strategy.
+Hand-written migrations must match the exact names produced by physical naming strategies.
 
-Test nên kiểm tra:
-- Tên bảng/cột qua JDBC metadata.
-- Schema/catalog đúng.
-- Case sensitivity và quoted identifiers.
+Tests should verify:
+- Table/column names via JDBC metadata.
+- Exact schema/catalog.
+- Case sensitivity and quoted identifiers.
 - Audit table/column naming.
-- Index/constraint names trong giới hạn DBMS.
+- Index/constraint names within DBMS limits.
 
-Không đổi naming strategy giữa các release mà không có migration tương ứng.
+Never change naming strategies between releases without corresponding migrations.
 
-## 26. Giới hạn độ dài tên index và constraint
+## 26. Index and Constraint Name Length Limits
 
-Một số DBMS giới hạn identifier length. Hibernate-generated names hoặc migration-generated names có thể bị truncate/đụng nhau.
+Some DBMSs cap identifier lengths. Hibernate-generated or migration-generated names can truncate and collide.
 
-Hãy đặt tên constraint/index tường minh và ngắn, ổn định trong migrations. Test trên đúng DBMS:
-- Tên index thực tế.
+Use explicit, short, stable constraint/index names in migrations. Test on the exact DBMS:
+- Actual index names.
 - Constraint uniqueness.
 - FK names.
-- Schema diff sau migration.
-- Không có hai tên sau truncate bị trùng.
+- Schema diff post-migration.
+- Zero collisions after truncation.
 
-Không dựa vào generated random names nếu migration sau cần drop/alter constraint.
+Never rely on randomly generated names if later migrations must drop/alter those constraints.
 
-## 27. Partial index, functional index và Dialect-specific DDL
+## 27. Partial Indexes, Functional Indexes, and Dialect-Specific DDL
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE INDEX idx_customer_aud_revision
 ON customers_AUD (id, REV DESC);
 ```
 
-Hoặc partial index:
+Or partial index:
 
 ```sql
 CREATE INDEX idx_orders_active_created
@@ -964,24 +964,24 @@ ON purchase_orders (tenant_id, created_at DESC, id DESC)
 WHERE deleted = FALSE;
 ```
 
-Một số DBMS hỗ trợ partial indexes, một số dùng filtered indexes hoặc function-based indexes với syntax khác.
+Some DBMSs support partial indexes, while others use filtered indexes or function-based indexes with different syntax.
 
-Envers audit queries có thể cần indexes theo:
+Envers audit queries may need indexes on:
 - Entity identifier.
 - `REV`.
 - `REVEND`.
 - Association key columns.
-- Tenant key nếu custom revision/audit model có tenant scope.
+- Tenant key if custom revision/audit models are tenant-scoped.
 
-Không tạo index chỉ vì một ví dụ trên internet; đo query plans trên audit tables có cardinality tương đương production.
+Never add indexes merely from an internet example; measure query plans on audit tables with production-scale cardinalities.
 
-### 27.1. Index của audit table không phải index của live table
+### 27.1. Audit Table Indexes Are Not Live Table Indexes
 
-Query `AuditReader.find()` có access pattern khác query current entity. Audit table có thể tăng nhiều rows trên một ID. Cần index theo query shape thực tế, không sao chép toàn bộ live indexes vào `_AUD` một cách máy móc.
+`AuditReader.find()` queries have different access patterns from current-entity queries. Audit tables grow many rows per ID. Index for actual query shapes rather than copying all live indexes onto `_AUD` mechanically.
 
-## 28. Deferrable constraints và khác biệt transaction
+## 28. Deferrable Constraints and Transaction Differences
 
-PostgreSQL có thể hỗ trợ deferrable FK/unique constraints:
+PostgreSQL supports deferrable FK/unique constraints:
 
 ```sql
 CONSTRAINT fk_order_customer
@@ -990,19 +990,19 @@ REFERENCES customers(id)
 DEFERRABLE INITIALLY DEFERRED
 ```
 
-Một số DBMS không có cùng semantics hoặc syntax.
+Some DBMSs lack identical semantics or syntax.
 
-Điều này ảnh hưởng:
-- Khi lỗi được phát hiện (statement/flush/commit).
-- Thứ tự insert trong graph.
-- Migration và data backfill.
-- Integration test transaction outcome.
+This affects:
+- When errors surface (statement/flush/commit).
+- Insert ordering within graphs.
+- Migrations and data backfills.
+- Integration test transaction outcomes.
 
-Không viết test portable giả định mọi DBMS kiểm tra FK ở cùng thời điểm. Nếu ứng dụng phụ thuộc deferred constraints, đó là một capability cần ghi rõ trong DBMS support matrix.
+Do not write portable tests assuming every DBMS checks FKs at the same point. If the application relies on deferred constraints, document that requirement in the DBMS support matrix.
 
-## 29. DDL transactional behavior khác nhau
+## 29. Transactional DDL Behavior Differs
 
-Một migration gồm:
+A migration containing:
 
 ```sql
 ALTER TABLE ...
@@ -1010,55 +1010,55 @@ CREATE INDEX ...
 UPDATE ...
 ```
 
-có thể được rollback nguyên khối trên một DBMS, nhưng DBMS khác có DDL statement tự commit hoặc hạn chế transactional DDL.
+can roll back atomically on one DBMS, while on another DBMS DDL statements implicitly commit or limit transactional DDL.
 
-Flyway/Liquibase có cấu hình và hành vi khác theo database. Một migration thất bại có thể để lại một phần DDL đã áp dụng trên DBMS không hỗ trợ transactional DDL như mong đợi.
+Flyway/Liquibase behave and configure differently across databases. A failed migration can leave partial DDL applied on DBMSs that do not roll back DDL as expected.
 
-Test migration:
-- Thành công trên database trống.
-- Thành công từ schema phiên bản cũ.
-- Failure injection nếu migration phức tạp.
-- Kiểm tra trạng thái schema sau failure.
-- Xác minh retry/repair procedure theo tool và DBMS.
-- Không giả định mọi DDL được rollback giống DML.
+Test migrations:
+- Succeeding on an empty database.
+- Succeeding from an older schema version.
+- Failure injection for complex migrations.
+- Inspecting schema state after failure.
+- Confirming retry/repair procedures per tool and DBMS.
+- Never assuming all DDL rolls back like DML.
 
-## 30. Partitioning audit tables
+## 30. Partitioning Audit Tables
 
-Audit tables có thể tăng rất lớn. Partitioning theo revision/time có thể hữu ích, nhưng cần kiểm tra:
-- Primary key có bao gồm partition key theo yêu cầu DBMS không.
-- Unique constraints trên partitioned table.
-- Revision FK.
+Audit tables can grow huge. Partitioning by revision/time can help, provided you test:
+- Does the primary key include the partition key per DBMS requirements?
+- Unique constraints on partitioned tables.
+- Revision FKs.
 - Envers-generated SQL.
-- `AuditReader` query predicates có pruning partition không.
-- Retention/drop partition có làm mất historical graph cần giữ không.
-- Index/local vs global indexes theo DBMS.
+- Do `AuditReader` query predicates trigger partition pruning?
+- Does retention/dropping partitions break needed historical graphs?
+- Local vs. global indexes per DBMS.
 
-Không partition `_AUD` chỉ vì bảng lớn; cần benchmark và kiểm thử Envers queries với đúng partition scheme.
+Do not partition `_AUD` just because it is big; benchmark and test Envers queries under the exact partition scheme.
 
-## 31. Migration thay đổi entity identifier
+## 31. Migrations Changing Entity Identifiers
 
-Thay đổi:
-- `Long` sang `UUID`.
-- Một ID đơn sang composite ID.
-- Thành phần composite key.
-- Column type/precision.
+Changing:
+- `Long` to `UUID`.
+- Single ID to composite ID.
+- Composite key components.
+- Column types/precision.
 - PK/FK column names.
 
-là thay đổi có ảnh hưởng tới:
-- Live table PK.
+impacts:
+- Live table PKs.
 - Foreign keys.
-- Mọi audit table của entity.
-- Audit join tables tham chiếu entity.
+- All audit tables of the entity.
+- Audit join tables referencing the entity.
 - Revision queries.
 - Cache keys.
 - External references.
 - Import/export jobs.
 
-Migration phải giữ được lịch sử hoặc định nghĩa rõ điểm bắt đầu lịch sử mới. Không drop/recreate audit table để làm mapping mới khởi động được.
+Migrations must preserve history or clearly mark the start of a new history. Never drop/recreate an audit table just to let the new mapping boot.
 
-## 32. Kiểm thử migration từ version cũ, không chỉ database trống
+## 32. Testing Migrations from Old Versions, Not Just Empty Databases
 
-Hai luồng CI khác nhau:
+Two separate CI flows:
 
 ```text
 Fresh install:
@@ -1078,47 +1078,47 @@ Upgrade:
     -> verify constraints/data
 ```
 
-Fresh install bắt lỗi migration chain tổng thể. Upgrade test bắt lỗi mất dữ liệu hoặc backfill sai ở schema đã tồn tại.
+Fresh installs catch issues in the full migration chain. Upgrade tests catch data loss or bad backfills on existing schemas.
 
-Một migration có thể pass trên DB trống nhưng fail khi table có rows, indexes, FKs hoặc audit history thật.
+A migration can pass on an empty DB yet fail when tables hold real rows, indexes, FKs, or audit history.
 
-## 33. Giữ historical data khi migration
+## 33. Preserving Historical Data During Migrations
 
-Một quy trình upgrade:
-1. Snapshot/backup test database có dữ liệu đại diện.
-2. Chạy migration mới.
-3. Kiểm tra row counts và key values.
-4. Dùng `AuditReader` đọc một số revisions cũ.
-5. Tạo thay đổi mới qua Hibernate.
-6. Đọc revision mới.
-7. So sánh lịch sử trước/sau migration.
-8. Kiểm tra các entity đã delete và association history.
-9. Xác minh audit strategy metadata.
-10. Kiểm tra rollback/recovery plan.
+An upgrade procedure:
+1. Snapshot/back up a test database containing representative data.
+2. Run the new migration.
+3. Check row counts and key values.
+4. Read several old revisions via `AuditReader`.
+5. Make a new change via Hibernate.
+6. Read the new revision.
+7. Compare history before/after migration.
+8. Check deleted entities and association history.
+9. Verify audit strategy metadata.
+10. Verify rollback/recovery plans.
 
-Đừng chỉ assert `SELECT COUNT(*)` trên `_AUD` không đổi. Một migration hợp lệ có thể thêm metadata/columns; điều quan trọng là historical semantics không bị phá.
+Do not merely assert `SELECT COUNT(*)` on `_AUD` stayed unchanged. A valid migration can add metadata/columns; what matters is preserving historical semantics.
 
-## 34. Test `REVINFO` và revision sequence
+## 34. Testing `REVINFO` and Revision Sequences
 
-Khi custom revision entity hoặc đổi generator:
-- Insert nhiều revisions.
-- Kiểm tra revision number unique.
-- Kiểm tra timestamp.
-- Kiểm tra actor/request metadata.
+When using a custom revision entity or changing generators:
+- Insert multiple revisions.
+- Check revision number uniqueness.
+- Check timestamps.
+- Check actor/request metadata.
 - Restart factory/process.
-- Chạy hai transactions tạo revisions đồng thời.
-- Xác nhận không trùng revision IDs.
-- Kiểm tra revision FK từ nhiều audit tables.
+- Run two transactions creating revisions concurrently.
+- Confirm zero duplicate revision IDs.
+- Check revision FKs from multiple audit tables.
 
-Không yêu cầu revision numbers liên tục. Sequence gaps do rollback/concurrency/allocation có thể bình thường.
+Do not require contiguous revision numbers. Sequence gaps from rollbacks/concurrency/allocation are normal.
 
-### 34.1. Revision không nhất thiết bằng một revision cho mỗi entity
+### 34.1. One Revision Does Not Equal One Entity
 
-Một transaction thay đổi nhiều audited entities có thể chia sẻ revision. Test phải kiểm tra transaction-level grouping, không assert mỗi entity có một revision number riêng.
+A single transaction modifying multiple audited entities can share one revision. Tests must verify transaction-level grouping rather than asserting each entity receives its own revision number.
 
-## 35. Test Envers history bằng `AuditReader`
+## 35. Testing Envers History with `AuditReader`
 
-Ví dụ:
+Example:
 
 ```java
 AuditReader reader =
@@ -1136,24 +1136,24 @@ PurchaseOrder atCreation =
 ```
 
 Test:
-1. Persist entity và commit.
-2. Update một field và commit.
-3. Delete entity và commit.
-4. Lấy revisions.
-5. Assert revision count/types phù hợp.
-6. Đọc historical snapshots trước/sau update.
-7. Đọc trạng thái trước delete.
-8. Kiểm tra behavior tại/sau delete theo API semantics.
+1. Persist entity and commit.
+2. Update a field and commit.
+3. Delete entity and commit.
+4. Retrieve revisions.
+5. Assert matching revision counts/types.
+6. Read historical snapshots before/after updates.
+7. Read state prior to delete.
+8. Check behavior at/after delete per API semantics.
 
-Dùng EntityManager mới sau mỗi transaction để tránh L1 state làm nhiễu historical reads.
+Use a fresh EntityManager after each transaction so L1 state never interferes with historical reads.
 
-### 35.1. Test đúng revision type
+### 35.1. Test the Exact Revision Type
 
-Dùng API `forRevisionsOfEntity()` để lấy entity snapshot, revision entity và `RevisionType` khi cần. Không hard-code số nguyên mã revision type vào test nếu API enum đã có.
+Use `forRevisionsOfEntity()` to fetch the entity snapshot, revision entity, and `RevisionType` when needed. Never hard-code integer revision-type codes into tests when the API enum exists.
 
-## 36. Test rollback của audit rows
+## 36. Testing Audit Row Rollbacks
 
-Một test quan trọng:
+An important test:
 
 ```java
 tx.begin();
@@ -1165,21 +1165,21 @@ em.flush();
 tx.rollback();
 ```
 
-Sau đó:
-- Order live row không tồn tại.
-- Audit row thuộc transaction rollback không tồn tại.
-- Revision metadata được tạo trong transaction đó cũng không được commit theo cùng DB transaction.
-- Sequence/revision IDs có thể có gaps.
+Afterward:
+- Live Order row does not exist.
+- Audit row from the rolled-back transaction does not exist.
+- Revision metadata created in that transaction did not commit in the same DB transaction either.
+- Sequence/revision IDs may have gaps.
 
-Nếu audit data vẫn còn, kiểm tra:
-- Envers có đang dùng cùng datasource/transaction không.
-- Có custom listener ghi audit bằng transaction khác không.
-- Có trigger hoặc CDC riêng không.
-- Có outbox/event consumer độc lập không.
+If audit data remains, inspect:
+- Does Envers share the same datasource/transaction?
+- Does a custom listener write audits on a separate transaction?
+- Is there an independent trigger or CDC?
+- Is there an independent outbox/event consumer?
 
-## 37. Test bulk DML và native SQL không đi qua Envers entity lifecycle
+## 37. Testing That Bulk DML and Native SQL Bypass Envers Lifecycle
 
-Ví dụ:
+Example:
 
 ```java
 em.createQuery("""
@@ -1192,35 +1192,35 @@ em.createQuery("""
     .executeUpdate();
 ```
 
-Bulk JPQL/HQL và native SQL không đi qua vòng đời managed entity từng row như việc load entity rồi thay field. Vì vậy Envers không tự tạo đầy đủ per-entity revisions cho những writes đó.
+Bulk JPQL/HQL and native SQL do not walk row-by-row through the managed entity lifecycle like loading entities and mutating fields. Consequently, Envers does not automatically create full per-entity revisions for those writes.
 
-Test nên xác nhận behavior này trong thiết kế hiện tại, hoặc chứng minh một audit mechanism khác bao phủ bulk writer.
+Tests should confirm this behavior in the current design, or prove another audit mechanism covers bulk writers.
 
-Đừng dùng bulk UPDATE trong migration rồi mong Envers tự ghi lịch sử của từng row; migration DDL/DML thường là một hoạt động ngoài ORM.
+Never run a bulk UPDATE in a migration expecting Envers to record per-row history; migration DDL/DML normally runs outside the ORM.
 
-## 38. Test association target và historical graph
+## 38. Testing Association Targets and Historical Graphs
 
-Với quan hệ audited:
-- Tạo owner và target.
+With audited relationships:
+- Create owner and target.
 - Commit.
-- Thay target association.
+- Change target association.
 - Update target fields.
-- Commit các bước riêng.
-- Đọc owner ở từng revision.
-- Assert FK và target snapshot đúng theo `RelationTargetAuditMode`.
+- Commit steps separately.
+- Read owner at each revision.
+- Assert FKs and target snapshots match `RelationTargetAuditMode`.
 
-Với `NOT_AUDITED` target:
-- Xác nhận owner association được lưu theo audit mapping.
-- Thay target live row.
-- Đọc historical owner.
-- Xác nhận target hiện tại theo semantics đã chọn.
-- Xóa target và test missing-target behavior.
+With `NOT_AUDITED` targets:
+- Confirm owner association is stored per audit mapping.
+- Modify the target live row.
+- Read historical owner.
+- Confirm current target aligns with chosen semantics.
+- Delete target and test missing-target behavior.
 
-Khi nâng Hibernate, đặc biệt kiểm tra thay đổi version-specific về `NOT_AUDITED` target mode.
+When upgrading Hibernate, pay special attention to version-specific changes in `NOT_AUDITED` target mode.
 
-## 39. Test Envers migration khi thêm collection audit
+## 39. Testing Envers Migrations When Adding Collection Auditing
 
-Nếu thêm:
+If adding:
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -1228,25 +1228,25 @@ Nếu thêm:
 private List<OrderLine> lines;
 ```
 
-migration có thể cần audit table/association metadata tương ứng.
+migrations may require corresponding audit tables/association metadata.
 
 Test:
 1. Migrate schema.
 2. Persist Order + Line.
 3. Commit.
-4. Add Line mới, commit.
+4. Add new Line, commit.
 5. Remove Line, commit.
-6. Đọc collection ở các revisions.
+6. Read collection across revisions.
 7. Assert membership.
-8. Kiểm tra composite PK/index/FK của audit collection table.
-9. Test orphanRemoval và cascade riêng.
-10. Xác nhận native/bulk collection changes có semantics khác.
+8. Check composite PK/indexes/FKs on the audit collection table.
+9. Test `orphanRemoval` and cascades separately.
+10. Confirm native/bulk collection changes have distinct semantics.
 
-Không chỉ kiểm tra bảng `_AUD` của parent có tồn tại.
+Do not check only that the parent's `_AUD` table exists.
 
-## 40. Testcontainers với đúng DBMS production
+## 40. Testcontainers with the Exact Production DBMS
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```java
 @Testcontainers
@@ -1270,50 +1270,50 @@ class EnversMigrationIT {
 }
 ```
 
-Đây là skeleton; cần dependencies, imports, migrations và application configuration thực tế.
+This is a skeleton; real dependencies, imports, migrations, and application configs are needed.
 
-Lợi ích:
-- Chạy migration thật.
-- Dùng PostgreSQL dialect/driver thật.
-- Kiểm tra sequence, UUID, JSONB, partial indexes, constraints.
-- Thực thi Envers audit queries trên đúng DBMS.
-- Phát hiện SQL khác H2.
+Benefits:
+- Runs real migrations.
+- Uses real PostgreSQL dialect/driver.
+- Checks sequences, UUIDs, JSONB, partial indexes, constraints.
+- Executes Envers audit queries on the exact DBMS.
+- Catches SQL differences from H2.
 
-Pin image version/digest phù hợp CI policy. Không dùng tag `latest` cho một integration suite cần reproducibility.
+Pin image versions/digests per CI policy. Never use `latest` for an integration suite requiring reproducibility.
 
-## 41. Test nhiều Dialects bằng một test matrix
+## 41. Testing Multiple Dialects Using a Test Matrix
 
-Nếu ứng dụng chính thức hỗ trợ nhiều DBMS, mỗi dialect cần một test suite riêng:
+If the application officially supports multiple DBMSs, each dialect needs its own test suite:
 
 | Capability | PostgreSQL | MySQL | Oracle | SQL Server |
 | --- | --- | --- | --- | --- |
-| Sequence/identity | Theo version/config | Auto-increment và sequence theo version | Identity/sequence | Identity/sequence |
-| Partial/filtered index | Partial index | Khác cách hỗ trợ | Function-based/conditional pattern | Filtered index |
-| JSON | JSON/JSONB | JSON | JSON types theo version | JSON support theo version |
-| Boolean | Native boolean | Kiểu phụ thuộc DB/version | Thường numeric/char mapping | BIT |
-| Deferred FK | Có | Khác/giới hạn | Có semantics riêng | Khác |
-| DDL transaction | Có giới hạn theo statement | Nhiều DDL implicit commit | DDL transaction khác | Transactional DDL với caveats |
-| UUID | Native UUID | Binary/char/native theo version | Raw/char mapping | Uniqueidentifier |
+| Sequence/identity | Per version/config | Auto-increment and sequences per version | Identity/sequence | Identity/sequence |
+| Partial/filtered index | Partial index | Different support | Function-based/conditional pattern | Filtered index |
+| JSON | JSON/JSONB | JSON | JSON types per version | JSON support per version |
+| Boolean | Native boolean | Type depends on DB/version | Usually numeric/char mapping | BIT |
+| Deferred FK | Yes | Differs/limited | Own semantics | Differs |
+| DDL transactions | Limited per statement | Many DDL implicitly commit | Different DDL transactions | Transactional DDL with caveats |
+| UUID | Native UUID | Binary/char/native per version | Raw/char mapping | Uniqueidentifier |
 
-Bảng là định hướng, không thay thế kiểm tra version cụ thể. Một DBMS có thể thay đổi khả năng qua major release.
+This table is directional, not a substitute for checking exact versions. DBMSs alter capabilities across major releases.
 
-### 41.1. Không giả lập nhiều Dialects trên cùng H2
+### 41.1. Never Simulate Multiple Dialects on H2 Alone
 
-Chạy Hibernate với class Dialect khác trong khi JDBC URL vẫn là H2 không chứng minh tương thích database. Driver, SQL parser, server functions, constraints và DDL vẫn là H2.
+Running Hibernate with different Dialect classes while the JDBC URL stays H2 does not prove database compatibility. The driver, SQL parser, server functions, constraints, and DDL remain H2.
 
-Phải chạy container/instance thật cho từng DBMS được hỗ trợ.
+Run real containers/instances for each supported DBMS.
 
-## 42. Kiểm tra schema bằng JDBC metadata
+## 42. Inspecting Schemas with JDBC Metadata
 
-JDBC `DatabaseMetaData` có thể kiểm tra:
+JDBC `DatabaseMetaData` can verify:
 - Tables.
 - Columns.
 - Types.
 - Primary keys.
 - Imported/exported keys.
-- Index metadata (mức độ chi tiết tùy driver).
+- Index metadata (detail varies by driver).
 
-Ví dụ:
+Example:
 
 ```java
 DatabaseMetaData meta =
@@ -1335,206 +1335,206 @@ try (ResultSet columns = meta.getColumns(
 }
 ```
 
-Tên table/schema và chữ hoa/thường phụ thuộc driver/DBMS. JDBC metadata có thể chuẩn hóa tên; test nên dùng quy tắc case của database.
+Table/schema names and casing depend on driver/DBMS. JDBC metadata may normalize names; tests should follow the database's casing rules.
 
-### 42.1. Catalog queries cho invariant đặc thù
+### 42.1. Catalog Queries for Specific Invariants
 
-Đối với PostgreSQL, có thể truy vấn `pg_catalog`/`information_schema` để xác nhận:
-- Partial index predicate.
+On PostgreSQL, query `pg_catalog`/`information_schema` to verify:
+- Partial index predicates.
 - Constraint deferrability.
 - Partitioning.
-- Index method.
-- Column native types.
-- Sequence increment/cache.
+- Index methods.
+- Native column types.
+- Sequence increments/caches.
 - FK definitions.
 
-Những assertions này là DB-specific và nên đặt trong test module tương ứng, không giả vờ portable.
+These assertions are DB-specific and belong in corresponding test modules without pretending to be portable.
 
-## 43. Test query plans cho historical reads
+## 43. Testing Query Plans for Historical Reads
 
-Một số Envers queries có thể trở nên đắt khi audit table lớn.
+Some Envers queries grow expensive as audit tables expand.
 
-Đo:
-- `AuditReader.find()` theo entity ID/revision.
+Measure:
+- `AuditReader.find()` by entity ID/revision.
 - `getRevisions()`.
-- `forRevisionsOfEntity()` có filters.
+- `forRevisionsOfEntity()` with filters.
 - Association traversal.
 - Collection history.
 - Validity strategy queries.
-- Historical queries qua composite IDs.
+- Historical queries over composite IDs.
 
-Với PostgreSQL, dùng `EXPLAIN (ANALYZE, BUFFERS)` trên SQL tương đương để xem index usage, rows scanned, sort và buffer reads.
+On PostgreSQL, run `EXPLAIN (ANALYZE, BUFFERS)` on equivalent SQL to inspect index usage, rows scanned, sorts, and buffer reads.
 
-Không assert toàn bộ plan text trong test đơn giản vì plan có thể thay đổi theo statistics/version. Thay vào đó, có benchmark/performance test với ngưỡng và dataset ổn định, còn functional test kiểm tra kết quả đúng.
+Do not assert full plan text in ordinary tests because plans vary with statistics/versions. Instead, maintain benchmark/performance tests with thresholds and stable datasets, while functional tests verify correctness.
 
-## 44. Test concurrent revisions và locking
+## 44. Testing Concurrent Revisions and Locking
 
-Hai transactions cùng sửa một audited entity có thể:
-- Cạnh tranh optimistic version.
-- Tạo revisions theo thứ tự commit/ID allocation khác nhau.
-- Cập nhật `REVEND` trong Validity strategy.
-- Tạo lock contention trên revision sequence/table.
-- Gặp deadlocks khi nhiều entities được update theo thứ tự khác nhau.
+Two transactions mutating an audited entity concurrently can:
+- Compete on optimistic versions.
+- Create revisions in differing commit/ID-allocation orders.
+- Update `REVEND` under Validity strategy.
+- Contend on the revision sequence/table.
+- Hit deadlocks when updating multiple entities in different orders.
 
 Test:
-1. Dùng hai EntityManagers/connections.
-2. Load cùng entity/version.
-3. Cập nhật từ cả hai.
-4. Đồng bộ bằng barrier.
-5. Commit một transaction.
-6. Xác nhận transaction còn lại theo optimistic locking policy.
-7. Đọc revisions sau cùng.
-8. Xác nhận historical order và validity ranges không chồng lấn ngoài semantics.
+1. Use two EntityManagers/connections.
+2. Load the same entity/version.
+3. Update from both.
+4. Synchronize with a barrier.
+5. Commit one transaction.
+6. Verify the other transaction per optimistic locking policy.
+7. Read revisions afterward.
+8. Confirm historical ordering and validity ranges do not overlap improperly.
 
-Không assert revision number phải tăng theo thứ tự thread bắt đầu; transaction concurrency và sequence allocation có thể làm thứ tự đó khác.
+Never assert revision numbers must rise in thread-start order; transaction concurrency and sequence allocation can alter that order.
 
-## 45. Test migration khi đổi audit strategy hoặc Hibernate version
+## 45. Testing Migrations When Changing Audit Strategy or Hibernate Version
 
-Quy trình nâng cấp:
-1. Tạo database fixture từ schema/Envers version cũ.
-2. Seed entity revisions, deletes, collections và composite IDs.
-3. Backup/dump fixture.
-4. Chạy migrations mới.
-5. Nâng Hibernate/Envers dependency.
-6. Bootstrap với đúng Dialect.
-7. Đọc các revisions cũ.
-8. Tạo một revision mới.
-9. Đọc revision mới và cũ.
-10. Kiểm tra strategy-specific columns/indexes.
-11. Kiểm tra custom revision entity.
-12. Chạy concurrency/rollback tests.
+Upgrade workflow:
+1. Build a database fixture from the old schema/Envers version.
+2. Seed entity revisions, deletes, collections, and composite IDs.
+3. Back up/dump the fixture.
+4. Run new migrations.
+5. Upgrade Hibernate/Envers dependencies.
+6. Bootstrap with the right Dialect.
+7. Read old revisions.
+8. Create a new revision.
+9. Read both new and old revisions.
+10. Inspect strategy-specific columns/indexes.
+11. Inspect custom revision entities.
+12. Run concurrency/rollback tests.
 
-Nếu đổi Default sang Validity strategy, migration phải backfill revision-end metadata. Nếu chỉ nâng patch version mà không đổi schema, vẫn nên có smoke suite cho Envers bootstrap và historical query.
+When switching from Default to Validity strategy, migrations must backfill end-revision metadata. Even for patch upgrades without schema changes, keep a smoke suite for Envers bootstrap and historical queries.
 
-## 46. Migration ordering và rolling deployment
+## 46. Migration Ordering and Rolling Deployments
 
-Trong rolling deployment, old và new application versions có thể cùng chạy một thời gian. Migration phải tương thích với cả hai nếu deploy strategy yêu cầu.
+During rolling deployments, old and new application versions can run concurrently for a window. Migrations must stay compatible with both when required by the deploy strategy.
 
-Một mẫu expand-contract:
-1. Thêm cột/bảng audit mới tương thích version cũ.
-2. Deploy application version mới có thể ghi schema mới.
-3. Backfill dữ liệu nếu cần.
-4. Xác nhận mọi instances đã nâng.
-5. Chuyển reads sang field mới.
-6. Sau thời gian an toàn mới drop cột cũ.
+An expand-contract pattern:
+1. Add new audit columns/tables compatible with the old version.
+2. Deploy the new application version able to write the new schema.
+3. Backfill data if needed.
+4. Confirm all instances upgraded.
+5. Switch reads to new fields.
+6. Drop old columns only after a safe window.
 
-Với Envers, cần xem cả audit tables. Một application cũ có thể không hiểu column/mapping mới nếu schema thay đổi theo cách phá compatibility. Không xóa audit columns trước khi các binaries cũ không còn sử dụng.
+With Envers, check audit tables too. An old application may choke on new columns/mappings if schema changes break compatibility. Never drop audit columns while older binaries remain active.
 
-### 46.1. Revision schema là shared contract
+### 46.1. Revision Schemas Are Shared Contracts
 
-Nếu một revision entity custom được nhiều service/module dùng chung, thay đổi column type/table name phải được triển khai đồng bộ. Một service ghi revisions bằng schema mới trong khi service khác đọc theo schema cũ có thể lỗi ngay cả khi từng module build riêng.
+If multiple services/modules share a custom revision entity, column-type/table-name changes must deploy cohesively. One service writing revisions with a new schema while another reads with an old schema can fail even when each module builds cleanly in isolation.
 
-## 47. Migration failure và recovery
+## 47. Migration Failures and Recovery
 
-Một migration có thể thất bại giữa:
+A migration can fail midway through:
 - `ALTER TABLE`.
-- Backfill audit columns.
-- Create index.
-- Add FK.
-- Update revision metadata.
+- Backfilling audit columns.
+- Creating indexes.
+- Adding FKs.
+- Updating revision metadata.
 
-Recovery phụ thuộc DBMS và migration tool:
-- Migration transactional có thể rollback.
-- Một số DDL đã commit riêng.
-- Index concurrently có thể cần repair state.
-- Flyway có thể cần `repair` sau khi kiểm tra thủ công; không chạy repair chỉ để xóa trạng thái lỗi.
-- Liquibase có changelog/checksum semantics riêng.
+Recovery depends on the DBMS and migration tool:
+- Transactional migrations can roll back.
+- Certain DDL commits independently.
+- Concurrent index creation may require manual cleanup.
+- Flyway may need `repair` after manual inspection; never run repair blindly just to clear failed status.
+- Liquibase has its own changelog/checksum semantics.
 
-Test failure path trên database disposable:
-1. Tạo fixture.
-2. Chèn dữ liệu gây lỗi migration.
-3. Chạy migration.
-4. Xác định schema còn lại.
-5. Thực hiện recovery theo runbook.
-6. Chạy lại migration hoặc forward-fix.
-7. Xác nhận dữ liệu lịch sử không mất.
+Test failure paths on a disposable database:
+1. Create fixture.
+2. Insert data triggering migration failure.
+3. Run migration.
+4. Inspect leftover schema state.
+5. Execute recovery per runbook.
+6. Re-run migration or forward-fix.
+7. Confirm zero historical data loss.
 
-## 48. Kiểm tra migration data, không chỉ DDL
+## 48. Checking Migration Data, Not Just DDL
 
-Một migration có thể tạo đúng columns nhưng backfill sai:
-- Gán cùng revision cho nhiều thay đổi không liên quan.
-- Đặt `REVEND` sai.
-- Đảo tenant ID.
-- Chuyển UUID sai format.
-- Cắt decimal precision.
-- Đổi timezone/offset.
-- Bỏ các audit rows của composite IDs.
-- Tạo duplicate revision metadata.
-- Làm mất `REVTYPE=DEL` rows.
+A migration can create valid columns yet backfill improperly:
+- Assigning the same revision to unrelated changes.
+- Setting wrong `REVEND`.
+- Swapping tenant IDs.
+- Formatting UUIDs incorrectly.
+- Truncating decimal precision.
+- Shifting timezones/offsets.
+- Dropping audit rows for composite IDs.
+- Creating duplicate revision metadata.
+- Losing `REVTYPE=DEL` rows.
 
-Hãy dùng fixture đại diện và assertions theo business semantics. Row counts là một phần, không phải toàn bộ bằng chứng.
+Use representative fixtures and assert business semantics. Row counts are partial evidence, not complete proof.
 
-## 49. Test custom types/converters trong Envers
+## 49. Testing Custom Types/Converters in Envers
 
-Nếu entity có:
+If an entity uses:
 - `AttributeConverter`.
 - `@Enumerated`.
 - `@JdbcTypeCode`.
 - Custom `UserType`/`JavaType`/`JdbcType`.
 - JSON/ARRAY/spatial types.
 
-cần test cả:
+test all of:
 1. Live insert/update.
 2. Audit row insert/update.
-3. Historical read.
+3. Historical reads.
 4. Null handling.
-5. Schema column type.
-6. Migration từ kiểu cũ.
-7. Query/filter nếu type được dùng trong điều kiện.
-8. DBMS/dialect khác nhau nếu hỗ trợ.
+5. Schema column types.
+6. Migrations from old types.
+7. Queries/filters if the type appears in predicates.
+8. Alternate DBMSs/dialects if supported.
 
-Một converter hoạt động trong entity hiện tại không tự chứng minh audit table có đúng type/column hoặc Envers có thể hydrate historical values.
+A converter working on the live entity does not prove the audit table has the right type/column or that Envers hydrates historical values cleanly.
 
-## 50. Kiểm tra Dialect capability theo feature, không theo tên
+## 50. Test Dialect Capabilities by Feature, Not by Name
 
-Thay vì chỉ hỏi “đang dùng PostgreSQL Dialect phải không?”, hãy viết feature tests:
-- Sequence allocation có hoạt động?
-- Insert returning/generated keys có đúng?
-- JSON type round-trip có đúng?
-- Partial unique index được tạo?
-- Lock clause thực thi?
-- Deferred constraint được kiểm tra đúng thời điểm?
-- Batch inserts có hiệu quả?
-- Timestamp precision có giữ đúng?
-- Audit query dùng SQL hợp lệ?
-- DDL migration có thể chạy transactional?
+Instead of merely asking "are we using PostgreSQL Dialect?", write feature tests:
+- Does sequence allocation work?
+- Do insert returning/generated keys work?
+- Do JSON types round-trip cleanly?
+- Are partial unique indexes created?
+- Do lock clauses execute?
+- Are deferred constraints checked at the right time?
+- Do batch inserts work effectively?
+- Is timestamp precision preserved?
+- Do audit queries emit valid SQL?
+- Can DDL migrations run transactionally?
 
-Một DBMS có thể có Dialect class đúng nhưng server version/extension/driver không có capability mong đợi.
+A DBMS may have the right Dialect class yet lack the expected capability in a given server version/extension/driver.
 
-## 51. Troubleshooting: migration, Envers và Dialect
+## 51. Troubleshooting: Migrations, Envers, and Dialects
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Hibernate báo thiếu `_AUD` table | Migration không tạo audit table | Tạo migration theo mapping/Envers schema reference |
-| Live insert được nhưng audit insert lỗi | Audit column/type/constraint không khớp | So sánh live và audit mappings |
-| `REV` FK lỗi | Revision table/ID type/generator sai | Kiểm tra custom revision entity và DDL |
-| Validity strategy lỗi thiếu `REVEND` | Đổi strategy nhưng chưa migrate | Thêm/backfill end revision metadata |
-| Historical query trả sai sau migration | Backfill hoặc strategy semantics sai | So sánh fixture revisions trước/sau |
-| `REVTYPE` mapping lỗi | Column type/metadata không tương thích | Dùng schema theo Envers version |
-| Composite ID audit rows ghi đè | PK audit thiếu ID component | Sửa composite PK và migration dữ liệu |
-| Collection history rỗng | Thiếu audit join/collection table | Kiểm tra mapping và membership test |
-| Hibernate validate pass nhưng index thiếu | Validator không bao phủ mọi index | JDBC metadata/catalog assertions |
-| H2 pass, PostgreSQL fail | Khác SQL/type/constraint/Dialect | Testcontainers PostgreSQL |
-| UUID audit insert lỗi | Live/AUD SQL types khác | Đồng bộ UUID mapping và migrations |
-| JSON live chạy nhưng Envers lỗi | Audit column/custom type không tương thích | Test historical JSON round-trip |
-| Timestamp lịch sử lệch | Precision/timezone mapping khác | Test Instant semantics và column types |
-| Sequence trùng sau restart | Increment/allocation mismatch | Kiểm tra generator DDL và Hibernate config |
-| Constraint name bị truncate/trùng | DBMS identifier length | Đặt tên index/constraint ngắn, tường minh |
-| Migration thất bại để lại DDL một phần | DBMS không rollback DDL như giả định | Recovery runbook và failure-path test |
-| Upgrade mất history | Drop/recreate audit table hoặc backfill sai | Fixture upgrade test, backup và forward migration |
-| Revision IDs không liên tục | Sequence gaps/rollback/concurrency | Không yêu cầu contiguous IDs |
-| Custom revision listener null actor | Background thread thiếu request context | Có system actor/fallback rõ |
-| Audit rows tăng quá nhanh | Scope audit quá rộng/collection churn | Review retention, indexes và partition strategy |
-| Query Envers chậm | Thiếu index theo ID/REV/REVEND | EXPLAIN trên audit data đại diện |
-| Native bulk update không tạo revision | Bypass entity lifecycle | Audit path riêng hoặc cấm bulk writes |
-| Target association không đọc được | Target history/missing row/target mode | Test relation semantics và retention |
-| Schema mới không tương thích old app | Breaking migration trong rolling deploy | Expand-contract và version compatibility |
-| Migration checksum mismatch | Chỉnh file migration đã chạy | Forward-fix, không sửa lịch sử migration đã áp dụng |
-| Test revision order flaky | Assert thứ tự start thread thay vì DB outcome | Assert transaction/revision semantics, không giả định scheduling |
+| Hibernate reports missing `_AUD` table | Migration omitted audit table | Write migration matching mapping/Envers reference schema |
+| Live insert succeeds yet audit insert fails | Audit column/type/constraint mismatch | Diff live and audit mappings |
+| `REV` FK fails | Wrong revision table/ID type/generator | Inspect custom revision entity and DDL |
+| Validity strategy fails missing `REVEND` | Switched strategy without migrating | Add/backfill end-revision metadata |
+| Historical queries return wrong data post-migration | Bad backfill or strategy semantics | Compare fixture revisions before/after |
+| `REVTYPE` mapping error | Incompatible column type/metadata | Match schema to Envers version |
+| Composite ID audit rows overwrite each other | Audit PK omitted ID component | Fix composite PK and migrate data |
+| Collection history empty | Missing audit join/collection table | Check mapping and membership tests |
+| Hibernate validate passes yet index missing | Validator does not check all indexes | JDBC metadata/catalog assertions |
+| H2 passes, PostgreSQL fails | SQL/type/constraint/Dialect differences | PostgreSQL Testcontainers |
+| UUID audit insert fails | Live/AUD SQL types differ | Align UUID mappings and migrations |
+| Live JSON works yet Envers fails | Incompatible audit column/custom type | Test historical JSON round trip |
+| Historical timestamps shifted | Different precision/timezone mappings | Test Instant semantics and column types |
+| Duplicate sequences after restart | Increment/allocation mismatch | Align generator DDL and Hibernate config |
+| Constraint name truncated/collided | DBMS identifier length limits | Use short, explicit index/constraint names |
+| Failed migration leaves partial DDL | DBMS does not roll back DDL as assumed | Recovery runbook and failure-path tests |
+| Upgrade loses history | Dropped/recreated audit table or bad backfill | Fixture upgrade tests, backups, forward migrations |
+| Non-contiguous revision IDs | Sequence gaps/rollbacks/concurrency | Do not demand contiguous IDs |
+| Custom revision listener gets null actor | Background thread lacks request context | Provide explicit system/job actor fallback |
+| Audit rows grow too fast | Overly broad audit scope/collection churn | Review retention, indexes, and partitioning |
+| Slow Envers queries | Missing indexes on ID/`REV`/`REVEND` | `EXPLAIN` on representative audit data |
+| Native bulk update creates no revisions | Bypasses entity lifecycle | Dedicated audit path or forbid bulk writes |
+| Target association unreadable | Missing target row/history/target mode | Test relation semantics and retention |
+| New schema breaks old app | Breaking migration during rolling deploy | Expand-contract and cross-version compatibility |
+| Migration checksum mismatch | Edited already-applied migration file | Forward-fix; never edit applied migration history |
+| Flaky revision order test | Asserting thread-start order rather than DB outcome | Assert transaction/revision semantics without assuming scheduling |
 
-## 52. Quy trình CI cho Envers và Dialect
+## 52. CI Workflow for Envers and Dialects
 
-Một pipeline kiểm thử có thể chia:
+A test pipeline can be structured as:
 
 ```text
 Build dependency graph
@@ -1567,190 +1567,190 @@ Rollback/concurrency/deferred constraint tests
 Optional query-plan/performance suite
 ```
 
-Nếu hỗ trợ nhiều DBMS, lặp lại pipeline theo từng DBMS/version được cam kết hỗ trợ. Có thể tách functional matrix và performance suite để CI thường ngày không quá chậm.
+When supporting multiple DBMSs, repeat the pipeline per supported DBMS/version. Separate functional matrix tests from performance suites so everyday CI stays fast.
 
-### 52.1. Tách fresh-install và upgrade suites
+### 52.1. Separate Fresh-Install and Upgrade Suites
 
-- Fresh-install kiểm tra toàn bộ migration chain.
-- Upgrade suite bắt đầu từ một schema cũ có dữ liệu đại diện.
-- Hibernate validate kiểm tra mapping tương thích.
-- Envers historical reads kiểm tra dữ liệu audit cũ.
-- Write test tạo revision mới để chứng minh hệ thống tiếp tục hoạt động.
+- Fresh-install verifies the full migration chain.
+- Upgrade suite starts from an old schema holding representative data.
+- Hibernate validate checks mapping compatibility.
+- Envers historical reads verify old audit data.
+- Write tests create new revisions proving the system keeps working.
 
-Không thay upgrade suite bằng một test tạo schema mới mỗi lần.
+Never replace an upgrade suite with a test rebuilding schemas from scratch every time.
 
-## 53. Checklist trước khi phát hành migration Envers
+## 53. Pre-Release Checklist for Envers Migrations
 
-- [ ] Hibernate core và Envers version tương thích.
-- [ ] Dialect và JDBC driver đúng môi trường triển khai.
-- [ ] Migration tạo/cập nhật mọi `_AUD` tables cần thiết.
-- [ ] Revision table và generator tương thích.
-- [ ] Composite audit primary keys chứa đủ components.
-- [ ] `REVTYPE`, `REV`, `REVEND` có type đúng.
-- [ ] Modified flag columns được tạo nếu bật.
-- [ ] Collection/audit join tables được cập nhật.
-- [ ] Custom revision entity metadata được migrate.
-- [ ] Decimal, UUID, JSON, timestamp và converter types được round-trip.
-- [ ] Index/constraint names hợp lệ trên DBMS.
-- [ ] Dữ liệu lịch sử được backfill trung thực.
-- [ ] Default/Validity strategy migration được kiểm thử.
-- [ ] Bulk/native write paths có audit policy riêng.
-- [ ] Fresh-install và upgrade-from-previous tests pass.
-- [ ] Rollback/concurrency tests pass trên DBMS thật.
-- [ ] Old/new application compatibility được đánh giá nếu rolling deploy.
-- [ ] Retention/PII policy cho audit data được xác định.
-- [ ] Backup/recovery procedure có thể thực hiện.
+- [ ] Hibernate core and Envers versions are compatible.
+- [ ] Dialect and JDBC driver match deployment environment.
+- [ ] Migrations create/update all needed `_AUD` tables.
+- [ ] Revision table and generator are compatible.
+- [ ] Composite audit primary keys include all components.
+- [ ] `REVTYPE`, `REV`, and `REVEND` have exact types.
+- [ ] Modified flag columns exist if enabled.
+- [ ] Collection/audit join tables are updated.
+- [ ] Custom revision entity metadata is migrated.
+- [ ] Decimal, UUID, JSON, timestamp, and converter types round-trip properly.
+- [ ] Index/constraint names are valid on the DBMS.
+- [ ] Historical data is backfilled honestly.
+- [ ] Default/Validity strategy migrations are tested.
+- [ ] Bulk/native write paths have explicit audit policies.
+- [ ] Fresh-install and upgrade-from-previous tests pass.
+- [ ] Rollback/concurrency tests pass on a real DBMS.
+- [ ] Old/new application compatibility is evaluated for rolling deploys.
+- [ ] Retention/PII policies for audit data are defined.
+- [ ] Backup/recovery procedures are executable.
 
-## 54. Bài tập tình huống
+## 54. Scenario Exercises
 
-### Bài 1 — Bật Envers
+### Exercise 1 — Enabling Envers
 
-Một entity mới được thêm `@Audited`, nhưng migration chỉ tạo bảng live. Điều gì xảy ra?
+`@Audited` is added to a new entity, yet the migration only creates the live table. What happens?
 
-**Đáp án:** Envers cần audit schema/revision metadata tương ứng; thao tác ghi có thể lỗi vì thiếu audit tables hoặc revision table.
+**Answer:** Envers needs the matching audit schema/revision metadata; writes can fail due to missing audit or revision tables.
 
-### Bài 2 — Thêm property
+### Exercise 2 — Adding a Property
 
-Thêm `preferredLanguage` vào audited entity. Chỉ ALTER bảng live đã đủ chưa?
+`preferredLanguage` is added to an audited entity. Is altering only the live table enough?
 
-**Đáp án:** Không. Audit table cũng cần column tương ứng, và phải quyết định historical values cũ là unknown/null hay có nguồn backfill đáng tin cậy.
+**Answer:** No. The audit table also needs a matching column, and you must decide whether older historical values stay unknown/null or come from a reliable backfill source.
 
-### Bài 3 — Backfill
+### Exercise 3 — Backfill
 
-Migration điền `"vi"` vào tất cả audit rows từ 2020 dù field chỉ xuất hiện năm 2026. Sai ở đâu?
+A migration fills `"vi"` into all audit rows from 2020 even though the field appeared in 2026. What is wrong?
 
-**Đáp án:** Nó bịa historical values, làm sai ý nghĩa revision history.
+**Answer:** It fabricates historical values, distorting the meaning of revision history.
 
-### Bài 4 — Validity strategy
+### Exercise 4 — Validity Strategy
 
-Chỉ đổi setting sang `ValidityAuditStrategy` nhưng audit table không có `REVEND`. Kết quả?
+Setting switched to `ValidityAuditStrategy`, yet the audit table lacks `REVEND`. Outcome?
 
-**Đáp án:** Envers có thể phát SQL dùng column không tồn tại; cần migration và backfill phù hợp trước khi bật.
+**Answer:** Envers can emit SQL referencing a non-existent column; migrations and appropriate backfills are needed before enabling.
 
-### Bài 5 — Composite ID
+### Exercise 5 — Composite ID
 
-Audit entity có ID `(tenantId, documentNo)` nhưng PK `_AUD` chỉ gồm `documentNo, REV`. Rủi ro?
+An audited entity has ID `(tenantId, documentNo)` yet `_AUD` PK only has `(documentNo, REV)`. Risk?
 
-**Đáp án:** Hai entities khác tenant có thể đụng khóa audit; PK phải chứa tất cả ID components cộng revision.
+**Answer:** Entities across different tenants can collide on the audit key; the PK must contain all ID components plus revision.
 
-### Bài 6 — Custom revision entity
+### Exercise 6 — Custom Revision Entity
 
-Đổi revision number từ Integer sang Long nhưng chỉ ALTER `REVINFO`. Đủ chưa?
+Revision number changes from Integer to Long, yet only `REVINFO` is altered. Enough?
 
-**Đáp án:** Không. Mọi audit tables, FK, sequence/generator và mapping revision ID phải tương thích.
+**Answer:** No. All audit tables, FKs, sequences/generators, and revision ID mappings must stay compatible.
 
-### Bài 7 — Modified flags
+### Exercise 7 — Modified Flags
 
-Bật `withModifiedFlag=true` nhưng migration thiếu `_MOD` columns. Cần test gì?
+`withModifiedFlag=true` enabled yet migrations missed `_MOD` columns. What must be tested?
 
-**Đáp án:** Tạo/update entity, kiểm tra schema và modified flags qua historical queries.
+**Answer:** Create/update entities, verify schemas and modified flags via historical queries.
 
-### Bài 8 — Delete snapshot
+### Exercise 8 — Delete Snapshot
 
-Entity bị xóa, audit DEL row không giữ fields như mong đợi. Setting nào cần xem?
+An entity is deleted and the DEL audit row lacks expected fields. Which setting needs checking?
 
-**Đáp án:** `org.hibernate.envers.store_data_at_delete` cùng semantics/version Envers.
+**Answer:** `org.hibernate.envers.store_data_at_delete` along with your Envers version's semantics.
 
-### Bài 9 — H2 compatibility
+### Exercise 9 — H2 Compatibility
 
-Integration test pass trên H2 PostgreSQL mode nhưng PostgreSQL production lỗi partial index. Vì sao?
+Integration tests pass on H2 PostgreSQL mode yet production PostgreSQL fails on a partial index. Why?
 
-**Đáp án:** Compatibility mode không biến H2 thành PostgreSQL; phải chạy container DBMS thật.
+**Answer:** Compatibility mode does not turn H2 into PostgreSQL; run a real DBMS container.
 
-### Bài 10 — UUID
+### Exercise 10 — UUID
 
-Live UUID column là native UUID, audit column là VARCHAR. Có thể gây lỗi gì?
+Live UUID column is native UUID, audit column is VARCHAR. What can fail?
 
-**Đáp án:** JDBC binding/hydration type mismatch hoặc historical insert/read lỗi; đồng bộ type và test round-trip.
+**Answer:** JDBC binding/hydration type mismatches or historical insert/read failures; align types and test round trips.
 
-### Bài 11 — JSON
+### Exercise 11 — JSON
 
-Custom JSON mapping persist được entity nhưng `AuditReader` lỗi khi đọc. Cần kiểm tra đâu?
+A custom JSON mapping persists the entity yet `AuditReader` fails on read. Where to inspect?
 
-**Đáp án:** Envers audit column type, custom JDBC type/converter và historical round-trip, không chỉ live serialization.
+**Answer:** Envers audit column type, custom JDBC type/converter, and historical round trips—not just live serialization.
 
-### Bài 12 — Sequence allocation
+### Exercise 12 — Sequence Allocation
 
-Mapping `allocationSize=50`, migration tạo sequence increment 1 trong một optimizer configuration yêu cầu increment khác. Rủi ro?
+Mapping has `allocationSize=50`, while migration creates a sequence incrementing by 1 under an optimizer expecting a matching increment. Risk?
 
-**Đáp án:** Generator mismatch có thể gây cảnh báo/lỗi hoặc allocation behavior sai; đồng bộ DDL và Hibernate optimizer.
+**Answer:** Generator mismatches can cause warnings/errors or wrong allocation behavior; align DDL and Hibernate optimizers.
 
-### Bài 13 — Revision gaps
+### Exercise 13 — Revision Gaps
 
-Revision numbers có gaps sau rollback. Có phải dữ liệu audit mất không?
+Revision numbers have gaps after a rollback. Was audit data lost?
 
-**Đáp án:** Không nhất thiết; sequence values có thể không rollback. Kiểm tra committed revision rows và history, không yêu cầu liên tục.
+**Answer:** Not necessarily; sequence values may not roll back. Verify committed revision rows and history instead of demanding contiguous IDs.
 
-### Bài 14 — Bulk update
+### Exercise 14 — Bulk Updates
 
-Flyway migration update 1 triệu rows live. Envers có tự tạo 1 triệu revisions không?
+A Flyway migration updates 1 million live rows. Does Envers automatically create 1 million revisions?
 
-**Đáp án:** Không. Migration SQL không đi qua Hibernate per-entity lifecycle; nếu cần lịch sử phải có backfill/audit design riêng.
+**Answer:** No. Migration SQL bypasses Hibernate's per-entity lifecycle; if history is needed, design explicit backfill/auditing separately.
 
-### Bài 15 — Migration upgrade
+### Exercise 15 — Migration Upgrade
 
-Migration pass trên DB trống nhưng fail khi nâng schema cũ có audit data. Test nào còn thiếu?
+A migration passes on an empty DB yet fails when upgrading an older schema containing audit data. Which test is missing?
 
-**Đáp án:** Upgrade-from-previous fixture test với dữ liệu live/audit thực tế và historical reads.
+**Answer:** An upgrade-from-previous fixture test with real live/audit data and historical reads.
 
-### Bài 16 — DDL rollback
+### Exercise 16 — DDL Rollback
 
-Migration tạo index concurrently rồi thất bại ở bước sau. Có thể giả định toàn migration rollback không?
+A migration creates an index concurrently and fails at a later step. Can you assume the entire migration rolled back?
 
-**Đáp án:** Không. DDL transaction semantics phụ thuộc DBMS/statement; cần inspect schema và recovery procedure.
+**Answer:** No. DDL transaction semantics depend on DBMS/statement; inspect schema state and execute recovery procedures.
 
-### Bài 17 — Revision listener
+### Exercise 17 — Revision Listener
 
-Batch job tạo revision nhưng actor metadata null. Cách xử lý?
+A batch job creates a revision yet actor metadata is null. Fix?
 
-**Đáp án:** Có system/job actor fallback rõ ràng, không phụ thuộc HTTP request context.
+**Answer:** Provide an explicit system/job actor fallback instead of relying on HTTP request context.
 
-### Bài 18 — Audit query chậm
+### Exercise 18 — Slow Audit Queries
 
-`AuditReader.find()` chậm khi có hàng triệu revisions. Nên làm gì?
+`AuditReader.find()` is slow across millions of revisions. What should you do?
 
-**Đáp án:** Kiểm tra query plan và indexes theo entity ID/REV/REVEND/association keys; benchmark với dữ liệu đại diện.
+**Answer:** Inspect query plans and indexes on entity ID/`REV`/`REVEND`/association keys; benchmark with representative data.
 
-### Bài 19 — Dialect class đúng
+### Exercise 19 — Right Dialect Class
 
-Hibernate dùng PostgreSQL Dialect nhưng DB server thiếu extension JSON/index mà migration yêu cầu. Vì sao Dialect không cứu được?
+Hibernate uses PostgreSQL Dialect yet the DB server lacks a JSON/index extension required by migrations. Why can't Dialect save it?
 
-**Đáp án:** Dialect không tự cài extension hoặc bảo đảm mọi capability của server; test feature trên DBMS version thật.
+**Answer:** Dialects do not install extensions or guarantee server capabilities; test features against the real DBMS version.
 
-### Bài 20 — Thay đổi `@NotAudited`
+### Exercise 20 — Changing `@NotAudited`
 
-Bỏ audit một field hôm nay. Audit rows cũ có tự xóa field data không?
+Auditing is turned off for a field today. Do older audit rows automatically delete that field's data?
 
-**Đáp án:** Không. Annotation ảnh hưởng mapping/audit behavior tương lai; dữ liệu lịch sử cũ cần retention/migration decision riêng.
+**Answer:** No. Annotations govern future mapping/audit behavior; existing historical data requires separate retention/migration decisions.
 
-## 55. Tài liệu tham khảo chính thức
+## 55. Official References
 
-- [Hibernate ORM User Guide — Envers](https://docs.hibernate.org/orm/7.2/userguide/html_single/#envers): audit model, revision entity, audit strategy, relation/collection mappings và settings.
-- [Hibernate Envers project documentation](https://hibernate.org/orm/envers/): module overview và version alignment.
-- [Hibernate ORM Javadocs — `Audited`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/Audited.html): audit annotations và target audit mode.
-- [Hibernate ORM Javadocs — `AuditTable`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/AuditTable.html): tên audit table.
-- [Hibernate ORM Javadocs — `RevisionEntity`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/RevisionEntity.html): custom revision entity.
-- [Hibernate ORM Javadocs — `RevisionNumber`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/RevisionNumber.html): revision identifier.
-- [Hibernate ORM Javadocs — `RevisionTimestamp`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/RevisionTimestamp.html): revision timestamp.
+- [Hibernate ORM User Guide — Envers](https://docs.hibernate.org/orm/7.2/userguide/html_single/#envers): audit model, revision entities, audit strategies, relation/collection mappings, and settings.
+- [Hibernate Envers project documentation](https://hibernate.org/orm/envers/): module overview and version alignment.
+- [Hibernate ORM Javadocs — `Audited`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/Audited.html): audit annotations and target audit modes.
+- [Hibernate ORM Javadocs — `AuditTable`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/AuditTable.html): audit table naming.
+- [Hibernate ORM Javadocs — `RevisionEntity`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/RevisionEntity.html): custom revision entities.
+- [Hibernate ORM Javadocs — `RevisionNumber`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/RevisionNumber.html): revision identifiers.
+- [Hibernate ORM Javadocs — `RevisionTimestamp`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/RevisionTimestamp.html): revision timestamps.
 - [Hibernate ORM Javadocs — `ValidityAuditStrategy`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/strategy/ValidityAuditStrategy.html): validity strategy behavior.
 - [Hibernate ORM Javadocs — `EnversSettings`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/envers/configuration/EnversSettings.html): Envers configuration settings.
-- [Hibernate ORM User Guide — Dialects and database-specific features](https://docs.hibernate.org/orm/7.2/userguide/html_single/): identifier generation, SQL types, locking, functions and database interaction.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): entity mapping, identifiers, converters, transactions and persistence semantics.
-- [Flyway documentation — Migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations): versioned migrations, validation and execution model.
-- [Liquibase documentation — Changesets](https://docs.liquibase.com/concepts/changelogs/changeset.html): changeset identity, execution and rollback concepts.
-- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL integration test container.
+- [Hibernate ORM User Guide — Dialects and database-specific features](https://docs.hibernate.org/orm/7.2/userguide/html_single/): identifier generation, SQL types, locking, functions, and database interaction.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): entity mappings, identifiers, converters, transactions, and persistence semantics.
+- [Flyway documentation — Migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations): versioned migrations, validation, and execution model.
+- [Liquibase documentation — Changesets](https://docs.liquibase.com/concepts/changelogs/changeset.html): changeset identity, execution, and rollback concepts.
+- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL integration test containers.
 - [PostgreSQL Documentation — Data Types](https://www.postgresql.org/docs/current/datatype.html): native types and precision.
-- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): primary, unique, foreign key and check constraints.
-- [PostgreSQL Documentation — Indexes](https://www.postgresql.org/docs/current/indexes.html): index types, expressions and partial indexes.
+- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): primary, unique, foreign key, and check constraints.
+- [PostgreSQL Documentation — Indexes](https://www.postgresql.org/docs/current/indexes.html): index types, expressions, and partial indexes.
 - [PostgreSQL Documentation — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction snapshots and concurrency.
 - [PostgreSQL Documentation — DDL](https://www.postgresql.org/docs/current/ddl.html): schema changes and database object definitions.
 
-**Ghi chú phiên bản:** Envers schema, audit strategy, revision metadata, Dialect classes, type mappings và SQL generation có thể thay đổi giữa Hibernate major/minor versions. Các DDL snippets chỉ minh họa; dùng đúng Hibernate/Envers version, JDBC driver, database server version, naming strategy và migration tool của dự án. Những tính năng như JSONB, partial indexes, deferrable constraints và DDL transaction behavior trong ví dụ là DBMS-specific, không được suy ra từ tên Dialect đơn thuần.
+**Version note:** Envers schemas, audit strategies, revision metadata, Dialect classes, type mappings, and SQL generation can vary across Hibernate major/minor versions. DDL snippets are illustrative only; match your project's exact Hibernate/Envers version, JDBC driver, database server version, naming strategy, and migration tool. Features like JSONB, partial indexes, deferrable constraints, and transactional DDL in examples are DBMS-specific and must not be assumed from a Dialect name alone.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử migration và Envers phải chứng minh **cả schema hiện tại lẫn khả năng đọc lịch sử đã tồn tại**. Khi mapping thay đổi, hãy cập nhật đúng live tables, audit tables, revision metadata, collection/join tables, keys và indexes; khi đổi audit strategy, cần migration dữ liệu lịch sử chứ không chỉ thay property. Đặc biệt, không backfill các giá trị lịch sử mà hệ thống chưa từng biết.
+Testing migrations and Envers must verify **both the current schema and the ability to read pre-existing history**. When mappings change, update live tables, audit tables, revision metadata, collection/join tables, keys, and indexes accordingly; when changing audit strategies, migrate historical data rather than flipping a property alone. Above all, never backfill historical values the system never knew.
 
-Dialect là lớp chuyển đổi SQL và type behavior, nhưng không thay thế kiểm tra DBMS/version thật. Hãy dùng migrations production trong Testcontainers, bootstrap Hibernate/Envers với `ddl-auto=validate`, kiểm tra metadata/constraints, ghi và đọc revisions qua `AuditReader`, rồi chạy upgrade tests từ schema cũ có dữ liệu. Nếu ứng dụng hỗ trợ nhiều database, mỗi database cần capability tests riêng cho sequence, types, indexes, constraints, locking và DDL.
+Dialects translate SQL and type behaviors, yet do not replace testing on the real DBMS/version. Run production migrations inside Testcontainers, bootstrap Hibernate/Envers with `ddl-auto=validate`, verify metadata/constraints, write and read revisions via `AuditReader`, and run upgrade tests from older schemas containing data. If the application supports multiple databases, each database needs dedicated capability tests for sequences, types, indexes, constraints, locking, and DDL.
 
-Một migration chỉ đáng tin khi nó vừa nâng schema thành công, vừa giữ nguyên ý nghĩa lịch sử cũ, vừa cho phép Hibernate/Envers tiếp tục ghi và truy vấn đúng trên database mà ứng dụng thực sự triển khai.
+A migration is trustworthy only when it upgrades the schema cleanly, preserves prior historical meaning, and lets Hibernate/Envers keep writing and querying accurately against the real deployed database.

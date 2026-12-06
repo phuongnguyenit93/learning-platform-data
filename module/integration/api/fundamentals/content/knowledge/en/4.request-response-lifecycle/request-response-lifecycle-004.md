@@ -1,30 +1,30 @@
-# Vai trò của DNS, kết nối TCP, TLS và HTTP trong một lần gọi
+# Roles of DNS, TCP Connections, TLS, and HTTP in a Single Call
 
-## 1. Một lời gọi API đi qua những bước nào?
+## 1. What steps does an API call go through?
 
-Giả sử hệ thống bán hàng cần tra cứu đơn hàng qua API của một dịch vụ khác:
+Suppose a sales system needs to look up an order via another service's API:
 
 ```http
 GET https://api.shop.example/v1/orders/ORD-1042?expand=items
 ```
 
-Về mặt nghiệp vụ, lập trình viên thường hình dung “gửi request, nhận response”. Tuy nhiên, với một **lời gọi HTTPS mới qua HTTP/1.1 hoặc HTTP/2 chạy trên TCP**, trước khi server có thể đọc request, client thường phải:
+From a business perspective, developers often imagine "send request, get response." However, for a **new HTTPS call over HTTP/1.1 or HTTP/2 running on TCP**, before the server can read the request, the client typically must:
 
-1. Hiểu URL và xác định host, port, path, query.
-2. Tìm địa chỉ mạng để kết nối, thường thông qua **DNS**.
-3. Thiết lập **kết nối TCP** đến đích.
-4. Thực hiện **TLS handshake** để xác thực máy chủ và thiết lập kênh mã hóa.
-5. Gửi **thông điệp HTTP request**; server hoặc gateway xử lý rồi gửi HTTP response.
+1. Parse the URL and identify host, port, path, and query.
+2. Find the network address to connect to, usually via **DNS**.
+3. Establish a **TCP connection** to the destination.
+4. Perform a **TLS handshake** to authenticate the server and establish an encrypted channel.
+5. Send the **HTTP request message**; the server or gateway processes it and returns an HTTP response.
 
-Đây là luồng khái quát cho một kết nối mới, **không phải chuỗi bắt buộc lặp lại ở mọi request**: DNS có thể đã được cache, kết nối TCP/TLS có thể được tái sử dụng, và **HTTP/3 dùng QUIC trên UDP thay vì TCP**. Proxy, load balancer, CDN hay service mesh cũng có thể bổ sung các chặng riêng.
+This is the high-level flow for a fresh connection, **not a sequence that must repeat on every request**: DNS may be cached, TCP/TLS connections can be reused, and **HTTP/3 uses QUIC over UDP instead of TCP**. Proxies, load balancers, CDNs, or service meshes may also add their own hops.
 
 ```mermaid
 sequenceDiagram
     participant C as API Client
     participant D as DNS Resolver
     participant S as HTTPS Server / Gateway
-    C->>D: Tra cứu IP cho api.shop.example (nếu cần)
-    D-->>C: A/AAAA hoặc lỗi DNS
+    C->>D: Look up IP for api.shop.example (if needed)
+    D-->>C: A/AAAA or DNS error
     C->>S: TCP SYN
     S-->>C: TCP SYN-ACK
     C->>S: TCP ACK
@@ -32,14 +32,14 @@ sequenceDiagram
     S-->>C: TLS handshake, certificate, key agreement
     C->>S: HTTP GET /v1/orders/ORD-1042?expand=items
     S-->>C: HTTP 200 / 4xx / 5xx, headers, body
-    Note over C,S: Luồng giản lược cho HTTPS qua TCP, kết nối mới
+    Note over C,S: Simplified flow for HTTPS over TCP, new connection
 ```
 
-**Mỗi tầng giải quyết một vấn đề khác nhau.** DNS giúp tìm đích, TCP truyền byte tin cậy theo luồng, TLS bảo vệ kết nối, HTTP xác định ý nghĩa của request và response. Hiểu ranh giới này giúp phân biệt lỗi **không kết nối được** với lỗi **API đã phản hồi**, từ đó thiết kế timeout, retry, bảo mật và quan sát đúng.
+**Each layer solves a different problem.** DNS finds the destination, TCP delivers a reliable byte stream, TLS protects the connection, and HTTP defines the semantics of the request and response. Understanding these boundaries helps distinguish **inability to connect** from **an API that responded**, enabling proper design of timeouts, retries, security, and observability.
 
-## 2. Đọc URL trước khi dùng mạng
+## 2. Reading the URL before using the network
 
-Với URL minh họa:
+With the illustrative URL:
 
 ```text
 https://api.shop.example:8443/v1/orders/ORD-1042?expand=items
@@ -47,136 +47,136 @@ https://api.shop.example:8443/v1/orders/ORD-1042?expand=items
 scheme         host      port         path              query
 ```
 
-| Thành phần | Giá trị | Vai trò trong lần gọi |
+| Component | Value | Role in the call |
 | --- | --- | --- |
-| Scheme | `https` | Chỉ cơ chế HTTPS; client phải thiết lập kết nối bảo mật tới đích. |
-| Host | `api.shop.example` | Tên đích dùng cho DNS, kiểm tra danh tính TLS và định tuyến HTTP theo host. |
-| Port | `8443` | Cổng dịch vụ TCP trong ví dụ; nếu không ghi, HTTPS thường mặc định cổng 443. |
-| Path | `/v1/orders/ORD-1042` | Nhận diện tài nguyên hoặc tuyến API theo hợp đồng dịch vụ. |
-| Query | `expand=items` | Tham số bổ sung mà API có thể dùng để điều chỉnh response. |
+| Scheme | `https` | Indicates the HTTPS mechanism; the client must establish a secure connection to the target. |
+| Host | `api.shop.example` | Target name used for DNS, TLS identity verification, and host-based HTTP routing. |
+| Port | `8443` | TCP service port in the example; if omitted, HTTPS typically defaults to port 443. |
+| Path | `/v1/orders/ORD-1042` | Identifies the resource or API route per the service contract. |
+| Query | `expand=items` | Additional parameter the API can use to adjust the response. |
 
-Một URL **không nói đủ** thao tác nghiệp vụ: cùng path có thể hỗ trợ `GET`, `PATCH` hoặc `DELETE` với quyền và hành vi khác nhau. **Method, URL, headers, body, response và lỗi** mới tạo nên hợp đồng API có thể triển khai.
+A URL alone **does not fully specify** the business operation: the same path may support `GET`, `PATCH`, or `DELETE` with different permissions and behaviors. **Method, URL, headers, body, responses, and errors** together form an implementable API contract.
 
-Không phải mọi URL đều cần DNS. Nếu host được viết là địa chỉ IP, client có thể kết nối trực tiếp đến IP đó. Nếu có proxy, client có thể phải phân giải **host của proxy**, còn việc phân giải host đích có thể diễn ra ở proxy. Vì vậy, các bước phía dưới là mô hình điển hình, cần đối chiếu với hạ tầng thật.
+Not every URL requires DNS. If the host is written as an IP address, the client can connect directly to that IP. If a proxy is configured, the client may need to resolve the **proxy host**, while resolution of the target host may happen at the proxy. Thus, the steps below represent a typical model and should be checked against actual infrastructure.
 
-## 3. DNS: ánh xạ tên dịch vụ đến địa chỉ mạng
+## 3. DNS: mapping service names to network addresses
 
-**Domain Name System (DNS)** giúp client tìm địa chỉ IP liên quan đến tên như `api.shop.example`. Một hostname có thể dẫn đến nhiều địa chỉ, và địa chỉ có thể thay đổi theo vùng, môi trường, chính sách phân phối tải hoặc thời điểm tra cứu.
+The **Domain Name System (DNS)** helps the client find IP addresses associated with a name such as `api.shop.example`. A single hostname can map to multiple addresses, and the addresses returned can vary by region, environment, load-distribution policy, or lookup time.
 
-Ví dụ kết quả giả định:
+Fictional example output:
 
 ```text
 api.shop.example.   A      192.0.2.10
 api.shop.example.   AAAA   2001:db8::10
 ```
 
-Hai IP trên thuộc không gian dành cho tài liệu, chỉ dùng minh họa. Bản ghi **A** trả địa chỉ IPv4, **AAAA** trả IPv6; **CNAME** có thể trỏ đến một tên chuẩn khác để tiếp tục phân giải. DNS không mang nội dung `/v1/orders`, không quyết định HTTP method hay giá trị JSON trả về.
+Both IPs belong to documentation ranges and are illustrative only. An **A** record returns an IPv4 address, **AAAA** returns IPv6, and **CNAME** can point to another canonical name for further resolution. DNS does not carry `/v1/orders`, and it does not decide the HTTP method or JSON response values.
 
-### 3.1. Resolver và cache
+### 3.1. Resolvers and caching
 
-Trong thực tế, một truy vấn tên miền có thể được đáp ứng bởi cache trong ứng dụng, hệ điều hành, thư viện mạng hoặc DNS resolver; nếu chưa có dữ liệu phù hợp, resolver có thể cần truy vấn các máy chủ tên. **TTL** của bản ghi là thông tin phục vụ chính sách cache, nhưng khả năng nhìn thấy thay đổi DNS trên thực tế còn phụ thuộc resolver, chính sách cache, kết nối đã mở và hạ tầng.
+In practice, a domain query may be answered by caches in the application, operating system, network library, or DNS resolver; if no suitable entry exists, the resolver may need to query name servers. A record's **TTL** informs caching policy, but how quickly a DNS change becomes visible in practice also depends on resolvers, cache policies, open connections, and infrastructure.
 
 ```mermaid
 flowchart LR
     C["Client: api.shop.example"] --> L["Cache / DNS Resolver"]
-    L -->|"chưa có dữ liệu phù hợp"| DNS["Hệ thống DNS"]
+    L -->|"no valid cached record"| DNS["DNS System"]
     DNS --> L
-    L --> IP["A / AAAA và thông tin liên quan"]
+    L --> IP["A / AAAA and related info"]
     IP --> C
 ```
 
-Client có thể thử kết nối bằng IPv6 và IPv4 theo chiến lược thư viện mạng, không nhất thiết chỉ chọn bản ghi xuất hiện đầu tiên. Việc thay IP đằng sau DNS **không tự buộc** mọi kết nối đang sống chuyển ngay sang IP mới.
+Clients may attempt connections over IPv6 and IPv4 according to their network library's strategy, rather than strictly picking the first record returned. Changing the IP behind DNS **does not automatically force** active connections to switch to the new IP immediately.
 
-### 3.2. Các lỗi DNS thường gặp
+### 3.2. Common DNS errors
 
-| Dấu hiệu | Ý nghĩa có thể có | Hướng kiểm tra |
+| Symptom | Possible meaning | What to check |
 | --- | --- | --- |
-| `NXDOMAIN` | Tên được hỏi không tồn tại theo câu trả lời DNS. | Kiểm tra chính tả, hostname và cấu hình zone. |
-| `SERVFAIL` | Resolver/chuỗi phân giải không thể hoàn tất truy vấn. | Kiểm tra DNS resolver, DNSSEC nếu áp dụng, log DNS. |
-| DNS timeout | Không nhận câu trả lời trong thời gian cho phép. | Kiểm tra kết nối tới resolver, cấu hình mạng và timeout. |
-| Trả IP cũ/sai mong đợi | Cache, cấu hình DNS hoặc môi trường đang khác dự kiến. | Đối chiếu bản ghi, TTL, resolver đang dùng và DNS của từng môi trường. |
+| `NXDOMAIN` | The queried name does not exist according to the DNS answer. | Check spelling, hostname, and zone configuration. |
+| `SERVFAIL` | The resolver/resolution chain could not complete the query. | Check DNS resolver, DNSSEC if applicable, and DNS logs. |
+| DNS timeout | No reply received within the allowed time. | Check connectivity to resolver, network settings, and timeouts. |
+| Stale/unexpected IP returned | Caching, DNS config, or environment differs from expectations. | Compare records, TTL, active resolver, and DNS per environment. |
 
-Nếu phân giải tên thất bại trước khi có kết nối, client thường nhận **lỗi mạng/DNS của thư viện**, **không có HTTP status `404` hay `500`**. `404 Not Found` chỉ có nghĩa khi một thành phần HTTP đã nhận request và phát response tương ứng.
+If name resolution fails before a connection is made, the client usually receives a **network/DNS error from its library**, **not an HTTP `404` or `500`**. `404 Not Found` only applies once an HTTP component has received a request and emitted an HTTP response.
 
-### 3.3. DNS liên quan đến bảo mật nhưng không thay thế TLS
+### 3.3. DNS relates to security, but does not replace TLS
 
-Một câu trả lời DNS sai có thể làm client thử kết nối đến máy chủ ngoài ý muốn. Với HTTPS được cấu hình đúng, client còn kiểm tra **chứng chỉ TLS và danh tính host**, vì thế việc chỉ thay IP thường chưa đủ để giả mạo dịch vụ. Tuy vậy, TLS không khắc phục mọi rủi ro như DNS downtime, lừa đảo bằng tên miền khác hoặc việc ứng dụng tắt xác minh chứng chỉ.
+An incorrect DNS answer can cause a client to attempt connecting to an unintended server. With properly configured HTTPS, the client also checks the **TLS certificate and host identity**, so changing an IP alone is usually insufficient to spoof a service. Still, TLS does not eliminate all risks such as DNS downtime, phishing via a different domain name, or applications disabling certificate verification.
 
-Khi một server nhận URL để gọi ra bên ngoài, chỉ kiểm tra hostname lúc đầu là chưa đủ để phòng **SSRF**: cần xem cả địa chỉ IP cuối cùng, redirect, DNS rebinding, các dải IP bị hạn chế và chính sách mạng. Đây là mối quan tâm bảo mật ở lớp ứng dụng, ngoài chức năng tra cứu DNS cơ bản.
+When a server accepts a URL to make outbound calls, checking only the initial hostname is not enough to prevent **SSRF**: you must consider the final resolved IP address, redirects, DNS rebinding, restricted IP ranges, and network policies. This is an application-layer security concern beyond basic DNS lookups.
 
-## 4. TCP: thiết lập đường truyền byte tin cậy
+## 4. TCP: establishing a reliable byte transport
 
-Với HTTPS qua HTTP/1.1 hoặc HTTP/2 truyền trên TCP, client cần mở kết nối tới **địa chỉ IP và port** đã chọn (thường là `443` với HTTPS). TCP là giao thức truyền luồng byte có cơ chế đánh số, xác nhận, truyền lại khi mất gói, kiểm soát luồng và kiểm soát tắc nghẽn.
+With HTTPS over HTTP/1.1 or HTTP/2 running on TCP, the client must open a connection to the selected **IP address and port** (typically `443` for HTTPS). TCP is a byte-stream transport protocol providing sequencing, acknowledgments, retransmission on packet loss, flow control, and congestion control.
 
-Một kết nối TCP mới thường mở bằng **three-way handshake**:
+A new TCP connection typically starts with a **three-way handshake**:
 
 ```text
 Client                             Server
   | -------- SYN ------------------> |
   | <------- SYN + ACK ------------- |
   | -------- ACK ------------------> |
-  |        Kết nối TCP đã thiết lập  |
+  |        TCP connection established|
 ```
 
-Handshake xác lập trạng thái kết nối giữa hai đầu TCP. Nó **không chứng minh** dịch vụ HTTP bên trên hoạt động đúng, chứng chỉ TLS hợp lệ hoặc ứng dụng có quyền truy cập tài nguyên.
+The handshake establishes connection state between the two TCP endpoints. It **does not prove** that the HTTP service above works properly, that the TLS certificate is valid, or that the application is authorized to access a resource.
 
-### 4.1. TCP giải quyết điều gì?
+### 4.1. What does TCP solve?
 
-- **Đúng trình tự byte:** ứng dụng đọc luồng byte theo thứ tự TCP cung cấp.
-- **Phát hiện và truyền lại dữ liệu mạng bị mất** theo quy tắc TCP (khi còn có thể phục hồi kết nối).
-- **Flow control:** tránh bên gửi truyền quá nhanh so với khả năng nhận.
-- **Congestion control:** điều chỉnh tốc độ gửi theo tình trạng mạng.
-- **Kết nối nhiều yêu cầu:** một kết nối TCP có thể được giữ mở để gửi thêm request trong điều kiện protocol và thư viện hỗ trợ.
+- **Ordered byte stream:** the application reads bytes in the order TCP delivers them.
+- **Detection and retransmission of lost network data** according to TCP rules (while the connection remains recoverable).
+- **Flow control:** prevents the sender from transmitting faster than the receiver can consume.
+- **Congestion control:** adjusts sending rate based on network conditions.
+- **Multiple requests per connection:** a TCP connection can be kept open to send additional requests where supported by the protocol and libraries.
 
-TCP **không xác định** thông điệp HTTP, không biết JSON và không cung cấp mã hóa hay xác thực danh tính máy chủ. Một TCP connection thành công nhưng TLS handshake thất bại là tình huống hoàn toàn có thể xảy ra.
+TCP **does not define** HTTP messages, knows nothing about JSON, and provides neither encryption nor server identity authentication. A successful TCP connection followed by a failed TLS handshake is an entirely normal failure mode.
 
-### 4.2. Các kiểu lỗi ở giai đoạn TCP
+### 4.2. Failure modes at the TCP stage
 
-| Dấu hiệu | Diễn giải thường gặp |
+| Symptom | Common interpretation |
 | --- | --- |
-| `Connection refused` | Đích hoặc một thành phần mạng chủ động từ chối kết nối; có thể chưa có dịch vụ lắng nghe port. |
-| Connect timeout | Không thiết lập được kết nối trước deadline; có thể do mất gói, firewall hoặc mạng không tới được đích. |
-| `Connection reset` | Kết nối TCP đã bị đặt lại; phải xem xảy ra trước hay sau khi request được gửi. |
-| Kết nối bị đóng giữa chừng | Server, proxy, mạng hoặc giới hạn idle có thể khiến luồng bị ngắt. |
+| `Connection refused` | The target or a network component actively rejected the connection; no service may be listening on that port. |
+| Connect timeout | Connection could not be established before the deadline; may be due to packet loss, firewall, or unreachable network. |
+| `Connection reset` | The TCP connection was reset; check whether it happened before or after the request was sent. |
+| Connection closed prematurely | Server, proxy, network, or idle limits may have terminated the stream. |
 
-**Không suy luận nguyên nhân duy nhất từ một thông báo ngắn**: reset có thể do server, load balancer hoặc middlebox; timeout không nhất thiết là server chết. Cần đối chiếu log và thời điểm lỗi theo từng giai đoạn.
+**Do not infer a single root cause from a short error message**: a reset may come from the server, a load balancer, or a middlebox; a timeout does not necessarily mean the server is dead. Correlate logs and error timing across stages.
 
-## 5. TLS: bảo vệ kết nối HTTPS và xác minh máy chủ
+## 5. TLS: protecting the HTTPS connection and authenticating the server
 
-Khi kết nối TCP đã sẵn sàng, HTTPS qua TCP thường tiến hành **TLS (Transport Layer Security) handshake** trước khi gửi dữ liệu ứng dụng HTTP. TLS cung cấp:
+Once the TCP connection is ready, HTTPS over TCP typically performs a **TLS (Transport Layer Security) handshake** before sending HTTP application data. TLS provides:
 
-1. **Confidentiality:** bên nghe lén đường truyền không dễ đọc nội dung được mã hóa.
-2. **Integrity:** phát hiện việc sửa đổi dữ liệu được bảo vệ trong quá trình truyền.
-3. **Server authentication:** client kiểm chứng danh tính máy chủ dựa trên chứng chỉ và tên đích, khi áp dụng xác minh đúng.
+1. **Confidentiality:** eavesdroppers on the wire cannot easily read encrypted content.
+2. **Integrity:** tampering with protected data in transit is detected.
+3. **Server authentication:** the client verifies the server's identity based on its certificate and target hostname, when verification is properly enabled.
 
-Với TLS 1.3, handshake thông thường có thể hoàn thành với một vòng khứ hồi mạng cho việc đàm phán (không tính các bước DNS/TCP và trường hợp ngoại lệ). Các phiên bản, cơ chế resume và kiểu kết nối có đặc tính khác; không nên lấy một số RTT cố định làm lời hứa thời gian cho mọi môi trường.
+With TLS 1.3, a standard handshake can complete negotiation in a single network round-trip (excluding DNS/TCP steps and edge cases). Protocol versions, session resumption, and connection types have different characteristics; do not treat a fixed RTT count as a timing guarantee across all environments.
 
-### 5.1. Những thông tin quan trọng trong TLS handshake
+### 5.1. Key information in a TLS handshake
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| `ClientHello` | Client đề xuất phiên bản TLS, cipher suites và các extension cần thiết. |
-| **SNI** (*Server Name Indication*) | Thông báo tên host mà client muốn kết nối, giúp máy chủ có nhiều virtual host chọn cấu hình/chứng chỉ phù hợp. |
-| **Certificate chain** | Máy chủ cung cấp bằng chứng danh tính qua chứng chỉ; client xác minh chuỗi tin cậy, thời hạn và các ràng buộc liên quan. |
-| **SAN / DNS name** | Danh tính trong chứng chỉ phải phù hợp với host yêu cầu theo quy tắc xác minh tên; đúng IP chưa đủ. |
-| **Key agreement** | Các bên thiết lập khóa để mã hóa phiên làm việc. |
-| **ALPN** (*Application-Layer Protocol Negotiation*) | Các bên thỏa thuận giao thức ứng dụng trên kết nối TLS, ví dụ `h2` hoặc `http/1.1`. |
+| `ClientHello` | The client proposes TLS versions, cipher suites, and required extensions. |
+| **SNI** (*Server Name Indication*) | Announces the hostname the client wishes to connect to, helping multi-tenant/virtual-host servers pick the right configuration/certificate. |
+| **Certificate chain** | The server presents proof of identity via certificates; the client verifies the trust chain, validity period, and relevant constraints. |
+| **SAN / DNS name** | Identity in the certificate must match the requested host per hostname verification rules; matching IP alone is not enough. |
+| **Key agreement** | Both sides establish session encryption keys. |
+| **ALPN** (*Application-Layer Protocol Negotiation*) | Both sides negotiate the application protocol over the TLS connection, e.g., `h2` or `http/1.1`. |
 
-Ví dụ một website có `api.shop.example` và `admin.shop.example` cùng dùng chung IP. **DNS giúp tìm IP**, còn **SNI, xác minh chứng chỉ và Host/authority HTTP** có vai trò riêng trong việc chọn và xác minh dịch vụ. Chúng không thay thế nhau.
+For example, a site might host `api.shop.example` and `admin.shop.example` on the same IP. **DNS resolves the IP**, whereas **SNI, certificate verification, and HTTP `Host`/`:authority`** each play distinct roles in selecting and verifying the service. They do not replace one another.
 
-**Không tắt kiểm tra chứng chỉ** chỉ để “sửa” lỗi kết nối trong môi trường production. Nếu certificate hết hạn, chain thiếu hoặc hostname không khớp, hãy sửa chứng chỉ, trust store hoặc hostname theo đúng chính sách. Việc bỏ xác minh certificate có thể biến một lỗi cấu hình thành khả năng bị nghe lén/giả mạo.
+**Never disable certificate verification** just to "fix" a connection error in production. If a certificate is expired, the chain is incomplete, or the hostname mismatches, fix the certificate, trust store, or hostname per policy. Disabling certificate verification turns a configuration error into exposure to eavesdropping or spoofing.
 
-### 5.2. TLS không đồng nghĩa xác thực quyền gọi API
+### 5.2. TLS does not mean authorization to call the API
 
-Chứng chỉ TLS phía server thường giúp client tin đang nói chuyện với đúng **dịch vụ đích**. Nó **không tự cấp quyền** cho client đọc đơn hàng hoặc chuyển tiền. API còn cần xác thực/phân quyền ứng dụng, chẳng hạn OAuth 2.0 access token trong header `Authorization` và chính sách phân quyền theo tenant/tài nguyên.
+A server-side TLS certificate typically gives the client confidence it is talking to the right **target service**. It **does not grant permission** for the client to read orders or transfer funds. APIs still require application authentication/authorization, such as an OAuth 2.0 access token in the `Authorization` header and per-tenant/per-resource access policies.
 
-**mTLS (mutual TLS)** có thể bổ sung xác thực danh tính client bằng chứng chỉ ở tầng TLS. Ngay cả khi đã có mTLS, ứng dụng vẫn cần quyết định client được phép thao tác gì theo nghiệp vụ.
+**mTLS (mutual TLS)** can add client identity authentication via certificates at the TLS layer. Even with mTLS, the application must still decide which business operations the client is permitted to perform.
 
-TLS cũng có thể kết thúc ở API gateway hoặc load balancer. Lúc đó HTTPS bảo vệ đoạn client–gateway; đoạn gateway–backend cần **chính sách riêng** về mã hóa, xác thực và tin cậy. Không được suy từ biểu tượng khóa HTTPS bên ngoài rằng mọi chặng nội bộ đều mã hóa.
+TLS may also terminate at an API gateway or load balancer. In that case, HTTPS protects the client–gateway leg; the gateway–backend leg needs **its own policies** for encryption, authentication, and trust. Never infer from an external HTTPS padlock that every internal hop is encrypted.
 
-## 6. HTTP: diễn đạt yêu cầu, trả kết quả và lỗi nghiệp vụ
+## 6. HTTP: expressing requests, returning results, and reporting business errors
 
-Khi kênh HTTPS sẵn sàng, client gửi request theo giao thức HTTP. Với HTTP/1.1 đi trực tiếp đến origin server, một request ví dụ:
+Once the HTTPS channel is ready, the client sends an HTTP request. With HTTP/1.1 directly to the origin server, an example request looks like:
 
 ```http
 GET /v1/orders/ORD-1042?expand=items HTTP/1.1
@@ -186,9 +186,9 @@ Authorization: Bearer <access-token>
 
 ```
 
-`Host` xác định authority theo ngữ cảnh HTTP/1.1; path và query thường xuất hiện trong **origin-form request target**. Fragment `#section` nếu có ở URL phía client **không được gửi trong request target**.
+`Host` identifies the authority in HTTP/1.1; path and query normally appear in the **origin-form request target**. A `#section` fragment in the client-side URL **is not sent in the request target**.
 
-Ví dụ response giả định:
+Fictional example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -203,20 +203,20 @@ Cache-Control: private, max-age=30
 }
 ```
 
-| Thành phần HTTP | Cần hiểu đúng |
+| HTTP component | What to understand |
 | --- | --- |
-| **Method** (`GET`, `POST`, `PATCH`...) | Cho biết thao tác mong muốn và một phần ngữ nghĩa an toàn/idempotent. |
-| **Target URI/path/query** | Định danh tài nguyên và tham số áp dụng. |
-| **Request headers** | Metadata, xác thực, thương lượng biểu diễn, điều kiện cache, correlation ID. |
-| **Request body** | Dữ liệu cần gửi, ví dụ JSON cho thao tác tạo hoặc cập nhật; không phải mọi request đều có body. |
-| **Response status** (`200`, `404`, `503`...) | Phân loại kết quả xử lý HTTP tại thành phần phát response. |
-| **Response headers/body** | Kiểu dữ liệu, cache, retry hint và dữ liệu/lỗi trả về theo contract. |
+| **Method** (`GET`, `POST`, `PATCH`...) | Indicates the desired action and part of the safe/idempotent semantics. |
+| **Target URI/path/query** | Identifies the resource and applicable parameters. |
+| **Request headers** | Metadata, authentication, representation negotiation, cache conditions, correlation IDs. |
+| **Request body** | Data to send, e.g., JSON for create or update operations; not all requests have a body. |
+| **Response status** (`200`, `404`, `503`...) | Categorizes the HTTP processing outcome at the component emitting the response. |
+| **Response headers/body** | Data type, caching, retry hints, and returned data/errors per contract. |
 
-Không nên tự động đồng nhất `200 OK` với “toàn bộ tác vụ nghiệp vụ thành công”: API có thể trả tài nguyên job đang xử lý `{"status":"processing"}`. Tương tự, `202 Accepted` nói yêu cầu đã được nhận để xử lý, chưa bảo đảm kết quả cuối. **HTTP status và trường nghiệp vụ** cần được diễn giải cùng hợp đồng API.
+Do not automatically equate `200 OK` with "the entire business task succeeded": an API might return a job resource still in progress, `{"status":"processing"}`. Similarly, `202 Accepted` says the request was accepted for processing, not that the final outcome is guaranteed. **HTTP status and business fields** must be interpreted together with the API contract.
 
-### 6.1. HTTP/2 thay đổi cách đóng gói, không đổi mục tiêu hợp đồng
+### 6.1. HTTP/2 changes framing, not contract goals
 
-HTTP/2 vẫn diễn đạt method, authority, path, headers, response và status, nhưng truyền theo **frame và stream** trên kết nối thay vì request line dạng text giống HTTP/1.1. Các pseudo-header ví dụ:
+HTTP/2 still expresses method, authority, path, headers, response, and status, but transmits them as **frames and streams** over a connection instead of HTTP/1.1 text request lines. Example pseudo-headers:
 
 ```text
 :method     GET
@@ -225,11 +225,11 @@ HTTP/2 vẫn diễn đạt method, authority, path, headers, response và status
 :path       /v1/orders/ORD-1042?expand=items
 ```
 
-Với HTTP/2 qua TLS/TCP, client có thể sử dụng nhiều stream trên một kết nối, giúp giảm nhu cầu mở kết nối mới. Tuy nhiên, **mất gói ở TCP có thể ảnh hưởng các stream chung kết nối** do đặc tính truyền byte theo thứ tự của TCP.
+With HTTP/2 over TLS/TCP, the client can use multiple streams on one connection, reducing the need to open new connections. However, **TCP packet loss can affect streams sharing the connection** due to TCP's ordered byte-stream delivery.
 
-## 7. Nhìn theo thời gian: DNS, TCP, TLS, gửi và đợi response
+## 7. Timeline view: DNS, TCP, TLS, send, and wait for response
 
-Một yêu cầu trên **kết nối mới** có thể có các giai đoạn:
+A request over a **new connection** can have the following phases:
 
 ```text
 Client                                                   Server
@@ -237,80 +237,80 @@ Client                                                   Server
                    |---- TCP connect ----|
                                        |---- TLS handshake ----|
                                                             |--- HTTP request --->|
-                                                                                |--- xử lý ---|
+                                                                                |--- process ---|
                                                             |<-- HTTP response ----------------|
 ```
 
-Một mô hình ước lượng đơn giản là:
+A simple estimation model is:
 
 \[
 T_{total} \approx T_{DNS} + T_{TCP} + T_{TLS} + T_{send} + T_{server} + T_{receive}
 \]
 
-Đây chỉ là **mô hình học tập**; trong thực tế một số bước có thể đồng thời, bị cache, được gộp trong protocol hoặc được đo bằng mốc thời gian tích lũy. Không nên cộng các chỉ số đo tích lũy hai lần.
+This is only a **learning model**; in practice some steps may overlap, be cached, be combined in the protocol, or be measured as cumulative timestamps. Do not add cumulative metrics twice.
 
-Ví dụ giả định cho một request cold connection:
+Fictional example for a cold-connection request:
 
-| Giai đoạn | Thời gian minh họa |
+| Phase | Illustrative duration |
 | --- | ---: |
 | DNS lookup | 20 ms |
 | TCP connect | 40 ms |
 | TLS handshake | 50 ms |
-| Gửi request + đợi server xử lý đến byte đầu | 170 ms |
-| Nhận phần body còn lại | 20 ms |
-| **Tổng minh họa** | **300 ms** |
+| Send request + wait for server to first byte | 170 ms |
+| Receive remaining body | 20 ms |
+| **Illustrative total** | **300 ms** |
 
-Các số này **không phải chuẩn SLA hay thời gian bắt buộc của Internet**. Độ trễ thật phụ thuộc DNS, số vòng khứ hồi, băng thông, kích thước payload, khoảng cách mạng, kiến trúc gateway, tải server, cache và kết nối đã được giữ mở.
+These numbers **are not SLAs or mandatory Internet timings**. Actual latency depends on DNS, round-trip counts, bandwidth, payload size, network distance, gateway architecture, server load, caches, and kept-open connections.
 
-### 7.1. Vì sao request thứ hai có thể nhanh hơn?
+### 7.1. Why can the second request be faster?
 
-Sau một request, client/connection pool có thể tái sử dụng TCP connection và phiên TLS còn hoạt động. Khi đó request tiếp theo không nhất thiết tốn thêm thời gian DNS, TCP handshake và TLS handshake. Với HTTP/2, một kết nối còn có thể phục vụ nhiều stream đồng thời.
+After one request, the client/connection pool can reuse the active TCP connection and TLS session. Subsequent requests do not necessarily incur additional DNS, TCP handshake, and TLS handshake time. With HTTP/2, one connection can also serve multiple concurrent streams.
 
-Tuy vậy, idle timeout, deploy, NAT/firewall, proxy hoặc giới hạn kết nối có thể khiến client phải kết nối lại. **Không được giả định** mọi request sẽ reuse connection hay một connection luôn còn sống.
+However, idle timeouts, deployments, NAT/firewalls, proxies, or connection limits can force the client to reconnect. **Do not assume** every request will reuse a connection or that a connection stays alive forever.
 
-## 8. HTTP/1.1, HTTP/2 và HTTP/3 đi qua mạng khác nhau ra sao?
+## 8. How do HTTP/1.1, HTTP/2, and HTTP/3 traverse the network differently?
 
-| Thuộc tính | HTTP/1.1 với HTTPS | HTTP/2 với HTTPS | HTTP/3 với HTTPS |
+| Property | HTTP/1.1 with HTTPS | HTTP/2 with HTTPS | HTTP/3 with HTTPS |
 | --- | --- | --- | --- |
-| Transport thường dùng | TCP | TCP | **QUIC trên UDP** |
-| Bảo mật | TLS trên TCP | TLS trên TCP | **TLS 1.3 tích hợp trong QUIC** |
-| Mô hình truyền | Thông điệp HTTP/1.1 trên byte stream | Nhiều HTTP stream/frame trên một kết nối TCP | Nhiều stream của QUIC |
-| Multiplexing nhiều request | Hạn chế theo connection và cách dùng HTTP/1.1 | Có | Có |
-| Ảnh hưởng mất gói | TCP có thể giữ dữ liệu đến sau trong cùng connection | Mất gói TCP có thể chặn các stream chung kết nối | QUIC giảm chặn giữa các stream khi mất gói |
+| Typical transport | TCP | TCP | **QUIC over UDP** |
+| Security | TLS over TCP | TLS over TCP | **TLS 1.3 integrated into QUIC** |
+| Transmission model | HTTP/1.1 messages on a byte stream | Multiple HTTP streams/frames on one TCP connection | Multiple QUIC streams |
+| Request multiplexing | Limited by connections and HTTP/1.1 usage | Yes | Yes |
+| Packet loss impact | TCP may hold later data on the same connection | TCP packet loss can stall streams sharing the connection | QUIC reduces cross-stream blocking on packet loss |
 
-**Ngoại lệ quan trọng:** không thể nói “mọi HTTPS request đều thiết lập TCP trước rồi TLS sau”. Quy trình đó áp dụng cho các kết nối HTTPS qua TCP. **HTTP/3 dùng QUIC trên UDP**, nơi việc thiết lập transport và TLS 1.3 được phối hợp trong handshake QUIC. HTTP/3 vẫn thường cần DNS để tìm đích, vẫn có định danh HTTPS, method, path, headers, body và các quy tắc ứng dụng HTTP.
+**Important exception:** you cannot say "every HTTPS request establishes TCP first and then TLS." That sequence applies to HTTPS connections over TCP. **HTTP/3 uses QUIC over UDP**, where transport establishment and TLS 1.3 are integrated inside the QUIC handshake. HTTP/3 still typically needs DNS to find the destination, and still has HTTPS identifiers, methods, paths, headers, bodies, and HTTP application semantics.
 
-Đôi khi client chọn giao thức thông qua ALPN/khả năng server và thông tin quảng bá như `Alt-Svc`. Nếu HTTP/3 không khả dụng do mạng chặn UDP hoặc chính sách client, có thể có cơ chế thử HTTP/2/HTTP/1.1 tùy client. Lựa chọn protocol không nên làm thay đổi ý nghĩa nghiệp vụ của endpoint.
+Clients may select the protocol via ALPN/server capabilities and advertised hints such as `Alt-Svc`. If HTTP/3 is unavailable because the network blocks UDP or due to client policy, clients may fall back to HTTP/2 or HTTP/1.1. Protocol choice should not alter the business semantics of an endpoint.
 
-QUIC có cơ chế khôi phục mất gói và quản lý kết nối riêng; điều đó **không có nghĩa HTTP/3 luôn nhanh hơn** trong mọi môi trường. Khả năng triển khai, loại mạng, middlebox, CPU và cách cấu hình có thể làm kết quả khác nhau.
+QUIC has its own packet-loss recovery and connection management; that **does not mean HTTP/3 is always faster** in every environment. Implementation maturity, network type, middleboxes, CPU, and configuration can produce different results.
 
-## 9. Bốn tầng, bốn nhóm lỗi cần phân biệt
+## 9. Four layers, four error categories to distinguish
 
-Một lỗi xuất hiện “khi gọi API” có thể xảy ra ở bất kỳ giai đoạn nào. Khả năng nhận **HTTP response** là dấu hiệu phân biệt rất hữu ích.
+An error appearing "when calling the API" can occur at any stage. Whether an **HTTP response** was received is a very useful distinguishing signal.
 
-| Vị trí lỗi | Ví dụ | Client thường quan sát được | Có HTTP status không? |
+| Failure location | Examples | What the client typically observes | Is there an HTTP status? |
 | --- | --- | --- | --- |
-| **DNS** | Tên không tồn tại, resolver timeout. | `Could not resolve host`, `ENOTFOUND`, DNS timeout. | **Không**, nếu chưa đến được thành phần HTTP. |
-| **TCP / transport** | Port từ chối, không tới được đích, connection reset. | `ECONNREFUSED`, connect timeout, `ECONNRESET`. | Thường **không**, nếu chưa nhận response. |
-| **TLS** | Chứng chỉ hết hạn, hostname mismatch, handshake thất bại. | Certificate verify failed, handshake error. | Thường **không**. |
-| **HTTP** | Không có quyền, không tìm thấy, server quá tải, gateway timeout. | Status như `401`, `403`, `404`, `429`, `500`, `502`, `503`, `504`. | **Có**, do một thành phần HTTP trả. |
+| **DNS** | Name does not exist, resolver timeout. | `Could not resolve host`, `ENOTFOUND`, DNS timeout. | **No**, if it never reached an HTTP component. |
+| **TCP / transport** | Port refused, destination unreachable, connection reset. | `ECONNREFUSED`, connect timeout, `ECONNRESET`. | Usually **no**, if no response was received. |
+| **TLS** | Expired certificate, hostname mismatch, handshake failure. | Certificate verify failed, handshake error. | Usually **no**. |
+| **HTTP** | Unauthorized, not found, server overloaded, gateway timeout. | Statuses such as `401`, `403`, `404`, `429`, `500`, `502`, `503`, `504`. | **Yes**, returned by an HTTP component. |
 
-**Phải phân biệt “request thất bại tại client” và “server chưa xử lý request”.** Khi client bị ngắt mạng lúc đang chờ response, server có thể đã nhận và thực hiện thao tác. Thiếu HTTP response **không chứng minh** server chưa xử lý.
+**You must distinguish "the request failed at the client" from "the server did not process the request."** When a client loses network connectivity while waiting for a response, the server may already have received and executed the operation. Missing an HTTP response **does not prove** the server did not process it.
 
-### 9.1. HTTP 4xx/5xx không phải lỗi DNS hoặc TLS
+### 9.1. HTTP 4xx/5xx are not DNS or TLS errors
 
-- `401 Unauthorized`: yêu cầu thiếu hoặc có thông tin xác thực không hợp lệ theo quy tắc tài nguyên.
-- `403 Forbidden`: server hiểu yêu cầu nhưng từ chối thực hiện theo chính sách.
-- `404 Not Found`: phía HTTP không tìm thấy hoặc không muốn tiết lộ tài nguyên; không kết luận rằng tên DNS sai.
-- `429 Too Many Requests`: vượt giới hạn gửi yêu cầu theo chính sách; có thể kèm `Retry-After`.
-- `500 Internal Server Error`: phía server gặp lỗi không được xử lý thành kết quả thành công.
-- `502 Bad Gateway`: gateway/proxy nhận phản hồi không hợp lệ từ upstream trong vai trò gateway.
-- `503 Service Unavailable`: dịch vụ tạm thời không đáp ứng, có thể do quá tải hoặc bảo trì.
-- `504 Gateway Timeout`: gateway/proxy không nhận upstream response đúng hạn.
+- `401 Unauthorized`: the request lacks or has invalid authentication credentials per resource rules.
+- `403 Forbidden`: the server understood the request but refuses to fulfill it per policy.
+- `404 Not Found`: the HTTP side did not find or chooses not to reveal the resource; do not conclude the DNS name is wrong.
+- `429 Too Many Requests`: request rate limit exceeded per policy; may include `Retry-After`.
+- `500 Internal Server Error`: the server encountered an error preventing a successful outcome.
+- `502 Bad Gateway`: the gateway/proxy received an invalid response from upstream while acting as a gateway.
+- `503 Service Unavailable`: the service is temporarily unable to handle the request, e.g., overloaded or under maintenance.
+- `504 Gateway Timeout`: the gateway/proxy did not receive a timely upstream response.
 
-`504` là **mã phản hồi HTTP do gateway tạo**, khác với **connect/read timeout ở thư viện client** có thể không trả status. `408 Request Timeout` cũng là response HTTP từ server, không phải tên chung cho mọi lỗi timeout mà client gặp.
+`504` is an **HTTP response code generated by a gateway**, distinct from **connect/read timeouts in the client library** which may return no status. `408 Request Timeout` is also an HTTP response from the server, not a generic label for every timeout encountered by a client.
 
-### 9.2. Proxy và gateway làm thay đổi nơi phát lỗi
+### 9.2. Proxies and gateways change where errors originate
 
 ```mermaid
 flowchart LR
@@ -319,50 +319,50 @@ flowchart LR
     S --> D[("Database")]
 ```
 
-Client có thể kết nối TCP/TLS thành công đến gateway, gửi HTTP request đúng, nhưng gateway trả `502` hoặc `504` do upstream lỗi. Trái lại, server ứng dụng có thể trả `404` rất nhanh. Để chẩn đoán, cần xác định **thành phần nào tạo status** thông qua gateway logs, trace ID và log backend.
+A client may complete TCP/TLS to the gateway and send a valid HTTP request, yet the gateway returns `502` or `504` because upstream failed. Conversely, the application server might return `404` very quickly. To diagnose, determine **which component generated the status** using gateway logs, trace IDs, and backend logs.
 
-## 10. Timeout: đặt giới hạn cho từng giai đoạn và toàn bộ yêu cầu
+## 10. Timeouts: setting limits per stage and for the entire request
 
-Thư viện HTTP thường có nhiều nhóm timeout; tên cấu hình thay đổi theo ngôn ngữ, library và proxy.
+HTTP libraries typically provide several timeout categories; configuration names vary by language, library, and proxy.
 
-| Timeout / deadline | Bảo vệ giai đoạn nào? | Khi hết hạn, biết được điều gì? |
+| Timeout / deadline | Which stage does it protect? | When expired, what is known? |
 | --- | --- | --- |
-| DNS resolution timeout | Phân giải tên. | Không có kết quả phân giải trong thời gian cho phép. |
-| Connect timeout | Thiết lập kết nối transport đến đích. | Không kết nối được đúng hạn; chưa chứng minh server ứng dụng lỗi. |
-| TLS handshake timeout | Hoàn tất thương lượng TLS. | Chưa thiết lập xong kênh TLS; kiểm tra network/certificate/protocol. |
-| Write / send timeout | Gửi request đến peer. | Có thể chỉ một phần request đã đến đích. |
-| Response/read timeout | Chờ dữ liệu phản hồi hoặc giữa các lần đọc. | Có thể server đã nhận và xử lý request. |
-| **Overall deadline** | Tổng thời gian client cho phép request chạy, thường bao gồm nhiều giai đoạn. | Client dừng chờ; không nói chắc kết quả nghiệp vụ ở server. |
+| DNS resolution timeout | Name resolution. | No resolution result within the allowed time. |
+| Connect timeout | Establishing the transport connection to the target. | Could not connect on time; does not yet prove the application server failed. |
+| TLS handshake timeout | Completing TLS negotiation. | TLS channel not established; check network/certificate/protocol. |
+| Write / send timeout | Sending the request to the peer. | Possibly only part of the request reached the destination. |
+| Response/read timeout | Waiting for response data or between reads. | The server may already have received and processed the request. |
+| **Overall deadline** | Total time the client allows the request to run, typically spanning multiple stages. | The client stops waiting; does not confirm the server-side business outcome. |
 
-Một số HTTP client không tách đầy đủ các loại timeout hoặc có cơ chế timeout theo **thời gian không có I/O** thay vì toàn bộ response; cần đọc đúng tài liệu client đang dùng.
+Some HTTP clients do not separate all timeout types or measure timeouts by **idle I/O intervals** rather than total response duration; read the exact documentation of the client you use.
 
-### 10.1. Ngân sách thời gian qua nhiều dịch vụ
+### 10.1. Time budget across multiple services
 
-Giả sử một request bên ngoài phải qua gateway, service A rồi service B. Nếu mỗi tầng chờ 10 giây, tổng thời gian có thể vượt mức client cho phép. Thiết kế tốt truyền **deadline tổng** hoặc phân bổ ngân sách hợp lý cho các call con, bao gồm retry:
+Suppose an external request goes through a gateway, service A, and then service B. If each layer waits 10 seconds, total duration can exceed what the client permits. Good design propagates an **overall deadline** or allocates appropriate budgets to downstream calls, including retries:
 
 ```text
 Client deadline: 1500 ms
-  -> Gateway xử lý/định tuyến: một phần ngân sách
-  -> Service A gọi Service B: chỉ dùng thời gian còn lại
-  -> Retry (nếu có): phải nằm trong thời gian còn lại
+  -> Gateway processing/routing: portion of budget
+  -> Service A calls Service B: uses only remaining time
+  -> Retry (if any): must fit within remaining time
 ```
 
-Các giá trị chỉ minh họa. Không dùng retry để kéo dài vô hạn một request có deadline cố định; cần quy định khi nào trả lỗi sớm, khi nào chuyển sang xử lý bất đồng bộ có trạng thái.
+Values are illustrative only. Do not use retries to stretch a fixed-deadline request indefinitely; define when to fail fast and when to transition to stateful asynchronous processing.
 
-## 11. Retry và idempotency sau một lỗi không rõ kết quả
+## 11. Retries and idempotency after an ambiguous failure
 
-Xét thao tác tạo thanh toán:
+Consider a payment creation operation:
 
 ```text
-1. Client gửi POST /v1/payments, request đã đến server.
-2. Server tạo giao dịch thành công và lưu vào database.
-3. Đường mạng bị ngắt trước khi response quay lại client.
-4. Client thấy timeout, không biết thanh toán đã được tạo hay chưa.
+1. Client sends POST /v1/payments; request reaches the server.
+2. Server creates the transaction successfully and saves it to the database.
+3. Network drops before the response returns to the client.
+4. Client sees a timeout, unsure whether the payment was created.
 ```
 
-Nếu client gửi lại cùng `POST` mà server không chống trùng, hệ thống có thể tạo **hai giao dịch**. Đây là vấn đề quan trọng ở ranh giới lỗi mạng: **timeout không đồng nghĩa thao tác chưa diễn ra**.
+If the client resends the same `POST` and the server has no deduplication, the system may create **two transactions**. This is a critical problem at network failure boundaries: **a timeout does not mean the operation did not happen**.
 
-Một hợp đồng thích hợp có thể hỗ trợ `Idempotency-Key`:
+An appropriate contract may support `Idempotency-Key`:
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -374,103 +374,103 @@ Content-Type: application/json
 {"orderId":"ORD-1042","amount":125000,"currency":"VND"}
 ```
 
-Provider cần công bố quy tắc **phạm vi khóa, thời gian lưu, xử lý request cùng khóa nhưng payload khác, trạng thái khi hai request đến đồng thời** và cách truy vấn giao dịch cuối cùng. Header này **không tự động tạo bảo đảm idempotency chỉ vì client gửi nó**.
+The provider must publish rules for **key scope, retention duration, handling of same key with different payloads, state when two requests arrive concurrently**, and how to query the final transaction. This header **does not automatically create an idempotency guarantee merely because the client sends it**.
 
-### 11.1. Khi nào có thể retry?
+### 11.1. When is retrying appropriate?
 
-- Với **GET** được triển khai đúng ngữ nghĩa safe/idempotent, retry có thể phù hợp khi gặp lỗi tạm thời, nhưng vẫn cần giới hạn.
-- Với **PUT**, **DELETE** có ngữ nghĩa idempotent theo HTTP, cần xem hành vi và hợp đồng của API cụ thể; idempotency không có nghĩa response mọi lần giống nhau.
-- Với **POST** tạo dữ liệu hoặc trừ tiền, không tự retry sau timeout/response mơ hồ nếu chưa có cơ chế chống trùng và đối soát.
-- Với `429`, `503` hoặc lỗi tạm thời, cân nhắc `Retry-After`, exponential backoff, jitter, giới hạn số lần và deadline.
-- Với `401`, `403`, lỗi dữ liệu `4xx` cố định, retry nguyên request thường không giúp ích; cần xử lý nguyên nhân.
+- For **GET** implemented with proper safe/idempotent semantics, retrying on transient errors can be appropriate, though still bounded.
+- For **PUT** and **DELETE** with HTTP idempotent semantics, inspect the specific API behavior and contract; idempotency does not mean every response is identical.
+- For **POST** that creates data or charges money, do not automatically retry after a timeout/ambiguous response without deduplication and reconciliation mechanisms.
+- For `429`, `503`, or transient errors, consider `Retry-After`, exponential backoff, jitter, attempt limits, and deadlines.
+- For `401`, `403`, and persistent `4xx` data errors, retrying the exact same request usually does not help; fix the underlying cause.
 
-Một HTTP `500` sau khi server ghi transaction thành công cũng có thể là tình huống mơ hồ đối với side effect. Vì vậy, chiến lược retry phải dựa trên **ngữ nghĩa nghiệp vụ và khả năng xác định kết quả**, không chỉ dựa vào danh sách status code.
+An HTTP `500` after the server commits a transaction can also be ambiguous regarding side effects. Therefore, retry strategies must be based on **business semantics and result verifiability**, not merely a list of status codes.
 
-## 12. Bảo mật: mỗi tầng bảo vệ một phần khác nhau
+## 12. Security: each layer protects a different aspect
 
-| Tầng | Kiểm soát phù hợp | Không nên giả định |
+| Layer | Appropriate controls | What not to assume |
 | --- | --- | --- |
-| DNS | Quản lý bản ghi, resolver tin cậy, giám sát thay đổi, DNSSEC nơi phù hợp. | Có IP đúng là đã xác thực danh tính server. |
-| TCP/UDP & mạng | Firewall, network policy, hạn chế port, kết nối ra ngoài theo chính sách. | Chặn port là đủ cho phân quyền ứng dụng. |
-| TLS | HTTPS, certificate/hostname validation, cấu hình TLS hiện hành, mTLS nếu cần. | TLS tự kiểm tra quyền truy cập từng tài nguyên. |
-| HTTP/API | Authorization, OAuth scopes, rate limiting, schema validation, phân quyền theo tenant, audit. | Có token nghĩa là có mọi quyền nghiệp vụ. |
+| DNS | Record management, trusted resolvers, change monitoring, DNSSEC where appropriate. | Having the right IP authenticates server identity. |
+| TCP/UDP & network | Firewalls, network policies, port restrictions, egress policies. | Blocking ports suffices for application authorization. |
+| TLS | HTTPS, certificate/hostname validation, modern TLS config, mTLS if needed. | TLS automatically checks access permissions per resource. |
+| HTTP/API | Authorization, OAuth scopes, rate limiting, schema validation, per-tenant authorization, auditing. | Having a token means having all business permissions. |
 
-**Độ tin cậy và bảo mật có liên hệ:** tải vượt giới hạn hoặc kết nối mở quá lâu có thể làm cạn pool; retry thiếu giới hạn có thể tạo bão lưu lượng. Quản lý timeout, queue, connection pool và rate limit vừa giúp hiệu năng vừa giảm khả năng hệ thống bị quá tải.
+**Reliability and security are connected:** traffic beyond limits or connections held open too long can exhaust pools; unbounded retries can create traffic storms. Managing timeouts, queues, connection pools, and rate limits improves performance while reducing overload risk.
 
-Tuy TLS mã hóa nội dung trao đổi trên đoạn kết nối được bảo vệ, dữ liệu có thể được **giải mã ở nơi kết thúc TLS**, và URL/headers còn có thể đi vào access log, trace hoặc monitoring. Không đưa access token hay dữ liệu bí mật vào query; tránh log toàn bộ header `Authorization` và payload nhạy cảm.
+Although TLS encrypts content over the protected connection leg, data can be **decrypted where TLS terminates**, and URLs/headers may enter access logs, traces, or monitoring. Never put access tokens or secrets in query strings; avoid logging full `Authorization` headers and sensitive payloads.
 
-## 13. Chẩn đoán theo tầng bằng công cụ và telemetry
+## 13. Layer-by-layer diagnosis with tools and telemetry
 
-Khi một API “gọi không được”, kiểm tra theo thứ tự từ **địa chỉ và kết nối** lên **HTTP và nghiệp vụ** giúp khoanh vùng nhanh.
+When an API "cannot be called," checking in order from **addressing and connectivity** up to **HTTP and business logic** isolates the issue quickly.
 
-### 13.1. Các công cụ minh họa
+### 13.1. Illustrative tools
 
 ```bash
-# Kiểm tra tên miền và địa chỉ được resolver trả về
+# Check domain name and addresses returned by the resolver
 nslookup api.example.org
 
-# Xem quá trình kết nối, thương lượng TLS và response HTTP
+# Inspect connection, TLS negotiation, and HTTP response
 curl -v https://api.example.org/health
 
-# Đo các mốc thời gian tích lũy (môi trường Unix-like)
+# Measure cumulative timing milestones (Unix-like environments)
 curl -sS -o /dev/null -w "dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s total=%{time_total}s\n" https://api.example.org/health
 ```
 
-Trên Windows PowerShell, dùng `curl.exe` nếu `curl` là alias khác, và có thể thay `/dev/null` bằng `NUL` theo môi trường. Các domain trên chỉ minh họa. **Không chạy với endpoint production có side effect** khi chưa chắc method an toàn; ví dụ trên chỉ dùng GET.
+On Windows PowerShell, use `curl.exe` if `curl` is aliased, and you can replace `/dev/null` with `NUL` per environment. The domains above are illustrative only. **Do not run against production endpoints with side effects** unless you are certain the method is safe; the example only uses GET.
 
-Ý nghĩa các chỉ số `curl -w`:
+Meaning of `curl -w` metrics:
 
-| Chỉ số | Đo đến mốc nào kể từ khi bắt đầu request? |
+| Metric | Measured up to which milestone from request start? |
 | --- | --- |
-| `time_namelookup` | Hoàn tất bước tra tên theo cách libcurl thực hiện. |
-| `time_connect` | Kết nối đến đích/proxy ở mức transport được thiết lập. |
-| `time_appconnect` | Hoàn tất handshake giao thức ứng dụng như TLS, nếu áp dụng. |
-| `time_starttransfer` | Nhận byte đầu tiên của response. |
-| `time_total` | Kết thúc toàn bộ việc truyền tải. |
+| `time_namelookup` | Completion of name resolution as performed by libcurl. |
+| `time_connect` | Transport connection to target/proxy established. |
+| `time_appconnect` | Completion of application-layer handshake such as TLS, if applicable. |
+| `time_starttransfer` | First byte of response received. |
+| `time_total` | Entire transfer completed. |
 
-**Các chỉ số này thường là mốc tích lũy, không phải các khoảng thời gian độc lập.** Để ước lượng riêng từng giai đoạn trên một kết nối mới, cần xem hiệu giữa các mốc thích hợp. Redirect, proxy, connection reuse, HTTP/3 và đặc điểm phiên bản libcurl có thể ảnh hưởng cách diễn giải; đối chiếu verbose log và cấu hình client.
+**These metrics are typically cumulative milestones, not independent durations.** To estimate individual stages on a new connection, take differences between appropriate milestones. Redirects, proxies, connection reuse, HTTP/3, and libcurl version specifics can affect interpretation; cross-check verbose logs and client configuration.
 
-### 13.2. Kiểm tra theo giả thuyết
+### 13.2. Hypothesis-driven checks
 
-1. **Không resolve được hostname:** kiểm tra URL, DNS resolver, DNS records và môi trường; đừng vội sửa controller HTTP.
-2. **Có IP nhưng connect thất bại:** kiểm tra port, firewall, network route, proxy, listener, security group; chưa phải lỗi JSON.
-3. **TCP connect được nhưng TLS lỗi:** kiểm tra hostname, chain, certificate validity, SNI, TLS version và trust store; không bỏ qua certificate verification.
-4. **TLS thành công nhưng nhận `401/403`:** xác thực, scopes, policy và token; không chỉnh DNS để sửa lỗi quyền.
-5. **Nhận `502/504`:** tìm gateway phát response, request/correlation ID, upstream health, backend timeout và trace liên tầng.
-6. **Nhận `200` nhưng dữ liệu không đúng:** kiểm tra contract, tham số, nguồn dữ liệu, cache, phân quyền tenant và logic nghiệp vụ.
+1. **Cannot resolve hostname:** check URL, DNS resolver, DNS records, and environment; do not jump to fixing HTTP controllers.
+2. **Have IP, but connect fails:** check port, firewall, network route, proxy, listener, security group; not a JSON error yet.
+3. **TCP connects, but TLS fails:** check hostname, chain, certificate validity, SNI, TLS version, and trust store; do not skip certificate verification.
+4. **TLS succeeds, but receives `401/403`:** check authentication, scopes, policies, and tokens; do not tweak DNS to fix permission errors.
+5. **Receives `502/504`:** find which gateway emitted the response, request/correlation ID, upstream health, backend timeout, and cross-layer traces.
+6. **Receives `200`, but wrong data:** check contract, parameters, data source, cache, tenant authorization, and business logic.
 
-Để phân biệt các bước giữa proxy/gateway và backend, cần **distributed tracing** hoặc correlation ID đi xuyên request, logs có timestamp và metrics của từng chặng. Một kết quả `ping` có thể hữu ích với ICMP ở một số mạng, nhưng **không xác nhận** cổng TCP 443, TLS hoặc HTTP endpoint hoạt động.
+To distinguish steps between proxy/gateway and backend, you need **distributed tracing** or correlation IDs flowing across requests, timestamped logs, and per-hop metrics. A `ping` result can help check ICMP on some networks, but **does not confirm** TCP port 443, TLS, or an HTTP endpoint is working.
 
-### 13.3. Các câu hỏi cần ghi trong incident
+### 13.3. Questions to record during an incident
 
-| Câu hỏi | Dữ liệu cần tìm |
+| Question | Data to gather |
 | --- | --- |
-| Client gọi chính xác URL, method, port nào? | Request metadata đã che secret; môi trường và phiên bản client. |
-| Request dừng ở giai đoạn nào? | DNS/TCP/TLS/HTTP timings, loại exception, HTTP status nếu có. |
-| Có proxy/gateway hoặc fallback HTTP/3 không? | Topology, access log, ALPN/connection diagnostics. |
-| Server có nhận request chưa? | Correlation ID, trace, request log, idempotency key. |
-| Có side effect đã hoàn tất không? | Bản ghi giao dịch, business operation ID, kết quả đối soát. |
-| Vấn đề có lặp lại và theo vùng không? | DNS resolver, IP đích, tỷ lệ lỗi, p95/p99 latency, connection pool. |
+| Which exact URL, method, and port did the client call? | Redacted request metadata (no secrets); environment and client version. |
+| At which stage did the request stop? | DNS/TCP/TLS/HTTP timings, exception type, HTTP status if any. |
+| Was there a proxy/gateway or HTTP/3 fallback? | Topology, access logs, ALPN/connection diagnostics. |
+| Did the server receive the request? | Correlation ID, trace, request log, idempotency key. |
+| Did any side effect complete? | Transaction records, business operation ID, reconciliation results. |
+| Is the issue recurring or region-specific? | DNS resolver, target IP, error rate, p95/p99 latency, connection pool metrics. |
 
-Đừng ghi toàn bộ payload hoặc token vào log chỉ để debug. Sử dụng ID có thể đối chiếu và che/mã hóa dữ liệu nhạy cảm theo chính sách.
+Do not log full payloads or tokens just for debugging. Use correlatable IDs and mask/encrypt sensitive data according to policy.
 
-## 14. Tình huống tích hợp: tra cứu thành công nhưng tạo đơn bị timeout
+## 14. Integration scenario: lookup succeeds, but order creation times out
 
-Một client quan sát:
+A client observes:
 
-- `GET /v1/products/SKU-1042` trả `200` nhanh.
-- `POST /v1/orders` đôi khi timeout sau 8 giây.
-- Có trường hợp người dùng bấm lại và thấy hai đơn được tạo.
+- `GET /v1/products/SKU-1042` returns `200` quickly.
+- `POST /v1/orders` occasionally times out after 8 seconds.
+- In some cases users click again and two orders are created.
 
-Diễn giải theo tầng:
+Layer-by-layer interpretation:
 
-**Bước 1 — Không kết luận lỗi DNS ngay:** GET cùng host thành công chứng minh một số request có thể đến server, nhưng không bảo đảm mọi kết nối hoặc mọi đường đi đều tốt. Xem lỗi POST xảy ra khi DNS, connect, TLS, gửi body hay chờ response.
+**Step 1 — Do not jump to a DNS error:** a successful GET on the same host proves some requests reach the server, though it does not guarantee every connection or path is healthy. Check whether the POST fails during DNS, connect, TLS, sending body, or waiting for response.
 
-**Bước 2 — Đo thời gian xử lý:** nếu TTFB cao và log server cho thấy request đã đến, xem các phụ thuộc như giữ hàng, thanh toán, DB lock hoặc queue. Việc nâng connect timeout không sửa một nghiệp vụ xử lý chậm.
+**Step 2 — Measure processing time:** if TTFB is high and server logs show the request arrived, check dependencies such as stock reservation, payment, DB locks, or queues. Raising the connect timeout will not fix slow business processing.
 
-**Bước 3 — Xử lý sự không chắc chắn:** client timeout **không chứng minh** đơn chưa được tạo. API cần `clientOrderId` hoặc `Idempotency-Key` có cam kết server-side, endpoint tra trạng thái theo operation ID hoặc cơ chế đối soát. Client tránh bấm lại mù quáng.
+**Step 3 — Handle uncertainty:** a client timeout **does not prove** the order was not created. The API needs a `clientOrderId` or server-enforced `Idempotency-Key`, a status lookup endpoint by operation ID, or a reconciliation mechanism. The client should avoid blind retries.
 
-**Bước 4 — Cải thiện hợp đồng:** nếu tạo đơn thực sự lâu, cân nhắc thiết kế xử lý bất đồng bộ:
+**Step 4 — Improve the contract:** if order creation is genuinely slow, consider an asynchronous design:
 
 ```http
 POST /v1/order-requests HTTP/1.1
@@ -489,61 +489,61 @@ Content-Type: application/json
 {"requestId":"REQ-1042","status":"accepted"}
 ```
 
-Client có thể gọi `GET /v1/order-requests/REQ-1042` để biết `processing/completed/failed` theo contract. Mã `202` chỉ thể hiện request được chấp nhận để xử lý, **chưa có nghĩa đơn đã tạo thành công**. Provider vẫn phải bảo đảm ghi nhận yêu cầu bền vững và có cơ chế công bố job tin cậy.
+The client can call `GET /v1/order-requests/REQ-1042` to learn `processing/completed/failed` per the contract. Code `202` only indicates the request was accepted for processing, **not that the order was successfully created**. The provider must still ensure durable request persistence and reliable job publishing.
 
-Tình huống này minh họa lý do thiết kế API cần xét **cả tầng giao thức mạng lẫn ngữ nghĩa nghiệp vụ**: nâng timeout có thể giảm lỗi nhìn thấy trong một số lần gọi, nhưng không tự giải quyết tạo trùng hoặc quá tải.
+This scenario illustrates why API design must consider **both network protocol layers and business semantics**: raising a timeout can reduce visible errors on some calls, but does not by itself prevent duplicate creation or overload.
 
-## 15. Checklist thiết kế API theo vòng đời request–response
+## 15. API design checklist across the request–response lifecycle
 
-Trước khi công bố một API tích hợp, nên xác định:
+Before publishing an integration API, specify:
 
-1. **Đích truy cập:** hostname, port, HTTPS requirement, base URL cho từng môi trường; DNS/proxy ảnh hưởng như thế nào.
-2. **Trust boundary:** nơi TLS kết thúc, cách client kiểm tra certificate, xác thực/ủy quyền nào áp dụng giữa các chặng.
-3. **Protocol:** hỗ trợ HTTP/1.1, HTTP/2 hay HTTP/3; có yêu cầu tương thích đặc biệt với gateway/client không.
-4. **Ngân sách thời gian:** connect, TLS, read, overall deadline; hành vi khi client ngắt giữa chừng.
-5. **Mã lỗi:** phân biệt lỗi không có HTTP response với HTTP 4xx/5xx; mô tả JSON lỗi ổn định nếu có response.
-6. **Retry:** tình huống được thử lại, idempotency key hoặc operation ID, `Retry-After`, giới hạn và backoff.
-7. **Hiệu năng:** connection pooling, tái sử dụng kết nối, HTTP multiplexing, cache, p95/p99, tải đồng thời.
-8. **Quan sát:** correlation ID, logs không lộ secret, metrics theo tầng, trace xuyên gateway và backend.
-9. **Tương thích:** thay domain, port, TLS configuration, proxy hay HTTP version có ảnh hưởng consumer nào; quy trình chuyển đổi và kiểm thử liên thông.
+1. **Access target:** hostname, port, HTTPS requirement, base URL per environment; how DNS/proxies affect calls.
+2. **Trust boundary:** where TLS terminates, how clients verify certificates, and what authentication/authorization applies between hops.
+3. **Protocol:** support for HTTP/1.1, HTTP/2, or HTTP/3; any special compatibility requirements with gateways/clients.
+4. **Time budget:** connect, TLS, read, overall deadline; behavior when the client disconnects mid-flight.
+5. **Error codes:** distinguish transport failures without HTTP responses from HTTP 4xx/5xx; define a stable error JSON schema when responses exist.
+6. **Retries:** retryable situations, idempotency key or operation ID, `Retry-After`, attempt limits, and backoff.
+7. **Performance:** connection pooling, connection reuse, HTTP multiplexing, caching, p95/p99, concurrent load.
+8. **Observability:** correlation ID, secret-free logs, per-layer metrics, traces across gateway and backend.
+9. **Compatibility:** how changes to domain, port, TLS configuration, proxies, or HTTP versions affect consumers; migration process and interoperability testing.
 
-Một hợp đồng API tốt không bắt consumer tự biết cụ thể mọi TCP packet. Nó **công bố những yêu cầu và hành vi mà consumer có thể dựa vào**, đặc biệt là timeout, lỗi, quyền truy cập và cách xác minh kết quả khi mạng không ổn định.
+A good API contract does not force consumers to know every TCP packet detail. It **publishes the requirements and guarantees consumers can rely on**, especially timeouts, errors, access control, and how to verify results when the network is unstable.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-**Bài 1.** Client gọi `https://api.example.org/orders` và gặp `Could not resolve host`. Đã có HTTP `404` chưa? Nên kiểm tra tầng nào trước?
+**Exercise 1.** A client calls `https://api.example.org/orders` and gets `Could not resolve host`. Was there an HTTP `404`? Which layer should be checked first?
 
-**Bài 2.** Client kết nối TCP đến port 443 thành công nhưng báo `certificate verify failed: hostname mismatch`. Vì sao việc đổi HTTP method từ GET sang POST không giải quyết lỗi?
+**Exercise 2.** A client establishes a TCP connection to port 443 successfully, but reports `certificate verify failed: hostname mismatch`. Why won't changing the HTTP method from GET to POST resolve the error?
 
-**Bài 3.** Gateway trả `504 Gateway Timeout` trong khi backend có thể vẫn đang xử lý. `504` khác gì lỗi read timeout của client mà không có response?
+**Exercise 3.** The gateway returns `504 Gateway Timeout` while the backend may still be processing. How does `504` differ from a client read timeout with no response?
 
-**Bài 4.** Một lập trình viên viết: “HTTPS luôn đi qua TCP nên mọi API có HTTPS đều thực hiện TCP three-way handshake.” Nhận định này đúng hoàn toàn không? Nêu ngoại lệ.
+**Exercise 4.** A developer writes: "HTTPS always runs over TCP, so every HTTPS API performs a TCP three-way handshake." Is this statement completely true? Give the exception.
 
-**Bài 5.** `POST /payments` timeout sau khi gửi body. Client có thể tự động retry ngay 5 lần không? Phải bổ sung gì ở hợp đồng để retry an toàn?
+**Exercise 5.** `POST /payments` times out after sending the body. Can the client safely auto-retry 5 times immediately? What must be added to the contract for safe retries?
 
-**Bài 6.** Thời gian đo bởi libcurl: `time_namelookup=0.020`, `time_connect=0.060`, `time_appconnect=0.110`, `time_starttransfer=0.280`, `time_total=0.300` giây. Có thể cộng tất cả thành 0.770 giây không? Hãy ước lượng thời gian giữa connect và TLS hoàn tất trong ví dụ đơn giản.
+**Exercise 6.** Timings measured by libcurl: `time_namelookup=0.020`, `time_connect=0.060`, `time_appconnect=0.110`, `time_starttransfer=0.280`, `time_total=0.300` seconds. Can you sum them all to 0.770 seconds? Estimate the duration between connect completion and TLS completion in this simple example.
 
 <details>
-<summary>Đáp án tham khảo</summary>
+<summary>Reference answers</summary>
 
-1. Chưa. DNS không resolve được nên client chưa có HTTP response. Kiểm tra hostname, resolver và cấu hình DNS.
-2. TLS handshake/kiểm tra danh tính host thất bại trước khi gửi HTTP request. Cần sửa hostname/certificate trust hoặc cấu hình TLS; đổi method không thay đổi lỗi.
-3. `504` là **HTTP response** do gateway phát khi upstream không kịp đáp ứng. Read timeout của client có thể xảy ra mà không nhận được bất kỳ HTTP status nào, và cũng không xác định chắc server đã xử lý hay chưa.
-4. Không. HTTPS với HTTP/1.1 hoặc HTTP/2 thường dùng TLS trên TCP; **HTTP/3 dùng QUIC trên UDP** với TLS 1.3 tích hợp trong QUIC.
-5. Không nên retry mù quáng vì payment có thể đã được ghi. Cần idempotency key được server thực thi với phạm vi/TTL rõ, mã giao dịch để tra cứu hoặc đối soát, và retry theo deadline/backoff.
-6. Không, các mốc là **tích lũy**. Tổng thời gian là `0.300` giây. Trong ví dụ kết nối mới, khoảng từ kết nối transport xong đến TLS xong xấp xỉ `0.110 - 0.060 = 0.050` giây; cần xem thêm cấu hình và tính chất đo thực tế.
+1. No. DNS failed to resolve, so the client received no HTTP response. Check the hostname, resolver, and DNS configuration.
+2. The TLS handshake/hostname verification failed before the HTTP request was sent. Fix the hostname/certificate trust or TLS configuration; changing the method does not change the error.
+3. `504` is an **HTTP response** emitted by the gateway when upstream does not respond in time. A client read timeout can happen without receiving any HTTP status at all, and likewise does not conclusively indicate whether the server processed the request.
+4. No. HTTPS with HTTP/1.1 or HTTP/2 typically uses TLS over TCP; **HTTP/3 uses QUIC over UDP** with TLS 1.3 integrated inside QUIC.
+5. Do not retry blindly because the payment may already have been recorded. You need a server-enforced idempotency key with clear scope/TTL, a transaction ID for lookup or reconciliation, and deadline/backoff-bounded retries.
+6. No, the milestones are **cumulative**. Total time is `0.300` seconds. In the new-connection example, the time from transport connect completion to TLS completion is approximately `0.110 - 0.060 = 0.050` seconds; check configuration and actual measurement characteristics as well.
 
 </details>
 
-## 17. Tài liệu chuẩn và điểm ghi nhớ
+## 17. Standards references and key takeaways
 
-- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): cách tổ chức và phân giải tên trong DNS.
-- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): định dạng bản ghi và giao thức DNS.
-- [RFC 9293 — Transmission Control Protocol (TCP)](https://www.rfc-editor.org/rfc/rfc9293): kết nối, độ tin cậy và cơ chế TCP.
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshake và bảo vệ phiên truyền.
-- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): kiểm tra danh tính dịch vụ trong TLS.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): method, status code, HTTPS, cache và ngữ nghĩa HTTP.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112), [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): các phiên bản HTTP liên quan.
-- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000) và [RFC 9001 — Using TLS to Secure QUIC](https://www.rfc-editor.org/rfc/rfc9001): transport và TLS cho HTTP/3.
+- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): organization and resolution of names in DNS.
+- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): record formats and DNS protocol.
+- [RFC 9293 — Transmission Control Protocol (TCP)](https://www.rfc-editor.org/rfc/rfc9293): connections, reliability, and TCP mechanisms.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshake and transport session protection.
+- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): verifying service identity in TLS.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, status codes, HTTPS, caching, and HTTP semantics.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112), [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): respective HTTP protocol versions.
+- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000) and [RFC 9001 — Using TLS to Secure QUIC](https://www.rfc-editor.org/rfc/rfc9001): transport and TLS for HTTP/3.
 
-**Ghi nhớ:** DNS giúp xác định địa chỉ, TCP (hoặc QUIC cho HTTP/3) vận chuyển dữ liệu, TLS bảo vệ kết nối, còn HTTP mang hợp đồng request–response. Khi một lời gọi lỗi, hãy xác định **giai đoạn hỏng**, **client đã nhận response hay chưa** và **server có thể đã thực hiện side effect không** trước khi chọn retry hoặc sửa cấu hình.
+**Key takeaway:** DNS resolves the address, TCP (or QUIC for HTTP/3) transports the data, TLS secures the connection, and HTTP carries the request–response contract. When a call fails, determine **which stage broke**, **whether the client received a response**, and **whether the server may have performed side effects** before choosing to retry or change configuration.

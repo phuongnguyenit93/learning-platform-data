@@ -1,41 +1,41 @@
-# Lưu gói ZIP, tài liệu và tệp kiểm chứng đi kèm
+# Storing ZIP Packages, Documentation, and Accompanying Verification Files
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Không phải mọi artifact đều thuộc một package format có metadata và quy tắc dependency riêng. Bộ cài offline, gói cấu hình, tài liệu phát hành, SBOM, chữ ký số, checksum hay bản ZIP bàn giao có thể cần được lưu trữ tập trung và tải xuống bằng HTTP. **Raw repository** của Sonatype Nexus Repository phù hợp với những nội dung tĩnh như vậy: Nexus lưu và cung cấp file theo đường dẫn do tổ chức thiết kế.
+Not every artifact belongs to a package format with dedicated metadata and dependency rules. Offline installers, configuration bundles, release documentation, SBOMs, digital signatures, checksums, or handover ZIP archives may need centralized storage and HTTP downloads. Sonatype Nexus Repository's **Raw repository** fits such static content: Nexus stores and serves files at paths designed by the organization.
 
-Bài thuộc chương **Kho Raw** trong module vận hành Nexus Repository để quản lý, phân phối và kiểm soát artifact trong build/release. Mục tiêu là thiết kế kho Raw có cấu trúc, có quyền truy cập và có bằng chứng toàn vẹn.
+This lesson belongs to the **Raw Repositories** chapter in the module on operating Nexus Repository to manage, distribute, and control artifacts across build/release pipelines. The goal is to design a structured Raw repository with access control and integrity evidence.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Raw hosted, proxy và group; chọn loại phù hợp với từng luồng.
-- Thiết kế path lưu ZIP, tài liệu, manifest, checksum, chữ ký và SBOM theo version/build.
-- Tạo Raw hosted repository và upload file bằng HTTP PUT theo repository path.
-- Phân biệt upload endpoint với URL tải xuống; xử lý xác thực, Content-Type và Content-Disposition.
-- Xuất bản website/tài liệu tĩnh bằng nhiều request và xác minh không bỏ sót asset.
-- Tải lại bằng tài khoản read-only và kiểm tra SHA-256, manifest, chữ ký.
-- Thiết kế immutable release, redeploy policy, retention, cleanup, backup và restore.
-- Chẩn đoán 401/403/404/409, path sai, upload dở dang, group conflict và file không hiển thị.
-- Đưa publish/read-back và kiểm chứng tính toàn vẹn vào CI/CD.
+- Distinguish Raw hosted, proxy, and group repositories; choose the right type for each flow.
+- Design paths to store ZIPs, documentation, manifests, checksums, signatures, and SBOMs by version/build.
+- Create a Raw hosted repository and upload files via HTTP PUT to a repository path.
+- Distinguish upload endpoints from download URLs; handle authentication, Content-Type, and Content-Disposition.
+- Publish static websites/documentation via multiple requests and verify no assets are missing.
+- Re-download using a read-only account and verify SHA-256 checksums, manifests, and signatures.
+- Design immutable releases, redeploy policies, retention, cleanup, backup, and restore.
+- Diagnose 401/403/404/409 errors, wrong paths, partial uploads, group conflicts, and rendering failures.
+- Integrate publish/read-back and integrity verification into CI/CD.
 
-> **Phạm vi:** Sonatype Nexus Repository 3.x, định dạng Raw. Tên repository, hostname, ZIP và path trong bài là ví dụ. Field giao diện có thể khác theo phiên bản. Raw lưu nội dung tĩnh theo path; nó không cung cấp dependency resolution như Maven/npm và không phải dịch vụ scanning malware tổng quát cho file tùy ý. Hãy kiểm tra quyền, retention, backup và policy tại instance thực tế.
+> **Scope:** Sonatype Nexus Repository 3.x, Raw format. Repository names, hostnames, ZIPs, and paths in this lesson are examples. UI fields may vary by version. Raw stores static content by path; it does not provide dependency resolution like Maven/npm and is not a general-purpose malware scanning service for arbitrary files. Verify permissions, retention, backups, and policies on your actual instance.
 
-## 1. Raw repository phù hợp với loại nội dung nào?
+## 1. What Types of Content Suit a Raw Repository?
 
-Raw phù hợp khi file cần được lưu và phân phối nhưng không cần package manager chuyên dụng để giải quyết version/dependency.
+Raw is suited when files need storage and distribution without requiring a dedicated package manager to resolve versions/dependencies.
 
-| Loại artifact | Ví dụ | Nội dung kiểm chứng đi kèm |
+| Artifact Type | Example | Accompanying Verification Content |
 |---|---|---|
-| Gói ZIP phát hành | agent-linux-amd64-2.7.1.zip | SHA-256, manifest, signature |
-| Bộ cài offline | platform-installer-5.4.0.zip | README, SBOM, checksum |
-| Tài liệu | runbook-2026.11.pdf | Version, owner, review date |
-| Website tĩnh | HTML, CSS, JS, images | Hash manifest, link checks |
-| File cấu hình mẫu | nginx-baseline-1.9.0.tar.gz | Schema, README, approval |
-| Bằng chứng phát hành | build-manifest.json, provenance | Commit, build ID |
+| Release ZIP package | agent-linux-amd64-2.7.1.zip | SHA-256, manifest, signature |
+| Offline installer | platform-installer-5.4.0.zip | README, SBOM, checksum |
+| Documentation | runbook-2026.11.pdf | Version, owner, review date |
+| Static website | HTML, CSS, JS, images | Hash manifest, link checks |
+| Sample config files | nginx-baseline-1.9.0.tar.gz | Schema, README, approval |
+| Release evidence | build-manifest.json, provenance | Commit, build ID |
 
-**Không dùng Raw thay cho package format có hỗ trợ riêng.** Nếu Maven, npm, PyPI, NuGet, Cargo hoặc Docker cần metadata/version/dependency semantics thì dùng repository format tương ứng. Raw dành cho binary/tài liệu tĩnh mà consumer có thể tải bằng URL/HTTP.
+**Do not use Raw in place of a dedicated supported package format.** If Maven, npm, PyPI, NuGet, Cargo, or Docker require metadata/version/dependency semantics, use the corresponding repository format. Raw is for static binaries/documentation that consumers can fetch via URL/HTTP.
 
-### 1.1. Một file ZIP nên đi cùng những gì?
+### 1.1. What Should Accompany a ZIP File?
 
 ~~~text
 releases/
@@ -51,24 +51,24 @@ releases/
         └── release-notes.pdf
 ~~~
 
-- **ZIP**: nội dung cần tải/cài.
-- **SHA256SUMS**: phát hiện file thay đổi hoặc tải sai.
-- **SHA256SUMS.sig**: xác minh checksum được ký bởi key có owner.
-- **manifest.json**: mô tả file, version, platform, commit và build.
-- **SBOM/provenance**: mô tả thành phần và liên hệ artifact với source/build.
-- **README/release notes**: hướng dẫn và thông tin thay đổi.
+- **ZIP**: the content to download/install.
+- **SHA256SUMS**: detects modified or corrupted downloads.
+- **SHA256SUMS.sig**: verifies the checksums were signed by an owned key.
+- **manifest.json**: describes files, version, platform, commit, and build.
+- **SBOM/provenance**: describes components and links artifacts to source/build.
+- **README/release notes**: instructions and change details.
 
-Checksum không tự chứng minh nguồn gốc nếu attacker có thể thay cả ZIP lẫn checksum. Với release quan trọng, ký checksum/manifest; bảo vệ private signing key ngoài Nexus; consumer xác minh bằng public key lấy từ trust store độc lập.
+Checksums alone do not prove provenance if an attacker can replace both the ZIP and the checksum. For critical releases, sign checksums/manifests; protect private signing keys outside Nexus; and have consumers verify using public keys obtained from an independent trust store.
 
-## 2. Hosted, proxy và group cho Raw
+## 2. Hosted, Proxy, and Group for Raw
 
-Nexus Raw hỗ trợ ba mô hình:
+Nexus Raw supports three models:
 
-| Loại | Vai trò | Ví dụ |
+| Type | Role | Example |
 |---|---|---|
-| **Hosted** | Lưu file do CI/team upload | Release ZIP, tài liệu đã duyệt, evidence |
-| **Proxy** | Proxy nội dung tĩnh từ remote URL | Cache tài liệu/binary từ upstream |
-| **Group** | Tổng hợp nhiều Raw member | Một URL đọc chung |
+| **Hosted** | Stores files uploaded by CI/teams | Release ZIPs, approved docs, evidence |
+| **Proxy** | Proxies static content from a remote URL | Caching upstream docs/binaries |
+| **Group** | Aggregates multiple Raw members | Single shared read URL |
 
 ~~~mermaid
 flowchart LR
@@ -79,56 +79,56 @@ flowchart LR
     Consumer["Developer / deploy job"] -->|"HTTP GET"| Group
 ~~~
 
-### 2.1. Hosted là đích publish thông thường
+### 2.1. Hosted Is the Usual Publish Target
 
-Dùng Raw hosted khi tổ chức sở hữu artifact và muốn kiểm soát ai upload/thay thế/xóa file; path chứa sản phẩm, version, platform và build ID; deployment policy; Blob Store; retention và quy trình approval.
+Use Raw hosted when the organization owns the artifacts and wants to control who uploads/replaces/deletes files; paths containing product, version, platform, and build ID; deployment policies; Blob Stores; retention; and approval workflows.
 
-Ví dụ: raw-staging cho file build chưa promote, raw-releases cho ZIP qua release gate, raw-docs cho tài liệu nội bộ.
+Examples: `raw-staging` for unpromoted builds, `raw-releases` for ZIPs that passed release gates, `raw-docs` for internal documentation.
 
-### 2.2. Proxy để đọc nội dung remote
+### 2.2. Proxy for Reading Remote Content
 
-Raw proxy trỏ tới remote repository/static HTTP origin. Nexus có thể cache file theo hành vi proxy. Trước khi dùng cần xác minh remote URL, cấu trúc URL, authentication, TLS, redirect, cache headers, network policy và cách xác minh checksum/signature từ nguồn.
+A Raw proxy points to a remote repository/static HTTP origin. Nexus can cache files per proxy behavior. Before using, verify the remote URL, URL structure, authentication, TLS, redirects, cache headers, network policies, and how to verify checksums/signatures from the source.
 
-Proxy cache không biến nguồn không tin cậy thành nguồn đã được kiểm duyệt. Không dùng Raw proxy để bỏ qua kiểm soát package/security của format chuyên dụng.
+Proxy caching does not turn an untrusted source into an approved source. Do not use a Raw proxy to bypass package/security controls of specialized formats.
 
-### 2.3. Group có thứ tự member và không giải quyết conflict
+### 2.3. Groups Have Member Order and Do Not Resolve Conflicts
 
-Raw group có thể tổng hợp nhiều Raw repositories. Tuy nhiên **Raw format không có logic giải quyết xung đột nội dung giữa member**. Nexus xét member theo thứ tự cấu hình và trả về nội dung đầu tiên khớp request. (Sonatype: https://help.sonatype.com/en/raw-repositories.html)
+A Raw group can aggregate multiple Raw repositories. However, **the Raw format has no logic to resolve content conflicts across members**. Nexus checks members in configured order and returns the first content matching the request. (Sonatype: https://help.sonatype.com/en/raw-repositories.html)
 
-Nếu hai member cùng có path product/latest/README.pdf nhưng nội dung khác, client không nên dựa vào group để tự chọn “bản mới nhất” hay “bản đúng”; thứ tự member quyết định file được trả.
+If two members share the path `product/latest/README.pdf` with different content, clients should not rely on the group to pick the "newest" or "correct" version; member order dictates which file is returned.
 
-Tránh collision bằng namespace rõ (internal/, vendor-a/, vendor-b/) hoặc tách group theo mục đích. Không dùng latest.zip thay thế version immutable trong release.
+Avoid collisions using clear namespaces (`internal/`, `vendor-a/`, `vendor-b/`) or separate groups by purpose. Never use `latest.zip` in place of immutable versions for releases.
 
-## 3. Tạo Raw hosted repository
+## 3. Creating a Raw Hosted Repository
 
-### 3.1. Các bước trên Nexus UI
+### 3.1. Steps in the Nexus UI
 
-1. Mở **Settings → Repositories**.
-2. Chọn **Create Repository**.
-3. Chọn recipe **raw (hosted)**.
-4. Đặt tên, ví dụ raw-releases.
-5. Chọn Blob Store đã được quản trị phê duyệt.
-6. Đặt **Deployment Policy** phù hợp.
-7. Đặt **Content Disposition** theo nhu cầu hiển thị/tải xuống.
-8. Save và kiểm tra repository URL.
+1. Open **Settings → Repositories**.
+2. Select **Create Repository**.
+3. Select recipe **raw (hosted)**.
+4. Enter a name, such as `raw-releases`.
+5. Choose an admin-approved Blob Store.
+6. Set the appropriate **Deployment Policy**.
+7. Set **Content Disposition** according to display/download needs.
+8. Save and verify the repository URL.
 
-Các field/label có thể khác theo Nexus version/UI. Raw hosted không yêu cầu groupId/artifactId/version như Maven; tổ chức tự định nghĩa path. (Sonatype: https://help.sonatype.com/en/raw-repositories.html)
+Fields/labels may differ by Nexus version/UI. Raw hosted does not require groupId/artifactId/version like Maven; the organization defines its own paths. (Sonatype: https://help.sonatype.com/en/raw-repositories.html)
 
-### 3.2. Deployment policy
+### 3.2. Deployment Policy
 
-| Policy | Ý nghĩa vận hành | Dùng khi |
+| Policy | Operational Meaning | Use When |
 |---|---|---|
-| **Disable redeploy** | Không cho upload đè asset đã có theo path | Release bất biến |
-| **Allow redeploy** | Cho upload lại cùng path | Staging hoặc nội dung mutable có kiểm soát |
-| **Read-only** | Không nhận thay đổi mới, tùy cấu hình/version | Kho đã đóng |
+| **Disable redeploy** | Prevents overwriting an existing asset at the same path | Immutable releases |
+| **Allow redeploy** | Allows re-uploading to the same path | Staging or controlled mutable content |
+| **Read-only** | Rejects new changes, depending on config/version | Closed repositories |
 
-Không dùng Allow redeploy cho mọi release để tiện retry; upload lại có thể làm cùng URL trả nội dung khác và phá tính tái lập.
+Do not enable Allow redeploy for all releases just for retry convenience; re-uploading can cause the same URL to return different content and break reproducibility.
 
-Mô hình gợi ý: raw-staging có redeploy cho CI, raw-releases disable redeploy, raw-archive read-only theo policy. Nếu PUT timeout và client không biết server đã nhận file hay chưa, kiểm tra path và checksum trên Nexus trước khi retry.
+Recommended model: `raw-staging` allows redeploy for CI, `raw-releases` disables redeploy, `raw-archive` is read-only per policy. If a PUT times out and the client does not know whether the server received the file, check the path and checksum in Nexus before retrying.
 
-## 4. Thiết kế path cho ZIP, tài liệu và evidence
+## 4. Designing Paths for ZIPs, Docs, and Evidence
 
-### 4.1. Path là hợp đồng producer/consumer
+### 4.1. Paths Are the Producer/Consumer Contract
 
 ~~~text
 /repository/raw-releases/
@@ -156,11 +156,11 @@ Mô hình gợi ý: raw-staging có redeploy cho CI, raw-releases disable redepl
         test-report.json
 ~~~
 
-Path nên gồm tên sản phẩm/project, version immutable, platform/architecture và tên file ổn định. Checksum/manifest/chữ ký nên nằm cạnh artifact. Không đặt token trong tên/path/query string.
+Paths should include product/project name, immutable version, platform/architecture, and a stable filename. Checksums/manifests/signatures should sit alongside the artifact. Never put tokens in names/paths/query strings.
 
-Tránh dấu cách, segment "."/".." và ký tự khó encode. Nếu path nhận từ user/input CI, validate để ngăn path traversal hoặc ghi đè namespace. Đừng dựa vào thứ tự lexical directory để chọn version mới nhất; dùng manifest/release metadata.
+Avoid spaces, `.`/`..` segments, and hard-to-encode characters. If paths come from user/CI input, validate them to prevent path traversal or namespace overwrites. Do not rely on lexical directory order to select the latest version; use manifests/release metadata.
 
-### 4.2. Ví dụ manifest
+### 4.2. Example Manifest
 
 ~~~json
 {
@@ -183,13 +183,13 @@ Tránh dấu cách, segment "."/".." và ký tự khó encode. Nếu path nhận
 }
 ~~~
 
-Manifest thực tế nên sinh từ build output, validate bằng schema và ký nếu cần provenance. Không copy placeholder vào release thật.
+Actual manifests should be generated from build outputs, schema-validated, and signed if provenance is required. Never copy placeholders into real releases.
 
-## 5. Upload file bằng HTTP PUT
+## 5. Uploading Files via HTTP PUT
 
-### 5.1. Repository path
+### 5.1. Repository Path
 
-Với Raw hosted tên raw-releases:
+For a Raw hosted repo named `raw-releases`:
 
 ~~~bash
 NEXUS_BASE="https://nexus.example.org"
@@ -203,13 +203,13 @@ curl --fail --show-error --silent \
   "$NEXUS_BASE/repository/$REPO/$REMOTE_PATH"
 ~~~
 
-curl --upload-file dùng HTTP PUT. URL đích gồm base URL Nexus, /repository/<repository-name>/ và path file mong muốn. Sonatype hỗ trợ HTTP PUT trực tiếp với Raw repository path. (Sonatype Support: https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3)
+`curl --upload-file` uses HTTP PUT. The target URL consists of the Nexus base URL, `/repository/<repository-name>/`, and the desired file path. Sonatype supports direct HTTP PUT to Raw repository paths. (Sonatype Support: https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3)
 
-**Bảo mật credential:** ví dụ shell dùng biến môi trường, nhưng --user với password vẫn có thể lộ qua process inspection hoặc CI diagnostics. Production nên dùng secret masking, protected ephemeral runner và credential phù hợp; không bật shell tracing, không ghi lệnh đã mở rộng vào log, không lưu password trong URL/Git. Cấp user token có write đúng repository thay vì admin password.
+**Credential security:** shell examples use environment variables, yet `--user` with a password can still be exposed via process inspection or CI diagnostics. Production should use secret masking, protected ephemeral runners, and appropriate credentials; do not enable shell tracing, do not log expanded commands, and never store passwords in URLs/Git. Issue user tokens with write access strictly to the target repository instead of admin passwords.
 
-### 5.2. Content-Type khi upload
+### 5.2. Content-Type on Upload
 
-Có thể chỉ định header Content-Type để browser/client hiểu file:
+You can specify a `Content-Type` header so browsers/clients interpret the file:
 
 ~~~bash
 curl --fail --show-error \
@@ -218,7 +218,7 @@ curl --fail --show-error \
   "https://nexus.example.org/repository/raw-releases/products/billing-agent/2.7.1/billing-agent.zip"
 ~~~
 
-| File | Content-Type gợi ý |
+| File | Suggested Content-Type |
 |---|---|
 | .zip | application/zip |
 | .pdf | application/pdf |
@@ -228,49 +228,49 @@ curl --fail --show-error \
 | .png | image/png |
 | .tar.gz | application/gzip |
 
-Nếu không chỉ định, server/client có thể dùng mặc định hoặc suy luận khác nhau. Kiểm tra response header, nhất là khi file được mở trong browser.
+If unspecified, servers/clients may use defaults or infer types differently. Check response headers, especially when files are opened in a browser.
 
-### 5.3. Upload nhiều file/thư mục
+### 5.3. Uploading Multiple Files/Directories
 
-Raw không yêu cầu upload một ZIP duy nhất. Website hoặc bundle tài liệu có thể upload từng file giữ nguyên relative path. Một script Bash có thể dùng find để lấy file, tính path tương đối rồi PUT tới path tương ứng. Production cần URL-encode segment có ký tự đặc biệt, validate path, kiểm soát symlink/file lớn, xác minh số lượng file và lưu log.
+Raw does not require uploading a single ZIP. Websites or documentation bundles can be uploaded file-by-file while preserving relative paths. A Bash script can use `find` to list files, compute relative paths, and PUT each to its corresponding path. Production scripts must URL-encode segments with special characters, validate paths, control symlinks/large files, verify file counts, and keep logs.
 
-Không upload từ thư mục chưa lọc; bundle có thể vô tình chứa .env, private key, source dump hoặc log chứa token.
+Never upload from an unfiltered directory; a bundle could accidentally include `.env` files, private keys, source dumps, or logs containing tokens.
 
-### 5.4. Multi-file upload không atomic
+### 5.4. Multi-File Uploads Are Non-Atomic
 
-Mỗi HTTP PUT thường là request riêng. Với 100 file, 70 file đầu có thể thành công và request 71 thất bại. Nexus không biến chuỗi PUT thành transaction atomic cho directory.
+Each HTTP PUT is usually a separate request. With 100 files, the first 70 might succeed and request 71 might fail. Nexus does not turn a sequence of PUTs into an atomic directory transaction.
 
-1. Build và stage toàn bộ file local.
-2. Tạo manifest/checksum.
-3. Upload vào path staging hoặc version chưa được consumer dùng.
-4. GET lại từng file và so hash.
-5. Chỉ sau khi đủ bằng chứng mới cập nhật release pointer/metadata.
-6. Ghi release record thành công.
+1. Build and stage all files locally.
+2. Generate manifests/checksums.
+3. Upload to a staging path or a version not yet used by consumers.
+4. GET back each file and compare hashes.
+5. Only with complete evidence, update the release pointer/metadata.
+6. Record a successful release entry.
 
-Không hướng consumer tới directory release đang upload dở.
+Do not direct consumers to a release directory while it is still mid-upload.
 
-## 6. Content-Disposition: hiển thị hay tải xuống?
+## 6. Content-Disposition: Display Inline or Download?
 
-Raw repository có field **Content Disposition**:
+Raw repositories have a **Content Disposition** field:
 
-| Giá trị | HTTP behavior | Trải nghiệm |
+| Value | HTTP Behavior | Experience |
 |---|---|---|
-| **Attachment** | Content-Disposition: attachment | Browser thường tải file |
-| **Inline** | Content-Disposition: inline | Browser có thể hiển thị nếu MIME hỗ trợ |
+| **Attachment** | Content-Disposition: attachment | Browser typically downloads the file |
+| **Inline** | Content-Disposition: inline | Browser may render if MIME type is supported |
 
-Theo tài liệu Sonatype, Raw repository mới mặc định **Attachment**; có thể đổi sang **Inline** nếu muốn phục vụ website tĩnh hoặc hiển thị trên browser. (https://help.sonatype.com/en/raw-repositories.html)
+According to Sonatype documentation, new Raw repositories default to **Attachment**; this can be changed to **Inline** to serve static websites or render in browsers. (https://help.sonatype.com/en/raw-repositories.html)
 
-ZIP, installer, binary, checksum thường dùng Attachment. HTML, CSS, ảnh và tài liệu preview có thể dùng Inline. PDF tùy policy.
+ZIPs, installers, binaries, and checksums typically use Attachment. HTML, CSS, images, and preview docs may use Inline. PDFs depend on policy.
 
-**Content-Disposition không phải quyền truy cập.** Inline không làm file public; Attachment không bảo vệ file. RBAC/network/reverse proxy quyết định ai truy cập được; header chỉ ảnh hưởng cách client xử lý response.
+**Content-Disposition is not access control.** Inline does not make a file public; Attachment does not protect a file. RBAC/network/reverse proxies determine who can access files; the header only influences how clients handle responses.
 
-Nếu repository chứa cả installer và website, một giá trị Content Disposition cấp repository có thể không đáp ứng mọi nhu cầu. Cân nhắc tách repository theo mục đích.
+If a repository holds both installers and websites, one repository-level Content Disposition setting may not fit every need. Consider splitting repositories by purpose.
 
-## 7. Đọc lại artifact và xác minh tính toàn vẹn
+## 7. Reading Back Artifacts and Verifying Integrity
 
-### 7.1. Kiểm tra HTTP GET
+### 7.1. HTTP GET Verification
 
-Sau upload, tải lại đúng path:
+After uploading, download from the exact path:
 
 ~~~bash
 curl --fail --show-error --silent \
@@ -278,48 +278,48 @@ curl --fail --show-error --silent \
   "https://nexus.example.org/repository/raw-releases/products/billing-agent/2.7.1/linux-amd64/billing-agent.zip"
 ~~~
 
-Nếu repository private, dùng read-only credential qua cơ chế an toàn. Không lấy kết quả admin làm bằng chứng consumer role có quyền đọc.
+If the repository is private, use read-only credentials via a secure mechanism. Do not use an admin test result as proof that a consumer role has read access.
 
-### 7.2. SHA-256 trước và sau upload
+### 7.2. SHA-256 Before and After Upload
 
 ~~~bash
 sha256sum ./dist/billing-agent-linux-amd64-2.7.1.zip
 sha256sum ./downloaded-billing-agent.zip
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash .\dist\billing-agent-linux-amd64-2.7.1.zip -Algorithm SHA256
 Get-FileHash .\downloaded-billing-agent.zip -Algorithm SHA256
 ~~~
 
-Hai digest phải trùng. Hash chứng minh byte tải về khớp byte đầu vào đã hash; nó không tự chứng minh source code an toàn, người build đáng tin hay artifact đến từ commit mong muốn.
+The two digests must match. A hash proves the downloaded bytes match the hashed input bytes; it does not prove the source code is safe, the builder is trustworthy, or the artifact came from the expected commit.
 
-### 7.3. Kiểm chứng ZIP trước khi giải nén
+### 7.3. Verifying a ZIP Before Extraction
 
 ~~~bash
 unzip -t downloaded-billing-agent.zip
 unzip -l downloaded-billing-agent.zip
 ~~~
 
-Kiểm tra archive mở được, danh sách file đúng manifest, không có path tuyệt đối hoặc ../ vượt khỏi thư mục đích, file thực thi ngoài dự kiến, secret hoặc kích thước bất thường. Không giải nén archive chưa tin cậy với quyền cao hoặc vào thư mục hệ thống. Kiểm tra Zip Slip, symlink và file bomb theo policy scanner.
+Verify the archive opens cleanly, the file list matches the manifest, and there are no absolute paths or `../` escaping the target directory, unexpected executables, secrets, or abnormal sizes. Never extract untrusted archives with elevated privileges or into system directories. Check for Zip Slip, symlinks, and zip bombs per scanner policy.
 
-### 7.4. Xác minh chữ ký
+### 7.4. Signature Verification
 
-Nếu release có chữ ký detached cho checksum/manifest:
+If a release has a detached signature for checksums/manifest:
 
-1. Lấy public key từ trust store/kênh độc lập với cùng Raw repository.
-2. Kiểm tra fingerprint/key ID đã được phê duyệt.
-3. Xác minh chữ ký.
-4. Đối chiếu checksum file.
-5. Chỉ sau đó mới giải nén/cài đặt.
+1. Obtain the public key from a trust store/channel independent of that Raw repository.
+2. Verify the approved fingerprint/key ID.
+3. Verify the signature.
+4. Verify the checksum file.
+5. Only then extract/install.
 
-Nếu ZIP, checksum và public key đều lấy từ cùng nguồn bị chiếm quyền, attacker có thể thay cả ba. Trust anchor cần kênh phân phối độc lập và quy trình rotation/revocation.
+If the ZIP, checksum, and public key are all fetched from the same compromised source, an attacker can replace all three. Trust anchors require an independent distribution channel and rotation/revocation processes.
 
-## 8. Cung cấp tài liệu tĩnh hoặc site qua Raw
+## 8. Serving Static Documentation or Sites via Raw
 
-Raw có thể lưu một site HTML/CSS/JS:
+Raw can store an HTML/CSS/JS site:
 
 ~~~text
 site/
@@ -334,50 +334,50 @@ site/
     └── toolkit.zip
 ~~~
 
-Upload từng file giữ relative path, sau đó truy cập:
+Upload each file preserving relative paths, then access:
 
 ~~~text
 https://nexus.example.org/repository/raw-docs/platform/2026.11/site/index.html
 ~~~
 
-Để site hoạt động, link HTML phải trỏ đúng relative/absolute path; upload đủ CSS/JS/fonts/images; MIME type và Content-Disposition phù hợp. Browser có thể áp dụng same-origin/CSP/CORS hoặc reverse proxy policy. Không coi Nexus Raw là CDN/static hosting có mọi chức năng web server chuyên dụng; không nhúng token hoặc dữ liệu nội bộ vào JS/HTML.
+For the site to work, HTML links must point to proper relative/absolute paths; all CSS/JS/fonts/images must be uploaded; and MIME types and Content-Disposition must be appropriate. Browsers may enforce same-origin/CSP/CORS or reverse proxy policies. Do not treat Nexus Raw as a full-featured CDN/web server; never embed tokens or internal data in JS/HTML.
 
-Nếu group có nhiều site cùng path, member order và first-match behavior có thể khiến browser thấy phiên bản khác. Dùng prefix riêng cho mỗi site/team.
+If a group contains multiple sites with overlapping paths, member order and first-match behavior may cause browsers to see another version. Use a separate prefix for each site/team.
 
-## 9. Quyền truy cập và bảo mật
+## 9. Access Control and Security
 
-### 9.1. Tách publisher và consumer
+### 9.1. Separating Publishers and Consumers
 
-| Nhóm | Quyền tối thiểu cần cân nhắc | Ví dụ |
+| Group | Minimum Permissions to Consider | Example |
 |---|---|---|
-| Release publisher | Add/upload vào raw-releases | CI protected tag |
-| Documentation publisher | Upload vào raw-docs | Docs pipeline |
-| Consumer | Browse/read hosted/group được duyệt | Developer, deploy job |
-| Auditor | Read file/log theo scope | Security/release audit |
-| Repository admin | Quản trị repository và quyền | Platform team |
+| Release publisher | Add/upload to `raw-releases` | CI protected tag |
+| Documentation publisher | Upload to `raw-docs` | Docs pipeline |
+| Consumer | Browse/read approved hosted/group | Developers, deploy jobs |
+| Auditor | Read files/logs by scope | Security/release audit |
+| Repository admin | Manage repositories and permissions | Platform team |
 
-Không cấp nx-all cho pipeline upload. Không dùng shared administrator password; tạo service identity riêng có owner, rotation và expiry phù hợp.
+Never grant `nx-all` to upload pipelines. Never use a shared administrator password; create dedicated service identities with appropriate owners, rotation, and expiration.
 
-### 9.2. Private và public content
+### 9.2. Private and Public Content
 
-Một group có thể tổng hợp member private và public; cấp read group rộng có thể làm lộ member private theo thiết kế. Vì vậy:
+A group can aggregate private and public members; granting broad read access on the group can expose private members by design. Therefore:
 
-- Tách raw-public-downloads và raw-internal-evidence.
-- Cấp read theo role/team.
-- Không đưa private file vào public group.
-- Kiểm tra anonymous/default roles và reverse proxy access.
-- Dùng TLS, giới hạn network access và audit log.
-- Không giả định path convention tự tạo quyền truy cập.
+- Separate `raw-public-downloads` and `raw-internal-evidence`.
+- Grant read access by role/team.
+- Never place private files into a public group.
+- Check anonymous/default roles and reverse proxy access.
+- Use TLS, restrict network access, and keep audit logs.
+- Do not assume path conventions automatically enforce access control.
 
-### 9.3. Raw không tự scan mọi file
+### 9.3. Raw Does Not Automatically Scan All Files
 
-Raw lưu file tĩnh nhưng không cung cấp **general-purpose malware scanning cho arbitrary files** theo tài liệu Sonatype. Trước upload/release ZIP và installer, cần scan ở pipeline/security service phù hợp: antivirus/malware, SBOM/vulnerability/license, secret scanning, archive path/file size, provenance/attestation và chữ ký.
+Raw stores static files, but according to Sonatype documentation, it does not provide **general-purpose malware scanning for arbitrary files**. Before uploading/releasing ZIPs and installers, scan in an appropriate pipeline/security service: antivirus/malware, SBOM/vulnerability/license, secret scanning, archive path/file size checks, provenance/attestation, and signing.
 
-Không suy ra file an toàn chỉ vì upload thành công hoặc có checksum.
+Do not conclude a file is safe simply because the upload succeeded or a checksum exists.
 
-## 10. REST API và tự động hóa
+## 10. REST API and Automation
 
-### 10.1. HTTP PUT cho Raw path
+### 10.1. HTTP PUT for Raw Paths
 
 ~~~http
 PUT /repository/raw-releases/products/billing-agent/2.7.1/linux-amd64/billing-agent.zip
@@ -387,11 +387,11 @@ Authorization: <credential managed by client>
 <binary request body>
 ~~~
 
-Đây là HTTP request minh họa; Authorization do client/auth mechanism tạo, không hardcode. Kiểm tra response status theo Nexus version/deployment policy.
+This is an illustrative HTTP request; Authorization is generated by the client/auth mechanism, never hardcoded. Check response statuses per your Nexus version/deployment policy.
 
-### 10.2. API quản lý repository khác API upload path
+### 10.2. Repository Management APIs Differ from Path Upload APIs
 
-Nexus REST API có resource quản lý Raw hosted/group/proxy, ví dụ:
+The Nexus REST API has resources for managing Raw hosted/group/proxy repositories, for example:
 
 ~~~text
 GET  /service/rest/v1/repositories
@@ -400,62 +400,62 @@ GET  /service/rest/v1/repositories/raw/hosted/{repositoryName}
 PUT  /service/rest/v1/repositories/raw/hosted/{repositoryName}
 ~~~
 
-Đây là API cấu hình repository. Upload Raw asset thường dùng HTTP PUT vào /repository/<repo>/<path>. Phân biệt API tạo repository với API upload file. API schema cần xem Swagger/API tab của đúng instance/version. (Sonatype API Reference: https://help.sonatype.com/en/api-reference.html)
+These are repository configuration APIs. Uploading Raw assets generally uses HTTP PUT to `/repository/<repo>/<path>`. Distinguish repository-creation APIs from file-upload APIs. Consult the Swagger/API tab on your exact instance/version for API schemas. (Sonatype API Reference: https://help.sonatype.com/en/api-reference.html)
 
-Dùng service account chỉ có quyền upload/read theo nhiệm vụ. Không dùng API admin để bypass deployment policy.
+Use service accounts with upload/read permissions scoped to their tasks. Do not use admin APIs to bypass deployment policies.
 
-### 10.3. Publish manifest cuối cùng
+### 10.3. Publishing the Manifest Last
 
-Pipeline tạo ZIP/tài liệu, tạo SHA256SUMS/manifest, upload file, GET lại từng file, so checksum rồi upload release manifest hoặc cập nhật pointer sau cùng. Consumer chỉ bắt đầu khi marker tồn tại và mọi kiểm chứng pass.
+The pipeline creates ZIPs/docs, generates `SHA256SUMS`/manifests, uploads files, GETs each file back, compares checksums, and then uploads the release manifest or updates the pointer last. Consumers only proceed once the marker exists and all checks pass.
 
-Raw không tự áp đặt transaction/atomic release; marker chỉ hữu ích khi consumer tuân theo.
+Raw does not automatically enforce transactional/atomic releases; markers only work if consumers follow them.
 
-## 11. Retention, cleanup, redeploy và backup
+## 11. Retention, Cleanup, Redeploy, and Backup
 
-### 11.1. Retention theo loại nội dung
+### 11.1. Retention by Content Type
 
-| Nội dung | Retention theo policy | Lý do |
+| Content | Policy-Based Retention | Reason |
 |---|---|---|
-| Staging upload chưa promote | Ngắn, có owner/expiry | Tránh file dở dang tích tụ |
-| Release ZIP immutable | Theo vòng đời hỗ trợ/audit | Cần tái dựng deployment |
-| Tài liệu vận hành | Giữ bản hiện hành và lịch sử đã duyệt | Truy vết |
-| CI logs/test evidence | Theo yêu cầu audit | Dữ liệu tăng nhanh |
-| Nightly/preview build | Giới hạn số bản/tuổi | Không cần giữ vô hạn |
-| SBOM/provenance/signature | Theo vòng đời release | Bằng chứng nguồn gốc |
+| Unpromoted staging uploads | Short, with owner/expiry | Prevent accumulation of partial files |
+| Immutable release ZIPs | Per support/audit lifecycle | Required to reproduce deployments |
+| Operational documentation | Retain current version and approved history | Traceability |
+| CI logs/test evidence | Per audit requirements | Data grows rapidly |
+| Nightly/preview builds | Limit count/age | No need to keep indefinitely |
+| SBOM/provenance/signatures | Per release lifecycle | Proof of origin |
 
-Cleanup policy/task phụ thuộc Nexus config và khả năng format. Xác định tiêu chí theo repository/path, ngày tạo hoặc lifecycle được hỗ trợ; test staging trước. Không xóa file đang tham chiếu bởi manifest/release hoặc legal hold.
+Cleanup policies/tasks depend on Nexus configuration and format capabilities. Define criteria by supported repository/path, creation date, or lifecycle; test in staging first. Never delete files referenced by manifests/releases or under legal hold.
 
-### 11.2. Immutable path
+### 11.2. Immutable Paths
 
-Nếu redeploy cho phép thay nội dung cùng path, URL giữ nguyên nhưng byte có thể thay đổi; client cache có thể giữ bản cũ; checksum/manifest cũ không khớp; điều tra khó xác định consumer từng tải bản nào.
+If redeploy permits replacing content at the same path, the URL stays unchanged while bytes can change; client caches may retain old copies; old checksums/manifests fail to match; and investigations struggle to determine which copy consumers downloaded.
 
-Với release chính thức, dùng versioned path và disable redeploy. Nếu cần thay đổi, tăng version/build ID. Với tài liệu mutable, tách current/ khỏi snapshot versioned và kiểm soát pointer.
+For official releases, use versioned paths and disable redeploy. When changes are needed, increment the version/build ID. For mutable docs, separate `current/` from versioned snapshots and control pointers.
 
-### 11.3. Backup và restore
+### 11.3. Backup and Restore
 
-Raw asset phụ thuộc metadata Nexus và Blob Store. Backup phải theo quy trình Nexus được hỗ trợ, bảo đảm database và blob data nhất quán theo hướng dẫn phiên bản/topology. Không sao chép/xóa blob store đang chạy thủ công rồi coi là backup hợp lệ.
+Raw assets depend on both Nexus metadata and Blob Stores. Backups must follow supported Nexus procedures, ensuring database and blob data consistency per version/topology guidance. Never manually copy/delete a live blob store and treat it as a valid backup.
 
-Kế hoạch nên xác định RPO/RTO, backup database/blob store theo hướng dẫn Sonatype, encryption, quyền truy cập backup, thử restore định kỳ, kiểm tra GET/SHA-256/manifest/signature sau phục hồi và ghi nhận file không phục hồi được.
+Plans should define RPO/RTO, database/blob store backups per Sonatype guidance, encryption, backup access controls, periodic restore drills, post-recovery GET/SHA-256/manifest/signature checks, and logging of any unrecoverable files.
 
-## 12. Tình huống xử lý sự cố
+## 12. Troubleshooting Scenarios
 
-| Tình huống | Nguyên nhân có thể | Cách xử lý |
-|---|---|---|
-| PUT 401 | Credential thiếu/sai/expired | Kiểm tra secret, auth method, username/token |
-| PUT 403 | Identity thiếu write privilege | Kiểm tra role trên Raw hosted |
-| PUT 404 | Sai repository name/base URL/path | Kiểm tra repository URL và endpoint |
-| PUT 400/409 | Request/path không hợp lệ hoặc deployment policy xung đột | Đọc response/log; kiểm tra redeploy |
-| Upload pass nhưng GET 404 | Path upload và consumer khác nhau hoặc sai repository | Dùng URL chính xác trong PUT, GET hosted |
-| Browser hiển thị text/tải file ngoài ý muốn | Content-Disposition/Content-Type không phù hợp | Kiểm tra response headers |
-| Group trả bản cũ | Nhiều member có cùng path | Kiểm tra member order, tách namespace |
-| ZIP checksum khác | Upload nhầm, redeploy, transfer/storage issue | Dừng sử dụng, đối chiếu pre-upload hash |
-| Site thiếu asset | Multi-file upload dừng giữa chừng | So manifest/file list, upload phần thiếu |
-| Consumer 403 nhưng admin tải được | RBAC/read privilege/anonymous policy | Test read-only principal, cấp đúng quyền |
-| Proxy không fetch remote | Remote URL/auth/TLS/network/routing | Kiểm tra upstream và outbound log |
-| Disk tăng bất thường | Staging/evidence không cleanup, release trùng | Phân loại path, retention và owner |
-| Restore xong URL 404 | DB/blob không nhất quán hoặc restore thiếu | Recovery theo hướng dẫn Nexus |
+| Scenario | Possible Cause | Resolution |
+| --- | --- | --- |
+| PUT 401 | Missing/wrong/expired credentials | Check secret, auth method, username/token |
+| PUT 403 | Identity lacks write privilege | Check roles on Raw hosted |
+| PUT 404 | Wrong repository name/base URL/path | Check repository URL and endpoint |
+| PUT 400/409 | Invalid request/path or deployment policy conflict | Read response/logs; check redeploy setting |
+| Upload passes but GET 404 | Different upload vs. consumer path or wrong repository | Use exact PUT URL, GET from hosted |
+| Browser renders text/downloads unexpectedly | Wrong Content-Disposition/Content-Type | Check response headers |
+| Group returns old version | Multiple members share same path | Check member order, separate namespaces |
+| ZIP checksum differs | Wrong upload, redeploy, transfer/storage issue | Stop using, compare pre-upload hash |
+| Site missing assets | Multi-file upload stopped midway | Compare manifest/file list, upload missing parts |
+| Consumer 403 but admin downloads | RBAC/read privilege/anonymous policy | Test read-only principal, grant proper permissions |
+| Proxy fails to fetch remote | Remote URL/auth/TLS/network/routing | Check upstream and outbound logs |
+| Disk grows abnormally | Uncleaned staging/evidence, duplicate releases | Classify paths, retention, and owners |
+| Post-restore URL 404 | DB/blob inconsistency or incomplete restore | Recover per Nexus guidance |
 
-### 12.1. Kiểm tra nhanh
+### 12.1. Quick Verification
 
 ~~~bash
 curl --silent --show-error --output /dev/null \
@@ -468,76 +468,76 @@ curl --fail --show-error --output downloaded.zip \
 sha256sum downloaded.zip
 ~~~
 
-Với repository private, cấp auth qua credential store/secret manager. Không đặt password trong URL. Ghi status, path, thời điểm, principal ID (không phải token) và checksum.
+For private repositories, supply auth via a credential store/secret manager. Never place passwords in URLs. Record status, path, timestamp, principal ID (never tokens), and checksum.
 
-## 13. Bài tập thực hành
+## 13. Practical Exercises
 
-### Bài 1 — Raw hosted và ZIP release
+### Exercise 1 — Raw Hosted and ZIP Release
 
-Tạo Raw hosted raw-training-releases trên Nexus staging với sample-agent-1.0.0.zip, README.md, SHA256SUMS và manifest.json.
+Create a Raw hosted repo `raw-training-releases` on staging Nexus with `sample-agent-1.0.0.zip`, `README.md`, `SHA256SUMS`, and `manifest.json`.
 
-1. Chọn Blob Store đã duyệt.
-2. Thiết lập redeploy policy cho release immutable.
-3. Thiết kế path training/sample-agent/1.0.0/linux-amd64/.
-4. Upload từng file bằng HTTP PUT.
-5. GET lại bằng consumer read-only.
-6. So SHA-256 và chạy unzip -t.
+1. Select an approved Blob Store.
+2. Configure the redeploy policy for immutable releases.
+3. Design the path `training/sample-agent/1.0.0/linux-amd64/`.
+4. Upload each file via HTTP PUT.
+5. GET back using a read-only consumer.
+6. Compare SHA-256 and run `unzip -t`.
 
-**Kết quả:** file đúng path, consumer đọc được, hash khớp và không dùng credential admin.
+**Result:** files at exact paths, readable by consumer, matching hashes, and no admin credentials used.
 
-### Bài 2 — Upload site tài liệu
+### Exercise 2 — Uploading a Documentation Site
 
-Có site chứa HTML, CSS, JS, ảnh và PDF:
+Given a site containing HTML, CSS, JS, images, and PDFs:
 
-1. Upload từng file giữ relative path.
-2. Chọn Content Disposition phù hợp.
-3. Kiểm tra index.html, asset links và download link.
-4. Xem response headers.
-5. Xác minh không có secret hoặc dữ liệu ngoài phạm vi.
+1. Upload each file preserving relative paths.
+2. Select the appropriate Content Disposition.
+3. Verify `index.html`, asset links, and download links.
+4. Inspect response headers.
+5. Confirm no secrets or out-of-scope data exist.
 
-### Bài 3 — Collision trong Raw group
+### Exercise 3 — Collision in a Raw Group
 
-Hai member có cùng path manuals/current.pdf nhưng nội dung khác. Dự đoán file trả về theo member order. Thiết kế lại path/group để consumer không phụ thuộc vào conflict resolution không tồn tại.
+Two members share the path `manuals/current.pdf` with different contents. Predict the returned file based on member order. Redesign paths/groups so consumers do not depend on nonexistent conflict resolution.
 
-### Bài 4 — Upload timeout
+### Exercise 4 — Upload Timeout
 
-CI PUT ZIP nhận timeout và không biết Nexus đã ghi file chưa:
+A CI PUT for a ZIP times out and does not know whether Nexus wrote the file:
 
-1. GET path và kiểm tra status.
-2. So SHA-256 với local artifact.
-3. Nếu file tồn tại/hash đúng, ghi nhận upload thành công.
-4. Nếu không có hoặc hash sai, thu log và xử lý theo policy.
-5. Không bật Allow redeploy toàn repository chỉ để retry.
+1. GET the path and check status.
+2. Compare SHA-256 with the local artifact.
+3. If the file exists with the right hash, record the upload as successful.
+4. If missing or hash mismatches, collect logs and handle per policy.
+5. Do not enable Allow redeploy across the whole repository just to retry.
 
-### Bài 5 — Backup/restore
+### Exercise 5 — Backup/Restore
 
-Viết runbook cho raw-releases gồm RPO/RTO, database/blob backup, encryption, quyền restore, test tải file, SHA-256/signature và owner xác nhận.
+Write a runbook for `raw-releases` covering RPO/RTO, database/blob backup, encryption, restore permissions, file download tests, SHA-256/signature checks, and owner sign-off.
 
-## 14. Checklist nghiệm thu
+## 14. Acceptance Checklist
 
-- [ ] Đã xác định file phù hợp Raw hay cần package format chuyên dụng.
-- [ ] Repository hosted/proxy/group đúng mục đích.
-- [ ] Hosted có tên, Blob Store, deployment policy và Content Disposition được duyệt.
-- [ ] Path có product, version, platform/build và không collision.
-- [ ] ZIP đi cùng manifest, SHA-256, signature/SBOM/provenance theo policy.
-- [ ] Không có secret, private key hoặc file ngoài ý muốn trong archive.
-- [ ] Upload dùng HTTP PUT đúng /repository/<repo>/<path> qua HTTPS.
-- [ ] Credential là service identity tối thiểu; không dùng admin password trong script.
-- [ ] Multi-file publish có manifest và kiểm tra tính đầy đủ.
-- [ ] Consumer tải bằng read-only identity và URL chính xác.
-- [ ] SHA-256 trước/sau upload trùng; signature xác minh bằng trust anchor độc lập nếu có.
-- [ ] ZIP được test/list và kiểm tra path traversal trước giải nén.
-- [ ] Content-Type/Content-Disposition đúng trải nghiệm consumer.
-- [ ] Group member order được hiểu rõ; không có path conflict ngoài ý muốn.
-- [ ] Raw không bị xem như malware scanner; có pipeline scan phù hợp.
-- [ ] Redeploy/retention/cleanup có owner và change policy.
-- [ ] Backup/restore đã được thử; database/blob data nhất quán.
-- [ ] CI lưu commit, build ID, hash, identity, URL, status và read-back evidence.
+- [ ] Confirmed files suit Raw rather than requiring a dedicated package format.
+- [ ] Hosted/proxy/group repositories match intended purposes.
+- [ ] Hosted repo has approved name, Blob Store, deployment policy, and Content Disposition.
+- [ ] Paths include product, version, platform/build with no collisions.
+- [ ] ZIPs are accompanied by manifests, SHA-256, and signatures/SBOM/provenance per policy.
+- [ ] No secrets, private keys, or unintended files inside archives.
+- [ ] Uploads use HTTP PUT to exact `/repository/<repo>/<path>` over HTTPS.
+- [ ] Credentials are least-privilege service identities; no admin passwords in scripts.
+- [ ] Multi-file publishes include manifests and completeness verification.
+- [ ] Consumers download via read-only identities and exact URLs.
+- [ ] Pre/post-upload SHA-256 match; signatures verified against independent trust anchors if present.
+- [ ] ZIPs are tested/listed and checked for path traversal before extraction.
+- [ ] Content-Type/Content-Disposition match consumer experience.
+- [ ] Group member ordering is understood; no unintended path conflicts exist.
+- [ ] Raw is not treated as a malware scanner; proper pipeline scanning exists.
+- [ ] Redeploy/retention/cleanup have owners and change policies.
+- [ ] Backup/restore tested; database/blob data consistent.
+- [ ] CI stores commit, build ID, hashes, identity, URLs, status, and read-back evidence.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — Raw Repositories](https://help.sonatype.com/en/raw-repositories.html): hosted/proxy/group, static website, Content-Disposition, HTTP PUT và group member resolution.
-2. [Sonatype Support — Programmatically upload files into Nexus 3](https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3): HTTP PUT theo repository path và REST components API.
-3. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): REST API hiện hành, Swagger và Raw repository configuration.
-4. [Sonatype — Repository Management API](https://help.sonatype.com/en/repositories-api.html): tạo, đọc và cập nhật cấu hình repository.
-5. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html): hosted, proxy và group concepts.
+1. [Sonatype — Raw Repositories](https://help.sonatype.com/en/raw-repositories.html): hosted/proxy/group, static websites, Content-Disposition, HTTP PUT, and group member resolution.
+2. [Sonatype Support — Programmatically upload files into Nexus 3](https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3): HTTP PUT by repository path and REST components API.
+3. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): current REST API, Swagger, and Raw repository configuration.
+4. [Sonatype — Repository Management API](https://help.sonatype.com/en/repositories-api.html): creating, reading, and updating repository configurations.
+5. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html): hosted, proxy, and group concepts.

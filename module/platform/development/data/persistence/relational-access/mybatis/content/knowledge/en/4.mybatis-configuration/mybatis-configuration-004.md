@@ -1,25 +1,25 @@
-# Cấu hình environments và lựa chọn môi trường
+# Configuring Environments and Selecting the Active Environment
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Cấu hình** của module **MYBATIS**, `environments` xác định ngữ cảnh kết nối và quản lý giao dịch mà một `SqlSessionFactory` sử dụng. Nhờ đó, cùng một tập Mapper có thể được dùng với các nguồn dữ liệu khác nhau khi khởi tạo ứng dụng, miễn là schema và SQL tương thích.
+In the **Configuration** chapter of the **MYBATIS** module, `environments` defines the connection and transaction management context used by a `SqlSessionFactory`. As a result, the same set of Mappers can work with different data sources at application startup, provided schemas and SQL are compatible.
 
-MyBatis giúp chủ động viết SQL và ánh xạ tham số, kết quả về đối tượng Java. Tuy nhiên, SQL đúng vẫn có thể chạy nhầm database nếu chọn sai environment. Vì vậy, cần hiểu việc chọn môi trường trước khi đi sâu vào SqlSession, resultMap, SQL động, TypeHandler, cache, batch và kiểm thử truy vấn.
+MyBatis helps you write SQL explicitly and map parameters and results to Java objects. However, valid SQL can still run against the wrong database if the wrong environment is selected. Therefore, you need to understand environment selection before diving into SqlSession, resultMap, dynamic SQL, TypeHandler, cache, batching, and query testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc cấu trúc `environments`, `environment`, `transactionManager` và `dataSource`.
-- Phân biệt environment mặc định với environment được chọn tường minh khi xây dựng factory.
-- Giải thích vì sao một factory chỉ có một environment đang được cấu hình để sử dụng.
-- Tổ chức properties và kiểm tra cấu hình đã chọn.
-- Tránh nhầm environment ID với tên database, database vendor hoặc Spring profile.
-- Áp dụng đúng ranh giới giữa MyBatis thuần và MyBatis-Spring/Spring Boot.
+- Read the structure of `environments`, `environment`, `transactionManager`, and `dataSource`.
+- Distinguish the default environment from an explicitly selected environment when building a factory.
+- Explain why one factory has only one active configured environment.
+- Organize properties and verify the selected configuration.
+- Avoid confusing environment IDs with database names, database vendors, or Spring profiles.
+- Apply the boundary between plain MyBatis and MyBatis-Spring/Spring Boot properly.
 
-Các ví dụ XML và Java trong bài mô tả cách cấu hình MyBatis 3. Chúng cần các phụ thuộc, JDBC driver và tài nguyên tương ứng trước khi thực thi.
+The XML and Java examples in this lesson describe MyBatis 3 configuration. They require the corresponding dependencies, JDBC driver, and resources before execution.
 
-## 2. Environment là một bộ cấu hình, không phải câu SQL
+## 2. An Environment Is a Configuration Bundle, Not an SQL Query
 
-Một environment gồm các phần cốt lõi:
+An environment consists of these core parts:
 
 ```text
 Environment
@@ -28,13 +28,13 @@ Environment
     └── DataSource
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `id` | Định danh environment để lựa chọn khi xây dựng cấu hình |
-| `transactionManager` | Chọn cơ chế tạo và phối hợp transaction trong MyBatis thuần |
-| `dataSource` | Cung cấp kết nối JDBC tới database đích |
+| `id` | Identifies the environment for selection when building configuration |
+| `transactionManager` | Selects how transactions are created and coordinated in plain MyBatis |
+| `dataSource` | Supplies JDBC connections to the target database |
 
-Ví dụ:
+Example:
 
 ```xml
 <environments default="dev">
@@ -51,13 +51,13 @@ Ví dụ:
 </environments>
 ```
 
-Đoạn XML khai báo một database H2 trong bộ nhớ cho ví dụ cục bộ. Nó không tạo bảng, không nạp dữ liệu mẫu và không đăng ký Mapper. Những việc đó cần các bước hoặc cấu hình riêng.
+The XML snippet declares an in-memory H2 database for a local example. It does not create tables, load sample data, or register Mappers. Those require separate steps or configuration.
 
-`id="dev"` là tên do người cấu hình lựa chọn. MyBatis không tự gán ý nghĩa “được phép xóa dữ liệu” hay “chỉ có dữ liệu thử” cho cái tên đó.
+`id="dev"` is a name chosen by the configurator. MyBatis does not automatically attach semantics like "safe to wipe data" or "test data only" to that name.
 
-## 3. Cấu trúc XML và thứ tự phần tử
+## 3. XML Structure and Element Order
 
-Trong cấu hình XML MyBatis, các phần tử cấp cao phải tuân theo thứ tự cấu hình được hỗ trợ. Với các thành phần dùng trong bài, thứ tự là:
+In MyBatis XML configuration, top-level elements must follow the supported configuration order. For the components used in this lesson, the order is:
 
 ```text
 properties
@@ -65,9 +65,9 @@ properties
     -> mappers
 ```
 
-Nếu bổ sung `settings`, `typeAliases`, `typeHandlers` hoặc các thành phần khác, chúng cũng phải được đặt ở vị trí tương ứng trong cấu trúc cấu hình, không chèn tùy ý sau `mappers`.
+If you add `settings`, `typeAliases`, `typeHandlers`, or other components, they must also be placed in their proper positions within the configuration structure, not inserted arbitrarily after `mappers`.
 
-Một cấu hình đầy đủ tối thiểu cho hai environment:
+A minimal complete configuration for two environments:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -105,7 +105,7 @@ Một cấu hình đầy đủ tối thiểu cho hai environment:
 </configuration>
 ```
 
-Tài nguyên `database.properties` tương ứng:
+Corresponding `database.properties` resource:
 
 ```properties
 dev.jdbc.driver=org.h2.Driver
@@ -119,13 +119,13 @@ test.jdbc.username=sa
 test.jdbc.password=
 ```
 
-Các tên tài nguyên ở đây là ví dụ cho dự án áp dụng bài học. `mybatis-config.xml` và `database.properties` phải được đóng gói trên classpath, còn `example.persistence.UserMapper` phải là interface thực tế đã được đăng ký theo cách phù hợp.
+The resource names here are examples for a project applying this lesson. `mybatis-config.xml` and `database.properties` must be packaged on the classpath, and `example.persistence.UserMapper` must be an actual interface registered appropriately.
 
-Hai URL chỉ khác tên database trong bộ nhớ. Chính sự khác nhau đó giúp tách dữ liệu `dev` và `test` trong cùng ngữ cảnh chạy H2. Chỉ đổi environment ID mà giữ nguyên URL chưa tạo ra sự tách biệt dữ liệu.
+The two URLs differ only in the in-memory database name. That difference is what separates `dev` and `test` data within the same H2 runtime context. Changing only the environment ID while keeping the same URL does not isolate data.
 
-## 4. Quy tắc lựa chọn environment
+## 4. Environment Selection Rules
 
-### 4.1. Không truyền ID: dùng default trong XML
+### 4.1. No ID Passed: Uses XML Default
 
 ```java
 try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
@@ -133,13 +133,13 @@ try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
 }
 ```
 
-Với XML ở trên, factory được xây dựng theo environment `dev` vì `<environments default="dev">`.
+With the XML above, the factory is built with environment `dev` because of `<environments default="dev">`.
 
-`default` là một cơ chế chọn cấu hình khi không chỉ định environment qua API. Nó không phải thứ tự ưu tiên kết nối hay một danh sách chuyển dự phòng nếu database bị lỗi.
+`default` is a mechanism for selecting a configuration when no environment is specified via the API. It is not a connection priority order or a failover list if a database goes down.
 
-Nếu kết nối `dev` thất bại, MyBatis không tự chuyển sang `test` chỉ vì XML cũng có environment đó.
+If connecting to `dev` fails, MyBatis does not automatically fail over to `test` just because the XML also defines that environment.
 
-### 4.2. Truyền ID: chọn environment cụ thể
+### 4.2. Passing an ID: Selects a Specific Environment
 
 ```java
 try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
@@ -148,30 +148,30 @@ try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
 }
 ```
 
-Lúc này environment được yêu cầu là `test`, dù `default` trong XML vẫn là `dev`.
+Here the requested environment is `test`, even though `default` in XML remains `dev`.
 
-Các ID cần khớp chính xác. Không nên kỳ vọng tên `TEST`, `test ` hoặc `testing` tự động được chuẩn hóa thành `test`.
+IDs must match exactly. Do not expect `TEST`, `test `, or `testing` to normalize automatically to `test`.
 
-### 4.3. Các dạng build thường gặp
+### 4.3. Common Build Overloads
 
-| Lời gọi với Reader | Environment được yêu cầu | Properties bổ sung |
+| Call with Reader | Requested Environment | Additional Properties |
 | --- | --- | --- |
-| `build(reader)` | Default trong XML | Không truyền qua API |
-| `build(reader, "test")` | `test` | Không truyền qua API |
-| `build(reader, properties)` | Default trong XML | Có |
-| `build(reader, "test", properties)` | `test` | Có |
+| `build(reader)` | Default in XML | None passed via API |
+| `build(reader, "test")` | `test` | None passed via API |
+| `build(reader, properties)` | Default in XML | Yes |
+| `build(reader, "test", properties)` | `test` | Yes |
 
-`properties` là một đối tượng `java.util.Properties`, không phải một environment khác. Các overload giúp lựa chọn hai khía cạnh riêng: environment nào được dùng và giá trị placeholder nào được cung cấp.
+`properties` is a `java.util.Properties` object, not another environment. These overloads select two independent things: which environment is used and which placeholder values are supplied.
 
-### 4.4. Không dựa vào việc build thành công để kết luận ID hợp lệ
+### 4.4. Do Not Rely on a Successful Build Alone to Conclude the ID Is Valid
 
-Nếu ID được yêu cầu không khớp environment nào, không nên mặc định rằng mọi đường khởi tạo đều sẽ phát hiện ngay theo cùng một cách. Với cách phân tích cấu hình thông thường, có thể đi đến trạng thái `Configuration` không có environment được chọn và chỉ phát sinh lỗi ở bước sử dụng tiếp theo.
+If the requested ID matches no declared environment, do not assume every initialization path will detect it immediately in the same way. With standard configuration parsing, you can end up with a `Configuration` having no selected environment and only encounter an error on a subsequent usage step.
 
-Ứng dụng nên kiểm tra sớm rằng environment thực tế tồn tại và khớp ID được yêu cầu, thay vì chờ đến câu SQL đầu tiên.
+Applications should verify early that an environment actually exists and matches the requested ID, rather than waiting until the first SQL query.
 
-## 5. Ví dụ bootstrap có kiểm tra lựa chọn
+## 5. Bootstrap Example with Selection Validation
 
-Lớp sau chỉ chấp nhận hai environment đã được khai báo trong ví dụ và yêu cầu lựa chọn tường minh:
+The following class accepts only the two environments declared in the example and requires explicit selection:
 
 ```java
 package example.config;
@@ -199,7 +199,7 @@ public final class MyBatisFactories {
             String environmentId,
             Properties overrides) throws IOException {
         if (!ALLOWED_ENVIRONMENTS.contains(environmentId)) {
-            throw new IllegalArgumentException("Environment không được hỗ trợ");
+            throw new IllegalArgumentException("Unsupported environment");
         }
 
         SqlSessionFactory factory;
@@ -212,7 +212,7 @@ public final class MyBatisFactories {
 
         Environment selected = factory.getConfiguration().getEnvironment();
         if (selected == null || !environmentId.equals(selected.getId())) {
-            throw new IllegalStateException("Không chọn được environment yêu cầu");
+            throw new IllegalStateException("Failed to select requested environment");
         }
 
         return factory;
@@ -220,7 +220,7 @@ public final class MyBatisFactories {
 }
 ```
 
-Ví dụ gọi:
+Example invocation:
 
 ```java
 Properties overrides = new Properties();
@@ -232,23 +232,23 @@ overrides.setProperty(
 SqlSessionFactory testFactory = MyBatisFactories.build("test", overrides);
 ```
 
-Đây là quy ước kiểm tra của ứng dụng mẫu, không phải yêu cầu mọi dự án phải đặt tên environment là `dev` và `test`.
+This is a validation convention of the sample application, not a rule requiring every project to name its environments `dev` and `test`.
 
-Reader được đóng sau khi factory được tạo. Factory tiếp tục sống và có thể được dùng để mở nhiều session. Không cần giữ tài nguyên XML mở trong suốt vòng đời ứng dụng.
+The Reader is closed after the factory is created. The factory continues to live and can be used to open many sessions. There is no need to keep the XML resource open for the lifetime of the application.
 
-Bước kiểm tra trên chỉ xác nhận lựa chọn cấu hình. Nó chưa chứng minh JDBC driver có thể kết nối, tài khoản có quyền hoặc schema đã sẵn sàng.
+This check only confirms configuration selection. It does not prove the JDBC driver can connect, the account has permissions, or the schema is ready.
 
-## 6. Properties và thứ tự ưu tiên
+## 6. Properties and Precedence Order
 
-Một placeholder như `${test.jdbc.url}` nhận giá trị từ các properties mà MyBatis tổng hợp trong quá trình đọc cấu hình.
+A placeholder such as `${test.jdbc.url}` receives its value from the properties MyBatis aggregates while reading configuration.
 
-Thứ tự ưu tiên thông thường, từ thấp đến cao:
+Standard precedence order, from lowest to highest:
 
-1. Giá trị khai báo trực tiếp trong phần `<properties>`.
-2. Giá trị từ tài nguyên `resource` hoặc `url` của phần đó.
-3. Giá trị `Properties` truyền trực tiếp vào phương thức build.
+1. Values declared directly inside `<properties>`.
+2. Values from the `resource` or `url` specified on that element.
+3. `Properties` values passed directly into the `build` method.
 
-Ví dụ:
+Example:
 
 ```xml
 <properties resource="database.properties">
@@ -257,39 +257,39 @@ Ví dụ:
 </properties>
 ```
 
-Nếu `database.properties` cũng có `test.jdbc.url`, giá trị trong tài nguyên sẽ thay giá trị khai báo bên trong. Nếu mã Java tiếp tục truyền `test.jdbc.url` qua `overrides`, giá trị truyền qua API có ưu tiên cao hơn.
+If `database.properties` also defines `test.jdbc.url`, the value from the resource replaces the inline value. If Java code further passes `test.jdbc.url` via `overrides`, the API-passed value takes higher precedence.
 
-Điều cần phân biệt:
+What to distinguish:
 
 ```text
-Chọn environment "test"
-    -> Chọn khối <environment id="test">.
+Selecting environment "test"
+    -> Selects the <environment id="test"> block.
 
-Ghi đè "test.jdbc.url"
-    -> Thay đích kết nối mà khối đó tham chiếu.
+Overriding "test.jdbc.url"
+    -> Changes the connection target referenced by that block.
 ```
 
-Bạn có thể chọn đúng ID `test` nhưng vô tình ghi đè URL thành database dùng cho môi trường khác. Vì vậy, kiểm tra ID chỉ là một lớp xác nhận, không phải bằng chứng hoàn chỉnh về đích dữ liệu.
+You can select the right ID `test` yet accidentally override the URL to point at a database used by another environment. Therefore, checking the ID is only one verification layer, not complete proof of the data target.
 
-Ngoài ra, các key như `dev.jdbc.url` chỉ là quy ước tên properties. Chúng không tự có ý nghĩa phân quyền hoặc ràng buộc với environment có tên `dev`.
+Moreover, keys like `dev.jdbc.url` are merely property naming conventions. They do not carry authorization semantics or bind automatically to an environment named `dev`.
 
-### 6.1. `${...}` ở đây khác với tham số SQL
+### 6.1. `${...}` Here Differs from SQL Parameters
 
-Trong cấu hình, `${test.jdbc.url}` là placeholder dùng để tạo giá trị cấu hình.
+In configuration, `${test.jdbc.url}` is a placeholder used to produce configuration values.
 
-Trong Mapper, `#{id}` dùng cho bind tham số SQL; `${...}` trong SQL là thay nội dung trực tiếp và có hệ quả riêng. Không áp dụng nhầm quy tắc placeholder cấu hình để ghép giá trị người dùng vào SQL.
+In a Mapper, `#{id}` is for SQL parameter binding; `${...}` in SQL is direct text substitution with its own consequences. Do not misapply configuration placeholder rules to concatenate user values into SQL.
 
-### 6.2. Properties không tự đọc mọi biến môi trường hệ điều hành
+### 6.2. Properties Do Not Automatically Read All OS Environment Variables
 
-Một key `${DB_PASSWORD}` trong XML không tự có giá trị chỉ vì máy chạy ứng dụng có biến môi trường cùng tên, nếu chưa có cơ chế đưa giá trị đó vào tập properties của cấu hình.
+A key `${DB_PASSWORD}` in XML does not automatically get a value simply because the machine running the app has an OS environment variable of the same name, unless a mechanism feeds that value into the configuration's properties set.
 
-Ứng dụng có thể đọc nguồn cấu hình triển khai rồi tạo `Properties` để truyền vào builder, hoặc để framework tích hợp đảm nhiệm. Phải biết cơ chế nào thực sự cung cấp giá trị; đừng chỉ dựa vào tên placeholder.
+The application can read deployment configuration sources and build a `Properties` object to pass into the builder, or let an integration framework handle it. Know which mechanism actually supplies the value; do not rely solely on the placeholder name.
 
-Khi cần xác nhận cấu hình, nên quan sát environment ID, tên nguồn cấu hình và các đặc điểm đích đã được làm rõ cho mục đích vận hành. Không cần in toàn bộ Properties hoặc JDBC URL chứa thông tin truy cập để chứng minh việc chọn môi trường.
+When verifying configuration, inspect the environment ID, configuration source name, and non-sensitive target attributes approved for operations. Never print full `Properties` or JDBC URLs containing credentials just to prove environment selection.
 
-## 7. Transaction manager trong environment
+## 7. Transaction Manager in an Environment
 
-Trong MyBatis thuần, hai kiểu cấu hình có sẵn thường gặp là `JDBC` và `MANAGED`.
+In plain MyBatis, the two common built-in configuration types are `JDBC` and `MANAGED`.
 
 ### 7.1. JDBC
 
@@ -297,19 +297,19 @@ Trong MyBatis thuần, hai kiểu cấu hình có sẵn thường gặp là `JDB
 <transactionManager type="JDBC" />
 ```
 
-Kiểu này sử dụng cơ chế giao dịch JDBC để phối hợp commit, rollback và tài nguyên kết nối theo vòng đời tương ứng.
+This type uses JDBC's transaction mechanism to coordinate commit, rollback, and connection resources according to the corresponding lifecycle.
 
-Ví dụ thao tác ghi:
+Example write operation:
 
 ```java
 try (SqlSession session = testFactory.openSession()) {
     UserMapper mapper = session.getMapper(UserMapper.class);
-    mapper.updateName(1L, "Tên kiểm thử");
+    mapper.updateName(1L, "Test Name");
     session.commit();
 }
 ```
 
-Ví dụ giả định `UserMapper.updateName` đã được định nghĩa. Việc dùng transaction manager JDBC không có nghĩa mọi session đều tự commit; `openSession()` thông thường không bật auto-commit.
+The example assumes `UserMapper.updateName` is defined. Using the JDBC transaction manager does not mean every session auto-commits; standard `openSession()` does not enable auto-commit.
 
 ### 7.2. MANAGED
 
@@ -317,37 +317,37 @@ Ví dụ giả định `UserMapper.updateName` đã được định nghĩa. Vi�
 <transactionManager type="MANAGED" />
 ```
 
-Kiểu này dành cho bối cảnh giao dịch do bên ngoài quản lý. Không nên chọn nó chỉ vì tên gợi ý rằng MyBatis sẽ “tự quản lý tốt hơn”. Nó không tự cung cấp một transaction coordinator cho ứng dụng độc lập.
+This type is intended for contexts where transactions are managed externally. Do not choose it just because the name suggests MyBatis will "manage better automatically." It does not supply a transaction coordinator for a standalone application.
 
-Hành vi đóng kết nối cũng cần tương thích với bên quản lý bên ngoài và các thuộc tính cấu hình liên quan. Nếu không có hạ tầng giao dịch thích hợp, đổi từ JDBC sang MANAGED có thể làm mất kỳ vọng commit/rollback của ứng dụng.
+Connection closing behavior must also align with the external manager and relevant configuration properties. Without an external transaction infrastructure, switching from JDBC to MANAGED can break the application's commit/rollback expectations.
 
-Đặc biệt, `MANAGED` trong XML không phải cách thay thế cấu hình giao dịch của MyBatis-Spring. Phần tích hợp Spring có cơ chế riêng được trình bày ở phần sau.
+In particular, `MANAGED` in XML is not how you replace MyBatis-Spring's transaction configuration. Spring integration has its own mechanism covered later.
 
-## 8. DataSource trong environment
+## 8. DataSource in an Environment
 
-Ba loại cấu hình thường gặp trong MyBatis XML:
+Three common configuration types in MyBatis XML:
 
-| Loại | Ý nghĩa khái quát | Điều cần hiểu |
+| Type | General Meaning | Things to Understand |
 | --- | --- | --- |
-| `UNPOOLED` | Không dùng pool của MyBatis cho các kết nối được cấp phát | Đơn giản cho ví dụ; vẫn phải đóng session/kết nối đúng vòng đời |
-| `POOLED` | Dùng connection pool do MyBatis cung cấp | Cần cấu hình và theo dõi giới hạn pool theo tải thực tế |
-| `JNDI` | Tra cứu DataSource từ môi trường đặt tên bên ngoài | Chỉ phù hợp khi hạ tầng JNDI tương ứng đã tồn tại |
+| `UNPOOLED` | Does not use a MyBatis pool for allocated connections | Simple for examples; sessions/connections must still be closed properly |
+| `POOLED` | Uses the connection pool provided by MyBatis | Must configure and monitor pool limits under actual load |
+| `JNDI` | Looks up a DataSource from an external naming environment | Suitable only when the corresponding JNDI infrastructure exists |
 
-Bài dùng `UNPOOLED` để việc lựa chọn environment ít thành phần phụ thuộc. Nó không phải kết luận rằng mọi ứng dụng triển khai đều nên dùng cùng loại DataSource đó.
+This lesson uses `UNPOOLED` so environment selection involves fewer moving parts. That is not a conclusion that every deployed application should use the same DataSource type.
 
-Nếu dùng một pool bên ngoài hoặc framework quản lý DataSource, có thể cấu hình MyBatis theo API hoặc cơ chế tích hợp phù hợp. Không cần tạo thêm một pool MyBatis bên trong chỉ để có một environment.
+If using an external pool or framework-managed DataSource, configure MyBatis using the appropriate API or integration mechanism. You do not need to create an extra MyBatis pool inside just to have an environment.
 
-Dù dùng loại nào, các điểm sau vẫn quan trọng:
+Regardless of type, these points remain important:
 
-- URL phải trỏ đúng database và schema mong muốn.
-- Driver phải có trên runtime classpath.
-- Tài khoản phải có quyền phù hợp với công việc.
-- Session phải được đóng hoặc được framework quản lý đúng.
-- Schema phải được chuẩn bị bằng quy trình riêng.
+- The URL must point to the desired database and schema.
+- The driver must be on the runtime classpath.
+- The account must have appropriate permissions for the work.
+- Sessions must be closed or properly managed by the framework.
+- The schema must be prepared through a separate process.
 
-## 9. Một factory chọn một environment
+## 9. One Factory Selects One Environment
 
-Nhiều environment trong XML là nhiều phương án khởi tạo. Chúng không biến một factory thành một bộ định tuyến tự động giữa mọi database.
+Multiple environments in XML represent multiple initialization options. They do not turn a single factory into an automatic router across all databases.
 
 ```text
 mybatis-config.xml
@@ -361,65 +361,65 @@ build(..., "test")
     -> Factory B -> Environment test -> DataSource test
 ```
 
-### 9.1. Không đổi environment của factory đang phục vụ yêu cầu
+### 9.1. Do Not Swap the Environment of a Factory Serving Requests
 
-Không nên sửa `Configuration` của một factory đang được dùng để “chuyển sang test” cho một lời gọi. Các session, cache, transaction và tham chiếu tài nguyên liên quan không được thiết kế như một biến lựa chọn tùy ý theo từng yêu cầu.
+Do not mutate the `Configuration` of an active factory to "switch to test" for a single call. Sessions, caches, transactions, and related resource references are not designed as arbitrary per-request switches.
 
-Nếu ứng dụng thật sự cần nhiều nguồn dữ liệu đồng thời, hãy tạo các factory hoặc cơ chế định tuyến có trách nhiệm rõ ràng. Mapper và giao dịch phải được gắn với nguồn dữ liệu tương ứng.
+If the application genuinely needs multiple data sources concurrently, create factories or routing mechanisms with clear responsibilities. Mappers and transactions must be bound to their corresponding data sources.
 
-### 9.2. Hai factory không tạo một giao dịch chung
+### 9.2. Two Factories Do Not Form One Shared Transaction
 
-Một giao dịch mở qua factory A và một giao dịch mở qua factory B không tự trở thành một đơn vị nguyên tử. Nếu commit ở A thành công rồi thao tác ở B thất bại, việc đóng session B không hoàn tác phần đã commit ở A.
+A transaction opened via Factory A and a transaction opened via Factory B do not automatically form an atomic unit. If commit on A succeeds and the operation on B fails, closing session B does not undo what was already committed on A.
 
-Yêu cầu giao dịch nhiều tài nguyên cần một thiết kế riêng. Không suy ra khả năng đó từ việc XML chứa nhiều `<environment>`.
+Multi-resource transaction requirements need a dedicated design. Do not infer that capability from XML containing multiple `<environment>` blocks.
 
-### 9.3. Cache factory phải có khóa phù hợp
+### 9.3. Factory Caches Must Use an Appropriate Key
 
-Nếu ứng dụng có một hàm xây dựng factory rồi cache kết quả trong biến static duy nhất, lần gọi đầu tiên với `dev` có thể khiến lần yêu cầu `test` sau đó tiếp tục nhận factory `dev` nếu mã cache được viết sai.
+If an application has a helper building a factory and caches the result in a single static field, the first call with `dev` can cause subsequent requests for `test` to keep receiving the `dev` factory if the cache code is written incorrectly.
 
-Nên xác định factory theo ngữ cảnh cấu hình ngay từ lúc khởi động. Nếu quản lý nhiều factory, bộ định danh phải phản ánh đúng nguồn dữ liệu và các khác biệt cấu hình cần thiết.
+Determine factories by configuration context right at startup. When managing multiple factories, cache keys/identifiers must accurately reflect the data source and any necessary configuration differences.
 
-## 10. Kiểm chứng từ cấu hình đến database thực tế
+## 10. Verifying from Configuration Down to the Actual Database
 
-Có thể kiểm tra theo ba lớp:
+You can verify across three layers:
 
-### Lớp 1: Đã chọn đúng environment chưa?
+### Layer 1: Was the Right Environment Selected?
 
 ```java
 Environment environment = factory.getConfiguration().getEnvironment();
 if (environment == null) {
-    throw new IllegalStateException("Chưa có environment được chọn");
+    throw new IllegalStateException("No environment selected");
 }
 
 String environmentId = environment.getId();
 ```
 
-So sánh ID với giá trị mà ứng dụng yêu cầu. Đây là kiểm tra cấu hình trong bộ nhớ, chưa mở kết nối.
+Compare the ID against what the application requested. This is an in-memory configuration check and does not open a connection.
 
-### Lớp 2: DataSource có cấp kết nối được không?
+### Layer 2: Can the DataSource Provide a Connection?
 
 ```java
 try (Connection connection = environment.getDataSource().getConnection()) {
     String databaseProduct = connection.getMetaData().getDatabaseProductName();
     if (databaseProduct == null || databaseProduct.isEmpty()) {
-        throw new IllegalStateException("Không đọc được thông tin database");
+        throw new IllegalStateException("Could not read database metadata");
     }
 }
 ```
 
-Ví dụ cần import `java.sql.Connection` và xử lý ngoại lệ JDBC theo hợp đồng của ứng dụng. Tên sản phẩm giúp nhận biết loại hệ quản trị; nó không đủ để phân biệt hai database khác nhau cùng dùng H2 hoặc cùng dùng PostgreSQL.
+This snippet needs `java.sql.Connection` imported and JDBC exceptions handled per application contract. The product name helps identify the DBMS type; it is not enough to distinguish two different databases both running H2 or both running PostgreSQL.
 
-### Lớp 3: Schema và dữ liệu có đúng không?
+### Layer 3: Are the Schema and Data Correct?
 
-Trong dự án kiểm thử, có thể dùng một bảng đánh dấu môi trường, một dữ liệu mẫu xác định trước hoặc một phép xác nhận schema theo quy ước dự án.
+In a test project, you can use an environment marker table, predetermined seed data, or a schema verification check following project conventions.
 
-Ví dụ, sau khi khởi tạo database `test`, một Mapper đọc số dòng mẫu phải trả đúng kết quả dự kiến. Nếu database `dev` cố ý có tập dữ liệu khác, phép kiểm tra giúp phát hiện trường hợp hai environment cùng trỏ nhầm một URL.
+For example, after initializing the `test` database, a Mapper counting sample rows should return the expected count. If the `dev` database intentionally holds a different dataset, this check helps detect cases where two environments accidentally point to the same URL.
 
-Một kết nối thành công không chứng minh bảng đã tồn tại. MyBatis không tự chạy migration chỉ vì environment đã chọn xong.
+A successful connection does not prove tables exist. MyBatis does not automatically run migrations just because an environment has been selected.
 
-## 11. Chuyển từ ví dụ sang database triển khai
+## 11. Moving from Examples to a Deployment Database
 
-Nếu thêm một environment `production`, có thể cần driver, URL và cơ chế cấp thông tin truy cập khác. Một đoạn cấu hình minh họa đặt bên trong `<environments>`:
+If adding a `production` environment, different drivers, URLs, and credential mechanisms may be needed. An illustrative snippet placed inside `<environments>`:
 
 ```xml
 <environment id="production">
@@ -433,82 +433,82 @@ Nếu thêm một environment `production`, có thể cần driver, URL và cơ 
 </environment>
 ```
 
-Đây là ví dụ về cấu trúc và placeholder, không phải bộ cấu hình vận hành hoàn chỉnh. Cần cung cấp driver và các giá trị thực qua nguồn cấu hình triển khai, đồng thời chọn DataSource/pool theo yêu cầu hệ thống.
+This is an example of structure and placeholders, not a complete production configuration. Supply the driver and actual values via deployment configuration sources, and choose a DataSource/pool suited to system requirements.
 
-Việc thêm khối XML không tự bảo đảm:
+Adding an XML block does not automatically guarantee:
 
-- SQL H2 tương thích với PostgreSQL.
-- Schema đã được tạo hoặc nâng cấp.
-- TypeHandler đang dùng phù hợp với kiểu cột và driver.
-- Giới hạn kết nối, timeout và tải truy vấn đã được điều chỉnh.
-- Cache hoặc batch có hành vi phù hợp với môi trường mới.
+- H2 SQL is compatible with PostgreSQL.
+- The schema has been created or upgraded.
+- Active TypeHandlers match the column types and driver.
+- Connection limits, timeouts, and query load have been tuned.
+- Caching or batching behaves appropriately for the new environment.
 
-Nếu dùng lớp bootstrap có danh sách ID được chấp nhận như phần trước, cũng phải cập nhật hợp đồng lựa chọn của ứng dụng khi bổ sung environment. Thay XML nhưng quên phần kiểm tra Java có thể khiến environment mới không được chọn.
+If using a bootstrap class with an allowlist of accepted IDs like earlier, you must also update the application's selection contract when adding an environment. Updating XML while forgetting the Java check can prevent the new environment from being selected.
 
-## 12. Environment, databaseId và Spring profile là các khái niệm khác nhau
+## 12. Environment, databaseId, and Spring Profile Are Different Concepts
 
-| Khái niệm | Nó phân biệt điều gì? | Ví dụ |
+| Concept | What Does It Distinguish? | Example |
 | --- | --- | --- |
-| Environment ID | Bộ kết nối/giao dịch được chọn cho factory | `dev`, `test`, `production` |
-| Tên database hoặc schema | Đích dữ liệu thực tế | `mybatis_test`, schema `PUBLIC` |
-| Database vendor/databaseId | Biến thể SQL theo hệ quản trị khi cấu hình cơ chế tương ứng | PostgreSQL, Oracle |
-| Spring profile | Nhóm cấu hình hoặc bean của ứng dụng Spring | `local`, `integration` |
+| Environment ID | Connection/transaction bundle selected for a factory | `dev`, `test`, `production` |
+| Database or schema name | Actual data target | `mybatis_test`, schema `PUBLIC` |
+| Database vendor/databaseId | SQL variant by DBMS when the corresponding mechanism is configured | PostgreSQL, Oracle |
+| Spring profile | Configuration group or beans in a Spring application | `local`, `integration` |
 
-Cùng một environment ID có thể trỏ tới database khác nếu properties thay đổi. Hai environment ID cũng có thể trỏ nhầm cùng một database.
+The same environment ID can point to different databases if properties change. Two environment IDs can also accidentally point to the same database.
 
-Cơ chế `databaseIdProvider` dùng để hỗ trợ lựa chọn biến thể statement theo đặc điểm hệ quản trị. Nó không phải cơ chế chọn environment và không tự dịch mọi SQL giữa các hệ quản trị.
+The `databaseIdProvider` mechanism supports selecting statement variants based on DBMS characteristics. It is not an environment-selection mechanism and does not automatically translate arbitrary SQL between database engines.
 
-Tương tự, đặt environment ID là `test` không tự kích hoạt Spring profile `test`, và kích hoạt một profile Spring không tự chọn `<environment id="test">` trong mọi cách tích hợp.
+Similarly, naming an environment ID `test` does not automatically activate the Spring profile `test`, and activating a Spring profile does not automatically select `<environment id="test">` across all integration setups.
 
-## 13. Khi sử dụng MyBatis-Spring hoặc Spring Boot
+## 13. When Using MyBatis-Spring or Spring Boot
 
-Trong cấu hình thông thường qua `SqlSessionFactoryBean` của MyBatis-Spring, DataSource và transaction được phối hợp qua Spring. Thành phần tích hợp xây dựng environment phù hợp từ cấu hình đó; phần `<environments>` trong XML MyBatis không phải nơi quyết định đích DataSource theo cách MyBatis thuần trong các ví dụ trước.
+In standard configuration via MyBatis-Spring's `SqlSessionFactoryBean`, DataSource and transactions are coordinated through Spring. The integration component constructs the appropriate environment from that configuration; the `<environments>` section in MyBatis XML is not what determines the DataSource target as in the plain MyBatis examples above.
 
-Vì vậy, nếu đang dùng Spring Boot:
+Therefore, if using Spring Boot:
 
-- Xác định DataSource bean nào được dùng để tạo SqlSessionFactory.
-- Xác định profile hoặc nguồn cấu hình nào cung cấp thuộc tính của bean đó.
-- Khi có nhiều factory, xác định Mapper được quét và gắn với factory nào.
-- Xác định transaction manager quản lý cùng tài nguyên mà Mapper dùng.
+- Identify which DataSource bean is used to build the SqlSessionFactory.
+- Identify which profile or configuration source supplies that bean's properties.
+- When there are multiple factories, identify which factory scans and owns each Mapper.
+- Identify which transaction manager manages the same resource used by the Mapper.
 
-Không chỉ sửa `default="test"` trong XML rồi kết luận ứng dụng Spring đã chuyển database. Cũng không tự tạo thêm một factory thuần song song để thử “ép” environment mà chưa kiểm tra cấu hình tích hợp.
+Do not merely change `default="test"` in XML and conclude the Spring application has switched databases. Also do not spin up a parallel plain factory to try to "force" an environment without checking the integration configuration.
 
-Với Mapper do MyBatis-Spring quản lý, commit/rollback và vòng đời session tuân theo cơ chế tích hợp, thường kết hợp với ranh giới giao dịch ở service. Không áp dụng máy móc mẫu quản lý session thuần vào các bean đã được framework điều phối.
+For Mappers managed by MyBatis-Spring, commit/rollback and session lifecycle follow the integration mechanism, usually aligned with service-layer transaction boundaries. Do not mechanically apply plain session-management patterns to framework-coordinated beans.
 
-## 14. Chẩn đoán các lỗi thường gặp
+## 14. Diagnosing Common Errors
 
-| Biểu hiện | Khả năng cần xét | Hướng kiểm tra |
+| Symptom | Possibilities to Examine | Investigation Direction |
 | --- | --- | --- |
-| Đổi default nhưng vẫn dùng môi trường cũ | Mã Java truyền ID tường minh hoặc factory cũ vẫn được tái sử dụng | Kiểm tra overload build và vòng đời factory |
-| Environment trong Configuration là null | ID không khớp hoặc thiếu cấu hình chọn environment | Kiểm tra ID yêu cầu và các khối XML |
-| Chọn test nhưng thấy dữ liệu dev | Hai khối dùng cùng URL hoặc properties bị ghi đè | Đối chiếu giá trị kết nối hiệu lực |
-| Lỗi driver hoặc URL | Driver thiếu hoặc placeholder chưa được cấp đúng | Kiểm tra runtime classpath và tập properties |
-| Kết nối được nhưng không có bảng | Database rỗng, sai schema hoặc chưa khởi tạo | Kiểm tra đích thật và migration/schema |
-| Lỗi thứ tự phần tử XML | Thành phần cấp cao đặt sai vị trí | Kiểm tra cấu trúc cấu hình |
-| Spring không đổi DataSource sau khi sửa environments | DataSource thực tế do Spring quản lý | Kiểm tra bean, profile và factory tích hợp |
-| Ghi ở hai factory nhưng chỉ một phía rollback | Hai giao dịch độc lập | Xem lại thiết kế giao dịch nhiều tài nguyên |
-| Environment ID đúng nhưng database vẫn sai | ID chỉ là nhãn cấu hình | Kiểm tra DataSource và dấu hiệu nhận diện database thực tế |
+| Changed default but still using old environment | Java code passes an explicit ID or an old factory is reused | Check `build` overloads and factory lifecycle |
+| Environment in Configuration is null | ID mismatch or missing environment selection config | Check requested ID and XML blocks |
+| Selected test but seeing dev data | Two blocks share the same URL or properties were overridden | Compare effective connection values |
+| Driver or URL error | Missing driver or placeholder not supplied properly | Check runtime classpath and properties set |
+| Connected but table missing | Empty database, wrong schema, or uninitialized | Check actual target and migration/schema |
+| XML element ordering error | Top-level component placed in wrong position | Check configuration structure |
+| Spring does not switch DataSource after editing environments | Actual DataSource is managed by Spring | Check beans, profiles, and integration factory |
+| Wrote via two factories but only one rolled back | Two independent transactions | Review multi-resource transaction design |
+| Environment ID is right but database is still wrong | ID is only a configuration label | Inspect DataSource and actual database identifiers |
 
-Khi điều tra, hãy đi theo thứ tự: **ai tạo factory, ID nào được yêu cầu, properties nào có hiệu lực, DataSource nào được tạo và database nào thực sự được truy cập**.
+When investigating, follow this sequence: **who creates the factory, which ID is requested, which properties take effect, which DataSource is created, and which database is actually accessed**.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Với `<environments default="dev">`, lời gọi `build(reader, "test")` chọn môi trường nào?
-2. Hai environment khác ID nhưng cùng JDBC URL có tách dữ liệu không?
-3. Properties truyền vào builder có ưu tiên thế nào so với file resource?
-4. Vì sao factory được build xong chưa chứng minh schema đã sẵn sàng?
-5. Có nên sửa environment của một factory đang dùng để định tuyến từng yêu cầu không?
-6. Environment ID có phải tên databaseId dùng để chọn biến thể SQL không?
-7. Trong ứng dụng MyBatis-Spring, vì sao sửa `default` trong XML có thể không đổi DataSource thực tế?
+1. Given `<environments default="dev">`, which environment does `build(reader, "test")` select?
+2. Do two environments with different IDs but the same JDBC URL isolate data?
+3. How does the precedence of properties passed to the builder compare to a resource file?
+4. Why does a successfully built factory not prove the schema is ready?
+5. Should you mutate the environment of an active factory to route individual requests?
+6. Is an environment ID the same as the `databaseId` used to select SQL variants?
+7. In a MyBatis-Spring application, why might editing `default` in XML not change the actual DataSource?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. Chọn `test`; ID truyền tường minh được dùng thay lựa chọn mặc định.
-2. Không tự tách. Đích dữ liệu phụ thuộc URL và các thuộc tính kết nối thực tế.
-3. Giá trị truyền qua API có ưu tiên cao hơn giá trị từ resource và các giá trị khai báo trực tiếp trong `<properties>`.
-4. Build chủ yếu tạo cấu hình; kết nối, quyền truy cập và khởi tạo schema cần được xác nhận riêng.
-5. Không. Nên thiết kế factory hoặc cơ chế định tuyến có phạm vi, tài nguyên và giao dịch rõ ràng.
-6. Không. Environment chọn bộ kết nối/giao dịch; databaseId hỗ trợ lựa chọn statement theo hệ quản trị.
-7. Thành phần tích hợp lấy DataSource và cơ chế giao dịch từ cấu hình Spring thay vì dùng lựa chọn environments của bootstrap MyBatis thuần.
+1. Selects `test`; the explicitly passed ID overrides the default selection.
+2. Not automatically. The data target depends on the actual URL and connection properties.
+3. Values passed via the API have higher precedence than values from resources and values declared directly inside `<properties>`.
+4. Building primarily constructs configuration; connectivity, permissions, and schema initialization must be verified separately.
+5. No. Design factories or routing mechanisms with clear scope, resources, and transactions.
+6. No. Environment selects the connection/transaction bundle; `databaseId` supports vendor-based statement selection.
+7. The integration component obtains the DataSource and transaction mechanism from Spring configuration instead of using plain MyBatis bootstrap's environments selection.
 
-Một cấu hình môi trường dễ kiểm soát phải giải thích được ba điều: **factory chọn bộ cấu hình nào, bộ đó nhận giá trị từ đâu và các giá trị ấy dẫn tới database nào**. Làm rõ ba điểm này giúp các Mapper và câu SQL phía trên hoạt động trong đúng ngữ cảnh dữ liệu đã dự kiến.
+A controllable environment configuration must clearly answer three things: **which configuration bundle the factory chooses, where that bundle gets its values, and which database those values lead to**. Clarifying these three points ensures the Mappers and SQL queries above it operate in the expected data context.

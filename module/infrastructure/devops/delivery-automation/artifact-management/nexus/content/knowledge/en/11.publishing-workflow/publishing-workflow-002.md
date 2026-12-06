@@ -1,103 +1,103 @@
-# Đặt phiên bản phát hành và phiên bản phát triển nhất quán
+# Setting Consistent Release and Development Versions
 
-> **Chương:** Quy trình xuất bản  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành, bao gồm hosted/proxy/group repository, Maven, npm, Docker registry, quyền truy cập, chính sách lưu giữ, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Publishing Workflow  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and control artifacts across build and release pipelines, including hosted/proxy/group repositories, Maven, npm, Docker registry, access control, retention policies, CI/CD, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phiên bản phát triển**, **ứng viên phát hành** và **bản phát hành ổn định**; xác định mục đích và điều kiện xuất bản từng loại.
-2. Đặt version theo quy tắc thống nhất cho **Maven**, **npm** và **Docker**, tôn trọng sự khác nhau giữa SNAPSHOT, prerelease, registry tag và digest.
-3. Liên kết version với **Git commit**, pipeline build, artifact checksum/image digest và hồ sơ phát hành để truy vết hoặc rollback.
-4. Thiết kế đích publish trong **Nexus hosted**, đường đọc qua **group/proxy**, cùng version policy, quyền truy cập và chính sách không ghi đè release.
-5. Tự động kiểm tra Git tag, version trong POM/package.json và artifact được CI/CD triển khai; phát hiện lỗi đặt version trùng hoặc dùng sai kênh phát hành.
+1. Distinguish **development versions**, **release candidates**, and **stable releases**; identify the purpose and publishing conditions for each type.
+2. Version artifacts consistently for **Maven**, **npm**, and **Docker**, respecting the differences among SNAPSHOT, prerelease, registry tags, and digests.
+3. Link versions to **Git commits**, build pipelines, artifact checksums/image digests, and release records for traceability or rollback.
+4. Design publish targets in **Nexus hosted**, read paths via **group/proxy**, along with version policies, access control, and non-overwrite release policies.
+5. Automatically validate Git tags, versions in POM/`package.json`, and artifacts deployed by CI/CD; detect duplicate version errors or wrong release channel usage.
 
-## 1. Vì sao phải thống nhất quy tắc version?
+## 1. Why Standardize Versioning Rules?
 
-Một CI pipeline có thể tạo JAR, package npm và Docker image. Các nhóm khác sử dụng artifact ấy ở nhiều thời điểm và môi trường. Một version đáng tin cậy phải trả lời được: đây là bản nào, được build từ commit nào, đã được kiểm thử chưa, tải ở repository nào, và sau này có lấy lại **đúng nội dung đã dùng** được không?
+A CI pipeline can produce JARs, npm packages, and Docker images. Other teams consume those artifacts at different times and across environments. A trustworthy version must answer: which release is this, which commit built it, has it been tested, which repository hosts it, and can **the exact content used** be retrieved later?
 
-Ví dụ, pipeline publish JAR cùng tọa độ `com.example:pricing-core:1.0.0` sau mỗi commit. Một nhóm tải sớm sẽ có bytes khác với nhóm tải muộn nếu Nexus cho ghi đè. Tương tự, Docker tag `latest` hoặc npm dist-tag `next` có thể được chuyển sang phiên bản mới bất cứ lúc nào. Nếu CD chỉ lưu tên tag, việc điều tra sự cố và rollback sẽ khó kiểm chứng.
+For example, if a pipeline publishes a JAR under the same coordinates `com.example:pricing-core:1.0.0` after every commit, a team downloading early gets different bytes than a team downloading later if Nexus allows overwrites. Similarly, a Docker `latest` tag or npm `next` dist-tag can be moved to a new version at any time. If CD only records the tag name, incident investigation and rollback become hard to verify.
 
-Cần tách ba lớp nhận diện:
+Three identification layers should be separated:
 
-| Lớp | Trả lời | Ví dụ |
+| Layer | Answers | Example |
 | --- | --- | --- |
-| **Version của component** | Đây là phát hành logic nào? | `2.4.0`, `2.4.0-rc.1`, `2.4.0-SNAPSHOT` |
-| **Nguồn và lần build** | Artifact đến từ mã nguồn/pipeline nào? | Git commit `abc1234`, CI run `build-4812` |
-| **Định danh nội dung** | Byte thực tế nào đã được lưu/triển khai? | SHA-256 của JAR hoặc Docker `sha256` digest |
+| **Component version** | Which logical release is this? | `2.4.0`, `2.4.0-rc.1`, `2.4.0-SNAPSHOT` |
+| **Source and build run** | Which source code/pipeline produced the artifact? | Git commit `abc1234`, CI run `build-4812` |
+| **Content identifier** | Which exact bytes were stored/deployed? | JAR SHA-256 or Docker `sha256` digest |
 
-**Quy tắc chính:** Một stable release phải gắn với nội dung đã được phê duyệt và không bị thay thế âm thầm. Version giúp con người hiểu vòng đời; checksum/digest và provenance giúp máy móc xác minh chính xác artifact.
+**Core rule:** A stable release must be tied to approved content and never silently replaced. Versions help humans understand the lifecycle; checksums/digests and provenance help machines verify the exact artifact.
 
-## 2. Ba trạng thái: development, prerelease và release
+## 2. Three States: Development, Prerelease, and Release
 
-| Trạng thái | Mục đích | Ví dụ | Kỳ vọng vận hành |
+| State | Purpose | Example | Operational expectation |
 | --- | --- | --- | --- |
-| **Development / snapshot** | Tích hợp thay đổi liên tục, chạy CI, thử nghiệm nội bộ | Maven `2.4.0-SNAPSHOT`; npm `2.4.0-dev.16` | Có thể có bản mới thường xuyên, cần nhận diện lần build và cleanup |
-| **Release candidate (RC)** | Đóng băng ứng viên cho kiểm thử tích hợp, QA, chấp thuận | `2.4.0-rc.1` | Giữ cố định nội dung ứng viên trong suốt quá trình đánh giá |
-| **Stable release** | Phân phối cho consumer/production theo hợp đồng hỗ trợ | `2.4.0` | Không ghi đè, lưu lâu đủ để rollback và kiểm toán |
+| **Development / snapshot** | Continuous integration of changes, CI runs, internal testing | Maven `2.4.0-SNAPSHOT`; npm `2.4.0-dev.16` | Frequent new builds possible; requires build identification and cleanup |
+| **Release candidate (RC)** | Freeze candidate for integration testing, QA, and sign-off | `2.4.0-rc.1` | Keep candidate content fixed throughout evaluation |
+| **Stable release** | Distribute to consumers/production under support contract | `2.4.0` | No overwrites; retain long enough for rollback and audit |
 
-Một chu kỳ ví dụ:
+An example lifecycle:
 
 ~~~text
 2.4.0-SNAPSHOT  ->  2.4.0-rc.1  ->  2.4.0  ->  2.4.1-SNAPSHOT
-                build thử      chốt release   tiếp tục phát triển
+                trial build     finalize       continue development
 ~~~
 
-Không mặc định rằng `-rc.1` đã là stable. Với Maven, một version không kết thúc bằng `-SNAPSHOT` thường thuộc nhóm release khi Nexus kiểm tra Maven version policy, nhưng **đạt điều kiện kỹ thuật của repository không đồng nghĩa đã được phê duyệt kinh doanh/QA**. Nếu không muốn candidate xuất hiện trong repository stable, dùng hosted riêng hoặc cơ chế staging/quy trình kiểm soát phù hợp với sản phẩm và edition.
+Do not assume `-rc.1` is already stable. In Maven, a version not ending in `-SNAPSHOT` typically falls under the release group when Nexus checks the Maven version policy, but **passing a repository's technical rule does not mean business/QA approval**. If candidates should not appear in the stable repository, use a separate hosted repo or staging/control workflow appropriate for your product and edition.
 
-### 2.1. Khi nào tăng MAJOR, MINOR, PATCH?
+### 2.1. When to Bump MAJOR, MINOR, or PATCH?
 
-Semantic Versioning (SemVer) là quy tắc tham khảo phổ biến:
+Semantic Versioning (SemVer) is a common reference rule:
 
-- **MAJOR** khi thay đổi API không tương thích theo hợp đồng công khai.
-- **MINOR** khi bổ sung khả năng tương thích ngược.
-- **PATCH** khi sửa lỗi nhưng giữ tương thích ngược.
+- **MAJOR** when making incompatible API changes under the public contract.
+- **MINOR** when adding backward-compatible functionality.
+- **PATCH** when making backward-compatible bug fixes.
 
-Ví dụ `2.3.2` → `2.3.3` khi vá lỗi; `2.3.2` → `2.4.0` khi thêm API tương thích; `2.3.2` → `3.0.0` khi phá vỡ hợp đồng. Tổ chức có thể chọn chiến lược khác, miễn là ghi rõ ý nghĩa của version và sử dụng nhất quán.
+For example, `2.3.2` → `2.3.3` for a bug fix; `2.3.2` → `2.4.0` for a compatible API addition; `2.3.2` → `3.0.0` when breaking the contract. An organization may choose another strategy, provided version semantics are clearly documented and consistently applied.
 
-**Chú ý:** npm áp dụng cấu trúc SemVer; Maven có cơ chế so sánh version và qualifier riêng, không phải bản sao hoàn toàn của thuật toán thứ tự SemVer. Docker tag còn có quy tắc ký tự và độ dài riêng. Không đưa nguyên văn mọi chuỗi SemVer vào Docker tag: ví dụ ký tự `+` trong build metadata SemVer không hợp lệ với tag Docker.
+**Note:** npm follows SemVer structure; Maven has its own version comparison and qualifier rules, not an exact copy of the SemVer ordering algorithm. Docker tags also have distinct character and length rules. Do not pass every SemVer string verbatim into a Docker tag: for instance, the `+` character in SemVer build metadata is invalid in Docker tags.
 
-## 3. Ánh xạ version cho Maven, npm và Docker
+## 3. Mapping Versions Across Maven, npm, and Docker
 
-| Mục đích | Maven | npm | Docker |
+| Purpose | Maven | npm | Docker |
 | --- | --- | --- | --- |
-| Build phát triển #16 | `2.4.0-SNAPSHOT` | `2.4.0-dev.16` | `2.4.0-dev.16-gabc1234` |
-| Ứng viên số 1 | `2.4.0-rc.1` | `2.4.0-rc.1` | `2.4.0-rc.1` |
-| Release ổn định | `2.4.0` | `2.4.0` | `2.4.0` |
-| Định danh đầy đủ | `groupId:artifactId:version` | `@scope/name@version` | `registry/team/image:tag` hoặc `@sha256:...` |
-| Nguồn publish | Maven hosted | npm hosted | Docker hosted registry |
-| Cần ghim nội dung | Bản release không ghi đè + checksum | Package version, integrity/lockfile | Digest từ registry |
+| Development build #16 | `2.4.0-SNAPSHOT` | `2.4.0-dev.16` | `2.4.0-dev.16-gabc1234` |
+| Candidate #1 | `2.4.0-rc.1` | `2.4.0-rc.1` | `2.4.0-rc.1` |
+| Stable release | `2.4.0` | `2.4.0` | `2.4.0` |
+| Full identifier | `groupId:artifactId:version` | `@scope/name@version` | `registry/team/image:tag` or `@sha256:...` |
+| Publish target | Maven hosted | npm hosted | Docker hosted registry |
+| Content pinning | Non-overwritable release + checksum | Package version, integrity/lockfile | Digest from registry |
 
-**Maven SNAPSHOT:** Maven deploy plugin có thể tạo các file timestamped khác nhau dưới một version logic, ví dụ `2.4.0-SNAPSHOT`. Consumer dùng metadata và update policy để chọn snapshot; bản đang resolve có thể thay đổi qua thời gian. Muốn tái hiện lỗi của một CI run, cần lưu bản snapshot cụ thể, checksum, Git SHA và pipeline ID.
+**Maven SNAPSHOT:** The Maven deploy plugin can generate distinct timestamped files under one logical version, e.g., `2.4.0-SNAPSHOT`. Consumers use metadata and update policies to pick a snapshot; the resolved artifact can change over time. To reproduce a failure from a CI run, record the specific timestamped snapshot, checksum, Git SHA, and pipeline ID.
 
-**npm prerelease:** `2.4.0-SNAPSHOT` về mặt cú pháp có thể là prerelease string hợp lệ, nhưng **npm không có hành vi Maven SNAPSHOT**. Nếu muốn publish sau mỗi build, đặt version mới như `2.4.0-dev.16`, `2.4.0-dev.17`. Phải bảo đảm hai job chạy song song không chọn trùng version.
+**npm prerelease:** `2.4.0-SNAPSHOT` may be syntactically valid as a prerelease string, but **npm has no Maven SNAPSHOT behavior**. To publish after each build, assign a new version like `2.4.0-dev.16`, `2.4.0-dev.17`. Ensure two parallel jobs do not pick the same version.
 
-**Docker tag:** Tag `2.4.0` thuận tiện để đọc nhưng có thể bị gán lại khi policy cho phép. Cần ghi digest sau khi push và dùng digest cho quá trình deploy yêu cầu nội dung bất biến. Với image đa kiến trúc, phân biệt digest manifest từng nền tảng và digest của image index/manifest list.
+**Docker tag:** Tag `2.4.0` is human-readable, but can be reassigned if policy allows. Record the digest after pushing and use the digest for deployments requiring immutable content. For multi-architecture images, distinguish each platform's manifest digest from the image index/manifest list digest.
 
-**Nhất quán không bắt buộc mọi component có cùng con số version.** Backend `2.4.0`, UI library `1.9.3` và worker `3.1.1` có thể phát hành chung qua một `releaseId` ghi rõ từng version/digest.
+**Consistency does not require every component to share the exact same version number.** Backend `2.4.0`, UI library `1.9.3`, and worker `3.1.1` can be released together via a `releaseId` recording each version/digest.
 
-## 4. Nguồn version trong Git và metadata build
+## 4. Source of Truth in Git and Build Metadata
 
-Một dự án nên có **nguồn version chuẩn** và một quy tắc tự động xác minh:
+A project should have a **canonical version source** and an automated verification rule:
 
-- **Maven:** version thực tế từ POM hiệu lực (`project.version`); cần xét parent và multi-module nếu có.
-- **npm:** version trong `package.json` và khóa dependency tương ứng trong `package-lock.json`.
-- **Docker:** image tag do CI sinh từ version của service cùng Git ref; không lấy giá trị tùy ý từ máy của người triển khai.
-- **Git:** tag release bảo vệ như `v2.4.0` chỉ tới **commit đã chốt**. CI phải xác minh tag, commit checkout và POM/package version khớp nhau.
+- **Maven:** effective version from the resolved POM (`project.version`); consider parent and multi-module setups if present.
+- **npm:** version in `package.json` and matching dependency locks in `package-lock.json`.
+- **Docker:** image tag generated by CI from the service version plus Git ref; never taken arbitrarily from an operator's machine.
+- **Git:** protected release tags like `v2.4.0` point only to the **finalized commit**. CI must verify that the tag, checked-out commit, and POM/package version match.
 
-| Metadata | Lưu điều gì? | Dùng ở đâu? |
+| Metadata | What is stored? | Where is it used? |
 | --- | --- | --- |
-| Git commit SHA | Mã nguồn chính xác được checkout | CI provenance, image OCI label, hồ sơ release |
-| Git release tag | Điểm phát hành được phê duyệt | Trigger pipeline release; đối chiếu version |
-| CI pipeline/job ID | Lần build và log kiểm thử | Báo cáo release, truy vết |
-| Component version | GAV Maven, npm package version, image tag | Repository Nexus và consumer |
-| Checksum / image digest | Nội dung artifact đã công bố | Verification, CD, rollback |
-| Release manifest | Tập version/digest đã triển khai chung | Staging/production, audit |
+| Git commit SHA | Exact checked-out source code | CI provenance, OCI image labels, release record |
+| Git release tag | Approved release point | Triggers release pipeline; version cross-check |
+| CI pipeline/job ID | Build execution and test logs | Release report, traceability |
+| Component version | Maven GAV, npm package version, image tag | Nexus repository and consumers |
+| Checksum / image digest | Published artifact content | Verification, CD, rollback |
+| Release manifest | Set of versions/digests deployed together | Staging/production, audit |
 
-Git tag **không tự bảo đảm** một JAR hay image được build từ đúng commit vì toolchain, dependencies và môi trường build còn ảnh hưởng. CI cần ghi nhận thông tin này và đối chiếu bytes được xuất bản.
+A Git tag **does not by itself prove** a JAR or image was built from that exact commit, because toolchains, dependencies, and build environments also affect output. CI must capture this metadata and verify published bytes.
 
-Ví dụ một bản ghi release cấp sản phẩm (đây là mẫu hồ sơ, không phải cấu hình bắt buộc của Nexus):
+Example product-level release record (this is a record template, not a required Nexus configuration):
 
 ~~~yaml
 releaseId: platform-2026.11.30
@@ -114,67 +114,67 @@ components:
     image: "registry.example.com/team/inventory-api@sha256:<digest-thuc-te>"
 ~~~
 
-Một `releaseId` có thể chứa nhiều component version khác nhau. Khi chuyển môi trường, phải dùng lại chính manifest đã được kiểm thử/chấp thuận thay vì hỏi registry “bây giờ latest là gì”.
+One `releaseId` can contain different component versions. When promoting across environments, reuse the exact manifest tested and approved rather than asking the registry "what is latest right now."
 
-## 5. Cấu hình Nexus tương ứng với vòng đời phát hành
+## 5. Nexus Configuration Aligned with the Release Lifecycle
 
-| Repository ví dụ | Format + type | Version/kênh phù hợp | Hành vi chủ đạo |
+| Example repository | Format + type | Appropriate version/channel | Primary behavior |
 | --- | --- | --- | --- |
-| `maven-snapshots` | Maven 2 + hosted | `-SNAPSHOT` | CI development publish; cleanup snapshot theo chính sách |
-| `maven-releases` | Maven 2 + hosted | Không có `-SNAPSHOT` | Release pipeline publish; ngăn redeploy cùng asset |
-| `maven-central-proxy` | Maven 2 + proxy | Dependency bên ngoài | Resolve/cache upstream, không nhận publish nội bộ |
-| `maven-public` | Maven 2 + group | Đọc cả nội bộ và proxy | Client resolve dependency qua một endpoint |
-| `npm-internal` | npm + hosted | Version prerelease và stable | CI publish package theo version và dist-tag |
-| `npm-proxy` / `npm-all` | npm + proxy / group | Dependency và package nội bộ | Tải qua endpoint được cấu hình |
-| `docker-internal` | Docker + hosted | Image theo CI build/tag | Push image, ghi digest |
-| `docker-proxy` / `docker-all` | Docker + proxy / group | Image bên ngoài/nội bộ | Pull/cache qua endpoint Docker phù hợp |
+| `maven-snapshots` | Maven 2 + hosted | `-SNAPSHOT` | CI development publish; policy-driven snapshot cleanup |
+| `maven-releases` | Maven 2 + hosted | Without `-SNAPSHOT` | Release pipeline publish; prevent asset redeploy |
+| `maven-central-proxy` | Maven 2 + proxy | External dependencies | Resolve/cache upstream; never accepts internal publish |
+| `maven-public` | Maven 2 + group | Reads both internal and proxy | Clients resolve dependencies via a single endpoint |
+| `npm-internal` | npm + hosted | Prerelease and stable versions | CI publishes packages by version and dist-tag |
+| `npm-proxy` / `npm-all` | npm + proxy / group | External dependencies and internal packages | Downloaded via configured endpoint |
+| `docker-internal` | Docker + hosted | Images per CI build/tag | Push images, record digests |
+| `docker-proxy` / `docker-all` | Docker + proxy / group | External/internal images | Pull/cache via appropriate Docker endpoint |
 
-Tên trong bảng là ví dụ, không phải cấu hình mặc định. **Publish vào hosted**, còn dependency được tải từ group hoặc proxy phù hợp. Không trộn các format Maven, npm, Docker trong cùng một group; Docker Registry API cần connector/host/port hoặc reverse proxy thích hợp.
+Names in the table are examples, not default configurations. **Publish to hosted**, while dependencies are fetched from the appropriate group or proxy. Do not mix Maven, npm, and Docker formats in the same group; the Docker Registry API requires an appropriate connector/host/port or reverse proxy.
 
-### 5.1. Version policy khác deployment/write policy
+### 5.1. Version Policy Differs from Deployment/Write Policy
 
-Với Maven hosted, thường có:
+For Maven hosted, options typically include:
 
-- `RELEASE`: chấp nhận version không phải `-SNAPSHOT`.
-- `SNAPSHOT`: chấp nhận `-SNAPSHOT`.
-- `MIXED`: chấp nhận cả hai khi quy trình thực sự cần.
+- `RELEASE`: accepts versions without `-SNAPSHOT`.
+- `SNAPSHOT`: accepts `-SNAPSHOT`.
+- `MIXED`: accepts both when a workflow genuinely needs it.
 
-**Deployment/write policy** là lớp cấu hình riêng: có cho ghi đè asset đã tồn tại hay không? `RELEASE` **không tự ngăn ghi đè**. Release đáng tin cậy cần thêm policy không redeploy (ví dụ tùy chọn chỉ cho ghi một lần theo phiên bản), quyền publish hạn chế và kiểm tra trong CI.
+**Deployment/write policy** is a separate configuration layer: are overwrites of existing assets allowed? `RELEASE` **does not automatically prevent overwrites**. Reliable releases also require a no-redeploy policy (e.g., write-once per version), restricted publish permissions, and CI checks.
 
-Với candidate `2.4.0-rc.1`, cần bổ sung policy nhóm sản phẩm: dù có thể qua quy tắc version `RELEASE`, nó vẫn không được coi là stable khi chưa phê duyệt.
+For candidate `2.4.0-rc.1`, add product-team policy: even though it passes the `RELEASE` version rule, it must not be treated as stable until approved.
 
-### 5.2. Quyền publish và retention
+### 5.2. Publish Permissions and Retention
 
-Tách credential **development publisher** và **release publisher**; chỉ release pipeline được kích hoạt từ Git ref bảo vệ mới có quyền ghi repository stable. Developer/CD thường chỉ cần quyền đọc. Secret nằm trong cơ chế quản lý của CI, không in ra log hay commit lên Git.
+Separate **development publisher** and **release publisher** credentials; only release pipelines triggered from protected Git refs should have write access to the stable repository. Developers/CD typically only need read access. Keep secrets in CI secret management—never print them in logs or commit them to Git.
 
-Bản phát triển/snapshot thường có retention ngắn, còn release phải giữ theo vòng đời hỗ trợ, nhu cầu rollback và quy định quản trị. Proxy cache có thể cleanup độc lập; group không phải kho chứa bản sao vật lý của mọi member. Các tác vụ xóa/compact blob và sao lưu metadata/database + blob store phải được thực hiện qua phương án Nexus hỗ trợ, tránh can thiệp trực tiếp filesystem.
+Development/snapshot builds usually have short retention, whereas releases must be kept long enough for active deployments, rollback needs, and governance rules. Proxy caches can be cleaned up independently; groups do not physically copy all members' storage. Blob deletion/compaction and metadata/database + blob store backups must use Nexus-supported methods, avoiding direct filesystem manipulation.
 
-## 6. Luồng từ phát triển đến production
+## 6. Flow from Development to Production
 
 ~~~mermaid
 flowchart TD
-    A["Git commit phát triển"] --> B["CI test + kiểm tra quality gate"]
-    B --> C["Publish bản phát triển lên hosted"]
-    C --> D["Kiểm thử tích hợp"]
-    D --> E["Chọn commit và version ứng viên"]
-    E --> F["Release pipeline theo Git ref bảo vệ"]
-    F --> G["Build/package và kiểm thử release"]
-    G --> H["Publish stable vào hosted phù hợp"]
-    H --> I["Lưu GAV, npm version, checksum/digest, CI ID"]
-    I --> J["Deploy staging đúng artifact"]
-    J --> K{"Đạt phê duyệt?"}
-    K -->|Đạt| L["Deploy production cùng nội dung"]
-    K -->|Không| M["Dừng, chọn ứng viên khác"]
-    L --> N["Giữ release để rollback"]
+    A["Development Git commit"] --> B["CI tests + quality gate checks"]
+    B --> C["Publish dev build to hosted"]
+    C --> D["Integration testing"]
+    D --> E["Select candidate commit & version"]
+    E --> F["Release pipeline on protected Git ref"]
+    F --> G["Build/package and release tests"]
+    G --> H["Publish stable to appropriate hosted"]
+    H --> I["Store GAV, npm version, checksum/digest, CI ID"]
+    I --> J["Deploy exact artifact to staging"]
+    J --> K{"Approved?"}
+    K -->|Passed| L["Deploy same content to production"]
+    K -->|No| M["Stop, pick another candidate"]
+    L --> N["Retain release for rollback"]
 ~~~
 
-**Build một lần, deploy nhiều môi trường**: Staging và production phải tiêu thụ cùng một bộ artifact đã kiểm thử. Nếu tổ chức yêu cầu phê duyệt *trước* khi đưa dữ liệu vào release hosted, có thể dùng kho staging và cơ chế promotion/copy **được edition/format hỗ trợ**, bảo toàn bytes; không mặc định mọi Nexus có chức năng promote giống nhau.
+**Build once, deploy to multiple environments**: Staging and production must consume the exact same tested artifact set. If the organization requires approval *before* data enters the release hosted repo, a staging repo and promotion/copy mechanism **supported by the edition/format** can be used while preserving bytes; do not assume every Nexus edition has identical promotion features.
 
-Một release pipeline cần chặn sớm các tình huống: Git tag không khớp version trong POM/package.json; release version đã tồn tại; user không có quyền; quality gate thất bại; checksum/digest sau upload không khớp bản được chấp thuận.
+A release pipeline should fail fast on: Git tag mismatching POM/`package.json` version; release version already existing; unauthorized user; failed quality gate; post-upload checksum/digest mismatching the approved artifact.
 
-## 7. Ví dụ Maven: phát triển SNAPSHOT, phát hành release
+## 7. Maven Example: Developing SNAPSHOT, Releasing Stable
 
-Dự án Maven có `groupId=com.example.platform`, `artifactId=pricing-client`. Khi đang phát triển, `pom.xml` có `<version>2.4.0-SNAPSHOT</version>`. Đích publish cần khai báo rõ:
+A Maven project has `groupId=com.example.platform`, `artifactId=pricing-client`. During development, `pom.xml` has `<version>2.4.0-SNAPSHOT</version>`. Publish targets must be explicitly declared:
 
 ~~~xml
 <distributionManagement>
@@ -189,52 +189,52 @@ Dự án Maven có `groupId=com.example.platform`, `artifactId=pricing-client`. 
 </distributionManagement>
 ~~~
 
-Khi `project.version` kết thúc `-SNAPSHOT`, Maven deploy sử dụng `snapshotRepository`; sau khi version được chốt thành `2.4.0`, nó dùng `repository`. Maven `settings.xml` ở CI cần có `<server>` với ID khớp và secret tương ứng; `mirror`/group dùng để **tải dependency**, không thay `distributionManagement`.
+When `project.version` ends with `-SNAPSHOT`, Maven deploy uses `snapshotRepository`; once finalized to `2.4.0`, it uses `repository`. CI's Maven `settings.xml` needs `<server>` entries with matching IDs and secrets; `mirror`/groups are for **downloading dependencies**, not replacing `distributionManagement`.
 
-Ví dụ kiểm thử và publish trên CI đã có Maven settings:
+Example testing and publishing on CI with Maven settings configured:
 
 ~~~bash
 mvn -B -s /secure/ci-settings.xml clean verify
 mvn -B -s /secure/ci-settings.xml deploy
 ~~~
 
-Lệnh `deploy` cũng thực thi các phase trước nó theo Maven lifecycle. Hai lệnh minh họa gate rồi publish; pipeline thật có thể cấu hình tránh build/kiểm thử hai lần nhưng vẫn giữ gate trước publish.
+The `deploy` command also executes preceding Maven lifecycle phases. Two commands illustrate gating then publishing; real pipelines can configure steps to avoid building/testing twice while still enforcing the gate before publish.
 
-Khi chốt release `2.4.0`:
+When cutting release `2.4.0`:
 
-1. Cập nhật POM và các module phụ thuộc để effective version là `2.4.0`, kiểm thử thay đổi.
-2. Commit version release, gắn tag bảo vệ `v2.4.0` vào **đúng commit** được phép phát hành.
-3. CI xác nhận tag/version/commit, chạy kiểm thử và publish lên Maven release hosted chỉ một lần.
-4. Lưu GAV, SHA-256 của JAR/POM cần thiết, commit và pipeline run.
-5. Sau phát hành, chuyển nhánh phát triển sang `2.4.1-SNAPSHOT` hoặc `2.5.0-SNAPSHOT` theo kế hoạch.
+1. Update the POM and dependent modules so the effective version is `2.4.0`, and test the changes.
+2. Commit the release version, and attach protected tag `v2.4.0` to the **exact authorized commit**.
+3. CI verifies tag/version/commit, runs tests, and publishes once to the Maven release hosted repo.
+4. Record GAV, SHA-256 of required JAR/POM, commit, and pipeline run.
+5. After release, advance the development branch to `2.4.1-SNAPSHOT` or `2.5.0-SNAPSHOT` as planned.
 
-Có thể dùng Maven Versions Plugin để hỗ trợ chỉnh POM trong quy trình quản lý phiên bản (các lệnh sau **sửa working tree**, cần review và commit trước tag):
+The Maven Versions Plugin can help update POMs in a versioning workflow (the commands below **modify the working tree** and must be reviewed and committed before tagging):
 
 ~~~bash
 mvn -B versions:set -DnewVersion=2.4.0 -DgenerateBackupPoms=false
 mvn -B versions:commit
 ~~~
 
-Chọn version plugin và khả năng chạy trên multi-module theo chuẩn tổ chức; đừng chạy trên checkout CI tạm rồi gắn tag mà không lưu thay đổi version vào Git. Với SNAPSHOT, muốn tái hiện chính xác lần build, lưu thêm tọa độ timestamped/metadata đã resolve và checksum; chỉ ghi `2.4.0-SNAPSHOT` chưa đủ vì nó có thể được cập nhật.
+Choose the plugin version and multi-module handling per organizational standards; never run this on a temporary CI checkout and tag without committing version changes back to Git. For SNAPSHOTs, to reproduce an exact build, also record the resolved timestamped coordinates/metadata and checksum; recording `2.4.0-SNAPSHOT` alone is insufficient because it can update.
 
-## 8. Ví dụ npm: prerelease có version riêng, stable đi qua kênh đã duyệt
+## 8. npm Example: Unique Versions for Prereleases, Approved Channels for Stable
 
-Giả sử frontend library `@example/ui-kit` đang chuẩn bị `2.4.0`. npm dùng **SemVer** và quản lý thêm **dist-tag** (như `next`, `latest`). Hai khái niệm không được nhầm:
+Suppose frontend library `@example/ui-kit` is preparing `2.4.0`. npm uses **SemVer** and additionally manages **dist-tags** (such as `next`, `latest`). Do not confuse the two concepts:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Property | Example | Meaning |
 | --- | --- | --- |
-| Package version | `@example/ui-kit@2.4.0-dev.16` | Một version cụ thể, cần không trùng với lần publish khác |
-| Prerelease version | `2.4.0-rc.1` | Một ứng viên cụ thể để QA |
-| Stable version | `2.4.0` | Bản chính thức theo hợp đồng phát hành |
-| Dist-tag `next` | Trỏ tới `2.4.0-dev.16` | Alias có thể thay đổi khi publish bản thử mới |
-| Dist-tag `latest` | Trỏ tới `2.4.0` | Kênh mặc định thường dùng, **không phải** checksum hay bằng chứng QA |
+| Package version | `@example/ui-kit@2.4.0-dev.16` | A specific version; must not collide with other publishes |
+| Prerelease version | `2.4.0-rc.1` | A specific candidate for QA |
+| Stable version | `2.4.0` | Official version under release contract |
+| Dist-tag `next` | Points to `2.4.0-dev.16` | Mutable alias updated when new trial builds are published |
+| Dist-tag `latest` | Points to `2.4.0` | Common default channel; **not** a checksum or QA proof |
 
-### 8.1. Publish bản phát triển
+### 8.1. Publishing Development Builds
 
-Mỗi lần CI publish một npm package mới, phải chọn một version chưa được dùng; ví dụ pipeline build #16 tạo `2.4.0-dev.16`:
+Each time CI publishes a new npm package, it must pick an unused version; e.g., pipeline build #16 produces `2.4.0-dev.16`:
 
 ~~~bash
-# Chạy trong checkout CI dùng secret/token của npm hosted.
+# Run in CI checkout using secret/token for npm hosted.
 npm version 2.4.0-dev.16 --no-git-tag-version
 npm ci
 npm test
@@ -243,13 +243,13 @@ npm publish \
   --tag next
 ~~~
 
-Lệnh `npm version --no-git-tag-version` cập nhật metadata trong working tree mà không tự tạo Git tag; nó không thay quy trình lưu nguồn version. CI cần ghi nhận package version cuối, commit SHA và build ID vào manifest. Trong các nhánh chạy song song, dùng build counter/chuỗi định danh duy nhất để tránh hai job đều chọn `2.4.0-dev.16`.
+`npm version --no-git-tag-version` updates metadata in the working tree without creating a Git tag; it does not replace saving the canonical version source. CI must log the final package version, commit SHA, and build ID in the manifest. On parallel branches, use a build counter/unique identifier so two jobs never both pick `2.4.0-dev.16`.
 
-Dùng `--tag next` để bản đang phát triển không vô tình thay `latest`. Một ứng dụng muốn dùng bản cụ thể nên pin `@example/ui-kit@2.4.0-dev.16` hoặc lockfile chính xác; dùng alias `next` có thể cho kết quả khác ở lần cài sau.
+Use `--tag next` so in-development builds do not accidentally move `latest`. Applications wanting a specific build should pin `@example/ui-kit@2.4.0-dev.16` or an exact lockfile; relying on the `next` alias can yield different results on subsequent installs.
 
-### 8.2. Publish stable
+### 8.2. Publishing Stable
 
-Trong commit release đã chốt, `package.json` phải có `"version": "2.4.0"` và lockfile liên quan phải nhất quán; CI phải đối chiếu với Git ref như `v2.4.0`. Sau khi chạy đầy đủ quality gate:
+In the finalized release commit, `package.json` must have `"version": "2.4.0"` and the lockfile must be consistent; CI must validate against the Git ref such as `v2.4.0`. After all quality gates pass:
 
 ~~~bash
 npm ci
@@ -259,13 +259,13 @@ npm publish \
   --tag latest
 ~~~
 
-Ví dụ sử dụng `latest` khi đây là kênh stable đã được tổ chức quy định. Một tổ chức khác có thể dùng dist-tag theo hệ thống sản phẩm riêng, nhưng phải chọn có chủ đích. Nếu stable version `2.4.0` đã tồn tại, pipeline cần dừng và điều tra thay vì tự xóa/tái publish; hành vi cho phép unpublish và publish lại phụ thuộc registry/version/chính sách Nexus.
+This example uses `latest` when it is the organization's designated stable channel. Another organization may use dist-tags per its own product scheme, but must choose intentionally. If stable version `2.4.0` already exists, the pipeline must halt and investigate rather than auto-deleting/republishing; whether unpublish and republish are permitted depends on the registry/version/Nexus policy.
 
-**Không chép token thật vào `.npmrc` được commit.** Dùng CI secret, registry URL và scope đúng. Khi consumer chạy `npm ci`, kiểm tra lockfile và URL khóa bên trong: thay CLI `--registry` không chắc thay được mọi URL `resolved` đã có.
+**Never copy real tokens into a committed `.npmrc`.** Use CI secrets, proper registry URLs, and scopes. When consumers run `npm ci`, check the lockfile and embedded resolved URLs: overriding `--registry` on the CLI may not override all existing `resolved` URLs.
 
-## 9. Ví dụ Docker: đặt tag dễ hiểu và deploy theo digest
+## 9. Docker Example: Clear Tags and Digest-Based Deployment
 
-Giả sử image `inventory-api` được CI đẩy lên Docker hosted registry:
+Suppose image `inventory-api` is pushed by CI to a Docker hosted registry:
 
 ~~~text
 registry.example.com/team/inventory-api:2.4.0-dev.16-gabc1234
@@ -273,9 +273,9 @@ registry.example.com/team/inventory-api:2.4.0-rc.1
 registry.example.com/team/inventory-api:2.4.0
 ~~~
 
-Với bản phát triển, tag gồm version mục tiêu, build ID và short Git SHA giúp truy vết. Với stable, tag `2.4.0` dễ nhìn, nhưng CD nên dùng **digest** đã xác minh.
+For development builds, tags containing target version, build ID, and short Git SHA aid traceability. For stable, tag `2.4.0` is readable, but CD should use the verified **digest**.
 
-Ví dụ release pipeline (cần thay registry, version và Git SHA thật):
+Example release pipeline (substitute real registry, version, and Git SHA):
 
 ~~~bash
 REGISTRY=registry.example.com
@@ -288,47 +288,47 @@ docker build \
   --label "org.opencontainers.image.revision=$GIT_SHA" \
   -t "$IMAGE:$VERSION" .
 
-# Ví dụ CI có DOCKER_USER/DOCKER_TOKEN lấy từ secret manager.
+# Example where CI provides DOCKER_USER/DOCKER_TOKEN from a secret manager.
 printf '%s' "$DOCKER_TOKEN" | \
   docker login "$REGISTRY" -u "$DOCKER_USER" --password-stdin
 
 docker push "$IMAGE:$VERSION"
 
-# Nếu môi trường có Docker Buildx, đọc digest trên registry sau push:
+# If Docker Buildx is available, inspect the digest on the registry after push:
 docker buildx imagetools inspect "$IMAGE:$VERSION"
 ~~~
 
-Cần ghi `sha256` digest được registry trả về (manifest hoặc manifest index phù hợp) vào release manifest. Việc dùng `docker buildx imagetools inspect` phụ thuộc phiên bản Docker/Buildx và quyền truy cập; không mặc định output có cùng cú pháp với mọi công cụ.
+Record the `sha256` digest returned by the registry (appropriate manifest or manifest index) in the release manifest. Using `docker buildx imagetools inspect` depends on the Docker/Buildx version and access rights; do not assume identical output syntax across all tools.
 
-Khi triển khai:
+When deploying:
 
 ~~~text
-# Ví dụ giá trị định danh đã được CD ghi nhận:
+# Example identifier recorded by CD:
 registry.example.com/team/inventory-api@sha256:<digest-da-kiem-chung>
 ~~~
 
-Staging và production phải sử dụng **cùng image digest** nếu mục tiêu là “build một lần, deploy nhiều lần”. Đừng build lại từ Git tag ở mỗi môi trường. Hai lần build từ cùng commit vẫn có thể khác bytes bởi base image, timestamp, dependency hoặc công cụ build.
+Staging and production must use **the same image digest** if the goal is "build once, deploy many times." Never rebuild from the Git tag in each environment. Two builds from the same commit can still differ in bytes due to base images, timestamps, dependencies, or build tools.
 
-**Docker tag khác npm dist-tag:** Docker `latest` chỉ là tag image thông thường; npm `latest` là dist-tag trỏ tới một package version. Cả hai đều có thể thay đổi và đều không thay thế việc ghim định danh nội dung khi triển khai production.
+**Docker tag vs. npm dist-tag:** Docker `latest` is just an ordinary image tag; npm `latest` is a dist-tag pointing to a package version. Both are mutable and neither replaces pinning a content identifier for production deployments.
 
-## 10. Các cổng kiểm soát version trong CI/CD
+## 10. Version Control Gates in CI/CD
 
-Phần lớn lỗi version có thể chặn trước khi upload. Một release pipeline nên kiểm tra những điều kiện sau:
+Most versioning errors can be blocked before upload. A release pipeline should check:
 
-| Điểm kiểm tra | Khi chạy development | Khi chạy release ổn định |
+| Checkpoint | During development runs | During stable release runs |
 | --- | --- | --- |
-| Git ref | Nhánh/commit được phép | Tag/commit phát hành được bảo vệ |
-| Version trong source | SNAPSHOT hoặc prerelease theo quy tắc | Version stable đúng Git tag |
-| Build ID | Có định danh phân biệt từng bản | Có pipeline ID và provenance gắn vào release |
-| Chất lượng | Test/quét theo policy nhánh | Tất cả quality gate trước publish |
-| Đích Nexus | Hosted dev/snapshot đúng format | Hosted release với credential chuyên dụng |
-| Collision | SNAPSHOT xử lý theo policy; npm prerelease phải unique | **Từ chối overwrite** cùng release version/content path |
-| Output | Ghi version + commit + checksum/digest | Ghi release manifest được chấp thuận |
-| CD | Dev/test, có thể cập nhật thường xuyên | Staging → production trên cùng artifact |
+| Git ref | Authorized branch/commit | Protected release tag/commit |
+| Version in source | SNAPSHOT or prerelease per rules | Stable version matching Git tag |
+| Build ID | Identifier distinguishing each build | Pipeline ID and provenance attached to release |
+| Quality | Tests/scans per branch policy | All quality gates before publish |
+| Nexus target | Format-appropriate dev/snapshot hosted | Release hosted with dedicated credentials |
+| Collision | SNAPSHOT handled per policy; npm prerelease must be unique | **Reject overwrites** of same release version/content path |
+| Output | Record version + commit + checksum/digest | Record approved release manifest |
+| CD | Dev/test, can update frequently | Staging → production using the exact same artifact |
 
-### 10.1. Ví dụ kiểm tra Git tag khớp Maven POM
+### 10.1. Example Check Matching Git Tag with Maven POM
 
-Đoạn Bash sau dùng cho một thư viện Maven có version cấp root. Nó giả định biến `CI_GIT_TAG` đã được pipeline lấy từ ref Git **đáng tin cậy** và checkout đúng commit:
+The Bash snippet below applies to a Maven library with a root-level version. It assumes `CI_GIT_TAG` was populated by the pipeline from a **trusted** Git ref and checked out at the exact commit:
 
 ~~~bash
 set -eu
@@ -362,20 +362,20 @@ fi
 echo "Release version verified"
 ~~~
 
-Phiên bản Maven Help Plugin trong ví dụ cần được kiểm chứng/pin theo chuẩn tổ chức. Với **multi-module**, cần kiểm tra version của **từng module được publish**, không chỉ root project. Quy tắc nhận diện prerelease thực tế nên là một validator rõ ràng phù hợp chiến lược version đã chọn; biểu thức ví dụ không phải bộ phân tích SemVer đầy đủ.
+The Maven Help Plugin version in this example must be verified/pinned per organizational standards. For **multi-module** projects, check the version of **every published module**, not just the root project. Real prerelease detection rules should be an explicit validator suited to your chosen versioning strategy; the example pattern is not a full SemVer parser.
 
-Đối với npm, CI đọc `package.json` bằng Node.js:
+For npm, CI reads `package.json` using Node.js:
 
 ~~~bash
 PACKAGE_VERSION="$(node -p "require('./package.json').version")"
 echo "Package version: $PACKAGE_VERSION"
 ~~~
 
-So sánh version này với tag Git hoặc release metadata đã được duyệt; kiểm tra lockfile và registry endpoint trước `npm publish`. Docker image tag phải được **sinh từ cùng metadata release**, sau push so sánh version/commit label với manifest và lưu digest.
+Compare this version with the Git tag or approved release metadata; verify the lockfile and registry endpoint before `npm publish`. Docker image tags must be **derived from the same release metadata**; after pushing, compare version/commit labels against the manifest and store the digest.
 
-### 10.2. Lưu release manifest sau khi xuất bản
+### 10.2. Storing the Release Manifest After Publication
 
-Một manifest tối thiểu gồm:
+A minimal manifest includes:
 
 ~~~text
 Release ID:        platform-2026.11.30
@@ -390,44 +390,44 @@ Quality gates:     <ket-qua-kiem-thu>
 Approval:          <tham-chieu-phe-duyet-neu-co>
 ~~~
 
-Với npm, ghi package version và integrity; với Docker, ghi registry URL, tag và digest. Hồ sơ nên có chính sách quyền đọc/ghi và retention rõ ràng. **Không ghi mật khẩu/token vào manifest hay build log.**
+For npm, record package version and integrity; for Docker, record registry URL, tag, and digest. Records should have clear read/write permissions and retention policies. **Never record passwords/tokens in manifests or build logs.**
 
-## 11. Quyền, lưu giữ và khả năng rollback
+## 11. Permissions, Retention, and Rollback Capability
 
-**Quyền publish:** CI development chỉ ghi vào hosted dev/snapshot; CI release có credential riêng và chỉ hoạt động từ ref được bảo vệ. Người sử dụng thư viện/CD có quyền đọc group/hosted phù hợp. Việc chỉ đặt tên repository `maven-releases` không tự bảo vệ artifact nếu ACL hoặc write policy cho phép ghi đè.
+**Publish permissions:** Development CI writes only to dev/snapshot hosted repos; release CI has separate credentials and runs only from protected refs. Library consumers/CD have read permissions on the appropriate group/hosted repo. Merely naming a repository `maven-releases` does not protect artifacts if ACLs or write policies permit overwrites.
 
-**Retention:** Maven snapshots, npm prerelease và image build thử nghiệm có thể dọn theo thời gian hoặc số bản cần giữ. Release cần giữ đủ lâu cho các phiên bản đang chạy, quy trình rollback, hỗ trợ khách hàng hoặc kiểm toán. Proxy cache có quy tắc lưu giữ riêng. Không xóa artifact chỉ vì đã nhiều ngày không được tải: một bản production đang hoạt động có thể không phải tải lại trong thời gian dài.
+**Retention:** Maven snapshots, npm prereleases, and trial image builds can be cleaned up by age or count. Releases must be kept long enough for active deployments, rollback workflows, customer support, or audits. Proxy caches have separate retention rules. Do not delete an artifact solely because it has not been downloaded for many days: a running production version may not need to be re-downloaded for a long time.
 
-**Rollback:** Khi phát hành `2.5.0` lỗi, CD chọn lại GAV/version/npm package đã lưu hoặc Docker digest của `2.4.0` và đối chiếu nội dung. Không build lại từ tag cũ rồi mặc định bytes giống nhau; nên dùng bản đã được Nexus giữ. Nếu artifact cũ không còn và chỉ có tên version trong manifest, rollback có thể không thực hiện được.
+**Rollback:** When `2.5.0` has a defect, CD selects the stored GAV/version/npm package or Docker digest of `2.4.0` and verifies content. Do not rebuild from the old tag assuming bytes will be identical; use what Nexus retained. If the old artifact is gone and only a version name remains in the manifest, rollback may be impossible.
 
-**Backup:** Volume bền vững khác bản backup; cần sao lưu nhất quán dữ liệu blob và metadata/database theo hướng dẫn đúng phiên bản Nexus, có kiểm thử restore. Cleanup/xóa asset ở mức logic có thể chưa thu hồi dung lượng blob vật lý ngay, tùy tác vụ bảo trì/compaction; không tự xóa blob bằng lệnh hệ điều hành.
+**Backup:** A persistent volume is not a backup; back up blobs and metadata/database consistently following the instructions for your exact Nexus version, and test restores. Logical cleanup/asset deletion may not immediately reclaim physical blob space, depending on maintenance/compaction tasks; never delete blobs manually via OS commands.
 
-## 12. Các lỗi version thường gặp
+## 12. Common Versioning Failures
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra và xử lý |
+| Symptom | Possible cause | Investigation and remediation |
 | --- | --- | --- |
-| Maven SNAPSHOT deploy vào release bị từ chối | `project.version` có `-SNAPSHOT` nhưng URL/version policy là RELEASE | Kiểm tra POM, `distributionManagement` và hosted đích |
-| Maven release deploy lần hai bị từ chối | Write policy không cho redeploy, artifact đã tồn tại | Xem commit, checksum và nguyên nhân; thường tạo version mới |
-| Maven consumer vẫn lấy snapshot cũ | Local Maven cache, snapshot metadata/update policy | Thử runner sạch/`-U`, xem timestamped snapshot và Nexus group |
-| npm báo version đã tồn tại | Hai CI job chọn trùng prerelease version hoặc release đã publish | Cấp version duy nhất, giữ log collision, không xóa bản cũ tùy tiện |
-| Consumer npm nhận bản dev ngoài ý muốn | Prerelease publish bằng `--tag latest` hoặc consumer dùng dist-tag biến động | Kiểm tra `npm dist-tag`, lockfile và policy kênh |
-| Production dùng image khác dù tên tag không đổi | Docker tag bị push lại, CD không ghim digest | Xác minh image digest ở registry và manifest deploy |
-| Git tag `v2.4.0` nhưng JAR có version `2.5.0-SNAPSHOT` | Pipeline bỏ kiểm tra source version/checkout ref | Chặn từ gate so sánh Git tag và POM |
-| Nhiều nhóm đụng tọa độ/version | Không có namespace/`groupId`/scope/image path và hợp đồng version | Chuẩn hóa định danh package, tăng version đúng quy trình |
-| Không thể rollback | Artifact cũ đã cleanup hoặc thiếu digest/checksum | Kiểm tra retention, release manifest và backup/restore |
-| `401/403` lúc publish | Credential hoặc role sai, hoặc CI gọi nhầm endpoint | Kiểm tra auth, hosted target và quyền write |
-| `404` khi tải dependency | Group thiếu hosted member, GAV sai, cache/upstream lỗi | Kiểm tra group, proxy, POM/npm registry và cache |
-| Build cùng commit nhưng bytes khác nhau giữa staging/production | Build lại từng môi trường, toolchain/dependency thay đổi | Dùng artifact đã publish, giữ checksum/digest và deploy lại đúng bản |
+| Maven SNAPSHOT deploy to release rejected | `project.version` has `-SNAPSHOT` but URL/version policy is RELEASE | Check POM, `distributionManagement`, and target hosted repo |
+| Second Maven release deploy rejected | Write policy forbids redeploy; artifact exists | Check commit, checksum, and cause; usually cut a new version |
+| Maven consumer still gets old snapshot | Local Maven cache, snapshot metadata/update policy | Try clean runner/`-U`, inspect timestamped snapshots and Nexus group |
+| npm reports version already exists | Two CI jobs picked the same prerelease version or release already published | Assign unique versions, keep collision logs, do not delete old releases casually |
+| npm consumer receives unintended dev build | Prerelease published with `--tag latest` or consumer tracks volatile dist-tag | Check `npm dist-tag`, lockfile, and channel policy |
+| Production runs different image despite same tag | Docker tag repushed; CD did not pin digest | Verify image digest in registry and deploy manifest |
+| Git tag `v2.4.0` but JAR version is `2.5.0-SNAPSHOT` | Pipeline skipped source version/checkout ref check | Block at gate comparing Git tag and POM |
+| Teams collide on coordinates/versions | Missing namespace/`groupId`/scope/image path and version contract | Standardize package naming and bump versions properly |
+| Cannot roll back | Old artifact cleaned up or missing digest/checksum | Check retention, release manifest, and backup/restore |
+| `401/403` on publish | Wrong credentials/role, or CI targeted wrong endpoint | Check auth, hosted target, and write permissions |
+| `404` when downloading dependency | Group missing hosted member, wrong GAV, cache/upstream error | Check group, proxy, POM/npm registry, and cache |
+| Same commit produces different bytes across staging/prod | Rebuilt per environment; toolchain/dependencies changed | Reuse published artifact, keep checksum/digest, redeploy exact artifact |
 
-Khi điều tra, ghi **Git ref, version thực tế, repository URL, CI run, HTTP status/message và checksum/digest**. Không sửa tất cả policy cùng lúc hoặc cấp quyền admin chỉ để một lệnh publish chạy qua.
+During investigation, record **Git ref, actual version, repository URL, CI run, HTTP status/message, and checksum/digest**. Do not edit all policies at once or grant admin permissions just to make a publish command succeed.
 
-## 13. Bài thực hành: chuẩn hóa phát hành cho ba định dạng
+## 13. Hands-On Exercise: Standardizing Releases for Three Formats
 
-**Bối cảnh:** Đội phát triển có thư viện Java `pricing-client`, package npm `@example/ui-kit` và dịch vụ Docker `inventory-api`. CI chạy mỗi commit; công ty muốn release `2.4.0` với bằng chứng rõ ràng để staging/production dùng cùng nội dung.
+**Context:** A development team owns Java library `pricing-client`, npm package `@example/ui-kit`, and Docker service `inventory-api`. CI runs on every commit; the company wants to release `2.4.0` with clear evidence so staging/production run identical content.
 
-### Nhiệm vụ A — lập bảng quy tắc
+### Task A — Fill in the Rules Table
 
-Điền version phù hợp và các endpoint:
+Fill in appropriate versions and endpoints:
 
 | Component | Development build #16 | RC #1 | Stable release |
 | --- | --- | --- | --- |
@@ -435,58 +435,58 @@ Khi điều tra, ghi **Git ref, version thực tế, repository URL, CI run, HTT
 | npm `@example/ui-kit` | ? | ? | ? |
 | Docker `inventory-api` | ? | ? | ? |
 
-**Gợi ý:** Maven `2.4.0-SNAPSHOT` → `2.4.0-rc.1` → `2.4.0`; npm `2.4.0-dev.16` → `2.4.0-rc.1` → `2.4.0`; Docker `2.4.0-dev.16-gabc1234` → `2.4.0-rc.1` → `2.4.0`, kèm digest riêng ở mỗi bản.
+**Hint:** Maven `2.4.0-SNAPSHOT` → `2.4.0-rc.1` → `2.4.0`; npm `2.4.0-dev.16` → `2.4.0-rc.1` → `2.4.0`; Docker `2.4.0-dev.16-gabc1234` → `2.4.0-rc.1` → `2.4.0`, with a distinct digest per build.
 
-### Nhiệm vụ B — thiết kế pipeline
+### Task B — Design the Pipeline
 
-1. Vẽ luồng Git commit/tag → CI quality gate → Nexus hosted → staging → production và xác định thời điểm chốt artifact.
-2. Chọn hosted Maven/npm/Docker để publish; chọn group/proxy cho client đọc dependency. Giải thích vì sao không publish vào group.
-3. Viết quy tắc kiểm tra Git tag khớp POM/package.json và image tag; từ chối release version bị trùng.
-4. Ghi release manifest gồm GAV/package/version/image digest, Git SHA, CI run, checksum và trạng thái QA.
-5. Thiết kế quyền publish riêng cho development và release, retention cho snapshot/prerelease và phương án rollback bằng artifact cũ.
+1. Diagram the flow Git commit/tag → CI quality gate → Nexus hosted → staging → production and identify when the artifact is finalized.
+2. Select Maven/npm/Docker hosted repos for publishing; select group/proxy for clients reading dependencies. Explain why not to publish to a group.
+3. Write rules verifying Git tags match POM/`package.json` and image tags; reject duplicate release versions.
+4. Record a release manifest with GAV/package/version/image digest, Git SHA, CI run, checksum, and QA status.
+5. Design separate publish permissions for development vs. release, retention for snapshots/prereleases, and a rollback plan using older artifacts.
 
-### Nhiệm vụ C — xử lý lỗi trong môi trường lab
+### Task C — Troubleshoot Errors in a Lab Environment
 
-- CI định deploy `2.4.0-SNAPSHOT` lên `maven-releases`.
-- npm prerelease `2.4.0-dev.16` được publish với `--tag latest`.
-- CD pull Docker `inventory-api:latest` thay vì digest đã duyệt.
+- CI attempts to deploy `2.4.0-SNAPSHOT` to `maven-releases`.
+- npm prerelease `2.4.0-dev.16` is published with `--tag latest`.
+- CD pulls Docker `inventory-api:latest` instead of an approved digest.
 
-Với mỗi tình huống, hãy chỉ ra lỗi cấu hình/version, tác động có thể xảy ra và gate CI/CD ngăn tái diễn. Chỉ thao tác trên artifact lab; không xóa hoặc overwrite dữ liệu production để thực hành.
+For each scenario, identify the config/version mistake, potential impact, and CI/CD gate preventing recurrence. Operate only on lab artifacts; never delete or overwrite production data for practice.
 
-### Biên bản nghiệm thu
+### Acceptance Record
 
-| Trường | Dữ liệu cần ghi |
+| Field | Data to record |
 | --- | --- |
-| Component và version | Maven GAV / npm name@version / Docker tag |
-| Vòng đời | Development, RC hay stable |
-| Git ref | Commit SHA, tag hoặc branch |
-| CI | Job ID, test/scan/approval theo policy |
-| Nexus | Hosted đích, group đọc, quyền publish |
-| Bất biến | Checksum JAR/npm integrity/Docker digest |
-| Triển khai | Staging và production dùng đúng artifact nào |
-| Rollback | Phiên bản/digest cũ còn giữ và tải lại được |
-| Storage/backup | Retention policy và phép thử restore |
+| Component and version | Maven GAV / npm name@version / Docker tag |
+| Lifecycle | Development, RC, or stable |
+| Git ref | Commit SHA, tag, or branch |
+| CI | Job ID, test/scan/approval per policy |
+| Nexus | Target hosted, read group, publish permissions |
+| Immutability | JAR checksum/npm integrity/Docker digest |
+| Deployment | Exact artifact used by staging and production |
+| Rollback | Old version/digest retained and re-downloadable |
+| Storage/backup | Retention policy and restore test |
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Khác biệt giữa Maven `2.4.0-SNAPSHOT`, `2.4.0-rc.1` và `2.4.0` là gì?
-2. Vì sao `versionPolicy=RELEASE` không tự cấm ghi đè bản release?
-3. npm dist-tag `latest` khác package version `2.4.0` như thế nào?
-4. Vì sao npm development publish cần version không trùng giữa các CI run?
-5. Vì sao Docker tag `2.4.0` chưa bảo đảm production dùng cùng bytes với staging?
-6. Git tag `v2.4.0` có đủ chứng minh một image được build từ đúng commit không?
-7. Nếu các component phát hành chung nhưng có version khác nhau, hồ sơ nào xác định tập artifact được triển khai?
-8. Khi release mới lỗi, vì sao rollback nên dùng artifact/digest đã lưu thay vì build lại source cũ?
-9. Vì sao không nên xóa snapshot/release còn cần cho debug, hỗ trợ và rollback?
-10. Khi Maven consumer vẫn thấy SNAPSHOT cũ, cần kiểm tra cache và metadata nào?
-11. Mối liên hệ giữa source version, Git ref, CI run, Nexus hosted và checksum/digest là gì?
-12. Cần bổ sung bước kiểm soát nào nếu một CI job có thể publish cùng release version hai lần?
+1. What are the differences among Maven `2.4.0-SNAPSHOT`, `2.4.0-rc.1`, and `2.4.0`?
+2. Why does `versionPolicy=RELEASE` not automatically prohibit overwriting a release?
+3. How does npm dist-tag `latest` differ from package version `2.4.0`?
+4. Why do npm development publishes need non-colliding versions across CI runs?
+5. Why does Docker tag `2.4.0` not guarantee production runs the same bytes as staging?
+6. Is Git tag `v2.4.0` sufficient proof that an image was built from that exact commit?
+7. When components release together with different versions, which record defines the deployed artifact set?
+8. When a new release fails, why should rollback use the stored artifact/digest instead of rebuilding old source?
+9. Why shouldn't snapshots/releases still needed for debugging, support, and rollback be deleted?
+10. When a Maven consumer still sees an old SNAPSHOT, which caches and metadata should be checked?
+11. How do source version, Git ref, CI run, Nexus hosted, and checksum/digest relate?
+12. What control step must be added if a CI job could publish the same release version twice?
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **Development, RC và stable** có yêu cầu version, kiểm thử, quyền và retention khác nhau; phân loại ngay từ Git/CI trước khi publish.
-- **Maven SNAPSHOT** có cơ chế timestamp/metadata riêng; **npm prerelease** cần version riêng và dist-tag chỉ là alias; **Docker tag** có thể thay đổi nên cần lưu digest.
-- **Nhất quán là có quy tắc và truy vết**, không bắt buộc tất cả component tăng cùng một version. Release manifest gắn những component thực sự đi cùng một lần triển khai.
-- **CI publish vào hosted**, consumer đọc từ group/proxy đúng format. Version policy, deployment/write policy và quyền truy cập phải phối hợp để bảo vệ stable release.
-- **Một stable release phải có bằng chứng nguồn gốc và định danh nội dung**: Git SHA, CI run, GAV/npm version, checksum/digest; không ghi đè cùng version sau khi đã phát hành.
-- **Build một lần, deploy nhiều môi trường bằng đúng artifact**. Retention, backup nhất quán và thử restore giúp khôi phục khi cần.
+- **Development, RC, and stable** have different version, testing, permission, and retention requirements; classify them in Git/CI before publishing.
+- **Maven SNAPSHOT** has timestamp/metadata mechanics; **npm prereleases** need unique versions and dist-tags are only aliases; **Docker tags** are mutable, so store digests.
+- **Consistency means rules and traceability**, not forcing every component to share identical version numbers. A release manifest binds the components actually deployed together.
+- **CI publishes to hosted**, while consumers read from format-appropriate groups/proxies. Version policies, deployment/write policies, and permissions must work together to protect stable releases.
+- **A stable release requires provenance evidence and a content identifier**: Git SHA, CI run, GAV/npm version, checksum/digest; never overwrite the same version after release.
+- **Build once, deploy across environments using the exact same artifact.** Retention, consistent backups, and restore testing enable recovery when needed.

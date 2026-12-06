@@ -1,34 +1,34 @@
-# Phân biệt host sở hữu biến với nơi tác vụ được thực thi
+# Distinguishing the Variable-Owning Host from Where a Task Executes
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Ansible, một play chọn các host bằng thuộc tính `hosts`. Mặc định, task chạy trên từng host được chọn. Nhưng với `delegate_to`, một task có thể được thực thi trên một máy khác, chẳng hạn control node, load balancer, database hoặc máy điều phối. Khi đó cần phân biệt **host gốc của task** với **host thực thi task**.
+In Ansible, a play selects hosts via the `hosts` attribute. By default, tasks run on each selected host. However, with `delegate_to`, a task can execute on another machine—such as the control node, a load balancer, a database, or an orchestration host. In that situation, you must distinguish the **original host of the task** from the **host executing the task**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt host được chọn trong play, host sở hữu ngữ cảnh task và host thực thi khi dùng `delegate_to`.
-- Giải thích vai trò của `inventory_hostname`, `hostvars` và các connection variables trong ngữ cảnh delegation.
-- Dùng `delegate_to` và `local_action` cho thao tác cần chạy ở máy khác.
-- Hiểu kết quả `register`, facts và `delegate_facts` được gán cho host nào.
-- Sử dụng `run_once`, `serial` và `throttle` đúng mục tiêu, tránh chạy lặp hoặc ghi đè dữ liệu khi nhiều host cùng delegate tới một đích.
-- Nhận biết action không thể delegate, host đích không có trong inventory và khác biệt giữa dữ liệu inventory với facts runtime.
-- Thiết kế quy trình điều phối nhiều host như đưa máy ra khỏi load balancer, triển khai từng node, kiểm tra và đưa máy trở lại.
+- Distinguish hosts selected in the play, the host owning task context, and the executing host when using `delegate_to`.
+- Explain the roles of `inventory_hostname`, `hostvars`, and connection variables in a delegation context.
+- Use `delegate_to` and `local_action` for operations that must run on another machine.
+- Understand which host receives `register` results, facts, and `delegate_facts`.
+- Use `run_once`, `serial`, and `throttle` purposefully, avoiding duplicate runs or data overwrites when multiple hosts delegate to one target.
+- Identify actions that cannot be delegated, target hosts absent from inventory, and differences between inventory data and runtime facts.
+- Design multi-host orchestration workflows such as removing a machine from a load balancer, deploying node by node, verifying health, and returning the machine to service.
 
-Chủ đề này thuộc module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**, tập trung tự động hóa cấu hình hạ tầng qua inventory, kết nối, playbook, module và biến Jinja2; phối hợp roles, collections, Vault, kiểm thử trước khi chạy và vận hành nhiều máy nhất quán.
+This topic belongs to the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** module, focusing on infrastructure configuration automation via inventory, connections, playbooks, modules, and Jinja2 variables; coordinating roles, collections, Vault, pre-run validation, and consistent multi-machine operations.
 
-## 1. Hai câu hỏi khác nhau: task thuộc về ai và task chạy ở đâu?
+## 1. Two different questions: who owns the task and where does it run?
 
-Giả sử play nhắm tới nhóm `web` gồm `web01` và `web02`. Mỗi host cần được cập nhật cấu hình, nhưng trước khi cập nhật phải yêu cầu load balancer tạm ngừng gửi traffic đến host đó. Load balancer là máy khác với web server.
+Suppose a play targets the `web` group containing `web01` and `web02`. Each host needs a configuration update, but before updating, the load balancer must temporarily stop sending traffic to that host. The load balancer is a different machine from the web servers.
 
-Nếu task quản lý load balancer dùng `delegate_to: lb01`:
+If the load-balancer management task uses `delegate_to: lb01`:
 
-- **Host gốc (original host / inventory host):** host đang được xử lý trong play, ví dụ `web01`.
-- **Host delegate (delegated host):** máy mà task được chuyển tới để thực thi, ví dụ `lb01`.
-- **`inventory_hostname`:** vẫn là tên host gốc `web01` khi task chạy trong ngữ cảnh host đó.
-- **Nơi thực thi module:** `lb01`, vì task được delegate tới máy này.
-- **Địa chỉ/kết nối của task:** lấy thông tin connection phù hợp với host delegate.
+- **Original host / inventory host:** the host currently being processed in the play, e.g., `web01`.
+- **Delegated host:** the machine the task is sent to for execution, e.g., `lb01`.
+- **`inventory_hostname`:** remains the original host `web01` while the task runs in that host's context.
+- **Module execution location:** `lb01`, because the task is delegated to that machine.
+- **Task address/connection:** retrieves connection details appropriate for the delegated host.
 
-`delegate_to` không đổi danh sách host của play. Nó chỉ thay đổi nơi thực thi **task cụ thể**.
+`delegate_to` does not change the play's host list. It only changes where a **specific task** runs.
 
 ```text
 Play: hosts: web
@@ -37,32 +37,32 @@ Inventory:
   web02
   lb01
 
-Ansible xử lý host gốc web01
+Ansible processes original host web01
   inventory_hostname = web01
           |
-          | task có delegate_to: lb01
+          | task has delegate_to: lb01
           v
-  Module được thực thi trên lb01
+  Module executes on lb01
           |
-          | task hoàn tất
+          | task completes
           v
-  Luồng task của web01 tiếp tục
+  Task flow for web01 continues
 
-Sau đó Ansible xử lý host gốc web02
+Then Ansible processes original host web02
   inventory_hostname = web02
           |
-          | cùng task có delegate_to: lb01
+          | same task with delegate_to: lb01
           v
-  Module cũng được thực thi trên lb01
+  Module also executes on lb01
 ```
 
-Điểm cuối rất quan trọng: task delegate tới cùng một máy vẫn có thể được chạy **một lần cho mỗi host gốc**. Delegation không tự có nghĩa là chỉ chạy một lần.
+That final point is critical: a task delegated to the same machine can still execute **once per original host**. Delegation does not automatically mean running once.
 
-## 2. inventory_hostname và hostvars trong ngữ cảnh delegation
+## 2. inventory_hostname and hostvars in a delegation context
 
-### 2.1. inventory_hostname vẫn là host gốc
+### 2.1. inventory_hostname remains the original host
 
-Trong play:
+In a play:
 
 ```yaml
 - name: Quan sat host goc va host thuc thi
@@ -75,9 +75,9 @@ Trong play:
         msg: "Host goc: {{ inventory_hostname }}"
 ```
 
-Nếu play đang xử lý `web01`, giá trị là `web01`. Khi task có `delegate_to: lb01`, `inventory_hostname` vẫn chỉ host gốc; nó không tự biến thành `lb01`.
+If the play is processing `web01`, the value is `web01`. When a task sets `delegate_to: lb01`, `inventory_hostname` still refers to the original host; it does not automatically become `lb01`.
 
-Có thể truyền định danh host gốc vào lệnh chạy trên máy delegate:
+You can pass the original host's identifier to commands running on the delegated machine:
 
 ```yaml
 - name: Bao load balancer rut host goc khoi pool
@@ -89,28 +89,28 @@ Có thể truyền định danh host gốc vào lệnh chạy trên máy delegat
   delegate_to: lb01
 ```
 
-Lệnh trên được thực thi trên `lb01`, nhưng đối tượng bị disable là host gốc, ví dụ `web01`.
+This command runs on `lb01`, while the target being disabled is the original host, such as `web01`.
 
-### 2.2. hostvars truy cập dữ liệu theo tên inventory
+### 2.2. hostvars accesses data by inventory name
 
-`hostvars` cho phép đọc biến của một host theo tên inventory:
+`hostvars` lets you read a host's variables by its inventory name:
 
 ```jinja2
 {{ hostvars['web01']['ansible_host'] }}
 {{ hostvars['lb01']['ansible_host'] }}
 ```
 
-Khi task chạy cho `web01` và được delegate đến `lb01`, nếu cần một giá trị inventory của host gốc, có thể viết rõ:
+When a task runs for `web01` and is delegated to `lb01`, if you need an inventory value belonging to the original host, write it explicitly:
 
 ```jinja2
 {{ hostvars[inventory_hostname]['app_port'] }}
 ```
 
-Cách viết này dễ hiểu hơn việc mặc định giả định mọi biến đều vẫn lấy từ host ban đầu trong ngữ cảnh delegated. Một số biến đặc biệt và connection options được phân giải theo host đích của delegation. Vì vậy, khi biến có cùng tên được khai báo ở cả host gốc và host delegate, hãy xác định nguồn rõ ràng qua `hostvars`.
+This notation is clearer than blindly assuming every variable still comes from the original host in a delegated context. Certain special variables and connection options resolve against the delegation target host. Therefore, when a variable with the same name is defined on both the original host and the delegated host, specify the source explicitly via `hostvars`.
 
-### 2.3. ansible_host không phải inventory_hostname
+### 2.3. ansible_host is not inventory_hostname
 
-Ví dụ inventory:
+Example inventory:
 
 ```yaml
 all:
@@ -127,9 +127,9 @@ all:
           ansible_user: lbadmin
 ```
 
-`inventory_hostname` trên task gốc là `web01`, còn `ansible_host` là địa chỉ connection. Khi delegate tới `lb01`, connection variables như `ansible_host`, `ansible_user`, connection plugin, become và các tùy chọn liên quan được lấy theo ngữ cảnh host delegate.
+`inventory_hostname` on the original task is `web01`, whereas `ansible_host` is the connection address. When delegating to `lb01`, connection variables such as `ansible_host`, `ansible_user`, connection plugin, `become`, and related options are resolved in the delegated host's context.
 
-Nếu lệnh trên load balancer cần địa chỉ backend của web server, hãy tham chiếu rõ ràng:
+If a command on the load balancer needs the web server's backend address, reference it explicitly:
 
 ```yaml
 - name: Dang ky backend tren load balancer
@@ -142,11 +142,11 @@ Nếu lệnh trên load balancer cần địa chỉ backend của web server, h�
   delegate_to: lb01
 ```
 
-Không dùng `ansible_host` không định danh trong tình huống này rồi mặc định nó là địa chỉ backend; biến connection có thể đang phản ánh host được delegate.
+Do not use an unqualified `ansible_host` in this situation assuming it is the backend address; the connection variable may reflect the delegated host.
 
-## 3. delegate_to: chuyển task sang host khác
+## 3. delegate_to: shifting a task to another host
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```yaml
 - name: Thuc hien thao tac tren load balancer
@@ -157,19 +157,19 @@ Cú pháp cơ bản:
   delegate_to: lb01
 ```
 
-Task nằm trong play của nhóm host nào vẫn tuân theo phạm vi play đó. Với mỗi host gốc, Ansible xử lý task; module chạy trên host delegate.
+A task remains within the play's host group scope. For each original host, Ansible processes the task; the module runs on the delegated host.
 
-Những trường hợp thường dùng:
+Common use cases:
 
-| Nhu cầu | Host gốc | Host delegate |
+| Requirement | Original host | Delegated host |
 | --- | --- | --- |
-| Tạm loại một web node khỏi pool | Web node đang rollout | Load balancer |
-| Đăng ký backend sau khi deploy | Web node vừa sẵn sàng | Load balancer |
-| Gửi thông báo tổng hợp | Host trong play | Control node |
-| Gọi API điều phối triển khai | Host được xử lý | Máy chạy API/automation gateway |
-| Cập nhật DNS hoặc service registry | Host ứng dụng | Máy quản lý DNS/registry |
+| Temporarily remove a web node from pool | Web node being rolled out | Load balancer |
+| Register backend after deploy | Newly ready web node | Load balancer |
+| Send aggregated notification | Host in play | Control node |
+| Call deployment orchestration API | Host being processed | API/automation gateway host |
+| Update DNS or service registry | Application host | DNS/registry management host |
 
-### 3.1. Delegate tới localhost
+### 3.1. Delegating to localhost
 
 ```yaml
 - name: Ghi nhan host dang duoc rollout tren control node
@@ -183,11 +183,11 @@ Những trường hợp thường dùng:
   changed_when: false
 ```
 
-Lệnh được chạy trên control node (qua local connection tương ứng), nhưng chuỗi truyền vào vẫn được tạo từ host gốc. Nên dùng `delegate_to: localhost` cho thao tác thực sự cần chạy ở control node, như cập nhật một file điều phối cục bộ hoặc gọi công cụ đã cài ở máy điều khiển.
+The command executes on the control node (via the corresponding local connection), while the passed string is still constructed from the original host. Use `delegate_to: localhost` for operations that genuinely need to run on the control node, such as updating a local orchestration file or invoking a tool installed on the controller.
 
-### 3.2. local_action là dạng viết tắt
+### 3.2. local_action is a shorthand form
 
-Có thể viết tương đương với `delegate_to: localhost` bằng `local_action`:
+You can write the equivalent of `delegate_to: localhost` using `local_action`:
 
 ```yaml
 - name: Chay lenh tren control node
@@ -200,31 +200,31 @@ Có thể viết tương đương với `delegate_to: localhost` bằng `local_a
   changed_when: false
 ```
 
-`local_action` là cú pháp rút gọn cho action chạy local. Với playbook mới, `delegate_to: localhost` thường giúp biểu đạt nơi thực thi rõ ràng và nhất quán với các delegation khác. Không dùng cả hai cách cùng một task.
+`local_action` is shorthand syntax for running an action locally. For new playbooks, `delegate_to: localhost` usually expresses execution location more clearly and stays consistent with other delegations. Do not use both on the same task.
 
-### 3.3. Không phải action nào cũng có thể delegate
+### 3.3. Not every action can be delegated
 
-Một số action không cần kết nối tới managed node nên không thể delegate theo nghĩa chuyển quá trình thực thi, ví dụ:
+Some actions do not require a connection to a managed node and therefore cannot be delegated in the sense of shifting execution—for example:
 
 - `ansible.builtin.debug`.
-- `ansible.builtin.include_tasks` và một số action include/import.
+- `ansible.builtin.include_tasks` and certain include/import actions.
 - `ansible.builtin.add_host`.
 
-Các action này được xử lý ở control node hoặc tại tầng điều khiển Ansible. Thêm `delegate_to` vào chúng không biến chúng thành lệnh chạy trên host khác. Khi cần thực thi một lệnh ở host delegate, dùng module có connection thực sự như `command`, `shell`, `uri`, `copy`, `template` hoặc module phù hợp với dịch vụ đích.
+These actions are processed on the control node or within Ansible's control layer. Adding `delegate_to` to them does not turn them into commands executing on another host. When you need to run a command on a delegated host, use a connection-aware module such as `command`, `shell`, `uri`, `copy`, `template`, or a module tailored to the target service.
 
-## 4. Biến được phân giải thế nào khi task delegate?
+## 4. How are variables resolved when a task is delegated?
 
-Đây là phần cần hiểu kỹ nhất khi viết playbook nhiều host.
+This is the most important part to understand thoroughly when writing multi-host playbooks.
 
-Trong task delegated:
+In a delegated task:
 
-- `inventory_hostname` vẫn là host gốc.
-- Các connection variables và tùy chọn thực thi như `ansible_host`, `ansible_user`, `ansible_connection`, `become`/connection context và interpreter được phân giải theo host delegate khi thích hợp.
-- Biến từ host gốc không tự động trở thành biến của host delegate.
-- Nếu cần dữ liệu riêng của host gốc, tham chiếu tường minh qua `hostvars[inventory_hostname]`.
-- Nếu cần dữ liệu của host delegate, có thể tham chiếu `hostvars['lb01']` hoặc biến được phân giải trong delegated context.
+- `inventory_hostname` remains the original host.
+- Connection variables and execution options such as `ansible_host`, `ansible_user`, `ansible_connection`, `become`/connection context, and interpreter are resolved for the delegated host where appropriate.
+- Variables from the original host do not automatically become variables of the delegated host.
+- If you need data specific to the original host, reference it explicitly via `hostvars[inventory_hostname]`.
+- If you need data from the delegated host, you can reference `hostvars['lb01']` or variables resolved in the delegated context.
 
-Ví dụ minh họa hai nguồn dữ liệu:
+Example illustrating both data sources:
 
 ```yaml
 - name: Gui backend cua host goc toi load balancer
@@ -236,21 +236,21 @@ Ví dụ minh họa hai nguồn dữ liệu:
   delegate_to: lb01
 ```
 
-Trong ví dụ này, `hostvars[inventory_hostname]` luôn trỏ đến host gốc, còn task dùng connection đến `lb01`.
+In this example, `hostvars[inventory_hostname]` always points to the original host, while the task uses the connection to `lb01`.
 
-Để tránh xung đột tên, hãy đặt biến có namespace rõ ràng:
+To avoid name collisions, give variables clear namespaces:
 
-- `web_backend_address` và `web_backend_port` trên group/host web.
-- `lb_api_endpoint` và `lb_api_user` trên host/group load balancer.
-- `deployment_environment` ở nơi quản lý môi trường.
+- `web_backend_address` and `web_backend_port` on web group/hosts.
+- `lb_api_endpoint` and `lb_api_user` on load balancer host/group.
+- `deployment_environment` where environment config is managed.
 
-Khi viết task delegation, không nên dựa vào biến không rõ nguồn nếu cùng tên xuất hiện ở cả hai host.
+When writing delegated tasks, do not rely on unqualified variable names if the same name exists on both hosts.
 
-## 5. Kết quả register thuộc về host nào?
+## 5. Which host owns register results?
 
-`register` lưu kết quả của task theo host gốc đang được xử lý trong play, dù task được thực thi ở host delegate.
+`register` saves the task result under the original host being processed in the play, even when the task executes on a delegated host.
 
-Ví dụ:
+Example:
 
 ```yaml
 - name: Lay trang thai load balancer
@@ -268,19 +268,19 @@ Ví dụ:
     msg: "{{ inventory_hostname }}: {{ lb_status.stdout }}"
 ```
 
-Với `web01`, kết quả được lưu dưới ngữ cảnh host `web01`; khi play xử lý `web02`, task thực hiện trên `lb01` lần nữa và kết quả của host `web02` nằm trong ngữ cảnh host `web02`.
+For `web01`, the result is stored under host `web01`'s context; when the play processes `web02`, the task runs on `lb01` again and `web02`'s result lands in host `web02`'s context.
 
-Có thể tham chiếu kết quả theo host qua `hostvars` ở task sau trong cùng lượt chạy, nhưng phải bảo đảm host đó đã thực thi task và biến đã được tạo:
+You can reference results by host via `hostvars` in later tasks of the same run, provided that host executed the task and created the variable:
 
 ```jinja2
 {{ hostvars['web01']['lb_status']['stdout'] }}
 ```
 
-Nếu `web01` chưa chạy đến task register hoặc task bị skipped, không nên giả định `lb_status.stdout` tồn tại.
+If `web01` has not yet run the `register` task or the task was skipped, do not assume `lb_status.stdout` exists.
 
-### 5.1. Lỗi phổ biến: ghi đè một file chung
+### 5.1. Common mistake: overwriting a shared file
 
-Giả sử mỗi host trong group web delegate về localhost để ghi cùng một file:
+Suppose each host in the `web` group delegates to `localhost` to write to the same file:
 
 ```yaml
 - name: Ghi thong tin backend vao mot file chung
@@ -291,16 +291,16 @@ Giả sử mỗi host trong group web delegate về localhost để ghi cùng m�
   delegate_to: localhost
 ```
 
-Vì play tasks thường chạy song song qua nhiều fork, nhiều host có thể cùng sửa một file trên localhost. Điều này tạo race condition hoặc kết quả không ổn định, đặc biệt với task copy/template ghi toàn bộ file. Delegation không tự tuần tự hóa các task.
+Because play tasks normally run concurrently across multiple forks, multiple hosts can edit the same file on `localhost` simultaneously. This creates race conditions or unstable results, especially with `copy`/`template` tasks writing the entire file. Delegation does not automatically serialize tasks.
 
-Các cách xử lý:
+Ways to handle this:
 
-- Dùng một task tổng hợp với `run_once: true` và loop trên danh sách host.
-- Dùng `throttle: 1` để giới hạn đồng thời của task delegated khi thiết kế phù hợp.
-- Tách thành play riêng chạy trên localhost và dùng `hostvars`/`groups` để tổng hợp dữ liệu.
-- Ghi file riêng theo host nếu không cần một file chung.
+- Use a single aggregating task with `run_once: true` and loop over the host list.
+- Use `throttle: 1` to cap concurrency of the delegated task where appropriate.
+- Separate into a dedicated play running on `localhost` and use `hostvars`/`groups` to aggregate data.
+- Write separate per-host files if a single shared file is not required.
 
-Ví dụ tổng hợp trên localhost:
+Example aggregation on `localhost`:
 
 ```yaml
 - name: Tao danh sach backend mot lan tren control node
@@ -318,15 +318,15 @@ Ví dụ tổng hợp trên localhost:
           {% endfor %}
 ```
 
-Đây là một play riêng trên localhost, không phải task delegated. Cách này thường dễ kiểm soát hơn khi mục tiêu là tạo một file tổng hợp từ toàn bộ inventory.
+This is a separate play on `localhost`, not a delegated task. This pattern is usually easier to control when generating a combined file from the entire inventory.
 
-## 6. delegate_facts: facts được gán cho host nào?
+## 6. delegate_facts: which host gets the facts?
 
-Mặc định, facts được thu thập bởi một task delegated thường được gán cho **host gốc** (`inventory_hostname`), không phải host đã thực sự tạo ra facts.
+By default, facts gathered by a delegated task are attached to the **original host** (`inventory_hostname`), not the host that actually produced the facts.
 
-Nếu muốn facts thuộc về host delegate, dùng `delegate_facts: true`.
+To attach facts to the delegated host instead, set `delegate_facts: true`.
 
-Ví dụ: play nhắm nhóm ứng dụng, nhưng cần thu thập facts từ nhóm database:
+Example: a play targets the application group, yet needs to gather facts from the database group:
 
 ```yaml
 - name: Thu thap facts database tu play web
@@ -341,31 +341,31 @@ Ví dụ: play nhắm nhóm ứng dụng, nhưng cần thu thập facts từ nh�
       run_once: true
 ```
 
-Kết quả: facts thu thập từ `db01` được lưu cho `db01`, không gán nhầm vào `web01` hoặc `web02`. Sau đó có thể đọc:
+Result: facts gathered from `db01` are saved to `db01` rather than mistakenly assigned to `web01` or `web02`. Afterward, you can read:
 
-`run_once: true` tránh lặp vòng lặp database cho từng web host khi play chạy trong một batch. Nếu thêm `serial`, `run_once` chạy một lần trên mỗi batch; cần thiết kế điều kiện play-wide riêng nếu mục tiêu là chỉ thu thập đúng một lần cho toàn bộ play.
+`run_once: true` avoids repeating the database loop for every web host when the play runs in a single batch. If `serial` is added, `run_once` runs once per batch; a separate play-wide condition is needed if the goal is strictly gathering once for the entire play.
 
 ```jinja2
 {{ hostvars['db01']['ansible_facts']['distribution'] }}
 ```
 
-Điều kiện: database host phải tồn tại trong inventory, có connection hợp lệ, Python phù hợp với setup trên managed node và việc thu thập facts phải thành công.
+Prerequisites: the database host must exist in inventory, have a valid connection, have compatible Python for `setup` on the managed node, and fact gathering must succeed.
 
-So sánh:
+Comparison:
 
-| Cấu hình | Facts được gán cho |
+| Configuration | Facts assigned to |
 | --- | --- |
-| Task setup delegated, không đặt `delegate_facts` (mặc định false) | Host gốc của task |
-| Task setup delegated, `delegate_facts: true` | Host được delegate tới |
-| Task không thu thập facts | Không có facts mới được tạo |
+| Delegated `setup` task without `delegate_facts` (default `false`) | Original host of the task |
+| Delegated `setup` task with `delegate_facts: true` | Host delegated to |
+| Task that does not gather facts | No new facts created |
 
-`delegate_facts` điều chỉnh nơi gán **facts**, không thay đổi `inventory_hostname` hay biến host sở hữu task. Cũng không nên nhầm với `register`: kết quả register và facts có quy tắc lưu trữ khác nhau.
+`delegate_facts` adjusts where **facts** are assigned; it does not change `inventory_hostname` or the task-owning host. Do not confuse it with `register`: `register` results and facts follow different storage rules.
 
-## 7. run_once: chỉ chạy một lần trong phạm vi batch
+## 7. run_once: running only once within batch scope
 
-`delegate_to` một mình không giới hạn số lần chạy. Nếu play nhắm 20 web host và task delegate tới cùng một load balancer, mặc định task có thể chạy 20 lần — một lần theo mỗi host gốc.
+`delegate_to` alone does not limit execution count. If a play targets 20 web hosts and a task delegates to the same load balancer, by default the task can run 20 times—once per original host.
 
-Khi thao tác chỉ cần thực hiện một lần trong batch, dùng `run_once: true`:
+When an operation only needs to run once per batch, use `run_once: true`:
 
 ```yaml
 - name: Tao mot release marker tren control node
@@ -379,11 +379,11 @@ Khi thao tác chỉ cần thực hiện một lần trong batch, dùng `run_once
   changed_when: false
 ```
 
-`run_once` chạy task trên host đầu tiên của batch hiện tại; nếu kết hợp `delegate_to`, module được thực thi trên host delegate. Kết quả và facts của task được áp dụng cho các host trong batch theo semantics của Ansible.
+`run_once` runs the task on the first host of the current batch; when combined with `delegate_to`, the module runs on the delegated host. Task results and facts are applied to hosts in the batch per Ansible semantics.
 
-### 7.1. run_once và serial: cẩn trọng
+### 7.1. run_once and serial: caution
 
-Nếu play dùng:
+If a play uses:
 
 ```yaml
 - name: Rolling deployment
@@ -396,9 +396,9 @@ Nếu play dùng:
       run_once: true
 ```
 
-Với `serial: 2`, `run_once` được chạy một lần cho **mỗi batch**, không nhất thiết một lần toàn play. Nếu play có 10 host, có thể có 5 batch và task run_once chạy 5 lần.
+With `serial: 2`, `run_once` runs once **per batch**, not necessarily once for the entire play. With 10 hosts, there can be 5 batches and the `run_once` task runs 5 times.
 
-Nếu yêu cầu đúng một lần trên toàn bộ tập host của play, có thể chọn host đầu tiên rõ ràng:
+If strictly once across the entire play host set is required, you can select the first host explicitly:
 
 ```yaml
 - name: Execute a play-wide operation once
@@ -409,13 +409,13 @@ Nếu yêu cầu đúng một lần trên toàn bộ tập host của play, có 
   when: inventory_hostname == ansible_play_hosts_all[0]
 ```
 
-Cách này cần kiểm tra danh sách host thực tế, host limit và điều kiện chiến lược chạy. Không thay thế tùy tiện `run_once` bằng biểu thức trên nếu mục tiêu thật là một lần mỗi batch.
+This approach requires checking the actual host list, host limits, and execution strategy conditions. Do not carelessly replace `run_once` with the expression above if the real goal is once per batch.
 
-## 8. throttle và điều phối truy cập cùng một host delegate
+## 8. throttle and coordinating access to the same delegated host
 
-Mặc định Ansible chạy task song song theo strategy và số fork. Nếu nhiều web host cùng delegate tới một load balancer, các lệnh trên load balancer có thể chạy đồng thời.
+By default, Ansible executes tasks concurrently per strategy and fork count. If multiple web hosts delegate to the same load balancer, commands on the load balancer may run simultaneously.
 
-`throttle` giới hạn số worker đồng thời cho một task hoặc block khi cần hạn chế tài nguyên dùng chung:
+`throttle` caps concurrent workers for a task or block when shared resources must be protected:
 
 ```yaml
 - name: Cap nhat pool tren load balancer tung lan mot
@@ -428,30 +428,30 @@ Mặc định Ansible chạy task song song theo strategy và số fork. Nếu n
   throttle: 1
 ```
 
-`throttle: 1` tuần tự hóa task này trong phạm vi thực thi của play, giúp tránh nhiều worker cùng sửa trạng thái dùng chung. Nó không biến task thành run_once; task vẫn được xử lý cho từng host gốc, lần lượt.
+`throttle: 1` serializes this task within the play's execution scope, helping prevent multiple workers from mutating shared state concurrently. It does not turn the task into `run_once`; the task is still processed for each original host, one after another.
 
-| Cơ chế | Mục đích | Kết quả |
+| Mechanism | Purpose | Result |
 | --- | --- | --- |
-| `delegate_to` | Chọn nơi thực thi task | Task chạy ở host khác |
-| `run_once` | Giảm số lần thực hiện | Một lần mỗi batch |
-| `serial` | Chia host thành batch | Giới hạn số host trong một đợt |
-| `throttle` | Giới hạn concurrency task | Giảm số lần thực thi đồng thời |
-| `forks` | Giới hạn worker chung của Ansible | Điều chỉnh mức song song toàn run |
+| `delegate_to` | Choose where task executes | Task runs on another host |
+| `run_once` | Reduce execution count | Once per batch |
+| `serial` | Split hosts into batches | Limits hosts in a wave |
+| `throttle` | Cap task concurrency | Reduces concurrent executions |
+| `forks` | Cap overall Ansible workers | Adjusts run-wide parallelism |
 
-Nếu task ghi vào file chung trên delegate, `throttle: 1` hoặc một play tổng hợp có thể cần thiết. Nhưng việc tuần tự hóa không giải quyết xung đột nghiệp vụ nếu lệnh sau ghi đè kết quả của lệnh trước.
+If a task writes to a shared file on the delegate, `throttle: 1` or a separate aggregating play may be needed. However, serialization does not solve business conflicts if a later command overwrites an earlier command's output.
 
-## 9. Quy trình orchestration: triển khai web node qua load balancer
+## 9. Orchestration workflow: deploying web nodes via a load balancer
 
-Một quy trình rolling deployment điển hình:
+A typical rolling deployment workflow:
 
-1. Với từng web node, yêu cầu load balancer đưa node ra khỏi pool.
-2. Cập nhật file cấu hình hoặc phiên bản ứng dụng trên web node.
-3. Khởi động/reload service trên web node.
-4. Kiểm tra health endpoint.
-5. Chỉ khi health check đạt, yêu cầu load balancer đưa node trở lại pool.
-6. Sang node tiếp theo theo batch.
+1. For each web node, instruct the load balancer to remove the node from the pool.
+2. Update configuration files or the application release on the web node.
+3. Start/reload the service on the web node.
+4. Check the health endpoint.
+5. Only when the health check passes, instruct the load balancer to return the node to the pool.
+6. Proceed to the next node according to batching.
 
-Playbook khung:
+Playbook skeleton:
 
 ```yaml
 ---
@@ -508,60 +508,60 @@ Playbook khung:
         state: reloaded
 ```
 
-Đây là khung minh họa, không chạy trực tiếp nếu chưa thay bằng công cụ load balancer, service, file và endpoint hợp lệ. Các giả định:
-- `lb01` nằm trong inventory và có tool `lbctl`.
-- Tài khoản Ansible trên lb01 có quyền gọi công cụ, không cần dùng become trong ví dụ.
-- Web node đã có service và đường dẫn cấu hình tương ứng.
-- Health endpoint trả HTTP 200 khi node thực sự sẵn sàng.
-- `serial: 1` đảm bảo mỗi batch chỉ xử lý một web host, giảm rủi ro đưa nhiều node ra khỏi pool cùng lúc.
+This is an illustrative skeleton and will not run directly until replaced with valid load balancer tooling, services, files, and endpoints. Assumptions:
+- `lb01` is in inventory and has `lbctl`.
+- The Ansible user on `lb01` has permission to run the tool without `become` in the example.
+- Web nodes already have the corresponding service and config path.
+- The health endpoint returns HTTP 200 only when the node is truly ready.
+- `serial: 1` ensures each batch processes a single web host, reducing the risk of pulling multiple nodes out of the pool simultaneously.
 
-Nếu health check thất bại, task add backend không chạy theo luồng thông thường và host bị failed. Cần có quy trình phục hồi/đưa node vào trạng thái bảo trì, không tự động enable backend khi chưa xác nhận dịch vụ an toàn.
+If the health check fails, the re-enable task does not run in normal flow and the host fails. You need a recovery/maintenance procedure, and must not automatically re-enable the backend before confirming service safety.
 
-## 10. Những lỗi thường gặp
+## 10. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Task delegate tới lb01 nhưng lệnh nhận nhầm địa chỉ lb01 làm backend | Dùng biến connection trong delegated context thay vì biến host gốc | Dùng `hostvars[inventory_hostname]['ansible_host']` |
-| `inventory_hostname` vẫn in web01 dù task chạy trên lb01 | Đây là hành vi đúng: nó giữ host gốc | Dùng inventory/biến host delegate nếu cần định danh đích |
-| Biến từ host gốc bị undefined khi delegate | Delegated context không tự kế thừa mọi biến host gốc | Tham chiếu qua `hostvars[inventory_hostname]` |
-| Task thực hiện trên localhost nhiều lần | Task vẫn chạy theo từng host gốc | Dùng `run_once` nếu thật sự chỉ cần một lần |
-| File chung trên localhost bị ghi đè hoặc mất dòng | Các delegated task chạy song song | Dùng `throttle: 1`, run_once với loop, hoặc play tổng hợp riêng |
-| Facts database xuất hiện ở web host | Mặc định facts delegated gắn về host gốc | Dùng `delegate_facts: true` |
-| `hostvars['db01']['ansible_facts']` chưa có | Facts chưa được gather hoặc task setup chưa chạy thành công | Thu thập facts, đặt thứ tự play/limit đúng và xác minh |
-| Debug không chạy ở delegate dù có delegate_to | Action debug không cần connection và không thể delegate | Dùng module connection-aware như command/uri để thực thi tại delegate |
-| run_once chạy nhiều lần | Play dùng serial, run_once chạy mỗi batch | Chọn điều kiện play-wide phù hợp nếu chỉ được chạy một lần toàn play |
-| Throttle 1 vẫn chạy nhiều lần | Throttle giới hạn song song, không giới hạn tổng số lần | Dùng run_once hoặc điều kiện phù hợp |
-| Delegate host không có trong inventory gây khó hiểu biến | Host delegate ngoài inventory không có đầy đủ host/group vars | Đưa host vào inventory hoặc khai báo host tường minh |
-| Delegate task bị lỗi sudo | become kế thừa/được đánh giá trong delegated context hoặc user không có quyền | Đặt become phù hợp tại task, kiểm tra quyền trên host thực thi |
-| Host delegate không kết nối được | Sai DNS/IP/user/key hoặc connection plugin | Xác minh connection riêng của host delegate |
-| Đưa node vào pool dù health chưa đạt | Task enable không bị ràng buộc đúng với health check | Giữ task enable sau retry/validation và để failure chặn luồng |
+| Task delegated to `lb01` passes `lb01`'s address as the backend | Used connection variable from delegated context instead of original host variable | Use `hostvars[inventory_hostname]['ansible_host']` |
+| `inventory_hostname` still prints `web01` even though task ran on `lb01` | This is expected behavior: it preserves the original host | Use inventory/delegate host variables if target identity is needed |
+| Original host variable is undefined when delegated | Delegated context does not automatically inherit all original host vars | Reference via `hostvars[inventory_hostname]` |
+| Task runs multiple times on `localhost` | Task still runs per original host | Use `run_once` if strictly once is needed |
+| Shared file on `localhost` gets overwritten or loses lines | Delegated tasks run concurrently | Use `throttle: 1`, `run_once` with a loop, or a separate aggregating play |
+| Database facts appear on web hosts | By default delegated facts attach to the original host | Set `delegate_facts: true` |
+| `hostvars['db01']['ansible_facts']` missing | Facts not gathered yet or `setup` task did not succeed | Gather facts, fix play order/limits, and verify |
+| `debug` does not run on delegate despite `delegate_to` | `debug` action needs no connection and cannot be delegated | Use a connection-aware module such as `command`/`uri` to run on the delegate |
+| `run_once` runs multiple times | Play uses `serial`; `run_once` runs per batch | Pick a play-wide condition if it must run once per play |
+| `throttle: 1` still runs multiple times | `throttle` limits parallelism, not total execution count | Use `run_once` or an appropriate condition |
+| Delegate host missing from inventory causes confusing variables | Non-inventory delegate host lacks full host/group vars | Add the host to inventory or declare it explicitly |
+| Delegated task fails with `sudo` error | `become` inherited/evaluated in delegated context or user lacks privileges | Set `become` appropriately on the task and check permissions on the executing host |
+| Delegate host unreachable | Wrong DNS/IP/user/key or connection plugin | Verify the delegate host's connection separately |
+| Node put back into pool despite failing health check | Enable task is not properly gated by the health check | Keep enable after retry/validation and let failures block flow |
 
-## 11. Quy trình kiểm tra trước khi triển khai
+## 11. Pre-deployment verification workflow
 
-Trước khi chạy orchestration thật:
+Before running real orchestration:
 
 ```bash
-# Xem host được chọn trong play
+# Inspect hosts selected in the play
 ansible-playbook -i inventory.yml site.yml --list-hosts
 
-# Kiểm tra cú pháp
+# Check syntax
 ansible-playbook -i inventory.yml site.yml --syntax-check
 
-# Xem biến inventory của host gốc và delegate
+# Inspect inventory variables of original and delegate hosts
 ansible-inventory -i inventory.yml --host web01 --yaml
 ansible-inventory -i inventory.yml --host lb01 --yaml
 
-# Mô phỏng trên một host thử nghiệm nếu module hỗ trợ check mode
+# Simulate on a test host if modules support check mode
 ansible-playbook -i inventory.yml site.yml --limit web01 --check --diff
 ```
 
-`--check` không thực thi đầy đủ mọi hành động; các lệnh bên ngoài và module không hỗ trợ check mode có thể không phản ánh đúng lượt chạy thật. `--diff` có thể hiển thị dữ liệu nhạy cảm. Đặc biệt với delegation, cần xác minh host đích, tài khoản kết nối và quyền become của **máy delegate**, không chỉ host gốc.
+`--check` does not fully execute all actions; external commands and modules without check-mode support may not reflect an actual run. `--diff` can display sensitive data. Especially with delegation, verify the target host, connection account, and `become` privileges of the **delegate machine**, not just the original host.
 
-## 12. Lab có thể chạy trên control node: phân biệt host gốc và nơi thực thi
+## 12. Runnable control-node lab: distinguishing original host and execution target
 
-Lab dùng hai alias inventory logic kết nối local và delegate tới localhost. Nó không cần máy web/load balancer thật; mục đích là quan sát task được xử lý theo host gốc nhưng chương trình thực thi trên localhost.
+This lab uses two logical inventory aliases with local connections and delegates to `localhost`. It needs no real web/load-balancer machines; the goal is observing a task processed per original host while the program executes on `localhost`.
 
-Tạo `inventory-lab.yml`:
+Create `inventory-lab.yml`:
 
 ```yaml
 all:
@@ -576,7 +576,7 @@ all:
           app_port: 8081
 ```
 
-Tạo `delegation-lab.yml`:
+Create `delegation-lab.yml`:
 
 ```yaml
 ---
@@ -603,27 +603,27 @@ Tạo `delegation-lab.yml`:
           - "Original app port={{ hostvars[inventory_hostname]['app_port'] }}"
 ```
 
-Chạy trên môi trường POSIX có `/usr/bin/printf`:
+Run in a POSIX environment with `/usr/bin/printf`:
 
 ```bash
 ansible-playbook -i inventory-lab.yml delegation-lab.yml
 ```
 
-Kết quả dự kiến có hai lần task command được xử lý:
-- Theo ngữ cảnh `web01`, lệnh trên localhost in `web01:8080`.
-- Theo ngữ cảnh `web02`, lệnh trên localhost in `web02:8081`.
+Expected output shows the `command` task processed twice:
+- In `web01`'s context, the command on `localhost` prints `web01:8080`.
+- In `web02`'s context, the command on `localhost` prints `web02:8081`.
 
-Điều cần quan sát:
-1. Module command được delegate tới localhost.
-2. Dữ liệu `inventory_hostname` và app port được lấy từ host gốc đang được xử lý.
-3. `register` lưu kết quả tương ứng với host gốc.
-4. Task debug kế tiếp là action control-node, không delegate; nó hiển thị kết quả đã register của từng host.
+What to observe:
+1. The `command` module is delegated to `localhost`.
+2. `inventory_hostname` and `app_port` are read from the original host currently being processed.
+3. `register` stores the result under the original host.
+4. The subsequent `debug` task is a control-node action, not delegated; it displays the registered result for each host.
 
-Alias `web01` và `web02` dùng local connection để làm lab tự chứa. Đây không phải mô hình kết nối mạng thực tế; khi triển khai thật, inventory phải có địa chỉ và credential phù hợp.
+Aliases `web01` and `web02` use local connections to make the lab self-contained. This is not a real network connection model; in actual deployments, inventory must have real addresses and credentials.
 
-### 12.1. Lab run_once và serial
+### 12.1. run_once and serial lab
 
-Thử playbook:
+Try the playbook:
 
 ```yaml
 ---
@@ -640,26 +640,26 @@ Thử playbook:
       run_once: true
 ```
 
-Với `serial: 1`, mỗi batch chứa một host, vì thế task run_once được xét một lần trên mỗi batch. Đây là cách kiểm chứng tại sao `run_once` không luôn đồng nghĩa “một lần trong cả playbook”.
+With `serial: 1`, each batch holds one host, so the `run_once` task is evaluated once per batch. This verifies why `run_once` does not always mean "once in the entire playbook."
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-1. Trong play `hosts: web`, khi task của web01 có `delegate_to: lb01`, `inventory_hostname` là gì?
-2. Task thực thi trên lb01 nhưng cần địa chỉ backend của web01 thì nên lấy biến bằng biểu thức nào?
-3. Vì sao `delegate_to` không tự khiến task chỉ chạy một lần?
-4. Kết quả `register` của task delegated được gắn với host nào?
-5. Khi dùng setup delegated để thu facts database, vì sao cần `delegate_facts: true`?
-6. `run_once` kết hợp `serial` có thể chạy bao nhiêu lần?
-7. `throttle: 1` khác `run_once` ở mục tiêu nào?
-8. Vì sao nhiều host cùng delegate ghi vào một file có thể gây race condition?
-9. Tại sao `debug` không phải ví dụ hợp lệ để chứng minh module được delegate tới host khác?
-10. Khi delegate tới hostname không có trong inventory, bạn cần chú ý gì về biến và connection?
-11. Trong quy trình rolling deployment, vì sao cần disable backend trước, rồi chỉ enable lại sau health check?
-12. Khi kiểm tra `--check --diff`, tại sao phải xác minh cả host gốc lẫn host delegate?
+1. In a `hosts: web` play, when `web01`'s task has `delegate_to: lb01`, what is `inventory_hostname`?
+2. A task runs on `lb01` yet needs `web01`'s backend address—which expression retrieves that variable?
+3. Why does `delegate_to` not automatically cause a task to run only once?
+4. Which host gets the `register` result of a delegated task?
+5. When using a delegated `setup` task to gather database facts, why is `delegate_facts: true` required?
+6. How many times can `run_once` combined with `serial` execute?
+7. How does `throttle: 1` differ from `run_once` in purpose?
+8. Why can multiple hosts delegating writes to a single file cause a race condition?
+9. Why is `debug` not a valid example to prove a module was delegated to another host?
+10. When delegating to a hostname absent from inventory, what must you watch out for regarding variables and connections?
+11. In a rolling deployment workflow, why disable the backend first and re-enable it only after the health check passes?
+12. When checking with `--check --diff`, why must you verify both the original host and the delegate host?
 
-**Tiêu chí hoàn thành:** Bạn xác định đúng host sở hữu task và host thực thi, tham chiếu đúng biến của từng host, phân biệt nơi nhận register/facts, kiểm soát số lần và mức song song khi delegation, đồng thời thiết kế được một luồng rolling deployment qua load balancer.
+**Completion criteria:** You accurately identify the task-owning host and the executing host, reference each host's variables properly, distinguish where `register`/facts are stored, control execution counts and parallelism during delegation, and design a rolling deployment flow through a load balancer.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Controlling where tasks run: delegation and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html)
 - [Ansible — Controlling playbook execution: strategies and more](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html)
@@ -667,4 +667,3 @@ Với `serial: 1`, mỗi batch chứa một host, vì thế task run_once đư�
 - [Ansible — Playbook Keywords: delegate_to and delegate_facts](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html)
 - [Ansible — ansible.builtin.meta](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/meta_module.html)
 - [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
-

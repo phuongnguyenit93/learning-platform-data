@@ -1,17 +1,17 @@
-# Chạy thay đổi lược đồ có kiểm soát thay vì để mọi bản sao cùng thực hiện
+# Running Schema Changes Under Control Instead of Letting Every Replica Execute Them
 
-## 1. Bối cảnh: ba bản sao ứng dụng không nên cùng sửa một database
+## 1. Context: Three Application Replicas Should Not Mutate One Database Simultaneously
 
-Giả sử ứng dụng quản lý đơn hàng chạy dưới Docker Compose hoặc nền tảng điều phối container. Để chịu tải, nhóm vận hành tăng từ một lên ba bản sao API. Mỗi bản sao đều kết nối cùng một PostgreSQL. Nếu lệnh khởi động của image có dạng **“chạy migration rồi mới start server”**, cả ba bản sao sẽ cùng cố thay đổi schema khi được tạo.
+Suppose an order-management API runs under Docker Compose or a container orchestrator. To handle load, operations scales the API from one to three replicas, all sharing the same PostgreSQL database. If the image's startup command reads **"run migrations then start the server"**, all three replicas attempt to alter the schema at startup.
 
-Ví dụ **không nên dùng như mặc định**:
+Example to **avoid as a default**:
 
 ```dockerfile
-# Minh họa anti-pattern: không phải Dockerfile đầy đủ.
+# Anti-pattern illustration: not a complete Dockerfile.
 CMD ["sh", "-c", "alembic upgrade head && exec gunicorn app:app --bind 0.0.0.0:8080"]
 ```
 
-Hoặc trong Compose:
+Or in Compose:
 
 ```yaml
 services:
@@ -23,67 +23,67 @@ services:
       - "prisma migrate deploy && exec node server.js"
 ```
 
-Nếu chạy nhiều replicas, **mỗi container đều thực thi command của chính mình**. Một replica có thể đang tạo cột mới, replica khác đang cố tạo cùng cột, còn replica thứ ba đọc schema nửa chừng hoặc chờ lock. Kết quả tùy database, migration tool, phiên bản ứng dụng và thứ tự thực thi: migration có thể báo lỗi, block lâu, làm startup trễ hoặc gây gián đoạn giao dịch.
+When running multiple replicas, **each container runs its own startup command**. One replica may be adding a column while another tries adding the exact same column and a third reads a half-migrated schema or blocks on locks. Depending on the database, migration tool, app version, and timing, migrations can fail, stall startup, delay traffic readiness, or disrupt active transactions.
 
-Vấn đề trung tâm của bài là:
+The central principle of this lesson is:
 
-> **Schema migration là hoạt động thay đổi trạng thái chung của database, còn mỗi replica ứng dụng chỉ là một tiến trình phục vụ tải. Không nên gắn một thao tác thay đổi trạng thái toàn cục vào vòng đời khởi động của mọi replica.**
+> **Schema migration is a shared state mutation on the database, whereas each application replica is merely a load-serving process. Never bind a global state mutation into the startup lifecycle of every replica.**
 
-Bài thuộc chương **Container hóa ứng dụng** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**. Nội dung kết nối Docker Engine, image/container, Dockerfile, BuildKit, Compose, network, volume, kiểm soát tài nguyên, bảo mật và quy trình triển khai vận hành.
+This lesson belongs to the **Application Containerization** chapter of module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**. It connects Docker Engine, images/containers, Dockerfiles, BuildKit, Compose, networking, volumes, resource controls, security, and release operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao migration trong `ENTRYPOINT`/`CMD` của mọi replica tạo ra race condition và rủi ro khi autoscale/restart.
-2. Phân biệt **build image**, **chạy migration**, **kiểm chứng schema** và **khởi động ứng dụng**.
-3. Thiết kế **một migration job có chủ sở hữu, quyền riêng, trạng thái hoàn tất và điều kiện chặn rollout khi thất bại**.
-4. Hiểu vai trò của **bảng version history, checksum, transaction, advisory lock hoặc lock có hỗ trợ của migration tool**.
-5. Áp dụng mẫu **expand → migrate/backfill → contract** cho triển khai liên tục khi hai phiên bản ứng dụng cùng tồn tại.
-6. Dùng Docker Compose chạy migration **một lần theo yêu cầu** thay vì chạy trong tất cả service replicas.
-7. Tạo thực hành PostgreSQL với SQL versioned, khóa transaction, một job migrate, job verify và hai reader replicas mô phỏng.
-8. Nhận diện các thao tác DDL có thể khóa bảng hoặc không chạy được trong transaction; thiết kế release/rollback tương ứng.
-9. Chọn cách phản ứng khi migration lỗi giữa chừng, job chạy lại hoặc database có schema drift.
-10. Vận hành an toàn với backup, secrets, quyền database tối thiểu, CI/CD, log và giám sát.
+1. Explain why running migrations inside `ENTRYPOINT`/`CMD` of every replica creates race conditions and risks during autoscaling or restarts.
+2. Distinguish **building images**, **running migrations**, **verifying schemas**, and **starting application processes**.
+3. Design a **migration job with a clear owner, dedicated privileges, completion status, and rollout gate on failure**.
+4. Understand the roles of **version history tables, checksums, transactions, and advisory or migration-tool locks**.
+5. Apply the **expand → migrate/backfill → contract** pattern for continuous deployments where two app versions coexist.
+6. Use Docker Compose to run migrations **once on demand** instead of inside all service replicas.
+7. Run a PostgreSQL lab with versioned SQL, transaction locking, a migrate job, a verify job, and two simulated reader replicas.
+8. Identify DDL operations that acquire heavy table locks or cannot run inside transactions, designing releases and rollbacks accordingly.
+9. Choose safe responses when a migration fails mid-run, reruns, or hits schema drift.
+10. Operate safely with backups, secrets, least-privilege DB roles, CI/CD, logging, and monitoring.
 
-## 2. Hiểu đúng migration và vòng đời container
+## 2. Understanding Migrations and Container Lifecycles
 
-### 2.1 Bốn công việc khác nhau
+### 2.1. Four Distinct Tasks
 
-| Công việc | Đầu vào | Đầu ra / trách nhiệm | Có nên xảy ra ở mọi replica? |
+| Task | Inputs | Output / Responsibility | Should Run on Every Replica? |
 | --- | --- | --- | --- |
-| **Build image** | Source, Dockerfile, dependencies, BuildKit | Image artifact có version/digest | **Không**; build tập trung rồi phân phối image |
-| **Schema migration** | Migration scripts, schema version hiện tại, database | Thay đổi lược đồ hoặc dữ liệu có kiểm soát | **Không**; thực hiện qua một quy trình migration riêng |
-| **Schema verification** | Expected schema version và các điều kiện dữ liệu | PASS/FAIL cho release gate | Có thể kiểm tra readiness nhẹ; **kiểm chứng đầy đủ** nên là bước release |
-| **Run application** | Image đã duyệt, configuration, credentials, network | Xử lý HTTP/jobs/requests | **Có**; mỗi replica chạy ứng dụng |
+| **Build image** | Source, Dockerfile, dependencies, BuildKit | Versioned/digest-pinned image artifact | **No**; build centrally and distribute image |
+| **Schema migration** | Migration scripts, current schema version, DB | Controlled schema or data changes | **No**; execute via a dedicated migration workflow |
+| **Schema verification** | Expected schema version and data invariants | PASS/FAIL release gate | Light readiness checks allowed; **full verification** belongs in release step |
+| **Run application** | Approved image, config, credentials, network | Serve HTTP/jobs/requests | **Yes**; every replica runs the app |
 
-Container hóa giúp đóng gói và nhân bản tiến trình dễ dàng. Nhưng chính khả năng tự động tạo lại container khiến các lệnh **có side effect chung** trong startup trở nên nguy hiểm.
+Containerization makes cloning and restarting processes effortless. That exact automatic recreation makes **startup commands with shared global side effects** dangerous.
 
-### 2.2 Các tình huống kích hoạt migration ngoài ý muốn
+### 2.2. Scenarios Triggering Unintended Migrations
 
-- `docker compose up -d --scale api=3` tạo ba container API.
-- Một node restart, Engine khởi động lại container theo restart policy.
-- CI/CD rollout version mới bằng cách recreate hai replicas.
-- Autoscaler tăng replicas khi traffic cao.
-- Healthcheck sai dẫn tới quá trình khởi động lại lặp đi lặp lại.
-- Một người chạy `docker compose run api ...` và command image vô tình chứa migration.
-- Nhiều môi trường/job cùng dùng một database do cấu hình nhầm.
+- `docker compose up -d --scale api=3` launches three API containers.
+- A node restarts and the Engine revives containers per restart policy.
+- CI/CD rolls out a new version by recreating two replicas.
+- An autoscaler adds replicas during a traffic spike.
+- A misconfigured healthcheck causes repeated restarts.
+- Someone runs `docker compose run api ...` on an image whose default command triggers migrations.
+- Multiple environments or jobs accidentally target the same database.
 
-Nếu migration nằm trong startup, **bất kỳ sự kiện nào trong danh sách** đều có thể đưa code thay đổi schema chạy lại. Một script có `IF NOT EXISTS` không đủ làm giải pháp cho mọi race, vì check-then-act vẫn có thể không an toàn và một số thay đổi dữ liệu không idempotent.
+If migrations sit in startup, **any event in that list** reruns schema-altering code. Sprinkling `IF NOT EXISTS` across scripts does not fix every race: check-then-act patterns remain unsafe and data backfills are often non-idempotent.
 
-### 2.3 “Ứng dụng cần bảng mới” không có nghĩa nó phải tạo bảng
+### 2.3. "The App Needs a New Table" Does Not Mean the App Must Create It
 
-API cần một bảng mới để đọc/ghi. Điều hợp lý là:
+An API needs a new table for reads and writes. The clean workflow is:
 
-1. Pipeline kiểm tra version database hiện tại.
-2. Một migration runner đã được phê duyệt áp dụng schema mới.
-3. Bước xác minh kiểm tra schema thực và hậu điều kiện.
-4. Nếu đạt, hệ thống mới cho phép rollout API sử dụng schema đó.
-5. Nếu không đạt, **dừng rollout** và giữ phiên bản đang phục vụ ở trạng thái có thể hoạt động.
+1. The pipeline checks the current database version.
+2. An approved migration runner applies the new schema.
+3. A verification step checks the live schema and post-conditions.
+4. Only if verification passes does the system roll out the API using that schema.
+5. If it fails, **halt the rollout** and keep serving traffic on the working previous version.
 
-Ứng dụng có thể **từ chối readiness** khi schema không tương thích; điều đó khác với việc ứng dụng tự ý sửa schema.
+An application may **fail readiness** when the schema is incompatible; that is completely different from the application mutating the schema itself.
 
-## 3. Anti-pattern: mọi replica chạy DDL khi startup
+## 3. Anti-Pattern: Every Replica Runs DDL on Startup
 
-### 3.1 Dòng thời gian của một cuộc đua
+### 3.1. Timeline of a Race Condition
 
 ```mermaid
 sequenceDiagram
@@ -91,163 +91,163 @@ sequenceDiagram
     participant R2 as API replica 2
     participant R3 as API replica 3
     participant DB as PostgreSQL
-    Note over R1,R3: Cùng image chứa "migrate && start"
+    Note over R1,R3: Same image running "migrate && start"
     R1->>DB: ALTER TABLE ... ADD COLUMN
     R2->>DB: ALTER TABLE ... ADD COLUMN
     R3->>DB: ALTER TABLE ... ADD COLUMN
-    DB-->>R1: Migration thành công
-    DB-->>R2: Lock wait hoặc lỗi cột đã tồn tại
-    DB-->>R3: Lock wait hoặc lỗi do state thay đổi
-    Note over R1,R3: Các replicas có thể start/lỗi khác thời điểm
+    DB-->>R1: Migration succeeds
+    DB-->>R2: Lock wait or duplicate-column error
+    DB-->>R3: Lock wait or failure from changed state
+    Note over R1,R3: Replicas may start or fail at staggered times
 ```
 
-Đây là sơ đồ tình huống **có thể xảy ra**, không phải cam kết PostgreSQL luôn phản ứng theo đúng thứ tự hoặc trả cùng loại lỗi. Một số migration tools đã có khóa và lịch sử version nên có thể serialize các runners; tuy vậy, việc cho mọi replica khởi chạy migrator vẫn tạo **tải và sự phụ thuộc startup không cần thiết**, giảm kiểm soát rollout.
+This sequence illustrates a **plausible race**, not a guarantee that PostgreSQL always responds in one exact order or error type. Some migration tools serialize runners with locks and version tables; even then, launching migrators inside every replica adds **unnecessary startup load and coupling** while eroding rollout control.
 
-### 3.2 Những kiểu lỗi không chỉ là “duplicate column”
+### 3.2. Failure Modes Beyond "Duplicate Column"
 
-| Loại sự cố | Ví dụ | Tác động |
+| Failure Type | Example | Impact |
 | --- | --- | --- |
-| **Tranh chấp DDL lock** | Nhiều runners cùng `ALTER TABLE` | Startup chậm, transaction ứng dụng bị block |
-| **Thay đổi đã tồn tại** | Runner B tạo cột sau runner A | Exit nonzero nếu migration không có quản lý version đúng |
-| **Version history race** | Hai runners cùng nghĩ version `002` chưa áp dụng | Ghi lịch sử trùng, trạng thái dữ liệu khó đoán |
-| **Data backfill trùng** | Hai runners cùng cập nhật/bổ sung dữ liệu | Duplicates hoặc ghi đè không mong muốn |
-| **Không tương thích hai phiên bản** | App cũ đọc schema đã bị drop cột | HTTP lỗi/queue failure trong rolling deploy |
-| **Lock duration quá dài** | DDL đợi giao dịch dài của ứng dụng | Tăng latency, downtime từng phần |
-| **Partial failure** | DDL hoặc external side effect chạy một phần | Rollback khó, cần đánh giá manual recovery |
-| **Startup loop** | Migration fail, container restart policy chạy lại | Tăng log noise, làm chậm chẩn đoán |
-| **Quyền quá rộng** | Mọi API có `ALTER/CREATE/DROP` | Tăng blast radius nếu API bị xâm nhập |
+| **DDL lock contention** | Multiple runners issuing `ALTER TABLE` | Slow startup, blocked application transactions |
+| **Already-applied errors** | Runner B adds column after Runner A | Nonzero exits when scripts lack proper version tracking |
+| **Version history races** | Two runners both think `002` is pending | Duplicate history writes or unpredictable state |
+| **Duplicate data backfills** | Two runners update/insert rows concurrently | Duplicates or unintended overwrites |
+| **Version incompatibility** | Old app reads table after column drop | HTTP 5xx or queue failures during rolling deploys |
+| **Long lock waits** | DDL queues behind long app transactions | Latency spikes and partial outages |
+| **Partial failure** | Mixed DDL or external side effects fail mid-way | Difficult rollback requiring manual recovery |
+| **Startup loops** | Failed migration triggers container restart policy | Log spam and slower diagnostics |
+| **Over-broad DB privileges** | Every API holds `ALTER/CREATE/DROP` | Larger blast radius if an API is compromised |
 
-### 3.3 “Chạy một lần trong mỗi pod/container” vẫn là chạy nhiều lần
+### 3.3. "Run Once per Pod/Container" Still Runs Multiple Times
 
-Một process manager như Gunicorn có thể khởi tạo nhiều worker processes trong một container. Nhưng vấn đề thường lớn hơn: Compose scale một service thành nhiều **containers**. Nếu dùng Kubernetes, mỗi pod/container có thể được khởi tạo lại. Do vậy logic “chỉ chạy khi process start lần đầu” **không phải one-time toàn hệ thống**.
+A process manager like Gunicorn spawns multiple worker processes in one container, yet the bigger issue is Compose scaling a service into multiple **containers** (or Kubernetes recreating pods). "Run once on process startup" is **never system-wide once-only**.
 
-Không dùng biến `FIRST_INSTANCE=true` gán thủ công cho một replica nếu không có cơ chế điều phối đáng tin; khi replica đó bị xóa hoặc scale, quy ước có thể vỡ. Migration cần một **người thực thi được điều phối tường minh**.
+Never rely on setting `FIRST_INSTANCE=true` manually on one replica without real coordination: if that replica is replaced or scaled, the assumption breaks. Migrations need an **explicitly coordinated executor**.
 
-## 4. Kiến trúc nên chọn: migration là bước phát hành riêng
+## 4. Preferred Architecture: Migration as a Dedicated Release Step
 
-### 4.1 Quy trình chuẩn theo release
+### 4.1. Standard Release Flow
 
 ```mermaid
 flowchart TD
-    SOURCE["Code + migration files"] --> CI["Build & test image có version/digest"]
+    SOURCE["Code + migration files"] --> CI["Build & test versioned/digest-pinned image"]
     CI --> CHECK["Preflight: backup, DB health, current schema"]
-    CHECK --> RUN["One-shot migration runner (quyền DDL có kiểm soát)"]
+    CHECK --> RUN["One-shot migration runner (controlled DDL privileges)"]
     RUN --> RESULT{"Exit code + schema verification PASS?"}
-    RESULT -->|"Không"| HALT["DỪNG rollout / điều tra / phục hồi"]
-    RESULT -->|"Có"| DEPLOY["Deploy API/worker replicas (quyền DML)"]
-    DEPLOY --> SMOKE["Smoke test / health / metrics"]
-    SMOKE --> REVIEW["Theo dõi và quyết định contract sau"]
+    RESULT -->|"No"| HALT["HALT rollout / investigate / recover"]
+    RESULT -->|"Yes"| DEPLOY["Deploy API/worker replicas (DML privileges)"]
+    DEPLOY --> SMOKE["Smoke tests / health / metrics"]
+    SMOKE --> REVIEW["Monitor and schedule contract later"]
 ```
 
-Đây là mô hình *migrate-before-app* phù hợp khi migration **tương thích ngược** với phiên bản app cũ đang chạy. Nếu một thay đổi schema không tương thích, phải chia thành nhiều release (xem phần expand–migrate–contract) thay vì chạy migration rồi lập tức làm hỏng app cũ.
+This *migrate-before-app* pattern works when the migration is **backward-compatible** with currently running older app replicas. Incompatible changes must be split across multiple releases (see expand–migrate–contract) rather than breaking live older instances.
 
-### 4.2 Bốn thành phần trách nhiệm
+### 4.2. Four Accountability Components
 
-**Migration artifact:** migration scripts đi cùng một version source/release, được review và có quy tắc versioning; có thể đóng gói trong image migration riêng hoặc image ứng dụng với command riêng.
+**Migration artifact:** migration scripts versioned with the release, peer-reviewed, and immutable; packaged either in a dedicated migration image or alongside the app image with a separate command.
 
-**Migration runner:** một job/command được pipeline hoặc người có quyền phê duyệt kích hoạt, được cấp quyền DB đủ để đổi schema nhưng **không phải** mỗi replica production.
+**Migration runner:** a job/command triggered by the pipeline or authorized operator, holding DDL privileges scoped to schema changes—**never** run by every production replica.
 
-**Schema history:** bảng quản lý phiên bản và checksum của migration tool để phân biệt đã áp dụng/chưa áp dụng và phát hiện việc sửa file migration sau khi release.
+**Schema history:** version and checksum table maintained by the migration tool to distinguish applied vs. pending revisions and catch post-release edits.
 
-**Release gate:** kiểm tra exit status, schema version, hậu điều kiện và tương thích app. Nếu fail, không rollout image mới.
+**Release gate:** verifies exit code, schema version, post-conditions, and app compatibility. If it fails, block rollout of the new image.
 
-### 4.3 Số lượng container không phải số lượng migration runners
+### 4.3. Replica Count Is Not Migration Runner Count
 
-Có thể chạy 3, 10 hay 100 replicas API, nhưng **mỗi lần phát hành cần một luồng migration được điều phối** cho một database/tenant/schema mục tiêu. Nếu có nhiều database độc lập, mỗi mục tiêu có thể có migration riêng nhưng vẫn phải xác định ranh giới ownership.
+You may run 3, 10, or 100 API replicas, yet **each release needs one coordinated migration run** per target database/tenant/schema. Multi-database topologies run one controlled stream per target with explicit ownership boundaries.
 
-Ví dụ:
+Example:
 
 ```text
 Release 2026.11.30
-  -> DB tenant A: migrate theo version 009
-  -> DB tenant B: migrate theo version 009
-  -> Verify tất cả mục tiêu bắt buộc
-  -> Rollout API replicas
+  -> Tenant A DB: migrate to version 009
+  -> Tenant B DB: migrate to version 009
+  -> Verify all required targets
+  -> Roll out API replicas
 ```
 
-Đây là thứ tự khái niệm. Khi có nhiều tenants, cần registry/version tracking cho từng mục tiêu, giới hạn đồng thời và chiến lược tiếp tục khi một tenant thất bại; không chạy DDL đồng loạt không kiểm soát.
+This is a conceptual sequence. Multi-tenant fleets require per-target version tracking, concurrency caps, and partial-failure policies rather than launching unbounded DDL everywhere at once.
 
-## 5. Chọn cơ chế thực thi: pipeline, job hay Compose service?
+## 5. Choosing an Execution Mechanism: Pipeline, Job, or Compose Service?
 
-### 5.1 Các lựa chọn thường gặp
+### 5.1. Common Options
 
-| Hình thức | Ví dụ | Ưu điểm | Giới hạn |
+| Form | Example | Pros | Limitations |
 | --- | --- | --- | --- |
-| **CI/CD migration stage** | Job có quyền DB, chạy tool versioned | Có approval, log, exit code, release gate rõ | Cần network/credentials và tránh pipeline chạy song song |
-| **Compose one-shot service** | `docker compose run --rm migrate` | Phù hợp một Engine, dễ tái hiện dev/staging | Compose không tự là distributed scheduler/lock manager |
-| **Swarm/Kubernetes Job** | Dedicated task/job | Nền tảng quản lý lifecycle task theo mô hình riêng | Phải hiểu retry policy, parallelism, completion semantics |
-| **Admin command thủ công có runbook** | Operater chạy migration trên môi trường bị hạn chế | Dễ kiểm soát khi sự cố/không có CI | Rủi ro thao tác nhầm, cần audit và review |
-| **Tự migrate ở startup mọi replica** | `CMD migrate && serve` | Trông đơn giản lúc chỉ có một container | Race, quyền DDL lan rộng, khó rollback và kiểm soát |
+| **CI/CD migration stage** | Privileged job running versioned tool | Approvals, audit logs, exit codes, clear gate | Requires DB network/credentials; must serialize concurrent pipelines |
+| **Compose one-shot service** | `docker compose run --rm migrate` | Fits single Engine; easy dev/staging parity | Compose is not a distributed scheduler/lock manager |
+| **Swarm / Kubernetes Job** | Dedicated task/job | Platform-managed job lifecycle | Must understand retry policies, parallelism, completion rules |
+| **Manual admin runbook** | Operator runs migration in restricted shell | Useful during incidents or offline setups | Human error risk; needs audit and review |
+| **Startup migration in every replica** | `CMD migrate && serve` | Looks simple with 1 container | Races, wide DDL privileges, hard rollback/control |
 
-**Khuyến nghị vận hành:** migration độc lập với startup của replicas, được gọi trong bước phát hành có gate. Bản thân job cũng phải có khóa/điều phối chống trùng nếu hai pipelines hoặc người vận hành vô tình chạy cùng lúc.
+**Operational recommendation:** decouple migrations from replica startup and run them inside a gated release step, backed by locks preventing concurrent pipelines or operators from colliding.
 
-### 5.2 Image ứng dụng và image migrator có thể dùng chung mã nguồn
+### 5.2. App Image and Migrator Image Can Share Source Code
 
-Không nhất thiết tạo hai repositories. Có thể build image từ cùng source đã kiểm thử, nhưng dùng **hai lệnh runtime khác nhau**:
+You do not need two repositories. Build one tested image and launch **two distinct runtime commands**:
 
 ```text
 Migration job:
-  image = registry.example.invalid/orders@sha256:<digest-đã-xác-minh>
+  image = registry.example.invalid/orders@sha256:<verified-digest>
   command = migration-tool upgrade
 
 API replicas:
-  image = cùng artifact được duyệt
+  image = same approved artifact
   command = server only
 ```
 
-Đây là ví dụ khái niệm; placeholder digest chưa phải image chạy được. Điều cần tránh là command mặc định của API chứa DDL. Với các nhóm có yêu cầu quyền mạnh, có thể tách image migrator riêng chỉ chứa tool/SQL và cung cấp DB DDL credential theo thời hạn ngắn.
+Conceptual illustration only; the placeholder digest is not pullable. The key rule is keeping DDL out of the API's default command. Strict security teams can build a separate migrator image holding only SQL/migration tooling and short-lived DDL credentials.
 
-### 5.3 Tool nào phù hợp với stack nào?
+### 5.3. Matching Tools to Stacks
 
-| Stack | Ví dụ công cụ | Vấn đề cần kiểm soát |
+| Stack | Example Tools | Controls Needed |
 | --- | --- | --- |
-| Java/Spring | Flyway, Liquibase | Version/checksum, transaction, lock, môi trường chạy |
-| Python/SQLAlchemy | Alembic | Revision graph/head, transaction, dữ liệu tùy chỉnh |
-| Django | Django migrations | App/model state, migration dependencies, data migration |
-| Node.js/TypeScript | Prisma Migrate, Knex migrations, TypeORM migrations | Release command riêng, lock/history và compatibility |
-| .NET | EF Core migrations hoặc tool quản lý DB riêng | Migration bundle/command, permissions và review |
-| SQL thuần | `psql`/database-native scripts + ledger có kiểm soát | Phải tự thiết kế version, lock, checksum, transaction và drift detection |
+| Java / Spring | Flyway, Liquibase | Version/checksums, transactions, locks, runtime env |
+| Python / SQLAlchemy | Alembic | Revision graph/head, transactions, custom data steps |
+| Django | Django migrations | Model/migration state, dependencies, data migrations |
+| Node.js / TypeScript | Prisma Migrate, Knex, TypeORM migrations | Dedicated release command, locks/history, compatibility |
+| .NET | EF Core migrations or dedicated DB tooling | Migration bundles/commands, permissions, reviews |
+| Plain SQL | `psql` / native scripts + controlled ledger | Must implement versioning, locks, checksums, transactions, drift checks yourself |
 
-**Không phải mọi tool đều dùng chung cơ chế khóa và rollback.** Cần kiểm tra cụ thể phiên bản tool, database backend và cách đồng thời được xử lý. Ví dụ lab phía dưới dùng PostgreSQL + SQL thuần để **nhìn thấy nguyên lý**, không thay thế các migration tools chuyên dụng trong hệ thống lớn.
+**Not all tools share identical locking and rollback behavior.** Verify your exact tool version, DB backend, and concurrency semantics. The lab below uses PostgreSQL + plain SQL to **expose the mechanics directly**, not to replace full migration frameworks in large systems.
 
-## 6. Những lớp bảo vệ một migration runner cần có
+## 6. Safeguards Every Migration Runner Needs
 
-### 6.1 Một luồng thực thi tại thời điểm phát hành
+### 6.1. One Active Execution Stream per Release
 
-**Single-run** nghĩa là chỉ một job được pipeline chủ động chạy cho database mục tiêu. Với nhiều pipelines hoặc nhiều môi trường, một bước serializing tại CI/CD là tốt, nhưng **không nên coi nó là lớp duy nhất**: người quản trị khác hoặc một job khác vẫn có thể truy cập DB.
+**Single-run** means the pipeline executes at most one migration job against a target DB at a time. CI/CD serialization is valuable, yet **never sufficient alone** because another pipeline or admin could still touch the DB.
 
-Nên kết hợp **release lock** ở cấp pipeline với **DB-side lock/lock của migration tool**, nhờ vậy nếu có một đường thực thi ngoài ý muốn, database vẫn hạn chế race.
+Combine **pipeline release locks** with **DB-side / migration-tool locks** so unexpected concurrent triggers still collide safely at the database layer.
 
-### 6.2 Schema history và file migration bất biến
+### 6.2. Schema History and Immutable Migration Files
 
-Một migration tool thường có một bảng như `schema_version` hoặc `schema_migrations` lưu:
+Migration tools track a table such as `schema_version` or `schema_migrations` recording:
 
-- Version/revision được áp dụng.
-- Thời điểm và trạng thái kết quả.
-- Checksum hoặc hash của migration source theo khả năng tool.
-- Actor/job ID/release version nếu chính sách yêu cầu.
+- Applied version/revision.
+- Timestamp and outcome status.
+- File checksum or hash where supported.
+- Actor, job ID, or release version per policy.
 
-Không sửa file `V001__create_orders.sql` sau khi đã triển khai lên production rồi coi đó là cùng một version. Nếu cần thay đổi tiếp, tạo một **migration mới**. Chỉnh sửa file đã apply có thể khiến môi trường dev/prod chạy cùng số version nhưng **schema khác nhau**.
+Never edit `V001__create_orders.sql` after shipping to production while leaving its version unchanged—create a **new migration** instead. Mutating applied files causes dev and prod to show identical version numbers with **divergent schemas**.
 
-Bài lab SQL thuần có một ledger tối giản. Nó minh họa nguyên lý nhưng **không có checksum và graph reconciliation đầy đủ**; production nên sử dụng migration tool hoặc bổ sung những bảo vệ đó.
+The plain-SQL lab below uses a minimal ledger illustrating these ideas **without full checksums or DAG reconciliation**; use an established migration tool or implement those checks in production.
 
-### 6.3 Transaction có thể tạo tính nguyên tử, nhưng phải biết giới hạn DDL
+### 6.3. Transactions Provide Atomicity, Within DDL Limits
 
-PostgreSQL hỗ trợ nhiều thao tác DDL trong transaction. Trong trường hợp áp một migration transactionally, có thể rollback cả DDL và lần ghi schema history khi lỗi.
+PostgreSQL executes many DDL statements transactionally, rolling back both DDL and schema-history inserts on failure.
 
-Tuy nhiên:
+However:
 
-- Một số thao tác không được chạy trong transaction block, ví dụ `CREATE INDEX CONCURRENTLY` ở PostgreSQL.
-- Một số database/backends có DDL auto-commit hoặc giới hạn rollback khác PostgreSQL.
-- DDL có thể đợi lock và block các transaction khác tùy loại thao tác.
-- Thao tác ngoài database như gửi email, gọi external API hay ghi object storage **không tự rollback** cùng SQL transaction.
-- Migration có cả database change và data backfill lớn có thể cần phân tách thành nhiều bước có checkpoint.
+- Certain statements cannot run inside a transaction block, such as `CREATE INDEX CONCURRENTLY` in PostgreSQL.
+- Other database engines auto-commit DDL or have narrower rollback semantics than PostgreSQL.
+- DDL can wait on locks and block concurrent app transactions depending on the operation.
+- External side effects (emails, API calls, object storage writes) **never roll back** with an SQL transaction.
+- Combined schema + large data migrations often need separate checkpointed phases.
 
-Không kết luận “mọi ALTER TABLE đều atomic, không downtime” chỉ từ việc script có `BEGIN`/`COMMIT`.
+Never conclude "every `ALTER TABLE` is atomic and zero-downtime" just because a script wraps it in `BEGIN`/`COMMIT`.
 
-### 6.4 Advisory lock, lock_timeout và statement_timeout
+### 6.4. Advisory Locks, `lock_timeout`, and `statement_timeout`
 
-PostgreSQL có **advisory locks** do ứng dụng tự thỏa thuận sử dụng. Ví dụ:
+PostgreSQL provides cooperative **advisory locks**, for example:
 
 ```sql
 BEGIN;
@@ -263,177 +263,177 @@ BEGIN
 END
 $lock$;
 
--- Các bước DDL/ledger có kiểm soát ...
+-- Controlled DDL/ledger steps ...
 COMMIT;
 ```
 
-Trong ví dụ:
+In this snippet:
 
-- `pg_try_advisory_xact_lock(24009, 1)` cố giành **transaction-scoped advisory lock** và trả kết quả ngay. Nếu một runner khác giữ cùng key, script báo lỗi và transaction rollback.
-- Lock chỉ bảo vệ những runners dùng **cùng quy ước key và database đích**; nó không ngăn một lệnh DDL thủ công không tuân thủ quy ước.
-- `lock_timeout` giúp giới hạn thời gian chờ các loại lock thuộc phạm vi áp dụng, còn `statement_timeout` giới hạn thời gian câu lệnh; các ngưỡng phải chọn theo đặc điểm workload.
-- Lock transaction được giải phóng khi `COMMIT` hoặc `ROLLBACK`, kể cả khi session chết theo cách PostgreSQL xử lý.
-- Đối với migration chia nhiều transaction, khóa transaction này **không** tự bao trùm tất cả bước; cần migration tool/lock session hoặc cơ chế phối hợp khác.
+- `pg_try_advisory_xact_lock(24009, 1)` tries to grab a **transaction-scoped advisory lock** immediately; if another runner holds that key, the script raises an exception and rolls back.
+- Advisory locks protect only runners obeying **the same lock key convention on the same DB**; they do not block ad-hoc manual DDL ignoring the convention.
+- `lock_timeout` bounds lock wait durations and `statement_timeout` bounds statement runtime, tuned per workload.
+- Transaction-scoped advisory locks release on `COMMIT` or `ROLLBACK` (including dropped sessions per PostgreSQL handling).
+- Across multi-transaction migrations, a transaction-scoped lock **does not span** all steps; use tool/session locks or release coordination.
 
-**Không dùng một advisory lock ngẫu nhiên rồi cho rằng đã giải quyết toàn bộ concurrency.** Cần thống nhất key namespace, DB target, thời gian sở hữu lock, hành vi khi lock bận và cách ghi version history.
+**Never pick an arbitrary advisory lock key and call concurrency "solved."** Standardize key namespaces, target DB, lock lifetime, contention handling, and version logging.
 
-### 6.5 “IF NOT EXISTS” không thay version và lock
+### 6.5. `IF NOT EXISTS` Does Not Replace Versioning and Locks
 
-Câu lệnh như `CREATE TABLE IF NOT EXISTS` có ích cho một số thao tác idempotent, nhưng:
+Statements like `CREATE TABLE IF NOT EXISTS` help certain idempotent scripts, yet:
 
-- Nó có thể che **schema drift**: đối tượng có cùng tên nhưng không đúng cấu trúc mong muốn.
-- Nó không chứng minh các dữ liệu phụ thuộc đã được migrate.
-- Hai runners vẫn có thể gặp race ở các thao tác khác.
-- Nó không cung cấp lịch sử phiên bản và checksum.
-- Một số DDL chỉ có thể đánh giá an toàn khi biết phiên bản trước đó.
+- They can mask **schema drift**: an object exists with the same name but the wrong columns or constraints.
+- They do not verify dependent data migrations completed.
+- Two runners can still race on subsequent operations.
+- They provide neither version history nor checksums.
+- Many DDL edits are only safe given a known prior schema version.
 
-Với production, ưu tiên **versioned migrations + locking + verification**, thay vì thêm `IF NOT EXISTS` vào mọi câu SQL.
+In production, prefer **versioned migrations + locking + verification** over sprinkling `IF NOT EXISTS` everywhere.
 
-## 7. Triển khai tương thích: expand → migrate → contract
+## 7. Backward-Compatible Rollouts: Expand → Migrate → Contract
 
-### 7.1 Vì sao phải tính tới hai phiên bản API cùng tồn tại?
+### 7.1. Why Account for Two Coexisting API Versions?
 
-Trong rollout nhiều replicas, thường có một khoảng thời gian:
+During multi-replica rolling updates, there is normally an overlap window where:
 
-- App version cũ tiếp tục phục vụ traffic.
-- App version mới đã được tạo nhưng chưa nhận toàn bộ traffic.
-- Database là tài nguyên dùng chung.
+- Old app replicas still serve traffic.
+- New app replicas are booting or taking partial traffic.
+- Both share the same database.
 
-Nếu migration **xóa ngay cột mà app cũ còn đọc**, một số request của app cũ có thể lỗi ngay trước khi rollout app mới hoàn tất. Đây là vấn đề **tương thích schema giữa các phiên bản ứng dụng**, không chỉ chuyện hai migrators chạy đồng thời.
+If a migration **immediately drops a column the old app reads**, live requests break before the rollout finishes. This is a **cross-version schema compatibility** challenge, separate from concurrent migrator races.
 
-### 7.2 Ba giai đoạn
+### 7.2. Three Phases
 
 ```mermaid
 flowchart LR
-    EXP["EXPAND: thêm cấu trúc tương thích ngược"] --> DEPLOY["DEPLOY: app cũ và mới cùng hoạt động"]
-    DEPLOY --> BACK["MIGRATE/BACKFILL: dữ liệu được chuyển theo batch"]
-    BACK --> VERIFY["VERIFY: đọc/ghi, metrics và dữ liệu đạt"]
-    VERIFY --> CON["CONTRACT: xóa cấu trúc cũ ở release sau"]
+    EXP["EXPAND: add backward-compatible structures"] --> DEPLOY["DEPLOY: old and new apps coexist"]
+    DEPLOY --> BACK["MIGRATE/BACKFILL: move data in batches"]
+    BACK --> VERIFY["VERIFY: reads/writes, metrics, data pass"]
+    VERIFY --> CON["CONTRACT: drop old structures in a later release"]
 ```
 
-**Expand:** thêm cột nullable, bảng mới, index phù hợp hoặc API DB mới mà **không làm code cũ hỏng**.
+**Expand:** add nullable columns, new tables, compatible indexes, or views **without breaking existing code**.
 
-**Migrate/backfill:** ứng dụng chuyển sang ghi/đọc cấu trúc mới theo kế hoạch; dữ liệu lịch sử được chuyển có checkpoint, hạn mức và kiểm tra.
+**Migrate / backfill:** transition code to read/write the new structure while backfilling historical rows in bounded, checkpointed batches.
 
-**Contract:** chỉ bỏ cột/bảng/ràng buộc cũ sau khi xác nhận **không còn phiên bản app cũ** sử dụng chúng và dữ liệu đã được chuyển đủ.
+**Contract:** drop legacy columns, tables, or constraints only after confirming **zero old replicas remain** and the rollback window has passed.
 
-### 7.3 Ví dụ đổi tên cột `full_name` thành `display_name`
+### 7.3. Example: Renaming Column `full_name` to `display_name`
 
-Tránh lệnh đổi tên trực tiếp trong một release khi app cũ vẫn chạy:
+Avoid a direct single-release rename while old code is live:
 
 ```sql
--- Cẩn trọng: rename trực tiếp có thể làm app cũ lỗi ngay.
+-- Caution: direct rename can break running old app versions immediately.
 ALTER TABLE public.customers RENAME COLUMN full_name TO display_name;
 ```
 
-Một kế hoạch nhiều bước thường an toàn hơn:
+A safer multi-step rollout:
 
-1. **Release A — Expand:** thêm `display_name` nullable, giữ `full_name`, thêm index thích hợp nếu thật sự cần.
-2. **Release B — App chuyển tiếp:** code mới đọc ưu tiên `display_name`, fallback `full_name`, có chiến lược dual-write/đồng bộ dữ liệu theo yêu cầu.
-3. **Backfill:** cập nhật dữ liệu cũ theo batch, có checkpoint, không giữ transaction khổng lồ.
-4. **Verify:** so sánh dữ liệu, lỗi đọc/ghi và tỉ lệ record chưa được backfill; xác nhận mọi replicas cũ đã rời hệ thống.
-5. **Release C — Contract:** bỏ `full_name` và logic fallback chỉ sau khi qua cửa sổ rollback đã xác định.
+1. **Release A — Expand:** add nullable `display_name`, keep `full_name`, add indexes if truly needed.
+2. **Release B — Transitional app:** new code reads `display_name` with fallback to `full_name` and writes consistently (dual-write or sync strategy).
+3. **Backfill:** update legacy rows in bounded batches with checkpoints, avoiding massive single transactions.
+4. **Verify:** validate row parity, read/write error rates, remaining null counts, and confirm all old replicas have drained.
+5. **Release C — Contract:** drop `full_name` and fallback code only after clearing the rollback window.
 
-**Dual-write không tự bảo đảm nhất quán tuyệt đối** khi một trong hai lần ghi lỗi. Cần transaction hoặc cơ chế bảo toàn invariant phù hợp; nếu lưu ở nhiều hệ thống, có thể cần outbox/CDC/compensation. Không biến một ví dụ schema đơn giản thành giải pháp dual-write chung cho mọi hệ thống.
+**Dual-writes are not automatically atomic across failures** if one write fails; wrap within local DB transactions/invariants, or use outbox/CDC/compensation across systems. Never treat a simple schema rename example as a universal cross-system dual-write solution.
 
-### 7.4 Bảng ma trận tương thích
+### 7.4. Compatibility Matrix
 
-| Trạng thái database | App cũ | App mới | Điều kiện phát hành |
+| Database State | Old App | New App | Release Condition |
 | --- | --- | --- | --- |
-| Chưa expand | Hoạt động | Có thể chưa tương thích | **Không rollout app mới** trước migration cần thiết |
-| Đã expand, chưa contract | Hoạt động | Hoạt động theo code đã hỗ trợ | Phù hợp để rolling deploy/cutover |
-| Đang backfill | Hoạt động nếu truy cập field cũ được giữ | Hoạt động nếu xử lý dữ liệu chuyển tiếp | Cần invariant/metrics và retry |
-| Đã contract | Có thể hỏng nếu còn dùng field cũ | Hoạt động | Chỉ contract khi không còn old replicas và rollback window đã xử lý |
+| Pre-expand | Works | Likely incompatible | **Never roll out new app** before required migration |
+| Expanded, not contracted | Works | Works per dual-read/write logic | Safe for rolling deploys and cutovers |
+| Backfilling | Works if legacy reads preserved | Works with transitional reads | Track invariants, metrics, retries |
+| Contracted | Breaks if still touching old field | Works | Contract only once zero old replicas and rollback window cleared |
 
-Đây là ma trận **mục tiêu thiết kế**; phải kiểm thử với schema và app thực tế trước khi triển khai.
+This matrix is a **design target**—test against your actual schema, ORM, and queries before deploying.
 
-## 8. Migration dữ liệu lớn và DDL có tác động tới traffic
+## 8. Large Data Migrations and Traffic-Impacting DDL
 
-### 8.1 Không chạy backfill hàng triệu record như một bước startup
+### 8.1. Never Backfill Millions of Rows in One Startup Step
 
-Dù chỉ có một migration job, cập nhật hàng triệu dòng trong một transaction có thể:
+Even with a single runner, updating millions of rows in one transaction can:
 
-- Giữ row locks lâu và tăng áp lực WAL/replication lag.
-- Tăng disk I/O, memory và dung lượng temporary files.
-- Tạo deadlocks hoặc làm transaction nghiệp vụ chờ.
-- Khi job lỗi giữa chừng, rollback tốn thời gian.
-- Làm API timeout và hệ thống giám sát báo lỗi lan rộng.
+- Hold row locks long, spiking WAL volume and replication lag.
+- Saturate disk I/O, RAM, and temp files.
+- Trigger deadlocks or stall live business transactions.
+- Take forever to roll back on mid-run failure.
+- Cause cascading API timeouts and alerts.
 
-Đối với backfill lớn, cân nhắc **job chuyên biệt xử lý batch có checkpoint**, giới hạn concurrency, rate limiting và khả năng resume an toàn. Job đó vẫn cần ownership, idempotency và kiểm soát progress.
+For large backfills, run a **dedicated batch job with checkpoints**, bounded concurrency, rate limits, and safe resume logic—still governed by ownership, idempotency, and progress metrics.
 
-### 8.2 Lock mức bảng và index
+### 8.2. Table-Level Locks and Indexes
 
-PostgreSQL có nhiều loại lock; một số lệnh `ALTER TABLE` có thể cần khóa mạnh, chặn đọc/ghi hoặc chờ giao dịch lâu. Với bảng lớn, cần:
+PostgreSQL acquires locks of varying strength; some `ALTER TABLE` commands take strong locks that block reads/writes or queue behind long-running queries. On large tables:
 
-- Kiểm tra chính xác DDL được chạy và mức lock theo phiên bản DB.
-- Đo thử trên bản sao staging có kích thước dữ liệu gần thực tế.
-- Dùng `lock_timeout` thích hợp để **fail** thay vì chờ vô hạn.
-- Thiết lập `statement_timeout` có chủ đích; tránh áp một timeout chung cho mọi migration dài.
-- Đặt lịch triển khai/maintenance window nếu cần.
-- Xác định phương án rollback/fail-forward trước khi bắt đầu.
+- Verify the exact DDL lock levels for your DB version.
+- Benchmark on staging clones sized close to production.
+- Use `lock_timeout` to **fail fast** rather than piling up blocked queries behind DDL.
+- Set deliberate `statement_timeout` values instead of one rigid timeout for long steps.
+- Schedule maintenance windows if heavy locks are unavoidable.
+- Prepare rollback or fix-forward plans upfront.
 
-`CREATE INDEX CONCURRENTLY` là ví dụ thao tác PostgreSQL được thiết kế để giảm một số dạng khóa ghi so với tạo index bình thường, nhưng có giới hạn transaction riêng và vẫn cần quan sát khi fail. **Không copy mẫu transaction ở bài lab cho mọi migration DDL.**
+`CREATE INDEX CONCURRENTLY` reduces write blocking compared with ordinary index builds in PostgreSQL, yet has transaction restrictions and requires cleanup monitoring if it fails (`INVALID` indexes). **Never copy the lab's single-transaction wrapper blindly onto every DDL type.**
 
-### 8.3 Backfill an toàn thường cần trạng thái tiến độ riêng
+### 8.3. Safe Backfills Track Their Own Progress
 
-Ví dụ kế hoạch khái niệm:
+Conceptual plan:
 
 ```text
 Job name: backfill-display-name-2026-11
 Batch size: 500 records
 Checkpoint: last processed primary key
-Idempotency: UPDATE chỉ khi display_name IS NULL
-Rate limit: nghỉ ngắn giữa batch
+Idempotency: UPDATE only where display_name IS NULL
+Rate limit: brief pause between batches
 Metrics: rows_processed, remaining_rows, error_rate, lag
-Stop condition: remaining_rows = 0 và đối chiếu thành công
+Stop condition: remaining_rows = 0 and reconciliation passes
 ```
 
-Các con số và chiến lược chỉ là **mẫu thiết kế**, phải hiệu chỉnh theo dữ liệu thật. Không dùng `LIMIT/OFFSET` không ổn định cho một bảng đang thay đổi mà không phân tích. Với pipeline có nhiều writers, cần lock/lease và tránh xử lý trùng.
+Numbers and batching here are **illustrative patterns**, tuned to live data. Avoid unstable `LIMIT/OFFSET` pagination over mutating tables without analysis. Multi-writer backfills require range partitioning or leases to avoid overlap.
 
-## 9. Backup, rollback và xử lý thất bại
+## 9. Backups, Rollbacks, and Handling Failures
 
-### 9.1 Rollback container không đồng nghĩa rollback database
+### 9.1. Container Rollback Is Not Database Rollback
 
-Giả sử migrator đã thêm cột mới và chuyển dữ liệu. Sau đó app version mới gặp bug, bạn rollback image về bản cũ. **Database vẫn giữ schema/data sau migration** trừ khi có một thao tác thay đổi DB khác được thực hiện.
+Suppose a migrator adds a column and transforms data, then the new app version hits a bug and you roll back the container image. **The database retains the migrated schema and data** unless a separate DB action occurs.
 
-Vì vậy:
+Consequently:
 
-- Phần **expand** cần tương thích với app cũ để rollback ứng dụng an toàn.
-- Một số migration data/DDL **không thể đảo ngược** nếu đã xóa cột, mất giá trị hoặc thay quy tắc dữ liệu.
-- “Down migration” là code phải được test chứ không phải nút hoàn tác chắc chắn.
-- Backup không tự đảm bảo khả năng khôi phục: cần restore drill và kiểm tra RPO/RTO.
-- Nếu khôi phục snapshot database, các giao dịch hợp lệ sau thời điểm snapshot có thể bị mất; cần runbook và quyết định nghiệp vụ.
+- **Expand** changes must stay compatible with the previous app version so app rollbacks remain painless.
+- Many DDL/data migrations are **irreversible** once columns, values, or constraints are dropped.
+- "Down migrations" are code that must be tested—never an unconditional undo button.
+- Having backups does not prove recoverability: run restore drills and verify RPO/RTO.
+- Restoring a DB snapshot discards valid transactions written after the snapshot; follow business runbooks.
 
-### 9.2 Trước khi migration
+### 9.2. Pre-Migration Checklist
 
-Một release đáng tin cần có:
+Reliable releases verify:
 
-1. **Danh tính database mục tiêu**: host/cluster, tên DB, schema, tenant, environment; không chỉ dựa vào một biến `DATABASE_URL` không được xác minh.
-2. **Backup/restore plan**: thời điểm bản backup, loại backup logic/physical, retention, khả năng phục hồi và quyền.
-3. **Compatibility check**: app version cũ có tiếp tục chạy khi schema expand không?
-4. **Risk review**: bảng lớn, index, lock timeout, transaction dài, dữ liệu nhạy cảm.
-5. **Migration artifact**: version/digest/checksum và review SQL.
-6. **Release lock**: ngăn hai pipelines cùng apply migration vào một DB.
-7. **Monitoring baseline**: latency, errors, locks, connections, replication lag, disk/WAL.
-8. **Go/no-go criteria**: ngưỡng lỗi/tải, kế hoạch dừng và ownership.
+1. **Target DB identity:** host/cluster, DB name, schema, tenant, environment—never trust an unverified `DATABASE_URL`.
+2. **Backup/restore readiness:** recency, logical/physical type, retention, restore permissions.
+3. **Compatibility check:** will the existing app version keep working after expand DDL?
+4. **Risk review:** large tables, indexes, lock timeouts, long transactions, sensitive data.
+5. **Migration artifact:** version, digest/checksum, reviewed SQL.
+6. **Release lock:** blocks two pipelines from migrating the same DB concurrently.
+7. **Monitoring baseline:** latency, errors, locks, connections, replication lag, disk/WAL.
+8. **Go/no-go criteria:** error/load thresholds, halt triggers, clear owner.
 
-### 9.3 Khi job thất bại
+### 9.3. When a Migration Job Fails
 
-Không tự động chạy lặp vô hạn. Hãy:
+Never auto-retry endlessly. Instead:
 
-- Dừng rollout app mới.
-- Ghi lại job ID/release digest, migration version, câu SQL/chặng lỗi và exit status.
-- Kiểm tra transaction đã rollback hay đã có side effects ngoài transaction.
-- Xem schema history và database state bằng công cụ được cấp quyền; không sửa version ledger thủ công để “cho pass”.
-- Xác định có lock/transaction còn treo và tiến trình khác vẫn đang migrate không.
-- Quyết định **retry, fix-forward, rollback app, restore DB hay dừng** theo loại lỗi và dữ liệu thực.
-- Chỉ tiếp tục rollout khi có bằng chứng schema tương thích.
+- Halt rollout of the new app version.
+- Capture job ID / release digest, migration version, failing SQL/step, and exit status.
+- Check whether the transaction rolled back cleanly or left non-transactional side effects.
+- Inspect schema history and DB state using authorized tools; never manually edit version ledgers "to pass."
+- Check for lingering locks, idle transactions, or competing migrators.
+- Decide **retry, fix-forward, app rollback, DB restore, or abort** based on failure mode and data state.
+- Resume rollout only with verified schema compatibility.
 
-**Không chỉnh sửa một migration đã triển khai rồi deploy lại cùng version** nếu tool có checksum/history: hãy tạo bước sửa chữa version mới theo quy trình đúng và giữ audit trail.
+**Never edit an already-deployed migration file and redeploy the same version** if your tool validates checksums: author a new corrective migration revision preserving the audit trail.
 
-## 10. Docker Compose: tách migration khỏi replicas bằng một service riêng
+## 10. Docker Compose: Separating Migrations from Replicas with a Dedicated Service
 
-### 10.1 Điều không nên làm
+### 10.1. What Not to Do
 
 ```yaml
 services:
@@ -442,17 +442,17 @@ services:
     command: ["sh", "-c", "python manage.py migrate && exec python server.py"]
 ```
 
-Mỗi container `api` tạo lại sẽ chạy `manage.py migrate`. Tăng replicas có thể làm migration chạy đồng thời, và mọi API cần quyền DDL.
+Every `api` container created runs `manage.py migrate`. Scaling replicas triggers concurrent migrations and forces every API container to carry DDL privileges.
 
-### 10.2 Tách một service `migrate`
+### 10.2. Separate a Dedicated `migrate` Service
 
-Một mô hình tốt hơn về mặt trách nhiệm:
+Cleaner separation of concerns:
 
 ```yaml
 services:
   api:
     image: registry.example.invalid/orders-api:1.0
-    # Server-only command, không chạy DDL.
+    # Server-only command; runs zero DDL.
     command: ["python", "server.py"]
     depends_on:
       db:
@@ -461,7 +461,7 @@ services:
   migrate:
     image: registry.example.invalid/orders-api:1.0
     profiles: ["ops"]
-    # Chạy lệnh migrate riêng, được pipeline gọi tường minh.
+    # Dedicated migrate command invoked explicitly by the pipeline.
     command: ["python", "manage.py", "migrate"]
     depends_on:
       db:
@@ -470,14 +470,14 @@ services:
 
   db:
     image: postgres:17
-    # Cần bổ sung volumes, secrets và healthcheck đúng môi trường.
+    # Add environment-appropriate volumes, secrets, and healthcheck.
 ```
 
-Đây là **mẫu khai báo minh họa**, không phải stack chạy được nếu thiếu image ứng dụng và DB credentials. Điểm cốt lõi: `api` chỉ chạy server, `migrate` chỉ được gọi trong **bước release được kiểm soát**, không scale theo API.
+This is an **illustrative specification**, not runnable without real app images and DB credentials. The principle: `api` only serves traffic, while `migrate` runs solely during a **controlled release step** and never scales with API replicas.
 
-### 10.3 Có nên dùng `depends_on: service_completed_successfully`?
+### 10.3. Should You Use `depends_on: service_completed_successfully`?
 
-Compose hiện đại hỗ trợ cho một one-shot service:
+Modern Compose supports gating on one-shot jobs:
 
 ```yaml
 services:
@@ -493,32 +493,32 @@ services:
     restart: "no"
 ```
 
-Mẫu này có ích cho **lab hoặc stack nhỏ**, giúp Compose chờ job kết thúc với exit code thành công **trong phạm vi thao tác khởi động phù hợp**.
+This pattern helps in **labs or small stacks**, letting Compose wait for exit 0 **during startup**.
 
-Nhưng cần hiểu giới hạn:
+However, recognize its limits:
 
-- Container migration đã Exited(0) từ lần trước có thể được giữ hoặc recreate tùy cách gọi `up` và thay đổi config/image. Không nên suy ra nó chạy đúng một lần **cho từng release**.
-- Khi dùng `docker compose run --rm migrate`, container one-off được xóa khi kết thúc; một `depends_on` khác không thể mặc nhiên dùng nó như một bản ghi migration toàn hệ thống.
-- Không tự bảo vệ khỏi **hai pipeline** cùng chạy trên hai host/Engine.
-- Không thay khóa DB, checksum/version history, compatibility checks và kiểm chứng.
-- Một job migration trả 0 chưa chứng minh dữ liệu đúng; phải thêm verification.
+- A previous `Exited (0)` migration container may be kept or recreated depending on `up` flags and config/image diffs—do not treat it as a strict once-per-release guarantee.
+- When running `docker compose run --rm migrate`, the ephemeral container disappears afterward, so `depends_on` cannot inspect it as a global release ledger.
+- It offers zero protection against **two pipelines** running from separate hosts/Engines.
+- It does not replace DB locks, version/checksum history, compatibility checks, or verification.
+- Exit 0 from a migration job does not prove post-condition data integrity; add explicit verification.
 
-**Trong production:** nếu có pipeline, ưu tiên **migration stage có release gate tường minh**. Có thể dùng `depends_on` cho health/startup của DB hoặc các thành phần phụ trợ, nhưng không dùng nó thay việc quản lý migration theo release.
+**In production:** when using CI/CD pipelines, prefer an **explicit migration stage with release gates**. Use `depends_on` for DB health/startup ordering, not as your sole release migration governance.
 
-## 11. Bài lab A: PostgreSQL + một migration job + hai bản sao đọc schema
+## 11. Lab A: PostgreSQL + One Migration Job + Two Schema-Reading Replicas
 
-**Mục tiêu:** thực hành một luồng triển khai an toàn ở phạm vi lab:
+**Objective:** practice a safe lab release workflow:
 
-1. Chỉ khởi động database.
-2. Chạy **một migration job** có mã lỗi rõ ràng và cơ chế chống trùng.
-3. Chạy **một verification job** kiểm tra schema sau migration.
-4. Chạy **hai replicas đọc schema** mà **không thực thi DDL**.
+1. Start only the database.
+2. Run **one migration job** with clear exit codes and concurrency locking.
+3. Run **one verification job** checking the schema post-migration.
+4. Start **two schema-reading replicas** that execute **zero DDL**.
 
-Để không cài nhiều thư viện và tập trung vào lược đồ, các replicas ở đây là **tiến trình PostgreSQL client mô phỏng ứng dụng**, *không phải HTTP API production*. Mỗi replica chỉ query schema rồi duy trì process; chúng minh họa sự phân tách vai trò mà một API thực tế cần áp dụng.
+To avoid installing extra packages and keep focus on schema separation, the replicas are **PostgreSQL client containers simulating app readers**, *not production HTTP APIs*. Each queries the schema and stays alive, demonstrating the separation a real API must follow.
 
-**Điều kiện:** Docker Engine chạy Linux containers và Docker Compose CLI plugin được hỗ trợ; quyền tạo network, container và named volume trong **môi trường lab riêng**; có thể pull `postgres:17`; máy đủ tài nguyên; không trùng project name `schema-migration-lab-009`. Không chạy lab trên DB chứa dữ liệu người dùng. Tất cả password trong bài là **fixture giả**, không dùng cho production.
+**Prerequisites:** Docker Engine running Linux containers with Docker Compose plugin; permission to create networks, containers, and named volumes in an **isolated lab environment**; ability to pull `postgres:17`; sufficient resources; project name `schema-migration-lab-009` unused. Never run on a DB holding real user data. Passwords here are **dummy fixtures**, never for production.
 
-### 11.1 Cấu trúc thư mục
+### 11.1. Directory Structure
 
 ```text
 schema-migration-lab-009/
@@ -530,11 +530,11 @@ schema-migration-lab-009/
     └── db_password.txt
 ```
 
-Không cần Dockerfile riêng: bài lab dùng image PostgreSQL chính thức cho DB và `psql` client. Trong ứng dụng thật, migrator có thể dùng image tạo từ cùng source/Dockerfile với API hoặc image chuyên dụng đã được phê duyệt.
+No custom Dockerfile is needed: the lab uses the official PostgreSQL image for both DB and `psql` clients. In real apps, the migrator can share the API image or use an approved dedicated image.
 
-### 11.2 Tạo mật khẩu giả và ignore
+### 11.2. Create Dummy Password and `.gitignore`
 
-Trên POSIX shell, trong thư mục lab:
+In a POSIX shell inside the lab directory:
 
 ```bash
 mkdir -p migrations secrets
@@ -542,7 +542,7 @@ printf '%s\n' 'fixture-only-not-for-production-009' > secrets/db_password.txt
 chmod 600 secrets/db_password.txt
 ```
 
-Tạo `.gitignore`:
+Create `.gitignore`:
 
 ```gitignore
 secrets/
@@ -554,21 +554,21 @@ backups/
 *.sql.gz
 ```
 
-`.gitignore` chỉ ngăn thêm file mới theo mẫu nếu chưa được track. Nó **không xóa secret đã commit khỏi lịch sử**, không mã hóa file và không thay thế secret manager. Không dùng password thật trong lab hoặc đưa đường dẫn secret vào build context.
+`.gitignore` only keeps untracked files matching these patterns from being staged. It **does not purge secrets already committed**, encrypt files, or replace a secret manager. Never use real passwords or pass secret paths into build contexts.
 
-### 11.3 Migration SQL có lock và bảng version
+### 11.3. Migration SQL with Lock and Version Table
 
-Tạo `migrations/001_create_customers.sql`:
+Create `migrations/001_create_customers.sql`:
 
 ```sql
--- Chỉ dùng với PostgreSQL trong môi trường lab.
--- Toàn bộ phần DDL/ledger nằm trong một transaction.
+-- Strictly for PostgreSQL in the lab environment.
+-- Entire DDL/ledger update runs within a single transaction.
 BEGIN;
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
--- Fail-fast nếu một runner khác đang giữ cùng advisory key.
+-- Fail fast if another runner holds the same advisory lock key.
 DO $lock$
 BEGIN
   IF NOT pg_try_advisory_xact_lock(24009, 1) THEN
@@ -603,19 +603,19 @@ $migration$;
 COMMIT;
 ```
 
-Những tính chất đáng chú ý:
+Key properties:
 
-- **`BEGIN...COMMIT`:** DDL và ledger trong cùng transaction của PostgreSQL; lỗi khiến transaction rollback theo cơ chế database.
-- **`pg_try_advisory_xact_lock`:** nếu runner thứ hai đụng cùng lock key, transaction phát lỗi sớm thay vì cả hai cùng thay đổi bảng.
-- **`schema_migrations`:** ghi version `001` khi migration đã đi tới thành công trong transaction.
-- **Không dùng `CREATE TABLE IF NOT EXISTS customers` bên trong migration:** nếu bảng `customers` đã tồn tại nhưng version ledger chưa có, script báo lỗi để người vận hành xem xét drift thay vì âm thầm chấp nhận cấu trúc có thể sai.
-- **Chạy lần hai:** nếu ledger đã có version `001`, block tạo bảng sẽ được bỏ qua; verification riêng phải kiểm tra bảng vẫn tồn tại và phù hợp.
-- Đây là **minh họa học thuật**, không có checksum, owner metadata và cơ chế giải quyết drift đầy đủ như Flyway/Liquibase/Alembic. Không dùng nguyên script tự chế để thay migration framework production.
-- Không lấy thời gian chờ `5s` hoặc `60s` làm mặc định chuẩn; tùy tình huống bảng lớn, lock contention và SLO, cần thiết kế timeout riêng.
+- **`BEGIN...COMMIT`:** DDL and ledger update share one PostgreSQL transaction; errors roll back atomically.
+- **`pg_try_advisory_xact_lock`:** a competing runner using the same lock key fails fast instead of mutating tables concurrently.
+- **`schema_migrations`:** records version `001` only when the migration reaches completion inside the transaction.
+- **No `CREATE TABLE IF NOT EXISTS customers` inside the migration:** if `customers` exists without ledger row `001`, the script fails so operators investigate drift rather than silently accepting a wrong structure.
+- **Second run:** once `001` is in the ledger, table creation is skipped; separate verification checks that the table still exists and matches expectations.
+- This is a **teaching illustration** lacking checksums, actor metadata, and full drift reconciliation like Flyway/Liquibase/Alembic; never replace production migration frameworks with ad-hoc scripts.
+- Do not treat `5s` or `60s` as universal defaults; tune timeouts for table sizes, lock contention, and SLOs.
 
-### 11.4 Compose file
+### 11.4. Compose File
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 name: schema-migration-lab-009
@@ -722,22 +722,22 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-**Thiết kế của file:**
+**Design overview:**
 
-| Service | Mục đích | Tần suất theo luồng lab | Có sửa schema? |
+| Service | Purpose | Frequency in Lab Flow | Modifies Schema? |
 | --- | --- | --- | --- |
-| `db` | PostgreSQL lưu schema, dữ liệu trên named volume | Chạy nền | Server nhận DDL, không tự chạy migration file |
-| `migrate` | Job chạy `psql` với SQL version `001` | Chỉ khi operator/pipeline gọi | **Có**, đúng một job được yêu cầu |
-| `verify` | Kiểm tra version ledger và bảng `customers` | Sau migration, trước reader | **Không**, chỉ đọc schema |
-| `reader` | Mô phỏng một replica ứng dụng truy vấn bảng | Scale thành hai containers sau verification | **Không**, chỉ đọc dữ liệu |
+| `db` | PostgreSQL storing schema/data on named volume | Runs continuously | Receives DDL; does not run migration files itself |
+| `migrate` | Job running `psql` with SQL version `001` | Only when explicitly invoked | **Yes**, one requested run |
+| `verify` | Checks version ledger and `customers` table | After migration, before readers | **No**, read-only check |
+| `reader` | Simulates app replica querying the table | Scaled to two containers post-verification | **No**, reads data only |
 
-Các service `migrate` và `verify` được gắn `profiles: ["ops"]` để không tự chạy trong tập service mặc định. **Profiles không phải khóa bảo mật**: bất cứ ai có quyền Docker Engine và Compose CLI vẫn có thể chủ động chạy service đó. Quyền CI/DB và release policy phải được quản lý riêng.
+`migrate` and `verify` carry `profiles: ["ops"]` so they stay idle during default startups. **Profiles are not a security boundary**: anyone with Docker Engine / Compose CLI rights can still invoke them explicitly. Enforce CI/DB permissions and release controls separately.
 
-Cú pháp `$$(cat ...)` trong block `command` dùng **hai dấu đô la** ở bản Compose YAML để Compose không nội suy `$` dành cho shell; khi container chạy shell sẽ thực thi `$(cat ...)`. Nếu copy ví dụ vào Compose file, hãy giữ đúng `$$`. Chỉ có file password được mount, **không đặt mật khẩu literal trong YAML**.
+`$$(cat ...)` in `command` uses **double dollar signs** in Compose YAML so Compose skips interpolation and passes `$(cat ...)` verbatim to the container shell. Preserve `$$` when copying. Only the secret file is mounted—**no literal password appears in YAML**.
 
-**Cảnh báo về password môi trường:** mẫu lab dùng `PGPASSWORD` được đọc từ secret file để `psql` kết nối. Giá trị này tồn tại tạm trong environment của tiến trình bên trong container và có thể bị quan sát bởi chủ thể có quyền phù hợp; production nên dùng secret manager hoặc `PGPASSFILE` với file permissions đúng chuẩn libpq, kèm một migration user riêng. Không in password vào logs hoặc chạy shell tracing.
+**Environment password warning:** this lab reads `PGPASSWORD` from the secret file for `psql`. That value resides temporarily in the container process environment where privileged actors could inspect it; production should use a secret manager or `PGPASSFILE` with strict libpq permissions plus a dedicated migration role. Never log passwords or enable shell tracing (`set -x`).
 
-### 11.5 Preflight: xác nhận đúng Engine và project
+### 11.5. Preflight: Verify Engine and Project
 
 ```bash
 docker context show
@@ -748,58 +748,58 @@ docker compose config --services
 docker compose ps -a
 ```
 
-Các lệnh này phục vụ **đúng thư mục lab**. `config --quiet` kiểm tra model mà không in bản cấu hình đã nội suy, giảm nguy cơ đưa thông tin nhạy cảm vào logs. Trên lab mới, `ps -a` thường không có container thuộc project.
+Run these in the **lab directory**. `config --quiet` validates the model without printing interpolated values to logs. On a fresh lab, `ps -a` lists no containers for this project.
 
-Nếu project `schema-migration-lab-009` đã tồn tại trên Engine bạn chọn, **dừng và dùng một tên mới riêng**; không xóa đối tượng của người khác. Nếu CLI đang kết nối Engine từ xa, mounts/volumes thuộc phía daemon; thao tác có thể ảnh hưởng server không phải laptop.
+If `schema-migration-lab-009` already exists on your selected Engine, **stop and pick a new project name** instead of removing someone else's resources. If your CLI targets a remote Engine, mounts and volumes reside on that remote host.
 
-### 11.6 Khởi động DB trước
+### 11.6. Start the Database First
 
-Với Compose CLI hỗ trợ `--wait`:
+With a Compose CLI supporting `--wait`:
 
 ```bash
 docker compose up -d --wait db
 docker compose ps
 ```
 
-`--wait` có ý nghĩa chờ trạng thái running/healthy theo khả năng Compose CLI; nếu phiên bản không hỗ trợ, dùng `docker compose up -d db` rồi quan sát `docker compose ps` hoặc health state cho đến khi DB healthy. **Không chỉ dựa vào `pg_isready` để chứng minh credentials và schema đã đúng**: đây chỉ là kiểm tra mức DB listener.
+`--wait` waits for running/healthy status per Compose support; on older CLIs, run `docker compose up -d db` and watch `docker compose ps` or `.State.Health` until healthy. **Never rely on `pg_isready` alone as proof of valid credentials or migrated schemas**—it checks only DB listener acceptance.
 
-Nếu image chưa được pull hoặc secret file không tồn tại, khởi động có thể thất bại. Không thay password thật từ production để “chạy cho qua”.
+If the image cannot be pulled or the secret file is missing, startup fails. Never substitute real production passwords just to "get it working."
 
-### 11.7 Chạy migration đúng một lần theo quy trình release
+### 11.7. Run the Migration Once per Release Process
 
-Sau khi DB đã healthy:
+Once `db` is healthy:
 
 ```bash
 docker compose --profile ops run --rm --no-deps migrate
 ```
 
-Ý nghĩa:
+What this does:
 
-- `run` tạo **one-off container** dựa trên service `migrate`, không khởi động API replicas.
-- `--rm` xóa container one-off sau khi hoàn tất, **không xóa database volume hay schema history**.
-- `--no-deps` không khởi động lại dependencies theo lệnh này; DB đã được khởi động trước.
-- Exit code của `psql` được truyền ra theo cách shell `exec` kết thúc; với `ON_ERROR_STOP=1`, lỗi SQL làm job thất bại thay vì tiếp tục các statement còn lại.
-- `migrate` có cùng network với DB để truy cập hostname `db`.
+- `run` creates a **one-off container** for service `migrate` without launching `reader` replicas.
+- `--rm` removes the ephemeral container upon exit **without deleting the DB volume or schema history**.
+- `--no-deps` skips restarting dependencies since `db` is already up.
+- `psql`'s exit code passes through via `exec`; with `ON_ERROR_STOP=1`, any SQL error fails the job immediately.
+- `migrate` shares the `backend` network to resolve hostname `db`.
 
-**Chỉ tiếp tục bước kế tiếp nếu lệnh này exit code 0.** Nếu lỗi, đọc log/SQL, tìm nguyên nhân, không chạy `reader` hoặc API release mới theo thói quen.
+**Proceed only if this exits 0.** On failure, inspect logs and SQL to find the root cause rather than launching `reader` or a new API release blindly.
 
-### 11.8 Chạy verification như một release gate riêng
+### 11.8. Run Verification as a Separate Release Gate
 
 ```bash
 docker compose --profile ops run --rm --no-deps verify
 ```
 
-Nếu bảng và version ledger tồn tại đúng theo điều kiện ví dụ, stdout dự kiến:
+If the table and ledger entry exist per the query, stdout prints:
 
 ```text
 schema-verification=PASS
 ```
 
-Nếu query trả `fail` hoặc `psql` lỗi, shell trả mã thất bại; **không triển khai app**. Lưu ý verification trong lab mới chỉ kiểm tra tên bảng và ledger version, chưa kiểm tra đầy đủ column types, constraints, checksum hoặc số liệu nghiệp vụ. Production cần verification phù hợp schema thật.
+If the query yields `fail` or `psql` errors, the shell exits nonzero—**block app deployment**. Note that this lab's verifier checks only table existence and ledger version `001`, not full column types, constraints, checksums, or business invariants. Production verification must match real schemas.
 
-### 11.9 Khởi động hai replicas mô phỏng ứng dụng
+### 11.9. Start Two Simulated Application Replicas
 
-Chỉ khi migration và verification PASS:
+Only after both migration and verification pass:
 
 ```bash
 docker compose up -d --scale reader=2 reader
@@ -807,28 +807,28 @@ docker compose ps
 docker compose logs --tail=50 reader
 ```
 
-Nếu DB vẫn healthy và bảng tồn tại:
+While `db` stays healthy and the table exists:
 
-- Compose chạy **hai containers** của service `reader`.
-- Mỗi container chỉ thực hiện `SELECT COUNT(*) FROM public.customers`, in kết quả rồi `sleep` để tiếp tục tồn tại.
-- Không container nào chạy `CREATE`/`ALTER`/`DROP`.
-- Tên host/địa chỉ container được Docker cấp động, không hardcode.
-- Logs dự kiến chứa `schema-read-ok; rows=0` nếu chưa có dữ liệu.
+- Compose spawns **two containers** for `reader`.
+- Each executes only `SELECT COUNT(*) FROM public.customers`, prints the count, and sleeps to stay alive.
+- Neither executes `CREATE`, `ALTER`, or `DROP`.
+- Hostnames/IPs are assigned dynamically by Docker, not hardcoded.
+- Logs show `schema-read-ok; rows=0` on an empty table.
 
-**Quan trọng:** `reader` ở đây chỉ là *mô phỏng ứng dụng*, không chạy HTTP server và không có readiness thật. Nó chứng minh rằng **số lượng replicas độc lập với số lần migration**. Với API thực tế, thay `reader` bằng image ứng dụng và command server-only; migration vẫn nằm ở bước phát hành riêng.
+**Important:** `reader` is an *application simulator* without an HTTP server or real readiness probe. It proves **replica count is independent of migration count**. In real stacks, replace `reader` with your app image running its server-only command while keeping migrations in a separate release step.
 
-### 11.10 Thử chạy lại migration sau khi đã apply
+### 11.10. Test Re-Running the Migration After It Was Applied
 
-Trong **lab stateless** đã tạo, có thể chạy lại một lần để quan sát ledger:
+In your **lab**, rerun the migration once to observe the version ledger:
 
 ```bash
 docker compose --profile ops run --rm --no-deps migrate
 docker compose --profile ops run --rm --no-deps verify
 ```
 
-Migration `001` được thiết kế để bỏ qua phần tạo bảng nếu ledger đã có version. Đây là **bài học về idempotent replay**. Đừng suy ra mọi migration production đều chạy lại an toàn: script có data changes, nontransactional DDL hoặc external side effects có thể không idempotent.
+Migration `001` skips table creation because version `001` already exists in the ledger. This illustrates **idempotent replay**—never conclude all production migrations are safe to rerun blindly, as data mutations, non-transactional DDL, or external calls may not be idempotent.
 
-### 11.11 Quan sát mà không in credentials
+### 11.11. Observe Without Printing Credentials
 
 ```bash
 docker compose ps -a
@@ -837,34 +837,34 @@ docker compose logs --tail=50 reader
 docker volume ls
 ```
 
-`docker compose run --rm migrate` xóa container one-off sau chạy, nên **không nhìn thấy container migrate còn Exited(0)** là hành vi bình thường của lab. Bằng chứng durable hơn nằm trong **schema_migrations ledger** và báo cáo job của pipeline, không phải việc giữ một container đã kết thúc.
+Because `docker compose run --rm migrate` deletes the one-off container, **seeing no `Exited (0)` `migrate` container is expected**. Durable proof lives in the **`schema_migrations` ledger** and pipeline job records rather than keeping exited containers around.
 
-Không paste raw `docker inspect` hoặc `docker compose config` không có `--quiet` lên issue công khai: output có thể chứa environment, đường dẫn secret, network topology và metadata nhạy cảm.
+Never paste raw `docker inspect` or non-quiet `docker compose config` into public issues: outputs expose environment vars, secret paths, network topologies, and metadata.
 
-### 11.12 Dọn môi trường lab
+### 11.12. Clean Up the Lab Environment
 
-Trong đúng thư mục đã xác minh:
+In the verified lab folder:
 
 ```bash
 docker compose down
 ```
 
-Lệnh dừng/gỡ containers và mạng thuộc project theo cơ chế hỗ trợ; **named volume `db_data` thông thường vẫn còn**. Nếu muốn xóa dữ liệu DB của **lab riêng** sau khi kiểm tra không có gì cần giữ:
+This stops and removes project containers and networks; **named volume `db_data` stays intact**. To delete the **isolated lab's DB data** after confirming nothing needs keeping:
 
 ```bash
-# CHỈ lab. Lệnh này có thể xóa dữ liệu trong volumes.
+# LAB ONLY. Deletes data stored in project volumes.
 docker compose down --volumes
 ```
 
-Không bao giờ dùng `down --volumes` như bước cleanup mặc định của migration production. **Volume không phải backup**; trước khi thử những thay đổi có thể xóa dữ liệu, phải có backup/restore plan phù hợp.
+Never use `down --volumes` as a routine production migration cleanup step. **Volumes are not backups**; ensure tested backups and restore plans exist before any destructive command.
 
-## 12. Bài lab B: thay đổi schema tương thích với app cũ
+## 12. Lab B: Backward-Compatible Schema Change with Existing App Replicas
 
-**Mục tiêu:** mở rộng ví dụ khách hàng bằng một cột nullable mà không buộc các replicas đang chạy phải cập nhật cùng thời điểm. Thực hành khái niệm để thiết kế release mới; không sửa file SQL version `001` đã apply.
+**Objective:** extend `customers` with a nullable column without forcing running replicas to upgrade at the exact same instant. Design a new versioned file rather than editing the already-applied `001` SQL file.
 
-### 12.1 Tạo migration version mới
+### 12.1. Create a New Migration Version
 
-Trong **project lab** tạo `migrations/002_add_display_name.sql`:
+In the **lab project**, create `migrations/002_add_display_name.sql`:
 
 ```sql
 BEGIN;
@@ -896,50 +896,50 @@ $migration$;
 COMMIT;
 ```
 
-Cột `display_name` cho phép `NULL` nên các câu SQL cũ chỉ đọc `id/email/created_at` vẫn có thể tiếp tục hoạt động. Nhưng đây **chưa đủ** để khẳng định app cũ và mới tương thích: cần xem mọi query, ORM mapping, serialization, trigger và quy tắc dữ liệu thực tế.
+Because `display_name` permits `NULL`, legacy queries selecting `id`, `email`, and `created_at` continue working. Still, nullability alone **does not guarantee full compatibility**: audit `SELECT *`, ORM mappings, serializers, triggers, and constraints in real apps.
 
-### 12.2 Chạy qua một job versioned riêng
+### 12.2. Execute via a Dedicated Versioned Job
 
-Trong hệ thống thật, bạn sẽ gắn lệnh migrator vào **đúng artifact release version 002** và pipeline đảm bảo chỉ chạy một lần theo điều kiện đã duyệt. Để thử riêng trên lab, có thể tạo một Compose override cho `migrate.command` trỏ tới `002_add_display_name.sql` hoặc chạy `psql` với file thứ hai qua một job có quyền phù hợp.
+In real pipelines, tie the migrator command to **release artifact version 002**, ensuring one controlled run per approval. To test locally in the lab, override `migrate.command` to target `002_add_display_name.sql` or run `psql` on the second file via an appropriately scoped job.
 
-Không được lặng lẽ thay `001_create_customers.sql` rồi vẫn giữ version `001`. Nếu tool production có checksum, thay source cũ có thể gây mismatch và chặn deploy.
+Never silently edit `001_create_customers.sql` while keeping version `001`. Production tools enforcing checksums will reject checksum mismatches and block deploys.
 
-### 12.3 Thử nghiệm tương thích
+### 12.3. Compatibility Rollout Check
 
-Trước khi cho API mới đọc `display_name`:
+Before new API code reads `display_name`:
 
-1. Apply migration `002` qua một runner, không chạy ở hai replicas.
-2. Verify cột mới tồn tại và tên/kiểu đúng.
-3. Kiểm tra các replicas cũ vẫn thực hiện được các query cũ.
-4. Deploy app mới hỗ trợ cột mới và fallback theo yêu cầu.
-5. Backfill dữ liệu thật theo batch nếu cần.
-6. Chỉ contract/xóa cột cũ ở một release khác sau khi hết cửa sổ rollback.
+1. Apply migration `002` via one runner, not inside the two replicas.
+2. Verify the new column exists with the expected name and type.
+3. Confirm old replicas continue running old queries cleanly.
+4. Roll out the new app version supporting the column and fallbacks.
+5. Backfill real data in batches if needed.
+6. Contract/drop legacy columns only in a subsequent release past the rollback window.
 
-**Đừng thêm `NOT NULL` hoặc xóa cột cũ ngay** khi chưa chứng minh dữ liệu đã được điền đủ và mọi ứng dụng sử dụng schema mới.
+**Never add `NOT NULL` or drop legacy columns prematurely** before proving data is populated and all legacy app instances have exited.
 
-## 13. CI/CD và quản trị release: biến migration thành một gate bắt buộc
+## 13. CI/CD and Release Governance: Making Migrations a Mandatory Gate
 
-### 13.1 Luồng CI/CD đề xuất
+### 13.1. Recommended CI/CD Flow
 
-Một pipeline có thể định nghĩa các stages:
+A pipeline can structure stages as:
 
 ```text
 01 Build + unit tests
-02 Static analysis / dependency & image scan
+02 Static analysis / dependency & image scans
 03 Migration plan review + database compatibility checks
 04 Backup readiness / release lock / approval
 05 Apply schema migration (exact versioned artifact)
 06 Verify schema version + data invariants
-07 Rollout application replicas
-08 Smoke tests + monitor error rate/locks/lag
+07 Roll out application replicas
+08 Smoke tests + monitor error rates / locks / lag
 09 Contract later (separate reviewed release)
 ```
 
-Điều kiện **fail closed**: nếu stage 05 hoặc 06 thất bại, **không chạy stage 07**. Không “cho qua” migration fail vì API container vẫn có thể start.
+**Fail-closed rule:** if stage 05 or 06 fails, **never execute stage 07**. Never wave through a failed migration just because the API container still boots.
 
-### 13.2 Script shell minh họa cho lab
+### 13.2. Illustrative Lab Shell Script
 
-Trong thư mục lab, có thể dùng các lệnh:
+Inside the lab folder, you can sequence:
 
 ```bash
 set -eu
@@ -952,261 +952,260 @@ docker compose up -d --scale reader=2 reader
 docker compose ps
 ```
 
-Với `set -e`, script sẽ dừng khi một lệnh trả status lỗi theo quy tắc shell trong ngữ cảnh này. Tuy vậy, đây mới là **script minh họa trên Engine lab**, chưa có cơ chế acquire release lock tập trung, approval, backup status, timeout tổng, metrics gate hay audit đầy đủ của production.
+With `set -e`, the script halts on nonzero exit codes per shell semantics. However, this is a **local Engine lab script**, lacking centralized release locks, approvals, backup verification, overall timeouts, metric gates, and full production auditing.
 
-**Không dùng script này để thử migration trên database production.** Người triển khai cần nhập đúng context và credentials qua secret manager, xác minh DB target, chọn đúng phiên bản và có runbook phục hồi.
+**Never run this script against production databases.** Production deployments need verified contexts, secret-manager credentials, exact target checks, version pins, and recovery runbooks.
 
-### 13.3 Một database đích, nhiều pipelines
+### 13.3. One Target Database, Multiple Pipelines
 
-Nếu hai pipeline cùng nhắm database `orders-prod`:
+If two pipelines target `orders-prod`:
 
 ```mermaid
 flowchart LR
-    P1["Pipeline A: release v15"] --> LOCK["Release lock theo DB target"]
+    P1["Pipeline A: release v15"] --> LOCK["Release lock per target DB"]
     P2["Pipeline B: release v16"] --> LOCK
-    LOCK --> DBLOCK["DB migration lock/tool coordination"]
+    LOCK --> DBLOCK["DB migration lock / tool coordination"]
     DBLOCK --> MIG["One active migration stream"]
     MIG --> VERIFY["Verify + update schema history"]
-    VERIFY --> DEPLOY["Rollout ứng dụng đúng version"]
+    VERIFY --> DEPLOY["Roll out matching app version"]
 ```
 
-Cần tránh để pipeline v16 apply schema trong khi pipeline v15 đang chuẩn bị rollout app không tương thích. **DB lock** ngăn một số thao tác DDL chạy đồng thời, nhưng không thay **release ordering và compatibility checks** giữa hai phiên bản khác nhau.
+Prevent pipeline v16 from altering the schema while v15 is still rolling out an incompatible app. **DB locks** prevent concurrent DDL statements, yet do not enforce **release ordering and cross-version compatibility** between two separate releases.
 
-Có thể khóa theo environment/DB/schema/tenant. Khi job timeout, cần bảo đảm lock được giải phóng theo cách hệ thống thực thi; không tự xóa lock record thủ công khi chưa xác định chủ sở hữu.
+Scope locks by environment/DB/schema/tenant. On job timeouts, ensure locks release cleanly per system design rather than manually deleting lock rows before confirming ownership.
 
-### 13.4 Quyền migration và quyền ứng dụng nên tách
+### 13.4. Separate Migration Privileges from Application Privileges
 
-Ví dụ ma trận quyền:
+Example privilege matrix:
 
-| Identity | Quyền cần | Tránh cấp |
+| Identity | Required Privileges | Privileges to Withhold |
 | --- | --- | --- |
-| **Migration principal** | DDL phù hợp schema, đọc/ghi migration history, có thể cần DML cho backfill | Superuser toàn cluster nếu không cần; credential dài hạn phát tán cho API |
-| **API runtime principal** | `SELECT/INSERT/UPDATE/DELETE` trên bảng/sequence cần thiết theo chức năng | `CREATE/ALTER/DROP` trên toàn schema theo mặc định |
-| **Read-only analytics** | Quyền đọc giới hạn | DDL, quyền ghi/truy cập data nhạy cảm không cần |
-| **CI/CD validator** | Kiểm tra model/source/image bằng fixture | Production DB credentials trên PR không đáng tin |
-| **Release operator** | Khởi chạy job đã phê duyệt và xem trạng thái phù hợp | Quyền root/cluster admin rộng hơn yêu cầu |
+| **Migration principal** | Scoped schema DDL, read/write migration history, DML for backfills if needed | Cluster-wide superuser if unnecessary; long-lived credentials handed to API |
+| **API runtime principal** | `SELECT/INSERT/UPDATE/DELETE` on required tables/sequences | Default `CREATE/ALTER/DROP` across schemas |
+| **Read-only analytics** | Restricted read access | DDL, writes, unnecessary sensitive columns |
+| **CI/CD validator** | Validate models/source/images against fixtures | Production DB credentials on untrusted PRs |
+| **Release operator** | Trigger approved jobs and inspect status | Excessive root/cluster-admin access |
 
-Bài lab dùng cùng `appuser` để đơn giản hóa và **không mô phỏng đầy đủ nguyên tắc least privilege**. Trong production, hãy tạo **migration DB role riêng** và hạn chế credential ở bước release. Không mount Docker socket/secret DDL vào API replicas.
+The lab reuses `appuser` for simplicity and **does not demonstrate full least privilege**. In production, create a **dedicated migration DB role** and issue short-lived credentials only during release steps. Never mount the Docker socket or DDL secrets into API replicas.
 
-### 13.5 Image digest và migration script phải cùng phiên bản
+### 13.5. Image Digests and Migration Scripts Must Match Revisions
 
-Nên xác định:
+Track:
 
-- Release ID, Git commit, image digest của app.
-- Image/script digest hoặc checksum của migrator.
-- Current DB schema version trước migration.
-- Target schema version và supported application version range.
-- Kết quả từng migration, verification và actor.
-- Thời điểm cutover, logs và metrics.
+- Release ID, Git commit, and app image digest.
+- Migrator image/script digest or checksum.
+- Pre-migration DB schema version.
+- Target schema version and supported application version range.
+- Per-migration outcomes, verification results, and actor.
+- Cutover timestamps, logs, and metrics.
 
-Không dùng tag trôi như `latest` làm bằng chứng hai môi trường đã chạy cùng migration file. Một image được build lại từ source có thể khác nếu base/dependencies thay đổi. Với BuildKit/registry, cần quy trình build reproducible/provenance theo mức assurance mong muốn.
+Never rely on floating tags like `latest` to claim two environments ran identical migrations. Rebuilt images can drift if base images or dependencies change; use reproducible builds/provenance per your assurance needs.
 
-## 14. Observability: biết lúc nào migration thật sự hoàn thành
+## 14. Observability: Knowing When a Migration Truly Succeeded
 
-### 14.1 Chỉ exit 0 chưa đủ cho production
+### 14.1. Exit 0 Alone Is Insufficient for Production
 
-Exit code giúp quyết định có thể tiếp tục rollout, nhưng chất lượng migration còn phụ thuộc:
+Exit codes gate rollout progression, while migration quality also depends on:
 
-- Bảng version history chứa target version đúng, checksum hợp lệ.
-- Schema objects/columns/indexes/constraints có đặc điểm mong đợi.
-- Các data invariants sau backfill đạt.
-- Không có lock wait/blocked transactions còn bất thường.
-- Replication lag, CPU, memory, disk/WAL và số connections trong ngưỡng.
-- API cũ vẫn hoạt động trong giai đoạn expand.
-- App mới smoke test được sau rollout.
+- Version history containing the target version with valid checksum.
+- Schema objects, columns, indexes, and constraints matching expectations.
+- Post-backfill data invariants passing.
+- Zero abnormal lock waits or blocked transactions lingering.
+- Replication lag, CPU, memory, disk/WAL, and connection counts within thresholds.
+- Legacy API versions continuing cleanly during expand phases.
+- New app versions passing post-rollout smoke tests.
 
-Ví dụ query hậu điều kiện ở lab chỉ kiểm tra bảng `customers` và ledger version `001`. Trong production, verification phải được xây cho schema và dữ liệu thực.
+The lab's verifier checks only `customers` and ledger `001`. Production verification must assert real schema and data invariants.
 
-### 14.2 Chỉ số cần thu
+### 14.2. Signals to Collect
 
-| Tín hiệu | Nguồn quan sát | Ý nghĩa |
+| Signal | Source | Meaning |
 | --- | --- | --- |
-| Migration start/finish/exit code | CI job, migrator logs | Xác định phiên bản đã apply và thời điểm |
-| Schema version/checksum | Migration tool history | Phát hiện missing/mismatch/drift |
-| Lock wait / active locks | PostgreSQL/system DB monitoring | DDL đang block hoặc bị block |
-| Transaction duration | DB metrics | Phát hiện migration/backfill quá lâu |
-| Replication lag/WAL | DB metrics | Tác động lên replicas và recovery |
-| Backfill progress | Job metrics/ledger | Có checkpoint/resume hay không |
-| API 5xx/latency | App/APM | Xem compatibility khi rollout |
-| Container restarts | Docker Engine/Compose metrics | Startup loop không nên chạy lại DDL |
-| Disk/CPU/memory/PIDs | Host/cgroup metrics | Nguồn tài nguyên có thể chặn migration |
-| Data integrity checks | SQL/assertions/test | Xác minh hậu điều kiện nghiệp vụ |
+| Migration start/finish/exit code | CI job, migrator logs | Tracks which version ran and when |
+| Schema version / checksum | Migration history table | Detects missing, mismatched, or drifted revisions |
+| Lock waits / active locks | PostgreSQL / DB monitoring | Spots DDL blocking or blocked by queries |
+| Transaction duration | DB metrics | Catches over-long migrations/backfills |
+| Replication lag / WAL | DB metrics | Measures impact on replicas and recovery |
+| Backfill progress | Job metrics / ledger | Confirms checkpointing and resume ability |
+| API 5xx / latency | App / APM | Catches compatibility regressions during rollout |
+| Container restarts | Docker Engine / Compose metrics | Ensures startup loops do not re-trigger DDL |
+| Disk / CPU / memory / PIDs | Host / cgroup metrics | Spots resource ceilings stalling migrations |
+| Data integrity checks | SQL / assertions / tests | Validates business post-conditions |
 
-### 14.3 Log an toàn
+### 14.3. Safe Logging
 
-Migration logs cần đủ thông tin để debug: version, statement group, duration, DB target **không nhạy cảm**, result/error code. Nhưng tránh:
+Migration logs need enough detail to debug: version, statement batch, duration, non-sensitive target DB identifier, and result/error codes. Avoid logging:
 
-- Password, bearer token, connection URL chứa credential.
-- Nội dung dữ liệu cá nhân từ bảng trong logs.
-- Raw `docker compose config` đã nội suy hoặc `docker inspect` có environment secrets.
-- SQL query với giá trị nhạy cảm không được redacted.
-- Dump database đính kèm ticket công khai.
+- Passwords, bearer tokens, or connection URLs containing credentials.
+- Personal user table contents.
+- Raw interpolated `docker compose config` or `docker inspect` dumps carrying env secrets.
+- Unredacted SQL queries containing sensitive values.
+- Database dumps attached to public tickets.
 
-Không bật `set -x` trong pipeline có secret. Sử dụng database role scope hẹp, môi trường CI được bảo vệ và retention có kiểm soát.
+Never enable `set -x` in pipelines handling secrets. Use narrow DB roles, protected CI runners, and governed log retention.
 
-## 15. Các sự cố thường gặp và hướng chẩn đoán
+## 15. Common Incidents and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Ba replicas đều log “migrating database” | DDL nằm trong startup command/image | Chuyển sang migration job riêng; API chỉ start server |
-| `duplicate column` hoặc `relation already exists` | Race, ledger thiếu, manual drift hoặc script không idempotent | Xem current schema/version, lock và lịch sử; không skip lỗi mù |
-| Migration tool báo checksum mismatch | File migration đã apply bị sửa | Giữ file cũ bất biến, tạo migration sửa chữa mới theo quy trình |
-| Job bị block rất lâu trên `ALTER TABLE` | DDL lock wait do transaction khác | Kiểm tra active sessions/locks, timeout và maintenance window |
-| `CREATE INDEX CONCURRENTLY` lỗi trong transaction | PostgreSQL không cho chạy lệnh đó trong transaction block | Tách migration với chiến lược/transaction policy tương thích |
-| Migration trả 0 nhưng bảng không đúng | Verification thiếu, tool/script bỏ qua bước, drift | Bổ sung post-condition/schema comparison và fail gate |
-| Migration đã chạy nhưng API cũ lỗi | Thay đổi schema không tương thích ngược | Dùng expand–migrate–contract, rollback app theo compatibility |
-| App mới lỗi vì thiếu cột | API rollout trước khi migration/verify xong | Chặn deploy ở release gate, kiểm tra target version |
-| `depends_on service_completed_successfully` không chạy lại job ở release mới | One-shot container/state và thao tác Compose khác mong đợi | Quản lý migration bằng pipeline/version ledger, không chỉ startup dependency |
-| Migration job chạy lại sau retry | Retry policy/CI double submit/restart job | DB lock, history/checksums, idempotency, audit |
-| Hai pipelines apply khác version cùng DB | Không có release serialization | Khóa theo DB target, release order và compatibility gate |
-| App mất quyền chạy DDL sau khi tách role | App startup vẫn còn logic migration | Loại bỏ DDL khỏi command API, chỉ cấp DML cần thiết |
-| API báo lỗi auth sau release | Secret/DB role, credential scope sai | Kiểm tra secret manager và quyền theo kênh bảo vệ |
-| Chạy `docker compose run migrate` nhưng DB chưa sẵn sàng | Không có health gate hoặc đã dùng `--no-deps` quá sớm | Start/check DB healthy trước, xem logs và TCP/auth |
-| Migration SQL lỗi nhưng script tiếp tục | Không bật error-stop của client hoặc bỏ qua exit code | `psql -v ON_ERROR_STOP=1`, shell fail-fast, release gate |
-| Data backfill rất lâu, ảnh hưởng traffic | Transaction lớn, I/O, WAL và lock pressure | Chuyển batch, checkpoint, rate limit và quan sát DB |
-| Backfill chạy trùng gây duplicate writes | Job có nhiều replicas hoặc không có lease/lock | Single writer, idempotency key và khóa trên dữ liệu |
-| DB migration fail giữa chừng | Partial effects, nontransactional DDL, external side effects | Xác định đã commit gì trước khi retry/fix-forward |
-| Rollback image nhưng lỗi schema vẫn còn | DB schema không rollback cùng container | Compatibility design, migration plan, restore/fix-forward |
-| `docker compose down --volumes` làm mất DB lab | Xóa named volume chứa dữ liệu | Chỉ dùng cho lab đã kiểm tra, production phải có backup |
-| Schema history nói đã apply nhưng bảng mất | Schema drift/manual deletion/corruption | Dừng release, phục hồi/analyze; không chỉnh ledger cho qua |
-| Healthcheck PostgreSQL healthy nhưng migration không nối được | `pg_isready` chưa xác minh credential hoặc network | Kiểm tra PGHOST/PGUSER/secret/cấu hình kết nối |
-| App replica crash khi thiếu schema | Code app không fail readiness có kiểm soát | Schema compatibility check, readiness và tách migration |
-| PostgreSQL advisory lock không chặn job khác | Job khác dùng lock key khác/không dùng advisory lock | Thống nhất lock protocol; DB/tool/history là lớp bảo vệ |
-| Migration bị OOM/timeout | Batch quá lớn, memory/CPU limits không phù hợp | Resource sizing, timeout plan, metrics và chia nhỏ công việc |
-| Migrator bị chạy từ PR không đáng tin | CI cấp credentials production sai sự kiện | Protected branches/approval, không cấp secrets cho untrusted jobs |
+| Three replicas all log "migrating database" | DDL embedded in startup command/image | Move to dedicated migration job; run server-only in API |
+| `duplicate column` or `relation already exists` | Race, missing ledger, manual drift, non-idempotent script | Inspect live schema/version, locks, history; never blindly skip errors |
+| Migration tool reports checksum mismatch | Already-applied migration file was edited | Keep applied files immutable; add a new corrective migration |
+| Job stalls indefinitely on `ALTER TABLE` | DDL lock blocked by active transactions | Inspect active sessions/locks, set `lock_timeout`, schedule window |
+| `CREATE INDEX CONCURRENTLY` fails in transaction | PostgreSQL forbids concurrent index builds inside tx blocks | Split migration into non-transactional strategy compatible with tool |
+| Migration exits 0 yet table is wrong | Missing verification, skipped step, schema drift | Add post-condition/schema checks and fail the release gate |
+| Migration finished, old API breaks | Backward-incompatible schema change | Use expand–migrate–contract; maintain old-app compatibility |
+| New app errors on missing column | API rolled out before migration/verify finished | Enforce release gate blocking rollout on unverified schema |
+| `depends_on service_completed_successfully` skips rerun on new release | Old exited container reused or Compose semantics differed | Manage migrations via pipeline/version ledger, not startup flags alone |
+| Migration reran after retry | Retry policy, double CI trigger, or restart | Enforce DB locks, history/checksums, idempotency, audit logs |
+| Two pipelines apply conflicting versions to one DB | Missing release serialization | Serialize by target DB, release order, and compatibility gate |
+| App loses DDL permission after role separation | App startup still holds migration call | Remove DDL from API command; keep DML-only grants |
+| API hits auth error post-release | Wrong secret, DB role, or credential scope | Inspect secret manager and role grants securely |
+| `docker compose run migrate` fails: DB unready | Missing health gate or `--no-deps` ran too early | Wait for DB healthy first; check logs, TCP, and auth |
+| SQL errors yet migration script continues | Client error-stop unset or ignored exit code | Pass `psql -v ON_ERROR_STOP=1`, shell `set -e`, release gate |
+| Backfill drags down live traffic | Huge transaction, I/O, WAL, and lock pressure | Batch, checkpoint, rate-limit, and monitor DB load |
+| Backfill runs twice causing duplicate writes | Multiple replicas or missing lease/lock | Single writer, idempotency keys, row-level guards |
+| DB migration fails halfway | Partial effects, non-transactional DDL, external calls | Inspect committed state before retrying or fixing forward |
+| Image rollback leaves schema errors | DB schema does not roll back with containers | Design compatibility, migration plans, restore/fix-forward |
+| `docker compose down --volumes` wiped lab DB | Deleted persistent named volume | Keep strictly for verified labs; production needs backups |
+| History says applied, table missing | Manual deletion, drift, or corruption | Halt release, investigate/recover; never fake ledger rows |
+| Postgres healthcheck healthy yet migrator cannot connect | `pg_isready` skips auth/network path used by migrator | Check `PGHOST`/`PGUSER`/secret/network configuration |
+| App replicas crash-loop when schema missing | App lacks controlled readiness handling | Add compatibility checks, readiness probes, separate migrations |
+| Advisory lock fails to block competing job | Competing job used a different key or skipped advisory locks | Standardize lock protocol; rely on tool/DB history too |
+| Migration OOMs or times out | Oversized batch or tight memory/CPU limits | Right-size resources, tune timeouts, monitor, split batches |
+| Migrator triggered from untrusted PR | CI leaked production credentials to untrusted workflows | Enforce protected branches/approvals; keep secrets off untrusted jobs |
 
-### 15.1 Quy trình 8 bước khi migration fail
+### 15.1. Eight-Step Response When a Migration Fails
 
-1. **Dừng rollout app mới**, giữ trạng thái app cũ nếu còn tương thích.
-2. Xác nhận **đúng database/environment** và release artifact; tránh chạy lại trên DB nhầm.
-3. Đọc exit code, logs, version history, active locks và transaction state qua kênh được cấp quyền.
-4. Xác định failure thuộc **connection/auth, SQL syntax, lock, schema drift, data invariant, timeout** hay vấn đề tài nguyên.
-5. Phân biệt migration **đã rollback atomically** hay đã có partial effects.
-6. Quyết định retry, sửa bằng migration mới, fix-forward hoặc restore theo runbook; không xóa schema_history tùy tiện.
-7. Chạy verification đầy đủ, smoke test app cũ/mới theo ma trận tương thích.
-8. Chỉ tiếp tục rollout sau khi owner phê duyệt và có bằng chứng kết quả.
+1. **Halt rollout of the new app**, keeping the old app running if still compatible.
+2. Confirm **the exact target database/environment** and release artifact; avoid rerunning against the wrong DB.
+3. Inspect exit codes, logs, version history, active locks, and transactions via authorized channels.
+4. Classify failure: **connection/auth, SQL syntax, lock wait, schema drift, data invariant, timeout**, or resource exhaustion.
+5. Determine whether the migration **rolled back atomically** or left partial side effects.
+6. Decide whether to retry, add a new corrective migration, fix forward, or restore per runbook—never tamper with `schema_history` casually.
+7. Run full verification plus smoke tests for old/new app compatibility.
+8. Resume rollout only with owner approval and recorded verification evidence.
 
-## 16. Checklist triển khai migration có kiểm soát
+## 16. Controlled Migration Deployment Checklist
 
-### Trước khi migration
+### Before Migration
 
-- [ ] App replicas không chứa DDL/migration command trong startup path.
-- [ ] Có migration job/CI stage **riêng, chạy khi được chỉ định**.
-- [ ] Đã biết database/schema/tenant đích và xác minh đúng environment.
-- [ ] Migration files có version, immutable source và kiểm tra checksum theo chính sách.
-- [ ] Có schema history đáng tin để nhận diện đã apply/chưa apply.
-- [ ] Có release lock và DB-side coordination phù hợp, nhất là khi có nhiều pipelines.
-- [ ] Có plan compatibility với app cũ và mới trong rolling deploy.
-- [ ] DDL được review về lock, transaction support, timeout và bảng lớn.
-- [ ] Data backfill lớn tách thành batch/checkpoint/idempotent job khi cần.
-- [ ] Backup/restore được chuẩn bị và thử nghiệm ở mức phù hợp.
-- [ ] DB role migrator tách khỏi runtime role, credentials có scope/TTL phù hợp.
-- [ ] Image/script digest của migrator và app gắn cùng release record.
-- [ ] Có go/no-go criteria, operator và quy trình incident response.
+- [ ] App replicas execute zero DDL/migration commands in their startup path.
+- [ ] A **dedicated, explicitly triggered** migration job / CI stage exists.
+- [ ] Target database, schema, tenant, and environment are verified.
+- [ ] Migration files are versioned, immutable, and checksum-verified per policy.
+- [ ] Reliable schema history tracks applied vs. pending revisions.
+- [ ] Release locks and DB-level locking coordinate concurrent pipelines.
+- [ ] Rolling compatibility plan covers both old and new app versions.
+- [ ] DDL reviewed for lock strength, transaction support, timeouts, and large tables.
+- [ ] Large data backfills split into batched, checkpointed, idempotent jobs.
+- [ ] Backups and restore capability prepared and tested appropriately.
+- [ ] Migrator DB role separated from runtime role with short-lived/scoped credentials.
+- [ ] Migrator and app image/script digests tied to the same release record.
+- [ ] Go/no-go criteria, operator owner, and incident runbook defined.
 
-### Khi thực thi
+### During Execution
 
-- [ ] Chỉ một migration stream được phép apply trên một DB mục tiêu.
-- [ ] Pipeline kiểm tra exit code, **không bỏ qua lỗi**.
-- [ ] Không có lệnh thủ công chạy DDL đồng thời ngoài quy trình.
-- [ ] Theo dõi lock duration, errors, replication lag, disk/WAL và tài nguyên.
-- [ ] Không in secrets hoặc dữ liệu người dùng trong CI/job logs.
-- [ ] Migration failure **chặn rollout**, không auto-scale API để thử lại.
-- [ ] Verification checks schema version và những invariants cần thiết.
-- [ ] Có dấu vết audit: ai, khi nào, version nào, kết quả gì.
+- [ ] At most one migration stream modifies a target DB at a time.
+- [ ] Pipeline checks exit codes and **never ignores failures**.
+- [ ] No ad-hoc manual DDL runs concurrently outside the process.
+- [ ] Lock waits, errors, replication lag, disk/WAL, and resources monitored.
+- [ ] Zero secrets or user table data printed in CI/job logs.
+- [ ] Migration failure **halts rollout** instead of autoscaling APIs to retry.
+- [ ] Verification validates schema version and required invariants.
+- [ ] Audit trail captures who, when, which version, and outcome.
 
-### Sau migration và rollout
+### After Migration and Rollout
 
-- [ ] App cũ còn hoạt động nếu đang giai đoạn expand.
-- [ ] App mới chỉ được deploy khi schema verification PASS.
-- [ ] Các replicas dùng runtime account không có quyền DDL không cần thiết.
-- [ ] HTTP/jobs/database queries được smoke test và metric ổn định.
-- [ ] Rollback plan không giả định database tự rollback theo image.
-- [ ] Contract/drop schema cũ được lập lịch **ở release sau** khi đủ điều kiện.
-- [ ] Schema drift/migration checksum được monitor qua quy trình phù hợp.
-- [ ] Database backup/restore vẫn khả dụng sau khi thay đổi.
+- [ ] Existing app version continues working during expand phases.
+- [ ] New app deploys only after schema verification passes.
+- [ ] Runtime replicas use accounts without unnecessary DDL privileges.
+- [ ] HTTP, jobs, and DB queries pass smoke tests with stable metrics.
+- [ ] Rollback plan does not assume DB schema reverts automatically with images.
+- [ ] Legacy schema contract/drop scheduled **for a later release** once safe.
+- [ ] Schema drift and migration checksums monitored per policy.
+- [ ] Database backups/restores remain functional post-change.
 
-## 17. Tình huống thiết kế để tự luyện
+## 17. Design Scenarios for Self-Practice
 
-### Tình huống A — Ba replicas cùng gọi Alembic
+### Scenario A — Three Replicas Running Alembic Concurrently
 
-Một API Python chạy ba replicas, Dockerfile dùng `CMD alembic upgrade head && gunicorn...`. Khi deploy, hai replicas báo lỗi migration và một replica chạy.
+A Python API runs three replicas with `CMD alembic upgrade head && gunicorn...`. On deploy, two replicas fail migration while one boots.
 
-**Phân tích cần có:**
+**Analysis required:**
 
-- Vì sao mỗi replica đều gọi migrator?
-- Hệ thống có dùng bảng `alembic_version` hay lock tương ứng chưa?
-- Có cần dừng app cũ khi migration expand tương thích ngược không?
-- Thiết kế lệnh migrator riêng trong CI và command app-only.
-- Xác định cách test schema history và smoke test sau khi migration PASS.
+- Why did every replica run the migrator?
+- Did the setup rely on `alembic_version` or locking properly?
+- Must the old app stop during a backward-compatible expand migration?
+- Design a dedicated CI migrator step alongside an app-only server command.
+- Define schema-history checks and post-migration smoke tests.
 
-### Tình huống B — Đổi tên cột nhưng vẫn còn app cũ
+### Scenario B — Renaming a Column While Old App Is Still Live
 
-Một release định rename `full_name` thành `display_name` ngay, trong khi rollout app mới cần 10 phút và app cũ vẫn truy vấn `full_name`.
+A release plans to rename `full_name` to `display_name` immediately while rolling out the new app takes 10 minutes and old replicas still query `full_name`.
 
-**Phân tích cần có:**
+**Analysis required:**
 
-- Vì sao migration **đúng một lần** vẫn có thể gây lỗi?
-- Thiết kế expand (thêm field), code chuyển tiếp, data backfill và contract ở release sau.
-- Khi rollback app về bản cũ, database schema phải ở trạng thái nào?
-- Nghiệm thu dữ liệu và cách biết tất cả replicas cũ đã ngừng.
+- Why can a **once-only** migration still break production?
+- Design expand (add field), transitional app code, data backfill, and delayed contract.
+- If rolling back the app to the older version, what state must the database remain in?
+- How do you reconcile data and confirm zero old replicas remain?
 
-### Tình huống C — Backfill một bảng hàng triệu dòng
+### Scenario C — Backfilling a Multi-Million-Row Table
 
-Migration SQL chạy `UPDATE` cả bảng trong một transaction, gây replication lag và request timeout.
+A SQL migration runs a single-transaction `UPDATE` across an entire large table, causing replication lag and request timeouts.
 
-**Phân tích cần có:**
+**Analysis required:**
 
-- Số hàng/lock/WAL/timeout ảnh hưởng tới API như thế nào?
-- Tách schema expand khỏi backfill data job.
-- Thiết kế batch, checkpoint, idempotency và rate limit.
-- Theo dõi những metrics nào để quyết định tiếp tục/dừng?
+- How do row counts, locks, WAL, and timeouts impact the live API?
+- Separate schema expansion from the data backfill job.
+- Design batching, checkpoints, idempotency, and rate limiting.
+- Which metrics determine whether to proceed or pause?
 
-### Tình huống D — Migration runner có quyền superuser toàn cluster
+### Scenario D — Migration Runner Holding Cluster Superuser
 
-Một container API bị xâm nhập và dùng credential DB có quyền `DROP TABLE` vì team gắn migration vào startup.
+An API container is compromised and exploits DB credentials able to `DROP TABLE` because the team coupled migrations into startup.
 
-**Phân tích cần có:**
+**Analysis required:**
 
-- Cách tách migration identity và runtime identity.
-- Secret manager cấp credential ngắn hạn cho CI job như thế nào?
-- Những quyền SQL tối thiểu nào app thực sự cần?
-- Tại sao Docker network isolation một mình không đủ bảo vệ database?
+- Separate migration identity from runtime identity.
+- Explain how a secret manager issues short-lived credentials to CI migration jobs.
+- Identify minimum SQL privileges the runtime app truly requires.
+- Why isn't Docker network isolation alone enough to protect the database?
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **Vì sao không chạy migration trong `CMD` của mọi API replica?** Vì scale/restart/redeploy có thể kích hoạt DDL đồng thời, gây race, lock contention, startup failure và cấp quyền DDL quá rộng.
-2. **Một app chạy duy nhất một replica có nên buộc DDL vào startup vĩnh viễn không?** Không nên nếu muốn release/restart được kiểm soát; tách migration giúp có gate, audit và chuẩn bị khi scale.
-3. **One-shot migration job khác application replica thế nào?** Job thay đổi DB theo release, có exit status và điều phối riêng; replica chỉ phục vụ request/work.
-4. **`depends_on` có tự bảo đảm migration chỉ chạy một lần cho mỗi release không?** Không. Nó là điều phối startup theo model, không phải global release ledger.
-5. **`service_completed_successfully` dùng được cho gì?** Chờ một one-shot job kết thúc exit 0 theo khả năng Compose; không thay DB lock/history/verification.
-6. **Tại sao cần bảng schema history?** Để biết revision nào đã apply, tránh chạy nhầm và đối chiếu trạng thái DB.
-7. **Tại sao cần checksum migration?** Để phát hiện file migration đã apply bị thay đổi sau release.
-8. **Advisory lock có tự chặn mọi DDL trên PostgreSQL không?** Không. Chỉ những tiến trình tuân thủ lock protocol tương ứng.
-9. **Transaction-scoped advisory lock giữ đến khi nào?** Đến COMMIT/ROLLBACK của transaction liên quan.
-10. **Nếu job chạy nhiều transactions, `pg_try_advisory_xact_lock` có khóa toàn job không?** Không; cần cơ chế khóa phù hợp xuyên các transaction hoặc job.
-11. **`IF NOT EXISTS` có thay schema versioning không?** Không; nó có thể che drift và không kiểm chứng dữ liệu.
-12. **PostgreSQL có cho `CREATE INDEX CONCURRENTLY` trong transaction block không?** Không; phải thiết kế migration phù hợp đặc tính lệnh.
-13. **Vì sao nên dùng `psql -v ON_ERROR_STOP=1` trong job?** Để lỗi SQL làm client dừng và trả exit status thất bại cho release gate.
-14. **Nếu migration fail, bước deploy app mới nên làm gì?** Dừng, thu bằng chứng, xác minh DB và xử lý lỗi trước khi rollout.
-15. **Migrate schema xong rồi rollback container có tự rollback DB không?** Không. Database state là tài nguyên dùng chung có vòng đời riêng.
-16. **Expand–migrate–contract giúp gì?** Duy trì tương thích app cũ/mới trong rollout và tách thời điểm loại bỏ schema cũ.
-17. **Khi đổi tên cột, vì sao không nên drop cột cũ ngay?** App cũ vẫn có thể đọc/ghi cột đó trong giai đoạn chuyển đổi.
-18. **Backfill lớn có nên chạy một transaction hàng triệu hàng không?** Không mặc định; phải đánh giá locks, WAL, rollback, batching và checkpoint.
-19. **Chạy migrator hai lần có luôn an toàn nếu lần đầu thành công?** Không; chỉ an toàn khi migration framework/script có idempotency và history đúng.
-20. **Vì sao hai pipelines cùng DB vẫn nguy hiểm dù mỗi pipeline chạy một job?** Có thể chạy cùng lúc hoặc apply hai versions sai thứ tự; cần release serialization và DB coordination.
-21. **`pg_isready` có chứng minh app có quyền query schema mới không?** Không. Nó chủ yếu cho biết DB có thể nhận kết nối theo mức probe.
-22. **Vì sao API runtime không nên có quyền `ALTER/DROP`?** Giảm blast radius khi app bị compromise và ngăn DDL bất ngờ.
-23. **Named volume có thay database backup không?** Không; host failure/xóa/corruption vẫn có thể làm mất dữ liệu.
-24. **Một migration exit 0 có chứng minh hậu điều kiện dữ liệu đúng không?** Không; cần schema/data verification.
-25. **Lab chạy hai reader replicas nhưng chỉ một migration job chứng minh điều gì?** Migration là bước release riêng, số replicas không nhân số lần DDL.
-26. **Vì sao script SQL version `001` không được sửa sau khi apply?** Làm mất khả năng kiểm chứng lịch sử giữa môi trường và có thể gây checksum mismatch.
-27. **Nếu table đã tồn tại nhưng schema_history thiếu version, phải làm gì?** Điều tra drift và trạng thái DB, không cưỡng ép ledger cho qua.
-28. **Khi dependency DB mất kết nối sau startup, migration job có giúp app reconnect không?** Không; resilience là trách nhiệm runtime app.
-29. **Ở release nhiều tenants, có thể chạy cùng một migration trên tất cả tenants không kiểm soát không?** Không; phải xác định mục tiêu, concurrency, error handling, audit và rollout strategy.
-30. **Điều gì quyết định thời điểm contract/drop cột cũ?** Xác minh dữ liệu/backfill, không còn app cũ, cửa sổ rollback và phê duyệt release.
-31. **Một SQL transaction có rollback được API call bên ngoài không?** Không. Side effects ngoài DB cần xử lý riêng.
-32. **Câu hỏi quan trọng nhất trước khi chạy DDL trên production là gì?** Đúng DB/schema mục tiêu, đúng release artifact, backup/compatibility/lock sẵn sàng và có người chịu trách nhiệm không?
+1. **Why avoid running migrations inside `CMD` of every API replica?** Scaling, restarts, and redeploys can trigger concurrent DDL, causing races, lock contention, startup failures, and overly broad DDL privileges.
+2. **Should a single-replica app permanently hardcode DDL into startup?** No if you want governed releases and restarts; separating migrations provides gates, audits, and readiness to scale.
+3. **How does a one-shot migration job differ from an app replica?** The job updates the DB per release with explicit exit status and coordination; replicas only serve requests or background work.
+4. **Does `depends_on` guarantee a migration runs once per release?** No. It coordinates container startup in a Compose model, not a global release ledger.
+5. **What is `service_completed_successfully` useful for?** Waiting for a one-shot job to exit 0 in Compose startup flows; it does not replace DB locks, history, or verification.
+6. **Why maintain a schema history table?** To track applied revisions, avoid rerunning completed steps, and detect state mismatches.
+7. **Why compute migration checksums?** To detect if an already-applied migration script was modified post-release.
+8. **Do PostgreSQL advisory locks block all DDL automatically?** No. They coordinate only processes cooperating on the same lock protocol.
+9. **How long is a transaction-scoped advisory lock held?** Until `COMMIT` or `ROLLBACK` of that transaction.
+10. **If a job spans multiple transactions, does `pg_try_advisory_xact_lock` lock the whole job?** No; cross-transaction jobs need session/tool locks or external coordination.
+11. **Does `IF NOT EXISTS` replace schema versioning?** No; it can hide drift and fails to verify data invariants.
+12. **Does PostgreSQL permit `CREATE INDEX CONCURRENTLY` inside a transaction block?** No; design migrations for the command's transactional rules.
+13. **Why pass `psql -v ON_ERROR_STOP=1` in migration jobs?** So SQL failures halt execution immediately and return a nonzero exit status to the release gate.
+14. **If a migration fails, what should the app deploy stage do?** Halt, collect evidence, inspect DB state, and resolve before rolling out.
+15. **After migrating the schema, does rolling back the container revert the DB?** No. Database state is a shared resource with an independent lifecycle.
+16. **What problem does expand–migrate–contract solve?** Keeps old and new app versions compatible during rollouts and defers destructive drops safely.
+17. **When renaming a column, why avoid dropping the old column immediately?** Older replicas may still read and write it during transition.
+18. **Should a multi-million-row backfill run in one transaction?** Not by default; evaluate locks, WAL, rollbacks, batching, and checkpoints.
+19. **Is rerunning a successful migrator always safe?** No; only when frameworks/scripts implement proper idempotency and history tracking.
+20. **Why are two pipelines sharing one DB risky even if each runs one job?** They can collide concurrently or apply versions out of order; use release serialization and DB locks.
+21. **Does `pg_isready` prove the app can query the new schema?** No. It checks only that the DB accepts connections at the probe level.
+22. **Why withhold `ALTER`/`DROP` from the API runtime role?** Shrinks blast radius on compromise and blocks accidental DDL.
+23. **Do named volumes replace database backups?** No; host failure, deletion, or corruption can still destroy data.
+24. **Does a migration exiting 0 guarantee data post-conditions?** No; add explicit schema and data verification.
+25. **What did running two reader replicas with one migration job demonstrate in the lab?** Migrations belong to a separate release step; replica count does not multiply DDL executions.
+26. **Why must SQL script `001` stay immutable after being applied?** Editing it breaks cross-environment history trust and triggers checksum mismatches.
+27. **If a table exists while `schema_history` lacks its version, what should you do?** Investigate drift and DB state rather than forcing the ledger entry through.
+28. **If the DB drops after startup, does the migration job help the app reconnect?** No; runtime resilience belongs to the application.
+29. **In multi-tenant releases, can you blindly migrate all tenants simultaneously?** No; define targeting, concurrency limits, error policies, audits, and rollout strategy.
+30. **What determines when it is safe to contract/drop an old column?** Verified backfill completion, zero remaining old replicas, cleared rollback window, and release approval.
+31. **Can a SQL transaction roll back an external API call?** No. External side effects need dedicated handling.
+32. **What is the most important check before running DDL on production?** Confirm target DB/schema, verified release artifact, backups, compatibility, locking, and a clear owner.
 
-**Ghi nhớ:** Migration là **thay đổi trạng thái dùng chung của database**, không phải một bước khởi động bình thường của từng container. Hãy **build một artifact đã kiểm thử → chạy migration job riêng có version/lock/quyền phù hợp → xác minh schema → mới rollout các replicas ứng dụng chỉ chạy server/worker**. Thiết kế **expand–migrate–contract** giúp app cũ và mới cùng hoạt động trong giai đoạn chuyển tiếp. Kể cả khi migrator chỉ chạy một lần, vẫn phải quản lý transaction/DDL locks, backfill, schema drift, secrets, backup/rollback, release ordering và giám sát. **Không dùng thêm replicas để “chạy lại migration” và không coi container restart là cơ chế cập nhật schema.**
-
+**Key takeaway:** Migrations are **shared database state transitions**, never routine per-container startup steps. **Build a tested artifact → run a single coordinated, versioned, locked, appropriately privileged migration job → verify the schema → then roll out server/worker-only application replicas.** Use **expand–migrate–contract** so old and new apps coexist during transitions. Even with a single runner, still govern transaction/DDL locks, backfills, drift, secrets, backups/rollbacks, release ordering, and monitoring. **Never scale replicas to "rerun migrations" and never treat container restarts as schema upgrades.**

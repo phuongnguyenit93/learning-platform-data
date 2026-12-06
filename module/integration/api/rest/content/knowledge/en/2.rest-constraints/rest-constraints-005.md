@@ -1,111 +1,111 @@
-# Uniform interface và bốn ràng buộc thành phần
+# Uniform Interface and Its Four Component Constraints
 
-Một ứng dụng có URI dễ đọc, trả JSON và dùng `GET`, `POST`, `PUT`, `DELETE` vẫn chưa đủ để kết luận rằng nó có uniform interface theo REST. Cần xem các bên nhận diện tài nguyên thế nào, biểu đạt thay đổi bằng gì, hiểu thông điệp dựa vào đâu và tìm các bước tiếp theo bằng cách nào.
+An application with readable URIs that returns JSON and uses `GET`, `POST`, `PUT`, and `DELETE` is still not enough to conclude it has a uniform interface under REST. One must examine how parties identify resources, how changes are expressed, what enables understanding messages, and how next steps are discovered.
 
-Trong chương **Ràng buộc REST** của module **INTEGRATION_API_REST**, bài học này phân tích bốn câu hỏi đó qua một luồng xem và hủy đơn hàng. Các quyết định liên quan trực tiếp đến hợp đồng dữ liệu, ngữ nghĩa HTTP, phân quyền, cache và kiểm thử khi triển khai bằng Java/Spring hoặc công nghệ tương đương.
+In the **REST Constraints** chapter of the **INTEGRATION_API_REST** module, this lesson analyzes those four questions through a flow for viewing and cancelling an order. The decisions connect directly to data contracts, HTTP semantics, authorization, caching, and testing when implementing with Java/Spring or equivalent technologies.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Gọi đúng tên và phân biệt vai trò của bốn ràng buộc thành phần.
-- Phân biệt tài nguyên, định danh, biểu diễn và thông điệp HTTP.
-- Đọc một biểu diễn có liên kết và điều khiển thao tác để thực hiện bước tiếp theo.
-- Chỉ ra vì sao một API đúng CRUD hoặc có OpenAPI vẫn chưa tự động đáp ứng uniform interface.
+- Name the four component constraints accurately and distinguish their roles.
+- Distinguish resources, identifiers, representations, and HTTP messages.
+- Read a representation containing links and action controls to execute the next step.
+- Point out why a valid CRUD API or one with OpenAPI does not automatically satisfy the uniform interface.
 
-## 1. Uniform interface thống nhất điều gì?
+## 1. What Does Uniform Interface Standardize?
 
-Uniform interface là **giao diện tương tác chung giữa các thành phần**. Client không cần biết lớp Java, bảng dữ liệu hay hàm nội bộ đang thực hiện yêu cầu. Các bên dựa trên một tập quy tắc chung để định danh, truyền biểu diễn, hiểu thông điệp và chuyển sang bước tương tác tiếp theo.
+A uniform interface is a **shared interaction interface between components**. Clients do not need to know which Java class, database table, or internal function handles a request. Parties rely on a common set of rules to identify resources, transfer representations, interpret messages, and move to the next interaction step.
 
-Fielding nêu bốn thành phần của ràng buộc này tại [mục 5.1.5 của luận án về REST](https://www-test.ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm#sec_5_1_5):
+Fielding specifies four components of this constraint in [Section 5.1.5 of his REST dissertation](https://www-test.ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm#sec_5_1_5):
 
-| Thành phần | Tên tiếng Anh | Câu hỏi để nhận diện |
+| Component | English Name | Identifying Question |
 |---|---|---|
-| Định danh tài nguyên | Identification of resources | Đang tương tác với tài nguyên nào? |
-| Thao tác tài nguyên thông qua biểu diễn | Manipulation of resources through representations | Trạng thái hoặc ý định được truyền bằng cách nào? |
-| Thông điệp tự mô tả | Self-descriptive messages | Dựa vào đâu để hiểu và xử lý thông điệp? |
-| Hypermedia dẫn dắt trạng thái ứng dụng | Hypermedia as the engine of application state | Có thể đi đâu hoặc làm gì tiếp theo? |
+| Identification of resources | Identification of resources | Which resource is being interacted with? |
+| Manipulation of resources through representations | Manipulation of resources through representations | How are state or intent conveyed? |
+| Self-descriptive messages | Self-descriptive messages | What enables understanding and processing the message? |
+| Hypermedia as the engine of application state | Hypermedia as the engine of application state | Where can one go or what can be done next? |
 
-Bốn thành phần này không phải bốn phương thức HTTP. `GET`, `POST`, `PUT`, `DELETE` là các phương thức trong một giao thức thường dùng để hiện thực tương tác REST; chúng không tương ứng một–một với bốn dòng của bảng.
+These four components are not four HTTP methods. `GET`, `POST`, `PUT`, and `DELETE` are methods in a protocol commonly used to implement REST interactions; they do not map one-to-one to the four rows of the table.
 
-“Thống nhất” cũng không có nghĩa mọi response phải có cùng các trường JSON hoặc mọi tài nguyên phải hỗ trợ mọi phương thức. Một đơn hàng, ảnh bìa sách và danh sách kết quả tìm kiếm có thể có những biểu diễn khác nhau. Điều chung nằm ở cách các bên hiểu định danh, phương thức, metadata, loại nội dung và điều khiển tương tác.
+"Uniform" also does not mean every response must share identical JSON fields or every resource must support every method. An order, a book cover image, and a search result list can have different representations. What is shared lies in how parties interpret identifiers, methods, metadata, content types, and interaction controls.
 
-Một hệ quả thực tế là nhóm có thể thay đổi cách lưu đơn từ một cấu trúc bảng sang cấu trúc khác mà không bắt client đổi theo, nếu ý nghĩa hợp đồng bên ngoài được giữ. Ngược lại, đổi tên bảng rồi đổi luôn tên trường API vì tiện ánh xạ sẽ làm lộ sự phụ thuộc vào triển khai nội bộ.
+A practical consequence is that a team can change how orders are stored from one table structure to another without forcing clients to change, provided external contract semantics are preserved. Conversely, renaming a table and renaming API fields along with it out of mapping convenience exposes coupling to internal implementation.
 
-## 2. Thành phần thứ nhất: định danh tài nguyên
+## 2. First Component: Identification of Resources
 
-### 2.1. Tài nguyên là đối tượng khái niệm được nhận diện
+### 2.1. A Resource Is an Identified Conceptual Entity
 
-Trong ví dụ, tài nguyên là **đơn hàng `o_42`**, được nhận diện bằng URI:
+In our example, the resource is **order `o_42`**, identified by the URI:
 
 ```text
 https://shop.example/orders/o_42
 ```
 
-Tài nguyên đó không đồng nhất với:
+That resource is not identical to:
 
-- Dòng hiện tại trong bảng `orders`.
-- Một instance Java của lớp `Order`.
-- Chuỗi JSON đang nằm trong response.
-- Tên phương thức `getOrder` trên máy chủ.
+- The current row in the `orders` table.
+- A Java instance of class `Order`.
+- The JSON string inside a response.
+- The `getOrder` method name on the server.
 
-Những thứ trên là cách triển khai hoặc cách thể hiện tài nguyên tại một thời điểm. Đơn hàng vẫn là cùng đơn hàng khi trạng thái của nó đổi từ `PLACED` sang `CANCELLED`.
+Those are implementations or manifestations of the resource at a given moment. An order remains the same order when its status transitions from `PLACED` to `CANCELLED`.
 
-| URI minh họa | Tài nguyên được nhận diện |
+| Illustrative URI | Identified Resource |
 |---|---|
-| `/orders` | Tập hợp đơn hàng theo phạm vi được phép truy cập |
-| `/orders/o_42` | Một đơn hàng cụ thể |
-| `/orders?status=PLACED` | Tập hợp đơn hàng được lọc theo điều kiện trong URI |
-| `/orders/o_42/cancellations` | Tập hợp bản ghi hủy gắn với đơn hàng |
-| `/cancellations/c_9` | Một bản ghi hủy cụ thể |
+| `/orders` | Collection of orders within authorized access scope |
+| `/orders/o_42` | A specific order |
+| `/orders?status=PLACED` | Collection of orders filtered by the URI condition |
+| `/orders/o_42/cancellations` | Collection of cancellation records attached to the order |
+| `/cancellations/c_9` | A specific cancellation record |
 
-Một tập hợp hoặc một kết quả lọc cũng có thể là tài nguyên. Không cần ép mọi tài nguyên thành một thực thể đơn lẻ có một hàng dữ liệu riêng.
+A collection or a filtered result can also be a resource. There is no need to force every resource to be a single entity backed by its own dedicated table row.
 
-### 2.2. Định danh khác với biểu diễn
+### 2.2. Identifier Differs from Representation
 
-Giả sử máy chủ hỗ trợ JSON cho phần mềm và HTML cho con người. Cùng URI đơn hàng có thể cung cấp biểu diễn thích hợp theo khả năng thương lượng nội dung của hệ thống. Đổi biểu diễn không nhất thiết tạo ra một đơn hàng khác.
+Suppose the server supports JSON for software and HTML for humans. The same order URI can serve the appropriate representation according to the system's content negotiation capabilities. Changing representation does not necessarily create a different order.
 
-Ngược lại, một tài nguyên có thể được truy cập qua nhiều URI do alias hoặc lịch sử triển khai. Ràng buộc định danh không có nghĩa “mỗi tài nguyên chỉ được có duy nhất một chuỗi URL”. Khi có nhiều URI, cần quy định URI chính và quan hệ giữa chúng để tránh client hiểu nhầm.
+Conversely, one resource may be accessible via multiple URIs due to aliases or historical reasons. The identification constraint does not mean "each resource may only ever have a single URL string." When multiple URIs exist, specify the canonical URI and their relationship so clients do not get confused.
 
-Nếu đơn chuyển trạng thái, không cần đổi URI thành `/orders-cancelled/o_42`. Nếu muốn nhận diện riêng một bản ghi lịch sử hoặc một phiên bản bất biến, đó là quyết định mô hình hóa thêm tài nguyên, khác với việc thay URI chỉ vì dữ liệu hiện tại đổi.
+When an order changes status, there is no need to change its URI to `/orders-cancelled/o_42`. If you want to separately identify a historical record or an immutable snapshot, that is a decision to model an additional resource, distinct from changing a URI merely because current data changed.
 
-### 2.3. Client dùng URI như định danh, không suy ngược cấu trúc lưu trữ
+### 2.3. Clients Use URIs as Identifiers, Not to Reverse-Engineer Storage
 
-Client có thể cần lưu URI để truy cập lại, nhưng không nên suy ra rằng hậu tố `o_42` là khóa số trong database hoặc rằng URI của mọi thao tác đều có thể tạo bằng phép nối chuỗi.
+Clients may need to store URIs for later access, but should not infer that suffix `o_42` is a numeric database key or that URIs for all operations can be constructed via string concatenation.
 
-Ví dụ, client không nên tự tính URI hủy bằng quy tắc:
+For example, the client should not compute the cancellation URI with a rule like:
 
 ```text
 cancelUri = orderUri + "/cancellations"
 ```
 
-Máy chủ có thể thay đổi cách định tuyến thao tác đó. Ở phần hypermedia, client sẽ nhận đích thao tác từ một điều khiển do máy chủ cung cấp.
+The server may change how that operation is routed. In the hypermedia section, the client receives the operation target from a server-provided control.
 
-Đặt URI bằng danh từ thường giúp biểu đạt resource rõ hơn, nhưng quy ước đặt tên không phải toàn bộ ràng buộc định danh. Chỉ thay `/getOrder` bằng `/orders` mà giữ nguyên các phụ thuộc và ngữ nghĩa sai sẽ chưa giải quyết được vấn đề kiến trúc.
+Naming URIs with nouns often helps express resources clearly, yet naming conventions are not the whole identification constraint. Merely replacing `/getOrder` with `/orders` while keeping bad dependencies and wrong semantics does not solve architectural issues.
 
-## 3. Thành phần thứ hai: thao tác thông qua biểu diễn
+## 3. Second Component: Manipulation Through Representations
 
-### 3.1. Biểu diễn là dữ liệu dùng để giao tiếp về tài nguyên
+### 3.1. A Representation Is Data Used to Communicate About a Resource
 
-Máy chủ trả một biểu diễn cho client quan sát. Client gửi biểu diễn hoặc dữ liệu đầu vào theo hợp đồng để thể hiện trạng thái mong muốn hoặc yêu cầu xử lý. Máy chủ quyết định việc thực hiện dựa trên ngữ nghĩa phương thức, quyền và quy tắc nghiệp vụ.
+The server returns a representation for the client to observe. The client sends a representation or contract-defined input payload to express desired state or a processing request. The server decides execution based on method semantics, permissions, and business rules.
 
-Client không nhận một tham chiếu tới object Java trên máy chủ để gọi `order.cancel()` từ xa. Nó cũng không được gửi câu SQL cập nhật cột `status` như một phần giao diện công khai của ví dụ.
+The client does not receive a reference to a Java object on the server to invoke `order.cancel()` remotely. Nor should it send an SQL statement updating the `status` column as part of this example's public interface.
 
-Biểu diễn có thể là JSON, HTML, ảnh hoặc một định dạng khác phù hợp. Không có yêu cầu mọi tài nguyên đều phải là JSON, hoặc biểu diễn phải có cùng hình dạng với entity lưu trữ.
+A representation can be JSON, HTML, an image, or another suitable format. There is no requirement that every resource must be JSON, or that representations match persistence entity shapes.
 
-### 3.2. Quy tắc nghiệp vụ của luồng hủy đơn
+### 3.2. Business Rules of the Order Cancellation Flow
 
-Ví dụ này chọn các quy tắc:
+This example selects the following rules:
 
-1. Người mua được đọc và yêu cầu hủy đơn của mình sau khi xác thực.
-2. Đơn ở trạng thái `PLACED` và chưa được giao cho đơn vị vận chuyển thì còn có thể hủy.
-3. Thao tác hủy thành công tạo một bản ghi hủy và chuyển đơn sang `CANCELLED` trong cùng một ranh giới nhất quán.
-4. Hủy đơn ở đây chưa mô tả hoàn tiền hoặc hoàn tồn kho. Không được suy diễn rằng các tác vụ đó đã hoàn tất.
-5. Khi đơn đã hủy hoặc không còn đáp ứng điều kiện, yêu cầu hủy mới bị từ chối theo hợp đồng.
+1. Buyers may read and request cancellation of their own orders after authentication.
+2. An order in `PLACED` status not yet handed to a carrier can still be cancelled.
+3. A successful cancellation creates a cancellation record and transitions the order to `CANCELLED` within the same consistency boundary.
+4. Order cancellation here does not yet describe refunds or inventory restoration. One must not assume those tasks have completed.
+5. Once an order is cancelled or no longer meets conditions, new cancellation requests are rejected per contract.
 
-Các URI và media type dưới đây chỉ phục vụ minh họa. Hai kiểu `application/vnd.example.order+json` và `application/vnd.example.cancellation+json` là tên đặt riêng cho bài học, không phải một chuẩn hypermedia đã được công bố. Phần `+json` cho biết nền cú pháp JSON; nó không tự định nghĩa ý nghĩa của các trường nghiệp vụ hoặc liên kết.
+The URIs and media types below are purely illustrative. `application/vnd.example.order+json` and `application/vnd.example.cancellation+json` are names invented for this lesson, not a published hypermedia standard. The `+json` suffix indicates JSON syntax foundation; it does not define the meaning of business fields or links by itself.
 
-### 3.3. Một request tạo bản ghi hủy
+### 3.3. A Request Creating a Cancellation Record
 
-Giả sử client đã nhận được điều khiển cho phép hủy và đích gửi. Request là:
+Suppose the client has received a control permitting cancellation and its target endpoint. The request is:
 
 ```http
 POST /orders/o_42/cancellations HTTP/1.1
@@ -119,7 +119,7 @@ Accept: application/vnd.example.cancellation+json
 }
 ```
 
-Máy chủ kiểm tra danh tính, quyền trên đơn, lý do và trạng thái hiện tại trước khi lưu. Khi đã tạo bản ghi hủy và chuyển trạng thái đơn thành công, response có thể là:
+The server verifies identity, permissions on the order, reason, and current status before saving. Once the cancellation record is created and the order status transitioned, the response may be:
 
 ```http
 HTTP/1.1 201 Created
@@ -143,115 +143,115 @@ Cache-Control: no-store
 }
 ```
 
-Body gửi đi biểu đạt lý do hủy theo hợp đồng; nó không chỉ định tên bảng, transaction hoặc tên hàm service. Body nhận về biểu diễn bản ghi hủy, còn `Location` chỉ URI tài nguyên mới. Quy ước `links` được giải thích ở phần hypermedia.
+The outbound body expresses the cancellation reason per contract; it specifies no table names, transactions, or service method names. The returned body represents the cancellation record, while `Location` points to the new resource's URI. The `links` convention is explained in the hypermedia section.
 
-Đây là một lựa chọn mô hình hóa, không phải quy tắc bắt buộc mọi hành động nghiệp vụ đều phải có một “tài nguyên hành động” riêng. Với bài toán khác, cập nhật một biểu diễn bằng `PUT` hoặc `PATCH` có thể phù hợp hơn, miễn là hợp đồng và ngữ nghĩa thao tác rõ ràng.
+This is one modeling choice, not a mandatory rule that every business action must have a separate "action resource." For another problem, updating a representation with `PUT` or `PATCH` may fit better, provided the contract and operation semantics are clear.
 
-### 3.4. Không đồng nhất phương thức với thao tác CRUD trong database
+### 3.4. Do Not Equate Methods with Database CRUD Operations
 
-| Phương thức | Cách hiểu khi thiết kế giao diện |
+| Method | Interpretation When Designing an Interface |
 |---|---|
-| `GET` | Lấy biểu diễn; client không yêu cầu thay đổi trạng thái nghiệp vụ |
-| `POST` | Yêu cầu tài nguyên đích xử lý nội dung theo ngữ nghĩa của nó; có thể tạo tài nguyên như ví dụ |
-| `PUT` | Yêu cầu tạo hoặc thay thế trạng thái tài nguyên đích theo biểu diễn và hợp đồng tương ứng |
-| `DELETE` | Yêu cầu loại bỏ liên kết của URI đích với chức năng hiện tại; không cam kết cách xóa vật lý bên trong |
+| `GET` | Retrieve a representation; client requests no business state change |
+| `POST` | Request the target resource to process the enclosed payload according to its semantics; may create a resource as shown |
+| `PUT` | Request creating or replacing target resource state per its representation and contract |
+| `DELETE` | Request removing the association between the target URI and its current functionality; makes no promise on internal physical deletion |
 
-Phương thức có ngữ nghĩa chung mà các bên cần tôn trọng. Quy tắc nghiệp vụ quyết định yêu cầu có được chấp nhận hay không, không cho phép máy chủ đổi `GET` thành một thao tác hủy đơn. Có thể đối chiếu định nghĩa phương thức tại [RFC 9110, mục 9.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3).
+Methods carry standard semantics that parties must honor. Business rules decide whether a request is accepted, not allowing a server to turn `GET` into an order-cancellation operation. Method definitions can be cross-checked in [RFC 9110, Section 9.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3).
 
-Thao tác qua biểu diễn cũng không có nghĩa client phải gửi lại mọi trường mà máy chủ từng trả. DTO đầu vào có thể chỉ chứa phần được phép cung cấp; định danh, người mua, tổng tiền hoặc thời gian hệ thống vẫn có thể là dữ liệu do máy chủ quản lý.
+Manipulation through representations also does not mean the client must send back every field the server previously returned. An input DTO can contain only allowed inputs; identifiers, buyer, totals, or system timestamps can remain server-managed data.
 
-## 4. Thành phần thứ ba: thông điệp tự mô tả
+## 4. Third Component: Self-Descriptive Messages
 
-### 4.1. Hiểu thông điệp dựa trên dữ liệu và quy ước được nhận biết
+### 4.1. Understanding Messages via Recognized Data and Conventions
 
-Một HTTP message mang nhiều thông tin hơn body. Đích, phương thức hoặc status, header và nội dung cùng cho bên nhận biết mục đích và cách xử lý nó.
+An HTTP message carries more than a body. Target, method or status, headers, and payload together tell the recipient the purpose and how to process it.
 
-| Thành phần thông điệp | Thông tin cần hiểu trong ví dụ |
+| Message Component | Information Understood in Example |
 |---|---|
-| URI đích | Yêu cầu tác động đến tập bản ghi hủy của đơn nào |
-| `POST` | Đây là yêu cầu xử lý nội dung có thể làm thay đổi trạng thái |
-| `Authorization` | Thông tin xác thực theo cơ chế đã chọn |
-| `Content-Type` | Body gửi đi tuân theo kiểu nội dung nào |
-| `Accept` | Client muốn nhận kiểu biểu diễn nào |
-| `201 Created` | Tài nguyên mới đã được tạo |
-| `Location` | URI của tài nguyên mới |
-| `Cache-Control: no-store` | Chỉ thị không lưu request/response tương ứng theo ngữ nghĩa của chỉ thị cache |
-| Body | Dữ liệu và điều khiển theo media type được nhận biết |
+| Target URI | Which order's cancellation collection the request acts on |
+| `POST` | Request to process payload that may cause state changes |
+| `Authorization` | Authentication credentials per chosen mechanism |
+| `Content-Type` | Content type followed by the outbound body |
+| `Accept` | Which representation types the client wants to receive |
+| `201 Created` | A new resource was created |
+| `Location` | URI of the new resource |
+| `Cache-Control: no-store` | Directive not to store the corresponding request/response per cache directive semantics |
+| Body | Data and controls per recognized media type |
 
-Trong response của ví dụ, `no-store` là chỉ thị không lưu response cho các cache tuân thủ nó. Nó không cấm lưu đơn trong database, không mã hóa nội dung và không thay thế phân quyền.
+In the example response, `no-store` is a directive telling compliant caches not to store the response. It does not forbid storing the order in a database, does not encrypt content, and does not replace authorization.
 
-Một thành phần có quyền đọc HTTP message có thể hiểu đây là thao tác đọc hay ghi, kết quả thành công hay lỗi và chính sách cache mà không cần biết lớp service bên trong. Điều đó không có nghĩa mọi proxy đều được đọc nội dung đã mã hóa hoặc đều hiểu được toàn bộ nghiệp vụ.
+A component authorized to inspect the HTTP message can tell whether this is a read or write operation, whether the result succeeded or failed, and what caching policy applies without knowing internal service classes. That does not mean every proxy can inspect encrypted payloads or understand the full business domain.
 
-### 4.2. Tự mô tả không có nghĩa là không cần hiểu giao thức
+### 4.2. Self-Descriptive Does Not Mean No Prior Protocol Knowledge Is Needed
 
-Client vẫn cần có kiến thức chung hoặc được cung cấp trước về:
+A client still needs general or prior knowledge of:
 
-- Cách xử lý HTTP, URI và thông tin xác thực.
-- Media type được hỗ trợ và mô hình xử lý của nó.
-- Ý nghĩa các link relation hoặc action relation mà client sử dụng.
-- Từ vựng nghiệp vụ cần thiết, chẳng hạn thế nào là “hủy đơn”.
+- How to handle HTTP, URIs, and authentication credentials.
+- Supported media types and their processing models.
+- Meanings of link relations or action relations used by the client.
+- Necessary business vocabulary, such as what "cancel order" means.
 
-`application/json` chỉ cho biết cách đọc cấu trúc JSON. Nó không tự giải thích `status: 7` nghĩa là “chờ giao hàng” hay “đã hủy”, cũng không quy định rằng một trường tên `url` phải được gọi bằng `GET`.
+`application/json` only tells how to parse JSON syntax. It does not explain that `status: 7` means "awaiting shipment" or "cancelled," nor does it specify that a field named `url` should be requested with `GET`.
 
-Media type và hợp đồng quan hệ tạo ra ý nghĩa dùng chung cho cấu trúc. Tên media type đặt riêng cũng không có phép thuật: nếu chưa định nghĩa và chưa có client hiểu nó, chỉ đổi `Content-Type` thành `application/vnd.example.order+json` sẽ chưa làm thông điệp trở nên hữu ích hơn.
+Media types and relation contracts establish shared meaning for structures. A custom media type name holds no magic either: if it is undefined and no client understands it, merely changing `Content-Type` to `application/vnd.example.order+json` does not make the message more useful.
 
-Tự mô tả cần được hiểu trong phạm vi các quy ước giao tiếp mà bên nhận hỗ trợ. Nó không phải lời hứa rằng một chương trình chưa biết HTTP, chưa biết media type và chưa biết nghiệp vụ có thể tự học mọi thứ chỉ từ một JSON.
+Self-descriptiveness must be understood within the communication conventions supported by the recipient. It is not a promise that a program knowing neither HTTP, nor media types, nor the business domain can learn everything from a single JSON document.
 
-### 4.3. Không phụ thuộc một hội thoại ẩn
+### 4.3. No Reliance on an Implicit Conversation
 
-Request hủy cần chỉ ra đúng đơn, có thông tin xác thực cần thiết và có dữ liệu lý do theo hợp đồng. Một thông điệp “hủy cái vừa xem” mà không xác định đích, chỉ hoạt động vì máy chủ nhớ một biến `lastViewedOrder` cho client, khiến ý nghĩa yêu cầu phụ thuộc vào lịch sử hội thoại ẩn.
+A cancellation request must identify the right order, include needed credentials, and provide reason data per contract. A "cancel the one just viewed" message without a target—working only because the server remembers a `lastViewedOrder` variable for the client—makes the request's meaning depend on hidden conversational history.
 
-Máy chủ vẫn được đọc trạng thái tài nguyên đã lưu để kiểm tra đơn còn hủy được không. Trạng thái nghiệp vụ như đơn hàng hoặc bản ghi hủy khác với việc dùng ngữ cảnh hội thoại để đoán request đang nói đến tài nguyên nào.
+The server may still read stored resource state to verify whether an order is cancellable. Business state such as orders or cancellation records differs from using conversational context to guess which resource a request refers to.
 
-Đặc điểm này liên quan đến ràng buộc stateless của REST, nhưng không nên nhập hai khái niệm thành một. Bài học đang xét thông điệp có đủ ý nghĩa theo giao diện chung; việc thiết kế trạng thái hội thoại là một ràng buộc khác cần được xem xét cùng với nó.
+This trait relates to REST's stateless constraint, though the two concepts should not be collapsed into one. This lesson examines whether messages carry clear meaning under a shared interface; designing conversational state is a separate constraint to consider alongside it.
 
-### 4.4. Thông điệp lỗi cũng phải có hợp đồng
+### 4.4. Error Messages Must Also Follow a Contract
 
-Nếu đơn đã giao cho vận chuyển trước khi request hủy được xử lý, ví dụ trả `409 Conflict` cùng mã lỗi nghiệp vụ `ORDER_NOT_CANCELLABLE`. Nếu JSON sai cú pháp, trả `400`; lý do hủy không thuộc các giá trị được hỗ trợ thì hợp đồng này chọn `422`.
+If the order was handed to shipping before the cancellation request was processed, the example returns `409 Conflict` with business error code `ORDER_NOT_CANCELLABLE`. If JSON is malformed, return `400`; if the cancellation reason is outside supported values, this contract chooses `422`.
 
-Không trả `200 OK` rồi giấu thất bại trong một trường `ok: false`. Client, công cụ quan sát và thành phần trung gian cần nhìn được kết quả HTTP đúng nghĩa.
+Do not return `200 OK` and hide failure inside an `ok: false` field. Clients, observability tools, and intermediaries need to see truthful HTTP outcomes.
 
-Response lỗi cần xác định media type và cấu trúc lỗi của nó, chẳng hạn một cấu trúc đã quy định gồm `code`, `message`, `requestId`. Không gửi stack trace hoặc câu SQL rồi yêu cầu client suy luận nghiệp vụ từ nội dung lỗi nội bộ.
+Error responses must declare their media type and error structure, such as an agreed structure containing `code`, `message`, and `requestId`. Never send stack traces or SQL statements and expect clients to infer business meaning from internal error details.
 
-## 5. Thành phần thứ tư: hypermedia dẫn dắt trạng thái ứng dụng
+## 5. Fourth Component: Hypermedia as the Engine of Application State
 
-### 5.1. Từ “biết URL” đến “nhận các lựa chọn tiếp theo”
+### 5.1. From "Knowing URLs" to "Receiving Next Options"
 
-Hypermedia bao gồm dữ liệu cùng những điều khiển cho phép chuyển sang một bước tương tác tiếp theo: liên kết để theo đến tài nguyên khác, form hoặc mô tả thao tác để tạo request mới. HTML là ví dụ quen thuộc: người dùng theo liên kết hoặc điền form mà không cần tự ghép đường dẫn từ định danh database.
+Hypermedia combines data with controls that enable transitioning to a next interaction step: links to follow to other resources, forms, or action descriptors to construct new requests. HTML is a familiar example: users follow links or fill forms without building paths out of database IDs.
 
-Trong [bài viết giải thích yêu cầu hypertext của REST](https://roy.gbiv.com/untangled/2008/rest-apis-must-be-hypertext-driven), Fielding nhấn mạnh việc client được dẫn dắt bởi các điều khiển trong biểu diễn, trên nền hiểu biết về media type và relation. Vì vậy, HATEOAS không loại bỏ kiến thức có trước; nó tập trung kiến thức đó vào các quy ước dùng chung thay vì sơ đồ URL và quy trình riêng được đóng cứng trong client.
+In [his article explaining REST's hypertext requirement](https://roy.gbiv.com/untangled/2008/rest-apis-must-be-hypertext-driven), Fielding emphasizes that clients are driven by controls within representations, grounded in understanding media types and relations. Thus, HATEOAS does not eliminate prior knowledge; it concentrates that knowledge into shared conventions instead of hardcoded service-specific URL schemes and flows in clients.
 
-Client thường bắt đầu với một URI truy cập ban đầu đã biết, cùng các media type và relation được hỗ trợ. Nó theo các điều khiển liên quan để đạt mục tiêu; không cần được gửi trước toàn bộ địa chỉ và sơ đồ điều hướng riêng của dịch vụ.
+A client typically starts with a known entry URI along with supported media types and relations. It follows relevant controls to achieve its goal; it does not need every endpoint address and service-specific navigation map shipped upfront.
 
-HATEOAS là cách viết tắt của **Hypermedia As The Engine Of Application State**. Đây là thành phần của uniform interface trong định nghĩa REST, không phải một tính năng có thể bỏ qua rồi vẫn khẳng định đã đáp ứng đầy đủ ràng buộc này.
+HATEOAS stands for **Hypermedia As The Engine Of Application State**. It is a component of the uniform interface in REST's definition, not an optional extra you can omit while still claiming full compliance with this constraint.
 
-### 5.2. Phác thảo media type minh họa
+### 5.2. Sketching an Illustrative Media Type
 
-Để ví dụ không dựa vào ý nghĩa ngầm của các trường JSON, ta quy định cách đọc media type đơn hàng như sau:
+So the example does not rely on implicit meanings of JSON fields, we define how to interpret the order media type as follows:
 
-| Thành phần | Ý nghĩa theo hợp đồng của ví dụ |
+| Element | Meaning in Example Contract |
 |---|---|
-| Các trường `id`, `status`, `totalAmount`, `currency` | Dữ liệu đơn hàng; số tiền là số nguyên theo đơn vị tiền đã quy định, ở đây là đồng Việt Nam |
-| `links` | Danh sách liên kết có thể theo để đọc tài nguyên bằng `GET` |
-| `links[].rel` | Quan hệ của tài nguyên đích với biểu diễn hiện tại |
-| `links[].href` | URI reference đích; URI tương đối được giải theo URI request đã lấy biểu diễn này |
-| `actions` | Các thao tác được quảng bá trong biểu diễn hiện tại |
-| `actions[].rel` | Ý nghĩa nghiệp vụ của thao tác |
-| `actions[].href` | Đích gửi request thao tác, không suy ra từ `rel` |
-| `actions[].method` | Phương thức HTTP cần dùng |
-| `actions[].type` | `Content-Type` của body thao tác |
-| `actions[].responseType` | Media type client có thể yêu cầu nhận bằng `Accept` |
-| `actions[].fields` | Các trường đầu vào, kiểu, tính bắt buộc và tập giá trị được phép |
+| Fields `id`, `status`, `totalAmount`, `currency` | Order data; amounts are integers in the specified currency unit, here Vietnamese dong |
+| `links` | List of links that may be followed to read resources with `GET` |
+| `links[].rel` | Relationship of the target resource to the current representation |
+| `links[].href` | Target URI reference; relative URIs resolve against the request URI that retrieved this representation |
+| `actions` | Operations advertised in the current representation |
+| `actions[].rel` | Business meaning of the operation |
+| `actions[].href` | Target to send the operation request to, not inferred from `rel` |
+| `actions[].method` | HTTP method to use |
+| `actions[].type` | `Content-Type` of the operation body |
+| `actions[].responseType` | Media type the client may request via `Accept` |
+| `actions[].fields` | Input fields, types, required flags, and allowed value sets |
 
-`self` và `collection` được dùng với ý nghĩa quan hệ tương ứng. Quan hệ mở rộng `https://shop.example/rels/cancel` biểu thị mục tiêu hủy đơn. Chuỗi quan hệ đó là định danh ý nghĩa, không phải URI endpoint mà client phải gọi.
+`self` and `collection` are used with their standard relation meanings. The extension relation `https://shop.example/rels/cancel` denotes the order-cancellation intent. That relation string is a semantic identifier, not an endpoint URI for the client to invoke.
 
-Media type bản ghi hủy dùng các trường dữ liệu của bản ghi cùng quy ước `links` như trên. Quan hệ `https://shop.example/rels/order` dẫn về đơn liên quan. Trong ví dụ, không có quy tắc tự suy ra phương thức ghi từ tên liên kết.
+The cancellation record media type uses its record fields plus the same `links` convention above. The relation `https://shop.example/rels/order` leads back to the associated order. In this example, there is no rule inferring write methods from link names.
 
-Đây là phác thảo tối thiểu cho bài học, không phải một đặc tả hypermedia đầy đủ để đưa thẳng vào sản phẩm. Một thiết kế thực tế còn cần quy định mở rộng, tương thích, validation và cách xử lý thành phần chưa biết.
+This is a minimal sketch for the lesson, not a complete hypermedia specification ready to drop straight into production. A real design must also specify extensibility, compatibility, validation, and handling unknown elements.
 
-### 5.3. Biểu diễn khi người mua còn được hủy
+### 5.3. Representation While the Buyer May Still Cancel
 
-Người mua đã theo một liên kết đến đơn của mình và gửi:
+The buyer followed a link to their order and sent:
 
 ```http
 GET /orders/o_42 HTTP/1.1
@@ -260,7 +260,7 @@ Authorization: Bearer <access-token>
 Accept: application/vnd.example.order+json
 ```
 
-Máy chủ trả:
+The server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -302,13 +302,13 @@ Cache-Control: no-store
 }
 ```
 
-Client hiểu media type sẽ tìm action theo relation mà nó biết. Khi người dùng chọn hủy, nó lấy `href`, `method`, media type và yêu cầu đầu vào từ action để dựng request ở phần trước. Nó không cần biết trước đường dẫn phải kết thúc bằng `/cancellations`.
+A client understanding the media type searches `actions` by a relation it recognizes. When the user chooses to cancel, it reads `href`, `method`, media types, and input requirements from the action to build the earlier request. It does not need to know beforehand that the path must end in `/cancellations`.
 
-Chỉ có `"cancelUrl": "/..."` sẽ chưa đủ nếu client không biết thao tác dùng phương thức nào, body gì hoặc quan hệ đó mang nghĩa gì. Các thông tin này có thể đến từ mô hình xử lý của media type và relation, không nhất thiết tất cả phải lặp lại dưới đúng hình dạng JSON như ví dụ.
+Having only `"cancelUrl": "/..."` would be insufficient if the client did not know which method, body, or semantics belong to that relation. Those details can come from the media type and relation processing model rather than necessarily repeating everything in the exact JSON shape shown here.
 
-### 5.4. Biểu diễn sau khi đã hủy
+### 5.4. Representation After Cancellation
 
-Sau response `201` tạo bản ghi hủy, client theo liên kết có relation `https://shop.example/rels/order` để đọc lại đơn. Cùng URI đơn hàng có biểu diễn mới:
+After the `201` response creating the cancellation record, the client follows the link with relation `https://shop.example/rels/order` to re-read the order. The same order URI now yields a new representation:
 
 ```json
 {
@@ -330,160 +330,160 @@ Sau response `201` tạo bản ghi hủy, client theo liên kết có relation `
 }
 ```
 
-Đoạn JSON trên là body của một response `200` cùng media type đơn hàng và chính sách `no-store` như trước. Action hủy không còn được quảng bá. Client không tự bổ sung nút hủy bằng việc ghép URI cũ chỉ vì nó từng thấy action đó ở một trạng thái trước.
+The JSON above is the body of a `200` response with the same order media type and `no-store` policy as before. The cancel action is no longer advertised. The client does not add a cancel button on its own by constructing the old URI merely because it saw that action in an earlier state.
 
-Điều này không yêu cầu server gửi toàn bộ sơ đồ vòng đời của mọi đơn trong mỗi response. Nó cung cấp các chuyển tiếp phù hợp trong ngữ cảnh hiện tại để client biết các lựa chọn được biểu diễn.
+This does not require the server to ship the entire lifecycle diagram for every order in every response. It provides valid transitions in the current context so the client knows what options are represented.
 
-### 5.5. Phân biệt trạng thái tài nguyên với trạng thái ứng dụng
+### 5.5. Distinguishing Resource State from Application State
 
-| Khái niệm | Ví dụ |
+| Concept | Example |
 |---|---|
-| Trạng thái tài nguyên | Đơn `o_42` đang `PLACED` hoặc `CANCELLED` trong hệ thống |
-| Trạng thái ứng dụng ở phía client | Đang xem đơn, chọn lý do, gửi yêu cầu, rồi xem kết quả |
-| Điều khiển hypermedia | Liên kết về danh sách, form hủy đơn, liên kết tới kết quả |
+| Resource state | Order `o_42` is `PLACED` or `CANCELLED` in the system |
+| Client-side application state | Viewing the order, choosing a reason, sending the request, then viewing the result |
+| Hypermedia controls | Link back to list, order cancellation form, link to result |
 
-“Engine of application state” nói về việc các điều khiển dẫn dắt quá trình tương tác của client. Nó không có nghĩa mọi giá trị `status` trong database đều là trạng thái ứng dụng, hoặc server phải lưu client đang đứng ở màn hình nào.
+"Engine of application state" refers to controls driving the client's interaction flow. It does not mean every `status` value in a database is application state, or that the server must store which screen the client is currently on.
 
-Server có thể lưu trạng thái nghiệp vụ lâu dài của đơn. Client giữ ngữ cảnh tương tác của nó và gửi các request có ý nghĩa đầy đủ theo hợp đồng. Như vậy, hypermedia có thể phối hợp với stateless thay vì yêu cầu một hội thoại ẩn ở server.
+The server can store durable business state for the order. The client keeps its interaction context and sends complete requests per contract. Thus, hypermedia works alongside statelessness instead of requiring a hidden server session.
 
-## 6. Nhìn cả bốn thành phần trong một luồng
+## 6. Seeing All Four Components in One Flow
 
 ```mermaid
 sequenceDiagram
-    actor Buyer as Người mua
-    participant Client as Client hiểu media type
-    participant API as API đơn hàng
-    Client->>API: GET URI đơn đã nhận từ liên kết
-    API-->>Client: 200 + media type + dữ liệu + links/actions
-    Buyer->>Client: Chọn hủy và lý do
-    Client->>API: POST đến href của action + JSON lý do
-    API->>API: Kiểm tra lại quyền và điều kiện hiện tại
-    API->>API: Lưu bản ghi hủy và trạng thái đơn nhất quán
-    API-->>Client: 201 + Location + biểu diễn bản ghi hủy
-    Client->>API: GET href của liên kết về đơn
-    API-->>Client: 200 + đơn CANCELLED + không còn action hủy
+    actor Buyer as Buyer
+    participant Client as Media-Type-Aware Client
+    participant API as Order API
+    Client->>API: GET order URI received from link
+    API-->>Client: 200 + media type + data + links/actions
+    Buyer->>Client: Choose cancel and reason
+    Client->>API: POST to action href + JSON reason
+    API->>API: Re-verify permissions and current conditions
+    API->>API: Save cancellation record and order state consistently
+    API-->>Client: 201 + Location + cancellation record representation
+    Client->>API: GET href of link back to order
+    API-->>Client: 200 + CANCELLED order + cancel action gone
 ```
 
-| Quan sát trong luồng | Thành phần được thể hiện |
+| Observation in Flow | Component Demonstrated |
 |---|---|
-| Đơn và bản ghi hủy có URI nhận diện riêng | Định danh tài nguyên |
-| Client nhận dữ liệu đơn, gửi lý do và nhận dữ liệu bản ghi hủy | Thao tác qua biểu diễn |
-| Method, status, media type và cache directive mang ý nghĩa rõ ràng | Thông điệp tự mô tả |
-| Client chọn thao tác và đích gửi từ action, rồi theo liên kết kết quả | Hypermedia dẫn dắt trạng thái ứng dụng |
+| Order and cancellation record have distinct identifying URIs | Identification of resources |
+| Client receives order data, sends reason, and receives cancellation record data | Manipulation through representations |
+| Method, status, media type, and cache directives carry clear semantics | Self-descriptive messages |
+| Client picks operation and target from action, then follows result link | Hypermedia as the engine of application state |
 
-Một thành phần không thay thế các thành phần còn lại. Có URI không có nghĩa body đã có ngữ nghĩa rõ. Có `Content-Type` đúng không có nghĩa đã cung cấp điều khiển tiếp theo. Có một mảng `links` không có nghĩa các request ghi đã dùng đúng phương thức hoặc kiểm tra quyền đúng.
+One component does not replace the others. Having URIs does not mean bodies have clear semantics. Having the right `Content-Type` does not mean next-step controls are provided. Having a `links` array does not mean write requests use proper methods or enforce authorization.
 
-### 6.1. Điều khiển được quảng bá không phải một cam kết bất biến
+### 6.1. Advertised Controls Are Not an Immutable Guarantee
 
-Giữa lúc client đọc đơn và lúc gửi request hủy, nhân viên có thể đã giao đơn cho đơn vị vận chuyển. Action từng hợp lệ không bảo đảm thao tác sẽ luôn thành công trong tương lai.
+Between the time the client reads the order and sends the cancellation request, staff may have handed the order to a carrier. An action that was valid earlier does not guarantee future success.
 
-Máy chủ phải kiểm tra lại quyền và điều kiện nghiệp vụ tại thời điểm xử lý. Nếu điều kiện đã thay đổi, ví dụ trả `409` và client đọc lại trạng thái để chọn bước phù hợp. Ẩn action trên giao diện không phải là một cơ chế chặn request giả mạo.
+The server must re-verify permissions and business conditions at processing time. If conditions changed, for instance returning `409`, the client re-reads state to choose an appropriate next step. Hiding an action in the UI is not a mechanism to block forged requests.
 
-Nếu hệ thống sử dụng điều kiện phiên bản như ETag và `If-Match`, cần mô tả cách client lấy, gửi và xử lý khi phiên bản không còn khớp. Hypermedia không tự tạo ra kiểm soát cạnh tranh hoặc tính nguyên tử cho database.
+If the system uses version conditions like ETag and `If-Match`, document how clients obtain, send, and handle version mismatches. Hypermedia does not automatically provide concurrency control or database atomicity.
 
-### 6.2. Có action không làm `POST` tự động idempotent
+### 6.2. Having an Action Does Not Make `POST` Automatically Idempotent
 
-Nếu bản ghi hủy đã được tạo nhưng response bị mất, client vẫn phải đối mặt với kết quả chưa biết chắc. Theo lại cùng action bằng một `POST` không có cơ chế thử lại đã quy định không bảo đảm nhận lại cùng kết quả.
+If the cancellation record was created but the response was lost, the client still faces an uncertain outcome. Following the same action with a second `POST` without a defined retry mechanism does not guarantee receiving the same outcome.
 
-Ví dụ này chưa thiết kế khóa idempotency. Khi bổ sung, phải chốt phạm vi khóa, nhận diện cùng nội dung, cách xử lý hai request đồng thời, thời hạn lưu và kết quả phát lại. Không suy ra rằng “có hypermedia” đồng nghĩa với “có thể gửi lại mọi request tùy ý”.
+This example has not designed an idempotency key yet. When adding one, specify key scope, identical-payload detection, concurrent duplicate handling, retention window, and replay behavior. Do not assume "having hypermedia" means "any request can be resent arbitrarily."
 
-## 7. Áp dụng trong Java/Spring và hợp đồng API
+## 7. Applying in Java/Spring and API Contracts
 
-Không cần bắt đầu bằng một thư viện hypermedia cụ thể. Trước hết, xác định quy tắc và trách nhiệm của các phần trong hệ thống.
+You do not have to start with a specific hypermedia library. First, establish the rules and responsibilities of each part of the system.
 
-| Phần triển khai | Trách nhiệm cần giữ |
+| Implementation Part | Responsibility to Maintain |
 |---|---|
-| Controller | Ánh xạ phương thức, URI, header và media type của hợp đồng |
-| DTO đầu vào | Chỉ nhận lý do hoặc dữ liệu được phép gửi, kiểm tra cấu trúc |
-| Service nghiệp vụ | Kiểm tra chủ thể, trạng thái đơn và thực hiện hủy nhất quán |
-| Bộ dựng biểu diễn | Đưa dữ liệu, liên kết và action phù hợp vào response |
-| Chính sách quyền và nghiệp vụ dùng chung | Giữ tiêu chí quảng bá action và tiêu chí thực thi thống nhất |
-| Bộ ánh xạ lỗi | Trả status và body lỗi ổn định, không lộ chi tiết nội bộ |
-| Repository và giao dịch | Bảo đảm dữ liệu đơn và bản ghi hủy không rơi vào trạng thái dở dang |
+| Controller | Map HTTP method, URI, headers, and media types of the contract |
+| Input DTO | Accept only allowed reasons or inputs, validate structure |
+| Business service | Check subject, order status, and perform cancellation consistently |
+| Representation builder | Populate response with data, links, and appropriate actions |
+| Shared authorization & business policy | Keep criteria for advertising actions consistent with execution criteria |
+| Error mapper | Return stable HTTP statuses and error bodies without leaking internal details |
+| Repository and transaction | Ensure order and cancellation data never end up half-updated |
 
-Một bộ dựng biểu diễn có thể làm theo ý tưởng sau; đây là giả mã, không phải mã Spring chạy trực tiếp:
+A representation builder might follow this idea; this is pseudocode, not runnable Spring code:
 
 ```text
 buildOrderRepresentation(order, currentPrincipal):
-    kiểm tra quyền đọc đơn
-    tạo dữ liệu đơn và các liên kết đọc được phép
-    nếu chính sách hiện tại cho phép chủ thể yêu cầu hủy:
-        thêm action có relation hủy, đích, method và mô tả đầu vào
-    trả biểu diễn theo media type đã định nghĩa
+    check permission to read order
+    build order data and permitted read links
+    if current policy permits subject to request cancellation:
+        add action with cancel relation, target, method, and input description
+    return representation per defined media type
 
 executeCancellation(orderId, currentPrincipal, request):
-    xác thực, kiểm tra đầu vào
-    trong ranh giới xử lý nhất quán:
-        đọc và kiểm tra lại quyền cùng điều kiện hủy
-        tạo bản ghi hủy, chuyển trạng thái đơn
-    trả kết quả đã lưu theo hợp đồng HTTP
+    authenticate, validate input
+    within a consistent processing boundary:
+        re-read and re-check permissions and cancellation conditions
+        create cancellation record, transition order status
+    return persisted result per HTTP contract
 ```
 
-Hai bước kiểm tra không dư thừa: bước dựng biểu diễn quảng bá lựa chọn hiện tại, còn bước thực thi quyết định có chấp nhận một request cụ thể hay không. Cả hai phải dựa trên chính sách nhất quán; bước thực thi vẫn cần chống thay đổi cạnh tranh trong khoảng thời gian giữa chúng.
+The two checks are not redundant: the representation-building step advertises current options, whereas the execution step decides whether to accept a specific request. Both must rely on consistent policies; execution must also guard against concurrent changes in the window between them.
 
-Không đưa entity lưu trữ ra ngoài rồi tự coi mọi trường, getter hoặc quan hệ ORM là hợp đồng công khai. Các liên kết biểu diễn cũng không nhất thiết phải trùng với cấu trúc quan hệ của database.
+Do not expose persistence entities directly and treat every field, getter, or ORM relationship as a public contract. Representation links do not have to mirror database foreign-key structures either.
 
-### 7.1. Cache phải phù hợp với biểu diễn có phụ thuộc chủ thể
+### 7.1. Caching Must Suit Subject-Dependent Representations
 
-Hai người đọc cùng một URI có thể nhận lựa chọn thao tác khác nhau do quyền khác nhau. Nếu biểu diễn có dữ liệu cá nhân hoặc action phụ thuộc chủ thể, không được dùng một cache công khai chỉ theo URI rồi trả kết quả của người này cho người khác.
+Two users reading the same URI may receive different action options due to different permissions. If a representation contains personal data or subject-dependent actions, never use a public cache keyed solely by URI that serves one user's result to another.
 
-Ví dụ dùng `Cache-Control: no-store` để tránh lưu response đơn hàng. Một thiết kế khác có thể dùng chính sách cache riêng phù hợp, nhưng cần chứng minh cách phân biệt các biến thể và bảo vệ dữ liệu. Chỉ thêm token vào request không tự giải quyết mọi sai sót ở cấu hình cache.
+The example uses `Cache-Control: no-store` to prevent storing order responses. Another design may use an appropriate private cache policy, provided it proves how variants are separated and data is protected. Merely adding a token to requests does not fix cache misconfigurations.
 
-### 7.2. OpenAPI và hypermedia giải quyết những nhu cầu khác nhau
+### 7.2. OpenAPI and Hypermedia Solve Different Needs
 
-OpenAPI giúp mô tả contract: kiểu dữ liệu, header, status, bảo mật và các operation được hỗ trợ. Tài liệu media type và relation giúp client hiểu cách xử lý biểu diễn và ý nghĩa các chuyển tiếp.
+OpenAPI helps describe the contract: data types, headers, statuses, security, and supported operations. Media type and relation documentation helps clients understand how to process representations and transition meanings.
 
-Hypermedia cung cấp các điều khiển trong tương tác đang diễn ra: đơn này, người gọi này, trạng thái hiện tại này đang quảng bá lựa chọn nào và gửi tới đâu. Một danh sách endpoint hoặc một sơ đồ quy trình trong tài liệu không thay thế các điều khiển đó.
+Hypermedia provides controls during an ongoing interaction: for this order, this caller, and this current state, which options are advertised and where to send them. An endpoint list or workflow diagram in documentation does not replace those controls.
 
-Ngược lại, gửi action mà không định nghĩa cấu trúc, ý nghĩa và mô hình xử lý cũng chưa đủ. Một client không tự hiểu một relation mới chỉ vì đã đọc được chuỗi URI của relation đó.
+Conversely, sending actions without defining their structure, semantics, and processing model is also insufficient. A client does not automatically understand a new relation merely by reading the relation's URI string.
 
-### 7.3. Cân nhắc lợi ích và chi phí có thật
+### 7.3. Weighing Real Benefits and Costs
 
-Giả sử đường dẫn nhận yêu cầu hủy được đổi từ một tuyến cũ sang một tuyến mới. Client theo `href` vẫn có thể tiếp tục thao tác nếu hợp đồng media type và ý nghĩa relation được giữ. Client đóng cứng đường dẫn cũ sẽ cần cập nhật hoặc cần máy chủ duy trì tương thích.
+Suppose the path accepting cancellation requests moves from an old route to a new route. A client following `href` can keep working if the media type contract and relation semantics stay intact. A client hardcoding the old path will need updates or backward-compatibility routing on the server.
 
-Tuy nhiên, hypermedia không làm mọi thay đổi trở thành tương thích. Đổi ý nghĩa hủy, đổi trường đầu vào hoặc bỏ relation mà client cần vẫn có thể phá vỡ ứng dụng. Client cần chiến lược khi không có action mong muốn hoặc gặp thành phần chưa hỗ trợ.
+However, hypermedia does not make every change compatible. Changing the meaning of cancellation, changing input fields, or dropping a relation the client depends on can still break applications. Clients need a strategy when expected actions are absent or unsupported elements appear.
 
-Biểu diễn có điều khiển cũng có thể lớn hơn, cần công cụ client phù hợp và đôi khi cần thêm lượt đọc. Nhóm phải đánh giá các chi phí đó theo nhu cầu thay đổi và tích hợp của hệ thống. Có thể chọn một kiểu API khác cho một nhu cầu khác; điều quan trọng trong bài học là mô tả đúng các ràng buộc mà thiết kế thực sự đáp ứng.
+Representations with controls can also be larger, require suitable client tooling, and sometimes require extra read round-trips. Teams must weigh these costs against system change and integration needs. Choosing a different API style for another need is valid; what matters in this lesson is accurately stating which constraints a design actually satisfies.
 
-## 8. Kiểm chứng uniform interface bằng hành vi quan sát được
+## 8. Verifying Uniform Interface Through Observable Behavior
 
-Các câu hỏi dưới đây giúp xây dựng kiểm thử cho một API có hợp đồng như ví dụ. Đây là gợi ý thực hành khi triển khai, không có nghĩa chỉ cần vượt qua một vài kiểm thử là đã chứng minh toàn bộ kiến trúc REST.
+The checks below help build tests for an API following the example contract. These are practical implementation guidelines, not a claim that passing a few tests proves full REST compliance.
 
-| Nội dung kiểm chứng | Tình huống | Kết quả mong đợi |
+| Verification Target | Scenario | Expected Result |
 |---|---|---|
-| Định danh ổn định | Đọc đơn trước và sau khi hủy | URI đơn vẫn nhận diện cùng đơn; dữ liệu trạng thái thay đổi |
-| Tách biểu diễn khỏi lưu trữ | Thay đổi cấu trúc nội bộ mà giữ hợp đồng | Client không cần biết tên bảng hoặc entity mới |
-| Phương thức đúng ngữ nghĩa | Gửi `GET` để xem đơn | Không tạo bản ghi hủy hoặc đổi trạng thái đơn |
-| Thông điệp rõ nghĩa | Tạo bản ghi hủy thành công | `201`, có `Location`, body và media type đúng hợp đồng |
-| Media type đúng | Client gửi kiểu nội dung không hỗ trợ | Lỗi HTTP thích hợp theo contract, không diễn giải tùy tiện |
-| Action có điều kiện | Cùng người mua đọc đơn còn hủy được và đơn đã hủy | Chỉ biểu diễn phù hợp quảng bá action hủy |
-| Không phụ thuộc mẫu đường dẫn | Máy chủ cung cấp một `href` hủy khác trong môi trường kiểm thử | Client dùng đích nhận được thay vì ghép chuỗi từ mã đơn |
-| Bảo vệ phía máy chủ | Gửi request trực tiếp dù không có action hoặc không có quyền | Không vượt qua được kiểm tra quyền và nghiệp vụ |
-| Điều khiển có thể cũ | Điều kiện hủy đổi sau khi client đã đọc | Không hủy sai; trả lỗi phù hợp để client cập nhật trạng thái |
-| Phạm vi hiểu biết client | Biểu diễn có thêm một relation chưa biết theo quy tắc mở rộng | Client xử lý theo chính sách đã định nghĩa, không đoán ý nghĩa từ tên |
+| Stable identifier | Read order before and after cancellation | Order URI still identifies the same order; state data changes |
+| Representation decoupled from storage | Change internal storage structure while keeping contract | Client needs no knowledge of new table or entity names |
+| Correct method semantics | Send `GET` to view an order | Does not create cancellation records or change order status |
+| Clear message semantics | Create cancellation record successfully | `201`, includes `Location`, body, and media type per contract |
+| Valid media types | Client sends unsupported content type | Appropriate HTTP error per contract, not guessed parsing |
+| Conditional actions | Same buyer reads a cancellable order and a cancelled order | Only the eligible representation advertises the cancel action |
+| No path-template coupling | Server supplies a different cancel `href` in test environment | Client uses received target instead of string-building from order ID |
+| Server-side protection | Send request directly despite missing action or lacking permission | Does not bypass authorization and business checks |
+| Stale controls | Cancellation eligibility changes after client read | Does not wrongly cancel; returns appropriate error for client refresh |
+| Client comprehension scope | Representation adds an unknown relation per extension rules | Client follows defined policy without guessing meaning from names |
 
-Với kiểm thử client, hãy đổi đường dẫn action nhưng giữ relation và ý nghĩa thao tác. Đây là cách trực tiếp tìm sự phụ thuộc vào mẫu URL. Kiểm thử chỉ xác nhận mảng `links` tồn tại sẽ bỏ sót trường hợp client vẫn không sử dụng nó.
+For client tests, change the action path while keeping the relation and operation semantics unchanged. This directly catches URL-pattern coupling. Tests that merely assert the `links` array is non-empty miss cases where the client still ignores it.
 
-Với kiểm thử server, gửi request thao tác trực tiếp bằng một chủ thể không được phép. Việc nút hủy bị ẩn trong response hoặc trên giao diện không chứng minh thao tác đã được bảo vệ.
+For server tests, send operation requests directly as an unauthorized principal. Hiding the cancel button in responses or UI does not prove the operation is protected.
 
-## 9. Những cách hiểu dễ dẫn đến thiết kế sai
+## 9. Misconceptions That Lead to Poor Design
 
-| Cách hiểu | Điểm cần sửa |
+| Misconception | Correction |
 |---|---|
-| “Uniform interface là bốn động từ CRUD” | Bốn thành phần nói về định danh, biểu diễn, thông điệp và hypermedia; phương thức HTTP là một phần của cách tương tác |
-| “Có URI danh từ là đủ” | Cần xét toàn bộ hợp đồng và cách client thực sự chuyển tiếp giữa các bước |
-| “Resource chính là JSON” | JSON là một biểu diễn; tài nguyên có danh tính khái niệm và có thể có biểu diễn khác |
-| “Tự mô tả là không cần tài liệu hoặc kiến thức có trước” | Client vẫn cần hiểu giao thức, media type và relation; cần giảm phụ thuộc vào thông tin riêng bị đóng cứng |
-| “`application/json` giải thích mọi trường” | Nó quy định cú pháp JSON, không tự định nghĩa ý nghĩa nghiệp vụ hoặc điều khiển |
-| “Có `links` là đã có HATEOAS đầy đủ” | Cần điều khiển có ngữ nghĩa được hiểu và được client dùng để dẫn dắt tương tác |
-| “Không có action thì endpoint không cần bảo vệ” | Server luôn phải kiểm tra quyền và điều kiện khi xử lý request |
-| “Server gửi action thì thao tác chắc chắn thành công” | Quyền hoặc trạng thái có thể thay đổi trước lúc request đến |
-| “HATEOAS lưu toàn bộ phiên làm việc ở server” | Client giữ ngữ cảnh tương tác; server lưu trạng thái tài nguyên và cung cấp các điều khiển phù hợp |
-| “Chọn JSON và Spring là mặc nhiên có uniform interface” | Framework hỗ trợ HTTP; thiết kế hợp đồng và hành vi client/server mới quyết định mức đáp ứng |
+| "Uniform interface means four CRUD verbs" | The four components cover identification, representations, self-descriptive messages, and hypermedia; HTTP methods are part of the interaction mechanism |
+| "Having noun URIs is enough" | Inspect the full contract and how clients actually transition between steps |
+| "The resource is the JSON" | JSON is a representation; a resource has conceptual identity and may have other representations |
+| "Self-descriptive means no documentation or prior knowledge needed" | Clients still need to understand the protocol, media types, and relations; goal is reducing hardcoded private conventions |
+| "`application/json` explains every field" | It defines JSON syntax, not business semantics or controls |
+| "Having `links` means full HATEOAS" | Controls must carry understood semantics and be used by clients to drive interaction |
+| "If no action is advertised, the endpoint needs no protection" | Server must always enforce permissions and conditions when processing requests |
+| "If the server sends an action, the operation is guaranteed to succeed" | Permissions or state may change before the request arrives |
+| "HATEOAS stores the whole session on the server" | Clients hold interaction context; servers store resource state and provide matching controls |
+| "Choosing JSON and Spring gives a uniform interface automatically" | Frameworks support HTTP; contract design and client/server behavior determine compliance |
 
-## 10. Bài tập áp dụng
+## 10. Practice Exercise
 
-Cho một API đăng ký lớp học hiện trả:
+Suppose a course-enrollment API currently returns:
 
 ```json
 {
@@ -492,15 +492,15 @@ Cho một API đăng ký lớp học hiện trả:
 }
 ```
 
-Ứng dụng client đang tự ghép `/enrollments/en_17/withdraw` để rút đăng ký và luôn hiển thị nút rút.
+The client currently constructs `/enrollments/en_17/withdraw` itself to withdraw an enrollment and always shows the withdraw button.
 
-Hãy hoàn thiện thiết kế bằng cách trả lời:
+Improve the design by answering:
 
-1. Tài nguyên được nhận diện là lượt đăng ký hay lớp học? URI của nó có cần đổi khi được duyệt không?
-2. Body rút đăng ký cần những dữ liệu nào? Dữ liệu nào phải do máy chủ quyết định?
-3. Method, status, media type và lỗi nào giúp thông điệp có ý nghĩa rõ?
-4. Client nhận quyền lựa chọn rút đăng ký từ điều khiển nào, theo relation nào?
-5. Khi đăng ký đã kết thúc thời hạn rút, biểu diễn và hành vi thực thi cần thay đổi ra sao?
-6. Nếu đường dẫn thao tác đổi nhưng relation giữ nguyên, client có tiếp tục hoạt động không?
+1. Is the identified resource the enrollment or the course? Does its URI need to change when approved?
+2. Which data does the withdrawal body need? Which data must the server decide?
+3. Which methods, statuses, media types, and errors make the messages clearly meaningful?
+4. From which control and under which relation should the client learn it has the option to withdraw?
+5. When the withdrawal deadline passes, how should the representation and execution behavior change?
+6. If the operation path changes while the relation stays the same, will the client keep working?
 
-Một hướng trả lời là giữ URI của lượt đăng ký, bổ sung điều khiển rút có relation được định nghĩa và mô tả đầu vào rõ, chỉ quảng bá nó khi phù hợp với chủ thể và trạng thái hiện tại. Client dùng điều khiển nhận được; máy chủ vẫn kiểm tra lại khi xử lý. Có thể mô hình hóa bản ghi rút riêng hoặc cập nhật tài nguyên đăng ký theo hợp đồng đã chọn, miễn là không dùng một lựa chọn đặt tên để thay thế việc phân tích cả bốn ràng buộc.
+One direction is to keep the enrollment URI, add a withdraw control with a defined relation and clear input specification, and advertise it only when appropriate for the subject and current state. The client uses the received control; the server still re-verifies upon processing. One can model a separate withdrawal record or update the enrollment resource per chosen contract, so long as a naming choice is not treated as a substitute for analyzing all four constraints.

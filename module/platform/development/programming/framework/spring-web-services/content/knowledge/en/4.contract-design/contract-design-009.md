@@ -1,56 +1,56 @@
-# Định nghĩa giới hạn dữ liệu, kích thước thông điệp và yêu cầu bảo mật
+# Defining Data Limits, Message Sizes, and Security Requirements
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế **giới hạn dữ liệu** trong hợp đồng XML Schema (XSD): kiểu dữ liệu, độ dài, miền giá trị, số lượng phần tử, tính bắt buộc và định dạng.
-2. Phân biệt giới hạn của **giá trị nghiệp vụ**, **cấu trúc XML**, **SOAP Envelope**, **HTTP request/response** và **tệp đính kèm MTOM**.
-3. Xây dựng **ngân sách kích thước** khả thi, tính đến mã hóa Base64, namespace, SOAP Header, chữ ký, mã hóa, MIME multipart và giải nén.
-4. Mô tả rõ yêu cầu **TLS, xác thực, phân quyền, WS-Security, chữ ký, timestamp, chứng chỉ** và chống tấn công vào XML ngay từ khi thiết kế contract-first.
-5. Hiểu những gì XSD/WSDL có thể diễn đạt và những gì phải được cấu hình, thực thi và kiểm thử ở **Spring Web Services (Spring-WS)**, SOAP client, interceptor, gateway và hạ tầng.
-6. Thiết kế trường hợp kiểm thử ranh giới, tải lớn, lỗi bảo mật và tương thích giữa các hệ thống doanh nghiệp.
+1. Design **data limits** in XML Schema (XSD) contracts: data types, lengths, value ranges, element counts, requiredness, and formats.
+2. Distinguish limits on **business values**, **XML structure**, **SOAP Envelopes**, **HTTP requests/responses**, and **MTOM attachments**.
+3. Build a realistic **size budget** accounting for Base64 encoding, namespaces, SOAP Headers, signatures, encryption, MIME multipart, and decompression.
+4. Clearly specify requirements for **TLS, authentication, authorization, WS-Security, signatures, timestamps, certificates**, and XML attack defenses right from contract-first design.
+5. Understand what XSD/WSDL can express vs. what must be configured, enforced, and tested in **Spring Web Services (Spring-WS)**, SOAP clients, interceptors, gateways, and infrastructure.
+6. Design test cases for boundaries, large payloads, security errors, and cross-system enterprise compatibility.
 
-## 1. Vì sao phải định nghĩa giới hạn ngay khi thiết kế hợp đồng SOAP?
+## 1. Why Define Limits During SOAP Contract Design?
 
-Trong phát triển dịch vụ SOAP theo hướng **contract-first** với `SPRING_WEB_SERVICES`, nhóm xây dựng XSD cho dữ liệu nghiệp vụ, dùng WSDL mô tả các thao tác và bản tin, ánh xạ XML bằng JAXB, triển khai endpoint và SOAP client. Các bên trao đổi dữ liệu theo **hợp đồng có phiên bản**, vì vậy những giới hạn cần được thỏa thuận trước khi viết logic xử lý.
+In **contract-first** SOAP development with `SPRING_WEB_SERVICES`, teams create XSDs for business data, use WSDL to describe operations and messages, map XML via JAXB, and implement endpoints and SOAP clients. Parties exchange data under a **versioned contract**, so limits must be agreed upon before writing processing logic.
 
-Xem một dịch vụ nhận tài liệu có thao tác `SubmitDocuments`. Nếu hợp đồng chỉ nói “gửi danh sách tài liệu”, nhiều câu hỏi chưa được trả lời:
+Consider a document intake service with a `SubmitDocuments` operation. If the contract merely says "submit a list of documents," many questions remain unanswered:
 
-- Một request có bao nhiêu tài liệu? Tên mỗi tài liệu được dài bao nhiêu?
-- Có chấp nhận tài liệu rỗng, mã định danh trống hoặc số tiền âm không?
-- Giới hạn 2 MiB áp dụng lên XML, byte HTTP hay dữ liệu tệp sau giải mã Base64?
-- SOAP Header phục vụ bảo mật có được tính vào giới hạn không?
-- Kẻ gửi có thể khai báo rất nhiều phần tử lồng nhau hoặc DTD để khiến parser tốn tài nguyên không?
-- Ai phải xác thực thông điệp, kiểm tra chữ ký, phân quyền thao tác và trả SOAP Fault khi không đạt?
+- How many documents can one request carry? How long can each document title be?
+- Are empty documents, blank IDs, or negative amounts allowed?
+- Does a 2 MiB limit apply to XML, HTTP bytes, or decoded binary bytes after Base64?
+- Do security SOAP Headers count toward the size limit?
+- Can a sender declare deeply nested elements or DTDs to exhaust parser resources?
+- Who authenticates messages, verifies signatures, authorizes operations, and returns SOAP Faults on failure?
 
-Nếu không trả lời rõ, client có thể gửi thông điệp hợp lệ theo một cách hiểu nhưng bị gateway chặn hoặc khiến server tiêu thụ quá nhiều bộ nhớ. Giới hạn rõ ràng bảo vệ cả **tính tương thích**, **tính toàn vẹn dữ liệu**, **tính sẵn sàng** và **an ninh tích hợp**.
+Without clear answers, a client might send a message valid under one interpretation only to be blocked by a gateway or cause server memory exhaustion. Clear limits protect **compatibility**, **data integrity**, **availability**, and **integration security**.
 
-### 1.1. Ba nhóm ràng buộc
+### 1.1. Three Categories of Constraints
 
-| Nhóm | Câu hỏi trung tâm | Nơi mô tả/thực thi điển hình |
+| Category | Core Question | Where Typically Specified/Enforced |
 | --- | --- | --- |
-| **Giới hạn dữ liệu** | Dữ liệu nào hợp lệ về tên, kiểu, giá trị, độ dài và số lượng? | XSD; quy tắc nghiệp vụ ở endpoint/domain service. |
-| **Giới hạn thông điệp/tài nguyên** | Hệ thống nhận tối đa bao nhiêu byte, độ sâu XML, phần tử, tệp và thời gian xử lý? | Thỏa thuận tích hợp, gateway/HTTP server, SOAP stack, XML parser, hạ tầng, ứng dụng. |
-| **Yêu cầu bảo mật** | Ai được gọi, thông điệp được tin cậy bằng cách nào, cần xác minh/chống replay ra sao? | TLS/mTLS, WS-Security, chính sách bảo mật, interceptor, keystore/truststore, nghiệp vụ phân quyền. |
+| **Data limits** | What data is valid in name, type, value, length, and count? | XSD; business rules in endpoints/domain services. |
+| **Message/resource limits** | Maximum bytes, XML depth, elements, files, and processing time accepted? | Integration profile, gateway/HTTP server, SOAP stack, XML parser, infrastructure, application. |
+| **Security requirements** | Who may call, how messages are trusted, how verification/replay protection works? | TLS/mTLS, WS-Security, security policies, interceptors, keystores/truststores, authorization logic. |
 
-**Một quy tắc có thể cần nhiều lớp cùng bảo vệ.** Ví dụ, XSD giới hạn dữ liệu nhị phân của một tài liệu ở 256 KiB, trong khi tầng HTTP vẫn phải chặn request vượt 2 MiB trước khi để JAXB hoặc endpoint xử lý.
+**One rule may need multi-layer defense.** For example, XSD caps each document's binary payload at 256 KiB, while the HTTP layer still blocks requests over 2 MiB before letting JAXB or the endpoint parse them.
 
-## 2. Phân biệt hợp đồng, cấu hình khi chạy và chính sách tích hợp
+## 2. Distinguishing Contract, Runtime Configuration, and Integration Policy
 
-### 2.1. XSD nói gì?
+### 2.1. What Does XSD State?
 
-XSD định nghĩa **hình dạng và giá trị của XML**: phần tử, thứ tự, cấu trúc, loại dữ liệu, thuộc tính, số lượng xuất hiện, các điều kiện về giá trị và độ dài. Nó giúp client/server kiểm tra payload tuân thủ hợp đồng đã thống nhất.
+XSD defines the **shape and values of XML**: elements, ordering, structure, data types, attributes, occurrences, value bounds, and length limits. It lets clients and servers verify that payloads conform to the agreed contract.
 
-Nhưng XSD **không tự giới hạn** tổng kích thước HTTP request, chi phí parse XML, tổng byte sau giải nén, số lượng request đồng thời hay thời gian chạy XPath. XML có thể phù hợp XSD nhưng toàn bản tin SOAP, HTTP header và MIME attachments vẫn vượt ngân sách.
+However, XSD **cannot by itself limit** total HTTP request bytes, XML parsing cost, decompressed byte totals, concurrent request counts, or XPath execution time. XML can conform to XSD while the full SOAP message, HTTP headers, and MIME attachments still blow past resource budgets.
 
-### 2.2. WSDL nói gì?
+### 2.2. What Does WSDL State?
 
-WSDL 1.1 có thể mô tả operation, message, binding, service endpoint và thông tin SOAP header ở mức hợp đồng. Nó giúp công cụ và lập trình viên hiểu **dữ liệu được gửi tới thao tác nào**.
+WSDL 1.1 describes operations, messages, bindings, service endpoints, and SOAP headers at the contract level. It tells tools and developers **which operation receives the data**.
 
-**WSDL 1.1 thuần không có một thuộc tính chuẩn chung để mọi SOAP stack tự hiểu “maxMessageSize=2MiB”.** Các ràng buộc hạ tầng thường được công bố trong tài liệu tích hợp hoặc cơ chế policy được hai bên hỗ trợ. Có thể gắn chính sách bảo mật thông qua **WS-Policy/WS-SecurityPolicy** trong môi trường tương thích, nhưng phải kiểm tra thực tế khả năng hiểu và thi hành policy của cả client lẫn server.
+**Plain WSDL 1.1 has no standard universal attribute telling every SOAP stack `maxMessageSize=2MiB`.** Infrastructure limits are usually published in integration profiles or mutually supported policy mechanisms. Security policies can be attached via **WS-Policy/WS-SecurityPolicy** in compatible environments, though actual client and server support and enforcement must be verified.
 
-### 2.3. Ai thực thi điều gì?
+### 2.3. Who Enforces What?
 
 ```mermaid
 flowchart LR
@@ -60,49 +60,49 @@ flowchart LR
     X --> S[Security interceptor]
     S --> E[Spring-WS endpoint]
     E --> B[Business service]
-    G -. Giới hạn bytes, kết nối .-> G
-    X -. Cấu trúc, kiểu, độ dài .-> X
-    S -. Chữ ký, token, timestamp .-> S
-    B -. Phân quyền, quy tắc nghiệp vụ .-> B
+    G -. Byte & connection limits .-> G
+    X -. Structure, types, lengths .-> X
+    S -. Signatures, tokens, timestamps .-> S
+    B -. Authorization, business rules .-> B
 ```
 
-Đây là sơ đồ trách nhiệm khái niệm; **thứ tự chính xác** giữa parse, validation, interceptor và xử lý bảo mật tùy SOAP stack/cấu hình. Không thể tránh parse XML hoàn toàn trước mọi kiểm tra, nên các giới hạn kích thước và parser an toàn phải được đặt càng sớm càng tốt tại những tầng có khả năng kiểm soát.
+This is a conceptual responsibility map; the **exact order** among parsing, validation, interceptors, and security checks depends on the SOAP stack and configuration. You cannot avoid XML parsing entirely before every check, so size limits and hardened parsers must be placed as early as possible at layers capable of enforcing them.
 
-## 3. Thiết kế giới hạn dữ liệu bằng XSD
+## 3. Designing Data Limits in XSD
 
-### 3.1. Những công cụ ràng buộc phổ biến
+### 3.1. Common Constraint Constructs
 
-| Cấu trúc/facet XSD | Ý nghĩa | Tình huống sử dụng |
+| XSD Construct/Facet | Meaning | When to Use |
 | --- | --- | --- |
-| `xs:string`, `xs:integer`, `xs:decimal`, `xs:dateTime`, `xs:boolean` | Xác định kiểu XML Schema | Mã, số lượng, tiền tệ, thời điểm, cờ trạng thái. |
-| `xs:minLength` / `xs:maxLength` | Giới hạn độ dài giá trị tương ứng với kiểu dữ liệu | Mã giao dịch, tên, mô tả; với `xs:base64Binary` độ dài đo theo octet sau giải mã. |
-| `xs:pattern` | Giới hạn định dạng lexical bằng biểu thức chính quy theo cú pháp XSD | Mã gồm chữ hoa, chữ số và dấu gạch nối. |
-| `xs:enumeration` | Giới hạn danh sách giá trị hợp lệ | `NEW`, `APPROVED`, `REJECTED`. |
-| `xs:minInclusive` / `xs:maxInclusive` | Giới hạn miền giá trị, có tính biên | Số lượng hoặc giá trị tiền tối đa. |
-| `xs:minExclusive` / `xs:maxExclusive` | Giới hạn miền giá trị, không tính biên | Chỉ chấp nhận số lớn hơn 0. |
-| `xs:totalDigits` / `xs:fractionDigits` | Ràng buộc chữ số của `xs:decimal` | Tiền có tối đa hai chữ số phần thập phân. |
-| `minOccurs` / `maxOccurs` | Ràng buộc số lần xuất hiện **phần tử** | Mỗi request có 1–3 tài liệu. |
-| `use="required"`, `use="optional"` | Ràng buộc sự hiện diện của **thuộc tính** | Mã phiên bản/loại dữ liệu trên một phần tử. |
-| `xs:sequence` / `xs:choice` | Quy định thứ tự hoặc lựa chọn các phần tử con | Payload cần các trường theo đúng thứ tự, hoặc chọn một trong hai loại dữ liệu. |
-| `nillable`, `default`, `fixed` | Điều kiện với nil/giá trị mặc định hoặc cố định | Quy ước vắng mặt, nil và giá trị được ấn định. |
+| `xs:string`, `xs:integer`, `xs:decimal`, `xs:dateTime`, `xs:boolean` | Defines XML Schema type | Codes, quantities, money, timestamps, status flags. |
+| `xs:minLength` / `xs:maxLength` | Bounds value length per data type | Transaction IDs, names, descriptions; for `xs:base64Binary`, measured in decoded octets. |
+| `xs:pattern` | Constrains lexical format via XSD regex syntax | Codes with uppercase letters, digits, and hyphens. |
+| `xs:enumeration` | Restricts allowed value list | `NEW`, `APPROVED`, `REJECTED`. |
+| `xs:minInclusive` / `xs:maxInclusive` | Inclusive value bounds | Maximum quantities or monetary limits. |
+| `xs:minExclusive` / `xs:maxExclusive` | Exclusive value bounds | Accepting only values strictly greater than 0. |
+| `xs:totalDigits` / `xs:fractionDigits` | Digit constraints on `xs:decimal` | Currency amounts with at most two decimal places. |
+| `minOccurs` / `maxOccurs` | Bounds occurrences of an **element** | 1–3 documents per request. |
+| `use="required"`, `use="optional"` | Constrains presence of an **attribute** | Version/data-type attribute on an element. |
+| `xs:sequence` / `xs:choice` | Enforces child element ordering or choice | Payloads needing ordered fields or one of two variants. |
+| `nillable`, `default`, `fixed` | Nil, default, or fixed value rules | Absence, nil, and fixed-value conventions. |
 
-Các facet phải dùng đúng theo **kiểu cơ sở**. Ví dụ, `maxLength` trên `xs:string` là giới hạn độ dài chuỗi, không phải tổng byte của một SOAP message. `maxOccurs` áp dụng cho số lượng phần tử lặp, không phải số request gửi mỗi giây.
+Facets must match the **base type**. For instance, `maxLength` on `xs:string` caps string length, not total SOAP message bytes. `maxOccurs` applies to repeated elements, not requests per second.
 
-Một số quy tắc nghiệp vụ như “`endDate` phải sau `startDate`” hoặc “tổng tiền của các dòng bằng trường `total`” thường cần logic ứng dụng nếu hệ thống dùng **XSD 1.0**. XSD 1.1 có khả năng biểu đạt một số ràng buộc nâng cao như `xs:assert`, nhưng không nên giả định bộ kiểm tra schema trong môi trường Java/Spring-WS có hỗ trợ XSD 1.1; cần kiểm tra tính tương thích của parser thực tế.
+Cross-field business rules such as "`endDate` must follow `startDate`" or "line totals must equal `total`" normally require application logic under **XSD 1.0**. XSD 1.1 offers advanced assertions like `xs:assert`, yet do not assume Java/Spring-WS schema validators support XSD 1.1; check your actual parser's capabilities.
 
-### 3.2. XSD đầy đủ cho request gửi tài liệu
+### 3.2. Complete XSD for a Document Submission Request
 
-Giả sử ta đồng thuận các yêu cầu:
+Suppose we agree on these requirements:
 
-- `requestId` có 8–40 ký tự, chỉ gồm chữ Latin in hoa, số và dấu `-`.
-- Mỗi request chứa **1 đến 3 tài liệu**.
-- Tên tài liệu dài **1 đến 120 ký tự**.
-- Trạng thái tài liệu thuộc một tập cho trước.
-- Mỗi tài liệu có giá trị `amount` từ **0,01 đến 9.999.999,99**, tối đa 2 chữ số thập phân.
-- Nội dung nhị phân sau giải mã Base64 tối đa **256 KiB (262.144 byte)**.
-- Các phần tử nghiệp vụ dùng namespace `urn:example:documents:v1`.
+- `requestId` has 8–40 characters, uppercase ASCII letters, digits, and `-` only.
+- Each request contains **1 to 3 documents**.
+- Document title length is **1 to 120 characters**.
+- Document status belongs to a fixed set.
+- Each document has an `amount` from **0.01 to 9,999,999.99**, with at most 2 fractional digits.
+- Decoded Base64 binary content is at most **256 KiB (262,144 bytes)**.
+- Business elements use namespace `urn:example:documents:v1`.
 
-Có thể diễn đạt trong XSD 1.0:
+This can be expressed in XSD 1.0:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -174,22 +174,22 @@ Có thể diễn đạt trong XSD 1.0:
 </xs:schema>
 ```
 
-Những điều quan trọng trong ví dụ:
+Key takeaways from the example:
 
-1. `targetNamespace` và `elementFormDefault="qualified"` giúp xác định đúng namespace cho các phần tử trong payload, nhất là khi JAXB marshal/unmarshal qua WSDL.
-2. `xs:sequence` nghĩa là `title`, `status`, `amount`, `content` phải xuất hiện đúng thứ tự ở mỗi `document`.
-3. `requestId` được kiểm tra **theo nội dung chuỗi**. XSD pattern có cú pháp regex riêng; nó không tự biến thành Java regex, và trong XSD pattern, việc khớp áp dụng lên giá trị lexical theo quy tắc schema.
-4. Giới hạn của `xs:base64Binary` đo theo **số octet của giá trị nhị phân đã giải mã**. Nội dung Base64 trong XML dài hơn số byte nhị phân, vì vậy giới hạn này **không thay thế** giới hạn tổng request.
-5. Chỉ thiết kế schema không đảm bảo ứng dụng thực thi validation. Cần bật bộ xác thực thích hợp và kiểm thử các trường hợp biên.
+1. `targetNamespace` and `elementFormDefault="qualified"` establish exact namespaces for payload elements, especially during JAXB marshalling/unmarshalling via WSDL.
+2. `xs:sequence` requires `title`, `status`, `amount`, and `content` to appear in that exact order in each `document`.
+3. `requestId` is checked **against string content**. XSD patterns use XML Schema regex syntax; they do not automatically become Java regexes, and matching applies to lexical values per schema rules.
+4. Limits on `xs:base64Binary` measure **decoded binary octets**. Base64 text inside XML is longer than the raw binary bytes, so this facet **does not replace** total request size limits.
+5. Designing a schema alone does not guarantee the application runs validation. Enable an appropriate validator and test boundary cases.
 
-### 3.3. Một payload phù hợp XSD
+### 3.3. An XSD-Compliant Payload
 
 ```xml
 <doc:SubmitDocumentsRequest
     xmlns:doc="urn:example:documents:v1">
     <doc:requestId>DOC-2026-0001</doc:requestId>
     <doc:document>
-        <doc:title>Biên bản bàn giao</doc:title>
+        <doc:title>Handover minutes</doc:title>
         <doc:status>NEW</doc:status>
         <doc:amount>1250.00</doc:amount>
         <doc:content>SGVsbG8=</doc:content>
@@ -197,18 +197,18 @@ Những điều quan trọng trong ví dụ:
 </doc:SubmitDocumentsRequest>
 ```
 
-`SGVsbG8=` là Base64 của chuỗi byte `Hello`, dùng làm ví dụ tối giản; đây không phải tài liệu thực tế. Payload có đúng một `document`, tên nằm trong giới hạn, trạng thái thuộc enumeration và số tiền thỏa điều kiện.
+`SGVsbG8=` is the Base64 encoding of the ASCII byte sequence `Hello`, used as a minimal example rather than a real file. The payload has one `document`, title within limits, status in the enum, and amount within bounds.
 
-### 3.4. Hai payload well-formed nhưng vi phạm hợp đồng
+### 3.4. Two Well-Formed Payloads That Violate the Contract
 
-**Trường hợp 1: sai dữ liệu**
+**Case 1: invalid data**
 
 ```xml
 <doc:SubmitDocumentsRequest
     xmlns:doc="urn:example:documents:v1">
     <doc:requestId>abc</doc:requestId>
     <doc:document>
-        <doc:title>Hợp đồng</doc:title>
+        <doc:title>Contract</doc:title>
         <doc:status>ARCHIVED</doc:status>
         <doc:amount>-10.00</doc:amount>
         <doc:content>SGVsbG8=</doc:content>
@@ -216,150 +216,150 @@ Những điều quan trọng trong ví dụ:
 </doc:SubmitDocumentsRequest>
 ```
 
-XML này đúng cú pháp XML nhưng vi phạm **ít nhất ba điều kiện XSD**: `requestId` sai định dạng/độ dài, `status` không thuộc enumeration và `amount` nhỏ hơn mức tối thiểu.
+This XML is syntactically well-formed yet violates **at least three XSD constraints**: `requestId` fails format/length, `status` is not in the enumeration, and `amount` is below the minimum.
 
-**Trường hợp 2: quá số lượng phần tử**
+**Case 2: too many elements**
 
 ```xml
 <doc:SubmitDocumentsRequest
     xmlns:doc="urn:example:documents:v1">
     <doc:requestId>DOC-2026-0001</doc:requestId>
-    <!-- Nếu thêm bốn phần tử document hợp lệ ở đây:
-         vẫn well-formed nhưng maxOccurs="3" sẽ không thỏa -->
+    <!-- If four valid document elements were added here:
+         still well-formed, yet maxOccurs="3" would fail -->
 </doc:SubmitDocumentsRequest>
 ```
 
-Đoạn minh họa trên **cũng chưa hợp lệ** với XSD vì không chứa phần tử `document` bắt buộc; nó chỉ mô tả tình huống thêm bốn phần tử. Để kiểm thử chính xác lỗi `maxOccurs`, phải tạo **bốn `document` hoàn chỉnh** như định nghĩa trong schema và giữ tất cả dữ liệu còn lại hợp lệ.
+The snippet above is **also invalid** under the XSD because it omits the required `document` element; it merely illustrates the four-element scenario. To properly test a `maxOccurs` violation, construct **four complete `document` elements** per the schema while keeping all other fields valid.
 
-### 3.5. Các quyết định cần tách khỏi XSD
+### 3.5. Decisions to Separate from XSD
 
-Ngoài kiểm tra schema, người thiết kế cần ghi rõ:
+Beyond schema validation, designers should explicitly specify:
 
-- **Đơn vị đo:** “120 ký tự” khác “120 byte UTF-8”, đặc biệt với tiếng Việt có dấu. XSD giới hạn chuỗi theo đơn vị ký tự của kiểu schema; HTTP/gateway tính byte của biểu diễn thực tế.
-- **Giá trị vắng mặt:** `minOccurs="0"` (không có phần tử) khác với phần tử rỗng (`<title/>`) và `xsi:nil="true"` khi có `nillable="true"`; không dùng các dạng thay thế nhau nếu contract không cho phép.
-- **Giới hạn ứng dụng:** Một số ràng buộc liên trường, quota theo tài khoản, quyền xem tài liệu và kiểm tra checksum/cấu trúc file phải do nghiệp vụ hoặc thành phần chuyên trách đảm nhận.
-- **Phiên bản:** Thay `maxOccurs=3` thành `maxOccurs=10` có thể gây tăng tải; siết `maxLength` từ 120 xuống 40 có thể làm client cũ không còn phù hợp. Thay đổi cần xem xét tương thích và kế hoạch versioning.
+- **Units of measurement:** "120 characters" differs from "120 UTF-8 bytes," especially with accented Unicode characters. XSD string length counts schema characters; HTTP/gateways count actual wire bytes.
+- **Missing values:** `minOccurs="0"` (element omitted) differs from an empty element (`<title/>`) and `xsi:nil="true"` when `nillable="true"`; never substitute one for another unless the contract allows it.
+- **Application limits:** cross-field constraints, per-account quotas, document viewing permissions, and file checksum/format checks must be handled by business or specialized components.
+- **Versioning:** raising `maxOccurs=3` to `maxOccurs=10` can increase load; tightening `maxLength` from 120 to 40 can break older clients. Evaluate compatibility and versioning plans for any change.
 
-## 4. Định nghĩa kích thước thông điệp: phải nói rõ đang đo gì
+## 4. Defining Message Size: Be Explicit About What Is Measured
 
-Một bản tin SOAP có thể đi qua nhiều dạng dữ liệu:
+A SOAP message passes through multiple representations:
 
 ```text
-Đối tượng Java / giá trị nghiệp vụ
+Java objects / business values
        |
        v
-Payload XML + SOAP Header + SOAP Envelope
+XML Payload + SOAP Header + SOAP Envelope
        |
-       +---- Nếu gắn tệp kiểu inline Base64: dữ liệu nhị phân nở khoảng 4/3
+       +---- If inline Base64 attachment: binary data expands ~4/3x
        |
-       +---- Nếu dùng MTOM/XOP: MIME multipart + XML part + binary parts
-       |
-       v
-HTTP request/response (headers, body, có thể truyền chunked)
+       +---- If MTOM/XOP: MIME multipart + XML part + binary parts
        |
        v
-TLS, proxy, gateway, server container và SOAP stack
+HTTP request/response (headers, body, possibly chunked)
+       |
+       v
+TLS, proxy, gateway, server container, and SOAP stack
 ```
 
-**Không có một đơn vị “kích thước thông điệp” duy nhất** đúng cho mọi hệ thống. Cần công bố rõ giới hạn đo tại lớp nào.
+**There is no single "message size" unit** applicable to every system. Clearly publish which layer each limit measures.
 
-### 4.1. Các loại kích thước hay bị nhầm
+### 4.1. Commonly Confused Size Measurements
 
-| Loại giới hạn | Đối tượng được đo | Vì sao khác nhau? |
+| Limit Type | What Is Measured | Why They Differ |
 | --- | --- | --- |
-| Giá trị trường XML | Độ dài chuỗi, số phần tử, octet của binary value theo XSD | Phản ánh dữ liệu hợp đồng, không phản ánh chi phí truyền tải. |
-| Payload XML | Phần tử nghiệp vụ nằm trong SOAP Body | Không tính SOAP Envelope/Header và nhiều overhead khác. |
-| SOAP Envelope XML | Toàn XML sau serialize, gồm Header và Body | Namespace, security header, chữ ký và mã hóa làm tăng kích thước. |
-| HTTP entity body | Dữ liệu body truyền qua HTTP, có thể là XML hoặc MIME multipart | Khác SOAP Envelope nếu có attachments hoặc content coding. |
-| Dữ liệu sau giải nén/giải mã | XML, text, tệp và các cấu trúc sau khi giải nén, decode | Có thể lớn hơn rất nhiều dữ liệu truyền trên dây. |
-| HTTP request tổng thể | Request line, HTTP headers và body | Giới hạn của reverse proxy/container có thể áp dụng khác nhau cho từng phần. |
-| Bộ nhớ khi xử lý | Object tree, DOM, JAXB object, buffers và dữ liệu tạm | Thường vượt xa số byte đầu vào; không suy ra đơn giản từ Content-Length. |
+| XML field value | String length, element counts, binary octets per XSD | Reflects contract data, not transmission overhead. |
+| XML Payload | Business element inside SOAP Body | Excludes SOAP Envelope/Headers and framing overhead. |
+| SOAP Envelope XML | Full serialized XML including Header and Body | Namespaces, security headers, signatures, and encryption add size. |
+| HTTP entity body | Body bytes sent over HTTP (XML or MIME multipart) | Differs from SOAP Envelope with attachments or content coding. |
+| Decompressed/decoded data | XML, text, files, and structures after decompression/decoding | Can far exceed wire bytes. |
+| Total HTTP request | Request line, HTTP headers, and body | Reverse proxies/containers may enforce separate per-part limits. |
+| In-memory footprint | Object trees, DOM, JAXB objects, buffers, temporary data | Often far larger than input bytes; never infer directly from Content-Length. |
 
-Ví dụ, “tối đa 2 MiB” phải được viết thành một câu đo lường cụ thể: “**HTTP request body tối đa 2.097.152 byte sau khi áp dụng quy tắc xử lý Content-Encoding đã thống nhất**”, kèm quy định riêng cho dữ liệu chưa giải nén nếu cho phép nén. Hai phía cần biết lúc nào và ở đâu đo.
+For instance, "max 2 MiB" must be stated concretely: "**HTTP request body at most 2,097,152 bytes after applying agreed Content-Encoding rules**," alongside a separate compressed-input cap if compression is allowed. Both parties must know when and where measurement happens.
 
-### 4.2. Base64 làm tăng kích thước bao nhiêu?
+### 4.2. How Much Does Base64 Expand Size?
 
-Khi truyền nhị phân trực tiếp dưới dạng Base64 trong XML, độ dài chuỗi Base64 thuần (chưa tính khoảng trắng, thẻ XML, SOAP Header) thường là:
+When sending binary inline as Base64 inside XML, the raw Base64 string length (excluding whitespace, XML tags, and SOAP Headers) is:
 
 ```text
 base64EncodedLength(n) = 4 * ceil(n / 3)
 ```
 
-Trong đó `n` là số byte nhị phân đầu vào. Với 262.144 byte (256 KiB), chuỗi Base64 chuẩn dài **349.528 ký tự ASCII**, tức khoảng **341,34 KiB** nếu ghi liền bằng UTF-8.
+where `n` is input binary bytes. For 262,144 bytes (256 KiB), standard Base64 is **349,528 ASCII characters**, roughly **341.34 KiB** in UTF-8 without line breaks.
 
-**Ví dụ ngân sách:** 3 tài liệu × 256 KiB = 768 KiB nhị phân. Chỉ riêng Base64 inline cho 3 tài liệu có thể đạt khoảng **1 MiB** trước khi thêm thẻ, namespace, Header, chữ ký và metadata. Vì vậy, giới hạn “mỗi file 256 KiB” không suy ra ngay một giới hạn toàn request 768 KiB.
+**Budget example:** 3 documents × 256 KiB = 768 KiB binary. Inline Base64 alone for 3 documents reaches roughly **1 MiB** before adding tags, namespaces, Headers, signatures, and metadata. Thus, "256 KiB per file" does not imply a 768 KiB total request limit.
 
-Dùng **MTOM/XOP** có thể giúp truyền binary theo MIME parts mà tránh nội tuyến hóa toàn bộ thành Base64 dài, nhưng không làm tệp biến mất khỏi giới hạn tổng request và không loại bỏ nhu cầu kiểm soát số lượng, kích thước và nội dung attachments.
+Using **MTOM/XOP** transmits binaries in MIME parts instead of inline Base64 expansion, yet files still count toward total request limits and still require limits on attachment count, per-part size, and content types.
 
-### 4.3. Bộ ngân sách minh họa cho dịch vụ SubmitDocuments
+### 4.3. Illustrative Budget for `SubmitDocuments`
 
-Giả sử kiến trúc chấp nhận file nhỏ và muốn giới hạn ở mức thận trọng. Có thể thỏa thuận:
+Suppose the architecture accepts small files and sets conservative caps:
 
-| Quy tắc minh họa | Giá trị | Nơi thực thi |
+| Illustrative Rule | Value | Where Enforced |
 | --- | --- | --- |
-| Tài liệu trong một request | 1–3 | XSD `minOccurs/maxOccurs`, kiểm thử endpoint. |
-| Nhị phân mỗi tài liệu | Tối đa 256 KiB sau Base64 decode | XSD facet `maxLength` cho `base64Binary` khi dữ liệu inline; kiểm soát attachment/binary ở runtime. |
-| Tổng nhị phân tài liệu | Tối đa 768 KiB | Endpoint/attachment handler và quota tài nguyên; với đúng 3 file × 256 KiB thì đây là giới hạn suy ra. |
-| HTTP request body | Tối đa 2 MiB (2.097.152 byte) | Gateway, HTTP server, streaming reader; quy định rõ trước/sau giải nén. |
-| SOAP Envelope XML đã giải nén | Tối đa 2 MiB | Tầng có khả năng giới hạn dữ liệu XML sau giải nén/trước khi xử lý hoàn chỉnh. |
-| Độ sâu cây XML | Tối đa 32 cấp | Parser/giới hạn ứng dụng khi nền tảng hỗ trợ. |
-| Số phần tử XML trong thông điệp | Tối đa 10.000 | Parser/streaming filter/giới hạn ứng dụng khi nền tảng hỗ trợ. |
-| Thời gian xử lý request | Theo SLA cụ thể của hệ thống | Gateway, timeout HTTP, thread pool, call downstream. |
-| Số request đồng thời/quota | Theo năng lực và chính sách khách hàng | Gateway, rate limiter, admission control. |
+| Documents per request | 1–3 | XSD `minOccurs/maxOccurs`, endpoint tests. |
+| Binary per document | Max 256 KiB after Base64 decode | XSD `maxLength` on `base64Binary` when inline; runtime attachment/binary checks. |
+| Total document binary | Max 768 KiB | Endpoint/attachment handler and resource quotas; derived from 3 files × 256 KiB. |
+| HTTP request body | Max 2 MiB (2,097,152 bytes) | Gateway, HTTP server, streaming reader; specify pre/post-decompression clearly. |
+| Decompressed SOAP Envelope XML | Max 2 MiB | Layer able to cap XML post-decompression before full processing. |
+| XML tree depth | Max 32 levels | Parser/application limits where supported by platform. |
+| XML element count per message | Max 10,000 | Parser/streaming filter/application limits where supported by platform. |
+| Request processing time | Per system SLA | Gateway, HTTP timeouts, thread pools, downstream calls. |
+| Concurrent requests / quota | Per capacity and client policy | Gateway, rate limiter, admission control. |
 
-**Đây là ví dụ thiết kế, không phải mặc định của Spring-WS hay chuẩn SOAP.** Giá trị phải được điều chỉnh bằng dữ liệu tải thực tế, đặc điểm tệp, bảo mật và SLA. Nếu cho phép MTOM, cần thêm giới hạn **từng MIME part**, tổng số part, tổng MIME body và overhead; nếu chỉ cho phép XML thuần thì phải từ chối hoặc xử lý rõ các content type ngoài hợp đồng.
+**This is a design example, not a Spring-WS or SOAP default.** Numbers must be tuned from real load tests, file profiles, security overhead, and SLAs. If MTOM is enabled, add caps for **each MIME part**, total parts, total MIME body, and overhead; if only plain XML is allowed, explicitly reject unsupported content types.
 
-### 4.4. Những bẫy thường gặp khi giới hạn theo byte
+### 4.4. Common Pitfalls When Enforcing Byte Limits
 
-1. **Content-Length không đáng tin để làm biện pháp duy nhất.** Request có thể truyền chunked hoặc qua proxy biến đổi; phải áp giới hạn lên lượng byte thực sự đọc.
-2. **Nén dữ liệu:** body nhỏ khi nén có thể phình rất lớn sau giải nén. Cần giới hạn cả kích thước đầu vào và kích thước sau giải nén, hoặc không chấp nhận content coding chưa được hỗ trợ.
-3. **XML ký/tích hợp bảo mật:** chữ ký, khóa, timestamp và encryption làm tăng kích thước; ngân sách cho message được bảo mật phải có headroom.
-4. **Unicode:** một ký tự tiếng Việt có thể chiếm nhiều byte UTF-8; `xs:maxLength` của chuỗi không thay cho giới hạn số byte.
-5. **DOM/JAXB:** tải toàn bộ XML hoặc tệp vào bộ nhớ có thể tốn RAM hơn raw bytes đáng kể. Một request 2 MiB không tương đương chỉ 2 MiB RAM.
-6. **Request và response:** áp giới hạn cho cả yêu cầu đầu vào và phản hồi đầu ra, kể cả SOAP Fault hoặc danh sách dữ liệu lớn.
-7. **Nhiều hop:** client, reverse proxy, SOAP gateway, endpoint và đối tác cần thống nhất giới hạn hiệu dụng; mức thấp nhất trên đường đi sẽ quyết định bản tin có qua được không.
+1. **Do not rely solely on `Content-Length`.** Requests may use chunked transfer encoding or pass through modifying proxies; enforce limits on bytes actually read.
+2. **Compression:** small compressed HTTP bodies can balloon once decompressed. Cap both compressed and decompressed sizes, or disallow unsupported content codings.
+3. **Signed/encrypted XML:** signatures, keys, timestamps, and encryption expand message size; size budgets for secured messages need headroom.
+4. **Unicode:** non-ASCII characters (such as Vietnamese diacritics) take multiple UTF-8 bytes; XSD `xs:maxLength` on strings is not a byte limit.
+5. **DOM/JAXB:** loading entire XML trees or files into memory consumes far more RAM than raw wire bytes. A 2 MiB request does not consume only 2 MiB of RAM.
+6. **Both requests and responses:** enforce limits on inbound requests and outbound responses, including SOAP Faults and large lists.
+7. **Multi-hop paths:** clients, reverse proxies, SOAP gateways, endpoints, and partners must agree on the effective limit; the lowest limit along the path dictates what passes.
 
-## 5. Định nghĩa yêu cầu bảo mật ngay trong thiết kế contract-first
+## 5. Defining Security Requirements Right in Contract-First Design
 
-### 5.1. Mô hình đe dọa tối thiểu
+### 5.1. Minimal Threat Model
 
-| Rủi ro | Ví dụ | Biện pháp hợp đồng/vận hành |
+| Risk | Example | Contract/Operational Mitigation |
 | --- | --- | --- |
-| Nghe lén trên đường truyền | Kẻ thứ ba đọc nội dung hợp đồng trong SOAP body | TLS đúng cấu hình; khi cần bảo mật xuyên qua intermediary, dùng mã hóa thông điệp phù hợp. |
-| Giả mạo client | Ứng dụng không được phép gọi `SubmitDocuments` | mTLS, token hoặc cơ chế xác thực được hỗ trợ và xác nhận ở phía nhận. |
-| Sửa payload hoặc header | Giá trị số tiền, quyền hạn bị thay trên đường đi | Chữ ký thông điệp với phạm vi ký rõ ràng, kiểm tra integrity và ràng buộc danh tính. |
-| Phát lại thông điệp | Kẻ tấn công gửi lại cùng lệnh đã ký | Timestamp, nonce/message ID, cửa sổ thời gian, bộ nhớ chống replay, idempotency ở nghiệp vụ. |
-| Truy cập vượt quyền | Client hợp lệ đọc/gửi tài liệu của khách hàng khác | Phân quyền theo tenant, người dùng, operation và đối tượng nghiệp vụ. |
-| Tấn công vào XML parser | DTD/XXE, entity expansion, payload lồng sâu | Tắt xử lý external entities/DTD nếu không cần; parser an toàn và giới hạn tài nguyên. |
-| Tấn công cạn tài nguyên | Gửi payload rất lớn, quá nhiều tệp hoặc nhiều kết nối | Byte limit, part limit, concurrency quota, timeout, rate limit và theo dõi. |
-| Lộ thông tin trong lỗi/log | Fault hoặc nhật ký chứa token, tài liệu, khóa | Ẩn thông tin nhạy cảm, kiểm soát log, không phản hồi stack trace cho client. |
+| Eavesdropping in transit | Third party reads contract contents inside SOAP body | Properly configured TLS; when end-to-end confidentiality across intermediaries is needed, use message encryption. |
+| Client spoofing | Unauthorized app calls `SubmitDocuments` | mTLS, tokens, or supported authentication verified at the receiver. |
+| Payload or header tampering | Amounts or privileges modified in flight | Message signatures covering explicit parts, integrity verification, and identity binding. |
+| Message replay | Attacker replays a previously signed command | Timestamps, nonces/message IDs, validity windows, replay caches, business idempotency. |
+| Unauthorized access | Valid client reads/submits another customer's documents | Authorization scoped by tenant, user, operation, and business object. |
+| XML parser attacks | DTD/XXE, entity expansion, deeply nested payloads | Disable external entities/DTDs unless required; hardened parser and resource caps. |
+| Resource exhaustion | Giant payloads, excessive files, connection floods | Byte limits, part limits, concurrency quotas, timeouts, rate limits, monitoring. |
+| Leakage in faults/logs | Faults or logs contain tokens, documents, or keys | Redact sensitive data, control logging, never return stack traces to clients. |
 
-Các biện pháp trên bổ sung nhau: **XML Schema không xác minh quyền**, **TLS không tự đảm bảo dữ liệu vẫn được bảo vệ khi gateway kết thúc TLS**, và **WS-Security không thay cho giới hạn tài nguyên**.
+These controls complement one another: **XML Schema does not enforce authorization**, **TLS does not protect data past a TLS-terminating gateway**, and **WS-Security does not replace resource limits**.
 
-### 5.2. TLS và mTLS: bảo vệ kênh truyền
+### 5.2. TLS and mTLS: Protecting the Transport Channel
 
-- **TLS** mã hóa và bảo vệ kết nối giữa hai đầu của một hop; xác minh chứng chỉ máy chủ và cấu hình phiên bản/cipher theo chính sách hiện hành.
-- **mTLS** thêm chứng chỉ client để xác thực bên kết nối. Cần xác định CA tin cậy, chuỗi chứng chỉ, thời hạn, thu hồi, vòng đời gia hạn và ánh xạ danh tính chứng chỉ vào quyền ứng dụng.
-- Nếu đường đi là `client → gateway → backend` và gateway kết thúc TLS, tính bảo mật của kênh TLS đầu tiên **không tự động kéo dài xuyên qua gateway**. Cần bảo vệ hop tiếp theo bằng TLS và đánh giá có cần chữ ký/mã hóa ở **mức thông điệp** hay không.
+- **TLS** encrypts and authenticates the connection between two endpoints of a hop; verify server certificates and configure versions/ciphers per current policy.
+- **mTLS** adds client certificates to authenticate the connecting party. Define trusted CAs, certificate chains, validity periods, revocation checks, renewal lifecycles, and how certificate identities map to application permissions.
+- In a `client → gateway → backend` path where the gateway terminates TLS, the first hop's TLS security **does not automatically extend past the gateway**. Secure subsequent hops with TLS and evaluate whether **message-level** signatures/encryption are needed.
 
-Hợp đồng tích hợp nên ghi rõ các endpoint HTTPS, yêu cầu xác thực hai chiều hay một chiều, danh tính client được chấp nhận và chính sách cấp/đổi chứng chỉ; không ghi mật khẩu hoặc private key trong WSDL/XSD.
+Integration contracts should state HTTPS endpoints, one-way vs. mutual TLS, accepted client identities, and certificate issuance/rotation policies; never store passwords or private keys inside WSDL/XSD.
 
-### 5.3. WS-Security: bảo vệ ở mức thông điệp SOAP
+### 5.3. WS-Security: Protecting at the SOAP Message Level
 
-WS-Security định nghĩa cách đặt các thành phần bảo mật vào **SOAP Header** để các bên trao đổi và xác minh token, chữ ký hoặc nội dung mã hóa theo bộ chuẩn và cấu hình tương thích.
+WS-Security specifies how security elements sit inside the **SOAP Header** so parties can exchange and verify tokens, signatures, or encrypted content under compatible profiles.
 
-Các yêu cầu phải thống nhất:
+Requirements to agree upon:
 
-1. **Xác thực bằng gì?** Ví dụ token theo chính sách hoặc chứng chỉ X.509; ai cấp và ai là bên tin cậy.
-2. **Ký những phần nào?** Chỉ ký Body có thể không bảo vệ đủ thông tin định tuyến hoặc các header bắt buộc quan trọng. Cần xác định rõ các phần được ký, ID và cách chống signature wrapping.
-3. **Có mã hóa trường/toàn phần thông điệp không?** Nếu có, ai là bên có thể giải mã, thuật toán được cho phép và những intermediary nào phải xem nội dung?
-4. **Đồng hồ/timestamp:** Dung sai lệch thời gian, khoảng hiệu lực, cách xử lý thông điệp cũ và đồng bộ thời gian hệ thống.
-5. **Chống replay:** Cơ chế phát hiện lặp `MessageId`/nonce/chữ ký hoặc nghiệp vụ idempotency, thời gian lưu trạng thái, phạm vi theo client.
-6. **Quản lý khóa:** keystore/truststore, chọn bí danh chứng chỉ, xoay vòng, thu hồi và giới hạn truy cập khóa riêng.
-7. **Thuật toán:** bộ thuật toán chữ ký, digest, mã hóa và canonicalization được hai phía hỗ trợ và không bị chính sách tổ chức cấm.
-8. **Thất bại:** SOAP Fault và thông tin lỗi đủ để client xử lý, nhưng không lộ token, chữ ký đầy đủ, private key hoặc chi tiết nội bộ.
+1. **Authentication mechanism?** Policy-approved tokens or X.509 certificates; who issues and who trusts them.
+2. **Which parts are signed?** Signing only the Body may leave routing info or critical headers unprotected. Explicitly specify signed parts, IDs, and defenses against signature wrapping.
+3. **Encrypt fields or entire message?** If yes, who can decrypt, which algorithms are allowed, and which intermediaries must inspect content?
+4. **Clocks/timestamps:** clock skew tolerance, validity window, stale-message handling, and time synchronization.
+5. **Replay protection:** duplicate detection via `MessageId`/nonce/signature or business idempotency, state retention window, scoped per client.
+6. **Key management:** keystores/truststores, certificate aliases, rotation, revocation, and private key access controls.
+7. **Algorithms:** signature, digest, encryption, and canonicalization suites supported by both sides and compliant with organizational policy.
+8. **Failures:** SOAP Faults and error info sufficient for client handling without leaking tokens, full signatures, private keys, or internals.
 
-Ví dụ *rút gọn để minh họa vị trí* một header WS-Security:
+*Abbreviated positional illustration* of a WS-Security header:
 
 ```xml
 <soap:Envelope
@@ -373,66 +373,66 @@ Ví dụ *rút gọn để minh họa vị trí* một header WS-Security:
                 <wsu:Created>2026-11-27T02:00:00Z</wsu:Created>
                 <wsu:Expires>2026-11-27T02:05:00Z</wsu:Expires>
             </wsu:Timestamp>
-            <!-- Trong bản tin thật, có thể cần token, Signature,
-                 EncryptedData và các tham chiếu theo profile bảo mật. -->
+            <!-- In real messages, tokens, Signature,
+                 EncryptedData, and references are required per security profile. -->
         </wsse:Security>
     </soap:Header>
     <soap:Body>
-        <!-- Payload SubmitDocumentsRequest theo XSD hợp đồng. -->
+        <!-- SubmitDocumentsRequest payload per contract XSD. -->
     </soap:Body>
 </soap:Envelope>
 ```
 
-**Đây không phải bản tin đã xác thực hay có chữ ký hợp lệ**: Timestamp mẫu cũng chỉ minh họa hình dạng, không chứng minh chống replay. Hệ thống thật phải tạo và xác minh đầy đủ cấu trúc chuẩn tương ứng theo chính sách WS-Security. Dấu `mustUnderstand="1"` nghĩa là node nhận phù hợp phải xử lý ngữ nghĩa của header; nó **không tự kiểm tra chữ ký**.
+**This is neither an authenticated message nor a validly signed one:** the sample Timestamp only shows placement and does not prove replay protection. Production systems must generate and verify the full standard structures required by WS-Security policy. `mustUnderstand="1"` only tells a matching receiving node it must process the header's semantics; it **does not verify signatures by itself**.
 
-### 5.4. XML security: bảo vệ parser trước khi dữ liệu thành đối tượng Java
+### 5.4. XML Security: Hardening the Parser Before Data Becomes Java Objects
 
-SOAP dựa trên XML nên có các rủi ro đặc thù:
+Because SOAP uses XML, it faces specific risks:
 
-- **XXE (XML External Entity):** parser truy cập tài nguyên ngoài, đọc file hoặc gọi dịch vụ mạng nếu DTD/external entity được cho phép.
-- **Entity expansion/billion laughs:** mở rộng thực thể tạo dữ liệu khổng lồ từ đầu vào nhỏ.
-- **Độ sâu và số node cực lớn:** XML hợp lệ về cú pháp nhưng làm CPU/RAM tăng cao.
-- **XPath/XSLT và các bước xử lý XML phức tạp:** cần giới hạn tính năng và tài nguyên theo công cụ sử dụng.
-- **XML Signature Wrapping:** ứng dụng kiểm tra chữ ký trên một phần tử nhưng lại xử lý một phần tử khác có cùng ý nghĩa nghiệp vụ; cần ràng buộc chính xác phần tử đã được xác minh.
+- **XXE (XML External Entity):** parsers access external resources, read local files, or make network calls if DTDs/external entities are enabled.
+- **Entity expansion / billion laughs:** expanding nested entities creates huge payloads from tiny inputs.
+- **Extreme depth and node counts:** syntactically valid XML that spikes CPU and RAM.
+- **XPath/XSLT and complex XML steps:** restrict features and resources in the tools used.
+- **XML Signature Wrapping:** an application verifies a signature on one element while business logic processes a different element with the same semantic name; bind verification directly to the exact processed element.
 
-Thiết lập parser theo hướng an toàn: **vô hiệu DTD/external entities nếu không cần**, không cho phép tải external schema tùy ý, dùng secure processing phù hợp, giới hạn kích thước và độ sâu; kiểm tra cấu hình của mọi XML parser trên đường đi, bao gồm gateway, security library, JAXB và công cụ chuyển đổi XML.
+Configure parsers safely: **disable DTDs/external entities unless strictly required**, block arbitrary external schema fetches, enable secure processing, and cap size and depth; inspect every XML parser along the path, including gateways, security libraries, JAXB, and XML transformers.
 
-Không tự viết parser xác minh XML Signature bằng cách so sánh chuỗi XML thô. Sử dụng thư viện WS-Security/crypto được duy trì và cấu hình xác minh dựa trên phần tử/nội dung đã ký.
+Never implement XML Signature verification by comparing raw XML strings. Use maintained WS-Security/crypto libraries configured to verify exact signed elements and digests.
 
-### 5.5. Xác thực khác phân quyền
+### 5.5. Authentication Is Not Authorization
 
-Một request có chữ ký hợp lệ chỉ chứng minh một tập điều kiện xác thực và tính toàn vẹn đã được đáp ứng theo chính sách. **Nó chưa chứng minh client được phép thực hiện operation hay thao tác trên documentId đó.**
+A request with a valid signature only proves that authentication and integrity checks passed per policy. **It does not prove the client is authorized to invoke the operation or act on that `documentId`.**
 
-Ví dụ kiểm tra nghiệp vụ:
+Example business verification sequence:
 
 ```text
-1. Xác thực danh tính client / chứng chỉ / token.
-2. Xác minh chữ ký, timestamp, chống replay.
-3. Định danh tenant và vai trò nghiệp vụ của client.
-4. Kiểm tra quyền SubmitDocuments của client với tenant cụ thể.
-5. Kiểm tra requestId/idempotency và quy tắc dữ liệu nghiệp vụ.
-6. Chỉ sau đó ghi dữ liệu hoặc phát sinh hiệu ứng nghiệp vụ.
+1. Authenticate client identity / certificate / token.
+2. Verify signature, timestamp, and replay protection.
+3. Resolve client's tenant and business role.
+4. Check SubmitDocuments permission for that specific tenant.
+5. Check requestId/idempotency and business data rules.
+6. Only then persist data or trigger business side effects.
 ```
 
-Thứ tự thực tế tùy kiến trúc, nhưng các kiểm tra phải cùng được đáp ứng trước khi thay đổi trạng thái nghiệp vụ.
+Exact ordering depends on architecture, yet all checks must pass before mutating business state.
 
-## 6. Thể hiện ràng buộc trong bộ tài liệu hợp đồng
+## 6. Capturing Constraints in the Contract Documentation Bundle
 
-Một hợp đồng đầy đủ thường có nhiều lớp tài liệu tương ứng:
+A complete contract typically spans multiple artifacts:
 
-| Hiện vật | Nội dung nên có |
+| Artifact | Recommended Contents |
 | --- | --- |
-| **XSD** | Kiểu dữ liệu, min/max, pattern, enumeration, số lượng phần tử, namespace, quy tắc vắng mặt/nil. |
-| **WSDL** | Operation, request/response, binding SOAP 1.1/1.2, các thông điệp và header được định nghĩa cho giao dịch. |
-| **WS-Policy / WS-SecurityPolicy** (khi tương thích) | Những security assertion mà công cụ hai bên hiểu và hỗ trợ. |
-| **Integration profile / API contract bổ sung** | Kích thước tính theo lớp nào, byte limit, MIME/MTOM, timeout, rate limit, compression, encoding, những quy tắc chưa thể diễn tả bằng XSD/WSDL. |
-| **Security profile** | TLS/mTLS, danh tính/chứng chỉ tin cậy, các phần cần ký, bảo mật header, thuật toán, timestamp, chống replay, key rotation, xử lý lỗi. |
-| **Conformance test cases** | Positive/negative cases, ranh giới byte, dữ liệu nhị phân, chữ ký, Fault và hành vi giữa các phiên bản. |
+| **XSD** | Data types, min/max bounds, patterns, enums, element counts, namespaces, absence/nil rules. |
+| **WSDL** | Operations, requests/responses, SOAP 1.1/1.2 bindings, and headers defined for exchanges. |
+| **WS-Policy / WS-SecurityPolicy** (when compatible) | Security assertions mutually understood and enforced by both sides' tooling. |
+| **Integration profile / supplemental API contract** | Which layer byte limits measure, MIME/MTOM rules, timeouts, rate limits, compression, encoding, and rules XSD/WSDL cannot express. |
+| **Security profile** | TLS/mTLS, trusted identities/certificates, signed parts, header security, algorithms, timestamps, replay protection, key rotation, error handling. |
+| **Conformance test cases** | Positive/negative cases, byte boundaries, binary payloads, signatures, Faults, and cross-version behavior. |
 
-Ví dụ tóm tắt tích hợp (các con số chỉ là minh họa):
+Example integration summary (numbers are illustrative):
 
 ```yaml
-# Ví dụ profile hợp đồng, không phải tệp cấu hình Spring-WS có thể chạy trực tiếp.
+# Example contract profile, not a directly runnable Spring-WS config file.
 operation: SubmitDocuments
 soapVersion: "1.1"
 encoding: UTF-8
@@ -460,15 +460,15 @@ security:
   replayProtectionRequired: true
 ```
 
-Bảng cấu hình mẫu này **không thay thế** XSD hoặc WS-SecurityPolicy. Các hệ thống phải chuyển nó thành cấu hình thật của gateway, HTTP server, Spring-WS, WSS4J, client và chính sách vận hành. Ví dụ giả định profile **chỉ chấp nhận XML inline**; nếu triển khai MTOM phải thay đổi `allowedContentTypes`, giới hạn MIME và cách đo byte cho phù hợp.
+This sample profile **does not replace** XSD or WS-SecurityPolicy. Systems must translate it into real configurations for gateways, HTTP servers, Spring-WS, WSS4J, clients, and operational policies. The example assumes **inline XML only**; enabling MTOM requires adjusting `allowedContentTypes`, MIME limits, and byte measurement rules.
 
-Các trường `signedParts` ở đây chỉ mô tả ý định; cách chỉ định chính xác các phần được ký trong WS-Security phụ thuộc vào chính sách và thư viện được dùng.
+`signedParts` here only expresses intent; exact WS-Security signing targets depend on the policy and library used.
 
-## 7. Triển khai kiểm soát ở Spring Web Services
+## 7. Implementing Controls in Spring Web Services
 
-### 7.1. Xác thực XSD ở tầng endpoint
+### 7.1. XSD Validation at the Endpoint Layer
 
-Spring-WS cung cấp các interceptor kiểm tra schema, chẳng hạn `PayloadValidatingInterceptor`. Dưới đây là **một phần cấu hình Java** minh họa kiểm tra payload yêu cầu và phản hồi theo XSD đã thiết kế:
+Spring-WS provides schema validation interceptors such as `PayloadValidatingInterceptor`. Below is a **partial Java configuration** illustrating request and response validation against the designed XSD:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -491,15 +491,15 @@ public class ValidationConfiguration {
 }
 ```
 
-Giả sử `xsd/documents-v1.xsd` nằm trong classpath và interceptor **được đăng ký vào chuỗi xử lý endpoint** theo cấu hình Spring-WS thực tế. Chỉ khai báo bean ở ví dụ này **chưa đủ để chắc chắn interceptor đã tham gia xử lý**, nếu chưa cấu hình đăng ký phù hợp.
+This assumes `xsd/documents-v1.xsd` is on the classpath and the interceptor is **registered into the Spring-WS endpoint interceptor chain** per your configuration. Declaring the bean alone **does not guarantee it runs on requests** without proper interceptor registration.
 
-Phần kiểm tra XSD chỉ xử lý quy tắc có trong schema. Cần thêm chặn kích thước byte đầu vào, giới hạn parser, kiểm tra WS-Security, phân quyền và chống replay riêng.
+XSD validation only enforces schema rules. Input byte limits, parser hardening, WS-Security checks, authorization, and replay protection must all be added separately.
 
-**Chú ý phiên bản:** API và cách đăng ký có thể khác tùy Spring-WS/Spring Boot đang dùng. Trước khi áp dụng vào dự án thật, hãy đối chiếu dependency và tài liệu của đúng phiên bản.
+**Version note:** exact APIs and registration mechanisms vary across Spring-WS/Spring Boot versions. Verify against your project's dependencies and official documentation before production use.
 
-### 7.2. Kiểm tra giới hạn trước khi tạo đối tượng lớn
+### 7.2. Enforce Size Limits Before Building Huge Objects
 
-Giả sử endpoint dùng JAXB để nhận dữ liệu:
+Suppose an endpoint uses JAXB to receive data:
 
 ```java
 @Endpoint
@@ -513,200 +513,199 @@ public class DocumentEndpoint {
     @ResponsePayload
     public SubmitDocumentsResponse submit(
             @RequestPayload SubmitDocumentsRequest request) {
-        // Giả sử JAXB classes được sinh hoặc định nghĩa theo XSD.
-        // Thực thi phân quyền, chống replay và nghiệp vụ tại tầng phù hợp.
+        // Assumes JAXB classes are generated or defined from the XSD.
+        // Enforce authorization, replay protection, and business logic at appropriate layers.
         return documentService.submit(request);
     }
 }
 ```
 
-Đây chỉ là **khung minh họa**, không phải lớp Java biên dịch độc lập: các lớp JAXB, `documentService`, import và cấu hình được cung cấp bởi ứng dụng.
+This is only an **illustrative skeleton**, not a standalone compilable Java class: JAXB classes, `documentService`, imports, and wiring are supplied by the application.
 
-Giới hạn HTTP body và kích thước XML **phải được áp trước khi endpoint tạo/cầm trong tay cây đối tượng quá lớn**. Nếu chờ vào phương thức `submit(...)` rồi mới kiểm tra request dài 100 MiB, hệ thống có thể đã tiêu thụ tài nguyên để parse và unmarshal. Vì thế:
+HTTP body and XML size limits **must be enforced before the endpoint constructs or holds huge object trees**. If you wait until inside `submit(...)` to check a 100 MiB request, the system has already spent resources parsing and unmarshalling it. Therefore:
 
-1. **Gateway/reverse proxy** chặn request quá lớn, giới hạn timeout, kết nối và tốc độ.
-2. **HTTP servlet container / transport layer** áp giới hạn body, streaming và connection khi hỗ trợ.
-3. **SOAP parser/message factory** dùng cấu hình XML an toàn, hạn chế DTD/external entity, entity expansion, depth/element counts khi công cụ hỗ trợ.
-4. **Schema validation interceptor** kiểm tra payload XSD.
-5. **Security interceptor** kiểm tra các yêu cầu WS-Security và tạo lỗi thích hợp nếu không hợp lệ.
-6. **Endpoint/domain** kiểm tra quyền, tính nhất quán liên trường, idempotency và quota theo chủ thể.
+1. **Gateway/reverse proxy** rejects oversized requests and enforces timeouts, connection limits, and rate limits.
+2. **HTTP servlet container / transport layer** enforces body caps, streaming limits, and connection rules where supported.
+3. **SOAP parser/message factory** applies hardened XML settings, restricting DTDs/external entities, entity expansion, depth, and element counts where supported.
+4. **Schema validation interceptor** validates payloads against XSD.
+5. **Security interceptor** enforces WS-Security requirements and raises appropriate errors on failures.
+6. **Endpoint/domain** enforces authorization, cross-field consistency, idempotency, and per-principal quotas.
 
-Không nên giả định mọi giới hạn đều có sẵn thành một property chung của Spring-WS. Một số giới hạn thuộc server/container, gateway hoặc thư viện xử lý XML; cách cấu hình cần được xác minh với stack thực tế.
+Never assume every limit is exposed as a single built-in Spring-WS property. Many limits live in the server/container, gateway, or XML parser library; verify configurations against your actual stack.
 
-### 7.3. WS-Security và WSS4J
+### 7.3. WS-Security and WSS4J
 
-Spring-WS có thể tích hợp WSS4J để tạo hoặc xác minh các thành phần WS-Security. Ví dụ các kiểm tra cần cấu hình trong một hệ thống yêu cầu chữ ký và timestamp:
+Spring-WS integrates with WSS4J to create or verify WS-Security elements. Example checks needed in a system requiring signatures and timestamps:
 
 ```text
 Inbound SOAP message
   |
-  +-- Chọn SOAP role/actor và chính sách header bắt buộc
+  +-- Select SOAP role/actor and required header policy
   |
-  +-- Xác minh WS-Security Timestamp (cửa sổ hiệu lực)
+  +-- Verify WS-Security Timestamp (validity window)
   |
-  +-- Xác minh chữ ký trên các phần được yêu cầu
-  |     +-- Tin cậy chứng chỉ / định danh / chain
-  |     +-- Kiểm tra phần tử thực sự được ký
+  +-- Verify signature over required parts
+  |     +-- Certificate trust / identity / chain
+  |     +-- Verify exact elements actually covered by signature
   |
-  +-- Chống replay / kiểm tra idempotency
+  +-- Replay protection / idempotency check
   |
-  +-- Đối chiếu danh tính và phân quyền thao tác
+  +-- Map identity and authorize operation
   |
-  +-- Xử lý payload theo XSD và nghiệp vụ
+  +-- Process payload per XSD and business rules
 ```
 
-Sơ đồ thể hiện **các điều kiện cần kiểm tra**, không ấn định thứ tự chạy tuyệt đối của interceptor trong framework.
+The diagram shows **required checks**, not a rigid framework interceptor execution order.
 
-Phải thỏa thuận đầu vào của WSS4J/WS-Security với phía client: loại token, chữ ký, thuật toán, truststore, alias, phần ký, timestamp và Fault. Không sử dụng chứng chỉ thử nghiệm hoặc mật khẩu cứng trong tài liệu contract hay mã nguồn production.
+Agree with clients on all WSS4J/WS-Security inputs: token types, signatures, algorithms, truststores, aliases, signed parts, timestamps, and Faults. Never put test certificates or hardcoded passwords in contract docs or production code.
 
-### 7.4. SOAP Fault và HTTP error
+### 7.4. SOAP Faults vs. HTTP Errors
 
-Khi giới hạn bị vi phạm, cần quy định **kênh phản hồi**:
+When limits are violated, specify the **error response channel**:
 
-| Lỗi | Tầng phát hiện điển hình | Phản hồi thường phù hợp |
+| Error | Typical Detection Layer | Usually Appropriate Response |
 | --- | --- | --- |
-| HTTP body vượt giới hạn của gateway | Gateway/reverse proxy | HTTP `413 Content Too Large` (hoặc hành vi gateway tương ứng); có thể chưa có SOAP Fault vì chưa giải mã SOAP. |
-| XML sai cú pháp / Envelope không đọc được | SOAP parser/stack | Fault SOAP nếu stack đã nhận diện và tạo được phản hồi; nếu lỗi ở tầng HTTP có thể trả HTTP error. |
-| Payload sai XSD | Validation interceptor | SOAP Fault phù hợp với phiên bản SOAP và quy ước ứng dụng. |
-| Header `mustUnderstand` bắt buộc nhưng node đích không hiểu | SOAP node đúng actor/role | SOAP Fault mã `MustUnderstand`. |
-| Chữ ký, token, timestamp không hợp lệ | Security interceptor | Lỗi/Fault bảo mật theo WS-Security và chính sách. |
-| Caller không được phép gửi tài liệu | Authorization layer | Lỗi phân quyền an toàn, không lộ quy tắc nội bộ. |
-| Hết quota hoặc quá nhiều request | Gateway/rate limiter/ứng dụng | Lỗi/throttling nhất quán, hướng dẫn retry khi thích hợp. |
+| HTTP body exceeds gateway limit | Gateway/reverse proxy | HTTP `413 Content Too Large` (or matching gateway behavior); may lack SOAP Fault since SOAP was never parsed. |
+| Malformed XML / unreadable Envelope | SOAP parser/stack | SOAP Fault if the stack parsed enough to respond; HTTP error if rejected at HTTP layer. |
+| XSD-invalid payload | Validation interceptor | SOAP Fault matching SOAP version and app conventions. |
+| Required `mustUnderstand` header unrecognized | Target SOAP node for that actor/role | SOAP Fault with `MustUnderstand` code. |
+| Invalid signature, token, or timestamp | Security interceptor | Security error/Fault per WS-Security and policy. |
+| Caller unauthorized to submit documents | Authorization layer | Safe authorization error without exposing internal rules. |
+| Quota exceeded or too many requests | Gateway/rate limiter/app | Consistent throttling/error with retry guidance where appropriate. |
 
-SOAP 1.1 và SOAP 1.2 có định dạng Fault khác nhau. **Không** khẳng định “mọi lỗi đều trả HTTP 500 với cùng một Fault”, vì gateway có thể từ chối trước khi SOAP được parse, còn các kết nối và binding có quy tắc riêng.
+SOAP 1.1 and SOAP 1.2 have different Fault formats. **Never** claim "every error returns HTTP 500 with the exact same Fault," because gateways can reject traffic before SOAP parsing, and transport bindings have their own rules.
 
-## 8. Bảo vệ tính tương thích khi giới hạn thay đổi
+## 8. Protecting Compatibility When Limits Change
 
-### 8.1. Giảm giới hạn có thể phá vỡ client cũ
+### 8.1. Tightening Limits Can Break Existing Clients
 
-Giả sử `documents-v1.xsd` đang cho phép `maxOccurs=10`, sau đó dịch vụ giảm xuống `maxOccurs=3`. Dù hai bản đều là XSD hợp lệ, client đang gửi 5 tài liệu sẽ bị từ chối. Đây là thay đổi **không tương thích** đối với client đó.
+Suppose `documents-v1.xsd` initially allows `maxOccurs=10`, and later the service reduces it to `maxOccurs=3`. Although both are valid XSDs, clients sending 5 documents start failing. That is a **breaking change** for those clients.
 
-Cần xem xét phiên bản hợp đồng, giao tiếp trước với đối tác, giai đoạn chuyển đổi và conformance tests. Không nên chỉ sửa hạ tầng rồi để client gặp lỗi ngẫu nhiên.
+Coordinate contract versioning, advance partner notice, transition periods, and conformance tests. Never silently tighten infrastructure caps and leave clients hitting unexpected failures.
 
-### 8.2. Nới XSD có thể tạo vấn đề tài nguyên
+### 8.2. Relaxing XSD Can Create Resource Exhaustion
 
-Nếu tăng `maxOccurs` từ 3 lên 100 nhưng vẫn giới hạn mỗi tài liệu 256 KiB, chỉ riêng dữ liệu nhị phân có thể lên đến **25 MiB**, vượt xa HTTP request body 2 MiB minh họa. Vì vậy thay đổi **schema, kích thước, hạ tầng và SLA phải được xem xét cùng nhau**.
+If `maxOccurs` rises from 3 to 100 while each document remains capped at 256 KiB, binary data alone reaches **25 MiB**, far exceeding the illustrative 2 MiB HTTP body cap. Therefore, changes to **schemas, sizes, infrastructure, and SLAs must be evaluated together**.
 
-Ngay cả khi nới giới hạn chỉ mang tính “chấp nhận thêm”, nó vẫn có thể ảnh hưởng đến bộ nhớ, timeout, số request xử lý đồng thời và chi phí chữ ký/giải mã.
+Even when a relaxation looks "backward-compatible," it can still impact memory, timeouts, concurrency, and signature/decryption overhead.
 
-### 8.3. Thay đổi bảo mật cần điều phối
+### 8.3. Security Changes Require Coordination
 
-Đổi chứng chỉ, thuật toán, cấu trúc WS-Security Header hoặc chính sách signed parts có thể khiến client và server không còn nói chuyện được với nhau mặc dù payload vẫn hợp lệ theo XSD.
+Rotating certificates, changing algorithms, altering WS-Security Header structure, or changing signed-parts policies can prevent client and server from talking even when payloads still pass XSD validation.
 
-Một kế hoạch tương thích nên xác định:
+A compatibility plan should define:
 
-- Khả năng chạy đồng thời chứng chỉ cũ/mới trong giai đoạn rollover, và cách thu hồi chứng chỉ cũ.
-- Thời gian cho phép đối tác nâng cấp cấu hình bảo mật.
-- Hành vi khi thiếu header, sai role, thiếu chữ ký hoặc timestamp quá hạn.
-- Cách phát hiện các client còn dùng phiên bản cấu hình cũ bằng metric/log không chứa dữ liệu nhạy cảm.
-- Chính sách thử nghiệm trước khi cho phép gọi production.
+- Dual-running old and new certificates during rollover windows, plus old-certificate revocation.
+- Lead time for partners to upgrade security configurations.
+- Behavior when headers are missing, roles mismatch, signatures are missing, or timestamps expire.
+- Non-sensitive metrics/logs to detect clients still using old security configs.
+- Pre-production testing gates before allowing production traffic.
 
-## 9. Kiểm thử giới hạn: đo đúng biên, đúng lớp
+## 9. Testing Limits: Measure the Right Boundary at the Right Layer
 
-Bộ kiểm thử cần bao gồm **happy path**, giá trị sát biên, vượt biên và payload có cấu trúc đối kháng. Bảng sau là gợi ý cho ví dụ `SubmitDocuments`:
+Test suites must cover the **happy path**, near-boundary values, over-boundary values, and adversarial payloads. Suggestions for `SubmitDocuments`:
 
-| Kiểm thử | Dữ liệu đưa vào | Kỳ vọng |
+| Test | Input | Expected |
 | --- | --- | --- |
-| Số tài liệu tối thiểu | 1 `document` hợp lệ | XSD chấp nhận. |
-| Số tài liệu tối đa | 3 `document` hợp lệ | XSD chấp nhận. |
-| Số tài liệu vượt mức | 4 `document` hợp lệ | Bị từ chối vì `maxOccurs`. |
-| ID quá ngắn | `requestId="ABC"` | Bị từ chối theo `minLength`/pattern. |
-| Tên dài đúng biên | `title` dài 120 ký tự hợp lệ | XSD chấp nhận. |
-| Tên vượt biên | `title` dài 121 ký tự | XSD từ chối. |
-| Số tiền tối thiểu | `0.01` | XSD chấp nhận. |
-| Số tiền dưới biên | `0.00` hoặc `-1` | XSD từ chối. |
-| Số tiền thừa phần thập phân | `1.234` | XSD từ chối do `fractionDigits=2`. |
-| File đúng kích thước | Binary value đúng 262.144 byte | Phù hợp facet `maxLength` nếu các điều kiện khác hợp lệ. |
-| File vượt mức | Binary value 262.145 byte | XSD từ chối theo `maxLength` khi được validation. |
-| Request body đúng ngưỡng | 2.097.152 byte HTTP entity body | Được phép qua bước giới hạn byte; vẫn phải đáp ứng schema, policy và nội dung. |
-| Request body quá ngưỡng | 2.097.153 byte HTTP entity body | Gateway/container từ chối theo cấu hình. |
-| Nén quá mức | HTTP body nhỏ nhưng giải nén vượt giới hạn | Bị từ chối ở giới hạn sau giải nén hoặc do không hỗ trợ Content-Encoding. |
-| XML có external entity | Payload cố sử dụng DTD/XXE | Parser an toàn ngăn xử lý nguy hiểm. |
-| XML rất sâu/nhiều phần tử | Gần/vượt depth và node limit | Bị từ chối trước khi gây cạn tài nguyên. |
-| Header bảo mật thiếu chữ ký | Request body hợp lệ XSD | Bị từ chối theo chính sách WS-Security. |
-| Timestamp quá hạn hoặc replay | Thông điệp gửi lại | Bị từ chối theo chính sách bảo mật/anti-replay. |
-| Không có quyền thao tác | Chữ ký hợp lệ, tenant sai | Bị từ chối ở tầng authorization. |
-| Client sử dụng schema cũ | Request v1/v2 khác nhau | Quan sát đúng chính sách backward compatibility. |
+| Minimum document count | 1 valid `document` | Accepted by XSD. |
+| Maximum document count | 3 valid `document`s | Accepted by XSD. |
+| Over document limit | 4 valid `document`s | Rejected by `maxOccurs`. |
+| ID too short | `requestId="ABC"` | Rejected by `minLength`/pattern. |
+| Title at exact boundary | Valid 120-character `title` | Accepted by XSD. |
+| Title over boundary | 121-character `title` | Rejected by XSD. |
+| Minimum amount | `0.01` | Accepted by XSD. |
+| Below minimum amount | `0.00` or `-1` | Rejected by XSD. |
+| Too many decimal digits | `1.234` | Rejected by `fractionDigits=2`. |
+| Exact file size limit | Binary value exactly 262,144 bytes | Satisfies `maxLength` facet if other conditions hold. |
+| Oversized file | Binary value 262,145 bytes | Rejected by XSD `maxLength` when validated. |
+| HTTP body at exact threshold | 2,097,152-byte HTTP entity body | Passes byte limit; still subject to schema, policy, and content checks. |
+| HTTP body over threshold | 2,097,153-byte HTTP entity body | Rejected by gateway/container per configuration. |
+| Decompression bomb | Small HTTP body expanding past limit | Rejected at decompressed cap or due to unsupported `Content-Encoding`. |
+| XML with external entity | Payload attempting DTD/XXE | Hardened parser blocks dangerous resolution. |
+| Deep/high-node-count XML | Near/over depth and element caps | Rejected before exhausting resources. |
+| Security header missing signature | XSD-valid request body | Rejected by WS-Security policy. |
+| Expired timestamp or replay | Replayed message | Rejected by security/anti-replay policy. |
+| Unauthorized operation | Valid signature, wrong tenant | Rejected at authorization layer. |
+| Client on older schema | Differing v1/v2 requests | Behaves per backward-compatibility policy. |
 
-**Phân biệt hai mục tiêu:** kiểm tra XSD bằng tài liệu payload độc lập, và kiểm thử tích hợp bằng SOAP Envelope qua HTTP/gateway. Nếu chỉ gọi trực tiếp phương thức Java của endpoint, bạn sẽ không kiểm tra được đúng giới hạn transport hay cách xử lý SOAP Header.
+**Separate two test goals:** validating XSD with standalone payloads, and integration testing full SOAP Envelopes over HTTP/gateway. Calling the Java endpoint method directly in unit tests bypasses transport byte limits and SOAP Header handling.
 
-### 9.1. Dùng công cụ kiểm tra XSD cho payload
+### 9.1. Using CLI Tools to Validate Payloads Against XSD
 
-Nếu môi trường có `xmllint` và đã lưu XSD vào `documents-v1.xsd`, payload XML vào `request.xml`:
+If `xmllint` is available with the XSD saved as `documents-v1.xsd` and XML payload as `request.xml`:
 
 ```bash
-# Xác nhận XML well-formed
+# Confirm XML is well-formed
 xmllint --noout request.xml
 
-# Xác thực payload độc lập theo XSD
+# Validate standalone payload against XSD
 xmllint --noout --schema documents-v1.xsd request.xml
 ```
 
-Ví dụ trên dành cho **payload riêng**, không phải toàn SOAP Envelope. Nếu cần kiểm tra SOAP Envelope, phải dùng công cụ biết SOAP hoặc trích đúng payload để kiểm tra schema tương ứng.
+This checks the **standalone payload**, not the full SOAP Envelope. To validate a full SOAP Envelope, use a SOAP-aware tool or extract the Body payload against the corresponding schema.
 
-### 9.2. Kiểm thử tích hợp và quan sát
+### 9.2. Integration Testing and Observability
 
-Trong hệ thống thật, cần đo được số request bị chặn theo nguyên nhân: body vượt ngưỡng, schema violation, security failure, timeout, rate limit. Nên ghi **request ID**, endpoint, phiên bản SOAP, kích thước body, loại lỗi và hop phát hiện; tuyệt đối không mặc định log nguyên văn SOAP body, Authorization header, mật khẩu hay khóa riêng.
+In production systems, track blocked requests by cause: body limit exceeded, schema violation, security failure, timeout, and rate limit. Log **request ID**, endpoint, SOAP version, body size, error category, and detection hop; never log raw SOAP bodies, Authorization headers, passwords, or private keys by default.
 
-Kết hợp thử nghiệm tải nhỏ có kiểm soát, kiểm thử dưới ngưỡng/sát ngưỡng/vượt ngưỡng và đo CPU/RAM/thời gian validate signature để chọn giới hạn phù hợp. Tránh chạy kiểm thử phá tải trực tiếp trên hệ thống sản xuất.
+Combine controlled small-scale load tests, under/at/over-threshold boundary tests, and CPU/RAM/signature-verification benchmarks to pick realistic limits. Avoid running destructive load tests directly against production.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercises
 
-### Bài 1: phân loại ràng buộc
+### Exercise 1: Classify Constraints
 
-Cho các quy tắc sau:
+Given these rules:
 
-1. `orderId` có 8–40 ký tự.
-2. SOAP request tối đa 2 MiB qua HTTP.
-3. Mỗi yêu cầu tối đa 3 tài liệu.
-4. Client phải dùng chứng chỉ được doanh nghiệp tin cậy.
-5. Một client tối đa 100 request/phút.
+1. `orderId` is 8–40 characters.
+2. SOAP request is at most 2 MiB over HTTP.
+3. Each request has at most 3 documents.
+4. Clients must use an enterprise-trusted certificate.
+5. One client sends at most 100 requests/minute.
 
-Hãy chọn nơi mô tả/thực thi chính.
+Choose where each is primarily specified and enforced.
 
-**Đáp án gợi ý:** (1) và (3) trong XSD; (2) công bố trong integration profile và thực thi ở gateway/HTTP server; (4) security profile và TLS/mTLS/truststore; (5) rate limiter/gateway và quota ứng dụng. Quy tắc nào cũng cần kiểm thử tích hợp, nhưng không phải mọi quy tắc đều diễn tả được bằng XSD.
+**Suggested answer:** (1) and (3) in XSD; (2) published in the integration profile and enforced at the gateway/HTTP server; (4) security profile and TLS/mTLS/truststore; (5) rate limiter/gateway and application quotas. Every rule needs integration testing, though not every rule can be expressed in XSD.
 
-### Bài 2: Base64 và ngân sách thông điệp
+### Exercise 2: Base64 and Message Size Budgets
 
-Một request có 3 file, mỗi file 256 KiB. Nếu gửi inline Base64, phần chuỗi Base64 thuần chiếm khoảng bao nhiêu byte UTF-8?
+A request carries 3 files of 256 KiB each. If sent as inline Base64, roughly how many UTF-8 bytes does the raw Base64 text alone occupy?
 
-**Đáp án:** Mỗi file 262.144 byte thành `4 × ceil(262144/3) = 349528` ký tự Base64. Ba file tạo ra `1.048.584` byte ASCII/Base64, khoảng 1 MiB, chưa gồm XML/SOAP và WS-Security. Dù dữ liệu gốc tổng 768 KiB, request không thể dùng chính 768 KiB làm giới hạn byte trên dây.
+**Answer:** Each 262,144-byte file becomes `4 × ceil(262144/3) = 349528` Base64 characters. Three files yield `1,048,584` ASCII/Base64 bytes (~1 MiB) before XML/SOAP tags and WS-Security. Even though the raw binary data totals 768 KiB, the request cannot use 768 KiB as its wire byte limit.
 
-### Bài 3: hiểu mức bảo vệ của XSD
+### Exercise 3: Understanding What XSD Protects
 
-XSD có `xs:maxLength=262144` trên `xs:base64Binary`. Có thể bỏ hẳn giới hạn HTTP body không?
+XSD specifies `xs:maxLength=262144` on `xs:base64Binary`. Can you drop the HTTP body limit altogether?
 
-**Đáp án:** Không. XSD chỉ giới hạn **giá trị nhị phân** tương ứng sau khi decode (khi validation được thực thi). SOAP Header, các phần tử XML khác, nhiều file, multipart MTOM, payload ác ý hoặc chi phí parsing vẫn có thể tiêu tốn tài nguyên. Cần cả giới hạn transport, parser và ứng dụng.
+**Answer:** No. XSD only caps the decoded **binary value** (when validation runs). SOAP Headers, other XML elements, multiple files, MTOM parts, malicious payloads, or parsing overhead can still exhaust resources. You need limits at transport, parser, and application layers alike.
 
-### Bài 4: đánh giá phản hồi bảo mật
+### Exercise 4: Evaluating Security Responses
 
-Client gửi request hợp lệ theo schema nhưng thiếu chữ ký WS-Security bắt buộc. Server có được xử lý dữ liệu nghiệp vụ vì JAXB unmarshal thành công không?
+A client sends a schema-valid request missing the mandatory WS-Security signature. May the server process business data simply because JAXB unmarshalling succeeded?
 
-**Đáp án:** Không. Validation schema và unmarshal không thay thế kiểm tra bảo mật. Server phải thực thi các yêu cầu xác thực/toàn vẹn/timestamp/ủy quyền theo chính sách trước khi cho phép hiệu ứng nghiệp vụ và trả lỗi phù hợp khi thiếu chữ ký.
+**Answer:** No. Schema validation and unmarshalling do not substitute for security verification. The server must enforce authentication/integrity/timestamp/authorization policies before allowing business side effects and return an appropriate error when the signature is missing.
 
-### Bài 5: thay đổi hợp đồng
+### Exercise 5: Contract Changes
 
-Phiên bản v1 cho 1–3 file, tối đa 256 KiB mỗi file, HTTP body 2 MiB. Phiên bản v2 muốn tăng lên 1–20 file. Những việc cần rà soát?
+Version v1 allows 1–3 files, max 256 KiB each, and a 2 MiB HTTP body. Version v2 wants to raise this to 1–20 files. What must be reviewed?
 
-**Đáp án gợi ý:** Cập nhật `maxOccurs` và kế hoạch tương thích XSD/WSDL; tính lại tổng binary và overhead Base64/MTOM; điều chỉnh hoặc giữ giới hạn HTTP body có chủ đích; kiểm tra CPU/RAM, timeout, concurrency, quota, chữ ký/mã hóa và hành vi lỗi; kiểm thử client/server/gateway với dữ liệu sát và vượt biên. Không nên chỉ sửa `maxOccurs` mà bỏ qua ngân sách tải.
+**Suggested answer:** Update `maxOccurs` and XSD/WSDL compatibility plans; recalculate total binary bytes and Base64/MTOM overhead; deliberately adjust or retain the HTTP body cap; review CPU/RAM, timeouts, concurrency, quotas, signing/encryption, and error behavior; test client/server/gateway at and past the new boundary. Never edit `maxOccurs` in isolation while ignoring load budgets.
 
-## 11. Checklist thiết kế hợp đồng trước khi bàn giao
+## 11. Pre-Handoff Contract Design Checklist
 
-- [ ] Mỗi phần tử nghiệp vụ quan trọng có kiểu dữ liệu, tính bắt buộc và giới hạn hợp lý trong XSD.
-- [ ] Các giá trị `minOccurs`/`maxOccurs`, `minLength`/`maxLength`, định dạng và số học có kiểm thử đúng biên.
-- [ ] Quy định rõ có cho phép nil, phần tử rỗng, giá trị mặc định và trường tùy chọn hay không.
-- [ ] Định nghĩa giới hạn HTTP body **theo byte**, phân biệt trước/sau giải nén và cách xử lý streaming/chunked.
-- [ ] Định nghĩa giới hạn XML sau giải nén, độ sâu, số node, thời gian và tài nguyên parser khi nền tảng hỗ trợ.
-- [ ] Nếu có tệp: giới hạn per-file, tổng file, số MIME parts, content type, kiểm tra nội dung và lựa chọn inline Base64 hay MTOM.
-- [ ] Client và server dùng cùng SOAP version, namespace, schema và cách báo SOAP Fault.
-- [ ] Chính sách TLS/mTLS, chứng chỉ tin cậy, chữ ký, phần được ký, timestamp, chống replay và phân quyền đã được hai bên thống nhất.
-- [ ] XML parser/tầng xác minh security được cấu hình chống XXE, entity expansion và signature wrapping.
-- [ ] Có bộ kiểm thử từ contract/XSD đến gateway, Spring-WS endpoint, SOAP client và WS-Security interceptor.
-- [ ] Có kế hoạch thay đổi version/giới hạn, rollover chứng chỉ và nhật ký/metric không lộ thông tin nhạy cảm.
+- [ ] Every key business element has appropriate data types, requiredness, and bounds in XSD.
+- [ ] `minOccurs`/`maxOccurs`, `minLength`/`maxLength`, formats, and numeric constraints are boundary-tested.
+- [ ] Rules for nil, empty elements, default values, and optional fields are explicitly specified.
+- [ ] HTTP body limits are defined **in bytes**, distinguishing pre- vs. post-decompression and chunked streaming.
+- [ ] Post-decompression XML limits, depth, node counts, timeouts, and parser limits are defined where supported.
+- [ ] If files are included: per-file limits, total file limits, MIME part counts, content types, content inspection, and inline Base64 vs. MTOM choice are specified.
+- [ ] Client and server agree on SOAP version, namespaces, schemas, and SOAP Fault conventions.
+- [ ] TLS/mTLS, trusted certificates, signatures, signed parts, timestamps, replay protection, and authorization policies are agreed upon.
+- [ ] XML parsers and security verifiers are hardened against XXE, entity expansion, and signature wrapping.
+- [ ] Test suites cover contracts/XSD through gateway, Spring-WS endpoints, SOAP clients, and WS-Security interceptors.
+- [ ] Plans exist for version/limit changes, certificate rollover, and metrics/logs that never leak sensitive data.
 
-## Tổng kết
+## Summary
 
-Thiết kế hợp đồng SOAP vững chắc phải trả lời đồng thời **dữ liệu hợp lệ là gì**, **hệ thống chấp nhận bao nhiêu tài nguyên** và **ai được phép gửi/xử lý thông điệp theo điều kiện bảo mật nào**. XSD quy định hình dạng và giới hạn giá trị; WSDL mô tả giao dịch SOAP; các security policy và tài liệu tích hợp bổ sung yêu cầu ngoài XSD. Spring-WS, SOAP client, interceptor, XML parser, gateway và hạ tầng phải **thực thi đúng những điều đã thỏa thuận**.
+A solid SOAP contract answers simultaneously **what data is valid**, **how much resource the system accepts**, and **who may send/process messages under what security conditions**. XSD defines shape and value constraints; WSDL describes SOAP operations; security policies and integration profiles supply requirements outside XSD. Spring-WS, SOAP clients, interceptors, XML parsers, gateways, and infrastructure must **faithfully enforce what was agreed**.
 
-Trong triển khai contract-first với Spring Web Services, đừng xem `schema hợp lệ`, `message đủ nhỏ` và `message đủ tin cậy` là cùng một khái niệm. Chúng là những điều kiện khác nhau, và chỉ khi kết hợp kiểm thử ranh giới, quản lý chứng chỉ, xử lý Fault và kiểm soát tài nguyên ở nhiều lớp thì dịch vụ SOAP mới có khả năng tích hợp ổn định trong môi trường doanh nghiệp.
-
+In contract-first Spring Web Services development, never treat `schema-valid`, `small enough`, and `trusted enough` as the same property. They are distinct conditions, and only by combining boundary testing, certificate management, Fault handling, and multi-layer resource controls can a SOAP service integrate reliably in enterprise environments.

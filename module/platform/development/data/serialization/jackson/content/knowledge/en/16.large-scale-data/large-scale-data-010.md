@@ -1,29 +1,29 @@
-# Vai trò của parser không chặn và cách cấp thêm dữ liệu
+# Role of the Non-Blocking Parser and How to Feed More Input
 
-Khi đọc JSON từ một file nhỏ hoặc một `InputStream` thông thường, ứng dụng thường gọi `ObjectMapper.readValue()` hoặc dùng `JsonParser.nextToken()` cho đến khi hết dữ liệu. Trong các API này, thao tác đọc có thể phải chờ nguồn cung cấp thêm byte. Điều đó phù hợp với nhiều chương trình, nhưng có thể không phù hợp với server hoặc ứng dụng mạng cần tiếp tục xử lý công việc khác trong lúc dữ liệu đầu vào chưa đến đủ.
+When reading JSON from a small file or a regular `InputStream`, an application typically calls `ObjectMapper.readValue()` or uses `JsonParser.nextToken()` until the end of data. In these APIs, read operations may have to wait for the source to supply more bytes. That works well for many programs, but may be unsuitable for servers or network applications that must keep processing other work while input data has not fully arrived yet.
 
-Jackson Core cung cấp **non-blocking parser** (parser không chặn) để phân tích JSON theo từng phần dữ liệu được cấp vào. Khi parser đã xử lý hết phần byte hiện có nhưng chưa đủ dữ liệu để tạo token tiếp theo, nó trả về `JsonToken.NOT_AVAILABLE`. Ứng dụng có thể tạm dừng việc parse, quay lại event loop hoặc xử lý tác vụ khác, rồi cấp thêm byte khi chúng đến.
+Jackson Core provides a **non-blocking parser** to parse JSON incrementally as chunks of data are fed into it. When the parser has consumed all currently available bytes but does not yet have enough data to produce the next token, it returns `JsonToken.NOT_AVAILABLE`. The application can pause parsing, return to the event loop or handle other tasks, and feed more bytes when they arrive.
 
-Điểm quan trọng là parser không chặn không tự mở kết nối mạng, không tự tạo thread và cũng không tự lấy thêm dữ liệu. Ứng dụng chịu trách nhiệm nhận byte từ nguồn bên ngoài và cấp chúng cho parser thông qua một **input feeder**.
+A key point is that the non-blocking parser does not open network connections itself, does not spawn threads, and does not pull additional data on its own. The application is responsible for receiving bytes from the external source and feeding them to the parser through an **input feeder**.
 
-## 1. Vì sao cần parser không chặn?
+## 1. Why Is a Non-Blocking Parser Needed?
 
-Trong cách đọc blocking thông thường, parser lấy dữ liệu từ `InputStream` hoặc `Reader`. Nếu stream chưa có byte tiếp theo, lời gọi đọc có thể phải chờ. Với một luồng xử lý đơn giản, việc chờ này không phải vấn đề. Nhưng trong server có nhiều kết nối đồng thời, một thread bị giữ lại chỉ để chờ dữ liệu có thể làm giảm khả năng phục vụ các kết nối khác.
+In normal blocking reading, the parser pulls data from an `InputStream` or `Reader`. If the stream does not yet have the next byte, the read call may wait. In a simple sequential flow, this waiting is not an issue. However, in a server handling many concurrent connections, keeping a thread blocked just waiting for data can reduce the capacity to serve other connections.
 
-Non-blocking parsing phù hợp với mô hình mà nguồn dữ liệu đã có cơ chế báo khi byte mới đến, ví dụ:
+Non-blocking parsing fits models where the data source already has a mechanism to notify when new bytes arrive, such as:
 
-- Event loop của server mạng.
-- Kết nối socket bất đồng bộ.
-- Một giao thức streaming gửi payload thành nhiều chunk.
-- Reactive pipeline hoặc callback nhận các buffer dữ liệu.
-- Ứng dụng xử lý nhiều kết nối mà không muốn mỗi kết nối giữ một thread chỉ để chờ input.
+- A network server's event loop.
+- Asynchronous socket connections.
+- A streaming protocol delivering payloads in multiple chunks.
+- Reactive pipelines or callbacks receiving data buffers.
+- Applications handling many connections without wanting each connection to hold a thread just waiting for input.
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be visualized as follows:
 
 ```text
-Nguồn dữ liệu / socket / event loop
+Data source / socket / event loop
              │
-             │ nhận được một chunk byte
+             │ byte chunk received
              ▼
        ByteArrayFeeder
              │ feedInput(...)
@@ -31,52 +31,52 @@ Nguồn dữ liệu / socket / event loop
        JsonParser
              │ nextToken()
              ▼
-   Các token JSON hoàn chỉnh
+   Complete JSON tokens
              │
-             ├── Có token: xử lý token và tiếp tục parse
+             ├── Token available: handle token and continue parsing
              │
-             └── NOT_AVAILABLE: cần thêm byte
+             └── NOT_AVAILABLE: more bytes needed
                          │
                          ▼
-                 quay lại chờ nguồn
+                 return to wait for source
 ```
 
-Parser giữ trạng thái phân tích giữa các lần cấp dữ liệu. Ví dụ, một chunk có thể kết thúc giữa tên trường, giữa chuỗi hoặc giữa một số. Parser chưa phát token hoàn chỉnh cho phần dữ liệu chưa đủ; khi chunk tiếp theo được cấp, nó tiếp tục phân tích từ trạng thái trước đó.
+The parser preserves parsing state between input feeds. For instance, a chunk may end in the middle of a field name, inside a string, or inside a number. The parser does not emit a complete token for insufficient data; when the next chunk is fed, it resumes parsing from its prior state.
 
-## 2. Blocking parser và non-blocking parser khác nhau thế nào?
+## 2. How Do Blocking and Non-Blocking Parsers Differ?
 
-| Đặc điểm | Blocking parser | Non-blocking parser |
+| Characteristic | Blocking parser | Non-blocking parser |
 | --- | --- | --- |
-| Nguồn dữ liệu | Thường đọc trực tiếp từ `InputStream`/`Reader` | Ứng dụng cấp từng chunk qua feeder |
-| Khi chưa đủ byte | Lời gọi đọc có thể chờ nguồn | `nextToken()` trả `JsonToken.NOT_AVAILABLE` |
-| Ai lấy thêm dữ liệu? | Parser đọc từ stream | Ứng dụng nhận dữ liệu và gọi feeder |
-| Quản lý trạng thái | Parser giữ trạng thái trong khi đọc | Parser giữ trạng thái qua nhiều lần feed |
-| Tích hợp event loop | Có thể chặn thread nếu nguồn chưa sẵn sàng | Phù hợp hơn vì parser trả quyền điều khiển khi cần thêm byte |
-| Mức độ phức tạp | Đơn giản hơn | Cần quản lý chunk, feeder và trạng thái kết thúc input |
+| Data source | Usually reads directly from `InputStream`/`Reader` | Application feeds chunks via a feeder |
+| When bytes are insufficient | Read call may wait on the source | `nextToken()` returns `JsonToken.NOT_AVAILABLE` |
+| Who fetches more data? | Parser reads from the stream | Application receives data and calls the feeder |
+| State management | Parser maintains state while reading | Parser maintains state across multiple feeds |
+| Event loop integration | Can block the thread if source is not ready | Better suited because parser yields control when more bytes are needed |
+| Complexity | Simpler | Must manage chunks, feeder, and end-of-input state |
 
-Streaming API và non-blocking API cũng không phải hai tên gọi cho cùng một thứ. Blocking `JsonParser` vẫn là streaming parser vì nó phát token tuần tự thay vì tạo toàn bộ cây JSON. Non-blocking parser cũng phát token tuần tự, nhưng có thể tạm dừng khi dữ liệu chưa đủ và yêu cầu ứng dụng cấp thêm input.
+Streaming API and non-blocking API are not two names for the same thing either. A blocking `JsonParser` is still a streaming parser because it emits tokens sequentially rather than building the entire JSON tree. A non-blocking parser also emits tokens sequentially, but can pause when data is insufficient and ask the application to feed more input.
 
-## 3. Các API chính của Jackson
+## 3. Core Jackson APIs
 
-Với byte input, các thành phần thường dùng là:
+For byte input, the commonly used components are:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `JsonFactory.createNonBlockingByteArrayParser()` | Tạo parser không chặn nhận dữ liệu theo mảng byte. |
-| `JsonParser.getNonBlockingInputFeeder()` | Lấy feeder để cấp dữ liệu cho parser. |
-| `ByteArrayFeeder` | Feeder nhận `byte[]` cùng vị trí bắt đầu và kết thúc. |
-| `ByteArrayFeeder.needMoreInput()` | Cho biết parser đã sẵn sàng nhận thêm input hay chưa. |
-| `ByteArrayFeeder.feedInput(byte[], start, end)` | Cấp một đoạn byte cho parser; `end` là chỉ số kết thúc không bao gồm. |
-| `ByteArrayFeeder.endOfInput()` | Báo rằng sẽ không còn byte nào được cấp thêm. |
-| `JsonToken.NOT_AVAILABLE` | Báo parser hiện chưa thể tạo token tiếp theo vì cần thêm input. |
+| `JsonFactory.createNonBlockingByteArrayParser()` | Creates a non-blocking parser accepting data as byte arrays. |
+| `JsonParser.getNonBlockingInputFeeder()` | Obtains the feeder to supply data to the parser. |
+| `ByteArrayFeeder` | Feeder accepting `byte[]` along with start and end indices. |
+| `ByteArrayFeeder.needMoreInput()` | Indicates whether the parser is ready to accept more input. |
+| `ByteArrayFeeder.feedInput(byte[], start, end)` | Feeds a slice of bytes to the parser; `end` is the exclusive end index. |
+| `ByteArrayFeeder.endOfInput()` | Signals that no more bytes will be fed. |
+| `JsonToken.NOT_AVAILABLE` | Signals the parser cannot yet produce the next token because more input is needed. |
 
-`ByteArrayFeeder` nằm trong package `com.fasterxml.jackson.core.async`. `JsonToken` và `JsonParser` nằm trong `com.fasterxml.jackson.core`.
+`ByteArrayFeeder` lives in the `com.fasterxml.jackson.core.async` package. `JsonToken` and `JsonParser` live in `com.fasterxml.jackson.core`.
 
-Non-blocking parser theo byte array được hỗ trợ trong Jackson Core 2.x. Các phiên bản mới cũng có API làm việc với `ByteBuffer`; tên feeder và cách cấp buffer tương ứng khác với `ByteArrayFeeder`. Hãy kiểm tra API của phiên bản Jackson đang dùng trước khi chọn overload cụ thể.
+Non-blocking parsing over byte arrays is supported in Jackson Core 2.x. Newer versions also provide APIs working with `ByteBuffer`; corresponding feeder names and buffer-feeding methods differ from `ByteArrayFeeder`. Check the API of your Jackson version before choosing a specific overload.
 
-## 4. Tạo non-blocking parser và lấy feeder
+## 4. Creating a Non-Blocking Parser and Obtaining the Feeder
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -89,13 +89,13 @@ JsonParser parser = factory.createNonBlockingByteArrayParser();
 ByteArrayFeeder feeder = (ByteArrayFeeder) parser.getNonBlockingInputFeeder();
 ```
 
-Parser được tạo mà chưa cần có toàn bộ JSON. Feeder là cổng để ứng dụng đưa byte vào sau này.
+The parser is created without needing the entire JSON upfront. The feeder is the entry point for the application to push bytes in later.
 
-Không tạo parser mới cho mỗi chunk. Hãy giữ cùng parser và feeder trong suốt một JSON document hoặc một đơn vị input mà ứng dụng đang xử lý. Nếu tạo parser mới cho từng chunk, parser sẽ mất trạng thái như đang ở trong object nào, đang đọc chuỗi nào và đã nhận những token nào.
+Do not create a new parser for each chunk. Keep the same parser and feeder throughout a single JSON document or input unit being processed. Creating a new parser per chunk loses state such as which object it is inside, which string is being read, and which tokens have already been seen.
 
-## 5. Cấp dữ liệu bằng feedInput()
+## 5. Feeding Data with feedInput()
 
-Khi nguồn cung cấp một chunk byte, ứng dụng kiểm tra feeder đã sẵn sàng nhận input hay chưa:
+When the source provides a byte chunk, the application checks whether the feeder is ready to accept input:
 
 ```java
 if (feeder.needMoreInput()) {
@@ -103,45 +103,45 @@ if (feeder.needMoreInput()) {
 }
 ```
 
-`feedInput(data, start, end)` nhận một vùng trong mảng byte. `start` là chỉ số đầu tiên được cấp; `end` là chỉ số ngay sau byte cuối cùng, tức không bao gồm.
+`feedInput(data, start, end)` takes a range within the byte array. `start` is the first index supplied; `end` is the index immediately after the last byte (exclusive).
 
-Ví dụ nếu buffer có 1024 byte nhưng lần đọc hiện tại chỉ nhận được 300 byte:
+For example, if a buffer has 1024 bytes but the current read only received 300 bytes:
 
 ```java
 feeder.feedInput(buffer, 0, 300);
 ```
 
-Không được cấp thêm chunk khi feeder chưa báo `needMoreInput()`. Trước khi yêu cầu thêm byte, parser phải tiêu thụ phần input hiện tại. Ngoài ra, không sửa hoặc tái sử dụng vùng mảng byte đã feed cho đến khi parser báo cần thêm input; parser có thể vẫn đang tham chiếu đến vùng dữ liệu đó.
+Do not feed another chunk before the feeder reports `needMoreInput()`. Before requesting more bytes, the parser must consume the current input. Furthermore, do not modify or reuse the fed byte array region until the parser indicates it needs more input; the parser may still be referencing that data slice.
 
-Nếu chunk rỗng, không cần gọi `feedInput()` với độ dài bằng 0. Hãy chờ chunk tiếp theo hoặc báo kết thúc input khi nguồn thật sự đã hết.
+If a chunk is empty, there is no need to call `feedInput()` with length 0. Wait for the next chunk or signal end of input when the source truly ends.
 
-## 6. Hiểu JsonToken.NOT_AVAILABLE
+## 6. Understanding JsonToken.NOT_AVAILABLE
 
-Với parser không chặn, `nextToken()` có thể trả về ba kết quả quan trọng:
+With a non-blocking parser, `nextToken()` can return three important results:
 
-- Một token như `START_OBJECT`, `FIELD_NAME`, `VALUE_STRING` hoặc `END_ARRAY`: parser đã có đủ byte để tạo token đó.
-- `JsonToken.NOT_AVAILABLE`: parser cần thêm byte để tiếp tục. Đây không phải token dữ liệu JSON và không được xử lý như một giá trị.
-- `null`: parser đã đi đến cuối input sau khi ứng dụng báo kết thúc input và toàn bộ nội dung hợp lệ đã được xử lý.
+- A token such as `START_OBJECT`, `FIELD_NAME`, `VALUE_STRING`, or `END_ARRAY`: the parser had enough bytes to form that token.
+- `JsonToken.NOT_AVAILABLE`: the parser needs more bytes to continue. This is not a JSON data token and must not be treated as a value.
+- `null`: the parser has reached the end of input after the application signaled end of input and all valid content has been processed.
 
-Mẫu xử lý cơ bản:
+Basic handling pattern:
 
 ```java
 JsonToken token = parser.nextToken();
 
 if (token == JsonToken.NOT_AVAILABLE) {
-    // Dừng vòng parse hiện tại; chờ ứng dụng cấp thêm byte.
+    // Pause current parse loop; wait for the application to feed more bytes.
 } else if (token == null) {
-    // Đã kết thúc document/input.
+    // Document/input has ended.
 } else {
-    // Xử lý token JSON.
+    // Process JSON token.
 }
 ```
 
-Không coi `NOT_AVAILABLE` là lỗi cú pháp. Nó chỉ cho biết phần byte hiện có chưa đủ để tạo token tiếp theo. Ngược lại, nếu ứng dụng đã gọi `endOfInput()` mà parser vẫn không thể hoàn thành cấu trúc JSON, đó có thể là input bị cắt cụt và parser sẽ báo lỗi khi hoàn tất việc đọc.
+Do not treat `NOT_AVAILABLE` as a syntax error. It merely indicates that the currently available bytes are not yet enough to form the next token. Conversely, if the application has already called `endOfInput()` and the parser still cannot complete the JSON structure, that may indicate truncated input, and the parser will report an error upon finishing reading.
 
-## 7. Vòng lặp parse các token hiện có
+## 7. Loop for Parsing Available Tokens
 
-Sau khi cấp một chunk, ứng dụng gọi `nextToken()` liên tục để lấy tất cả token có thể tạo ra từ phần dữ liệu đã nhận. Khi parser trả `NOT_AVAILABLE`, vòng lặp dừng và chờ chunk tiếp theo.
+After feeding a chunk, the application calls `nextToken()` repeatedly to retrieve all tokens that can be produced from the received data. When the parser returns `NOT_AVAILABLE`, the loop stops and waits for the next chunk.
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -152,11 +152,11 @@ static void drainAvailableTokens(JsonParser parser) throws IOException {
         JsonToken token = parser.nextToken();
 
         if (token == JsonToken.NOT_AVAILABLE) {
-            return; // Cần thêm input.
+            return; // More input needed.
         }
 
         if (token == null) {
-            return; // Input đã kết thúc.
+            return; // Input has ended.
         }
 
         handleToken(parser, token);
@@ -164,13 +164,13 @@ static void drainAvailableTokens(JsonParser parser) throws IOException {
 }
 ```
 
-`handleToken()` là hàm của ứng dụng để xử lý token hiện tại, chẳng hạn lưu tên field, đọc giá trị string/number hoặc quản lý trạng thái object/array. Khi token là `FIELD_NAME`, có thể lấy tên bằng `parser.currentName()`. Khi token là giá trị, dùng phương thức phù hợp như `getText()`, `getIntValue()` hoặc `getBooleanValue()`.
+`handleToken()` is the application's function for handling the current token, such as storing a field name, reading a string/number value, or managing object/array state. When the token is `FIELD_NAME`, retrieve the name via `parser.currentName()`. When the token is a value, use the appropriate method such as `getText()`, `getIntValue()`, or `getBooleanValue()`.
 
-Điều quan trọng là chỉ gọi `handleToken()` cho token dữ liệu thực. `NOT_AVAILABLE` không đại diện cho một phần tử JSON và không nên làm thay đổi trạng thái nghiệp vụ.
+Importantly, only call `handleToken()` for real data tokens. `NOT_AVAILABLE` does not represent a JSON element and should not mutate business state.
 
-## 8. Ví dụ cấp từng chunk và đọc JSON hoàn chỉnh
+## 8. Example: Feeding Chunks and Reading a Complete JSON
 
-Ví dụ sau minh họa chu trình cấp từng chunk byte, đọc hết token có thể đọc được, rồi báo kết thúc input. Trong ứng dụng thực tế, các chunk này có thể đến từ callback của socket hoặc event loop; ở đây ta chia một mảng byte có sẵn thành các phần nhỏ để dễ quan sát.
+The following example illustrates the cycle of feeding byte chunks, reading all available tokens, and then signaling end of input. In a real application, these chunks might arrive from a socket callback or event loop; here we split an existing byte array into small pieces for easy observation.
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -196,7 +196,7 @@ public class NonBlockingJsonExample {
 
                 if (!feeder.needMoreInput()) {
                     throw new IllegalStateException(
-                            "Parser chưa tiêu thụ hết chunk trước"
+                            "Parser has not consumed the previous chunk yet"
                     );
                 }
 
@@ -206,10 +206,10 @@ public class NonBlockingJsonExample {
                 drainAvailableTokens(parser);
             }
 
-            // Báo rõ rằng sẽ không còn chunk nào nữa.
+            // Explicitly signal that no more chunks will arrive.
             feeder.endOfInput();
 
-            // Đọc hết token còn lại sau khi input kết thúc.
+            // Drain any remaining tokens after input ends.
             while (true) {
                 JsonToken token = parser.nextToken();
 
@@ -219,7 +219,7 @@ public class NonBlockingJsonExample {
 
                 if (token == JsonToken.NOT_AVAILABLE) {
                     throw new IOException(
-                            "Parser vẫn cần input sau khi endOfInput đã được gọi"
+                            "Parser still needs input after endOfInput was called"
                     );
                 }
 
@@ -260,22 +260,22 @@ public class NonBlockingJsonExample {
 }
 ```
 
-Ví dụ dùng switch expression syntax của Java hiện đại. Nếu dự án dùng Java 8 hoặc Java 11, có thể đổi switch arrow thành `switch` statement truyền thống. Mục đích của ví dụ là làm rõ luồng điều khiển:
+This example uses modern Java switch expression syntax. If the project uses Java 8 or Java 11, replace the arrow switch with a traditional `switch` statement. The purpose of the example is to clarify control flow:
 
-1. Chia input thành chunk.
-2. Chỉ cấp chunk khi feeder báo `needMoreInput()`.
-3. Sau mỗi lần cấp, đọc liên tục token có sẵn.
-4. Dừng khi gặp `NOT_AVAILABLE`.
-5. Khi không còn chunk, gọi `endOfInput()`.
-6. Đọc đến khi parser trả `null`.
+1. Split input into chunks.
+2. Only feed a chunk when the feeder reports `needMoreInput()`.
+3. After each feed, continuously read available tokens.
+4. Stop when `NOT_AVAILABLE` is encountered.
+5. When no more chunks remain, call `endOfInput()`.
+6. Read until the parser returns `null`.
 
-Trong ứng dụng event-driven, bước 1 và 2 diễn ra khi callback nhận dữ liệu; ứng dụng không cần chờ đồng bộ để lấy chunk tiếp theo.
+In an event-driven application, steps 1 and 2 happen inside the callback receiving data; the application does not need to wait synchronously for the next chunk.
 
-## 9. Cấp thêm dữ liệu từ callback hoặc event loop
+## 9. Feeding More Input from a Callback or Event Loop
 
-Trong một ứng dụng mạng không chặn, parser và feeder thường được giữ trong một object gắn với kết nối. Khi có byte mới, callback cấp byte rồi gọi hàm parse. Khi chưa có byte, callback kết thúc và event loop tiếp tục xử lý kết nối khác.
+In a non-blocking network application, the parser and feeder are typically stored inside an object tied to the connection. When new bytes arrive, a callback feeds the bytes and invokes the parse method. When no bytes are available, the callback finishes and the event loop moves on to serve other connections.
 
-Mẫu tổ chức đơn giản:
+Simple structural pattern:
 
 ```java
 final class JsonConnectionState implements AutoCloseable {
@@ -290,13 +290,13 @@ final class JsonConnectionState implements AutoCloseable {
 
     void onBytes(byte[] data, int length) throws IOException {
         if (ended) {
-            throw new IllegalStateException("Input đã kết thúc");
+            throw new IllegalStateException("Input has already ended");
         }
         if (length == 0) {
             return;
         }
         if (!feeder.needMoreInput()) {
-            throw new IllegalStateException("Cần drain parser trước khi feed thêm");
+            throw new IllegalStateException("Parser must be drained before feeding more");
         }
 
         feeder.feedInput(data, 0, length);
@@ -316,7 +316,7 @@ final class JsonConnectionState implements AutoCloseable {
                 break;
             }
             if (token == JsonToken.NOT_AVAILABLE) {
-                throw new IOException("JSON chưa hoàn chỉnh khi nguồn đã kết thúc");
+                throw new IOException("Incomplete JSON when source ended");
             }
             handleToken(parser, token);
         }
@@ -329,19 +329,19 @@ final class JsonConnectionState implements AutoCloseable {
 }
 ```
 
-Các hàm `drainAvailableTokens()` và `handleToken()` được dùng như ví dụ ở phần trước. Đây là khung tổ chức; trong ứng dụng thật cần bổ sung xử lý lỗi, giới hạn payload, trạng thái kết nối và cơ chế chuyển kết quả đến tầng nghiệp vụ.
+The `drainAvailableTokens()` and `handleToken()` methods work as in the previous example. This is a structural skeleton; real applications need error handling, payload limits, connection state, and a mechanism to forward results to the business layer.
 
-Không gọi đồng thời `onBytes()` trên nhiều thread cho cùng parser. Parser là một đối tượng có trạng thái tiến triển theo token; việc feed và parse phải được tuần tự hóa theo đúng thứ tự byte đến. Một parser nên gắn với một luồng JSON riêng.
+Never call `onBytes()` concurrently across multiple threads for the same parser. A parser is a stateful object progressing token by token; feeding and parsing must be serialized in the exact arrival order of bytes. One parser should be dedicated to one JSON stream.
 
-## 10. Parser có thể nhận một token bị chia giữa hai chunk
+## 10. The Parser Can Receive a Token Split Across Two Chunks
 
-Chunk không cần kết thúc tại ranh giới JSON. Ví dụ chuỗi JSON:
+Chunks do not need to end on JSON boundaries. For example, the JSON string:
 
 ```json
 {"message":"hello"}
 ```
 
-có thể được chia thành:
+could be split into:
 
 ```text
 Chunk 1: {"mess
@@ -349,94 +349,94 @@ Chunk 2: age":"he
 Chunk 3: llo"}
 ```
 
-Sau chunk 1, parser có thể đã phát `START_OBJECT` nhưng chưa đủ byte để phát `FIELD_NAME` hoàn chỉnh. `nextToken()` trả `NOT_AVAILABLE`. Sau chunk 2, parser vẫn có thể cần thêm byte để hoàn thành string value. Khi chunk 3 đến, parser có thể hoàn tất value và object.
+After chunk 1, the parser may have emitted `START_OBJECT` yet lack enough bytes to emit a complete `FIELD_NAME`. `nextToken()` returns `NOT_AVAILABLE`. After chunk 2, the parser may still need more bytes to finish the string value. When chunk 3 arrives, the parser can finish the value and the object.
 
-Ứng dụng không được tự ghép từng chunk thành chuỗi rồi giả định mỗi chunk là JSON độc lập. Chunk chỉ là đơn vị truyền dữ liệu; ranh giới token và document do parser xác định.
+Applications must never concatenate individual chunks into strings and assume each chunk is standalone JSON. Chunks are merely data transfer units; token and document boundaries are determined by the parser.
 
-Điều này đặc biệt quan trọng với UTF-8. Một ký tự Unicode có thể chiếm nhiều byte và bị chia giữa hai chunk. Parser giữ phần byte chưa hoàn chỉnh và tiếp tục khi nhận phần còn lại. Không nên decode từng chunk thành `String` độc lập trước khi cấp vào byte parser, vì có thể làm hỏng ký tự bị chia giữa các chunk.
+This is especially important for UTF-8. A Unicode character can span multiple bytes and be split across two chunks. The parser keeps the incomplete bytes and resumes once the remainder arrives. Do not decode each chunk independently into a `String` before feeding a byte parser, as that can corrupt characters split across chunks.
 
-## 11. Kết thúc input bằng endOfInput()
+## 11. Ending Input with endOfInput()
 
-Parser không thể tự biết một chunk hiện tại là chunk cuối cùng nếu ứng dụng chưa thông báo. Khi nguồn đã kết thúc, phải gọi:
+The parser cannot know on its own that the current chunk is the final chunk unless the application notifies it. When the source has ended, call:
 
 ```java
 feeder.endOfInput();
 ```
 
-Sau đó, tiếp tục gọi `nextToken()` để parser phát hết token còn lại và cuối cùng trả `null`.
+Then keep calling `nextToken()` so the parser emits all remaining tokens and eventually returns `null`.
 
-`endOfInput()` không có nghĩa parser đóng ngay lập tức. Nó thông báo rằng sẽ không có thêm byte nào được cấp. Parser vẫn cần hoàn tất việc xử lý byte đã nhận.
+`endOfInput()` does not mean the parser closes immediately. It informs the parser that no further bytes will be fed. The parser still needs to finish processing the bytes already received.
 
-Nếu JSON bị cắt giữa chừng, ví dụ:
+If JSON is truncated mid-way, for example:
 
 ```text
 {"id":"ORD-1"
 ```
 
-và ứng dụng gọi `endOfInput()`, parser sẽ phát hiện cấu trúc chưa hoàn chỉnh khi cố đọc đến cuối. Đây là lỗi input bị cắt cụt, khác với `NOT_AVAILABLE` trong lúc vẫn còn khả năng nhận chunk mới.
+and the application calls `endOfInput()`, the parser will detect the unclosed structure when trying to read to the end. This is a truncated-input error, distinct from `NOT_AVAILABLE` while new chunks can still arrive.
 
-Không gọi `endOfInput()` sau mỗi chunk. Chỉ gọi một lần khi nguồn thực sự báo EOF hoặc kết nối đã kết thúc phần payload JSON.
+Do not call `endOfInput()` after every chunk. Call it only once when the source truly signals EOF or the connection has finished the JSON payload.
 
-## 12. Xử lý nhiều document hoặc framing của giao thức
+## 12. Handling Multiple Documents or Protocol Framing
 
-Một non-blocking parser xử lý một luồng JSON theo cấu hình parser. Nếu giao thức truyền nhiều JSON document nối tiếp, ứng dụng phải xác định ranh giới document và chính sách parser phù hợp.
+A non-blocking parser processes one JSON stream according to parser configuration. If the protocol transmits multiple consecutive JSON documents, the application must define document boundaries and an appropriate parser policy.
 
-Ví dụ, NDJSON dùng newline để phân tách từng JSON document. Ứng dụng có thể tạo parser riêng cho mỗi record sau khi tách framing ở tầng giao thức, hoặc dùng cách tổ chức parser phù hợp với yêu cầu của phiên bản Jackson và format. Không nên coi một newline bất kỳ bên trong JSON string là ranh giới document; framing phải được xác định theo đúng quy tắc NDJSON, không phải bằng cách tìm byte newline một cách ngây thơ trong payload có thể chứa escape/string.
+For instance, NDJSON uses newlines to separate each JSON document. The application can create a dedicated parser for each record after separating framing at the protocol layer, or organize parsers to match the requirements of the Jackson version and format. Never treat an arbitrary newline inside a JSON string as a document boundary; framing must follow NDJSON rules accurately, not naive newline byte scanning across payloads that may contain escapes/strings.
 
-Nếu giao thức dùng length-prefix, hãy đọc đúng số byte của một frame rồi cấp cho parser và kết thúc input của frame đó. Framing là trách nhiệm của giao thức truyền; parser JSON chịu trách nhiệm cú pháp và token bên trong frame.
+If the protocol uses length-prefixing, read the exact byte count of one frame, feed it to the parser, and end input for that frame. Framing is the transport protocol's responsibility; the JSON parser handles syntax and tokens inside the frame.
 
-## 13. Non-blocking parser không tự làm mọi thứ bất đồng bộ
+## 13. Non-Blocking Parser Does Not Make Everything Asynchronous Automatically
 
-Một số hiểu nhầm thường gặp:
+Some common misconceptions:
 
-- **“Non-blocking parser tự đọc socket.”** Không đúng. Parser chỉ phân tích byte đã được cấp; ứng dụng hoặc thư viện mạng nhận byte và gọi feeder.
-- **“Dùng non-blocking parser là có thread riêng.”** Không đúng. Parser không tự tạo thread. Ứng dụng quyết định callback, event loop hoặc executor.
-- **“NOT_AVAILABLE nghĩa JSON sai.”** Không đúng. Nó thường chỉ có nghĩa cần thêm input.
-- **“Mỗi chunk là một JSON document.”** Không đúng. Chunk có thể kết thúc ở bất kỳ vị trí byte nào.
-- **“Có thể feed chunk mới bất cứ lúc nào.”** Không đúng. Chỉ feed khi feeder báo `needMoreInput()`.
-- **“Đã feed hết chunk nghĩa JSON đã hoàn chỉnh.”** Không đúng. Cần gọi `endOfInput()` khi nguồn kết thúc và tiếp tục parse đến `null`.
+- **"The non-blocking parser reads sockets on its own."** Incorrect. The parser only analyzes bytes fed into it; the application or networking library receives bytes and calls the feeder.
+- **"Using a non-blocking parser gives you a separate thread."** Incorrect. The parser does not spawn threads. The application decides callbacks, event loops, or executors.
+- **"NOT_AVAILABLE means invalid JSON."** Incorrect. It usually just means more input is needed.
+- **"Each chunk is a JSON document."** Incorrect. A chunk can end at any byte position.
+- **"New chunks can be fed at any time."** Incorrect. Only feed when the feeder reports `needMoreInput()`.
+- **"Feeding all chunks means JSON is complete."** Incorrect. You must call `endOfInput()` when the source ends and continue parsing until `null`.
 
-Non-blocking parser là một thành phần hữu ích trong pipeline bất đồng bộ, nhưng hiệu quả của toàn hệ thống còn phụ thuộc cách nhận dữ liệu, quản lý backpressure, giới hạn bộ nhớ và cách xử lý kết quả.
+The non-blocking parser is a useful component in asynchronous pipelines, yet overall system effectiveness also depends on how data is received, backpressure management, memory limits, and how results are handled.
 
-## 14. Backpressure và quản lý bộ nhớ
+## 14. Backpressure and Memory Management
 
-Nếu nguồn gửi dữ liệu nhanh hơn tốc độ parser hoặc tầng nghiệp vụ xử lý, ứng dụng cần có cơ chế backpressure. Không nên tiếp tục tích lũy vô hạn các chunk chỉ vì parser có thể nhận dữ liệu từng phần.
+If the source sends data faster than the parser or business layer processes it, the application needs backpressure. Do not keep queuing unbounded chunks just because the parser accepts incremental input.
 
-Một số nguyên tắc:
+Some principles:
 
-- Chỉ nhận/cấp chunk tiếp theo khi feeder sẵn sàng và ứng dụng còn khả năng xử lý.
-- Giới hạn tổng kích thước payload và kích thước chunk.
-- Không giữ lại mọi token hoặc mọi object nếu chỉ cần xử lý từng record.
-- Với chuỗi hoặc số cực lớn, cấu hình giới hạn đọc phù hợp của Jackson phiên bản đang dùng.
-- Khi tầng nghiệp vụ bị chậm, tạm dừng đọc từ socket hoặc yêu cầu upstream giảm tốc độ nếu giao thức hỗ trợ.
-- Khi kết nối bị hủy, đóng parser và giải phóng trạng thái của kết nối.
+- Only accept/feed the next chunk when the feeder is ready and the application has capacity to process it.
+- Bound total payload size and chunk size.
+- Do not retain every token or every object if only record-by-record processing is needed.
+- For extremely long strings or numbers, configure appropriate reading limits for the Jackson version in use.
+- When the business layer slows down, pause reading from the socket or ask upstream to slow down if the protocol supports it.
+- When a connection is cancelled, close the parser and release connection state.
 
-Non-blocking parser giúp tránh chặn thread trong lúc chờ byte, nhưng không làm cho payload lớn tự tiêu tốn ít bộ nhớ hơn. Nếu ứng dụng giữ toàn bộ object graph sau khi parse, mức sử dụng bộ nhớ vẫn có thể rất lớn.
+A non-blocking parser avoids blocking threads while waiting for bytes, but does not make large payloads consume less memory automatically. If the application retains the entire object graph after parsing, memory usage can still be very high.
 
-## 15. Khi nào nên dùng non-blocking parser?
+## 15. When Should a Non-Blocking Parser Be Used?
 
-| Tình huống | Lựa chọn phù hợp |
+| Scenario | Suitable choice |
 | --- | --- |
-| Đọc file local thông thường | Blocking `JsonParser` hoặc `ObjectMapper` đơn giản hơn |
-| Đọc HTTP body đã được cung cấp như `InputStream` blocking | Blocking parser thường phù hợp |
-| Server dùng event loop, byte đến theo callback | Non-blocking parser có thể phù hợp |
-| Dữ liệu đến thành chunk từ reactive/network pipeline | Non-blocking parser nếu tích hợp đúng feeder và backpressure |
-| Cần ánh xạ toàn bộ JSON nhỏ vào DTO | `ObjectMapper.readValue()` thường đơn giản hơn |
-| Cần xử lý token tuần tự từ dữ liệu chưa đến đủ | Non-blocking `JsonParser` |
-| Payload lớn nhưng nguồn blocking và không cần event loop | Blocking streaming parser vẫn có thể tiết kiệm bộ nhớ |
+| Reading a regular local file | Blocking `JsonParser` or `ObjectMapper` is simpler |
+| Reading an HTTP body already provided as a blocking `InputStream` | Blocking parser is usually suitable |
+| Server using an event loop where bytes arrive via callbacks | Non-blocking parser may be suitable |
+| Data arriving in chunks from a reactive/network pipeline | Non-blocking parser if feeder and backpressure are properly integrated |
+| Mapping a small complete JSON into a DTO | `ObjectMapper.readValue()` is usually simpler |
+| Sequential token processing needed for partially arrived data | Non-blocking `JsonParser` |
+| Large payload with a blocking source and no event loop needed | Blocking streaming parser still saves memory |
 
-Không nên chọn non-blocking chỉ vì payload lớn. Blocking streaming parser cũng có thể xử lý dữ liệu lớn mà không tạo toàn bộ cây JSON. Lợi ích chính của non-blocking parser là khả năng trả quyền điều khiển khi chưa có đủ input, phù hợp với mô hình I/O không chặn.
+Do not choose non-blocking solely because a payload is large. A blocking streaming parser can also process large data without building the full JSON tree. The main benefit of the non-blocking parser is its ability to yield control when insufficient input has arrived, fitting non-blocking I/O models.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Non-blocking parser đọc JSON theo từng chunk byte được ứng dụng cấp vào.
-- `JsonFactory.createNonBlockingByteArrayParser()` tạo parser nhận dữ liệu qua `ByteArrayFeeder`.
-- Chỉ gọi `feedInput()` khi `feeder.needMoreInput()` trả true.
-- `JsonToken.NOT_AVAILABLE` có nghĩa parser cần thêm input, không phải token JSON và không mặc định là lỗi.
-- Sau mỗi chunk, gọi `nextToken()` để xử lý hết token hiện có cho đến khi gặp `NOT_AVAILABLE`.
-- Khi nguồn thật sự kết thúc, gọi `feeder.endOfInput()` đúng một lần rồi đọc đến khi parser trả `null`.
-- Parser giữ trạng thái qua các chunk; không tạo parser mới cho từng chunk và không sửa vùng byte đã feed trước khi parser yêu cầu thêm input.
-- Parser không tự nhận dữ liệu, tạo thread hay quản lý backpressure; ứng dụng chịu trách nhiệm về nguồn byte và lịch xử lý.
-- Với file hoặc stream blocking thông thường, blocking streaming parser thường đơn giản hơn; non-blocking phù hợp với event loop và nguồn dữ liệu bất đồng bộ.
+- A non-blocking parser reads JSON incrementally from byte chunks fed by the application.
+- `JsonFactory.createNonBlockingByteArrayParser()` creates a parser accepting data via `ByteArrayFeeder`.
+- Only call `feedInput()` when `feeder.needMoreInput()` returns `true`.
+- `JsonToken.NOT_AVAILABLE` means the parser needs more input; it is not a JSON token and not an error by default.
+- After each chunk, call `nextToken()` to drain all available tokens until `NOT_AVAILABLE`.
+- When the source truly ends, call `feeder.endOfInput()` once and read until the parser returns `null`.
+- The parser preserves state across chunks; do not create a new parser per chunk and do not modify fed byte slices before the parser requests more input.
+- The parser does not fetch data, spawn threads, or manage backpressure on its own; the application owns the byte source and scheduling.
+- For regular files or blocking streams, a blocking streaming parser is usually simpler; non-blocking suits event loops and asynchronous data sources.
 
-Khi tích hợp non-blocking parser, hãy thiết kế rõ vòng đời của một JSON stream: tạo parser một lần, cấp chunk khi feeder sẵn sàng, xử lý token đến `NOT_AVAILABLE`, báo `endOfInput()` khi nguồn kết thúc và đóng parser khi hoàn tất hoặc hủy kết nối. Quy trình đó giúp parse JSON tăng dần mà không giữ thread chờ dữ liệu chưa đến.
+When integrating a non-blocking parser, clearly design the lifecycle of a JSON stream: create the parser once, feed chunks when the feeder is ready, process tokens until `NOT_AVAILABLE`, signal `endOfInput()` when the source finishes, and close the parser on completion or connection cancellation. That workflow parses JSON incrementally without holding a thread waiting for unarrived data.

@@ -1,81 +1,81 @@
-# Thiết kế chuỗi kiểm tra từ pull request đến áp dụng cấu hình
+# Designing a Validation Chain from Pull Request to Configuration Enforcement
 
-Khi cấu hình hạ tầng được quản lý bằng Ansible và Git, một thay đổi nhỏ trong **inventory**, **group_vars**, **template Jinja2** hoặc **role** có thể tác động đồng thời lên hàng chục máy chủ. Việc một playbook chạy thành công trên máy cá nhân chưa đủ để quyết định triển khai production: môi trường thực thi, quyền truy cập, phiên bản collection, nguồn biến và tập host đích có thể khác nhau.
+When infrastructure configuration is managed with Ansible and Git, a small change in **inventory**, **group_vars**, a **Jinja2 template**, or a **role** can affect dozens of servers simultaneously. A playbook running successfully on a local workstation is not enough to decide on a production deployment: execution environments, access permissions, collection versions, variable sources, and target host sets can all differ.
 
-Trong chương **Tích hợp CI/CD**, mục tiêu là thiết kế một chuỗi kiểm soát từ lúc lập **pull request (PR)** đến khi **áp dụng cấu hình**, trong đó mỗi bước cung cấp một bằng chứng rõ ràng, có tiêu chí PASS/FAIL và có quyền dừng quá trình. Bài thuộc module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**, kết hợp inventory, kết nối, playbook, module, biến Jinja2, roles/collections, Ansible Vault và vận hành nhiều máy nhất quán.
+In the **CI/CD Integration** chapter, the goal is to design a control chain from **pull request (PR)** creation to **configuration enforcement**, where each step provides clear evidence, has PASS/FAIL criteria, and has the authority to halt the process. This lesson belongs to the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** module, combining inventory, connections, playbooks, modules, Jinja2 variables, roles/collections, Ansible Vault, and consistent multi-host operations.
 
-Một pipeline đáng tin cậy cần trả lời:
+A reliable pipeline must answer:
 
-- Cấu hình **có hợp lệ** về cấu trúc, cú pháp, quy ước và dependency không?
-- Các task **có đúng hành vi** theo kịch bản kiểm thử, và những biến nào sẽ có hiệu lực trên host đích?
-- PR đã được **review và phê duyệt** bởi người có trách nhiệm chưa?
-- Runner triển khai đang dùng **đúng commit, inventory, artifact, phiên bản module/collection và danh tính** được phép chưa?
-- Có thể **xem trước thay đổi**, triển khai trên phạm vi nhỏ và kiểm chứng trạng thái thực sau triển khai không?
-- Nếu thất bại, pipeline có **dừng được rollout**, lưu được bằng chứng và có phương án phục hồi không?
+- Is the configuration **valid** in terms of structure, syntax, conventions, and dependencies?
+- Do the tasks **behave correctly** according to test scenarios, and which variables will take effect on the target hosts?
+- Has the PR been **reviewed and approved** by the responsible owners?
+- Is the deployment runner using the **exact allowed commit, inventory, artifact, module/collection versions, and identity**?
+- Can changes be **previewed**, deployed on a small scope, and verified against the actual post-deployment state?
+- If a failure occurs, can the pipeline **stop the rollout**, preserve evidence, and provide a recovery plan?
 
-## 1. Thiết kế pipeline như một chuỗi cổng chất lượng
+## 1. Designing the Pipeline as a Chain of Quality Gates
 
-Một luồng tham khảo:
+A reference flow:
 
 ~~~mermaid
 flowchart TD
-    A[Người phát triển mở PR] --> B[Lint YAML và Ansible]
-    B --> C[Syntax check và kiểm tra dependencies]
-    C --> D[Kiểm tra biến, inventory và test trên lab]
-    D --> E{Tất cả kiểm tra PR đạt?}
-    E -- Không --> X[Sửa PR và kiểm tra lại]
-    E -- Có --> F[Review và merge vào nhánh được bảo vệ]
-    F --> G[Áp dụng trên staging]
-    G --> H[Health, version và cấu hình staging]
-    H --> I{Staging đạt?}
-    I -- Không --> Y[Dừng, điều tra và phục hồi]
-    I -- Có --> J[Phê duyệt production]
-    J --> K[Preflight, check mode, kiểm tra host]
-    K --> L[Áp dụng trên canary]
-    L --> M{Canary đạt hậu kiểm?}
-    M -- Không --> Y
-    M -- Có --> N[Mở rộng theo đợt]
-    N --> O[Hậu kiểm toàn bộ host]
-    O --> P[Ghi dấu vết commit, inventory, kết quả]
+    A[Developer opens PR] --> B[YAML and Ansible lint]
+    B --> C[Syntax check and dependency validation]
+    C --> D[Variable, inventory, and lab testing]
+    D --> E{All PR checks passed?}
+    E -- No --> X[Fix PR and re-check]
+    E -- Yes --> F[Review and merge into protected branch]
+    F --> G[Apply to staging]
+    G --> H[Staging health, version, and config checks]
+    H --> I{Staging passed?}
+    I -- No --> Y[Halt, investigate, and recover]
+    I -- Yes --> J[Production approval]
+    J --> K[Preflight, check mode, host verification]
+    K --> L[Apply to canary]
+    L --> M{Canary passed post-check?}
+    M -- No --> Y
+    M -- Yes --> N[Expand in batches]
+    N --> O[Post-check across all hosts]
+    O --> P[Record commit, inventory, and result audit trail]
 ~~~
 
-**PR checks** nên an toàn khi chạy với mã không tin cậy và không cần credential production. **Deployment checks** mới dùng quyền truy cập môi trường thật trên runner được kiểm soát, với các cổng review, hạn chế phạm vi host và kiểm chứng sau thay đổi.
+**PR checks** should be safe to run against untrusted code and must not require production credentials. **Deployment checks** are the ones that use real environment access on controlled runners, with review gates, host scope restrictions, and post-change verification.
 
-Bảng quyết định đề xuất:
+Recommended decision table:
 
-| Giai đoạn | Cổng bắt buộc | Đầu ra cần giữ | Nếu FAIL |
+| Stage | Mandatory Gate | Output to Retain | If FAIL |
 | --- | --- | --- | --- |
-| PR: YAML/lint | File parse được; tuân thủ quy tắc dự án | Lỗi lint và file/dòng | Chặn merge |
-| PR: syntax/dependency | Module và role phân giải được; playbook parse hợp lệ | Phiên bản toolchain, kết quả syntax | Chặn merge |
-| PR: test | Logic role, template, biến và idempotency đạt trên môi trường thử | Kết quả test theo commit | Chặn merge |
-| Review | Nhận đủ review/required checks | PR, người duyệt, commit SHA | Không merge |
-| Staging | Preflight, apply và hậu kiểm đạt | Host, phiên bản, health, checksum | Không mở production |
-| Production preflight | Đúng account/host/biến/quyền/khóa, kế hoạch thay đổi đã duyệt | Snapshot phạm vi và check result | Không apply |
-| Canary | Áp dụng đúng một nhóm nhỏ, xác nhận trạng thái dịch vụ | Kết quả host, release, cấu hình | Dừng rollout |
-| Các đợt tiếp | Kiểm tra từng đợt trước khi tiếp tục | Báo cáo theo host và batch | Dừng đợt kế |
-| Kết thúc | Không còn host lỗi; có manifest và bằng chứng | Commit, pipeline ID, release, kết quả | Không ghi trạng thái thành công |
+| PR: YAML/lint | Files are parseable; comply with project rules | Lint errors and file/line | Block merge |
+| PR: syntax/dependency | Modules and roles resolve; playbook parses validly | Toolchain versions, syntax results | Block merge |
+| PR: test | Role logic, templates, variables, and idempotency pass in test environment | Test results per commit | Block merge |
+| Review | Sufficient reviews/required checks obtained | PR, approvers, commit SHA | Do not merge |
+| Staging | Preflight, apply, and post-checks pass | Hosts, versions, health, checksum | Do not open production |
+| Production preflight | Correct account/hosts/vars/permissions/keys, approved change plan | Scope snapshot and check results | Do not apply |
+| Canary | Applied strictly to a small group, service state confirmed | Host results, release, configuration | Halt rollout |
+| Subsequent batches | Verify each batch before proceeding | Report per host and batch | Stop next batch |
+| Completion | No failed hosts remain; manifest and evidence present | Commit, pipeline ID, release, results | Do not record success status |
 
-Độ sâu kiểm tra phải tương xứng với tác động: một thay đổi README có thể chỉ cần kiểm tra PR, còn thay ACL, sudo, SSH, database hoặc cấu hình mạng production cần review và kế hoạch phục hồi chặt chẽ hơn.
+Check depth should be proportional to impact: a README change may only need PR checks, whereas changing ACLs, sudo, SSH, databases, or production network configuration requires stricter review and recovery planning.
 
-## 2. Xác định ranh giới tin cậy giữa PR và môi trường triển khai
+## 2. Defining Trust Boundaries Between PRs and Deployment Environments
 
-Một PR có thể đến từ branch hoặc fork chưa được tin cậy. Người đóng góp có thể sửa playbook, action, script hoặc dependency. Vì vậy, **không cấp SSH key production, Vault password hay token cloud** cho job chạy mã từ PR.
+A PR may come from an untrusted branch or fork. A contributor can modify playbooks, actions, scripts, or dependencies. Therefore, **never grant production SSH keys, Vault passwords, or cloud tokens** to jobs running code from a PR.
 
-| Loại runner/job | Có thể thực hiện | Không nên được phép |
+| Runner/Job Type | Allowed Actions | Should Not Be Allowed |
 | --- | --- | --- |
-| PR trên runner cách ly | Lint, syntax, static analysis, unit/test inventory, lab giả | Đọc Vault production, SSH vào host production, sửa cloud production |
-| Staging deploy sau merge | Chạy playbook với identity staging, xác minh hậu triển khai | Lấy credential production hoặc đổi nhánh nguồn ngoài chính sách |
-| Production deploy sau phê duyệt | Apply với quyền giới hạn production và commit đã được chốt | Chạy mã PR chưa merge, xóa rộng ngoài phạm vi, cấp quyền administrator không cần thiết |
+| PR on isolated runner | Lint, syntax, static analysis, unit/inventory tests, mock lab | Reading production Vault, SSHing into production hosts, modifying production cloud |
+| Staging deploy after merge | Running playbooks with staging identity, post-deployment verification | Accessing production credentials or switching source branches outside policy |
+| Production deploy after approval | Applying with restricted production permissions and pinned commit | Running unmerged PR code, broad out-of-scope deletions, granting unnecessary administrator privileges |
 
-**Không sử dụng một workflow có quyền ghi và secrets để checkout và thực thi trực tiếp code từ PR chưa tin cậy.** Đặc biệt, cơ chế **pull_request_target** của GitHub Actions có ngữ cảnh quyền khác **pull_request**; nếu dùng để chạy code PR với secrets, ranh giới bảo mật có thể bị phá vỡ.
+**Do not use a workflow with write permissions and secrets to directly check out and execute code from an untrusted PR.** In particular, GitHub Actions' **pull_request_target** mechanism runs in a different permission context than **pull_request**; if used to execute PR code with secrets, the security boundary can be broken.
 
-Để kiểm soát merge, nên bật **protected branch**, required status checks, required reviewers/CODEOWNERS và chính sách thay đổi workflow. Những cài đặt này phải được quản trị trên repository; việc có một file YAML tên “production” không tự tạo approval gate.
+To control merges, enable **protected branches**, required status checks, required reviewers/CODEOWNERS, and workflow modification policies. These settings must be governed at the repository level; simply having a YAML file named “production” does not automatically create an approval gate.
 
-**Điều kiện bắt buộc:** production phải triển khai **một revision bất biến đã qua cổng review/test**, không tự checkout branch hay tag có thể thay đổi trong lúc workflow chạy.
+**Mandatory requirement:** production must deploy **an immutable revision that has passed review/test gates**, rather than dynamically checking out a mutable branch or tag while the workflow is running.
 
-## 3. Tổ chức repository sao cho từng bước dùng cùng một nguồn chuẩn
+## 3. Organizing the Repository So Every Step Uses the Same Source of Truth
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ~~~text
 repository/
@@ -105,27 +105,27 @@ repository/
         └── ...
 ~~~
 
-Phân biệt rõ ba nhóm dữ liệu:
+Clearly separate three groups of data:
 
-1. **Nguồn cấu hình và code**: playbooks, roles, templates, danh sách collection, phần inventory phù hợp lưu trong Git.
-2. **Đầu vào theo môi trường**: inventory staging/prod, giới hạn host, biến thông thường, Vault ciphertext và ID nguồn secret.
-3. **Bằng chứng thực thi**: commit SHA, CI job ID, version dependency, thời điểm kiểm tra, kết quả từng host, checksum cấu hình sau render.
+1. **Configuration source and code**: playbooks, roles, templates, collection lists, and appropriate inventory files stored in Git.
+2. **Environment-specific inputs**: staging/prod inventories, host limits, regular variables, Vault ciphertext, and secret source IDs.
+3. **Execution evidence**: commit SHA, CI job ID, dependency versions, check timestamps, per-host results, and rendered configuration checksums.
 
-**Không commit mật khẩu Vault, khóa SSH, cloud access key hoặc kubeconfig có token**. Nếu repository có encrypted Vault data, ciphertext vẫn cần phân quyền phù hợp và quá trình giải mã chỉ diễn ra trên runner được phép.
+**Do not commit Vault passwords, SSH keys, cloud access keys, or kubeconfigs containing tokens.** If the repository contains encrypted Vault data, the ciphertext still requires proper access control, and decryption must only occur on authorized runners.
 
-Một bộ quy ước được duy trì tốt sẽ giúp giảm “đúng trên laptop, sai ở CI”: dùng **FQCN** như **ansible.builtin.template**, giữ cấu trúc role nhất quán, cố định dependency, và tránh điều kiện ẩn phụ thuộc vào biến môi trường trên máy cá nhân.
+A well-maintained set of conventions helps reduce “works on my laptop, fails in CI”: use **FQCNs** such as **ansible.builtin.template**, keep role structures consistent, pin dependencies, and avoid hidden conditions dependent on local workstation environment variables.
 
-## 4. Kiểm soát toolchain trước khi xét logic playbook
+## 4. Controlling the Toolchain Before Evaluating Playbook Logic
 
-Ansible không phải một executable duy nhất. Kết quả có thể khác nhau khi phiên bản các thành phần đổi:
+Ansible is not a single executable. Behavior can differ when component versions change:
 
-- **ansible-core** điều khiển playbook, inventory, plugin và module built-in.
-- **Collections** cung cấp module/connection/lookup/role bên ngoài core.
-- **Python SDK** cần ở nơi module thực thi, đặc biệt với cloud API hoặc Kubernetes.
-- **ansible-lint, yamllint** và các công cụ test có version/quy tắc riêng.
-- **SSH client, Python interpreter, hệ điều hành runner** ảnh hưởng kết nối và dependency.
+- **ansible-core** controls playbook execution, inventories, plugins, and built-in modules.
+- **Collections** provide modules/connections/lookups/roles outside core.
+- **Python SDKs** are needed where modules execute, especially for cloud APIs or Kubernetes.
+- **ansible-lint, yamllint**, and test tools have their own versions and rule sets.
+- **SSH client, Python interpreter, and runner OS** affect connectivity and dependencies.
 
-Các yêu cầu phiên bản nên nằm trong file được review. Ví dụ **requirements.yml**:
+Version requirements should live in reviewed files. For example, **requirements.yml**:
 
 ~~~yaml
 ---
@@ -134,11 +134,11 @@ collections:
     version: "REPLACE_WITH_APPROVED_VERSION"
 ~~~
 
-**REPLACE_WITH_APPROVED_VERSION** là placeholder, chưa phải version hợp lệ để cài. Thay bằng phiên bản thực có trong registry/nguồn tin cậy, được kiểm thử cùng ansible-core. Nếu playbook chỉ dùng **ansible.builtin** và không cần collection ngoài, không phải thêm collection vô ích.
+**REPLACE_WITH_APPROVED_VERSION** is a placeholder, not a valid version to install. Replace it with an actual version from a trusted registry/source tested alongside ansible-core. If the playbook only uses **ansible.builtin** and requires no external collections, do not add unnecessary collections.
 
-Tương tự, file **requirements-ci.txt** cần pin các package Python của pipeline, ví dụ nhóm **ansible-core**, **ansible-lint**, **yamllint** và SDK cần thiết. Trong triển khai thật, có thể dùng lockfile, requirements có hash hoặc **Ansible Execution Environment** với image digest bất biến. Không mặc định môi trường trên production runner đã có đúng những phiên bản được kiểm thử trên PR.
+Similarly, **requirements-ci.txt** must pin the pipeline's Python packages, such as **ansible-core**, **ansible-lint**, **yamllint**, and required SDKs. In real deployments, you can use lockfiles, hashed requirements, or an **Ansible Execution Environment** with an immutable image digest. Do not assume the production runner already has the exact versions tested on the PR.
 
-Xem thông tin trước khi kiểm tra:
+Inspect environment information before running checks:
 
 ~~~bash
 ansible-playbook --version
@@ -147,36 +147,36 @@ ansible-doc -t module ansible.builtin.template
 python -m pip show ansible-core ansible-lint yamllint
 ~~~
 
-Trong CI, bảo quản thông tin version và commit SHA cùng job log. Nên pin phiên bản của cả **GitHub Actions bên thứ ba** tới commit SHA được duyệt trong quy trình thật; các tag phiên bản trong ví dụ bên dưới được dùng cho dễ đọc.
+In CI, preserve version details and the commit SHA alongside job logs. Third-party **GitHub Actions** should also be pinned to vetted commit SHAs in real workflows; version tags in the examples below are used for readability.
 
-## 5. Cổng PR thứ nhất: kiểm tra tĩnh, cú pháp và inventory thử nghiệm
+## 5. First PR Gate: Static Checks, Syntax, and Test Inventory
 
-Từ thư mục **ansible/**:
+From the **ansible/** directory:
 
 ~~~bash
-# File YAML và quy ước Ansible
+# YAML files and Ansible conventions
 yamllint .
 ansible-lint playbooks/site.yml
 
-# Kiểm tra cú pháp playbook với inventory test không chứa production secret
+# Playbook syntax check using a test inventory with no production secrets
 ansible-playbook -i inventories/test/hosts.yml \
   playbooks/site.yml --syntax-check
 
-# Xem phạm vi các host mẫu (không áp dụng thay đổi)
+# Preview sample target hosts (without applying changes)
 ansible-playbook -i inventories/test/hosts.yml \
   playbooks/site.yml --list-hosts
 ~~~
 
-Các công cụ kiểm tra có phạm vi khác nhau:
+Each inspection tool has a different scope:
 
-| Kiểm tra | Phát hiện được | Không chứng minh được |
+| Check | What It Detects | What It Does Not Prove |
 | --- | --- | --- |
-| **yamllint** | Lỗi cú pháp/định dạng YAML và một số quy tắc style | Tính đúng của logic module hoặc hành vi runtime |
-| **ansible-lint** | Một số anti-pattern và vi phạm rule Ansible | Role chạy đúng trên mọi OS và mọi loại host |
-| **--syntax-check** | Khả năng parse playbook, một số lỗi phân giải action/module | Có quyền truy cập, API sống, biến động sẽ luôn hợp lệ |
-| **--list-hosts** | Các host được chọn theo inventory/play pattern | Từng host có thật, có SSH và cấu hình đúng |
+| **yamllint** | YAML syntax/formatting errors and certain style rules | Correctness of module logic or runtime behavior |
+| **ansible-lint** | Certain anti-patterns and Ansible rule violations | That the role runs correctly on all OSes and host types |
+| **--syntax-check** | Playbook parseability, some action/module resolution errors | That access permissions exist, APIs are up, or dynamic variables are always valid |
+| **--list-hosts** | Hosts selected by inventory/play pattern | That each host actually exists, has SSH access, or is properly configured |
 
-Tệp inventory test nên cho phép phân giải các host/group cần thiết nhưng **không kết nối tới production**. Ví dụ:
+The test inventory file should allow resolving the necessary hosts/groups without **connecting to production**. For example:
 
 ~~~yaml
 # inventories/test/hosts.yml
@@ -189,24 +189,24 @@ all:
           ansible_connection: local
 ~~~
 
-Phải bảo đảm các task có tác dụng phụ chỉ được chạy trong test đã chuẩn bị. **--syntax-check** và **--list-hosts** chỉ giúp kiểm tra cấu trúc/phạm vi; chúng không đủ thay thế kiểm thử ở staging.
+Ensure tasks with side effects only run inside prepared test environments. **--syntax-check** and **--list-hosts** only verify structure and scope; they cannot replace testing in staging.
 
-### Kiểm tra roles và Jinja2
+### Checking Roles and Jinja2
 
-Nếu role có biến bắt buộc, thêm **meta/argument_specs.yml** để phát hiện thiếu biến/sai kiểu trên các phiên bản Ansible hỗ trợ. Các bài test có thể kiểm tra:
+If a role has required variables, add **meta/argument_specs.yml** to catch missing variables or wrong types on supported Ansible versions. Tests can verify:
 
-- Render template với nhiều bộ biến dev/staging/prod và xác thực cú pháp của file đầu ra.
-- Các giá trị mặc định từ **defaults/main.yml** và khả năng ghi đè được phép.
-- Các handler chỉ reload/restart khi cấu hình thực sự thay đổi.
-- Chạy lại playbook hai lần trên môi trường thử và xác nhận **idempotency** theo chính sách.
-- Các điều kiện **when**, **tags** và **include/import role** không vô tình bỏ qua task quan trọng.
-- Dependency ngoài như collections hoặc Python SDK có đủ trong image thực thi.
+- Rendering templates with multiple dev/staging/prod variable sets and validating the syntax of output files.
+- Default values from **defaults/main.yml** and permitted overrides.
+- Handlers only reloading/restarting when configuration actually changes.
+- Re-running the playbook twice in a test environment and confirming **idempotency** per policy.
+- **when** conditions, **tags**, and **include/import role** statements not accidentally skipping critical tasks.
+- External dependencies such as collections or Python SDKs being present in the execution image.
 
-Dữ liệu test phải là giá trị giả. Nếu cần secrets để thử đường đi nghiệp vụ, sử dụng credential riêng của môi trường test với quyền tối thiểu, không dùng production credential trong PR.
+Test data must use dummy values. If secrets are needed to exercise business paths, use dedicated test-environment credentials with least privilege—never use production credentials in PRs.
 
-## 6. GitHub Actions mẫu cho cổng PR
+## 6. Sample GitHub Actions Workflow for the PR Gate
 
-Đây là một workflow **tham khảo** đặt ở **.github/workflows/ansible-pr.yml**. Nó giả định repository có cấu trúc như mục 3 và hai file requirements đã được điền phiên bản hợp lệ. Workflow chỉ chạy kiểm tra tĩnh; không dùng credential production.
+This is a **reference** workflow placed at **.github/workflows/ansible-pr.yml**. It assumes the repository matches the structure in Section 3 and both requirements files have valid pinned versions filled in. The workflow only runs static checks and uses no production credentials.
 
 ~~~yaml
 name: Ansible pull request checks
@@ -260,31 +260,31 @@ jobs:
             playbooks/site.yml --list-hosts
 ~~~
 
-**Lưu ý khi đưa mẫu vào repository thật:**
+**Notes when adapting this sample to a real repository:**
 
-- Cấu hình **required status checks** và branch protection để PR chưa PASS không được merge. Workflow tự chạy không tự động tạo chính sách chặn merge.
-- Trong production, pin **actions/checkout**, **actions/setup-python** và các actions khác theo **commit SHA đã thẩm định**; các version tag trong ví dụ chỉ giúp dễ học.
-- Khi dùng **pull_request**, ưu tiên runner tách biệt và quyền read-only. Không cấp network route tới infrastructure production cho job này.
-- Nếu playbook chứa Vault-encrypted vars hoặc yêu cầu môi trường runtime đặc biệt, thiết kế **mock/test inventory** và test fixture không cần secrets. Không cung cấp Vault password production để làm cho syntax-check chạy qua.
-- Nếu repo chứa nhiều playbook/role, mở rộng lệnh test có chọn lọc hoặc chạy theo ma trận, không chỉ kiểm tra đúng một **site.yml**.
-- Dùng phiên bản Python tương thích với bộ ansible-core/SDK đã chọn; giá trị **3.12** ở đây chỉ là ví dụ, không cam kết mọi collection đều hỗ trợ.
+- Configure **required status checks** and branch protection so PRs that have not PASSED cannot be merged. A running workflow alone does not enforce a merge-blocking policy.
+- In production, pin **actions/checkout**, **actions/setup-python**, and other actions to **vetted commit SHAs**; version tags in the example are only for learning clarity.
+- When using **pull_request**, prefer isolated runners and read-only permissions. Do not grant network routes to production infrastructure to this job.
+- If playbooks contain Vault-encrypted vars or require special runtime environments, design **mock/test inventories** and test fixtures that do not require secrets. Do not supply production Vault passwords just to make syntax-check pass.
+- If the repository contains multiple playbooks/roles, expand test commands selectively or run a matrix rather than checking only **site.yml**.
+- Use a Python version compatible with the chosen ansible-core/SDK stack; **3.12** here is just an example and does not guarantee compatibility across all collections.
 
-Một PR hoàn tất giai đoạn này vẫn **chưa được phép triển khai production**. Cần review, merge vào revision được bảo vệ và kiểm tra động trên môi trường phù hợp.
+A PR completing this stage is **not yet authorized for production deployment**. It requires review, merging into a protected revision, and dynamic testing in an appropriate environment.
 
-## 7. Cổng thứ hai: kiểm tra giá trị hiệu lực và phạm vi host
+## 7. Second Gate: Validating Effective Values and Host Scope
 
-Giá trị Ansible sử dụng thực tế có thể đến từ **group_vars**, **host_vars**, play vars, role defaults, **vars_files** hoặc **-e/--extra-vars**. Một biến thay đổi ở mức host có thể ảnh hưởng một máy nhưng không ảnh hưởng máy khác. Do đó PR và deployment phải kiểm tra **môi trường + host + biến + baseline**.
+The actual values Ansible uses may come from **group_vars**, **host_vars**, play vars, role defaults, **vars_files**, or **-e/--extra-vars**. A variable overridden at the host level can affect one machine and not another. Therefore, PRs and deployments must validate **environment + host + variables + baseline**.
 
-Ví dụ **playbooks/preflight.yml**:
+Example **playbooks/preflight.yml**:
 
 ~~~yaml
 ---
-- name: Kiểm tra biến hiệu lực trước khi áp dụng
+- name: Validate effective variables before applying
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra môi trường và miền giá trị
+    - name: Verify environment and value domains
       ansible.builtin.assert:
         that:
           - expected_environment is defined
@@ -296,17 +296,17 @@ Ví dụ **playbooks/preflight.yml**:
           - app_tls_enabled is boolean
           - app_log_level in ['info', 'warn', 'error']
         fail_msg: >-
-          Host {{ inventory_hostname }} có biến hiệu lực
-          không khớp yêu cầu triển khai.
+          Host {{ inventory_hostname }} has effective variables
+          that do not match deployment requirements.
 
-    - name: Xác nhận profile cấu hình được phép
+    - name: Confirm approved configuration profile
       ansible.builtin.assert:
         that:
           - app_config_profile in ['standard', 'hardened']
-        fail_msg: Profile cấu hình không được phê duyệt.
+        fail_msg: Configuration profile is not approved.
 ~~~
 
-Với inventory production đã cấu hình đầy đủ:
+With a fully configured production inventory:
 
 ~~~bash
 ansible-playbook -i inventories/prod/hosts.yml \
@@ -314,22 +314,22 @@ ansible-playbook -i inventories/prod/hosts.yml \
   --extra-vars expected_environment=production
 ~~~
 
-**expected_environment** là mục tiêu được pipeline đặt, còn **deploy_environment** phải đến từ inventory/biến môi trường được review. Đừng lấy expected từ chính deploy_environment hoặc cùng nguồn có thể bị thay đổi ngoài ý muốn, vì khi đó kiểm tra sẽ mất ý nghĩa.
+**expected_environment** is the target set by the pipeline, while **deploy_environment** must come from the reviewed inventory/environment variables. Never derive expected from deploy_environment itself or from the same source that might be unintentionally altered, as that renders the check meaningless.
 
-Phép kiểm tra trên chỉ xem những biến có trong ngữ cảnh preflight. Nếu **site.yml** hoặc role dùng **include_vars, set_fact, vars_files** riêng, cần chạy kiểm tra tại chính điểm task dùng biến hoặc bảo đảm preflight chia sẻ hoàn toàn cùng nguồn, thứ tự và phạm vi biến. **ansible-inventory --host** giúp quan sát inventory hợp nhất nhưng không bảo đảm thấy được toàn bộ play/role vars.
+The check above only inspects variables present in the preflight context. If **site.yml** or a role uses its own **include_vars, set_fact, or vars_files**, run assertions at the exact point where tasks consume the variables, or ensure preflight shares the exact same variable sources, order, and scope. **ansible-inventory --host** helps inspect the merged inventory, but it does not guarantee visibility into all play/role variables.
 
-Với bí mật, chỉ kiểm tra rằng biến được nạp và có thể sử dụng; **không đưa plaintext Vault** vào bảng so sánh hoặc **debug**.
+For secrets, only verify that the variable is loaded and usable; **never put Vault plaintext** into comparison assertions or **debug** output.
 
-## 8. Cổng thứ ba: staging, check mode và hậu kiểm
+## 8. Third Gate: Staging, Check Mode, and Post-Deployment Verification
 
-Sau khi PR PASS, được review và merge vào nhánh được bảo vệ, pipeline có thể triển khai **revision đã chọn** lên staging. Đó là nơi xác minh tác động thực tế của playbook:
+Once a PR PASSES, is reviewed, and is merged into a protected branch, the pipeline can deploy the **selected revision** to staging. That is where the actual impact of the playbook is verified:
 
-1. **Kiểm tra lại host, inventory và revision**: bảo đảm staging job đang dùng đúng commit đã merge.
-2. **Chạy preflight**: kiểm tra biến hiệu lực, profile, quyền kết nối, dependency, secret source và giới hạn host.
-3. **Dự đoán thay đổi** bằng **--check** và, nếu được phép, **--diff** ở những task không chứa thông tin nhạy cảm.
-4. **Áp dụng thật trên staging** bằng cùng phiên bản role/collection và bộ biến đã kiểm tra.
-5. **Hậu kiểm**: service đang chạy, health/readiness thành công, ứng dụng/config đúng version, checksum và các chức năng quan trọng đạt.
-6. **Lưu bằng chứng** để production approval dựa trên kết quả cụ thể.
+1. **Re-verify hosts, inventory, and revision**: ensure the staging job is using the exact merged commit.
+2. **Run preflight**: validate effective variables, profiles, connection permissions, dependencies, secret sources, and host limits.
+3. **Preview changes** using **--check** and, where permitted, **--diff** on tasks containing no sensitive information.
+4. **Apply for real on staging** using the exact validated role/collection versions and variable set.
+5. **Post-check**: confirm services are running, health/readiness succeeds, application/config versions match, checksums match, and critical functions pass.
+6. **Preserve evidence** so production approval is based on concrete results.
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -346,31 +346,31 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/verify.yml
 ~~~
 
-**Check mode không phải bản sao chính xác của apply.** Một số module không hỗ trợ mô phỏng đầy đủ; một task phụ thuộc vào file mà task trước đó lẽ ra mới tạo có thể thất bại ở check mode; các lookup, custom plugins và command cần được xem xét. **--diff** có thể lộ nội dung cấu hình hoặc secret nên cần quy tắc **no_log** và giới hạn output.
+**Check mode is not an exact replica of apply.** Some modules do not fully support simulation; a task that depends on a file an earlier task would have created may fail in check mode; and lookups, custom plugins, and commands must be evaluated carefully. **--diff** can expose configuration contents or secrets, requiring **no_log** rules and output restrictions.
 
-### Hậu kiểm bằng module Ansible
+### Post-Deployment Verification with Ansible Modules
 
-Ví dụ **playbooks/verify.yml** dành cho ứng dụng trên Linux có dịch vụ **example-app.service** và endpoint trả JSON:
+Example **playbooks/verify.yml** for a Linux application with **example-app.service** and a JSON endpoint:
 
 ~~~yaml
 ---
-- name: Xác nhận trạng thái sau cấu hình
+- name: Verify post-configuration state
   hosts: web
   become: true
   gather_facts: false
 
   tasks:
-    - name: Đọc trạng thái service
+    - name: Read service status
       ansible.builtin.service_facts:
 
-    - name: Yêu cầu dịch vụ vẫn đang chạy
+    - name: Require service to be running
       ansible.builtin.assert:
         that:
           - "'example-app.service' in ansible_facts.services"
           - "ansible_facts.services['example-app.service'].state == 'running'"
-        fail_msg: Dịch vụ ứng dụng không running.
+        fail_msg: Application service is not running.
 
-    - name: Kiểm tra readiness qua localhost của host
+    - name: Check readiness via host localhost
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ app_port }}/ready"
         status_code: 200
@@ -383,34 +383,34 @@ Ví dụ **playbooks/verify.yml** dành cho ứng dụng trên Linux có dịch 
       delay: 3
       changed_when: false
 
-    - name: Xác nhận đúng release sau triển khai
+    - name: Confirm expected release after deployment
       ansible.builtin.assert:
         that:
           - readiness.json is defined
           - readiness.json.status | default('') == 'ok'
           - readiness.json.version | default('') == expected_app_release
-        fail_msg: Health hoặc version runtime không đạt yêu cầu.
+        fail_msg: Runtime health or version does not meet requirements.
 ~~~
 
-**expected_app_release** phải đến từ metadata bản phát hành đáng tin cậy; không nên lấy chính version mà endpoint vừa trả về để tạo kỳ vọng. Nếu ứng dụng không có endpoint version, dùng checksum package/image digest hoặc cơ chế nhận diện release khác.
+**expected_app_release** must come from trusted release metadata; do not take the version returned by the endpoint itself as the expectation. If the application has no version endpoint, use package checksums, image digests, or another release identification mechanism.
 
-Đoạn này là mẫu cho hệ thống có endpoint JSON **status=ok** và **version**. Cần điều chỉnh cho ứng dụng thật; một HTTP 200 trả từ load balancer chung chưa chứng minh rằng từng host riêng biệt đang chạy đúng version.
+This snippet is a template for systems with a JSON endpoint returning **status=ok** and **version**. Adapt it to your actual application; an HTTP 200 returned from a shared load balancer does not prove that each individual host is running the correct version.
 
-## 9. Cổng production: approvals, quyền runner và triển khai canary
+## 9. Production Gate: Approvals, Runner Permissions, and Canary Rollout
 
-Khi staging thành công, production job có thể được mở sau một bước phê duyệt. Những điều kiện nên bắt buộc:
+When staging succeeds, the production job can proceed after an approval step. Mandatory conditions should include:
 
-- **Branch/revision:** chỉ deploy commit đã qua PR checks và merge vào nhánh được bảo vệ.
-- **Approval:** người có trách nhiệm xét rủi ro, phạm vi, kết quả staging và kế hoạch phục hồi.
-- **Runner:** dành riêng cho production, cách ly với PR, có kết nối đúng phạm vi và logging được kiểm soát.
-- **Identity:** SSH/cloud credential quyền tối thiểu; Vault key được cấp riêng cho production.
-- **Host scope:** kiểm tra **--list-hosts**, áp dụng trước cho nhóm canary, không đánh đồng tên inventory với địa chỉ kết nối.
-- **Rollback:** bản cấu hình/release trước đã biết tốt và quy trình khôi phục đã được thử.
-- **Concurrency:** tránh hai lượt deploy đồng thời thao tác lên cùng nhóm host.
+- **Branch/revision:** deploy only commits that passed PR checks and merged into a protected branch.
+- **Approval:** responsible reviewers assess risk, scope, staging results, and the recovery plan.
+- **Runner:** dedicated to production, isolated from PRs, with properly scoped connectivity and controlled logging.
+- **Identity:** least-privilege SSH/cloud credentials; Vault keys provisioned specifically for production.
+- **Host scope:** verify with **--list-hosts**, apply to the canary group first, and do not conflate inventory names with connection addresses.
+- **Rollback:** a known-good previous configuration/release and a tested recovery procedure.
+- **Concurrency:** prevent two concurrent deployments from modifying the same host group.
 
-### Mẫu GitHub Actions staging → production
+### Sample GitHub Actions Staging → Production Workflow
 
-Workflow **.github/workflows/ansible-release.yml** sau chỉ minh họa cấu trúc. Nó giả định repository có các playbook **site.yml**, **preflight.yml**, **verify.yml**, inventory staging/prod, requirements đã pin và runner đã được cấp credential theo chính sách. Các label runner **ansible-staging**, **ansible-prod** phải tồn tại trong tổ chức.
+The **.github/workflows/ansible-release.yml** workflow below only illustrates structure. It assumes the repository has **site.yml**, **preflight.yml**, and **verify.yml** playbooks, staging/prod inventories, pinned requirements, and runners provisioned with credentials according to policy. Runner labels **ansible-staging** and **ansible-prod** must exist in the organization.
 
 ~~~yaml
 name: Ansible staging and production rollout
@@ -510,24 +510,24 @@ jobs:
             playbooks/verify.yml --limit web_regular
 ~~~
 
-### Những thiết lập không nằm trong file mẫu
+### Settings Not Included in the Sample File
 
-**environment: production không tự bật phê duyệt.** Repository/organization phải cấu hình **environment protection rules**, như **required reviewers**, giới hạn branch/tag được deploy và cơ chế phân quyền secrets phù hợp. Nếu không có protection rules, job production có thể chạy ngay khi staging PASS.
+**`environment: production` does not automatically enable approvals.** The repository/organization must configure **environment protection rules**, such as **required reviewers**, allowed deployment branches/tags, and appropriate secret scoping. Without protection rules, the production job can start immediately after staging PASSES.
 
-Một bản triển khai thực còn cần:
+A real deployment also requires:
 
-- Runner **ansible-prod** có thể SSH đến host production, hoặc kết nối API phù hợp; không cấp đường mạng này cho PR runner.
-- Nguồn Vault password/SSH key/API token được cấp cho production job từ secret manager hoặc GitHub environment secrets sau khi job được cho phép; không hardcode vào workflow.
-- Group **web_canary** và **web_regular** phải tồn tại trong inventory production, cùng thuộc nhóm **web** mà các playbook nhắm đến.
-- Các bước deploy và verify phải dùng cùng **release metadata**; mẫu chưa chỉ định API/version cụ thể của ứng dụng.
-- Pipeline phải xác minh toolchain của cả PR/staging/production tương thích; việc tự cài package mới nhất mỗi lần không bảo đảm lặp lại được.
-- Bằng chứng CI được giữ lại dưới quyền phù hợp và không chứa secrets; nếu cần bản manifest audit bền vững, bổ sung bước lưu artifact có kiểm soát.
-- Job cần policy **timeout**, locking và xử lý runner hủy/lỗi, tránh trạng thái đang đổi cấu hình bị để dở.
-- Các actions bên thứ ba nên được pin bằng full SHA đáng tin cậy; trong ví dụ dùng version tags để dễ hiểu cú pháp.
+- The **ansible-prod** runner must be able to SSH to production hosts or connect to appropriate APIs; never grant this network path to PR runners.
+- Vault passwords, SSH keys, and API tokens must be supplied to the production job from a secret manager or GitHub environment secrets after the job is authorized; never hardcode them in the workflow.
+- Groups **web_canary** and **web_regular** must exist in the production inventory as children of the **web** group targeted by the playbooks.
+- Deploy and verify steps must share the same **release metadata**; the sample does not specify a concrete application API/version source.
+- The pipeline must ensure toolchain compatibility across PR, staging, and production; installing the latest package dynamically each run does not guarantee reproducibility.
+- CI evidence must be retained under proper access controls without secrets; if a persistent audit manifest is needed, add a controlled artifact-storage step.
+- Jobs need **timeout** policies, locking, and cancellation/failure handling so configuration changes are not left half-applied.
+- Third-party actions should be pinned by trusted full commit SHA; version tags are used in the example for syntax readability.
 
-### Inventory production chia canary và nhóm còn lại
+### Production Inventory Splitting Canary and Remaining Hosts
 
-Ví dụ:
+Example:
 
 ~~~yaml
 # inventories/prod/hosts.yml
@@ -548,24 +548,24 @@ all:
               ansible_host: 192.0.2.23
 ~~~
 
-Các địa chỉ 192.0.2.x chỉ dùng cho tài liệu. **--limit web_canary** chỉ chọn host canary; **--limit web_regular** chỉ chọn nhóm còn lại. Cần chạy **--list-hosts** với cả hai giới hạn trước khi apply trong môi trường thật, để xác nhận không có host bị bỏ sót hoặc nằm trong hai nhóm ngoài ý muốn.
+Addresses in 192.0.2.x are for documentation only. **--limit web_canary** selects only canary hosts; **--limit web_regular** selects only the remaining group. Run **--list-hosts** with both limits before applying in a real environment to confirm no hosts are omitted or accidentally included in both groups.
 
-Khi triển khai hàng chục hay hàng trăm host, có thể dùng **serial**, **max_fail_percentage**, health checks và batch size phù hợp. Không nên mở rộng batch tiếp theo chỉ vì playbook trước trả exit code 0; phải kiểm tra kết quả hậu triển khai của nhóm vừa thay đổi.
+When deploying to dozens or hundreds of hosts, use **serial**, **max_fail_percentage**, health checks, and appropriate batch sizes. Do not proceed to the next batch merely because the previous playbook returned exit code 0; verify post-deployment results for the group just updated.
 
-## 10. Đảm bảo cùng commit và cùng giá trị cấu hình đi suốt pipeline
+## 10. Ensuring the Same Commit and Configuration Values Flow Through the Pipeline
 
-Một rủi ro CI/CD là **time-of-check/time-of-use**: PR được kiểm tra ở commit A nhưng deployment lại lấy branch mới hơn ở commit B, hoặc role/collection đã được nâng phiên bản sau bước staging.
+A classic CI/CD risk is **time-of-check/time-of-use**: the PR was tested at commit A, but deployment pulls a newer commit B from the branch, or a role/collection was upgraded after the staging step.
 
-Các biện pháp chính:
+Key mitigations:
 
-1. **Gắn mọi kết quả với commit SHA thực**, không chỉ branch name hoặc PR number.
-2. **Checkout đúng revision của workflow/release** trong mọi job; không checkout tự do một branch khác.
-3. **Pin dependencies** theo version/lockfile hoặc digest execution environment.
-4. **Sử dụng inventory, nhóm biến, secret version và extra vars đã được phê duyệt**; khi thay nguồn phải chạy lại các gate cần thiết.
-5. **Ghi vào manifest** cả git commit của cấu hình, app artifact/version, phiên bản toolchain và kết quả hậu kiểm.
-6. **Giữ thứ tự rollout** theo environment/batch; không để hai pipeline production ghi đồng thời.
+1. **Bind all results to the exact commit SHA**, not just a branch name or PR number.
+2. **Check out the exact workflow/release revision** in every job; never freely check out another branch.
+3. **Pin dependencies** via version/lockfile or execution environment digest.
+4. **Use approved inventories, variable groups, secret versions, and extra vars**; when any source changes, re-run the required gates.
+5. **Record in the manifest** the configuration Git commit, app artifact/version, toolchain versions, and post-check results.
+6. **Maintain rollout ordering** by environment/batch; never allow two production pipelines to write concurrently.
 
-Ví dụ dữ liệu manifest không chứa bí mật:
+Example non-secret manifest data:
 
 ~~~yaml
 ---
@@ -584,25 +584,25 @@ verification:
   production: passed
 ~~~
 
-Các giá trị dạng **REPLACE_WITH...**, hash và release trong ví dụ chưa được xác minh, chỉ mô tả cấu trúc. Trong pipeline thực, lấy commit từ checkout, phiên bản từ toolchain, release từ artifact đã ký/được duyệt và dữ liệu kiểm tra từ job thực thi. Không ghi **passed** trước khi hậu kiểm hoàn thành.
+Values like **REPLACE_WITH...**, hashes, and releases in the example are unverified placeholders illustrating structure only. In a real pipeline, capture the commit from checkout, versions from the toolchain, the release from signed/approved artifacts, and verification data from actual job execution. Never record **passed** before post-checks complete.
 
-Một commit Git của playbook có thể render thành nhiều file khác nhau theo từng host do **group_vars**, **host_vars**, Vault và facts. Nếu cần truy vết nội dung cấu hình thực sự trên máy, bổ sung **checksum file được quản lý theo host**, không đồng nhất Git commit với checksum của file sau render.
+A single playbook Git commit can render different files on different hosts due to **group_vars**, **host_vars**, Vault, and facts. If you need to trace the actual configuration content on machines, add **per-host managed file checksums**, rather than equating the Git commit with the rendered file checksum.
 
-## 11. Quản lý Vault, secrets và quyền truy cập trên CI
+## 11. Managing Vault, Secrets, and Access Permissions in CI
 
-Secrets thường gồm mật khẩu Vault, SSH private keys, cloud credentials, kubeconfig, mật khẩu ứng dụng và API tokens. Cần phân tách:
+Secrets typically include Vault passwords, SSH private keys, cloud credentials, kubeconfigs, application passwords, and API tokens. Separate them clearly:
 
-| Dữ liệu | Có thể xuất hiện ở PR job? | Cấp vào đâu? |
+| Data | Can It Appear in a PR Job? | Where Should It Be Provided? |
 | --- | --- | --- |
-| YAML/playbook/role đã review | Có | Repository |
-| Ciphertext Ansible Vault | Có thể, theo quyền repo | Repository riêng phù hợp |
-| Mật khẩu Vault production | Không | Production runner/secret manager sau approval |
-| SSH key production | Không | Runner/job có quyền truy cập giới hạn |
-| Mật khẩu test giả | Có, nếu là dữ liệu vô hại | Test fixture |
-| Token staging | Chỉ job staging được phép | Staging secret source |
-| Metadata release không nhạy cảm | Có | Manifest có kiểm soát |
+| Reviewed YAML/playbook/role | Yes | Repository |
+| Ansible Vault ciphertext | Potentially, per repo permissions | Appropriately scoped repository |
+| Production Vault password | No | Production runner/secret manager after approval |
+| Production SSH key | No | Runner/job with restricted access |
+| Dummy test password | Yes, if harmless data | Test fixture |
+| Staging token | Only authorized staging jobs | Staging secret source |
+| Non-sensitive release metadata | Yes | Controlled manifest |
 
-Khi dùng **ansible-vault**, có thể cung cấp nguồn khóa qua **--vault-id** trỏ đến file/script được quản lý an toàn, hoặc tích hợp secret manager:
+When using **ansible-vault**, supply the key source via **--vault-id** pointing to a securely managed file/script, or integrate a secret manager:
 
 ~~~bash
 ansible-playbook -i inventories/prod/hosts.yml \
@@ -610,101 +610,101 @@ ansible-playbook -i inventories/prod/hosts.yml \
   --vault-id prod@/run/secrets/ansible-vault-prod
 ~~~
 
-Đường dẫn **/run/secrets/ansible-vault-prod** chỉ minh họa một nguồn khóa đã được runner chuẩn bị và giới hạn quyền; không phải file tự tồn tại trên mọi hệ thống. Tránh đưa mật khẩu thật trong command-line argument, log, biến không được bảo vệ hoặc repository.
+The path **/run/secrets/ansible-vault-prod** merely illustrates a key source prepared by the runner with restricted permissions; it is not a file that exists automatically on every system. Avoid putting real passwords in command-line arguments, logs, unprotected variables, or the repository.
 
-Dùng **no_log: true** ở task xử lý secrets; không in **hostvars**, stdout module hoặc toàn bộ JSON result chứa password/token. **--diff** có thể chứa nội dung template nhạy cảm, nên chỉ bật khi đã phân loại được dữ liệu và task phù hợp. Vault chỉ mã hóa dữ liệu lúc lưu trữ; một file cấu hình đích vẫn có thể chứa password dạng rõ mà ứng dụng cần sử dụng.
+Use **no_log: true** on tasks handling secrets; do not print **hostvars**, module stdout, or full JSON results containing passwords/tokens. **--diff** can expose sensitive template content, so only enable it when data and tasks have been properly classified. Vault only encrypts data at rest; a rendered target config file may still contain plaintext passwords required by the application.
 
-**Quyền tối thiểu** cũng áp dụng cho CI: production runner cần quyền thực hiện những module thật sự được playbook yêu cầu, nhưng không cần quyền quản trị mọi host/account. Lệnh chạy với **become: true** phải được review và thu hẹp đúng task/host.
+**Least privilege** applies to CI as well: the production runner needs permissions to run the modules the playbook actually requires, not administrative privileges across every host/account. Tasks using **become: true** must be reviewed and scoped to the appropriate tasks/hosts.
 
-## 12. Fail-fast, retry, rollback và bằng chứng thất bại
+## 12. Fail-Fast, Retries, Rollback, and Failure Evidence
 
-### Fail-fast và retry
+### Fail-Fast and Retries
 
-Khi một cổng không đạt, pipeline phải dừng ở trạng thái **FAILED**:
+When a gate fails, the pipeline must stop in a **FAILED** state:
 
-- **Lint/syntax FAIL:** sửa PR.
-- **Staging FAIL:** không xin approval production.
-- **Check mode hoặc preflight bất thường:** điều tra trước apply, không tự bỏ qua lỗi vì “chỉ là check”.
-- **Canary FAIL:** không mở rộng sang nhóm còn lại.
-- **Một batch FAIL:** dừng các batch tiếp theo, bảo toàn bằng chứng.
-- **Cleanup/test lab FAIL:** giữ trạng thái lỗi và báo tài nguyên cần dọn thủ công.
+- **Lint/syntax FAIL:** fix the PR.
+- **Staging FAIL:** do not request production approval.
+- **Abnormal check mode or preflight:** investigate before applying; never ignore errors as “just a check.”
+- **Canary FAIL:** do not expand to the remaining group.
+- **A batch FAILs:** halt subsequent batches and preserve evidence.
+- **Test lab cleanup FAIL:** keep the error state and report resources requiring manual cleanup.
 
-Với health check có thể dùng **until/retries/delay** để chờ ứng dụng warm-up, nhưng phải có giới hạn rõ. Không thêm **ignore_errors: true** vào những điều kiện bắt buộc để làm pipeline thành công giả. Cũng cần xem **rescue/always**: một **rescue** có thể ghi báo cáo lỗi, nhưng vẫn phải giữ tín hiệu thất bại cho pipeline nếu yêu cầu rollback hoặc dừng rollout.
+For health checks, **until/retries/delay** can wait for application warm-up, but with clear bounds. Do not add **ignore_errors: true** to mandatory checks to fake pipeline success. Also watch **rescue/always**: a **rescue** block can log an error report, but must still preserve the failure signal for the pipeline if a rollback or rollout halt is required.
 
-### Rollback không đồng nghĩa chạy lại playbook với commit cũ
+### Rollback Is Not Simply Re-Running the Playbook on an Old Commit
 
-Trước production, lưu:
+Before production, save:
 
-- App release/artifact trước đó đã biết hoạt động tốt.
-- Config commit, inventory revision, biến không bí mật và nguồn secret version tương ứng.
-- Backup hoặc checksum của những file sẽ bị thay đổi.
-- Kế hoạch xử lý stateful resources như database migrations, certificates và network policy.
-- Cách truy cập khẩn cấp nếu playbook đổi SSH, sudo, firewall hoặc routing.
-- Điều kiện hậu kiểm sau rollback.
+- The previous known-good app release/artifact.
+- The corresponding config commit, inventory revision, non-secret variables, and secret version source.
+- Backups or checksums of files about to be modified.
+- A plan for stateful resources such as database migrations, certificates, and network policies.
+- Emergency access paths if the playbook modifies SSH, sudo, firewall, or routing.
+- Post-rollback verification criteria.
 
-Một bản ứng dụng cũ có thể **không còn tương thích database schema mới**. Do đó rollback cần được chuẩn bị và thử trên staging; không giả định rằng Git revert luôn khôi phục được hệ thống.
+An older application version may **no longer be compatible with a new database schema**. Therefore, rollbacks must be prepared and tested in staging; never assume a Git revert can always restore the system.
 
-### Bằng chứng tối thiểu của một lượt chạy
+### Minimum Evidence for a Run
 
-| Mục | Thông tin nên lưu |
+| Item | Information to Retain |
 | --- | --- |
-| Lý do | PR/issue/change request |
+| Reason | PR/issue/change request |
 | Revision | Git SHA, artifact version/digest, role/collection versions |
-| Phạm vi | Environment, inventory, host và batch |
-| Quyền | ID runner, principal hoặc credential source, không ghi secret |
-| Preflight | Kết quả vars/inventory/schema, check mode trong phạm vi hỗ trợ |
-| Apply | Exit code, thay đổi theo task, host lỗi |
+| Scope | Environment, inventory, hosts, and batches |
+| Permissions | Runner ID, principal or credential source, without recording secrets |
+| Preflight | Vars/inventory/schema results, check mode where supported |
+| Apply | Exit code, per-task changes, failed hosts |
 | Verify | Health, readiness, version, checksum/drift |
-| Kết luận | Passed, failed, rolled-back hoặc needs-manual-action |
+| Conclusion | Passed, failed, rolled-back, or needs-manual-action |
 
-Để báo cáo có giá trị kiểm toán, nên lưu artifact ở hệ thống có phân quyền, retention và khả năng tra cứu theo deployment ID. Manifest trên host chỉ phản ánh thời điểm kiểm tra: nếu có thay đổi thủ công sau đó, cần chạy lại drift detection hoặc post-check để xác nhận trạng thái hiện tại.
+For audit value, store artifacts in a system with access control, retention, and lookup by deployment ID. A manifest on a host only reflects the point in time it was checked: if manual changes happen afterward, re-run drift detection or post-checks to confirm the current state.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Sai sót | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| PR job được cấp credential production | Mã chưa tin cậy có thể chiếm secrets hoặc sửa hạ tầng | Chạy PR trên runner cách ly, read-only, không có prod secrets |
-| CI chỉ chạy **yamllint** | YAML đúng nhưng playbook/module sai | Bổ sung ansible-lint, syntax, dependency và test |
-| Không pin collection và SDK | PR PASS nhưng runner production chạy hành vi khác | Dùng lockfile/execution environment và ma trận tương thích |
-| Chỉ xem inventory mà bỏ qua play vars/extra vars | Sai giá trị hiệu lực trên host thật | Assert trong đúng ngữ cảnh task triển khai |
-| **--check** được coi như triển khai thử tuyệt đối | Bỏ sót side effects hoặc task không mô phỏng | Thử staging và kiểm tra module hỗ trợ |
-| **environment: production** nhưng chưa cấu hình required reviewers | Production job chạy ngay sau staging | Cấu hình protection rules và branch restrictions |
-| Gọi URL health chung sau canary | Proxy có thể trả 200 từ host khác | Hậu kiểm trực tiếp từng host và thử luồng qua LB riêng |
-| Deploy trên branch động thay vì commit đã qua test | Code được áp dụng khác code đã review | Chốt SHA, deps và metadata qua toàn bộ gate |
-| Cả hai workflow cùng đổi production | Tranh chấp và trạng thái không nhất quán | Lock/concurrency, theo dõi rollout |
-| File diff hoặc stdout lộ password | Rò rỉ credential qua CI artifact | Vault, no_log, giới hạn diff và quyền truy cập |
-| Sửa lỗi bằng **ignore_errors** | Rollout tiếp tục trên hệ thống chưa đạt | Giữ exit code lỗi và cổng hậu kiểm |
-| Rollback không có phiên bản dữ liệu hoặc cấu hình cũ | Không thể phục hồi đúng trạng thái | Lưu manifest/baseline, thử rollback trước |
-| Playbook chạy thành công được tính là deploy thành công | Dịch vụ có thể sai version hoặc không sẵn sàng | Health, version, checksum và smoke test sau apply |
+| PR job granted production credentials | Untrusted code can steal secrets or modify infrastructure | Run PRs on isolated, read-only runners with no prod secrets |
+| CI runs only **yamllint** | YAML is valid but playbook/modules are wrong | Add ansible-lint, syntax, dependency, and functional tests |
+| Collections and SDKs unpinned | PR PASSES but production runner behaves differently | Use lockfiles/execution environments and compatibility matrices |
+| Inspecting only inventory, ignoring play/extra vars | Wrong effective values on real hosts | Assert inside the exact deployment task context |
+| Treating **--check** as an absolute dry run | Side effects or unsimulated tasks are missed | Test in staging and verify module check-mode support |
+| **environment: production** without required reviewers configured | Production job runs immediately after staging | Configure protection rules and branch restrictions |
+| Calling a shared health URL after canary | Proxy may return 200 from another host | Post-check each host directly and test the path via isolated LB checks |
+| Deploying a mutable branch instead of a tested commit | Applied code differs from reviewed code | Pin SHA, deps, and metadata across all gates |
+| Two workflows modifying production concurrently | Contention and inconsistent state | Locking/concurrency controls, rollout tracking |
+| Diff output or stdout exposes passwords | Credential leak via CI artifacts | Vault, no_log, diff restrictions, and access controls |
+| Masking errors with **ignore_errors** | Rollout continues on a broken system | Preserve failure exit codes and post-check gates |
+| Rollback lacks previous data or config versions | Cannot restore proper state | Save manifest/baseline and test rollback beforehand |
+| Treating playbook success as deployment success | Service may run wrong version or be unready | Run health, version, checksum, and smoke tests after apply |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài 1 – Phân loại cổng.** Có một PR sửa **roles/web_app/templates/app.conf.j2**. Liệt kê ít nhất năm phép kiểm tra nên xảy ra trước khi merge và ba phép kiểm tra chỉ có ý nghĩa khi áp dụng trên staging hoặc production.
+**Exercise 1 – Gate Classification.** A PR modifies **roles/web_app/templates/app.conf.j2**. List at least five checks that should happen before merge and three checks that only make sense when applied to staging or production.
 
-**Bài 2 – Thiết kế workflow bảo mật.** Một GitHub Actions PR workflow đang chạy trên self-hosted runner có SSH đến toàn bộ production. Giải thích rủi ro và thiết kế lại runner, permissions và secrets để PR vẫn được lint/syntax-check.
+**Exercise 2 – Secure Workflow Design.** A GitHub Actions PR workflow runs on a self-hosted runner with SSH access to all of production. Explain the risks and redesign the runners, permissions, and secrets so PRs can still be linted and syntax-checked.
 
-**Bài 3 – Phân tích precedence.** Inventory prod đặt **app_port: 8443**, nhưng pipeline truyền **--extra-vars '{"app_port": 8080}'**. Dự đoán giá trị task dùng, cách preflight nên phát hiện và vì sao **ansible-inventory --host** không phải toàn bộ bằng chứng.
+**Exercise 3 – Precedence Analysis.** The prod inventory sets **app_port: 8443**, but the pipeline passes **--extra-vars '{"app_port": 8080}'**. Predict the value tasks will use, how preflight should detect it, and why **ansible-inventory --host** is not complete evidence.
 
-**Bài 4 – Kiểm tra giới hạn check mode.** Một playbook tạo file rồi chạy command phụ thuộc file đó. **--check** báo lỗi nhưng apply trên staging thành công. Phân tích nguyên nhân và đề xuất thiết kế task kiểm tra, test và hậu kiểm đáng tin cậy.
+**Exercise 4 – Check Mode Limitations.** A playbook creates a file and then runs a command depending on that file. **--check** fails, yet applying on staging succeeds. Analyze the cause and propose reliable validation, test, and post-check task designs.
 
-**Bài 5 – Gate production.** Xây dựng workflow có hai job staging và production; production phụ thuộc staging và cần required reviewer. Giải thích vì sao chỉ viết **environment: production** trong YAML chưa đủ.
+**Exercise 5 – Production Gate.** Build a workflow with two jobs, staging and production; production depends on staging and requires a required reviewer. Explain why writing **environment: production** in YAML alone is insufficient.
 
-**Bài 6 – Canary và batch.** Inventory có hai host canary và 20 host còn lại. Đề xuất giới hạn host, giá trị **serial** và điều kiện dừng sau mỗi batch. Nêu những phép xác nhận cần chạy trên từng host trước khi mở rộng.
+**Exercise 6 – Canary and Batching.** An inventory has two canary hosts and 20 remaining hosts. Propose host limits, a **serial** value, and stop conditions after each batch. State the verifications to run on each host before expanding.
 
-**Bài 7 – Truy vết phiên bản.** Một pipeline ghi Git config commit nhưng không ghi phiên bản role/collection hoặc checksum file sau render. Hãy mô tả hai tình huống cùng commit vẫn cho cấu hình khác nhau, rồi thiết kế manifest đầy đủ hơn.
+**Exercise 7 – Version Traceability.** A pipeline records the Git config commit but omits role/collection versions and rendered file checksums. Describe two scenarios where the same commit produces different configurations, then design a more complete manifest.
 
-**Bài 8 – Sự cố và rollback.** Sau khi apply canary, playbook trả exit code 0 nhưng readiness HTTP 503. Hãy xác định trạng thái job nên là gì, cách lưu báo cáo lỗi, thời điểm rollback phù hợp và vì sao không được tiếp tục rollout.
+**Exercise 8 – Incident and Rollback.** After canary apply, the playbook returns exit code 0, but readiness returns HTTP 503. Determine what the job status should be, how to store the failure report, the appropriate timing for rollback, and why rollout must not continue.
 
-**Bài 9 – Secrets.** Một developer thêm **debug: var=hostvars[inventory_hostname]** vào verify playbook để điều tra production. Hãy đề xuất cách thay thế bằng assert/health check có **no_log** và dữ liệu chẩn đoán đã được lọc.
+**Exercise 9 – Secrets.** A developer adds **debug: var=hostvars[inventory_hostname]** to the verify playbook to troubleshoot production. Propose an alternative using assertions/health checks with **no_log** and sanitized diagnostic data.
 
-## 15. Nguyên tắc đưa vào vận hành
+## 15. Operational Principles
 
-- **PR kiểm tra code không tin cậy:** lint, syntax, test, dependency và inventory giả, không sử dụng credential production.
-- **Merge là một cổng quản trị:** required checks và review trên branch được bảo vệ, bảo đảm revision triển khai đã được phê duyệt.
-- **Staging kiểm tra hành vi thực:** preflight, check mode trong phạm vi hỗ trợ, apply và hậu kiểm.
-- **Production cần approval và runner quyền tối thiểu:** dùng đúng commit, toolchain, inventory, secret source và cấu hình đã được kiểm tra.
-- **Canary trước, mở rộng sau:** hậu kiểm trực tiếp từng host/nhóm, dừng nếu dịch vụ, version hoặc cấu hình không đạt.
-- **Giữ bằng chứng và phương án rollback:** commit SHA, versions, host scope, manifest, health, checksum, trạng thái lỗi và cách phục hồi.
-- **Không đánh đồng PLAY RECAP với thành công nghiệp vụ:** chỉ công bố thành công khi các điều kiện chấp nhận sau triển khai đều đạt.
+- **PRs validate untrusted code:** lint, syntax, tests, dependencies, and mock inventory—never using production credentials.
+- **Merging is a governance gate:** required checks and reviews on protected branches ensure the deployed revision is approved.
+- **Staging verifies real behavior:** preflight, check mode where supported, apply, and post-checks.
+- **Production requires approval and least-privilege runners:** use the exact verified commit, toolchain, inventory, secret source, and configuration.
+- **Canary first, expand later:** post-check each host/group directly, stopping if service, version, or configuration fails.
+- **Keep evidence and a rollback plan:** commit SHA, versions, host scope, manifest, health, checksums, failure state, and recovery procedures.
+- **Never equate PLAY RECAP with business success:** only declare success when all post-deployment acceptance criteria pass.
 
-Một chuỗi CI/CD Ansible tốt biến thay đổi cấu hình từ thao tác thủ công khó truy vết thành quy trình có kiểm tra, phê duyệt, triển khai từng bước và bằng chứng rõ ràng. Càng nhiều host và môi trường, việc phân tách quyền, kiểm tra giá trị hiệu lực và xác minh sau áp dụng càng quan trọng để bảo đảm vận hành nhất quán.
+A solid Ansible CI/CD chain transforms configuration changes from untraceable manual operations into a process with validation, approval, phased rollout, and clear evidence. The more hosts and environments involved, the more critical privilege separation, effective-value checks, and post-apply verification become for consistent operations.

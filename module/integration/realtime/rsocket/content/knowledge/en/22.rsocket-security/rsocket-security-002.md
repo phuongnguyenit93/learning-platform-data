@@ -1,49 +1,49 @@
-# Bảo vệ truyền tải bằng TLS, WSS và kiểm tra chứng chỉ
+# Protecting Transport with TLS, WSS, and Certificate Verification
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-RSocket truyền dữ liệu trên các byte-stream transport như TCP và WebSocket. Nếu kết nối đi qua mạng không tin cậy, cần mã hóa và xác thực peer ở tầng transport. Với TCP, có thể bọc kết nối bằng TLS. Với WebSocket, dùng WebSocket Secure (WSS), tức WebSocket chạy trên TLS.
+RSocket transmits data over byte-stream transports such as TCP and WebSocket. If a connection traverses an untrusted network, the transport layer must encrypt traffic and authenticate peers. For TCP, you can wrap the connection with TLS. For WebSocket, use WebSocket Secure (WSS), which is WebSocket running over TLS.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt RSocket TCP có TLS với RSocket chạy trên WSS.
-- Giải thích TLS handshake diễn ra trước RSocket SETUP như thế nào.
-- Cấu hình chứng chỉ và private key cho RSocket server bằng Spring Boot.
-- Cấu hình WSS cho server WebFlux tích hợp và server WebSocket độc lập.
-- Cấu hình client tin cậy CA và kiểm tra hostname/SAN.
-- Giải thích SNI, certificate chain, trust store và mutual TLS (mTLS).
-- Kiểm tra chứng chỉ bằng OpenSSL và xử lý lỗi handshake thường gặp.
-- Lập kế hoạch gia hạn, xoay vòng chứng chỉ và bảo vệ private key.
+- Distinguish RSocket TCP with TLS from RSocket running over WSS.
+- Explain how the TLS handshake occurs before RSocket `SETUP`.
+- Configure certificates and private keys for an RSocket server with Spring Boot.
+- Configure WSS for an integrated WebFlux server and a standalone WebSocket server.
+- Configure clients to trust a CA and verify hostname/SAN.
+- Explain SNI, certificate chains, trust stores, and mutual TLS (mTLS).
+- Inspect certificates with OpenSSL and troubleshoot common handshake errors.
+- Plan certificate renewal, rotation, and private key protection.
 
-## TLS bảo vệ lớp nào trong RSocket?
+## Which Layer Does TLS Protect in RSocket?
 
-RSocket là giao thức ứng dụng. Nó định nghĩa SETUP, request-response, fire-and-forget, stream, channel, metadata, backpressure và các frame khác. TCP hoặc WebSocket là transport mang byte của RSocket.
+RSocket is an application protocol. It defines `SETUP`, request-response, fire-and-forget, stream, channel, metadata, backpressure, and other frames. TCP or WebSocket is the transport carrying RSocket bytes.
 
-TLS tạo một kênh được mã hóa giữa hai peer trước khi RSocket bắt đầu trao đổi frame. Vì vậy, khi TLS được cấu hình đúng:
+TLS establishes an encrypted channel between two peers before RSocket begins exchanging frames. Therefore, when TLS is configured properly:
 
-- Data payload và metadata RSocket được bảo vệ khi truyền trên kết nối.
-- Route, token, correlation ID và nội dung nghiệp vụ không bị đọc trực tiếp bởi bên nghe lén trên đường truyền.
-- TLS kiểm tra chứng chỉ của server để client biết mình đang kết nối tới endpoint được tin cậy.
-- Nếu bật mTLS, server cũng yêu cầu và kiểm tra chứng chỉ của client.
+- RSocket data payloads and metadata are protected while in transit over the connection.
+- Routes, tokens, correlation IDs, and business contents cannot be read directly by eavesdroppers on the wire.
+- TLS verifies the server's certificate so the client knows it is connecting to a trusted endpoint.
+- If mTLS is enabled, the server also requires and verifies the client's certificate.
 
-TLS không thay thế xác thực và phân quyền nghiệp vụ ở tầng RSocket. Chứng chỉ server xác nhận danh tính endpoint ở tầng truyền tải; JWT hoặc RSocket Authentication Metadata có thể xác định người dùng hay service được phép gọi route nào.
+TLS does not replace business-level authentication and authorization at the RSocket layer. Server certificates prove endpoint identity at the transport layer; JWT or RSocket Authentication Metadata identifies which user or service is allowed to invoke which route.
 
-## Phân biệt TCP+TLS, WS và WSS
+## Comparing TCP+TLS, WS, and WSS
 
-| Kiểu kết nối | Transport | Bảo vệ truyền tải | Cách định địa chỉ |
+| Connection Type | Transport | Transport Protection | Addressing |
 |---|---|---|---|
-| RSocket TCP | TCP trực tiếp | Không có TLS nếu chưa cấu hình | Host và port |
-| RSocket TCP+TLS | TCP được bọc TLS | TLS handshake trực tiếp trên socket | Host và port TLS |
-| RSocket WebSocket | HTTP Upgrade rồi WebSocket | Không có TLS nếu dùng WS | URL WebSocket |
-| RSocket WSS | WebSocket trên TLS | TLS bảo vệ handshake HTTP và các frame WebSocket | URL secure WebSocket |
+| RSocket TCP | Direct TCP | No TLS unless configured | Host and port |
+| RSocket TCP+TLS | TCP wrapped in TLS | TLS handshake directly on socket | TLS host and port |
+| RSocket WebSocket | HTTP Upgrade then WebSocket | No TLS if using WS | WebSocket URL |
+| RSocket WSS | WebSocket over TLS | TLS protects HTTP handshake and WebSocket frames | Secure WebSocket URL |
 
-WSS không phải một interaction type khác của RSocket. Sau khi WebSocket được nâng cấp thành công và RSocket SETUP hoàn tất, ứng dụng vẫn dùng cùng các kiểu request-response, fire-and-forget, request-stream và request-channel.
+WSS is not a different RSocket interaction type. Once the WebSocket upgrade succeeds and RSocket `SETUP` completes, the application still uses the same request-response, fire-and-forget, request-stream, and request-channel models.
 
-Với client trình duyệt, trang HTTPS nên kết nối tới endpoint WSS. Kết nối WS không mã hóa từ một trang HTTPS thường bị trình duyệt chặn như mixed content.
+For browser clients, HTTPS pages should connect to WSS endpoints. Unencrypted WS connections from an HTTPS page are typically blocked by browsers as mixed content.
 
-## Trình tự kết nối có TLS
+## Connection Sequence with TLS
 
-TLS handshake hoàn tất trước khi hai phía trao đổi RSocket SETUP. Nếu chứng chỉ không hợp lệ, RSocket chưa có cơ hội xử lý route hoặc payload nghiệp vụ.
+The TLS handshake completes before the two sides exchange RSocket `SETUP`. If the certificate is invalid, RSocket never gets a chance to process business routes or payloads.
 
 ~~~mermaid
 sequenceDiagram
@@ -52,69 +52,69 @@ sequenceDiagram
     C->>S: TCP connect
     Note over C,S: TLS ClientHello / ServerHello
     S-->>C: Server certificate chain
-    C->>C: Kiểm tra CA, thời hạn và hostname/SAN
+    C->>C: Verify CA, validity, and hostname/SAN
     opt mTLS
         C->>S: Client certificate
-        S->>S: Kiểm tra CA và danh tính client
+        S->>S: Verify CA and client identity
     end
     S-->>C: TLS handshake complete
-    C->>S: RSocket SETUP (đã mã hóa)
-    S-->>C: Session sẵn sàng
-    C->>S: REQUEST_* và PAYLOAD (đã mã hóa)
+    C->>S: RSocket SETUP (encrypted)
+    S-->>C: Session ready
+    C->>S: REQUEST_* and PAYLOAD (encrypted)
 ~~~
 
-Các bước quan trọng:
+Key steps:
 
-1. Client kết nối tới địa chỉ và port của server.
-2. Hai phía thương lượng phiên bản TLS, cipher suite và các tham số liên quan.
-3. Server gửi chứng chỉ và chuỗi chứng chỉ cần thiết.
-4. Client kiểm tra chuỗi chứng chỉ có dẫn tới CA được tin cậy hay không.
-5. Client kiểm tra chứng chỉ còn hiệu lực và tên endpoint khớp với hostname mà client gọi.
-6. Nếu dùng mTLS, server yêu cầu client gửi chứng chỉ và kiểm tra nó.
-7. Sau TLS handshake, RSocket mới gửi SETUP và bắt đầu trao đổi frame.
+1. The client connects to the server's address and port.
+2. Both sides negotiate the TLS version, cipher suite, and related parameters.
+3. The server sends its certificate and required certificate chain.
+4. The client verifies whether the certificate chain leads to a trusted CA.
+5. The client verifies the certificate is within its validity period and the endpoint name matches the hostname the client called.
+6. If mTLS is used, the server requests the client certificate and verifies it.
+7. After the TLS handshake, RSocket sends `SETUP` and starts exchanging frames.
 
-Nếu TLS handshake thất bại, hãy điều tra trust store, hostname, thời hạn, chuỗi chứng chỉ, TLS protocol và cấu hình mTLS trước khi kiểm tra handler RSocket.
+If the TLS handshake fails, investigate the trust store, hostname, validity period, certificate chain, TLS protocol, and mTLS configuration before inspecting RSocket handlers.
 
-## Các thành phần của một chứng chỉ X.509
+## Components of an X.509 Certificate
 
-Một chứng chỉ server thường gồm:
+A server certificate typically contains:
 
-- **Subject:** thông tin chủ thể được chứng chỉ đại diện.
-- **Issuer:** CA đã ký chứng chỉ.
-- **Validity:** thời điểm bắt đầu và kết thúc hiệu lực.
-- **Subject Alternative Name (SAN):** danh sách DNS name hoặc địa chỉ IP mà chứng chỉ đại diện.
-- **Key Usage / Extended Key Usage:** mục đích được phép dùng khóa, ví dụ TLS server authentication.
-- **Public key:** khóa công khai được peer dùng trong quá trình xác thực và thiết lập khóa phiên.
-- **Signature:** chữ ký của issuer để xác nhận chứng chỉ không bị sửa đổi.
+- **Subject:** identity information of the entity the certificate represents.
+- **Issuer:** the CA that signed the certificate.
+- **Validity:** start and end timestamps of validity.
+- **Subject Alternative Name (SAN):** list of DNS names or IP addresses the certificate represents.
+- **Key Usage / Extended Key Usage:** permitted key usages, e.g., TLS server authentication.
+- **Public key:** the public key used by peers during authentication and session key establishment.
+- **Signature:** the issuer's signature confirming the certificate has not been tampered with.
 
-Client cần xác minh chuỗi từ chứng chỉ server qua các intermediate CA tới một trust anchor mà nó tin cậy. Server nên gửi đầy đủ intermediate certificate cần thiết. Thông thường không cần gửi root CA vì root đã nằm trong trust store của client.
+The client must verify the chain from the server certificate through intermediate CAs to a trust anchor it trusts. The server should send all necessary intermediate certificates. Sending the root CA is usually unnecessary because the root is already in the client's trust store.
 
-### SAN và hostname verification
+### SAN and Hostname Verification
 
-Chứng chỉ phải có SAN khớp với hostname mà client sử dụng:
+The certificate must have a SAN matching the hostname used by the client:
 
-- Client kết nối rsocket.example.com thì SAN cần có DNS:rsocket.example.com hoặc wildcard hợp lệ theo quy tắc hostname.
-- Client kết nối bằng địa chỉ IP thì chứng chỉ cần có SAN dạng IP tương ứng.
-- Không nên dựa vào Common Name (CN) như cách thay thế SAN.
+- If the client connects to `rsocket.example.com`, the SAN needs `DNS:rsocket.example.com` or a valid wildcard per hostname rules.
+- If the client connects by IP address, the certificate needs a matching IP-type SAN.
+- Do not rely on Common Name (CN) as a substitute for SAN.
 
-Hai việc kiểm tra khác nhau:
+Two distinct checks occur:
 
-1. **Chain validation:** chứng chỉ được ký bởi CA mà client tin cậy, còn hạn và đáp ứng các ràng buộc.
-2. **Hostname verification:** chứng chỉ đó được cấp cho đúng máy chủ mà client đang gọi.
+1. **Chain validation:** the certificate is signed by a CA trusted by the client, is unexpired, and satisfies constraints.
+2. **Hostname verification:** the certificate was issued for the exact host the client is calling.
 
-Chỉ kiểm tra CA mà bỏ qua hostname có thể khiến client chấp nhận một chứng chỉ hợp lệ nhưng thuộc về máy chủ khác.
+Checking only the CA while skipping hostname verification can cause the client to accept a valid certificate belonging to a different host.
 
-### SNI không thay thế hostname verification
+### SNI Does Not Replace Hostname Verification
 
-SNI (Server Name Indication) cho phép client gửi tên server mong muốn trong TLS ClientHello. Server có thể dùng tên này để chọn chứng chỉ phù hợp khi nhiều domain cùng dùng một địa chỉ IP.
+SNI (Server Name Indication) allows the client to send the desired server name during TLS ClientHello. The server can use this name to select the appropriate certificate when multiple domains share one IP address.
 
-SNI giúp server chọn đúng chứng chỉ; hostname verification giúp client xác nhận chứng chỉ được gửi có khớp tên server hay không. Cả hai có vai trò riêng.
+SNI helps the server pick the right certificate; hostname verification helps the client confirm the presented certificate matches the server name. Both serve separate roles.
 
-## Cấu hình TLS cho RSocket TCP server bằng Spring Boot
+## Configuring TLS for an RSocket TCP Server in Spring Boot
 
-Spring Boot hỗ trợ SSL cho RSocket server qua nhóm thuộc tính spring.rsocket.server.ssl.*. Có thể dùng SSL bundle để quản lý certificate và private key theo một tên cấu hình.
+Spring Boot supports SSL for the RSocket server via `spring.rsocket.server.ssl.*` properties. You can use an SSL bundle to manage certificates and private keys under a named configuration.
 
-Ví dụ dùng PEM certificate chain và private key:
+Example using a PEM certificate chain and private key:
 
 ~~~yaml
 spring:
@@ -137,17 +137,17 @@ spring:
           - TLSv1.2
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- server-chain.pem chứa chứng chỉ server và các intermediate certificate cần thiết.
-- server-key.pem là private key tương ứng, cần được bảo vệ như một secret.
-- spring.ssl.bundle.pem.rsocket-server định nghĩa bộ trust material có tên rsocket-server.
-- spring.rsocket.server.ssl.bundle gắn bundle vào RSocket server.
-- enabled-protocols giới hạn các phiên bản TLS được chấp nhận.
+- `server-chain.pem` contains the server certificate and required intermediate certificates.
+- `server-key.pem` is the corresponding private key, which must be protected as a secret.
+- `spring.ssl.bundle.pem.rsocket-server` defines the trust material bundle named `rsocket-server`.
+- `spring.rsocket.server.ssl.bundle` attaches the bundle to the RSocket server.
+- `enabled-protocols` restricts accepted TLS versions.
 
-Spring Boot cũng hỗ trợ JKS hoặc PKCS12 keystore. Ví dụ PEM dễ dùng với certificate do CA hoặc hệ thống quản lý secret cấp; PKCS12 thuận tiện khi certificate và private key đã được đóng gói trong một keystore.
+Spring Boot also supports JKS or PKCS12 keystores. PEM is convenient for certificates issued by CAs or secret management systems; PKCS12 is convenient when certificates and private keys are already packaged in a keystore.
 
-Ví dụ cấu hình PKCS12:
+Example PKCS12 configuration:
 
 ~~~yaml
 spring:
@@ -166,29 +166,29 @@ spring:
           - TLSv1.2
 ~~~
 
-Không đưa password keystore hoặc private key vào Git. Dùng secret manager, secret mount hoặc cơ chế quản lý bí mật của nền tảng triển khai.
+Never commit keystore passwords or private keys to Git. Use a secret manager, secret mounts, or your deployment platform's secret management mechanism.
 
-### Các thuộc tính SSL RSocket server thường dùng
+### Common RSocket Server SSL Properties
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| spring.rsocket.server.ssl.bundle | Tên SSL bundle đã khai báo |
-| spring.rsocket.server.ssl.certificate | Đường dẫn PEM certificate |
-| spring.rsocket.server.ssl.certificate-private-key | Đường dẫn PEM private key |
-| spring.rsocket.server.ssl.key-store | Keystore chứa certificate và private key |
-| spring.rsocket.server.ssl.key-store-password | Password của keystore |
-| spring.rsocket.server.ssl.key-store-type | Loại keystore, ví dụ PKCS12 |
-| spring.rsocket.server.ssl.trust-store | Trust store dùng để xác minh chứng chỉ client trong mTLS |
-| spring.rsocket.server.ssl.client-auth | Chính sách yêu cầu chứng chỉ client |
-| spring.rsocket.server.ssl.enabled-protocols | Các phiên bản TLS được cho phép |
+| `spring.rsocket.server.ssl.bundle` | Name of the declared SSL bundle |
+| `spring.rsocket.server.ssl.certificate` | Path to PEM certificate |
+| `spring.rsocket.server.ssl.certificate-private-key` | Path to PEM private key |
+| `spring.rsocket.server.ssl.key-store` | Keystore containing certificate and private key |
+| `spring.rsocket.server.ssl.key-store-password` | Keystore password |
+| `spring.rsocket.server.ssl.key-store-type` | Keystore type, e.g., PKCS12 |
+| `spring.rsocket.server.ssl.trust-store` | Trust store used to verify client certificates in mTLS |
+| `spring.rsocket.server.ssl.client-auth` | Policy requiring client certificates |
+| `spring.rsocket.server.ssl.enabled-protocols` | Allowed TLS versions |
 
-Tên và khả năng của property phụ thuộc phiên bản Spring Boot. Kiểm tra bảng Common Application Properties của đúng phiên bản đang dùng trước khi triển khai.
+Property names and capabilities depend on the Spring Boot version. Check the Common Application Properties reference for the exact version in use before deploying.
 
-## Cấu hình WSS cho server WebFlux tích hợp
+## Configuring WSS for an Integrated WebFlux Server
 
-Một ứng dụng Spring Boot WebFlux có thể gắn RSocket WebSocket vào HTTP server hiện có. Trong mô hình này, RSocket dùng chung listener HTTPS của WebFlux; TLS được cấu hình ở web server bằng server.ssl.* hoặc SSL bundle.
+A Spring Boot WebFlux application can mount RSocket WebSocket onto its existing HTTP server. In this model, RSocket shares WebFlux's HTTPS listener; TLS is configured on the web server using `server.ssl.*` or an SSL bundle.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -211,24 +211,24 @@ server:
     bundle: web-server
 ~~~
 
-Client kết nối tới endpoint WebSocket bảo mật tại:
+Clients connect to the secure WebSocket endpoint at:
 
 ~~~text
 https://rsocket.example.com:8443/rsocket
 ~~~
 
-Trong API Spring RSocketRequester.Builder.websocket(URI), tài liệu Spring minh họa endpoint secure WebSocket bằng URI có scheme https. Client WebSocket thuần thường biểu diễn endpoint tương đương bằng scheme wss://.
+In the Spring `RSocketRequester.Builder.websocket(URI)` API, Spring documentation illustrates secure WebSocket endpoints using a URI with the `https` scheme. Plain WebSocket clients typically express the equivalent endpoint using the `wss://` scheme.
 
-Điều kiện quan trọng của chế độ tích hợp:
+Key prerequisites for integrated mode:
 
-- Ứng dụng phải là WebFlux reactive application.
-- RSocket được gắn vào web server tại mapping path.
-- Spring Boot hỗ trợ kiểu tích hợp này với Reactor Netty.
-- TLS thuộc về HTTP/WebFlux listener; không cần mở một RSocket TCP port độc lập.
+- The application must be a WebFlux reactive application.
+- RSocket is mounted on the web server at `mapping-path`.
+- Spring Boot supports this integration mode with Reactor Netty.
+- TLS belongs to the HTTP/WebFlux listener; there is no need to open a separate RSocket TCP port.
 
-## Cấu hình WSS cho server WebSocket độc lập
+## Configuring WSS for a Standalone WebSocket Server
 
-Nếu muốn RSocket WebSocket có port riêng, cấu hình server transport là websocket, khai báo port và SSL bundle ở nhóm RSocket server:
+If you want the RSocket WebSocket server to have its own port, set the server transport to `websocket`, and declare the port and SSL bundle under the RSocket server properties:
 
 ~~~yaml
 spring:
@@ -248,21 +248,21 @@ spring:
         bundle: rsocket-ws
 ~~~
 
-Đây là embedded WebSocket listener riêng. Nó không dùng chung port HTTPS của WebFlux. Khi triển khai, mở đúng port TCP ở firewall, load balancer hoặc container service.
+This is a dedicated embedded WebSocket listener. It does not share WebFlux's HTTPS port. When deploying, open the corresponding TCP port on firewalls, load balancers, or container services.
 
-Không nhầm hai mô hình:
+Do not confuse the two models:
 
-| Mô hình | TLS được cấu hình tại | Port |
+| Model | Where TLS Is Configured | Port |
 |---|---|---|
-| WSS tích hợp WebFlux | server.ssl.* hoặc server.ssl.bundle | Port HTTPS của web server |
-| WSS độc lập | spring.rsocket.server.ssl.* | Port riêng của RSocket server |
-| RSocket TCP+TLS độc lập | spring.rsocket.server.ssl.* | Port TCP riêng của RSocket |
+| Integrated WebFlux WSS | `server.ssl.*` or `server.ssl.bundle` | Web server's HTTPS port |
+| Standalone WSS | `spring.rsocket.server.ssl.*` | RSocket server's dedicated port |
+| Standalone RSocket TCP+TLS | `spring.rsocket.server.ssl.*` | RSocket's dedicated TCP port |
 
-## Client RSocket TCP+TLS và trust store
+## RSocket TCP+TLS Client and Trust Store
 
-Client cần tin cậy CA đã ký chứng chỉ server. Với chứng chỉ do CA công khai cấp, trust store mặc định của JVM thường đã có root CA tương ứng. Với CA nội bộ hoặc private PKI, cần thêm CA đó vào trust store hoặc cấu hình trust material riêng cho client.
+The client must trust the CA that signed the server certificate. For certificates issued by public CAs, the JVM default trust store usually includes the corresponding root CA. For internal CAs or private PKIs, add that CA to the trust store or configure dedicated trust material for the client.
 
-Ví dụ dưới đây dùng Reactor Netty để tạo TCP transport có TLS và chỉ tin cậy CA nội bộ đã chỉ định:
+The example below uses Reactor Netty to create a TCP transport with TLS that trusts only the specified internal CA:
 
 ~~~java
 import java.io.File;
@@ -293,21 +293,21 @@ class SecureRSocketClientFactory {
 }
 ~~~
 
-Các điểm cần hiểu:
+Points to note:
 
-- trustManager(...) chỉ định CA dùng để xác minh chuỗi chứng chỉ server.
-- endpointIdentificationAlgorithm("HTTPS") bật kiểm tra hostname/SAN ở phía client.
-- TcpClient.secure(...) bật TLS trên TCP transport.
-- TcpClientTransport.create(tcpClient) chuyển cấu hình Reactor Netty thành transport mà RSocket sử dụng.
-- RSocketRequester.Builder.transport(...) cho phép dùng transport đã được cấu hình thay vì helper TCP mặc định.
+- `trustManager(...)` specifies the CA used to verify the server certificate chain.
+- `endpointIdentificationAlgorithm("HTTPS")` enables client-side hostname/SAN verification.
+- `TcpClient.secure(...)` enables TLS on the TCP transport.
+- `TcpClientTransport.create(tcpClient)` adapts the Reactor Netty configuration into a transport used by RSocket.
+- `RSocketRequester.Builder.transport(...)` allows using the configured transport instead of the default TCP helper.
 
-Nếu dùng Netty 4.1, không nên giả định hostname verification tự bật mặc định. Netty 4.2 đã thay đổi mặc định theo hướng bật endpoint verification, nhưng khai báo rõ ràng giúp cấu hình dễ đọc và tránh phụ thuộc khác biệt phiên bản.
+If using Netty 4.1, do not assume hostname verification is enabled by default. Netty 4.2 changed the default toward enabling endpoint verification, but declaring it explicitly keeps the configuration clear and avoids version-specific surprises.
 
-Nếu server dùng CA công khai, có thể dùng trust store mặc định của JVM. Nếu dùng CA nội bộ, đừng thay thế toàn bộ trust store mặc định bằng một CA đơn lẻ nếu cùng JVM còn cần kết nối tới dịch vụ công khai khác; hãy quản lý trust anchors phù hợp với ứng dụng.
+If the server uses a public CA, the JVM default trust store can be used. If using an internal CA, do not replace the entire default trust store with a single CA if the same JVM also needs to connect to other public services; manage trust anchors appropriately for the application.
 
-## Client WSS với RSocketRequester
+## WSS Client with RSocketRequester
 
-Với endpoint WSS có chứng chỉ được JVM tin cậy, client Spring có thể tạo requester bằng URI secure WebSocket:
+For a WSS endpoint whose certificate is trusted by the JVM, a Spring client can create a requester using the secure WebSocket URI:
 
 ~~~java
 import java.net.URI;
@@ -326,25 +326,25 @@ class SecureWebSocketRequesterFactory {
 }
 ~~~
 
-Spring Framework dùng URI secure để thiết lập WebSocket trên TLS. Nếu endpoint dùng CA công khai, trust store mặc định thường đủ. Nếu endpoint dùng private CA, hãy cấu hình trust material cho HTTP/WebSocket client tương ứng hoặc trust store của JVM.
+Spring Framework uses the secure URI to establish WebSocket over TLS. If the endpoint uses a public CA, the default trust store usually suffices. If the endpoint uses a private CA, configure trust material on the underlying HTTP/WebSocket client or the JVM trust store.
 
-Với Reactor Netty HTTP client tùy chỉnh, SSL được cấu hình qua HttpClient.secure(...); khi tự cung cấp một SslProvider, phải bảo đảm hostname verification được bật. Đừng thay bằng trust manager chấp nhận mọi chứng chỉ.
+With a custom Reactor Netty HTTP client, SSL is configured via `HttpClient.secure(...)`; when providing a custom `SslProvider`, ensure hostname verification is enabled. Do not replace it with a trust-all manager.
 
-Trong môi trường trình duyệt, client kết nối bằng URL wss://. Trình duyệt dùng kho chứng chỉ của hệ điều hành hoặc nền tảng và tự thực hiện kiểm tra chứng chỉ/hostname trong quá trình TLS handshake.
+In browser environments, clients connect using `wss://` URLs. The browser uses the operating system or platform certificate store and performs certificate/hostname checks during the TLS handshake.
 
-## Mutual TLS: xác thực cả client và server
+## Mutual TLS: Authenticating Both Client and Server
 
-TLS thông thường xác thực server với client. Mutual TLS (mTLS) yêu cầu client cũng trình chứng chỉ để server xác minh danh tính ở tầng transport.
+Standard TLS authenticates the server to the client. Mutual TLS (mTLS) requires the client to also present a certificate so the server verifies its identity at the transport layer.
 
-mTLS phù hợp khi các service trong mạng nội bộ cần xác thực lẫn nhau bằng chứng chỉ do private CA quản lý. Nó thường được dùng cùng authorization ở tầng ứng dụng.
+mTLS fits when services on an internal network need to authenticate each other using certificates managed by a private CA. It is often paired with application-layer authorization.
 
-Server cần:
+The server needs:
 
-1. Chứng chỉ và private key của chính server.
-2. Trust store chứa CA được phép cấp chứng chỉ client.
-3. Cấu hình yêu cầu client certificate.
+1. Its own certificate and private key.
+2. A trust store containing CAs allowed to issue client certificates.
+3. Configuration requiring client certificates.
 
-Ví dụ dùng SSL bundle PEM:
+Example using a PEM SSL bundle:
 
 ~~~yaml
 spring:
@@ -367,15 +367,15 @@ spring:
         client-auth: need
 ~~~
 
-Các chế độ client authentication thường gặp:
+Common client authentication modes:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| none | Server không yêu cầu client certificate |
-| want | Server yêu cầu certificate nhưng có thể chấp nhận client không gửi |
-| need | Client phải gửi certificate hợp lệ; nếu không, handshake thất bại |
+| `none` | Server does not request a client certificate |
+| `want` | Server requests a certificate but may accept a client that does not send one |
+| `need` | Client must send a valid certificate; otherwise the handshake fails |
 
-Client mTLS phải gửi certificate chain và private key của chính nó. Với Reactor Netty TCP:
+An mTLS client must send its own certificate chain and private key. With Reactor Netty TCP:
 
 ~~~java
 TcpSslContextSpec sslContext = TcpSslContextSpec.forClient()
@@ -389,37 +389,37 @@ TcpSslContextSpec sslContext = TcpSslContextSpec.forClient()
     );
 ~~~
 
-Private key client phải khớp với certificate client và ở định dạng mà Netty hỗ trợ, thường là PEM PKCS#8 trong ví dụ này.
+The client private key must match the client certificate and be in a format supported by Netty, typically PEM PKCS#8 as in this example.
 
-mTLS xác thực danh tính của peer ở cấp kết nối. Nếu một kết nối được chia sẻ cho nhiều người dùng, chứng chỉ client không tự xác định người dùng cuối của từng request. Vẫn cần JWT, RSocket Authentication hoặc cơ chế định danh nghiệp vụ nếu ứng dụng cần authorization theo người dùng.
+mTLS authenticates the peer's identity at the connection level. If a connection is shared among multiple users, the client certificate does not identify the end user of each request. JWT, RSocket Authentication, or a business identity mechanism is still needed if the application requires per-user authorization.
 
-## TLS, mTLS và RSocket Security giải quyết các vấn đề khác nhau
+## TLS, mTLS, and RSocket Security Solve Different Problems
 
-| Cơ chế | Xác minh điều gì? | Bảo vệ chính |
+| Mechanism | What Does It Verify? | Primary Protection |
 |---|---|---|
-| TLS một chiều | Client xác minh server | Mã hóa, toàn vẹn dữ liệu và xác thực server |
-| mTLS | Hai phía xác minh chứng chỉ của nhau | Mã hóa và xác thực danh tính service/client ở tầng transport |
-| RSocket Authentication | Danh tính hoặc credential của requester | Xác thực ở tầng RSocket |
-| RSocket Authorization | Quyền thực hiện thao tác hoặc truy cập route | Kiểm soát truy cập nghiệp vụ |
+| One-way TLS | Client verifies server | Encryption, data integrity, and server authentication |
+| mTLS | Both sides verify each other's certificates | Encryption and transport-level service/client identity authentication |
+| RSocket Authentication | Requester's identity or credentials | Authentication at the RSocket layer |
+| RSocket Authorization | Permission to perform an operation or access a route | Business access control |
 
-TLS bảo vệ toàn bộ byte trên transport, gồm cả RSocket metadata và data. RSocket Security có thể xác thực tại SETUP hoặc từng request tùy mô hình kết nối. Nếu một connection dùng chung cho nhiều người dùng, xác thực tại request time thường phù hợp hơn việc gắn một user token duy nhất cho cả connection.
+TLS protects all bytes on the transport, including RSocket metadata and data. RSocket Security can authenticate at `SETUP` or per request depending on the connection model. If a connection is shared by multiple users, per-request authentication is usually more appropriate than binding a single user token to the whole connection.
 
-## Kiểm tra chứng chỉ trước khi triển khai
+## Inspecting Certificates Before Deployment
 
-Có thể dùng OpenSSL để xem thông tin certificate:
+You can use OpenSSL to inspect certificate details:
 
 ~~~bash
 openssl x509 -in server-chain.pem -noout -subject -issuer -dates -ext subjectAltName -ext extendedKeyUsage
 ~~~
 
-Kiểm tra:
+Check:
 
-- Subject và Issuer có đúng không.
-- Certificate đã hết hạn hoặc chưa đến thời điểm hiệu lực chưa.
-- SAN có chứa DNS name hoặc địa chỉ IP mà client sử dụng không.
-- Extended Key Usage có cho phép TLS server authentication không.
+- Whether Subject and Issuer are correct.
+- Whether the certificate has expired or is not yet valid.
+- Whether SAN contains the DNS name or IP address the client uses.
+- Whether Extended Key Usage permits TLS server authentication.
 
-Kiểm tra TLS handshake tới RSocket TCP server:
+Test the TLS handshake against an RSocket TCP server:
 
 ~~~bash
 openssl s_client \
@@ -430,27 +430,27 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Các tham số:
+Parameters:
 
-- -connect chọn host và port.
-- -servername gửi SNI để server chọn certificate.
-- -CAfile chỉ định CA dùng để xác minh chuỗi.
-- -verify_hostname kiểm tra tên endpoint.
-- -verify_return_error khiến lỗi xác minh được trả về rõ ràng.
+- `-connect` selects host and port.
+- `-servername` sends SNI so the server picks the certificate.
+- `-CAfile` specifies the CA used to verify the chain.
+- `-verify_hostname` verifies the endpoint name.
+- `-verify_return_error` causes verification errors to be returned explicitly.
 
-Lệnh này kiểm tra TLS handshake. Nó không gửi RSocket SETUP hoặc gọi route nghiệp vụ. Sau khi TLS thành công, cần dùng một RSocket client để kiểm tra SETUP và request end-to-end.
+This command tests the TLS handshake. It does not send RSocket `SETUP` or call business routes. After TLS succeeds, use an RSocket client to test `SETUP` and end-to-end requests.
 
-Với WSS, có thể kiểm tra TLS ở port HTTPS bằng cùng cách gọi OpenSSL tới port đó. Sau đó dùng WebSocket/RSocket client để kiểm tra HTTP Upgrade, WebSocket subprotocol và RSocket SETUP.
+For WSS, you can test TLS on the HTTPS port by invoking OpenSSL against that port in the same way. Then use a WebSocket/RSocket client to verify HTTP Upgrade, WebSocket subprotocol, and RSocket `SETUP`.
 
-## Kiểm tra trust store Java
+## Inspecting the Java Trust Store
 
-Có thể xem nội dung trust store:
+You can view trust store contents:
 
 ~~~bash
 keytool -list -v -keystore client-truststore.p12 -storetype PKCS12
 ~~~
 
-Thêm một CA nội bộ vào trust store:
+Add an internal CA to the trust store:
 
 ~~~bash
 keytool -importcert \
@@ -460,7 +460,7 @@ keytool -importcert \
   -storetype PKCS12
 ~~~
 
-Nếu ứng dụng dùng trust store này qua JVM system properties, có thể cấu hình lúc khởi động:
+If the application uses this trust store via JVM system properties, configure it at startup:
 
 ~~~bash
 -Djavax.net.ssl.trustStore=/etc/rsocket/client-truststore.p12
@@ -468,27 +468,27 @@ Nếu ứng dụng dùng trust store này qua JVM system properties, có thể c
 -Djavax.net.ssl.trustStorePassword=<LOAD_FROM_SECRET>
 ~~~
 
-Các thuộc tính JVM ảnh hưởng đến những client sử dụng default JSSE trust manager trong process. Với ứng dụng có nhiều kết nối tới các hệ thống khác nhau, SSL bundle hoặc trust store riêng cho từng client giúp cô lập trust policy tốt hơn.
+These JVM properties affect clients using the default JSSE trust manager in the process. For applications connecting to multiple different systems, dedicated SSL bundles or per-client trust stores isolate trust policies better.
 
-## Lỗi TLS thường gặp và cách điều tra
+## Common TLS Errors and How to Investigate
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Troubleshooting Direction |
 |---|---|---|
-| PKIX path building failed | Client không tin CA, thiếu intermediate hoặc chain không hợp lệ | Kiểm tra trust store và full chain server gửi |
-| No subject alternative DNS name | SAN không khớp hostname client gọi | Cấp lại certificate có DNS SAN đúng |
-| CertificateExpiredException | Certificate hết hạn | Gia hạn và triển khai certificate mới |
-| NotBefore chưa có hiệu lực | Thời gian hệ thống sai hoặc certificate chưa tới ngày hiệu lực | Đồng bộ clock và kiểm tra validity |
-| unknown_ca khi mTLS | Server không tin CA cấp certificate client | Kiểm tra trust store phía server |
-| bad_certificate | Certificate client không hợp lệ, không khớp private key hoặc thiếu chain | Kiểm tra key pair, EKU, chain và thời hạn |
-| handshake_failure | TLS version, cipher, SNI hoặc mTLS không tương thích | Bật log TLS phù hợp và kiểm tra cấu hình hai phía |
-| TCP connect được nhưng RSocket SETUP lỗi | TLS đã qua nhưng RSocket MIME type, protocol hoặc setup không tương thích | Kiểm tra RSocket client/server sau TLS |
-| WSS TLS thành công nhưng WebSocket Upgrade thất bại | Sai path, proxy không hỗ trợ Upgrade hoặc subprotocol không khớp | Kiểm tra mapping path, reverse proxy và handshake |
+| `PKIX path building failed` | Client does not trust CA, missing intermediate, or invalid chain | Check trust store and the full chain sent by the server |
+| `No subject alternative DNS name` | SAN does not match hostname called by client | Reissue certificate with the correct DNS SAN |
+| `CertificateExpiredException` | Certificate expired | Renew and deploy new certificate |
+| `NotBefore` not yet effective | Wrong system clock or certificate not yet valid | Sync clock and check validity dates |
+| `unknown_ca` during mTLS | Server does not trust the CA that issued the client certificate | Check server-side trust store |
+| `bad_certificate` | Client certificate invalid, does not match private key, or missing chain | Check key pair, EKU, chain, and validity |
+| `handshake_failure` | Incompatible TLS version, cipher, SNI, or mTLS settings | Enable appropriate TLS logs and inspect both sides' configurations |
+| TCP connects but RSocket `SETUP` fails | TLS passed, but RSocket MIME types, protocol, or setup are incompatible | Check RSocket client/server after TLS |
+| WSS TLS succeeds but WebSocket Upgrade fails | Wrong path, proxy doesn't support Upgrade, or subprotocol mismatch | Check mapping path, reverse proxy, and handshake |
 
-Không nên khắc phục lỗi chứng chỉ bằng cách tắt kiểm tra certificate, bỏ hostname verification hoặc dùng trust manager chấp nhận tất cả. Hãy sửa trust chain, SAN, key pair hoặc cấu hình TLS thực tế.
+Do not fix certificate errors by disabling certificate checks, bypassing hostname verification, or using a trust-all trust manager. Fix the actual trust chain, SAN, key pair, or TLS configuration.
 
-## TLS termination tại reverse proxy
+## TLS Termination at a Reverse Proxy
 
-Trong môi trường triển khai, TLS có thể kết thúc ở load balancer hoặc reverse proxy:
+In deployment environments, TLS may terminate at a load balancer or reverse proxy:
 
 ~~~mermaid
 flowchart LR
@@ -496,68 +496,68 @@ flowchart LR
     P -->|RSocket over WS or TCP| A[Spring Boot application]
 ~~~
 
-Khi proxy kết thúc TLS:
+When a proxy terminates TLS:
 
-- Client xác minh certificate của proxy, không phải certificate backend.
-- Đoạn proxy tới ứng dụng có thể là plaintext nếu không cấu hình TLS tiếp.
-- Nếu yêu cầu mã hóa end-to-end giữa proxy và backend, cấu hình TLS hoặc mTLS cho hop nội bộ.
-- Proxy phải hỗ trợ WebSocket Upgrade và giữ kết nối lâu dài.
-- Nếu dùng raw RSocket TCP, proxy phải hỗ trợ TCP pass-through hoặc TCP proxy; HTTP reverse proxy thông thường không tự hiểu RSocket TCP.
+- The client verifies the proxy's certificate, not the backend certificate.
+- The hop from proxy to application may be plaintext unless further TLS is configured.
+- If end-to-end encryption between proxy and backend is required, configure TLS or mTLS for the internal hop.
+- The proxy must support WebSocket Upgrade and long-lived connections.
+- If using raw RSocket TCP, the proxy must support TCP pass-through or TCP proxying; standard HTTP reverse proxies do not inherently understand RSocket TCP.
 
-Ghi rõ ranh giới tin cậy trong kiến trúc. WSS từ client đến proxy không tự động mã hóa đoạn proxy đến backend.
+Document trust boundaries clearly in the architecture. WSS from client to proxy does not automatically encrypt the proxy-to-backend segment.
 
-## Gia hạn và xoay vòng chứng chỉ
+## Certificate Renewal and Rotation
 
-Certificate có thời hạn. Quy trình vận hành cần tránh để chứng chỉ hết hạn làm gián đoạn mọi client cùng lúc.
+Certificates have expiration dates. Operational procedures must prevent expired certificates from disrupting all clients simultaneously.
 
-Một quy trình xoay vòng an toàn thường gồm:
+A safe rotation procedure typically includes:
 
-1. Theo dõi ngày hết hạn của certificate server và client.
-2. Tạo key pair mới và cấp certificate mới với SAN/EKU phù hợp.
-3. Nếu đổi CA, triển khai trust anchor mới cho client trước khi server đổi certificate.
-4. Duy trì giai đoạn chấp nhận cả CA cũ và mới khi cần chuyển đổi.
-5. Triển khai certificate chain mới lên server.
-6. Khởi động lại hoặc reload SSL context theo khả năng của phiên bản và cách cấu hình.
-7. Kiểm thử handshake, hostname verification, mTLS và RSocket SETUP.
-8. Thu hồi hoặc loại bỏ trust anchor cũ sau khi toàn bộ peer đã chuyển đổi.
+1. Monitor expiration dates of server and client certificates.
+2. Generate a new key pair and issue a new certificate with matching SAN/EKU.
+3. If changing CAs, deploy the new trust anchor to clients before the server swaps certificates.
+4. Maintain an overlap period accepting both old and new CAs when migrating.
+5. Deploy the new certificate chain to the server.
+6. Restart or reload the SSL context depending on version capabilities and configuration.
+7. Test handshake, hostname verification, mTLS, and RSocket `SETUP`.
+8. Revoke or remove the old trust anchor once all peers have migrated.
 
-Private key cần được quản lý như secret: giới hạn quyền đọc, không commit vào repository, không ghi ra log và không đưa vào image container công khai. Với mTLS, cần có quy trình cấp, thu hồi và thay certificate cho cả client lẫn server.
+Private keys must be managed as secrets: restrict read permissions, never commit to repositories, never write to logs, and never bake into public container images. With mTLS, maintain processes for issuing, revoking, and replacing certificates for both clients and servers.
 
-## Kiểm thử bảo mật truyền tải
+## Testing Transport Security
 
-Một bộ kiểm thử tích hợp nên bao gồm:
+An integration test suite should cover:
 
-1. Client kết nối thành công với certificate hợp lệ và hostname khớp SAN.
-2. Client từ chối certificate do CA không tin cậy cấp.
-3. Client từ chối certificate hết hạn hoặc chưa có hiệu lực.
-4. Client từ chối certificate có SAN không khớp hostname.
-5. Server từ chối client không có certificate khi mTLS dùng need.
-6. Server từ chối client certificate do CA không tin cậy cấp.
-7. Client mTLS hợp lệ có thể hoàn tất handshake.
-8. WSS thực hiện HTTP Upgrade đúng path và sau đó RSocket SETUP thành công.
-9. Certificate rotation không làm client mất khả năng xác minh.
-10. TLS lỗi được phân biệt với lỗi RSocket route hoặc lỗi nghiệp vụ.
+1. Client connects successfully with a valid certificate and hostname matching SAN.
+2. Client rejects a certificate issued by an untrusted CA.
+3. Client rejects an expired or not-yet-valid certificate.
+4. Client rejects a certificate whose SAN does not match the hostname.
+5. Server rejects a client without a certificate when mTLS uses `need`.
+6. Server rejects a client certificate issued by an untrusted CA.
+7. A valid mTLS client can complete the handshake.
+8. WSS performs HTTP Upgrade on the correct path and subsequently succeeds at RSocket `SETUP`.
+9. Certificate rotation does not break client verification.
+10. TLS failures are distinguished from RSocket route or business errors.
 
-Trong test local, có thể dùng CA và certificate tự ký dành riêng cho môi trường kiểm thử. Không đưa CA test hoặc trust-all cấu hình vào production.
+In local tests, dedicated test CAs and self-signed certificates may be used. Never ship test CAs or trust-all configurations to production.
 
-## Checklist triển khai
+## Deployment Checklist
 
-Trước khi đưa RSocket TCP+TLS hoặc WSS vào môi trường thật, hãy trả lời:
+Before bringing RSocket TCP+TLS or WSS to production, answer:
 
-1. Transport là TCP+TLS, WSS độc lập hay WSS tích hợp WebFlux?
-2. TLS được kết thúc ở Spring Boot hay reverse proxy?
-3. Server certificate có đầy đủ intermediate chain không?
-4. SAN có khớp chính xác hostname hoặc IP client sử dụng không?
-5. Client có trust store chứa CA hợp lệ không?
-6. Hostname verification có được bật không?
-7. SNI có gửi đúng tên domain khi cần chọn certificate không?
-8. Có yêu cầu mTLS không và server dùng trust store nào để xác minh client?
-9. RSocket Authentication và Authorization có được cấu hình riêng khi cần không?
-10. Có giám sát thời hạn certificate, quy trình rotation và test handshake không?
+1. Is the transport TCP+TLS, standalone WSS, or WebFlux-integrated WSS?
+2. Is TLS terminated at Spring Boot or at a reverse proxy?
+3. Does the server certificate include the complete intermediate chain?
+4. Does the SAN match the exact hostname or IP the client uses?
+5. Does the client have a trust store containing the valid CA?
+6. Is hostname verification enabled?
+7. Is SNI sending the correct domain name when needed for certificate selection?
+8. Is mTLS required, and which trust store does the server use to verify clients?
+9. Are RSocket Authentication and Authorization configured separately as needed?
+10. Are certificate expiration monitoring, rotation procedures, and handshake tests in place?
 
-TLS bảo vệ kết nối RSocket TCP; WSS bảo vệ RSocket chạy trên WebSocket. Client phải xác minh cả chuỗi CA lẫn hostname/SAN, còn mTLS bổ sung xác thực chứng chỉ client ở tầng transport. Khi tách rõ TLS, RSocket Security và authorization nghiệp vụ, đồng thời quản lý certificate lifecycle có kiểm soát, hệ thống realtime có thể bảo vệ dữ liệu và danh tính peer trong suốt vòng đời kết nối.
+TLS secures RSocket TCP connections; WSS secures RSocket over WebSocket. Clients must verify both the CA chain and hostname/SAN, while mTLS adds client certificate authentication at the transport layer. By cleanly separating TLS, RSocket Security, and business authorization while managing the certificate lifecycle carefully, realtime systems can protect data and peer identities throughout the connection lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference: RSocket server auto-configuration](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)
 - [Spring Boot Reference: SSL bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html)
@@ -567,4 +567,3 @@ TLS bảo vệ kết nối RSocket TCP; WSS bảo vệ RSocket chạy trên WebS
 - [Reactor Netty Reference: TCP Server SSL/TLS](https://projectreactor.io/docs/netty/release/reference/tcp-server.html)
 - [Netty API: SslContextBuilder and endpoint identification](https://netty.io/4.1/api/io/netty/handler/ssl/SslContextBuilder.html)
 - [Spring Security Reference: RSocket Authentication](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
-

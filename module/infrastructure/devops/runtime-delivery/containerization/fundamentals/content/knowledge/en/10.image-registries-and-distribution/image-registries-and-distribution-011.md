@@ -1,21 +1,21 @@
-# Kiểm tra manifest hoặc image index trước khi phân phối nhiều nền tảng
+# Inspecting Manifests or Image Indexes Before Multi-Platform Distribution
 
-Một image được phát hành cho nhiều kiến trúc CPU cần cung cấp đúng biến thể cho từng nền tảng đích. Máy Linux AMD64 cần manifest chứa binary và thư viện phù hợp với AMD64; máy Linux ARM64 cần manifest của ARM64. Nếu registry chỉ lưu một manifest đơn, hoặc image index trỏ đến biến thể sai, container có thể không khởi động dù lệnh build và push đã thành công.
+An image released for multiple CPU architectures must provide the right variant for each target platform. Linux AMD64 machines require a manifest containing binaries and libraries built for AMD64; Linux ARM64 machines require an ARM64 manifest. If a registry holds only a single manifest, or an image index points to the wrong variant, containers may fail to start even though build and push commands succeeded.
 
-Trước khi phân phối image đa nền tảng, cần kiểm tra cấu trúc manifest ở registry, xác nhận các platform descriptor, đối chiếu digest của từng manifest con và thử pull đúng biến thể. Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nội dung này nối kiến thức image, OCI, runtime và kiến trúc CPU với quy trình phát hành image có thể chạy nhất quán trên nhiều host.
+Before distributing a multi-platform image, inspect the manifest structure in the registry, verify platform descriptors, compare each child manifest's digest, and test pulling the right variants. In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, this bridges image concepts, OCI, runtimes, and CPU architectures with a release workflow capable of running images consistently across heterogeneous hosts.
 
-## 1. Manifest và image index giải quyết hai bài toán khác nhau
+## 1. Manifests and Image Indexes Solve Two Different Problems
 
-Một image manifest mô tả nội dung của một image cụ thể. Nó tham chiếu đến config blob và danh sách layer. Một image index (còn được Docker gọi là manifest list) mô tả một tập manifest con, mỗi manifest thường dành cho một nền tảng như Linux AMD64 hoặc Linux ARM64.
+An image manifest describes the contents of a single concrete image. It references a config blob and a list of layers. An image index (also called a manifest list in Docker terminology) describes a set of child manifests, each typically built for one platform such as Linux AMD64 or Linux ARM64.
 
-| Thành phần | Chức năng | Phạm vi |
+| Component | Function | Scope |
 |---|---|---|
-| Image manifest | Mô tả config và các layer tạo nên image | Một biến thể image cụ thể |
-| Image index | Liệt kê các manifest con và metadata platform của chúng | Nhiều biến thể trong một tham chiếu |
-| Config blob | Chứa cấu hình image như OS, architecture, entrypoint, environment và history | Một image manifest |
-| Layer blob | Chứa dữ liệu filesystem theo lớp | Được manifest tham chiếu |
+| Image manifest | Describes the config and layers forming an image | One concrete image variant |
+| Image index | Lists child manifests and their platform metadata | Multiple variants under one reference |
+| Config blob | Holds image settings like OS, architecture, entrypoint, environment, and history | One image manifest |
+| Layer blob | Holds layered filesystem data | Referenced by a manifest |
 
-Ví dụ, tag `payments-api:2.4.0` có thể trỏ đến một image index gồm hai manifest:
+For example, tag `payments-api:2.4.0` can point to an image index containing two manifests:
 
 ~~~mermaid
 flowchart TD
@@ -28,119 +28,119 @@ flowchart TD
     B --> BL[Layers arm64]
 ~~~
 
-Khi client pull tag đó, registry trả về index. Docker Engine chọn manifest con phù hợp với OS và architecture của host, sau đó tải config và layers được manifest con tham chiếu. Người dùng có thể dùng cùng tên image ở nhiều kiến trúc mà không phải tự chọn tag riêng cho từng CPU.
+When a client pulls that tag, the registry returns the index. Docker Engine selects the child manifest matching the host's OS and architecture, then downloads the config and layers referenced by that child manifest. Users can reference the same image name across multiple architectures without manually picking separate tags per CPU.
 
-Nếu tag chỉ trỏ đến một image manifest đơn, không có index chứa các biến thể, client trên nền tảng khác có thể báo sai kiến trúc hoặc không chạy được binary trong image.
+If a tag points only to a single image manifest rather than an index of variants, clients on other platforms may report architecture mismatches or fail to execute binaries inside the image.
 
-## 2. Các định dạng manifest thường gặp
+## 2. Common Manifest Formats
 
-Hai định dạng phổ biến trong phân phối container image là:
+Two format families appear widely in container image distribution:
 
-| Định dạng | Media type | Ý nghĩa |
+| Format | Media type | Meaning |
 |---|---|---|
-| OCI image manifest | `application/vnd.oci.image.manifest.v1+json` | Mô tả config và layers của một image theo OCI |
-| OCI image index | `application/vnd.oci.image.index.v1+json` | Tập descriptor tham chiếu đến manifest hoặc index khác |
-| Docker image manifest schema 2 | `application/vnd.docker.distribution.manifest.v2+json` | Manifest image theo định dạng Docker schema 2 |
-| Docker manifest list schema 2 | `application/vnd.docker.distribution.manifest.list.v2+json` | Danh sách manifest con theo định dạng Docker |
+| OCI image manifest | `application/vnd.oci.image.manifest.v1+json` | Describes config and layers of one image per OCI spec |
+| OCI image index | `application/vnd.oci.image.index.v1+json` | Set of descriptors referencing manifests or nested indexes |
+| Docker image manifest schema 2 | `application/vnd.docker.distribution.manifest.v2+json` | Image manifest in Docker schema 2 format |
+| Docker manifest list schema 2 | `application/vnd.docker.distribution.manifest.list.v2+json` | List of child manifests in Docker format |
 
-OCI và Docker schema 2 có cấu trúc tương tự về vai trò nhưng khác media type và một số chi tiết định dạng. Registry, proxy hoặc công cụ phân phối có thể hỗ trợ các định dạng khác nhau. Vì vậy, hãy kiểm tra media type thực tế được trả về từ registry đích.
+OCI and Docker schema 2 play parallel structural roles while differing in media types and format details. Registries, proxies, and distribution tools can vary in format support. Check the actual media type returned by your target registry.
 
-Một image index hoặc manifest list thường có `schemaVersion: 2` và trường `manifests`. Mỗi phần tử trong mảng là một descriptor chứa thông tin như:
+An image index or manifest list typically carries `schemaVersion: 2` and a `manifests` array. Each array entry is a descriptor containing fields such as:
 
-- `mediaType`: loại nội dung mà descriptor tham chiếu.
-- `digest`: digest của manifest con hoặc đối tượng được tham chiếu.
-- `size`: kích thước nội dung.
-- `platform.os`: hệ điều hành, ví dụ `linux`.
-- `platform.architecture`: kiến trúc, ví dụ `amd64`, `arm64`, `arm`.
-- `platform.variant`: biến thể kiến trúc khi cần, ví dụ `v7` hoặc `v8`.
-- Các thuộc tính platform khác như `os.version` hoặc `os.features` trong những trường hợp cụ thể.
+- `mediaType`: content type referenced by the descriptor.
+- `digest`: digest of the child manifest or referenced object.
+- `size`: content size in bytes.
+- `platform.os`: operating system, e.g., `linux`.
+- `platform.architecture`: architecture, e.g., `amd64`, `arm64`, `arm`.
+- `platform.variant`: architecture variant when needed, e.g., `v7` or `v8`.
+- Additional platform fields such as `os.version` or `os.features` in specific cases.
 
-Platform descriptor là metadata để client chọn biến thể. Nó phải khớp với nội dung thật của manifest và config tương ứng; khai báo `linux/arm64` không thể biến một binary AMD64 thành binary ARM64.
+Platform descriptors serve as metadata for client variant selection. They must match the actual contents of the underlying manifest and config; labeling a descriptor `linux/arm64` cannot turn an AMD64 binary into an ARM64 binary.
 
-## 3. Khi nào cần image index?
+## 3. When Is an Image Index Needed?
 
-Image index hữu ích khi cùng một phiên bản ứng dụng cần chạy trên nhiều nền tảng:
+An image index is useful when the same application version must run across multiple platforms:
 
-- Máy chủ Linux dùng AMD64.
-- Máy chủ ARM64 hoặc máy tính ARM.
-- Thiết bị ARM có biến thể CPU cụ thể như ARMv7.
-- Một số trường hợp cần phân phối image cho Windows với phiên bản hệ điều hành tương ứng.
+- Linux servers running AMD64.
+- ARM64 servers or ARM workstations.
+- ARM devices requiring specific CPU variants such as ARMv7.
+- Scenarios distributing Windows images matching distinct host OS versions.
 
-Ví dụ tag dùng chung:
+Example shared tag:
 
 ~~~text
 registry.example.com/team/payments-api:2.4.0
 ~~~
 
-Tag có thể trỏ đến index gồm:
+The tag can point to an index containing:
 
-| OS | Architecture | Variant | Môi trường ví dụ |
+| OS | Architecture | Variant | Example environment |
 |---|---|---|---|
-| linux | amd64 | — | Máy chủ x86-64 |
-| linux | arm64 | v8 hoặc không khai báo tùy descriptor | Máy chủ ARM 64-bit |
-| linux | arm | v7 | Thiết bị ARM 32-bit tương thích |
+| `linux` | `amd64` | — | x86-64 servers |
+| `linux` | `arm64` | `v8` or omitted depending on descriptor | 64-bit ARM servers |
+| `linux` | `arm` | `v7` | Compatible 32-bit ARM devices |
 
-Không phải mọi dự án cần phát hành tất cả kiến trúc. Chỉ thêm platform mà ứng dụng, runtime, native dependency và quy trình kiểm thử thực sự hỗ trợ. Danh sách platform được công bố là một cam kết phân phối; một biến thể không được kiểm thử có thể khiến người dùng gặp lỗi khi pull hoặc chạy.
+Not every project needs to publish all architectures. Include only platforms truly supported by the application, runtime, native dependencies, and test suite. A published platform list is a distribution commitment; an untested variant can break user pulls or executions.
 
-## 4. Xác định platform mục tiêu trước khi build
+## 4. Identify Target Platforms Before Building
 
-Trước khi build, lập danh sách platform cần hỗ trợ. Có thể lấy thông tin từ hạ tầng triển khai, thiết bị người dùng, runner CI và yêu cầu sản phẩm.
+Before building, list the platforms requiring support using deployment infrastructure, target devices, CI runners, and product requirements.
 
-Ví dụ danh sách:
+Example list:
 
 ~~~text
 linux/amd64
 linux/arm64
 ~~~
 
-Kiểm tra builder hiện tại:
+Inspect the current builder:
 
 ~~~bash
 docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Lệnh inspect cho biết driver và các platform builder công bố hỗ trợ. Builder có thể sử dụng máy native, QEMU emulation hoặc các node build khác nhau. Việc builder liệt kê một platform không tự chứng minh artifact của ứng dụng tương thích; vẫn cần kiểm thử image được tạo ra.
+`inspect` reveals the driver and the platforms the builder advertises. A builder may rely on native hosts, QEMU emulation, or multiple build nodes. Listing a platform on a builder does not automatically guarantee the application artifact works; resulting images must still be tested.
 
-Đối với binary native, xác nhận target architecture của compiler và các thư viện liên kết. Với ứng dụng Java hoặc Node.js, runtime có thể đa kiến trúc nhưng native extension vẫn phải được build đúng platform. Với Go, Rust hoặc C/C++, kiểm tra target triple, cgo, libc và shared library.
+For native binaries, confirm compiler target architectures and linked libraries. For Java or Node.js applications, the runtime may be multi-architecture while native extensions still require building per platform. For Go, Rust, or C/C++, check target triples, cgo, libc, and shared libraries.
 
-## 5. Build và push image đa nền tảng
+## 5. Building and Pushing Multi-Platform Images
 
-Buildx có thể build nhiều platform và push kết quả lên registry:
+Buildx can build multiple platforms and push the result to a registry:
 
 ~~~bash
 docker buildx build --platform linux/amd64,linux/arm64 --tag registry.example.com/team/payments-api:2.4.0 --push .
 ~~~
 
-Với BuildKit, lệnh này build các biến thể được yêu cầu và xuất kết quả lên registry. Registry tag sau khi push cần trỏ đến image index hoặc Docker manifest list chứa các manifest con tương ứng.
+With BuildKit, this builds all requested variants and publishes them to the registry. After pushing, the registry tag should point to an image index or Docker manifest list containing the corresponding child manifests.
 
-Có thể lưu metadata của lần build để ghi nhận digest:
+You can capture build metadata to record the digest:
 
 ~~~bash
 docker buildx build --platform linux/amd64,linux/arm64 --tag registry.example.com/team/payments-api:2.4.0 --push --metadata-file build-metadata.json .
 ~~~
 
-File metadata giúp pipeline ghi nhận digest đầu ra, nhưng việc build thành công vẫn chưa thay thế bước kiểm tra nội dung đã được registry lưu. Hãy kiểm tra tag sau push, vì registry hoặc công cụ trung gian có thể ảnh hưởng định dạng hoặc nội dung được phân phối.
+Metadata files help pipelines record the output digest, yet a successful build does not replace checking what the registry actually stored. Inspect the tag after pushing because registries or intermediate tooling can affect the distributed format or content.
 
-Nếu build theo từng kiến trúc trên các runner native riêng, có thể push từng image theo tag tạm rồi tạo index kết hợp. Quy trình đó cần bảo đảm các manifest con được tham chiếu chính xác và tag phát hành cuối cùng trỏ đến index mong muốn. Không ghi đè tag phát hành bằng một manifest đơn sau khi đã tạo index.
+If building per architecture on separate native runners, push each image to a temporary tag first and then assemble a combined index. Ensure child manifests are referenced cleanly and the final release tag points to the intended index. Never overwrite a release tag with a single manifest after assembling an index.
 
-## 6. Kiểm tra index từ registry bằng Buildx
+## 6. Inspecting an Index from the Registry with Buildx
 
-Lệnh được khuyến nghị để xem thông tin image từ registry:
+The recommended command to inspect image metadata on a registry is:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/payments-api:2.4.0
 ~~~
 
-Kết quả thường hiển thị:
+Output typically shows:
 
-- Tên tham chiếu image.
-- Media type của đối tượng gốc.
-- Digest của index hoặc manifest.
-- Danh sách manifest con.
-- Digest, media type và platform của từng manifest.
+- Image reference name.
+- Root object media type.
+- Index or manifest digest.
+- List of child manifests.
+- Digest, media type, and platform for each manifest.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~text
 Name:      registry.example.com/team/payments-api:2.4.0
@@ -155,253 +155,253 @@ Manifests:
   Platform: linux/arm64
 ~~~
 
-Tên và cách trình bày cụ thể có thể khác theo phiên bản Buildx. Hãy xác nhận media type, digest và platform thay vì chỉ nhìn thấy tag xuất hiện trong registry.
+Exact field labels and formatting can vary by Buildx version. Confirm media type, digests, and platforms rather than merely checking whether the tag exists in the registry.
 
-Nếu output chỉ hiển thị một platform, hãy kiểm tra xem tag đang trỏ đến manifest đơn hay index. Một tag tồn tại và pull được trên máy build chưa chứng minh nó hỗ trợ nhiều kiến trúc.
+If output lists only a single platform, check whether the tag points to a single manifest instead of an index. A tag existing and pulling successfully on the build host does not prove multi-architecture support.
 
-### 6.1. Đọc JSON thô của index
+### 6.1. Reading Raw Index JSON
 
-Để kiểm tra cấu trúc gốc, dùng tùy chọn `--raw`:
+To inspect the raw structure, add `--raw`:
 
 ~~~bash
 docker buildx imagetools inspect --raw registry.example.com/team/payments-api:2.4.0
 ~~~
 
-Nếu đối tượng là OCI index hoặc Docker manifest list, JSON sẽ có trường `manifests`. Có thể lưu output và dùng `jq` để xem platform descriptor:
+If the object is an OCI index or Docker manifest list, the JSON contains a `manifests` field. Pipe the output to `jq` to inspect platform descriptors:
 
 ~~~bash
 docker buildx imagetools inspect --raw registry.example.com/team/payments-api:2.4.0 | jq '{mediaType, schemaVersion, manifests: [.manifests[] | {mediaType, digest, size, platform}]}'
 ~~~
 
-Nếu registry trả về manifest đơn, cấu trúc sẽ có `config` và `layers` thay vì danh sách platform. Đây là dấu hiệu cần kiểm tra lại tag hoặc quá trình publish.
+If the registry returns a single manifest, the structure has `config` and `layers` instead of a platform list. That signals a need to recheck the tag or publishing workflow.
 
-### 6.2. Liệt kê platform và digest dạng bảng
+### 6.2. Tabulating Platforms and Digests
 
 ~~~bash
 docker buildx imagetools inspect --raw registry.example.com/team/payments-api:2.4.0 | jq -r '.manifests[] | [(.platform.os // "-"), (.platform.architecture // "-"), (.platform.variant // "-"), .digest, .mediaType] | @tsv'
 ~~~
 
-Bảng này giúp phát hiện:
+This table helps spot:
 
-- Thiếu `linux/arm64` hoặc platform mục tiêu khác.
-- Khai báo architecture không đúng.
-- Variant bị thiếu hoặc không phù hợp với thiết bị đích.
-- Hai descriptor trùng platform ngoài dự kiến.
-- Media type không tương thích với registry hoặc runtime yêu cầu.
+- Missing `linux/arm64` or other target platforms.
+- Incorrect architecture declarations.
+- Missing or incompatible variants for target devices.
+- Unexpected duplicate descriptors for the same platform.
+- Media types incompatible with the target registry or runtime.
 
-Một số index có thể chứa descriptor phục vụ attestation, chẳng hạn BuildKit provenance hoặc SBOM, với platform hiển thị là `unknown/unknown`. Đây không phải biến thể image chạy trực tiếp. Hãy xem annotation và media type của descriptor trước khi kết luận index có platform dư hoặc sai. Không loại bỏ attestation chỉ vì nó không phải runtime platform.
+Some indexes include descriptors for attestations—such as BuildKit provenance or SBOMs—showing `unknown/unknown` as the platform. These are not runnable image variants. Inspect descriptor annotations and media types before concluding an index holds stray or broken platforms. Do not strip attestations merely because they are not runtime platforms.
 
-## 7. Kiểm tra platform descriptor có đầy đủ không
+## 7. Verifying That Platform Descriptors Are Complete
 
-Đối chiếu từng platform với danh sách mục tiêu. Ví dụ kiểm tra index có đúng một descriptor `linux/amd64`:
+Match each platform against your target list. For example, verify the index contains exactly one `linux/amd64` descriptor:
 
 ~~~bash
 docker buildx imagetools inspect --raw registry.example.com/team/payments-api:2.4.0 | jq -e '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length == 1'
 ~~~
 
-Kiểm tra `linux/arm64`:
+Check `linux/arm64`:
 
 ~~~bash
 docker buildx imagetools inspect --raw registry.example.com/team/payments-api:2.4.0 | jq -e '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1'
 ~~~
 
-Nếu lệnh trả về `true`, điều đó chỉ xác nhận có đúng một descriptor khớp điều kiện. Nó chưa xác nhận manifest con tải được hoặc binary chạy đúng. Nếu lệnh trả về `false` hoặc exit code khác 0, kiểm tra output và descriptor thực tế.
+Returning `true` only proves exactly one descriptor matches that condition. It does not prove the child manifest downloads or runs cleanly. If the command outputs `false` or a non-zero exit code, examine the raw output and descriptors.
 
-Với ARM 32-bit, chỉ kiểm tra architecture là `arm` có thể chưa đủ; cần kiểm tra `variant`, chẳng hạn `v7`, và yêu cầu CPU/ABI của thiết bị. Với Windows container, cần xem cả `os.version` và yêu cầu tương thích kernel của host.
+For 32-bit ARM, checking `architecture == "arm"` alone is insufficient; verify `variant` (such as `v7`) against the device's CPU/ABI requirements. For Windows containers, inspect `os.version` and host kernel compatibility.
 
-## 8. Kiểm tra từng manifest con
+## 8. Inspecting Each Child Manifest
 
-Sau khi lấy digest từ index, inspect trực tiếp manifest con:
+After extracting digests from the index, inspect each child manifest directly:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/payments-api@sha256:AMD64_DIGEST
 docker buildx imagetools inspect registry.example.com/team/payments-api@sha256:ARM64_DIGEST
 ~~~
 
-Thay digest minh họa bằng giá trị thực trong index. Kiểm tra manifest con có:
+Replace illustrative digests with real values from the index. Verify each child manifest contains:
 
-- Media type phù hợp, ví dụ OCI image manifest hoặc Docker schema 2 image manifest.
-- Config descriptor có digest và size hợp lệ.
-- Danh sách layer có digest và size.
-- Các layer được registry phân phối đầy đủ.
+- An appropriate media type, such as OCI image manifest or Docker schema 2 image manifest.
+- A config descriptor with valid digest and size.
+- A list of layers with digests and sizes.
+- All layers served intact by the registry.
 
-Để xem JSON thô của một manifest con:
+To read raw JSON for a child manifest:
 
 ~~~bash
 docker buildx imagetools inspect --raw registry.example.com/team/payments-api@sha256:AMD64_DIGEST
 ~~~
 
-Manifest đơn thường có các trường `config` và `layers`. Config descriptor trỏ đến config blob chứa OS và architecture của image. Cần xác nhận platform trong config phù hợp với platform được khai báo ở descriptor của index.
+A single manifest normally contains `config` and `layers`. The config descriptor points to the config blob holding the image's OS and architecture. Confirm the platform inside the config matches the platform declared in the outer index descriptor.
 
-Manifest chỉ là metadata tham chiếu đến blob. Kiểm tra JSON không chứng minh tất cả blob đều tải được hoặc ứng dụng có thể khởi chạy. Bước pull và smoke test trên từng platform vẫn cần thiết.
+A manifest is only metadata pointing to blobs. Inspecting JSON does not prove all blobs are downloadable or that the application starts. Pulling and running smoke tests on every platform remains essential.
 
-## 9. Đối chiếu platform trong index với config của image
+## 9. Cross-Checking Index Platform Against Image Config
 
-Index mô tả platform ở descriptor bên ngoài; config blob của manifest con cũng chứa thông tin OS và architecture. Hai nguồn cần nhất quán.
+The index specifies platform on an outer descriptor; the child manifest's config blob also stores OS and architecture. Both sources must agree.
 
-Với image đã pull cho một platform cụ thể:
+For an image pulled for a specific platform:
 
 ~~~bash
 docker pull --platform linux/amd64 registry.example.com/team/payments-api:2.4.0
 docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' registry.example.com/team/payments-api:2.4.0
 ~~~
 
-Thử biến thể ARM64:
+Test the ARM64 variant:
 
 ~~~bash
 docker pull --platform linux/arm64 registry.example.com/team/payments-api:2.4.0
 docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' registry.example.com/team/payments-api:2.4.0
 ~~~
 
-Hai lần pull trên cùng một máy có thể thay thế image local được tham chiếu bởi tag đó. Nếu cần lưu kết quả so sánh, ghi lại digest, image ID và platform sau mỗi lần pull trước khi thực hiện lần tiếp theo. Cách đáng tin cậy hơn là chạy kiểm tra trên runner/host riêng cho từng kiến trúc.
+Two consecutive pulls on the same host may overwrite which local image is associated with that tag. If recording comparisons, save digest, image ID, and platform after each pull before running the next. A cleaner approach is running checks on separate runners/hosts per architecture.
 
-Nếu dùng image index đa nền tảng, Docker chọn manifest phù hợp với `--platform`. Nếu biến thể không tồn tại, pull có thể thất bại với thông báo không tìm thấy manifest phù hợp. Nếu descriptor khai báo sai platform, client có thể chọn biến thể không chạy được.
+When pulling a multi-platform index, Docker picks the manifest matching `--platform`. If the variant is missing, pulling fails with a no-matching-manifest error. If the descriptor mislabels the platform, clients may pull a variant that fails to run.
 
-## 10. Kiểm tra media type và khả năng tương thích registry
+## 10. Verifying Media Types and Registry Compatibility
 
-Sau khi push, hãy kiểm tra media type mà registry thực sự trả về. Những điểm cần xác nhận:
+After pushing, check the media type the registry actually returns. Confirm:
 
-- Tag phát hành trỏ đến OCI image index hoặc Docker manifest list nếu mục tiêu là multi-platform.
-- Các descriptor trong index trỏ đến image manifest hợp lệ.
-- Registry giữ được các digest con và blob được tham chiếu.
-- Proxy, mirror hoặc công cụ promotion không chuyển index thành manifest đơn.
-- Công cụ pull của môi trường đích hỗ trợ media type đang phát hành.
+- The release tag points to an OCI image index or Docker manifest list when multi-platform support is expected.
+- Descriptors inside the index point to valid image manifests.
+- The registry preserves child digests and referenced blobs.
+- Proxies, mirrors, or promotion tools do not flatten an index into a single manifest.
+- Pull tooling in target environments supports the published media types.
 
-Một số hệ thống cũ hoặc proxy chỉ xử lý một số media type. Nếu registry chuyển đổi giữa Docker schema 2 và OCI, digest của đối tượng có thể thay đổi vì digest được tính từ nội dung bytes và media type thực tế. Vì vậy, hãy lấy digest sau khi publish tại registry đích thay vì giả định digest ở môi trường build luôn là digest cuối cùng.
+Some legacy systems or proxies support only specific media types. If a registry converts between Docker schema 2 and OCI, object digests can change because digests are computed over exact bytes and media types. Always capture the digest after publishing to the target registry rather than assuming a build-environment digest always remains unchanged.
 
-Nếu phải chuyển image giữa hai registry, có thể dùng công cụ sao chép image hỗ trợ multi-platform và giữ nguyên manifest/index, ví dụ Skopeo hoặc quy trình copy tương ứng. Sau khi copy, inspect lại ở registry đích và so sánh digest/index cùng các manifest con. Không chỉ kiểm tra tag đã xuất hiện.
+When copying images between registries, use image copy tools that preserve multi-platform manifests/indexes, such as Skopeo or an equivalent copy workflow. Afterward, re-inspect the target registry and compare index and child manifest digests. Do not merely check that the tag appeared.
 
-## 11. Kiểm thử pull trên từng nền tảng đích
+## 11. Testing Pulls on Every Target Platform
 
-Sau khi cấu trúc index đúng, kiểm tra khả năng phân phối thực tế. Trên runner hoặc host AMD64:
+Once the index structure is sound, test real distribution. On an AMD64 runner or host:
 
 ~~~bash
 docker pull --platform linux/amd64 registry.example.com/team/payments-api:2.4.0
 docker run --rm --platform linux/amd64 registry.example.com/team/payments-api:2.4.0 --version
 ~~~
 
-Trên runner hoặc host ARM64:
+On an ARM64 runner or host:
 
 ~~~bash
 docker pull --platform linux/arm64 registry.example.com/team/payments-api:2.4.0
 docker run --rm --platform linux/arm64 registry.example.com/team/payments-api:2.4.0 --version
 ~~~
 
-Thay `--version` bằng command kiểm tra thực tế của ứng dụng. Nếu ứng dụng không có command này, dùng health endpoint, smoke test hoặc lệnh khởi chạy trong môi trường test.
+Replace `--version` with the application's actual verification command. If none exists, use a health endpoint, smoke test, or test startup command.
 
-QEMU có thể hỗ trợ chạy binary khác kiến trúc trên một số builder/host, nhưng không thay thế hoàn toàn kiểm thử trên phần cứng thật. Các khác biệt về instruction set, hiệu năng, native library hoặc kernel có thể chỉ xuất hiện trên thiết bị đích.
+QEMU allows running foreign-architecture binaries on some builders/hosts, yet it cannot completely substitute for real hardware testing. Differences in instruction sets, performance, native libraries, or kernels may surface only on target hardware.
 
-Mỗi platform nên được kiểm tra tối thiểu:
+Every platform should at minimum pass:
 
-1. Pull đúng tag hoặc digest.
-2. Xác nhận OS/architecture/variant được chọn.
-3. Tạo container và chạy entrypoint.
-4. Xác nhận native dependency có thể được nạp.
-5. Chạy smoke test và health check.
-6. Dừng container và kiểm tra exit status/log.
+1. Pulling the right tag or digest.
+2. Confirming selected OS/architecture/variant.
+3. Creating a container and executing the entrypoint.
+4. Verifying native dependencies load cleanly.
+5. Running smoke tests and health checks.
+6. Stopping the container and checking exit status/logs.
 
-## 12. Kiểm tra index trước khi promotion hoặc phát hành
+## 12. Inspecting the Index Before Promotion or Release
 
-Không promotion tag production chỉ vì build job báo thành công. Hãy đặt một bước kiểm tra registry giữa push và promotion.
+Never promote a production tag merely because a build job reported success. Insert a registry verification step between push and promotion.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. Build các platform mục tiêu và push vào tag tạm hoặc tag theo commit.
-2. Lấy digest index từ registry.
-3. Inspect media type và danh sách descriptor.
-4. Xác nhận mỗi platform mục tiêu có đúng manifest con.
-5. Kiểm tra digest, config platform và layer descriptor của từng manifest con.
-6. Pull và chạy smoke test trên runner tương ứng từng platform.
-7. Kiểm tra provenance/SBOM/signature theo chính sách phát hành nếu pipeline có tạo các metadata này.
-8. Promotion tag phát hành trỏ đến digest đã kiểm tra.
-9. Lưu index digest, child manifest digest, platform và kết quả kiểm thử vào release record.
+1. Build target platforms and push to a temporary or commit-based tag.
+2. Capture the index digest from the registry.
+3. Inspect media type and descriptor list.
+4. Confirm every target platform has a matching child manifest.
+5. Inspect digest, config platform, and layer descriptors of every child manifest.
+6. Pull and run smoke tests on runners matching each platform.
+7. Verify provenance/SBOM/signatures per release policy if produced by the pipeline.
+8. Promote the release tag to point to the verified digest.
+9. Record index digest, child manifest digests, platforms, and test results in the release record.
 
-Digest giúp định danh nội dung bất biến, nhưng không tự chứng minh nguồn gốc đáng tin cậy. Nếu yêu cầu supply-chain security, cần xác minh chữ ký và attestation bằng công cụ/chính sách tương ứng. Kiểm tra manifest/index là một bước trong quy trình tin cậy, không thay thế xác minh provenance.
+Digests provide immutable content identification, yet do not prove a trusted origin on their own. When supply-chain security is required, verify signatures and attestations using appropriate tools and policies. Manifest/index inspection is one step in a trust workflow, not a substitute for provenance verification.
 
-## 13. Lỗi thường gặp khi kiểm tra manifest hoặc image index
+## 13. Common Errors When Inspecting Manifests or Image Indexes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `no matching manifest for linux/arm64` | Index không có descriptor ARM64 | Build và publish biến thể ARM64, sau đó inspect lại |
-| Tag chỉ hiển thị một platform | Tag trỏ đến manifest đơn hoặc index thiếu biến thể | Kiểm tra media type và trường `manifests` bằng `--raw` |
-| Descriptor ghi ARM64 nhưng container báo sai kiến trúc | Platform metadata không khớp binary/config thực tế | Pull child manifest, kiểm tra config và binary |
-| Pull báo manifest unknown | Digest/tag không tồn tại hoặc registry không có đối tượng được tham chiếu | Kiểm tra digest, quyền truy cập và registry đích |
-| Registry nhận tag nhưng runtime cũ không pull được | Media type hoặc schema không được client hỗ trợ | Kiểm tra phiên bản Engine và media type được registry trả về |
-| Image AMD64 chạy nhưng ARM64 lỗi native library | Dependency hoặc binary chỉ được build cho AMD64 | Build native dependency theo từng target và test trên ARM64 |
-| Có descriptor `unknown/unknown` | Có thể là attestation/provenance descriptor | Đọc annotation và media type; phân biệt với runtime image |
-| Digest sau copy registry khác digest nguồn | Registry/tool chuyển đổi manifest hoặc nội dung index | Inspect lại index và manifest con ở registry đích |
-| ARMv7 pull nhầm biến thể | Thiếu hoặc sai platform variant | Kiểm tra `architecture` và `variant` trong descriptor |
+| `no matching manifest for linux/arm64` | Index lacks an ARM64 descriptor | Build and publish the ARM64 variant, then re-inspect |
+| Tag shows only one platform | Tag points to a single manifest or index lacks variants | Check media type and `manifests` array with `--raw` |
+| Descriptor claims ARM64 yet container reports wrong architecture | Platform metadata disagrees with actual binary/config | Pull child manifest, inspect config and binary |
+| Pull reports `manifest unknown` | Digest/tag missing or registry lacks referenced object | Verify digest, permissions, and target registry |
+| Registry accepts tag yet older runtime fails to pull | Media type or schema unsupported by client | Check Engine version and media type served by registry |
+| AMD64 image runs while ARM64 fails on native library | Dependency or binary compiled only for AMD64 | Build native dependencies per target and test on ARM64 |
+| `unknown/unknown` descriptor appears | Likely an attestation/provenance descriptor | Read annotations and media type; distinguish from runtime images |
+| Digest after registry copy differs from source digest | Registry/tool converted manifest or index contents | Re-inspect index and child manifests at target registry |
+| ARMv7 pulls the wrong variant | Missing or incorrect platform `variant` | Inspect `architecture` and `variant` in descriptor |
 
-Không nên sửa descriptor thủ công để làm cho platform hiển thị đúng. Hãy build lại artifact đúng target hoặc sửa quy trình publish để index tham chiếu manifest con chính xác.
+Never hand-edit descriptors to make a platform look valid. Rebuild the artifact for the right target or fix the publishing step so the index references accurate child manifests.
 
-## 14. Ví dụ checklist kiểm tra bằng lệnh
+## 14. Example Command Checklist
 
-Giả sử image vừa được push:
+Suppose the image was just pushed:
 
 ~~~bash
 IMAGE=registry.example.com/team/payments-api:2.4.0
 ~~~
 
-Xem tổng quan:
+View overview:
 
 ~~~bash
 docker buildx imagetools inspect "$IMAGE"
 ~~~
 
-Đọc media type và digest của đối tượng gốc:
+Inspect root media type and manifest count:
 
 ~~~bash
 docker buildx imagetools inspect --raw "$IMAGE" | jq '{mediaType, schemaVersion, manifestCount: (.manifests | length)}'
 ~~~
 
-Liệt kê các platform descriptor:
+List platform descriptors:
 
 ~~~bash
 docker buildx imagetools inspect --raw "$IMAGE" | jq -r '.manifests[] | [(.platform.os // "-"), (.platform.architecture // "-"), (.platform.variant // "-"), .digest] | @tsv'
 ~~~
 
-Kiểm tra đủ AMD64 và ARM64:
+Verify both AMD64 and ARM64 are present:
 
 ~~~bash
 docker buildx imagetools inspect --raw "$IMAGE" | jq -e '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length >= 1'
 docker buildx imagetools inspect --raw "$IMAGE" | jq -e '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length >= 1'
 ~~~
 
-Pull thử từng platform:
+Test pulling each platform:
 
 ~~~bash
 docker pull --platform linux/amd64 "$IMAGE"
 docker pull --platform linux/arm64 "$IMAGE"
 ~~~
 
-Sau các bước trên, chạy smoke test trên host hoặc runner tương ứng. Lệnh kiểm tra descriptor không thay thế việc thực thi ứng dụng.
+Afterward, run smoke tests on matching hosts or runners. Inspecting descriptors does not replace running the application.
 
-## 15. Lưu thông tin phát hành để truy vết
+## 15. Recording Release Details for Traceability
 
-Release record cho image đa nền tảng nên ghi nhận:
+Release records for multi-platform images should capture:
 
-- Repository và tag dùng để phát hành.
-- Index digest hoặc manifest-list digest.
-- Media type của index.
-- Danh sách OS/architecture/variant.
-- Digest và media type của từng manifest con.
-- Image config digest và thông tin platform trong config.
-- Build source revision và thông tin builder.
-- Kết quả pull/smoke test cho từng platform.
-- Provenance, SBOM và chữ ký nếu có.
+- Release repository and tag.
+- Index digest or manifest-list digest.
+- Index media type.
+- List of OS/architecture/variant entries.
+- Digest and media type of each child manifest.
+- Image config digest and platform fields inside the config.
+- Build source revision and builder details.
+- Pull and smoke-test results per platform.
+- Provenance, SBOM, and signatures if present.
 
-Thông tin này giúp xác định host nào đã chọn manifest con nào, hỗ trợ điều tra khi chỉ một kiến trúc gặp lỗi và giúp promotion/rollback theo digest chính xác.
+These details clarify which child manifest a given host selected, aid debugging when only one architecture fails, and support accurate digest-based promotion and rollback.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Image manifest mô tả config và layers của một biến thể image; image index hoặc Docker manifest list tập hợp các manifest con cho nhiều platform.
-- Tag multi-platform nên trỏ đến index/list có descriptor cho từng OS, architecture và variant cần hỗ trợ.
-- Dùng `docker buildx imagetools inspect` để xem registry và `--raw` để đọc JSON gốc.
-- Kiểm tra media type, digest, size, platform descriptor, config và layer descriptor.
-- Đối chiếu platform khai báo trong index với OS/architecture trong config và binary thật.
-- Phân biệt runtime manifest với attestation descriptor như `unknown/unknown`.
-- Kiểm tra lại sau khi copy hoặc promotion vì registry/proxy có thể chuyển đổi manifest.
-- Pull và smoke test từng platform trên runner/host tương ứng; QEMU không thay thế hoàn toàn phần cứng thật.
-- Lưu index digest và digest manifest con để truy vết chính xác biến thể đã được triển khai.
+- An image manifest describes config and layers of one variant; an image index or Docker manifest list aggregates child manifests across platforms.
+- Multi-platform tags should point to an index/list containing descriptors for every supported OS, architecture, and variant.
+- Use `docker buildx imagetools inspect` to inspect registries and `--raw` to read raw JSON.
+- Verify media types, digests, sizes, platform descriptors, configs, and layer descriptors.
+- Cross-check declared index platforms against OS/architecture inside config blobs and real binaries.
+- Distinguish runtime manifests from attestation descriptors such as `unknown/unknown`.
+- Re-inspect after copying or promotion because registries/proxies can rewrite manifests.
+- Pull and smoke-test each platform on matching runners/hosts; QEMU does not fully replace real hardware.
+- Save both the index digest and child manifest digests for exact traceability of deployed variants.
 
-Kiểm tra manifest hoặc image index trước khi phát hành giúp xác nhận registry thực sự cung cấp đúng biến thể cho từng nền tảng, giảm lỗi sai kiến trúc và tạo bằng chứng rõ ràng cho quy trình phân phối image đa nền tảng.
+Inspecting manifests or image indexes before releasing confirms the registry genuinely provides the right variants for every platform, reduces architecture errors, and creates clear evidence for controlled multi-platform image distribution.

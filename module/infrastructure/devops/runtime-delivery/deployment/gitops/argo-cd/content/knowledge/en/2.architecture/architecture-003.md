@@ -1,67 +1,67 @@
-# Vai trò của application controller trong đối chiếu và đồng bộ
+# The Role of the Application Controller in Reconciliation and Synchronization
 
-`argocd-application-controller` là thành phần giữ cho Argo CD vận hành như một hệ thống điều khiển liên tục. Nó quan sát Application, lấy trạng thái đích và trạng thái cluster, xác định chênh lệch, cập nhật kết quả và thực hiện sync khi có yêu cầu hoặc chính sách cho phép.
+`argocd-application-controller` is the component that keeps Argo CD operating as a continuous control loop. It watches `Application`s, retrieves target and cluster states, determines differences, updates status results, and executes sync when requested or permitted by policy.
 
-Bài học thuộc chương **Kiến trúc** của module `DEVOPS_ARGO_CD`. Mục tiêu là hiểu controller đứng ở đâu trong luồng GitOps, phối hợp với thành phần nào và cần kiểm tra điểm nào khi ứng dụng không được đối chiếu hoặc không đồng bộ như dự kiến.
+This lesson belongs to the **Architecture** chapter of the `DEVOPS_ARGO_CD` module. The goal is to understand where the controller sits in the GitOps flow, which components it collaborates with, and what to check when an application is not reconciled or synchronized as expected.
 
-## 1. Controller chịu trách nhiệm cho điều gì?
+## 1. What Is the Controller Responsible For?
 
-Tài liệu kiến trúc Argo CD mô tả application controller là Kubernetes controller liên tục so sánh live state với target state, phát hiện `OutOfSync` và có thể thực hiện hành động khắc phục. Nó cũng điều phối các hook trong vòng đời sync. [Argo CD Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/)
+The Argo CD architecture documentation describes the application controller as a Kubernetes controller that continuously compares live state against target state, detects `OutOfSync`, and can take corrective action. It also coordinates hooks during the sync lifecycle. [Argo CD Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/)
 
-Có thể chia trách nhiệm thành bốn nhóm:
+Its responsibilities can be divided into four groups:
 
-| Nhóm trách nhiệm | Kết quả cần có |
+| Responsibility Group | Expected Outcome |
 |---|---|
-| Quan sát | Biết cấu hình Application và các tài nguyên liên quan đang ở trạng thái nào |
-| Đối chiếu | Biết tài nguyên nào thiếu, thừa, khác cấu hình hoặc chưa đánh giá được |
-| Điều khiển thao tác | Thực hiện sync theo phạm vi, chính sách và thứ tự được cấu hình |
-| Báo cáo | Cập nhật trạng thái, thông báo và kết quả operation để người vận hành đọc được |
+| Observation | Know the current state of the `Application` configuration and related resources |
+| Reconciliation | Know which resources are missing, extra, misconfigured, or unevaluated |
+| Operation Control | Execute sync according to configured scope, policies, and ordering |
+| Reporting | Update status, notifications, and operation results so operators can read them |
 
-Hãy hình dung một Application `payments-dev` đang theo dõi thư mục `environments/dev/payments` trong Git. Khi Git chuyển từ image A sang image B, controller phải biết B là đích mới, đối chiếu với Deployment đang dùng A và xác định có được sync hay chỉ báo khác biệt. Sau khi áp dụng B, nó tiếp tục quan sát rollout thay vì coi việc gửi yêu cầu API là toàn bộ công việc.
+Imagine an `Application` `payments-dev` tracking the `environments/dev/payments` directory in Git. When Git moves from image A to image B, the controller must recognize B as the new target, compare it against the `Deployment` running A, and determine whether to sync or only report differences. After applying B, it continues observing the rollout rather than treating the API submission as the entire job.
 
-## 2. Phân biệt controller với các thành phần xung quanh
+## 2. Distinguishing the Controller from Surrounding Components
 
 ```mermaid
 flowchart TD
     U[Web UI / CLI] --> API[Argo CD API server]
-    API --> APP[Application và yêu cầu thao tác]
+    API --> APP[Application and operation requests]
     AS[ApplicationSet controller] --> APP
     APP --> C[Application controller]
     C --> R[Repo-server]
-    R --> G[Git / Helm / nguồn cấu hình]
+    R --> G[Git / Helm / config sources]
     R -->|Desired manifests| C
-    K[Kubernetes API cluster đích] -->|Live resources / watch| C
-    C -->|Sync qua API| K
-    C --> ST[Trạng thái và kết quả Application]
+    K[Target cluster Kubernetes API] -->|Live resources / watch| C
+    C -->|Sync via API| K
+    C --> ST[Application status and results]
     ST --> API
     K --> KC[Kubernetes workload controllers]
-    KC --> W[Pods và tài nguyên vận hành]
+    KC --> W[Pods and runtime resources]
 ```
 
-Sơ đồ thể hiện quan hệ trách nhiệm, không mô tả mọi service, cache và lời gọi nội bộ.
+The diagram depicts responsibility relationships and does not describe every service, cache, or internal call.
 
-| Thành phần | Vai trò cần phân biệt |
+| Component | Role to Distinguish |
 |---|---|
-| API server | Cổng UI/CLI, xác thực, quyền thao tác và quản lý yêu cầu |
-| Repo-server | Truy cập nguồn và sinh desired manifests từ revision/path/đầu vào cấu hình |
-| Application controller | Đối chiếu ứng dụng và thực hiện quá trình sync |
-| ApplicationSet controller | Sinh/quản lý các Application theo generator và template |
-| Deployment/ReplicaSet controller | Điều khiển workload theo tài nguyên Kubernetes đã được khai báo |
+| API server | UI/CLI gateway, authentication, action permissions, and request management |
+| Repo-server | Source access and generating desired manifests from revision/path/config inputs |
+| Application controller | Reconciling applications and executing the sync process |
+| ApplicationSet controller | Generating/managing `Application`s from generators and templates |
+| Deployment/ReplicaSet controller | Controlling workloads according to declared Kubernetes resources |
 
-ApplicationSet controller tạo ra Application để application controller triển khai; nó không thay thế thành phần đồng bộ tài nguyên workload. Vì thế, Application được tạo thành công chưa chứng minh Deployment đã được áp dụng hoặc khỏe. [ApplicationSet và Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/)
+The ApplicationSet controller creates `Application`s for the application controller to deploy; it does not replace the component that synchronizes workload resources. Therefore, an `Application` created successfully does not prove the `Deployment` has been applied or is healthy. [ApplicationSet and Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/)
 
-Hai ví dụ giúp tránh nhầm trách nhiệm:
+Two examples to avoid mixing up responsibilities:
 
-- Template Helm lỗi: controller có thể báo lỗi so sánh, nhưng cần điều tra đầu vào dựng manifest và repo-server, không chỉ restart controller.
-- Một Pod thuộc Deployment bị xóa rồi được tạo lại: đây có thể là hành động của ReplicaSet controller dù Argo CD không thực hiện sync nào.
+- Broken Helm template: the controller may report a comparison error, but you must investigate manifest generation inputs and `repo-server`, not just restart the controller.
+- A `Pod` belonging to a `Deployment` is deleted and recreated: this may be the `ReplicaSet` controller acting even though Argo CD performed no sync.
 
-## 3. Đầu vào của một lượt đối chiếu
+## 3. Inputs to a Reconciliation Pass
 
-### 3.1. Application mô tả đích và chính sách
+### 3.1. Application Describes Target and Policy
 
-Controller cần biết Application thuộc project nào, lấy nguồn nào, chọn revision/path nào và triển khai đến đâu. Những dữ kiện này định nghĩa phạm vi công việc, không chỉ là tên hiển thị trên giao diện.
+The controller needs to know which project the `Application` belongs to, which source it uses, which revision/path it selects, and where to deploy. These facts define the scope of work, not just a display name in the UI.
 
-Một đoạn cấu hình minh họa:
+An illustrative configuration snippet:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -80,38 +80,38 @@ spec:
     namespace: payments-dev
 ```
 
-Đây là ví dụ cấu trúc; URL repo là placeholder và project/namespace phải được chuẩn bị trong môi trường thật. Không có `syncPolicy.automated` trong ví dụ, nên đừng coi việc tạo Application này là yêu cầu tự đồng bộ mọi thay đổi.
+This is a structural example; the repo URL is a placeholder, and the project and namespace must be prepared in a real environment. There is no `syncPolicy.automated` in the example, so do not assume creating this `Application` requests auto-syncing every change.
 
-### 3.2. Desired state là manifest sau khi dựng
+### 3.2. Desired State Is the Post-Render Manifests
 
-Controller phối hợp với repo-server để lấy desired manifests. Với Helm/Kustomize, đó là kết quả dựng từ chart, values, base/overlay và các đầu vào được Application chọn. Khi so sánh sai revision hoặc sai đường dẫn, một vòng điều khiển hoạt động bình thường vẫn có thể duy trì một đích khác với ý định của nhóm.
+The controller works with `repo-server` to obtain desired manifests. For Helm/Kustomize, that is the output rendered from charts, values, bases/overlays, and inputs selected by the `Application`. When comparing the wrong revision or wrong path, a healthy control loop can still maintain a target different from what the team intended.
 
-Trong tình huống `payments-dev`, trước tiên cần xác minh:
+In the `payments-dev` scenario, first verify:
 
 ```text
-repo đúng?
-  -> revision đã resolve đúng commit?
-    -> path đúng môi trường?
-      -> values/overlay/parameters đúng?
-        -> desired manifests đúng?
+right repo?
+  -> revision resolved to right commit?
+    -> right environment path?
+      -> right values/overlay/parameters?
+        -> right desired manifests?
 ```
 
-### 3.3. Live state được quan sát qua Kubernetes API
+### 3.3. Live State Is Observed via the Kubernetes API
 
-Controller dùng Kubernetes watch API để duy trì cache trạng thái cluster, giúp tránh truy vấn lại toàn bộ tài nguyên cho từng lượt reconcile. Tài liệu vận hành cũng phân biệt hàng đợi đối soát ứng dụng với hàng đợi thực hiện sync. [Argo CD High Availability: Application Controller](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#argocd-application-controller)
+The controller uses the Kubernetes watch API to maintain a cluster state cache, avoiding re-querying all resources on every reconciliation pass. Operational docs also distinguish the application reconciliation queue from the sync execution queue. [Argo CD High Availability: Application Controller](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#argocd-application-controller)
 
-Điều này có hai hệ quả thực tế:
+This has two practical consequences:
 
-1. “Liên tục quan sát” không có nghĩa là mọi giá trị trên giao diện đổi ngay lập tức sau một thao tác.
-2. Tăng số thao tác sync đồng thời không tự giải quyết được một lượt render manifest quá chậm hoặc một cluster cache không cập nhật.
+1. "Continuously watching" does not mean every value in the UI updates instantaneously after an action.
+2. Increasing concurrent sync operations will not fix slow manifest rendering or an unupdated cluster cache.
 
-## 4. Controller nhận biết tài nguyên thuộc ứng dụng bằng cách nào?
+## 4. How Does the Controller Know Which Resources Belong to an Application?
 
-Một namespace có thể chứa nhiều Application và các tài nguyên do operator/người vận hành tạo. Controller cần nhận biết quan hệ tài nguyên–Application, thay vì coi mọi đối tượng trong namespace đều thuộc cùng một ứng dụng.
+A namespace may contain multiple `Application`s as well as resources created by operators or human operators. The controller needs to recognize resource-to-`Application` relationships rather than treating every object in the namespace as belonging to the same application.
 
-Argo CD có các phương thức resource tracking dùng annotation, label hoặc kết hợp. Với annotation tracking, `argocd.argoproj.io/tracking-id` mang thông tin gắn tài nguyên với Application; cấu hình đang dùng phải được kiểm tra theo môi trường/phiên bản. [Argo CD Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/)
+Argo CD provides resource tracking methods using annotations, labels, or a combination. With annotation tracking, `argocd.argoproj.io/tracking-id` carries information linking a resource to an `Application`; the active configuration must be verified per environment and version. [Argo CD Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/)
 
-Ví dụ minh họa một giá trị tracking:
+An illustrative tracking value:
 
 ```yaml
 metadata:
@@ -119,56 +119,56 @@ metadata:
     argocd.argoproj.io/tracking-id: payments-dev:apps/Deployment:payments-dev/api
 ```
 
-Không nên tự chép annotation này sang tài nguyên khác để “đưa tài nguyên vào Argo CD”. Tracking liên quan đến danh tính, so sánh, hiển thị và khả năng prune; thay đổi tùy tiện có thể khiến cách hiểu về quyền sở hữu khác với thực tế.
+Do not manually copy this annotation onto another resource to "bring the resource into Argo CD." Tracking relates to identity, comparison, display, and pruning; arbitrary edits can cause ownership understanding to diverge from reality.
 
-Khi hai Application cùng khai báo một tài nguyên, việc xung đột quyền sở hữu không tự biến mất vì cả hai đều dùng Git. Có thể dùng tùy chọn `FailOnSharedResource=true` để làm sync thất bại khi phát hiện tài nguyên đã được Application khác áp dụng, nhưng vẫn cần thiết kế phạm vi quản lý rõ ràng. [Argo CD Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found)
+When two `Application`s both declare the same resource, ownership conflicts do not disappear simply because both use Git. You can use `FailOnSharedResource=true` to make sync fail when a resource is found to be already applied by another `Application`, but clear management boundaries still need to be designed. [Argo CD Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found)
 
-## 5. Từ đầu vào đến kết quả đối chiếu
+## 5. From Inputs to Reconciliation Results
 
-Ở mức khái niệm, một lượt xử lý có thể được đọc như sau:
+Conceptually, a processing pass can be read as:
 
 ```text
-Đọc Application và cấu hình liên quan
-    -> lấy desired manifests
-    -> lấy live resources liên quan
-    -> chuẩn bị dữ liệu so sánh theo chiến lược hiện hành
-    -> tính diff và đánh giá health
-    -> cập nhật kết quả/conditions
-    -> xét yêu cầu hoặc chính sách sync
+Read Application and related config
+    -> fetch desired manifests
+    -> fetch related live resources
+    -> prepare comparison data per active strategy
+    -> compute diff and evaluate health
+    -> update results/conditions
+    -> evaluate sync request or policy
 ```
 
-Đây là mô hình học tập, không phải cam kết mọi nhánh xử lý nội bộ luôn chạy theo đúng một chuỗi tuyến tính. Lỗi đầu vào, thao tác đang chạy và dữ liệu cache có thể làm luồng đi theo nhánh khác.
+This is a learning model, not a guarantee that every internal branch always executes in a strictly linear sequence. Input errors, running operations, and cached data can route execution down different branches.
 
-### 5.1. Đối chiếu không phải so sánh nguyên văn file
+### 5.1. Reconciliation Is Not Literal File Comparison
 
-Live resource có UID, thời gian tạo, trường mặc định, `status` và trường do các bộ điều khiển khác quản lý. Controller cần tính khác biệt có ý nghĩa theo quy tắc Argo CD, không thể đơn giản so sánh từng dòng Git YAML với `kubectl get -o yaml`.
+Live resources have UIDs, creation timestamps, defaulted fields, `status`, and fields managed by other controllers. The controller must compute meaningful differences according to Argo CD rules rather than simply diffing Git YAML line-by-line against `kubectl get -o yaml`.
 
-Một ví dụ phân tích diff:
+An example diff analysis:
 
-| Quan sát | Câu hỏi controller/người vận hành cần giải quyết |
+| Observation | Question the Controller/Operator Must Resolve |
 |---|---|
-| Deployment chưa tồn tại | Chưa sync, bị xóa hay tạo thất bại? |
-| Image live khác desired | Thay đổi mới đang chờ hay thao tác ngoài Git? |
-| Tài nguyên đã bỏ khỏi desired còn ở live | Có thuộc quản lý của ứng dụng và được phép prune không? |
-| Webhook thay một trường | Cần sửa nguồn, phân quyền sở hữu hay cấu hình ngoại lệ? |
-| Không dựng được manifest | Chưa thể xác định đích để đánh giá đồng bộ đáng tin cậy |
+| `Deployment` does not exist yet | Not yet synced, deleted, or creation failed? |
+| Live image differs from desired | Pending new change or out-of-band edit outside Git? |
+| Resource removed from desired still exists live | Managed by the app and permitted to be pruned? |
+| Webhook mutates a field | Fix source, clarify ownership, or configure an exception? |
+| Cannot generate manifests | Cannot determine target to reliably assess sync |
 
-### 5.2. Đối chiếu và sức khỏe là hai phép đánh giá khác nhau
+### 5.2. Sync Status and Health Are Two Distinct Evaluations
 
-Diff trả lời cấu hình có khớp không. Health trả lời tài nguyên đạt điều kiện vận hành được kiểm tra chưa. Controller có thể báo `Synced` trong khi Deployment vẫn `Progressing` hoặc `Degraded` vì cấu hình khớp Git nhưng rollout gặp lỗi.
+Diff answers whether configuration matches. Health answers whether resources meet their checked operational criteria. The controller can report `Synced` while a `Deployment` remains `Progressing` or `Degraded` because the configuration matches Git while the rollout encountered errors.
 
-Người vận hành cần đọc ít nhất `status.sync`, `status.health`, `status.conditions` và `status.operationState` khi chúng có mặt. Đặc biệt, một operation thành công trong lịch sử không chứng minh trạng thái hiện tại còn khớp sau commit mới.
+Operators should read at least `status.sync`, `status.health`, `status.conditions`, and `status.operationState` when present. In particular, a historical successful operation does not prove the current state still matches after a new commit.
 
-## 6. Vì sao phát hiện OutOfSync chưa chắc dẫn đến sync?
+## 6. Why Does Detecting OutOfSync Not Always Trigger a Sync?
 
-Controller có hai loại quyết định cần tách:
+The controller separates two types of decisions:
 
-- **Quyết định quan sát:** ứng dụng có khác đích không, khác ở đâu và có lỗi gì?
-- **Quyết định hành động:** có yêu cầu/chính sách cho phép đưa đích vào cluster không?
+- **Observation decision:** Does the application differ from the target, where does it differ, and are there errors?
+- **Action decision:** Is there a request or policy permitting pushing the target to the cluster?
 
-Auto-sync, self-heal và prune điều khiển những hành vi khác nhau. Self-heal cho phép sửa lệch live theo cấu hình; prune cho phép xóa tài nguyên được quản lý đã không còn trong desired manifests. Auto-sync cũng có quy tắc về trạng thái ứng dụng, revision/tham số và lần thử trước; retry cần được hiểu theo cấu hình tương ứng. [Argo CD Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+Auto-sync, self-heal, and prune control different behaviors. Self-heal allows correcting live drift back to configuration; prune allows deleting managed resources no longer present in desired manifests. Auto-sync also has rules regarding application state, revision/parameters, and prior attempts; retries must be understood according to the corresponding configuration. [Argo CD Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```yaml
 spec:
@@ -179,91 +179,91 @@ spec:
       allowEmpty: false
 ```
 
-Với đoạn này, trong điều kiện thông thường, controller có thể tự đưa một trường live bị chỉnh lệch về desired state, nhưng việc bỏ một tài nguyên khỏi Git chưa được tự động prune. Không dùng một cờ “tự động” để suy ra mọi loại thay đổi đều được thực hiện.
+With this snippet, under normal conditions, the controller can automatically revert a drifted live field back to desired state, while removing a resource from Git will not automatically prune it. Do not treat a single "automated" flag as implying every type of change is automatically executed.
 
-Ngoài chính sách sync, yêu cầu còn phải phù hợp các ràng buộc liên quan. AppProject có thể giới hạn repo nguồn, cluster/namespace đích và loại tài nguyên được triển khai. Quyền người dùng trong Argo CD và quyền danh tính mà Argo CD dùng với Kubernetes cũng là các lớp khác nhau. [Argo CD Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
+Beyond sync policy, requests must also satisfy related constraints. `AppProject` can restrict source repositories, target clusters/namespaces, and deployable resource types. User permissions in Argo CD and the identity permissions Argo CD uses against Kubernetes are also separate layers. [Argo CD Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
 
-Nếu một người có quyền bấm Sync nhưng danh tính phía cluster không được tạo Deployment, yêu cầu vẫn có thể thất bại. Nếu project không cho phép cluster đích, tăng quyền Kubernetes không sửa đúng lớp lỗi đó.
+If a user is permitted to click Sync, but the cluster-side identity is not allowed to create `Deployment`s, the request can still fail. If the project disallows the destination cluster, increasing Kubernetes permissions will not fix that error layer.
 
-## 7. Controller thực hiện một lần sync như thế nào?
+## 7. How Does the Controller Execute a Sync?
 
-Xét một yêu cầu sync hợp lệ cho `payments-dev`:
+Consider a valid sync request for `payments-dev`:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người vận hành
+    participant U as Operator
     participant A as Argo CD API
     participant C as Application controller
     participant R as Repo-server
     participant K as Kubernetes API
-    U->>A: Yêu cầu sync Application
-    A-->>C: Ghi nhận yêu cầu thao tác
-    C->>R: Lấy desired manifests theo đầu vào
-    R-->>C: Manifest đã dựng hoặc lỗi
-    C->>K: Thực hiện thao tác tài nguyên theo kế hoạch sync
-    K-->>C: Kết quả API và trạng thái quan sát
-    C->>K: Theo dõi tài nguyên và tiến trình cần chờ
-    C-->>A: Cập nhật operation, sync status, health
-    A-->>U: Hiển thị tiến trình/kết quả
+    U->>A: Request Application sync
+    A-->>C: Record operation request
+    C->>R: Fetch desired manifests for inputs
+    R-->>C: Rendered manifests or error
+    C->>K: Execute resource actions per sync plan
+    K-->>C: API results and observed state
+    C->>K: Watch resources and wait conditions
+    C-->>A: Update operation, sync status, health
+    A-->>U: Display progress/result
 ```
 
-Luồng minh họa bỏ qua cache và các nhánh tối ưu. Yêu cầu tự động có thể khởi phát từ chính sách thay cho thao tác người dùng; phần thực hiện vẫn thuộc vòng điều khiển của controller.
+The illustrative flow omits caching and optimization branches. An automated request may trigger from policy instead of user action; execution still belongs to the controller's control loop.
 
-### 7.1. Áp dụng tài nguyên và điều phối hook
+### 7.1. Applying Resources and Coordinating Hooks
 
-Controller không phải chỉ chạy một lệnh áp dụng toàn bộ YAML rồi kết thúc. Sync có thể gồm kiểm tra, áp dụng, chờ tài nguyên, chạy hook và prune theo cấu hình.
+The controller does not merely run one command applying all YAML and exit. A sync can include validation, applying, waiting for resources, running hooks, and pruning per configuration.
 
-Hooks như `PreSync`, `Sync`, `PostSync` định nghĩa thời điểm tài nguyên hook tham gia. Sync waves bổ sung thứ tự giữa tài nguyên. Một hook thất bại có thể khiến operation thất bại; một tài nguyên chưa khỏe ở giai đoạn trước có thể khiến tiến trình chưa đi tiếp. [Argo CD Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
+Hooks such as `PreSync`, `Sync`, and `PostSync` define when hook resources participate. Sync waves add ordering across resources. A failing hook can fail the operation; an unhealthy resource in an earlier wave can prevent progress from advancing. [Argo CD Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
 
-Ví dụ, khi migration được mô tả bằng một Job hook, controller tạo và theo dõi Job; mã migration chạy trong workload của Job, không phải trở thành logic nghiệp vụ bên trong tiến trình application controller.
+For example, when a migration is defined as a `Job` hook, the controller creates and watches the `Job`; migration code runs inside the `Job`'s workload rather than becoming business logic inside the application controller process.
 
-### 7.2. Sync không phải một giao dịch nguyên tử của toàn ứng dụng
+### 7.2. Sync Is Not an Atomic Transaction Across the Entire Application
 
-Giả sử ConfigMap được cập nhật thành công nhưng Deployment bị admission policy từ chối. Không được suy ra cluster vẫn nguyên vẹn như trước lần sync. Cần đọc kết quả từng tài nguyên và operation để biết phần nào đã thực hiện.
+Suppose a `ConfigMap` updates successfully, but the `Deployment` is rejected by an admission policy. You must not infer that the cluster remains intact as it was before the sync. Read per-resource and operation results to see what was applied.
 
-Tương tự, rollback manifest không tự đảo migration hoặc phục hồi dữ liệu. Trong sự cố, phải xác định trạng thái hiện tại, đích Git đang có hiệu lực và phụ thuộc dữ liệu trước khi chọn sửa tiến hoặc hoàn tác.
+Similarly, rolling back manifests does not automatically reverse migrations or restore data. During an incident, determine the current state, effective Git target, and data dependencies before deciding whether to roll forward or revert.
 
-### 7.3. Kubernetes tiếp tục điều khiển workload
+### 7.3. Kubernetes Continues Controlling the Workload
 
-Sau khi Deployment được cập nhật, Kubernetes Deployment/ReplicaSet controller quản lý quá trình tạo và thay Pod. Application controller theo dõi kết quả ở lớp tài nguyên để tiếp tục đánh giá health/operation. Nó không thay scheduler, kubelet, container runtime hay network plugin.
+After the `Deployment` updates, the Kubernetes `Deployment`/`ReplicaSet` controllers manage creating and replacing `Pod`s. The application controller watches resource-level outcomes to continue evaluating health and operation status. It does not replace the scheduler, `kubelet`, container runtime, or network plugin.
 
-Nếu Pod không kéo được image, cần kiểm tra registry, image reference, credential và mạng phía node. Restart application controller không tạo ra image bị thiếu.
+If a `Pod` cannot pull an image, check the registry, image reference, credentials, and node networking. Restarting the application controller will not produce a missing image.
 
-## 8. Điều gì làm xuất hiện lượt xử lý mới?
+## 8. What Triggers a New Processing Pass?
 
-Những tác nhân thường gặp gồm thay đổi Application/cấu hình liên quan, thay đổi tài nguyên live, yêu cầu refresh/sync và kiểm tra nguồn theo cấu hình. Webhook giúp rút ngắn thời gian chờ phát hiện thay đổi nguồn; webhook đi vào API server để kích hoạt xử lý phù hợp, không trực tiếp mang quyền apply manifest vào cluster. [Argo CD Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/)
+Common triggers include changes to the `Application` or related config, changes to live resources, refresh/sync requests, and scheduled source checks. Webhooks shorten detection latency for source changes; webhooks enter the API server to trigger appropriate processing rather than directly carrying permissions to apply manifests to the cluster. [Argo CD Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/)
 
-Đừng giả định mỗi update của mọi trường luôn tạo ra một lần reconcile đầy đủ. Argo CD có thể bỏ qua các cập nhật trường đã được cấu hình khi health không đổi để giảm xử lý không cần thiết. Quy tắc bỏ qua resource updates cần phân biệt về mục đích với quy tắc bỏ qua khác biệt cấu hình. [Argo CD Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/)
+Do not assume every update to every field always triggers a full reconciliation. Argo CD can ignore configured resource field updates when health is unchanged to reduce unnecessary work. Rules for ignoring resource updates must be distinguished in purpose from rules for ignoring configuration diffs. [Argo CD Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/)
 
-Ví dụ: một operator cập nhật timestamp trong `status` thường xuyên. Nếu mỗi lần đổi timestamp đều khiến nhiều Application render lại, tải có thể tăng dù không có thay đổi triển khai. Cần tìm trường/tài nguyên gây sự kiện và đánh giá ý nghĩa của nó, thay vì giảm tần suất quan sát toàn hệ thống một cách mù quáng.
+For example, an operator updates a timestamp in `status` frequently. If every timestamp change causes many `Application`s to re-render, load can spike despite no deployment change. Identify the field or resource causing events and evaluate its meaning instead of blindly lowering system-wide observation frequency.
 
-## 9. Hàng đợi, cache và khả năng mở rộng
+## 9. Queues, Caches, and Scalability
 
-Application controller xử lý nhiều ứng dụng và nhiều sự kiện, nên cần giới hạn đồng thời. Các tham số như `--status-processors` và `--operation-processors` phục vụ hai nhóm xử lý khác nhau; triển khai nhiều replica còn cần cơ chế phân phối/sharding phù hợp. [Argo CD High Availability](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/)
+The application controller handles many applications and many events, so concurrency limits are needed. Parameters such as `--status-processors` and `--operation-processors` serve two distinct processing groups; multi-replica deployments also require appropriate distribution/sharding mechanisms. [Argo CD High Availability](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/)
 
-Một chuỗi độ trễ cần xem theo nguyên nhân:
+A latency chain to examine by cause:
 
 ```text
-Sự kiện xuất hiện
-  -> đợi được xử lý
-    -> lấy/dựng manifest
-      -> đối chiếu live
-        -> đợi/thực hiện sync
-          -> đợi tài nguyên đạt điều kiện
+Event arrives
+  -> wait to be processed
+    -> fetch/generate manifests
+      -> reconcile against live
+        -> wait for/execute sync
+          -> wait for resources to meet conditions
 ```
 
-Ví dụ phân biệt:
+Illustrative distinctions:
 
-- Hàng đợi có nhiều Application, controller dùng hết CPU: cần xem tải xử lý và nguồn sự kiện.
-- Controller chủ yếu chờ repo-server dựng chart chậm: tăng operation processors có thể tăng thêm áp lực vào repo-server.
-- API cluster bị giới hạn tốc độ hoặc có độ trễ cao: tăng số yêu cầu đồng thời có thể làm lỗi nặng hơn.
-- Operation chờ Job migration: cần xem tiến trình Job, không suy ra hàng đợi controller bị kẹt.
+- Queue has many `Application`s and controller saturates CPU: inspect processing load and event sources.
+- Controller mostly waits on `repo-server` rendering slow charts: increasing operation processors may add more pressure to `repo-server`.
+- Cluster API is rate-limited or has high latency: increasing concurrent requests may worsen errors.
+- Operation waits on a migration `Job`: inspect `Job` progress rather than concluding the controller queue is stuck.
 
-Không sao chép giá trị tuning của một hệ thống lớn vào lab. Trước tiên đo workload, loại sự kiện, thời gian render, API latency và tài nguyên tiến trình; sau đó thay từng yếu tố có giả thuyết rõ ràng.
+Do not copy tuning values from a large production system into a lab. First measure workload, event types, render time, API latency, and process resources; then adjust one factor at a time with a clear hypothesis.
 
-## 10. Quan sát controller qua trạng thái, log và metrics
+## 10. Observing the Controller via Status, Logs, and Metrics
 
-### 10.1. Bắt đầu từ Application bị ảnh hưởng
+### 10.1. Start from the Affected Application
 
 ```bash
 argocd app get payments-dev --refresh --show-operation
@@ -271,86 +271,86 @@ argocd app get payments-dev -o yaml
 argocd app diff payments-dev
 ```
 
-`--refresh` yêu cầu làm mới dữ liệu quan sát; `--hard-refresh` còn làm mới cache target manifests. Đây là lựa chọn về dữ liệu đọc, không phải một chế độ sync mạnh hơn. [Lệnh argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
+`--refresh` requests refreshing observed data; `--hard-refresh` also refreshes the target manifests cache. These are read-data choices, not a stronger sync mode. [argocd app get Command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
 
-Ghi lại revision, cluster/namespace, conditions, message và giai đoạn operation. Trong môi trường auto-sync, refresh có thể dẫn đến hành động theo chính sách sau khi phát hiện khác biệt; nó không phải cơ chế tạm dừng triển khai.
+Record revision, cluster/namespace, conditions, messages, and operation phase. In an auto-sync environment, refresh may trigger policy-driven actions upon detecting diffs; it is not a mechanism to pause deployments.
 
-### 10.2. Kiểm tra Pod controller và log đúng phạm vi
+### 10.2. Check Controller Pods and Scoped Logs
 
-Nếu namespace cài đặt là `argocd` và dùng label chuẩn:
+If the installation namespace is `argocd` and standard labels are used:
 
 ```bash
 kubectl -n argocd get pods -l app.kubernetes.io/name=argocd-application-controller
 kubectl -n argocd logs -l app.kubernetes.io/name=argocd-application-controller --all-containers=true --prefix --tail=100
 ```
 
-Tên/label có thể khác theo cách cài đặt. Trong hệ thống nhiều replica, cần tìm replica phụ trách cluster và lọc log theo Application, cluster, thời điểm, operation/revision. Một lần đọc 100 dòng cuối không đủ chứng minh controller không có lỗi.
+Names and labels may vary by installation. In multi-replica systems, locate the replica responsible for the cluster and filter logs by `Application`, cluster, timestamp, and operation/revision. Reading the last 100 lines once is not enough to prove the controller has no errors.
 
-Các nhóm thông tin cần phân biệt trong log:
+Information groups to distinguish in logs:
 
-| Nhóm lỗi/dấu hiệu | Hướng kiểm tra |
+| Error/Symptom Group | Investigation Direction |
 |---|---|
-| Lấy/render manifest thất bại | Nguồn, credential/CA, revision, path, values và repo-server |
-| Lỗi kết nối/list/watch cluster | API endpoint, mạng, danh tính, quyền và cache |
-| Tài nguyên bị từ chối khi áp dụng | Kubernetes RBAC, admission, schema, quota |
-| Operation chờ tài nguyên/hook | Conditions, events và log workload tương ứng |
-| Reconcile quá nhiều | Sự kiện live, trường thay đổi liên tục và phạm vi bỏ qua hợp lý |
+| Manifest fetch/render failed | Source, credentials/CA, revision, path, values, and `repo-server` |
+| Cluster connect/list/watch error | API endpoint, network, identity, permissions, and cache |
+| Resource rejected on apply | Kubernetes RBAC, admission, schema, quota |
+| Operation waiting on resource/hook | Conditions, events, and corresponding workload logs |
+| Excessive reconciles | Live events, continuously changing fields, and appropriate ignore scope |
 
-Không đưa token hoặc nội dung Secret vào báo cáo. Điều cần chia sẻ là mã lỗi, tài nguyên, thời điểm và quan hệ với operation.
+Do not include tokens or `Secret` contents in reports. What should be shared are error codes, resource names, timestamps, and relationship to operations.
 
-### 10.3. Metrics giúp xác định hiện tượng trên diện rộng
+### 10.3. Metrics Help Identify Broad Patterns
 
-Các metric chính thức có thể dùng để bắt đầu:
+Official metrics you can start with:
 
-| Metric | Câu hỏi gợi ý |
+| Metric | Guiding Question |
 |---|---|
-| `argocd_app_reconcile` | Thời gian đối soát có tăng không? |
-| `argocd_app_sync_total` | Tần suất/kết quả sync có bất thường không? |
-| `argocd_cluster_connection_status` | Cluster có đang được báo kết nối tốt không? |
-| `argocd_cluster_api_resource_objects` | Quy mô đối tượng cache có thay đổi đáng kể không? |
+| `argocd_app_reconcile` | Is reconciliation duration increasing? |
+| `argocd_app_sync_total` | Are sync frequency or results abnormal? |
+| `argocd_cluster_connection_status` | Is the cluster reported as connected cleanly? |
+| `argocd_cluster_api_resource_objects` | Has the cached object scale changed significantly? |
 
-Tên, label và cách bật một số metric cần đối chiếu với phiên bản đang dùng. Metric về reconcile không tự đo mức thành công nghiệp vụ của ứng dụng. [Argo CD Metrics](https://argo-cd.readthedocs.io/en/stable/operator-manual/metrics/)
+Metric names, labels, and enablement flags should be verified against the version in use. Reconcile metrics do not by themselves measure application business success. [Argo CD Metrics](https://argo-cd.readthedocs.io/en/stable/operator-manual/metrics/)
 
-## 11. Tình huống thực hành: theo dấu một thay đổi qua controller
+## 11. Practice Scenario: Tracing a Change Through the Controller
 
-Dùng một Application lab đã ổn định, chế độ sync thủ công, không có thay đổi đồng thời. Bài này quan sát kiến trúc, không yêu cầu dừng controller hay làm gián đoạn hệ thống Argo CD.
+Use a stable lab `Application` configured with manual sync and no concurrent changes. This exercise observes architecture and does not require stopping the controller or disrupting Argo CD.
 
-1. Ghi lại source/revision, sync status, health và operation gần nhất.
-2. Trong Git, đổi một cấu hình nhỏ dễ nhận biết, chẳng hạn giá trị trong ConfigMap mà workload lab cho phép thay.
-3. Commit/push đúng nguồn được theo dõi và yêu cầu refresh nếu cần.
-4. Xác nhận desired manifest đã chứa giá trị mới, Application có diff còn live chưa đổi.
-5. Yêu cầu sync, quan sát operation và kiểm tra live resource.
-6. Đọc log controller quanh thời điểm đó, nối sự kiện với Application và kết quả tài nguyên.
-7. Hoàn tác thay đổi lab qua Git nếu cần và đưa ứng dụng về trạng thái ổn định.
+1. Record source/revision, sync status, health, and the most recent operation.
+2. In Git, make a small, easily recognizable change, such as a value in a `ConfigMap` that the lab workload permits changing.
+3. Commit and push to the tracked source and request a refresh if needed.
+4. Confirm desired manifests contain the new value and the `Application` shows a diff while live remains unchanged.
+5. Request a sync, watch the operation, and inspect the live resource.
+6. Read controller logs around that timestamp, linking events to the `Application` and resource outcomes.
+7. Revert the lab change via Git if needed and return the application to a stable state.
 
-Bảng ghi nhận:
+Recording table:
 
-| Mốc | Bằng chứng nguồn | Bằng chứng controller | Bằng chứng cluster |
+| Milestone | Source Evidence | Controller Evidence | Cluster Evidence |
 |---|---|---|---|
-| Ban đầu | Commit A | Sync/health đã quan sát | Giá trị cũ |
-| Git đổi | Commit B và desired manifest mới | Diff/conditions sau refresh | Giá trị vẫn cũ khi chưa sync |
-| Sync | Revision được yêu cầu | Operation và kết quả tài nguyên | Giá trị mới |
-| Sau sync | Đích hiện hành | Sync status, health | Workload hoạt động theo cấu hình |
+| Initial | Commit A | Observed sync/health | Old value |
+| Git changed | Commit B and new desired manifests | Diff/conditions after refresh | Value still old before sync |
+| Sync | Requested revision | Operation and resource result | New value |
+| Post-sync | Active target | Sync status, health | Workload operating with config |
 
-Nếu không thấy hành vi dự kiến, hãy xác định điểm đứt trong bảng: nguồn chưa được quan sát, chưa tính được diff, không có quyền sync, API từ chối hay workload chưa đạt điều kiện. Không gom tất cả thành “controller không chạy”.
+If expected behavior does not occur, pinpoint the break in the table: source not observed yet, diff not computed, missing sync permission, API rejection, or workload failing conditions. Do not lump everything together as "the controller isn't running."
 
-## 12. Khi controller ngừng hoạt động, điều gì bị ảnh hưởng?
+## 12. When the Controller Stops Running, What Is Impacted?
 
-Ứng dụng đã triển khai có thể tiếp tục chạy vì workload do Kubernetes quản lý. Tuy nhiên, đối chiếu mới, phát hiện drift, thực hiện sync và cập nhật trạng thái Argo CD phụ thuộc controller sẽ bị ảnh hưởng hoặc chậm lại.
+Already deployed applications can keep running because workloads are managed by Kubernetes. However, new reconciliations, drift detection, sync execution, and Argo CD status updates that depend on the controller will be impacted or delayed.
 
-Một màn hình còn hiển thị `Healthy` có thể là kết quả quan sát trước đó. Muốn biết dữ liệu còn mới hay không, phải kiểm tra thời điểm, hoạt động controller và trạng thái tài nguyên trực tiếp khi cần. Đừng dùng trạng thái cũ làm bằng chứng rằng một thay đổi Git vừa được xử lý.
+A screen still showing `Healthy` may reflect a previous observation. To know whether data is fresh, check timestamps, controller activity, and direct resource state when needed. Do not use stale status as proof that a recent Git change was already processed.
 
-Khi tiến trình trở lại, cần theo dõi khả năng kết nối, khôi phục dữ liệu quan sát và xử lý công việc tồn đọng. Không mặc định restart đồng nghĩa mọi ứng dụng lập tức được sửa hoặc tất cả thao tác thất bại tự động được thử vô hạn.
+When the process returns, monitor connectivity, recovery of observed state, and backlog processing. Do not assume a restart immediately fixes every application or retries all failed operations infinitely.
 
-## 13. Tự kiểm tra cách hiểu
+## 13. Self-Check for Understanding
 
-Bạn nên giải thích được các tình huống:
+You should be able to explain these scenarios:
 
-- ApplicationSet đã sinh Application nhưng Deployment chưa xuất hiện: kiểm tra thành phần và trạng thái nào tiếp theo?
-- Git đúng nhưng repo-server render lỗi: vì sao controller chưa thể kết luận trạng thái đồng bộ bình thường?
-- Controller báo `OutOfSync` nhưng không thay cluster: chính sách/quyền nào có thể giải thích?
-- Deployment đã áp dụng, Pod không kéo được image: phần việc nào của Argo CD đã thực hiện, phần nào cần điều tra ở Kubernetes?
-- Một timestamp thay đổi liên tục làm nhiều lượt reconcile: nên thu thập bằng chứng nào trước khi tuning?
-- Controller tạm dừng nhưng Pod vẫn phục vụ: vì sao điều này không mâu thuẫn với vai trò của controller?
+- ApplicationSet generated an `Application`, but the `Deployment` has not appeared: which component and status should you check next?
+- Git is right, but `repo-server` fails to render: why can the controller not conclude a normal sync status?
+- The controller reports `OutOfSync` but does not alter the cluster: which policies or permissions could explain this?
+- The `Deployment` was applied, and the `Pod` cannot pull the image: which work did Argo CD already complete, and what must be investigated in Kubernetes?
+- A continuously changing timestamp triggers many reconcile passes: what evidence should you collect before tuning?
+- The controller is paused, yet `Pod`s keep serving: why does this not contradict the controller's role?
 
-Application controller gắn trạng thái đích với cluster bằng quan sát, đối chiếu và thao tác có điều kiện. Hiểu rõ các điểm giao với repo-server, API server, ApplicationSet và Kubernetes giúp bạn tìm đúng nguyên nhân khi GitOps chưa hội tụ.
+The application controller connects target state to the cluster via observation, reconciliation, and conditional execution. Clearly understanding its handoffs with `repo-server`, the API server, ApplicationSet, and Kubernetes helps you pinpoint root causes when GitOps has not converged.

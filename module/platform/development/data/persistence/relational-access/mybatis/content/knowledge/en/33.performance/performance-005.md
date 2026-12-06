@@ -1,14 +1,14 @@
-# So sánh JOIN, nested select và nhiều truy vấn theo lô
+# Comparing JOIN, Nested Select, and Batch Loading by Key Set
 
-Khi một màn hình cần danh sách đơn hàng cùng các dòng hàng, MyBatis có thể lấy dữ liệu bằng một truy vấn `JOIN`, bằng nested select cho từng đơn hàng, hoặc bằng một truy vấn lấy cha rồi một vài truy vấn lấy con theo tập khóa. Cả ba có thể trả về cùng cấu trúc Java, nhưng số lần giao tiếp database, lượng dữ liệu truyền và chi phí ánh xạ khác nhau đáng kể.
+When a screen needs a list of orders together with their line items, MyBatis can load the data using a `JOIN` query, using nested selects per order, or using one query for parents followed by one or more queries for children by key set. All three can return the same Java structure, yet database round trips, data volume transferred, and mapping costs differ substantially.
 
-Không có lựa chọn nhanh nhất cho mọi quan hệ. `JOIN` giảm số truy vấn nhưng có thể nhân số hàng; nested select dễ diễn đạt nhưng có nguy cơ N+1; tải theo lô giữ dữ liệu cha và con tách biệt nhưng cần ghép kết quả và xác định tính nhất quán giữa nhiều statement.
+No single option is fastest for every relationship. `JOIN` minimizes query count but can multiply rows; nested selects are easy to express but risk N+1; batch loading keeps parent and child data separate but requires assembling results and considering consistency across statements.
 
-Bài này dùng quan hệ `orders` và `order_item` để so sánh ba cách, chỉ ra cách ánh xạ bằng MyBatis và lựa chọn dựa trên đặc điểm dữ liệu thực tế.
+This lesson uses the `orders` and `order_item` relationship to compare all three approaches, show how to map them in MyBatis, and choose based on real data characteristics.
 
-## 1. Xác định đúng bài toán trước khi chọn cách tải
+## 1. Define the Exact Problem Before Choosing a Loading Strategy
 
-Giả sử một trang cần:
+Suppose a page needs:
 
 ```text
 OrderView
@@ -18,27 +18,27 @@ OrderView
   items: List<OrderItemView>
 ```
 
-Mỗi dòng hàng có `id`, `orderId`, `sku`, `quantity`. Các lớp ví dụ là JavaBean có thuộc tính và getter/setter phù hợp; `items` được khởi tạo thành danh sách có thể thêm phần tử.
+Each line item has `id`, `orderId`, `sku`, and `quantity`. The example classes are JavaBeans with appropriate properties and getters/setters; `items` is initialized as a mutable list.
 
-Ứng dụng lấy dữ liệu cho một tenant trong mỗi lần gọi. Mọi truy vấn con đều phải giữ điều kiện tenant tương ứng; không bỏ điều kiện phân quyền chỉ vì đã có danh sách order id.
+The application fetches data for a single tenant per call. Every child query must preserve the corresponding tenant filter; never drop authorization predicates merely because you already have a list of order IDs.
 
-Các đại lượng cần biết:
+Key quantities to know:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `P` | Số đơn hàng cha trong trang |
-| `c_i` | Số dòng hàng của đơn thứ `i` |
-| `C` | Tổng số dòng hàng của các đơn trong trang |
-| `B` | Số khóa cha tối đa trong một truy vấn con theo lô |
-| `L` | Độ trễ đại diện của một lượt truy vấn tuần tự |
+| `P` | Number of parent orders on the page |
+| `c_i` | Number of line items on the `i`-th order |
+| `C` | Total line items across the orders on the page |
+| `B` | Maximum parent keys per batched child query |
+| `L` | Representative latency of one sequential query round trip |
 
-Cũng cần biết màn hình có thực sự dùng toàn bộ `items` không. Nếu màn hình chỉ cần tổng số dòng hoặc tổng tiền, một projection/aggregate có thể phù hợp hơn cả ba cách tải đầy đủ đối tượng con.
+You also need to know whether the screen actually uses all of `items`. If the screen only needs the total item count or total amount, a projection/aggregate may fit better than all three full-child loading approaches.
 
-## 2. Cách 1: JOIN và nested result mapping
+## 2. Approach 1: JOIN and Nested Result Mapping
 
-### 2.1. SQL trả về một hàng cho mỗi kết hợp cha-con
+### 2.1. SQL Returns One Row per Parent-Child Combination
 
-Ví dụ:
+For example:
 
 ```sql
 SELECT o.id AS order_id,
@@ -55,11 +55,11 @@ WHERE o.tenant_id = ?
 ORDER BY o.created_at DESC, o.id DESC, i.id ASC
 ```
 
-Một order có 8 item xuất hiện trên 8 hàng vật lý. Các cột order bị lặp lại dù kết quả Java cuối cùng chỉ có một `OrderView`.
+An order with 8 items appears across 8 physical rows. Order columns are repeated even though the final Java result has only one `OrderView`.
 
-`LEFT JOIN` giữ lại order không có item. Dùng `INNER JOIN` sẽ loại order đó nếu không có dòng con phù hợp, nên hai câu không tương đương về nghiệp vụ.
+`LEFT JOIN` preserves orders with zero items. Using `INNER JOIN` drops those orders if no matching child rows exist, so the two queries are not business-equivalent.
 
-### 2.2. MyBatis ghép nhiều hàng thành cấu trúc đối tượng
+### 2.2. MyBatis Collapses Multiple Rows Into an Object Structure
 
 ```xml
 <resultMap id="orderJoinMap"
@@ -79,15 +79,15 @@ Một order có 8 item xuất hiện trên 8 hàng vật lý. Các cột order b
 </resultMap>
 ```
 
-`<id>` cho cha và con giúp MyBatis nhận diện các đối tượng khi ghép kết quả. Với khóa ghép, cần khai báo đủ các thành phần định danh liên quan; không dùng một thuộc tính không duy nhất làm id chỉ vì nó có mặt trong SELECT.
+`<id>` on parent and child helps MyBatis recognize object identity when merging results. For composite keys, declare all relevant identifying components; do not use a non-unique property as an ID merely because it is in the SELECT list.
 
-`notNullColumn="item_id"` giúp tránh tạo một item giả từ phần cột null của `LEFT JOIN`. Alias riêng cho cha và con tránh cột `id` hoặc `code` bị hiểu nhầm.
+`notNullColumn="item_id"` prevents creating a dummy item from the null columns of a `LEFT JOIN`. Distinct aliases for parent and child prevent `id` or `code` columns from being confused.
 
-Ghép đúng đối tượng Java không làm mất chi phí của các hàng vật lý mà database và JDBC đã xử lý. MyBatis có thể trả về 50 order trong khi driver phải đọc hàng trăm hoặc hàng nghìn hàng JOIN.
+Assembling the right Java objects does not eliminate the cost of the physical rows processed by the database and JDBC. MyBatis may return 50 orders while the driver had to read hundreds or thousands of JOIN rows.
 
-### 2.3. Phân trang cha trước khi JOIN collection
+### 2.3. Paginate Parents Before Joining Collections
 
-Câu sau phân trang hàng JOIN, không phải phân trang order:
+The following query paginates joined rows, not orders:
 
 ```sql
 SELECT ...
@@ -97,9 +97,9 @@ ORDER BY o.created_at DESC, o.id DESC, i.id
 LIMIT 50
 ```
 
-Nếu order đầu có nhiều item, 50 hàng có thể chỉ chứa vài order; collection của order cuối còn có thể bị cắt. MyBatis gom hàng không khôi phục những item chưa được database trả về.
+If the first order has many items, 50 rows may contain only a few orders, and the last order's collection can even be truncated. MyBatis result grouping cannot recover items that the database never returned.
 
-Một cách rõ nghĩa là chọn trang cha trước rồi JOIN con. Ví dụ PostgreSQL:
+A clear alternative is selecting the parent page first, then joining children. PostgreSQL example:
 
 ```xml
 <select id="findPageWithItems" resultMap="orderJoinMap">
@@ -124,15 +124,15 @@ Một cách rõ nghĩa là chọn trang cha trước rồi JOIN con. Ví dụ Po
 </select>
 ```
 
-Cú pháp phân trang và cách optimizer xử lý CTE phụ thuộc hệ quản trị. Điều cần giữ là giới hạn tập cha trước khi mở rộng collection, đồng thời giữ thứ tự ổn định bằng khóa phụ như `id`.
+Pagination syntax and how the optimizer handles CTEs depend on the database engine. What must be preserved is bounding the parent set before expanding collections, while keeping ordering deterministic via a secondary key like `id`.
 
-Nếu dùng plugin phân trang, kiểm tra SQL cuối cùng do plugin tạo. Không mặc định một plugin tự hiểu rằng giới hạn cần áp dụng lên đối tượng cha của nested result map.
+If using a pagination plugin, inspect the final SQL generated by the plugin. Do not assume a plugin automatically understands that the limit must apply to the parent object of a nested result map.
 
-## 3. Cách 2: nested select cho từng cha
+## 3. Approach 2: Nested Select per Parent
 
-Nested select để MyBatis gọi một statement khác nhằm lấy thuộc tính hoặc collection của mỗi đối tượng.
+Nested select tells MyBatis to invoke another statement to fetch a property or collection for each object.
 
-### 3.1. Khai báo resultMap và truy vấn con
+### 3.1. Declaring resultMap and Child Query
 
 ```xml
 <resultMap id="orderNestedMap"
@@ -177,54 +177,54 @@ Nested select để MyBatis gọi một statement khác nhằm lấy thuộc tí
 </select>
 ```
 
-Các phần tử nằm trong cùng Mapper XML nên tên statement con có thể được phân giải trong namespace đó. Nếu tham chiếu sang Mapper khác, dùng statement id đầy đủ.
+Because these elements reside in the same Mapper XML, the child statement name can be resolved within that namespace. If referencing a statement in another Mapper, use the full statement ID.
 
-Cú pháp `column="{tenantId=...,orderId=...}"` chuyển các giá trị cột của cha thành tham số cho truy vấn con. Trong ví dụ không khai báo `parameterType` scalar cho statement con vì nó cần một cấu trúc chứa hai giá trị.
+The syntax `column="{tenantId=...,orderId=...}"` passes parent column values as parameters to the child query. The example omits a scalar `parameterType` on the child statement because it requires a structure carrying two values.
 
-### 3.2. Lazy loading có thể chỉ dời thời điểm phát sinh N+1
+### 3.2. Lazy Loading May Only Defer When N+1 Happens
 
-Với tải eager, một trang có `P` cha thường cần:
-
-```text
-1 truy vấn cha + P truy vấn con
-```
-
-Với tải lazy, truy vấn con phát sinh khi thuộc tính được truy cập. Nếu chỉ dùng items của hai order, có thể chỉ có hai lượt tải con. Nhưng nếu serializer gọi getter của mọi order để tạo JSON, cuối cùng vẫn có thể phát sinh đủ `P` truy vấn con.
-
-Việc truy cập qua debugger, logging hoặc các method được cấu hình kích hoạt lazy load cũng cần được chú ý. Đo toàn bộ luồng sử dụng kết quả, không chỉ thời điểm method Mapper ban đầu trả về.
-
-Hành vi lazy còn phụ thuộc proxy và mô hình session của ứng dụng. Tải muộn có thể xảy ra sau ranh giới giao dịch ban đầu, dùng một ngữ cảnh khác hoặc gặp lỗi tùy môi trường. Không dựa vào việc tự nạp sau khi session đã kết thúc để bảo đảm tính nhất quán của response.
-
-### 3.3. Cache có thể giảm số truy vấn, nhưng không xóa cấu trúc N+1
-
-Với quan hệ nhiều-một, nhiều cha có thể cùng trỏ tới một customer. Các nested select có cùng statement, SQL và tham số có thể được local cache tái sử dụng trong phạm vi session phù hợp.
-
-Vì vậy, số truy vấn thực tế có thể phụ thuộc số khóa truy vấn con khác nhau, không luôn bằng số cha. Với collection theo order id riêng biệt, cơ hội tái sử dụng thường ít hơn.
-
-Đừng lấy một lần đo có cache nóng làm bằng chứng nested select không gây vấn đề. Cần đo cả điều kiện đại diện khi cache không có sẵn và đúng vòng đời session của ứng dụng.
-
-## 4. Cách 3: lấy cha rồi lấy con theo tập khóa
-
-Cách này thường gọi là batch fetching hoặc tải quan hệ theo lô:
+With eager loading, a page of `P` parents typically needs:
 
 ```text
-Truy vấn 1: lấy trang order
-          |
-          v
-Tập order id: [10, 11, 12, ...]
-          |
-          v
-Truy vấn 2: lấy item WHERE order_id IN (...)
-          |
-          v
-Nhóm item theo order_id và gắn vào từng order
+1 parent query + P child queries
 ```
 
-Nếu tập khóa lớn, chia thành nhiều truy vấn con có kích thước hữu hạn.
+With lazy loading, child queries fire when the property is accessed. If items are only read on two orders, there may be only two child fetches. However, if a serializer calls getters on every order to produce JSON, it can still trigger all `P` child queries.
 
-Đây không phải `ExecutorType.BATCH`. Executor batch của MyBatis chủ yếu phục vụ gom thao tác cập nhật qua JDBC batch; nó không tự biến nhiều nested select thành một truy vấn `IN`.
+Accesses via debuggers, logging, or configured lazy-loading trigger methods also require attention. Measure the entire flow that consumes the result, not just when the initial Mapper method returns.
 
-### 4.1. Truy vấn trang cha
+Lazy behavior also depends on proxies and the application's session model. Deferred loading can occur past the original transaction boundary, run in a different context, or fail depending on the environment. Do not rely on post-session loading to guarantee response consistency.
+
+### 3.3. Caching Can Reduce Query Count, Not the N+1 Structure
+
+For many-to-one relationships, multiple parents can point to the same customer. Nested selects with identical statement, SQL, and parameters can be reused by local cache within an appropriate session scope.
+
+Thus, actual query count may depend on distinct child query keys rather than always equaling parent count. For collections keyed by distinct order IDs, reuse opportunities are typically lower.
+
+Do not take a warm-cache measurement as proof that nested selects cause no issues. Measure under representative conditions when cache is unavailable and using the application's real session lifecycle.
+
+## 4. Approach 3: Fetch Parents Then Fetch Children by Key Set
+
+This approach is often called batch fetching or loading relationships in batches:
+
+```text
+Query 1: fetch order page
+          |
+          v
+Order id set: [10, 11, 12, ...]
+          |
+          v
+Query 2: fetch items WHERE order_id IN (...)
+          |
+          v
+Group items by order_id and attach to each order
+```
+
+If the key set is large, split it into multiple child queries of bounded size.
+
+This is not `ExecutorType.BATCH`. MyBatis's batch executor is primarily for grouping write operations via JDBC batching; it does not automatically merge multiple nested selects into an `IN` query.
+
+### 4.1. Parent Page Query
 
 ```xml
 <resultMap id="orderPageMap"
@@ -244,9 +244,9 @@ Nếu tập khóa lớn, chia thành nhiều truy vấn con có kích thước h
 </select>
 ```
 
-### 4.2. Truy vấn con theo lô
+### 4.2. Batched Child Query
 
-Dùng lại `itemMap` từ phần trên:
+Reusing `itemMap` from above:
 
 ```xml
 <select id="findItemsByOrderIds" resultMap="itemMap">
@@ -270,9 +270,9 @@ Dùng lại `itemMap` từ phần trên:
 </select>
 ```
 
-Nhánh danh sách rỗng bảo đảm không vô tình lấy toàn bộ item của tenant. Mã gọi vẫn nên dừng sớm khi không có cha để tránh truy vấn thừa.
+The empty-list branch ensures it does not accidentally fetch all items of the tenant. Calling code should still short-circuit when there are no parents to avoid an unnecessary query.
 
-Interface liên quan:
+Corresponding interface:
 
 ```java
 List<OrderView> findOrderPage(
@@ -286,7 +286,7 @@ List<OrderItemView> findItemsByOrderIds(
 );
 ```
 
-### 4.3. Ghép kết quả trong Java
+### 4.3. Assembling Results in Java
 
 ```java
 List<OrderView> orders = mapper.findOrderPage(tenantId, limit);
@@ -301,7 +301,7 @@ for (OrderView order : orders) {
 }
 
 List<Long> orderIds = new ArrayList<>(byId.keySet());
-int chunkSize = 200; // Giá trị minh họa, cần chọn theo môi trường.
+int chunkSize = 200; // Illustrative value; tune for the environment.
 
 for (int start = 0; start < orderIds.size(); start += chunkSize) {
     int end = Math.min(start + chunkSize, orderIds.size());
@@ -324,57 +324,57 @@ for (int start = 0; start < orderIds.size(); start += chunkSize) {
 return orders;
 ```
 
-Đoạn mã nằm trong method service trả về `List<OrderView>`; các kiểu collection thuộc `java.util`. Nó giữ thứ tự cha từ truy vấn trang và thứ tự con từ SQL, đồng thời để danh sách rỗng cho order không có item.
+This snippet lives inside a service method returning `List<OrderView>`; the collection types are from `java.util`. It preserves parent order from the page query and child order from SQL, while leaving an empty list for orders without items.
 
-Map theo `Long` phù hợp vì một lần gọi chỉ chứa một tenant và order id là duy nhất trong tập đó. Nếu ghép nhiều tenant hoặc dùng khóa nghiệp vụ ghép, khóa map Java cũng phải thể hiện đủ định danh.
+A `Long`-keyed map works because one invocation covers a single tenant and order IDs are unique within that set. If assembling across multiple tenants or using composite business keys, the Java map key must also capture the full identifier.
 
-Không cần quét lại toàn bộ danh sách cha cho mỗi item. Dùng map tra cứu giúp bước ghép có chi phí gần tuyến tính theo `P + C`, thay vì một vòng lặp lồng có thể tăng theo `P × C`.
+You do not need to scan the entire parent list for every item. Using a lookup map makes the assembly step roughly linear in `P + C`, rather than nested loops that can scale as `P × C`.
 
-## 5. So sánh số truy vấn và dữ liệu truyền
+## 5. Comparing Query Count and Data Transferred
 
-Với một collection, không tính truy vấn count cho phân trang và không có cache hit:
+For a single collection, excluding pagination count queries and cache hits:
 
-| Cách | Số truy vấn thường gặp | Số hàng trả về ở tầng JDBC |
+| Approach | Typical Query Count | Rows Returned at JDBC Layer |
 | --- | --- | --- |
-| JOIN | `1` | `Σ max(1, c_i)` với `LEFT JOIN` |
-| Nested select dùng hết collection | `1 + P` | `P + C` qua nhiều kết quả |
-| Tải theo lô | `1 + ceil(P / B)` khi `P > 0` | `P + C` qua các kết quả |
+| JOIN | `1` | `Σ max(1, c_i)` with `LEFT JOIN` |
+| Nested select using all collections | `1 + P` | `P + C` across multiple result sets |
+| Batch loading | `1 + ceil(P / B)` when `P > 0` | `P + C` across result sets |
 
-Khi không có cha, tải theo lô chỉ cần truy vấn cha. Nếu lazy loading chỉ truy cập một số collection hoặc cache tái sử dụng được, nested select có thể phát sinh ít truy vấn hơn công thức dùng hết collection.
+When there are no parents, batch loading needs only the parent query. If lazy loading accesses only a few collections or cache hits occur, nested select may emit fewer queries than the full-use formula.
 
-### Ví dụ 50 order, mỗi order có 8 item
+### Example: 50 Orders, 8 Items Each
 
-Giả sử mọi collection đều được dùng và một lô chứa đủ 50 khóa:
+Assuming every collection is used and one batch fits all 50 keys:
 
-| Cách | Truy vấn | Hàng JDBC | Phần độ trễ ước tính nếu mỗi truy vấn tuần tự tốn 8 ms |
+| Approach | Queries | JDBC Rows | Estimated Latency Portion if Each Sequential Query Takes 8 ms |
 | --- | --- | --- | --- |
-| JOIN | 1 | 400 | Khoảng 8 ms |
-| Nested select | 51 | 450 | Khoảng 408 ms |
-| Tải theo lô | 2 | 450 | Khoảng 16 ms |
+| JOIN | 1 | 400 | About 8 ms |
+| Nested select | 51 | 450 | About 408 ms |
+| Batch loading | 2 | 450 | About 16 ms |
 
-Đây là mô hình đơn giản để hình dung tác động round trip, không phải benchmark hay dự báo thời gian tổng. Chưa tính thực thi database, fetch nhiều đợt, mạng, parse/prepare, cache và ánh xạ.
+This is a simple model to illustrate round-trip impact, not a benchmark or total time prediction. It omits database execution, multi-batch fetching, network, parse/prepare, caching, and mapping.
 
-JOIN có ít hàng hơn tổng hai tập cha-con trong ví dụ, nhưng mỗi hàng mang lại các cột cha bị lặp. Nếu cha rộng hoặc chứa nội dung lớn, lượng byte truyền có thể cao hơn phương án tách truy vấn.
+JOIN has fewer total rows than the sum of parent and child sets in the example, yet each row repeats parent columns. If parent rows are wide or contain large values, total bytes transferred can exceed the split-query option.
 
-Nếu `W_p` là độ rộng phần cha và `W_c` là độ rộng phần con, với dữ liệu chủ yếu có con, có thể ước lượng:
+If `W_p` is parent width and `W_c` is child width, for data where most parents have children, you can estimate:
 
 ```text
-JOIN:        xấp xỉ C × (W_p + W_c)
-Tách truy vấn: xấp xỉ P × W_p + C × W_c
+JOIN:          approximately C × (W_p + W_c)
+Split queries: approximately P × W_p + C × W_c
 ```
 
-Đây là ước lượng payload để so sánh, không bao gồm mọi overhead giao thức. Nó cho thấy tại sao chỉ đếm số truy vấn hoặc số hàng là chưa đủ.
+This is a payload estimate for comparison, excluding protocol overhead. It illustrates why counting only queries or only rows is not enough.
 
-## 6. JOIN nhiều collection có thể nhân hàng theo tích
+## 6. Joining Multiple Collections Multiplies Rows by Their Product
 
-Giả sử một order có:
+Suppose an order has:
 
 ```text
 8 items
 3 payments
 ```
 
-JOIN cả hai collection độc lập có thể tạo 24 hàng cho một order:
+Joining both independent collections can produce 24 rows for a single order:
 
 ```text
 item 1 × payment 1
@@ -384,139 +384,139 @@ item 1 × payment 3
 item 8 × payment 3
 ```
 
-Với các `LEFT JOIN`, số hàng mỗi cha có thể gần:
+With `LEFT JOIN`s, rows per parent can approach:
 
 ```text
-max(1, số items) × max(1, số payments)
+max(1, item count) × max(1, payment count)
 ```
 
-MyBatis có thể ghép lại collection đúng khi định danh và mapping đúng, nhưng database vẫn phải xử lý và JDBC vẫn phải đọc tập kết hợp đó.
+MyBatis can still assemble the collections correctly when identifiers and mappings are right, yet the database still must process and JDBC still must read that combined result set.
 
-Trong trường hợp này, lấy trang cha rồi tải từng collection theo lô thường tránh được tích nhân hàng:
+In this case, fetching the parent page and then batch-loading each collection usually avoids the row-multiplication product:
 
 ```text
-1 truy vấn cha
-+ các lô lấy items
-+ các lô lấy payments
+1 parent query
++ batches fetching items
++ batches fetching payments
 ```
 
-Không dùng `DISTINCT` như một cách chữa chung. Nếu các cột con khác nhau, các hàng JOIN vẫn khác nhau; nếu loại bớt cột chỉ để `DISTINCT` giảm hàng, có thể làm mất dữ liệu hoặc định danh cần thiết.
+Do not use `DISTINCT` as a general cure. If child columns differ, the joined rows remain distinct; dropping columns just so `DISTINCT` reduces rows can discard necessary data or identifiers.
 
-## 7. Tính nhất quán giữa một và nhiều statement
+## 7. Consistency Between One and Multiple Statements
 
-Một JOIN đọc dữ liệu trong một statement. Với hệ quản trị có cơ chế snapshot theo statement, các thành phần của kết quả được đọc trong bối cảnh của statement đó.
+A JOIN reads data within a single statement. On database engines with statement-level snapshots, components of the result are read within that statement's context.
 
-Tải cha rồi tải con bằng nhiều statement mở ra khoảng thời gian dữ liệu có thể thay đổi:
+Fetching parents then fetching children across multiple statements opens a window where data can change:
 
 ```text
-T1: lấy danh sách order
-T2: giao dịch khác thêm hoặc xóa item
-T3: lấy item cho các order đã chọn
+T1: fetch order list
+T2: another transaction inserts or deletes an item
+T3: fetch items for the selected orders
 ```
 
-Kết quả có thể không đại diện cho một ảnh chụp duy nhất tại thời điểm T1. Nested select lazy còn kéo dài khoảng cách này đến lúc thuộc tính được truy cập.
+The result may not represent a single point-in-time snapshot at T1. Lazy nested selects widen this window until the property is accessed.
 
-Đặt các truy vấn trong cùng một giao dịch giúp quản lý connection và ranh giới đọc, nhưng `@Transactional(readOnly=true)` không tự bảo đảm mọi statement dùng cùng một snapshot. Điều đó còn phụ thuộc isolation và hệ quản trị. Chẳng hạn, ở mô hình `READ COMMITTED` dùng snapshot theo statement, hai câu SELECT trong cùng giao dịch vẫn có thể nhìn thấy dữ liệu khác nhau.
+Placing the queries inside one transaction helps manage the connection and read boundary, yet `@Transactional(readOnly=true)` does not automatically guarantee that all statements see the same snapshot. That depends on isolation level and the database engine. For example, under `READ COMMITTED` with statement-level snapshots, two SELECTs in the same transaction can still see different data.
 
-Nếu nghiệp vụ cần ảnh chụp nhất quán giữa nhiều truy vấn, chọn isolation/snapshot phù hợp với database và kiểm thử yêu cầu đó. Đồng thời cân nhắc thời gian giữ giao dịch, tài nguyên và tác động concurrency.
+If the business requires a consistent snapshot across queries, choose an isolation/snapshot level supported by the database and test that requirement. Also weigh transaction hold time, resources, and concurrency impact.
 
-Trong MyBatis Spring, transaction manager phải quản lý đúng datasource mà các Mapper sử dụng. Một annotation trên service không ghép các factory/datasource độc lập thành một giao dịch nguyên tử chung.
+In MyBatis Spring, the transaction manager must manage the exact datasource used by the Mappers. A service-level annotation does not combine independent factories/datasources into one atomic transaction.
 
-## 8. Chọn kích thước lô theo ràng buộc thật
+## 8. Choosing Batch Size Around Real Constraints
 
-Một danh sách `IN` quá lớn có thể gặp:
+An overly large `IN` list can hit:
 
-- Giới hạn số bind parameter hoặc số biểu thức của hệ quản trị/driver.
-- SQL và gói tin quá lớn.
-- Chi phí parse hoặc lập kế hoạch tăng.
-- Độ chọn lọc và kế hoạch khác với tập khóa nhỏ.
-- Một lô trả quá nhiều item khiến bộ nhớ và thời gian phản hồi tăng.
+- Database/driver limits on bind parameters or expressions.
+- Excessively large SQL text and network packets.
+- Increased parse or planning cost.
+- Selectivity and plans differing from smaller key sets.
+- One batch returning too many items, spiking memory and response time.
 
-Không có một kích thước lô chung cho mọi database. `200` trong ví dụ chỉ là điểm cấu hình minh họa. Cần tính cả tham số cố định như tenant, các phần của khóa ghép và giới hạn của môi trường đang dùng.
+There is no universal batch size across all databases. `200` in the example is only an illustrative configuration point. Account for fixed parameters like tenant ID, composite key parts, and limits of the target environment.
 
-Nếu cần xử lý tập khóa rất lớn, cân nhắc cơ chế phù hợp với database như bảng tạm, bảng tham số hoặc array parameter có hỗ trợ tương ứng, rồi đo so sánh. Những cách đó cần SQL và TypeHandler phù hợp, không chỉ thay một con số trong `<foreach>`.
+If very large key sets must be processed, consider database-appropriate mechanisms such as temporary tables, table-valued parameters, or supported array parameters, then measure and compare. Those approaches require matching SQL and TypeHandlers rather than just changing a number in `<foreach>`.
 
-Giới hạn số cha không tự giới hạn số con. Một trang 50 order vẫn có thể chứa một order với hàng trăm nghìn item. Khi kích thước collection không có giới hạn hợp lý, thiết kế endpoint/projection hoặc phân trang con riêng có thể cần thiết hơn việc đổi JOIN sang IN.
+Capping the parent count does not automatically cap child count. A page of 50 orders can still include one order with hundreds of thousands of items. When collection sizes have no reasonable bound, endpoint/projection redesign or separate child pagination may be needed more than switching JOIN to IN.
 
-## 9. Index và projection ảnh hưởng cả ba cách
+## 9. Indexes and Projections Affect All Three Approaches
 
-Các lựa chọn tải đều cần đường truy cập phù hợp:
+All loading options require suitable access paths:
 
 ```text
-Truy vấn trang cha:
-    lọc tenant, sắp xếp created_at và id
+Parent page query:
+    filter tenant, sort by created_at and id
 
-Truy vấn con:
-    lọc tenant và order_id, thường sắp xếp id
+Child query:
+    filter tenant and order_id, typically sort by id
 ```
 
-Các index có tiền tố tương ứng với điều kiện lọc và nhu cầu sắp xếp là ứng viên cần đánh giá bằng kế hoạch thực thi. Không tạo index chỉ từ tên cột trong bài; còn phải xét phân bố dữ liệu, thứ tự cột, các truy vấn khác và chi phí ghi.
+Indexes with prefixes matching filter conditions and sort requirements are candidates to evaluate via execution plans. Do not create indexes purely from column names in an article; also consider data distribution, column order, other queries, and write costs.
 
-Chỉ chọn các cột cần cho response. Một `JOIN` kéo theo cột văn bản lớn không sử dụng có thể rất tốn băng thông; nhiều truy vấn theo lô lấy đúng projection có thể hiệu quả hơn dù có thêm round trip.
+Select only columns needed for the response. A `JOIN` dragging along an unused large text column can be very expensive on bandwidth; batched queries with tight projections can perform better despite extra round trips.
 
-Ngược lại, một JOIN có index tốt và chỉ trả một số cột nhỏ có thể nhanh hơn việc tách truy vấn rồi ghép đối tượng. Đo trên dữ liệu đại diện thay vì suy ra kết quả chỉ từ hình thức SQL.
+Conversely, a well-indexed JOIN returning a few narrow columns can be faster than splitting queries and assembling objects. Measure on representative data instead of inferring outcomes solely from SQL style.
 
-## 10. Khi nào mỗi cách thường phù hợp?
+## 10. When Does Each Approach Usually Fit?
 
-| Tình huống | Hướng ưu tiên để đánh giá | Lý do |
+| Scenario | Starting Point to Evaluate | Reason |
 | --- | --- | --- |
-| Quan hệ một-một hoặc nhiều-một, cần dùng ngay | JOIN | Thường không tăng số hàng như collection độc lập |
-| Một collection nhỏ, số cha nhỏ, payload hẹp | JOIN hoặc tải theo lô | Cân bằng round trip và dữ liệu cha lặp |
-| Nhiều collection độc lập | Tải theo lô từng collection | Tránh tích nhân hàng |
-| Danh sách cha lớn và mọi collection đều được dùng | Tải theo lô | Giảm nhiều round trip so với N+1 |
-| Chỉ thỉnh thoảng truy cập một quan hệ của một đối tượng | Nested select lazy có kiểm soát | Có thể tránh tải dữ liệu không dùng |
-| API luôn serialize toàn bộ collection | Tránh dựa vào lazy để tối ưu | Getter có thể kích hoạt toàn bộ truy vấn con |
-| Yêu cầu một statement đọc nhất quán và tập kết quả nhỏ | JOIN phù hợp | Hạn chế khoảng cách giữa nhiều lần đọc |
-| Collection rất lớn | Projection hoặc phân trang con | Không nên luôn tải toàn bộ bằng bất kỳ cách nào |
+| Many-to-one or one-to-one, needed immediately | JOIN | Typically does not multiply rows like independent collections |
+| One small collection, few parents, narrow payload | JOIN or batch loading | Balances round trips against repeated parent data |
+| Multiple independent collections | Batch load each collection | Avoids row-multiplication product |
+| Large parent list where all collections are used | Batch loading | Cuts many round trips compared to N+1 |
+| Relation accessed only occasionally on one object | Controlled lazy nested select | Can avoid loading unused data |
+| API always serializes the entire collection | Avoid relying on lazy as an optimization | Getters can trigger all child queries anyway |
+| Requires single-statement consistent read and small result set | JOIN fits | Avoids gaps between multiple reads |
+| Very large collections | Projection or child pagination | Should not always load everything under any approach |
 
-Có thể kết hợp: JOIN quan hệ customer nhiều-một, tải items và payments theo lô. Không cần chọn một chiến lược duy nhất cho toàn bộ đồ thị đối tượng.
+You can mix them: JOIN a small many-to-one customer relation while batch-loading items and payments. You do not have to pick one strategy for the entire object graph.
 
-## 11. Kiểm thử đúng dữ liệu trước khi đo tốc độ
+## 11. Test Data Correctness Before Measuring Speed
 
-Ba cách chỉ được so sánh như những phương án thay thế khi cùng giữ hợp đồng kết quả:
+The three approaches are only valid alternatives if they preserve the same result contract:
 
-- Cùng số cha và thứ tự phân trang.
-- Không mất item ở cuối trang JOIN.
-- Order không có con vẫn hiện diện nếu nghiệp vụ yêu cầu.
-- Không có item giả từ cột null của `LEFT JOIN`.
-- Không nhân bản child trong collection do khai báo định danh sai.
-- Giữ cùng điều kiện tenant và phân quyền ở mọi truy vấn.
-- Thứ tự con ổn định nếu API yêu cầu.
-- Cùng chính sách khi dữ liệu thay đổi giữa các statement.
+- Same parent count and pagination order.
+- No items lost at the end of a JOIN page.
+- Orders without children remain present if business rules require.
+- No dummy items from null `LEFT JOIN` columns.
+- No duplicated children in collections due to wrong identity declarations.
+- Same tenant and authorization predicates across all queries.
+- Deterministic child ordering if required by the API.
+- Consistent policy when data changes between statements.
 
-Dữ liệu kiểm thử nên có order không có item, một item, nhiều item, giá trị thuộc tính giống nhau nhưng id khác nhau và một trường hợp lệch phân bố có số con rất lớn.
+Test data should include orders with zero items, one item, many items, identical attribute values with different IDs, and a skewed case with a very large child count.
 
-Với JOIN nhiều collection, kiểm tra số phần tử từng collection theo id thay vì chỉ nhìn JSON “có vẻ đúng”. Một response chứa dữ liệu lặp có thể làm benchmark nhanh hoặc chậm theo cách không còn tương đương nghiệp vụ.
+For multi-collection JOINs, assert element counts per collection by ID rather than glancing at JSON that “looks right”. A response with duplicated data may benchmark faster or slower in ways that are no longer business-equivalent.
 
-## 12. Đo hiệu năng trong đúng luồng sử dụng
+## 12. Measure Performance in the Actual Usage Flow
 
-Với mỗi phương án, ghi nhận:
+For each option, record:
 
-| Số đo | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số statement thực thi thật | Phát hiện N+1 và truy vấn do lazy load |
-| Thời gian database và kế hoạch | Chi phí scan, join, sort và số hàng ước lượng/thực tế |
-| Hàng JDBC và byte truyền | Nhìn thấy tác động nhân hàng, projection rộng |
-| Thời gian Mapper/service | Chi phí ghép đối tượng, handler và logic Java |
-| Bộ nhớ, allocation và GC | Tác động kết quả lớn hoặc nhiều đối tượng tạm |
-| Thời gian lấy connection | Tránh quy lỗi cho SQL khi pool đang nghẽn |
-| Độ trễ theo phân vị | Nhìn thấy trường hợp chậm do order nhiều con hoặc tenant lớn |
+| Actual statements executed | Detects N+1 and lazy-load queries |
+| Database time and plan | Scan, join, sort cost and estimated/actual rows |
+| JDBC rows and bytes transferred | Reveals row multiplication, wide projections |
+| Mapper/service time | Object assembly, handlers, and Java logic cost |
+| Memory, allocations, and GC | Impact of large results or temporary objects |
+| Connection acquisition time | Avoid blaming SQL when the pool is congested |
+| Percentile latency | Shows slow tail from high-child orders or large tenants |
 
-Nếu response được serialize, phép đo phải bao gồm thời điểm serializer truy cập các collection. Đo riêng `findPageNested()` rồi dừng trước khi đụng `items` sẽ làm lazy loading trông nhanh nhưng không phản ánh độ trễ của API.
+If the response is serialized, the measurement must include when the serializer accesses collections. Measuring `findPageNested()` alone and stopping before touching `items` makes lazy loading look fast while failing to reflect API latency.
 
-Giữ điều kiện cache, số connection, tải đồng thời, dữ liệu và độ trễ mạng tương đương. Chạy trên database nằm cùng máy có thể che nhược điểm round trip mà môi trường triển khai mới bộc lộ.
+Keep cache state, connection counts, concurrent load, data, and network latency equivalent. Running against a database on localhost can hide round-trip penalties that only show up in deployed environments.
 
-Đo cả trang thường và trang có số con bất thường. Giá trị trung bình không đủ khi một nhóm nhỏ đơn hàng tạo ra phần lớn số hàng JOIN hoặc kích thước response.
+Measure both typical pages and pages with unusual child counts. Averages are insufficient when a small set of orders generates most JOIN rows or response size.
 
-## 13. Quy trình lựa chọn thực tế
+## 13. Practical Selection Workflow
 
-1. Chốt dữ liệu nào thực sự cần trả về, gồm phân trang cha và chính sách collection.
-2. Ước lượng số cha, số con và độ rộng cột từ dữ liệu đại diện.
-3. Viết một phương án đơn giản giữ đúng hợp đồng, thường là JOIN cho quan hệ nhỏ hoặc tải theo lô cho nhiều collection.
-4. Xác nhận resultMap, định danh, null và phân quyền bằng kiểm thử dữ liệu.
-5. Đếm truy vấn trong toàn bộ luồng, gồm lazy load và serialize.
-6. Đo database, mạng và mapping riêng đủ để biết phần chi phí chính.
-7. Điều chỉnh projection, index hoặc kích thước lô dựa trên bằng chứng.
-8. Kiểm tra lại concurrency và tính nhất quán trước khi chọn phương án cuối.
+1. Finalize what data actually needs to be returned, including parent pagination and collection policy.
+2. Estimate parent count, child count, and column widths from representative data.
+3. Write a simple version preserving the contract—typically JOIN for small relations or batch loading for multiple collections.
+4. Verify resultMaps, identifiers, nulls, and authorization via data tests.
+5. Count queries across the full flow, including lazy loading and serialization.
+6. Measure database, network, and mapping separately enough to pinpoint the main cost.
+7. Adjust projections, indexes, or batch sizes based on evidence.
+8. Re-check concurrency and consistency before choosing the final option.
 
-JOIN tối ưu số statement, nested select tối ưu sự biểu đạt và khả năng tải khi cần, còn tải theo lô thường cân bằng số round trip với việc tránh lặp dữ liệu cha. Lựa chọn phù hợp là lựa chọn giữ đúng dữ liệu nghiệp vụ và giảm phần chi phí đã được đo trong luồng sử dụng thực tế.
+JOIN optimizes statement count, nested select optimizes expressiveness and on-demand loading, and batch loading typically balances round trips against avoiding duplicated parent data. The right choice is the one that preserves business data correctness and reduces the measured cost in the real usage flow.

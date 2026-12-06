@@ -1,107 +1,107 @@
-# Thiết kế mô hình tài nguyên cho API đơn hàng
+# Resource Model Design for an Orders API
 
-> **Chương:** Thực hành tổng hợp  
+> **Chapter:** Integrated Exercises  
 > **Module:** INTEGRATION_API_REST  
-> **Trọng tâm:** Từ yêu cầu nghiệp vụ đặt hàng, xác định tài nguyên, quan hệ, URI, biểu diễn JSON, trạng thái và hợp đồng HTTP để thiết kế một REST API có thể triển khai bằng Java/Spring.
+> **Focus:** From ordering business requirements, identify resources, relationships, URIs, JSON representations, states, and HTTP contracts to design a REST API implementable in Java/Spring.
 
-## 1. Mục tiêu và sản phẩm đầu ra
+## 1. Objectives and Deliverables
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-1. Phân biệt **tài nguyên** (resource), **thực thể miền nghiệp vụ** (domain entity), **giá trị lồng bên trong** (value object) và **hành động nghiệp vụ**.
-2. Xác định tài nguyên gốc của đơn hàng, tài nguyên con và các tham chiếu đến khách hàng/sản phẩm mà không sao chép vô tội vạ toàn bộ mô hình cơ sở dữ liệu lên HTTP.
-3. Thiết kế URI hướng danh từ, chọn đúng phương thức HTTP và mã trạng thái cho thao tác tạo, xem, cập nhật giới hạn, thanh toán và hủy đơn.
-4. Xác định quy tắc bất biến, chuyển trạng thái, quyền truy cập, tính lặp lại an toàn khi gửi lại yêu cầu (*idempotency*) và kiểm soát cập nhật đồng thời.
-5. Viết ví dụ request/response, phác thảo controller Java/Spring và kiểm thử được các trường hợp hợp lệ, xung đột cũng như truy cập trái phép.
+1. Distinguish **resources**, **domain entities**, **embedded value objects**, and **business actions**.
+2. Identify the order aggregate root, child resources, and references to customers/products without indiscriminately mirroring the entire database model onto HTTP.
+3. Design noun-oriented URIs and choose the right HTTP methods and status codes for creating, viewing, bounded updating, paying for, and cancelling orders.
+4. Define invariants, state transitions, access permissions, safe request replay (*idempotency*), and concurrency control.
+5. Write request/response examples, outline a Java/Spring controller, and test valid, conflict, and unauthorized access scenarios.
 
-**Sản phẩm cần nộp:** sơ đồ tài nguyên; bảng URI–HTTP; JSON tạo/lấy đơn; sơ đồ vòng đời đơn; tối thiểu tám tình huống kiểm thử. Phần sau cung cấp **lời giải tham khảo** để tự đối chiếu; có thể thiết kế khác nếu giữ được ràng buộc nghiệp vụ và ngữ nghĩa HTTP.
+**Deliverables to submit:** resource diagram; URI–HTTP table; order creation/retrieval JSON; order lifecycle diagram; at least eight test cases. The following sections provide a **reference solution** for self-comparison; alternative designs are acceptable as long as business constraints and HTTP semantics are preserved.
 
-## 2. Đề bài: hệ thống bán hàng trực tuyến
+## 2. Problem Statement: Online Sales System
 
-Một cửa hàng cần API cho ứng dụng web/mobile với luồng:
+A store needs an API for a web/mobile application with the following flow:
 
-1. Khách hàng đã đăng nhập chọn sản phẩm theo mã SKU và số lượng rồi đặt hàng.
-2. Hệ thống xác minh sản phẩm, tính giá trên máy chủ, kiểm tra/tạm giữ tồn kho và tạo đơn chờ thanh toán.
-3. Khách hàng xem danh sách và chi tiết **đơn của chính mình**, thay địa chỉ giao hàng khi đơn còn chờ thanh toán, tạo phiên thanh toán, hoặc hủy đơn trước khi thanh toán.
-4. Cổng thanh toán thông báo kết quả về hệ thống qua kênh đáng tin cậy. Bộ phận vận hành xử lý đóng gói và giao hàng. Khách hàng có thể xem thông tin vận chuyển.
-5. Đơn đã thanh toán không được hủy bằng API hủy đơn trong phạm vi bài này; hoàn tiền là một quy trình riêng, sẽ thiết kế khi mở rộng.
+1. An authenticated customer selects products by SKU and quantity and places an order.
+2. The system verifies the products, calculates prices on the server, checks/reserves inventory, and creates an order awaiting payment.
+3. The customer views the list and details of **their own orders**, updates the shipping address while the order is awaiting payment, creates a payment session, or cancels the order before payment.
+4. The payment gateway notifies the system of the result via a trusted channel. The operations team handles packing and delivery. The customer can view shipping information.
+5. Paid orders cannot be cancelled via the order cancellation API within the scope of this exercise; refunds are a separate workflow to be designed when extending the system.
 
-Để bài toán có giới hạn rõ ràng, thống nhất các giả định sau:
+To keep the problem scope well-defined, agree on the following assumptions:
 
-| Quy tắc | Giả định trong bài thực hành |
+| Rule | Assumption in this exercise |
 |---|---|
-| Người dùng | API dành cho khách hàng đăng nhập; danh tính lấy từ access token đã xác thực. |
-| Mỗi đơn | Thuộc một khách hàng, một đơn vị tiền tệ **VND**, chứa 1–50 SKU khác nhau; số lượng mỗi SKU từ 1 đến 20. |
-| Giá bán | Máy chủ tra cứu giá, phí giao hàng và tính tổng tiền; dữ liệu do client gửi không quyết định giá. |
-| Tồn kho | Đặt hàng thành công đồng nghĩa hàng đã được giữ trong thời hạn chờ thanh toán; khi hủy/hết hạn phải hoàn lại phần giữ chỗ. |
-| Thời hạn | Đơn chờ thanh toán tối đa 15 phút trong ví dụ; thời hạn thực tế là cấu hình nghiệp vụ. |
-| Sửa đơn | Chỉ cho sửa một số trường thuộc địa chỉ giao hàng khi đơn ở `PENDING_PAYMENT`. Không sửa danh sách hàng đã chốt. |
-| Hủy đơn | Chỉ khi `PENDING_PAYMENT`. Nếu thanh toán đã hoàn tất, trả lỗi xung đột và chuyển sang quy trình hoàn tiền riêng. |
-| Phạm vi kỹ thuật | REST/JSON/HTTPS; ví dụ controller dùng Java/Spring, không bắt buộc mọi người học phải chọn Spring. |
+| User | API is for logged-in customers; identity is extracted from a verified access token. |
+| Each order | Belongs to one customer, uses a single currency **VND**, and contains 1–50 distinct SKUs; quantity per SKU is 1 to 20. |
+| Pricing | The server looks up prices, shipping fees, and computes the total; client-submitted data does not determine prices. |
+| Inventory | Successfully placing an order means stock has been reserved for the payment waiting window; upon cancellation/expiration, the reservation must be released. |
+| Deadline | Awaiting-payment orders last at most 15 minutes in the example; actual timeout is a business configuration. |
+| Order edits | Only certain fields of the shipping address may be edited while the order is `PENDING_PAYMENT`. The finalized item list cannot be edited. |
+| Cancellation | Only when `PENDING_PAYMENT`. If payment is already completed, return a conflict error and direct to a separate refund workflow. |
+| Technical scope | REST/JSON/HTTPS; controller examples use Java/Spring, though learners are not required to choose Spring. |
 
-### Nhiệm vụ tự thiết kế
+### Self-Design Task
 
-Trước khi đọc lời giải, hãy ghi ra quyết định cho năm câu hỏi:
+Before reading the solution, write down your decisions for five questions:
 
-- Thứ gì có vòng đời và định danh riêng: đơn hàng, dòng hàng, phiên thanh toán, lượt vận chuyển, yêu cầu hủy?
-- Khi sản phẩm đổi tên hoặc giá, hóa đơn của đơn cũ có được đổi theo không?
-- Những thao tác nào là tạo tài nguyên mới, những thao tác nào chỉ đổi trạng thái nội bộ?
-- Khi ứng dụng gửi lại `POST` vì mất kết nối, làm sao tránh tạo hai đơn?
-- Làm sao bảo đảm người A không xem được đơn của người B dù biết được `orderId`?
+- What has its own lifecycle and identity: order, order item, payment session, shipment, cancellation request?
+- When a product changes its name or price, should the invoice of an existing order change with it?
+- Which operations create a new resource, and which only change internal state?
+- When an app retries a `POST` after a lost connection, how do you avoid creating two orders?
+- How do you ensure user A cannot view user B's order even if A knows `orderId`?
 
-## 3. Lời giải tham khảo: xác định ranh giới tài nguyên
+## 3. Reference Solution: Defining Resource Boundaries
 
-Điểm bắt đầu là **ngôn ngữ nghiệp vụ**, không phải tên bảng SQL. Một đối tượng chỉ cần URI riêng khi bên ngoài có nhu cầu định danh, truy xuất, thao tác hoặc theo dõi vòng đời của nó một cách độc lập.
+The starting point is **ubiquitous business language**, not SQL table names. An object only needs its own URI when external consumers need to identify, retrieve, manipulate, or track its lifecycle independently.
 
-| Khái niệm | Cách biểu diễn đề xuất | Lý do |
+| Concept | Proposed representation | Rationale |
 |---|---|---|
-| `Order` | Tài nguyên gốc `/v1/orders/{orderId}` | Có ID, chủ sở hữu, vòng đời và các quy tắc nhất quán riêng. |
-| `OrderItem` | Mảng `items` nằm trong biểu diễn của `Order` | Trong phạm vi này, dòng hàng đã chốt cùng đơn; không cho client tạo/sửa từng dòng bằng API riêng. |
-| `ShippingAddress` | Giá trị lồng trong `Order` | Là **bản chụp** địa chỉ giao tại lúc đặt, không tự động đổi khi hồ sơ khách hàng đổi. |
-| `PaymentSession` | Tài nguyên con `/v1/orders/{orderId}/payment-sessions/{sessionId}` | Một đơn có thể có nhiều lần mở phiên/thử thanh toán, mỗi lần có trạng thái riêng. |
-| `Shipment` | Tài nguyên con `/v1/orders/{orderId}/shipments/{shipmentId}` | Một đơn có thể tách thành nhiều kiện, có mã vận đơn và tiến trình riêng. |
-| `Cancellation` | Tài nguyên con `/v1/orders/{orderId}/cancellations/{cancellationId}` | Ghi nhận yêu cầu hủy, lý do và thời điểm; giúp kiểm toán, xử lý gửi lại và mở rộng bất đồng bộ. |
-| `Customer`, `Product` | Chỉ lưu tham chiếu cần thiết | Dữ liệu gốc do miền khách hàng/catalog quản lý; đơn lưu thêm snapshot tên và giá của hàng đã mua. |
+| `Order` | Root resource `/v1/orders/{orderId}` | Has its own ID, owner, lifecycle, and consistency rules. |
+| `OrderItem` | `items` array embedded inside `Order`'s representation | Within this scope, line items are finalized with the order; clients cannot create/edit individual lines via a separate API. |
+| `ShippingAddress` | Embedded value object in `Order` | Is a **snapshot** of the shipping address at order placement; does not automatically change when the customer profile changes. |
+| `PaymentSession` | Child resource `/v1/orders/{orderId}/payment-sessions/{sessionId}` | An order can have multiple payment sessions/attempts, each with its own status. |
+| `Shipment` | Child resource `/v1/orders/{orderId}/shipments/{shipmentId}` | An order can be split into multiple packages, each with its own tracking number and progress. |
+| `Cancellation` | Child resource `/v1/orders/{orderId}/cancellations/{cancellationId}` | Records the cancellation request, reason, and timestamp; supports auditing, retry handling, and async expansion. |
+| `Customer`, `Product` | Store only necessary references | Master data is managed by the customer/catalog domains; the order additionally stores snapshots of purchased item names and prices. |
 
-`Order` là **aggregate root** của việc đặt hàng: các thay đổi ảnh hưởng đến tổng tiền, số lượng và trạng thái cần đi qua quy tắc nhất quán của đơn. Điều này không có nghĩa tất cả các đối tượng đều phải nằm trong một bảng hoặc một dịch vụ. Phiên thanh toán và lô vận chuyển có thể do dịch vụ khác quản lý nhưng vẫn được trình bày thành tài nguyên liên quan đến đơn trong API.
+`Order` is the **aggregate root** of ordering: changes affecting the total amount, quantities, and status must go through the order's consistency rules. This does not mean all objects must live in a single table or a single service. Payment sessions and shipments may be managed by other services while still being exposed as order-related resources in the API.
 
-`OrderItem` vẫn có thể mang `id` riêng để tham chiếu khi hoàn tiền từng dòng hoặc trả hàng về sau. Trong phiên bản này, có ID **không bắt buộc** phải mở toàn bộ CRUD cho dòng hàng.
+`OrderItem` can still carry its own `id` for referencing individual line refunds or returns later. In this version, having an ID **does not require** exposing full CRUD for line items.
 
 ```mermaid
 flowchart TD
-    Customer["Customer (tham chiếu từ danh tính)"] -->|"1 : nhiều"| Order["Order (aggregate root)"]
-    Order -->|"chứa 1 : nhiều"| Item["OrderItem + giá snapshot"]
-    Item -.->|"tham chiếu SKU"| Product["Product / Catalog"]
-    Order -->|"0 : nhiều"| Payment["PaymentSession"]
-    Order -->|"0 : nhiều"| Shipment["Shipment"]
-    Order -->|"0 : 1 trong phạm vi bài"| Cancellation["Cancellation"]
-    Order -->|"chứa 1"| Address["ShippingAddress snapshot"]
+    Customer["Customer (referenced from identity)"] -->|"1 : many"| Order["Order (aggregate root)"]
+    Order -->|"contains 1 : many"| Item["OrderItem + snapshot price"]
+    Item -.->|"references SKU"| Product["Product / Catalog"]
+    Order -->|"0 : many"| Payment["PaymentSession"]
+    Order -->|"0 : many"| Shipment["Shipment"]
+    Order -->|"0 : 1 within exercise scope"| Cancellation["Cancellation"]
+    Order -->|"contains 1"| Address["ShippingAddress snapshot"]
 ```
 
-**Lưu ý về URI:** `/orders/{id}/payment-sessions/{sessionId}` biểu đạt mối quan hệ định danh. Không nên kéo theo các chuỗi lồng nhau quá sâu, chẳng hạn `/customers/{customerId}/carts/{cartId}/orders/{orderId}/items/{itemId}/...`. Quyền sở hữu phải được kiểm tra trên máy chủ, không suy ra từ việc client điền `customerId` vào đường dẫn.
+**Note on URIs:** `/orders/{id}/payment-sessions/{sessionId}` expresses an identifying relationship. Avoid overly deep nested paths such as `/customers/{customerId}/carts/{cartId}/orders/{orderId}/items/{itemId}/...`. Ownership must be checked on the server, not inferred from the client putting `customerId` in the path.
 
-## 4. Hợp đồng URI và phương thức HTTP
+## 4. URI Contract and HTTP Methods
 
-| Phương thức + URI | Ý nghĩa | Kết quả thành công |
+| Method + URI | Meaning | Success result |
 |---|---|---|
-| `POST /v1/orders` | Đặt đơn từ SKU, số lượng và địa chỉ giao hàng | `201 Created`, `Location` trỏ đến đơn mới |
-| `GET /v1/orders` | Danh sách **đơn của người đang đăng nhập**, lọc trạng thái và phân trang | `200 OK` |
-| `GET /v1/orders/{orderId}` | Xem chi tiết đơn thuộc quyền truy cập | `200 OK`; có thể `304 Not Modified` khi dùng cache validator |
-| `PATCH /v1/orders/{orderId}` | Sửa các trường địa chỉ được cho phép ở trạng thái hợp lệ | `200 OK` và `ETag` mới |
-| `POST /v1/orders/{orderId}/payment-sessions` | Tạo một phiên thanh toán qua nhà cung cấp | `201 Created`, `Location` trỏ đến phiên |
-| `GET /v1/orders/{orderId}/payment-sessions/{sessionId}` | Tra cứu trạng thái phiên thanh toán | `200 OK` |
-| `POST /v1/orders/{orderId}/cancellations` | Tạo yêu cầu hủy đơn khi còn chờ thanh toán | `201 Created`, `Location` trỏ đến yêu cầu hủy |
-| `GET /v1/orders/{orderId}/cancellations/{cancellationId}` | Xem kết quả/yêu cầu hủy | `200 OK` |
-| `GET /v1/orders/{orderId}/shipments` | Danh sách kiện hàng do hệ thống fulfillment tạo | `200 OK`; có thể trả mảng rỗng |
-| `GET /v1/orders/{orderId}/shipments/{shipmentId}` | Theo dõi một kiện hàng cụ thể | `200 OK` |
+| `POST /v1/orders` | Place an order from SKUs, quantities, and shipping address | `201 Created`, `Location` pointing to the new order |
+| `GET /v1/orders` | List **the logged-in user's orders**, filtered by status and paginated | `200 OK` |
+| `GET /v1/orders/{orderId}` | View details of an accessible order | `200 OK`; may return `304 Not Modified` when using cache validators |
+| `PATCH /v1/orders/{orderId}` | Update allowed address fields in a valid state | `200 OK` and new `ETag` |
+| `POST /v1/orders/{orderId}/payment-sessions` | Create a payment session via the provider | `201 Created`, `Location` pointing to the session |
+| `GET /v1/orders/{orderId}/payment-sessions/{sessionId}` | Look up payment session status | `200 OK` |
+| `POST /v1/orders/{orderId}/cancellations` | Create a cancellation request while awaiting payment | `201 Created`, `Location` pointing to the cancellation request |
+| `GET /v1/orders/{orderId}/cancellations/{cancellationId}` | View cancellation result/request | `200 OK` |
+| `GET /v1/orders/{orderId}/shipments` | List shipments created by the fulfillment system | `200 OK`; may return an empty array |
+| `GET /v1/orders/{orderId}/shipments/{shipmentId}` | Track a specific shipment | `200 OK` |
 
-Không công khai `PUT /orders/{id}/status` để client tự gán `PAID`, `SHIPPED` hay `DELIVERED`. Những chuyển trạng thái này đến từ sự kiện thanh toán đã xác minh hoặc hệ thống xử lý vận chuyển có thẩm quyền. Không dùng `DELETE /orders/{id}` để "hủy" đơn vì xóa làm mất lịch sử đối soát; **yêu cầu hủy là một tài nguyên nghiệp vụ**.
+Do not expose `PUT /orders/{id}/status` for clients to directly set `PAID`, `SHIPPED`, or `DELIVERED`. Those state transitions come from verified payment events or an authorized fulfillment system. Do not use `DELETE /orders/{id}` to "cancel" an order because deletion destroys reconciliation history; **a cancellation request is a business resource**.
 
-Không có một phương thức HTTP nào tự nó bảo đảm đủ an toàn nghiệp vụ: `POST` là thao tác có thể tạo hiệu ứng nhiều lần, `PATCH` phải xác minh trạng thái hiện tại, còn `GET` không được tạo thêm đơn hoặc thu tiền.
+No HTTP method on its own guarantees business safety: `POST` is an operation that can produce effects multiple times, `PATCH` must verify the current state, and `GET` must not create additional orders or collect money.
 
-### 4.1. Thiết kế danh sách đơn
+### 4.1. Order List Design
 
-`GET /v1/orders?status=PENDING_PAYMENT&limit=20` lấy đơn của khách hiện tại, sắp theo `createdAt` giảm dần (và `id` để ổn định thứ tự). Với dữ liệu lớn, dùng **cursor phân trang**:
+`GET /v1/orders?status=PENDING_PAYMENT&limit=20` fetches orders for the current customer, sorted by `createdAt` descending (and `id` to stabilize ordering). For large datasets, use **cursor pagination**:
 
 ```http
 GET /v1/orders?status=PENDING_PAYMENT&limit=20&cursor=eyJ... HTTP/1.1
@@ -125,13 +125,13 @@ Authorization: Bearer <access-token>
 }
 ```
 
-`cursor` phải là giá trị **mờ đục** đối với client: client dùng lại đúng chuỗi máy chủ trả về. Máy chủ áp dụng cùng bộ lọc và quyền truy cập ở từng trang; không lộ dữ liệu của khách khác chỉ vì cursor bị sửa.
+`cursor` must be an **opaque** value to the client: the client passes back the exact string returned by the server. The server applies the same filters and access checks on every page; it must never leak another customer's data simply because the cursor was tampered with.
 
-## 5. Biểu diễn JSON và trách nhiệm máy chủ
+## 5. JSON Representation and Server Responsibilities
 
-Một JSON đơn hàng nên tách rõ dữ liệu **client được nhập** với dữ liệu **máy chủ quyết định**.
+An order JSON representation should clearly separate **client-supplied** data from **server-determined** data.
 
-### 5.1. Tạo đơn hàng
+### 5.1. Creating an Order
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -154,9 +154,9 @@ Idempotency-Key: 6b9d4c2a-72b3-4f1e-9a81-8419a7a12222
 }
 ```
 
-Client **không** truyền `customerId`, `unitPrice`, `total`, `status` hay `orderId` để máy chủ tin và lưu trực tiếp. Máy chủ lấy `customerId` từ principal, định giá theo catalog hiện hành, kiểm tra giới hạn số lượng/tồn kho, giữ chỗ và tạo snapshot nhất quán.
+The client does **not** pass `customerId`, `unitPrice`, `total`, `status`, or `orderId` for the server to trust and persist directly. The server extracts `customerId` from the principal, prices items from the current catalog, checks quantity/inventory limits, reserves stock, and creates a consistent snapshot.
 
-**Response mẫu:**
+**Sample response:**
 
 ```http
 HTTP/1.1 201 Created
@@ -208,13 +208,13 @@ ETag: "v1"
 }
 ```
 
-Ở ví dụ VND, `amount` là số nguyên theo đơn vị tiền nhỏ nhất của đồng tiền được chọn (VND có 0 chữ số thập phân). Với tiền tệ khác phải theo đúng số chữ số thập phân của tiền tệ đó; không tính tiền bằng `float`/`double`. Công thức ở đây: `2 × 299000 + 1 × 89000 = 687000` và `687000 + 30000 = 717000`. Trên Java có thể dùng `BigDecimal` với quy tắc làm tròn xác định hoặc số nguyên đơn vị nhỏ nhất.
+In the VND example, `amount` is an integer in the smallest currency unit of the selected currency (VND has 0 decimal places). Other currencies must follow their exact number of decimal places; do not calculate money using `float`/`double`. The formula here is: `2 × 299000 + 1 × 89000 = 687000` and `687000 + 30000 = 717000`. In Java, you can use `BigDecimal` with deterministic rounding rules or integer minor units.
 
-Các đường dẫn ở `_links` là liên kết gợi ý giúp client khám phá thao tác; đây là lựa chọn thiết kế, không bắt buộc mọi REST API phải dùng cùng tên trường. Ứng dụng vẫn phải xử lý trường hợp thao tác không còn hợp lệ do trạng thái thay đổi trong lúc người dùng đang xem.
+The paths in `_links` are hint links that help clients discover actions; this is a design choice, and not every REST API is required to use the same field names. The application must still handle cases where an action is no longer valid because the state changed while the user was viewing it.
 
-### 5.2. Cập nhật địa chỉ với điều kiện phiên bản
+### 5.2. Conditional Address Update with Version Control
 
-Khách hàng được sửa địa chỉ **chỉ khi đơn còn `PENDING_PAYMENT`**. Trong ví dụ sử dụng JSON Merge Patch và `If-Match`:
+Customers can edit the address **only while the order is `PENDING_PAYMENT`**. The example uses JSON Merge Patch and `If-Match`:
 
 ```http
 PATCH /v1/orders/ord_01HZX1001 HTTP/1.1
@@ -229,11 +229,11 @@ If-Match: "v1"
 }
 ```
 
-Response `200 OK` chứa đơn sau cập nhật và header `ETag: "v2"`. Nếu `If-Match` không khớp phiên bản hiện tại, trả `412 Precondition Failed`; nếu thiếu trong API này, trả `428 Precondition Required`. Nếu phiên bản đúng nhưng đơn đã thanh toán, trả `409 Conflict`. Máy chủ chỉ nhận danh sách trường cho phép; client gửi `{"status":"PAID"}` hay `{"pricing":...}` phải bị từ chối, không được lặng lẽ cập nhật.
+The `200 OK` response contains the updated order and header `ETag: "v2"`. If `If-Match` does not match the current version, return `412 Precondition Failed`; if missing in this API, return `428 Precondition Required`. If the version is correct but the order is already paid, return `409 Conflict`. The server accepts only the allowlisted fields; if a client sends `{"status":"PAID"}` or `{"pricing":...}`, it must be rejected rather than silently updated.
 
-`ETag` được coi là validator **mờ đục**, không dựa trên phép tăng số phiên bản ở client. Ví dụ `"v1"`/`"v2"` được rút gọn để học; hệ thống thật có thể dùng chuỗi gắn ID/version hoặc hash phù hợp.
+`ETag` is treated as an **opaque** validator, not based on client-side version incrementing. The `"v1"`/`"v2"` examples are simplified for learning; real systems can use strings embedding an ID/version or an appropriate hash.
 
-### 5.3. Tạo phiên thanh toán
+### 5.3. Creating a Payment Session
 
 ```http
 POST /v1/orders/ord_01HZX1001/payment-sessions HTTP/1.1
@@ -259,9 +259,9 @@ Content-Type: application/json
 }
 ```
 
-`checkoutUrl` chỉ là URL minh họa. Hệ thống không nhận số thẻ/CVV vào API đơn hàng; phần xử lý thông tin thanh toán nhạy cảm do nhà cung cấp phù hợp đảm nhiệm. Trạng thái thanh toán thành công phải dựa trên thông báo được xác thực từ nhà cung cấp (kèm kiểm tra order, số tiền, tiền tệ và chống xử lý trùng), **không** dựa vào redirect hoặc chuỗi `status=success` do trình duyệt gửi lên.
+`checkoutUrl` is an illustrative URL only. The system does not accept card numbers/CVVs in the orders API; sensitive payment processing is handled by an appropriate provider. Payment success status must be based on verified notifications from the provider (along with checking order, amount, currency, and deduplication), **not** on browser redirects or a `status=success` query string sent by the browser.
 
-### 5.4. Tạo yêu cầu hủy
+### 5.4. Creating a Cancellation Request
 
 ```http
 POST /v1/orders/ord_01HZX1001/cancellations HTTP/1.1
@@ -286,9 +286,9 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ áp dụng hủy **đồng bộ**: tạo `Cancellation`, chuyển `Order` sang `CANCELLED` và giải phóng giữ chỗ tồn kho như một quy trình nhất quán. Khi xử lý hủy cần chạy bất đồng bộ, API có thể trả `202 Accepted` với trạng thái `REQUESTED`; khi đó phải thiết kế rõ cách theo dõi tiến trình và không tuyên bố đã hủy xong ngay.
+The example uses **synchronous** cancellation: creating `Cancellation`, transitioning `Order` to `CANCELLED`, and releasing the inventory reservation as a consistent workflow. When cancellation must run asynchronously, the API can return `202 Accepted` with status `REQUESTED`; in that case, progress tracking must be clearly designed and the API must not immediately claim the cancellation is already complete.
 
-## 6. Vòng đời và bất biến nghiệp vụ
+## 6. Lifecycle and Business Invariants
 
 ```mermaid
 stateDiagram-v2
@@ -304,52 +304,52 @@ stateDiagram-v2
     DELIVERED --> [*]
 ```
 
-Không nên mô hình hóa lỗi thanh toán tức thời thành việc đơn lập tức bị hủy: một `PaymentSession` có thể `FAILED` trong khi `Order` vẫn `PENDING_PAYMENT` để khách thử cách khác trước `expiresAt`. Sự kiện thanh toán đến muộn sau khi đơn `CANCELLED`/`EXPIRED` phải được đưa vào luồng đối soát/hoàn tiền và cảnh báo; không tự ý chuyển đơn quay về `PAID`.
+Do not model a transient payment failure as immediately cancelling the order: a `PaymentSession` can become `FAILED` while `Order` remains `PENDING_PAYMENT` so the customer can try another method before `expiresAt`. A payment event arriving late after the order is `CANCELLED`/`EXPIRED` must be routed to a reconciliation/refund workflow and alerted; do not arbitrarily transition the order back to `PAID`.
 
-**Các bất biến cần kiểm tra trong tầng nghiệp vụ:**
+**Invariants to enforce in the business layer:**
 
-1. Một `Order` thuộc đúng một `customerId` lấy từ ngữ cảnh đã xác thực; chỉ chủ đơn hoặc vai trò vận hành được cấp quyền mới xem được theo đúng chính sách.
-2. `items` không rỗng, không trùng SKU trong bài này; `quantity` hợp lệ. Giá và tên sản phẩm được chốt thành snapshot tại thời điểm tạo.
-3. `total = sum(lineTotal) + shippingFee` theo chính sách thuế/khuyến mãi đã công bố; nếu mở rộng có giảm giá/thuế, phải hiển thị từng thành phần và cách tính nhất quán.
-4. Tạo đơn, ghi giữ chỗ tồn kho và dữ liệu chống lặp phải bảo đảm không có hai đơn cùng phát sinh vì một lần gửi lại. Với nhiều dịch vụ, dùng transaction phù hợp kết hợp reservation/outbox hoặc cơ chế nhất quán đã thiết kế.
-5. Đơn ở trạng thái kết thúc `CANCELLED`, `EXPIRED` hoặc `DELIVERED` không được quay lại `PENDING_PAYMENT` vì client gọi API.
-6. Sửa địa chỉ yêu cầu đúng chủ sở hữu, đúng trạng thái và đúng `If-Match`. Luôn kiểm tra lại trong transaction để tránh race condition.
-7. Không tạo phiên thanh toán mới sau khi đơn hết hạn, đã hủy hoặc đã được thanh toán thành công.
-8. Một đơn chỉ có tối đa một yêu cầu hủy thành công trong phạm vi này; gửi lại phải nhận kết quả nhất quán.
+1. Each `Order` belongs to exactly one `customerId` taken from the authenticated context; only the order owner or an authorized operations role may view it according to policy.
+2. `items` is non-empty and contains no duplicate SKUs in this exercise; `quantity` is valid. Product prices and names are frozen as snapshots at creation time.
+3. `total = sum(lineTotal) + shippingFee` according to published tax/promotion policies; if extended to include discounts/taxes, each component and its calculation must be shown consistently.
+4. Order creation, inventory reservation recording, and deduplication data must ensure two orders are never created from a retried request. Across multiple services, use appropriate transactions combined with reservation/outbox or a designed consistency mechanism.
+5. Orders in terminal states `CANCELLED`, `EXPIRED`, or `DELIVERED` cannot return to `PENDING_PAYMENT` via client API calls.
+6. Updating the address requires the right owner, valid state, and matching `If-Match`. Always re-verify inside the transaction to prevent race conditions.
+7. Do not create a new payment session after the order has expired, been cancelled, or been successfully paid.
+8. Within this scope, an order has at most one successful cancellation request; retries must return a consistent result.
 
-Đối với tích hợp nhiều dịch vụ, việc đổi trạng thái, giải phóng giữ chỗ và phát sự kiện có thể không hoàn tất trong cùng một transaction cơ sở dữ liệu. Cần ghi nhận trạng thái trung gian, retry có kiểm soát và đối soát để tránh "đã hủy đơn nhưng vẫn giữ hàng" hoặc "đã thanh toán nhưng chưa ghi nhận".
+In multi-service integrations, status changes, reservation releases, and event publishing may not complete within a single database transaction. Intermediate states, controlled retries, and reconciliation are needed to avoid "order cancelled while stock remains reserved" or "paid but not recorded."
 
-## 7. Idempotency, concurrency và mã lỗi
+## 7. Idempotency, Concurrency, and Error Codes
 
-### 7.1. Gửi lại `POST` mà không tạo dữ liệu trùng
+### 7.1. Retrying `POST` Without Creating Duplicates
 
-`POST /v1/orders` không mặc định idempotent. Ứng dụng có thể gặp tình huống máy chủ đã tạo đơn nhưng gói `201` bị mất, rồi người dùng/SDK gửi lại. Trong thiết kế này, yêu cầu client cung cấp `Idempotency-Key` cho các thao tác tạo đơn, phiên thanh toán và yêu cầu hủy:
+`POST /v1/orders` is not idempotent by default. Applications can encounter a scenario where the server created the order but the `201` packet was lost, and the user/SDK retries. In this design, clients are required to supply `Idempotency-Key` for creating orders, payment sessions, and cancellation requests:
 
-- Lưu kết quả theo **(principal/tenant, tuyến thao tác, idempotency key)** cùng dấu vân tay nội dung request; tạo bản ghi và thay đổi nghiệp vụ bằng cơ chế atomic phù hợp.
-- Cùng key và cùng nội dung: trả lại kết quả đã ghi, gồm mã đáp ứng, `Location` và tài nguyên đã tạo. Không tạo đơn thứ hai.
-- Cùng key nhưng nội dung khác: trả `409 Conflict`.
-- Key thiếu hoặc sai định dạng: trả `400 Bad Request` theo contract này.
-- Quy định thời gian lưu key rõ ràng (ví dụ 24 giờ), giới hạn kích thước và lưu hash phù hợp; key hết hạn không bảo đảm chống lặp vô hạn. Không ghi token/PII vào log cùng key.
+- Store the result keyed by **(principal/tenant, operation route, idempotency key)** along with a fingerprint of the request content; create the record and business changes atomically.
+- Same key and same content: return the recorded result, including status code, `Location`, and the created resource. Do not create a second order.
+- Same key but different content: return `409 Conflict`.
+- Missing or malformed key: return `400 Bad Request` per this contract.
+- Define a clear key retention window (e.g., 24 hours), enforce size limits, and store an appropriate hash; expired keys do not guarantee infinite deduplication. Do not log tokens/PII alongside the key.
 
-Đặc biệt, hai request đồng thời cùng key phải được khóa/ràng buộc duy nhất ở phía lưu trữ; thao tác "kiểm tra key rồi mới chèn" không có khóa là chưa đủ.
+In particular, two concurrent requests with the same key must be serialized via a storage-level lock or unique constraint; "check key then insert" without locking is insufficient.
 
-### 7.2. Mã phản hồi và cấu trúc lỗi
+### 7.2. Response Codes and Error Structure
 
-| Trường hợp | HTTP status gợi ý | Lưu ý |
+| Case | Suggested HTTP status | Notes |
 |---|---|---|
-| Tạo đơn/phiên thanh toán/yêu cầu hủy thành công | `201 Created` | Kèm `Location`; có thể trả body. |
-| Xem đơn và sửa địa chỉ thành công | `200 OK` | Kèm biểu diễn hợp lệ; dùng `ETag` khi thích hợp. |
-| JSON sai cú pháp, thiếu key bắt buộc | `400 Bad Request` | Cung cấp lỗi đủ rõ để sửa request. |
-| Chưa có hoặc token không hợp lệ | `401 Unauthorized` | Có thể trả `WWW-Authenticate` theo cơ chế xác thực. |
-| Đăng nhập hợp lệ nhưng thiếu quyền của thao tác | `403 Forbidden` | Ví dụ chỉ role vận hành mới thay đổi thông tin nội bộ. |
-| Không có đơn hoặc đơn không thuộc phạm vi người gọi | `404 Not Found` | Có thể dùng 404 để tránh tiết lộ sự tồn tại của đơn khách khác. |
-| Trạng thái không cho hủy/sửa, hết tồn kho, key trùng nhưng payload khác | `409 Conflict` | Cho client biết loại xung đột qua mã lỗi ổn định. |
-| `If-Match` không khớp | `412 Precondition Failed` | Client cần tải phiên bản mới và quyết định lại. |
-| Thiếu `If-Match` ở endpoint bắt buộc | `428 Precondition Required` | Chính sách tiền điều kiện của API. |
-| SKU/số lượng không hợp quy tắc nghiệp vụ | `422 Unprocessable Content` | Giả định JSON hợp cú pháp nhưng giá trị không hợp lệ. |
-| Quá nhiều request | `429 Too Many Requests` | Có thể kèm `Retry-After`. |
+| Order/payment session/cancellation created successfully | `201 Created` | Includes `Location`; may return body. |
+| View order and update address successfully | `200 OK` | Includes valid representation; use `ETag` where appropriate. |
+| Malformed JSON, missing required key | `400 Bad Request` | Provide clear enough error details to fix the request. |
+| Missing or invalid token | `401 Unauthorized` | May return `WWW-Authenticate` per the auth scheme. |
+| Valid login but lacks permission for the action | `403 Forbidden` | E.g., only operations role may modify internal info. |
+| Order does not exist or is outside caller's scope | `404 Not Found` | `404` can be used to avoid revealing the existence of other customers' orders. |
+| State does not allow cancel/edit, out of stock, duplicate key with different payload | `409 Conflict` | Inform the client of the conflict type via a stable error code. |
+| `If-Match` mismatch | `412 Precondition Failed` | Client must fetch the latest version and decide again. |
+| Missing `If-Match` on a required endpoint | `428 Precondition Required` | API precondition policy. |
+| SKU/quantity violates business rules | `422 Unprocessable Content` | Assumes syntactically valid JSON with invalid values. |
+| Too many requests | `429 Too Many Requests` | May include `Retry-After`. |
 
-Chọn **một** định dạng lỗi nhất quán, chẳng hạn Problem Details (RFC 9457). Ví dụ hủy đơn đã thanh toán:
+Choose **one** consistent error format, such as Problem Details (RFC 9457). Example of cancelling a paid order:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -357,19 +357,19 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/order-not-cancellable",
-  "title": "Không thể hủy đơn",
+  "title": "Cannot cancel order",
   "status": 409,
-  "detail": "Đơn không ở trạng thái PENDING_PAYMENT.",
+  "detail": "The order is not in PENDING_PAYMENT state.",
   "code": "ORDER_NOT_CANCELLABLE",
   "instance": "/v1/orders/ord_01HZX1001"
 }
 ```
 
-`code` là phần mở rộng nội bộ, giúp client xử lý lỗi mà không phải so khớp câu chữ `detail`. Không đưa stack trace, câu truy vấn SQL, dữ liệu cá nhân hay thông tin nội bộ cổng thanh toán vào lỗi trả cho người dùng.
+`code` is an internal extension that helps clients handle errors without matching `detail` wording. Do not expose stack traces, SQL queries, personal data, or internal payment gateway details in user-facing errors.
 
-## 8. Phác thảo hiện thực Java/Spring
+## 8. Java/Spring Implementation Outline
 
-Controller chỉ ánh xạ HTTP vào ca sử dụng; logic tính giá, quyền sở hữu, kiểm soát phiên bản, tồn kho và chuyển trạng thái nên đặt ở tầng ứng dụng/miền. Đoạn sau là **khung thiết kế**, cần tự bổ sung DTO, service, repository, validation và exception handler khi làm dự án chạy được:
+The controller only maps HTTP to use cases; pricing logic, ownership, version control, inventory, and state transitions should reside in the application/domain layer. The following is a **design skeleton**; you will need to add DTOs, services, repositories, validation, and exception handlers to build a runnable project:
 
 ```java
 @RestController
@@ -429,67 +429,67 @@ class OrderController {
 }
 ```
 
-Các điểm cần làm trong `OrderApplicationService`:
+Tasks to implement in `OrderApplicationService`:
 
-1. Đọc `principal` đã được xác thực; truy vấn đơn phải giới hạn theo khách hàng (ví dụ `findByIdAndCustomerId`), đồng thời bảo đảm quyền đối với thao tác và tài nguyên con.
-2. Kiểm tra input bằng Bean Validation và quy tắc nghiệp vụ; không cho người dùng gửi thêm các trường do server sở hữu.
-3. Khi tạo đơn, đảm bảo ràng buộc duy nhất idempotency key, định giá phía server, giữ tồn kho và ghi đơn bằng cơ chế nhất quán; phát sự kiện bằng outbox nếu tích hợp qua message broker.
-4. Khi patch, phân tích JSON Merge Patch theo **allowlist** của `shippingAddress`; kiểm tra `If-Match` (thiếu → 428, sai → 412) và trạng thái trước khi commit. Dùng optimistic locking (`@Version` hoặc so sánh có điều kiện) để chống ghi đè giữa hai request.
-5. Khi hủy, xác minh trạng thái `PENDING_PAYMENT`, lưu `Cancellation`, chuyển `CANCELLED`, giải phóng tồn kho và xử lý retry trùng.
-6. Xử lý ngoại lệ tập trung (`@RestControllerAdvice`), trả cấu trúc lỗi Problem Details và status thích hợp; không để lỗi miền rò ra như `500` chung.
+1. Read the authenticated `principal`; order queries must be scoped by customer (e.g., `findByIdAndCustomerId`), while also enforcing authorization on operations and child resources.
+2. Validate input using Bean Validation and business rules; reject attempts by users to pass server-owned fields.
+3. On order creation, enforce idempotency key uniqueness, server-side pricing, inventory reservation, and order persistence consistently; emit events via an outbox if integrating through a message broker.
+4. On patch, parse JSON Merge Patch against an **allowlist** of `shippingAddress` fields; check `If-Match` (missing → 428, mismatch → 412) and state before committing. Use optimistic locking (`@Version` or conditional update) to prevent overwrites between two requests.
+5. On cancellation, verify `PENDING_PAYMENT` state, persist `Cancellation`, transition to `CANCELLED`, release inventory, and handle duplicate retries.
+6. Handle exceptions centrally (`@RestControllerAdvice`), returning Problem Details structure and appropriate status codes; do not let domain errors leak out as generic `500` responses.
 
-`Jwt`, `@AuthenticationPrincipal` thuộc tích hợp Spring Security OAuth2 Resource Server; cách cấp/xác thực token nằm ngoài phạm vi ví dụ. Với session/cookie, có thể lấy danh tính từ `Authentication` tương đương và áp dụng biện pháp chống CSRF khi cần.
+`Jwt` and `@AuthenticationPrincipal` come from Spring Security OAuth2 Resource Server integration; token issuance/validation configuration is outside this example's scope. With session/cookie auth, identity can be obtained from an equivalent `Authentication`, with CSRF protection applied where needed.
 
-## 9. Tình huống kiểm thử bắt buộc
+## 9. Mandatory Test Scenarios
 
-Lấy người dùng `alice` và `bob` làm tài khoản thử nghiệm. Bảng sau là tiêu chí để đối chiếu với API hiện thực:
+Use users `alice` and `bob` as test accounts. The table below serves as acceptance criteria to check against the implemented API:
 
 | Given | When | Then |
 |---|---|---|
-| Alice có SKU hợp lệ, đủ tồn | `POST /orders` với key `K1` | `201`, có `Location`, đơn `PENDING_PAYMENT`, tổng tính tại server. |
-| Đơn từ request `K1` đã tạo | Gửi lại **cùng key và payload** | Trả kết quả cũ, chỉ có **một** đơn/giữ chỗ. |
-| `K1` đã gắn với nội dung trước | Gửi `K1` kèm SKU/số lượng khác | `409`, không tạo thêm đơn. |
-| Đơn có `ETag: "v1"` | Alice patch địa chỉ với `If-Match: "v1"` | `200`, địa chỉ đổi, ETag mới. |
-| Đơn đã thành `"v2"` | Client dùng lại `If-Match: "v1"` | `412`, không ghi đè địa chỉ mới. |
-| Đơn `PAID` | Alice gọi `POST /cancellations` | `409`, không hủy hoặc giải phóng tồn kho. |
-| Đơn `PENDING_PAYMENT` | Alice hủy bằng key hợp lệ | `201`, tạo cancellation, đơn `CANCELLED`, giữ chỗ được giải phóng. |
-| Bob biết ID đơn của Alice | Bob `GET /orders/{id}` | `404` theo chính sách che giấu, không lộ body đơn. |
-| Giá SKU đổi sau khi tạo đơn | Alice `GET` đơn đã tạo | Snapshot `unitPrice`/`total` của đơn **không đổi**. |
-| Cổng thanh toán gửi hai lần cùng sự kiện | Xử lý callback có xác minh | Chỉ ghi nhận một lần; không phát sinh thanh toán/đổi trạng thái lặp. |
-| Đơn hết hạn khi phiên thanh toán còn mở | Client xin phiên mới | `409`; không cấp link thu tiền mới. |
-| Hai request đồng thời cùng key | Cả hai cố tạo đơn | Ràng buộc lưu trữ đảm bảo chỉ một đơn và một lần giữ kho; request còn lại nhận kết quả nhất quán. |
+| Alice has valid SKUs with sufficient stock | `POST /orders` with key `K1` | `201`, `Location` present, order `PENDING_PAYMENT`, total computed on server. |
+| Order from request `K1` already created | Retry **same key and payload** | Returns prior result; only **one** order/reservation exists. |
+| `K1` already bound to previous content | Send `K1` with different SKU/quantity | `409`, no additional order created. |
+| Order has `ETag: "v1"` | Alice patches address with `If-Match: "v1"` | `200`, address updated, new ETag. |
+| Order has moved to `"v2"` | Client reuses `If-Match: "v1"` | `412`, new address not overwritten. |
+| Order is `PAID` | Alice calls `POST /cancellations` | `409`, not cancelled and inventory not released. |
+| Order is `PENDING_PAYMENT` | Alice cancels with valid key | `201`, cancellation created, order `CANCELLED`, reservation released. |
+| Bob knows Alice's order ID | Bob calls `GET /orders/{id}` | `404` per concealment policy, order body not leaked. |
+| SKU price changes after order creation | Alice `GET`s the created order | Order snapshot `unitPrice`/`total` **does not change**. |
+| Payment gateway sends same event twice | Verified callback handler runs | Recorded only once; no duplicate payment/state change. |
+| Order expires while payment session is open | Client requests a new session | `409`; no new checkout link issued. |
+| Two concurrent requests with the same key | Both attempt to create an order | Storage constraint ensures only one order and one reservation; the other request receives a consistent result. |
 
-**Đặc biệt kiểm thử race condition:** khi callback thanh toán đến cùng lúc yêu cầu hủy, chỉ một hướng chuyển trạng thái có thể thắng theo phiên bản/khóa và chính sách nghiệp vụ. Hướng còn lại phải được đối soát, không được tồn tại trạng thái "đơn đã hủy nhưng vừa xác nhận thu tiền" mà không có xử lý tiếp theo.
+**Specifically test race conditions:** when a payment callback arrives at the same time as a cancellation request, only one transition direction can win according to version/locking and business policy. The losing direction must be reconciled—there must never be an unhandled state of "order cancelled while payment was just confirmed."
 
-## 10. Bài tập mở rộng
+## 10. Extension Exercises
 
-1. **Giỏ hàng khác đơn hàng:** thiết kế thêm `Cart` cho phép sửa số lượng trước checkout. Giải thích vì sao không nên dùng `PATCH /orders/{id}/items` để sửa đơn đã chốt.
-2. **Nhiều kiện hàng:** một đơn có hai `Shipment`. Hãy đề xuất JSON cho `GET /orders/{id}/shipments` và phân biệt trạng thái giao hàng từng kiện với trạng thái chung của đơn.
-3. **Hoàn tiền:** khi hỗ trợ hủy đơn đã thanh toán, cần thêm tài nguyên `Refund` hoặc `Cancellation` bất đồng bộ, trạng thái trung gian và bù trừ; liệt kê điều kiện trả `202 Accepted`.
-4. **Thay đổi hợp đồng:** cần bổ sung mã giảm giá/thuế cho đơn. Thiết kế trường mở rộng mà không làm client cũ hiểu sai `total`; cân nhắc OpenAPI, ví dụ và versioning.
-5. **Phân tán:** tồn kho, đơn hàng, thanh toán là các dịch vụ khác nhau. Phác thảo cách reservation, outbox, sự kiện có ID và consumer idempotent để xử lý trùng/lỗi mạng.
+1. **Cart vs. Order:** design an additional `Cart` allowing quantity edits before checkout. Explain why `PATCH /orders/{id}/items` should not be used to modify a finalized order.
+2. **Multiple shipments:** an order has two `Shipment`s. Propose JSON for `GET /orders/{id}/shipments` and distinguish per-shipment delivery status from the overall order status.
+3. **Refunds:** when supporting cancellation of paid orders, add a `Refund` resource or asynchronous `Cancellation`, intermediate states, and compensation; list conditions for returning `202 Accepted`.
+4. **Contract evolution:** discount codes/taxes need to be added to orders. Design extension fields without breaking old clients' understanding of `total`; consider OpenAPI, examples, and versioning.
+5. **Distributed architecture:** inventory, orders, and payment are separate services. Sketch how reservation, outbox, event IDs, and idempotent consumers handle duplicates and network failures.
 
-### Thang tự đánh giá (10 điểm)
+### Self-Assessment Rubric (10 points)
 
-| Tiêu chí | Điểm tối đa |
+| Criterion | Max points |
 |---|---:|
-| Phân loại đúng `Order`, `OrderItem`, payment, shipment, cancellation và snapshot | 2 |
-| URI danh từ, HTTP method, `Location` và status code hợp lý | 2 |
-| JSON nhất quán: ID, money, status, dữ liệu client/server và phân trang | 2 |
-| Bất biến trạng thái, idempotency, `If-Match` và xử lý đồng thời | 2 |
-| Quyền theo từng tài nguyên, xử lý lỗi và kiểm thử tình huống xấu | 2 |
+| Correct classification of `Order`, `OrderItem`, payment, shipment, cancellation, and snapshots | 2 |
+| Appropriate noun URIs, HTTP methods, `Location`, and status codes | 2 |
+| Consistent JSON: IDs, money, status, client/server ownership, and pagination | 2 |
+| State invariants, idempotency, `If-Match`, and concurrency handling | 2 |
+| Per-resource authorization, error handling, and negative test coverage | 2 |
 
-**Đạt yêu cầu:** tối thiểu 8/10 điểm và phải vượt qua các kiểm thử chống tạo đơn trùng, không truy cập chéo khách hàng và không tự gán trạng thái thanh toán. Các quyết định khác với lời giải tham khảo đều được chấp nhận nếu có lập luận nhất quán và kiểm thử tương ứng.
+**Passing threshold:** minimum 8/10 points, and must pass tests preventing duplicate orders, cross-customer access, and client-forged payment status. Decisions differing from the reference solution are acceptable if backed by consistent reasoning and corresponding tests.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Pitfalls
 
-- **Mỗi bảng là một endpoint CRUD:** mô hình cơ sở dữ liệu phục vụ lưu trữ, còn API phải phản ánh hành vi và ranh giới nghiệp vụ. `OrderItem` lồng trong `Order` là lựa chọn hợp lý khi không sửa độc lập.
-- **Tạo đơn là tạo thanh toán thành công:** `201 Created` của đơn chỉ xác nhận đã tạo `Order`, không chứng minh tiền đã được thu; trạng thái ban đầu là `PENDING_PAYMENT`.
-- **Client gửi giá/tổng và server lưu nguyên:** tạo lỗ hổng chỉnh sửa giá. Server phải định giá và giữ snapshot tại thời điểm chốt.
-- **Hủy đơn bằng `DELETE`:** hành động nghiệp vụ hủy cần lịch sử và quy tắc trạng thái; xóa tài nguyên không diễn đạt đúng yêu cầu.
-- **`POST` có retry tự nhiên:** mạng có thể làm mất response. Cần idempotency key và đảm bảo atomic trên lưu trữ.
-- **Có JWT là đủ phân quyền:** xác thực người gọi không đồng nghĩa được xem mọi đơn. Phải kiểm tra chủ sở hữu cả ở tài nguyên con.
-- **Dùng ETag nhưng không kiểm tra trong transaction:** hai request có thể vượt qua kiểm tra sơ bộ rồi ghi đè nhau. Phải kết hợp optimistic locking hoặc update có điều kiện.
-- **Tin redirect `success` của trình duyệt:** client không phải nguồn sự thật của giao dịch tiền; chỉ sự kiện xác thực/đối soát từ hệ thống thanh toán mới được cập nhật trạng thái.
+- **One CRUD endpoint per table:** the database model serves persistence, whereas the API must reflect behavior and business boundaries. Embedding `OrderItem` in `Order` is a sensible choice when items are not edited independently.
+- **Creating an order equals payment success:** `201 Created` for an order only confirms `Order` creation, not that money was collected; the initial state is `PENDING_PAYMENT`.
+- **Client sends price/total and server saves it verbatim:** creates a price-tampering vulnerability. The server must compute prices and keep a snapshot at confirmation time.
+- **Cancelling an order with `DELETE`:** business cancellation requires audit history and state rules; deleting the resource misrepresents the requirement.
+- **`POST` has built-in retry safety:** the network can drop responses. An idempotency key and atomic storage handling are required.
+- **Having a JWT is enough for authorization:** authenticating the caller does not mean they can view every order. Ownership must also be checked on child resources.
+- **Using ETag without checking it in the transaction:** two requests can pass a preliminary check and overwrite each other. Must combine with optimistic locking or conditional updates.
+- **Trusting browser `success` redirects:** the client is not the source of truth for money transactions; only verified/reconciled events from the payment system may update payment status.
 
-Khi hoàn thành bài này, bạn đã có một thiết kế tài nguyên đủ rõ để bước tiếp sang viết OpenAPI, hiện thực Spring MVC, gắn xác thực–phân quyền và xây dựng bộ kiểm thử tích hợp cho REST API đơn hàng.
+Upon completing this exercise, you will have a resource design clear enough to move on to authoring OpenAPI, implementing Spring MVC, adding authentication/authorization, and building an integration test suite for the orders REST API.

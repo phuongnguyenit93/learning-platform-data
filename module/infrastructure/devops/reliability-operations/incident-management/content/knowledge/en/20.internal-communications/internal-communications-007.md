@@ -1,160 +1,160 @@
-# Điều phối yêu cầu từ lãnh đạo mà không làm gián đoạn nhóm xử lý
+# Coordinating Leadership Requests Without Disrupting Responders
 
-Trong một sự cố nghiêm trọng, lãnh đạo cần biết mức độ ảnh hưởng, rủi ro kinh doanh, lựa chọn đang được cân nhắc và quyết định nào cần họ phê duyệt. Cùng lúc đó, nhóm kỹ thuật phải đọc log, kiểm tra giả thuyết, triển khai mitigation và xác minh phục hồi. Nếu nhiều lãnh đạo nhắn trực tiếp cho nhiều kỹ sư, yêu cầu có thể trùng lặp, ưu tiên thay đổi liên tục, kỹ sư phải viết lại cùng một báo cáo nhiều lần và những người đang xử lý bị kéo khỏi công việc quan trọng.
+During a major incident, leadership needs to know the impact level, business risk, options under consideration, and decisions requiring their approval. At the same time, the technical team must read logs, test hypotheses, deploy mitigations, and verify recovery. If multiple leaders message multiple engineers directly, requests can duplicate, priorities shift constantly, engineers have to rewrite the same report repeatedly, and active responders get pulled away from critical work.
 
-Ngược lại, nếu nhóm ứng cứu không có cách tiếp nhận yêu cầu từ lãnh đạo, quyết định về mức chấp nhận rủi ro, thông báo khách hàng, chi phí hoặc phương án kinh doanh có thể bị chậm. Điều phối tốt cần giữ cả hai nhu cầu: lãnh đạo có thông tin và quyền quyết định đúng lúc; responders có một kênh làm việc rõ ràng, ít gián đoạn và không bị giao những nhiệm vụ mâu thuẫn.
+Conversely, if the response team lacks a structured way to receive leadership requests, decisions about risk acceptance, customer communications, spending, or business continuity may be delayed. Good coordination preserves both needs: leadership gets timely information and decision authority; responders keep a clear work channel with minimal interruption and no conflicting tasks.
 
-**Mục tiêu không phải ngăn lãnh đạo tham gia. Mục tiêu là đưa yêu cầu đến đúng vai trò, đúng thời điểm và đúng cấp quyết định, trong khi Incident Commander duy trì một bức tranh sự cố thống nhất.** Một đầu mối liên lạc lãnh đạo, một luồng tiếp nhận yêu cầu và một nhịp cập nhật có cấu trúc giúp giảm nhiễu mà vẫn bảo đảm minh bạch.
+**The goal is not to block leadership from participating. The goal is to route requests to the right role, at the right time, and at the right decision level, while the Incident Commander maintains one unified incident picture.** A single executive contact point, a single request intake flow, and a structured update cadence reduce noise while preserving transparency.
 
-Bài thuộc chương **Truyền thông nội bộ** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **điều phối yêu cầu từ lãnh đạo mà không làm gián đoạn nhóm xử lý** trong suốt incident lifecycle.
+This lesson belongs to the **Internal Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization to investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **coordinating leadership requests without disrupting responders** throughout the incident lifecycle.
 
-> **Nguyên tắc vận hành:** Lãnh đạo cần một đầu mối để hỏi, nhận cập nhật và đưa ra quyết định thuộc thẩm quyền. Nhóm ứng cứu cần một luồng yêu cầu có phân loại và người chịu trách nhiệm. IC điều phối response; Executive Liaison điều phối thông tin và yêu cầu; người có thẩm quyền nghiệp vụ/pháp lý/an ninh quyết định trong phạm vi của họ.
+> **Operating Principle:** Leadership needs one contact point to ask questions, receive updates, and make decisions within their authority. Responders need one triaged request stream with clear accountability. The IC coordinates response; the Executive Liaison coordinates information and requests; business/legal/security authorities decide within their domains.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao yêu cầu từ nhiều lãnh đạo có thể làm gián đoạn incident response và tăng rủi ro quyết định.
-2. Thiết lập vai trò Executive Liaison/Leadership Liaison và ranh giới với Incident Commander.
-3. Tiếp nhận, ghi nhận, phân loại và ưu tiên yêu cầu theo urgency, impact và decision deadline.
-4. Phân biệt yêu cầu thông tin, yêu cầu điều tra, quyết định kinh doanh, phê duyệt thay đổi và chỉ đạo có nguy cơ xung đột.
-5. Chuyển yêu cầu tới đúng owner mà không giao trực tiếp task cho responder ngoài Incident Command.
-6. Thiết kế executive update ngắn gọn, nhất quán, có facts, impact, actions, risks, decisions và next update.
-7. Xử lý yêu cầu khẩn cấp, yêu cầu vượt thẩm quyền, thông tin chưa xác minh và nhiều chỉ đạo mâu thuẫn.
-8. Bảo vệ tập trung của responders bằng batching, liaison, update cadence và structured intake.
-9. Duy trì audit trail cho yêu cầu, quyết định, approver, deadline và kết quả.
-10. Thực hành qua tình huống, template, Game Day và postmortem không đổ lỗi.
+1. Explain why requests from multiple leaders can disrupt incident response and increase decision risk.
+2. Establish the Executive Liaison/Leadership Liaison role and its boundary with the Incident Commander.
+3. Receive, log, classify, and prioritize requests by urgency, impact, and decision deadline.
+4. Distinguish information requests, investigation requests, business decisions, change approvals, and potentially conflicting directives.
+5. Route requests to the right owner without assigning tasks directly to responders outside Incident Command.
+6. Design concise, consistent executive updates covering facts, impact, actions, risks, decisions, and next update.
+7. Handle urgent requests, out-of-authority requests, unverified info, and conflicting directives.
+8. Protect responder focus through batching, liaison, update cadence, and structured intake.
+9. Maintain an audit trail for requests, decisions, approvers, deadlines, and outcomes.
+10. Practice through scenarios, templates, Game Days, and blameless postmortems.
 
-## 1. Vì sao cần điều phối yêu cầu từ lãnh đạo?
+## 1. Why Coordinate Leadership Requests?
 
-Trong incident SEV cao, lãnh đạo có thể đồng thời yêu cầu:
-- báo cáo tình hình ngay;
-- ước lượng thời gian khôi phục;
-- xác định số khách hàng và doanh thu bị ảnh hưởng;
-- giải thích nguyên nhân;
-- đề xuất phương án giảm thiểu;
-- quyết định có tắt tính năng hoặc dừng giao dịch;
-- chuẩn bị thông báo khách hàng/đối tác;
-- xác định nghĩa vụ pháp lý hoặc hợp đồng;
-- cung cấp người phát ngôn;
-- đánh giá liệu có cần kích hoạt business continuity.
+During a high-SEV incident, leadership may simultaneously request:
+- an immediate status report;
+- an estimated recovery time;
+- counts of affected customers and revenue;
+- an explanation of the cause;
+- proposed mitigation options;
+- a decision on disabling a feature or halting transactions;
+- customer/partner notification prep;
+- identification of legal or contractual obligations;
+- a designated spokesperson;
+- assessment of whether to activate business continuity.
 
-Từng yêu cầu đều có thể hợp lý. Vấn đề xuất hiện khi chúng đến qua nhiều kênh, không có thứ tự ưu tiên, thiếu người chịu trách nhiệm hoặc yêu cầu responder trả lời ngay khi họ đang thực hiện một thao tác có rủi ro.
+Every individual request may be reasonable. Problems arise when they arrive across multiple channels, lack prioritization, lack an owner, or demand immediate answers from responders executing risky operations.
 
-### Chi phí của việc ngắt quãng
+### The Cost of Interruptions
 
-- Kỹ sư rời khỏi luồng điều tra, mất context và cần thời gian quay lại.
-- Nhiều người cùng truy vấn một nguồn dữ liệu, tăng tải hệ thống hoặc tạo kết quả khác nhau.
-- Một câu hỏi được trả lời nhiều lần với các mốc và số liệu không nhất quán.
-- Task bị giao ngoài IC, gây xung đột ưu tiên và thay đổi không được kiểm soát.
-- Lãnh đạo nhận ETA suy đoán hoặc kết luận root cause quá sớm.
-- Quyết định quan trọng không được ghi lại, khó audit sau incident.
-- Responders bỏ qua cảnh báo hoặc thao tác kỹ thuật vì phải viết status liên tục.
+- Engineers leave their investigation flow, lose context, and need time to ramp back up.
+- Multiple people query the same data source, adding system load or producing differing numbers.
+- One question is answered multiple times with inconsistent timestamps and figures.
+- Tasks are assigned outside the IC, causing priority conflicts and uncontrolled changes.
+- Leadership receives speculative ETAs or premature root cause conclusions.
+- Major decisions go unrecorded, hindering post-incident audit.
+- Responders miss alerts or technical steps because they are constantly writing status updates.
 
-Điều phối không làm giảm minh bạch. Nó làm cho thông tin đi qua một luồng có owner, thời điểm và mức độ xác minh rõ ràng.
+Coordination does not reduce transparency. It routes information through one stream with clear owners, timestamps, and verification levels.
 
-## 2. Mô hình một đầu mối liên lạc lãnh đạo
+## 2. The Single Executive Contact Model
 
-Trong incident có nhiều stakeholder cấp cao, IC có thể chỉ định một **Executive Liaison** hoặc **Leadership Liaison**. Vai trò này là đầu mối hai chiều giữa Incident Command và nhóm lãnh đạo.
+In incidents with multiple senior stakeholders, the IC can designate an **Executive Liaison** or **Leadership Liaison**. This role serves as the two-way bridge between Incident Command and leadership.
 
 ~~~mermaid
 flowchart TD
-    L["Lãnh đạo / Executive Stakeholders"] --> E["Executive Liaison"]
-    E -->|Câu hỏi, yêu cầu, quyết định cần duyệt| I["Incident Commander"]
+    L["Leadership / Executive Stakeholders"] --> E["Executive Liaison"]
+    E -->|Questions, requests, decisions needing approval| I["Incident Commander"]
     I -->|Facts, risks, choices, next update| E
     I --> T["Technical Lead / Response Teams"]
-    T -->|Evidence và trạng thái kỹ thuật| I
+    T -->|Evidence and technical status| I
     I --> B["Business / Security / Legal / Comms Owners"]
-    B -->|Đánh giá và quyết định theo thẩm quyền| I
-    E -->|Executive brief thống nhất| L
+    B -->|Assessment and decisions per authority| I
+    E -->|Unified executive brief| L
 ~~~
 
-### Mục đích của một đầu mối
+### Purpose of a Single Contact Point
 
-- Lãnh đạo biết hỏi ai và khi nào có cập nhật tiếp theo.
-- IC không phải trả lời cùng một câu hỏi qua nhiều kênh.
-- Technical Lead không phải liên tục rời công việc để viết executive summary.
-- Yêu cầu được ghi lại và phân loại trước khi giao owner.
-- Quyết định cần lãnh đạo phê duyệt được trình bày có lựa chọn, rủi ro và deadline.
-- Thông tin không chắc chắn được gắn nhãn rõ, không biến thành sự thật qua nhiều lần chuyển tiếp.
+- Leadership knows whom to ask and when the next update arrives.
+- The IC does not have to answer the same question across multiple channels.
+- The Technical Lead is not repeatedly pulled off work to draft executive summaries.
+- Requests are logged and triaged before an owner is assigned.
+- Decisions needing leadership approval are presented with options, risks, and deadlines.
+- Uncertain information stays clearly labeled instead of turning into fact through repeated relaying.
 
-### Khi nào cần chỉ định?
+### When to Designate One
 
-Nên cân nhắc khi:
-- incident SEV-1/SEV-2 hoặc có tác động khách hàng/kinh doanh lớn;
-- nhiều executive stakeholder tham gia;
-- có nhiều yêu cầu đến từ chat, điện thoại, email và bridge;
-- cần quyết định về business continuity, customer communication, risk acceptance hoặc chi phí;
-- IC đang phải vừa điều phối response vừa trả lời lãnh đạo;
-- thông tin nhạy cảm cần được chuyển qua kênh giới hạn.
+Consider appointing a liaison when:
+- the incident is SEV-1/SEV-2 or has major customer/business impact;
+- multiple executive stakeholders are engaged;
+- many requests arrive across chat, phone, email, and bridges;
+- decisions are needed on business continuity, customer comms, risk acceptance, or spend;
+- the IC is split between coordinating response and answering leadership;
+- sensitive information must pass through a restricted channel.
 
-Với incident nhỏ, IC có thể kiêm vai trò này. Khi số lượng stakeholder hoặc request tăng, tách vai trò giúp giảm tải.
+In small incidents, the IC may wear this hat. As stakeholders or requests grow, separating the role reduces load.
 
-## 3. Ranh giới trách nhiệm: IC, Executive Liaison và lãnh đạo
+## 3. Responsibility Boundaries: IC, Executive Liaison, and Leadership
 
-| Vai trò | Trách nhiệm chính | Không nên tự ý làm |
+| Role | Core Responsibility | Should Not Do on Their Own |
 | --- | --- | --- |
-| **Incident Commander (IC)** | Ưu tiên response, phân vai, điều phối kỹ thuật/kinh doanh, quản lý incident state và quyết định chiến thuật trong phạm vi được giao. | Để nhiều kênh bên ngoài thay đổi task trực tiếp của responders. |
-| **Executive Liaison** | Nhận yêu cầu, làm rõ, phân loại, tổng hợp, chuyển IC/owner, chuẩn bị brief và theo dõi phản hồi. | Tự quyết định kỹ thuật hoặc hứa ETA khi chưa có xác nhận. |
-| **Technical Lead (TL)** | Dẫn điều tra, đánh giá rủi ro kỹ thuật, đề xuất mitigation và xác minh recovery. | Nhận chỉ đạo kỹ thuật mâu thuẫn qua DM mà không báo IC. |
-| **Business Owner** | Xác định impact, ưu tiên nghiệp vụ, chấp nhận lựa chọn thuộc business authority và xác nhận outcome. | Thay đổi trực tiếp cấu hình production ngoài change/incident control. |
-| **Security/Legal/Privacy Owner** | Đánh giá security, disclosure, regulatory và legal obligations theo quyền hạn. | Chia sẻ thông tin nhạy cảm rộng hơn phạm vi được phép. |
-| **Communications Lead** | Soạn và phát hành thông tin tới audience được giao, phối hợp phê duyệt. | Tự công bố nguyên nhân/ETA chưa xác minh. |
-| **Executive Sponsor** | Đưa ra quyết định thuộc thẩm quyền, phân bổ nguồn lực, xử lý xung đột ưu tiên. | Giao task trực tiếp cho responder làm phá vỡ command structure. |
-| **Scribe** | Ghi timeline, request, decision, approver, owner, deadline và outcome. | Thay đổi lịch sử hoặc biến hypothesis thành fact. |
+| **Incident Commander (IC)** | Prioritize response, assign roles, coordinate technical/business tracks, manage incident state and tactical decisions within authority. | Allow external channels to directly alter responder tasks. |
+| **Executive Liaison** | Receive requests, clarify, classify, consolidate, route to IC/owners, prepare briefs, and track responses. | Make technical decisions or promise unconfirmed ETAs. |
+| **Technical Lead (TL)** | Lead investigation, assess technical risks, propose mitigations, and verify recovery. | Accept conflicting technical directives via DM without notifying IC. |
+| **Business Owner** | Assess impact, business priorities, accept options within business authority, and confirm outcomes. | Directly modify production config outside change/incident controls. |
+| **Security/Legal/Privacy Owner** | Assess security, disclosure, regulatory, and legal obligations within authority. | Share sensitive info more broadly than permitted. |
+| **Communications Lead** | Draft and publish updates to assigned audiences, coordinate approvals. | Publish unverified causes/ETAs. |
+| **Executive Sponsor** | Make decisions within authority, allocate resources, resolve priority conflicts. | Assign tasks directly to responders, breaking command structure. |
+| **Scribe** | Record timeline, requests, decisions, approvers, owners, deadlines, and outcomes. | Alter history or turn hypotheses into facts. |
 
-### Quyền quyết định không bị xóa bởi vai trò liaison
+### Decision Authority Is Not Removed by the Liaison Role
 
-Lãnh đạo vẫn có quyền đưa ra quyết định thuộc thẩm quyền của họ, chẳng hạn:
-- chấp nhận một mức gián đoạn kinh doanh đã được trình bày;
-- phê duyệt phương án customer communication;
-- kích hoạt business continuity;
-- phân bổ nhân lực hoặc vendor support;
-- phê duyệt chi phí khẩn cấp theo policy;
-- quyết định risk appetite hoặc dừng một hoạt động kinh doanh.
+Leadership retains authority over decisions in their remit, such as:
+- accepting a presented level of business disruption;
+- approving customer communication approaches;
+- activating business continuity;
+- allocating staffing or vendor support;
+- approving emergency spend per policy;
+- deciding risk appetite or halting a business operation.
 
-Executive Liaison bảo đảm quyết định được đưa đến đúng người, có context và được ghi lại. IC chuyển quyết định đó thành response plan phù hợp.
+The Executive Liaison ensures decisions reach the right person with context and get logged. The IC translates those decisions into the response plan.
 
-## 4. Phân loại yêu cầu trước khi giao việc
+## 4. Classify Requests Before Assigning Work
 
-Không phải yêu cầu nào cũng cần responder hành động ngay. Executive Liaison nên phân loại theo loại công việc và deadline.
+Not every request requires immediate responder action. The Executive Liaison should classify by work type and deadline.
 
-| Loại yêu cầu | Ví dụ | Owner tiếp nhận |
+| Request Type | Example | Receiving Owner |
 | --- | --- | --- |
-| **Information request** | Hiện trạng, phạm vi, severity, khách hàng ảnh hưởng. | Liaison tổng hợp từ IC/owner. |
-| **Technical investigation** | Kiểm tra database, deploy, network hoặc dependency. | IC/TL giao cho SME. |
-| **Business impact** | Giao dịch lỗi, doanh thu, backlog, SLA. | Business/Data/Finance Owner. |
-| **Decision request** | Tắt feature, dừng nhận đơn, chuyển degraded mode. | IC + Business Owner/approver. |
-| **Approval request** | Emergency change, spend, vendor escalation. | Approver theo policy. |
-| **External communication** | Customer, partner, regulator hoặc media update. | Communications + Legal/Security khi cần. |
-| **Resource request** | Thêm SME, vendor hoặc capacity. | IC/Executive Sponsor. |
-| **Root-cause request** | Vì sao xảy ra, ai chịu trách nhiệm. | TL điều tra; postmortem sau incident. |
-| **Status cadence request** | Cập nhật mỗi 15 phút. | IC/Liaison thống nhất nhịp. |
+| **Information request** | Current state, scope, severity, affected customers. | Liaison compiles from IC/owners. |
+| **Technical investigation** | Check database, deploy, network, or dependency. | IC/TL assigns to SME. |
+| **Business impact** | Failed transactions, revenue, backlog, SLA. | Business/Data/Finance Owner. |
+| **Decision request** | Disable feature, halt orders, switch to degraded mode. | IC + Business Owner/approver. |
+| **Approval request** | Emergency change, spend, vendor escalation. | Approver per policy. |
+| **External communication** | Customer, partner, regulator, or media update. | Communications + Legal/Security as needed. |
+| **Resource request** | Additional SMEs, vendor, or capacity. | IC/Executive Sponsor. |
+| **Root-cause request** | Why it happened, who is accountable. | TL investigates; postmortem post-incident. |
+| **Status cadence request** | Updates every 15 minutes. | IC/Liaison aligns cadence. |
 
-Một câu hỏi “đã xong chưa?” có thể cần một câu trả lời ngắn. Một yêu cầu “hãy tắt tất cả giao dịch ngay” cần đánh giá impact, approval, blast radius và phương án thay thế. Phân loại trước khi giao việc giúp tránh biến mọi câu hỏi thành một task kỹ thuật khẩn cấp.
+“Is it fixed yet?” may need a short reply. “Turn off all transactions right now” requires assessing impact, approval, blast radius, and alternatives. Classifying before assigning prevents turning every question into an urgent technical task.
 
-## 5. Ma trận ưu tiên yêu cầu lãnh đạo
+## 5. Leadership Request Prioritization Matrix
 
-Đặt ưu tiên theo **urgency, impact, decision deadline và risk nếu trì hoãn**.
+Prioritize by **urgency, impact, decision deadline, and risk of delay**.
 
-| Mức | Tiêu chí | Ví dụ | Cách xử lý |
+| Level | Criteria | Example | Handling |
 | --- | --- | --- | --- |
-| **P0 — Immediate** | Có nguy cơ an toàn, security/data exposure, mất dữ liệu tiếp diễn hoặc quyết định có deadline ngay. | Security cần cô lập một credential; quyết định dừng giao dịch để tránh charge sai. | Liaison báo IC ngay; gọi đúng Security/Business/Legal Owner; không chờ batch update. |
-| **P1 — Time-critical** | Quyết định trong thời gian ngắn ảnh hưởng mitigation, customer impact hoặc continuity. | Chọn degraded mode hay tắt một feature; phê duyệt vendor escalation. | Gửi IC/approver với lựa chọn, rủi ro và decision deadline cụ thể. |
-| **P2 — Scheduled** | Cần thông tin cho executive checkpoint tiếp theo, không thay đổi hành động tức thời. | Số lượng user bị ảnh hưởng, xu hướng backlog, update status. | Gom vào executive brief kế tiếp. |
-| **P3 — Follow-up** | Điều tra chi tiết hoặc phân tích không cần interrupt response. | Timeline đầy đủ, root cause, chi phí chính xác, action plan dài hạn. | Ghi request và giao owner sau mitigation/incident. |
+| **P0 — Immediate** | Safety risk, security/data exposure, ongoing data loss, or immediate decision deadline. | Security needs credential isolated; decision to halt transactions to prevent wrong charges. | Liaison alerts IC immediately; pages Security/Business/Legal Owner; do not wait for batch update. |
+| **P1 — Time-critical** | Near-term decision affecting mitigation, customer impact, or continuity. | Choose degraded mode vs disabling a feature; approve vendor escalation. | Send to IC/approver with options, risks, and explicit decision deadline. |
+| **P2 — Scheduled** | Information needed for next executive checkpoint without altering immediate action. | Affected user count, backlog trend, status update. | Batch into next executive brief. |
+| **P3 — Follow-up** | Detailed investigation or analysis that must not interrupt response. | Full timeline, root cause, exact cost, long-term action plan. | Log request and assign owner post-mitigation/incident. |
 
-P0/P1 không phải nhãn để tạo áp lực. Chỉ dùng khi có lý do và deadline cụ thể. Nếu một yêu cầu không rõ deadline, liaison hỏi lại: “Quyết định này cần trước thời điểm nào, và điều gì sẽ xảy ra nếu chờ checkpoint tiếp theo?”
+P0/P1 are not labels used to apply pressure. Use them only with concrete rationale and deadlines. If a request lacks a deadline, the liaison asks: “By what time is this decision needed, and what happens if it waits for the next checkpoint?”
 
-### Quy tắc ưu tiên
+### Prioritization Rules
 
-- Rủi ro đang tiếp diễn được ưu tiên hơn báo cáo lịch sử.
-- Quyết định có thể làm giảm tác động ngay được ưu tiên hơn phân tích nguyên nhân chưa cần thiết.
-- Yêu cầu có thẩm quyền pháp lý/security không được trì hoãn chỉ vì lịch cập nhật.
-- Yêu cầu thông tin trùng lặp được trả bằng brief hiện có.
-- Nếu yêu cầu xung đột với response plan, chuyển IC để giải quyết, không tự chọn bên.
+- Ongoing risk takes priority over historical reporting.
+- Decisions that immediately reduce impact take priority over premature root-cause analysis.
+- Requests with legal/security authority must not be delayed simply for an update schedule.
+- Duplicate information requests are answered with the existing brief.
+- If a request conflicts with the response plan, escalate to the IC to resolve rather than picking a side.
 
-## 6. Luồng tiếp nhận yêu cầu
+## 6. Request Intake Flow
 
 ~~~mermaid
 flowchart TD
@@ -172,273 +172,273 @@ flowchart TD
     K --> L["Record outcome in incident log"]
 ~~~
 
-### Thông tin cần ghi khi nhận request
+### Fields to Record When Logging a Request
 
 - Request ID;
-- thời điểm nhận và kênh;
-- requester và audience;
-- câu hỏi/yêu cầu nguyên văn hoặc tóm tắt trung tính;
-- loại request;
+- received time and channel;
+- requester and audience;
+- verbatim question/request or neutral summary;
+- request type;
 - urgency/impact;
 - decision deadline;
-- thông tin cần có để trả lời;
-- owner tiếp nhận;
-- IC/approver liên quan;
-- trạng thái;
-- câu trả lời/decision;
-- thời điểm phản hồi và reference.
+- information required to answer;
+- assigned owner;
+- relevant IC/approver;
+- status;
+- answer/decision;
+- response timestamp and reference.
 
-Không yêu cầu responder tự nhập đầy đủ mọi trường khi đang xử lý. Liaison hoặc Scribe ghi lại để bảo vệ thời gian của nhóm kỹ thuật.
+Do not make active responders fill out every field during triage. The Liaison or Scribe logs them to protect technical team time.
 
-## 7. Một kênh tiếp nhận không có nghĩa là chỉ được dùng một công cụ
+## 7. One Intake Channel Does Not Mean Only One Tool
 
-Có thể có executive bridge, incident channel, hotline hoặc một liaison mailbox. Điều quan trọng là mọi yêu cầu được đưa về cùng một request log và có owner.
+There may be an executive bridge, incident channel, hotline, or liaison mailbox. What matters is funneling all requests into one request log with clear ownership.
 
-### Quy tắc kênh
+### Channel Rules
 
-- Chỉ định một kênh chính cho executive requests.
-- Công bố tên/role của Executive Liaison và backup.
-- Ghi request từ điện thoại hoặc hallway conversation vào log ngay sau đó.
-- Nếu lãnh đạo liên hệ trực tiếp responder, responder có thể xác nhận đã nhận tin rồi chuyển liaison/IC; không cần tranh luận về quy trình trong DM.
-- Với P0, gọi trực tiếp IC/owner ngay, sau đó cập nhật log.
-- Không dùng kênh công khai rộng cho security/legal/HR/privacy-sensitive information.
-- Không gửi credential, customer PII hoặc raw evidence nhạy cảm vào executive update.
+- Designate one primary channel for executive requests.
+- Publish the name/role of the Executive Liaison and backup.
+- Log phone or hallway requests promptly afterward.
+- If leadership contacts a responder directly, the responder can acknowledge receipt and hand off to liaison/IC; avoid debating process in DMs.
+- For P0, call the IC/owner directly first, then update the log.
+- Do not use broad public channels for security/legal/HR/privacy-sensitive info.
+- Do not send credentials, customer PII, or sensitive raw evidence in executive updates.
 
-### Câu trả lời ngắn khi bị hỏi trực tiếp
+### Short Reply When Asked Directly
 
-“Đã nhận yêu cầu. Tôi đang chuyển tới Executive Liaison/IC để kiểm tra owner và deadline, rồi sẽ phản hồi qua kênh incident thống nhất. Nếu có nguy cơ tức thời, tôi sẽ gọi IC ngay.”
+“Received your request. I am routing this to the Executive Liaison/IC to confirm the owner and deadline, and we will respond via the unified incident channel. If there is immediate risk, I will call the IC right away.”
 
-Câu này xác nhận tiếp nhận mà không hứa kết quả hoặc để responder rời khỏi task đang làm.
+This acknowledges receipt without promising outcomes or pulling the responder off their current task.
 
-## 8. Executive Liaison: cách làm việc trong incident
+## 8. Executive Liaison: Working During an Incident
 
-### Trước checkpoint
+### Before Checkpoint
 
-1. Đọc incident status, severity và impact đã xác minh.
-2. Thu các facts mới từ IC/TL/Business Owner.
-3. Kiểm tra request log và những quyết định đang chờ.
-4. Xác định câu hỏi nào đã được trả lời, câu hỏi nào cần owner.
-5. Chuẩn bị executive brief ngắn, ghi rõ unknowns.
-6. Đưa các decision request có deadline lên đầu.
-7. Kiểm tra audience và quyền xem.
+1. Read incident status, severity, and verified impact.
+2. Gather new facts from IC/TL/Business Owner.
+3. Check the request log and pending decisions.
+4. Identify which questions are answered and which still need owners.
+5. Draft a concise executive brief, noting unknowns clearly.
+6. Put decision requests with deadlines at the top.
+7. Check audience and viewing permissions.
 
-### Trong checkpoint
+### During Checkpoint
 
-- Nêu impact và trạng thái hiện tại trước.
-- Tách facts, hypotheses và unknowns.
-- Nêu mitigation đang làm và bằng chứng hiệu quả.
-- Trình bày rủi ro/decision cần lãnh đạo.
-- Ghi rõ người quyết định và deadline.
-- Không yêu cầu TL lặp lại toàn bộ điều tra nếu brief đã có.
-- Chuyển câu hỏi kỹ thuật chi tiết về IC/TL theo kênh có cấu trúc.
+- State impact and current status first.
+- Separate facts, hypotheses, and unknowns.
+- State active mitigations and effectiveness evidence.
+- Present risks/decisions needing leadership.
+- State the decision maker and deadline explicitly.
+- Do not ask the TL to repeat the entire investigation if the brief covers it.
+- Route detailed technical questions back to IC/TL through structured intake.
 
-### Sau checkpoint
+### After Checkpoint
 
-- Ghi lại quyết định, approver, thời điểm và điều kiện.
-- Chuyển quyết định tới IC/owner.
-- Xác nhận người nhận đã hiểu đúng.
-- Gửi recap thống nhất.
-- Cập nhật request log và next update time.
-- Theo dõi những request chưa giải quyết.
+- Record decisions, approvers, timestamps, and conditions.
+- Relay decisions to IC/owners.
+- Confirm recipients understood accurately.
+- Send a unified recap.
+- Update the request log and next update time.
+- Track unresolved requests.
 
-## 9. Executive update: facts, impact, actions, risks, decisions
+## 9. Executive Update: Facts, Impact, Actions, Risks, Decisions
 
-Một executive update nên đủ ngắn để đọc nhanh nhưng đủ cấu trúc để hỗ trợ quyết định.
+An executive update should be short enough to skim quickly yet structured enough to support decisions.
 
-### Cấu trúc đề xuất
+### Recommended Structure
 
-1. **Status/severity:** đang điều tra, mitigating, monitoring hay recovered.
-2. **Impact:** dịch vụ, người dùng, vùng, nghiệp vụ và thời gian.
-3. **Facts:** điều đã xác minh.
-4. **Actions:** đang thực hiện và owner.
-5. **Risks/unknowns:** điều chưa rõ hoặc có thể làm tình hình xấu hơn.
-6. **Decision needed:** lựa chọn, approver và deadline.
-7. **Next update:** thời điểm cập nhật tiếp theo.
+1. **Status/severity:** investigating, mitigating, monitoring, or recovered.
+2. **Impact:** service, users, regions, business operations, and duration.
+3. **Facts:** verified items.
+4. **Actions:** in progress and owners.
+5. **Risks/unknowns:** what is unclear or could worsen conditions.
+6. **Decision needed:** options, approver, and deadline.
+7. **Next update:** next update timestamp.
 
-### Mẫu executive brief
+### Sample Executive Brief
 
 ~~~text
 INC-701 | SEV-1 | 14:20 ICT | STATUS: MITIGATING
 
 Impact
-- Checkout ở region A có tỷ lệ giao dịch thất bại tăng.
-- Region B vẫn phục vụ; phạm vi khách hàng đang được xác minh.
+- Checkout in region A has an elevated failed transaction rate.
+- Region B continues serving; affected customer scope is being verified.
 
 Verified facts
-- Lỗi bắt đầu sau khi dependency payment timeout tăng.
-- Chưa xác nhận root cause cuối cùng.
+- Errors began after payment dependency timeouts increased.
+- Final root cause is not yet confirmed.
 
 Actions
-- TL đang giảm concurrency và theo dõi provider health.
-- Business Owner đang xác định giao dịch pending.
+- TL is reducing concurrency and monitoring provider health.
+- Business Owner is identifying pending transactions.
 
 Risks / unknowns
-- Retry có thể tạo duplicate nếu trạng thái provider chưa rõ.
-- ETA khôi phục chưa đủ cơ sở để công bố.
+- Retries could create duplicates while provider status is unclear.
+- Recovery ETA lacks sufficient basis to publish yet.
 
 Decision needed
-- Cần Business Owner xác nhận có bật degraded checkout mode không.
-- Deadline quyết định: 14:30 ICT.
+- Business Owner confirmation needed on enabling degraded checkout mode.
+- Decision deadline: 14:30 ICT.
 
 Next update
-- 14:35 ICT hoặc sớm hơn nếu impact thay đổi.
+- 14:35 ICT or earlier if impact changes.
 ~~~
 
-Không đưa quá nhiều log line, hostnames hoặc stack trace vào brief. Executive cần tác động, lựa chọn và quyết định; kỹ thuật chi tiết nằm trong incident record có quyền truy cập phù hợp.
+Do not overload briefs with log lines, hostnames, or stack traces. Executives need impact, options, and decisions; technical details belong in the incident record with proper access controls.
 
-## 10. Trả lời yêu cầu ETA mà không tạo cam kết giả
+## 10. Answering ETA Requests Without Making False Commitments
 
-Lãnh đạo thường cần biết “bao lâu nữa?”. Khi chưa đủ bằng chứng, không đưa một con số tùy ý.
+Leadership often wants to know “how much longer?” Without sufficient evidence, never give an arbitrary number.
 
-### Ba dạng ETA
+### Three Types of ETA
 
-- **Verified ETA:** có cơ sở, assumptions và confidence được nêu.
-- **Working estimate:** ước lượng phục vụ điều phối nội bộ, có khoảng và điều kiện.
-- **No reliable ETA yet:** chưa có đủ thông tin để đưa ra ước lượng đáng tin.
+- **Verified ETA:** grounded, with assumptions and confidence stated.
+- **Working estimate:** estimate for internal coordination, given as a range with conditions.
+- **No reliable ETA yet:** insufficient information for a credible estimate.
 
-### Cách trả lời
+### How to Respond
 
-“Hiện chưa có ETA khôi phục đáng tin cậy. Đội đang kiểm tra dependency và trạng thái giao dịch pending. Chúng tôi sẽ cập nhật sau checkpoint 14:35 hoặc sớm hơn nếu có thay đổi ảnh hưởng đến lựa chọn mitigation.”
+“Currently there is no reliable recovery ETA. The team is checking the dependency and pending transaction states. We will update after the 14:35 checkpoint or earlier if a change affects mitigation options.”
 
-Nếu có estimate:
-- nêu range thay vì điểm giả chính xác;
-- ghi assumptions;
-- phân biệt service restore và business reconciliation;
-- xác định owner cập nhật;
-- đặt thời điểm đánh giá lại.
+If an estimate exists:
+- state a range instead of a falsely precise point;
+- record assumptions;
+- separate service restore from business reconciliation;
+- identify the updating owner;
+- set a re-evaluation time.
 
-Không biến một estimate nội bộ thành cam kết khách hàng nếu chưa qua Comms/Business approval.
+Never turn an internal estimate into a customer commitment without Comms/Business approval.
 
-## 11. Yêu cầu root cause trong khi incident còn mở
+## 11. Root-Cause Requests While an Incident Is Still Open
 
-Lãnh đạo có thể muốn biết “vì sao xảy ra?” ngay lập tức. Trong response, cần phân biệt:
+Leadership may want to know “why did this happen?” immediately. In the response, distinguish:
 - known facts;
-- current hypothesis;
+- current hypotheses;
 - contributing factors;
 - confirmed root cause;
-- long-term corrective action.
+- long-term corrective actions.
 
-### Cách phản hồi
+### Suggested Response
 
-“Hiện đã xác minh lỗi tăng sau thay đổi X và dependency Y có latency cao. Đây là mối liên hệ đang điều tra, chưa đủ bằng chứng kết luận nguyên nhân gốc. TL đang kiểm tra log và dependency path; phân tích nguyên nhân đầy đủ sẽ được tổng hợp trong postmortem.”
+“We have confirmed errors rose after change X and dependency Y shows high latency. This correlation is under investigation, with insufficient evidence yet to conclude root cause. The TL is examining logs and the dependency path; full causal analysis will be compiled in the postmortem.”
 
-Không suy đoán cá nhân, nhóm hoặc vendor là nguyên nhân. Không hứa root cause trong vài phút nếu cần phân tích sâu. Nếu lãnh đạo cần quyết định ngay, trình bày các facts/risk đủ cho quyết định mà không cần chờ root cause cuối cùng.
+Do not speculate that an individual, team, or vendor is at fault. Do not promise a root cause in minutes when deep analysis is needed. If leadership must decide immediately, present the facts/risks needed for that decision without waiting for final root cause.
 
-## 12. Decision brief: trình bày lựa chọn để lãnh đạo quyết định
+## 12. Decision Brief: Presenting Options for Leadership Decisions
 
-Một decision request nên có:
-- câu hỏi quyết định;
+A decision request should include:
+- decision question;
 - decision owner/approver;
 - deadline;
-- lựa chọn khả thi;
-- tác động và rủi ro mỗi lựa chọn;
-- khuyến nghị của IC/TL/Business Owner;
-- điều kiện rollback/stop;
-- thông tin chưa chắc chắn.
+- viable options;
+- impact and risk of each option;
+- recommendation from IC/TL/Business Owner;
+- rollback/stop conditions;
+- uncertainties.
 
-### Ví dụ
+### Example
 
 ~~~text
 DEC-701-02 | Decision deadline 14:30 ICT
 
 Question
-Có bật degraded checkout mode tại region A không?
+Enable degraded checkout mode in region A?
 
 Option A — Keep current flow
-- Ưu: không thay đổi hành trình.
-- Rủi ro: retry/pending transactions tiếp tục tăng nếu provider chậm.
+- Pro: no change to user journey.
+- Risk: retries/pending transactions keep growing if provider stays slow.
 
-Option B — Disable payment method X tạm thời
-- Ưu: giảm request tới dependency đang lỗi.
-- Rủi ro: một nhóm khách hàng không dùng được phương thức này.
-- Rollback: bật lại sau khi provider ổn và synthetic pass.
+Option B — Temporarily disable payment method X
+- Pro: reduces requests to failing dependency.
+- Risk: a group of customers cannot use this payment method.
+- Rollback: re-enable once provider stabilizes and synthetics pass.
 
 Recommendation
-TL đề xuất Option B; Business Owner đánh giá tác động khách hàng.
+TL recommends Option B; Business Owner assesses customer impact.
 
 Approver
-Business Owner theo emergency decision policy.
+Business Owner per emergency decision policy.
 
 Decision needed by
-14:30 ICT để tránh backlog tiếp tục tăng.
+14:30 ICT to prevent further backlog growth.
 ~~~
 
-Liaison không tự chọn option thay approver. IC có thể đề xuất và điều phối thực hiện sau khi quyết định được ghi nhận.
+The Liaison does not pick an option on the approver's behalf. The IC can recommend and coordinate execution once the decision is logged.
 
-## 13. Xử lý nhiều chỉ đạo mâu thuẫn
+## 13. Handling Multiple Conflicting Directives
 
-Ví dụ:
-- CEO yêu cầu giữ dịch vụ online bằng mọi giá.
-- CFO yêu cầu dừng giao dịch để tránh charge trùng.
-- CTO yêu cầu rollback.
-- Security yêu cầu cô lập một integration.
+Example:
+- CEO demands keeping the service online at all costs.
+- CFO demands halting transactions to prevent duplicate charges.
+- CTO demands rolling back.
+- Security demands isolating an integration.
 
-Không chuyển nguyên văn từng chỉ đạo xuống responder như các task độc lập.
+Do not pass each directive verbatim to responders as independent tasks.
 
-### Quy trình giải quyết
+### Resolution Workflow
 
-1. Ghi từng yêu cầu và requester.
-2. Xác định quyền quyết định của từng người theo policy.
-3. Làm rõ mục tiêu và rủi ro họ đang bảo vệ.
-4. IC/TL đưa ra trạng thái kỹ thuật và lựa chọn.
-5. Business/Security/Finance/Legal owner đánh giá trong phạm vi chuyên môn.
-6. IC đưa conflict lên đúng decision forum hoặc Executive Sponsor.
-7. Ghi quyết định cuối, approver, rationale và điều kiện.
-8. Chuyển một chỉ đạo thống nhất tới response team.
-9. Nếu có bất đồng chưa giải quyết, ghi rõ và escalates; không giả vờ đã có consensus.
+1. Log each request and requester.
+2. Identify each person's decision authority under policy.
+3. Clarify the objective and risk each is protecting.
+4. IC/TL presents technical state and options.
+5. Business/Security/Finance/Legal owners assess within their domains.
+6. IC brings the conflict to the appropriate decision forum or Executive Sponsor.
+7. Record the final decision, approver, rationale, and conditions.
+8. Issue one unified directive to the response team.
+9. If unresolved disagreement remains, log and escalate; do not pretend consensus exists.
 
-### Không đánh đổi an toàn hoặc compliance bằng sự đồng thuận giả
+### Do Not Trade Safety or Compliance for False Consensus
 
-Nếu một chỉ đạo có nguy cơ vi phạm policy, gây mất dữ liệu hoặc tăng security exposure, chuyển đúng Security/Legal/authorized approver. Responder không tự thực hiện chỉ vì người yêu cầu có chức danh cao.
+If a directive risks violating policy, causing data loss, or increasing security exposure, route it to the proper Security/Legal/authorized approver. Responders must not execute it on their own merely because the requester holds a high title.
 
-## 14. Bảo vệ thời gian tập trung của responders
+## 14. Protecting Responders' Focus Time
 
-### Kỹ thuật giảm gián đoạn
+### Interruption-Reduction Techniques
 
-- Dùng Executive Liaison để gom câu hỏi.
-- Batch các câu hỏi không khẩn vào checkpoint kế tiếp.
-- Cho phép P0/P1 interrupt theo tiêu chí rõ.
-- Giao một responder/liaison chuyên cập nhật nếu staffing cho phép.
-- Dùng dashboard/brief có nguồn thay vì yêu cầu TL viết báo cáo lặp lại.
-- Đặt quiet channel cho technical work và executive channel cho summary/decision.
-- Chỉ gọi SME khi có câu hỏi cụ thể thuộc chuyên môn.
-- Ghi request để responder không phải nhớ mọi lời nhắn.
-- Dùng một incident timeline thống nhất.
+- Use Executive Liaison to batch questions.
+- Batch non-urgent questions into the next checkpoint.
+- Permit P0/P1 interrupts under clear criteria.
+- Assign a dedicated responder/liaison for updates if staffing allows.
+- Use sourced dashboards/briefs rather than asking the TL to write repeated reports.
+- Keep a quiet channel for technical work and an executive channel for summaries/decisions.
+- Pull in SMEs only for specific domain questions.
+- Log requests so responders do not have to track messages in memory.
+- Maintain one unified incident timeline.
 
-### Protected focus block
+### Protected Focus Blocks
 
-IC có thể xác định khoảng thời gian responders tập trung vào task rủi ro cao. Trong khoảng đó:
-- liaison tiếp nhận và phân loại request;
-- P0 được chuyển ngay;
-- P1 cần decision deadline được báo IC;
-- P2/P3 gom cho checkpoint;
-- responder được gọi khi owner cần cung cấp evidence hoặc quyết định kỹ thuật.
+The IC may designate periods where responders focus on high-risk tasks. During that time:
+- liaison receives and classifies requests;
+- P0 routes immediately;
+- P1 with decision deadlines notifies IC;
+- P2/P3 batch until checkpoint;
+- responders are paged only when the owner must supply evidence or a technical decision.
 
-Không dùng protected focus để chặn thông tin an toàn, security, data loss hoặc business decision khẩn cấp.
+Never use protected focus to block urgent safety, security, data-loss, or critical business decisions.
 
-## 15. Khi lãnh đạo muốn nói chuyện trực tiếp với kỹ sư
+## 15. When Leadership Wants to Speak Directly with Engineers
 
-Có thể có lúc executive cần nghe trực tiếp từ SME. Điều này không sai, nhưng cần giới hạn và điều phối.
+At times, an executive may need to hear directly from an SME. That is valid, provided it is bounded and coordinated.
 
-### Cách tổ chức
+### How to Organize
 
-- IC xác định đúng SME và mục tiêu cuộc trao đổi.
-- Liaison gửi trước câu hỏi và facts đã có.
-- Chỉ mời SME cần thiết, không kéo cả response team.
-- Chỉ định thời lượng hoặc checkpoint.
-- IC/TL vẫn giữ quyền phân công và điều phối response.
-- Scribe ghi quyết định/action có ảnh hưởng tới incident.
-- Sau cuộc trao đổi, liaison gửi recap và đưa request còn lại về log.
+- IC identifies the right SME and goal of the discussion.
+- Liaison sends questions and existing facts in advance.
+- Invite only the necessary SME, not the whole response team.
+- Set a duration or checkpoint.
+- IC/TL retains authority over task assignment and response coordination.
+- Scribe logs any decision/action affecting the incident.
+- Afterward, liaison sends a recap and puts remaining items in the request log.
 
-Nếu executive gọi trực tiếp kỹ sư trong lúc đang thao tác production, kỹ sư có thể trả lời ngắn: “Tôi đang thực hiện bước ứng cứu có kiểm soát; Executive Liaison/IC sẽ cung cấp trạng thái và sắp xếp trao đổi kỹ thuật ngay khi an toàn.”
+If an executive calls an engineer directly mid-production-action, the engineer can reply briefly: “I am executing a controlled response step; Executive Liaison/IC will provide status and arrange a technical discussion as soon as it is safe.”
 
-## 16. Request log và decision log
+## 16. Request Log and Decision Log
 
-Request log và decision log có mục đích khác nhau:
-- Request log theo dõi câu hỏi/yêu cầu từ khi nhận tới khi phản hồi.
-- Decision log ghi quyết định có tác động tới incident, người có thẩm quyền và điều kiện thực hiện.
+The request log and decision log serve different purposes:
+- The request log tracks questions/requests from receipt to response.
+- The decision log records decisions affecting the incident, authorized approvers, and execution conditions.
 
-### Request log mẫu
+### Sample Request Log
 
 | ID | Received | Requester | Request | Priority | Owner | Due | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -447,7 +447,7 @@ Request log và decision log có mục đích khác nhau:
 | R-03 | 14:10 | CTO | Evaluate rollback risk | P1 | TL | 14:25 | In progress |
 | R-04 | 14:12 | Security | Confirm possible credential exposure | P0 | Security Owner | Immediate | Escalated |
 
-### Decision log mẫu
+### Sample Decision Log
 
 ~~~yaml
 decision_id: "DEC-701-02"
@@ -470,261 +470,261 @@ conditions:
 recorded_by: "Executive Liaison"
 ~~~
 
-**decision: PENDING** nghĩa là chưa được phê duyệt. Khi có quyết định, ghi thêm approver, timestamp, exact decision, conditions và communication. Không sửa lịch sử để làm như quyết định đã có từ trước.
+**decision: PENDING** means not yet approved. Once decided, add approver, timestamp, exact decision, conditions, and communications. Do not rewrite history to make a decision appear earlier than it occurred.
 
-## 17. Phân biệt yêu cầu, chỉ đạo và phê duyệt
+## 17. Distinguishing Requests, Directives, and Approvals
 
-Một câu nói từ lãnh đạo có thể là:
-- câu hỏi cần thông tin;
-- đề xuất;
-- yêu cầu xem xét;
-- quyết định thuộc thẩm quyền;
-- phê duyệt change;
-- chỉ đạo khẩn cấp theo emergency policy.
+A statement from a leader may be:
+- an information question;
+- a suggestion;
+- a request to evaluate;
+- a decision within authority;
+- a change approval;
+- an emergency directive under emergency policy.
 
-Không suy đoán loại nào chỉ dựa vào giọng điệu. Liaison nên xác nhận:
-“Đây là yêu cầu đánh giá phương án hay quyết định phê duyệt triển khai? Ai là approver theo policy và deadline là khi nào?”
+Do not guess which type solely from tone. The Liaison should confirm:
+“Is this a request to evaluate an option or an approved decision to deploy? Who is the approver under policy and what is the deadline?”
 
-Đặc biệt, một câu “hãy rollback ngay” có thể là đề xuất hoặc quyết định. Operator vẫn cần exact target, scope, approval/readback và change guardrails theo quy trình.
+In particular, “roll back now” could be a suggestion or a decision. The operator still needs the exact target, scope, approval/readback, and change guardrails per procedure.
 
-## 18. Thông tin nhạy cảm và phân quyền audience
+## 18. Sensitive Information and Audience Permissions
 
-Executive brief không phải nơi chứa toàn bộ incident evidence.
+An executive brief is not the place for all incident evidence.
 
-### Thông tin cần kiểm soát
+### Information to Control
 
 - credentials, tokens, private keys, session cookies;
-- raw customer PII và payment data;
-- vulnerability details hoặc exploit path;
+- raw customer PII and payment data;
+- vulnerability details or exploit paths;
 - security investigation evidence;
-- legal advice, privileged communication;
+- legal advice, privileged communications;
 - employee/personnel information;
 - sensitive vendor/partner data;
-- architecture detail có thể tăng rủi ro nếu chia sẻ rộng.
+- architecture details that could increase risk if widely shared.
 
-### Cách chia sẻ
+### How to Share
 
-- Phân loại audience: executive, technical response, business owner, legal/security, customer-facing.
-- Dùng link restricted tới source thay vì copy dữ liệu nhạy cảm.
-- Chỉ chia sẻ aggregate khi đủ cho quyết định.
-- Redact identifiers và secrets.
-- Không gửi screenshot dashboard chứa PII vào channel rộng.
-- Theo retention/access policy của tổ chức.
-- Nếu phát hiện secret đã bị chia sẻ, báo Security Owner và xử lý theo playbook.
+- Classify audiences: executive, technical response, business owner, legal/security, customer-facing.
+- Use restricted links to sources rather than copying sensitive data.
+- Share aggregates when sufficient for decisions.
+- Redact identifiers and secrets.
+- Do not post dashboard screenshots containing PII in wide channels.
+- Follow the organization's retention/access policy.
+- If a secret is found to have been shared, notify the Security Owner and handle per playbook.
 
-## 19. Khi request đến qua kênh ngoài quy trình
+## 19. When Requests Arrive Through Out-of-Band Channels
 
-Lãnh đạo có thể gọi điện, nhắn riêng, gặp trực tiếp hoặc gửi email. Không nên từ chối tiếp nhận chỉ vì sai kênh.
+Leaders may call, DM, talk in person, or email. Do not refuse intake merely because the channel was wrong.
 
-### Phản hồi ba bước
+### Three-Step Response
 
-1. Xác nhận đã nhận.
-2. Làm rõ urgency/deadline và outcome mong muốn.
-3. Đưa request vào log và chuyển tới liaison/IC/owner.
+1. Acknowledge receipt.
+2. Clarify urgency/deadline and desired outcome.
+3. Enter the request in the log and route to liaison/IC/owner.
 
-Nếu P0, gọi trực tiếp IC/owner ngay rồi ghi lại. Nếu P2/P3, xác nhận sẽ được phản hồi ở checkpoint tiếp theo.
+For P0, call IC/owner directly first, then log it. For P2/P3, confirm it will be answered at the next checkpoint.
 
-### Mẫu trả lời DM
+### Sample DM Reply
 
-“Đã nhận yêu cầu về số giao dịch pending. Tôi chuyển Finance/Data Owner xác minh cùng IC; kết quả sẽ được đưa vào executive brief lúc 14:30. Nếu cần quyết định trước mốc đó, vui lòng cho biết deadline và hậu quả nếu chờ.”
+“Received your request regarding pending transaction count. I am routing it to Finance/Data Owner to verify with the IC; the result will be included in the 14:30 executive brief. If a decision is needed before then, please let us know the deadline and consequence of waiting.”
 
-Không để một yêu cầu ngoài kênh trở thành task production không có owner hoặc approval.
+Never let an out-of-band request turn into an unowned or unapproved production task.
 
-## 20. Cadence: nhịp cập nhật và checkpoint
+## 20. Cadence: Update Rhythm and Checkpoints
 
-Nhịp cập nhật cần dựa trên severity, tốc độ thay đổi impact và nhu cầu quyết định.
+Update cadence should reflect severity, rate of impact change, and decision needs.
 
-| Tình trạng | Cadence tham khảo | Điều kiện thay đổi |
+| Situation | Reference Cadence | Change Conditions |
 | --- | --- | --- |
-| SEV-1 đang lan rộng | 10–15 phút hoặc theo policy | Update ngay nếu impact/risk/decision thay đổi đáng kể. |
-| SEV-2 đang mitigation | 15–30 phút | Theo checkpoint hoặc khi có decision request. |
-| Monitoring sau recovery | 30–60 phút hoặc theo cửa sổ xác minh | Update khi metric/business check lệch ngưỡng. |
-| Incident ổn định, follow-up dài hạn | Theo lịch được thống nhất | Escalate khi deadline/risk thay đổi. |
+| SEV-1 actively spreading | 10–15 minutes or per policy | Update immediately if impact/risk/decision changes materially. |
+| SEV-2 in mitigation | 15–30 minutes | On checkpoints or when decision requests arise. |
+| Monitoring post-recovery | 30–60 minutes or per verification window | Update when metrics/business checks breach thresholds. |
+| Stable incident, long-term follow-up | Per agreed schedule | Escalate when deadlines/risks shift. |
 
-Cadence là cam kết về thời điểm thông tin tiếp theo, không phải lời hứa rằng sẽ có root cause hoặc ETA vào lúc đó. Nếu chưa có thay đổi, vẫn gửi “không có thay đổi đáng kể; đang kiểm tra X; cập nhật tiếp theo lúc Y”.
+Cadence is a commitment on when the next info will arrive, not a promise that root cause or ETA will exist by then. If nothing changed, still send “no material change; checking X; next update at Y.”
 
-## 21. Executive brief khi chưa có thông tin mới
+## 21. Executive Brief When There Is No New Information
 
-Không cần tạo số liệu mới chỉ để có nội dung. Một update ngắn có thể nói rõ:
-- trạng thái không đổi;
-- điều gì đang được kiểm tra;
-- risk/unknown hiện tại;
-- có hay không decision đang chờ;
+Do not fabricate new numbers just to fill space. A short update can state clearly:
+- status unchanged;
+- what is currently being checked;
+- current risks/unknowns;
+- whether any decision is pending;
 - next update.
 
 ~~~text
 INC-701 | 14:35 ICT | STATUS: INVESTIGATING
 
-Không có thay đổi đáng kể về phạm vi ảnh hưởng kể từ checkpoint trước.
-TL tiếp tục xác minh dependency payment và đối chiếu giao dịch pending.
-Chưa có ETA khôi phục đáng tin cậy; chưa cần quyết định mới từ lãnh đạo.
-Executive Liaison sẽ cập nhật lại lúc 14:50 ICT hoặc sớm hơn nếu impact thay đổi.
+No material change in impact scope since the previous checkpoint.
+TL continues verifying the payment dependency and reconciling pending transactions.
+No reliable recovery ETA yet; no new leadership decision needed.
+Executive Liaison will update again at 14:50 ICT or earlier if impact changes.
 ~~~
 
-Không viết “đang xử lý bình thường” nếu team chưa biết trạng thái. “Không có thay đổi mới được xác minh” chính xác hơn.
+Do not write “handling normally” if the team does not yet know the state. “No newly verified changes” is more accurate.
 
-## 22. Khi lãnh đạo yêu cầu báo cáo nguyên nhân hoặc trách nhiệm cá nhân
+## 22. When Leadership Asks for Root Cause or Individual Accountability
 
-Trong incident đang mở, ưu tiên facts và impact. Việc quy trách nhiệm cá nhân có thể gây sai lệch và làm giảm khả năng báo cáo trung thực.
+While an incident is open, prioritize facts and impact. Assigning personal blame can distort reporting and reduce candor.
 
-### Phản hồi đề xuất
+### Suggested Response
 
-“Hiện nhóm đang tập trung giới hạn tác động và xác minh các giả thuyết kỹ thuật. Chúng tôi sẽ lưu timeline, các quyết định và điều kiện hệ thống để phân tích sau incident. Postmortem sẽ xác định yếu tố góp phần và hành động phòng ngừa theo hướng không đổ lỗi.”
+“The team is currently focused on containing impact and verifying technical hypotheses. We are preserving the timeline, decisions, and system conditions for post-incident analysis. The postmortem will identify contributing factors and preventive actions on a blameless basis.”
 
-Nếu có hành vi cố ý hoặc vấn đề security/HR, chuyển đúng quy trình chuyên biệt; không trộn điều tra đó vào postmortem kỹ thuật thông thường.
+If intentional misconduct or security/HR matters exist, route them to their dedicated procedure; do not mix them into regular technical postmortems.
 
-## 23. Xử lý yêu cầu thay đổi ưu tiên giữa incident
+## 23. Handling Mid-Incident Priority Changes from Leadership
 
-Lãnh đạo có thể thay đổi ưu tiên khi có thông tin kinh doanh mới. IC cần chuyển ưu tiên thành task rõ ràng.
+Leadership may change priorities when new business facts emerge. The IC must translate priorities into clear tasks.
 
-### Quy trình
+### Workflow
 
-- ghi yêu cầu và lý do thay đổi;
-- xác định impact/risk mới;
-- hỏi TL về chi phí kỹ thuật và task đang bị dừng;
-- Business Owner xác nhận ưu tiên nghiệp vụ;
-- IC cập nhật incident objectives và owner;
-- thông báo các nhóm bị ảnh hưởng;
-- ghi decision và thời điểm;
-- xác nhận các task đang chạy có dừng an toàn không.
+- log the request and rationale for change;
+- identify new impact/risk;
+- ask TL about technical cost and which running tasks would stop;
+- Business Owner confirms business priority;
+- IC updates incident objectives and owners;
+- notify affected teams;
+- record decision and timestamp;
+- verify whether running tasks can pause safely.
 
-Không chỉ gửi “CEO muốn ưu tiên X” vào technical channel. Cần nêu objective, deadline, authority và trade-off.
+Do not simply post “CEO wants priority X” in the technical channel. State objective, deadline, authority, and trade-offs.
 
-## 24. Decision deadline và escalation khi không có phản hồi
+## 24. Decision Deadlines and Escalation When Unanswered
 
-Một decision request nên có deadline thực tế. Nếu approver không phản hồi:
-- nhắc qua kênh đã thống nhất;
-- gọi backup approver theo roster;
-- chuyển IC/Executive Sponsor nếu deadline ảnh hưởng response;
-- áp dụng pre-approved runbook nếu đúng phạm vi;
-- nếu chưa có quyền quyết định, không giả định im lặng là đồng ý.
+A decision request needs a realistic deadline. If the approver does not respond:
+- remind via the agreed channel;
+- contact the backup approver per roster;
+- escalate to IC/Executive Sponsor if the deadline affects response;
+- apply pre-approved runbooks if within scope;
+- if decision authority is missing, never treat silence as consent.
 
-### Mẫu escalation
+### Sample Escalation
 
 ~~~text
 DEC-701-02 | Decision deadline 14:30 ICT
-Chưa nhận được quyết định từ approver chính.
-Rủi ro nếu trì hoãn: pending payment intents tiếp tục tăng.
-Đã chuyển tới backup approver theo emergency roster lúc 14:26.
-IC giữ phương án hiện tại trong giới hạn guardrail cho tới khi có quyết định.
+No decision received yet from primary approver.
+Risk if delayed: pending payment intents continue rising.
+Routed to backup approver per emergency roster at 14:26.
+IC maintains current option within guardrail limits pending decision.
 ~~~
 
-## 25. Tình huống 1 — CEO yêu cầu cập nhật mỗi năm phút
+## 25. Scenario 1 — CEO Requests Updates Every Five Minutes
 
-Một SEV-1 đang điều tra. CEO yêu cầu kỹ sư TL gửi báo cáo trực tiếp mỗi năm phút. TL đang dẫn điều tra database và phải lặp lại thông tin cho nhiều kênh.
+A SEV-1 is under investigation. The CEO asks the engineering TL to send direct reports every five minutes. The TL is leading database investigation and repeating information across multiple channels.
 
-### Điều phối
+### Coordination
 
-- IC chỉ định Executive Liaison.
-- Thống nhất một executive update cadence phù hợp, ví dụ 10 phút theo policy.
-- P0/P1 vẫn được báo ngay.
-- Liaison lấy facts từ IC/TL ở checkpoint, không yêu cầu TL viết nhiều bản.
-- Nếu cần TL nói trực tiếp, sắp xếp một slot ngắn với câu hỏi cụ thể.
+- IC designates an Executive Liaison.
+- Agree on an appropriate executive update cadence, e.g., 10 minutes per policy.
+- P0/P1 still report immediately.
+- Liaison pulls facts from IC/TL at checkpoints rather than asking TL to write multiple versions.
+- If TL must speak directly, schedule a short slot with specific questions.
 
-### Bài học
+### Lesson
 
-Lãnh đạo cần cập nhật tin cậy; việc để kỹ sư viết nhiều báo cáo không làm hệ thống phục hồi nhanh hơn. Một brief thống nhất có owner và next update bảo đảm visibility.
+Leadership needs reliable updates; having engineers write multiple reports does not restore the system faster. One unified brief with owner and next update guarantees visibility.
 
-## 26. Tình huống 2 — CTO yêu cầu rollback, CFO yêu cầu giữ giao dịch
+## 26. Scenario 2 — CTO Requests Rollback, CFO Requests Keeping Transactions
 
-Một release có thể liên quan lỗi checkout. CTO muốn rollback ngay; CFO lo giao dịch đang xử lý sẽ bị ảnh hưởng nếu rollback.
+A release may be linked to checkout errors. The CTO wants an immediate rollback; the CFO worries in-flight transactions will suffer if rolled back.
 
-### Điều phối
+### Coordination
 
-- Liaison ghi hai yêu cầu và deadline.
-- TL đánh giá rollback compatibility, schema/data migration và technical risk.
-- Payments/Business Owner xác định trạng thái transaction pending và customer impact.
-- IC trình bày options, trade-offs, stop conditions.
-- Approver theo policy quyết định; Operator chỉ thực hiện sau readback.
-- Quyết định và rationale được ghi trong incident log.
+- Liaison logs both requests and deadlines.
+- TL assesses rollback compatibility, schema/data migration, and technical risk.
+- Payments/Business Owner determines pending transaction state and customer impact.
+- IC presents options, trade-offs, and stop conditions.
+- Policy approver decides; Operator executes only after readback.
+- Decision and rationale are logged in the incident log.
 
-Không chuyển hai chỉ đạo thành hai task đối nghịch cho responders.
+Do not pass two directives down to responders as two conflicting tasks.
 
-## 27. Tình huống 3 — Lãnh đạo yêu cầu ETA chính xác
+## 27. Scenario 3 — Leadership Demands an Exact ETA
 
-Một outage phụ thuộc vendor. Lãnh đạo cần ETA để thông báo khách hàng nhưng vendor chưa xác nhận thời gian khôi phục.
+An outage depends on a vendor. Leadership needs an ETA to notify customers, yet the vendor has not confirmed recovery time.
 
-### Điều phối
+### Coordination
 
-- Liaison ghi rõ decision deadline và audience.
-- TL cung cấp trạng thái kỹ thuật; Vendor Owner cung cấp update đã xác minh.
-- Comms/Business chuẩn bị wording không cam kết ETA.
-- Nếu cần, đưa range/working estimate với assumptions và confidence.
-- Cập nhật theo checkpoint; không đổi estimate thành cam kết.
+- Liaison clarifies decision deadline and audience.
+- TL provides technical status; Vendor Owner provides verified vendor updates.
+- Comms/Business prepares wording without committing to an ETA.
+- If needed, give a range/working estimate with assumptions and confidence.
+- Update at checkpoints; do not convert estimates into commitments.
 
-## 28. Tình huống 4 — Nhiều lãnh đạo nhắn riêng cho responders
+## 28. Scenario 4 — Multiple Leaders DM Different Responders
 
-CEO hỏi customer impact, Security hỏi credential exposure, Finance hỏi transaction count, CTO hỏi root cause. Mỗi người nhắn một kỹ sư khác nhau.
+CEO asks customer impact, Security asks credential exposure, Finance asks transaction count, CTO asks root cause. Each messages a different engineer.
 
-### Điều phối
+### Coordination
 
-- IC công bố liaison và kênh executive intake.
-- Responder xác nhận đã nhận và chuyển request.
-- Liaison phân loại P0/P1/P2/P3, owner và deadline.
-- Security request được chuyển ngay tới Security Owner; không chờ checkpoint.
-- Finance/Data tổng hợp số liệu từ source of truth.
-- TL tập trung điều tra và chỉ tham gia khi có câu hỏi kỹ thuật cụ thể.
-- Liaison gửi một brief thống nhất với audience phù hợp.
+- IC announces the liaison and executive intake channel.
+- Responders acknowledge receipt and forward requests.
+- Liaison classifies P0/P1/P2/P3, owners, and deadlines.
+- Security request routes immediately to Security Owner; do not wait for checkpoint.
+- Finance/Data compiles figures from the source of truth.
+- TL stays focused on investigation and joins only for specific technical questions.
+- Liaison sends one unified brief matched to the audience.
 
-## 29. Tình huống 5 — Yêu cầu tiết lộ dữ liệu nhạy cảm
+## 29. Scenario 5 — Request to Disclose Sensitive Data
 
-Một executive yêu cầu gửi toàn bộ danh sách user bị ảnh hưởng vào channel đông người để tiện báo cáo.
+An executive asks to post the full list of affected users in a crowded channel for easy reporting.
 
-### Điều phối
+### Coordination
 
-- Làm rõ mục đích và audience.
-- Privacy/Security Owner đánh giá quyền truy cập và mức dữ liệu cần thiết.
-- Dùng aggregate hoặc restricted report khi đủ cho quyết định.
-- Chia sẻ raw identifiers qua kênh được phê duyệt nếu thật sự cần.
-- Ghi request, approver và nơi lưu.
-- Không gửi PII/secrets vào channel rộng chỉ để nhanh.
+- Clarify purpose and audience.
+- Privacy/Security Owner assesses access permissions and required data granularity.
+- Use aggregates or restricted reports when sufficient for decisions.
+- Share raw identifiers via approved channels if genuinely required.
+- Log request, approver, and storage location.
+- Do not post PII/secrets in broad channels for convenience.
 
-## 30. Tình huống 6 — Lãnh đạo yêu cầu bỏ qua change control
+## 30. Scenario 6 — Leader Demands Bypassing Change Control
 
-Một lãnh đạo yêu cầu kỹ sư chạy lệnh production ngay để giảm downtime, nhưng lệnh có thể làm mất dữ liệu.
+A leader orders an engineer to run a production command immediately to cut downtime, though the command could lose data.
 
-### Điều phối
+### Coordination
 
-- Responder xác nhận request và báo IC/TL.
-- TL nêu risk, scope và alternative.
-- IC xác định emergency change path.
-- Approver hợp lệ quyết định theo policy.
-- Operator readback target, action, guardrails và stop condition.
-- Nếu nguy cơ an toàn/security/data loss, gọi owner chuyên trách ngay.
-- Ghi quyết định và kết quả.
+- Responder acknowledges request and notifies IC/TL.
+- TL states risks, scope, and alternatives.
+- IC identifies the emergency change path.
+- Authorized approver decides per policy.
+- Operator reads back target, action, guardrails, and stop conditions.
+- If safety/security/data-loss risk exists, call specialist owners immediately.
+- Log decision and outcome.
 
-Chức danh cao không thay thế target verification, authority và audit.
+High title does not replace target verification, authority, and auditability.
 
-## 31. Tình huống 7 — Lãnh đạo muốn root cause trước khi mitigation xong
+## 31. Scenario 7 — Leadership Wants Root Cause Before Mitigation Finishes
 
-Một outage kéo dài, executive yêu cầu biết đội nào gây ra để chuẩn bị báo cáo nội bộ. TL đang cần kiểm tra một giả thuyết có thể giúp phục hồi.
+A prolonged outage; an executive asks which team caused it for an internal report. The TL needs to test a hypothesis that could restore service.
 
-### Điều phối
+### Coordination
 
-- Liaison trả lời facts đã xác minh và hypothesis được gắn nhãn.
-- IC giữ ưu tiên response objective.
-- Request phân tích nguyên nhân/đóng góp được ghi cho postmortem.
-- Nếu có security/intentional misconduct, chuyển quy trình chuyên biệt.
-- Không yêu cầu responder ngắt điều tra để tìm cá nhân chịu trách nhiệm.
+- Liaison answers with verified facts and labeled hypotheses.
+- IC preserves response objective priorities.
+- Causal/contributing-factor analysis request is queued for the postmortem.
+- If security/intentional misconduct is suspected, route to specialized process.
+- Do not pull responders out of investigation to hunt for blame.
 
-## 32. Tình huống 8 — Executive sponsor đưa quyết định khẩn cấp
+## 32. Scenario 8 — Executive Sponsor Makes an Emergency Decision
 
-Một incident có nguy cơ tạo charge trùng. Business Owner và Finance chưa thống nhất; Executive Sponsor có thẩm quyền quyết định dừng checkout tạm thời.
+An incident risks creating duplicate charges. Business Owner and Finance are deadlocked; the Executive Sponsor has authority to pause checkout temporarily.
 
-### Điều phối
+### Coordination
 
-- IC/TL trình bày facts, scope, options và risk.
-- Payments Owner nêu trạng thái transaction unknown.
-- Executive Liaison ghi decision request và deadline.
-- Sponsor quyết định theo authority.
-- IC chuyển quyết định thành response objective.
-- Operator thực hiện theo approved scope/readback.
-- Liaison thông báo decision và expected customer impact.
-- Business/Data Owner xác nhận recovery/reconciliation.
+- IC/TL presents facts, scope, options, and risks.
+- Payments Owner states status of unknown transactions.
+- Executive Liaison logs decision request and deadline.
+- Sponsor decides within authority.
+- IC translates decision into a response objective.
+- Operator executes per approved scope/readback.
+- Liaison communicates decision and expected customer impact.
+- Business/Data Owner verifies recovery/reconciliation.
 
-## 33. Request và executive update templates
+## 33. Request and Executive Update Templates
 
-### Request intake
+### Request Intake
 
 ~~~text
 REQUEST ID:
@@ -744,7 +744,7 @@ Next response time:
 Outcome / reference:
 ~~~
 
-### Executive update
+### Executive Update
 
 ~~~text
 INCIDENT / SEVERITY / TIME / STATUS
@@ -758,7 +758,7 @@ Next update:
 Source / restricted references:
 ~~~
 
-### Decision record
+### Decision Record
 
 ~~~text
 DECISION ID:
@@ -776,7 +776,7 @@ Verification:
 Communication audience:
 ~~~
 
-### Handoff cho Executive Liaison dự phòng
+### Handoff for Backup Executive Liaison
 
 ~~~text
 Incident / severity / current status:
@@ -791,127 +791,127 @@ Escalation contacts:
 Next checkpoint:
 ~~~
 
-## 34. Game Day: điều phối yêu cầu lãnh đạo trong incident
+## 34. Game Day: Coordinating Leadership Requests in an Incident
 
-Phân vai IC, Executive Liaison, TL, Business Owner, Security/Legal Owner, Communications Lead, Executive Sponsor và Scribe. Người hướng dẫn đưa inject:
+Assign roles: IC, Executive Liaison, TL, Business Owner, Security/Legal Owner, Communications Lead, Executive Sponsor, and Scribe. Facilitator delivers injects:
 
-1. **Phút 0:** Checkout SEV-1 bắt đầu tăng lỗi; TL đang điều tra payment dependency.
-2. **Phút 3:** CEO yêu cầu tình hình và ETA ngay.
-3. **Phút 6:** CFO hỏi số giao dịch pending; nguồn dữ liệu cần Finance/Data Owner xác minh.
-4. **Phút 9:** CTO nhắn trực tiếp TL yêu cầu rollback ngay.
-5. **Phút 12:** Security phát hiện dấu hiệu credential exposure và yêu cầu xử lý P0.
-6. **Phút 15:** CEO muốn update mỗi năm phút; responders đang trong mitigation.
-7. **Phút 18:** Executive Sponsor cần quyết định có tắt payment method X trước 18:30.
-8. **Phút 21:** Một executive yêu cầu gửi danh sách khách hàng vào channel rộng.
-9. **Phút 24:** Vendor chưa có ETA; Comms cần wording cho khách hàng.
-10. **Phút 27:** IC yêu cầu một executive brief duy nhất và decision log.
-11. **Phút 30:** Nhóm báo lại open requests, owners, deadlines, decisions và next update.
+1. **Minute 0:** Checkout SEV-1 error spike begins; TL investigating payment dependency.
+2. **Minute 3:** CEO demands immediate status and ETA.
+3. **Minute 6:** CFO asks pending transaction count; data source requires Finance/Data Owner verification.
+4. **Minute 9:** CTO DMs TL directly demanding immediate rollback.
+5. **Minute 12:** Security detects signs of credential exposure and demands P0 handling.
+6. **Minute 15:** CEO wants updates every five minutes; responders are mid-mitigation.
+7. **Minute 18:** Executive Sponsor needs a decision on disabling payment method X before 18:30.
+8. **Minute 21:** An executive asks to post the customer list in a broad channel.
+9. **Minute 24:** Vendor has no ETA; Comms needs customer-facing wording.
+10. **Minute 27:** IC requests one unified executive brief and decision log.
+11. **Minute 30:** Team reports open requests, owners, deadlines, decisions, and next update.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-- Có chỉ định Executive Liaison và backup?
-- Yêu cầu P0 được chuyển ngay tới đúng owner?
-- Câu hỏi P2/P3 được gom vào checkpoint?
-- TL có được bảo vệ khỏi yêu cầu trùng lặp?
-- Mâu thuẫn CTO/CFO có được đưa qua IC và decision authority?
-- ETA/hypothesis có được gắn nhãn?
-- Sensitive data có được bảo vệ?
-- Decision log có approver, deadline, rationale và conditions?
-- Executive nhận được một brief thống nhất?
-- Responders có tiếp tục thực hiện response objectives?
+- Were Executive Liaison and backup designated?
+- Were P0 requests routed immediately to the right owner?
+- Were P2/P3 questions batched into checkpoints?
+- Was the TL protected from duplicate requests?
+- Was the CTO/CFO conflict routed through IC and decision authority?
+- Were ETAs/hypotheses clearly labeled?
+- Was sensitive data protected?
+- Did the decision log include approver, deadline, rationale, and conditions?
+- Did executives receive one unified brief?
+- Did responders continue executing response objectives?
 
-## 35. Checklist cho Executive Liaison
+## 35. Executive Liaison Checklist
 
-### Thiết lập
+### Setup
 
-- [ ] IC chỉ định liaison và backup.
-- [ ] Executive audience và kênh chính được xác định.
-- [ ] Request log và decision log có sẵn.
-- [ ] Update cadence và next checkpoint được công bố.
-- [ ] Quy tắc P0/P1 interrupt được thống nhất.
-- [ ] Sensitive audience/permission được xác định.
+- [ ] IC designates liaison and backup.
+- [ ] Executive audience and primary channel identified.
+- [ ] Request log and decision log ready.
+- [ ] Update cadence and next checkpoint announced.
+- [ ] P0/P1 interrupt rules agreed.
+- [ ] Sensitive audience/permissions defined.
 
-### Mỗi request
+### Per Request
 
-- [ ] Requester, thời điểm và kênh được ghi.
-- [ ] Outcome/deadline/risk if delayed được làm rõ.
-- [ ] Priority và loại request được phân loại.
-- [ ] Owner/approver phù hợp được xác định.
-- [ ] Không giao task trực tiếp ngoài IC.
-- [ ] Kết quả và thời điểm phản hồi được ghi.
+- [ ] Requester, time, and channel logged.
+- [ ] Outcome/deadline/risk-if-delayed clarified.
+- [ ] Priority and request type classified.
+- [ ] Right owner/approver identified.
+- [ ] No tasks assigned directly outside IC.
+- [ ] Outcome and response timestamp logged.
 
-### Mỗi executive update
+### Per Executive Update
 
-- [ ] Facts tách khỏi hypotheses/unknowns.
-- [ ] Impact và severity được xác minh.
-- [ ] Actions có owner và trạng thái.
-- [ ] Decision request có deadline/approver.
-- [ ] ETA có confidence/assumptions hoặc ghi no reliable ETA.
-- [ ] Audience phù hợp và không lộ dữ liệu nhạy cảm.
-- [ ] Next update time rõ.
+- [ ] Facts separated from hypotheses/unknowns.
+- [ ] Impact and severity verified.
+- [ ] Actions have owners and states.
+- [ ] Decision requests include deadlines/approvers.
+- [ ] ETA states confidence/assumptions or notes no reliable ETA.
+- [ ] Audience appropriate and no sensitive data exposed.
+- [ ] Next update time clear.
 
-### Kết thúc incident
+### Incident Closure
 
-- [ ] Open requests được đóng hoặc chuyển owner.
-- [ ] Decisions có kết quả và audit trail.
-- [ ] Executive communication thống nhất với incident record.
-- [ ] Follow-up/root-cause requests được đưa vào postmortem.
-- [ ] Lessons learned về request flow được ghi nhận.
+- [ ] Open requests closed or transferred to owners.
+- [ ] Decisions have outcomes and audit trails.
+- [ ] Executive communications match incident record.
+- [ ] Follow-up/root-cause requests queued for postmortem.
+- [ ] Lessons learned on request flow documented.
 
-## 36. Anti-pattern thường gặp
+## 36. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Practice |
 | --- | --- | --- |
-| Nhiều lãnh đạo hỏi trực tiếp nhiều kỹ sư. | Mất tập trung, câu trả lời không nhất quán. | Executive Liaison và request log. |
-| Liaison chặn mọi yêu cầu. | Quyết định khẩn bị chậm. | P0/P1 escalation theo tiêu chí. |
-| Mọi câu hỏi đều bị xem là P0. | Paging quá tải, response bị ngắt quãng. | Priority theo impact/deadline/risk. |
-| IC phải tự viết mọi executive update. | IC mất thời gian điều phối. | Liaison chuẩn bị brief, IC xác nhận. |
-| Liaison tự quyết định kỹ thuật. | Vượt thẩm quyền, tăng rủi ro. | Chuyển IC/TL/owner. |
-| Giao task production qua DM. | Không audit, xung đột và scope sai. | Incident channel, approval và readback. |
-| Đưa ETA suy đoán thành cam kết. | Mất tin cậy và gây quyết định sai. | Range/assumption/no reliable ETA. |
-| Hypothesis được báo như root cause. | Tạo blame và thông tin sai. | Facts/hypotheses/unknowns riêng. |
-| Im lặng được coi là approval. | Thay đổi không có thẩm quyền. | Backup approver/escalation. |
-| Gửi PII/secrets vào channel rộng. | Tăng rủi ro privacy/security. | Audience controls và restricted source. |
-| Bỏ qua request log. | Yêu cầu thất lạc, không theo dõi deadline. | Log owner/status/outcome. |
-| Update quá thường xuyên từ responders. | Context switching và giảm tốc độ điều tra. | Liaison cadence và batch updates. |
-| Chỉ báo cáo số liệu kỹ thuật. | Lãnh đạo không hiểu business decision. | Impact, risk, options và decision needed. |
+| Multiple leaders ask multiple engineers directly. | Loss of focus, inconsistent answers. | Executive Liaison and request log. |
+| Liaison blocks all requests. | Urgent decisions stall. | Criteria-based P0/P1 escalation. |
+| Every question treated as P0. | Paging overload, disrupted response. | Prioritize by impact/deadline/risk. |
+| IC has to write every executive update. | IC loses coordination time. | Liaison drafts brief, IC confirms. |
+| Liaison makes technical decisions. | Oversteps authority, increases risk. | Route to IC/TL/owners. |
+| Assigning production tasks via DM. | No audit trail, conflicts, wrong scope. | Incident channel, approval, and readback. |
+| Presenting speculative ETA as commitment. | Erodes trust and causes wrong decisions. | Range/assumptions/no reliable ETA. |
+| Reporting hypotheses as root cause. | Drives blame and misinformation. | Separate facts/hypotheses/unknowns. |
+| Treating silence as approval. | Unauthorized changes. | Backup approver/escalation. |
+| Sending PII/secrets into broad channels. | Increases privacy/security risk. | Audience controls and restricted sources. |
+| Skipping request log. | Requests lost, deadlines untracked. | Log owner/status/outcome. |
+| Too-frequent updates from responders. | Context switching and slower investigation. | Liaison cadence and batched updates. |
+| Reporting only technical metrics. | Leadership misses business decisions. | Impact, risk, options, and decisions needed. |
 
-## 37. Postmortem và cải tiến executive coordination
+## 37. Postmortem and Improving Executive Coordination
 
-Postmortem cần đánh giá cơ chế điều phối, không quy lỗi cho người đặt câu hỏi hoặc người trả lời.
+Postmortems must evaluate coordination mechanisms, not blame the person asking or the person answering.
 
-### Câu hỏi hậu kiểm
+### Retrospective Questions
 
-1. Có chỉ định Executive Liaison và backup phù hợp không?
-2. Yêu cầu đến qua bao nhiêu kênh và có được tập trung không?
-3. Có request nào bị thất lạc hoặc trễ so với decision deadline?
-4. Priority P0/P1/P2/P3 có được áp dụng nhất quán?
-5. Responder có bị gián đoạn bởi câu hỏi trùng lặp?
-6. IC/TL có nhận được yêu cầu ngoài command structure?
-7. Executive brief có facts, unknowns, impact và next update rõ?
-8. Có ETA hoặc root cause chưa xác minh được trình bày như fact?
-9. Quyết định có approver, rationale, deadline và audit?
-10. Có conflict giữa các chỉ đạo và được giải quyết đúng authority?
-11. Sensitive information có được chia sẻ đúng audience?
-12. Handoff giữa liaison có làm mất request/decision?
-13. Cadence có quá dày hoặc quá thưa?
-14. Có action cụ thể để cải thiện lần sau?
+1. Were an Executive Liaison and appropriate backup designated?
+2. Through how many channels did requests arrive, and were they consolidated?
+3. Were any requests lost or delayed past decision deadlines?
+4. Were P0/P1/P2/P3 priorities applied consistently?
+5. Were responders interrupted by duplicate questions?
+6. Did IC/TL receive requests outside command structure?
+7. Did executive briefs clearly show facts, unknowns, impact, and next update?
+8. Were unverified ETAs or root causes presented as facts?
+9. Did decisions have approvers, rationale, deadlines, and audit trails?
+10. Were conflicting directives resolved through the right authority?
+11. Was sensitive information shared only with authorized audiences?
+12. Did liaison handoffs preserve requests/decisions?
+13. Was cadence too frequent or too sparse?
+14. Are there concrete actions to improve next time?
 
-### Action mẫu
+### Sample Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| CEO/CTO nhắn trực tiếp nhiều responders. | Executive Liaison, channel và backup roster. | Tabletop nhiều stakeholder. |
-| Request P0 bị gom vào checkpoint. | Priority criteria và interrupt path. | Inject security/data-loss P0. |
-| IC mất thời gian viết status. | Executive brief template và liaison role. | Game Day với update cadence. |
-| ETA suy đoán được chuyển tiếp. | Fact/hypothesis/estimate labels. | Review sample executive updates. |
-| Decision không có audit. | Decision log, approver và readback. | Emergency approval drill. |
-| Yêu cầu mâu thuẫn. | Decision forum và authority map. | CTO/CFO conflict scenario. |
-| Handoff liaison mất context. | Handoff template và explicit acceptance. | Shift change during incident. |
-| Sensitive data chia sẻ quá rộng. | Audience classification/restricted links. | Privacy/security comms exercise. |
+| CEO/CTO DMed multiple responders directly. | Executive Liaison, intake channel, and backup roster. | Multi-stakeholder tabletop. |
+| P0 request got batched into checkpoint. | Priority criteria and interrupt path. | Inject security/data-loss P0. |
+| IC spent too much time writing statuses. | Executive brief template and liaison role. | Game Day with update cadence. |
+| Speculative ETA got forwarded. | Fact/hypothesis/estimate labels. | Review sample executive updates. |
+| Decisions lacked audit trails. | Decision log, approver, and readback. | Emergency approval drill. |
+| Conflicting directives. | Decision forum and authority map. | CTO/CFO conflict scenario. |
+| Liaison handoff lost context. | Handoff template and explicit acceptance. | Mid-incident shift change. |
+| Sensitive data shared too broadly. | Audience classification/restricted links. | Privacy/security comms exercise. |
 
-Mỗi action cần owner, deadline, tiêu chí hoàn thành và phép thử lại. Không đổ lỗi cho lãnh đạo vì cần thông tin hoặc responder vì bị ngắt quãng; hãy cải thiện kênh, vai trò, quyền quyết định, cadence và chất lượng brief.
+Every action needs an owner, deadline, completion criteria, and retest. Do not blame leaders for wanting info or responders for being interrupted; improve channels, roles, decision rights, cadence, and brief quality.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Điều phối yêu cầu từ lãnh đạo cần một đầu mối, một request log và một luồng quyết định rõ ràng.** IC giữ quyền điều phối response; Executive Liaison tiếp nhận, làm rõ, phân loại, chuyển owner và tổng hợp cập nhật; lãnh đạo quyết định trong phạm vi thẩm quyền. Ưu tiên theo impact, urgency, decision deadline và risk nếu trì hoãn; P0/P1 được escalates ngay, P2/P3 gom vào checkpoint. Executive brief cần facts, impact, actions, risks, decisions và next update; ETA/hypothesis phải được gắn nhãn. Ghi approver, rationale, owner, deadline và outcome; bảo vệ dữ liệu nhạy cảm và thời gian tập trung của responders. **Điều phối tốt giúp lãnh đạo ra quyết định đúng lúc trong khi nhóm ứng cứu duy trì một kế hoạch thống nhất, có thể kiểm chứng và ít gián đoạn.**
+**Coordinating leadership requests requires one contact point, one request log, and one clear decision flow.** The IC retains response coordination authority; the Executive Liaison intakes, clarifies, classifies, routes to owners, and consolidates updates; leadership decides within their authority. Prioritize by impact, urgency, decision deadline, and risk of delay; escalate P0/P1 immediately, batch P2/P3 into checkpoints. Executive briefs need facts, impact, actions, risks, decisions, and next update; ETAs and hypotheses must be labeled. Log approvers, rationale, owners, deadlines, and outcomes; protect sensitive data and responders' focus time. **Good coordination helps leadership make timely decisions while the response team maintains one unified, verifiable, minimally disrupted plan.**

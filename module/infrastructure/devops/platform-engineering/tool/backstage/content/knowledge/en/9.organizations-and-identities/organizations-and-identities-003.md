@@ -1,30 +1,30 @@
-# Đồng bộ người dùng hoặc nhóm từ nguồn danh tính được chọn
+# Syncing Users or Groups from a Selected Identity Source
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Tổ chức và danh tính**, bạn có thể:
+After completing this lesson in the **Organizations and Identities** chapter, you will be able to:
 
-1. Phân biệt nguồn dữ liệu tổ chức (directory) với nhà cung cấp xác thực dùng để đăng nhập Backstage.
-2. Chọn nguồn có thẩm quyền cho User, Group và quan hệ thành viên.
-3. Cấu hình provider có sẵn để đồng bộ tổ chức từ Microsoft Entra ID, LDAP hoặc GitHub.
-4. Ánh xạ dữ liệu nguồn thành entity User/Group, giữ định danh ổn định và lọc dữ liệu phù hợp.
-5. Kết nối danh tính đăng nhập với User entity trong Catalog bằng sign-in resolver.
-6. Kiểm tra độ mới, membership, quyền, lỗi đồng bộ và quá trình chuyển giao khi người dùng hoặc nhóm thay đổi.
+1. Distinguish an organizational data source (directory) from the authentication provider used to sign in to Backstage.
+2. Choose an authoritative source for Users, Groups, and membership relations.
+3. Configure built-in providers to sync organization data from Microsoft Entra ID, LDAP, or GitHub.
+4. Map source data into User/Group entities, preserve stable identifiers, and filter data appropriately.
+5. Connect login identities to User entities in the Catalog using a sign-in resolver.
+6. Verify freshness, membership, permissions, sync errors, and handover processes when users or groups change.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Backstage dùng Software Catalog để hiển thị chủ sở hữu service, nhóm phát triển, người liên hệ và các quan hệ tổ chức. Muốn những thông tin này đáng tin cậy, portal cần đồng bộ User và Group từ một nguồn tổ chức có thẩm quyền. Bài học tập trung vào cách chọn nguồn, cấu hình provider, ánh xạ membership và liên kết dữ liệu đó với danh tính người đăng nhập.
+In the **DEVOPS_BACKSTAGE** module, Backstage uses the Software Catalog to display service owners, development teams, points of contact, and organizational relations. For this information to be reliable, the portal needs to synchronize Users and Groups from an authoritative organizational source. This lesson focuses on choosing a source, configuring providers, mapping memberships, and linking that data to signed-in user identities.
 
-## 1. Hai luồng khác nhau: dữ liệu tổ chức và đăng nhập
+## 1. Two Separate Flows: Organizational Data and Login
 
-Một nhầm lẫn phổ biến là xem việc cấu hình OAuth/OIDC đồng nghĩa với việc Backstage đã có dữ liệu nhân sự và nhóm. Thực tế, đây là hai luồng độc lập:
+A common misconception is treating OAuth/OIDC configuration as equivalent to having employee and group data in Backstage. In reality, these are two independent flows:
 
-- **Đồng bộ tổ chức vào Catalog:** đưa các bản ghi User, Group và quan hệ thành viên từ directory hoặc nền tảng quản lý tổ chức vào Software Catalog.
-- **Xác thực và đăng nhập:** kiểm tra người dùng qua OIDC, OAuth hoặc provider phù hợp, sau đó ánh xạ danh tính bên ngoài thành một Backstage user identity.
+- **Syncing organization data into the Catalog:** bringing User, Group, and membership records from a directory or org-management platform into the Software Catalog.
+- **Authentication and login:** verifying the user through OIDC, OAuth, or an appropriate provider, then mapping the external identity into a Backstage user identity.
 
-Sơ đồ tổng quan:
+Overview diagram:
 
 ```mermaid
 flowchart TB
-  DIR["Nguồn tổ chức có thẩm quyền<br/>Entra ID / LDAP / GitHub / GitLab"]
+  DIR["Authoritative org source<br/>Entra ID / LDAP / GitHub / GitLab"]
   PROVIDER["Catalog Entity Provider"]
   CATALOG["Software Catalog<br/>User + Group + membership"]
   IDP["Identity Provider<br/>OIDC / OAuth / SSO"]
@@ -40,49 +40,49 @@ flowchart TB
   CATALOG --> PORTAL
 ```
 
-Ví dụ: Microsoft Entra ID có thể là nguồn dữ liệu User/Group, trong khi một OIDC provider khác đảm nhiệm đăng nhập. Backstage cần cả provider đồng bộ tổ chức lẫn sign-in resolver để liên kết tài khoản đăng nhập với User entity đúng.
+For example, Microsoft Entra ID may be the data source for Users/Groups, while a separate OIDC provider handles login. Backstage needs both an org sync provider and a sign-in resolver to link login accounts to the right User entity.
 
-GitHub Org provider cũng có thể đưa User và Group vào Catalog, nhưng bản thân provider đó **không cung cấp authentication**. Cần cấu hình GitHub Auth hoặc một hệ thống SSO riêng cho luồng đăng nhập. [GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/)
+The GitHub Org provider can also bring Users and Groups into the Catalog, but that provider itself **does not provide authentication**. You must configure GitHub Auth or a separate SSO system for the login flow. [GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/)
 
-## 2. Chọn nguồn có thẩm quyền
+## 2. Choosing an Authoritative Source
 
-Trước khi cài provider, hãy xác định hệ thống nào thực sự quản lý từng loại dữ liệu. Một tổ chức có thể có nhiều bản sao của tên nhóm hoặc email, nhưng chỉ nên có một nơi được quyền quyết định giá trị chính thức cho mỗi trường.
+Before installing a provider, determine which system actually governs each type of data. An organization might have multiple copies of group names or emails, but there should only be one place authorized to determine the official value for each field.
 
-| Dữ liệu | Nguồn có thể có thẩm quyền | Vai trò trong Backstage |
+| Data | Potential Authoritative Source | Role in Backstage |
 | --- | --- | --- |
-| Định danh nhân viên | HR directory, Entra ID, LDAP hoặc directory doanh nghiệp | Xác định User ổn định |
-| Tên hiển thị và email công việc | Directory đã được tổ chức xác minh | Hiển thị hồ sơ và hỗ trợ liên hệ |
-| Thành viên của nhóm | Directory/IdP hoặc hệ thống quản lý team | Tạo quan hệ User–Group |
-| Cấu trúc nhóm cha/con | Directory hoặc quy ước tổ chức | Tạo cây Group |
-| Nhóm GitHub/GitLab | Nền tảng SCM | Có thể phản ánh team kỹ thuật hoặc nhóm repository |
-| Quyền đăng nhập Backstage | Chính sách sign-in và IdP | Quyết định ai được xác thực và ánh xạ thành identity |
-| Quyền deploy, sửa repo hoặc cloud | Hệ thống đích và policy tương ứng | Không được suy ra chỉ từ membership trong Catalog |
+| Employee identifier | HR directory, Entra ID, LDAP, or enterprise directory | Identify Users stably |
+| Display name and work email | Organization-verified directory | Display profiles and support contact |
+| Group members | Directory/IdP or team management system | Create User–Group relations |
+| Parent/child group structure | Directory or organizational conventions | Build Group tree |
+| GitHub/GitLab groups | SCM platform | Can reflect engineering teams or repository groups |
+| Backstage login permission | Sign-in policy and IdP | Decide who can authenticate and map to an identity |
+| Permission to deploy, edit repos, or access cloud | Target systems and corresponding policies | Must not be inferred solely from Catalog membership |
 
-Không phải mọi nhóm trong GitHub hoặc GitLab đều là nhóm tổ chức chính thức. Ví dụ, một GitHub team có thể chỉ được tạo để cấp quyền cho một repository. Nếu import tất cả các team đó thành Group nghiệp vụ, trang Ownership có thể trở nên nhiễu. Hãy chọn nguồn phản ánh đúng trách nhiệm mà portal cần hiển thị.
+Not every group in GitHub or GitLab is an official organizational group. For example, a GitHub team may have been created solely to grant access to one repository. If all such teams are imported as business Groups, the Ownership page can become noisy. Choose a source that reflects the actual responsibilities the portal needs to show.
 
-### Nguyên tắc chọn nguồn
+### Principles for Selecting a Source
 
-1. **Một chủ quản cho mỗi trường:** xác định nơi được quyền sửa tên, email, membership và cấu trúc nhóm.
-2. **Định danh bền vững:** ưu tiên object ID hoặc mã nhân sự bất biến; tránh dùng email làm định danh duy nhất nếu email có thể đổi.
-3. **Phạm vi nhập rõ ràng:** chỉ import user và group thuộc phạm vi Backstage cần hỗ trợ.
-4. **Quan hệ có thể kiểm chứng:** membership phải phản ánh quan hệ trực tiếp và có quy tắc rõ với nhóm lồng nhau.
-5. **Quy trình offboarding:** xác định cách xử lý tài khoản bị khóa, nhân viên nghỉ việc, nhóm giải thể hoặc đổi tên.
-6. **Khả năng truy vết:** biết entity nào đến từ provider nào và lần đồng bộ gần nhất có thành công không.
+1. **One owner per field:** determine which system is authorized to edit names, emails, memberships, and group hierarchy.
+2. **Durable identifiers:** prefer immutable object IDs or employee IDs; avoid using email as the sole identifier if emails can change.
+3. **Clear import scope:** only import users and groups within the scope Backstage needs to support.
+4. **Verifiable relations:** memberships should reflect direct relations with clear rules for nested groups.
+5. **Offboarding process:** define how locked accounts, departing employees, dissolved groups, or renames are handled.
+6. **Traceability:** know which entity came from which provider and whether the latest sync succeeded.
 
-Nếu tổ chức dùng SCIM để cung cấp dữ liệu directory, hãy xác định connector tương thích với phiên bản Backstage đang triển khai. SCIM là giao thức trao đổi thông tin danh tính; không nên giả định mọi ứng dụng Backstage đều cài sẵn một SCIM provider. Khi chưa có provider phù hợp, có thể xây dựng custom entity provider để đọc API SCIM, chuyển đổi User/Group và quản lý vòng đời các entity đó.
+If the organization uses SCIM to provision directory data, identify a connector compatible with your deployed Backstage version. SCIM is an identity data exchange protocol; do not assume every Backstage app comes with a built-in SCIM provider. When no suitable provider exists, a custom entity provider can be built to read the SCIM API, transform Users/Groups, and manage entity lifecycles.
 
-## 3. User và Group trong Software Catalog
+## 3. Users and Groups in the Software Catalog
 
-Backstage biểu diễn con người bằng entity User và nhóm bằng entity Group. Entity ref có dạng:
+Backstage represents people with User entities and groups with Group entities. Entity refs have the form:
 
 ```text
 user:default/jdoe
 group:default/team-billing
 ```
 
-`kind`, `namespace` và `name` kết hợp tạo định danh. Khi tích hợp nhiều directory hoặc nhiều tổ chức, namespace giúp tránh trùng tên; cần thống nhất quy tắc đặt tên trước khi import số lượng lớn.
+`kind`, `namespace`, and `name` combine to form the identifier. When integrating multiple directories or multiple organizations, namespaces prevent name collisions; agree on naming conventions before importing at scale.
 
-### Ví dụ User
+### User Example
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -99,11 +99,11 @@ spec:
     - team-billing
 ```
 
-`spec.profile` chứa thông tin hiển thị như display name, email và picture. `spec.memberOf` là danh sách Group mà User trực tiếp tham gia; trường này phải có mặt, có thể là danh sách rỗng nếu người dùng chưa thuộc nhóm nào.
+`spec.profile` contains display details such as display name, email, and picture. `spec.memberOf` is the list of Groups the User directly participates in; this field must be present and can be an empty list if the user does not belong to any group yet.
 
-Annotation `corp.example.com/employee-id` trong ví dụ là khóa minh họa do tổ chức tự định nghĩa để giữ liên kết tới định danh nguồn. Không đưa dữ liệu nhạy cảm không cần thiết vào metadata Catalog.
+The `corp.example.com/employee-id` annotation in the example is an illustrative organization-defined key used to maintain a link to the source identifier. Do not put unnecessary sensitive data into Catalog metadata.
 
-### Ví dụ Group
+### Group Example
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -119,43 +119,43 @@ spec:
   children: []
 ```
 
-`spec.type` phân loại Group theo quy ước của tổ chức, ví dụ `team`, `business-unit`, `product-area` hoặc `root`. `spec.parent` biểu diễn Group cha trực tiếp; `spec.children` là danh sách Group con trực tiếp và phải có mặt, kể cả khi danh sách rỗng. `spec.members` có thể dùng để khai báo User thành viên trực tiếp.
+`spec.type` classifies the Group according to organizational conventions, such as `team`, `business-unit`, `product-area`, or `root`. `spec.parent` represents the direct parent Group; `spec.children` is the list of direct child Groups and must be present, even when empty. `spec.members` can be used to declare direct User members.
 
-Trong mô hình trên, membership được khai báo ở User bằng `memberOf`, còn Group dùng `parent`/`children` để mô tả cấu trúc nhóm. Descriptor format cũng hỗ trợ `Group.spec.members`. Khi thiết kế nguồn đồng bộ, chọn cách biểu diễn membership nhất quán và tránh để hai nguồn khai báo mâu thuẫn về cùng một quan hệ.
+In the model above, membership is declared on the User via `memberOf`, while the Group uses `parent`/`children` to describe group structure. The descriptor format also supports `Group.spec.members`. When designing a sync source, choose a consistent representation for membership and avoid having two sources declare conflicting facts for the same relation.
 
-Catalog tạo relations từ những khai báo này:
+The Catalog generates relations from these declarations:
 
-| Khai báo | Relation được tạo |
+| Declaration | Generated Relation |
 | --- | --- |
-| User `spec.memberOf: [team-billing]` | User có `memberOf` tới Group; Group có quan hệ ngược `hasMember` |
-| Group `spec.parent: engineering` | Group con có `childOf` tới Group cha; Group cha có `parentOf` |
-| Group `spec.children: [team-billing]` | Group cha có `parentOf` tới Group con; chiều ngược là `childOf` |
-| Group `spec.members: [jdoe]` | Group có `hasMember` tới User; chiều ngược là `memberOf` |
+| User `spec.memberOf: [team-billing]` | User has `memberOf` to Group; Group has inverse `hasMember` |
+| Group `spec.parent: engineering` | Child Group has `childOf` to parent Group; parent Group has `parentOf` |
+| Group `spec.children: [team-billing]` | Parent Group has `parentOf` to child Group; inverse is `childOf` |
+| Group `spec.members: [jdoe]` | Group has `hasMember` to User; inverse is `memberOf` |
 
-User membership trong descriptor là **membership trực tiếp**. Không nên tự thêm tất cả nhóm cha vào `spec.memberOf` chỉ để làm cho danh sách trông đầy đủ; cấu trúc Group đã mô tả quan hệ cha/con.
+User membership in a descriptor represents **direct membership**. Do not manually add all parent groups to `spec.memberOf` just to make the list look complete; the Group structure already describes parent/child relations.
 
-## 4. Đồng bộ từ Microsoft Entra ID
+## 4. Syncing from Microsoft Entra ID
 
-Nếu tổ chức dùng Microsoft Entra ID (trước đây là Azure Active Directory), Backstage có module Catalog provider đọc User và Group qua Microsoft Graph API.
+If the organization uses Microsoft Entra ID (formerly Azure Active Directory), Backstage has a Catalog provider module that reads Users and Groups via the Microsoft Graph API.
 
-### Cài provider
+### Installing the Provider
 
-Từ thư mục gốc ứng dụng Backstage:
+From the Backstage app root directory:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-msgraph
 ```
 
-Thêm module vào backend:
+Add the module to the backend:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-msgraph'));
 ```
 
-Provider này không nhất thiết đã được cài trong ứng dụng mới. Sau khi thêm dependency và backend module, cấu hình `catalog.providers.microsoftGraphOrg` trong `app-config.yaml`.
+This provider is not necessarily pre-installed in a new app. After adding the dependency and backend module, configure `catalog.providers.microsoftGraphOrg` in `app-config.yaml`.
 
-### Cấu hình minh họa
+### Illustrative Configuration
 
 ```yaml
 catalog:
@@ -175,43 +175,43 @@ catalog:
           timeout: PT50M
 ```
 
-Các filter trên chỉ là ví dụ lựa chọn user và group phù hợp với một kiểu tổ chức. Cần điều chỉnh theo loại group, quy tắc membership, guest account và chính sách directory của doanh nghiệp. Không sao chép filter mẫu mà chưa kiểm tra tập kết quả.
+The filters above are only examples selecting users and groups suited to a specific type of organization. Adjust them according to group types, membership rules, guest accounts, and enterprise directory policies. Do not copy sample filters without verifying the resulting dataset.
 
-### Quyền truy cập Microsoft Graph
+### Microsoft Graph Permissions
 
-Khi dùng App Registration hoặc Managed Identity, provider cần các Application permissions phù hợp. Tài liệu hiện hành nêu các quyền mặc định thường dùng:
+When using an App Registration or Managed Identity, the provider requires appropriate Application permissions. Current documentation lists commonly used default permissions:
 
 - `GroupMember.Read.All`
 - `User.Read.All`
 
-Những quyền này có thể yêu cầu administrator consent. Nên dùng danh tính chỉ đọc và giới hạn quyền theo nhu cầu provider. Khi triển khai trên nền tảng hỗ trợ Managed Identity, ưu tiên workload identity thay vì lưu client secret dài hạn nếu phù hợp.
+These permissions may require administrator consent. Use a read-only identity and scope permissions to what the provider needs. When deploying on platforms supporting Managed Identity, prefer workload identity over storing long-lived client secrets where applicable.
 
-Với local development, có thể xác thực qua Azure CLI hoặc Azure PowerShell. Khi dùng client secret, cấp qua biến môi trường như `AZURE_CLIENT_SECRET`, không commit vào file cấu hình.
+For local development, you can authenticate via Azure CLI or Azure PowerShell. When using a client secret, supply it via an environment variable such as `AZURE_CLIENT_SECRET`; never commit it to configuration files.
 
-### Tenant lớn
+### Large Tenants
 
-Provider tiêu chuẩn có thể tải một lượng lớn dữ liệu vào bộ nhớ. Với tenant rất lớn, Backstage có module incremental ingestion cho Microsoft Graph để xử lý theo trang và tiếp tục từ cursor khi tiến trình khởi động lại. Module incremental có một số giới hạn về tùy chọn membership và nested groups; cần đối chiếu tài liệu trước khi chọn.
+The standard provider may load large volumes of data into memory. For very large tenants, Backstage provides an incremental ingestion module for Microsoft Graph to process page by page and resume from a cursor upon process restart. The incremental module has certain limitations regarding membership options and nested groups; review the documentation before choosing it.
 
-Tài liệu: [Microsoft Entra Tenant Data](https://backstage.io/docs/integrations/azure/org/).
+Documentation: [Microsoft Entra Tenant Data](https://backstage.io/docs/integrations/azure/org/).
 
-## 5. Đồng bộ từ LDAP hoặc Active Directory
+## 5. Syncing from LDAP or Active Directory
 
-Nếu tổ chức quản lý danh tính qua LDAP hoặc Active Directory, có thể dùng `@backstage/plugin-catalog-backend-module-ldap`.
+If the organization manages identities via LDAP or Active Directory, you can use `@backstage/plugin-catalog-backend-module-ldap`.
 
-### Cài provider
+### Installing the Provider
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-ldap
 ```
 
-Thêm backend module:
+Add the backend module:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-ldap'));
 ```
 
-### Cấu hình minh họa
+### Illustrative Configuration
 
 ```yaml
 catalog:
@@ -235,36 +235,36 @@ catalog:
           timeout: PT15M
 ```
 
-Các DN, object class và filter phải được điều chỉnh theo schema LDAP thực tế. Một số directory dùng `groupOfNames`, một số dùng `groupOfUniqueNames`, `posixGroup` hoặc schema riêng. Không giả định mọi server đều có cùng thuộc tính `memberOf`.
+DNs, object classes, and filters must be adjusted to match your actual LDAP schema. Some directories use `groupOfNames`, while others use `groupOfUniqueNames`, `posixGroup`, or custom schemas. Do not assume every server has the same `memberOf` attribute.
 
-### Mapping thuộc tính
+### Attribute Mapping
 
-LDAP provider cho phép cấu hình `map` và `set` để chuyển thuộc tính LDAP thành trường entity. Ví dụ, thuộc tính `displayName` có thể ánh xạ sang `spec.profile.displayName`, hoặc một thuộc tính mô tả nội bộ sang `metadata.description`. Cần kiểm tra mapping trên một số bản ghi thực tế trước khi bật đồng bộ toàn bộ directory.
+The LDAP provider allows configuring `map` and `set` to translate LDAP attributes into entity fields. For instance, the `displayName` attribute can map to `spec.profile.displayName`, or an internal description attribute to `metadata.description`. Test mappings against a sample of real records before enabling full-directory sync.
 
-Kết nối production nên dùng LDAPS hoặc TLS được cấu hình đúng, service account chỉ có quyền đọc các OU cần thiết và secret bind password được quản lý ngoài Git. Tránh dùng tài khoản directory có quyền quản trị.
+Production connections should use properly configured LDAPS or TLS, a service account with read-only access restricted to required OUs, and a bind password secret managed outside Git. Avoid using directory accounts with administrative privileges.
 
-Tài liệu: [LDAP Organizational Data](https://backstage.io/docs/integrations/ldap/org/).
+Documentation: [LDAP Organizational Data](https://backstage.io/docs/integrations/ldap/org/).
 
-## 6. Đồng bộ từ GitHub hoặc GitLab
+## 6. Syncing from GitHub or GitLab
 
-Một số tổ chức quản lý team kỹ thuật và membership trực tiếp trong nền tảng SCM. Backstage có provider để import dữ liệu tổ chức từ GitHub/GitHub Enterprise hoặc GitLab.
+Some organizations manage engineering teams and memberships directly within their SCM platform. Backstage provides providers to import org data from GitHub/GitHub Enterprise or GitLab.
 
-### GitHub Org provider
+### GitHub Org Provider
 
-Cài package:
+Install the package:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-github-org
 ```
 
-Thêm module:
+Add the module:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-github-org'));
 ```
 
-Cấu hình ví dụ:
+Example configuration:
 
 ```yaml
 catalog:
@@ -280,60 +280,60 @@ catalog:
           timeout: { minutes: 50 }
 ```
 
-`id` của provider cần ổn định. Thay đổi ID có thể làm entity bị orphan hoặc gây xung đột vì Catalog dùng ID này để xác định nguồn quản lý. Provider tạo User và Group theo tổ chức/team trên GitHub; namespace của Group phụ thuộc số tổ chức được cấu hình.
+The provider `id` must remain stable. Changing the ID can orphan entities or cause conflicts because the Catalog uses this ID to track the managing source. The provider creates Users and Groups matching GitHub organizations/teams; Group namespaces depend on how many organizations are configured.
 
-Provider cần credential và quyền đọc tổ chức phù hợp. GitHub App thường cho mô hình cấp quyền và giới hạn tốt hơn token cá nhân trong môi trường tổ chức. GitHub Org provider chỉ nhập dữ liệu tổ chức; nó không cấu hình sign-in cho Backstage.
+The provider requires credentials and appropriate organization read permissions. A GitHub App usually offers better permission scoping and rate limits than personal tokens in enterprise environments. The GitHub Org provider only imports org data; it does not configure Backstage sign-in.
 
-Provider hỗ trợ đồng bộ theo lịch và có thể nhận sự kiện membership/team/organization thông qua EventsService khi tổ chức cấu hình webhook và event router phù hợp. Nếu chỉ dùng schedule, thay đổi membership sẽ xuất hiện theo chu kỳ đồng bộ.
+The provider supports scheduled sync and can receive membership/team/organization events via `EventsService` when configured with appropriate webhooks and an event router. If using schedule only, membership changes appear on the sync interval.
 
-Tài liệu: [GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/).
+Documentation: [GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/).
 
-### GitLab Org provider
+### GitLab Org Provider
 
-GitLab cũng có provider tổ chức để nhập User và Group. Package cài đặt, backend module, quyền API và cấu hình cần đối chiếu theo phiên bản GitLab/Backstage đang sử dụng:
+GitLab also has an org provider to import Users and Groups. Installation packages, backend modules, API permissions, and configuration must be checked against your GitLab/Backstage version:
 
 [GitLab Organizational Data](https://backstage.io/docs/integrations/gitlab/org/).
 
-Không import mọi group hoặc subgroup một cách mặc định. Hãy chọn namespace, nhóm cha và phạm vi membership để dữ liệu trong Catalog phản ánh cấu trúc mà tổ chức muốn công bố.
+Do not import all groups or subgroups indiscriminately. Choose namespaces, parent groups, and membership scopes so Catalog data reflects the structure the organization intends to publish.
 
-## 7. Khi không có provider phù hợp: custom entity provider
+## 7. When No Built-in Provider Fits: Custom Entity Provider
 
-Nếu nguồn tổ chức là HR platform, CMDB, SCIM endpoint hoặc hệ thống nội bộ, có thể xây dựng custom entity provider.
+If the organizational source is an HR platform, CMDB, SCIM endpoint, or internal system, you can build a custom entity provider.
 
-Provider tùy chỉnh nên thực hiện các trách nhiệm:
+A custom provider should fulfill these responsibilities:
 
-1. Kết nối tới API nguồn bằng credential có quyền đọc tối thiểu.
-2. Phân trang và lấy đủ tập User/Group theo phạm vi đã chọn.
-3. Chuyển đổi bản ghi nguồn thành entity `User` và `Group` đúng descriptor format.
-4. Duy trì mapping giữa ID nguồn và entity ref Backstage.
-5. Phát entity mới/cập nhật và loại bỏ entity đã bị xóa theo quy tắc có kiểm soát.
-6. Ghi log và metric cho lần đồng bộ, số bản ghi, lỗi và độ trễ.
+1. Connect to the source API using least-privilege read credentials.
+2. Paginate and fetch the complete set of Users/Groups within the chosen scope.
+3. Transform source records into `User` and `Group` entities conforming to the descriptor format.
+4. Maintain mapping between source IDs and Backstage entity refs.
+5. Emit new/updated entities and remove deleted entities in a controlled manner.
+6. Emit logs and metrics for sync runs, record counts, errors, and latency.
 
-Ví dụ mapping khái niệm:
+Conceptual mapping example:
 
-| Bản ghi nguồn | Entity Backstage | Mapping gợi ý |
+| Source Record | Backstage Entity | Suggested Mapping |
 | --- | --- | --- |
-| Employee ID / immutable object ID | `metadata.name` hoặc annotation | Giữ định danh ổn định, không phụ thuộc display name |
-| Full name | `spec.profile.displayName` | Dùng để hiển thị |
-| Verified work email | `spec.profile.email` | Chỉ dùng nếu nguồn xác minh và được phép công bố |
-| Department/team ID | Group entity ref | Chuẩn hóa namespace và name |
-| Direct membership | `User.spec.memberOf` hoặc `Group.spec.members` | Chọn một quy ước nguồn rõ ràng |
-| Parent group ID | `Group.spec.parent` | Xây dựng cấu trúc tổ chức |
-| Account disabled / terminated | Quy tắc lọc hoặc lifecycle riêng theo policy | Xử lý offboarding có chủ đích |
+| Employee ID / immutable object ID | `metadata.name` or annotation | Keep identifier stable, independent of display name |
+| Full name | `spec.profile.displayName` | Used for display |
+| Verified work email | `spec.profile.email` | Only use if source-verified and permitted for publication |
+| Department/team ID | Group entity ref | Normalize namespace and name |
+| Direct membership | `User.spec.memberOf` or `Group.spec.members` | Choose one clear source convention |
+| Parent group ID | `Group.spec.parent` | Build organizational structure |
+| Account disabled / terminated | Filtering rule or custom lifecycle per policy | Handle offboarding intentionally |
 
-Không nên dùng tên hiển thị làm định danh vì tên có thể thay đổi hoặc trùng nhau. Nếu cần đổi `metadata.name`, hãy xem đó là thay đổi entity ref và có kế hoạch cập nhật mọi tham chiếu.
+Do not use display names as identifiers since names can change or collide. If `metadata.name` must change, treat it as an entity ref change and plan to update all references.
 
-### Entity provider và processor
+### Entity Provider vs. Processor
 
-Entity provider phù hợp để lấy và quản lý tập entity từ một hệ thống bên ngoài. Processor phù hợp để validate, chuẩn hóa hoặc tạo quan hệ trong chu trình xử lý Catalog. Không nên biến processor thành một tác vụ đồng bộ directory nặng, gọi API phân trang liên tục mỗi lần entity được xử lý.
+An entity provider is suited for fetching and managing a set of entities from an external system. A processor is suited for validating, normalizing, or emitting relations during the Catalog processing loop. Do not turn a processor into a heavy directory sync job that makes paginated API calls every time an entity is processed.
 
-Provider phải có ID ổn định và sở hữu rõ tập entity mà nó phát ra. Nếu có hai provider cùng phát một entity ref, Catalog có thể gặp xung đột nguồn. Trước khi import, cần xác định provider nào là nguồn chính của User và Group.
+A provider must have a stable ID and clear ownership over the set of entities it emits. If two providers emit the same entity ref, the Catalog can experience source conflicts. Before importing, determine which provider is the primary source for Users and Groups.
 
-## 8. Liên kết đăng nhập với User entity
+## 8. Linking Login Identities to User Entities
 
-Khi người dùng đăng nhập qua OIDC/OAuth, Backstage cần ánh xạ danh tính ngoài thành entity ref nội bộ, ví dụ `user:default/jdoe`. Công việc này do **sign-in resolver** đảm nhiệm.
+When a user signs in via OIDC/OAuth, Backstage needs to map the external identity to an internal entity ref, such as `user:default/jdoe`. This job is handled by the **sign-in resolver**.
 
-Ví dụ, nếu provider xác thực trả về email công việc đã được xác minh và User entity có cùng email đáng tin cậy, có thể chọn resolver tương ứng:
+For example, if the auth provider returns a verified work email and the User entity has the same trusted email, you can choose the corresponding resolver:
 
 ```yaml
 auth:
@@ -345,60 +345,60 @@ auth:
             - resolver: emailMatchingUserEntityProfileEmail
 ```
 
-Đây chỉ là phần cấu hình resolver minh họa; provider OIDC còn cần các thiết lập issuer, client ID, client secret, callback và cấu hình frontend phù hợp.
+This is only the illustrative resolver config snippet; an OIDC provider also requires issuer, client ID, client secret, callback settings, and frontend configuration.
 
-Email resolver chỉ an toàn khi provider xác thực cung cấp email có thẩm quyền, được xác minh hoặc được cấp từ nguồn tổ chức bất biến. Không dùng email do người dùng tự khai báo hoặc chưa xác minh làm bằng chứng duy nhất để liên kết tài khoản.
+An email resolver is only safe when the auth provider supplies an authoritative, verified email issued from an immutable organizational source. Do not use self-reported or unverified emails as the sole proof to link accounts.
 
-Với provider chuyên biệt, có thể dùng resolver theo ID/annotation của provider. Ví dụ, GitHub provider có resolver dựa trên annotation định danh người dùng; cần bảo đảm annotation được provider hoặc transformer tạo ra từ ID đáng tin cậy.
+With specialized providers, you can use provider-specific ID/annotation resolvers. For instance, the GitHub provider has a resolver based on the user ID annotation; ensure the annotation is populated from a trusted ID by the provider or transformer.
 
-### Ownership references khi đăng nhập
+### Ownership References at Sign-In
 
-Backstage user identity gồm:
+A Backstage user identity consists of:
 
-- User entity reference của người đăng nhập, ví dụ `user:default/jdoe`.
-- Tập ownership references mà người dùng được phép đại diện, thường bao gồm chính User và các Group trực tiếp mà User là thành viên.
+- The User entity reference of the signed-in user, e.g., `user:default/jdoe`.
+- The set of ownership references the user is permitted to represent, usually including the User itself and the direct Groups the User belongs to.
 
-Resolver có thể dùng Catalog User entity để tìm membership và tạo ownership claims. Vì vậy, việc đồng bộ Group/User chính xác giúp plugin và permission policy hiểu người dùng thuộc nhóm nào.
+The resolver can look up the Catalog User entity to find memberships and construct ownership claims. Thus, accurate Group/User synchronization helps plugins and permission policies know which groups a user belongs to.
 
-Theo cơ chế ownership resolution chuẩn, `memberOf` trực tiếp được dùng để xác định Group ownership; không nên mặc định mọi membership bắc cầu qua nhiều cấp Group đều tự động xuất hiện trong ownership claims. Nếu tổ chức cần tính membership lồng nhau, phải thiết kế và kiểm chứng resolver/policy tương ứng.
+Under standard ownership resolution, direct `memberOf` relations are used to determine Group ownership; do not assume all transitive memberships through multi-level Groups automatically appear in ownership claims. If the organization requires nested membership resolution, design and verify the corresponding resolver/policy.
 
-Không nên bật tùy chọn bỏ qua việc User tồn tại trong Catalog cho production nếu chưa đánh giá kỹ. Cấu hình kiểu `dangerouslyAllowSignInWithoutUserInCatalog` có thể cho phép tài khoản ngoài phạm vi onboarding đăng nhập và khiến ownership/permission không hoạt động như mong đợi.
+Do not enable options that skip checking whether a User exists in the Catalog in production without thorough review. Settings like `dangerouslyAllowSignInWithoutUserInCatalog` can allow non-onboarded accounts to sign in and cause ownership/permissions to behave unexpectedly.
 
-Tài liệu: [Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/).
+Documentation: [Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/).
 
-## 9. Lọc, chuẩn hóa và bảo vệ dữ liệu tổ chức
+## 9. Filtering, Normalizing, and Protecting Organizational Data
 
-Không phải mọi trường directory đều nên được đưa vào Catalog. Hãy chỉ import dữ liệu cần cho việc khám phá, ownership và trải nghiệm portal.
+Not every directory field should enter the Catalog. Only import data needed for discovery, ownership, and the portal experience.
 
-### Lọc bản ghi
+### Filtering Records
 
-- Loại tài khoản dịch vụ, tài khoản thử nghiệm hoặc người dùng ngoài phạm vi nếu họ không cần xuất hiện trong portal.
-- Xác định rõ cách xử lý guest, contractor, suspended và disabled users.
-- Chỉ import các nhóm kỹ thuật/nghiệp vụ có ý nghĩa với ownership.
-- Tránh import mailing list, security group hoặc nhóm quyền hệ thống như team sản phẩm nếu chúng không có trách nhiệm phần mềm.
-- Với tổ chức lớn, dùng filter và pagination để giới hạn khối lượng dữ liệu.
+- Exclude service accounts, test accounts, or out-of-scope users if they do not need to appear in the portal.
+- Clearly define handling for guest, contractor, suspended, and disabled users.
+- Only import technical/business groups that carry ownership meaning.
+- Avoid importing mailing lists, security groups, or system permission groups as product teams if they have no software responsibility.
+- For large organizations, use filters and pagination to bound data volume.
 
-### Chuẩn hóa định danh
+### Normalizing Identifiers
 
-- Chọn quy tắc `metadata.name` ổn định, chữ thường và không phụ thuộc display name.
-- Dùng namespace nhất quán khi có nhiều nguồn hoặc nhiều tổ chức.
-- Giữ external immutable ID trong annotation nếu cần truy vết.
-- Chuẩn hóa email về dạng được nguồn xác minh; tránh tạo nhiều User entity cho cùng một người.
-- Xác định quy tắc đổi tên, hợp nhất và tách nhóm.
+- Choose a stable, lowercase `metadata.name` convention independent of display names.
+- Use consistent namespaces when there are multiple sources or organizations.
+- Keep external immutable IDs in annotations if traceability is needed.
+- Normalize emails to the source-verified form; avoid creating multiple User entities for the same person.
+- Define rules for renames, merges, and group splits.
 
-### Bảo vệ dữ liệu cá nhân
+### Protecting Personal Data
 
-- Chỉ công bố email công việc hoặc ảnh đại diện khi chính sách tổ chức cho phép.
-- Không đưa số giấy tờ, địa chỉ nhà, số điện thoại cá nhân, dữ liệu nhân sự nhạy cảm hoặc thông tin không phục vụ developer portal vào Catalog.
-- Hạn chế ai có thể truy cập dữ liệu directory qua Catalog API.
-- Bảo vệ log provider, vì log có thể chứa ID, email hoặc lỗi trả về từ directory.
-- Giữ credential đồng bộ trong secret manager hoặc biến môi trường của backend.
+- Only publish work emails or avatars when organizational policy allows.
+- Do not put national ID numbers, home addresses, personal phone numbers, sensitive HR data, or information irrelevant to the developer portal into the Catalog.
+- Restrict who can access directory data via the Catalog API.
+- Protect provider logs, as logs may contain IDs, emails, or error responses from the directory.
+- Store sync credentials in a secret manager or backend environment variables.
 
-Catalog là nguồn dữ liệu có thể được nhiều plugin đọc. Một trường đã được import có thể xuất hiện trên giao diện hoặc API theo quyền truy cập của portal; hãy đánh giá khả năng hiển thị trước khi đồng bộ.
+The Catalog is a data source readable by many plugins. Any imported field may appear in the UI or API according to portal access permissions; assess visibility before syncing.
 
-## 10. Membership, nhóm lồng nhau và quan hệ owner
+## 10. Membership, Nested Groups, and Owner Relations
 
-Giả sử `jdoe` trực tiếp thuộc `team-billing`, còn `team-billing` là nhóm con của `engineering`.
+Suppose `jdoe` belongs directly to `team-billing`, and `team-billing` is a child of `engineering`.
 
 ```mermaid
 flowchart TB
@@ -408,7 +408,7 @@ flowchart TB
   T -->|"hasMember"| U
 ```
 
-Khai báo membership trực tiếp trên User:
+Declaring direct membership on the User:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -422,7 +422,7 @@ spec:
     - team-billing
 ```
 
-Khai báo cấu trúc Group:
+Declaring Group structure:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -435,137 +435,137 @@ spec:
   children: []
 ```
 
-Quan hệ `memberOf` mô tả thành viên trực tiếp; `childOf` mô tả cấu trúc nhóm. Hai loại quan hệ phục vụ mục đích khác nhau. Khi Component khai báo `spec.owner: group:default/team-billing`, Catalog tạo quan hệ ownership tới Group đó. Người dùng thuộc nhóm có thể được xem là có ownership claim phù hợp khi sign-in resolver tính membership.
+The `memberOf` relation describes direct membership; `childOf` describes group hierarchy. These two relation types serve different purposes. When a Component declares `spec.owner: group:default/team-billing`, the Catalog creates an ownership relation to that Group. Users belonging to the group can be recognized as holding the corresponding ownership claim when the sign-in resolver computes membership.
 
-Đừng dùng membership như quyền truy cập ngầm. Một người thuộc `team-billing` không tự động được deploy production hoặc đọc secret. Backstage Permission Framework và hệ thống đích vẫn phải kiểm tra quyền của từng hành động.
+Do not use membership as implicit access control. Being in `team-billing` does not automatically grant permission to deploy to production or read secrets. The Backstage Permission Framework and target systems must still enforce permissions for each action.
 
-## 11. Lịch đồng bộ, thay đổi và xóa entity
+## 11. Sync Schedules, Changes, and Entity Deletion
 
-Organization provider thường chạy theo lịch và có thể hỗ trợ sự kiện. Khi chọn lịch, cân nhắc:
+Organization providers usually run on a schedule and may also support events. When choosing a schedule, consider:
 
-- Số lượng User và Group.
-- Rate limit và thời gian phản hồi của directory.
-- Mức độ thường xuyên thay đổi membership.
-- Thời gian chấp nhận được để portal phản ánh thay đổi.
-- Khả năng chạy đồng bộ đồng thời và tải backend.
+- The number of Users and Groups.
+- Directory rate limits and response times.
+- How frequently memberships change.
+- Acceptable lag before the portal reflects changes.
+- Concurrent sync capacity and backend load.
 
-Không đặt chu kỳ quá ngắn chỉ để thấy thay đổi nhanh hơn. Với GitHub provider, có thể tích hợp webhook/event router để cập nhật theo sự kiện; với Entra/LDAP, lịch đồng bộ cần phù hợp kích thước directory và giới hạn API.
+Do not set overly short intervals merely to see changes faster. With the GitHub provider, you can integrate webhooks/event routers for event-driven updates; with Entra/LDAP, sync schedules must suit directory size and API limits.
 
-### Khi người dùng đổi thông tin
+### When a User's Information Changes
 
-Provider cần cập nhật profile và membership mà không tạo User entity mới. Định danh ổn định giúp giữ nguyên các tham chiếu owner và lịch sử.
+The provider should update the profile and membership without creating a new User entity. Stable identifiers preserve owner references and history.
 
-### Khi người dùng bị khóa hoặc rời tổ chức
+### When a User Is Locked or Leaves the Organization
 
-Tổ chức phải chọn policy rõ ràng: ngừng import User, giữ entity với trạng thái phù hợp, hoặc loại bỏ entity khỏi Catalog. Cần cân nhắc các Component vẫn đang trỏ tới Group/User đó và cập nhật owner nếu nhóm đã chuyển giao.
+The organization must establish a clear policy: stop importing the User, retain the entity with an appropriate status, or remove the entity from the Catalog. Consider Components still pointing to that Group/User and update owners if team responsibilities have been handed over.
 
-### Khi nhóm đổi tên hoặc giải thể
+### When a Group Is Renamed or Dissolved
 
-Nếu đổi `metadata.name`, entity ref thay đổi. Phải cập nhật `spec.owner`, `memberOf`, `parent`, `children` và các tham chiếu khác. Nếu chỉ đổi display name, giữ entity ref ổn định để không phá quan hệ.
+If `metadata.name` changes, the entity ref changes. You must update `spec.owner`, `memberOf`, `parent`, `children`, and other references. If only the display name changes, keep the entity ref stable to avoid breaking relations.
 
-### Khi provider gặp lỗi
+### When a Provider Encounters Errors
 
-Không diễn giải một lần API timeout, thiếu credential hoặc lỗi phân trang thành việc toàn bộ User/Group đã bị xóa. Provider cần phân biệt lỗi đọc dữ liệu với xác nhận xóa thực sự, có retry/backoff và chỉ phát thay đổi xóa khi nguồn đã được đọc thành công theo hợp đồng.
+Do not interpret an API timeout, missing credential, or pagination failure as meaning all Users/Groups were deleted. The provider must distinguish read errors from genuine deletions, implement retry/backoff, and only emit deletions when the source has been successfully read per contract.
 
-Với provider có `id`, giữ ID ổn định qua các lần triển khai. Thay đổi provider ID có thể khiến Catalog xem tập entity cũ và mới là hai nguồn khác nhau, dẫn tới orphan hoặc xung đột.
+For providers with an `id`, keep the ID stable across deployments. Changing a provider ID can cause the Catalog to treat the old and new entity sets as coming from two different sources, leading to orphans or conflicts.
 
-## 12. Kiểm tra sau khi đồng bộ
+## 12. Verification After Syncing
 
-Sau khi bật provider, không chỉ nhìn thấy một User trên giao diện rồi kết luận tích hợp đã đúng. Cần kiểm tra dữ liệu, quan hệ và luồng đăng nhập.
+After enabling a provider, do not just spot a single User in the UI and conclude the integration works. Verify the data, relations, and login flow.
 
-### Kiểm tra User và Group
+### Checking Users and Groups
 
-Catalog API có thể truy vấn entity theo định danh:
+The Catalog API can query entities by identifier:
 
 ```text
 GET /api/catalog/entities/by-name/user/default/jdoe
 GET /api/catalog/entities/by-name/group/default/team-billing
 ```
 
-Xác minh:
+Verify:
 
-- `kind`, `metadata.namespace`, `metadata.name` đúng và không trùng.
-- `spec.profile` chứa thông tin cần thiết, không có dữ liệu thừa.
-- `User.spec.memberOf` thể hiện đúng membership trực tiếp.
-- `Group.spec.parent`, `children` và `members` phù hợp mô hình đã chọn.
-- Relations `memberOf`, `hasMember`, `childOf`, `parentOf` trỏ tới entity đích tồn tại.
-- Provider/location metadata cho thấy nguồn quản lý đúng.
+- `kind`, `metadata.namespace`, and `metadata.name` are accurate and free of duplicates.
+- `spec.profile` contains necessary details without excess data.
+- `User.spec.memberOf` accurately reflects direct memberships.
+- `Group.spec.parent`, `children`, and `members` match the chosen model.
+- `memberOf`, `hasMember`, `childOf`, and `parentOf` relations point to existing target entities.
+- Provider/location metadata indicates the correct managing source.
 
-### Kiểm tra đăng nhập
+### Checking Login
 
-1. Đăng nhập bằng một tài khoản đã được đồng bộ.
-2. Xác nhận sign-in resolver ánh xạ đúng User entity ref.
-3. Kiểm tra ownership references có User và Group dự kiến.
-4. Thử một tài khoản không thuộc phạm vi được phép và xác nhận đăng nhập bị từ chối theo policy.
-5. Kiểm tra permission trên thao tác nhạy cảm; xác minh membership không tự cấp quyền ngoài dự kiến.
+1. Sign in with a synchronized account.
+2. Confirm the sign-in resolver maps to the right User entity ref.
+3. Check that ownership references include the expected User and Groups.
+4. Test an out-of-scope account and confirm login is rejected per policy.
+5. Check permissions on sensitive operations; verify membership does not grant unintended access.
 
-### Chỉ số vận hành
+### Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số User/Group được đồng bộ | Phát hiện dữ liệu tăng/giảm bất thường |
-| Thời điểm đồng bộ thành công gần nhất | Biết dữ liệu directory mới đến đâu |
-| Tỷ lệ provider run thành công | Đo độ tin cậy tích hợp |
-| Processing errors / duplicate entity refs | Phát hiện dữ liệu sai hoặc xung đột nguồn |
-| User không có Group trực tiếp | Phát hiện mapping membership thiếu, nếu chính sách yêu cầu |
-| Owner ref không tồn tại | Phát hiện service đang trỏ tới Group/User không có trong Catalog |
-| Sign-in resolver failures | Phát hiện mapping tài khoản không tìm được User entity |
+| Number of synced Users/Groups | Detect unexpected spikes or drops in data |
+| Last successful sync timestamp | Know how fresh directory data is |
+| Provider run success rate | Measure integration reliability |
+| Processing errors / duplicate entity refs | Detect malformed data or source conflicts |
+| Users without a direct Group | Detect missing membership mappings, if required by policy |
+| Nonexistent owner refs | Detect services pointing to missing Groups/Users in the Catalog |
+| Sign-in resolver failures | Detect account mappings failing to find a User entity |
 
-## 13. Tình huống đầu cuối: onboarding một thành viên mới
+## 13. End-to-End Scenario: Onboarding a New Member
 
-**Bối cảnh:** nhân viên mới Jane được thêm vào directory và thuộc nhóm Billing. Backstage cần hiển thị Jane trong Catalog, cho phép đăng nhập và xác định đúng ownership.
+**Context:** New hire Jane is added to the directory and placed in the Billing group. Backstage needs to show Jane in the Catalog, allow her to sign in, and determine ownership properly.
 
-| Bước | Hệ thống | Kết quả |
+| Step | System | Result |
 | --- | --- | --- |
-| 1 | HR/Entra ID hoặc LDAP | Tạo user và membership chính thức |
-| 2 | Catalog organization provider | Đọc user/group theo filter và schedule |
-| 3 | Entity mapping/transformer | Tạo `user:default/jdoe` và quan hệ membership |
-| 4 | Catalog processing/stitching | Final User/Group entities và relations được cập nhật |
-| 5 | OIDC/OAuth provider | Xác thực thông tin đăng nhập của Jane |
-| 6 | Sign-in resolver | Ánh xạ external identity sang `user:default/jdoe` |
-| 7 | Backstage identity | Tạo identity và ownership references phù hợp |
-| 8 | Portal/permission policy | Hiển thị dữ liệu và cho phép các hành động đúng quyền |
+| 1 | HR/Entra ID or LDAP | Creates official user and membership |
+| 2 | Catalog organization provider | Reads users/groups per filter and schedule |
+| 3 | Entity mapping/transformer | Generates `user:default/jdoe` and membership relations |
+| 4 | Catalog processing/stitching | Final User/Group entities and relations are updated |
+| 5 | OIDC/OAuth provider | Authenticates Jane's login credentials |
+| 6 | Sign-in resolver | Maps external identity to `user:default/jdoe` |
+| 7 | Backstage identity | Generates appropriate identity and ownership references |
+| 8 | Portal/permission policy | Displays data and permits authorized actions |
 
-Nếu Jane đăng nhập được nhưng không thấy ownership của `team-billing`, hãy kiểm tra `memberOf`, entity Group, relation và resolver. Nếu Jane không đăng nhập được dù User entity đã tồn tại, hãy kiểm tra identity mapping, email/annotation dùng để match và cấu hình sign-in provider.
+If Jane can log in but does not see ownership for `team-billing`, check `memberOf`, the Group entity, relations, and the resolver. If Jane cannot log in even though the User entity exists, check identity mapping, the email/annotation used for matching, and the sign-in provider configuration.
 
-## 14. Bài thực hành
+## 14. Practice Lab
 
-**Bối cảnh:** công ty có Microsoft Entra ID quản lý nhân viên và nhóm; Backstage dùng OIDC để đăng nhập. Nhóm Billing có User, Group và các Component do nhóm sở hữu.
+**Context:** A company uses Microsoft Entra ID to manage employees and groups; Backstage uses OIDC for login. The Billing team has Users, a Group, and Components owned by the team.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chọn package và cấu hình Catalog provider để đồng bộ User/Group từ Entra ID.
-2. Viết mẫu User và Group entity với membership trực tiếp và cấu trúc nhóm cha/con.
-3. Xác định external immutable ID nào sẽ được giữ để ánh xạ ổn định sang `metadata.name` hoặc annotation.
-4. Cấu hình sign-in resolver liên kết email đã xác minh từ OIDC với User entity.
-5. Chỉ ra quyền Microsoft Graph tối thiểu cần cấp và cách quản lý credential.
-6. Mô tả cách xử lý user disabled, group renamed và lỗi đồng bộ tạm thời.
-7. Đề xuất kiểm tra Catalog API, relations, ownership claims và permission sau onboarding.
+1. Choose the package and configure the Catalog provider to sync Users/Groups from Entra ID.
+2. Write sample User and Group entities showing direct membership and parent/child group hierarchy.
+3. Determine which external immutable ID will be kept for stable mapping to `metadata.name` or an annotation.
+4. Configure a sign-in resolver linking verified OIDC emails to User entities.
+5. Identify the minimum Microsoft Graph permissions required and how credentials are managed.
+6. Describe how disabled users, renamed groups, and transient sync errors are handled.
+7. Propose checks for the Catalog API, relations, ownership claims, and permissions after onboarding.
 
-**Tiêu chí hoàn thành:** User và Group được đồng bộ đúng nguồn; membership trực tiếp và hierarchy không mâu thuẫn; sign-in resolver ánh xạ đúng người; quyền directory ở mức đọc tối thiểu; thay đổi hoặc lỗi nguồn không gây xóa dữ liệu ngoài ý muốn.
+**Completion criteria:** Users and Groups are synced from the right source; direct memberships and hierarchy do not conflict; the sign-in resolver maps to the right person; directory permissions are read-only least privilege; source changes or errors do not cause unintended data deletion.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao Organization Entity Provider và OAuth/OIDC Auth Provider là hai thành phần khác nhau?
-2. User và Group được biểu diễn bằng kind nào trong Catalog?
-3. `User.spec.memberOf` có biểu diễn cả membership bắc cầu qua nhóm cha không?
-4. Khi nào nên dùng Microsoft Graph provider, LDAP provider hoặc GitHub Org provider?
-5. Vì sao provider ID phải ổn định?
-6. Email có phải lúc nào cũng là định danh tốt để liên kết đăng nhập với User entity không?
-7. Vì sao membership trong Catalog không tự cấp quyền deploy?
-8. Khi provider timeout, vì sao không nên coi tập kết quả rỗng là yêu cầu xóa toàn bộ User/Group?
+1. Why are an Organization Entity Provider and an OAuth/OIDC Auth Provider two different components?
+2. Which kinds represent Users and Groups in the Catalog?
+3. Does `User.spec.memberOf` represent transitive memberships through parent groups?
+4. When should you use the Microsoft Graph provider, LDAP provider, or GitHub Org provider?
+5. Why must a provider ID be stable?
+6. Is email always a good identifier for linking login identities to User entities?
+7. Why does membership in the Catalog not automatically grant deployment permissions?
+8. When a provider times out, why shouldn't an empty result set be treated as a request to delete all Users/Groups?
 
-**Gợi ý:** Org provider đưa User/Group vào Catalog còn Auth provider xác thực; `memberOf` là membership trực tiếp; chọn provider theo nguồn có thẩm quyền; ID provider và entity ref cần ổn định; email phải được xác minh và có thẩm quyền; authorization phải kiểm tra riêng; lỗi đọc dữ liệu cần được phân biệt với xóa thật.
+**Hints:** Org providers bring Users/Groups into the Catalog while Auth providers authenticate; `memberOf` is direct membership; choose providers based on the authoritative source; provider IDs and entity refs must be stable; emails must be verified and authoritative; authorization must be checked separately; read errors must be distinguished from genuine deletions.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Descriptor Format: Group](https://backstage.io/docs/features/software-catalog/descriptor-format/#kind-group) — cấu trúc Group, parent, children và members.
-- [Backstage – Descriptor Format: User](https://backstage.io/docs/features/software-catalog/descriptor-format/#kind-user) — User profile và membership trực tiếp.
-- [Backstage – Microsoft Entra Tenant Data](https://backstage.io/docs/integrations/azure/org/) — đồng bộ User/Group qua Microsoft Graph.
-- [Backstage – LDAP Organizational Data](https://backstage.io/docs/integrations/ldap/org/) — đồng bộ directory qua LDAP.
-- [Backstage – GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/) — nhập User và Group từ GitHub Organization.
-- [Backstage – GitLab Organizational Data](https://backstage.io/docs/integrations/gitlab/org/) — nhập User và Group từ GitLab.
-- [Backstage – Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/) — ánh xạ danh tính bên ngoài sang Backstage identity.
-- [Backstage – Authentication](https://backstage.io/docs/auth/) — cấu hình đăng nhập và các provider xác thực.
+- [Backstage – Descriptor Format: Group](https://backstage.io/docs/features/software-catalog/descriptor-format/#kind-group) — Group structure, parent, children, and members.
+- [Backstage – Descriptor Format: User](https://backstage.io/docs/features/software-catalog/descriptor-format/#kind-user) — User profile and direct membership.
+- [Backstage – Microsoft Entra Tenant Data](https://backstage.io/docs/integrations/azure/org/) — syncing Users/Groups via Microsoft Graph.
+- [Backstage – LDAP Organizational Data](https://backstage.io/docs/integrations/ldap/org/) — syncing directories via LDAP.
+- [Backstage – GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/) — importing Users and Groups from a GitHub Organization.
+- [Backstage – GitLab Organizational Data](https://backstage.io/docs/integrations/gitlab/org/) — importing Users and Groups from GitLab.
+- [Backstage – Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/) — mapping external identities to Backstage identities.
+- [Backstage – Authentication](https://backstage.io/docs/auth/) — configuring login and authentication providers.
 
-Ví dụ trong bài là cấu hình tham khảo. Package, schema, filter, quyền directory, cách mapping và hành vi provider cần được kiểm tra theo phiên bản Backstage cùng chính sách danh tính thực tế của tổ chức.
+The examples in this lesson are reference configurations. Packages, schemas, filters, directory permissions, mapping approaches, and provider behaviors should be verified against your Backstage version and your organization's actual identity policies.

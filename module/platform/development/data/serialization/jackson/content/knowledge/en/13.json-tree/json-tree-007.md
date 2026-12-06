@@ -1,16 +1,16 @@
-# Truy cập vị trí bằng JSON Pointer
+# Accessing Locations with JSON Pointer
 
-Khi làm việc với JSON dưới dạng cây bằng Jackson, ta thường cần lấy một giá trị nằm sâu bên trong object hoặc array. Có thể gọi get() hoặc path() nhiều lần, nhưng với cấu trúc lồng nhau sâu, chuỗi lời gọi dài sẽ khó đọc và khó tái sử dụng.
+When working with JSON as a tree in Jackson, we often need to extract a value nested deeply inside an object or array. You can call get() or path() multiple times, but with deeply nested structures, long call chains become hard to read and difficult to reuse.
 
-**JSON Pointer** là một cú pháp chuẩn để mô tả đường dẫn đến một giá trị trong JSON document. Ví dụ, pointer /customer/address/city chỉ đến property city bên trong address của customer; pointer /orders/0/id chỉ đến id của phần tử đầu tiên trong array orders.
+**JSON Pointer** is a standard syntax for describing the path to a value within a JSON document. For example, the pointer /customer/address/city points to the city property inside customer's address; the pointer /orders/0/id points to the id of the first element in the orders array.
 
-Jackson hỗ trợ JSON Pointer thông qua lớp JsonPointer và method JsonNode.at(). Hiểu cú pháp pointer, cách escape tên property và cách phân biệt node thiếu với JSON null giúp truy cập cây JSON chính xác hơn.
+Jackson supports JSON Pointer through the JsonPointer class and the JsonNode.at() method. Understanding pointer syntax, how to escape property names, and how to distinguish missing nodes from JSON null helps you access JSON trees more accurately.
 
-## 1. JSON Pointer là gì?
+## 1. What is JSON Pointer?
 
-JSON Pointer được định nghĩa trong RFC 6901. Nó biểu diễn vị trí của một value trong JSON document bằng một chuỗi gồm các token được phân tách bởi dấu gạch chéo xuôi (/).
+JSON Pointer is defined in RFC 6901. It represents the location of a value in a JSON document using a string of tokens separated by forward slashes (/).
 
-Ví dụ document:
+Example document:
 
 ~~~json
 {
@@ -35,34 +35,34 @@ Ví dụ document:
 }
 ~~~
 
-Một số pointer tương ứng:
+Some corresponding pointers:
 
-| JSON Pointer | Giá trị được truy cập |
+| JSON Pointer | Accessed value |
 |---|---|
-| chuỗi rỗng | Toàn bộ JSON document ở root |
-| /customer | Object customer |
+| empty string | Entire JSON document at the root |
+| /customer | customer object |
 | /customer/id | "CUS-001" |
 | /customer/address/city | "Ho Chi Minh City" |
-| /orders | Array orders |
-| /orders/0 | Object order đầu tiên |
+| /orders | orders array |
+| /orders/0 | First order object |
 | /orders/0/id | "ORD-100" |
 | /orders/1/total | 180000 |
 
-Mỗi phần nằm giữa hai dấu / là một token. Jackson dùng token để đi từ node hiện tại sang property của object hoặc phần tử của array.
+Each part between two `/` characters is a token. Jackson uses the token to move from the current node to an object property or an array element.
 
-JSON Pointer chỉ xác định vị trí. Nó không tự thay đổi document và cũng không thực hiện truy vấn nâng cao như lọc phần tử theo điều kiện.
+JSON Pointer only identifies a location. It does not modify the document itself, nor does it perform advanced queries such as filtering elements by condition.
 
-## 2. Cú pháp JSON Pointer
+## 2. JSON Pointer syntax
 
-### 2.1. Pointer đến root
+### 2.1. Pointer to the root
 
-Pointer rỗng (empty string) đại diện cho toàn bộ JSON document:
+An empty pointer (empty string) represents the entire JSON document:
 
 ~~~text
 ""
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -70,29 +70,29 @@ JsonNode root = mapper.readTree(json);
 JsonNode sameRoot = root.at("");
 ~~~
 
-sameRoot chính là node root. Không nhầm pointer rỗng với chuỗi "/" nhé: "/" có nghĩa truy cập một property có tên rỗng ở root object.
+sameRoot is the root node itself. Do not confuse the empty pointer with the string `"/"`: `"/"` means accessing a property with an empty name on the root object.
 
-### 2.2. Token được phân tách bằng dấu gạch chéo
+### 2.2. Tokens separated by forward slashes
 
-Một pointer đến property lồng nhau:
+A pointer to a nested property:
 
 ~~~text
 /customer/address/city
 ~~~
 
-Có ba token:
+There are three tokens:
 
 1. customer
 2. address
 3. city
 
-Jackson bắt đầu từ root, tìm property customer, đi vào object đó, tìm address rồi tìm city.
+Jackson starts at root, looks up property customer, enters that object, looks up address, and then looks up city.
 
-Pointer phải bắt đầu bằng dấu / nếu nó không phải pointer rỗng. Ví dụ /customer/id là hợp lệ; customer/id không phải biểu diễn JSON Pointer chuẩn.
+A pointer must start with `/` if it is not the empty pointer. For example, `/customer/id` is valid; `customer/id` is not a standard JSON Pointer representation.
 
-### 2.3. Truy cập phần tử array
+### 2.3. Accessing array elements
 
-Khi node hiện tại là array, token tiếp theo được hiểu là chỉ số phần tử:
+When the current node is an array, the next token is interpreted as an element index:
 
 ~~~json
 {
@@ -104,28 +104,28 @@ Khi node hiện tại là array, token tiếp theo được hiểu là chỉ s�
 }
 ~~~
 
-Các pointer:
+Pointers:
 
-| Pointer | Kết quả |
+| Pointer | Result |
 |---|---|
 | /languages/0 | "Java" |
 | /languages/1 | "Kotlin" |
 | /languages/2 | "Go" |
 
-Chỉ số bắt đầu từ 0, giống index của array trong Java.
+Indices start at 0, like array indices in Java.
 
-Token chỉ số array theo RFC 6901 có dạng số nguyên không âm ở dạng thập phân chuẩn:
-- 0 là chỉ số hợp lệ.
-- 1, 2, 10 là chỉ số hợp lệ.
-- 01 không phải cách viết chỉ số chuẩn vì có số 0 ở đầu.
-- -1 không phải chỉ số array hợp lệ.
-- Chỉ số vượt quá phần tử cuối không trỏ đến một value tồn tại.
+According to RFC 6901, an array index token has the form of a non-negative integer in canonical decimal form:
+- 0 is a valid index.
+- 1, 2, 10 are valid indices.
+- 01 is not a canonical index form because it has a leading 0.
+- -1 is not a valid array index.
+- An index past the last element does not point to an existing value.
 
-Một token có dạng số không phải lúc nào cũng là index. Nếu node hiện tại là JSON object và object có key "0", token 0 được hiểu là tên property. Cách diễn giải phụ thuộc kiểu node đang được duyệt.
+A numeric-looking token is not always an index. If the current node is a JSON object and the object has a key `"0"`, token `0` is interpreted as a property name. Interpretation depends on the type of node being traversed.
 
-### 2.4. Property có tên rỗng
+### 2.4. Property with an empty name
 
-Tên property rỗng là hợp lệ trong JSON:
+An empty property name is valid in JSON:
 
 ~~~json
 {
@@ -134,26 +134,26 @@ Tên property rỗng là hợp lệ trong JSON:
 }
 ~~~
 
-Pointer "/" trỏ đến property có tên rỗng:
+Pointer `"/"` points to the property with an empty name:
 
 ~~~java
 JsonNode value = root.at("/");
 ~~~
 
-Trong khi pointer rỗng "" trỏ đến toàn bộ root. Đây là hai đường dẫn khác nhau.
+Whereas the empty pointer `""` points to the entire root. These are two different paths.
 
-## 3. Escape ký tự đặc biệt trong tên property
+## 3. Escaping special characters in property names
 
-JSON Pointer dùng dấu / để phân tách token và dấu ~ để biểu diễn escape. Vì thế, khi tên property chứa hai ký tự này, không thể chèn trực tiếp vào pointer.
+JSON Pointer uses `/` to separate tokens and `~` to represent escapes. Therefore, when a property name contains either of these two characters, it cannot be inserted directly into the pointer.
 
-RFC 6901 quy định hai chuỗi escape:
+RFC 6901 defines two escape sequences:
 
-| Ký tự trong tên property | Cách viết trong pointer |
+| Character in property name | Written in pointer as |
 |---|---|
 | ~ | ~0 |
 | / | ~1 |
 
-Ví dụ object có các key đặc biệt:
+Example object with special keys:
 
 ~~~json
 {
@@ -163,17 +163,17 @@ Ví dụ object có các key đặc biệt:
 }
 ~~~
 
-Các pointer tương ứng:
+Corresponding pointers:
 
-| Tên property | Pointer |
+| Property name | Pointer |
 |---|---|
 | a/b | /a~1b |
 | a~b | /a~0b |
 | path/name~type | /path~1name~0type |
 
-### 3.1. Vì sao phải escape theo đúng thứ tự?
+### 3.1. Why must escaping be done in the right order?
 
-Khi tạo token từ tên property, hãy thay ~ thành ~0 trước, rồi thay / thành ~1:
+When building a token from a property name, replace `~` with `~0` first, and then replace `/` with `~1`:
 
 ~~~java
 private static String escapePointerToken(String token) {
@@ -183,13 +183,13 @@ private static String escapePointerToken(String token) {
 }
 ~~~
 
-Nếu thay / trước, sau đó mới thay ~, ký tự ~ vừa tạo trong chuỗi ~1 cũng có thể bị escape lần nữa và tạo kết quả sai.
+If you replace `/` first and then replace `~`, the `~` character just created in `~1` would also be escaped again and produce the wrong result.
 
-Khi giải mã, thứ tự ngược lại: thay ~1 thành / trước, rồi thay ~0 thành ~. Nhờ vậy, token ~01 được giải mã thành chuỗi ~1, không bị hiểu nhầm thành dấu /.
+When decoding, the order is reversed: replace `~1` with `/` first, then replace `~0` with `~`. That way, token `~01` decodes to the string `~1`, without being misinterpreted as `/`.
 
-### 3.2. Tạo pointer từ tên property động
+### 3.2. Building pointers from dynamic property names
 
-Không nên nối trực tiếp tên property từ dữ liệu đầu vào nếu tên đó có thể chứa / hoặc ~. Hãy escape token trước:
+Do not concatenate property names directly from input data if those names might contain `/` or `~`. Escape the token first:
 
 ~~~java
 private static String pointerForProperty(String propertyName) {
@@ -197,7 +197,7 @@ private static String pointerForProperty(String propertyName) {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 String propertyName = "path/name~type";
@@ -206,39 +206,39 @@ String pointer = pointerForProperty(propertyName);
 JsonNode value = root.at(pointer);
 ~~~
 
-pointer được tạo là /path~1name~0type và trỏ đúng đến key path/name~type.
+The generated pointer is `/path~1name~0type` and correctly points to the key `path/name~type`.
 
-Với đường dẫn nhiều cấp, escape từng token riêng biệt rồi ghép bằng dấu /:
+For multi-level paths, escape each token individually and then join with `/`:
 
 ~~~java
 String pointer = "/users/0/" + escapePointerToken(propertyName);
 ~~~
 
-Không escape toàn bộ pointer một lần, vì như vậy dấu / phân tách token cũng bị biến đổi.
+Do not escape the entire pointer at once, because doing so would also transform the `/` characters separating the tokens.
 
 ## 4. URI fragment representation
 
-JSON Pointer có thể được biểu diễn dưới dạng URI fragment identifier bằng cách thêm dấu # ở đầu và percent-encode các ký tự theo quy tắc URI.
+A JSON Pointer can be represented as a URI fragment identifier by prepending `#` and percent-encoding characters according to URI rules.
 
-Ví dụ, pointer /customer/name có fragment representation:
+For example, the pointer `/customer/name` has the fragment representation:
 
 ~~~text
 #/customer/name
 ~~~
 
-Nếu tên property có ký tự cần percent-encode, fragment cần mã hóa phù hợp. Đây là lớp biểu diễn dành cho URI; nó không làm thay đổi quy tắc escape token ~0 và ~1 của JSON Pointer.
+If a property name contains characters requiring percent-encoding, the fragment must encode them appropriately. This is a representation layer for URIs; it does not change JSON Pointer's `~0` and `~1` token escaping rules.
 
-Khi dùng Jackson JsonNode.at() hoặc JsonPointer.compile(), hãy truyền biểu diễn JSON Pointer dạng thông thường, ví dụ /customer/name. Không truyền nguyên chuỗi fragment bắt đầu bằng # như thể nó là pointer path.
+When using Jackson's `JsonNode.at()` or `JsonPointer.compile()`, pass the standard JSON Pointer representation, such as `/customer/name`. Do not pass the raw fragment string starting with `#` as if it were a pointer path.
 
-Nếu nhận pointer từ URL fragment, ứng dụng cần xử lý lớp URI fragment đúng cách trước khi biên dịch pointer: tách dấu # và percent-decode theo quy tắc URI, sau đó mới xử lý JSON Pointer. Không dùng cách decode form URL có quy tắc dấu + thành dấu cách cho URI fragment.
+If receiving a pointer from a URL fragment, the application must process the URI fragment layer properly before compiling the pointer: strip the `#` sign and percent-decode according to URI rules, then process the JSON Pointer. Do not use form URL decoding rules that turn `+` into a space for URI fragments.
 
-## 5. Truy cập JSON Pointer bằng Jackson
+## 5. Accessing JSON Pointer with Jackson
 
-Jackson cung cấp lớp JsonPointer trong package com.fasterxml.jackson.core và hỗ trợ truy cập trực tiếp từ JsonNode.
+Jackson provides the `JsonPointer` class in package `com.fasterxml.jackson.core` and supports direct access from `JsonNode`.
 
-### 5.1. Dùng JsonNode.at(String)
+### 5.1. Using JsonNode.at(String)
 
-Ví dụ:
+For example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -261,17 +261,17 @@ JsonNode cityNode = root.at("/customer/address/city");
 System.out.println(cityNode.asText());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Ho Chi Minh City
 ~~~
 
-at(String) nhận chuỗi JSON Pointer, duyệt từ node hiện tại và trả về node ở vị trí được chỉ định. Nếu pointer trỏ đến object hoặc array, kết quả cũng là node tương ứng chứ không nhất thiết là scalar.
+`at(String)` takes a JSON Pointer string, traverses from the current node, and returns the node at the specified location. If the pointer points to an object or array, the result is also the corresponding node rather than necessarily a scalar.
 
-### 5.2. Dùng JsonPointer.compile()
+### 5.2. Using JsonPointer.compile()
 
-Nếu cùng một pointer được dùng nhiều lần, có thể biên dịch trước thành đối tượng JsonPointer:
+If the same pointer is used multiple times, you can pre-compile it into a `JsonPointer` object:
 
 ~~~java
 JsonPointer cityPointer =
@@ -281,11 +281,11 @@ JsonNode first = root.at(cityPointer);
 JsonNode second = anotherRoot.at(cityPointer);
 ~~~
 
-JsonPointer biểu diễn đường dẫn đã được phân tích. Có thể tái sử dụng cùng pointer cho nhiều JSON tree có cấu trúc phù hợp.
+`JsonPointer` represents a parsed path. The same pointer can be reused across multiple JSON trees with matching structures.
 
-Đây là cách hữu ích khi một ứng dụng có nhiều thao tác đọc lặp lại theo cùng đường dẫn, ví dụ đọc mã khách hàng hoặc trạng thái từ nhiều message.
+This is useful when an application performs repeated reads along the same path, such as reading a customer code or status from many messages.
 
-### 5.3. Dùng nhiều pointer trên cùng một root
+### 5.3. Using multiple pointers on the same root
 
 ~~~java
 JsonNode customerId = root.at("/customer/id");
@@ -293,7 +293,7 @@ JsonNode city = root.at("/customer/address/city");
 JsonNode orderId = root.at("/orders/0/id");
 ~~~
 
-Mỗi lời gọi trả về node tương ứng. Có thể chuyển node sang kiểu Java sau khi kiểm tra loại node:
+Each call returns the corresponding node. You can convert the node to a Java type after checking the node type:
 
 ~~~java
 if (customerId.isTextual()) {
@@ -301,7 +301,7 @@ if (customerId.isTextual()) {
 }
 ~~~
 
-Đối với số:
+For numbers:
 
 ~~~java
 JsonNode totalNode = root.at("/orders/0/total");
@@ -311,15 +311,15 @@ if (totalNode.isNumber()) {
 }
 ~~~
 
-Không nên gọi asText(), asInt() rồi mặc nhiên cho rằng dữ liệu tồn tại và đúng kiểu. Hãy kiểm tra node phù hợp với yêu cầu trước khi chuyển đổi.
+Do not call `asText()` or `asInt()` and assume the data exists and has the right type. Check the node as required before converting.
 
-## 6. MissingNode khác NullNode
+## 6. MissingNode differs from NullNode
 
-Đây là điểm quan trọng khi dùng at().
+This is a key point when using `at()`.
 
-Nếu pointer không tìm thấy vị trí, JsonNode.at() trả về MissingNode, không trả về Java null. Nếu vị trí tồn tại và JSON ghi null, kết quả là NullNode.
+If the pointer does not find the location, `JsonNode.at()` returns `MissingNode`, not Java null. If the location exists and JSON specifies null, the result is `NullNode`.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -327,7 +327,7 @@ Ví dụ:
 }
 ~~~
 
-Hai truy vấn:
+Two lookups:
 
 ~~~java
 JsonNode explicitNull = root.at("/nickname");
@@ -337,25 +337,25 @@ System.out.println(explicitNull.isNull());
 System.out.println(missing.isMissingNode());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
 true
 ~~~
 
-Có thể phân biệt:
+You can distinguish:
 
-| Trạng thái | Node trả về từ at() | Kiểm tra |
+| State | Node returned by at() | Check |
 |---|---|---|
-| Property không tồn tại | MissingNode | isMissingNode() |
-| Property tồn tại với null | NullNode | isNull() |
-| Property có string | TextNode | isTextual() |
-| Property có số | NumericNode | isNumber() |
-| Property có object | ObjectNode | isObject() |
-| Property có array | ArrayNode | isArray() |
+| Property does not exist | MissingNode | isMissingNode() |
+| Property exists with null | NullNode | isNull() |
+| Property has string | TextNode | isTextual() |
+| Property has number | NumericNode | isNumber() |
+| Property has object | ObjectNode | isObject() |
+| Property has array | ArrayNode | isArray() |
 
-### 6.1. Kiểm tra an toàn trước khi lấy giá trị
+### 6.1. Safe checking before retrieving values
 
 ~~~java
 JsonNode nicknameNode = root.at("/nickname");
@@ -371,19 +371,19 @@ if (nicknameNode.isMissingNode()) {
 }
 ~~~
 
-Cách này đặc biệt quan trọng khi xử lý JSON từ API bên ngoài hoặc dữ liệu cập nhật từng phần. Nếu gộp MissingNode và NullNode thành một trạng thái, ứng dụng có thể vô tình xóa dữ liệu hoặc bỏ qua một yêu cầu xóa rõ ràng.
+This approach is particularly important when handling JSON from external APIs or partial update data. Merging `MissingNode` and `NullNode` into a single state could cause the application to unintentionally delete data or ignore an explicit deletion request.
 
-### 6.2. So sánh at(), get() và path()
+### 6.2. Comparing at(), get(), and path()
 
-Ba cách truy cập này có hành vi khác nhau:
+These three access methods behave differently:
 
-| API | Cách truyền đường dẫn | Khi không tìm thấy |
+| API | How path is passed | When not found |
 |---|---|---|
-| get(name) | Tên property hoặc index trực tiếp | Trả về Java null |
-| path(name) | Tên property hoặc index trực tiếp | Trả về MissingNode |
-| at(pointer) | JSON Pointer nhiều cấp | Trả về MissingNode |
+| get(name) | Direct property name or index | Returns Java null |
+| path(name) | Direct property name or index | Returns MissingNode |
+| at(pointer) | Multi-level JSON Pointer | Returns MissingNode |
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode customer = root.get("customer");
@@ -391,13 +391,13 @@ JsonNode cityByPath = root.path("customer").path("address").path("city");
 JsonNode cityByPointer = root.at("/customer/address/city");
 ~~~
 
-get() không hiểu chuỗi "/customer/address/city" là pointer. Nếu gọi root.get("/customer/address/city"), Jackson sẽ tìm một key có đúng tên đó ở root object.
+`get()` does not interpret the string `"/customer/address/city"` as a pointer. If you call `root.get("/customer/address/city")`, Jackson will look for a key with that exact name in the root object.
 
-path() tiện khi đi từng cấp và không muốn xử lý Java null sau mỗi lần gọi. at() tiện khi đã có một đường dẫn JSON Pointer hoàn chỉnh.
+`path()` is convenient when stepping through one level at a time without wanting to handle Java null after each call. `at()` is convenient when you already have a complete JSON Pointer path.
 
-## 7. Truy cập array bằng pointer
+## 7. Accessing arrays with pointers
 
-Ví dụ JSON có danh sách đơn hàng:
+Example JSON with a list of orders:
 
 ~~~json
 {
@@ -409,25 +409,25 @@ Ví dụ JSON có danh sách đơn hàng:
 }
 ~~~
 
-Lấy phần tử đầu tiên:
+Getting the first element:
 
 ~~~java
 JsonNode firstOrder = root.at("/orders/0");
 ~~~
 
-Lấy id của phần tử thứ hai:
+Getting the id of the second element:
 
 ~~~java
 JsonNode secondOrderId = root.at("/orders/1/id");
 ~~~
 
-Lấy total của phần tử thứ ba:
+Getting the total of the third element:
 
 ~~~java
 JsonNode thirdTotal = root.at("/orders/2/total");
 ~~~
 
-Nếu index vượt phạm vi array, kết quả là MissingNode:
+If the index exceeds the array bounds, the result is `MissingNode`:
 
 ~~~java
 JsonNode missingOrder = root.at("/orders/10");
@@ -437,13 +437,13 @@ if (missingOrder.isMissingNode()) {
 }
 ~~~
 
-Không nên giả định index hợp lệ chỉ vì token là số. Dữ liệu array có thể ngắn hơn dự kiến, rỗng hoặc không tồn tại.
+Do not assume an index is valid just because the token is numeric. Array data can be shorter than expected, empty, or absent.
 
-### 7.1. Token "-" không phải phần tử cuối đang tồn tại
+### 7.1. Token "-" is not the existing last element
 
-Trong JSON Pointer, token "-" đại diện cho vị trí sau phần tử cuối của array, tức một vị trí không tồn tại. Quy tắc này được dùng trong ngữ cảnh thao tác add của JSON Patch (RFC 6902).
+In JSON Pointer, the token `"-"` represents the nonexistent element after the last array element. This rule is used in the context of the `add` operation in JSON Patch (RFC 6902).
 
-Vì vậy, không nên coi /orders/- là pointer để đọc phần tử cuối bằng JsonNode.at(). Nếu cần phần tử cuối, hãy kiểm tra node là array, lấy size rồi truy cập index size - 1 khi size lớn hơn 0.
+Therefore, do not treat `/orders/-` as a pointer for reading the last element with `JsonNode.at()`. If you need the last element, verify the node is an array, get its size, and access index `size - 1` when size is greater than 0.
 
 ~~~java
 JsonNode orders = root.path("orders");
@@ -453,11 +453,11 @@ if (orders.isArray() && !orders.isEmpty()) {
 }
 ~~~
 
-## 8. Tên property có dấu /, ~ hoặc ký tự Unicode
+## 8. Property names with /, ~, or Unicode characters
 
-Tên khóa JSON có thể chứa nhiều ký tự, không chỉ chữ và số. JSON Pointer vẫn có thể truy cập chúng nếu token được escape đúng.
+JSON key names can contain many characters, not just letters and digits. JSON Pointer can still access them if tokens are properly escaped.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -468,21 +468,21 @@ Ví dụ:
 }
 ~~~
 
-Pointer đến display~name:
+Pointer to `display~name`:
 
 ~~~text
 /customer~1info/display~0name
 ~~~
 
-Pointer đến key có ký tự Unicode:
+Pointer to the key with Unicode characters:
 
 ~~~text
 /thành_phố
 ~~~
 
-Jackson xử lý chuỗi Java Unicode bình thường. Với tên property chứa / và ~, cần escape theo quy tắc JSON Pointer; Unicode không có quy tắc escape token riêng ngoài cách biểu diễn chuỗi và URI fragment nếu dùng dạng fragment.
+Jackson handles Unicode Java strings normally. For property names containing `/` and `~`, escape according to JSON Pointer rules; Unicode has no special token escaping rule beyond string representation and URI fragment encoding if used in fragment form.
 
-### 8.1. Hàm tạo pointer token an toàn
+### 8.1. Helper for creating safe pointer tokens
 
 ~~~java
 public static String escapePointerToken(String token) {
@@ -503,7 +503,7 @@ public static String pointerOf(String... tokens) {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 String pointer = pointerOf(
@@ -514,23 +514,23 @@ String pointer = pointerOf(
 JsonNode value = root.at(pointer);
 ~~~
 
-Kết quả pointer là /customer~1info/display~0name.
+The resulting pointer is `/customer~1info/display~0name`.
 
-Hàm nhận từng token riêng biệt giúp tránh nhầm dấu / trong tên property với dấu / phân tách cấp của pointer.
+Taking each token separately prevents confusing a `/` in a property name with the `/` separating levels in the pointer.
 
-## 9. JSON Pointer chỉ truy cập, không tự cập nhật cây JSON
+## 9. JSON Pointer only accesses; it does not update the JSON tree
 
-JsonNode.at() là thao tác tìm kiếm. Nó không thay đổi node được trỏ tới.
+`JsonNode.at()` is a lookup operation. It does not mutate the pointed-to node.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode city = root.at("/customer/address/city");
 ~~~
 
-Lệnh trên chỉ lấy node city. Muốn cập nhật dữ liệu, cần thao tác trên ObjectNode hoặc ArrayNode sau khi xác định đúng node cha.
+The statement above only retrieves the `city` node. To update data, you need to operate on `ObjectNode` or `ArrayNode` after identifying the right parent node.
 
-### 9.1. Cập nhật property của object
+### 9.1. Updating an object property
 
 ~~~java
 JsonNode customerNode = root.path("customer");
@@ -550,7 +550,7 @@ ObjectNode addressObject = (ObjectNode) addressNode;
 addressObject.put("city", "Da Nang");
 ~~~
 
-Sau khi cập nhật, có thể ghi cây JSON thành chuỗi:
+After updating, you can write the JSON tree to a string:
 
 ~~~java
 String updatedJson = mapper
@@ -558,9 +558,9 @@ String updatedJson = mapper
         .writeValueAsString(root);
 ~~~
 
-Ở đây JSON Pointer giúp xác định đường dẫn cần làm việc; ObjectNode mới là API thực hiện thay đổi.
+Here JSON Pointer helps locate the path to work with; `ObjectNode` is the API that performs the modification.
 
-### 9.2. Cập nhật phần tử array
+### 9.2. Updating an array element
 
 ~~~java
 JsonNode ordersNode = root.path("orders");
@@ -577,16 +577,16 @@ if (orders.size() > 1) {
 }
 ~~~
 
-ArrayNode hỗ trợ các thao tác như add(), insert(), set() và remove(). Cần kiểm tra index và kiểu node trước khi cast hoặc cập nhật.
+`ArrayNode` supports operations like `add()`, `insert()`, `set()`, and `remove()`. Check the index and node type before casting or updating.
 
-### 9.3. Nếu cần thao tác patch chuẩn
+### 9.3. If standard patch operations are needed
 
-JSON Pointer thường được dùng làm giá trị path và from trong JSON Patch (RFC 6902). Nhưng JSON Pointer và JSON Patch là hai khái niệm khác nhau:
+JSON Pointer is commonly used as the `path` and `from` values in JSON Patch (RFC 6902). However, JSON Pointer and JSON Patch are two different concepts:
 
-- JSON Pointer xác định vị trí.
-- JSON Patch mô tả danh sách operation như add, remove, replace, move, copy và test.
+- JSON Pointer identifies a location.
+- JSON Patch describes a list of operations such as add, remove, replace, move, copy, and test.
 
-Ví dụ một JSON Patch document:
+Example of a JSON Patch document:
 
 ~~~json
 [
@@ -602,11 +602,11 @@ Ví dụ một JSON Patch document:
 ]
 ~~~
 
-Các path trong operation là JSON Pointer. Bản thân Jackson Databind cung cấp JsonNode.at() để truy cập, nhưng không nên nhầm một lời gọi at() với việc thực thi đầy đủ JSON Patch. Nếu API công bố hỗ trợ application/json-patch+json, cần dùng implementation tương thích RFC 6902 hoặc tự thực thi đầy đủ semantics.
+The paths in the operations are JSON Pointers. Jackson Databind itself provides `JsonNode.at()` for access, but a call to `at()` should not be confused with full JSON Patch execution. If an API advertises support for `application/json-patch+json`, use an RFC 6902-compatible implementation or implement the full semantics yourself.
 
-## 10. Kết hợp JSON Pointer với tree model
+## 10. Combining JSON Pointer with the tree model
 
-JSON Pointer đặc biệt hữu ích khi cấu trúc JSON động hoặc chưa có POJO tương ứng.
+JSON Pointer is especially useful when the JSON structure is dynamic or lacks corresponding POJOs.
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -633,29 +633,29 @@ for (String pointer : pointers) {
 }
 ~~~
 
-Cách làm này phù hợp với:
-- Đọc một vài trường từ JSON có cấu trúc lồng nhau.
-- Xử lý message có schema thay đổi theo loại sự kiện.
-- Trích xuất dữ liệu để logging hoặc mapping sang model khác.
-- Kiểm tra sự hiện diện của property trước khi cập nhật.
-- Viết công cụ debug hoặc kiểm tra payload.
+This approach fits well for:
+- Reading a few fields from nested JSON structures.
+- Processing messages whose schema varies by event type.
+- Extracting data for logging or mapping to another model.
+- Checking property presence before updating.
+- Writing debugging or payload inspection tools.
 
-Nếu schema đã biết và ổn định, data binding vào POJO có thể rõ ràng và an toàn kiểu hơn. Tree model cùng JSON Pointer phù hợp khi cần truy cập linh hoạt theo đường dẫn.
+If the schema is known and stable, data binding into POJOs can be clearer and more type-safe. The tree model together with JSON Pointer is well suited when flexible path-based access is needed.
 
-## 11. Xử lý pointer không hợp lệ và dữ liệu đầu vào
+## 11. Handling invalid pointers and input data
 
-### 11.1. Kiểm tra cú pháp trước khi dùng
+### 11.1. Validating syntax before use
 
-Có thể biên dịch pointer rõ ràng:
+You can compile the pointer explicitly:
 
 ~~~java
 JsonPointer pointer = JsonPointer.compile("/customer/address/city");
 JsonNode city = root.at(pointer);
 ~~~
 
-Một pointer sai cú pháp, chẳng hạn escape token dùng dấu ~ không theo sau bởi 0 hoặc 1, có thể bị từ chối khi compile. Nếu pointer do người dùng gửi lên, hãy xử lý IllegalArgumentException và trả lỗi đầu vào phù hợp.
+A syntactically invalid pointer, such as an escape token using `~` not followed by `0` or `1`, can be rejected at compile time. If the pointer is supplied by a user, handle `IllegalArgumentException` and return an appropriate input error.
 
-Ví dụ:
+For example:
 
 ~~~java
 try {
@@ -666,32 +666,32 @@ try {
 }
 ~~~
 
-Cần phân biệt:
-- Pointer sai cú pháp: không biên dịch được.
-- Pointer hợp lệ nhưng không khớp document: at() trả về MissingNode.
-- Pointer trỏ đến JSON null: trả về NullNode.
+You need to distinguish:
+- Syntactically invalid pointer: cannot be compiled.
+- Valid pointer that does not match the document: `at()` returns `MissingNode`.
+- Pointer pointing to JSON null: returns `NullNode`.
 
-Ba trường hợp này có ý nghĩa khác nhau và nên được xử lý riêng nếu ứng dụng cần thông báo chính xác.
+These three cases have different meanings and should be handled separately if the application needs accurate error reporting.
 
-### 11.2. Pointer không phải cơ chế phân quyền
+### 11.2. A pointer is not an authorization mechanism
 
-Nếu API cho phép client gửi pointer tùy ý, pointer có thể trỏ đến bất kỳ property nào trong cây JSON được cung cấp. JSON Pointer chỉ là cú pháp truy cập; nó không kiểm tra quyền đọc hoặc sửa dữ liệu.
+If an API allows clients to send arbitrary pointers, a pointer can point to any property in the provided JSON tree. JSON Pointer is purely an access syntax; it does not enforce read or write permissions on data.
 
-Với dữ liệu nhạy cảm, hãy giới hạn pointer theo allowlist hoặc kiểm tra quyền trên từng trường. Không cho phép client tự do chọn đường dẫn đến field nội bộ rồi coi đó là cơ chế an toàn.
+For sensitive data, restrict pointers using an allowlist or check permissions per field. Never allow clients to freely pick paths to internal fields and assume that is safe.
 
-### 11.3. Không nhầm JSON Pointer với JSONPath
+### 11.3. Do not confuse JSON Pointer with JSONPath
 
-JSON Pointer chỉ định một đường dẫn cụ thể bằng các token. Nó không hỗ trợ wildcard, điều kiện lọc, đệ quy hay chọn nhiều node.
+JSON Pointer specifies a concrete path using tokens. It does not support wildcards, filter conditions, recursion, or selecting multiple nodes.
 
-Ví dụ:
-- JSON Pointer /orders/0/id trỏ đến id của order đầu tiên.
-- Một biểu thức JSONPath có thể chọn id của mọi order hoặc lọc order theo total.
+For example:
+- JSON Pointer `/orders/0/id` points to the id of the first order.
+- A JSONPath expression might select the ids of all orders or filter orders by total.
 
-Nếu yêu cầu là truy vấn nhiều phần tử theo điều kiện, JSONPath phù hợp hơn. Đừng cố dùng JSON Pointer cho truy vấn mà nó không được thiết kế để giải quyết.
+If the requirement is querying multiple elements by condition, JSONPath is more suitable. Do not try to use JSON Pointer for queries it was not designed to solve.
 
-## 12. Ví dụ tổng hợp
+## 12. Comprehensive example
 
-Ví dụ dưới đây đọc JSON, dùng nhiều pointer để truy cập dữ liệu, phân biệt missing với null, rồi cập nhật một property bằng ObjectNode.
+The example below reads JSON, uses multiple pointers to access data, distinguishes missing from null, and updates a property using `ObjectNode`.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonPointer;
@@ -721,25 +721,25 @@ public class JsonPointerDemo {
         ObjectMapper mapper = new ObjectMapper();
         JsonNode root = mapper.readTree(json);
 
-        // Biên dịch pointer và truy cập node.
+        // Compile pointer and access node.
         JsonPointer cityPointer =
                 JsonPointer.compile("/customer/address/city");
 
         JsonNode cityNode = root.at(cityPointer);
         System.out.println(cityNode.asText());
 
-        // Phân biệt explicit null và missing.
+        // Distinguish explicit null and missing.
         JsonNode nicknameNode = root.at("/customer/nickname");
         JsonNode emailNode = root.at("/customer/email");
 
         System.out.println(nicknameNode.isNull());
         System.out.println(emailNode.isMissingNode());
 
-        // Truy cập phần tử array.
+        // Access array element.
         JsonNode firstOrderId = root.at("/orders/0/id");
         System.out.println(firstOrderId.asText());
 
-        // Cập nhật cây bằng ObjectNode.
+        // Update tree using ObjectNode.
         JsonNode customerNode = root.path("customer");
         if (!customerNode.isObject()) {
             throw new IllegalStateException("customer must be an object");
@@ -763,28 +763,28 @@ public class JsonPointerDemo {
 }
 ~~~
 
-Trong ví dụ:
-1. JsonPointer.compile() phân tích đường dẫn thành đối tượng pointer.
-2. root.at(pointer) lấy node theo đường dẫn.
-3. isNull() nhận diện JSON null tường minh.
-4. isMissingNode() nhận diện đường dẫn không tồn tại.
-5. Pointer /orders/0/id truy cập phần tử array bằng index.
-6. ObjectNode.put() thực hiện cập nhật dữ liệu.
-7. ObjectMapper ghi cây JSON sau khi cập nhật.
+In the example:
+1. `JsonPointer.compile()` parses the path into a pointer object.
+2. `root.at(pointer)` retrieves the node at the path.
+3. `isNull()` identifies explicit JSON null.
+4. `isMissingNode()` identifies a non-existent path.
+5. Pointer `/orders/0/id` accesses an array element by index.
+6. `ObjectNode.put()` performs the data update.
+7. `ObjectMapper` writes the JSON tree after updating.
 
-## 13. Những điểm cần nhớ
+## 13. Key takeaways
 
-- JSON Pointer là cú pháp chuẩn theo RFC 6901 để xác định một vị trí trong JSON document.
-- Pointer rỗng "" trỏ đến root; pointer "/" trỏ đến property có tên rỗng.
-- Mỗi token được phân tách bằng dấu /.
-- Trong tên property, ~ được escape thành ~0 và / thành ~1.
-- Token số chỉ là array index khi node hiện tại là array; trong object, nó có thể là tên key.
-- Array index bắt đầu từ 0; token index có số 0 ở đầu như 01 không phải dạng chuẩn.
-- JsonNode.at() nhận pointer và trả về MissingNode khi không tìm thấy đường dẫn.
-- NullNode biểu diễn JSON null tường minh; MissingNode biểu diễn vị trí không tồn tại.
-- get() và path() không nhận chuỗi JSON Pointer nhiều cấp; at() mới là API dành cho pointer.
-- at() chỉ truy cập; cập nhật cần ObjectNode, ArrayNode hoặc cơ chế JSON Patch.
-- JSON Pointer không phải JSONPath và cũng không phải JSON Patch.
-- Pointer do người dùng cung cấp cần được kiểm tra cú pháp và giới hạn quyền truy cập theo yêu cầu ứng dụng.
+- JSON Pointer is a standard syntax per RFC 6901 to identify a location in a JSON document.
+- Empty pointer `""` points to the root; pointer `"/"` points to a property with an empty name.
+- Each token is separated by `/`.
+- In property names, `~` is escaped as `~0` and `/` as `~1`.
+- A numeric token is only an array index when the current node is an array; in an object, it can be a key name.
+- Array indices start at 0; index tokens with leading zeros such as `01` are not canonical.
+- `JsonNode.at()` accepts a pointer and returns `MissingNode` when the path is not found.
+- `NullNode` represents explicit JSON null; `MissingNode` represents a non-existent location.
+- `get()` and `path()` do not accept multi-level JSON Pointer strings; `at()` is the API for pointers.
+- `at()` only accesses; updating requires `ObjectNode`, `ArrayNode`, or a JSON Patch mechanism.
+- JSON Pointer is neither JSONPath nor JSON Patch.
+- User-supplied pointers must be syntax-validated and access-restricted according to application requirements.
 
-Khi làm việc với tree model của Jackson, JSON Pointer giúp truy cập node lồng nhau bằng một đường dẫn ngắn gọn, có thể tái sử dụng và tuân theo chuẩn. Nắm vững cú pháp token, escape và khác biệt giữa MissingNode với NullNode sẽ giúp xử lý JSON động và các thao tác cập nhật chính xác hơn.
+When working with Jackson's tree model, JSON Pointer helps access nested nodes using a concise, reusable, standards-compliant path. Mastering token syntax, escaping, and the difference between `MissingNode` and `NullNode` enables more accurate handling of dynamic JSON and update operations.

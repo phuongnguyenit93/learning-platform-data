@@ -1,62 +1,62 @@
-# Định danh tương quan và quy trình thu bằng chứng mà không làm lộ bí mật
+# Correlation Identifiers and Evidence-Collection Workflows Without Leaking Secrets
 
-## 1. Vì sao SOAP service cần định danh tương quan?
+## 1. Why Does a SOAP Service Need Correlation Identifiers?
 
-Trong module **SPRING_WEB_SERVICES**, một operation SOAP có thể đi qua reverse proxy, servlet container, Spring-WS MessageDispatcher, endpoint interceptor, JAXB marshaller, application service, database và nhiều hệ thống đối tác. Khi lỗi xảy ra, một dòng log riêng lẻ hiếm khi đủ để xác định request bắt đầu từ đâu, qua những tầng nào và dừng tại đâu.
+In the **SPRING_WEB_SERVICES** module, a SOAP operation may traverse a reverse proxy, servlet container, Spring-WS `MessageDispatcher`, endpoint interceptors, JAXB marshallers, application services, databases, and multiple partner systems. When a failure occurs, a single isolated log line is rarely enough to determine where the request started, which layers it crossed, and where it stopped.
 
-Định danh tương quan giúp nối các sự kiện thuộc cùng một luồng xử lý mà không cần ghi toàn bộ SOAP Envelope. Khi client gửi request, server có thể tiếp nhận hoặc tạo correlation ID; trace context có thể nối các service qua HTTP; các span ghi thời gian từng bước; còn application log ghi operation, kết quả mapping, fault category và dependency outcome.
+Correlation identifiers link events belonging to the same processing flow without logging the entire SOAP Envelope. When a client sends a request, the server can accept or generate a correlation ID; trace context can connect services over HTTP; spans record per-step timing; and application logs record operation, mapping outcomes, fault categories, and dependency outcomes.
 
-Tuy nhiên, observability không phải lý do để thu thập mọi dữ liệu. SOAP Header có thể chứa UsernameToken, chữ ký, certificate reference; SOAP Body có thể chứa thông tin khách hàng, tài chính hoặc dữ liệu nhạy cảm; attachment có thể chứa tài liệu riêng tư. Log raw request để “dễ debug” có thể biến hệ thống log thành nơi rò rỉ bí mật.
+However, observability is not a license to collect everything. SOAP Headers can contain `UsernameToken`, signatures, and certificate references; SOAP Bodies can contain customer, financial, or sensitive data; attachments can contain private documents. Logging raw requests "to make debugging easier" turns the logging system into a secret leakage channel.
 
-Bài học này xây dựng quy trình thu bằng chứng có thể điều tra, đối chiếu và kiểm toán, đồng thời giảm thiểu dữ liệu nhạy cảm:
+This lesson establishes an evidence-collection workflow that supports investigation, reconciliation, and auditing while minimizing sensitive data:
 
-1. Tạo và truyền correlation ID ổn định qua các tầng.
-2. Dùng trace ID/span ID để quan sát đường đi và thời gian xử lý.
-3. Ghi log có cấu trúc với các trường hữu ích nhưng có giới hạn.
-4. Redact hoặc loại bỏ secrets trước khi dữ liệu tới log/trace.
-5. Thu thập SOAP metadata, Fault và payload evidence theo nguyên tắc tối thiểu.
-6. Bảo toàn bằng chứng incident với timestamp, source, access control và integrity.
-7. Điều tra có thứ tự, ghi lại giả thuyết và phân biệt sự thật đã xác minh với suy đoán.
-8. Kiểm thử logging/redaction để ngăn bí mật xuất hiện trở lại.
+1. Generate and propagate stable correlation IDs across layers.
+2. Use trace IDs/span IDs to observe execution paths and latency.
+3. Write structured logs with useful yet bounded fields.
+4. Redact or strip secrets before data reaches logs/traces.
+5. Collect SOAP metadata, Faults, and payload evidence under least-data principles.
+6. Preserve incident evidence with timestamps, provenance, access control, and integrity.
+7. Investigate systematically, document hypotheses, and separate verified facts from speculation.
+8. Test logging/redaction to prevent secrets from reappearing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài thuộc chương **Quan sát và chẩn đoán**, bạn có thể:
+After this lesson in the **Observability and Diagnostics** chapter, you will be able to:
 
-- Phân biệt correlation ID, trace ID, span ID, message ID và business identifier.
-- Thiết kế correlation context cho HTTP, SOAP Header, asynchronous message và retry.
-- Tích hợp MDC/log context và OpenTelemetry tracing trong Java/Spring.
-- Chọn trường log đủ để điều tra nhưng không ghi raw credentials, token hoặc payload nhạy cảm.
-- Redact dữ liệu ở đúng ranh giới trước khi serialize log/trace.
-- Thu thập SOAP Fault, QName, action, kích thước payload và timing an toàn.
-- Thiết kế evidence bundle có nguồn gốc, timestamp, quyền truy cập và integrity.
-- Xây dựng incident timeline, kiểm tra redaction và quy trình phản ứng khi secrets bị lộ.
+- Distinguish correlation ID, trace ID, span ID, message ID, and business identifiers.
+- Design correlation context for HTTP, SOAP Headers, asynchronous messages, and retries.
+- Integrate MDC/log context and OpenTelemetry tracing in Java/Spring.
+- Select log fields sufficient for investigation without recording raw credentials, tokens, or sensitive payloads.
+- Redact data at the proper boundary before log/trace serialization.
+- Safely collect SOAP Faults, QNames, actions, payload sizes, and timing.
+- Design evidence bundles with provenance, timestamps, access controls, and integrity.
+- Build incident timelines, test redaction, and establish incident response procedures when secrets leak.
 
-## 2. Phân biệt các định danh thường gặp
+## 2. Distinguishing Common Identifiers
 
-Các định danh sau có mục đích khác nhau. Không nên dùng một trường duy nhất thay cho tất cả.
+The following identifiers serve different purposes. Never use a single field to replace all of them.
 
-| Định danh | Phạm vi | Mục đích | Có thể chứa thông tin cá nhân? |
+| Identifier | Scope | Purpose | May Contain Personal Info? |
 | --- | --- | --- | --- |
-| Correlation ID | Một business interaction/request chain | Nối log giữa client, SOAP service và dependency | Không nên |
-| Trace ID | Một distributed trace | Nhóm các span trong toàn luồng quan sát | Không nên |
-| Span ID | Một operation/span trong trace | Xác định một đoạn xử lý cụ thể | Không nên |
-| SOAP Message ID | Một message theo contract/WS-Addressing | Nhận diện message SOAP | Có thể liên kết tới transaction; kiểm soát như metadata |
-| Idempotency key | Một business command | Ngăn thực hiện side effect trùng lặp | Có thể nhạy cảm nếu thiết kế kém |
-| Business ID | Order/customer/invoice/partner | Nhận diện đối tượng nghiệp vụ | Thường có thể nhạy cảm |
-| HTTP request ID | Một HTTP request tại gateway/server | Nối access log và application log | Không nên |
+| Correlation ID | A business interaction/request chain | Correlate logs across client, SOAP service, and dependencies | Should not |
+| Trace ID | A distributed trace | Group spans across an end-to-end observability flow | Should not |
+| Span ID | An operation/span within a trace | Identify a specific processing segment | Should not |
+| SOAP Message ID | A message per contract/WS-Addressing | Identify a SOAP message | May link to a transaction; govern as metadata |
+| Idempotency key | A business command | Prevent duplicate side effects | Can be sensitive if poorly designed |
+| Business ID | Order/customer/invoice/partner | Identify business entities | Often sensitive |
+| HTTP request ID | An HTTP request at gateway/server | Link access logs and application logs | Should not |
 
 ### 2.1. Correlation ID
 
-Correlation ID là định danh do hệ thống tạo hoặc tiếp nhận theo policy để nối sự kiện thuộc một business interaction. Ví dụ request hủy đơn ORD-1001 được gateway gán correlation ID c-7f4e4a9d; SOAP service, inventory client và event consumer ghi cùng giá trị đó.
+A correlation ID is an identifier generated or accepted by the system per policy to link events belonging to a single business interaction. For example, an order cancellation request for `ORD-1001` is assigned correlation ID `c-7f4e4a9d` by the gateway; the SOAP service, inventory client, and event consumer all log that same value.
 
-Correlation ID nên có entropy đủ cao, không tuần tự dễ đoán; có format/length cố định và giới hạn; không chứa email, username, order ID, tenant name hoặc thông tin do người dùng nhập; không được dùng làm authorization credential; không được tin nguyên vẹn nếu client có thể tự gửi; và có TTL/retention phù hợp với log retention.
+A correlation ID should have sufficient entropy and not be predictably sequential; have a fixed and bounded format/length; contain no email, username, order ID, tenant name, or arbitrary user-supplied info; never serve as an authorization credential; never be trusted verbatim if clients can supply it; and have a TTL/retention aligned with log retention.
 
-Nếu client gửi X-Correlation-ID, server cần validate length/character set, loại giá trị bất thường và có thể tạo ID mới. Chính sách cần tránh collision và log injection. Giá trị do client cung cấp chỉ là metadata tương quan, không phải bằng chứng identity.
+If the client sends `X-Correlation-ID`, the server must validate length/character set, reject abnormal values, and potentially generate a new ID. Policy must prevent collisions and log injection. Client-supplied values are correlation metadata only, not proof of identity.
 
-### 2.2. Trace ID và span ID
+### 2.2. Trace ID and Span ID
 
-Distributed tracing dùng trace ID để liên kết các span. Mỗi span có span ID riêng, cùng parent span ID để thể hiện quan hệ cha/con.
+Distributed tracing uses trace IDs to link spans. Each span has its own span ID along with a parent span ID representing parent/child relationships.
 
 ~~~text
 Trace: 4bf92f3577b34da6a3ce929d0e0e4736
@@ -68,17 +68,17 @@ Trace: 4bf92f3577b34da6a3ce929d0e0e4736
   └── order.outbox.publish      span=06 parent=02
 ~~~
 
-Trace ID giúp tìm một distributed trace; correlation ID có thể tồn tại độc lập để phục vụ business interaction qua các hệ thống không hỗ trợ tracing. Có thể gắn correlation ID như span attribute hoặc log field, nhưng không tự nhét trace ID vào một nơi không tuân W3C Trace Context.
+A trace ID locates a distributed trace; a correlation ID can exist independently to support business interactions across systems without tracing support. Correlation IDs can be attached as span attributes or log fields, but never force a correlation ID into a place violating W3C Trace Context.
 
-### 2.3. SOAP Message ID không phải correlation ID
+### 2.3. SOAP Message ID Is Not a Correlation ID
 
-WS-Addressing MessageID nhận diện một message. Khi gửi reply, RelatesTo có thể liên kết response message với request. Retry có thể tạo message ID mới nhưng vẫn thuộc cùng business interaction. Với async workflow, một correlation ID có thể nối nhiều SOAP messages, events và retry attempts.
+WS-Addressing `MessageID` identifies a single message. On reply, `RelatesTo` links the response message to the request. A retry may generate a new message ID while remaining part of the same business interaction. In async workflows, one correlation ID can connect multiple SOAP messages, events, and retry attempts.
 
-Không sử dụng MessageID làm idempotency key nếu semantics contract không bảo đảm. Hai message có MessageID khác nhau vẫn có thể đại diện cùng một command.
+Never use `MessageID` as an idempotency key unless contract semantics guarantee it. Two messages with different `MessageID` values can still represent the same command.
 
-## 3. Thiết kế correlation context xuyên các tầng
+## 3. Designing Correlation Context Across Layers
 
-### 3.1. Luồng tổng quát
+### 3.1. End-to-End Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -102,11 +102,11 @@ sequenceDiagram
     G-->>C: HTTP response
 ~~~
 
-Gateway có thể tạo correlation ID nếu request chưa có giá trị hợp lệ. Nếu client cần biết ID để cung cấp khi support, response có thể trả ID này qua HTTP response header và/hoặc application SOAP Header được contract quy định. Không tự ý thêm Header tùy tiện nếu client interoperability phụ thuộc WSDL/WS-Policy.
+The gateway can generate a correlation ID if the request lacks a valid one. If the client needs the ID for support cases, the response can return it via an HTTP response header and/or an application SOAP Header defined by the contract. Never add arbitrary Headers if client interoperability depends strictly on WSDL/WS-Policy.
 
-### 3.2. Context phải được làm sạch
+### 3.2. Context Must Be Cleaned Up
 
-Thread pool tái sử dụng thread. Nếu MDC hoặc ThreadLocal không được xóa, request kế tiếp có thể ghi log với correlation ID của request trước.
+Thread pools reuse threads. If MDC or `ThreadLocal` is not cleared, the next request may write logs carrying the previous request's correlation ID.
 
 ~~~java
 String previous = MDC.get("correlation_id");
@@ -122,43 +122,43 @@ try {
 }
 ~~~
 
-Đây là pattern cho servlet filter; cần quyết định rõ có cho phép context lồng nhau hay không. Trong filter top-level bình thường, clear toàn bộ MDC có thể phù hợp nếu ứng dụng kiểm soát mọi keys; nếu filter khác dùng chung MDC, chỉ restore/remove key do mình sở hữu.
+This is a pattern for servlet filters; explicitly decide whether nested contexts are allowed. In a normal top-level filter, clearing the entire MDC may be appropriate if the application owns all keys; if other filters share MDC, only restore/remove the keys you own.
 
-Với async tasks, MDC không tự động truyền qua thread pool. Phải capture context khi submit, restore lúc chạy và clear sau khi hoàn tất. Tránh copy toàn bộ request context có thể chứa dữ liệu nhạy cảm.
+For async tasks, MDC does not automatically propagate across thread pools. Capture context at submission, restore upon execution, and clear upon completion. Avoid copying an entire request context that might hold sensitive data.
 
-### 3.3. Không lấy identity từ correlation metadata
+### 3.3. Never Derive Identity from Correlation Metadata
 
-Correlation ID, traceparent và baggage không chứng minh caller là ai hoặc có quyền gì. Authentication principal phải đến từ cơ chế xác thực đã kiểm chứng; authorization phải dựa trên verified identity/authorities. Không đặt user ID hoặc role vào correlation ID để service sau tin tưởng.
+Correlation ID, `traceparent`, and `baggage` do not prove who the caller is or what permissions they hold. The authentication principal must come from a verified authentication mechanism; authorization must rely on verified identity/authorities. Never place user IDs or roles in a correlation ID for downstream services to trust.
 
-## 4. Truyền trace context theo W3C Trace Context
+## 4. Propagating Trace Context via W3C Trace Context
 
-### 4.1. HTTP headers
+### 4.1. HTTP Headers
 
-Các service HTTP hiện đại có thể truyền:
+Modern HTTP services can propagate:
 
-- traceparent: version, trace ID, parent ID và trace flags;
-- tracestate: vendor-specific tracing state theo chuẩn;
-- baggage: các key/value metadata được truyền tiếp nếu policy cho phép.
+- `traceparent`: version, trace ID, parent ID, and trace flags;
+- `tracestate`: standardized vendor-specific tracing state;
+- `baggage`: key/value metadata forwarded when permitted by policy.
 
-Ví dụ định dạng traceparent:
+Example `traceparent` format:
 
 ~~~http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-Không tự parse/ghép chuỗi traceparent để tạo trace ID. Dùng OpenTelemetry propagator hoặc tracing instrumentation. Giá trị không hợp lệ cần được xử lý theo propagator; không tin flags do caller gửi để cấp quyền hay bỏ qua security policy.
+Never manually parse/concatenate `traceparent` strings to fabricate trace IDs. Use an OpenTelemetry propagator or tracing instrumentation. Invalid values must be handled by the propagator; never trust caller-sent flags to grant privileges or bypass security policies.
 
-### 4.2. SOAP qua HTTP
+### 4.2. SOAP Over HTTP
 
-SOAP thường đi qua HTTP, do đó trace context có thể được inject/extract tại HTTP transport layer giống request HTTP khác. Nhưng Spring-WS WebServiceTemplate dùng WebServiceMessageSender; mức độ tự động propagation phụ thuộc OpenTelemetry agent/instrumentation và HTTP client implementation.
+SOAP typically runs over HTTP, so trace context can be injected/extracted at the HTTP transport layer like any other HTTP request. However, Spring-WS `WebServiceTemplate` uses `WebServiceMessageSender`; automatic propagation depends on the OpenTelemetry agent/instrumentation and the underlying HTTP client implementation.
 
-Hãy kiểm tra client HTTP sender được instrument; gateway giữ hoặc thay parent context đúng policy; servlet server instrumentation extract inbound context; WebServiceTemplate outbound call tạo child span; không có custom interceptor xóa hoặc ghi đè trace context ngoài ý muốn.
+Verify that the client HTTP sender is instrumented; the gateway preserves or replaces parent context per policy; servlet server instrumentation extracts inbound context; `WebServiceTemplate` outbound calls create child spans; and no custom interceptor accidentally strips or overwrites trace context.
 
-Không mặc định SOAP action hoặc QName tự tạo trace span. Cần instrumentation ở server/transport hoặc application layer.
+Do not assume a SOAP action or QName automatically creates a trace span. Instrumentation at the server/transport or application layer is required.
 
-### 4.3. SOAP Header cho correlation ID
+### 4.3. SOAP Header for Correlation ID
 
-Nếu contract yêu cầu correlation ID nằm trong SOAP Header, dùng namespace riêng đã version hóa:
+If the contract requires a correlation ID inside the SOAP Header, use a dedicated versioned namespace:
 
 ~~~xml
 <soap:Header
@@ -168,15 +168,15 @@ Nếu contract yêu cầu correlation ID nằm trong SOAP Header, dùng namespac
 </soap:Header>
 ~~~
 
-Giá trị ví dụ chỉ để minh họa. Header phải được validate về chiều dài, character set và policy. Không dùng Header này thay thế W3C traceparent; hai loại metadata có vòng đời và semantics khác nhau.
+The example value is illustrative. Headers must be validated for length, character set, and policy. Never use this Header to replace W3C `traceparent`; the two metadata types have distinct lifecycles and semantics.
 
-Nếu correlation ID được truyền qua SOAP Header, server cần đọc qua SOAP API/interceptor và lưu vào context. Đừng lấy bằng regex trên raw XML; prefix có thể thay đổi và XML namespace cần được xử lý đúng.
+If the correlation ID travels in a SOAP Header, the server must read it via SOAP APIs/interceptors and store it in context. Never extract it via regex on raw XML; prefixes can vary and XML namespaces must be handled properly.
 
-## 5. Thiết lập correlation context trong Spring-WS
+## 5. Establishing Correlation Context in Spring-WS
 
-### 5.1. Dùng EndpointInterceptor
+### 5.1. Using EndpointInterceptor
 
-EndpointInterceptor có thể đọc SOAP Header và gắn correlation metadata vào MessageContext hoặc diagnostic context:
+`EndpointInterceptor` can read the SOAP Header and attach correlation metadata to `MessageContext` or the diagnostic context:
 
 ~~~java
 public final class CorrelationInterceptor
@@ -218,13 +218,13 @@ public final class CorrelationInterceptor
 }
 ~~~
 
-Đây là skeleton, không phải implementation hoàn chỉnh để đưa thẳng vào production. Cần xử lý context lồng nhau, exception trong handleRequest, async handoff và thứ tự nhiều interceptor. Nếu một interceptor return false, framework dừng endpoint chain; phải bảo đảm MDC cleanup theo lifecycle của phiên bản Spring-WS đang dùng. Có thể an toàn hơn khi đặt context management trong Servlet filter hoặc dùng try/finally ở component sở hữu lifecycle bao trọn request.
+This is a skeleton, not a complete production-ready implementation. Handle nested contexts, exceptions inside `handleRequest`, async handoffs, and multi-interceptor ordering. If an interceptor returns `false`, the framework halts the endpoint chain; ensure MDC cleanup aligns with the lifecycle of your Spring-WS version. It can be safer to place context management in a Servlet filter or use `try`/`finally` in the component owning the full request lifecycle.
 
-Một lựa chọn khác là Servlet filter tạo correlation ID sớm trước MessageDispatcherServlet, sau đó endpoint interceptor chỉ đọc context. Cách này giúp correlation ID vẫn có mặt trong log khi SOAP parsing hoặc endpoint mapping thất bại trước khi interceptor được gọi.
+Another option is a Servlet filter generating the correlation ID early before `MessageDispatcherServlet`, while the endpoint interceptor simply reads the context. This ensures the correlation ID still appears in logs when SOAP parsing or endpoint mapping fails before interceptors run.
 
-### 5.2. Servlet filter là điểm tạo context sớm
+### 5.2. Servlet Filter as an Early Context Entry Point
 
-Ví dụ filter tạo correlation ID nếu request chưa có giá trị hợp lệ:
+Example filter generating a correlation ID if the request lacks a valid one:
 
 ~~~java
 public final class CorrelationIdFilter extends OncePerRequestFilter {
@@ -263,15 +263,15 @@ public final class CorrelationIdFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Filter chỉ là ví dụ; cần cấu hình thứ tự với Spring Security và các filter khác. Nếu request bị HTTP authentication filter chặn trước filter này, correlation ID có thể chưa được tạo. Đặt filter trước/sau security phải dựa trên mục tiêu: muốn correlation cho cả 401/403 thì đặt ở vị trí sớm phù hợp nhưng vẫn bảo đảm không tin dữ liệu caller và không bypass security.
+This filter is an example; configure its ordering relative to Spring Security and other filters. If an HTTP authentication filter blocks a request before this filter runs, the correlation ID may not yet exist. Placing the filter before or after security depends on goals: if you want correlation on 401/403 responses too, place it early enough while still never trusting caller input and never bypassing security.
 
-Không dùng giá trị client gửi làm log key mà chưa validate. Tên header phải được quy định thống nhất giữa gateway, client và service; tránh chấp nhận nhiều header trùng tên có giá trị mâu thuẫn.
+Never use a client-supplied value as a log key without validation. Header names must be standardized across gateway, client, and service; avoid accepting multiple headers with the same name and conflicting values.
 
-## 6. Log có cấu trúc: ghi đủ để điều tra
+## 6. Structured Logging: Record Enough to Investigate
 
-### 6.1. Log event thay vì nối chuỗi tùy tiện
+### 6.1. Log Events Instead of Arbitrary String Concatenation
 
-Log có cấu trúc cho phép truy vấn theo trường và tổng hợp theo operation/outcome:
+Structured logging enables querying by fields and aggregating by operation/outcome:
 
 ~~~json
 {
@@ -291,88 +291,88 @@ Log có cấu trúc cho phép truy vấn theo trường và tổng hợp theo op
 }
 ~~~
 
-Đây là schema minh họa. Trong thực tế, tuân convention telemetry của hệ thống (ví dụ OpenTelemetry semantic conventions) và không tạo nhiều key khác nhau cho cùng ý nghĩa.
+This is an illustrative schema. In practice, follow your system's telemetry conventions (e.g., OpenTelemetry semantic conventions) and avoid creating multiple keys with the same meaning.
 
-### 6.2. Các trường thường hữu ích
+### 6.2. Commonly Useful Fields
 
-| Nhóm | Trường gợi ý |
+| Group | Suggested Fields |
 | --- | --- |
 | Service | service name, version, environment, instance |
 | Request | correlation ID, trace ID, span ID, method, route |
 | SOAP | SOAP version, payload QName, action, attachment count/bytes |
 | Mapping | mapping type, endpoint identifier, mapping outcome |
-| Security | authentication outcome/category, policy name; không log credential |
+| Security | authentication outcome/category, policy name; never log credentials |
 | Dependency | dependency name, operation, timeout/retry outcome |
 | Result | success/fault/rejection category, HTTP status |
 | Timing | queue wait, parse/security/endpoint/dependency duration |
 | Integrity | log event ID, evidence source, collection timestamp |
 
-Không phải mọi request đều cần tất cả trường. Chọn schema nhất quán, dùng enum hoặc bounded values cho label và tránh cardinality cao.
+Not every request needs every field. Pick a consistent schema, use enums or bounded values for labels, and avoid high cardinality.
 
-### 6.3. Không dùng raw identifier làm metric label
+### 6.3. Never Use Raw Identifiers as Metric Labels
 
-Không đặt correlation ID, trace ID, order ID, customer ID, email hoặc full URL làm Prometheus/Micrometer label. Mỗi giá trị tạo một time series riêng, làm cardinality tăng rất nhanh và có thể rò thông tin.
+Never place correlation ID, trace ID, order ID, customer ID, email, or full URL in Prometheus/Micrometer labels. Every unique value creates a separate time series, exploding cardinality and potentially leaking information.
 
-Correlation ID/trace ID phù hợp trong log hoặc trace attributes với sampling/retention kiểm soát. Metric label nên có giá trị hữu hạn như operation name, outcome, dependency name, fault category và partner tier.
+Correlation ID/trace ID belong in logs or trace attributes under controlled sampling/retention. Metric labels should hold finite values such as operation name, outcome, dependency name, fault category, and partner tier.
 
-## 7. Thu bằng chứng SOAP mà không lưu raw Envelope
+## 7. Collecting SOAP Evidence Without Storing Raw Envelopes
 
-### 7.1. Metadata thường đủ cho bước đầu
+### 7.1. Metadata Usually Suffices for Initial Triage
 
-Khi một SOAP operation thất bại, phần lớn chẩn đoán ban đầu có thể dựa vào correlation ID và trace ID; HTTP route, method, status và content type; SOAP version; payload root QName; SOAPAction hoặc WS-Addressing Action đã validate; số lượng/kích thước attachment; endpoint mapping result; SOAP Fault code/subcode và error category; processing duration theo từng stage; downstream dependency và outcome.
+When a SOAP operation fails, most initial diagnostics can rely on correlation ID and trace ID; HTTP route, method, status, and content type; SOAP version; payload root QName; validated `SOAPAction` or WS-Addressing `Action`; attachment count/size; endpoint mapping result; SOAP Fault code/subcode and error category; per-stage processing durations; and downstream dependency and outcome.
 
-Không cần ghi toàn bộ Body để trả lời các câu hỏi này.
+You do not need to log the full Body to answer these questions.
 
-### 7.2. QName và action có thể được log an toàn hơn payload
+### 7.2. QNames and Actions Can Be Logged More Safely Than Payloads
 
-Payload QName thường là metadata contract, nhưng vẫn nên giới hạn độ dài và tránh đưa giá trị tùy ý do caller điều khiển vào log. Action URI cũng nên normalize theo danh sách operation được công bố hoặc truncate/bucket khi không nhận diện được.
+Payload QNames are usually contract metadata, yet you should still cap length and avoid logging arbitrary caller-controlled strings. Action URIs should also be normalized against published operations or truncated/bucketed when unrecognized.
 
-Nếu cần log unknown QName, ghi một dạng bounded/escaped representation và giữ correlation ID để tra cứu event liên quan. Không log toàn XML chỉ vì QName không nhận diện được.
+If an unknown QName must be logged, write a bounded/escaped representation and keep the correlation ID to locate related events. Never log the full XML merely because a QName was unrecognized.
 
-### 7.3. SOAP Fault evidence
+### 7.3. SOAP Fault Evidence
 
-Có thể ghi fault code (Sender/Receiver hoặc Client/Server theo SOAP version); subcode nếu contract cho phép; error category nội bộ đã được ánh xạ; mapping/resolver stage; correlation ID; có/không có Detail hoặc QName của detail root nếu an toàn.
+You can record fault code (`Sender`/`Receiver` or `Client`/`Server` per SOAP version); subcode if permitted by contract; mapped internal error category; mapping/resolver stage; correlation ID; presence/absence of Detail or the QName of the detail root if safe.
 
-Tránh log full Fault Detail theo mặc định. Fault detail đôi khi chứa SQL text, hostname, class name, stack trace, filesystem path hoặc dữ liệu do dependency trả về.
+Avoid logging full Fault Details by default. Fault details sometimes contain SQL text, hostnames, class names, stack traces, filesystem paths, or data returned by dependencies.
 
-### 7.4. Attachment evidence
+### 7.4. Attachment Evidence
 
-Với MTOM/MIME, ghi số part, content type đã allowlist, kích thước bucket và scan outcome; không dump bytes, Base64 hoặc filename có thể chứa thông tin cá nhân; nếu phải giữ attachment làm bằng chứng, đặt nó trong evidence vault có encryption/access control/retention riêng, không đẩy vào application log; ghi checksum của evidence file khi có quy trình bảo toàn phù hợp.
+For MTOM/MIME, record part count, allowlisted content types, size buckets, and scan outcomes; never dump raw bytes, Base64, or filenames that may contain personal data; if an attachment must be preserved as evidence, place it in an evidence vault with dedicated encryption/access control/retention rather than application logs; record the evidence file's checksum when an appropriate preservation procedure exists.
 
-## 8. Redaction và data minimization
+## 8. Redaction and Data Minimization
 
-### 8.1. Phân loại dữ liệu trước khi log
+### 8.1. Classify Data Before Logging
 
-| Dữ liệu | Xử lý khuyến nghị |
+| Data | Recommended Handling |
 | --- | --- |
-| Password, UsernameToken password/digest, nonce | Không log; redact tuyệt đối |
-| Authorization header, bearer token, cookie | Không log; redact tuyệt đối |
-| Private key, secret, keystore password | Không log; không đưa vào trace |
-| XML SignatureValue, encrypted key material | Không log raw |
-| Certificate private material | Không log |
-| Certificate fingerprint/serial | Chỉ log khi có nhu cầu vận hành, đánh giá privacy và giới hạn retention |
-| SOAP Body/PII/financial values | Không log mặc định; dùng allowlisted derived fields |
-| Attachment | Không log bytes/base64; chỉ metadata tối thiểu |
-| Correlation ID/trace ID | Có thể log; không chứa business data |
-| Fault code/outcome/duration | Thường an toàn hơn, vẫn kiểm soát cardinality |
+| Password, UsernameToken password/digest, nonce | Never log; strictly redact |
+| Authorization header, bearer token, cookie | Never log; strictly redact |
+| Private key, secret, keystore password | Never log; exclude from traces |
+| XML SignatureValue, encrypted key material | Never log raw |
+| Certificate private material | Never log |
+| Certificate fingerprint/serial | Log only when operationally needed, privacy-reviewed, and retention-limited |
+| SOAP Body/PII/financial values | Never log by default; use allowlisted derived fields |
+| Attachment | Never log bytes/base64; minimal metadata only |
+| Correlation ID/trace ID | Safe to log; must contain no business data |
+| Fault code/outcome/duration | Usually safer; still control cardinality |
 
-### 8.2. Redact trước khi log
+### 8.2. Redact Before Logging
 
-Redaction phải diễn ra **trước sink**, không phải sau khi log đã được gửi tới ELK/SIEM. Nếu appender nhận raw message rồi downstream pipeline mới redact, dữ liệu bí mật đã rời process.
+Redaction must happen **before the sink**, not after logs have already been shipped to ELK/SIEM. If an appender receives raw messages and a downstream pipeline redacts later, secret data has already left the process.
 
-Ưu tiên không serialize secrets vào log event ngay từ đầu; dùng allowlist field để tạo diagnostic record; nếu phải xử lý XML, dùng namespace-aware parser và remove/mask trường cụ thể; không dùng regex replace raw XML như cơ chế bảo mật duy nhất; kiểm thử output sau mọi appender/encoder.
+Prefer never serializing secrets into log events in the first place; use field allowlists to construct diagnostic records; when XML processing is unavoidable, use a namespace-aware parser and strip/mask specific fields; never rely on regex replacement over raw XML as the sole security control; and test output after all appenders/encoders.
 
-Regex trên XML dễ sai vì prefix thay đổi, namespace có thể dùng default, element có thể lồng nhau và text có thể được escape/CDATA. Redaction không đúng có thể bỏ sót token hoặc che nhầm field khác.
+Regex on XML is error-prone because prefixes change, default namespaces may apply, elements nest, and text can be escaped/CDATA. Faulty redaction can miss tokens or mask the wrong fields.
 
-### 8.3. Ví dụ: tạo safe diagnostic summary
+### 8.3. Example: Creating a Safe Diagnostic Summary
 
-Không log raw request:
+Never log raw requests:
 
 ~~~java
 log.info("Received SOAP request: {}", rawEnvelope);
 ~~~
 
-Hãy tạo summary đã allowlist:
+Build an allowlisted summary instead:
 
 ~~~java
 log.info(
@@ -386,21 +386,21 @@ log.info(
 );
 ~~~
 
-operationName phải được lấy/giới hạn theo QName đã parse; payloadSize và attachmentCount là số liệu; correlation ID đã validate. Trong code thực, dùng structured arguments/JSON encoder thay vì nối message chuỗi; các trường được xuất riêng để truy vấn.
+`operationName` must be derived/bounded from the parsed QName; `payloadSize` and `attachmentCount` are numeric metrics; `correlationId` is validated. In real code, use structured arguments/JSON encoders rather than string-concatenated messages; fields are emitted separately for querying.
 
-Không log payload orderId, customer name, authentication token hoặc raw SOAP message trong event này. Correlation ID cho phép tìm event liên quan mà không sao chép dữ liệu nghiệp vụ vào dòng log.
+Never log payload `orderId`, customer name, authentication tokens, or raw SOAP messages in this event. The correlation ID allows locating related events without copying business data into the log line.
 
-### 8.4. Không băm token rồi coi là đã an toàn
+### 8.4. Do Not Hash a Token and Assume It Is Safe
 
-Hash một token hoặc identifier vẫn có thể tạo giá trị liên kết lâu dài, cho phép correlation ngoài ý muốn hoặc tấn công dictionary với giá trị ít entropy. Đừng thay raw secret bằng hash trong log trừ khi có threat model, keyed HMAC, key rotation và mục đích vận hành được phê duyệt.
+Hashing a token or identifier can still yield a long-lived linkable value, enabling unintended correlation or dictionary attacks on low-entropy values. Never replace raw secrets with hashes in logs unless backed by an approved threat model, keyed HMAC, key rotation, and operational justification.
 
-Với credential, tốt nhất không log bất kỳ biến thể nào. Với business ID cần đối chiếu, cân nhắc tokenization hoặc keyed pseudonym được quản lý riêng, thay vì hash trực tiếp.
+For credentials, it is best to log no variant at all. For business IDs needing reconciliation, consider tokenization or separately managed keyed pseudonyms rather than direct hashing.
 
-## 9. MDC và structured logging trong Spring
+## 9. MDC and Structured Logging in Spring
 
-### 9.1. MDC hữu ích ở đâu?
+### 9.1. Where Is MDC Useful?
 
-SLF4J MDC cho phép log encoder tự thêm context như correlation ID và tenant tier:
+SLF4J MDC lets log encoders automatically attach context such as correlation ID and tenant tier:
 
 ~~~java
 MDC.put("correlation_id", correlationId);
@@ -414,11 +414,11 @@ try {
 }
 ~~~
 
-Không đặt raw SOAP Header, Authorization, UsernameToken hoặc Body vào MDC. MDC thường được xuất ra mọi log event trong scope, vì vậy một field nhạy cảm sẽ bị nhân bản ở mọi log.
+Never put raw SOAP Headers, `Authorization`, `UsernameToken`, or Body into MDC. MDC is normally emitted on every log event within scope, so one sensitive field gets replicated across every log entry.
 
-### 9.2. Async boundary
+### 9.2. Async Boundaries
 
-Khi submit công việc vào executor:
+When submitting work to an executor:
 
 ~~~java
 String correlationId = MDC.get("correlation_id");
@@ -434,134 +434,134 @@ executor.execute(() -> {
 });
 ~~~
 
-Đây là cách tối giản chỉ truyền một key. Trong hệ thống thực, có thể dùng TaskDecorator, Micrometer Context Propagation hoặc OpenTelemetry Context storage. Chỉ capture keys/contexts cần thiết, và luôn restore/clear để ngăn leak sang task kế tiếp.
+This is a minimal pattern propagating a single key. In real systems, use `TaskDecorator`, Micrometer Context Propagation, or OpenTelemetry Context storage. Capture only the necessary keys/contexts, and always restore/clear them to prevent leaking into subsequent tasks.
 
-### 9.3. Không dựa vào MDC để truyền security principal
+### 9.3. Do Not Rely on MDC to Propagate Security Principals
 
-MDC chỉ dành cho chẩn đoán. Không dùng MDC user field để authorize hoặc quyết định tenant. SecurityContext phải được truyền bằng cơ chế security framework hỗ trợ và có lifecycle riêng.
+MDC is strictly for diagnostics. Never use an MDC user field to authorize or determine tenant. `SecurityContext` must be propagated via mechanisms supported by the security framework with its own lifecycle.
 
-## 10. Distributed tracing với OpenTelemetry
+## 10. Distributed Tracing with OpenTelemetry
 
-### 10.1. Span theo ranh giới có ý nghĩa
+### 10.1. Spans at Meaningful Boundaries
 
-Một trace SOAP có thể có HTTP server span tại gateway/servlet; SOAP dispatch span; security validation span; endpoint/application span; DB client span; outbound SOAP/HTTP client span; async producer/consumer span nếu có context propagation.
+A SOAP trace may include an HTTP server span at the gateway/servlet; a SOAP dispatch span; a security validation span; an endpoint/application span; a DB client span; outbound SOAP/HTTP client spans; and async producer/consumer spans if context propagation is active.
 
-Không tạo span cho mọi dòng code. Span nên thể hiện ranh giới có thể hành động: mapping, security validation, database call, downstream operation, attachment scanning.
+Do not create spans for every line of code. Spans should represent actionable boundaries: mapping, security validation, database calls, downstream operations, attachment scanning.
 
-### 10.2. Attributes nên có giới hạn
+### 10.2. Keep Attributes Bounded
 
-Attributes có thể gồm operation QName, SOAP version, endpoint mapping type, partner tier, fault category, retry attempt và dependency name. Tránh body text, username, email, order ID, certificate content hoặc token.
+Attributes may include operation QName, SOAP version, endpoint mapping type, partner tier, fault category, retry attempt, and dependency name. Avoid body text, usernames, emails, order IDs, certificate contents, or tokens.
 
-Không đưa dynamic high-cardinality business ID vào span name. Span name nên ổn định, ví dụ SOAP GetOrder thay vì SOAP GetOrder ORD-1001.
+Never put dynamic high-cardinality business IDs into span names. Span names should remain stable, e.g., `SOAP GetOrder` rather than `SOAP GetOrder ORD-1001`.
 
-### 10.3. Sampling và evidence gaps
+### 10.3. Sampling and Evidence Gaps
 
-Sampling nghĩa là không phải mọi request đều có trace được lưu. Do đó correlation ID và structured logs vẫn cần tồn tại theo retention policy; metrics tổng hợp vẫn cần đầy đủ; error sampling có thể tăng xác suất lưu trace lỗi nhưng phải kiểm soát chi phí/PII; không coi không tìm thấy trace là bằng chứng request không xảy ra.
+Sampling means not every request has a stored trace. Therefore correlation IDs and structured logs must still be retained per retention policy; aggregate metrics must remain complete; error sampling can increase capture probability for failing traces while controlling cost/PII; and never treat the absence of a trace as proof a request did not occur.
 
-Tail sampling ở collector có thể giữ trace có error/latency cao, nhưng collector phải có capacity và memory giới hạn. Trace exporter outage không được làm SOAP request thất bại; dùng batch/export queue bounded và retry/drop policy có kiểm soát.
+Tail sampling in a collector can retain high-error/high-latency traces, provided the collector has bounded capacity and memory. Trace exporter outages must never fail SOAP requests; use bounded batch/export queues with controlled retry/drop policies.
 
-## 11. Thu bằng chứng an toàn theo từng lớp
+## 11. Collecting Safe Evidence Layer by Layer
 
-### 11.1. HTTP/gateway evidence
+### 11.1. HTTP/Gateway Evidence
 
-Thu timestamp UTC; correlation/request ID; route name (không nhất thiết full URL); HTTP method, status, content type; request/response byte count; client network identity theo privacy policy; upstream timing, retry count, proxy route.
+Collect UTC timestamp; correlation/request ID; route name (not necessarily full URL); HTTP method, status, content type; request/response byte counts; client network identity per privacy policy; and upstream timing, retry count, proxy route.
 
-Không mặc định lưu full query string, cookies, authorization header hoặc request body.
+Do not store full query strings, cookies, authorization headers, or request bodies by default.
 
-### 11.2. Spring-WS evidence
+### 11.2. Spring-WS Evidence
 
-Thu SOAP version; payload QName; SOAPAction/WS-Addressing Action đã giới hạn; mapping type/result; endpoint identifier ổn định; interceptor decision category; Fault code/subcode; parse/mapping/endpoint duration.
+Collect SOAP version; payload QName; bounded `SOAPAction`/WS-Addressing `Action`; mapping type/result; stable endpoint identifier; interceptor decision category; Fault code/subcode; and parse/mapping/endpoint durations.
 
-### 11.3. Application/database evidence
+### 11.3. Application/Database Evidence
 
-Thu business operation name; safe resource reference/pseudonymous key nếu cần; transaction outcome; DB operation duration và affected row count; outbox/event record ID; idempotency outcome. Không log full SQL parameter values hoặc PII.
+Collect business operation name; safe resource reference/pseudonymous key if needed; transaction outcome; DB operation duration and affected row count; outbox/event record ID; and idempotency outcome. Never log full SQL parameter values or PII.
 
-### 11.4. Downstream evidence
+### 11.4. Downstream Evidence
 
-Thu dependency service name; operation; correlation/trace context; connect/read duration; HTTP status hoặc SOAP Fault category; retry attempt, circuit state, timeout/rejection. Không copy downstream response body vào log mặc định.
+Collect dependency service name; operation; correlation/trace context; connect/read durations; HTTP status or SOAP Fault category; and retry attempts, circuit state, timeouts/rejections. Never copy downstream response bodies into default logs.
 
-## 12. Bảo toàn evidence bundle cho incident
+## 12. Preserving an Incident Evidence Bundle
 
-### 12.1. Evidence bundle nên gồm gì?
+### 12.1. What Should an Evidence Bundle Contain?
 
-Một bundle đủ để điều tra có thể chứa:
+A bundle sufficient for investigation may contain:
 
-1. Incident ID và incident timeline;
-2. Correlation ID, trace ID hoặc danh sách request IDs liên quan;
-3. Các structured log event đã redact;
-4. Trace/span export nếu có;
-5. HTTP status/header allowlist và timing;
+1. Incident ID and incident timeline;
+2. Correlation IDs, trace IDs, or a list of related request IDs;
+3. Redacted structured log events;
+4. Trace/span exports if available;
+5. Allowlisted HTTP status/headers and timings;
 6. SOAP metadata summary (QName, action, version, fault category);
-7. Metrics snapshot trước/trong/sau incident;
+7. Metrics snapshots before/during/after the incident;
 8. Dependency status/change events;
-9. Deployment/config version và release identifier;
-10. Người thu thập, thời điểm, nguồn và checksum của bundle.
+9. Deployment/config versions and release identifiers;
+10. Collector identity, timestamp, source, and bundle checksum.
 
-Không đưa raw production SOAP Envelope hoặc secrets vào bundle theo mặc định. Nếu payload mẫu là bắt buộc cho forensic, cần phê duyệt, redaction có kiểm chứng, encryption, access logging, retention ngắn và kho evidence tách khỏi log search thông thường.
+Never include raw production SOAP Envelopes or secrets in bundles by default. If sample payloads are mandatory for forensics, obtain approval, apply verified redaction, encryption, access logging, short retention, and store in an evidence vault separate from general log search.
 
-### 12.2. Integrity và chain of custody
+### 12.2. Integrity and Chain of Custody
 
-Đối với incident quan trọng:
+For significant incidents:
 
-- Giữ file gốc từ nguồn có thẩm quyền khi được phép thu thập;
-- Tạo bản làm việc đã redact riêng;
-- Ghi hash cryptographic (ví dụ SHA-256) của artifact đã lưu;
-- Ghi thời gian UTC, source system, collector và tool/version;
-- Ghi mọi thao tác chuyển đổi/redaction;
-- Lưu ở vị trí access-controlled, encryption at rest/in transit;
-- Ghi access/audit log;
-- Chốt retention/disposal theo policy.
+- Preserve original files from authoritative sources when collection is authorized;
+- Create a separate redacted working copy;
+- Record a cryptographic hash (e.g., SHA-256) of stored artifacts;
+- Record UTC timestamp, source system, collector, and tool/version;
+- Log every transformation/redaction step;
+- Store in an access-controlled location with encryption at rest/in transit;
+- Maintain access/audit logs;
+- Lock down retention/disposal per policy.
 
-Hash chứng minh file không đổi so với bản đã hash; nó không chứng minh nội dung ban đầu đúng hoặc nguồn gửi là thật. Chain of custody cần source provenance, access controls và collection procedure, không chỉ checksum.
+A hash proves a file has not changed since hashing; it does not prove the initial content was accurate or the sender authentic. Chain of custody requires source provenance, access controls, and collection procedures, not just checksums.
 
-### 12.3. Clock synchronization
+### 12.3. Clock Synchronization
 
-Các máy chủ cần đồng bộ thời gian bằng NTP/time service được quản trị. Ghi timestamp UTC và timezone/clock metadata khi cần. Trace timestamps từ nhiều host có thể khó sắp xếp nếu clock skew lớn; span parent-child giúp hiểu quan hệ nhưng không xóa hoàn toàn vấn đề clock.
+Servers must synchronize clocks using NTP/managed time services. Record UTC timestamps and timezone/clock metadata when relevant. Trace timestamps across multiple hosts can be hard to order under large clock skew; span parent-child links clarify causality without completely eliminating clock issues.
 
-Không dùng timestamp của client chưa xác thực làm thời điểm sự kiện server. Ghi rõ event time do server quan sát và client timestamp nếu contract có, với nguồn khác nhau.
+Never use an unverified client timestamp as the server event time. Clearly distinguish server-observed event times from client timestamps if present in the contract, keeping sources separate.
 
-## 13. Incident workflow: từ symptom tới kết luận
+## 13. Incident Workflow: From Symptom to Conclusion
 
-### 13.1. Bước 1 — Ghi nhận triệu chứng
+### 13.1. Step 1 — Record Symptoms
 
-Ghi thời điểm bắt đầu/kết thúc, operation ảnh hưởng, partner scope, error rate, latency percentiles và impact người dùng. Không kết luận nguyên nhân từ một log sample.
+Record start/end times, affected operations, partner scope, error rates, latency percentiles, and user impact. Never conclude root cause from a single log sample.
 
-### 13.2. Bước 2 — Tạo incident ID
+### 13.2. Step 2 — Create an Incident ID
 
-Tạo incident ID độc lập với correlation ID. Incident có thể bao gồm hàng nghìn requests/correlations. Từ incident ID, duy trì danh sách correlation IDs/traces liên quan trong evidence index có access control.
+Create an incident ID independent of correlation IDs. An incident can span thousands of requests/correlations. Under the incident ID, maintain a list of related correlation IDs/traces in an access-controlled evidence index.
 
-### 13.3. Bước 3 — Chọn mẫu request đại diện
+### 13.3. Step 3 — Select Representative Request Samples
 
-Chọn một số request thành công và thất bại cùng operation/version/partner class trong khoảng thời gian gần nhau. Dùng correlation ID để tìm log/trace; nếu trace missing do sampling, dùng logs và metrics.
+Select several successful and failing requests of the same operation/version/partner class within a narrow time window. Use correlation IDs to locate logs/traces; if traces are missing due to sampling, rely on logs and metrics.
 
-### 13.4. Bước 4 — Dựng timeline
+### 13.4. Step 4 — Build a Timeline
 
-| UTC | Nguồn | Sự kiện | Bằng chứng |
+| UTC | Source | Event | Evidence |
 | --- | --- | --- | --- |
-| 08:15:30.100 | Gateway | Nhận POST /ws | Request ID, 2.1 KB |
-| 08:15:30.105 | SOAP server | Parse envelope | SOAP 1.1, QName GetOrderRequest |
-| 08:15:30.108 | Endpoint mapping | Mapping thành công | Endpoint GetOrder |
+| 08:15:30.100 | Gateway | Received POST /ws | Request ID, 2.1 KB |
+| 08:15:30.105 | SOAP server | Parsed envelope | SOAP 1.1, QName GetOrderRequest |
+| 08:15:30.108 | Endpoint mapping | Mapping succeeded | Endpoint GetOrder |
 | 08:15:30.112 | Inventory client | Read timeout | 800 ms |
-| 08:15:31.001 | Application | Trả dependency Fault | Category TEMPORARY_UNAVAILABLE |
-| 08:15:31.006 | Gateway | HTTP response | Status theo SOAP binding |
+| 08:15:31.001 | Application | Returned dependency Fault | Category TEMPORARY_UNAVAILABLE |
+| 08:15:31.006 | Gateway | HTTP response | Status per SOAP binding |
 
-Timestamp và số liệu chỉ minh họa. Timeline thật phải dựa trên event timestamps và trace relationships, không tự suy ra thứ tự chỉ từ log ingestion time.
+Timestamps and numbers are illustrative. Real timelines must rely on event timestamps and trace relationships, never inferring ordering solely from log ingestion time.
 
-### 13.5. Bước 5 — Phân biệt facts, hypotheses và unknowns
+### 13.5. Step 5 — Separate Facts, Hypotheses, and Unknowns
 
-Ví dụ:
+Example:
 
-- **Fact:** log ghi inventory.timeout trong span con của SOAP request.
-- **Hypothesis:** inventory service chậm làm request vượt deadline.
-- **Unknown:** inventory timeout bắt đầu trước hay sau DB lock wait.
+- **Fact:** logs recorded `inventory.timeout` inside a child span of the SOAP request.
+- **Hypothesis:** slow inventory service caused the request to exceed its deadline.
+- **Unknown:** whether the inventory timeout began before or after DB lock contention.
 
-Tiếp tục thu DB pool/wait metrics hoặc traces khác để xác minh. Không biến hypothesis thành root cause trong báo cáo trước khi có bằng chứng.
+Continue collecting DB pool/wait metrics or additional traces to verify. Never promote a hypothesis to root cause in a report before gathering evidence.
 
-### 13.6. Bước 6 — Ghi lại remediation và verification
+### 13.6. Step 6 — Document Remediation and Verification
 
-Sau thay đổi, ghi deployment version/config diff, thời gian, request samples đã redact, metric trước/sau và kết quả regression test. Giữ correlation IDs của các request tái hiện lỗi để so sánh.
+After making changes, record deployment versions/config diffs, timestamps, redacted request samples, before/after metrics, and regression test results. Retain correlation IDs of reproducing requests for comparison.
 
-## 14. Ví dụ: một structured diagnostic event an toàn
+## 14. Example: A Safe Structured Diagnostic Event
 
 ~~~java
 public void logMappingFailure(
@@ -584,199 +584,199 @@ public void logMappingFailure(
 }
 ~~~
 
-safeNamespace và safeLocalPart cần giới hạn độ dài, ký tự và không cho CR/LF/control characters làm log injection. Trong code thực, dùng structured arguments/JSON encoder thay vì nối message chuỗi; các trường được xuất riêng để truy vấn.
+`safeNamespace` and `safeLocalPart` must enforce length and character limits and strip CR/LF/control characters to prevent log injection. In real code, use structured arguments/JSON encoders instead of string-concatenated messages; fields are emitted separately for querying.
 
-Không log payload orderId, customer name, authentication token hoặc raw SOAP message trong event này. Correlation ID cho phép tìm những event liên quan mà không sao chép dữ liệu nghiệp vụ vào dòng log.
+Never log payload `orderId`, customer name, authentication tokens, or raw SOAP messages in this event. The correlation ID allows finding related events without copying business data into log lines.
 
-## 15. Kiểm thử correlation và redaction
+## 15. Testing Correlation and Redaction
 
-Observability cần có test giống security feature. Những lỗi thường gặp là correlation ID bị mất ở async boundary, MDC rò sang request sau, logger ghi raw SOAP Body qua một appender khác hoặc exception message chứa token.
+Observability must be tested just like a security feature. Common failures include losing correlation IDs at async boundaries, MDC leaking to subsequent requests, another appender logging raw SOAP Bodies, or exception messages embedding tokens.
 
-### 15.1. Correlation propagation test
+### 15.1. Correlation Propagation Tests
 
-Kiểm tra:
+Verify:
 
-- Request không có correlation ID được server tạo ID;
-- Request có ID hợp lệ được giữ hoặc ánh xạ theo policy;
-- ID quá dài/ký tự điều khiển bị từ chối hoặc thay mới;
-- Response trả ID theo contract/header policy;
-- Downstream call nhận cùng trace context;
-- Async consumer khôi phục correlation metadata;
-- Thread được dọn context sau request.
+- Requests lacking a correlation ID receive a server-generated ID;
+- Requests with a valid ID preserve or map it per policy;
+- Oversized IDs/control characters are rejected or replaced;
+- Responses return the ID per contract/header policy;
+- Downstream calls receive the same trace context;
+- Async consumers restore correlation metadata;
+- Threads clear context after requests finish.
 
-### 15.2. MDC cleanup test
+### 15.2. MDC Cleanup Tests
 
-Giả lập hai request chạy liên tiếp trên cùng worker thread:
+Simulate two consecutive requests running on the same worker thread:
 
-1. Request A dùng ID A;
-2. Request A hoàn thành dù endpoint ném exception;
-3. Request B không có ID đầu vào;
-4. Log của B phải dùng ID B, không phải A.
+1. Request A uses ID A;
+2. Request A completes even when the endpoint throws an exception;
+3. Request B has no inbound ID;
+4. B's logs must use ID B, not A.
 
-Thêm test khi async task ném exception để chắc chắn finally luôn clear/restore context.
+Add a test where an async task throws an exception to ensure `finally` always clears/restores context.
 
-### 15.3. Redaction canary test
+### 15.3. Redaction Canary Tests
 
-Tạo test secret giả có chuỗi dễ nhận diện:
+Create a synthetic test secret with a recognizable string:
 
 ~~~text
 CANARY-SECRET-DO-NOT-LOG-9d4b
 ~~~
 
-Đặt chuỗi này lần lượt trong HTTP Authorization header; SOAP UsernameToken password; SOAP Body field nhạy cảm; SOAP Fault Detail; Exception message; Attachment filename/metadata.
+Place this string in turn inside the HTTP Authorization header; SOAP UsernameToken password; sensitive SOAP Body field; SOAP Fault Detail; Exception message; and Attachment filename/metadata.
 
-Gửi request qua toàn bộ logging pipeline trong test và assert chuỗi canary **không xuất hiện** trong log events, MDC, trace attributes, exception telemetry, metrics labels hoặc exported diagnostic bundle.
+Send requests through the entire logging pipeline in tests and assert the canary string **does not appear** in log events, MDC, trace attributes, exception telemetry, metric labels, or exported diagnostic bundles.
 
-Không dùng secret production để kiểm thử redaction. Test cần xem cả appender/encoder và exporter, không chỉ assert một logger call.
+Never use production secrets to test redaction. Tests must inspect actual appenders/encoders and exporters rather than asserting a single logger call.
 
-### 15.4. Structured log schema test
+### 15.4. Structured Log Schema Tests
 
-Kiểm tra event có các field cần thiết; field type đúng; enum/bounded value hợp lệ; không có PII/secrets; timestamp UTC parse được; correlation ID không chứa CR/LF; trace/span ID đúng format khi hiện diện.
+Verify events include required fields; field types match; enums/bounded values are valid; no PII/secrets appear; UTC timestamps parse cleanly; correlation IDs contain no CR/LF; and trace/span IDs match expected formats when present.
 
-## 16. Quy trình khi phát hiện secrets đã lọt vào log
+## 16. Procedure When Secrets Are Found in Logs
 
-Nếu token/password/private key hoặc payload nhạy cảm xuất hiện trong log:
+If tokens/passwords/private keys or sensitive payloads appear in logs:
 
-1. Xác định log sink, index, bucket, replica, archive và export destinations bị ảnh hưởng.
-2. Hạn chế truy cập ngay theo incident procedure; không tiếp tục gửi link/screenshot chứa secret.
-3. Xác định loại secret, thời gian lộ và phạm vi truy cập.
-4. Rotate/revoke credential, key, token hoặc certificate theo mức độ ảnh hưởng.
-5. Tạm ngừng logger/appender/payload tracing gây rò rỉ sau khi đánh giá impact.
-6. Xóa/expire bản sao theo retention/legal hold policy; không tự xóa evidence phải bảo toàn cho điều tra.
-7. Ghi nhận ai đã truy cập, export hoặc tải artifact.
-8. Thêm canary regression test và kiểm tra mọi sink khác.
+1. Identify affected log sinks, indices, buckets, replicas, archives, and export destinations.
+2. Restrict access immediately per incident procedure; stop sharing links/screenshots containing secrets.
+3. Determine secret type, exposure timeframe, and access scope.
+4. Rotate/revoke credentials, keys, tokens, or certificates based on impact.
+5. Temporarily disable the leaking logger/appender/payload tracing after assessing impact.
+6. Delete/expire copies per retention/legal hold policy; do not delete evidence that must be preserved for investigation.
+7. Record who accessed, exported, or downloaded artifacts.
+8. Add canary regression tests and audit all other sinks.
 
-Không chỉ redact bản hiển thị ở dashboard. Dữ liệu có thể còn trong index gốc, replica, backup, object storage, message queue hoặc vendor support bundle.
+Do not only redact the view in a dashboard. Data may still exist in underlying indices, replicas, backups, object storage, message queues, or vendor support bundles.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách sửa |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Log toàn bộ SOAP Envelope | Lộ PII, token, signature và business data | Log allowlisted metadata |
-| Dùng order ID làm correlation ID | Lộ/định danh nghiệp vụ và dễ đoán | Tạo opaque random ID riêng |
-| Dùng trace ID làm authorization token | Tin dữ liệu caller-controlled | SecurityContext riêng |
-| Không clear MDC | Request sau mang context của request trước | try/finally và async context wrapper |
-| Regex mask password trong XML | Bỏ sót namespace/prefix/CDATA variants | Không log raw XML; parser-aware allowlist |
-| Redact ở SIEM sau ingest | Secret đã rời application | Redact trước logging sink |
-| Ghi toàn bộ exception stack vào SOAP Fault | Lộ internals tới consumer | Public fault mapping an toàn |
-| Hash token rồi log | Vẫn có thể liên kết/dictionary attack | Không log token |
-| Dùng trace ID làm metric label | Cardinality bùng nổ | Trace IDs trong logs/traces |
-| Không có trace do sampling nên kết luận không request | Evidence gap bị hiểu sai | Kết hợp logs/metrics/gateway access record |
-| Dùng ingestion time làm event order | Pipeline delay gây timeline sai | Event timestamp + span relationship |
-| Evidence bundle không có provenance | Khó kiểm chứng nguồn | Source, collector, timestamp, hash, audit |
+| Logging full SOAP Envelope | Exposes PII, tokens, signatures, and business data | Log allowlisted metadata |
+| Using order ID as correlation ID | Exposes business identity and is guessable | Generate a separate opaque random ID |
+| Using trace ID as authorization token | Trusts caller-controlled data | Use a dedicated `SecurityContext` |
+| Failing to clear MDC | Subsequent request carries previous request's context | `try`/`finally` and async context wrappers |
+| Regex masking passwords in XML | Misses namespace/prefix/CDATA variants | Avoid raw XML logs; parser-aware allowlist |
+| Redacting in SIEM after ingest | Secrets already left the application | Redact before the logging sink |
+| Writing full exception stack into SOAP Fault | Leaks internals to consumers | Safe public fault mapping |
+| Hashing tokens and logging them | Still linkable / vulnerable to dictionary attacks | Never log tokens |
+| Using trace ID as metric label | Cardinality explosion | Keep trace IDs in logs/traces |
+| Concluding no request occurred when trace missing due to sampling | Misinterpreted evidence gap | Combine logs/metrics/gateway access records |
+| Using ingestion time for event ordering | Pipeline delays scramble timelines | Event timestamps + span relationships |
+| Evidence bundle without provenance | Hard to verify origin | Source, collector, timestamp, hash, audit |
 
-## 18. Checklist thu bằng chứng an toàn
+## 18. Safe Evidence Collection Checklist
 
 ### Correlation
 
-- [ ] Correlation ID opaque, bounded và validate.
-- [ ] Trace context được extract/inject bằng propagator chuẩn.
-- [ ] Message ID, idempotency key và business ID có semantics riêng.
-- [ ] Correlation context xuyên HTTP, SOAP, downstream và async boundary.
-- [ ] MDC/ThreadLocal được restore/clear trong mọi path.
+- [ ] Correlation IDs are opaque, bounded, and validated.
+- [ ] Trace context is extracted/injected via standard propagators.
+- [ ] Message ID, idempotency key, and business ID have distinct semantics.
+- [ ] Correlation context crosses HTTP, SOAP, downstream, and async boundaries.
+- [ ] MDC/`ThreadLocal` is restored/cleared on all paths.
 
-### Logging và tracing
+### Logging and Tracing
 
-- [ ] Structured logs có operation, outcome, correlation và stage timing.
-- [ ] Payload QName/action được giới hạn và validate.
-- [ ] Không log SOAP Envelope, credentials, token, signature hoặc attachment bytes mặc định.
-- [ ] Không đưa dynamic IDs thành metric labels/span names.
-- [ ] Export queue/sampling có capacity và failure policy hữu hạn.
+- [ ] Structured logs include operation, outcome, correlation, and stage timing.
+- [ ] Payload QNames/actions are bounded and validated.
+- [ ] SOAP Envelopes, credentials, tokens, signatures, and attachment bytes are not logged by default.
+- [ ] Dynamic IDs are never placed in metric labels/span names.
+- [ ] Export queues/sampling have finite capacity and failure policies.
 
-### Redaction và access
+### Redaction and Access
 
-- [ ] Allowlist fields trước log sink.
-- [ ] Redaction được test bằng canary secrets qua mọi appender/exporter.
-- [ ] Log/evidence stores có encryption, role-based access và audit log.
-- [ ] Retention/deletion phù hợp data policy.
-- [ ] Diagnostic export không chứa raw secrets hoặc PII không cần thiết.
+- [ ] Fields are allowlisted before the log sink.
+- [ ] Redaction is tested with canary secrets across all appenders/exporters.
+- [ ] Log/evidence stores have encryption, role-based access, and audit logging.
+- [ ] Retention/deletion matches data policy.
+- [ ] Diagnostic exports contain no raw secrets or unnecessary PII.
 
-### Incident evidence
+### Incident Evidence
 
-- [ ] Incident ID tách biệt correlation ID.
-- [ ] Bundle ghi source, UTC timestamp, collector và version.
-- [ ] Có bản gốc/bản redact tách biệt khi policy yêu cầu.
-- [ ] Integrity checksum và access chain được ghi nhận.
-- [ ] Facts, hypotheses và unknowns được phân biệt.
-- [ ] Remediation có deployment/config version và verification result.
+- [ ] Incident IDs are separate from correlation IDs.
+- [ ] Bundles record source, UTC timestamp, collector, and version.
+- [ ] Originals and redacted copies are separated when policy requires.
+- [ ] Integrity checksums and access chains are recorded.
+- [ ] Facts, hypotheses, and unknowns are clearly separated.
+- [ ] Remediation records deployment/config versions and verification results.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Correlation ID khác trace ID ở mục đích nào?
-2. Span ID biểu diễn điều gì trong distributed trace?
-3. SOAP MessageID và WS-Addressing RelatesTo có thay thế correlation ID không?
-4. Vì sao correlation ID không phải credential?
-5. Khi nào server nên tạo correlation ID mới thay vì giữ giá trị client gửi?
-6. Trace context được truyền qua HTTP SOAP transport thế nào?
-7. Vì sao SOAP Header correlation ID không thay thế W3C traceparent?
-8. MDC có thể gây rò context thế nào khi thread được tái sử dụng?
-9. Vì sao async executor cần context propagation/cleanup?
-10. Những trường nào đủ để chẩn đoán mapping failure mà không log payload?
-11. Vì sao raw SOAP Fault Detail cũng có thể chứa secrets?
-12. Vì sao redaction phải xảy ra trước khi event tới log sink?
-13. Regex masking XML có những giới hạn nào?
-14. Hash token có bảo đảm không thể liên kết hoặc suy ra không?
-15. Vì sao không nên dùng trace ID/correlation ID làm Prometheus label?
-16. Evidence bundle cần source provenance và integrity metadata nào?
-17. Hash file chứng minh được gì và không chứng minh được gì?
-18. Vì sao ingestion timestamp có thể gây timeline sai?
-19. Làm thế nào phát hiện log đã chứa secrets bằng canary tests?
-20. Cần làm gì khi phát hiện token production đã xuất hiện trong log archive?
+1. How do correlation IDs and trace IDs differ in purpose?
+2. What does a span ID represent within a distributed trace?
+3. Do SOAP `MessageID` and WS-Addressing `RelatesTo` replace correlation IDs?
+4. Why is a correlation ID not a credential?
+5. When should a server generate a new correlation ID instead of keeping the client-supplied value?
+6. How is trace context propagated over HTTP SOAP transport?
+7. Why does a SOAP Header correlation ID not replace W3C `traceparent`?
+8. How can MDC leak context when threads are reused?
+9. Why do async executors require explicit context propagation/cleanup?
+10. Which fields suffice to diagnose a mapping failure without logging payloads?
+11. Why can raw SOAP Fault Details also contain secrets?
+12. Why must redaction occur before events reach the log sink?
+13. What are the limitations of regex masking on XML?
+14. Does hashing a token guarantee it cannot be linked or inferred?
+15. Why should trace ID/correlation ID not be used as a Prometheus label?
+16. What source provenance and integrity metadata does an evidence bundle need?
+17. What does a file hash prove, and what does it not prove?
+18. Why can ingestion timestamps distort timelines?
+19. How can canary tests detect secrets already leaking into logs?
+20. What should be done when production tokens are discovered in a log archive?
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercise
 
-**Bối cảnh:** Một SOAP service SubmitOrder gọi inventory, payment và publish event. Partner phản ánh một số request timeout sau khi đã gửi; đội support cần trace luồng xử lý nhưng security review cấm ghi raw SOAP Body, UsernameToken hoặc attachment vào logs.
+**Context:** A `SubmitOrder` SOAP service calls inventory, payment, and publishes events. A partner reports some requests timing out after being sent; support needs to trace the execution flow, while security review forbids logging raw SOAP Bodies, `UsernameToken`, or attachments.
 
-### Phần A — Thiết kế ID
+### Part A — ID Design
 
-1. Chọn format correlation ID opaque; validate inbound X-Correlation-ID.
-2. Định nghĩa trace context theo W3C Trace Context.
-3. Quy định SOAP Header CorrelationId có cần trong contract hay chỉ dùng HTTP metadata.
-4. Phân biệt SOAP MessageID, idempotency key và business order ID.
+1. Choose an opaque correlation ID format; validate inbound `X-Correlation-ID`.
+2. Define trace context following W3C Trace Context.
+3. Specify whether a SOAP Header `CorrelationId` is needed in the contract or if HTTP metadata suffices.
+4. Distinguish SOAP `MessageID`, idempotency key, and business order ID.
 
-### Phần B — Propagation
+### Part B — Propagation
 
-5. Implement servlet filter tạo/validate correlation ID.
-6. Thêm endpoint interceptor để ghi QName/action và liên kết MessageContext.
+5. Implement a servlet filter that generates/validates correlation IDs.
+6. Add an endpoint interceptor to record QName/action and attach to `MessageContext`.
 7. Instrument outbound inventory/payment clients.
-8. Propagate context qua outbox event và consumer.
-9. Kiểm tra MDC cleanup khi request success, Fault và exception.
+8. Propagate context through outbox events and consumers.
+9. Test MDC cleanup across request success, Fault, and exception paths.
 
-### Phần C — Safe diagnostics
+### Part C — Safe Diagnostics
 
-10. Định nghĩa JSON log schema cho request received, mapping, security outcome, dependency call và response.
-11. Chỉ log payload QName, sizes, fault category và operation; không log raw Body/Header secrets.
-12. Thêm redaction/allowlist trước appender/exporter.
-13. Tạo canary secrets trong Authorization, UsernameToken, Body, Fault Detail và attachment metadata.
-14. Assert canary không xuất hiện trong logs, traces, metrics labels và diagnostic bundle.
+10. Define a JSON log schema for request received, mapping, security outcome, dependency calls, and response.
+11. Log only payload QName, sizes, fault category, and operation; never log raw Body/Header secrets.
+12. Add redaction/allowlisting before appenders/exporters.
+13. Seed canary secrets in `Authorization`, `UsernameToken`, Body, Fault Detail, and attachment metadata.
+14. Assert that canaries never appear in logs, traces, metric labels, or diagnostic bundles.
 
-### Phần D — Evidence và incident
+### Part D — Evidence and Incident
 
-15. Tạo evidence bundle mẫu có incident ID, correlation IDs, trace IDs, logs đã redact, metrics và deployment version.
-16. Ghi source/UTC timestamp/collector/hash/access metadata.
-17. Dựng timeline cho request timeout và phân loại facts/hypotheses/unknowns.
-18. Mô phỏng token bị log nhầm; viết quy trình containment, rotation, archive review và regression prevention.
+15. Create a sample evidence bundle containing incident ID, correlation IDs, trace IDs, redacted logs, metrics, and deployment version.
+16. Record source/UTC timestamp/collector/hash/access metadata.
+17. Construct a timeline for a request timeout and classify facts/hypotheses/unknowns.
+18. Simulate a token accidentally logged; write a procedure for containment, rotation, archive review, and regression prevention.
 
-**Tiêu chí đạt:** support nối được gateway, Spring-WS, downstream và async event bằng correlation/trace context; xác định được stage/time/fault category; không có canary secret trong bất kỳ diagnostic output nào; evidence bundle có provenance và integrity; context không rò sang request tiếp theo.
+**Acceptance criteria:** Support can connect gateway, Spring-WS, downstream, and async events via correlation/trace context; stage/time/fault category are identifiable; zero canary secrets appear in any diagnostic output; evidence bundles carry provenance and integrity; context never leaks to subsequent requests.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng và propagation của traceparent/tracestate.
-- [W3C Baggage](https://www.w3.org/TR/baggage/): propagation metadata và các giới hạn cần cân nhắc.
-- [OpenTelemetry Specification — Context](https://opentelemetry.io/docs/specs/otel/context/): context propagation và execution context.
-- [OpenTelemetry Java](https://opentelemetry.io/docs/languages/java/): instrumentation, SDK, propagation và tracing cho Java.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): format and propagation of `traceparent`/`tracestate`.
+- [W3C Baggage](https://www.w3.org/TR/baggage/): metadata propagation and considerations/limits.
+- [OpenTelemetry Specification — Context](https://opentelemetry.io/docs/specs/otel/context/): context propagation and execution context.
+- [OpenTelemetry Java](https://opentelemetry.io/docs/languages/java/): instrumentation, SDK, propagation, and tracing for Java.
 - [SLF4J Manual — MDC](https://www.slf4j.org/manual.html#mdc): mapped diagnostic context.
-- [Spring Framework — Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): Micrometer Observation và context propagation trong Spring.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu nên/không nên ghi log, protection và event handling.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ, luân chuyển và quản trị secrets.
-- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): MessageContext, EndpointInterceptor, WebServiceTemplate và endpoint processing.
+- [Spring Framework — Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): Micrometer Observation and context propagation in Spring.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): what to/not to log, protection, and event handling.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): protecting, rotating, and managing secrets.
+- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): `MessageContext`, `EndpointInterceptor`, `WebServiceTemplate`, and endpoint processing.
 
-API/instrumentation cụ thể phụ thuộc Spring, SLF4J, Micrometer, OpenTelemetry agent và HTTP sender version của dự án. Đối chiếu dependency thực tế, kiểm thử propagation và redaction trên toàn bộ log/export pipeline trước khi bật ở production.
+Specific APIs/instrumentation depend on your project's Spring, SLF4J, Micrometer, OpenTelemetry agent, and HTTP sender versions. Verify actual dependencies and test propagation and redaction across the entire logging/export pipeline before enabling in production.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Định danh tương quan giúp nối sự kiện; distributed trace giải thích quan hệ và thời gian giữa các bước; structured logs cung cấp bằng chứng vận hành; evidence bundle bảo toàn nguồn gốc và integrity.** Các cơ chế này chỉ hữu ích khi context được truyền nhất quán, được dọn đúng lifecycle và không chứa secrets.
+**Correlation identifiers link events; distributed traces explain relationships and timing across steps; structured logs supply operational evidence; evidence bundles preserve provenance and integrity.** These mechanisms are only effective when context propagates consistently, cleans up properly per lifecycle, and contains no secrets.
 
-Với Spring-WS, hãy bắt đầu correlation ở ranh giới HTTP đủ sớm để bao phủ cả lỗi parse/mapping, dùng endpoint interceptor để bổ sung SOAP metadata, propagator chuẩn cho outbound HTTP calls và cơ chế context propagation cho async work. Ghi QName, action, fault category, timing và sizes thay cho raw Envelope. Redact trước log sink, kiểm thử bằng canary secrets và giới hạn quyền/retention của evidence store.
+With Spring-WS, start correlation at the HTTP boundary early enough to cover parse/mapping errors, use endpoint interceptors to enrich SOAP metadata, standard propagators for outbound HTTP calls, and explicit context propagation for async work. Log QName, action, fault category, timing, and sizes instead of raw Envelopes. Redact before the log sink, test with canary secrets, and restrict permissions/retention on evidence stores.
 
-**Ghi nhớ:** có thể điều tra một SOAP request bằng correlation ID, trace/span, QName, action, stage outcome và timing mà không cần lưu password, token hay toàn bộ payload. Bằng chứng tốt là bằng chứng đủ dùng, có nguồn gốc và được bảo vệ.
+**Remember:** a SOAP request can be investigated using correlation IDs, trace/span IDs, QNames, actions, stage outcomes, and timings without storing passwords, tokens, or full payloads. Good evidence is evidence that is sufficient, traceable to its source, and protected.

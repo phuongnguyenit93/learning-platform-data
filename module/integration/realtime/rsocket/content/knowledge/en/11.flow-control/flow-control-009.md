@@ -1,21 +1,21 @@
-# Truyền nhu cầu xuyên qua các tầng dịch vụ và nguồn dữ liệu
+# Propagating Demand Across Service Layers and Data Sources
 
-Trong một ứng dụng RSocket, backpressure chỉ có ích khi nhu cầu của bên nhận được truyền xuyên suốt từ kết nối tới nơi tạo dữ liệu. Nếu client chỉ muốn nhận 20 bản ghi nhưng controller, service hoặc repository lại đọc toàn bộ một triệu bản ghi vào bộ nhớ, luồng dữ liệu vẫn có thể làm hệ thống quá tải dù giao thức RSocket hỗ trợ `REQUEST_N`.
+In an RSocket application, backpressure is useful only when receiver demand propagates all the way from the connection to the place generating data. If a client only wants 20 records, yet the controller, service, or repository loads an entire million records into memory, the data flow can still overload the system even though the RSocket protocol supports `REQUEST_N`.
 
-Với `INTEGRATION_REALTIME_RSOCKET`, cần thiết kế cả chuỗi xử lý theo Reactive Streams: client phát sinh demand, RSocket chuyển demand thành frame giao thức, handler chuyển tiếp publisher qua các tầng dịch vụ và nguồn dữ liệu chỉ tạo dữ liệu theo khả năng tiêu thụ. Bài học này tập trung vào cách giữ dòng demand đó liên tục và nhận biết những điểm có thể làm nó bị ngắt.
+With `INTEGRATION_REALTIME_RSOCKET`, the entire processing chain must be designed around Reactive Streams: the client originates demand, RSocket translates demand into protocol frames, handlers forward publishers through service layers, and data sources produce data according to consumption capacity. This lesson focuses on keeping that demand chain unbroken and recognizing points that can break it.
 
-## 1. Demand đi từ subscriber về publisher
+## 1. Demand Travels from Subscriber to Publisher
 
-Trong Reactive Streams, subscriber không yêu cầu dữ liệu theo số byte mà theo số phần tử. Sau khi subscribe, subscriber gọi `Subscription.request(n)` để yêu cầu publisher phát tối đa `n` phần tử bổ sung. Khi cần dừng, subscriber gọi `cancel()`.
+In Reactive Streams, subscribers request data by item count rather than byte count. After subscribing, the subscriber calls `Subscription.request(n)` to ask the publisher to emit up to `n` additional items. When it needs to stop, the subscriber calls `cancel()`.
 
-Ở biên RSocket, demand được biểu diễn bằng các frame:
+At the RSocket boundary, demand is represented by frames:
 
-- `REQUEST_STREAM` hoặc `REQUEST_CHANNEL` mở tương tác và mang Initial Request N, tức số payload ban đầu requester muốn nhận.
-- `REQUEST_N` bổ sung demand trong một stream đang hoạt động.
-- Với Request-Channel, mỗi hướng có demand riêng: client yêu cầu payload server gửi về, server yêu cầu payload client gửi lên.
-- `CANCEL` hủy stream; việc hủy cần được truyền về publisher để giải phóng công việc và tài nguyên.
+- `REQUEST_STREAM` or `REQUEST_CHANNEL` opens the interaction and carries Initial Request N, the initial number of payloads the requester wants to receive.
+- `REQUEST_N` adds demand on an active stream.
+- With Request-Channel, each direction has independent demand: the client requests payloads sent by the server, and the server requests payloads sent by the client.
+- `CANCEL` cancels the stream; cancellation should propagate to the publisher to stop work and release resources.
 
-Khi frame được chuyển vào ứng dụng reactive, implementation RSocket nối demand của subscriber ở phía mạng với `Subscription.request(n)` của publisher. Ở bên trong ứng dụng, các tầng controller, service và repository thường không gửi frame `REQUEST_N` cho nhau; chúng truyền tín hiệu demand qua Reactive Streams. Chỉ tại ranh giới giao thức, implementation mới ánh xạ demand đó thành frame RSocket.
+When frames enter a reactive application, the RSocket implementation links the network-side subscriber's demand to the publisher's `Subscription.request(n)`. Inside the application, controller, service, and repository layers do not send `REQUEST_N` frames to each other; they propagate demand signals via Reactive Streams. Only at the protocol boundary does the implementation map that demand into RSocket frames.
 
 ```text
 Client subscriber
@@ -38,13 +38,13 @@ RSocket requester  ---- REQUEST_N(n) ---->  RSocket responder
                                            Data source
 ```
 
-Đường đi của dữ liệu là từ nguồn lên client; đường đi của demand ngược lại, từ subscriber về publisher. Khi consumer giảm demand hoặc hủy subscription, tín hiệu đó có thể đi ngược chuỗi để hạn chế đọc thêm dữ liệu.
+Data flows from the source up to the client; demand flows in reverse, from the subscriber back to the publisher. When the consumer lowers demand or cancels the subscription, that signal can travel back up the chain to curb further data reads.
 
-## 2. Giữ publisher xuyên suốt các tầng ứng dụng
+## 2. Keeping Publishers Across Application Layers
 
-Một cách triển khai tốt là để mỗi tầng trả về `Mono` hoặc `Flux`, sau đó kết hợp publisher bằng các toán tử reactive. Controller không cần thu thập toàn bộ kết quả, service không tự subscribe, và repository không phải chuyển kết quả thành một collection lớn trước khi trả về.
+A good implementation pattern is for each layer to return `Mono` or `Flux`, composing publishers with reactive operators. The controller does not collect all results, the service does not self-subscribe, and the repository does not convert results into a large collection before returning.
 
-Ví dụ: client đăng ký nhận lịch sử telemetry theo thiết bị. Client nhận một luồng `Reading`:
+Example: a client subscribes to device telemetry history. The client receives a stream of `Reading` items:
 
 ```java
 Flux<Reading> readings = requester
@@ -53,7 +53,7 @@ Flux<Reading> readings = requester
     .retrieveFlux(Reading.class);
 ```
 
-Handler RSocket trả publisher từ service:
+The RSocket handler returns the publisher from the service:
 
 ```java
 @Controller
@@ -71,7 +71,7 @@ public class TelemetrySocketController {
 }
 ```
 
-Service tiếp tục trả publisher từ repository:
+The service continues returning the publisher from the repository:
 
 ```java
 @Service
@@ -96,7 +96,7 @@ public class TelemetryHistoryService {
 }
 ```
 
-Repository sử dụng API reactive của R2DBC:
+The repository uses R2DBC's reactive API:
 
 ```java
 public interface TelemetryRepository
@@ -111,27 +111,27 @@ public interface TelemetryRepository
 }
 ```
 
-Trong chuỗi này, handler không gọi `collectList()` để tạo `List<Reading>`. Service chỉ ánh xạ từng entity và repository phát dữ liệu theo publisher. Khi client chưa yêu cầu thêm phần tử, demand upstream có thể dừng ở ranh giới subscriber; khi client hủy, cancellation có thể truyền về query để driver giải phóng cursor hoặc tài nguyên liên quan nếu driver hỗ trợ.
+In this chain, the handler does not call `collectList()` to build a `List<Reading>`. The service only maps each entity, and the repository emits data via its publisher. When the client has not requested more items, upstream demand can pause at the subscriber boundary; when the client cancels, cancellation can propagate to the query so the driver releases the cursor or related resources if supported by the driver.
 
-Đây là cách giữ backpressure xuyên suốt: mỗi tầng giữ nguyên dạng reactive và tránh tiêu thụ trước dữ liệu mà tầng sau chưa yêu cầu.
+This is how backpressure is preserved end-to-end: each layer stays reactive and avoids pre-consuming data that downstream has not yet requested.
 
-## 3. Các thao tác làm đứt hoặc thay đổi demand
+## 3. Operations That Break or Alter Demand
 
-Không phải cứ dùng `Flux` là backpressure tự động được giữ nguyên. Một số thao tác làm publisher tiêu thụ sớm, giữ nhiều phần tử trong bộ nhớ hoặc thay đổi cách yêu cầu upstream.
+Simply using `Flux` does not guarantee backpressure stays intact. Certain operations cause a publisher to consume eagerly, retain many items in memory, or alter upstream requesting behavior.
 
-| Thao tác | Ảnh hưởng tới demand | Cách sử dụng an toàn |
+| Operation | Impact on demand | Safe usage |
 |---|---|---|
-| `collectList()` / `collectMap()` | Phải tiêu thụ hết nguồn trước khi phát một collection. | Chỉ dùng khi dữ liệu có giới hạn nhỏ và nghiệp vụ thật sự cần toàn bộ kết quả. |
-| `block()` / `blockFirst()` | Chuyển xử lý reactive thành chờ đồng bộ; có thể chiếm thread và làm tắc event loop. | Tránh trong controller/service reactive; giữ publisher hoặc chuyển đổi ở ranh giới blocking có kiểm soát. |
-| `subscribe()` bên trong service | Tạo subscription tách rời, khiến caller không kiểm soát demand, lỗi và cancellation. | Trả publisher cho caller và để tầng sở hữu vòng đời thực hiện subscribe. |
-| `buffer()` / `bufferTimeout()` | Tích lũy nhiều phần tử trước khi phát batch. | Giới hạn kích thước và thời gian batch; tính đến độ trễ và bộ nhớ. |
-| `publishOn()` | Đưa xử lý sang scheduler khác và thường có hàng đợi/prefetch. | Chọn scheduler và prefetch phù hợp; tránh hàng đợi không giới hạn. |
-| `flatMap()` | Cho phép nhiều inner publisher chạy đồng thời và thường có prefetch. | Giới hạn concurrency/prefetch; không mặc định rằng kết quả giữ thứ tự. |
-| `onBackpressureBuffer()` | Có thể giữ phần tử khi downstream chậm. | Đặt giới hạn dung lượng và quy tắc khi buffer đầy. |
+| `collectList()` / `collectMap()` | Must consume the entire source before emitting a collection. | Use only when data is small and bounded and business logic truly needs the full result. |
+| `block()` / `blockFirst()` | Turns reactive execution into synchronous waiting; can occupy threads and stall event loops. | Avoid in reactive controllers/services; preserve publishers or convert at a controlled blocking boundary. |
+| `subscribe()` inside a service | Creates a detached subscription, stripping the caller of demand, error, and cancellation control. | Return the publisher to the caller and let the lifecycle-owning layer subscribe. |
+| `buffer()` / `bufferTimeout()` | Accumulates multiple items before emitting a batch. | Bound batch size and duration; account for latency and memory. |
+| `publishOn()` | Moves execution to another scheduler and usually introduces a queue/prefetch. | Pick an appropriate scheduler and prefetch; avoid unbounded queues. |
+| `flatMap()` | Allows multiple inner publishers to run concurrently and usually prefetches. | Bound concurrency/prefetch; do not assume output order is preserved. |
+| `onBackpressureBuffer()` | Can retain items when downstream is slow. | Set capacity limits and full-buffer overflow rules. |
 
-### 3.1. Thu thập toàn bộ dữ liệu
+### 3.1. Collecting All Data
 
-Đoạn code sau làm mất đặc tính streaming ở tầng service:
+The following code breaks streaming characteristics at the service layer:
 
 ```java
 public Mono<List<Reading>> loadAll(HistoryQuery query) {
@@ -140,31 +140,31 @@ public Mono<List<Reading>> loadAll(HistoryQuery query) {
 }
 ```
 
-`collectList()` phải đợi publisher nguồn hoàn tất rồi mới phát một `List`. Nếu nguồn có hàng triệu phần tử, toàn bộ danh sách có thể nằm trong heap trước khi client nhận được phần tử đầu tiên.
+`collectList()` must wait for the source publisher to complete before emitting one `List`. If the source holds millions of items, the entire list can sit in heap before the client receives the first item.
 
-Nếu client cần duyệt dữ liệu theo thời gian, trả `Flux<Reading>` trực tiếp. Nếu nghiệp vụ cần một trang kết quả, dùng pagination với page size hữu hạn và trả từng trang; không dùng `collectList()` trên một nguồn không giới hạn.
+If the client needs to scan data over time, return `Flux<Reading>` directly. If business logic requires a page of results, use pagination with a bounded page size and return pages incrementally; do not call `collectList()` on an unbounded source.
 
-### 3.2. Giới hạn concurrency và prefetch
+### 3.2. Limiting Concurrency and Prefetch
 
-`flatMap` hữu ích khi mỗi phần tử cần gọi một dịch vụ bất đồng bộ. Tuy nhiên, nếu không giới hạn concurrency, một nguồn nhanh có thể tạo quá nhiều tác vụ đang chờ:
+`flatMap` is useful when each item needs to call an asynchronous service. However, without bounded concurrency, a fast source can spawn too many pending tasks:
 
 ```java
 Flux<EnrichedReading> enriched = readings
     .flatMap(reading -> enrichmentService.enrich(reading), 8, 16);
 ```
 
-Trong ví dụ, tối đa tám inner publisher được xử lý đồng thời; prefetch 16 điều chỉnh lượng phần tử được yêu cầu trước từ mỗi inner publisher theo API Reactor. Những con số này là lựa chọn cấu hình minh họa, cần đo tải thực tế. Nếu phải giữ thứ tự đầu vào, cân nhắc `concatMap`:
+In this example, up to eight inner publishers are processed concurrently; prefetch 16 adjusts how many items are pre-requested from each inner publisher per the Reactor API. These numbers are illustrative configuration choices and must be measured under real load. If input order must be preserved, consider `concatMap`:
 
 ```java
 Flux<EnrichedReading> ordered = readings
     .concatMap(enrichmentService::enrich);
 ```
 
-`concatMap` giữ thứ tự xử lý nhưng giảm mức song song. Chọn toán tử dựa trên yêu cầu thứ tự và năng lực của dịch vụ downstream.
+`concatMap` preserves processing order at the cost of reduced parallelism. Choose the operator based on ordering requirements and downstream service capacity.
 
-### 3.3. Giới hạn tốc độ upstream
+### 3.3. Shaping Upstream Request Rate
 
-`limitRate` có thể chia các yêu cầu upstream thành từng đợt nhỏ để tránh yêu cầu một lượng lớn phần tử trong một lần:
+`limitRate` can break upstream requests into smaller batches to avoid requesting a large quantity all at once:
 
 ```java
 Flux<Reading> controlled = repository
@@ -172,35 +172,35 @@ Flux<Reading> controlled = repository
     .limitRate(64);
 ```
 
-Đây là cách định hình demand bên trong pipeline. Nó không phải giới hạn số byte, không thay thế giới hạn buffer, và không bảo đảm mọi tầng phía dưới đều phát đúng 64 phần tử một lần. Các toán tử tiếp theo có thể tiếp tục thay đổi demand.
+This shapes demand inside the pipeline. It is not a byte limit, does not replace buffer limits, and does not guarantee every underlying layer emits exactly 64 items at a time. Subsequent operators can still reshape demand.
 
-## 4. Nguồn dữ liệu có hỗ trợ backpressure và nguồn không hỗ trợ
+## 4. Backpressure-Aware vs. Non-Backpressure-Aware Data Sources
 
-Backpressure chỉ có thể đi tới nguồn nếu adapter hoặc driver chuyển được demand thành hành động đọc dữ liệu. Nguồn dữ liệu khác nhau có khả năng hỗ trợ khác nhau.
+Backpressure reaches the source only if the adapter or driver can translate demand into data-reading actions. Different data sources offer different levels of support.
 
-| Nguồn | Khả năng điều tiết | Cách thiết kế |
+| Source | Throttling capability | Design approach |
 |---|---|---|
-| R2DBC reactive database | Driver có thể đọc kết quả theo nhu cầu và hỗ trợ cancellation tùy driver/database. | Trả `Flux` trực tiếp; dùng query có giới hạn và kiểm tra hành vi cursor của driver. |
-| Reactive HTTP client | Có thể truyền demand qua response body publisher. | Không gom body thành byte array lớn nếu cần streaming; giới hạn kích thước response. |
-| Reactive message consumer | Phụ thuộc connector và broker; có thể dùng request/prefetch hoặc pause/resume. | Cấu hình prefetch, số consumer và ack policy; kiểm tra semantics của broker. |
-| JDBC hoặc API blocking | Không có demand reactive tự nhiên trong thao tác blocking. | Chạy trên bounded scheduler, đọc theo trang hoặc theo batch hữu hạn. |
-| Callback/hot event source | Có thể phát độc lập với tốc độ subscriber. | Dùng buffer hữu hạn, drop/latest hoặc pause/resume nếu nguồn hỗ trợ. |
+| R2DBC reactive database | Driver can read results on demand and supports cancellation depending on driver/database. | Return `Flux` directly; use bounded queries and verify driver cursor behavior. |
+| Reactive HTTP client | Can propagate demand through response body publisher. | Do not aggregate bodies into large byte arrays if streaming is needed; cap response sizes. |
+| Reactive message consumer | Depends on connector and broker; may use request/prefetch or pause/resume. | Configure prefetch, consumer count, and ack policies; verify broker semantics. |
+| JDBC or blocking APIs | No native reactive demand inside blocking operations. | Run on a bounded scheduler, read by pages or finite batches. |
+| Callbacks/hot event sources | May emit independently of subscriber speed. | Use finite buffers, drop/latest, or pause/resume if supported by the source. |
 
-### 4.1. Database reactive
+### 4.1. Reactive Databases
 
-Với R2DBC, repository trả `Flux` giúp driver có cơ hội đọc kết quả theo demand. Tuy nhiên, hành vi thực tế phụ thuộc driver, database và cách query được thực thi. Một query có sort hoặc aggregation lớn vẫn có thể khiến database cần tài nguyên đáng kể; backpressure ở ứng dụng không tự làm query rẻ hơn.
+With R2DBC, returning `Flux` from a repository gives the driver an opportunity to fetch results on demand. Actual behavior still depends on the driver, database, and query execution plan. A query with a heavy sort or aggregation can still require significant database resources; application backpressure does not automatically make a query cheap.
 
-Hãy kết hợp streaming với:
+Combine streaming with:
 
-- Điều kiện lọc và khoảng thời gian phù hợp.
-- Index hỗ trợ điều kiện truy vấn và thứ tự sắp xếp.
-- Projection chỉ lấy các cột cần thiết.
-- Giới hạn kết quả hoặc pagination khi người dùng không cần toàn bộ lịch sử.
-- Kiểm thử cancellation để chắc chắn cursor và connection được trả lại pool.
+- Appropriate filter predicates and time ranges.
+- Indexes supporting query predicates and sort orders.
+- Projections selecting only required columns.
+- Result limits or pagination when users do not need full history.
+- Cancellation tests to ensure cursors and connections return to the pool.
 
-### 4.2. Nguồn blocking hoặc JDBC cũ
+### 4.2. Legacy Blocking or JDBC Sources
 
-Nếu phải tích hợp một API blocking, không gọi nó trực tiếp trên event-loop thread. Có thể cô lập thao tác blocking trên bounded elastic scheduler:
+If a blocking API must be integrated, do not call it directly on an event-loop thread. Isolate the blocking call on the bounded elastic scheduler:
 
 ```java
 Mono<LegacySnapshot> snapshot = Mono
@@ -208,7 +208,7 @@ Mono<LegacySnapshot> snapshot = Mono
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Đoạn code này cô lập một lời gọi blocking, nhưng không biến API đó thành streaming. Nếu `fetchSnapshot` tải toàn bộ dữ liệu vào bộ nhớ, nó vẫn làm như vậy. Với tập dữ liệu lớn, nên dùng API phân trang hoặc cursor có kích thước hữu hạn:
+This snippet isolates a blocking call, but does not turn that API into streaming. If `fetchSnapshot` loads everything into memory, it still does so. For large datasets, use a paginated or cursor-based API with finite page size:
 
 ```java
 record LegacyPage(List<LegacyRow> rows, String nextCursor) {}
@@ -228,25 +228,25 @@ Flux<LegacyRow> fetchAllPages(String cursor) {
 Flux<LegacyRow> rows = fetchAllPages(null);
 ```
 
-Mỗi lần gọi API chỉ tải tối đa 200 bản ghi. `concatWith` chỉ subscribe trang tiếp theo sau khi các bản ghi của trang hiện tại đã được phát hết; `Flux.defer` giữ thao tác đọc trang ở dạng lazy. Đây là ví dụ minh họa, cần điều chỉnh theo kiểu cursor và semantics của API thực tế. Implementation production cần xử lý lỗi, cursor hết hạn, cancellation và xác nhận không truy vấn thêm trang sau khi downstream đã hủy. Cần kiểm tra API blocking không giữ một transaction hoặc connection quá lâu.
+Each API call loads at most 200 records. `concatWith` subscribes to the next page only after all records of the current page have been emitted; `Flux.defer` keeps page fetching lazy. This is an illustrative example to adapt to real cursor types and API semantics. Production implementations must handle errors, expired cursors, cancellation, and verify no further pages are queried after downstream cancels. Check that blocking APIs do not hold transactions or connections open too long.
 
-### 4.3. Nguồn hot và callback
+### 4.3. Hot Sources and Callbacks
 
-Một nguồn hot như callback từ SDK thiết bị có thể phát sự kiện ngay cả khi subscriber chưa yêu cầu. Nguồn như vậy không tự động tôn trọng demand. Adapter phải định nghĩa hành vi khi consumer chậm:
+A hot source such as a device SDK callback can emit events even when the subscriber has not requested any. Such sources do not automatically honor demand. The adapter must define behavior when the consumer is slow:
 
-- **Buffer hữu hạn:** giữ tối đa một số sự kiện rồi báo overflow hoặc áp dụng chính sách khi đầy.
-- **Drop:** bỏ sự kiện mới hoặc cũ theo chính sách được chọn.
-- **Latest:** chỉ giữ giá trị mới nhất khi các giá trị trung gian không còn hữu ích, ví dụ vị trí con trỏ.
-- **Pause/resume:** yêu cầu nguồn tạm ngừng phát khi subscriber không theo kịp, nếu SDK hỗ trợ.
-- **Durable queue:** ghi sự kiện vào kho bền vững nếu không thể mất dữ liệu.
+- **Finite buffer:** hold up to a set number of events, then signal overflow or apply a full-buffer policy.
+- **Drop:** discard new or old events according to the chosen policy.
+- **Latest:** keep only the latest value when intermediate values lose relevance, such as cursor coordinates.
+- **Pause/resume:** instruct the source to pause emission when the subscriber falls behind, if the SDK supports it.
+- **Durable queue:** write events to durable storage if data loss is unacceptable.
 
-Không nên chọn `LATEST` cho các lệnh tài chính hoặc sự kiện cần xử lý đầy đủ. Chính sách overflow phải dựa trên ý nghĩa dữ liệu, không chỉ dựa trên hiệu năng.
+Do not choose `LATEST` for financial commands or events requiring complete processing. Overflow policies must reflect data semantics, not performance alone.
 
-## 5. Truyền demand qua Request-Channel
+## 5. Propagating Demand Through Request-Channel
 
-Trong Request-Channel, có hai chuỗi demand độc lập. Với luồng client → server, server là subscriber của publisher lệnh từ client. Với luồng server → client, client là subscriber của publisher cập nhật từ server.
+In Request-Channel, there are two independent demand chains. For client → server, the server subscribes to the client's command publisher. For server → client, the client subscribes to the server's update publisher.
 
-Ví dụ phía server nhận lệnh và trả cập nhật:
+Example server receiving commands and returning updates:
 
 ```java
 @MessageMapping("device.control")
@@ -256,25 +256,25 @@ public Flux<DeviceState> control(Flux<DeviceCommand> commands) {
 }
 ```
 
-Demand của server đối với `commands` điều tiết số lệnh client gửi lên. Demand của client đối với `DeviceState` điều tiết số trạng thái server gửi xuống. `concatMap` xử lý lệnh tuần tự; nếu `deviceService.apply` chậm, nhu cầu đối với upstream giảm theo chuỗi reactive. Ngược lại, nếu client đọc trạng thái chậm, demand ở đầu ra có thể giảm độc lập mà không nhất thiết dừng việc client gửi lệnh lên.
+Server demand on `commands` throttles how many commands the client sends up. Client demand on `DeviceState` throttles how many states the server sends down. `concatMap` processes commands sequentially; if `deviceService.apply` slows down, demand on upstream drops down the reactive chain. Conversely, if the client reads states slowly, outbound demand can decrease independently without necessarily halting the client from sending commands up.
 
-Đừng dùng một hàng đợi vô hạn giữa hai hướng để che giấu chênh lệch tốc độ. Nếu cần tách tốc độ xử lý, hãy đặt giới hạn queue, xác định chính sách overflow và đo độ sâu queue.
+Do not put an unbounded queue between the two directions to hide speed mismatches. If processing speeds must be decoupled, bound the queue, define an overflow policy, and measure queue depth.
 
-## 6. Cancellation cũng phải đi xuyên qua các tầng
+## 6. Cancellation Must Also Propagate Across Layers
 
-Backpressure không chỉ là yêu cầu thêm dữ liệu. Khi người dùng đóng màn hình hoặc hủy subscription, cancellation nên truyền ngược qua RSocket, handler, service và repository.
+Backpressure is not only about requesting more data. When a user closes a screen or cancels a subscription, cancellation should propagate back through RSocket, handler, service, and repository.
 
-Ví dụ, khi client hủy `Flux<Reading>`:
+For example, when the client cancels `Flux<Reading>`:
 
-1. Subscriber phía client gọi `cancel()`.
-2. RSocket requester gửi tín hiệu hủy stream (CANCEL) tới responder.
-3. Handler và publisher phía server nhận cancellation.
-4. Service ngừng các tác vụ không còn cần thiết.
-5. Repository/driver có cơ hội hủy query hoặc giải phóng cursor và connection.
+1. The client-side subscriber calls `cancel()`.
+2. The RSocket requester sends a stream cancellation signal (CANCEL) to the responder.
+3. The server-side handler and publisher receive cancellation.
+4. The service stops work that is no longer needed.
+5. The repository/driver gets an opportunity to cancel the query or release cursors and connections.
 
-Việc giải phóng tài nguyên phụ thuộc publisher và driver có hỗ trợ cancellation đúng cách hay không. Nếu service đã gọi `.subscribe()` tách rời hoặc chuyển công việc sang một executor mà không giữ handle hủy, công việc có thể tiếp tục chạy sau khi client rời đi.
+Resource cleanup depends on whether publishers and drivers support cancellation properly. If a service performed a detached `.subscribe()` or offloaded work onto an executor without tracking a cancellation handle, work may continue running after the client leaves.
 
-Với `doFinally` có thể quan sát tín hiệu kết thúc hoặc hủy ở một tầng:
+With `doFinally`, you can observe termination or cancellation signals at a given layer:
 
 ```java
 public Flux<Reading> stream(String deviceId) {
@@ -287,47 +287,47 @@ public Flux<Reading> stream(String deviceId) {
 }
 ```
 
-Không dùng log kết thúc như bằng chứng duy nhất rằng mọi tài nguyên bên dưới đã được giải phóng; hãy kiểm tra pool, cursor và tác vụ ngoài luồng trong integration test.
+Do not treat a termination log as sole proof that all underlying resources have been freed; verify pools, cursors, and off-thread tasks in integration tests.
 
-## 7. Cách thiết kế một pipeline có backpressure
+## 7. How to Design a Backpressure-Aware Pipeline
 
-Khi thiết kế luồng realtime hoặc lịch sử dữ liệu, hãy lần lượt trả lời:
+When designing realtime streams or historical data streams, answer these in order:
 
-1. **Ai là subscriber cuối?** Xác định UI, service khác hay broker tiêu thụ dữ liệu và cách nó yêu cầu phần tử.
-2. **Demand được nối qua những tầng nào?** Mỗi tầng nên trả `Mono`/`Flux` và giữ publisher, thay vì tự subscribe hoặc thu thập toàn bộ.
-3. **Nguồn có hỗ trợ demand không?** Kiểm tra driver, broker, callback API hoặc adapter có thể pause, cursor, pagination hay không.
-4. **Operator nào tạo prefetch hoặc buffer?** Ghi rõ concurrency, prefetch, kích thước batch và giới hạn queue.
-5. **Điều gì xảy ra khi consumer chậm?** Chọn chờ, buffer hữu hạn, drop/latest, giảm tốc độ nguồn hoặc lưu bền vững.
-6. **Cancellation giải phóng được gì?** Kiểm tra query, cursor, connection, tác vụ và publisher phụ có dừng hay không.
-7. **Quan sát bằng chỉ số nào?** Theo dõi demand, tốc độ phát/tiêu thụ, queue depth, thời gian xử lý, số lần overflow và số lần cancel.
+1. **Who is the final subscriber?** Identify the UI, downstream service, or broker consuming the data and how it requests items.
+2. **Which layers carry demand?** Each layer should return `Mono`/`Flux` and preserve publishers rather than self-subscribing or collecting everything.
+3. **Does the source support demand?** Check whether the driver, broker, callback API, or adapter supports pause, cursors, or pagination.
+4. **Which operators introduce prefetch or buffering?** Explicitly document concurrency, prefetch, batch sizes, and queue limits.
+5. **What happens when the consumer is slow?** Choose waiting, finite buffer, drop/latest, source throttling, or durable storage.
+6. **What does cancellation release?** Check whether queries, cursors, connections, tasks, and inner publishers stop.
+7. **Which metrics provide observability?** Monitor demand, emission/consumption rates, queue depth, processing times, overflow counts, and cancellation counts.
 
-Một pipeline có backpressure tốt không chỉ tránh lỗi bộ nhớ. Nó còn giúp hệ thống phản ứng ổn định khi tốc độ dữ liệu thay đổi, tránh tạo công việc không còn cần thiết và phân bổ tài nguyên theo năng lực thực tế của consumer.
+A well-backpressured pipeline does more than avoid memory errors. It keeps the system stable under shifting data rates, avoids wasted work, and allocates resources according to actual consumer capacity.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-- **Controller trả `List` thay vì `Flux`:** dữ liệu bị thu thập trước khi RSocket có thể truyền từng phần tử theo demand.
-- **Service tự gọi `.subscribe()`:** caller mất quyền điều khiển demand, lỗi và cancellation.
-- **Dùng `collectList()` cho nguồn lớn hoặc vô hạn:** toàn bộ dữ liệu có thể chiếm heap và không thể phát sớm.
-- **Đặt `onBackpressureBuffer()` không giới hạn:** biến tốc độ producer vượt consumer thành tăng bộ nhớ không kiểm soát.
-- **Dùng `flatMap` concurrency quá lớn:** nhiều tác vụ và kết quả chờ có thể đồng thời chiếm tài nguyên.
-- **Tin rằng R2DBC làm query luôn rẻ:** driver reactive không thay thế index, giới hạn kết quả và thiết kế query.
-- **Đưa API blocking lên event loop:** làm tắc các stream khác đang dùng chung event loop.
-- **Không kiểm tra cancellation:** client đã rời phiên nhưng query hoặc callback vẫn tiếp tục tạo dữ liệu.
+- **Controller returns `List` instead of `Flux`:** data is collected before RSocket can stream items on demand.
+- **Service calls `.subscribe()` itself:** caller loses control over demand, errors, and cancellation.
+- **Using `collectList()` on large or infinite sources:** all data can occupy heap and cannot emit early.
+- **Adding an unbounded `onBackpressureBuffer()`:** turns a producer-consumer speed gap into uncontrolled memory growth.
+- **Using excessive `flatMap` concurrency:** many tasks and pending results can occupy resources simultaneously.
+- **Assuming R2DBC makes queries automatically cheap:** reactive drivers do not replace indexes, result limits, and query design.
+- **Putting blocking APIs on the event loop:** stalls other streams sharing the same event loop.
+- **Failing to test cancellation:** the client has left the session, yet queries or callbacks keep producing data.
 
-## 9. Kiểm thử và quan sát end-to-end
+## 9. End-to-End Testing and Observability
 
-Để chứng minh demand được truyền xuyên qua các tầng, nên kiểm thử ở mức tích hợp thay vì chỉ kiểm tra một toán tử riêng lẻ:
+To prove demand propagates across layers, test at the integration level rather than testing a single operator in isolation:
 
-1. Tạo nguồn dữ liệu có thể đếm số phần tử đã phát.
-2. Subscribe client với demand ban đầu nhỏ, ví dụ 5 phần tử; xác nhận server không đọc trước một lượng lớn ngoài mức prefetch/buffer đã cấu hình.
-3. Yêu cầu thêm một lượng phần tử và xác nhận nguồn tiếp tục phát tương ứng, có tính đến prefetch của các operator.
-4. Hủy subscription giữa luồng; xác nhận CANCEL tới server và nguồn dừng đọc hoặc giải phóng cursor.
-5. Làm consumer chậm; xác nhận queue không tăng vô hạn và chính sách overflow hoạt động.
-6. Chèn `collectList`, `publishOn`, `flatMap` hoặc adapter blocking vào pipeline thử nghiệm để quan sát cách demand/buffer thay đổi.
-7. Với Request-Channel, kiểm thử demand riêng cho luồng lệnh và luồng cập nhật.
+1. Create a data source able to count emitted items.
+2. Subscribe the client with a small initial demand, e.g., 5 items; verify the server does not pre-read vastly beyond configured prefetch/buffer limits.
+3. Request additional items and verify the source resumes emitting accordingly, accounting for operator prefetches.
+4. Cancel the subscription mid-stream; verify CANCEL reaches the server and the source stops reading or frees its cursor.
+5. Slow down the consumer; verify queues do not grow unboundedly and overflow policies engage.
+6. Insert `collectList`, `publishOn`, `flatMap`, or blocking adapters in test pipelines to observe how demand/buffers change.
+7. For Request-Channel, test demand separately for command and update streams.
 
-Trong production, quan sát tối thiểu số phần tử được yêu cầu, số phần tử phát ra, số phần tử tiêu thụ, prefetch/concurrency, queue depth, thời gian query, thời gian xử lý từng phần tử, số lần cancel và số lần overflow. Chỉ số cần được gắn với stream hoặc correlation ID để có thể lần theo một phiên cụ thể.
+In production, observe at minimum requested item counts, emitted item counts, consumed item counts, prefetch/concurrency, queue depth, query duration, per-item processing duration, cancel counts, and overflow counts. Tag metrics with a stream or correlation ID so individual sessions can be traced.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Demand chỉ thực sự kiểm soát được tải khi được truyền xuyên suốt từ subscriber RSocket qua handler, service và repository tới nguồn dữ liệu. Giữ `Mono`/`Flux` qua các tầng, tránh `block()`, `subscribe()` và thu thập toàn bộ dữ liệu ngoài ý muốn; kiểm soát prefetch, concurrency và buffer; dùng adapter phù hợp cho nguồn blocking hoặc hot; và xác nhận cancellation giải phóng tài nguyên. Khi nguồn không thể tôn trọng demand, hãy chọn chính sách hữu hạn như pause/resume, batch, drop/latest hoặc durable queue dựa trên ý nghĩa nghiệp vụ.
+Demand controls load effectively only when propagated end-to-end from the RSocket subscriber through handlers, services, and repositories down to the data source. Preserve `Mono`/`Flux` across layers, avoid `block()`, `subscribe()`, and unintended full collection; bound prefetch, concurrency, and buffers; use proper adapters for blocking or hot sources; and verify cancellation frees resources. When a source cannot obey demand, choose a bounded policy such as pause/resume, batching, drop/latest, or durable queues grounded in business semantics.

@@ -1,173 +1,173 @@
-# Quản lý thông tin xác thực, đóng tài nguyên và lỗi trong giai đoạn khởi động Hibernate
+# Managing Credentials, Resource Cleanup, and Errors During Hibernate Startup
 
-## 1. Vì sao giai đoạn khởi động cần được thiết kế riêng?
+## 1. Why Must the Startup Phase Be Designed Explicitly?
 
-Khởi tạo Hibernate ORM không chỉ là gọi `buildSessionFactory()`. Ứng dụng phải lấy cấu hình kết nối cơ sở dữ liệu, xác thực bằng thông tin hợp lệ, thiết lập cách lấy JDBC `Connection`, đọc mapping của entity, xây dựng các dịch vụ Hibernate, xác minh sự tương thích với schema, rồi mới cho phép các request sử dụng dữ liệu. Một lỗi ở bất kỳ giai đoạn nào đều có thể khiến ứng dụng khởi động một phần: pool đã mở nhưng `SessionFactory` chưa hình thành, một số tài nguyên còn tồn tại, hoặc HTTP server đã nhận traffic khi Hibernate chưa dùng được.
+Bootstrapping Hibernate ORM is not just calling `buildSessionFactory()`. The application must load database connection configuration, authenticate with valid credentials, set up JDBC `Connection` acquisition, read entity mappings, construct Hibernate services, verify schema compatibility, and only then allow requests to access data. A failure at any stage can leave the application half-started: the pool open without a `SessionFactory`, partially initialized resources lingering, or an HTTP server accepting traffic before Hibernate is usable.
 
-Trong chủ đề **khởi tạo và cấu hình Hibernate**, cần giải quyết đồng thời ba vấn đề:
+In **Hibernate bootstrap and configuration**, three problems must be solved together:
 
-1. **Thông tin xác thực và cấu hình nhạy cảm:** lấy từ nguồn được quản lý, phân quyền tối thiểu, không đưa mật khẩu vào source code hay log.
-2. **Quyền sở hữu và đóng tài nguyên:** xác định ai tạo và ai chịu trách nhiệm đóng `SessionFactory`, connection pool, `Session` và các tài nguyên tạo dở khi khởi động lỗi.
-3. **Phát hiện, phân loại và phản hồi lỗi khởi động:** phân biệt lỗi cấu hình có thể sửa bằng deployment với lỗi database tạm thời; báo lỗi rõ ràng mà không làm lộ thông tin bí mật.
+1. **Credentials and sensitive config:** obtain from managed sources, enforce least privilege, and keep passwords out of source code and logs.
+2. **Resource ownership and cleanup:** define who creates and who closes `SessionFactory`, the connection pool, `Session` instances, and partially created resources when startup fails.
+3. **Startup error detection, classification, and handling:** distinguish configuration errors fixable via deployment from transient database outages; report errors clearly without leaking secrets.
 
-Một sơ đồ vòng đời mong muốn:
+A desired lifecycle flow:
 
 ```text
-Đọc cấu hình + secret
+Load configuration + secrets
         │
         ▼
-Kiểm tra các tham số bắt buộc
+Validate required parameters
         │
         ▼
-Tạo DataSource / JDBC connection pool
+Create DataSource / JDBC connection pool
         │
         ▼
-Kiểm tra kết nối và quyền cần thiết
+Verify connectivity and required permissions
         │
         ▼
-Tạo ServiceRegistry → Metadata → SessionFactory
+Create ServiceRegistry → Metadata → SessionFactory
         │
         ▼
-Validate schema / mapping; xác nhận readiness
+Validate schema / mappings; confirm readiness
         │
         ▼
-Cho phép nghiệp vụ truy cập dữ liệu
+Allow business logic to access data
         │
-        ├── Mỗi nghiệp vụ: Session + Transaction → close/commit/rollback
-        │
-        ▼
-Shutdown: dừng nhận việc mới → chờ việc đang chạy
+        ├── Per unit of work: Session + Transaction → close/commit/rollback
         │
         ▼
-Đóng SessionFactory → đóng pool do ứng dụng sở hữu
+Shutdown: stop accepting new work → wait for in-flight work
+        │
+        ▼
+Close SessionFactory → close application-owned pool
 
-LỖI Ở BẤT CỨ GIAI ĐOẠN NÀO:
-        └── Giải phóng các tài nguyên đã tạo thành công
-            → báo lỗi đã được làm sạch thông tin nhạy cảm
-            → ứng dụng chưa sẵn sàng phục vụ
+FAILURE AT ANY STAGE:
+        └── Release resources already created
+            → report error sanitized of sensitive details
+            → application is not ready to serve
 ```
 
-**Nguyên tắc bao trùm:** tài nguyên được cấp ở bước nào thì phải có đường giải phóng tương ứng nếu bước tiếp theo thất bại. Đặc biệt, tạo `SessionFactory` là thao tác tương đối tốn kém; nó thường chỉ chạy một lần cho mỗi cấu hình persistence ở thời điểm ứng dụng khởi động.
+**Overarching principle:** whatever resource is allocated at one step must have a matching cleanup path if a subsequent step fails. In particular, building `SessionFactory` is relatively expensive; it should normally run once per persistence configuration at application startup.
 
-## 2. Phân biệt credentials, connection configuration và quyền truy cập
+## 2. Distinguishing Credentials, Connection Config, and Access Privileges
 
-Thông tin kết nối gồm nhiều loại dữ liệu khác nhau:
+Connection configuration comprises several distinct categories of data:
 
-| Thành phần | Ví dụ | Độ nhạy cảm và cách quản lý |
+| Component | Example | Sensitivity and Management |
 |---|---|---|
-| JDBC URL | `jdbc:postgresql://db.internal:5432/library` | Thường là cấu hình môi trường; có thể tiết lộ topology nội bộ, không nên log tùy tiện |
-| Username | `library_app` | Thông tin nhận dạng tài khoản dịch vụ; quản lý cùng cấu hình runtime |
-| Password hoặc token DB | Giá trị lấy từ secret manager | **Bí mật**; không hard-code, không đưa vào log, exception đã format, crash dump hoặc tài liệu |
-| TLS/SSL settings | `sslmode=verify-full`, đường dẫn trust store | Bảo vệ kết nối và xác minh server; certificate/private key cũng có thể cần bảo vệ |
-| Pool settings | Maximum pool size, timeout | Tham số vận hành; có thể lưu trong cấu hình thông thường |
-| Schema/migration settings | `hibernate.hbm2ddl.auto=validate` | Quy định cách đối chiếu mapping và schema; có thể tác động dữ liệu nếu cấu hình sai |
+| JDBC URL | `jdbc:postgresql://db.internal:5432/library` | Usually environment config; can expose internal topology, avoid arbitrary logging |
+| Username | `library_app` | Service account identity; managed with runtime config |
+| DB password or token | Value retrieved from secret manager | **Secret**; never hard-code, never include in logs, formatted exceptions, crash dumps, or docs |
+| TLS/SSL settings | `sslmode=verify-full`, trust store path | Secures transport and verifies server identity; certificates/private keys may also require protection |
+| Pool settings | Maximum pool size, timeouts | Operational parameters; safe in standard configuration |
+| Schema/migration settings | `hibernate.hbm2ddl.auto=validate` | Governs mapping-vs-schema verification; can impact data if misconfigured |
 
-Credentials trả lời câu hỏi “ứng dụng **đăng nhập bằng danh tính nào**”, còn phân quyền database trả lời “danh tính đó **được phép làm gì**”. Tài khoản đăng nhập hợp lệ nhưng thiếu quyền `SELECT`, `INSERT` hoặc quyền trên schema vẫn khiến nghiệp vụ hoặc bước startup thất bại.
+Credentials answer "which **identity** does the application log in as?", whereas database permissions answer "what is that identity **allowed to do**?". A valid login lacking `SELECT`, `INSERT`, or schema privileges will still cause startup or business operations to fail.
 
-### Nguồn cung cấp credentials
+### Credential Sources
 
-Các lựa chọn thường gặp, từ môi trường đơn giản đến hệ thống vận hành lớn:
+Common options, ranging from simple setups to large operational systems:
 
-- **Local development:** biến môi trường hoặc tệp cấu hình local nằm ngoài version control; secret giả lập cho database local riêng biệt.
-- **Container/orchestrator:** inject credentials qua cơ chế secret mount hoặc secret environment của nền tảng. Giới hạn ai được đọc secret và tránh hiển thị giá trị trong lệnh chẩn đoán.
-- **Secret manager:** ứng dụng hoặc nền tảng lấy credentials từ dịch vụ quản lý secret, cấp quyền theo workload identity/role, có thể tự động xoay vòng.
-- **Workload/identity-based authentication:** một số database và nền tảng hỗ trợ token ngắn hạn thay mật khẩu tĩnh. Khi đó cần đảm bảo pool có cơ chế nhận credential mới trước khi hết hạn.
+- **Local development:** environment variables or local config files excluded from version control; mock/dedicated secrets for an isolated local database.
+- **Container/orchestrator:** inject credentials via platform secret mounts or secret environment variables. Restrict secret read permissions and avoid printing values in diagnostic commands.
+- **Secret manager:** application or platform retrieves credentials from a secret service using workload identity/roles, supporting automated rotation.
+- **Workload/identity-based authentication:** some databases and platforms issue short-lived tokens instead of static passwords. Ensure the pool can acquire fresh credentials before tokens expire.
 
-Biến môi trường thường tiện lợi nhưng **không tự trở thành secret manager**: giá trị vẫn có thể bị xem qua hệ thống vận hành, bản dump hoặc quyền truy cập process. Trong môi trường production, cách inject và quyền truy cập phải được thiết kế phù hợp với nền tảng.
+Environment variables are convenient yet **do not automatically qualify as a secret manager**: values can still be inspected via host tooling, process dumps, or OS permissions. In production, injection and access controls must match platform security standards.
 
-Không đưa mật khẩu vào:
+Never put passwords in:
 
 ```properties
-# KHÔNG làm như sau trong file được commit vào Git:
+# DO NOT do this in files committed to Git:
 hibernate.connection.url=jdbc:postgresql://db.internal:5432/library
 hibernate.connection.username=library_app
 hibernate.connection.password=real-production-password
 ```
 
-Và cũng tránh nhúng secret trực tiếp vào URL:
+And avoid embedding secrets directly inside the URL:
 
 ```text
-# Không nên lưu hoặc log URL chứa credentials:
+# Do not store or log URLs containing credentials:
 jdbc:postgresql://db.internal:5432/library?user=library_app&password=secret
 ```
 
-Thay vào đó, đưa riêng URL, username và password vào đối tượng cấu hình tại runtime, truyền cho pool/JDBC driver, và kiểm soát việc in log ở các lớp đó.
+Instead, pass URL, username, and password separately into runtime configuration objects, hand them to the pool/JDBC driver, and govern logging at those layers.
 
-### Kiểm tra đầu vào trước khi tạo tài nguyên
+### Validating Inputs Before Allocating Resources
 
-Đối với cấu hình bắt buộc, nên **fail fast** với thông điệp chỉ chứa *tên biến bị thiếu*:
+For required settings, **fail fast** with a message naming only the *missing variable*:
 
 ```java
 static String requiredEnv(String key) {
     String value = System.getenv(key);
     if (value == null || value.isBlank()) {
         throw new IllegalStateException(
-                "Thiếu cấu hình bắt buộc: " + key);
+                "Missing required configuration: " + key);
     }
     return value;
 }
 ```
 
-Hàm trên không xuất nội dung secret. Không viết `System.out.println(System.getenv())` hoặc log toàn bộ `Properties`/`Map` của Hibernate vì các cấu trúc đó có thể chứa password. Nên rà soát cả công cụ thu thập log, diagnostics, actuator/config endpoints và lỗi được trả về cho HTTP client.
+This method never outputs secret values. Never run `System.out.println(System.getenv())` or log full Hibernate `Properties`/`Map` objects because they may contain passwords. Audit log collectors, diagnostics, actuator/config endpoints, and error payloads returned to HTTP clients.
 
-### Phân quyền database theo nguyên tắc tối thiểu
+### Least-Privilege Database Permissions
 
-Ví dụ một ứng dụng chỉ cần đọc/ghi dữ liệu nghiệp vụ:
+For an application needing only business data reads and writes:
 
-- Dùng **service account** riêng cho từng ứng dụng hoặc workload.
-- Chỉ cấp quyền trên các schema/table/sequence cần thiết. Tránh dùng tài khoản superuser hoặc database owner cho traffic thông thường.
-- Tách danh tính **chạy migration DDL** khỏi tài khoản **chạy nghiệp vụ DML** khi hệ thống có quy trình migration.
-- Tách credentials của dev, test, staging và production; không tái sử dụng một mật khẩu giữa các môi trường.
-- Có quy trình thu hồi và xoay vòng khi nghi ngờ secret lộ hoặc tài khoản bị vô hiệu hóa.
+- Use a dedicated **service account** per application or workload.
+- Grant permissions only on required schemas/tables/sequences. Avoid superuser or database-owner accounts for normal traffic.
+- Separate the **DDL migration** identity from the **DML runtime** identity when using a migration pipeline.
+- Separate credentials across dev, test, staging, and production; never reuse passwords across environments.
+- Maintain a revocation and rotation procedure if a secret is suspected compromised or an account is disabled.
 
-Trong PostgreSQL, cấu hình cụ thể cần xét cả quyền `CONNECT` vào database, `USAGE` trên schema, quyền thao tác table và quyền sequence nếu mapping dùng sequence. Chính sách `GRANT` cần được viết theo mô hình schema thực tế.
+In PostgreSQL, account configuration must consider `CONNECT` on the database, `USAGE` on schemas, table permissions, and sequence permissions if mappings use sequences. `GRANT` policies should match your actual schema model.
 
-## 3. TLS, timeout và pool cũng thuộc cấu hình an toàn
+## 3. TLS, Timeouts, and Pool Sizing Are Also Safe Configuration
 
-Đăng nhập thành công không đồng nghĩa đường truyền an toàn. Ứng dụng cần xác minh mình đang nói chuyện với **đúng database server**, nhất là khi kết nối qua mạng.
+Successful authentication does not guarantee a secure transport channel. The application must verify it is talking to the **authentic database server**, especially over a network.
 
-Với PostgreSQL JDBC, một ví dụ URL sử dụng kiểm tra TLS đầy đủ là:
+With PostgreSQL JDBC, an example URL enforcing full TLS verification is:
 
 ```text
 jdbc:postgresql://db.internal.example:5432/library?sslmode=verify-full
 ```
 
-Chế độ `verify-full` yêu cầu thiết lập chứng chỉ/tin cậy và hostname phù hợp. Đây là ví dụ riêng của PostgreSQL; driver/database khác có tham số khác. Không tắt xác thực hostname hoặc chuyển về chế độ không kiểm tra certificate chỉ để “khắc phục” lỗi cấu hình TLS ở production.
+`verify-full` requires valid certificates/trust anchors and matching hostnames. This syntax is PostgreSQL-specific; other drivers/databases use different parameters. Never disable hostname verification or switch to unverified TLS modes just to "work around" TLS configuration issues in production.
 
-Các timeout cần có ý nghĩa rõ ràng:
+Timeouts must have clear, distinct meanings:
 
-| Timeout | Bảo vệ khỏi điều gì? | Đặt ở đâu? |
+| Timeout | Protects Against What? | Where Configured? |
 |---|---|---|
-| Connection acquisition timeout | Chờ quá lâu khi pool cạn hoặc không cấp được connection | Pool, ví dụ HikariCP `connectionTimeout` |
-| Connection/login timeout | Kết nối mạng/đăng nhập DB treo quá lâu | JDBC driver, network và/hoặc DataSource |
-| Socket/read timeout | Câu lệnh hoặc trao đổi với DB không phản hồi | Tham số JDBC driver, phối hợp query timeout |
-| Validation timeout | Kiểm tra một connection có còn sống | Pool/JDBC validation |
-| Transaction/query timeout | Nghiệp vụ hoặc SQL chạy quá lâu | Transaction manager/Session/query; database có thể có statement timeout |
-| Shutdown/grace period | Chờ request đang xử lý và trả lại connection | HTTP server, orchestrator, pool lifecycle |
+| Connection acquisition timeout | Waiting indefinitely when pool is exhausted or cannot supply a connection | Pool, e.g., HikariCP `connectionTimeout` |
+| Connection/login timeout | Hanging during TCP handshake or DB login | JDBC driver, network, and/or DataSource |
+| Socket/read timeout | Unresponsive DB statement or socket read | JDBC driver parameters, coordinated with query timeout |
+| Validation timeout | Checking whether a pooled connection is alive | Pool/JDBC validation |
+| Transaction/query timeout | Runaway business operation or SQL | Transaction manager/Session/query; DB may enforce statement timeout |
+| Shutdown/grace period | Waiting for active requests to finish and return connections | HTTP server, orchestrator, pool lifecycle |
 
-Không đặt tất cả timeout bằng một giá trị tùy ý. Ví dụ pool timeout chỉ giới hạn thời gian **chờ mượn connection**, không tự giới hạn thời gian query đã bắt đầu chạy. Phải chọn các giá trị dựa trên SLO, độ trễ và chính sách retry của ứng dụng.
+Do not set every timeout to the same arbitrary number. For instance, pool acquisition timeout caps **waiting to borrow a connection**, not how long an already-started query runs. Choose values based on SLOs, latencies, and application retry policies.
 
-Pool size cũng là một tài nguyên cần quản lý: nếu có 20 instance, mỗi instance cho phép 30 connections, tổng nhu cầu lý thuyết có thể lên tới 600 connections, chưa kể migration, admin và các dịch vụ khác. Pool quá lớn dễ đẩy database tới giới hạn connection và làm lỗi startup lan rộng khi nhiều instance cùng được triển khai.
+Pool size is also a bounded resource: if 20 instances each allow 30 connections, theoretical peak demand hits 600 connections—excluding migrations, admin sessions, and other services. Oversized pools push databases toward connection limits and trigger cascading startup failures during multi-instance rollouts.
 
-## 4. Quyền sở hữu tài nguyên trong một lần bootstrap
+## 4. Resource Ownership During Bootstrap
 
-Các thành phần Hibernate liên quan:
+Hibernate components involved:
 
-| Tài nguyên | Người tạo thường gặp | Ai đóng? | Điều cần nhớ khi lỗi |
+| Resource | Typical Creator | Who Closes? | What to Remember on Failure |
 |---|---|---|---|
-| `StandardServiceRegistry` | Code Hibernate bootstrap | Khi xây factory thành công: vòng đời gắn với Hibernate/SessionFactory; nếu thất bại trước đó: code bootstrap dọn registry | Không bỏ quên registry tạo dở |
-| `SessionFactory` | Application root hoặc framework | Owner của factory: application lifecycle hoặc container | Đóng khi shutdown hoặc khi bước init kế tiếp thất bại |
-| `DataSource`/Hikari pool | Ứng dụng tự tạo hoặc dependency injection framework | **Ai sở hữu pool thì đóng pool** | Hibernate không mặc nhiên sở hữu pool được inject từ bên ngoài |
-| `Session` | Mỗi nghiệp vụ hoặc framework transaction manager | Người mở session hoặc framework | Try-with-resources đối với session tự quản lý |
-| `Transaction` | Business/transaction manager | Người tạo phải commit hoặc rollback dứt điểm | `Session.close()` không thay cho rollback |
-| JDBC `Connection` lấy từ pool | Pool phát cho session hoặc code JDBC | Trả qua `close()`/framework quản lý | Đóng logical connection thường là **trả về pool**, không phải đóng socket vật lý |
+| `StandardServiceRegistry` | Hibernate bootstrap code | Once factory succeeds: lifecycle tied to Hibernate/`SessionFactory`; if earlier steps fail: bootstrap code destroys registry | Do not leak partially constructed registries |
+| `SessionFactory` | Application root or framework | Factory owner: application lifecycle or container | Close at shutdown or if a subsequent init step fails |
+| `DataSource`/Hikari pool | Application or DI framework | **Whoever owns the pool closes the pool** | Hibernate does not automatically own an externally injected pool |
+| `Session` | Per-operation code or framework transaction manager | Opener or framework | Use `try-with-resources` for manually managed sessions |
+| `Transaction` | Business code/transaction manager | Creator must explicitly commit or roll back | `Session.close()` does not substitute for rollback |
+| Pooled JDBC `Connection` | Pool supplying session or JDBC code | Returned via `close()` / framework | Closing a logical connection usually **returns it to the pool**, not closing the socket |
 
-**Quy tắc một owner:** nếu Spring Boot đã tạo và quản lý `DataSource`/`EntityManagerFactory` thì code nghiệp vụ không gọi `dataSource.close()` hay `sessionFactory.close()` khi xử lý request. Ngược lại, ứng dụng Java SE tự xây pool và factory phải tự đóng cả hai khi dừng. Đừng đóng tài nguyên dùng chung ngay sau khi tạo vì tất cả request sau đó sẽ thất bại.
+**Single-owner rule:** if Spring Boot created and manages `DataSource`/`EntityManagerFactory`, business code must never call `dataSource.close()` or `sessionFactory.close()` during request handling. Conversely, a Java SE application creating its own pool and factory must close both on exit. Never close shared resources immediately after creation, or every subsequent request fails.
 
-Sự khác nhau giữa vòng đời startup và request:
+Contrast between startup lifecycle and request lifecycle:
 
 ```text
-Toàn bộ tiến trình:
+Entire process:
 ┌────────────────────────── SessionFactory ─────────────────────────┐
 │                                                                   │
 │ ┌──────────────────── DataSource / pool ────────────────────────┐  │
@@ -178,24 +178,24 @@ Toàn bộ tiến trình:
 │ │                                                               │  │
 │ └───────────────────────────────────────────────────────────────┘  │
 └───────────────────────────────────────────────────────────────────┘
-          Shutdown: dừng workload → factory.close → pool.close
+          Shutdown: stop workload → factory.close → pool.close
 ```
 
-`SessionFactory` có khả năng chia sẻ giữa các luồng; `Session` không thread-safe. Đừng tạo `SessionFactory` mỗi request, đừng lưu một `Session` vào singleton, và đừng đưa `Session` ra khỏi vòng đời sở hữu nó.
+`SessionFactory` is safe to share across threads; `Session` is not thread-safe. Never build a `SessionFactory` per request, never store a `Session` in a singleton, and never let a `Session` escape its owning lifecycle.
 
-## 5. Ví dụ Java thuần: bootstrap có cleanup khi lỗi
+## 5. Plain Java Example: Bootstrap with Failure Cleanup
 
-Ví dụ sau dùng **Hibernate ORM với `jakarta.persistence`**, PostgreSQL JDBC và HikariCP; đây là kiểu tự quản lý *resource-local*. Giả sử dependencies tương thích đã được thêm và bảng `books(id BIGINT PRIMARY KEY)` đã tồn tại. Trong project thực tế, schema được quản lý bởi migration thay vì để Hibernate tự tạo khi khởi động.
+The following example uses **Hibernate ORM with `jakarta.persistence`**, PostgreSQL JDBC, and HikariCP in a *resource-local* self-managed setup. Assume compatible dependencies are present and table `books(id BIGINT PRIMARY KEY)` already exists. In real projects, schemas are managed by migrations rather than having Hibernate create them at startup.
 
-Cấu hình cần inject vào process:
+Configuration injected into the process:
 
 ```text
 DB_JDBC_URL=jdbc:postgresql://localhost:5432/library
 DB_USERNAME=library_app
-DB_PASSWORD=(cung cấp qua cơ chế secret của môi trường)
+DB_PASSWORD=(supplied by the environment's secret mechanism)
 ```
 
-Với PostgreSQL production, bổ sung TLS và chính sách timeout thích hợp vào cấu hình JDBC driver/DataSource. Các tên biến ở trên chỉ là contract của ví dụ, có thể thay bằng cơ chế configuration binding của project.
+For production PostgreSQL, add appropriate TLS and timeout settings to JDBC driver/DataSource config. The variable names above are strictly this example's contract and can be adapted to your project's config binding.
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -225,7 +225,7 @@ public final class HibernateRuntime implements AutoCloseable {
     }
 
     public static HibernateRuntime start() {
-        // Đọc/kiểm tra credential trước khi cấp tài nguyên.
+        // Read/validate credentials before allocating resources.
         String url = requiredEnv("DB_JDBC_URL");
         String username = requiredEnv("DB_USERNAME");
         String password = requiredEnv("DB_PASSWORD");
@@ -247,16 +247,15 @@ public final class HibernateRuntime implements AutoCloseable {
 
             pool = new HikariDataSource(poolConfig);
 
-            // Kiểm tra explicit rằng tại thời điểm startup
-            // có thể mượn một connection hợp lệ.
+            // Explicitly verify at startup that a valid connection can be borrowed.
             try (Connection connection = pool.getConnection()) {
                 if (!connection.isValid(3)) {
                     throw new IllegalStateException(
-                            "Không xác nhận được kết nối database");
+                            "Unable to verify database connection");
                 }
             } catch (SQLException ex) {
                 throw new IllegalStateException(
-                        "Không xác nhận được kết nối database", ex);
+                        "Unable to verify database connection", ex);
             }
 
             registry = new StandardServiceRegistryBuilder()
@@ -270,11 +269,11 @@ public final class HibernateRuntime implements AutoCloseable {
                     .buildMetadata()
                     .buildSessionFactory();
 
-            // Chuyển quyền sở hữu tài nguyên sang HibernateRuntime.
-            // Registry ở trạng thái thành công thuộc vòng đời factory.
+            // Transfer resource ownership to HibernateRuntime.
+            // On success, registry lifecycle belongs to factory.
             return new HibernateRuntime(factory, pool);
         } catch (RuntimeException | Error startupFailure) {
-            // Chỉ dọn phần đã tạo được; ưu tiên giữ nguyên lỗi gốc.
+            // Clean up only already-created resources; preserve original failure.
             try {
                 if (factory != null) {
                     factory.close();
@@ -300,7 +299,7 @@ public final class HibernateRuntime implements AutoCloseable {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu cấu hình bắt buộc: " + key);
+                    "Missing required configuration: " + key);
         }
         return value;
     }
@@ -342,82 +341,82 @@ public final class HibernateRuntime implements AutoCloseable {
 }
 ```
 
-Ở đây `HibernateRuntime` là **owner** của `SessionFactory` và Hikari pool do chính nó tạo. Nếu `pool` đã mở nhưng metadata mapping thất bại, nhánh `catch` sẽ dọn registry rồi đóng pool. Nếu factory đã hình thành nhưng bước sau gặp lỗi, nhánh dọn dẹp đóng factory trước khi đóng pool. Dùng `addSuppressed()` giúp giữ **lỗi khởi động ban đầu** làm nguyên nhân chính ngay cả khi quá trình giải phóng tài nguyên cũng lỗi.
+Here `HibernateRuntime` is the **owner** of both `SessionFactory` and the Hikari pool it created. If `pool` opened successfully yet metadata mapping fails, the `catch` block destroys the registry and closes the pool. If the factory already built and a later step fails, cleanup closes the factory before closing the pool. Using `addSuppressed()` preserves the **initial startup failure** as the primary exception even if cleanup itself throws.
 
-Một cách sử dụng ở application root:
+Usage at the application root:
 
 ```java
 public static void main(String[] args) {
     try (HibernateRuntime runtime = HibernateRuntime.start()) {
-        // Bắt đầu các thành phần ứng dụng cần SessionFactory.
-        // Khi dừng, đảm bảo các request/worker đã kết thúc
-        // trước khi thoát khối try để đóng tài nguyên.
+        // Start application components requiring SessionFactory.
+        // On shutdown, ensure all requests/workers have finished
+        // before exiting the try block to close resources.
         runApplication(runtime.sessionFactory());
     }
 }
 ```
 
-`runApplication(...)` là hàm minh họa cho vòng đời service do ứng dụng triển khai. Với HTTP server chạy bất đồng bộ, cần cơ chế shutdown signal/graceful stop để hàm không trả về ngay khi vừa khởi động server; nếu trả về ngay thì `try-with-resources` sẽ đóng Hibernate quá sớm.
+`runApplication(...)` is an illustrative method for the application's service lifecycle. With an asynchronous HTTP server, use shutdown signals / graceful stop so `runApplication(...)` does not return immediately upon starting the server; returning immediately would cause `try-with-resources` to close Hibernate prematurely.
 
-### Vì sao không để Hibernate tự tạo connection bằng DriverManager trong production?
+### Why Not Let Hibernate Create Connections via DriverManager in Production?
 
-Hibernate có cơ chế kết nối JDBC tích hợp để bootstrap đơn giản; nó hữu ích cho bài học và phát triển cục bộ. Nhưng với workload nhiều request, nên ưu tiên `DataSource`/connection pool được cấu hình, giám sát và sở hữu rõ ràng, thường do framework hoặc infrastructure layer cung cấp. Pool hỗ trợ tái sử dụng kết nối, giới hạn lượng connection, validation và metrics. Hibernate không thay thế các trách nhiệm vận hành này.
+Hibernate includes a built-in JDBC connection mechanism for simple bootstrapping; it works well for lessons and local development. For multi-request workloads, prefer a properly configured, monitored, and owned `DataSource`/connection pool, typically provided by a framework or infrastructure layer. A pool handles connection reuse, connection caps, validation, and metrics. Hibernate does not replace these operational responsibilities.
 
-### Thứ tự tạo và thứ tự đóng
+### Creation Order and Closing Order
 
-Một nguyên tắc tổng quát: **tạo theo thứ tự phụ thuộc, đóng theo thứ tự ngược lại**. Factory sử dụng pool nên đóng factory trước khi đóng pool. Database migration hoặc HTTP server cũng có vị trí riêng trong chuỗi: migration hoàn thành trước khi Hibernate validate, HTTP server chỉ nhận traffic sau khi dependencies cốt lõi sẵn sàng. Trong quá trình shutdown, dừng nhận việc mới trước rồi mới đóng các tài nguyên được việc đó sử dụng.
+A general rule: **create in dependency order, close in reverse order**. Because the factory depends on the pool, close the factory before closing the pool. Database migrations and the HTTP server also have explicit ordering: migrations complete before Hibernate validates, and the HTTP server accepts traffic only after core dependencies are ready. During shutdown, stop accepting new work first, then close the resources those tasks used.
 
-## 6. Failure path là một phần bắt buộc của bootstrap
+## 6. Failure Paths Are a Mandatory Part of Bootstrap
 
-Viết code “happy path” mà không có cleanup dễ khiến lỗi thứ cấp làm hệ thống khó chẩn đoán. Ví dụ:
+Writing "happy path" startup code without cleanup lets secondary errors obscure root causes. For example:
 
 ```java
-// Mẫu thiếu xử lý lỗi, chỉ nhằm minh họa vấn đề:
+// Incomplete error handling, solely illustrating the problem:
 HikariDataSource pool = new HikariDataSource(config);
-SessionFactory factory = createFactory(pool); // Có thể throw
-startServer(factory);                         // Có thể throw
+SessionFactory factory = createFactory(pool); // May throw
+startServer(factory);                         // May throw
 ```
 
-Nếu `createFactory(pool)` ném lỗi, pool đã tạo có thể còn threads/connections. Nếu `startServer(factory)` ném lỗi, factory và pool cùng cần đóng. Cần bao ranh giới sở hữu **toàn bộ** chuỗi startup trong một lớp lifecycle hoặc try/finally phù hợp.
+If `createFactory(pool)` throws, the created pool may leave threads/connections dangling. If `startServer(factory)` throws, both factory and pool must be closed. Wrap ownership of the **entire** startup chain inside a lifecycle class or proper try/finally blocks.
 
-### Các tình huống có thể xảy ra
+### Possible Failure Points
 
-| Điểm thất bại | Những gì đã tạo? | Hành động |
+| Failure Point | What Was Created? | Action |
 |---|---|---|
-| Thiếu biến môi trường/secret | Chưa có pool | Báo tên cấu hình thiếu; không khởi tạo tiếp |
-| Hikari config sai | Pool chưa tạo thành công | Giữ lỗi cấu hình; không cố mở Hibernate |
-| Authentication DB thất bại | Pool có thể đã khởi tạo một phần | Đóng pool nếu đã tạo; kiểm tra danh tính/secret |
-| Network timeout hoặc DNS không phân giải | Có thể đã có pool/service nền | Dọn pool; phân loại lỗi phụ thuộc hạ tầng |
-| JDBC driver hoặc dialect không tương thích | Registry hoặc pool có thể đã tạo | Dọn registry/factory và pool; sửa dependency/config |
-| Mapping entity trùng, sai kiểu hoặc thiếu identifier | Registry/metadata tạo dở | Destroy registry; không cho ứng dụng ready |
-| Schema validation thất bại | Pool/registry đã tạo, factory có thể chưa xong | Dọn tài nguyên; xử lý migration/schema |
-| HTTP server/startup hook thất bại sau khi Hibernate ready | Factory và pool đã tạo | Dừng các thành phần đã start, đóng factory, pool |
+| Missing environment variable/secret | No pool yet | Report missing key name; abort initialization |
+| Invalid Hikari config | Pool not created | Surface config error; do not start Hibernate |
+| DB authentication failure | Pool may be partially initialized | Close pool if created; verify identity/secret |
+| Network timeout or unresolvable DNS | Background pool/services may exist | Clean up pool; classify as infrastructure failure |
+| Incompatible JDBC driver or dialect | Registry or pool may exist | Destroy registry/factory and pool; fix dependencies/config |
+| Duplicate, mistyped, or ID-less entity mapping | Partial registry/metadata | Destroy registry; prevent application readiness |
+| Schema validation failure | Pool/registry exist, factory incomplete | Clean up resources; fix migrations/schema |
+| HTTP server/startup hook fails after Hibernate ready | Factory and pool exist | Stop started components, close factory, close pool |
 
-Nguyên tắc xử lý: giữ nguyên exception gốc để vận hành có thể tìm root cause, nhưng **không đưa nguyên văn stack trace chứa bí mật** vào HTTP response hoặc màn hình người dùng. Sổ log nội bộ cần giới hạn quyền xem và có chính sách che cấu hình nhạy cảm.
+Handling rule: preserve the original exception so operations can trace the root cause, yet **never echo raw stack traces containing secrets** into HTTP responses or user UIs. Internal logs must enforce access controls and sensitive-value redaction.
 
-### Không được xem “đã tạo factory” là bảo đảm DB luôn sẵn sàng
+### Never Treat "Factory Built" as Proof the DB Is Always Ready
 
-Một số kiểu khởi tạo có thể trì hoãn việc mượn connection hoặc bỏ qua bước kiểm tra schema. Khi đó ứng dụng có thể dựng xong factory dù database đang không khả dụng, rồi request đầu tiên mới nổ lỗi. Nếu yêu cầu của hệ thống là *fail fast* khi DB không kết nối được, cần thiết kế **explicit health/connectivity check** và schema validation như trong ví dụ, thay vì suy luận chỉ từ sự tồn tại của `SessionFactory`. Ngay cả khi check thành công lúc startup, kết nối vẫn có thể mất về sau; runtime health và retry của nghiệp vụ là mối quan tâm riêng.
+Some initialization modes defer borrowing connections or skip schema validation. An application might build a factory while the database is unavailable, only failing on the first request. When a system requires *fail-fast* startup if the DB is unreachable, implement **explicit connectivity/health checks** and schema validation as shown in the example rather than inferring readiness solely from `SessionFactory` creation. Even when startup checks pass, connectivity can drop later; runtime health checks and business retries are separate concerns.
 
-## 7. Nhận diện và phân loại lỗi khởi động
+## 7. Identifying and Classifying Startup Errors
 
-Các exception thực tế khác nhau giữa Hibernate, JDBC driver, database và framework; vì vậy nên phân loại theo **nguyên nhân** thay vì chỉ khớp tên exception.
+Actual exceptions vary across Hibernate, JDBC drivers, databases, and frameworks; classify by **root cause** rather than matching exception class names alone.
 
-| Nhóm lỗi | Triệu chứng | Điều cần kiểm tra |
+| Error Category | Symptoms | What to Inspect |
 |---|---|---|
-| Config/secret missing | `IllegalStateException` khi đọc config; null/empty password | Biến bắt buộc, inject secret, tên key, quyền đọc secret |
-| Authentication/authorization | SQLState liên quan login/permission, thông báo authentication failed | Username, password, secret version, quyền CONNECT/USAGE/DML |
-| Network/DB availability | Connection refused, DNS error, timeout, pool init failure | Host/port, network policy, service endpoint, DB đã khởi động chưa |
+| Config/secret missing | `IllegalStateException` reading config; null/empty password | Required variables, secret injection, key names, secret read permissions |
+| Authentication/authorization | Login/permission SQLState, authentication failed messages | Username, password, secret version, CONNECT/USAGE/DML privileges |
+| Network/DB availability | Connection refused, DNS error, timeout, pool init failure | Host/port, network policies, service endpoint, DB running status |
 | TLS/certificate | Handshake failure, hostname mismatch, certificate path error | CA, trust store, hostname, expiry, TLS mode |
-| Hibernate mapping | MappingException/AnnotationException hoặc lỗi metadata | `@Entity`, `@Id`, association, type, dialect, package scan |
-| Schema mismatch | Schema validation failure, thiếu table/column/sequence | Chạy đúng migration, schema/search_path, quyền metadata |
+| Hibernate mapping | `MappingException`/`AnnotationException` or metadata errors | `@Entity`, `@Id`, associations, types, dialect, package scan |
+| Schema mismatch | Schema validation failure, missing table/column/sequence | Run right migrations, schema/`search_path`, metadata privileges |
 | Driver/dependency | Driver not found, `NoClassDefFoundError`, incompatibility | JDBC driver, Hibernate/Jakarta versions, classpath |
-| Resource exhaustion | DB “too many connections”, pool timeout, out of file descriptors | Tổng pool size, số instance, leak, capacity |
-| Database state | DB đang restart, read-only, maintenance, failover | Readiness của DB, khả năng ghi và cơ chế chuyển đổi |
+| Resource exhaustion | DB "too many connections", pool timeout, out of file descriptors | Total pool sizes, instance count, leaks, capacity |
+| Database state | DB restarting, read-only, maintenance, failover | DB readiness, writeability, failover mechanisms |
 
-JDBC `SQLException` có `getSQLState()` và `getErrorCode()` giúp chuẩn hóa chẩn đoán. Với PostgreSQL, các nhóm SQLState thường tham khảo gồm `08xxx` (connection exception), `28xxx` (authorization specification), `42xxx` (syntax/access rule violation) và mã cụ thể cho database không tồn tại. Mã cần tra theo **driver và database thực tế**; đừng xây logic retry dựa trên một chuỗi thông báo tiếng Anh vốn có thể thay đổi.
+JDBC `SQLException` exposes `getSQLState()` and `getErrorCode()` for standardized diagnostics. In PostgreSQL, commonly referenced SQLState classes include `08xxx` (connection exception), `28xxx` (invalid authorization specification), `42xxx` (syntax/access rule violation), and specific codes for missing databases. Look up codes for your **actual driver and database**; never build retry logic around English error text that may change.
 
-Ví dụ trích xuất SQLState từ chuỗi nguyên nhân:
+Example extracting SQLState from a cause chain:
 
 ```java
 import java.sql.SQLException;
@@ -434,9 +433,9 @@ static String findSqlState(Throwable problem) {
 }
 ```
 
-Ở production, exception chain có thể chứa các `SQLException` bổ sung (`getNextException()`), nên hệ thống chẩn đoán chuyên dụng cần đọc chúng nếu có. Khi phát log, ưu tiên metadata an toàn như failure category, SQLState, elapsed time, DB alias (không chứa secret) và correlation ID. Hạn chế in toàn bộ URL/secret payload. Không tự động gửi password vào telemetry hoặc error reporting.
+In production, exception chains may also hold linked exceptions (`getNextException()`), so dedicated diagnostics should traverse them if present. When logging, emit safe metadata such as failure category, SQLState, elapsed time, DB alias (without secrets), and correlation ID. Avoid printing full URLs/secret payloads. Never forward passwords automatically into telemetry or error trackers.
 
-### Ví dụ thông điệp log an toàn hơn
+### Safer Log Message Examples
 
 ```text
 ERROR startup.database category=AUTHENTICATION
@@ -450,80 +449,80 @@ ERROR startup.hibernate category=SCHEMA_VALIDATION
       message="Schema differs from Hibernate mapping; check migrations"
 ```
 
-Ví dụ trên là **định dạng log minh họa**. Mã `28P01` của PostgreSQL tương ứng tình huống password authentication failed; không phải mọi database đều có mã này. Thông điệp nên được ghi vào kênh vận hành có phân quyền, tránh phản chiếu trực tiếp chi tiết nhạy cảm tới client.
+The examples above are **illustrative log formats**. PostgreSQL code `28P01` indicates password authentication failure; not every database uses this code. Emit logs to access-controlled operational channels and never reflect sensitive details directly to clients.
 
-## 8. Cách phản ứng với lỗi: fail fast, retry có giới hạn và readiness
+## 8. Responding to Errors: Fail Fast, Bounded Retries, and Readiness
 
-Không phải mọi lỗi cần cùng một chính sách.
+Not every failure calls for the same policy.
 
-**Lỗi gần như chắc chắn cần sửa cấu hình** như thiếu secret, mật khẩu sai, mapping invalid, thiếu driver, schema chưa đúng version hoặc thiếu quyền bắt buộc không nên retry liên tục trong cùng một process. Retry không sửa được sai cấu hình; nó chỉ tạo thêm log, connection attempts và có thể gây lock tài khoản.
+**Errors that almost certainly require fixing configuration**—such as missing secrets, wrong passwords, invalid mappings, missing drivers, mismatched schema versions, or missing required privileges—should not be retried repeatedly inside the same process. Retrying cannot fix misconfiguration; it merely floods logs, hammers connections, and can lock out accounts.
 
-**Lỗi tạm thời** như DB chưa sẵn sàng lúc deploy, một lần DNS failure hoặc một giai đoạn failover có thể được xử lý bằng:
+**Transient errors** such as a database still starting during deployment, a brief DNS glitch, or failover windows can be handled with:
 
-- Một số lần thử lại **có giới hạn** với backoff và jitter ở tầng khởi động hoặc do orchestration platform khởi động lại workload.
-- Timeout rõ ràng cho mỗi lần thử; tránh treo startup vô thời hạn.
-- Giới hạn tổng thời gian retry phù hợp với startup budget và rollout.
-- Chỉ retry những trường hợp được nhận diện là transient; logging có cấu trúc để biết số lần và thời gian.
+- **Bounded** retries with exponential backoff and jitter at startup, or letting the orchestrator restart the workload.
+- Explicit per-attempt timeouts; avoid hanging startup indefinitely.
+- Total retry budget aligned with startup timeouts and rollout windows.
+- Retrying only recognized transient cases; structured logging recording attempt counts and durations.
 
-Không retry vô hạn mọi `HibernateException` vì phần lớn lỗi mapping/schema không tự biến mất. Cũng không nên để hàng trăm instance cùng retry đồng thời với khoảng cách cố định 100 ms: chúng có thể làm tăng tải vào database đúng lúc nó đang hồi phục.
+Never infinitely retry every `HibernateException`, as most mapping/schema errors never resolve on their own. Nor should hundreds of instances retry simultaneously on a fixed 100 ms interval: that creates a thundering herd against a recovering database.
 
-### Readiness và liveness
+### Readiness and Liveness
 
-- **Readiness** cho biết instance đã đủ điều kiện nhận request. Nếu database là dependency bắt buộc, chỉ đánh dấu ready sau khi bootstrap Hibernate và kiểm tra điều kiện cần thiết.
-- **Liveness** cho biết process còn hoạt động và cần được khởi động lại hay không. Không nên khiến một sự cố database ngắn lập tức biến mọi liveness probe thành thất bại và tạo vòng khởi động lại dây chuyền.
-- **Startup probe** (nếu nền tảng hỗ trợ) cho phép ứng dụng có thời gian bootstrap/migration hợp lý trước khi liveness bắt đầu được áp dụng.
+- **Readiness** indicates whether an instance is eligible to receive traffic. If the database is a mandatory dependency, mark ready only after Hibernate bootstrap and required checks pass.
+- **Liveness** indicates whether the process is healthy or needs restarting. Do not let a brief database outage immediately fail every liveness probe and trigger cascading restart loops.
+- **Startup probe** (where supported by the platform) gives the application sufficient time to bootstrap/migrate before liveness probes begin.
 
-Sau startup, readiness có thể giảm khi phụ thuộc không còn hoạt động; tuy nhiên health-check phải có timeout, tần suất hợp lý, tránh tạo truy vấn tốn kém. Việc ứng dụng mất kết nối DB trong lúc đang chạy không thể khắc phục chỉ bằng kiểm tra connection tại thời điểm bootstrap.
+Post-startup, readiness may drop if a critical dependency fails; however, health checks must enforce timeouts and reasonable intervals while avoiding expensive queries. Dropping DB connectivity mid-run cannot be prevented by startup checks alone.
 
-### Schema migration và trình tự khởi động
+### Schema Migrations and Startup Ordering
 
-Một chuỗi thường gặp:
+A common sequence:
 
 ```text
-Lấy cấu hình/credentials
+Load configuration/credentials
         ↓
-Kiểm tra DB connectivity
+Verify DB connectivity
         ↓
-Chạy migration (Flyway/Liquibase hoặc quy trình deploy riêng)
+Run migrations (Flyway/Liquibase or separate deploy step)
         ↓
-Khởi tạo Hibernate với hbm2ddl.auto=validate
+Initialize Hibernate with hbm2ddl.auto=validate
         ↓
-Kiểm tra health → sẵn sàng nhận traffic
+Check health → ready for traffic
 ```
 
-Không tùy tiện dùng `hibernate.hbm2ddl.auto=create` hay `create-drop` ở production vì có thể xóa/tạo lại bảng và dữ liệu. Khi nhiều instance cùng khởi động, migration nên được phối hợp để tránh chạy song song không kiểm soát. Nếu migration nằm trong job độc lập, application chỉ cần chờ schema đạt đúng version rồi validate.
+Never casually set `hibernate.hbm2ddl.auto=create` or `create-drop` in production, as that can drop and recreate tables and wipe data. When multiple instances start concurrently, coordinate migrations to avoid uncontrolled parallel execution. If migrations run in a separate job, application instances simply wait for the expected schema version and validate.
 
-## 9. Xoay vòng credentials khi ứng dụng đang hoạt động
+## 9. Rotating Credentials While the Application Is Running
 
-Secret không cố định mãi. Thay đổi password ở secret manager **không bảo đảm** một `HikariDataSource` đã chạy tự động dùng password mới. Pool có thể vẫn giữ thông tin đăng nhập đã nhận khi khởi tạo; connection đang mở có thể tiếp tục hoạt động hoặc bị database đóng, tùy chính sách server.
+Secrets do not live forever. Updating a password in a secret manager **does not guarantee** an already-running `HikariDataSource` picks up the new password automatically. The pool may retain credentials passed at creation; existing open connections may keep running or be closed by the database depending on server policy.
 
-Một quy trình thay đổi an toàn cần xem xét:
+A safe rotation workflow considers:
 
-1. Phát hành credentials mới, phân phối đến workload theo cơ chế được hỗ trợ; nếu có thể, tạo khoảng thời gian credential cũ và mới cùng hợp lệ.
-2. Đảm bảo pool **mở connection mới bằng thông tin mới**: qua API rotate credential được pool/driver hỗ trợ hoặc tạo pool và factory thay thế, tùy kiến trúc.
-3. Đưa workload mới vào trạng thái ready, chuyển lưu lượng, chờ transaction đang chạy hoàn tất.
-4. Đóng factory/pool cũ theo đúng ownership, thu hồi credentials cũ và xác minh không còn kết nối dùng secret đã bị thu hồi.
+1. Issue new credentials and distribute them to workloads via supported mechanisms; if possible, allow an overlap window where both old and new credentials are valid.
+2. Ensure the pool **opens new connections using new credentials**: via credential-rotation APIs supported by the pool/driver or by spinning up a replacement pool and factory per architecture.
+3. Mark the new workload ready, shift traffic, and let in-flight transactions complete.
+4. Close the old factory/pool according to ownership, revoke old credentials, and verify no connections remain using the revoked secret.
 
-Nếu dùng token ngắn hạn hoặc IAM database auth, credential acquisition cần tương thích với thời hạn sống của token và cơ chế tạo connection mới; dùng một token được lấy đúng một lần rồi giữ vô hạn trong cấu hình pool thường không đáp ứng được mục tiêu xoay vòng.
+With short-lived tokens or IAM database auth, credential acquisition must match token lifetimes and new-connection creation; fetching a token once at startup and caching it forever in pool config breaks rotation.
 
-Không ghi password mới ra log để “xác minh cấu hình”; dùng số phiên bản secret, định danh môi trường hoặc phép kiểm tra kết nối có giới hạn quyền để đối chiếu. Không lưu một bản “fallback password” hard-coded trong code để vượt qua trường hợp secret store tạm lỗi.
+Never log new passwords to "verify configuration"; cross-check secret version IDs, environment identifiers, or low-privilege connection checks. Never keep a hard-coded "fallback password" in code in case the secret store hiccups.
 
-## 10. Khác biệt khi dùng Spring Boot hoặc container quản lý
+## 10. Differences Under Spring Boot or Managed Containers
 
-Với Spring Boot/JPA, ứng dụng thường khai báo connection settings và để container tạo `DataSource`, `EntityManagerFactory` cùng transaction manager. Các property thông dụng:
+With Spring Boot/JPA, applications normally declare connection settings and let the container create `DataSource`, `EntityManagerFactory`, and the transaction manager. Typical properties:
 
 ```properties
-# Ví dụ tên biến ở môi trường được Spring bind vào các property:
+# Example environment variables bound by Spring to properties:
 spring.datasource.url=jdbc:postgresql://db.internal:5432/library
 spring.datasource.username=library_app
-spring.datasource.password=(inject từ secret, không commit giá trị thực)
+spring.datasource.password=(injected from secret, never commit real value)
 
 spring.jpa.hibernate.ddl-auto=validate
 spring.datasource.hikari.maximum-pool-size=8
 spring.datasource.hikari.connection-timeout=5000
 ```
 
-Trong Spring, cách tốt hơn là để giá trị password đến từ environment/config binding của nền tảng triển khai, không lưu trong file `application.properties` được commit. Ví dụ deployment có thể inject:
+In Spring, supply the password via the deployment platform's environment/config binding rather than storing it in a committed `application.properties` file. For instance, deployment can inject:
 
 ```text
 SPRING_DATASOURCE_URL
@@ -531,9 +530,9 @@ SPRING_DATASOURCE_USERNAME
 SPRING_DATASOURCE_PASSWORD
 ```
 
-Các biến trên minh họa convention environment của Spring Boot. Trong cấu hình nâng cao, secret manager integration hoặc Kubernetes Secret mount có thể cấp giá trị bằng cách khác.
+These names illustrate Spring Boot's environment-binding convention. Advanced setups may use secret manager integrations or Kubernetes Secret mounts instead.
 
-Ví dụ service sử dụng persistence context do Spring quản lý:
+Example service using a Spring-managed persistence context:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -553,55 +552,55 @@ public class BookLookupService {
 }
 ```
 
-Ở đây `@Transactional`, `EntityManager`/Hibernate `Session` và connection participation do Spring transaction manager phối hợp. Code trong service **không gọi** `entityManager.close()`, `sessionFactory.close()` hoặc tự đóng pool. Những tài nguyên thuộc Spring ApplicationContext được đóng khi context shutdown; nếu application startup lỗi, Spring cũng có cơ chế dọn bean đã khởi tạo theo lifecycle. Muốn thêm resource tự tạo ngoài context, cần đăng ký đúng destroy callback/`AutoCloseable` hoặc `@PreDestroy`, không chỉ dựa vào garbage collector.
+Here `@Transactional`, `EntityManager`/Hibernate `Session`, and connection participation are coordinated by Spring's transaction manager. Service code **must not call** `entityManager.close()`, `sessionFactory.close()`, or manually close the pool. Resources owned by Spring's `ApplicationContext` are closed on context shutdown; if application startup fails, Spring also cleans up initialized beans per its lifecycle. For custom resources created outside the context, register proper destroy callbacks/`AutoCloseable` or `@PreDestroy` instead of relying on garbage collection.
 
-Một số lỗi khởi động Spring Boot sẽ xuất hiện bên ngoài như `BeanCreationException` hoặc lỗi khởi tạo `entityManagerFactory`; cần lần theo root cause (DataSource/JDBC, mapping, migration, permissions) thay vì sửa thông điệp lớp bao ngoài. Không tăng retry hoặc tắt schema validation khi chưa hiểu nguyên nhân.
+Some Spring Boot startup failures surface externally as `BeanCreationException` or `entityManagerFactory` initialization errors; trace down to the root cause (DataSource/JDBC, mapping, migration, permissions) instead of treating the outer wrapper message. Do not blindly add retries or disable schema validation before understanding the cause.
 
-Nếu dùng Hibernate native trực tiếp trong Spring, tránh đồng thời tạo một `SessionFactory` riêng trong controller/service khi đã có factory do context quản lý. Hai factory không chỉ tốn tài nguyên; chúng còn có persistence context/cache/config có thể khác nhau và làm khó transaction consistency.
+If using native Hibernate directly inside Spring, avoid creating an extra `SessionFactory` inside a controller/service when a context-managed factory already exists. Two factories waste resources and introduce divergent persistence contexts/caches/configs that complicate transaction consistency.
 
-## 11. Shutdown đúng cách để tránh mất việc và leak kết nối
+## 11. Graceful Shutdown to Prevent Lost Work and Connection Leaks
 
-Khi process nhận tín hiệu dừng, thứ tự shutdown quan trọng không kém startup:
+When a process receives a termination signal, shutdown ordering matters as much as startup:
 
 ```text
-Nhận SIGTERM / sự kiện dừng
+Receive SIGTERM / stop event
         │
         ▼
-Đánh dấu not ready, dừng nhận request / message mới
+Mark not ready, stop accepting new requests / messages
         │
         ▼
-Chờ request và transaction đang chạy kết thúc
+Wait for in-flight requests and transactions to finish
         │
-        ├── thành công → commit
-        └── thất bại/hủy → rollback
+        ├── success → commit
+        └── failure/timeout → rollback
         ▼
-Đóng consumer, scheduler, session tự quản lý
+Stop consumers, schedulers, manually managed sessions
         │
         ▼
 SessionFactory.close()
         │
         ▼
-DataSource / pool.close() nếu ứng dụng sở hữu
+DataSource / pool.close() if application-owned
         │
         ▼
-Process thoát
+Process exits
 ```
 
-Các dấu hiệu một tài nguyên không được đóng đúng:
+Signs a resource is not closing cleanly:
 
-- Sau một lần restart mềm hoặc context refresh, số connection trong database tăng dần.
-- Thread của pool còn hoạt động dù module đã dừng.
-- Một instance không nhận traffic nhưng vẫn giữ nhiều connection idle.
-- Lỗi “too many connections” xuất hiện nhanh hơn mỗi lần deploy.
-- Shutdown không kết thúc vì background worker còn dùng session hoặc pool.
+- After soft restarts or context refreshes, open database connection counts climb steadily.
+- Pool threads stay alive even after the module stops.
+- An idle instance with zero traffic holds many idle connections.
+- "Too many connections" errors appear sooner after every deployment.
+- Process shutdown hangs because background workers still hold sessions or pool connections.
 
-Thông thường có thể theo dõi Hikari metrics (active, idle, pending, total connections), thời gian acquire connection, lỗi timeout, số transaction chờ và DB connection count. Tránh dùng metric label chứa credential hoặc JDBC URL đầy đủ vì chúng có thể làm lộ cấu hình hoặc tạo cardinality lớn.
+Track Hikari metrics (active, idle, pending, total connections), connection acquisition time, timeouts, queued transactions, and DB connection counts. Avoid metric labels containing credentials or full JDBC URLs, which expose configuration and inflate metric cardinality.
 
-**Lưu ý:** Hibernate đóng `SessionFactory` không tự xác nhận các transaction tùy ý đang chạy trong những thread khác. Nên ngừng cấp công việc mới và chờ/hủy công việc đang chạy theo deadline trước. Session thuộc framework cần để framework đóng; session tự quản lý cần có `try-with-resources` hoặc `finally` ở phạm vi nghiệp vụ.
+**Note:** closing Hibernate's `SessionFactory` does not automatically synchronize arbitrary transactions still running on other threads. Stop dispatching new work and wait for or cancel active work within a deadline first. Framework-owned sessions are closed by the framework; self-managed sessions must use `try-with-resources` or `finally` within the business unit of work.
 
-## 12. Transaction failure khác với startup failure
+## 12. Transaction Failure Differs from Startup Failure
 
-Một lỗi phát sinh trong nghiệp vụ sau khi ứng dụng ready **không nên** khiến code đóng ngay `SessionFactory` toàn ứng dụng:
+A business error occurring after the application is ready **must not** cause code to shut down the application-wide `SessionFactory`:
 
 ```java
 import org.hibernate.Session;
@@ -615,7 +614,7 @@ public static void renameBook(SessionFactory factory,
         try {
             BookEntity book = session.get(BookEntity.class, bookId);
             if (book == null) {
-                throw new IllegalArgumentException("Không tìm thấy sách");
+                throw new IllegalArgumentException("Book not found");
             }
             book.setTitle(title);
             tx.commit();
@@ -633,47 +632,47 @@ public static void renameBook(SessionFactory factory,
 }
 ```
 
-`BookEntity` trong ví dụ nghiệp vụ là entity đã khai báo mapping và có `setTitle()`; tên khác với class `Book` tối giản dùng để diễn giải bootstrap. Sau lỗi Hibernate/JDBC trong transaction, rollback rồi bỏ session đó; một `Session` có thể không còn trạng thái nhất quán để tiếp tục. Factory và pool dùng chung vẫn sống để phục vụ các request khác, trừ khi hệ thống đã quyết định thực hiện graceful shutdown vì lỗi hạ tầng toàn cục.
+`BookEntity` in this business snippet represents an entity with full mapping and `setTitle()`, distinct from the minimal `Book` class used to explain bootstrap. After a Hibernate/JDBC error inside a transaction, roll back and discard that session; a `Session` may no longer be in a consistent state to continue. The shared factory and pool remain alive to serve other requests unless the system intentionally triggers a graceful shutdown due to a global infrastructure failure.
 
-Nếu Hibernate được quản lý bởi Spring, việc rollback/close session cần tuân theo `@Transactional` và transaction manager; không chép nguyên mẫu tự quản lý resource-local vào method của Spring.
+When Hibernate is managed by Spring, rollback and session cleanup follow `@Transactional` and the transaction manager; never copy resource-local management patterns verbatim into Spring methods.
 
-## 13. Các tình huống thực tế để xác định hướng xử lý
+## 13. Real-World Scenarios for Choosing the Right Response
 
-### Tình huống A: Secret chưa được inject
+### Scenario A: Secret Not Injected
 
-Startup báo `Thiếu cấu hình bắt buộc: DB_PASSWORD`. Không nên tự thử password rỗng, password mẫu hay credential của môi trường khác. Giải pháp là sửa deployment/secret mapping, phân quyền đọc secret và khởi động lại. Vì lỗi xảy ra trước khi pool được tạo, không cần dọn factory/pool.
+Startup reports `Missing required configuration: DB_PASSWORD`. Do not try an empty password, sample password, or credentials from another environment. Fix the deployment/secret mapping, verify secret read permissions, and restart. Because the error occurs before creating the pool, no factory/pool cleanup is needed.
 
-### Tình huống B: DB vừa restart, kết nối bị từ chối
+### Scenario B: DB Recently Restarted, Connection Refused
 
-Startup có thể thất bại ở Hikari pool hoặc explicit `getConnection()`. Đóng pool đã tạo, ghi lại nhóm lỗi connection, sau đó retry có giới hạn hoặc để orchestrator restart tùy chính sách. Khi database hồi phục, lần startup sau kiểm tra được kết nối rồi khởi tạo Hibernate.
+Startup may fail inside the Hikari pool or the explicit `getConnection()` check. Close any created pool, log the connection failure category, and then apply bounded retries or let the orchestrator restart per policy. Once the database recovers, the next startup verifies connectivity and initializes Hibernate.
 
-### Tình huống C: Password đúng nhưng Hibernate không thấy bảng
+### Scenario C: Password Valid, Yet Hibernate Cannot Find the Table
 
-Connection thành công, nhưng `validate` báo thiếu bảng `books`. Lỗi có thể do migration chưa chạy, connect nhầm database/schema, search path sai hoặc metadata permissions thiếu. Chẩn đoán theo schema version và privileges; **không** đổi sang `hbm2ddl.auto=create` để “sửa nhanh” môi trường chứa dữ liệu.
+Connection succeeds, yet `validate` reports table `books` is missing. Causes may include unrun migrations, connecting to the wrong database/schema, wrong `search_path`, or missing metadata privileges. Diagnose via schema version and privileges; **never** switch to `hbm2ddl.auto=create` as a "quick fix" in an environment containing data.
 
-### Tình huống D: Mapping entity sai
+### Scenario D: Invalid Entity Mapping
 
-DB hoạt động nhưng `MetadataSources.buildMetadata()` hoặc `buildSessionFactory()` thất bại vì annotation/mapping không hợp lệ. Không retry theo mạng. Sửa mapping hoặc phiên bản thư viện, rồi triển khai lại. Registry và pool đã tạo trước đó phải được giải phóng.
+The DB is healthy, yet `MetadataSources.buildMetadata()` or `buildSessionFactory()` fails due to invalid annotations/mappings. Do not retry over the network. Fix the mapping or library versions and redeploy. Any registry and pool created earlier must be released.
 
-### Tình huống E: Application server lỗi sau khi factory thành công
+### Scenario E: Application Server Fails After Factory Succeeds
 
-Lúc này code cần đóng các thành phần đã khởi tạo, `SessionFactory` và pool theo đúng thứ tự. Chỉ bọc try/catch quanh `buildSessionFactory()` là chưa đủ nếu startup còn nhiều bước khác.
+Code must close already-initialized components, `SessionFactory`, and the pool in proper reverse order. Wrapping only `buildSessionFactory()` in try/catch is insufficient when startup executes additional subsequent steps.
 
-### Tình huống F: Secret bị xoay vòng giữa lúc chạy
+### Scenario F: Secret Rotated Mid-Run
 
-Các physical connection cũ có thể vẫn sống, nhưng tạo connection mới có thể thất bại vì pool còn credentials cũ. Cần hỗ trợ thay credentials theo cơ chế của pool hoặc thay thế cả pool/factory theo lifecycle; kiểm tra readiness và đóng tài nguyên cũ sau khi xử lý hết transaction. Đừng ngầm kỳ vọng sửa một biến môi trường trong container sẽ thay đổi cấu hình Java object đã khởi tạo.
+Existing physical connections may stay alive, while creating new connections fails because the pool holds stale credentials. Support credential updates via pool mechanisms or replace the pool/factory per lifecycle; check readiness and close old resources once active transactions drain. Do not silently expect updating an environment variable inside a container to mutate already-initialized Java objects.
 
-## 14. Mẫu checklist triển khai cho một ứng dụng Hibernate
+## 14. Deployment Checklist Template for a Hibernate Application
 
-| Thời điểm | Điều cần xác định |
+| Stage | What to Verify |
 |---|---|
-| Trước deploy | Nguồn secret, quyền account DB, TLS, JDBC driver, network policy và hạn mức connection |
-| Trước tạo pool | Cấu hình bắt buộc đầy đủ; không log secret; giá trị timeout/pool size có căn cứ |
-| Tạo pool | Fail-fast policy, khả năng lấy connection, đường đóng pool khi exception |
-| Tạo Hibernate | Entity mapping, dialect/driver, registry lifecycle, schema validation, thứ tự migration |
-| Hoàn tất startup | Health/readiness phản ánh dependency cần thiết; chưa nhận traffic khi khởi tạo dở |
-| Trong runtime | Session/transaction có phạm vi rõ, metrics pool, timeout, rollback/close khi lỗi |
-| Rotate secret | Pool nhận credential mới, drain connection cũ, theo dõi lỗi xác thực |
-| Shutdown | Dừng nhận việc, chờ transaction, đóng factory, đóng pool đúng ownership |
+| Before deploy | Secret source, DB account permissions, TLS, JDBC driver, network policy, and connection quotas |
+| Before creating pool | All required configs present; no secret logging; justified timeout and pool-size values |
+| Pool creation | Fail-fast policy, connection verification, cleanup path on exception |
+| Hibernate creation | Entity mappings, dialect/driver, registry lifecycle, schema validation, migration ordering |
+| Startup completion | Health/readiness reflects required dependencies; block traffic during partial initialization |
+| Runtime | Clear session/transaction scopes, pool metrics, timeouts, rollback/close on errors |
+| Secret rotation | Pool picks up new credentials, old connections drain, monitor auth failures |
+| Shutdown | Stop new work, wait for active transactions, close factory, close pool per ownership |
 
-Khi các bước này được thiết kế nhất quán, hệ thống có thể khởi động lại một cách có kiểm soát, phát hiện nhanh sai cấu hình, tránh rò rỉ connection và giữ bí mật xác thực khỏi source code, log và thông điệp lỗi.
+When these stages are designed consistently, the system restarts cleanly under control, catches misconfigurations early, prevents connection leaks, and keeps authentication secrets out of source code, logs, and error responses.

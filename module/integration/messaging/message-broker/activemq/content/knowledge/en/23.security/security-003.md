@@ -1,28 +1,28 @@
-# Authorization policy của Classic và security settings của Artemis
+# Classic Authorization Policy and Artemis Security Settings
 
-> **Chương:** Bảo mật  
-> **Phạm vi:** Phân quyền producer, consumer và quản trị destination trên **Apache ActiveMQ Classic 5.x** và **Apache ActiveMQ Artemis**. Tập trung vào authorization theo queue/topic/address, ánh xạ identity → role, temporary destination, DLQ, kiểm chứng quyền được cấp và quyền bị từ chối. Ví dụ Java dùng **ActiveMQ Classic 5.x / `javax.jms`**; minh họa Artemis phân biệt API `jakarta.jms` theo client tương thích.
+> **Chapter:** Security  
+> **Scope:** Authorizing producers, consumers, and destination administration on **Apache ActiveMQ Classic 5.x** and **Apache ActiveMQ Artemis**. Focuses on authorization by queue/topic/address, identity-to-role mapping, temporary destinations, DLQs, and verifying both allowed and denied permissions. Java examples use **ActiveMQ Classic 5.x / `javax.jms`**; Artemis illustrations distinguish the `jakarta.jms` API per compatible client.
 
-## 1. Vấn đề nghiệp vụ: producer không được tự đọc dữ liệu
+## 1. Business Problem: Producers Must Not Read Data Uninvited
 
-Trong luồng xử lý đơn hàng, ba identity tương ứng với ba phạm vi:
+In an order processing flow, three identities correspond to three scopes:
 
-- `orders-publisher`: chỉ gửi job vào queue `lab.sec.orders`.
-- `orders-worker`: chỉ consume job từ queue `lab.sec.orders`.
-- `broker-operator`: quản trị destination theo quyền được cấp, không mặc nhiên là quản trị toàn bộ console/JMX.
+- `orders-publisher`: only sends jobs to the `lab.sec.orders` queue.
+- `orders-worker`: only consumes jobs from the `lab.sec.orders` queue.
+- `broker-operator`: administers destinations per granted permissions, not implicitly administering the entire console/JMX.
 
-Ma trận quyền cần đạt:
+Target permission matrix:
 
-| Thao tác | Publisher | Worker | Operator |
+| Operation | Publisher | Worker | Operator |
 |---|:---:|:---:|:---:|
-| SEND vào `lab.sec.orders` | Cho phép | Từ chối | Cho phép |
-| CONSUME từ `lab.sec.orders` | Từ chối | Cho phép | Cho phép |
-| BROWSE không dequeue | Từ chối | Cho phép | Cho phép |
-| Tạo/xóa queue | Từ chối | Từ chối | Theo quyền quản trị cụ thể |
-| Truy cập queue ngoài phạm vi | Từ chối | Từ chối | Theo allowlist cụ thể |
-| Truy cập console/JMX | Từ chối | Từ chối | Cấu hình quản trị **riêng** |
+| SEND to `lab.sec.orders` | Allowed | Denied | Allowed |
+| CONSUME from `lab.sec.orders` | Denied | Allowed | Allowed |
+| BROWSE without dequeueing | Denied | Allowed | Allowed |
+| Create/delete queue | Denied | Denied | Per specific admin permission |
+| Access out-of-scope queues | Denied | Denied | Per specific allowlist |
+| Access console/JMX | Denied | Denied | **Separate** admin configuration |
 
-**Authentication** chứng minh kết nối thuộc identity nào; **authorization** quyết định identity đó được thao tác gì lên destination. TLS bảo vệ kết nối, **không tự cấp quyền**. Kết nối có thể đăng nhập thành công nhưng bị broker từ chối khi gọi `send`, `createConsumer` hoặc `createBrowser`.
+**Authentication** proves which identity a connection belongs to; **authorization** decides what operations that identity can perform on a destination. TLS protects the connection and **does not implicitly grant permissions**. A connection can log in successfully yet be rejected by the broker when calling `send`, `createConsumer`, or `createBrowser`.
 
 ```mermaid
 flowchart LR
@@ -34,74 +34,74 @@ flowchart LR
     A -->|Allow| Q[("Queue / Topic / Address")]
 ```
 
-Tên role `broker-operator` **không tạo đặc quyền thần kỳ**. Broker chỉ cho thao tác nằm trong permission mà policy map đến role đó. Đặc biệt, `admin` của Classic không đồng nghĩa quyền quản trị web console/JMX; `manage` trong Artemis cũng không tự cấp quyền trên mọi hệ thống quản trị bên ngoài broker.
+The role name `broker-operator` **creates no magical privileges**. The broker only permits actions covered by the permissions mapped to that role in policy. Specifically, Classic `admin` does not equate to web console/JMX administration rights; Artemis `manage` likewise does not automatically grant permissions across external management systems.
 
-## 2. Từ mô hình Classic sang mô hình Artemis
+## 2. From the Classic Model to the Artemis Model
 
 ### 2.1 ActiveMQ Classic: `authorizationPlugin`
 
-Classic cho phép cấu hình `authorizationMap` với các `authorizationEntry` dành riêng cho **JMS queue/topic destination**. Ba thuộc tính chính:
+Classic configures an `authorizationMap` with `authorizationEntry` elements targeting **JMS queue/topic destinations**. Three primary attributes:
 
-| Quyền Classic | Nghĩa trong thực hành | Lưu ý |
+| Classic Permission | Practical Meaning | Notes |
 |---|---|---|
-| `read` | Consume; thường bao gồm duyệt QueueBrowser | Không có `browse` permission riêng như Artemis |
-| `write` | Gửi message đến destination | Chưa chắc có quyền tạo destination mới |
-| `admin` | Quyền liên quan tạo/quản lý destination theo cơ chế Classic | Không tự cộng thêm `read` và `write`, không thay security của JMX |
+| `read` | Consume; typically includes `QueueBrowser` browsing | No separate `browse` permission like Artemis |
+| `write` | Send messages to destination | Does not necessarily allow creating new destinations |
+| `admin` | Permissions related to creating/managing destinations per Classic semantics | Does not automatically add `read` and `write`, nor replace JMX security |
 
-Classic hỗ trợ destination wildcard như `lab.sec.>` và `lab.sec.*`. Cần kiểm tra pattern match và các rule chồng lắp trên đúng phiên bản thay vì suy rằng một entry cụ thể luôn ghi đè entry rộng. Tên queue mới được tạo sau này có thể vô tình nằm trong wildcard đã được cấp.
+Classic supports destination wildcards like `lab.sec.>` and `lab.sec.*`. Verify pattern matching and overlapping rules on your exact version rather than assuming a specific entry always overrides a broader one. Newly created queue names later on may inadvertently fall under a previously granted wildcard.
 
 ### 2.2 ActiveMQ Artemis: `security-settings`
 
-Artemis dùng **address + queue**: một address có thể có các queue ANYCAST hoặc MULTICAST. Chính sách `security-settings` khớp với **address pattern**, thường dùng `#` cho nhiều phân cấp và `*` cho một phân cấp.
+Artemis uses **address + queue**: one address can hold ANYCAST or MULTICAST queues. `security-settings` policies match **address patterns**, commonly using `#` for multi-level and `*` for single-level wildcards.
 
-| Quyền Artemis | Thao tác được kiểm soát |
+| Artemis Permission | Controlled Operation |
 |---|---|
-| `send` | Gửi message vào address |
-| `consume` | Nhận message từ queue/subscription |
-| `browse` | Đọc danh sách/nội dung message mà không dequeue |
-| `createDurableQueue` / `deleteDurableQueue` | Tạo/xóa durable queue |
-| `createNonDurableQueue` / `deleteNonDurableQueue` | Tạo/xóa non-durable queue |
-| `createAddress` / `deleteAddress` | Tạo/xóa address trong những phiên bản hỗ trợ |
-| `manage` | Quyền thao tác quản lý broker qua cơ chế quản lý tương ứng |
+| `send` | Send messages to an address |
+| `consume` | Receive messages from a queue/subscription |
+| `browse` | Read message lists/contents without dequeueing |
+| `createDurableQueue` / `deleteDurableQueue` | Create/delete durable queues |
+| `createNonDurableQueue` / `deleteNonDurableQueue` | Create/delete non-durable queues |
+| `createAddress` / `deleteAddress` | Create/delete addresses in supported versions |
+| `manage` | Permission to invoke broker management operations via the corresponding mechanism |
 
-Đừng dùng `read/write/admin` của Classic trong `broker.xml` Artemis. Ngược lại, `send/consume/browse` cũng không phải tên thuộc tính thay thế được trong `authorizationEntry` Classic.
+Do not use Classic's `read/write/admin` in Artemis `broker.xml`. Conversely, `send/consume/browse` are not interchangeable attribute names in Classic's `authorizationEntry`.
 
-### 2.3 Bảng ánh xạ mục tiêu, không phải ánh xạ cú pháp tuyệt đối
+### 2.3 Goal Mapping Table, Not Literal Syntax Mapping
 
-| Mục tiêu | Classic | Artemis |
+| Goal | Classic | Artemis |
 |---|---|---|
-| Gửi queue | `authorizationEntry queue="..." write="..."` | `security-setting match="address"` + `send` |
-| Consume queue | `read` | `consume` |
-| Browse | Thường kiểm bằng `read` | `browse` riêng |
-| Tạo queue | `admin` + policy tạo destination | `createDurableQueue`/`createNonDurableQueue`, có thể cả `createAddress` |
-| Tạo temporary reply queue | `tempDestinationAuthorizationEntry` | Quyền tạo non-durable queue/address và SEND/CONSUME phù hợp |
-| Phân cấp tên | `>` / `*` | `#` / `*` |
-| Tên cần match | Classic queue/topic destination | Artemis address và routing/queue mapping |
-| Điều khiển management plane | Web/JMX và broker-specific ACL riêng | `manage` cùng chính sách console/JMX/HTTP security riêng |
+| Send to queue | `authorizationEntry queue="..." write="..."` | `security-setting match="address"` + `send` |
+| Consume from queue | `read` | `consume` |
+| Browse | Typically controlled by `read` | Dedicated `browse` |
+| Create queue | `admin` + destination creation policy | `createDurableQueue`/`createNonDurableQueue`, possibly `createAddress` |
+| Create temporary reply queue | `tempDestinationAuthorizationEntry` | Appropriate non-durable queue/address creation and SEND/CONSUME permissions |
+| Hierarchy wildcards | `>` / `*` | `#` / `*` |
+| Target matched | Classic queue/topic destination | Artemis address and routing/queue mapping |
+| Management plane control | Separate web/JMX and broker-specific ACLs | `manage` plus separate console/JMX/HTTP security policies |
 
-**Bẫy kiểm thử:** nếu queue chưa tồn tại, thao tác “chỉ gửi” có thể cần **quyền tạo queue/address** do auto-create. Kết nối bị từ chối ở bước tạo destination chưa chứng minh rằng permission gửi đã sai. Hãy có một queue được provisioning sẵn để test phân tách SEND/CONSUME với CREATE.
+**Testing trap:** if a queue does not yet exist, a "send-only" operation may require **queue/address creation permissions** due to auto-create. A connection rejected at destination creation does not prove the send permission is misconfigured. Pre-provision a queue to test SEND/CONSUME separately from CREATE.
 
-## 3. Classic: policy theo queue với least privilege
+## 3. Classic: Per-Queue Policy with Least Privilege
 
-### 3.1 Pre-create queue để tách quyền ghi và quyền tạo
+### 3.1 Pre-Creating Queues to Separate Write and Create Rights
 
-Một đoạn con `activemq.xml` trong broker Classic:
+A snippet in Classic `activemq.xml`:
 
 ```xml
-<!-- Chèn trong cấu hình <broker> Classic hiện có. -->
+<!-- Insert inside existing Classic <broker> configuration. -->
 <destinations>
     <queue physicalName="lab.sec.orders"/>
 </destinations>
 ```
 
-Queue được tạo trước giúp identity publisher chỉ cần `write`, worker chỉ cần `read`. Không mặc định mọi ứng dụng đều cần `admin` trên pattern wildcard để “tự tạo queue khi cần”.
+Pre-creating the queue lets the publisher identity need only `write` and the worker need only `read`. Do not assume every application needs `admin` on a wildcard pattern to "auto-create queues when needed."
 
-### 3.2 Authentication và authorization trong `<plugins>`
+### 3.2 Authentication and Authorization in `<plugins>`
 
-Ví dụ **chỉ cho broker Classic chạy lab** dùng `simpleAuthenticationPlugin` và `authorizationPlugin`. Password minh họa **không được dùng trong production**:
+Example **for a lab Classic broker only** using `simpleAuthenticationPlugin` and `authorizationPlugin`. Illustrative passwords **must never be used in production**:
 
 ```xml
-<!-- Các phần tử bên trong <plugins> Classic đã tồn tại. -->
+<!-- Elements inside existing Classic <plugins>. -->
 <simpleAuthenticationPlugin anonymousAccessAllowed="false">
     <users>
         <authenticationUser username="demo-writer"
@@ -137,21 +137,21 @@ Ví dụ **chỉ cho broker Classic chạy lab** dùng `simpleAuthenticationPlug
 </authorizationPlugin>
 ```
 
-Đây là snippet của **Classic XBean configuration**, không phải XML tài liệu độc lập. Nếu broker đã có `<plugins>`, JAAS/LDAP hay authorization map khác, phải hợp nhất cấu hình và kiểm tra startup log; **không thêm một block song song** rồi giả sử cả hai tự hoạt động. Trong production, dùng backend identity do tổ chức quản lý, secret injection/rotation, TLS và giám sát authentication failures. `simpleAuthenticationPlugin` với password rõ chỉ phục vụ minh họa trong broker lab biệt lập.
+This is a **Classic XBean configuration** snippet, not a standalone XML document. If the broker already has `<plugins>`, JAAS/LDAP, or another authorization map, merge the configuration and inspect startup logs; **do not add a parallel block** assuming both will work automatically. In production, use an organization-managed identity backend, secret injection/rotation, TLS, and authentication failure monitoring. `simpleAuthenticationPlugin` with plaintext passwords is only for illustrating isolated lab brokers.
 
-**Đọc rule theo role chứ không theo tên username:**
+**Read rules by role, not username:**
 
-1. `demo-writer` được xác thực thành công và có role `orders-writer`. Quyền `write` trên `lab.sec.orders` được cho phép, nhưng `read`/`admin` không được cấp.
-2. `demo-reader` có role `orders-reader`. Quyền `read` được phép, bao gồm việc tạo consumer và thường cả QueueBrowser; `write` không có.
-3. `demo-admin` có role `security-admin` được **liệt kê ở cả `read`, `write` và `admin`**. Không giả định chỉ ghi role vào `admin` là được mọi quyền.
-4. `anonymousAccessAllowed="false"` nghĩa là kết nối anonymous bị từ chối tại authentication, **chưa cần xét ACL**.
-5. `tempDestinationAuthorizationEntry` trong ví dụ chỉ cấp cho `security-admin`; writer/reader **không dùng được temporary reply queues theo policy này**. Đó là một trường hợp cần kiểm thử riêng nếu sau này bật request–reply.
+1. `demo-writer` authenticates successfully and receives role `orders-writer`. `write` on `lab.sec.orders` is allowed, while `read`/`admin` are not granted.
+2. `demo-reader` has role `orders-reader`. `read` is allowed, including creating consumers and typically QueueBrowsers; `write` is absent.
+3. `demo-admin` has role `security-admin`, which is **listed under all three: `read`, `write`, and `admin`**. Do not assume putting a role only in `admin` grants all permissions.
+4. `anonymousAccessAllowed="false"` means anonymous connections are rejected at authentication, **before ACL evaluation**.
+5. `tempDestinationAuthorizationEntry` in this example only grants access to `security-admin`; writer/reader **cannot use temporary reply queues under this policy**. That becomes a separate test case if request–reply is later enabled.
 
-**Rule không có match:** kỳ vọng destination ngoài danh sách bị từ chối, nhưng phải kiểm tra cả các authorization entries khác, wildcard, role/default policy do broker đang thực sự load. Không chứng minh deny bằng một snippet đọc rời khỏi cấu hình hiện hành.
+**Unmatched destinations:** expect unlisted destinations to be denied, but check all other authorization entries, wildcards, and default/role policies actually loaded by the broker. Never claim deny based on a snippet read in isolation from the running configuration.
 
-### 3.3 Topic, wildcard và rủi ro lộ quyền theo nhánh
+### 3.3 Topics, Wildcards, and Branch-Level Privilege Leaks
 
-Nếu có topic audit riêng, bổ sung entry vào **chính `authorizationEntries`**:
+If there is a separate audit topic, add an entry inside **the same `authorizationEntries`**:
 
 ```xml
 <authorizationEntry
@@ -161,36 +161,36 @@ Nếu có topic audit riêng, bổ sung entry vào **chính `authorizationEntrie
     admin="security-admin"/>
 ```
 
-User có `read` trên queue `lab.sec.orders` **không tự có quyền** đọc topic `lab.sec.audit`. Durable topic consumer có thể cần quyền bổ sung liên quan tới tạo/duy trì subscription; kiểm chứng ở API/client version thực tế.
+A user with `read` on queue `lab.sec.orders` **does not automatically get permission** to read topic `lab.sec.audit`. Durable topic consumers may require additional permissions to create/maintain subscriptions; verify against your actual API/client version.
 
-Một rule wildcard cần review kỹ:
+A wildcard rule that requires careful review:
 
 ```xml
-<!-- Ví dụ cần ĐÁNH GIÁ RỦI RO, không áp dụng mặc định. -->
+<!-- Example requiring RISK ASSESSMENT, do not apply by default. -->
 <authorizationEntry queue="lab.sec.>"
                     read="security-admin"
                     write="orders-writer,security-admin"
                     admin="security-admin"/>
 ```
 
-Rule như trên có thể cho writer gửi cả `lab.sec.payment-command` hoặc `lab.sec.admin-task` nếu về sau ai đó tạo các queue đó. Khi nhiều rule trùng/bao phủ nhau, không tự suy “rule cụ thể thắng rule rộng”; kiểm tra cách cấu hình được nạp và thực hiện **negative test** trên đúng destination nhạy cảm.
+A rule like this could allow the writer to send to `lab.sec.payment-command` or `lab.sec.admin-task` if someone creates those queues later. When rules overlap/cover one another, do not assume "specific wins over broad"; verify how the configuration loads and run **negative tests** against sensitive destinations.
 
-### 3.4 Temporary destinations, advisory và reply
+### 3.4 Temporary Destinations, Advisories, and Replies
 
-Spring JMS `JmsTemplate.sendAndReceive` thường dùng `TemporaryQueue` làm reply destination. Người gọi cần có quyền tạo/sử dụng temp destination phù hợp, worker trả lời cần quyền gửi reply vào đích đó. `tempDestinationAuthorizationEntry` chính là phần dễ bị quên trong cấu hình Classic.
+Spring JMS `JmsTemplate.sendAndReceive` often uses a `TemporaryQueue` as the reply destination. The caller needs permission to create/use the temporary destination, and the replying worker needs permission to send replies to it. `tempDestinationAuthorizationEntry` is precisely what gets forgotten most often in Classic configurations.
 
-Không khắc phục một lỗi reply bằng cách cấp temp rights cho anonymous hoặc mọi service. Hãy xác định chính xác role requester/responder cần create/read/write, hoặc chọn shared reply queue có ACL cụ thể và quy tắc `JMSCorrelationID`. Đích `JMSReplyTo` do client cung cấp **không phải bằng chứng requester được phép nhận nội dung nhạy cảm**.
+Never fix a reply error by granting temp rights to anonymous or every service. Identify the exact requester/responder create/read/write roles needed, or choose a shared reply queue with specific ACLs and `JMSCorrelationID` rules. A `JMSReplyTo` destination supplied by a client **is not proof that the requester is authorized to receive sensitive content**.
 
-Classic có các advisory topics, thường nằm dưới namespace `ActiveMQ.Advisory.>`. Một số client/plugin quan sát metadata qua advisory. Nếu ACL quá chặt, chức năng phụ có thể lỗi; nếu ACL quá rộng, metadata destination/consumer có thể bị lộ. Giới hạn quyền advisory theo nhu cầu được kiểm chứng, **không mở toàn bộ topic`>` chỉ để loại cảnh báo**.
+Classic has advisory topics, typically under the `ActiveMQ.Advisory.>` namespace. Some clients/plugins observe metadata via advisories. If ACLs are too tight, auxiliary features may fail; if too broad, destination/consumer metadata can leak. Scope advisory permissions to verified needs; **never open all topics `>` just to silence warnings**.
 
-## 4. Artemis: bảo vệ address bằng security settings
+## 4. Artemis: Protecting Addresses with Security Settings
 
-### 4.1 Provisioning queue ANYCAST trước khi kiểm quyền
+### 4.1 Pre-Provisioning an ANYCAST Queue Before Checking Permissions
 
-Để đối chiếu, trong `broker.xml` của Artemis có thể định nghĩa:
+For comparison, Artemis `broker.xml` can define:
 
 ```xml
-<!-- Đoạn con của phần <addresses> đã tồn tại. -->
+<!-- Fragment of existing <addresses> section. -->
 <address name="lab.sec.orders">
     <anycast>
         <queue name="lab.sec.orders" durable="true"/>
@@ -198,14 +198,14 @@ Classic có các advisory topics, thường nằm dưới namespace `ActiveMQ.Ad
 </address>
 ```
 
-Artemis tách **address** khỏi **queue**. Trong ví dụ, một address ANYCAST và queue cùng tên giúp dễ kiểm chứng quyền. Với topic/MULTICAST, nhiều subscription queues có thể tồn tại trên **cùng address**; chỉ nhìn tên queue bên client dễ dẫn đến match policy sai.
+Artemis separates **address** from **queue**. In this example, an ANYCAST address and queue sharing the same name make permission testing straightforward. With topic/MULTICAST, multiple subscription queues can exist under the **same address**; looking only at the client-side queue name can easily match the wrong policy.
 
-### 4.2 Cấu hình `<security-settings>`
+### 4.2 Configuring `<security-settings>`
 
-Giả sử authentication backend đã gán chính xác role `orders-writer`, `orders-reader` và `security-admin`. Trong phần `<security-settings>` của Artemis `broker.xml`:
+Assume the authentication backend accurately assigns roles `orders-writer`, `orders-reader`, and `security-admin`. Inside `<security-settings>` of Artemis `broker.xml`:
 
 ```xml
-<!-- Chèn vào <security-settings> hiện hữu. -->
+<!-- Insert into existing <security-settings>. -->
 <security-setting match="lab.sec.#">
     <permission type="send" roles="orders-writer,security-admin"/>
     <permission type="consume" roles="orders-reader,security-admin"/>
@@ -221,55 +221,55 @@ Giả sử authentication backend đã gán chính xác role `orders-writer`, `o
 </security-setting>
 ```
 
-**Diễn giải:** writer chỉ có `send`; reader có `consume` và `browse`; admin được liệt kê ở tất cả quyền cần thiết. Ở Artemis, **`consume` không tự đồng nghĩa `browse`**; nếu chỉ cần một worker nhận công việc mà không cần xem message từ giao diện duyệt, có thể cân nhắc không cấp `browse`. Các permission create/delete cụ thể và sự hỗ trợ các thuộc tính quản lý phụ thuộc phiên bản broker; kiểm tra schema/effective settings của đúng bản Artemis.
+**Interpretation:** writer only has `send`; reader has `consume` and `browse`; admin is listed on all required permissions. In Artemis, **`consume` does not automatically imply `browse`**; if a worker only needs to receive jobs without viewing messages via a browser UI, consider omitting `browse`. Specific create/delete permissions and management attribute support depend on broker version; check the schema/effective settings of your exact Artemis release.
 
-**Rule match:** `match="lab.sec.#"` dựa trên address hierarchy. Phải xem cùng lúc các setting `match="#"`, setting cụ thể hơn và cơ chế lựa chọn policy của phiên bản Artemis. **Không giả định policy được cộng dồn** với rule khác chỉ vì nhiều pattern cùng match. Mọi ca cho phép **và** từ chối phải được thử trên instance đã reload/restart cấu hình thực sự.
+**Matching rule:** `match="lab.sec.#"` follows the address hierarchy. Inspect `match="#"` settings, more specific settings, and your Artemis version's policy selection behavior simultaneously. **Do not assume policies accumulate** across other rules simply because multiple patterns match. Every allow **and** deny case must be tested against an instance that has actually reloaded/restarted its configuration.
 
-### 4.3 Authentication backend mới quyết định user có role nào
+### 4.3 The Authentication Backend Decides Which Roles a User Has
 
-`<permission ... roles="orders-writer"/>` **không tự tạo user**. Role xuất phát từ JAAS/security manager, LDAP hoặc backend xác thực do broker cấu hình. Khi Artemis dùng **PropertiesLoginModule**, file role (đường dẫn xác định theo cấu hình JAAS) có thể có mapping dạng:
+`<permission ... roles="orders-writer"/>` **does not create users**. Roles come from JAAS/security manager, LDAP, or the authentication backend configured on the broker. When Artemis uses **`PropertiesLoginModule`**, the role file (path defined by JAAS config) can look like:
 
 ```properties
-# Ví dụ role=users, không phải cấu hình password.
+# Example role=users, not password configuration.
 orders-writer=demo-writer
 orders-reader=demo-reader
 security-admin=demo-admin
 ```
 
-Quản lý password và phương pháp lưu hashed credentials qua công cụ/backend được tổ chức phê duyệt; **đừng tạo file password plaintext rồi giả định Artemis đang load nó**. Không đồng nhất username với role: một principal có thể thuộc nhiều role; broker kiểm tra tập role sau authentication.
+Manage passwords and hashed credentials via organization-approved tools/backends; **never create a plaintext password file assuming Artemis loads it securely**. Never equate usernames with roles: a principal can belong to multiple roles, and the broker evaluates the role set after authentication.
 
-### 4.4 Address/queue/FQQN và durable subscription
+### 4.4 Address/Queue/FQQN and Durable Subscriptions
 
-Ví dụ multicast có thể có:
+A multicast example might have:
 
 ```text
 Address: lab.sec.events
   Queue: subscription.invoice
   Queue: subscription.audit
 
-JMS/Core client có thể tham chiếu FQQN dạng:
+A JMS/Core client may reference an FQQN like:
   lab.sec.events::subscription.audit
 ```
 
-Security settings phải phù hợp **address và thao tác**; không đơn thuần dựa vào chuỗi queue name nếu broker giải quyết destination thành address và queue khác. Cần kiểm chứng FQQN, routing type, auto-create và effective permissions trên đúng client/protocol.
+Security settings must match the **address and operation**; do not rely solely on a queue name string if the broker resolves the destination to a different address and queue. Verify FQQNs, routing types, auto-create behavior, and effective permissions for the exact client/protocol.
 
-Đối với durable topic subscription, quyền `consume` chưa chắc đủ để **tạo durable queue lần đầu**. Nếu ứng dụng không cần tự tạo queue, provisioning bằng admin rồi cấp chỉ consume. Nếu cần tự tạo, cấp quyền `createDurableQueue` giới hạn tại address và có quota/retention/provisioning rules.
+For durable topic subscriptions, `consume` permission may not be enough to **create the durable queue the first time**. If the application does not need to create queues dynamically, pre-provision via an operator and grant only consume. If dynamic creation is needed, grant `createDurableQueue` scoped to the address alongside quotas/retention/provisioning rules.
 
-### 4.5 Temporary queue, DLQ và management
+### 4.5 Temporary Queues, DLQs, and Management
 
-- **Reply queues:** có thể cần tạo non-durable queue/address, gửi và nhận trên temp destination. Test requester tạo/đọc và responder gửi, không chỉ SEND request.
-- **DLQ/expiry:** các address này có thể lưu toàn bộ payload nhạy cảm; chỉ role xử lý sự cố được consume/browse, không mở quyền cho mọi worker.
-- **Auto-create:** một ứng dụng tưởng chỉ send/consume có thể đụng create queue/address. Hạn chế auto-create và phân quyền provisioning để dễ kiểm soát.
-- **Management:** `manage` không thay thế security của console/Jolokia/JMX, cũng không tự cấp mọi quyền gửi/nhận. Bảo vệ management plane riêng.
+- **Reply queues:** may require creating non-durable queues/addresses, sending, and receiving on temporary destinations. Test requester create/read and responder send, not just SEND request.
+- **DLQ/expiry:** these addresses can hold complete sensitive payloads; grant consume/browse only to an incident-handling role, not to every worker.
+- **Auto-create:** an application intending only to send/consume might hit create queue/address checks. Restrict auto-create and separate provisioning permissions for better control.
+- **Management:** `manage` does not replace console/Jolokia/JMX security, nor grant send/receive permissions. Protect the management plane separately.
 
-## 5. Lab Java JMS Classic: chứng minh cả allow lẫn deny
+## 5. Java JMS Classic Lab: Proving Both Allow and Deny
 
-**Mục tiêu:** chạy một chương trình Java với ba thao tác `send`, `receive`, `browse` trên `lab.sec.orders`. Đổi identity và xác nhận đúng ma trận ở mục 1. Lab sử dụng:
+**Goal:** run a Java program with three operations—`send`, `receive`, `browse`—against `lab.sec.orders`. Switch identities and confirm the matrix in Section 1. The lab uses:
 
-- ActiveMQ Classic 5.x có cấu hình ở mục 3, OpenWire tại `tcp://127.0.0.1:61616`.
+- ActiveMQ Classic 5.x configured per Section 3, OpenWire at `tcp://127.0.0.1:61616`.
 - Java 17, Gradle 8.x, Classic JMS client namespace **`javax.jms`**.
-- Chỉ queue lab, không chạy với dữ liệu khách hàng hoặc broker production.
-- Broker đã pre-create queue và cho phép các identity đăng nhập; credential ví dụ hoàn toàn chỉ dùng cho lab.
+- Lab queue only—never run against customer data or a production broker.
+- Broker has pre-created the queue and permits the identities to log in; example credentials are strictly for lab use.
 
 ### 5.1 Gradle
 
@@ -307,11 +307,11 @@ application {
 }
 ```
 
-Đây là mốc client để minh họa API, **không khẳng định là phiên bản mới nhất hay đã được duyệt cho production**. Khi đưa vào hệ thống thật phải kiểm tra compatibility, CVE của client/broker và cách quản lý dependency.
+This client version pin illustrates the API; **it is not claimed to be the latest or production-approved**. When adopting in real systems, verify compatibility, client/broker CVEs, and dependency management.
 
 ### 5.2 `AclProbe.java`: SEND, RECEIVE, BROWSE
 
-Tạo `src/main/java/lab/AclProbe.java`:
+Create `src/main/java/lab/AclProbe.java`:
 
 ```java
 package lab;
@@ -350,7 +350,7 @@ public final class AclProbe {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // Không có BROKER_USER thì thử anonymous: broker lab từ chối.
+        // Without BROKER_USER, try anonymous: lab broker denies it.
         Connection connection = user == null || user.isBlank()
                 ? factory.createConnection()
                 : factory.createConnection(user, password);
@@ -377,7 +377,7 @@ public final class AclProbe {
                 session.close();
             }
         } catch (JMSException e) {
-            // Không ghi body hay password vào log.
+            // Do not log message bodies or passwords.
             System.err.println("JMS failed: "
                     + e.getClass().getSimpleName());
             throw e;
@@ -442,40 +442,40 @@ public final class AclProbe {
 }
 ```
 
-**Chú ý:** `AUTO_ACKNOWLEDGE` trong lab có thể dequeue message khi `receive()` trả về; không chạy lệnh này trên queue production chỉ để kiểm quyền. `browse()` không dequeue nhưng cũng có thể đọc nội dung message nếu mã ứng dụng yêu cầu — vì vậy **đừng cấp quyền browse cho observer metadata chỉ vì muốn xem queue depth**. Trong một số client, authorization lỗi có thể phát sinh ở `createProducer`, `createConsumer`, `createBrowser` hoặc `send/receive`; test cần quan sát exception và broker log, không suy từ thời điểm lỗi.
+**Note:** `AUTO_ACKNOWLEDGE` in this lab can dequeue a message when `receive()` returns; never run this command on a production queue just to check permissions. `browse()` does not dequeue, yet it can read message contents if application code requests them—so **never grant browse permission to a metadata observer just to check queue depth**. In some clients, authorization errors occur at `createProducer`, `createConsumer`, `createBrowser`, or `send/receive`; tests must inspect exceptions and broker logs rather than inferring from failure timing.
 
-### 5.3 Chạy với hai role
+### 5.3 Running with Both Roles
 
-Trong ba terminal được cấu hình với broker lab:
+In terminals configured against the lab broker:
 
 ```bash
-# Publisher gửi được một job thử.
+# Publisher sends a test job.
 export BROKER_USER=demo-writer
 export BROKER_PASSWORD=writer-local-lab-only
 gradle run --args="send"
 
-# Cùng identity publisher: RECEIVE bị từ chối.
+# Same publisher identity: RECEIVE is denied.
 gradle run --args="receive"
 
-# Chuyển sang reader để browse trước, consume sau.
+# Switch to reader to browse first, then consume.
 export BROKER_USER=demo-reader
 export BROKER_PASSWORD=reader-local-lab-only
 gradle run --args="browse"
 gradle run --args="receive"
 
-# Reader không được gửi.
+# Reader cannot send.
 gradle run --args="send"
 ```
 
-Với PowerShell, thay `export BROKER_USER=...` bằng `$env:BROKER_USER = "..."` và đặt `$env:BROKER_PASSWORD` tương tự. Ví dụ đặt credential vào environment chỉ dùng cho **lab cục bộ**; ở production dùng secret store/injection, không đưa password vào process arguments hoặc commit vào repo.
+In PowerShell, replace `export BROKER_USER=...` with `$env:BROKER_USER = "..."` and set `$env:BROKER_PASSWORD` similarly. Placing credentials in environment variables like this is for **local labs only**; in production use a secret store/injection, never pass passwords in process arguments or commit them to repos.
 
-Kỳ vọng: publisher **send thành công** nhưng consume/browse bị deny; reader **browse/consume thành công** nhưng send bị deny. Để kiểm anonymous, chạy trên terminal không có hai biến credential; broker lab được đặt `anonymousAccessAllowed=false` nên connection/start phải bị từ chối.
+Expected outcome: publisher **succeeds on send** but is denied consume/browse; reader **succeeds on browse/consume** but is denied send. To test anonymous access, run in a terminal without the two credential variables; the lab broker sets `anonymousAccessAllowed=false`, so connection/start must be rejected.
 
-**Một phép thử deny phải thấy lỗi quyền** (authorization failure), không phải chỉ thấy `receive()` trả `null`. Queue có thể trống mà identity vẫn được cấp quyền; cần dùng message thử và broker-side log. Sau mỗi ca test, đối chiếu trạng thái queue để bảo đảm thao tác bị từ chối **không tạo tác động**.
+**A deny test must observe a permission error** (authorization failure), not merely `receive()` returning `null`. The queue might be empty even when the identity is permitted; use a seeded test message and broker-side logs. After each test case, check queue state to ensure denied operations **had no side effect**.
 
-### 5.4 Đoạn client Artemis Jakarta JMS tương đương cho SEND
+### 5.4 Equivalent Artemis Jakarta JMS Snippet for SEND
 
-Nếu chuyển phép thử sang Artemis, dùng **Artemis Jakarta JMS client** thuộc version tương thích với broker, không dùng Classic `activemq-client` từ `build.gradle` trên. Ví dụ bên trong một method Java:
+When porting this test to Artemis, use the **Artemis Jakarta JMS client** matching your broker version, not Classic `activemq-client` from the `build.gradle` above. Example inside a Java method:
 
 ```java
 import jakarta.jms.JMSContext;
@@ -491,183 +491,183 @@ try (JMSContext context = factory.createContext(
 }
 ```
 
-`ActiveMQConnectionFactory` ở trên thuộc **Artemis**, dù tên đơn giản trùng với một class của Classic; `JMSContext` thuộc `jakarta.jms`. Đây là snippet tập trung vào SEND và phải được đặt trong code có import/dependency phù hợp, **không phải file standalone**. Nếu ứng dụng dùng Spring Boot 3, starter `spring-boot-starter-artemis` có thể quản lý client tương thích; phải xác minh acceptor/protocol, credentials và queue routing trên broker Artemis thực tế.
+`ActiveMQConnectionFactory` above belongs to **Artemis**, even though its simple class name matches a Classic class; `JMSContext` belongs to `jakarta.jms`. This is a SEND-focused snippet that must live in code with proper imports and dependencies, **not a standalone file**. If your application uses Spring Boot 3, `spring-boot-starter-artemis` can manage the compatible client; verify acceptors/protocols, credentials, and queue routing against the real Artemis broker.
 
-## 6. Ma trận kiểm thử: bắt buộc có trường hợp bị từ chối
+## 6. Test Matrix: Denial Cases Are Mandatory
 
-Không nghiệm thu authorization chỉ bằng “writer gửi được một message”. Các ca negative cần xác nhận broker **thực sự từ chối operation**:
+Never accept authorization based solely on "writer can send a message." Negative cases must confirm the broker **actually denies the operation**:
 
-| Mã | Identity / thao tác | Classic | Artemis | Kỳ vọng |
+| ID | Identity / Operation | Classic | Artemis | Expected |
 |---|---|---|---|---|
 | A1 | Writer SEND `lab.sec.orders` | `write` | `send` | **Allow** |
-| A2 | Writer CONSUME `lab.sec.orders` | Thiếu `read` | Thiếu `consume` | **Deny** |
+| A2 | Writer CONSUME `lab.sec.orders` | Missing `read` | Missing `consume` | **Deny** |
 | A3 | Reader CONSUME `lab.sec.orders` | `read` | `consume` | **Allow** |
-| A4 | Reader SEND `lab.sec.orders` | Thiếu `write` | Thiếu `send` | **Deny** |
+| A4 | Reader SEND `lab.sec.orders` | Missing `write` | Missing `send` | **Deny** |
 | A5 | Reader BROWSE queue | `read` | `browse` | **Allow** |
-| A6 | Writer BROWSE queue | Thiếu `read` | Thiếu `browse` | **Deny** |
-| A7 | Writer tạo queue chưa tồn tại | Thiếu `admin` | Thiếu create queue/address | **Deny** |
-| A8 | Operator SEND, CONSUME, BROWSE queue lab | Được liệt kê ba quyền | Được liệt kê ba quyền | **Allow** |
-| A9 | Anonymous connection | `anonymousAccessAllowed=false` | Realm/security manager không cấp identity anonymous | **Deny** |
-| A10 | Reader truy cập destination ngoài `lab.sec.orders` | Không có entry cho phép | Không có permission ngoài scope | **Deny** sau kiểm cả default |
-| A11 | Writer tạo TemporaryQueue | Temp rule chỉ cấp admin | Chưa cấp quyền create temp phù hợp | **Deny** |
-| A12 | Reader xem DLQ chứa dữ liệu ngoài scope | ACL DLQ riêng | Security setting của DLQ riêng | **Deny**, trừ role chuyên biệt |
-| A13 | Client tạo durable topic subscription mới | Quyền read và quyền tạo liên quan | `consume` và create durable queue nếu cần | Theo chính sách provisioning |
-| A14 | Thay đổi role khi connection đang sống | Kiểm role cache/session | Kiểm role cache/session | Xác minh quyền mới đã có hiệu lực |
+| A6 | Writer BROWSE queue | Missing `read` | Missing `browse` | **Deny** |
+| A7 | Writer creates non-existent queue | Missing `admin` | Missing create queue/address | **Deny** |
+| A8 | Operator SEND, CONSUME, BROWSE lab queue | Listed for all three permissions | Listed for all three permissions | **Allow** |
+| A9 | Anonymous connection | `anonymousAccessAllowed=false` | Realm/security manager grants no anonymous identity | **Deny** |
+| A10 | Reader accesses destination outside `lab.sec.orders` | No allowing entry | No out-of-scope permission | **Deny** after checking defaults |
+| A11 | Writer creates TemporaryQueue | Temp rule grants admin only | Missing appropriate temp create permission | **Deny** |
+| A12 | Reader inspects DLQ with out-of-scope data | Separate DLQ ACL | Separate DLQ security setting | **Deny**, unless specialized role |
+| A13 | Client creates new durable topic subscription | `read` and related create permissions | `consume` and create durable queue if needed | Per provisioning policy |
+| A14 | Role changed while connection is live | Check role cache/session | Check role cache/session | Verify new permissions take effect |
 
-**Bằng chứng cho một ca negative:** client đã **authentication thành công** nhưng thao tác bị deny, broker ghi lại principal/destination/action và không có tác động lên queue. Nếu kết nối thất bại ngay ở password/TLS, đó là **test authentication**, chưa chứng minh authorization.
+**Evidence for a negative case:** the client **authenticated successfully** yet the operation was denied, the broker logged principal/destination/action, and the queue was unaffected. If the connection fails at password/TLS, that is an **authentication test**, not proof of authorization.
 
-Provider có thể báo `JMSSecurityException`, `JMSException` với linked cause, hoặc lỗi ở thời điểm tạo consumer/producer. Không yêu cầu mọi connector đều tạo cùng một subclass exception. Phân loại dựa vào root cause và log broker, **không** coi một `receive()` trả `null` là bị chặn.
+Providers may raise `JMSSecurityException`, `JMSException` with a linked cause, or an error when creating the consumer/producer. Do not require every connector to throw the exact same exception subclass. Classify by root cause and broker logs—**never** treat `receive()` returning `null` as being blocked.
 
-### 6.1 Test phải phân biệt queue đã tồn tại và auto-create
+### 6.1 Tests Must Distinguish Existing Queues from Auto-Create
 
-Hãy chạy A1–A6 trên queue đã được pre-create. Sau đó thử một queue mới như `lab.sec.orders-extra` dưới đúng tài khoản publisher. Có thể việc tạo destination bị từ chối vì thiếu `admin` (Classic) hoặc create queue/address (Artemis). Nếu queue không được tự tạo theo chính sách broker, lỗi destination-not-found cũng cần được phân biệt với lỗi thiếu quyền `send`.
+Run A1–A6 against a pre-created queue. Then try a new queue such as `lab.sec.orders-extra` under the same publisher account. Destination creation may be denied due to missing `admin` (Classic) or create queue/address (Artemis). If queues are not auto-created per broker policy, a destination-not-found error must also be distinguished from a missing `send` permission.
 
-Khi thiết kế least privilege, ưu tiên **provisioning queue/address** bởi operator hoặc pipeline riêng thay vì trao quyền create wildcard cho mọi service chỉ để container listener khởi động.
+When designing least privilege, prefer **pre-provisioning queues/addresses** by an operator or dedicated pipeline instead of granting wildcard create rights to every service just so listener containers can start.
 
-### 6.2 Test cả tình huống durable topic và temporary reply
+### 6.2 Test Both Durable Topics and Temporary Replies
 
-Với một consumer durable mới:
+For a new durable consumer:
 
-1. Tạo subscription trong broker lab bằng principal/role đúng.
-2. Xác định queue subscription được tạo thuộc **address nào** trên Artemis.
-3. Ngắt kết nối, publish persistent message khi subscriber offline.
-4. Kết nối lại, kiểm consume và backlog; nếu fail ở bước đầu, phân biệt **create permission** với **consume permission**.
-5. Thử deny với principal không có quyền đọc topic/address đó.
+1. Create the subscription on the lab broker with the right principal/role.
+2. Identify **which address** holds the created subscription queue in Artemis.
+3. Disconnect and publish a persistent message while the subscriber is offline.
+4. Reconnect, verify consume and backlog; if it fails at step 1, distinguish **create permission** from **consume permission**.
+5. Test denial using a principal without read permission on that topic/address.
 
-Với request–reply:
+For request–reply:
 
-1. Requester tạo `TemporaryQueue`, set `JMSReplyTo`.
-2. Worker nhận request, gửi response tới destination trong `JMSReplyTo`.
-3. Kiểm requester đọc được response và correlation khớp.
-4. Thử requester thiếu quyền create temp, responder thiếu quyền write temp và xác minh cả hai lỗi.
-5. Nếu dùng shared reply queue, kiểm ACL destination và selector `JMSCorrelationID` riêng; selector là routing filter, **không phải authorization**.
+1. Requester creates a `TemporaryQueue` and sets `JMSReplyTo`.
+2. Worker receives the request and sends a response to the destination in `JMSReplyTo`.
+3. Verify the requester receives the response and correlation matches.
+4. Test a requester lacking temp create permission and a responder lacking temp write permission, verifying both failures.
+5. If using a shared reply queue, check destination ACLs and separate `JMSCorrelationID` selectors; a selector is a routing filter, **not authorization**.
 
-## 7. Những bẫy bảo mật mà ACL đúng cú pháp vẫn có thể mắc
+## 7. Security Pitfalls Even Syntactically Valid ACLs Can Hit
 
-### 7.1 Wildcard rộng làm lộ quyền ở destination tương lai
+### 7.1 Broad Wildcards Expose Future Destinations
 
-Hai cấu hình sau **không phải ví dụ để áp dụng nguyên xi**:
+The following two configurations are **not examples to apply verbatim**:
 
 ```xml
-<!-- Classic: writer có quyền ghi cả nhánh. -->
+<!-- Classic: writer can write to the whole branch. -->
 <authorizationEntry
     queue="lab.sec.>"
     write="orders-writer"/>
 ```
 
 ```xml
-<!-- Artemis: send vào cả nhánh address. -->
+<!-- Artemis: send to the entire address branch. -->
 <security-setting match="lab.sec.#">
     <permission type="send" roles="orders-writer"/>
 </security-setting>
 ```
 
-Nếu sau này tạo `lab.sec.payment-command` hoặc `lab.sec.admin-task`, một role producer cũ có thể nhận quyền lên destination mới mà không có review tương ứng. Tách namespace theo domain/tenant/sensitivity; dùng pattern hẹp, inventory các destination hiện tại **và dự kiến**, kiểm thử deny với tên queue mới cùng prefix.
+If `lab.sec.payment-command` or `lab.sec.admin-task` is created later, an old producer role could inherit permissions on the new destination without review. Separate namespaces by domain/tenant/sensitivity; use narrow patterns, inventory existing **and planned** destinations, and run deny tests against new queue names sharing the prefix.
 
-**Không dùng JMS selector để cô lập tenant.** Nếu hai tenant cùng có `consume` trên queue chứa message của nhau, một client có thể bỏ selector hoặc thay điều kiện. Security boundary nên dựa vào destination/address ACL, identity/tenant authorization ở gateway và quyền dữ liệu thực, không chỉ vào property `tenantId` trong payload.
+**Never use JMS selectors for tenant isolation.** If two tenants both have `consume` on a queue holding mixed messages, a client can drop or alter its selector. Security boundaries must rely on destination/address ACLs, gateway identity/tenant authorization, and real data permissions—not merely a `tenantId` payload property.
 
-### 7.2 Quyền browse có thể làm lộ PII dù không ACK
+### 7.2 Browse Permission Can Expose PII Without ACKs
 
-QueueBrowser hoặc Artemis `browse` thường cho phép xem metadata và **nội dung message**. Một tài khoản dashboard chỉ cần số pending/dequeue **không nên được cấp quyền browse/read body** cho toàn bộ queue nhạy cảm. Tách quyền **observe metrics** ở management plane khỏi quyền **read message** ở data plane. Che payload trong log, audit thao tác browse/replay, giới hạn quyền truy cập DLQ chứa PII.
+`QueueBrowser` or Artemis `browse` typically allows viewing metadata and **message contents**. A dashboard account that only needs pending/dequeue counts **should not be granted browse/read body access** across sensitive queues. Separate **observe metrics** on the management plane from **read message** on the data plane. Redact payloads in logs, audit browse/replay actions, and restrict access to DLQs containing PII.
 
-### 7.3 DLQ và expiry destination cần security riêng
+### 7.3 DLQs and Expiry Destinations Need Separate Security
 
-Message lỗi hoặc hết hạn có thể được broker đưa sang DLQ/expiry queue/address. Payload ở đó có thể bao gồm token, email, số định danh hoặc dữ liệu nghiệp vụ nhạy cảm. Quyền đọc/sửa/replay nên cấp cho một role vận hành chuyên biệt, không kế thừa từ mọi worker.
+Failed or expired messages can be routed by the broker to a DLQ/expiry queue/address. Payloads there may contain tokens, emails, ID numbers, or sensitive business data. Read/edit/replay rights should be granted to a specialized operations role, not inherited by every worker.
 
-Lưu ý broker-internal forwarding/dead-letter handling có thể sử dụng identity hoặc đường xử lý đặc biệt; cần xác minh hành vi nội bộ trên đúng bản broker. Đừng kết luận “worker không có quyền send DLQ nên broker sẽ không đẩy vào DLQ” chỉ từ test client thông thường.
+Note that broker-internal forwarding/dead-letter handling may use special internal paths or identities; verify internal behavior on your exact broker version. Never conclude "workers lack DLQ send permission so the broker won't route messages to the DLQ" from standard client tests alone.
 
-### 7.4 Quyền trong cluster không tự đồng bộ theo mong muốn
+### 7.4 Permissions in a Cluster Do Not Automatically Sync as Expected
 
-Với nhiều broker node hoặc HA:
+With multiple broker nodes or HA:
 
-- Mỗi node có thể load **cấu hình security khác nhau** hoặc cache role cũ.
-- Client failover sang node khác có thể gặp deny dù chạy tốt trước đó.
-- Một broker trong network of brokers có thể nhìn destination/message qua đường nội bộ khác với client trực tiếp.
-- Broker management, JAAS/LDAP và bộ nhớ cache có thời điểm refresh khác nhau.
+- Each node might load **different security configs** or cache stale roles.
+- A client failing over to another node might encounter denials even though it worked previously.
+- A broker in a network of brokers might see destinations/messages via internal paths differently from direct clients.
+- Broker management, JAAS/LDAP, and caches have different refresh schedules.
 
-Hãy test identity trên **từng node/đường failover**, xác nhận thay đổi role được áp lên connection đang sống hay chỉ sau reconnect/restart, và lưu bằng chứng thay đổi effective policy. Đừng nới wildcard để che lỗi đồng bộ cấu hình.
+Test identities across **each node/failover path**, confirm whether role changes apply to live connections or only after reconnect/restart, and save evidence of effective policy changes. Never widen wildcards to mask config-sync issues.
 
-### 7.5 Role và permission không thay thế TLS, quản lý bí mật
+### 7.5 Roles and Permissions Do Not Replace TLS or Secret Management
 
-- TLS/mTLS bảo vệ kết nối client–broker, cần kiểm chứng certificate/hostname và cấu hình cipher phù hợp.
-- Broker credentials và role mapping phải có ACL filesystem, secret rotation và audit.
-- Không dùng password minh họa từ bài này trong môi trường thật; không đưa credential vào URL hoặc log.
-- Cấm anonymous hoặc xác định rõ phạm vi anonymous nếu môi trường đặc biệt thực sự cần; kiểm negative test.
-- Bảo vệ riêng web console, Jolokia/JMX, backup và dữ liệu trong journal.
-- Kiểm soát số connection/consumer và rate limits; ACL đúng nhưng một principal được phép vẫn có thể gửi quá nhiều message nếu không có quota.
+- TLS/mTLS protects client–broker connections; verify certificates/hostnames and use appropriate cipher suites.
+- Broker credentials and role mappings require filesystem ACLs, secret rotation, and auditing.
+- Never use example passwords from this lesson in real environments; never put credentials in URLs or logs.
+- Disable anonymous access or explicitly bound anonymous scope if a special environment truly requires it; verify with negative tests.
+- Protect the web console, Jolokia/JMX, backups, and journal data separately.
+- Enforce connection/consumer limits and rate limits; even with valid ACLs, an authorized principal can flood messages if quotas are absent.
 
-## 8. Runbook khi thay đổi quyền trên broker đang hoạt động
+## 8. Runbook for Changing Permissions on a Live Broker
 
-**Bước 1 — Kiểm kê:** liệt kê principal, role, queue/topic/address, subscription, temporary destinations, DLQ, management clients và owner của từng service. Xác nhận **broker thực sự dùng Classic hay Artemis**, không suy từ tên artifact client.
+**Step 1 — Inventory:** list principals, roles, queues/topics/addresses, subscriptions, temporary destinations, DLQs, management clients, and owners of each service. Confirm **whether the broker actually runs Classic or Artemis**, rather than guessing from client artifact names.
 
-**Bước 2 — Xây ma trận:** ghi rõ role nào được SEND, CONSUME, BROWSE, CREATE, DELETE, MANAGE. Phân biệt queue pre-created với auto-create và address với queue của Artemis.
+**Step 2 — Build a Matrix:** specify which roles get SEND, CONSUME, BROWSE, CREATE, DELETE, MANAGE. Distinguish pre-created vs. auto-created queues and Artemis addresses vs. queues.
 
-**Bước 3 — Review mức tối thiểu:** không cấp wildcard quyền lớn hơn cần thiết; kiểm quyền cần cho request–reply, durable subscriptions, DLQ. Xác định các ca “phải từ chối”.
+**Step 3 — Least-Privilege Review:** grant no broader wildcards than needed; verify permissions required for request–reply, durable subscriptions, and DLQs. Define the "must deny" cases.
 
-**Bước 4 — Thử trong staging:** chạy A1–A14 với cả đúng/sai role. Kiểm loại lỗi, queue depth, message audit, broker log và JMX trước/sau.
+**Step 4 — Test in Staging:** run A1–A14 with both valid and invalid roles. Inspect error types, queue depth, message audits, broker logs, and JMX before/after.
 
-**Bước 5 — Rollout có rollback:** backup cấu hình hiệu lực, áp authentication backend và authorization policy một cách đồng bộ, restart/reload có kiểm soát theo khả năng phiên bản, theo dõi lỗi mới.
+**Step 5 — Roll Out with Rollback:** back up effective configurations, apply authentication backend and authorization policies in sync, perform controlled restarts/reloads per version capability, and watch for new errors.
 
-**Bước 6 — Hậu kiểm:** giám sát số consumer, enqueue/dequeue, denial log, temporary destination errors, DLQ, durable subscriptions và traffic sau failover. Ghi nhận bằng chứng không chứa mật khẩu/body.
+**Step 6 — Post-Check:** monitor consumer counts, enqueue/dequeue rates, denial logs, temporary destination errors, DLQs, and post-failover traffic. Record evidence without passwords or message bodies.
 
-### 8.1 Dấu hiệu để phân loại lỗi
+### 8.1 Error Classification Signals
 
-| Dấu hiệu | Cách điều tra |
+| Signal | How to Investigate |
 |---|---|
-| Login/TLS failure | Credential, identity backend, certificate, anonymous policy |
-| Authorization denied khi SEND | Principal/roles, destination/address, `write` hoặc `send` |
-| Consumer không start | `read`/`consume`, create queue/subscription, queue tồn tại hay không |
-| QueueBrowser lỗi | Classic `read` hoặc Artemis `browse`, management khác với data access |
+| Login/TLS failure | Credentials, identity backend, certificates, anonymous policy |
+| Authorization denied on SEND | Principal/roles, destination/address, `write` or `send` |
+| Consumer fails to start | `read`/`consume`, queue/subscription creation, whether queue exists |
+| QueueBrowser error | Classic `read` or Artemis `browse`, management vs. data access |
 | Request–reply timeout | Temporary reply create/read/write, `JMSReplyTo`, correlation, timeout |
-| DLQ không có dữ liệu mong đợi | Redelivery policy, forwarding/expiry, security và metric |
-| Thay role nhưng quyền chưa đổi | Connection đang sống, policy cache, reload/restart, node khác |
-| ConnectionFactory lỗi khi đổi Classic ↔ Artemis | API client, protocol/acceptor, không phải tự động do authorization |
+| DLQ missing expected messages | Redelivery policy, forwarding/expiry, security, and metrics |
+| Role changed but permissions unchanged | Live connections, policy cache, reload/restart, other nodes |
+| ConnectionFactory error switching Classic <-> Artemis | Client API, protocol/acceptor—not automatically authorization |
 
-Log sự kiện từ chối nên có **principal, action, destination và broker node**, không có raw password hoặc payload. Nếu broker báo “not authorized”, đừng tự nâng service lên role `security-admin` trước khi xác định quyền thiếu và đường gọi gây lỗi.
+Denial event logs should include **principal, action, destination, and broker node**, without raw passwords or payloads. When the broker reports "not authorized," do not promote the service to `security-admin` before identifying the missing permission and offending call path.
 
-## 9. Phân biệt các khẳng định sai
+## 9. Debunking Misconceptions
 
-| Nhận định sai | Diễn giải đúng |
+| False Claim | Accurate Explanation |
 |---|---|
-| “Đăng nhập được thì gửi và nhận được.” | Authentication và authorization là hai bước khác nhau. |
-| “Classic `admin` tương đương full read/write.” | Chỉ cấp những quyền ghi rõ trong `read`, `write`, `admin` theo policy. |
-| “Artemis `consume` đã đủ để browse.” | `browse` là permission riêng. |
-| “Classic wildcard `>` có cùng syntax với Artemis `#`.” | Hai broker có matcher riêng; kiểm effective policy. |
-| “Writer có quyền gửi thì được auto-create queue.” | Tạo destination là một quyền khác, chịu ảnh hưởng settings. |
-| “Selector `tenantId='X'` chặn tenant khác.” | Selector là phân phối/lọc, không phải security boundary. |
-| “DLQ không cần ACL vì chỉ chứa message lỗi.” | DLQ có thể chứa đầy đủ dữ liệu nhạy cảm và message cần replay. |
-| “`JMSReplyTo` bảo đảm requester nhận reply an toàn.” | Còn phải có quyền temp/shared reply và xác thực scope dữ liệu. |
-| “`manage` của Artemis là tài khoản admin web.” | Management console/JMX và các quyền broker phải xem riêng. |
-| “Một broker node được đổi rule là cả cluster xong.” | Phải kiểm role/cache/policy của từng node và đường failover. |
-| “`receive()` trả null chứng tỏ quyền consume bị từ chối.” | Queue có thể trống; cần chứng cứ authorization failure. |
+| "If login works, send and receive will work." | Authentication and authorization are two distinct steps. |
+| "Classic `admin` equals full read/write." | Only permissions explicitly listed in `read`, `write`, `admin` apply per policy. |
+| "Artemis `consume` is enough to browse." | `browse` is a separate permission. |
+| "Classic wildcard `>` has the same syntax as Artemis `#`." | Each broker has its own matcher; verify effective policy. |
+| "A writer with send permission can auto-create queues." | Creating destinations is a separate right governed by settings. |
+| "Selector `tenantId='X'` blocks other tenants." | Selectors are for routing/filtering, not a security boundary. |
+| "DLQs don't need ACLs because they only hold failed messages." | DLQs can hold full sensitive payloads and replayable messages. |
+| "`JMSReplyTo` guarantees requesters receive replies securely." | Temp/shared reply permissions and data scope validation are still required. |
+| "Artemis `manage` is the web admin account." | Management console/JMX and broker permissions must be evaluated separately. |
+| "Updating one broker node covers the whole cluster." | Check roles/caches/policies on every node and failover path. |
+| "`receive()` returning null proves consume was denied." | The queue may be empty; require authorization failure evidence. |
 
-## 10. Câu hỏi tự kiểm tra và checklist
+## 10. Self-Check Questions and Checklist
 
-### Bài tập
+### Exercises
 
-1. Publisher có `write` trên `lab.sec.orders` nhưng không gửi được khi queue chưa tồn tại. Hãy phân biệt **write** với **admin/create** và đề xuất cách provisioning không cấp wildcard admin.
-2. Worker có `consume` trên Artemis nhưng `QueueBrowser` bị chặn. Tại sao đây có thể là behavior đúng?
-3. Vì sao cấp role `security-admin` chỉ vào thuộc tính `admin` của Classic không bảo đảm nó đọc/ghi queue được?
-4. Một client nhận request rồi gửi reply tới `JMSReplyTo`. Những quyền gì cần kiểm ở Classic temporary destinations và Artemis non-durable queues?
-5. Durable topic subscriber cần quyền nào khi subscription chưa tồn tại? Cách tạo trước bằng operator giúp giảm quyền cho application ra sao?
-6. Hai tenant chia sẻ queue có selector theo `tenantId`. Tại sao thiết kế đó chưa đạt phân quyền tenant?
-7. Artemis có address `lab.sec.events` và queue subscription `audit-reader`. Vì sao match security chỉ bằng queue name có thể không đúng?
-8. Broker vừa thêm wildcard `lab.sec.>` cho writer. Destination nhạy cảm nào có thể bị ảnh hưởng trong tương lai?
-9. Khi worker chuyển sang node dự phòng và bị deny, cần kiểm những state/cấu hình nào trước khi nới quyền?
-10. Một user `security-admin` đọc message qua JMX không được dù có `manage` Artemis. Hãy xác định các lớp security phải phân tích.
+1. A publisher has `write` on `lab.sec.orders` but cannot send when the queue does not exist yet. Distinguish **write** from **admin/create** and propose a provisioning approach without granting wildcard admin.
+2. A worker has `consume` on Artemis, yet `QueueBrowser` is blocked. Why can this be the intended behavior?
+3. Why does adding role `security-admin` only to Classic's `admin` attribute not guarantee it can read/write the queue?
+4. A client receives requests and sends replies to `JMSReplyTo`. Which permissions must be checked for Classic temporary destinations and Artemis non-durable queues?
+5. Which permissions does a durable topic subscriber need when its subscription does not exist yet? How does pre-creation by an operator reduce application privileges?
+6. Two tenants share a queue using selectors on `tenantId`. Why does this design fail tenant isolation?
+7. Artemis has address `lab.sec.events` and subscription queue `audit-reader`. Why can matching security solely by queue name fail?
+8. A broker just added wildcard `lab.sec.>` for writers. Which sensitive future destinations could be exposed?
+9. When a worker fails over to a backup node and gets denied, which state/configurations should you inspect before loosening permissions?
+10. A `security-admin` user cannot read messages over JMX despite having Artemis `manage`. Identify the security layers to analyze.
 
-### Checklist review
+### Review Checklist
 
-- [ ] Xác nhận đúng broker Classic/Artemis và identity backend thật.
-- [ ] Có ma trận allow/deny theo principal/role và destination/address.
-- [ ] Phân biệt Classic `read/write/admin` với Artemis `send/consume/browse/create/delete/manage`.
-- [ ] Đã kiểm match wildcard, rule chồng lắp và auto-create behavior.
-- [ ] Queue/address/subscription được provisioning trước khi test send/consume nếu phù hợp.
-- [ ] Negative tests chạy sau authentication thành công và xác nhận broker từ chối thao tác.
-- [ ] Bảo vệ temporary reply queues, `JMSReplyTo`, DLQ/expiry và durable subscriptions.
-- [ ] Selector/tenant property không được dùng thay cơ chế security.
-- [ ] Browse/read payload chỉ cấp cho người thực sự cần; monitoring metadata có quyền riêng.
-- [ ] TLS, secret store, management console/JMX và storage có biên kiểm soát riêng.
-- [ ] Kiểm thử policy trên mọi node và đường failover; có rollback runbook.
+- [ ] Confirmed exact Classic/Artemis broker and real identity backend.
+- [ ] Built an allow/deny matrix by principal/role and destination/address.
+- [ ] Distinguished Classic `read/write/admin` from Artemis `send/consume/browse/create/delete/manage`.
+- [ ] Verified wildcard matching, overlapping rules, and auto-create behavior.
+- [ ] Pre-provisioned queues/addresses/subscriptions before testing send/consume where appropriate.
+- [ ] Executed negative tests after successful authentication and confirmed the broker rejects operations.
+- [ ] Protected temporary reply queues, `JMSReplyTo`, DLQ/expiry, and durable subscriptions.
+- [ ] Never used selectors/tenant properties as a substitute for security mechanisms.
+- [ ] Restricted payload browse/read to those who truly need it; metadata monitoring uses separate permissions.
+- [ ] Established separate control boundaries for TLS, secret stores, management console/JMX, and storage.
+- [ ] Tested policies across all nodes and failover paths; prepared a rollback runbook.
 
-**Kết luận:** **ActiveMQ Classic** dùng `authorizationPlugin`/`authorizationEntry` theo queue/topic với `read`, `write`, `admin` và policy riêng cho temporary destinations. **ActiveMQ Artemis** dùng `security-settings` theo address với `send`, `consume`, `browse`, create/delete và `manage`. Cả hai đều dựa vào role từ bước authentication, nhưng **không thể chép chính sách nguyên xi giữa hai broker**. Quyền tối thiểu chỉ được chứng minh khi **thao tác hợp lệ được cho phép và thao tác trái quyền bị từ chối**, đồng thời đã kiểm tra queue creation, reply, DLQ, durable subscription, wildcard và management plane.
+**Conclusion:** **ActiveMQ Classic** uses `authorizationPlugin`/`authorizationEntry` per queue/topic with `read`, `write`, `admin`, and separate policies for temporary destinations. **ActiveMQ Artemis** uses `security-settings` per address with `send`, `consume`, `browse`, create/delete, and `manage`. Both rely on roles from authentication, yet **policies cannot be copied verbatim between the two brokers**. Least privilege is only proven when **valid operations are allowed and unauthorized operations are denied**, after checking queue creation, replies, DLQs, durable subscriptions, wildcards, and the management plane.

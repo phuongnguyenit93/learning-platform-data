@@ -1,38 +1,38 @@
-# Kết xuất SQL cùng tham số để gọi Mapper
+# Rendering SQL Along with Parameters to Call a Mapper
 
-Trong MyBatis Dynamic SQL, mô hình truy vấn cần được kết xuất, hay render, thành SQL và dữ liệu tham số trước khi gửi tới mapper. Kết quả của bước này không chỉ là một chuỗi: với truy vấn select, đó là `SelectStatementProvider`, đối tượng mang câu lệnh cùng các tham số tương ứng.
+In MyBatis Dynamic SQL, a query model must be rendered into SQL and parameter data before being sent to a mapper. The output of this step is not just a string: for select queries, it is a `SelectStatementProvider`, an object carrying both the statement and its corresponding parameters.
 
-Khi gọi mapper, ứng dụng nên truyền toàn bộ statement provider theo hợp đồng của thư viện. `SqlProviderAdapter` lấy SQL, còn MyBatis tiếp tục bind giá trị và ánh xạ kết quả.
+When calling a mapper, the application should pass the entire statement provider per the library's contract. `SqlProviderAdapter` extracts the SQL, while MyBatis continues to bind values and map results.
 
-Bài học này dùng thư viện riêng MyBatis Dynamic SQL, với các package `org.mybatis.dynamic.sql.*`. Builder lõi `org.apache.ibatis.jdbc.SQL` có mô hình khác: nó tạo chuỗi bằng `toString()` và không có bước `render(...)` như DSL được sử dụng ở đây.
+This lesson uses the separate MyBatis Dynamic SQL library under `org.mybatis.dynamic.sql.*`. The core builder `org.apache.ibatis.jdbc.SQL` has a different model: it builds a string via `toString()` and has no `render(...)` step like the DSL used here.
 
-## 1. Ba biểu diễn của cùng một truy vấn
+## 1. Three Representations of the Same Query
 
-Một truy vấn đi qua ba mức:
+A query passes through three levels:
 
-| Mức | Nội dung | Đã thực thi JDBC chưa? |
+| Level | Contents | Executed via JDBC Yet? |
 | --- | --- | --- |
-| DSL và mô hình câu lệnh | Bảng, cột, điều kiện, giá trị và thứ tự | Chưa |
-| Statement provider đã render | SQL theo chiến lược đích cùng tham số | Chưa |
-| `BoundSql` và lời gọi JDBC của MyBatis | SQL có `?`, thông tin parameter mapping và giá trị bind | Chỉ thực thi khi mapper tiếp tục gọi JDBC |
+| DSL and statement model | Table, columns, conditions, values, and ordering | No |
+| Rendered statement provider | Target-strategy SQL along with parameters | No |
+| MyBatis `BoundSql` and JDBC call | SQL with `?`, parameter mappings, and bound values | Only executed when the mapper calls JDBC |
 
-Luồng tổng thể:
+Overall flow:
 
 ```text
-Metadata bảng/cột + DSL + giá trị
+Table/column metadata + DSL + values
     -> build()
     -> render(RenderingStrategies.MYBATIS3)
     -> SelectStatementProvider
     -> Mapper + SqlProviderAdapter
-    -> MyBatis bind tham số vào JDBC
-    -> Ánh xạ các dòng kết quả
+    -> MyBatis binds parameters into JDBC
+    -> Result rows mapped
 ```
 
-`build()` và `render()` không tự mở kết nối, chạy truy vấn hoặc commit giao dịch.
+`build()` and `render()` do not open connections, run queries, or commit transactions automatically.
 
-## 2. Khai báo metadata bảng và cột
+## 2. Declaring Table and Column Metadata
 
-Giả sử bảng `product` có `id`, `category_id`, `display_name`, `unit_price`. Lớp hỗ trợ mô tả các cột:
+Suppose the `product` table has `id`, `category_id`, `display_name`, and `unit_price`. Support class describing the columns:
 
 ```java
 package example.persistence;
@@ -68,11 +68,11 @@ public final class ProductDynamicSqlSupport {
 }
 ```
 
-Metadata cung cấp tên SQL cùng thông tin kiểu cho DSL. Nó không tạo bảng và không xác nhận schema thật đã có các cột đó. Migration và kiểm thử cơ sở dữ liệu vẫn cần bảo đảm metadata khớp môi trường chạy.
+Metadata supplies SQL names and type information to the DSL. It does not create tables or verify that the live schema already has those columns. Migrations and database tests must still ensure metadata matches the runtime environment.
 
-Các ví dụ dùng artifact `org.mybatis.dynamic-sql:mybatis-dynamic-sql` bên cạnh MyBatis và driver JDBC phù hợp. Những import này không có chỉ bằng việc sử dụng `org.apache.ibatis.jdbc.SQL` của core.
+The examples use the `org.mybatis.dynamic-sql:mybatis-dynamic-sql` artifact alongside MyBatis and an appropriate JDBC driver. These imports are not present merely by using core `org.apache.ibatis.jdbc.SQL`.
 
-## 3. Tạo mô hình và render cho MyBatis
+## 3. Building the Model and Rendering for MyBatis
 
 ```java
 import static example.persistence.ProductDynamicSqlSupport.categoryId;
@@ -100,20 +100,20 @@ SelectStatementProvider statement = select(id, displayName, unitPrice)
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-`isEqualTo(requiredCategoryId)` và `isGreaterThanOrEqualTo(minimumPrice)` nhận giá trị Java. Renderer tạo cách biểu diễn tham số phù hợp với MyBatis, thay vì biến các giá trị thành literal nối vào SQL.
+`isEqualTo(requiredCategoryId)` and `isGreaterThanOrEqualTo(minimumPrice)` receive Java values. The renderer produces a parameter representation compatible with MyBatis instead of turning values into literals concatenated into SQL.
 
-`RenderingStrategies.MYBATIS3` là một phần của hợp đồng tích hợp. Một chiến lược tạo named parameter cho một cơ chế khác, chẳng hạn Spring JDBC, không được thay vào tùy ý rồi vẫn gọi mapper MyBatis với kỳ vọng placeholder được xử lý giống nhau.
+`RenderingStrategies.MYBATIS3` is part of the integration contract. A strategy that emits named parameters for another engine, such as Spring JDBC, must not be substituted arbitrarily while continuing to call a MyBatis mapper expecting placeholders to work identically.
 
-## 4. Statement provider chứa gì?
+## 4. What Does the Statement Provider Contain?
 
-Với select, có thể xem hai thành phần:
+For select, two components can be inspected:
 
 ```java
 String renderedSql = statement.getSelectStatement();
 java.util.Map<String, Object> parameters = statement.getParameters();
 ```
 
-SQL thường có hình dạng tương tự:
+SQL typically takes a shape like:
 
 ```sql
 SELECT id, display_name, unit_price
@@ -123,22 +123,22 @@ WHERE category_id = #{parameters.p1,jdbcType=BIGINT}
 ORDER BY id
 ```
 
-Map tham số tương ứng có thể biểu diễn:
+The corresponding parameter map can be represented as:
 
 ```text
 p1 -> 10L
 p2 -> BigDecimal("100000")
 ```
 
-Tên như `p1`, `p2`, cách định dạng khoảng trắng hoặc một số chi tiết render là do thư viện quản lý. Không nên tự viết mã nghiệp vụ dựa vào giả định rằng “tham số nhóm luôn luôn tên p1” trong mọi truy vấn.
+Names such as `p1` and `p2`, whitespace formatting, and certain rendering details are managed by the library. Do not write business code assuming "the category parameter is always named p1" across every query.
 
-Điểm cần bảo toàn là SQL và tập tham số thuộc cùng một lần render. Nếu lấy SQL của truy vấn này nhưng ghép với map của truy vấn khác, placeholder có thể trỏ tới sai giá trị hoặc không tìm được giá trị.
+What must remain intact is that the SQL and parameter map belong to the same rendering pass. Taking the SQL from one query and pairing it with the map from another can cause placeholders to point to wrong values or missing values.
 
-Không dùng `statement.toString()` như một cách thay thế mặc định cho API lấy SQL. Hãy dùng getter hoặc truyền statement provider trực tiếp cho mapper theo API đã thiết kế.
+Do not use `statement.toString()` as a default substitute for the SQL getter API. Use the getter or pass the statement provider directly to the mapper per the designed API.
 
-## 5. Đối tượng nhận kết quả
+## 5. Result Object
 
-Ví dụ dùng JavaBean để tách vấn đề render SQL khỏi constructor mapping:
+Example using a JavaBean to separate SQL rendering from constructor mapping:
 
 ```java
 package example.model;
@@ -179,9 +179,9 @@ public class ProductView {
 }
 ```
 
-Statement provider không phải `ProductView` và không chứa các dòng được đọc từ bảng. Nó chỉ là đầu vào cho việc thực thi truy vấn; đối tượng kết quả được tạo ở bước ánh xạ sau đó.
+The statement provider is not `ProductView` and does not contain rows read from the table. It is solely the input for executing the query; result objects are created during the subsequent mapping step.
 
-## 6. Mapper nhận toàn bộ SelectStatementProvider
+## 6. Mapper Receiving the Entire SelectStatementProvider
 
 ```java
 package example.persistence;
@@ -206,50 +206,50 @@ public interface ProductMapper {
 }
 ```
 
-Lời gọi:
+Invocation:
 
 ```java
 List<ProductView> products = mapper.selectMany(statement);
 ```
 
-Có ba trách nhiệm riêng:
+There are three distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `SelectStatementProvider` | Mang SQL đã render cùng các giá trị tham số |
-| `SqlProviderAdapter.select` | Cung cấp SQL cho cơ chế provider của MyBatis |
-| MyBatis | Giải quyết đường dẫn tham số, bind JDBC, đọc và ánh xạ kết quả |
+| `SelectStatementProvider` | Carries rendered SQL along with parameter values |
+| `SqlProviderAdapter.select` | Supplies SQL to MyBatis's provider mechanism |
+| MyBatis | Resolves parameter paths, binds JDBC, reads and maps results |
 
-Mapper nhận một statement provider, không nhận riêng một `String`. Không sửa chữ ký thành `selectMany(String sql)` mà vẫn giữ adapter trên.
+The mapper receives a statement provider, not a standalone `String`. Do not alter the signature to `selectMany(String sql)` while keeping the adapter above.
 
-Cũng không tự thêm `@Param("query")` hoặc đổi cấu trúc tham số mà không kiểm tra hợp đồng adapter. Các placeholder đã render có thể dùng đường dẫn như `parameters.p1` từ đối tượng gốc; bọc đầu vào dưới một tên khác có thể làm đường dẫn không còn khớp.
+Nor should you add `@Param("query")` or alter the parameter structure without verifying the adapter contract. Rendered placeholders may use paths such as `parameters.p1` from the root parameter object; wrapping the input under a different name can break path resolution.
 
-## 7. Vì sao không tách chuỗi SQL khỏi map khi gọi mapper?
+## 7. Why Not Split the SQL String from the Map When Calling the Mapper?
 
-Một ý tưởng dễ gặp là lấy:
+A common temptation is extracting:
 
 ```java
 statement.getSelectStatement();
 statement.getParameters();
 ```
 
-rồi thiết kế mapper tùy ý có hai tham số SQL và map. Cách đó yêu cầu một cơ chế provider và đường dẫn bind khác được thiết kế chính xác; nó không còn mặc nhiên là hợp đồng mapper chuẩn của `SqlProviderAdapter` cho statement provider.
+and designing a custom mapper with two parameters for SQL and map. That approach requires a precisely designed custom provider and binding paths; it is no longer the standard `SqlProviderAdapter` mapper contract for statement providers.
 
-Đối với luồng thông thường, truyền nguyên đối tượng đã render giúp giữ SQL và tham số đồng bộ, đồng thời sử dụng đúng adapter thư viện cung cấp.
+For standard flows, passing the rendered object intact keeps SQL and parameters synchronized while using the exact adapter provided by the library.
 
-Không nối các giá trị trong map vào placeholder để tạo một SQL “hoàn chỉnh” rồi thực thi. MyBatis cần giữ dữ liệu tách khỏi cú pháp và bind theo kiểu JDBC. Một tên chứa dấu nháy đơn, số thập phân hoặc thời gian không nên được định dạng thành SQL thủ công chỉ vì renderer đã tạo ra chuỗi.
+Do not substitute values from the map into placeholders to construct a "complete" SQL string and execute it. MyBatis must keep data separate from syntax and bind by JDBC type. A name containing single quotes, a decimal number, or a timestamp should not be manually formatted into SQL just because the renderer produced a string.
 
-## 8. Đăng ký mapper và thực thi trong session
+## 8. Registering the Mapper and Executing in a Session
 
-Với MyBatis trực tiếp, mapper vẫn cần được đăng ký trong `Configuration`:
+With direct MyBatis, the mapper still needs to be registered in `Configuration`:
 
 ```java
 configuration.addMapper(ProductMapper.class);
 ```
 
-Không đăng ký `ProductDynamicSqlSupport` như một mapper. Nó chỉ chứa metadata bảng/cột. Cũng không cần tự đăng ký `SqlProviderAdapter` như một mapper của ứng dụng.
+Do not register `ProductDynamicSqlSupport` as a mapper. It only contains table/column metadata. Nor do you need to register `SqlProviderAdapter` itself as an application mapper.
 
-Khi đã có `SqlSessionFactory` phù hợp:
+Once an appropriate `SqlSessionFactory` is ready:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session = factory.openSession()) {
@@ -262,11 +262,11 @@ try (org.apache.ibatis.session.SqlSession session = factory.openSession()) {
 }
 ```
 
-Trong Spring Boot đã cấu hình MyBatis, có thể inject mapper và để thành phần tích hợp quản lý session. Việc xây và render statement không tự tạo một giao dịch riêng, cũng không làm thay đổi ranh giới giao dịch hiện tại.
+In Spring Boot configured with MyBatis, you can inject the mapper and let the integration layer manage sessions. Building and rendering a statement does not create a separate transaction or alter the current transaction boundary.
 
-## 9. Điều kiện tùy chọn và tham số sau render
+## 9. Optional Conditions and Post-Render Parameters
 
-Giả sử giá tối thiểu có thể vắng mặt. Có thể dùng điều kiện phù hợp của DSL:
+Suppose minimum price can be absent. You can use the matching DSL condition:
 
 ```java
 .and(unitPrice,
@@ -274,17 +274,17 @@ Giả sử giá tối thiểu có thể vắng mặt. Có thể dùng điều ki
          .isGreaterThanOrEqualToWhenPresent(minimumPrice))
 ```
 
-Nếu `minimumPrice` null, điều kiện này không được render. Điều kiện nhóm bắt buộc vẫn được giữ trong ví dụ, nên truy vấn không trở thành không có bộ lọc chỉ vì thiếu giá tối thiểu.
+If `minimumPrice` is null, this condition is not rendered. The mandatory category condition remains in the example, so the query does not become unfiltered merely because minimum price is missing.
 
-Hệ quả là map tham số và số placeholder có thể khác giữa hai lần render. Không dùng lại map cũ với SQL mới và không hard-code số tham số cho mọi nhánh.
+Consequently, the parameter map and placeholder count can differ between two renders. Do not reuse an old map with new SQL and do not hard-code parameter counts across branches.
 
-Với danh sách mã rỗng hoặc toàn bộ điều kiện tùy chọn vắng mặt, cần xác định chính sách đầu vào và kiểm tra hành vi API thư viện đang dùng. Cơ chế bảo vệ của thư viện ở một số trường hợp không thay thế quyết định nghiệp vụ về phạm vi truy vấn.
+For empty ID lists or when all optional conditions are absent, define an input policy and verify your library API's behavior. Library safeguards in certain cases do not replace business decisions about query scope.
 
-`0` vẫn là một giá trị hiện diện. Nếu giá tối thiểu bằng không là đầu vào hợp lệ, điều kiện nên được giữ, không bị bỏ chỉ vì một kiểm tra truthiness tùy ý ở tầng gọi.
+`0` is still a present value. If a minimum price of zero is valid input, the condition should be kept rather than dropped by an arbitrary truthiness check in the calling layer.
 
-## 10. Quan sát BoundSql trước khi thực thi
+## 10. Inspecting BoundSql Before Execution
 
-Để kiểm tra cách MyBatis hiểu statement đã render, có thể dùng cấu hình chứa mapper:
+To verify how MyBatis interprets the rendered statement, use the configuration containing the mapper:
 
 ```java
 org.apache.ibatis.mapping.MappedStatement mappedStatement =
@@ -301,7 +301,7 @@ for (org.apache.ibatis.mapping.ParameterMapping mapping
 }
 ```
 
-SQL lúc này có thể có dạng:
+At this point, the SQL may look like:
 
 ```sql
 SELECT id, display_name, unit_price
@@ -311,30 +311,30 @@ WHERE category_id = ?
 ORDER BY id
 ```
 
-Các parameter mapping trỏ vào cấu trúc của statement provider, chẳng hạn `parameters.p1`, `parameters.p2` theo kết quả render tương ứng.
+Parameter mappings point into the statement provider's structure, such as `parameters.p1` and `parameters.p2` according to the rendered result.
 
-Đây là sự khác biệt giữa hai tầng quan sát:
+This shows the difference between inspection layers:
 
-| Quan sát | Có thể xác nhận |
+| Inspection | What It Confirms |
 | --- | --- |
-| SQL và map từ statement provider | DSL đã render cấu trúc và dữ liệu nào |
-| `BoundSql` | MyBatis đã chuyển placeholder thành parameter mapping như thế nào |
-| Kết quả gọi mapper thật | JDBC, schema và result mapping phối hợp đúng hay chưa |
+| SQL and map from statement provider | Which structure and data the DSL rendered |
+| `BoundSql` | How MyBatis converted placeholders into parameter mappings |
+| Real mapper call result | Whether JDBC, schema, and result mapping work together properly |
 
-Không thể chỉ nhìn chuỗi SQL chứa `?` rồi kết luận bị mất giá trị. `?` là kết quả bình thường của bind parameter; giá trị được truyền riêng qua driver.
+Do not look at an SQL string containing `?` and conclude values were lost. `?` is the normal result of parameter binding; values are transmitted separately via the driver.
 
-## 11. Tương tự với UPDATE, nhưng dùng đúng loại statement
+## 11. Same Pattern for UPDATE, Using the Matching Statement Type
 
-Các thao tác khác có kiểu statement provider và adapter method tương ứng:
+Other operations have corresponding statement provider types and adapter methods:
 
-| Thao tác | Kiểu phổ biến | Method trên adapter |
+| Operation | Common Type | Adapter Method |
 | --- | --- | --- |
 | Select | `SelectStatementProvider` | `select` |
 | Update | `UpdateStatementProvider` | `update` |
 | Delete | `DeleteStatementProvider` | `delete` |
-| Insert một đối tượng | `InsertStatementProvider<T>` | `insert` |
+| Single-object insert | `InsertStatementProvider<T>` | `insert` |
 
-Ví dụ một update có điều kiện định danh bắt buộc:
+Example of an update with a mandatory identifying condition:
 
 ```java
 org.mybatis.dynamic.sql.update.render.UpdateStatementProvider updateStatement =
@@ -345,7 +345,7 @@ org.mybatis.dynamic.sql.update.render.UpdateStatementProvider updateStatement =
                 .render(RenderingStrategies.MYBATIS3);
 ```
 
-Mapper bổ sung method phù hợp:
+Mapper adds the matching method:
 
 ```java
 @org.apache.ibatis.annotations.UpdateProvider(
@@ -356,61 +356,61 @@ int update(
     org.mybatis.dynamic.sql.update.render.UpdateStatementProvider statement);
 ```
 
-Sau đó gọi `mapper.update(updateStatement)`. Không đưa `UpdateStatementProvider` vào method mapper khai báo nhận `SelectStatementProvider`.
+Then call `mapper.update(updateStatement)`. Do not pass an `UpdateStatementProvider` into a mapper method declared to accept `SelectStatementProvider`.
 
-Không khái quát rằng mọi loại statement có cùng cấu trúc map và cùng getter như select. Insert có mô hình hàng dữ liệu và cấu hình liên quan riêng; generated keys cần được thiết lập theo hợp đồng mapper, driver và cơ sở dữ liệu, không tự xuất hiện chỉ vì đã render.
+Do not generalize that every statement type shares the exact same map structure and getters as select. Insert has its own row data model and related configuration; generated keys must be configured according to the mapper, driver, and database contract rather than appearing automatically upon rendering.
 
-Với thao tác ghi, số dòng bị tác động và commit/rollback vẫn phải được xử lý đúng ranh giới giao dịch của ứng dụng.
+For write operations, affected row counts and commit/rollback must still be handled within proper application transaction boundaries.
 
-## 12. Kết quả vẫn cần mapping riêng
+## 12. Results Still Require Separate Mapping
 
-SQL đã render đúng không đồng nghĩa `ProductView` tự có mọi giá trị. Cột `display_name` vẫn khác thuộc tính `displayName`, nên ví dụ mapper đã khai báo `@Results`.
+Properly rendered SQL does not mean `ProductView` automatically gets every value. The `display_name` column still differs from the `displayName` property, which is why the mapper example declared `@Results`.
 
-Các cách hợp lệ khác có thể là alias projection hoặc một cấu hình tự động ánh xạ thích hợp. Với record và lớp bất biến, cần hợp đồng constructor mapping tương ứng.
+Other valid approaches include alias projections or an appropriate auto-mapping configuration. For records and immutable classes, an appropriate constructor mapping contract is required.
 
-Nếu mapper trả một đối tượng đơn thay vì danh sách, còn phải xác định số dòng hợp lệ. Statement provider không tự thêm giới hạn một dòng chỉ vì kiểu trả về Java là một đối tượng.
+If a mapper returns a single object instead of a list, valid row multiplicity must still be established. The statement provider does not automatically append a one-row limit just because the Java return type is a single object.
 
-Nếu danh sách cần thứ tự xác định, giữ `ORDER BY` phù hợp. Nếu tập kết quả lớn, cần thiết kế phân trang hoặc giới hạn theo nhu cầu thực tế; render không tự áp dụng phân trang.
+If a list needs deterministic ordering, keep an appropriate `ORDER BY`. If the result set is large, design pagination or limits for actual needs; rendering does not apply pagination automatically.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Biểu hiện | Điểm cần đối chiếu |
+| Symptom | What to Cross-Check |
 | --- | --- |
-| Không tìm thấy `render` trên builder | Đang dùng builder lõi `SQL` thay vì API MyBatis Dynamic SQL hoặc dùng sai giai đoạn DSL |
-| Không tìm được adapter | Thiếu dependency hoặc import sai package |
-| SQL chứa cú pháp placeholder không hợp với MyBatis | Dùng rendering strategy của cơ chế thực thi khác |
-| Lỗi lấy tham số | Mapper signature, `@Param` hoặc đối tượng gốc đã làm đổi đường dẫn placeholder |
-| SQL có tham số nhưng bind sai giá trị | SQL và map không thuộc cùng một lần render hoặc bị sửa thủ công |
-| Method provider không phù hợp | Adapter method không khớp loại statement provider |
-| SQL chạy nhưng DTO thiếu trường | Result mapping hoặc projection không khớp |
-| Dữ liệu ghi chưa được lưu bền vững | Kiểm tra giao dịch và commit, không chỉ bước render |
+| `render` not found on builder | Using core `SQL` builder instead of MyBatis Dynamic SQL API, or wrong DSL stage |
+| Adapter not found | Missing dependency or wrong package import |
+| SQL contains placeholder syntax incompatible with MyBatis | Using a rendering strategy meant for a different execution engine |
+| Parameter lookup failure | Mapper signature, `@Param`, or root object altered placeholder paths |
+| SQL has parameters but binds wrong values | SQL and map are not from the same render pass or were edited manually |
+| Mismatched provider method | Adapter method does not match the statement provider type |
+| SQL runs but DTO is missing fields | Result mapping or projection mismatch |
+| Written data is not durably saved | Check transactions and commits, not only the rendering step |
 
-Khi lỗi, nên lưu một ví dụ nhỏ gồm DSL, SQL đã render, các kiểu/giá trị tham số cần thiết và chữ ký mapper. Sau đó xác định lỗi xuất hiện ở render, chuyển qua adapter, bind JDBC hay mapping kết quả.
+When an error occurs, capture a minimal reproduction containing the DSL, rendered SQL, required parameter types/values, and mapper signature. Then isolate whether the failure occurred during rendering, adapter dispatch, JDBC binding, or result mapping.
 
-## 14. Kiểm thử luồng kết xuất và gọi mapper
+## 14. Testing the Rendering and Mapper Flow
 
-Một kiểm thử có ý nghĩa nên bao phủ cả hai mặt:
+A meaningful test should cover both sides:
 
-1. Xác nhận SQL render chứa những cột, điều kiện và thứ tự mong muốn, còn map chứa đúng các giá trị đầu vào.
-2. Gọi mapper thật với statement đó và kiểm tra dữ liệu kết quả trên cơ sở dữ liệu phù hợp.
+1. Verify rendered SQL contains the expected columns, conditions, and ordering, and the map contains the right input values.
+2. Call the real mapper with that statement and check result data against a suitable database.
 
-Các trường hợp nên có:
+Scenarios to include:
 
-| Đầu vào | Kỳ vọng |
+| Input | Expectation |
 | --- | --- |
-| Nhóm và giá tối thiểu hợp lệ | Hai điều kiện được render, giá trị bind đúng kiểu |
-| Bộ lọc giá tùy chọn null | Điều kiện giá vắng mặt, điều kiện nhóm vẫn giữ |
-| Giá tối thiểu bằng 0 | Giá trị 0 được giữ như một điều kiện thực |
-| Không có dòng phù hợp | Danh sách kết quả rỗng |
-| Tên hoặc chuỗi có dấu nháy trong truy vấn mở rộng | Vẫn được bind như dữ liệu |
-| Thay đổi projection | Mapping kết quả vẫn đúng với cột/alias mới |
+| Valid category and minimum price | Both conditions rendered, values bound with right types |
+| Optional price filter null | Price condition absent, category condition retained |
+| Minimum price equal to 0 | Value 0 preserved as a real condition |
+| No matching rows | Empty result list |
+| Name or string containing quotes in an extended query | Still bound as data |
+| Changed projection | Result mapping remains accurate for new columns/aliases |
 
-Không buộc kiểm thử phụ thuộc một tên tham số tự sinh cụ thể nếu điều đó không phải hợp đồng cần bảo vệ. Hãy kiểm tra giá trị, kiểu và cấu trúc có ý nghĩa; dùng `BoundSql` khi cần xem cách MyBatis nối với renderer.
+Do not force tests to depend on specific auto-generated parameter names if that is not a contract requiring protection. Verify meaningful values, types, and structure; use `BoundSql` when inspecting how MyBatis connects to the renderer.
 
-Một mock mapper có thể kiểm tra tầng dịch vụ truyền một statement, nhưng không chứng minh adapter và JDBC đã phối hợp đúng. Bài kiểm thử tích hợp cung cấp bằng chứng cho phần đó.
+A mocked mapper can verify the service layer passes a statement, but it does not prove the adapter and JDBC coordinated properly. Integration tests provide evidence for that part.
 
-## 15. Giữ statement như một đơn vị đồng bộ
+## 15. Keeping the Statement as a Synchronized Unit
 
-Sau render, coi SQL và tham số là một đơn vị và truyền đúng kiểu statement provider vào mapper tương ứng. Để adapter cung cấp SQL, MyBatis bind dữ liệu và result mapping tạo đối tượng đích.
+After rendering, treat the SQL and parameters as a single unit and pass the matching statement provider type into the corresponding mapper. Let the adapter supply SQL, MyBatis bind data, and result mapping construct target objects.
 
-Cách làm này giữ rõ các ranh giới: DSL biểu diễn ý định truy vấn, renderer tạo cú pháp phù hợp MyBatis, statement provider mang dữ liệu thực thi, còn mapper tiếp tục là hợp đồng truy xuất dữ liệu của ứng dụng.
+This keeps boundaries clear: the DSL expresses query intent, the renderer emits MyBatis-compatible syntax, the statement provider carries execution data, and the mapper remains the application's data-access contract.

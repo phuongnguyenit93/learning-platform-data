@@ -1,16 +1,16 @@
-# Ánh xạ nhiều bảng cho một thực thể bằng bảng phụ trong Hibernate
+# Mapping a Single Entity to Multiple Tables with Secondary Tables in Hibernate
 
-Một thực thể nghiệp vụ không nhất thiết được lưu trong đúng một bảng quan hệ. Chẳng hạn, ứng dụng quản lý tài khoản khách hàng có thể lưu định danh, email và trạng thái vào bảng `customer_account`, trong khi tên hiển thị, số điện thoại và địa chỉ nằm ở bảng `customer_profile`. Trong Java, tất cả vẫn là thuộc tính của **một đối tượng `CustomerAccount`**, có một khóa định danh, một vòng đời managed/detached và cùng được Hibernate theo dõi thay đổi.
+A business entity does not necessarily have to be stored in a single relational table. For example, a customer account management application may store identifier, email, and status in `customer_account`, while storing display name, phone number, and address in `customer_profile`. In Java, all of them remain attributes of **a single `CustomerAccount` object**, sharing one identifier, one managed/detached lifecycle, and tracked together by Hibernate for changes.
 
-Trong Jakarta Persistence (JPA) và Hibernate, cách ánh xạ này được biểu đạt bằng **`@SecondaryTable`** (một bảng phụ) hoặc **`@SecondaryTables`** (nhiều bảng phụ). Hibernate sử dụng metadata để biết thuộc tính nào nằm ở bảng chính, thuộc tính nào nằm ở bảng phụ, cách nối các bản ghi theo khóa chính và cách phát sinh SQL khi đọc, thêm, sửa hoặc xóa thực thể.
+In Jakarta Persistence (JPA) and Hibernate, this mapping is expressed with **`@SecondaryTable`** (one secondary table) or **`@SecondaryTables`** (multiple secondary tables). Hibernate uses this metadata to determine which attributes reside in the primary table, which reside in secondary tables, how rows join by primary key, and how to generate SQL for reads, inserts, updates, and deletes.
 
-Đây là kỹ thuật **vertical partitioning ở cấp ánh xạ entity**: tách các nhóm cột thành nhiều bảng cùng chia sẻ định danh. Bài này giải thích cú pháp, mô hình khóa chính–khóa ngoại, cách Hibernate thực thi SQL và những lựa chọn thiết kế có thể ảnh hưởng tính đúng đắn, hiệu năng và khả năng bảo trì.
+This technique is **vertical partitioning at the entity mapping level**: splitting column groups across multiple tables that share the same identity. This lesson explains the syntax, primary-key/foreign-key model, how Hibernate executes SQL, and design choices that affect correctness, performance, and maintainability.
 
-> **Phạm vi:** Ví dụ sử dụng `jakarta.persistence` và Hibernate ORM 6.x. Các quy tắc ánh xạ chuẩn JPA nhìn chung tương tự ở các phiên bản Hibernate khác, nhưng cách Hibernate tải bảng phụ, phát sinh các câu SQL, xử lý bản ghi bảng phụ không tồn tại và các annotation mở rộng của Hibernate có thể thay đổi theo phiên bản. SQL minh họa dùng PostgreSQL; cú pháp DDL cần điều chỉnh nếu sử dụng Oracle, MySQL hoặc DBMS khác.
+> **Scope:** Examples use `jakarta.persistence` and Hibernate ORM 6.x. Standard JPA mapping rules are broadly similar across other Hibernate versions, though how Hibernate loads secondary tables, generates SQL statements, handles missing secondary rows, and Hibernate extension annotations can vary by version. Illustrative SQL uses PostgreSQL; DDL syntax must be adjusted if using Oracle, MySQL, or another DBMS.
 
-## 1. Vì sao một thực thể có thể nằm ở nhiều bảng?
+## 1. Why Can One Entity Span Multiple Tables?
 
-Giả sử màn hình tài khoản thường xuyên hiển thị email và trạng thái, còn thông tin hồ sơ chi tiết chỉ được sử dụng trong một số nghiệp vụ. Có thể tổ chức dữ liệu như sau:
+Suppose the account screen frequently displays email and status, whereas detailed profile information is only used in certain workflows. Data can be organized as follows:
 
 ~~~text
 customer_account                         customer_profile
@@ -28,47 +28,47 @@ CustomerAccount {
 }
 ~~~
 
-Điểm mấu chốt của quan hệ này là **cùng một identity**:
+The key principle of this relationship is **shared identity**:
 
-- `customer_account.id` là primary key của bảng chính.
-- `customer_profile.account_id` vừa là primary key của bảng phụ, vừa là foreign key tham chiếu `customer_account.id`.
-- Một hàng ở bảng chính tương ứng **tối đa một** hàng ở bảng phụ; mô hình có thể quy định **đúng một** hàng bảng phụ hoặc cho phép bảng phụ vắng mặt, tùy invariant và cấu hình.
-- Trong ứng dụng, Hibernate biểu diễn hai hàng thuộc cùng một object `CustomerAccount`, không tạo thêm một entity `CustomerProfile` độc lập.
+- `customer_account.id` is the primary key of the primary table.
+- `customer_profile.account_id` is both the primary key of the secondary table and a foreign key referencing `customer_account.id`.
+- One row in the primary table corresponds to **at most one** row in the secondary table; the model can enforce **exactly one** secondary row or allow the secondary row to be absent, depending on invariants and configuration.
+- In the application, Hibernate represents both rows as belonging to the same `CustomerAccount` object without creating an independent `CustomerProfile` entity.
 
-Trong mô hình này, `@SecondaryTable` phù hợp khi các nhóm cột có **cùng vòng đời và cùng danh tính nghiệp vụ**. Một bảng phụ không phải phương thức mặc định để giải quyết mọi quan hệ một-một; nếu hai đối tượng có nghiệp vụ/vòng đời riêng, ánh xạ `@OneToOne` thường hợp lý hơn.
+In this model, `@SecondaryTable` fits when column groups share the **same lifecycle and business identity**. A secondary table is not the default way to model every one-to-one relationship; if the two concepts have separate business semantics or lifecycles, a `@OneToOne` mapping is usually more appropriate.
 
-### Động cơ thực tế
+### Practical Motivations
 
-Các lý do thường gặp:
+Common reasons:
 
-1. **Tương thích schema có sẵn:** dữ liệu một đối tượng vốn bị chia thành nhiều bảng; ứng dụng muốn làm việc qua một entity thống nhất.
-2. **Tách nhóm cột ít truy cập:** hồ sơ mở rộng, cột kích thước lớn hoặc thông tin bổ sung không cần xuất hiện cùng nhóm cột chính trong schema.
-3. **Quản trị schema:** các nhóm thuộc tính có chính sách truy cập, lịch sử phát triển hoặc ràng buộc khác nhau, nhưng vẫn thuộc một thực thể về mặt nghiệp vụ.
-4. **Ánh xạ vertical partition theo thiết kế database:** giảm độ rộng hàng của bảng chính hoặc thuận tiện cho cấu trúc vật lý hiện hữu.
+1. **Legacy schema compatibility:** one logical object's data was split across multiple tables; the application wants to work through a unified entity.
+2. **Separating infrequently accessed columns:** extended profiles, large columns, or supplementary details do not need to sit alongside core columns in the schema.
+3. **Schema governance:** attribute groups have different access policies, evolutionary histories, or constraints while still belonging to one business entity.
+4. **Database-level vertical partitioning:** reducing row width on the primary table or aligning with an existing physical layout.
 
-Không nên mặc định rằng tách bảng luôn giúp truy vấn nhanh hơn. Một entity thường vẫn cần JOIN hoặc truy vấn bổ sung để lấy dữ liệu ở bảng phụ. Hiệu quả phụ thuộc câu truy vấn, số dòng, index, kiểu cột và cách Hibernate load entity.
+Do not assume splitting tables always makes queries faster. Loading an entity often still requires a JOIN or an additional query to fetch secondary-table data. Actual efficiency depends on queries, row counts, indexes, column types, and how Hibernate loads the entity.
 
-## 2. `@SecondaryTable` khác gì với `@OneToOne` và kế thừa?
+## 2. How Does `@SecondaryTable` Differ from `@OneToOne` and Inheritance?
 
-Ba kỹ thuật có thể tạo ra nhiều bảng nhưng diễn đạt những ý nghĩa khác nhau:
+Three techniques can span multiple tables while expressing different meanings:
 
-| Kỹ thuật | Mô hình Java | Mô hình database | Khi dùng |
+| Technique | Java model | Database model | When to use |
 |---|---|---|---|
-| `@SecondaryTable` | **Một entity** có field nằm ở nhiều bảng | Các bảng dùng chung primary key/identity của entity | Cột thuộc cùng thực thể và cùng lifecycle. |
-| `@OneToOne` | **Hai entity** liên kết với nhau | Có thể dùng shared PK hoặc FK unique | Hai đối tượng có identity/vòng đời riêng; cần navigation, cascade hoặc repository riêng. |
-| `@Inheritance(strategy = JOINED)` | Nhiều lớp entity trong một cây kế thừa | Bảng cha và bảng con theo phân cấp kiểu thực thể | Phân biệt các subtype có thuộc tính chuyên biệt. |
+| `@SecondaryTable` | **One entity** with fields spread across multiple tables | Tables share the entity's primary key/identity | Columns belong to the same entity and share the same lifecycle. |
+| `@OneToOne` | **Two entities** linked together | Can use shared PK or unique FK | Two objects have separate identities/lifecycles; need separate navigation, cascade, or repositories. |
+| `@Inheritance(strategy = JOINED)` | Multiple entity classes in an inheritance hierarchy | Parent and child tables per entity type hierarchy | Distinguishing subtypes with specialized attributes. |
 
-Ví dụ, nếu `CustomerProfile` phải được tạo, khóa/mở, xóa hoặc phân quyền độc lập với `CustomerAccount`, ánh xạ `@OneToOne` có thể diễn tả domain tốt hơn. Nếu `CustomerAccount` luôn bao gồm thuộc tính `displayName` và `addressLine`, chỉ do database tách lưu trữ, `@SecondaryTable` giúp object model đơn giản hơn.
+For instance, if `CustomerProfile` must be created, locked/unlocked, deleted, or authorized independently of `CustomerAccount`, `@OneToOne` may express the domain better. If `CustomerAccount` always encompasses `displayName` and `addressLine` and storage was merely split in the database, `@SecondaryTable` keeps the object model simpler.
 
-`@MappedSuperclass` và `@Embeddable` cũng không đồng nghĩa bảng phụ:
+`@MappedSuperclass` and `@Embeddable` also do not mean secondary tables:
 
-- `@MappedSuperclass` cho phép lớp con thừa hưởng mapping, bản thân superclass không là một entity và không tự tạo bảng riêng theo cơ chế joined inheritance.
-- `@Embeddable` nhóm các thuộc tính thành value object; mặc định các cột của nó nằm trong bảng của entity chứa, trừ khi sử dụng cơ chế override để chuyển cột sang bảng phụ.
-- `@ElementCollection` thường mô hình hóa collection của value object ở bảng collection riêng; không phải “một bảng phụ chứa các cột của cùng một entity”.
+- `@MappedSuperclass` lets subclasses inherit mappings; the superclass itself is not an entity and does not create its own table under joined inheritance.
+- `@Embeddable` groups attributes into a value object; by default its columns live in the owning entity's table unless overrides redirect columns to a secondary table.
+- `@ElementCollection` models a collection of value objects in a separate collection table; it is not "a secondary table holding scalar columns of the same entity."
 
-## 3. Schema chuẩn: primary key ở bảng phụ đồng thời là foreign key
+## 3. Standard Schema: Secondary Table Primary Key Is Also Foreign Key
 
-Sử dụng PostgreSQL, có thể tạo bảng và sequence phục vụ một entity:
+Using PostgreSQL, you can create the tables and sequence serving one entity:
 
 ~~~sql
 CREATE SEQUENCE customer_account_seq
@@ -92,9 +92,9 @@ CREATE TABLE customer_profile (
 );
 ~~~
 
-Ở đây, `customer_profile.account_id` không phải một ID được sinh độc lập. Nó **nhận cùng giá trị** với `customer_account.id`. Bởi vì `account_id` là primary key của bảng phụ nên không thể có hai hồ sơ khác nhau cho cùng một tài khoản.
+Here `customer_profile.account_id` is not an independently generated ID. It **receives the exact same value** as `customer_account.id`. Because `account_id` is the primary key of the secondary table, there cannot be two different profiles for the same account.
 
-Ví dụ dữ liệu:
+Sample data:
 
 ~~~sql
 INSERT INTO customer_account(id, email, status, version)
@@ -107,17 +107,17 @@ INSERT INTO customer_profile(
 );
 ~~~
 
-Hai hàng đều thuộc về account ID `1001`; trong Java chúng được nạp vào cùng một `CustomerAccount`.
+Both rows belong to account ID `1001`; in Java they are loaded into the same `CustomerAccount`.
 
-### Vì sao khóa ở bảng phụ nên là PK + FK?
+### Why Should the Secondary Table Key Be Both PK and FK?
 
-Nếu bảng phụ chỉ có cột `account_id` nhưng không unique/primary key, database có thể chứa nhiều hàng cho một account. Hibernate trong mapping secondary table mong đợi các thuộc tính bảng phụ quy về **một hàng của cùng entity**; dữ liệu nhiều hàng vi phạm giả định đó và có thể làm các phép join/loading trả kết quả sai hoặc bất thường.
+If the secondary table only has an `account_id` column without a unique or primary key constraint, the database could hold multiple rows for one account. Hibernate in a secondary-table mapping expects secondary-table attributes to resolve to **one row for that entity**; multi-row data violates that assumption and can cause joins/loading to return wrong results or fail abnormally.
 
-Foreign key đảm bảo hàng ở bảng phụ không tham chiếu account không tồn tại. Primary key hoặc unique constraint đảm bảo mỗi account có tối đa một hàng phụ. Dù ORM có thể sinh schema trong môi trường thử nghiệm, production nên quản lý khóa/index/constraint bằng migration rõ ràng, thay vì chỉ tin vào annotation.
+The foreign key ensures secondary rows cannot reference a nonexistent account. The primary key or unique constraint ensures each account has at most one secondary row. Although the ORM can generate schemas in test environments, production should manage keys, indexes, and constraints through explicit migrations rather than relying solely on annotations.
 
-## 4. Ánh xạ entity bằng `@SecondaryTable` và `@Column(table = ...)`
+## 4. Mapping Entities with `@SecondaryTable` and `@Column(table = ...)`
 
-Đây là ví dụ Jakarta Persistence đầy đủ về mapping cột:
+Here is a complete Jakarta Persistence example of column mapping:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -136,8 +136,8 @@ import jakarta.persistence.Version;
 @SecondaryTable(
     name = "customer_profile",
     pkJoinColumns = @PrimaryKeyJoinColumn(
-        name = "account_id",          // PK ở bảng phụ
-        referencedColumnName = "id"   // PK ở bảng chính
+        name = "account_id",          // PK in secondary table
+        referencedColumnName = "id"   // PK in primary table
     )
 )
 public class CustomerAccount {
@@ -208,29 +208,29 @@ public class CustomerAccount {
 }
 ~~~
 
-Các annotation có vai trò khác nhau:
+Each annotation serves a distinct role:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@Table(name = "customer_account")` | Chỉ định bảng **chính** của entity. |
-| `@SecondaryTable(name = "customer_profile")` | Khai báo một bảng **phụ** lưu thêm cột của cùng entity. |
-| `@PrimaryKeyJoinColumn` trong `pkJoinColumns` | Chỉ rõ bảng phụ nối vào bảng chính bằng cột PK nào. |
-| `@Column(table = "customer_profile")` | Chỉ định cột của một field nằm trong bảng phụ đã khai báo. |
-| `@Column` không có `table` | Thường ánh xạ vào bảng chính. |
-| `@Id` / `@GeneratedValue` | Định danh **một entity**; bảng phụ dùng lại cùng ID, không có generator riêng. |
-| `@Version` | Cung cấp optimistic locking theo phạm vi entity, tránh mất cập nhật khi nhiều transaction cùng sửa dữ liệu. |
+| `@Table(name = "customer_account")` | Specifies the **primary** table of the entity. |
+| `@SecondaryTable(name = "customer_profile")` | Declares a **secondary** table holding additional columns of the same entity. |
+| `@PrimaryKeyJoinColumn` inside `pkJoinColumns` | Specifies which PK column in the secondary table joins to the primary table. |
+| `@Column(table = "customer_profile")` | Specifies that a field's column resides in the declared secondary table. |
+| `@Column` without `table` | Maps to the primary table by default. |
+| `@Id` / `@GeneratedValue` | Identifies **one entity**; the secondary table reuses the same ID and has no separate generator. |
+| `@Version` | Provides entity-scoped optimistic locking to prevent lost updates across concurrent transactions. |
 
-**Quy tắc cốt lõi:** `@SecondaryTable` chỉ khai báo **bảng**, còn `@Column(table = "...")` phân phối **thuộc tính** vào bảng đó. Nếu quên `table` trên `displayName`, Hibernate sẽ hiểu đó là cột `display_name` ở bảng chính theo mapping mặc định, rồi sinh SQL hoặc schema sai so với thiết kế.
+**Core rule:** `@SecondaryTable` only declares the **table**, whereas `@Column(table = "...")` assigns **attributes** to that table. Forgetting `table` on `displayName` causes Hibernate to treat it as column `display_name` on the primary table per default mapping rules, generating SQL or schema inconsistent with the design.
 
-Tên trong `@Column(table = "...")` phải tham chiếu đúng **tên bảng phụ trong annotation**, không phải tên trường Java hay tên cột khóa ngoại. Nếu bảng nằm ở schema khác, phần `schema`/`catalog` của `@SecondaryTable` nên được khai báo rõ theo database và naming strategy được sử dụng.
+The value in `@Column(table = "...")` must match the **secondary table name in the annotation**, not the Java field name or foreign-key column name. If tables reside in different schemas, `schema`/`catalog` on `@SecondaryTable` should be declared explicitly according to the database and active naming strategy.
 
-### Mặc định khi không khai báo `pkJoinColumns`
+### Default Behavior When `pkJoinColumns` Is Omitted
 
-Với trường hợp PK đơn và cùng tên, JPA có thể suy ra cột khóa chính cần nối. Tuy nhiên, khi tên cột khác nhau hoặc schema cũ có quy ước riêng, khai báo `pkJoinColumns` tường minh giúp người đọc hiểu liên kết và tránh nhầm lẫn. Đối với composite key, cần khai báo đầy đủ từng thành phần khóa.
+For single-column PKs with matching names, JPA can infer the joining primary key column. However, when column names differ or legacy schemas have custom conventions, declaring `pkJoinColumns` explicitly makes the link clear to readers and avoids confusion. For composite keys, every key component must be declared.
 
-## 5. Hibernate tạo và đọc SQL ra sao?
+## 5. How Does Hibernate Generate and Read SQL?
 
-Với entity `CustomerAccount`, code ứng dụng không cần biết `customer_profile` khi làm việc:
+With `CustomerAccount`, application code does not need to know about `customer_profile`:
 
 ~~~java
 CustomerAccount account = entityManager.find(CustomerAccount.class, 1001L);
@@ -239,7 +239,7 @@ System.out.println(account.getEmail());
 System.out.println(account.getDisplayName());
 ~~~
 
-Về mặt khái niệm, Hibernate cần kết hợp hai bảng theo khóa:
+Conceptually, Hibernate combines both tables by key:
 
 ~~~sql
 SELECT
@@ -255,9 +255,9 @@ LEFT JOIN customer_profile p ON p.account_id = a.id
 WHERE a.id = ?;
 ~~~
 
-Đây là **SQL minh họa** để đọc dễ hiểu, không phải câu SQL Hibernate bắt buộc phải phát ra y hệt. Tùy mapping, cấu hình, optionality, bytecode enhancement, fetch plan và phiên bản, Hibernate có thể chọn dạng JOIN khác hoặc thêm truy vấn để tải cột bảng phụ. Một số mapping được thiết kế với invariant “luôn có hàng phụ” có thể sử dụng cách join khác so với bảng phụ tùy chọn.
+This is **illustrative SQL** for readability, not a guarantee that Hibernate emits this exact statement verbatim. Depending on mapping, configuration, optionality, bytecode enhancement, fetch plans, and version, Hibernate may choose another join type or issue additional queries to load secondary-table columns. Mappings designed with the invariant "secondary row always exists" may use a different join form than optional secondary tables.
 
-Sau khi nạp dữ liệu, object Java vẫn có **một ID**:
+After loading data, the Java object still has **one ID**:
 
 ~~~text
 customer_account.id = 1001
@@ -267,9 +267,9 @@ customer_profile.account_id = 1001
 CustomerAccount{id=1001, email=..., displayName=...}
 ~~~
 
-Hibernate không trả về một `CustomerProfile` riêng do `@SecondaryTable`; mọi field bảng phụ được lắp vào state của `CustomerAccount`.
+Hibernate does not return a separate `CustomerProfile` due to `@SecondaryTable`; all secondary-table fields are assembled into `CustomerAccount`'s state.
 
-### HQL/JPQL vẫn viết theo field của entity
+### HQL/JPQL Still Uses Entity Fields
 
 ~~~java
 List<CustomerAccount> accounts = entityManager.createQuery(
@@ -284,9 +284,9 @@ List<CustomerAccount> accounts = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Không cần viết `join a.profile` trong JPQL, bởi entity không có association `profile`. Hibernate nhìn vào mapping của `displayName` để biết điều kiện tìm kiếm liên quan đến bảng phụ, sau đó phát sinh SQL thích hợp.
+There is no `join a.profile` in JPQL because the entity has no `profile` association. Hibernate inspects the mapping of `displayName` to know the predicate involves the secondary table, then emits appropriate SQL.
 
-Một query projection cũng có thể lấy field thuộc nhiều bảng:
+A projection query can also select fields spanning multiple tables:
 
 ~~~java
 List<Object[]> results = entityManager.createQuery(
@@ -295,9 +295,9 @@ List<Object[]> results = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Khả năng lấy ít cột hơn hữu ích khi UI chỉ cần email và tên hiển thị; tránh phụ thuộc vào việc load đầy đủ một entity với nhiều field.
+Selecting fewer columns is useful when the UI only needs email and display name, avoiding loading a wide entity unnecessarily.
 
-## 6. Thêm một entity: một lời gọi `persist()`, nhiều câu `INSERT`
+## 6. Inserting an Entity: One `persist()`, Multiple `INSERT`s
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -310,13 +310,13 @@ entityManager.persist(account);
 tx.commit();
 ~~~
 
-Một phiên thực thi với `GenerationType.SEQUENCE` có thể gồm:
+An execution with `GenerationType.SEQUENCE` may consist of:
 
 ~~~sql
--- Hibernate lấy ID trước nếu sequence/optimizer yêu cầu:
+-- Hibernate fetches ID first if sequence/optimizer requires it:
 SELECT nextval('customer_account_seq');
 
--- Khi đồng bộ các thay đổi:
+-- When synchronizing changes:
 INSERT INTO customer_account (email, status, version, id)
 VALUES (?, ?, ?, ?);
 
@@ -324,34 +324,34 @@ INSERT INTO customer_profile (
     display_name, phone_number, address_line, account_id
 ) VALUES (?, ?, ?, ?);
 
--- Transaction manager sau đó xác nhận commit.
+-- Transaction manager then confirms commit.
 ~~~
 
-Ví dụ bind:
+Example bind values:
 
 ~~~text
 customer_account: ('new@example.com', 'ACTIVE', 0, 1002)
 customer_profile: ('Mai', '0912345678', 'Hanoi', 1002)
 ~~~
 
-Hai `INSERT` sử dụng cùng identifier. Trong schema có FK từ bảng phụ đến bảng chính, Hibernate phải phối hợp việc ghi để không vi phạm constraint; thứ tự SQL cụ thể vẫn thuộc cơ chế flush/mutation của provider. Nếu bước chèn bảng phụ thất bại, transaction cần rollback toàn bộ để không để lại dữ liệu dở dang ở bảng chính.
+Both `INSERT`s use the same identifier. In a schema with an FK from the secondary table to the primary table, Hibernate must coordinate writes so constraints are not violated; exact SQL ordering remains governed by the provider's flush/mutation mechanics. If inserting into the secondary table fails, the transaction must roll back completely so no partial data remains in the primary table.
 
-**Không nhầm lẫn `persist()` với một câu `INSERT`.** Trong Java bạn chỉ gọi một thao tác cho một entity, nhưng mapping yêu cầu Hibernate quản lý hai bảng. Một entity dùng ba bảng có thể phát sinh ba lệnh chèn; thêm các relationship và callback còn có thể tạo những SQL khác.
+**Do not equate `persist()` with a single `INSERT` statement.** In Java you invoke one operation for one entity, yet the mapping requires Hibernate to manage two tables. An entity spanning three tables can emit three inserts; adding associations and callbacks can trigger additional SQL.
 
-### Flush và commit là hai ranh giới
+### Flush and Commit Are Two Distinct Boundaries
 
 ~~~java
-entityManager.persist(account); // đăng ký trạng thái mới
-entityManager.flush();          // có thể gửi cả hai INSERT xuống DB
-// transaction vẫn có thể rollback tại đây
-tx.commit();                    // xác nhận giao dịch
+entityManager.persist(account); // registers new state
+entityManager.flush();          // can send both INSERTs to DB
+// transaction can still roll back here
+tx.commit();                    // commits transaction
 ~~~
 
-Nếu lỗi xảy ra sau `flush()` mà transaction rollback thành công, cả hai thao tác insert sẽ bị hủy. Bảng phụ không tạo một transaction độc lập; đó là một phần của cùng đơn vị công việc ORM.
+If an error occurs after `flush()` and the transaction rolls back cleanly, both inserts are undone. A secondary table does not open an independent transaction; it is part of the same ORM unit of work.
 
-## 7. Cập nhật field ở bảng chính hoặc bảng phụ
+## 7. Updating Fields in the Primary or Secondary Table
 
-Hibernate dựa vào trạng thái entity managed và dirty checking để biết có thay đổi cần đồng bộ:
+Hibernate relies on managed entity state and dirty checking to determine which changes need synchronization:
 
 ~~~java
 tx.begin();
@@ -362,7 +362,7 @@ account.updateProfile("Mai Nguyen", "0987654321", "Da Nang");
 tx.commit();
 ~~~
 
-Với mapping trên, một SQL cập nhật bảng phụ có thể là:
+With the mapping above, SQL updating the secondary table may look like:
 
 ~~~sql
 UPDATE customer_profile
@@ -372,7 +372,7 @@ SET display_name = ?,
 WHERE account_id = ?;
 ~~~
 
-Nếu thay đổi `status`, SQL ghi bảng chính có thể được phát sinh:
+If `status` is modified, SQL updating the primary table may be emitted:
 
 ~~~sql
 UPDATE customer_account
@@ -380,15 +380,15 @@ SET status = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-**Đây là các ví dụ về ý nghĩa SQL**, không phải bảo đảm Hibernate luôn phát sinh đúng số câu SQL hoặc chỉ các cột dirty. SQL thật còn tùy `@DynamicUpdate`, optimistic locking, generated values, mapping của từng bảng và cách Hibernate quản lý update across secondary tables.
+**These are semantic SQL examples**, not a guarantee that Hibernate always emits the exact number of statements or only dirty columns. Actual SQL also depends on `@DynamicUpdate`, optimistic locking, generated values, per-table mappings, and how Hibernate handles updates across secondary tables.
 
-### `@Version` có ích gì khi một entity trải trên nhiều bảng?
+### How Does `@Version` Help When an Entity Spans Multiple Tables?
 
-Một tài khoản có thông tin nằm ở hai bảng vẫn nên có **một cơ chế kiểm soát cập nhật đồng thời** ở cấp entity. Khi `@Version` được đặt trên thuộc tính mapped ở bảng chính như ví dụ, Hibernate có thể sử dụng version của entity để phát hiện transaction khác đã thay đổi entity. Một thay đổi ở bảng phụ có thể kéo theo xử lý tăng/check version và có SQL trên bảng chính tùy mapping, vì vậy đừng kết luận rằng sửa duy nhất một field ở bảng phụ sẽ *chắc chắn* chỉ có một câu `UPDATE customer_profile`.
+An account whose data lives across two tables still needs **a single entity-level concurrency control mechanism**. When `@Version` is placed on a primary-table attribute as shown, Hibernate can use the entity's version to detect concurrent modifications by other transactions. A change in the secondary table can trigger incrementing/checking the version and executing SQL on the primary table depending on mapping, so never assume modifying a single secondary-table field will *always* emit only `UPDATE customer_profile`.
 
-Khi có cập nhật cạnh tranh, kiểm tra optimistic locking thông qua version giúp ngăn silent lost update theo semantics của provider. Tất cả thao tác ghi vào những bảng liên quan nên được thực hiện trong **transaction** rõ ràng; không chia một business operation thành hai commit chỉ vì nó tác động vào hai bảng.
+Under concurrent updates, optimistic locking via version prevents silent lost updates per provider semantics. All writes across the involved tables should occur within an explicit **transaction**; never split one business operation into two commits merely because it touches two tables.
 
-### `@DynamicUpdate` và việc chọn cột
+### `@DynamicUpdate` and Column Selection
 
 ~~~java
 @org.hibernate.annotations.DynamicUpdate
@@ -397,13 +397,13 @@ Khi có cập nhật cạnh tranh, kiểm tra optimistic locking thông qua vers
 @SecondaryTable(name = "customer_profile", pkJoinColumns =
     @PrimaryKeyJoinColumn(name = "account_id", referencedColumnName = "id"))
 class CustomerAccountDynamic {
-    // Các field và getter tương tự ví dụ trên.
+    // Fields and getters similar to the example above.
 }
 ~~~
 
-`@DynamicUpdate` là annotation riêng của Hibernate để tạo SQL update theo các cột thay đổi được phát hiện. Nó có thể hữu ích khi entity có nhiều cột nhưng mỗi lần chỉ sửa vài cột. Đổi lại, các tập cột dirty khác nhau làm SQL shape thay đổi, có thể làm giảm khả năng tái sử dụng statement và JDBC batching. Không mặc định dùng annotation này cho mọi entity có bảng phụ: cần quan sát SQL và đo theo workload thực tế.
+`@DynamicUpdate` is a Hibernate-specific annotation that generates update SQL containing only detected modified columns. It can be helpful when an entity has many columns and updates typically touch only a few. Conversely, varying dirty column sets change SQL statement shapes, which can reduce statement caching and JDBC batching efficiency. Do not enable this annotation blindly on every secondary-table entity: inspect SQL and measure against real workloads.
 
-## 8. Xóa entity và thứ tự xóa hai bảng
+## 8. Deleting an Entity and Two-Table Delete Order
 
 ~~~java
 tx.begin();
@@ -413,53 +413,53 @@ entityManager.remove(account);
 tx.commit();
 ~~~
 
-Với foreign key từ bảng phụ tới bảng chính và không sử dụng `ON DELETE CASCADE`, database thường cần xóa hàng bảng phụ trước:
+With a foreign key from the secondary table to the primary table and no `ON DELETE CASCADE`, the database normally requires deleting the secondary row first:
 
 ~~~sql
 DELETE FROM customer_profile WHERE account_id = ?;
 DELETE FROM customer_account WHERE id = ? AND version = ?;
 ~~~
 
-Một số hệ thống có thể cấu hình xóa cascade tại database hoặc các cơ chế mutation đặc biệt. Dù SQL phát sinh ra sao, **bản ghi ở các bảng trong mapping thuộc về cùng một entity** và thao tác xóa entity phải duy trì các ràng buộc quan hệ trong transaction.
+Some systems configure database-level cascade deletes or specialized mutation mechanics. Regardless of the exact SQL emitted, **rows across the mapped tables belong to the same entity**, and deleting the entity must preserve referential constraints within the transaction.
 
-Nếu một thao tác `DELETE` thất bại vì khóa ngoại từ bảng khác tham chiếu đến account, không nên cố tiếp tục commit các thay đổi còn lại như không có chuyện gì xảy ra. Rollback transaction, đóng persistence context/session bị lỗi và xử lý nguyên nhân schema/nghiệp vụ.
+If a `DELETE` fails because another table holds a foreign key referencing the account, do not attempt to commit remaining changes as if nothing happened. Roll back the transaction, close the failed persistence context/session, and address the schema or business cause.
 
-### Từ phía code Java, không có `remove(profile)`
+### From Java Code, There Is No `remove(profile)`
 
-Ví dụ `@SecondaryTable` không có entity `CustomerProfile` nên không thể gọi `entityManager.remove(profile)` riêng. Nếu bảng phụ cần thao tác độc lập, lifecycle riêng hoặc được tham chiếu bởi các entity khác, việc mô hình hóa bằng `@OneToOne` hoặc entity riêng có thể là lựa chọn đúng đắn.
+Because `@SecondaryTable` has no separate `CustomerProfile` entity, you cannot call `entityManager.remove(profile)` independently. If the secondary table needs independent operations, its own lifecycle, or references from other entities, modeling it with `@OneToOne` or a separate entity is often the right choice.
 
-## 9. Bảng phụ bắt buộc và bảng phụ có thể thiếu hàng
+## 9. Mandatory vs. Optional Secondary Table Rows
 
-Đây là một trong những quyết định quan trọng nhất khi dùng `@SecondaryTable`. Có hai mô hình dữ liệu:
+This is one of the most important design decisions when using `@SecondaryTable`. There are two data models:
 
-**Mô hình A – Mỗi account luôn có hàng profile.**
+**Model A — Every account always has a profile row.**
 
 ~~~text
 customer_account (id=1001)   <-->   customer_profile (account_id=1001)
 customer_account (id=1002)   <-->   customer_profile (account_id=1002)
 ~~~
 
-Ứng dụng duy trì invariant rằng mọi account đều có row ở bảng phụ. Có thể có cột nullable trong profile, nhưng row vẫn tồn tại. Điều này giúp update/delete rõ ràng hơn. Cần lưu ý rằng **FK từ bảng phụ tới bảng chính chỉ đảm bảo “profile có account”**, không tự đảm bảo “account phải có profile”. Nếu invariant là bắt buộc, cần bảo vệ ở luồng tạo dữ liệu, migration, kiểm thử và (nếu thiết kế hỗ trợ) cơ chế kiểm soát bổ sung tại DB.
+The application maintains the invariant that every account has a row in the secondary table. Columns inside profile may be nullable, yet the row itself exists. This makes updates and deletes cleaner. Note that **the FK from secondary to primary only guarantees "every profile has an account,"** not "every account must have a profile." If that invariant is mandatory, protect it in creation flows, migrations, tests, and (where supported) supplementary DB controls.
 
-**Mô hình B – Profile thật sự tùy chọn.**
+**Model B — Profile is genuinely optional.**
 
 ~~~text
 customer_account (id=1001)   <-->   customer_profile (account_id=1001)
-customer_account (id=1002)   <-->   [chưa có profile row]
+customer_account (id=1002)   <-->   [no profile row yet]
 ~~~
 
-Mô hình này xuất hiện khi người dùng được phép tạo account trước rồi bổ sung hồ sơ sau. Khi đọc, database cần xử lý trường hợp không có hàng phụ (thường thông qua outer join hoặc cách tải tương đương); khi cập nhật, ORM cần biết khi nào phải **thêm hàng bảng phụ** thay vì update một hàng chưa tồn tại.
+This model appears when users can create an account first and fill in their profile later. On reads, queries must tolerate missing secondary rows (typically via outer joins or equivalent loading); on updates, the ORM needs to know when it must **insert a secondary row** rather than updating a nonexistent one.
 
-### Không nhầm `nullable` với “bảng phụ tùy chọn”
+### Do Not Confuse `nullable` with "Optional Secondary Table"
 
 ~~~java
 @Column(name = "phone_number", table = "customer_profile", nullable = true)
 private String phoneNumber;
 ~~~
 
-`nullable = true` mô tả khả năng cột `phone_number` chứa SQL `NULL`. Nó **không tự định nghĩa** liệu hàng `customer_profile` có thể không tồn tại hay Hibernate sẽ phải chèn hàng đó khi một field khác được đặt sau này.
+`nullable = true` describes whether column `phone_number` can hold SQL `NULL`. It **does not define** whether the `customer_profile` row can be absent or whether Hibernate must insert that row when another field is populated later.
 
-Hibernate có các cấu hình mở rộng theo phiên bản liên quan bảng phụ tùy chọn. Với các dòng Hibernate 6.x hỗ trợ annotation `org.hibernate.annotations.SecondaryRow`, có thể chỉ rõ ý định bảng phụ optional bằng cú pháp dạng:
+Hibernate has version-specific extensions for optional secondary tables. In Hibernate 6.x releases supporting `org.hibernate.annotations.SecondaryRow`, optional secondary-row intent can be specified like this:
 
 ~~~java
 @Entity
@@ -483,13 +483,13 @@ class OptionalCustomerAccount {
 }
 ~~~
 
-Đây là **mở rộng Hibernate, không thuộc JPA chuẩn**. Cần đối chiếu API của đúng phiên bản Hibernate đang chạy; có phiên bản/kiểu mapping có quy tắc insert/update và fetch riêng đối với optional secondary rows. Cách ứng dụng phát hiện row vắng mặt, tạo mới khi thay đổi field và xử lý những giá trị `NULL` cần được kiểm chứng với schema thật.
+This is a **Hibernate extension, not standard JPA**. Consult the API of the exact Hibernate version in use; different versions and mapping styles have specific insert/update and fetch rules for optional secondary rows. How the application handles absent rows, inserts new ones upon field edits, and treats `NULL` values must be verified against the real schema.
 
-**Một quyết định thiết kế hữu ích:** nếu row profile có lifecycle độc lập rõ ràng (có thể tạo sau, xóa riêng, có trạng thái nghiệp vụ riêng) và ứng dụng phải xử lý nhiều quy tắc tùy chọn, `@OneToOne(optional = true)` với entity `CustomerProfile` có thể diễn đạt domain minh bạch hơn. Bảng phụ phù hợp nhất khi row phụ được quản lý như **phần lưu trữ của cùng một entity**.
+**A helpful design rule:** if the profile row has a clearly independent lifecycle (can be created later, deleted separately, has its own business states) and the application handles rich optionality rules, `@OneToOne(optional = true)` with a `CustomerProfile` entity often expresses the domain more transparently. Secondary tables fit best when secondary rows are managed as **storage slices of the same entity**.
 
-## 10. Nhiều hơn một bảng phụ với `@SecondaryTables`
+## 10. More Than One Secondary Table with `@SecondaryTables`
 
-Giả sử account có thêm bảng `customer_preferences` lưu timezone, ngôn ngữ và định dạng giao diện. Database có thể gồm:
+Suppose an account also has a `customer_preferences` table storing timezone, language, and UI format. The database may include:
 
 ~~~sql
 CREATE TABLE customer_preferences (
@@ -502,7 +502,7 @@ CREATE TABLE customer_preferences (
 );
 ~~~
 
-Entity có thể ánh xạ đồng thời ba bảng:
+An entity can map all three tables simultaneously:
 
 ~~~java
 import jakarta.persistence.*;
@@ -543,13 +543,13 @@ public class CustomerAccountWithPreferences {
 }
 ~~~
 
-Trong code này, `@SecondaryTables` chỉ là container chứa nhiều `@SecondaryTable`; mỗi field chỉ rõ bảng tương ứng. Có thể thêm constructor/getter và generator tùy ứng dụng. Nếu dùng schema thật ở phần trước, cần chú ý trường `status` và `version` bắt buộc của bảng chính: ví dụ bổ sung trên **chỉ minh họa mapping nhiều bảng**, không phải replacement hoàn chỉnh cho class `CustomerAccount` với đầy đủ constraint.
+In this code, `@SecondaryTables` is simply a container holding multiple `@SecondaryTable` annotations; each field specifies its target table. Constructors, getters, and generators can be added as needed by the application. If using the full schema from earlier, note the required `status` and `version` columns on the primary table: this snippet **only illustrates multi-table mapping**, not a full drop-in replacement for `CustomerAccount` with all constraints.
 
-Khi một entity có ba bảng, việc insert, update, delete có thể tác động vào cả ba. Mức độ phức tạp SQL, số round trip JDBC và các tình huống thiếu row tăng theo số bảng phụ, nên hãy cân nhắc lợi ích thiết kế trước khi thêm quá nhiều `@SecondaryTable`.
+When an entity spans three tables, inserts, updates, and deletes can touch all three. SQL complexity, JDBC round trips, and missing-row edge cases grow with each secondary table, so weigh design benefits carefully before adding too many `@SecondaryTable` declarations.
 
-## 11. Khóa chính ghép: mỗi cột của khóa phải được nối đúng
+## 11. Composite Primary Keys: Every Key Column Must Join Properly
 
-Nếu entity được định danh bằng cặp `(tenant_id, account_no)`, bảng phụ cần dùng lại **toàn bộ** cặp khóa đó:
+If an entity is identified by the pair `(tenant_id, account_no)`, the secondary table must reuse the **entire** key pair:
 
 ~~~sql
 CREATE TABLE tenant_account (
@@ -569,7 +569,7 @@ CREATE TABLE tenant_account_profile (
 );
 ~~~
 
-Trong Java, `@EmbeddedId` mô tả định danh ghép; secondary table phải tham chiếu đủ cả hai cột:
+In Java, `@EmbeddedId` models the composite identifier; the secondary table must reference both columns:
 
 ~~~java
 import jakarta.persistence.*;
@@ -632,15 +632,15 @@ public class TenantAccount {
 
     protected TenantAccount() {}
 
-    // constructor, getter, domain methods ...
+    // constructors, getters, domain methods ...
 }
 ~~~
 
-Với composite key, một lỗi rất dễ mắc là chỉ khai báo một cột join hoặc tham chiếu nhầm tên cột. Khi đó SQL join có thể nhận nhiều hàng hoặc không tìm đúng row. `equals()` và `hashCode()` trong ID class cũng quan trọng để JPA/Hibernate và collection Java xác định identity đúng; không nên xem chúng là chi tiết bỏ qua được.
+With composite keys, an easy mistake is declaring only one join column or mixing up referenced column names. That can cause SQL joins to match multiple rows or fail to find the right row. `equals()` and `hashCode()` on the ID class are also essential for JPA/Hibernate and Java collections to track identity correctly; never treat them as optional boilerplate.
 
-## 12. Embeddable chứa các thuộc tính nằm trong bảng phụ
+## 12. Embeddables Holding Attributes Located in a Secondary Table
 
-Trong domain model, nhóm thuộc tính hồ sơ có thể đóng gói thành một value object thay vì ba field rời:
+In a domain model, profile attributes can be grouped into a value object instead of three loose fields:
 
 ~~~java
 @Embeddable
@@ -657,7 +657,7 @@ public class ContactInfo {
 }
 ~~~
 
-Để chuyển các field bên trong `@Embedded` sang bảng phụ, dùng `@AttributeOverrides` kèm `@Column(table = ...)`:
+To direct fields inside `@Embedded` to the secondary table, use `@AttributeOverrides` with `@Column(table = ...)`:
 
 ~~~java
 @Entity
@@ -700,13 +700,13 @@ public class CustomerAccountWithContact {
 }
 ~~~
 
-`ContactInfo` ở ví dụ này **không phải entity độc lập**; nó không có `@Id` hay repository riêng. Hibernate ánh xạ từng field của value object vào các cột `customer_profile`, còn identity của hàng vẫn là `CustomerAccountWithContact.id`.
+`ContactInfo` here **is not an independent entity**; it has no `@Id` or repository of its own. Hibernate maps each field of the value object to `customer_profile` columns, while the row identity remains `CustomerAccountWithContact.id`.
 
-Chú ý: nếu database yêu cầu một hàng bảng phụ tồn tại kể cả khi toàn bộ field ContactInfo đều null, hành vi insert optional row phải được thiết kế và kiểm chứng. Việc tạo hoặc không tạo Java `ContactInfo` không tự định nghĩa một row tồn tại hay không trong schema.
+Note: if the database requires a secondary row even when all `ContactInfo` fields are null, optional-row insertion behavior must be designed and tested. Creating or leaving a Java `ContactInfo` null does not by itself dictate whether a row exists in the schema.
 
-## 13. Schema, catalog và constraint trên bảng phụ
+## 13. Schema, Catalog, and Constraints on Secondary Tables
 
-Annotation `@SecondaryTable` có thể chỉ rõ schema:
+`@SecondaryTable` can explicitly specify a schema:
 
 ~~~java
 @Entity
@@ -731,11 +731,11 @@ public class CustomerAccountAcrossSchemas {
 }
 ~~~
 
-Đây là schema mapping minh họa; việc có thể tạo foreign key giữa hai schema, cấp quyền truy cập và cách quote identifier phụ thuộc DBMS. Trong production, migration tool như Flyway/Liquibase thường tạo database objects; annotation có thể là nguồn mô tả mapping và một phần metadata schema generation, nhưng không thay thế việc kiểm soát DDL trên môi trường thật.
+This illustrates cross-schema mapping; whether foreign keys can span schemas, access privileges, and identifier quoting depend on the DBMS. In production, migration tools like Flyway/Liquibase typically create database objects; annotations serve as mapping descriptions and optional schema-generation metadata, never replacing real DDL control.
 
-### Unique constraint và index
+### Unique Constraints and Indexes
 
-`@SecondaryTable` có thuộc tính metadata schema như `uniqueConstraints` và `indexes` trong các phiên bản JPA hỗ trợ:
+`@SecondaryTable` provides schema metadata attributes such as `uniqueConstraints` and `indexes` in supported JPA versions:
 
 ~~~java
 @SecondaryTable(
@@ -750,22 +750,22 @@ public class CustomerAccountAcrossSchemas {
 )
 ~~~
 
-Index theo `display_name` có thể hỗ trợ các truy vấn thực sự lọc/sắp xếp theo cột đó, nhưng lợi ích phụ thuộc selectivity và plan của DB. Bởi `account_id` đã là primary key, DB thông thường có index trên khóa này; không nên tự động thêm index trùng lặp vô ích.
+An index on `display_name` can speed up queries that actually filter or sort by that column, though benefit depends on selectivity and DB query plans. Because `account_id` is already the primary key, databases normally index it automatically; avoid adding redundant indexes.
 
-Khóa ngoại liên kết bảng phụ với bảng chính nên được quản lý đúng ở **database level**. Đừng nhầm `@ForeignKey` với cơ chế runtime cascade của JPA: `@ForeignKey` chủ yếu mô tả constraint trong DDL; nó không làm Hibernate chuyển một bảng phụ thành entity có cascade độc lập.
+Foreign keys linking secondary tables to the primary table should be managed properly at the **database level**. Do not confuse `@ForeignKey` with JPA runtime cascading: `@ForeignKey` primarily describes the DDL constraint; it does not turn a secondary table into an entity with independent cascade behavior.
 
-## 14. Tác động tới hiệu năng đọc và ghi
+## 14. Impact on Read and Write Performance
 
-### 14.1. Khi đọc: có thể cần join nhiều bảng
+### 14.1. On Reads: May Require Multi-Table Joins
 
-Nếu truy vấn trả entity và các thuộc tính bảng phụ được tải cùng, SQL có thể JOIN thêm bảng profile. Việc tách bảng đôi khi giúp bảng chính gọn hơn, nhưng cũng có thể tăng:
+When a query returns entities and secondary-table attributes are loaded together, SQL may JOIN the profile table. Splitting tables sometimes keeps the primary table narrower, yet can also increase:
 
-- chi phí join theo PK/FK;
-- lượng dữ liệu đọc nếu fetch plan cần cột ở nhiều bảng;
-- số SQL/round trip nếu bảng phụ được tải qua các select bổ sung;
-- độ phức tạp execution plan khi kết hợp thêm association khác.
+- PK/FK join overhead;
+- data read volume if the fetch plan selects columns across multiple tables;
+- SQL statements/round trips if secondary tables are fetched via supplementary selects;
+- execution plan complexity when combined with other associations.
 
-Hibernate không đảm bảo “field ở secondary table luôn lazy”. Với basic field, `@Basic(fetch = FetchType.LAZY)` là hint và việc lazy thật sự có thể cần **bytecode enhancement** hoặc cơ chế hỗ trợ của phiên bản/provider. Ngay cả khi không truy cập field trong code, câu SQL tải entity có thể đã đọc cột đó.
+Hibernate does not guarantee that "secondary-table fields are always lazy." For basic fields, `@Basic(fetch = FetchType.LAZY)` is a hint, and true laziness may require **bytecode enhancement** or provider/version-specific support. Even if code never reads the field, the entity-loading SQL may already select that column.
 
 ~~~java
 @Basic(fetch = FetchType.LAZY)
@@ -773,7 +773,7 @@ Hibernate không đảm bảo “field ở secondary table luôn lazy”. Với 
 private String addressLine;
 ~~~
 
-Annotation trên là một **ý định tải trễ**, không đủ để khẳng định mọi Hibernate setup sẽ bỏ cột này khỏi `SELECT` ban đầu. Muốn giảm dữ liệu đọc chắc chắn cho một endpoint chỉ cần email, dùng projection:
+The annotation above expresses a **lazy-loading intent**, which is not sufficient to claim every Hibernate setup omits that column from the initial `SELECT`. To reliably reduce data fetched for an endpoint needing only emails, use a projection:
 
 ~~~java
 List<String> emails = entityManager.createQuery(
@@ -782,21 +782,21 @@ List<String> emails = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Khi đo hiệu năng, xem cả SQL log, execution plan, kích thước dữ liệu, thống kê cache và số round trip.
+When measuring performance, inspect SQL logs, execution plans, payload sizes, cache statistics, and round trips together.
 
-### 14.2. Khi ghi: một entity có thể tác động nhiều bảng
+### 14.2. On Writes: One Entity Can Touch Multiple Tables
 
-Việc `persist()` một entity ở hai bảng đòi hỏi tối thiểu một thao tác ghi cho mỗi row cần tạo; `remove()` phải xử lý các row thuộc entity. Với update, dirty checking và mapping quyết định bảng nào được ghi, nhưng optimistic locking có thể làm phát sinh thêm SQL tại bảng chính.
+Persisting an entity spanning two tables requires at least one write per row created; `remove()` must handle every row belonging to the entity. On updates, dirty checking and mappings determine which tables are written, though optimistic locking may emit additional SQL against the primary table.
 
-Không nên kỳ vọng JDBC batch tự động gom mọi lệnh insert thành một statement vì các bảng khác nhau có SQL shape khác nhau. `hibernate.jdbc.batch_size` và `hibernate.order_inserts` có thể giúp trong workload lớn, nhưng chia dữ liệu ra nhiều bảng cũng tạo thêm loại SQL cần thực thi.
+Do not expect JDBC batching to combine all inserts into a single statement automatically, because different tables have different SQL shapes. `hibernate.jdbc.batch_size` and `hibernate.order_inserts` can help under heavy write loads, yet splitting data across tables also creates more distinct SQL shapes to execute.
 
-### 14.3. Khi cache: entity vẫn là một đơn vị
+### 14.3. On Caching: The Entity Remains a Single Unit
 
-First-level cache quản lý **entity identity**, không tạo hai entity riêng cho hai bảng. Nếu bật second-level cache cho entity, cách Hibernate lưu và vô hiệu hóa state phụ thuộc cấu hình cache/provider; không nên coi secondary table là một aggregate cache độc lập có thể refresh riêng như một entity `@OneToOne`. Bulk SQL hoặc công cụ bên ngoài sửa thẳng bảng phụ có thể khiến state/cache của entity bị cũ nếu ứng dụng không có chiến lược đồng bộ phù hợp.
+The first-level cache manages **entity identity**, not two separate entities for two tables. When second-level caching is enabled for the entity, how Hibernate stores and invalidates state depends on cache/provider configuration; do not treat a secondary table as an independent cacheable aggregate that can be refreshed separately like a `@OneToOne` entity. Bulk SQL or external tools directly modifying the secondary table can leave entity state/cache stale unless the application uses an appropriate synchronization strategy.
 
-## 15. Constraint, null và kiểm tra dữ liệu
+## 15. Constraints, Nulls, and Data Integrity Checks
 
-### `@Column(nullable = false)` áp dụng lên cột nào?
+### Which Column Does `@Column(nullable = false)` Apply To?
 
 ~~~java
 @Column(
@@ -807,36 +807,36 @@ First-level cache quản lý **entity identity**, không tạo hai entity riêng
 private String displayName;
 ~~~
 
-Khai báo này mô tả `customer_profile.display_name` không được null khi hàng phụ tồn tại và schema được tạo/kiểm soát đúng. Nó **không bảo đảm tự thân** rằng mỗi hàng của `customer_account` đều có một hàng ở `customer_profile`. Đó là hai invariant khác nhau:
+This declaration states that `customer_profile.display_name` must not be null when the secondary row exists and the schema is properly enforced. It **does not by itself guarantee** that every row in `customer_account` has a corresponding row in `customer_profile`. Those are two distinct invariants:
 
-1. Một hàng profile không được có display name null.
-2. Mỗi account bắt buộc có một hàng profile.
+1. A profile row cannot have a null display name.
+2. Every account must have a profile row.
 
-Cần thiết kế cả hai nếu nghiệp vụ yêu cầu. Tránh lưu thiếu row rồi dựa vào dữ liệu mặc định của Java để che đi sự không nhất quán của schema.
+Enforce both if business rules require them. Avoid storing missing rows and relying on Java default values to mask schema inconsistencies.
 
-### Khi dữ liệu bị sửa bằng native SQL
+### When Data Is Modified via Native SQL
 
-Ví dụ một batch khác chạy:
+Suppose an external batch job runs:
 
 ~~~sql
 DELETE FROM customer_profile WHERE account_id = 1001;
 ~~~
 
-Nếu Hibernate đang giữ `CustomerAccount(1001)` managed với snapshot cũ, field Java có thể chưa tự phản ánh row mới bị xóa. Trong transaction/session mới, hành vi nạp entity phụ thuộc optional secondary row mapping. Hibernate không tự biết mọi câu SQL của ứng dụng khác đã làm gì; cần phối hợp cache invalidation, transaction isolation và refresh/reload khi cần.
+If Hibernate holds `CustomerAccount(1001)` managed with an old snapshot, Java fields will not automatically reflect the deleted row. In a new transaction/session, entity loading behavior depends on optional secondary-row mapping. Hibernate does not automatically know what external SQL did; coordinate cache invalidation, transaction isolation, and refresh/reloads where needed.
 
-### Nếu chèn bằng script migration
+### When Inserting via Migration Scripts
 
 ~~~sql
 INSERT INTO customer_account(id, email, status, version)
 VALUES (2001, 'migration@example.com', 'ACTIVE', 0);
--- Quên INSERT customer_profile cho account 2001.
+-- Forgot to INSERT customer_profile for account 2001.
 ~~~
 
-Nếu mapping giả định hàng profile bắt buộc, entity có thể tải khác mong đợi hoặc update không có hàng tương ứng. Vì thế, script migration phải backfill hoặc định nghĩa rõ các row optional, đồng thời giữ toàn vẹn PK/FK. Một mapping đúng trong Java không thể sửa mọi dữ liệu nguồn đã sai quy tắc.
+If the mapping assumes profile rows are mandatory, loading the entity may behave unexpectedly or updates may find no matching row. Therefore, migration scripts must backfill or clearly define optional rows while preserving PK/FK integrity. A correct Java mapping cannot fix source data that already violates structural rules.
 
-## 16. Transaction, flush và lỗi giữa các bảng
+## 16. Transactions, Flush, and Cross-Table Errors
 
-Một entity trải trên nhiều bảng phải được quản lý trong transaction phù hợp. Ví dụ:
+An entity spanning multiple tables must be managed inside an appropriate transaction. Example:
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -848,7 +848,7 @@ try {
     entityManager.persist(account);
 
     entityManager.flush();
-    // Nếu không có lỗi, các INSERT có thể đã chạy trong transaction.
+    // If no errors occur, INSERTs may already have run inside the transaction.
     tx.commit();
 } catch (RuntimeException failure) {
     if (tx.isActive()) {
@@ -862,22 +862,22 @@ try {
 }
 ~~~
 
-Ví dụ trên dùng `EntityManager` application-managed với `RESOURCE_LOCAL`. Trong Spring/JTA, transaction manager sở hữu commit/rollback; không gọi `getTransaction()` ở một transaction-scoped `EntityManager` do container quản lý.
+The example above uses an application-managed `EntityManager` with `RESOURCE_LOCAL`. In Spring/JTA, the transaction manager owns commit/rollback; never call `getTransaction()` on a container-managed transaction-scoped `EntityManager`.
 
-Những điều cần hiểu:
+Key points to understand:
 
-- Nếu insert bảng chính thành công nhưng insert bảng phụ vi phạm constraint, **rollback** transaction (nếu DB hỗ trợ transaction bình thường) sẽ hủy cả thay đổi ở bảng chính.
-- Nếu `flush()` thành công nhưng sau đó code ném exception và rollback, dữ liệu vẫn không được commit.
-- Nếu lỗi xảy ra ngay tại `commit()`, không nên giả định tuyệt đối database đã hoặc chưa commit khi client không nhận phản hồi; cần chiến lược xác minh/idempotency cho nghiệp vụ nhạy cảm.
-- Sau JDBC/Hibernate exception ở flush, không nên tiếp tục ghi với cùng persistence context bị lỗi; rollback và kết thúc session/context theo ownership của ứng dụng.
+- If the primary-table insert succeeds while the secondary-table insert violates a constraint, **rolling back** the transaction (on a normally transactional DB) reverts the primary-table change as well.
+- If `flush()` succeeds yet subsequent code throws an exception and rolls back, no data is committed.
+- If a failure occurs right at `commit()`, do not assume with certainty whether the database committed or not when the client receives no response; use verification/idempotency strategies for sensitive operations.
+- After a JDBC/Hibernate exception during flush, do not continue writing with the broken persistence context; roll back and close the session/context according to application ownership.
 
-### Optimistic locking không thay thế transaction
+### Optimistic Locking Does Not Replace Transactions
 
-`@Version` giúp phát hiện cập nhật cạnh tranh ở mức entity, nhưng không làm các câu lệnh ở hai bảng tự trở thành một giao dịch nếu ứng dụng cố tình chia chúng thành hai commit. Atomicity đến từ transaction và database, còn version giúp kiểm soát xung đột cập nhật.
+`@Version` detects concurrent updates at the entity level, yet it does not turn statements across two tables into an atomic transaction if the application intentionally splits them into two commits. Atomicity comes from transactions and the database, whereas versions detect update conflicts.
 
-## 17. Tránh một số nhầm lẫn trong mapping
+## 17. Avoiding Common Mapping Pitfalls
 
-### 17.1. Chỉ khai báo `@SecondaryTable` mà quên `@Column(table = ...)`
+### 17.1. Declaring `@SecondaryTable` While Forgetting `@Column(table = ...)`
 
 ~~~java
 @SecondaryTable(name = "customer_profile")
@@ -885,14 +885,14 @@ Những điều cần hiểu:
 class WrongAccount {
     @Id Long id;
 
-    @Column(name = "display_name") // thiếu table="customer_profile"
+    @Column(name = "display_name") // missing table="customer_profile"
     String displayName;
 }
 ~~~
 
-Hibernate mặc định đặt `display_name` ở primary table. Nếu schema thật không có cột này, query có thể báo lỗi “column not found”; nếu bật schema generation không kiểm soát, nó có thể tạo cột ở bảng không mong muốn.
+Hibernate defaults `display_name` to the primary table. If the real schema lacks that column there, queries can fail with "column not found"; if uncontrolled schema generation is enabled, it may create the column in the wrong table.
 
-### 17.2. Đặt khóa phụ không trùng khóa chính
+### 17.2. Using a Secondary Key Different from the Primary Key
 
 ~~~text
 customer_account.id = 25
@@ -900,55 +900,55 @@ customer_profile.profile_id = 999 (independent ID)
 customer_profile.account_id = 25
 ~~~
 
-Nếu bảng profile có identity độc lập, hãy cân nhắc entity riêng với `@OneToOne`. Với `@SecondaryTable`, hàng phụ phải dùng khóa nối đại diện cùng entity identity. Một schema profile có `profile_id` độc lập và `account_id` chỉ là FK thường không khớp trực tiếp ý nghĩa shared PK secondary table.
+If the profile table has its own independent identity, consider a separate entity with `@OneToOne`. With `@SecondaryTable`, the secondary row must use a join key representing the same entity identity. A profile schema with an independent `profile_id` and `account_id` merely as an FK usually does not fit shared-PK secondary-table semantics directly.
 
-### 17.3. Tưởng một bảng phụ tương đương lazy association
+### 17.3. Assuming a Secondary Table Equals a Lazy Association
 
-`@SecondaryTable` không làm Hibernate tạo property kiểu `CustomerProfile` để tải lười riêng. Các cột phụ vẫn nằm trong mapping một entity. Muốn có fetch strategy độc lập cho profile entity, `@OneToOne` có thể diễn đạt nhu cầu rõ hơn.
+`@SecondaryTable` does not make Hibernate create a `CustomerProfile` property that loads lazily on its own. Secondary columns remain part of a single entity's mapping. If you want an independent fetch strategy for profile data, `@OneToOne` expresses that requirement much more clearly.
 
-### 17.4. Dùng `@OneToMany` khi muốn lưu field đơn
+### 17.4. Using `@OneToMany` When Wanting Scalar Fields
 
-Bảng phụ của một entity là quan hệ 1:1 theo identity. `@OneToMany` biểu diễn nhiều row thuộc tập con; sử dụng nó chỉ để lưu phone/display name ở bảng khác khiến object model và lifecycle thay đổi không cần thiết.
+A secondary table on an entity represents a 1:1 relationship by identity. `@OneToMany` models multiple child rows; using it merely to store phone/display name in another table complicates the object model and lifecycle unnecessarily.
 
-### 17.5. Dựa vào JPA schema generation làm migration production
+### 17.5. Relying on JPA Schema Generation for Production Migrations
 
-Annotation chỉ nói Hibernate cần map như thế nào; schema production vẫn phải được kiểm soát. Khi triển khai thay đổi, cần DDL, backfill, index, quyền truy cập và kế hoạch rollback migration. Đừng để `hbm2ddl.auto=update` âm thầm “chữa” schema đang chạy ở production mà không có review.
+Annotations only tell Hibernate how to map; production schemas must be managed explicitly. When rolling out changes, plan DDL, backfills, indexes, permissions, and migration rollbacks. Never let `hbm2ddl.auto=update` silently "patch" a live production schema without review.
 
-### 17.6. Đặt cùng tên cột ở hai bảng và bỏ chỉ định table
+### 17.6. Using the Same Column Name in Two Tables Without Specifying `table`
 
 ~~~text
 customer_account.status
 customer_profile.status
 ~~~
 
-Nếu một entity có hai field cùng map tên cột `status` nhưng thuộc hai bảng khác nhau, `@Column(table = ...)` là cách phân biệt. Mọi trường hợp table không khớp metadata có thể dẫn tới ánh xạ nhầm hoặc boot-time validation error.
+If an entity has two fields both mapping to columns named `status` across different tables, `@Column(table = ...)` distinguishes them. Any mismatch between table attributes and metadata can cause mis-mapping or boot-time validation errors.
 
-### 17.7. Tưởng cập nhật bảng phụ là thay đổi độc lập không cần version
+### 17.7. Thinking Secondary-Table Updates Are Independent and Need No Version
 
-Đối với object `CustomerAccount`, các field bảng chính và bảng phụ là state của **một managed entity**. Đọc/sửa chúng trong các transaction cạnh tranh cần được bảo vệ bởi isolation và optimistic/pessimistic locking tương ứng. Không nên chỉ kiểm tra version ở một phần và bỏ qua xung đột nghiệp vụ ở phần còn lại.
+For a `CustomerAccount` object, fields in both primary and secondary tables form the state of **one managed entity**. Reading/modifying them under concurrent transactions must be protected by appropriate isolation and optimistic/pessimistic locking. Do not check versions on only one part while ignoring concurrent conflicts on the rest.
 
-## 18. Chuyển từ một bảng sang nhiều bảng mà không mất dữ liệu
+## 18. Migrating from One Table to Multiple Tables Without Data Loss
 
-Một tình huống thực tế là bảng `customer_account` ban đầu chứa tất cả cột:
+A realistic scenario starts with `customer_account` holding every column:
 
 ~~~sql
--- Schema cũ (minh họa):
+-- Legacy schema (illustrative):
 customer_account(
   id, email, status, version,
   display_name, phone_number, address_line
 )
 ~~~
 
-Muốn tách nhóm profile, migration nên đi qua các bước có kiểm soát:
+To extract the profile group, migrations should proceed through controlled steps:
 
-1. **Tạo bảng phụ** với `account_id` là PK + FK đến bảng chính. Chọn kiểu dữ liệu/nullable phù hợp.
-2. **Backfill** dữ liệu từ cột cũ sang bảng phụ bằng SQL migration và kiểm tra số row/giá trị.
-3. **Xác minh tính toàn vẹn**: không thiếu profile bắt buộc, không có duplicate ID, các FK hợp lệ và không bị mất giá trị null/chuỗi dài.
-4. **Cập nhật mapping ứng dụng** để chuyển các field sang `@Column(table = "customer_profile")`. Với hệ thống không dừng ghi, phải có chiến lược dual-write, versioned deployment hoặc một giai đoạn đồng bộ thích hợp.
-5. **Theo dõi SQL và lỗi** sau triển khai; kiểm tra tạo, sửa, xóa entity trong cả hai bảng.
-6. **Xóa cột cũ** chỉ sau khi chắc chắn application và batch jobs không còn phụ thuộc, và đã có kế hoạch rollback.
+1. **Create the secondary table** with `account_id` as PK + FK to the primary table. Choose matching data types and nullability.
+2. **Backfill** data from old columns to the secondary table via SQL migration and verify row counts and values.
+3. **Verify integrity:** no missing mandatory profiles, no duplicate IDs, valid FKs, and no lost nulls or truncated long strings.
+4. **Update application mappings** to move fields to `@Column(table = "customer_profile")`. For zero-downtime systems, use dual-write, versioned deployments, or an appropriate synchronization window.
+5. **Monitor SQL and errors** post-deployment; test creating, updating, and deleting entities across both tables.
+6. **Drop old columns** only after confirming applications and batch jobs no longer depend on them, with a rollback plan ready.
 
-Ví dụ backfill PostgreSQL:
+Illustrative PostgreSQL backfill:
 
 ~~~sql
 INSERT INTO customer_profile (
@@ -958,25 +958,25 @@ SELECT id, display_name, phone_number, address_line
 FROM customer_account;
 ~~~
 
-Đây là mẫu cho migration một lần trên schema cũ, giả định bảng phụ mới chưa có row. Nếu cần chạy lại không lỗi, phải thiết kế idempotent migration theo DBMS, như `ON CONFLICT` trong PostgreSQL với quy tắc cập nhật cụ thể; không thực hiện blind insert trên production đã có dữ liệu.
+This is a one-time migration template on a legacy schema assuming the new secondary table has no rows yet. If re-runnability is required, write an idempotent migration per DBMS (such as `ON CONFLICT` in PostgreSQL with explicit update rules); never execute blind inserts in production with existing data.
 
-### Điều gì khó nhất khi chuyển schema trong hệ thống đang chạy?
+### What Is the Hardest Part of Splitting Schemas in a Live System?
 
-Rủi ro thường nằm ở **giai đoạn hai phiên bản ứng dụng cùng hoạt động**: code cũ tiếp tục ghi vào cột `display_name` bảng chính trong khi code mới đọc từ `customer_profile`. Nếu không có chiến lược chuyển đổi, dữ liệu có thể lệch dù mapping của từng phiên bản độc lập đều đúng. Cần phối hợp tiến trình ghi, backfill và thời điểm thay đổi quyền đọc.
+The risk usually lies in **the overlap window where two application versions run concurrently**: old code continues writing to `display_name` in the primary table while new code reads from `customer_profile`. Without a transition strategy, data can diverge even though each version's mapping is individually valid. Coordinate write paths, backfills, and when read cutover occurs.
 
-## 19. Kiểm chứng mapping bằng thí nghiệm
+## 19. Verifying Mappings Through Experiments
 
-Để quan sát Hibernate xử lý một entity trải trên nhiều bảng, bật logging SQL ở môi trường học tập:
+To observe how Hibernate handles an entity spanning multiple tables, enable SQL logging in a learning environment:
 
 ~~~properties
-# Ví dụ Spring Boot + Hibernate 6:
+# Spring Boot + Hibernate 6 example:
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Logger và cú pháp cấu hình có thể thay đổi theo phiên bản/framework. Log bind values có thể chứa dữ liệu cá nhân nên chỉ bật theo chính sách bảo mật phù hợp.
+Logger names and configuration syntax can vary by version and framework. Bind value logs may contain personal data, so enable them only under appropriate security policies.
 
-### Thí nghiệm A — Persist tạo hai hàng
+### Experiment A — Persist Creates Two Rows
 
 ~~~java
 tx.begin();
@@ -986,7 +986,7 @@ entityManager.persist(a);
 tx.commit();
 ~~~
 
-Xác minh bằng SQL:
+Verify with SQL:
 
 ~~~sql
 SELECT a.id, a.email, p.display_name, p.phone_number
@@ -995,9 +995,9 @@ JOIN customer_profile p ON p.account_id = a.id
 WHERE a.email = 'test-a@example.com';
 ~~~
 
-Kết quả kỳ vọng: một ID xuất hiện ở bảng chính và bảng phụ, và Hibernate trả về một `CustomerAccount`.
+Expected result: one ID appears in both primary and secondary tables, and Hibernate returns a single `CustomerAccount`.
 
-### Thí nghiệm B — Chỉ sửa field ở bảng phụ
+### Experiment B — Modifying Only Secondary-Table Fields
 
 ~~~java
 tx.begin();
@@ -1007,9 +1007,9 @@ a.updateProfile("Test A Updated", "0456", "HCM");
 tx.commit();
 ~~~
 
-Xem log SQL để xác định các bảng Hibernate cập nhật. Nếu có `@Version`, lưu ý một lệnh update ở bảng chính có thể tham gia tăng/check version dù chỉ field của bảng phụ được sửa.
+Inspect SQL logs to see which tables Hibernate updates. When `@Version` is present, note that an update on the primary table may participate to increment/check version even when only secondary-table fields were modified.
 
-### Thí nghiệm C — Chỉ sửa field ở bảng chính
+### Experiment C — Modifying Only Primary-Table Fields
 
 ~~~java
 tx.begin();
@@ -1019,9 +1019,9 @@ a.changeStatus("SUSPENDED");
 tx.commit();
 ~~~
 
-Kiểm tra trạng thái trong `customer_account` và bảo đảm profile vẫn liên kết cùng ID.
+Check the status in `customer_account` and confirm the profile stays linked under the same ID.
 
-### Thí nghiệm D — Xóa một entity
+### Experiment D — Deleting an Entity
 
 ~~~java
 tx.begin();
@@ -1031,9 +1031,9 @@ entityManager.remove(a);
 tx.commit();
 ~~~
 
-Xác minh cả hai bảng không còn row tương ứng và không vi phạm FK. Quan sát thứ tự `DELETE` thực tế.
+Verify neither table retains the corresponding row and no FK violation occurs. Observe the actual `DELETE` order.
 
-### Thí nghiệm E — Rollback
+### Experiment E — Rollback
 
 ~~~java
 tx.begin();
@@ -1044,42 +1044,42 @@ entityManager.flush();
 tx.rollback();
 ~~~
 
-Sau rollback, mở transaction mới và query từ DB; không còn row được commit ở bảng nào, miễn cả hai bảng tham gia cùng transaction DB bình thường. Một ID được cấp từ sequence trước rollback có thể bị bỏ trống trong dãy số; đó là hành vi khác với tính nguyên tử của hai `INSERT`.
+After rollback, open a new transaction and query the DB; no committed row exists in either table, provided both tables participate in the same normal DB transaction. An ID allocated from a sequence prior to rollback may leave a gap in the sequence; that is distinct from the atomicity of the two `INSERT`s.
 
-### Thí nghiệm F — Bảng phụ thiếu row
+### Experiment F — Missing Secondary Row
 
-Trong môi trường thử nghiệm, tạo một row bảng chính không có row profile, rồi:
+In a test environment, insert a primary row without a profile row, then:
 
-1. Đọc entity và quan sát SQL/giá trị field phụ.
-2. Thay đổi `displayName` và flush.
-3. Xem ORM phát sinh `INSERT` hay `UPDATE` trên bảng phụ, và có lỗi affected rows hay không.
-4. Lặp lại với cấu hình optional row mà phiên bản Hibernate đang sử dụng hỗ trợ.
+1. Load the entity and inspect SQL and secondary field values.
+2. Modify `displayName` and flush.
+3. Observe whether the ORM emits `INSERT` or `UPDATE` on the secondary table, and whether affected-row-count errors occur.
+4. Repeat with the optional-row configuration supported by your Hibernate version.
 
-Bài thực hành này làm rõ khác biệt giữa cột có thể null và **bản ghi bảng phụ thực sự không tồn tại**; đây không phải chi tiết nên đoán từ tên annotation.
+This exercise clarifies the difference between nullable columns and **a genuinely nonexistent secondary row**; that is not a detail to guess from annotation names.
 
-## 20. Cách quyết định có nên dùng `@SecondaryTable`
+## 20. Deciding Whether to Use `@SecondaryTable`
 
-Trước khi chọn mapping, hãy tự hỏi:
+Before choosing this mapping, ask yourself:
 
-| Câu hỏi | Nếu câu trả lời là “có” |
+| Question | If the answer is "yes" |
 |---|---|
-| Các cột ở bảng phụ luôn thuộc về đúng cùng một business identity? | `@SecondaryTable` là ứng viên phù hợp. |
-| Hàng bảng phụ có cùng vòng đời tạo, sửa, xóa với entity chính? | Mô hình một entity thường đơn giản. |
-| Bảng phụ cần có ID và repository riêng, trạng thái riêng hoặc service riêng? | Cân nhắc `@OneToOne` thay vì `@SecondaryTable`. |
-| Có nhiều row phụ cho một row chính? | Đây không còn là secondary table theo shared PK; xem `@OneToMany`/`@ElementCollection`. |
-| Chủ yếu chỉ cần ít cột ở bảng chính? | Cân nhắc cả projection/fetch plan; secondary table không tự hứa hẹn giảm SQL đọc. |
-| Có bảng phụ tùy chọn và nhiều trường hợp thiếu row? | Xác minh optional row support theo Hibernate version hoặc mô hình thành entity riêng. |
-| Schema cũ bắt buộc tách cùng một entity qua nhiều bảng? | `@SecondaryTable` có thể giúp Java domain model thống nhất. |
+| Do the secondary-table columns always belong to the exact same business identity? | `@SecondaryTable` is a good candidate. |
+| Do secondary rows share the exact create, update, and delete lifecycle of the primary entity? | A single-entity model is usually simpler. |
+| Does the secondary table need its own ID, repository, independent states, or dedicated service? | Consider `@OneToOne` instead of `@SecondaryTable`. |
+| Can there be multiple secondary rows for one primary row? | That is no longer a shared-PK secondary table; see `@OneToMany`/`@ElementCollection`. |
+| Do you mainly want fewer columns fetched from the primary table? | Consider projections/fetch plans too; secondary tables do not automatically promise fewer read queries. |
+| Is the secondary table optional with many missing-row cases? | Verify optional-row support for your Hibernate version or model as a separate entity. |
+| Does a legacy schema force one entity across multiple tables? | `@SecondaryTable` can keep the Java domain model unified. |
 
-### Mẫu tư duy để đọc mapping
+### Mental Checklist for Reading a Mapping
 
-Khi gặp một entity dùng `@SecondaryTable`, có thể lần theo thứ tự:
+When encountering an entity with `@SecondaryTable`, trace in order:
 
-1. `@Table` nói **bảng chính** nào giữ ID.
-2. `@SecondaryTable` nói **các bảng phụ** nào tham gia cùng entity.
-3. `pkJoinColumns` nói **khóa của bảng phụ** tham chiếu khóa chính như thế nào.
-4. `@Column(table = ...)` nói **mỗi field** được lưu ở bảng nào.
-5. `@Version`, nullability, optional row, cascade database và transaction xác định **quy tắc cập nhật an toàn**.
-6. SQL log và execution plan cho biết **chi phí thực tế** khi load và mutate entity.
+1. `@Table` names **which primary table** holds the ID.
+2. `@SecondaryTable` names **which secondary tables** participate in the entity.
+3. `pkJoinColumns` specifies **how the secondary table's key** references the primary key.
+4. `@Column(table = ...)` specifies **which table** stores each field.
+5. `@Version`, nullability, optional rows, database cascades, and transactions define **safe update rules**.
+6. SQL logs and execution plans reveal the **actual cost** of loading and mutating the entity.
 
-Một entity ánh xạ qua nhiều bảng vẫn là **một thực thể trong persistence context**. Hibernate chịu trách nhiệm chuyển các thay đổi của object thành nhiều lệnh SQL đến các bảng liên quan, còn thiết kế PK/FK và transaction bảo đảm các hàng đó đại diện nhất quán cho cùng một bản ghi nghiệp vụ. Khi hiểu rõ ranh giới này, `@SecondaryTable` trở thành công cụ hữu ích để tích hợp schema quan hệ phức tạp mà không làm object model rời rạc.
+An entity mapped across multiple tables remains **a single entity in the persistence context**. Hibernate translates object changes into multiple SQL statements across the involved tables, while PK/FK design and transactions ensure those rows consistently represent the same business record. Understanding these boundaries makes `@SecondaryTable` a practical tool for integrating complex relational schemas without fragmenting the object model.

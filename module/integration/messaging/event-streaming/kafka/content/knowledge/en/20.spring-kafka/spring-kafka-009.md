@@ -1,50 +1,50 @@
-# CommonErrorHandler, DefaultErrorHandler và bộ khôi phục bản ghi
+# CommonErrorHandler, DefaultErrorHandler, and Record Recoverers
 
-Trong Spring Kafka, listener container quản lý vòng lặp poll, gọi phương thức listener, commit offset và phối hợp với consumer group. Khi listener ném exception, container chuyển lỗi cho error handler để quyết định retry, bỏ qua, khôi phục hoặc chuyển record sang dead-letter topic (DLT).
+In Spring Kafka, the listener container manages the poll loop, invokes listener methods, commits offsets, and coordinates with the consumer group. When a listener throws an exception, the container delegates the error to an error handler to decide whether to retry, skip, recover, or route the record to a dead-letter topic (DLT).
 
-Từ Spring Kafka 2.8, `CommonErrorHandler` là hợp đồng chung cho xử lý lỗi của record listener và batch listener. `DefaultErrorHandler` là implementation phổ biến, cung cấp retry theo BackOff, phân loại exception, seek hoặc giữ lại record để giao lại, và gọi recoverer khi hết retry.
+Since Spring Kafka 2.8, `CommonErrorHandler` is the unified error-handling contract for both record listeners and batch listeners. `DefaultErrorHandler` is the standard implementation, providing BackOff-based retries, exception classification, seeking or retaining records for redelivery, and invoking a recoverer once retries are exhausted.
 
-Để chọn đúng cách xử lý, cần hiểu error handler nằm ở đâu trong lifecycle của container, offset được commit khi nào và recovery được xem là thành công theo chính sách nào.
+To choose the right handling strategy, you must understand where the error handler sits in the container lifecycle, when offsets are committed, and under what policy recovery is considered successful.
 
-## 1. Error handler nằm ở đâu trong listener container?
+## 1. Where Does the Error Handler Sit in the Listener Container?
 
-Với `@KafkaListener`, ứng dụng không trực tiếp gọi `poll()`. Spring Kafka tạo listener container, container sở hữu KafkaConsumer và gọi listener trên consumer thread.
+With `@KafkaListener`, the application does not call `poll()` directly. Spring Kafka creates a listener container that owns the `KafkaConsumer` and invokes the listener on the consumer thread.
 
 ~~~mermaid
 flowchart TD
-    A["Listener container poll()"] --> B["Gọi @KafkaListener"]
-    B --> C{"Listener thành công?"}
-    C -->|Có| D["Ack / commit theo AckMode"]
-    C -->|Không| E["CommonErrorHandler"]
-    E --> F{"Còn retry?"}
-    F -->|Có| G["BackOff"]
-    G --> H["Seek hoặc giữ record"]
+    A["Listener container poll()"] --> B["Invoke @KafkaListener"]
+    B --> C{"Listener succeeded?"}
+    C -->|Yes| D["Ack / commit per AckMode"]
+    C -->|No| E["CommonErrorHandler"]
+    E --> F{"Retries remaining?"}
+    F -->|Yes| G["BackOff"]
+    G --> H["Seek or retain record"]
     H --> A
-    F -->|Không| I["Recoverer"]
-    I --> J{"Recovery thành công?"}
-    J -->|Có| K["Commit offset theo cấu hình"]
-    J -->|Không| L["Recovery failure / retry lại"]
+    F -->|No| I["Recoverer"]
+    I --> J{"Recovery succeeded?"}
+    J -->|Yes| K["Commit offset per config"]
+    J -->|No| L["Recovery failure / re-retry"]
 ~~~
 
-Container thực hiện các thao tác Kafka như poll, seek, pause, resume và commit. Error handler cung cấp quyết định xử lý lỗi; với `DefaultErrorHandler`, framework điều phối việc retry và phục hồi record theo cấu hình.
+The container executes Kafka operations such as poll, seek, pause, resume, and commit. The error handler supplies the error-handling decision; with `DefaultErrorHandler`, the framework coordinates retries and record recovery as configured.
 
-Điều này giúp ứng dụng không phải tự viết vòng lặp poll hoặc gọi seek trong từng listener. Listener chỉ cần thực hiện nghiệp vụ và ném exception khi không thể hoàn tất.
+This frees the application from writing poll loops or calling seek in each listener. The listener simply runs business logic and throws an exception when it cannot complete.
 
-## 2. CommonErrorHandler là gì?
+## 2. What Is CommonErrorHandler?
 
-`CommonErrorHandler` là interface chuẩn hóa cách Spring Kafka xử lý exception phát sinh trong listener container. Nó thay thế các abstraction cũ tách riêng record error handler và batch error handler.
+`CommonErrorHandler` is the interface standardizing how Spring Kafka handles exceptions raised inside listener containers. It replaced older abstractions that separated record error handlers and batch error handlers.
 
-Một số khả năng quan trọng:
+Key capabilities include:
 
-- Xử lý lỗi của record listener.
-- Xử lý lỗi của batch listener.
-- Xử lý exception phát sinh trong quá trình poll hoặc container hoạt động nhưng không gắn với một record cụ thể.
-- Quyết định container có cần seek lại offset hay không.
-- Cho biết offset của record đã được recover có được commit sau khi handler hoàn tất hay không.
+- Handling errors from record listeners.
+- Handling errors from batch listeners.
+- Handling exceptions raised during polling or container operation not tied to a single specific record.
+- Deciding whether the container needs to seek offsets back.
+- Indicating whether a recovered record's offset should be committed after the handler finishes.
 
-Ứng dụng thường không cần tự implement interface này. Hãy dùng `DefaultErrorHandler` nếu retry/backoff/recoverer tiêu chuẩn đáp ứng yêu cầu; chỉ viết custom handler khi có quy tắc nghiệp vụ hoặc điều phối đặc thù.
+Applications typically do not need to implement this interface themselves. Use `DefaultErrorHandler` when standard retry/backoff/recoverer behavior meets requirements; only write a custom handler for specialized business rules or orchestration.
 
-### 2.1. Cấu hình handler trên listener container factory
+### 2.1. Configuring the Handler on the Listener Container Factory
 
 ~~~java
 @Configuration
@@ -67,30 +67,30 @@ public class KafkaListenerConfiguration {
 }
 ~~~
 
-`setCommonErrorHandler()` gắn handler vào các container được tạo từ factory. Nếu ứng dụng có nhiều factory, hãy cấu hình đúng factory được listener sử dụng; listener có thể chỉ định factory qua thuộc tính `containerFactory`.
+`setCommonErrorHandler()` attaches the handler to containers created by the factory. If the application has multiple factories, configure the exact factory used by your listeners; listeners can select a factory via the `containerFactory` attribute.
 
-### 2.2. Khi nào cần custom CommonErrorHandler?
+### 2.2. When Is a Custom CommonErrorHandler Needed?
 
-Custom implementation phù hợp khi cần:
+A custom implementation fits when you need to:
 
-- Phân loại lỗi theo metadata hoặc nghiệp vụ đặc thù.
-- Điều phối một quy trình recovery ngoài DLT mặc định.
-- Tích hợp hệ thống incident hoặc quarantine riêng.
-- Áp dụng chính sách khác nhau theo topic, tenant hoặc loại event.
+- Classify errors using specialized metadata or business rules.
+- Coordinate a recovery workflow outside the default DLT mechanism.
+- Integrate with a dedicated incident or quarantine store.
+- Apply distinct policies per topic, tenant, or event type.
 
-Custom handler phải hiểu rõ semantics của `handleOne`, `handleRemaining`, `handleBatch`, `handleOtherException`, `seeksAfterHandling` và `isAckAfterHandle`. Xử lý sai có thể làm record bị giao lại vô hạn hoặc offset tiến qua record chưa hoàn tất.
+A custom handler must accurately follow the semantics of `handleOne`, `handleRemaining`, `handleBatch`, `handleOtherException`, `seeksAfterHandling`, and `isAckAfterHandle`. Incorrect behavior can cause infinite redeliveries or advance offsets past unfinished records.
 
-## 3. DefaultErrorHandler và retry mặc định
+## 3. DefaultErrorHandler and Default Retries
 
-`DefaultErrorHandler` là implementation phổ biến cho record listener và batch listener. Nó kết hợp:
+`DefaultErrorHandler` is the standard implementation for record and batch listeners. It combines:
 
-- BackOff để quyết định thời gian và số lần retry.
-- Exception classification để xác định lỗi nào retry được.
-- Consumer seek hoặc cơ chế giữ record để giao lại.
-- Recoverer để xử lý record khi retry đã hết.
-- RetryListener để quan sát từng lần thất bại và recovery.
+- `BackOff` to govern wait intervals and retry counts.
+- Exception classification to determine which errors are retryable.
+- Consumer seeks or record retention for redelivery.
+- A recoverer to handle records once retries are exhausted.
+- `RetryListener` to observe each failure and recovery.
 
-Ví dụ tạo handler với hai lần retry, mỗi lần cách nhau một giây:
+Example creating a handler with two retries spaced one second apart:
 
 ~~~java
 @Bean
@@ -103,24 +103,24 @@ DefaultErrorHandler defaultErrorHandler(
 }
 ~~~
 
-Với `FixedBackOff(1000L, 2L)`, interval là 1.000 ms và số retry là 2 sau lần giao đầu tiên. Tổng số lần listener có thể nhận record trong trường hợp retry bình thường là 3: lần đầu và hai lần thử lại.
+With `FixedBackOff(1000L, 2L)`, the interval is 1,000 ms and the retry count is 2 after the initial delivery. The total number of times the listener can receive the record in a normal retry scenario is 3: the initial attempt plus two retries.
 
-Hãy phân biệt số lần giao với số lần retry. Nhiều cấu hình ghi `attempts=3` có nghĩa ba lần giao tổng cộng, trong khi `FixedBackOff` nhận số lần retry sau lần đầu.
+Distinguish total delivery attempts from retry counts. Many configurations express `attempts=3` meaning three total deliveries, whereas `FixedBackOff` takes the number of retries after the first attempt.
 
-### 3.1. Cấu hình BackOff cố định
+### 3.1. Fixed BackOff Configuration
 
 ~~~java
 FixedBackOff backOff = new FixedBackOff(
-    2000L, // interval: 2 giây
-    3L     // số lần retry sau lần giao đầu
+    2000L, // interval: 2 seconds
+    3L     // number of retries after initial delivery
 );
 ~~~
 
-Cách này dễ dự đoán và phù hợp khi downstream có thời gian phục hồi tương đối ổn định.
+This is predictable and fits when downstream recovery times are relatively consistent.
 
-### 3.2. Exponential backoff
+### 3.2. Exponential Backoff
 
-Khi lỗi có thể kéo dài, exponential backoff giảm áp lực lên downstream:
+When outages may last longer, exponential backoff reduces load on downstream systems:
 
 ~~~java
 ExponentialBackOff backOff = new ExponentialBackOff(
@@ -135,15 +135,15 @@ DefaultErrorHandler handler =
     new DefaultErrorHandler(recoverer, backOff);
 ~~~
 
-Các giá trị trên là minh họa. Kiểm tra API BackOff của Spring Framework đi cùng phiên bản Spring Kafka đang dùng. Với hệ thống có nhiều consumer, cân nhắc jitter ở tầng retry nếu chính sách BackOff hoặc cơ chế điều phối cho phép để tránh các consumer đồng loạt gọi lại downstream.
+These values are illustrative. Check the `BackOff` API in the Spring Framework version accompanying your Spring Kafka release. In systems with many consumers, consider jitter at the retry layer if your BackOff policy or orchestration allows it to avoid synchronized retry bursts against downstream services.
 
-Không đặt thời gian retry dài hơn khả năng chịu đựng của listener container mà không xem xét poll progress và cơ chế pause.
+Do not configure retry durations exceeding what the listener container can tolerate without considering poll progress and pausing mechanisms.
 
-## 4. Phân loại exception: lỗi nào retry, lỗi nào recover ngay?
+## 4. Exception Classification: Which Errors Retry and Which Recover Immediately?
 
-Không phải mọi lỗi đều tự hết khi thử lại. Ví dụ timeout ngắn có thể phục hồi, nhưng lỗi schema hoặc quyền truy cập thường không thay đổi sau vài giây.
+Not all errors resolve when retried. Short timeouts may recover, whereas schema or authorization errors rarely change after a few seconds.
 
-`DefaultErrorHandler` hỗ trợ thêm exception vào nhóm không retry hoặc retry:
+`DefaultErrorHandler` lets you register non-retryable or retryable exceptions:
 
 ~~~java
 DefaultErrorHandler handler =
@@ -160,41 +160,41 @@ handler.addRetryableExceptions(
 );
 ~~~
 
-Ví dụ phân loại:
+Classification examples:
 
-| Nhóm lỗi | Ví dụ | Chính sách thường dùng |
+| Error Category | Example | Common Policy |
 |---|---|---|
-| Lỗi tạm thời | Socket timeout, connection reset, HTTP 503 | Retry có giới hạn |
-| Rate limit | HTTP 429 | Retry theo Retry-After hoặc backoff |
-| Lỗi dữ liệu | Payload sai định dạng, thiếu field bắt buộc | Không retry vô hạn; recover/DLT |
-| Lỗi schema | Schema không tương thích, deserialization failure | Thường recover/DLT và xử lý contract |
-| Lỗi nghiệp vụ vĩnh viễn | Đơn hàng không đủ điều kiện | Ghi nhận kết quả nghiệp vụ hoặc DLT |
-| Lỗi quyền/cấu hình | Authorization failure, endpoint sai | Dừng retry và sửa cấu hình |
+| Transient errors | Socket timeout, connection reset, HTTP 503 | Bounded retries |
+| Rate limits | HTTP 429 | Retry per Retry-After or with backoff |
+| Data errors | Malformed payload, missing required field | Do not retry indefinitely; recover/DLT |
+| Schema errors | Incompatible schema, deserialization failure | Typically recover/DLT and fix the contract |
+| Permanent business errors | Order ineligible for transition | Record business outcome or route to DLT |
+| Permission/config errors | Authorization failure, wrong endpoint | Stop retrying and fix configuration |
 
-`DefaultErrorHandler` có danh sách exception được xem là fatal/non-retryable mặc định; danh sách cụ thể phụ thuộc phiên bản Spring Kafka. Hãy kiểm tra tài liệu phiên bản đang dùng và bổ sung phân loại tường minh cho lỗi nghiệp vụ của ứng dụng.
+`DefaultErrorHandler` includes a default set of fatal/non-retryable exceptions; the exact list depends on the Spring Kafka version. Consult the documentation for your version and explicitly classify your application's business exceptions.
 
-Không nên bắt mọi exception trong listener rồi chỉ log. Nếu listener không ném lỗi trở lại container, error handler không thể thực hiện retry hoặc recovery theo chính sách.
+Do not catch all exceptions in the listener and merely log them. If the listener does not propagate the failure back to the container, the error handler cannot execute retries or recovery per policy.
 
-## 5. Seek và giao lại record sau lỗi
+## 5. Seeking and Redelivering Records After Errors
 
-Sau khi retry thất bại, container phải xác định record nào cần đọc lại.
+Once a retry fails, the container must determine which records need to be read again.
 
-Với record listener, `DefaultErrorHandler` mặc định sử dụng seek semantics để đưa offset của record lỗi và các record chưa xử lý tiếp theo về vị trí cần đọc lại. Các record đã xử lý thành công trước record lỗi không cần giao lại trong trường hợp thông thường.
+For record listeners, `DefaultErrorHandler` uses seek semantics by default to rewind the partition offset of the failing record and subsequent unprocessed records so they are redelivered. Records already processed prior to the failing record normally do not need redelivery.
 
-Ví dụ partition `orders-0` có batch:
+Example: partition `orders-0` has a polled batch:
 
-| Offset | Kết quả |
+| Offset | Result |
 |---:|---|
-| 100 | Listener thành công |
-| 101 | Listener ném exception |
-| 102 | Chưa được xử lý |
-| 103 | Chưa được xử lý |
+| 100 | Listener succeeded |
+| 101 | Listener threw exception |
+| 102 | Not yet processed |
+| 103 | Not yet processed |
 
-Khi xử lý lỗi offset 101, container có thể seek partition về 101 để lần poll sau giao lại 101, 102 và 103. Offset 100 đã hoàn tất nên không cần xử lý lại theo luồng record listener tiêu chuẩn.
+When handling the error on offset 101, the container seeks the partition back to 101 so the next poll redelivers 101, 102, and 103. Offset 100 already finished and does not re-run in standard record listener flow.
 
 ### 5.1. seekAfterError
 
-Các phiên bản Spring Kafka mới có tùy chọn `seekAfterError` trên `DefaultErrorHandler`. Mặc định là `true`, sử dụng seek để giao lại các record chưa hoàn tất.
+Recent Spring Kafka versions provide the `seekAfterError` option on `DefaultErrorHandler`. The default is `true`, using seeks to redeliver unfinished records.
 
 ~~~java
 DefaultErrorHandler handler =
@@ -203,33 +203,33 @@ DefaultErrorHandler handler =
 handler.setSeekAfterError(false);
 ~~~
 
-Khi đặt `false`, framework giữ lại các record chưa xử lý và giao lại chúng sau một lần poll tạm dừng thay vì seek consumer về offset cũ. Container vẫn cần tiếp tục poll theo cách framework quản lý để duy trì hoạt động group.
+When set to `false`, the framework retains unprocessed records in memory and redelivers them after paused polls instead of seeking the consumer to an earlier offset. The container still polls as managed by the framework to preserve group membership.
 
-Giữ record trong bộ nhớ có thể hữu ích khi muốn tránh seek, nhưng cần cân nhắc batch size, memory pressure và thời gian retry. Tên API và hành vi chi tiết cần được xác minh theo phiên bản Spring Kafka.
+Retaining records in memory helps avoid seeks, though you must consider batch size, memory pressure, and retry durations. Verify exact API names and behavior against your Spring Kafka version.
 
-### 5.2. Vì sao không tự seek trong listener?
+### 5.2. Why Not Seek Manually Inside the Listener?
 
-Không nên tự gọi `consumer.seek()` từ phương thức `@KafkaListener` thông thường. Listener không sở hữu consumer lifecycle và có thể không chạy trong ngữ cảnh an toàn để điều khiển offset.
+Do not call `consumer.seek()` directly inside a regular `@KafkaListener` method. The listener does not own the consumer lifecycle and may not be running in a safe context to manipulate offsets.
 
-Hãy để error handler và container quản lý seek/re-delivery. Nếu cần custom recovery, dùng API được Spring Kafka cung cấp hoặc một custom `CommonErrorHandler` có hiểu biết đầy đủ về container semantics.
+Let the error handler and container manage seeks and redelivery. If custom recovery is needed, use Spring Kafka-provided APIs or a custom `CommonErrorHandler` with full awareness of container semantics.
 
-## 6. Recoverer là gì?
+## 6. What Is a Recoverer?
 
-Recoverer được gọi khi retry đã hết hoặc record được phân loại là không retry. Nó quyết định phải làm gì với record không thể xử lý.
+A recoverer is invoked once retries are exhausted or when a record is classified as non-retryable. It decides what to do with the unprocessable record.
 
-Một số lựa chọn:
+Options include:
 
-- Ghi log và đánh dấu cần can thiệp.
-- Publish record sang dead-letter topic.
-- Ghi payload và metadata lỗi vào quarantine store.
-- Gọi một quy trình nghiệp vụ bù trừ.
-- Chuyển record sang trạng thái chờ operator xử lý.
+- Logging and flagging for manual intervention.
+- Publishing the record to a dead-letter topic.
+- Writing payload and error metadata to a quarantine store.
+- Invoking a compensating business workflow.
+- Transitioning the record to a state awaiting operator action.
 
-Nếu recoverer hoàn tất bình thường, error handler xem record đã được xử lý theo recovery policy. Nếu recoverer ném exception, recovery thất bại; record có thể tiếp tục được giao lại theo semantics của handler.
+If the recoverer returns normally, the error handler considers the record handled under the recovery policy. If the recoverer throws an exception, recovery failed; the record may continue to be redelivered according to handler semantics.
 
 ### 6.1. DeadLetterPublishingRecoverer
 
-Spring Kafka cung cấp `DeadLetterPublishingRecoverer` để publish record lỗi sang DLT.
+Spring Kafka provides `DeadLetterPublishingRecoverer` to publish failed records to a DLT.
 
 ~~~java
 @Bean
@@ -250,7 +250,7 @@ DefaultErrorHandler defaultErrorHandler(
 }
 ~~~
 
-Theo resolver mặc định phổ biến, record được chuyển đến topic có hậu tố `.DLT` và partition tương ứng với partition nguồn. Vì vậy, DLT thường cần được tạo trước và có đủ partition tương ứng. Hành vi có thể được tùy chỉnh bằng destination resolver; hãy xác minh cấu hình thực tế của ứng dụng.
+With the common default destination resolver, records are routed to a topic suffixed with `.DLT` on the partition matching the source partition. Thus, the DLT usually needs to be pre-created with at least as many partitions as the source topic. Behavior can be customized with a destination resolver; verify your application's actual configuration.
 
 ~~~text
 orders
@@ -264,31 +264,31 @@ orders.DLT
   └── orders.DLT-2
 ~~~
 
-### 6.2. Header trong DLT
+### 6.2. Headers in the DLT
 
-`DeadLetterPublishingRecoverer` thường bổ sung header chứa thông tin nguồn và exception, ví dụ:
+`DeadLetterPublishingRecoverer` normally adds headers describing the source and exception, such as:
 
 - Original topic.
 - Original partition.
 - Original offset.
 - Exception class/message.
-- Stack trace hoặc thông tin delivery attempt tùy cấu hình và phiên bản.
+- Stack trace or delivery attempt information depending on configuration and version.
 
-Giữ event ID và key gốc để điều tra, deduplicate và re-drive. Không ghi thông tin nhạy cảm vào header hoặc stack trace nếu log/DLT được nhiều nhóm truy cập.
+Preserve the event ID and original key for investigation, deduplication, and re-driving. Avoid putting sensitive information into headers or stack traces if logs/DLTs are accessible to multiple teams.
 
-### 6.3. Recovery thất bại
+### 6.3. Recovery Failures
 
-Publish DLT cũng có thể thất bại do broker không sẵn sàng, ACL hoặc serialization. Không được commit input offset như thể record đã được lưu an toàn vào DLT nếu recoverer không xác nhận thành công.
+Publishing to a DLT can also fail due to broker unavailability, ACLs, or serialization errors. Do not commit the input offset as if the record were safely persisted in the DLT unless the recoverer confirms success.
 
-Hãy kiểm tra callback/future của publisher theo cách recoverer hỗ trợ và quan sát metric recovery failure. Nếu recovery thất bại, cần giữ khả năng đọc lại record hoặc chuyển sang quy trình quarantine bền vững.
+Check publisher callbacks/futures as supported by the recoverer and monitor recovery failure metrics. If recovery fails, preserve the ability to re-read the record or route it to a durable quarantine mechanism.
 
-## 7. Commit offset sau khi recovery
+## 7. Committing Offsets After Recovery
 
-Khi listener xử lý thành công, container commit offset theo `AckMode`. Khi listener thất bại nhưng recoverer hoàn tất, offset có được commit hay không phụ thuộc cấu hình container và handler.
+When a listener succeeds, the container commits offsets according to `AckMode`. When a listener fails and the recoverer succeeds, whether the offset commits depends on container and handler configuration.
 
-`DefaultErrorHandler` có thuộc tính `ackAfterHandle`, mặc định thường là `true`. Khi handler hoàn tất xử lý lỗi bình thường, container có thể commit offset của record đã được recover theo acknowledgement mode.
+`DefaultErrorHandler` has an `ackAfterHandle` property, typically `true` by default. When the handler finishes handling an error normally, the container can commit the recovered record's offset according to the acknowledgment mode.
 
-Với `AckMode.MANUAL_IMMEDIATE`, nếu muốn commit offset của record được recover ngay theo cơ chế manual immediate, cần cấu hình `commitRecovered=true` trên handler và bảo đảm listener/container dùng đúng acknowledgement mode.
+With `AckMode.MANUAL_IMMEDIATE`, if you want recovered records' offsets committed immediately via manual-immediate mechanics, set `commitRecovered=true` on the handler and ensure the listener/container uses the matching acknowledgment mode.
 
 ~~~java
 factory.getContainerProperties().setAckMode(
@@ -298,24 +298,24 @@ factory.getContainerProperties().setAckMode(
 handler.setCommitRecovered(true);
 ~~~
 
-Không bật `commitRecovered` một cách máy móc cho mọi AckMode. Đọc kỹ semantics của mode đang dùng và kiểm tra phiên bản Spring Kafka.
+Do not enable `commitRecovered` mechanically for every AckMode. Read the semantics of your active mode carefully and verify against your Spring Kafka version.
 
-### 7.1. Các AckMode thường gặp
+### 7.1. Common AckModes
 
-| AckMode | Cách commit tổng quát | Khi xem xét |
+| AckMode | General Commit Behavior | When to Consider |
 |---|---|---|
-| RECORD | Commit sau từng record listener thành công | Muốn checkpoint gần từng record |
-| BATCH | Commit sau khi xử lý batch poll | Throughput tốt, có thể xử lý lại phần batch khi lỗi |
-| MANUAL | Listener ack, container commit theo semantics manual | Ứng dụng quyết định thời điểm ack |
-| MANUAL_IMMEDIATE | Commit ngay khi ack trên consumer thread | Cần kiểm soát checkpoint tường minh |
+| RECORD | Commits after each record listener succeeds | Want per-record checkpoints |
+| BATCH | Commits after processing a polled batch | Good throughput; may reprocess part of a batch on errors |
+| MANUAL | Listener acks; container commits under manual semantics | Application controls when to ack |
+| MANUAL_IMMEDIATE | Commits immediately when acked on consumer thread | Need explicit checkpoint control |
 
-Không commit offset vượt qua record chưa xử lý hoặc chưa được recovery bền vững. Nếu DLT publish thành công nhưng offset không commit do crash, record có thể được giao lại và gửi DLT lần nữa. Consumer DLT nên có event ID để chống duplicate.
+Never commit offsets past records that have neither succeeded nor been durably recovered. If DLT publishing succeeds yet the offset fails to commit due to a crash, the record can be redelivered and sent to the DLT again. DLT consumers should track event IDs to prevent duplicates.
 
-## 8. Batch listener và BatchListenerFailedException
+## 8. Batch Listeners and BatchListenerFailedException
 
-Record listener nhận từng record một. Batch listener nhận danh sách record từ một lần poll. Vì vậy, khi một record trong batch lỗi, error handler cần biết vị trí record lỗi để xử lý offset chính xác.
+Record listeners receive one record at a time. Batch listeners receive a list of records from one poll. Consequently, when one record in a batch fails, the error handler needs to know its position to handle offsets accurately.
 
-Với batch listener, có thể ném `BatchListenerFailedException` để chỉ rõ record thất bại:
+In a batch listener, throw `BatchListenerFailedException` to pinpoint the failing record:
 
 ~~~java
 @KafkaListener(
@@ -337,17 +337,17 @@ public void processBatch(List<ConsumerRecord<String, String>> records) {
 }
 ~~~
 
-Khi handler biết record lỗi, nó có thể commit tiến độ trước record đó theo acknowledgement semantics, retry record lỗi và phần còn lại.
+When the handler knows the failing record, it can commit progress before that record per acknowledgment semantics and retry the failing record and remainder.
 
-Nếu batch listener ném exception thông thường mà không xác định record lỗi, handler có thể phải retry toàn batch. Điều này làm các record đã xử lý thành công trước đó được gọi lại; handler cần idempotent.
+If a batch listener throws a plain exception without identifying the failing record, the handler may have to retry the entire batch. This re-invokes records that already succeeded earlier; handlers must be idempotent.
 
-Với batch listener, việc xử lý song song trong ứng dụng cần quản lý offset liên tục theo từng partition. Không lấy offset lớn nhất đã hoàn thành rồi commit nếu vẫn còn record trước đó chưa xử lý.
+With batch listeners, parallel application processing must track contiguous offsets per partition. Never commit the highest completed offset if an earlier record is still unfinished.
 
-## 9. Deserialization error và ErrorHandlingDeserializer
+## 9. Deserialization Errors and ErrorHandlingDeserializer
 
-Một lỗi có thể xảy ra trước khi listener được gọi: Kafka client không deserialize được byte thành object. Khi đó listener không nhận được một payload hợp lệ để tự ném exception.
+An error can occur before the listener is even called: the Kafka client fails to deserialize bytes into an object. In that case, the listener never receives a valid payload to throw an exception on.
 
-Spring Kafka cung cấp `ErrorHandlingDeserializer` để bắt lỗi deserialize và chuyển thông tin lỗi qua header, giúp container/error handler xử lý record lỗi theo quy trình phù hợp.
+Spring Kafka provides `ErrorHandlingDeserializer` to catch deserialization errors and pass error details via headers so the container/error handler can process the failing record properly.
 
 ~~~properties
 spring.kafka.consumer.key-deserializer=org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
@@ -357,13 +357,13 @@ spring.kafka.consumer.properties.spring.deserializer.key.delegate.class=org.apac
 spring.kafka.consumer.properties.spring.deserializer.value.delegate.class=org.springframework.kafka.support.serializer.JsonDeserializer
 ~~~
 
-Đây là ví dụ cấu hình minh họa; delegate class và trusted packages phải phù hợp schema/serializer của ứng dụng. Không bật trusted packages rộng tùy tiện khi deserialize payload không đáng tin cậy.
+This is an illustrative configuration; delegate classes and trusted packages must match your application's schema/serializers. Never configure broad trusted packages indiscriminately when deserializing untrusted payloads.
 
-Deserialization exception thường được phân loại là fatal/non-retryable vì cùng một byte payload sẽ tiếp tục lỗi nếu thử lại không có thay đổi. Có thể chuyển record sang DLT để điều tra, giữ raw bytes và metadata nguồn.
+Deserialization exceptions are typically classified as fatal/non-retryable because the exact same byte payload will keep failing without changes. Route the record to a DLT for investigation while preserving raw bytes and source metadata.
 
-## 10. RetryListener để quan sát quá trình retry
+## 10. RetryListener for Observing Retries
 
-`RetryListener` cho phép ghi metric hoặc log khi record thất bại, được retry, recovery thành công hoặc recovery thất bại.
+`RetryListener` lets you emit metrics or logs when a record fails, retries, recovers, or fails recovery.
 
 ~~~java
 @Bean
@@ -416,15 +416,15 @@ DefaultErrorHandler defaultErrorHandler(
 }
 ~~~
 
-Các callback và overload có thể thay đổi theo phiên bản Spring Kafka. Ví dụ cần bổ sung import và cấu hình Micrometer trong ứng dụng thực tế.
+Callback signatures and overloads may vary by Spring Kafka version. Real applications must include appropriate imports and Micrometer configuration.
 
-Metric nên có topic và exception class nhưng tránh dùng event ID, customer ID hoặc key có cardinality cao làm label. Đưa các định danh đó vào log có kiểm soát hoặc trace thay vì metric label.
+Metrics should include topic and exception class, but avoid high-cardinality labels like event ID, customer ID, or key. Place those identifiers in controlled logs or traces rather than metric labels.
 
-## 11. Retry lâu và ContainerPausingBackOffHandler
+## 11. Long Retries and ContainerPausingBackOffHandler
 
-Blocking backoff mặc định có thể làm consumer thread chờ giữa các lần retry. Với thời gian chờ dài, điều này có thể ảnh hưởng poll progress và gây rebalance.
+Default blocking backoff pauses the consumer thread between retries. With long delays, this can stall poll progress and cause rebalances.
 
-Spring Kafka có `ContainerPausingBackOffHandler` trong các phiên bản hỗ trợ. Handler này pause container trong thời gian backoff, đồng thời container tiếp tục poll theo cơ chế nội bộ để duy trì hoạt động group.
+Spring Kafka provides `ContainerPausingBackOffHandler` in supported versions. This handler pauses the container during backoff while the container continues internal polling to maintain group membership.
 
 ~~~java
 DefaultErrorHandler handler = new DefaultErrorHandler(
@@ -434,43 +434,43 @@ DefaultErrorHandler handler = new DefaultErrorHandler(
 );
 ~~~
 
-Cấu hình cụ thể phụ thuộc phiên bản. Container pausing backoff phù hợp khi delay dài hơn thời gian poll thông thường. Cần kiểm tra tác động lên tất cả partition trong container và khả năng xử lý các partition khác.
+Exact configuration depends on the version. Container pausing backoff suits cases where delays exceed normal poll intervals. Assess the impact on all partitions in the container and whether other partitions need to keep making progress.
 
-Nếu chỉ một partition có record lỗi và các partition khác cần tiếp tục, cần cân nhắc thiết kế pause theo partition hoặc retry topic. Không giả định pause toàn container tương đương pause riêng partition.
+If only one partition has a failing record and other partitions must continue, consider per-partition pausing or retry topics. Do not assume pausing the whole container is equivalent to pausing a single partition.
 
-## 12. Phân biệt blocking retry và non-blocking retry
+## 12. Distinguishing Blocking Retry and Non-Blocking Retry
 
-Spring Kafka có thể triển khai retry theo hai cách chính:
+Spring Kafka supports two main retry styles:
 
-| Tiêu chí | Blocking retry qua DefaultErrorHandler | Non-blocking retry qua retry topics |
+| Criterion | Blocking Retry via DefaultErrorHandler | Non-Blocking Retry via Retry Topics |
 |---|---|---|
-| Record lỗi | Được giao lại trong luồng container hiện tại | Được publish sang retry topic |
-| Consumer chính | Chờ retry/backoff | Có thể tiếp tục xử lý record sau |
-| Ordering | Có thể giữ thứ tự trong partition nếu không vượt qua record lỗi | Có thể thay đổi thứ tự khi record sau được xử lý trước |
-| Delay dài | Cần pause/backoff phù hợp | Phù hợp với nhiều mức delay |
-| DLT | Recoverer sau khi hết retry | Retry topic cuối hoặc DLT theo cấu hình |
-| Độ phức tạp | Thấp hơn | Cần quản lý retry topics, consumer và topology |
+| Failing record | Redelivered within current container loop | Published to a retry topic |
+| Main consumer | Waits during retry/backoff | Continues reading subsequent records |
+| Ordering | Preserves partition order better because later records wait | Can reorder when later records finish first |
+| Long delays | Needs appropriate pause/backoff | Suits multi-tier delays |
+| DLT | Recoverer after retries exhaust | Final retry topic or DLT as configured |
+| Complexity | Lower | Requires managing retry topics, consumers, and topology |
 
-`@RetryableTopic` là lựa chọn cho non-blocking retry trong các trường hợp phù hợp. Nó không thay thế `DefaultErrorHandler` cho mọi loại lỗi; cần cân nhắc ordering, transaction và batch listener support theo phiên bản Spring Kafka.
+`@RetryableTopic` is an option for non-blocking retries where appropriate. It does not replace `DefaultErrorHandler` for every error type; consider ordering, transactions, and batch listener support for your Spring Kafka version.
 
-## 13. Transactional listener: dùng AfterRollbackProcessor
+## 13. Transactional Listeners: Using AfterRollbackProcessor
 
-Khi listener chạy trong Kafka transaction, exception thường làm transaction rollback. Luồng retry sau rollback được điều phối bởi `AfterRollbackProcessor`, phổ biến là `DefaultAfterRollbackProcessor`, thay vì chỉ cấu hình `DefaultErrorHandler` như một listener không transactional.
+When a listener executes inside a Kafka transaction, exceptions normally roll back the transaction. Post-rollback retry flow is coordinated by `AfterRollbackProcessor`—commonly `DefaultAfterRollbackProcessor`—rather than simply configuring `DefaultErrorHandler` as for a non-transactional listener.
 
-Luồng tổng quát:
+General flow:
 
-1. Container bắt đầu transaction.
-2. Listener xử lý record và thực hiện output transactional.
-3. Listener ném exception.
-4. Transaction rollback.
-5. AfterRollbackProcessor quyết định redelivery/backoff/recovery.
-6. Khi recovery hoàn tất, offset được xử lý theo transactional semantics tương ứng.
+1. The container begins a transaction.
+2. The listener processes the record and produces transactional outputs.
+3. The listener throws an exception.
+4. The transaction rolls back.
+5. `AfterRollbackProcessor` decides redelivery/backoff/recovery.
+6. When recovery completes, offsets are handled per transactional semantics.
 
-Nếu ứng dụng dùng transactional container factory, hãy cấu hình recovery theo `DefaultAfterRollbackProcessor` và kiểm tra cách DLT recovery được thực hiện. Không trộn lẫn ví dụ non-transactional `DefaultErrorHandler` với transactional rollback path mà không hiểu thứ tự commit/abort.
+If your application uses a transactional container factory, configure recovery via `DefaultAfterRollbackProcessor` and verify how DLT recovery executes. Do not mix non-transactional `DefaultErrorHandler` examples with transactional rollback paths without understanding commit/abort ordering.
 
-## 14. Java cấu hình đầy đủ cho record listener
+## 14. Complete Java Configuration for a Record Listener
 
-Ví dụ kết hợp recoverer, phân loại lỗi, BackOff và CommonErrorHandler:
+Example combining recoverer, error classification, BackOff, and CommonErrorHandler:
 
 ~~~java
 @Configuration
@@ -547,76 +547,76 @@ public class OrdersListener {
 }
 ~~~
 
-Listener để exception thoát ra container. Error handler sẽ áp dụng retry/recovery. Trong triển khai thực tế, cần tạo DLT, cấu hình producer serializer tương thích với payload và xác minh destination resolver.
+The listener lets exceptions propagate to the container. The error handler applies retries/recovery. In real deployments, provision the DLT, configure producer serializers compatible with the payload, and verify the destination resolver.
 
-## 15. Kiểm thử error handler
+## 15. Testing Error Handlers
 
-Nên kiểm thử cả đường retry thành công, hết retry và recovery thất bại:
+Test successful retry paths, exhausted retries, and recovery failures:
 
-| Kịch bản | Cách tạo | Điều cần xác minh |
+| Scenario | How to Trigger | What to Verify |
 |---|---|---|
-| Thành công lần đầu | Listener xử lý bình thường | Offset tiến theo AckMode |
-| Lỗi tạm thời rồi thành công | Handler ném exception ở lần đầu, thành công lần sau | Số lần retry và kết quả cuối đúng |
-| Hết retry | Listener luôn ném retryable exception | Recoverer được gọi sau số lần retry cấu hình |
-| Lỗi non-retryable | Ném IllegalArgumentException đã phân loại | Không thực hiện retry không cần thiết |
-| DLT publish lỗi | DLT broker/topic/ACL không sẵn sàng | Recovery không bị xem là thành công giả |
-| Crash sau recovery trước commit | Dừng process ở khoảng giữa | Record có thể giao lại; DLT consumer chịu duplicate |
-| Batch listener lỗi ở record giữa | Ném BatchListenerFailedException | Offset trước record lỗi được xử lý đúng |
-| Deserialization lỗi | Gửi payload không hợp lệ | ErrorHandlingDeserializer và DLT giữ raw record |
-| Retry delay dài | Dùng backoff vượt poll interval thông thường | Container pausing hoặc poll behavior không gây rebalance ngoài ý muốn |
-| Rebalance trong retry | Thêm/bớt consumer khi record đang retry | Assignment và offset không bị commit sai |
+| First-attempt success | Listener processes normally | Offset advances per AckMode |
+| Transient failure then success | Handler throws on first attempt, succeeds next | Retry count and final outcome match |
+| Retries exhausted | Listener consistently throws retryable exception | Recoverer is called after configured retries |
+| Non-retryable error | Throws classified IllegalArgumentException | Unnecessary retries do not occur |
+| DLT publish failure | DLT broker/topic/ACL unavailable | Recovery is not falsely treated as successful |
+| Crash after recovery before commit | Stop process in the gap | Record can redeliver; DLT consumer handles duplicates |
+| Mid-batch listener failure | Throw BatchListenerFailedException | Offsets prior to failing record are handled properly |
+| Deserialization failure | Send invalid payload | ErrorHandlingDeserializer and DLT preserve raw record |
+| Long retry delay | Backoff exceeding normal poll interval | Container pausing or poll behavior avoids unintended rebalances |
+| Rebalance during retry | Add/remove consumers mid-retry | Assignments and offsets are not miscommitted |
 
-Kiểm thử cần xác minh số lần listener được gọi, offset cuối, nội dung DLT, header nguồn, event ID và side effect trong database. Chỉ xác nhận exception đã được log không đủ để chứng minh recovery an toàn.
+Tests should verify listener invocation counts, final offsets, DLT contents, source headers, event IDs, and database side effects. Simply asserting that an exception was logged is not enough to prove safe recovery.
 
-## 16. Metric và log cần theo dõi
+## 16. Metrics and Logs to Monitor
 
-Các chỉ số hữu ích:
+Useful indicators:
 
 - Listener invocation count.
-- Retry attempt count theo exception type.
+- Retry attempt count by exception type.
 - Recovery success/failure count.
 - DLT publish rate.
-- Consumer lag và oldest record age.
+- Consumer lag and oldest record age.
 - Listener processing duration p95/p99.
 - Backoff duration.
 - Rebalance count.
 - Commit latency.
-- Số record đang được giữ hoặc retry nếu dùng retain mode.
+- Number of retained or retrying records when using retain mode.
 
-Log nên chứa topic, partition, offset, event ID (nếu có), consumer group, exception class và delivery attempt. Tránh log toàn bộ payload nếu có dữ liệu cá nhân hoặc bí mật.
+Logs should include topic, partition, offset, event ID (if present), consumer group, exception class, and delivery attempt. Avoid logging full payloads if they contain personal data or secrets.
 
-Khi DLT tăng đột biến, hãy phân biệt lỗi dữ liệu, lỗi schema, lỗi quyền và downstream outage. Một lỗi non-retryable có thể làm DLT tăng nhanh dù retry rate thấp.
+When DLT volume spikes, distinguish data errors, schema errors, permission errors, and downstream outages. A non-retryable error can drive up DLT volume rapidly even when retry rates are low.
 
-## 17. Những lỗi cấu hình thường gặp
+## 17. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Listener retry vô hạn | BackOff hoặc recoverer không đúng; recovery liên tục thất bại | Kiểm tra BackOff, recoverer và retry failure |
-| Record bị bỏ qua sau khi lỗi | Offset commit/recovery policy không đúng | Kiểm tra AckMode, ackAfterHandle và commitRecovered |
-| DLT không có record | Destination resolver, serializer, ACL hoặc publish lỗi | Kiểm tra recoverer và producer result |
-| DLT publish lỗi nhưng offset vẫn tiến | Recovery failure bị xử lý sai hoặc custom handler trả sai | Kiểm tra exception path và handler contract |
-| Rebalance trong backoff dài | Consumer thread bị chặn hoặc poll progress không đạt | Giảm delay, dùng container pausing backoff hoặc retry topic |
-| Batch bị xử lý lại toàn bộ | Không chỉ rõ record lỗi trong batch listener | Dùng BatchListenerFailedException đúng record |
-| Deserialization error không vào listener | Lỗi xảy ra trước listener invocation | Cấu hình ErrorHandlingDeserializer |
-| Record lỗi bị xử lý sai thứ tự | Retry topic cho phép record sau vượt qua | Dùng sequence guard hoặc chiến lược giữ thứ tự |
-| Recovery chạy nhưng offset không commit | AckMode hoặc commitRecovered chưa phù hợp | Kiểm tra cấu hình acknowledgement |
+| Listener retries indefinitely | Misconfigured BackOff or recoverer; recovery keeps failing | Inspect BackOff, recoverer, and recovery failures |
+| Records skipped after errors | Misconfigured offset commit/recovery policy | Inspect AckMode, ackAfterHandle, and commitRecovered |
+| DLT receives no records | Wrong destination resolver, serializer, ACL, or publish error | Inspect recoverer and producer results |
+| DLT publish fails yet offset advances | Recovery failure mishandled or custom handler returns wrong result | Check exception paths and handler contract |
+| Rebalances during long backoff | Consumer thread blocked or poll progress missed | Lower delay, use container pausing backoff, or retry topics |
+| Entire batch reprocessed | Batch listener does not pinpoint failing record | Throw BatchListenerFailedException for the exact record |
+| Deserialization errors bypass listener flow | Error occurs before listener invocation | Configure ErrorHandlingDeserializer |
+| Failed records processed out of order | Retry topic allows later records ahead | Use sequence guards or ordering strategy |
+| Recovery runs yet offsets do not commit | AckMode or commitRecovered mismatch | Review acknowledgment settings |
 
-## 18. Checklist triển khai CommonErrorHandler
+## 18. CommonErrorHandler Implementation Checklist
 
-- [ ] Đã xác định listener là record hay batch.
-- [ ] Container factory được gắn đúng CommonErrorHandler.
-- [ ] BackOff có giới hạn số lần và thời gian.
-- [ ] Exception retryable và non-retryable được phân loại.
-- [ ] Đã hiểu seekAfterError và hành vi redelivery.
-- [ ] Recoverer chỉ đánh dấu thành công khi lưu/publish record an toàn.
-- [ ] DLT tồn tại, serializer phù hợp và partition mapping hợp lệ.
-- [ ] Event ID, key và metadata nguồn được giữ lại.
-- [ ] AckMode, ackAfterHandle và commitRecovered được cấu hình nhất quán.
-- [ ] Batch listener xác định chính xác record lỗi khi cần.
-- [ ] Deserialization failure có ErrorHandlingDeserializer phù hợp.
-- [ ] Backoff dài không làm poll progress vượt giới hạn.
-- [ ] Transactional listener dùng AfterRollbackProcessor phù hợp.
-- [ ] Retry, recovery, DLT, lag và rebalance có metric.
-- [ ] Đã kiểm thử recovery failure và crash trước commit.
+- [ ] Identified whether listener is record-based or batch-based.
+- [ ] Container factory is wired with the right CommonErrorHandler.
+- [ ] BackOff bounds attempt count and total wait time.
+- [ ] Retryable and non-retryable exceptions are classified.
+- [ ] seekAfterError and redelivery behavior are understood.
+- [ ] Recoverer reports success only once the record is safely stored/published.
+- [ ] DLT exists with compatible serializers and valid partition mapping.
+- [ ] Event ID, key, and source metadata are preserved.
+- [ ] AckMode, ackAfterHandle, and commitRecovered are configured consistently.
+- [ ] Batch listeners identify exact failing records where needed.
+- [ ] Deserialization failures use ErrorHandlingDeserializer appropriately.
+- [ ] Long backoffs do not stall poll progress past limits.
+- [ ] Transactional listeners use an appropriate AfterRollbackProcessor.
+- [ ] Retries, recovery, DLT, lag, and rebalances have metrics.
+- [ ] Recovery failures and crashes before commit have been tested.
 
-`CommonErrorHandler` là hợp đồng xử lý lỗi của listener container; `DefaultErrorHandler` cung cấp retry, phân loại exception, seek/retain và recovery theo BackOff. Khi hết retry, recoverer có thể chuyển record sang DLT hoặc một nơi lưu trữ khác. Để không mất dữ liệu, cần phối hợp recovery với AckMode và commit offset, đồng thời kiểm tra lỗi khi publish DLT. Với batch listener và transactional listener, semantics khác record listener thông thường; hãy cấu hình đúng `BatchListenerFailedException` hoặc `AfterRollbackProcessor` theo trường hợp sử dụng.
+`CommonErrorHandler` is the listener container's error-handling contract; `DefaultErrorHandler` provides retries, exception classification, seek/retain mechanics, and BackOff-driven recovery. Once retries are exhausted, the recoverer can send records to a DLT or alternate store. To prevent data loss, align recovery with AckMode and offset commits, and verify DLT publish failures. For batch listeners and transactional listeners, semantics differ from standard record listeners; configure `BatchListenerFailedException` or `AfterRollbackProcessor` accordingly.

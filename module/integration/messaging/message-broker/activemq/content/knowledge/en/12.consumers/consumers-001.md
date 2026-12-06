@@ -1,42 +1,42 @@
-# Nhận bằng receive, receiveNoWait và timeout
+# Receiving with receive, receiveNoWait, and timeout
 
-> **Chương:** Consumer  
-> **Bối cảnh:** Java JMS/Jakarta Messaging với Apache ActiveMQ Classic và Apache Artemis. Các ví dụ chính dùng API `javax.jms` theo kiểu JMS 1.1; ý nghĩa nhận message áp dụng tương tự với `jakarta.jms` khi chọn đúng client.  
-> **Mục tiêu:** Phân biệt nhận chờ vô hạn, nhận có thời hạn và nhận không chờ; lý giải đúng trường hợp trả về `null`; thiết kế vòng lặp consumer có khả năng dừng, xử lý lỗi và đo lường được.
+> **Chapter:** Consumer  
+> **Context:** Java JMS/Jakarta Messaging with Apache ActiveMQ Classic and Apache Artemis. Main examples use the `javax.jms` API in JMS 1.1 style; message reception semantics apply similarly to `jakarta.jms` when choosing the appropriate client.  
+> **Objective:** Distinguish between blocking receive, timed receive, and non-blocking receive; accurately explain `null` return cases; design consumer loops that are stoppable, error-resilient, and observable.
 
-## 1. Ba cách nhận: cùng một `MessageConsumer`, khác chính sách chờ
+## 1. Three Ways to Receive: Same `MessageConsumer`, Different Waiting Policies
 
-Giả sử dịch vụ `InvoiceWorker` tiêu thụ queue `invoices.issue`. Broker đang trống, rồi một producer gửi message sau 2 giây. Worker có ba lựa chọn:
+Suppose an `InvoiceWorker` service consumes from the `invoices.issue` queue. The broker is currently empty, and a producer sends a message after 2 seconds. The worker has three options:
 
-| Lời gọi | Nếu đã có message sẵn để giao | Nếu hiện chưa có message phù hợp | Ý nghĩa |
+| Call | If a message is already ready for delivery | If no matching message is currently available | Meaning |
 |---|---|---|---|
-| `consumer.receive()` | Trả về `Message` khi được delivery | **Chờ không giới hạn thời gian** cho đến khi có delivery hoặc sự kiện kết thúc/lỗi | Phù hợp consumer đồng bộ muốn chờ công việc |
-| `consumer.receive(1500)` | Trả về `Message` khi được delivery | **Đợi tối đa khoảng 1.500 ms** ở thao tác nhận rồi trả `null` nếu hết thời gian | Phù hợp poll theo vòng lặp có kiểm tra tín hiệu dừng |
-| `consumer.receiveNoWait()` | Có thể trả về `Message` đang khả dụng | **Trả ngay `null`** nếu không có message khả dụng ở thời điểm gọi | Phù hợp thử lấy việc trong vòng lặp sự kiện hoặc tiến trình có việc khác |
+| `consumer.receive()` | Returns the `Message` upon delivery | **Waits indefinitely** until a delivery arrives or a termination/error event occurs | Suitable for synchronous consumers that want to wait for work |
+| `consumer.receive(1500)` | Returns the `Message` upon delivery | **Waits up to approximately 1,500 ms** in the receive operation, then returns `null` if timed out | Suitable for polling in a loop that checks a stop signal |
+| `consumer.receiveNoWait()` | May return an available `Message` | **Immediately returns `null`** if no message is available at the time of the call | Suitable for attempting to fetch work in an event loop or a process doing other tasks |
 
-Cả ba phương thức đều là **nhận đồng bộ**: luồng Java gọi API và lấy message từ kết quả trả về. Chúng khác với `setMessageListener(...)`, nơi JMS provider gọi callback bất đồng bộ.
+All three methods are **synchronous receives**: the Java thread invokes the API and obtains the message from the return value. They differ from `setMessageListener(...)`, where the JMS provider invokes a callback asynchronously.
 
-Một mô hình thời gian minh họa:
+An illustrative timeline model:
 
 ```text
-Thời điểm:            0 ms       1500 ms       2000 ms
-Broker có message:     -             -             M
+Time:                 0 ms       1500 ms       2000 ms
+Broker has message:    -             -             M
 
-receive():            [---------- chờ -----------] -> M
-receive(1500):        [---- chờ ----] -> null
+receive():            [---------- wait -----------] -> M
+receive(1500):        [---- wait ----] -> null
 receiveNoWait():      [] -> null
 
-Sau đó gọi receive(1500) lần nữa vào khoảng 1600 ms:
-                      [---- chờ --- M] -> M
+Then calling receive(1500) again around 1600 ms:
+                      [---- wait --- M] -> M
 ```
 
-Các khoảng này là **minh họa**, không phải cam kết độ chính xác thời gian thực. Scheduling JVM, kết nối mạng, reconnect/failover và provider implementation có thể làm thời gian quan sát sai khác.
+These intervals are **illustrative**, not real-time precision guarantees. JVM scheduling, network connections, reconnect/failover, and provider implementation can cause observed timings to vary.
 
-**Phân biệt quan trọng:** `receive(0)` có nghĩa là **chờ vô hạn**, tương đương mục đích của `receive()`; nó **không** có nghĩa “không chờ”. Muốn không chờ phải dùng `receiveNoWait()`. Chỉ truyền `timeout >= 0` theo hợp đồng API.
+**Important distinction:** `receive(0)` means **wait indefinitely**, equivalent in intent to `receive()`; it does **not** mean "no wait". To avoid waiting, you must use `receiveNoWait()`. Only pass `timeout >= 0` according to the API contract.
 
-## 2. Điều kiện trước khi gọi receive: consumer phải thực sự được phép nhận
+## 2. Preconditions Before Calling receive: The Consumer Must Actually Be Permitted to Receive
 
-Một `MessageConsumer` gắn với một `Session`, còn Session thuộc một `Connection`. Đối với consumer đồng bộ, luồng khởi tạo phổ biến là:
+A `MessageConsumer` is bound to a `Session`, and a Session belongs to a `Connection`. For a synchronous consumer, the common initialization flow is:
 
 ```java
 Connection connection = factory.createConnection();
@@ -45,34 +45,34 @@ Session session = connection.createSession(
 Queue queue = session.createQueue("invoices.issue");
 MessageConsumer consumer = session.createConsumer(queue);
 
-connection.start();             // Bật việc giao message đến consumer
+connection.start();             // Enable message delivery to the consumer
 Message message = consumer.receive(1500);
 ```
 
-### 2.1. `Connection.start()` là bước dễ quên
+### 2.1. `Connection.start()` Is an Easily Forgotten Step
 
-Sau khi tạo Connection, delivery thường ở trạng thái **stopped** cho đến khi gọi `connection.start()`. Vì vậy:
+After creating a Connection, delivery is normally in the **stopped** state until `connection.start()` is called. Therefore:
 
-- Có message trong broker **không đồng nghĩa** `receiveNoWait()` nhận được nếu delivery chưa bật.
-- `receive(timeout)` có thể hết thời gian và trả `null` dù queue đang có backlog khi connection vẫn stopped.
-- `receive()` có thể chờ rất lâu vì không có delivery được bật.
+- Having messages in the broker **does not mean** `receiveNoWait()` will receive them if delivery is not enabled.
+- `receive(timeout)` may time out and return `null` even when the queue has a backlog while the connection remains stopped.
+- `receive()` may block for a very long time because delivery is not enabled.
 
-`connection.start()` tác động tới **Connection**, nghĩa là những Session/consumer thuộc cùng Connection đều chịu ảnh hưởng. Không cho mỗi worker độc lập gọi `stop()/start()` trên một Connection dùng chung mà không có chủ sở hữu lifecycle.
+`connection.start()` affects the **Connection**, meaning all Sessions/consumers belonging to the same Connection are affected. Do not let individual workers independently call `stop()/start()` on a shared Connection without a clear lifecycle owner.
 
-### 2.2. Consumer chỉ nhận message phù hợp với destination và selector
+### 2.2. A Consumer Only Receives Messages Matching Its Destination and Selector
 
 ```java
 MessageConsumer vnConsumer = session.createConsumer(
         queue, "region = 'VN' AND eventType = 'IssueInvoice'");
 ```
 
-Nếu queue đang có 100 message `region='SG'`, `vnConsumer.receive(1000)` vẫn có thể trả `null`. Trạng thái “queue không rỗng” và “có message phù hợp **để giao cho consumer này**” là hai điều khác nhau. Tương tự, message có thể đang được consumer khác giữ ở trạng thái *in-flight*, hoặc chưa đủ điều kiện giao do scheduled delivery, transaction, authorization hoặc flow control.
+If the queue holds 100 messages with `region='SG'`, `vnConsumer.receive(1000)` can still return `null`. The state "the queue is not empty" and "there is a message eligible **to be delivered to this consumer**" are two different things. Similarly, a message might be held *in-flight* by another consumer, or not yet eligible for delivery due to scheduled delivery, transactions, authorization, or flow control.
 
-Với Topic, một non-durable subscriber chỉ nhận message theo vòng đời subscription của nó; tạo subscriber **sau** khi publisher gửi không biến `receive()` thành lệnh đọc lại lịch sử sự kiện. Durable subscription cũng cần được tạo trước thời điểm muốn lưu message khi subscriber offline.
+With a Topic, a non-durable subscriber only receives messages within the lifetime of its subscription; creating a subscriber **after** a publisher sends does not turn `receive()` into a historical event replay command. A durable subscription must also be created before the time you want messages retained while the subscriber is offline.
 
-## 3. `receive()`: khi nào nên chờ vô hạn?
+## 3. `receive()`: When Should You Wait Indefinitely?
 
-`MessageConsumer.receive()` chặn luồng gọi cho tới khi nhận được message, consumer bị đóng hoặc gặp tình huống kết thúc/lỗi theo hợp đồng JMS và cách provider xử lý.
+`MessageConsumer.receive()` blocks the calling thread until a message is received, the consumer is closed, or a termination/error condition occurs according to the JMS contract and provider handling.
 
 ```java
 Message message = consumer.receive();
@@ -81,78 +81,78 @@ if (message != null) {
 }
 ```
 
-Cách gọi này có ích với chương trình chuyên dụng có một consumer cần liên tục chờ job và cơ chế quản trị vòng đời do container/provider điều khiển. Tuy nhiên, trong dịch vụ Java tự quản lý thread, **chờ vô hạn khiến shutdown khó dự đoán**:
+This call is useful in a dedicated program with a single consumer that needs to continuously wait for jobs and whose lifecycle is managed by a container/provider. However, in a Java service that manages its own threads, **indefinite waiting makes shutdown unpredictable**:
 
-- Một cờ `running=false` không thể được kiểm tra nếu thread vẫn mắc trong `receive()`.
-- `Thread.interrupt()` không phải một cơ chế hủy receive được chuẩn JMS bảo đảm hoạt động giống mọi provider.
-- Khi broker mất kết nối, failover transport có thể tự reconnect và kéo dài thời gian chờ.
-- Đóng Connection/consumer từ luồng khác trong khi receive đang chạy cần tuân thủ quy tắc lifecycle của provider; không coi mọi cách đóng đồng thời đều an toàn.
+- A `running=false` flag cannot be checked if the thread remains blocked inside `receive()`.
+- `Thread.interrupt()` is not a receive-cancellation mechanism guaranteed by the JMS standard to behave identically across all providers.
+- When the broker loses connectivity, failover transport may automatically reconnect and prolong the wait.
+- Closing the Connection/consumer from another thread while a receive is in progress must follow the provider's lifecycle rules; do not assume every concurrent close is safe.
 
-Nếu cần kiểm tra tín hiệu dừng, nên dùng `receive(timeout)` với khoảng chờ hữu hạn, hoặc giao việc quản lý consumer cho một listener container đã hỗ trợ shutdown.
+If you need to check a stop signal, use `receive(timeout)` with a finite wait duration, or delegate consumer management to a listener container that already supports shutdown.
 
-**Không dùng `receive()` bên trong một HTTP request/response handler** nếu không có chính sách chờ cụ thể: request có thể treo khi không có message và làm cạn thread pool.
+**Do not use `receive()` inside an HTTP request/response handler** without an explicit wait policy: the request can hang when no message is available and exhaust the thread pool.
 
-## 4. `receive(long timeout)`: giới hạn chờ nhận, không giới hạn toàn bộ nghiệp vụ
+## 4. `receive(long timeout)`: Limits the Receive Wait, Not the Entire Business Operation
 
 ```java
 Message message = consumer.receive(2_000L);
 if (message == null) {
-    // Không nhận được message phù hợp trong khoảng chờ của lần gọi.
+    // No matching message received within the wait window of this call.
 } else {
-    // Bắt đầu xử lý message.
+    // Begin processing the message.
 }
 ```
 
-Ở đây `2_000L` được đo theo **mili giây**. Nếu message khả dụng sớm hơn, method có thể trả ngay. Nếu không có message khả dụng trong khoảng chờ, kết quả thông thường là `null`.
+Here `2_000L` is measured in **milliseconds**. If a message becomes available sooner, the method may return immediately. If no message is available within the wait window, the normal result is `null`.
 
-### 4.1. Timeout của receive **không** phải các timeout khác
+### 4.1. Receive Timeout Is **Not** Other Timeouts
 
-| Loại timeout | Nó giới hạn điều gì? | Có làm message hết hạn hoặc chuyển DLQ không? |
+| Timeout type | What does it limit? | Does it expire the message or move it to DLQ? |
 |---|---|---|
-| `consumer.receive(2000)` | Thời gian chờ message ở **một lần gọi nhận** | **Không** |
-| JMS message TTL/`JMSExpiration` | Vòng đời hợp lệ của message theo chính sách expiration | Có thể dẫn tới expiration/expiry address theo broker policy |
-| Producer send/connection timeout | Quá trình gửi hoặc kết nối theo provider/config | Không phải timeout của consumer receive |
-| Handler/DB timeout | Thời gian xử lý nghiệp vụ sau khi receive đã trả message | Không trực tiếp; transaction/rollback do app quản lý |
-| Redelivery delay | Khoảng trễ trước khi broker giao lại message đã xử lý lỗi | Không phát sinh chỉ vì `receive()` trả `null` |
-| Shutdown deadline | Tổng thời gian cho phép worker kết thúc | Phải phối hợp cả vòng lặp, xử lý nghiệp vụ và transport |
+| `consumer.receive(2000)` | Wait time for a message in **a single receive call** | **No** |
+| JMS message TTL/`JMSExpiration` | Valid lifetime of the message under expiration policy | May lead to expiration/expiry address per broker policy |
+| Producer send/connection timeout | Send or connection process per provider/config | Not the consumer receive timeout |
+| Handler/DB timeout | Business processing duration after receive has returned the message | Not directly; transaction/rollback is managed by the app |
+| Redelivery delay | Delay before the broker redelivers a failed message | Does not occur simply because `receive()` returned `null` |
+| Shutdown deadline | Total time allowed for the worker to terminate | Must coordinate the loop, business processing, and transport |
 
-Một `receive(2000)` trả message sau 20 ms, rồi DB mất 10 giây mới xử lý xong: phương thức nhận **đã hoàn tất ở 20 ms**, còn toàn bộ bước nghiệp vụ kéo dài hơn 2 giây là hợp lệ. Muốn timeout end-to-end cần thiết kế riêng ở tầng app và nguồn dữ liệu.
+Suppose `receive(2000)` returns a message after 20 ms, and then the DB takes 10 seconds to finish processing: the receive method **already completed at 20 ms**, and it is valid for the overall business step to take longer than 2 seconds. End-to-end timeouts must be designed separately at the application and data-source layers.
 
-### 4.2. Vì sao timeout hữu ích cho shutdown?
+### 4.2. Why Is Timeout Useful for Shutdown?
 
-Một loop tiêu thụ có thể chủ động kiểm tra:
+A consumer loop can proactively check:
 
 ```java
 while (running.get()) {
     Message message = consumer.receive(1_000L);
     if (message == null) {
-        continue; // Có thể kiểm tra cờ running ở vòng tiếp theo.
+        continue; // Can check the running flag on the next iteration.
     }
     process(message);
 }
 ```
 
-Nếu không có message, loop có dịp đọc cờ dừng sau mỗi lần timeout. Đây là cách đơn giản để tránh một luồng bị mắc trong `receive()` khi queue im lặng.
+If there are no messages, the loop gets a chance to read the stop flag after each timeout. This is a simple way to avoid a thread getting stuck in `receive()` when the queue is quiet.
 
-**Giới hạn thực tế:** `receive(1000)` không nhất thiết bảo đảm thread kết thúc trong đúng 1 giây khi có reconnect/failover đang diễn ra hoặc `process(message)` chưa xong. Shutdown deadline còn phụ thuộc cấu hình client, DB timeout và chính sách drain in-flight.
+**Practical limitation:** `receive(1000)` does not strictly guarantee the thread terminates within 1 second if a reconnect/failover is underway or `process(message)` has not finished. The shutdown deadline also depends on client configuration, DB timeouts, and in-flight draining policy.
 
-### 4.3. Đừng dùng timeout bằng 0 để thăm dò
+### 4.3. Do Not Use a Timeout of 0 for Polling
 
 ```java
-consumer.receive(0);       // Chờ vô hạn!
-consumer.receiveNoWait();   // Không đợi message mới.
+consumer.receive(0);       // Waits indefinitely!
+consumer.receiveNoWait();   // Does not wait for new messages.
 ```
 
-Lỗi `receive(0)` xuất hiện khi ứng dụng đọc timeout từ config: `timeoutMs` bị default thành `0` và lập trình viên tưởng “poll ngay”. Hãy validate config theo semantics:
+The `receive(0)` bug often appears when an application reads timeout from configuration: `timeoutMs` defaults to `0`, and the developer assumes "poll immediately". Validate configuration according to semantics:
 
 ```java
 if (receiveTimeoutMs <= 0) {
     throw new IllegalArgumentException(
-        "receiveTimeoutMs phải > 0 cho consumer cần kiểm tra shutdown");
+        "receiveTimeoutMs must be > 0 for consumers that check shutdown");
 }
 ```
 
-## 5. `receiveNoWait()`: lấy ngay message khả dụng, tránh busy polling
+## 5. `receiveNoWait()`: Fetch an Available Message Immediately, Avoid Busy Polling
 
 ```java
 Message message = consumer.receiveNoWait();
@@ -163,12 +163,12 @@ if (message == null) {
 }
 ```
 
-`receiveNoWait()` hữu ích khi luồng đã có lịch làm việc khác, ví dụ thăm dò queue vào các checkpoint hoặc một command-line tool muốn kiểm tra ngay có message sẵn không.
+`receiveNoWait()` is useful when the thread already has other scheduled work, such as checking a queue at checkpoints or a command-line tool that wants to immediately check whether a message is ready.
 
-Nhưng **không nên dùng một vòng lặp gọi liên tục không có backoff**:
+However, **do not use a tight loop calling it continuously without backoff**:
 
 ```java
-// SAI: vòng spin có thể đốt CPU khi queue trống.
+// WRONG: spin loop can burn CPU when the queue is empty.
 while (running.get()) {
     Message message = consumer.receiveNoWait();
     if (message != null) {
@@ -177,9 +177,9 @@ while (running.get()) {
 }
 ```
 
-Một vòng loop trống có thể chạy hàng triệu lần mỗi giây, gây CPU overhead và không làm broker nhận/giao message nhanh hơn. Với consumer chuyên dụng, `receive(500)` hoặc `receive(1000)` thường dễ vận hành hơn vì nó đợi có kiểm soát.
+An empty spin loop can execute millions of times per second, causing CPU overhead without making the broker receive or deliver messages any faster. For a dedicated consumer, `receive(500)` or `receive(1000)` is usually easier to operate because it waits in a controlled way.
 
-Nếu kiến trúc buộc phải dùng non-blocking poll, hãy đặt **tần suất thăm dò**, backoff hoặc scheduler; cũng cần quản lý race giữa poll và dispatch. Ví dụ đơn giản cho một ứng dụng có hai công việc:
+If your architecture requires non-blocking polling, configure a **polling frequency**, backoff, or scheduler; you also need to manage races between polling and dispatch. A simple example for an application with two tasks:
 
 ```java
 Message message = consumer.receiveNoWait();
@@ -187,30 +187,30 @@ if (message != null) {
     process(message);
 } else {
     runPeriodicMaintenance();
-    // Để scheduler hoặc nhịp chạy tiếp theo quyết định lúc poll lại.
+    // Let the scheduler or next run tick decide when to poll again.
 }
 ```
 
-### 5.1. `null` từ `receiveNoWait()` không chứng minh queue rỗng
+### 5.1. `null` from `receiveNoWait()` Does Not Prove the Queue Is Empty
 
-Với ActiveMQ Classic và Artemis, message có thể được **prefetch/buffer** tới client, hoặc broker dispatch theo credit/window. `receiveNoWait()` trả `null` khi không có message **khả dụng cho lần gọi hiện tại**; đó không phải câu lệnh quản trị hỏi “QueueSize có bằng 0 không?”.
+With ActiveMQ Classic and Artemis, messages can be **prefetched/buffered** to the client, or the broker dispatches according to credits/window. `receiveNoWait()` returns `null` when no message is **available for the current call**; it is not an administrative command asking "is QueueSize equal to 0?".
 
-Ví dụ:
+For example:
 
-- Queue đang có 500 message nhưng đều không match selector của consumer.
-- Consumer khác đã nhận trước và đang giữ in-flight chưa ack.
-- Connection chưa `start()`.
-- Message được scheduled cho thời điểm tương lai.
-- Client đang reconnect; dispatch chưa tới consumer.
-- Một transaction đang giữ delivery state, hoặc broker đang áp flow control.
+- The queue has 500 messages, but none match the consumer's selector.
+- Another consumer received them first and is holding them in-flight unacknowledged.
+- The Connection has not called `start()`.
+- Messages are scheduled for a future time.
+- The client is reconnecting; dispatch has not reached the consumer.
+- A transaction is holding delivery state, or the broker is applying flow control.
 
-Do đó, không dùng `receiveNoWait()==null` để quyết định “hệ thống đã xử lý hết backlog” hoặc “an toàn để xóa queue”.
+Therefore, do not use `receiveNoWait()==null` to decide "the system has finished processing the entire backlog" or "it is safe to delete the queue".
 
-## 6. Ví dụ Java thực hành: so sánh ba chế độ trên cùng queue
+## 6. Hands-On Java Example: Comparing the Three Modes on the Same Queue
 
-Ví dụ dưới đây dùng client ActiveMQ Classic với `javax.jms`. Có thể thay `ConnectionFactory` bằng client Artemis phù hợp mà **giữ nguyên logic JMS**. Lưu ý dependency client, protocol, Java version và namespace `javax.jms`/`jakarta.jms` phải khớp với môi trường.
+The example below uses the ActiveMQ Classic client with `javax.jms`. You can replace `ConnectionFactory` with the appropriate Artemis client while **keeping the JMS logic unchanged**. Ensure the client dependency, protocol, Java version, and `javax.jms`/`jakarta.jms` namespace match your environment.
 
-### 6.1. Chương trình gửi một message
+### 6.1. Program to Send One Message
 
 ```java
 import javax.jms.Connection;
@@ -255,9 +255,9 @@ public final class SendDemo {
 }
 ```
 
-Ở ví dụ này, `connection.start()` không cần thiết cho **producer chỉ gửi**; thao tác `start()` phục vụ bật delivery tới consumer. Client gửi persistent message không có nghĩa consumer xử lý thành công; đây chỉ là fixture để quan sát ba cách receive.
+In this example, `connection.start()` is not required for a **send-only producer**; `start()` serves to enable delivery to consumers. A client sending a persistent message does not guarantee the consumer processes it successfully; this is just a fixture for observing the three receive modes.
 
-### 6.2. Chương trình nhận theo tham số mode
+### 6.2. Program to Receive by Mode Parameter
 
 ```java
 import javax.jms.Connection;
@@ -288,7 +288,7 @@ public final class ReceiveModesDemo {
                 Queue queue = session.createQueue("demo.receive.modes");
                 MessageConsumer consumer = session.createConsumer(queue);
                 try {
-                    connection.start(); // Bắt buộc để bật delivery.
+                    connection.start(); // Required to enable delivery.
 
                     long beginNanos = System.nanoTime();
                     Message message;
@@ -301,7 +301,7 @@ public final class ReceiveModesDemo {
                             message = consumer.receive(1_500L);
                             break;
                         case "blocking":
-                            message = consumer.receive(); // Có thể chờ vô hạn.
+                            message = consumer.receive(); // Can wait indefinitely.
                             break;
                         default:
                             throw new IllegalArgumentException(
@@ -336,28 +336,28 @@ public final class ReceiveModesDemo {
 }
 ```
 
-**Vì sao demo chọn `AUTO_ACKNOWLEDGE`?** Để quan sát riêng tác động của ba API nhận. Với synchronous receive thành công, provider tự ack theo semantics `AUTO_ACKNOWLEDGE` khi method nhận trả message. **Nếu chương trình crash khi xử lý sau `receive()`, message có thể đã được ack**; vì vậy demo không đại diện cho consumer nghiệp vụ cần bảo đảm retry.
+**Why does the demo choose `AUTO_ACKNOWLEDGE`?** To isolate and observe the effects of the three receive APIs. With a successful synchronous receive, the provider automatically acknowledges according to `AUTO_ACKNOWLEDGE` semantics when the receive method returns the message. **If the program crashes during processing after `receive()`, the message may already have been acknowledged**; therefore, the demo does not represent a business consumer that needs retry guarantees.
 
-Với hệ thống có database và không chấp nhận mất công việc, dùng transacted Session/rollback hoặc cơ chế acknowledgment được thiết kế rõ ở phần 8.
+For systems with a database that cannot tolerate lost work, use a transacted Session/rollback or an acknowledgment mechanism explicitly designed in Section 8.
 
-### 6.3. Ma trận chạy thử
+### 6.3. Test Execution Matrix
 
-Chạy trong queue test riêng đã được làm sạch bằng quy trình test, rồi thực hiện:
+Run in a dedicated test queue cleaned by a test procedure, then execute:
 
-| Bước | Thao tác | Kỳ vọng |
+| Step | Action | Expected |
 |---|---|---|
-| 1 | Queue trống; chạy `ReceiveModesDemo nowait` | Trả `null` gần như tức thì |
-| 2 | Queue trống; chạy `ReceiveModesDemo timed` | Trả `null` sau khoảng 1.500 ms |
-| 3 | Queue trống; chạy `ReceiveModesDemo blocking` | Tiếp tục chờ; gửi bằng `SendDemo` từ tiến trình khác |
-| 4 | Sau khi gửi, quan sát lệnh blocking | Nhận message và kết thúc |
-| 5 | Gửi trước bằng `SendDemo` rồi chạy `timed` | Thường trả message nhanh khi đã sẵn sàng |
-| 6 | Gửi trước bằng `SendDemo` rồi chạy `nowait` | Có thể nhận ngay nếu đã dispatch; **không dùng một lần null để kết luận queue rỗng** |
+| 1 | Empty queue; run `ReceiveModesDemo nowait` | Returns `null` almost immediately |
+| 2 | Empty queue; run `ReceiveModesDemo timed` | Returns `null` after about 1,500 ms |
+| 3 | Empty queue; run `ReceiveModesDemo blocking` | Keeps waiting; send with `SendDemo` from another process |
+| 4 | After sending, observe the blocking command | Receives the message and exits |
+| 5 | Send beforehand with `SendDemo`, then run `timed` | Usually returns the message quickly when ready |
+| 6 | Send beforehand with `SendDemo`, then run `nowait` | May receive immediately if already dispatched; **do not use a single null to conclude the queue is empty** |
 
-Để so sánh công bằng, cần reset queue/broker test về trạng thái dự kiến giữa các lần chạy; message đã nhận và auto-ack không còn nằm pending như lúc đầu. Khi message đang có consumer khác, độ trễ và kết quả có thể thay đổi.
+For a fair comparison, reset the test queue/broker to the expected state between runs; a message already received and auto-acked is no longer pending as before. When another consumer is active on the queue, latency and results may change.
 
-## 7. Mẫu consumer chạy lâu: timed receive + transacted Session
+## 7. Long-Running Consumer Pattern: Timed Receive + Transacted Session
 
-Mẫu dưới đây phù hợp dịch vụ Java tự quản lý worker. Mỗi worker **tự tạo Session và MessageConsumer**, nhận với timeout hữu hạn, commit JMS khi hoàn tất nghiệp vụ và rollback khi xử lý lỗi. Đây là khung cơ chế, chưa bao gồm orchestration, JDBC, metrics hay connection recovery hoàn chỉnh.
+The pattern below fits a Java service that manages its own workers. Each worker **creates its own Session and MessageConsumer**, receives with a finite timeout, commits JMS upon completing business logic, and rolls back on error. This is a structural skeleton and does not include full orchestration, JDBC, metrics, or connection recovery.
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -400,7 +400,7 @@ public final class InvoiceWorker implements Runnable {
             while (running.get()) {
                 Message message = consumer.receive(1_000L);
                 if (message == null) {
-                    continue; // Không có transaction xử lý message để commit.
+                    continue; // No message-processing transaction to commit.
                 }
 
                 try {
@@ -410,21 +410,21 @@ public final class InvoiceWorker implements Runnable {
                     String eventId = message.getStringProperty("eventId");
                     String payload = ((TextMessage) message).getText();
 
-                    issueInvoiceOnce(eventId, payload); // Phải idempotent.
-                    session.commit(); // Ack việc nhận trong JMS transaction.
+                    issueInvoiceOnce(eventId, payload); // Must be idempotent.
+                    session.commit(); // Ack the receive within the JMS transaction.
                 } catch (JMSException | RuntimeException error) {
                     try {
-                        session.rollback(); // Cho phép redelivery theo policy.
+                        session.rollback(); // Allow redelivery per policy.
                     } catch (JMSException rollbackFailure) {
                         error.addSuppressed(rollbackFailure);
                         throw rollbackFailure;
                     }
-                    // Production: log có eventId, metrics và retry/backoff.
+                    // Production: log with eventId, metrics, and retry/backoff.
                     System.err.println("Rolled back invoice: " + error);
                 }
             }
         } catch (JMSException error) {
-            // Production: báo unhealthy, supervisor tái tạo tài nguyên.
+            // Production: report unhealthy, supervisor recreates resources.
             System.err.println("JMS worker stopped: " + error);
         } finally {
             closeQuietly(consumer);
@@ -437,7 +437,7 @@ public final class InvoiceWorker implements Runnable {
         if (eventId == null || eventId.isEmpty()) {
             throw new IllegalArgumentException("Missing eventId");
         }
-        // Production: dùng unique eventId trong DB transaction cùng side effect.
+        // Production: use unique eventId in DB transaction along with side effect.
         System.out.println(eventId + " -> " + payload);
     }
 
@@ -464,64 +464,64 @@ public final class InvoiceWorker implements Runnable {
 }
 ```
 
-### 7.1. Cách dừng mà không cắt ngang transaction
+### 7.1. Stopping Without Cutting Off a Transaction Mid-Flight
 
-Coordinator giữ `InvoiceWorker worker` và `Future<?> future`, rồi:
+A coordinator holds `InvoiceWorker worker` and `Future<?> future`, then:
 
-1. Ngừng cấp việc mới ở tầng ứng dụng (nếu có).
-2. Gọi `worker.requestStop()`.
-3. Đợi worker kết thúc lần `receive(1000)` hiện tại hoặc xử lý xong message đã nhận; đặt thời hạn chờ shutdown phù hợp.
-4. Đọc kết quả từ `Future` để phát hiện exception; nếu worker không dừng đúng hạn, có quy trình escalation theo provider.
-5. Đóng Connection/Session/consumer **trong owner worker** khi vòng lặp kết thúc.
+1. Stops dispatching new work at the application layer (if applicable).
+2. Calls `worker.requestStop()`.
+3. Waits for the worker to finish its current `receive(1000)` call or finish processing an already-received message; sets an appropriate shutdown wait deadline.
+4. Reads the result from `Future` to detect exceptions; if the worker does not stop in time, executes a provider-specific escalation procedure.
+5. Closes Connection/Session/consumer **inside the owner worker** once the loop exits.
 
-Trong ví dụ, mỗi worker có Connection riêng để giữ ownership rõ ràng. Nếu dùng **Connection chung** cho nhiều workers, chỉ coordinator nên quản lý lifecycle Connection; mỗi worker vẫn cần Session/consumer riêng.
+In the example, each worker has its own Connection to keep ownership clear. If using a **shared Connection** across multiple workers, only the coordinator should manage the Connection lifecycle; each worker still needs its own Session/consumer.
 
-**Không mặc định `Future.cancel(true)` sẽ ngắt được lệnh JMS receive đang block** hoặc dừng JDBC side effect một cách an toàn. Đặt timeout ở cả tầng broker client/DB, quản lý shutdown theo framework và kiểm thử stop/failover thật.
+**Do not assume `Future.cancel(true)` will interrupt a blocking JMS receive call** or safely abort a JDBC side effect. Set timeouts at both the broker client and DB layers, manage shutdown via your framework, and test real stop/failover scenarios.
 
-### 7.2. Vì sao `receive(timeout)==null` không gọi `rollback()`?
+### 7.2. Why Doesn't `receive(timeout)==null` Call `rollback()`?
 
-Khi receive chưa trao message nào, không có message vừa nhận để đánh dấu lỗi xử lý. `null` chỉ là “lần gọi chưa có message khả dụng”, **không phải message poison hoặc delivery failure**. Không đẩy vào DLQ, không tăng retry counter và không log error liên tục.
+When receive has not handed over any message, there is no newly received message to mark as failed. `null` simply means "no message was available on this call"; **it is not a poison message or a delivery failure**. Do not route to DLQ, increment retry counters, or continuously log errors.
 
-Nếu application cố thực hiện nhiều thao tác send/receive khác trong cùng transacted Session, cần xét phạm vi transaction đang tồn tại. Mẫu `InvoiceWorker` ở trên chủ ý chỉ xử lý **một message rồi commit/rollback** để ranh giới rõ ràng.
+If the application attempts to perform other send/receive operations within the same transacted Session, you must consider the active transaction scope. The `InvoiceWorker` pattern above intentionally processes **one message and then commits/rolls back** to keep boundaries clear.
 
-## 8. Acknowledgment: thời điểm receive trả message không đồng nghĩa đã xử lý nghiệp vụ
+## 8. Acknowledgment: When Receive Returns a Message Does Not Mean Business Processing Is Done
 
-Cả ba method đều trả `Message` hoặc `null`; độ tin cậy lại phụ thuộc **acknowledgment mode và transaction** của Session.
+All three methods return a `Message` or `null`; reliability depends on the Session's **acknowledgment mode and transaction**.
 
-| Chế độ Session | Sau khi `receive*` trả message | Khi business handler lỗi |
+| Session mode | After `receive*` returns a message | When the business handler fails |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | Provider tự acknowledge theo semantics nhận đồng bộ; message có thể đã được ack trước khi business logic phía sau chạy xong | Exception trong business code **không tự làm broker redeliver** message đã auto-ack |
-| `CLIENT_ACKNOWLEDGE` | Message chưa được ack cho tới khi gọi `acknowledge()` theo hợp đồng Session | Có thể dùng `session.recover()` để yêu cầu redelivery của message chưa ack; cần hiểu phạm vi ack |
-| `SESSION_TRANSACTED` | Message nhận thuộc transaction hiện tại | `session.rollback()` khiến message chưa commit đủ điều kiện redelivery; `commit()` xác nhận |
-| Provider-specific mode | Theo tài liệu client/broker | Không suy diễn từ JMS chuẩn khi dùng extension |
+| `AUTO_ACKNOWLEDGE` | Provider automatically acknowledges per synchronous receive semantics; the message may already be acked before downstream business logic finishes | An exception in business code **does not automatically make the broker redeliver** an already auto-acked message |
+| `CLIENT_ACKNOWLEDGE` | Message is not acked until `acknowledge()` is called per Session contract | `session.recover()` can be used to request redelivery of unacked messages; understand ack scope |
+| `SESSION_TRANSACTED` | Received message belongs to the current transaction | `session.rollback()` makes uncommitted messages eligible for redelivery; `commit()` confirms |
+| Provider-specific mode | Per client/broker documentation | Do not infer standard JMS behavior when using extensions |
 
-Với `CLIENT_ACKNOWLEDGE`, **một lời gọi `message.acknowledge()` trong JMS 1.1 có phạm vi tất cả message đã được Session đó tiêu thụ**, không chỉ object message đang gọi. Nếu nhận A rồi B trong cùng Session và ack B, A cũng được ack theo semantics. Không chia sẻ cùng Session cho nhiều thread đang xử lý độc lập.
+With `CLIENT_ACKNOWLEDGE`, **a single `message.acknowledge()` call in JMS 1.1 covers all messages consumed by that Session**, not just the specific message object invoked. If you receive A and then B in the same Session and ack B, A is also acked by semantics. Do not share the same Session across multiple threads processing independently.
 
-### 8.1. Lỗi nguy hiểm: dùng `AUTO_ACKNOWLEDGE` cho nghiệp vụ chậm
+### 8.1. Dangerous Mistake: Using `AUTO_ACKNOWLEDGE` for Slow Business Logic
 
 ```java
 Session session = connection.createSession(
         false, Session.AUTO_ACKNOWLEDGE);
 
 Message message = consumer.receive(1_000L);
-// Đến đây một message trả về thành công có thể đã auto-ack.
-writeInvoiceToDatabase(message); // Có thể throw hoặc process crash.
+// By this point, a successfully returned message may already be auto-acked.
+writeInvoiceToDatabase(message); // May throw or the process may crash.
 ```
 
-Nếu DB write thất bại sau receive, không thể mặc định broker sẽ giao lại. Với công việc phải hoàn thành, dùng **transacted Session** hoặc một acknowledgment strategy phù hợp và thiết kế idempotency ở DB. Kể cả với transacted Session, nếu DB commit xong nhưng JVM chết trước JMS commit, message có thể redeliver, vì vậy vẫn phải chống trùng.
+If the DB write fails after receive, you cannot assume the broker will redeliver. For work that must complete, use a **transacted Session** or an appropriate acknowledgment strategy and design idempotency in the DB. Even with a transacted Session, if the DB commits and the JVM dies before the JMS commit, the message may be redelivered, so deduplication is still required.
 
-### 8.2. Timeout không làm thay đổi delivery count
+### 8.2. Timeouts Do Not Change the Delivery Count
 
 ```java
 Message message = consumer.receive(500L);
 if (message == null) {
-    // Không có message được giao ở lần gọi này.
+    // No message was delivered on this call.
 }
 ```
 
-Không có message được trả về thì không có việc “nhận thất bại” để broker tự tăng `JMSXDeliveryCount` hoặc chuyển DLQ. Retry/redelivery áp dụng khi broker **đã delivery message** và sau đó thấy transaction/ack không hoàn tất hoặc xử lý theo policy lỗi. Lặp lại `receive(500)` trên queue trống 100 lần không được coi là 100 redelivery.
+When no message is returned, there is no "failed receive" for the broker to increment `JMSXDeliveryCount` or move to DLQ. Retry/redelivery applies when the broker **has delivered a message** and subsequently sees an incomplete transaction/ack or applies an error policy. Repeating `receive(500)` 100 times on an empty queue does not count as 100 redeliveries.
 
-### 8.3. Khi consumer crash sau DB commit
+### 8.3. When a Consumer Crashes After DB Commit
 
 ```mermaid
 sequenceDiagram
@@ -531,24 +531,24 @@ sequenceDiagram
     B->>C: deliver message eventId=evt-42
     C->>D: INSERT invoice + processed_event(evt-42)
     D-->>C: DB commit
-    Note over C: Process chết trước session.commit()
-    B->>C: Redelivery trên consumer mới
+    Note over C: Process dies before session.commit()
+    B->>C: Redelivery to new consumer
     C->>D: processOnce(evt-42)
-    D-->>C: Đã xử lý; không phát sinh hóa đơn thứ hai
+    D-->>C: Already processed; no second invoice created
     C->>B: JMS session.commit()
 ```
 
-Muốn bảo đảm **một lần tác dụng phụ nghiệp vụ**, dùng unique `eventId`/constraint trong DB transaction cùng side effect. `receive(timeout)` chỉ giúp điều phối đợi message, không giải quyết vấn đề transaction phân tán này.
+To guarantee **once-only business side effects**, use a unique `eventId`/constraint inside the DB transaction alongside the side effect. `receive(timeout)` only coordinates waiting for messages; it does not solve this distributed transaction problem.
 
-## 9. ActiveMQ Classic và Artemis: vì sao cùng API có thời điểm trả khác nhau?
+## 9. ActiveMQ Classic vs. Artemis: Why Does the Same API Return at Different Times?
 
-JMS chuẩn hóa cách ứng dụng gọi `receive`, còn broker/client thực thi **dispatch, prefetch/credits và failover** khác nhau. Hai hệ thống có cùng queue depth vẫn có thể có latency nhận khác nhau.
+JMS standardizes how applications call `receive`, while brokers/clients implement **dispatch, prefetch/credits, and failover** differently. Two systems with the same queue depth can still exhibit different receive latencies.
 
-### 9.1. ActiveMQ Classic: prefetch theo số message
+### 9.1. ActiveMQ Classic: Message-Count-Based Prefetch
 
-ActiveMQ Classic có `prefetch policy`, thường tính theo **số message**. Broker có thể đẩy trước message tới consumer. Một lần `receiveNoWait()` đọc được message đã khả dụng ở client sẽ nhanh; nhưng `null` vẫn không nói chắc queue broker trống.
+ActiveMQ Classic has a `prefetch policy`, typically measured by **message count**. The broker can push messages ahead of time to the consumer. A `receiveNoWait()` call reading a message already buffered on the client will be fast; however, `null` still does not prove the broker queue is empty.
 
-Ví dụ cấu hình cho riêng consumer queue bằng client Classic:
+Example configuration specifically for queue consumers using the Classic client:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -558,15 +558,15 @@ ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 
 ActiveMQPrefetchPolicy prefetch = new ActiveMQPrefetchPolicy();
-prefetch.setQueuePrefetch(20); // Ví dụ, không phải giá trị tối ưu chung.
+prefetch.setQueuePrefetch(20); // Example, not a universally optimal value.
 factory.setPrefetchPolicy(prefetch);
 ```
 
-**Đừng tăng prefetch để sửa mọi trường hợp `receiveNoWait()==null`**. Prefetch lớn có thể tăng message in-flight, dùng nhiều RAM client, làm mất cân bằng consumer hoặc làm thời gian redelivery sau crash kéo dài.
+**Do not increase prefetch to "fix" every `receiveNoWait()==null` case**. Large prefetch can increase in-flight messages, consume more client RAM, unbalance consumers, or prolong redelivery time after a crash.
 
-### 9.2. Artemis Core JMS: consumer window và credit
+### 9.2. Artemis Core JMS: Consumer Window and Credits
 
-Artemis Core JMS có cơ chế client-side flow control với `consumerWindowSize` thường tính bằng **byte**, không giống Classic `queuePrefetch` tính theo số message.
+Artemis Core JMS uses client-side flow control with `consumerWindowSize` typically measured in **bytes**, unlike Classic `queuePrefetch` measured in message count.
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -574,29 +574,29 @@ import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 
-factory.setConsumerWindowSize(256 * 1024); // 256 KiB, giá trị thử nghiệm.
+factory.setConsumerWindowSize(256 * 1024); // 256 KiB, experimental value.
 ```
 
-Window/credits ảnh hưởng lượng message có thể được đẩy tới client, memory và độ trễ. Với Artemis đang dùng OpenWire hoặc AMQP, cơ chế client/protocol có thể khác, nên không áp một tham số cho mọi giao thức.
+Window/credits affect how many messages can be pushed to the client, memory usage, and latency. When Artemis is used over OpenWire or AMQP, client/protocol mechanisms may differ, so do not apply a single parameter blindly across all protocols.
 
-**Đo đạc thực tế:** dùng cùng workload, số consumer, message size, selector, ack mode, persistence và network latency để so sánh `receive(timeout)`/`receiveNoWait()`. Đừng suy hiệu năng chỉ từ tên broker.
+**Measure in practice:** use the same workload, consumer count, message size, selector, ack mode, persistence, and network latency to compare `receive(timeout)`/`receiveNoWait()`. Do not infer performance from the broker name alone.
 
-### 9.3. Queue metrics để giải thích một lần receive trả null
+### 9.3. Queue Metrics to Explain Why a Receive Call Returned null
 
-Khi consumer liên tục không nhận được message mà dashboard báo queue có backlog, cần đối chiếu:
+When a consumer repeatedly receives no messages while the dashboard shows a queue backlog, check:
 
-- Pending/ready message count, delivering/in-flight, scheduled và expired.
-- Consumer count và destination thực tế, gồm tên/case và Queue so với Topic.
-- Selector hoặc queue filter; durable subscription identity.
-- Connection started/stopped, reconnect/failover và authentication/authorization.
-- Prefetch/consumer window và khả năng dispatch.
-- Broker đang tắc nghẽn, flow control, memory/page/disk hoặc consumer khác giữ message chưa ack.
+- Pending/ready message count, delivering/in-flight, scheduled, and expired counts.
+- Consumer count and actual destination, including name/case and Queue vs. Topic.
+- Selector or queue filter; durable subscription identity.
+- Connection started/stopped state, reconnect/failover, and authentication/authorization.
+- Prefetch/consumer window and dispatch eligibility.
+- Broker congestion, flow control, memory/page/disk limits, or another consumer holding unacked messages.
 
-Đặc biệt: **queue depth = 0** chưa chắc đồng nghĩa toàn bộ business work đã xong; message có thể ở trạng thái in-flight và chưa commit. `receiveNoWait()==null` còn cung cấp ít thông tin hơn queue depth.
+Specifically: **queue depth = 0** does not necessarily mean all business work is complete; messages can be in-flight and uncommitted. `receiveNoWait()==null` provides even less information than queue depth.
 
-## 10. Không trộn synchronous receive với `MessageListener` trên cùng consumer/Session
+## 10. Do Not Mix Synchronous Receive with `MessageListener` on the Same Consumer/Session
 
-Có hai mô hình khác nhau:
+There are two distinct models:
 
 **Synchronous polling:**
 
@@ -611,137 +611,137 @@ if (m != null) {
 
 ```java
 consumer.setMessageListener(m -> process(m));
-// Provider/container gọi callback khi có delivery.
+// Provider/container invokes callback when a delivery arrives.
 ```
 
-Trên một consumer/Session, không cố vừa gọi `receive*` từ thread ứng dụng vừa để provider gọi `onMessage()`. Việc chia quyền sở hữu Session/consumer không đúng có thể gây race và hành vi không được JMS đảm bảo.
+On a single consumer/Session, do not try to both call `receive*` from an application thread and have the provider invoke `onMessage()`. Improperly sharing Session/consumer ownership can cause races and behavior not guaranteed by JMS.
 
-Một Session là ngữ cảnh **một luồng tại một thời điểm**. Nếu muốn xử lý nhiều message song song, tạo **nhiều Session + consumer** hoặc dùng listener container với mức concurrency đã cấu hình; không tạo 10 threads cùng gọi `receive()` trên một consumer.
+A Session is a **one-thread-at-a-time** context. If you want to process multiple messages in parallel, create **multiple Sessions + consumers** or use a listener container with configured concurrency; do not spawn 10 threads calling `receive()` on a single consumer.
 
-Trong Spring, `JmsTemplate.receive(...)` có cơ chế **receive timeout** được cấu hình bằng `setReceiveTimeout(...)`; nếu dùng `@JmsListener`, container thường quản lý nhận/ack và thread. Không nên vừa gọi `JmsTemplate.receive` vừa dùng listener container để tranh cùng message nếu thiết kế không chủ ý. Khi dùng Spring Boot 3/Jakarta, namespace import là `jakarta.jms`; chọn provider client phù hợp.
+In Spring, `JmsTemplate.receive(...)` has a **receive timeout** configured via `setReceiveTimeout(...)`; if using `@JmsListener`, the container typically manages receive/ack and threads. Do not call `JmsTemplate.receive` while also running a listener container competing for the same messages unless intentionally designed. When using Spring Boot 3/Jakarta, the import namespace is `jakarta.jms`; select the matching provider client.
 
-## 11. Chọn API theo tình huống
+## 11. Choosing an API by Scenario
 
-| Tình huống | Lựa chọn hợp lý | Điều kiện đi kèm |
+| Scenario | Reasonable choice | Accompanying conditions |
 |---|---|---|
-| Công cụ CLI một lần: lấy message nếu đã có | `receiveNoWait()` | Không diễn giải `null` thành “queue trống tuyệt đối” |
-| Worker tự quản lý cần shutdown dự đoán được | `receive(500–2000)` theo đo đạc | Có cờ dừng, xử lý in-flight, session transaction và timeout downstream |
-| Consumer chuyên dụng do provider/container quản lý | `receive()` hoặc listener container | Có cơ chế stop/close/recovery đã kiểm thử |
-| HTTP request cần chờ reply JMS | `receive(timeout)` ở request/reply consumer được quản lý phù hợp | Timeout end-to-end, correlation ID, cleanup temporary destination; không treo vô hạn |
-| Ứng dụng vừa poll queue vừa làm việc khác | `receiveNoWait()` theo scheduler, hoặc timeout ngắn | Không busy-spin, có backoff/nhịp thăm dò |
-| Throughput cao với nhiều worker | N Sessions/consumers hoặc listener container | Concurrency, prefetch/window, DB pool, idempotency, backpressure |
-| Không được phép mất công việc khi handler lỗi | `SESSION_TRANSACTED` + bounded receive | Commit sau xử lý; rollback, redelivery, DLQ và idempotency |
+| One-shot CLI tool: grab a message if available | `receiveNoWait()` | Do not interpret `null` as "the queue is strictly empty" |
+| Self-managed worker needing predictable shutdown | `receive(500–2000)` based on measurement | Stop flag, in-flight handling, session transaction, and downstream timeouts |
+| Dedicated consumer managed by provider/container | `receive()` or listener container | Tested stop/close/recovery mechanisms |
+| HTTP request needing to wait for a JMS reply | `receive(timeout)` on an appropriately managed request/reply consumer | End-to-end timeout, correlation ID, temporary destination cleanup; never hang indefinitely |
+| Application polling queue while doing other work | Scheduled `receiveNoWait()`, or short timeout | No busy-spin; include backoff/polling cadence |
+| High throughput with multiple workers | N Sessions/consumers or listener container | Concurrency, prefetch/window, DB pool, idempotency, backpressure |
+| Cannot lose work when handler fails | `SESSION_TRANSACTED` + bounded receive | Commit after processing; rollback, redelivery, DLQ, and idempotency |
 
-Nếu hệ thống là consumer message thuần túy, thường không có ích khi “kiểm tra queue mỗi 10 ms bằng `receiveNoWait()`”; broker vốn có thể đợi và đánh thức consumer khi delivery sẵn sàng. Dùng `receive(timeout)` hoặc listener container giúp tránh polling nóng.
+If the system is a pure message consumer, there is usually no benefit to "checking the queue every 10 ms with `receiveNoWait()`"; the broker can naturally wait and wake the consumer when a delivery is ready. Using `receive(timeout)` or a listener container avoids hot polling.
 
-## 12. Thực hành kiểm chứng có thể lặp lại
+## 12. Repeatable Verification Labs
 
-### Bài A — Phân biệt `receive(0)` và `receiveNoWait()`
+### Lab A — Distinguishing `receive(0)` and `receiveNoWait()`
 
-1. Tạo queue test trống, bật `connection.start()`.
-2. Cho thread test gọi `receiveNoWait()` và đo thời gian.
-3. Cho một thread khác gọi `receive(0)`, sau 2 giây mới gửi message.
-4. Đối chiếu kết quả và thời gian.
+1. Create an empty test queue and call `connection.start()`.
+2. Have a test thread call `receiveNoWait()` and measure elapsed time.
+3. Have another thread call `receive(0)`, and only send a message after 2 seconds.
+4. Compare the results and timings.
 
-**Đạt:** `receiveNoWait()` trả `null` ngay khi không có message khả dụng; `receive(0)` chờ cho tới khi có delivery. Thực hiện ở test process có đường dừng rõ, tránh tạo thread treo ngoài ý muốn.
+**Pass criteria:** `receiveNoWait()` returns `null` immediately when no message is available; `receive(0)` waits until delivery arrives. Run in a test process with a clear stop path to avoid leaving hanging threads unintentionally.
 
-### Bài B — Timeout không kéo theo DLQ
+### Lab B — Timeout Does Not Trigger DLQ
 
-1. Queue trống, consumer dùng transacted Session gọi `receive(250)` liên tiếp 20 lần.
-2. Ghi `null` và số lần chờ; đọc queue metrics, redelivery count và DLQ.
-3. Gửi một message rồi nhận và commit.
+1. On an empty queue, have a consumer using a transacted Session call `receive(250)` 20 times in a row.
+2. Record `null` results and wait counts; inspect queue metrics, redelivery count, and DLQ.
+3. Send one message, then receive and commit it.
 
-**Đạt:** 20 lần `null` không làm message bị retry hay chuyển DLQ. Một khi có message và consumer xử lý thành công, broker mới ghi nhận ack/commit.
+**Pass criteria:** 20 `null` results do not cause any message retries or DLQ moves. Only once a message arrives and is successfully processed does the broker record an ack/commit.
 
-### Bài C — Thiếu `connection.start()`
+### Lab C — Missing `connection.start()`
 
-1. Tạo Connection/Session/consumer nhưng chưa gọi `start()`.
-2. Gửi một message persistent vào queue test từ producer khác.
-3. Gọi `receive(500)`, sau đó `connection.start()` rồi gọi `receive(1500)`.
-4. Kiểm tra queue và message nhận được.
+1. Create a Connection/Session/consumer without calling `start()`.
+2. Send a persistent message to the test queue from another producer.
+3. Call `receive(500)`, then call `connection.start()`, then call `receive(1500)`.
+4. Inspect the queue and received message.
 
-**Đạt:** giải thích được vì sao connection stopped ngăn delivery và việc bật start thay đổi khả năng nhận. Không suy ra message mất chỉ từ `null` lúc connection chưa start.
+**Pass criteria:** Able to explain why a stopped connection blocks delivery and how calling start changes receive behavior. Do not conclude a message is lost just from receiving `null` while the connection is not started.
 
-### Bài D — Selector khiến một queue có backlog nhưng consumer nhận null
+### Lab D — Selector Causes a Queue with Backlog to Return null to a Consumer
 
-1. Gửi 10 message có property `region='SG'`.
-2. Tạo consumer selector `region='VN'` và gọi `receive(1000)`.
-3. Kiểm tra pending queue và số message in-flight.
-4. Tạo consumer khác không selector (hoặc selector SG) để nhận.
+1. Send 10 messages with property `region='SG'`.
+2. Create a consumer with selector `region='VN'` and call `receive(1000)`.
+3. Check pending queue depth and in-flight message count.
+4. Create another consumer without a selector (or with selector SG) to receive them.
 
-**Đạt:** consumer VN có thể `null` mặc dù queue vẫn còn message; kiểm chứng bằng backlog và consumer SG.
+**Pass criteria:** The VN consumer can receive `null` even though messages remain in the queue; verified via backlog metrics and the SG consumer.
 
-### Bài E — AUTO_ACK so với transaction
+### Lab E — AUTO_ACK vs. Transaction
 
-1. Với `AUTO_ACKNOWLEDGE`, nhận message rồi cố tình gây lỗi DB sau khi method receive trả message.
-2. Quan sát khả năng nhận lại message.
-3. Lặp lại với `SESSION_TRANSACTED` và `rollback()` khi DB lỗi.
-4. Cho DB xử lý thành công, `commit()`, rồi đối chiếu số business effects duy nhất theo `eventId`.
+1. With `AUTO_ACKNOWLEDGE`, receive a message and intentionally trigger a DB error after the receive method returns the message.
+2. Observe whether the message can be redelivered.
+3. Repeat with `SESSION_TRANSACTED` and `rollback()` on DB error.
+4. Allow the DB to succeed, `commit()`, and verify the count of unique business side effects by `eventId`.
 
-**Đạt:** phân biệt timeout với ack/rollback và giải thích được vì sao cần transaction + idempotency.
+**Pass criteria:** Distinguish timeout from ack/rollback and explain why transactions + idempotency are needed.
 
-### Bài F — Shutdown và reconnect
+### Lab F — Shutdown and Reconnect
 
-1. Chạy `InvoiceWorker` trên queue trống, gọi `requestStop()` và đo thời gian kết thúc.
-2. Gửi message để worker đang xử lý, gọi requestStop giữa handler, xác nhận xử lý/commit hoặc rollback đúng trước khi đóng tài nguyên.
-3. Trong môi trường test, ngắt kết nối broker khi consumer đang `receive(timeout)`.
-4. Quan sát exception, failover delay và thời gian shutdown thực tế, thêm cấu hình supervisor/recovery nếu cần.
+1. Run `InvoiceWorker` on an empty queue, call `requestStop()`, and measure termination time.
+2. Send a message so the worker is actively processing, call `requestStop()` mid-handler, and verify proper processing/commit or rollback before resources close.
+3. In a test environment, disconnect the broker while the consumer is inside `receive(timeout)`.
+4. Observe exceptions, failover delay, and actual shutdown duration; add supervisor/recovery configuration if needed.
 
-**Đạt:** không dựa duy nhất vào `Thread.interrupt()`; có cơ chế vận hành rõ khi client mất kết nối hoặc handler bị kẹt.
+**Pass criteria:** Do not rely solely on `Thread.interrupt()`; have a clear operational mechanism when the client loses connection or a handler gets stuck.
 
-### Bảng thu kết quả
+### Results Collection Table
 
-| Test | API | Queue ready | Selector/connection | Đo thời gian | Trả về | Kết luận |
+| Test | API | Queue ready | Selector/connection | Measured time | Return value | Conclusion |
 |---|---|---:|---|---|---|---|
 | A1 | `receiveNoWait()` | 0 | started | | `null` | |
-| A2 | `receive(0)` | 0→1 sau 2s | started | | Message | |
+| A2 | `receive(0)` | 0→1 after 2s | started | | Message | |
 | B | `receive(250)` x20 | 0 | started, tx | | `null` x20 | |
 | C1 | `receive(500)` | 1 | stopped | | `null` | |
 | C2 | `receive(1500)` | 1 | started | | Message | |
 | D | `receive(1000)` | 10 | selector VN, data SG | | `null` | |
 | E | `receive(1500)` | 1 | transacted rollback | | Message/redelivery | |
 
-Khi đo, ghi thêm phiên bản Classic/Artemis, client namespace, protocol (OpenWire/Core/AMQP), prefetch/window, delivery mode, consumer count và số message in-flight; đây là điều kiện giúp so sánh kết quả có ý nghĩa.
+When measuring, also record Classic/Artemis version, client namespace, protocol (OpenWire/Core/AMQP), prefetch/window, delivery mode, consumer count, and in-flight count; these conditions make comparisons meaningful.
 
-## 13. Những lỗi thường gặp và cách khắc phục
+## 13. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra/sửa |
+| Symptom | Common cause | Check/fix |
 |---|---|---|
-| `receive()` “treo” mãi | Queue im lặng, thiếu `connection.start()`, selector sai, connection đang reconnect | Xác minh start/selector/consumer count; dùng timeout hữu hạn nếu cần stop |
-| `receive(0)` không thoát khi queue trống | `0` nghĩa là chờ vô hạn | Đổi thành số ms dương hoặc `receiveNoWait()` |
-| `receiveNoWait()` trả `null` dù console QueueSize > 0 | Prefetch/dispatch, selector, message in-flight, stopped connection, scheduling | So sánh ready/delivering, selector và connection status |
-| CPU cao khi queue rỗng | Gọi `receiveNoWait()` trong vòng spin | Dùng `receive(timeout)` hoặc scheduler/backoff |
-| Consumer nhận message nhưng DB lỗi không redeliver | `AUTO_ACKNOWLEDGE` đã ack khi receive trả về | Dùng transacted Session/ack strategy phù hợp |
-| Message bị xử lý hai lần sau restart | DB commit xảy ra trước JMS commit | Idempotency theo `eventId` trong DB |
-| Mọi worker ngừng nhận sau `connection.stop()` | Connection dùng chung bị worker khác stop | Coordinator sở hữu lifecycle |
-| Timeout 1 giây nhưng shutdown lâu | Handler/DB đang chạy, failover/transport kéo dài, cleanup blocking | Đo từng pha, timeouts downstream và shutdown orchestration |
-| Poll nhiều lần `null` rồi message cuối cùng vào DLQ | Nhầm nguyên nhân; retry/DLQ đến từ rollback hoặc policy khác | Truy log delivery attempts, DLQ reason, transaction boundary |
-| 10 threads cùng gọi `receive` nhưng throughput tệ | Dùng chung Session/consumer trái semantics | Mỗi worker một Session/consumer, điều chỉnh concurrency |
+| `receive()` "hangs" forever | Quiet queue, missing `connection.start()`, wrong selector, connection reconnecting | Verify start/selector/consumer count; use finite timeout if stopping is needed |
+| `receive(0)` does not exit on empty queue | `0` means wait indefinitely | Change to a positive ms value or `receiveNoWait()` |
+| `receiveNoWait()` returns `null` despite console QueueSize > 0 | Prefetch/dispatch, selector, in-flight messages, stopped connection, scheduling | Compare ready/delivering, selector, and connection status |
+| High CPU on empty queue | Calling `receiveNoWait()` in a spin loop | Use `receive(timeout)` or scheduler/backoff |
+| Consumer receives message but DB fails without redelivery | `AUTO_ACKNOWLEDGE` already acked when receive returned | Use transacted Session/appropriate ack strategy |
+| Message processed twice after restart | DB commit occurred before JMS commit | Idempotency by `eventId` in DB |
+| All workers stop receiving after `connection.stop()` | Shared Connection stopped by another worker | Have a coordinator own the lifecycle |
+| 1-second timeout but shutdown takes long | Handler/DB running, failover/transport delay, blocking cleanup | Measure each phase, downstream timeouts, and shutdown orchestration |
+| Multiple `null` polls then message eventually lands in DLQ | Misattributed cause; retry/DLQ comes from rollback or another policy | Trace delivery attempt logs, DLQ reason, and transaction boundaries |
+| 10 threads calling `receive` together yields poor throughput | Sharing a Session/consumer against semantics | One Session/consumer per worker, tune concurrency |
 
-## 14. Checklist trước khi đưa consumer vào production
+## 14. Pre-Production Consumer Checklist
 
-- [ ] Biết chính xác khi nào nên dùng `receive()`, `receive(timeout)` và `receiveNoWait()`.
-- [ ] Không nhầm `receive(0)` với non-blocking.
-- [ ] Connection đã `start()` trước khi mong đợi nhận message.
-- [ ] Không dùng `null` làm bằng chứng queue trống hoặc message hết hạn.
-- [ ] Receive loop có timeout hữu hạn khi cần kiểm tra shutdown, không busy-spin.
-- [ ] Session/consumer không bị nhiều thread dùng đồng thời.
-- [ ] Ack/commit diễn ra sau khi business side effect đã hoàn thành theo hợp đồng.
-- [ ] Có rollback/redelivery/DLQ khi handler lỗi; có idempotency khi message giao lại.
-- [ ] Prefetch/consumer window được đo theo payload, latency, concurrency và memory.
-- [ ] Khi không nhận được message, kiểm tra selector, destination, in-flight, stopped connection và scheduled message.
-- [ ] Có metrics cho số `null`/idle polls, receive wait latency, handler duration, ack/rollback, reconnect và queue age.
-- [ ] Thử cả các trường hợp broker offline, graceful shutdown, pending message và message đang xử lý.
-- [ ] Chốt namespace và client artifact phù hợp với ActiveMQ Classic/Artemis và phiên bản framework.
+- [ ] Know exactly when to use `receive()`, `receive(timeout)`, and `receiveNoWait()`.
+- [ ] Never confuse `receive(0)` with non-blocking.
+- [ ] Connection has called `start()` before expecting to receive messages.
+- [ ] Never use `null` as proof of an empty queue or expired message.
+- [ ] Receive loop has a finite timeout when shutdown checks are needed; no busy-spinning.
+- [ ] Session/consumer is not used concurrently by multiple threads.
+- [ ] Ack/commit happens after business side effects complete according to contract.
+- [ ] Rollback/redelivery/DLQ configured for handler failures; idempotency handles redeliveries.
+- [ ] Prefetch/consumer window sized and measured against payload, latency, concurrency, and memory.
+- [ ] When no messages arrive, check selector, destination, in-flight, stopped connection, and scheduled messages.
+- [ ] Metrics exist for `null`/idle polls, receive wait latency, handler duration, ack/rollback, reconnects, and queue age.
+- [ ] Tested against broker offline, graceful shutdown, pending messages, and in-progress message handling.
+- [ ] Namespace and client artifact pinned to match ActiveMQ Classic/Artemis and framework version.
 
-## 15. Tài liệu tra cứu chính thức
+## 15. Official References
 
 1. [JMS MessageConsumer API (`javax.jms`)](https://docs.oracle.com/javaee/7/api/javax/jms/MessageConsumer.html): `receive()`, `receive(long)`, `receiveNoWait()`.
-2. [JMS Connection API](https://docs.oracle.com/javaee/7/api/javax/jms/Connection.html): ý nghĩa `start()` và `stop()` cho delivery.
-3. [JMS Session API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): transaction và acknowledgment.
-4. [Jakarta Messaging specification](https://jakarta.ee/specifications/messaging/3.1/): semantics hiện đại của JMS/Jakarta Messaging.
-5. [ActiveMQ Classic — Prefetch](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): dispatch và prefetch theo message count.
+2. [JMS Connection API](https://docs.oracle.com/javaee/7/api/javax/jms/Connection.html): meaning of `start()` and `stop()` for delivery.
+3. [JMS Session API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): transactions and acknowledgment.
+4. [Jakarta Messaging specification](https://jakarta.ee/specifications/messaging/3.1/): modern semantics of JMS/Jakarta Messaging.
+5. [ActiveMQ Classic — Prefetch](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): dispatch and message-count prefetch.
 6. [Apache ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): credits/consumer window.
-7. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): synchronous receive qua `JmsTemplate` và listener containers.
+7. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): synchronous receive via `JmsTemplate` and listener containers.
 
-> **Ghi nhớ:** `receive()` chờ không giới hạn, `receive(timeout>0)` chờ hữu hạn, `receiveNoWait()` thử lấy message ngay. **`null` chỉ có nghĩa lần gọi chưa nhận được message phù hợp**; không chứng minh queue rỗng, không kích hoạt retry/DLQ và không xác định thành bại nghiệp vụ. Ack/transaction, connection lifecycle và xử lý lỗi phải được thiết kế riêng với chính sách chờ.
+> **Remember:** `receive()` waits indefinitely, `receive(timeout>0)` waits for a finite duration, and `receiveNoWait()` tries to fetch a message immediately. **`null` only means the call did not receive a matching message**; it does not prove the queue is empty, does not trigger retry/DLQ, and does not determine business success or failure. Ack/transactions, connection lifecycle, and error handling must be designed separately from the waiting policy.

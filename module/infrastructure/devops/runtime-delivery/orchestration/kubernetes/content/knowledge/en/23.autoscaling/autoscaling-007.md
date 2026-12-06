@@ -1,83 +1,83 @@
-# Stabilization window cùng chính sách tăng hoặc giảm số bản sao
+# Stabilization Windows and Scale-Up/Scale-Down Policies
 
-Kubernetes có thể tự điều chỉnh số Pod của một Deployment, StatefulSet hoặc workload hỗ trợ `scale` subresource bằng **HorizontalPodAutoscaler (HPA)**. Nhưng nếu cứ tăng số Pod mỗi khi CPU vừa vượt ngưỡng và giảm ngay khi CPU vừa thấp xuống, hệ thống sẽ dễ bị **dao động bản sao (flapping/thrashing)**: Pod mới liên tục khởi động, làm nóng cache, nhận traffic, rồi bị xóa trước khi ổn định. Điều đó làm tăng chi phí, gây gián đoạn kết nối và khiến độ trễ không dự đoán được.
+Kubernetes can automatically adjust the Pod count of a Deployment, StatefulSet, or other workload supporting the `scale` subresource using **HorizontalPodAutoscaler (HPA)**. However, adding Pods the instant CPU nudges above a threshold and removing them the instant it dips causes **replica flapping/thrashing**: new Pods continually boot, warm caches, accept traffic, and get terminated before stabilizing. That increases cost, breaks active connections, and makes latency unpredictable.
 
-Để điều chỉnh nhịp mở rộng có chủ đích, HPA API `autoscaling/v2` cung cấp `spec.behavior` với hai nhóm chính: **`scaleUp`** và **`scaleDown`**. Mỗi nhóm có thể đặt **stabilization window** để xử lý lịch sử khuyến nghị số bản sao, cùng **scaling policies** để giới hạn tốc độ thay đổi bản sao. Đây là hai cơ chế **khác nhau nhưng bổ sung cho nhau**: một cơ chế làm mượt quyết định, cơ chế còn lại hạn chế số Pod có thể thêm hoặc bớt trong một khoảng thời gian.
+To shape scaling cadence intentionally, the `autoscaling/v2` HPA API provides `spec.behavior` with two main sections: **`scaleUp`** and **`scaleDown`**. Each can define a **stabilization window** to evaluate recent replica recommendations, plus **scaling policies** to cap replica change rates. These are **distinct yet complementary mechanisms**: one smooths decisions over recommendation history, while the other caps how many Pods can be added or removed within a time period.
 
-Trong chương **Tự động mở rộng** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, bài học liên hệ HPA với Pod, Deployment, Service, scheduling, metrics, RBAC, autoscaling node, cập nhật workload và xử lý sự cố. Mục tiêu xuyên suốt là vận hành Kubernetes dựa trên **trạng thái mong muốn**, có số liệu đo lường và tránh thay đổi gây tác động ngoài dự kiến.
+Within the **Autoscaling** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, this lesson connects HPA with Pods, Deployments, Services, scheduling, metrics, RBAC, node autoscaling, workload updates, and troubleshooting. The overarching goal is operating Kubernetes via **desired state**, empirical metrics, and avoiding unintended side effects.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Giải thích cách HPA tính **`desiredReplicas`** từ CPU, memory, custom hoặc external metrics.
-- Phân biệt **điều kiện để scale**, **stabilization window** và **giới hạn tốc độ scale**.
-- Cấu hình `behavior.scaleUp`, `behavior.scaleDown` với `stabilizationWindowSeconds`, `policies`, `selectPolicy`.
-- Diễn giải đúng policy `Pods`, `Percent`, `periodSeconds` và `Max`, `Min`, `Disabled`.
-- Tính ví dụ tăng/giảm số replica có xét history, target, `minReplicas`/`maxReplicas` và rate limit.
-- Chọn các cấu hình phù hợp với API stateless, workload có chi phí khởi động cao và hệ thống có tải dao động.
-- Thực hành với Deployment/HPA `autoscaling/v2`, tạo tải **có thời hạn** trong namespace riêng, đọc HPA events/conditions và quan sát giảm Pod sau khi dừng tải.
-- Phân biệt lỗi metric, Pod Pending, readiness, thiếu CPU request, capacity node và tranh chấp với GitOps/VPA.
+- Explain how HPA computes **`desiredReplicas`** from CPU, memory, custom, or external metrics.
+- Distinguish **scaling eligibility conditions**, the **stabilization window**, and **scale rate limits**.
+- Configure `behavior.scaleUp` and `behavior.scaleDown` with `stabilizationWindowSeconds`, `policies`, and `selectPolicy`.
+- Correctly interpret `Pods`, `Percent`, `periodSeconds`, and `Max`, `Min`, `Disabled`.
+- Work through scale-up/scale-down examples accounting for history, targets, `minReplicas`/`maxReplicas`, and rate limits.
+- Choose configurations suited to stateless APIs, expensive-startup workloads, and bursty traffic.
+- Practice with an `autoscaling/v2` Deployment/HPA, generate **time-bounded** load in an isolated namespace, read HPA events/conditions, and observe gradual scale-down after load stops.
+- Distinguish metric errors, Pending Pods, readiness issues, missing CPU requests, node capacity limits, and GitOps/VPA conflicts.
 
-## 1. HPA giải bài toán nào trong quá trình điều phối?
+## 1. Where does HPA fit in orchestration?
 
-HPA là một controller theo dõi metric và **đề xuất số replica** cho workload hỗ trợ `scale` subresource. Nó không trực tiếp chạy container, chọn node hoặc cấp thêm máy chủ.
+HPA is a controller that watches metrics and **recommends replica counts** for workloads supporting the `scale` subresource. It does not directly run containers, pick nodes, or provision servers.
 
 ```mermaid
 flowchart LR
     MET["Metrics API / custom metrics / external metrics"] --> HPA["HPA controller"]
     HPA --> SCALE["scale subresource: desired replicas"]
     SCALE --> DEP["Deployment / StatefulSet controller"]
-    DEP --> PODS["Tạo hoặc xóa Pod"]
-    PODS --> SCHED["Scheduler gán node"]
-    SCHED --> KUBELET["Kubelet chạy Pod và readiness"]
-    PODS --> SERVICE["Service + EndpointSlice nhận Pod Ready"]
-    CAP["Node autoscaler (nếu có)"] -. "Cấp thêm node khi Pod không xếp được, tùy giải pháp" .-> SCHED
+    DEP --> PODS["Creates or deletes Pods"]
+    PODS --> SCHED["Scheduler assigns node"]
+    SCHED --> KUBELET["Kubelet runs Pod and readiness"]
+    PODS --> SERVICE["Service + EndpointSlice receive Ready Pods"]
+    CAP["Node autoscaler (if present)"] -. "Adds nodes when Pods cannot schedule, per solution" .-> SCHED
 ```
 
-### 1.1. HPA điều chỉnh replica, không phải tài nguyên CPU của Pod
+### 1.1. HPA adjusts replicas, not Pod CPU resources
 
-Nếu Deployment có 3 Pod, mỗi Pod yêu cầu 100m CPU, HPA có thể yêu cầu tăng lên 5 Pod khi metric vượt target. Việc đó **không tăng CPU request của một Pod từ 100m lên 200m**. Thay đổi resource requests/limits theo chiều dọc thuộc cơ chế khác, ví dụ VerticalPodAutoscaler (VPA) nếu nền tảng cài đặt.
+If a Deployment has 3 Pods requesting 100m CPU each, HPA may ask for 5 Pods when metrics exceed the target. That **does not raise a single Pod's CPU request from 100m to 200m**. Vertical adjustment of resource requests/limits belongs to a different mechanism, such as VerticalPodAutoscaler (VPA) when installed on the platform.
 
-Các hệ thống liên quan cần phân biệt:
+Related components to distinguish:
 
-| Thành phần | Quyết định chính | Không tự bảo đảm |
+| Component | Primary decision | What it does not guarantee by itself |
 | --- | --- | --- |
-| **HPA** | Muốn bao nhiêu replica theo metric | Có node đủ chỗ, Pod đã Ready hoặc request được phân phối đều |
-| **Deployment/StatefulSet** | Tạo/xóa Pod theo số replica mong muốn | Metric làm cơ sở scaling |
-| **Scheduler** | Pod được xếp lên node nào | Tự tăng số node |
-| **Node autoscaler** | Có thể tăng/giảm node theo nhu cầu/cấu hình hạ tầng | Ứng dụng đạt SLO, Pod vào Ready tức thì |
-| **VPA** | Khuyến nghị/điều chỉnh resources của container theo cấu hình | Cấp thêm replica theo traffic |
-| **Service/EndpointSlice** | Chọn tập endpoint phục vụ | Pod startup đã xong, scale diễn ra ngay |
+| **HPA** | How many replicas are desired from metrics | Enough node capacity, Ready Pods, or even request distribution |
+| **Deployment/StatefulSet** | Creates/deletes Pods to match desired replicas | The metrics driving scaling |
+| **Scheduler** | Which node runs each Pod | Adding more nodes |
+| **Node autoscaler** | Adds/removes nodes per demand and infrastructure policies | App meeting SLOs or Pods becoming Ready instantaneously |
+| **VPA** | Recommends/adjusts container resources per configuration | Adding replicas for traffic bursts |
+| **Service/EndpointSlice** | Selects active serving endpoints | Pod startup complete or immediate scaling |
 
-**HPA tăng replica ≠ tăng năng lực phục vụ ngay lập tức.** Pod còn phải được schedule, pull image, khởi động ứng dụng, vượt qua readiness probe và được đưa vào đường traffic. Vì vậy việc đặt `scaleUp` nhanh phải đi cùng **capacity planning và startup/readiness behavior**.
+**HPA increasing replicas ≠ immediate serving capacity.** New Pods still need scheduling, image pulls, app startup, passing readiness probes, and endpoint propagation. Fast `scaleUp` settings must therefore be paired with **capacity planning and startup/readiness design**.
 
-### 1.2. Vì sao phải có luật tăng và giảm khác nhau?
+### 1.2. Why do scale-up and scale-down need different rules?
 
-Tăng Pod quá chậm gây backlog/latency; tăng quá nhanh có thể tạo thundering herd hoặc làm cạn tài nguyên node. Giảm Pod quá nhanh có thể:
+Adding Pods too slowly causes backlogs and latency; adding them too fast can trigger thundering herds or exhaust node capacity. Removing Pods too quickly can:
 
-- Hủy các kết nối hoặc request đang chạy nếu thiếu graceful termination.
-- Làm cache/connection pool mất nhiệt, đợt tăng tiếp theo phải warm up lại.
-- Tạo vòng lặp “giảm → tải trên Pod còn lại tăng → lại tăng”.
-- Khiến database/queue/worker tốn nhiều chi phí tạo-hủy hoặc rebalancing.
+- Drop active connections or in-flight requests without graceful termination.
+- Flush warm caches and connection pools right before the next traffic wave arrives.
+- Create a loop of "scale down → remaining Pods overload → scale back up."
+- Cause heavy churn or rebalancing overhead in databases, queues, or workers.
 
-Do đó các hệ thống thường muốn **scale up tương đối nhanh**, **scale down thận trọng**, nhưng mức độ nhanh/chậm phải dựa trên SLO và đặc tính workload, không dùng một con số cố định cho mọi ứng dụng.
+Consequently, systems typically prefer **relatively fast scale-up** and **cautious scale-down**, though exact speeds must come from SLOs and workload traits rather than one fixed template for every app.
 
-## 2. Từ metric đến số replica đề xuất
+## 2. From metrics to recommended replicas
 
-Trước khi bàn stabilization, cần hiểu HPA có một **khuyến nghị replica ban đầu** từ metric.
+Before discussing stabilization, recall how HPA forms its **initial replica recommendation** from metrics.
 
-### 2.1. Công thức cơ bản
+### 2.1. Basic formula
 
-Với một metric có mục tiêu rõ, công thức khái quát là:
+For a metric with a clear target, the general formula is:
 
 ```text
 desiredReplicas = ceil(currentReplicas × currentMetricValue / desiredMetricValue)
 ```
 
-Ví dụ:
+Example:
 
-- Deployment đang có **4 replica**.
-- HPA target CPU utilization **60%** so với CPU request.
-- CPU utilization trung bình hiện tại khoảng **120%**.
+- Deployment currently has **4 replicas**.
+- HPA CPU target is **60%** utilization relative to CPU request.
+- Current average CPU utilization is around **120%**.
 
 ```text
 desiredReplicas = ceil(4 × 120% / 60%)
@@ -85,13 +85,13 @@ desiredReplicas = ceil(4 × 120% / 60%)
                 = 8
 ```
 
-Nghĩa là metric CPU **đề xuất 8 Pod**, chưa nói HPA sẽ từ 4 tăng thẳng lên 8 ngay lần reconcile tiếp theo. Khuyến nghị còn phải xét **tolerance, metric có sẵn, min/max, stabilization window và scaling policies**.
+This means the CPU metric **recommends 8 Pods**, not that HPA will jump straight from 4 to 8 on the very next reconcile. The recommendation is still subject to **tolerance, metric availability, min/max bounds, stabilization windows, and scaling policies**.
 
-### 2.2. Vì sao CPU utilization là tỷ lệ so với `requests.cpu`?
+### 2.2. Why is CPU utilization a percentage of `requests.cpu`?
 
-Với resource metric `averageUtilization: 60`, mục tiêu là mức tiêu thụ CPU trung bình bằng khoảng **60% CPU request**, không phải 60% toàn bộ CPU node hay 60% CPU limit.
+For a resource metric with `averageUtilization: 60`, the target is average CPU usage near **60% of the CPU request**, not 60% of total node CPU or 60% of the CPU limit.
 
-Ví dụ mỗi Pod khai báo:
+For example, each Pod declares:
 
 ```yaml
 resources:
@@ -101,47 +101,47 @@ resources:
     cpu: 500m
 ```
 
-Mục tiêu `60%` tương đương khoảng **60m CPU trung bình trên Pod** trong điều kiện đơn giản. Pod có thể sử dụng hơn 100m CPU request nếu node/cgroup cho phép; vì vậy metric utilization **có thể vượt 100%**. HPA không coi `120%` là lỗi cú pháp.
+A `60%` target corresponds to roughly **60m average CPU per Pod** in the simple case. Pods can consume more than their 100m CPU request if node/cgroup limits allow; hence utilization **can exceed 100%**. HPA does not treat `120%` as a syntax error.
 
-Nếu container liên quan **không có CPU request phù hợp**, HPA có thể không tính được utilization metric và báo tình trạng không tính được replica mong muốn. Đặt CPU limit mà thiếu CPU request **không giải quyết đúng bài toán**.
+If a relevant container **lacks a valid CPU request**, HPA may be unable to compute utilization and will report an inability to compute desired replicas. Setting a CPU limit without a CPU request **does not fix this**.
 
-### 2.3. Tolerance tránh phản ứng với nhiễu nhỏ
+### 2.3. Tolerance prevents reacting to minor noise
 
-Metric dao động quanh target không nên khiến replica thay đổi liên tục. HPA có cơ chế **tolerance**: nếu tỷ lệ current/desired đủ gần 1 thì controller thường giữ số replica hiện tại.
+Small metric wobbles around the target should not continuously change replicas. HPA uses **tolerance**: if the current/desired ratio is close enough to 1, the controller keeps the current replica count.
 
-Ví dụ target 60%, metric đo được 62% hoặc 58% có thể nằm trong vùng không cần scale theo tolerance thực tế của cluster.
+For instance, with a 60% target, measured values of 62% or 58% may stay within the cluster's tolerance band and trigger no scaling.
 
-**Không hard-code “cứ vượt 60% là phải tăng ngay”.** Mức tolerance, chu kỳ reconcile và những tùy chọn cấu hình tùy phiên bản/control plane. Cần đọc trạng thái và metric thực tế của HPA, không suy ra chỉ từ một mẫu CPU của `kubectl top`.
+**Never hardcode "exceeding 60% always scales immediately."** Tolerance, reconcile interval, and controller flags vary by version and cluster setup. Read live HPA status and metrics rather than guessing from a single `kubectl top` snapshot.
 
-### 2.4. Nhiều metric: lấy đề xuất lớn nhất
+### 2.4. Multiple metrics: picking the largest recommendation
 
-Khi HPA theo dõi CPU **và** một metric queue depth:
+When an HPA tracks CPU **and** a queue-depth metric:
 
 ```text
-CPU đề xuất:         5 replica
-Queue metric đề xuất: 9 replica
-             HPA xem xét 9 replica
+CPU recommendation:         5 replicas
+Queue metric recommendation: 9 replicas
+                     HPA considers 9 replicas
 ```
 
-HPA tính desired replica từ mỗi metric có khả năng sử dụng và thường chọn **giá trị lớn nhất**. Như vậy nó có thể tăng Pod để đáp ứng một metric đang áp lực dù metric khác thấp.
+HPA computes desired replicas per usable metric and typically picks the **largest value**, allowing it to scale up for one pressured bottleneck even when another metric is low.
 
-Khi một số metric lỗi và các metric còn lại **đề xuất giảm**, HPA có thể **bỏ qua downscale** để tránh giảm Pod dựa trên thông tin thiếu. Nếu một metric hợp lệ đề xuất tăng, HPA vẫn có thể tăng theo giá trị đó. Kết quả cần xem trong **HPA conditions/Events**, không chỉ nhìn metric thấp.
+If one metric fails while remaining metrics **recommend scaling down**, HPA may **skip downscaling** to avoid reducing replicas with incomplete data. If a valid metric recommends scaling up, HPA can still scale up. Always check **HPA conditions/Events** rather than looking only at a low metric.
 
-### 2.5. Pod chưa Ready và dữ liệu metric thiếu
+### 2.5. Unready Pods and missing metrics
 
-HPA xử lý một số Pod **chưa Ready**, đang khởi động, đang được xóa hoặc thiếu metric một cách thận trọng theo loại metric. Với CPU, controller có các khoảng thời gian cấu hình liên quan Pod readiness/initialization để tránh đọc spike CPU khởi động như một tín hiệu tải ổn định.
+HPA treats **unready**, starting, terminating, or metric-missing Pods conservatively depending on metric type. For CPU, the controller applies configurable initialization/readiness periods so startup CPU spikes are not mistaken for steady serving demand.
 
-Hệ quả:
+Consequences:
 
-- Khi Pod vừa được tạo, có thể chưa có metric nên scaling **không phản ứng đúng như phép tính lý thuyết tức thì**.
-- Metric bị thiếu có thể được xem xét theo hướng giảm rủi ro scale quá mức.
-- Một `kubectl top pods` chụp tại một thời điểm **không nhất thiết trùng số liệu/tập Pod HPA đã dùng** ở lần reconcile.
+- Brand-new Pods may lack metrics initially, so scaling **does not match textbook division instantaneously**.
+- Missing metrics are handled conservatively to reduce over-scaling risk.
+- A point-in-time `kubectl top pods` snapshot **may not match the exact data or Pod set HPA evaluated** during its reconcile.
 
-Stabilization window **không thay thế** cơ chế xử lý metric thiếu và Pod chưa Ready.
+The stabilization window **does not replace** missing-metric and unready-Pod handling.
 
-## 3. Khai báo `behavior` trong `autoscaling/v2`
+## 3. Declaring `behavior` in `autoscaling/v2`
 
-HPA `autoscaling/v2` có cấu trúc:
+An `autoscaling/v2` HPA looks like:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -185,106 +185,106 @@ spec:
           periodSeconds: 60
 ```
 
-Đây là **mẫu giảng giải**, chỉ hoạt động sau khi có Deployment `example-api`, CPU requests phù hợp, Metrics API và môi trường cho phép HPA. `minReplicas=2` và `maxReplicas=12` là ranh giới số Pod mà HPA được phép yêu cầu.
+This is an **illustrative template**; it only works when Deployment `example-api`, valid CPU requests, a Metrics API, and HPA permissions exist. `minReplicas=2` and `maxReplicas=12` define the Pod count bounds HPA is allowed to request.
 
-### 3.1. Từng trường có trách nhiệm riêng
+### 3.1. Each field has a distinct responsibility
 
-| Trường | Ý nghĩa | Không nên nhầm thành |
+| Field | Meaning | Do not confuse with |
 | --- | --- | --- |
-| `behavior.scaleUp` | Cách làm mượt và giới hạn tăng replica | Điều kiện metric phải tăng |
-| `behavior.scaleDown` | Cách làm mượt và giới hạn giảm replica | Chỉ định Pod cụ thể phải bị xóa |
-| `stabilizationWindowSeconds` | Khoảng lịch sử khuyến nghị được xét để tránh dao động | Thời gian Pod bắt buộc phải sống; fixed cooldown |
-| `policies[].type: Pods` | Giới hạn theo số replica tuyệt đối trong period | Số replica cuối cùng của workload |
-| `policies[].type: Percent` | Giới hạn theo tỷ lệ phần trăm replica trong period | Phần trăm CPU target |
-| `policies[].value` | Mức thay đổi tối đa của loại policy đó | Giá trị metric hiện tại |
-| `policies[].periodSeconds` | Cửa sổ thời gian xét thay đổi replica cho policy | Chu kỳ lấy mẫu metric hoặc delay cố định |
-| `selectPolicy: Max` | Chọn chính sách cho phép thay đổi **mạnh nhất** trong nhóm | Lấy max replica đề xuất từ metric |
-| `selectPolicy: Min` | Chọn chính sách cho phép thay đổi **ít nhất** trong nhóm | Đảm bảo replica không giảm quá `minReplicas` |
-| `selectPolicy: Disabled` | Tắt scaling theo hướng được cấu hình | Dừng hoàn toàn HPA hoặc dừng lấy metrics |
+| `behavior.scaleUp` | Smoothing and rate caps for adding replicas | The metric condition triggering scale-up |
+| `behavior.scaleDown` | Smoothing and rate caps for removing replicas | Selecting which exact Pod is deleted |
+| `stabilizationWindowSeconds` | Historical recommendation window evaluated to dampen oscillation | Minimum Pod lifetime or a fixed cooldown timer |
+| `policies[].type: Pods` | Cap by absolute replica delta per period | Final total workload replica count |
+| `policies[].type: Percent` | Cap by percentage of current replicas per period | CPU target percentage |
+| `policies[].value` | Maximum allowed change for that policy rule | Current metric value |
+| `policies[].periodSeconds` | Lookback period over which replica change is capped | Metric scrape interval or fixed sleep delay |
+| `selectPolicy: Max` | Picks the policy permitting the **largest change** in the group | Picking the max recommendation across metrics |
+| `selectPolicy: Min` | Picks the policy permitting the **smallest change** in the group | Guaranteeing replicas never drop below `minReplicas` |
+| `selectPolicy: Disabled` | Disables scaling in the configured direction | Stopping the entire HPA or stopping metric collection |
 
-**`scaleUp` và `scaleDown` là hai cấu hình độc lập.** Có thể cho tăng nhanh nhưng giảm chậm; không buộc tốc độ tăng và giảm phải đối xứng.
+**`scaleUp` and `scaleDown` are configured independently.** You can scale up rapidly and scale down slowly; symmetry is not required.
 
-### 3.2. Khi không khai báo behavior
+### 3.2. When `behavior` is omitted
 
-Kubernetes có các giá trị mặc định cho HPA scaling behavior. Trong cấu hình thường gặp:
+Kubernetes applies controller defaults for HPA scaling behavior. Commonly:
 
-- **Scale up** có stabilization window mặc định **0 giây**.
-- **Scale down** có stabilization window mặc định thường **300 giây (5 phút)**, liên quan cấu hình của HPA controller.
-- Các rate policy mặc định có thể cho tăng tối đa theo **4 Pods hoặc 100%** trong mỗi khoảng **15 giây**, chọn mức lớn hơn; giảm mặc định có thể cho thay đổi mạnh hơn, nhưng stabilization down ngăn giảm tức thì.
+- **Scale-up** defaults to a **0-second** stabilization window.
+- **Scale-down** commonly defaults to **300 seconds (5 minutes)**, per HPA controller settings.
+- Default rate policies typically permit scaling up by **4 Pods or 100%** every **15 seconds** (whichever is greater), while scale-down defaults allow larger steps gated by the downscale stabilization window.
 
-Các giá trị mặc định cần được kiểm tra theo **phiên bản Kubernetes và cài đặt controller manager** của cluster. **Đừng thay toàn bộ behavior chỉ để lặp lại mặc định** nếu chưa có yêu cầu sản phẩm/SLO; nhưng hãy khai báo tường minh khi cần một hợp đồng vận hành có thể review.
+Always check defaults against your cluster's **actual Kubernetes version and controller-manager configuration**. **Do not copy out the entire `behavior` block just to repeat defaults** unless required; declare it explicitly when you need an auditable operational contract.
 
-## 4. Stabilization window hoạt động như thế nào?
+## 4. How does the stabilization window work?
 
-**Stabilization window xử lý lịch sử các giá trị replica được HPA khuyến nghị**, thay vì tin hoàn toàn vào một lần đo metric mới nhất.
+**The stabilization window evaluates the history of HPA's computed replica recommendations** instead of acting blindly on a single latest sample.
 
-### 4.1. Scale down: dùng khuyến nghị lớn nhất trong cửa sổ
+### 4.1. Scale down: takes the highest recommendation in the window
 
-Khi cần giảm, HPA thường xét các khuyến nghị gần đây trong `scaleDown.stabilizationWindowSeconds` và lấy **giá trị lớn nhất** trong cửa sổ để tránh giảm quá sớm sau một đợt tải cao.
+When considering a scale-down, HPA inspects recent recommendations within `scaleDown.stabilizationWindowSeconds` and picks the **highest value** in that window to avoid shrinking prematurely right after a burst.
 
-Giả sử HPA đang có **8 replica**, cửa sổ scale-down dài **300 giây**; các khuyến nghị quan sát được:
+Suppose HPA is at **8 replicas** with a **300-second** scale-down window and observes these recommendations:
 
-| Thời điểm minh họa | Replica được metric khuyến nghị | Ghi chú |
+| Illustrative time | Metric-recommended replicas | Note |
 | --- | ---: | --- |
-| 10:00 | 8 | Vừa hết đợt tải |
-| 10:01 | 7 | CPU bắt đầu giảm |
-| 10:02 | 4 | CPU thấp rõ rệt |
-| 10:03 | 3 | Tải thấp tiếp |
+| 10:00 | 8 | Burst just ended |
+| 10:01 | 7 | CPU begins dropping |
+| 10:02 | 4 | CPU clearly low |
+| 10:03 | 3 | Load remains low |
 
-Tại 10:03, nếu lịch sử trong 300 giây vẫn chứa khuyến nghị **8**, kết quả stabilization có thể là **8** thay vì giảm thẳng xuống **3**.
+At 10:03, because **8** is still inside the 300-second history window, stabilization outputs **8** instead of dropping straight to **3**.
 
 ```text
-Các khuyến nghị trong window: [8, 7, 4, 3]
+Recommendations in window: [8, 7, 4, 3]
 scaleDown stabilization → max = 8
-                       → chưa yêu cầu giảm từ 8
+                        → no reduction from 8 yet
 ```
 
-Sau khi khuyến nghị lớn **8** nằm ngoài cửa sổ thời gian, controller có thể xét các khuyến nghị mới hơn và giảm theo rate policy nếu metric tiếp tục cho thấy tải thấp. Đây là lý do scale down có thể xuất hiện như **độ trễ có chủ đích** sau một spike.
+Once the **8** recommendation ages out of the window, the controller evaluates newer recommendations and steps down according to rate policies if load stays low. That is why scale-down appears as an **intentional delay** after a spike.
 
-**Không diễn giải `300` thành “đợi đúng 300 giây kể từ lúc tôi xóa Pod load, rồi giảm đúng một lần”.** HPA ghi lịch sử khuyến nghị theo các lần reconcile; thời điểm khuyến nghị đầu/giữa/cuối, metrics latency, lỗi metric và các limit khác quyết định diễn biến thực.
+**Do not interpret `300` as "wait exactly 300 seconds after I kill my load Pod, then drop all at once."** HPA records recommendations across reconcile loops; timestamps of recommendations, metric latency, metric errors, and rate limits govern the real timeline.
 
-### 4.2. Scale up: cửa sổ 0 nghĩa là không giữ lịch sử để làm chậm
+### 4.2. Scale up: a 0 window does not hold back increases via history
 
-Khi `scaleUp.stabilizationWindowSeconds: 0`, HPA không cố dùng lịch sử đề xuất cũ thấp hơn để chặn một khuyến nghị tăng hiện tại. Điều này hữu ích cho API latency-sensitive cần phản ứng nhanh.
+With `scaleUp.stabilizationWindowSeconds: 0`, HPA does not use lower past recommendations to hold back a higher current scale-up recommendation. This suits latency-sensitive APIs needing fast reaction.
 
-Nếu cấu hình một **scale-up stabilization window dương**, logic làm mượt có thể chọn **khuyến nghị thấp nhất** trong khoảng lịch sử gần đây để tránh phản ứng với các spike tăng ngắn.
+If you configure a **positive scale-up stabilization window**, smoothing picks the **lowest recommendation** in the recent history window to ignore brief upward spikes.
 
-Ví dụ lý thuyết:
+Theoretical example:
 
 ```text
-Các khuyến nghị scale-up trong window: [5, 8, 12]
+Scale-up recommendations in window: [5, 8, 12]
 scaleUp stabilization → min = 5
 ```
 
-Đây là ví dụ riêng minh họa phép lựa chọn trong lịch sử. Khuyến nghị còn phải chịu `currentReplicas`, min/max và rate policies; **không được khẳng định mọi lần HPA sẽ tăng chính xác tới 5** khi trạng thái hiện tại khác. Scale-up stabilization dài có thể làm chậm xử lý tải cao; không bật chỉ vì “đối xứng” với scale-down.
+This only illustrates how history selection works. The final result still depends on `currentReplicas`, min/max bounds, and rate policies; **never claim HPA will always jump to exactly 5** regardless of current state. A long scale-up stabilization window delays response to high load; never enable it merely for "symmetry" with scale-down.
 
-### 4.3. Window không phải cooldown timer đơn giản
+### 4.3. A window is not a simple cooldown timer
 
-| Stabilization window | Cooldown cố định thông thường |
+| Stabilization window | Typical fixed cooldown timer |
 | --- | --- |
-| Xét **tập khuyến nghị replica** trong khoảng quá khứ | Chờ khoảng thời gian kể từ một sự kiện |
-| Scale down giữ giá trị **cao nhất** gần đây | Có thể cấm mọi lần scale tiếp cho đến hết thời gian |
-| Scale up có thể giữ giá trị **thấp nhất** gần đây | Không nhất thiết xét xu hướng metric |
-| Kết quả biến đổi theo lịch sử recommendation | Kết quả gắn với timer sự kiện |
+| Evaluates a **set of replica recommendations** over a lookback interval | Waits a fixed duration after an event |
+| Scale-down retains the **highest** recent recommendation | May block any subsequent scaling until the timer expires |
+| Scale-up (when > 0) retains the **lowest** recent recommendation | Does not necessarily track metric trajectory |
+| Outcome shifts as recommendation history rolls forward | Outcome is tied to an event timestamp |
 
-HPA còn có **rate policy** riêng cho tốc độ. Vì vậy thông báo “đã chờ window rồi mà chỉ giảm một Pod” thường không phải bug: **rate limit hoặc nhu cầu metric hiện tại** có thể chỉ cho phép giảm ít.
+HPA also enforces separate **rate policies** on change speed. Saying "I waited past the window and only one Pod scaled down" is usually not a bug: **rate policies or current metric demand** may permit only a small step.
 
-### 4.4. Tác động tới workload có cache/connection pool
+### 4.4. Impact on workloads with caches or connection pools
 
-Scale-down stabilization dài có thể hữu ích nếu:
+A longer scale-down stabilization window helps when:
 
-- Traffic có spike ngắn mỗi vài phút.
-- Pod cần warm-up cache hoặc tạo connection pool tốn tài nguyên.
-- Gỡ Pod liên tục gây request retry hoặc mất khả năng duy trì session.
-- Đợt load mới thường đến ngay sau khi một đợt load cũ kết thúc.
+- Traffic arrives in brief spikes every few minutes.
+- Pods need expensive cache warm-up or connection pool initialization.
+- Frequently removing Pods causes request retries or session churn.
+- New traffic bursts regularly follow closely behind previous ones.
 
-Đánh đổi là giữ Pod nhàn rỗi lâu hơn, tăng chi phí CPU/memory. Hãy so sánh **chi phí giữ replica** với **độ trễ/độ không ổn định khi scale lại**, không luôn chọn window dài nhất.
+The trade-off is keeping idle Pods running longer, increasing CPU/memory cost. Weigh **the cost of holding replicas** against **re-scaling latency and instability**, rather than defaulting to huge windows everywhere.
 
-## 5. Scaling policy: `Pods`, `Percent` và `periodSeconds`
+## 5. Scaling policies: `Pods`, `Percent`, and `periodSeconds`
 
-Stabilization quyết định khuyến nghị có ổn định không; **scaling policy** giới hạn có thể thay đổi **bao nhiêu replica trong một khoảng thời gian**.
+Stabilization smooths recommendations; **scaling policies** cap **how many replicas can change within a time period**.
 
-### 5.1. Policy `Pods`
+### 5.1. `Pods` policy
 
 ```yaml
 policies:
@@ -293,20 +293,20 @@ policies:
     periodSeconds: 60
 ```
 
-Ý nghĩa: tối đa mức thay đổi **2 replica theo policy này** trong một cửa sổ **60 giây**, theo lịch sử scale event mà HPA controller theo dõi.
+Meaning: allow changing at most **2 replicas under this rule** within any **60-second** lookback window tracked by the HPA controller's scale-event history.
 
-Ví dụ đơn giản, chưa có scale event gần đây:
+Simple example with no recent scale events:
 
 ```text
-Hiện tại: 4 replica
-Metric đề xuất: 10 replica
-Scale-up policy Pods: +2 trong 60s
-→ Ở thời điểm xét, rate policy có thể giới hạn tăng từ 4 lên 6
+Current: 4 replicas
+Metric recommends: 10 replicas
+Scale-up Pods policy: +2 in 60s
+→ At evaluation time, rate policy caps increase from 4 to 6
 ```
 
-**Đừng coi `periodSeconds: 60` là một cron timer buộc chờ tròn 60 giây giữa mọi lần scale.** Controller chạy reconcile theo chu kỳ riêng và kiểm tra tổng thay đổi trong khoảng lịch sử của policy.
+**Do not mistake `periodSeconds: 60` for a cron timer forcing a 60-second sleep between every scale.** The controller keeps reconciling on its sync period and checks cumulative replica changes over the policy window.
 
-### 5.2. Policy `Percent`
+### 5.2. `Percent` policy
 
 ```yaml
 policies:
@@ -315,15 +315,15 @@ policies:
     periodSeconds: 60
 ```
 
-Policy này giới hạn thay đổi theo **tỷ lệ replica** trong period. Ở trạng thái 4 replica, tăng 50% tương đương khoảng **2 replica**. Ở trạng thái 12 replica, 50% tương đương khoảng **6 replica**, trước khi xét `maxReplicas` và các ràng buộc khác.
+This policy caps changes by a **percentage of current replicas** within the period. At 4 replicas, 50% allows ~**2 replicas**. At 12 replicas, 50% allows ~**6 replicas**, before `maxReplicas` and other constraints.
 
-Cách làm tròn số Pod phải tuân theo thuật toán của controller; khi làm ví dụ có số lẻ, đừng suy ra quyền thêm/bớt một phần Pod. Khi vận hành, hãy kiểm tra **giới hạn replica nguyên thực tế** từ HPA status/Events.
+Fractional Pods are rounded per controller algorithm; never infer partial Pods. In operations, verify **actual integer limits** via HPA status and Events.
 
-### 5.3. Vì sao thường kết hợp cả Pods lẫn Percent?
+### 5.3. Why combine both `Pods` and `Percent`?
 
-Một giới hạn **số Pod tuyệt đối** kiểm soát các đợt tăng/giảm nhỏ. Một giới hạn **Percent** tỷ lệ theo quy mô workload.
+An **absolute Pod cap** controls small changes. A **Percent** cap scales proportionally with workload size.
 
-Ví dụ:
+Example:
 
 ```yaml
 scaleUp:
@@ -337,29 +337,29 @@ scaleUp:
       periodSeconds: 60
 ```
 
-Nếu current=4 và metric đề xuất 10:
+If `current=4` and metrics recommend 10:
 
 ```text
-Pods policy:    +2 trong 60 giây
-Percent policy: +50% × 4 = +2 trong 60 giây
-Max            = mức tăng cho phép +2
-                → tối đa 6 replica trong ví dụ đơn giản
+Pods policy:    +2 in 60 seconds
+Percent policy: +50% × 4 = +2 in 60 seconds
+Max            = allowed increase +2
+                → up to 6 replicas in this simple case
 ```
 
-Nếu current=12 và target metric đề xuất 22, trước khi xét `maxReplicas`:
+If `current=12` and target recommends 22, before `maxReplicas`:
 
 ```text
 Pods policy:    +2
 Percent policy: +50% × 12 = +6
-Max            = mức tăng cho phép +6
-                → tối đa khoảng 18 replica
+Max            = allowed increase +6
+                → up to ~18 replicas
 ```
 
-Các ví dụ giả định **chưa có scale event nằm trong các period tương ứng**. Nếu mới tăng 2 Pod vài giây trước, quyền tăng còn lại sẽ ít hơn. `minReplicas`/`maxReplicas` và stabilization vẫn phải được áp dụng.
+These examples assume **no prior scale events remain inside the respective periods**. If 2 Pods were already added seconds earlier, remaining headroom is smaller. `minReplicas`/`maxReplicas` and stabilization still apply.
 
-### 5.4. Scale down với policy khác scale up
+### 5.4. Scale-down with policies different from scale-up
 
-Ví dụ:
+Example:
 
 ```yaml
 scaleDown:
@@ -374,26 +374,26 @@ scaleDown:
       periodSeconds: 60
 ```
 
-Khi có **8 replica**, metric ổn định đề xuất **3**, cửa sổ stabilization không còn giữ recommendation cao và chưa có scale event gần đây:
+At **8 replicas**, with metrics steadily recommending **3**, the stabilization window no longer retaining higher values, and no recent scale events:
 
 ```text
-Pods policy:         giảm tối đa 1 Pod
-Percent policy:      25% × 8 = 2 Pod
-selectPolicy: Min → giảm chậm hơn, tối đa 1 Pod
-                    → từ 8 xuống khoảng 7 replica ở lần thay đổi đó
+Pods policy:         remove at most 1 Pod
+Percent policy:      25% × 8 = 2 Pods
+selectPolicy: Min → slower reduction, at most 1 Pod
+                    → from 8 down to ~7 replicas in that step
 ```
 
-`selectPolicy: Min` làm giảm **mức thay đổi cho phép** khi có nhiều policy, không có nghĩa “chọn `minReplicas`” và cũng không phải min của các metric target.
+`selectPolicy: Min` minimizes the **allowed magnitude of change** across policies—it does **not** mean "pick `minReplicas`" or pick the smallest metric target.
 
-### 5.5. Policy không tự tạo nhu cầu scale
+### 5.5. Policies never create scaling demand by themselves
 
-Nếu metric đề xuất **giữ 6 replica**, một policy cho phép tăng 50% **không làm HPA tự tăng lên 9**. Policy là **giới hạn**, không phải mục tiêu.
+If metrics recommend **keeping 6 replicas**, a policy permitting a 50% increase **does not make HPA scale to 9**. Policies are **speed limits**, not targets.
 
-Tương tự, nếu metric đề xuất 4 nhưng `minReplicas=5`, HPA không được giảm xuống 4 chỉ vì `scaleDown` cho phép giảm 2 Pod. Ranh giới min/max luôn tham gia quyết định.
+Likewise, if metrics recommend 4 yet `minReplicas=5`, HPA cannot drop to 4 just because `scaleDown` allows removing 2 Pods. Min/max bounds always apply.
 
-## 6. `selectPolicy`: `Max`, `Min` và `Disabled`
+## 6. `selectPolicy`: `Max`, `Min`, and `Disabled`
 
-### 6.1. `Max` — chọn mức thay đổi mạnh nhất
+### 6.1. `Max` — choose the largest allowed change
 
 ```yaml
 scaleUp:
@@ -407,11 +407,11 @@ scaleUp:
       periodSeconds: 60
 ```
 
-Khi scale up, `Max` chọn giới hạn cho phép thêm nhiều Pod hơn trong hai policy sau khi xét lịch sử event. Với 3 replica, `Pods +4` mạnh hơn `Percent +100%=+3`. Với 10 replica, `Percent +100%=+10` mạnh hơn `Pods +4`.
+On `scaleUp`, `Max` selects whichever policy allows adding more Pods after accounting for recent event history. At 3 replicas, `Pods +4` exceeds `Percent +100% = +3`. At 10 replicas, `Percent +100% = +10` exceeds `Pods +4`.
 
-**Dùng `Max` khi workload cần phản ứng nhanh với tải tăng và hạ tầng có dự phòng hoặc node autoscaling đủ năng lực.** Nếu Pod khởi động rất nặng, `Max` có thể tạo burst khó kiểm soát.
+**Use `Max` when workloads need fast response to load increases and infrastructure has headroom or capable node autoscaling.** For heavy-startup Pods, `Max` can trigger hard-to-control startup bursts.
 
-### 6.2. `Min` — chọn mức thay đổi nhỏ nhất
+### 6.2. `Min` — choose the smallest allowed change
 
 ```yaml
 scaleDown:
@@ -425,20 +425,20 @@ scaleDown:
       periodSeconds: 60
 ```
 
-`Min` thường hữu ích để **giảm từ từ**, tránh xóa nhiều replica cùng lúc. Với scale up, `Min` cũng hợp lệ nếu ứng dụng không chịu được burst khởi động, nhưng có thể gây thiếu capacity trong traffic spike.
+`Min` is commonly used to **step down gradually**, avoiding terminating many replicas simultaneously. On `scaleUp`, `Min` is also valid if an app cannot tolerate startup bursts, though it risks capacity shortfalls during traffic spikes.
 
-### 6.3. `Disabled` — khóa một hướng scale
+### 6.3. `Disabled` — lock one scaling direction
 
 ```yaml
-# Mảnh behavior riêng, không phải manifest độc lập
+# Partial behavior snippet, not a standalone manifest
 behavior:
   scaleDown:
     selectPolicy: Disabled
 ```
 
-Ví dụ dùng để **tạm vô hiệu hóa giảm replica** khi điều tra một sự cố, hoặc trong một khoảng migration cần bảo toàn capacity. HPA vẫn có thể scale up nếu nhóm `scaleUp` cho phép.
+For example, used to **temporarily disable replica reductions** while investigating an incident or during a migration requiring preserved capacity. HPA can still scale up if `scaleUp` permits it.
 
-Ngược lại:
+Conversely:
 
 ```yaml
 behavior:
@@ -446,118 +446,118 @@ behavior:
     selectPolicy: Disabled
 ```
 
-vô hiệu hóa hướng tăng, **rất nguy hiểm nếu nhu cầu tải có thể vượt năng lực hiện tại**. `Disabled` không dừng controller, không bảo đảm trạng thái replica đứng yên khi những controller/operator khác thay đổi target.
+disables scaling up, **which is very risky if load can exceed current capacity**. `Disabled` does not stop the controller or freeze replicas if other controllers/operators edit the target.
 
-**Dùng khóa hướng scale như một thay đổi có chủ sở hữu và thời hạn**, không để tồn tại vô thời hạn sau incident. Cần alert nếu `scaleUp` hoặc `scaleDown` bị vô hiệu hóa khác với baseline đã duyệt.
+**Treat a disabled scale direction as an owned, time-bounded change**, never left indefinitely after an incident. Alert whenever `scaleUp` or `scaleDown` is disabled compared to the approved baseline.
 
-### 6.4. Bảng ý nghĩa theo hướng
+### 6.4. Directional meaning table
 
-| Hướng | `selectPolicy: Max` | `selectPolicy: Min` | `selectPolicy: Disabled` |
+| Direction | `selectPolicy: Max` | `selectPolicy: Min` | `selectPolicy: Disabled` |
 | --- | --- | --- | --- |
-| `scaleUp` | Tăng **nhanh hơn** trong tập policy | Tăng **chậm hơn** | Không tăng qua HPA behavior |
-| `scaleDown` | Giảm **nhanh hơn** trong tập policy | Giảm **chậm hơn** | Không giảm qua HPA behavior |
+| `scaleUp` | Scales up **faster** among policies | Scales up **slower** | Does not scale up via HPA behavior |
+| `scaleDown` | Scales down **faster** among policies | Scales down **slower** | Does not scale down via HPA behavior |
 
-**Điểm dễ nhầm:** chữ **Max** không có nghĩa tăng ở cả hai hướng; nó có nghĩa **chọn mức thay đổi lớn hơn** của các policy. Với `scaleDown`, thay đổi lớn hơn là **bớt nhiều Pod hơn**.
+**Common pitfall:** **`Max` does not mean "increase" in both directions**; it means **pick the larger change** permitted by the policies. For `scaleDown`, a larger change means **removing more Pods**.
 
-## 7. Mối quan hệ giữa khuyến nghị, stabilization và rate limit
+## 7. Relationship between recommendations, stabilization, and rate limits
 
-Một cách tư duy hữu ích:
+A helpful mental pipeline:
 
 ```text
 Metrics API
      ↓
-desired replica thô từ từng metric
+Raw desired replicas from each metric
      ↓
-Kết hợp metrics + tolerance + missing/NotReady adjustments
+Combine metrics + tolerance + missing/NotReady adjustments
      ↓
-Ràng buộc minReplicas / maxReplicas
+Apply minReplicas / maxReplicas bounds
      ↓
-Stabilization theo lịch sử khuyến nghị (scaleUp/scaleDown)
+Stabilize against recommendation history (scaleUp/scaleDown)
      ↓
-Rate policies theo lịch sử thay đổi replicas
+Apply rate policies against replica-change event history
      ↓
-HPA gửi yêu cầu cập nhật scale subresource
+HPA sends scale subresource update
      ↓
-Workload controller tạo/xóa Pod; Scheduler/Kubelet xử lý
+Workload controller creates/deletes Pods; Scheduler/Kubelet act
 ```
 
-Sơ đồ mang tính **khái niệm** để học; chi tiết thứ tự chuẩn hóa trong HPA controller có thể khác theo phiên bản. Đừng dùng sơ đồ như pseudocode chính xác cho từng nhánh lỗi trong source code Kubernetes.
+This diagram is **conceptual** for learning; exact normalization order in the HPA controller can differ across versions. Do not treat this diagram as line-by-line pseudocode of Kubernetes source branches.
 
-### 7.1. Ví dụ tăng: giới hạn tốc độ dù metric muốn tăng mạnh
+### 7.1. Scale-up example: rate limit caps a large metric jump
 
-Giả sử:
+Suppose:
 
 - `currentReplicas=4`, `minReplicas=2`, `maxReplicas=12`.
-- CPU target `60%`, CPU trung bình `120%` → công thức đề xuất **8**.
+- CPU target `60%`, average CPU `120%` → formula recommends **8**.
 - `scaleUp.stabilizationWindowSeconds=0`.
-- Policy `Pods +2/60s` và `Percent +50%/60s`, chọn `Max`.
-- Chưa có scale event trong 60 giây gần đây.
+- Policies `Pods +2/60s` and `Percent +50%/60s`, `selectPolicy: Max`.
+- No scale events in the past 60 seconds.
 
 ```text
-Metric đề xuất:            8
-Ranh giới min/max:         2..12 → vẫn là 8
-Stabilization scale-up:   0 giây → không giữ khuyến nghị cũ
-Rate limit scale-up:      +2 → tối đa 6 từ mốc 4
-Kết quả thay đổi gần nhất: có thể tăng từ 4 lên 6
+Metric recommendation:    8
+min/max bounds:           2..12 → remains 8
+Scale-up stabilization:   0s → no older lower values retained
+Scale-up rate limit:      +2 → capped at 6 from baseline 4
+Next step outcome:        can scale from 4 to 6
 ```
 
-HPA **không đảm bảo** 6 Pod Ready ngay lập tức; một số Pod mới còn Pending hoặc chưa Ready. Sau đó controller tiếp tục quan sát metric và lịch sử scale event để quyết định lần scale tiếp.
+HPA **does not guarantee** 6 Ready Pods instantly; new Pods may wait Pending or unready. The controller then keeps polling metrics and event history for subsequent steps.
 
-### 7.2. Ví dụ giảm: window ngăn trước, policy giới hạn sau
+### 7.2. Scale-down example: window blocks first, policy paces afterward
 
-Giả sử:
+Suppose:
 
-- `currentReplicas=8`; metric mới đề xuất **3**.
+- `currentReplicas=8`; current metrics recommend **3**.
 - `scaleDown.stabilizationWindowSeconds=300`.
-- Còn khuyến nghị **8** trong 300 giây gần đây.
-- Policy giảm `Pods 1/60s`, `Percent 25%/60s`, chọn `Min`.
+- A recommendation of **8** still sits within the past 300 seconds.
+- Downscale policies `Pods 1/60s`, `Percent 25%/60s`, `selectPolicy: Min`.
 
 ```text
-Metric hiện tại đề xuất:     3
-Lịch sử còn giữ 8:          stabilization giữ 8
-Rate policy:                không có yêu cầu giảm lúc này
-Replica có thể giữ ở:       8
+Current metric recommendation: 3
+History still holds 8:         stabilization retains 8
+Rate policy:                   no reduction requested yet
+Replicas likely remain at:     8
 ```
 
-Sau khi khuyến nghị cao hết hiệu lực, giả sử stabilization còn đề xuất **3**:
+Once the high recommendation ages out and stabilization yields **3**:
 
 ```text
-Metric/stabilization:       muốn giảm từ 8 → 3
-Giảm theo Pods:             tối đa -1
-Giảm theo Percent:          tối đa -2
+Metric/stabilization:       wants 8 → 3
+Pods reduction cap:         at most -1
+Percent reduction cap:      at most -2
 selectPolicy Min:           -1
-Replica đợt giảm đầu:       khoảng 7
+First downscale step:       roughly 7
 ```
 
-Các lần giảm tiếp theo phụ thuộc period, scale events và metric mới. **Window 300 giây không có nghĩa mỗi lần giảm 1 Pod phải chờ thêm 300 giây**; hai cơ chế lịch sử khuyến nghị và lịch sử scale event vận hành khác nhau.
+Subsequent reductions depend on periods, scale events, and fresh metrics. **A 300-second window does not mean waiting another 300 seconds before each single-Pod removal**; recommendation history and scale-event rate history operate independently.
 
-### 7.3. Tại sao mô phỏng chỉ từ CPU có thể không trùng thực nghiệm?
+### 7.3. Why paper CPU calculations can diverge from cluster experiments
 
-Trong cluster thật còn có:
+In a real cluster, there are also:
 
-- Delay thu thập metric từ Metrics Server/adapter.
+- Scrape/collection delays from Metrics Server or adapters.
 - HPA reconciliation period.
-- CPU missing metrics và Pod chưa Ready.
-- Sai lệch đồng hồ/metric windows và tolerance.
-- Nhiều metric cùng lúc.
-- Min/max replicas, quota, rollout, Pod Pending và số replica trong `scale.status`.
-- Rate events của các lần scale trước nằm trong `periodSeconds`.
+- CPU missing-metric and unready-Pod adjustments.
+- Skewed clocks/metric windows and tolerance.
+- Multiple metrics evaluated together.
+- `min`/`max` replicas, quotas, rollouts, Pending Pods, and `scale.status` replica counts.
+- Prior scale events still inside `periodSeconds`.
 
-Vì vậy trong runbook hãy lưu **metric, HPA spec/status, conditions và Events**, không chỉ ghi “CPU = 120%, phải có 8 Pod”.
+Therefore, capture **metrics, HPA spec/status, conditions, and Events** in runbooks rather than asserting "CPU = 120%, so there must be 8 Pods."
 
-## 8. Chọn stabilization theo mục tiêu dịch vụ
+## 8. Choosing stabilization based on service goals
 
-Không có một bộ giá trị HPA behavior tối ưu cho mọi loại workload.
+No single set of HPA `behavior` values fits every workload.
 
-### 8.1. API stateless, latency nhạy cảm
+### 8.1. Latency-sensitive stateless API
 
-Đặc tính:
+Characteristics:
 
-- Tải có thể tăng đột ngột.
-- Pod khởi động nhanh, readiness ổn định.
-- Giảm Pod quá nhanh dễ tạo spike trở lại.
+- Traffic can jump suddenly.
+- Pods boot fast with reliable readiness.
+- Scaling down too fast risks immediate bounce-back spikes.
 
-Gợi ý thử nghiệm:
+Candidate configuration to test:
 
 ```yaml
 behavior:
@@ -583,11 +583,11 @@ behavior:
         periodSeconds: 60
 ```
 
-Đây là **ứng viên cấu hình**, không phải khuyến nghị production mặc định. Nếu node chưa có capacity dự phòng, tăng quá nhanh có thể gây Pod Pending và áp lực lên registry/CNI.
+This is a **candidate configuration**, not a universal production default. Without spare node capacity, scaling up aggressively can leave Pods Pending and strain image registries or CNI.
 
-### 8.2. Worker/batch có startup đắt
+### 8.2. Workers/batch processors with expensive startup
 
-Ví dụ worker cần tải mô hình lớn hoặc warm cache vài phút. Tăng Pod nhanh quá có thể khiến hệ thống lưu trữ và mạng cùng bị bão tải.
+For example, a worker loading a large model or warming caches for several minutes. Adding Pods too rapidly can saturate storage and networking simultaneously.
 
 ```yaml
 behavior:
@@ -610,42 +610,42 @@ behavior:
         periodSeconds: 120
 ```
 
-Ứng viên này ưu tiên giảm burst khởi động, nhưng **scale-up stabilization 30 giây có thể khiến backlog tăng trước khi có Pod mới**. Chỉ dùng khi queue SLO/processing deadline chấp nhận và có đủ quan sát.
+This candidate curbs startup storms, yet **a 30-second scale-up stabilization window can let backlogs grow before new Pods start**. Use it only when queue SLOs/deadlines permit and observability is solid.
 
-Nếu workload là **Job/CronJob**, HPA trực tiếp trên Deployment giả lập worker không luôn là mô hình tốt nhất. Các giải pháp event/queue-driven scaling có thể phù hợp hơn, nhưng phải xem khả năng nền tảng và logic xử lý idempotent.
+For **Jobs/CronJobs**, HPA on a Deployment pretending to be a worker is not always ideal. Event/queue-driven scaling solutions may fit better, subject to platform support and idempotent processing.
 
-### 8.3. Ứng dụng chi phí cao, tải khá ổn định
+### 8.3. High-cost apps with relatively steady load
 
-Nếu mỗi replica rất tốn RAM nhưng khởi động nhanh:
+If each replica uses heavy RAM yet starts quickly:
 
-- Đặt `minReplicas` đủ bảo vệ availability.
-- Dùng downscale window ngắn hơn sau khi đã kiểm chứng **không gây churn**.
-- Có thể giảm nhanh hơn với `selectPolicy: Max`, nhưng tránh loại bỏ quá nhiều backend đang xử lý request.
-- Kiểm tra SLO, graceful shutdown, PDB và thời gian connection draining.
+- Set `minReplicas` high enough to protect availability.
+- Use a shorter downscale window after verifying **it does not trigger churn**.
+- Allow faster reductions with `selectPolicy: Max`, while avoiding terminating too many active request-handling backends at once.
+- Validate SLOs, graceful shutdown, PDBs, and connection draining time.
 
-**Giảm chi phí không phải lý do đủ để bật `scaleDown.stabilizationWindowSeconds: 0`** ngay trên production. Cần chạy traffic replay/load test, so sánh lỗi 5xx, latency và số lần tạo/xóa Pod.
+**Cost reduction alone is not enough reason to set `scaleDown.stabilizationWindowSeconds: 0`** directly in production. Run traffic replay/load tests and compare 5xx rates, latency, and Pod creation/deletion counts.
 
-### 8.4. Một vài tiêu chí định lượng
+### 8.4. Quantitative criteria to gather
 
-Để chọn giá trị thực tế, thu thập:
+To select practical settings, measure:
 
-| Chỉ số | Giúp quyết định gì? |
+| Signal | What it helps decide |
 | --- | --- |
-| Peak requests/s và độ dốc tăng | Cần scale-up nhanh tới mức nào |
-| CPU/memory trên mỗi Pod khi ổn định | Metric target, requests và safe headroom |
-| Thời gian từ tạo Pod đến Ready | Tốc độ tăng replica có tạo capacity kịp không |
-| Thời gian warm-up cache/model | Có nên ổn định scale-down lâu hơn không |
-| Request duration, connection draining | Giảm replica có thể làm mất request không |
-| Số lần HPA scale mỗi giờ | Có flapping hoặc policy quá nhạy không |
-| Hàng đợi và deadline | CPU có đại diện đúng tải nghiệp vụ không |
-| Node provisioning time/quota | HPA tăng replica có bị scheduler chặn không |
-| Chi phí Pod-minute và error budget | Cân bằng giữ capacity và giảm chi phí |
+| Peak requests/s and ramp steepness | How aggressively `scaleUp` needs to react |
+| Steady-state CPU/memory per Pod | Metric targets, requests, and safe headroom |
+| Pod creation-to-Ready time | Whether replica scale-up adds capacity in time |
+| Cache/model warm-up duration | Whether `scaleDown` stabilization should be longer |
+| Request duration and connection draining | Whether removing replicas drops active requests |
+| HPA scale events per hour | Whether policies are flapping or overly sensitive |
+| Queue depth and processing deadlines | Whether CPU properly represents business load |
+| Node provisioning latency and quotas | Whether HPA scale-ups will stall in the scheduler |
+| Pod-minute cost vs. error budget | Balance between holding headroom and trimming cost |
 
-## 9. Những điều kiện bắt buộc trước khi tinh chỉnh `behavior`
+## 9. Prerequisites before tuning `behavior`
 
-### 9.1. Metrics API và CPU requests
+### 9.1. Metrics API and CPU requests
 
-Đối với HPA CPU resource metric, cluster phải có API metrics phù hợp (thường qua **Metrics Server**) và Pod cần **CPU requests**. Kiểm tra:
+For CPU resource HPA, the cluster must expose a working metrics API (typically via **Metrics Server**) and Pods need **CPU requests**. Verify:
 
 ```bash
 kubectl get apiservices | grep metrics.k8s.io
@@ -653,13 +653,13 @@ kubectl top nodes
 kubectl top pods -A
 ```
 
-Các lệnh chỉ mang tính chẩn đoán; tài khoản namespace có thể bị hạn chế quyền xem toàn cluster. Nếu dùng PowerShell, dùng `Select-String` thay `grep`.
+These are diagnostic commands; namespace-scoped accounts may lack cluster-wide permissions. In PowerShell, replace `grep` with `Select-String`.
 
-Nếu `kubectl top` báo metrics API unavailable, **đừng bắt đầu bằng sửa stabilization window**. HPA cần metric để tính recommendation. Chỉ khi pipeline metrics hoạt động ổn định mới đánh giá đúng behavior.
+If `kubectl top` fails with metrics API unavailable, **do not start by tweaking stabilization windows**. HPA needs metrics to calculate recommendations first. Tune behavior only once the metrics pipeline is healthy.
 
-### 9.2. Readiness và startup behavior
+### 9.2. Readiness and startup behavior
 
-Một Pod mới cần vượt qua:
+A new Pod passes through:
 
 ```text
 Pod created
@@ -668,61 +668,61 @@ Pod created
   → ContainersStarted
   → Startup/readiness probes
   → Pod Ready
-  → EndpointSlice đưa Pod vào tập backend dùng được
+  → EndpointSlice adds Pod to usable backends
 ```
 
-Nếu readiness probe báo Ready quá sớm, Service có thể gửi traffic tới ứng dụng chưa warm-up. Nếu probe quá chặt hoặc timeout sai, HPA tạo thêm Pod nhưng chúng không vào phục vụ. `scaleUp` nhanh cũng **không chữa** tình trạng ứng dụng không thể Ready.
+If a readiness probe reports Ready too early, the Service sends requests to an un-warmed app. If probes are too strict or time out, HPA adds Pods that never serve traffic. Fast `scaleUp` **cannot cure** Pods that fail to become Ready.
 
-Đặc biệt, với CPU autoscaling, spike CPU lúc startup có thể làm metric không đại diện cho tải khách hàng. Tùy workload, cần startup probe, readiness hợp lý, CPU requests chính xác và hiểu các cờ initialization của HPA controller.
+In particular, for CPU autoscaling, startup CPU spikes can distort traffic measurements. Depending on the workload, use startup probes, accurate readiness, right-sized CPU requests, and understand the HPA controller's initialization flags.
 
-### 9.3. Giới hạn quota và node capacity
+### 9.3. Quotas and node capacity limits
 
-`maxReplicas: 20` chỉ cho biết HPA có thể **yêu cầu tối đa 20 replica**, không phải cluster đã có capacity cho 20 Pod. Trước khi tăng giới hạn cần:
+`maxReplicas: 20` only says HPA may **request up to 20 replicas**, not that the cluster has room for 20 Pods. Before raising bounds:
 
-- Xem `ResourceQuota` và `LimitRange` của namespace.
-- Kiểm tra CPU/memory requests, PVC topology và số IP Pod còn lại.
-- Xem node allocatable, taints/tolerations, affinity và topology spread.
-- Biết node autoscaler có hoạt động và có pool/quota phù hợp không.
-- Thử trường hợp node provisioning chậm và registry rate limit.
+- Check namespace `ResourceQuota` and `LimitRange`.
+- Verify CPU/memory requests, PVC topology, and remaining Pod IP slots.
+- Check node allocatable capacity, taints/tolerations, affinity, and topology spread.
+- Confirm whether a node autoscaler is active with matching pools and quotas.
+- Test slow node provisioning and registry rate limits.
 
-HPA có thể cho `desiredReplicas=12` trong khi Deployment chỉ có **6 Ready** vì 6 Pod mới Pending. Giải pháp lúc này thuộc capacity/scheduling, không đơn thuần là tăng `Pods.value`.
+HPA can report `desiredReplicas=12` while the Deployment shows only **6 Ready** because 6 Pods are Pending. That is a capacity/scheduling problem, not something raising `Pods.value` can fix.
 
-### 9.4. HPA và GitOps/manual replicas
+### 9.4. HPA vs. GitOps and manual replica edits
 
-Khi HPA sở hữu số replica của một Deployment, nếu pipeline GitOps liên tục apply `Deployment.spec.replicas: 2`, hai bộ điều khiển/nguồn thay đổi có thể **tranh quyền cập nhật số replica**.
+When HPA owns a Deployment's replica count, a GitOps pipeline continually applying `Deployment.spec.replicas: 2` creates an **ownership tug-of-war over replicas**.
 
-Với hệ thống có HPA, hãy xác định ai sở hữu `replicas`:
+Where HPA is active, clarify who owns `replicas`:
 
-- Có thể **không khai báo `spec.replicas` trong manifest Deployment đã giao cho HPA** sau giai đoạn khởi tạo, theo chiến lược GitOps hỗ trợ.
-- Hoặc cấu hình GitOps ignore differences ở `spec.replicas` nếu phù hợp công cụ.
-- Không dùng `kubectl scale deployment ...` làm cách kiểm soát replica lâu dài khi HPA vẫn reconcile.
-- Kiểm tra managed fields, HPA events và GitOps sync history khi replica “tự quay về” một giá trị bất ngờ.
+- Omit `spec.replicas` from the Deployment manifest managed by GitOps after initial bootstrap, if supported by your GitOps workflow.
+- Or configure GitOps to ignore differences on `spec.replicas` as appropriate for your tool.
+- Never use `kubectl scale deployment ...` as a lasting replica override while HPA reconciles.
+- Inspect managed fields, HPA events, and GitOps sync history when replicas unexpectedly "snap back."
 
-**Không xóa HPA trong production để ép một lần manual scale** khi chưa có incident runbook và người chịu trách nhiệm.
+**Do not delete a production HPA to force a one-off manual scale** without an incident runbook and accountable owner.
 
-### 9.5. HPA và VPA
+### 9.5. HPA and VPA
 
-HPA dựa trên `averageUtilization` tính tỷ lệ CPU trên **requests**. Nếu một VPA tự động điều chỉnh CPU requests trong cùng workload, denominator thay đổi và có thể tạo tương tác khó dự đoán với HPA CPU-based.
+`averageUtilization` HPA computes CPU percentage relative to **requests**. If VPA automatically changes CPU requests on the same workload, the denominator shifts and can trigger unpredictable interactions with CPU-based HPA.
 
-Có thể phối hợp HPA và VPA nếu metric/chiến lược được thiết kế tương thích (ví dụ HPA theo metric khác CPU request), nhưng không mặc định bật cả hai theo cấu hình tự động độc lập trên cùng tài nguyên rồi kỳ vọng ổn định.
+HPA and VPA can coexist when metrics and strategies are deliberately separated (for instance, HPA on a metric independent of CPU requests), but never enable both independently on the same resource expecting stability out of the box.
 
-## 10. Lab có giới hạn: quan sát scale up và scale down
+## 10. Bounded lab: observing scale-up and scale-down
 
-Lab tạo **namespace riêng**, một Deployment HTTP có **CPU work giả lập**, một ClusterIP Service và HPA `autoscaling/v2`. Một Pod client sẽ tạo request trong **180 giây**, sau đó tự kết thúc. Mục tiêu là thu thập bằng chứng HPA có thể **tăng replica khi CPU vượt target** và **không giảm đột ngột khi tải dừng** do stabilization/rate policy.
+This lab creates an **isolated namespace**, an HTTP Deployment with **simulated CPU work**, a ClusterIP Service, and an `autoscaling/v2` HPA. One client Pod sends requests for **180 seconds**, then exits. The goal is to gather evidence that HPA **adds replicas when CPU exceeds target** and **avoids dropping immediately when load stops** due to stabilization and rate policies.
 
-**An toàn và giới hạn:** chỉ chạy trong sandbox có Metrics Server/CPU metrics và đủ node capacity. HPA có `maxReplicas: 8`, container CPU/memory limits, client chạy trong một khoảng hữu hạn và không mở LoadBalancer/Ingress public. Việc tạo Pod/CPU load vẫn tiêu thụ tài nguyên/chi phí trong sandbox; không chạy tại namespace production hoặc cluster dùng chung không được cho phép.
+**Safety and bounds:** run only in a sandbox with Metrics Server/CPU metrics and adequate node capacity. The HPA sets `maxReplicas: 8`, containers have CPU/memory limits, the client stops after a finite duration, and no public LoadBalancer/Ingress is created. Even bounded Pods/CPU load consume sandbox resources/cost; never run this in production namespaces or unauthorized shared clusters.
 
-### 10.1. Điều kiện trước lab
+### 10.1. Lab prerequisites
 
-Bạn cần:
+You need:
 
-1. `kubectl` truy cập đúng **sandbox context**.
-2. Có quyền tạo namespace/Deployment/Service/HPA/Pod và xem Events/metrics.
-3. Metrics Server hoặc nguồn resource metrics tương thích để HPA nhận CPU usage.
-4. Node có thể tải `python:3.12-alpine` và `busybox:1.36` hoặc image tương đương đã được phê duyệt.
-5. Có capacity cho tối đa 8 Pod server nhỏ trong phạm vi quota; nếu không, điều chỉnh quy mô hoặc chỉ dùng manifest để học.
+1. `kubectl` pointed to an authorized **sandbox context**.
+2. Permissions to create namespaces/Deployments/Services/HPAs/Pods and read Events/metrics.
+3. Metrics Server or compatible resource metrics provider supplying CPU usage to HPA.
+4. Nodes able to pull `python:3.12-alpine` and `busybox:1.36` (or approved equivalents).
+5. Capacity/quota for up to 8 small server Pods; otherwise scale down the cap or study the manifests offline.
 
-Kiểm tra:
+Verify:
 
 ```bash
 kubectl config current-context
@@ -731,9 +731,9 @@ kubectl top nodes
 kubectl get apiservices | grep metrics.k8s.io
 ```
 
-Nếu không có quyền xem node nhưng có namespace riêng, có thể xác minh Metrics API từ các Pod do bạn tạo sau này. Nếu cluster không có Metrics API, **không cài Metrics Server bằng quyền cluster-admin chỉ để làm bài**.
+If you lack node-read access but have your own namespace, verify the Metrics API against Pods you create later. If the cluster lacks a Metrics API, **do not install Metrics Server with `cluster-admin` just for this exercise**.
 
-### 10.2. Tạo namespace và kiểm tra quyền
+### 10.2. Create the namespace and verify permissions
 
 ```bash
 kubectl create namespace hpa-behavior-lab
@@ -745,14 +745,14 @@ kubectl auth can-i create pods -n hpa-behavior-lab
 kubectl auth can-i get pods -n hpa-behavior-lab
 ```
 
-Nếu tên namespace đã tồn tại hoặc không do bạn sở hữu, tạo tên riêng được phê duyệt và thay nhất quán trong lệnh. Không dùng `kube-system`, namespace dự án khác hoặc workload đang có traffic thật.
+If the namespace already exists or belongs to someone else, pick another approved name and update every command consistently. Never use `kube-system`, another project's namespace, or workloads handling live traffic.
 
-### 10.3. Lưu manifest `01-hpa-workload.yaml`
+### 10.3. Save manifest `01-hpa-workload.yaml`
 
-Workload cung cấp hai URL:
+The workload exposes two paths:
 
-- `GET /health` trả phản hồi nhẹ dùng cho readiness.
-- `GET /work` thực hiện phép tính CPU giả lập có giới hạn theo từng request.
+- `GET /health` returns a lightweight response for readiness.
+- `GET /work` executes bounded simulated CPU computation per request.
 
 ```yaml
 apiVersion: apps/v1
@@ -856,11 +856,11 @@ spec:
       protocol: TCP
 ```
 
-**Lưu ý:** file Python trong `args` chỉ dùng Python standard library và không cần pip/Internet ở runtime. Nó tính `pbkdf2_hmac` để tăng CPU theo request. Không có endpoint nhận dữ liệu nhạy cảm hoặc ghi PVC; đây **không phải ứng dụng production**. Tải thực tế còn phụ thuộc CPU throttling, requests, node và số request/s.
+**Note:** the Python code in `args` uses only the Python standard library and requires no pip or Internet access at runtime. It computes `pbkdf2_hmac` to burn CPU per request. No endpoint accepts sensitive data or writes to a PVC; this is **not a production application**. Actual load depends on CPU throttling, requests, nodes, and requests/s.
 
-Mức CPU request **100m** là mẫu số để HPA tính `averageUtilization`; CPU limit **500m** chỉ hạn chế mức CPU container có thể dùng, không phải target HPA.
+The **100m** CPU request serves as HPA's denominator for `averageUtilization`; the **500m** CPU limit only caps container CPU usage and is not the HPA target.
 
-### 10.4. Lưu manifest `02-hpa-policy.yaml`
+### 10.4. Save manifest `02-hpa-policy.yaml`
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -904,17 +904,17 @@ spec:
           periodSeconds: 60
 ```
 
-Giải thích:
+Explanation:
 
-- `minReplicas: 2`: giữ ít nhất hai Pod ở mức scale target.
-- `maxReplicas: 8`: không yêu cầu vượt tám Pod server dù CPU tăng cao.
-- `averageUtilization: 60`: mục tiêu ~60m CPU trên mỗi Pod đang có request 100m, trong điều kiện đơn giản.
-- `scaleUp`: không thêm stabilization delay, nhưng giới hạn tốc độ bằng **+2 Pod hoặc +50%/60s**, chọn mức tăng lớn hơn.
-- `scaleDown`: xét recommendation gần đây trong **300 giây**, sau đó giảm không quá **-1 Pod hoặc -25%/60s**, chọn mức giảm nhỏ hơn.
+- `minReplicas: 2`: maintains at least two Pods on the scale target.
+- `maxReplicas: 8`: prevents requesting more than eight server Pods even if CPU climbs high.
+- `averageUtilization: 60`: targets ~60m CPU per Pod given the 100m request under simple conditions.
+- `scaleUp`: no stabilization delay, rate-capped at **+2 Pods or +50%/60s**, choosing the larger increase.
+- `scaleDown`: evaluates recent recommendations over **300 seconds**, then reduces by at most **-1 Pod or -25%/60s**, choosing the smaller reduction.
 
-Mẫu được chọn để dễ quan sát và giảm rủi ro tiêu thụ cluster, **không phải đề xuất thông số production cho mọi API**.
+These values are chosen for observability and low cluster risk, **not as universal production defaults for all APIs**.
 
-### 10.5. Dry-run, apply và xem trạng thái ban đầu
+### 10.5. Dry-run, apply, and inspect initial state
 
 ```bash
 kubectl -n hpa-behavior-lab apply --dry-run=server \
@@ -932,11 +932,11 @@ kubectl -n hpa-behavior-lab describe hpa autoscale-web
 kubectl -n hpa-behavior-lab top pods
 ```
 
-Chờ vài chu kỳ metric trước khi kết luận HPA chưa hoạt động. Có thể tạm thấy `TARGETS: <unknown>/60%` khi Metrics API chưa trả metric của Pod mới; nếu kéo dài, xem Events/conditions.
+Wait a few metric cycles before concluding HPA is idle or broken. `TARGETS: <unknown>/60%` may appear briefly before the Metrics API reports samples for new Pods; if it persists, inspect Events/conditions.
 
-### 10.6. Lưu Pod tạo tải `03-limited-load.yaml`
+### 10.6. Save load-generator Pod `03-limited-load.yaml`
 
-Một Pod BusyBox có hai vòng lặp tạo HTTP request **trong tối đa 180 giây**, sau đó kết thúc. Tải gửi tới **ClusterIP nội bộ**, không gọi URL công khai.
+One BusyBox Pod runs two HTTP request loops for **at most 180 seconds**, then exits. Requests go to the **internal ClusterIP Service**, never public URLs.
 
 ```yaml
 apiVersion: v1
@@ -985,35 +985,35 @@ spec:
           drop: ["ALL"]
 ```
 
-**Điều kiện:** trong một số cluster áp dụng NetworkPolicy default-deny, client cần được phép truy vấn DNS và gửi TCP/8080 tới backend, còn backend phải cho phép ingress. Đừng áp allow-all NetworkPolicy để làm lab hoạt động; sử dụng namespace thử nghiệm đã có chính sách phù hợp, hoặc bỏ qua thực hành ghi nếu không được mở luồng an toàn.
+**Prerequisite:** on clusters enforcing default-deny NetworkPolicies, the client needs DNS egress and TCP/8080 access to the backend, and the backend must allow that ingress. Never create an allow-all NetworkPolicy just to make a lab run; use an appropriately configured test namespace or skip write steps if safe traffic cannot be permitted.
 
-### 10.7. Chạy tải giới hạn và quan sát HPA
+### 10.7. Run bounded load and observe HPA
 
 ```bash
 kubectl -n hpa-behavior-lab apply --dry-run=server \
   -f 03-limited-load.yaml
 kubectl -n hpa-behavior-lab apply -f 03-limited-load.yaml
 
-# Quan sát số replica và CPU; chạy từng lệnh nhiều lần trong lab.
+# Watch replica count and CPU; repeat commands during the lab.
 kubectl -n hpa-behavior-lab get hpa autoscale-web
 kubectl -n hpa-behavior-lab get deployment autoscale-web
 kubectl -n hpa-behavior-lab top pods -l app=autoscale-web
 kubectl -n hpa-behavior-lab describe hpa autoscale-web
 ```
 
-Để quan sát trực tiếp có thể dùng:
+To stream updates live:
 
 ```bash
 kubectl -n hpa-behavior-lab get hpa autoscale-web --watch
 ```
 
-Dùng **Ctrl+C** để dừng phiên watch; nó không thay đổi resource. Khi metrics hoạt động, bạn có thể thấy CPU utilization vượt target và HPA tăng từ 2 lên 3, 4 hoặc hơn theo lịch sử scaling policy.
+Press **Ctrl+C** to exit `--watch`; it does not alter resources. When metrics flow normally, you may see CPU utilization exceed target and HPA step up from 2 to 3, 4, or higher per policy history.
 
-**Không hứa sẽ thấy một chuỗi replica cụ thể**: tổng request/s, CPU limit/throttling, tốc độ tạo Pod, readiness, Metrics Server, HPA sync và node capacity có thể làm kết quả khác nhau. Nếu CPU không vượt target, không sửa ngay HPA policy; trước hết kiểm tra Pod tạo tải và CPU thực tế.
+**No specific replica sequence is guaranteed**: total requests/s, CPU limits/throttling, Pod creation speed, readiness, Metrics Server, HPA sync, and node capacity all vary. If CPU does not exceed target, do not immediately tweak HPA policies; inspect the load Pod and actual CPU first.
 
-### 10.8. Quan sát giảm replica khi tải kết thúc
+### 10.8. Observe gradual scale-down after load stops
 
-Client tự kết thúc sau khoảng 180 giây. Xem:
+The client exits after ~180 seconds. Inspect:
 
 ```bash
 kubectl -n hpa-behavior-lab get pod limited-load
@@ -1023,21 +1023,21 @@ kubectl -n hpa-behavior-lab describe hpa autoscale-web
 kubectl -n hpa-behavior-lab get deployment autoscale-web
 ```
 
-Kỳ vọng nếu trước đó đã scale lên:
+Expected if scale-up occurred earlier:
 
-1. Sau khi tải dừng, CPU giảm về mức nền.
-2. Metric có thể đề xuất ít replica hơn.
-3. **Scale-down stabilization window 300 giây** có thể giữ replica cao thêm một thời gian.
-4. Khi recommendation history không còn giữ giá trị cao, **rate policy `Min`** có thể cho giảm từng bước.
-5. Replica không giảm dưới `minReplicas: 2` theo HPA.
+1. Once load stops, CPU drops back to baseline.
+2. Metrics begin recommending fewer replicas.
+3. **The 300-second scale-down stabilization window** holds replicas up for a while.
+4. Once high recommendations age out of history, **rate policy `Min`** paces scale-down in steps.
+5. HPA never reduces below `minReplicas: 2`.
 
-Một lần kiểm tra ngay sau khi client kết thúc **không đủ** để kết luận window không hoạt động. Ghi lại thời điểm, HPA conditions/Events và giá trị CPU qua nhiều lần quan sát.
+One check right after the client exits is **not enough** to conclude the window did not work. Record timestamps, HPA conditions/Events, and CPU readings over several intervals.
 
-### 10.9. Bài tập đọc behavior, không cố phá cluster
+### 10.9. Behavior reading exercise without stressing the cluster
 
-Trong file `02-hpa-policy.yaml` của **lab**, bạn có thể so sánh kết quả từ hai phương án cấu hình trên giấy:
+Using the **lab** `02-hpa-policy.yaml`, compare these two options on paper:
 
-**Phương án A — giảm cẩn trọng:**
+**Option A — cautious scale-down:**
 
 ```yaml
 scaleDown:
@@ -1052,7 +1052,7 @@ scaleDown:
       periodSeconds: 60
 ```
 
-**Phương án B — giảm nhanh hơn, rủi ro dao động cao hơn:**
+**Option B — faster scale-down, higher oscillation risk:**
 
 ```yaml
 scaleDown:
@@ -1067,11 +1067,11 @@ scaleDown:
       periodSeconds: 60
 ```
 
-Thảo luận: nếu traffic cứ cao 1 phút rồi thấp 1 phút, cấu hình nào dễ tạo vòng **scale up ↔ scale down** hơn? Nếu Pod khởi động 90 giây mới Ready, hệ quả gì?
+Discuss: if traffic alternates 1 minute high and 1 minute low, which configuration is far more likely to induce **scale-up ↔ scale-down** flapping? If Pods take 90 seconds to become Ready, what is the impact?
 
-**Không bắt buộc apply phương án B**: lý thuyết và dữ liệu giám sát đủ cho bài tập. Nếu muốn thử, chỉ trong sandbox, giới hạn replica nhỏ, không có người dùng thật và giữ bản manifest A để khôi phục.
+**Do not feel compelled to apply Option B**: theory and observation data suffice for this exercise. If you do test it, run strictly in a sandbox with small replica caps, zero real users, and Option A saved for rollback.
 
-### 10.10. Dọn lab đúng phạm vi
+### 10.10. Scoped lab cleanup
 
 ```bash
 kubectl -n hpa-behavior-lab delete -f 03-limited-load.yaml \
@@ -1082,17 +1082,17 @@ kubectl -n hpa-behavior-lab delete -f 01-hpa-workload.yaml \
   --ignore-not-found
 ```
 
-Chỉ xóa namespace nếu **chính bạn tạo riêng** và đã xác nhận không chứa resource của người khác:
+Delete the namespace only if **you created it exclusively** and verified no one else's resources live inside it:
 
 ```bash
 kubectl delete namespace hpa-behavior-lab
 ```
 
-Không xóa Metrics Server, sửa controller-manager flags hoặc scale các workload ngoài lab để dọn dẹp.
+Never delete Metrics Server, alter controller-manager flags, or scale non-lab workloads during cleanup.
 
-## 11. Đọc HPA status, conditions và Events
+## 11. Reading HPA status, conditions, and Events
 
-Một HPA không chỉ có cột `REPLICAS`. Các trường thường hữu ích:
+An HPA is much more than its `REPLICAS` column. Useful inspection commands:
 
 ```bash
 kubectl -n hpa-behavior-lab get hpa autoscale-web -o yaml
@@ -1101,119 +1101,119 @@ kubectl -n hpa-behavior-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-### 11.1. Những trường nên đối chiếu
+### 11.1. Key fields to compare
 
-| Trường | Cần đọc như thế nào? |
+| Field | How to read it |
 | --- | --- |
-| `spec.minReplicas` / `spec.maxReplicas` | Giới hạn replica HPA có thể yêu cầu |
-| `spec.metrics` | Metric nào đang điều khiển scaling và target |
-| `spec.behavior` | Stabilization/rate policy cho cả hai hướng |
-| `status.currentReplicas` | Số replica hiện tại theo trạng thái HPA quan sát |
-| `status.desiredReplicas` | Replica mong muốn theo controller |
-| `status.currentMetrics` | Metric HPA báo sau khi đọc metric sources |
-| `status.conditions` | Vì sao controller có/không scale được |
-| `metadata.generation` | Generation spec mới nhất |
-| `status.observedGeneration` nếu có | Generation mà controller đã xử lý |
+| `spec.minReplicas` / `spec.maxReplicas` | Replica bounds HPA can request |
+| `spec.metrics` | Which metrics drive scaling and their targets |
+| `spec.behavior` | Stabilization and rate policies in both directions |
+| `status.currentReplicas` | Current replicas observed by HPA |
+| `status.desiredReplicas` | Replicas desired by controller |
+| `status.currentMetrics` | Metrics reported by HPA after querying sources |
+| `status.conditions` | Why the controller can or cannot scale |
+| `metadata.generation` | Latest spec generation |
+| `status.observedGeneration` (if present) | Generation already processed by the controller |
 
-**`status.desiredReplicas` không đồng nghĩa số Pod Ready**. Hãy so với Deployment `spec.replicas`, `status.replicas`, `status.readyReplicas`, số Pod Pending và EndpointSlice Ready.
+**`status.desiredReplicas` is not equal to Ready Pods**. Compare it against Deployment `spec.replicas`, `status.replicas`, `status.readyReplicas`, Pending Pod counts, and Ready EndpointSlices.
 
-### 11.2. Ba loại condition phổ biến
+### 11.2. Three common conditions
 
-- **`AbleToScale`:** controller có thể truy cập scale subresource và thực hiện scaling hay không.
-- **`ScalingActive`:** controller có thể tính/hoạt động theo metric hiện có hay không.
-- **`ScalingLimited`:** đề xuất đang bị giới hạn bởi min/max hoặc normalization/rate behavior, tùy trường hợp và reason.
+- **`AbleToScale`:** whether the controller can access the scale subresource and execute scaling.
+- **`ScalingActive`:** whether the controller can compute/operate from current metrics.
+- **`ScalingLimited`:** whether the recommendation is capped by min/max bounds or normalization/rate behavior, depending on case and reason.
 
-Tên reason trong Events/conditions (ví dụ metric unavailable hoặc scaling limited) **có thể khác theo phiên bản controller**. Đọc cả `type`, `status`, `reason`, `message`; không đoán toàn bộ nguyên nhân từ một dòng bảng.
+Exact `reason` strings in Events/conditions (e.g., metric unavailable or scaling limited) **can differ across controller versions**. Read `type`, `status`, `reason`, and `message` together; never deduce the whole cause from one table row.
 
-### 11.3. Các thời điểm cần chụp bằng chứng
+### 11.3. When to capture evidence
 
-| Thời điểm | Cần lưu lại |
+| Phase | What to save |
 | --- | --- |
-| Trước tải | HPA YAML, CPU requests, Pod Ready, baseline metrics |
-| Khi tải tăng | CPU/currentMetrics, desiredReplicas, scale events |
-| Khi replica mới xuất hiện | Pods Pending/Ready, scheduling Events, rollout |
-| Khi tải kết thúc | Time end, CPU giảm, desired/current replicas |
-| Trong downscale window | Metric thấp nhưng replica có thể còn cao |
-| Sau khi giảm | Replica history, số scale events, request latency/error |
+| Before load | HPA YAML, CPU requests, Ready Pods, baseline metrics |
+| As load rises | CPU/`currentMetrics`, `desiredReplicas`, scale events |
+| As new replicas appear | Pending/Ready Pods, scheduling Events, rollout |
+| When load stops | End timestamp, CPU drop, desired/current replicas |
+| During downscale window | Low metrics while replicas stay elevated |
+| After downscaling | Replica history, scale event count, request latency/errors |
 
-Không cần ghi token hoặc dữ liệu người dùng vào log. Lab chỉ dùng nội dung giả và metric tổng hợp.
+Never log tokens or user data. This lab uses dummy payloads and aggregate metrics only.
 
-## 12. Các vấn đề thường bị nhầm với lỗi stabilization
+## 12. Issues commonly mistaken for stabilization bugs
 
-### 12.1. Metric không có hoặc target sai
+### 12.1. Missing metrics or misconfigured targets
 
-Nếu HPA báo `<unknown>` và `FailedGetResourceMetric`, vấn đề có thể là Metrics Server, quyền API, resource requests hoặc Pod chưa có metric.
+If HPA displays `<unknown>` and `FailedGetResourceMetric`, look at Metrics Server, API permissions, resource requests, or Pod metric freshness.
 
-**Stabilization window không tạo metric thay cho adapter**. Hãy sửa pipeline metrics/requests trước rồi mới hiệu chỉnh rate policy.
+**The stabilization window cannot fabricate metrics for a missing adapter.** Fix the metrics pipeline and requests first before tuning rate policies.
 
-### 12.2. CPU thấp nhưng số replica không giảm
+### 12.2. Low CPU yet replicas do not decrease
 
-Không phải lúc nào cũng do cửa sổ 300 giây:
+It is not always the 300-second window:
 
-- `scaleDown.stabilizationWindowSeconds` còn giữ recommendation cao.
+- `scaleDown.stabilizationWindowSeconds` still retains higher past recommendations.
 - `scaleDown.selectPolicy: Disabled`.
-- Rate policy `Pods 1/120s` khiến giảm rất từ từ.
-- Một metric khác, ví dụ queue depth, đề xuất giữ nhiều Pod.
-- Một metric lỗi khiến downscale không an toàn và bị bỏ qua.
-- Replica đã chạm `minReplicas`.
-- CPU thấp ở một Pod nhưng metric trung bình/tập Pod HPA dùng khác.
-- Controller chưa reconcile sau đợt thay đổi.
+- A slow rate policy such as `Pods 1/120s` paces scale-down gradually.
+- Another metric, like queue depth, still recommends keeping replicas up.
+- Another metric is failing, causing HPA to skip unsafe scale-down.
+- Replicas are already at `minReplicas`.
+- One Pod shows low CPU while the Deployment average evaluated by HPA differs.
+- The controller has not finished reconciling after a recent change.
 
-### 12.3. CPU cao nhưng số replica không tăng
+### 12.3. High CPU yet replicas do not increase
 
-Khả năng:
+Possible causes:
 
 - `scaleUp.selectPolicy: Disabled`.
-- `maxReplicas` đã đạt hoặc rate policy đã hết quota trong period.
-- Metrics API không trả dữ liệu sử dụng được.
-- CPU request thiếu, target metric cấu hình sai.
-- HPA targetRef sai hoặc không có quyền scale.
-- Deployment đang rollout/Pod NotReady và metric bị xử lý bảo thủ.
-- Node capacity không đủ: HPA **đã tăng desired** nhưng Pod vẫn Pending.
+- `maxReplicas` reached or the rate policy exhausted its quota for the period.
+- Metrics API is returning no usable data.
+- Missing CPU request or misconfigured target metric.
+- Wrong `scaleTargetRef` or missing scale permissions.
+- Deployment rolling out / unready Pods causing conservative handling.
+- Insufficient node capacity: HPA **already raised desired**, while Pods sit Pending.
 
-**Phân biệt “HPA không yêu cầu tăng” với “HPA đã yêu cầu tăng nhưng Pod chưa chạy”.** Hai vấn đề thuộc hai controller khác nhau.
+**Distinguish "HPA did not request an increase" from "HPA requested an increase, yet Pods cannot run."** Those belong to two different controllers.
 
-### 12.4. Scale up/scale down lặp đi lặp lại
+### 12.4. Repeated scale-up/scale-down loops
 
-Có thể do:
+Potential causes:
 
-- Target quá sát mức tải bình thường, tolerance và metric nhiễu.
-- Scaling dựa trên CPU không phản ánh queue hoặc số request chưa hoàn tất.
-- Downscale window quá ngắn hoặc rate giảm quá mạnh.
-- Pod warm-up làm metric CPU biến động.
-- HPA và GitOps/manual replicas tranh quyền.
-- Workload có state cần graceful drain hoặc connection stickiness không được xử lý.
+- Target sits too close to normal load, amplified by tolerance and noisy metrics.
+- CPU-based scaling fails to reflect queues or in-flight work.
+- Downscale window too short or downscale rate too steep.
+- Pod warm-up causes CPU fluctuations.
+- HPA and GitOps/manual `replicas` edits fighting over control.
+- Stateful workloads lacking graceful draining or misconfigured sticky connections.
 
-Không vội đặt stabilization window 3600 giây để che mọi vấn đề. Nó có thể làm hệ thống giữ **dung lượng dư kéo dài**, trong khi nguyên nhân chính vẫn là metric/requests không phù hợp.
+Do not immediately slap on a 3600-second stabilization window to mask everything. That keeps **excess capacity idling for an hour** while the underlying metric/request mismatch remains.
 
-## 13. Bảng troubleshooting: triệu chứng → kiểm chứng → hành động
+## 13. Troubleshooting table: symptom → verification → action
 
-| Triệu chứng | Có thể do | Bằng chứng và hướng xử lý |
+| Symptom | Possible cause | Evidence and remediation |
 | --- | --- | --- |
-| HPA `TARGETS: <unknown>` | Metrics Server/adapter, Pod mới chưa có metric, quyền đọc metrics | `kubectl top`, `describe hpa`, Events, requests |
-| `FailedGetResourceMetric` | Thiếu CPU request hoặc metric không khả dụng | Đọc Deployment resources và Metrics API |
-| `FailedComputeMetricsReplicas` | Một hoặc nhiều metric không tính được | Xem `status.conditions`/Events, metric source |
-| CPU vượt target nhưng HPA vẫn 2 Pod | Tolerance, maxReplicas, disabled up, rate history, metric missing | Xem HPA conditions và spec.behavior |
-| HPA desired tăng nhưng Ready replica không tăng | Pod Pending, image pull, quota, node thiếu CPU/RAM, readiness | `get pods`, `describe pod`, `get events` |
-| Scale up quá nhiều làm node quá tải | `Max`/Percent tăng mạnh, requests quá thấp, node provisioning chậm | Xem scale events, QoS/requests, SLO, node autoscaler |
-| CPU đã thấp nhưng replica cao | Downscale stabilization, metric khác, down rate, minReplicas | Đợi qua history thích hợp, đọc Events |
-| HPA không giảm dù window đã qua | Metric lỗi, `Disabled`, minReplicas, rate events hoặc controller sync | Kiểm tra all metrics/conditions |
-| Pod giảm rất chậm | `Min` với `Pods 1/60s` hoặc period dài | Tính giới hạn thay đổi và xem lịch sử |
-| Pod giảm quá nhanh, rồi lại tăng | Window quá ngắn, `Max` down, traffic spike, cache warm-up | Chạy traffic replay, tăng stabilization có căn cứ |
-| `selectPolicy: Max` nhưng tăng ít | Max là trên **policy limit**, vẫn chịu target metric/min-max/recent events | Đọc desired recommendation và limit |
-| HPA cứ đổi replica, GitOps lại đặt 2 | Cả HPA/GitOps quản lý `spec.replicas` | Xác định source of truth, cấu hình GitOps ignore |
-| Pod OOM sau khi HPA scale | Memory limit thấp, mỗi Pod tải nhiều hoặc dùng metric CPU không phản ánh RAM | Xem `OOMKilled`, memory requests/limits |
-| Pod Ready muộn nên HPA “không đủ nhanh” | Startup probe/readiness/image pull/taints/affinity | Đo time-to-ready, rollout, scheduler |
-| Queue dài nhưng CPU thấp | CPU không đại diện queue backlog | Chọn custom/external metric phù hợp |
-| HPA target là StatefulSet nhưng replica không tăng | TargetRef/scale subresource, storage/scheduling chặn tạo Pod | Read conditions, PVC binding và Pod Events |
-| Metrics thay đổi rất nhanh nhưng replica giữ | Tolerance, missing/not-ready metrics và stabilization | Phân biệt raw metrics với controller calculation |
-| Không scale khi `minReplicas=maxReplicas` | Hai giới hạn bằng nhau | Đây là cấu hình cố định số replica |
-| HPA up đang `Disabled` sau incident | Thay đổi tạm quên rollback | Review baseline và GitOps audit |
-| Tăng replica nhưng traffic vẫn lỗi | Service/EndpointSlice, readiness, NetworkPolicy, external LB hoặc app state | Kiểm tra đường request end-to-end |
+| HPA `TARGETS: <unknown>` | Metrics Server/adapter, new Pod lacks metrics, metric read RBAC | `kubectl top`, `describe hpa`, Events, requests |
+| `FailedGetResourceMetric` | Missing CPU request or unavailable metric | Inspect Deployment resources and Metrics API |
+| `FailedComputeMetricsReplicas` | One or more metrics cannot be computed | Check `status.conditions`/Events, metric source |
+| CPU above target yet HPA stays at 2 Pods | Tolerance, `maxReplicas`, disabled scale-up, rate history, missing metrics | Check HPA conditions and `spec.behavior` |
+| HPA desired rises yet Ready replicas stay flat | Pending Pods, image pull, quotas, node lacking CPU/RAM, readiness | `get pods`, `describe pod`, `get events` |
+| Rapid scale-up overloads nodes | Aggressive `Max`/Percent cap, requests too low, slow node provisioning | Check scale events, QoS/requests, SLOs, node autoscaler |
+| CPU dropped yet replicas stay high | Downscale stabilization, another metric, downscale rate, `minReplicas` | Wait past history window, read Events |
+| HPA refuses to shrink even after window | Failing metric, `Disabled`, `minReplicas`, rate events, controller sync | Inspect all metrics and conditions |
+| Pods shrink very slowly | `Min` with `Pods 1/60s` or long period | Compute policy change limit and inspect history |
+| Pods shrink too fast then jump back up | Too-short window, `Max` downscale, spiky traffic, cache warm-up | Replay traffic, raise stabilization on evidence |
+| `selectPolicy: Max` yet small increase | `Max` selects the **policy cap**, still bound by metric target, min/max, recent events | Compare desired recommendation vs. policy limit |
+| HPA changes replicas, GitOps resets to 2 | Both HPA and GitOps manage `spec.replicas` | Clarify source of truth; configure GitOps ignore |
+| Pods OOM after HPA scales | Low memory limit, high per-Pod load, or CPU metric blind to RAM | Check `OOMKilled`, memory requests/limits |
+| Pods become Ready late so HPA "feels slow" | Startup/readiness probes, image pulls, taints/affinity | Measure time-to-ready, rollout, scheduler |
+| Long queue yet low CPU | CPU does not reflect queue backlog | Pick an appropriate custom/external metric |
+| HPA targets StatefulSet yet replicas stay flat | `targetRef`/scale subresource, storage/scheduling blocking Pods | Read conditions, PVC binding, Pod Events |
+| Metrics swing rapidly yet replicas hold steady | Tolerance, missing/unready metrics, stabilization | Distinguish raw metrics from controller math |
+| No scaling when `minReplicas=maxReplicas` | Lower and upper bounds are equal | This fixes the replica count |
+| HPA `scaleUp` left `Disabled` after incident | Temporary emergency edit never reverted | Review baseline and GitOps audit |
+| Replicas increased yet traffic still errors | Service/EndpointSlice, readiness, NetworkPolicy, external LB, or app state | Trace request path end-to-end |
 
-### 13.1. Runbook nhanh theo thứ tự
+### 13.1. Quick sequential runbook
 
-**Bước 1 — Đúng context, HPA và target**
+**Step 1 — Right context, HPA, and target**
 
 ```bash
 kubectl config current-context
@@ -1221,14 +1221,14 @@ kubectl -n hpa-behavior-lab get hpa autoscale-web -o yaml
 kubectl -n hpa-behavior-lab get deployment autoscale-web -o yaml
 ```
 
-**Bước 2 — Metrics có sử dụng được không?**
+**Step 2 — Are metrics usable?**
 
 ```bash
 kubectl -n hpa-behavior-lab top pods -l app=autoscale-web
 kubectl -n hpa-behavior-lab describe hpa autoscale-web
 ```
 
-**Bước 3 — Desired và Ready có cách nhau không?**
+**Step 3 — Is there a gap between Desired and Ready?**
 
 ```bash
 kubectl -n hpa-behavior-lab get deployment autoscale-web
@@ -1237,150 +1237,150 @@ kubectl -n hpa-behavior-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-**Bước 4 — Tính lại giới hạn:**
+**Step 4 — Recompute bounds:**
 
-1. Metric current/target có đề xuất tăng hay giảm?
-2. Nhiều metric có giá trị đề xuất lớn hơn không?
-3. `minReplicas`/`maxReplicas` có cắt mục tiêu không?
-4. Lịch sử recommendation còn nằm trong `stabilizationWindowSeconds` không?
-5. Các scale events gần đây còn nằm trong `periodSeconds` không?
-6. `selectPolicy` chọn mức thay đổi lớn hay nhỏ, có bị `Disabled` không?
+1. Does current/target metric recommend scaling up or down?
+2. Does another metric recommend a higher replica count?
+3. Are `minReplicas`/`maxReplicas` clipping the target?
+4. Do older recommendations still sit inside `stabilizationWindowSeconds`?
+5. Do recent scale events still sit inside `periodSeconds`?
+6. Is `selectPolicy` picking the larger or smaller cap, or is it `Disabled`?
 
-**Bước 5 — Khi HPA đã yêu cầu replica phù hợp:** chuyển sang điều tra Deployment controller, scheduler, kubelet, CNI, readiness, Node autoscaler và endpoint serving.
+**Step 5 — Once HPA requests the right replicas:** investigate the Deployment controller, scheduler, kubelet, CNI, readiness, Node autoscaler, and endpoint serving.
 
-## 14. Quan sát, SLO và thiết kế guardrails
+## 14. Observability, SLOs, and guardrail design
 
-### 14.1. Metric cần theo dõi cùng replica count
+### 14.1. Metrics to plot alongside replica count
 
-Đừng chỉ vẽ một chart “Replicas” rồi kết luận HPA tốt. Nên ghép:
+Never plot only a "Replicas" graph and declare HPA healthy. Combine:
 
-- HPA current/desired replicas, scale events và conditions.
-- CPU utilization so với requests/target; custom/external metric source nếu có.
-- Pod Ready/Unavailable, Pending count, restart/OOM, time-to-ready.
-- Requests/s, latency p95/p99, error 5xx, queue depth hoặc work-in-progress.
-- Node capacity, scheduling latency và autoscaler provisioning time.
-- Chi phí Pod-minute/CPU-memory và tỷ lệ thời gian giữ capacity dư.
+- HPA current/desired replicas, scale events, and conditions.
+- CPU utilization vs. requests/targets; custom/external metric sources if present.
+- Ready/Unavailable Pods, Pending count, restarts/OOMs, time-to-ready.
+- Requests/s, p95/p99 latency, 5xx errors, queue depth or work-in-progress.
+- Node capacity, scheduling latency, and autoscaler provisioning duration.
+- Pod-minute / CPU-memory cost and time spent holding excess capacity.
 
-Một HPA có replica đẹp nhưng **p99 latency vẫn cao** có thể đã chọn sai metric hoặc startup quá chậm.
+An HPA with smooth replica graphs yet **high p99 latency** likely tracks the wrong metric or suffers from slow startup.
 
-### 14.2. KPI để đo flapping
+### 14.2. KPIs to measure flapping
 
-Một số tín hiệu:
+Useful indicators:
 
 ```text
-Scale events mỗi giờ
-Số lần đổi hướng up↔down trong 30 phút
-Replica-minutes sau khi traffic giảm
-Thời gian từ tải tăng → Pod Ready
-Tỷ lệ request lỗi trong rollout/scale down
-Queue wait time trong lúc scale up
-Số Pod vừa Ready đã bị xóa trong thời gian ngắn
+Scale events per hour
+Up↔down direction reversals per 30 minutes
+Idle replica-minutes after traffic drops
+Time from load rise → Pod Ready
+Request error rate during rollouts/scale-down
+Queue wait time during scale-up
+Pods terminated shortly after becoming Ready
 ```
 
-**Tối ưu giảm flapping không có nghĩa cấm scale hoàn toàn.** Cần cân bằng responsiveness với stability; nếu latency tăng mạnh trong peak, không nên giữ scale-up stabilization quá lâu để đổi lấy ít scale events hơn.
+**Minimizing flapping does not mean forbidding scaling.** Balance responsiveness against stability; if tail latency spikes during peaks, do not lengthen scale-up stabilization just to boast fewer scale events.
 
-### 14.3. Alert hữu ích
+### 14.3. Useful alerts
 
-- HPA `ScalingActive=False` kéo dài hoặc metric target `unknown`.
-- HPA `ScalingLimited=True` và latency/queue vượt ngưỡng.
-- `desiredReplicas` cao hơn `readyReplicas` liên tục.
-- Pod Pending vì thiếu resources/taints/PVC, không có node mới.
-- App 5xx tăng trong giai đoạn scale-down.
-- `scaleUp.selectPolicy: Disabled` tồn tại ngoài maintenance window.
-- GitOps reconcile liên tục sửa `spec.replicas` trái với HPA.
+- HPA `ScalingActive=False` persistently or metric target `<unknown>`.
+- HPA `ScalingLimited=True` while latency/queues breach thresholds.
+- `desiredReplicas` consistently above `readyReplicas`.
+- Pods Pending due to missing resources/taints/PVCs with no new nodes arriving.
+- App 5xx errors rising during scale-down windows.
+- `scaleUp.selectPolicy: Disabled` active outside a maintenance window.
+- GitOps sync repeatedly overwriting `spec.replicas` against HPA.
 
-Không dùng một threshold chung cho mọi ứng dụng. Alert phải theo SLO và error budget, tránh tạo nhiễu cảnh báo khi HPA chỉ đang làm đúng chính sách.
+Never apply a single generic threshold across every app. Align alerts to SLOs and error budgets to avoid noisy pages when HPA is merely following policy.
 
-### 14.4. Quy trình thay đổi production
+### 14.4. Production change workflow
 
-1. Chụp baseline HPA YAML, metrics, SLO, Pod startup time và scale events.
-2. Xác định mục tiêu: nhanh tăng hơn, ổn định giảm hơn hay giảm chi phí?
-3. Đề xuất **chỉ một hoặc vài thay đổi behavior có lý do**, ví dụ giảm `scaleDown` từ 600 xuống 300 giây.
-4. Test staging với traffic replay **có giới hạn**, đo cả SLO và chi phí.
-5. Canary tại workload/namespace nhỏ nếu tổ chức cho phép.
-6. Giám sát metric target và Pod Ready, tránh thay đổi HPA lẫn requests/limits đồng thời khi chưa có kế hoạch đo.
-7. Có phương án rollback YAML `behavior` qua GitOps, không thay đổi trực tiếp `replicas` rồi để drift.
-8. Ghi kết quả định lượng và cập nhật runbook.
+1. Capture baseline HPA YAML, metrics, SLOs, Pod startup time, and scale events.
+2. Clarify the objective: faster scale-up, smoother scale-down, or lower cost?
+3. Propose **one or a few reasoned behavior edits**, e.g., lowering `scaleDown` from 600s to 300s.
+4. Test in staging with **bounded** traffic replay, measuring both SLOs and cost.
+5. Canary in a small workload/namespace if policy allows.
+6. Monitor target metrics and Ready Pods; avoid changing HPA and requests/limits simultaneously without a measurement plan.
+7. Maintain YAML `behavior` rollback in GitOps instead of editing `replicas` directly and leaving drift.
+8. Record quantitative results and update runbooks.
 
-## 15. Tương tác với rollout, scale-to-zero và các cơ chế khác
+## 15. Interactions with rollouts, scale-to-zero, and other mechanisms
 
-### 15.1. Deployment rollout đồng thời scale
+### 15.1. Deployment rollout concurrent with scaling
 
-Khi rollout Deployment:
+During a Deployment rollout:
 
-- Có thể tồn tại Pod phiên bản cũ và mới trong thời gian chuyển giao.
-- `maxSurge`/`maxUnavailable` và HPA desired replicas cùng ảnh hưởng số Pod thực.
-- Pod mới có CPU startup khác Pod cũ; metric có thể khác biệt theo phiên bản.
-- Scheduler/quota có thể cần thêm capacity tạm thời cho rolling update.
+- Old and new Pod revisions coexist temporarily.
+- `maxSurge`/`maxUnavailable` and HPA desired replicas both affect total Pod count.
+- New Pods may exhibit different startup CPU profiles than old Pods.
+- Scheduler/quotas may need temporary headroom for the rolling update.
 
-Đừng kết luận `replicas=6` trong HPA nghĩa **chỉ có đúng 6 Pod tồn tại** ở mọi thời điểm rollout; Deployment strategy có thể tạo Pod dư tạm thời trong giới hạn rollout.
+Never assume `replicas=6` in HPA means **strictly 6 Pod objects exist** at every instant of a rollout; the Deployment strategy can add temporary surge Pods.
 
-### 15.2. HPA có scale-to-zero được không?
+### 15.2. Can HPA scale to zero?
 
-HPA CPU/resource metrics thông thường với `minReplicas` dương **không phải giải pháp scale-to-zero tùy ý**. Một số chế độ/phiên bản có khả năng scale-to-zero với feature gate/metric phù hợp, hoặc hệ thống event-driven bên ngoài cung cấp cơ chế này. Không tự đặt `minReplicas: 0` trong manifest CPU-only và giả định mọi cluster chấp nhận.
+Standard CPU/resource HPAs with positive `minReplicas` **are not an arbitrary scale-to-zero solution**. Some modes/versions support scale-to-zero with specific feature gates and object/external metrics, or external event-driven systems provide it. Do not put `minReplicas: 0` into a CPU-only manifest assuming every cluster accepts it.
 
-Nếu nghiệp vụ cần scale-to-zero, hãy kiểm tra **khả năng hỗ trợ chính thức của nền tảng**, metric kích hoạt từ zero, cold-start latency và cơ chế trả lời request khi không có Pod.
+If business needs require scale-to-zero, verify **official platform support**, zero-to-one wake-up signals, cold-start latency, and how requests are held/handled when zero Pods exist.
 
-### 15.3. Queue autoscaling khác CPU autoscaling
+### 15.3. Queue autoscaling differs from CPU autoscaling
 
-Một worker đợi message có thể **CPU thấp dù backlog lớn**; nhiều kết nối chờ I/O làm metric CPU không phản ánh tải. Khi đó có thể dùng custom/external metrics (ví dụ queue length per replica) hoặc giải pháp event-driven được tổ chức triển khai. `behavior` vẫn giới hạn tốc độ HPA khi policy có hiệu lực, nhưng **nó không biến CPU thành metric nghiệp vụ phù hợp**.
+A worker waiting on messages can show **low CPU despite a huge backlog**; many I/O-bound connections make CPU a poor proxy for load. In such cases, use custom/external metrics (such as queue length per replica) or an approved event-driven scaler. `behavior` still paces HPA once policies apply, yet **it cannot turn CPU into a suitable business metric**.
 
-### 15.4. StatefulSet, PDB và graceful termination
+### 15.4. StatefulSets, PDBs, and graceful termination
 
-Scale down một StatefulSet có thể xóa Pod theo thứ tự/chiến lược của controller, liên quan dữ liệu, PVC và cluster membership. Với hệ thống stateful, **tính an toàn của scale down** phụ thuộc giao thức ứng dụng/quorum, không chỉ HPA stabilization.
+Scaling down a StatefulSet deletes Pods according to controller ordering/policies, impacting data, PVCs, and cluster membership. For stateful systems, **scale-down safety** depends on application protocols and quorum—not just HPA stabilization.
 
-PDB có vai trò trong các **voluntary disruptions** thuộc phạm vi áp dụng, nhưng **không thể dựa vào PDB như bảo đảm ngăn mọi thay đổi do HPA/Deployment scaling**. Cần đọc semantics controller/ứng dụng, preStop/terminationGracePeriod, drain, và không đặt `scaleDown` mạnh chỉ vì có PDB.
+PDBs regulate **voluntary disruptions** within their scope, but **cannot be relied upon to block every HPA or Deployment replica reduction**. Inspect controller/application semantics, `preStop`/`terminationGracePeriodSeconds`, and draining rather than configuring aggressive `scaleDown` assuming a PDB will catch everything.
 
-## 16. Checklist cấu hình stabilization và scaling policy
+## 16. Stabilization and scaling policy configuration checklist
 
-1. **Chọn metric phản ánh nhu cầu thật:** CPU/memory hay custom/external phù hợp nghiệp vụ.
-2. **Đặt CPU requests đúng:** averageUtilization dựa trên requests, không phải CPU limit/node usage.
-3. **Xác nhận Metrics API/adapter khỏe:** không tối ưu behavior khi `TARGETS: unknown`.
-4. **Hiểu `minReplicas`/`maxReplicas`:** là ranh giới HPA, không cấp thêm node tự động.
-5. **Đặt scale-up theo SLO:** có thể nhanh với window 0, nhưng cân nhắc startup time/node capacity.
-6. **Đặt scale-down theo chi phí và ổn định:** giữ recommendation cao trong window khi workload có spike.
-7. **Không nhầm stabilization với cooldown:** window xét lịch sử khuyến nghị, không là timer cố định sau mỗi scale.
-8. **Tính đúng Pods/Percent:** giám sát scale events trong `periodSeconds`, không xem limit như target replica.
-9. **Diễn giải `Max`/`Min` theo hướng:** Max thay đổi mạnh hơn, Min thay đổi nhỏ hơn.
-10. **Audit `Disabled`:** phải có mục đích, owner, hạn sử dụng và alert nếu quên bật lại.
-11. **Xem mọi metric của HPA:** một metric lỗi có thể ngăn downscale dù CPU thấp.
-12. **Đọc conditions và Events:** `AbleToScale`, `ScalingActive`, `ScalingLimited` và reason/message.
-13. **Phân biệt desired và Ready:** Pod có thể Pending vì CPU/quota/PVC/taints trước khi phục vụ.
-14. **Đo time-to-ready:** chuẩn bị image/cache, startupProbe và readinessProbe hợp lý.
-15. **Tránh tranh chấp GitOps/HPA:** chỉ một nguồn kiểm soát `Deployment.spec.replicas` theo thiết kế.
-16. **Review phối hợp HPA/VPA:** thay CPU requests làm đổi mẫu số của utilization.
-17. **Đo flapping và SLO:** scale events, p99 latency, 5xx, queue wait, Pod-minute costs.
-18. **Test cả tăng và giảm:** tải cao có hạn, dừng tải, quan sát đủ window và rate periods.
-19. **Không dùng thử nghiệm gây gián đoạn:** lab namespace riêng, giới hạn CPU/replica/thời gian, không đụng production.
-20. **Có rollback và runbook:** lưu manifest behavior baseline, CI review, GitOps audit và đầu mối SRE.
+1. **Pick a metric reflecting real demand:** CPU/memory or business-aligned custom/external metrics.
+2. **Set accurate CPU requests:** `averageUtilization` divides by requests, not CPU limits or node capacity.
+3. **Verify healthy Metrics API/adapters:** do not tune `behavior` while `TARGETS` shows `unknown`.
+4. **Understand `minReplicas`/`maxReplicas`:** they bound HPA decisions, without auto-provisioning nodes.
+5. **Tune scale-up to SLOs:** a `0` window allows fast response, subject to startup time and node capacity.
+6. **Tune scale-down to cost and stability:** retain higher recommendations in the window for spiky workloads.
+7. **Do not confuse stabilization with cooldowns:** the window looks at recommendation history, not a fixed timer after each scale.
+8. **Compute `Pods`/`Percent` accurately:** watch scale events within `periodSeconds` and treat policies as caps, not targets.
+9. **Interpret `Max`/`Min` per direction:** `Max` allows larger changes, `Min` allows smaller changes.
+10. **Audit `Disabled`:** require a purpose, owner, expiry, and alerts if left disabled.
+11. **Inspect all HPA metrics:** one failing metric can block downscaling even when CPU is low.
+12. **Read conditions and Events:** `AbleToScale`, `ScalingActive`, `ScalingLimited`, and `reason`/`message`.
+13. **Separate desired from Ready:** Pods can sit Pending on CPU/quotas/PVCs/taints before serving.
+14. **Measure time-to-ready:** optimize images/caches, `startupProbe`, and `readinessProbe`.
+15. **Avoid GitOps/HPA conflicts:** ensure a single owner controls `Deployment.spec.replicas` by design.
+16. **Review HPA/VPA coordination:** changing CPU requests alters the utilization denominator.
+17. **Measure flapping and SLOs:** scale events, p99 latency, 5xx rates, queue wait, Pod-minute costs.
+18. **Test both scale-up and scale-down:** bounded load, stop load, observe full windows and rate periods.
+19. **Avoid disruptive experiments:** isolated lab namespace, bounded CPU/replicas/duration, never touch production.
+20. **Maintain rollbacks and runbooks:** keep baseline behavior YAML, CI reviews, GitOps audits, and SRE contacts.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. HPA điều chỉnh trực tiếp những gì, và vì sao nó không thay scheduler hoặc node autoscaler?
-2. Viết công thức `desiredReplicas` cơ bản từ current/target metric; với 4 Pod, current CPU utilization 120% và target 60%, khuyến nghị bao nhiêu?
-3. `averageUtilization: 60` được tính so với CPU request, CPU limit hay tổng CPU node?
-4. Vì sao Pod không khai báo CPU requests phù hợp có thể làm HPA CPU không tính được replica?
-5. `behavior.scaleUp` và `behavior.scaleDown` có bắt buộc dùng cùng stabilization window không?
-6. Scale-down stabilization window thường chọn **min hay max** recommendation trong lịch sử? Vì sao?
-7. Scale-up stabilization window dương thường chọn **min hay max** recommendation trong lịch sử?
-8. Vì sao `stabilizationWindowSeconds: 300` không đồng nghĩa “sau 300 giây giảm đúng một Pod”?
-9. `type: Pods, value: 2, periodSeconds: 60` có nghĩa gì?
-10. `type: Percent, value: 50` khác `Pods: 2` ra sao khi current replicas tăng từ 4 lên 12?
-11. `selectPolicy: Max` trong `scaleDown` có nghĩa giảm nhanh hơn hay chậm hơn `Min`?
-12. Với 8 replica, policy giảm `Pods 1/60s` và `Percent 25/60s`, `selectPolicy: Min`, số Pod có thể giảm tối đa ở lần thay đổi đơn giản là bao nhiêu?
-13. Khi metric đề xuất 8 Pod nhưng `maxReplicas: 6`, HPA có được yêu cầu 8 không?
-14. Nếu `scaleUp.selectPolicy: Disabled` nhưng traffic tăng gấp đôi, rủi ro gì xảy ra?
-15. Nếu HPA có nhiều metric và một metric lỗi trong khi CPU đề xuất giảm, HPA có thể xử lý thế nào?
-16. Tại sao CPU `kubectl top` ở một thời điểm không nhất thiết giống metric HPA đã dùng?
-17. HPA `desiredReplicas=10`, Deployment chỉ có 6 Pod Ready: cần kiểm tra những lớp nào?
-18. Vì sao liveness/readiness/startup probes có liên quan tới autoscaling dù không nằm trong HPA manifest?
-19. GitOps liên tục apply `Deployment.spec.replicas: 2` khi HPA đang yêu cầu 6 có thể gây hiện tượng gì?
-20. Vì sao VPA tự chỉnh CPU requests có thể ảnh hưởng HPA dựa trên averageUtilization?
-21. Sau khi dừng tải, CPU thấp nhưng replica không giảm ngay: hãy nêu ít nhất bốn nguyên nhân hợp lệ.
-22. NetworkPolicy default-deny có thể khiến lab tạo tải báo lỗi dù HPA/metrics bình thường không?
-23. Có thể dùng `scaleDown.stabilizationWindowSeconds: 0` để tối ưu chi phí mà không đo SLO không? Vì sao?
-24. Cần những chỉ số nào để kết luận thay đổi behavior vừa giảm flapping vừa không làm xấu trải nghiệm người dùng?
+1. What does HPA modify directly, and why does it not replace the scheduler or node autoscaler?
+2. Write the basic `desiredReplicas` formula from current/target metrics; with 4 Pods, current CPU utilization 120%, and target 60%, what is recommended?
+3. Is `averageUtilization: 60` evaluated against CPU request, CPU limit, or total node CPU?
+4. Why can omitting proper CPU requests on Pods break CPU HPA calculations?
+5. Must `behavior.scaleUp` and `behavior.scaleDown` use the same stabilization window?
+6. Does the scale-down stabilization window normally pick the **min or max** recommendation in history? Why?
+7. Does a positive scale-up stabilization window normally pick the **min or max** recommendation in history?
+8. Why does `stabilizationWindowSeconds: 300` not mean "after 300 seconds delete exactly one Pod"?
+9. What does `type: Pods, value: 2, periodSeconds: 60` mean?
+10. How does `type: Percent, value: 50` compare to `Pods: 2` when current replicas grow from 4 to 12?
+11. Does `selectPolicy: Max` inside `scaleDown` scale down faster or slower than `Min`?
+12. With 8 replicas, scale-down policies `Pods 1/60s` and `Percent 25/60s`, and `selectPolicy: Min`, how many Pods can be removed at most in a simple step?
+13. If metrics recommend 8 Pods yet `maxReplicas: 6`, can HPA request 8?
+14. If `scaleUp.selectPolicy: Disabled` while traffic doubles, what risk arises?
+15. If an HPA has multiple metrics and one errors while CPU recommends scaling down, how might HPA react?
+16. Why might `kubectl top` CPU at one instant differ from the metric HPA evaluated?
+17. HPA `desiredReplicas=10`, yet the Deployment has only 6 Ready Pods: which layers need checking?
+18. Why do liveness/readiness/startup probes matter to autoscaling even though they are not inside the HPA manifest?
+19. What happens if GitOps repeatedly applies `Deployment.spec.replicas: 2` while HPA requests 6?
+20. Why can VPA automatically tuning CPU requests affect an `averageUtilization` HPA?
+21. After stopping load, CPU drops yet replicas do not shrink immediately: list at least four valid reasons.
+22. Can a default-deny NetworkPolicy break a load-generator lab even when HPA and metrics work fine?
+23. Can you set `scaleDown.stabilizationWindowSeconds: 0` solely to save cost without measuring SLOs? Why or why not?
+24. Which metrics verify that a behavior change both reduced flapping and preserved user experience?
 
-**Gợi ý đáp án:** (1) HPA đổi số replica trên scale subresource, scheduler chọn node, node autoscaler quản lý node. (2) `ceil(4×120/60)=8`. (3) CPU request. (4) Không tính được phần trăm CPU so với request. (5) Không; hai hướng cấu hình độc lập. (6) Max, để tránh giảm ngay sau spike. (7) Min, để tránh tăng từ spike ngắn. (8) Window xét lịch sử recommendation; scaling còn phụ thuộc metric, rate events và min/max. (9) Giới hạn thay đổi 2 Pod trong khoảng xét 60 giây theo chính sách. (10) Percent thay đổi cùng quy mô replica; Pods cố định. (11) Giảm nhanh hơn. (12) Tối đa khoảng một Pod, nếu không có scale event gần đây và stabilization cho phép giảm. (13) Không, bị cap ở maxReplicas. (14) Thiếu capacity/latency/backlog, vì HPA không tăng. (15) Có thể chặn downscale vì thiếu metric. (16) Metric windows/tập Pod/reconcile/thiếu metric khác nhau. (17) Pod Pending, quota, node, scheduler, image, readiness và rollout. (18) Chúng ảnh hưởng thời điểm Pod phục vụ và cách HPA xử lý Pod mới. (19) Replica drift/oscillation giữa hai nguồn. (20) Request là mẫu số tính CPU utilization. (21) Window, rate limit, minReplicas, metric khác, missing metrics, Disabled, reconcile delay. (22) Có, nếu DNS/TCP bị policy chặn. (23) Không; dễ flapping và ảnh hưởng request. (24) Scale events, Pod Ready, p95/p99 latency, 5xx, queue depth và chi phí.
+**Answer hints:** (1) HPA updates replica counts on the scale subresource; scheduler picks nodes; node autoscaler manages nodes. (2) `ceil(4×120/60)=8`. (3) CPU request. (4) Cannot calculate CPU percentage relative to request. (5) No; both directions configure independently. (6) Max, to avoid dropping right after a spike. (7) Min, to avoid reacting to brief upward spikes. (8) Window scans recommendation history; scaling also depends on metrics, rate events, and min/max. (9) Caps change to 2 Pods over a 60-second policy lookback. (10) Percent scales with replica count; Pods stays fixed. (11) Scales down faster. (12) At most about one Pod, assuming no recent scale events and stabilization allows downscaling. (13) No, capped at `maxReplicas`. (14) Capacity shortfall, latency, and backlogs since HPA cannot scale up. (15) May block downscaling due to missing metric data. (16) Different metric windows, Pod sets, reconcile timing, and missing-metric logic. (17) Pending Pods, quotas, nodes, scheduler, images, readiness, and rollouts. (18) They govern when Pods serve traffic and how HPA treats new Pods. (19) Replica drift/oscillation between two controllers. (20) Request is the denominator of CPU utilization. (21) Stabilization window, rate limits, `minReplicas`, another metric, missing metrics, `Disabled`, reconcile lag. (22) Yes, if DNS/TCP is blocked by policy. (23) No; risks flapping and dropped requests. (24) Scale events, Ready Pods, p95/p99 latency, 5xx rates, queue depth, and cost.
 
-**Ghi nhớ:** **HPA stabilization window và scaling policies giải quyết hai vấn đề khác nhau.** `stabilizationWindowSeconds` xem **lịch sử khuyến nghị replica** để tránh phản ứng với biến động nhất thời: scale down thường giữ khuyến nghị **cao nhất**, scale up có window dương thường giữ khuyến nghị **thấp nhất**. `policies` cùng `periodSeconds` giới hạn **tốc độ tăng/giảm**, với `selectPolicy: Max` thay đổi mạnh hơn, `Min` thay đổi chậm hơn và `Disabled` khóa một hướng. Kết quả thực tế còn phụ thuộc **metric, CPU requests, min/max, Pod readiness, node capacity và controller sync**. Hãy kiểm chứng bằng **tải có thời hạn, HPA conditions/Events, số Pod Ready, SLO và chi phí**, rồi thay đổi qua quy trình có thể rollback.
+**Key takeaway:** **HPA stabilization windows and scaling policies solve two separate problems.** `stabilizationWindowSeconds` evaluates **replica recommendation history** to filter transient swings: scale-down typically picks the **highest** recent recommendation, while a positive scale-up window picks the **lowest**. `policies` with `periodSeconds` cap **scale-up/scale-down speed**, where `selectPolicy: Max` allows larger changes, `Min` allows smaller changes, and `Disabled` locks a direction. Actual outcomes also depend on **metrics, CPU requests, min/max bounds, Pod readiness, node capacity, and controller sync**. Validate with **bounded load, HPA conditions/Events, Ready Pod counts, SLOs, and cost**, and apply changes through a rollback-ready workflow.

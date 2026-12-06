@@ -1,46 +1,46 @@
-# DataSource UNPOOLED, POOLED, JNDI và nguồn kết nối bên ngoài
+# DataSource UNPOOLED, POOLED, JNDI, and External Connection Sources
 
-## 1. DataSource nằm ở đâu trong MyBatis?
+## 1. Where Does DataSource Sit in MyBatis?
 
-Trong module **MYBATIS**, ứng dụng Java chủ động viết SQL và dùng Mapper, SqlSession, resultMap, SQL động hoặc TypeHandler để thực thi và ánh xạ dữ liệu. Trước khi một câu SQL tới cơ sở dữ liệu, MyBatis cần lấy được một kết nối JDBC. `DataSource` là đầu mối cung cấp kết nối đó.
+In the **MYBATIS** module, Java applications write SQL explicitly and use Mappers, SqlSession, resultMap, dynamic SQL, or TypeHandlers to execute and map data. Before an SQL statement reaches the database, MyBatis must obtain a JDBC connection. `DataSource` is the entry point providing that connection.
 
-Bài học thuộc chương **Cấu hình**, tập trung vào bốn cách cung cấp nguồn kết nối:
+This lesson belongs to the **Configuration** chapter and focuses on four ways of supplying a connection source:
 
-- `UNPOOLED`: tạo kết nối mà không dùng pool của MyBatis.
-- `POOLED`: dùng pool kết nối tích hợp trong MyBatis.
-- `JNDI`: tra cứu DataSource đã được môi trường đăng ký.
-- DataSource bên ngoài được truyền vào MyBatis, chẳng hạn một pool do ứng dụng hoặc Spring quản lý.
+- `UNPOOLED`: creates connections without using a MyBatis pool.
+- `POOLED`: uses MyBatis's built-in connection pool.
+- `JNDI`: looks up a DataSource already registered by the runtime environment.
+- External DataSource passed into MyBatis, such as a pool managed by the application or Spring.
 
-Lựa chọn này ảnh hưởng đến độ trễ tạo kết nối, giới hạn tài nguyên, hành vi khi tải tăng, việc giải phóng kết nối và trách nhiệm khi dừng ứng dụng. Nó cũng cần phối hợp đúng với giao dịch, batch, kiểm thử và vận hành.
+This choice affects connection acquisition latency, resource limits, behavior under rising load, connection release, and shutdown responsibilities. It must also coordinate properly with transactions, batching, testing, and operations.
 
-Sau bài học, bạn cần xác định được **ai tạo DataSource, ai mượn kết nối, ai quản lý giao dịch và ai đóng tài nguyên** trong từng phương án.
+After this lesson, you should be able to identify **who creates the DataSource, who borrows connections, who manages transactions, and who closes resources** under each option.
 
-## 2. Phân biệt DataSource, Connection, SqlSession và giao dịch
+## 2. Distinguishing DataSource, Connection, SqlSession, and Transactions
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng gọi Mapper] --> B[SqlSession và Executor]
-    B --> C[Cơ chế quản lý giao dịch]
+    A[Application calls Mapper] --> B[SqlSession and Executor]
+    B --> C[Transaction management mechanism]
     C --> D[DataSource]
-    D --> E[Connection JDBC]
-    E --> F[Cơ sở dữ liệu]
+    D --> E[JDBC Connection]
+    E --> F[Database]
 ```
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary Responsibility |
 | --- | --- |
-| DataSource | Cấp phát kết nối theo cách triển khai của nó |
-| Connection | Thực hiện thao tác JDBC trên một kết nối được cấp |
-| SqlSession | Phối hợp thực thi các thao tác MyBatis trong phạm vi công việc |
-| Transaction manager/cơ chế giao dịch | Phối hợp commit, rollback và vòng đời giao dịch |
-| Connection pool | Giữ, cho mượn, nhận lại và quản lý tập kết nối để tái sử dụng |
+| DataSource | Supplies connections according to its implementation |
+| Connection | Executes JDBC operations over a supplied connection |
+| SqlSession | Coordinates execution of MyBatis operations within a unit of work |
+| Transaction manager / transaction mechanism | Coordinates commit, rollback, and transaction lifecycle |
+| Connection pool | Holds, lends, reclaims, and manages a set of connections for reuse |
 
-Một DataSource có thể có pool hoặc không có pool. JNDI là cơ chế tìm đối tượng theo tên, không phải tên của một thuật toán pool. Một factory MyBatis có thể dùng DataSource do nó được cấu hình tạo ra hoặc DataSource đã tồn tại từ bên ngoài.
+A DataSource may or may not be pooled. JNDI is a mechanism for looking up objects by name, not the name of a pooling algorithm. A MyBatis factory can use a DataSource it was configured to create or an existing DataSource supplied from outside.
 
-Gọi `openSession()` cũng không nên được hiểu là chắc chắn lập tức tạo một kết nối vật lý mới. Tùy đường thực thi và cơ chế tích hợp, kết nối có thể chỉ được lấy khi công việc thực sự cần truy cập cơ sở dữ liệu.
+Calling `openSession()` should also not be interpreted as guaranteeing immediate creation of a new physical connection. Depending on the execution path and integration mechanism, a connection may only be acquired when work actually needs database access.
 
-## 3. Cấu hình DataSource trong môi trường MyBatis
+## 3. Configuring DataSource in a MyBatis Environment
 
-Trong cấu hình MyBatis core, DataSource nằm trong một Environment, cùng với transaction manager:
+In MyBatis core configuration, DataSource resides inside an Environment alongside a transaction manager:
 
 ```xml
 <environments default="learning">
@@ -56,33 +56,33 @@ Trong cấu hình MyBatis core, DataSource nằm trong một Environment, cùng 
 </environments>
 ```
 
-Đoạn trên là một phần của tài liệu `<configuration>` hợp lệ. Các giá trị `${db...}` phải được cấp qua cơ chế properties phù hợp khi khởi tạo. Không đặt mật khẩu thật vào kho mã chỉ để hoàn thành cấu hình.
+The snippet above is part of a valid `<configuration>` document. `${db...}` values must be supplied via an appropriate properties mechanism at initialization. Never put real passwords into the codebase just to complete a configuration.
 
-Hai dòng có vai trò độc lập:
-
-```text
-transactionManager → cách phối hợp giao dịch
-DataSource         → cách cung cấp kết nối
-```
-
-Dùng pool không tự quyết định ranh giới commit/rollback. Dùng DataSource do container cung cấp cũng không tự chứng minh một giao dịch phân tán đã được cấu hình đúng.
-
-Đối với các ví dụ truy vấn kiểm tra trong bài, giả định cơ sở dữ liệu là PostgreSQL. Với hệ quản trị khác, chọn driver, URL và câu lệnh kiểm tra tương ứng.
-
-## 4. UNPOOLED — kết nối không được giữ trong pool của MyBatis
-
-### 4.1. Cơ chế hoạt động
-
-Với `UNPOOLED`, MyBatis dùng DataSource không có cơ chế giữ tập kết nối để cho nhiều công việc mượn lại. Khi cần cấp một kết nối mới theo cách dùng thông thường, DataSource tạo kết nối thông qua JDBC driver; đóng kết nối không trả nó vào một pool của MyBatis.
+The two lines have independent roles:
 
 ```text
-Công việc A → lấy kết nối → dùng → đóng
-Công việc B → lấy kết nối → dùng → đóng
+transactionManager → how transactions are coordinated
+DataSource         → how connections are provided
 ```
 
-Trong cùng một phiên/giao dịch đã lấy kết nối, nhiều câu SQL vẫn có thể dùng kết nối đó. `UNPOOLED` không có nghĩa mỗi câu SQL trong cùng giao dịch bắt buộc mở một kết nối vật lý riêng.
+Using a pool does not determine commit/rollback boundaries. Using a container-provided DataSource also does not prove a distributed transaction is configured properly.
 
-### 4.2. Cấu hình mẫu
+For the verification query examples in this lesson, PostgreSQL is assumed as the database. For another DBMS, choose the corresponding driver, URL, and probe query.
+
+## 4. UNPOOLED — Connections Not Held in a MyBatis Pool
+
+### 4.1. How It Works
+
+With `UNPOOLED`, MyBatis uses a DataSource without a mechanism to retain a set of connections for reuse across tasks. When a new connection is needed in normal usage, the DataSource creates one via the JDBC driver; closing the connection does not return it to a MyBatis pool.
+
+```text
+Task A → acquire connection → use → close
+Task B → acquire connection → use → close
+```
+
+Within the same session/transaction that has acquired a connection, multiple SQL statements can still share that connection. `UNPOOLED` does not mean every SQL statement in the same transaction necessarily opens a separate physical connection.
+
+### 4.2. Sample Configuration
 
 ```xml
 <dataSource type="UNPOOLED">
@@ -93,37 +93,37 @@ Trong cùng một phiên/giao dịch đã lấy kết nối, nhiều câu SQL v�
 </dataSource>
 ```
 
-JDBC driver phải có trên runtime classpath. Thay `type` không tự tải driver hoặc tạo cơ sở dữ liệu.
+The JDBC driver must be on the runtime classpath. Changing `type` does not download drivers or create databases.
 
-### 4.3. Phạm vi sử dụng dễ hiểu
+### 4.3. Understandable Use Cases
 
-UNPOOLED thuận tiện cho chương trình học ngắn, công cụ dòng lệnh chạy ít thao tác hoặc bài thử muốn tránh thêm vòng đời pool. Cần đánh giá chi phí thiết lập kết nối trước khi dùng với tải lớn.
+UNPOOLED is convenient for short learning programs, CLI tools running few operations, or experiments avoiding pool lifecycle complexity. Evaluate connection-establishment overhead before using it under heavy load.
 
-Mỗi lần tạo kết nối có thể bao gồm thiết lập mạng, xác thực và khởi tạo trạng thái phiên cơ sở dữ liệu. Với nhiều công việc ngắn lặp lại, chi phí này có thể chiếm phần đáng kể của thời gian xử lý.
+Each connection creation may involve network setup, authentication, and database session initialization. With many short, repeated tasks, this cost can account for a significant share of processing time.
 
-UNPOOLED cũng không có hàng chờ giới hạn kết nối giống một pool. Ứng dụng mở nhiều kết nối đồng thời vẫn có thể chạm giới hạn của cơ sở dữ liệu. Nếu không có pool, khả năng điều tiết tải phải được xem xét ở các tầng liên quan.
+UNPOOLED also lacks a pool's connection-limiting queue. An application opening many concurrent connections can still hit database connection limits. Without a pool, load throttling must be addressed at the relevant layers.
 
-## 5. POOLED — pool tích hợp của MyBatis
+## 5. POOLED — MyBatis's Built-In Pool
 
-### 5.1. Cơ chế mượn và trả
+### 5.1. Borrowing and Returning Mechanism
 
-Với `POOLED`, DataSource duy trì các kết nối để tái sử dụng. Công việc mượn một kết nối logic, thực thi SQL rồi trả lại theo cơ chế pool.
+With `POOLED`, the DataSource maintains connections for reuse. Tasks borrow a logical connection, execute SQL, and return it according to the pool's mechanism.
 
 ```mermaid
 flowchart LR
-    A[Công việc A] --> P[Pool]
-    B[Công việc B] --> P
-    C[Công việc C] --> P
-    P --> D[Kết nối vật lý 1]
-    P --> E[Kết nối vật lý 2]
-    P --> F[Kết nối vật lý khác trong giới hạn]
+    A[Task A] --> P[Pool]
+    B[Task B] --> P
+    C[Task C] --> P
+    P --> D[Physical connection 1]
+    P --> E[Physical connection 2]
+    P --> F[Additional physical connections within limit]
 ```
 
-Khi caller đóng kết nối đang mượn, pool có thể nhận lại kết nối vật lý thay vì đóng ngay nó. Kết nối vật lý vẫn có thể bị loại bỏ khi không còn hợp lệ, khi pool thay đổi trạng thái hoặc khi pool bị đóng.
+When the caller closes a borrowed connection, the pool can reclaim the physical connection rather than closing it immediately. A physical connection can still be discarded if it becomes invalid, when pool state changes, or when the pool is shut down.
 
-Có pool không loại bỏ yêu cầu đóng SqlSession. Phiên chưa được giải phóng đúng cách có thể giữ kết nối ở trạng thái đang mượn, làm công việc khác phải chờ.
+Having a pool does not remove the requirement to close SqlSessions. Unreleased sessions can keep connections in a borrowed state, forcing other tasks to wait.
 
-### 5.2. Cấu hình mẫu cho bài lab
+### 5.2. Sample Configuration for Lab Exercises
 
 ```xml
 <dataSource type="POOLED">
@@ -140,25 +140,25 @@ Có pool không loại bỏ yêu cầu đóng SqlSession. Phiên chưa được 
 </dataSource>
 ```
 
-Các số trên chỉ tạo một cấu hình minh họa để thí nghiệm, không phải giá trị khuyến nghị cho production. Cần chọn theo tải, số instance, thời gian giữ kết nối và giới hạn cơ sở dữ liệu.
+These numbers form an illustrative configuration for experimentation, not recommended production values. Tune according to load, instance count, connection hold duration, and database limits.
 
-### 5.3. Ý nghĩa các thuộc tính
+### 5.3. Meaning of Properties
 
-| Thuộc tính | Ý nghĩa sử dụng |
+| Property | Usage Meaning |
 | --- | --- |
-| `poolMaximumActiveConnections` | Giới hạn kết nối đang được pool cho mượn |
-| `poolMaximumIdleConnections` | Giới hạn kết nối nhàn rỗi được giữ để tái sử dụng |
-| `poolMaximumCheckoutTime` | Ngưỡng thời gian checkout liên quan đến cơ chế xử lý kết nối bị giữ quá lâu của pool |
-| `poolTimeToWait` | Khoảng chờ của pool trong đường chờ cấp kết nối, tính bằng mili giây |
-| `poolPingEnabled` | Bật kiểm tra kết nối bằng ping theo cơ chế pool |
-| `poolPingQuery` | SQL dùng cho ping khi cơ chế này hoạt động |
-| `poolPingConnectionsNotUsedFor` | Ngưỡng không sử dụng liên quan đến điều kiện ping, tính bằng mili giây |
+| `poolMaximumActiveConnections` | Limit on connections actively lent out by the pool |
+| `poolMaximumIdleConnections` | Limit on idle connections retained for reuse |
+| `poolMaximumCheckoutTime` | Checkout duration threshold related to the pool's handling of connections held too long |
+| `poolTimeToWait` | Pool wait interval on the connection-acquisition wait path, in milliseconds |
+| `poolPingEnabled` | Enables connection validation via ping under the pool's mechanism |
+| `poolPingQuery` | SQL used for ping when that mechanism is active |
+| `poolPingConnectionsNotUsedFor` | Unused-duration threshold triggering ping checks, in milliseconds |
 
-Không đồng nhất `poolTimeToWait` với một cam kết rằng toàn bộ lời gọi ứng dụng chắc chắn thất bại sau đúng khoảng thời gian đó. Cũng không xem `poolMaximumCheckoutTime` như timeout câu SQL hoặc thời hạn giao dịch nghiệp vụ. Cần đọc và kiểm chứng hành vi cụ thể của pool đang dùng khi thiết kế giới hạn thời gian.
+Do not equate `poolTimeToWait` with a guarantee that the entire application call will definitely fail after that exact duration. Also do not treat `poolMaximumCheckoutTime` as an SQL statement timeout or business transaction deadline. Read and verify the exact behavior of the pool in use when designing time limits.
 
-### 5.4. Ping kết nối
+### 5.4. Connection Pinging
 
-Đối với PostgreSQL, một đoạn cấu hình minh họa khi bật ping:
+For PostgreSQL, an illustrative snippet when ping is enabled:
 
 ```xml
 <property name="poolPingEnabled" value="true"/>
@@ -166,32 +166,32 @@ Không đồng nhất `poolTimeToWait` với một cam kết rằng toàn bộ l
 <property name="poolPingConnectionsNotUsedFor" value="60000"/>
 ```
 
-Câu ping phải hợp lệ với hệ quản trị và quyền của tài khoản. Kiểm tra kết nối có chi phí; không mặc định ping càng thường xuyên càng tốt.
+The ping query must be valid for the DBMS and account permissions. Connection validation has overhead; do not assume pinging as often as possible is always better.
 
-Ping cũng không chứng minh truy vấn nghiệp vụ sẽ hoàn tất. Sau một lần kiểm tra hợp lệ, kết nối hoặc cơ sở dữ liệu vẫn có thể gặp sự cố ở thời điểm thực thi tiếp theo.
+Pinging also does not prove a business query will succeed. Even after a valid check, the connection or database can still fail at the next execution step.
 
-### 5.5. Khi kết nối bị giữ quá lâu
+### 5.5. When Connections Are Held Too Long
 
-Một giao dịch dài có thể giữ kết nối trong suốt quá trình thực hiện công việc. Nếu service gọi thêm API mạng chậm hoặc chờ thao tác người dùng trong phạm vi đó, pool có thể bị chiếm dụng dù SQL riêng lẻ chạy nhanh.
+A long transaction can hold a connection throughout its work. If a service calls slow network APIs or waits for user interaction within that scope, the pool can be exhausted even when individual SQL queries run fast.
 
-Cần rút gọn phạm vi giao dịch theo yêu cầu nhất quán, kiểm tra các nhánh ngoại lệ và bảo đảm đóng tài nguyên. Tăng số kết nối chỉ giúp khi thiếu năng lực cấp kết nối là vấn đề thực, không sửa được mọi rò rỉ hoặc truy vấn chậm.
+Shorten transaction scopes according to consistency requirements, audit exception branches, and ensure resources are closed. Increasing connection count only helps when connection capacity is the true bottleneck—it does not fix leaks or slow queries.
 
-## 6. JNDI — lấy DataSource đã được môi trường đăng ký
+## 6. JNDI — Acquiring an Environment-Registered DataSource
 
-### 6.1. JNDI giải quyết việc tìm nguồn kết nối
+### 6.1. JNDI Solves Connection Source Discovery
 
-Trong một số môi trường container hoặc application server, DataSource được tạo và đăng ký dưới một tên JNDI. MyBatis tra cứu tên đó thay vì tự dựng DataSource từ driver, URL và mật khẩu trong cấu hình của mình.
+In some container or application server environments, a DataSource is created and registered under a JNDI name. MyBatis looks up that name instead of constructing a DataSource from driver, URL, and password in its own configuration.
 
 ```text
-Container tạo và quản lý DataSource
-    → đăng ký tên JNDI
+Container creates and manages DataSource
+    → registers JNDI name
         → MyBatis lookup
-            → sử dụng DataSource đã có
+            → uses existing DataSource
 ```
 
-DataSource được tra cứu có thể là một pool do container quản lý. `type="JNDI"` không tự tạo pool mới và không nói lên kích thước pool đó.
+The looked-up DataSource may itself be a container-managed pool. `type="JNDI"` does not create a new pool and says nothing about that pool's size.
 
-### 6.2. Ví dụ cấu hình
+### 6.2. Configuration Example
 
 ```xml
 <environments default="container">
@@ -205,17 +205,17 @@ DataSource được tra cứu có thể là một pool do container quản lý. 
 </environments>
 ```
 
-Tên `java:comp/env/jdbc/LearningDB` là ví dụ; môi trường triển khai phải thực sự đăng ký tài nguyên tương ứng. Thuộc tính của MyBatis JNDI DataSourceFactory dùng tên `data_source`, không phải tùy ý đổi thành `name` hoặc `url`.
+`java:comp/env/jdbc/LearningDB` is an example; the deployment environment must actually register the corresponding resource. MyBatis's JNDI DataSourceFactory property is named `data_source`; do not arbitrarily rename it to `name` or `url`.
 
-Tùy naming context, cấu hình có thể cần `initial_context` hoặc các thuộc tính môi trường JNDI. Các giá trị phải theo hợp đồng của container, không sao chép tên từ máy khác rồi giả định chúng tồn tại.
+Depending on the naming context, configuration may require `initial_context` or JNDI environment properties. Values must follow the container's contract; do not copy names from another machine assuming they exist.
 
-### 6.3. Vì sao ví dụ dùng JDBC transaction manager?
+### 6.3. Why Does the Example Use the JDBC Transaction Manager?
 
-Việc container cấp DataSource không tự đồng nghĩa mọi thao tác đang tham gia JTA hoặc giao dịch phân tán. Ví dụ trên mô tả trường hợp ứng dụng vẫn quản lý giao dịch JDBC cục bộ trên nguồn kết nối được tra cứu.
+Container-supplied DataSources do not automatically mean all operations participate in JTA or distributed transactions. The example above illustrates a case where the application still manages local JDBC transactions over the looked-up connection source.
 
-Nếu môi trường thực sự quản lý giao dịch bên ngoài, cần cấu hình cơ chế giao dịch tương ứng. Với MyBatis core, `MANAGED` là một lựa chọn dành cho tình huống giao dịch được bên ngoài quản lý; các quyết định về commit/rollback không còn giống ví dụ JDBC trực tiếp.
+If the environment genuinely manages transactions externally, configure the corresponding transaction mechanism. In MyBatis core, `MANAGED` is an option for externally managed transaction scenarios; commit/rollback decisions no longer work like the direct JDBC example.
 
-Một thiết lập có thể xuất hiện khi hợp đồng container yêu cầu không để MyBatis đóng kết nối:
+A setting that may appear when the container contract requires MyBatis not to close connections:
 
 ```xml
 <transactionManager type="MANAGED">
@@ -223,27 +223,27 @@ Một thiết lập có thể xuất hiện khi hợp đồng container yêu c�
 </transactionManager>
 ```
 
-Chỉ dùng thiết lập đó khi hiểu bên nào sẽ giải phóng kết nối. Không dùng `closeConnection=false` như một cách chung để “tối ưu” vì nó có thể làm mất trách nhiệm giải phóng tài nguyên trong mô hình khác.
+Use that setting only when you know which party will release the connection. Do not use `closeConnection=false` as a general "optimization," because it can break resource-release responsibility in other models.
 
-### 6.4. Vì sao lookup lỗi khi chạy Java main?
+### 6.4. Why Lookup Fails When Running Java Main
 
-Một chương trình Java thuần thường không có naming context và DataSource JNDI giống application server. Lỗi lookup lúc đó không chứng minh PostgreSQL ngừng hoạt động; có thể đơn giản là tài nguyên chưa được đăng ký trong môi trường hiện tại.
+A plain Java program typically lacks an application server's naming context and JNDI DataSource. A lookup failure there does not prove PostgreSQL is down; the resource may simply not be registered in the current environment.
 
-Khi chuyển từ container sang chương trình thử, cần cung cấp naming environment phù hợp hoặc chọn cách cấp DataSource khác cho bài thử.
+When moving from a container to a test harness, provide an appropriate naming environment or select another way to supply the DataSource for the test.
 
-## 7. DataSource bên ngoài — tái sử dụng nguồn kết nối đã có
+## 7. External DataSource — Reusing an Existing Connection Source
 
-### 7.1. Khi nào dùng cách này?
+### 7.1. When to Use This Approach
 
-Ứng dụng có thể đã có một DataSource được tạo bởi mã bootstrap, DI container hoặc framework. Thay vì tạo thêm pool trong MyBatis, truyền chính đối tượng đó vào cấu hình.
+An application may already have a DataSource created by bootstrap code, a DI container, or a framework. Instead of creating another pool inside MyBatis, pass that object directly into configuration.
 
-Lợi ích quan trọng là một nguồn cấu hình và một bên quản lý vòng đời rõ ràng. Pool có thể được quan sát, cấu hình và đóng theo cơ chế chung của ứng dụng.
+The key benefit is a single configuration source and a clear lifecycle owner. The pool can be monitored, configured, and closed through the application's shared mechanism.
 
-Các pool bên ngoài có tên thuộc tính và hợp đồng khác nhau. Không đưa `poolMaximumActiveConnections` của MyBatis vào một pool khác rồi kỳ vọng nó có cùng tác dụng.
+External pools have different property names and contracts. Do not pass MyBatis's `poolMaximumActiveConnections` to another pool expecting the same effect.
 
-### 7.2. Ví dụ Java chỉ phụ thuộc interface DataSource
+### 7.2. Java Example Depending Only on the DataSource Interface
 
-Đoạn dưới giả định caller đã tạo một DataSource PostgreSQL phù hợp. Nó không tự tạo hoặc đóng pool của caller:
+The snippet below assumes the caller already created an appropriate PostgreSQL DataSource. It does not create or close the caller's pool:
 
 ```java
 package example.mybatis;
@@ -267,7 +267,7 @@ public final class ExternalDataSourceMyBatis {
 
     public static SqlSessionFactory create(DataSource dataSource) {
         if (dataSource == null) {
-            throw new IllegalArgumentException("DataSource không được null");
+            throw new IllegalArgumentException("DataSource must not be null");
         }
         Environment environment = new Environment(
                 "external", new JdbcTransactionFactory(), dataSource);
@@ -278,7 +278,7 @@ public final class ExternalDataSourceMyBatis {
 }
 ```
 
-Sử dụng factory trong Java thuần:
+Using the factory in plain Java:
 
 ```java
 SqlSessionFactory factory = ExternalDataSourceMyBatis.create(dataSource);
@@ -286,26 +286,26 @@ try (SqlSession session = factory.openSession()) {
     int value = session.getMapper(
             ExternalDataSourceMyBatis.ProbeMapper.class).selectOne();
     if (value != 1) {
-        throw new IllegalStateException("Kết quả kiểm tra không đúng");
+        throw new IllegalStateException("Probe check result mismatch");
     }
 }
 ```
 
-Các kiểu `SqlSessionFactory` và `SqlSession` ở phần sử dụng thuộc package `org.apache.ibatis.session`. Ví dụ dùng `JdbcTransactionFactory` cho Java thuần; không dùng nguyên cấu hình này để tự thay cơ chế giao dịch đã được Spring quản lý.
+`SqlSessionFactory` and `SqlSession` here belong to package `org.apache.ibatis.session`. The example uses `JdbcTransactionFactory` for plain Java; do not use this exact configuration to override Spring-managed transactions.
 
-Nếu caller đưa cùng một DataSource vào hai factory, hai factory không tự tạo thêm hai pool riêng. Chúng dùng nguồn kết nối được truyền vào; tổng tài nguyên thực tế phụ thuộc DataSource đó và các nguồn khác tồn tại trong ứng dụng.
+If the caller passes the same DataSource to two factories, the two factories do not create two separate pools. They share the passed connection source; total actual resources depend on that DataSource and any other sources existing in the application.
 
-### 7.3. Không bọc một pool bằng một pool khác
+### 7.3. Do Not Wrap One Pool Inside Another Pool
 
-Một thiết kế khó quản lý là tạo một DataSource có pool rồi lại thêm một lớp pool khác phía trên. Hai lớp có thể có hàng chờ, kiểm tra kết nối và vòng đời khác nhau, làm quan sát tài nguyên và xử lý lỗi phức tạp hơn.
+A hard-to-manage design is creating a pooled DataSource and then layering another pool on top of it. The two layers can have different queues, validation checks, and lifecycles, complicating resource monitoring and error handling.
 
-MyBatis cần một DataSource phù hợp, không cần mọi tầng đều giữ thêm một pool. Khi đã có pool do môi trường quản lý, ưu tiên xác định cách tái sử dụng đúng đối tượng đó.
+MyBatis needs a suitable DataSource, not an extra pool at every layer. When an environment-managed pool already exists, prioritize reusing that object properly.
 
-## 8. DataSource trong Spring Boot và MyBatis-Spring
+## 8. DataSource in Spring Boot and MyBatis-Spring
 
-Trong ứng dụng Spring, DataSource thường được quản lý dưới dạng bean. MyBatis-Spring sử dụng DataSource đó để phối hợp phiên với ngữ cảnh giao dịch Spring.
+In a Spring application, the DataSource is typically managed as a bean. MyBatis-Spring uses that DataSource to coordinate sessions with the Spring transaction context.
 
-`SqlSessionFactoryBean` là thành phần tích hợp tạo factory. Ví dụ cấu hình thủ công có thể truyền DataSource như sau:
+`SqlSessionFactoryBean` is the integration component that builds the factory. A manual configuration example can pass the DataSource as follows:
 
 ```java
 @Bean
@@ -317,77 +317,77 @@ public SqlSessionFactory sqlSessionFactory(DataSource dataSource)
 }
 ```
 
-Các kiểu thuộc `org.springframework.context.annotation.Bean`, `javax.sql.DataSource`, `org.apache.ibatis.session.SqlSessionFactory` và `org.mybatis.spring.SqlSessionFactoryBean`.
+Types belong to `org.springframework.context.annotation.Bean`, `javax.sql.DataSource`, `org.apache.ibatis.session.SqlSessionFactory`, and `org.mybatis.spring.SqlSessionFactoryBean`.
 
-Đây chỉ minh họa cách truyền nguồn kết nối, chưa phải toàn bộ cấu hình ứng dụng: Mapper XML, Mapper scanning và các thành phần khác vẫn cần cấu hình theo dự án. Nếu cơ chế tự cấu hình đã tạo đúng factory, không thêm bean thủ công chỉ để lặp lại cùng công việc.
+This only illustrates passing the connection source, not the entire application configuration: Mapper XML, Mapper scanning, and other components still need project-specific setup. If auto-configuration already creates the right factory, do not add a manual bean just to duplicate the work.
 
-### Những điểm cần giữ đúng
+### Points to Keep Right
 
-- DataSource mà MyBatis dùng phải phối hợp với transaction manager tương ứng.
-- Để MyBatis-Spring thực hiện cơ chế quản lý giao dịch tích hợp; không tự chèn commit/rollback của phiên vào service như Java thuần.
-- Không mong phần `<environments>` trong XML core thay thế cho DataSource đã được cấu hình qua cơ chế tích hợp.
-- Với nhiều DataSource, liên kết từng nhóm Mapper, factory và transaction manager phải tường minh.
-- Khi dùng DataSource JNDI do Spring tra cứu, MyBatis vẫn có thể chỉ nhận một bean DataSource bên ngoài; không nhất thiết phải lookup lại trong XML MyBatis.
+- The DataSource used by MyBatis must align with the corresponding transaction manager.
+- Let MyBatis-Spring perform integrated transaction management; do not manually insert session commit/rollback calls in services as in plain Java.
+- Do not expect `<environments>` in core XML to override a DataSource configured via the integration mechanism.
+- With multiple DataSources, the links between each Mapper group, factory, and transaction manager must be explicit.
+- When using a JNDI DataSource looked up by Spring, MyBatis can still just receive an external DataSource bean; there is no need to re-lookup via JNDI in MyBatis XML.
 
-Trong trường hợp dùng giao dịch JDBC của Spring, cấu hình transaction manager và factory cần dùng nguồn kết nối tương ứng để các thao tác thực sự tham gia cùng giao dịch. Hai đối tượng được tạo với cùng URL chưa đủ để khẳng định chúng chia sẻ ngữ cảnh giao dịch.
+When using Spring JDBC transactions, the transaction manager and factory configuration must use the matching connection source so operations actually participate in the same transaction. Two objects created with the same URL are not enough to guarantee they share a transaction context.
 
-## 9. Auto-commit và isolation không phải tính năng của riêng pool
+## 9. Auto-Commit and Isolation Are Not Pool-Only Features
 
-DataSource hoặc driver có thể cung cấp trạng thái mặc định của kết nối. Khi MyBatis hoặc framework mở một giao dịch, chúng có thể thiết lập auto-commit và isolation theo cách sử dụng.
+The DataSource or driver may supply default connection state. When MyBatis or a framework opens a transaction, it can configure auto-commit and isolation according to how it is invoked.
 
-Ví dụ Java thuần:
+Plain Java example:
 
 ```java
 try (SqlSession session = sessionFactory.openSession(false)) {
-    // Thực hiện các thao tác ghi của cùng đơn vị công việc.
-    // Commit khi tất cả thành công, rollback theo luồng lỗi.
+    // Perform write operations for the same unit of work.
+    // Commit when all succeed, roll back along the error path.
 }
 ```
 
-`false` yêu cầu chế độ không auto-commit cho phiên theo đường sử dụng đó. Chỉ có đoạn mở phiên như trên chưa làm thao tác ghi tự thành công; caller vẫn phải thực hiện xử lý giao dịch đầy đủ.
+`false` requests non-auto-commit mode for the session along that usage path. Opening the session like this alone does not make write operations succeed; the caller must still perform full transaction handling.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Ai quyết định auto-commit trong luồng hiện tại?
-2. Ai gọi commit/rollback hoặc điều phối giao dịch bên ngoài?
-3. Khi kết nối được trả lại pool, trạng thái nào được khôi phục theo hợp đồng của pool/framework?
-4. Nếu mã nghiệp vụ thay đổi schema, read-only hoặc isolation, sự thay đổi đó được quản lý và khôi phục ra sao?
+1. Who decides auto-commit in the current flow?
+2. Who calls commit/rollback or coordinates the external transaction?
+3. When a connection returns to the pool, what state is restored per the pool/framework contract?
+4. If business code changes schema, read-only mode, or isolation, how is that change managed and restored?
 
-Không tự ý giữ trạng thái của một request trên kết nối được dùng lại cho request khác. Khả năng reset trạng thái cụ thể phải được xem xét theo pool và cơ chế tích hợp đang dùng.
+Never leave per-request state on a connection reused by another request. Exact state-reset behavior must be verified against the pool and integration mechanism in use.
 
-## 10. Quyền sở hữu và đóng tài nguyên
+## 10. Resource Ownership and Closing
 
-| Mô hình | Ai tạo nguồn kết nối? | Công việc thường phải giải phóng gì? | Ai xử lý khi dừng? |
+| Model | Who Creates the Connection Source? | What Must Tasks Typically Release? | Who Handles Shutdown? |
 | --- | --- | --- | --- |
-| UNPOOLED trong MyBatis core | Cấu hình MyBatis | Phiên/kết nối theo cơ chế JDBC đang dùng | Thành phần ứng dụng sở hữu tài nguyên liên quan |
-| POOLED trong MyBatis core | Cấu hình MyBatis | Trả kết nối bằng cách kết thúc đúng phạm vi phiên | Thành phần sở hữu pool |
-| JNDI container | Container hoặc môi trường naming | Theo cơ chế giao dịch và cấp phát đã cấu hình | Container/chủ sở hữu nguồn kết nối |
-| Pool ngoài do Java bootstrap tạo | Mã bootstrap | Phiên công việc; không đóng toàn bộ pool sau mỗi lần gọi | Mã quản lý vòng đời pool |
-| DataSource bean trong Spring | Cấu hình Spring hoặc nguồn được tích hợp | Cơ chế phiên/giao dịch Spring | Cơ chế vòng đời bean hoặc chủ sở hữu bên ngoài |
+| UNPOOLED in MyBatis core | MyBatis configuration | Sessions/connections per the JDBC mechanism in use | Application component owning related resources |
+| POOLED in MyBatis core | MyBatis configuration | Return connections by ending session scope properly | Component owning the pool |
+| Container JNDI | Container or naming environment | Per configured transaction and allocation mechanism | Container / connection source owner |
+| External pool created by Java bootstrap | Bootstrap code | Work sessions; do not close the whole pool after each call | Pool lifecycle-management code |
+| DataSource bean in Spring | Spring config or integrated source | Spring session/transaction mechanism | Bean lifecycle or external owner |
 
-`DataSource` là interface cấp kết nối, không bảo đảm mọi implementation đều cung cấp cùng phương thức đóng pool. Không gọi một phương thức `close()` tùy ý trên mọi DataSource bằng cách ép kiểu ngẫu nhiên.
+`DataSource` is a connection-supplying interface; it does not guarantee every implementation exposes the same pool-closing method. Do not arbitrarily call a `close()` method on any DataSource via random casting.
 
-Với pool tích hợp `org.apache.ibatis.datasource.pooled.PooledDataSource`, có phương thức `forceCloseAll()` để đóng các kết nối pool quản lý. Đây là thao tác vòng đời của bên sở hữu pool, không gọi sau mỗi truy vấn vì có thể ảnh hưởng công việc đang dùng pool.
+With MyBatis's built-in `org.apache.ibatis.datasource.pooled.PooledDataSource`, `forceCloseAll()` closes connections managed by the pool. That is a lifecycle operation for the pool owner—never call it after each query, as it can disrupt concurrent work using the pool.
 
-`SqlSessionFactory` không phải tài nguyên có thể đóng giống SqlSession qua một hợp đồng `close()` thông thường. Ứng dụng cần quản lý đúng tài nguyên nền do mình tạo, đặc biệt khi khởi tạo lại trong kiểm thử hoặc khi dừng tiến trình.
+`SqlSessionFactory` is not a closable resource like SqlSession via a standard `close()` contract. The application must properly manage underlying resources it created, especially when re-initializing in tests or shutting down the process.
 
-Không đóng DataSource JNDI dùng chung nếu container mới là bên sở hữu nó. Cũng không để hai thành phần cùng nghĩ bên kia sẽ đóng một pool do ứng dụng tự tạo.
+Do not close a shared JNDI DataSource if the container owns it. Also avoid having two components each assume the other will close an application-created pool.
 
-## 11. Kiểm tra nguồn kết nối theo từng mức
+## 11. Verifying the Connection Source by Level
 
-### Mức 1: cấu hình và dependency
+### Level 1: Configuration and Dependencies
 
-Xác minh:
+Verify:
 
-- Driver có trên runtime classpath nếu môi trường cần ứng dụng cung cấp driver.
-- URL, tài khoản và nguồn mật khẩu đến từ đúng môi trường.
-- Environment được chọn đúng.
-- Với JNDI, tên lookup tồn tại và trả về đối tượng DataSource thích hợp.
-- Với nguồn bên ngoài, factory nhận đúng bean/đối tượng dự kiến.
+- The driver is on the runtime classpath if the environment requires the application to supply it.
+- URL, account, and password source come from the right environment.
+- The right environment is selected.
+- For JNDI, the lookup name exists and returns an appropriate DataSource object.
+- For an external source, the factory receives the expected bean/object.
 
-### Mức 2: mượn, dùng và trả một kết nối
+### Level 2: Borrow, Use, and Return One Connection
 
-Một kiểm tra JDBC tối thiểu với PostgreSQL:
+A minimal JDBC check with PostgreSQL:
 
 ```java
 try (java.sql.Connection connection = dataSource.getConnection();
@@ -395,130 +395,130 @@ try (java.sql.Connection connection = dataSource.getConnection();
              connection.prepareStatement("SELECT 1");
      java.sql.ResultSet result = statement.executeQuery()) {
     if (!result.next() || result.getInt(1) != 1) {
-        throw new IllegalStateException("Kiểm tra JDBC không đạt");
+        throw new IllegalStateException("JDBC check failed");
     }
 }
 ```
 
-Bước này xác minh đường DataSource → JDBC → cơ sở dữ liệu cho lần chạy đó. Nó không kiểm tra Mapper XML hay resultMap của MyBatis.
+This step verifies the DataSource → JDBC → database path for that run. It does not check Mapper XML or MyBatis resultMaps.
 
-### Mức 3: truy vấn qua MyBatis
+### Level 3: Querying via MyBatis
 
-Dùng Mapper tối thiểu như `ProbeMapper` ở phần trước, mở và đóng phiên đúng cách. Kiểm tra kết quả cụ thể thay vì chỉ xác nhận không ném ngoại lệ.
+Use a minimal Mapper such as `ProbeMapper` from earlier, opening and closing sessions properly. Check concrete results rather than merely confirming no exception was thrown.
 
-### Mức 4: lỗi và giao dịch
+### Level 4: Errors and Transactions
 
-Trong môi trường thử, thực hiện một nghiệp vụ ghi có nhiều bước, cố ý làm một bước thất bại rồi xác minh rollback bằng phiên mới. Điều này kiểm tra sự phối hợp giữa nguồn kết nối và cơ chế giao dịch.
+In a test environment, run a multi-step write operation, intentionally fail one step, and verify rollback using a new session. This checks coordination between the connection source and transaction mechanism.
 
-### Mức 5: tải đồng thời và phục hồi
+### Level 5: Concurrent Load and Recovery
 
-Đo khi có nhiều công việc cùng mượn kết nối. Thử trường hợp kết nối nhàn rỗi bị môi trường mạng hoặc cơ sở dữ liệu đóng, rồi xem công việc tiếp theo được xử lý thế nào.
+Measure while multiple tasks borrow connections concurrently. Test cases where idle connections are closed by the network or database, and observe how subsequent tasks are handled.
 
-Một lần `SELECT 1` thành công khi khởi động chưa chứng minh pool sẽ hoạt động đúng sau thời gian nhàn rỗi dài hoặc trong giờ cao điểm.
+A single successful `SELECT 1` at startup does not prove the pool will work properly after long idle periods or during peak load.
 
-## 12. Đọc các loại timeout cho đúng
+## 12. Reading Timeouts Correctly
 
-| Giới hạn thời gian | Điều chủ yếu cần kiểm soát |
+| Time Limit | What It Primarily Controls |
 | --- | --- |
-| Chờ lấy kết nối | Công việc chờ nguồn kết nối có sẵn |
-| Thiết lập kết nối | Quá trình tạo kết nối vật lý mới |
-| Thực thi statement | Thời gian câu lệnh JDBC được phép chạy theo cơ chế hỗ trợ |
-| Chờ khóa | Thời gian chờ tài nguyên khóa trong cơ sở dữ liệu |
-| Giao dịch | Phạm vi thời gian của đơn vị giao dịch |
-| Request | Thời gian toàn bộ yêu cầu ở tầng ứng dụng |
+| Connection wait | Task waiting for a connection source to have an available connection |
+| Connection establishment | Creating a new physical connection |
+| Statement execution | Time a JDBC statement is allowed to run per supported mechanism |
+| Lock wait | Time waiting on lock resources inside the database |
+| Transaction | Time scope of the transaction unit |
+| Request | Total duration of the request at the application layer |
 
-Tên thuộc tính, đơn vị và mức độ bảo đảm phụ thuộc thành phần cung cấp. Không sao chép một giá trị mili giây của pool sang một thuộc tính tính bằng giây mà không chuyển đổi.
+Property names, units, and guarantees depend on the providing component. Do not copy a pool millisecond value into a seconds-based property without converting.
 
-Một request có thể hết thời gian trong khi cơ sở dữ liệu vẫn còn thực thi nếu cơ chế hủy và timeout giữa các tầng không phối hợp. Cần quan sát cả trạng thái ứng dụng lẫn cơ sở dữ liệu, không chỉ thông báo gửi về client.
+A request can time out while the database is still executing if cancellation and timeouts across layers are not coordinated. Observe both application and database state, not just the error returned to the client.
 
-## 13. Chọn kích thước và quan sát pool
+## 13. Sizing and Observing a Pool
 
-Khi chọn giới hạn kết nối, xét tối thiểu:
+When choosing connection limits, consider at minimum:
 
-- Giới hạn kết nối tổng của cơ sở dữ liệu.
-- Số instance ứng dụng và số pool trên mỗi instance.
-- Kết nối dành cho công cụ vận hành, migration và ứng dụng khác.
-- Thời gian trung bình và thời gian đuôi mà mỗi công việc giữ kết nối.
-- Tải đồng thời, giới hạn luồng xử lý và hành vi chờ khi hết kết nối.
+- Total connection limit of the database.
+- Number of application instances and pools per instance.
+- Connections reserved for operations tools, migrations, and other applications.
+- Average and tail duration each task holds a connection.
+- Concurrent load, worker thread limits, and wait behavior when the pool is exhausted.
 
-Ví dụ, ba instance, mỗi instance có một pool giới hạn 10 kết nối, có thể yêu cầu tổng cộng tới 30 kết nối cho nhóm pool đó. Còn phải cộng các nguồn kết nối khác. Nếu nhiều factory dùng chung một pool thì không nhân giới hạn thêm chỉ vì có nhiều factory.
+For example, three instances, each with a pool capped at 10 connections, may require up to 30 connections total for that pool group—plus other connection consumers. If multiple factories share one pool, do not multiply the limit just because there are multiple factories.
 
-Theo dõi các tín hiệu nếu pool cung cấp:
+Monitor signals if the pool exposes them:
 
-| Tín hiệu | Cách diễn giải ban đầu |
+| Signal | Initial Interpretation |
 | --- | --- |
-| Kết nối active thường xuyên chạm giới hạn | Nhu cầu cao, giữ kết nối lâu hoặc rò rỉ cần điều tra |
-| Số công việc chờ tăng | Nguồn kết nối không đáp ứng kịp hoặc truy vấn/giao dịch kéo dài |
-| Thời gian mượn kết nối tăng | Điểm nghẽn có thể nằm trước khi SQL được thực thi |
-| Tạo/hủy kết nối nhiều | Cần xem timeout môi trường, kiểm tra hợp lệ và cấu hình vòng đời |
-| Kết nối idle lớn trong thời gian dài | Có thể cấp dư, nhưng phải xét chu kỳ tải thực tế |
+| Active connections frequently hit the limit | High demand, long holds, or leaks to investigate |
+| Waiting task count rises | Connection source cannot keep up or queries/transactions are prolonged |
+| Connection borrow time rises | Bottleneck may precede SQL execution |
+| High connection creation/destruction | Inspect environment timeouts, validation, and lifecycle config |
+| Many connections idle for long periods | May be over-provisioned, though check actual load cycles |
 
-Cache có thể giảm một số lần thực thi SQL, nhưng không sửa một đường ghi bị giữ giao dịch quá lâu. Batch có thể giảm một phần chi phí gửi lệnh, đồng thời có thể giữ kết nối và khóa lâu hơn nếu ranh giới lô không phù hợp. Cần đo theo toàn bộ đơn vị công việc.
+Caching can reduce some SQL executions, but does not fix a write path holding transactions too long. Batching can reduce command-sending overhead, while also holding connections and locks longer if batch boundaries are unsuitable. Measure across the entire unit of work.
 
-## 14. Bảng so sánh để ra quyết định
+## 14. Comparison Table for Decision-Making
 
-| Phương án | Nguồn tạo DataSource | Tái sử dụng kết nối | Trường hợp minh họa | Điều cần xác minh |
+| Option | DataSource Creator | Connection Reuse | Illustrative Use Case | Things to Verify |
 | --- | --- | --- | --- | --- |
-| UNPOOLED | MyBatis core | Không có pool MyBatis | Chương trình học một truy vấn | Chi phí mở kết nối và giới hạn đồng thời |
-| POOLED | MyBatis core | Pool tích hợp | Học cơ chế mượn/trả và cấu hình pool | Giới hạn, kiểm tra hợp lệ, vòng đời pool |
-| JNDI | Môi trường đăng ký tài nguyên | Theo DataSource được lookup | Ứng dụng chạy trong container có tài nguyên dùng chung | Tên JNDI, quyền sở hữu, giao dịch |
-| Bên ngoài | Bootstrap/framework/container | Theo implementation được cấp | Ứng dụng đã có DataSource được quản lý | Không tạo trùng pool, đúng transaction manager |
+| UNPOOLED | MyBatis core | No MyBatis pool | Single-query learning program | Connection-open cost and concurrency limits |
+| POOLED | MyBatis core | Built-in pool | Learning borrow/return mechanics and pool tuning | Limits, validation, pool lifecycle |
+| JNDI | Environment resource registry | Per looked-up DataSource | App running in container with shared resources | JNDI name, ownership, transactions |
+| External | Bootstrap/framework/container | Per supplied implementation | App already has a managed DataSource | No duplicate pool, matching transaction manager |
 
-Không có lựa chọn đúng chỉ dựa trên số lượng dòng cấu hình. Lựa chọn cần khớp mô hình triển khai và khả năng vận hành của dự án.
+There is no right choice based solely on lines of configuration. The choice must match the project's deployment model and operational capabilities.
 
-## 15. Lỗi thường gặp và cách khoanh vùng
+## 15. Common Errors and Triage
 
-| Triệu chứng | Câu hỏi kiểm tra trước |
+| Symptom | Question to Check First |
 | --- | --- |
-| Không tìm thấy driver | Runtime classpath và classloader có driver phù hợp không? |
-| JNDI lookup thất bại | Tên tài nguyên có tồn tại trong naming context hiện tại không? |
-| Chương trình chậm trước khi thấy SQL | Đang chờ kết nối hay chờ tạo kết nối mới? |
-| Cạn pool sau nhiều lần gọi | Phiên có được đóng ở mọi nhánh lỗi không? |
-| SQL nhanh nhưng active vẫn cao | Giao dịch có giữ kết nối trong lúc làm việc ngoài cơ sở dữ liệu không? |
-| Cấu hình pool dường như không tác dụng | Thuộc tính có thuộc đúng implementation và đúng DataSource đang được dùng không? |
-| Rollback không bao phủ nhiều Mapper | Chúng có cùng ngữ cảnh giao dịch và nguồn kết nối tương ứng không? |
-| Dừng ứng dụng vẫn còn tài nguyên nền | Bên tạo pool đã cấu hình hủy tài nguyên chưa? |
-| Mỗi lần gọi tạo thêm nhiều kết nối | Factory/DataSource có bị tạo lại theo request không? |
+| Driver not found | Do runtime classpath and classloader contain the right driver? |
+| JNDI lookup fails | Does the resource name exist in the current naming context? |
+| Program is slow before SQL appears | Waiting for a connection or waiting to open a new connection? |
+| Pool exhausted after repeated calls | Are sessions closed on every error branch? |
+| SQL is fast yet active count stays high | Are transactions holding connections during non-DB work? |
+| Pool settings seem to have no effect | Do properties belong to the actual implementation and DataSource in use? |
+| Rollback does not cover multiple Mappers | Do they share the same transaction context and matching connection source? |
+| Background resources remain on shutdown | Has the pool creator configured resource cleanup? |
+| Every call creates more connections | Is the factory/DataSource being recreated per request? |
 
-Không xử lý mọi lỗi bằng cách tăng pool hoặc bật auto-commit. Tăng pool có thể chuyển áp lực xuống cơ sở dữ liệu; bật auto-commit có thể phá vỡ tính nguyên tử của nghiệp vụ nhiều bước.
+Do not treat every issue by increasing pool size or enabling auto-commit. Increasing the pool can shift pressure onto the database; enabling auto-commit can break atomicity of multi-step operations.
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-### Bài 1: so sánh UNPOOLED và POOLED
+### Exercise 1: Comparing UNPOOLED and POOLED
 
-Chạy cùng một chuỗi công việc ngắn với hai cấu hình trong môi trường thử. Mỗi công việc mở và đóng phiên riêng, còn factory được tạo một lần cho mỗi cấu hình thử.
+Run the same short workload under both configurations in a test environment. Each task opens and closes its own session, while the factory is created once per test configuration.
 
-Quan sát thời gian lấy kết nối, thời gian truy vấn và dấu hiệu tái sử dụng ở nguồn kết nối. Không suy luận kết nối vật lý chỉ từ danh tính đối tượng proxy Java, vì một pool có thể tạo wrapper cho mỗi lần mượn.
+Observe connection-acquisition time, query time, and signs of reuse at the connection source. Do not infer physical connection identity solely from Java proxy object identity, because a pool can create a new wrapper per borrow.
 
-### Bài 2: giữ kết nối có chủ đích
+### Exercise 2: Holding Connections Intentionally
 
-Trong bài lab với giới hạn nhỏ, cho một số tác vụ giữ kết nối trong khoảng thời gian được kiểm soát, rồi cho tác vụ khác xin kết nối. Quan sát hàng chờ hoặc hành vi pool.
+In a lab with a small pool limit, have several tasks hold connections for a controlled duration while another task requests a connection. Observe queueing or pool behavior.
 
-Sau thử nghiệm, bảo đảm mọi tài nguyên được giải phóng. Không thực hiện thử nghiệm này trên pool đang phục vụ người dùng thật.
+After the experiment, ensure all resources are released. Never run this experiment against a pool serving real users.
 
-### Bài 3: dùng DataSource bên ngoài
+### Exercise 3: Using an External DataSource
 
-Tạo một DataSource theo cơ chế của dự án và truyền vào cấu hình Java của MyBatis. Xác minh factory tham chiếu đúng nguồn đó và việc kết thúc một phiên không đóng toàn bộ nguồn dùng chung.
+Create a DataSource using your project's mechanism and pass it into MyBatis Java configuration. Verify the factory references that exact source and that closing a session does not close the entire shared source.
 
-Ghi rõ thành phần nào chịu trách nhiệm đóng pool khi chương trình dừng.
+Document which component is responsible for closing the pool when the program stops.
 
-### Bài 4: mô tả mô hình JNDI
+### Exercise 4: Describing the JNDI Model
 
-Nếu có container cung cấp JNDI, xác minh tên lookup và thử truy vấn. Nếu chưa có môi trường đó, mô tả cấu hình cần được container cung cấp, không tạo một tên JNDI trong XML rồi coi như tài nguyên đã tồn tại.
+If you have a container providing JNDI, verify the lookup name and run a probe query. Without such an environment, describe the configuration the container must provide rather than inventing a JNDI name in XML and treating it as existing.
 
-Với cả hai trường hợp, nêu riêng nguồn kết nối và cơ chế giao dịch.
+In both cases, state the connection source and transaction mechanism separately.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao UNPOOLED không có nghĩa mỗi SQL trong cùng giao dịch dùng một kết nối riêng?
-2. Khi gọi `close()` trên kết nối mượn từ pool, điều gì khác với đóng một kết nối không qua pool?
-3. Vì sao `poolTimeToWait` không nên được xem là timeout toàn bộ request?
-4. JNDI lookup và tạo pool khác nhau thế nào?
-5. Khi nào DataSource từ JNDI vẫn có thể đi với giao dịch JDBC cục bộ?
-6. Vì sao cùng URL chưa đủ để khẳng định hai Mapper tham gia cùng giao dịch Spring?
-7. Ai được phép đóng pool do container sở hữu?
-8. Nhiều factory dùng một DataSource có tự tạo nhiều pool không?
-9. Vì sao một lần ping thành công chưa bảo đảm truy vấn nghiệp vụ tiếp theo thành công?
-10. Khi cạn pool, cần kiểm tra những gì trước khi tăng giới hạn kết nối?
+1. Why does UNPOOLED not mean every SQL statement in the same transaction uses a separate connection?
+2. When calling `close()` on a pooled connection, what differs from closing an unpooled connection?
+3. Why should `poolTimeToWait` not be treated as the timeout for an entire request?
+4. How does JNDI lookup differ from creating a pool?
+5. When can a DataSource from JNDI still pair with local JDBC transactions?
+6. Why is having the same URL insufficient to prove two Mappers participate in the same Spring transaction?
+7. Who is permitted to close a pool owned by the container?
+8. Do multiple factories sharing one DataSource automatically create multiple pools?
+9. Why does one successful ping not guarantee the next business query will succeed?
+10. When a pool is exhausted, what should you inspect before raising connection limits?
 
-Nền tảng cấu hình đúng là biết rõ nguồn kết nối thực tế, phạm vi mượn/trả và quyền sở hữu tài nguyên. Từ đó, các quyết định về giao dịch, batch, cache và hiệu năng MyBatis mới có thể được kiểm thử và vận hành một cách nhất quán.
+A sound configuration foundation means knowing the actual connection source, borrow/return scope, and resource ownership. From there, decisions around transactions, batching, caching, and MyBatis performance can be tested and operated consistently.

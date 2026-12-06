@@ -1,75 +1,75 @@
-# Di chuyển tới bản ghi đầu, cuối, trước và vị trí cụ thể trong JDBC
+# Moving to the First, Last, Previous, and Specific Record Positions in JDBC
 
-## 1. Vì sao cần di chuyển con trỏ ResultSet?
+## 1. Why Move the ResultSet Cursor?
 
-Trong JDBC, `PreparedStatement.executeQuery()` trả về một `ResultSet`. Đối với cách truy vấn thông dụng, con trỏ của `ResultSet` bắt đầu **trước hàng đầu tiên**; mỗi lần gọi `next()` sẽ đi tới hàng tiếp theo. Cách đọc tuần tự này phù hợp với xử lý nhiều hàng theo luồng, nhưng đôi khi ứng dụng cần:
+In JDBC, `PreparedStatement.executeQuery()` returns a `ResultSet`. In typical querying, the `ResultSet` cursor starts **before the first row**; each call to `next()` advances to the next row. This sequential reading pattern suits stream-like multi-row processing, yet sometimes an application needs to:
 
-- Đọc nhanh hàng **đầu** hoặc hàng **cuối** trong tập kết quả.
-- Lùi về hàng **trước** sau khi đã xem một hàng.
-- Nhảy tới hàng thứ 3, thứ 20 hoặc hàng tính từ cuối.
-- Quay về đầu để duyệt lại tập kết quả mà không gửi lại SQL.
-- Xác định vị trí hiện tại của con trỏ trong một tập kết quả có khả năng cuộn.
+- Quickly read the **first** or **last** row in a result set.
+- Step back to the **previous** row after viewing a row.
+- Jump to the 3rd row, 20th row, or a row counted from the end.
+- Return to the beginning to re-iterate over the result set without re-sending SQL.
+- Determine the current cursor position within a scrollable result set.
 
-Ví dụ, ứng dụng quản trị nhân viên đã lấy danh sách nhân viên của một phòng ban và muốn xem người đầu tiên, người cuối cùng rồi nhảy về nhân viên ở vị trí thứ 2. Với `ResultSet` mặc định chỉ tiến tới trước, không thể giả định các thao tác này được hỗ trợ.
+For example, an employee management application has fetched a department's employee list and wants to inspect the first person, the last person, and then jump to the employee at position 2. With the default forward-only `ResultSet`, you cannot assume these operations are supported.
 
-Bài thuộc chương **ResultSet nâng cao** của module **JDBC**, sử dụng driver, `DataSource`, `PreparedStatement`, `ResultSet`, câu SQL tham số hóa, quản lý kết nối, transaction và xử lý lỗi theo API Java chuẩn. Trọng tâm là **khả năng cuộn con trỏ** (*scrollable result set*), nhất là các phương thức `first()`, `last()`, `previous()`, `absolute()` và `relative()`.
+This lesson belongs to the **Advanced ResultSets** chapter of the **JDBC** module, using drivers, `DataSource`, `PreparedStatement`, `ResultSet`, parameterized SQL, connection management, transactions, and error handling via the standard Java API. The focus is **cursor scrollability** (*scrollable result set*), especially `first()`, `last()`, `previous()`, `absolute()`, and `relative()`.
 
-Sau bài này, bạn có thể chọn loại `ResultSet` phù hợp, di chuyển con trỏ đúng cách, phân biệt “không có hàng” với “con trỏ đang ngoài vùng hàng hợp lệ”, kiểm tra khả năng hỗ trợ của driver và đánh giá chi phí của việc đọc ngẫu nhiên trong tập dữ liệu lớn.
+After this lesson, you will be able to choose an appropriate `ResultSet` type, move the cursor properly, distinguish "no rows" from "cursor outside the valid row range," verify driver support, and evaluate the cost of random reads in large datasets.
 
-## 2. Mô hình con trỏ: hàng hiện tại không phải lúc nào cũng tồn tại
+## 2. Cursor Model: A Current Row Does Not Always Exist
 
-Giả sử câu truy vấn trả về ba hàng theo thứ tự `ORDER BY id`:
+Suppose a query returns three rows ordered by `ORDER BY id`:
 
-| Vị trí (JDBC) | `id` | `full_name` |
+| Position (JDBC) | `id` | `full_name` |
 |---:|---:|---|
 | 1 | 101 | An |
 | 2 | 105 | Bình |
 | 3 | 109 | Chi |
 
-Con trỏ có các trạng thái khái niệm:
+The cursor has conceptual states:
 
 ```text
-beforeFirst   hàng 1       hàng 2       hàng 3       afterLast
+beforeFirst    row 1        row 2        row 3        afterLast
     |           |            |            |             |
     v           v            v            v             v
   [  ]   ->   [101]   ->    [105]   ->    [109]   ->    [  ]
                An           Bình          Chi
 
-Chỉ ở vị trí hàng 1, 2 hoặc 3 mới có "current row" để đọc cột.
+Only at row 1, 2, or 3 is there a "current row" from which columns can be read.
 ```
 
-Lúc mới mở một `ResultSet` thông thường, con trỏ ở vị trí **before-first**. Khi `next()` trả `true`, nó đứng trên một hàng hợp lệ; khi tiếp tục `next()` qua hàng cuối, nó trả `false` và con trỏ ở **after-last**.
+When a standard `ResultSet` is first opened, the cursor is at the **before-first** position. When `next()` returns `true`, it stands on a valid row; when `next()` continues past the last row, it returns `false` and the cursor is at **after-last**.
 
-Với `ResultSet` có thể cuộn, ứng dụng còn có thể đi ngược hoặc nhảy vị trí. Nhưng **di chuyển con trỏ không tương đương với đọc dữ liệu**: chỉ sau khi thao tác định vị thành công mới được gọi `getLong(...)`, `getString(...)` hoặc getter khác.
+With a scrollable `ResultSet`, the application can also move backward or jump positions. However, **moving the cursor is not the same as reading data**: only after a positioning operation succeeds may you call `getLong(...)`, `getString(...)`, or other getters.
 
-### 2.1. Các vị trí đặc biệt
+### 2.1. Special Positions
 
-| Vị trí | Có hàng hiện tại để đọc không? | Ý nghĩa |
+| Position | Is there a current row to read? | Meaning |
 |---|---|---|
-| Before-first | Không | Đứng ngay trước hàng đầu |
-| Hàng thứ `n`, với `1 <= n <= N` | Có | Đang đứng trên một hàng của tập kết quả |
-| After-last | Không | Đứng ngay sau hàng cuối |
-| Tập kết quả rỗng | Không | Không tồn tại hàng đầu hay hàng cuối |
+| Before-first | No | Positioned right before the first row |
+| Row `n`, where `1 <= n <= N` | Yes | Positioned on a row of the result set |
+| After-last | No | Positioned right after the last row |
+| Empty result set | No | Neither a first row nor a last row exists |
 
-Với kết quả rỗng, nhiều phương thức như `first()` và `last()` trả `false`; các phương thức kiểm tra `isBeforeFirst()` hoặc `isAfterLast()` cũng có thể trả `false` vì không có hàng nào. Vì vậy, đừng dùng riêng `!rs.isBeforeFirst()` để kết luận con trỏ đã đứng trên một hàng hợp lệ.
+For an empty result set, methods like `first()` and `last()` return `false`; inspection methods like `isBeforeFirst()` or `isAfterLast()` may also return `false` because there are no rows. Therefore, do not rely on `!rs.isBeforeFirst()` alone to conclude that the cursor is on a valid row.
 
-## 3. Ba loại ResultSet ảnh hưởng đến khả năng điều hướng
+## 3. Three ResultSet Types Affecting Navigation Capability
 
-JDBC định nghĩa các hằng trong `java.sql.ResultSet`:
+JDBC defines constants in `java.sql.ResultSet`:
 
-| Loại | Khả năng di chuyển | Đặc tính chính |
+| Type | Movement capability | Key characteristics |
 |---|---|---|
-| `TYPE_FORWARD_ONLY` | Chủ yếu đi tới trước bằng `next()` | Loại phổ biến/mặc định; không giả định hỗ trợ `first()`, `previous()` hoặc `absolute()` |
-| `TYPE_SCROLL_INSENSITIVE` | Đi tới trước, lùi lại, nhảy tới hàng cụ thể | Theo hợp đồng JDBC, kết quả không nhạy với những thay đổi của người khác đối với dữ liệu nền sau khi tạo tập kết quả |
-| `TYPE_SCROLL_SENSITIVE` | Có thể cuộn và nhạy với những thay đổi dữ liệu nền ở mức driver hỗ trợ | Khả năng quan sát thay đổi cụ thể phụ thuộc driver, DB, isolation và loại thay đổi |
+| `TYPE_FORWARD_ONLY` | Primarily moves forward using `next()` | Common/default type; do not assume support for `first()`, `previous()`, or `absolute()` |
+| `TYPE_SCROLL_INSENSITIVE` | Moves forward, backward, and jumps to specific rows | By JDBC contract, insensitive to changes made by others to underlying data after the result set is created |
+| `TYPE_SCROLL_SENSITIVE` | Scrollable and sensitive to underlying data changes as supported by the driver | Actual change visibility depends on driver, DB, isolation level, and change type |
 
-**Không đồng nhất khả năng cuộn với khả năng cập nhật.** Một `ResultSet` có thể **cuộn được nhưng chỉ đọc**. Hai hằng `CONCUR_READ_ONLY` và `CONCUR_UPDATABLE` mô tả **chế độ cập nhật**, không mô tả hướng di chuyển. Với các ví dụ chỉ đọc trong bài, hãy dùng `CONCUR_READ_ONLY`.
+**Do not equate scrollability with updatability.** A `ResultSet` can be **scrollable yet read-only**. The constants `CONCUR_READ_ONLY` and `CONCUR_UPDATABLE` describe **update mode**, not movement direction. For the read-only examples in this lesson, use `CONCUR_READ_ONLY`.
 
-Ngoài ra, `TYPE_SCROLL_INSENSITIVE` không có nghĩa một truy vấn chạy lại ở thời điểm sau sẽ luôn nhận cùng dữ liệu. Nó chỉ mô tả đặc tính của **đối tượng ResultSet đang mở** trong khuôn khổ hỗ trợ driver. Tính nhất quán khi nhiều giao dịch cùng thay đổi dữ liệu còn phụ thuộc isolation và cách hệ quản trị thực thi truy vấn.
+Additionally, `TYPE_SCROLL_INSENSITIVE` does not mean a query executed again at a later time will always receive the same data. It only describes the behavior of the **open ResultSet object** within driver support. Consistency when multiple transactions concurrently modify data also depends on isolation level and how the DBMS executes queries.
 
-### 3.1. Tạo PreparedStatement yêu cầu ResultSet cuộn được
+### 3.1. Creating a PreparedStatement Requesting a Scrollable ResultSet
 
-Overload chuẩn:
+Standard overload:
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
@@ -79,174 +79,174 @@ PreparedStatement ps = connection.prepareStatement(
 );
 ```
 
-Hai tham số số nguyên sau `sql` là **loại ResultSet** và **chế độ concurrency**; chúng không phải `fetchSize`, không phải số hàng tối đa và không phải tham số của SQL.
+The two integer parameters after `sql` are the **ResultSet type** and **concurrency mode**; they are not `fetchSize`, not maximum row count, and not SQL parameters.
 
-Ứng dụng vẫn bind các placeholder `?` bằng `setLong`, `setString` hoặc setter phù hợp rồi gọi `executeQuery()`. Ví dụ đầy đủ ở mục 6.
+The application still binds `?` placeholders with `setLong`, `setString`, or appropriate setters and then calls `executeQuery()`. A complete example is in Section 6.
 
-Nếu chỉ gọi `connection.prepareStatement(sql)` mà không chỉ định loại ResultSet, không nên giả định kết quả sẽ cuộn được. Muốn dùng `last()` hay `absolute()` một cách đáng tin cậy, phải yêu cầu loại phù hợp và kiểm tra hỗ trợ thực tế.
+If you only call `connection.prepareStatement(sql)` without specifying a ResultSet type, you should not assume the result will be scrollable. To use `last()` or `absolute()` reliably, you must request an appropriate type and check actual support.
 
-## 4. Các phương thức di chuyển con trỏ
+## 4. Cursor Movement Methods
 
-### 4.1. Bảng tham chiếu nhanh
+### 4.1. Quick Reference Table
 
-Giả sử có đúng `N` hàng, đánh số từ 1 đến `N`:
+Assume there are exactly `N` rows, numbered from 1 to `N`:
 
-| Phương thức | Hành động | Giá trị trả về/điểm cần nhớ |
+| Method | Action | Return value / key points |
 |---|---|---|
-| `next()` | Đi tới hàng tiếp theo | `true` nếu đứng trên hàng hợp lệ; `false` nếu qua cuối |
-| `previous()` | Đi tới hàng trước | `true` nếu đứng trên hàng hợp lệ; `false` nếu qua đầu |
-| `first()` | Đến hàng đầu tiên | `true` nếu có hàng; `false` nếu tập rỗng |
-| `last()` | Đến hàng cuối cùng | `true` nếu có hàng; `false` nếu tập rỗng |
-| `beforeFirst()` | Đưa con trỏ về trước hàng đầu | Không trả boolean; không có hàng hiện tại sau thao tác |
-| `afterLast()` | Đưa con trỏ về sau hàng cuối | Không trả boolean; không có hàng hiện tại sau thao tác |
-| `absolute(int row)` | Nhảy tới vị trí tuyệt đối | Số dương tính từ đầu; số âm tính từ cuối; `0` là before-first |
-| `relative(int rows)` | Nhảy tương đối từ hàng hiện tại | Số dương đi tới trước; số âm đi lùi; dùng từ vị trí hợp lệ để tránh lỗi trạng thái |
-| `getRow()` | Hỏi số thứ tự hàng hiện tại | Bắt đầu từ 1; `0` nếu không có hàng hiện tại |
-| `isFirst()` / `isLast()` | Kiểm tra có ở hàng đầu/cuối không | Trả boolean; trên tập rỗng là `false` |
-| `isBeforeFirst()` / `isAfterLast()` | Kiểm tra có đứng ngoài đầu/cuối không | Không được dùng một mình để khẳng định kết quả không rỗng |
+| `next()` | Move to the next row | `true` if positioned on a valid row; `false` if past the end |
+| `previous()` | Move to the previous row | `true` if positioned on a valid row; `false` if before the start |
+| `first()` | Move to the first row | `true` if rows exist; `false` if the set is empty |
+| `last()` | Move to the last row | `true` if rows exist; `false` if the set is empty |
+| `beforeFirst()` | Position cursor before the first row | Does not return a boolean; no current row afterward |
+| `afterLast()` | Position cursor after the last row | Does not return a boolean; no current row afterward |
+| `absolute(int row)` | Jump to an absolute position | Positive counts from start; negative counts from end; `0` is before-first |
+| `relative(int rows)` | Jump relative to the current row | Positive moves forward; negative moves backward; call from a valid position to avoid state errors |
+| `getRow()` | Query the current row number | 1-based; `0` if there is no current row |
+| `isFirst()` / `isLast()` | Check if on the first/last row | Returns boolean; `false` on an empty set |
+| `isBeforeFirst()` / `isAfterLast()` | Check if positioned before start / after end | Must not be used alone to assert a non-empty result |
 
-Các phương thức định vị yêu cầu ResultSet hỗ trợ kiểu cuộn tương ứng. Nếu gọi trên `TYPE_FORWARD_ONLY`, driver có thể ném `SQLException`, thường là `SQLFeatureNotSupportedException` trong các trường hợp báo không hỗ trợ tính năng. Một số phương thức kiểm tra vị trí cũng có giới hạn trên forward-only; đừng dựa vào việc chúng luôn hoạt động trên mọi driver.
+Positioning methods require a ResultSet that supports the corresponding scrollable type. If called on `TYPE_FORWARD_ONLY`, the driver may throw `SQLException`, typically `SQLFeatureNotSupportedException` when reporting an unsupported feature. Some position-inspection methods also have limitations on forward-only cursors; do not rely on them working identically across all drivers.
 
-### 4.2. Di chuyển tới đầu bằng first()
+### 4.2. Moving to the Start with first()
 
 ```java
 if (rs.first()) {
     long id = rs.getLong("id");
     String name = rs.getString("full_name");
-    System.out.println("Đầu tiên: " + id + " - " + name);
+    System.out.println("First: " + id + " - " + name);
 } else {
-    System.out.println("Không có hàng nào");
+    System.out.println("No rows found");
 }
 ```
 
-`rs.first()` sẽ điều hướng tới hàng 1 nếu nó tồn tại, bất kể trước đó con trỏ ở hàng nào. Nếu không có hàng, `false` là nhánh hợp lệ và không được đọc cột ngay sau đó.
+`rs.first()` navigates to row 1 if it exists, regardless of which row the cursor was previously on. If there are no rows, `false` is a valid branch and columns must not be read immediately afterward.
 
-### 4.3. Di chuyển tới cuối bằng last()
+### 4.3. Moving to the End with last()
 
 ```java
 if (rs.last()) {
-    System.out.println("Cuối cùng: " + rs.getString("full_name"));
-    System.out.println("Vị trí: " + rs.getRow());
+    System.out.println("Last: " + rs.getString("full_name"));
+    System.out.println("Position: " + rs.getRow());
 }
 ```
 
-Với ba hàng mẫu, `last()` đứng ở hàng 3 và `getRow()` trả `3`. Nhưng **đừng xem `last()` là phép toán luôn O(1)**. Tùy driver, nó có thể cần đọc hoặc giữ toàn bộ tập kết quả trong bộ nhớ/phía máy chủ để biết hàng cuối.
+With the three sample rows, `last()` positions at row 3 and `getRow()` returns `3`. However, **do not treat `last()` as always an O(1) operation**. Depending on the driver, it may need to read or buffer the entire result set in memory or on the server to determine the last row.
 
-### 4.4. Đi lùi bằng previous()
+### 4.4. Moving Backward with previous()
 
 ```java
 if (rs.last()) {
-    // Từ hàng 3 chuyển sang hàng 2.
+    // From row 3 move to row 2.
     if (rs.previous()) {
         System.out.println(rs.getString("full_name")); // Bình
     }
 }
 ```
 
-Nếu chỉ có một hàng, `last()` thành công nhưng `previous()` trả `false` và di chuyển ra trước hàng đầu. Nếu con trỏ đang `afterLast` trong một tập có hàng, `previous()` có thể di chuyển về hàng cuối.
+If there is only one row, `last()` succeeds, but `previous()` returns `false` and moves before the first row. If the cursor is `afterLast` in a non-empty set, `previous()` can move back to the last row.
 
-Quy tắc an toàn: đọc hàng sau `previous()` **chỉ khi** nó trả `true`.
+Safety rule: read the row after `previous()` **only when** it returns `true`.
 
-### 4.5. Nhảy tới vị trí bằng absolute(row)
+### 4.5. Jumping to a Position with absolute(row)
 
-Với ba hàng ở bảng mẫu:
+With the three rows in the sample table:
 
-| Lệnh | Vị trí sau khi gọi | Kết quả |
+| Call | Position after call | Result |
 |---|---|---|
-| `rs.absolute(1)` | Hàng 1 (An) | `true` |
-| `rs.absolute(2)` | Hàng 2 (Bình) | `true` |
-| `rs.absolute(3)` | Hàng 3 (Chi) | `true` |
-| `rs.absolute(-1)` | Hàng cuối: hàng 3 (Chi) | `true` |
-| `rs.absolute(-2)` | Hàng áp cuối: hàng 2 (Bình) | `true` |
-| `rs.absolute(-3)` | Hàng đầu: hàng 1 (An) | `true` |
+| `rs.absolute(1)` | Row 1 (An) | `true` |
+| `rs.absolute(2)` | Row 2 (Bình) | `true` |
+| `rs.absolute(3)` | Row 3 (Chi) | `true` |
+| `rs.absolute(-1)` | Last row: row 3 (Chi) | `true` |
+| `rs.absolute(-2)` | Second-to-last row: row 2 (Bình) | `true` |
+| `rs.absolute(-3)` | First row: row 1 (An) | `true` |
 | `rs.absolute(0)` | Before-first | `false` |
 | `rs.absolute(4)` | After-last | `false` |
 | `rs.absolute(-4)` | Before-first | `false` |
 
-Đặc biệt, **`absolute(-1)` không phải “hàng trước”**; nó là **hàng cuối cùng**. Nếu muốn đi lùi một hàng tính từ vị trí hiện tại, hãy dùng `previous()` hoặc `relative(-1)`.
+In particular, **`absolute(-1)` is not "previous row"**; it is the **last row**. If you want to step back one row from the current position, use `previous()` or `relative(-1)`.
 
 ```java
 if (rs.absolute(-2)) {
     System.out.printf(
-            "Áp cuối: row=%d, id=%d%n",
+            "Second from end: row=%d, id=%d%n",
             rs.getRow(),
             rs.getLong("id")
     );
 }
 ```
 
-Nếu tập có ít hơn hai hàng, `absolute(-2)` trả `false`; code phải xử lý tình huống đó thay vì mặc định luôn có hàng áp cuối.
+If the set has fewer than two rows, `absolute(-2)` returns `false`; the code must handle that case rather than assuming a second-to-last row always exists.
 
-### 4.6. Di chuyển tương đối bằng relative(rows)
+### 4.6. Relative Movement with relative(rows)
 
-`relative(n)` di chuyển từ **hàng hiện tại**. Ví dụ:
+`relative(n)` moves from the **current row**. For example:
 
 ```java
-if (rs.absolute(3)) {               // ở hàng 3 (Chi)
-    if (rs.relative(-2)) {          // về hàng 1 (An)
+if (rs.absolute(3)) {               // at row 3 (Chi)
+    if (rs.relative(-2)) {          // back to row 1 (An)
         System.out.println(rs.getString("full_name"));
     }
 }
 ```
 
-Với một tập có 3 hàng, từ hàng 2 gọi `relative(1)` sẽ sang hàng 3; từ hàng 3 gọi `relative(1)` sẽ vượt ra sau cuối, trả `false`. Lời gọi `relative(0)` trên một hàng hợp lệ giữ nguyên vị trí.
+With a 3-row set, calling `relative(1)` from row 2 moves to row 3; calling `relative(1)` from row 3 moves past the end and returns `false`. Calling `relative(0)` on a valid row keeps the position unchanged.
 
-Không nên gọi `relative(...)` tùy tiện khi con trỏ chưa ở hàng hiện tại, chẳng hạn ngay sau một lần `absolute(99)` trả `false`. Trong một số trạng thái/driver, phép di chuyển tương đối từ outside-row có thể ném `SQLException`. Khi cần đặt lại vị trí từ bất kỳ trạng thái nào, `absolute(n)`, `first()` hoặc `beforeFirst()` thường dễ lập luận hơn.
+Do not call `relative(...)` arbitrarily when the cursor is not on a current row, such as right after an `absolute(99)` call returned `false`. In some states/drivers, relative movement from an outside-row position may throw `SQLException`. When resetting position from any state, `absolute(n)`, `first()`, or `beforeFirst()` is usually easier to reason about.
 
-## 5. Tập rỗng, tập một hàng và trạng thái ngoài vùng hợp lệ
+## 5. Empty Sets, Single-Row Sets, and Out-of-Range States
 
-### 5.1. Tập kết quả rỗng
+### 5.1. Empty Result Set
 
-Ví dụ truy vấn không có hàng nào cho `department_id = 999`. Với ResultSet có thể cuộn:
+For example, querying for `department_id = 999` which matches no rows. With a scrollable ResultSet:
 
 ```java
 boolean hasFirst = rs.first(); // false
 boolean hasLast  = rs.last();  // false
-int rowNumber = rs.getRow();   // 0 vì không có hàng hiện tại
+int rowNumber = rs.getRow();   // 0 because there is no current row
 ```
 
-Các giá trị `rs.isBeforeFirst()` và `rs.isAfterLast()` thường đều là `false` nếu ResultSet không có hàng. Vì vậy, muốn biết có dữ liệu hay không, hãy kiểm tra kết quả của thao tác điều hướng trả boolean, ví dụ `rs.first()`, hoặc `rs.next()` sau `beforeFirst()`.
+Both `rs.isBeforeFirst()` and `rs.isAfterLast()` typically return `false` if the ResultSet has no rows. Therefore, to know whether data exists, check the boolean return value of a navigation operation such as `rs.first()`, or `rs.next()` after `beforeFirst()`.
 
-**Không đọc getter** như `getLong("id")` sau khi `first()` trả `false`. Hầu hết driver sẽ báo `SQLException` vì con trỏ không đứng trên hàng hợp lệ.
+**Do not call getters** like `getLong("id")` after `first()` returns `false`. Most drivers will throw `SQLException` because the cursor is not positioned on a valid row.
 
-### 5.2. Chỉ một hàng
+### 5.2. Only One Row
 
-Khi tập kết quả có đúng một hàng:
+When the result set has exactly one row:
 
-- `first()` và `last()` đều thành công, cùng chỉ tới hàng 1.
-- `isFirst()` và `isLast()` đều có thể là `true` trên hàng đó.
-- `previous()` từ hàng duy nhất trả `false` và đưa con trỏ về trước hàng đầu.
-- `absolute(-1)` trả `true`, nhưng `absolute(-2)` trả `false`.
-- `getRow()` bằng `1` khi con trỏ ở hàng hợp lệ; bằng `0` khi không có hàng hiện tại.
+- `first()` and `last()` both succeed and point to row 1.
+- `isFirst()` and `isLast()` can both be `true` on that row.
+- `previous()` from the only row returns `false` and moves the cursor before the first row.
+- `absolute(-1)` returns `true`, whereas `absolute(-2)` returns `false`.
+- `getRow()` equals `1` when the cursor is on the valid row; equals `0` when there is no current row.
 
-Đây là tình huống kiểm thử quan trọng vì code “lấy hàng áp cuối” không được mặc định luôn có kết quả.
+This is an important test case because code that "gets the second-to-last row" must not assume a result is always present.
 
-### 5.3. Đọc tiếp sau khi di chuyển thất bại là lỗi thường gặp
+### 5.3. Continuing to Read After Failed Movement Is a Common Bug
 
 ```java
-// Sai: absolute(5) có thể trả false nếu tập có < 5 hàng.
+// Wrong: absolute(5) may return false if the set has < 5 rows.
 rs.absolute(5);
 String name = rs.getString("full_name");
 ```
 
-Sửa thành:
+Fix it to:
 
 ```java
 if (rs.absolute(5)) {
     String name = rs.getString("full_name");
-    // Xử lý name tại hàng hợp lệ.
+    // Process name on valid row.
 } else {
-    // Không có hàng thứ 5.
+    // No 5th row exists.
 }
 ```
 
-Tương tự, `getRow() == 0` là dấu hiệu không có hàng hiện tại, **không phải** hàng thứ 0 của tập kết quả.
+Similarly, `getRow() == 0` indicates there is no current row, **not** row 0 of the result set.
 
-## 6. Ví dụ hoàn chỉnh: đọc hàng đầu, cuối, trước cuối và vị trí chỉ định
+## 6. Complete Example: Reading First, Last, Second-to-Last, and a Specific Position
 
-### 6.1. Dữ liệu SQL minh họa
+### 6.1. Sample SQL Data
 
-Giả sử có bảng:
+Suppose there is a table:
 
 ```sql
 CREATE TABLE employees (
@@ -262,7 +262,7 @@ VALUES (101, 'An', 7),
        (201, 'Dung', 8);
 ```
 
-Đoạn DDL/DML chỉ minh họa; khả năng chạy nhiều hàng trong một `INSERT` phụ thuộc SQL dialect, nhưng được nhiều hệ quản trị thông dụng hỗ trợ. Truy vấn của ứng dụng:
+This DDL/DML is illustrative; multi-row `INSERT` syntax support depends on the SQL dialect, though it is supported by many common DBMSs. Application query:
 
 ```sql
 SELECT id, full_name
@@ -271,11 +271,11 @@ WHERE department_id = ?
 ORDER BY id
 ```
 
-**Tại sao phải có `ORDER BY id`?** Vị trí “đầu”, “cuối” hay “thứ 2” chỉ có ý nghĩa nếu ứng dụng xác định thứ tự. Một câu `SELECT` **không có `ORDER BY` không cam kết thứ tự**, ngay cả khi kết quả có vẻ được trả theo khóa chính. `ORDER BY id` dùng khóa duy nhất để tránh việc nhiều hàng trùng tiêu chí sắp xếp tạo thứ tự không ổn định.
+**Why must `ORDER BY id` be included?** "First," "last," or "second" positions only have meaning if the application defines an order. A `SELECT` **without `ORDER BY` does not guarantee order**, even if results appear to be returned by primary key. `ORDER BY id` uses a unique key to prevent duplicate sort keys from producing an unstable order.
 
-### 6.2. Repository Java 17+ dùng DataSource và PreparedStatement
+### 6.2. Java 17+ Repository Using DataSource and PreparedStatement
 
-Ví dụ dưới đây sử dụng một `ResultSet` loại `TYPE_SCROLL_INSENSITIVE` và trả về các DTO độc lập với vòng đời connection:
+The example below uses a `TYPE_SCROLL_INSENSITIVE` `ResultSet` and returns DTOs independent of the connection lifecycle:
 
 ```java
 import javax.sql.DataSource;
@@ -322,10 +322,10 @@ public final class EmployeeNavigator {
             ps.setLong(1, departmentId);
 
             try (ResultSet rs = ps.executeQuery()) {
-                // Một số driver có thể đổi loại được yêu cầu.
+                // Some drivers may change the requested type.
                 if (rs.getType() == ResultSet.TYPE_FORWARD_ONLY) {
                     throw new SQLFeatureNotSupportedException(
-                            "Driver không cung cấp ResultSet cuộn được");
+                            "Driver did not provide a scrollable ResultSet");
                 }
 
                 Optional<Employee> first = readAt(rs.first(), rs);
@@ -334,7 +334,7 @@ public final class EmployeeNavigator {
                 Optional<Employee> last =
                         readAt(positionedLast, rs);
 
-                // Đi từ hàng cuối đến hàng ngay trước nó.
+                // Move from the last row to the row right before it.
                 Optional<Employee> previousFromLast =
                         positionedLast
                                 ? readAt(rs.previous(), rs)
@@ -346,7 +346,7 @@ public final class EmployeeNavigator {
                 int secondRowNumber =
                         positionedSecond ? rs.getRow() : 0;
 
-                // -2 là vị trí áp cuối, tính từ cuối tập.
+                // -2 is the second-to-last position, counting from the end.
                 Optional<Employee> secondFromEnd =
                         readAt(rs.absolute(-2), rs);
 
@@ -370,11 +370,11 @@ public final class EmployeeNavigator {
 
         long id = rs.getLong("id");
         if (rs.wasNull()) {
-            throw new SQLException("id không được NULL");
+            throw new SQLException("id must not be NULL");
         }
         String name = rs.getString("full_name");
         if (name == null) {
-            throw new SQLException("full_name không được NULL");
+            throw new SQLException("full_name must not be NULL");
         }
 
         return Optional.of(new Employee(id, name));
@@ -382,23 +382,23 @@ public final class EmployeeNavigator {
 }
 ```
 
-Đoạn code trên tuân thủ những điều quan trọng:
+This code follows several important practices:
 
-1. `DataSource` cấp `Connection`; `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` đúng vòng đời.
-2. `PreparedStatement` dùng placeholder `?` cho `department_id`, tránh nối tham số trực tiếp vào SQL.
-3. Yêu cầu `TYPE_SCROLL_INSENSITIVE` và `CONCUR_READ_ONLY` trước khi thực thi. Sau khi lấy kết quả, kiểm tra `getType()` để phát hiện trường hợp chỉ có `TYPE_FORWARD_ONLY`.
-4. Mỗi thao tác định vị `first()`, `last()`, `previous()`, `absolute()` chỉ được đọc cột nếu trả `true`.
-5. `previousFromLast` chỉ thực hiện `previous()` khi `last()` đã thành công; vì thế không đọc sai trạng thái trên tập rỗng.
-6. `secondRowNumber` bằng `0` khi không có hàng thứ 2, theo hợp đồng DTO của ví dụ.
-7. DTO `Employee` dùng `long` và `String`. `rs.wasNull()` được gọi ngay sau `getLong()` để kiểm tra SQL NULL của khóa, dù schema khai báo khóa là `NOT NULL`.
+1. `DataSource` provides the `Connection`; `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` properly within their lifecycle.
+2. `PreparedStatement` uses a `?` placeholder for `department_id`, avoiding direct parameter concatenation into SQL.
+3. Requests `TYPE_SCROLL_INSENSITIVE` and `CONCUR_READ_ONLY` before execution. After obtaining the result, checks `getType()` to detect cases where only `TYPE_FORWARD_ONLY` was granted.
+4. Each positioning operation `first()`, `last()`, `previous()`, `absolute()` reads columns only if it returned `true`.
+5. `previousFromLast` calls `previous()` only when `last()` succeeded; therefore it does not read an invalid state on an empty set.
+6. `secondRowNumber` is `0` when there is no 2nd row, per the example's DTO contract.
+7. The `Employee` DTO uses `long` and `String`. `rs.wasNull()` is called immediately after `getLong()` to check for SQL NULL on the key, even though the schema declares the key as `NOT NULL`.
 
-Ví dụ không giả định có thể giữ `ResultSet` sau khi connection đã đóng: các đối tượng trả về đã được ánh xạ xong khi tài nguyên JDBC còn mở.
+The example does not assume a `ResultSet` can be retained after the connection is closed: the returned objects are already mapped while the JDBC resources are still open.
 
-### 6.3. Kết quả kỳ vọng
+### 6.3. Expected Results
 
-Nếu chạy `inspect(7)` với dữ liệu minh họa, các trường của `Snapshot` là:
+If you run `inspect(7)` with the sample data, the fields of `Snapshot` are:
 
-| Trường | Kết quả |
+| Field | Result |
 |---|---|
 | `first` | `Employee(101, "An")` |
 | `last` | `Employee(109, "Chi")` |
@@ -407,15 +407,15 @@ Nếu chạy `inspect(7)` với dữ liệu minh họa, các trường của `Sn
 | `secondRowNumber` | `2` |
 | `secondFromEnd` | `Employee(105, "Bình")` |
 
-Với `inspect(8)` (một nhân viên), `first` và `last` đều là nhân viên 201, còn `previousFromLast`, `second`, `secondFromEnd` đều rỗng. Với `inspect(999)` (không có hàng), mọi `Optional<Employee>` đều rỗng và `secondRowNumber = 0`.
+With `inspect(8)` (one employee), both `first` and `last` are employee 201, while `previousFromLast`, `second`, and `secondFromEnd` are all empty. With `inspect(999)` (no rows), all `Optional<Employee>` fields are empty and `secondRowNumber = 0`.
 
-**Không coi đây là chỉ dẫn rằng mọi truy vấn cần lưu đủ sáu vị trí:** ví dụ cố ý minh họa sự khác biệt của các thao tác. Trong nghiệp vụ thật, chỉ lấy những hàng cần thiết.
+**Do not treat this as guidance that every query needs to capture all six positions:** the example intentionally illustrates the differences among the operations. In real business logic, fetch only the rows needed.
 
-## 7. Quay về đầu, đi tới sau cuối và duyệt ngược
+## 7. Returning to the Start, Going After the End, and Reverse Iteration
 
-### 7.1. Duyệt từ đầu sau khi đã đọc cuối
+### 7.1. Iterating from the Start After Reading the End
 
-Giả sử con trỏ vừa gọi `last()`. Muốn duyệt tuần tự lại:
+Suppose the cursor just called `last()`. To iterate sequentially again:
 
 ```java
 rs.beforeFirst();
@@ -429,9 +429,9 @@ while (rs.next()) {
 }
 ```
 
-`beforeFirst()` không trả boolean và **không đứng trên hàng 1**: sau khi gọi, cần `next()` để bước vào hàng đầu. Nếu viết `rs.beforeFirst(); rs.getLong("id")`, code đang đọc cột khi chưa có hàng hiện tại.
+`beforeFirst()` does not return a boolean and **does not stand on row 1**: after calling it, `next()` is required to step onto the first row. If you write `rs.beforeFirst(); rs.getLong("id")`, the code attempts to read a column when there is no current row.
 
-### 7.2. Duyệt từ cuối về đầu
+### 7.2. Iterating from the End to the Start
 
 ```java
 rs.afterLast();
@@ -445,11 +445,11 @@ while (rs.previous()) {
 }
 ```
 
-`afterLast()` đưa con trỏ ra sau hàng cuối; mỗi lần `previous()` tiến về phía đầu của tập kết quả. Với ba hàng, output theo thứ tự **Chi → Bình → An**. Nếu tập kết quả rỗng, vòng lặp không chạy.
+`afterLast()` moves the cursor past the last row; each `previous()` steps toward the start of the result set. With three rows, the output order is **Chi → Bình → An**. If the result set is empty, the loop does not execute.
 
-### 7.3. Nhảy một khoảng cố định
+### 7.3. Stepping by a Fixed Interval
 
-Để đọc hàng 1, 3, 5, ... trong một ResultSet cuộn được, có thể dùng:
+To read rows 1, 3, 5, ... in a scrollable ResultSet, you can use:
 
 ```java
 if (rs.first()) {
@@ -459,13 +459,13 @@ if (rs.first()) {
 }
 ```
 
-Mẫu này giả định `relative(2)` từ một hàng hợp lệ di chuyển thêm 2 vị trí. Tuy nhiên, truy cập kiểu “bỏ qua một số hàng” **không bảo đảm tiết kiệm I/O tương ứng**: driver có thể đã đọc/cached những hàng đó. Nếu thực sự chỉ cần một tập con, hãy lọc bằng SQL thay vì cố tối ưu bằng điều hướng con trỏ.
+This pattern assumes `relative(2)` from a valid row advances by 2 positions. However, "skipping some rows" in this manner **does not guarantee corresponding I/O savings**: the driver may have already read/cached those rows. If you truly only need a subset, filter in SQL rather than trying to optimize with cursor navigation.
 
-## 8. Kiểm tra driver hỗ trợ trước khi dùng
+## 8. Checking Driver Support Before Use
 
-### 8.1. Metadata hỗ trợ ResultSet type và concurrency
+### 8.1. Metadata for ResultSet Type and Concurrency Support
 
-JDBC có `DatabaseMetaData`:
+JDBC provides `DatabaseMetaData`:
 
 ```java
 import java.sql.Connection;
@@ -485,7 +485,7 @@ static boolean canUseScrollableReadOnly(Connection connection)
 }
 ```
 
-Có thể gọi hàm trước khi tạo `PreparedStatement` để đưa ra phương án dự phòng nếu driver báo không hỗ trợ. Nhưng kết quả từ metadata chỉ là thông tin **driver công bố**; vẫn nên kiểm tra sau khi truy vấn thực thi:
+You can call this function before creating the `PreparedStatement` to take a fallback path if the driver reports unsupported. However, metadata results only reflect what the **driver advertises**; you should still verify after executing the query:
 
 ```java
 int actualType = rs.getType();
@@ -493,15 +493,15 @@ int actualConcurrency = rs.getConcurrency();
 
 if (actualType == ResultSet.TYPE_FORWARD_ONLY) {
     throw new SQLFeatureNotSupportedException(
-            "Yêu cầu scrollable nhưng driver trả forward-only");
+            "Requested scrollable but driver returned forward-only");
 }
 ```
 
-Với truy vấn chỉ đọc, có thể kiểm tra thêm `actualConcurrency == ResultSet.CONCUR_READ_ONLY` nếu hợp đồng repository cần nghiêm ngặt. Một số driver có thể không hỗ trợ đúng tổ hợp được yêu cầu, điều chỉnh kiểu ResultSet hoặc ném `SQLFeatureNotSupportedException`/`SQLException`. Lựa chọn hành vi thay thế phải được kiểm thử trên DB và driver thật.
+For read-only queries, you can additionally check `actualConcurrency == ResultSet.CONCUR_READ_ONLY` if the repository contract is strict. Some drivers may not support the exact requested combination, adjust the ResultSet type, or throw `SQLFeatureNotSupportedException`/`SQLException`. Alternative behavior choices must be tested against the actual DB and driver.
 
-### 8.2. Kiểm tra SQLWarning khi driver thay đổi tùy chọn
+### 8.2. Checking SQLWarning When the Driver Alters Options
 
-`Statement.getWarnings()` hoặc `ResultSet.getWarnings()` có thể cung cấp thêm cảnh báo, nếu driver phát sinh:
+`Statement.getWarnings()` or `ResultSet.getWarnings()` may provide additional warnings if the driver emits them:
 
 ```java
 SQLWarning warning = ps.getWarnings();
@@ -515,35 +515,35 @@ while (warning != null) {
 }
 ```
 
-Đoạn này giả định `ps` là `PreparedStatement` còn mở, cần import `java.sql.SQLWarning`. Không nên dựa **duy nhất** vào warning vì không phải driver nào cũng phát ra cảnh báo cho một thao tác hạ cấp tính năng; kiểm tra `rs.getType()` vẫn rõ ràng hơn.
+This snippet assumes `ps` is an open `PreparedStatement` and requires importing `java.sql.SQLWarning`. You should not rely **solely** on warnings because not every driver emits a warning for a feature downgrade; checking `rs.getType()` remains clearer.
 
-### 8.3. Fallback khi chỉ có TYPE_FORWARD_ONLY
+### 8.3. Fallbacks When Only TYPE_FORWARD_ONLY Is Available
 
-Một số phương án thay thế:
+Several alternatives:
 
-- **Chỉ cần hàng đầu:** viết `ORDER BY ...` và dùng `next()`; không cần scrollable ResultSet.
-- **Chỉ cần hàng cuối:** đặt thứ tự SQL ngược lại và lấy hàng đầu, ví dụ `ORDER BY id DESC` rồi `next()`; cần xác định đúng điều kiện sắp xếp nghiệp vụ.
-- **Cần một hàng tại vị trí cụ thể:** dùng phân trang trong SQL theo dialect, ví dụ `LIMIT/OFFSET` hoặc `OFFSET ... FETCH`, hoặc truy vấn theo khóa; lưu ý chi phí OFFSET lớn và tính ổn định của thứ tự.
-- **Cần duyệt lại tập nhỏ, độc lập với connection:** ánh xạ hàng thành `List<DTO>` rồi truy cập theo index của Java. Chấp nhận chi phí bộ nhớ tỷ lệ với số hàng/độ lớn dữ liệu.
-- **Cần xử lý tập rất lớn tuần tự:** giữ `TYPE_FORWARD_ONLY` và xử lý từng hàng thay vì cố cuộn/ngốn bộ nhớ.
+- **Only need the first row:** write `ORDER BY ...` and use `next()`; no scrollable ResultSet is needed.
+- **Only need the last row:** reverse the SQL ordering and take the first row, e.g., `ORDER BY id DESC` then `next()`; ensure the business sorting criteria are properly specified.
+- **Need a row at a specific position:** use SQL pagination per dialect, such as `LIMIT/OFFSET` or `OFFSET ... FETCH`, or query by key; keep in mind large-OFFSET cost and ordering stability.
+- **Need to revisit a small set independently of the connection:** map rows into a `List<DTO>` and access by Java index, accepting memory cost proportional to row count/data size.
+- **Need to process a very large set sequentially:** keep `TYPE_FORWARD_ONLY` and process row by row instead of trying to scroll or exhaust memory.
 
-Chọn phương án dựa trên **mục tiêu nghiệp vụ và quy mô kết quả**, không mặc định scrollable là lựa chọn “nâng cao nên tốt hơn”.
+Choose the approach based on **business goals and result scale**, rather than assuming scrollable is "more advanced and therefore better."
 
-## 9. Hiệu năng và ảnh hưởng của việc cuộn tới dữ liệu lớn
+## 9. Performance and Impact of Scrolling on Large Datasets
 
-Một ResultSet cuộn được có thể cần khả năng truy cập lại các hàng trước đó. Tùy JDBC driver và DB, việc này có thể dùng:
+A scrollable ResultSet may need the ability to revisit earlier rows. Depending on the JDBC driver and DB, this can consume:
 
-- Bộ nhớ trong JVM để cache nhiều hàng.
-- Cursor hoặc cấu trúc lưu trữ phía server.
-- Tài nguyên transaction/session lâu hơn so với cách đọc một chiều.
-- Trao đổi mạng thêm để lấy hàng ở vị trí chưa đọc hoặc để di chuyển con trỏ.
-- Tài nguyên cho việc đánh giá vị trí tương đối, đặc biệt với `last()` hoặc `absolute(-1)`.
+- JVM memory to cache multiple rows.
+- Server-side cursors or storage structures.
+- Transaction/session resources held longer than in one-way reading.
+- Additional network round-trips to fetch unread positions or move the cursor.
+- Resources for evaluating relative positions, especially with `last()` or `absolute(-1)`.
 
-Không được suy luận mọi driver đều dùng bộ nhớ ở JVM hay mọi `last()` đều phải đọc hết toàn bộ hàng; những chi tiết đó phụ thuộc implementation. Nhưng khi kết quả lớn, **phải đo lường** thay vì chọn scrollable vô điều kiện.
+Do not infer that every driver buffers in JVM memory or that every `last()` must read all rows; those details are implementation-dependent. However, when results are large, **measure** rather than unconditionally choosing scrollable.
 
-### 9.1. last() không phải cách tốt nhất để đếm hàng
+### 9.1. last() Is Not the Best Way to Count Rows
 
-Một mẫu đôi khi được đề xuất:
+A pattern sometimes suggested:
 
 ```java
 rs.last();
@@ -551,120 +551,120 @@ int total = rs.getRow();
 rs.beforeFirst();
 ```
 
-Với một ResultSet cuộn được, `getRow()` sau `last()` cho vị trí hàng cuối và vì vậy có thể phản ánh số hàng. Tuy nhiên, phép đếm này có thể buộc driver xử lý toàn tập dữ liệu và giữ tài nguyên lớn. Nó không phải giải pháp mặc định cho thống kê hàng triệu bản ghi hoặc pagination.
+With a scrollable ResultSet, `getRow()` after `last()` gives the last row's position and thus can reflect the row count. However, this way of counting may force the driver to process the entire dataset and hold large resources. It is not a default solution for counting millions of records or for pagination.
 
-Nếu cần **đếm số hàng theo điều kiện**, hãy cân nhắc truy vấn `SELECT COUNT(*) FROM ... WHERE ...` phù hợp, với điều kiện và transaction nhất quán theo yêu cầu. Nếu chỉ cần kiểm tra có hàng hay không, `rs.next()` có thể đủ. Nếu cần dữ liệu cuối theo thứ tự, truy vấn `ORDER BY ... DESC` kết hợp giới hạn hàng theo DB thường hiệu quả hơn việc tạo ResultSet lớn rồi gọi `last()`.
+If you need to **count rows matching a condition**, consider an appropriate `SELECT COUNT(*) FROM ... WHERE ...` query with consistent conditions and transaction isolation as required. If you only need to check whether any row exists, `rs.next()` may suffice. If you need the last row according to an ordering, an `ORDER BY ... DESC` query combined with a DB row limit is usually more efficient than creating a large ResultSet and calling `last()`.
 
-### 9.2. setFetchSize không phải lệnh di chuyển con trỏ
+### 9.2. setFetchSize Is Not a Cursor Movement Command
 
-`PreparedStatement.setFetchSize(int)` hoặc `ResultSet.setFetchSize(int)` đưa ra **gợi ý** về số hàng nên lấy trong một đợt. Nó không làm cho ResultSet forward-only trở thành scrollable và không biểu thị vị trí con trỏ.
+`PreparedStatement.setFetchSize(int)` or `ResultSet.setFetchSize(int)` provides a **hint** for how many rows to retrieve in a batch. It does not make a forward-only ResultSet scrollable and does not represent a cursor position.
 
 ```java
-ps.setFetchSize(200); // Gợi ý fetch, không phải absolute(200).
+ps.setFetchSize(200); // Fetch hint, not absolute(200).
 ```
 
-Một số DB/driver chỉ kích hoạt server-side cursor hoặc streaming khi có cấu hình transaction/fetch size riêng. Hãy kiểm tra tài liệu driver trước khi suy đoán việc dùng `setFetchSize` giúp giảm RAM hay round-trip.
+Some DBs/drivers only enable server-side cursors or streaming when specific transaction/fetch-size settings are configured. Check your driver documentation before assuming that calling `setFetchSize` reduces RAM or round-trips.
 
-### 9.3. Không dùng ResultSet cuộn thay cho phân trang API
+### 9.3. Do Not Use a Scrollable ResultSet Instead of API Pagination
 
-Nếu endpoint trả danh sách nhân viên theo trang, tạo `ResultSet` gồm mọi nhân viên, gọi `absolute(offset + 1)` rồi lấy 20 hàng có thể lãng phí DB I/O và bộ nhớ. Việc di chuyển con trỏ của một tập kết quả đã mở không tương đương cơ chế phân trang ổn định.
+If an endpoint returns a paginated list of employees, creating a `ResultSet` containing every employee, calling `absolute(offset + 1)`, and reading 20 rows can waste DB I/O and memory. Moving the cursor of an open result set is not equivalent to a stable pagination mechanism.
 
-Với API nhiều người dùng, cân nhắc phân trang bằng SQL, ưu tiên thứ tự duy nhất và **keyset pagination** cho các tập lớn khi phù hợp. Nếu dùng `OFFSET`, các thay đổi dữ liệu giữa các request có thể khiến bản ghi xuất hiện trùng hoặc bị bỏ qua, tùy isolation và trật tự sắp xếp.
+For multi-user APIs, consider SQL pagination, preferring a unique ordering and **keyset pagination** for large sets when appropriate. If using `OFFSET`, data changes between requests may cause records to appear duplicated or skipped, depending on isolation and sort order.
 
-## 10. Transaction, khả năng thấy thay đổi và holdability
+## 10. Transactions, Change Visibility, and Holdability
 
-### 10.1. Scroll-sensitive không đồng nghĩa đồng bộ tức thời
+### 10.1. Scroll-Sensitive Does Not Mean Immediate Synchronization
 
-`TYPE_SCROLL_SENSITIVE` được thiết kế để có thể phản ánh thay đổi dữ liệu nền trong khi ResultSet vẫn mở. Tuy nhiên, không nên suy rằng:
+`TYPE_SCROLL_SENSITIVE` is designed to be able to reflect changes to underlying data while the ResultSet remains open. However, do not assume that:
 
-- Mọi thay đổi từ transaction khác lập tức hiển thị.
-- Hàng được chèn mới luôn xuất hiện trong tập đã mở.
-- Một lần `absolute(2)` luôn trả đúng cùng bản ghi khi dữ liệu nền bị sửa.
-- Cùng một loại ResultSet trên hai driver có cùng ngữ nghĩa quan sát thay đổi.
+- Every change from another transaction appears immediately.
+- Newly inserted rows always appear in the already open set.
+- Repeated calls to `absolute(2)` always return the exact same record when underlying data is modified.
+- The same ResultSet type on two drivers has identical change-observation semantics.
 
-Isolation level, cursor DB, transaction và tài liệu driver quyết định cụ thể thay đổi nào nhìn thấy được. Nếu nghiệp vụ yêu cầu **snapshot nhất quán**, hãy dùng ranh giới transaction/isolation phù hợp và kiểm thử với các giao dịch đồng thời; chỉ chọn loại ResultSet là chưa đủ.
+Isolation level, DB cursor implementation, transaction state, and driver documentation determine exactly which changes are visible. If the business logic requires a **consistent snapshot**, use appropriate transaction boundaries/isolation levels and test with concurrent transactions; selecting a ResultSet type alone is not enough.
 
-### 10.2. Commit có thể ảnh hưởng tới ResultSet đang mở
+### 10.2. Commit Can Affect an Open ResultSet
 
-JDBC có hai dạng holdability phổ biến:
+JDBC has two common holdability modes:
 
-- `ResultSet.HOLD_CURSORS_OVER_COMMIT`: giữ con trỏ khi commit nếu DB/driver hỗ trợ.
-- `ResultSet.CLOSE_CURSORS_AT_COMMIT`: đóng các cursor tương ứng khi commit.
+- `ResultSet.HOLD_CURSORS_OVER_COMMIT`: keeps cursors open across commit if supported by the DB/driver.
+- `ResultSet.CLOSE_CURSORS_AT_COMMIT`: closes the corresponding cursors on commit.
 
-Có thể hỏi `connection.getHoldability()`, `rs.getHoldability()` và `connection.getMetaData().supportsResultSetHoldability(...)`; một số overload `prepareStatement(...)` còn nhận tham số holdability.
+You can query `connection.getHoldability()`, `rs.getHoldability()`, and `connection.getMetaData().supportsResultSetHoldability(...)`; some `prepareStatement(...)` overloads also accept a holdability parameter.
 
-Dù chọn kiểu cuộn được, ResultSet có thể không còn sử dụng được sau `commit()` tùy holdability, driver và DB. Vì vậy, đừng thực hiện commit ở giữa vòng điều hướng rồi cho rằng `previous()` chắc chắn tiếp tục hoạt động.
+Even if a scrollable type is chosen, the ResultSet may become unusable after `commit()` depending on holdability, the driver, and the DB. Therefore, do not commit in the middle of a navigation loop and assume `previous()` will definitely continue working.
 
-Để giữ code dễ bảo trì, thường nên hoàn tất việc đọc/ánh xạ dữ liệu khi ResultSet còn mở, rồi mới kết thúc transaction tại tầng sở hữu `Connection`.
+To keep code maintainable, it is usually best to finish reading/mapping data while the ResultSet is open, and only then complete the transaction in the layer that owns the `Connection`.
 
-### 10.3. Không chia sẻ một ResultSet đang cuộn giữa nhiều thread
+### 10.3. Do Not Share a Scrolling ResultSet Across Multiple Threads
 
-`ResultSet` chứa trạng thái con trỏ có thể thay đổi. Nếu hai thread gọi `next()` và `absolute(1)` trên cùng đối tượng, chúng có thể phá vỡ giả định về hàng hiện tại của nhau. Không nên chia sẻ `ResultSet` hoặc `Connection` như một tài nguyên dùng chung tự do giữa các tác vụ song song. Cần giữ quyền sở hữu và vòng đời rõ ràng.
+`ResultSet` holds mutable cursor state. If two threads call `next()` and `absolute(1)` on the same object, they can break each other's assumptions about the current row. Do not share a `ResultSet` or `Connection` freely as a shared resource across parallel tasks. Maintain clear ownership and lifecycle boundaries.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Gọi `previous()` trên ResultSet forward-only | Có thể nhận `SQLException` do không hỗ trợ | Yêu cầu kiểu scrollable và kiểm tra metadata/getType |
-| Gọi `getString()` sau `absolute(999) == false` | Không có hàng hiện tại | Chỉ đọc khi thao tác định vị trả `true` |
-| Nhầm `absolute(0)` là hàng đầu | Con trỏ bị đưa về before-first | Dùng `absolute(1)` hoặc `first()` |
-| Nhầm `absolute(-1)` với “lùi một hàng” | Nhảy đến hàng cuối, không phải hàng ngay trước | Dùng `previous()` hoặc `relative(-1)` |
-| Dùng `getRow()` như chỉ số mảng 0-based | Sai vị trí một đơn vị | JDBC bắt đầu từ 1; index Java `List` bắt đầu từ 0 |
-| Không dùng `ORDER BY` | “Hàng đầu/cuối” có thể thay đổi giữa các lần chạy | Chọn thứ tự SQL ổn định, thêm khóa phân giải hòa |
-| Đọc `isBeforeFirst() == false` như có dữ liệu | Kết quả rỗng cũng có thể trả false | Kiểm tra `first()` hoặc `next()` |
-| Dùng `last()` để đếm hàng lớn | Có thể tải/cache nhiều hàng, tăng latency | Cân nhắc `COUNT(*)` theo nhu cầu |
-| Nhầm scrollable với updatable | Chọn sai concurrency hoặc thất bại do giới hạn driver | Dùng `CONCUR_READ_ONLY` nếu chỉ cần đọc |
-| Driver hạ cấp kiểu được yêu cầu | Code dùng lệnh cuộn trên forward-only | Kiểm tra `rs.getType()`, chuẩn bị fallback |
-| Trả `ResultSet` sau khi đóng connection | Lỗi tài nguyên đã đóng | Ánh xạ DTO khi trong scope `try-with-resources` |
-| Commit khi còn dùng con trỏ | Cursor có thể bị đóng | Xem holdability và tổ chức transaction |
-| Nhiều thread cùng di chuyển con trỏ | Hàng hiện tại bị thay đổi ngoài dự kiến | Giữ ResultSet trong một luồng xử lý đồng bộ |
+| Calling `previous()` on a forward-only ResultSet | May throw `SQLException` as unsupported | Request scrollable type and check metadata/getType |
+| Calling `getString()` after `absolute(999) == false` | No current row | Read only when the positioning operation returns `true` |
+| Confusing `absolute(0)` with the first row | Cursor is placed at before-first | Use `absolute(1)` or `first()` |
+| Confusing `absolute(-1)` with "back one row" | Jumps to the last row, not the immediately preceding row | Use `previous()` or `relative(-1)` |
+| Using `getRow()` as a 0-based array index | Off-by-one position error | JDBC is 1-based; Java `List` indices are 0-based |
+| Omitting `ORDER BY` | "First/last row" can vary between runs | Choose a stable SQL ordering, adding a tie-breaker key |
+| Treating `isBeforeFirst() == false` as having data | An empty result set can also return false | Check `first()` or `next()` |
+| Using `last()` to count large row sets | May fetch/cache many rows, increasing latency | Consider `COUNT(*)` as needed |
+| Confusing scrollable with updatable | Choosing the wrong concurrency or failing due to driver restrictions | Use `CONCUR_READ_ONLY` when only reading |
+| Driver downgrades the requested type | Code uses scroll methods on forward-only | Check `rs.getType()`, prepare a fallback |
+| Returning `ResultSet` after closing connection | Closed-resource errors | Map to DTOs inside the `try-with-resources` scope |
+| Committing while still using the cursor | Cursor may be closed | Check holdability and structure transactions |
+| Multiple threads moving the cursor simultaneously | Current row changes unexpectedly | Keep ResultSet within a single synchronized execution flow |
 
-Khi bắt lỗi JDBC, nên giữ `SQLException.getSQLState()`, `getErrorCode()` và nguyên nhân cho hệ thống quan sát, nhưng không log password hoặc tham số nhạy cảm. Nếu driver không hỗ trợ tính năng, cần có phương án thay thế; không bắt mọi `SQLException` rồi tự phát lại câu truy vấn ghi dữ liệu.
+When catching JDBC errors, preserve `SQLException.getSQLState()`, `getErrorCode()`, and cause for observability, without logging passwords or sensitive parameters. If the driver does not support a feature, provide an alternative; do not catch every `SQLException` and blindly retry write queries.
 
-## 12. Kiểm thử tích hợp điều hướng
+## 12. Navigation Integration Testing
 
-Hãy kiểm thử với **cơ sở dữ liệu và JDBC driver thật** gần môi trường triển khai; mock ResultSet có thể kiểm tra logic điều hướng cơ bản nhưng không xác nhận khả năng hỗ trợ loại cursor, downgrade hay holdability của driver.
+Test against a **real database and JDBC driver** close to your deployment environment; a mocked ResultSet can test basic navigation logic, but cannot verify cursor type support, downgrades, or driver holdability.
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test Matrix
 
-| Kịch bản | Thao tác | Kỳ vọng |
+| Scenario | Operation | Expectation |
 |---|---|---|
-| 3 hàng đã sắp xếp | `first()` | Hàng 1, `getRow() == 1` |
-| 3 hàng đã sắp xếp | `last()` | Hàng 3, `getRow() == 3` |
-| Từ hàng cuối | `previous()` | Hàng 2, trả `true` |
-| Từ hàng 3 | `relative(-2)` | Hàng 1, trả `true` |
-| Từ vị trí bất kỳ | `absolute(2)` | Hàng 2, trả `true` |
-| 3 hàng | `absolute(-1)` | Hàng cuối |
-| 3 hàng | `absolute(-2)` | Hàng áp cuối |
-| 3 hàng | `absolute(0)` | Trả `false`, con trỏ before-first |
-| 3 hàng | `absolute(4)` | Trả `false`, con trỏ after-last |
-| 3 hàng | `absolute(-4)` | Trả `false`, con trỏ before-first |
-| Từ after-last | `previous()` | Đến hàng cuối nếu tập không rỗng |
-| Từ before-first | `next()` | Đến hàng đầu nếu tập không rỗng |
-| Tập rỗng | `first()` và `last()` | Đều `false`; không đọc getter |
-| Một hàng | `isFirst()` và `isLast()` | Đều `true` khi đứng trên hàng duy nhất |
-| Một hàng | `absolute(-2)` | Trả `false` |
-| Driver chỉ forward-only | `previous()` hoặc `absolute()` | Không có bảo đảm hỗ trợ; nhận lỗi hoặc dùng fallback |
-| Thay đổi dữ liệu đồng thời | Scroll-insensitive/sensitive | Ghi nhận ngữ nghĩa thực tế dưới isolation đã chọn |
-| Commit khi cursor mở | Theo holdability cấu hình | Kiểm tra cursor còn mở hoặc bị đóng đúng hợp đồng DB |
+| 3 sorted rows | `first()` | Row 1, `getRow() == 1` |
+| 3 sorted rows | `last()` | Row 3, `getRow() == 3` |
+| From last row | `previous()` | Row 2, returns `true` |
+| From row 3 | `relative(-2)` | Row 1, returns `true` |
+| From any position | `absolute(2)` | Row 2, returns `true` |
+| 3 rows | `absolute(-1)` | Last row |
+| 3 rows | `absolute(-2)` | Second-to-last row |
+| 3 rows | `absolute(0)` | Returns `false`, cursor before-first |
+| 3 rows | `absolute(4)` | Returns `false`, cursor after-last |
+| 3 rows | `absolute(-4)` | Returns `false`, cursor before-first |
+| From after-last | `previous()` | Moves to last row if non-empty |
+| From before-first | `next()` | Moves to first row if non-empty |
+| Empty set | `first()` and `last()` | Both `false`; do not call getters |
+| Single row | `isFirst()` and `isLast()` | Both `true` when on the single row |
+| Single row | `absolute(-2)` | Returns `false` |
+| Forward-only-only driver | `previous()` or `absolute()` | No support guarantee; receive error or use fallback |
+| Concurrent data changes | Scroll-insensitive/sensitive | Record actual semantics under the chosen isolation level |
+| Commit while cursor open | Per configured holdability | Verify cursor stays open or closes per DB contract |
 
-### 12.2. Bài tập tự thực hành
+### 12.2. Practice Exercises
 
-1. Tạo bảng `employees` và bốn bản ghi như mục 6.
-2. Viết `EmployeeNavigator.inspect(7)` với `TYPE_SCROLL_INSENSITIVE`, đối chiếu đầy đủ `Snapshot`.
-3. Thử thay `TYPE_SCROLL_INSENSITIVE` bằng `TYPE_FORWARD_ONLY` nhưng giữ nguyên `first()/last()/absolute()`. Quan sát exception hoặc giới hạn thực tế của driver; không mặc định một loại exception duy nhất.
-4. Thêm chức năng lấy nhân viên ở vị trí `n`, trả `Optional<Employee>` khi không tồn tại và từ chối `n == 0` nếu nghiệp vụ đánh số từ 1.
-5. Dùng `beforeFirst()`/`next()` để duyệt xuôi rồi `afterLast()`/`previous()` để duyệt ngược, kiểm tra thứ tự ID.
-6. Thử với kết quả **0 hàng** và **1 hàng**, xác nhận không đọc cột khi thao tác định vị trả `false`.
-7. Bỏ `ORDER BY`, chạy truy vấn nhiều lần; giải thích vì sao thứ tự không được DB bảo đảm ngay cả khi kết quả thử nghiệm trông không đổi.
-8. Đo thời gian và bộ nhớ khi gọi `last()` trên 100, 10.000 và nhiều hơn 100.000 hàng, so sánh với truy vấn lấy hàng cuối theo SQL trong cùng môi trường.
+1. Create the `employees` table and the four records as in Section 6.
+2. Write `EmployeeNavigator.inspect(7)` using `TYPE_SCROLL_INSENSITIVE` and verify the full `Snapshot`.
+3. Try replacing `TYPE_SCROLL_INSENSITIVE` with `TYPE_FORWARD_ONLY` while keeping `first()/last()/absolute()`. Observe the actual exception or driver restriction; do not assume a single exception type.
+4. Add a method to fetch the employee at position `n`, returning `Optional<Employee>` when absent and rejecting `n == 0` if business indexing starts at 1.
+5. Use `beforeFirst()`/`next()` to iterate forward and then `afterLast()`/`previous()` to iterate backward, checking the ID order.
+6. Test with **0-row** and **1-row** results, confirming no columns are read when a positioning call returns `false`.
+7. Remove `ORDER BY` and run the query multiple times; explain why the DB does not guarantee order even if test results appear unchanged.
+8. Measure time and memory when calling `last()` on 100, 10,000, and over 100,000 rows, comparing with a SQL query that retrieves the last row in the same environment.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **`TYPE_FORWARD_ONLY` chủ yếu dùng `next()`; muốn `first()`, `last()`, `previous()` và `absolute()`, hãy yêu cầu ResultSet scrollable** và kiểm tra mức hỗ trợ của driver.
-- **Chỉ số hàng JDBC bắt đầu từ 1.** `absolute(1)` là hàng đầu; `absolute(0)` là before-first; `absolute(-1)` là hàng cuối.
-- **`previous()` và `relative(-1)` lùi tương đối; `absolute(-1)` nhảy thẳng đến cuối.**
-- **Luôn kiểm tra boolean trả về** trước khi đọc giá trị cột; ngoài vùng hàng hợp lệ không có current row.
-- **`ORDER BY` là điều kiện để “đầu/cuối/vị trí thứ n” có nghĩa nhất quán**, nên dùng tiêu chí duy nhất khi cần thứ tự xác định hoàn toàn.
-- **Scrollable không đồng nghĩa rẻ hơn**: có thể tốn bộ nhớ, cursor server hoặc thêm I/O; với dữ liệu lớn, cân nhắc SQL phân trang, query hàng đầu/cuối hoặc xử lý forward-only.
-- **Kiểu cursor, visibility, holdability và transaction phụ thuộc DB/driver**, cần kiểm thử và quản lý vòng đời `ResultSet`, `PreparedStatement` và `Connection` theo đúng phạm vi.
+- **`TYPE_FORWARD_ONLY` primarily uses `next()`; to use `first()`, `last()`, `previous()`, and `absolute()`, request a scrollable ResultSet** and check driver support.
+- **JDBC row indices start at 1.** `absolute(1)` is the first row; `absolute(0)` is before-first; `absolute(-1)` is the last row.
+- **`previous()` and `relative(-1)` step backward relatively; `absolute(-1)` jumps directly to the end.**
+- **Always check the boolean return value** before reading column values; outside the valid row range there is no current row.
+- **`ORDER BY` is required for "first/last/nth position" to have consistent meaning**; use unique sort criteria when fully deterministic order is needed.
+- **Scrollable does not mean cheaper**: it may cost memory, server cursors, or extra I/O; for large datasets, consider SQL pagination, top/last-row queries, or forward-only processing.
+- **Cursor type, visibility, holdability, and transactions depend on the DB/driver**, requiring testing and proper lifecycle management for `ResultSet`, `PreparedStatement`, and `Connection`.

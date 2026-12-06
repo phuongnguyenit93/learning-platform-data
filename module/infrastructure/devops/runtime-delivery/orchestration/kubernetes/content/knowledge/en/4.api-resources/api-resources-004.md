@@ -1,24 +1,24 @@
-# Định danh name, namespace, UID cùng vòng đời một đối tượng
+# Identity with name, namespace, UID, and an Object's Lifecycle
 
-Trong Kubernetes, một Deployment tên **web**, một Service tên **web** và một Pod tên **web** có thể là ba tài nguyên hoàn toàn khác nhau. Hai ConfigMap cùng tên **settings** có thể cùng tồn tại ở hai namespace, nhưng khi xóa rồi tạo lại một ConfigMap tên **settings** trong cùng namespace, Kubernetes sẽ cấp **UID mới**. Ba trường **metadata.name**, **metadata.namespace** và **metadata.uid** giúp trả lời ba câu hỏi khác nhau: *tài nguyên được gọi là gì*, *nó thuộc phạm vi nào*, và *đây chính xác là lần tồn tại nào của đối tượng*.
+In Kubernetes, a Deployment named **web**, a Service named **web**, and a Pod named **web** can be three completely different resources. Two ConfigMaps both named **settings** can coexist in two namespaces, yet deleting and recreating a ConfigMap named **settings** in the same namespace causes Kubernetes to assign a **new UID**. The three fields **metadata.name**, **metadata.namespace**, and **metadata.uid** answer three distinct questions: *what is the resource called*, *which scope does it belong to*, and *which exact existence instance of the object is this*.
 
-Đây là kiến thức nền của chương **API và đối tượng** thuộc module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Khi triển khai Pod, Deployment và Service, hoặc theo dõi networking, lưu trữ, scheduling, RBAC và autoscaling, bạn cần xác định đúng đối tượng mà API server, controller và kubelet đang xử lý. Bài học đặt trọng tâm vào nguyên tắc **desired state** và thao tác vận hành an toàn: một lệnh ghi thành công chưa chắc workload đã Ready; một tên tài nguyên trông quen thuộc chưa chắc còn đại diện cho chính đối tượng trước đó.
+This is foundational knowledge in the **API and Objects** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. When deploying Pods, Deployments, and Services, or monitoring networking, storage, scheduling, RBAC, and autoscaling, you must pinpoint the exact object that the API server, controllers, and kubelet are acting upon. This lesson emphasizes the **desired state** principle and safe operational practices: a successful write command does not guarantee the workload is Ready; a familiar-looking resource name does not guarantee it still represents the same earlier object.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **name**, **namespace**, **UID** và cách chúng phối hợp để xác định một Kubernetes API object.
-- Nhận biết tài nguyên **namespaced** và **cluster-scoped**; truy cập đúng tài nguyên bằng namespace và loại đối tượng.
-- Giải thích vai trò của **generateName**, **creationTimestamp**, **resourceVersion**, **generation**, **deletionTimestamp**.
-- Mô tả vòng đời tạo, đọc, cập nhật, đối soát, yêu cầu xóa và xóa hẳn một đối tượng.
-- Hiểu vì sao **finalizers** có thể khiến đối tượng còn ở trạng thái Terminating và **ownerReferences** liên quan đến garbage collection.
-- Dùng **kubectl** để kiểm chứng UID giữ nguyên sau cập nhật nhưng thay đổi khi xóa và tạo lại đối tượng.
-- Phân tích một số sự cố thường gặp như nhầm namespace, xung đột cập nhật, Pod được tạo lại và đối tượng không xóa xong.
+- Distinguish **name**, **namespace**, and **UID** and how they work together to identify a Kubernetes API object.
+- Recognize **namespaced** and **cluster-scoped** resources; access the right resource using its namespace and object type.
+- Explain the roles of **generateName**, **creationTimestamp**, **resourceVersion**, **generation**, and **deletionTimestamp**.
+- Describe the lifecycle of creating, reading, updating, reconciling, requesting deletion, and permanently removing an object.
+- Understand why **finalizers** can keep an object in the Terminating state and how **ownerReferences** relate to garbage collection.
+- Use **kubectl** to verify that a UID stays unchanged across updates yet changes when an object is deleted and recreated.
+- Analyze common issues such as wrong namespace, update conflicts, recreated Pods, and objects stuck deleting.
 
-## 2. Kubernetes object là gì?
+## 2. What Is a Kubernetes Object?
 
-Kubernetes biểu diễn trạng thái cluster bằng các **API object**. Một object được gửi tới Kubernetes API thường có các phần:
+Kubernetes represents cluster state using **API objects**. An object submitted to the Kubernetes API typically contains these sections:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -43,24 +43,24 @@ spec:
           image: nginx:1.27.5
 ~~~
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **apiVersion** | Phiên bản và nhóm API của đối tượng, ví dụ **apps/v1** |
-| **kind** | Loại đối tượng, ví dụ **Deployment**, **Pod**, **Service** |
-| **metadata.name** | Tên dùng để gọi đối tượng trong phạm vi loại tài nguyên và namespace tương ứng |
-| **metadata.namespace** | Namespace sở hữu tài nguyên nếu loại tài nguyên có phạm vi namespace |
-| **metadata.uid** | Mã định danh do hệ thống cấp cho **lần tồn tại cụ thể** của đối tượng |
-| **metadata.labels** | Nhãn phục vụ lựa chọn, nhóm và tổ chức tài nguyên |
-| **spec** | Trạng thái mong muốn, nếu loại đối tượng có spec |
-| **status** | Trạng thái quan sát được, nếu loại đối tượng có status |
+| **apiVersion** | API version and group of the object, e.g., **apps/v1** |
+| **kind** | Object type, e.g., **Deployment**, **Pod**, **Service** |
+| **metadata.name** | Name used to reference the object within its resource type and corresponding namespace |
+| **metadata.namespace** | Namespace owning the resource if the resource type is namespaced |
+| **metadata.uid** | System-assigned identifier for a **specific existence instance** of the object |
+| **metadata.labels** | Labels for selecting, grouping, and organizing resources |
+| **spec** | Desired state, if the object type has `spec` |
+| **status** | Observed state, if the object type has `status` |
 
-**Không phải mọi đối tượng đều có đủ spec/status.** Chẳng hạn ConfigMap dùng **data** để lưu cấu hình và không có spec như Deployment. Tương tự, các metadata do server quản lý, như UID và creationTimestamp, thường xuất hiện sau khi đối tượng được tạo thành công.
+**Not every object has both `spec` and `status`.** For example, ConfigMap uses **data** to store configuration and does not have `spec` like a Deployment. Likewise, server-managed metadata such as `uid` and `creationTimestamp` appear after the object is successfully created.
 
-Một đối tượng Kubernetes không đồng nghĩa một tiến trình hoặc container. Một Deployment là đối tượng API mô tả cấu hình workload, trong khi controller sẽ tạo ReplicaSet, và ReplicaSet controller tạo Pod; kubelet mới quản lý container thực tế.
+A Kubernetes object is not synonymous with a process or container. A Deployment is an API object describing workload configuration, while the controller creates a ReplicaSet, the ReplicaSet controller creates Pods, and kubelet manages the actual containers.
 
-## 3. metadata.name: tên dễ đọc, duy nhất trong đúng phạm vi
+## 3. metadata.name: Human-Readable Name, Unique Within the Right Scope
 
-**metadata.name** là tên một đối tượng trong Kubernetes API. Ví dụ:
+**metadata.name** is the name of an object in the Kubernetes API. Example:
 
 ~~~yaml
 apiVersion: v1
@@ -72,33 +72,33 @@ data:
   logLevel: info
 ~~~
 
-Trong namespace **staging**, Kubernetes không cho tạo thêm một ConfigMap thứ hai cũng tên **application-config** khi ConfigMap thứ nhất còn tồn tại. Tuy nhiên, vẫn có thể có:
+Inside the **staging** namespace, Kubernetes will not allow creating a second ConfigMap also named **application-config** while the first exists. However, you can still have:
 
-- ConfigMap **application-config** ở namespace **production**.
-- Secret **application-config** trong namespace **staging**.
-- Service **application-config** trong namespace **staging**.
+- ConfigMap **application-config** in the **production** namespace.
+- Secret **application-config** in the **staging** namespace.
+- Service **application-config** in the **staging** namespace.
 
-Điều này xảy ra vì tính duy nhất của tên được xét **trong phạm vi loại tài nguyên/API resource và namespace tương ứng**. Tên đơn lẻ không thể xác định chính xác đối tượng nếu chưa biết loại tài nguyên và phạm vi.
+This works because name uniqueness is evaluated **within the scope of the resource type/API resource and corresponding namespace**. A standalone name cannot pinpoint an object without knowing its resource type and scope.
 
-### 3.1. Tên không phải danh tính vĩnh viễn
+### 3.1. Name Is Not a Permanent Identity
 
-Kubernetes cho phép dùng lại tên **sau khi đối tượng cũ được xóa hoàn toàn**. Ví dụ:
+Kubernetes allows reusing a name **after the previous object has been completely deleted**. Example:
 
 ~~~text
-10:00  ConfigMap staging/application-config tồn tại, UID = A
-10:05  Xóa ConfigMap có UID = A
-10:06  Tạo ConfigMap cùng tên staging/application-config, UID = B
+10:00  ConfigMap staging/application-config exists, UID = A
+10:05  Delete ConfigMap with UID = A
+10:06  Create ConfigMap with same name staging/application-config, UID = B
 ~~~
 
-Tên và namespace không đổi, nhưng **A và B là hai đối tượng khác nhau**. Vì vậy, một hệ thống theo dõi đối tượng trong thời gian dài, một controller hoặc một công cụ audit cần đối chiếu UID nếu muốn khẳng định đang nói về đúng lần tồn tại.
+Name and namespace are unchanged, yet **A and B are two different objects**. Therefore, a long-running tracking system, controller, or audit tool must compare UIDs if it needs to confirm it is referencing the exact same existence instance.
 
-Nếu thao tác tạo mới đụng tên đối tượng đang tồn tại, API thường trả lỗi **AlreadyExists**. Nếu tài nguyên cũ đang trong quá trình xóa nhưng chưa biến mất khỏi API, tên đó vẫn chưa được giải phóng để tạo đối tượng mới.
+If a create operation collides with an existing object's name, the API typically returns **AlreadyExists**. If the old resource is still undergoing deletion and has not vanished from the API, that name is not yet freed for creating a new object.
 
-### 3.2. Quy tắc đặt tên
+### 3.2. Naming Rules
 
-Kubernetes áp dụng các quy tắc đặt tên dựa trên chuẩn DNS cho nhiều tài nguyên, nhưng yêu cầu cụ thể có thể khác nhau giữa các kind. Tên thường dùng chữ thường, số, dấu gạch ngang và trong một số loại cho phép dấu chấm; Service và Pod có thể có những ràng buộc khác nhau. Không nên mặc định mọi resource đều có cùng độ dài và bộ ký tự hợp lệ.
+Kubernetes applies DNS-based naming rules to many resources, though specific requirements can vary by kind. Names typically use lowercase letters, numbers, hyphens, and in some types periods are allowed; Services and Pods can have different constraints. Do not assume every resource shares identical length limits and allowed character sets.
 
-Ví dụ tên dễ đọc:
+Examples of readable names:
 
 ~~~text
 web
@@ -107,11 +107,11 @@ orders-worker
 application-config
 ~~~
 
-Nên chọn tên ổn định, phản ánh vai trò ứng dụng; dùng **labels** để biểu diễn phiên bản, môi trường hoặc thuộc tính thay đổi theo thời gian. Không nhồi trạng thái tạm thời vào tên nếu không có nhu cầu vận hành rõ ràng.
+Choose stable names reflecting the application's role; use **labels** to represent version, environment, or attributes that change over time. Do not pack temporary state into names unless there is a clear operational need.
 
-### 3.3. generateName: để API server tạo tên
+### 3.3. generateName: Letting the API Server Generate Names
 
-Trường **metadata.generateName** cho phép khai báo tiền tố thay vì đặt tên cố định:
+The **metadata.generateName** field lets you declare a prefix instead of a fixed name:
 
 ~~~yaml
 apiVersion: v1
@@ -123,13 +123,13 @@ data:
   mode: test
 ~~~
 
-Khi gửi yêu cầu **CREATE**, API server tạo tên duy nhất với tiền tố này, ví dụ **temporary-config-xxxxx**. Cách làm phù hợp với những đối tượng cần nhiều bản độc lập, chẳng hạn Job chạy theo phiên hoặc Pod do controller tạo.
+When sending a **CREATE** request, the API server generates a unique name with this prefix, such as **temporary-config-xxxxx**. This pattern fits objects needing independent instances, such as one-off Jobs or controller-created Pods.
 
-Không dùng **kubectl apply** làm quy trình quản lý lâu dài cho manifest chỉ có generateName; apply cần nhận diện đối tượng cụ thể để đối soát các lần cập nhật tiếp theo. Với mẫu này, dùng **kubectl create -f** rồi ghi lại tên do server trả về. Không dựa vào một hậu tố được đoán trước.
+Do not use **kubectl apply** as a long-term management workflow for manifests that only specify `generateName`; apply needs to identify a concrete object to reconcile subsequent updates. With this pattern, use **kubectl create -f** and record the name returned by the server. Never rely on a predicted suffix.
 
-## 4. metadata.namespace: ranh giới đặt tên và quản trị
+## 4. metadata.namespace: Naming and Governance Boundary
 
-**Namespace** là phạm vi logic để tổ chức nhiều tài nguyên Kubernetes trong cùng một cluster. Với tài nguyên có namespace, cùng một tên có thể tồn tại ở nhiều namespace:
+A **Namespace** is a logical scope organizing multiple Kubernetes resources within one cluster. For namespaced resources, the same name can exist across multiple namespaces:
 
 ~~~text
 ConfigMap staging/application-config
@@ -138,29 +138,29 @@ Service   staging/web
 Service   production/web
 ~~~
 
-Namespace hữu ích cho việc tách môi trường, nhóm ứng dụng, quyền RBAC, ResourceQuota và các chính sách theo phạm vi. Tuy nhiên, **namespace tự nó không bảo đảm cô lập mạng hoặc bảo mật tuyệt đối**. Muốn giới hạn traffic cần cấu hình networking/NetworkPolicy phù hợp; muốn hạn chế thao tác API cần cấp RBAC chính xác.
+Namespaces are useful for separating environments, application groups, RBAC permissions, ResourceQuotas, and scoped policies. However, **a namespace by itself does not guarantee network isolation or absolute security**. Restricting traffic requires proper networking/NetworkPolicy configuration; restricting API actions requires exact RBAC rules.
 
-### 4.1. Namespaced và cluster-scoped
+### 4.1. Namespaced and Cluster-Scoped
 
-| Phạm vi | Ví dụ | Cách xác định |
+| Scope | Examples | How Identified |
 | --- | --- | --- |
-| **Namespaced** | Pod, Deployment, Service, ConfigMap, Secret, Job, Role, RoleBinding | Loại resource + namespace + name |
-| **Cluster-scoped** | Node, Namespace, PersistentVolume, ClusterRole, ClusterRoleBinding | Loại resource + name, không có namespace |
+| **Namespaced** | Pod, Deployment, Service, ConfigMap, Secret, Job, Role, RoleBinding | Resource type + namespace + name |
+| **Cluster-scoped** | Node, Namespace, PersistentVolume, ClusterRole, ClusterRoleBinding | Resource type + name, no namespace |
 
-Một **Namespace** cũng là đối tượng cluster-scoped. Không có cơ chế namespace lồng nhau trong API Kubernetes tiêu chuẩn: không có đường dẫn kiểu **department/team/application** được Kubernetes hiểu là ba cấp namespace.
+A **Namespace** itself is a cluster-scoped object. There is no nested namespace mechanism in standard Kubernetes APIs: a path like **department/team/application** is not interpreted by Kubernetes as three namespace levels.
 
-Có thể hỏi trực tiếp API server loại resource nào thuộc namespace:
+You can query the API server directly to see which resource types belong to namespaces:
 
 ~~~bash
 kubectl api-resources --namespaced=true
 kubectl api-resources --namespaced=false
 ~~~
 
-Phạm vi của **CustomResourceDefinition (CRD)** được chọn khi định nghĩa resource: custom resource có thể là Namespaced hoặc Cluster-scoped. Không suy đoán từ tên kind.
+The scope of a **CustomResourceDefinition (CRD)** is chosen when defining the resource: custom resources can be Namespaced or Cluster-scoped. Do not guess from the kind name.
 
-### 4.2. Namespace mặc định và lựa chọn context
+### 4.2. Default Namespace and Context Selection
 
-Các lệnh sau có ý nghĩa khác nhau:
+These commands have different meanings:
 
 ~~~bash
 kubectl get configmaps
@@ -169,9 +169,9 @@ kubectl -n production get configmaps
 kubectl get configmaps --all-namespaces
 ~~~
 
-Lệnh đầu dùng namespace trong context hiện tại, hoặc **default** nếu context không chỉ định namespace. Đừng mặc định rằng shell đang trỏ vào production hay staging chỉ dựa vào thư mục hiện hành.
+The first command uses the current context's namespace, or **default** if the context specifies none. Never assume your shell points to production or staging merely based on your working directory.
 
-Kiểm tra trước khi thay đổi:
+Verify before making changes:
 
 ~~~bash
 kubectl config current-context
@@ -179,29 +179,29 @@ kubectl config view --minify
 kubectl auth can-i update configmaps -n staging
 ~~~
 
-Nếu manifest chỉ định **metadata.namespace: staging** nhưng lệnh lại hướng tới namespace khác, tùy thao tác kubectl có thể báo xung đột namespace. Nên ghi namespace rõ trong manifest hoặc nhất quán dùng **-n**; tránh pha trộn hai nguồn chỉ định khác nhau.
+If a manifest specifies **metadata.namespace: staging** while the command targets another namespace, depending on the operation `kubectl` may report a namespace mismatch. Specify the namespace clearly in the manifest or consistently pass **-n**; avoid mixing two conflicting sources.
 
-### 4.3. Namespace trong API URL
+### 4.3. Namespace in the API URL
 
-Với một Deployment tên **web** trong namespace **staging**, đường dẫn API tương ứng là:
+For a Deployment named **web** in namespace **staging**, the corresponding API path is:
 
 ~~~text
 GET /apis/apps/v1/namespaces/staging/deployments/web
 ~~~
 
-Trong khi đó, Node tên **worker-1** là tài nguyên cluster-scoped:
+Meanwhile, a Node named **worker-1** is a cluster-scoped resource:
 
 ~~~text
 GET /api/v1/nodes/worker-1
 ~~~
 
-Những đường dẫn này cho thấy **namespace là một thành phần của đường dẫn resource** khi API resource có namespace. Việc đổi namespace cho một đối tượng đang tồn tại không phải thao tác sửa metadata thông thường; cách thực tế là tạo đối tượng ở namespace đích và quản lý việc chuyển workload, dữ liệu và truy cập.
+These paths show that **namespace is part of the resource path** when an API resource is namespaced. Moving an existing object to a different namespace is not a standard metadata edit; the practical approach is creating the object in the target namespace and managing workload, data, and access migration.
 
-## 5. metadata.uid: danh tính của lần tồn tại
+## 5. metadata.uid: Identity of an Existence Instance
 
-**UID (Unique Identifier)** được API server cấp khi tạo đối tượng. Trong vòng đời của **cùng một đối tượng**, UID giữ nguyên qua các lần cập nhật. Nếu xóa hẳn rồi tạo một đối tượng khác có cùng kind, namespace và name, đối tượng mới có **UID khác**.
+A **UID (Unique Identifier)** is assigned by the API server when creating an object. Throughout the lifecycle of **that same object**, the UID stays unchanged across updates. If completely deleted and another object is created with the same kind, namespace, and name, the new object receives a **different UID**.
 
-Ví dụ đầu ra rút gọn của lệnh GET:
+Abbreviated example output of a GET call:
 
 ~~~yaml
 apiVersion: v1
@@ -216,125 +216,125 @@ data:
   logLevel: info
 ~~~
 
-UID trong đoạn YAML chỉ để minh họa. **Không khai báo UID tùy ý khi tạo đối tượng mới**; hãy để Kubernetes gán.
+The UID in the YAML snippet is illustrative only. **Do not declare arbitrary UIDs when creating new objects**; let Kubernetes assign them.
 
-| Thuộc tính | Khi cập nhật cùng object | Sau khi xóa hẳn rồi tạo lại cùng tên |
+| Property | When Updating the Same Object | After Complete Deletion and Recreation with Same Name |
 | --- | --- | --- |
-| **metadata.name** | Giữ nguyên | Có thể dùng lại tên cũ |
-| **metadata.namespace** | Giữ nguyên đối với namespaced object | Có thể dùng cùng namespace |
-| **metadata.uid** | **Giữ nguyên** | **UID mới** |
-| **metadata.creationTimestamp** | Giữ nguyên | Thời điểm tạo mới |
-| **metadata.resourceVersion** | Thay đổi khi trạng thái lưu trữ thay đổi | Được cấp cho đối tượng mới; không coi là mã định danh |
-| **metadata.generation** | Có thể tăng khi thay đổi desired state, tùy kind | Bắt đầu lại theo semantics của resource |
+| **metadata.name** | Preserved | Old name can be reused |
+| **metadata.namespace** | Preserved for namespaced objects | Same namespace can be used |
+| **metadata.uid** | **Preserved** | **New UID** |
+| **metadata.creationTimestamp** | Preserved | New creation timestamp |
+| **metadata.resourceVersion** | Changes when stored state changes | Assigned to new object; not an identifier |
+| **metadata.generation** | May increment when desired state changes, depending on kind | Starts anew per resource semantics |
 
-### 5.1. UID giải quyết vấn đề trùng tên theo thời gian
+### 5.1. UID Solves Name Reuse Over Time
 
-Giả sử một controller nhận sự kiện rằng Pod **web-abc** đã bị xóa. Sau đó một Pod khác được tạo với cùng tên. Nếu controller chỉ lưu chuỗi **namespace/name**, nó có thể nhầm sự kiện cũ với Pod hiện tại. **UID** cho phép phân biệt hai lần tồn tại.
+Suppose a controller receives an event that Pod **web-abc** was deleted. Later, another Pod is created with the same name. If the controller only stored the **namespace/name** string, it could confuse the old event with the current Pod. **UID** distinguishes the two existence instances.
 
-Một số cơ chế cũng sử dụng UID để ràng buộc danh tính:
+Several mechanisms also use UID to bind identity:
 
-- **ownerReferences** xác định owner theo loại, tên và UID; garbage collector dùng quan hệ owner/dependent để dọn tài nguyên.
-- Hệ thống audit hoặc công cụ giám sát có thể lưu UID để theo dõi chính xác đối tượng qua các sự kiện.
-- Khi Pod được controller tạo thay thế, Pod mới có UID khác dù vẫn phục vụ cùng một ứng dụng hoặc selector.
+- **ownerReferences** identify owners by kind, name, and UID; the garbage collector uses owner/dependent relationships to clean up resources.
+- Audit systems or monitoring tools can store UIDs to track exact objects across events.
+- When a Pod is replaced by a controller, the new Pod has a different UID even though it serves the same application or selector.
 
-### 5.2. Tên của Service và UID của Service không có cùng mục đích
+### 5.2. Service Name and Service UID Serve Different Purposes
 
-Ứng dụng thường truy cập một Service qua tên DNS, chẳng hạn **web.staging.svc.cluster.local** trong cluster có DNS domain mặc định. Đây là cơ chế tra cứu theo tên Service và namespace. UID giúp hệ thống phân biệt đối tượng Service qua các lần tạo/xóa, nhưng không phải thành phần trong tên DNS này.
+Applications usually access a Service via its DNS name, such as **web.staging.svc.cluster.local** in a cluster with the default DNS domain. That is a lookup mechanism by Service name and namespace. UID helps the system distinguish Service objects across create/delete cycles, but is not part of this DNS name.
 
-Tương tự, selector của Service thường dùng **labels** để tìm Pod backend. **Label không phải danh tính**: nhiều Pod có cùng label, và label có thể thay đổi.
+Similarly, a Service selector typically uses **labels** to find backend Pods. **Labels are not identity**: many Pods share the same labels, and labels can change.
 
-## 6. Phân biệt UID, resourceVersion, generation và các metadata khác
+## 6. Distinguishing UID, resourceVersion, generation, and Other Metadata
 
-Các trường metadata cùng nằm trong một object nhưng phục vụ các mục đích khác nhau:
+Metadata fields coexist on an object while serving different purposes:
 
-| Trường | Ai tạo/quản lý chính | Ý nghĩa vận hành |
+| Field | Who Primarily Creates/Manages | Operational Meaning |
 | --- | --- | --- |
-| **name** | Người dùng/client hoặc server qua generateName | Cách gọi object trong phạm vi resource |
-| **namespace** | Người dùng/client khi tạo namespaced resource | Phạm vi sở hữu object |
-| **uid** | API server | Danh tính duy nhất của lần tồn tại |
-| **creationTimestamp** | API server | Thời điểm object được tạo |
-| **resourceVersion** | API server/hệ thống lưu trữ | Phiên bản dùng cho watch và điều kiện cập nhật đồng thời |
-| **generation** | API server theo semantics từng loại resource | Thế hệ desired state; thường tăng khi **spec** đổi |
-| **labels** | Client và controller | Chọn và nhóm object; không duy nhất |
-| **annotations** | Client và controller | Metadata phụ trợ, không dùng làm khóa nhận dạng |
-| **managedFields** | API server | Thông tin field manager và quyền sở hữu trường |
-| **deletionTimestamp** | API server khi yêu cầu xóa ở trạng thái chờ | Cho biết quá trình xóa đã được yêu cầu và chưa hoàn tất |
-| **finalizers** | Client/controller có quyền | Các khóa buộc hoàn thành bước dọn dẹp trước khi xóa hẳn |
-| **ownerReferences** | Client/controller có quyền | Quan hệ owner/dependent phục vụ quản lý vòng đời |
+| **name** | User/client, or server via generateName | How the object is addressed within its resource scope |
+| **namespace** | User/client when creating namespaced resource | Scoping boundary owning the object |
+| **uid** | API server | Unique identity of the existence instance |
+| **creationTimestamp** | API server | Time the object was created |
+| **resourceVersion** | API server/storage system | Version used for watches and optimistic concurrency |
+| **generation** | API server per resource type semantics | Generation of desired state; typically increments when **spec** changes |
+| **labels** | Clients and controllers | Selecting and grouping objects; not unique |
+| **annotations** | Clients and controllers | Supplemental metadata, not used as identity keys |
+| **managedFields** | API server | Field managers and field ownership records |
+| **deletionTimestamp** | API server while deletion is pending | Indicates deletion has been requested and not yet completed |
+| **finalizers** | Authorized clients/controllers | Locks requiring cleanup steps to finish before permanent deletion |
+| **ownerReferences** | Authorized clients/controllers | Owner/dependent relationships for lifecycle management |
 
-### 6.1. resourceVersion không phải UID
+### 6.1. resourceVersion Is Not a UID
 
-**metadata.resourceVersion** phục vụ các luồng LIST/WATCH và **optimistic concurrency**. Khi hai client cố cập nhật một object dựa trên các trạng thái khác nhau, API có thể trả **409 Conflict** và yêu cầu xử lý lại dựa trên bản mới nhất.
+**metadata.resourceVersion** supports LIST/WATCH streams and **optimistic concurrency**. When two clients attempt to update an object based on different states, the API may return **409 Conflict** and require retrying against the latest copy.
 
-Giá trị resourceVersion phải được xem là **opaque**: không tự cộng 1, không suy luận thứ tự tuyệt đối giữa các object và không dùng nó làm ID cho nghiệp vụ. Cùng một object có thể trải qua nhiều resourceVersion trong khi UID vẫn không đổi.
+`resourceVersion` must be treated as **opaque**: do not add 1, do not deduce absolute ordering across objects, and do not use it as a business ID. The same object can go through many `resourceVersion`s while its UID stays unchanged.
 
-Ví dụ về logic cập nhật an toàn:
+Example of safe update logic:
 
 ~~~text
-Client A đọc ConfigMap với resourceVersion = R1
-Client B đọc cùng ConfigMap với resourceVersion = R1
-Client A cập nhật -> trạng thái mới, resourceVersion = R2
-Client B cố cập nhật với tiền điều kiện R1 -> có thể gặp 409 Conflict
-Client B đọc lại, hòa giải nội dung, rồi thử cập nhật thích hợp
+Client A reads ConfigMap with resourceVersion = R1
+Client B reads same ConfigMap with resourceVersion = R1
+Client A updates -> new state, resourceVersion = R2
+Client B attempts update with precondition R1 -> may hit 409 Conflict
+Client B re-reads, reconciles contents, then retries appropriately
 ~~~
 
-**kubectl apply**, server-side apply, patch và replace có semantics về cập nhật khác nhau; khi nhiều hệ thống quản lý chung object, cần phân định trường sở hữu và xử lý conflict thay vì ghi đè bừa.
+**kubectl apply**, server-side apply, patch, and replace have different update semantics; when multiple systems share management of an object, clearly assign field ownership and handle conflicts rather than blindly overwriting.
 
-### 6.2. generation so với status.observedGeneration
+### 6.2. generation vs. status.observedGeneration
 
-Với resource có **spec**, **metadata.generation** thường tăng khi desired state thay đổi; controller có thể công bố **status.observedGeneration** để chỉ ra thế hệ đã xử lý.
+For resources with **spec**, **metadata.generation** typically increments when desired state changes; controllers may publish **status.observedGeneration** to indicate which generation they processed.
 
-Ví dụ Deployment:
+Deployment example:
 
 ~~~text
 metadata.generation: 7
 status.observedGeneration: 6
 ~~~
 
-Điều này gợi ý controller chưa quan sát/xử lý đến generation mới nhất. Ngay cả khi hai giá trị bằng nhau, vẫn phải xem **status.conditions**, **availableReplicas**, **readyReplicas** và sự kiện để biết workload có đạt yêu cầu hay không.
+This suggests the controller has not yet observed/processed the latest generation. Even when both values match, you still must inspect **status.conditions**, **availableReplicas**, **readyReplicas**, and events to verify whether the workload meets requirements.
 
-Không nên trông đợi **generation** và **observedGeneration** xuất hiện trên mọi loại tài nguyên. ConfigMap không có spec/status theo mô hình Deployment; resourceVersion vẫn có thể thay đổi khi dữ liệu ConfigMap đổi, còn generation không phải chỉ báo tương đương để theo dõi các lần sửa ConfigMap.
+Do not expect **generation** and **observedGeneration** on every resource type. ConfigMaps lack `spec`/`status` under the Deployment model; `resourceVersion` still changes when ConfigMap data changes, whereas `generation` is not an equivalent indicator for tracking ConfigMap edits.
 
-## 7. Vòng đời một Kubernetes object
+## 7. Lifecycle of a Kubernetes Object
 
-Vòng đời của object mô tả việc **API object được tạo, lưu, cập nhật và cuối cùng bị xóa**, không đồng nghĩa với trạng thái nội bộ của container. Một Pod có thể trải qua trạng thái Pending, Running, Succeeded hoặc Failed trong khi object Pod vẫn tồn tại với cùng UID.
+An object's lifecycle describes how the **API object is created, stored, updated, and eventually deleted**, which is distinct from container internal states. A Pod can transition through Pending, Running, Succeeded, or Failed while the Pod object continues existing with the same UID.
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi yêu cầu CREATE"] --> B["API server: authentication, authorization, admission, validation"]
-    B --> C["Lưu object, cấp UID, creationTimestamp, resourceVersion"]
-    C --> D["Object tồn tại, client/controller có thể GET/LIST/WATCH"]
-    D --> E["PATCH / UPDATE theo quyền và kiểm tra hợp lệ"]
-    E --> F["Lưu trạng thái mới; UID giữ nguyên"]
+    A["Client sends CREATE request"] --> B["API server: authentication, authorization, admission, validation"]
+    B --> C["Store object; assign UID, creationTimestamp, resourceVersion"]
+    C --> D["Object exists; clients/controllers can GET/LIST/WATCH"]
+    D --> E["PATCH / UPDATE per permissions and validation"]
+    E --> F["Store new state; UID preserved"]
     F --> D
-    D --> G["Client/controller yêu cầu DELETE"]
-    G --> H{"Có thời gian chờ, finalizer hoặc phụ thuộc cần xử lý?"}
-    H -->|Có| I["Object có thể còn tồn tại với deletionTimestamp"]
-    I --> J["Thực hiện dọn dẹp; gỡ finalizer / hết thời gian chờ"]
-    J --> K["Object bị loại khỏi API và storage"]
-    H -->|Không| K
-    K --> L["Tên có thể dùng lại; tạo mới nhận UID khác"]
+    D --> G["Client/controller requests DELETE"]
+    G --> H{"Grace period, finalizers, or dependents to handle?"}
+    H -->|Yes| I["Object may remain present with deletionTimestamp"]
+    I --> J["Perform cleanup; remove finalizers / grace period expires"]
+    J --> K["Object removed from API and storage"]
+    H -->|No| K
+    K --> L["Name can be reused; new creation receives different UID"]
 ~~~
 
-Đây là sơ đồ khái niệm: khi không có chờ đợi, một đối tượng có thể biến mất nhanh mà người quan sát không kịp thấy **deletionTimestamp**.
+This is a conceptual diagram: when no waiting is required, an object can disappear rapidly before an observer sees **deletionTimestamp**.
 
-### 7.1. Giai đoạn tạo (CREATE)
+### 7.1. Creation Phase (CREATE)
 
-Khi client tạo object, API server xác thực, phân quyền và áp dụng các bước validation/admission phù hợp, kiểm tra tên có trùng không, sau đó lưu trạng thái trong etcd qua storage layer. Server cấp UID và các metadata nội bộ.
+When a client creates an object, the API server authenticates, authorizes, applies validation/admission checks, verifies the name is not duplicated, and stores state in etcd via the storage layer. The server assigns the UID and internal metadata.
 
-Ví dụ tạo ConfigMap:
+Example creating a ConfigMap:
 
 ~~~bash
 kubectl -n staging create configmap application-config --from-literal=logLevel=info
 ~~~
 
-Nếu ConfigMap cùng tên đã tồn tại trong namespace **staging**, yêu cầu CREATE sẽ không tự biến thành UPDATE. Hãy xác định mình muốn **tạo mới**, **cập nhật có kiểm soát** hay **khai báo desired state** bằng apply.
+If a ConfigMap with the same name already exists in **staging**, a CREATE request will not automatically turn into an UPDATE. Decide whether you want to **create new**, **perform a controlled update**, or **declare desired state** with apply.
 
-### 7.2. Giai đoạn tồn tại, đọc và đối soát
+### 7.2. Existence, Reading, and Reconciliation Phase
 
-Object có thể được truy cập bằng **GET**, **LIST**, và quan sát qua **WATCH**. Controller đọc desired state, so với thực tế, rồi điều chỉnh các đối tượng liên quan.
+Objects can be accessed with **GET**, **LIST**, and observed via **WATCH**. Controllers read desired state, compare it against reality, and adjust related objects.
 
-Ví dụ Deployment **web** có **spec.replicas = 3** nhưng chỉ có hai Pod Ready: object Deployment vẫn tồn tại với cùng UID, còn controller tiếp tục đối soát. Những biến đổi của các Pod không nhất thiết làm thay đổi UID của Deployment.
+For example, Deployment **web** has **spec.replicas = 3** while only two Pods are Ready: the Deployment object continues existing with the same UID while controllers keep reconciling. Pod churn does not necessarily alter the Deployment's UID.
 
 ~~~mermaid
 sequenceDiagram
@@ -343,51 +343,51 @@ sequenceDiagram
     participant C as controller
     participant K as kubelet
     U->>API: CREATE Deployment "web"
-    API-->>U: Deployment có UID D
-    API-->>C: Watch thấy Deployment UID D
-    C->>API: Tạo/điều chỉnh ReplicaSet và Pod
-    API-->>K: Pod đã gán node
-    K->>API: Cập nhật trạng thái Pod
-    C->>API: Cập nhật status Deployment
+    API-->>U: Deployment gets UID D
+    API-->>C: Watch sees Deployment UID D
+    C->>API: Create/adjust ReplicaSet and Pods
+    API-->>K: Pod scheduled to node
+    K->>API: Update Pod status
+    C->>API: Update Deployment status
     U->>API: PATCH spec.replicas
-    API-->>U: Cùng Deployment UID D, resourceVersion mới
-    API-->>C: Watch thấy thay đổi
-    C->>API: Đối soát số Pod
+    API-->>U: Same Deployment UID D, new resourceVersion
+    API-->>C: Watch sees change
+    C->>API: Reconcile Pod count
 ~~~
 
-### 7.3. Giai đoạn cập nhật (UPDATE/PATCH/APPLY)
+### 7.3. Update Phase (UPDATE/PATCH/APPLY)
 
-Cập nhật một object đang tồn tại thường giữ nguyên **name**, **namespace**, **UID** và **creationTimestamp**. Những trường có thể thay đổi tùy loại resource: **labels**, **annotations**, **spec**, **data**, **status** hoặc các field được API cho phép.
+Updating an existing object typically preserves **name**, **namespace**, **UID**, and **creationTimestamp**. Which fields can be modified depends on the resource type: **labels**, **annotations**, **spec**, **data**, **status**, or other API-permitted fields.
 
-Một số trường hoặc cấu trúc là **immutable**. Ví dụ không thể tùy tiện đổi name/namespace của một object đã tồn tại; nhiều field trong Pod và Deployment cũng có quy tắc riêng. Khi cần đổi một thuộc tính bất biến, có thể phải tạo đối tượng mới hoặc dùng cơ chế rollout được thiết kế cho loại resource đó.
+Some fields or structures are **immutable**. For instance, you cannot arbitrarily rename or move an existing object to another namespace; many fields in Pods and Deployments also carry specific rules. When an immutable attribute must change, you may need to create a new object or use the rollout mechanism designed for that resource type.
 
-Cẩn thận phân biệt:
+Distinguish carefully:
 
-- **Thay đổi đối tượng Deployment:** Deployment UID vẫn giữ nguyên nếu bạn cập nhật spec hợp lệ.
-- **Rollout Pod template:** Controller có thể tạo ReplicaSet mới và Pod mới, mỗi object mới có UID riêng.
-- **Container restart:** Container ID có thể đổi mà bản thân Pod object vẫn giữ nguyên UID.
-- **Pod bị xóa rồi tái tạo bởi controller:** Pod thay thế có UID mới, dù labels và chức năng giống Pod cũ.
+- **Updating the Deployment object:** The Deployment UID remains unchanged if you apply valid `spec` updates.
+- **Pod template rollout:** The controller may create a new ReplicaSet and new Pods, each new object receiving its own UID.
+- **Container restart:** The container ID can change while the Pod object itself keeps the same UID.
+- **Pod deleted and recreated by controller:** The replacement Pod has a new UID, even if its labels and function match the old Pod.
 
-### 7.4. Giai đoạn xóa (DELETE)
+### 7.4. Deletion Phase (DELETE)
 
-Khi client yêu cầu DELETE, hệ thống không nhất thiết xóa object ngay. Với **grace period**, **finalizers** hoặc quy tắc garbage collection, object có thể còn hiển thị một thời gian với **metadata.deletionTimestamp**.
+When a client requests DELETE, the system does not necessarily remove the object immediately. With **grace periods**, **finalizers**, or garbage collection rules, the object may remain visible for some time with **metadata.deletionTimestamp**.
 
-Sau khi những điều kiện cần thiết kết thúc và object được xóa khỏi API, tên mới có thể được sử dụng lại. Một lệnh xóa nhận phản hồi thành công có thể cho biết yêu cầu xóa đã được tiếp nhận, chứ chưa chắc mọi tài nguyên liên quan đã biến mất.
+Once required conditions finish and the object is removed from the API, the name becomes reusable. A delete command returning success may indicate the deletion request was accepted, not that every related resource is already gone.
 
-Ví dụ:
+Example:
 
 ~~~bash
 kubectl -n staging delete deployment web
 kubectl -n staging get deployment web
 ~~~
 
-Tùy chọn **--wait**, quy tắc propagation và trạng thái controller quyết định lệnh delete có đợi đến khi object biến mất hay trả về sau khi tiếp nhận yêu cầu. Xem kết quả GET/status thực tế để xác nhận thay vì suy diễn từ thông báo đầu tiên.
+The **--wait** option, propagation rules, and controller health determine whether delete waits until disappearance or returns right after accepting the request. Check actual GET/status results to confirm rather than inferring from the initial message.
 
-## 8. Finalizers: vì sao một object có thể mắc ở Terminating?
+## 8. Finalizers: Why Can an Object Get Stuck in Terminating?
 
-**Finalizer** là chuỗi tên khóa trong **metadata.finalizers** mà controller sử dụng để bảo đảm bước dọn dẹp được hoàn thành trước khi Kubernetes xóa hẳn object.
+A **Finalizer** is a key string in **metadata.finalizers** used by controllers to ensure cleanup steps finish before Kubernetes permanently deletes an object.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~yaml
 metadata:
@@ -397,30 +397,30 @@ metadata:
     - example.com/external-cleanup
 ~~~
 
-Khóa **example.com/external-cleanup** chỉ là ví dụ; **không áp dụng nguyên mẫu này trên cluster** nếu không có controller được lập trình để xử lý và gỡ khóa đó.
+The key **example.com/external-cleanup** is an example only; **do not apply this verbatim to a cluster** without a controller programmed to process and remove that key.
 
-Quy trình phổ biến:
+Common workflow:
 
-1. Một controller thêm finalizer khi quản lý object có tài nguyên phụ thuộc.
-2. Người dùng hoặc hệ thống yêu cầu DELETE object.
-3. API server ghi **deletionTimestamp**, nhưng object chưa bị xóa khỏi storage khi còn finalizer.
-4. Controller thấy yêu cầu xóa, dọn tài nguyên cần thiết rồi gỡ finalizer của mình.
-5. Khi không còn điều kiện chặn, Kubernetes hoàn tất việc xóa object.
+1. A controller adds a finalizer when managing an object with dependent resources.
+2. A user or system requests DELETE on the object.
+3. The API server sets **deletionTimestamp**, yet the object is not removed from storage while finalizers remain.
+4. The controller sees the delete request, cleans up necessary resources, and removes its finalizer.
+5. Once no blocking conditions remain, Kubernetes finishes deleting the object.
 
-Finalizer bản thân nó **không thực thi mã dọn dẹp**. Nếu controller phụ trách bị hỏng, mất quyền hoặc không thể hoàn tất thao tác ngoại vi, object có thể mắc ở trạng thái đang xóa.
+A finalizer by itself **does not execute cleanup code**. If the responsible controller is broken, lacks permissions, or fails to complete external cleanup, the object can get stuck deleting.
 
-Kiểm tra bằng:
+Inspect using:
 
 ~~~bash
 kubectl -n staging get <resource> <name> -o yaml
 kubectl -n staging describe <resource> <name>
 ~~~
 
-Chú ý **metadata.deletionTimestamp**, **metadata.finalizers** và Events. Khi cần khắc phục, xác định controller nào sở hữu finalizer và lý do dọn dẹp thất bại; **không xóa finalizer bằng tay chỉ để làm biến mất thông báo Terminating** nếu việc đó có thể bỏ lại cloud load balancer, volume hoặc tài nguyên bên ngoài.
+Look at **metadata.deletionTimestamp**, **metadata.finalizers**, and Events. When troubleshooting, identify which controller owns the finalizer and why cleanup failed; **do not manually delete finalizers just to clear a Terminating status** if doing so could orphan a cloud load balancer, volume, or external resource.
 
-## 9. ownerReferences và garbage collection
+## 9. ownerReferences and Garbage Collection
 
-Một số object được controller tạo và quản lý theo quan hệ **owner/dependent**:
+Some objects are created and managed by controllers in an **owner/dependent** relationship:
 
 ~~~text
 Deployment
@@ -428,7 +428,7 @@ Deployment
         └── Pod
 ~~~
 
-Ví dụ rút gọn của Pod do ReplicaSet tạo:
+Abbreviated example of a Pod created by a ReplicaSet:
 
 ~~~yaml
 metadata:
@@ -443,27 +443,27 @@ metadata:
       blockOwnerDeletion: true
 ~~~
 
-Giá trị UID chỉ để minh họa. **ownerReferences.uid** gắn dependent với **đúng lần tồn tại của owner**. Nếu ReplicaSet cũ bị xóa rồi ReplicaSet mới được tạo với cùng tên, owner UID mới không tự nhiên khớp UID cũ.
+The UID value is illustrative only. **ownerReferences.uid** binds the dependent to the **exact existence instance of the owner**. If the old ReplicaSet is deleted and a new ReplicaSet is created with the same name, the new owner UID does not automatically match the old UID.
 
-### Ba chiến lược xóa dependent
+### Three Dependent Deletion Strategies
 
-Kubernetes hỗ trợ các cách propagation khác nhau:
+Kubernetes supports different propagation modes:
 
-| Chính sách | Ý nghĩa khái quát |
+| Policy | General Meaning |
 | --- | --- |
-| **Background** | Yêu cầu xóa owner và hệ thống dọn dependent ở nền |
-| **Foreground** | Giữ owner trong quá trình xóa cho tới khi các dependent liên quan đã được xử lý theo quy tắc garbage collection |
-| **Orphan** | Xóa owner nhưng giữ dependent; quan hệ sở hữu được điều chỉnh phù hợp |
+| **Background** | Requests owner deletion and cleans up dependents asynchronously in the background |
+| **Foreground** | Keeps the owner in a deleting state until relevant dependents are handled per garbage collection rules |
+| **Orphan** | Deletes the owner while preserving dependents; ownership references are adjusted accordingly |
 
-Chi tiết phụ thuộc loại resource, ownerReferences, finalizers và các quyền có liên quan. Với tài nguyên namespaced, không tạo ownerReference trỏ sang owner namespaced ở namespace khác; quan hệ owner/dependent phải tuân thủ quy tắc scope của Kubernetes.
+Exact details depend on resource type, `ownerReferences`, finalizers, and related permissions. For namespaced resources, never create an `ownerReference` pointing to a namespaced owner in another namespace; owner/dependent relationships must respect Kubernetes scope rules.
 
-**Khác biệt với label selector:** selector của Deployment/Service giúp tìm tập object theo label để quản lý hoặc chuyển traffic. Label selector không thay thế **ownerReferences.uid** trong việc xác định quan hệ sở hữu và garbage collection. Một Pod có label **app=web** không tự trở thành con của Deployment **web** chỉ vì trùng label.
+**Contrast with label selectors:** Deployment/Service selectors match objects by label to manage them or route traffic. Label selectors do not replace **ownerReferences.uid** in defining ownership and garbage collection. A Pod with label **app=web** does not automatically become a child of Deployment **web** merely because labels match.
 
-## 10. Lab: chứng minh update giữ UID, xóa/tạo lại đổi UID
+## 10. Lab: Proving Updates Keep UID While Delete/Recreate Changes UID
 
-Lab dùng **ConfigMap** vì đơn giản và không cần chạy container hoặc kéo image. Mọi ví dụ thao tác trong namespace **object-identity-lab**; cần cluster thử nghiệm và quyền tạo namespace/ConfigMap. Kiểm tra context trước khi ghi hoặc xóa; nếu namespace đã được người khác dùng, hãy chọn namespace lab riêng rồi sửa manifest tương ứng.
+This lab uses a **ConfigMap** because it is simple and requires neither running containers nor pulling images. All examples operate inside a dedicated **object-identity-lab** namespace; a test cluster and permissions to create namespaces/ConfigMaps are required. Verify your context before writing or deleting; if that namespace is already used by someone else, choose your own lab namespace and update manifests accordingly.
 
-### Bước 1 — Xác nhận cluster và tạo namespace
+### Step 1 — Confirm Cluster and Create Namespace
 
 ~~~bash
 kubectl config current-context
@@ -472,11 +472,11 @@ kubectl create namespace object-identity-lab
 kubectl auth can-i create configmaps -n object-identity-lab
 ~~~
 
-Nếu không có quyền tạo namespace, dùng namespace được cấp trước và cập nhật **metadata.namespace** trong file YAML. Nếu namespace đã tồn tại, không xóa hoặc ghi đè tài nguyên của người khác.
+If you lack permission to create namespaces, use a pre-assigned namespace and update **metadata.namespace** in the YAML files. If the namespace already exists, do not delete or overwrite anyone else's resources.
 
-### Bước 2 — Khai báo ConfigMap có name/namespace rõ ràng
+### Step 2 — Declare a ConfigMap with Explicit name/namespace
 
-Lưu nội dung sau thành **identity-config.yaml**:
+Save the following as **identity-config.yaml**:
 
 ~~~yaml
 apiVersion: v1
@@ -490,51 +490,51 @@ data:
   mode: initial
 ~~~
 
-Tạo qua API:
+Create via the API:
 
 ~~~bash
 kubectl apply -f identity-config.yaml
 kubectl -n object-identity-lab get configmap demo-config -o yaml
 ~~~
 
-Trong kết quả, quan sát **metadata.name**, **metadata.namespace**, **metadata.uid**, **metadata.creationTimestamp** và **metadata.resourceVersion**. Manifest ban đầu không chứa UID; API server đã cấp giá trị đó.
+In the output, observe **metadata.name**, **metadata.namespace**, **metadata.uid**, **metadata.creationTimestamp**, and **metadata.resourceVersion**. The original manifest had no UID; the API server assigned it.
 
-Có thể in tập trường gọn:
+You can print a compact column set:
 
 ~~~bash
 kubectl -n object-identity-lab get configmap demo-config -o custom-columns=NAME:.metadata.name,NAMESPACE:.metadata.namespace,UID:.metadata.uid,RESOURCE_VERSION:.metadata.resourceVersion
 ~~~
 
-Ghi lại UID lúc này là **UID_A**. Cột UID chỉ chứa mã giá trị thật của cluster, không phải chuỗi UID_A.
+Record the UID at this point as **UID_A**. The UID column contains your cluster's real generated value, not the literal string `UID_A`.
 
-### Bước 3 — Cập nhật data và đối chiếu UID
+### Step 3 — Update Data and Compare UID
 
-Sửa **data.mode** trong file thành **updated**:
+Change **data.mode** in the file to **updated**:
 
 ~~~yaml
 data:
   mode: updated
 ~~~
 
-Phần này chỉ là đoạn thay thế **data** trong cùng file **identity-config.yaml**. Áp dụng và đọc lại:
+This snippet replaces only the **data** section in the same **identity-config.yaml** file. Apply and re-read:
 
 ~~~bash
 kubectl apply -f identity-config.yaml
 kubectl -n object-identity-lab get configmap demo-config -o yaml
 ~~~
 
-Kết quả kỳ vọng:
+Expected result:
 
-- **name = demo-config** và **namespace = object-identity-lab** không đổi.
-- **uid = UID_A** vẫn không đổi vì đây là cùng object.
-- **resourceVersion** đổi khi trạng thái mới được lưu.
+- **name = demo-config** and **namespace = object-identity-lab** stay unchanged.
+- **uid = UID_A** stays unchanged because this is the same object.
+- **resourceVersion** changes as the new state is stored.
 - **data.mode = updated**.
 
-Không dùng **metadata.generation** để đếm những lần sửa ConfigMap: ConfigMap không có spec/status và cách API quản lý generation khác Deployment.
+Do not use **metadata.generation** to count ConfigMap edits: ConfigMaps lack `spec`/`status` and API generation handling differs from Deployments.
 
-### Bước 4 — Xóa hẳn và tạo lại cùng tên
+### Step 4 — Delete Completely and Recreate with the Same Name
 
-Chỉ thực hiện nếu ConfigMap **demo-config** là tài nguyên do chính bài lab vừa tạo:
+Run this only if ConfigMap **demo-config** was created by you in this lab:
 
 ~~~bash
 kubectl -n object-identity-lab delete configmap demo-config
@@ -542,13 +542,13 @@ kubectl apply -f identity-config.yaml
 kubectl -n object-identity-lab get configmap demo-config -o custom-columns=NAME:.metadata.name,NAMESPACE:.metadata.namespace,UID:.metadata.uid,RESOURCE_VERSION:.metadata.resourceVersion
 ~~~
 
-Kết quả kỳ vọng: name và namespace giữ nguyên nhưng **UID_B khác UID_A**. Nếu việc xóa trước đó chưa hoàn tất, CREATE có thể gặp lỗi trùng tên; hãy kiểm tra object cũ trước khi thử lại.
+Expected result: name and namespace stay identical, yet **UID_B differs from UID_A**. If the prior deletion has not finished yet, CREATE may hit a name collision error; inspect the old object before retrying.
 
-Điều này giải thích vì sao công cụ vận hành cần dùng UID khi theo dõi lifecycle và garbage collection, nhất là khi tên object có thể tái sử dụng.
+This explains why operational tools must rely on UID when tracking lifecycle and garbage collection, especially when object names can be reused.
 
-### Bước 5 — Thử generateName với CREATE
+### Step 5 — Try generateName with CREATE
 
-Tạo file **generated-config.yaml**:
+Create a file **generated-config.yaml**:
 
 ~~~yaml
 apiVersion: v1
@@ -562,44 +562,44 @@ data:
   purpose: generated-name-lab
 ~~~
 
-Gửi yêu cầu CREATE:
+Submit a CREATE request:
 
 ~~~bash
 kubectl create -f generated-config.yaml
 kubectl -n object-identity-lab get configmaps -l app.kubernetes.io/name=identity-demo
 ~~~
 
-API server sẽ cấp tên bắt đầu bằng **snapshot-** cho đối tượng mới. Chạy lại **kubectl create -f generated-config.yaml** có thể tạo thêm một ConfigMap độc lập với tên và UID riêng; đó là hành vi có chủ đích của generateName.
+The API server assigns a name starting with **snapshot-** to the new object. Running **kubectl create -f generated-config.yaml** again creates another independent ConfigMap with its own name and UID; that is the intended behavior of `generateName`.
 
-### Bước 6 — Dọn tài nguyên lab
+### Step 6 — Clean Up Lab Resources
 
-Chỉ khi namespace này được dành riêng cho bài lab và selector không bắt vào tài nguyên của người khác:
+Only when this namespace is dedicated to the lab and the selector does not match others' resources:
 
 ~~~bash
 kubectl -n object-identity-lab delete configmaps -l app.kubernetes.io/name=identity-demo
 ~~~
 
-Chỉ xóa namespace **object-identity-lab** nếu bạn tạo nó riêng và chắc chắn không chứa dữ liệu của người khác. Không chạy lệnh xóa trên namespace production để tái hiện thử nghiệm.
+Delete the **object-identity-lab** namespace only if you created it yourself and are sure it contains no one else's data. Never run delete commands in a production namespace to reproduce tests.
 
-## 11. Theo dõi định danh trong workload thực tế
+## 11. Tracking Identity in Real Workloads
 
-ConfigMap giúp minh họa trường metadata, còn với workload, vòng đời liên quan nhiều object cùng lúc.
+ConfigMap illustrates metadata fields clearly, while real workloads involve lifecycles across multiple objects at once.
 
-### 11.1. Deployment update không đồng nghĩa Pod update tại chỗ
+### 11.1. Updating a Deployment Does Not Mean In-Place Pod Updates
 
-Khi sửa **spec.template** của Deployment **web**, Kubernetes có thể tạo ReplicaSet mới và Pod mới. Deployment **web** thường giữ nguyên UID vì vẫn là cùng Deployment object; các Pod mới có UID riêng.
+When editing **spec.template** of Deployment **web**, Kubernetes can create a new ReplicaSet and new Pods. Deployment **web** typically retains its UID since it remains the same Deployment object; the new Pods receive their own UIDs.
 
 ~~~text
-Deployment staging/web             UID = D1  (không đổi khi rollout)
+Deployment staging/web             UID = D1  (unchanged during rollout)
   ReplicaSet web-v1                UID = R1
     Pod web-v1-abc                 UID = P1
   ReplicaSet web-v2                UID = R2
     Pod web-v2-def                 UID = P2
 ~~~
 
-Ví dụ này giản lược cơ chế đặt tên. Tên ReplicaSet/Pod do controller tạo thực tế thường có hậu tố phụ thuộc template/hash và cơ chế sinh tên.
+This example simplifies naming mechanics. Actual ReplicaSet/Pod names generated by controllers usually include template-hash suffixes and generated naming patterns.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 kubectl -n staging get deployments,replicasets,pods -l app=web
@@ -607,30 +607,30 @@ kubectl -n staging get deployment web -o yaml
 kubectl -n staging get pods -l app=web -o wide
 ~~~
 
-Để theo dấu owner, xem **metadata.ownerReferences** của ReplicaSet và Pod. Không suy đoán quan hệ sở hữu chỉ từ tên có cùng tiền tố.
+To trace owners, read **metadata.ownerReferences** on ReplicaSets and Pods. Do not assume ownership purely from shared name prefixes.
 
-### 11.2. Pod bị thay thế không phải Pod cũ được hồi sinh
+### 11.2. A Replaced Pod Is Not the Old Pod Resurrected
 
-Nếu một Pod do ReplicaSet quản lý bị xóa, controller có thể tạo Pod khác để duy trì số replica mong muốn. Pod mới có **UID khác**; nó cũng có thể chạy trên node khác và có IP khác. Service có thể tiếp tục cung cấp địa chỉ truy cập logic ổn định bằng cách chọn các Pod backend phù hợp.
+If a Pod managed by a ReplicaSet is deleted, the controller can create another Pod to maintain the desired replica count. The new Pod has a **different UID**; it may also run on a different node and receive a different IP. A Service continues offering a stable logical access address by selecting matching backend Pods.
 
-Điều đó lý giải vì sao không nên:
+That explains why you should not:
 
-- Dùng Pod UID như một địa chỉ mạng.
-- Giữ cứng Pod name/IP trong cấu hình client lâu dài.
-- Giả định lịch sử logs/container ID của Pod mới thuộc Pod cũ.
-- Giả định Pod cũ và mới cùng UID chỉ vì có cùng Deployment hoặc labels.
+- Use a Pod UID as a network address.
+- Hardcode Pod names/IPs in long-lived client configurations.
+- Assume logs/container ID history of the new Pod belongs to the old Pod.
+- Assume old and new Pods share the same UID just because they share a Deployment or labels.
 
-### 11.3. Xóa namespace có thể ảnh hưởng nhiều object
+### 11.3. Deleting a Namespace Can Affect Many Objects
 
-Một Namespace là cluster-scoped object có vòng đời riêng. Xóa namespace có thể kích hoạt dọn dẹp hàng loạt namespaced resource bên trong. Namespace cũng có cơ chế finalization đặc biệt, vì vậy trạng thái **Terminating** cần kiểm tra resource, API discovery và controller liên quan trước khi can thiệp.
+A Namespace is a cluster-scoped object with its own lifecycle. Deleting a namespace can trigger bulk cleanup of namespaced resources inside it. Namespaces also have special finalization mechanics, so a **Terminating** state requires checking resources, API discovery, and relevant controllers before intervening.
 
-Việc một Deployment và Service trong namespace đó cùng mất đi không có nghĩa các object có chung UID. Mỗi object có danh tính riêng, trong khi namespace cung cấp phạm vi quản lý cho chúng.
+A Deployment and Service in that namespace disappearing together does not mean those objects shared a UID. Every object has its own identity, while the namespace provides their management scope.
 
-## 12. RBAC và kiểm soát sai namespace
+## 12. RBAC and Preventing Wrong-Namespace Actions
 
-**Namespace** là thành phần của phạm vi phân quyền đối với nhiều API request. Một ServiceAccount có thể được cấp quyền đọc ConfigMap trong **staging** nhưng không được đọc ConfigMap cùng tên ở **production**.
+**Namespace** forms part of the authorization scope for many API requests. A ServiceAccount might be allowed to read ConfigMaps in **staging** yet denied access to a ConfigMap of the same name in **production**.
 
-Ví dụ kiểm tra quyền của danh tính hiện tại:
+Example permission checks for the current identity:
 
 ~~~bash
 kubectl auth can-i get configmaps -n staging
@@ -638,61 +638,61 @@ kubectl auth can-i get configmaps -n production
 kubectl auth can-i delete configmaps -n staging
 ~~~
 
-Khi điều tra một lỗi **Forbidden**, cần xác định đủ **resource**, **verb**, **namespace**, **identity** và có phải subresource hay không. Khi gặp **NotFound**, cần kiểm tra thêm context, namespace, tên object và loại resource. Cùng một name không đủ để kết luận object tồn tại ở nơi client đang truy cập.
+When investigating a **Forbidden** error, identify the **resource**, **verb**, **namespace**, **identity**, and whether a subresource is involved. When encountering **NotFound**, additionally verify context, namespace, object name, and resource type. Having the same name is never enough to prove an object exists where the client is querying.
 
-**Thực hành an toàn:** luôn xác minh kubeconfig context, quyền và namespace trước các lệnh mutate như **apply**, **patch**, **scale**, **delete**. Với các thao tác nhạy cảm, nên ghi rõ namespace trong lệnh và dùng manifest nhất quán.
+**Safe practice:** always verify kubeconfig context, permissions, and namespace before mutating commands like **apply**, **patch**, **scale**, and **delete**. For sensitive operations, state namespaces explicitly in commands and keep manifests consistent.
 
-## 13. Bảng chẩn đoán sự cố về định danh và lifecycle
+## 13. Troubleshooting Table for Identity and Lifecycle Issues
 
-| Dấu hiệu | Giải thích có thể xảy ra | Cách kiểm tra |
+| Symptom | Possible Explanation | How to Verify |
 | --- | --- | --- |
-| **AlreadyExists** khi CREATE | Một object cùng resource/namespace/name vẫn tồn tại | GET object, kiểm tra UID và deletionTimestamp |
-| **NotFound** dù “vừa thấy tên” | Sai namespace/context/kind hoặc object đã bị xóa | Xác minh context, **-n**, **--all-namespaces**, loại resource |
-| Cập nhật trả **409 Conflict** | Phiên bản object đã thay đổi hoặc xung đột theo cơ chế cập nhật | Đọc lại object, xem resourceVersion/managedFields; hòa giải trước khi retry |
-| Pod mới có UID khác dù Deployment vẫn như cũ | Pod cũ bị thay thế bởi controller | Đọc ownerReferences và sự kiện rollout |
-| Đối tượng hiển thị **Terminating** lâu | Finalizer, graceful termination hoặc dependent chưa dọn xong | Xem deletionTimestamp, finalizers, ownerReferences, Events/controller logs |
-| Xóa Deployment nhưng vẫn thấy Pod một lúc | Garbage collection hoặc quá trình chấm dứt Pod chưa hoàn tất | Quan sát owner/dependent và propagation policy |
-| Service có tên ổn định nhưng backend đổi | Service trỏ đến endpoints theo selector; Pod được tạo lại | Xem Service selector, EndpointSlices và tình trạng Pod |
-| Cùng tên nhưng dữ liệu khác sau một khoảng thời gian | Object đã bị xóa và tạo lại với UID mới | So sánh UID, creationTimestamp và audit logs nếu có |
-| **get** tìm thấy ConfigMap nhưng app không đọc được | Quyền, namespace, mount/config của Pod không phù hợp | So namespace của Pod/ConfigMap, RBAC, events và cấu hình workload |
+| **AlreadyExists** on CREATE | An object with the same resource/namespace/name still exists | GET object, inspect UID and `deletionTimestamp` |
+| **NotFound** despite "just seeing the name" | Wrong namespace/context/kind, or object was deleted | Verify context, **-n**, **--all-namespaces**, resource type |
+| Update returns **409 Conflict** | Object version changed or update-mechanism conflict | Re-read object, check `resourceVersion`/`managedFields`; reconcile before retrying |
+| New Pod has different UID while Deployment looks unchanged | Old Pod was replaced by controller | Inspect `ownerReferences` and rollout events |
+| Object shows **Terminating** for a long time | Finalizers, graceful termination, or dependents not yet cleaned up | Check `deletionTimestamp`, `finalizers`, `ownerReferences`, Events/controller logs |
+| Deleted Deployment yet Pods remain briefly | Garbage collection or Pod termination still in progress | Observe owner/dependents and propagation policy |
+| Service keeps stable name while backends change | Service routes to endpoints via selector; Pods were recreated | Check Service selector, EndpointSlices, and Pod status |
+| Same name yet different data after some time | Object was deleted and recreated with a new UID | Compare UID, `creationTimestamp`, and audit logs if available |
+| **get** finds ConfigMap yet app cannot read it | Permissions, namespace, or Pod mount/config mismatch | Compare Pod/ConfigMap namespaces, RBAC, events, and workload config |
 
-### Một quy trình điều tra gọn
+### A Concise Investigation Workflow
 
-1. **Xác định bối cảnh:** cluster context, namespace và resource kind là gì?
-2. **Xác định object hiện tại:** đọc name, namespace, UID và creationTimestamp.
-3. **Xác định thay đổi:** kiểm tra resourceVersion, generation và managedFields khi cần.
-4. **Xác định giai đoạn lifecycle:** object đang hoạt động, được cập nhật hay đang xóa với deletionTimestamp/finalizers?
-5. **Kiểm tra quan hệ:** có ownerReferences, dependent và controller đối soát không?
-6. **Xác minh kết quả thực tế:** status, conditions, Events và workload Ready đã đúng chưa?
+1. **Identify context:** what are the cluster context, namespace, and resource kind?
+2. **Identify current object:** read name, namespace, UID, and `creationTimestamp`.
+3. **Identify changes:** check `resourceVersion`, `generation`, and `managedFields` as needed.
+4. **Identify lifecycle stage:** is the object active, updating, or deleting with `deletionTimestamp`/`finalizers`?
+5. **Check relationships:** are there `ownerReferences`, dependents, and reconciling controllers?
+6. **Verify actual outcome:** are status, conditions, Events, and Ready workloads accurate?
 
-Quy trình này cũng áp dụng cho Deployment, Service, PVC, Job và nhiều loại custom resource. Với mỗi loại, cần đọc đúng schema và semantics; không áp dụng máy móc trường status hoặc hành vi finalizer của một kind sang kind khác.
+This workflow also applies to Deployments, Services, PVCs, Jobs, and many custom resources. For each type, read its specific schema and semantics; do not mechanically transfer status fields or finalizer behaviors from one kind to another.
 
-## 14. Các nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Tên tài nguyên là duy nhất toàn cluster” | Chỉ duy nhất trong phạm vi API resource và namespace tương ứng |
-| “Mọi đối tượng đều có namespace” | Node, Namespace, PersistentVolume và nhiều resource khác là cluster-scoped |
-| “Cùng tên nghĩa là cùng object vĩnh viễn” | Sau khi xóa hẳn, name có thể dùng lại; UID xác định lần tồn tại cụ thể |
-| “resourceVersion là UID” | UID dùng nhận dạng đối tượng; resourceVersion phục vụ thay đổi, watch và đồng thời |
-| “Đổi labels nghĩa là tạo object mới” | Labels có thể thay đổi mà UID giữ nguyên |
-| “kubectl apply thành công tức Pod Ready” | Ghi trạng thái mong muốn và việc controller/kubelet hiện thực hóa là hai bước khác nhau |
-| “Xóa object là ngay lập tức biến mất” | Grace period, finalizers và garbage collection có thể trì hoãn |
-| “finalizer tự thực thi mã dọn dẹp” | Controller tương ứng phải xử lý dọn dẹp và gỡ khóa finalizer |
-| “Xóa finalizer thủ công luôn là cách sửa Terminating” | Có thể bỏ lại tài nguyên ngoài cluster; phải xử lý nguyên nhân trước |
-| “Service name và Pod UID là cùng định danh” | Service DNS/selector phục vụ truy cập; mỗi Pod object có UID riêng |
+| "Resource names are unique cluster-wide" | Unique only within the API resource type and corresponding namespace |
+| "Every object has a namespace" | Node, Namespace, PersistentVolume, and many others are cluster-scoped |
+| "Same name means permanently the same object" | After complete deletion, names can be reused; UID identifies the specific existence instance |
+| "`resourceVersion` is a UID" | UID identifies the object; `resourceVersion` supports mutations, watches, and concurrency |
+| "Changing labels creates a new object" | Labels can change while UID stays unchanged |
+| "`kubectl apply` succeeded means Pods are Ready" | Writing desired state and controller/kubelet realization are two separate steps |
+| "Deleting an object makes it vanish instantly" | Grace periods, finalizers, and garbage collection can delay removal |
+| "Finalizers run cleanup code by themselves" | The corresponding controller must run cleanup and remove the finalizer key |
+| "Manually deleting finalizers is always the fix for Terminating" | It can orphan external cluster resources; resolve the root cause first |
+| "Service name and Pod UID are the same identifier" | Service DNS/selectors handle access; each Pod object has its own UID |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Có hai ConfigMap cùng tên **settings** ở namespace **staging** và **production**. Điều gì phân biệt chúng? Nếu cùng namespace có thêm một Secret **settings** thì có hợp lệ không?
-2. Vì sao một controller nên dùng **UID** khi theo dõi owner thay vì chỉ lưu **namespace/name**?
-3. Sau khi cập nhật **data** của ConfigMap, những trường metadata nào dự kiến giữ nguyên và trường nào có thể thay đổi?
-4. Khi xóa ConfigMap rồi tạo lại cùng tên, tại sao UID mới quan trọng đối với event, audit và ứng dụng theo dõi tài nguyên?
-5. Vì sao một Deployment giữ nguyên UID khi rollout nhưng các Pod mới lại có UID khác?
-6. Phân biệt **resourceVersion**, **generation** và **status.observedGeneration**. Trường nào không nên coi là bộ đếm số học do client quản lý?
-7. Khi object bị mắc ở **Terminating**, cần kiểm tra những trường metadata nào trước khi can thiệp?
-8. Namespace có đủ để bảo đảm hai ứng dụng không giao tiếp mạng với nhau không? Cần bổ sung cơ chế gì?
-9. **generateName** phù hợp với dạng thao tác nào, và vì sao không nên dùng một manifest chỉ có generateName để cập nhật lặp đi lặp lại bằng apply?
-10. Lệnh kubectl trả **NotFound** nhưng bạn chắc có tài nguyên tên đó. Bạn sẽ kiểm tra những yếu tố nào trước?
+1. Two ConfigMaps both named **settings** exist in namespaces **staging** and **production**. What distinguishes them? Is it valid to also have a Secret named **settings** in the same namespace?
+2. Why should a controller use **UID** when tracking an owner instead of storing only **namespace/name**?
+3. After updating a ConfigMap's **data**, which metadata fields are expected to stay unchanged and which can change?
+4. When deleting a ConfigMap and recreating it with the same name, why does the new UID matter for events, audits, and resource-tracking apps?
+5. Why does a Deployment keep the same UID across a rollout while new Pods receive different UIDs?
+6. Distinguish **resourceVersion**, **generation**, and **status.observedGeneration**. Which field should never be treated as a client-managed arithmetic counter?
+7. When an object is stuck in **Terminating**, which metadata fields should you inspect before intervening?
+8. Is a Namespace alone sufficient to guarantee two applications cannot communicate over the network? What additional mechanism is needed?
+9. What types of operations suit **generateName**, and why should a manifest containing only `generateName` not be used for repeated updates via `apply`?
+10. A `kubectl` command returns **NotFound**, yet you are sure a resource with that name exists. Which factors will you check first?
 
-**Ghi nhớ:** **name** là tên có thể tái sử dụng, **namespace** là phạm vi của namespaced resource, còn **UID** là danh tính của một lần tồn tại cụ thể. Trong vòng đời object, API server quản lý việc tạo/cập nhật/xóa; controller và kubelet đối soát trạng thái thực tế; finalizers và ownerReferences giúp tổ chức quá trình dọn dẹp. Đọc đúng những thông tin này là nền tảng để triển khai, giám sát và khắc phục sự cố Kubernetes có kiểm soát.
+**Key Takeaways:** **name** is a reusable identifier, **namespace** is the scope of a namespaced resource, and **UID** is the identity of a specific existence instance. Across an object's lifecycle, the API server handles creation/updates/deletion; controllers and kubelet reconcile actual state; finalizers and `ownerReferences` structure cleanup. Reading these details accurately is foundational for controlled Kubernetes deployment, monitoring, and troubleshooting.

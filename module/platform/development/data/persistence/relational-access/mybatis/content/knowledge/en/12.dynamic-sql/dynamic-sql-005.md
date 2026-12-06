@@ -1,23 +1,23 @@
-# Tạo danh sách trường cập nhật bằng set
+# Generating Update Field Lists with set
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về Java. Khi một thao tác chỉ cập nhật những trường được cung cấp, danh sách phép gán trong câu `UPDATE` sẽ thay đổi theo đầu vào. Phần tử `<set>` giúp ghép danh sách đó, thêm từ khóa `SET` và xử lý dấu phẩy cuối phù hợp.
+In MYBATIS, the application deliberately writes SQL and declares how parameters and results map to Java. When an operation updates only the supplied fields, the assignment list in the `UPDATE` statement changes according to input. The `<set>` element helps assemble that list, prepend the `SET` keyword, and strip any appropriate trailing comma.
 
-Bài học thuộc chương **SQL động**, tập trung vào cách kết hợp `<set>` với `<if>`, kiểm soát lệnh không có trường cập nhật và phân biệt bỏ qua một trường với chủ động ghi `NULL`. Những nguyên tắc này hỗ trợ việc thiết kế Mapper, giao dịch, kiểm thử và batch trong ứng dụng Java hoặc Spring Boot.
+This lesson belongs to the **Dynamic SQL** chapter, focusing on combining `<set>` with `<if>`, handling statements with no updated fields, and distinguishing skipping a field from explicitly writing `NULL`. These principles support Mapper design, transactions, testing, and batching in Java or Spring Boot applications.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `<set>` để tạo danh sách phép gán có số lượng thay đổi.
-- Giải thích cơ chế thêm `SET` và bỏ dấu phẩy cuối.
-- Giữ điều kiện `WHERE` bắt buộc độc lập với các trường cập nhật.
-- Chặn đầu vào không có thay đổi thay vì dựa vào `<set>` để tạo SQL hợp lệ.
-- Xử lý đúng giá trị `false`, `0` và yêu cầu ghi SQL `NULL`.
-- Kiểm chứng rằng thao tác chỉ sửa những trường thuộc hợp đồng.
+- Use `<set>` to generate an assignment list of varying length.
+- Explain the mechanism for adding `SET` and removing a trailing comma.
+- Keep mandatory `WHERE` conditions independent of the updated fields.
+- Reject inputs with no changes instead of relying on `<set>` to produce valid SQL.
+- Handle `false`, `0`, and requests to write SQL `NULL` properly.
+- Verify that an operation modifies only fields within its contract.
 
-## 2. Vấn đề của danh sách cập nhật động
+## 2. The Problem of Dynamic Update Lists
 
-Một câu cập nhật cố định:
+A fixed update statement:
 
 ```sql
 UPDATE user_account
@@ -27,9 +27,9 @@ SET email = ?,
 WHERE id = ?;
 ```
 
-Khi cho phép chỉ đổi tên hoặc chỉ đổi cờ `enabled`, không phải mọi phép gán đều cần xuất hiện.
+When allowing only the name or only the `enabled` flag to change, not every assignment needs to appear.
 
-Tự ghép bằng các `<if>` mà chưa xử lý dấu phẩy dễ tạo:
+Assembling with `<if>` elements manually without comma handling easily yields:
 
 ```sql
 UPDATE user_account
@@ -37,9 +37,9 @@ SET display_name = ?,
 WHERE id = ?;
 ```
 
-hoặc làm mất dấu phẩy giữa hai phép gán. Điều này thường xuất hiện ở một số tổ hợp đầu vào, trong khi những tổ hợp khác vẫn chạy được.
+or drops the comma between two assignments. This often surfaces on certain input combinations while other combinations still run.
 
-`<set>` hỗ trợ giữ cấu trúc của danh sách phép gán:
+`<set>` helps keep the assignment list structure valid:
 
 ```xml
 <set>
@@ -52,34 +52,34 @@ hoặc làm mất dấu phẩy giữa hai phép gán. Điều này thường xu�
 </set>
 ```
 
-Mỗi nhánh có thể viết một dấu phẩy cuối. Sau khi các nhánh được lựa chọn, `<set>` thêm tiền tố và loại dấu phẩy cuối theo cơ chế của nó.
+Each branch can end with a trailing comma. After branches are selected, `<set>` prepends the keyword and strips the trailing comma using its built-in handling.
 
-## 3. set xử lý văn bản SQL, không tự tìm thuộc tính thay đổi
+## 3. set Processes SQL Text, It Does Not Detect Changed Properties Automatically
 
-Luồng khái quát:
+Overview flow:
 
 ```text
-Đối tượng đầu vào
-    → các test của if được đánh giá
-    → những phép gán được chọn
-    → set ghép thành mệnh đề SET
-    → placeholder được liên kết qua JDBC
-    → cơ sở dữ liệu thực hiện UPDATE
+Input object
+    → if test conditions are evaluated
+    → assignments are selected
+    → set assembles the SET clause
+    → placeholders are bound via JDBC
+    → database executes UPDATE
 ```
 
-`<set>` không:
+`<set>` does not:
 
-- So sánh đối tượng Java với dữ liệu hiện có để tự biết trường nào thay đổi.
-- Tự duyệt mọi field của JavaBean để tạo tên cột.
-- Tự thêm `WHERE` hoặc giới hạn số dòng cập nhật.
-- Tự xác nhận giá trị hợp lệ theo nghiệp vụ.
-- Tự quyết định `null` nghĩa là bỏ qua hay ghi `NULL`.
+- Compare the Java object with existing data to automatically know which fields changed.
+- Iterate over every field of a JavaBean to generate column names.
+- Add `WHERE` or limit the number of updated rows automatically.
+- Validate values against business rules.
+- Decide whether `null` means skip or write `NULL`.
 
-Người viết Mapper vẫn chọn từng phép gán và điều kiện xuất hiện của nó.
+The Mapper author still selects each assignment and the condition under which it appears.
 
-## 4. Ví dụ hoàn chỉnh: cập nhật một phần hồ sơ tài khoản
+## 4. Complete Example: Partial Update of an Account Profile
 
-### 4.1. Schema và hợp đồng
+### 4.1. Schema and Contract
 
 ```sql
 CREATE TABLE user_account (
@@ -93,21 +93,21 @@ CREATE TABLE user_account (
 );
 ```
 
-Cú pháp cột boolean có thể cần điều chỉnh theo hệ quản trị. Các nguyên tắc ghép SQL và mô hình đầu vào Java không phụ thuộc riêng cách biểu diễn cờ ở schema.
+Boolean column syntax may need adjustment depending on the database engine. The SQL assembly principles and Java input model do not depend on a specific schema representation of flags.
 
-Thao tác chính trong ví dụ có hợp đồng:
+The main operation in the example has the contract:
 
 ```text
-Định vị tài khoản bằng tenantId và accountId bắt buộc.
-Chỉ được đổi email, displayName và enabled.
-Một trường đầu vào null nghĩa là không cập nhật trường đó.
-Phải có ít nhất một trường được cung cấp.
-Email và tên khi được cung cấp phải hợp lệ theo quy tắc ứng dụng.
+Locate the account by mandatory tenantId and accountId.
+Only email, displayName, and enabled may be changed.
+A null input field means do not update that field.
+At least one field must be provided.
+When provided, email and displayName must satisfy application rules.
 ```
 
-`biography`, `version` nằm trong schema để dùng ở các phần mở rộng sau. Chúng không tự được cập nhật bởi thao tác sửa hồ sơ chỉ vì bảng có những cột đó.
+`biography` and `version` are in the schema for later extensions. They are not automatically updated by the profile-edit operation simply because the table has those columns.
 
-### 4.2. JavaBean đầu vào
+### 4.2. Input JavaBean
 
 ```java
 package com.example.account;
@@ -149,11 +149,11 @@ public class AccountProfilePatch {
 }
 ```
 
-`Boolean` biểu diễn ba trạng thái: chưa cung cấp, `true`, `false`. Với `boolean`, giá trị mặc định `false` không phân biệt được hai trạng thái “không gửi trường” và “chủ động tắt”.
+`Boolean` represents three states: not provided, `true`, and `false`. With `boolean`, the default `false` cannot distinguish between "field not sent" and "explicitly disabled".
 
-`hasChanges()` kiểm tra có trường được cung cấp theo hợp đồng này. Nó không chứng minh giá trị mới khác dữ liệu trong cơ sở dữ liệu.
+`hasChanges()` checks whether any field was supplied under this contract. It does not prove that the new value differs from data already in the database.
 
-### 4.3. Mapper interface
+### 4.3. Mapper Interface
 
 ```java
 package com.example.account;
@@ -169,7 +169,7 @@ public interface AccountMapper {
 }
 ```
 
-Tên `patch` do `@Param` công bố, vì vậy XML dùng `patch.email`, `patch.displayName`, `patch.enabled`.
+The name `patch` is declared by `@Param`, so XML uses `patch.email`, `patch.displayName`, and `patch.enabled`.
 
 ### 4.4. Mapper XML
 
@@ -201,13 +201,13 @@ Tên `patch` do `@Param` công bố, vì vậy XML dùng `patch.email`, `patch.d
 </mapper>
 ```
 
-Các điều kiện `WHERE` không nằm trong `<set>` và không bị bọc trong các nhánh tùy chọn. Lớp gọi phải chuẩn bị `patch` không null trước khi truy cập các thuộc tính của nó theo hợp đồng Mapper này.
+The `WHERE` conditions are outside `<set>` and are not wrapped in optional branches. The caller must prepare a non-null `patch` before accessing its properties under this Mapper contract.
 
-Danh sách tên cột được viết cố định trong XML. Chỉ giá trị được truyền qua `#{...}`; người dùng không trực tiếp quyết định một chuỗi tên cột SQL tùy ý.
+The list of column names is hardcoded in the XML. Only values are passed via `#{...}`; the user cannot directly dictate an arbitrary SQL column name string.
 
-## 5. Kiểm tra đầu vào trước khi gọi Mapper
+## 5. Validating Input Before Calling the Mapper
 
-Một lớp dịch vụ cần bảo vệ hợp đồng mà XML đang dựa vào:
+A service layer should enforce the contract that the XML relies on:
 
 ```java
 package com.example.account;
@@ -225,21 +225,21 @@ public class AccountService {
         AccountProfilePatch patch
     ) {
         if (tenantId == null || accountId == null) {
-            throw new IllegalArgumentException("Thiếu định danh tài khoản");
+            throw new IllegalArgumentException("Missing account identifier");
         }
 
         if (patch == null || !patch.hasChanges()) {
-            throw new IllegalArgumentException("Không có trường cập nhật");
+            throw new IllegalArgumentException("No fields to update");
         }
 
         if (patch.getEmail() != null
                 && patch.getEmail().isBlank()) {
-            throw new IllegalArgumentException("Email không được rỗng");
+            throw new IllegalArgumentException("Email cannot be blank");
         }
 
         if (patch.getDisplayName() != null
                 && patch.getDisplayName().isBlank()) {
-            throw new IllegalArgumentException("Tên không được rỗng");
+            throw new IllegalArgumentException("Display name cannot be blank");
         }
 
         return mapper.updateProfile(tenantId, accountId, patch);
@@ -247,15 +247,15 @@ public class AccountService {
 }
 ```
 
-Ví dụ dùng `String.isBlank()` và giả định phiên bản Java hỗ trợ phương thức này. Kiểm tra rỗng chưa phải toàn bộ validation của email hoặc tên: độ dài, định dạng, quy tắc chuẩn hóa và quyền sửa tài khoản cần được áp dụng theo ứng dụng thực tế.
+The example uses `String.isBlank()` and assumes a Java version supporting that method. Blank checks are not the entirety of email or name validation: length, format, normalization rules, and permission to edit the account must be enforced per the real application.
 
-`tenantId` cần đến từ ngữ cảnh xác thực/phân quyền thích hợp. Việc có một tham số tên `tenantId` trong Mapper không tự kiểm tra người gọi được phép chọn tenant đó.
+`tenantId` must come from an appropriate authentication/authorization context. Having a parameter named `tenantId` in the Mapper does not automatically verify that the caller is authorized to pick that tenant.
 
-Nếu phía gọi có nhiều đường đi tới Mapper, cần duy trì hợp đồng validation ở nơi mọi đường đi được kiểm soát. Không chỉ thêm kiểm tra trong một controller rồi giả định tất cả tác vụ nền hoặc lời gọi khác đều đã được bảo vệ.
+If callers have multiple paths to the Mapper, maintain the validation contract at a point covering all paths. Do not add validation only in one controller and assume background jobs or other callers are already protected.
 
-## 6. SQL được tạo cho từng tổ hợp
+## 6. Generated SQL for Each Combination
 
-### 6.1. Chỉ đổi tên
+### 6.1. Changing Only the Name
 
 ```java
 AccountProfilePatch patch = new AccountProfilePatch();
@@ -263,7 +263,7 @@ patch.setDisplayName("Nguyễn Minh");
 service.updateProfile(7L, 10L, patch);
 ```
 
-SQL khái niệm:
+Conceptual SQL:
 
 ```sql
 UPDATE user_account
@@ -272,7 +272,7 @@ WHERE tenant_id = ?
   AND id = ?;
 ```
 
-### 6.2. Đổi email và tắt tài khoản
+### 6.2. Changing Email and Disabling Account
 
 ```java
 AccountProfilePatch patch = new AccountProfilePatch();
@@ -281,7 +281,7 @@ patch.setEnabled(Boolean.FALSE);
 service.updateProfile(7L, 10L, patch);
 ```
 
-SQL khái niệm:
+Conceptual SQL:
 
 ```sql
 UPDATE user_account
@@ -291,21 +291,21 @@ WHERE tenant_id = ?
   AND id = ?;
 ```
 
-Nhánh `display_name` không xuất hiện. Dấu phẩy sau phép gán cuối trong XML không còn nằm trước `WHERE` ở SQL cuối cùng.
+The `display_name` branch does not appear. The comma after the last assignment in XML is no longer present before `WHERE` in the final SQL.
 
-`false` vẫn là giá trị được cập nhật vì test là `patch.enabled != null`, không phải test theo tính đúng/sai của cờ.
+`false` is still updated because the test is `patch.enabled != null`, not a truthiness test on the flag.
 
-### 6.3. Tất cả trường được cung cấp
+### 6.3. All Fields Provided
 
-Khi cả ba trường khác null, mọi `<if>` đều có thể tham gia. Đây là các nhánh độc lập, không phải một chuỗi chỉ chọn một nhánh.
+When all three fields are non-null, every `<if>` can participate. These are independent branches, not a chain selecting only one branch.
 
-SQL có ba phép gán, theo thứ tự được khai báo trong Mapper. Thứ tự này phục vụ khả năng đọc; mỗi cặp cột–placeholder xác định quan hệ cần cập nhật.
+The SQL has three assignments, in the order declared in the Mapper. This order aids readability; each column–placeholder pair defines the update relationship.
 
-## 7. Không có trường cập nhật: set không tạo phép gán thay thế
+## 7. No Updated Fields: set Does Not Invent a Fallback Assignment
 
-Nếu mọi nhánh đều bị bỏ, nội dung của `<set>` rỗng. Nó không tự phát minh một phép gán hợp lệ.
+If all branches are skipped, the body of `<set>` is empty. It does not invent a valid assignment on its own.
 
-Có thể thu được cấu trúc không hợp lệ như:
+You can end up with an invalid structure like:
 
 ```sql
 UPDATE user_account
@@ -313,23 +313,23 @@ WHERE tenant_id = ?
   AND id = ?;
 ```
 
-Thêm guard `patch != null` cho mọi test chỉ tránh một lỗi truy cập thuộc tính; nếu tất cả test đều false, vấn đề danh sách gán rỗng vẫn còn.
+Adding a `patch != null` guard to every test only prevents a property access error; if all tests are false, the empty assignment list problem remains.
 
-Cần chọn chính sách cho yêu cầu không có thay đổi:
+Choose a policy for requests with no changes:
 
-| Chính sách | Cách thực hiện |
+| Policy | Implementation |
 | --- | --- |
-| Từ chối yêu cầu | Validation trước Mapper, như ví dụ chính |
-| Xem là không làm gì | Lớp dịch vụ không gọi Mapper và công bố rõ ý nghĩa kết quả |
-| Luôn có một thao tác ghi cố định | Chỉ dùng khi nghiệp vụ thật sự yêu cầu cập nhật một cột cố định |
+| Reject the request | Validate before the Mapper, as in the main example |
+| Treat as a no-op | Service layer skips calling the Mapper and documents the result meaning clearly |
+| Always perform a fixed write | Use only when business logic genuinely requires updating a fixed column |
 
-Không thêm tùy tiện `id = id` chỉ để tránh lỗi cú pháp. Một UPDATE không đổi giá trị vẫn có thể tác động đến khóa, trigger, audit, số dòng báo về hoặc tài nguyên xử lý theo cơ sở dữ liệu và cấu hình.
+Do not arbitrarily add `id = id` just to avoid a syntax error. A no-op UPDATE can still affect locks, triggers, audits, reported row counts, or processing resources depending on the database and configuration.
 
-Nếu có `updated_at = CURRENT_TIMESTAMP` luôn xuất hiện, câu SQL có thể hợp lệ ngay cả khi mọi trường tùy chọn bị bỏ. Điều đó có nghĩa yêu cầu rỗng vẫn ghi thời gian cập nhật. Hãy chọn và kiểm tra hành vi này có chủ đích, không coi nó là một bản vá kỹ thuật không có tác động nghiệp vụ.
+If `updated_at = CURRENT_TIMESTAMP` is always included, the SQL may be valid even when all optional fields are omitted. That means an empty request still writes an update timestamp. Choose and test this behavior deliberately rather than treating it as a technical patch with no business impact.
 
-## 8. Bỏ qua trường khác với ghi NULL
+## 8. Skipping a Field vs. Writing NULL
 
-Với mô hình chính:
+With the primary model:
 
 ```xml
 <if test="patch.displayName != null">
@@ -337,19 +337,19 @@ Với mô hình chính:
 </if>
 ```
 
-`displayName = null` nghĩa là không tạo phép gán. Nó không tạo `display_name = NULL`.
+`displayName = null` means do not generate an assignment. It does not generate `display_name = NULL`.
 
-Đây là hợp đồng phù hợp cho các trường bắt buộc trong ví dụ, nhưng chưa đủ nếu một cột nullable như `biography` cần hỗ trợ:
+This contract suits the mandatory fields in the example, but is insufficient if a nullable column such as `biography` must support:
 
 ```text
-Không đề cập biography → giữ nguyên.
-Cung cấp một chuỗi     → thay nội dung.
-Chủ động cung cấp null → xóa nội dung về SQL NULL.
+Do not mention biography  → keep existing value.
+Provide a string          → replace content.
+Explicitly provide null   → clear content to SQL NULL.
 ```
 
-Một giá trị `String` có thể null chỉ có hai trạng thái, nên cần thêm thông tin về sự hiện diện.
+A nullable `String` value has only two states, so additional presence information is required.
 
-### 8.1. Mô hình đầu vào có cờ hiện diện
+### 8.1. Input Model with a Presence Flag
 
 ```java
 package com.example.account;
@@ -376,9 +376,9 @@ public class AccountBiographyPatch {
 }
 ```
 
-Lớp tiếp nhận dữ liệu cần đặt đúng cờ theo hợp đồng đầu vào. Một cơ chế deserialize không giữ phân biệt trường vắng mặt và trường null sẽ không tự tạo đầy đủ ba trạng thái chỉ nhờ lớp này tồn tại.
+The data-ingestion layer must set the flag properly according to the input contract. A deserialization mechanism that does not preserve the distinction between an absent field and a null field will not automatically create all three states just because this class exists.
 
-Ví dụ tạo yêu cầu xóa:
+Example creating a clear request:
 
 ```java
 AccountBiographyPatch patch = new AccountBiographyPatch();
@@ -386,9 +386,9 @@ patch.setBiographyPresent(true);
 patch.setBiography(null);
 ```
 
-### 8.2. Tạo phép gán khi trường hiện diện
+### 8.2. Generating the Assignment When Present
 
-Mapper bổ sung:
+Additional Mapper method:
 
 ```java
 int updateBiography(
@@ -398,7 +398,7 @@ int updateBiography(
 );
 ```
 
-Statement bổ sung:
+Additional statement:
 
 ```xml
 <update id="updateBiography">
@@ -413,17 +413,17 @@ Statement bổ sung:
 </update>
 ```
 
-Ví dụ chủ động ghi giá trị null và chỉ rõ kiểu JDBC của cột nullable. Cách xử lý null/TypeHandler cần phù hợp với driver và schema đang dùng.
+The example explicitly writes null and specifies the JDBC type of the nullable column. Null/TypeHandler handling must match the driver and schema in use.
 
-Trước khi gọi, vẫn phải kiểm tra `patch != null`, định danh hợp lệ và `biographyPresent = true`; nếu không có phép gán thì không gọi statement. Cờ hiện diện giải quyết ý nghĩa null, không loại bỏ yêu cầu xử lý danh sách rỗng.
+Before calling, you must still verify `patch != null`, valid identifiers, and `biographyPresent = true`; if there is no assignment, do not call the statement. A presence flag resolves the meaning of null, not the requirement to handle empty lists.
 
-Nếu ghép nhiều trường kiểu này vào một patch, hàm `hasChanges()` nên xét cờ hiện diện theo đúng từng trường, không chỉ kiểm tra giá trị khác null.
+If you combine multiple fields of this kind into one patch, `hasChanges()` should inspect each field's presence flag accordingly, not just check for non-null values.
 
-## 9. false, 0 và chuỗi rỗng cần quy tắc riêng
+## 9. false, 0, and Empty Strings Need Dedicated Rules
 
 ### 9.1. Boolean false
 
-Sai với hợp đồng cập nhật cả hai giá trị:
+Wrong for a contract that updates both values:
 
 ```xml
 <if test="patch.enabled">
@@ -431,11 +431,11 @@ Sai với hợp đồng cập nhật cả hai giá trị:
 </if>
 ```
 
-Cách này không đưa phép gán vào SQL khi cờ là `false`. Test `!= null` phù hợp hơn khi null biểu diễn trạng thái không cung cấp.
+This omits the assignment from the SQL when the flag is `false`. A `!= null` test is more appropriate when null represents "not provided".
 
-### 9.2. Giá trị số 0
+### 9.2. Numeric Value 0
 
-Nếu cập nhật số lượng tồn bằng `Integer stockQuantity`, test sự hiện diện có thể là:
+If updating stock quantity with `Integer stockQuantity`, the presence test can be:
 
 ```xml
 <if test="patch.stockQuantity != null">
@@ -443,23 +443,23 @@ Nếu cập nhật số lượng tồn bằng `Integer stockQuantity`, test sự
 </if>
 ```
 
-Đây là ví dụ mở rộng, yêu cầu JavaBean và schema có thuộc tính/cột tương ứng. Giá trị `0` phải được giữ nếu nó biểu diễn hết hàng. Không dùng chính giá trị số như một cờ hiện diện.
+This is an extended example requiring the JavaBean and schema to have the corresponding property and column. The value `0` must be kept if it represents out-of-stock. Do not use the numeric value itself as a truthy presence flag.
 
-### 9.3. Chuỗi rỗng
+### 9.3. Empty Strings
 
-Chuỗi rỗng có thể bị từ chối, được chuẩn hóa hoặc mang ý nghĩa riêng. Không tự dùng:
+Empty strings may be rejected, normalized, or carry specific meaning. Do not automatically write:
 
 ```xml
 <if test="patch.email != null and patch.email != ''">
 ```
 
-để âm thầm bỏ yêu cầu đổi email rỗng nếu API đáng lẽ phải báo dữ liệu không hợp lệ.
+to silently ignore an empty email update request if the API should report invalid data.
 
-Đặc biệt, validation `hasChanges()` ở Java và test trong XML phải thống nhất. Nếu Java coi chuỗi rỗng là một trường được cung cấp nhưng XML bỏ nó, yêu cầu tưởng có thay đổi vẫn có thể tạo danh sách `SET` rỗng.
+In particular, `hasChanges()` validation in Java and `test` expressions in XML must agree. If Java treats an empty string as a provided field while XML drops it, a request thought to have changes can still yield an empty `SET` list.
 
-## 10. set tương đương một trường hợp dùng trim
+## 10. set Is Equivalent to a Special Case of trim
 
-Có thể diễn đạt cơ chế ghép tương tự bằng:
+The same assembly mechanism can be expressed with:
 
 ```xml
 <trim prefix="SET" suffixOverrides=",">
@@ -472,9 +472,9 @@ Có thể diễn đạt cơ chế ghép tương tự bằng:
 </trim>
 ```
 
-Với danh sách cập nhật thông thường, `<set>` thể hiện mục đích rõ hơn. `trim` phù hợp khi cần một quy tắc ghép khác hoặc muốn hiểu cơ chế tiền tố/hậu tố.
+For standard update lists, `<set>` communicates intent more clearly. `trim` is suitable when different assembly rules are needed or to understand the prefix/suffix mechanism.
 
-Không viết từ khóa `SET` cả bên ngoài lẫn bên trong `<set>`:
+Do not write the `SET` keyword both outside and inside `<set>`:
 
 ```xml
 UPDATE user_account SET
@@ -483,24 +483,24 @@ UPDATE user_account SET
 </set>
 ```
 
-Cách đó có thể tạo `SET SET ...`. Tương tự, mỗi phép gán vẫn cần dấu phân cách; `<set>` xử lý phần ghép theo hợp đồng của nó, không tự phân tích và sửa một biểu thức SQL bất kỳ bị sai.
+That can produce `SET SET ...`. Likewise, each assignment still needs a separator; `<set>` handles assembly under its own contract rather than parsing and fixing arbitrary malformed SQL expressions.
 
-Nên giữ mỗi phép gán cùng dấu phẩy ở một nhánh rõ ràng, tránh chèn dấu phẩy rời trong nhiều nhánh khó đối chiếu.
+Keep each assignment together with its comma inside one clear branch, avoiding scattered commas across multiple branches that are hard to trace.
 
-## 11. SET và WHERE là hai ranh giới độc lập
+## 11. SET and WHERE Are Independent Boundaries
 
-Danh sách cập nhật xác định **cột nào được ghi**. Điều kiện xác định **dòng nào được ghi**.
+The update list determines **which columns are written**. The condition determines **which rows are written**.
 
-Một statement có `<set>` hoàn toàn đúng vẫn có thể cập nhật nhiều dòng ngoài ý muốn nếu điều kiện không đầy đủ.
+A statement with a completely valid `<set>` can still update unintended rows if the condition is incomplete.
 
-Trong ví dụ:
+In the example:
 
 ```xml
 WHERE tenant_id = #{tenantId}
   AND id = #{accountId}
 ```
 
-là phạm vi bắt buộc. Không biến các định danh đó thành các điều kiện tùy chọn như:
+is the mandatory scope. Do not turn those identifiers into optional conditions like:
 
 ```xml
 <if test="accountId != null">
@@ -508,25 +508,25 @@ là phạm vi bắt buộc. Không biến các định danh đó thành các đi
 </if>
 ```
 
-Nếu id thiếu, điều kiện có thể biến mất. Quy tắc đúng là từ chối hoặc xử lý đầu vào thiếu trước khi chạy một statement yêu cầu định danh.
+If id is missing, the condition can disappear. The right rule is to reject or handle missing input before executing a statement that requires an identifier.
 
-Không dùng chung nguyên một fragment bộ lọc tìm kiếm tùy chọn cho lệnh cập nhật theo khóa mà chưa xác định lại những điều kiện nào bắt buộc. Reuse SQL không thay cho hợp đồng phạm vi tác động.
+Do not share an entire optional search-filter fragment verbatim with a keyed update command without re-establishing which conditions are mandatory. SQL reuse does not substitute for an impact-scope contract.
 
-## 12. Số dòng tác động và giao dịch
+## 12. Affected Row Count and Transactions
 
-Với executor thông thường, phương thức `int updateProfile(...)` cung cấp thông tin số dòng mà thao tác báo về. Lớp dịch vụ cần giải thích nó theo driver, cấu hình và loại UPDATE đang sử dụng.
+With a standard executor, `int updateProfile(...)` returns the row count reported by the operation. The service layer must interpret it according to the driver, configuration, and kind of UPDATE used.
 
-Trong một số môi trường, giá trị có thể phản ánh hàng khớp hoặc hàng thực sự thay đổi theo cấu hình. Vì vậy, `0` không nên được diễn giải máy móc thành “id không tồn tại” nếu câu lệnh chỉ đặt lại cùng giá trị và môi trường có cách đếm khác.
+In some environments, the count may reflect matched rows or actually changed rows depending on settings. Therefore, `0` should not be interpreted mechanically as "id does not exist" if the statement merely wrote the same value again and the environment counts changes differently.
 
-Nếu nghiệp vụ cần phân biệt không tồn tại, không có quyền, không thay đổi hay xung đột phiên bản, hãy thiết kế rõ cơ chế và hợp đồng lỗi. Chỉ một số đếm không luôn phân biệt được tất cả trạng thái đó.
+If business logic needs to distinguish non-existence, unauthorized access, no-change, or version conflict, design explicit mechanisms and error contracts. A single count cannot always differentiate all those states.
 
-Giao dịch quyết định một chuỗi cập nhật liên quan được commit hay rollback. `<set>` không tự mở hoặc hoàn tất giao dịch. Khi tích hợp Spring, đặt ranh giới giao dịch ở lớp phù hợp theo cơ chế quản lý của Spring; với SqlSession tự quản lý, thực hiện commit/rollback theo cùng hợp đồng nghiệp vụ.
+Transactions decide whether a sequence of related updates commits or rolls back. `<set>` does not open or complete transactions. When integrating with Spring, place transaction boundaries on the appropriate layer per Spring's transaction management; with manual `SqlSession`, commit or roll back according to the same business contract.
 
-## 13. Cập nhật một phần không tự giải quyết ghi đồng thời
+## 13. Partial Updates Do Not Solve Concurrent Writes Automatically
 
-Hai yêu cầu có thể cùng cập nhật một trường hoặc dựa vào trạng thái đã đọc trước đó. Việc chỉ ghi các trường được cung cấp giảm khả năng vô tình ghi lại toàn bộ một đối tượng cũ, nhưng không tự tạo chính sách xử lý xung đột.
+Two requests may update the same field concurrently or rely on previously read state. Writing only supplied fields reduces the chance of accidentally overwriting an entire stale object, but does not establish a conflict-handling policy on its own.
 
-Một phương án dùng version:
+A version-based option:
 
 ```xml
 <update id="updateProfileWithVersion">
@@ -549,20 +549,20 @@ Một phương án dùng version:
 </update>
 ```
 
-Đây là phương án mở rộng, cần thêm phương thức Mapper có các `@Param` phù hợp và cung cấp `expectedVersion`.
+This is an extended option requiring an added Mapper method with matching `@Param` annotations and providing `expectedVersion`.
 
-Điểm cần hiểu:
+Points to understand:
 
-- `version = version + 1` luôn là một phép gán nên SQL không rỗng dù patch không có trường nào.
-- Nếu nghiệp vụ không chấp nhận một yêu cầu rỗng chỉ làm tăng version, vẫn cần validation trước.
-- Kết quả không cập nhật được cần được xử lý theo hợp đồng xung đột/không tồn tại của ứng dụng.
-- MyBatis không tự cập nhật version trong đối tượng `patch` chỉ vì SQL đã tăng cột.
+- `version = version + 1` is always an assignment, so the SQL is non-empty even if the patch has no fields.
+- If business logic rejects an empty request that merely bumps version, prior validation is still needed.
+- Zero rows updated must be handled per the application's conflict/not-found contract.
+- MyBatis does not automatically update the version in the `patch` object just because SQL incremented the column.
 
-Cơ chế version là một phần thiết kế giao dịch đồng thời, không phải tác dụng mặc định của `<set>`.
+Versioning is part of concurrent transaction design, not a built-in side effect of `<set>`.
 
-## 14. Batch và các hình dạng SQL khác nhau
+## 14. Batching and Varying SQL Shapes
 
-Với nhiều patch:
+With multiple patches:
 
 ```text
 Patch A → SET email = ?
@@ -570,23 +570,23 @@ Patch B → SET enabled = ?
 Patch C → SET email = ?, enabled = ?
 ```
 
-Cùng một mapped statement có thể tạo những chuỗi SQL khác nhau. Khi dùng executor batch, cách gom nhóm phụ thuộc statement và hình dạng SQL thực tế; không nên mặc định mọi lần gọi cùng phương thức sẽ thành một nhóm batch duy nhất.
+The same mapped statement can produce different SQL strings. When using a batch executor, grouping depends on the statement and the actual SQL shape; do not assume every call to the same method forms a single batch group.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-- Chặn patch rỗng cho từng phần tử trước khi xếp batch.
-- Không dùng số trả về ngay sau từng lần gọi batch như số dòng thực thi hoàn tất.
-- Quan sát kết quả và lỗi ở thời điểm flush thích hợp.
-- Giữ giao dịch theo yêu cầu toàn bộ thành công hoặc rollback.
-- Đánh giá chi phí của các hình dạng phổ biến nếu batch là đường xử lý quan trọng.
+- Reject empty patches per element before queuing into a batch.
+- Do not treat the immediate return value of each batch call as the completed affected row count.
+- Inspect results and errors at the appropriate flush point.
+- Keep transactions aligned with all-or-nothing commit or rollback requirements.
+- Evaluate the cost of common SQL shapes if batching is on a critical path.
 
-Không đổi thứ tự các cập nhật chỉ để gom cùng hình dạng SQL nếu điều đó làm thay đổi thứ tự nghiệp vụ hoặc xung đột giữa các lần ghi cùng một bản ghi.
+Do not reorder updates merely to group matching SQL shapes if doing so changes business ordering or conflicts across writes to the same record.
 
-## 15. Kiểm chứng rằng chỉ các trường được chọn thay đổi
+## 15. Verifying That Only Selected Fields Change
 
-Các đoạn dưới đây là hướng dẫn kiểm thử tích hợp trong ứng dụng, giả định dữ liệu, Mapper và framework kiểm thử đã được chuẩn bị.
+The snippets below provide integration-testing guidance in an application, assuming test data, Mapper, and test framework are set up.
 
-Dữ liệu ban đầu:
+Initial data:
 
 ```sql
 INSERT INTO user_account (
@@ -603,7 +603,7 @@ VALUES (
 );
 ```
 
-### 15.1. Chỉ đổi một trường
+### 15.1. Changing Only One Field
 
 ```java
 AccountProfilePatch patch = new AccountProfilePatch();
@@ -612,7 +612,7 @@ patch.setDisplayName("Tên mới");
 service.updateProfile(7L, 10L, patch);
 ```
 
-Đọc lại qua một truy vấn phù hợp và kiểm tra:
+Re-read via an appropriate query and verify:
 
 ```text
 display_name = Tên mới
@@ -622,9 +622,9 @@ biography    = Thông tin đang có
 version      = 0
 ```
 
-Trường ngoài hợp đồng hoặc chưa được cung cấp vẫn giữ nguyên. Nếu chỉ kiểm tra tên mới mà không kiểm tra email và enabled, có thể bỏ sót một Mapper ghi đè các trường còn lại thành giá trị không mong muốn.
+Fields outside the contract or omitted remain unchanged. Checking only the new name without checking email and enabled can miss a Mapper that overwrites remaining fields with unwanted values.
 
-### 15.2. false có hiệu lực
+### 15.2. false Takes Effect
 
 ```java
 AccountProfilePatch patch = new AccountProfilePatch();
@@ -633,9 +633,9 @@ patch.setEnabled(Boolean.FALSE);
 service.updateProfile(7L, 10L, patch);
 ```
 
-Kiểm tra cờ thành false, còn email và tên giữ nguyên theo fixture của ca thử. Mỗi ca nên chuẩn bị lại trạng thái rõ ràng thay vì vô tình phụ thuộc kết quả ca trước.
+Verify the flag becomes false while email and display name remain per the test fixture. Each test case should reset state cleanly rather than accidentally depending on the previous case's outcome.
 
-### 15.3. Yêu cầu rỗng bị chặn trước statement
+### 15.3. Empty Request Rejected Before Statement
 
 ```java
 assertThrows(
@@ -644,67 +644,67 @@ assertThrows(
 );
 ```
 
-Đây là một kiểm tra quy tắc ở lớp dịch vụ. Các ca đi qua Mapper thật vẫn cần để xác nhận việc ghép `SET`, placeholder và dữ liệu cơ sở dữ liệu.
+This is a service-layer rule check. Cases going through the real Mapper are still needed to verify `SET` assembly, placeholders, and database state.
 
-### 15.4. Các ca cần bao phủ
+### 15.4. Cases to Cover
 
-| Ca | Kỳ vọng cần xác định |
+| Case | Expectation to Verify |
 | --- | --- |
-| Chỉ trường đầu, chỉ trường giữa, chỉ trường cuối | Không có dấu phẩy thừa hoặc thiếu |
-| Nhiều trường cùng được cung cấp | Mọi phép gán được chọn đều thực hiện |
-| enabled false | Không bị bỏ nhánh |
-| Giá trị số 0 nếu có | Được cập nhật theo hợp đồng |
-| Patch null hoặc rỗng | Không phát sinh statement không có phép gán |
-| Email/tên rỗng | Bị xử lý theo validation đã công bố |
-| Biography hiện diện với null | Ghi SQL NULL |
-| Biography vắng mặt | Giữ nguyên dữ liệu |
-| Sai tenant | Không sửa dòng của tenant khác |
-| Có version | Chỉ ghi khi điều kiện phiên bản phù hợp |
-| Lỗi trong chuỗi giao dịch | Trạng thái sau rollback đúng yêu cầu |
+| First field only, middle field only, last field only | No extra or missing commas |
+| Multiple fields supplied together | All selected assignments execute |
+| `enabled` false | Branch is not skipped |
+| Numeric value 0 if applicable | Updated per contract |
+| Null or empty patch | No statement generated with empty assignments |
+| Blank email/name | Handled per published validation |
+| Biography present with null | Writes SQL NULL |
+| Biography absent | Existing data preserved |
+| Wrong tenant | Does not modify another tenant's row |
+| With version | Writes only when version condition matches |
+| Failure mid-transaction | Post-rollback state matches requirement |
 
-Khi quan sát kết quả đọc lại, cần bảo đảm truy vấn xác minh thực sự đọc trạng thái phù hợp với giao dịch/session, không chỉ nhìn một đối tượng Java còn giữ dữ liệu cũ.
+When observing re-read results, ensure the verification query actually reads state consistent with the transaction/session rather than inspecting a Java object still holding stale data.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiện tượng | Nguyên nhân cần xem |
+| Symptom | Cause to Inspect |
 | --- | --- |
-| SET SET trong SQL | Viết thêm SET bên ngoài phần tử set |
-| Dấu phẩy nằm trước WHERE | Ghép thủ công hoặc đặt cấu trúc dấu phẩy ngoài phạm vi được xử lý |
-| SQL không có phép gán | Mọi nhánh bị bỏ, chưa xử lý patch rỗng |
-| Không tắt được cờ | Test theo giá trị boolean thay vì sự hiện diện |
-| Không đặt được số lượng về 0 | Dùng số như cờ test |
-| Không xóa được cột về NULL | Mô hình null đang có nghĩa bỏ qua |
-| Có trường được cung cấp nhưng vẫn SET rỗng | Validation và test XML không cùng quy tắc chuỗi/hiện diện |
-| Sửa nhiều dòng ngoài ý muốn | WHERE thiếu hoặc bị biến thành tùy chọn |
-| Gọi Mapper lỗi tên thuộc tính | Đường dẫn không khớp @Param hoặc JavaBean |
-| Cột ngoài ý định bị cập nhật | Dùng một mô hình quá rộng hoặc cho đầu vào quyết định tên cột |
+| `SET SET` in SQL | Wrote `SET` outside the `set` element |
+| Comma appears before `WHERE` | Manual assembly or comma placed outside handled scope |
+| SQL has no assignments | All branches skipped; empty patch not handled |
+| Unable to turn off flag | Tested boolean truthiness instead of presence |
+| Unable to set quantity to 0 | Used number as truthy test flag |
+| Unable to clear column to NULL | Nullable model currently means skip |
+| Fields provided yet `SET` is still empty | Validation and XML tests use different string/presence rules |
+| Multiple rows modified unexpectedly | `WHERE` missing or turned into an optional condition |
+| Mapper call fails with property name error | Path does not match `@Param` or JavaBean |
+| Unintended column updated | Model too broad or input dictates column names |
 
-`#{columnName}` không biến một giá trị thành tên cột. Ngược lại, `${columnName}` là chèn văn bản, không phải cách chung để cho người dùng chọn cột cập nhật. Một Mapper có danh sách cột được phép rõ ràng dễ kiểm tra và bảo trì hơn.
+`#{columnName}` does not turn a value into a column name. Conversely, `${columnName}` is text substitution, not a general mechanism for letting users pick columns to update. A Mapper with an explicit list of allowed columns is easier to audit and maintain.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1: danh sách phép gán
+### Exercise 1: Assignment List
 
-Thiết kế patch sản phẩm có `name`, `price`, `enabled`. Viết statement dùng `<set>` và `<if>`, đồng thời kiểm tra không có trường nào được cung cấp trước lời gọi Mapper.
+Design a product patch containing `name`, `price`, and `enabled`. Write a statement using `<set>` and `<if>`, and reject calls with no provided fields before invoking the Mapper.
 
-### Bài tập 2: ghi NULL có chủ đích
+### Exercise 2: Intentional NULL Write
 
-Một hồ sơ có cột `phone_number` nullable. Thiết kế đầu vào phân biệt không sửa, đổi số và xóa số. Viết phép gán phù hợp và những kỳ vọng đọc lại cho ba trạng thái.
+A profile has a nullable `phone_number` column. Design an input model distinguishing unchanged, change number, and clear number. Write the appropriate assignment and re-read assertions for the three states.
 
-### Bài tập 3: false và 0
+### Exercise 3: false and 0
 
-Cho phép tắt sản phẩm và đặt tồn kho bằng 0. Hãy chọn kiểu Java, test XML và dữ liệu kiểm thử để phát hiện hai giá trị này bị bỏ qua.
+Allow disabling a product and setting stock to 0. Choose Java types, XML tests, and test data that catch these two values being ignored.
 
-### Bài tập 4: điều kiện không được biến mất
+### Exercise 4: Conditions That Must Not Disappear
 
-Một lệnh cập nhật theo `tenant_id` và `id`. Viết validation và SQL để thiếu định danh không thể biến thành cập nhật toàn bảng. Giải thích vì sao set hợp lệ chưa đủ bảo đảm phạm vi ghi.
+An update targets rows by `tenant_id` and `id`. Write validation and SQL so missing identifiers cannot become a full-table update. Explain why a valid `set` alone does not guarantee write scope.
 
-### Bài tập 5: phiên bản và patch rỗng
+### Exercise 5: Version and Empty Patch
 
-Thêm phép gán tăng version cố định. Quyết định yêu cầu không có thay đổi có nên làm tăng version hay không, rồi thể hiện quyết định ở lớp gọi thay vì để hành vi phát sinh ngẫu nhiên từ SQL.
+Add a fixed version-increment assignment. Decide whether a no-change request should bump version, then express that decision in the calling layer rather than letting behavior emerge accidentally from SQL.
 
-## 18. Ghi nhớ
+## 18. Summary
 
-`<set>` hỗ trợ tạo mệnh đề cập nhật động bằng cách thêm `SET` và xử lý dấu phẩy cuối của danh sách được chọn. Các `<if>` vẫn quyết định cột nào được ghi, còn `WHERE` xác định dòng nào được ghi.
+`<set>` helps build dynamic update clauses by prepending `SET` and removing a trailing comma from the selected assignment list. `<if>` elements still decide which columns are written, while `WHERE` determines which rows are written.
 
-Giữ mô hình đầu vào rõ về sự hiện diện, null, false và 0. Chặn danh sách rỗng, giữ điều kiện bắt buộc và đọc lại dữ liệu để xác nhận những trường được chọn thay đổi còn những trường khác giữ đúng hợp đồng.
+Keep the input model clear about presence, null, false, and 0. Block empty lists, keep mandatory conditions intact, and re-read data to confirm selected fields changed while other fields kept their contract.

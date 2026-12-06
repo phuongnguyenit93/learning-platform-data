@@ -1,608 +1,608 @@
-# Mở rộng thực hành chỉ huy, truyền thông và postmortem
+# Scaling Incident Command, Communications, and Postmortem Practices
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Lộ trình áp dụng
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Adoption Roadmap
 
-Một đội có thể đã có quy trình xử lý incident, một vài người từng làm Incident Commander (IC), mẫu status update và biểu mẫu postmortem. Tuy nhiên, năng lực thường vẫn tập trung ở một số cá nhân hoặc một vài service. Khi incident xảy ra ngoài giờ, liên quan nhiều nhóm hoặc ảnh hưởng nhiều region, tổ chức có thể quay lại cách làm tùy hứng: không rõ ai chỉ huy, cập nhật không nhất quán, quyết định không được ghi lại và postmortem chỉ hoàn thành cho đủ thủ tục.
+A team may already have an incident handling process, a few individuals who have served as Incident Commander (IC), status update templates, and a postmortem form. However, capability often remains concentrated in a handful of people or a few services. When an incident happens after hours, spans multiple teams, or impacts multiple regions, the organization may revert to ad-hoc improvisation: command is unclear, updates are inconsistent, decisions go unrecorded, and postmortems are completed merely to check a box.
 
-Mở rộng thực hành cần đưa ba năng lực vào hoạt động thường ngày của nhiều nhóm: **chỉ huy incident có vai trò và quyền hạn rõ, truyền thông theo một bức tranh tình hình thống nhất, và postmortem chuyển sự kiện thành cải tiến có thể kiểm chứng**. Việc mở rộng nên đi theo từng mức sẵn sàng của service và con người. Bắt đầu bằng phạm vi đủ nhỏ để học, đo kết quả, sửa quy trình rồi mới nhân rộng.
+Scaling practice requires embedding three capabilities into many teams' daily operations: **incident command with clear roles and authority, communications built on one unified situation picture, and postmortems that turn events into verifiable improvements**. Scaling should progress according to service and human readiness. Start with a scope small enough to learn, measure results, refine the process, and only then replicate broadly.
 
-Bài học này thuộc năng lực quản lý sự cố dịch vụ: phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông trong tình huống khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to service incident management capabilities: detection, impact severity classification, Incident Command organization, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and response drills.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Đánh giá mức độ trưởng thành hiện tại của thực hành IC, truyền thông và postmortem.
-2. Xác định phạm vi, service pilot, nhóm tham gia và điều kiện mở rộng.
-3. Thiết kế mô hình vận hành với vai trò, quyền quyết định, escalation và backup rõ ràng.
-4. Xây dựng lộ trình áp dụng theo giai đoạn, có đầu ra và tiêu chí chuyển giai đoạn.
-5. Phát triển năng lực IC, Communications Lead, Scribe, Technical Lead và facilitator.
-6. Chuẩn hóa luồng thông tin nội bộ và thông tin người dùng dựa trên một nguồn facts.
-7. Đưa postmortem vào quy trình sau incident và gắn action với owner, deadline, verification.
-8. Theo dõi adoption bằng chất lượng hành vi và kết quả vận hành, không chỉ đếm số buổi học hoặc biểu mẫu.
-9. Mở rộng từ pilot sang nhiều service mà vẫn giữ khả năng thích ứng theo mức rủi ro.
-10. Duy trì cải tiến thông qua diễn tập, review và kiểm tra lại hiệu quả.
+1. Assess the current maturity of IC, communications, and postmortem practices.
+2. Define scope, pilot services, participating groups, and expansion conditions.
+3. Design an operating model with clear roles, decision rights, escalation, and backups.
+4. Build a phased adoption roadmap with deliverables and phase-gate criteria.
+5. Develop capabilities for ICs, Communications Leads, Scribes, Technical Leads, and facilitators.
+6. Standardize internal and user-facing information flows based on a single source of facts.
+7. Embed postmortems into the post-incident workflow and tie actions to owners, deadlines, and verification.
+8. Track adoption through behavioral quality and operational outcomes rather than merely counting classes or forms.
+9. Scale from pilot to many services while keeping adaptability aligned with risk levels.
+10. Sustain improvements through drills, reviews, and effectiveness re-checks.
 
-## 2. Mục tiêu của việc mở rộng thực hành
+## 2. Purpose of Scaling Practices
 
-Mở rộng không đơn thuần là yêu cầu mọi đội dùng cùng một biểu mẫu. Mục tiêu là tạo ra năng lực có thể vận hành ổn định khi có sự cố.
+Scaling is not simply requiring every team to use the same form. The goal is building capabilities that operate reliably during incidents.
 
-| Năng lực | Trước khi mở rộng thường gặp | Kết quả cần đạt |
+| Capability | Common Pre-Scaling State | Target Outcome |
 |---|---|---|
-| **Incident Command** | Người kỹ thuật giỏi nhất tự điều phối; vai trò thay đổi không rõ | IC được chỉ định, quyền hạn rõ, có backup và handover |
-| **Điều phối kỹ thuật** | Nhiều người cùng làm một việc, thiếu owner | Technical Lead phân công điều tra và mitigation theo mục tiêu |
-| **Truyền thông** | Mỗi nhóm tự đưa ra trạng thái hoặc ETA | Một nguồn facts, audience rõ, cadence và approval phù hợp |
-| **Postmortem** | Viết sau sự cố nhưng action không được theo dõi | Phân tích có evidence, không đổ lỗi, action có owner và verification |
-| **Học tập** | Chỉ người tham gia incident biết điều đã xảy ra | Bài học được chia sẻ, runbook cập nhật và năng lực được diễn tập |
-| **Khả năng mở rộng** | Phụ thuộc một vài chuyên gia | Có roster, đào tạo, thực hành và cơ chế dự phòng |
+| **Incident Command** | Best engineer improvises coordination; roles shift vaguely | Designated IC, clear authority, backup, and handover |
+| **Technical coordination** | Multiple people duplicate work, missing owners | Technical Lead assigns investigation and mitigation by objective |
+| **Communications** | Each team shares its own status or ETA | One source of facts, clear audience, cadence, and approvals |
+| **Postmortem** | Written post-incident, yet actions go untracked | Evidence-backed, blameless analysis; actions have owners and verification |
+| **Learning** | Only participants know what happened | Lessons shared, runbooks updated, capabilities drilled |
+| **Scalability** | Relies on a few specialists | Roster, training, practice, and fallback mechanisms |
 
-### Nguyên tắc triển khai
+### Implementation Principles
 
-- **Bắt đầu từ rủi ro dịch vụ:** service có ảnh hưởng lớn hoặc dependency phức tạp cần năng lực điều phối phù hợp.
-- **Chuẩn hóa phần cốt lõi:** role, decision log, status update, postmortem và action tracking cần nhất quán.
-- **Cho phép thích ứng:** cách triển khai ở service nhỏ có thể gọn hơn service quan trọng nhiều region.
-- **Thực hành trước khi phụ thuộc:** người được giao vai trò cần được diễn tập và đánh giá.
-- **Đo chất lượng, không chỉ độ phủ:** có biểu mẫu chưa có nghĩa quy trình hoạt động.
-- **Học từ thực tế:** phản hồi từ incident và exercise phải quay lại cải tiến mô hình.
+- **Start from service risk:** services with high impact or complex dependencies need matching coordination capabilities.
+- **Standardize the core:** roles, decision logs, status updates, postmortems, and action tracking must be consistent.
+- **Allow adaptation:** small services can use a leaner setup than critical multi-region services.
+- **Practice before relying:** role holders must be drilled and assessed.
+- **Measure quality, not just coverage:** having a form does not mean the process works.
+- **Learn from reality:** feedback from incidents and exercises must feed back into improving the model.
 
-## 3. Xác định phạm vi và nguyên tắc áp dụng
+## 3. Defining Scope and Adoption Principles
 
-Trước khi xây dựng lộ trình, xác định tổ chức muốn mở rộng tới đâu.
+Before building the roadmap, determine how far the organization intends to scale.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Áp dụng cho service nào, đội nào, region nào và thời gian trực nào?
-- Những loại incident nào cần kích hoạt Incident Command chính thức?
-- Service nào cần Communications Lead riêng?
-- Incident nào cần thông báo người dùng hoặc khách hàng?
-- Incident nào bắt buộc có postmortem và ai chịu trách nhiệm?
-- Có yêu cầu pháp lý, bảo mật, privacy, SLA hoặc quy trình khẩn cấp nào cần tích hợp?
-- Những công cụ hiện tại nào sẽ là nguồn chuẩn cho incident, status update và action?
-- Ai sở hữu chương trình adoption và ai có quyền quyết định mở rộng?
+- Which services, teams, regions, and on-call hours are in scope?
+- Which incident types require formal Incident Command activation?
+- Which services need a dedicated Communications Lead?
+- Which incidents require user or customer notifications?
+- Which incidents require a mandatory postmortem and who is accountable?
+- What legal, security, privacy, SLA, or emergency workflows must integrate?
+- Which existing tools serve as the canonical source for incidents, status updates, and actions?
+- Who owns the adoption program and holds expansion decision authority?
 
-### Phạm vi tối thiểu nên được xác định
+### Minimum Scope to Define
 
-1. Danh sách service trong đợt áp dụng.
-2. Mức criticality hoặc tier theo phân loại nội bộ.
-3. Nhóm on-call và service owner.
-4. Kênh incident và nơi lưu decision/timeline.
-5. Kênh truyền thông nội bộ và người dùng.
-6. Quy trình postmortem và action tracking.
-7. Lịch đào tạo, diễn tập và review.
-8. Tiêu chí đánh giá readiness.
+1. List of services in the rollout wave.
+2. Criticality or tier per internal classification.
+3. On-call groups and service owners.
+4. Incident channels and decision/timeline storage.
+5. Internal and user-facing communication channels.
+6. Postmortem and action-tracking processes.
+7. Training, drill, and review calendars.
+8. Readiness evaluation criteria.
 
-Không mặc định mọi incident đều cần một cấu trúc IC nhiều vai trò. Với sự cố nhỏ, một người có thể kiêm nhiệm; khi phạm vi, rủi ro hoặc số nhóm tăng, cần phân tách vai trò để tránh quá tải và xung đột quyết định.
+Do not assume every incident needs a multi-role IC structure. For minor incidents, one person may wear multiple hats; as scope, risk, or team count grows, split roles to avoid overload and conflicting decisions.
 
-## 4. Đánh giá hiện trạng trước khi đặt mục tiêu
+## 4. Assessing Current State Before Setting Targets
 
-Đừng bắt đầu bằng việc mua công cụ hoặc phát hành mẫu biểu mới. Trước hết, quan sát cách đội đang xử lý incident.
+Do not start by buying tools or publishing new templates. First observe how teams currently handle incidents.
 
-### Các nguồn đánh giá
+### Assessment Sources
 
-- Incident records và timeline của các sự cố gần đây.
-- Roster on-call, lịch trực và backup.
-- Kênh incident, decision log và escalation record.
-- Status page, support macro và thông báo nội bộ.
-- Postmortem, action register và lịch sử action quá hạn.
-- Runbook, playbook và kết quả diễn tập.
-- Phỏng vấn IC, on-call, service owner, support và người dùng nội bộ.
+- Incident records and timelines from recent incidents.
+- On-call rosters, schedules, and backups.
+- Incident channels, decision logs, and escalation records.
+- Status pages, support macros, and internal notices.
+- Postmortems, action registers, and overdue action history.
+- Runbooks, playbooks, and drill results.
+- Interviews with ICs, on-call staff, service owners, support, and internal users.
 
-### Maturity snapshot
+### Maturity Snapshot
 
-Có thể đánh giá theo bốn mức mô tả. Đây là công cụ định hướng, không phải chứng nhận chất lượng.
+Evaluate across four descriptive levels. This is a directional tool, not a quality certification.
 
-| Mức | Đặc điểm | Dấu hiệu quan sát |
+| Level | Characteristics | Observable Signs |
 |---|---|---|
-| **1 — Ad hoc** | Phụ thuộc cá nhân, xử lý tùy tình huống | Không rõ IC, cập nhật rời rạc, postmortem không đều |
-| **2 — Defined** | Có quy trình và mẫu cơ bản | Role, channel, template và escalation đã được mô tả |
-| **3 — Practiced** | Nhiều người có thể thực hiện và đã diễn tập | Có roster, exercise, evidence và action follow-up |
-| **4 — Sustained** | Năng lực được duy trì và cải tiến qua dữ liệu | Backup sẵn sàng, review định kỳ, đo hiệu quả và kiểm tra lại |
+| **1 — Ad hoc** | Relies on individuals, situational improvisation | Unclear IC, fragmented updates, inconsistent postmortems |
+| **2 — Defined** | Basic process and templates exist | Roles, channels, templates, and escalations documented |
+| **3 — Practiced** | Multiple people can execute and have drilled | Rosters, exercises, evidence, and action follow-up exist |
+| **4 — Sustained** | Capabilities maintained and improved via data | Backups ready, periodic reviews, effectiveness measured and re-checked |
 
-Đánh giá riêng từng năng lực. Một tổ chức có thể đạt mức 3 về chỉ huy nhưng mới ở mức 1 về postmortem action tracking. Không gộp tất cả thành một điểm maturity duy nhất.
+Assess each capability separately. An organization might reach Level 3 in command while staying at Level 1 in postmortem action tracking. Do not collapse everything into one single maturity score.
 
-### Baseline cần lưu
+### Baselines to Record
 
-- Tỷ lệ incident có IC hoặc incident lead được chỉ định.
-- Tỷ lệ incident có timeline và decision log.
-- Tỷ lệ incident cần thông báo nhưng không có cập nhật đúng cadence.
-- Tỷ lệ postmortem hoàn thành theo policy.
-- Tỷ lệ action có owner và verification criteria.
-- Số action quá hạn, blocked hoặc không có owner.
-- Số người đã thực hành từng vai trò.
-- Các khoảng trống được tìm thấy trong diễn tập.
+- Percentage of incidents with a designated IC or incident lead.
+- Percentage of incidents with timelines and decision logs.
+- Percentage of notifiable incidents missing on-cadence updates.
+- Percentage of postmortems completed per policy.
+- Percentage of actions with owners and verification criteria.
+- Count of overdue, blocked, or unowned actions.
+- Number of people practiced in each role.
+- Gaps uncovered during drills.
 
-Các chỉ số baseline phải có định nghĩa và nguồn dữ liệu. Nếu dữ liệu chưa đủ, ghi rõ đây là baseline chưa hoàn chỉnh.
+Baseline metrics must have definitions and data sources. If data is incomplete, mark the baseline explicitly as partial.
 
-## 5. Thiết kế mô hình vận hành mục tiêu
+## 5. Designing the Target Operating Model
 
-Mô hình cần làm rõ ai chỉ huy, ai điều tra, ai truyền thông, ai ghi nhận và ai chịu trách nhiệm cải tiến sau incident.
+The model must clarify who commands, who investigates, who communicates, who records, and who owns post-incident improvements.
 
-### Vai trò cốt lõi
+### Core Roles
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Điều phối tổng thể, ưu tiên, severity, escalation, quyết định và checkpoint |
-| **Technical Lead** | Điều phối điều tra kỹ thuật, phân công SME, đề xuất và giám sát mitigation |
-| **Communications Lead** | Quản lý audience, status update, cadence, consistency và approval |
-| **Scribe** | Ghi timeline, facts, decisions, actions, owner và evidence reference |
-| **Service Owner** | Cung cấp bối cảnh dịch vụ, xác nhận recovery và chịu trách nhiệm cải tiến dịch vụ |
-| **Support Lead** | Điều phối phản hồi khách hàng, support macro và tổng hợp tác động |
-| **Security/Privacy/Legal liaison** | Tham gia khi incident có dữ liệu, bảo mật hoặc nghĩa vụ chuyên biệt |
-| **Postmortem facilitator/author** | Tổ chức review, tổng hợp evidence và theo dõi chất lượng phân tích |
+| **Incident Commander (IC)** | Overall coordination, priorities, severity, escalation, decisions, and checkpoints |
+| **Technical Lead** | Technical investigation coordination, SME assignment, proposing and overseeing mitigations |
+| **Communications Lead** | Audience management, status updates, cadence, consistency, and approvals |
+| **Scribe** | Timeline, facts, decisions, actions, owners, and evidence references |
+| **Service Owner** | Provides service context, confirms recovery, and owns service improvements |
+| **Support Lead** | Coordinates customer response, support macros, and impact synthesis |
+| **Security/Privacy/Legal liaison** | Engages when incidents involve data, security, or specialized obligations |
+| **Postmortem facilitator/author** | Facilitates reviews, synthesizes evidence, and oversees analysis quality |
 
-### Quy tắc điều phối
+### Coordination Rules
 
-- Một incident có một IC được công bố tại một thời điểm.
-- IC có thể chuyển giao quyền chỉ huy bằng handover rõ ràng.
-- Technical Lead điều phối kỹ thuật nhưng không tự động thay IC quyết định toàn bộ incident.
-- Communications Lead phát hành thông tin theo facts và approval đã thống nhất.
-- Scribe ghi quyết định và mốc thời gian, không tự biến giả thuyết thành kết luận.
-- Service owner xác nhận điều kiện phục hồi và nhận trách nhiệm cho cải tiến thuộc service.
-- Người có thẩm quyền chuyên trách xử lý quyết định pháp lý, bảo mật hoặc privacy theo policy.
+- One incident has one declared IC at a time.
+- The IC can transfer command via an explicit handover.
+- The Technical Lead coordinates technical work but does not automatically replace the IC on overall incident decisions.
+- The Communications Lead publishes updates based on agreed facts and approvals.
+- The Scribe records decisions and timestamps without turning hypotheses into conclusions.
+- The Service Owner confirms recovery conditions and accepts accountability for service-level improvements.
+- Designated authorities handle legal, security, or privacy decisions per policy.
 
-### Mô hình gọn và mô hình mở rộng
+### Lean vs. Expanded Models
 
-| Điều kiện | Mô hình phù hợp |
+| Condition | Suitable Model |
 |---|---|
-| Incident nhỏ, một service, ít người tham gia | IC kiêm scribe hoặc communications nếu tải cho phép |
-| Nhiều nhóm kỹ thuật, nhiều dependency | Tách IC và Technical Lead; có Scribe |
-| Ảnh hưởng khách hàng rộng hoặc cần status page | Bổ sung Communications Lead và Support Lead |
-| Incident kéo dài qua nhiều ca | Có deputy/backup, handover và lịch checkpoint |
-| Nhiều region hoặc business unit | Có thể phân nhóm kỹ thuật theo domain dưới một IC |
-| Có security/privacy/legal concern | Kích hoạt liaison chuyên trách theo policy |
+| Small incident, single service, few participants | IC doubles as scribe or communications if workload permits |
+| Multiple technical teams, multiple dependencies | Split IC and Technical Lead; add Scribe |
+| Wide customer impact or status page needed | Add Communications Lead and Support Lead |
+| Incident spans multiple shifts | Add deputy/backup, handover, and checkpoint schedule |
+| Multiple regions or business units | Group technical leads by domain under one IC |
+| Security/privacy/legal concern | Activate specialized liaisons per policy |
 
-Không tăng số vai trò chỉ để làm quy trình trông đầy đủ. Chỉ tách vai trò khi khối lượng công việc, phạm vi hoặc rủi ro yêu cầu.
+Do not inflate role counts just to make a process look thorough. Split roles only when workload, scope, or risk demands it.
 
-## 6. Xây dựng roster và khả năng dự phòng
+## 6. Building Rosters and Backup Capacity
 
-Mô hình chỉ hoạt động khi có người đủ năng lực nhận vai trò vào đúng thời điểm.
+A model works only when capable people can step into roles at the right moment.
 
-### Roster cần có
+### Required Rosters
 
-- Danh sách người đủ điều kiện làm IC.
-- Danh sách Technical Lead theo service/domain.
-- Communications Lead và backup.
-- Scribe hoặc cơ chế ghi nhận tự động có người kiểm tra.
-- Service owner và escalation contact.
-- Security/Privacy/Legal contact theo quy trình.
-- Lịch trực, timezone và phương án khi người trực không phản hồi.
+- List of qualified IC candidates.
+- List of Technical Leads by service/domain.
+- Communications Leads and backups.
+- Scribes or automated capture mechanisms with human review.
+- Service owners and escalation contacts.
+- Security/Privacy/Legal contacts per workflow.
+- Schedules, time zones, and fallbacks when on-call staff do not respond.
 
-### Readiness của người nhận vai trò
+### Role-Holder Readiness
 
-Một người được đưa vào roster chính thức khi:
+A person joins the official roster when they:
 
-1. Hiểu mục tiêu và quyền hạn của vai trò.
-2. Biết cách kích hoạt, nhận vai trò và bàn giao.
-3. Đã tham gia thực hành phù hợp.
-4. Biết dùng công cụ và runbook.
-5. Biết điều kiện escalation và stop.
-6. Có backup hoặc đường hỗ trợ khi vượt năng lực.
-7. Được xác nhận readiness theo cơ chế của tổ chức.
+1. Understand the role's objectives and authority.
+2. Know how to activate, assume, and hand over the role.
+3. Have completed appropriate practice.
+4. Know how to use the tools and runbooks.
+5. Know escalation and stop conditions.
+6. Have a backup or support path when overwhelmed.
+7. Have confirmed readiness per organizational mechanisms.
 
-Không dựa duy nhất vào số năm kinh nghiệm hoặc chức danh. Người giỏi kỹ thuật chưa chắc đã sẵn sàng điều phối nhiều nhóm dưới áp lực.
+Do not rely solely on years of experience or job titles. Strong engineers are not automatically ready to coordinate multiple teams under pressure.
 
-## 7. Mở rộng năng lực Incident Command
+## 7. Scaling Incident Command Capability
 
-Năng lực IC cần được dạy qua tình huống và quan sát hành vi, không chỉ qua bài trình bày.
+IC skills must be taught through scenarios and behavioral observation, not merely slide decks.
 
-### Năng lực cần luyện
+### Competencies to Practice
 
-- Nhận diện khi cần tuyên bố incident và kích hoạt điều phối.
-- Chọn severity theo tác động và policy.
-- Xác lập mục tiêu incident và ưu tiên.
-- Chỉ định role, owner và escalation.
-- Duy trì bức tranh tình hình chung.
-- Tách facts, hypotheses và unknowns.
-- Quản lý quyết định, rủi ro và checkpoint.
-- Giải quyết xung đột ưu tiên hoặc thông tin mâu thuẫn.
-- Handover giữa IC và các ca trực.
-- Xác nhận điều kiện recovery và đóng incident.
+- Recognizing when to declare an incident and activate coordination.
+- Selecting severity based on impact and policy.
+- Establishing incident objectives and priorities.
+- Assigning roles, owners, and escalations.
+- Maintaining a shared situation picture.
+- Separating facts, hypotheses, and unknowns.
+- Managing decisions, risks, and checkpoints.
+- Resolving priority conflicts or contradictory information.
+- Handing over between ICs and shifts.
+- Confirming recovery conditions and closing incidents.
 
-### Lộ trình phát triển IC
+### IC Development Path
 
-| Cấp độ thực hành | Hoạt động | Bằng chứng readiness |
+| Practice Level | Activity | Readiness Evidence |
 |---|---|---|
-| **Observe** | Quan sát một incident review hoặc tabletop | Giải thích được role, flow và decision log |
-| **Participate** | Làm Scribe hoặc deputy trong exercise | Ghi timeline, owner và handover đúng |
-| **Lead small exercise** | Điều phối tabletop một service | Đạt tiêu chí role activation, prioritization và communication |
-| **Shadow real incident** | Hỗ trợ IC dưới giám sát khi phù hợp | Có feedback và evidence từ người giám sát |
-| **Lead within scope** | Làm IC cho phạm vi đã được phê duyệt | Được đánh giá readiness và có backup |
+| **Observe** | Observe an incident review or tabletop | Can explain roles, flow, and decision logs |
+| **Participate** | Act as Scribe or deputy in an exercise | Logs timelines, owners, and handovers accurately |
+| **Lead small exercise** | Facilitate a single-service tabletop | Meets role activation, prioritization, and communication criteria |
+| **Shadow real incident** | Support an IC under supervision where appropriate | Feedback and evidence from the supervising IC |
+| **Lead within scope** | Act as IC for an approved scope | Readiness assessed and backup available |
 
-Không dùng incident thật làm bài tập đầu tiên cho người chưa được chuẩn bị. Việc shadow cần tôn trọng quyền chỉ huy và không tạo thêm người ra lệnh.
+Never use a real incident as the first exercise for an unprepared person. Shadowing must respect command authority and avoid introducing extra decision-makers.
 
-## 8. Chuẩn hóa truyền thông trong incident
+## 8. Standardizing Incident Communications
 
-Truyền thông cần có một nguồn facts chuẩn và cách chuyển đổi theo audience.
+Communications need one canonical source of facts and audience-specific adaptation.
 
-### Luồng thông tin khuyến nghị
+### Recommended Information Flow
 
-1. Technical Lead và service owner xác nhận facts, phạm vi và giới hạn.
-2. IC xác nhận trạng thái incident, severity và các quyết định điều phối.
-3. Scribe ghi timeline, decision và evidence reference.
-4. Communications Lead chuyển facts thành nội dung theo audience.
-5. Reviewer/approver kiểm tra theo policy và mức nhạy cảm.
-6. Communications Lead phát hành và ghi communication log.
-7. Tại mỗi checkpoint, cập nhật hoặc xác nhận chưa có thay đổi đáng kể.
+1. Technical Lead and service owner confirm facts, scope, and limitations.
+2. IC confirms incident state, severity, and coordination decisions.
+3. Scribe records timeline, decisions, and evidence references.
+4. Communications Lead translates facts into audience-appropriate messages.
+5. Reviewer/approver checks per policy and sensitivity.
+6. Communications Lead publishes and updates the communication log.
+7. At each checkpoint, update or confirm no significant change.
 
-### Các audience chính
+### Key Audiences
 
-| Audience | Nội dung ưu tiên |
+| Audience | Priority Content |
 |---|---|
-| Incident team | Facts, hypotheses, actions, owner, blockers và next checkpoint |
-| Engineering/service owners | Evidence kỹ thuật, dependency, change và mitigation |
-| Leadership/business | Impact, severity, risk, quyết định và nguồn lực |
-| Support/customer success | Triệu chứng, hướng dẫn đã duyệt, trạng thái và cadence |
-| Người dùng/khách hàng | Dịch vụ bị ảnh hưởng, biểu hiện, hướng dẫn an toàn và next update |
-| Security/Legal/Privacy | Dữ kiện thuộc phạm vi chuyên trách và nghĩa vụ xử lý |
+| Incident team | Facts, hypotheses, actions, owners, blockers, and next checkpoint |
+| Engineering/service owners | Technical evidence, dependencies, changes, and mitigations |
+| Leadership/business | Impact, severity, risk, decisions, and resources |
+| Support/customer success | Symptoms, approved guidance, status, and cadence |
+| Users/customers | Affected service, symptoms, safe workarounds, and next update |
+| Security/Legal/Privacy | Domain-relevant facts and response obligations |
 
-### Các nguyên tắc bắt buộc
+### Mandatory Principles
 
-- Không công bố giả thuyết như sự thật.
-- Không nhầm mitigation với recovery.
-- Không hứa ETA khi chưa có cơ sở và thẩm quyền.
-- Không để nội bộ, support và status page mâu thuẫn.
-- Ghi rõ timezone và thời điểm cập nhật tiếp theo.
-- Giữ lịch sử version và correction.
-- Không đưa credential, dữ liệu cá nhân hoặc chi tiết bảo mật không cần thiết vào thông báo.
+- Never publish hypotheses as facts.
+- Never confuse mitigation with recovery.
+- Never promise an ETA without basis and authority.
+- Never let internal, support, and status page messages contradict each other.
+- State time zones and next update times explicitly.
+- Preserve version and correction history.
+- Never include credentials, personal data, or unnecessary security details in notices.
 
-### Mẫu cập nhật nội bộ ngắn
+### Brief Internal Update Template
 
 ~~~text
 [INCIDENT-ID] — [Current state] — [Time UTC]
 
-Impact đã xác nhận:
+Confirmed impact:
 - [Service / region / user journey]
-- [Evidence và time window]
+- [Evidence and time window]
 
-Chưa biết:
-- [Unknown / hypothesis cần xác minh]
+Unknowns:
+- [Unknown / hypothesis needing verification]
 
-Đang thực hiện:
+In progress:
 - [Action] — [Owner] — [Status]
 - [Action] — [Owner] — [Status]
 
-Rủi ro / dependency:
-- [Risk hoặc điều kiện dừng]
+Risks / dependencies:
+- [Risk or stop condition]
 
 IC:
-- [Tên/role]
+- [Name/role]
 Next checkpoint:
 - [Time UTC]
 Next communication:
 - [Time UTC + owner]
 ~~~
 
-## 9. Chuẩn hóa postmortem và action follow-up
+## 9. Standardizing Postmortems and Action Follow-Up
 
-Postmortem phải là một phần của vòng đời incident, không phải một tài liệu tự phát sau khi mọi người đã quên bối cảnh.
+Postmortems must be part of the incident lifecycle, not an ad-hoc document written after everyone forgets the context.
 
-### Luồng sau incident
+### Post-Incident Flow
 
-1. IC xác nhận incident đã đạt điều kiện đóng.
-2. Scribe và service owner bảo toàn timeline, decision và evidence.
-3. Postmortem facilitator xác định người tham gia và lịch review.
-4. Nhóm tái dựng sự kiện, phân biệt facts, hypotheses và unknowns.
-5. Phân tích cơ chế, trigger và contributing factors.
-6. Ghi điều đã làm tốt và điều kiện hệ thống cần cải thiện.
-7. Tạo action có owner, deadline, dependency và verification criteria.
-8. Review báo cáo với người tham gia và các bên chịu trách nhiệm.
-9. Phát hành theo policy và theo dõi action register.
-10. Kiểm tra hiệu quả và recurrence trong các kỳ sau.
+1. IC confirms incident meets closure criteria.
+2. Scribe and service owner preserve timeline, decisions, and evidence.
+3. Postmortem facilitator identifies participants and review schedule.
+4. Group reconstructs events, separating facts, hypotheses, and unknowns.
+5. Analyze mechanisms, triggers, and contributing factors.
+6. Record what went well and systemic conditions needing improvement.
+7. Create actions with owners, deadlines, dependencies, and verification criteria.
+8. Review the report with participants and accountable parties.
+9. Publish per policy and track in the action register.
+10. Verify effectiveness and recurrence in subsequent cycles.
 
-### Tiêu chuẩn action
+### Action Standards
 
-Một action tốt cần trả lời:
+A good action must answer:
 
-- Rủi ro hoặc failure mode nào được xử lý?
-- Kết quả cụ thể cần đạt là gì?
-- Ai là owner chịu trách nhiệm?
-- Deadline và dependency nào cần quản lý?
-- Evidence nào chứng minh implementation?
-- Cách nào chứng minh control có hiệu quả?
-- Khi nào cần đánh giá lại?
+- Which risk or failure mode is addressed?
+- What concrete outcome must be achieved?
+- Who is the accountable owner?
+- Which deadlines and dependencies must be managed?
+- What evidence proves implementation?
+- How will control effectiveness be proven?
+- When should it be re-evaluated?
 
-Không dùng action mơ hồ như “cẩn thận hơn”, “cải thiện monitoring” hoặc “đào tạo lại” nếu không có hành vi, kết quả và verification cụ thể.
+Never use vague actions like "be more careful," "improve monitoring," or "retrain team" without concrete behaviors, outcomes, and verification.
 
-### Phân biệt hoàn thành và hiệu quả
+### Distinguishing Completion From Effectiveness
 
-- **Implemented:** thay đổi đã triển khai.
-- **Verified:** tiêu chí kỹ thuật hoặc quy trình đã được kiểm tra.
-- **Effective:** có bằng chứng cho thấy rủi ro hoặc tác động giảm trong phạm vi theo dõi.
-- **Sustained:** hiệu quả được duy trì qua thời gian, exposure và thay đổi phù hợp.
+- **Implemented:** change has been deployed.
+- **Verified:** technical or procedural criteria have been tested.
+- **Effective:** evidence shows risk or impact decreased within the observation window.
+- **Sustained:** effectiveness holds over time, exposure, and relevant changes.
 
-## 10. Lộ trình áp dụng theo giai đoạn
+## 10. Phased Adoption Roadmap
 
-Có thể dùng lộ trình 90 ngày làm khung khởi đầu. Đây là ví dụ lập kế hoạch; thời gian thực tế cần điều chỉnh theo số service, độ phức tạp, mức rủi ro, lịch trực và năng lực hiện có.
+A 90-day roadmap can serve as a starting framework. This is a planning example; actual timeframes must adjust for service count, complexity, risk level, on-call schedules, and existing capacity.
 
-### Giai đoạn 0 — Chuẩn bị và baseline (tuần 1–2)
+### Phase 0 — Preparation and Baseline (Weeks 1–2)
 
-- Chọn sponsor, program owner và service pilot.
-- Đánh giá maturity IC, communications và postmortem.
-- Xác định policy, công cụ, kênh và dữ liệu baseline.
-- Chốt role model, escalation và tiêu chí pilot.
-- Lập danh sách rủi ro và phụ thuộc.
+- Select sponsor, program owner, and pilot services.
+- Assess IC, communications, and postmortem maturity.
+- Identify policies, tools, channels, and baseline data.
+- Finalize role model, escalation, and pilot criteria.
+- List risks and dependencies.
 
-### Giai đoạn 1 — Thiết kế và thử nghiệm nhỏ (tuần 3–4)
+### Phase 1 — Design and Small Trials (Weeks 3–4)
 
-- Hoàn thiện incident role card, communication template và postmortem workflow.
-- Đào tạo nhóm pilot.
-- Chạy tabletop cho activation, handover và status update.
-- Thử quy trình postmortem trên một incident phù hợp hoặc scenario mô phỏng.
-- Sửa các điểm gây khó sử dụng.
+- Finalize incident role cards, communication templates, and postmortem workflow.
+- Train the pilot team.
+- Run tabletops for activation, handover, and status updates.
+- Trial the postmortem workflow on a suitable past incident or simulated scenario.
+- Fix usability friction points.
 
-### Giai đoạn 2 — Pilot có giám sát (tuần 5–8)
+### Phase 2 — Supervised Pilot (Weeks 5–8)
 
-- Áp dụng cho một nhóm service có owner sẵn sàng.
-- Có coach/observer hỗ trợ IC và Communications Lead.
-- Dùng communication log và action register chung.
-- Review các incident thực tế phù hợp và tổ chức exercise bổ sung.
-- Đo chất lượng hành vi, không chỉ số lần dùng mẫu.
+- Apply to a group of services with ready owners.
+- Provide coaches/observers to support ICs and Communications Leads.
+- Use a shared communication log and action register.
+- Review relevant live incidents and run supplemental exercises.
+- Measure behavioral quality, not just template usage counts.
 
-### Giai đoạn 3 — Mở rộng có điều kiện (tuần 9–12)
+### Phase 3 — Conditional Expansion (Weeks 9–12)
 
-- Mở rộng sang service cùng tier hoặc có dependency liên quan.
-- Bổ sung roster và backup.
-- Đào tạo facilitator, IC và Communications Lead mới.
-- Tích hợp action tracking với review vận hành.
-- Đánh giá readiness trước mỗi đợt mở rộng.
+- Expand to services in the same tier or with shared dependencies.
+- Expand rosters and backups.
+- Train new facilitators, ICs, and Communications Leads.
+- Integrate action tracking into operational reviews.
+- Assess readiness before each expansion wave.
 
-### Giai đoạn 4 — Duy trì và tối ưu (sau ngày 90)
+### Phase 4 — Sustain and Optimize (Post-Day 90)
 
-- Đưa exercise và postmortem review vào cadence thường kỳ.
-- Theo dõi recurrence, action effectiveness và capability coverage.
-- Kiểm tra lại quy trình sau thay đổi tổ chức hoặc kiến trúc.
-- Điều chỉnh training theo gaps thực tế.
-- Mở rộng sang service còn lại theo rủi ro và readiness.
+- Embed exercises and postmortem reviews into a regular cadence.
+- Monitor recurrence, action effectiveness, and capability coverage.
+- Re-validate processes after organizational or architectural changes.
+- Adjust training based on actual gaps.
+- Expand to remaining services based on risk and readiness.
 
-Không chuyển giai đoạn chỉ vì đã hết tuần. Chuyển khi đầu ra và tiêu chí readiness đã đạt, hoặc có quyết định rõ về rủi ro còn lại.
+Never advance phases merely because weeks have passed. Advance when outputs and readiness criteria are met, or with an explicit risk decision on remaining gaps.
 
-## 11. Chọn pilot có khả năng tạo bài học
+## 11. Selecting a Pilot With High Learning Potential
 
-Pilot không nhất thiết là service lớn nhất hoặc nhỏ nhất. Chọn service có đủ tầm quan trọng để kiểm tra quy trình nhưng có owner, dữ liệu và khả năng hỗ trợ phù hợp.
+A pilot need not be the largest or smallest service. Choose a service important enough to test the process, yet equipped with owners, data, and adequate support.
 
-### Tiêu chí chọn pilot
+### Pilot Selection Criteria
 
-- Có service owner và on-call roster rõ.
-- Có incident history hoặc kịch bản rủi ro đủ thực tế.
-- Có dashboard, alert và runbook tối thiểu.
-- Có người có thể nhận vai trò IC và Communications Lead.
-- Có thể tổ chức tabletop mà không ảnh hưởng production.
-- Có stakeholder support/business để thử luồng truyền thông.
-- Có khả năng ghi nhận và theo dõi action.
-- Có sponsor hỗ trợ tháo gỡ nguồn lực hoặc policy.
+- Clear service owner and on-call roster.
+- Realistic incident history or risk scenarios.
+- Minimum dashboards, alerts, and runbooks.
+- People able to assume IC and Communications Lead roles.
+- Ability to run tabletops without impacting production.
+- Support/business stakeholders available to test communication flows.
+- Ability to log and track actions.
+- Sponsor available to clear resource or policy blockers.
 
-### Tránh chọn pilot chỉ vì thuận tiện
+### Avoid Picking a Pilot Purely for Convenience
 
-Một pilot quá đơn giản có thể không kiểm tra được handover, nhiều nhóm hoặc truyền thông khách hàng. Một pilot quá phức tạp nhưng chưa có owner có thể làm chương trình mất đà. Có thể chọn một service chính và một dependency partner để kiểm tra phối hợp liên nhóm.
+An overly simple pilot may fail to test handovers, multi-team coordination, or customer communications. An overly complex pilot without clear owners can stall program momentum. Consider pairing one primary service with one dependency partner to test cross-team coordination.
 
-### Pilot charter
+### Pilot Charter
 
-Tài liệu charter nên ghi:
+The charter document should record:
 
-- Mục tiêu và phạm vi.
-- Service, team và stakeholder.
-- Vai trò và backup.
-- Kịch bản exercise.
-- Quy trình incident và postmortem sẽ thử.
-- Baseline và tiêu chí thành công.
-- Rủi ro, giới hạn và điều kiện dừng.
-- Lịch review và người ra quyết định mở rộng.
+- Objectives and scope.
+- Services, teams, and stakeholders.
+- Roles and backups.
+- Exercise scenarios.
+- Incident and postmortem processes to test.
+- Baseline and success criteria.
+- Risks, constraints, and stop conditions.
+- Review schedule and expansion decision-maker.
 
-## 12. Tiêu chí chuyển từ pilot sang mở rộng
+## 12. Criteria to Transition From Pilot to Expansion
 
-Không mở rộng chỉ dựa trên phản hồi “buổi diễn tập tốt”. Cần xem cả quy trình, năng lực và evidence.
+Do not scale based solely on feedback that "the drill went well." Evaluate processes, capabilities, and evidence.
 
-| Lĩnh vực | Điều kiện readiness gợi ý |
+| Area | Suggested Readiness Criteria |
 |---|---|
-| Incident Command | Có IC và backup, role activation/handover được diễn tập |
-| Technical coordination | Có owner, decision log và cách quản lý dependency |
-| Communications | Có audience matrix, approved templates, cadence và log |
-| Postmortem | Có facilitator, evidence workflow và action tracking |
-| Tooling | Incident channel, source facts, dashboard và repository truy cập được |
-| Training | Người nhận vai trò đã thực hành và được đánh giá |
-| Governance | Có sponsor, owner, escalation và cách xử lý exception |
-| Measurement | Baseline, chỉ số và review cadence đã được thống nhất |
+| Incident Command | ICs and backups exist; role activation/handover drilled |
+| Technical coordination | Owners, decision logs, and dependency management exist |
+| Communications | Audience matrix, approved templates, cadence, and logs exist |
+| Postmortem | Facilitators, evidence workflow, and action tracking exist |
+| Tooling | Incident channels, source facts, dashboards, and repositories accessible |
+| Training | Role holders practiced and assessed |
+| Governance | Sponsor, owners, escalation, and exception handling exist |
+| Measurement | Baseline, metrics, and review cadence agreed |
 
-Nếu một tiêu chí critical chưa đạt, có thể tiếp tục pilot có giám sát hoặc giới hạn phạm vi. Không che giấu khoảng trống bằng điểm trung bình cao ở các lĩnh vực khác.
+If a critical criterion is unmet, extend the supervised pilot or narrow scope. Never mask gaps with high average scores in other areas.
 
-## 13. Mở rộng theo service tier và độ phức tạp
+## 13. Scaling by Service Tier and Complexity
 
-Không phải service nào cũng cần cùng mức cấu trúc. Phân loại theo criticality, blast radius, dependency và nghĩa vụ khách hàng.
+Not every service requires the same degree of structure. Classify by criticality, blast radius, dependencies, and customer obligations.
 
-| Nhóm service | Mức thực hành gợi ý |
+| Service Group | Suggested Practice Level |
 |---|---|
-| **Tier cao / customer critical** | IC và backup rõ; Technical Lead, Communications Lead khi cần; status cadence; postmortem bắt buộc theo policy; exercise liên nhóm |
-| **Tier trung bình** | Incident lead được chỉ định; role kiêm nhiệm có điều kiện; status update theo audience; postmortem theo ngưỡng tác động |
-| **Tier thấp / nội bộ** | Quy trình gọn, escalation rõ, decision log tối thiểu; review khi có recurrence hoặc rủi ro đáng kể |
-| **Shared platform / dependency** | Quy tắc phối hợp với service tiêu thụ; owner và escalation liên nhóm; impact assessment theo downstream |
+| **High tier / customer-critical** | Explicit IC and backup; Technical Lead, Communications Lead when needed; status cadence; mandatory policy postmortems; cross-team exercises |
+| **Medium tier** | Designated incident lead; conditional multi-hatting; audience-appropriate updates; postmortems per impact thresholds |
+| **Low tier / internal** | Lean workflow, clear escalation, minimal decision log; review on recurrence or significant risk |
+| **Shared platform / dependency** | Coordination rules with consumer services; cross-team owners and escalation; downstream impact assessment |
 
-### Các yếu tố có thể nâng mức áp dụng
+### Factors That Can Elevate Adoption Level
 
-- Dịch vụ xử lý giao dịch hoặc dữ liệu quan trọng.
-- Nhiều region hoặc dependency.
-- Nhiều nhóm on-call.
-- Có khách hàng bên ngoài hoặc nghĩa vụ thông báo.
-- Có security/privacy impact.
-- Incident thường kéo dài qua nhiều ca.
-- Action sau incident ảnh hưởng nhiều service.
+- Services processing critical transactions or data.
+- Multiple regions or dependencies.
+- Multiple on-call teams.
+- External customers or notification obligations.
+- Security/privacy impacts.
+- Incidents frequently spanning multiple shifts.
+- Post-incident actions impacting multiple services.
 
-Mức tier phải dựa trên phân loại nội bộ đã được phê duyệt, không tự gán chỉ từ tên service.
+Tiers must follow approved internal classifications rather than being guessed from service names.
 
-## 14. Đào tạo và phát triển năng lực
+## 14. Training and Capability Development
 
-Đào tạo nên gắn với vai trò và hành vi cần thể hiện.
+Training must tie directly to roles and expected behaviors.
 
-| Nhóm học viên | Nội dung | Hình thức |
+| Learner Group | Content | Format |
 |---|---|---|
-| On-call engineer | Xác minh alert, escalation, evidence, runbook và handover | Workshop và tabletop |
-| IC candidate | Severity, command, priority, decision, delegation, recovery | Role-play và shadow |
-| Technical Lead | Investigation coordination, hypothesis, mitigation safety | Scenario và game day |
-| Communications Lead | Audience, facts, cadence, approval và correction | Viết status update và simulation |
-| Scribe | Timeline, decision log, evidence index | Thực hành ghi nhận |
-| Postmortem facilitator | Blameless review, facilitation, action quality | Workshop và peer review |
-| Service owner/manager | Risk, accountability, resource, action effectiveness | Operational review |
+| On-call engineer | Alert verification, escalation, evidence, runbooks, and handover | Workshops and tabletops |
+| IC candidate | Severity, command, priorities, decisions, delegation, recovery | Role-play and shadowing |
+| Technical Lead | Investigation coordination, hypotheses, mitigation safety | Scenarios and game days |
+| Communications Lead | Audiences, facts, cadence, approvals, and corrections | Status writing and simulations |
+| Scribe | Timelines, decision logs, evidence indexing | Logging practice |
+| Postmortem facilitator | Blameless reviews, facilitation, action quality | Workshops and peer review |
+| Service owner/manager | Risk, accountability, resources, action effectiveness | Operational reviews |
 | Support/customer success | Customer impact, safe guidance, escalation | Scenario-based practice |
 
-### Cách đánh giá readiness
+### Assessing Readiness
 
-- Quan sát người học thực hiện một scenario.
-- Dùng rubric theo objective.
-- Ghi evidence và gaps.
-- Giao practice tiếp theo cho gaps quan trọng.
-- Chỉ đưa vào roster chính thức sau khi đạt tiêu chí của vai trò.
+- Observe learners executing a scenario.
+- Use an objective-based rubric.
+- Record evidence and gaps.
+- Assign follow-up practice for key gaps.
+- Admit to the official roster only after meeting role criteria.
 
-Không biến đào tạo thành một bài kiểm tra trí nhớ thuật ngữ. Người học cần chứng minh họ có thể thực hiện vai trò với thông tin chưa đầy đủ và áp lực phối hợp.
+Do not turn training into a terminology memorization quiz. Learners must demonstrate they can execute roles with incomplete information and coordination pressure.
 
-## 15. Cadence vận hành để duy trì adoption
+## 15. Operating Cadence to Sustain Adoption
 
-Sau pilot, chương trình cần có nhịp lặp lại để năng lực không suy giảm.
+After the pilot, the program needs a recurring rhythm so capabilities do not atrophy.
 
-| Nhịp | Hoạt động | Đầu ra |
+| Cadence | Activity | Output |
 |---|---|---|
-| Mỗi incident phù hợp | Review activation, communication và timeline | Findings và action |
-| Sau incident theo policy | Postmortem và action assignment | Báo cáo và action register |
-| Hàng tháng | Review action backlog, recurrence và role coverage | Quyết định ưu tiên |
-| Hàng quý hoặc theo rủi ro | Tabletop/game day liên nhóm | Capability evidence và gaps |
-| Khi có thay đổi lớn | Review roster, service ownership, runbook và escalation | Bản cập nhật đã duyệt |
-| Định kỳ theo roster | Thực hành IC, Comms Lead và handover | Readiness record |
+| Each relevant incident | Review activation, communications, and timeline | Findings and actions |
+| Post-incident per policy | Postmortem and action assignment | Report and action register |
+| Monthly | Review action backlog, recurrence, and role coverage | Prioritization decisions |
+| Quarterly or risk-based | Cross-team tabletops/game days | Capability evidence and gaps |
+| Upon major changes | Review rosters, service ownership, runbooks, and escalations | Approved updates |
+| Periodically per roster | Practice IC, Comms Lead, and handovers | Readiness records |
 
-Cadence cụ thể phải phù hợp với tần suất incident, mức criticality, thời gian của đội và yêu cầu chính sách. Nếu không có incident thật trong kỳ, vẫn có thể dùng exercise để kiểm tra năng lực.
+Specific cadences must fit incident frequency, criticality, team availability, and policy demands. If no real incidents occur during a period, still use exercises to verify readiness.
 
-## 16. Đo adoption và hiệu quả
+## 16. Measuring Adoption and Effectiveness
 
-Không đánh giá adoption chỉ bằng số người hoàn thành khóa học hoặc số postmortem được tạo. Kết hợp độ phủ, chất lượng hành vi và kết quả vận hành.
+Do not judge adoption solely by course completions or postmortems created. Combine coverage, behavioral quality, and operational outcomes.
 
-### Chỉ số adoption
+### Adoption Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Role coverage | Tỷ lệ service có IC candidate, backup và Comms coverage phù hợp |
-| Role readiness | Tỷ lệ người trong roster đã thực hành và đạt tiêu chí |
-| Incident command usage | Tỷ lệ incident thuộc phạm vi có role/decision log theo policy |
-| Communication quality | Tỷ lệ update đạt tiêu chí facts, audience, cadence và approval |
-| Postmortem coverage | Tỷ lệ incident cần review có postmortem theo policy |
-| Action quality | Tỷ lệ action có owner, deadline, verification và risk link |
-| Action effectiveness | Tỷ lệ action đã được kiểm tra hiệu quả |
-| Exercise completion | Độ phủ exercise theo service tier và vai trò |
+| Role coverage | Percentage of services with qualified IC candidates, backups, and Comms coverage |
+| Role readiness | Percentage of rostered staff practiced and passing criteria |
+| Incident command usage | Percentage of in-scope incidents with policy-compliant roles/decision logs |
+| Communication quality | Percentage of updates meeting facts, audience, cadence, and approval criteria |
+| Postmortem coverage | Percentage of reviewable incidents with policy-compliant postmortems |
+| Action quality | Percentage of actions with owners, deadlines, verification, and risk links |
+| Action effectiveness | Percentage of actions verified effective |
+| Exercise completion | Exercise coverage by service tier and role |
 
-### Chỉ số kết quả
+### Outcome Metrics
 
-- Thời gian từ phát hiện tới nhận diện impact, với định nghĩa rõ.
-- Thời gian tới chỉ định IC khi cần.
-- Thời gian tới mitigation decision và recovery verification.
-- Tỷ lệ handover có read-back và owner xác nhận.
-- Tỷ lệ incident có status update đúng cadence.
-- Recurrence rate của failure mode đã có action.
-- Số action quá hạn, blocked hoặc không có owner.
-- Tỷ lệ finding được retest và xác nhận đã cải thiện.
+- Time from detection to impact identification, clearly defined.
+- Time to IC assignment when required.
+- Time to mitigation decision and recovery verification.
+- Percentage of handovers with read-backs and owner confirmation.
+- Percentage of incidents with on-cadence status updates.
+- Recurrence rate of failure modes with completed actions.
+- Count of overdue, blocked, or unowned actions.
+- Percentage of findings retested and confirmed improved.
 
-### Tránh động cơ sai
+### Avoiding Perverse Incentives
 
-- Không đặt mục tiêu “100% incident phải có postmortem” nếu policy có ngưỡng và loại trừ hợp lý; thay vào đó theo dõi đúng phạm vi yêu cầu.
-- Không thưởng chỉ dựa trên số incident ít hoặc thời gian phục hồi thấp.
-- Không phạt đội vì số incident được ghi nhận tăng sau khi detection tốt hơn.
-- Không dùng số lượng action hoàn tất thay cho action effectiveness.
-- Không xếp hạng cá nhân dựa trên điểm exercise đơn lẻ.
+- Do not set a goal of "100% of incidents must have a postmortem" if policy defines valid thresholds and exclusions; instead track compliance within required scope.
+- Do not reward teams solely for low incident counts or short recovery times.
+- Do not penalize teams when recorded incident counts rise after better detection.
+- Do not substitute completed action counts for action effectiveness.
+- Do not rank individuals based on single exercise scores.
 
-Metric cần giúp phát hiện điểm nghẽn và hỗ trợ quyết định nguồn lực, không tạo áp lực che giấu sự cố.
+Metrics must surface bottlenecks and inform resourcing decisions, not create pressure to hide incidents.
 
-## 17. Governance và ownership của chương trình
+## 17. Program Governance and Ownership
 
-Mở rộng thực hành cần một chủ sở hữu chương trình và các owner ở cấp service.
+Scaling practices requires a program owner alongside service-level owners.
 
-### Trách nhiệm gợi ý
+### Suggested Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Executive sponsor** | Bảo trợ, giải quyết xung đột ưu tiên và cấp nguồn lực |
-| **Program owner** | Quản lý roadmap, chuẩn cốt lõi, metrics và review |
-| **Incident management lead** | Duy trì quy trình, roster, exercise và lessons learned |
-| **Service owner** | Áp dụng trong service, cung cấp người và xử lý action |
-| **Communications owner** | Duy trì mẫu, audience, status workflow và approval |
-| **Postmortem facilitator community** | Hỗ trợ review và chất lượng action |
-| **Security/Privacy/Legal** | Định nghĩa yêu cầu chuyên biệt khi có liên quan |
-| **People/training partner** | Hỗ trợ lịch học, onboarding và phát triển năng lực |
+| **Executive sponsor** | Sponsors program, resolves priority conflicts, provides resources |
+| **Program owner** | Manages roadmap, core standards, metrics, and reviews |
+| **Incident management lead** | Maintains workflows, rosters, exercises, and lessons learned |
+| **Service owner** | Drives service adoption, provides staff, executes actions |
+| **Communications owner** | Maintains templates, audiences, status workflows, and approvals |
+| **Postmortem facilitator community** | Supports reviews and action quality |
+| **Security/Privacy/Legal** | Defines specialized requirements where applicable |
+| **People/training partner** | Supports schedules, onboarding, and capability development |
 
-### Decision rights
+### Decision Rights
 
-Cần ghi rõ ai có quyền:
+Explicitly state who is authorized to:
 
-- Tuyên bố incident và nâng severity theo policy.
-- Chỉ định hoặc thay IC.
-- Phê duyệt mitigation có rủi ro.
-- Phát hành thông báo theo audience.
-- Chấp nhận rủi ro hoặc đóng action.
-- Mở rộng chương trình sang service mới.
-- Ngoại lệ với quy trình chuẩn và thời hạn xem xét lại.
+- Declare incidents and escalate severity per policy.
+- Assign or replace the IC.
+- Approve risky mitigations.
+- Publish notices by audience.
+- Accept risk or close actions.
+- Expand the program to new services.
+- Grant exceptions to standard processes and set review dates.
 
-Không để program owner thay thế quyền vận hành của service owner hoặc IC trong incident thực tế.
+Never let the program owner override the operational authority of service owners or ICs during live incidents.
 
-## 18. Tích hợp vào onboarding và thay đổi tổ chức
+## 18. Integrating Into Onboarding and Organizational Changes
 
-Adoption bền vững khi thực hành trở thành một phần của cách làm việc, không phụ thuộc vào chiến dịch ngắn hạn.
+Adoption is sustainable when practices become part of everyday work rather than relying on short-term campaigns.
 
 ### Onboarding
 
-Người mới tham gia on-call cần biết:
+New on-call staff must learn:
 
-- Cách kích hoạt incident và tìm IC.
-- Kênh và công cụ chuẩn.
-- Severity policy và escalation.
-- Cách ghi facts, evidence và decision.
-- Quy tắc truyền thông và quyền phê duyệt.
-- Cách tham gia postmortem và action tracking.
-- Runbook liên quan và cách báo runbook lỗi thời.
+- How to trigger an incident and locate the IC.
+- Standard channels and tools.
+- Severity policy and escalation.
+- How to log facts, evidence, and decisions.
+- Communication rules and approval rights.
+- How to participate in postmortems and action tracking.
+- Relevant runbooks and how to flag stale runbooks.
 
-### Khi đổi service owner hoặc tổ chức
+### When Service Owners or Teams Change
 
-- Cập nhật roster và backup.
-- Chuyển giao action đang mở.
-- Kiểm tra lại quyền và kênh.
-- Cập nhật service catalog/ownership theo quy trình nội bộ.
-- Đánh giá tác động tới escalation và communication audience.
-- Tổ chức tabletop ngắn nếu thay đổi làm đổi vai trò hoặc dependency.
+- Update rosters and backups.
+- Transfer open actions.
+- Re-verify permissions and channels.
+- Update the service catalog/ownership per internal processes.
+- Assess impact on escalation and communication audiences.
+- Hold a brief tabletop if changes alter roles or dependencies.
 
-Không để một quy trình chỉ tồn tại trong trí nhớ của người đã chuyển nhóm.
+Never let a process exist solely in the memory of someone who moved teams.
 
-## 19. Quản lý phản hồi và sức cản khi áp dụng
+## 19. Managing Feedback and Resistance
 
-Một số nhóm có thể cảm thấy quy trình tạo thêm họp, biểu mẫu hoặc áp lực đánh giá. Phản hồi cần được dùng để làm quy trình dễ sử dụng và phù hợp hơn, nhưng không làm mất các kiểm soát thiết yếu.
+Some teams may feel the process adds meetings, forms, or evaluation pressure. Feedback should make the process easier to use and better suited, without stripping essential controls.
 
-| Phản hồi thường gặp | Cách xử lý |
+| Common Feedback | How to Address |
 |---|---|
-| “Incident nhỏ không cần nhiều vai trò” | Cho phép mô hình gọn theo phạm vi, nhưng vẫn xác định một người điều phối |
-| “Postmortem mất quá nhiều thời gian” | Giảm trùng lặp, bảo toàn evidence sớm và chọn mức review theo tác động |
-| “Status update làm kỹ sư mất tập trung” | Chỉ định Communications Lead và dùng cadence thống nhất |
-| “Không có người đủ kinh nghiệm làm IC” | Bắt đầu bằng shadow, deputy và tabletop có coach |
-| “Biểu mẫu không phù hợp service” | Chuẩn hóa field cốt lõi, cho phép phần bổ sung theo service |
-| “Action không có nguồn lực” | Escalate qua governance, ưu tiên theo rủi ro và ghi risk acceptance |
-| “Điểm exercise dùng để đánh giá cá nhân” | Công bố mục đích học tập, rubric và cách bảo vệ dữ liệu đánh giá |
+| "Small incidents do not need many roles" | Allow lean models per scope, while keeping one clear coordinator |
+| "Postmortems take too much time" | Reduce duplication, preserve evidence early, match review depth to impact |
+| "Status updates distract engineers" | Assign a Communications Lead and use a unified cadence |
+| "Nobody has enough experience to be IC" | Start with shadowing, deputy roles, and coached tabletops |
+| "Forms do not fit our service" | Standardize core fields, permit service-specific extensions |
+| "Actions lack capacity" | Escalate via governance, prioritize by risk, record risk acceptance |
+| "Exercise scores evaluate individuals" | Publish learning purpose, rubrics, and assessment data protections |
 
-Không bỏ qua phản hồi về an toàn tâm lý, workload hoặc quyền hạn. Những vấn đề này có thể là nguyên nhân trực tiếp khiến quy trình không được dùng khi incident thật xảy ra.
+Never dismiss feedback on psychological safety, workload, or authority. Those issues directly determine whether processes get used during real incidents.
 
-## 20. Ví dụ kế hoạch mở rộng cho một nhóm service
+## 20. Example Expansion Plan for a Group of Services
 
-Giả sử tổ chức có ba nhóm service:
+Suppose an organization has three service groups:
 
-- Checkout: ảnh hưởng trực tiếp tới giao dịch khách hàng.
-- Identity: dependency dùng chung cho nhiều sản phẩm.
-- Internal reporting: service nội bộ có impact giới hạn.
+- Checkout: directly impacts customer transactions.
+- Identity: shared dependency across multiple products.
+- Internal reporting: internal service with limited impact.
 
-Một kế hoạch áp dụng có thể là:
+An adoption plan might look like:
 
-| Đợt | Phạm vi | Thực hành trọng tâm | Điều kiện mở rộng |
+| Wave | Scope | Focus Practices | Expansion Gate |
 |---|---|---|---|
-| Pilot | Checkout và một dependency partner | IC, Comms, status cadence, postmortem action | Role và workflow được exercise, findings có owner |
-| Đợt 2 | Identity và các service phụ thuộc | Cross-team coordination, escalation, handover | Dependency map và role coverage đạt |
-| Đợt 3 | Internal reporting | Mô hình IC gọn, escalation và review theo policy | Service owner xác nhận readiness |
-| Duy trì | Tất cả nhóm trong scope | Quarterly exercise, postmortem review, action effectiveness | Review theo tier và thay đổi rủi ro |
+| Pilot | Checkout and one dependency partner | IC, Comms, status cadence, postmortem actions | Roles and workflows exercised, findings owned |
+| Wave 2 | Identity and dependent services | Cross-team coordination, escalation, handovers | Dependency map and role coverage met |
+| Wave 3 | Internal reporting | Lean IC model, escalation, policy-based review | Service owner confirms readiness |
+| Sustain | All in-scope groups | Quarterly exercises, postmortem reviews, action effectiveness | Reviews per tier and risk changes |
 
-Ví dụ này không có nghĩa mọi tổ chức phải đi theo thứ tự trên. Nếu identity là dependency có rủi ro cao nhất hoặc đang có readiness tốt hơn, thứ tự có thể thay đổi theo quyết định của sponsor và service owner.
+This example does not imply every organization must follow that exact sequence. If Identity poses the highest risk or has higher readiness, the order can shift per sponsor and service owner decisions.
 
-## 21. Mẫu roadmap adoption
+## 21. Sample Adoption Roadmap
 
-Mẫu YAML sau minh họa cách quản lý chương trình. Thay mốc thời gian, service, owner và tiêu chí bằng thông tin đã được thống nhất.
+The YAML sample below illustrates program management. Replace timeframes, services, owners, and criteria with agreed details.
 
 ~~~yaml
 program:
@@ -675,47 +675,47 @@ review:
   decision_owner: "Program sponsor"
 ~~~
 
-Mốc tuần chỉ là khung ví dụ. Không đánh dấu phase complete nếu deliverable mới tồn tại trên giấy mà chưa được thử trong điều kiện phù hợp.
+Weekly milestones are an illustrative framework. Never mark a phase complete if deliverables exist only on paper without testing under suitable conditions.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-**Câu 1.** Một nhóm đã có mẫu postmortem nhưng action không có owner và không được theo dõi. Nhóm đã đạt maturity mức thực hành chưa?
+**Question 1.** A team has a postmortem template, but actions lack owners and tracking. Has the team reached Practiced maturity?
 
-**Gợi ý:** Chưa. Có mẫu là dấu hiệu quy trình được định nghĩa; năng lực thực hành cần action ownership, verification và follow-up.
+**Hint:** Not yet. Having a template indicates a defined process; practiced capability requires action ownership, verification, and follow-up.
 
-**Câu 2.** Có nên áp dụng cấu trúc IC nhiều vai trò cho mọi incident nhỏ không?
+**Question 2.** Should a multi-role IC structure be forced on every minor incident?
 
-**Gợi ý:** Không nhất thiết. Chọn mô hình theo scope, risk và số nhóm. Dù mô hình gọn, vẫn phải có người điều phối rõ.
+**Hint:** Not necessarily. Choose the model based on scope, risk, and team count. Even in a lean model, one coordinator must still be clear.
 
-**Câu 3.** Pilot đạt kết quả tốt trong một tabletop. Có thể mở rộng ngay tới tất cả service không?
+**Question 3.** A pilot performs well in one tabletop. Can it expand immediately to all services?
 
-**Gợi ý:** Chưa đủ. Kiểm tra các objective, critical gaps, readiness của service khác, roster và khả năng hỗ trợ. Mở rộng theo đợt có điều kiện.
+**Hint:** Not yet. Verify objectives, critical gaps, readiness of other services, rosters, and support capacity. Expand in conditional waves.
 
-**Câu 4.** Số incident được ghi nhận tăng sau khi cải thiện alert. Có thể kết luận chương trình adoption thất bại không?
+**Question 4.** Recorded incident count rises after improving alerts. Can you conclude the adoption program failed?
 
-**Gợi ý:** Không. Kiểm tra detection coverage, severity, exposure, impact và thời gian phát hiện. Số lượng ghi nhận tăng có thể phản ánh khả năng phát hiện tốt hơn.
+**Hint:** No. Check detection coverage, severity, exposure, impact, and time to detect. Higher recorded counts may reflect improved detection.
 
-**Câu 5.** Một action postmortem đã triển khai nhưng chưa được retest. Có thể tính là hiệu quả không?
+**Question 5.** A postmortem action is implemented but not yet retested. Can it count as effective?
 
-**Gợi ý:** Chưa. Có thể ghi implementation complete, nhưng effectiveness cần evidence kiểm tra trong exercise hoặc điều kiện vận hành phù hợp.
+**Hint:** No. You can record implementation complete, but effectiveness requires verification evidence from exercises or suitable operational conditions.
 
-## 23. Checklist mở rộng thực hành
+## 23. Scaling Practice Checklist
 
-- [ ] Có sponsor và program owner.
-- [ ] Đã đánh giá baseline riêng cho IC, communications và postmortem.
-- [ ] Phạm vi và service tier được xác định.
-- [ ] Mô hình role, quyền hạn, backup và escalation được công bố.
-- [ ] Roster có người đã thực hành và được đánh giá readiness.
-- [ ] Có quy trình incident, decision log và nguồn facts chuẩn.
-- [ ] Có audience matrix, status cadence, approval và communication log.
-- [ ] Postmortem có facilitator, evidence workflow và action register.
-- [ ] Action có owner, deadline, dependency và verification criteria.
-- [ ] Pilot có charter, objective, evaluator và điều kiện dừng.
-- [ ] Kết quả pilot được review theo evidence và critical gaps.
-- [ ] Mỗi đợt mở rộng có readiness gate.
-- [ ] Onboarding và thay đổi tổ chức cập nhật roster/runbook.
-- [ ] Có cadence exercise, postmortem review và action effectiveness.
-- [ ] Metrics không tạo động cơ che giấu incident hoặc đóng action sớm.
-- [ ] Có cơ chế phản hồi, exception và review lại quy trình.
+- [ ] Sponsor and program owner assigned.
+- [ ] Separate baselines assessed for IC, communications, and postmortems.
+- [ ] Scope and service tiers defined.
+- [ ] Role model, authority, backups, and escalations published.
+- [ ] Rosters contain staff who practiced and passed readiness checks.
+- [ ] Incident workflow, decision logs, and canonical facts source exist.
+- [ ] Audience matrix, status cadence, approvals, and communication logs exist.
+- [ ] Postmortems have facilitators, evidence workflows, and an action register.
+- [ ] Actions include owners, deadlines, dependencies, and verification criteria.
+- [ ] Pilot has a charter, objectives, evaluators, and stop conditions.
+- [ ] Pilot results reviewed against evidence and critical gaps.
+- [ ] Each expansion wave has a readiness gate.
+- [ ] Onboarding and org changes update rosters/runbooks.
+- [ ] Cadence exists for exercises, postmortem reviews, and action effectiveness.
+- [ ] Metrics do not incentivize hiding incidents or closing actions prematurely.
+- [ ] Feedback, exception, and process review mechanisms exist.
 
-**Đầu ra của lộ trình áp dụng** là năng lực chỉ huy, truyền thông và postmortem được thực hành bởi nhiều nhóm, có người dự phòng, có tiêu chí readiness và được kiểm tra qua incident/exercise. Khi mỗi giai đoạn có đầu ra và điều kiện chuyển tiếp rõ, tổ chức có thể mở rộng có kiểm soát, giữ tính nhất quán trong phản ứng và biến bài học sau sự cố thành cải tiến bền vững.
+**The output of the adoption roadmap** is incident command, communications, and postmortem capabilities practiced across multiple teams, backed by backups, readiness criteria, and verification through incidents/exercises. When each phase has clear deliverables and transition gates, the organization can scale under control, maintain consistent response, and turn post-incident lessons into lasting improvements.

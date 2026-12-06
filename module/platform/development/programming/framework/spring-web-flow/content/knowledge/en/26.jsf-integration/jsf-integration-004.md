@@ -1,32 +1,32 @@
-# AbstractFacesFlowConfiguration và cấu hình Java tương ứng
+# AbstractFacesFlowConfiguration and Equivalent Java Configuration
 
-## 1. Vì sao cần cấu hình riêng cho Jakarta Faces?
+## 1. Why is dedicated configuration needed for Jakarta Faces?
 
-**Spring Web Flow** mô hình hóa hành trình nhiều bước thông qua **state**, **event**, **transition** và **subflow**. Với một wizard đăng ký dịch vụ, Web Flow quyết định khi nào chuyển từ trang nhập thông tin sang trang xác nhận, khi nào quay lại và khi nào kết thúc. **Jakarta Faces** (trước đây gọi là JSF) đảm nhiệm cây component giao diện, Facelets (`.xhtml`), form conversion, validation, postback và Ajax.
+**Spring Web Flow** models multi-step journeys through **states**, **events**, **transitions**, and **subflows**. In a service registration wizard, Web Flow decides when to move from the details entry page to the confirmation page, when to go back, and when to finish. **Jakarta Faces** (formerly JSF) manages the UI component tree, Facelets (`.xhtml`), form conversion, validation, postbacks, and Ajax.
 
-Khi kết hợp hai công nghệ này với Spring MVC, một request tới flow thường đi qua `DispatcherServlet`, trong khi các component Faces vẫn cần một `FacesContext` và lifecycle của Jakarta Faces. Chỉ khai báo `FlowExecutor` hoặc chỉ thêm `FacesServlet` là chưa đủ: ứng dụng phải **kết nối các thành phần xây dựng flow, lifecycle và HTTP adapter dành cho Faces**.
+When combining these two technologies with Spring MVC, a request to a flow usually travels through `DispatcherServlet`, while Faces components still need a `FacesContext` and the Jakarta Faces lifecycle. Merely declaring `FlowExecutor` or merely adding `FacesServlet` is not enough: the application must **wire the flow-building, lifecycle, and HTTP adapter components built for Faces**.
 
-`org.springframework.faces.config.AbstractFacesFlowConfiguration` là lớp nền để viết cấu hình Java kiểu `@Configuration` cho Web Flow trong môi trường JSF. Lớp này cung cấp builder chuyên biệt cho:
+`org.springframework.faces.config.AbstractFacesFlowConfiguration` is the base class for writing `@Configuration`-style Java configuration for Web Flow in a JSF environment. It provides specialized builders for:
 
-- `FlowDefinitionRegistry`: đăng ký các file định nghĩa flow và tra cứu theo ID.
-- `FlowExecutor`: khởi chạy và tiếp tục những flow execution.
-- `FlowBuilderServices`: lựa chọn các dịch vụ xây dựng flow, đặc biệt là **JSF view factory**.
-- Cơ chế **phục vụ JSF resources** (CSS, JavaScript, hình ảnh của thư viện component) trong Spring MVC.
+- `FlowDefinitionRegistry`: registers flow definition files and looks them up by ID.
+- `FlowExecutor`: launches and resumes flow executions.
+- `FlowBuilderServices`: configures flow-building services, especially the **JSF view factory**.
+- Mechanism for **serving JSF resources** (component library CSS, JavaScript, images) within Spring MVC.
 
-> **Mục tiêu cốt lõi:** Dùng `AbstractFacesFlowConfiguration` để lắp đúng hệ sinh thái Spring Faces thay vì sao chép nguyên cấu hình Spring MVC/JSP và kỳ vọng Facelets tự hoạt động.
+> **Core goal:** Use `AbstractFacesFlowConfiguration` to assemble the proper Spring Faces ecosystem instead of copying a Spring MVC/JSP configuration verbatim and expecting Facelets to work automatically.
 
-Bài thuộc chương **Tích hợp JSF** của module `SPRING_WEB_FLOW`. Nội dung liên hệ cấu hình Spring MVC, form binding/validation, quản lý scope và phiên, Ajax, kiểm thử và phục hồi execution khi lỗi.
+This lesson belongs to the **JSF Integration** chapter of the `SPRING_WEB_FLOW` module. It connects to Spring MVC configuration, form binding/validation, scope and session management, Ajax, testing, and execution recovery on errors.
 
-### Sau bài này, bạn sẽ làm được gì?
+### What will you be able to do after this lesson?
 
-1. Phân biệt `AbstractFacesFlowConfiguration` với `AbstractFlowConfiguration` và các builder trùng tên.
-2. Viết cấu hình Java đăng ký `FlowBuilderServices`, `FlowDefinitionRegistry`, `FlowExecutor` và `FlowFacesContextLifecycleListener`.
-3. Kết nối `FlowHandlerMapping` với `JsfFlowHandlerAdapter` thay vì adapter MVC thông thường.
-4. Hiểu các bean JSF resource handler được lớp nền tự đăng ký và khi nào cần cấu hình thêm.
-5. Khởi tạo `DispatcherServlet` và `FacesServlet` bằng Java hoặc cấu hình Servlet tương đương.
-6. Tạo một flow dùng Facelets, truyền action outcome thành event và kiểm thử những đường chạy chính.
+1. Distinguish `AbstractFacesFlowConfiguration` from `AbstractFlowConfiguration` and same-named builders.
+2. Write Java configuration registering `FlowBuilderServices`, `FlowDefinitionRegistry`, `FlowExecutor`, and `FlowFacesContextLifecycleListener`.
+3. Connect `FlowHandlerMapping` with `JsfFlowHandlerAdapter` instead of the standard MVC adapter.
+4. Understand the JSF resource handler beans registered automatically by the base class and when extra configuration is needed.
+5. Bootstrap `DispatcherServlet` and `FacesServlet` using Java or equivalent Servlet configuration.
+6. Create a flow using Facelets, translate action outcomes into events, and test the main execution paths.
 
-## 2. Kiến trúc: Java configuration ghép những tầng nào?
+## 2. Architecture: which layers does Java configuration wire together?
 
 ```mermaid
 flowchart TD
@@ -39,7 +39,7 @@ flowchart TD
     FE --> REPO["FlowExecutionRepository"]
     FE --> LIS["FlowFacesContextLifecycleListener"]
     LIS --> FC["FlowFacesContext"]
-    FBS["FlowBuilderServices dành cho JSF"] --> FR
+    FBS["JSF-specific FlowBuilderServices"] --> FR
     FC --> VF["JsfViewFactory / JsfView"]
     VF --> XHTML["Facelets: enterDetails.xhtml"]
     XHTML --> Browser
@@ -47,43 +47,43 @@ flowchart TD
     RES --> RH["JsfResourceRequestHandler"]
 ```
 
-Sơ đồ diễn tả **vai trò và sự phụ thuộc**, không nhất thiết thứ tự chính xác của mọi lời gọi nội bộ. Một flow có thể đi qua nhiều action/decision states trước khi render view. Việc load definition cũng có thể được hoãn cho tới lần tra cứu đầu tiên.
+The diagram depicts **roles and dependencies**, not necessarily the exact order of every internal call. A flow may pass through multiple action/decision states before rendering a view. Definition loading may also be deferred until first lookup.
 
-| Thành phần | Vai trò | Do ai cung cấp/cấu hình? |
+| Component | Role | Provided/configured by? |
 | --- | --- | --- |
-| `AbstractFacesFlowConfiguration` | Lớp nền Java config, cung cấp builder và JSF resource infrastructure | `spring-faces` |
-| `FlowBuilderServices` | Định nghĩa cách parse expression, conversion, tạo JSF view và validation | Java `@Bean` / JSF builder |
-| `FlowDefinitionRegistry` | Gắn flow ID với resource XML | Java `@Bean` |
-| `FlowExecutor` | Launch/resume/refresh execution theo registry | Java `@Bean` |
-| `FlowFacesContextLifecycleListener` | Quản lý `FacesContext` cho mỗi Web Flow request | Đăng ký với executor |
-| `FlowHandlerMapping` | Nhận URL có ID khớp flow | Spring MVC Web Flow |
-| `JsfFlowHandlerAdapter` | Điều phối request đến executor; xử lý JSF Ajax | Spring Faces |
-| `JsfResourceRequestHandler` | Phục vụ resource qua JSF ResourceHandler | Được lớp nền tự đăng ký |
-| `FacesServlet` | Bootstrap JSF runtime | Servlet container |
-| `DispatcherServlet` | Điểm vào cho flow URL | Spring MVC / Servlet container |
+| `AbstractFacesFlowConfiguration` | Java config base class providing builders and JSF resource infrastructure | `spring-faces` |
+| `FlowBuilderServices` | Defines expression parsing, conversion, JSF view creation, and validation | Java `@Bean` / JSF builder |
+| `FlowDefinitionRegistry` | Binds flow IDs to XML resources | Java `@Bean` |
+| `FlowExecutor` | Launches/resumes/refreshes executions against the registry | Java `@Bean` |
+| `FlowFacesContextLifecycleListener` | Manages `FacesContext` for each Web Flow request | Registered on the executor |
+| `FlowHandlerMapping` | Matches URLs whose ID corresponds to a flow | Spring MVC Web Flow |
+| `JsfFlowHandlerAdapter` | Dispatches requests to the executor; handles JSF Ajax | Spring Faces |
+| `JsfResourceRequestHandler` | Serves resources via the JSF ResourceHandler | Auto-registered by the base class |
+| `FacesServlet` | Bootstraps the JSF runtime | Servlet container |
+| `DispatcherServlet` | Entry point for flow URLs | Spring MVC / Servlet container |
 
-**Phân biệt đặc biệt:** Lớp nền hỗ trợ **resource requests** không có nghĩa là mọi request tới flow tự động được nối vào `JsfFlowHandlerAdapter`. Hai tuyến HTTP này có chức năng khác nhau và đều phải được cấu hình đúng.
+**Key distinction:** Base-class support for **resource requests** does not mean flow requests are automatically wired to `JsfFlowHandlerAdapter`. These two HTTP routes serve different purposes and both must be configured properly.
 
-## 3. AbstractFacesFlowConfiguration khác AbstractFlowConfiguration thế nào?
+## 3. How does AbstractFacesFlowConfiguration differ from AbstractFlowConfiguration?
 
-| Khía cạnh | `AbstractFacesFlowConfiguration` | `AbstractFlowConfiguration` |
+| Aspect | `AbstractFacesFlowConfiguration` | `AbstractFlowConfiguration` |
 | --- | --- | --- |
 | Package | `org.springframework.faces.config` | `org.springframework.webflow.config` |
-| Ứng dụng chủ yếu | Web Flow có UI component Jakarta Faces | Web Flow dùng Spring MVC view thông thường |
+| Primary use case | Web Flow with Jakarta Faces UI components | Web Flow with standard Spring MVC views |
 | Builder services | `org.springframework.faces.config.FlowBuilderServicesBuilder` | `org.springframework.webflow.config.FlowBuilderServicesBuilder` |
-| ViewFactoryCreator mặc định trong builder tương ứng | `JsfViewFactoryCreator` | MVC view factory |
-| Infrastructure cho JSF resources | Có bean đăng ký sẵn | Không tự thêm JSF resources |
-| Cần listener FacesContext? | **Có**, vẫn phải đăng ký với executor | Không dùng trong MVC thuần |
-| Handler adapter khi dùng Faces | `JsfFlowHandlerAdapter` | `FlowHandlerAdapter` cho MVC thông thường |
+| Default ViewFactoryCreator in respective builder | `JsfViewFactoryCreator` | MVC view factory |
+| JSF resources infrastructure | Pre-registered beans included | Does not add JSF resources automatically |
+| Needs FacesContext listener? | **Yes**, must still be registered on executor | Not used in plain MVC |
+| Handler adapter when using Faces | `JsfFlowHandlerAdapter` | Standard MVC `FlowHandlerAdapter` |
 
-Hai lớp nền là **hai class khác nhau**, không nên xem `AbstractFacesFlowConfiguration` đơn giản là một alias hoặc subclass của `AbstractFlowConfiguration`. Điều quan trọng là chọn **đúng package của builder**; hai builder `FlowBuilderServicesBuilder` có tên giống nhau nhưng mặc định khác nhau.
+The two base classes are **two distinct classes**; do not treat `AbstractFacesFlowConfiguration` merely as an alias or subclass of `AbstractFlowConfiguration`. Choosing the **right builder package** is critical; both `FlowBuilderServicesBuilder` classes share the same name yet have different defaults.
 
-### 3.1. Các builder mà lớp nền cung cấp
+### 3.1. Builders provided by the base class
 
-Javadoc Spring Web Flow 3.0 mô tả những phương thức protected:
+The Spring Web Flow 3.0 Javadoc describes these protected methods:
 
 ```java
-// Phần chữ ký rút gọn để đọc kiến trúc:
+// Abbreviated signatures for architectural reading:
 getFlowExecutorBuilder(FlowDefinitionLocator flowRegistry)
 
 getFlowDefinitionRegistryBuilder()
@@ -94,11 +94,11 @@ getFlowDefinitionRegistryBuilder(
 getFlowBuilderServicesBuilder()
 ```
 
-Builder trả về các đối tượng cấu hình sau khi gọi `build()`. Những phương thức này chỉ tạo **builder**, không tự quét mọi flow hay tự sinh flow definitions mới.
+The builders return configured instances once `build()` is called. These methods only construct **builders**; they do not automatically scan all flows or generate new flow definitions.
 
-### 3.2. Các bean infrastructure được kế thừa
+### 3.2. Inherited infrastructure beans
 
-`AbstractFacesFlowConfiguration` có những `@Bean` factory methods như:
+`AbstractFacesFlowConfiguration` defines `@Bean` factory methods such as:
 
 ```text
 jsrResourceHandlerMapping()
@@ -106,24 +106,24 @@ jsfResourceRequestHandler()
 httpRequestHandlerAdapter()
 ```
 
-Chúng phục vụ JSF resource URL thông qua Spring MVC, trong đó mapping có thể xử lý đường dẫn `/jakarta.faces.resource/**` trên stack Jakarta. Lớp nền không phải `FacesServlet` và không thay thế việc bootstrap JSF runtime.
+They serve JSF resource URLs via Spring MVC, where the mapping can handle paths like `/jakarta.faces.resource/**` on a Jakarta stack. The base class is not `FacesServlet` and does not replace bootstrapping the JSF runtime.
 
-**Không chủ động khai báo lại cùng các bean resource này** trừ khi đã hiểu cấu hình hiện tại và có nhu cầu thay đổi thực sự. Nếu thêm mapping thủ công mà trùng với mapping do lớp nền tạo, request resource có thể đi sai handler hoặc gây lỗi bean name.
+**Do not redeclare these same resource beans yourself** unless you already understand the active configuration and have a real need to customize them. Adding manual mappings that collide with those created by the base class can route resource requests to the wrong handler or cause bean name conflicts.
 
-## 4. Điều kiện trước khi dùng Java configuration
+## 4. Prerequisites before using Java configuration
 
-Cấu hình trong bài minh họa cho **Spring Web Flow 3.0.x**:
+The configurations in this lesson illustrate **Spring Web Flow 3.0.x**:
 
-- Java 17 trở lên, Spring Framework 6 trở lên.
-- Jakarta Faces/JSF **4.0 trở lên**.
-- Servlet container tương thích với các thư viện Spring và Jakarta Faces đã chọn.
-- Thư viện `spring-faces` đồng bộ release với `spring-webflow`; một Jakarta Faces implementation như Mojarra hoặc Apache MyFaces.
-- Spring MVC hiện diện để đưa request qua `DispatcherServlet`.
+- Java 17 or higher, Spring Framework 6 or higher.
+- Jakarta Faces/JSF **4.0 or higher**.
+- Servlet container compatible with the chosen Spring and Jakarta Faces libraries.
+- `spring-faces` on the same release as `spring-webflow`; a Jakarta Faces implementation such as Mojarra or Apache MyFaces.
+- Spring MVC present to route requests through `DispatcherServlet`.
 
-Với Maven, ví dụ nhóm dependency tích hợp:
+With Maven, an example integration dependency group:
 
 ```xml
-<!-- Chọn cùng version cho hai module Web Flow. -->
+<!-- Choose the same version for both Web Flow modules. -->
 <dependency>
     <groupId>org.springframework.webflow</groupId>
     <artifactId>spring-webflow</artifactId>
@@ -136,13 +136,13 @@ Với Maven, ví dụ nhóm dependency tích hợp:
 </dependency>
 ```
 
-Ví dụ version trên theo tài liệu 3.0.2, **không khẳng định đây là release mới nhất**. Trong ứng dụng có BOM/dependency management, giữ một nguồn khai báo version. JSF API/implementation, Servlet API và Bean Validation provider cần chọn theo môi trường triển khai; không nạp song song Mojarra và MyFaces.
+The version above follows the 3.0.2 documentation and **does not claim to be the latest release**. In applications using a BOM/dependency management, keep a single source of truth for versions. JSF API/implementation, Servlet API, and Bean Validation provider must match the deployment environment; do not load Mojarra and MyFaces side by side.
 
-**Dấu hiệu sai dependency:** `ClassNotFoundException`/`NoClassDefFoundError` liên quan `javax.faces` trong ứng dụng `jakarta.faces`; sử dụng code/config mẫu JSF 2.x mà không chuyển package; hoặc thêm `spring-faces` lệch version so với Web Flow.
+**Signs of mismatched dependencies:** `ClassNotFoundException`/`NoClassDefFoundError` referencing `javax.faces` in a `jakarta.faces` app; using JSF 2.x sample code/config without migrating packages; or adding `spring-faces` at a different version from Web Flow.
 
-## 5. Cấu hình Java hoàn chỉnh: registry, services, executor và MVC bridge
+## 5. Complete Java configuration: registry, services, executor, and MVC bridge
 
-Ví dụ cấu hình một flow `registration` có file `/WEB-INF/flows/registration/registration-flow.xml`. Cấu hình dùng `@Bean` để minh họa rõ từng dependency.
+Example configuring a `registration` flow backed by `/WEB-INF/flows/registration/registration-flow.xml`. It uses `@Bean` methods to make every dependency explicit.
 
 ```java
 package com.example.config;
@@ -163,7 +163,7 @@ public class RegistrationFacesFlowConfig
 
     @Bean
     public FlowBuilderServices facesFlowBuilderServices() {
-        // Builder dành cho JSF, mặc định dùng JsfViewFactoryCreator.
+        // JSF-specific builder, defaults to JsfViewFactoryCreator.
         return getFlowBuilderServicesBuilder()
                 .setDevelopmentMode(false)
                 .build();
@@ -171,7 +171,7 @@ public class RegistrationFacesFlowConfig
 
     @Bean
     public FlowDefinitionRegistry flowRegistry() {
-        // ID explicit tránh phụ thuộc quy tắc suy ID từ tên tệp.
+        // Explicit ID avoids relying on filename-derived ID conventions.
         return getFlowDefinitionRegistryBuilder(facesFlowBuilderServices())
                 .addFlowLocation(
                     "/WEB-INF/flows/registration/registration-flow.xml",
@@ -181,7 +181,7 @@ public class RegistrationFacesFlowConfig
 
     @Bean
     public FlowExecutor flowExecutor() {
-        // Listener giữ một FacesContext phù hợp cho mỗi flow request.
+        // Listener maintains an appropriate FacesContext for each flow request.
         return getFlowExecutorBuilder(flowRegistry())
                 .addFlowExecutionListener(
                     new FlowFacesContextLifecycleListener())
@@ -205,34 +205,34 @@ public class RegistrationFacesFlowConfig
 }
 ```
 
-### Vì sao mẫu này hoạt động?
+### Why does this pattern work?
 
-1. `facesFlowBuilderServices()` dùng **builder JSF** từ `AbstractFacesFlowConfiguration`, do đó các view-state có `JsfViewFactoryCreator` phù hợp.
-2. `flowRegistry()` nối đúng services với registry và gắn ID `registration` cho resource XML.
-3. `flowExecutor()` gắn `FlowFacesContextLifecycleListener` để quản lý FacesContext qua request Web Flow.
-4. `flowHandlerMapping()` ánh xạ path tương ứng flow ID tới flow handler.
-5. `jsfFlowHandlerAdapter()` xử lý flow request, sử dụng cơ chế Ajax của JSF thay vì Ajax handler mặc định của Spring JavaScript.
-6. Các bean JSF resource mapping/handler được **kế thừa từ lớp nền**, không cần tạo thêm ở đây.
+1. `facesFlowBuilderServices()` uses the **JSF builder** from `AbstractFacesFlowConfiguration`, so view-states receive the proper `JsfViewFactoryCreator`.
+2. `flowRegistry()` attaches those services to the registry and assigns ID `registration` to the XML resource.
+3. `flowExecutor()` registers `FlowFacesContextLifecycleListener` to manage `FacesContext` across Web Flow requests.
+4. `flowHandlerMapping()` maps paths matching flow IDs to the flow handler.
+5. `jsfFlowHandlerAdapter()` handles flow requests using JSF's Ajax mechanism instead of Spring JavaScript's default Ajax handler.
+6. The JSF resource mapping/handler beans are **inherited from the base class**, so there is no need to declare them again here.
 
-**Giới hạn của ví dụ:** Spring application context còn phải được gắn với một `DispatcherServlet`, và server phải bootstrap `FacesServlet`. Cần cung cấp Facelets template, JSF runtime, service/model bean, dependency và cấu hình security thực tế. Việc cấu hình `@Bean` ở đây không tự cung cấp database, converter hoặc view contents.
+**Scope of this example:** The Spring application context must still be attached to a `DispatcherServlet`, and the server must bootstrap `FacesServlet`. You must supply real Facelets templates, a JSF runtime, service/model beans, dependencies, and security configuration. Defining these `@Bean` methods alone does not provide databases, converters, or view contents.
 
-### 5.1. Vị trí của @Configuration
+### 5.1. Placement of @Configuration
 
-`RegistrationFacesFlowConfig` cần được đăng ký vào **application context của Spring MVC DispatcherServlet**, hoặc một context cha mà DispatcherServlet có thể nhìn thấy các bean tương ứng. Nếu application có root context và nhiều child servlet contexts, tránh tình huống:
+`RegistrationFacesFlowConfig` must be registered in **Spring MVC DispatcherServlet's application context**, or a parent context visible to `DispatcherServlet`. If the application has a root context and multiple child servlet contexts, avoid scenarios such as:
 
-- Registry ở root context nhưng handler mapping ở một child context không nhìn thấy nó.
-- `JsfFlowHandlerAdapter` được tạo ở một context khác, không được Spring MVC phát hiện.
-- Có hai `FlowExecutor` với cùng hoặc tương tự bean name, và URL sử dụng nhầm executor.
+- The registry lives in the root context while the handler mapping lives in a child context that cannot see it.
+- `JsfFlowHandlerAdapter` is created in another context and is not discovered by Spring MVC.
+- Two `FlowExecutor` beans exist with the same or similar names, and URLs hit the wrong executor.
 
-Trong mô hình ví dụ, đặt các bean flow và MVC bridge ở cùng WebApplicationContext của DispatcherServlet là cách dễ hiểu nhất.
+In the sample layout, placing flow beans and the MVC bridge in `DispatcherServlet`'s own `WebApplicationContext` is the clearest approach.
 
-### 5.2. Tại sao không gọi thêm FlowHandlerAdapter thông thường?
+### 5.2. Why not register a regular FlowHandlerAdapter as well?
 
-`JsfFlowHandlerAdapter` **kế thừa** `FlowHandlerAdapter` nhưng thay Ajax handler mặc định bằng `JsfAjaxHandler`. Nếu tự đăng ký thêm một `FlowHandlerAdapter` cho cùng flow mà không hiểu thứ tự adapter, JSF partial response/redirect có thể sai. Hãy chọn một adapter chuyên dùng cho flow JSF và kiểm thử HTTP.
+`JsfFlowHandlerAdapter` **extends** `FlowHandlerAdapter` while replacing the default Ajax handler with `JsfAjaxHandler`. If you also register a regular `FlowHandlerAdapter` for the same flows without understanding adapter ordering, JSF partial responses/redirects can break. Choose one adapter dedicated to JSF flows and verify via HTTP tests.
 
-## 6. Đăng ký nhiều flow: ID tường minh hay location pattern?
+## 6. Registering multiple flows: explicit IDs or location patterns?
 
-Nếu có nhiều wizard, có thể thêm từng resource:
+When you have multiple wizards, you can add each resource individually:
 
 ```java
 @Bean
@@ -248,7 +248,7 @@ public FlowDefinitionRegistry flowRegistry() {
 }
 ```
 
-Hoặc dùng pattern theo ví dụ hướng dẫn:
+Or use a pattern as shown in the reference guide:
 
 ```java
 @Bean
@@ -260,18 +260,18 @@ public FlowDefinitionRegistry flowRegistry() {
 }
 ```
 
-**Khác biệt quan trọng:** Với `base-path`, ID có thể được suy từ **các đoạn đường dẫn tương đối** của resource, không phải luôn từ tên file. Một file `/WEB-INF/flows/registration/registration-flow.xml` trong mẫu pattern có thể nhận ID phản ánh đường dẫn dưới `/WEB-INF`. Đừng mặc nhiên cho rằng tên flow trong HTTP sẽ là `registration`.
+**Important difference:** With `base-path`, the ID can be derived from the **relative path segments** of the resource, not always the file name. A file `/WEB-INF/flows/registration/registration-flow.xml` in a pattern setup may receive an ID reflecting the path under `/WEB-INF`. Do not automatically assume the HTTP flow name will be `registration`.
 
-Nếu HTTP URL phải ổn định như `/spring/registration`, thường nên **đăng ký ID tường minh** và viết test xác nhận `registry.containsFlowDefinition("registration")`.
+If HTTP URLs must stay stable like `/spring/registration`, it is usually better to **register explicit IDs** and write tests asserting `registry.containsFlowDefinition("registration")`.
 
-## 7. Java Servlet bootstrap: không phải mọi thứ do @Configuration xử lý
+## 7. Java Servlet bootstrap: @Configuration does not handle everything
 
-Dù dùng `AbstractFacesFlowConfiguration`, ứng dụng vẫn cần hai servlet đảm nhiệm trách nhiệm khác nhau:
+Even when using `AbstractFacesFlowConfiguration`, the application still needs two servlets with distinct roles:
 
-- **`DispatcherServlet`** nhận các flow URLs, ví dụ `/spring/registration`.
-- **`FacesServlet`** được đăng ký để Jakarta Faces implementation khởi tạo. Trong tích hợp Spring Web Flow, flow requests thông thường **không đi trực tiếp qua FacesServlet**.
+- **`DispatcherServlet`** receives flow URLs, such as `/spring/registration`.
+- **`FacesServlet`** is registered so the Jakarta Faces implementation initializes. In Spring Web Flow integration, flow requests normally **do not go directly through FacesServlet**.
 
-Một cách Java-only cho ứng dụng Servlet/WAR là dùng `WebApplicationInitializer`:
+A Java-only approach for Servlet/WAR applications uses `WebApplicationInitializer`:
 
 ```java
 package com.example.config;
@@ -295,8 +295,8 @@ public class RegistrationWebInitializer
         AnnotationConfigWebApplicationContext webContext =
                 new AnnotationConfigWebApplicationContext();
 
-        // WebMvcAppConfig là @Configuration riêng của ứng dụng,
-        // chứa @EnableWebMvc và các bean MVC cần thiết.
+        // WebMvcAppConfig is the app's own @Configuration,
+        // containing @EnableWebMvc and required MVC beans.
         webContext.register(
                 WebMvcAppConfig.class,
                 RegistrationFacesFlowConfig.class);
@@ -319,9 +319,9 @@ public class RegistrationWebInitializer
 }
 ```
 
-Ở ví dụ này, `WebMvcAppConfig` là lớp `@Configuration` mà dự án phải định nghĩa. Nó cấu hình Spring MVC và các thành phần bổ sung cho ứng dụng; class này không phải API của Spring Web Flow.
+In this example, `WebMvcAppConfig` is a `@Configuration` class that the project must define. It configures Spring MVC and additional application components; this class is not part of the Spring Web Flow API.
 
-Một bản tối thiểu có thể gồm:
+A minimal version could be:
 
 ```java
 package com.example.config;
@@ -332,16 +332,16 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 @Configuration
 @EnableWebMvc
 public class WebMvcAppConfig {
-    // Đăng ký thêm những MVC beans cần thiết của ứng dụng.
+    // Register any additional MVC beans needed by the application.
 }
 ```
 
-**Lưu ý về bootstrap:** Java config này chỉ là một cách cài đặt thay cho `web.xml`. Trong Spring Boot hoặc ứng dụng đã có `DispatcherServlet` do framework quản lý, **không thêm servlet thứ hai** chỉ vì thấy ví dụ. Hãy kết hợp các bean Web Flow vào context/servlet setup đang có, đồng thời đảm bảo Jakarta Faces vẫn được khởi tạo đúng cách.
+**Bootstrap note:** This Java config is simply an alternative to `web.xml`. In Spring Boot or an app that already has a framework-managed `DispatcherServlet`, **do not add a second servlet** just because you saw an example. Integrate Web Flow beans into the existing context/servlet setup while ensuring Jakarta Faces still initializes properly.
 
-### 7.1. web.xml tương đương nếu không dùng WebApplicationInitializer
+### 7.1. Equivalent web.xml if not using WebApplicationInitializer
 
 ```xml
-<!-- Các đoạn này phải đặt trong web-app hợp lệ của ứng dụng. -->
+<!-- These snippets must be placed inside a valid web-app descriptor. -->
 <servlet>
     <servlet-name>spring</servlet-name>
     <servlet-class>
@@ -354,7 +354,7 @@ public class WebMvcAppConfig {
     <url-pattern>/spring/*</url-pattern>
 </servlet-mapping>
 
-<!-- Bootstrap Faces implementation; không dùng làm flow endpoint. -->
+<!-- Bootstraps the Faces implementation; not used as a flow endpoint. -->
 <servlet>
     <servlet-name>Faces Servlet</servlet-name>
     <servlet-class>jakarta.faces.webapp.FacesServlet</servlet-class>
@@ -366,11 +366,11 @@ public class WebMvcAppConfig {
 </servlet-mapping>
 ```
 
-Nếu dùng `web.xml`, cần đảm bảo context configuration của `DispatcherServlet` thực sự import `RegistrationFacesFlowConfig`; `@Configuration` trong classpath mà không được scan/import thì **không tạo bean**.
+If using `web.xml`, ensure `DispatcherServlet`'s context configuration actually imports `RegistrationFacesFlowConfig`; a `@Configuration` class on the classpath that is neither scanned nor imported **creates no beans**.
 
-## 8. Flow XML mà Java config sẽ dựng và thực thi
+## 8. Flow XML that the Java config builds and executes
 
-Cấu hình `flowRegistry()` ở trên đăng ký:
+The `flowRegistry()` configuration above registers:
 
 ```text
 WEB-INF/
@@ -381,7 +381,7 @@ WEB-INF/
         └── review.xhtml
 ```
 
-Tệp `registration-flow.xml`:
+`registration-flow.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -409,16 +409,16 @@ Tệp `registration-flow.xml`:
 </flow>
 ```
 
-Ở đây `RegistrationDraft` là JavaBean có constructor không tham số, getter/setter phù hợp, các thuộc tính `fullName` và `email`. Cần chú ý:
+Here `RegistrationDraft` is a JavaBean with a no-arg constructor, appropriate getters/setters, and `fullName` and `email` properties. Note:
 
-- Không bắt buộc `model="registration"` trên `view-state` trong ví dụ sử dụng **JSF component binding** vì Faces tự bind thông qua EL.
-- `<var name="registration">` tạo dữ liệu của từng flow execution; không dùng Spring singleton chứa thông tin mỗi người dùng.
-- `action="next"` của JSF button sẽ tạo outcome/event để Web Flow khớp với `transition on="next"`.
-- `submitted` và `cancelled` là `end-state`; nếu cần ghi dữ liệu, phải gọi service trong action/transition thích hợp **trước khi kết thúc**.
+- `model="registration"` on `view-state` is not required in examples using **JSF component binding** because Faces binds automatically via EL.
+- `<var name="registration">` creates data scoped to each flow execution; do not use a Spring singleton to hold per-user data.
+- `action="next"` on a JSF button emits an outcome/event that Web Flow matches with `transition on="next"`.
+- `submitted` and `cancelled` are `end-state`s; if data needs to be persisted, invoke the service in an appropriate action/transition **before ending**.
 
-Bài tập mở rộng: thay `review` → `submitted` bằng `review` → `saveRegistration`, trong đó `action-state` gọi `registrationService.save(registration)` và xử lý outcome. Khi service có side effect, phải bổ sung transaction, authorization và idempotency.
+Extension exercise: replace `review` → `submitted` with `review` → `saveRegistration`, where an `action-state` invokes `registrationService.save(registration)` and handles outcomes. When a service has side effects, add transactions, authorization, and idempotency.
 
-## 9. Facelets postback và transition
+## 9. Facelets postback and transitions
 
 `enterDetails.xhtml`:
 
@@ -427,17 +427,17 @@ Bài tập mở rộng: thay `review` → `submitted` bằng `review` → `saveR
 <html xmlns="http://www.w3.org/1999/xhtml"
       xmlns:h="jakarta.faces.html">
 <h:head>
-    <title>Nhập thông tin đăng ký</title>
+    <title>Enter Registration Information</title>
 </h:head>
 <h:body>
     <h:form id="registrationForm">
         <h:messages id="messages" globalOnly="false" />
 
-        <h:outputLabel for="fullName" value="Họ tên" />
+        <h:outputLabel for="fullName" value="Full name" />
         <h:inputText id="fullName"
                      value="#{registration.fullName}"
                      required="true"
-                     requiredMessage="Cần nhập họ tên" />
+                     requiredMessage="Full name is required" />
         <h:message for="fullName" />
 
         <h:outputLabel for="email" value="Email" />
@@ -446,8 +446,8 @@ Bài tập mở rộng: thay `review` → `submitted` bằng `review` → `saveR
                      required="true" />
         <h:message for="email" />
 
-        <h:commandButton value="Tiếp tục" action="next" />
-        <h:commandButton value="Hủy"
+        <h:commandButton value="Continue" action="next" />
+        <h:commandButton value="Cancel"
                          action="cancel" immediate="true" />
     </h:form>
 </h:body>
@@ -461,7 +461,7 @@ Bài tập mở rộng: thay `review` → `submitted` bằng `review` → `saveR
 <html xmlns="http://www.w3.org/1999/xhtml"
       xmlns:h="jakarta.faces.html">
 <h:head>
-    <title>Xác nhận thông tin</title>
+    <title>Confirm Information</title>
 </h:head>
 <h:body>
     <h:form id="reviewForm">
@@ -471,50 +471,50 @@ Bài tập mở rộng: thay `review` → `submitted` bằng `review` → `saveR
         <h:outputText value=" – " />
         <h:outputText value="#{registration.email}" />
 
-        <h:commandButton value="Quay lại" action="back" />
-        <h:commandButton value="Gửi đăng ký" action="confirm" />
+        <h:commandButton value="Back" action="back" />
+        <h:commandButton value="Submit Registration" action="confirm" />
     </h:form>
 </h:body>
 </html>
 ```
 
-### Điều gì xảy ra khi người dùng bấm Tiếp tục?
+### What happens when the user clicks Continue?
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant MVC as DispatcherServlet
     participant A as JsfFlowHandlerAdapter
     participant F as FlowExecutor
     participant JSF as Jakarta Faces lifecycle
 
-    U->>B: Điền form và bấm Tiếp tục
-    B->>MVC: POST form của execution
-    MVC->>A: FlowHandler tương ứng registration
+    U->>B: Fill form and click Continue
+    B->>MVC: POST form for execution
+    MVC->>A: FlowHandler for registration
     A->>F: resume execution
     F->>JSF: Restore view / process component values
     JSF->>JSF: Conversion + validation + update model
-    alt Validation lỗi
-        JSF-->>B: Render lại enterDetails.xhtml + messages
-    else Hợp lệ
+    alt Validation fails
+        JSF-->>B: Re-render enterDetails.xhtml + messages
+    else Valid
         JSF-->>F: Action outcome "next"
         F->>F: Transition enterDetails → review
-        F-->>B: Render hoặc redirect đến review.xhtml
+        F-->>B: Render or redirect to review.xhtml
     end
 ```
 
-Nội bộ việc render có thể liên quan `JsfViewFactory`, `JsfView`, `FlowFacesContext` và POST–Redirect–GET. Sơ đồ biểu diễn logic chính, không thay thế việc kiểm tra trace request cụ thể.
+Internally, rendering may involve `JsfViewFactory`, `JsfView`, `FlowFacesContext`, and POST–Redirect–GET. The diagram illustrates the main logic, not a substitute for tracing specific requests.
 
-### Điểm dễ nhầm về binding/validation
+### Common confusion about binding/validation
 
-Trong view JSF, `h:inputText`/`h:commandButton` sử dụng **Jakarta Faces component lifecycle**. Khi giá trị không hợp lệ, action outcome có thể không được phát; Web Flow vẫn ở cùng view-state và thông báo lỗi hiện qua `h:message` hoặc `h:messages`.
+In a JSF view, `h:inputText`/`h:commandButton` use the **Jakarta Faces component lifecycle**. When values are invalid, the action outcome may not fire; Web Flow stays on the same view-state and error messages display via `h:message` or `h:messages`.
 
-Nếu muốn validation nghiệp vụ xuyên nhiều trường hoặc dùng Bean Validation, hãy cấu hình provider và cách báo lỗi phù hợp. Không cho rằng chỉ đặt `setValidator(...)` trên Web Flow builder là tự kích hoạt tất cả constraint trong mọi JSF component; cần test lifecycle thật.
+If you want cross-field business validation or Bean Validation, configure the appropriate provider and error reporting mechanism. Do not assume that merely calling `setValidator(...)` on the Web Flow builder automatically enforces every constraint on all JSF components; test the actual lifecycle.
 
-## 10. XML namespace tương đương với Java config
+## 10. XML namespace equivalent to Java config
 
-Để hiểu rõ các bean Java ở mục 5, đối chiếu chúng với cấu hình XML Spring Faces:
+To understand the Java beans in Section 5, compare them with Spring Faces XML configuration:
 
 ```xml
 <webflow:flow-registry
@@ -549,7 +549,7 @@ Nếu muốn validation nghiệp vụ xuyên nhiều trường hoặc dùng Bean
 <faces:resources />
 ```
 
-Đoạn XML trên là **nội dung đặt bên trong `<beans>`** đã khai báo namespace `beans`, `webflow`, `faces` và `xsi:schemaLocation`. Khi dùng Java config từ lớp nền, `faces:resources` tương ứng với **các resource handler beans đã đăng ký sẵn**, nên không cần cấu hình thêm XML chỉ để lặp lại phần đó.
+The XML above is **content placed inside `<beans>`** with the `beans`, `webflow`, `faces`, and `xsi:schemaLocation` declarations already present. When using Java config extending the base class, `faces:resources` corresponds to **pre-registered resource handler beans**, so you do not need extra XML just to duplicate that part.
 
 | XML | Java |
 | --- | --- |
@@ -560,15 +560,15 @@ Nếu muốn validation nghiệp vụ xuyên nhiều trường hoặc dùng Bean
 | `<webflow:listener ref="...">` | `addFlowExecutionListener(new FlowFacesContextLifecycleListener())` |
 | Bean `FlowHandlerMapping` | `@Bean FlowHandlerMapping` |
 | Bean `JsfFlowHandlerAdapter` | `@Bean JsfFlowHandlerAdapter` |
-| `<faces:resources />` | Resource mapping/handler từ `AbstractFacesFlowConfiguration` |
+| `<faces:resources />` | Resource mappings/handlers from `AbstractFacesFlowConfiguration` |
 
-**Đừng trộn cả hai kiểu chỉ vì “bổ sung chắc chắn hơn”.** Nếu khai báo XML và Java cùng một bean ID, có thể tạo bean trùng hoặc vô tình sử dụng hai registries/executors khác nhau.
+**Do not mix both styles just "to be extra sure".** Declaring both XML and Java beans with the same ID can cause duplicate beans or accidentally create two different registries/executors.
 
-## 11. Tùy chỉnh FlowBuilderServices cho JSF
+## 11. Customizing FlowBuilderServices for JSF
 
-Một nhu cầu thực tế là bật development mode, cấu hình validator, conversion service hoặc hỗ trợ legacy JSF managed beans.
+A practical requirement is enabling development mode, configuring a validator, a conversion service, or supporting legacy JSF managed beans.
 
-Mẫu Java:
+Java template:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -589,71 +589,71 @@ public FlowBuilderServices facesFlowBuilderServices() {
 }
 ```
 
-Đây là **mẫu thay thế** cho factory method cùng tên ở mục 5, không phải code bổ sung nguyên xi cùng một `@Bean` trùng ID. `LocalValidatorFactoryBean` cần Bean Validation provider thực sự phù hợp với Jakarta stack.
+This is a **replacement** for the same-named factory method in Section 5, not extra code to paste alongside a duplicate `@Bean` ID. `LocalValidatorFactoryBean` requires a Bean Validation provider compatible with the Jakarta stack.
 
-### 11.1. Phương thức cấu hình đáng chú ý
+### 11.1. Notable configuration methods
 
-`org.springframework.faces.config.FlowBuilderServicesBuilder` cung cấp những lựa chọn như:
+`org.springframework.faces.config.FlowBuilderServicesBuilder` provides options such as:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 | --- | --- |
-| `setConversionService(...)` | Chọn conversion service của Web Flow/Spring Binding |
-| `setExpressionParser(...)` | Chọn cách xử lý các biểu thức trong flow |
-| `setViewFactoryCreator(...)` | Thay đổi cách tạo JSF view factory |
-| `setValidator(...)` | Validator cho model ở view-state theo cơ chế Web Flow |
-| `setValidationHintResolver(...)` | Diễn giải validation hints/groups |
-| `setEnableManagedBeans(...)` | Bật cơ chế phân giải legacy JSF managed beans nếu cần |
-| `setDevelopmentMode(...)` | Theo dõi thay đổi flow definitions trong môi trường phát triển |
+| `setConversionService(...)` | Selects the Web Flow/Spring Binding conversion service |
+| `setExpressionParser(...)` | Selects how expressions in flows are parsed |
+| `setViewFactoryCreator(...)` | Changes how the JSF view factory is created |
+| `setValidator(...)` | Model validator at view-states per Web Flow's mechanism |
+| `setValidationHintResolver(...)` | Resolves validation hints/groups |
+| `setEnableManagedBeans(...)` | Enables resolution of legacy JSF managed beans if needed |
+| `setDevelopmentMode(...)` | Watches flow definitions for changes during development |
 
-Trong builder **JSF**, mặc định view factory creator là `JsfViewFactoryCreator`. Nếu bạn tự truyền một MVC view factory creator vào `setViewFactoryCreator(...)`, các `view-state` có thể không render đúng Facelets. Khi tùy chỉnh, luôn xác minh rằng những defaults có ý nghĩa đối với JSF vẫn được giữ.
+In the **JSF** builder, the default view factory creator is `JsfViewFactoryCreator`. If you explicitly pass an MVC view factory creator to `setViewFactoryCreator(...)`, `view-state`s may fail to render Facelets properly. When customizing, always verify that JSF-specific defaults remain intact.
 
-### 11.2. Conversion và validation có hai tầng
+### 11.2. Conversion and validation exist on two layers
 
-JSF cung cấp conversion/validation tại cấp **UI component**. Web Flow còn có conversion/validation cho data binding, action và flow model. Hai tầng phối hợp nhưng không đồng nhất:
+JSF provides conversion/validation at the **UI component** level. Web Flow also provides conversion/validation for data binding, actions, and flow models. The two layers cooperate yet are not identical:
 
-- `h:inputText` nhận chuỗi từ form, convert và validate theo Jakarta Faces.
-- `f:validateBean` có thể kích hoạt Bean Validation theo runtime Faces/provider.
-- Web Flow builder có `setValidator(...)` cho những nơi Web Flow yêu cầu model validator.
-- Service nghiệp vụ luôn phải kiểm tra authorization, consistency và invariant trước khi ghi dữ liệu.
+- `h:inputText` receives form strings, converts, and validates via Jakarta Faces.
+- `f:validateBean` can trigger Bean Validation per the Faces runtime/provider.
+- Web Flow's builder has `setValidator(...)` where Web Flow requires a model validator.
+- Business services must always check authorization, consistency, and invariants before writing data.
 
-Nếu UI không validate, hãy xác định đang lỗi ở **component lifecycle** hay **flow model validation** trước khi sửa builder.
+If the UI fails to validate, determine whether the bug is in the **component lifecycle** or **flow model validation** before altering the builder.
 
-### 11.3. EnableManagedBeans không phải một cờ nên bật vô điều kiện
+### 11.3. EnableManagedBeans is not a flag to enable unconditionally
 
-`setEnableManagedBeans(true)` giúp cấu hình parser hỗ trợ tìm JSF-managed beans cũ. Trên stack Jakarta Faces hiện đại, nên ưu tiên mô hình biến Web Flow, Spring-managed services và cơ chế dependency injection phù hợp; không bật tùy chọn chỉ vì thấy từ “managed bean”.
+`setEnableManagedBeans(true)` configures the parser to look up legacy JSF-managed beans. On modern Jakarta Faces stacks, prefer Web Flow variables, Spring-managed services, and proper dependency injection; do not turn on the flag just because you see the phrase "managed bean".
 
-Cần phân biệt `@Named`/CDI beans với legacy JSF managed-bean facility và xem phiên bản Jakarta Faces thực tế hỗ trợ cơ chế nào.
+Distinguish `@Named`/CDI beans from the legacy JSF managed-bean facility and check which mechanisms your Jakarta Faces version supports.
 
 ### 11.4. Development mode
 
-`setDevelopmentMode(true)` hỗ trợ việc kiểm tra thay đổi resource của flow trong lúc phát triển. Không nên mặc định dùng cho production; mode này không phải giải pháp giữ execution sau session timeout hoặc tự migrate snapshot cũ sang definition mới.
+`setDevelopmentMode(true)` helps detect changes to flow resources during development. Do not use it by default in production; this mode is not a solution for keeping executions across session timeouts or migrating old snapshots to new definitions automatically.
 
-## 12. JSF resource mapping: tại sao tự động nhưng vẫn có thể lỗi?
+## 12. JSF resource mapping: why is it automatic yet still prone to failure?
 
-Theo Javadoc `AbstractFacesFlowConfiguration`, lớp nền đăng ký:
+Per the `AbstractFacesFlowConfiguration` Javadoc, the base class registers:
 
-- `JsfResourceRequestHandler`: chuyển yêu cầu resource tới Jakarta Faces `ResourceHandler`.
-- `SimpleUrlHandlerMapping` cho các URL resource, ví dụ `/jakarta.faces.resource/**`.
-- `HttpRequestHandlerAdapter` để Spring MVC thực thi những resource handler tương ứng.
+- `JsfResourceRequestHandler`: forwards resource requests to Jakarta Faces `ResourceHandler`.
+- `SimpleUrlHandlerMapping` for resource URLs, such as `/jakarta.faces.resource/**`.
+- `HttpRequestHandlerAdapter` so Spring MVC executes those resource handlers.
 
-Như vậy, trong ví dụ Java config **không cần** thêm bean `JsfResourceRequestHandler` lần nữa.
+Therefore, in Java config you **do not** need to add another `JsfResourceRequestHandler` bean.
 
-Nhưng resource vẫn có thể lỗi nếu:
+However, resources can still fail if:
 
-1. `@Configuration` không được import/scan trong context của DispatcherServlet.
-2. `DispatcherServlet` không nhận resource URL mà JSF sinh ra vì servlet mapping không phù hợp.
-3. JSF implementation chưa bootstrap hoặc thư viện component thiếu artifact.
-4. URL có context path, servlet path hoặc reverse proxy prefix không đúng.
-5. Các handler mappings của ứng dụng có thứ tự xung đột với mapping resource.
-6. Static resource bị Spring Security hoặc proxy chặn theo cấu hình.
+1. The `@Configuration` class is not imported/scanned into `DispatcherServlet`'s context.
+2. `DispatcherServlet` does not receive the resource URLs generated by JSF due to an incompatible servlet mapping.
+3. The JSF implementation failed to bootstrap or the component library artifact is missing.
+4. URLs have an incorrect context path, servlet path, or reverse proxy prefix.
+5. Application handler mappings have ordering conflicts with resource mappings.
+6. Static resources are blocked by Spring Security or a proxy configuration.
 
-Ví dụ một trang hiển thị HTML và các nút JSF nhưng mất CSS/JavaScript: nhìn tab **Network** để thấy resource URL được sinh và HTTP status; không vội sửa flow state machine khi thực chất là lỗi tuyến resource.
+For example, if a page renders HTML and JSF buttons yet lacks CSS/JavaScript: inspect the **Network** tab to see the generated resource URLs and HTTP status codes; do not jump to editing the flow state machine when the issue is actually resource routing.
 
-## 13. Vì sao JSF Ajax cần JsfFlowHandlerAdapter?
+## 13. Why does JSF Ajax need JsfFlowHandlerAdapter?
 
-`JsfFlowHandlerAdapter` là biến thể của `FlowHandlerAdapter`, tự dùng `JsfAjaxHandler` thay cho Ajax handler mặc định của Spring JavaScript. Nó giúp nhận diện request Ajax của Faces và trả redirect/partial response theo giao thức phù hợp.
+`JsfFlowHandlerAdapter` is a variant of `FlowHandlerAdapter` that uses `JsfAjaxHandler` instead of Spring JavaScript's default Ajax handler. It recognizes Faces Ajax requests and returns redirects/partial responses in the expected protocol.
 
-Ví dụ Facelets:
+Facelets example:
 
 ```xml
 <h:form xmlns:h="jakarta.faces.html"
@@ -667,13 +667,13 @@ Ví dụ Facelets:
         <h:outputText value="#{searchCriteria.summary}" />
     </h:panelGroup>
 
-    <h:commandButton value="Tìm kiếm" action="search">
+    <h:commandButton value="Search" action="search">
         <f:ajax execute="@form" render="results" />
     </h:commandButton>
 </h:form>
 ```
 
-Flow có thể xử lý event `search` ngay trong `view-state` rồi render fragment:
+The flow can handle the `search` event directly inside `view-state` and render the fragment:
 
 ```xml
 <view-state id="searchProducts" view="searchProducts.xhtml">
@@ -684,13 +684,13 @@ Flow có thể xử lý event `search` ngay trong `view-state` rồi render frag
 </view-state>
 ```
 
-Ví dụ giả định `searchCriteria` đã được khai báo và `searchService` là Spring bean. ID fragment thực tế phải khớp **JSF client ID** của component theo naming container. Một số thư viện UI có quy ước Ajax/component IDs riêng; cần kiểm tra HTML render và network response thật.
+The example assumes `searchCriteria` is declared and `searchService` is a Spring bean. Actual fragment IDs must match the component's **JSF client ID** inside its naming container. Some UI libraries have their own Ajax/component ID conventions; inspect rendered HTML and real network responses.
 
-**Không gọi side-effect quan trọng trong `on-render`** chỉ vì Ajax muốn cập nhật view: render có thể lặp lại khi Refresh hoặc qua request khác. Với action có side-effect, dùng operation idempotency ở service.
+**Do not invoke critical side effects inside `on-render`** just because Ajax refreshes a view: rendering can repeat on page Refresh or subsequent requests. For actions with side effects, use idempotent service operations.
 
-## 14. Scope, model và session của flow Faces
+## 14. Scopes, models, and sessions in Faces flows
 
-`spring-faces` cho phép EL của Facelets tìm các flow variables:
+`spring-faces` allows Facelets EL to resolve flow variables:
 
 ```xml
 <var name="registration"
@@ -701,17 +701,17 @@ Ví dụ giả định `searchCriteria` đã được khai báo và `searchServi
 <h:inputText value="#{registration.fullName}" />
 ```
 
-| Scope Web Flow | Vòng đời | Ví dụ |
+| Web Flow Scope | Lifecycle | Example |
 | --- | --- | --- |
-| `requestScope` | Trong request hiện tại | Tính toán tạm |
-| `viewScope` | Khi đang ở một view-state | Trạng thái lựa chọn, dữ liệu hiển thị của view |
-| `flashScope` | Dữ liệu ngắn hạn qua lần render/transition | Thông báo thao tác |
-| `flowScope` | Trong flow hiện tại | Bản nháp đăng ký qua nhiều bước |
-| `conversationScope` | Trong conversation gồm flow và subflow | Context dùng chung giữa quy trình con |
+| `requestScope` | Current request | Temporary calculations |
+| `viewScope` | While in a single view-state | Selection state, view display data |
+| `flashScope` | Short-lived data across render/transition | Operation notifications |
+| `flowScope` | Within the current flow | Registration draft across multiple steps |
+| `conversationScope` | Within a conversation spanning flow and subflows | Context shared across sub-processes |
 
-Các biến trong `flowScope`, `viewScope` hoặc `conversationScope` có thể tham gia serialization/snapshot của execution repository. Vì vậy, không giữ trực tiếp connection, stream, entity manager hay object graph quá lớn. Nếu người dùng cần lưu bản nháp sau khi session hết hạn, dùng persistence nghiệp vụ, không dựa vào scope của Web Flow.
+Variables in `flowScope`, `viewScope`, or `conversationScope` may participate in execution repository serialization/snapshots. Therefore, do not store connections, streams, entity managers, or overly large object graphs directly inside them. If users need drafts preserved past session expiration, use business persistence rather than relying on Web Flow scopes.
 
-### Spring-managed bean scope flow là một phương án khác
+### Spring-managed flow-scoped beans as an alternative
 
 ```xml
 <bean id="registration"
@@ -719,37 +719,37 @@ Các biến trong `flowScope`, `viewScope` hoặc `conversationScope` có thể 
       scope="flow" />
 ```
 
-Đây là cách khai báo bean thuộc flow scope trong Spring XML, **thay thế** cho `<var>` trong tình huống cần Spring bean lifecycle/AOP. Khi dùng Java bean definitions, hãy chắc rằng scope `flow` được Web Flow đăng ký và bean không được inject trực tiếp vào singleton tại startup mà thiếu proxy/lookup thích hợp.
+This declares a flow-scoped bean in Spring XML as an **alternative** to `<var>` when Spring bean lifecycle or AOP is needed. When using Java bean definitions, verify that the `flow` scope is registered by Web Flow and that the bean is not injected directly into a singleton at startup without an appropriate proxy/lookup.
 
-Không định nghĩa đồng thời hai biến cùng tên `registration` ở hai hệ quản lý mà không kiểm tra EL resolution; dễ tạo ra object form khác nhau khi người dùng chuyển state.
+Do not define two variables with the same name `registration` across both systems without checking EL resolution; doing so can easily produce different form objects when the user changes states.
 
-## 15. Redirect, execution key và lỗi cần xử lý
+## 15. Redirects, execution keys, and errors to handle
 
-### 15.1. Execution key và JSF view state là hai khái niệm
+### 15.1. Execution key and JSF view state are two distinct concepts
 
-- **FlowExecutionKey** định danh một lần chạy/snapshot mà `FlowExecutionRepository` lưu.
-- **JSF view state** lưu thông tin liên quan cây component và lifecycle của Faces.
-- **HTTP session** là container state có thời gian sống và security context riêng.
+- **FlowExecutionKey** identifies a run/snapshot stored by `FlowExecutionRepository`.
+- **JSF view state** stores component tree and Faces lifecycle state.
+- **HTTP session** is container state with its own lifetime and security context.
 
-`FlowViewHandler` hỗ trợ đưa URL execution hiện hành vào `h:form` để postback được Spring Web Flow xử lý. Khi session hết hạn, key cũ có thể không resume được dù browser vẫn hiển thị HTML form.
+`FlowViewHandler` helps embed the active execution URL in `h:form` so postbacks are handled by Spring Web Flow. When a session expires, an old key cannot resume even though the browser still displays the HTML form.
 
-### 15.2. POST–Redirect–GET và validation failure
+### 15.2. POST–Redirect–GET and validation failure
 
-Web Flow thường áp dụng POST–Redirect–GET giữa các view-state, và tùy cấu hình có thể redirect dù vẫn trong cùng view-state sau validation failure. Điều này làm cho JSF render/restore view qua redirect cần được phối hợp với `FlowFacesContext`.
+Web Flow typically applies POST–Redirect–GET between view-states, and depending on configuration may redirect even while staying in the same view-state after a validation failure. This requires JSF view rendering/restoration across redirects to be coordinated with `FlowFacesContext`.
 
-Nếu một JSF implementation gặp vấn đề khi redirect trong cùng state, có thể cân nhắc cấu hình `redirect-in-same-state=false` ở executor. Nhưng đó là điều chỉnh **có mục tiêu**, không phải cài đặt mặc định cho mọi dự án: tắt PRG có thể làm Refresh phát lại POST.
+If a JSF implementation has trouble with redirects within the same state, you may consider `redirect-in-same-state=false` on the executor. However, that is a **targeted adjustment**, not a universal default: disabling PRG can cause browser Refresh to resubmit a POST.
 
-### 15.3. Chiến lược phục hồi
+### 15.3. Recovery strategies
 
-Khi không tìm được execution key, có thể cần hiển thị thông báo phiên hết hạn và cung cấp cách bắt đầu lại. Nếu action nghiệp vụ đã thành công mà response bị mất, không nên tự động launch flow mới rồi gọi lại `confirm`; thay vào đó kiểm tra kết quả nghiệp vụ qua ID/operation key bền vững.
+When an execution key cannot be found, display a session-expired message and offer a way to restart. If a business action already succeeded while the response was lost, do not automatically launch a new flow and re-invoke `confirm`; instead check the business outcome via a persistent ID/operation key.
 
-Với flow đặt hàng/thanh toán, cần idempotency và transaction ở service. `FlowExecutor`, `JsfFlowHandlerAdapter` và JSF component validation không thay thế những lớp bảo vệ này.
+For ordering/payment flows, enforce idempotency and transactions in the service layer. `FlowExecutor`, `JsfFlowHandlerAdapter`, and JSF component validation do not replace those safeguards.
 
-## 16. Kiểm thử cấu hình Java và hành vi JSF
+## 16. Testing Java configuration and JSF behavior
 
-### 16.1. Test bean wiring và registry
+### 16.1. Testing bean wiring and registry
 
-Ví dụ một test Spring context có web environment đã nạp `RegistrationFacesFlowConfig`:
+Example Spring test with a web environment loading `RegistrationFacesFlowConfig`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -783,96 +783,96 @@ class RegistrationFlowWiringTest {
 }
 ```
 
-Test này yêu cầu `/WEB-INF/flows/...` thật sự có thể được load trong test `WebApplicationContext` và JSF dependencies tương thích. Nó chỉ chứng minh bean/definition được nối đúng, **chưa** chứng minh FacesServlet bootstrap hoặc Facelets lifecycle render đúng trong một Servlet container thực tế.
+This test requires `/WEB-INF/flows/...` to be loadable in the test `WebApplicationContext` and compatible JSF dependencies. It only proves beans and definitions are wired properly; it **does not** prove `FacesServlet` bootstrapping or Facelets lifecycle rendering in a real Servlet container.
 
-### 16.2. Test resource beans
+### 16.2. Testing resource beans
 
-Nếu muốn kiểm tra resource infrastructure từ `AbstractFacesFlowConfiguration`, có thể assert rằng Spring context có bean kiểu `JsfResourceRequestHandler` và `HttpRequestHandlerAdapter`. Không được đánh đồng điều đó với việc một resource URL nhất định trả HTTP 200: vẫn phải test servlet mapping và JSF ResourceHandler thật.
+To verify the resource infrastructure from `AbstractFacesFlowConfiguration`, you can assert that the Spring context contains `JsfResourceRequestHandler` and `HttpRequestHandlerAdapter` beans. Do not equate that with a given resource URL returning HTTP 200: you must still test servlet mappings and the real JSF `ResourceHandler`.
 
-### 16.3. Test flow behavior
+### 16.3. Testing flow behavior
 
-Các ca tối thiểu:
+Minimum test cases:
 
-1. `GET /spring/registration` khởi chạy flow và vào `enterDetails`.
-2. Form render đúng `h:form`, component values và JSF view state.
-3. Submit dữ liệu hợp lệ + action `next` đến `review`.
-4. Submit thiếu `fullName` không chuyển state; `h:messages` hiển thị lỗi.
-5. Event `back` quay lại `enterDetails` với dữ liệu model giữ trong execution.
-6. Event `cancel` kết thúc flow, không bị validation cản trở.
-7. Event `confirm` kết thúc flow hoặc gọi service nếu bài tập mở rộng đã triển khai.
-8. JSF resource CSS/JS tải được; Ajax partial response có format/fragment đúng.
-9. Browser Refresh, session timeout, tab song song và execution key hết hạn có hành vi dự kiến.
+1. `GET /spring/registration` launches the flow and enters `enterDetails`.
+2. Form renders proper `h:form`, component values, and JSF view state.
+3. Submitting valid data + `next` action advances to `review`.
+4. Submitting without `fullName` stays on the same state; `h:messages` shows the error.
+5. `cancel` event ends the flow without being blocked by validation.
+6. `back` event returns to `enterDetails` with model data preserved in the execution.
+7. `confirm` event ends the flow or invokes the service if the extension exercise is implemented.
+8. JSF CSS/JS resources load; Ajax partial responses have the right format and fragments.
+9. Browser Refresh, session timeout, parallel tabs, and expired execution keys behave as expected.
 
-### 16.4. Test theo lớp
+### 16.4. Layered testing
 
-| Cấp kiểm thử | Mục tiêu | Giới hạn |
+| Test level | Target | Limitation |
 | --- | --- | --- |
-| Bean/wiring | Registry, executor, listener/adapter/resource beans | Không kiểm JSF lifecycle thực |
-| Flow execution test | Event và state transitions, scope | Không kiểm HTML/Ajax thực |
-| MVC/Servlet integration | URL mapping, POST/redirect, session và resources | Cần cấu hình môi trường phù hợp |
-| End-to-end browser | Facelets rendering, component lifecycle, Ajax, timeout | Chậm hơn, cần runtime JSF đầy đủ |
+| Bean/wiring | Registry, executor, listener/adapter/resource beans | Does not test real JSF lifecycle |
+| Flow execution test | Events, state transitions, scopes | Does not test real HTML/Ajax |
+| MVC/Servlet integration | URL mapping, POST/redirect, session, and resources | Requires proper environment setup |
+| End-to-end browser | Facelets rendering, component lifecycle, Ajax, timeouts | Slower, requires full JSF runtime |
 
-## 17. Các lỗi điển hình khi viết Java configuration
+## 17. Typical mistakes when writing Java configuration
 
-| Triệu chứng | Nguyên nhân có thể | Điều cần kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `/spring/registration` trả 404 | `DispatcherServlet` mapping sai hoặc registry ID không đúng | Servlet path, `FlowHandlerMapping`, `containsFlowDefinition` |
-| Context khởi động nhưng Faces view không render | Registry dùng MVC builder/default sai | `getFlowBuilderServicesBuilder()` từ `AbstractFacesFlowConfiguration` |
-| `FacesContext.getCurrentInstance()` không phù hợp lúc xử lý flow | Quên listener | `addFlowExecutionListener(new FlowFacesContextLifecycleListener())` |
-| JSF Ajax response bị hỏng | Có `FlowHandlerAdapter` thường thay vì Faces adapter | `JsfFlowHandlerAdapter` |
-| CSS/JavaScript của JSF trả 404 | Resource mapping/servlet path hoặc runtime thiếu | `jsrResourceHandlerMapping`, `JsfResourceRequestHandler`, network |
-| Nút `next` không chuyển sang view sau | JSF conversion/validation lỗi hoặc action outcome sai | `h:messages`, `action` và `transition on` |
-| Bean không tồn tại dù có `@Configuration` | Chưa import config vào WebApplicationContext | DispatcherServlet context registration |
-| Bean trùng/đụng tên | Dùng cả XML lẫn Java cho cùng executor/registry | Bean definitions và component scanning |
-| Lỗi `javax.faces` với stack Jakarta | Dependency/version lệch | `spring-faces`, Jakarta Faces implementation |
-| Form model mất khi sang view | Scope hoặc execution bị thay đổi/hết hạn | `flowScope`, repository, session, execution key |
-| Hai adapter xử lý cùng URL | Vô tình tạo hai flow adapters | HandlerAdapter beans và order |
-| Phân trang/Ajax không cập nhật | Client ID fragment sai | JSF component tree, naming container |
-| Reload gây submit lại action | Cấu hình PRG/redirect thay đổi | Redirect policy và idempotent service |
+| `/spring/registration` returns 404 | Wrong `DispatcherServlet` mapping or wrong registry ID | Servlet path, `FlowHandlerMapping`, `containsFlowDefinition` |
+| Context starts but Faces views fail to render | Registry uses wrong MVC builder/default | `getFlowBuilderServicesBuilder()` from `AbstractFacesFlowConfiguration` |
+| `FacesContext.getCurrentInstance()` invalid during flow handling | Missing listener | `addFlowExecutionListener(new FlowFacesContextLifecycleListener())` |
+| JSF Ajax response broken | Standard `FlowHandlerAdapter` used instead of Faces adapter | `JsfFlowHandlerAdapter` |
+| JSF CSS/JavaScript returns 404 | Wrong resource mapping/servlet path or missing runtime | `jsrResourceHandlerMapping`, `JsfResourceRequestHandler`, network tab |
+| `next` button does not move to next view | JSF conversion/validation failed or wrong action outcome | `h:messages`, `action`, and `transition on` |
+| Bean missing despite `@Configuration` | Config not imported into `WebApplicationContext` | `DispatcherServlet` context registration |
+| Duplicate/conflicting beans | Mixing XML and Java for the same executor/registry | Bean definitions and component scanning |
+| `javax.faces` errors on Jakarta stack | Dependency/version mismatch | `spring-faces`, Jakarta Faces implementation |
+| Form model lost across views | Scope or execution altered/expired | `flowScope`, repository, session, execution key |
+| Two adapters process the same URL | Accidentally created two flow adapters | HandlerAdapter beans and ordering |
+| Pagination/Ajax does not update | Wrong fragment client ID | JSF component tree, naming container |
+| Reload resubmits action | Altered PRG/redirect configuration | Redirect policy and idempotent service |
 
-### Thứ tự debug có ích
+### Useful debugging order
 
-1. Xác định **URL** có được DispatcherServlet nhận không.
-2. Xác định **FlowHandlerMapping** có tìm thấy flow ID không.
-3. Kiểm tra registry có xây dựng được **definition** không.
-4. Kiểm tra executor đã đăng ký **FlowFacesContextLifecycleListener** chưa.
-5. Kiểm tra **JsfFlowHandlerAdapter** có xử lý request/Ajax không.
-6. Kiểm tra JSF runtime được bootstrap, resources load và Facelets render.
-7. Kiểm tra component validation/action outcome, flow scope và repository.
+1. Check whether the **URL** reaches `DispatcherServlet`.
+2. Check whether **`FlowHandlerMapping`** resolves the flow ID.
+3. Check whether the registry builds the **definition**.
+4. Check whether the executor registered **`FlowFacesContextLifecycleListener`**.
+5. Check whether **`JsfFlowHandlerAdapter`** handles requests and Ajax.
+6. Check that the JSF runtime bootstrapped, resources load, and Facelets render.
+7. Check component validation/action outcomes, flow scope, and repository.
 
-Một lỗi ở bước 1–3 không nên sửa bằng cách thay JSF validator. Một lỗi resource 404 không nên sửa bằng cách thay transition XML.
+Do not fix a failure in steps 1–3 by changing a JSF validator. Do not fix a resource 404 by editing transition XML.
 
-## 18. Checklist cuối bài và câu hỏi tự luyện
+## 18. Final checklist and self-check questions
 
-**Checklist cấu hình Java:**
+**Java configuration checklist:**
 
-- [ ] Chọn đúng release Spring Web Flow, `spring-faces` và Jakarta Faces tương thích.
-- [ ] Đăng ký `AbstractFacesFlowConfiguration` subclass trong đúng MVC context.
-- [ ] Dùng JSF `getFlowBuilderServicesBuilder()`, nối vào flow registry.
-- [ ] Registry có flow ID và XML resource đúng.
-- [ ] `FlowExecutor` gắn `FlowFacesContextLifecycleListener`.
-- [ ] Có `FlowHandlerMapping` và **`JsfFlowHandlerAdapter`** cho flow requests.
-- [ ] Không khai báo trùng các JSF resource beans đã do lớp nền tạo.
-- [ ] `DispatcherServlet` nhận flow URL; `FacesServlet` được bootstrap.
-- [ ] Model/Facelets/EL/event IDs khớp với flow definition.
-- [ ] Test form validation, Ajax, resource URLs, session timeout và side effects.
+- [ ] Compatible releases of Spring Web Flow, `spring-faces`, and Jakarta Faces selected.
+- [ ] `AbstractFacesFlowConfiguration` subclass registered in the right MVC context.
+- [ ] JSF `getFlowBuilderServicesBuilder()` used and wired into the flow registry.
+- [ ] Registry contains the right flow ID and XML resource.
+- [ ] `FlowExecutor` has `FlowFacesContextLifecycleListener` attached.
+- [ ] `FlowHandlerMapping` and **`JsfFlowHandlerAdapter`** configured for flow requests.
+- [ ] JSF resource beans provided by the base class are not redeclared.
+- [ ] `DispatcherServlet` handles flow URLs; `FacesServlet` is bootstrapped.
+- [ ] Model/Facelets/EL/event IDs match the flow definition.
+- [ ] Tested form validation, Ajax, resource URLs, session timeouts, and side effects.
 
-**Câu hỏi tự luyện:**
+**Self-check questions:**
 
-1. Tại sao `AbstractFacesFlowConfiguration` phù hợp hơn `AbstractFlowConfiguration` khi các view-state dùng Facelets?
-2. Hai builder cùng tên `FlowBuilderServicesBuilder` khác nhau về package/mặc định quan trọng nào?
-3. Tại sao phải gắn `FlowFacesContextLifecycleListener` dù đã dùng `AbstractFacesFlowConfiguration`?
-4. `FlowHandlerMapping` và `JsfFlowHandlerAdapter` khác nhau thế nào?
-5. Khi nào cần `JsfResourceRequestHandler`? Có cần tự tạo `@Bean` này khi đã kế thừa lớp nền không?
-6. Vì sao vẫn bootstrap `FacesServlet` dù flow URL đi qua `DispatcherServlet`?
-7. Nếu ứng dụng đã có DispatcherServlet của Spring Boot, có nên tạo thêm bằng WebApplicationInitializer không?
-8. `action="next"` từ `h:commandButton` sẽ được khớp với phần tử nào trong flow XML?
-9. Khi JSF validation lỗi, event `next` có nhất thiết được đưa vào state machine không?
-10. Flow scope và JSF view state khác nhau về trách nhiệm và thời gian sống ra sao?
-11. Khi nào nên dùng `setValidator(...)`, và tại sao nó không thay thế mọi JSF component validation?
-12. Vì sao một POST xác nhận bị retry cần idempotency ở service, ngay cả khi đã có execution key?
+1. Why is `AbstractFacesFlowConfiguration` more appropriate than `AbstractFlowConfiguration` when view-states use Facelets?
+2. What important package/default differences exist between the two `FlowBuilderServicesBuilder` classes?
+3. Why must `FlowFacesContextLifecycleListener` still be attached even when extending `AbstractFacesFlowConfiguration`?
+4. How do `FlowHandlerMapping` and `JsfFlowHandlerAdapter` differ?
+5. When is `JsfResourceRequestHandler` needed? Do you need to create this `@Bean` yourself when extending the base class?
+6. Why is `FacesServlet` still bootstrapped even though flow URLs go through `DispatcherServlet`?
+7. If an application already has Spring Boot's `DispatcherServlet`, should you add another one with `WebApplicationInitializer`?
+8. Which element in the flow XML matches `action="next"` from `h:commandButton`?
+9. When JSF validation fails, is the `next` event necessarily sent to the state machine?
+10. How do flow scope and JSF view state differ in responsibility and lifetime?
+11. When should `setValidator(...)` be used, and why does it not replace all JSF component validation?
+12. Why does a retried confirmation POST require service-level idempotency even when an execution key exists?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow Reference Guide 3.0.2 — JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_jsf_integration)
 - [Spring Web Flow Reference Guide 3.0.2 — Configuring Web Flow for Use with JSF](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_configuring_web_flow_for_use_with_jsf)
@@ -882,4 +882,4 @@ Một lỗi ở bước 1–3 không nên sửa bằng cách thay JSF validator.
 - [Javadoc 3.0.1 — JsfResourceRequestHandler](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/webflow/JsfResourceRequestHandler.html)
 - [Jakarta Faces Specification](https://jakarta.ee/specifications/faces/)
 
-Các cấu hình và đoạn mã trong bài minh họa kiến trúc Java configuration cho Spring Web Flow 3.0.x. Trước khi đưa vào ứng dụng thật, cần đối chiếu API version, dependency và runtime Servlet/Jakarta Faces, bổ sung model/service/security/persistence và thực hiện kiểm thử tại môi trường triển khai.
+The configurations and code snippets in this lesson illustrate Java configuration architecture for Spring Web Flow 3.0.x. Before applying them to a real application, verify API versions, dependencies, and Servlet/Jakarta Faces runtime details, supply real models/services/security/persistence, and test in the target deployment environment.

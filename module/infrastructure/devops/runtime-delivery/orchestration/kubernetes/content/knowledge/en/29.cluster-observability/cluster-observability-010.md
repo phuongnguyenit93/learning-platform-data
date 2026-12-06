@@ -1,30 +1,30 @@
-# Bảo vệ thông tin bí mật trong log, metric, trace và giao diện giám sát
+# Protecting Secrets in Logs, Metrics, Traces, and Monitoring UIs
 
-## 1. Vì sao observability có thể trở thành đường rò rỉ dữ liệu?
+## 1. Why can observability become a data leak vector?
 
-Khi vận hành Kubernetes, log, metric và trace giúp theo dõi Pod, Deployment, Service, networking, lưu trữ và autoscaling. Tuy nhiên, mọi dữ liệu được thu thập để chẩn đoán sự cố đều có thể trở thành nguồn lộ thông tin nếu ứng dụng ghi nhầm mật khẩu, API token, thông tin khách hàng hoặc nội dung giao dịch vào telemetry.
+When operating Kubernetes, logs, metrics, and traces help track Pods, Deployments, Services, networking, storage, and autoscaling. However, any telemetry collected for incident diagnosis can become a source of exposure if applications accidentally write passwords, API tokens, customer information, or transaction payloads into telemetry.
 
-Ví dụ, một request thanh toán thất bại có thể khiến ứng dụng:
+For instance, a failing payment request might cause an application to:
 
-- Ghi toàn bộ HTTP headers, bao gồm `Authorization` và `Cookie`, vào **log**.
-- Thêm `user_id`, `session_id` hoặc `api_key` vào **nhãn metric**.
-- Ghi `url.full`, câu SQL chứa giá trị đầu vào hoặc request body vào **span của trace**.
-- Hiển thị những trường trên trong **dashboard, alert, ảnh chụp, đường liên kết chia sẻ hoặc thông báo trực vận hành**.
+- Write full HTTP headers, including `Authorization` and `Cookie`, to **logs**.
+- Add `user_id`, `session_id`, or `api_key` to **metric labels**.
+- Record `url.full`, SQL statements containing input values, or request bodies in **trace spans**.
+- Display those fields in **dashboards, alerts, screenshots, shared links, or on-call notifications**.
 
-Khi đó, dù Kubernetes Secret, RBAC và NetworkPolicy đã được thiết lập, một bản sao của dữ liệu bí mật vẫn có thể nằm trong hệ thống observability, nơi nhiều người có quyền đọc rộng hơn hệ thống gốc.
+Even when Kubernetes Secrets, RBAC, and NetworkPolicies are configured, a copy of sensitive data can still sit inside observability systems where broader groups hold read permissions than on the origin system.
 
-**Nguyên tắc cốt lõi:** chỉ thu thập dữ liệu cần thiết để trả lời câu hỏi vận hành; loại bỏ dữ liệu bí mật **trước khi phát sinh hoặc trước khi rời ứng dụng**; kiểm soát và rà soát thêm ở Collector, lưu trữ, truy vấn và giao diện.
+**Core principle:** collect only the data needed to answer operational questions; strip sensitive data **before it is emitted or before it leaves the application**; and enforce additional filtering and reviews across Collectors, storage, queries, and UIs.
 
-**Mục tiêu học tập:** nhận diện dữ liệu không được phát ra telemetry, thiết kế log/metric/trace ít rủi ro, cấu hình lớp lọc bổ sung, bảo vệ giao diện giám sát, và thực hiện quy trình xử lý khi phát hiện rò rỉ trong cluster.
+**Learning objectives:** identify data that must never be emitted into telemetry, design low-risk logs/metrics/traces, configure defense-in-depth filtering, secure monitoring interfaces, and execute a response workflow if a leak is detected in a cluster.
 
-## 2. Mô hình đường đi của dữ liệu và điểm kiểm soát
+## 2. Data flow model and control points
 
-Một pipeline quan sát hệ thống thường gồm nhiều nơi có thể lưu hoặc chuyển tiếp dữ liệu:
+An observability pipeline typically spans multiple locations where data may be stored or forwarded:
 
 ```mermaid
 flowchart LR
-    A["Request / dữ liệu nghiệp vụ"] --> B["Ứng dụng trên Pod"]
-    B -->|"stdout, log file"| C["Log collector"]
+    A["Request / business data"] --> B["App on Pod"]
+    B -->|"stdout, log files"| C["Log collector"]
     B -->|"/metrics"| D["Prometheus / metrics backend"]
     B -->|"OTLP spans"| E["OpenTelemetry Collector"]
     C --> F["Log backend"]
@@ -32,68 +32,68 @@ flowchart LR
     D --> H["Dashboard / query / alert"]
     F --> H
     G --> H
-    H --> I["Email, chat, link chia sẻ,<br/>ảnh chụp, export"]
+    H --> I["Email, chat, shared links,<br/>screenshots, exports"]
 ```
 
-**Rủi ro không dừng ở nơi lưu trữ chính.** Một secret bị ghi vào log có thể tồn tại trong stdout buffer của container, log trên node, hệ thống log tập trung, bản sao lưu, dashboard cache, kết quả xuất và thông báo đã gửi đi. Việc xóa trường trên một dashboard không tự động xóa những bản sao đã có.
+**Risk does not stop at primary storage.** A secret written to a log can persist in container stdout buffers, node log files, centralized log storage, backups, dashboard caches, exported files, and sent notifications. Removing a field from a dashboard does not automatically erase existing copies.
 
-| Vị trí | Ví dụ dữ liệu lộ | Biện pháp ưu tiên |
+| Location | Example exposed data | Priority control |
 | --- | --- | --- |
-| Ứng dụng | Header, payload, exception message chứa token | Không log trường nhạy cảm; allowlist thuộc tính an toàn |
-| Log/trace/metrics collector | Trường nhạy cảm từ ứng dụng hoặc thư viện tự động | Lọc, xóa hoặc thay thế như lớp phòng vệ bổ sung |
-| Kết nối telemetry | Dữ liệu quan sát đi qua mạng giữa namespace/cluster | TLS, xác thực, NetworkPolicy, quyền gửi |
-| Backend | Dữ liệu lưu lâu, query rộng, backup | RBAC/tenant isolation, mã hóa lưu trữ, retention |
-| Dashboard/alert | Panel, template, annotation, notification lộ thông tin | Quyền xem phù hợp, nội dung alert tối thiểu, hạn chế chia sẻ |
-| Xử lý sự cố | `kubectl logs`, bản xuất trace, screenshot trong ticket | Quy trình chia sẻ và xóa an toàn; không sao chép secret |
+| Application | Headers, payloads, exception messages containing tokens | Do not log sensitive fields; allowlist safe attributes |
+| Log/trace/metrics collector | Sensitive fields from apps or auto-instrumentation | Filter, delete, or mask as a secondary defense layer |
+| Telemetry transport | Observability data crossing namespaces/clusters | TLS, authentication, NetworkPolicy, send authorization |
+| Backend | Long-lived data, broad queries, backups | RBAC/tenant isolation, encryption at rest, retention |
+| Dashboard/alerts | Panels, templates, annotations, notifications leaking details | Appropriate view permissions, minimal alert content, restricted sharing |
+| Incident response | `kubectl logs`, trace exports, screenshots in tickets | Safe sharing and deletion procedures; never copy secrets |
 
-## 3. Phân loại thông tin trước khi instrument
+## 3. Classifying information before instrumentation
 
-Không phải mọi dữ liệu nội bộ đều là secret, nhưng nhiều dữ liệu cần được bảo vệ vì có thể xác định người dùng, tiết lộ hạ tầng hoặc hỗ trợ tấn công. Một chính sách đơn giản:
+Not all internal data is a secret, but much of it needs protection because it can identify users, expose infrastructure, or aid attackers. A straightforward policy:
 
-| Loại thông tin | Ví dụ | Đưa vào telemetry? |
+| Information class | Examples | Include in telemetry? |
 | --- | --- | --- |
-| **Credentials/secret** | Password, API key, Bearer token, JWT, session cookie, private key, connection string có mật khẩu | **Không**; cần loại bỏ ở nguồn |
-| **Dữ liệu cá nhân/nhạy cảm** | Email, số điện thoại, số tài khoản, số thẻ, hồ sơ cá nhân | Chỉ khi có mục đích và cơ sở truy cập rõ ràng; mặc định không ghi |
-| **Nội dung giao dịch** | Toàn bộ request/response body, câu SQL kèm giá trị, message payload | Không ghi nguyên văn; dùng mã kết quả hoặc thuộc tính tổng hợp |
-| **Metadata hạ tầng** | Cluster, namespace, Pod, service version, node, route | Có thể dùng có kiểm soát; vẫn hạn chế quyền truy cập |
-| **Thông tin chẩn đoán giới hạn** | Error code đã chuẩn hóa, HTTP status class, duration, số retry | Thường phù hợp nếu không chứa dữ liệu bí mật |
-| **ID tương quan** | Trace ID, Span ID, request ID sinh ngẫu nhiên | Có thể lưu trong log/trace để điều tra; không coi là quyền truy cập |
+| **Credentials/secrets** | Passwords, API keys, Bearer tokens, JWTs, session cookies, private keys, connection strings with passwords | **No**; strip at the source |
+| **Personal/sensitive data** | Emails, phone numbers, account numbers, card numbers, personal records | Only with clear purpose and legal/access basis; off by default |
+| **Transaction payloads** | Full request/response bodies, SQL statements with literal values, message payloads | Do not record verbatim; use result codes or summary attributes |
+| **Infrastructure metadata** | Cluster, namespace, Pod, service version, node, route | Can be used under control; still restrict access |
+| **Bounded diagnostic info** | Standardized error codes, HTTP status classes, duration, retry counts | Usually suitable if free of secret values |
+| **Correlation IDs** | Trace ID, Span ID, randomly generated request ID | Can be stored in logs/traces for investigation; not access credentials |
 
-**Phân biệt "ẩn" và "không thu thập":** thay một mật khẩu bằng `****` trên dashboard không đủ nếu mật khẩu gốc đã được lưu trong log backend. Cách an toàn hơn là không ghi mật khẩu ngay từ đầu. Nếu việc điều tra cần thông tin đặc biệt, phải thiết kế cơ chế thu thập có phạm vi, thời gian và quyền truy cập rõ ràng.
+**Distinguish "masking" from "not collecting":** replacing a password with `****` in a dashboard is insufficient if the original password is already stored in the log backend. The safer approach is not emitting the password in the first place. If an investigation requires special details, design a collection mechanism with explicit scope, duration, and access controls.
 
-Đừng giả định một trường là vô hại chỉ vì tên là `error`, `message` hoặc `url`. Giá trị của nó có thể bao gồm input người dùng, header, truy vấn SQL hoặc thông tin ứng dụng nội bộ.
+Never assume a field is harmless simply because it is named `error`, `message`, or `url`. Its value may include user input, headers, SQL queries, or internal application details.
 
-## 4. Log an toàn: thu thập cấu trúc, giới hạn dữ liệu
+## 4. Safe logging: structured collection and bounded data
 
-### 4.1. Không log toàn bộ request, response hoặc môi trường
+### 4.1. Do not log full requests, responses, or environments
 
-Các thao tác sau đặc biệt dễ gây rò rỉ:
+These practices frequently cause leaks:
 
-- In toàn bộ request headers, cookies, authorization context hay body.
-- Dump toàn bộ biến môi trường để debug, nhất là khi Pod nhận secret qua `env` hoặc `envFrom`.
-- Ghi database URL có user/password, connection string, token của cloud SDK hoặc cấu hình runtime vào log lúc khởi động.
-- Log nguyên văn exception message của thư viện mà không kiểm tra; message có thể kèm query, URL, tham số hoặc secret.
-- Bật HTTP access log chi tiết với query string đầy đủ hoặc debug logging cho thư viện xác thực.
+- Printing entire request headers, cookies, authorization contexts, or bodies.
+- Dumping all environment variables for debugging, especially when Pods mount secrets via `env` or `envFrom`.
+- Logging database URLs with usernames/passwords, connection strings, cloud SDK tokens, or runtime configs at startup.
+- Logging library exception messages verbatim without inspection; messages can include queries, URLs, parameters, or secrets.
+- Enabling verbose HTTP access logs with full query strings or debug logging for authentication libraries.
 
-Ví dụ Java mang tính minh họa:
+Illustrative Java example:
 
 ```java
-// Không an toàn: headers và payload có thể chứa credential hoặc PII.
+// Unsafe: headers and payload may contain credentials or PII.
 log.error("Payment failed, headers={}, request={}",
           request.getHeaders(), request.getBody(), exception);
 
-// An toàn hơn: chỉ ghi thông tin cần cho điều tra.
+// Safer: log only information needed for investigation.
 log.warn("checkout_failed route={} error_code={} trace_id={}",
          "/checkout",
          "PAYMENT_TIMEOUT",
          Span.current().getSpanContext().getTraceId());
 ```
 
-Ở ví dụ thứ hai, `error_code` là mã phân loại do ứng dụng kiểm soát, không phải `exception.getMessage()` chưa được kiểm duyệt. Đoạn mã giả định ứng dụng dùng OpenTelemetry và logger có hỗ trợ placeholder. Khi cần stack trace, chỉ ghi ở nhánh được phê duyệt sau khi kiểm tra nội dung và phạm vi truy cập.
+In the second example, `error_code` is an application-controlled classification code, not an unvetted `exception.getMessage()`. The snippet assumes OpenTelemetry and a placeholder-supporting logger. When stack traces are needed, record them only on approved paths after reviewing their contents and access scope.
 
-### 4.2. Thiết kế schema log theo allowlist
+### 4.2. Designing log schemas with allowlists
 
-Ví dụ log có cấu trúc:
+Example structured log:
 
 ```json
 {
@@ -109,75 +109,75 @@ Ví dụ log có cấu trúc:
 }
 ```
 
-Trường `trace_id` phục vụ tương quan với trace, không thay cho xác thực/phân quyền. Những trường như `customer_email`, `authorization`, `cookie`, `raw_payload` và `db_password` không xuất hiện.
+The `trace_id` field enables trace correlation and does not substitute for authentication/authorization. Fields like `customer_email`, `authorization`, `cookie`, `raw_payload`, and `db_password` are absent.
 
-**Allowlist** nghĩa là chủ động chọn trường được phép ghi. **Denylist/redaction** bằng regex có thể là lớp bảo vệ bổ sung nhưng dễ bỏ sót tên header mới, dạng token lạ, dữ liệu nhiều dòng hoặc trường nhạy cảm lồng trong JSON.
+**Allowlisting** means proactively choosing which fields are permitted. Regex-based **denylisting/redaction** can serve as an extra defense layer, but easily misses new header names, novel token formats, multiline data, or nested sensitive JSON fields.
 
-### 4.3. Lưu ý với Kubernetes container log và Event
+### 4.3. Notes on Kubernetes container logs and Events
 
-`kubectl logs` đọc stdout/stderr container được runtime lưu giữ; nếu code đã in secret ở đó, người có quyền đọc log có thể thấy secret, kể cả trước khi log collector lọc dữ liệu. Các sự kiện Kubernetes (`kubectl get events`, `describe pod`) cũng có thể chứa thông điệp lỗi và metadata hạ tầng, nên được xem là dữ liệu vận hành có phân quyền.
+`kubectl logs` reads container stdout/stderr retained by the runtime; if code prints secrets there, anyone with log-read permissions can see them even before a log collector filters the data. Kubernetes Events (`kubectl get events`, `describe pod`) can also contain error messages and infrastructure metadata, so they must be treated as access-controlled operational data.
 
-Với workload cần debug production, ưu tiên tăng log level có thời hạn và theo đúng module/case, giữ nội dung ở định dạng an toàn; sau xử lý phải khôi phục cấu hình. Không bật dump body hay environment của toàn cluster chỉ vì một request gặp lỗi.
+For workloads needing production debugging, prefer time-bound log level increases scoped to a specific module/case while keeping output in a safe format; restore settings afterward. Do not enable body or environment dumps cluster-wide for a single failing request.
 
-## 5. Metric: ngăn lộ dữ liệu qua nhãn và exemplar
+## 5. Metrics: preventing leaks via labels and exemplars
 
-Prometheus thường lưu metric thành chuỗi thời gian có tên và tập **labels**. Mỗi tổ hợp label khác nhau tạo chuỗi thời gian riêng. Nếu đưa token, email, user ID, session ID hoặc request ID vào label, hệ thống vừa lộ thông tin vừa đối mặt với **cardinality cao**, tốn RAM, lưu trữ và chi phí truy vấn.
+Prometheus typically stores metrics as time series identified by name and **labels**. Each distinct label combination creates a separate time series. Putting tokens, emails, user IDs, session IDs, or request IDs into labels both leaks data and causes **high cardinality**, consuming RAM, storage, and query resources.
 
-Ví dụ **không nên**:
+Example **to avoid**:
 
 ```text
 checkout_requests_total{user_email="alice@example.test",session_id="s-unique-8248",api_key="secret-demo-value"} 1
 ```
 
-Ví dụ **phù hợp hơn**:
+**Better** example:
 
 ```text
 checkout_requests_total{service="checkout",route="/checkout",result="timeout",version="1.8.3"} 27
 ```
 
-Trường `route` nên là route template như `/orders/{id}`, không phải đường dẫn chứa mã đơn hàng cụ thể. Labels phù hợp thường là `service`, `namespace`, HTTP method, route đã chuẩn hóa, class status, nhóm lỗi hữu hạn và phiên bản release nếu số lượng có kiểm soát.
+The `route` field should be a route template such as `/orders/{id}`, not a path containing specific order numbers. Suitable labels are usually `service`, `namespace`, HTTP method, normalized route, status class, bounded error categories, and release version if controlled in count.
 
-| Điều cần kiểm tra | Rủi ro | Cách làm |
+| Check item | Risk | Practice |
 | --- | --- | --- |
-| Label được gán từ dữ liệu request | Token/PII lọt vào time series | Chỉ cho phép tập giá trị có kiểm soát |
-| `url.full`/đường dẫn động làm label | Lộ query string, cardinality tăng | Dùng `http.route` dạng template |
-| Label chứa Trace ID/Request ID | Một series gần như mỗi request | Để ID ở log/trace; không dùng metric labels |
-| Exemplar liên kết metric → trace | Trace ID/metadata đi kèm dữ liệu metric | Bảo vệ quyền xem exemplar và trace backend |
-| Endpoint `/metrics` | Người không được phép có thể đọc thông tin hệ thống | Giới hạn kết nối, xác thực và TLS khi phù hợp |
-| Alert dùng toàn bộ labels | Dữ liệu nhạy cảm được gửi vào email/chat | Chỉ đưa field đã chuẩn hóa vào notification |
+| Labels populated from request data | Tokens/PII enter time series | Allow only controlled value sets |
+| `url.full`/dynamic paths as labels | Exposes query strings, raises cardinality | Use templated `http.route` |
+| Labels holding Trace ID/Request ID | Nearly one series per request | Keep IDs in logs/traces; never in metric labels |
+| Exemplars linking metric → trace | Trace ID/metadata accompanies metric data | Protect view permissions on exemplars and trace backend |
+| `/metrics` endpoint | Unauthorized parties can read system info | Restrict connections, authenticate, and use TLS where appropriate |
+| Alerts using all labels | Sensitive data sent to email/chat | Include only normalized fields in notifications |
 
-**Exemplar** giúp từ điểm đo latency đi tới một Trace ID tương ứng, nhưng không làm dữ liệu trace trở thành công khai an toàn. Quyền truy vấn metric và quyền truy cập backend trace phải được kiểm soát nhất quán.
+**Exemplars** let you jump from a latency measurement to a matching Trace ID, but they do not make trace data safe to expose publicly. Metric query permissions and trace backend access must be governed consistently.
 
-Nếu phát hiện một label nhạy cảm, việc ngừng tạo label chỉ xử lý dữ liệu mới. Dữ liệu cũ có thể còn trong TSDB, remote write, backup và cache; cần áp dụng quy trình xử lý dữ liệu đã lộ theo chính sách lưu trữ.
+If a sensitive label is discovered, stopping its emission only affects new data. Historical data may remain in TSDBs, remote write targets, backups, and caches; follow data-exposure cleanup procedures under your retention policy.
 
-## 6. Trace: hạn chế dữ liệu trong span, event và baggage
+## 6. Traces: limiting data in spans, events, and baggage
 
-Trace cho biết một request đi qua ingress, Pod, Deployment, namespace và dependency nào. Những metadata như `service.name`, `service.version`, `k8s.namespace.name` và `k8s.pod.uid` giúp điều tra rollout, nhưng span cũng có thể chứa dữ liệu nhạy cảm nếu instrument sai.
+Traces show which ingress, Pod, Deployment, namespace, and dependencies a request traversed. Metadata such as `service.name`, `service.version`, `k8s.namespace.name`, and `k8s.pod.uid` aid rollout troubleshooting, yet spans can also carry sensitive data if instrumented improperly.
 
-### 6.1. Chọn thuộc tính trace theo mục đích
+### 6.1. Choosing trace attributes intentionally
 
-| Thay vì ghi | Nên ghi |
+| Instead of recording | Record |
 | --- | --- |
-| `http.request.header.authorization`, `http.request.header.cookie` | Không thu thập hai header đó |
-| `url.full` có query parameter chứa token | `http.route` như `/orders/{id}` và HTTP status |
-| Toàn bộ JSON body của thanh toán | Tên thao tác, status, elapsed time, error code chuẩn hóa |
-| `db.statement`/`db.query.text` với dữ liệu cá nhân hoặc secret | Tên operation, nhóm query, database system và duration |
-| `exception.message` chưa kiểm duyệt | Loại lỗi và error code đã được kiểm soát; chi tiết chỉ trong kênh cho phép |
-| User email làm span attribute | Mã phân nhóm không thể khôi phục danh tính, nếu thực sự cần |
+| `http.request.header.authorization`, `http.request.header.cookie` | Do not collect these two headers |
+| `url.full` with query parameters containing tokens | `http.route` such as `/orders/{id}` and HTTP status |
+| Entire payment JSON body | Operation name, status, elapsed time, standardized error code |
+| `db.statement`/`db.query.text` with personal data or secrets | Operation name, query group, database system, and duration |
+| Unvetted `exception.message` | Error type and controlled error code; details only in authorized channels |
+| User email as a span attribute | Non-reversible grouping identifier, if genuinely required |
 
-Trường **`baggage`** của OpenTelemetry có thể được truyền qua ranh giới service bằng HTTP headers. Vì vậy, không đặt password, API key, session token, thông tin cá nhân hay dữ liệu định danh nhạy cảm vào baggage. Header tracing không phải kênh gửi dữ liệu bí mật.
+OpenTelemetry **`baggage`** can propagate across service boundaries in HTTP headers. Therefore, never place passwords, API keys, session tokens, personal data, or sensitive identifiers into baggage. Tracing headers are not a channel for secrets.
 
-**Span event** và exception record cũng phải được kiểm tra, không chỉ span attributes. Một thư viện auto-instrumentation có thể thêm thông tin HTTP header, SQL text hoặc exception theo cấu hình; cần xem rõ mặc định của phiên bản thư viện và chỉ bật các trường thực sự cần.
+**Span events** and exception records must also be inspected, not just span attributes. Auto-instrumentation libraries may attach HTTP headers, SQL text, or exceptions depending on configuration; review your library version's defaults and enable only fields actually needed.
 
-### 6.2. Sampling không phải biện pháp bảo mật
+### 6.2. Sampling is not a security control
 
-Head sampling hoặc tail sampling giúp giảm khối lượng trace nhưng **không loại bỏ nguy cơ**: một request được giữ lại vẫn có thể chứa nguyên token hoặc thông tin cá nhân. Không nên xem "chỉ lưu 1% trace" là lý do cho phép ghi credential.
+Head sampling or tail sampling reduces trace volume, **not exposure risk**: any retained request can still hold full tokens or personal data. Never use "we only store 1% of traces" as justification for recording credentials.
 
-Thứ tự hợp lý là **loại bỏ dữ liệu không cần thiết ở nguồn → làm sạch bổ sung trên đường thu thập → kiểm soát quyền truy cập/lưu trữ → sampling theo ngân sách observability**.
+The right order is **strip unnecessary data at the source → sanitize further in collection → enforce access/storage controls → sample per observability budget**.
 
-## 7. OpenTelemetry Collector: lớp lọc bổ sung có giới hạn
+## 7. OpenTelemetry Collector: a limited secondary filter layer
 
-Collector có thể nhận OTLP và xử lý một số thuộc tính trước khi đưa vào backend. Ví dụ dưới dùng **attributes processor** của OpenTelemetry Collector Contrib để xóa một tập attribute nhạy cảm trong span và log record:
+The Collector can receive OTLP and process certain attributes before forwarding to a backend. The example below uses OpenTelemetry Collector Contrib's **attributes processor** to delete a set of sensitive attributes from spans and log records:
 
 ```yaml
 receivers:
@@ -227,24 +227,24 @@ service:
       exporters: [otlphttp]
 ```
 
-**Giới hạn cực kỳ quan trọng của ví dụ:**
+**Critical limitations of this example:**
 
-1. Processor này chỉ xóa **attribute có key trùng khớp** trên dữ liệu mà nó xử lý. Nó **không tự vệ sinh** phần thân text/JSON của log, span event, resource attributes, metrics labels, URL hoặc exception được nhúng trong trường khác.
-2. Dữ liệu đã đi từ ứng dụng tới Collector trước khi bị lọc; nếu đường truyền đó không được bảo vệ, bộ lọc ở Collector không giải quyết được rủi ro trên đường truyền.
-3. Các thư viện có thể dùng tên attribute cũ/mới khác nhau, nên denylist ví dụ không bao giờ bao quát toàn bộ. Cần cấu hình lọc chuyên biệt, transform hoặc chính sách allowlist được kiểm thử theo dữ liệu thực.
-4. Backend `https://telemetry.example.internal` chỉ là placeholder; phải thay bằng endpoint, TLS và auth phù hợp. Tên processor/exporter và cách cấu hình phụ thuộc bản phân phối, phiên bản Collector thực tế.
+1. This processor only removes **attributes with matching keys** on data it processes. It **does not automatically sanitize** text/JSON log bodies, span events, resource attributes, metric labels, URLs, or exceptions embedded in other fields.
+2. Data has already traveled from the application to the Collector before filtering; if that transit path is unprotected, Collector filtering does not resolve in-transit risk.
+3. Libraries may use varying old/new attribute names, so an example denylist never covers everything. Dedicated filtering, transforms, or allowlist policies tested on real data are required.
+4. `https://telemetry.example.internal` is only a placeholder; replace with a real endpoint, TLS, and authentication. Processor/exporter names and schemas depend on your actual Collector distribution and version.
 
-Trong production, nên theo dõi cả **log body**, **resource attributes**, **span events**, **baggage**, **metric datapoint labels** và dữ liệu từ các pipeline khác như Fluent Bit hoặc Prometheus remote write. Không được tuyên bố hệ thống đã sạch secret chỉ vì một processor đã xóa vài key.
+In production, monitor **log bodies**, **resource attributes**, **span events**, **baggage**, **metric datapoint labels**, and data from other pipelines such as Fluent Bit or Prometheus remote write. Never declare a system free of secrets simply because one processor deletes a handful of keys.
 
-Một chiến lược mạnh hơn là xác định **schema telemetry cho phép** ở source (các field nào có thể xuất), kết hợp lọc ở Collector và kiểm thử bằng các giá trị giả đặc trưng.
+A stronger strategy is defining an **allowed telemetry schema** at the source (which fields may be emitted), combined with Collector filtering and testing using representative fake values.
 
-## 8. Kubernetes Secret, RBAC, ServiceAccount và NetworkPolicy
+## 8. Kubernetes Secrets, RBAC, ServiceAccounts, and NetworkPolicies
 
-### 8.1. Kubernetes Secret không mặc nhiên an toàn để in ra
+### 8.1. Kubernetes Secrets are not inherently safe to print
 
-Đối tượng Kubernetes `Secret` có thể lưu thông tin nhạy cảm để Pod tham chiếu thông qua `secretKeyRef` hoặc volume. Trường `data` trong YAML Secret được **mã hóa biểu diễn bằng Base64**, không phải cơ chế mã hóa bảo mật. Mã hóa tại nơi lưu trữ (`etcd` encryption at rest/KMS), quyền truy cập API và bảo mật kết nối phải được cấu hình, xác nhận theo cluster.
+Kubernetes `Secret` objects can store sensitive data for Pods to reference via `secretKeyRef` or volume mounts. The `data` field in Secret YAML is **Base64-encoded for representation**, not a cryptographic security mechanism. Encryption at rest (`etcd` encryption at rest/KMS), API access controls, and connection security must be configured and verified per cluster.
 
-Ví dụ một Pod tham chiếu Secret qua tên:
+Example of a Pod referencing a Secret by name:
 
 ```yaml
 env:
@@ -255,27 +255,27 @@ env:
         key: token
 ```
 
-Đây là cách **tham chiếu** secret, không cho phép đưa giá trị của `PAYMENT_API_TOKEN` vào log, span hay metric. Khi debug, tránh in `printenv`, dump process environment hoặc cấu hình có chứa secret.
+This is a way to **reference** a secret; it does not permit placing the value of `PAYMENT_API_TOKEN` into logs, spans, or metrics. When debugging, avoid running `printenv`, dumping process environments, or printing configs containing secrets.
 
-Khi chỉ cần metadata của workload để gắn vào telemetry, Collector thường cần **quyền đọc Pod/namespace/owner references**, không cần quyền đọc Kubernetes Secret. Không cấp `get/list/watch secrets` cho ServiceAccount của observability chỉ để lấy tên Pod hoặc Deployment.
+When only workload metadata is needed to enrich telemetry, the Collector normally needs **read access to Pods/namespaces/owner references**, not Kubernetes Secrets. Never grant `get/list/watch secrets` to an observability ServiceAccount just to obtain Pod or Deployment names.
 
-### 8.2. Phân quyền theo vai trò thực tế
+### 8.2. Role-based separation across layers
 
-Phải phân biệt ít nhất ba lớp quyền:
+At least three permission layers must be distinguished:
 
-- **Kubernetes RBAC:** Ai được xem Pod, Events, log, Secret và cấu hình cluster?
-- **Backend observability:** Ai được truy vấn log, metric, trace của namespace/tenant/dịch vụ nào?
-- **Giao diện dashboard/notification:** Ai được xem panel, sửa query, tạo public link, xuất dữ liệu hoặc thay đổi alert destination?
+- **Kubernetes RBAC:** Who can view Pods, Events, logs, Secrets, and cluster configuration?
+- **Observability backend:** Who can query logs, metrics, and traces for which namespaces/tenants/services?
+- **Dashboard/notification UI:** Who can view panels, edit queries, create public links, export data, or alter alert destinations?
 
-Người dùng được phép xem dashboard "checkout latency" không mặc nhiên cần quyền truy vấn toàn bộ log chứa chi tiết request của mọi namespace. Ngược lại, quyền đọc namespace ở Kubernetes không tự động tạo giới hạn tenant trong Loki, Tempo hoặc Prometheus; cần cấu hình quyền truy vấn trong backend và lớp ứng dụng tương ứng.
+A user permitted to view a "checkout latency" dashboard does not automatically need access to query full request logs across all namespaces. Conversely, Kubernetes namespace read access does not automatically enforce tenant isolation in Loki, Tempo, or Prometheus; query authorization must be configured in the backend and application layers accordingly.
 
-Với workload không gọi Kubernetes API, cân nhắc tắt mount tự động ServiceAccount token; với Collector cần metadata Kubernetes, dùng ServiceAccount riêng chỉ có quyền cần thiết. Tránh dùng chung tài khoản có quyền quản trị cluster cho cả ứng dụng, Collector và dashboard.
+For workloads that do not call the Kubernetes API, consider disabling automatic ServiceAccount token mounting; for Collectors needing Kubernetes metadata, use a dedicated ServiceAccount with only the required permissions. Avoid sharing cluster-admin accounts across applications, Collectors, and dashboards.
 
-### 8.3. Bảo vệ endpoint và đường truyền
+### 8.3. Protecting endpoints and network paths
 
-Các endpoint `/metrics`, OTLP `4317/4318`, log ingestion và API của backend nên được giới hạn bằng network path phù hợp. Bên trong cluster không đồng nghĩa mọi Pod đều đáng tin cậy.
+`/metrics` endpoints, OTLP `4317/4318`, log ingestion, and backend APIs should be restricted via appropriate network paths. Being inside the cluster does not mean every Pod is trustworthy.
 
-Ví dụ NetworkPolicy **chỉ cho phép Pod ở namespace `shop-prod` gửi vào cổng OTLP của Collector** có nhãn `app=otel-collector` trong namespace `observability`:
+Example NetworkPolicy **allowing only Pods in namespace `shop-prod` to send to OTLP ports on a Collector** labeled `app=otel-collector` in namespace `observability`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -301,98 +301,98 @@ spec:
           port: 4318
 ```
 
-Manifest này là **một mẫu**, không phải chính sách cho mọi cluster. Nó chỉ ảnh hưởng đến Pod được chọn và kết nối vào cổng nêu trên, không cấu hình egress, TLS hay xác thực. CNI phải hỗ trợ thực thi NetworkPolicy; nếu Collector còn phục vụ namespace khác hoặc agent/gateway, cần điều chỉnh ingress source tương ứng để không làm đứt telemetry.
+This manifest is a **template**, not a universal policy for every cluster. It affects only selected Pods and traffic to the specified ports; it does not configure egress, TLS, or authentication. Your CNI must support NetworkPolicy enforcement; if the Collector also serves other namespaces or agents/gateways, adjust ingress sources accordingly so telemetry is not broken.
 
-Dùng TLS và xác thực phù hợp giữa nguồn thu thập, Collector và backend. NetworkPolicy không thay thế mã hóa dữ liệu, và HTTPS không sửa được nội dung secret đã bị đưa vào log trước đó.
+Use TLS and proper authentication between collectors, agents, and backends. NetworkPolicy does not replace encryption, and HTTPS does not clean secrets already written into logs beforehand.
 
-## 9. Giao diện giám sát: dashboard, alert, link chia sẻ và export
+## 9. Monitoring interfaces: dashboards, alerts, shared links, and exports
 
-Thông tin có thể bị lộ **sau khi truy vấn**, kể cả khi backend đã có phân quyền cơ bản. Các điểm cần kiểm soát:
+Data can be exposed **after querying**, even when the backend has basic access controls. Controls needed:
 
-| Thành phần | Nguy cơ | Quy tắc thiết kế |
+| Component | Risk | Design rule |
 | --- | --- | --- |
-| Panel và bảng log | Hiển thị `message` chứa payload hoặc secret | Chỉ đưa các trường an toàn vào dashboard phổ biến; giới hạn truy vấn raw log |
-| Dashboard variable | Cho phép chọn namespace/tenant ngoài phạm vi | Ràng buộc quyền trong backend; dropdown UI không phải biện pháp ủy quyền |
-| Data source/query editor | Người dùng tự truy vấn dữ liệu ngoài panel cho phép | Phân quyền query ở nguồn dữ liệu/tenant, không chỉ khóa panel |
-| Alert labels/annotations | Mở rộng template làm lộ URL, email, token trong thông báo | Đưa mã lỗi, tên service, thời gian và link tới hệ thống đã xác thực |
-| Email/chat/webhook alert | Dữ liệu bị lưu ở kênh ngoài backend | Không gửi raw log, trace attributes nhạy cảm hoặc secret |
-| Public link/snapshot/export | Bỏ qua ngữ cảnh quyền trong giao diện; tạo bản sao tĩnh | Vô hiệu hóa hoặc giới hạn chia sẻ công khai theo chính sách |
-| Dashboard screenshot trong ticket | Dữ liệu nhạy cảm được copy ra ngoài hệ giám sát | Che thông tin trước khi chia sẻ và kiểm tra quyền của ticket |
-| API key/service account của dashboard | Quyền truy vấn quá rộng hoặc token bị lộ | Cấp quyền tối thiểu, lưu an toàn, luân chuyển và kiểm tra audit |
+| Log panels and tables | Displaying `message` containing payloads or secrets | Show only safe fields on shared dashboards; restrict raw log queries |
+| Dashboard variables | Allowing selection of out-of-scope namespaces/tenants | Enforce authorization in the backend; UI dropdowns are not authorization |
+| Data source/query editor | Users running arbitrary queries outside permitted panels | Authorize queries at the datasource/tenant level, not just by locking panels |
+| Alert labels/annotations | Template expansion exposing URLs, emails, tokens in notifications | Include only error codes, service name, timestamp, and links to authenticated UIs |
+| Email/chat/webhook alerts | Data persisted in external channels outside the backend | Never send raw logs, sensitive trace attributes, or secrets |
+| Public links/snapshots/exports | Bypassing UI authorization context; creating static copies | Disable or restrict public sharing per policy |
+| Dashboard screenshots in tickets | Sensitive data copied outside the monitoring system | Redact information before sharing and verify ticket permissions |
+| Dashboard API keys/service accounts | Overly broad query permissions or leaked tokens | Grant least privilege, store securely, rotate, and audit |
 
-Trong Grafana hoặc giao diện tương tự, quyền vào **folder/dashboard** và quyền ở **data source/backend** có thể là các lớp khác nhau. Không nên dựa vào một bộ lọc `namespace=shop-prod` nằm trong query của panel để đảm bảo cách ly dữ liệu khi người dùng còn khả năng chạy query tùy ý.
+In Grafana or similar UIs, permissions on **folders/dashboards** and permissions on **data sources/backends** may be separate layers. Do not rely on a `namespace=shop-prod` filter inside a panel query for data isolation when users can still run arbitrary queries.
 
-**Alert an toàn** có thể nêu: "`checkout` tại `shop-prod` vượt ngưỡng lỗi 5xx trong 10 phút; xem dashboard nội bộ". Tránh đưa cả log event chứa request headers hoặc customer context vào tin nhắn của kênh trực vận hành.
+A **safe alert** might state: "`checkout` in `shop-prod` exceeded 5xx threshold for 10m; see internal dashboard". Avoid embedding full log events with request headers or customer context into on-call channel messages.
 
-Retention cho log, metric và trace nên dựa trên nhu cầu điều tra, yêu cầu pháp lý và phân loại dữ liệu; giới hạn quyền đối với backup, snapshot, file export và audit trail. Một số thành phần có cache hoặc bản sao khác nên việc rút ngắn retention ở backend chính chưa chắc xóa mọi dữ liệu tồn tại.
+Retention for logs, metrics, and traces should reflect investigation needs, legal requirements, and data classification; restrict access to backups, snapshots, exports, and audit trails. Because caches or secondary copies may exist, shortening retention on the primary backend does not guarantee all existing copies are erased.
 
-## 10. Quy trình kiểm tra rò rỉ bằng dữ liệu giả
+## 10. Testing for leaks with canary dummy data
 
-Trong môi trường kiểm thử, có thể xác minh hệ thống không làm lộ secret bằng **giá trị giả rõ ràng**, ví dụ `CANARY_TOKEN_NOT_REAL_12345`. Không tạo bài kiểm thử bằng token production thật.
+In test environments, you can verify the system does not leak secrets using **clearly fake values**, such as `CANARY_TOKEN_NOT_REAL_12345`. Never test with real production tokens.
 
-**Bước 1 — Lập danh sách nơi quan sát.** Bao gồm stdout/container log, log agent, OTLP Collector, Prometheus metric labels, trace backend, dashboard, alert preview, webhook và bản xuất nếu có.
+**Step 1 — List observation points.** Include stdout/container logs, log agents, OTLP Collector, Prometheus metric labels, trace backend, dashboards, alert previews, webhooks, and exports if applicable.
 
-**Bước 2 — Sinh một request kiểm thử** chứa canary ở trường mà chính sách yêu cầu loại bỏ (ví dụ HTTP authorization giả). Chạy luồng nghiệp vụ có lỗi có kiểm soát để kiểm tra cả nhánh exception và retry.
+**Step 2 — Send a test request** containing the canary in a field policy requires stripping (e.g., a fake HTTP authorization header). Exercise a controlled failing flow to verify exception and retry paths as well.
 
-**Bước 3 — Kiểm tra log và trace.** Tìm dấu canary ở nơi được phép truy cập, xác nhận request có metric và trace phù hợp nhưng không lộ raw header/body trong span, event, resource hay log body. Đối chiếu với ứng dụng và collector để biết dữ liệu bị chặn ở đâu.
+**Step 3 — Check logs and traces.** Search for the canary in authorized stores; confirm the request produces expected metrics and traces without exposing raw headers/bodies in spans, events, resources, or log bodies. Check application and Collector behavior to verify where the data was blocked.
 
-**Bước 4 — Kiểm tra metric.** Tìm nhãn bị sinh từ request. Đảm bảo không tồn tại series với email, token, user ID, session ID hay URL chứa giá trị tùy ý.
+**Step 4 — Check metrics.** Inspect labels generated by the request. Confirm no series exists with emails, tokens, user IDs, session IDs, or URLs carrying arbitrary values.
 
-**Bước 5 — Kiểm tra giao diện.** Mở dashboard với tài khoản thử nghiệm có quyền hạn chế; xác minh panel, data source, query editor, link chia sẻ, alert preview và notification không truy cập vượt phạm vi.
+**Step 5 — Check the UI.** Open dashboards with a limited test account; verify panels, data sources, query editors, shared links, alert previews, and notifications do not access out-of-scope data.
 
-**Bước 6 — Kiểm tra sau thay đổi.** Sau khi sửa instrumentation hoặc collector, gửi lại request có canary mới; kiểm tra các điểm đầu ra. Xác minh dữ liệu đã lộ trước đó được xử lý riêng theo chính sách lưu trữ và incident.
+**Step 6 — Re-verify after changes.** After updating instrumentation or Collector config, send a request with a new canary and verify outputs. Ensure previously exposed test data is handled separately under retention and incident policies.
 
-Lưu ý việc tìm kiếm canary không xuất hiện ở một hệ thống **không chứng minh tuyệt đối** rằng mọi đường dữ liệu đều an toàn. Cần kết hợp review cấu hình, instrumentation, thư viện bên thứ ba và kiểm thử hồi quy cho mỗi thay đổi lớn.
+Note that not finding a canary in one system **does not prove absolutely** that all data paths are safe. Pair testing with configuration reviews, instrumentation checks, third-party library audits, and regression tests on every major change.
 
-## 11. Khi phát hiện secret đã lọt vào observability
+## 11. When secrets have already entered observability
 
-Ví dụ: ứng dụng `checkout` vô tình log `Authorization`, log collector đã chuyển tới backend và một dashboard cho phép đọc raw message.
+Example: the `checkout` app accidentally logged `Authorization`, the log collector shipped it to the backend, and a dashboard allowed reading raw messages.
 
-Quy trình xử lý theo mức độ ảnh hưởng của tổ chức:
+Response workflow scaled to organizational impact:
 
-1. **Khoanh vùng và giảm phát tán:** tắt điểm log/trace gây lộ, hạn chế quyền xem truy vấn và kênh chia sẻ; tránh sao chép thêm dữ liệu nhạy cảm vào ticket hoặc chat.
-2. **Xác định loại và phạm vi dữ liệu:** token nào, trường nào, namespace/service nào, khoảng thời gian nào, nơi nào đã nhận (stdout, log backend, trace, metric remote write, alert notification, export, backup).
-3. **Thu hồi/luân chuyển credential bị lộ:** vô hiệu hóa token, đổi password hoặc thu hồi session nếu phù hợp. Chỉ xóa bản ghi không khiến secret đã bị biết trở lại an toàn.
-4. **Khắc phục nguồn phát:** sửa instrumentation, logger, exception handler và kiểm thử với giá trị giả; thêm lớp lọc bổ sung ở collector nếu cần.
-5. **Xử lý dữ liệu đã lưu:** theo chính sách retention, quy trình xóa có kiểm soát và khả năng của từng backend/backup; không hứa xóa toàn bộ nếu còn bản sao ngoài hệ thống quản lý.
-6. **Rà soát truy cập và sự kiện liên quan:** audit ai đã truy vấn, export hoặc chia sẻ; đánh giá tác động và thực hiện quy trình báo cáo sự cố dữ liệu của tổ chức.
-7. **Xác minh và ngăn tái diễn:** dùng canary giả qua các nhánh request thành công/thất bại, kiểm tra quyền đọc và thêm kiểm soát vào review release.
+1. **Contain and limit spread:** disable the leaking log/trace statement, tighten query and sharing permissions; stop copying sensitive data into tickets or chat.
+2. **Identify data type and scope:** which token, which field, which namespace/service, which timeframe, and every destination it reached (stdout, log backend, traces, remote-write metrics, alert notifications, exports, backups).
+3. **Revoke/rotate exposed credentials:** invalidate tokens, change passwords, or revoke sessions as appropriate. Deleting records alone does not make an exposed secret safe again.
+4. **Fix the source:** update instrumentation, loggers, and exception handlers, and test with fake values; add Collector filtering if needed.
+5. **Handle stored data:** follow retention policies, controlled deletion procedures, and each backend/backup's capabilities; do not promise total erasure if copies exist outside managed systems.
+6. **Review access and related events:** audit who queried, exported, or shared the data; assess impact and follow organizational data-incident reporting procedures.
+7. **Verify and prevent recurrence:** test with fake canaries across success/failure paths, verify read permissions, and add checks to release reviews.
 
-Khi thực hiện thay đổi cho production, vẫn phải giữ khả năng chẩn đoán: sau sửa lỗi, hãy xác nhận log còn `error_code`, metric còn tỷ lệ lỗi/latency và trace còn span cần thiết, nhưng đã loại bỏ dữ liệu bí mật.
+When applying fixes to production, preserve diagnostic capability: after remediation, confirm logs still retain `error_code`, metrics retain error rates/latency, and traces retain necessary spans—without sensitive data.
 
-## 12. Tình huống thực tế: một lỗi dẫn đến ba nơi lộ dữ liệu
+## 12. Real-world scenario: one bug causing leaks in three places
 
-Giả sử ứng dụng `checkout` nhận request `POST /orders` và bản phát hành `1.8.3` bật debug logging quá rộng:
+Suppose `checkout` handles `POST /orders` and release `1.8.3` enables overly broad debug logging:
 
-1. Logger in `request.headers`, làm **log** chứa token.
-2. Middleware tạo metric `http_requests_total{customer_email="..."}`, làm **metric** lưu email trong label.
-3. Instrumentation gắn toàn bộ `url.full` với query string chứa mã phiên, làm **trace** mang dữ liệu nhạy cảm.
+1. The logger prints `request.headers`, placing tokens in **logs**.
+2. Middleware emits `http_requests_total{customer_email="..."}`, storing emails in **metric labels**.
+3. Instrumentation attaches full `url.full` with query strings containing session IDs, putting sensitive data in **traces**.
 
-Đồng thời, dashboard lỗi hiển thị raw log và alert template sao chép nguyên message. Dù một Collector có xóa `http.request.header.authorization` trên span, thông tin đã lộ ở **stdout/log body**, ở **metric label** và ở **alert** vẫn tồn tại.
+Meanwhile, an error dashboard shows raw logs and an alert template copies raw messages. Even if a Collector deletes `http.request.header.authorization` on spans, exposed data still remains in **stdout/log bodies**, **metric labels**, and **alerts**.
 
-Để sửa đúng nguyên nhân:
+To fix the root cause properly:
 
-- **Ứng dụng:** bỏ log headers/body, tạo `error_code` và route chuẩn hóa; metric labels chỉ lấy từ tập giá trị hữu hạn; trace không thu thập `url.full` chứa query nhạy cảm.
-- **Collector/ingestion:** thêm kiểm soát tương ứng cho từng signal, kiểm tra log body và span events, không chỉ danh sách span attributes.
-- **Kubernetes:** rà soát quyền đọc Pod logs, ServiceAccount, endpoint telemetry và network paths.
-- **Backend/giao diện:** giới hạn truy vấn raw log, phân quyền theo tenant/namespace, sửa alert template và đường chia sẻ.
-- **Incident:** thu hồi token đã lộ, xác định bản sao có thể tồn tại và đánh giá truy cập quá khứ.
+- **Application:** stop logging headers/bodies, emit controlled `error_code` and normalized routes; restrict metric labels to finite value sets; prevent traces from capturing `url.full` with sensitive queries.
+- **Collector/ingestion:** add appropriate controls per signal, inspecting log bodies and span events—not just a span attribute list.
+- **Kubernetes:** review Pod log read permissions, ServiceAccounts, telemetry endpoints, and network paths.
+- **Backend/UI:** restrict raw log queries, enforce tenant/namespace isolation, and fix alert templates and sharing paths.
+- **Incident:** revoke exposed tokens, identify all possible copies, and evaluate historical access.
 
-Sau khi sửa, vẫn cần đo được tỷ lệ lỗi checkout, p95 latency, tình trạng Pod sau rollout và trace của request lỗi để phục vụ mục tiêu vận hành an toàn. Bảo vệ dữ liệu và khả năng quan sát phải được thiết kế cùng nhau.
+After fixing, you still need visibility into checkout error rates, p95 latency, post-rollout Pod state, and failing request traces to support safe operations. Data protection and observability must be designed together.
 
-## 13. Checklist trước khi đưa observability lên production
+## 13. Pre-production observability security checklist
 
-| Câu hỏi xác minh | Kết quả mong đợi |
+| Verification question | Expected outcome |
 | --- | --- |
-| Logger có in header, body, secret, env hoặc raw exception không? | Không; chỉ ghi trường chẩn đoán được kiểm soát |
-| Metric labels có dữ liệu nhận từ người dùng hoặc ID duy nhất không? | Không; dùng route template, nhóm trạng thái hữu hạn |
-| Span attributes/events/baggage có password, token, payload, query nhạy cảm không? | Không; giới hạn trường từ instrumentation |
-| Collector có lọc đúng tín hiệu và không nhầm log body với attributes không? | Có kiểm tra cụ thể cho logs, traces, metrics và version đang chạy |
-| Giao thức telemetry và endpoint metrics có được bảo vệ không? | TLS/auth và NetworkPolicy/ingress phù hợp topology |
-| Collector có quyền đọc Secret ngoài nhu cầu thực tế không? | Không; RBAC tối thiểu cho metadata cần thiết |
-| Query backend có enforce tenant/namespace ở tầng dữ liệu không? | Có; không phụ thuộc riêng vào dashboard dropdown |
-| Alert, export, snapshot, screenshot có nguy cơ lộ dữ liệu không? | Có quy định và kiểm thử quyền chia sẻ |
-| Khi secret bị lộ, có thể tìm vị trí phát tán và thu hồi không? | Có runbook, audit, rotation và retention policy |
-| Sau loại bỏ dữ liệu nhạy cảm, còn đủ tín hiệu xử lý sự cố không? | Còn metric SLI, log error code và trace tương quan được |
+| Does the logger print headers, bodies, secrets, env vars, or raw exceptions? | No; emits only controlled diagnostic fields |
+| Do metric labels contain user-supplied data or unique IDs? | No; uses route templates and finite status groups |
+| Do span attributes/events/baggage hold passwords, tokens, payloads, or sensitive queries? | No; fields restricted at instrumentation |
+| Does the Collector filter the right signals without confusing log bodies with attributes? | Explicitly verified for logs, traces, metrics, and running version |
+| Are telemetry protocols and metric endpoints protected? | TLS/auth and NetworkPolicy/ingress matched to topology |
+| Does the Collector have Secret read permissions beyond real need? | No; least-privilege RBAC for required metadata only |
+| Does the query backend enforce tenant/namespace isolation at the data layer? | Yes; not reliant solely on dashboard dropdowns |
+| Do alerts, exports, snapshots, or screenshots risk exposing data? | Sharing policies and permission tests in place |
+| If a secret leaks, can spread be traced and credentials revoked? | Runbooks, audits, rotation, and retention policies exist |
+| After removing sensitive data, are incident-response signals still sufficient? | SLI metrics, log error codes, and correlatable traces remain |
 
-**Ghi nhớ:** Đối với Kubernetes, quan sát tốt giúp vận hành Deployment và Pod theo desired state, nhưng hệ thống giám sát không nên trở thành kho dữ liệu bí mật thứ hai. Bảo vệ phải bắt đầu từ **ứng dụng và schema telemetry**, tiếp tục qua **Collector, mạng, RBAC, backend**, rồi đến **dashboard, alert và thao tác chia sẻ**. Quy trình ứng cứu cần tính đến cả dữ liệu đã được nhân bản trước khi phát hiện lỗi.
+**Takeaway:** For Kubernetes, good observability supports operating Deployments and Pods under desired state, but monitoring systems must never become a second secret store. Protection begins with the **application and telemetry schema**, continues through **Collector, network, RBAC, and backend**, and extends to **dashboards, alerts, and sharing practices**. Incident response must also account for copies replicated before the leak was detected.

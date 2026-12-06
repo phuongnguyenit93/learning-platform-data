@@ -1,254 +1,254 @@
-# Phân biệt mất khả dụng, mất dữ liệu, sai dữ liệu và dữ liệu chậm
+# Distinguishing Unavailability, Data Loss, Data Corruption, and Stale Data
 
-Trong một incident dữ liệu, câu “dữ liệu không đúng” có thể mô tả **bốn tình huống rất khác nhau**: hệ thống không thể đọc dữ liệu đang tồn tại; dữ liệu đã bị mất; dữ liệu vẫn có nhưng giá trị sai; hoặc dữ liệu chính xác về mặt lịch sử song **đến muộn, không còn đủ mới** cho quyết định hiện tại. Nếu phân loại sai, đội ứng cứu có thể thử restore trong khi chỉ cần khôi phục đường truy cập, ghi đè lên bản dữ liệu còn nguyên, tuyên bố phục hồi khi báo cáo vẫn sai hoặc chấp nhận một cache cũ trong giao dịch yêu cầu dữ liệu thời gian thực.
+In a data incident, the statement "the data is wrong" can describe **four very different situations**: the system cannot read existing data; the data has been lost; the data is present but its values are incorrect; or the data is historically accurate yet **arrives too late and is no longer fresh enough** for the current decision. If misclassified, the response team might attempt a restore when only access needs to be restored, overwrite intact data, declare recovery while reports are still wrong, or accept a stale cache in a transaction requiring real-time data.
 
-Bài thuộc chương **Sự cố dữ liệu** của module **DEVOPS_INCIDENT_MANAGEMENT**. Nội dung phục vụ năng lực phát hiện và đánh giá hậu quả, phân cấp mức độ nghiêm trọng, tổ chức Incident Command, điều tra và giảm thiểu, xác minh khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, hoàn thiện runbook và diễn tập. Trọng tâm là **xác định đúng loại tổn hại trước khi chọn biện pháp**, chứ không chỉ tìm ra thành phần kỹ thuật nào phát cảnh báo.
+This lesson belongs to the **Data Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Its content supports capabilities in detection and impact assessment, severity classification, Incident Command organization, investigation and mitigation, recovery verification, emergency communication, blameless postmortems, runbook refinement, and drills. The focus is on **identifying the exact type of harm before choosing a remediation**, rather than merely finding which technical component fired an alert.
 
-> **Nguyên tắc:** “Không đọc được” **không chứng minh** “đã mất”; “có bản ghi” **không chứng minh** “đúng”; “giá trị đúng ở một thời điểm” **không chứng minh** “đủ mới”; và “API hoạt động” **không chứng minh** cả ba điều còn lại. Cần kiểm tra **khả dụng, tính đầy đủ, tính đúng đắn và độ mới** như những chiều riêng biệt nhưng có thể đồng thời bị vi phạm.
+> **Principle:** "Unreadable" **does not prove** "lost"; "a record exists" **does not prove** "correct"; "a value was right at one point in time" **does not prove** "fresh enough"; and "the API is working" **does not prove** any of the other three. **Availability, completeness, correctness, and freshness** must be checked as distinct dimensions that can be violated simultaneously.
 
-Các mức severity và ngưỡng trong bài chỉ là ví dụ để luyện phương pháp. Chỉ tiêu RPO/RTO, SLO dữ liệu, quy trình bảo mật, quyền thay đổi production và điều kiện đóng sự cố phải tuân theo chính sách được phê duyệt cho từng hệ thống và hành trình.
+The severity levels and thresholds in this lesson are examples for practicing the methodology. Actual RPO/RTO targets, data SLOs, security procedures, production change permissions, and incident closure criteria must follow the approved policy for each system and user journey.
 
-## 1. Bốn loại sự cố: định nghĩa và dấu hiệu phân biệt
+## 1. Four Incident Types: Definitions and Distinguishing Signs
 
-### 1.1. Ma trận chẩn đoán cơ bản
+### 1.1. Basic Diagnostic Matrix
 
-| Loại | Câu hỏi cốt lõi | Biểu hiện điển hình | Điều **chưa được suy ra** | Trọng tâm ứng cứu |
+| Type | Core Question | Typical Symptoms | What Is **Not Yet Proven** | Response Focus |
 |---|---|---|---|---|
-| **Mất khả dụng (unavailability)** | Dữ liệu có thể được truy cập và sử dụng trong thời hạn cần thiết không? | Query timeout, database không kết nối, API 5xx, quyền truy cập hợp lệ bị từ chối | Dữ liệu trên đĩa đã bị xóa | Khôi phục đường đọc/ghi và kiểm tra dữ liệu còn nguyên |
-| **Mất dữ liệu (data loss)** | Những dữ liệu lẽ ra đã được lưu bền vững còn tồn tại hoặc có thể phục hồi không? | Bản ghi đã xác nhận ghi nhưng biến mất, object bị xóa, log nguồn thiếu không thể replay | Không tìm thấy trong một cache/index nghĩa là bản gốc đã mất | Ngăn mất thêm, tìm bản chuẩn, kiểm tra khôi phục và RPO thực |
-| **Sai dữ liệu (corruption / incorrectness)** | Dữ liệu hiện có có thỏa bất biến và ý nghĩa nghiệp vụ không? | Sai số tiền, nhầm tenant, trạng thái không nhất quán, duplicate, định dạng/quan hệ sai | HTTP 200 và số hàng đầy đủ nghĩa là dữ liệu đúng | Cô lập nguồn tạo sai, đo phạm vi, đối soát và sửa có kiểm soát |
-| **Dữ liệu chậm hoặc cũ (staleness / delayed data)** | Dữ liệu có cập nhật đủ kịp thời cho tác vụ không? | Dashboard trễ 25 phút, CDC lag, watermark đứng, cache không làm mới | Dữ liệu đến muộn nhất thiết là mất vĩnh viễn hoặc giá trị sai | Đo tuổi dữ liệu, tìm điểm nghẽn và bắt kịp an toàn |
+| **Unavailability** | Can the data be accessed and used within the required timeframe? | Query timeouts, database unreachable, API 5xx, valid access requests denied | Data on disk has been deleted | Restore the read/write path and verify the data remains intact |
+| **Data loss** | Does data that should have been durably stored still exist or remain recoverable? | Committed/acknowledged records disappeared, objects deleted, source logs missing and cannot be replayed | Not finding it in a cache/index means the source original is lost | Stop further loss, locate the source of truth, test recovery and actual RPO |
+| **Data corruption / incorrectness** | Does existing data satisfy business invariants and semantics? | Wrong monetary amounts, wrong tenant, inconsistent state, duplicates, invalid format/relationships | HTTP 200 and full row counts mean the data is correct | Isolate the source of bad writes, measure scope, reconcile, and repair in a controlled manner |
+| **Stale or delayed data** | Is the data updated promptly enough for the task? | Dashboard delayed by 25 minutes, CDC lag, stalled watermark, cache not refreshing | Late data is necessarily permanently lost or has wrong values | Measure data age, locate the bottleneck, and catch up safely |
 
-**Đơn vị phân loại nên là hành trình hoặc tập dữ liệu cụ thể**, không phải một nhãn cho toàn hệ thống. Ví dụ database gốc vẫn có đủ đơn hàng, nhưng chỉ mục tìm kiếm thiếu một số đơn và dashboard cập nhật muộn. Người dùng gặp hai hậu quả: **không tìm thấy đơn trong search** và **thấy báo cáo cũ**; chưa có cơ sở kết luận đơn hàng gốc bị mất.
+**The unit of classification should be a specific user journey or dataset**, not a single label for the entire system. For example, the primary database still has all orders, but the search index is missing some orders and the dashboard updates late. Users experience two consequences: **orders cannot be found in search** and **reports look stale**; there is not yet evidence that the source orders were lost.
 
-### 1.2. Các loại không loại trừ nhau
+### 1.2. The Types Are Not Mutually Exclusive
 
-Một incident có thể phát triển theo chuỗi:
+An incident can unfold as a chain:
 
-1. Cơ sở dữ liệu ngừng trả lời → **mất khả dụng**.
-2. Failover sang replica chưa bắt kịp, một số ghi đã được ACK nhưng không còn trên bản chính mới → **có thể mất dữ liệu**.
-3. Replay thiếu idempotency tạo đơn trùng → **sai dữ liệu**.
-4. Pipeline phân tích dừng tiêu thụ sự kiện khi failover → **dữ liệu chậm**.
+1. The database stops responding → **unavailability**.
+2. Failover to a lagging replica occurs, and some acknowledged writes are absent on the new primary → **potential data loss**.
+3. A replay lacking idempotency creates duplicate orders → **data corruption**.
+4. The analytics pipeline stops consuming events during failover → **stale data**.
 
-Đừng buộc chọn **duy nhất một loại**. Hãy gắn nhãn cho **các chiều hậu quả đã xác nhận** và giữ riêng các rủi ro còn đang điều tra. Sau khi sửa availability, một incident vẫn có thể cần điều tra loss/corruption/staleness.
+Do not force a choice of **only one type**. Tag **the confirmed harm dimensions** and track unconfirmed risks separately under ongoing investigation. Even after fixing availability, an incident may still require investigating loss, corruption, or staleness.
 
-### 1.3. “Thiếu” không đồng nghĩa “mất”
+### 1.3. "Missing" Does Not Equal "Lost"
 
-Một dữ liệu “không có trên màn hình” có thể là:
+Data that is "not on the screen" can be:
 
-- **Không thể truy cập:** request chưa tới nguồn do mạng/quyền/timeouts.
-- **Chưa từng được tạo:** thao tác chưa commit hoặc bị từ chối hợp lệ.
-- **Đã tạo nhưng chưa lan tới view:** CDC, index, cache hoặc materialized view chậm.
-- **Bị lọc sai:** truy vấn, quyền tenant, múi giờ hoặc điều kiện lọc sai.
-- **Bị xóa khỏi nguồn chuẩn:** mất dữ liệu thật nếu không có bản phục hồi đáp ứng yêu cầu.
-- **Còn bản ghi nhưng giá trị sai:** dữ liệu hỏng/sai, không phải thiếu hàng.
+- **Inaccessible:** the request never reached the source due to network, permissions, or timeouts.
+- **Never created:** the operation never committed or was legitimately rejected.
+- **Created but not yet propagated to the view:** CDC, index, cache, or materialized view is lagging.
+- **Filtered out incorrectly:** wrong query, tenant permission, timezone, or filter predicate.
+- **Deleted from the source of truth:** genuine data loss if no recovery copy meets requirements.
+- **Record present but value wrong:** corrupted/incorrect data, not a missing row.
 
-Trước khi nói “mất dữ liệu”, xác minh **nghĩa vụ phải có dữ liệu** (đã ghi thành công tới đâu), **vị trí nguồn chuẩn (system of record)**, **định danh**, **cửa sổ thời gian** và **khả năng phục hồi**.
+Before claiming "data loss," verify the **obligation for the data to exist** (how far the write succeeded), the **location of the system of record**, the **identifier**, the **time window**, and **recoverability**.
 
-## 2. Xác định hợp đồng dữ liệu và đường đi của một bản ghi
+## 2. Defining the Data Contract and the Path of a Record
 
-### 2.1. Bản ghi đi qua nhiều trạng thái
+### 2.1. A Record Passes Through Multiple States
 
-Một thao tác đặt hàng minh họa:
+An order placement operation illustrates this:
 
 ```mermaid
 flowchart LR
-    U["Người dùng đặt hàng"] --> A["API / Command"]
-    A --> T["Transaction DB: nguồn chuẩn"]
+    U["User places order"] --> A["API / Command"]
+    A --> T["Transaction DB: system of record"]
     T --> O["Outbox / CDC"]
     O --> Q["Queue / Stream"]
     Q --> P["Processor / ETL"]
     P --> V["Analytics / Search Index"]
-    V --> R["Dashboard / Người dùng đọc"]
+    V --> R["Dashboard / User read"]
     T --> C["Cache / Read Replica"]
-    C --> B["Ứng dụng đọc giao dịch"]
+    C --> B["Transactional read app"]
 ```
 
-Các điểm cần tách:
+Points to separate:
 
-- **Command accepted:** yêu cầu tới API; chưa chắc transaction đã commit.
-- **Committed/acknowledged:** thao tác ghi được xác nhận theo semantics của dịch vụ; phải biết ACK được phát trước hay sau durability.
-- **Durable in source:** bản ghi tồn tại trong hệ thống nguồn với điều kiện bền vững được cam kết.
-- **Replicated/projected:** sự kiện đã tới replica, index, analytics hoặc cache.
-- **Visible to consumer:** kết quả hiển thị cho người sử dụng và phù hợp nhu cầu nghiệp vụ.
+- **Command accepted:** the request reached the API; the transaction is not guaranteed to have committed yet.
+- **Committed/acknowledged:** the write operation was confirmed per the service's semantics; it is critical to know whether the ACK is emitted before or after durability.
+- **Durable in source:** the record exists in the source system under the promised durability guarantees.
+- **Replicated/projected:** the event has reached the replica, index, analytics store, or cache.
+- **Visible to consumer:** the result is displayed to the user and meets business needs.
 
-Một sự kiện chưa tới dashboard có thể làm dashboard stale nhưng **nguồn gốc không mất**. Ngược lại, một bản ghi sai ở nguồn có thể được lan nhanh tới mọi view: **fresh nhưng incorrect**.
+An event that has not yet reached the dashboard can make the dashboard stale while **the source has no loss**. Conversely, a bad record at the source can propagate rapidly to every view: **fresh but incorrect**.
 
-### 2.2. Data contract tối thiểu
+### 2.2. Minimum Data Contract
 
-Mỗi tập dữ liệu quan trọng nên trả lời:
+Each critical dataset should answer:
 
-| Thuộc tính | Ý nghĩa vận hành |
+| Attribute | Operational Meaning |
 |---|---|
-| **Nguồn chuẩn** | Hệ thống nào có quyền quyết định giá trị đúng? Bản nào chỉ là cache/index? |
-| **Điều kiện tồn tại** | Sự kiện nào bảo đảm bản ghi phải được tạo và lưu? |
-| **Khóa định danh** | Dùng order_id, event_id, transaction_id hay cặp khóa nào để kiểm tra thiếu/trùng? |
-| **Bất biến dữ liệu** | Tổng tiền, khóa ngoại, trạng thái nghiệp vụ, tenant ownership, uniqueness nào phải đúng? |
-| **Ngưỡng độ mới** | Bao lâu sau thay đổi ở nguồn thì consumer phải thấy, tính theo nhóm/hành trình nào? |
-| **Mô hình nhất quán** | Strong, eventual, snapshot hay batch; có độ trễ hợp lệ theo thiết kế không? |
-| **Durability và backup** | ACK ở mức nào, retention, RPO/RTO, kiểm tra restore thực tế ra sao? |
-| **Chủ trách nhiệm** | Service owner, data owner, downstream consumer và người phê duyệt khôi phục là ai? |
+| **System of record** | Which system has authority over the correct value? Which copies are merely caches/indexes? |
+| **Existence condition** | Which event guarantees that a record must be created and stored? |
+| **Identifier key** | Should `order_id`, `event_id`, `transaction_id`, or a key pair be used to check missing/duplicate records? |
+| **Data invariants** | Which totals, foreign keys, business states, tenant ownership, and uniqueness constraints must hold? |
+| **Freshness threshold** | How soon after a source change must the consumer see it, measured per which group or journey? |
+| **Consistency model** | Strong, eventual, snapshot, or batch; is there an expected delay by design? |
+| **Durability and backup** | What ACK level, retention, RPO/RTO, and actual restore verification apply? |
+| **Ownership** | Who are the service owner, data owner, downstream consumers, and recovery approver? |
 
-**Không thể định nghĩa stale nếu không có kỳ vọng độ mới.** Một báo cáo chạy cuối ngày hợp lệ dù chậm hơn thời gian thực; một bộ định giá trong giao dịch trực tiếp có thể không chấp nhận cùng độ trễ đó.
+**Staleness cannot be defined without a freshness expectation.** An end-of-day batch report is valid even if slower than real time; a pricing engine during live checkout may not tolerate that same delay.
 
-### 2.3. Phân biệt sự thật nghiệp vụ và cách biểu diễn
+### 2.3. Distinguishing Business Truth from Representations
 
-Một order có thể có nhiều bản biểu diễn:
+An order can have multiple representations:
 
-- Bản chuẩn trong transaction database.
-- Event `OrderCreated` trong outbox/stream.
-- Tài liệu trong search index.
-- Snapshot trong cache.
-- Hàng tổng hợp trong data warehouse.
-- Bản xuất gửi đối tác.
+- The authoritative record in the transaction database.
+- The `OrderCreated` event in the outbox/stream.
+- The document in the search index.
+- A snapshot in a cache.
+- Aggregated rows in a data warehouse.
+- An export file sent to a partner.
 
-Khi phát hiện lệch, ghi rõ **bản nào** đang sai/chậm/không khả dụng và **bản nào được xem là nguồn đối chiếu**. Không coi dữ liệu phân tích là nguồn chuẩn cho quyết định tài chính nếu hợp đồng dữ liệu không quy định như vậy.
+When a discrepancy is detected, specify **which representation** is wrong, stale, or unavailable, and **which representation serves as the reference source**. Do not treat analytical data as the system of record for financial decisions unless the data contract explicitly defines it that way.
 
-## 3. Mất khả dụng: dữ liệu còn nhưng không truy cập hoặc sử dụng được
+## 3. Unavailability: Data Exists but Cannot Be Accessed or Used
 
-### 3.1. Các dạng mất khả dụng
+### 3.1. Forms of Unavailability
 
-- **Read path unavailable:** API timeout, pool cạn kết nối, DNS/network partition, read replica không phục vụ.
-- **Write path unavailable:** request ghi bị từ chối, transaction không commit, hệ thống đặt ở read-only để bảo toàn dữ liệu.
-- **Partial availability:** chỉ một vùng, tenant, permission class, loại truy vấn hoặc hành trình gặp lỗi.
-- **Logical unavailability:** dữ liệu hiện hữu nhưng index/query/filter sai khiến người dùng không tìm được, dù truy cập trực tiếp theo ID vẫn thành công.
-- **Operational unavailability:** bản sao có thể còn nguyên nhưng không được phép phục vụ do chưa chứng minh tính đúng đắn hoặc thiếu khóa giải mã hợp lệ.
+- **Read path unavailable:** API timeouts, exhausted connection pools, DNS/network partitions, read replicas not serving.
+- **Write path unavailable:** write requests rejected, transactions failing to commit, system placed in read-only mode to preserve data.
+- **Partial availability:** only one region, tenant, permission class, query type, or user journey fails.
+- **Logical unavailability:** data exists, but broken indexes, queries, or filters prevent users from finding it, even though direct lookup by ID succeeds.
+- **Operational unavailability:** a copy may be intact, but is not permitted to serve because correctness has not been proven or valid decryption keys are missing.
 
-Mất khả dụng **không nhất thiết liên quan đến dung lượng lưu trữ hoặc số bản ghi**. Một sự cố credential có thể khóa tất cả truy cập hợp lệ trong khi dữ liệu vẫn bền vững.
+Unavailability **does not necessarily relate to storage capacity or record counts**. A credential issue can block all valid access while the data remains completely durable.
 
-### 3.2. Cách xác minh
+### 3.2. How to Verify
 
-1. Xác nhận **hành trình thất bại**: người dùng đọc/gửi dữ liệu nào, có deadline nào?
-2. Phân tách **read và write**. Có trường hợp đọc được dữ liệu cũ nhưng ghi không thể commit.
-3. Kiểm tra **endpoint, vùng, tenant, client version**, kết nối và độ trễ.
-4. Xác nhận hệ thống nguồn có tồn tại bằng chứng durability, **không suy từ health check**.
-5. Tìm đường truy cập an toàn đã được kiểm chứng: replica phù hợp, failover có kiểm soát, cache với giới hạn freshness rõ.
-6. Sau mitigation, kiểm tra **đọc và ghi end-to-end**, kết quả nghiệp vụ và dữ liệu nhận được sau retry.
+1. Confirm the **failing journey**: which data is the user reading/submitting, and what deadline applies?
+2. Separate **read and write paths**. Sometimes stale data can still be read while writes cannot commit.
+3. Check **endpoints, regions, tenants, client versions**, connectivity, and latency.
+4. Confirm evidence of durability in the source system; **do not infer it from health checks**.
+5. Identify a verified safe access path: an appropriate replica, controlled failover, or cache with explicit freshness bounds.
+6. After mitigation, verify **end-to-end reads and writes**, business outcomes, and the data received after retries.
 
-### 3.3. Cảnh báo sai thường gặp
+### 3.3. Common False Signals
 
-HTTP 200 không đủ để kết luận availability theo nghiệp vụ: một API có thể trả “đang xử lý” vô thời hạn, hoặc hiển thị cache cũ vượt thời hạn chấp nhận. Ngược lại HTTP 5xx tăng không chứng minh mất dữ liệu.
+HTTP 200 is not enough to conclude business availability: an API might return "processing" indefinitely or serve stale cached data past the acceptable threshold. Conversely, rising HTTP 5xx rates do not prove data loss.
 
-Ví dụ người dùng gửi thanh toán rồi gặp timeout. Phải xác định timeout xảy ra **trước hay sau commit**. Không khuyên người dùng thử lại vô điều kiện nếu thao tác có thể đã thực hiện; dùng transaction ID/idempotency key và cơ chế đối soát.
+For example, a user submits a payment and hits a timeout. You must determine whether the timeout occurred **before or after commit**. Do not advise users to retry unconditionally if the operation may already have executed; use a transaction ID / idempotency key and reconciliation mechanisms.
 
-## 4. Mất dữ liệu: đã cam kết tồn tại nhưng không còn hoặc không thể khôi phục đủ
+## 4. Data Loss: Committed to Exist but Gone or Insufficiently Recoverable
 
-### 4.1. Cần phân biệt mất tạm thời với mất bền vững
+### 4.1. Distinguishing Temporary Absence from Durable Loss
 
-Một bản ghi không tìm được trên replica không chứng minh mất vĩnh viễn. Với từng ID, đặt các câu hỏi:
+Not finding a record on a replica does not prove permanent loss. For each ID, ask:
 
-- Có bằng chứng lệnh ghi **được chấp nhận và commit** không? Ngữ nghĩa ACK là gì?
-- Bản ghi còn trong **primary, replica, WAL/binlog, outbox, backup, object version, event stream** không?
-- Có bị **xóa logic (soft delete), retention, TTL, partition drop** hoặc quyền lọc nhầm không?
-- Dữ liệu có thể dựng lại từ **nguồn được phép và đủ độ tin cậy** không?
-- Khoảng mất bắt đầu/kết thúc lúc nào, có tiếp tục lan hay không?
+- Is there evidence that the write **was accepted and committed**? What are the ACK semantics?
+- Does the record still exist in the **primary, replicas, WAL/binlog, outbox, backups, object versions, or event stream**?
+- Was it affected by **soft delete, retention, TTL, partition drop**, or an incorrect permission filter?
+- Can the data be reconstructed from an **authorized and sufficiently reliable source**?
+- When did the loss window start and end, and is it still spreading?
 
-**Mất dữ liệu thật** cần gắn với hợp đồng lưu giữ: dữ liệu lẽ ra phải tồn tại/khôi phục được nhưng hiện không còn đáp ứng cam kết đó. Nếu còn nguồn chuẩn có thể dựng đầy đủ, có thể là **mất bản sao/index** (và gây mất khả dụng), không phải mất bản ghi gốc.
+**Genuine data loss** must be tied to the retention contract: data that was supposed to exist or be recoverable can no longer meet that commitment. If the system of record still exists and can fully rebuild the view, the issue may be **replica/index loss** (causing unavailability), not loss of the original records.
 
-### 4.2. Nguyên nhân phổ biến
+### 4.2. Common Causes
 
-- Lệnh `DELETE` / `TRUNCATE` / migration sai điều kiện hoặc nhầm tenant.
-- Retention/TTL bị đặt ngắn, lifecycle xóa object không đúng.
-- Failover bất đồng bộ trước khi replica nhận đủ những commit đã được ACK.
-- Backup có nhưng không chứa các bản ghi mới nhất hoặc không dùng được.
-- Sự kiện bị bỏ qua bởi consumer, dead-letter queue, checkpoint sai; ở góc nhìn consumer dữ liệu “mất” nhưng nguồn còn.
-- Xử lý idempotency sai khiến event mới bị coi là đã xử lý.
-- Lỗi thao tác hoặc mã hóa khiến dữ liệu chưa thể giải mã, chưa thể xác định khả năng phục hồi.
+- `DELETE` / `TRUNCATE` / migration statements with a wrong predicate or wrong tenant.
+- Shortened retention/TTL settings or misconfigured object lifecycle deletion.
+- Asynchronous failover before a replica received all acknowledged commits.
+- Backups exist but lack the most recent records or are unusable.
+- Events skipped by a consumer, sent to a dead-letter queue, or mis-checkpointed; from the consumer's perspective data looks "lost," though it remains in the source.
+- Faulty idempotency handling causing new events to be treated as already processed.
+- Operational or encryption errors rendering data undecryptable, leaving recoverability undetermined.
 
-### 4.3. RPO và RTO: hai câu hỏi khác nhau
+### 4.3. RPO and RTO: Two Different Questions
 
-- **RPO — Recovery Point Objective:** mức mất dữ liệu theo thời gian tối đa *có thể chấp nhận* theo cam kết. Ví dụ RPO mục tiêu 5 phút nghĩa là mục tiêu phục hồi không mất hơn khoảng 5 phút thay đổi gần nhất; đây không phải cam kết tự động hoàn thành hay bảo đảm dữ liệu có thể khôi phục.
-- **RTO — Recovery Time Objective:** thời gian mục tiêu để khôi phục dịch vụ/chức năng chấp nhận được sau sự cố theo định nghĩa đo của tổ chức.
+- **RPO — Recovery Point Objective:** the maximum *acceptable* data loss measured in time according to commitments. For example, an RPO target of 5 minutes means recovery aims to lose no more than roughly the last 5 minutes of changes; this is not an automatic guarantee or proof that data can be recovered.
+- **RTO — Recovery Time Objective:** the target time to restore an acceptable level of service or functionality after an incident, per the organization's measurement definition.
 
-Cần đo **mức thực tế** sau incident: điểm dữ liệu cuối cùng phục hồi so với điểm được cam kết, **giao dịch nào còn thiếu**, mất bao nhiêu lâu, và hệ thống đã thực sự phục vụ nghiệp vụ chưa. RPO đạt không đồng nghĩa dữ liệu đúng; RTO đạt không đồng nghĩa không có tổn thất.
+After an incident, you must measure the **actual achieved values**: the last recovered data point compared to the committed point, **which transactions are missing**, how long recovery took, and whether the system is genuinely serving the business. Meeting RPO does not guarantee the data is correct; meeting RTO does not guarantee zero loss.
 
-Ví dụ backup gần nhất lúc 09:00, mất primary lúc 09:07, nhưng có các thay đổi đã ACK trong khoảng đó. Restore bản 09:00 có thể gây mất tới 7 phút dữ liệu nếu không replay được log. **Không kết luận “chỉ mất 7 phút”** trước khi kiểm tra log, replication và các transaction ID thực tế.
+For example, the latest backup is at 09:00 and the primary is lost at 09:07, with acknowledged changes during that interval. Restoring the 09:00 backup could lose up to 7 minutes of data if logs cannot be replayed. **Do not conclude "only 7 minutes lost"** before inspecting logs, replication state, and actual transaction IDs.
 
-### 4.4. Quy tắc an toàn khi nghi mất dữ liệu
+### 4.4. Safety Rules When Data Loss Is Suspected
 
-1. **Ngăn phá hủy thêm**: dừng luồng ghi/xóa sai theo quyền hạn và đánh giá tác động của việc dừng.
-2. **Bảo toàn chứng cứ**: snapshot, log, ID đối tượng và timeline theo quy trình; không ghi đè nguồn tốt.
-3. **Tìm nguồn chuẩn và bản sao có thể tin cậy**; kiểm tra độ bao phủ theo thời gian, tenant, partition.
-4. **Thử restore trong môi trường cô lập**, đối chiếu checksum, count, khóa định danh và bất biến.
-5. **Lập kế hoạch merge/replay** với idempotency, thứ tự sự kiện, xử lý conflict và phê duyệt dữ liệu.
-6. **Kiểm chứng kết quả cuối** ở hệ thống nghiệp vụ và downstream trước khi tuyên bố phục hồi.
+1. **Prevent further destruction:** halt faulty write/delete paths within your authority and assess the impact of stopping them.
+2. **Preserve evidence:** snapshots, logs, object IDs, and timelines per procedure; never overwrite good sources.
+3. **Locate the system of record and trustworthy copies;** check coverage across time, tenants, and partitions.
+4. **Test restore in an isolated environment**, verifying checksums, counts, identifier keys, and invariants.
+5. **Plan merge/replay** with idempotency, event ordering, conflict resolution, and data owner approval.
+6. **Verify the final outcome** in the business system and downstream consumers before declaring recovery.
 
-Không chạy thao tác restore đè production hoặc replay toàn bộ stream khi chưa có phân tích phạm vi và kế hoạch rollback. **Một bản backup hiện hữu chưa đủ chứng minh có thể phục hồi**.
+Do not run a restore that overwrites production or replay an entire stream without a scope analysis and rollback plan. **Having an existing backup does not prove recoverability.**
 
-## 5. Sai dữ liệu: có bản ghi nhưng phá vỡ sự thật hoặc bất biến nghiệp vụ
+## 5. Data Corruption: Records Exist but Violate Business Truth or Invariants
 
-### 5.1. Những kiểu sai dữ liệu cần nhận diện
+### 5.1. Types of Corruption to Recognize
 
-| Nhóm sai | Ví dụ | Vì sao chỉ kiểm tra có/không chưa đủ |
+| Corruption Type | Example | Why Existence Checks Alone Are Insufficient |
 |---|---|---|
-| **Sai giá trị** | Đơn 100.000 đồng bị ghi thành 1.000.000 đồng | Bản ghi vẫn tồn tại và truy vấn trả thành công |
-| **Sai quan hệ** | Hóa đơn liên kết sai order_id hoặc tenant_id | Các bảng riêng lẻ đầy đủ nhưng quan hệ sai |
-| **Sai trạng thái** | Đã thanh toán nhưng trạng thái còn pending; đã hủy nhưng vẫn xuất kho | Ngữ nghĩa nghiệp vụ không nhất quán |
-| **Bản ghi trùng** | Replay tạo hai khoản thu cho một ý định thanh toán | Tổng hàng tăng nhưng không đúng giao dịch thật |
-| **Thiếu thành phần của bản ghi** | Có header của đơn nhưng mất một item bắt buộc | Số order không đổi, nội dung sai |
-| **Sai thứ tự/phiên bản** | Event cũ ghi đè phiên bản mới | Giá trị quay về quá khứ dù cập nhật gần đây |
-| **Sai schema/đơn vị** | Đổi cents thành currency units mà không quy đổi | Dữ liệu có thể đúng kiểu nhưng sai ý nghĩa |
-| **Sai quyền hoặc liên tenant** | Người dùng tenant A thấy dữ liệu tenant B | Vừa sai kết quả vừa có nguy cơ phơi nhiễm thông tin |
+| **Wrong value** | A 100,000 VND order recorded as 1,000,000 VND | The record exists and queries succeed |
+| **Wrong relationship** | An invoice linked to the wrong `order_id` or `tenant_id` | Individual tables are complete, but relationships are broken |
+| **Wrong state** | Paid but status remains `pending`; canceled but still shipped | Business semantics are inconsistent |
+| **Duplicate records** | A replay creates two charges for one payment intent | Row count increases without matching real transactions |
+| **Missing record components** | Order header exists, but a mandatory line item is missing | Order count is unchanged, content is wrong |
+| **Wrong ordering/version** | An old event overwrites a newer version | Values revert to the past despite recent updates |
+| **Wrong schema/unit** | Cents converted to currency units without scaling | Data matches the column type but has the wrong meaning |
+| **Wrong permissions or cross-tenant** | User of tenant A sees tenant B's data | Both an incorrect result and an exposure risk |
 
-Khi liên quan đến đọc dữ liệu ngoài quyền, cần kích hoạt **quy trình bảo mật** phù hợp. Không chỉ coi đây là bug hiển thị hoặc lỗi chất lượng dữ liệu thông thường.
+When unauthorized data access is involved, activate the appropriate **security procedure**. Do not treat it merely as a display bug or routine data quality defect.
 
-### 5.2. Bất biến nghiệp vụ (invariants)
+### 5.2. Business Invariants
 
-Một bất biến là điều kiện phải đúng với dữ liệu hợp lệ. Ví dụ:
+An invariant is a condition that must hold for valid data. Examples:
 
-- `order_total_cents = SUM(line_total_cents)` cho các dòng đã được xác nhận, sau khi áp đúng quy tắc thuế, phí và giảm giá.
-- Mỗi `payment_intent_id` chỉ có một kết quả thanh toán cuối cùng hợp lệ theo quy tắc idempotency.
-- Một record có `tenant_id` khớp chủ sở hữu được xác thực và quyền truy cập.
-- Trạng thái có chuyển tiếp hợp lệ, ví dụ `CREATED → PAID → FULFILLED`, không tự quay ngược nếu không có sự kiện bù trừ.
-- Hệ thống tồn kho không được âm **khi nghiệp vụ không cho phép**.
-- Dữ liệu tổng hợp phải đối chiếu với nguồn trong một độ trễ và tập lọc được định nghĩa.
+- `order_total_cents = SUM(line_total_cents)` for confirmed lines after applying taxes, fees, and discounts properly.
+- Each `payment_intent_id` has only one valid final payment outcome according to idempotency rules.
+- A record's `tenant_id` matches the authenticated owner and permitted access scope.
+- Status follows valid transitions, e.g., `CREATED → PAID → FULFILLED`, never reverting backward without a compensating event.
+- Inventory must not go negative **when the business does not allow it**.
+- Aggregated data must reconcile against the source within a defined lag and filter set.
 
-Không biến mọi giá trị “lạ” thành lỗi: nghiệp vụ có thể cho phép số dư âm, giao dịch hoàn/điều chỉnh hoặc dữ liệu chưa hoàn tất trong một khoảng thời gian. **Bất biến phải do chủ dữ liệu/nghiệp vụ xác nhận**, không suy diễn từ tên cột.
+Do not treat every "unusual" value as a bug: the business may allow negative balances, refund/adjustment transactions, or temporarily incomplete data. **Invariants must be confirmed by the data/business owner**, not guessed from column names.
 
-### 5.3. Rủi ro lan truyền của dữ liệu sai
+### 5.3. Propagation Risk of Corrupted Data
 
-Một giá trị sai trong nguồn chuẩn có thể chảy qua CDC, stream, warehouse, search index và thông báo gửi khách hàng. Khi điều tra cần xác định:
+An incorrect value in the system of record can flow through CDC, streams, warehouses, search indexes, and customer notifications. During investigation, identify:
 
-1. **Nguồn phát sinh sai:** code, migration, batch, cấu hình, thao tác thủ công, hợp đồng dữ liệu.
-2. **Cửa sổ và tập đối tượng:** phiên bản, thời điểm, partition, tenant, transaction IDs.
-3. **Những nơi đã nhận:** consumer groups, cache, index, report, API bên thứ ba.
-4. **Cơ chế bù trừ:** event correction, backfill, replay, reindex; cần idempotency và ordering.
-5. **Hành động bảo toàn:** ngăn tiếp tục phát dữ liệu sai nếu được ủy quyền; giữ chứng cứ và nguồn đúng.
+1. **Source of corruption:** code, migration, batch job, configuration, manual operation, or data contract.
+2. **Window and target set:** versions, timestamps, partitions, tenants, transaction IDs.
+3. **Where it landed:** consumer groups, caches, indexes, reports, third-party APIs.
+4. **Compensating mechanism:** correction events, backfills, replays, reindexing; requires idempotency and ordering.
+5. **Preservation action:** prevent further emission of bad data if authorized; preserve evidence and good sources.
 
-Một `UPDATE` “sửa vài hàng” trong production không chứng minh mọi downstream đã được sửa. Cũng không nên phát lại event nhiều lần khi chưa đảm bảo logic deduplication.
+An `UPDATE` that "fixes a few rows" in production does not prove all downstream systems are fixed. Likewise, do not re-emit events repeatedly without ensuring deduplication logic.
 
-### 5.4. Sai dữ liệu và dữ liệu chậm có thể tạo hậu quả tương tự
+### 5.4. Corruption and Stale Data Can Produce Similar Consequences
 
-Nếu hệ thống hiển thị giá đúng của **30 phút trước**, giá có thể là lịch sử hợp lệ nhưng **không hợp lệ cho giao dịch hiện tại**. Lúc đó:
+If the system displays a valid price from **30 minutes ago**, the price may be historically accurate yet **invalid for the current transaction**. In that case:
 
-- Xét nguồn/vùng đệm: **stale** vì vượt freshness SLO.
-- Xét kết quả giao dịch: **incorrect** nếu người dùng bị tính tiền theo giá không còn được phép dùng.
+- Regarding the source/cache: **stale**, because it violated the freshness SLO.
+- Regarding the transaction outcome: **incorrect**, if the user was charged a price no longer permitted.
 
-Có thể cần gắn **cả hai loại** và đánh giá theo hậu quả, thay vì tranh cãi chỉ chọn một nhãn.
+It may be necessary to apply **both classifications** and assess by consequence rather than arguing over a single label.
 
-## 6. Dữ liệu chậm: đúng tại nguồn nhưng không kịp tới người sử dụng
+## 6. Stale Data: Correct at Source but Late to Consumers
 
-### 6.1. Freshness khác query latency
+### 6.1. Freshness Is Not Query Latency
 
-**Query latency** là thời gian từ khi một người dùng gửi yêu cầu tới lúc nhận được phản hồi. **Data freshness** là mức độ mới của thông tin được trả về so với thay đổi nguồn cần được phản ánh.
+**Query latency** is the time from when a user sends a request until a response is received. **Data freshness** is how recent the returned information is relative to the source changes that should be reflected.
 
-Ví dụ dashboard phản hồi trong 80 ms nhưng dữ liệu bán hàng là của 25 phút trước: latency tốt nhưng freshness kém. Ngược lại, truy vấn mất 3 giây nhưng trả đủ dữ liệu tới thời điểm hiện tại: freshness tốt, latency chưa đạt. Hai SLI phải được theo dõi riêng.
+For example, a dashboard responds in 80 ms, but the sales data is from 25 minutes ago: low latency, poor freshness. Conversely, a query takes 3 seconds but returns all data up to the present moment: good freshness, missed latency. Both SLIs must be tracked separately.
 
-### 6.2. Những loại thời gian trong pipeline
+### 6.2. Types of Time in a Pipeline
 
-| Trường thời gian | Nghĩa | Cẩn trọng |
+| Time Field | Meaning | Caution |
 |---|---|---|
-| **Event time** | Thời điểm sự kiện thực sự phát sinh theo nguồn nghiệp vụ | Đồng hồ nguồn có thể lệch, client offline hoặc event đến muộn |
-| **Ingestion time** | Thời điểm pipeline nhận sự kiện | Không chứng minh thời điểm sự kiện xảy ra |
-| **Processing time** | Thời điểm một bước xử lý chạy | Có thể nhiều lần do retry/reprocessing |
-| **Commit/visibility time** | Lúc trạng thái trở nên bền vững hoặc nhìn thấy trong hệ tiêu thụ | Tùy hệ thống, có thể khác nhau giữa source và read model |
-| **Watermark/progress marker** | Dấu tiến độ logic của stream/batch đã hoàn thành một phạm vi nhất định | Không phải lúc nào cũng bằng max event time thấy được |
+| **Event time** | When the event actually occurred at the business source | Source clocks can skew, clients go offline, or events arrive late |
+| **Ingestion time** | When the pipeline received the event | Does not prove when the event occurred |
+| **Processing time** | When a processing step ran | Can occur multiple times due to retries/reprocessing |
+| **Commit/visibility time** | When the state became durable or visible in the consuming system | System-dependent; can differ between source and read model |
+| **Watermark/progress marker** | Logical progress marker indicating a stream/batch has completed a given range | Not always equal to the maximum observed event time |
 
-**Không dùng `MAX(event_time)` làm bằng chứng duy nhất cho freshness.** Một event mới bất thường có thể kéo max lên gần hiện tại, trong khi hàng nghìn sự kiện cũ còn kẹt; cũng có thể nguồn ít phát sinh event nên max cũ là bình thường. Cần biết **có sự kiện mới được kỳ vọng không**, checkpoint, độ bao phủ và backlog.
+**Do not use `MAX(event_time)` as the sole proof of freshness.** A single unusually recent event can pull the max close to present while thousands of older events remain stuck; conversely, a low-volume source naturally has an older max. You must know **whether new events are expected**, as well as checkpoints, coverage, and backlog.
 
-### 6.3. Công thức đo độ mới có điều kiện
+### 6.3. Conditional Freshness Formulas
 
-Với một tập dữ liệu có lịch cập nhật được xác định, có thể xem:
+For a dataset with a defined update schedule, consider:
 
 ```text
 observed_age = observation_time - latest_valid_source_event_time
@@ -259,117 +259,117 @@ freshness_violation = observed_age > freshness_objective
                       AND expected_updates_exist
 ```
 
-Các công thức là **khung định nghĩa**. Thực tế phải làm rõ: event-time có đáng tin; dữ liệu nào đủ điều kiện; hệ thống có hỗ trợ late arrivals; đo theo từng partition/tenant; SLA độ mới tính từ event, commit hay kỳ batch. Không lấy hiệu hai đồng hồ chưa đồng bộ làm sự thật tuyệt đối.
+These formulas are a **conceptual framework**. In practice, clarify: whether event-time is trustworthy; which data qualifies; whether the system supports late arrivals; per-partition/tenant measurement; and whether the freshness SLA is measured from event, commit, or batch period. Never treat the difference between two unsynchronized clocks as absolute truth.
 
-### 6.4. Nguyên nhân dữ liệu chậm
+### 6.4. Causes of Stale Data
 
-- Consumer group bị đứng hoặc partition backlog tăng.
-- CDC connector mất kết nối, checkpoint không tiến.
-- Batch chạy muộn, upstream không giao tệp đúng giờ.
-- Queue bị throttle, worker thiếu tài nguyên.
-- Dependency cung cấp dữ liệu bị chậm, dù API đọc cuối vẫn khỏe.
-- Cache TTL quá dài hoặc invalidation bị bỏ lỡ.
-- Schema thay đổi làm message bị reject, dead-letter queue tăng.
-- Đường mạng giữa vùng có độ trễ hoặc dữ liệu đến sai thứ tự.
-- Một partition/tenant bị “kẹt” trong khi trung bình toàn hệ thống vẫn tốt.
+- Consumer group stalled or partition backlog growing.
+- CDC connector disconnected; checkpoint not advancing.
+- Batch job running late; upstream failed to deliver files on time.
+- Queue throttled; workers resource-starved.
+- Data-providing dependency is slow even while the final read API looks healthy.
+- Cache TTL too long or cache invalidation missed.
+- Schema change causing messages to be rejected and dead-letter queues to grow.
+- Cross-region network latency or out-of-order arrivals.
+- A single partition/tenant is "stuck" while the system-wide average still looks good.
 
-Khi phục hồi, phải kiểm tra **watermark theo từng partition quan trọng**, backlog age và dữ liệu hiển thị thật, không chỉ consumer process ở trạng thái `running`.
+During recovery, inspect **per-critical-partition watermarks**, backlog age, and actual displayed data—not merely whether consumer processes are in `running` state.
 
-### 6.5. Dữ liệu cũ bao lâu là sự cố?
+### 6.5. How Old Is an Incident?
 
-Tùy data contract:
+It depends on the data contract:
 
-- Giá/tồn kho cho checkout có thể cần rất mới; độ trễ quá ngưỡng làm sai nghiệp vụ.
-- Báo cáo doanh thu có thể chấp nhận cập nhật định kỳ nếu người dùng biết và đúng cam kết.
-- Một chỉ số không phát sinh event trong 2 giờ có thể bình thường với tập dữ liệu hiếm sự kiện.
-- Báo cáo đã đóng kỳ có thể **cố ý bất biến**, không được coi stale chỉ vì timestamp cũ.
+- Prices/inventory for checkout may need to be very fresh; delays beyond threshold cause business errors.
+- Revenue reports may accept periodic updates if users know and it matches the SLA.
+- A metric with no events for 2 hours can be normal for a sparse dataset.
+- A closed-period report may be **intentionally immutable** and should not be considered stale just because its timestamp is old.
 
-Không gán một ngưỡng 5 phút hoặc 30 phút cho mọi dataset. Nếu chưa có freshness objective, incident cần chủ nghiệp vụ xác nhận **kết quả nào phải đến đúng lúc để còn hữu ích**.
+Do not assign a single 5-minute or 30-minute threshold to every dataset. If no freshness objective exists, the incident requires the business owner to confirm **which outcomes must arrive on time to remain useful**.
 
-## 7. Cây quyết định chẩn đoán: nhận diện chiều tổn hại
+## 7. Diagnostic Decision Tree: Identifying Dimensions of Harm
 
 ```mermaid
 flowchart TD
-    A["Người dùng báo thiếu/sai/chậm dữ liệu"] --> B["Xác định hành trình, khóa bản ghi, cửa sổ, nguồn chuẩn"]
-    B --> C{"Đường đọc hoặc ghi hiện có hoạt động đúng hạn?"}
-    C -->|"Không"| D["Ghi nhận mất khả dụng; kiểm tra đường mạng/quyền/service"]
-    C -->|"Có hoặc một phần"| E["So với nguồn chuẩn và chứng cứ commit"]
+    A["User reports missing/wrong/stale data"] --> B["Identify journey, record key, window, system of record"]
+    B --> C{"Is the read or write path functioning on time?"}
+    C -->|"No"| D["Record unavailability; check network/permissions/services"]
+    C -->|"Yes or partial"| E["Compare against system of record and commit evidence"]
     D --> E
-    E --> F{"Đối tượng được cam kết tồn tại có còn hoặc phục hồi được?"}
-    F -->|"Không, đã xác minh"| G["Mất dữ liệu; ngăn phá hủy và lập kế hoạch phục hồi"]
-    F -->|"Chưa biết"| H["Giữ nghi vấn; bảo toàn chứng cứ, không tuyên bố mất vĩnh viễn"]
-    F -->|"Có"| I{"Giá trị, quan hệ, quyền và trạng thái đúng?"}
-    I -->|"Không"| J["Sai dữ liệu; cô lập nguồn tạo sai và đối soát"]
-    I -->|"Có"| K{"Đủ mới cho mục tiêu nghiệp vụ?"}
-    K -->|"Không"| L["Dữ liệu chậm/cũ; kiểm tra pipeline, watermark, cache"]
-    K -->|"Có"| M["Kiểm tra nhóm khác và các triệu chứng còn lại"]
-    G --> N["IC đánh giá hậu quả và ưu tiên hành động"]
+    E --> F{"Do committed objects still exist or remain recoverable?"}
+    F -->|"No, verified"| G["Data loss; stop destruction and plan recovery"]
+    F -->|"Unknown"| H["Keep under suspicion; preserve evidence, do not declare permanent loss"]
+    F -->|"Yes"| I{"Are values, relationships, permissions, and states correct?"}
+    I -->|"No"| J["Data corruption; isolate source of bad writes and reconcile"]
+    I -->|"Yes"| K{"Fresh enough for business objective?"}
+    K -->|"No"| L["Stale/delayed data; check pipeline, watermark, cache"]
+    K -->|"Yes"| M["Check other cohorts and remaining symptoms"]
+    G --> N["IC assesses consequences and prioritizes actions"]
     H --> N
     J --> N
     L --> N
     M --> N
-    N --> O["Giảm thiểu; xác minh độc lập, tiếp tục đánh giá"]
+    N --> O["Mitigate; verify independently, continue assessing"]
 ```
 
-**Cây không buộc kết quả chỉ có một nhánh.** Nếu đường đọc hỏng, chưa thể kiểm tra dữ liệu nguồn trong thời điểm đó; trạng thái loss/corruption/freshness vẫn là **chưa xác định**. Nếu đồng thời có hai dấu hiệu, tạo hai workstream và gộp quyết định severity theo hậu quả có căn cứ.
+**The tree does not force a single branch.** If the read path is broken, the source data cannot yet be inspected; the status of loss, corruption, and freshness remains **unknown**. If two symptoms appear concurrently, spin up two workstreams and combine the severity decision based on substantiated impact.
 
-### 7.1. Bốn câu hỏi bắt buộc trước khi đặt nhãn
+### 7.1. Four Mandatory Questions Before Labeling
 
-1. **Dữ liệu có tồn tại ở nguồn đúng không?** Nếu nguồn không thể truy cập, câu trả lời có thể là “chưa biết”, không phải “không”.
-2. **Dữ liệu đó có đúng không?** Kiểm tra giá trị, quan hệ, quyền, idempotency, bất biến và tập đã ảnh hưởng.
-3. **Dữ liệu có đủ mới không?** Dựa trên yêu cầu nghiệp vụ cụ thể và mốc thời gian đáng tin.
-4. **Người dùng có truy cập và sử dụng được không?** Kể cả deadline, hành trình cuối và chất lượng kết quả.
+1. **Does the data exist in the right source?** If the source is unreachable, the answer may be "unknown," not "no."
+2. **Is that data correct?** Check values, relationships, permissions, idempotency, invariants, and the affected set.
+3. **Is the data fresh enough?** Base this on specific business requirements and reliable timestamps.
+4. **Can users access and use it?** Include deadlines, end-to-end journeys, and output quality.
 
-Ghi kèm **nguồn kiểm tra và độ tin cậy**. Nhãn một chiều cần được xem lại khi có bằng chứng mới.
+Record the **verification source and confidence level**. Single-dimension labels must be revisited when new evidence arrives.
 
-## 8. Thiết kế SLI và tín hiệu cảnh báo cho từng loại
+## 8. Designing SLIs and Alert Signals for Each Type
 
-### 8.1. Bảng chỉ số
+### 8.1. Metrics Table
 
-| Chiều | SLI đề xuất | Phương pháp | Điểm mù cần kiểm tra |
+| Dimension | Proposed SLI | Method | Blind Spots to Check |
 |---|---|---|---|
-| **Availability** | Tỷ lệ hành trình đọc/ghi hoàn tất đúng hạn | Synthetic + kết quả giao dịch end-to-end trên eligible operations | Request không vào backend bị loại khỏi mẫu |
-| **Durability / Loss** | Số operation đã ACK nhưng không tồn tại/không phục hồi được; phạm vi RPO thực | Đối chiếu commit/outbox/backup và ID ở nguồn đáng tin | Sự kiện chưa từng commit bị nhầm là mất |
-| **Correctness** | Tỷ lệ bản ghi/transaction vi phạm bất biến, giá trị bị lệch, quan hệ không hợp lệ | Reconciliation, validation, business invariant, sampling có kiểm soát | Thông số SLI không bao phủ logic nghiệp vụ |
-| **Freshness** | Tuổi dữ liệu theo consumer, % partition/tenant vượt SLO, lag/watermark, backlog age | Event/commit/visible timestamps, checkpoint, heartbeat, lịch kỳ | Một max timestamp mới che backlog ở nhóm khác |
-| **Observability** | Độ tươi log, sample count, coverage, ingestion lag | So sánh nguồn đo, freshness của collector, synthetic độc lập | “0 lỗi” khi “0 telemetry” |
+| **Availability** | Ratio of read/write journeys completing on time | Synthetic probes + end-to-end transaction outcomes on eligible operations | Requests that never reach the backend are excluded from the sample |
+| **Durability / Loss** | Count of ACKed operations missing or unrecoverable; actual RPO scope | Reconcile commit/outbox/backup and IDs at a trustworthy source | Events that never committed are mistaken for loss |
+| **Correctness** | Rate of records/transactions violating invariants, drifted values, or invalid relationships | Reconciliation, validation, business invariants, controlled sampling | SLI metrics fail to cover business logic |
+| **Freshness** | Consumer data age, % of partitions/tenants violating SLO, lag/watermark, backlog age | Event/commit/visible timestamps, checkpoints, heartbeats, period schedules | A recent max timestamp masks backlogs in other groups |
+| **Observability** | Log freshness, sample count, coverage, ingestion lag | Compare measurement sources, collector freshness, independent synthetics | "0 errors" when there is "0 telemetry" |
 
-Ví dụ với hành trình checkout, kết quả **thành công về nghiệp vụ** phải bao gồm việc đơn được xác nhận đúng và thanh toán có trạng thái nhất quán. Một HTTP 200 từ gateway chưa đủ.
+For a checkout journey, a **business success** outcome must verify that the order was confirmed properly and payment status is consistent. An HTTP 200 from the gateway is insufficient.
 
-### 8.2. Đếm đúng mẫu số
+### 8.2. Counting the Right Denominator
 
-Một failure rate có ý nghĩa khi mẫu số là **lượt hành trình đủ điều kiện** trong cùng cửa sổ, không phải tất cả request của site. Tương tự:
+A failure rate is meaningful only when the denominator is **eligible journey attempts** in the same window, not all site requests. Similarly:
 
-- Số order bị sai phải dùng **số order thuộc cửa sổ/phiên bản nguy cơ** làm mẫu số, không lấy toàn bộ order lịch sử.
-- Tỷ lệ missing records phải so **tập source đã commit và phải xuất hiện ở đích**, sau khi trừ điều kiện lọc/retention hợp lệ.
-- Độ mới của từng tenant/partition phải so theo **kỳ vọng cập nhật tương ứng**, tránh lấy trung bình toàn cục.
-- Số người dùng duy nhất bị ảnh hưởng không thể suy từ số retry hoặc số bản ghi.
+- Incorrect order counts must use **orders within the at-risk window/version** as the denominator, not all historical orders.
+- Missing record rates must compare against the **committed source set expected at the destination**, after subtracting valid filters or retention.
+- Per-tenant/partition freshness must be compared against **their respective update expectations**, avoiding global averages.
+- Unique affected users cannot be derived from retry counts or record counts.
 
-Không cộng các tập `COUNT(DISTINCT user_id)` theo vùng nếu cùng một người có thể đi qua nhiều vùng. Cần tính hợp tập hợp hoặc nêu phép ước lượng và sai số.
+Do not sum `COUNT(DISTINCT user_id)` across regions if the same user can hit multiple regions. Compute set unions or state the estimation method and margin of error.
 
-### 8.3. Phân cấp theo hậu quả, không theo triệu chứng
+### 8.3. Classify Severity by Consequence, Not by Symptom
 
-Một báo cáo chậm vài phút có thể ít nghiêm trọng nếu phù hợp lịch công bố; nhưng vài giây dữ liệu sai trong thanh toán có thể tạo hậu quả lớn. Một bản ghi nhạy cảm bị hiển thị sai tenant có thể cần escalation bảo mật dù số lượng nhỏ. Incident Commander nên xét:
+A report delayed by a few minutes may be low severity if it fits the publishing schedule; however, a few seconds of corrupted payment data can have major consequences. A single sensitive record exposed to the wrong tenant may require security escalation despite the small count. The Incident Commander should evaluate:
 
-- Hành trình và đối tượng chịu tác động; phạm vi đã xác nhận và tiềm năng.
-- Hậu quả availability, completeness, correctness, freshness và bảo mật.
-- Thời lượng, deadline nghiệp vụ, khả năng đảo ngược, khả năng phục hồi.
-- Độ tin cậy và dữ liệu chưa có; nguy cơ lan rộng khi hệ thống tiếp tục chạy.
-- Quy tắc SEV chính thức và nhánh ngoại lệ cần chuyên gia dữ liệu/an ninh.
+- Affected journeys and entities; confirmed and potential scope.
+- Consequences across availability, completeness, correctness, freshness, and security.
+- Duration, business deadlines, reversibility, and recoverability.
+- Confidence level and missing data; risk of spread if the system keeps running.
+- Official SEV rules and exception paths requiring data or security specialists.
 
-Không tự động phân loại một “data incident” thành SEV1; cũng không hạ mức chỉ vì không có 5xx hay ảnh hưởng ít người.
+Do not automatically classify every "data incident" as SEV1; nor should you downgrade severity merely because there are no 5xx errors or few users appear affected.
 
-## 9. Truy vấn kiểm tra an toàn: ba câu hỏi thực tiễn
+## 9. Safe Verification Queries: Three Practical Questions
 
-**Lưu ý chung:** Các ví dụ SQL sau là **minh họa PostgreSQL theo giả định schema**, không phải script chạy thẳng trên production. Thực thi bằng quyền **read-only**, giới hạn tenant/cửa sổ và tài nguyên, không đưa ID nhạy cảm vào kênh rộng. Với database lớn, chủ hệ thống cần chọn snapshot/replica an toàn và kiểm tra kế hoạch truy vấn; phép đo có thể bị sai do độ trễ replica. Không dùng truy vấn SELECT đơn lẻ làm lý do chạy sửa dữ liệu.
+**General note:** The following SQL examples are **PostgreSQL illustrations based on an assumed schema**, not scripts to run directly in production. Execute with **read-only** permissions, scoped by tenant/window and resource limits, and do not paste sensitive IDs into broad channels. On large databases, the system owner must select a safe snapshot/replica and inspect query plans; measurements may be skewed by replica lag. Never use a single SELECT query as justification to run data fixes.
 
-### 9.1. Kiểm tra bản ghi có ở nguồn nhưng thiếu ở read model
+### 9.1. Checking Records Present in Source but Missing in Read Model
 
-Giả định:
+Assumptions:
 
-- `orders_source(order_id, committed_at, tenant_id)` là tập order đã commit.
-- `orders_search(order_id, indexed_at)` là bản chỉ mục.
-- Search có nghĩa vụ cập nhật các order sau một khoảng trễ tối đa đã biết.
+- `orders_source(order_id, committed_at, tenant_id)` is the committed order set.
+- `orders_search(order_id, indexed_at)` is the indexed copy.
+- Search is obligated to update orders within a known maximum lag.
 
 ```sql
 WITH committed AS (
@@ -392,11 +392,11 @@ SELECT COUNT(*) AS missing_in_search
 FROM missing_index;
 ```
 
-Kết quả dương **không tự chứng minh loss ở nguồn**. Nó chỉ chứng minh chênh lệch giữa hai tập trong cửa sổ định nghĩa, và có thể là **index lag**, lỗi điều kiện lọc, eventual consistency hợp lệ hoặc mất bản sao. Cần loại những order còn nằm trong cửa sổ trễ chấp nhận được và đảm bảo `orders_search` không dùng predicate nghiệp vụ khác.
+A positive result **does not automatically prove source loss**. It only proves a discrepancy between two sets in the defined window, which could be **index lag**, a filter predicate bug, valid eventual consistency, or a lost copy. Exclude orders still within the acceptable lag window and ensure `orders_search` does not apply different business predicates.
 
-### 9.2. Kiểm tra sai giá trị bằng bất biến đã được phê duyệt
+### 9.2. Checking Value Corruption via an Approved Invariant
 
-Giả định `orders(order_id, total_cents, status)` và `order_lines(order_id, line_total_cents)`, trong đó `total_cents` có nghĩa đúng bằng tổng các dòng của order đã hoàn tất, **không có thuế/phí/giảm giá riêng**:
+Assuming `orders(order_id, total_cents, status)` and `order_lines(order_id, line_total_cents)`, where `total_cents` is defined as the exact sum of lines for completed orders, **with no separate taxes, fees, or discounts**:
 
 ```sql
 WITH line_totals AS (
@@ -426,11 +426,11 @@ ORDER BY o.order_id
 LIMIT 100;
 ```
 
-Nếu hệ thống có phí, thuế, coupon, partial refund hoặc công thức khác thì ví dụ này **không còn là bất biến đúng**. Hãy điều chỉnh logic với chủ nghiệp vụ trước khi dùng kết quả để phân loại corruption. `LIMIT 100` chỉ giới hạn số dòng trả về, **không phải toàn bộ số order sai**.
+If the system has fees, taxes, coupons, partial refunds, or another formula, this example **is no longer a valid invariant**. Adjust the logic with the business owner before using results to classify corruption. `LIMIT 100` only limits returned rows, **not the total count of bad orders**.
 
-### 9.3. Kiểm tra độ mới theo partition/tenant
+### 9.3. Checking Freshness per Partition/Tenant
 
-Giả định `pipeline_progress(consumer_name, partition_id, last_committed_event_at, last_visible_at, sampled_at)`. Mỗi partition được kỳ vọng có tiến độ thường xuyên, các timestamp cùng chuẩn UTC và đang được cập nhật đáng tin.
+Assuming `pipeline_progress(consumer_name, partition_id, last_committed_event_at, last_visible_at, sampled_at)`. Each partition is expected to make regular progress, with timestamps in UTC and reliably updated.
 
 ```sql
 SELECT consumer_name,
@@ -447,218 +447,218 @@ ORDER BY observed_visibility_age_seconds DESC
 LIMIT 100;
 ```
 
-Chỉ số này đo **tuổi của dấu tiến độ hiển thị theo thời điểm lấy mẫu**, không tự chứng minh dữ liệu người dùng thiếu bao lâu. Để đo end-to-end, cần so `source_commit_time` với `consumer_visible_time` trên **cùng event ID**, đồng thời xem backlog, update expectation và trạng thái missing sample. Nếu bảng progress bị stale, phép đo cũng có thể sai.
+This metric measures the **age of the visibility progress marker at sample time**; it does not directly prove how long user data has been missing. To measure end-to-end lag, compare `source_commit_time` with `consumer_visible_time` on the **same event ID**, while checking backlog, update expectations, and missing samples. If the progress table itself is stale, the measurement may also be wrong.
 
-### 9.4. Kiểm tra completeness cần đối chiếu khóa, không chỉ số hàng
+### 9.4. Completeness Checks Must Compare Keys, Not Just Row Counts
 
-Hai bảng đều có 10.000 hàng **không chứng minh cùng 10.000 record**. Một bảng có thể mất 20 ID và thêm 20 ID trùng/khác. Tốt nhất đối chiếu **tập ID** (và phiên bản, tenant, phân vùng nếu thích hợp), sau đó tính số trùng, số thiếu, độ lệch giá trị và phạm vi thời gian. Các phép kiểm tra tốn kém cần có kế hoạch tải, quyền truy cập và thời gian phù hợp trước khi chạy.
+Two tables both having 10,000 rows **does not prove they contain the same 10,000 records**. One table could be missing 20 IDs while having 20 duplicate or extra IDs. It is best to compare **ID sets** (along with version, tenant, and partition where appropriate), then compute duplicates, missing records, value discrepancies, and time ranges. Expensive checks require load planning, access permissions, and proper timing before execution.
 
-## 10. Quy trình triage cho Incident Commander và data responders
+## 10. Triage Workflow for Incident Commanders and Data Responders
 
-### 10.1. Phối hợp theo các workstream
+### 10.1. Coordinating Across Workstreams
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Duy trì bức tranh hậu quả, phân cấp tạm thời, quyết định nguồn lực, owner, cadence, trigger escalation và tiêu chí recovery |
-| **Technical Lead / On-call** | Khoanh vùng kết nối, dịch vụ, deployment, chọn mitigation và kiểm chứng end-to-end |
-| **Data Owner / DBA / Data Engineer** | Xác nhận nguồn chuẩn, commit semantics, backup, RPO, checkpoint, bất biến, phương án restore/replay |
-| **Impact Lead** | Định lượng người dùng/tenant/partition/giao dịch, phân biệt confirmed/potential/unknown, đo freshness và coverage |
-| **Business Owner** | Xác nhận deadline, giá trị đúng và mức chấp nhận được của tính mới/dữ liệu, phê duyệt xử lý nghiệp vụ |
-| **Security / Privacy** | Xử lý nghi truy cập ngoài quyền, chứng cứ nhạy cảm và yêu cầu thông báo chuyên biệt |
-| **Comms / Scribe** | Ghi timeline, quyết định, bằng chứng, cập nhật đúng đối tượng và mốc thông báo |
+| **Incident Commander (IC)** | Maintain the impact picture, provisional severity, resource decisions, owners, cadence, escalation triggers, and recovery criteria |
+| **Technical Lead / On-call** | Isolate connectivity, services, and deployments; select mitigation and verify end-to-end |
+| **Data Owner / DBA / Data Engineer** | Confirm system of record, commit semantics, backups, RPO, checkpoints, invariants, and restore/replay plans |
+| **Impact Lead** | Quantify users/tenants/partitions/transactions; distinguish confirmed/potential/unknown; measure freshness and coverage |
+| **Business Owner** | Confirm deadlines, correct values, and acceptable freshness/data thresholds; approve business handling |
+| **Security / Privacy** | Handle suspected unauthorized access, sensitive evidence, and specialized notification requirements |
+| **Comms / Scribe** | Record timeline, decisions, evidence, audience-appropriate updates, and review checkpoints |
 
-Một người có thể kiêm nhiều vai trò khi sự cố nhỏ; với restore, sửa dữ liệu hoặc giao dịch tài chính quan trọng, cần phân biệt **người đề xuất** và **người phê duyệt** theo quyền hạn. Không để một kỹ sư một mình chạy restore đè dữ liệu chỉ vì áp lực khôi phục nhanh.
+One person may wear multiple hats in small incidents; for restores, data repairs, or critical financial transactions, separate the **proposer** from the **approver** according to authority. Never let a single engineer run an overwriting restore alone under pressure to recover quickly.
 
-### 10.2. Bảy bước từ phát hiện tới quyết định
+### 10.2. Seven Steps from Detection to Decision
 
-**Bước 1 — Định nghĩa triệu chứng theo người dùng:** “Từ 14:10, dashboard tồn kho tenant A không phản ánh giao dịch mới” tốt hơn “Kafka consumer lag tăng”. Ghi người báo, thời điểm và điều kiện đủ.
+**Step 1 — Define the symptom in user terms:** "Since 14:10, tenant A's inventory dashboard does not reflect new transactions" is better than "Kafka consumer lag increased." Record the reporter, time, and sufficient context.
 
-**Bước 2 — Tìm nguồn chuẩn và hợp đồng dữ liệu:** dataset nào là system of record, bảng nào là view, thời hạn freshness và bất biến nào áp dụng.
+**Step 2 — Locate the system of record and data contract:** which dataset is the system of record, which tables are views, and what freshness thresholds and invariants apply.
 
-**Bước 3 — Phân loại theo bốn chiều:** availability, loss, correctness, freshness, mỗi chiều đánh dấu **confirmed / suspected / unknown**. Nếu chưa đọc được nguồn, **loss=unknown** là trạng thái hợp lệ.
+**Step 3 — Classify across the four dimensions:** availability, loss, correctness, freshness—marking each **confirmed / suspected / unknown**. If the source cannot be read yet, **loss=unknown** is a valid state.
 
-**Bước 4 — Định lượng phạm vi:** tập khóa ID đã commit, người dùng/tenant/vùng/partition, cửa sổ, tỷ lệ và mức độ nhạy cảm. Tránh lấy tổng request làm số người dùng.
+**Step 4 — Quantify scope:** committed ID sets, users/tenants/regions/partitions, time windows, rates, and sensitivity. Avoid equating total requests with unique users.
 
-**Bước 5 — Khống chế an toàn:** cô lập đường ghi sai/xóa sai, dừng rollout nếu cần, bảo toàn log/snapshot, giảm tác động bằng fallback đã kiểm chứng. Không tự sửa dữ liệu trực tiếp nếu chưa có kế hoạch.
+**Step 5 — Contain safely:** isolate bad write/delete paths, halt rollouts if needed, preserve logs/snapshots, and reduce impact with verified fallbacks. Do not edit data directly without a plan.
 
-**Bước 6 — Chọn phục hồi theo loại:** khôi phục đường truy cập; restore/replay có kiểm tra; sửa correctness có đối soát; bắt kịp pipeline/reindex với ordering và idempotency.
+**Step 6 — Choose recovery by type:** restore access paths; verified restore/replay; reconciled correctness fixes; pipeline catch-up/reindexing with ordering and idempotency.
 
-**Bước 7 — Kiểm chứng và cập nhật:** đo lại bốn chiều, mốc phục hồi theo nghiệp vụ, trạng thái backlog, rủi ro tồn dư; cập nhật SEV/priority, thông báo và mốc review theo policy.
+**Step 7 — Verify and update:** re-measure all four dimensions, business recovery milestones, backlog state, and residual risks; update SEV/priority, notifications, and policy review gates.
 
-### 10.3. Khung ghi nhận mức chắc chắn
+### 10.3. Confidence Framing
 
-| Mức thông tin | Cách ghi |
+| Information Level | Phrasing |
 |---|---|
-| **Đã xác nhận** | “1.200 order IDs đã commit ở source không hiện trong search index lúc 14:20” |
-| **Có nguy cơ** | “Các event từ partition 5 có thể chưa được áp dụng đúng sau checkpoint mới” |
-| **Chưa biết** | “Chưa xác định liệu dữ liệu có mất trong source vì primary hiện không truy cập được” |
-| **Đã loại trừ trong phạm vi kiểm tra** | “Đã so khớp 200 transaction IDs của tenant B và không thấy lệch giá trị” |
+| **Confirmed** | "1,200 order IDs committed at source do not appear in the search index as of 14:20" |
+| **At risk / suspected** | "Events from partition 5 may not have been applied properly after the new checkpoint" |
+| **Unknown** | "Cannot determine whether source data was lost because the primary is currently unreachable" |
+| **Excluded within checked scope** | "Matched 200 transaction IDs for tenant B and observed no value discrepancy" |
 
-Không viết “đã mất 1.200 đơn” khi mới chứng minh **không có trong search index**. Tương tự không nói “dữ liệu an toàn” khi còn cửa sổ audit hoặc backup chưa kiểm tra.
+Do not write "1,200 orders lost" when you have only proven they are **absent from the search index**. Similarly, do not say "data is safe" while audit windows or backups remain unchecked.
 
-## 11. Chiến lược giảm thiểu và khôi phục khác nhau theo loại
+## 11. Mitigation and Recovery Strategies Differ by Type
 
-### 11.1. Ma trận thao tác
+### 11.1. Action Matrix
 
-| Loại đã xác nhận | Giảm thiểu ưu tiên | Phục hồi thích hợp | Bằng chứng hoàn tất |
+| Confirmed Type | Priority Mitigation | Appropriate Recovery | Completion Evidence |
 |---|---|---|---|
-| **Mất khả dụng** | Khôi phục kết nối, giới hạn tải, chuyển tuyến an toàn, read-only/fallback theo policy | Khôi phục read/write path với tính nhất quán được kiểm chứng | Journey thành công cho các nhóm bị ảnh hưởng, dữ liệu đúng và đủ mới |
-| **Mất dữ liệu** | Chặn xóa/ghi đè tiếp, bảo vệ bản tốt, snapshot/audit | Restore thử trong môi trường cô lập, replay/merge có idempotency và phê duyệt | Danh sách ID đã mất/được phục hồi, RPO thực, bất biến và downstream đối chiếu |
-| **Sai dữ liệu** | Dừng nguồn tạo sai hoặc cô lập bản sai; ngăn lan nếu an toàn | Sửa/bù trừ có kế hoạch, đối soát nguồn đúng, rebuild projections | Tập bị ảnh hưởng đạt invariant, không sai mới và các consumer nhất quán |
-| **Dữ liệu chậm** | Duy trì cảnh báo dữ liệu cũ, công bố freshness rõ; mở kênh tạm nếu hợp lệ | Sửa connector/worker, xử lý backlog, replay/reindex với thứ tự đúng | Lag/watermark và dữ liệu hiển thị đạt freshness objective theo từng nhóm |
+| **Unavailability** | Restore connectivity, shed/limit load, route safely, read-only/fallback per policy | Restore read/write paths with verified consistency | Journeys succeed for affected cohorts, data is accurate and fresh |
+| **Data loss** | Block further deletes/overwrites, protect good copies, snapshot/audit | Test restore in isolation, idempotent replay/merge with approval | List of lost/recovered IDs, actual RPO, invariants and downstream reconciled |
+| **Data corruption** | Stop source of bad writes or isolate bad copies; prevent spread if safe | Planned fix/compensation, reconcile against good source, rebuild projections | Affected set satisfies invariants, no new corruption, consumers consistent |
+| **Stale data** | Maintain stale-data warnings, state freshness clearly; open temporary channel if valid | Fix connector/worker, drain backlog, replay/reindex in proper order | Lag/watermark and visible data meet freshness objectives per cohort |
 
-**Mọi phương án khôi phục cần xét tác động phụ.** Failover có thể tạo loss nếu replica chưa đồng bộ; replay có thể tạo duplication; cache có thể làm sai dữ liệu; backfill có thể đẩy tải làm dịch vụ lại mất khả dụng.
+**Every recovery option must account for side effects.** Failover can cause loss if replicas lag; replay can create duplicates; caches can serve stale/wrong data; backfills can spike load and cause renewed unavailability.
 
-### 11.2. Thứ tự an toàn khi loss và corruption đi cùng
+### 11.2. Safe Order When Loss and Corruption Co-occur
 
-Một quy trình minh họa:
+An illustrative workflow:
 
-1. Bảo đảm không còn đường **xóa/ghi sai đang tiếp diễn** (nếu khống chế được an toàn).
-2. Giữ các bản dữ liệu và log có thể dùng để đối chiếu; tránh ghi chồng lên nguồn còn đúng.
-3. Xác định cửa sổ nguồn lỗi, tập transaction ID và các hệ thống đã nhận.
-4. Tạo **bản ứng viên phục hồi** trong môi trường tách biệt, đo count, checksum, invariants, độ mới.
-5. Lập phương án **merge/bù trừ/replay** với người phê duyệt; dự đoán hiệu ứng lên consumer và hàng đợi.
-6. Kiểm tra ở phạm vi nhỏ, ghi chứng cứ trước/sau, rồi triển khai có giám sát.
-7. Xác nhận người dùng và hệ thống downstream, xử lý giao dịch pending/trùng; truyền thông phần còn chưa giải quyết.
+1. Ensure no **ongoing bad deletes/writes** continue (if safely controllable).
+2. Preserve existing data copies and logs usable for reconciliation; avoid overwriting intact sources.
+3. Identify the faulty source window, transaction ID set, and receiving systems.
+4. Build a **recovery candidate** in an isolated environment; measure counts, checksums, invariants, and freshness.
+5. Design a **merge/compensation/replay** plan with approvers; anticipate effects on consumers and queues.
+6. Test on a small scope, record before/after evidence, then roll out under monitoring.
+7. Verify with users and downstream systems, handle pending/duplicate transactions, and communicate unresolved items.
 
-Không sửa hàng loạt trong production bằng một `UPDATE` hoặc `DELETE` chưa được kiểm chứng. Khi cần sửa dữ liệu nhạy cảm hoặc tài chính, tuân thủ thẩm quyền và kênh kiểm toán tương ứng.
+Do not perform bulk fixes in production with an unverified `UPDATE` or `DELETE`. When modifying sensitive or financial data, follow required authorization and audit channels.
 
-### 11.3. Khôi phục freshness không có nghĩa “chạy lại mọi event”
+### 11.3. Restoring Freshness Does Not Mean "Replay Everything"
 
-Backfill/replay từ vị trí checkpoint cũ có thể làm chậm pipeline thêm, tạo bản ghi trùng hoặc phát sai thứ tự. Trước khi làm:
+Backfilling/replaying from an old checkpoint can slow the pipeline further, create duplicate records, or apply events out of order. Before proceeding:
 
-- Kiểm tra **consumer semantics** (at-least-once, effectively-once, exactly-once theo phạm vi cụ thể).
-- Xác định **idempotency key**, thứ tự xử lý theo entity và các điều kiện event version.
-- Xác định **window cần chạy lại**, những consumer nào có thể nhận lại event.
-- Kiểm soát tải lên source/destination, giới hạn tốc độ và độ trễ người dùng.
-- Đo **backlog decreasing**, độ mới đến người dùng và correctness sau khi bắt kịp.
-- Ghi dữ liệu vẫn có thể đến muộn hơn watermark và cách xử lý out-of-order.
+- Check **consumer semantics** (at-least-once, effectively-once, or scoped exactly-once).
+- Identify **idempotency keys**, per-entity ordering, and event version guards.
+- Define the **window to replay** and which consumers might receive duplicate events.
+- Control load on source/destination, rate limits, and user latency.
+- Measure **backlog decreasing**, freshness seen by users, and correctness after catch-up.
+- Document data that may still arrive behind the watermark and how out-of-order events are handled.
 
-Một pipeline báo lag=0 sau khi **bỏ qua** các event lỗi không phải phục hồi hợp lệ nếu hợp đồng yêu cầu xử lý chúng.
+A pipeline reporting lag=0 after **skipping** failed events is not a valid recovery if the contract requires processing them.
 
-## 12. Bảy tình huống so sánh để tránh phân loại nhầm
+## 12. Seven Comparative Scenarios to Avoid Misclassification
 
-### Tình huống A — Primary database không truy cập được, bản ghi vẫn nguyên
+### Scenario A — Primary Database Unreachable, Records Intact
 
-**Quan sát:** API đọc đơn hàng timeout trong 9 phút; replication/backup vẫn có nhưng chưa thử failover. Người dùng không xem được đơn.
+**Observation:** The order-read API times out for 9 minutes; replication/backups exist, but failover has not been attempted. Users cannot view orders.
 
-**Phân loại:** **Mất khả dụng đã xác nhận**. **Mất dữ liệu chưa xác định**, không có cơ sở kết luận tất cả order đã biến mất.
+**Classification:** **Confirmed unavailability.** **Data loss unknown**; there is no basis to conclude all orders vanished.
 
-**Ứng cứu:** Khôi phục đường đọc có kiểm soát, đánh giá failover và RPO/RTO trước khi chuyển, xác minh read/write end-to-end cùng các nhóm bị lỗi.
+**Response:** Restore the read path in a controlled manner, evaluate failover and RPO/RTO before switching, and verify end-to-end reads/writes with affected cohorts.
 
-**Không nên làm:** Restore đè primary chỉ vì ứng dụng không kết nối được.
+**Avoid:** Restoring over the primary merely because the application cannot connect.
 
-### Tình huống B — Job dọn dẹp xóa nhầm đơn đã commit
+### Scenario B — Cleanup Job Accidentally Deletes Committed Orders
 
-**Quan sát:** Một job có quyền xóa ghi nhận xóa ngoài phạm vi; bản ghi source từng tồn tại theo transaction log. Một backup có thể chứa bản tốt, nhưng chưa kiểm tra khả năng restore.
+**Observation:** A job with delete privileges deleted outside its intended scope; source records previously existed per transaction logs. A backup may hold good copies, but restore capability is untested.
 
-**Phân loại:** Có **dấu hiệu mất dữ liệu** nghiêm trọng và nguy cơ còn tăng; phạm vi mất thực và phục hồi là nội dung cần xác minh.
+**Classification:** Serious **indicators of data loss** with ongoing risk; actual loss scope and recoverability require verification.
 
-**Ứng cứu:** Dừng job an toàn, bảo toàn chứng cứ, kiểm tra backup/log trong môi trường cô lập, lập danh sách ID và kế hoạch merge/replay có phê duyệt.
+**Response:** Safely stop the job, preserve evidence, test backups/logs in an isolated environment, compile the ID list, and prepare an approved merge/replay plan.
 
-**Không nên làm:** Tuyên bố “đã phục hồi 100%” chỉ vì file backup tồn tại.
+**Avoid:** Declaring "100% recovered" just because a backup file exists.
 
-### Tình huống C — Số dư và chứng từ đều hiển thị nhưng số tiền sai
+### Scenario C — Balances and Receipts Display Properly, but Amounts Are Wrong
 
-**Quan sát:** Tất cả record đọc được, API 200, nhưng đối soát xác nhận một số giao dịch lệch giá trị do chuyển đổi đơn vị tiền.
+**Observation:** All records are readable and the API returns 200, yet reconciliation confirms several transactions have wrong amounts due to a currency unit conversion bug.
 
-**Phân loại:** **Sai dữ liệu**; availability có thể vẫn bình thường, freshness cũng có thể bình thường.
+**Classification:** **Data corruption**; availability and freshness may both appear normal.
 
-**Ứng cứu:** Khoanh phạm vi phiên bản lỗi và transaction IDs, ngăn phát kết quả sai thêm, đối soát nguồn đúng, sửa có phê duyệt và kiểm tra downstream/đối tác.
+**Response:** Scope the faulty version and transaction IDs, prevent emitting further bad results, reconcile against the right source, apply an approved fix, and check downstream/partners.
 
-**Không nên làm:** Chỉ restart service hoặc reindex rồi kết luận dữ liệu đúng.
+**Avoid:** Simply restarting services or reindexing and concluding the data is right.
 
-### Tình huống D — Báo cáo bán hàng mới đến 10:00 vẫn hiển thị bản 09:20
+### Scenario D — Sales Report at 10:00 Still Shows 09:20 Data
 
-**Quan sát:** Dữ liệu ở source cập nhật liên tục; dashboard trả trong 100 ms nhưng watermark consumer đứng ở 09:20. Freshness objective minh họa là 5 phút.
+**Observation:** Source data updates continuously; the dashboard responds in 100 ms, yet the consumer watermark is stuck at 09:20. Illustrative freshness objective is 5 minutes.
 
-**Phân loại:** **Dữ liệu chậm/stale đã xác nhận** nếu dữ liệu kỳ vọng đã đến nguồn và vượt objective; chưa có chứng cứ nguồn bị mất.
+**Classification:** **Confirmed stale/delayed data** if expected data reached the source and exceeded the objective; no evidence of source loss.
 
-**Ứng cứu:** Kiểm tra connector, partition lag, checkpoint, dead-letter queue; bắt kịp an toàn. Cảnh báo rõ người dùng về thời điểm dữ liệu.
+**Response:** Inspect connectors, partition lag, checkpoints, and dead-letter queues; catch up safely. Warn users clearly about data currency.
 
-**Không nên làm:** Coi latency API thấp là đã khôi phục, hoặc cho chạy lại toàn bộ stream thiếu idempotency.
+**Avoid:** Treating low API latency as recovery, or replaying the entire stream without idempotency.
 
-### Tình huống E — Search index thiếu 12.000 sản phẩm, database vẫn đủ
+### Scenario E — Search Index Missing 12,000 Products While Database Is Complete
 
-**Quan sát:** Người dùng không tìm thấy sản phẩm bằng tìm kiếm, nhưng truy cập theo ID ở source vẫn đọc đúng; quá trình reindex trước đó bị dừng.
+**Observation:** Users cannot find products via search, but direct lookup by ID at the source reads correctly; a prior reindex job stopped.
 
-**Phân loại:** **Mất khả dụng logic của hành trình search** và có thể **projection chưa đầy đủ/stale**. **Không phải mất dữ liệu gốc** khi source vẫn đủ.
+**Classification:** **Logical unavailability of the search journey** and likely **incomplete/stale projection**. **Not source data loss** when the source remains intact.
 
-**Ứng cứu:** Xác nhận nguồn chuẩn, reindex theo snapshot có kiểm soát, đối chiếu ID và quyền hiển thị, kiểm tra search end-to-end.
+**Response:** Verify the system of record, reindex from a controlled snapshot, reconcile IDs and visibility permissions, and test search end-to-end.
 
-**Không nên làm:** Restore cả product database chỉ để làm đầy search index.
+**Avoid:** Restoring the entire product database just to populate the search index.
 
-### Tình huống F — CDC bắt kịp nhưng replay làm trạng thái quay ngược
+### Scenario F — CDC Catches Up, but Replay Reverts States Backward
 
-**Quan sát:** Consumer lag về 0 sau replay, nhưng một số đơn từ `PAID` trở lại `CREATED` vì event cũ áp sau event mới.
+**Observation:** Consumer lag hits 0 after replay, but some orders revert from `PAID` back to `CREATED` because older events were applied after newer ones.
 
-**Phân loại:** Ban đầu **dữ liệu chậm**, sau phục hồi xuất hiện **sai dữ liệu**. “Lag=0” không chứng minh dữ liệu đúng.
+**Classification:** Initially **stale data**, followed post-recovery by **data corruption**. "Lag=0" does not prove data is correct.
 
-**Ứng cứu:** Ngừng ghi trạng thái sai nếu an toàn, kiểm tra ordering/version, idempotency, reprocess tập sai theo nghiệp vụ và đối soát.
+**Response:** Halt bad state writes if safe, verify ordering/versioning and idempotency, reprocess the affected set per business rules, and reconcile.
 
-**Không nên làm:** Báo resolved ngay khi queue rỗng.
+**Avoid:** Marking the incident resolved as soon as the queue is empty.
 
-### Tình huống G — Một record hiển thị sang tenant khác
+### Scenario G — A Record Appears to Another Tenant
 
-**Quan sát:** Người dùng tenant A mở được tài liệu của tenant B. Tài liệu tồn tại và trả HTTP 200, có vẻ mới.
+**Observation:** A user in tenant A opens a document belonging to tenant B. The document exists, returns HTTP 200, and appears fresh.
 
-**Phân loại:** **Sai dữ liệu hoặc sai phân quyền trong kết quả truy cập** và **nguy cơ lộ thông tin**; không xem đây là availability thành công. Cần điều tra đường đọc sai quyền theo security process.
+**Classification:** **Corrupted data or broken authorization in the access result** and **exposure risk**; do not treat this as successful availability. Investigate the unauthorized read path via the security process.
 
-**Ứng cứu:** Thu hẹp/đóng đường truy cập sai theo runbook, giữ audit, xác minh phạm vi và thời gian, phối hợp security/privacy và truyền thông có phê duyệt.
+**Response:** Narrow/close the broken access path per runbook, preserve audits, verify scope and timeframe, coordinate with security/privacy, and issue approved communications.
 
-**Không nên làm:** Khẳng định “đã có truy cập trái phép từ bên ngoài” chỉ vì audit thiếu, hoặc hạ severity do chỉ một bản ghi.
+**Avoid:** Claiming "external unauthorized access occurred" just because audit logs are incomplete, or downgrading severity because only one record was involved.
 
-## 13. Truyền thông theo từng loại sự cố, tránh khẳng định quá mức
+## 13. Communicating by Incident Type Without Overstating Certainty
 
-### 13.1. Cách nói đúng tình trạng
+### 13.1. Stating Status Accurately
 
-| Chưa đủ căn cứ | Diễn đạt có thể kiểm chứng |
+| Unsubstantiated Claim | Verifiable Phrasing |
 |---|---|
-| “Dữ liệu đã bị mất” khi DB timeout | “Dịch vụ đọc dữ liệu đang không khả dụng; đang xác minh tính toàn vẹn và khả năng khôi phục của dữ liệu” |
-| “Tất cả đơn hàng bị xóa” khi search thiếu kết quả | “Một phần dữ liệu không xuất hiện trong chỉ mục tìm kiếm; dữ liệu nguồn đang được đối chiếu” |
-| “Dữ liệu đúng vì API thành công” | “API phục vụ bình thường; đang kiểm tra tính đúng đắn của kết quả nghiệp vụ” |
-| “Hệ thống theo thời gian thực đã hồi phục” khi cache còn cũ | “Luồng cập nhật đã tiếp tục; dữ liệu hiển thị vẫn trễ so với yêu cầu và đang bắt kịp” |
-| “Có backup nên không thiệt hại” | “Đã xác định được nguồn khôi phục ứng viên, đang thử restore và đo khoảng dữ liệu có thể mất” |
-| “Không ai truy cập tài liệu” khi audit có khoảng thiếu | “Đã đóng đường truy cập không phù hợp; phạm vi truy cập trong khoảng log thiếu đang được điều tra” |
+| "Data has been lost" when DB times out | "The data read service is unavailable; we are verifying data integrity and recoverability" |
+| "All orders were deleted" when search lacks results | "A subset of data is not appearing in the search index; source records are being reconciled" |
+| "Data is correct because the API succeeded" | "The API is serving normally; we are verifying the correctness of business outcomes" |
+| "Real-time system recovered" while cache is stale | "The update stream has resumed; displayed data remains delayed relative to requirements and is catching up" |
+| "We have backups so there is no loss" | "A candidate recovery source has been identified; we are testing restore and measuring any potential data gap" |
+| "No one accessed the document" when audit has gaps | "The improper access path has been closed; access scope during the audit gap window is under investigation" |
 
-### 13.2. Mẫu cập nhật nội bộ
+### 13.2. Internal Update Template
 
-> **14:28 ICT — Incident dữ liệu đơn hàng đang điều tra**
+> **14:28 ICT — Order data incident under investigation**
 >
-> **Đã xác nhận:** API đọc đơn hoạt động trở lại sau failover. Trong cửa sổ 14:10–14:22, 680 order IDs đã commit tại nguồn chưa xuất hiện trong search projection; consumer progress chậm hơn cam kết độ mới.
+> **Confirmed:** Order read API resumed after failover. During 14:10–14:22, 680 order IDs committed at source have not yet appeared in the search projection; consumer progress lags behind the freshness commitment.
 >
-> **Phân loại hiện tại:** Mất khả dụng của hành trình tìm kiếm/tra cứu theo index và dữ liệu chậm. Chưa có bằng chứng mất bản ghi trong nguồn chuẩn; trạng thái correctness của các giao dịch pending còn đang đối soát.
+> **Current classification:** Unavailability of index-based search/lookup journeys and stale data. No evidence of lost records in the system of record; correctness of pending transactions is still under reconciliation.
 >
-> **Hành động:** Data owner kiểm tra nguồn và đối soát IDs; Technical Lead sửa connector và reindex có kiểm soát; Impact Lead đo tenant bị ảnh hưởng; IC giữ phân cấp theo chính sách.
+> **Actions:** Data owner verifying source and reconciling IDs; Technical Lead fixing connector and performing controlled reindex; Impact Lead measuring affected tenants; IC maintaining severity classification per policy.
 >
-> **Điều chưa biết:** Có event sai hoặc bị bỏ qua sau checkpoint không; hiệu quả reindex ở toàn bộ partition.
+> **Unknowns:** Whether any events after the checkpoint are corrupted or skipped; reindex effectiveness across all partitions.
 >
-> **Cập nhật tiếp:** Sau khi kiểm tra completeness và freshness theo các nhóm bị tác động.
+> **Next update:** After verifying completeness and freshness across affected cohorts.
 
-Khi cung cấp thông tin cho khách hàng, ưu tiên **họ đang gặp vấn đề gì, dữ liệu từ thời điểm nào, có nên trì hoãn thao tác hay không nếu đã được nghiệp vụ phê duyệt, và lần cập nhật tiếp theo**. Không nêu loại dữ liệu nhạy cảm, ID thô hoặc chi tiết bảo mật chưa được phép công bố.
+When communicating externally to customers, prioritize **what issue they are experiencing, what timestamp the data reflects, whether they should delay actions if approved by business owners, and when the next update will arrive**. Do not expose sensitive data types, raw IDs, or unapproved security details.
 
-### 13.3. Khi nào phải cập nhật severity?
+### 13.3. When Must Severity Be Updated?
 
-- Xác nhận mất dữ liệu nguồn hoặc không thể khôi phục trong mục tiêu RPO quan trọng.
-- Xác nhận sai kết quả tài chính/định danh/ủy quyền hoặc hậu quả lan rộng.
-- Phát hiện dữ liệu cũ làm một hành trình thiết yếu không hoàn tất đúng hạn.
-- Biện pháp giảm thiểu tạo tác động phụ: replay sai, failover làm mất phiên ghi, fallback trả dữ liệu sai.
-- Bằng chứng mới chứng minh phạm vi nhỏ hơn, phục hồi đã kiểm chứng và hậu quả tồn dư được xử lý theo policy.
+- Confirmed source data loss or inability to recover within a critical RPO target.
+- Confirmed incorrect financial, identity, or authorization results, or widening impact.
+- Stale data prevents a critical journey from completing by its deadline.
+- Mitigation introduces side effects: faulty replay, failover dropping writes, fallback returning bad data.
+- New evidence proves a smaller scope, recovery is verified, and residual impact is handled per policy.
 
-IC cần ghi **mức cũ/mới hoặc quyết định giữ nguyên**, bằng chứng, người phê duyệt, mức đỉnh và các vai trò phải được huy động thêm. Đừng hạ mức chỉ vì API/queue xanh khi bản chất hậu quả là correctness hoặc loss.
+The IC must record the **old/new level or decision to hold**, supporting evidence, approver, peak severity, and additional roles engaged. Never downgrade severity just because API/queue metrics turn green when the core impact is correctness or loss.
 
-## 14. Hồ sơ incident và checklist xác minh khôi phục
+## 14. Incident Record and Recovery Verification Checklist
 
-### 14.1. YAML ghi nhận bốn chiều tác động
+### 14.1. YAML Recording Four Impact Dimensions
 
-Ví dụ minh họa sau là **hồ sơ học tập**, không phải schema production hay khai báo severity bắt buộc:
+The following example is a **learning artifact**, not a production schema or mandatory severity declaration:
 
 ```yaml
 incident_id: INC-DATA-CLASSIFICATION-EXAMPLE
 module: DEVOPS_INCIDENT_MANAGEMENT
 state: investigating
 severity:
-  current: "Theo policy của tổ chức"
+  current: "Per organization policy"
   provisional: true
   confidence: medium
 
@@ -666,102 +666,102 @@ scope:
   source_dataset: orders
   system_of_record: transaction-db
   affected_read_model: orders-search
-  affected_tenants: "Đang xác minh"
+  affected_tenants: "Verifying"
   window: "14:10-14:28 ICT"
 
 impact_dimensions:
   availability:
     status: confirmed
-    evidence: "Search theo order_id thất bại với tập đã cam kết"
+    evidence: "Search by order_id fails for committed set"
   data_loss:
     status: unknown
-    evidence: "Source còn một số ID, chưa đối soát toàn bộ"
+    evidence: "Source retains some IDs; full reconciliation incomplete"
   correctness:
     status: unknown
-    evidence: "Giao dịch pending chưa được đối soát"
+    evidence: "Pending transactions not yet reconciled"
   freshness:
     status: confirmed
-    evidence: "Read model chậm hơn freshness objective"
+    evidence: "Read model lags behind freshness objective"
   exposure:
     status: not_indicated
-    evidence: "Chưa có tín hiệu truy cập ngoài quyền trong phạm vi đã kiểm tra"
+    evidence: "No signs of unauthorized access within checked scope"
 
 response:
-  immediate_action: "Bảo toàn chứng cứ, sửa pipeline có kiểm soát"
+  immediate_action: "Preserve evidence, fix pipeline in a controlled manner"
   data_owner: "data-oncall"
   technical_lead: "service-oncall"
   decision_owner: "incident-commander"
-  next_review: "Sau khi đối chiếu source IDs và consumer progress"
+  next_review: "After comparing source IDs and consumer progress"
 
 recovery_evidence_required:
-  - "User journey có thể đọc đúng order"
-  - "Source và projection khớp tập ID hợp lệ"
-  - "Các invariant nghiệp vụ được xác minh"
-  - "Freshness đáp ứng objective theo partition"
-  - "Đã xử lý hoặc bàn giao hậu quả tồn dư có owner"
+  - "User journey can read the correct order"
+  - "Source and projection match on valid ID set"
+  - "Business invariants are verified"
+  - "Freshness meets objective per partition"
+  - "Residual consequences handled or handed off with an owner"
 ```
 
-Các giá trị `unknown` là có chủ đích: không ép mọi trường thành PASS/FAIL khi thiếu nguồn đo. Trong hồ sơ thật, cần timestamps tuyệt đối có timezone, query/trace reference, phương pháp lấy mẫu và quyền truy cập chứng cứ.
+The `unknown` values are intentional: do not force every field to PASS/FAIL when measurement sources are missing. In real records, include absolute timestamps with timezones, query/trace references, sampling methods, and evidence access controls.
 
-### 14.2. Cổng xác minh theo bốn chiều
+### 14.2. Verification Gates Across the Four Dimensions
 
-| Cổng | Điều kiện thành công cần chứng minh | Không được lấy thay thế |
+| Gate | Success Criteria to Prove | Must Not Substitute |
 |---|---|---|
-| **Availability** | Hành trình đọc/ghi của nhóm bị lỗi hoạt động đúng hạn | Pod `Ready`, HTTP 200 đơn lẻ |
-| **Completeness/durability** | Dữ liệu cam kết phải tồn tại đã được đối chiếu/khôi phục; đo được khoảng thiếu và RPO thực | “Có backup”, COUNT hàng bằng nhau |
-| **Correctness** | Bất biến, trạng thái, quan hệ và quyền truy cập đúng trên phạm vi đã xác định | Không còn request lỗi |
-| **Freshness** | Dữ liệu người dùng nhìn thấy đạt freshness objective, backlog/partition bắt kịp | Consumer đang chạy, một event mới |
-| **Stability và hậu quả tồn dư** | Không phát sinh lỗi mới, remediation được duyệt, có owner cho việc chưa xong | Chỉ thấy dashboard xanh vài phút |
-| **Phê duyệt và truyền thông** | IC/chủ dữ liệu xác nhận đúng vai trò, cập nhật rõ phần còn chưa biết và mốc xử lý | Ticket chuyển trạng thái tự động |
+| **Availability** | Read/write journeys for affected cohorts succeed on time | Pod `Ready`, isolated HTTP 200 |
+| **Completeness/durability** | Data committed to exist is reconciled/recovered; missing gap and actual RPO measured | "Backup exists", matching row COUNTs |
+| **Correctness** | Invariants, states, relationships, and access permissions are right across defined scope | Zero failing requests |
+| **Freshness** | Data visible to users meets freshness objective; backlog/partitions caught up | Consumer running, a single fresh event |
+| **Stability and residual impact** | No new errors arise, remediation approved, owners assigned for unfinished items | Green dashboard for a few minutes |
+| **Approval and communication** | IC/data owners confirm per roles; updates clearly note unknowns and next steps | Automated ticket status transition |
 
-Một sự cố có thể được khống chế khi job xóa đã dừng, nhưng **chưa khôi phục** nếu dữ liệu thiếu chưa tìm thấy. Một pipeline có thể đã bắt kịp nhưng **chưa resolved** nếu state sai sau replay. Việc đóng incident và chuyển remediation dài hạn phải được quyết định theo runbook, có owner và tiêu chí nghiệm thu; không được che hậu quả dữ liệu tồn dư.
+An incident may be contained when a rogue delete job is stopped, yet **not recovered** if missing data has not been restored. A pipeline may have caught up, yet **not resolved** if state is wrong after replay. Closing the incident and handing off long-term remediation must follow the runbook, with owners and acceptance criteria; residual data harm must never be hidden.
 
-## 15. Postmortem không đổ lỗi, diễn tập và cải tiến
+## 15. Blameless Postmortem, Drills, and Improvements
 
-### 15.1. Câu hỏi cần đưa vào hậu kiểm
+### 15.1. Questions for the Postmortem
 
-- Tại sao dashboard chỉ có `5xx` mà không theo dõi **completeness, correctness, freshness** ở cấp nghiệp vụ?
-- Hệ thống có biết đâu là **nguồn chuẩn** và ACK có nghĩa commit/durability ở mức nào không?
-- Vì sao thiếu **transaction ID, event ID, tenant ID hoặc correlation ID** để đối soát?
-- Có phải nhóm trực hiểu “search không thấy” là “database mất”, làm restore quá sớm?
-- Backup có được **thử restore định kỳ**, đo RPO/RTO thực thay vì chỉ kiểm tra có file?
-- Các **invariants** nào thiếu khiến dữ liệu sai lan qua CDC/replay mà không bị phát hiện?
-- Freshness SLO có được xác định theo nhu cầu consumer hay chỉ dùng lag trung bình?
-- Hệ thống có theo dõi **telemetry freshness và coverage** để tránh nhầm thiếu số liệu với an toàn?
-- Quy trình sửa có giữ chứng cứ, kiểm soát quyền, idempotency, thứ tự sự kiện và ảnh hưởng downstream không?
-- Tiêu chí `resolved` có yêu cầu kiểm chứng từng chiều và khách hàng chịu tác động mạnh nhất không?
+- Why did dashboards track only `5xx` without monitoring **completeness, correctness, and freshness** at the business level?
+- Did the system clearly document the **system of record** and what durability level ACK implies?
+- Why were **transaction ID, event ID, tenant ID, or correlation ID** missing for reconciliation?
+- Did on-call misinterpret "not found in search" as "database lost" and trigger a premature restore?
+- Are backups **tested via periodic restores** measuring actual RPO/RTO rather than merely checking file existence?
+- Which **invariants** were missing, allowing bad data to propagate through CDC/replay undetected?
+- Are freshness SLOs defined by consumer needs rather than global average lag?
+- Does the system monitor **telemetry freshness and coverage** to avoid confusing missing data with safety?
+- Did the repair process preserve evidence, enforce permissions, and check idempotency, ordering, and downstream impact?
+- Did `resolved` criteria require verifying each dimension and the most severely affected customers?
 
-Mục tiêu hậu kiểm là xác định **điều kiện kỹ thuật và tổ chức** khiến sự cố phát sinh hoặc không được nhận biết sớm. Chuyển kết quả thành việc có **owner, hạn và tiêu chí nghiệm thu**, không quy lỗi cho cá nhân bằng thông tin chỉ biết sau incident.
+The postmortem aims to identify **technical and organizational conditions** that allowed the incident to happen or delayed early detection. Turn findings into action items with **owners, due dates, and acceptance criteria**, without blaming individuals using hindsight.
 
-### 15.2. Bốn bài diễn tập ngắn
+### 15.2. Four Short Drills
 
-**Bài tập A — Không đọc được nhưng dữ liệu còn.** Primary DB timeout, replica có snapshot, nhưng replication lag chưa rõ. Nhóm phải chọn cách khôi phục read path mà không kết luận mất dữ liệu hoặc failover thiếu kiểm tra RPO.
+**Exercise A — Unreadable Yet Intact.** Primary DB times out, replica has a snapshot, but replication lag is unknown. The team must restore the read path without concluding data loss or failing over without checking RPO.
 
-**Bài tập B — Nguồn và projection lệch.** Một đơn tồn tại ở source nhưng không có ở search index. Nhóm phân biệt projection thiếu/stale với loss của source và đề xuất phép kiểm tra đủ chứng cứ.
+**Exercise B — Source and Projection Diverge.** An order exists in the source but not in the search index. The team distinguishes missing/stale projection from source loss and proposes an evidentiary check.
 
-**Bài tập C — Lag bằng 0 nhưng tổng tiền sai.** Sau replay, consumer báo bắt kịp nhưng reconciliation phát hiện giá trị nhân đôi. Nhóm phải giữ correctness incident mở và lập kế hoạch bù trừ an toàn.
+**Exercise C — Lag Is 0, Yet Totals Are Wrong.** After replay, the consumer reports caught up, but reconciliation detects doubled amounts. The team keeps the correctness incident open and plans safe compensation.
 
-**Bài tập D — Báo cáo chính xác nhưng quá muộn.** Dashboard nhận đủ dữ liệu sau hạn khóa sổ; các giá trị khớp nhưng quyết định nghiệp vụ đã bị ảnh hưởng. Nhóm đánh giá freshness theo deadline, truyền thông hậu quả và cách theo dõi tránh tái diễn.
+**Exercise D — Report Is Accurate but Too Late.** The dashboard receives complete data after the accounting cutoff; values match, yet business decisions were already impacted. The team assesses freshness against the deadline, communicates the impact, and plans monitoring to prevent recurrence.
 
-Mỗi nhóm cần trình bày **bốn nhãn hậu quả, bằng chứng đủ/thiếu, quyết định khống chế, thẩm quyền, thông điệp cho người dùng và điều kiện xác minh khôi phục**. Chấm theo chất lượng lý do và tính an toàn của phương pháp, không theo việc đoán đúng một mã SEV.
+Each group must present **the four harm labels, sufficient/missing evidence, containment decisions, authority, user messaging, and recovery verification criteria**. Grade on reasoning quality and procedural safety, not guessing a single SEV code.
 
-## 16. Checklist phân loại nhanh cho người trực và IC
+## 16. Quick Classification Checklist for On-Call and ICs
 
-- [ ] Đã xác định **hành trình người dùng, dataset, nguồn chuẩn và cửa sổ sự cố**.
-- [ ] Đã kiểm tra **đọc/ghi khả dụng** theo nhóm bị ảnh hưởng; không suy mất dữ liệu từ timeout.
-- [ ] Đã xác minh **nghĩa vụ phải có record** bằng ACK/commit semantics trước khi tuyên bố mất.
-- [ ] Đã phân biệt **source, replica, cache, search index, analytics projection và bản xuất**.
-- [ ] Có **tập khóa ID, tenant/partition và mẫu số** để đo thiếu/trùng/lệch, không dựa riêng COUNT hàng.
-- [ ] Đã kiểm tra **bất biến nghiệp vụ**, trạng thái, quyền truy cập, idempotency và đơn vị giá trị.
-- [ ] Đã định nghĩa **freshness objective**, event/commit/visible time và khoảng cập nhật hợp lệ.
-- [ ] Đã kiểm tra **watermark, backlog, DLQ, checkpoint và telemetry freshness** của pipeline.
-- [ ] Đã ghi rõ từng chiều **confirmed, suspected, unknown**, không đổi unknown thành 0.
-- [ ] Có đánh giá hậu quả **mất khả dụng, loss, corruption, stale** và nhánh bảo mật nếu cần.
-- [ ] Đã giao **IC, Technical Lead, data owner, impact lead và comms** theo phạm vi thực.
-- [ ] Hành động khống chế **ngăn hại tiếp diễn**, giữ chứng cứ và không tự restore/replay/sửa dữ liệu thiếu phê duyệt.
-- [ ] Kế hoạch khôi phục có **bản ứng viên, đối soát ID, tính đúng đắn, thứ tự và idempotency**.
-- [ ] Xác minh phục hồi đo **trải nghiệm người dùng, dữ liệu đủ/đúng/mới và hậu quả tồn dư**.
-- [ ] Truyền thông phân biệt **điều đã xác nhận, rủi ro và điều chưa biết**, có mốc cập nhật.
-- [ ] Sau sự cố có **postmortem không đổ lỗi**, cải tiến data contract, SLI, runbook và diễn tập.
+- [ ] Identified **user journey, dataset, system of record, and incident window**.
+- [ ] Checked **read/write availability** for affected cohorts; did not infer data loss from timeouts.
+- [ ] Verified **obligation for records to exist** via ACK/commit semantics before declaring loss.
+- [ ] Distinguished **source, replica, cache, search index, analytics projection, and exports**.
+- [ ] Have **ID key sets, tenant/partition breakdowns, and proper denominators** for missing/duplicate/skewed counts rather than row COUNTs alone.
+- [ ] Checked **business invariants**, states, access permissions, idempotency, and value units.
+- [ ] Defined **freshness objectives**, event/commit/visible timestamps, and valid update intervals.
+- [ ] Inspected pipeline **watermarks, backlogs, DLQs, checkpoints, and telemetry freshness**.
+- [ ] Marked each dimension **confirmed, suspected, or unknown**, never turning unknown into 0.
+- [ ] Assessed **unavailability, loss, corruption, and staleness** consequences, plus security tracks if needed.
+- [ ] Assigned **IC, Technical Lead, data owner, impact lead, and comms** per actual scope.
+- [ ] Containment **stops ongoing harm**, preserves evidence, and avoids unapproved restores, replays, or data edits.
+- [ ] Recovery plan includes **candidates, ID reconciliation, correctness, ordering, and idempotency**.
+- [ ] Recovery verification measures **user experience, data completeness/correctness/freshness, and residual impact**.
+- [ ] Communications distinguish **confirmed facts, risks, and unknowns**, with next update times.
+- [ ] Conducted a **blameless postmortem**, improving data contracts, SLIs, runbooks, and drills.
 
-**Ghi nhớ:** Hãy hỏi bốn câu độc lập: **“Có truy cập được không? Có còn đầy đủ không? Có đúng không? Có đủ mới không?”**. Chỉ khi trả lời bằng chứng cho từng câu, đội ứng cứu mới lựa chọn được biện pháp khôi phục đúng, tránh tạo lỗi dữ liệu thứ hai và tuyên bố dịch vụ thật sự đã phục hồi khi người dùng có thể dựa vào kết quả của hệ thống.
+**Remember:** Ask four independent questions: **"Is it accessible? Is it complete? Is it correct? Is it fresh enough?"** Only when each question is answered with evidence can responders select the right recovery action, avoid causing a second data error, and declare recovery when users can truly rely on the system's output.

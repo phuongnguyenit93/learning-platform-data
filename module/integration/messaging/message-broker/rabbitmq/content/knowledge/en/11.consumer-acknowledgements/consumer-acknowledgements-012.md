@@ -1,35 +1,35 @@
-# Chọn thời điểm xác nhận khi có cơ sở dữ liệu hoặc dịch vụ ngoài
+# Choosing Acknowledgement Timing When Involving a Database or External Services
 
-> **Chương:** Xác nhận xử lý  
-> **Bài học:** Chọn thời điểm xác nhận khi có cơ sở dữ liệu hoặc dịch vụ ngoài  
-> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, hiểu exchange, queue, binding và routing; gửi/nhận qua Java hoặc Spring AMQP; thực hành publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+> **Chapter:** Consumer Acknowledgements  
+> **Lesson:** Choosing Acknowledgement Timing When Involving a Database or External Services  
+> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — building asynchronous messaging systems with RabbitMQ, understanding exchanges, queues, bindings, and routing; sending/receiving via Java or Spring AMQP; practicing publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-## 1. Mục tiêu và phạm vi quyết định
+## 1. Objectives and Decision Scope
 
-Trong hệ thống bất đồng bộ, việc consumer đọc một message **chưa đồng nghĩa** với nghiệp vụ đã hoàn tất. Thời điểm gửi acknowledgement (ACK) có thể quyết định message bị mất, được giao lại hay được xử lý trùng khi database hoặc dịch vụ ngoài gặp lỗi.
+In asynchronous systems, a consumer reading a message **does not automatically mean** the business work is done. The moment an acknowledgement (ACK) is sent can determine whether a message is lost, redelivered, or processed twice when a database or external service fails.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **điều kiện ACK** theo hợp đồng nghiệp vụ: sau commit local database, sau khi biết external API thực sự hoàn tất, hoặc sau khi đã **bàn giao bền vững** vào transactional inbox/outbox.
-2. Phân biệt ba ranh giới không có chung transaction mặc định: **RabbitMQ broker**, **database của consumer**, **dịch vụ ngoài qua HTTP/gRPC**.
-3. Phân tích **failure window** trước/sau DB commit, trước/sau API call, và trước/sau broker nhận `basic.ack`.
-4. Chọn giữa xử lý **đồng bộ trước ACK** và **commit inbox/outbox → ACK → worker gọi dịch vụ ngoài** theo yêu cầu độ trễ, độ bền và tính độc lập.
-5. Thiết kế **idempotency key**, cách phân loại HTTP timeout/`5xx`/`409`/`4xx`, retry có backoff, status query và quy trình đối soát trạng thái **không xác định**.
-6. Xử lý ACK/NACK đúng delivery tag và channel, tránh ACK trước commit hoặc lặp `requeue=true` vô hạn.
-7. Thực hành Java + RabbitMQ Client + H2 + HTTP mock có lưu trạng thái qua restart; liên hệ Spring AMQP `AcknowledgeMode.AUTO` và `MANUAL`, `@Transactional`, listener container và outbox.
-8. Giám sát Ready/Unacked, số việc trong outbox, độ trễ API, retry và DLQ mà không nhầm **queue đã rỗng** với **nghiệp vụ downstream đã xong**.
+1. Define the **ACK condition** per business contract: after local database commit, after verifying an external API truly completed, or after **durable handoff** into a transactional inbox/outbox.
+2. Distinguish three boundaries that share no default transaction: **RabbitMQ broker**, **consumer database**, and **external service over HTTP/gRPC**.
+3. Analyze **failure windows** before/after DB commit, before/after API call, and before/after the broker receives `basic.ack`.
+4. Choose between **synchronous processing before ACK** and **commit inbox/outbox → ACK → worker calling external service** based on latency, durability, and decoupling needs.
+5. Design **idempotency keys**, HTTP timeout/`5xx`/`409`/`4xx` classification, backoff retries, status queries, and reconciliation for **unknown** states.
+6. Send ACK/NACK with the right delivery tag and channel, avoiding ACKing before commit or infinite `requeue=true` loops.
+7. Practice Java + RabbitMQ Client + H2 + stateful HTTP mock persisting across restarts; connect with Spring AMQP `AcknowledgeMode.AUTO` and `MANUAL`, `@Transactional`, listener containers, and outbox.
+8. Monitor Ready/Unacked, outbox counts, API latency, retries, and DLQ without confusing **an empty queue** with **finished downstream work**.
 
-**Kết quả cần chứng minh:** (A) đối với việc chỉ ghi database, ACK sau commit, chưa ACK thì message còn Unacked; (B) đối với tác dụng phụ dịch vụ ngoài, nếu ACK sau khi **commit một intent vào outbox**, worker độc lập có thể gọi HTTP sau đó. Ngay cả khi HTTP đã thực hiện hiệu ứng nhưng response thất lạc, retry cùng idempotency key **không tạo thêm hiệu ứng**.
+**Outcomes to verify:** (A) for database-only writes, ACK after commit, while unacked messages remain Unacked; (B) for external service side effects, if ACKing after **committing an intent to an outbox**, an independent worker can call HTTP afterward. Even if HTTP applied the effect yet the response was lost, retrying with the same idempotency key **does not create a second effect**.
 
-> **Giới hạn:** ví dụ là môi trường lab, không thực hiện thanh toán thật. RabbitMQ consumer ACK không phải một transaction xuyên hệ thống; không hứa hẹn *exactly-once end-to-end* chỉ nhờ đặt ACK “đúng chỗ”. Không thao tác purge/delete/stop consumer trên queue production để mô phỏng lỗi.
+> **Scope note:** examples are for a lab environment and do not perform real payments. RabbitMQ consumer ACK is not a cross-system transaction; never promise *exactly-once end-to-end* merely by putting ACK "in the right place." Never purge/delete/stop consumers on production queues to simulate failures.
 
-## 2. Ba ranh giới xác nhận độc lập
+## 2. Three Independent Acknowledgement Boundaries
 
-Giả sử queue nhận `commerce.order.created` và consumer cần:
+Suppose a queue receives `commerce.order.created` and the consumer needs to:
 
-1. Ghi thông tin giao việc vào PostgreSQL.
-2. Gọi hệ thống vận chuyển bên ngoài để tạo yêu cầu giao hàng.
-3. Báo RabbitMQ rằng delivery đã xử lý.
+1. Record fulfillment work in PostgreSQL.
+2. Call an external shipping system to create a shipment request.
+3. Tell RabbitMQ the delivery is handled.
 
 ```mermaid
 flowchart LR
@@ -41,57 +41,57 @@ flowchart LR
     C -.->|"basic.ack"| Q
 ```
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Tín hiệu | Phía phát | Điều thực sự được xác nhận | Điều **không** được bảo đảm |
+| Signal | Emitter | What is truly confirmed | What is **not** guaranteed |
 |---|---|---|---|
-| **Publisher confirm ACK** | RabbitMQ → publisher | Broker xử lý/chấp nhận publish theo semantics liên quan. | Consumer đã xử lý xong hoặc dịch vụ ngoài đã thành công. |
-| **Database commit** | Database → consumer | Transaction local đã commit theo bảo đảm của DB. | Message RabbitMQ đã ACK; HTTP request đã thành công. |
-| **HTTP `2xx`** | Dịch vụ ngoài → consumer | Service báo request được chấp nhận/hoàn thành **theo API contract**. | Broker đã nhận ACK; API chắc chắn đã commit nếu `202 Accepted` chỉ nghĩa là đã xếp hàng. |
-| **Consumer `basic.ack`** | Consumer → RabbitMQ | Consumer yêu cầu broker kết thúc delivery trên queue đó. | Database hay HTTP side effect tự động được bảo đảm bởi broker. |
-| **Outbox commit** | Database → consumer | Intent gọi dịch vụ ngoài đã lưu bền vững vào DB theo hợp đồng outbox. | Dịch vụ ngoài đã thực thi. |
+| **Publisher confirm ACK** | RabbitMQ → publisher | Broker processed/accepted publish per related semantics. | Consumer finished processing or external service succeeded. |
+| **Database commit** | Database → consumer | Local transaction committed per DB guarantees. | RabbitMQ message was ACKed; HTTP request succeeded. |
+| **HTTP `2xx`** | External service → consumer | Service reports request accepted/completed **per API contract**. | Broker received ACK; API definitely committed if `202 Accepted` only means queued. |
+| **Consumer `basic.ack`** | Consumer → RabbitMQ | Consumer asks broker to finish delivery on that queue. | Database or HTTP side effects automatically protected by broker. |
+| **Outbox commit** | Database → consumer | Intent to call external service is durably saved in DB per outbox contract. | External service has executed yet. |
 
-**Không có giao dịch nguyên tử mặc định nối cả RabbitMQ, local DB và HTTP service.** Nếu dùng RabbitMQ transaction trên channel và transaction database trong Spring, cũng không tự động tạo **distributed transaction** với commit nguyên tử trên tất cả hệ thống. HTTP request càng không có cơ chế rollback chung chỉ vì consumer nhận `SQLException`.
+**There is no default atomic transaction spanning RabbitMQ, local DB, and HTTP services.** Even using RabbitMQ channel transactions alongside Spring database transactions does not automatically create a **distributed transaction** with atomic commit across all systems. Even less can an HTTP request roll back automatically just because a consumer gets a `SQLException`.
 
-### 2.1 Ready và Unacked vẫn nói về delivery, không nói về nghiệp vụ
+### 2.1 Ready and Unacked Still Describe Delivery, Not Business State
 
-Với manual ACK:
+With manual ACK:
 
 ```text
-Ready=1, Unacked=0, Total=1     Message đang chờ giao
-Ready=0, Unacked=1, Total=1     Consumer đã nhận, đang xử lý
-Ready=0, Unacked=1, Total=1     DB commit xong, nhưng chưa ACK
-Ready=0, Unacked=0, Total=0     Broker đã nhận ACK
+Ready=1, Unacked=0, Total=1     Message waiting for delivery
+Ready=0, Unacked=1, Total=1     Consumer received, processing
+Ready=0, Unacked=1, Total=1     DB commit finished, not yet ACKed
+Ready=0, Unacked=0, Total=0     Broker received ACK
 ```
 
-Một queue `Total=0` **không** chứng minh external service đã được gọi thành công khi consumer thiết kế theo **durable handoff**: message rời RabbitMQ nhưng công việc còn ở trạng thái `PENDING` trong outbox. Đây là hành vi đúng nếu outbox thật sự được lưu bền vững và có worker theo dõi/retry.
+A queue showing `Total=0` **does not** prove the external service was called successfully when a consumer uses **durable handoff**: the message left RabbitMQ, while the work sits in `PENDING` state inside the outbox. This is valid behavior provided the outbox is genuinely durable and has monitored workers/retries.
 
-### 2.2 "Hoàn tất" phải được định nghĩa trong hợp đồng
+### 2.2 "Completion" Must Be Defined in the Contract
 
-Các tiêu chí hợp lệ có thể khác nhau:
+Valid completion criteria differ:
 
-- **DB-only consumer:** “đã commit bản ghi nghiệp vụ và dấu đã xử lý của `eventId`”.
-- **Direct synchronous consumer:** “đã nhận xác nhận terminal success từ external service, trạng thái idempotency nhất quán và đã commit local state cần thiết”.
-- **Inbox/outbox consumer:** “đã commit bền vững sự kiện vào inbox và yêu cầu thực thi phía ngoài vào outbox”; việc gọi HTTP là **một bước tiếp theo** được theo dõi độc lập.
-- **Long-running workflow/saga:** “đã ghi bước tiến của saga và lịch tác vụ tiếp theo vào nơi lưu trữ bền vững”; workflow kết thúc nhiều bước sau.
+- **DB-only consumer:** "committed the business record and processed marker for `eventId`."
+- **Direct synchronous consumer:** "received verified terminal success from the external service, consistent idempotency state, and committed required local state."
+- **Inbox/outbox consumer:** "durably committed the event to inbox and the external execution request to outbox"; calling HTTP is a **subsequent step** tracked independently.
+- **Long-running workflow/saga:** "persisted saga progress and next-step schedule to durable storage"; the workflow ends many steps later.
 
-Không thể chọn vị trí ACK chỉ bằng quy tắc “càng muộn càng tốt”: ACK giữ quá lâu cũng làm tăng Unacked, prefetch saturation, timeout, và làm tăng số delivery phải xử lý lại nếu connection mất.
+You cannot pick ACK placement by a "later is always better" rule: holding ACK too long raises Unacked, prefetch saturation, timeouts, and the number of deliveries reprocessed upon disconnect.
 
-## 3. Chọn thời điểm ACK: bảng quyết định theo từng cách xử lý
+## 3. Choosing ACK Timing: Decision Table by Processing Pattern
 
-| Kiến trúc | Thời điểm ACK hợp lý | Nếu crash ngay sau ACK | Điều kiện bắt buộc |
+| Architecture | Reasonable ACK timing | If crash happens right after ACK | Mandatory prerequisites |
 |---|---|---|---|
-| **Chỉ ghi một database** | Sau commit transaction đã chứa nghiệp vụ + dedupe marker. | Kết quả đã nằm trong DB. | Transaction và unique constraint/event ID. |
-| **Gọi HTTP đồng bộ trong consumer** | Sau khi có **kết quả terminal** được xác minh và local state cần thiết đã commit. | External effect đã được xác nhận hoặc đối soát. | Idempotency key, timeout, phân biệt unknown outcome, xử lý redelivery. |
-| **DB + transactional outbox** | Sau commit **inbox + outbox intent** trong cùng transaction; **trước** HTTP call của worker riêng. | Worker còn intent để thực hiện/retry. | DB bền vững, outbox dispatcher hoạt động, monitoring/replay. |
-| **Consumer làm bước đầu của saga** | Sau khi trạng thái saga và công việc tiếp theo đã commit bền vững. | Saga tiếp tục từ trạng thái đã lưu. | State machine/idempotency/compensation. |
-| **Nhận message rồi đưa vào queue RAM trong process** | **Không ACK ở thời điểm này** nếu không được phép mất tác vụ. | Process crash làm mất công việc trong RAM. | Cần durable handoff thay vì RAM-only queue. |
-| **Bỏ qua sự kiện duplicate đã commit** | Sau khi xác minh ID và nội dung tương ứng đã xử lý/bàn giao. | Không tạo side effect mới. | Dedupe atomic và xử lý trường hợp ID trùng nhưng payload khác. |
-| **Dữ liệu không hợp lệ vĩnh viễn** | Không “ACK thành công” nếu nghiệp vụ đòi điều tra; chọn reject/NACK không requeue hoặc lưu quarantine có xác nhận. | Không tạo vòng xử lý lỗi vô hạn. | DLX/quarantine được cấu hình, quyền và retention đúng. |
+| **Write to one database only** | After committing transaction containing business work + dedupe marker. | Result is already in DB. | Transaction and unique constraint/event ID. |
+| **Call HTTP synchronously inside consumer** | After verified **terminal outcome** and required local state committed. | External effect already confirmed or reconciled. | Idempotency key, timeout, unknown-outcome handling, redelivery safety. |
+| **DB + transactional outbox** | After committing **inbox + outbox intent** in the same transaction; **before** separate worker's HTTP call. | Worker still has intent to execute/retry. | Durable DB, active outbox dispatcher, monitoring/replay. |
+| **Consumer executes initial saga step** | After saga state and next task committed durably. | Saga resumes from persisted state. | State machine/idempotency/compensation. |
+| **Receive message then push into in-process RAM queue** | **Do not ACK at this point** if task loss is unacceptable. | Process crash loses work in RAM. | Needs durable handoff instead of RAM-only queue. |
+| **Skip already-committed duplicate event** | After verifying ID and matching payload were handled/handed off. | Creates no new side effect. | Atomic dedupe and handling for mismatched payload on same ID. |
+| **Permanently invalid data** | Do not "ACK as success" if business requires investigation; choose non-requeue reject/NACK or confirmed quarantine storage. | Avoids infinite error loops. | Configured DLX/quarantine, proper permissions and retention. |
 
-**Hai chiến lược chính để nhớ:**
+**Two core strategies to remember:**
 
-**Cách A — Đồng bộ trước ACK**
+**Approach A — Synchronous Before ACK**
 
 ```mermaid
 sequenceDiagram
@@ -102,12 +102,12 @@ sequenceDiagram
     Q->>C: Deliver M (manual ACK)
     C->>DB: Validate + commit local state
     C->>E: POST with Idempotency-Key
-    E-->>C: Terminal success (theo API contract)
+    E-->>C: Terminal success (per API contract)
     C->>DB: Commit external result if required
     C-->>Q: basic.ack
 ```
 
-**Cách B — Bàn giao bền vững trước ACK**
+**Approach B — Durable Handoff Before ACK**
 
 ```mermaid
 sequenceDiagram
@@ -118,113 +118,113 @@ sequenceDiagram
     participant E as External API
     Q->>C: Deliver M (manual ACK)
     C->>DB: BEGIN; inbox + outbox intent
-    DB-->>C: COMMIT thành công
+    DB-->>C: COMMIT succeeded
     C-->>Q: basic.ack
-    Note over Q,C: Delivery RabbitMQ kết thúc
-    W->>DB: Lấy outbox PENDING
+    Note over Q,C: RabbitMQ delivery ends
+    W->>DB: Fetch PENDING outbox
     W->>E: POST + stable Idempotency-Key
     E-->>W: 2xx / timeout / unknown
-    W->>DB: DONE hoặc giữ PENDING để retry/đối soát
+    W->>DB: DONE or keep PENDING to retry/reconcile
 ```
 
-**Không nhầm “ACK trước HTTP” trong cách B với ACK sớm nguy hiểm:** trước ACK đã có **một nơi chịu trách nhiệm bền vững** về bước HTTP chưa hoàn tất. Nếu chỉ giữ intent trong biến Java hoặc bộ nhớ executor, ACK trước HTTP vẫn có thể làm mất công việc.
+**Do not confuse "ACK before HTTP" in Approach B with dangerous premature ACK:** before ACKing, there is **a durable owner taking responsibility** for the unfinished HTTP step. Keeping the intent only in a Java variable or executor RAM means ACKing before HTTP can still lose work.
 
-### 3.1 Khi nào nên chọn đồng bộ?
+### 3.1 When to Choose Synchronous?
 
-Phù hợp khi external operation ngắn, cho phép retry/idempotency, connection ổn định, consumer cần chờ kết quả cuối và lượng message đủ nhỏ. Cần cân nhắc:
+Fits short external operations supporting retry/idempotency, stable connections, when consumers must wait for the final outcome, and message volume is modest. Consider:
 
-- API response chỉ `202 Accepted` có thể **không phải hoàn tất**, phải hiểu contract và có API status query/callback.
-- Long HTTP timeout tăng thời gian message Unacked, có thể vượt consumer ack timeout.
-- Mỗi crash hoặc network error trước ACK có thể gây redelivery và gọi HTTP lặp.
-- Một consumer xử lý tuần tự có thể trở thành nút thắt khi downstream chậm.
+- An API returning `202 Accepted` may **not mean finished**; read the contract and use status query/callbacks.
+- Long HTTP timeouts prolong Unacked duration and can breach consumer ack timeouts.
+- Any crash or network error before ACK causes redelivery and repeated HTTP calls.
+- A sequential consumer can bottleneck when downstream slows down.
 
-### 3.2 Khi nào nên chọn inbox/outbox?
+### 3.2 When to Choose Inbox/Outbox?
 
-Phù hợp với luồng nhiều thao tác, external API chậm/không ổn định, yêu cầu không mất tác vụ và muốn tách tốc độ tiêu thụ RabbitMQ khỏi tốc độ dịch vụ ngoài.
+Fits multi-step flows, slow/flaky external APIs, zero-task-loss needs, and decoupling RabbitMQ consumption rate from external service speed.
 
-- Inbox dedupe bảo đảm cùng `eventId` không tạo hai yêu cầu.
-- Outbox lưu intent và trạng thái `PENDING`/`DONE`/`NEEDS_REVIEW`; worker có thể retry sau restart.
-- Cần monitoring outbox **ngoài** RabbitMQ; `queue Ready=0` vẫn có thể còn hàng nghìn intent pending.
-- Worker phải dùng idempotency key ổn định cho tác dụng phụ HTTP.
-- Thông thường vẫn chỉ đạt **at-least-once attempts** đến external service; cần API idempotency hoặc reconciliation để hạn chế side effect trùng.
+- Inbox dedupe prevents the same `eventId` from generating two requests.
+- Outbox persists intents and states `PENDING`/`DONE`/`NEEDS_REVIEW`; workers can retry across restarts.
+- Requires outbox monitoring **outside** RabbitMQ; `queue Ready=0` can still hide thousands of pending intents.
+- Workers must send stable idempotency keys for HTTP side effects.
+- Typically still achieves **at-least-once attempts** to external services; API idempotency or reconciliation is required to curb duplicate side effects.
 
-### 3.3 Chọn kiến trúc không thay thế hợp đồng nghiệp vụ
+### 3.3 Architecture Choice Does Not Replace Business Contracts
 
-Nếu quy định pháp lý hoặc nghiệp vụ yêu cầu “chỉ ACK khi provider đã trừ tiền thành công”, không nên coi một outbox commit là đã **hoàn thành thanh toán**. Cách B chỉ có nghĩa RabbitMQ đã **bàn giao trách nhiệm** cho workflow bền vững; trạng thái order/payment phải phản ánh `PENDING` cho đến khi có kết quả cuối. Đừng gửi `payment.completed` hoặc `shipment.dispatched` trước khi nguồn sự thật xác nhận điều đó.
+If legal or business rules require "only ACK once the provider actually captured funds," never treat an outbox commit as **payment completed**. Approach B only means RabbitMQ **handed responsibility off** to a durable workflow; order/payment status must remain `PENDING` until a final outcome arrives. Never emit `payment.completed` or `shipment.dispatched` before the source of truth confirms it.
 
-## 4. Failure windows: những khoảng trống gây mất hoặc trùng
+## 4. Failure Windows: Gaps That Lose or Duplicate Work
 
-### 4.1 Chỉ có database
+### 4.1 Database Only
 
 ```text
-T0: broker giao event M, đưa vào Unacked
-T1: consumer BEGIN DB transaction
-T2: ghi inbox processed_events + business row
+T0: broker delivers event M, puts in Unacked
+T1: consumer BEGINs DB transaction
+T2: writes inbox processed_events + business row
 T3: DB COMMIT
-T4: consumer gửi basic.ack
-T5: broker nhận ACK, message rời queue
+T4: consumer sends basic.ack
+T5: broker receives ACK, message leaves queue
 ```
 
-| Sự cố | Broker có thể làm gì? | Consumer mới cần làm gì? |
+| Failure | What can broker do? | What must new consumer do? |
 |---|---|---|
-| Crash trước T1 | M chưa ACK → redelivery. | Xử lý M lần đầu. |
-| Crash giữa T1–T2 | DB transaction rollback, M chưa ACK → redelivery. | Thử lại transaction; tránh ghi trạng thái ngoài transaction. |
-| Crash sau T3 nhưng trước T5 | M chưa được ACK ở broker → có thể redelivery dù DB đã commit. | Tra inbox bằng `eventId`, xác minh cùng ý nghĩa, không ghi business row lần hai; ACK delivery mới. |
-| Sau T5 | Broker loại M khỏi queue. | Dữ liệu đã bền vững; không cần redelivery. |
+| Crash before T1 | M unacked → redelivery. | Process M for the first time. |
+| Crash between T1–T2 | DB transaction rolls back, M unacked → redelivery. | Retry transaction; avoid writing state outside transaction. |
+| Crash after T3 yet before T5 | M unacked at broker → possible redelivery despite DB commit. | Look up inbox by `eventId`, verify matching meaning, skip writing business row again; ACK new delivery. |
+| After T5 | Broker removes M from queue. | Data is durable; no redelivery needed. |
 
-**ACK sau commit ngăn ACK quá sớm, nhưng không loại bỏ khả năng duplicate.**
+**ACK after commit prevents premature ACK, yet does not eliminate potential duplicates.**
 
-### 4.2 Có external HTTP service
+### 4.2 With External HTTP Service
 
 ```text
-T0: nhận M
-T1: local DB commit một số trạng thái
-T2: gửi HTTP POST /external-action
-T3: external service có thể commit side effect
-T4: HTTP response được client nhận
-T5: local DB ghi nhận kết quả
-T6: consumer gửi ACK
-T7: broker nhận ACK
+T0: receive M
+T1: local DB commits some state
+T2: send HTTP POST /external-action
+T3: external service may commit side effect
+T4: HTTP response received by client
+T5: local DB records result
+T6: consumer sends ACK
+T7: broker receives ACK
 ```
 
-| Sự cố | Điều biết chắc | Điều **chưa biết** | Xử lý an toàn |
+| Failure | What is known for sure | What is **unknown** | Safe handling |
 |---|---|---|---|
-| Crash trước T2 | Chưa gửi HTTP trong lần chạy đó. | Tác dụng phụ trước đó với cùng ID có tồn tại không, nếu từng retry? | Kiểm tra idempotency ledger/inbox và trạng thái trước khi gọi. |
-| Network timeout sau T2 | Client không nhận được kết quả đúng hạn. | **Có thể** external đã commit ở T3. | Retry với **cùng idempotency key**, hoặc query status/reconcile; không tạo ID mới. |
-| HTTP 200 ở T4, crash trước T5 | Client từng thấy success. | Local DB có thể chưa ghi trạng thái DONE. | Redelivery/outbox retry cùng key; provider trả kết quả idempotent/tra cứu. |
-| Local DONE ở T5 nhưng mất trước T7 | DB đã ghi DONE. | Broker chưa chắc nhận ACK. | Redelivery tra DB, **không gọi external lại khi DONE**, ACK tag mới. |
-| HTTP 202 Accepted | Provider chỉ xác nhận đã nhận/xếp việc. | Thao tác cuối có thể vẫn `PENDING`. | Poll status/callback theo API contract; chưa đánh dấu completed nghiệp vụ. |
-| HTTP 409 Conflict | Provider từ chối do conflict. | Có thể idempotency key trùng với payload khác. | Dừng retry mù quáng, chuyển `NEEDS_REVIEW`/đối soát. |
+| Crash before T2 | HTTP not sent in this run. | Does an earlier side effect with same ID exist from prior retries? | Check idempotency ledger/inbox and state before calling. |
+| Network timeout after T2 | Client did not receive result in time. | External **may** have committed at T3. | Retry with **same idempotency key**, or query status/reconcile; never mint a new key. |
+| HTTP 200 at T4, crash before T5 | Client saw success. | Local DB may not have recorded DONE. | Redelivery/outbox retries same key; provider returns idempotent result/lookup. |
+| Local DONE at T5 yet lost before T7 | DB recorded DONE. | Broker uncertain whether ACK arrived. | Redelivery checks DB, **skips calling external again when DONE**, ACKs new tag. |
+| HTTP 202 Accepted | Provider only confirmed acceptance/queuing. | Final operation may still be `PENDING`. | Poll status/callback per API contract; do not mark business completed yet. |
+| HTTP 409 Conflict | Provider rejected due to conflict. | Possibly same idempotency key with different payload. | Stop blind retries, move to `NEEDS_REVIEW`/reconcile. |
 
-**Không đồng nhất HTTP 2xx với thành công cuối cùng nếu contract không nói vậy.** `201 Created` và `202 Accepted` có ý nghĩa khác; nhiều API có mã trạng thái riêng, idempotency TTL và cách truy vấn operation. Thiết kế theo tài liệu của **dịch vụ cụ thể**, không suy đoán.
+**Never equate HTTP 2xx with final completion unless the contract says so.** `201 Created` and `202 Accepted` carry different meanings; APIs vary in status codes, idempotency TTL, and operation queries. Design strictly to the **specific service's docs**, never by guesswork.
 
-### 4.3 Vì sao external timeout là “unknown outcome”?
+### 4.3 Why Is an External Timeout an "Unknown Outcome"?
 
-Đây là một sai lầm nguy hiểm:
+This is a dangerous mistake:
 
 ```text
-Client POST → external đã ghi dữ liệu → response bị mất
-Client nhận timeout → giả định FAILED → POST mới với key MỚI
-Kết quả: external thực hiện hai lần
+Client POST → external already wrote data → response lost
+Client hits timeout → assumes FAILED → new POST with NEW key
+Result: external executes twice
 ```
 
-Đường an toàn:
+Safe path:
 
 ```text
 Client POST with Idempotency-Key=event-123
-External ghi thành công nhưng response mất
-Client timeout
-Client query status, hoặc retry Idempotency-Key=event-123
-External trả cùng kết quả/đã xử lý, KHÔNG tạo hiệu ứng thứ hai
+External writes cleanly yet response lost
+Client times out
+Client queries status, or retries Idempotency-Key=event-123
+External returns same result/already processed, DOES NOT create second effect
 ```
 
-**Idempotency key phải ổn định qua retries và restart.** Lưu key trong DB/outbox theo event ID hoặc operation ID đã thỏa thuận; không tạo UUID mới trên mỗi lần gọi lại HTTP.
+**Idempotency keys must stay stable across retries and restarts.** Persist the key in DB/outbox per agreed event ID or operation ID; never generate a new UUID on each HTTP retry.
 
-## 5. Xử lý idempotency với database và external service
+## 5. Handling Idempotency with Databases and External Services
 
-### 5.1 Atomic inbox trong database consumer
+### 5.1 Atomic Inbox in the Consumer Database
 
-Mô hình đơn giản:
+Simple model:
 
 ```sql
 CREATE TABLE processed_events (
@@ -239,23 +239,23 @@ CREATE TABLE fulfillment_jobs (
 );
 ```
 
-Consumer bắt đầu một transaction, cố insert `event_id` vào inbox, và nếu mới thì ghi `fulfillment_jobs` **cùng transaction**. Nếu event đã tồn tại với cùng `order_id`, coi là duplicate; **ACK sau khi xác nhận** DB đã xử lý. Nếu cùng `eventId` nhưng `orderId` khác, đó là **contract collision** cần báo lỗi/quarantine, không nên nuốt và ACK im lặng.
+The consumer starts a transaction, attempts to insert `event_id` into inbox, and if new writes `fulfillment_jobs` **in the same transaction**. If the event already exists with the same `order_id`, treat as duplicate; **ACK after verifying** the DB already handled it. If the same `eventId` has a different `orderId`, that is a **contract collision** requiring error reporting/quarantine, never silent swallowing and ACKing.
 
 ```mermaid
 flowchart TD
-    A["Nhận eventId"] --> B{"Insert inbox trong transaction"}
-    B -->|"Event mới"| C["Insert business row + outbox intent"]
+    A["Receive eventId"] --> B{"Insert inbox in transaction"}
+    B -->|"New event"| C["Insert business row + outbox intent"]
     C --> D["COMMIT"]
-    B -->|"Unique conflict"| E{"Dữ liệu trước đây khớp?"}
-    E -->|"Có"| F["Không tạo lại side effect"]
-    E -->|"Không"| G["Quarantine / điều tra contract"]
+    B -->|"Unique conflict"| E{"Prior data matches?"}
+    E -->|"Yes"| F["Do not recreate side effect"]
+    E -->|"No"| G["Quarantine / investigate contract"]
     D --> H["ACK RabbitMQ"]
     F --> H
 ```
 
-**Kiểm tra trước rồi insert mà không có unique constraint là không đủ.** Hai consumer có thể cùng nhìn thấy “chưa xử lý”, rồi cùng tạo side effect. Unique constraint/atomic UPSERT hoặc khóa transaction là hàng rào chịu race.
+**Check-then-insert without a unique constraint is insufficient.** Two consumers can both see "not processed" and both produce side effects. A unique constraint/atomic UPSERT or transaction lock is the race barrier.
 
-### 5.2 Inbox + outbox trong cùng DB transaction
+### 5.2 Inbox + Outbox in the Same DB Transaction
 
 ```sql
 CREATE TABLE inbound_events (
@@ -274,115 +274,115 @@ CREATE TABLE pending_external_actions (
 );
 ```
 
-Khi consumer nhận `order.created`, transaction:
+When the consumer receives `order.created`, the transaction:
 
-1. Insert `inbound_events(eventId, orderId)`; unique constraint loại duplicate.
-2. Insert `pending_external_actions(operationId=eventId, orderId, status=PENDING)`.
-3. **COMMIT** cả hai.
-4. **ACK RabbitMQ**.
+1. Inserts `inbound_events(eventId, orderId)`; unique constraint blocks duplicates.
+2. Inserts `pending_external_actions(operationId=eventId, orderId, status=PENDING)`.
+3. **COMMITS** both.
+4. **ACKs RabbitMQ**.
 
-Nếu crash giữa 1 và 2, transaction rollback cả hai; broker redeliver và consumer làm lại. Nếu crash sau 3 nhưng trước 4, broker redeliver; unique key cho biết đã nhận event, outbox intent vẫn còn; consumer ACK delivery mới mà không insert lần hai.
+If a crash occurs between 1 and 2, the transaction rolls back both; the broker redelivers and the consumer retries. If a crash occurs after 3 yet before 4, the broker redelivers; the unique key shows the event was accepted and the outbox intent exists; the consumer ACKs the new delivery without inserting twice.
 
-**Chỉ commit inbox mà không commit outbox là lỗi thiết kế** nếu external action bắt buộc phải xảy ra. Bài lab bên dưới giữ cả hai bảng trong **cùng transaction** để bảo đảm có việc bền vững sau ACK.
+**Committing only inbox without outbox is a design flaw** when the external action is mandatory. The lab below keeps both tables in the **same transaction** to guarantee durable work exists after ACK.
 
-### 5.3 External idempotency key và retention
+### 5.3 External Idempotency Key and Retention
 
-Một provider có hỗ trợ idempotency thường lưu **(key, request identity/payload, result)**. Khi gặp cùng key:
+A provider supporting idempotency typically stores **(key, request identity/payload, result)**. When seeing the same key:
 
-- Payload tương đương → trả kết quả cũ hoặc trạng thái đã xử lý, **không tạo side effect lần nữa**.
-- Payload khác → từ chối/conflict, không chọn ngẫu nhiên một bản.
-- Key hết hạn theo TTL → có thể **không còn** được chống trùng; client cần hiểu retention, reconciliation/ledger và thời hạn retry tương ứng.
-- API không hỗ trợ idempotency → cần tra cứu theo business operation ID, hoặc xây lớp adapter/ledger; **không thể** chỉ retry POST rồi tuyên bố exactly-once.
+- Equivalent payload → returns cached result or already-processed status, **without repeating side effects**.
+- Different payload → rejects/conflicts, rather than picking one copy arbitrarily.
+- Key expired past TTL → may **no longer** be deduplicated; clients must understand retention, reconciliation/ledgers, and matching retry windows.
+- API lacks idempotency support → query by business operation ID, or build an adapter/ledger layer; **never** just retry POST and claim exactly-once.
 
-Mỗi external action cần một **operation ID** đủ ổn định và có phạm vi. Nếu một event kích hoạt hai lệnh riêng (ví dụ tạo shipment và ghi notification), không nên dùng cùng một idempotency key không phân biệt operation; có thể chọn `eventId:shipment-create` và `eventId:notification-send` theo hợp đồng provider.
+Every external action needs a sufficiently stable, scoped **operation ID**. If one event triggers two distinct calls (e.g., create shipment and send notification), never reuse an undifferentiated idempotency key; pick `eventId:shipment-create` and `eventId:notification-send` per provider contract.
 
-### 5.4 External operation có thể không đảo ngược
+### 5.4 External Operations Can Be Irreversible
 
-Lệnh “trừ tiền”, “đặt hàng thật” hoặc “gửi email” không thể rollback chỉ vì DB transaction thất bại. Đối với workflow nhiều bước, dùng **saga / compensation**:
+Commands like "charge card," "place real order," or "send email" cannot roll back just because a DB transaction fails. For multi-step workflows, use **saga / compensation**:
 
-- Ghi tiến độ bền vững và operation ID của từng bước.
-- Thực hiện bước mới với idempotency/retry rõ ràng.
-- Nếu bước sau thất bại, có thể phát bước **bù trừ** (hoàn tiền, hủy giữ hàng) theo nghiệp vụ.
-- Compensation cũng có thể thất bại và cần retry/reconcile; nó không phải undo transaction nguyên tử.
+- Durably persist progress and each step's operation ID.
+- Execute new steps with explicit idempotency/retries.
+- If a later step fails, emit a **compensating** step (refund, release reservation) per business logic.
+- Compensation can also fail and require retries/reconciliation; it is not an atomic transaction undo.
 
-ACK RabbitMQ có thể diễn ra **sau khi lưu state saga/outbox**, không nhất thiết chờ toàn bộ saga hoàn tất. Nhưng trạng thái nghiệp vụ công khai phải phân biệt `PENDING`, `COMPLETED` và `FAILED/NEEDS_REVIEW`.
+RabbitMQ ACK can occur **after saving saga/outbox state**, without necessarily waiting for the entire saga to finish. However, public business status must distinguish `PENDING`, `COMPLETED`, and `FAILED/NEEDS_REVIEW`.
 
-## 6. Phân loại kết quả API và chính sách retry
+## 6. Classifying API Responses and Retry Policies
 
-| Kết quả external call | Có thể hiểu gì? | Hành động đề xuất |
+| External call result | What can be inferred? | Recommended action |
 |---|---|---|
-| `200/201` terminal success theo API | Provider xác nhận hoàn tất (phải đọc contract). | Lưu kết quả `DONE` bền vững; không gọi lại, kết thúc workflow. |
-| `202 Accepted` | Provider nhận/xếp việc, chưa chắc làm xong. | Lưu operation ID/`PENDING`, dùng status query hoặc callback. |
-| `400/422` invalid request | Lỗi contract có thể vĩnh viễn. | Dừng retry như cũ, `NEEDS_REVIEW`/quarantine, không coi là thành công. |
-| `401/403` | Cấu hình auth/permission sai hoặc token hết hạn. | Cảnh báo cấu hình, không tạo vòng retry nóng; sửa credential/quyền rồi retry có giới hạn nếu thích hợp. |
-| `404` | Tài nguyên đích không tìm thấy, semantics tùy API. | Kiểm tra URL/ID/version và hợp đồng; không mặc định retry vô hạn. |
-| `409` | Conflict; có thể key cũ với payload khác hoặc operation đang xử lý. | Đọc response và query status; đưa vào `NEEDS_REVIEW` nếu bất nhất. |
-| `408/429/5xx` | Có thể tạm thời hoặc kết quả chưa chắc chắn. | Backoff + jitter và `Retry-After` khi phù hợp; giữ idempotency key. |
-| Network timeout/reset | **Unknown outcome**: có thể đã ghi thành công ở provider. | Không suy “chưa làm”; query status/retry **cùng key**. |
+| `200/201` terminal success per API | Provider confirmed completion (read contract). | Durably save `DONE`; do not call again, finish workflow. |
+| `202 Accepted` | Provider accepted/queued work, not necessarily done. | Save operation ID/`PENDING`, poll status or await callback. |
+| `400/422` invalid request | Likely permanent contract error. | Stop retrying as-is, `NEEDS_REVIEW`/quarantine, never treat as success. |
+| `401/403` | Wrong auth/permissions config or expired token. | Alert config issue, avoid hot retry loops; fix credentials/permissions then bounded retry if appropriate. |
+| `404` | Target resource not found, semantics vary by API. | Check URL/ID/version and contract; never blindly retry forever. |
+| `409` | Conflict; possibly reused key with different payload or operation in progress. | Read response and query status; route to `NEEDS_REVIEW` on inconsistency. |
+| `408/429/5xx` | Possibly transient or uncertain outcome. | Backoff + jitter and `Retry-After` when appropriate; keep same idempotency key. |
+| Network timeout/reset | **Unknown outcome**: provider may have already committed. | Never assume "not done"; query status/retry **same key**. |
 
-### 6.1 Retry budget không chỉ là số lần
+### 6.1 Retry Budget Is More Than Attempt Count
 
-Một chính sách tốt cần có:
+A solid policy includes:
 
-- **Maximum attempts** hoặc maximum age theo yêu cầu nghiệp vụ.
-- **Exponential backoff với jitter**, tránh thundering herd.
-- **Circuit breaker/bulkhead** khi provider đang lỗi rộng.
-- **Deadline** cho việc xử lý và cảnh báo nếu outbox pending quá lâu.
-- **Idempotency key retention** của provider đủ dài so với retry window.
-- **Dead-letter/quarantine** cho lỗi vĩnh viễn và workflow `NEEDS_REVIEW` cho kết quả không xác định kéo dài.
-- **Observability**: event ID, operation ID, attempt count, last error (đã sanitize), next retry và provider status.
+- **Maximum attempts** or maximum age per business requirements.
+- **Exponential backoff with jitter**, avoiding thundering herds.
+- **Circuit breaker/bulkhead** when the provider suffers broad outages.
+- **Deadline** for processing and alerts when outbox items sit pending too long.
+- **Provider idempotency key retention** long enough to cover the retry window.
+- **Dead-letter/quarantine** for permanent failures and `NEEDS_REVIEW` workflows for prolonged unknown outcomes.
+- **Observability**: event ID, operation ID, attempt count, sanitized last error, next retry, and provider status.
 
-**Đừng ACK message chỉ vì đã thử HTTP ba lần** nếu chưa có kết quả cuối hoặc chưa có durable handoff. Trường hợp cần cách ly khỏi hàng đợi chính, có thể commit intent kèm trạng thái cần xử lý trong DB hoặc đưa vào retry/DLQ **mà phải kiểm tra độ bền của bước bàn giao**.
+**Never ACK a message simply because HTTP was tried three times** without a terminal outcome or durable handoff. If needing to clear it from the main queue, commit the intent with pending-review status in DB or move to retry/DLQ **after verifying handoff durability**.
 
-### 6.2 Chọn NACK và DLX cho từng loại lỗi
+### 6.2 Choosing NACK and DLX Per Error Class
 
-Trong manual ACK:
+In manual ACK:
 
 ```java
-channel.basicAck(tag, false);           // nghiệp vụ/điểm bàn giao đã hoàn tất
-channel.basicNack(tag, false, true);     // yêu cầu requeue: dễ hot-loop nếu lỗi vĩnh viễn
-channel.basicNack(tag, false, false);    // không requeue, DLX nếu cấu hình hợp lệ
-channel.basicReject(tag, false);        // từ chối một delivery, không requeue
+channel.basicAck(tag, false);           // business work / handoff completed
+channel.basicNack(tag, false, true);     // request requeue: easy hot-loop on permanent errors
+channel.basicNack(tag, false, false);    // no requeue, DLX if validly configured
+channel.basicReject(tag, false);        // reject one delivery, no requeue
 ```
 
-Nếu DB transaction lỗi trước commit, **không ACK**. Bạn có thể ngừng consumer có kiểm soát để broker requeue, hoặc chuyển vào một luồng retry có backoff/retention rõ ràng. Không dùng `basicNack(requeue=true)` ngay lập tức trong một vòng lặp nhanh khi database/downstream đang down.
+If the DB transaction fails before commit, **do not ACK**. You can stop the consumer cleanly so the broker requeues, or move to a retry flow with explicit backoff/retention. Never immediately fire `basicNack(requeue=true)` in a tight loop while the database/downstream is down.
 
-**Dead-letter không phải là một transaction end-to-end được bảo đảm ở mọi cấu hình.** Queue nguồn cần DLX/binding phù hợp, và việc dead-letter có thể chịu ràng buộc về độ tin cậy và queue type. Phải xác nhận message thực sự đến DLQ trước khi coi đó là bàn giao an toàn.
+**Dead-lettering is not a guaranteed end-to-end transaction in every setup.** The source queue needs a valid DLX/binding, and dead-lettering can depend on reliability features and queue types. Verify messages actually arrive in the DLQ before treating it as a safe handoff.
 
-### 6.3 Consumer delivery acknowledgement timeout
+### 6.3 Consumer Delivery Acknowledgement Timeout
 
-Giữ delivery Unacked trong lúc gọi API chậm nhiều phút có thể khiến broker đóng channel theo cơ chế consumer acknowledgement timeout (tùy RabbitMQ version/config). Khi đó message có thể redeliver trong lúc request HTTP cũ vẫn chạy, gia tăng tác dụng phụ trùng.
+Holding a delivery Unacked during a slow multi-minute API call can cause the broker to close the channel under consumer acknowledgement timeout (depending on RabbitMQ version/config). Then the message can redeliver while the old HTTP request is still running, increasing duplicate side effects.
 
-**Biện pháp chính** không phải tăng timeout vô hạn, mà là chọn **durable handoff** cho quy trình dài, chia thành bước bền vững, giới hạn prefetch/concurrency và dùng idempotency key; chỉ điều chỉnh timeout sau khi hiểu thời gian xử lý thực.
+**The primary fix** is not raising timeout infinitely, but choosing **durable handoff** for slow flows, splitting into durable steps, capping prefetch/concurrency, and using idempotency keys; adjust timeouts only after understanding real processing times.
 
-## 7. Câu hỏi quyết định: ACK trước, trong hay sau lời gọi HTTP?
+## 7. Decision Question: ACK Before, During, or After the HTTP Call?
 
-**Không có đáp án duy nhất cho mọi hệ thống.** Tuy nhiên có ba cách nhận diện quyết định sai:
+**There is no single answer for every system.** Yet there are three clear ways to spot bad decisions:
 
-1. **ACK trước khi gửi HTTP nhưng không lưu intent bền vững:** consumer crash làm mất việc bên ngoài → **sai** nếu công việc bắt buộc phải hoàn tất.
-2. **Giữ Unacked hàng giờ trong khi bên ngoài xử lý bất đồng bộ:** tăng timeout/backlog và duplicate; nếu provider chỉ trả `202`, chờ trên delivery có thể không đem lại xác nhận cuối → cần saga/outbox.
-3. **ACK khi HTTP timeout với giả định lỗi chắc chắn:** có thể provider đã commit; hoặc provider chưa thực hiện gì → message bị loại trong khi trạng thái chưa xác định.
+1. **ACK before sending HTTP without persisting a durable intent:** consumer crash loses the external job → **wrong** if the work must complete.
+2. **Hold Unacked for hours while external processes asynchronously:** causes timeouts/backlogs and duplicates; if the provider only returns `202`, holding the delivery brings no final confirmation → requires saga/outbox.
+3. **ACK on HTTP timeout assuming certain failure:** provider may have committed, or done nothing → message dropped while state is unknown.
 
-Một quy tắc thực hành:
+A practical rule:
 
-> **ACK tại thời điểm đã có bằng chứng bền vững rằng trách nhiệm của consumer đối với delivery này đã được hoàn thành hoặc bàn giao an toàn.** “Bàn giao an toàn” đòi nơi nhận có lưu trữ/retry/monitoring thực sự; “đã gửi request” không đủ.
+> **ACK at the point where durable evidence exists that the consumer's responsibility for this delivery is complete or safely handed off.** "Safely handed off" demands real durable storage/retry/monitoring at the receiver; "sent the request" is not enough.
 
-Hãy xem thêm **RPO, SLA, loại side effect, throughput, quyền kiểm soát API idempotency, và tính liên tục của outbox worker** trước khi quyết định kiến trúc.
+Also weigh **RPO, SLA, side-effect nature, throughput, control over API idempotency, and outbox worker availability** before choosing architecture.
 
-## 8. Lab tích hợp: RabbitMQ + H2 inbox/outbox + HTTP mock có idempotency
+## 8. Integration Lab: RabbitMQ + H2 Inbox/Outbox + Idempotent HTTP Mock
 
-Bài thực hành xây dựng **một pipeline giả lập gọi dịch vụ ngoài**. Consumer chỉ ACK sau khi đã commit một yêu cầu làm việc vào H2 local; dispatcher khác gọi API mock với **Idempotency-Key cố định**. API mock cũng có H2 riêng để ghi dấu tác dụng phụ và hỗ trợ thử **response bị mất sau khi server đã commit**.
+This lab builds a **simulated external-service call pipeline**. The consumer ACKs only after committing a work request into local H2; a separate dispatcher calls the mock API with a **fixed Idempotency-Key**. The mock API also has its own H2 database to record side effects and supports testing a **lost response after server commit**.
 
-Mục tiêu không phải tạo một bộ xử lý thanh toán thật, mà là **quan sát chính xác ranh giới ACK** và failure windows.
+The goal is not to build a real payment processor, but to **observe ACK boundaries** and failure windows accurately.
 
-### 8.1 Topology và trách nhiệm từng thành phần
+### 8.1 Topology and Component Responsibilities
 
 ```mermaid
 flowchart LR
-    P["Publisher Java"] -->|"default exchange / queue name"| Q[("lab.ack.external.inbox.q")]
+    P["Java Publisher"] -->|"default exchange / queue name"| Q[("lab.ack.external.inbox.q")]
     Q -->|"manual delivery"| C["Consumer"]
     C -->|"Transaction COMMIT"| DB[("Local H2\ninbound_events + external_outbox")]
-    C -.->|"ACK sau commit"| Q
+    C -.->|"ACK after commit"| Q
     DB -->|"PENDING"| W["Dispatcher"]
     W -->|"HTTP POST\nIdempotency-Key"| S["Mock external service"]
     S --> RDB[("Remote H2\napplied_actions")]
@@ -390,24 +390,24 @@ flowchart LR
     W -->|"DONE / RETRY / NEEDS_REVIEW"| DB
 ```
 
-Các mode của một class Java độc lập:
+Modes of a single standalone Java class:
 
-| Lệnh | Vai trò |
+| Command | Role |
 |---|---|
-| `setup` | Khai báo queue lab, DLX/DLQ, tạo schema local H2. |
-| `publish evt-api-001` | Publish một event có ID ổn định; dùng publisher confirms. |
-| `receive` | Nhận bằng `basic.get(autoAck=false)`, commit inbox + outbox rồi ACK. |
-| `receive-hold` | Giống `receive` nhưng chờ Enter **sau commit, trước ACK**; dùng để mô phỏng crash. |
-| `server` | Chạy HTTP mock ở `127.0.0.1:8765`; mỗi key được apply tối đa một lần trong remote H2. |
-| `server-drop-first` | Chạy mock như trên nhưng **lần đầu thực sự apply một operation**, server commit rồi đóng response. Client nhận lỗi/timeout nhưng remote effect đã được ghi. |
-| `dispatch` | Lấy một outbox action `PENDING` tới hạn, gửi POST với stable key; cập nhật DONE hoặc retry/review. |
-| `inspect` | Xem số inbox/outbox theo trạng thái và số message Ready trong queue. |
+| `setup` | Declare lab queue, DLX/DLQ, create local H2 schema. |
+| `publish evt-api-001` | Publish an event with stable ID; uses publisher confirms. |
+| `receive` | Fetch via `basic.get(autoAck=false)`, commit inbox + outbox then ACK. |
+| `receive-hold` | Same as `receive` yet waits for Enter **after commit, before ACK**; used to simulate crash. |
+| `server` | Run HTTP mock on `127.0.0.1:8765`; each key applied at most once in remote H2. |
+| `server-drop-first` | Run mock as above yet **first time applying a new operation**, server commits then drops response. Client sees error/timeout while remote effect was written. |
+| `dispatch` | Pick one due `PENDING` outbox action, send POST with stable key; mark DONE or schedule retry/review. |
+| `inspect` | View inbox/outbox counts by status and Ready messages in queue. |
 
-**Dữ liệu demo:** tất cả queue/exchange có tiền tố `lab.ack.external.`; file H2 được lưu **trong thư mục dự án local**. Không chạy trên broker production, không dùng thông tin cá nhân, không thanh toán/gọi nhà vận chuyển thật.
+**Demo data:** all queues/exchanges are prefixed `lab.ack.external.`; H2 files are saved **in the local project directory**. Never run on a production broker, never use PII, and never call real payment/shipping providers.
 
-### 8.2 Chuẩn bị Maven
+### 8.2 Maven Setup
 
-Cấu trúc:
+Structure:
 
 ```text
 rabbitmq-ack-external-lab/
@@ -415,7 +415,7 @@ rabbitmq-ack-external-lab/
 └── src/main/java/demo/ExternalAckLab.java
 ```
 
-`pom.xml` cho Java 17 và RabbitMQ Client 5.x:
+`pom.xml` for Java 17 and RabbitMQ Client 5.x:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -466,11 +466,11 @@ rabbitmq-ack-external-lab/
 </project>
 ```
 
-Dependency versions chỉ để minh họa API; dự án thực phải dùng phiên bản đã được quản lý, kiểm tra CVE/tương thích broker và tuân theo chính sách vận hành.
+Dependency versions only illustrate the API; real projects must use managed versions, verify CVEs/broker compatibility, and follow operational policies.
 
-### 8.3 Mã `ExternalAckLab.java` — phần cấu hình và database
+### 8.3 `ExternalAckLab.java` Code — Configuration and Database
 
-Trong **một file Java duy nhất**, đặt toàn bộ các phần mã từ mục 8.3 đến 8.6 vào class `ExternalAckLab` theo đúng thứ tự. Khối đầu tiên khai báo class và helper; các khối tiếp theo là **phần tiếp nối bên trong class**, không phải các file/class riêng.
+Inside **one single Java file**, place all code blocks from sections 8.3 through 8.6 into class `ExternalAckLab` in exact order. The first block declares the class and helpers; subsequent blocks are **continuations inside the class**, not separate files or classes.
 
 ```java
 package demo;
@@ -667,8 +667,8 @@ public final class ExternalAckLab {
         }
     }
 
-    // Một transaction bền vững ghi cả inbox lẫn outbox intent.
-    // true: event mới; false: đã commit event tương đương trước đó.
+    // One durable transaction recording both inbox and outbox intent.
+    // true: new event; false: equivalent event was already committed earlier.
     private static boolean acceptEvent(Event event)
             throws SQLException {
         try (java.sql.Connection db = localDb()) {
@@ -706,8 +706,8 @@ public final class ExternalAckLab {
                             "external_outbox", "operation_id",
                             opId(event.eventId()));
 
-                    // Bảo vệ bất biến: inbox và outbox phải tồn
-                    // tại đồng thời và có cùng orderId.
+                    // Invariant guard: inbox and outbox must exist
+                    // together and share the same orderId.
                     if (event.orderId().equals(previous)
                             && event.orderId().equals(outbox)) {
                         return false;
@@ -724,9 +724,9 @@ public final class ExternalAckLab {
     }
 ```
 
-### 8.4 Mã tiếp theo — RabbitMQ publish, consume và ACK
+### 8.4 Next Code — RabbitMQ Publish, Consume, and ACK
 
-**Tiếp nối bên trong cùng class** `ExternalAckLab` sau phương thức `acceptEvent` ở mục 8.3:
+**Continue inside the same class** `ExternalAckLab` right after `acceptEvent` in section 8.3:
 
 ```java
     private static void publish(Channel channel, String eventId)
@@ -773,8 +773,8 @@ public final class ExternalAckLab {
     private static void receive(Channel channel, boolean hold)
             throws Exception {
 
-        // basic.get cho lab: một delivery Unacked dễ quan sát.
-        // Production thường dùng basic.consume hoặc @RabbitListener.
+        // basic.get for lab: one predictable Unacked delivery to observe.
+        // Production normally uses basic.consume or @RabbitListener.
         GetResponse delivery = channel.basicGet(QUEUE, false);
         if (delivery == null) {
             System.out.println("No Ready message");
@@ -802,8 +802,8 @@ public final class ExternalAckLab {
                 System.in.read();
             }
 
-            // ACK SAU khi DB đã ghi bền vững cả inbox/outbox.
-            // Không gọi HTTP trực tiếp trong consumer này.
+            // ACK AFTER DB has durably saved both inbox/outbox.
+            // Do not call HTTP directly inside this consumer.
             channel.basicAck(tag, false);
             System.out.println("ACK sent after durable handoff");
 
@@ -815,9 +815,9 @@ public final class ExternalAckLab {
         } catch (SQLException e) {
             System.err.println(
                     "Local DB transaction failed: " + e.getMessage());
-            // Không ACK/NACK ngay để tránh hot retry khi DB lỗi.
-            // try-with-resources đóng channel cuối lần chạy;
-            // broker sẽ requeue delivery chưa được ACK.
+            // Do not ACK/NACK immediately to avoid hot retry on DB outage.
+            // try-with-resources closes channel at end of run;
+            // broker will requeue the unacked delivery.
         }
     }
 
@@ -882,8 +882,8 @@ public final class ExternalAckLab {
             return;
         }
 
-        // Demo backoff 2, 4, 8, 16 giây; production thêm jitter
-        // và Retry-After/deadline của từng external API.
+        // Demo backoff 2, 4, 8, 16 seconds; production adds jitter
+        // and each external API's Retry-After/deadline.
         long delaySeconds = 1L << nextAttempt;
         Timestamp nextAt = Timestamp.from(
                 Instant.now().plusSeconds(delaySeconds));
@@ -906,9 +906,9 @@ public final class ExternalAckLab {
     }
 ```
 
-**Vì sao consumer này ACK dù remote chưa nhận request?** `acceptEvent` commit **inbox và outbox trong cùng transaction**. Khi RabbitMQ nhận ACK và loại message khỏi queue, ý định gọi remote vẫn nằm trong database bền vững dưới trạng thái `PENDING`. Dispatcher chịu trách nhiệm tiếp theo; nếu nó down thì outbox backlog tăng và phải được giám sát, **không** được lặng lẽ coi là hoàn tất.
+**Why does this consumer ACK even though remote has not received the request?** `acceptEvent` commits **inbox and outbox in the same transaction**. Once RabbitMQ receives the ACK and removes the message from the queue, the intent to call remote sits in the durable database under `PENDING` status. The dispatcher owns the next step; if it goes down, the outbox backlog grows and must be monitored, **never** silently treated as finished.
 
-### 8.5 Mã tiếp theo — dispatcher gọi HTTP và phân loại kết quả
+### 8.5 Next Code — Dispatcher Calling HTTP and Classifying Outcomes
 
 ```java
     private static void dispatchOnce() throws Exception {
@@ -926,7 +926,7 @@ public final class ExternalAckLab {
                 .connectTimeout(Duration.ofSeconds(2))
                 .build();
 
-        // Không tạo key ngẫu nhiên trên mỗi retry.
+        // Never mint a random key on each retry.
         String requestJson = JSON.writeValueAsString(Map.of(
                 "operationId", action.operationId(),
                 "orderId", action.orderId()
@@ -951,8 +951,8 @@ public final class ExternalAckLab {
             int code = response.statusCode();
             System.out.println("HTTP status=" + code);
 
-            // HTTP mock trong bài chỉ trả 200 khi effect đã
-            // thật sự được apply hoặc đã được apply trước đó.
+            // HTTP mock here only returns 200 when the effect was
+            // genuinely applied or already applied previously.
             if (code == 200 || code == 201) {
                 markDone(action.operationId());
                 System.out.println(
@@ -963,23 +963,23 @@ public final class ExternalAckLab {
                 scheduleRetry(action, "HTTP " + code);
 
             } else {
-                // 202/409/4xx khác cần đọc API contract, status
-                // query/đối soát. Không giả định đã hoàn tất.
+                // 202/409/other 4xx require reading API contract, status
+                // query/reconciliation. Never assume completion.
                 markReview(action.operationId(), "HTTP " + code);
                 System.err.println(
                         "NEEDS_REVIEW (not confirmed terminal success)");
             }
 
         } catch (IOException e) {
-            // Timeout/reset sau khi gửi: UNKNOWN OUTCOME.
-            // KHÔNG đánh dấu DONE, cũng không dùng key mới.
+            // Timeout/reset after send: UNKNOWN OUTCOME.
+            // DO NOT mark DONE, and never use a new key.
             scheduleRetry(action,
                     "Unknown HTTP outcome: "
                     + e.getClass().getSimpleName());
 
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw e; // PENDING vẫn còn để lần chạy sau retry.
+            throw e; // PENDING stays for next run to retry.
         }
     }
 
@@ -1016,11 +1016,11 @@ public final class ExternalAckLab {
     }
 ```
 
-**Giới hạn trong demo:** dispatcher `dispatchOnce` chỉ lấy một hàng `PENDING` trên **một tiến trình duy nhất**. Nếu nhiều dispatcher cùng chạy, việc `SELECT` rồi POST không đủ để ngăn hai tiến trình chọn một hàng. Production nên **atomic claim/lease** bằng transaction, optimistic locking hoặc `FOR UPDATE SKIP LOCKED` theo DB; external idempotency vẫn cần thiết vì request có thể lặp khi lease hết hạn, commit kết quả thất bại hoặc network timeout.
+**Demo limitation:** `dispatchOnce` fetches one `PENDING` row in a **single process**. If multiple dispatchers run concurrently, `SELECT` followed by POST is insufficient to stop two processes from picking the same row. Production needs **atomic claim/lease** via transaction, optimistic locking, or DB-specific `FOR UPDATE SKIP LOCKED`; external idempotency remains necessary because requests can repeat on lease expiration, result-commit failures, or network timeouts.
 
-**Retry budget:** sau một số lỗi, code chuyển action sang `NEEDS_REVIEW` để người vận hành đối soát. **Không tự xóa action**, không tự cho rằng external chưa apply. Đối với hệ thống thật, hãy đặt lịch chạy dispatcher, thêm metrics và chọn chính sách retry theo SLA, provider status API, idempotency retention.
+**Retry budget:** after several errors, the code moves the action to `NEEDS_REVIEW` for operator reconciliation. **Never auto-delete actions** or assume the external side never applied them. In real systems, schedule the dispatcher, add metrics, and choose retry policies per SLA, provider status APIs, and idempotency retention.
 
-### 8.6 Mã tiếp theo — HTTP service giả lập, command-line và đóng class
+### 8.6 Next Code — Mock HTTP Service, Command-Line, and Closing Class
 
 ```java
     private static void writeJson(
@@ -1050,8 +1050,8 @@ public final class ExternalAckLab {
         }
     }
 
-    // true: operation mới được apply;
-    // false: operation có cùng key và payload đã apply trước đó.
+    // true: new operation applied;
+    // false: operation with same key and payload was already applied earlier.
     private static boolean applyRemote(
             String operationId, String orderId) throws SQLException {
 
@@ -1135,9 +1135,9 @@ public final class ExternalAckLab {
                         "[REMOTE] operation=" + operationId
                         + ", newlyApplied=" + newlyApplied);
 
-                // Mô phỏng: remote đã commit, nhưng response bị mất.
-                // Chỉ làm với action MỚI, lần retry dùng lại key sẽ
-                // trả 200 mà không ghi hiệu ứng lần hai.
+                // Simulation: remote committed, yet response was lost.
+                // Only done for a NEW action; retry using same key will
+                // return 200 without writing a second effect.
                 if (newlyApplied
                         && dropFirstApplied.compareAndSet(true, false)) {
                     System.err.println(
@@ -1261,18 +1261,18 @@ public final class ExternalAckLab {
             }
         }
     }
-} // Hết class ExternalAckLab.
+} // End of ExternalAckLab class.
 ```
 
-**Ý nghĩa của HTTP mock:** `applied_actions` ở **H2 remote riêng** mô phỏng tác dụng phụ của provider, không bị rollback bởi transaction inbox/outbox local. Nếu server đã ghi `applied_actions` rồi mất response, dispatcher vẫn không biết chắc thành công; lần retry **cùng `Idempotency-Key`** sẽ trả `200` mà **không tăng số hiệu ứng ở remote DB**.
+**Significance of the HTTP mock:** `applied_actions` in the **separate remote H2** simulates provider side effects that are not rolled back by the local inbox/outbox transaction. If the server wrote `applied_actions` and then lost the response, the dispatcher still cannot know for sure it succeeded; retrying **with the same `Idempotency-Key`** returns `200` without **incrementing the remote DB's effect count**.
 
-**Không dùng trực tiếp ví dụ server mock cho môi trường thật:** nó chỉ mở ở loopback, không có TLS/auth, không có request size limit đầy đủ, thiếu concurrency controls/robustness. Dùng nó để học cơ chế idempotency, không phải để thay thế một payment/shipping provider thực tế.
+**Never use the mock server example directly in real environments:** it binds only on loopback, lacks TLS/auth, lacks full request-size limits, and lacks concurrency controls/robustness. Use it to learn idempotency mechanics, not to replace a real payment/shipping provider.
 
-## 9. Chạy lab: ba tình huống ACK và external result
+## 9. Running the Lab: Three Scenarios of ACK and External Results
 
-### 9.1 Chuẩn bị tài khoản
+### 9.1 Preparing Credentials
 
-Code Java mặc định kết nối `127.0.0.1:5672`, vhost `/`, `guest/guest`. RabbitMQ thường hạn chế user `guest` ở loopback. Nếu dùng tài khoản lab riêng, đặt biến môi trường, không ghi mật khẩu vào code.
+The Java code connects by default to `127.0.0.1:5672`, vhost `/`, `guest/guest`. RabbitMQ normally restricts the `guest` user to loopback. If using a separate lab account, set environment variables and avoid hardcoding passwords in code.
 
 **Bash:**
 
@@ -1296,31 +1296,31 @@ $env:RABBITMQ_USER = "lab-admin"
 $env:RABBITMQ_PASS = Read-Host "RabbitMQ password"
 ```
 
-Chạy các lệnh Maven từ **thư mục dự án `rabbitmq-ack-external-lab`** chứa `pom.xml`. Đảm bảo không có tiến trình khác đang sử dụng queue lab và port 8765.
+Run Maven commands from the **`rabbitmq-ack-external-lab` project directory** containing `pom.xml`. Ensure no other process is using the lab queue or port 8765.
 
-### 9.2 Kịch bản A — ACK sau khi bàn giao bền vững
+### 9.2 Scenario A — ACK After Durable Handoff
 
-**Bước 1.** Khai báo queue và tạo schema:
+**Step 1.** Declare queue and create schemas:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args=setup
 ```
 
-**Bước 2.** Gửi một event có ID ổn định:
+**Step 2.** Send an event with a stable ID:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args="publish evt-api-001"
 ```
 
-Nếu queue trước đó trống và không có consumer khác, RabbitMQ hiển thị `Ready=1, Unacked=0, Total=1`.
+If the queue was empty with no other consumers, RabbitMQ shows `Ready=1, Unacked=0, Total=1`.
 
-**Bước 3.** Giao cho consumer nhưng **chưa ACK**:
+**Step 3.** Deliver to consumer yet **do not ACK yet**:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args=receive-hold
 ```
 
-Console in `LOCAL COMMIT done` rồi chờ Enter. **Đừng nhấn Enter ngay.** Ở thời điểm này:
+The console prints `LOCAL COMMIT done` and waits for Enter. **Do not press Enter yet.** At this moment:
 
 ```text
 RabbitMQ:
@@ -1333,24 +1333,24 @@ Local H2:
   external_outbox PENDING = 1
 
 Remote HTTP service:
-  Chưa được gọi; applied_actions chưa tăng
+  Not yet called; applied_actions has not increased
 ```
 
-**Bước 4.** Nhấn Enter ở consumer. Broker nhận ACK, queue về Total=0, **nhưng external outbox vẫn PENDING**. Đây là hành vi **đúng**, bởi đã bàn giao bền vững mà chưa hoàn tất external step.
+**Step 4.** Press Enter on the consumer. The broker receives ACK and the queue drops to Total=0, **while the external outbox remains PENDING**. This behavior is **correct**, because it was durably handed off without yet completing the external step.
 
-**Bước 5.** Ở terminal riêng, mở HTTP mock:
+**Step 5.** In a separate terminal, start the HTTP mock:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args=server
 ```
 
-Service chạy tại `http://127.0.0.1:8765`; để terminal này mở, Ctrl+C khi kết thúc bài. Trong terminal khác gọi dispatcher:
+The service listens on `http://127.0.0.1:8765`; keep this terminal open and Ctrl+C when finished. In another terminal run the dispatcher:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args=dispatch
 ```
 
-Nếu response `200`, dispatcher cập nhật local outbox `DONE`. Chạy:
+On a `200` response, the dispatcher updates the local outbox to `DONE`. Run:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args=inspect
@@ -1358,7 +1358,7 @@ mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args=inspec
 curl "http://127.0.0.1:8765/demo/applied-count"
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 Local inbox count=1
@@ -1367,68 +1367,68 @@ Remote: {"appliedCount":1}
 RabbitMQ: Ready=0, Unacked=0, Total=0
 ```
 
-**Không nên cố tình purge queue để được số Ready=0** nếu lab có event cũ. Khi chạy nhiều lần, so sánh mức tăng theo `eventId` thay vì yêu cầu tổng số global phải bằng 1.
+**Never purge the queue just to see Ready=0** if the lab has older events. Across multiple runs, compare increments by `eventId` rather than demanding global totals equal 1.
 
-### 9.3 Kịch bản B — Consumer chết sau commit nhưng trước ACK
+### 9.3 Scenario B — Consumer Dies After Commit but Before ACK
 
-Để chứng minh ACK không thể atomic với DB:
+To prove ACK cannot be atomic with DB:
 
-1. Gửi event mới `evt-api-002`.
-2. Chạy `receive-hold`; đợi log **`LOCAL COMMIT done`**.
-3. **Ctrl+C trước khi nhấn Enter**. Process bị dừng, channel/connection đóng khi broker phát hiện.
-4. Quan sát message có thể được requeue về Ready. Đồng thời H2 local đã có inbox/outbox cho `evt-api-002`.
-5. Chạy `receive`. Lần này `acceptEvent` gặp unique event ID và kiểm tra cả inbox + outbox, in **`New inbox/outbox? false`**, rồi ACK.
-6. Chạy `inspect`; số inbox/outbox không tăng thêm bởi redelivery.
-7. Gọi `dispatch` và quan sát external effect của event mới.
+1. Send a new event `evt-api-002`.
+2. Run `receive-hold`; wait for **`LOCAL COMMIT done`**.
+3. **Ctrl+C before pressing Enter**. Process stops, and channel/connection closes once the broker detects it.
+4. Observe the message can requeue back to Ready. Meanwhile local H2 already holds inbox/outbox for `evt-api-002`.
+5. Run `receive`. This time `acceptEvent` hits the unique event ID, checks both inbox + outbox, prints **`New inbox/outbox? false`**, and ACKs.
+6. Run `inspect`; inbox/outbox counts did not increase from redelivery.
+7. Run `dispatch` and observe the remote effect for the new event.
 
-**Diễn giải:** RabbitMQ thực hiện **at-least-once delivery** ở đây; consumer **idempotent** biến nhiều delivery của cùng một event thành **một intent bền vững**.
+**Interpretation:** RabbitMQ provides **at-least-once delivery** here; the **idempotent** consumer turns multiple deliveries of the same event into **one durable intent**.
 
-### 9.4 Kịch bản C — Remote đã thực hiện, nhưng response bị mất
+### 9.4 Scenario C — Remote Executed, Yet Response Lost
 
-Đây là thử nghiệm khác biệt so với chỉ mô phỏng DB commit–ACK.
+This experiment differs from simulating only DB commit–ACK.
 
-1. Không chạy mode `server` cùng lúc. Dừng server bình thường bằng Ctrl+C.
-2. Khởi động mock ở mode **`server-drop-first`**:
+1. Do not run `server` mode simultaneously. Stop the normal server with Ctrl+C.
+2. Start the mock in **`server-drop-first`** mode:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args=server-drop-first
 ```
 
-3. Publish event ID mới, ví dụ `evt-api-003`, rồi `receive`:
+3. Publish a new event ID, e.g. `evt-api-003`, then `receive`:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args="publish evt-api-003"
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args=receive
 ```
 
-4. Gọi dispatcher. HTTP mock **ghi `applied_actions` và commit**, rồi cố tình đóng response của operation **mới đầu tiên**:
+4. Run the dispatcher. The HTTP mock **writes `applied_actions` and commits**, then deliberately drops the response for the **first new** operation:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.ExternalAckLab -Dexec.args=dispatch
 ```
 
-5. Client thường nhận `IOException`/response error; outbox vẫn **PENDING** với `next_attempt_at` trong tương lai. Trên terminal remote sẽ có log:
+5. The client normally hits `IOException`/response error; the outbox stays **PENDING** with `next_attempt_at` in the future. On the remote terminal, logs show:
 
 ```text
 [REMOTE] operation=evt-api-003:external-action, newlyApplied=true
 [REMOTE] Dropped first response AFTER apply
 ```
 
-6. Kiểm tra remote:
+6. Check remote:
 
 ```bash
 curl "http://127.0.0.1:8765/demo/applied-count"
 ```
 
-Remote count đã tăng **1** cho event mới, mặc dù client không nhận được response thành công. Đợi qua backoff (lần đầu khoảng 2 giây) rồi chạy `dispatch` lần nữa với **cùng operation ID**.
+The remote count rose by **1** for the new event even though the client never got a success response. Wait past the backoff (first attempt ~2 seconds) and run `dispatch` again with the **same operation ID**.
 
-7. Mock đọc unique operation key đã có, in `newlyApplied=false` và trả `200`. Dispatcher đánh dấu local outbox `DONE`. Remote **không** tạo thêm action thứ hai cho event đó.
+7. The mock sees the existing unique operation key, prints `newlyApplied=false`, and returns `200`. The dispatcher marks local outbox `DONE`. Remote **did not** create a second action for that event.
 
-**Kết luận kịch bản C:** HTTP timeout/connection reset **không chứng minh provider chưa làm gì**. Retry giữ nguyên idempotency key và một ledger ở phía external giúp tránh thực thi side effect hai lần.
+**Conclusion for Scenario C:** HTTP timeout/connection reset **does not prove the provider did nothing**. Retrying with the same idempotency key and an external-side ledger prevents executing side effects twice.
 
-### 9.5 PowerShell chạy các mode
+### 9.5 Running Modes in PowerShell
 
-Trong PowerShell, nên quote tham số Maven:
+In PowerShell, quote Maven arguments:
 
 ```powershell
 mvn -q compile exec:java "-Dexec.mainClass=demo.ExternalAckLab" "-Dexec.args=setup"
@@ -1446,38 +1446,38 @@ mvn -q compile exec:java "-Dexec.mainClass=demo.ExternalAckLab" "-Dexec.args=ins
 curl.exe "http://127.0.0.1:8765/demo/applied-count"
 ```
 
-**Thời gian thử nghiệm:** các chế độ `server`/`server-drop-first` là **long-running**; chạy trong terminal riêng rồi Ctrl+C để dừng. Code dùng H2 file để lưu kết quả qua restart. Dữ liệu của những lần chạy trước còn trong DB nên số tổng có thể lớn hơn kỳ vọng; theo dõi event IDs mới, đừng xóa file database nếu còn cần điều tra.
+**Experiment lifecycle:** `server`/`server-drop-first` modes are **long-running**; run them in a separate terminal and Ctrl+C to stop. The code uses H2 files to persist state across restarts. Previous runs' data stays in the DB so totals may exceed expectations; track new event IDs rather than deleting database files needed for inspection.
 
-### 9.6 Bảng kết quả cần đối chiếu
+### 9.6 Result Reconciliation Table
 
-| Mốc | Ready | Unacked | Local outbox | External effect |
+| Milestone | Ready | Unacked | Local outbox | External effect |
 |---|---:|---:|---|---|
-| Publish event mới, chưa consume | +1 | Không đổi | Chưa có intent mới | Chưa có action mới |
-| Consumer đã commit inbox/outbox, chờ ACK | -1 | +1 | PENDING thêm 1 | Chưa gọi |
-| Sau ACK | 0 (trong queue riêng một event) | 0 | **PENDING** | Chưa gọi |
-| Remote xử lý thành công và nhận 200 | 0 | 0 | **DONE** | Đã ghi 1 action |
-| Remote commit nhưng response mất | 0 | 0 | **PENDING / retry** | Đã ghi 1 action |
-| Retry cùng idempotency key | 0 | 0 | **DONE** nếu 200 | **Vẫn chỉ 1 action** |
-| Consumer chết trước ACK, message redelivery | Có thể Ready trở lại | Tùy thời điểm | Inbox/outbox đã commit, không nhân đôi | Không cần nhân đôi |
+| Publish new event, not consumed | +1 | Unchanged | No new intent yet | No new action yet |
+| Consumer committed inbox/outbox, awaiting ACK | -1 | +1 | PENDING +1 | Not called yet |
+| After ACK | 0 (in isolated single-event queue) | 0 | **PENDING** | Not called yet |
+| Remote succeeded and received 200 | 0 | 0 | **DONE** | 1 action recorded |
+| Remote committed yet response lost | 0 | 0 | **PENDING / retry** | 1 action recorded |
+| Retry with same idempotency key | 0 | 0 | **DONE** if 200 | **Still only 1 action** |
+| Consumer died before ACK, message redelivered | May return to Ready | Depends on timing | Inbox/outbox already committed, not duplicated | No duplication needed |
 
-**Ghi nhớ:** RabbitMQ `Total=0` sau ACK chỉ thể hiện **consumer đã bàn giao trách nhiệm vào local outbox**. External effect có hoàn tất hay không phải xem **outbox status và remote ledger**, không suy từ queue depth.
+**Remember:** RabbitMQ `Total=0` after ACK only indicates **the consumer handed responsibility off to the local outbox**. Whether external effects finished must be checked via **outbox status and remote ledger**, never inferred from queue depth.
 
-## 10. Spring AMQP: ACK sau local transaction và workflow external
+## 10. Spring AMQP: ACK After Local Transaction and External Workflow
 
-Spring AMQP sử dụng `RabbitTemplate`, `@RabbitListener` và listener containers. Dù dùng framework, thứ tự commit và thời điểm ACK vẫn là quyết định nghiệp vụ.
+Spring AMQP uses `RabbitTemplate`, `@RabbitListener`, and listener containers. Even with a framework, commit order and ACK timing remain business decisions.
 
-### 10.1 Phân biệt ba ACK modes
+### 10.1 Distinguishing Three ACK Modes
 
-| Chế độ | Ai ACK? | Ý nghĩa thực tế |
+| Mode | Who ACKs? | Practical meaning |
 |---|---|---|
-| RabbitMQ Java Client `autoAck=true` | Broker coi delivery được xác nhận ngay khi giao, không chờ xử lý. | Nguy cơ mất tác vụ nếu consumer crash. |
-| Spring AMQP `AcknowledgeMode.AUTO` | Container thường ACK sau khi listener trả về thành công. | Khi listener xử lý đồng bộ, có thể kết hợp transaction/error handling. |
-| Spring AMQP `AcknowledgeMode.MANUAL` | Listener tự gọi `basicAck`/`basicNack` bằng channel và delivery tag. | Cho phép định nghĩa điểm ACK sau commit/handoff rõ ràng. |
-| Spring AMQP `AcknowledgeMode.NONE` | Chế độ không chờ manual acknowledgement. | Không phù hợp khi cần xử lý bền vững trước ACK. |
+| RabbitMQ Java Client `autoAck=true` | Broker marks delivery settled on send without waiting for processing. | Risk of losing tasks on consumer crash. |
+| Spring AMQP `AcknowledgeMode.AUTO` | Container normally ACKs after listener returns cleanly. | When listener processes synchronously, combines with transaction/error handling. |
+| Spring AMQP `AcknowledgeMode.MANUAL` | Listener explicitly calls `basicAck`/`basicNack` using channel and delivery tag. | Lets you define an explicit post-commit/handoff ACK point. |
+| Spring AMQP `AcknowledgeMode.NONE` | Mode that does not wait for manual acknowledgement. | Unsuitable when durable processing is needed before ACK. |
 
-**`AUTO` của Spring không tương đương `autoAck=true` của Java Client.** Spring AUTO thường còn giữ delivery Unacked trong thời gian listener làm việc và container ACK khi callback thành công; Java `autoAck=true` thì broker không chờ callback.
+**Spring's `AUTO` is not equivalent to Java Client's `autoAck=true`.** Spring AUTO normally keeps the delivery Unacked while the listener runs and the container ACKs on clean callback return; Java `autoAck=true` does not wait for the callback at all.
 
-### 10.2 Cấu hình listener factory MANUAL
+### 10.2 Configuring a MANUAL Listener Factory
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -1505,11 +1505,11 @@ public class DurableHandoffListenerConfig {
 }
 ```
 
-Prefetch=10 và 2 consumers chỉ là điểm bắt đầu cho lab; throughput/DB/API capacity thực tế quyết định sizing. Với 2 consumers, tổng Unacked có thể lớn hơn 10 theo semantics prefetch per-consumer của RabbitMQ.
+Prefetch=10 and 2 consumers are only starting values for the lab; actual throughput/DB/API capacity determines sizing. With 2 consumers, total Unacked can exceed 10 under RabbitMQ's per-consumer prefetch semantics.
 
-### 10.3 DB service: transaction chứa cả inbox và outbox
+### 10.3 DB Service: Transaction Containing Both Inbox and Outbox
 
-Ví dụ minh họa **Spring JDBC + PostgreSQL**. Bảng phải tồn tại với unique constraint cho `event_id`, `operation_id`. Thứ tự statement giúp duplicate không sinh thêm outbox; `ON CONFLICT` là cú pháp PostgreSQL, không phải SQL chuẩn cho mọi hệ.
+Illustrative **Spring JDBC + PostgreSQL** example. Tables must exist with unique constraints on `event_id` and `operation_id`. Statement ordering prevents duplicates from spawning extra outbox rows; `ON CONFLICT` is PostgreSQL syntax, not universal standard SQL.
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -1550,7 +1550,7 @@ public class InboundHandoffService {
                 throw new IllegalArgumentException(
                         "Duplicate ID conflict or outbox missing");
             }
-            return; // Đã accept trước đó; không insert lần hai.
+            return; // Previously accepted; do not insert twice.
         }
 
         jdbc.update("""
@@ -1559,15 +1559,15 @@ public class InboundHandoffService {
                 VALUES (?, ?, 'PENDING')
                 """, eventId + ":external-action", orderId);
 
-        // Spring transaction interceptor COMMIT khi method return
-        // về phía caller qua @Transactional proxy.
+        // Spring transaction interceptor COMMITS when method returns
+        // to the caller via @Transactional proxy.
     }
 }
 ```
 
-Khi `acceptOnce` được gọi qua **Spring-managed proxy** từ bean khác, `@Transactional` commit transaction trước khi lời gọi quay lại listener. Nếu insert outbox lỗi, transaction rollback cả inbound event marker; listener **không được ACK thành công**.
+When `acceptOnce` is invoked through a **Spring-managed proxy** from another bean, `@Transactional` commits the transaction before returning to the listener. If inserting the outbox fails, the transaction rolls back the inbound event marker as well; the listener **must not ACK as success**.
 
-### 10.4 Listener ACK sau khi service commit
+### 10.4 Listener ACKs After Service Commit
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -1617,33 +1617,33 @@ public class HandoffConsumer {
                 throw new IllegalArgumentException("Missing IDs");
             }
 
-            // Transaction local + outbox commit trước khi return.
+            // Local transaction + outbox commit before returning.
             business.acceptOnce(eventId, orderId);
             channel.basicAck(tag, false);
 
         } catch (JsonProcessingException
                 | IllegalArgumentException permanent) {
-            // Ví dụ: queue đã cấu hình DLX tới quarantine.
+            // Example: queue configured with DLX to quarantine.
             channel.basicReject(tag, false);
 
         } catch (DataAccessException temporaryDbFailure) {
-            // Không ACK. Để container/error strategy xử lý
-            // recovery có backoff; tránh requeue nóng.
-            // Không nuốt lỗi rồi để delivery Unacked mãi.
+            // Do not ACK. Let container/error strategy handle
+            // backoff recovery; avoid hot requeue.
+            // Do not swallow error leaving delivery Unacked forever.
             throw temporaryDbFailure;
         }
     }
 }
 ```
 
-**Cần cấu hình Spring error handling đầy đủ:** với `MANUAL`, code ném exception trước ACK mà không có chính sách rõ có thể khiến delivery không được giải quyết như kỳ vọng; phải xác định listener container sẽ reject/requeue/đóng channel ra sao, và áp dụng retry advice, backoff, DLX hoặc một luồng dừng consumer có kiểm soát. Đoạn trên chỉ minh họa **vị trí ACK sau local transaction**, không phải cấu hình retry production hoàn chỉnh.
+**Full Spring error handling must be configured:** with `MANUAL`, throwing an exception before ACK without a clear policy can leave deliveries unsettled in unexpected ways; define how the listener container will reject/requeue/close the channel, and apply retry advice, backoff, DLX, or a controlled consumer stop flow. The snippet above only illustrates **ACK placement after local transaction**, not a complete production retry setup.
 
-### 10.5 Dispatcher trong Spring
+### 10.5 Dispatcher in Spring
 
-Một service khác (có thể chạy trong process khác) đọc outbox `PENDING`, **claim** action atomically, gọi `WebClient`/`RestClient`/`HttpClient` với idempotency key ổn định, rồi ghi DONE hoặc lịch retry.
+Another service (possibly in a separate process) reads `PENDING` outbox rows, **claims** an action atomically, calls `WebClient`/`RestClient`/`HttpClient` with a stable idempotency key, and records DONE or a retry schedule.
 
 ```java
-// Pseudocode minh họa; không phải class đầy đủ:
+// Illustrative pseudocode; not a complete class:
 var job = outbox.claimOneDueAction(); // transaction/lease!
 var key = job.operationId();
 
@@ -1661,67 +1661,67 @@ try {
 }
 ```
 
-**Dispatcher không ACK RabbitMQ một lần nữa.** RabbitMQ delivery đã ACK khi transaction inbox/outbox commit. External effect sống trong lifecycle của **outbox action**. Khi external provider chưa chắc chắn đã commit, dùng status query hoặc retry cùng key; không mark DONE chỉ vì đã **gửi** request.
+**The dispatcher does not ACK RabbitMQ again.** The RabbitMQ delivery was ACKed when the inbox/outbox transaction committed. External effects live inside the **outbox action** lifecycle. When uncertain whether the external provider committed, use status queries or retry with the same key; never mark DONE simply because a request was **sent**.
 
-### 10.6 Vì sao `@Transactional` + RabbitMQ ACK không tự nguyên tử?
+### 10.6 Why Are `@Transactional` + RabbitMQ ACK Not Automatically Atomic?
 
-Một Spring `@Transactional` quản lý **transaction database** được cấu hình. `channel.basicAck` là một thao tác AMQP độc lập; không có distributed XA transaction mặc định giữa DB và broker. Kể cả dùng `channelTransacted=true` của RabbitTemplate/container hoặc transaction synchronization, vẫn phải đọc semantics cụ thể: **điểm commit DB và điểm commit AMQP có thể hỏng ở hai thời điểm khác nhau**.
+A Spring `@Transactional` manages the configured **database transaction**. `channel.basicAck` is an independent AMQP operation; there is no default distributed XA transaction between DB and broker. Even when using `channelTransacted=true` on RabbitTemplate/containers or transaction synchronization, check exact semantics: **DB commit and AMQP commit can still fail at two different points in time**.
 
-**Giải pháp thiết kế:** giữ consumer idempotent và commit inbox/outbox bền vững, rồi ACK sau khi DB transaction thành công. Chấp nhận redelivery khi ACK thất lạc và xử lý duplicate theo event ID. Không viết tài liệu “Spring tự đảm bảo exactly-once” chỉ vì có annotation `@Transactional`.
+**Design solution:** keep the consumer idempotent, durably commit inbox/outbox, and ACK after DB transaction success. Accept redelivery when ACKs are lost and deduplicate by event ID. Never document "Spring automatically guarantees exactly-once" just because `@Transactional` is present.
 
-## 11. Giám sát theo hai backlog: queue và outbox
+## 11. Monitoring Across Two Backlogs: Queue and Outbox
 
-### 11.1 Chỉ số RabbitMQ
+### 11.1 RabbitMQ Metrics
 
-Trong Management UI → **Queues and Streams** → queue:
+In Management UI → **Queues and Streams** → queue:
 
-- `Ready`: còn chờ giao.
-- `Unacked`: consumer đã nhận nhưng chưa ACK.
-- `Total`: hiện còn trong queue tại thời điểm đo.
-- `Publish, Deliver/Get, Ack, Redeliver rates`: luồng hoạt động, không chỉ snapshot.
-- `Consumers`, prefetch và channel lifecycle: năng lực tiêu thụ, khả năng retry.
-- `DLQ depth`: message bị reject/TTL/delivery limit và đã được route vào queue cách ly.
+- `Ready`: waiting for delivery.
+- `Unacked`: delivered to consumer, not yet ACKed.
+- `Total`: remaining in queue at measurement time.
+- `Publish, Deliver/Get, Ack, Redeliver rates`: throughput flow, not just snapshots.
+- `Consumers`, prefetch, and channel lifecycle: consumption capacity and retry behavior.
+- `DLQ depth`: messages rejected/TTL-expired/delivery-limited and routed into quarantine queues.
 
-Quan sát CLI:
+CLI observation:
 
 ```bash
 rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged messages consumers
 ```
 
-Trong Docker container `rabbitmq-lab`:
+Inside Docker container `rabbitmq-lab`:
 
 ```bash
 docker exec rabbitmq-lab rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged messages consumers
 ```
 
-Với Management HTTP API, vhost `/` encode thành `%2F`:
+With Management HTTP API, URL-encode vhost `/` as `%2F`:
 
 ```bash
 curl --user lab-admin \
   "http://127.0.0.1:15672/api/queues/%2F/lab.ack.external.inbox.q"
 ```
 
-JSON chứa `messages_ready`, `messages_unacknowledged`, `messages` và `consumers`. Các số liệu có chu kỳ cập nhật và biến động cùng producer/consumer; không dùng một lần chụp duy nhất để kết luận về hiệu quả ACK.
+The JSON includes `messages_ready`, `messages_unacknowledged`, `messages`, and `consumers`. Numbers update periodically and fluctuate with producers/consumers; never draw conclusions about ACK health from a single snapshot.
 
-### 11.2 Chỉ số outbox và external API
+### 11.2 Outbox and External API Metrics
 
-Cách B yêu cầu một bộ metric **ngoài RabbitMQ**:
+Approach B requires a set of metrics **outside RabbitMQ**:
 
-| Metric | Lý do quan trọng |
+| Metric | Why it matters |
 |---|---|
-| `outbox_pending_total` | Số operation đã được ACK ở RabbitMQ nhưng **chưa hoàn tất bên ngoài**. |
-| `outbox_oldest_pending_age_seconds` | Nguy cơ vi phạm SLA khi dispatcher/service ngoài chậm. |
-| `outbox_done_total` | Số operation được provider xác nhận theo contract. |
-| `outbox_needs_review_total` | Việc cần đối soát thủ công, không được lặng lẽ bỏ qua. |
-| `external_attempt_total{result=...}` | Tỷ lệ thành công, `429`, `5xx`, timeouts/unknown. |
-| `external_latency_seconds` | Cơ sở điều chỉnh timeout, concurrency và backoff. |
-| `remote_duplicate_key_total` | Theo dõi các retry mà provider trả kết quả idempotent. |
-| `consumer_redelivery_rate` | Tần suất giao lại do crash/ACK thất lạc. |
-| `inbox_duplicate_total` | Số lần nhận cùng event ID, có thể từ publisher retry hoặc redelivery. |
+| `outbox_pending_total` | Operations ACKed at RabbitMQ yet **not yet completed externally**. |
+| `outbox_oldest_pending_age_seconds` | Risk of SLA breach when dispatcher/external service slows down. |
+| `outbox_done_total` | Operations confirmed by provider per contract. |
+| `outbox_needs_review_total` | Items needing manual reconciliation, never silently ignored. |
+| `external_attempt_total{result=...}` | Success rates, `429`, `5xx`, timeouts/unknowns. |
+| `external_latency_seconds` | Basis for tuning timeouts, concurrency, and backoff. |
+| `remote_duplicate_key_total` | Tracks retries where the provider returned an idempotent result. |
+| `consumer_redelivery_rate` | Frequency of redeliveries from crashes/lost ACKs. |
+| `inbox_duplicate_total` | Duplicate receipts of same event ID, from publisher retries or redeliveries. |
 
-Ví dụ khi hệ thống gặp sự cố:
+Example during an outage:
 
 ```text
 RabbitMQ:
@@ -1729,14 +1729,14 @@ RabbitMQ:
 Local outbox:
   PENDING=2000, oldest pending age=45 minutes
 External API:
-  5xx tăng, 429 tăng
+  5xx rising, 429 rising
 ```
 
-**Không** kết luận hệ thống “đã xử lý hết” vì RabbitMQ trống. Thực tế 2.000 tác vụ đã được bàn giao bền vững nhưng **chưa thực hiện xong**.
+**Do not** conclude the system "finished processing everything" because RabbitMQ is empty. In reality, 2,000 tasks were durably handed off yet **remain incomplete**.
 
-### 11.3 Log và truy vết
+### 11.3 Logs and Tracing
 
-Mỗi luồng nên liên kết được:
+Every flow should be traceable end-to-end:
 
 ```text
 eventId → RabbitMQ messageId
@@ -1747,206 +1747,203 @@ eventId → RabbitMQ messageId
        → DONE / NEEDS_REVIEW
 ```
 
-Không đưa mật khẩu, authorization header, số thẻ, PII hoặc nội dung nhạy cảm vào log, routing key hay metric labels cardinality cao. Quy định retention cho outbox/inbox và DLQ theo nghiệp vụ, kiểm soát quyền đọc dữ liệu ở các nơi này.
+Never put passwords, authorization headers, card numbers, PII, or sensitive payloads in logs, routing keys, or high-cardinality metric labels. Define retention for outbox/inbox and DLQ per business policy and restrict read permissions on them.
 
-## 12. Tương tác với retry queue, dead-letter, quorum queue và tải hệ thống
+## 12. Interaction with Retry Queues, Dead-Lettering, Quorum Queues, and System Load
 
-### 12.1 ACK/NACK ảnh hưởng đến các tầng khác nhau
+### 12.1 How ACK/NACK Affects Different Layers
 
-- **Consumer ACK:** xác nhận delivery của **queue nguồn**. Không đồng nghĩa external action đã được thực hiện nếu dùng outbox.
-- **Consumer NACK requeue=true:** yêu cầu broker giao lại từ queue nguồn; có thể gây vòng requeue nóng.
-- **Consumer NACK/reject requeue=false:** có thể dead-letter qua DLX đã cấu hình; không tự bảo đảm DLQ còn dữ liệu nếu route/chuyển tiếp lỗi.
-- **Retry queue với TTL/DLX:** có thể đưa message vào một queue delay rồi định tuyến về nguồn; phải bảo vệ khỏi loop vô hạn và theo dõi số lần thử.
-- **Outbox retry:** độc lập với RabbitMQ queue nguồn; dispatcher retry HTTP theo `next_attempt_at` và operation ID đã lưu.
-- **Quorum queue:** thêm replication, delivery-limit và các đặc tính tin cậy theo version; **không** biến HTTP+DB+ACK thành distributed transaction.
+- **Consumer ACK:** confirms delivery from the **source queue**. Does not mean external action ran when using an outbox.
+- **Consumer NACK requeue=true:** asks the broker to redeliver from the source queue; can trigger hot requeue loops.
+- **Consumer NACK/reject requeue=false:** can dead-letter through a configured DLX; does not guarantee DLQ persistence if routing/forwarding fails.
+- **Retry queue with TTL/DLX:** can route messages into a delay queue and back to source; must protect against infinite loops and track attempt counts.
+- **Outbox retry:** independent of the source RabbitMQ queue; dispatcher retries HTTP by `next_attempt_at` and persisted operation ID.
+- **Quorum queue:** adds replication, delivery-limit, and version-specific reliability features; **does not** turn HTTP+DB+ACK into a distributed transaction.
 
-### 12.2 Quorum không thay thế idempotency
+### 12.2 Quorum Does Not Replace Idempotency
 
-Ngay cả với quorum queue và publisher confirms, ACK có thể không đến broker do network fault sau khi database/external provider đã commit. Message có thể redeliver. **Idempotency ở consumer và provider** vẫn là điều kiện bắt buộc nếu side effect không được lặp.
+Even with quorum queues and publisher confirms, ACKs can fail to reach the broker due to network faults after databases/external providers committed. Messages can redeliver. **Idempotency at both consumer and provider** remains mandatory if side effects must not repeat.
 
-### 12.3 Prefetch và external API latency
+### 12.3 Prefetch and External API Latency
 
-Giữ external call đồng bộ trước ACK với API chậm có thể dẫn đến:
+Keeping synchronous external calls before ACK with slow APIs can cause:
 
-- Unacked tăng sát mức prefetch.
-- Nhiều connection HTTP chờ, memory/thread pool bị giữ.
-- Delivery acknowledgement timeout hoặc crash gây hàng loạt redelivery.
-- Khi provider phục hồi, nhiều retry đồng thời gây quá tải.
+- Unacked rising close to prefetch limits.
+- Many HTTP connections waiting, tying up memory/thread pools.
+- Delivery acknowledgement timeouts or crashes causing massive redelivery bursts.
+- When the provider recovers, concurrent retries causing overload.
 
-Cách B (outbox) giảm thời gian giữ RabbitMQ Unacked nhưng phải giới hạn **dispatcher concurrency**, có rate limit/backoff riêng cho provider. Không đẩy toàn bộ backlog ra external API trong một đợt mà không có capacity plan.
+Approach B (outbox) reduces how long RabbitMQ messages stay Unacked, yet requires bounding **dispatcher concurrency**, with dedicated rate limits/backoff toward the provider. Never flush an entire backlog onto an external API at once without capacity planning.
 
-## 13. Troubleshooting: ACK và external API
+## 13. Troubleshooting: ACK and External APIs
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/khắc phục |
+| Symptom | Possible cause | Check/remediation |
 |---|---|---|
-| Queue trống nhưng khách hàng chưa thấy kết quả | Consumer đã ACK sau outbox commit; dispatcher chưa hoàn tất. | Xem `outbox PENDING`, oldest age, external errors, retry schedule. |
-| Ready=0, Unacked cao kéo dài | Chờ HTTP đồng bộ, DB lock/slow, thiếu ACK, prefetch cao. | Đo handler latency, thread dump, timeout và ack rate. |
-| DB đã commit nhưng message được giao lại | Broker chưa nhận ACK trước channel/connection close. | Kiểm tra `eventId` inbox, không làm side effect hai lần, ACK delivery mới. |
-| External provider đã thực thi hai lần | Retry dùng **idempotency key mới**, provider không hỗ trợ dedupe hoặc key hết hạn. | Ổn định key, status query, provider retention, reconciliation. |
-| External trả timeout nhưng sau đó thấy effect đã tạo | Response bị mất sau commit. | Coi là unknown outcome; retry same key hoặc query status, không tự tạo operation mới. |
-| Outbox có cùng event thành hai hàng | Không có unique constraint/transaction hoặc operation key được tạo lại. | Atomic inbox/outbox, operation ID ổn định và unique key. |
-| Hai dispatcher cùng gửi một operation | `SELECT` rồi POST không có claim/lock. | Atomic claim/lease và external idempotency; retry khi lease hết hạn. |
-| HTTP `202` nhưng outbox đã DONE | Nhầm “accepted” với “completed”. | Phân tích API contract; lưu `PENDING_EXTERNAL` và poll/callback. |
-| Lỗi `409` lặp lại | Cùng idempotency key nhưng payload khác, hoặc API semantics riêng. | Dừng retry mù, ghi `NEEDS_REVIEW`, đối soát payload/operation. |
-| Consumer bị đóng channel sau ACK | ACK sai delivery tag/channel, ACK hai lần, protocol exception. | `multiple=false`, đúng channel, kiểm tra `406 PRECONDITION_FAILED` logs. |
-| NACK requeue liên tục | DB/API down hoặc message poison. | Retry có backoff, hạn mức và DLQ/quarantine. |
-| DLQ trống dù đã reject | Thiếu DLX/binding, queue type/transfer errors. | Xác minh topology, chính sách DLX và broker logs/metrics. |
-| “Đã nhận confirm ACK” nhưng consumer chưa xử lý | Nhầm publisher confirm với consumer acknowledgement. | Theo dõi publish confirms/returns riêng với consumer ACK và business state. |
-| H2 file bị khóa giữa hai process | Cùng database file bị truy cập theo chế độ embedded từ hai JVM. | Lab tách local H2 cho consumer/dispatcher tuần tự và remote H2 cho server; không mở remote file trực tiếp từ dispatcher. Production dùng DB server chung. |
-| Cleanup làm mất bằng chứng sự cố | Purge queue hoặc xóa outbox/remote ledger khi vẫn đang điều tra. | Giữ retention và audit; chỉ dọn dữ liệu lab thuộc quyền sở hữu sau khi đã ghi nhận kết quả. |
+| Queue empty yet customer sees no result | Consumer ACKed after outbox commit; dispatcher not finished yet. | Check `outbox PENDING`, oldest age, external errors, retry schedule. |
+| Ready=0, Unacked stays high | Waiting on synchronous HTTP, DB locks/slowness, missing ACK, high prefetch. | Measure handler latency, thread dumps, timeouts, and ack rates. |
+| DB committed yet message redelivered | Broker never received ACK before channel/connection close. | Check `eventId` inbox, avoid duplicating side effects, ACK new delivery. |
+| External provider executed twice | Retry minted a **new idempotency key**, provider lacks dedupe, or key expired. | Stabilize key, status query, provider retention, reconciliation. |
+| External timed out yet effect later found created | Response was lost after commit. | Treat as unknown outcome; retry same key or query status, never mint new operation. |
+| Outbox has two rows for same event | Missing unique constraint/transaction or operation key regenerated. | Atomic inbox/outbox, stable operation ID, and unique key. |
+| Two dispatchers both sent same operation | `SELECT` then POST without claim/lock. | Atomic claim/lease and external idempotency; retry on lease expiry. |
+| HTTP `202` yet outbox marked DONE | Confusing "accepted" with "completed." | Review API contract; store `PENDING_EXTERNAL` and poll/callback. |
+| Repeated `409` errors | Same idempotency key with different payload, or API-specific semantics. | Stop blind retries, mark `NEEDS_REVIEW`, reconcile payload/operation. |
+| Consumer channel closed after ACK | ACK wrong delivery tag/channel, double-ACK, protocol exception. | `multiple=false`, right channel, check `406 PRECONDITION_FAILED` logs. |
+| Repeated NACK requeue | DB/API down or poison message. | Backoff retry, attempt cap, and DLQ/quarantine. |
+| DLQ empty despite reject | Missing DLX/binding, queue type/transfer failures. | Verify topology, DLX policy, and broker logs/metrics. |
+| "Received confirm ACK" yet consumer didn't process | Confusing publisher confirm with consumer acknowledgement. | Track publish confirms/returns separately from consumer ACK and business state. |
+| H2 file locked between two processes | Same database file accessed in embedded mode from two JVMs. | Lab isolates local H2 for sequential consumer/dispatcher and remote H2 for server; never open remote file directly from dispatcher. Production uses shared DB server. |
+| Cleanup destroys incident evidence | Purging queue or wiping outbox/remote ledger mid-investigation. | Keep retention and audit; only clean owned lab data after recording results. |
 
-## 14. Checklist thiết kế trước khi triển khai
+## 14. Pre-Implementation Design Checklist
 
-| Câu hỏi | Cần có câu trả lời rõ |
+| Question | Requires a clear answer |
 |---|---|
-| Điều kiện “hoàn thành” là gì? | DB commit? Provider terminal success? Hay durable handoff? |
-| Ai sở hữu transaction? | Database nào, schema nào, unique constraint nào? |
-| Ai sở hữu queue và topology? | Vhost, exchange, binding, queue, DLX, type, policy, quyền. |
-| ACK mode là gì? | Java manual/auto hay Spring `AUTO`/`MANUAL`? |
-| ACK xảy ra ở đâu? | Sau commit của proxy transaction? Sau terminal API result? |
-| Mất ACK sau commit thì sao? | Redelivery có dedupe eventId/operationId? |
-| HTTP timeout thì sao? | Unknown outcome, status query/retry same key? |
-| Provider có idempotency không? | Key scope, retention, payload conflict và status query. |
-| HTTP `202` nghĩa gì? | Có operation ID, callback/poll và timeout cho workflow chưa? |
-| Nếu provider không hoạt động 24 giờ? | Retry budget, outbox retention, alert và SLO? |
-| Nếu consumer/dispatcher chạy nhiều bản sao? | Atomic claim/locking, prefetch, concurrency, uniqueness? |
-| Nếu event dữ liệu sai? | Reject/DLX, quarantine, alert, không hot-loop? |
-| Nếu gửi trùng từ producer? | Event ID ổn định và consumer dedupe? |
-| Nếu business effect là payment/email? | Idempotency/compensation và đối soát downstream? |
-| Nếu queue trống nhưng outbox pending? | Monitoring cả queue và outbox đã có chưa? |
-| Nếu cluster/quorum gặp lỗi? | Recovery, RTO, retention, data safety và replay? |
-| Bảo mật thế nào? | TLS, secret manager, least privilege, log redaction và PII. |
+| What is the "completion" condition? | DB commit? Provider terminal success? Or durable handoff? |
+| Who owns the transaction? | Which database, which schema, which unique constraint? |
+| Who owns queues and topology? | Vhost, exchange, binding, queue, DLX, type, policy, permissions. |
+| What is the ACK mode? | Java manual/auto or Spring `AUTO`/`MANUAL`? |
+| Where does ACK occur? | After proxy transaction commit? After terminal API result? |
+| What if ACK is lost after commit? | Does redelivery dedupe by eventId/operationId? |
+| What if HTTP times out? | Unknown outcome, status query/retry same key? |
+| Does provider support idempotency? | Key scope, retention, payload conflict, and status query. |
+| What does HTTP `202` mean? | Have operation ID, callback/poll, and workflow timeout? |
+| What if provider is down 24 hours? | Retry budget, outbox retention, alerts, and SLO? |
+| What if consumer/dispatcher runs multiple replicas? | Atomic claim/locking, prefetch, concurrency, uniqueness? |
+| What if event data is malformed? | Reject/DLX, quarantine, alerts, no hot loops? |
+| What if producer sends duplicates? | Stable event ID and consumer dedupe? |
+| What if business effect is payment/email? | Idempotency/compensation and downstream reconciliation? |
+| What if queue is empty yet outbox is pending? | Monitoring on both queue and outbox in place? |
+| What if cluster/quorum fails? | Recovery, RTO, retention, data safety, and replay? |
+| How is security handled? | TLS, secret manager, least privilege, log redaction, and PII. |
 
-**Điều kiện nghiệm thu kỹ thuật** của bài: giải thích được vì sao **ACK sau commit local outbox** có thể an toàn ngay cả khi external chưa xong, chỉ khi intent đã bền vững và có dispatcher/recovery; đồng thời chứng minh external response bị mất không được giải thích sai là “chắc chắn thất bại”.
+**Technical acceptance criterion** for this lesson: explain why **ACK after local outbox commit** can be safe even while external work is incomplete—only when the intent is durable with dispatcher/recovery—and prove why a lost external response must never be misinterpreted as "guaranteed failure."
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài tập A — Chọn điểm ACK
+### Exercise A — Choosing the ACK Point
 
-Cho bốn tác vụ:
+Given four tasks:
 
-1. Cập nhật một bảng local DB khi nhận `customer.updated`.
-2. Trừ tiền qua API có idempotency key và `GET /payments/{id}`.
-3. Tạo shipment qua API có thể trả `202 Accepted`.
-4. Nhận event, ghi outbox `shipment-create-requested` và ACK trước khi worker chạy.
+1. Update a local DB table on receiving `customer.updated`.
+2. Charge funds via an API with idempotency key and `GET /payments/{id}`.
+3. Create a shipment via an API that may return `202 Accepted`.
+4. Receive an event, write outbox `shipment-create-requested`, and ACK before the worker runs.
 
-Với từng tác vụ, vẽ timeline gồm nhận message, lưu bền vững, gọi API, ACK, và thời điểm trạng thái nghiệp vụ `DONE`. Nêu failure window và dedupe policy.
+For each task, draw a timeline showing message receipt, durable save, API call, ACK, and when business state becomes `DONE`. Identify failure windows and dedupe policies.
 
-**Gợi ý:** (1) ACK sau DB commit; (2) ACK sau khi có terminal success hoặc durable state workflow; (3) chưa coi 202 là completed; (4) ACK sau khi inbox/outbox commit, workflow vẫn PENDING đến khi provider xác nhận.
+**Hint:** (1) ACK after DB commit; (2) ACK after terminal success or durable workflow state; (3) do not treat 202 as completed; (4) ACK after inbox/outbox commit, workflow stays PENDING until provider confirms.
 
-### Bài tập B — Crash sau DB commit, trước ACK
+### Exercise B — Crash After DB Commit, Before ACK
 
-Dùng `receive-hold`:
+Using `receive-hold`:
 
 1. Publish `evt-homework-001`.
-2. Đợi `LOCAL COMMIT done`, kiểm tra outbox PENDING.
-3. Ctrl+C trước Enter.
-4. Xem message redeliver rồi chạy `receive`.
-5. Chứng minh chỉ có **một inbox row và một outbox row** cho event này.
+2. Wait for `LOCAL COMMIT done`, verify outbox PENDING.
+3. Ctrl+C before Enter.
+4. Watch message redeliver and run `receive`.
+5. Prove only **one inbox row and one outbox row** exist for this event.
 
-**PASS:** sau redelivery, console in `New inbox/outbox? false` và queue được ACK; không tạo intent trùng.
+**PASS:** after redelivery, console prints `New inbox/outbox? false` and queue is ACKed; no duplicate intent created.
 
-### Bài tập C — HTTP response thất lạc
+### Exercise C — Lost HTTP Response
 
-Dùng `server-drop-first`:
+Using `server-drop-first`:
 
 1. Publish + receive `evt-homework-002`.
-2. Chạy `dispatch`: remote commit nhưng response bị đóng.
-3. Đọc `/demo/applied-count`.
-4. Retry `dispatch` sau backoff cùng operation key.
-5. Xác minh outbox DONE và remote applied count chỉ tăng **một lần** cho event mới.
+2. Run `dispatch`: remote commits yet drops the response.
+3. Read `/demo/applied-count`.
+4. Retry `dispatch` after backoff with the same operation key.
+5. Verify outbox becomes DONE and remote applied count rises **once** for the new event.
 
-**PASS:** mô tả được tại sao client nhìn thấy failure nhưng remote effect đã xảy ra, và vì sao phải dùng stable idempotency key.
+**PASS:** explains why the client saw a failure while the remote effect occurred, and why a stable idempotency key must be used.
 
-### Bài tập D — Provider không hỗ trợ idempotency
+### Exercise D — Provider Lacks Idempotency Support
 
-Giả sử API tạo shipment không nhận `Idempotency-Key`, chỉ trả ID sau thành công; một timeout xảy ra sau POST.
+Suppose a shipment-creation API does not accept `Idempotency-Key`, returning an ID only on success; a timeout occurs after POST.
 
-Hãy thiết kế cách tránh tạo shipment trùng bằng business operation ID, API search/status nếu có, hoặc adapter có ledger và reconciliation. Nếu API không cho truy vấn hay dedupe, giải thích **giới hạn bảo đảm** và khi nào cần xử lý thủ công thay vì retry mù.
+Design how to avoid creating duplicate shipments using business operation IDs, search/status APIs if available, or an adapter with a ledger and reconciliation. If the API allows neither querying nor deduplication, explain the **guarantee limits** and when manual handling is needed instead of blind retries.
 
-### Bài tập E — Sửa lỗi thiết kế
+### Exercise E — Fixing a Broken Design
 
-Đoạn code:
+Snippet:
 
 ```java
 channel.basicAck(tag, false);
 executor.submit(() -> externalClient.post(createRequest(event)));
 ```
 
-Giải thích hai failure windows của nó; sửa theo hai phương án: (A) đồng bộ + idempotency + ACK sau kết quả terminal; (B) transaction inbox/outbox rồi ACK, dispatcher riêng.
+Explain its two failure windows; fix it using both approaches: (A) synchronous + idempotency + ACK after terminal outcome; (B) transactional inbox/outbox then ACK, separate dispatcher.
 
-### Mẫu báo cáo lab
+### Lab Report Template
 
 ```text
-Ngày giờ:
+Date & time:
 RabbitMQ node/version/vhost:
 Queue / DLX / DLQ:
 Event ID:
 Idempotency key:
 ACK strategy: synchronous / durable handoff
-Trước nhận: Ready=..., Unacked=..., Total=...
-Sau local commit, trước ACK:
-  Inbox row tồn tại?: ...
+Before receive: Ready=..., Unacked=..., Total=...
+After local commit, before ACK:
+  Inbox row exists?: ...
   Outbox state: ...
-Sau ACK:
+After ACK:
   RabbitMQ state: ...
   Outbox state: ...
 External API:
-  Lần 1 HTTP result / timeout:
-  Đã commit remote?: ...
-  Lần retry HTTP result:
-  Remote applied count thay đổi bao nhiêu?:
+  Attempt 1 HTTP result / timeout:
+  Committed remotely?: ...
+  Retry HTTP result:
+  How much did remote applied count change?:
   Outbox DONE / NEEDS_REVIEW / PENDING:
 Dedupe:
-  Redelivery xảy ra?: ...
+  Did redelivery occur?: ...
   Inbox/outbox duplicate?: ...
-Phân tích failure window:
-Bằng chứng UI/CLI/HTTP/DB/log:
-Kết luận PASS/FAIL:
+Failure window analysis:
+UI/CLI/HTTP/DB/log evidence:
+Conclusion PASS/FAIL:
 ```
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Tại sao “đã nhận message” chưa đủ điều kiện ACK?
-2. Với DB-only consumer, nên ACK trước hay sau transaction commit?
-3. Nếu DB commit thành công nhưng ACK không đến broker, điều gì xảy ra?
-4. Tại sao `eventId` khác `deliveryTag`?
-5. Với consumer gọi HTTP đồng bộ, response timeout có chứng minh provider chưa thực thi không?
-6. Tại sao retry HTTP phải giữ nguyên idempotency key?
-7. Provider trả `202 Accepted` có thể coi là “hoàn tất” khi nào?
-8. ACK trước HTTP có thể an toàn trong trường hợp nào?
-9. Tại sao chỉ đưa việc HTTP vào thread pool RAM rồi ACK là nguy hiểm?
-10. Transaction inbox/outbox cần ghi hai bảng trong cùng hay khác transaction?
-11. Nếu hai worker cùng nhận một event ID, unique constraint giúp gì?
-12. Nếu cùng event ID nhưng order ID khác thì nên làm gì?
-13. Queue Total=0 nhưng outbox PENDING=500 có nghĩa gì?
-14. Spring `AUTO` khác Java Client `autoAck=true` thế nào?
-15. `@Transactional` của Spring có tự tạo transaction atomic giữa DB và RabbitMQ ACK không?
-16. `basicNack(tag, false, true)` liên tục có thể gây vấn đề gì?
-17. Khi API `409 Conflict`, có nên tự động gửi POST mới với key khác không?
-18. Nếu provider idempotency retention chỉ 24 giờ, retry sau 3 ngày cần cân nhắc gì?
-19. Quorum queue có thay thế consumer idempotency không?
-20. Dispatcher nhiều instance cần cơ chế gì trước khi chọn một outbox row?
-21. Tại sao side effect HTTP có thể không rollback cùng DB?
-22. Outbox cần những metric nào để phát hiện trạng thái “queue rỗng nhưng chưa xong việc”?
+1. Why is "received message" not yet a valid condition to ACK?
+2. For a DB-only consumer, should ACK occur before or after transaction commit?
+3. If DB commit succeeds yet ACK never reaches the broker, what happens?
+4. Why does `eventId` differ from `deliveryTag`?
+5. For a consumer calling HTTP synchronously, does a response timeout prove the provider didn't execute?
+6. Why must HTTP retries keep the same idempotency key?
+7. When can a provider's `202 Accepted` response be considered "complete"?
+8. Under what condition can ACKing before HTTP be safe?
+9. Why is merely pushing HTTP work into an in-memory thread pool and ACKing dangerous?
+10. Must an inbox/outbox transaction write both tables in the same or separate transactions?
+11. If two workers receive the same event ID simultaneously, how does a unique constraint help?
+12. If the same event ID arrives with a different order ID, what should you do?
+13. What does Queue Total=0 yet outbox PENDING=500 mean?
+14. How does Spring `AUTO` differ from Java Client `autoAck=true`?
+15. Does Spring's `@Transactional` automatically create an atomic transaction between DB and RabbitMQ ACK?
+16. What problem can repeated `basicNack(tag, false, true)` cause?
+17. On API `409 Conflict`, should you automatically send a fresh POST with a new key?
+18. If a provider's idempotency retention is only 24 hours, what must be considered when retrying after 3 days?
+19. Do quorum queues replace consumer idempotency?
+20. What mechanism do multi-instance dispatchers need before picking an outbox row?
+21. Why might an HTTP side effect not roll back alongside the DB?
+22. Which metrics does an outbox need to detect "empty queue yet unfinished work"?
 
-**Đáp án gợi ý:** (1) Chưa có durable outcome/handoff. (2) Sau commit. (3) Có thể redelivery, cần dedupe. (4) ID nghiệp vụ ổn định với delivery tag chỉ thuộc channel. (5) Không, outcome unknown. (6) Ngăn side effect trùng. (7) Khi hợp đồng provider nói 202 là terminal hoặc đã query/callback xác nhận. (8) Sau khi commit intent bền vững để worker tiếp tục. (9) Crash mất task trong RAM. (10) Cùng transaction. (11) Chống race và duplicate intent. (12) Contract collision/quarantine. (13) Delivery đã bàn giao nhưng external work chưa xong. (14) Spring AUTO ACK sau callback thành công, Java autoAck giao là kết thúc. (15) Không mặc định. (16) Hot-loop/requeue storm. (17) Không, phải query/đối soát conflict. (18) Provider có thể quên key; cần reconciliation hoặc hạn chế retry. (19) Không. (20) Claim/lease atomically và idempotency. (21) Không có distributed transaction mặc định. (22) PENDING count, oldest age, retries, failures, NEEDS_REVIEW, provider latency, DONE rate.
+**Suggested Answers:** (1) No durable outcome/handoff yet. (2) After commit. (3) Redelivery possible; dedupe required. (4) Stable business ID vs channel-scoped delivery tag. (5) No, outcome unknown. (6) Prevents duplicate side effects. (7) Only when the provider contract defines 202 as terminal or after status query/callback confirmation. (8) After durably committing intent for a worker to continue. (9) Crash loses in-memory tasks. (10) Same transaction. (11) Blocks races and duplicate intents. (12) Contract collision/quarantine. (13) Deliveries handed off yet external work still unfinished. (14) Spring AUTO ACKs after clean callback return; Java autoAck completes on delivery. (15) Not by default. (16) Hot-loop/requeue storm. (17) No, must query/reconcile the conflict. (18) Provider may have forgotten the key; needs reconciliation or bounded retry window. (19) No. (20) Atomic claim/lease and idempotency. (21) No default distributed transaction. (22) PENDING count, oldest age, retries, failures, NEEDS_REVIEW, provider latency, DONE rate.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — consumer manual ACK, delivery tags, NACK và publisher confirms.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch) — `basic.qos` và số delivery Unacked.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — consumer manual ACK, delivery tags, NACK, and publisher confirms.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch) — `basic.qos` and Unacked delivery counts.
 - [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers) — consumer lifecycle, acknowledgement timeout.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability) — connection failures, redelivery và recovery.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — dead-letter khi reject/NACK và các yêu cầu về routing.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — replication, delivery limit, các bảo đảm liên quan.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — `basic.get`, `basic.consume`, ACK và channel behavior.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring) — queue depth, rates và resource alarms.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — `RabbitTemplate`, `RabbitAdmin`, `AcknowledgeMode`, listener containers, transaction và error handling.
-- [Microsoft Azure Architecture Center — Transactional Outbox](https://learn.microsoft.com/en-us/azure/architecture/databases/guide/transactional-outbox-cosmos) — khái niệm outbox và đảm bảo lưu công việc trước khi publish/gửi bước sau.
-- [Microservices.io — Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox) — outbox và nhu cầu idempotent consumers.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability) — connection failures, redeliveries, and recovery.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — dead-lettering on reject/NACK and routing requirements.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — replication, delivery limit, related guarantees.
+- [RabbitMQ — Java Client API Guide](https://rabbitmq.github.io/rabbitmq-java-client/api/current/) — `basic.get`, `basic.consume`, ACK, and channel behavior.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring) — queue depth, rates, and resource alarms.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — `RabbitTemplate`, `RabbitAdmin`, `AcknowledgeMode`, listener containers, transactions, and error handling.
+- [Microsoft Azure Architecture Center — Transactional Outbox](https://learn.microsoft.com/en-us/azure/architecture/databases/guide/transactional-outbox-cosmos) — outbox concept and ensuring work is saved before publishing/forwarding next steps.
+- [Microservices.io — Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox) — outbox and the need for idempotent consumers.
 
-> **Ghi nhớ:** khi consumer chạm tới **database hoặc dịch vụ ngoài**, câu hỏi không chỉ là “ACK sau hay trước HTTP?”, mà là **trách nhiệm đã được hoàn tất hoặc bàn giao bền vững chưa?** Với database, ACK sau commit. Với external API, ACK sau terminal success đã được xác minh, **hoặc** sau khi commit inbox/outbox và để worker bền vững xử lý tiếp. Giữ idempotency key ổn định, coi timeout là unknown outcome, giám sát outbox riêng và không tuyên bố exactly-once chỉ dựa vào RabbitMQ ACK.
-
-
-
+> **Key Takeaway:** when a consumer touches a **database or external service**, the question is not merely "ACK after or before HTTP?", but **has responsibility been completed or durably handed off?** For databases, ACK after commit. For external APIs, ACK after verified terminal success, **or** after committing inbox/outbox and letting a durable worker continue. Keep idempotency keys stable, treat timeouts as unknown outcomes, monitor the outbox separately, and never claim exactly-once based solely on RabbitMQ ACK.

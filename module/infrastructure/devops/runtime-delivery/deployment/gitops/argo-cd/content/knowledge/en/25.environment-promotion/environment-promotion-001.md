@@ -1,65 +1,65 @@
-# Tổ chức cấu hình development, staging và production
+# Organizing Development, Staging, and Production Configurations
 
-Ba môi trường thường chạy cùng một sản phẩm nhưng có mục đích, dữ liệu, quyền và tốc độ thay đổi khác nhau. Cấu hình GitOps cần thể hiện được phần nào dùng chung, phần nào khác có chủ ý và phiên bản nào được phép chạy tại từng nơi. Chép ba bộ manifest rồi sửa tay dần sẽ khó giữ nhất quán; để mọi môi trường dùng một nguồn không có ranh giới cũng dễ triển khai nhầm.
+Three environments typically run the same product but differ in purpose, data, permissions, and rate of change. A GitOps configuration must clearly express which parts are shared, which parts intentionally differ, and which version is permitted to run in each place. Copying three sets of manifests and editing them manually over time makes consistency hard to maintain; letting every environment share a single source without boundaries makes misdeployment easy.
 
-Bài này tổ chức cấu hình bằng base và ba overlay Kustomize, ánh xạ mỗi môi trường vào Application/destination riêng, rồi thực hành chọn revision độc lập. Cuối bài, bạn có thể đọc một bản cấu hình và xác định nó thuộc môi trường nào, từ nguồn nào, do ai kiểm soát và thay đổi sẽ đi tới đâu.
+This lesson organizes configurations using a Kustomize base and three overlays, maps each environment to its own Application and destination, and then practices selecting revisions independently. By the end of this lesson, you will be able to read a configuration and determine which environment it belongs to, which source it comes from, who controls it, and where changes will be applied.
 
-## 1. Xác định mục đích trước khi tạo thư mục
+## 1. Define the purpose before creating directories
 
-| Môi trường | Mục đích chính | Đặc điểm cấu hình thường gặp | Tiêu chí chấp nhận điển hình |
+| Environment | Primary Purpose | Typical Configuration Characteristics | Typical Acceptance Criteria |
 | --- | --- | --- | --- |
-| Development | Phản hồi nhanh cho phát triển/tích hợp sớm | Dữ liệu thử, log chi tiết, phụ thuộc sandbox, có thể thay đổi thường xuyên | Build/tích hợp cơ bản hoạt động, cấu hình hợp lệ |
-| Staging | Kiểm chứng ứng viên phát hành trong điều kiện đại diện | Cấu trúc gần production ở các đặc tính cần kiểm tra, credential/dữ liệu riêng | Luồng nghiệp vụ, migration, tương thích và rollout đáp ứng kế hoạch |
-| Production | Phục vụ người dùng/hệ thống thực tế | Quyền, dữ liệu, domain và chính sách vận hành chính thức | Tiêu chí sẵn sàng, quan sát, phê duyệt và phục hồi của dịch vụ |
+| Development | Fast feedback for early development/integration | Test data, verbose logs, sandbox dependencies, frequent changes allowed | Basic build/integration works, configuration is valid |
+| Staging | Verify release candidates under representative conditions | Structure close to production for the characteristics being tested, separate credentials/data | Business flows, migrations, compatibility, and rollout meet the plan |
+| Production | Serve real users/systems | Official permissions, data, domains, and operational policies | Service readiness, observability, approval, and recovery criteria |
 
-Bảng này là khung thiết kế, không quy định development phải thiếu bảo vệ hoặc staging phải bằng production về mọi kích thước. Staging cần giống ở những đặc tính có ý nghĩa đối với phép kiểm tra. Nếu staging dùng database engine hay cơ chế ingress khác production, kết quả kiểm thử phải được hiểu trong giới hạn đó.
+This table is a design framework, not a rule requiring development to lack safeguards or staging to match production in every dimension. Staging needs to resemble production in the characteristics that are meaningful for the verification tests. If staging uses a different database engine or ingress mechanism than production, test results must be interpreted within those limits.
 
-Tên `staging` không tự bảo đảm một phiên bản đã được kiểm chứng. Một quy trình cần nêu rõ kiểm tra nào diễn ra ở đây, dùng dữ liệu gì và bằng chứng nào cho phép chuyển tiếp.
+The name `staging` does not by itself guarantee that a version has been verified. A process must explicitly state which checks take place here, what data they use, and what evidence authorizes promotion.
 
-## 2. Tách ba loại quyết định
+## 2. Separate three types of decisions
 
-### 2.1. Cấu trúc ứng dụng dùng chung
+### 2.1. Shared application structure
 
-Ví dụ: các Deployment/Service thuộc dịch vụ, tên container, cổng nội bộ, cấu trúc ConfigMap và mặc định hợp lệ. Đây là phần phù hợp với base hoặc chart có phiên bản.
+Examples: Deployments/Services belonging to the service, container names, internal ports, ConfigMap structure, and valid defaults. This is the part suited for a base or a versioned chart.
 
-Cần biết phạm vi ảnh hưởng khi sửa phần dùng chung. Nếu cả ba Application theo cùng branch, một thay đổi base có thể làm desired state của cả ba cùng đổi dù chỉ một thư mục base bị sửa.
+You must understand the blast radius when editing shared parts. If all three Applications track the same branch, a change in the base can change the desired state of all three even though only a single base directory was edited.
 
-### 2.2. Khác biệt cố hữu của môi trường
+### 2.2. Inherent environment differences
 
-Ví dụ: hostname, endpoint phụ thuộc, namespace/cluster, mức log, tham chiếu secret, khả năng quan sát và một số giới hạn năng lực. Những giá trị này đi theo môi trường, không được sao chép nguyên trạng từ development sang production khi promotion.
+Examples: hostnames, dependency endpoints, namespace/cluster, log level, secret references, observability, and certain capacity limits. These values follow the environment and must not be copied verbatim from development to production during promotion.
 
-Một timeout khác giữa staging và production có thể hợp lệ nếu có lý do và người sở hữu. Nhưng khác biệt không được giải thích sẽ làm việc kiểm chứng khó tin cậy hơn. Nên có bảng so sánh và lý do cho các giá trị quan trọng.
+A different timeout between staging and production can be valid if there is a reason and an owner. However, unexplained differences make verification harder to trust. You should maintain a comparison table and rationale for important values.
 
-### 2.3. Lựa chọn phiên bản phát hành
+### 2.3. Release version selection
 
-Ví dụ: Git SHA manifest, image digest, Helm chart version và values revision. Development có thể ở phiên bản mới, staging ở ứng viên đang kiểm tra và production vẫn ở bản ổn định trước đó.
+Examples: manifest Git SHA, image digest, Helm chart version, and values revision. Development may be on a new version, staging on a candidate under test, and production still on the previous stable version.
 
-Promotion thường thay lựa chọn phiên bản tại môi trường đích. Nó không có nghĩa thay production bằng toàn bộ thư mục development, bao gồm cả endpoint và credential.
+Promotion typically updates the version selection at the target environment. It does not mean replacing production with the entire development directory, including endpoints and credentials.
 
-Có thể biểu diễn:
+This can be expressed as:
 
 ```text
-Desired state của môi trường
-  = cấu trúc được chọn tại một revision
-  + cấu hình riêng của môi trường
-  + destination và chính sách được phép
+Environment desired state
+  = structure selected at a revision
+  + environment-specific configuration
+  + permitted destination and policies
 ```
 
-## 3. Quyết định nơi đặt và nơi chạy
+## 3. Decide where configs live and where workloads run
 
-### 3.1. Thư mục, repository và cluster là các ranh giới khác nhau
+### 3.1. Directories, repositories, and clusters are different boundaries
 
-| Lựa chọn | Giải quyết điều gì? | Điều không tự giải quyết |
+| Choice | What it solves | What it does not automatically solve |
 | --- | --- | --- |
-| Ba thư mục overlay | Biểu diễn khác biệt cấu hình dễ so sánh | Quyền ghi từng môi trường trong Git |
-| Repository production riêng | Có thể tạo ranh giới quyền/review/credential riêng | Đảm bảo ứng dụng/runtime an toàn nếu quyền cluster vẫn quá rộng |
-| Namespace riêng | Tách tên tài nguyên namespaced và hỗ trợ phạm vi quyền/chính sách | Cách ly mạng/tài nguyên/tin cậy hoàn chỉnh |
-| Cluster riêng | Tách control plane và phạm vi vận hành cluster theo thiết kế | Chống mọi lỗi nếu Git/credential/automation vẫn có quyền rộng |
-| Application/AppProject riêng | Tách desired state, operation và chính sách Argo CD | Thay thế quyền Git hoặc kiểm tra đầu ra render |
+| Three overlay directories | Expresses configuration differences for easy comparison | Per-environment write permissions in Git |
+| Separate production repository | Can establish separate permissions, review, and credential boundaries | Application/runtime safety if cluster permissions remain too broad |
+| Separate namespaces | Isolates namespaced resource names and supports permission/policy scoping | Complete network, resource, or trust isolation |
+| Separate clusters | Isolates the control plane and cluster operational scope by design | Protection against all failures if Git/credentials/automation still have broad permissions |
+| Separate Applications/AppProjects | Separates desired state, operations, and Argo CD policies | Replacing Git permissions or rendered output validation |
 
-Chia môi trường theo namespace trong một cluster có thể phù hợp cho lab hoặc một số nhu cầu. Khi cần mức tách biệt cao hơn, đánh giá cluster riêng cùng quyền truy cập và chi phí vận hành thực tế. Namespace cần đi cùng các cơ chế như RBAC, quota và network policy phù hợp; xem [Multi-tenancy của Kubernetes](https://kubernetes.io/docs/concepts/security/multi-tenancy/).
+Splitting environments by namespace within a single cluster may be suitable for labs or certain needs. When stronger isolation is needed, evaluate separate clusters along with access permissions and real operational costs. Namespaces must be paired with mechanisms such as appropriate RBAC, quotas, and network policies; see [Kubernetes Multi-tenancy](https://kubernetes.io/docs/concepts/security/multi-tenancy/).
 
-### 3.2. Một branch với ba thư mục là mô hình dễ quan sát
+### 3.2. One branch with three directories is an observable model
 
 ```text
 app-config/
@@ -70,67 +70,67 @@ app-config/
 └── control/
 ```
 
-Mô hình này cho phép review khác biệt giữa môi trường trong một cây cấu hình. Nếu dùng branch theo môi trường, cần quản lý merge/cherry-pick và xung đột để không mang nhầm endpoint hoặc giá trị môi trường khác sang production.
+This model lets you review differences between environments within a single configuration tree. If you use per-environment branches, you must manage merges, cherry-picks, and conflicts so that you do not accidentally carry over endpoints or values from another environment into production.
 
-Branch theo môi trường không tự sai, nhưng nên có lý do cụ thể và quy trình chuyển thay đổi rõ ràng. Không dùng tên branch `prod` như một thay thế cho review bắt buộc và giới hạn credential.
+Per-environment branches are not inherently wrong, but there should be a concrete reason and a clear change-transfer process. Do not treat a branch named `prod` as a substitute for mandatory reviews and credential boundaries.
 
-Nếu các nhóm có miền tin cậy/quyền khác nhau, có thể giữ base/chart dùng chung và values/overlay production ở repository riêng. Khi ấy phải quản lý revision của các nguồn liên quan, tránh dependency không được ghim làm kết quả render cũ thay đổi.
+If teams have different trust domains or permissions, you can keep the shared base/chart and the production values/overlay in separate repositories. In that case, you must manage the revisions of the related sources so unpinned dependencies do not alter old render results.
 
-## 4. Phân loại cấu hình để tránh kế thừa nhầm
+## 4. Categorize configurations to prevent accidental inheritance
 
-| Loại cấu hình | Nơi đặt tham khảo | Ví dụ |
+| Configuration Category | Reference Placement | Examples |
 | --- | --- | --- |
-| Cấu trúc Kubernetes chung | Base/chart | Tên workload, Service, định dạng cấu hình |
-| Giá trị môi trường không nhạy cảm | Overlay/values theo môi trường | Log level, hostname, endpoint sandbox |
-| Lựa chọn bản phát hành | Cấu hình promotion hoặc pin của từng Application | Git SHA, image digest, chart version |
-| Credential/giá trị bí mật | Hệ thống quản lý secret được phê duyệt | Mật khẩu DB, API token |
-| Destination/quyền Argo CD | Cấu hình điều khiển được bảo vệ | Cluster server, namespace, AppProject |
-| Giá trị do controller khác quản lý | Thiết kế quyền sở hữu trường tương ứng | Một số trường do autoscaler/operator điều khiển |
+| Shared Kubernetes structure | Base/chart | Workload names, Services, configuration format |
+| Non-sensitive environment values | Per-environment overlay/values | Log level, hostname, sandbox endpoints |
+| Release selection | Promotion configuration or per-Application pin | Git SHA, image digest, chart version |
+| Credentials/secret values | Approved secret management system | DB password, API token |
+| Argo CD destination/permissions | Protected control configuration | Cluster server, namespace, AppProject |
+| Values managed by other controllers | Appropriate field ownership design | Certain fields controlled by an autoscaler/operator |
 
-Tránh đặt endpoint production làm mặc định trong base rồi trông chờ mọi overlay development luôn nhớ ghi đè. Với giá trị bắt buộc theo môi trường, dùng kiểm tra rõ ràng để đầu ra thiếu/sai bị phát hiện trước triển khai.
+Avoid putting production endpoints as defaults in the base and expecting every development overlay to always remember to override them. For values required per environment, use explicit checks so missing or wrong outputs are caught before deployment.
 
-ConfigMap chỉ dành cho dữ liệu không nhạy cảm. Repository private và giá trị Secret mã hóa base64 không thay thế cơ chế quản lý bí mật. Có thể lưu tham chiếu tới secret được cấp tại destination theo giải pháp nền tảng; xem [Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/).
+ConfigMaps are only for non-sensitive data. A private repository and base64-encoded Secret values do not replace a secrets management mechanism. You can store references to secrets provisioned at the destination according to the platform solution; see [Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/).
 
-## 5. Mô hình Application cho ba môi trường
+## 5. Application model for three environments
 
 ```mermaid
 flowchart LR
-    B[Base ứng dụng] --> D[Overlay development]
-    B --> S[Overlay staging]
-    B --> P[Overlay production]
-    D --> AD[Application development]
-    S --> AS[Application staging]
-    P --> AP[Application production]
-    AD --> ND[Destination development]
-    AS --> NS[Destination staging]
-    AP --> NP[Destination production]
+    B[Application Base] --> D[Development Overlay]
+    B --> S[Staging Overlay]
+    B --> P[Production Overlay]
+    D --> AD[Development Application]
+    S --> AS[Staging Application]
+    P --> AP[Production Application]
+    AD --> ND[Development Destination]
+    AS --> NS[Staging Destination]
+    AP --> NP[Production Destination]
 ```
 
-Mỗi Application có source path, revision, project và destination được khai báo rõ. Các namespace có thể dùng cùng tên resource bên trong, vì identity còn bao gồm namespace và cluster.
+Each Application has a clearly declared source path, revision, project, and destination. Namespaces can use the same resource names inside, because resource identity also includes namespace and cluster.
 
-Không dùng một Application để chuyển qua lại namespace development rồi production như cách promotion. Destination là nơi app quản lý tài nguyên; đổi nó còn kéo theo câu hỏi về tài nguyên ở đích cũ. Nên giữ Application của từng môi trường ổn định và thay revision/cấu hình được chọn.
+Do not use a single Application and switch its destination back and forth between the development and production namespaces as a promotion method. The destination is where the app manages resources; changing it also raises questions about resources at the old target. Keep each environment's Application stable and change the selected revision or configuration instead.
 
-Có thể sinh ba Application bằng ApplicationSet từ danh sách được quản trị. Tuy nhiên tên `environment` trong generator không tự áp dụng chính sách; template vẫn phải tạo đúng project, source path, server và namespace.
+You can generate three Applications using an ApplicationSet from a governed list. However, an `environment` name in a generator does not automatically enforce policy; the template must still produce the right project, source path, server, and namespace.
 
-## 6. Lab: base và ba overlay Kustomize
+## 6. Lab: Kustomize base and three overlays
 
-### 6.1. Phạm vi và điều kiện
+### 6.1. Scope and prerequisites
 
-Lab triển khai một ConfigMap cho từng môi trường trong ba namespace của cùng cluster thử nghiệm. Tên `production` trong lab chỉ là nhãn học tập; bài không thao tác production thật. Không có Pod hay kết nối API thực tế, nên lab chỉ kiểm chứng cấu hình Git/Kubernetes, không kiểm chứng ứng dụng sẵn sàng.
+The lab deploys one ConfigMap for each environment into three namespaces of the same test cluster. The name `production` in the lab is strictly a learning label; this lesson does not touch real production. There are no Pods or real API connections, so the lab only verifies Git/Kubernetes configuration, not application readiness.
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 | --- | --- |
-| Repository cấu hình | `https://git.example.com/platform/environment-demo.git` |
+| Configuration repository | `https://git.example.com/platform/environment-demo.git` |
 | Kubernetes context | `gitops-lab` |
-| Namespace Argo CD | `argocd` |
+| Argo CD namespace | `argocd` |
 | Argo CD CLI context | `lab-control` |
-| Namespace development | `env-demo-development` |
-| Namespace staging | `env-demo-staging` |
-| Namespace production | `env-demo-production` |
+| Development namespace | `env-demo-development` |
+| Staging namespace | `env-demo-staging` |
+| Production namespace | `env-demo-production` |
 
-Cần Argo CD đã hoạt động, repository đọc được, công cụ Git/kubectl/argocd và quyền seed AppProject/Application trong lab. Thay URL/context bằng giá trị thật và bảo đảm các tên chưa thuộc ứng dụng khác.
+You need a working Argo CD instance, a readable repository, Git/kubectl/argocd tools, and permissions to seed AppProjects/Applications in the lab. Replace the URL/context with real values and make sure the names do not already belong to another application.
 
-Cấu trúc nguồn:
+Source structure:
 
 ```text
 environment-demo/
@@ -155,9 +155,9 @@ environment-demo/
     └── production-app.yaml
 ```
 
-Kustomize hỗ trợ base dùng chung và overlay tham chiếu base để tùy biến. Ví dụ dùng trường `patches`; xem [Bases and Overlays](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/#bases-and-overlays).
+Kustomize supports a shared base and overlays that reference the base for customization. The example uses the `patches` field; see [Bases and Overlays](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/#bases-and-overlays).
 
-### 6.2. Base không mang danh tính môi trường thật
+### 6.2. A base without real environment identity
 
 `apps/demo/base/kustomization.yaml`:
 
@@ -186,9 +186,9 @@ data:
   experimentalFeature: "false"
 ```
 
-Các giá trị `unset`/`replace-me.invalid` là dấu hiệu cần được overlay thay thế và kiểm tra. Chúng không phải cơ chế validation tự động. Không đưa base này vào một Application triển khai trực tiếp.
+The values `unset`/`replace-me.invalid` are sentinel markers indicating values that must be replaced and checked by overlays. They are not an automatic validation mechanism. Do not point an Application directly at this base for deployment.
 
-`release` là dữ liệu minh họa cho phiên bản trong bài. Với workload thực tế, cần chọn artifact thực như image digest/chart version; đổi chuỗi này trong ConfigMap không tự build hoặc thay image.
+`release` is illustrative data representing a version in this lesson. For real workloads, you must select a real artifact such as an image digest or chart version; changing this string in a ConfigMap does not automatically build or replace an image.
 
 ### 6.3. Development
 
@@ -246,7 +246,7 @@ data:
   experimentalFeature: "false"
 ```
 
-Staging giữ cấu trúc và một số lựa chọn giống production để kiểm chứng điều kiện chính thức, nhưng endpoint vẫn riêng. Nếu feature toggle bật ở development nhưng tắt ở production, cần nêu rõ phạm vi tính năng được kiểm tra ở staging. Không coi phép kiểm tra với toggle tắt là bằng chứng cho hành vi khi bật.
+Staging keeps its structure and certain choices similar to production to verify official conditions, while keeping its endpoint separate. If a feature toggle is enabled in development but disabled in production, you must explicitly state the scope of features tested in staging. Do not treat a test run with the toggle off as evidence of behavior when it is on.
 
 ### 6.5. Production
 
@@ -276,11 +276,11 @@ data:
   experimentalFeature: "false"
 ```
 
-Các hostname `example.test` chỉ là dữ liệu mẫu; lab không truy cập các endpoint này. ConfigMap data đều là chuỗi, nên các giá trị boolean/timeout được biểu diễn rõ bằng chuỗi.
+The `example.test` hostnames are sample data only; the lab does not connect to these endpoints. ConfigMap data values are always strings, so boolean/timeout values are explicitly represented as strings.
 
-### 6.6. Render cả ba trước khi commit
+### 6.6. Render all three before committing
 
-Từ thư mục gốc repository:
+From the repository root directory:
 
 ```powershell
 kubectl kustomize apps/demo/overlays/development
@@ -288,33 +288,33 @@ kubectl kustomize apps/demo/overlays/staging
 kubectl kustomize apps/demo/overlays/production
 ```
 
-Đối chiếu:
+Compare the outputs:
 
-| Khóa | Development | Staging | Production |
+| Key | Development | Staging | Production |
 | --- | --- | --- | --- |
 | `release` | v1 | v1 | v1 |
 | `environment` | development | staging | production |
 | `logLevel` | debug | info | info |
-| `apiEndpoint` | Endpoint development | Endpoint staging | Endpoint production |
+| `apiEndpoint` | Development endpoint | Staging endpoint | Production endpoint |
 | `requestTimeout` | 3s | 5s | 5s |
 | `experimentalFeature` | true | false | false |
 
-Mỗi đầu ra có đúng một ConfigMap `demo-settings`, không còn sentinel và không có Secret/Namespace/Application. Hai nơi cùng một giá trị vẫn có thể khai báo rõ ở overlay nếu muốn reviewer thấy quyết định của môi trường; tránh thêm tầng kế thừa khó theo dõi chỉ để giảm vài dòng.
+Each output has exactly one `demo-settings` ConfigMap, no remaining sentinel values, and no Secret/Namespace/Application objects. Two environments with the same value can still declare it explicitly in each overlay if you want reviewers to see each environment's decision; avoid adding hard-to-follow inheritance layers just to save a few lines.
 
-Commit, review và push đầy đủ base/overlay. Lấy SHA đầy đủ đã merge trên remote, gọi là `C1`:
+Commit, review, and push the complete base and overlays. Retrieve the full merged SHA on the remote, referred to as `C1`:
 
 ```powershell
 git fetch origin
 git rev-parse origin/main
 ```
 
-Các file control tạo sau có thể tham chiếu SHA `C1`. Cả ba Application ban đầu chọn cùng snapshot nhưng render các overlay khác nhau.
+The control files created next can reference SHA `C1`. All three Applications initially select the same snapshot while rendering different overlays.
 
-## 7. Tạo project và Application với ánh xạ tường minh
+## 7. Create projects and Applications with explicit mappings
 
-### 7.1. Project cho từng namespace lab
+### 7.1. Projects for each lab namespace
 
-Tạo `control/projects.yaml`:
+Create `control/projects.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -369,13 +369,13 @@ spec:
       kind: ConfigMap
 ```
 
-Thay ba URL bằng repository thật. AppProject hỗ trợ hạn chế nguồn, destination và loại tài nguyên; xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+Replace the three URLs with the real repository. AppProject supports restricting sources, destinations, and resource kinds; see [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Các project lab không cho tạo Namespace, Secret, Deployment hoặc tài nguyên cluster-scoped. Với workload thật, cấp thêm đúng kind cần thiết sau khi review; không mở tất cả chỉ để bỏ qua một lỗi permission.
+The lab projects do not allow creating Namespaces, Secrets, Deployments, or cluster-scoped resources. For real workloads, grant only the exact additional kinds needed after review; do not open up everything just to bypass a permission error.
 
-Ba project không tự tạo quyền Git theo thư mục. Người có quyền sửa manifest Application hoặc project cũng có thể tác động ánh xạ môi trường. Phần control cần thuộc luồng quản trị được bảo vệ, còn quyền vận hành app/project được cấp theo chính sách tổ chức.
+Three projects do not automatically create per-directory Git permissions. Anyone permitted to edit Application or project manifests can also affect environment mapping. The control section must belong to a protected governance flow, while app/project operational permissions are granted per organizational policy.
 
-### 7.2. Application development
+### 7.2. Development Application
 
 `control/development-app.yaml`:
 
@@ -400,7 +400,7 @@ spec:
   syncPolicy: {}
 ```
 
-### 7.3. Application staging
+### 7.3. Staging Application
 
 `control/staging-app.yaml`:
 
@@ -425,7 +425,7 @@ spec:
   syncPolicy: {}
 ```
 
-### 7.4. Application production của lab
+### 7.4. Lab production Application
 
 `control/production-app.yaml`:
 
@@ -450,24 +450,24 @@ spec:
   syncPolicy: {}
 ```
 
-Thay URL và cả ba placeholder bằng SHA `C1` thật đã push. Không thêm `source.directory` vì các path chứa Kustomize; Argo CD nhận diện `kustomization.yaml`. Xem [Kustomize trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Replace the URL and all three placeholders with the real pushed SHA `C1`. Do not add `source.directory` because the paths contain Kustomize; Argo CD detects `kustomization.yaml`. See [Kustomize in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-`metadata.namespace: argocd` là nơi lưu đối tượng Application. `spec.destination.namespace` là nơi triển khai ConfigMap. Đừng nhầm hai namespace này khi copy manifest giữa môi trường.
+`metadata.namespace: argocd` is where the Application object is stored. `spec.destination.namespace` is where the ConfigMap is deployed. Do not confuse these two namespaces when copying manifests between environments.
 
-`syncPolicy: {}` không bật automated sync. Bài dùng sync thủ công để quan sát thứ tự; đây không phải quy định rằng production thật luôn phải manual. Có thể dùng auto-sync với review/Git policy và các điều kiện phát hành phù hợp khi thiết kế đã đáp ứng yêu cầu.
+`syncPolicy: {}` does not enable automated sync. This lesson uses manual sync to observe ordering; this is not a rule that real production must always be manual. You can use auto-sync with reviews, Git policies, and appropriate release conditions once the design meets requirements.
 
-## 8. Bootstrap và kiểm tra trước sync
+## 8. Bootstrap and pre-sync checks
 
-### 8.1. Chuẩn bị namespace
+### 8.1. Prepare namespaces
 
-Kiểm tra context và các tên lab:
+Check the context and lab names:
 
 ```powershell
 kubectl --context gitops-lab get namespaces
 kubectl --context gitops-lab -n argocd get applications.argoproj.io
 ```
 
-Chỉ tạo namespace sau khi xác nhận đây là phạm vi thử nghiệm riêng:
+Only create the namespaces after confirming this is a dedicated test scope:
 
 ```powershell
 kubectl --context gitops-lab create namespace env-demo-development
@@ -475,9 +475,9 @@ kubectl --context gitops-lab create namespace env-demo-staging
 kubectl --context gitops-lab create namespace env-demo-production
 ```
 
-Nếu đã tồn tại, kiểm tra ownership và nội dung trước khi dùng lại. Không xóa namespace chỉ để lệnh tạo chạy thành công.
+If they already exist, check ownership and contents before reusing them. Do not delete a namespace just to make a create command succeed.
 
-Commit/review các file control theo quy trình quản trị. Từ thư mục repository, với lab độc lập:
+Commit and review the control files according to your governance process. From the repository directory, for a standalone lab:
 
 ```powershell
 kubectl --context gitops-lab -n argocd apply -f control/projects.yaml
@@ -486,13 +486,13 @@ kubectl --context gitops-lab -n argocd apply -f control/staging-app.yaml
 kubectl --context gitops-lab -n argocd apply -f control/production-app.yaml
 ```
 
-Nếu Application/AppProject đã do App of Apps hoặc công cụ khác sở hữu, đưa cấu hình vào nguồn đó rồi triển khai qua luồng tương ứng. Không tạo hai nguồn cùng đối soát một tài nguyên.
+If Applications/AppProjects are already owned by App of Apps or another tool, place the configuration into that source and deploy through the corresponding flow. Do not create two sources reconciling the same resource.
 
-Với repository private, cấu hình quyền đọc riêng qua cơ chế nền tảng; không đưa Git credential vào base/overlay. `kubectl --context` chọn Kubernetes context, còn `argocd --argocd-context` chọn kết nối Argo CD CLI.
+For private repositories, configure read access separately through platform mechanisms; do not place Git credentials into the base or overlays. `kubectl --context` selects the Kubernetes context, while `argocd --argocd-context` selects the Argo CD CLI connection.
 
-### 8.2. Xem ánh xạ live
+### 8.2. Inspect live mappings
 
-Ví dụ đọc Application development:
+Example of reading the development Application:
 
 ```powershell
 $dev = kubectl --context gitops-lab -n argocd get application env-demo-development -o json | ConvertFrom-Json
@@ -506,17 +506,17 @@ $dev = kubectl --context gitops-lab -n argocd get application env-demo-developme
 }
 ```
 
-Lặp lại với staging/production. Đối chiếu:
+Repeat for staging and production. Verify against:
 
-| Application | Project | Source path | Namespace đích |
+| Application | Project | Source path | Destination namespace |
 | --- | --- | --- | --- |
 | `env-demo-development` | `env-demo-development` | `apps/demo/overlays/development` | `env-demo-development` |
 | `env-demo-staging` | `env-demo-staging` | `apps/demo/overlays/staging` | `env-demo-staging` |
 | `env-demo-production` | `env-demo-production` | `apps/demo/overlays/production` | `env-demo-production` |
 
-Cả ba dùng SHA `C1` và server của cluster lab. Không có app trỏ base hoặc root repository.
+All three use SHA `C1` and the lab cluster server. No app points to the base or the repository root.
 
-### 8.3. Xem manifest và diff từng môi trường
+### 8.3. Inspect manifests and diffs per environment
 
 ```powershell
 argocd app get env-demo-development --refresh --argocd-context lab-control
@@ -530,13 +530,13 @@ argocd app manifests env-demo-production --argocd-context lab-control
 argocd app diff env-demo-production --argocd-context lab-control
 ```
 
-Mỗi output manifest chỉ có ConfigMap `demo-settings` với đúng dữ liệu môi trường. Trong lab mới, diff chỉ được tạo ConfigMap tại namespace tương ứng. Nếu thấy tài nguyên khác, xóa tài nguyên cũ hoặc nhận quản lý dữ liệu có sẵn, dừng để kiểm tra nguồn/ownership.
+Each manifest output contains only the `demo-settings` ConfigMap with the right environment data. In a fresh lab, the diff must only create the ConfigMap in its corresponding namespace. If you see other resources, deletions of old resources, or adoption of existing data, stop to investigate the source and ownership.
 
-Một exit code khác 0 từ lệnh diff có thể chỉ báo có khác biệt; đọc thông báo để phân biệt lỗi kết nối/render. Render cục bộ bằng kubectl và render ở Argo CD cần được đối chiếu khi phiên bản Kustomize/build options khác nhau.
+A non-zero exit code from the diff command may simply indicate that differences exist; read the message to distinguish connection/render errors. Local rendering with kubectl and rendering in Argo CD must be cross-checked when Kustomize versions or build options differ.
 
-## 9. Sync C1 và xác minh ba cấu hình riêng
+## 9. Sync C1 and verify three distinct configurations
 
-Đặt SHA `C1` thật, rồi sync development trước:
+Set the real SHA `C1`, then sync development first:
 
 ```powershell
 $configC1 = 'REPLACE_WITH_CONFIG_COMMIT_C1'
@@ -545,9 +545,9 @@ argocd app wait env-demo-development --sync --timeout 120 --argocd-context lab-c
 kubectl --context gitops-lab -n env-demo-development get configmap demo-settings -o jsonpath='{.data}'
 ```
 
-Không chạy khi còn placeholder. Development phải có `environment=development`, endpoint development, debug, timeout `3s` và feature `true`.
+Do not run while the placeholder is still present. Development must have `environment=development`, the development endpoint, debug logging, timeout `3s`, and feature `true`.
 
-Sau khi kiểm tra development, sync staging:
+After checking development, sync staging:
 
 ```powershell
 argocd app sync env-demo-staging --revision $configC1 --argocd-context lab-control
@@ -555,7 +555,7 @@ argocd app wait env-demo-staging --sync --timeout 120 --argocd-context lab-contr
 kubectl --context gitops-lab -n env-demo-staging get configmap demo-settings -o jsonpath='{.data}'
 ```
 
-Staging phải dùng endpoint staging, info, timeout `5s` và feature `false`. Sau đó sync production của lab:
+Staging must use the staging endpoint, info logging, timeout `5s`, and feature `false`. Next, sync lab production:
 
 ```powershell
 argocd app sync env-demo-production --revision $configC1 --argocd-context lab-control
@@ -563,9 +563,9 @@ argocd app wait env-demo-production --sync --timeout 120 --argocd-context lab-co
 kubectl --context gitops-lab -n env-demo-production get configmap demo-settings -o jsonpath='{.data}'
 ```
 
-Production phải có dữ liệu của production, không phải dữ liệu development vừa triển khai. Khi hết timeout, đọc condition/operation thay vì tự động lặp lệnh sync.
+Production must have production's data, not the development data just deployed. When a timeout occurs, read the conditions and operation state instead of automatically retrying the sync command.
 
-Sau refresh, ba app cần `Synced` với revision tương ứng. Có thể đọc nhanh một app:
+After refreshing, all three apps should be `Synced` at their corresponding revisions. You can quickly inspect one app:
 
 ```powershell
 $prod = argocd app get env-demo-production --refresh --argocd-context lab-control -o json | ConvertFrom-Json
@@ -577,27 +577,27 @@ $prod = argocd app get env-demo-production --refresh --argocd-context lab-contro
 }
 ```
 
-Trạng thái app và dữ liệu live bổ sung cho nhau. Đọc ConfigMap đúng namespace là bằng chứng cấu hình tới đúng môi trường; nó chưa chứng minh một ứng dụng thật đã nạp lại cấu hình.
+App status and live data complement each other. Reading the ConfigMap in the right namespace proves the configuration reached the right environment; it does not yet prove a real application has reloaded the configuration.
 
-## 10. Chọn revision từng môi trường để chuyển tiếp có kiểm soát
+## 10. Select revisions per environment for controlled promotion
 
-### 10.1. Tạo một snapshot C2
+### 10.1. Create a snapshot C2
 
-Trong base, chỉ đổi `release: v1` thành `release: v2`. Giữ nguyên ba overlay. Review, commit và push, gọi SHA mới là `C2`.
+In the base, change only `release: v1` to `release: v2`. Keep all three overlays unchanged. Review, commit, and push, naming the new SHA `C2`.
 
-Ở snapshot `C2`, cả ba overlay đều có release v2 nếu được render từ snapshot đó. Nhưng ba Application vẫn ghim `C1`, nên việc push `C2` chưa tự chuyển cả ba môi trường.
+At snapshot `C2`, all three overlays have release v2 when rendered from that snapshot. However, all three Applications are still pinned to `C1`, so pushing `C2` does not automatically move all three environments.
 
-Với Git source, ghim commit cố định nội dung được chọn; theo dõi branch sẽ lấy đầu branch được resolve khi làm mới. Xem [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+With a Git source, pinning a commit fixes the selected content; tracking a branch fetches the branch head resolved on refresh. See [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-### 10.2. Development chọn C2 trước
+### 10.2. Development selects C2 first
 
-Sửa duy nhất `source.targetRevision` trong `control/development-app.yaml` sang SHA `C2`, rồi triển khai thay đổi qua luồng sở hữu Application. Với lab seed độc lập:
+Change only `source.targetRevision` in `control/development-app.yaml` to SHA `C2`, then deploy the change through the Application's ownership flow. For a standalone seeded lab:
 
 ```powershell
 kubectl --context gitops-lab -n argocd apply -f control/development-app.yaml
 ```
 
-Refresh và diff development. Chỉ `release` trong ConfigMap được đổi thành v2; endpoint/log level/toggle vẫn theo overlay development. Staging và production vẫn chọn `C1`.
+Refresh and diff development. Only `release` in the ConfigMap changes to v2; the endpoint, log level, and toggle still follow the development overlay. Staging and production still select `C1`.
 
 ```powershell
 $configC2 = 'REPLACE_WITH_CONFIG_COMMIT_C2'
@@ -607,34 +607,34 @@ argocd app sync env-demo-development --revision $configC2 --argocd-context lab-c
 argocd app wait env-demo-development --sync --timeout 120 --argocd-context lab-control
 ```
 
-Đọc lại ba ConfigMap. Development phải v2, staging/production vẫn v1. Nếu môi trường khác đã thay đổi, kiểm tra pin, nguồn sở hữu Application và các operation đã chạy trước khi tiếp tục.
+Read all three ConfigMaps again. Development must be v2, while staging and production remain v1. If another environment changed, inspect the pins, Application ownership source, and executed operations before continuing.
 
-### 10.3. Staging rồi production chọn cùng snapshot
+### 10.3. Staging then production select the same snapshot
 
-Sau khi chấp nhận development, sửa pin staging sang cùng SHA `C2`. Review ánh xạ/diff, triển khai Application rồi sync staging. Sau khi đạt tiêu chí staging, làm tương tự với production.
+After accepting development, update the staging pin to the same SHA `C2`. Review the mapping and diff, apply the Application change, and sync staging. After meeting staging criteria, do the same for production.
 
-Đừng copy patch development đè lên staging/production. Chuyển tiếp lựa chọn revision vẫn giữ mỗi Application trỏ overlay của môi trường mình.
+Do not copy the development patch over staging/production. Promoting the revision selection keeps each Application pointing to its own environment overlay.
 
-| Giai đoạn | Development | Staging | Production |
+| Stage | Development | Staging | Production |
 | --- | --- | --- | --- |
-| Ban đầu | `C1` / v1 | `C1` / v1 | `C1` / v1 |
-| Sau kiểm tra development | `C2` / v2 | `C1` / v1 | `C1` / v1 |
-| Sau kiểm tra staging | `C2` / v2 | `C2` / v2 | `C1` / v1 |
-| Sau chuyển production | `C2` / v2 | `C2` / v2 | `C2` / v2 |
+| Initial | `C1` / v1 | `C1` / v1 | `C1` / v1 |
+| After development verification | `C2` / v2 | `C1` / v1 | `C1` / v1 |
+| After staging verification | `C2` / v2 | `C2` / v2 | `C1` / v1 |
+| After production promotion | `C2` / v2 | `C2` / v2 | `C2` / v2 |
 
-Trong toàn bộ quá trình, endpoint, log level và toggle vẫn khác theo thiết kế. Một trạng thái cả ba cùng `Synced` không bắt buộc cả ba dùng cùng revision trong lúc chuyển tiếp.
+Throughout the entire process, the endpoint, log level, and toggle remain distinct by design. Having all three in `Synced` state does not require all three to be on the same revision during rollout transitions.
 
-Lab chỉ đổi dữ liệu release để quan sát. Với ứng dụng thật, cần chuyển đúng artifact đã kiểm tra cùng cấu hình được phê duyệt, xác nhận rollout/nghiệp vụ và dữ liệu tương thích. Việc cùng một config SHA không tự chứng minh image/dependency từ xa cũng bất biến.
+The lab only changes release data for observation. With real applications, you must promote the exact verified artifact along with approved configurations and confirm rollout, business behavior, and data compatibility. Having the same config SHA does not by itself guarantee that remote images or dependencies are immutable.
 
-### 10.4. Cấu hình môi trường mới có thể không đi cùng release cũ
+### 10.4. New environment config may not go with an old release
 
-Giả sử production cần sửa endpoint hoặc timeout khẩn cấp nhưng chưa nhận release v2. Cần tạo snapshot thể hiện chính xác release v1 cùng cấu hình production mới, thay vì trỏ bừa sang `C2` chỉ vì file sửa nằm ở đó.
+Suppose production needs an urgent endpoint or timeout fix before receiving release v2. You must create a snapshot that accurately expresses release v1 together with the new production configuration, rather than blindly pointing to `C2` just because the edited file happens to be there.
 
-Rollback về `C1` cũng có thể quay cả cấu hình riêng của môi trường về trạng thái tại `C1`. Trước khi rollback, xem toàn bộ đầu ra sẽ thay đổi. Nếu phải giữ một bản sửa cấu hình mới, tạo commit thể hiện tổ hợp mong muốn và review nó.
+Rolling back to `C1` can also revert environment-specific configurations back to their state at `C1`. Before rolling back, inspect the entire output that will change. If a new configuration fix must be retained, create a commit expressing the desired combination and review it.
 
-## 11. Phương án Helm với values theo môi trường
+## 11. Helm approach with per-environment values
 
-Nếu ứng dụng dùng chart, có thể tổ chức:
+If an application uses a chart, you can organize it as:
 
 ```text
 charts/demo/
@@ -648,7 +648,7 @@ charts/demo/
     └── production.yaml
 ```
 
-Ví dụ source cho chart giả định nằm trong Git, sau khi chart và các file tương ứng đã có:
+Example source assuming the chart lives in Git, once the chart and corresponding files exist:
 
 ```yaml
 source:
@@ -661,72 +661,72 @@ source:
       - values/staging.yaml
 ```
 
-Development/production chọn file riêng của mình. Đường dẫn trong ví dụ là tương đối với thư mục chart. Không ghép cả ba file môi trường vào cùng một Application.
+Development and production select their own files. Paths in the example are relative to the chart directory. Do not combine all three environment files into the same Application.
 
-Với nhiều values file, file ở sau có ưu tiên cao hơn khi trùng khóa. Argo CD còn có thứ tự override `parameters > valuesObject > values > valueFiles > values.yaml` của chart. Vì vậy phải kiểm tra cả Application spec và manifest cuối, không chỉ nhìn một file values. Xem [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
+With multiple values files, later files take higher precedence when keys collide. Argo CD also follows the override precedence `parameters > valuesObject > values > valueFiles > values.yaml` of the chart. Therefore, you must inspect both the Application spec and the final rendered manifest, not just a single values file. See [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
 
-Nếu chart từ Helm repository, `targetRevision` là chart version, không phải SHA Git. Nếu values nằm ở Git repository khác, dùng nhiều source theo thiết kế đã kiểm soát và ghim từng revision liên quan. Với `ref` cho source values, đường dẫn `$values/...` bắt đầu từ root repository tham chiếu. Xem [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+If the chart comes from a Helm repository, `targetRevision` is the chart version, not a Git SHA. If values live in a different Git repository, use multiple sources according to a controlled design and pin each related revision. With a `ref` for the values source, paths like `$values/...` start from the referenced repository root. See [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Đừng bật bỏ qua values file bị thiếu cho một file môi trường bắt buộc: việc âm thầm dùng mặc định có thể render cấu hình khác ý định. Với giá trị quan trọng, có schema/policy hoặc kiểm tra manifest để phát hiện thiếu/sai trước khi triển khai.
+Do not enable ignoring missing values files for a mandatory environment file: silently falling back to defaults can render an unintended configuration. For critical values, use a schema, policy, or manifest check to catch missing or wrong values before deployment.
 
-## 12. Kiểm soát cấu hình theo môi trường trong review và CI
+## 12. Controlling per-environment config in review and CI
 
-Một quy trình cấu hình nên kiểm tra ít nhất các lớp sau:
+A configuration workflow should verify at least the following layers:
 
-| Lớp kiểm tra | Câu hỏi |
+| Check Layer | Question |
 | --- | --- |
-| Nguồn | Đúng repository/revision/path/values file không? |
-| Ánh xạ | Application/project/server/namespace có đúng môi trường không? |
-| Đầu ra | Loại tài nguyên, tên, namespace, endpoint và secret reference đúng không? |
-| Chính sách | Môi trường này có cho phép kind/quyền/toggle đó không? |
-| Tính nhất quán | Những khác biệt với staging/production có lý do không? |
-| Runtime | Ứng dụng có nạp cấu hình, rollout và đáp ứng tiêu chí môi trường không? |
+| Source | Are the repository, revision, path, and values files correct? |
+| Mapping | Are the Application, project, server, and namespace right for the environment? |
+| Output | Are the resource kinds, names, namespaces, endpoints, and secret references right? |
+| Policy | Does this environment allow those kinds, permissions, or toggles? |
+| Consistency | Are differences from staging/production justified? |
+| Runtime | Does the app load the config, roll out, and meet environment criteria? |
 
-Render thành công hoặc Kubernetes chấp nhận ConfigMap không xác nhận `environment=unset` là một cấu hình ứng dụng hợp lệ. Trong lab, các sentinel và bảng mong đợi là tiêu chí bổ sung. Trong hệ thống thật, viết điều kiện kiểm tra rõ ràng cho endpoint, namespace, tham chiếu secret và các giá trị bắt buộc.
+A successful render or Kubernetes accepting a ConfigMap does not confirm that `environment=unset` is a valid application configuration. In the lab, sentinels and expected tables serve as supplementary criteria. In real systems, write explicit checks for endpoints, namespaces, secret references, and required values.
 
-Với PR sửa base, render cả ba overlay và chỉ ra môi trường nào sẽ chọn snapshot mới. Với PR chỉ sửa overlay production, vẫn đọc đầu ra production và kiểm tra dependency dùng chung nếu có. Không chỉ dựa vào tên file thay đổi để kết luận phạm vi tác động.
+For a PR modifying the base, render all three overlays and indicate which environments will pick up the new snapshot. For a PR modifying only the production overlay, still inspect the production output and check shared dependencies if any exist. Do not rely solely on changed filenames to conclude the scope of impact.
 
-Một bản đề xuất promotion nên nêu:
+A promotion proposal should state:
 
 ```text
-Môi trường đích: staging
+Target environment: staging
 Application: env-demo-staging
-Revision được chọn: C1 -> C2, bằng SHA đầy đủ trong thực tế
-Source path: vẫn overlays/staging
-Destination: giữ đúng server/namespace staging
-Đầu ra thay đổi: release v1 -> v2
-Giá trị môi trường: endpoint staging, info, feature=false
-Bằng chứng: kết quả development và các kiểm tra staging cần hoàn tất
-Phục hồi: revision/tổ hợp cấu hình được phê duyệt để quay lại
+Selected revision: C1 -> C2, using full SHA in practice
+Source path: remains overlays/staging
+Destination: keep staging server/namespace
+Changed output: release v1 -> v2
+Environment values: staging endpoint, info, feature=false
+Evidence: development results and required staging checks to complete
+Recovery: approved revision/config combination to roll back to
 ```
 
-Quyền review/merge production cần được thực thi bằng cơ chế Git và quyền Argo CD, không chỉ ghi trong mô tả. Ngay cả người không có quyền bấm sync vẫn có thể gián tiếp gây triển khai nếu được phép thay nguồn mà app auto-sync đang theo dõi.
+Production review and merge permissions must be enforced through Git controls and Argo CD permissions, not merely written in descriptions. Even someone without permission to click sync can indirectly trigger deployment if allowed to modify a source tracked by an auto-sync app.
 
-## 13. Những lỗi dễ gặp
+## 13. Common pitfalls
 
-| Hiện tượng | Nguyên nhân cần xét | Hướng điều chỉnh |
+| Symptom | Cause to Investigate | Remediation |
 | --- | --- | --- |
-| Production có endpoint development | Copy cả patch/values của development hoặc chọn sai path | Sửa nguồn môi trường, đối chiếu manifest cuối và destination |
-| Cả ba đổi khi chỉ định thử development | Cùng theo branch với giá trị release/base dùng chung | Chọn revision/giá trị phát hành từng môi trường rõ ràng |
-| Staging khác production mà không ai giải thích được | Bản sao manifest phân kỳ, nhiều lớp override | Giảm lặp cấu trúc và ghi nhận khác biệt có chủ ý |
-| Sửa values nhưng output không đổi | Giá trị bị parameters/valuesObject hoặc file sau ghi đè | Kiểm tra thứ tự ưu tiên ở Application và render cuối |
-| App báo thiếu kustomization/values | Path không tồn tại ở revision đang ghim | Chọn commit chứa đủ file, kiểm tra đúng chữ hoa/thường |
-| Trỏ đúng overlay nhưng deploy nhầm namespace | Application destination sai hoặc manifest tự đặt namespace khác | Đối chiếu namespace hiệu lực của từng resource |
-| Development truy cập nhầm dữ liệu thật | Dùng chung endpoint/credential hoặc quyền chưa tách | Sửa thiết kế dữ liệu/phụ thuộc và quyền môi trường |
-| Merge cấu hình rồi không thấy thay đổi | Application ghim commit cũ hoặc chưa sync | Đọc spec live, pin và operation; không đổi tùy tiện sang HEAD |
-| App Synced nhưng ứng dụng vẫn dùng giá trị cũ | Cơ chế nạp ConfigMap/restart chưa phù hợp | Xác minh cách chương trình đọc cấu hình và rollout thực tế |
-| Rollback làm mất cấu hình production mới | Quay snapshot kéo theo cả overlay cũ | Tạo và review đúng tổ hợp release/cấu hình cần phục hồi |
+| Production has development endpoints | Copied development patch/values or picked wrong path | Fix environment source, compare final manifest and destination |
+| All three change when testing only development | Tracking the same branch with shared release/base values | Select per-environment revisions or release values explicitly |
+| Staging differs from production with no explanation | Diverged manifest copies, many override layers | Reduce structural duplication and document intentional differences |
+| Edited values but output did not change | Values overridden by parameters/valuesObject or later file | Check Application precedence order and final render |
+| App reports missing kustomization/values | Path does not exist at the pinned revision | Choose a commit containing all files, check exact casing |
+| Points to right overlay but deploys to wrong namespace | Wrong Application destination or manifest hardcodes another namespace | Compare effective namespace of each resource |
+| Development accidentally accesses real data | Shared endpoint/credentials or unseparated permissions | Fix data/dependency design and environment permissions |
+| Config merged but no change seen | Application pinned to old commit or not synced yet | Inspect live spec, pin, and operations; do not blindly switch to HEAD |
+| App Synced but app still uses old values | ConfigMap reload/restart mechanism unsuitable | Verify how the program reads config and performs actual rollout |
+| Rollback loses new production configuration | Reverting snapshot also brings back old overlay | Create and review the exact release/config combination to restore |
 
-## 14. Hoàn thành và dọn lab
+## 14. Lab completion and cleanup
 
-Bạn đạt mục tiêu khi chỉ ra được:
+You have achieved the goal when you can demonstrate:
 
-- Base chứa cấu trúc/phần chung, ba overlay biểu diễn khác biệt có chủ ý.
-- Không còn sentinel trong đầu ra của bất kỳ môi trường nào.
-- Ba Application giữ path/project/destination ổn định và đúng ánh xạ.
-- Cùng snapshot có thể tạo ba cấu hình hợp lệ khác nhau; cùng trạng thái Synced không yêu cầu cùng revision trong lúc chuyển tiếp.
-- Development chọn `C2` trước, staging/production giữ `C1` cho tới khi được thay pin riêng.
-- Promotion giữ cấu hình môi trường đích, không sao chép endpoint/toggle của môi trường nguồn.
-- Có thể phân biệt việc lưu cấu hình, sync tài nguyên và xác nhận ứng dụng nạp cấu hình.
+- The base contains shared structure/parts, and the three overlays express intentional differences.
+- No sentinel values remain in the output of any environment.
+- The three Applications maintain stable paths, projects, and destinations with accurate mappings.
+- The same snapshot can produce three different valid configurations; all three being Synced does not require all three to be on the same revision during transitions.
+- Development selects `C2` first while staging and production remain on `C1` until individually re-pinned.
+- Promotion preserves the target environment configuration instead of copying endpoints or toggles from the source environment.
+- You can distinguish between storing configuration, syncing resources, and confirming that the application has loaded the configuration.
 
-Nếu dọn, kiểm tra nguồn sở hữu Application để tránh tự tạo lại, đọc finalizer live và chọn rõ giữ hay xóa workload. Chỉ dọn đúng ba ConfigMap/namespace lab khi đã xác nhận ownership và không có tài nguyên khác cần giữ. Project chỉ được bỏ khi không còn app sử dụng; credential Git/cluster dùng chung tiếp tục theo chính sách nền tảng.
+When cleaning up, check the Application ownership source to avoid recreation, inspect live finalizers, and explicitly choose whether to keep or delete workloads. Only clean up the three lab ConfigMaps/namespaces after confirming ownership and verifying there are no other resources to preserve. Projects should only be removed when no apps still use them; shared Git/cluster credentials continue to be governed by platform policy.

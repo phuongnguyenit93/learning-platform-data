@@ -1,47 +1,47 @@
-# Luồng Spring Kafka có retry, dead-letter topic và phát lại
+# Spring Kafka Flow with Retry, Dead-Letter Topic, and Replay
 
-Trong một hệ thống event streaming, consumer có thể gặp lỗi tạm thời như database timeout, dịch vụ phụ thuộc không sẵn sàng hoặc lỗi kết nối. Một số bản ghi khác có thể sai định dạng hoặc vi phạm quy tắc nghiệp vụ và sẽ không thành công dù thử lại nhiều lần. Nếu mọi lỗi đều làm consumer dừng, luồng xử lý sẽ khó phục hồi; nếu thử lại vô hạn, một bản ghi lỗi có thể giữ partition và làm backlog tăng.
+In an event streaming system, a consumer may encounter transient failures such as database timeouts, unavailable downstream dependencies, or connection errors. Other records may be malformed or violate business rules and will never succeed no matter how many times they are retried. If every error stops the consumer, the pipeline becomes hard to recover; if retried infinitely, a single bad record can block a partition and cause backlog growth.
 
-Bài thực hành này xây dựng một luồng xử lý đơn hàng bằng Java và Spring Kafka. Consumer sẽ thử lại lỗi tạm thời với backoff có giới hạn, chuyển bản ghi hết lượt thử hoặc lỗi không thể khắc phục sang dead-letter topic (DLT), sau đó kiểm tra và phát lại một bản ghi đã được xử lý nguyên nhân lỗi. Mục tiêu là thiết kế được đường đi của một bản ghi từ topic chính đến retry, DLT và replay, đồng thời hiểu tác động của offset, partition, duplicate và ordering.
+This hands-on lab builds an order-processing flow using Java and Spring Kafka. The consumer retries transient errors with bounded backoff, routes records that exhaust retries or fail unrecoverably to a dead-letter topic (DLT), and then inspects and replays a selected record after its root cause has been fixed. The goal is to design a record's path from the main topic through retry, DLT, and replay while understanding the impacts on offsets, partitions, duplicates, and ordering.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, người học có thể:
+After completing this lab, you will be able to:
 
-- Cấu hình producer và consumer Spring Kafka cho một luồng event JSON.
-- Phân biệt lỗi tạm thời có thể retry với lỗi dữ liệu/nghiệp vụ không nên retry.
-- Dùng `DefaultErrorHandler`, `FixedBackOff` và `DeadLetterPublishingRecoverer` để giới hạn số lần xử lý.
-- Tạo DLT có partition phù hợp với topic nguồn và đọc metadata lỗi.
-- Phát lại có kiểm soát sau khi sửa nguyên nhân lỗi.
-- Giải thích vì sao replay có thể tạo duplicate hoặc làm thay đổi thứ tự xử lý.
-- Theo dõi consumer lag, retry, DLT và kết quả xử lý để xác định khi nào cần can thiệp.
+- Configure a Spring Kafka producer and consumer for a JSON event stream.
+- Distinguish transient retryable errors from data/business errors that should not be retried.
+- Use `DefaultErrorHandler`, `FixedBackOff`, and `DeadLetterPublishingRecoverer` to bound processing attempts.
+- Create a DLT with partitions matching the source topic and inspect error metadata.
+- Perform controlled replay after fixing the root cause.
+- Explain why replay can create duplicates or alter processing order.
+- Monitor consumer lag, retries, DLT, and processing outcomes to determine when intervention is needed.
 
-## 2. Kiến trúc bài lab
+## 2. Lab Architecture
 
-Luồng chính sử dụng topic `orders.events`. Consumer group `orders-processor` xử lý mỗi bản ghi. Với lỗi tạm thời, Spring Kafka chờ theo backoff rồi giao lại bản ghi cho listener. Sau số lần thử đã cấu hình, recoverer gửi bản ghi sang `orders.events.DLT`. Lỗi dữ liệu được phân loại là không retryable sẽ đi thẳng đến DLT.
+The main flow uses the `orders.events` topic. Consumer group `orders-processor` processes each record. For transient errors, Spring Kafka waits according to the backoff and redelivers the record to the listener. After the configured number of attempts, the recoverer sends the record to `orders.events.DLT`. Data errors classified as non-retryable go directly to the DLT.
 
 ```mermaid
 flowchart TD
     P[Order producer] --> T[orders.events]
     T --> C[Spring Kafka listener]
-    C -->|Xử lý thành công| OK[Business result]
-    C -->|Lỗi tạm thời| R[Retry với backoff]
-    R -->|Còn lượt thử| C
-    R -->|Hết lượt thử| D[orders.events.DLT]
-    C -->|Lỗi không retryable| D
-    D --> I[Kiểm tra payload và DLT headers]
-    I --> F[Sửa nguyên nhân lỗi]
-    F --> RP[Replay bản ghi được chọn]
+    C -->|Processing succeeds| OK[Business result]
+    C -->|Transient error| R[Retry with backoff]
+    R -->|Attempts remaining| C
+    R -->|Attempts exhausted| D[orders.events.DLT]
+    C -->|Non-retryable error| D
+    D --> I[Inspect payload and DLT headers]
+    I --> F[Fix root cause]
+    F --> RP[Replay selected record]
     RP --> T
 ```
 
-Trong lab, retry dùng `DefaultErrorHandler` với kiểu blocking retry: consumer thử lại bản ghi lỗi theo chính sách của container. Các bản ghi phía sau trên cùng partition có thể phải chờ bản ghi đó được xử lý hoặc phục hồi xong. DLT là nơi lưu những bản ghi không thể xử lý theo chính sách hiện tại, giúp luồng chính tiếp tục tiến lên sau khi recovery thành công.
+In this lab, retries use `DefaultErrorHandler` with blocking retry: the consumer retries the failing record according to the container's policy. Subsequent records on the same partition may have to wait until that record finishes processing or recovery. The DLT serves as a holding area for records that cannot be processed under the current policy, allowing the main stream to move forward once recovery succeeds.
 
-## 3. Chuẩn bị topic và cấu hình ứng dụng
+## 3. Prepare Topics and Application Configuration
 
-Giả sử Kafka broker đã chạy tại `localhost:9092` và dự án Spring Boot đã có dependency `spring-kafka` cùng Jackson. Ví dụ dùng payload dạng chuỗi JSON để tập trung vào cơ chế retry và DLT.
+Assume a Kafka broker is already running at `localhost:9092` and the Spring Boot project includes `spring-kafka` and Jackson dependencies. The example uses JSON string payloads to focus on retry and DLT mechanics.
 
-### 3.1. Cấu hình `application.yml`
+### 3.1. Configure `application.yml`
 
 ```yaml
 spring:
@@ -67,11 +67,11 @@ app:
       dlt: orders.events.DLT
 ```
 
-`enable-auto-commit: false` để listener container quản lý commit offset theo kết quả xử lý. Producer dùng `acks: all` và idempotence để tăng độ tin cậy khi gửi trong cấu hình phù hợp. Đây không phải bảo đảm exactly-once cho toàn bộ nghiệp vụ: database hoặc side effect bên ngoài Kafka vẫn cần cơ chế riêng.
+`enable-auto-commit: false` lets the listener container manage offset commits based on processing outcomes. The producer uses `acks: all` and idempotence to improve send reliability when configured properly. This does not guarantee end-to-end exactly-once semantics for the whole business workflow: databases or external side effects outside Kafka still need their own safeguards.
 
-### 3.2. Tạo topic
+### 3.2. Create the Topics
 
-Topic DLT được định tuyến theo partition của bản ghi nguồn. Vì vậy, DLT phải có ít nhất số partition tương ứng với topic nguồn. Ví dụ tạo hai topic với ba partition:
+The DLT topic is routed by the source record's partition. Therefore, the DLT must have at least as many partitions as the source topic. For example, create both topics with three partitions:
 
 ```java
 @Configuration
@@ -95,13 +95,13 @@ public class OrdersTopicConfiguration {
 }
 ```
 
-Replication factor bằng 1 chỉ phù hợp với broker đơn cho môi trường học tập. Ở production, chọn replication factor, `min.insync.replicas` và `acks` theo yêu cầu độ bền của cụm. DLT cũng cần được bảo vệ, giám sát, cấp ACL và đặt retention phù hợp vì nó có thể chứa dữ liệu lỗi cần điều tra.
+A replication factor of 1 is only suitable for a single-broker learning environment. In production, choose replication factor, `min.insync.replicas`, and `acks` according to the cluster's durability requirements. The DLT also needs protection, monitoring, ACLs, and appropriate retention because it may contain failed data requiring investigation.
 
-Nếu topic đã tồn tại, `KafkaAdmin` có thể tăng số partition khi `NewTopic` khai báo số partition lớn hơn số hiện tại; Kafka không hỗ trợ giảm partition. Hãy kiểm tra cấu hình thực tế bằng công cụ quản trị topic trước khi chạy lab và không tăng partition tùy tiện vì việc đó có thể thay đổi ánh xạ key sang partition.
+If a topic already exists, `KafkaAdmin` can increase the partition count when `NewTopic` declares more partitions than currently exist; Kafka does not support reducing partitions. Check the actual configuration with topic admin tools before running the lab, and do not increase partitions arbitrarily because doing so can alter key-to-partition mappings.
 
-## 4. Viết mô hình sự kiện và xử lý nghiệp vụ
+## 4. Write the Event Model and Business Processor
 
-Một event đơn hàng tối giản có mã đơn, khách hàng và số tiền:
+A minimal order event includes order ID, customer ID, and amount:
 
 ```java
 public record OrderEvent(
@@ -111,7 +111,7 @@ public record OrderEvent(
 ) {}
 ```
 
-Tạo hai loại exception để phân loại lỗi:
+Create two exception types to classify errors:
 
 ```java
 public class TemporaryOrderException extends RuntimeException {
@@ -131,12 +131,12 @@ public class InvalidOrderException extends RuntimeException {
 }
 ```
 
-Trong lab, processor mô phỏng ba trường hợp bằng tiền tố `orderId`:
+In the lab, the processor simulates cases based on the `orderId` prefix:
 
-- `normal-`: xử lý thành công ngay.
-- `retry-`: lỗi ở hai lần đầu rồi thành công ở lần giao thứ ba.
-- `fail-`: luôn phát sinh lỗi tạm thời để kiểm tra chuyển DLT sau khi hết lượt thử.
-- `invalid-`: lỗi dữ liệu không retry và chuyển DLT ngay.
+- `normal-`: succeeds immediately.
+- `retry-`: fails on the first two attempts, then succeeds on the third delivery.
+- `fail-`: always throws a transient error to test DLT routing after exhausting retries.
+- `invalid-`: non-retryable data error that goes straight to the DLT.
 
 ```java
 @Service
@@ -147,11 +147,11 @@ public class OrderProcessor {
         String orderId = event.orderId();
 
         if (orderId.startsWith("invalid-")) {
-            throw new InvalidOrderException("Đơn hàng không hợp lệ: " + orderId);
+            throw new InvalidOrderException("Invalid order: " + orderId);
         }
 
         if (orderId.startsWith("fail-")) {
-            throw new TemporaryOrderException("Dependency đang lỗi với " + orderId);
+            throw new TemporaryOrderException("Dependency failing for " + orderId);
         }
 
         if (orderId.startsWith("retry-")) {
@@ -161,7 +161,7 @@ public class OrderProcessor {
 
             if (attempt <= 2) {
                 throw new TemporaryOrderException(
-                    "Lỗi tạm thời ở lần giao thứ " + attempt
+                    "Transient error on delivery attempt " + attempt
                 );
             }
         }
@@ -172,13 +172,13 @@ public class OrderProcessor {
 }
 ```
 
-`attempts` chỉ là bộ đếm trong bộ nhớ để mô phỏng dependency lỗi hai lần. Nếu ứng dụng restart, bộ đếm mất; không dùng kỹ thuật này để điều khiển retry trong production. Trong hệ thống thật, lỗi phải xuất phát từ kết quả của dependency hoặc một điều kiện nghiệp vụ có thể quan sát được.
+`attempts` is only an in-memory counter to simulate a dependency failing twice. If the application restarts, the counter is lost; do not use this technique to control retries in production. In real systems, failures should arise from actual dependency responses or observable business conditions.
 
-## 5. Tạo listener và error handler
+## 5. Create the Listener and Error Handler
 
-### 5.1. Listener nhận event
+### 5.1. Listener Receiving Events
 
-Listener đọc chuỗi JSON, chuyển thành `OrderEvent`, rồi gọi processor. JSON sai được chuyển thành `InvalidOrderException` để không lặp lại một payload không thể parse.
+The listener reads the JSON string, deserializes it into `OrderEvent`, and calls the processor. Malformed JSON is wrapped in `InvalidOrderException` so an unparseable payload is not retried repeatedly.
 
 ```java
 @Component
@@ -200,7 +200,7 @@ public class OrderEventListener {
         try {
             event = objectMapper.readValue(payload, OrderEvent.class);
         } catch (JsonProcessingException ex) {
-            throw new InvalidOrderException("Payload JSON không hợp lệ", ex);
+            throw new InvalidOrderException("Invalid JSON payload", ex);
         }
 
         processor.process(event);
@@ -208,11 +208,11 @@ public class OrderEventListener {
 }
 ```
 
-Không bắt mọi exception rồi chỉ ghi log trong listener. Nếu listener nuốt exception và trả về bình thường, container xem bản ghi đã xử lý thành công và có thể commit offset; error handler sẽ không có cơ hội retry hoặc đưa bản ghi vào DLT.
+Do not catch all exceptions and merely log them inside the listener. If the listener swallows exceptions and returns normally, the container treats the record as successfully processed and may commit its offset; the error handler will have no opportunity to retry or send the record to the DLT.
 
-### 5.2. Cấu hình retry và DLT
+### 5.2. Configure Retry and DLT
 
-`DefaultErrorHandler` nhận một recoverer và chính sách backoff. `FixedBackOff(1000L, 2L)` có nghĩa là chờ một giây giữa các lần thử và cho phép hai lần retry sau lần giao đầu tiên. Như vậy, một bản ghi lỗi tạm thời có tối đa ba lần giao cho listener trong chu kỳ xử lý này.
+`DefaultErrorHandler` accepts a recoverer and a backoff policy. `FixedBackOff(1000L, 2L)` means waiting one second between attempts and allowing two retries after the initial delivery. Thus, a transiently failing record gets up to three deliveries to the listener in this processing cycle.
 
 ```java
 @Configuration
@@ -258,27 +258,27 @@ public class OrdersKafkaConfiguration {
 }
 ```
 
-Spring Boot có thể cung cấp `KafkaTemplate` và `ConsumerFactory` từ các thuộc tính cấu hình. Đảm bảo producer factory của template dùng serializer tương thích với dữ liệu và headers cần gửi sang DLT. Ví dụ này dùng key/value dạng chuỗi. Nếu ứng dụng dùng nhiều kiểu payload, cần cấu hình serializer cho cả bản ghi nguồn lẫn bản ghi DLT, hoặc dùng template hỗ trợ đúng các kiểu đó.
+Spring Boot can auto-configure `KafkaTemplate` and `ConsumerFactory` from configuration properties. Ensure the template's producer factory uses serializers compatible with the data and headers sent to the DLT. This example uses string keys and values. If an application handles multiple payload types, configure serializers for both source records and DLT records, or use a template supporting those types.
 
-Resolver định tuyến `orders.events` sang `orders.events.DLT` và giữ nguyên số partition của bản ghi nguồn. Điều này giúp DLT phản ánh phân vùng nguồn và thuận tiện điều tra. Nếu chọn một partition cố định hoặc chiến lược định tuyến khác, cần đánh giá tải và yêu cầu ordering riêng.
+The resolver routes `orders.events` to `orders.events.DLT` while preserving the source record's partition number. This keeps the DLT aligned with the source partitioning for easier investigation. If you pick a fixed partition or another routing strategy, evaluate load and ordering requirements separately.
 
-`InvalidOrderException` được đánh dấu không retryable nên đi đến recoverer ngay. Các exception khác trong ví dụ được retry theo backoff; hãy phân loại exception cẩn thận trong ứng dụng thực tế. Không nên retry lỗi xác thực, dữ liệu sai hoặc lỗi lập trình vô thời hạn. Ngược lại, không nên đưa lỗi database timeout thoáng qua vào nhóm không retryable.
+`InvalidOrderException` is marked non-retryable so it goes straight to the recoverer. Other exceptions in the example are retried according to the backoff; classify exceptions carefully in real applications. Never retry authentication failures, malformed data, or programming bugs indefinitely. Conversely, do not classify transient database timeouts as non-retryable.
 
-Khi dùng trong production, cấu hình recoverer để lỗi publish DLT được phát hiện và không commit bản ghi nguồn như thể recovery đã thành công. Spring Kafka có API để kiểm tra kết quả gửi DLT; tên và hành vi chi tiết cần đối chiếu với phiên bản Spring Kafka của dự án. Cần có metric/alert cho lỗi publish DLT và kiểm tra quyền ghi DLT topic.
+In production, configure the recoverer so DLT publish failures are detected and the source record is not committed as if recovery had succeeded. Spring Kafka provides APIs to inspect DLT send results; check the exact names and behavior against your project's Spring Kafka version. Set up metrics/alerts for DLT publish failures and verify write permissions on the DLT topic.
 
-## 6. Chạy thử luồng xử lý
+## 6. Run the Processing Flow
 
-Khởi động broker, ứng dụng Spring Boot và xác nhận hai topic `orders.events` cùng `orders.events.DLT` đã tồn tại với ba partition.
+Start the broker and the Spring Boot application, and confirm both `orders.events` and `orders.events.DLT` exist with three partitions.
 
-### 6.1. Gửi các bản ghi thử nghiệm
+### 6.1. Send Test Records
 
-Dùng console producer để gửi key và JSON payload vào topic chính:
+Use the console producer to send keys and JSON payloads to the main topic:
 
 ```bash
 kafka-console-producer.sh --bootstrap-server localhost:9092 --topic orders.events --property parse.key=true --property key.separator=:
 ```
 
-Nhập lần lượt từng dòng sau trong console producer:
+Enter each of the following lines in the console producer:
 
 ```text
 normal-001:{"orderId":"normal-001","customerId":"customer-1","amount":120000}
@@ -287,52 +287,52 @@ fail-001:{"orderId":"fail-001","customerId":"customer-3","amount":310000}
 invalid-001:{"orderId":"invalid-001","customerId":"customer-4","amount":90000}
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-| Key | Hành vi | Kết quả |
+| Key | Behavior | Outcome |
 |---|---|---|
-| `normal-001` | Listener xử lý lần đầu thành công | Không vào DLT |
-| `retry-001` | Hai lần đầu ném lỗi, lần thứ ba thành công | Không vào DLT; log có lần xử lý thành công |
-| `fail-001` | Cả ba lần giao đều lỗi tạm thời | Sau hai retry, bản ghi được gửi đến DLT |
-| `invalid-001` | Ném `InvalidOrderException` | Không retry; chuyển đến DLT ngay |
+| `normal-001` | Listener succeeds on first attempt | Does not enter DLT |
+| `retry-001` | First two attempts throw errors, third succeeds | Does not enter DLT; logs show successful processing |
+| `fail-001` | All three deliveries fail transiently | After two retries, record is sent to DLT |
+| `invalid-001` | Throws `InvalidOrderException` | Not retried; sent immediately to DLT |
 
-Với `FixedBackOff(1000L, 2L)`, hai lần retry cách nhau một giây. Thời gian thực tế còn phụ thuộc vào thời gian xử lý, lịch poll và việc publish DLT.
+With `FixedBackOff(1000L, 2L)`, the two retries are separated by one second. Actual elapsed time also depends on processing duration, poll scheduling, and DLT publishing.
 
-### 6.2. Đọc DLT và kiểm tra metadata
+### 6.2. Read the DLT and Inspect Metadata
 
-Dùng một consumer group mới để xem các bản ghi trong DLT:
+Use a new consumer group to inspect records in the DLT:
 
 ```bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders.events.DLT --from-beginning --property print.key=true --property print.headers=true
 ```
 
-Kiểm tra key, payload và các header do Spring Kafka thêm vào. DLT record thường mang thông tin về topic, partition và offset nguồn cùng loại exception và thông điệp lỗi. Các header này giúp trả lời bản ghi đến từ đâu và tại sao nó bị phục hồi.
+Inspect the key, payload, and headers added by Spring Kafka. DLT records typically carry information about the source topic, partition, and offset along with the exception class and error message. These headers answer where the record came from and why it was recovered.
 
-Đối chiếu kết quả với log listener và consumer group. DLT không phải nơi xóa lỗi khỏi hệ thống: nó là hàng đợi điều tra và phục hồi. Cần xác định chủ sở hữu, thời hạn xử lý và chính sách lưu trữ cho bản ghi nằm trong DLT.
+Compare these findings with listener logs and consumer group status. The DLT is not a place to erase errors from the system: it is an investigation and recovery queue. Establish ownership, handling SLAs, and retention policies for records sitting in the DLT.
 
-## 7. Phát lại bản ghi sau khi sửa lỗi
+## 7. Replay Records After Fixing the Root Cause
 
-Replay nghĩa là gửi lại một bản ghi đã được đưa vào DLT sau khi nguyên nhân lỗi được xử lý. Ví dụ, `fail-001` vào DLT vì dependency không sẵn sàng. Sau khi dependency phục hồi hoặc code đã được sửa, người vận hành chọn đúng bản ghi và phát lại vào `orders.events`.
+Replay means resending a record from the DLT after the underlying error cause has been resolved. For instance, `fail-001` landed in the DLT because a dependency was unavailable. Once the dependency recovers or code is fixed, an operator selects the exact record and replays it into `orders.events`.
 
-### 7.1. Replay thủ công trong lab
+### 7.1. Manual Replay in the Lab
 
-Đầu tiên, xác nhận lỗi gốc đã được khắc phục. Nếu `fail-` vẫn luôn ném exception trong processor, sửa mô phỏng hoặc triển khai code đã sửa trước khi replay. Sau đó gửi lại payload được chọn vào topic chính, giữ key:
+First, verify the underlying error has been fixed. If `fail-` still unconditionally throws an exception in the processor, update the simulation or deploy fixed code before replaying. Then resend the selected payload to the main topic, preserving the key:
 
 ```bash
 kafka-console-producer.sh --bootstrap-server localhost:9092 --topic orders.events --property parse.key=true --property key.separator=:
 ```
 
-Ví dụ nhập lại:
+Example re-entry:
 
 ```text
 fail-001:{"orderId":"fail-001","customerId":"customer-3","amount":310000}
 ```
 
-Console producer hữu ích cho lab nhưng không tự bảo toàn toàn bộ headers và metadata của bản ghi DLT. Nó cũng chọn partition lại dựa trên key và partitioner của topic đích. Với production, không dùng thao tác copy/paste làm quy trình replay chính thức.
+The console producer is convenient for labs but does not automatically preserve all DLT headers and metadata. It also re-evaluates the partition using the target topic's key and partitioner. In production, do not rely on copy/paste as a formal replay procedure.
 
-### 7.2. Replay có kiểm soát bằng Java
+### 7.2. Controlled Replay with Java
 
-Một công cụ replay production nên cho phép người vận hành chọn bản ghi cụ thể, xem trước payload và metadata nguồn, xác nhận nguyên nhân đã được sửa, rồi gửi bản ghi đến topic đích. Ví dụ phương thức publisher dưới đây giữ key và chỉ sao chép header nghiệp vụ được cho phép, đồng thời thêm mã replay để truy vết:
+A production replay tool should let operators select specific records, preview payloads and source metadata, confirm the root cause is fixed, and send the record to the target topic. The example publisher method below preserves the key, copies only allowlisted business headers, and adds replay tracking headers:
 
 ```java
 @Service
@@ -367,32 +367,32 @@ public class DltReplayPublisher {
             dltRecord.topic().getBytes(StandardCharsets.UTF_8)
         ));
 
-        // Chỉ xem lần publish là hoàn tất sau khi broker xác nhận.
+        // Consider the publish complete only after broker acknowledgement.
         kafkaTemplate.send(replayRecord).get(10, TimeUnit.SECONDS);
     }
 }
 ```
 
-Đây là publisher được gọi bởi một quy trình quản trị đã chọn bản ghi, không phải listener tự động đọc toàn bộ DLT rồi phát lại. Khi xây dựng quy trình đầy đủ, lưu lại ai phê duyệt, DLT topic/partition/offset nguồn, replay ID, thời điểm, topic đích và kết quả gửi. Nếu công cụ đọc DLT bằng consumer có manual acknowledgment, chỉ acknowledge offset DLT sau khi publish bản ghi đích được xác nhận. Nếu tiến trình dừng sau khi publish nhưng trước khi acknowledge, bản ghi có thể được phát lại lần nữa; consumer đích vẫn cần idempotency.
+This is a publisher invoked by an administrative workflow for selected records, not an automated listener blindly replaying the entire DLT. When building a complete workflow, log who approved it, the source DLT topic/partition/offset, the replay ID, timestamp, target topic, and send outcome. If the tool reads the DLT via a consumer with manual acknowledgment, acknowledge the DLT offset only after the target publish is confirmed. If the process stops after publishing but before acknowledging, the record may be replayed again; the target consumer still requires idempotency.
 
-Không sao chép mù quáng mọi header lỗi sang event mới. Hãy chọn allowlist các header nghiệp vụ như correlation ID và trace context. Header exception có thể dài, chứa thông tin nội bộ hoặc tích lũy qua nhiều lần replay. Giữ metadata DLT cần thiết trong audit record riêng.
+Do not blindly copy all error headers onto the new event. Maintain an allowlist of business headers such as correlation ID and trace context. Exception headers can be large, leak internal details, or accumulate across multiple replays. Keep necessary DLT metadata in a separate audit record.
 
-### 7.3. Điều kiện an toàn trước khi replay
+### 7.3. Safety Preconditions Before Replay
 
-- Nguyên nhân lỗi đã được xác định và sửa; nếu không, bản ghi sẽ quay lại DLT.
-- Payload đã được kiểm tra schema và quy tắc nghiệp vụ. Nếu dữ liệu cần hiệu chỉnh, lưu dấu vết giá trị gốc và giá trị đã sửa theo chính sách audit.
-- Replay có id hoặc dấu vết riêng để phân biệt lần phát ban đầu với lần phát lại.
-- Consumer đích có khả năng chống xử lý trùng bằng event ID hoặc idempotency key phù hợp.
-- Đã đánh giá ordering. Replay một event cũ sau các event mới có thể làm trạng thái nghiệp vụ lùi hoặc sai thứ tự.
-- Người vận hành chọn đúng topic đích và tập bản ghi; không phát lại toàn bộ DLT chỉ vì một lỗi đã được sửa.
+- The root cause has been identified and fixed; otherwise, the record will return to the DLT.
+- The payload has been validated against schema and business rules. If data required correction, keep an audit trail of the original and corrected values per audit policy.
+- Replays carry a distinct ID or marker to distinguish the original emission from the replay.
+- The target consumer can prevent duplicate processing using an appropriate event ID or idempotency key.
+- Ordering has been evaluated. Replaying an older event after newer events may regress business state or apply updates out of order.
+- Operators select the right target topic and record subset; do not replay the entire DLT simply because one bug was fixed.
 
-Nếu event cần thứ tự theo `orderId`, giữ key và xác nhận partitioning strategy không thay đổi. Dù key giống nhau, replay vẫn được ghi ở offset mới và đứng sau những record đã có trong partition. Kafka không thể chèn record trở lại vị trí offset cũ. Nếu nghiệp vụ không chấp nhận event cũ đến muộn, cần quy tắc version/sequence ở consumer hoặc một quy trình sửa trạng thái riêng.
+If events require ordering by `orderId`, preserve the key and verify the partitioning strategy has not changed. Even with the same key, a replayed record is written at a new offset after existing records in that partition. Kafka cannot insert a record back at its old offset. If the business cannot tolerate older events arriving late, consumer-side version/sequence checks or a dedicated state-repair process is required.
 
-## 8. Blocking retry và non-blocking retry
+## 8. Blocking Retry vs. Non-Blocking Retry
 
-Lab chính dùng `DefaultErrorHandler` với backoff trong listener container. Đây là blocking retry: một bản ghi lỗi có thể làm chậm tiến độ partition trong thời gian retry. Cách này dễ theo dõi khi số lần thử ít và thời gian backoff ngắn.
+The main lab uses `DefaultErrorHandler` with backoff inside the listener container. This is blocking retry: a failing record can stall partition progress during the retry period. This approach is easy to reason about when retry counts are low and backoff intervals are short.
 
-Spring Kafka còn hỗ trợ non-blocking retry bằng `@RetryableTopic` ở các phiên bản tương thích. Cách này chuyển bản ghi sang các retry topic theo lịch backoff, để consumer topic chính tiếp tục xử lý những bản ghi khác. Cấu hình có thể có dạng:
+Spring Kafka also supports non-blocking retry via `@RetryableTopic` in compatible versions. This moves failing records to scheduled retry topics per backoff tier, allowing the main topic consumer to keep processing other records. A configuration can look like:
 
 ```java
 @RetryableTopic(
@@ -402,59 +402,59 @@ Spring Kafka còn hỗ trợ non-blocking retry bằng `@RetryableTopic` ở cá
 )
 @KafkaListener(topics = "orders.events", groupId = "orders-processor-retry-topic")
 public void consumeWithRetryTopics(String payload) {
-    // Parse và xử lý event; ném exception để framework chuyển sang retry topic.
+    // Parse and process event; throw exception so framework routes to retry topic.
 }
 ```
 
-Trong ví dụ này, `attempts = "4"` bao gồm lần xử lý đầu tiên; số retry là ba. Tên retry topic cụ thể được Spring Kafka tạo theo cấu hình và phiên bản. Cần kiểm tra topic được tạo, retention, partition, replication và ACL cho toàn bộ retry/DLT topology.
+In this example, `attempts = "4"` includes the initial processing attempt; the number of retries is three. Specific retry topic names are generated by Spring Kafka based on configuration and version. Verify topic creation, retention, partitions, replication, and ACLs across the entire retry/DLT topology.
 
-Non-blocking retry làm thay đổi thứ tự quan sát: một bản ghi bị chuyển sang retry topic có thể hoàn tất sau các bản ghi đến sau trên topic chính. Vì vậy, chỉ chọn nó khi nghiệp vụ chấp nhận khả năng xử lý lệch thứ tự hoặc đã có cơ chế versioning/ordering riêng. Không cấu hình đồng thời hai cơ chế cho cùng listener một cách tùy tiện; chọn một chiến lược retry rõ ràng và kiểm thử đầy đủ theo phiên bản Spring Kafka đang dùng.
+Non-blocking retry alters observed ordering: a record routed to a retry topic may finish after later records on the main topic. Choose it only when business logic tolerates out-of-order processing or already has separate versioning/ordering controls. Do not arbitrarily combine both retry mechanisms on the same listener; pick one clear retry strategy and test it thoroughly against your Spring Kafka version.
 
-## 9. Theo dõi và xử lý sự cố
+## 9. Monitoring and Troubleshooting
 
-Một dashboard tối thiểu nên có các chỉ số sau:
+A minimal dashboard should include the following metrics:
 
-| Nhóm | Chỉ số cần theo dõi | Dấu hiệu cần điều tra |
+| Category | Metrics to monitor | Signals to investigate |
 |---|---|---|
-| Topic chính | Incoming records, bytes in, partition count | Lưu lượng tăng đột ngột hoặc phân bố key lệch |
-| Consumer | Lag theo partition, records consumed, processing duration | Lag tăng liên tục hoặc một partition bị nghẽn |
-| Retry | Số lần giao lại, tổng thời gian retry, exception theo loại | Một exception lặp lại trên nhiều bản ghi |
-| DLT | Số bản ghi mới, tuổi bản ghi cũ nhất, bytes retained | DLT tăng nhưng không có người xử lý |
-| Replay | Số bản ghi được chọn, publish success/failure, duplicate | Replay lặp lại hoặc lỗi quay lại DLT |
+| Main topic | Incoming records, bytes in, partition count | Sudden traffic spikes or key skew |
+| Consumer | Lag per partition, records consumed, processing duration | Continuously rising lag or a stalled partition |
+| Retry | Redelivery count, total retry duration, exceptions by type | One exception repeating across many records |
+| DLT | New records count, age of oldest record, bytes retained | DLT growing with no one handling it |
+| Replay | Selected records count, publish success/failure, duplicates | Repeated replays or failures returning to DLT |
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Bản ghi không được retry | Listener bắt và nuốt exception; exception thuộc nhóm không retryable | Kiểm tra listener và phân loại exception của error handler |
-| Bản ghi thử lại quá nhiều | Backoff/retry count chưa đúng hoặc lỗi không được phân loại | Đếm số lần giao thực tế và kiểm tra `FixedBackOff` |
-| DLT không có bản ghi | Chưa hết retry, recoverer chưa được gọi, hoặc lỗi publish DLT | Kiểm tra log error handler, quyền ghi và kết quả gửi DLT |
-| Publish DLT thất bại | DLT topic thiếu partition, serializer sai, ACL hoặc broker lỗi | Kiểm tra metadata topic, producer error và ACL |
-| Một partition bị lag cao | Poison record đang blocking retry hoặc key bị skew | Xem partition có record lỗi và thời gian xử lý |
-| Replay xong vẫn vào DLT | Nguyên nhân gốc chưa sửa hoặc payload vẫn không hợp lệ | So sánh exception mới với DLT metadata cũ |
-| Replay gây xử lý trùng | Không có idempotency hoặc publish thành công nhưng ack nguồn chưa hoàn tất | Đối chiếu event ID, replay ID và offset |
+| Records are not retried | Listener catches and swallows exceptions; exception is marked non-retryable | Inspect listener and error handler exception classification |
+| Records retry too many times | Misconfigured backoff/retry count or unclassified exception | Count actual deliveries and check `FixedBackOff` |
+| DLT has no records | Retries not exhausted, recoverer not invoked, or DLT publish failed | Inspect error handler logs, write permissions, and DLT send result |
+| DLT publish fails | DLT topic has fewer partitions, wrong serializer, ACL, or broker error | Check topic metadata, producer errors, and ACLs |
+| One partition has high lag | Poison record blocking retries or key skew | Check partition with failing record and processing duration |
+| Replayed record returns to DLT | Root cause not fixed or payload still invalid | Compare new exception against old DLT metadata |
+| Replay causes duplicate processing | Missing idempotency or publish succeeded before source ack completed | Cross-check event ID, replay ID, and offset |
 
-Đừng tăng số retry chỉ để làm biến mất DLT. Retry kéo dài một lỗi không thể khắc phục làm tăng độ trễ và có thể giữ partition. Hãy đặt giới hạn, phân loại lỗi, quan sát nguyên nhân và đưa bản ghi cần điều tra sang DLT.
+Never increase retry counts merely to hide DLT growth. Prolonging retries on an unrecoverable error increases latency and can stall a partition. Set bounds, classify errors, inspect root causes, and route records needing investigation to the DLT.
 
-## 10. Bài tập mở rộng
+## 10. Extended Exercises
 
-1. Thay `FixedBackOff` bằng thời gian 500 ms và bốn lần retry. Đo thời gian từ lần giao đầu đến khi vào DLT.
-2. Đưa `TemporaryOrderException` vào danh sách không retryable, gửi lại `fail-002` và so sánh số lần giao.
-3. Tạo một lỗi deserialize thực sự bằng payload JSON sai. Kiểm tra exception phát sinh ở tầng deserializer khác gì exception phát sinh trong listener. Nếu dùng deserializer trực tiếp cho object, cần cấu hình `ErrorHandlingDeserializer` để error handler có thể xử lý lỗi deserialize theo đúng mô hình của ứng dụng.
-4. Tạo topic nguồn có sáu partition và DLT có ít hơn sáu partition. Quan sát lỗi định tuyến DLT, sau đó sửa cấu hình topic cho tương thích.
-5. Tắt ứng dụng trong lúc retry, khởi động lại và quan sát offset/record được giao lại. Giải thích vì sao xử lý nghiệp vụ cần idempotent.
-6. Gửi nhiều event cùng `orderId` rồi replay một event cũ. Đề xuất cách kiểm soát version hoặc sequence để bảo vệ trạng thái aggregate.
-7. Xây dựng một công cụ replay có allowlist header, xác nhận của người vận hành và audit log; chỉ cho phép replay theo DLT partition/offset hoặc event ID đã chọn.
+1. Change `FixedBackOff` to 500 ms and four retries. Measure the elapsed time from initial delivery until DLT arrival.
+2. Add `TemporaryOrderException` to the non-retryable list, resend `fail-002`, and compare delivery counts.
+3. Trigger a genuine deserialization error with malformed JSON. Compare exceptions raised at the deserializer layer versus inside the listener. When deserializing directly into objects, configure `ErrorHandlingDeserializer` so the error handler can process deserialization errors according to the application's model.
+4. Create a source topic with six partitions and a DLT with fewer than six partitions. Observe the DLT routing failure, then fix the topic configuration to match.
+5. Shut down the application mid-retry, restart it, and observe offsets/records being redelivered. Explain why business handlers must be idempotent.
+6. Send multiple events with the same `orderId` and then replay an older event. Propose how to enforce version or sequence checks to protect aggregate state.
+7. Build a replay tool with header allowlisting, operator confirmation, and audit logging; permit replays only by selected DLT partition/offset or event ID.
 
-## 11. Tiêu chí hoàn thành
+## 11. Completion Criteria
 
-- `normal-001` được xử lý một lần và không xuất hiện trong DLT.
-- `retry-001` được giao lại theo backoff rồi xử lý thành công ở lần thứ ba.
-- `fail-001` được giao tổng cộng ba lần trong cấu hình lab và sau đó xuất hiện trong DLT.
-- `invalid-001` được đưa vào DLT mà không retry.
-- DLT record giữ được key, payload và metadata nguồn cần thiết để điều tra.
-- Sau khi sửa nguyên nhân, một bản ghi được chọn và replay thành công vào topic chính.
-- Người học giải thích được khả năng duplicate, tác động lên ordering và lý do phải chống xử lý trùng.
-- Dashboard/log cho thấy được retry, consumer lag, DLT và kết quả replay.
+- `normal-001` is processed once and does not appear in the DLT.
+- `retry-001` is redelivered per backoff and succeeds on the third attempt.
+- `fail-001` is delivered three times total under the lab config and then appears in the DLT.
+- `invalid-001` is routed to the DLT without retries.
+- DLT records retain the key, payload, and source metadata required for investigation.
+- After fixing the root cause, a selected record is successfully replayed to the main topic.
+- The learner explains duplicate possibilities, ordering impact, and why deduplication is mandatory.
+- Dashboards/logs display retries, consumer lag, DLT, and replay outcomes.
 
-Một luồng retry tốt có giới hạn và có thể giải thích được: lỗi tạm thời được thử lại trong khoảng thời gian xác định, lỗi không thể xử lý được cách ly ở DLT, và replay chỉ diễn ra sau khi nguyên nhân đã được khắc phục. Khi kết hợp các quy tắc đó với idempotency, kiểm soát ordering và quan sát đầy đủ, consumer Spring Kafka có thể phục hồi an toàn mà không biến một bản ghi lỗi thành điểm nghẽn kéo dài của toàn bộ luồng sự kiện.
+A well-designed retry pipeline is bounded and explainable: transient errors are retried within a defined window, unprocessable errors are isolated in the DLT, and replays occur only after root causes are resolved. Combining these rules with idempotency, ordering controls, and full observability enables a Spring Kafka consumer to recover safely without turning one bad record into a prolonged bottleneck for the entire event stream.

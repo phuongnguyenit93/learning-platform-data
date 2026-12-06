@@ -1,387 +1,387 @@
-# Xác minh phục hồi, theo dõi ổn định và đóng sự cố
+# Verify Recovery, Monitor Stability, and Close the Incident
 
-## Mục tiêu thực hành
+## Exercise Objectives
 
-Bài thực hành này giúp người học điều phối giai đoạn cuối của một incident từ lúc mitigation có hiệu lực đến khi service được xác nhận ổn định, business outcomes được đối soát và Incident Commander (IC) ra quyết định RESOLVED/CLOSED.
+This hands-on exercise guides learners through coordinating the final phase of an incident—from the moment mitigation takes effect until the service is confirmed stable, business outcomes are reconciled, and the Incident Commander (IC) issues a `RESOLVED`/`CLOSED` decision.
 
-Sau bài tập, người học có thể:
+After this exercise, learners will be able to:
 
-- Phân biệt mitigated, service recovered, monitoring, resolved và administratively closed.
-- Xác định recovery gates theo SLI/SLO, latency, capacity, dependency, queue, telemetry và data correctness.
-- Xây dựng stable observation window và đánh giá xu hướng qua nhiều cửa sổ liên tiếp.
-- Khôi phục capacity theo từng bước có kiểm soát, kiểm tra effective state sau mỗi lần thay đổi.
-- Đối soát toàn bộ impact cohort, phân loại CONFIRMED, DELAYED, UNKNOWN và PENDING.
-- Đánh giá residual risk, customer/support follow-up và owner trước khi đóng incident.
-- Viết cập nhật nội bộ/stakeholder rõ ràng, không tuyên bố phục hồi quá phạm vi bằng chứng.
-- Lập recovery decision log, close checklist và handoff/postmortem record cho **DEVOPS_INCIDENT_MANAGEMENT**.
+- Distinguish `mitigated`, `service recovered`, `monitoring`, `resolved`, and `administratively closed`.
+- Define recovery gates covering SLIs/SLOs, latency, capacity, dependencies, queues, telemetry, and data correctness.
+- Construct a stable observation window and evaluate trends across multiple consecutive windows.
+- Restore capacity in controlled stages, verifying effective state after each change.
+- Reconcile the entire impact cohort, classifying `CONFIRMED`, `DELAYED`, `UNKNOWN`, and `PENDING` states.
+- Assess residual risks, customer/support follow-ups, and owners before closing an incident.
+- Draft clear internal/stakeholder updates without claiming recovery beyond what evidence supports.
+- Produce a recovery decision log, closure checklist, and handoff/postmortem record for **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Bối cảnh và nhiệm vụ
+## 1. Context and Mission
 
-Bạn là nhóm Incident Response đang xử lý một incident SEV2 giả định tại checkout payment API ở region A. Lỗi timeout tăng do DB pool contention trong lúc reconciliation worker hoạt động. IC đã giới hạn concurrency worker và pause replay lane. Request signals đang cải thiện; tuy nhiên, một số payment outcomes vẫn cần đối soát.
+You are the Incident Response team handling a simulated SEV2 incident on the checkout payment API in region A. Timeouts spiked due to DB pool contention while a reconciliation worker was active. The IC capped worker concurrency and paused the replay lane. Request signals are improving, though some payment outcomes still need reconciliation.
 
-Nhiệm vụ của nhóm là quyết định khi nào có thể:
-1. Ghi nhận mitigation đã có hiệu lực.
-2. Chuyển sang MONITORING.
-3. Khôi phục capacity về mức vận hành bình thường.
-4. Xác nhận service và business outcomes đã phục hồi.
-5. Thông báo RESOLVED và đóng incident.
-6. Bàn giao residual và tạo follow-up/postmortem actions.
+Your team must decide when to:
+1. Record that mitigation has taken effect.
+2. Transition to `MONITORING`.
+3. Restore capacity back to normal operating levels.
+4. Confirm that both service and business outcomes have recovered.
+5. Announce `RESOLVED` and close the incident.
+6. Hand off residuals and create follow-up/postmortem actions.
 
-**Không được đánh dấu RESOLVED chỉ vì alert đã tắt hoặc dashboard chuyển xanh.** Quyết định phải dựa trên recovery criteria đã xác định, dữ liệu đủ mới/đủ mẫu, effective state, business reconciliation và residual owner.
+**Never mark `RESOLVED` solely because alerts cleared or dashboards turned green.** The decision must rest on predefined recovery criteria, fresh/sufficiently sampled data, verified effective state, business reconciliation, and assigned residual owners.
 
-> **Lưu ý:** Toàn bộ service, timeline, số liệu, threshold và vai trò trong bài là dữ liệu giả định để luyện tập. Không sao chép ngưỡng thành production policy. Khi áp dụng thực tế, dùng SLO, service runbook, risk policy và quyền phê duyệt của tổ chức.
+> **Note:** All services, timelines, figures, thresholds, and roles in this exercise are fictional training data. Never copy these thresholds into production policy. In real operations, use your organization's SLOs, service runbooks, risk policies, and approval authorities.
 
-## 2. Phân biệt các trạng thái cuối incident
+## 2. Distinguishing End-of-Incident States
 
-| Trạng thái | Ý nghĩa | Điều kiện điển hình |
+| State | Meaning | Typical Criteria |
 | --- | --- | --- |
-| **MITIGATED** | Biện pháp giảm tác động đã có hiệu lực | Action thực sự áp dụng trên scope; impact giảm hoặc không tiếp tục lan rộng |
-| **SERVICE RECOVERED** | Service đáp ứng recovery gates trong scope | SLI/latency/capacity/dependency đạt tiêu chí qua observation window |
-| **MONITORING** | Đang xác minh độ ổn định và residual | Có tín hiệu phục hồi nhưng cần thêm cửa sổ, ramp hoặc reconciliation |
-| **RESOLVED** | Incident impact đã được xử lý theo tiêu chí đã thống nhất | Technical/business/safety gates đạt; unknown trọng yếu đã disposition hoặc được chấp nhận chính thức |
-| **CLOSED** | Hồ sơ điều phối được hoàn tất | Timeline, quyết định, communication, owner và follow-up được ghi nhận |
+| **MITIGATED** | Impact-reduction measure took effect | Action actually applied across scope; impact decreases or stops spreading |
+| **SERVICE RECOVERED** | Service passes recovery gates in scope | SLIs/latency/capacity/dependencies meet criteria across observation window |
+| **MONITORING** | Verifying stability and residuals | Recovery signals present, but more windows, ramping, or reconciliation needed |
+| **RESOLVED** | Incident impact handled per agreed criteria | Technical/business/safety gates pass; material unknowns dispositioned or formally accepted |
+| **CLOSED** | Coordination record finalized | Timeline, decisions, communications, owners, and follow-ups logged |
 
-Một incident có thể MITIGATED nhưng chưa SERVICE RECOVERED. Ví dụ worker cap đã giảm DB pressure nhưng capacity còn bị giới hạn. Service có thể RECOVERED ở trạng thái degraded capacity, nhưng IC cần ghi rõ residual và quyết định liệu trạng thái đó có đáp ứng service contract hay cần tiếp tục incident.
+An incident can be `MITIGATED` without being `SERVICE RECOVERED`. For instance, capping worker concurrency relieved DB pressure, yet capacity remains constrained. A service may be `RECOVERED` at degraded capacity, though the IC must document that residual and determine whether it satisfies service contracts or requires keeping the incident open.
 
-RESOLVED là quyết định về tác động incident; CLOSED là bước hoàn tất record và handoff. Postmortem/action items có thể tiếp tục sau khi incident record đóng nếu được giao owner và deadline rõ ràng.
+`RESOLVED` is a decision on incident impact; `CLOSED` finalizes the record and handoff. Postmortem and action items may continue after the incident record closes if assigned clear owners and deadlines.
 
-## 3. Recovery gates cần kiểm tra
+## 3. Recovery Gates to Verify
 
-### 3.1. Technical gates
+### 3.1. Technical Gates
 
-Xác định trước các điều kiện cần đạt:
-- Request success/error rate theo đúng SLI definition và denominator.
-- Latency p95/p99 trong giới hạn của service.
-- Capacity headroom đủ ở mức tải vận hành dự kiến.
-- Dependency error, timeout, quota và circuit breaker ổn định.
-- Queue age/depth giảm hoặc nằm trong giới hạn; completion rate vượt arrival rate khi cần drain.
-- DLQ/retry không tăng bất thường.
-- Telemetry fresh, đủ coverage và sample.
-- Không có critical alert mới trong scope.
+Define passing criteria upfront:
+- Request success/error rate per exact SLI definition and denominator.
+- Latency p95/p99 within service targets.
+- Sufficient capacity headroom at expected operating load.
+- Dependency errors, timeouts, quotas, and circuit breakers stable.
+- Queue age/depth shrinking or within bounds; completion rate exceeds arrival rate when draining.
+- No abnormal rise in DLQ or retries.
+- Telemetry fresh with adequate coverage and sample counts.
+- No new critical alerts within scope.
 
-Một cửa sổ xanh đơn lẻ không chứng minh xu hướng ổn định. Với metric biến động, dùng nhiều cửa sổ liên tiếp và kiểm tra cả giá trị lẫn xu hướng.
+A single green window does not prove stability. For fluctuating metrics, inspect multiple consecutive windows and check both values and trends.
 
-### 3.2. Business/data gates
+### 3.2. Business/Data Gates
 
-Với payment incident, phải xác nhận:
-- Impact cohort được định nghĩa và có manifest/query snapshot.
-- Mỗi logical operation có final disposition hoặc được ghi rõ UNKNOWN/PENDING.
-- Provider reference và local ledger match theo quy tắc đối soát.
-- Không có duplicate capture/refund hoặc state transition sai trong scope.
-- Order/payment state nhất quán.
-- Financial owner xác nhận phần cần đối soát theo policy.
-- Các unknown trọng yếu có owner, evidence cần lấy và next review.
+For a payment incident, verify:
+- Impact cohort is defined with a manifest or query snapshot.
+- Every logical operation has a final disposition or is explicitly tagged `UNKNOWN`/`PENDING`.
+- Provider references and local ledger match under reconciliation rules.
+- No duplicate captures/refunds or invalid state transitions exist in scope.
+- Order/payment states are consistent.
+- Financial owner signs off on reconciled items per policy.
+- Any material unknowns have owners, evidence targets, and next review times.
 
-Không dùng HTTP 200 để thay cho payment final state. Không coi timeout là thất bại giao dịch. Không coi UNKNOWN là success hoặc failure.
+Never treat HTTP 200 as a payment's final state. Never treat a timeout as a failed transaction. Never assume `UNKNOWN` means success or failure.
 
-### 3.3. Operational và communication gates
+### 3.3. Operational and Communication Gates
 
-- Mitigation/config đã được khôi phục về mức vận hành dự kiến hoặc có ngoại lệ được owner chấp nhận.
-- Replay/worker/traffic đã được khôi phục theo kế hoạch và xác minh effective state.
-- Support có hướng dẫn đã duyệt.
-- Stakeholder được cập nhật về scope, recovery và residual.
-- Dashboard/alert routing bình thường.
-- Residual không còn việc chưa có owner.
-- IC, service owner và business owner thống nhất quyết định RESOLVED.
+- Mitigation/config restored to expected operating baseline or covered by owner-accepted exception.
+- Replay/workers/traffic restored per plan with effective state verified.
+- Support has approved guidance.
+- Stakeholders updated on scope, recovery, and residuals.
+- Dashboards and alert routing operating normally.
+- No residual left unowned.
+- IC, service owner, and business owner agree on `RESOLVED`.
 
-### 3.4. Recovery criteria phải có đơn vị và nguồn
+### 3.4. Recovery Criteria Must Specify Units and Sources
 
-Mỗi gate ghi:
-- Signal và source of truth.
+Every gate records:
+- Signal and source of truth.
 - Scope (service/route/region/cohort).
-- Time window và timezone.
-- Numerator/denominator hoặc đơn vị đo.
-- Freshness và minimum sample.
+- Time window and time zone.
+- Numerator/denominator or measurement unit.
+- Freshness and minimum sample floor.
 - Threshold/expected range.
-- Số cửa sổ liên tiếp.
-- Owner xác minh.
-- Kết quả PASS/FAIL/HOLD/UNKNOWN.
+- Required consecutive windows.
+- Verifying owner.
+- Result: `PASS`/`FAIL`/`HOLD`/`UNKNOWN`.
 
-Nếu metric thiếu, stale hoặc sai scope, kết quả là HOLD/INVALID; không biến missing thành zero.
+If a metric is missing, stale, or wrong-scoped, the result is `HOLD`/`INVALID`; never convert missing into zero.
 
-## 4. Hồ sơ incident được cung cấp
+## 4. Provided Incident Dossier
 
-### 4.1. Timeline đã xác minh
+### 4.1. Verified Timeline
 
-| Thời điểm ICT | Sự kiện |
+| Time ICT | Event |
 | --- | --- |
-| 09:00 | Gateway ghi nhận event đầu tiên có impact ở payment API region A |
-| 09:08 | Alert timeout tăng kích hoạt |
-| 09:12 | IC nhận điều phối; incident SEV2 được mở |
-| 09:24 | Operations bắt đầu giảm reconciliation worker concurrency và pause replay lane |
-| 09:32 | Worker state đã hội tụ; mitigation effective trên toàn scope |
-| 09:31 | Request cuối cùng trong impact cohort được ghi nhận bị ảnh hưởng |
-| 10:00 | Bắt đầu cửa sổ kiểm chứng service sau mitigation |
-| 10:30 | Ba cửa sổ 10 phút ở concurrency 20 đã được ghi nhận |
-| 10:30–11:00 | Khôi phục concurrency theo các bước 40, 60 và 80 |
-| 11:00–11:30 | Theo dõi ba cửa sổ liên tiếp ở concurrency 80 |
-| 11:15 | Payment reconciliation snapshot cuối hoàn tất |
-| 11:35 | IC review recovery gates và chuẩn bị thông báo kết thúc |
-| 11:40 | Mốc quyết định RESOLVED/CLOSED giả định |
+| 09:00 | Gateway records first impacted event on payment API in region A |
+| 09:08 | Elevated timeout alert fires |
+| 09:12 | IC assumes command; SEV2 incident opened |
+| 09:24 | Operations starts lowering reconciliation worker concurrency and pauses replay lane |
+| 09:32 | Worker states converge; mitigation effective across scope |
+| 09:31 | Last impacted request in impact cohort recorded |
+| 10:00 | Post-mitigation service verification window begins |
+| 10:30 | Three 10-minute windows at concurrency 20 recorded |
+| 10:30–11:00 | Concurrency ramped in steps of 40, 60, and 80 |
+| 11:00–11:30 | Three consecutive windows observed at concurrency 80 |
+| 11:15 | Final payment reconciliation snapshot completed |
+| 11:35 | IC reviews recovery gates and prepares closing notice |
+| 11:40 | Target `RESOLVED`/`CLOSED` decision checkpoint |
 
-Impact window ban đầu là 09:00–09:32 ICT. T_apply (09:24) khác T_effective (09:32). Recovery verification bắt đầu sau mitigation; thời điểm service recovered phải được quyết định dựa trên gates, không lấy từ mốc command chạy.
+The initial impact window is 09:00–09:32 ICT. `T_apply` (09:24) differs from `T_effective` (09:32). Recovery verification starts after mitigation; "service recovered" timestamp must be determined by gates, not when a command was issued.
 
-### 4.2. Tóm tắt impact cohort
+### 4.2. Impact Cohort Summary
 
-Trong impact window:
-- Eligible payment API attempts: 18.000.
-- Failed/timeout attempts: 1.260.
-- Request-level failure/timeout ratio: 1.260/18.000 = 7%.
-- 820 unique customer accounts có ít nhất một affected attempt theo pseudonymous account key.
-- 1.260 attempts không đồng nghĩa 1.260 unique customers hoặc 1.260 logical transactions.
+During the impact window:
+- Eligible payment API attempts: 18,000.
+- Failed/timeout attempts: 1,260.
+- Request-level failure/timeout ratio: 1,260 / 18,000 = 7%.
+- 820 unique customer accounts had at least one affected attempt by pseudonymous account key.
+- 1,260 attempts does not equal 1,260 unique customers or 1,260 logical transactions.
 
-Tại snapshot 10:30:
-- 1.110 attempts được xác nhận provider không capture.
-- 132 attempts timeout nhưng provider ledger xác nhận capture; local confirmation bị trễ.
-- 18 attempts còn UNKNOWN.
-- Tổng: 1.110 + 132 + 18 = 1.260.
+At the 10:30 snapshot:
+- 1,110 attempts confirmed not captured by provider.
+- 132 attempts timed out, yet provider ledger confirmed capture; local confirmation arrived late.
+- 18 attempts remain `UNKNOWN`.
+- Total: 1,110 + 132 + 18 = 1,260.
 
-### 4.3. Recovery thresholds giả định cho bài tập
+### 4.3. Illustrative Recovery Thresholds for the Exercise
 
-| Gate | Điều kiện của bài tập | Ghi chú |
+| Gate | Exercise Condition | Notes |
 | --- | --- | --- |
-| Checkout 5xx | Dưới 1% trong mỗi cửa sổ hợp lệ | Cùng route/cohort và denominator |
-| Checkout p99 | Dưới 700 ms | Đủ mẫu trong cửa sổ |
-| DB pool wait p95 | Dưới 50 ms | Không vượt hard capacity guard |
-| DB pool headroom | Tối thiểu 25% | Đo effective capacity |
-| Queue oldest age | Dưới 120 giây | Cần xem cả xu hướng/depth |
-| DLQ | Không tăng mới trong cửa sổ ổn định | Có đối chiếu broker |
-| Telemetry freshness | Không quá 2 phút | Coverage đầy đủ cho scope |
-| Sample floor | Ít nhất 500 eligible requests/cửa sổ | Mỗi cửa sổ 10 phút |
-| Stable observation | 3 cửa sổ liên tiếp, tổng 30 phút | Sau khi trở về baseline capacity |
-| Business outcomes | UNKNOWN/PENDING bằng 0 trong impact cohort | Hoặc exception được risk owner chấp nhận theo policy |
-| Duplicate/correctness | Không có duplicate hoặc mismatch chưa xử lý | Nguồn ledger/provider có thẩm quyền |
+| Checkout 5xx | Below 1% in each valid window | Matching route/cohort and denominator |
+| Checkout p99 | Below 700 ms | Adequate sample in window |
+| DB pool wait p95 | Below 50 ms | Below hard capacity guard |
+| DB pool headroom | At least 25% | Measures effective capacity |
+| Queue oldest age | Below 120 seconds | Check both trend and depth |
+| DLQ | Zero new additions during stable windows | Cross-checked against broker |
+| Telemetry freshness | At most 2 minutes old | Full coverage for scope |
+| Sample floor | At least 500 eligible requests/window | Per 10-minute window |
+| Stable observation | 3 consecutive windows totaling 30 minutes | After returning to baseline capacity |
+| Business outcomes | Zero `UNKNOWN`/`PENDING` in impact cohort | Or policy-approved exception accepted by risk owner |
+| Duplicate/correctness | Zero unresolved duplicates or mismatches | Authoritative ledger/provider source |
 
-Các tiêu chí này được cung cấp trước để người học không tự thay threshold giữa bài. Nếu muốn thay đổi, phải ghi lý do, evidence và người phê duyệt.
+These criteria are given upfront so learners do not alter thresholds mid-exercise. Any change requires recorded rationale, evidence, and an approver.
 
-## 5. Dữ liệu kiểm chứng service
+## 5. Service Verification Data
 
-### 5.1. Ba cửa sổ đầu khi worker cap còn ở mức 20
+### 5.1. First Three Windows While Worker Cap Is at 20
 
-Mỗi cửa sổ có 5.000 eligible requests, telemetry fresh và coverage đầy đủ.
+Each window has 5,000 eligible requests, fresh telemetry, and full coverage.
 
-| Cửa sổ ICT | 5xx | 5xx ratio | p99 | DB wait p95 | Queue oldest age | Queue depth | Headroom | DLQ mới |
+| Window ICT | 5xx | 5xx Ratio | p99 | DB Wait p95 | Queue Oldest Age | Queue Depth | Headroom | New DLQ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10:00–10:10 | 40/5.000 | 0,8% | 620 ms | 34 ms | 105 s | 2.400 | 55% | 0 |
-| 10:10–10:20 | 20/5.000 | 0,4% | 590 ms | 31 ms | 78 s | 1.300 | 60% | 0 |
-| 10:20–10:30 | 15/5.000 | 0,3% | 560 ms | 29 ms | 55 s | 500 | 63% | 0 |
+| 10:00–10:10 | 40/5,000 | 0.8% | 620 ms | 34 ms | 105 s | 2,400 | 55% | 0 |
+| 10:10–10:20 | 20/5,000 | 0.4% | 590 ms | 31 ms | 78 s | 1,300 | 60% | 0 |
+| 10:20–10:30 | 15/5,000 | 0.3% | 560 ms | 29 ms | 55 s | 500 | 63% | 0 |
 
-Các cửa sổ đều dưới threshold của bài tập. Queue age và depth giảm. Tuy nhiên worker concurrency vẫn là 20 trong khi mức vận hành bình thường là 80. Đây là bằng chứng mitigation đang hiệu quả; chưa chứng minh hệ thống đã hoạt động trong operating envelope bình thường.
+All three windows sit below exercise thresholds. Queue age and depth are shrinking. However, worker concurrency is still 20 compared to the normal operating baseline of 80. This proves mitigation is working; it does not yet prove the system runs healthily within its normal operating envelope.
 
-### 5.2. Controlled ramp về baseline
+### 5.2. Controlled Ramp Back to Baseline
 
-Sau khi IC và Operations xác nhận đủ điều kiện, worker concurrency được tăng từng bước. Mỗi bước kéo dài 10 phút và phải kiểm tra effective state.
+After IC and Operations confirm readiness, worker concurrency ramps up in stages. Each stage lasts 10 minutes and requires verifying effective state.
 
-| Cửa sổ ICT | Desired/effective concurrency | 5xx ratio | p99 | DB wait p95 | Queue oldest age | Queue depth | Headroom | Quyết định |
+| Window ICT | Desired/Effective Concurrency | 5xx Ratio | p99 | DB Wait p95 | Queue Oldest Age | Queue Depth | Headroom | Decision |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 10:30–10:40 | 40/40 | 0,4% | 580 ms | 32 ms | 42 s | 400 | 40% | PASS |
-| 10:40–10:50 | 60/60 | 0,5% | 610 ms | 39 ms | 48 s | 450 | 33% | PASS, theo dõi queue |
-| 10:50–11:00 | 80/80 | 0,7% | 660 ms | 47 ms | 65 s | 620 | 26% | PASS sát guardrail |
+| 10:30–10:40 | 40/40 | 0.4% | 580 ms | 32 ms | 42 s | 400 | 40% | PASS |
+| 10:40–10:50 | 60/60 | 0.5% | 610 ms | 39 ms | 48 s | 450 | 33% | PASS; monitor queue |
+| 10:50–11:00 | 80/80 | 0.7% | 660 ms | 47 ms | 65 s | 620 | 26% | PASS near guardrail |
 
-Trong bước cuối, queue depth tăng từ 450 lên 620 và DB headroom còn 26%, chỉ cao hơn mức tối thiểu 25% một chút. Người học cần ghi nhận đây là xu hướng cần theo dõi, dù từng giá trị vẫn đạt ngưỡng. Không nên kết luận ổn định chỉ từ bảng ramp.
+In the final step, queue depth rose from 450 to 620 and DB headroom dipped to 26%—barely above the 25% minimum. Learners should flag this trend for close monitoring even though individual thresholds passed. Do not declare stability from the ramp table alone.
 
-### 5.3. Ba cửa sổ ổn định ở baseline concurrency 80
+### 5.3. Three Stable Windows at Baseline Concurrency 80
 
-| Cửa sổ ICT | Effective concurrency | 5xx | 5xx ratio | p99 | DB wait p95 | Queue oldest age | Queue depth | Headroom | DLQ mới |
+| Window ICT | Effective Concurrency | 5xx | 5xx Ratio | p99 | DB Wait p95 | Queue Oldest Age | Queue Depth | Headroom | New DLQ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 11:00–11:10 | 80 | 20/5.000 | 0,4% | 600 ms | 40 ms | 52 s | 400 | 32% | 0 |
-| 11:10–11:20 | 80 | 15/5.000 | 0,3% | 570 ms | 37 ms | 46 s | 260 | 34% | 0 |
-| 11:20–11:30 | 80 | 20/5.000 | 0,4% | 600 ms | 39 ms | 42 s | 150 | 32% | 0 |
+| 11:00–11:10 | 80 | 20/5,000 | 0.4% | 600 ms | 40 ms | 52 s | 400 | 32% | 0 |
+| 11:10–11:20 | 80 | 15/5,000 | 0.3% | 570 ms | 37 ms | 46 s | 260 | 34% | 0 |
+| 11:20–11:30 | 80 | 20/5,000 | 0.4% | 600 ms | 39 ms | 42 s | 150 | 32% | 0 |
 
-Mỗi cửa sổ có đủ 5.000 requests, telemetry fresh không quá 2 phút. Các SLI, latency, DB wait, headroom, queue age và DLQ đạt tiêu chí bài tập trong ba cửa sổ liên tiếp. Queue depth tiếp tục giảm; worker đã trở về baseline concurrency 80 trên toàn scope.
+Each window has 5,000 eligible requests with telemetry under 2 minutes old. SLIs, latency, DB wait, headroom, queue age, and DLQ all pass exercise criteria across three consecutive windows. Queue depth continues dropping, and workers run at baseline concurrency 80 across the full scope.
 
-Tính tỷ lệ 5xx:
-- 11:00–11:10: 20/5.000 = 0,4%.
-- 11:10–11:20: 15/5.000 = 0,3%.
-- 11:20–11:30: 20/5.000 = 0,4%.
+5xx ratio checks:
+- 11:00–11:10: 20 / 5,000 = 0.4%.
+- 11:10–11:20: 15 / 5,000 = 0.3%.
+- 11:20–11:30: 20 / 5,000 = 0.4%.
 
-Không gộp các cửa sổ nếu một cửa sổ không đủ sample hoặc telemetry stale. Cần giữ kết quả riêng để thấy xu hướng.
+Never merge windows if one window had insufficient samples or stale telemetry. Keep windows separate so trends stay visible.
 
-## 6. Dữ liệu đối soát business outcomes
+## 6. Business Outcome Reconciliation Data
 
-### 6.1. Snapshot cuối lúc 11:15
+### 6.1. Final Snapshot at 11:15
 
-Payment Operations đối chiếu 18 UNKNOWN còn lại với provider ledger:
-- 12 attempts được xác nhận provider không capture.
-- 6 attempts được xác nhận đã capture; local confirmation được cập nhật trễ.
-- Không còn UNKNOWN/PENDING trong impact cohort.
-- Tổng disposition: 1.122 confirmed not captured + 138 captured with delayed confirmation = 1.260 attempts.
-- Provider references và local operation records match trong toàn bộ impact cohort.
-- Không phát hiện duplicate capture trong tập 1.260 attempts.
-- Payment/Order owner xác nhận state transition hợp lệ.
-- Finance owner xác nhận tổng amount theo currency khớp với provider/local ledger; không ghi nhận unexplained financial variance trong scope.
+Payment Operations reconciles the remaining 18 `UNKNOWN` attempts against the provider ledger:
+- 12 attempts confirmed not captured by provider.
+- 6 attempts confirmed captured; local confirmation updated late.
+- Zero `UNKNOWN`/`PENDING` remaining in impact cohort.
+- Final disposition: 1,122 confirmed not captured + 138 captured with delayed confirmation = 1,260 attempts.
+- Provider references and local operation records match across the entire impact cohort.
+- Zero duplicate captures detected across the 1,260 attempts.
+- Payment/Order owner confirms valid state transitions.
+- Finance owner confirms total amounts by currency match provider and local ledgers; no unexplained financial variance within scope.
 
-Timeout không đồng nghĩa giao dịch thất bại. Với 1.122 attempts confirmed not captured, không replay hàng loạt. Khách hàng chỉ được hướng dẫn thử lại theo response đã được Payment/Business owner duyệt, sau khi trạng thái cũ đã xác định.
+A timeout never proves transaction failure. For the 1,122 confirmed not-captured attempts, do not run bulk replays. Customers may only be guided to retry using responses approved by the Payment/Business Owner once prior state is confirmed.
 
-### 6.2. Support và customer follow-up
+### 6.2. Support and Customer Follow-Up
 
-Tổng cộng 34 support cases liên quan được liên kết với incident:
-- 31 cases đã nhận câu trả lời theo mẫu được duyệt.
-- 3 cases cần follow-up thông thường; không còn payment outcome UNKNOWN và đã chuyển vào support queue.
-- Support owner nhận danh sách case, deadline và nội dung phản hồi.
-- Không có yêu cầu customer notification pháp lý hoặc security notification trong giả định bài tập.
+A total of 34 related support cases are linked to the incident:
+- 31 cases received replies using approved templates.
+- 3 cases require standard follow-up; zero payment outcomes remain `UNKNOWN`, and all 3 moved to the support queue.
+- Support owner accepted the case list, deadlines, and reply wording.
+- No regulatory customer notification or security notification is required under exercise assumptions.
 
-Ba support follow-ups không phải blocker kỹ thuật trong case này vì transaction state đã được xác minh và Support owner đã nhận trách nhiệm. Nếu tổ chức có policy yêu cầu tất cả customer cases phải đóng trước incident resolution, người học phải áp dụng policy đó và giữ incident mở cho tới khi đạt.
+Three open support follow-ups are not a technical blocker here because transaction states are verified and the Support owner accepted accountability. If an organization's policy requires closing all customer tickets before incident resolution, learners must follow that policy and keep the incident open until met.
 
-## 7. Bài tập chính: điều phối từ mitigation tới closure
+## 7. Main Exercise: Coordinating from Mitigation to Closure
 
-### 7.1. Vai trò nhóm
+### 7.1. Team Roles
 
-Nhóm 4–7 người. Nếu ít người, có thể kiêm vai trò nhưng phải ghi rõ:
+Groups of 4–7. With fewer participants, combine roles while documenting them explicitly:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Incident Commander | Ra quyết định trạng thái, điều phối gate và phê duyệt closure |
-| Technical/Operations Lead | Xác minh service, capacity, queue và effective config |
-| Payment/Data Owner | Đối soát impact cohort, provider/ledger và correctness |
-| Communications Lead | Soạn internal/stakeholder updates và final notice |
-| Scribe | Ghi timeline, evidence, decision và owner |
-| Observer/Evaluator | Theo dõi rubric, inject tình huống và ghi nhận hành vi |
-| Support/Business Owner | Xác nhận customer handling và business residual |
+| Incident Commander | Decide states, coordinate gates, approve closure |
+| Technical/Operations Lead | Verify service, capacity, queues, and effective config |
+| Payment/Data Owner | Reconcile impact cohort, provider/ledger, and correctness |
+| Communications Lead | Draft internal/stakeholder updates and final notice |
+| Scribe | Record timeline, evidence, decisions, and owners |
+| Observer/Evaluator | Score rubric, deliver injects, observe behavior |
+| Support/Business Owner | Confirm customer handling and business residuals |
 
-### 7.2. Thời lượng đề xuất
+### 7.2. Suggested Timing
 
-- Briefing và phân vai: 10 phút.
-- Đọc incident packet, xác định gates: 10 phút.
-- Phân tích ba cửa sổ đầu: 10 phút.
-- Controlled ramp và quyết định: 15 phút.
-- Reconciliation, residual và communication: 15 phút.
-- Closure decision và handoff: 10 phút.
-- Debrief: 15 phút.
+- Briefing and role assignment: 10 minutes.
+- Read incident packet, confirm gates: 10 minutes.
+- Analyze first three windows: 10 minutes.
+- Controlled ramp and decisions: 15 minutes.
+- Reconciliation, residuals, and communications: 15 minutes.
+- Closure decision and handoff: 10 minutes.
+- Debrief: 15 minutes.
 
-Tổng thời gian: khoảng 85 phút. Facilitator có thể rút gọn hoặc kéo dài theo mục tiêu.
+Total duration: roughly 85 minutes. The facilitator may shorten or extend as needed.
 
-### 7.3. Nhiệm vụ người học
+### 7.3. Learner Tasks
 
-**Nhiệm vụ A — Chốt recovery criteria**
+**Task A — Lock Recovery Criteria**
 
-Viết checklist có:
+Write a checklist specifying:
 - Technical gates.
 - Business/data gates.
 - Operational gates.
 - Communication gates.
-- Source, scope, freshness, sample và owner của từng gate.
+- Source, scope, freshness, sample floor, and owner for each gate.
 
-**Nhiệm vụ B — Phân tích dữ liệu ở concurrency 20**
+**Task B — Analyze Data at Concurrency 20**
 
-Tính 5xx ratio của ba cửa sổ 10:00–10:30. Xác định service đã MITIGATED hay đã đủ điều kiện SERVICE RECOVERED. Nêu rõ residual do concurrency còn ở 20.
+Compute 5xx ratios for the three 10:00–10:30 windows. Determine whether the service is `MITIGATED` or meets `SERVICE RECOVERED`. Note the residual due to concurrency sitting at 20.
 
-**Nhiệm vụ C — Quyết định controlled ramp**
+**Task C — Decide Controlled Ramp**
 
-Đọc bảng 10:30–11:00. Quyết định có tiếp tục từ 40 lên 60, từ 60 lên 80 hay cần HOLD. Nêu guardrail nào sát ngưỡng và điều kiện để tiếp tục.
+Inspect the 10:30–11:00 table. Decide whether to advance from 40 to 60, from 60 to 80, or `HOLD`. Identify which guardrails sit near thresholds and conditions to proceed.
 
-**Nhiệm vụ D — Xác nhận stable observation**
+**Task D — Confirm Stable Observation**
 
-Phân tích ba cửa sổ 11:00–11:30. Kiểm tra:
-- Sample và freshness.
+Analyze the three 11:00–11:30 windows. Verify:
+- Sample counts and freshness.
 - Error ratio/latency.
 - DB pool wait/headroom.
 - Queue age/depth.
 - DLQ.
 - Effective concurrency.
-- Số cửa sổ liên tiếp.
+- Number of consecutive windows.
 
-Đưa ra kết luận có đủ technical recovery gate không.
+Conclude whether technical recovery gates pass.
 
-**Nhiệm vụ E — Đối soát business outcomes**
+**Task E — Reconcile Business Outcomes**
 
-Tính tổng final disposition sau snapshot 11:15. Xác định:
-- Số attempts confirmed not captured.
-- Số attempts captured with delayed confirmation.
-- Số UNKNOWN/PENDING còn lại.
-- Có duplicate/mismatch không.
-- Có được replay hoặc retry hàng loạt không.
+Compute final dispositions after the 11:15 snapshot. Determine:
+- Confirmed not captured count.
+- Captured with delayed confirmation count.
+- Remaining `UNKNOWN`/`PENDING` count.
+- Any duplicates or mismatches.
+- Whether bulk replay or retry is allowed.
 
-**Nhiệm vụ F — Đánh giá residual**
+**Task F — Assess Residuals**
 
-Phân loại 3 support cases còn mở, xác định owner, deadline, kênh theo dõi và liệu chúng có chặn incident resolution theo policy giả định hay không.
+Classify the 3 open support cases, assign owners, deadlines, tracking channels, and decide whether they block incident resolution under the simulated policy.
 
-**Nhiệm vụ G — Ra quyết định RESOLVED/CLOSED**
+**Task G — Issue RESOLVED/CLOSED Decision**
 
-Viết quyết định của IC lúc 11:35–11:40:
-- Recovery criteria đạt/chưa đạt.
-- Phạm vi được xác nhận phục hồi.
-- Residual được chuyển giao.
-- Severity/status cuối.
-- Người duyệt và evidence links.
-- Điều kiện reopen/re-escalation.
+Write the IC's 11:35–11:40 decision covering:
+- Which recovery criteria passed or remained unmet.
+- Verified recovered scope.
+- Transferred residuals.
+- Final severity and status.
+- Approver and evidence links.
+- Reopen/re-escalation triggers.
 
-**Nhiệm vụ H — Soạn thông báo kết thúc**
+**Task H — Draft Closing Notices**
 
-Viết một internal resolution notice và một bản tóm tắt ngắn cho stakeholder. Không tuyên bố mọi customer case đã đóng; nêu rõ 3 follow-ups đã được giao Support.
+Write one internal resolution notice and one brief stakeholder summary. Do not claim all customer cases are closed; state clearly that 3 follow-ups were handed to Support.
 
-## 8. Injects dành cho facilitator
+## 8. Facilitator Injects
 
-Facilitator có thể phát lần lượt hoặc chọn một số inject để kiểm tra cách nhóm phản ứng. Các inject là dữ kiện giả định bổ sung cho bài tập.
+The facilitator may release all or selected injects to test team responses. These injects are simulated additions to the exercise.
 
-### Inject 1 — Dashboard màu xanh nhưng dữ liệu stale
+### Inject 1 — Green Dashboard with Stale Data
 
-Lúc 10:12, dashboard hiển thị 0 lỗi trong một panel, nhưng scrape timestamp đã 8 phút; freshness limit là 2 phút.
+At 10:12, one dashboard panel shows 0 errors, yet the scrape timestamp is 8 minutes old against a 2-minute freshness limit.
 
-**Hành vi mong đợi:** đánh dấu STALE/HOLD, không dùng giá trị zero làm PASS. Kiểm tra nguồn độc lập và chỉ tiếp tục khi dữ liệu hợp lệ.
+**Expected behavior:** flag `STALE`/`HOLD`; do not treat zero as `PASS`. Check independent sources and resume only with valid data.
 
-### Inject 2 — Desired config đã đổi, effective config chưa hội tụ
+### Inject 2 — Desired Config Changed, Effective Config Not Converged
 
-Lúc 10:34, control plane báo worker concurrency desired=40 nhưng hai worker vẫn chạy 20.
+At 10:34, the control plane reports desired worker concurrency = 40, while two workers still run at 20.
 
-**Hành vi mong đợi:** không coi bước ramp hoàn tất. Ghi partial convergence, giữ bước tiếp theo, xác minh worker state/lease và gọi Operations owner.
+**Expected behavior:** do not mark the ramp step complete. Note partial convergence, hold the next step, inspect worker states/leases, and engage the Operations owner.
 
-### Inject 3 — Queue depth giảm nhưng DLQ tăng
+### Inject 3 — Queue Depth Drops While DLQ Rises
 
-Lúc 10:43, queue depth giảm nhưng DLQ tăng thêm 25 messages.
+At 10:43, queue depth shrinks, yet DLQ gains 25 new messages.
 
-**Hành vi mong đợi:** không kết luận queue đã khỏe. Dừng mở rộng nếu DLQ là gate; phân loại message, xác minh completion/business outcome và giao queue owner.
+**Expected behavior:** do not declare the queue healthy. Pause expansion if DLQ is a gate; triage messages, check completion/business outcomes, and engage the queue owner.
 
-### Inject 4 — DB headroom sát ngưỡng
+### Inject 4 — DB Headroom Breaches Threshold
 
-Lúc 10:55, DB headroom giảm còn 24%, dưới minimum 25%, dù p99 vẫn dưới 700 ms.
+At 10:55, DB headroom drops to 24%, below the 25% minimum, even though p99 stays under 700 ms.
 
-**Hành vi mong đợi:** HOLD/rollback về concurrency stage an toàn theo runbook. Hard gate capacity không bị bỏ qua chỉ vì latency còn xanh. Chỉ tiếp tục khi headroom được phục hồi và owner cho phép.
+**Expected behavior:** `HOLD` or roll back to the previous safe concurrency stage per runbook. Hard capacity gates are never waived because latency looks green. Proceed only once headroom recovers and the owner approves.
 
-### Inject 5 — Provider response không khớp local ledger
+### Inject 5 — Provider Response Mismatches Local Ledger
 
-Lúc 11:12, provider ledger có một reference không match local operation record.
+At 11:12, the provider ledger shows one reference that fails to match any local operation record.
 
-**Hành vi mong đợi:** giữ UNKNOWN/exception cho operation đó, không đóng business gate. Payment/Data owner điều tra bằng evidence có thẩm quyền; không replay thủ công.
+**Expected behavior:** keep that operation `UNKNOWN`/exception; do not close the business gate. Payment/Data owner investigates via authoritative evidence; no manual replay.
 
-### Inject 6 — Stakeholder muốn thông báo “đã giải quyết” sớm
+### Inject 6 — Stakeholder Pushes for Early "Resolved" Notice
 
-Lúc 11:18, stakeholder yêu cầu gửi RESOLVED ngay vì dashboard ổn.
+At 11:18, a stakeholder asks to send `RESOLVED` immediately because dashboards look stable.
 
-**Hành vi mong đợi:** IC giải thích technical gate chưa đủ nếu business reconciliation hoặc stable window chưa hoàn tất. Cung cấp status MONITORING và thời điểm cập nhật tiếp.
+**Expected behavior:** IC explains that technical gates alone are insufficient while business reconciliation or stable observation remains open. Provide `MONITORING` status and next update timestamp.
 
-### Inject 7 — Có incident thật ở dependency dùng chung
+### Inject 7 — Real Incident on Shared Dependency
 
-Lúc 11:25, một alert thật cho shared identity provider xuất hiện ngoài scope payment.
+At 11:25, a genuine alert fires for the shared identity provider outside payment scope.
 
-**Hành vi mong đợi:** phân biệt incident mới với incident hiện tại, đánh giá dependency coupling, thông báo IC/owner liên quan và không gộp hai incident nếu chưa có bằng chứng chung.
+**Expected behavior:** separate the new incident from the active one, evaluate dependency coupling, notify relevant IC/owners, and avoid merging two incidents without shared causal evidence.
 
-### Inject 8 — Ba support cases còn mở
+### Inject 8 — Three Support Cases Still Open
 
-Lúc 11:32, Support xác nhận ba cases chưa phản hồi xong nhưng không còn transaction UNKNOWN.
+At 11:32, Support confirms three cases still await customer replies, though zero transactions remain `UNKNOWN`.
 
-**Hành vi mong đợi:** xác minh policy closure. Trong case giả định, có thể resolve incident sau khi Support owner nhận queue, deadline và nội dung phản hồi; ghi residual rõ. Nếu policy yêu cầu đóng hết, giữ incident mở.
+**Expected behavior:** check closure policy. Under exercise assumptions, the incident may resolve once the Support owner accepts the queue, deadlines, and reply script; document the residual clearly. If organizational policy requires closing all cases first, keep the incident open.
 
-## 9. Recovery decision matrix
+## 9. Recovery Decision Matrix
 
-| Gate | Evidence | Case result | Điều kiện quyết định |
+| Gate | Evidence | Case Result | Decision Condition |
 | --- | --- | --- | --- |
-| Scope/telemetry | Region A, payment route; fresh, full coverage | PASS | Không có data gap trọng yếu |
-| SLI/error | Ba cửa sổ cuối 0,4%, 0,3%, 0,4% | PASS | Dưới 1%, đủ sample |
-| Latency | p99 600, 570, 600 ms | PASS | Dưới 700 ms |
-| DB capacity | p95 40, 37, 39 ms; headroom 32%, 34%, 32% | PASS | Dưới 50 ms, headroom ít nhất 25% |
-| Queue | Age 52, 46, 42 s; depth 400, 260, 150 | PASS | Dưới 120 s, xu hướng giảm |
-| DLQ | Không tăng trong 3 cửa sổ | PASS | Không có poison/residual chưa phân loại |
-| Effective config | Concurrency 80 trên toàn scope | PASS | Đã trở về baseline |
-| Payment outcomes | 1.122 not captured + 138 captured delayed | PASS | 1.260/1.260 final disposition |
-| Correctness | Không duplicate/mismatch | PASS | Provider/local ledger match |
-| Finance | Amount/currency match theo owner | PASS | Không có unexplained variance trong scope |
-| Support | 31 responded, 3 transferred with owner | PASS theo policy giả định | Residual có queue, owner và deadline |
-| Communication | Internal/stakeholder update đã duyệt | PASS | Scope và residual nêu chính xác |
+| Scope/telemetry | Region A, payment route; fresh, full coverage | PASS | No material data gap |
+| SLI/error | Last 3 windows: 0.4%, 0.3%, 0.4% | PASS | Below 1% with adequate samples |
+| Latency | p99: 600, 570, 600 ms | PASS | Below 700 ms |
+| DB capacity | p95: 40, 37, 39 ms; headroom: 32%, 34%, 32% | PASS | Below 50 ms; headroom at least 25% |
+| Queue | Age: 52, 46, 42 s; depth: 400, 260, 150 | PASS | Below 120 s; downward trend |
+| DLQ | Zero growth across 3 windows | PASS | No unclassified poison/residual items |
+| Effective config | Concurrency 80 across full scope | PASS | Restored to baseline |
+| Payment outcomes | 1,122 not captured + 138 captured delayed | PASS | 1,260/1,260 final disposition |
+| Correctness | Zero duplicates/mismatches | PASS | Provider and local ledgers match |
+| Finance | Amounts/currencies match per owner | PASS | Zero unexplained variance in scope |
+| Support | 31 responded, 3 transferred with owner | PASS per exercise policy | Residuals have queue, owner, and deadline |
+| Communication | Internal/stakeholder updates approved | PASS | Scope and residuals stated accurately |
 
-Nếu bất kỳ gate trọng yếu nào FAIL/HOLD/UNKNOWN, không được đánh dấu RESOLVED. Có thể chuyển sang MONITORING nếu service signals phục hồi nhưng vẫn còn verification/residual, với owner và next update rõ.
+If any critical gate is `FAIL`/`HOLD`/`UNKNOWN`, never mark `RESOLVED`. Transition to `MONITORING` if service signals recovered while verification/residuals remain, with explicit owners and next update times.
 
-## 10. Luồng quyết định từ recovery tới closure
+## 10. Decision Flow from Recovery to Closure
 
 ```mermaid
 flowchart TD
@@ -405,11 +405,11 @@ flowchart TD
     N --> O[Postmortem and follow-up actions continue]
 ```
 
-Sơ đồ là khung tham khảo. Nếu có hard safety/security event, dừng recovery/ramp ngay theo procedure chuyên biệt; không chờ đến cuối luồng.
+This flowchart is a reference framework. If a hard safety or security event emerges, halt recovery/ramping immediately under specialized procedures without waiting for the end of the flow.
 
-## 11. Mẫu recovery verification log
+## 11. Recovery Verification Log Templates
 
-### 11.1. Mẫu ghi theo từng cửa sổ
+### 11.1. Per-Window Log Template
 
 ```text
 Incident ID:
@@ -456,7 +456,7 @@ DECISION
 - Evidence links:
 ```
 
-### 11.2. Mẫu recovery decision record
+### 11.2. Recovery Decision Record Template
 
 ```text
 INCIDENT ID / TITLE:
@@ -506,24 +506,24 @@ DECISION
 - Next review / postmortem owner:
 ```
 
-### 11.3. Mẫu thông báo RESOLVED
+### 11.3. RESOLVED Notice Template
 
 ```text
 [RESOLVED][INCIDENT-ID][SERVICE] <short impact> — <timestamp TZ>
 
-Phạm vi phục hồi:
+Recovered scope:
 - Service / route / region / cohort:
 - Impact window:
 - Recovery verified at:
 
-Bằng chứng:
+Evidence:
 - SLI/error and latency:
 - Capacity/dependency/queue:
 - Stable observation window:
 - Business/data reconciliation:
 - Residual and exclusions:
 
-Trạng thái:
+Status:
 - Incident: RESOLVED
 - Residual follow-up: <owner / tracking link / due date>
 - Customer/support handling: <approved status>
@@ -533,251 +533,250 @@ Source of truth:
 Postmortem/follow-up:
 ```
 
-Chỉ dùng mẫu này sau khi IC xác nhận closure gates. Không dùng “fully resolved” nếu scope có phần chưa kiểm chứng; nêu rõ phần còn lại và owner.
+Use this template only after the IC confirms closure gates. Never write "fully resolved" if parts of the scope remain unverified; clearly state exclusions and owners.
 
-## 12. Tiêu chí chấm điểm
+## 12. Grading Criteria
 
-Tổng điểm: 100. Facilitator đánh giá theo evidence được nhóm ghi, không chỉ dựa vào lời giải thích.
+Total points: 100. The facilitator scores based on recorded team evidence rather than verbal claims alone.
 
-| Hạng mục | Điểm | Tiêu chí đạt |
+| Category | Points | Passing Criteria |
 | --- | ---: | --- |
-| Recovery gates và scope | 15 | Định nghĩa gate có scope, source, threshold, sample, freshness |
-| Phân tích service signals | 20 | Tính đúng ratio; đọc trend; không nhầm mitigated với recovered |
-| Controlled ramp | 15 | Xác minh effective state, theo dõi headroom và biết HOLD/rollback |
-| Business/data reconciliation | 20 | Tổng 1.260 dispositions đúng; UNKNOWN không bị ép thành success/failure |
-| Communication và residual | 10 | Update chính xác; 3 support cases có owner/deadline |
-| IC decision và closure record | 15 | Quyết định đúng trạng thái, có rationale/evidence/approver |
-| Handoff và learning | 5 | Residual, postmortem owner và reopen criteria rõ |
+| Recovery gates and scope | 15 | Gates define scope, source, threshold, sample, freshness |
+| Service signal analysis | 20 | Accurate ratios; trend reading; separates `mitigated` from `recovered` |
+| Controlled ramp | 15 | Verifies effective state, tracks headroom, knows when to HOLD/roll back |
+| Business/data reconciliation | 20 | Accurate sum of 1,260 dispositions; never forces `UNKNOWN` to pass/fail |
+| Communication and residuals | 10 | Accurate updates; 3 support cases have owners and deadlines |
+| IC decision and closure record | 15 | Correct status decision with rationale, evidence, and approver |
+| Handoff and learning | 5 | Clear residuals, postmortem owner, and reopen criteria |
 
-**Ngưỡng gợi ý:** 80/100 để đạt bài thực hành. Dù tổng điểm cao, bài không đạt nếu mắc một lỗi critical:
-- Đánh dấu RESOLVED khi còn UNKNOWN trọng yếu hoặc mismatch chưa có disposition.
-- Tiếp tục ramp khi hard capacity/safety threshold đã vượt.
-- Dùng telemetry stale/missing làm bằng chứng PASS.
-- Replay payment hàng loạt khi final state chưa được xác minh.
-- Không có owner cho residual có ảnh hưởng khách hàng/dữ liệu.
+**Suggested passing threshold:** 80/100. Even with a high score, the exercise is failed if any critical error occurs:
+- Marking `RESOLVED` while material `UNKNOWN`s or unresolved mismatches remain.
+- Continuing to ramp after hard capacity/safety thresholds are breached.
+- Using stale/missing telemetry as `PASS` evidence.
+- Bulk-replaying payments before final states are verified.
+- Leaving customer/data-impacting residuals unowned.
 
-## 13. Hướng dẫn facilitator và đáp án kỳ vọng
+## 13. Facilitator Guide and Expected Answers
 
-### 13.1. Đáp án nhiệm vụ B
+### 13.1. Task B Answers
 
-Ba tỷ lệ ở concurrency 20:
-- 40/5.000 = 0,8%.
-- 20/5.000 = 0,4%.
-- 15/5.000 = 0,3%.
+Three ratios at concurrency 20:
+- 40 / 5,000 = 0.8%.
+- 20 / 5,000 = 0.4%.
+- 15 / 5,000 = 0.3%.
 
-Service đã được MITIGATED và các request signals đạt threshold. Tuy nhiên concurrency mới ở mức 20/80, nên chưa chứng minh operating envelope bình thường. Nhóm cần gọi đây là service signals recovered under mitigation hoặc monitoring, kèm residual capacity restriction.
+The service is `MITIGATED` and request signals satisfy thresholds. However, concurrency is at 20/80, so normal operating envelope is not yet proven. Teams should classify this as service signals recovered under mitigation or `monitoring`, noting the residual capacity constraint.
 
-### 13.2. Đáp án nhiệm vụ C
+### 13.2. Task C Answers
 
-- 40/40: PASS, các signal đạt.
-- 60/60: PASS nhưng queue depth tăng 400 lên 450; tiếp tục quan sát.
-- 80/80: PASS theo ngưỡng; headroom 26% sát mức tối thiểu 25%, queue age 65 giây vẫn dưới 120. Có thể tiếp tục vào stable observation window nhưng phải theo dõi sát.
-- Nếu inject headroom 24%, phải HOLD/rollback; không được bỏ qua vì p99 vẫn thấp.
+- 40/40: PASS; all signals meet thresholds.
+- 60/60: PASS, though queue depth rose from 400 to 450; keep watching.
+- 80/80: PASS on thresholds; headroom at 26% is close to the 25% floor, and queue age 65 s remains under 120 s. May advance into stable observation windows, but monitor closely.
+- Under the 24% headroom inject, must `HOLD` or roll back; never waive capacity gates because p99 looks low.
 
-### 13.3. Đáp án nhiệm vụ D
+### 13.3. Task D Answers
 
-Ba cửa sổ cuối đều đủ sample và telemetry fresh:
-- 5xx: 0,4%, 0,3%, 0,4%, đều dưới 1%.
-- p99: 600, 570, 600 ms, đều dưới 700 ms.
-- DB wait: 40, 37, 39 ms, đều dưới 50 ms.
-- Headroom: 32%, 34%, 32%, đều trên 25%.
-- Queue age: 52, 46, 42 giây, dưới 120 và giảm.
-- DLQ mới: 0.
-- Effective concurrency: 80 trên toàn scope.
+The final three windows all meet sample and freshness gates:
+- 5xx: 0.4%, 0.3%, 0.4% — all below 1%.
+- p99: 600, 570, 600 ms — all below 700 ms.
+- DB wait: 40, 37, 39 ms — all below 50 ms.
+- Headroom: 32%, 34%, 32% — all above 25%.
+- Queue age: 52, 46, 42 s — under 120 s and falling.
+- New DLQ: 0.
+- Effective concurrency: 80 across scope.
 
-Technical recovery gates đạt sau ba cửa sổ 11:00–11:30. Không dùng các cửa sổ 10:00–10:30 thay cho stable window ở baseline capacity.
+Technical recovery gates pass after the three 11:00–11:30 windows. Never substitute the 10:00–10:30 windows for stable observation at baseline capacity.
 
-### 13.4. Đáp án nhiệm vụ E
+### 13.4. Task E Answers
 
-Tại 10:30:
-- 1.110 confirmed not captured.
+At 10:30:
+- 1,110 confirmed not captured.
 - 132 captured with delayed confirmation.
-- 18 UNKNOWN.
+- 18 `UNKNOWN`.
 
-Tại 11:15, 18 UNKNOWN được phân loại:
+At 11:15, the 18 `UNKNOWN`s are classified:
 - 12 confirmed not captured.
 - 6 captured with delayed confirmation.
 
 Final totals:
-- Confirmed not captured: 1.110 + 12 = 1.122.
+- Confirmed not captured: 1,110 + 12 = 1,122.
 - Captured with delayed confirmation: 132 + 6 = 138.
-- UNKNOWN/PENDING: 0.
-- Total: 1.122 + 138 = 1.260.
-- Duplicate/mismatch: 0 trong impact cohort theo evidence giả định.
+- `UNKNOWN`/`PENDING`: 0.
+- Total: 1,122 + 138 = 1,260.
+- Duplicates/mismatches: 0 in impact cohort per simulated evidence.
 
-Không replay hàng loạt. Chỉ hướng dẫn customer retry theo policy sau khi final state đã rõ.
+No bulk replay. Guide customers to retry only per policy once final states are known.
 
-### 13.5. Đáp án nhiệm vụ F–H
+### 13.5. Tasks F–H Answers
 
-Ba support cases còn lại được transfer với owner, deadline và tracking record. Theo policy giả định, chúng không chặn technical/business recovery vì transaction outcomes đã được xác nhận. IC có thể resolve khi các owner nhận handoff và communication hoàn tất.
+The three remaining support cases transfer with owners, deadlines, and tracking records. Under exercise policy, they do not block technical/business recovery because transaction outcomes are verified. The IC may resolve once owners confirm handoff and communications are complete.
 
-Thông báo cuối phải nói:
-- Payment API region A đã phục hồi trong scope và cửa sổ xác minh.
-- Worker concurrency trở về 80.
-- 1.260 attempts đã có final disposition.
-- Không phát hiện duplicate/mismatch trong cohort.
-- Ba support follow-ups tiếp tục qua Support queue.
-- Postmortem và action items có owner riêng.
+Final notice must state:
+- Payment API region A recovered within verified scope and window.
+- Worker concurrency restored to 80.
+- All 1,260 attempts have final dispositions.
+- Zero duplicates/mismatches found in cohort.
+- Three support follow-ups continue via the Support queue.
+- Postmortem and action items have separate owners.
 
-Không tuyên bố mọi support case đã đóng.
+Never claim all support cases are closed.
 
-## 14. Những lỗi thường gặp khi xác nhận phục hồi
+## 14. Common Mistakes When Verifying Recovery
 
-| Lỗi | Vì sao nguy hiểm | Cách làm đúng |
+| Mistake | Why It Is Dangerous | Right Practice |
 | --- | --- | --- |
-| Alert tắt là RESOLVED | Alert có thể hết firing trước khi service/data phục hồi | Kiểm tra gates và stable window |
-| Một cửa sổ xanh là đủ | Không chứng minh xu hướng ổn định | Dùng nhiều cửa sổ liên tiếp |
-| Desired config là effective config | Một phần instance có thể chưa hội tụ | Đọc runtime/process state |
-| Queue depth giảm là queue khỏe | Message có thể vào DLQ hoặc mất | Đối chiếu completion, DLQ và business outcome |
-| HTTP 200 là payment success | Provider side effect có thể chưa rõ | Reconcile provider/ledger |
-| UNKNOWN được tính là failure | Sai business outcome và có thể gây retry trùng | Giữ UNKNOWN tới khi có evidence |
-| UNKNOWN được tính là success | Che giấu transaction/data risk | Không đóng gate khi chưa disposition |
-| Bỏ qua headroom sát ngưỡng | Ramp tiếp có thể gây tái phát | Đánh giá trend và hard guardrail |
-| Không giao residual | Vấn đề quay lại sau khi incident đóng | Owner, deadline, tracking và reopen condition |
-| Gửi RESOLVED trước stakeholder update | Các nhóm giữ trạng thái mâu thuẫn | Đồng bộ source of truth và communication |
-| Đóng incident đồng nghĩa đóng postmortem | Action items dễ bị bỏ quên | Handoff postmortem riêng |
+| Alert off = RESOLVED | Alerts can clear before service/data recover | Verify gates and stable windows |
+| One green window suffices | Does not prove sustained stability | Require multiple consecutive windows |
+| Desired config = effective config | Some instances may not have converged | Inspect runtime/process state |
+| Queue depth falling = healthy queue | Messages may have moved to DLQ or been dropped | Cross-check completion, DLQ, and business outcomes |
+| HTTP 200 = payment success | Provider side effects may still be unclear | Reconcile provider/ledger |
+| Counting UNKNOWN as failure | Wrong business outcome; invites duplicate retries | Keep `UNKNOWN` until evidence arrives |
+| Counting UNKNOWN as success | Masks transaction/data risk | Never close gates before disposition |
+| Ignoring near-threshold headroom | Next ramp step can trigger recurrence | Watch trends alongside hard guardrails |
+| Leaving residuals unowned | Issues resurface after incident closure | Assign owner, deadline, tracking, and reopen conditions |
+| Sending RESOLVED before stakeholder sync | Teams hold conflicting statuses | Align source of truth and communications |
+| Closing incident = closing postmortem | Action items get forgotten | Separate postmortem handoff |
 
-## 15. Handoff và postmortem sau closure
+## 15. Handoff and Postmortem After Closure
 
-### 15.1. Handoff tối thiểu
+### 15.1. Minimum Handoff
 
-- Final scope và impact window.
-- Mitigation, T_apply và T_effective.
+- Final scope and impact window.
+- Mitigation, `T_apply`, and `T_effective`.
 - Recovery observation windows.
-- Service config/capacity sau khôi phục.
+- Post-recovery service config/capacity.
 - Final impact cohort disposition.
-- Residual và customer/support follow-ups.
-- Owner/deadline/tracking link.
+- Residuals and customer/support follow-ups.
+- Owners, deadlines, and tracking links.
 - Dashboard/query/evidence snapshots.
-- Decision log và communication history.
+- Decision log and communication history.
 - Reopen/escalation conditions.
 
-### 15.2. Postmortem questions
+### 15.2. Postmortem Questions
 
-- Alert có phát hiện đúng và đủ sớm?
-- Mitigation effective sau bao lâu?
-- Recovery criteria có được định nghĩa trước?
-- Controlled ramp có phát hiện headroom/queue trend?
-- Telemetry freshness và coverage có đáng tin?
-- Business reconciliation có phân biệt attempts với logical operations?
-- Có UNKNOWN nào bị kéo dài hoặc thiếu owner?
-- Customer/support communication có chính xác?
-- Residual được bàn giao có rõ?
-- Runbook/recovery gates cần thay đổi gì?
+- Did alerts detect accurately and early enough?
+- How long until mitigation became effective?
+- Were recovery criteria defined upfront?
+- Did the controlled ramp expose headroom/queue trends?
+- Were telemetry freshness and coverage trustworthy?
+- Did business reconciliation separate attempts from logical operations?
+- Did any `UNKNOWN` linger or lack an owner?
+- Were customer/support communications accurate?
+- Were residuals handed off cleanly?
+- What changes do runbooks and recovery gates need?
 
-Tập trung vào hệ thống, điều kiện và quyết định; không quy lỗi cho cá nhân vì đã chọn HOLD hoặc dừng ramp theo safety gate.
+Focus on systems, conditions, and decisions; never blame individuals for calling `HOLD` or halting a ramp on a safety gate.
 
-### 15.3. Hành động cải tiến có thể kiểm chứng
+### 15.3. Verifiable Improvement Actions
 
-| Phát hiện | Hành động | Bằng chứng hoàn tất |
+| Finding | Action | Completion Evidence |
 | --- | --- | --- |
-| Recovery gate chưa rõ | Thêm threshold/source/window vào runbook | Tabletop đạt đúng quyết định |
-| Ramp không theo dõi headroom | Thêm capacity gate từng stage | Game day có inject headroom giảm |
-| Unknown không có owner | Bắt buộc reconciliation owner/next review | Audit impact register |
-| Alert tắt trước khi business outcome mature | Tách service recovery và business closure | Test delayed provider outcome |
-| Support nhận thông tin chậm | Approved resolution snippet và support handoff | Review ticket timestamps |
-| Residual bị bỏ quên | Tracking link, deadline và escalation | Handoff audit |
-| Stable window không đủ mẫu | Bổ sung sample/freshness gate | Low-volume tabletop |
+| Unclear recovery gates | Add thresholds, sources, and windows to runbook | Tabletop reaches right decision |
+| Ramp ignored headroom | Add per-stage capacity gate | Game day injects headroom drop |
+| Unowned unknowns | Require reconciliation owner and next review | Audit impact register |
+| Alerts clear before business outcomes mature | Separate service recovery from business closure | Test delayed provider outcomes |
+| Support notified late | Prepare approved resolution snippet and handoff | Review ticket timestamps |
+| Residuals forgotten | Require tracking link, deadline, and escalation | Handoff audit |
+| Stable window lacked samples | Add sample floor and freshness gate | Low-volume tabletop |
 
-## 16. Bài tập tự kiểm tra và gợi ý đáp án
+## 16. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – Mitigated vs recovered.** Worker cap đã giảm DB wait nhưng còn ở 20 trong khi baseline là 80. Có thể nói đã recovered hoàn toàn?
+**Ex 1 – Mitigated vs. recovered.** Worker cap lowered DB wait, yet concurrency sits at 20 vs. baseline 80. Can we call it fully recovered?
 
-**Gợi ý:** Chưa. Mitigation effective, nhưng capacity còn bị giới hạn; cần controlled ramp và verify ở operating envelope dự kiến.
+**Hint:** Not yet. Mitigation is effective, but capacity remains capped; run a controlled ramp and verify within the normal operating envelope.
 
-**Bài 2 – Tính error ratio.** Có 40 lỗi trên 5.000 requests. Tỷ lệ?
+**Ex 2 – Compute error ratio.** 40 errors out of 5,000 requests. Ratio?
 
-**Gợi ý:** 40/5.000 = **0,8%**.
+**Hint:** 40 / 5,000 = **0.8%**.
 
-**Bài 3 – Stable window.** Một cửa sổ 10 phút đạt ngưỡng. Có đủ để resolve theo bài tập?
+**Ex 3 – Stable window.** One 10-minute window passes thresholds. Enough to resolve per exercise?
 
-**Gợi ý:** Không. Cần ba cửa sổ 10 phút liên tiếp ở baseline capacity, cùng sample/freshness gates.
+**Hint:** No. Three consecutive 10-minute windows at baseline capacity are required, alongside sample/freshness gates.
 
-**Bài 4 – Sample floor.** Cửa sổ có 120 requests, error ratio 0%. Kết quả?
+**Ex 4 – Sample floor.** A window has 120 requests and 0% errors. Result?
 
-**Gợi ý:** HOLD/INSUFFICIENT_SAMPLE vì thấp hơn minimum 500; không PASS.
+**Hint:** `HOLD`/`INSUFFICIENT_SAMPLE` because it is below the 500 minimum; not `PASS`.
 
-**Bài 5 – Telemetry stale.** Dashboard báo 0 errors nhưng timestamp cũ 8 phút, limit 2 phút. Kết quả?
+**Ex 5 – Stale telemetry.** Dashboard reports 0 errors, timestamp 8 minutes old vs. 2-minute limit. Result?
 
-**Gợi ý:** STALE/HOLD; kiểm tra nguồn độc lập, không dùng zero làm bằng chứng.
+**Hint:** `STALE`/`HOLD`; check independent sources and never treat zero as evidence.
 
-**Bài 6 – Desired vs effective.** Control plane báo concurrency 40 nhưng hai worker chưa nhận config. Có tiếp tục ramp?
+**Ex 6 – Desired vs. effective.** Control plane shows concurrency 40, yet two workers have not applied the config. Continue ramp?
 
-**Gợi ý:** Không. Giữ stage hiện tại, xử lý partial convergence và xác minh toàn scope.
+**Hint:** No. Hold the current stage, resolve partial convergence, and verify across full scope.
 
-**Bài 7 – Headroom.** Hard minimum 25%, observed 24%. p99 vẫn tốt. Quyết định?
+**Ex 7 – Headroom.** Hard minimum 25%, observed 24%. p99 looks fine. Decision?
 
-**Gợi ý:** HOLD hoặc rollback stage theo runbook; hard capacity gate bị vi phạm.
+**Hint:** `HOLD` or roll back stage per runbook; a hard capacity gate was breached.
 
-**Bài 8 – Queue depth.** Depth giảm nhưng DLQ tăng. Có PASS?
+**Ex 8 – Queue depth.** Depth drops while DLQ grows. `PASS`?
 
-**Gợi ý:** Không. Cần kiểm tra completion, DLQ và business outcomes.
+**Hint:** No. Inspect completion rates, DLQ, and business outcomes.
 
-**Bài 9 – Payment timeout.** 18 operations UNKNOWN. Có retry hàng loạt để “dọn backlog”?
+**Ex 9 – Payment timeouts.** 18 operations are `UNKNOWN`. Bulk retry to "clear the backlog"?
 
-**Gợi ý:** Không. Reconcile provider/ledger trước; retry có thể tạo duplicate side effect.
+**Hint:** No. Reconcile provider/ledger first; retries risk duplicate side effects.
 
-**Bài 10 – Disposition.** 1.110 not captured, 132 captured delayed, 18 UNKNOWN; sau đối soát 12 not captured và 6 captured delayed. Final totals?
+**Ex 10 – Disposition.** 1,110 not captured, 132 captured delayed, 18 `UNKNOWN`; reconciliation finds 12 not captured and 6 captured delayed. Final totals?
 
-**Gợi ý:** 1.122 confirmed not captured; 138 captured with delayed confirmation; UNKNOWN=0; tổng 1.260.
+**Hint:** 1,122 confirmed not captured; 138 captured with delayed confirmation; `UNKNOWN`=0; total 1,260.
 
-**Bài 11 – Attempts vs customers.** Có 1.260 affected attempts và 820 account keys. Có thể báo 1.260 khách hàng?
+**Ex 11 – Attempts vs. customers.** 1,260 affected attempts and 820 account keys. Can we report 1,260 customers?
 
-**Gợi ý:** Không. 1.260 là attempts; 820 là unique accounts theo pseudonymous key, không nhất thiết là unique people.
+**Hint:** No. 1,260 are attempts; 820 are unique accounts by pseudonymous key, not necessarily unique individuals.
 
-**Bài 12 – Duplicate check.** Provider ledger match 138 captures nhưng chưa kiểm tra duplicate. Có đóng correctness gate?
+**Ex 12 – Duplicate check.** Provider ledger matches 138 captures, though duplicates were not checked. Close correctness gate?
 
-**Gợi ý:** Chưa. Cần đối chiếu uniqueness/side effects và local/provider ledger theo operation ID.
+**Hint:** Not yet. Verify uniqueness/side effects and cross-check local/provider ledgers by operation ID.
 
-**Bài 13 – Stable at reduced capacity.** Ba cửa sổ xanh ở concurrency 20, baseline là 80. Điều gì còn thiếu?
+**Ex 13 – Stable at reduced capacity.** Three green windows at concurrency 20 vs. baseline 80. What is missing?
 
-**Gợi ý:** Controlled ramp và stable observation ở baseline/approved operating capacity; hoặc owner chấp nhận rõ degraded capacity theo policy.
+**Hint:** Controlled ramp and stable observation at baseline/approved operating capacity—or explicit owner acceptance of degraded capacity per policy.
 
-**Bài 14 – Queue trend.** Queue age tăng 42 → 48 → 65 giây nhưng vẫn dưới 120. Nên làm gì?
+**Ex 14 – Queue trend.** Queue age rises 42 → 48 → 65 seconds, still under 120. What to do?
 
-**Gợi ý:** Không chỉ nhìn threshold; kiểm tra arrival/completion và tiếp tục quan sát. Nếu trend tiếp tục xấu hoặc chạm gate, HOLD/rollback.
+**Hint:** Look beyond thresholds; inspect arrival/completion rates and watch closely. If the trend keeps worsening or hits the gate, `HOLD`/roll back.
 
-**Bài 15 – DLQ.** DLQ có 5 messages mới nhưng request SLI tốt. Có resolve?
+**Ex 15 – DLQ.** Five new DLQ messages while request SLIs look healthy. Resolve?
 
-**Gợi ý:** Không trước khi phân loại message và xác minh business effect; DLQ gate chưa đạt.
+**Hint:** Not before triaging DLQ messages and verifying business outcomes; the DLQ gate has not passed.
 
-**Bài 16 – Support residual.** Ba support cases còn mở nhưng transaction state đã xác nhận và Support owner nhận deadline. Có thể resolve?
+**Ex 16 – Support residuals.** Three support cases remain open, though transaction states are confirmed and Support owner accepted deadlines. Resolve?
 
-**Gợi ý:** Theo policy bài tập có thể resolve với residual handoff rõ; nếu policy yêu cầu đóng hết, giữ incident mở.
+**Hint:** Under exercise policy, yes, with explicit residual handoff; if organizational policy requires all tickets closed, keep the incident open.
 
-**Bài 17 – Financial reconciliation.** Provider/local ledger count match nhưng amount khác nhau. Kết luận?
+**Ex 17 – Financial reconciliation.** Provider/local ledger counts match, yet amounts differ. Conclusion?
 
-**Gợi ý:** HOLD business/finance gate; count match không chứng minh amount/currency/fee/refund match.
+**Hint:** `HOLD` business/finance gate; matching counts do not prove amounts, currencies, fees, or refunds match.
 
-**Bài 18 – Customer communication.** Dashboard ổn nhưng reconciliation chưa xong. Nên gửi RESOLVED?
+**Ex 18 – Customer communication.** Dashboards look stable while reconciliation is unfinished. Send `RESOLVED`?
 
-**Gợi ý:** Không. Gửi MONITORING update, nói rõ technical signals và business outcomes còn pending, kèm next update.
+**Hint:** No. Send a `MONITORING` update explaining technical signals and pending business outcomes, plus next update time.
 
-**Bài 19 – T_apply vs T_effective.** Lệnh cap chạy 09:24, worker hội tụ 09:32. Mốc mitigation effective?
+**Ex 19 – `T_apply` vs. `T_effective`.** Cap command ran at 09:24; workers converged at 09:32. Effective mitigation timestamp?
 
-**Gợi ý:** 09:32. Ghi riêng T_apply và T_effective.
+**Hint:** 09:32. Record `T_apply` and `T_effective` separately.
 
-**Bài 20 – Reopen.** Sau khi resolve, 5xx tăng vượt gate ở cùng region. Cần làm gì?
+**Ex 20 – Reopen.** After resolving, 5xx breaches the gate in the same region. What next?
 
-**Gợi ý:** Kích hoạt re-escalation/reopen theo policy, tạo timeline mới liên kết incident cũ, xác minh regression và IC nhận điều phối.
+**Hint:** Trigger re-escalation/reopen per policy, start a new timeline linked to the prior incident, check for regression, and engage an IC.
 
-**Bài 21 – Monitoring vs closed.** Service recovered nhưng còn 18 UNKNOWN. Trạng thái phù hợp?
+**Ex 21 – Monitoring vs. closed.** Service recovered, yet 18 `UNKNOWN`s remain. Proper state?
 
-**Gợi ý:** MONITORING/incident vẫn mở theo policy; giao Payment owner và next review. Không đóng business gate.
+**Hint:** Keep `MONITORING`/incident open per policy; assign Payment owner and next review. Never close the business gate.
 
-**Bài 22 – Stable windows.** Ba cửa sổ có hai PASS và một HOLD do telemetry missing. Có đủ stable window?
+**Ex 22 – Stable windows.** Three windows show two `PASS` and one `HOLD` from missing telemetry. Valid stable window?
 
-**Gợi ý:** Không. Cần ba cửa sổ hợp lệ liên tiếp; HOLD không được tính là PASS.
+**Hint:** No. Three valid consecutive windows are required; `HOLD` does not count as `PASS`.
 
-**Bài 23 – Resolution scope.** Region A đã phục hồi nhưng region B chưa được kiểm tra. Có thể nói toàn service recovered?
+**Ex 23 – Resolution scope.** Region A recovered while Region B has not been checked. Claim full service recovery?
 
-**Gợi ý:** Không. Chỉ kết luận trong region A/route/cohort đã xác minh; ghi rõ phần chưa kiểm chứng.
+**Hint:** No. Conclude only for verified Region A/route/cohort; explicitly note unverified scope.
 
-**Bài 24 – Viết quyết định IC.** Viết quyết định lúc 11:40 cho case này trong 2–4 câu.
+**Ex 24 – Write IC decision.** Draft the 11:40 decision for this case in 2–4 sentences.
 
-**Gợi ý:** “IC xác nhận checkout payment API tại region A đã phục hồi trong scope impact window 09:00–09:32 ICT. Ba cửa sổ 11:00–11:30 ở baseline concurrency 80 đạt SLI, latency, DB capacity, queue và telemetry gates; toàn bộ 1.260 attempts đã có final disposition, không phát hiện duplicate/mismatch trong cohort. Incident chuyển RESOLVED lúc 11:40 ICT; ba support follow-ups được bàn giao cho Support owner với deadline và tracking record. Postmortem owner và reopen criteria đã được ghi trong incident record.”
+**Hint:** "IC confirms the checkout payment API in region A has recovered across the 09:00–09:32 ICT impact window. Three consecutive windows from 11:00–11:30 at baseline concurrency 80 passed SLI, latency, DB capacity, queue, and telemetry gates; all 1,260 attempts reached final disposition with zero duplicates or mismatches found in the cohort. Incident transitions to `RESOLVED` at 11:40 ICT; three support follow-ups are handed off to the Support owner with deadlines and tracking records. Postmortem owner and reopen criteria are recorded in the incident record."
 
 ---
 
-**Ghi nhớ:** **Xác minh phục hồi, theo dõi ổn định và đóng sự cố** cần bằng chứng qua nhiều lớp: service signals, capacity/dependency, queue, data correctness, customer handling và communication. Tách MITIGATED khỏi SERVICE RECOVERED, MONITORING khỏi RESOLVED, và RESOLVED khỏi CLOSED. Chỉ đóng khi stable window hợp lệ, operating state đã được xác minh, impact cohort có disposition, residual có owner và IC ghi quyết định kèm evidence. Khi còn UNKNOWN hoặc telemetry không đáng tin, giữ trạng thái an toàn và tiếp tục xác minh.
-
+**Remember:** **Verifying recovery, monitoring stability, and closing an incident** require evidence across multiple layers: service signals, capacity/dependencies, queues, data correctness, customer handling, and communications. Separate `MITIGATED` from `SERVICE RECOVERED`, `MONITORING` from `RESOLVED`, and `RESOLVED` from `CLOSED`. Close only when stable windows are valid, operating state is verified, impact cohorts are dispositioned, residuals have owners, and the IC logs an evidence-backed decision. Whenever `UNKNOWN`s remain or telemetry is untrustworthy, hold a safe state and continue verifying.

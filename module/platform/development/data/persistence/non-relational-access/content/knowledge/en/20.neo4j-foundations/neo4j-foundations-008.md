@@ -1,38 +1,38 @@
-# Giới hạn độ sâu duyệt để tránh kết quả tăng ngoài dự kiến
+# Bounding Traversal Depth to Prevent Unbounded Result Explosion
 
-## 1. Vấn đề: truy vấn đồ thị có thể nở ra rất nhanh
+## 1. The Problem: Graph Queries Can Expand Very Quickly
 
-Neo4j cho phép đi theo các quan hệ giữa những node. Đây là lợi thế lớn của mô hình graph: thay vì thực hiện nhiều phép nối ở phía ứng dụng, một truy vấn Cypher có thể tìm chuỗi kết nối giữa kho vận, trạm giao nhận, người dùng hoặc thiết bị. Tuy nhiên, chỉ cần bỏ giới hạn số bước đi, một truy vấn vốn chỉ định hiển thị “các điểm trung chuyển lân cận” có thể đi qua hàng chục nghìn đường đi, giữ nhiều kết quả trung gian và vượt ngân sách thời gian của HTTP API.
+Neo4j lets queries follow relationships between nodes. That is a major strength of the graph model: instead of performing multiple application-side joins, one Cypher query can trace paths across warehouses, sorting hubs, users, or devices. However, omitting a hop limit can turn a query meant to show "nearby transfer hubs" into one traversing tens of thousands of paths, buffering huge intermediate sets, and blowing past HTTP API latency budgets.
 
-Ví dụ nghiệp vụ:
+Business example:
 
-> Từ hub `HCM-01`, tìm các hub có thể đến trong **không quá 3 chặng** trên những tuyến đường đang hoạt động, chỉ trong phạm vi mạng vận chuyển của tenant đang đăng nhập.
+> Starting from hub `HCM-01`, find hubs reachable in **at most 3 hops** along active routes, strictly within the logged-in tenant's logistics network.
 
-Nếu viết truy vấn không giới hạn:
+If you write an unbounded traversal:
 
 ```cypher
 MATCH p = (start:Hub {hubId: $hubId})-[:NEXT_HOP*1..]->(dest)
 RETURN p
 ```
 
-hệ thống có thể khám phá nhiều tuyến có độ dài tăng mãi theo phần graph liên thông. Khi đồ thị có chu trình, nhiều path khác nhau có thể dẫn đến cùng một destination, khiến số **path được xét** tăng mạnh ngay cả khi số **node đích** không tăng tương ứng.
+the engine can explore paths of ever-increasing length across the connected component. When the graph contains cycles, many distinct paths can lead to the same destination, causing **evaluated paths** to surge even when **unique destination nodes** do not grow proportionally.
 
-Bài **“Giới hạn độ sâu duyệt để tránh kết quả tăng ngoài dự kiến”** thuộc chương **Neo4j căn bản**, module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module giúp ứng dụng Java truy cập các kho NoSQL dạng document, key-value, wide-column và graph — MongoDB, Redis, Cassandra, Neo4j — đồng thời thiết kế đọc/ghi và đánh giá chỉ mục, giao dịch, tính nhất quán, mở rộng và xử lý lỗi. Trọng tâm bài này là **giới hạn số bước đi trên graph**, không phải thiết kế một cơ chế phân trang tổng quát cho mọi kho.
+This lesson, **"Bounding Traversal Depth to Prevent Unbounded Result Explosion"**, belongs to the **Neo4j Foundations** chapter in module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. The module teaches Java applications to access NoSQL stores—MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph)—while designing reads/writes and evaluating indexes, transactions, consistency, scaling, and error handling. This lesson focuses strictly on **bounding traversal steps on a graph**, not designing general-purpose pagination across all stores.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **node**, **relationship**, **path**, **hop/depth** và số hàng kết quả của Cypher.
-2. Viết phép duyệt có biên `*1..3` thay cho đường đi độ dài không giới hạn.
-3. Hiểu vì sao **`LIMIT` không thay thế giới hạn độ sâu**, còn `DISTINCT` không tự tránh chi phí sinh path.
-4. Cố định node xuất phát theo index/constraint, hướng quan hệ, loại quan hệ và điều kiện tenant.
-5. Phân biệt “trả node có thể đến”, “liệt kê các đường đi” và “tìm đường ngắn nhất”.
-6. Chống phình kết quả do branching factor, chu trình, nhiều đường tới cùng node và biến đổi `OPTIONAL MATCH`.
-7. Viết Java adapter bằng Neo4j Java Driver có depth whitelist, giới hạn số hàng, deadline và mapping lỗi.
-8. Đo `EXPLAIN`/`PROFILE`, lập test phản ví dụ và xác định khi nào phải dùng read model riêng.
+1. Distinguish **node**, **relationship**, **path**, **hop/depth**, and Cypher result row count.
+2. Write bounded traversals like `*1..3` instead of unbounded variable-length paths.
+3. Explain why **`LIMIT` does not replace depth bounds**, and why `DISTINCT` does not prevent path-generation cost.
+4. Anchor the starting node via indexes/constraints, relationship direction, relationship type, and tenant predicates.
+5. Distinguish "returning reachable nodes", "listing paths", and "finding a shortest path".
+6. Guard against result explosion caused by branching factors, cycles, multiple paths to the same node, and `OPTIONAL MATCH` expansion.
+7. Build a Java adapter with the Neo4j Java Driver featuring depth allowlisting, row caps, deadlines, and error mapping.
+8. Inspect `EXPLAIN`/`PROFILE`, build counterexample tests, and decide when a dedicated read model is required.
 
-## 2. Các khái niệm phải tách bạch trước khi viết Cypher
+## 2. Concepts to Separate Before Writing Cypher
 
-Một path là một chuỗi node được nối bởi relationships, ví dụ:
+A path is a sequence of nodes connected by relationships, for example:
 
 ```text
 (HCM-01) -[NEXT_HOP]-> (HCM-02) -[NEXT_HOP]-> (DNG-01)
@@ -42,44 +42,44 @@ Một path là một chuỗi node được nối bởi relationships, ví dụ:
                   1 path
 ```
 
-| Khái niệm | Trong ví dụ | Ý nghĩa cho hiệu năng |
+| Concept | In the Example | Performance Significance |
 | --- | --- | --- |
-| Node | Hub HCM-01, HCM-02, DNG-01 | Số node duy nhất trên graph không bằng số path |
-| Relationship | Mỗi cạnh `NEXT_HOP` | Nhiều cạnh/cấu hình có thể nối cùng cặp node |
-| Path | Một chuỗi đi từ start tới end | Nhiều path có thể kết thúc ở **cùng end** |
-| Hop/depth | Số relationships được duyệt | Biên độ sâu càng lớn, tập ứng viên thường càng tăng |
-| Branching factor | Số cạnh mở rộng trung bình tại một bước | Dữ liệu thực có skew/hub cực nhiều cạnh |
-| Result row | Một bản ghi Cypher `RETURN` | Có thể là một path, node, cặp node, hoặc dòng tổng hợp |
-| Memory/time budget | Tài nguyên dành cho query | Chi phí tạo path có thể lớn hơn số hàng cuối |
+| Node | Hubs HCM-01, HCM-02, DNG-01 | Unique node count does not equal path count |
+| Relationship | Each `NEXT_HOP` edge | Multiple edges/configs may connect the same pair |
+| Path | A chain from start to end | Multiple paths can end at **the same destination** |
+| Hop / depth | Number of traversed relationships | Larger depth bounds rapidly expand candidates |
+| Branching factor | Average outgoing edges per step | Real graphs have skew and supernodes with huge edge counts |
+| Result row | One Cypher `RETURN` record | May represent a path, node, node pair, or aggregate |
+| Memory / time budget | Resources allocated to a query | Path construction cost can dwarf final row counts |
 
-Cần hỏi rõ **đơn vị người dùng cần thấy**: danh sách hub có thể đến, danh sách các tuyến cụ thể, hay chỉ một đường đi ngắn nhất tới hub được chỉ định? Ba API này có thể dùng cú pháp giống nhau ở đoạn `MATCH` nhưng khác rất lớn về số bản ghi, chi phí và hợp đồng trả kết quả.
+Always clarify **what unit the caller actually needs**: a list of reachable hubs, a list of concrete routes, or a single shortest path to a target hub? Three APIs can share nearly identical `MATCH` clauses yet differ dramatically in row counts, cost, and return contracts.
 
-### 2.1. Tính thử mức nở theo số nhánh
+### 2.1. Estimating Expansion Growth by Branching Factor
 
-Trong mô hình cây lý tưởng, nếu mỗi node có khoảng `b` cạnh mở rộng và mọi nhánh đều mới, số ứng viên path từ độ sâu 1 tới `d` được xấp xỉ:
+In an idealized tree where every node has roughly `b` outgoing edges and all branches visit new nodes, candidate paths across depths 1 to `d` are roughly:
 
 \[
 P(d) \approx \sum_{k=1}^{d} b^k
 \]
 
-Với `b = 4`:
+With `b = 4`:
 
-| Độ sâu tối đa | Tổng đường đi ứng viên ước lượng |
+| Max Depth | Approximate Candidate Paths |
 | --- | ---: |
 | 1 | 4 |
 | 2 | 4 + 16 = 20 |
 | 3 | 4 + 16 + 64 = 84 |
 | 4 | 4 + 16 + 64 + 256 = 340 |
-| 6 | 5.460 |
-| 8 | 87.380 |
+| 6 | 5,460 |
+| 8 | 87,380 |
 
-Đây là **mô hình minh họa**, không phải con số Neo4j bảo đảm: graph có thể lặp node, có nhiều quan hệ cùng cặp, degree thay đổi mạnh, predicate lọc nhánh hoặc quan hệ không hợp lệ trong một path. Tuy vậy nó cho thấy việc tăng độ sâu từ 4 lên 8 không phải “gấp đôi công việc”.
+This is an **illustrative model**, not a guaranteed Neo4j count: real graphs repeat nodes, carry parallel edges, have uneven degrees, and filter branches or inactive edges. Still, it shows why doubling depth from 4 to 8 is far more than "twice the work".
 
-Ở một supernode có hàng chục nghìn quan hệ, chỉ cần duyệt một bước cũng có thể rất nặng. Độ sâu nhỏ là **cần thiết nhưng chưa đủ** để bảo vệ query.
+At a supernode with tens of thousands of relationships, even one hop can be heavy. Small depth bounds are **necessary yet insufficient** to protect a query.
 
-## 3. Thiết lập graph ví dụ: mạng các hub giao vận
+## 3. Sample Graph Setup: Logistics Hub Network
 
-Ta tạo các node `Hub` và quan hệ có hướng `NEXT_HOP`. Các ví dụ giả định Neo4j/Cypher hỗ trợ cú pháp được dùng, thường thấy ở Neo4j 5.x; dự án thật cần xác minh đúng phiên bản database/Java Driver đang triển khai.
+Create `Hub` nodes and directed `NEXT_HOP` relationships. Examples assume Neo4j/Cypher syntax typical of Neo4j 5.x; real projects must verify against the exact deployed database and Java Driver versions.
 
 ```cypher
 CREATE CONSTRAINT hub_identity IF NOT EXISTS
@@ -87,21 +87,21 @@ FOR (h:Hub)
 REQUIRE (h.tenantId, h.hubId) IS UNIQUE;
 ```
 
-Constraint này bảo vệ danh tính hub trong từng tenant và tạo khả năng tìm node xuất phát hiệu quả khi truy vấn có đủ hai property. Nó **không tự cấm** quan hệ nối hai tenant khác nhau; ứng dụng phải đảm bảo bất biến ấy khi ghi.
+This constraint protects hub identity per tenant and enables fast starting-node lookups when queries provide both properties. It **does not prevent** cross-tenant relationships; the application must enforce that invariant on writes.
 
-Tạo dữ liệu test:
+Seed test data:
 
 ```cypher
 MERGE (a:Hub {tenantId: 'SHOP-A', hubId: 'A'})
-SET a.city = 'Hồ Chí Minh'
+SET a.city = 'Ho Chi Minh City'
 MERGE (b:Hub {tenantId: 'SHOP-A', hubId: 'B'})
-SET b.city = 'Bình Dương'
+SET b.city = 'Binh Duong'
 MERGE (c:Hub {tenantId: 'SHOP-A', hubId: 'C'})
-SET c.city = 'Đồng Nai'
+SET c.city = 'Dong Nai'
 MERGE (d:Hub {tenantId: 'SHOP-A', hubId: 'D'})
-SET d.city = 'Đà Nẵng'
+SET d.city = 'Da Nang'
 MERGE (e:Hub {tenantId: 'SHOP-A', hubId: 'E'})
-SET e.city = 'Hà Nội'
+SET e.city = 'Hanoi'
 MERGE (a)-[:NEXT_HOP {active: true}]->(b)
 MERGE (a)-[:NEXT_HOP {active: true}]->(c)
 MERGE (b)-[:NEXT_HOP {active: true}]->(d)
@@ -110,7 +110,7 @@ MERGE (d)-[:NEXT_HOP {active: true}]->(e)
 MERGE (e)-[:NEXT_HOP {active: true}]->(a);
 ```
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -122,14 +122,14 @@ flowchart LR
     E --> A
 ```
 
-Có **hai path khác nhau** từ A đến D:
+There are **two distinct paths** from A to D:
 
 - `A → B → D`
 - `A → C → D`
 
-D là một node đích nhưng xuất hiện trong hai kết quả path nếu `RETURN p`. Đồng thời `E → A` tạo **chu trình**, cho thấy tại sao cần giới hạn độ sâu và cân nhắc lặp node.
+D is a single destination node yet appears in two path results under `RETURN p`. Meanwhile `E → A` creates a **cycle**, illustrating why depth bounds and node-repetition rules matter.
 
-### 3.1. Kiểm tra dữ liệu mẫu bằng đường đi một bước
+### 3.1. Verify Sample Data with a Single-Hop Query
 
 ```cypher
 MATCH (a:Hub {tenantId: 'SHOP-A', hubId: 'A'})
@@ -138,13 +138,13 @@ RETURN neighbor.hubId AS hubId
 ORDER BY hubId;
 ```
 
-Kết quả kỳ vọng: B và C. Đây là đường đọc phù hợp nếu UI chỉ cần “hub kề trực tiếp”, không cần biến nó thành variable-length traversal.
+Expected output: B and C. This is the right read path when UI needs only "direct adjacent hubs"—never turn it into a variable-length traversal.
 
-**Đừng dùng `*1..10` chỉ để lấy láng giềng một bước.** Một query càng khớp với nhiệm vụ, càng dễ lập index và kiểm soát chi phí.
+**Never use `*1..10` just to fetch one-hop neighbors.** The closer a query matches the exact task, the easier it is to index and bound costs.
 
-## 4. Cypher variable-length relationship: đặt biên ngay trong pattern
+## 4. Cypher Variable-Length Relationships: Put Bounds Inside the Pattern
 
-Trong Cypher, cách diễn đạt phổ biến cho duyệt quan hệ lặp là:
+The common Cypher syntax for bounded multi-hop traversal is:
 
 ```cypher
 MATCH p = (start:Hub {tenantId: 'SHOP-A', hubId: 'A'})
@@ -156,43 +156,43 @@ RETURN
 ORDER BY hops, destination;
 ```
 
-`*1..3` nói rằng path có **từ 1 tới 3 relationships** thuộc loại `NEXT_HOP` theo hướng đã nêu.
+`*1..3` specifies **1 to 3 relationships** of type `NEXT_HOP` in the indicated direction.
 
-- `*1..1`: chính xác một bước; thông thường có thể viết một relationship thường.
-- `*1..3`: từ một đến ba bước.
-- `*2..4`: từ hai tới bốn bước; không lấy láng giềng trực tiếp.
-- `*0..3`: bao gồm path độ dài 0, nên **start có thể là end**.
-- `*1..`: có giới hạn dưới nhưng **không có giới hạn trên**, cần tránh trong endpoint không có cơ chế ngân sách riêng.
+- `*1..1`: exactly one hop; normally written as a plain single relationship.
+- `*1..3`: one to three hops.
+- `*2..4`: two to four hops; excludes direct one-hop neighbors.
+- `*0..3`: includes zero-length paths, so **start can match end**.
+- `*1..`: sets a lower bound yet **no upper bound**—avoid in endpoints lacking dedicated resource budgets.
 
-Cú pháp quantified path patterns của Cypher mới có những cách biểu diễn khác và có thể giúp viết điều kiện lặp rõ hơn. Bài sử dụng cú pháp variable-length phổ biến để nhấn mạnh semantics về độ sâu; khi ứng dụng dùng phiên bản Cypher khác, cần đối chiếu tài liệu release, không tự sửa cú pháp chưa kiểm thử.
+Newer Cypher quantified path pattern syntax offers additional expressiveness and cleaner per-hop predicates. This lesson uses classic variable-length syntax to focus on depth semantics; when using another Cypher release, consult its release docs rather than guessing untested syntax.
 
-### 4.1. Độ sâu luôn đếm relationships, không phải nodes
+### 4.1. Depth Always Counts Relationships, Not Nodes
 
-Với `A → B → D`, `length(p)` bằng **2**; `size(nodes(p))` thường bằng **3**. Nếu người dùng nói “tối đa ba điểm trung chuyển” cần hỏi định nghĩa có tính điểm xuất phát/đích hay không. Với một API nói **tối đa ba chặng**, nên định nghĩa rõ chặng = một quan hệ `NEXT_HOP`.
+For `A → B → D`, `length(p)` is **2**, while `size(nodes(p))` is **3**. If stakeholders say "at most three transit hubs", clarify whether the origin/destination count. For an API stating **at most three hops**, define hop = one `NEXT_HOP` edge.
 
-Không biến yêu cầu “3 hub” thành `*1..3` một cách máy móc nếu số hub cần tính khác số hop.
+Never mechanically translate "3 hubs" into `*1..3` if hub counts differ from hop counts.
 
-### 4.2. Hướng quan hệ là một phần của phạm vi
+### 4.2. Relationship Direction Is Part of the Scope
 
-So sánh:
+Compare:
 
 ```cypher
-// Chỉ đi theo chiều định nghĩa.
+// Follows only the defined direction.
 MATCH (a:Hub)-[:NEXT_HOP*1..3]->(b:Hub)
 RETURN count(*) AS directedPaths;
 ```
 
-và:
+with:
 
 ```cypher
-// Cho phép duyệt cả hai chiều ở mỗi bước.
+// Traverses either direction at every step.
 MATCH (a:Hub)-[:NEXT_HOP*1..3]-(b:Hub)
 RETURN count(*) AS undirectedPaths;
 ```
 
-Truy vấn vô hướng có thể mở rộng ra rất nhiều nhánh mới và **không đúng** yêu cầu nếu tuyến đường chỉ cho phép vận chuyển một chiều. Một mối quan hệ hai chiều ở nghiệp vụ nên được mô hình hóa/công bố rõ thay vì bỏ mũi tên cho tiện.
+An undirected query expands far more branches and produces **wrong** answers if routes allow one-way transit only. Model genuine two-way routes explicitly rather than dropping arrowheads for convenience.
 
-### 4.3. Chỉ dùng đúng relationship types
+### 4.3. Restrict Relationship Types Explicitly
 
 ```cypher
 MATCH p = (a:Hub {tenantId: $tenantId, hubId: $hubId})
@@ -200,7 +200,7 @@ MATCH p = (a:Hub {tenantId: $tenantId, hubId: $hubId})
 RETURN p;
 ```
 
-Câu này chỉ duyệt `NEXT_HOP`. Nếu thay bằng:
+This traverses only `NEXT_HOP`. Replacing it with:
 
 ```cypher
 MATCH p = (a:Hub {tenantId: $tenantId, hubId: $hubId})
@@ -208,13 +208,13 @@ MATCH p = (a:Hub {tenantId: $tenantId, hubId: $hubId})
 RETURN p;
 ```
 
-query có thể đi qua **mọi relationship type có hướng**, kể cả `AUDITED_BY`, `OWNED_BY`, `RELATED_TO` hoặc quan hệ phục vụ security/admin nếu graph có chúng. Độ sâu vẫn là 3 nhưng graph bị mở rộng mạnh và semantics trở nên không đáng tin.
+allows traversal across **every outgoing relationship type**, including `AUDITED_BY`, `OWNED_BY`, `RELATED_TO`, or admin/security edges if present. Depth remains 3, yet expansion explodes and semantics become untrustworthy.
 
-**Giới hạn cả depth, direction và relationship types.** Nếu chỉ cần Hub → Hub, cần cân nhắc các ràng buộc label/tenant của node trung gian, không chỉ đặt `:Hub` ở endpoint.
+**Constrain depth, direction, and relationship types together.** When traversing Hub → Hub, also enforce intermediate node labels/tenants rather than labeling only `:Hub` at the endpoints.
 
-## 5. `LIMIT` và `DISTINCT` không thay thế depth bound
+## 5. `LIMIT` and `DISTINCT` Do Not Replace Depth Bounds
 
-Một anti-pattern:
+An anti-pattern:
 
 ```cypher
 MATCH p = (a:Hub {tenantId: $tenantId, hubId: $hubId})
@@ -223,14 +223,14 @@ RETURN p
 LIMIT 20;
 ```
 
-Developer có thể nghĩ `LIMIT 20` bảo đảm an toàn vì tối đa 20 rows. Thực tế:
+Developers often think `LIMIT 20` makes it safe because at most 20 rows return. In reality:
 
-- `LIMIT` giới hạn **hàng kết quả cuối** ở vị trí truy vấn ấy, không áp một biên trên chắc chắn cho từng path được khám phá.
-- Khi có `DISTINCT`, `ORDER BY` hoặc `aggregation` trước `LIMIT`, engine có thể phải xét nhiều paths để khử trùng hoặc sắp xếp.
-- Bộ tối ưu có thể sử dụng phép dừng sớm trong những plan cụ thể, nhưng **không có lời hứa chung** rằng `LIMIT` làm một traversal vô hạn trở nên an toàn.
-- Path length không bị giới hạn trong cú pháp `*1..`. Một chuỗi nối rất dài vẫn có thể tạo path dài bất thường.
+- `LIMIT` caps **final output rows** at that clause, imposing no guaranteed ceiling on explored paths.
+- With `DISTINCT`, `ORDER BY`, or `aggregation` preceding `LIMIT`, the engine may explore vast numbers of paths to deduplicate or sort.
+- Optimizers can apply early stopping in specific plans, yet there is **no general promise** that `LIMIT` makes an unbounded traversal safe.
+- Path lengths have no structural cap under `*1..`, letting long chains produce abnormally deep paths.
 
-Cách có biên rõ hơn:
+A properly bounded form:
 
 ```cypher
 MATCH p = (a:Hub {tenantId: $tenantId, hubId: $hubId})
@@ -239,11 +239,11 @@ RETURN p
 LIMIT $maxRows;
 ```
 
-Ở đây `*1..3` bảo vệ **độ sâu tối đa**, còn `LIMIT $maxRows` bảo vệ **số hàng trả**. Chúng giải quyết hai rủi ro khác nhau, và cả hai vẫn chưa phải giới hạn cứng cho mọi chi phí trung gian. Nếu cần `ORDER BY`, engine có thể phải xử lý thêm trước khi trả `maxRows` hàng.
+Here `*1..3` caps **maximum depth**, while `LIMIT $maxRows` caps **returned rows**. They mitigate two separate risks, and still do not guarantee bounded intermediate work if sorting precedes `LIMIT`.
 
-### 5.1. Bộ lọc `WHERE length(p) <= 3` sau path không tương đương biên cấu trúc
+### 5.1. Post-Filtering `WHERE length(p) <= 3` Is Not Equivalent to Structural Bounds
 
-Không nên viết:
+Never write:
 
 ```cypher
 MATCH p = (a:Hub)-[:NEXT_HOP*1..]->(b)
@@ -251,16 +251,16 @@ WHERE length(p) <= 3
 RETURN p;
 ```
 
-Rồi giả định planner nhất định sẽ chuyển predicate thành traversal bound. Một query an toàn phải **diễn đạt biên trong pattern** được database hỗ trợ:
+expecting the planner to always convert the predicate into a traversal bound. Safe queries **express depth bounds directly in the pattern**:
 
 ```cypher
 MATCH p = (a:Hub)-[:NEXT_HOP*1..3]->(b)
 RETURN p;
 ```
 
-Optimizer có thể đẩy một số predicate xuống operator, nhưng đó là khả năng của execution plan cụ thể, không phải điều nên dựa vào để thiết kế hạn mức nghiệp vụ.
+The optimizer may fold certain predicates into operators, yet that is a plan-specific optimization, not a guarantee for enforcing business limits.
 
-### 5.2. `RETURN DISTINCT b` không ngăn việc tạo nhiều paths
+### 5.2. `RETURN DISTINCT b` Does Not Prevent Expanding Multiple Paths
 
 ```cypher
 MATCH p = (a:Hub {tenantId: $tenantId, hubId: $hubId})
@@ -268,23 +268,23 @@ MATCH p = (a:Hub {tenantId: $tenantId, hubId: $hubId})
 RETURN DISTINCT b.hubId AS hubId;
 ```
 
-Query chỉ trả mỗi destination một lần, nhưng engine vẫn có thể phải xét nhiều đường đi dẫn đến destination ấy. Với dữ liệu mẫu, A → B → D và A → C → D là **hai path** nhưng **một destination D**. Loại trùng ở kết quả giúp API gọn, không phải một phép đảm bảo chi phí mở rộng nhỏ.
+The query returns each destination once, yet the engine may explore multiple paths reaching that destination. In our sample data, `A → B → D` and `A → C → D` are **two paths** reaching **one destination D**. Deduplicating outputs tidies the API response without guaranteeing cheap expansion.
 
-Nếu use case chỉ quan tâm **tập hub lân cận** chứ không cần paths, hãy chọn mô hình truy vấn/operator và read model phù hợp; cân nhắc duyệt theo từng tầng có frontier/dedup (xem phần chiến lược) thay vì enumerate mọi path rồi `DISTINCT` ở cuối khi graph rất dày.
+When only **unique reachable hubs** are needed rather than paths, choose query forms/operators and read models suited to that goal—such as bounded frontier traversal with visited-set deduplication (discussed later) instead of enumerating all paths and applying `DISTINCT` at the end on dense graphs.
 
-## 6. Đếm đường đi khác đếm node có thể đến
+## 6. Counting Paths Differs from Counting Reachable Nodes
 
-Xét ba truy vấn:
+Compare three queries:
 
 ```cypher
-// (1) Mỗi hàng là một path.
+// (1) Each row is one path.
 MATCH p = (a:Hub {tenantId: 'SHOP-A', hubId: 'A'})
           -[:NEXT_HOP*1..3]->(b:Hub)
 RETURN [n IN nodes(p) | n.hubId] AS route;
 ```
 
 ```cypher
-// (2) Chỉ lấy các destination khác nhau.
+// (2) Distinct destination nodes only.
 MATCH p = (a:Hub {tenantId: 'SHOP-A', hubId: 'A'})
           -[:NEXT_HOP*1..3]->(b:Hub)
 RETURN DISTINCT b.hubId AS destination
@@ -292,7 +292,7 @@ ORDER BY destination;
 ```
 
 ```cypher
-// (3) Trả hop count nhỏ nhất trong những path được xét.
+// (3) Minimum hop count among explored paths.
 MATCH p = (a:Hub {tenantId: 'SHOP-A', hubId: 'A'})
           -[:NEXT_HOP*1..3]->(b:Hub)
 WITH b, min(length(p)) AS minimumHops
@@ -300,26 +300,26 @@ RETURN b.hubId AS destination, minimumHops
 ORDER BY minimumHops, destination;
 ```
 
-| Cách hỏi | Kết quả ý nghĩa | Chi phí cần cân nhắc |
+| Question Type | Result Meaning | Cost to Consider |
 | --- | --- | --- |
-| Liệt kê paths | Có thể nhiều dòng cho cùng `b` | Dễ nở theo số tổ hợp cạnh |
-| Distinct destinations | Một dòng cho mỗi node đích | Vẫn có thể xét nhiều paths để khử trùng |
-| Minimum hops trong độ sâu D | Số bước ít nhất trong các path giới hạn | Có thể phải duyệt nhiều paths và aggregate |
+| List paths | Potentially many rows per `b` | Grows rapidly with edge combinations |
+| Distinct destinations | One row per destination node | May still enumerate many paths to deduplicate |
+| Minimum hops within depth D | Fewest steps across bounded paths | May traverse and group many paths |
 
-Câu (3) **không tự đồng nghĩa với thuật toán shortest-path tối ưu**. Nó duyệt những paths hợp lệ trong phạm vi ba hops rồi lấy `min`. Nếu chỉ cần khoảng cách/đường ngắn nhất tới **một node đích được biết trước**, cân nhắc toán tử shortest path thích hợp (phần sau) thay vì enumerate mọi path rồi group.
+Query (3) **is not an optimal shortest-path algorithm**. It explores valid paths within three hops and takes `min`. If you only need distance/shortest path to **a known destination node**, use a dedicated shortest-path operator (covered below) rather than enumerating all paths and grouping.
 
-### 6.1. Tư duy độ phức tạp khi có nhiều đường trùng nhau
+### 6.1. Complexity Intuition with Overlapping Routes
 
-Trong dữ liệu mẫu:
-- A → B, A → C: hai paths độ sâu 1.
-- A → B → D và A → C → D: hai paths độ sâu 2 nhưng cùng end D.
-- A → B → D → E và A → C → D → E: hai paths độ sâu 3 nhưng cùng end E.
+In the sample data:
+- `A → B`, `A → C`: two depth-1 paths.
+- `A → B → D`, `A → C → D`: two depth-2 paths sharing destination D.
+- `A → B → D → E`, `A → C → D → E`: two depth-3 paths sharing destination E.
 
-Nếu trả **mọi path**, có 6 kết quả cho depth 1..3. Nếu trả **destinations**, chỉ có B, C, D, E. Khi graph lớn hơn, sự khác biệt có thể rất lớn.
+Returning **all paths** yields 6 results for depth 1..3. Returning **destinations** yields only B, C, D, E. In larger graphs, that gap becomes orders of magnitude.
 
-## 7. Giới hạn node xuất phát trước khi mở rộng
+## 7. Constrain the Starting Node Before Expanding
 
-Một đường đọc tốt thường bắt đầu bằng **một node có danh tính ổn định**, tra được bằng index/constraint:
+Good read paths start from **a single node with a stable identity**, looked up via index/constraint:
 
 ```cypher
 MATCH (start:Hub {
@@ -332,7 +332,7 @@ RETURN dest.hubId AS destination,
 LIMIT $maxRows;
 ```
 
-Node đầu được xác định bằng cặp `(tenantId, hubId)` có constraint ở phần 3. Trái lại:
+The starting node is fixed by `(tenantId, hubId)` constrained in Section 3. Conversely:
 
 ```cypher
 MATCH p = (start:Hub)-[:NEXT_HOP*1..3]->(dest:Hub)
@@ -340,22 +340,22 @@ WHERE dest.city = $city
 RETURN p;
 ```
 
-có thể mở rộng từ **rất nhiều node xuất phát** trong graph trước khi lọc, tùy planner và index. Nếu use case đã biết một shipment/hub, phải dùng scope đó ngay.
+can expand from **vast numbers of starting nodes** before filtering, depending on planner and indexes. When the use case starts from a known hub or shipment, enforce that scope immediately.
 
-### 7.1. Index giúp tìm điểm bắt đầu, không tự hạn chế fan-out
+### 7.1. Indexes Locate the Starting Point; They Do Not Cap Fan-Out
 
-Composite constraint trên `(:Hub {tenantId, hubId})` giúp tìm `start`. Sau khi tìm được start, chi phí mở rộng còn phụ thuộc **số quan hệ gần start**, độ sâu và predicates. Một hub có 50.000 outgoing edges vẫn có thể tạo rất nhiều ứng viên ở depth 1, dù lookup start chỉ mất một index seek.
+The composite constraint on `(:Hub {tenantId, hubId})` locates `start`. Once found, expansion cost depends on **outgoing degree near `start`**, depth, and predicates. A hub with 50,000 outgoing edges still generates huge candidates at depth 1 even though finding `start` took a single index seek.
 
-Hai việc cần đo độc lập:
+Measure two things independently:
 
-1. Thời gian xác định node xuất phát (seek/scan).
-2. Số quan hệ/path được mở rộng sau node ấy (expand/expand into/var-length expansion).
+1. Cost to locate the starting node (seek vs. scan).
+2. Edges and paths expanded beyond that node (`Expand` / `Expand(Into)` / `VarLengthExpand`).
 
-Đừng tạo thêm nhiều index trên properties của node đích rồi tin rằng tất cả chúng đều tự động giúp traversal đi qua hàng triệu quan hệ nhanh hơn. Query planner có thể chọn start từ đích nếu đủ chọn lọc trong một số queries; phải xem `EXPLAIN`.
+Never add extra indexes on target node properties assuming they automatically accelerate traversing millions of edges. The planner might even invert direction to start from the target if selective enough; verify with `EXPLAIN`.
 
-## 8. Lọc tenant, label và trạng thái quan hệ đúng chỗ
+## 8. Filter Tenant, Labels, and Active Status at the Right Scope
 
-Graph nhiều tenant cần ngăn traversal đi sang node/relationship ngoài phạm vi được phép. Filter **chỉ ở start và end** có thể không đủ nếu graph có đường trung gian vượt tenant:
+Multi-tenant graphs must block traversals from stepping through unauthorized nodes or edges. Filtering **only at start and end** fails if intermediate paths cross tenants:
 
 ```text
 Hub A [tenant SHOP-A]
@@ -363,9 +363,9 @@ Hub A [tenant SHOP-A]
   -> Hub D [tenant SHOP-A]
 ```
 
-Nếu query chỉ kiểm tra `start.tenantId = SHOP-A` và `end.tenantId = SHOP-A`, nó có thể coi A → X → D là đường đi hợp lệ mặc dù **đi qua tenant khác**.
+If a query checks only `start.tenantId = SHOP-A` and `end.tenantId = SHOP-A`, it accepts `A → X → D` even though it **traversed another tenant**.
 
-### 8.1. Ví dụ kiểm tra toàn bộ node và relationships của path
+### 8.1. Checking All Nodes and Relationships Along a Path
 
 ```cypher
 MATCH p = (start:Hub {
@@ -381,51 +381,51 @@ RETURN dest.hubId AS destination,
 LIMIT $maxRows;
 ```
 
-Các predicate diễn đạt rõ:
+These predicates express clearly:
 
-- Mọi node trong path đều có label `Hub` và cùng `tenantId`.
-- Mọi relationship trong path phải đang active.
-- Path có từ 1 đến 3 hops.
+- Every node on the path carries label `Hub` and matching `tenantId`.
+- Every relationship on the path is active.
+- Path length is 1 to 3 hops.
 
-Đây là **ràng buộc tính đúng**, nhưng đừng mặc định `all(...)` trên một path đã tạo sẽ được planner đẩy xuống từng bước mở rộng một cách tối ưu. Một số phiên bản/ngữ cảnh Cypher hỗ trợ cách đặt inline predicates/quantified path patterns để prune sớm; nên xem query plan và cân nhắc mô hình relationship type phù hợp cho hot read path.
+This ensures **correctness**, yet do not assume `all(...)` over a constructed path always pushes down optimally into every expansion step. Newer Cypher versions support inline predicates / quantified path patterns for early pruning; inspect the execution plan and choose relationship types suited to hot read paths.
 
-### 8.2. Bảo vệ graph ngay từ thao tác ghi
+### 8.2. Protect the Graph on Writes
 
-Cách phòng ngừa có giá trị hơn là không cho phép tạo quan hệ đi giữa hai tenant trong những type chỉ dùng nội bộ tenant:
+Even stronger prevention rejects creating cross-tenant links for tenant-internal edge types:
 
-- Kiểm tra cả hai endpoint thuộc cùng tenant trong transaction tạo relationship.
-- Không nhận trực tiếp `tenantId` từ request body như nguồn xác thực.
-- Giữ constraint/identity ổn định cho node.
-- Có test cố tình tạo/simulate cross-tenant relationship và chứng minh reader không đi qua.
-- Nếu có quan hệ cross-tenant hợp lệ (ví dụ kết nối giữa hai mạng công cộng), định nghĩa **relationship type và quyền riêng** thay vì trộn cùng `NEXT_HOP`.
+- Verify both endpoints belong to the same tenant inside the relationship-creation transaction.
+- Never accept `tenantId` blindly from request bodies as authentication.
+- Keep node constraints and identities immutable.
+- Write tests intentionally seeding cross-tenant edges and asserting readers do not traverse them.
+- If legitimate cross-tenant links exist (e.g., public network bridges), model **separate relationship types and permissions** rather than mixing them into `NEXT_HOP`.
 
-Neo4j không tự áp dụng row-level security theo cách “mọi node có property tenantId đều được bảo vệ” chỉ vì property đó tồn tại. Bảo vệ truy vấn/ghi và account privileges của database là trách nhiệm kiến trúc.
+Neo4j does not enforce automatic row-level security merely because nodes carry a `tenantId` property. Enforcing query/write scoping and database privileges is an architectural responsibility.
 
-### 8.3. Trạng thái active và phiên bản graph
+### 8.3. Active Status and Graph Versions
 
-Khi dữ liệu route được cập nhật, quan hệ có thể bị deactivate/đổi. Một path gồm ba edges cùng được đánh dấu active tại thời điểm đọc **không tự chứng minh lịch trình vận chuyển có thể thực thi thực tế**: có thể còn time windows, trọng lượng, khả năng hub, quy tắc nghiệp vụ. Với use case routing thật, các điều kiện ấy phải được mô hình hóa thành một hợp đồng đọc riêng và có kiểm soát version.
+When routes change, edges may be deactivated or updated. Finding three edges marked active at read time **does not automatically prove a shipment schedule is executable**: time windows, weight limits, hub capacity, and business rules still apply. Real routing engines must model those constraints in dedicated read contracts with version control.
 
-## 9. Chu trình và tính duy nhất của đường đi
+## 9. Cycles and Path Uniqueness
 
-Graph khác tree ở chỗ có thể có **cycle** và nhiều đường đến cùng một node.
+Graphs differ from trees by allowing **cycles** and multiple paths to the same node.
 
-Trong dữ liệu mẫu có `A → B → D → E → A`. Nếu truy vấn cho phép depth 4, `A` có thể xuất hiện lại là destination trên path độ dài 4.
+In our sample data, `A → B → D → E → A` forms a cycle. At depth 4, `A` can reappear as a destination.
 
-### 9.1. Mặc định relationship uniqueness không đồng nghĩa node uniqueness
+### 9.1. Default Relationship Uniqueness Does Not Mean Node Uniqueness
 
-Trong Cypher `MATCH` variable-length relationship truyền thống, cùng một relationship thường không được tái sử dụng **trong cùng một path** theo ngữ nghĩa trail mặc định. Điều này **không nhất thiết cấm lặp lại node**: một cycle có thể trở về start bằng các relationships khác nhau.
+In classic Cypher `MATCH` variable-length relationships, the same relationship cannot be traversed twice **within a single path** under default trail semantics. This **does not prevent revisiting a node**: a cycle can return to `start` via distinct relationships.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Walk:** có thể lặp nodes/relationships theo định nghĩa toán học.
-- **Trail:** không lặp relationship trong một path.
-- **Simple path:** không lặp node trong một path.
+- **Walk:** may repeat both nodes and relationships mathematically.
+- **Trail:** never repeats a relationship within one path.
+- **Simple path:** never repeats a node within one path.
 
-Không viết code giả định mọi variable-length path là simple path. Nếu use case yêu cầu route không quay lại một hub đã qua, phải thêm ràng buộc phù hợp hoặc dùng thuật toán/traversal API có chính sách uniqueness rõ.
+Never write code assuming every variable-length match yields simple paths. If routes must not revisit a hub, enforce explicit constraints or use traversal APIs/algorithms specifying node uniqueness.
 
-### 9.2. Kiểm tra mọi node trong path là duy nhất
+### 9.2. Enforcing Unique Nodes Along a Path
 
-Một predicate minh họa với built-in Cypher:
+An illustrative built-in Cypher predicate:
 
 ```cypher
 MATCH p = (start:Hub {tenantId: $tenantId, hubId: $hubId})
@@ -437,19 +437,19 @@ RETURN [n IN nodes(p) | n.hubId] AS route,
 LIMIT $maxRows;
 ```
 
-`single(...)` yêu cầu mỗi node của path chỉ xuất hiện một lần trong danh sách `nodes(p)`. Tuy nhiên đây có thể là phép kiểm tra **sau khi path được tạo**, có chi phí tăng theo độ dài path; nó không thay thế giới hạn depth hoặc cơ chế pruning sớm.
+`single(...)` requires each node in `nodes(p)` to appear once. However, this can run as a **post-filter after path generation**, scaling poorly with path length; it never substitutes for depth caps or early pruning.
 
-Không dùng `DISTINCT dest` để chứng minh path không có cycle: khử trùng đích là một khái niệm khác với tính đơn giản của từng path.
+Never use `DISTINCT dest` to assume paths are cycle-free: deduplicating endpoints is completely unrelated to whether individual paths loop.
 
-### 9.3. Khi nào cần giảm độ sâu vì cycle?
+### 9.3. When Cycles Force Tighter Depth Limits
 
-Trong graph có nhiều cycle và các node kết nối dày đặc, tăng depth từ 3 lên 6 có thể bùng nổ số path. Nếu nghiệp vụ chỉ cần phát hiện một mối liên hệ bất kỳ trong 3 hops, đặt tối đa 3 ngay ở API và query. Nếu cần tìm đường đi dài/thực sự tối ưu, dùng thuật toán đúng thay vì mở rộng depth tới 100 rồi hy vọng `LIMIT` cắt đủ nhanh.
+In dense graphs with many cycles, expanding depth from 3 to 6 explodes path counts. If the business asks only "is there any link within 3 hops?", cap API and query depth at 3. When long or optimal routes are genuinely required, use the right algorithm rather than setting depth to 100 and hoping `LIMIT` stops fast enough.
 
-## 10. Đường ngắn nhất và “tất cả đường” là hai câu hỏi khác nhau
+## 10. Shortest Path vs. "All Paths" Are Different Questions
 
-Một request “tìm đường từ Hub A tới Hub E” thường **không** có nghĩa cần mọi path dài tối đa 10 hops. Nếu chỉ cần một đường đi với số hops ít nhất giữa hai endpoint đã biết, có thể cân nhắc `shortestPath` hoặc cú pháp shortest-path mới của Cypher ở release đang sử dụng.
+A request to "find a route from Hub A to Hub E" rarely needs every path up to 10 hops. When needing one fewest-hop route between two known endpoints, consider `shortestPath` or newer Cypher shortest-path syntax in your deployed release.
 
-Ví dụ bounded shortest path:
+Bounded shortest path example:
 
 ```cypher
 MATCH (src:Hub {tenantId: $tenantId, hubId: $fromId}),
@@ -461,65 +461,64 @@ RETURN [n IN nodes(p) | n.hubId] AS route,
        length(p) AS hops;
 ```
 
-Điều kiện giới hạn `*1..4` vẫn quan trọng: không cho query đi xa hơn yêu cầu nghiệp vụ. Query này tập trung vào một cặp endpoints, khác với duyệt **mọi destination** từ start.
+The `*1..4` bound still matters so search does not wander beyond business limits. This query targets one endpoint pair rather than traversing **all reachable destinations** from `start`.
 
-**Cảnh báo:**
+**Warnings:**
 
-- `shortestPath` tìm theo số hops trong ngữ nghĩa mẫu, **không tự tối ưu trọng số** như thời gian/khoảng cách/chi phí vận chuyển.
-- Nếu tất cả relationships phải active/cùng tenant, cần xác minh cách áp predicate để thuật toán shortest-path **chỉ đi trên graph hợp lệ**. Lọc path không hợp lệ sau khi đã tìm đường ngắn nhất có thể bỏ qua một đường hợp lệ dài hơn.
-- Có thể có nhiều shortest paths cùng số hops; API trả một path hay mọi shortest paths là hợp đồng khác nhau.
-- Nếu không có path trong biên, query có thể không trả dòng; đừng coi đó là bằng chứng tuyệt đối hai hubs không thể kết nối ở bất kỳ độ sâu nào.
-- Quy tắc placement của predicates và khả năng fallback của planner thay đổi theo Cypher release: dùng `EXPLAIN/PROFILE` để đánh giá thay vì suy đoán.
+- `shortestPath` optimizes **hop count** per pattern semantics, **not edge weights** like transit time, distance, or shipping cost.
+- When all relationships must be active and single-tenant, verify how predicates apply so shortest-path search **traverses only valid subgraphs**. Filtering out invalid paths after finding a hop-shortest path can miss a slightly longer valid route.
+- Multiple equal-length shortest paths may exist; returning one path vs. all shortest paths is an explicit API contract choice.
+- Returning zero rows within the bound means no path exists within that depth—not necessarily that the two hubs are disconnected at any depth.
+- Predicate pushdown and planner fallback rules differ across Cypher releases: check `EXPLAIN/PROFILE` rather than guessing.
 
-### 10.1. Vì sao shortest-path không phải giải pháp cho mọi traversal?
+### 10.1. Why Shortest Path Does Not Fit Every Traversal
 
-Nếu muốn tìm **tất cả hub cách A tối đa 3 hops**, gọi shortest path riêng cho từng cặp (A, hub) có thể tốn nhiều query. Nếu muốn **mọi tuyến hợp lệ** phục vụ lựa chọn dịch vụ vận chuyển, một đường ngắn nhất theo hops lại bỏ mất nhiều route. Cần chọn toán tử theo bài toán, tránh dùng một thuật toán cho mọi kiểu truy vấn graph.
+To find **every hub within 3 hops of A**, running separate shortest-path queries for every `(A, hub)` pair wastes work. Conversely, to offer **all valid carrier routes**, a single hop-shortest path misses alternatives. Match the operator to the business question rather than forcing one operator everywhere.
 
-## 11. Thiết kế “ngân sách duyệt” trước khi cho người dùng chọn depth
+## 11. Designing a "Traversal Budget" Before Exposing Depth Options
 
-Một API có tham số `maxDepth` phải có giới hạn ở phía server, không cho client tự gửi 1000.
+Any API accepting `maxDepth` must enforce server-side limits rather than trusting clients sending `1000`.
 
-Ví dụ chính sách:
+Example policy:
 
-| Tham số | Giá trị minh họa | Lý do |
+| Parameter | Illustrative Value | Rationale |
 | --- | --- | --- |
-| `maxDepth` | 1–3, hard cap 4 với endpoint đặc biệt | Hạn chế nở theo số hop |
-| `maxRows` | Tối đa 100 destination cards | Giới hạn response và heap Java |
-| `maxTime` | Theo SLO của API, ví dụ vài trăm ms | Giới hạn query kéo dài |
-| `tenantId` | Từ principal đã xác thực | Ngăn traversal ngoài quyền |
-| `startId` | String/ID hợp lệ, tối đa độ dài | Tránh query bất thường, key collision |
-| `relationshipTypes` | Whitelist tại server, không nhận raw Cypher | Giữ đúng graph semantics |
-| `queryVariant` | Một trong các mẫu đã kiểm thử | Tránh tạo CQL/Cypher tùy ý |
-| `resultKind` | NODE_SUMMARY, ROUTE_SAMPLE, SHORTEST | Tránh enumerate paths khi chỉ cần node |
-| `concurrentQueries` | Quota theo service/tenant | Tránh nhiều truy vấn sâu đồng thời làm quá tải cluster |
+| `maxDepth` | 1–3, hard cap 4 for special endpoints | Limits exponential hop growth |
+| `maxRows` | Up to 100 destination cards | Bounds response size and Java heap |
+| `maxTime` | Aligned with API SLO, e.g., a few hundred ms | Bounds long-running queries |
+| `tenantId` | From authenticated principal | Prevents unauthorized cross-tenant traversal |
+| `startId` | Validated string/ID, bounded length | Prevents malformed queries and collisions |
+| `relationshipTypes` | Server allowlist, never raw Cypher | Preserves graph semantics |
+| `queryVariant` | One of the pre-tested templates | Prevents arbitrary Cypher generation |
+| `resultKind` | `NODE_SUMMARY`, `ROUTE_SAMPLE`, `SHORTEST` | Avoids enumerating paths when only nodes are needed |
+| `concurrentQueries` | Per-service / per-tenant quota | Prevents concurrent deep queries from saturating cluster |
 
-Các số trên **chỉ là giá trị ví dụ**. Hạn mức thật cần đo theo degree distribution, dữ liệu graph, phần cứng, memory/CPU, p95/p99 và traffic.
+These numbers are **illustrative only**. Real limits must be measured against degree distributions, graph size, hardware, memory/CPU, p95/p99, and traffic.
 
-### 11.1. Chiến lược “ngắn nhất cần thiết”
+### 11.1. The "Shortest Necessary" Strategy
 
-Nếu màn hình chỉ hiển thị các hubs kề trực tiếp, dùng đúng một hop. Nếu màn hình cần “có thể giao tới trong tối đa 3 chặng”, dùng depth tối đa 3. Nếu hỏi “có đường nối giữa hai hub không?” nhưng không cần enumerate route, cân nhắc **existence/shortest** query được thiết kế. Không tăng depth lên 20 chỉ để “không bỏ sót”, vì “không bỏ sót” cần được định nghĩa cùng cost và scope.
+If a screen displays directly adjacent hubs, query exactly one hop. If it asks "reachable within 3 hops", bound depth at 3. If it asks "are these two hubs connected?" without needing route lists, use an **existence or bounded shortest-path** query. Never bump depth to 20 just to "avoid missing anything", because completeness must be balanced against cost and scope.
 
-### 11.2. Không để biến số `maxDepth` trở thành Cypher injection
+### 11.2. Never Let `maxDepth` Become Cypher Injection
 
-Trong pattern `*1..3`, phần độ sâu thường là một **literal trong cú pháp pattern**; không giả định có thể bind `*1..$depth` như một property value ở mọi Cypher version/driver. Đừng nối raw chuỗi của người dùng:
+In `*1..3`, depth bounds are normally **syntax literals in the pattern**; do not assume `*1..$depth` binds like property parameters across all Cypher versions and drivers. Never splice raw user strings:
 
 ```java
-// KHÔNG NÊN nếu depth đến từ request chưa kiểm soát:
+// DO NOT do this when depth comes from untrusted requests:
 String cypher = "MATCH p=(a)-[:NEXT_HOP*1.." +
     rawDepthFromHttp +
     "]->(b) RETURN p";
 ```
 
-Một cách đơn giản, an toàn khi sản phẩm chỉ cho 1–4 hops là **whitelist query variants** với depth cố định, bind toàn bộ dữ liệu còn lại bằng parameters. Phần Java phía sau sẽ dùng mẫu này.
+A simple, safe technique for 1–4 hops **allowlists query variants** with fixed depths while binding all other values as parameters. The Java section below uses this pattern.
 
-**Hạn mức ở query syntax phải được kiểm soát bởi server, không phải chỉ giới hạn trên giao diện người dùng.**
+**Structural query limits must be enforced by the server, never solely in frontend UI controls.**
 
+## 12. Neo4j Java Driver: Safe Bounded Traversal from Java
 
-## 12. Neo4j Java Driver: bounded traversal an toàn từ Java
+Applications should use the **Neo4j Java Driver** to manage Bolt connections, sessions, transactions, retries, and results. Examples use standard Neo4j Java Driver 5.x APIs; verify dependency/BOM versions against your project.
 
-Ứng dụng nên dùng **Neo4j Java Driver** để quản lý kết nối Bolt, session, transaction, retries và kết quả. Các ví dụ sử dụng API thông dụng của Neo4j Java Driver 5.x; cần xác minh dependency/BOM theo bản thực tế.
-
-### 12.1. Driver dùng lại, session có vòng đời ngắn
+### 12.1. Long-Lived Driver, Short-Lived Sessions
 
 ```java
 import org.neo4j.driver.AuthTokens;
@@ -553,11 +552,11 @@ final class Neo4jBootstrap {
 }
 ```
 
-Trong dịch vụ lâu dài, nên quản lý `Driver` như tài nguyên chung của ứng dụng để sử dụng connection pool/topology, tạo `Session` ngắn hạn theo đơn vị công việc và không chia sẻ `Session` tùy tiện giữa các threads. Code đóng `Driver` ở cuối chương trình nhỏ chỉ để minh họa vòng đời. URI/credentials, TLS và database selection phải đến từ cấu hình/secret management.
+In long-running services, manage `Driver` as a shared application resource to leverage connection pooling and routing, opening short-lived `Session`s per unit of work without sharing sessions across threads. Closing `Driver` at the end of `example` merely illustrates lifecycle. URIs, credentials, TLS, and database names must come from configuration and secret management.
 
-### 12.2. Chọn độ sâu từ whitelist, không nối trực tiếp input HTTP
+### 12.2. Select Depth from an Allowlist—Never Concatenate HTTP Input
 
-Một endpoint có `maxDepth` là input từ người dùng không được ghép nguyên giá trị này vào Cypher query. Dùng các fragment tĩnh:
+An endpoint accepting `maxDepth` must never interpolate raw input into Cypher. Use static fragments:
 
 ```java
 import java.util.Map;
@@ -598,9 +597,9 @@ final class BoundedHubCypher {
 }
 ```
 
-`%s` chỉ được thay bằng fragment **do server code sở hữu** và ánh xạ từ số nguyên 1–4; không lấy raw text từ request. Dữ liệu `tenantId`, `hubId`, `rowLimit` vẫn được bind bằng parameters. Các phiên bản Cypher hỗ trợ quantified path patterns theo cú pháp riêng; không giả định mọi vị trí bound trong pattern đều nhận parameters như property values.
+`%s` is substituted strictly from **server-owned constants** mapped from integers 1–4, never raw request text. `tenantId`, `hubId`, and `rowLimit` remain bound as parameters. Newer Cypher versions support quantified path patterns with distinct syntax; never assume arbitrary pattern positions accept value parameters.
 
-### 12.3. Adapter giới hạn rows, timeout và định dạng kết quả
+### 12.3. Adapter Enforcing Row Limits, Timeouts, and DTO Shaping
 
 ```java
 import java.time.Duration;
@@ -694,43 +693,43 @@ final class HubTraversalReader {
 }
 ```
 
-Những điểm đã được kiểm soát:
-- Depth chỉ trong **1–4** và relationship type/hướng cố định.
-- Start có tenant và ID, mọi node trong path phải đúng tenant/label, mọi edge phải active.
-- Kết quả đã group theo destination và lấy minimum hops; không trả `Path` object khổng lồ.
-- Số rows đến application tối đa `MAX_ROWS + 1`, một hàng cuối dùng để nhận biết `truncated`.
-- Transaction có timeout minh họa và kết quả được tiêu thụ **bên trong transaction**, không mang `Result` ra ngoài session đã đóng.
+What this enforces:
+- Depth restricted to **1–4** with fixed relationship type and direction.
+- Starting node scoped by tenant and ID; all path nodes match tenant/label; all edges must be active.
+- Results grouped by destination with minimum hops rather than returning bloated `Path` objects.
+- At most `MAX_ROWS + 1` rows reach the application, using the extra row to set `truncated`.
+- Illustrative transaction timeout and **in-transaction consumption**, never leaking `Result` past session close.
 
-**Giới hạn:** query vẫn có thể xử lý rất nhiều paths để group/sort trước `LIMIT`. `requestedRows=20` không chứng minh database chỉ xét 21 paths. Phải đo plan và kiểm soát bề rộng graph/degree nếu SLO không đạt.
+**Limitation:** the query may still expand, group, and sort huge path counts before `LIMIT`. `requestedRows=20` does not prove the database evaluated only 21 paths. Inspect plans and control graph width/degrees if SLOs fail.
 
-### 12.4. `truncated` không phải continuation token ổn định
+### 12.4. `truncated` Is Not a Stable Continuation Cursor
 
-`truncated=true` chỉ cho biết trong **lần thực thi đó** có nhiều hơn số destinations được trả. Nó không phải page cursor. Nếu UI muốn hàng nghìn kết quả, dùng `SKIP` sâu có thể khiến server lặp lại việc duyệt và sort, đồng thời dễ thay đổi khi graph cập nhật giữa các HTTP requests.
+`truncated=true` reports only that **in this execution** more destinations existed beyond the row cap. It is not a page cursor. If UI demands thousands of results, deep `SKIP` forces repeated traversal and sorting while remaining vulnerable to graph edits between HTTP calls.
 
-Khi buộc xuất toàn bộ neighborhood lớn, cần thiết kế riêng read model, graph version/watermark hoặc batch checkpoint.
+When exporting large neighborhoods is mandatory, design dedicated read models, graph versions/watermarks, or batch checkpoints.
 
-### 12.5. Callback `executeRead` có thể được retry
+### 12.5. `executeRead` Callbacks May Retry
 
-Neo4j managed read transactions như `executeRead` có khả năng retry khi gặp lỗi transient theo cấu hình driver. Callback nên **chỉ đọc dữ liệu và ánh xạ kết quả**; không gửi email, gọi thanh toán hoặc ghi MongoDB/Redis bên trong callback nếu thao tác ngoài đó không được bảo vệ bằng idempotency. Một callback bị gọi lại có thể tạo side effect hai lần.
+Neo4j managed read transactions like `executeRead` may retry on transient errors per driver settings. Keep callbacks strictly **read-only and mapping-only**; never send emails, charge payments, or write to MongoDB/Redis inside the callback unless those external actions are protected by idempotency. Re-running a callback can trigger external side effects twice.
 
-## 13. Driver streaming/fetch size khác với giới hạn duyệt graph
+## 13. Driver Streaming / Fetch Size vs. Graph Traversal Bounds
 
-Các giới hạn ở những tầng khác nhau:
+Limits operate at different layers:
 
-| Cơ chế | Giới hạn gì? | Không tự giới hạn gì? |
+| Mechanism | What It Bounds | What It Does Not Bound |
 | --- | --- | --- |
-| `*1..3` trong Cypher | Số relationships trong mỗi path | Số edges có thể mở rộng ở supernode |
-| `LIMIT $rowLimit` | Số rows sau các operator tương ứng | Chi phí group/sort/path enumeration trước đó |
-| Driver fetch size | Batches records được truyền qua Bolt | Số paths database đã xét |
-| Mapping Java một row/lần | Số objects đang giữ nếu không tích lũy | Query plan, network bytes tổng cộng |
-| Transaction timeout | Thời gian hoạt động theo khả năng database/driver | Bảo đảm query luôn hoàn thành và có đầy đủ kết quả |
-| API concurrency quota | Số requests nặng đang chạy | Chi phí của từng query nếu model sai |
+| `*1..3` in Cypher | Relationships per path | Edges expanded at a supernode |
+| `LIMIT $rowLimit` | Output rows after respective operators | Prior grouping/sorting/path enumeration cost |
+| Driver fetch size | Record batch size over Bolt | Paths examined by the database |
+| Row-by-row Java mapping | Retained objects if not accumulated | Query plan or total network bytes |
+| Transaction timeout | Execution time per database/driver support | Guaranteeing completion with full results |
+| API concurrency quota | Concurrent heavy requests | Per-query cost if the model is flawed |
 
-Một method gọi `result.list()` với query không giới hạn vẫn có thể materialize rất nhiều results trong heap. Đừng coi driver fetch size là giải pháp cho một traversal vô hạn.
+Calling `result.list()` on an unbounded query still buffers huge results on the JVM heap. Never treat driver fetch size as a substitute for bounded traversal.
 
-### 13.1. DTO trả ra ngoài thay vì driver objects
+### 13.1. Return Minimal DTOs Rather Than Driver Objects
 
-API public chỉ nên xuất:
+Public APIs should emit:
 
 ```json
 {
@@ -746,15 +745,15 @@ API public chỉ nên xuất:
 }
 ```
 
-Không trả toàn bộ `Node`, `Relationship` hoặc `Path` cho JSON serializer vì có thể vô tình lộ properties nội bộ và tạo payload rất lớn. Với graph mẫu, D/E có hai đường tiếp cận nhưng mỗi destination chỉ xuất hiện một lần ở read model.
+Never serialize raw `Node`, `Relationship`, or `Path` objects to JSON, risking internal property leaks and huge payloads. In the sample graph, D and E each have two routes, yet each destination appears once in the read model.
 
-### 13.2. Timeout là một phần của ngân sách tổng
+### 13.2. Timeouts Are Only Part of the Overall Budget
 
-`withTimeout(Duration.ofMillis(500))` là ví dụ, không hứa server dừng mọi tác vụ đúng chính xác tại 500 ms khi network và cancellation có độ trễ. Cần căn chỉnh HTTP deadline, driver retry time, connection acquisition timeout, concurrent query quota và monitoring.
+`withTimeout(Duration.ofMillis(500))` is illustrative and does not guarantee exact 500 ms cancellation given network and cancellation latency. Align HTTP deadlines, driver retry windows, connection acquisition timeouts, concurrency quotas, and monitoring.
 
-## 14. `EXPLAIN` và `PROFILE` giúp phát hiện nở kết quả trung gian
+## 14. `EXPLAIN` and `PROFILE` Reveal Intermediate Result Explosion
 
-Dùng `EXPLAIN` để xem kế hoạch mà **không thực thi** query:
+Use `EXPLAIN` to inspect the plan **without executing** the query:
 
 ```cypher
 EXPLAIN
@@ -768,7 +767,7 @@ RETURN dest.hubId AS hubId,
 LIMIT $rowLimit;
 ```
 
-`PROFILE` thực thi và thu thập số liệu thực tế; chỉ chạy với truy vấn đã giới hạn trên môi trường test/staging hoặc nơi có ngân sách an toàn:
+`PROFILE` executes the query and collects runtime numbers; run it only with bounded queries in test/staging or budgeted environments:
 
 ```cypher
 PROFILE
@@ -782,62 +781,62 @@ RETURN dest.hubId AS hubId,
 LIMIT $rowLimit;
 ```
 
-### 14.1. Cách đọc kế hoạch
+### 14.1. How to Read the Plan
 
-| Operator/tín hiệu | Câu hỏi |
+| Operator / Signal | Diagnostic Question |
 | --- | --- |
-| Index seek hoặc tương đương | Start được định vị bằng constraint/index hay scan rộng? |
-| NodeByLabelScan | Vì sao quét nhiều node? |
-| VarLengthExpand/Expand | Số paths/edges thực tế mở rộng là bao nhiêu? |
-| Estimated vs actual rows | Cardinality ước lượng có sai lệch nhiều không? |
-| DB Hits | Operator nào truy cập dữ liệu nhiều nhất? |
-| Sort/Top | `ORDER BY`/`LIMIT` có chặn sớm được hay phải xử lý nhiều rows? |
-| Distinct/Aggregation | Có cần giữ nhiều paths để group/dedup không? |
-| Memory | Query có đòi hỏi nhiều bộ nhớ trung gian? |
-| p95/p99 | Độ trễ dưới tải đồng thời có đạt SLO? |
+| Index seek or equivalent | Is `start` located via constraint/index rather than broad scan? |
+| `NodeByLabelScan` | Why scan many nodes? |
+| `VarLengthExpand` / `Expand` | How many paths/edges are actually expanded? |
+| Estimated vs. actual rows | Are cardinality estimates severely off? |
+| DB Hits | Which operator accesses storage the most? |
+| Sort / Top | Can `ORDER BY`/`LIMIT` short-circuit, or does it buffer many rows? |
+| Distinct / Aggregation | Is it holding huge path sets to group/deduplicate? |
+| Memory | Does the query require heavy intermediate memory? |
+| p95 / p99 | Does latency under concurrent load meet SLOs? |
 
-Operator names có thể khác theo Neo4j release/runtime. Đừng kết luận chỉ từ một operator, mà cần xem **rows trung gian** trước `LIMIT` và mức truy cập DB.
+Operator names vary across Neo4j releases and runtimes. Never judge solely from one operator—check **intermediate rows** prior to `LIMIT` and total DB hits.
 
-### 14.2. Bộ so sánh hiệu năng
+### 14.2. Benchmark Comparison Suite
 
-Trên dataset đại diện, so sánh:
+On representative datasets, compare:
 
-1. Depth 1, 2, 3, 4 trên cùng start.
-2. Có/không chỉ định relationship type.
-3. Directed `->` với undirected `-`.
-4. Trả path vs distinct destination vs minimum hops.
-5. Anchor theo unique key vs query từ mọi start.
-6. Có/không filter active, tenant và intermediate labels.
-7. Node degree thấp vs một supernode.
-8. Graph có cycle, diamond và nhiều parallel relationships.
-9. Query có group/sort và `LIMIT`.
-10. Bounded shortest-path tới một đích cố định.
+1. Depths 1, 2, 3, and 4 from the same start node.
+2. Specified relationship type vs. wildcard relationship type.
+3. Directed `->` vs. undirected `-`.
+4. Returning paths vs. distinct destinations vs. minimum hops.
+5. Anchoring by unique key vs. scanning all starting nodes.
+6. With and without active, tenant, and intermediate label filters.
+7. Low-degree node vs. supernode.
+8. Graphs with cycles, diamonds, and parallel edges.
+9. Queries with grouping/sorting and `LIMIT`.
+10. Bounded shortest path to a fixed target.
 
-Ngoài `PROFILE`, đo Java heap, CPU/GC, connection pool, payload và latency đầu-cuối. Một plan trên graph chỉ có 5 nodes không chứng minh graph hàng triệu edges cũng đạt SLO.
+Beyond `PROFILE`, measure Java heap, CPU/GC, connection pool waits, payload bytes, and end-to-end latency. A clean plan on a 5-node toy graph proves nothing for a multi-million-edge graph.
 
-## 15. Supernode: depth 1 vẫn có thể gây quá tải
+## 15. Supernodes: Even Depth 1 Can Overload a Service
 
-Độ sâu bị chặn không có nghĩa bề rộng nhỏ. Trong graph thực, một hub tổng có thể có 50.000 outgoing edges; từ đó depth 2 có thể mở rộng hàng trăm nghìn hoặc hàng triệu path candidates.
+Bounding depth does not guarantee small breadth. In real logistics graphs, a central hub may have 50,000 outgoing edges; by depth 2, candidates can reach hundreds of thousands or millions of paths.
 
 ```text
-depth 1: 50.000 neighbors
-depth 2: mỗi neighbor lại có nhiều outgoing edges
-depth 3: các paths có thể tăng nhanh hơn số unique nodes
+depth 1: 50,000 neighbors
+depth 2: each neighbor has outgoing edges of its own
+depth 3: path counts outgrow unique node counts rapidly
 ```
 
-Những cách kiểm soát:
-- Thu hẹp relationship type, direction, service và time window ngay ở nghiệp vụ.
-- Tránh enumerate paths khi chỉ cần tập reachable nodes.
-- Có quota theo degree loại node/tenant hoặc buộc thêm filter cho supernode.
-- Xây **read model** precomputed cho neighborhood được hỏi thường xuyên nếu cho phép stale.
-- Duyệt theo frontier BFS với visited-set và một **edge/node budget** rõ ràng nếu use case cho phép.
-- Giới hạn concurrent queries, deadline và bộ nhớ; đo degree p50/p95/p99.
+Controls:
+- Narrow relationship type, direction, service tier, and time windows in business rules.
+- Avoid enumerating paths when only reachable nodes are needed.
+- Enforce quotas by node degree/tenant or require stricter filters on supernodes.
+- Maintain precomputed **read models** for hot neighborhoods when staleness is acceptable.
+- Run frontier BFS with a visited set and an explicit **edge/node budget** when the use case fits.
+- Cap concurrent queries, deadlines, and memory; monitor p50/p95/p99 degrees.
 
-Một query có `LIMIT 20` sau `ORDER BY` vẫn có thể phải tạo/group rất nhiều paths. Muốn ngân sách edge expansions thật sự, cần thuật toán/traversal phù hợp chứ không chỉ giảm rows cuối.
+A query with `LIMIT 20` after `ORDER BY` can still enumerate and group massive paths. Real edge-expansion budgets require the right algorithm or traversal structure, not just smaller final `LIMIT`s.
 
-### 15.1. Frontier BFS khi chỉ cần distinct reachable nodes
+### 15.1. Frontier BFS When Only Distinct Reachable Nodes Are Needed
 
-Ý tưởng:
+Idea:
 
 ```text
 visited = {start}
@@ -852,20 +851,20 @@ for hop in 1..maxDepth:
 return visited - {start}
 ```
 
-Đây là **thuật toán khái niệm**, không phải implementation production. Nếu dùng nhiều queries theo frontier ở Java, cần hạn chế round trips, số node trong `IN`, visited-set RAM và số edges được xem trước khi quota kích hoạt. Không triển khai ngây thơ thành N+1 queries không kiểm soát.
+This is a **conceptual algorithm**, not a turnkey production implementation. Driving frontier steps from Java over multiple queries requires bounding round trips, `IN` list sizes, visited-set RAM, and inspected edges before triggering quotas—never implement naive unbounded N+1 queries.
 
-## 16. APOC và GDS là tiện ích tùy chọn, không phải Neo4j core mặc định
+## 16. APOC and GDS Are Optional Utilities, Not Default Neo4j Core
 
-Các plugin/thư viện như APOC và Graph Data Science (GDS) có thể cung cấp path expansion, BFS/DFS, uniqueness policy và các thuật toán chuyên biệt.
+Plugins/libraries such as APOC and Graph Data Science (GDS) provide path expansion, BFS/DFS, uniqueness policies, and graph algorithms.
 
-Nhưng:
-- Deployment có thể chưa cài plugin hoặc chặn procedure bằng ACL.
-- Phiên bản APOC/GDS phải phù hợp Neo4j release/edition.
-- Graph projection/algorithm có chi phí bộ nhớ và vòng đời riêng.
-- Không tự suy rằng `limit`, `maxLevel` và `uniqueness` của procedure tương đương với một ngân sách edge expansions cứng.
-- Kết quả của `NODE_GLOBAL` khác với việc liệt kê **mọi path**.
+Keep in mind:
+- Deployments may lack the plugin or restrict procedures via ACLs.
+- APOC/GDS versions must match your Neo4j release and edition.
+- Graph projections and algorithms carry memory and lifecycle overhead.
+- Never assume a procedure's `limit`, `maxLevel`, and `uniqueness` automatically enforce a hard edge-expansion budget.
+- `NODE_GLOBAL` results differ from enumerating **all paths**.
 
-Ví dụ **chỉ dùng nếu APOC đã được triển khai và cho phép**:
+Example **only if APOC is deployed and permitted**:
 
 ```cypher
 MATCH (start:Hub {
@@ -884,22 +883,22 @@ RETURN last(nodes(path)).hubId AS destination,
        length(path) AS hops;
 ```
 
-Điều kiện tenant và route active phải được bảo vệ trong mô hình/đường duyệt; **lọc cuối cùng** sau expansion có thể vừa tốn công việc vừa làm sai cách đánh giá đường hợp lệ khi chọn global uniqueness. Bản production cần test các flags/ACL và giải pháp tenant-specific thật, không copy nguyên ví dụ.
+Tenant and active-route predicates must be protected inside the graph model/traversal path; **filtering only at the end** after expansion wastes work and can invalidate global-uniqueness path discovery. Production deployments must test real flags, ACLs, and tenant isolation rather than copying examples verbatim.
 
-GDS có thể phù hợp để phân tích trên graph lớn, nhưng graph projection in-memory và việc đồng bộ dữ liệu có chi phí. Không coi GDS là một endpoint realtime miễn phí hoặc bảo đảm graph projection mới nhất sau mỗi update nguồn.
+GDS fits large-scale analytics, yet in-memory graph projections and data synchronization carry cost. Never treat GDS as a zero-cost realtime endpoint guaranteed to reflect every source update instantly.
 
-## 17. “Tất cả đường đi” hay “một đường minh họa” là hợp đồng khác nhau
+## 17. "All Paths" vs. "One Illustrative Route" Are Different Contracts
 
-| Hợp đồng API | Kết quả | Lưu ý |
+| API Contract | Output | Caveats |
 | --- | --- | --- |
-| Reachable hub summary | Một dòng/hub, minimum hops | Không trả route cụ thể |
-| One shortest path | Một route giữa hai endpoints | Tối ưu số hops, không phải trọng số |
-| All shortest paths | Nhiều route ngắn nhất bằng nhau | Có thể vẫn rất nhiều |
-| Top-K routes | Tối đa K theo ranking xác định | Cần thuật toán/budget và định nghĩa ranking |
-| Sample routes | Một số routes minh họa | Không thể tuyên bố “đã liệt kê tất cả” |
-| Reachability boolean | Có đường trong depth D hay không | Cần tối ưu existence/shortest khi phù hợp |
+| Reachable hub summary | One row per hub, minimum hops | Returns no concrete routes |
+| One shortest path | One route between two endpoints | Minimizes hops, not edge weights |
+| All shortest paths | All tied shortest routes | Can still be numerous |
+| Top-K routes | At most K ranked routes | Needs algorithm/budget and ranking rules |
+| Sample routes | Illustrative subset of routes | Cannot claim "exhaustive" |
+| Reachability boolean | Path exists within depth D? | Optimize via existence/shortest queries |
 
-Tránh:
+Avoid:
 
 ```cypher
 MATCH p = (a:Hub {tenantId: $tenantId, hubId: $hubId})
@@ -908,80 +907,79 @@ WITH dest, collect(p) AS allPaths
 RETURN dest.hubId AS destination, allPaths;
 ```
 
-`collect(p)` có thể giữ **mọi path** trong bộ nhớ theo destination. Sau đó trả list lớn hoặc `UNWIND` trở lại từng path chỉ làm tăng chi phí trung gian. Nếu chỉ muốn một tuyến minh họa, chọn rõ tiêu chí thay vì dùng `head(collect(p))` rồi tuyên bố nó tối ưu.
+`collect(p)` buffers **every path** per destination in memory. Returning bloated lists or `UNWIND`ing them back out inflates intermediate cost. If only one sample route is needed, specify clear selection criteria instead of calling `head(collect(p))` and pretending it is optimal.
 
+## 18. Pagination While the Graph Changes Across HTTP Requests
 
-## 18. Phân trang và graph thay đổi giữa nhiều HTTP requests
+A query with `ORDER BY hops, hubId LIMIT 20` provides no built-in continuation token. `SKIP 20` or `SKIP 40` forces Neo4j to re-enumerate, group, and sort many paths only to discard leading rows.
 
-Một query có `ORDER BY hops, hubId LIMIT 20` không tự có continuation token. Dùng `SKIP 20`, `SKIP 40` có thể khiến Neo4j lặp lại việc enumerate/group/sort nhiều paths trước khi bỏ những rows đầu.
+While the user scrolls:
+- A new hub connects.
+- A relationship is deactivated.
+- A shorter route appears, changing `minimumHops`.
+- A hub is deleted or changes status.
 
-Nếu trong lúc người dùng cuộn:
-- Một hub mới được kết nối.
-- Một relationship bị deactivate.
-- Một route ngắn hơn xuất hiện và đổi `minimumHops`.
-- Một hub bị xóa hoặc chuyển trạng thái.
+Result positions and sort keys shift. Offset pagination causes **duplicates or skipped destinations**. Keyset pagination on `(minimumHops, hubId)` also does not freeze a snapshot when `minimumHops` is recomputed from a mutating graph.
 
-thì vị trí và sort order của kết quả có thể thay đổi. Offset có thể gây **lặp hoặc bỏ sót destination**. Keyset dựa trên `(minimumHops, hubId)` cũng không tạo snapshot nếu `minimumHops` là giá trị tính từ graph đang thay đổi.
+### 18.1. When Products Must Traverse Very Large Reachable Sets
 
-### 18.1. Khi sản phẩm buộc duyệt một tập reachable rất lớn
+Options to evaluate:
 
-Các lựa chọn đáng đánh giá:
+1. Scope exports by region, hub type, or explicit depth levels.
+2. Build a reachable-set read model tied to a graph version/watermark with an appropriate TTL.
+3. Run a background batch job with checkpoints, deduplication, and resource budgets.
+4. Use traversal algorithms enforcing visited sets and bounds.
+5. Compute asynchronously for a recorded snapshot state and return a job ID.
 
-1. Giới hạn export theo từng khu vực, hub type hoặc mức depth rõ ràng.
-2. Dựng reachable-set read model ở một graph version/watermark, có TTL hợp lý.
-3. Tạo batch job có checkpoint, deduplicate và resource budget.
-4. Sử dụng thuật toán traversal có visited-set/limits thích hợp.
-5. Cho phép tính toán bất đồng bộ theo một trạng thái đã được ghi nhận và trả job ID.
+If using Redis to store job cursors/checkpoints, never place critical sole-copy state under an `allkeys-lru` eviction cache without recovery mechanisms. Eviction and TTL expiration form part of the cursor contract.
 
-Nếu dùng Redis để giữ cursor/checkpoint của job, không đưa state quan trọng duy nhất vào vùng cache có policy `allkeys-lru` mà không có cơ chế phục hồi. Khả năng Redis eviction hay TTL hết hạn là một phần của hợp đồng cursor.
+### 18.2. Do Not Confuse Truncated with Timeout
 
-### 18.2. Không nhầm truncated với timeout
+Distinguish these states clearly:
 
-Có những trạng thái khác nhau:
-
-| Trạng thái | Bằng chứng | Phản hồi cần có |
+| State | Evidence | Required Response |
 | --- | --- | --- |
-| Không có đường trong tối đa 3 hops | Query kết thúc thành công với 0 rows | `items=[]`, phạm vi depth rõ |
-| Đã trả giới hạn tối đa | Query kết thúc thành công và còn kết quả | `truncated=true`, không nói là đầy đủ |
-| Timeout | Database không hoàn thành query trong ngân sách | Lỗi có thể retry/thu hẹp truy vấn; **không** trả [] |
-| Không có quyền đọc hub | Identity/authorization từ chối | Forbidden/not-found theo chính sách bảo mật |
-| Depth ngoài whitelist | Validation chặn từ đầu | Bad request |
-| Graph đang đồng bộ chậm | Projection chưa tới version yêu cầu | Trả thông tin lag hoặc yêu cầu đọc nguồn phù hợp |
+| No path within 3 hops | Query succeeds with 0 rows | `items=[]`, clear depth scope |
+| Returned row cap reached | Query succeeds and extra rows exist | `truncated=true`, never claim exhaustive |
+| Timeout | Database fails to finish within budget | Retryable/narrowing error; **never** return `[]` |
+| Unauthorized hub access | Identity/auth rejects | Forbidden/Not-Found per security policy |
+| Depth outside allowlist | Validation rejects upfront | Bad request |
+| Graph projection lagging | Projection below required version | Report lag or query authoritative source |
 
-Việc query trả ít hơn `maxRows` trong một lần thực thi không chứng minh toàn bộ đồ thị sẽ luôn giống vậy; phiên bản graph có thể thay đổi ngay sau đó.
+Returning fewer than `maxRows` on one run does not freeze the graph; future runs may exceed the cap after edits.
 
-## 19. Tính nhất quán, giao dịch và độ mới từ các kho khác
+## 19. Consistency, Transactions, and Freshness from Other Stores
 
-Neo4j Java Driver chạy query trong transaction. Một transaction đọc có semantics nhất quán của Neo4j, nhưng **nhiều HTTP requests riêng** không tự chia sẻ một snapshot bất biến của toàn bộ graph.
+The Neo4j Java Driver runs queries inside transactions. One read transaction sees consistent Neo4j semantics, yet **separate HTTP requests** do not automatically share an immutable graph snapshot.
 
-### 19.1. Bookmarks khác với cross-store projection watermark
+### 19.1. Bookmarks Differ from Cross-Store Projection Watermarks
 
-Neo4j Driver có bookmark/causal chaining theo khả năng deployment, giúp điều phối việc nhìn thấy các transaction Neo4j. Nhưng nếu Neo4j là **graph projection** được tạo từ sự kiện nguồn ở MongoDB/Cassandra:
+The Neo4j Driver supports bookmarks/causal chaining per deployment topology to ensure read sessions observe prior Neo4j commits. However, when Neo4j is a **graph projection** built from MongoDB/Cassandra events:
 
-- MongoDB có thể đã commit trạng thái đơn hàng mới.
-- Event/outbox consumer có thể vẫn đang xử lý.
-- Neo4j projection có thể chưa tạo/xóa quan hệ tương ứng.
-- Một Neo4j bookmark không tự chứng minh projection đã xử lý tới **source version** cần thiết.
+- MongoDB may already have committed new order state.
+- Event/outbox consumers may still be catching up.
+- The Neo4j projection may not yet contain the new/deleted edge.
+- A Neo4j bookmark does not prove the projection reached the required **source version**.
 
-Muốn đọc đúng mức độ mới, phải theo dõi version/watermark của nguồn và tiến độ consumer. Có thể chấp nhận eventual consistency cho UI khám phá tuyến; không dùng một graph projection trễ như nguồn duy nhất cho thao tác phải bảo đảm tuyến đang hoạt động ngay lúc xác nhận.
+To enforce cross-store freshness, track source versions/watermarks and consumer progress. Eventual consistency often fits route-exploration UIs; never rely solely on a lagging graph projection for operations demanding real-time confirmation of active routes.
 
-### 19.2. Validation ở đường ghi quan trọng như bounded query
+### 19.2. Write-Path Validation Matters as Much as Bounded Queries
 
-Một cuộc nhập dữ liệu tạo nhầm 10.000 cạnh `NEXT_HOP` từ một hub có thể làm mọi query depth 2–4 chậm đột biến. Đường ghi nên:
-- Kiểm tra tenant ở cả hai endpoint.
-- Tránh duplicate relationships không chủ đích.
-- Định nghĩa quan hệ active/time window.
-- Bảo vệ danh tính node bằng constraint.
-- Ghi nhận degree distribution và kiểm tra outliers.
-- Giữ mô hình graph khớp với các đường đọc đã định nghĩa.
+A buggy import adding 10,000 `NEXT_HOP` edges to one hub instantly degrades every depth 2–4 query. Write paths should:
+- Validate tenant on both endpoints.
+- Prevent unintended duplicate relationships.
+- Maintain active flags and validity windows cleanly.
+- Protect node identities with constraints.
+- Track degree distributions and alert on outliers.
+- Keep the graph model aligned with defined read paths.
 
-Không thể sửa một graph modeling sai bằng cách tăng timeout hoặc làm driver fetch nhiều records hơn.
+No timeout bump or driver fetch-size tweak can fix flawed graph modeling.
 
-## 20. Bảo mật, validation và xử lý lỗi ở Java API
+## 20. Security, Validation, and Error Handling in Java APIs
 
-### 20.1. Không cho client gửi Cypher tùy ý
+### 20.1. Never Accept Arbitrary Cypher from Clients
 
-Một DTO request nên diễn đạt đúng những tham số sản phẩm chấp nhận:
+Request DTOs should capture only approved parameters:
 
 ```java
 record ReachabilityRequest(
@@ -991,16 +989,16 @@ record ReachabilityRequest(
 ) {}
 ```
 
-Server cần xác thực người dùng và tenant, kiểm tra quyền với hub nguồn, validate depth/limit/ID, chọn query template whitelist, bind values, giới hạn deadline/concurrency và chỉ trả DTO chứa dữ liệu công khai.
+The server authenticates user and tenant, checks permission on the starting hub, validates depth/limit/ID, selects an allowlisted template, binds values, applies deadlines/concurrency caps, and returns minimal public DTOs.
 
-Không cho client chọn một relationship type bất kỳ bằng cách nối text vào Cypher. Ngay cả khi dữ liệu truyền vào có vẻ chỉ là tên label, nếu đó là **phần cấu trúc query**, không được coi như một value parameter thông thường.
+Never let clients pick arbitrary relationship types by splicing strings into Cypher. Even an innocent-looking label name is **query structure**, never a plain value parameter.
 
-### 20.2. Lỗi đọc không phải kết quả rỗng
+### 20.2. Read Failures Are Not Empty Results
 
-Một anti-pattern:
+Anti-pattern:
 
 ```java
-// Ví dụ sai: che lỗi timeout và mapping.
+// WRONG: swallows timeouts and mapping errors.
 List<ReachableHub> unsafeRead() {
     try {
         return queryNeo4j();
@@ -1010,62 +1008,62 @@ List<ReachableHub> unsafeRead() {
 }
 ```
 
-Một timeout có thể khiến API báo “không có tuyến”, dẫn đến hủy chuyến hợp lệ. Cần phân loại:
+A swallowed timeout reports "no route", potentially canceling valid shipments. Classify properly:
 
-| Lỗi | Ý nghĩa | Cách xử lý |
+| Condition | Meaning | Handling |
 | --- | --- | --- |
-| Query thành công, 0 rows | Không có path trong **phạm vi query** | Trả empty thành công |
-| Node start không có/quyền bị từ chối | Không được xem graph đó | Not-found/forbidden theo policy |
-| Depth/limit sai | Input ngoài hợp đồng | Validation error |
-| Timeout/resource exceeded | Query chưa hoàn tất | Có thể retry có kiểm soát, thu hẹp phạm vi |
-| Transient connection/topology error | Hạ tầng tạm unavailable | Retry budget, backoff, monitoring |
-| Auth/database privilege error | Thiếu quyền | Sửa policy, không dùng account đặc quyền thay thế |
-| Record decode/schema error | Graph không đúng mô hình mong đợi | Báo lỗi dữ liệu, không bỏ qua node |
+| Query succeeds, 0 rows | No path within **query bounds** | Return empty success |
+| Missing start node / access denied | Not permitted to view graph | Not-found / forbidden per policy |
+| Invalid depth / limit | Out-of-contract input | Validation error |
+| Timeout / resource exceeded | Query unfinished | Controlled retry or narrower query |
+| Transient connection / topology error | Temporary infra failure | Retry budget, backoff, alerts |
+| Auth / DB privilege error | Missing database privileges | Fix policy; never escalate to superuser |
+| Record decode / schema error | Graph violates expected shape | Report data error; do not skip nodes |
 
-Khi `executeRead` được retry, callback phải không có side effect ngoài Neo4j. Nếu cần cập nhật Redis/MongoDB sau khi tìm path, làm ở workflow riêng với idempotency/operation ID phù hợp.
+When `executeRead` retries, keep callbacks free of external side effects. If Redis or MongoDB must update after path discovery, do so in a separate workflow with idempotency/operation IDs.
 
-### 20.3. Timeout bảo vệ dịch vụ nhưng không sửa truy vấn sai
+### 20.3. Timeouts Protect Services—They Do Not Fix Bad Queries
 
-Một query có depth 4 vẫn có thể tạo hàng triệu ứng viên nếu có supernode. Timeout chỉ dừng tác vụ lỗi hoặc quá chậm; ứng dụng cần giảm work từ **mô hình dữ liệu và điều kiện traversal**, không dùng timeout như cách tối ưu duy nhất. Đặt quota đồng thời theo tenant/use case để một nhóm requests nặng không làm cạn tài nguyên chung.
+Even a depth-4 query can generate millions of candidates at a supernode. Timeouts merely abort runaway work; true fixes come from **data modeling and traversal bounds**, not raising timeouts. Enforce per-tenant/per-use-case concurrency quotas so one burst of heavy queries does not starve shared capacity.
 
-## 21. Ma trận kiểm thử để phát hiện tăng kết quả bất thường
+## 21. Test Matrix to Catch Unexpected Result Explosion
 
-Dùng Neo4j test instance/container với graph có diamond, cycle và supernode. Không chạy thử nghiệm tạo tải lớn trên production.
+Use a Neo4j test instance/container containing diamonds, cycles, and supernodes. Never run heavy load tests against production.
 
-| ID | Kịch bản | Kết quả dự kiến |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| G01 | Start A, depth 1 | Chỉ B, C, minimumHops=1 |
-| G02 | Start A, depth 2 | B, C, D; D là một destination |
-| G03 | Start A, depth 3 | B, C, D, E; E có 3 hops |
-| G04 | Trả mọi paths từ A depth 1..3 | 6 path rows trên dữ liệu mẫu |
-| G05 | `DISTINCT dest` | Không trả D hoặc E hai lần |
-| G06 | `*0..3` | Có zero-hop path tới A |
-| G07 | Cycle E → A với depth 4 | Có path quay về start A |
-| G08 | Thêm relationship `AUDITED_BY` | Query `NEXT_HOP` không đi theo nó |
-| G09 | Bỏ hướng cạnh trong query | Kết quả khác, test phát hiện semantics sai |
-| G10 | Start ID không tồn tại | Kết quả và mã lỗi theo hợp đồng |
-| G11 | Depth 100 từ HTTP | Bị Java whitelist từ chối trước Cypher |
-| G12 | Row limit 2 | Tối đa 2 hubs và `truncated=true` khi còn |
-| G13 | Graph nhiều nhánh với `LIMIT 2` | PROFILE vẫn cho thấy work trung gian |
-| G14 | Nhiều paths cùng đích | `min(length(p))` đúng |
-| G15 | Supernode degree lớn | Theo dõi DB Hits, latency và timeouts |
-| G16 | Một path qua node tenant khác | Bị loại, không vượt scope |
-| G17 | Edge `active=false` | Không dùng route inactive |
-| G18 | Node trung gian không có label `Hub` | Bị lọc theo schema policy |
-| G19 | Simple path predicate và cycle | Không lặp node theo điều kiện |
-| G20 | Shortest A→E với depth 2 và 3 | Depth 2 không có, depth 3 có |
-| G21 | Nhiều shortest paths cùng độ dài | Hợp đồng one/all shortest được xác định |
-| G22 | Graph đổi giữa hai API pages | Không giả định snapshot |
-| G23 | Driver timeout | Không chuyển lỗi thành `items=[]` |
-| G24 | Managed transaction callback retry | Không nhân đôi external effect |
-| G25 | Start không có index/constraint | EXPLAIN cho thấy plan kém |
-| G26 | APOC procedure không có/không được cấp quyền | Feature optional báo rõ |
-| G27 | Projection trễ sau MongoDB commit | Không coi Neo4j bookmark là source watermark |
-| G28 | Bulk import duplicate relations | Cảnh báo degree growth/plan kém |
-| G29 | Hai tenant có cùng `hubId` | Không truy cập chéo tenant |
-| G30 | API trả DTO thay `Path` | Không lộ properties nội bộ |
+| G01 | Start A, depth 1 | Only B, C with `minimumHops=1` |
+| G02 | Start A, depth 2 | B, C, D; D appears once as destination |
+| G03 | Start A, depth 3 | B, C, D, E; E has 3 hops |
+| G04 | Return all paths from A, depth 1..3 | 6 path rows on sample graph |
+| G05 | `DISTINCT dest` | Neither D nor E appears twice |
+| G06 | `*0..3` | Includes 0-hop path to A |
+| G07 | Cycle `E → A` at depth 4 | Path loops back to start A |
+| G08 | Add `AUDITED_BY` relationship | `NEXT_HOP` query ignores it |
+| G09 | Remove direction arrow in query | Different results; test catches wrong semantics |
+| G10 | Non-existent start ID | Result and status per contract |
+| G11 | Depth 100 from HTTP | Rejected by Java allowlist before Cypher |
+| G12 | Row limit 2 | At most 2 hubs and `truncated=true` when more remain |
+| G13 | High-branching graph with `LIMIT 2` | `PROFILE` still reveals intermediate work |
+| G14 | Multiple paths to same target | `min(length(p))` accurate |
+| G15 | High-degree supernode | Track DB Hits, latency, and timeouts |
+| G16 | Path crossing another tenant's node | Filtered out; never crosses tenant boundary |
+| G17 | Edge with `active=false` | Inactive route excluded |
+| G18 | Intermediate node lacks `Hub` label | Filtered per schema policy |
+| G19 | Simple-path predicate on cyclic graph | No repeated nodes when required |
+| G20 | Shortest A→E at depths 2 and 3 | Empty at depth 2, found at depth 3 |
+| G21 | Multiple equal-length shortest paths | One vs. all shortest contract respected |
+| G22 | Graph edits between two API pages | No false snapshot assumption |
+| G23 | Driver timeout | Error never collapsed into `items=[]` |
+| G24 | Managed transaction callback retry | External effects not duplicated |
+| G25 | Unindexed starting node | `EXPLAIN` flags poor scan plan |
+| G26 | APOC missing or blocked by ACL | Optional feature failure reported clearly |
+| G27 | Lagging projection after MongoDB commit | Neo4j bookmark not mistaken for source watermark |
+| G28 | Bulk import creates duplicate edges | Alerts on degree spike / degraded plan |
+| G29 | Two tenants share `hubId` | Zero cross-tenant access |
+| G30 | API returns DTO instead of `Path` | No internal property leakage |
 
-### 21.1. Oracle BFS thuần Java cho graph test nhỏ
+### 21.1. Plain Java BFS Oracle for Small Test Graphs
 
 ```java
 import java.util.HashMap;
@@ -1109,89 +1107,89 @@ final class ReachabilityOracle {
 }
 ```
 
-Oracle BFS trả **mỗi reachable node khác start một lần**, theo hop nhỏ nhất từ start. Với graph mẫu và depth 3: B=1, C=1, D=2, E=3.
+The BFS oracle returns **each reachable non-start node once** with its minimum hop count. On our sample graph at depth 3: B=1, C=1, D=2, E=3.
 
-**Khác biệt cần test:** query Cypher `*1..4` có thể trả lại start A do cycle; oracle đã đánh dấu start là visited nên không đưa A vào results. Nếu API không cho phép trả start như destination, thêm điều kiện `dest <> start` vào Cypher, rồi so sánh với oracle theo cùng semantics. Không coi hai cách tính khác nhau này là lỗi driver.
+**Difference to test:** Cypher `*1..4` can return `start` A via a cycle; the oracle pre-marks `source` as visited and excludes A. If the API excludes `start`, add `dest <> start` in Cypher and compare against the oracle under identical semantics—never mistake this difference for a driver bug.
 
-### 21.2. Test tích hợp thật khác với mock
+### 21.2. Real Integration Tests vs. Mocks
 
-Một driver mock có thể trả rows như ý, nhưng không chứng minh:
-- Cypher tạo đúng sáu paths trên graph mẫu.
-- Cypher `*1..3` cư xử đúng với cycles và parallel relationships.
-- Composite uniqueness constraint đã được tạo.
-- Shortest-path có cùng predicates/mức chi phí dự kiến.
-- Tenant filter không vượt qua node trung gian.
-- `EXPLAIN` thực sự dùng index seek ở start.
-- APOC tồn tại và được ACL cho phép ở deployment.
-- Neo4j Java Driver timeout/managed retry được mapping đúng.
+A mocked driver returns stubbed rows without verifying:
+- Cypher generates the expected 6 paths on the sample graph.
+- `*1..3` behaves accurately with cycles and parallel edges.
+- Composite uniqueness constraints exist.
+- Shortest path applies predicates and costs as expected.
+- Tenant filters block intermediate cross-tenant hops.
+- `EXPLAIN` actually chooses an index seek at `start`.
+- APOC exists and passes ACLs in deployment.
+- Driver timeouts and managed retries map cleanly.
 
-Dùng integration tests trên database version tương thích với dữ liệu graph có nhánh, chu trình và hub cực nhiều edges. Bộ dữ liệu 5 nodes chỉ giúp kiểm tra correctness, không chứng minh performance với graph production.
+Run integration tests against a version-matched database containing branches, cycles, and high-degree hubs. A 5-node fixture verifies correctness, not production performance.
 
-## 22. Bài thực hành: tìm hub trong ba chặng với ngân sách chặt
+## 22. Capstone Lab: Finding Hubs Within Three Hops Under Tight Budgets
 
-Một dịch vụ Java sử dụng MongoDB làm nguồn đơn hàng, Cassandra lưu lịch sử scan, Redis cache tracking và Neo4j duy trì **graph projection tuyến giao vận**. Yêu cầu UI: tìm hubs có thể đến từ hub hiện tại trong **không quá ba chặng**, đồng thời một API khác cần một **shortest path** tới hub đích đã định danh.
+A Java service uses MongoDB as the order source of truth, Cassandra for scan history, Redis for tracking caches, and Neo4j for a **logistics route graph projection**. UI requirement: list hubs reachable from the current hub within **at most three hops**, alongside a separate API finding a **shortest path** to a specified target hub.
 
-Điều kiện:
-- Graph đa tenant; mọi node trung gian phải đúng tenant.
-- Chỉ đi theo `NEXT_HOP` đang active và đúng hướng.
-- `maxDepth` do caller chọn trong 1..3; depth 4 chỉ được phép cho use case/quyền đặc biệt.
-- Tối đa 100 destination cards; trả `minimumHops` và `truncated`.
-- Query có deadline, monitoring và concurrency quota.
-- Không trả mọi path object hay dữ liệu nội bộ.
-- Neo4j projection có thể trễ sau commit ở MongoDB.
+Constraints:
+- Multi-tenant graph; all intermediate nodes must match the tenant.
+- Traverse only active `NEXT_HOP` edges in the stored direction.
+- Callers choose `maxDepth` in `1..3`; depth 4 requires a privileged use case.
+- Return at most 100 destination cards with `minimumHops` and `truncated`.
+- Enforce deadlines, monitoring, and concurrency quotas.
+- Never return full path objects or internal fields.
+- Neo4j projections may lag behind MongoDB commits.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo graph có diamond và cycle, giải thích số path khác số unique destinations.
-2. Viết constraint danh tính hub `(tenantId, hubId)` và quan hệ đúng chiều.
-3. Viết Cypher cho depth 1, 2, 3; giải thích `*0..3` và `*1..`.
-4. Dùng phản ví dụ chứng minh `LIMIT` không đủ để bảo vệ traversal depth.
-5. Viết query trả mỗi hub một lần và `minimumHops`, đồng thời kiểm tra tenant/active ở toàn path.
-6. Tạo một quan hệ cross-tenant sai; kiểm tra reader không đi qua.
-7. Thực hiện whitelist độ sâu trong Java; bind `tenantId/hubId/rowLimit`.
-8. Viết adapter Neo4j Driver dùng `executeRead`, DTO, timeout và giới hạn rows.
-9. Viết bounded shortest-path từ một endpoint tới một endpoint đã biết; so sánh với enumerate-all-paths.
-10. Dùng `EXPLAIN/PROFILE` trên graph supernode để chỉ ra index seek, expansion rows, DB hits và sort/aggregation cost.
-11. Lập 10+ integration tests về depth, direction, cycle, tenant, active, timeout, truncation và schema.
-12. Nếu cần trả 10.000 reachable destinations, đề xuất materialized read model hoặc batch checkpoint thay vì `SKIP` sâu.
-13. Nêu cách dùng source watermark/version để thông báo lag của Neo4j graph projection.
-14. Thiết kế bốn trạng thái HTTP khác nhau khi không có đường, truncated, timeout và forbidden.
+1. Build a graph with a diamond and cycle; explain why path count differs from unique destination count.
+2. Declare the `(tenantId, hubId)` identity constraint and directed edges.
+3. Write Cypher for depths 1, 2, and 3; explain `*0..3` and `*1..`.
+4. Provide a counterexample proving `LIMIT` does not protect traversal depth.
+5. Write a query returning each hub once with `minimumHops` while enforcing tenant and active checks along the entire path.
+6. Seed a faulty cross-tenant edge; verify the reader refuses to traverse it.
+7. Implement a Java depth allowlist and bind `tenantId`, `hubId`, and `rowLimit`.
+8. Build a Neo4j Driver adapter using `executeRead`, DTOs, timeouts, and row caps.
+9. Write a bounded shortest-path query between two known endpoints; compare with enumerating all paths.
+10. Run `EXPLAIN`/`PROFILE` on a supernode graph to inspect index seeks, expansion rows, DB hits, and sorting/aggregation cost.
+11. Implement 10+ integration tests covering depth, direction, cycles, tenant scope, active flags, timeouts, truncation, and schema.
+12. If returning 10,000 reachable destinations is needed, propose a materialized read model or batch checkpoint instead of deep `SKIP`.
+13. Explain how source watermarks/versions surface Neo4j projection lag.
+14. Design four distinct HTTP responses for no route found, truncated, timeout, and forbidden.
 
-**Tiêu chí đạt:** câu trả lời phải tách **tập hubs** và **tập paths**, giới hạn depth ngay trong query, giới hạn cardinality/time ở nhiều lớp, kiểm tra graph cycle/supernode/tenant và không dùng `LIMIT` như một bảo đảm duyệt ít cạnh.
+**Grading criteria:** answers must separate **hub sets** from **path sets**, put depth bounds inside the query, cap cardinality and time across layers, test cycles/supernodes/tenants, and never rely on `LIMIT` to limit traversed edges.
 
-## 23. Checklist trước khi triển khai bounded traversal Neo4j
+## 23. Checklist Before Deploying Bounded Neo4j Traversals
 
-1. **Đơn vị kết quả rõ:** node đích, một route, mọi paths, shortest path hay reachability boolean?
-2. **Anchored start:** tìm từ node xác định bằng constraint/index thay vì toàn graph không cần thiết.
-3. **Giới hạn depth trong pattern:** dùng `*1..D`, D do server kiểm soát.
-4. **Định nghĩa hop:** đếm relationships, không nhầm với số nodes; zero-hop có thể trả start.
-5. **Giới hạn loại/hướng quan hệ:** whitelist đúng nghiệp vụ.
-6. **Bảo vệ tenant:** start, node trung gian, end và quyền request đều nằm trong phạm vi.
-7. **Kiểm tra thời hiệu:** trạng thái active, validity và version của route.
-8. **Hiểu cycles/uniqueness:** trail không luôn là simple path; `DISTINCT end` khác dedup path.
-9. **Không nhầm `LIMIT` với work budget:** row cap, deadline, concurrency quota, supernode policy.
-10. **Không gom vô hạn:** tránh `collect(p)` hoặc `result.list()` trên query lớn.
-11. **Trả DTO tối thiểu:** không expose raw Neo4j nodes/relationships/path metadata.
-12. **Có kế hoạch thực thi:** `EXPLAIN`, `PROFILE` ở môi trường an toàn và benchmark fan-out.
-13. **Không dựa toàn bộ vào index:** index start không tự giảm degree ở mọi bước.
-14. **Công bố truncated:** giới hạn rows không có nghĩa đã liệt kê đầy đủ.
-15. **Không hứa snapshot qua HTTP requests:** graph có thể đổi giữa các lần đọc.
-16. **Shortest path đúng mục tiêu:** min hops khác weighted route và cần lọc hợp lệ đúng chỗ.
-17. **Plugin chỉ là tùy chọn:** APOC/GDS availability và ACL phải được xác minh.
-18. **Timeout/retry có giới hạn:** không che timeout thành empty result.
-19. **Test phản ví dụ:** diamond, cycles, supernodes, tenant bridge, inactive edges, graph drift.
-20. **Hiểu độ mới cross-store:** Neo4j bookmark khác source projection watermark.
-21. **Đường ghi đúng:** tránh duplicate/cross-tenant edges và đo degree growth.
-22. **Có chiến lược khi quá đắt:** precomputed reachability, BFS bounded hoặc read model phù hợp.
+1. **Clear output unit:** target nodes, one route, all paths, shortest path, or reachability boolean?
+2. **Anchored start:** starts from a constrained/indexed node rather than scanning the graph?
+3. **Pattern depth bound:** uses `*1..D` with `D` server-controlled?
+4. **Hop definition:** counts relationships rather than nodes; zero-hop self-matches handled?
+5. **Type and direction limits:** allowlisted per business semantics?
+6. **Tenant protection:** start, intermediate nodes, end, and request authorization verified?
+7. **Validity checks:** active flags, validity windows, and route versions enforced?
+8. **Cycle/uniqueness awareness:** trails vs. simple paths, `DISTINCT end` vs. path dedup understood?
+9. **Never confuse `LIMIT` with work budget:** row caps, deadlines, concurrency quotas, supernode policies active?
+10. **No unbounded collections:** avoids `collect(p)` or `result.list()` on large sets?
+11. **Minimal DTOs:** raw Neo4j nodes, relationships, and path metadata hidden?
+12. **Verified plans:** `EXPLAIN`/`PROFILE` run safely and fan-out benchmarked?
+13. **No blind reliance on indexes:** starting index does not reduce degree at downstream steps?
+14. **Explicit truncation:** capped rows never advertised as complete?
+15. **No cross-request snapshot promises:** graph mutations between pages accounted for?
+16. **Right shortest-path goal:** min hops vs. weighted routes and inline validity predicates aligned?
+17. **Plugins treated as optional:** APOC/GDS availability and ACLs verified?
+18. **Bounded timeouts and retries:** timeouts never disguised as empty lists?
+19. **Counterexample tests:** diamonds, cycles, supernodes, tenant bridges, inactive edges, graph drift tested?
+20. **Cross-store freshness understood:** Neo4j bookmarks separated from source projection watermarks?
+21. **Clean write paths:** duplicates/cross-tenant edges blocked and degree growth monitored?
+22. **Fallback strategy:** precomputed reachability, bounded BFS, or dedicated read models ready when queries exceed limits?
 
-### 23.1. Tài liệu kỹ thuật tham khảo
+### 23.1. Technical References
 
-- [Neo4j Cypher Manual](https://neo4j.com/docs/cypher-manual/current/): variable-length patterns, quantified path patterns, shortest path, planner và performance.
-- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): sessions, managed transactions, parameters, retries và result consumption.
-- [Neo4j Operations Manual](https://neo4j.com/docs/operations-manual/current/): security, query timeout, resource limits và monitoring.
-- [APOC Documentation](https://neo4j.com/docs/apoc/current/): path expansion, uniqueness và optional procedures.
-- [Neo4j Graph Data Science](https://neo4j.com/docs/graph-data-science/current/): graph algorithms và in-memory projections cho các tác vụ phù hợp.
+- [Neo4j Cypher Manual](https://neo4j.com/docs/cypher-manual/current/): variable-length patterns, quantified path patterns, shortest paths, planner, and performance.
+- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): sessions, managed transactions, parameters, retries, and result consumption.
+- [Neo4j Operations Manual](https://neo4j.com/docs/operations-manual/current/): security, query timeouts, resource limits, and monitoring.
+- [APOC Documentation](https://neo4j.com/docs/apoc/current/): path expansion, uniqueness, and optional procedures.
+- [Neo4j Graph Data Science](https://neo4j.com/docs/graph-data-science/current/): graph algorithms and in-memory projections for suitable workloads.
 
-Cú pháp Cypher và hành vi planner/driver có thể thay đổi giữa các releases. Hãy dùng tài liệu **đúng version đang triển khai** và integration tests để xác minh, không mặc định plugin tùy chọn có trên mọi database.
+Cypher syntax and planner/driver behavior evolve across releases. Always verify against documentation **for your deployed version** plus integration tests, and never assume optional plugins exist in every environment.
 
-**Kết luận:** giới hạn độ sâu là **ràng buộc tính đúng lẫn kiểm soát chi phí** trong truy vấn graph. Một bounded traversal cần có start xác định, relationship type/hướng phù hợp, biên số hop ngay trong pattern, policy về cycle và duplicate paths, thêm giới hạn rows, thời gian và tải đồng thời. `LIMIT` và `DISTINCT` chỉ xử lý hình dạng kết quả; chúng **không thay thế** giới hạn duyệt. Trong ứng dụng Java, hãy dùng Cypher templates whitelist, DTO tối thiểu, `EXPLAIN/PROFILE` và kiểm thử graph nhiều nhánh trước khi triển khai production.
+**Conclusion:** bounding traversal depth is both a **correctness constraint and a cost control** in graph queries. Safe bounded traversal combines an indexed starting anchor, explicit relationship types/directions, pattern-level hop limits, clear cycle and duplicate-path policies, plus row, time, and concurrency limits. `LIMIT` and `DISTINCT` only shape final output; they **never replace** traversal bounds. In Java, enforce allowlisted Cypher templates, minimal DTOs, `EXPLAIN/PROFILE` verification, and multi-branch graph tests before production release.

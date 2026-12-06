@@ -1,8 +1,8 @@
-# Đánh giá phạm vi khóa của entity và các quan hệ liên quan
+# Evaluating the Lock Scope of an Entity and Related Relationships
 
-Khi ứng dụng JPA xử lý nhiều giao dịch đồng thời, một cách phổ biến để tránh những thao tác xung đột là yêu cầu **khóa bi quan (*pessimistic locking*)**. Nhưng gọi `EntityManager.find()` với `PESSIMISTIC_WRITE` không tự nói lên **mọi hàng database nào đã được khóa**.
+When a JPA application handles multiple concurrent transactions, a common way to prevent conflicting operations is to request **pessimistic locking**. However, calling `EntityManager.find()` with `PESSIMISTIC_WRITE` does not by itself state **every database row that has been locked**.
 
-Ví dụ:
+For example:
 
 ```java
 PurchaseOrder order = entityManager.find(
@@ -12,41 +12,41 @@ PurchaseOrder order = entityManager.find(
 );
 ```
 
-Câu hỏi phải đặt ra là: liệu thao tác này có khóa chỉ `purchase_orders`, hay cả `order_lines`, `customers`, `products`, những hàng ở bảng liên kết `order_promotions`, và các phần tử `@ElementCollection`?
+The question to ask is: does this operation lock only `purchase_orders`, or also `order_lines`, `customers`, `products`, rows in the join table `order_promotions`, and `@ElementCollection` elements?
 
-Câu trả lời phụ thuộc **mapping của entity, phạm vi khóa JPA, lock mode, truy vấn SQL provider thực thi và cơ chế khóa thực tế của database**. Quan hệ trong Java **không đồng nghĩa** quan hệ khóa.
+The answer depends on **entity mapping, JPA lock scope, lock mode, the SQL executed by the provider, and the database's actual locking mechanism**. Relationships in Java **do not equate to** locking relationships.
 
-Bài **“Đánh giá phạm vi khóa của entity và các quan hệ liên quan”** thuộc chương **Khóa bi quan** của module **Data Persistence Relational Access ORM JPA**. Chúng ta sẽ phân biệt `PessimisticLockScope.NORMAL` và `EXTENDED`, đánh giá từng loại association, viết truy vấn khóa có chủ đích, tránh deadlock/phantom, thiết kế protocol cho nhiều writer và kiểm thử bằng hai transaction.
+The lesson **"Evaluating the Lock Scope of an Entity and Related Relationships"** belongs to the **Pessimistic Locking** chapter of the **Data Persistence Relational Access ORM JPA** module. We will distinguish `PessimisticLockScope.NORMAL` and `EXTENDED`, evaluate each association type, write intentional locking queries, avoid deadlocks/phantoms, design protocols for multiple writers, and test with two transactions.
 
-> **Nguyên tắc:** Khóa đúng entity chưa chắc đã bảo vệ được bất biến nằm trên entity khác. Khóa rộng hơn chưa chắc an toàn hơn; đôi khi chỉ làm tăng thời gian chờ, deadlock và lượng dữ liệu bị chặn.
+> **Principle:** Locking the right entity does not necessarily protect an invariant located on another entity. Locking more broadly is not necessarily safer; sometimes it only increases wait times, deadlocks, and the amount of blocked data.
 
 ---
 
-## 1. Vấn đề cần giải quyết trước khi viết lệnh khóa
+## 1. The problem to solve before writing a lock statement
 
-Giả sử nghiệp vụ chốt đơn:
+Suppose an order-finalization workflow:
 
-1. Đọc Order#100, xác minh trạng thái NEW.
-2. Kiểm tra các OrderLine còn hợp lệ.
-3. Trừ tồn kho Product.
-4. Chuyển trạng thái Order thành PAID.
-5. Ghi Payment và hoàn tất giao dịch.
+1. Read `Order#100`, verify status is `NEW`.
+2. Verify `OrderLine` items are still valid.
+3. Decrement `Product` inventory.
+4. Transition `Order` status to `PAID`.
+5. Record `Payment` and complete the transaction.
 
-Nếu transaction A chỉ khóa Order#100, transaction B vẫn có thể có đường ghi vào Product hoặc OrderLine riêng. Có thể B bị một số khóa database khác chặn, nhưng **JPA lock trên Order không phải cam kết khóa toàn bộ object graph**.
+If transaction A only locks `Order#100`, transaction B may still have a write path directly into `Product` or `OrderLine`. B might get blocked by some other database locks, yet **a JPA lock on Order is not a guarantee that the entire object graph is locked**.
 
-Ta cần xác định:
+We must determine:
 
-- **Bất biến** cần giữ là gì?
-- **Hàng SQL** nào quyết định bất biến đó?
-- **Transaction khác** có thể cập nhật những hàng nào?
-- **Mọi writer** có sử dụng cùng quy tắc khóa không?
-- **Database constraints/isolation** đã bảo vệ những điều kiện nào?
+- What **invariant** must be preserved?
+- Which **SQL rows** determine that invariant?
+- Which rows can **other transactions** update?
+- Do **all writers** use the same locking rules?
+- Which conditions are already protected by **database constraints/isolation**?
 
-Đây là đánh giá phạm vi khóa đúng nghĩa, không chỉ đọc annotation `@OneToMany`.
+That is true lock-scope evaluation—not just reading `@OneToMany` annotations.
 
-## 2. Mô hình quan hệ xuyên suốt
+## 2. End-to-end relationship model
 
-Giả sử:
+Assume:
 
 ```text
 customers
@@ -61,22 +61,22 @@ purchase_orders -------- purchase_order_details
     +------< order_promotions >------ promotions
 ```
 
-Phân loại:
+Classification:
 
-| Bảng | Vai trò |
+| Table | Role |
 |---|---|
-| `purchase_orders` | Primary table của PurchaseOrder |
-| `purchase_order_details` | Secondary table của **cùng entity** |
-| `order_lines` | Bảng của **OrderLine entity riêng** |
-| `customers` | Bảng của Customer entity |
-| `products` | Bảng của Product entity |
-| `order_labels` | Collection table của ElementCollection |
-| `order_promotions` | Join table do PurchaseOrder sở hữu |
-| `promotions` | Bảng của Promotion entity |
+| `purchase_orders` | Primary table of `PurchaseOrder` |
+| `purchase_order_details` | Secondary table of **the same entity** |
+| `order_lines` | Table of a **separate `OrderLine` entity** |
+| `customers` | Table of `Customer` entity |
+| `products` | Table of `Product` entity |
+| `order_labels` | Collection table of `ElementCollection` |
+| `order_promotions` | Join table owned by `PurchaseOrder` |
+| `promotions` | Table of `Promotion` entity |
 
-Khóa trên một entity có thể liên quan nhiều bảng **biểu diễn chính entity đó**, nhưng không tự khóa tất cả các entity mà nó tham chiếu.
+Locking one entity can involve multiple tables **representing that entity itself**, yet does not automatically lock all entities it references.
 
-## 3. Entity PurchaseOrder minh họa
+## 3. Illustrative PurchaseOrder entity
 
 ```java
 import jakarta.persistence.*;
@@ -160,7 +160,7 @@ public enum OrderStatus {
 }
 ```
 
-## 4. Các entity liên quan
+## 4. Related entities
 
 ```java
 @Entity
@@ -229,31 +229,31 @@ public class Promotion {
 }
 ```
 
-Ở model này:
+In this model:
 
-- `OrderLine` là **entity độc lập**; mỗi line sở hữu foreign key `order_id`.
-- `Customer` và `Product` là **target entities**, không phải bảng phụ của Order.
-- `Promotion` là entity độc lập; `order_promotions` chỉ chứa các cặp khóa liên kết.
-- `labels` là các basic values trong collection table, không có entity `OrderLabel` với `@Id` riêng.
+- `OrderLine` is an **independent entity**; each line owns the foreign key `order_id`.
+- `Customer` and `Product` are **target entities**, not auxiliary tables of Order.
+- `Promotion` is an independent entity; `order_promotions` holds only link key pairs.
+- `labels` are basic values in a collection table, with no separate `OrderLabel` entity carrying its own `@Id`.
 
-## 5. Các lớp nghĩa của “khóa”
+## 5. Layers of meaning of "lock"
 
-Cần phân biệt ít nhất bốn lớp:
+At least four layers must be distinguished:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| **Business invariant** | Điều kiện nào phải không bị phá? |
-| **JPA LockModeType** | Cần lock/optimistic check theo mục đích gì? |
-| **JPA PessimisticLockScope** | Phạm vi entity/association table nào thuộc yêu cầu khóa? |
-| **Database row/range/index locks** | Hệ quản trị thật sự đã khóa tài nguyên nào? |
+| **Business invariant** | Which condition must never be broken? |
+| **JPA `LockModeType`** | Which locking/optimistic check intent is needed? |
+| **JPA `PessimisticLockScope`** | Which entity/association tables belong to the lock request? |
+| **Database row/range/index locks** | Which resources did the DBMS actually lock? |
 
-Một ứng dụng có thể khai `PESSIMISTIC_WRITE` nhưng provider sinh nhiều câu SQL. Database có thể dùng row lock, index range lock hoặc key lock, tùy dialect và transaction isolation. Không được suy trực tiếp từ enum Java ra số SQL statements hay toàn bộ physical lock resources.
+An application may specify `PESSIMISTIC_WRITE`, yet the provider may emit multiple SQL statements. The database may use row locks, index range locks, or key locks, depending on dialect and transaction isolation. Do not deduce SQL statement counts or all physical lock resources directly from a Java enum.
 
 ---
 
-## 6. LockModeType: kiểu yêu cầu khóa
+## 6. LockModeType: lock request type
 
-Các giá trị liên quan:
+Relevant values:
 
 ```java
 LockModeType.PESSIMISTIC_READ
@@ -261,35 +261,35 @@ LockModeType.PESSIMISTIC_WRITE
 LockModeType.PESSIMISTIC_FORCE_INCREMENT
 ```
 
-So sánh:
+Comparison:
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 |---|---|
-| `PESSIMISTIC_READ` | Bảo vệ việc đọc bằng cơ chế khóa bi quan phù hợp |
-| `PESSIMISTIC_WRITE` | Bảo vệ thao tác đọc–sửa–ghi bằng cơ chế khóa ghi |
-| `PESSIMISTIC_FORCE_INCREMENT` | Khóa bi quan và yêu cầu tăng version của entity versioned |
+| `PESSIMISTIC_READ` | Protects reads using an appropriate pessimistic locking mechanism |
+| `PESSIMISTIC_WRITE` | Protects read–modify–write operations using a write locking mechanism |
+| `PESSIMISTIC_FORCE_INCREMENT` | Pessimistic lock and requests incrementing the version of a versioned entity |
 
-Ngoài ra có `OPTIMISTIC` và `OPTIMISTIC_FORCE_INCREMENT` là **khóa lạc quan**, không đồng nghĩa row lock bi quan.
+In addition, `OPTIMISTIC` and `OPTIMISTIC_FORCE_INCREMENT` are **optimistic locks**, not equivalent to pessimistic row locks.
 
-Mode trả lời **kiểu phối hợp**, không tự trả lời “có khóa Customer và Lines không?”.
+Mode answers **the coordination type**, not "are Customer and Lines locked too?"
 
-## 7. PESSIMISTIC_READ không phải một SQL cố định
+## 7. PESSIMISTIC_READ is not one fixed SQL statement
 
-Một provider có thể dùng cơ chế shared/read lock nếu database hỗ trợ, nhưng không nên kết luận:
+A provider may use a shared/read lock if supported by the database, but do not conclude:
 
 ```text
 PESSIMISTIC_READ == SELECT ... FOR SHARE
 ```
 
-trên mọi DBMS.
+across every DBMS.
 
-Một số database hoặc provider có thể dùng dạng khóa mạnh hơn trong các điều kiện nhất định. Khả năng hai PESSIMISTIC_READ transactions đồng thời cùng tiến triển phải được kiểm chứng trên stack thực tế.
+Some databases or providers may use a stronger lock under certain conditions. Whether two concurrent `PESSIMISTIC_READ` transactions can proceed simultaneously must be verified on the actual stack.
 
-Dù dùng read lock, đừng suy rằng association được fetch cùng root cũng tự được khóa.
+Even with a read lock, do not assume an association fetched alongside the root is automatically locked as well.
 
-## 8. PESSIMISTIC_WRITE và SQL FOR UPDATE
+## 8. PESSIMISTIC_WRITE and SQL FOR UPDATE
 
-Trong PostgreSQL, một ví dụ SQL thường gặp:
+In PostgreSQL, a common SQL example:
 
 ```sql
 SELECT o.*
@@ -298,19 +298,19 @@ WHERE o.id = ?
 FOR UPDATE;
 ```
 
-Nhưng JPA không bắt buộc provider luôn sinh chính câu này. Có thể có:
+However, JPA does not require the provider to always emit this exact statement. There may be:
 
 - Dialect-specific locking syntax.
 - Secondary locking queries.
-- Follow-on locking sau truy vấn SELECT.
-- Locking clauses riêng cho alias.
-- Các hạn chế khi query có DISTINCT, pagination hoặc outer JOIN.
+- Follow-on locking after the SELECT query.
+- Alias-specific locking clauses.
+- Restrictions when queries have `DISTINCT`, pagination, or outer `JOIN`s.
 
-Một câu JPQL tương đương ở mức ý định không đồng nghĩa có cùng physical locks giữa PostgreSQL, MySQL, Oracle và SQL Server.
+An equivalent JPQL query at the intent level does not mean identical physical locks across PostgreSQL, MySQL, Oracle, and SQL Server.
 
-## 9. PESSIMISTIC_FORCE_INCREMENT và version
+## 9. PESSIMISTIC_FORCE_INCREMENT and version
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = em.find(
@@ -320,19 +320,19 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Mục đích là lấy khóa bi quan đồng thời buộc tăng revision của entity versioned, ngay cả khi entity không có scalar field thông thường bị thay đổi.
+The goal is to acquire a pessimistic lock while forcing a revision bump on a versioned entity, even if no ordinary scalar fields of the entity changed.
 
-Nhưng:
+However:
 
-- Không có nghĩa mọi child entity được khóa.
-- Không tự thêm `PessimisticLockScope.EXTENDED`.
-- Không thay thế cơ chế bảo vệ Product.stock.
-- Thời điểm version increment có thể phụ thuộc flush/commit.
-- Trên unversioned entity, cần tuân các hạn chế/behavior của spec và provider.
+- It does not mean all child entities are locked.
+- It does not automatically add `PessimisticLockScope.EXTENDED`.
+- It does not replace mechanisms protecting `Product.stock`.
+- Version increment timing may depend on flush/commit.
+- On unversioned entities, spec and provider restrictions/behaviors apply.
 
-Khóa một Order và tăng Order.version không tự tạo version increment trên Customer hay OrderLine.
+Locking an Order and bumping `Order.version` does not automatically increment versions on `Customer` or `OrderLine`.
 
-## 10. PessimisticLockScope có hai giá trị
+## 10. PessimisticLockScope has two values
 
 ```java
 import jakarta.persistence.PessimisticLockScope;
@@ -341,25 +341,25 @@ PessimisticLockScope.NORMAL
 PessimisticLockScope.EXTENDED
 ```
 
-Hint chuẩn trong Jakarta Persistence:
+Standard hint in Jakarta Persistence:
 
 ```java
 "jakarta.persistence.lock.scope"
 ```
 
-Đối với các dự án JPA 2.x dùng namespace cũ, hint tương ứng là:
+For JPA 2.x projects using the legacy namespace, the corresponding hint is:
 
 ```java
 "javax.persistence.lock.scope"
 ```
 
-Giá trị của hint trong API là enum `PessimisticLockScope`, không phải một `LockModeType` khác.
+The hint value in the API is the `PessimisticLockScope` enum, not another `LockModeType`.
 
-**Nếu không khai scope, mặc định là NORMAL**. Cần kiểm tra hỗ trợ EXTENDED của persistence provider và dialect, không giả định mọi implementation đều có behavior giống nhau.
+**If scope is omitted, the default is `NORMAL`**. Check `EXTENDED` support in your persistence provider and dialect; do not assume all implementations behave identically.
 
-## 11. NORMAL: tập trung vào chính entity
+## 11. NORMAL: focused on the entity itself
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = em.find(
@@ -369,30 +369,30 @@ PurchaseOrder order = em.find(
 );
 ```
 
-về mặt phạm vi tương ứng với `NORMAL`.
+in terms of scope corresponds to `NORMAL`.
 
-Một entity chỉ map một bảng có thể chủ yếu tương ứng một row. Nhưng entity map nhiều bảng do `@SecondaryTable` hoặc `InheritanceType.JOINED` là trường hợp khác.
+An entity mapped to a single table may mainly correspond to one row. However, an entity mapped across multiple tables via `@SecondaryTable` or `InheritanceType.JOINED` is a different case.
 
-**NORMAL liên quan các hàng database biểu diễn entity được khóa**, chứ không phải “chỉ primary table trong mọi mapping”.
+**`NORMAL` pertains to the database rows representing the locked entity**, not "only the primary table in every mapping."
 
-## 12. NORMAL và @SecondaryTable
+## 12. NORMAL and @SecondaryTable
 
-PurchaseOrder có:
+`PurchaseOrder` has:
 
 ```text
 purchase_orders[id=100]
 purchase_order_details[order_id=100]
 ```
 
-Hai hàng này là state của **cùng PurchaseOrder entity**.
+Both rows represent state of **the same `PurchaseOrder` entity**.
 
-Khi pessimistic lock entity với NORMAL, đặc tả xem xét các hàng ánh xạ state entity trong primary/secondary tables, không được hiểu là khóa root rồi mặc nhiên bỏ qua mọi secondary table.
+When pessimistically locking the entity with `NORMAL`, the specification considers rows mapping entity state in primary/secondary tables; it must not be interpreted as locking the root while ignoring all secondary tables by default.
 
-Cách provider tạo locking SQL cho từng bảng còn tùy triển khai; quan sát SQL và database locks nếu nghiệp vụ phụ thuộc vào việc chặn direct SQL writers trên secondary table.
+How the provider generates locking SQL for each table depends on implementation; inspect SQL and database locks if business rules rely on blocking direct SQL writers on secondary tables.
 
-## 13. NORMAL và JOINED inheritance
+## 13. NORMAL and JOINED inheritance
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -415,20 +415,20 @@ public class CardPayment extends Payment {
 }
 ```
 
-Một CardPayment có thể có rows:
+A `CardPayment` can have rows:
 
 ```text
 payments[id=10]
 card_payments[id=10]
 ```
 
-Đây là hai bảng thuộc **một CardPayment entity** theo JOINED inheritance. Phạm vi NORMAL phải được đánh giá trên các hàng biểu diễn entity đó.
+These are two tables belonging to **one `CardPayment` entity** under JOINED inheritance. `NORMAL` scope must be evaluated across the rows representing that entity.
 
-Tuy nhiên, nếu CardPayment còn trỏ tới Order hoặc Customer, chúng là **entities khác**, không tự nằm trong phạm vi khóa chỉ vì association.
+However, if `CardPayment` also points to `Order` or `Customer`, those are **other entities** and are not automatically included in the lock scope merely by association.
 
-## 14. NORMAL và @ManyToOne
+## 14. NORMAL and @ManyToOne
 
-Trong:
+In:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -436,40 +436,40 @@ Trong:
 private Customer customer;
 ```
 
-Order row chứa foreign key `customer_id`, nhưng Customer row là entity riêng.
+The Order row stores foreign key `customer_id`, while the Customer row is a separate entity.
 
 ```text
 purchase_orders[id=100, customer_id=10]  ← Order
 customers[id=10]                         ← Customer
 ```
 
-NORMAL lock trên Order **không tạo cam kết khóa Customer entity**.
+A `NORMAL` lock on Order **makes no promise to lock the Customer entity**.
 
-Nếu một transaction khác UPDATE `Customer.displayName`, hành vi chặn thực tế có thể phụ thuộc SQL/database, nhưng JPA lock scope NORMAL không cho phép chúng ta kết luận Customer đã bị khóa như một phần của aggregate.
+If another transaction updates `Customer.displayName`, actual blocking behavior depends on SQL/database, yet JPA lock scope `NORMAL` does not let us conclude Customer is locked as part of an aggregate.
 
-## 15. NORMAL và @OneToMany(mappedBy)
+## 15. NORMAL and @OneToMany(mappedBy)
 
-Quan hệ:
+Relationship:
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines;
 ```
 
-Các rows:
+Rows:
 
 ```text
 order_lines[id=1,order_id=100]
 order_lines[id=2,order_id=100]
 ```
 
-thuộc **OrderLine entities**, không phải các hàng phụ của PurchaseOrder entity.
+belong to **`OrderLine` entities**, not auxiliary rows of the `PurchaseOrder` entity.
 
-PESSIMISTIC_WRITE trên PurchaseOrder với NORMAL **không tự khóa từng OrderLine**. Điều này vẫn đúng khi application đã gọi `order.getLines()` và các OrderLine objects tồn tại trong persistence context.
+`PESSIMISTIC_WRITE` on `PurchaseOrder` with `NORMAL` **does not automatically lock each `OrderLine`**. This remains true even after the application calls `order.getLines()` and the `OrderLine` objects exist in the persistence context.
 
-Loaded không đồng nghĩa locked.
+Loaded does not mean locked.
 
-## 16. NORMAL và @ElementCollection
+## 16. NORMAL and @ElementCollection
 
 ```java
 @ElementCollection
@@ -477,13 +477,13 @@ Loaded không đồng nghĩa locked.
 private Set<String> labels;
 ```
 
-Bảng `order_labels` chứa các element values. NORMAL không có tác dụng mở rộng tới các collection table rows theo nghĩa của EXTENDED chỉ vì collection thuộc một Java entity.
+The `order_labels` table holds element values. `NORMAL` does not extend to collection table rows in the `EXTENDED` sense merely because the collection belongs to a Java entity.
 
-Một use case cần ngăn sửa các hàng labels đã tồn tại có thể cân nhắc EXTENDED nếu provider hỗ trợ, nhưng cần xem cả vấn đề phantom insert.
+A use case needing to prevent modification of existing label rows can consider `EXTENDED` if supported by the provider, while also accounting for phantom inserts.
 
-## 17. NORMAL và @ManyToMany
+## 17. NORMAL and @ManyToMany
 
-Ví dụ:
+Example:
 
 ```text
 purchase_orders[id=100]
@@ -491,21 +491,21 @@ order_promotions[order_id=100,promotion_id=20]
 promotions[id=20]
 ```
 
-Phải phân biệt:
+You must distinguish:
 
 1. Order row.
-2. Join row mô tả membership.
+2. Join row describing membership.
 3. Promotion row.
 
-NORMAL không đồng nghĩa khóa toàn bộ ba lớp dữ liệu.
+`NORMAL` does not mean locking all three layers of data.
 
-Việc business muốn giữ membership không đổi khác với việc muốn giữ `Promotion.remainingUses` không đổi.
+Wanting business logic to keep membership unchanged is different from wanting to keep `Promotion.remainingUses` unchanged.
 
 ---
 
-## 18. EXTENDED mở rộng đến đâu?
+## 18. How far does EXTENDED reach?
 
-Sử dụng:
+Usage:
 
 ```java
 Map<String, Object> props = Map.of(
@@ -521,39 +521,39 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Khi provider hỗ trợ, EXTENDED mở rộng phạm vi khóa sang các **rows biểu diễn association/collection do entity sở hữu**, nhất là:
+When supported by the provider, `EXTENDED` expands lock scope to **rows representing associations/collections owned by the entity**, notably:
 
-- Rows trong join tables cho entity relationships mà root sở hữu.
-- Rows trong collection tables của element collections mà root sở hữu.
+- Rows in join tables for entity relationships owned by the root.
+- Rows in collection tables of element collections owned by the root.
 
-Không phải:
+Not:
 
-- Tất cả target entities được association tham chiếu.
-- Mọi child entity của inverse `@OneToMany(mappedBy=...)`.
-- Mọi hàng có foreign key tới root.
-- Mọi hàng có thể được INSERT trong tương lai.
-- Toàn bộ object graph trong RAM.
+- All target entities referenced by associations.
+- All child entities of an inverse `@OneToMany(mappedBy=...)`.
+- Every row with a foreign key pointing to the root.
+- Every row that might be INSERTed in the future.
+- The entire object graph in RAM.
 
-## 19. Bảng đối chiếu phạm vi
+## 19. Scope comparison table
 
-| Dữ liệu | NORMAL | EXTENDED |
+| Data | NORMAL | EXTENDED |
 |---|---|---|
-| Root `purchase_orders` | Thuộc phạm vi | Thuộc phạm vi |
-| `purchase_order_details` của cùng entity | Thuộc phạm vi entity | Thuộc phạm vi entity |
-| Bảng joined inheritance của cùng entity | Thuộc phạm vi entity | Thuộc phạm vi entity |
-| Customer qua ManyToOne | Không tự cam kết | Không tự cam kết |
-| OrderLine qua mappedBy OneToMany | Không tự cam kết | Không tự cam kết |
-| Product của OrderLine | Không tự cam kết | Không tự cam kết |
-| Join table `order_promotions` do Order sở hữu | Không mở rộng kiểu EXTENDED | Có thể được yêu cầu khóa các rows hiện hữu |
-| Collection table `order_labels` | Không mở rộng kiểu EXTENDED | Có thể được yêu cầu khóa các rows hiện hữu |
-| Promotion entity ở đầu bên kia join table | Không tự cam kết | Không tự cam kết |
-| Các rows chưa tồn tại | Không chống phantom portable | Không chống phantom portable |
+| Root `purchase_orders` | In scope | In scope |
+| `purchase_order_details` of the same entity | In entity scope | In entity scope |
+| Joined inheritance tables of the same entity | In entity scope | In entity scope |
+| Customer via `@ManyToOne` | Not automatically guaranteed | Not automatically guaranteed |
+| OrderLine via `mappedBy` `@OneToMany` | Not automatically guaranteed | Not automatically guaranteed |
+| Product of OrderLine | Not automatically guaranteed | Not automatically guaranteed |
+| Join table `order_promotions` owned by Order | Does not extend in `EXTENDED` fashion | Existing rows may be requested for locking |
+| Collection table `order_labels` | Does not extend in `EXTENDED` fashion | Existing rows may be requested for locking |
+| Promotion entity on the other side of join table | Not automatically guaranteed | Not automatically guaranteed |
+| Non-existent rows | No portable phantom protection | No portable phantom protection |
 
-Các ô “có thể được yêu cầu khóa” diễn đạt semantics của EXTENDED với provider hỗ trợ; physical SQL locks và chi tiết provider/dialect vẫn phải kiểm chứng. Đừng chuyển bảng thành nhận định “database luôn khóa đúng và chỉ những rows ấy”.
+Cells saying "may be requested for locking" express `EXTENDED` semantics with a supporting provider; physical SQL locks and provider/dialect details must still be verified. Do not turn the table into "the database always locks strictly and only those rows."
 
-## 20. EXTENDED và Promotion
+## 20. EXTENDED and Promotion
 
-Với `@ManyToMany` sở hữu:
+With an owned `@ManyToMany`:
 
 ```java
 @ManyToMany
@@ -565,45 +565,45 @@ Với `@ManyToMany` sở hữu:
 private Set<Promotion> promotions;
 ```
 
-EXTENDED có thể áp vào hàng:
+`EXTENDED` can apply to row:
 
 ```text
 order_promotions(100,20)
 ```
 
-Nhưng không tự yêu cầu lock:
+Yet does not automatically request a lock on:
 
 ```text
 promotions(id=20, remaining_uses=5)
 ```
 
-Nếu Promotion có quota chung, hàng entity Promotion hoặc một counter tương ứng vẫn cần cơ chế concurrency riêng.
+If `Promotion` has a shared quota, the `Promotion` entity row or a corresponding counter still needs its own concurrency mechanism.
 
-**Khóa membership không phải khóa nội dung của target entity.**
+**Locking membership is not locking the contents of the target entity.**
 
-## 21. EXTENDED và inverse OneToMany
+## 21. EXTENDED and inverse OneToMany
 
-Trong model:
+In the model:
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines;
 ```
 
-OrderLine sở hữu FK `order_id`. EXTENDED trên Order không biến OrderLine thành “owned join-table rows”.
+`OrderLine` owns the FK `order_id`. `EXTENDED` on Order does not turn `OrderLine` into "owned join-table rows."
 
-Nếu bất biến cần bảo vệ số lượng/chất lượng Lines, có thể:
+If the invariant must protect the count/quality of Lines, you can:
 
-- Khóa từng OrderLine entity hiện có.
-- Thiết lập parent-lock protocol cho mọi writer sửa Line.
-- Dùng một counter/constraint hoặc isolation phù hợp.
-- Thiết kế concurrency của toàn aggregate ở tầng ứng dụng.
+- Lock each existing `OrderLine` entity.
+- Establish a parent-lock protocol for every writer modifying a Line.
+- Use a counter/constraint or appropriate isolation.
+- Design concurrency for the whole aggregate at the application layer.
 
-Không dùng EXTENDED như tên khác của `CascadeType.ALL`.
+Do not use `EXTENDED` as another name for `CascadeType.ALL`.
 
-## 22. OneToMany dùng @JoinTable
+## 22. OneToMany using @JoinTable
 
-Một OneToMany có thể sở hữu join table:
+A `OneToMany` can own a join table:
 
 ```java
 @OneToMany
@@ -615,33 +615,33 @@ Một OneToMany có thể sở hữu join table:
 private List<Attachment> attachments;
 ```
 
-`Attachment` là entity giả định cần có mapping thật.
+`Attachment` is an assumed entity needing a real mapping.
 
-Ở đây root sở hữu `order_attachments`. Với EXTENDED, các join rows hiện có có thể được đưa vào phạm vi khóa, nhưng **Attachment entity rows vẫn không tự được khóa**.
+Here the root owns `order_attachments`. With `EXTENDED`, existing join rows may be brought into the lock scope, yet **`Attachment` entity rows are still not automatically locked**.
 
-Vì thế phải đọc ownership/mapping, không chỉ tên `@OneToMany`.
+Therefore, inspect ownership/mapping, not just the `@OneToMany` name.
 
-## 23. EXTENDED và ElementCollection
+## 23. EXTENDED and ElementCollection
 
 ```text
 order_labels(order_id=100,label="urgent")
 order_labels(order_id=100,label="gift")
 ```
 
-EXTENDED có thể khóa các element-collection rows này khi implementation hỗ trợ. Nhưng transaction khác vẫn có thể muốn INSERT:
+`EXTENDED` can lock these existing element-collection rows when supported by the implementation. However, another transaction may still attempt to INSERT:
 
 ```sql
 INSERT INTO order_labels(order_id,label)
 VALUES (100,'review');
 ```
 
-Row mới không phải một trong các rows đã tồn tại lúc A lock. **Đừng coi EXTENDED là cam kết ngăn INSERT phantom**.
+The new row was not among the rows existing when A acquired the lock. **Do not treat `EXTENDED` as a promise to prevent phantom INSERTs.**
 
-Tùy DB/isolation, range/index/FK locks có thể phát sinh side effects; đấy là behavior riêng cần test.
+Depending on DB/isolation, range/index/FK locks may produce side effects; that is specific behavior requiring testing.
 
-## 24. Phantom rows trong một collection
+## 24. Phantom rows in a collection
 
-Giả sử A:
+Suppose A:
 
 ```text
 BEGIN
@@ -656,78 +656,78 @@ BEGIN
 insert label "review" for Order#100
 ```
 
-Liệu B bị chặn? Không thể kết luận portable từ JPA EXTENDED alone.
+Is B blocked? You cannot conclude so portably from JPA `EXTENDED` alone.
 
-Nếu business rule là “sau khi Order PAID không được thay labels”, cần bảo vệ cả:
+If the business rule is "once Order is `PAID`, labels may not change," you must protect:
 
-- Những rows hiện hữu.
-- Những inserts trong tương lai.
-- Những writers không đi qua JPA.
-- Trạng thái Order được đọc nhất quán.
+- Existing rows.
+- Future inserts.
+- Writers bypassing JPA.
+- Consistent reading of Order status.
 
-Một cách là quy định **mọi writer thay labels phải khóa Order trước** và kiểm tra status. Thêm DB constraints khi có thể.
+One approach is mandating **every writer modifying labels must lock Order first** and check status. Add DB constraints where possible.
 
-## 25. Phân biệt khóa rows với khóa tập hợp
+## 25. Distinguishing locking rows from locking a set
 
-Khóa rows hiện hữu:
+Locking existing rows:
 
 ```text
 lock Line#1
 lock Line#2
 ```
 
-không hoàn toàn tương đương bảo vệ một predicate:
+is not completely equivalent to protecting a predicate:
 
 ```text
-"tất cả Lines thuộc Order#100"
+"all Lines belonging to Order#100"
 ```
 
-vì có thể thêm Line#3.
+because `Line#3` can be added.
 
-Đối với invariants như “Order không quá 10 Lines”, “không thêm thành viên khi chốt”, hoặc “chỉ một active booking”, cần **predicate/range consistency, protocol chủ sở hữu hoặc database constraint**, chứ không chỉ khóa những rows hiện có.
+For invariants like "Order has at most 10 Lines," "no members added after closing," or "only one active booking," you need **predicate/range consistency, an owner protocol, or a database constraint**, rather than merely locking existing rows.
 
 ---
 
-## 26. Mô hình ba vòng
+## 26. Three-ring model
 
 ```mermaid
 flowchart TD
     A[Root entity PurchaseOrder] --> B[Primary + secondary tables]
-    A -. EXTENDED có thể khóa .-> C[Owned join/collection table rows]
-    A -. không tự lan khóa .-> D[Customer / Promotion target]
-    A -. không tự lan khóa .-> E[OrderLine / Product entities]
-    C -. không chặn mọi phantom .-> F[Rows chưa tồn tại]
+    A -. EXTENDED may lock .-> C[Owned join/collection table rows]
+    A -. does not auto-propagate lock .-> D[Customer / Promotion target]
+    A -. does not auto-propagate lock .-> E[OrderLine / Product entities]
+    C -. does not block all phantoms .-> F[Non-existent rows]
 ```
 
-**Vòng 1:** rows biểu diễn chính entity — NORMAL.
+**Ring 1:** rows representing the entity itself — `NORMAL`.
 
-**Vòng 2:** owned join/collection rows — EXTENDED khi được hỗ trợ.
+**Ring 2:** owned join/collection rows — `EXTENDED` when supported.
 
-**Vòng 3:** entities khác — cần lock request/protocol riêng nếu invariant phụ thuộc chúng.
+**Ring 3:** other entities — require explicit lock requests/protocols if the invariant depends on them.
 
-Đây là sơ đồ về **semantics ở tầng JPA**, không phải hình dump chính xác của physical DB locks.
+This is a diagram of **JPA-level semantics**, not an exact dump of physical DB locks.
 
-## 27. PessimisticLockScope khác FetchType
+## 27. PessimisticLockScope differs from FetchType
 
 ```java
 @ManyToOne(fetch = FetchType.EAGER)
 private Customer customer;
 ```
 
-EAGER nói Customer cần được fetch, không chứng minh Customer row sẽ bị khóa khi Order bị khóa.
+`EAGER` says Customer should be fetched, not that the Customer row will be locked when Order is locked.
 
 ```java
 @OneToMany(fetch = FetchType.LAZY)
 private List<OrderLine> lines;
 ```
 
-LAZY không ngăn một truy vấn độc lập lấy `PESSIMISTIC_WRITE` trên OrderLine.
+`LAZY` does not prevent an independent query from acquiring `PESSIMISTIC_WRITE` on `OrderLine`.
 
-**Fetch là quyết định tải dữ liệu; lock là quyết định phối hợp giao dịch.**
+**Fetch is a data-loading decision; lock is a transaction-coordination decision.**
 
-## 28. EntityGraph không tự lan khóa
+## 28. EntityGraph does not automatically propagate locks
 
-Một graph:
+A graph:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -741,7 +741,7 @@ Subgraph<OrderLine> lineGraph =
 lineGraph.addAttributeNodes("product");
 ```
 
-và:
+and:
 
 ```java
 Map<String, Object> hints = Map.of(
@@ -758,11 +758,11 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Graph yêu cầu tải Customer/Lines/Product; nhưng không đồng nghĩa provider **bắt buộc khóa mọi Customer/Line/Product rows**.
+The graph requests loading Customer/Lines/Product; it does not mean the provider **is required to lock all Customer/Line/Product rows**.
 
-Graph rộng còn có thể làm locking SQL phức tạp hoặc không hợp lệ với một số JOINs/dialects.
+Wide graphs can also make locking SQL complex or invalid under certain JOINs/dialects.
 
-## 29. JOIN FETCH không phải lock propagation
+## 29. JOIN FETCH is not lock propagation
 
 JPQL:
 
@@ -773,19 +773,19 @@ JOIN FETCH o.customer
 WHERE o.id = :id
 ```
 
-với:
+with:
 
 ```java
 query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
 ```
 
-không tạo một hợp đồng portable “mọi bảng được FETCH JOIN đều bị khóa”.
+does not create a portable contract that "every FETCH JOINed table is locked."
 
-Provider có thể sinh SQL có `FOR UPDATE OF o`, một locking clause không giới hạn alias, hoặc secondary locking query tùy DBMS.
+The provider may emit SQL with `FOR UPDATE OF o`, an un-aliased locking clause, or a secondary locking query depending on the DBMS.
 
-Nếu business cần khóa Customer, hãy **khóa Customer như một target entity** một cách tường minh.
+If business logic needs Customer locked, **lock Customer as a target entity** explicitly.
 
-## 30. CascadeType không tự cascade lock
+## 30. CascadeType does not cascade locks
 
 ```java
 @OneToMany(
@@ -795,24 +795,24 @@ Nếu business cần khóa Customer, hãy **khóa Customer như một target ent
 private List<OrderLine> lines;
 ```
 
-`CascadeType.ALL` liên quan lifecycle operations như persist, merge và remove. Nó **không** có nghĩa `PESSIMISTIC_WRITE` sẽ lan từ Order tới Lines.
+`CascadeType.ALL` concerns lifecycle operations such as persist, merge, and remove. It **does not** mean `PESSIMISTIC_WRITE` propagates from Order to Lines.
 
-Bảng:
+Table:
 
-| Khái niệm | Công dụng |
+| Concept | Purpose |
 |---|---|
-| `CascadeType` | Lan truyền entity lifecycle operations |
-| `FetchType` | Khi nào association được fetch theo mapping |
-| `EntityGraph` | Fetch plan của use case |
-| `LockModeType` | Kiểu yêu cầu khóa/optimistic check |
-| `PessimisticLockScope` | Phạm vi entity, join/collection rows của pessimistic lock |
-| `@Version` | Revision dùng trong optimistic locking |
+| `CascadeType` | Propagates entity lifecycle operations |
+| `FetchType` | When an association is fetched per mapping |
+| `EntityGraph` | Use-case fetch plan |
+| `LockModeType` | Type of lock/optimistic check requested |
+| `PessimisticLockScope` | Scope of entity, join/collection rows for pessimistic lock |
+| `@Version` | Revision used in optimistic locking |
 
-Đừng dùng một annotation để thay chức năng annotation khác.
+Do not use one annotation to substitute for another's function.
 
 ---
 
-## 31. EntityManager.find() để khóa theo ID
+## 31. EntityManager.find() to lock by ID
 
 ```java
 @Transactional
@@ -833,11 +833,11 @@ public void markPaid(long orderId) {
 }
 ```
 
-Đây là ví dụ cú pháp; phương thức production còn cần authorization/tenant, lỗi nghiệp vụ, rules liên quan và quản lý transaction.
+This is a syntax example; production methods also need authorization/tenant checks, business errors, related rules, and transaction management.
 
-**`find()` chỉ theo ID không tự lọc tenant.** Đừng dùng lock như cơ chế phân quyền.
+**`find()` by ID alone does not filter by tenant.** Do not use locking as an authorization mechanism.
 
-## 32. EntityManager.find() với EXTENDED
+## 32. EntityManager.find() with EXTENDED
 
 ```java
 Map<String, Object> properties = new HashMap<>();
@@ -855,11 +855,11 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Phạm vi này có thể cần khi application sửa owned join/collection rows hiện hữu, nhưng không phải lựa chọn mặc định cho mọi command.
+This scope may be needed when the application modifies existing owned join/collection rows, but it is not the default choice for every command.
 
-Khóa nhiều hơn có thể tăng contention mà vẫn không bảo vệ target entities cần thiết.
+Locking more can increase contention while still failing to protect necessary target entities.
 
-## 33. EntityManager.lock() cho managed entity
+## 33. EntityManager.lock() for managed entities
 
 ```java
 PurchaseOrder order = em.find(
@@ -877,15 +877,15 @@ em.lock(
 );
 ```
 
-Khi gọi `lock()`:
+When calling `lock()`:
 
-- Entity cần ở trạng thái phù hợp, thường là managed.
-- Có active transaction nếu dùng pessimistic lock.
-- Provider có thể sinh SQL khóa riêng.
-- Khóa không tự làm mọi field stale trong Java được refresh.
-- Không tự lock target relationships.
+- The entity must be in an appropriate state, typically managed.
+- An active transaction must exist if using a pessimistic lock.
+- The provider may emit separate locking SQL.
+- Locking does not automatically refresh stale fields in Java.
+- Does not automatically lock target relationships.
 
-## 34. EntityManager.refresh() có lock mode
+## 34. EntityManager.refresh() with a lock mode
 
 ```java
 em.refresh(
@@ -898,20 +898,20 @@ em.refresh(
 );
 ```
 
-`refresh()` yêu cầu nạp lại state theo JPA semantics; `lock()` không nên được coi tương đương refresh.
+`refresh()` requests reloading state per JPA semantics; `lock()` should not be treated as equivalent to refresh.
 
-Cẩn thận:
+Caution:
 
-- Refresh có thể ghi đè pending changes chưa flush.
-- Entity phải managed.
-- Không tự refresh/lock mọi association sâu.
-- DB snapshot/visibility vẫn phụ thuộc transaction isolation.
+- Refresh can overwrite unflushed pending changes.
+- The entity must be managed.
+- Does not automatically refresh/lock every deep association.
+- DB snapshot/visibility still depends on transaction isolation.
 
-Không dùng refresh chỉ để tránh thiết kế query phù hợp từ đầu.
+Do not use refresh simply to avoid designing the right query from the beginning.
 
-## 35. JPQL với setLockMode()
+## 35. JPQL with setLockMode()
 
-Để lọc theo tenant:
+To filter by tenant:
 
 ```java
 TypedQuery<PurchaseOrder> query = em.createQuery(
@@ -933,16 +933,16 @@ PurchaseOrder order = query.getResultStream()
     .orElseThrow(EntityNotFoundException::new);
 ```
 
-Ưu điểm so với `find()` đơn thuần:
+Advantages over plain `find()`:
 
-- Predicate tenant nằm ngay trong query.
-- Có thể lọc theo trạng thái hoặc ownership.
-- Truy vấn trả managed entity để cập nhật.
-- Lock request được áp dụng trong quá trình thực thi query.
+- Tenant predicate sits directly in the query.
+- Can filter by status or ownership.
+- Query returns a managed entity ready for updating.
+- Lock request is applied during query execution.
 
-Không quên security/permissions ngoài tenant nếu domain cần.
+Do not forget security/permissions beyond tenant if required by the domain.
 
-## 36. Gắn scope hint cho JPQL query
+## 36. Attaching a scope hint to a JPQL query
 
 ```java
 query.setLockMode(
@@ -957,14 +957,14 @@ query.setHint(
 PurchaseOrder order = query.getSingleResult();
 ```
 
-Lưu ý:
+Notes:
 
-- `setLockMode` yêu cầu lock.
-- `setHint` xác định scope.
-- Chỉ đặt scope hint mà không yêu cầu pessimistic lock **không phải một lệnh lock**.
-- Hỗ trợ EXTENDED và SQL actual phải được kiểm tra với provider.
+- `setLockMode` requests the lock.
+- `setHint` specifies the scope.
+- Setting only the scope hint without requesting a pessimistic lock **is not a lock command**.
+- `EXTENDED` support and actual SQL must be verified with the provider.
 
-## 37. Criteria API với pessimistic lock
+## 37. Criteria API with pessimistic locking
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -992,13 +992,13 @@ query.setHint(
 PurchaseOrder order = query.getSingleResult();
 ```
 
-Criteria xác định tập entities và predicates; lock mode/scope là cấu hình trên query được thực thi.
+Criteria defines the target entities and predicates; lock mode/scope are configured on the executed query.
 
-Không dùng `CriteriaUpdate` chỉ để “lấy lock rồi sửa entity”: CriteriaUpdate là bulk DML với semantics khác managed entity.
+Do not use `CriteriaUpdate` just to "acquire a lock then modify the entity": `CriteriaUpdate` is bulk DML with different semantics from managed entities.
 
-## 38. Query trả DTO và khóa
+## 38. Queries returning DTOs and locking
 
-Một constructor projection:
+A constructor projection:
 
 ```jpql
 SELECT NEW com.example.dto.OrderSummary(
@@ -1008,15 +1008,15 @@ FROM PurchaseOrder o
 WHERE o.id = :id
 ```
 
-không trả một managed PurchaseOrder theo hình thức thông thường. Không nên giả định `setLockMode()` trên mọi DTO/scalar query đều portable hoặc khóa các entity giống entity-select query.
+does not return a normal managed `PurchaseOrder`. Do not assume `setLockMode()` on arbitrary DTO/scalar queries is portable or locks entities like an entity-select query.
 
-Nếu nghiệp vụ cần lock root trước khi tính toán response, có thể query **entity result** với lock, sau đó map sang DTO trong transaction. Nếu thực sự cần locking SQL đặc biệt cho scalar query, có thể dùng native SQL với contract DB rõ ràng.
+If business logic needs to lock the root before computing a response, query the **entity result** with a lock, then map to a DTO within the transaction. If specialized locking SQL is truly needed for a scalar query, use native SQL with an explicit DB contract.
 
 ---
 
-## 39. Khóa Customer riêng
+## 39. Locking Customer separately
 
-Ví dụ có hai entities cần bảo vệ:
+Example with two entities needing protection:
 
 ```java
 @Transactional
@@ -1038,15 +1038,15 @@ public void process(
 
     validateRelationship(order, customer);
 
-    // Sau khi có khóa và validate, áp logic nghiệp vụ.
+    // After locking and validating, apply business logic.
 }
 ```
 
-`validateRelationship(...)` là domain helper giả định. Production cần kiểm tra customer thật sự thuộc Order và user có quyền.
+`validateRelationship(...)` is an assumed domain helper. Production code must check that the customer genuinely belongs to the Order and the user is authorized.
 
-Quan trọng: thống nhất **lock ordering**. Nếu transaction A khóa Order rồi Customer nhưng B khóa Customer rồi Order, có thể tạo deadlock.
+Important: standardize **lock ordering**. If transaction A locks Order then Customer while B locks Customer then Order, a deadlock can occur.
 
-## 40. Khóa OrderLine riêng
+## 40. Locking OrderLine separately
 
 ```java
 List<OrderLine> lines = em.createQuery(
@@ -1065,44 +1065,44 @@ List<OrderLine> lines = em.createQuery(
 .getResultList();
 ```
 
-Truy vấn này trả OrderLine entities, vì thế trực tiếp yêu cầu pessimistic lock trên những entities phù hợp.
+This query returns `OrderLine` entities, thus directly requesting pessimistic locks on the matching entities.
 
-Nhưng **khóa những Lines hiện có không bảo đảm chặn INSERT một Line mới**. Cũng không nên suy rằng `ORDER BY id` đảm bảo chính xác thứ tự vật lý DB acquire locks ở mọi query plan.
+However, **locking existing Lines does not guarantee blocking INSERTs of new Lines**. Nor should you assume `ORDER BY id` guarantees the exact physical order in which the DB acquires locks under every query plan.
 
-## 41. Protocol khóa parent trước khi sửa child
+## 41. Protocol to lock parent before modifying children
 
-Một giải pháp phổ biến cho aggregate:
+A common solution for aggregates:
 
-> Mọi thao tác thêm/xóa/sửa OrderLine phải trước tiên khóa PurchaseOrder cha, kiểm tra Order.status vẫn NEW, rồi mới thay Line trong cùng transaction.
+> Any operation adding/removing/modifying an `OrderLine` must first lock the parent `PurchaseOrder`, verify `Order.status` is still `NEW`, and then modify the Line in the same transaction.
 
-Luồng:
+Flow:
 
 ```mermaid
 sequenceDiagram
-    participant A as Transaction A: chốt đơn
+    participant A as Transaction A: finalize order
     participant DB as Database
-    participant B as Transaction B: thêm Line
+    participant B as Transaction B: add Line
     A->>DB: Lock Order#100
     DB-->>A: Lock acquired
     A->>DB: Read Lines, mark Order PAID
     B->>DB: Request lock Order#100
-    Note over B,DB: B chờ A kết thúc transaction
+    Note over B,DB: B waits for A's transaction to finish
     A->>DB: COMMIT
     DB-->>B: Lock available
     B->>DB: Recheck status
     DB-->>B: status=PAID
-    Note over B: Từ chối thêm Line
+    Note over B: Reject adding Line
 ```
 
-Ưu điểm: một row parent đóng vai **coordination point** cho tập child rows, kể cả khi child mới chưa tồn tại.
+Advantage: one parent row serves as a **coordination point** for the child set, even when new children do not exist yet.
 
-Điều kiện bắt buộc: **mọi writer phải tuân protocol**, kể cả batch jobs và native SQL paths có quyền ghi.
+Mandatory condition: **every writer must follow the protocol**, including batch jobs and native SQL write paths.
 
-## 42. Parent-lock protocol không bảo vệ Product.stock
+## 42. Parent-lock protocol does not protect Product.stock
 
-Dù mọi Line writer khóa Order, hai Orders khác nhau vẫn có thể bán cùng Product.
+Even if every Line writer locks Order, two different Orders can still sell the same Product.
 
-Nếu invariant là `Product.stock >= 0`, cần làm việc với **Product row**:
+If the invariant is `Product.stock >= 0`, operate on the **Product row**:
 
 ```java
 Product product = em.find(
@@ -1112,7 +1112,7 @@ Product product = em.find(
 );
 ```
 
-hoặc atomic conditional SQL:
+or atomic conditional SQL:
 
 ```sql
 UPDATE products
@@ -1121,11 +1121,11 @@ WHERE id = :productId
   AND stock >= :quantity;
 ```
 
-Với atomic bulk update, kiểm tra số hàng bị tác động và quản lý `@Version` nhất quán nếu còn writer qua managed entity lifecycle.
+With an atomic bulk update, check affected row count and manage `@Version` consistently if other writers go through the managed entity lifecycle.
 
-**Khóa Order không thay Product lock hoặc atomic stock update.**
+**Locking Order does not substitute for Product locking or atomic stock updates.**
 
-## 43. Tránh deadlock: thống nhất thứ tự khóa
+## 43. Avoiding deadlocks: standardize lock ordering
 
 Transaction A:
 
@@ -1141,25 +1141,25 @@ lock Product#20
 lock Order#100
 ```
 
-Có thể tạo deadlock.
+Can create a deadlock.
 
 ```mermaid
 flowchart LR
-    A[Transaction A giữ Order] -->|chờ Product| B[Transaction B giữ Product]
-    B -->|chờ Order| A
+    A[Transaction A holds Order] -->|waits for Product| B[Transaction B holds Product]
+    B -->|waits for Order| A
 ```
 
-Biện pháp:
+Measures:
 
-- Thống nhất thứ tự khóa cho mọi workflow, ví dụ Order rồi Product.
-- Khi khóa nhiều IDs cùng loại, sắp theo ID ổn định khi có thể.
-- Giữ transaction ngắn.
-- Không gọi mạng bên ngoài trong lúc giữ lock nếu không cần.
-- Giới hạn số rows.
-- Dùng timeout/retry trong **transaction mới** với idempotency.
-- Giữ indexes phù hợp để tránh query quét rộng.
+- Standardize lock order across all workflows, e.g., Order then Product.
+- When locking multiple IDs of the same type, sort by a stable ID whenever possible.
+- Keep transactions short.
+- Avoid external network calls while holding locks if unnecessary.
+- Bound row counts.
+- Use timeouts and retries in a **new transaction** with idempotency.
+- Maintain proper indexes to avoid wide scans.
 
-SQL `ORDER BY id` có thể giúp mô tả tập cần khóa theo thứ tự nhưng không phải một cam kết portable về thứ tự DB acquire mọi physical row lock.
+SQL `ORDER BY id` helps describe the target set in order, yet is not a portable guarantee of physical DB row lock acquisition order.
 
 ## 44. Multi-row locking
 
@@ -1180,17 +1180,17 @@ List<Product> products = em.createQuery(
 .getResultList();
 ```
 
-Hãy kiểm tra:
+Check:
 
-- Mọi ID có tồn tại không?
-- Caller có quyền trên những products đó không?
-- SQL có dùng index và lock scope mong muốn không?
-- Có query khác khóa theo thứ tự ngược không?
-- Transaction có thể xử lý cùng lúc tất cả rows mà không giữ lock quá lâu không?
+- Do all IDs exist?
+- Is the caller authorized for those products?
+- Does the SQL use the intended index and lock scope?
+- Does any other query lock in the reverse order?
+- Can the transaction process all rows together without holding locks too long?
 
-Dùng query entity results với lock mode chỉ khi business cần khóa entities đó, không để DTO/list API mặc định khóa hàng loạt.
+Use entity-result queries with a lock mode only when business logic requires locking those entities; never let DTO/list APIs bulk-lock by default.
 
-## 45. Phantom INSERT của child
+## 45. Phantom INSERT of a child
 
 A:
 
@@ -1208,11 +1208,11 @@ INSERT INTO order_lines(id, order_id)
 VALUES (4, 100);
 ```
 
-Liệu B bị chặn? Không có câu trả lời portable từ việc lock các rows hiện có. DBMS/isolation có thể sinh range/gap/FK locks, nhưng JPA không hứa “mọi INSERT theo predicate bị cấm”.
+Is B blocked? There is no portable answer solely from locking existing rows. The DBMS/isolation may generate range/gap/FK locks, yet JPA does not promise "all INSERTs matching the predicate are forbidden."
 
-Nếu invariant yêu cầu không tạo child mới, dùng parent-lock protocol, constraint, isolation hoặc thiết kế owner/counter thích hợp.
+If the invariant forbids creating new children, use a parent-lock protocol, constraints, isolation, or an appropriate owner/counter design.
 
-## 46. Foreign key không thay business rule
+## 46. Foreign keys do not replace business rules
 
 FK:
 
@@ -1221,21 +1221,21 @@ FOREIGN KEY (order_id)
 REFERENCES purchase_orders(id)
 ```
 
-chỉ kiểm tra parent tồn tại, không tự xác minh:
+only checks that the parent exists; it does not automatically verify:
 
 ```text
 Order.status == NEW
 ```
 
-Một database có thể lấy lock khi kiểm tra FK, nhưng không nên dùng side effect này để thực hiện quy tắc “không thêm Line sau PAID”.
+A database may take locks when checking an FK, yet you should not rely on that side effect to enforce "no adding Lines after PAID."
 
-Business invariant cần được thiết kế rõ, lý tưởng là có lớp DB enforcement hoặc một protocol được mọi writer tuân thủ.
+Business invariants must be designed explicitly, ideally with a DB enforcement layer or a protocol obeyed by all writers.
 
 ---
 
-## 47. SQL với FOR UPDATE OF trên PostgreSQL
+## 47. SQL with FOR UPDATE OF on PostgreSQL
 
-Một truy vấn minh họa:
+Illustrative query:
 
 ```sql
 SELECT o.id, o.status, c.display_name
@@ -1245,7 +1245,7 @@ WHERE o.id = 100
 FOR UPDATE OF o;
 ```
 
-Ý nghĩa trên PostgreSQL: locking clause chỉ định alias o. Nếu cần khóa Customer:
+Meaning on PostgreSQL: the locking clause targets alias `o`. If Customer also needs locking:
 
 ```sql
 SELECT o.id, c.id
@@ -1255,53 +1255,53 @@ WHERE o.id = 100
 FOR UPDATE OF o, c;
 ```
 
-Đây là **SQL PostgreSQL-specific**, không phải JPQL chuẩn. Provider có thể dùng dạng khác hoặc follow-on locking.
+This is **PostgreSQL-specific SQL**, not standard JPQL. Providers may use other forms or follow-on locking.
 
-Ví dụ cho thấy **JOIN không tự bằng khóa cả hai bảng**.
+The example shows **JOIN does not automatically mean locking both tables**.
 
-## 48. Hạn chế với OUTER JOIN và DISTINCT
+## 48. Restrictions with OUTER JOIN and DISTINCT
 
-Một số DBMS không cho kết hợp locking clause với những dạng:
+Some DBMSs forbid combining locking clauses with forms such as:
 
-- OUTER JOIN ở nullable side.
-- DISTINCT.
-- GROUP BY hoặc aggregate.
+- `OUTER JOIN` on the nullable side.
+- `DISTINCT`.
+- `GROUP BY` or aggregates.
 - Window functions.
-- Một số dạng pagination.
+- Certain pagination forms.
 
-Nếu ORM phát SQL không hợp lệ hoặc dùng follow-on locking, không mặc định đó là lỗi trong code business. Cần xem query plan, loại result, dialect và chiến lược fetch/lock.
+If the ORM emits invalid SQL or falls back to follow-on locking, do not assume it is a bug in your business code. Inspect query plans, result shapes, dialects, and fetch/lock strategies.
 
-Đối với các use cases phức tạp, có thể query entity IDs trước, lấy lock entity rows bằng một truy vấn đơn giản hơn, rồi kiểm tra lại preconditions.
+For complex use cases, query entity IDs first, lock entity rows with a simpler query, and then recheck preconditions.
 
 ## 49. MySQL InnoDB: row/gap/next-key locks
 
-Trong InnoDB, truy vấn có locking read hoặc UPDATE có thể lấy record locks, gap locks hoặc next-key locks, tùy:
+In InnoDB, a query with a locking read or UPDATE can acquire record locks, gap locks, or next-key locks depending on:
 
 - Transaction isolation.
-- Index sử dụng.
-- Predicate bằng key hay range.
+- Index used.
+- Equality key vs range predicate.
 - Query execution plan.
-- Phiên bản DBMS.
+- DBMS version.
 
-Một PESSIMISTIC_WRITE trên entity qua PK có thể có physical lock behavior khác query range scan.
+`PESSIMISTIC_WRITE` on an entity by PK can have different physical lock behavior than a range-scan query.
 
-**Không suy lock footprint chỉ từ SQL WHERE mà bỏ qua index plan.** Cần test/measure đúng database.
+**Do not infer lock footprint from SQL WHERE alone while ignoring index plans.** Test and measure on the actual database.
 
-## 50. PostgreSQL MVCC: lock không chặn mọi SELECT
+## 50. PostgreSQL MVCC: locks do not block all SELECTs
 
-Với PostgreSQL MVCC, một plain SELECT có thể tiếp tục đọc snapshot committed dù row đang bị transaction khác giữ FOR UPDATE.
+With PostgreSQL MVCC, a plain SELECT can continue reading a committed snapshot even while another transaction holds `FOR UPDATE` on the row.
 
-Do đó không đúng nếu nói:
+Therefore, it is incorrect to say:
 
-> “PESSIMISTIC_WRITE nghĩa là mọi transaction khác không thể đọc Order này.”
+> "`PESSIMISTIC_WRITE` means no other transaction can read this Order."
 
-Khóa chủ yếu phối hợp operations gây xung đột theo DB semantics. Khả năng đọc bản committed cũ và khả năng UPDATE có thể khác nhau.
+Locks primarily coordinate conflicting operations per DB semantics. Reading older committed versions and updating can behave differently.
 
 ---
 
-## 51. Transaction bắt buộc
+## 51. Transaction required
 
-Pessimistic locks yêu cầu transaction phù hợp.
+Pessimistic locks require an appropriate transaction.
 
 ```java
 @Transactional
@@ -1316,39 +1316,39 @@ public void updateUnderLock(long id) {
 }
 ```
 
-Không có active transaction, provider có thể ném `TransactionRequiredException`.
+Without an active transaction, the provider may throw `TransactionRequiredException`.
 
-Khi transaction commit/rollback, DB row locks thông thường được giải phóng. **Entity object không mang khóa qua request HTTP**.
+When the transaction commits/rolls back, DB row locks are normally released. **Entity objects do not carry locks across HTTP requests.**
 
-## 52. Lock không sống cùng persistence context vô hạn
+## 52. Locks do not live indefinitely with the persistence context
 
-Một số nhầm lẫn:
+Common confusions:
 
-- `em.flush()` không phải commit.
-- `em.clear()` detach entities, **không phải release all row locks**.
-- `em.detach(order)` không tự rollback transaction.
-- Giữ object reference trong JVM không có nghĩa còn giữ DB lock.
-- Trả managed object ra controller sau transaction không cho phép khóa kéo dài đến khi user nhấn nút.
+- `em.flush()` is not commit.
+- `em.clear()` detaches entities; it **does not release all row locks**.
+- `em.detach(order)` does not roll back the transaction.
+- Keeping an object reference in the JVM does not mean a DB lock is still held.
+- Returning a managed object to a controller after a transaction does not let the lock wait until the user clicks a button.
 
-Thời gian giữ khóa gắn với transaction và database semantics, không gắn với thời gian sống của Java object.
+Lock hold duration is tied to the transaction and database semantics, not the lifetime of a Java object.
 
-## 53. Tránh @Transactional(readOnly=true) cho write lock
+## 53. Avoid @Transactional(readOnly=true) for write locks
 
-Một service chỉ đọc có thể khai `@Transactional(readOnly=true)`, nhưng nếu thực hiện PESSIMISTIC_WRITE và mutation thì cần một **write transaction** đúng ý định.
+A read-only service may declare `@Transactional(readOnly=true)`, yet performing `PESSIMISTIC_WRITE` and mutations requires an intended **write transaction**.
 
-Tùy Spring/provider/DB, readOnly có thể điều chỉnh flush hoặc đánh dấu transaction read only; có hệ thống sẽ từ chối locking/update SQL.
+Depending on Spring/provider/DB, `readOnly` can alter flushing or mark the transaction read-only; some systems reject locking/update SQL.
 
-Không coi việc chạy được trên môi trường local là portability guarantee.
+Do not treat working locally as a portability guarantee.
 
 ## 54. Lock timeout
 
-Jakarta Persistence có hint:
+Jakarta Persistence has the hint:
 
 ```java
 "jakarta.persistence.lock.timeout"
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Object> properties = Map.of(
@@ -1363,19 +1363,19 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Giá trị thường được diễn đạt theo milliseconds. Nhưng việc provider/DB có hỗ trợ và có chờ đúng từng millisecond không phải lúc nào cũng được bảo đảm.
+Values are typically expressed in milliseconds. However, whether the provider/DB supports it and waits accurately to the millisecond is not always guaranteed.
 
-Bổ sung:
+Complement with:
 
-- Statement/transaction timeout.
-- DB server timeout.
-- Metrics thời gian chờ.
-- Cleanup/rollback khi thất bại.
-- Retry policy phù hợp.
+- Statement/transaction timeouts.
+- DB server timeouts.
+- Wait-time metrics.
+- Cleanup/rollback on failure.
+- Appropriate retry policies.
 
-## 55. NOWAIT khác SKIP LOCKED
+## 55. NOWAIT differs from SKIP LOCKED
 
-Một hint:
+A hint:
 
 ```java
 query.setHint(
@@ -1384,52 +1384,52 @@ query.setHint(
 );
 ```
 
-thường biểu diễn mong muốn no-wait khi implementation hỗ trợ, có thể được dịch thành NOWAIT trên một số DBMS.
+usually expresses no-wait intent when supported by the implementation, and may translate to `NOWAIT` on some DBMSs.
 
-Nhưng:
+However:
 
-- Không bảo đảm NOWAIT trên mọi provider.
-- NOWAIT không phải SKIP LOCKED.
-- SKIP LOCKED bỏ qua các rows đang bị khóa, hữu ích cho một số queue workers, nhưng thường là tính năng vendor/provider-specific.
-- Một job dùng SKIP LOCKED cần idempotency, xử lý starvation, retry và invariant riêng.
+- `NOWAIT` is not guaranteed on all providers.
+- `NOWAIT` is not `SKIP LOCKED`.
+- `SKIP LOCKED` skips locked rows, useful for certain queue workers, yet is typically a vendor/provider-specific feature.
+- A job using `SKIP LOCKED` requires idempotency, starvation handling, retries, and separate invariants.
 
-Không dùng lock scope EXTENDED như công tắc bật SKIP LOCKED.
+Do not use lock scope `EXTENDED` as a toggle to enable `SKIP LOCKED`.
 
-## 56. Exception khi lấy lock
+## 56. Exceptions when acquiring locks
 
-Những loại liên quan:
+Relevant types:
 
-| Exception | Ý nghĩa khái quát |
+| Exception | General meaning |
 |---|---|
-| `TransactionRequiredException` | Không có transaction cần thiết |
-| `LockTimeoutException` | Lock acquisition timeout theo semantics rollback statement |
-| `PessimisticLockException` | Lỗi khóa bi quan nghiêm trọng theo semantics rollback transaction |
-| `OptimisticLockException` | Version conflict có thể được phát hiện trong một số concurrency paths |
-| Vendor/Spring translated exceptions | Các wrapper/translation của JDBC/ORM/framework |
+| `TransactionRequiredException` | Missing required transaction |
+| `LockTimeoutException` | Lock acquisition timeout per statement-rollback semantics |
+| `PessimisticLockException` | Severe pessimistic lock failure per transaction-rollback semantics |
+| `OptimisticLockException` | Version conflict detectable in certain concurrency paths |
+| Vendor/Spring translated exceptions | Wrappers/translations from JDBC/ORM/framework |
 
-Cần kiểm tra exception chain và transaction state thay vì chỉ đọc class name. Với deadlock hoặc DB aborted transaction, policy an toàn là **rollback rồi thử lại ở transaction mới** nếu operation cho phép.
+Inspect the exception chain and transaction state rather than reading only the class name. For deadlocks or DB-aborted transactions, the safe policy is **roll back and retry in a new transaction** if the operation permits.
 
-## 57. Retry không nên ở cùng transaction lỗi
+## 57. Do not retry in the same failed transaction
 
-Sai:
+Wrong:
 
 ```java
 try {
     query.getSingleResult();
 } catch (RuntimeException ex) {
-    // Thử lại ngay trong transaction cũ như chưa có lỗi.
+    // Retry immediately in the old transaction as if no error happened.
 }
 ```
 
-Một lock/deadlock failure có thể khiến transaction đã rollback-only/aborted.
+A lock/deadlock failure can leave the transaction rollback-only or aborted.
 
-Cách đúng:
+Correct approach:
 
-1. Kết thúc/rollback transaction lỗi.
-2. Phân loại lỗi transient.
-3. Nếu business idempotent, mở transaction mới.
-4. Giới hạn retries/backoff.
-5. Không double-decrement stock hoặc double-publish event.
+1. End/roll back the failed transaction.
+2. Classify transient failures.
+3. If business logic is idempotent, open a new transaction.
+4. Bound retries/backoff.
+5. Never double-decrement stock or double-publish events.
 
 ---
 
@@ -1469,13 +1469,13 @@ public void markPaid(Long id, String tenantId) {
 }
 ```
 
-`@Lock` xác định lock mode của repository query, **không mặc nhiên cấu hình EXTENDED** hoặc khóa toàn bộ associations.
+`@Lock` sets the lock mode of the repository query; it **does not automatically configure `EXTENDED`** or lock all associations.
 
-## 59. Spring Data và hint scope
+## 59. Spring Data and the scope hint
 
-Spring Data có `@QueryHints`, nhưng annotation `@QueryHint` lưu giá trị dưới dạng string trong khi JPA lock.scope chuẩn được biểu diễn bằng `PessimisticLockScope` enum qua runtime API.
+Spring Data provides `@QueryHints`, yet the `@QueryHint` annotation stores values as strings, whereas the standard JPA `lock.scope` is expressed with the `PessimisticLockScope` enum via the runtime API.
 
-Khi cần EXTENDED với tính portable mong muốn, một custom repository dùng EntityManager trực tiếp thường dễ kiểm soát hơn:
+When `EXTENDED` is needed with desired portability, a custom repository using `EntityManager` directly is easier to control:
 
 ```java
 TypedQuery<PurchaseOrder> query = em.createQuery(
@@ -1496,21 +1496,21 @@ query.setHint(
 PurchaseOrder locked = query.getSingleResult();
 ```
 
-Đừng đặt `value="EXTENDED"` trong annotation rồi tự kết luận mọi provider sẽ chuyển string sang enum chính xác.
+Do not put `value="EXTENDED"` in an annotation and assume every provider converts that string to the enum properly.
 
 ## 60. Spring transaction self-invocation
 
-Với Spring proxy mode, gọi `this.methodWithTransactional()` bên trong cùng bean có thể không được transaction interceptor xử lý như một lời gọi qua proxy.
+In Spring proxy mode, calling `this.methodWithTransactional()` inside the same bean may not be intercepted by the transaction interceptor like a call through the proxy.
 
-Một lock request bên trong method đó có thể chạy không có transaction như mong muốn.
+A lock request inside that method may run without the expected transaction.
 
-Giải pháp thường là thiết kế transaction boundary ở application service được gọi qua Spring bean proxy hoặc dùng transaction management phù hợp. **Không dựa vào annotation có mặt trên source code để xác nhận runtime transaction active.**
+The usual fix is placing transaction boundaries on application services invoked through Spring bean proxies or using programmatic transaction management. **Do not rely on an annotation's presence in source code to verify an active runtime transaction.**
 
 ---
 
-## 61. Phân trang với collection fetch và lock
+## 61. Pagination with collection fetch and locking
 
-Ví dụ rủi ro:
+Risky example:
 
 ```jpql
 SELECT o
@@ -1519,37 +1519,37 @@ LEFT JOIN FETCH o.lines
 ORDER BY o.id
 ```
 
-và:
+and:
 
 ```java
 query.setMaxResults(20);
 query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
 ```
 
-Một Order có nhiều Lines tạo nhiều SQL rows. Provider có thể:
+One Order with many Lines produces many SQL rows. The provider may:
 
-- Phân trang trong memory.
-- Sinh SQL phức tạp.
-- Cảnh báo hoặc lỗi khi dùng collection fetch pagination.
-- Dùng follow-on locking.
-- Bị DB từ chối locking clause với OUTER JOIN.
+- Paginate in memory.
+- Emit complex SQL.
+- Warn or fail on collection-fetch pagination.
+- Use follow-on locking.
+- Be rejected by the DB for locking clauses with `OUTER JOIN`.
 
-**Thêm PESSIMISTIC_WRITE không sửa lỗi collection pagination**, và JOIN FETCH không tự bảo đảm khóa các OrderLine entities.
+**Adding `PESSIMISTIC_WRITE` does not fix collection pagination bugs**, and `JOIN FETCH` does not guarantee locking `OrderLine` entities.
 
-## 62. Trang IDs rồi lock: phải kiểm tra lại
+## 62. Paginating IDs then locking: must recheck
 
-Một pattern:
+A pattern:
 
-1. SELECT IDs của 20 Orders phù hợp theo thứ tự ổn định.
-2. Query Order entities theo IDs với PESSIMISTIC_WRITE.
-3. Kiểm tra lại status và các preconditions.
-4. Xử lý rồi commit.
+1. SELECT IDs of 20 eligible Orders in a stable order.
+2. Query Order entities by those IDs with `PESSIMISTIC_WRITE`.
+3. Recheck status and preconditions.
+4. Process and commit.
 
-Giữa bước 1 và bước 2, Order có thể đã đổi trạng thái. **Lock ở bước 2 không khiến snapshot bước 1 tự còn nguyên**.
+Between step 1 and step 2, an Order's status may have changed. **Locking in step 2 does not keep step 1's snapshot intact.**
 
-Nếu có nhiều workers cùng claim tasks, cân nhắc strategy riêng với trạng thái claim, lease, idempotency và những khả năng DB như SKIP LOCKED nếu chấp nhận vendor-specific behavior.
+If multiple workers claim tasks, consider a dedicated strategy with claim status, leases, idempotency, and DB capabilities like `SKIP LOCKED` if accepting vendor-specific behavior.
 
-## 63. Lock nhiều Orders bằng một query có thể tốn kém
+## 63. Locking many Orders in one query can be expensive
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1564,13 +1564,13 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Nếu có 100.000 Orders NEW, query có thể tạo contention nghiêm trọng. Đừng khóa cả danh sách chỉ vì muốn xử lý 20 hàng.
+If 100,000 Orders are `NEW`, the query can create severe contention. Never lock the entire list just to process 20 rows.
 
-Chọn batch/claim strategy, index và transaction boundaries rõ.
+Choose clear batch/claim strategies, indexes, and transaction boundaries.
 
-## 64. Index cũng ảnh hưởng lock footprint
+## 64. Indexes also affect lock footprint
 
-Với điều kiện:
+With condition:
 
 ```sql
 WHERE tenant_id = ?
@@ -1578,149 +1578,149 @@ WHERE tenant_id = ?
   AND id >= ?
 ```
 
-index hỗ trợ filter giúp query không phải quét quá nhiều rows. Trên một số DBMS/isolation, phạm vi index scan ảnh hưởng số lock được lấy.
+an index supporting the filter prevents the query from scanning too many rows. On some DBMSs/isolation levels, the index scan range affects how many locks are taken.
 
-Một index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX idx_order_tenant_status_id
 ON purchase_orders(tenant_id, status, id);
 ```
 
-Đây chỉ là ứng viên; cần xem EXPLAIN/DB plan thực tế. Index giúp performance và đôi khi giảm contention, **không thay thế transaction logic**.
+This is only a candidate; inspect actual `EXPLAIN`/DB plans. Indexes aid performance and sometimes shrink contention; they **do not replace transaction logic**.
 
 ---
 
-## 65. Khóa parent không thay unique constraint
+## 65. Locking the parent does not replace unique constraints
 
-Nếu rule “một active Reservation cho mỗi Seat” cần được bảo đảm, database unique constraint hoặc partial unique index (nếu DB hỗ trợ) là lớp bảo vệ mạnh.
+If the rule "one active Reservation per Seat" must be enforced, a database unique constraint or partial unique index (if DB supports it) is a strong safeguard.
 
-Khóa Order/Reservation theo một protocol có thể giảm race, nhưng một code path bypass vẫn có thể tạo duplicate nếu không có DB constraint phù hợp.
+Locking Order/Reservation under a protocol reduces races, yet a bypassing code path can still create duplicates without an appropriate DB constraint.
 
-Tương tự, không dùng EXTENDED để thay `UNIQUE(order_id,label)` khi không muốn nhãn trùng.
+Likewise, do not use `EXTENDED` to replace `UNIQUE(order_id,label)` when duplicate labels are disallowed.
 
-## 66. Khóa và transaction isolation
+## 66. Locking and transaction isolation
 
-| Thành phần | Quyết định gì? |
+| Component | What does it decide? |
 |---|---|
-| PESSIMISTIC_READ/WRITE | Khóa theo mục đích đọc/ghi |
-| NORMAL/EXTENDED | Phạm vi dữ liệu owned associations được lock |
-| READ COMMITTED/REPEATABLE READ/SERIALIZABLE | Snapshot và các hiện tượng đồng thời |
-| @Version | Kiểm tra revision thay đổi |
-| UNIQUE/FK/CHECK | Các constraints toàn vẹn DB |
+| `PESSIMISTIC_READ`/`WRITE` | Locks per read/write intent |
+| `NORMAL`/`EXTENDED` | Scope of owned association data locked |
+| `READ COMMITTED`/`REPEATABLE READ`/`SERIALIZABLE` | Snapshots and concurrency phenomena |
+| `@Version` | Revision change checks |
+| `UNIQUE`/`FK`/`CHECK` | DB integrity constraints |
 
-Không nên nói “EXTENDED làm transaction thành SERIALIZABLE”. Nó không có semantics đó.
+Do not say "`EXTENDED` makes the transaction `SERIALIZABLE`." It has no such semantics.
 
-Nếu invariant dựa trên tổng hợp nhiều rows/predicate, có thể cần isolation/constraints/protocol bổ sung.
+If an invariant relies on aggregating multiple rows/predicates, additional isolation, constraints, or protocols may be required.
 
-## 67. Lock trong giao dịch đọc không ngăn mọi plain SELECT
+## 67. Locks in write/read transactions do not block all plain SELECTs
 
-Ở DBMS dùng MVCC như PostgreSQL, SELECT bình thường có thể đọc committed snapshot dù một transaction khác giữ FOR UPDATE trên row.
+In MVCC DBMSs like PostgreSQL, normal SELECTs can read committed snapshots even while another transaction holds `FOR UPDATE` on the row.
 
-Vì vậy:
+Thus:
 
-- Khóa có thể chặn các write operations.
-- Không phải mọi reader đều bị chặn.
-- Các transactions có thể nhìn thấy phiên bản committed khác nhau tùy isolation.
-- Cách xử lý lock conflict phụ thuộc loại statement.
+- Locks can block conflicting write operations.
+- Not every reader is blocked.
+- Transactions can observe different committed versions depending on isolation.
+- Lock conflict handling depends on the statement type.
 
-Đừng giải thích PESSIMISTIC_WRITE như một mutex JVM khiến cả thế giới không được đọc.
+Do not explain `PESSIMISTIC_WRITE` as a JVM mutex halting the whole world from reading.
 
-## 68. Khóa không kéo dài qua HTTP form edit
+## 68. Locks do not span HTTP form edits
 
-Sai:
+Wrong:
 
 ```text
 GET /orders/100
   BEGIN
   lock Order
-  giữ transaction trong 10 phút
+  hold transaction for 10 minutes
 PATCH /orders/100
   COMMIT
 ```
 
-Cách này giữ connection/lock quá lâu, khó scale, dễ timeout.
+This holds connections/locks far too long, fails to scale, and easily times out.
 
-Đối với long-running edit, dùng `@Version` và expectedVersion/If-Match. Dùng pessimistic locks trong **giao dịch cập nhật ngắn** khi thực sự cần.
+For long-running edits, use `@Version` and `expectedVersion`/`If-Match`. Use pessimistic locks in **short update transactions** when actually needed.
 
-## 69. Tránh gọi external services khi giữ lock
+## 69. Avoid calling external services while holding locks
 
-Ví dụ xấu:
+Bad example:
 
 ```text
 BEGIN
 lock Order, Product
-HTTP POST payment gateway (chờ 8 giây)
+HTTP POST payment gateway (waits 8 seconds)
 send email
 UPDATE Order
 COMMIT
 ```
 
-Vấn đề:
+Problems:
 
-- Khóa giữ trong lúc chờ mạng.
-- Deadlock/timeout tăng.
-- Payment/email có thể thành công dù transaction DB rollback.
-- Retry có thể gây double charge.
+- Locks held across network waits.
+- Deadlocks/timeouts rise.
+- Payment/email may succeed even if the DB transaction rolls back.
+- Retries can cause double charges.
 
-Một thiết kế tốt hơn chia workflow thành các bước idempotent và transaction ngắn, dùng outbox/saga khi phù hợp.
+A better design splits the workflow into idempotent steps and short transactions, using outbox/sagas where appropriate.
 
 ---
 
-## 70. Kiểm thử NORMAL bằng hai transaction
+## 70. Testing NORMAL with two transactions
 
-Một integration test:
+An integration test:
 
-1. Transaction A khóa Order#100 bằng PESSIMISTIC_WRITE/NORMAL.
-2. Giữ A mở.
-3. Transaction B cố update **chính Order#100**.
-4. Quan sát B chờ hoặc timeout theo DB/provider.
-5. A commit/rollback.
-6. B tiếp tục hoặc xử lý failure theo contract.
+1. Transaction A locks `Order#100` with `PESSIMISTIC_WRITE`/`NORMAL`.
+2. Keep A open.
+3. Transaction B tries to update **the same `Order#100`**.
+4. Observe B waiting or timing out per DB/provider.
+5. A commits/rolls back.
+6. B proceeds or handles failure per contract.
 
-Hai transactions phải thuộc **hai EntityManager/database sessions độc lập**. Không dùng chung một EntityManager vì EntityManager không thread-safe và một persistence context không tái hiện concurrency đúng.
+The two transactions must belong to **two independent `EntityManager`s/database sessions**. Never share one `EntityManager` because `EntityManager` is not thread-safe and a single persistence context does not reproduce real concurrency.
 
-## 71. Test Customer target riêng
+## 71. Testing the Customer target separately
 
-1. A khóa Order#100 với NORMAL.
-2. B cố UPDATE Customer#10.
-3. Quan sát actual SQL/lock behavior.
-4. Lặp khi A query JOIN FETCH Customer.
-5. Lặp khi A lock Customer riêng.
+1. A locks `Order#100` with `NORMAL`.
+2. B tries to UPDATE `Customer#10`.
+3. Observe actual SQL/lock behavior.
+4. Repeat when A queries with `JOIN FETCH Customer`.
+5. Repeat when A explicitly locks Customer separately.
 
-Một tình huống có chặn Customer do SQL locking side effect không có nghĩa JPA NORMAL **cam kết khóa Customer trên mọi provider**.
+One scenario blocking Customer due to a SQL locking side effect does not mean JPA `NORMAL` **promises to lock Customer across every provider**.
 
-Test dùng để xác minh DB stack, không để suy ngược ra quy tắc portable sai.
+Tests verify your DB stack, not to reverse-engineer false portable rules.
 
-## 72. Test EXTENDED
+## 72. Testing EXTENDED
 
-Chuẩn bị Order#100 có:
+Prepare `Order#100` with:
 
 ```text
 labels = {"urgent"}
 promotions = {Promotion#20}
 ```
 
-Trong hai transactions:
+Across two transactions:
 
-1. A yêu cầu EXTENDED trên Order.
-2. B cố DELETE/UPDATE hàng `order_labels` đã hiện hữu.
-3. B thử sửa hàng `order_promotions` đã hiện hữu.
-4. B thử UPDATE `promotions.id=20`.
-5. B thử INSERT label mới.
-6. So sánh thời gian chờ/locks/outcomes.
+1. A requests `EXTENDED` on Order.
+2. B tries to DELETE/UPDATE the existing `order_labels` row.
+3. B tries to modify the existing `order_promotions` row.
+4. B tries to UPDATE `promotions.id=20`.
+5. B tries to INSERT a new label.
+6. Compare wait times/locks/outcomes.
 
-Mục tiêu là thấy rõ **join/collection row khác target entity** và **existing row khác phantom insertion**.
+The goal is to see clearly that **join/collection rows differ from target entities** and **existing rows differ from phantom insertions**.
 
-## 73. Test phantom với hai giao thức
+## 73. Testing phantoms with two protocols
 
-**Không có protocol:** A khóa Order và đọc Lines, B INSERT Line trực tiếp. Đánh giá kết quả theo DB/FK/isolation nhưng không khẳng định portable.
+**Without protocol:** A locks Order and reads Lines; B directly INSERTs a Line. Evaluate results per DB/FK/isolation without claiming portability.
 
-**Có protocol:** B phải lock Order trước khi thêm Line; sau khi A chốt Order và commit, B nhận lock rồi thấy Order không còn NEW nên từ chối.
+**With protocol:** B must lock Order before adding a Line; after A finalizes Order and commits, B acquires the lock, sees Order is no longer `NEW`, and rejects.
 
-Test thứ hai đánh giá **business concurrency protocol**, không chỉ một hint của ORM.
+The second test evaluates a **business concurrency protocol**, not merely an ORM hint.
 
-## 74. Test deadlock
+## 74. Testing deadlocks
 
 A:
 
@@ -1734,15 +1734,15 @@ B:
 lock Product → Order
 ```
 
-Sắp xếp hai transactions độc lập, đặt timeout, kiểm tra DB báo deadlock và rollback đúng.
+Arrange two independent transactions, set timeouts, and verify the DB reports deadlock and rolls back properly.
 
-Sau khi sửa code để mọi workflow lock theo cùng thứ tự, test lại để giảm nguy cơ chu trình chờ.
+After fixing the code so all workflows lock in the same order, retest to verify reduced wait-cycle risk.
 
-Một test concurrency nên dùng `CountDownLatch`/barrier để điều phối, tránh chỉ dựa vào `Thread.sleep()` có thời gian cố định.
+Concurrency tests should use `CountDownLatch`/barriers to coordinate, avoiding reliance solely on fixed-duration `Thread.sleep()`.
 
-## 75. Quan sát SQL và locks
+## 75. Observing SQL and locks
 
-Trong Hibernate + Spring Boot ở môi trường dev:
+In Hibernate + Spring Boot in a dev environment:
 
 ```yaml
 logging:
@@ -1751,83 +1751,83 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Quan sát:
+Observe:
 
-- Có `FOR UPDATE`/`FOR SHARE`/database hints không?
-- Có secondary lock queries không?
-- SQL có khóa alias root hay cả joined tables?
-- Có lock secondary table/JOINED inheritance rows không?
-- EXTENDED có truy vấn tới join/collection tables không?
-- SQL dùng indexes nào?
-- Query có pagination/fetch collection gây row multiplication không?
-- Lock wait thực tế dài bao nhiêu?
-- Có exceptions/rollback đúng không?
+- Are there `FOR UPDATE`/`FOR SHARE`/database hints?
+- Are there secondary lock queries?
+- Does the SQL lock only the root alias or also joined tables?
+- Are secondary table/`JOINED` inheritance rows locked?
+- Does `EXTENDED` query join/collection tables?
+- Which indexes does the SQL use?
+- Do pagination/collection fetches cause row multiplication?
+- How long is the actual lock wait?
+- Are exceptions and rollbacks handled properly?
 
-Bind TRACE logs có thể chứa thông tin nhạy cảm; tránh bật bừa trong production.
+Bind TRACE logs can contain sensitive data; avoid enabling them indiscriminately in production.
 
 ## 76. Database diagnostics
 
-Ví dụ công cụ theo DBMS:
+Examples of DBMS tools:
 
 - PostgreSQL: `pg_locks`, `pg_stat_activity`, deadlock diagnostics.
-- MySQL/InnoDB: Performance Schema và InnoDB status.
-- SQL Server: DMVs, blocking sessions và deadlock graphs.
+- MySQL/InnoDB: Performance Schema and InnoDB status.
+- SQL Server: DMVs, blocking sessions, and deadlock graphs.
 - Oracle: session/lock diagnostics.
 
-Kết quả physical locks cần được liên kết với transaction, SQL statement, isolation và provider version cụ thể. Không lấy quan sát từ một DBMS làm cam kết cho mọi DBMS.
+Physical lock findings must be correlated with the specific transaction, SQL statement, isolation level, and provider version. Do not treat observations from one DBMS as guarantees for all DBMSs.
 
 ---
 
-## 77. Case study: chốt đơn và Lines
+## 77. Case study: order finalization and Lines
 
-Bất biến: sau khi Order PAID không được thêm/xóa/sửa Lines.
+Invariant: once Order is `PAID`, Lines may not be added/deleted/modified.
 
-Thiết kế:
+Design:
 
-1. Mọi Line-changing operation lock parent Order.
-2. Kiểm tra status NEW trước khi ghi.
-3. Transaction chốt Order cũng lock parent.
-4. Chốt Order chuyển status PAID và commit.
-5. Bất kỳ Line writer nào chờ lock sẽ kiểm tra status sau khi được cấp quyền và từ chối nếu PAID.
-6. Audit đường ghi bulk/native để không bypass protocol.
+1. Every Line-changing operation locks parent Order.
+2. Check status is `NEW` before writing.
+3. The order-finalizing transaction also locks parent.
+4. Order finalization transitions status to `PAID` and commits.
+5. Any Line writer waiting on the lock checks status after gaining access and rejects if `PAID`.
+6. Audit bulk/native write paths so none bypass the protocol.
 
-Khóa EXTENDED trên Order không đủ nếu `lines` dùng `mappedBy` và có phantom inserts.
+`EXTENDED` locking on Order is insufficient when `lines` uses `mappedBy` and phantom inserts can occur.
 
 ## 78. Case study: Promotion quota
 
-Order có ManyToMany Promotions qua join table. Bất biến là một Promotion không được dùng quá quota.
+Order has a `ManyToMany` with Promotions via a join table. Invariant: a Promotion must not exceed its quota.
 
-EXTENDED trên Order chỉ có thể liên quan các **join rows của Order đó**, không khóa counter chung của Promotion.
+`EXTENDED` on Order only pertains to **that Order's join rows**, not locking Promotion's shared counter.
 
-Cần:
+Needed:
 
-- Promotion/counter row lock hoặc atomic conditional update.
-- Unique constraint cho usage nếu phù hợp.
-- Idempotency để không áp cùng request hai lần.
-- Transaction consistency giữa Order và Promotion usage.
+- Promotion/counter row lock or atomic conditional update.
+- Unique constraint on usage if applicable.
+- Idempotency so the same request isn't applied twice.
+- Transaction consistency between Order and Promotion usage.
 
-**Membership lock không phải quota lock.**
+**A membership lock is not a quota lock.**
 
 ## 79. Case study: inventory reservation
 
-Hai Orders tranh cùng Product.stock.
+Two Orders contend on the same `Product.stock`.
 
-Khóa Order#100 và Order#101 không xung đột nếu là hai rows khác nhau; cả hai vẫn có thể cố trừ Product#20.
+Locking `Order#100` and `Order#101` does not conflict since they are two different rows; both can still attempt to decrement `Product#20`.
 
-Các giải pháp:
+Solutions:
 
-- Lock Product#20 PESSIMISTIC_WRITE rồi kiểm tra stock.
-- Atomic SQL UPDATE có `WHERE stock >= requestedQuantity`.
-- Version CAS nếu dùng optimistic inventory update.
-- Transaction + idempotency + unique reservation rules.
+- Lock `Product#20` with `PESSIMISTIC_WRITE` then check stock.
+- Atomic SQL UPDATE with `WHERE stock >= requestedQuantity`.
+- Version CAS if using optimistic inventory updates.
+- Transactions + idempotency + unique reservation rules.
 
-Không giải quyết stock bằng EXTENDED của Orders.
+Do not try to solve stock protection using `EXTENDED` on Orders.
 
-## 80. Case study: nhãn không được trùng
+## 80. Case study: non-duplicate labels
 
-Order.labels là ElementCollection. Quy tắc: cùng Order không có nhãn trùng.
+`Order.labels` is an `ElementCollection`. Rule: no duplicate labels on the same Order.
 
-Một DB constraint:
+A DB constraint:
 
 ```sql
 ALTER TABLE order_labels
@@ -1835,99 +1835,99 @@ ADD CONSTRAINT uq_order_label
 UNIQUE (order_id, label);
 ```
 
-có thể đảm bảo uniqueness. EXTENDED có thể giúp phối hợp các rows hiện có nhưng không thay constraint, nhất là khi INSERT nhãn mới chưa có row để khóa.
+enforces uniqueness. `EXTENDED` can help coordinate existing rows but does not replace the constraint, especially when INSERTing a new label that has no existing row to lock.
 
-Nếu còn điều kiện “chỉ sửa labels khi Order.NEW”, thêm parent-lock protocol.
+If there is also a rule "only modify labels when `Order.NEW`," add a parent-lock protocol.
 
 ## 81. Case study: Customer profile
 
-Hàng nghìn Orders tham chiếu cùng Customer.
+Thousands of Orders reference the same Customer.
 
-Việc lock mỗi Order không nên mặc định khóa Customer, vì như vậy sẽ làm profile Customer chịu contention lớn chỉ vì Orders đang xử lý.
+Locking each Order should not by default lock Customer, as that would expose Customer profiles to heavy contention just because Orders are being processed.
 
-Nếu business không cần bảo vệ Customer field, **đừng khóa Customer**. Khóa đúng những entity gắn với invariant giữ throughput tốt hơn.
+If business rules do not require protecting Customer fields, **do not lock Customer**. Locking only the entities tied to the invariant preserves better throughput.
 
 ---
 
-## 82. Những lỗi thường gặp
+## 82. Common mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Lock Order nhưng Customer vẫn sửa được | Customer là target entity khác | Lock Customer nếu invariant cần |
-| EXTENDED nhưng Product vẫn update | Không lock target Product | Product lock/CAS riêng |
-| Lock Order nhưng Line quantity đổi | Child entity không tự khóa | Lock Line hoặc parent protocol |
-| EXTENDED vẫn INSERT label mới | Không bảo đảm chống phantom | Protocol/constraint/isolation |
-| JOIN FETCH Customer tưởng đã lock Customer | Fetch khác lock | Yêu cầu Customer lock tường minh |
-| CascadeType.ALL không lan khóa | Lifecycle cascade khác pessimistic lock | Xác định lock plan riêng |
-| NORMAL được hiểu là chỉ primary table | Quên secondary/JOINED mappings | Xem đầy đủ entity mapping |
-| Exception TransactionRequiredException | Không có active transaction | Tạo transaction đúng boundary |
-| Timeout khi chờ lock | Lock contention hoặc hint timeout | Giảm lock time, handle retry/rollback |
-| Deadlock khi xử lý Order và Product | Paths lock theo thứ tự ngược | Thống nhất order |
-| SELECT bình thường vẫn đọc được row locked | DB MVCC snapshot | Hiểu lock conflicts thay vì giả định chặn mọi reader |
-| Hint EXTENDED bị bỏ qua | Provider/dialect không hỗ trợ như mong muốn | Kiểm chứng API/SQL/DB test |
-| NOWAIT không đúng kỳ vọng | Timeout hint không portable tuyệt đối | Test provider/DB cụ thể |
-| PESSIMISTIC_READ chặn nhiều readers | Provider dùng lock mạnh hơn | Xem SQL và isolation |
-| DTO query không lock như dự kiến | Không phải entity result phù hợp | Query entity rồi map DTO |
-| Transaction giữ lock 10 giây | Network call trong transaction | Chia workflow/transaction ngắn |
-| em.clear() không thả row lock | Clear detach, không commit | Kết thúc transaction |
-| Lock và update ở hai transactions | Lock đã được thả trước khi ghi | Đặt trong cùng transaction |
-| Count Lines rồi thêm vượt quota | Phantom/race | Parent protocol/counter/constraint |
-| Lock cả Page nhưng DB chậm | Join/fetch pagination và nhiều rows | Batch selection/claim strategy |
-| Bypass từ native SQL | Writer không tuân lock policy | Audit mọi write path |
-| Lock nhưng cross-tenant update vẫn xảy ra | Lock không thay authorization | Tenant/security predicates |
-| Test một EntityManager không thấy race | Không có concurrent sessions | Hai EM/transactions độc lập |
-| Test bị treo | Không có latch/timeout/rollback | Điều phối threads và cleanup |
-| DB lock khác local | Dialect/isolation/index khác | Integration test trên DB đích |
+| Order locked, yet Customer still modified | Customer is a separate target entity | Lock Customer if invariant requires it |
+| `EXTENDED` used, yet Product still updated | Target Product not locked | Separate Product lock/CAS |
+| Order locked, yet Line quantity changed | Child entity not auto-locked | Lock Line or use parent protocol |
+| `EXTENDED` still allows new label INSERT | Does not guarantee phantom prevention | Protocol/constraint/isolation |
+| `JOIN FETCH Customer`, thought Customer locked | Fetch differs from lock | Request explicit Customer lock |
+| `CascadeType.ALL` doesn't cascade locks | Lifecycle cascade differs from pessimistic lock | Define separate lock plan |
+| `NORMAL` assumed to be primary table only | Forgot secondary/`JOINED` mappings | Review full entity mapping |
+| `TransactionRequiredException` | No active transaction | Create transaction at right boundary |
+| Timeout while waiting for lock | Lock contention or timeout hint | Shrink lock time, handle retry/rollback |
+| Deadlock when handling Order and Product | Paths lock in opposite orders | Standardize order |
+| Plain SELECT still reads locked row | DB MVCC snapshot | Understand lock conflicts rather than assuming all readers block |
+| `EXTENDED` hint ignored | Provider/dialect lacks expected support | Verify via API/SQL/DB tests |
+| `NOWAIT` behaves unexpectedly | Timeout hint not strictly portable | Test specific provider/DB |
+| `PESSIMISTIC_READ` blocks concurrent readers | Provider uses stronger lock | Inspect SQL and isolation |
+| DTO query doesn't lock as expected | Not an appropriate entity result | Query entity then map DTO |
+| Transaction holds lock for 10 seconds | Network call inside transaction | Split into short workflows/transactions |
+| `em.clear()` doesn't release row lock | Clear detaches, doesn't commit | End the transaction |
+| Lock and update in two transactions | Lock released before writing | Put in the same transaction |
+| Count Lines then add past quota | Phantom/race | Parent protocol/counter/constraint |
+| Locking whole Page slows DB | Join/fetch pagination and many rows | Batch selection/claim strategy |
+| Bypass from native SQL | Writer ignores lock policy | Audit all write paths |
+| Locked, yet cross-tenant update happens | Lock doesn't replace authorization | Tenant/security predicates |
+| Single-EntityManager test shows no race | No concurrent sessions | Two independent EMs/transactions |
+| Test hangs | Missing latches/timeouts/rollbacks | Coordinate threads and cleanup |
+| DB locks differ from local | Dialect/isolation/index differences | Integration tests on target DB |
 
-## 83. Bài tập 1: ManyToOne
+## 83. Exercise 1: ManyToOne
 
-Order có `Customer customer`. A lock Order/NORMAL, B update Customer.
+Order has `Customer customer`. A locks Order/`NORMAL`, B updates Customer.
 
-**Hỏi:** JPA có cam kết B bị chặn không?
+**Question:** Does JPA guarantee B is blocked?
 
-**Đáp án:** Không. Customer là target entity riêng. Nếu cần khóa Customer, yêu cầu explicit lock trên Customer. DB side effects không phải portability guarantee.
+**Answer:** No. Customer is a separate target entity. If Customer must be locked, request an explicit lock on Customer. DB side effects are not a portability guarantee.
 
-## 84. Bài tập 2: ManyToMany
+## 84. Exercise 2: ManyToMany
 
-Order sở hữu join table `order_promotions`, liên kết Promotion#20.
+Order owns join table `order_promotions`, linking `Promotion#20`.
 
-**Hỏi:** EXTENDED có khóa Promotion#20 không?
+**Question:** Does `EXTENDED` lock `Promotion#20`?
 
-**Đáp án:** Không tự bảo đảm. EXTENDED nhằm mở rộng tới join rows owned, không mặc nhiên khóa Promotion entity.
+**Answer:** Not guaranteed. `EXTENDED` aims to expand to owned join rows, not automatically lock the `Promotion` entity.
 
-## 85. Bài tập 3: OneToMany(mappedBy)
+## 85. Exercise 3: OneToMany(mappedBy)
 
-Order có `List<OrderLine> lines` với mappedBy.
+Order has `List<OrderLine> lines` with `mappedBy`.
 
-**Hỏi:** Đổi NORMAL sang EXTENDED có đủ khóa tất cả Lines?
+**Question:** Is switching `NORMAL` to `EXTENDED` enough to lock all Lines?
 
-**Đáp án:** Không. OrderLine là child entity có FK ở bảng riêng; dùng explicit Line lock hoặc root protocol.
+**Answer:** No. `OrderLine` is a child entity with an FK in its own table; use explicit Line locks or a root protocol.
 
-## 86. Bài tập 4: @SecondaryTable
+## 86. Exercise 4: @SecondaryTable
 
-Order.shippingNote nằm ở bảng phụ.
+`Order.shippingNote` resides in a secondary table.
 
-**Hỏi:** NORMAL có xem xét hàng ở secondary table không?
+**Question:** Does `NORMAL` consider the row in the secondary table?
 
-**Đáp án:** Có trong phạm vi state của cùng entity theo mapping; cách SQL locking thực tế cần xác minh với provider/DB.
+**Answer:** Yes within the state scope of the same entity per mapping; actual SQL locking must be verified with the provider/DB.
 
-## 87. Bài tập 5: Phantom
+## 87. Exercise 5: Phantom
 
-A khóa những Lines hiện có. B muốn INSERT Line mới.
+A locks existing Lines. B tries to INSERT a new Line.
 
-**Hỏi:** JPA có bảo đảm B bị chặn không?
+**Question:** Does JPA guarantee B is blocked?
 
-**Đáp án:** Không portable; cần xét DB/isolation/FK và một protocol/constraint bảo vệ invariant.
+**Answer:** Not portable; examine DB/isolation/FK and use a protocol/constraint protecting the invariant.
 
-## 88. Bài tập 6: Tồn kho
+## 88. Exercise 6: Inventory
 
-A lock Order, B lock một Order khác, cả hai muốn trừ cùng Product stock.
+A locks an Order, B locks a different Order; both try to decrement the same Product stock.
 
-**Hỏi:** Lock Orders có ngăn oversell không?
+**Question:** Does locking Orders prevent overselling?
 
-**Đáp án:** Không. Cần Product row lock/atomic conditional UPDATE và transaction policy tương ứng.
+**Answer:** No. You need a Product row lock / atomic conditional UPDATE and corresponding transaction policy.
 
-## 89. Bài tập 7: Lock timeout
+## 89. Exercise 7: Lock timeout
 
 ```java
 query.setHint(
@@ -1936,105 +1936,105 @@ query.setHint(
 );
 ```
 
-**Hỏi:** Có cam kết NOWAIT trên mọi DB không?
+**Question:** Does this guarantee `NOWAIT` on every DB?
 
-**Đáp án:** Không. Kiểm chứng hỗ trợ/provider/dialect và xử lý lock exception.
+**Answer:** No. Verify provider/dialect support and handle lock exceptions.
 
-## 90. Bài tập 8: JOIN FETCH
+## 90. Exercise 8: JOIN FETCH
 
 ```jpql
 SELECT o FROM PurchaseOrder o JOIN FETCH o.customer
 ```
 
-gắn PESSIMISTIC_WRITE.
+with `PESSIMISTIC_WRITE`.
 
-**Hỏi:** Customer chắc chắn bị khóa?
+**Question:** Is Customer guaranteed to be locked?
 
-**Đáp án:** Không có guarantee đơn giản như vậy. Nếu cần Customer lock, query/lock Customer riêng.
+**Answer:** There is no such simple guarantee. If Customer must be locked, query/lock Customer explicitly.
 
-## 91. Bài tập 9: Deadlock
+## 91. Exercise 9: Deadlock
 
-A khóa Order→Product, B khóa Product→Order.
+A locks Order→Product, B locks Product→Order.
 
-**Hỏi:** Hướng xử lý?
+**Question:** How to handle?
 
-**Đáp án:** Một lock ordering chung, transaction ngắn, timeout và retry transaction mới khi nghiệp vụ cho phép.
+**Answer:** Use a shared lock ordering, short transactions, timeouts, and retries in a new transaction when business logic permits.
 
-## 92. Bài tập 10: EXTENDED và collection
+## 92. Exercise 10: EXTENDED and collections
 
-Order.labels dùng ElementCollection.
+`Order.labels` uses `ElementCollection`.
 
-**Hỏi:** EXTENDED có thay UNIQUE(order_id,label) không?
+**Question:** Does `EXTENDED` replace `UNIQUE(order_id,label)`?
 
-**Đáp án:** Không. Constraint kiểm soát trùng dữ liệu, EXTENDED chủ yếu điều chỉnh các rows association/collection được khóa khi hỗ trợ.
+**Answer:** No. Constraints prevent duplicate data; `EXTENDED` primarily adjusts which association/collection rows are locked when supported.
 
 ---
 
-## 93. Checklist review lock plan
+## 93. Lock plan review checklist
 
 **Mapping:**
 
-- Root có primary/secondary tables hay JOINED inheritance?
-- Quan hệ dùng mappedBy, owning FK, JoinTable hay ElementCollection?
-- Những entities nào có state độc lập?
+- Does the root have primary/secondary tables or `JOINED` inheritance?
+- Do relationships use `mappedBy`, owning FK, `JoinTable`, or `ElementCollection`?
+- Which entities hold independent state?
 
 **Correctness:**
 
-- Invariant phụ thuộc rows nào?
-- Có phantom inserts không?
-- Mọi writer đều tuân lock protocol?
-- Có database constraints phù hợp?
-- Có Product/Customer/Promotion targets cần lock riêng?
+- Which rows does the invariant depend on?
+- Are phantom inserts possible?
+- Do all writers obey the lock protocol?
+- Are appropriate database constraints in place?
+- Do Product/Customer/Promotion targets need separate locks?
 
 **Concurrency:**
 
-- Transaction nào lấy lock?
-- Lock giữ đến commit/rollback?
-- Có thứ tự lock chung?
-- Có timeout/deadlock/rollback policy?
-- Có external calls trong transaction?
+- Which transaction acquires the lock?
+- Are locks held until commit/rollback?
+- Is there a shared lock order?
+- Is there a timeout/deadlock/rollback policy?
+- Are there external calls inside the transaction?
 
 **Provider/DB:**
 
-- EXTENDED có được hỗ trợ?
-- SQL FOR UPDATE áp alias nào?
-- Query có follow-on locking?
-- Có hạn chế JOIN/FETCH/pagination?
-- Index/isolation ảnh hưởng lock footprint thế nào?
+- Is `EXTENDED` supported?
+- Which aliases does SQL `FOR UPDATE` target?
+- Does the query trigger follow-on locking?
+- Are there JOIN/FETCH/pagination restrictions?
+- How do indexes/isolation affect lock footprint?
 
 **Tests:**
 
-- Hai EntityManagers/transactions độc lập?
-- Test target entities vs join rows?
-- Test phantom insert?
-- Test deadlock/timeout?
-- Test native/batch writer bypass?
+- Two independent EntityManagers/transactions?
+- Tested target entities vs join rows?
+- Tested phantom inserts?
+- Tested deadlocks/timeouts?
+- Tested native/batch writer bypasses?
 
-## 94. Sơ đồ quyết định
+## 94. Decision flowchart
 
 ```mermaid
 flowchart TD
-    A[Business invariant cần bảo vệ] --> B[Liệt kê entities và SQL rows]
-    B --> C{Chỉ state root entity?}
-    C -->|Có| D[NORMAL + PESSIMISTIC_WRITE hoặc CAS]
-    C -->|Không| E{Owned join / element collection rows?}
-    E -->|Có| F[Xem EXTENDED và provider support]
-    E -->|Không| G[Lock target entities hoặc parent protocol]
-    F --> H{Có phantom insertion risk?}
-    H -->|Có| G
-    H -->|Không| I[Chọn transaction ngắn]
+    A[Business invariant to protect] --> B[List entities and SQL rows]
+    B --> C{Only root entity state?}
+    C -->|Yes| D[NORMAL + PESSIMISTIC_WRITE or CAS]
+    C -->|No| E{Owned join / element collection rows?}
+    E -->|Yes| F[Check EXTENDED and provider support]
+    E -->|No| G[Lock target entities or parent protocol]
+    F --> H{Phantom insertion risk?}
+    H -->|Yes| G
+    H -->|No| I[Choose short transaction]
     D --> I
     G --> I
     I --> J[Lock ordering + timeout]
     J --> K[Observe SQL/DB locks]
-    K --> L[Integration tests hai transactions]
+    K --> L[Two-transaction integration tests]
 ```
 
-## 95. Tổng kết
+## 95. Summary
 
-Hai khái niệm phải luôn tách biệt:
+Two concepts must always remain separate:
 
-**Kiểu khóa:**
+**Lock type:**
 
 ```java
 LockModeType.PESSIMISTIC_READ
@@ -2042,14 +2042,14 @@ LockModeType.PESSIMISTIC_WRITE
 LockModeType.PESSIMISTIC_FORCE_INCREMENT
 ```
 
-**Phạm vi khóa:**
+**Lock scope:**
 
 ```java
 PessimisticLockScope.NORMAL
 PessimisticLockScope.EXTENDED
 ```
 
-Ví dụ NORMAL:
+NORMAL example:
 
 ```java
 PurchaseOrder order = em.find(
@@ -2059,7 +2059,7 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Ví dụ EXTENDED:
+EXTENDED example:
 
 ```java
 PurchaseOrder order = em.find(
@@ -2073,17 +2073,17 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Những nguyên tắc cốt lõi:
+Core principles:
 
-1. **NORMAL bảo vệ entity root** với những hàng biểu diễn entity, bao gồm các bảng secondary/JOINED phù hợp.
-2. **EXTENDED có thể mở rộng tới các join/collection table rows do root sở hữu**; nó không khóa mọi entity ở đầu bên kia association.
-3. **ManyToOne target và OneToMany(mappedBy) child là entities khác**, không tự nhận root lock.
-4. **FetchType, EntityGraph, JOIN FETCH và CascadeType không thay thế lock plan.**
-5. **EXTENDED không tự ngăn phantom insert** vào tập con.
-6. **Khóa đúng entity chứa state quyết định invariant**, ví dụ Product.stock hoặc Promotion quota.
-7. **Parent-lock protocol phải được mọi writer tuân thủ** nếu dùng để phối hợp thay đổi children.
-8. **Transaction, lock ordering, timeout và rollback** là phần không thể thiếu của thiết kế.
-9. **SQL và physical locks tùy provider/dialect/isolation**, nên quan sát trên database đích.
-10. **Kiểm thử cạnh tranh bằng hai transactions thực tế** để xác minh assumptions, không chỉ nhìn Java annotations.
+1. **`NORMAL` protects the root entity** along with the rows representing that entity, including applicable secondary/`JOINED` tables.
+2. **`EXTENDED` can extend to join/collection table rows owned by the root**; it does not lock every entity on the other side of associations.
+3. **`ManyToOne` targets and `OneToMany(mappedBy)` children are separate entities** and do not automatically inherit the root lock.
+4. **`FetchType`, `EntityGraph`, `JOIN FETCH`, and `CascadeType` do not replace a lock plan.**
+5. **`EXTENDED` does not automatically prevent phantom inserts** into child sets.
+6. **Lock the exact entity holding the state determining the invariant**, such as `Product.stock` or `Promotion` quota.
+7. **A parent-lock protocol must be obeyed by all writers** if used to coordinate child changes.
+8. **Transactions, lock ordering, timeouts, and rollbacks** are indispensable parts of the design.
+9. **SQL and physical locks depend on provider/dialect/isolation**, so observe them on the target database.
+10. **Test concurrency with two real transactions** to verify assumptions rather than merely reading Java annotations.
 
-Đánh giá đúng **phạm vi khóa của entity và các quan hệ liên quan** giúp tránh cả hai thái cực: **khóa quá hẹp khiến invariant vẫn bị phá** và **khóa quá rộng khiến throughput giảm, contention tăng và deadlock dễ xảy ra**. Thiết kế tốt bắt đầu từ dữ liệu nào cần được bảo vệ, thể hiện lock mode/scope có chủ đích, bảo đảm mọi writer tuân thủ và kiểm chứng trên DB thật.
+Properly evaluating **the lock scope of an entity and related relationships** avoids both extremes: **locking too narrowly so invariants still break**, and **locking too broadly so throughput drops, contention spikes, and deadlocks multiply**. Good design starts with which data needs protection, expresses lock mode and scope intentionally, ensures all writers comply, and verifies on a real DB.

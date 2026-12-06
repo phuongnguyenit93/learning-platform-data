@@ -1,14 +1,14 @@
-# Co-partitioning và điều kiện để phép join đúng
+# Co-partitioning and Conditions for Accurate Joins
 
-Kafka Streams thực hiện join theo key. Để hai record có cùng key được gặp nhau trong cùng task, dữ liệu đầu vào của các topic tham gia join phải được **co-partition**: cùng số partition và cùng quy tắc ánh xạ một key logic sang cùng partition. Chỉ có cùng tên field hoặc cùng giá trị nhìn thấy trong JSON là chưa đủ; key bytes, serializer và partitioner cũng phải nhất quán.
+Kafka Streams performs joins by key. For two records with the same key to meet inside the same task, input data across joined topics must be **co-partitioned**: matching partition counts and matching rules mapping a logical key to the same partition. Simply sharing a field name or visible JSON value is not enough; key bytes, serializers, and partitioners must also align.
 
-Co-partitioning là điều kiện quan trọng cho `KStream-KStream`, `KStream-KTable` và `KTable-KTable` join. Nếu dữ liệu cùng key nằm ở partition khác nhau, task không thể tự tìm record ở partition khác để ghép. Bài viết giải thích yêu cầu partitioning, cách rekey/repartition, cách chọn `GlobalKTable` khi phù hợp, cùng các điều kiện thời gian và kiểm thử cần có để join trả kết quả đúng.
+Co-partitioning is a critical prerequisite for `KStream-KStream`, `KStream-KTable`, and `KTable-KTable` joins. If records with the same key sit on different partitions, a task cannot look up records on another partition to pair them. This article explains partitioning requirements, re-keying/repartitioning, choosing `GlobalKTable` when appropriate, and the timing and testing conditions needed for joins to produce correct results.
 
-## 1. Co-partitioning là gì?
+## 1. What Is Co-partitioning?
 
-Hai topic được co-partition khi các partition tương ứng được tổ chức sao cho mọi record có cùng key logic được đặt ở cùng số partition trên cả hai topic.
+Two topics are co-partitioned when their partitions are organized such that any records with the same logical key are placed on the same partition number across both topics.
 
-Ví dụ hai topic `orders` và `payments` đều có sáu partition:
+For example, topics `orders` and `payments` both have six partitions:
 
 ```text
 orders                         payments
@@ -20,61 +20,61 @@ partition 4  ----------------  partition 4
 partition 5  ----------------  partition 5
 ```
 
-Nếu key `order-2048` được ánh xạ vào partition 3 của `orders`, thì record `payment` có cùng key phải nằm ở partition 3 của `payments`. Kafka Streams task xử lý partition 3 có thể đọc dữ liệu từ cả hai input và thực hiện join.
+If key `order-2048` maps to partition 3 of `orders`, then the `payment` record with the same key must land in partition 3 of `payments`. The Kafka Streams task handling partition 3 can read data from both inputs and perform the join.
 
-Co-partitioning thường cần các điều kiện sau:
+Co-partitioning normally requires these conditions:
 
-1. Các input topic có cùng số partition.
-2. Cùng một key logic được serialize thành key bytes tương thích.
-3. Các topic dùng cùng quy tắc partitioning (partitioner/hash logic) hoặc một quy tắc được thiết kế để cho cùng kết quả.
-4. Không có producer ghi đè partition thủ công theo cách làm cùng key rơi vào partition khác.
-5. Key phải có giá trị và cùng ý nghĩa nghiệp vụ ở các phía join.
+1. Input topics have the same partition count.
+2. Identical logical keys serialize to compatible key bytes.
+3. Topics use the same partitioning rule (partitioner/hash logic) or rules designed to yield identical outcomes.
+4. No producer manually overrides partitions in a way that sends the same key to a different partition.
+5. Keys are non-null and share the same business meaning on both sides of the join.
 
-Điều kiện số partition bằng nhau là cần thiết trong các join partitioned thông thường, nhưng chưa đủ để bảo đảm dữ liệu được đặt đúng chỗ. Ví dụ, hai topic cùng có sáu partition nhưng một producer dùng key `orderId`, producer kia dùng key `customerId`; chúng không co-partition theo `orderId` nếu giá trị key khác nhau.
+Equal partition counts are necessary for standard partitioned joins, yet insufficient on their own to ensure data lands in the right place. For example, two topics may both have six partitions while one producer uses `orderId` as the key and the other uses `customerId`; they are not co-partitioned by `orderId` because the key values differ.
 
-## 2. Vì sao join cần co-partitioning?
+## 2. Why Do Joins Require Co-partitioning?
 
-Kafka Streams chia input thành task dựa trên partition. Một task đọc các partition tương ứng của những topic đầu vào và xử lý record tại chỗ. Nó không thực hiện truy vấn tùy ý tới mọi partition trên toàn cluster cho mỗi record.
+Kafka Streams divides inputs into tasks by partition. One task reads corresponding partitions of its input topics and processes records locally. It does not issue arbitrary cross-cluster queries to every partition for each record.
 
-Giả sử:
+Suppose:
 
-- `orders` partition 2 có `{key=order-2048, value=Order(...)}`.
-- `payments` partition 5 có `{key=order-2048, value=Payment(...)}`.
+- `orders` partition 2 contains `{key=order-2048, value=Order(...)}`.
+- `payments` partition 5 contains `{key=order-2048, value=Payment(...)}`.
 
-Hai record có cùng key nhưng nằm ở partition khác nhau. Task đọc `orders-2` không tự động tìm record trong `payments-5`, nên join không tạo ra kết quả mong đợi. Record có thể tồn tại đầy đủ trong Kafka nhưng join vẫn không khớp.
+Both records share the same key yet sit on different partitions. The task reading `orders-2` does not automatically look inside `payments-5`, so the join produces no expected match. Both records may exist in Kafka, yet the join still fails to match them.
 
 ```mermaid
 flowchart LR
     A[orders partition 2] --> T2[Task 2]
     B[payments partition 5] --> T5[Task 5]
-    T2 -. không thấy record ở partition 5 .-> T5
-    T2 --> X[Không tạo được cặp join]
+    T2 -. cannot see record on partition 5 .-> T5
+    T2 --> X[No joined pair created]
 ```
 
-Khi co-partition đúng:
+When properly co-partitioned:
 
 ```mermaid
 flowchart LR
     A[orders partition 2] --> T[Task 2]
     B[payments partition 2] --> T
-    T --> J[Join theo key]
+    T --> J[Join by key]
     J --> O[Joined result]
 ```
 
-Co-partitioning đưa record cùng key về cùng task. Điều đó cho phép Kafka Streams thực hiện join hiệu quả mà không cần shuffle toàn bộ dữ liệu giữa các task trong mỗi lần lookup.
+Co-partitioning routes records with the same key to the same task. This lets Kafka Streams execute joins efficiently without shuffling all data between tasks on every lookup.
 
-## 3. Số partition phải bằng nhau
+## 3. Partition Counts Must Match
 
-Với các join partitioned thông thường, các input topic phải có cùng số partition. Ví dụ:
+For standard partitioned joins, input topics must have identical partition counts. Example:
 
-| Topic | Số partition | Kết quả |
+| Topic | Partition Count | Result |
 |---|---:|---|
 | `orders` | 6 | |
-| `payments` | 6 | Có thể co-partition nếu key/partitioner cũng nhất quán |
-| `customers` | 3 | Không co-partition trực tiếp với `orders` có 6 partition |
-| `shipments` | 12 | Không co-partition trực tiếp với `orders` có 6 partition |
+| `payments` | 6 | Can co-partition if keys/partitioners are also consistent |
+| `customers` | 3 | Cannot directly co-partition with 6-partition `orders` |
+| `shipments` | 12 | Cannot directly co-partition with 6-partition `orders` |
 
-Có thể tạo các topic với số partition thống nhất ngay từ đầu:
+Create topics with matching partition counts from the start:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -86,15 +86,15 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
   --partitions 6 --replication-factor 3
 ```
 
-Replication factor không quyết định co-partitioning; nó quyết định số replica của mỗi partition. Hai topic có thể có replication factor khác nhau mà vẫn co-partition nếu partition count và key mapping phù hợp, dù cấu hình replication nên được thiết kế theo yêu cầu độ bền dữ liệu.
+Replication factor does not govern co-partitioning; it determines how many replicas each partition has. Two topics can have different replication factors and still co-partition if partition counts and key mappings match, though replication settings should follow durability requirements.
 
-Kafka Streams có thể kiểm tra một số điều kiện metadata như partition count khi khởi tạo topology. Nếu phát hiện các input không đáp ứng yêu cầu, ứng dụng có thể không khởi động hoặc báo lỗi topology/partition. Tuy nhiên, kiểm tra metadata không thể chứng minh mọi producer đều serialize key và partition đúng; việc đó cần được bảo đảm trong thiết kế và kiểm thử.
+Kafka Streams can validate certain metadata conditions like partition counts when initializing a topology. If it detects inputs failing requirements, the application may fail to start or report a topology/partition error. However, metadata validation cannot prove every producer serializes keys and partitions correctly; that must be ensured through design and testing.
 
-## 4. Cùng key logic phải tạo cùng partition
+## 4. Identical Logical Keys Must Map to the Same Partition
 
-Kafka producer quyết định partition dựa trên key đã serialize, partition count và partitioner. Với partitioner mặc định, key bytes được dùng để tính partition khi key khác null. Thuật toán chi tiết phụ thuộc Kafka client version; điều quan trọng là producer của các topic tham gia join phải có quy tắc tương thích.
+Kafka producers choose partitions based on serialized key bytes, partition count, and partitioner. With the default partitioner, key bytes determine the partition when the key is non-null. Exact hashing details depend on Kafka client version; what matters is that producers for joined topics follow compatible rules.
 
-Ví dụ cùng một giá trị key:
+Example using the same key value:
 
 ```java
 producer.send(new ProducerRecord<>(
@@ -104,47 +104,47 @@ producer.send(new ProducerRecord<>(
         "payments", "order-2048", paymentEvent));
 ```
 
-Nếu cả hai topic có cùng partition count và producer dùng cùng key serialization/partitioning, cùng key sẽ được ánh xạ về cùng partition.
+If both topics share the same partition count and producers use identical key serialization/partitioning, identical keys map to the same partition.
 
-### Cùng giá trị hiển thị chưa chắc cùng key bytes
+### Same Display Value Does Not Guarantee Same Key Bytes
 
-Giả sử một producer serialize key `2048` bằng UTF-8 string (`"2048"`), producer khác serialize nó thành binary integer. Hai key có thể biểu diễn cùng ý nghĩa nghiệp vụ nhưng bytes khác nhau; partitioner có thể cho kết quả khác.
+Suppose one producer serializes key `2048` as a UTF-8 string (`"2048"`), while another serializes it as a binary integer. Both keys represent the same business concept yet produce different bytes; the partitioner may pick different partitions.
 
-Các yếu tố cần đồng nhất:
+Elements that must match:
 
-- Kiểu key và Serde.
-- Encoding/serialization của key.
-- Chuẩn hóa giá trị (hoa/thường, khoảng trắng, Unicode normalization, định dạng ID).
-- Partitioner và cấu hình liên quan.
-- Cách xác định partition khi producer chỉ định partition thủ công.
+- Key type and Serde.
+- Key encoding/serialization.
+- Value normalization (case, whitespace, Unicode normalization, ID formatting).
+- Partitioner and related settings.
+- Partition logic if a producer specifies partitions manually.
 
-Ví dụ, `CUS-73`, `cus-73` và `CUS-73 ` là ba chuỗi khác nhau nếu không chuẩn hóa. Nếu hai phía join dùng quy tắc chuẩn hóa khác nhau, chúng không chỉ có thể vào partition khác nhau mà còn không khớp key khi so sánh.
+For example, `CUS-73`, `cus-73`, and `CUS-73 ` are three distinct strings unless normalized. If two join sides normalize differently, they may not only land on different partitions, but also fail key equality checks.
 
-## 5. Key phải có cùng ý nghĩa nghiệp vụ
+## 5. Keys Must Share the Same Business Meaning
 
-Co-partitioning không chỉ là kỹ thuật hash. Hai stream phải join trên cùng một định danh.
+Co-partitioning is not purely a hashing technicality. Both streams must join on the same identifier.
 
-Ví dụ:
+Example:
 
-| Topic | Key hiện tại | Value chứa |
+| Topic | Current Key | Value Contains |
 |---|---|---|
 | `orders` | `orderId` | `orderId`, `customerId`, `amount` |
 | `payments` | `paymentId` | `paymentId`, `orderId`, `amount` |
 
-Nếu muốn join đơn hàng với thanh toán theo `orderId`, hai topic đang dùng key khác ý nghĩa. Dù cùng có sáu partition, `orders` được phân vùng theo `orderId`, còn `payments` theo `paymentId`; join theo `orderId` sẽ không tự đúng.
+If you want to join orders with payments by `orderId`, the two topics use keys with different meanings. Even with six partitions each, `orders` is partitioned by `orderId`, while `payments` is partitioned by `paymentId`; joining by `orderId` will not work directly.
 
-Có hai hướng thiết kế:
+There are two design paths:
 
-- Đưa `orderId` làm key của cả hai topic nếu đó là access pattern chính và ordering theo đơn hàng là quan trọng.
-- Giữ key hiện tại nhưng tạo một luồng đã đổi key và repartition theo `orderId` trước khi join.
+- Use `orderId` as the key on both topics if that is the primary access pattern and per-order ordering matters.
+- Keep existing keys while creating a re-keyed and repartitioned stream keyed by `orderId` prior to joining.
 
-Không nên chọn key chỉ vì thuận tiện serialize. Hãy xác định entity cần co-location, ordering cần bảo vệ và các phép join/group cần thực hiện trước khi thiết kế topic.
+Do not pick keys solely for serialization convenience. Identify which entities need co-location, which ordering must be preserved, and which joins/groupings are required before designing topics.
 
-## 6. Ví dụ KStream-KTable join đúng key
+## 6. Example of a Properly Keyed KStream-KTable Join
 
-Giả sử topic `orders` đang dùng `orderId` làm key, còn topic `customers` dùng `customerId` làm key. Mục tiêu là làm giàu đơn hàng bằng thông tin khách hàng. Cần đổi key của stream đơn hàng sang `customerId`, sau đó repartition stream để key mới được phân phối lại đúng cách.
+Suppose the `orders` topic uses `orderId` as its key, while `customers` uses `customerId` as its key. The goal is to enrich orders with customer details. We must re-key the order stream to `customerId`, then repartition the stream so the new key redistributes properly.
 
-Giả sử cả hai topic có sáu partition. Ví dụ DSL:
+Assume both topics have six partitions. DSL example:
 
 ```java
 KStream<String, Order> orders = builder.stream(
@@ -176,28 +176,28 @@ enriched.to(
         Produced.with(Serdes.String(), enrichedOrderSerde));
 ```
 
-Giải thích:
+Explanation:
 
-1. `orders` đọc record có key là `orderId`.
-2. `selectKey()` đổi key thành `customerId` lấy từ value.
-3. `repartition()` ghi record sang internal repartition topic với key mới.
-4. Repartition topic có sáu partition, khớp với topic `customers`.
-5. `KStream-KTable join` tra customer theo key `customerId`.
-6. Sink ghi kết quả sang `orders.enriched`.
+1. `orders` reads records keyed by `orderId`.
+2. `selectKey()` switches the key to `customerId` extracted from the value.
+3. `repartition()` writes records to an internal repartition topic with the new key.
+4. The repartition topic has six partitions, matching the `customers` topic.
+5. The `KStream-KTable join` looks up customers by `customerId`.
+6. The sink writes results to `orders.enriched`.
 
-`Order`, `Customer`, `EnrichedOrder` và các Serde là kiểu do ứng dụng định nghĩa. Trong production, số partition phải lấy từ cấu hình/provisioning đã được xác minh với topic thực tế; không hardcode `6` nếu môi trường có thể thay đổi. Việc gọi `repartition()` tạo thêm network/disk I/O và internal topic, nhưng làm rõ ranh giới phân phối lại theo key.
+`Order`, `Customer`, `EnrichedOrder`, and the Serdes are application-defined types. In production, derive partition counts from configuration/provisioning verified against actual topics; do not hardcode `6` if environments may vary. Calling `repartition()` adds network/disk I/O and an internal topic, yet makes the re-keying redistribution boundary explicit.
 
-### DSL có thể tự repartition khi cần
+### The DSL Can Auto-Repartition When Needed
 
-Các thao tác như `selectKey()` hoặc `map()` có thể đánh dấu stream là đã đổi key. Kafka Streams DSL có thể tự chèn repartition trước một số thao tác key-based như group/join khi cần. Tuy nhiên, số partition mặc định của repartition có thể không khớp với topic còn lại hoặc yêu cầu cụ thể của ứng dụng. Dùng `repartition(Repartitioned...)` tường minh khi cần kiểm soát tên topic, Serde, partitioner hoặc số partition.
+Operations like `selectKey()` or `map()` flag a stream as key-changed. The Kafka Streams DSL can automatically insert a repartition step before key-based operations like grouping/joining when needed. However, the default repartition partition count might not match the other topic or specific application requirements. Use `repartition(Repartitioned...)` explicitly when you need control over topic name, Serdes, partitioner, or partition count.
 
-`mapValues()` chỉ đổi value và giữ key nên thường không tạo nhu cầu repartition chỉ vì phép biến đổi đó.
+`mapValues()` changes only the value and preserves the key, so it generally does not trigger repartitioning on its own.
 
-## 7. KStream-KStream join và co-partitioning
+## 7. KStream-KStream Joins and Co-partitioning
 
-KStream-KStream join ghép hai luồng theo key trong một time window. Ngoài co-partitioning, record còn phải thỏa điều kiện timestamp/window.
+A KStream-KStream join pairs two streams by key within a time window. Beyond co-partitioning, records must also satisfy timestamp/window conditions.
 
-Ví dụ topic `orders` và `payments` đều có sáu partition và cùng dùng `orderId` làm key:
+Example where `orders` and `payments` both have six partitions and use `orderId` as key:
 
 ```java
 KStream<String, OrderPlaced> orders = builder.stream(
@@ -219,29 +219,29 @@ KStream<String, OrderPayment> orderPayments = orders.join(
                 Serdes.String(), orderPlacedSerde, paymentSerde));
 ```
 
-Trong ví dụ, hai record phải có cùng `orderId`, nằm trong cùng partition và timestamp nằm trong cửa sổ join 5 phút. Grace period 1 phút cho phép xử lý một số record đến muộn theo semantics của Kafka Streams version đang dùng.
+Here, both records must share `orderId`, sit on the same partition, and carry timestamps within the 5-minute join window. A 1-minute grace period accommodates some late-arriving records according to your Kafka Streams version's semantics.
 
-Co-partitioning chỉ bảo đảm record cùng key có thể được xử lý trong cùng task. Nó không bảo đảm record sẽ join nếu timestamp ngoài window, key khác nhau, record bị filter hoặc đã quá grace period.
+Co-partitioning only guarantees that records with matching keys can be processed in the same task. It does not guarantee a match if timestamps fall outside the window, keys differ, records were filtered out, or grace period expired.
 
-### Window là điều kiện thứ hai
+### Windows Are the Second Condition
 
-KStream-KStream join là join theo thời gian. Ví dụ order có timestamp 10:00 và payment có timestamp 10:12; nếu window chỉ 5 phút thì hai record không tạo cặp join dù cùng key và cùng partition.
+KStream-KStream joins are time-bounded. For instance, an order arrives with timestamp 10:00 and a payment arrives with timestamp 10:12; with a 5-minute window, the two records do not join despite sharing the same key and partition.
 
-Thiết kế cần xác định:
+Design must define:
 
-- Timestamp lấy từ Kafka record hay event time trong payload.
-- Khoảng cách thời gian tối đa giữa hai event có thể được xem là cùng nghiệp vụ.
-- Grace period cho late-arriving record.
-- Retention của window state store.
-- Chính sách xử lý record đến sau khi window đóng.
+- Whether timestamps come from Kafka records or event time inside payloads.
+- Maximum time spread between two events representing the same business pairing.
+- Grace period for late-arriving records.
+- Window state store retention.
+- Policy for handling records arriving after the window closes.
 
-Không chọn window quá rộng chỉ để tránh bỏ sót. Window lớn làm tăng state, disk, memory và thời gian giữ dữ liệu.
+Do not pick an overly wide window just to avoid misses. Large windows increase state size, disk, memory, and retention overhead.
 
-## 8. KStream-KTable join: key lookup theo trạng thái hiện tại
+## 8. KStream-KTable Join: Key Lookup Against Current State
 
-KStream-KTable join dùng key của record stream để tra giá trị hiện tại trong KTable. Đây là join không có window như KStream-KStream join.
+A KStream-KTable join uses the stream record's key to look up the current value in the KTable. This is a non-windowed join unlike KStream-KStream joins.
 
-Ví dụ:
+Example:
 
 ```java
 KStream<String, Order> orders = builder.stream(
@@ -258,17 +258,17 @@ KStream<String, EnrichedOrder> enriched = orders.join(
         Joined.with(Serdes.String(), orderSerde, customerSerde));
 ```
 
-Ở đây key của `orders` phải là `customerId` để khớp key của `customers`. Stream và table phải co-partition. Khi một order được xử lý, Kafka Streams tra state hiện tại của customer tương ứng trong task.
+Here `orders` must be keyed by `customerId` to match `customers`. The stream and table must be co-partitioned. When an order is processed, Kafka Streams queries the current state of that customer inside the task.
 
-Điểm cần hiểu: KStream-KTable join không tự động truy vấn lịch sử table tại đúng event time của order. Nó dùng trạng thái KTable mà task đang có tại thời điểm xử lý record. Nếu customer được cập nhật gần cùng lúc với order, kết quả có thể phụ thuộc thứ tự xử lý các input record trong task; không có một thứ tự toàn cục giữa hai topic.
+Important note: a KStream-KTable join does not automatically query table history at the order's exact event time. It uses whatever KTable state the task holds when processing the stream record. If a customer updates around the same time as an order, results can depend on input processing order inside the task; there is no global ordering across two topics.
 
-Nếu nghiệp vụ cần “thông tin customer tại thời điểm đơn hàng được tạo”, cần mô hình dữ liệu có version/time history hoặc một temporal lookup có chủ đích. KTable thông thường biểu diễn trạng thái mới nhất theo key.
+If business logic needs "customer details as of when the order was created", design a versioned/time-history data model or an explicit temporal lookup. Standard KTables represent the latest state per key.
 
-## 9. KTable-KTable join
+## 9. KTable-KTable Join
 
-KTable-KTable join kết hợp hai bảng changelog theo cùng key. Mỗi phía phải co-partition với phía còn lại để state của cùng key được xử lý trong cùng task.
+A KTable-KTable join combines two changelog tables by matching key. Both sides must be co-partitioned so state for identical keys is handled within the same task.
 
-Ví dụ:
+Example:
 
 ```java
 KTable<String, Customer> customers = builder.table(
@@ -289,15 +289,15 @@ profiles.toStream().to(
         Produced.with(Serdes.String(), profileSerde));
 ```
 
-`customers` và `customer-tiers` cần cùng partition count và cùng key mapping theo `customerId`. Khi một phía cập nhật, KTable join có thể phát update cho kết quả tương ứng. Nếu một phía xóa key bằng tombstone, kết quả join được cập nhật theo semantics của table join.
+`customers` and `customer-tiers` need the same partition count and key mapping on `customerId`. When either side updates, the KTable join can emit an update for the joined result. If one side deletes a key via tombstone, the join output updates according to table join semantics.
 
-KTable là changelog table: record có key và value null biểu thị tombstone/xóa key. Consumer downstream cần hiểu semantics delete/tombstone; không coi null value là một object nghiệp vụ bình thường.
+KTable is a changelog table: records with a key and null value represent tombstones/deletions. Downstream consumers must understand delete/tombstone semantics and not treat null values as normal business objects.
 
-## 10. GlobalKTable: trường hợp không cần co-partitioning
+## 10. GlobalKTable: When Co-partitioning Is Not Required
 
-`GlobalKTable` là bảng được Kafka Streams sao chép toàn bộ tới mỗi stream application instance. Vì mỗi instance có toàn bộ dữ liệu table cục bộ, KStream-GlobalKTable join không yêu cầu stream topic và global table topic phải co-partition theo cùng key.
+`GlobalKTable` is a table fully replicated by Kafka Streams to every stream application instance. Because every instance holds the entire table locally, KStream-GlobalKTable joins do not require the stream topic and global table topic to co-partition by the same key.
 
-Ví dụ stream có key `orderId`, nhưng cần tra customer theo `customerId` trong value:
+Example where the stream is keyed by `orderId` yet needs to look up customers by `customerId` inside the value:
 
 ```java
 KStream<String, Order> orders = builder.stream(
@@ -314,21 +314,21 @@ KStream<String, EnrichedOrder> enriched = orders.join(
         (order, customer) -> EnrichedOrder.from(order, customer));
 ```
 
-Key mapper `(orderId, order) -> order.customerId()` chọn key để tra global table. Stream không cần đổi key hoặc repartition chỉ để tra customer.
+The key mapper `(orderId, order) -> order.customerId()` picks the lookup key for the global table. The stream does not need to re-key or repartition just to query customers.
 
-Đánh đổi của GlobalKTable:
+Trade-offs of GlobalKTable:
 
-- Mỗi application instance phải đọc và lưu toàn bộ global table.
-- Tốn network, disk và memory tăng theo kích thước bảng và số instance.
-- Thời gian restore/rebalance global state có thể dài.
-- Không có co-partition requirement, nhưng dữ liệu global table vẫn cần cập nhật và có thể trễ so với nguồn.
-- Phù hợp hơn với bảng tham chiếu tương đối nhỏ, ít thay đổi và cần lookup theo một key khác với stream key.
+- Every application instance must read and store the entire global table.
+- Network, disk, and memory costs scale with table size and instance count.
+- Global state restore/rebalance times can be long.
+- No co-partitioning requirement, yet global table data still needs updates and can lag behind its source.
+- Better suited to relatively small, slowly changing reference tables needing lookups by a key different from the stream key.
 
-Không dùng GlobalKTable cho một bảng hàng trăm triệu dòng nếu mỗi instance không đủ tài nguyên. Khi bảng lớn, cân nhắc KTable co-partitioned, materialized lookup service hoặc mô hình data product phù hợp.
+Do not use GlobalKTable for a table with hundreds of millions of rows if each instance lacks resources. For large tables, consider a co-partitioned KTable, a materialized lookup service, or a suitable data product architecture.
 
-## 11. Repartition khi đổi key
+## 11. Repartitioning When Changing Keys
 
-Đổi key là thao tác phổ biến trước join. Ví dụ `orders` có key `orderId` nhưng muốn join `payments` theo `customerId`.
+Changing keys is common prior to joining. For example, `orders` is keyed by `orderId` yet needs to join `payments` by `customerId`.
 
 ```java
 KStream<String, Order> ordersByCustomer = orders
@@ -339,68 +339,68 @@ KStream<String, Order> ordersByCustomer = orders
                 .withNumberOfPartitions(6));
 ```
 
-`repartition()` tạo một ranh giới ghi/đọc nội bộ:
+`repartition()` introduces an internal write/read boundary:
 
-1. Processor tạo record với key mới.
-2. Sink nội bộ serialize và ghi record vào repartition topic.
-3. Kafka phân phối record theo key mới và partitioner.
-4. Source nội bộ đọc repartition topic.
-5. Các processor tiếp theo xử lý record đã được phân vùng theo key mới.
+1. A processor produces records with the new key.
+2. An internal sink serializes and writes records to the repartition topic.
+3. Kafka routes records by the new key and partitioner.
+4. An internal source reads the repartition topic.
+5. Subsequent processors process records partitioned by the new key.
 
-Repartition có chi phí:
+Repartitioning has costs:
 
-- Thêm Kafka produce/fetch và network traffic.
-- Thêm disk I/O và internal topic storage.
-- Tăng latency.
-- Cần Serde tương thích cho key/value.
-- Cần đủ partition và replication cho internal topic.
+- Extra Kafka produce/fetch and network traffic.
+- Extra disk I/O and internal topic storage.
+- Higher latency.
+- Compatible key/value Serdes required.
+- Sufficient partitions and replication needed for internal topics.
 
-Không repartition lặp lại cùng một key nếu topology đã co-partition và không có thay đổi key. Đọc `Topology.describe()` để tìm node `repartition` và internal topic được tạo.
+Do not repartition repeatedly on the same key if the topology is already co-partitioned and keys have not changed. Read `Topology.describe()` to spot `repartition` nodes and generated internal topics.
 
-## 12. Co-partitioning và thay đổi số partition sau khi có dữ liệu
+## 12. Co-partitioning and Changing Partition Counts After Data Exists
 
-Thêm partition vào topic không chỉ là thay đổi capacity. Với partitioner dựa trên key, tăng partition count có thể thay đổi phép ánh xạ key sang partition cho những record mới. Các record cũ vẫn nằm ở partition cũ; Kafka không tự di chuyển chúng sang partition mới.
+Adding partitions to a topic is not just a capacity adjustment. With key-based partitioners, raising partition counts alters key-to-partition mapping for new records. Existing records stay on old partitions; Kafka does not migrate them automatically.
 
-Ví dụ `orders` và `payments` ban đầu đều có sáu partition. Sau đó chỉ tăng `orders` lên chín partition:
+For instance, `orders` and `payments` initially have six partitions each. Later, only `orders` increases to nine partitions:
 
-- Metadata hai topic không còn cùng số partition.
-- Kafka Streams join có thể không khởi động hoặc báo lỗi co-partition.
-- Nếu tăng `payments` lên chín sau đó, các record lịch sử đã được ghi khi topic có sáu partition vẫn nằm ở partition cũ theo mapping cũ.
-- Cùng một key có thể có record cũ và mới nằm ở partition khác nhau giữa hai topic.
+- Metadata for the two topics no longer matches in partition count.
+- Kafka Streams joins may refuse to start or raise co-partitioning errors.
+- Even if `payments` increases to nine afterward, historical records written when topics had six partitions remain on their old partitions under the old mapping.
+- The same key may have old and new records sitting on different partitions across the two topics.
 
-Vì vậy, không nên coi việc tăng số partition của cả hai topic sau này là tự động khôi phục hoàn toàn co-partitioning cho dữ liệu lịch sử.
+Therefore, do not assume expanding both topics later automatically restores full co-partitioning for historical data.
 
-### Kế hoạch migration partition count
+### Partition Count Migration Plan
 
-Nếu cần thay đổi partition count:
+If partition counts must change:
 
-1. Tạo bộ topic mới với cùng partition count mục tiêu.
-2. Re-read/replay hoặc copy dữ liệu lịch sử sang topic mới bằng partitioner/key contract thống nhất.
-3. Chạy dual-write hoặc cutover có kiểm soát để không bỏ sót thay đổi mới.
-4. Đối soát key và partition mapping trên dữ liệu mới.
-5. Chuyển topology sang các topic mới.
-6. Theo dõi join result, lag và duplicate trong giai đoạn chuyển đổi.
-7. Ngừng topic cũ sau khi hết thời gian rollback và replay cần thiết.
+1. Create a new set of topics with the matching target partition count.
+2. Re-read/replay or copy historical data to the new topics using consistent partitioner/key contracts.
+3. Run controlled dual-write or cutover so no new changes are missed.
+4. Reconcile keys and partition mappings on the new data.
+5. Switch the topology over to the new topics.
+6. Monitor join results, lag, and duplicates during transition.
+7. Decommission old topics once rollback and replay windows expire.
 
-Đây là migration dữ liệu, không chỉ là thay đổi cấu hình topic. Cần xác định retention, source of truth, idempotency và cách xử lý record phát sinh trong lúc backfill.
+This is a data migration, not just a topic config tweak. Account for retention, source of truth, idempotency, and records arriving during backfill.
 
-## 13. Kafka Streams có thể tự kiểm tra điều gì?
+## 13. What Can Kafka Streams Verify Automatically?
 
-Kafka Streams có metadata để xác định partition count của các source topic và có thể kiểm tra điều kiện co-partition khi build/start topology hoặc khi metadata thay đổi. Một số cấu hình không hợp lệ sẽ tạo lỗi rõ ràng trước khi join hoạt động.
+Kafka Streams inspects metadata to check source topic partition counts and can validate co-partitioning when building/starting topologies or when metadata updates. Some invalid configurations fail fast with clear errors before joins run.
 
-Tuy nhiên, runtime không thể biết chắc mọi producer có:
+However, the runtime cannot verify whether all producers:
 
-- Dùng cùng key logic hay không.
-- Serialize key thành cùng bytes hay không.
-- Dùng cùng custom partitioner hay không.
-- Không ghi partition thủ công lệch mapping hay không.
-- Chuẩn hóa ID theo cùng quy tắc hay không.
+- Use the same logical key.
+- Serialize keys to identical bytes.
+- Use the same custom partitioner.
+- Avoid manually writing skewed partitions.
+- Normalize IDs identically.
 
-Vì vậy, kiểm tra partition count trong Kafka Streams chỉ là một phần xác minh. Data contract cần quy định key, Serde, partitioner và topic partition count; producer integration test cần kiểm tra cùng key được gửi tới cùng partition trên các topic.
+Thus, partition count validation in Kafka Streams is only partial verification. Data contracts must specify keys, Serdes, partitioners, and topic partition counts; producer integration tests must prove identical keys hit identical partitions across topics.
 
-## 14. Kiểm tra partition mapping bằng Producer metadata
+## 14. Verifying Partition Mapping via Producer Metadata
 
-Có thể viết integration test gửi cùng key vào hai topic bằng đúng cấu hình producer production rồi so sánh partition trong `RecordMetadata`:
+You can write an integration test sending the same key to two topics using production producer configs and comparing partitions in `RecordMetadata`:
 
 ```java
 RecordMetadata orderMetadata = producer.send(
@@ -414,86 +414,86 @@ RecordMetadata paymentMetadata = producer.send(
 assertEquals(orderMetadata.partition(), paymentMetadata.partition());
 ```
 
-Lặp lại với nhiều key đại diện và xác minh hai topic có cùng partition count. Test phải dùng đúng key serializer, partitioner và cấu hình producer sẽ chạy production; test với `StringSerializer` không chứng minh producer thật dùng Protobuf key hoặc custom partitioner sẽ có cùng mapping.
+Repeat across representative keys and verify both topics share the same partition count. Tests must use the exact key serializers, partitioners, and producer configs used in production; testing with `StringSerializer` does not prove real producers using Protobuf keys or custom partitioners map identically.
 
-Có thể kiểm tra metadata topic bằng `AdminClient.describeTopics()` và xác nhận số partition trước khi chạy Kafka Streams application. Nếu provisioning được quản lý bằng IaC, nên kiểm tra partition count ngay trong pipeline triển khai.
+Inspect topic metadata with `AdminClient.describeTopics()` and confirm partition counts before launching the Kafka Streams application. If provisioning is managed via IaC, validate partition counts directly inside deployment pipelines.
 
-## 15. Kiểm thử join bằng TopologyTestDriver và broker thật
+## 15. Testing Joins with TopologyTestDriver and Real Brokers
 
-`TopologyTestDriver` hữu ích để kiểm tra logic join với input record có key/timestamp xác định. Ví dụ test:
+`TopologyTestDriver` is helpful for testing join logic with input records having fixed keys/timestamps. Example tests:
 
-- Gửi order và payment cùng key, timestamp nằm trong window; kỳ vọng có output.
-- Gửi hai record khác key; kỳ vọng không join.
-- Gửi cùng key nhưng timestamp ngoài window; kỳ vọng không join.
-- Kiểm tra record đến muộn trong grace period.
-- Kiểm tra null key và tombstone theo semantics mong đợi.
-- Kiểm tra rekey/repartition logic nếu topology có bước này.
+- Send an order and payment with matching key and timestamps inside the window; expect joined output.
+- Send two records with different keys; expect no join.
+- Send matching keys with timestamps outside the window; expect no join.
+- Test late-arriving records within the grace period.
+- Test null keys and tombstones per expected semantics.
+- Test re-key/repartition logic if present in the topology.
 
-Tuy nhiên, `TopologyTestDriver` không mô phỏng đầy đủ broker metadata, partition assignment, custom producer partitioner hoặc lỗi co-partition giữa các topic thật. Cần integration test với Kafka broker/container để xác minh:
+However, `TopologyTestDriver` does not fully simulate broker metadata, partition assignment, custom producer partitioners, or co-partitioning failures across real topics. Integration tests against real Kafka brokers/containers are needed to verify:
 
-1. Topic có partition count đúng.
-2. Producer gửi cùng key vào cùng partition ở mọi input topic.
-3. Kafka Streams khởi động topology với metadata thực.
-4. Repartition topic được tạo và có số partition mong muốn.
-5. Join output đúng khi dữ liệu đến từ nhiều partition.
-6. Behavior sau khi topic partition count hoặc producer config thay đổi.
+1. Topics have the right partition counts.
+2. Producers route identical keys to identical partitions across all input topics.
+3. Kafka Streams starts the topology against real metadata.
+4. Repartition topics are created with the intended partition count.
+5. Join output is accurate when records span multiple partitions.
+6. Behavior after topic partition counts or producer configs change.
 
-## 16. Các nguyên nhân làm join không có kết quả
+## 16. Common Causes of Missing Join Results
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra/xử lý |
+| Symptom | Possible Cause | Check / Resolution |
 |---|---|---|
-| Hai topic có cùng số partition nhưng join thiếu | Key mapping hoặc key bytes khác nhau | So sánh key thực, Serde, partitioner và partition metadata |
-| Topology báo không co-partition | Input topic có partition count khác nhau | Kiểm tra `describeTopics`, tạo/repartition topic theo cùng count |
-| Join không khớp dù key giống trong log | Một phía ghi key vào partition khác hoặc dùng key serializer khác | Gửi test record cùng key và so sánh `RecordMetadata.partition()` |
-| Join theo sai entity | Một topic dùng `orderId`, topic khác dùng `paymentId` | Đổi key theo join key và repartition hoặc đổi contract producer |
-| Sau `selectKey()` join không ra kết quả | Chưa repartition hoặc repartition không đúng số partition | Kiểm tra topology, dùng `.repartition(Repartitioned...)` tường minh |
-| KStream-KStream cùng key nhưng không join | Timestamp ngoài window hoặc record đến sau grace | Kiểm tra TimestampExtractor, window, grace và late-record metrics |
-| KStream-KTable lấy giá trị cũ | KTable state chưa nhận update tại thời điểm stream record xử lý | Xem processing order; nếu cần as-of event time, dùng mô hình/versioned lookup phù hợp |
-| Null key không join | Record không có key có thể bị bỏ qua trong join | Bảo đảm key hợp lệ trước source/join |
-| Tăng partition làm join sai sau migration | Record cũ và mới dùng mapping khác nhau | Rebuild/migrate dữ liệu sang topic mới có partitioning thống nhất |
-| GlobalKTable làm worker tốn memory | Mỗi instance giữ toàn bộ table | Giảm kích thước lookup table hoặc dùng KTable co-partitioned |
+| Both topics have same partition count yet join misses matches | Key mapping or key bytes differ | Compare actual keys, Serdes, partitioners, and partition metadata |
+| Topology reports un-co-partitioned error | Input topics have differing partition counts | Check `describeTopics`, create/repartition topics to matching counts |
+| Join fails to match despite identical keys in logs | One side wrote to a different partition or used another key serializer | Send test records with same key and compare `RecordMetadata.partition()` |
+| Joined on wrong entity | One topic uses `orderId`, another uses `paymentId` | Re-key to join key and repartition, or fix producer contract |
+| Join yields no results after `selectKey()` | Missing repartition or wrong repartition partition count | Inspect topology, use explicit `.repartition(Repartitioned...)` |
+| KStream-KStream has matching keys yet no join | Timestamps outside window or record arrived past grace period | Check TimestampExtractor, window, grace, and late-record metrics |
+| KStream-KTable gets stale value | KTable state had not received update when stream record processed | Check processing order; if as-of event time is needed, use versioned/temporal lookup |
+| Null keys do not join | Keyless records may be skipped in joins | Ensure valid keys before source/join |
+| Partition increase broke joins post-migration | Old and new records use differing partition mappings | Rebuild/migrate data to new topics with unified partitioning |
+| GlobalKTable exhausts worker memory | Every instance holds the entire table | Shrink lookup table or switch to co-partitioned KTable |
 
-## 17. Checklist thiết kế co-partitioned topics
+## 17. Checklist for Designing Co-partitioned Topics
 
-**Data contract và key:**
+**Data contracts and keys:**
 
-- Xác định join key là entity nào: `orderId`, `customerId`, `accountId` hay key khác.
-- Cùng một entity phải tạo cùng key logic trên mọi topic tham gia join.
-- Chuẩn hóa key nhất quán về case, whitespace, Unicode và format.
-- Dùng cùng kiểu key và serialization/Serde tương thích.
-- Không dùng null key cho record cần join.
-- Tránh producer tự chỉ định partition không theo partitioner chung.
+- Identify which entity is the join key: `orderId`, `customerId`, `accountId`, or another key.
+- Ensure the same entity yields identical logical keys across all joined topics.
+- Standardize key normalization for case, whitespace, Unicode, and format.
+- Use identical key types and compatible serialization/Serdes.
+- Avoid null keys for records requiring joins.
+- Prevent producers from manually picking partitions outside the shared partitioner.
 
-**Topic và partition:**
+**Topics and partitions:**
 
-- Tạo input topic với cùng partition count ngay từ đầu.
-- Kiểm tra metadata partition count trước khi khởi chạy Streams app.
-- Chọn partition count theo throughput, parallelism và khả năng tăng trưởng.
-- Không tăng partition một phía độc lập.
-- Nếu cần đổi partition count sau khi có dữ liệu, lập kế hoạch tạo topic mới và backfill/repartition.
+- Create input topics with identical partition counts from the start.
+- Verify partition count metadata before starting the Streams app.
+- Size partition counts for throughput, parallelism, and growth.
+- Never expand partitions on one side independently.
+- If partition counts must change after data exists, plan new topic creation and backfill/repartition.
 
 **Topology:**
 
-- Dùng `selectKey()`/`map()` khi cần đổi join key.
-- Repartition sau khi đổi key và trước join/group khi cần.
-- Cấu hình rõ `Repartitioned` key/value Serde và số partition.
-- Phân biệt KStream-KStream windowed join, KStream-KTable current-state join và KTable-KTable table join.
-- Chọn `GlobalKTable` chỉ khi bảng đủ nhỏ và chấp nhận replicate toàn bộ tới mỗi instance.
-- Kiểm tra `Topology.describe()` để tìm repartition node/topic.
+- Use `selectKey()`/`map()` when switching join keys.
+- Repartition after changing keys and before joining/grouping when required.
+- Explicitly configure `Repartitioned` key/value Serdes and partition counts.
+- Distinguish KStream-KStream windowed joins, KStream-KTable current-state joins, and KTable-KTable table joins.
+- Pick `GlobalKTable` only when the table is small enough to tolerate full replication per instance.
+- Inspect `Topology.describe()` to confirm repartition nodes/topics.
 
-**Semantics và kiểm thử:**
+**Semantics and testing:**
 
-- Xác định event timestamp, join window và grace cho KStream-KStream.
-- Hiểu KStream-KTable dùng trạng thái table hiện tại khi xử lý stream record.
-- Kiểm tra tombstone/delete và null key/value.
-- Test partition mapping bằng producer metadata.
-- Test topology bằng `TopologyTestDriver` và integration test với broker thật.
-- Đối soát join output với dữ liệu nguồn bằng key đại diện.
+- Define event timestamps, join windows, and grace periods for KStream-KStream.
+- Understand that KStream-KTable uses current table state when processing stream records.
+- Test tombstones/deletes and null keys/values.
+- Verify partition mapping via producer metadata.
+- Test topologies with `TopologyTestDriver` and integration tests against real brokers.
+- Reconcile join outputs against source records using representative keys.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Co-partitioning bảo đảm record cùng key logic được đặt ở cùng partition trên các topic tham gia join. Với join partitioned thông thường, input topic phải có cùng partition count, cùng key serialization và quy tắc partitioning tương thích. Cùng partition count chưa đủ nếu một topic dùng key khác ý nghĩa hoặc producer dùng partitioner/Serde khác.
+Co-partitioning guarantees that records sharing a logical key land on the same partition across joined topics. For standard partitioned joins, input topics must have identical partition counts, identical key serialization, and compatible partitioning rules. Equal partition counts are insufficient if one topic uses a differently semantic key or producers use differing partitioners/Serdes.
 
-KStream-KStream join cần co-partitioning và còn phụ thuộc time window/grace. KStream-KTable join tra trạng thái table hiện tại theo key; KTable-KTable join cập nhật kết quả khi một trong hai table đổi. GlobalKTable là ngoại lệ vì mỗi instance giữ bản sao đầy đủ và có thể lookup bằng key mapper, đổi lại chi phí memory/network/restore tăng.
+KStream-KStream joins require co-partitioning and also depend on time windows/grace periods. KStream-KTable joins look up current table state by key; KTable-KTable joins update output when either table changes. GlobalKTable is an exception because each instance holds a complete copy and can look up keys via a key mapper, at the cost of higher memory/network/restore overhead.
 
-Khi đổi key, dùng repartition để phân phối lại dữ liệu trước join và kiểm tra số partition của repartition topic. Không tăng partition của topic đang có dữ liệu rồi giả định lịch sử tự được sắp xếp lại. Hãy quy định key/Serde/partitioner trong data contract, xác minh partition mapping bằng broker metadata và kiểm thử join với cả dữ liệu đúng window lẫn dữ liệu sai điều kiện.
+When changing keys, repartition to redistribute records before joining and check the repartition topic's partition count. Do not expand partitions on populated topics assuming historical records will rearrange themselves. Define keys/Serdes/partitioners in data contracts, verify partition mapping with broker metadata, and test joins with both in-window and boundary/failure cases.

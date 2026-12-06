@@ -1,14 +1,14 @@
-# Phân biệt tối ưu định dạng và tối ưu quá trình truyền dữ liệu
+# Distinguishing Format Optimization from Data Transfer Optimization
 
-Khi một ứng dụng dùng Jackson để gửi dữ liệu qua HTTP, message broker hoặc file stream, hiệu năng phụ thuộc vào nhiều bước nối tiếp nhau: tạo object, serialize, đóng gói message, nén, truyền qua mạng, giải nén và deserialize. Hai hướng tối ưu thường bị gộp làm một là **tối ưu định dạng dữ liệu** và **tối ưu quá trình truyền dữ liệu**.
+When an application uses Jackson to send data over HTTP, message brokers, or file streams, performance depends on several sequential stages: object creation, serialization, message framing, compression, network transfer, decompression, and deserialization. Two optimization tracks frequently conflated are **data format optimization** and **data transfer optimization**.
 
-Tối ưu định dạng tập trung vào representation và codec: JSON, CBOR, Smile hoặc một định dạng schema-based có thể tạo ra payload lớn nhỏ khác nhau và có chi phí encode/decode khác nhau. Tối ưu truyền dữ liệu tập trung vào cách payload đi qua hệ thống: compression, connection reuse, protocol, batching, streaming, buffering, backpressure và framing.
+Format optimization focuses on representation and codecs: JSON, CBOR, Smile, or a schema-based format can produce payloads of different sizes and carry different encode/decode costs. Transfer optimization focuses on how payloads travel through the system: compression, connection reuse, protocols, batching, streaming, buffering, backpressure, and framing.
 
-Hai hướng này có thể bổ trợ nhau nhưng không thay thế nhau. Đổi JSON sang CBOR có thể giảm số byte nhưng không tự tạo connection pooling hoặc giảm số round trip. Bật gzip có thể giảm byte truyền nhưng không làm object model nhỏ hơn hoặc loại bỏ chi phí serialize. Muốn chọn đúng giải pháp, cần đo riêng chi phí codec, kích thước payload, thời gian mạng và tổng latency end-to-end.
+These two tracks complement each other but are not interchangeable. Switching JSON to CBOR can shrink byte count yet will not create connection pooling or reduce round trips. Turning on gzip can reduce transmitted bytes yet does not shrink the object model or eliminate serialization cost. Choosing the right solution requires measuring codec cost, payload size, network time, and total end-to-end latency separately.
 
-## 1. Nhìn toàn bộ đường đi của dữ liệu
+## 1. Viewing the Entire Data Path
 
-Một request/response thường đi qua các bước sau:
+A request/response typically passes through these steps:
 
 ```text
 Java object
@@ -38,57 +38,57 @@ Jackson parser/deserializer
 Java object at consumer
 ```
 
-Mỗi bước có thể trở thành nút thắt khác nhau:
+Each step can become a different bottleneck:
 
-- Serializer tốn CPU hoặc tạo nhiều object tạm.
-- Payload lớn khiến network transfer chậm.
-- Compression giảm byte nhưng tiêu tốn CPU.
-- Kết nối mới cho từng request làm tăng handshake và latency.
-- Quá nhiều request nhỏ tạo nhiều round trip và header overhead.
-- Receiver đọc toàn bộ body vào một byte array lớn, gây áp lực bộ nhớ.
-- Consumer xử lý chậm nhưng producer không có backpressure, làm queue phình ra.
+- Serializer consumes excessive CPU or allocates many temporary objects.
+- Large payloads slow down network transfer.
+- Compression reduces bytes while consuming CPU.
+- New connections per request increase handshakes and latency.
+- Too many tiny requests create excessive round trips and header overhead.
+- Receiver reads the entire body into a huge byte array, causing memory pressure.
+- Consumer processes slowly while producer lacks backpressure, swelling queues.
 
-Nếu chỉ đo tổng thời gian request, rất khó biết bước nào cần tối ưu. Trước tiên hãy tách các thành phần và đo chúng bằng cùng một bộ dữ liệu đại diện.
+Measuring only total request time makes it very difficult to know which step needs optimization. Separate the components first and measure them using the same representative dataset.
 
-## 2. Tối ưu định dạng dữ liệu là gì?
+## 2. What Is Data Format Optimization?
 
-Tối ưu định dạng là chọn cách biểu diễn dữ liệu và cách codec chuyển đổi giữa object với byte stream. Với Jackson, những lựa chọn phổ biến gồm:
+Format optimization means choosing the data representation and how the codec converts between objects and byte streams. With Jackson, common choices include:
 
-| Format | Đặc điểm | Tác động thường cần đo |
+| Format | Characteristics | Typical Impacts to Measure |
 |---|---|---|
-| JSON text | Dễ đọc, công cụ hỗ trợ rộng, thuận tiện debug | Kích thước text, parse/serialize CPU, chi phí số và string |
-| CBOR | Binary representation theo data model CBOR, hỗ trợ nhiều kiểu dữ liệu | Kích thước binary, encode/decode CPU, interoperability |
-| Smile | Binary JSON format trong hệ sinh thái Jackson | Kích thước, tốc độ codec, khả năng hỗ trợ của consumer/tool |
-| Avro/Protobuf | Schema/IDL và runtime riêng, thường có generated type hoặc schema resolution | Schema management, encoding cost, compatibility và tooling |
+| JSON text | Human-readable, broad tooling support, easy debugging | Text size, parse/serialize CPU, numeric and string costs |
+| CBOR | Binary representation per the CBOR data model, supports rich types | Binary size, encode/decode CPU, interoperability |
+| Smile | Binary JSON format within the Jackson ecosystem | Size, codec speed, consumer/tool support |
+| Avro/Protobuf | Separate schema/IDL and runtime, often with generated types or schema resolution | Schema management, encoding cost, compatibility, and tooling |
 
-Đổi format có thể làm thay đổi:
+Changing formats can affect:
 
-- Số byte của payload trước compression.
-- CPU dùng để encode và decode.
-- Allocation và garbage collection.
-- Khả năng biểu diễn byte string, decimal, timestamp, enum và map key.
-- Khả năng debug và hỗ trợ của client/tool bên ngoài.
-- Cách schema được version hóa và tương thích giữa producer/consumer.
+- Payload byte count before compression.
+- CPU used to encode and decode.
+- Allocation and garbage collection.
+- Representation of byte strings, decimals, timestamps, enums, and map keys.
+- Debuggability and external client/tool support.
+- How schemas are versioned and kept compatible between producers and consumers.
 
-Không có format nhanh nhất trong mọi trường hợp. Kết quả phụ thuộc shape của dữ liệu, độ dài field name, tỷ lệ string/số/binary, mức lặp lại của key, cấu hình mapper, thư viện consumer và phần cứng.
+No single format is fastest in all cases. Outcomes depend on data shape, field name lengths, string/number/binary ratios, key repetition, mapper settings, consumer libraries, and hardware.
 
-### 2.1. JSON không nhất thiết chậm hơn binary trong mọi workload
+### 2.1. JSON Is Not Necessarily Slower Than Binary Across Every Workload
 
-JSON có thể tạo payload lớn hơn CBOR/Smile khi dữ liệu có nhiều tên field lặp lại hoặc số biểu diễn bằng text. Nhưng JSON parser được tối ưu tốt, các proxy và tool đều hiểu JSON, và compression có thể loại bỏ nhiều redundancy trong payload.
+JSON can generate larger payloads than CBOR/Smile when data has many repeated field names or text-encoded numbers. However, JSON parsers are heavily optimized, proxies and tools natively understand JSON, and compression can strip much of the payload redundancy.
 
-Một JSON body gzip có thể nhỏ hơn CBOR không nén. Trong trường hợp đó, so sánh “JSON với CBOR” mà bỏ qua compression là không phản ánh đường truyền production.
+A gzipped JSON body can be smaller than uncompressed CBOR. In that scenario, comparing "JSON vs. CBOR" without accounting for compression misrepresents the production wire path.
 
-### 2.2. Binary không tự động nhanh hơn
+### 2.2. Binary Is Not Automatically Faster
 
-Binary format có thể giảm số byte nhưng tốn CPU hơn khi encode/decode, hoặc yêu cầu consumer chuyển đổi kiểu phức tạp. Nếu hệ thống bị giới hạn CPU và mạng đang rất nhanh, giảm payload có thể không cải thiện latency.
+A binary format can shrink byte counts while taking more CPU to encode/decode, or requiring consumers to perform complex type conversions. If a system is CPU-bound on a very fast network, shrinking payload size might not improve latency.
 
-Ngược lại, nếu ứng dụng gửi lượng lớn dữ liệu qua mạng chậm hoặc trả phí theo byte, giảm payload có thể đáng giá dù codec tốn thêm một ít CPU.
+Conversely, if an application ships huge volumes over a slow network or pays per byte transferred, shrinking payloads can pay off even if the codec uses slightly more CPU.
 
-### 2.3. Format là contract, không chỉ là một flag hiệu năng
+### 2.3. Format Is a Contract, Not Just a Performance Flag
 
-Thay đổi JSON thành CBOR/Smile ảnh hưởng cả producer và consumer. Cần thống nhất content type/format identifier, schema, version, null, enum, timestamp, decimal và framing. Không thể chỉ đổi `ObjectMapper` ở một phía rồi kỳ vọng mọi client tiếp tục đọc được payload.
+Switching JSON to CBOR/Smile affects both producer and consumer. Both sides must align on content types/format identifiers, schemas, versions, nulls, enums, timestamps, decimals, and framing. You cannot simply swap `ObjectMapper` on one side and expect all clients to keep reading payloads.
 
-## 3. Tạo mapper cho các format Jackson
+## 3. Creating Mappers for Jackson Formats
 
 JSON:
 
@@ -110,9 +110,9 @@ SmileFactory smileFactory = new SmileFactory();
 ObjectMapper smileMapper = new ObjectMapper(smileFactory);
 ```
 
-Các module `jackson-dataformat-cbor` và `jackson-dataformat-smile` cần cùng dòng version tương thích với `jackson-core` và `jackson-databind`. Nếu dự án dùng Jackson BOM, để BOM quản lý version.
+The `jackson-dataformat-cbor` and `jackson-dataformat-smile` modules must align with the compatible release train of `jackson-core` and `jackson-databind`. If the project uses the Jackson BOM, let the BOM manage versions.
 
-Serialize thành byte array:
+Serialize to byte arrays:
 
 ```java
 byte[] jsonBytes = jsonMapper.writeValueAsBytes(event);
@@ -120,34 +120,34 @@ byte[] cborBytes = cborMapper.writeValueAsBytes(event);
 byte[] smileBytes = smileMapper.writeValueAsBytes(event);
 ```
 
-Các byte array này có thể được dùng để so sánh payload trước compression. Khi đo, hãy dùng cùng object, cùng semantics và cùng phiên bản thư viện tương thích.
+These byte arrays can be used to compare pre-compression payload sizes. When measuring, use identical objects, identical semantics, and compatible library versions.
 
-### 3.1. Không so sánh các mapper với cấu hình khác nhau
+### 3.1. Do Not Compare Mappers with Different Configurations
 
-Nếu JSON mapper có Java Time module, custom serializer và naming strategy nhưng CBOR mapper không có, kết quả có thể khác cả về semantics lẫn chi phí. Trước khi benchmark, hãy bảo đảm các mapper biểu diễn cùng dữ liệu theo cùng contract.
+If the JSON mapper has `JavaTimeModule`, custom serializers, and a naming strategy while the CBOR mapper lacks them, results will differ in both semantics and cost. Before benchmarking, ensure mappers represent the same data under the same contract.
 
-Các yếu tố cần cố định:
+Factors to hold constant:
 
-- Module và custom serializer/deserializer.
-- Property naming strategy và annotation.
-- Null/inclusion policy.
-- Enum representation.
-- Timestamp format và timezone.
-- Polymorphic type configuration.
-- Parser constraints và các feature liên quan.
+- Modules and custom serializers/deserializers.
+- Property naming strategies and annotations.
+- Null/inclusion policies.
+- Enum representations.
+- Timestamp formats and timezones.
+- Polymorphic type configurations.
+- Parser constraints and related features.
 
-Nếu một format không hỗ trợ một kiểu theo cùng cách, hãy định nghĩa conversion rõ ràng trước khi so sánh.
+If a format does not support a type identically, define an explicit conversion prior to comparison.
 
-## 4. Đo kích thước payload trước khi tối ưu
+## 4. Measure Payload Size Before Optimizing
 
-Kích thước payload là một phép đo đơn giản nhưng cần phân biệt các lớp:
+Measuring payload size is straightforward, yet layers must be distinguished:
 
-- **Serialized size:** số byte sau khi Jackson encode, trước compression.
-- **Compressed size:** số byte sau gzip/zstd hoặc thuật toán compression khác.
-- **Application body size:** số byte body mà HTTP/broker gửi.
-- **Wire bytes:** byte thực tế đi qua network, có thể gồm protocol headers, TLS records, framing và retransmission.
+- **Serialized size:** byte count after Jackson encoding, before compression.
+- **Compressed size:** byte count after gzip/zstd or another compression algorithm.
+- **Application body size:** body bytes transmitted by HTTP/broker.
+- **Wire bytes:** actual bytes traversing the network, which may include protocol headers, TLS records, framing, and retransmissions.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] json = jsonMapper.writeValueAsBytes(event);
@@ -159,43 +159,43 @@ System.out.printf("CBOR:  %d bytes%n", cbor.length);
 System.out.printf("Smile: %d bytes%n", smile.length);
 ```
 
-Đoạn code trên chỉ so sánh kích thước serialization. Nó không đo compression, HTTP headers, TLS hoặc thời gian truyền.
+This snippet compares serialization sizes only. It measures neither compression, HTTP headers, TLS, nor transfer time.
 
-### 4.1. Tính tỷ lệ giảm kích thước
+### 4.1. Calculating Size Reduction Percentage
 
-Nếu payload ban đầu có kích thước (S_0), payload mới có kích thước (S_1), phần trăm giảm là:
+If the original payload has size $S_0$ and the new payload has size $S_1$, the percentage reduction is:
 
 \[
 \text{Reduction}(\%) = \frac{S_0-S_1}{S_0}\times 100
 \]
 
-Ví dụ JSON 100 KB và CBOR 72 KB:
+For example, 100 KB JSON and 72 KB CBOR:
 
 \[
 \frac{100-72}{100}\times100=28\%
 \]
 
-CBOR nhỏ hơn 28% trong mẫu đó. Kết quả không có nghĩa latency giảm 28%, vì thời gian còn phụ thuộc compression, network, queue, CPU và cách client đọc dữ liệu.
+CBOR is 28% smaller in that sample. That does not mean latency drops by 28%, since total time also depends on compression, network, queues, CPU, and how clients read data.
 
-### 4.2. Dùng payload đại diện
+### 4.2. Use Representative Payloads
 
-Một benchmark chỉ dùng một object nhỏ có thể dẫn đến quyết định sai. Hãy chọn corpus gần production:
+A benchmark using one small object can mislead decisions. Pick a corpus close to production:
 
-- Object nhỏ gửi thường xuyên.
-- Response lớn có nhiều field lặp lại.
-- Danh sách nhiều record.
-- Payload có nhiều string/Unicode.
-- Payload nhiều số và decimal.
-- Payload có byte array hoặc nội dung ít nén được.
-- Payload sparse với nhiều field null/absent.
+- Small objects sent frequently.
+- Large responses with many repeated fields.
+- Lists of many records.
+- Payloads heavy in strings/Unicode.
+- Payloads heavy in numbers and decimals.
+- Payloads containing byte arrays or incompressible content.
+- Sparse payloads with many null/absent fields.
 
-Ghi lại phân bố kích thước thực tế, không chỉ một payload trung bình. P95/P99 có thể quan trọng hơn average khi hệ thống có response lớn.
+Record actual size distributions rather than a single average payload. p95/p99 can matter more than average when the system produces large responses.
 
-## 5. Compression là tối ưu representation hay truyền tải?
+## 5. Is Compression a Representation or Transport Optimization?
 
-Compression nằm giữa codec và transport. Nó nhận byte stream đã serialize và tạo byte stream nhỏ hơn để truyền. Vì vậy, compression có thể được xem là tối ưu payload trên đường truyền, nhưng không thay thế lựa chọn data format.
+Compression sits between codec and transport. It takes a serialized byte stream and emits a smaller byte stream for transmission. Thus compression can be viewed as optimizing the payload on the wire, though it does not replace choosing the data format.
 
-Ví dụ gzip JSON:
+Example gzipping JSON:
 
 ```java
 byte[] jsonBytes = jsonMapper.writeValueAsBytes(event);
@@ -208,7 +208,7 @@ try (GZIPOutputStream gzip = new GZIPOutputStream(compressed)) {
 byte[] gzipBytes = compressed.toByteArray();
 ```
 
-Giải nén:
+Decompressing:
 
 ```java
 byte[] restoredJson;
@@ -220,104 +220,104 @@ try (GZIPInputStream gzip = new GZIPInputStream(
 Event event = jsonMapper.readValue(restoredJson, Event.class);
 ```
 
-Trong HTTP production, framework/client/server thường hỗ trợ `Content-Encoding: gzip` tự động. Khi dùng compression ở tầng HTTP, để HTTP stack quản lý header và body; không tự gzip body rồi lại bật auto-compression lần nữa.
+In production HTTP, frameworks/clients/servers commonly support `Content-Encoding: gzip` automatically. When using HTTP-layer compression, let the HTTP stack manage headers and bodies; do not gzip the body manually and also turn on auto-compression.
 
-### 5.1. So sánh format có và không compression
+### 5.1. Comparing Formats With and Without Compression
 
-Nên đo tối thiểu:
+Measure at minimum:
 
-| Biến thể | Payload trước nén | Payload sau nén | Encode/decode + compression CPU |
+| Variant | Pre-Compression Payload | Post-Compression Payload | Encode/Decode + Compression CPU |
 |---|---:|---:|---:|
-| JSON | Có | Có | Có |
-| JSON + gzip | Có | Có | Có |
-| CBOR | Có | Có | Có |
-| CBOR + gzip | Có | Có | Có |
-| Smile | Có | Có | Có |
-| Smile + gzip | Có | Có | Có |
+| JSON | Yes | Yes | Yes |
+| JSON + gzip | Yes | Yes | Yes |
+| CBOR | Yes | Yes | Yes |
+| CBOR + gzip | Yes | Yes | Yes |
+| Smile | Yes | Yes | Yes |
+| Smile + gzip | Yes | Yes | Yes |
 
-Một binary format có thể nhỏ hơn JSON trước nén nhưng giảm lợi thế sau gzip vì JSON vốn có nhiều redundancy dễ nén. Ngược lại, với payload chứa binary data đã nén, compression thêm có thể gần như không giảm được kích thước.
+A binary format may be smaller than JSON before compression while losing its lead after gzip because JSON carries plenty of easily compressible redundancy. Conversely, for payloads containing already-compressed binary data, extra compression may yield negligible size reduction.
 
-### 5.2. Compression có chi phí CPU và latency
+### 5.2. Compression Has CPU and Latency Costs
 
-Compression thường tạo trade-off:
+Compression usually creates a trade-off:
 
-- Ít byte hơn, giảm thời gian network và chi phí băng thông.
-- Thêm CPU ở producer để nén.
-- Thêm CPU ở consumer để giải nén.
-- Có thể thêm buffering và latency trước khi byte đầu tiên được gửi.
-- Có thể làm tăng memory nếu tạo thêm byte array trung gian.
+- Fewer bytes, cutting network time and bandwidth cost.
+- Extra CPU at the producer to compress.
+- Extra CPU at the consumer to decompress.
+- Potential extra buffering and latency before the first byte leaves.
+- Potentially higher memory if extra intermediate byte arrays are allocated.
 
-Compression có lợi khi thời gian tiết kiệm do truyền ít byte lớn hơn chi phí nén/giải nén. Với payload nhỏ, compression có thể tốn nhiều hơn phần tiết kiệm. Có thể đặt ngưỡng kích thước hoặc dùng compression policy theo endpoint/message type.
+Compression helps when time saved by sending fewer bytes exceeds compression/decompression cost. For small payloads, compression can cost more than it saves. You can set a size threshold or apply compression policies per endpoint/message type.
 
-### 5.3. Không nén dữ liệu đã nén nếu không cần
+### 5.3. Avoid Compressing Already-Compressed Data Unnecessarily
 
-JPEG, PNG, ZIP, gzip, zstd và nhiều định dạng media đã có compression. Nén thêm có thể gần như không giảm dung lượng nhưng vẫn tốn CPU và thêm framing. Đo trên dữ liệu thật trước khi bật compression toàn cục.
+JPEG, PNG, ZIP, gzip, zstd, and many media formats are already compressed. Re-compressing them yields virtually no size reduction while spending CPU and adding framing. Measure on real data before enabling compression globally.
 
-### 5.4. Chọn compression algorithm theo workload
+### 5.4. Choose Compression Algorithms by Workload
 
-Gzip phổ biến và được hỗ trợ rộng. Zstandard (zstd) có thể cung cấp trade-off tốc độ/tỷ lệ nén tốt trong một số workload nhưng cần xác nhận support ở mọi consumer và proxy. Không chọn chỉ dựa trên benchmark tổng quát; hãy đo với corpus thực tế, mức compression, CPU và network của hệ thống.
+Gzip is ubiquitous and widely supported. Zstandard (zstd) can provide favorable speed/ratio trade-offs in certain workloads, though support must be confirmed across all consumers and proxies. Never pick solely from generic benchmarks; measure with your real corpus, compression level, CPU, and network.
 
-## 6. Tối ưu quá trình truyền dữ liệu là gì?
+## 6. What Is Data Transfer Optimization?
 
-Transport optimization thay đổi cách dữ liệu được đưa từ producer đến consumer, không nhất thiết thay đổi representation bên trong payload.
+Transport optimization changes how data moves from producer to consumer without necessarily altering the payload's internal representation.
 
-Các hướng thường gặp:
+Common directions:
 
-- Tái sử dụng connection và connection pool.
-- HTTP/2 hoặc giao thức multiplexing phù hợp.
-- Giảm số round trip bằng batching hoặc API bulk.
-- Streaming thay vì buffer toàn bộ body.
-- Buffering có giới hạn để gom các lần ghi nhỏ.
-- Async I/O và backpressure để producer không vượt consumer.
-- Framing và message boundary rõ ràng.
-- Compression ở tầng transport.
-- Điều chỉnh timeout, retry và concurrency.
+- Connection reuse and connection pooling.
+- HTTP/2 or suitable multiplexing protocols.
+- Reducing round trips via batching or bulk APIs.
+- Streaming instead of buffering entire bodies.
+- Bounded buffering to coalesce small writes.
+- Async I/O and backpressure so producers do not overrun consumers.
+- Explicit framing and message boundaries.
+- Transport-layer compression.
+- Tuning timeouts, retries, and concurrency.
 
-Ví dụ, một service gửi 1.000 request nhỏ tuần tự có thể tốn thời gian do round trip. Gộp chúng thành một batch request có thể cải thiện throughput đáng kể mà không cần đổi JSON sang CBOR.
+For example, a service making 1,000 sequential small requests may spend most of its time on round trips. Combining them into a batch request can lift throughput dramatically without switching JSON to CBOR.
 
-Ngược lại, nếu một response đơn lẻ nặng 20 MB và chỉ cần truyền 5 MB sau khi đổi representation/compression, batching không giải quyết vấn đề chính.
+Conversely, if a single response is 20 MB and drops to 5 MB after changing representation/compression, batching does not solve the core issue.
 
-## 7. Tái sử dụng kết nối và giảm handshake
+## 7. Reusing Connections and Reducing Handshakes
 
-Mở kết nối mới cho mỗi request có thể tạo thêm chi phí:
+Opening a new connection per request adds overhead:
 
 - TCP connection establishment.
-- TLS handshake và certificate processing.
-- DNS lookup nếu cache không hiệu quả.
-- Authentication/session negotiation tùy giao thức.
-- Tài nguyên socket và ephemeral port.
+- TLS handshake and certificate processing.
+- DNS lookups if caching is ineffective.
+- Authentication/session negotiation depending on protocol.
+- Socket resources and ephemeral ports.
 
-HTTP client có connection pool và keep-alive có thể tái sử dụng kết nối. Điều này là transport optimization; nó không phụ thuộc JSON hay CBOR.
+HTTP clients with connection pools and keep-alive reuse connections. This is a transport optimization; it does not depend on JSON or CBOR.
 
-Nguyên tắc:
+Principles:
 
-- Dùng HTTP client được thiết kế để tái sử dụng connection.
-- Cấu hình pool size theo concurrency và năng lực server.
-- Đặt connect/read/request timeout rõ ràng.
-- Tránh tạo HTTP client mới trong mỗi method call.
-- Theo dõi connection reuse, pending acquisition và connection churn.
+- Use HTTP clients designed for connection reuse.
+- Size pools according to concurrency and server capacity.
+- Set explicit connect/read/request timeouts.
+- Avoid constructing a new HTTP client inside every method call.
+- Monitor connection reuse, pending acquisitions, and connection churn.
 
-Không tăng pool size một cách mù quáng. Quá nhiều connection đồng thời có thể làm server, database hoặc proxy quá tải và tăng tail latency.
+Do not inflate pool sizes blindly. Too many concurrent connections can overload servers, databases, or proxies and worsen tail latency.
 
-## 8. HTTP/2, multiplexing và số round trip
+## 8. HTTP/2, Multiplexing, and Round Trips
 
-HTTP/2 cho phép nhiều stream dùng chung một connection, giúp giảm chi phí mở nhiều connection và hỗ trợ multiplexing. Nó có thể cải thiện workload có nhiều request đồng thời, nhưng không tự làm payload JSON nhỏ hơn.
+HTTP/2 allows multiple streams to share a single connection, reducing the cost of opening many connections and supporting multiplexing. It can improve workloads with high concurrent request counts, yet does not itself shrink JSON payloads.
 
-Khi cân nhắc HTTP/2:
+When considering HTTP/2:
 
-- Xác nhận client, server, load balancer và proxy đều hỗ trợ.
-- Đo concurrency thực tế và số request trên mỗi connection.
-- Kiểm tra flow control và stream-level behavior.
-- Theo dõi tail latency khi một stream truyền response lớn.
-- Đảm bảo không nhầm multiplexing với batching: chúng giải quyết các chi phí khác nhau.
+- Verify clients, servers, load balancers, and proxies all support it.
+- Measure actual concurrency and requests per connection.
+- Inspect flow control and stream-level behavior.
+- Watch tail latency when one stream carries a large response.
+- Do not confuse multiplexing with batching: they address different costs.
 
-HTTP/2 có thể giảm connection overhead nhưng không bảo đảm mọi workload nhanh hơn HTTP/1.1. Một request đơn lẻ nhỏ trên kết nối đã ấm có thể không thấy khác biệt đáng kể.
+HTTP/2 can cut connection overhead without guaranteeing every workload beats HTTP/1.1. A single small request on an already warm connection may show little difference.
 
-## 9. Batching để giảm overhead cho nhiều message nhỏ
+## 9. Batching to Reduce Overhead for Many Small Messages
 
-Nếu producer gửi nhiều record nhỏ, batching có thể giảm số lần gọi API, header và round trip.
+When a producer sends many small records, batching reduces API calls, headers, and round trips.
 
-Ví dụ thay vì gửi từng event:
+For example, instead of sending events one by one:
 
 ```java
 for (Event event : events) {
@@ -325,36 +325,36 @@ for (Event event : events) {
 }
 ```
 
-có thể gửi một batch:
+send a batch:
 
 ```java
 byte[] payload = jsonMapper.writeValueAsBytes(events);
 sendBatch(payload);
 ```
 
-Batching có trade-off:
+Batching involves trade-offs:
 
-- Ít request hơn và amortize header/connection overhead.
-- Throughput có thể tăng.
-- Một batch lớn có thể tăng latency cho record đầu tiên phải chờ gom batch.
-- Lỗi một phần tử có thể làm phức tạp retry và idempotency.
-- Batch lớn làm tăng memory và thời gian parse/validate.
+- Fewer requests and amortized header/connection overhead.
+- Throughput can increase.
+- Large batches can raise latency for the first record waiting on batch accumulation.
+- One bad element complicates retries and idempotency.
+- Large batches raise memory usage and parse/validation time.
 
-Nên giới hạn batch theo cả số record và tổng byte. Có thể flush khi đạt ngưỡng record, byte hoặc thời gian chờ tối đa.
+Cap batches by both record count and total bytes. Flush when reaching the record limit, byte limit, or a maximum wait deadline.
 
-### 9.1. Batch không đồng nghĩa với một mảng JSON bắt buộc
+### 9.1. A Batch Does Not Have to Be a Mandatory JSON Array
 
-Batch có thể là JSON array, CBOR array, Smile sequence hoặc envelope riêng. Chọn representation phù hợp với contract và khả năng xử lý từng record. Nếu consumer cần xử lý độc lập, envelope có record IDs và error results có thể phù hợp hơn một mảng không có metadata.
+A batch can be a JSON array, CBOR array, Smile sequence, or dedicated envelope. Choose a representation matching the contract and per-record processing needs. If consumers process records independently, an envelope with record IDs and per-item error results may work better than a bare metadata-free array.
 
-### 9.2. Thiết kế retry cho batch
+### 9.2. Designing Retries for Batches
 
-Nếu batch có 100 event và 3 event lỗi, retry cả batch có thể xử lý lặp 97 event đã thành công. Cần idempotency key, per-record result hoặc cơ chế retry subset. Transport optimization không được làm mất semantics delivery.
+If a batch has 100 events and 3 fail, retrying the entire batch risks reprocessing the 97 successful events. Use idempotency keys, per-record results, or subset retries. Transport optimizations must not break delivery semantics.
 
-## 10. Streaming thay vì buffer toàn bộ payload
+## 10. Streaming Instead of Buffering Entire Payloads
 
-`writeValueAsBytes()` tạo toàn bộ output thành một byte array trong bộ nhớ. Cách này tiện với payload nhỏ và cần biết body trước khi gửi, nhưng với payload lớn có thể tạo allocation đáng kể.
+`writeValueAsBytes()` materializes the entire output into an in-memory byte array. This is convenient for small payloads or when body length is needed upfront, yet can cause significant allocation for large payloads.
 
-Jackson có thể ghi trực tiếp ra `OutputStream`:
+Jackson can write directly to an `OutputStream`:
 
 ```java
 try (OutputStream output = connection.getOutputStream()) {
@@ -362,22 +362,22 @@ try (OutputStream output = connection.getOutputStream()) {
 }
 ```
 
-Đối với HTTP client hiện đại, có thể dùng body publisher/streaming API của client để cung cấp `InputStream` hoặc `OutputStream` tùy framework. Điểm cần đạt là serializer ghi dữ liệu theo luồng đến transport mà không phải giữ toàn bộ serialized body trong một `byte[]` lớn.
+With modern HTTP clients, you can use the client's streaming/body-publisher API to supply an `InputStream` or `OutputStream` depending on the framework. The objective is having the serializer stream data to the transport without retaining the whole serialized body in one large `byte[]`.
 
-### 10.1. Streaming giảm memory nhưng không tự giảm byte
+### 10.1. Streaming Reduces Memory Without Shrinking Bytes
 
-Streaming thay đổi cách dữ liệu được tạo và tiêu thụ. Nếu payload và format giữ nguyên, tổng số byte có thể không đổi. Lợi ích chính là:
+Streaming alters how data is produced and consumed. If payload and format remain unchanged, total byte count stays the same. Primary benefits are:
 
-- Giảm peak memory.
-- Có thể bắt đầu truyền trước khi toàn bộ object được serialize xong, tùy transport.
-- Tránh copy nhiều lần giữa String, byte array và buffer.
-- Hỗ trợ xử lý dữ liệu lớn theo từng phần.
+- Lower peak memory.
+- Ability to start transmitting before the whole object finishes serializing, depending on transport.
+- Avoiding repeated copies across `String`, byte arrays, and buffers.
+- Supporting incremental processing of large data.
 
-Streaming không nhất thiết giảm CPU encode/decode; nó tối ưu memory và pipeline behavior.
+Streaming does not necessarily lower encode/decode CPU; it optimizes memory and pipeline behavior.
 
-### 10.2. Đọc streaming với Jackson
+### 10.2. Reading via Streaming with Jackson
 
-Với JSON array lớn, có thể dùng `MappingIterator`:
+For large JSON arrays, use `MappingIterator`:
 
 ```java
 try (MappingIterator<Event> iterator = jsonMapper
@@ -391,7 +391,7 @@ try (MappingIterator<Event> iterator = jsonMapper
 }
 ```
 
-Với sequence output, có thể dùng `SequenceWriter`:
+For sequence output, use `SequenceWriter`:
 
 ```java
 ObjectWriter writer = jsonMapper.writerFor(Event.class);
@@ -402,17 +402,17 @@ try (SequenceWriter sequence = writer.writeValues(outputStream)) {
 }
 ```
 
-`SequenceWriter` ghi chuỗi root values theo quy tắc của generator/format. Hãy xác nhận framing mà consumer mong đợi; nhiều JSON root values nối tiếp không tự động trở thành một JSON array duy nhất. Nếu consumer yêu cầu một JSON array, dùng writer cho collection hoặc một generator ghi array start/end.
+`SequenceWriter` writes a sequence of root values per generator/format rules. Confirm the framing your consumer expects; concatenated root values do not automatically form a single JSON array. If consumers require a JSON array, use a collection writer or a generator writing array start/end markers.
 
-### 10.3. Streaming và backpressure
+### 10.3. Streaming and Backpressure
 
-Streaming chỉ có hiệu quả khi producer tôn trọng tốc độ tiêu thụ. Nếu producer tạo dữ liệu nhanh hơn consumer, buffer/queue vẫn có thể tăng vô hạn.
+Streaming only helps when producers respect consumption rates. If producers emit data faster than consumers drain it, buffers/queues can still grow unboundedly.
 
-Backpressure giới hạn tốc độ upstream dựa trên năng lực downstream. Tùy stack, có thể dùng reactive streams, bounded queue, demand signaling hoặc flow control của transport. Không nên đổi sang reactive API chỉ vì nó có vẻ nhanh; hãy xác định vấn đề là memory, concurrency hay throughput.
+Backpressure caps upstream pace based on downstream capacity. Depending on stack, use reactive streams, bounded queues, demand signaling, or transport flow control. Do not switch to reactive APIs merely because they sound fast; determine first whether the bottleneck is memory, concurrency, or throughput.
 
-## 11. Buffering và flush policy
+## 11. Buffering and Flush Policies
 
-Ghi từng byte nhỏ có thể tạo nhiều system call hoặc nhiều frame nhỏ. Buffering gom các lần ghi lại:
+Writing tiny chunks can trigger excessive system calls or tiny frames. Buffering coalesces small writes:
 
 ```java
 try (OutputStream buffered = new BufferedOutputStream(outputStream, 32 * 1024)) {
@@ -420,21 +420,21 @@ try (OutputStream buffered = new BufferedOutputStream(outputStream, 32 * 1024)) 
 }
 ```
 
-Buffer có thể giảm số lần ghi nhỏ, nhưng kích thước buffer lớn làm tăng memory theo số connection/request đồng thời. Ngoài ra, flush quá thường xuyên có thể làm mất lợi ích batching; flush quá muộn có thể tăng latency.
+Buffering cuts small write calls, yet large buffers raise memory across concurrent connections/requests. Furthermore, flushing too often negates batching; flushing too late increases latency.
 
-Chọn buffer size bằng benchmark và theo dõi:
+Choose buffer sizes via benchmarks and track:
 
 - Throughput.
-- Số lần write/flush.
-- Peak memory theo concurrency.
+- Write/flush counts.
+- Peak memory across concurrency.
 - Time-to-first-byte.
 - End-to-end latency.
 
-Nếu HTTP framework đã quản lý buffering, không thêm một tầng buffer lớn mà không đo tác dụng.
+If the HTTP framework already manages buffering, do not stack another large buffer without measuring its effect.
 
-## 12. Compression, streaming và Jackson generator
+## 12. Compression, Streaming, and Jackson Generators
 
-Có thể kết hợp streaming và compression để tránh tạo byte array trung gian:
+You can combine streaming and compression to avoid intermediate byte arrays:
 
 ```java
 try (GZIPOutputStream gzip = new GZIPOutputStream(outputStream)) {
@@ -442,7 +442,7 @@ try (GZIPOutputStream gzip = new GZIPOutputStream(outputStream)) {
 }
 ```
 
-Luồng dữ liệu:
+Data flow:
 
 ```text
 Java object
@@ -457,148 +457,148 @@ GZIPOutputStream
 Network OutputStream
 ```
 
-Đối với HTTP, nếu tự nén body, phải đặt `Content-Encoding: gzip` và bảo đảm server/client không tự nén hoặc giải nén lần nữa. Nếu HTTP framework có hỗ trợ compression, ưu tiên dùng một cơ chế thống nhất ở tầng đó.
+For HTTP, if compressing the body manually, set `Content-Encoding: gzip` and ensure the server/client does not compress or decompress a second time. If the HTTP framework provides compression, prefer one unified mechanism at that layer.
 
-### 12.1. Streaming compression có thể trì hoãn byte đầu tiên
+### 12.1. Streaming Compression Can Delay the First Byte
 
-Compression stream có buffer và cần ghi header/trailer. Một số compressor giữ dữ liệu để tìm block phù hợp. Vì vậy, dù streaming, time-to-first-byte có thể tăng. Đo cả TTFB và tổng thời gian hoàn tất.
+Compression streams buffer data and write headers/trailers. Some compressors hold data to match compression blocks. Thus even while streaming, time-to-first-byte may increase. Measure both TTFB and total completion time.
 
-### 12.2. Flush trong compression stream
+### 12.2. Flushing Compression Streams
 
-Gọi `flush()` quá thường xuyên có thể làm compressor kết thúc block hoặc giảm hiệu quả nén tùy implementation. Không flush sau từng field hoặc từng byte. Flush theo batch/chunk có ý nghĩa hoặc để framework quản lý.
+Calling `flush()` too often can force compressors to terminate blocks or degrade compression ratios depending on implementation. Never flush after every field or every byte. Flush at meaningful batch/chunk boundaries or let the framework manage it.
 
-## 13. Tránh chuyển đổi không cần thiết giữa String và byte[]
+## 13. Avoid Unnecessary Conversions Between `String` and `byte[]`
 
-Một pipeline kém hiệu quả có thể làm:
+An inefficient pipeline might do:
 
 ```java
 String json = mapper.writeValueAsString(event);
 byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 ```
 
-Nếu transport cần bytes UTF-8, có thể dùng:
+If transport needs UTF-8 bytes, use:
 
 ```java
 byte[] bytes = mapper.writeValueAsBytes(event);
 ```
 
-Hoặc ghi trực tiếp vào output stream:
+Or write directly to the output stream:
 
 ```java
 mapper.writeValue(outputStream, event);
 ```
 
-Tương tự ở chiều đọc, nếu đã có `InputStream`, tránh đọc hết thành `String` rồi gọi `readValue(String, ...)` khi không cần inspect text. Dùng `readValue(InputStream, Type.class)` để parser đọc trực tiếp từ stream.
+Similarly on the read side, if you already have an `InputStream`, avoid reading it all into a `String` and calling `readValue(String, ...)` when text inspection is unnecessary. Use `readValue(InputStream, Type.class)` so the parser reads directly from the stream.
 
-Các lần chuyển đổi String/byte[] có thể tạo bản sao lớn, tăng allocation và GC. Tuy nhiên, đừng thay đổi API chỉ để tránh một allocation nhỏ mà không đo được tác động.
+`String`/`byte[]` conversions can allocate large copies, increasing allocation and GC. However, do not refactor APIs solely to save a tiny allocation without measuring the real impact.
 
-## 14. HTTP compression và content negotiation
+## 14. HTTP Compression and Content Negotiation
 
-HTTP có cơ chế thương lượng compression qua header:
+HTTP negotiates compression via headers:
 
 ```http
 Accept-Encoding: gzip
 ```
 
-Server có thể trả:
+Servers can respond with:
 
 ```http
 Content-Encoding: gzip
 Content-Type: application/json
 ```
 
-`Content-Type` mô tả format của representation sau khi giải nén; `Content-Encoding` mô tả encoding bổ sung trên body truyền đi. Ví dụ body JSON gzip vẫn là JSON được gzip, không phải một JSON format mới.
+`Content-Type` describes the representation format after decompression; `Content-Encoding` describes additional encoding applied on the wire. For instance, a gzipped JSON body is still JSON that has been gzipped, not a new JSON format.
 
-Nếu dùng CBOR:
+If using CBOR:
 
 ```http
 Content-Type: application/cbor
 Content-Encoding: gzip
 ```
 
-Consumer cần giải nén rồi decode CBOR. Tên media type cụ thể cần tuân theo contract và hạ tầng đang dùng.
+Consumers must decompress first and then decode CBOR. Exact media type names must follow the contract and infrastructure in use.
 
-### 14.1. Không nhầm Content-Type với Content-Encoding
+### 14.1. Do Not Confuse `Content-Type` with `Content-Encoding`
 
-- `Content-Type`: payload là JSON, CBOR, XML hay format khác.
-- `Content-Encoding`: payload được nén hoặc biến đổi thế nào trên đường truyền, ví dụ gzip.
+- `Content-Type`: whether the payload is JSON, CBOR, XML, or another format.
+- `Content-Encoding`: how the payload is compressed or transformed in transit, e.g., gzip.
 
-Nếu server gửi CBOR nhưng header lại báo `application/json`, client có thể gọi sai parser. Nếu body đã gzip nhưng thiếu `Content-Encoding`, client không biết phải giải nén.
+If a server sends CBOR while declaring `application/json`, clients invoke the wrong parser. If a body is gzipped without `Content-Encoding`, clients will not know to decompress it.
 
-### 14.2. Compression threshold
+### 14.2. Compression Thresholds
 
-Compression cho body rất nhỏ có thể tăng overhead. Nhiều server cho phép đặt threshold để chỉ nén body lớn hơn một ngưỡng. Hãy chọn ngưỡng dựa trên kích thước payload, CPU và network thực tế.
+Compressing tiny bodies can increase overhead. Many servers allow setting a threshold so only bodies larger than a cutoff get compressed. Choose thresholds based on payload sizes, CPU, and real networking.
 
-### 14.3. Cẩn thận với dữ liệu bí mật và compression side-channel
+### 14.3. Beware Secrets and Compression Side-Channels
 
-Trong một số giao thức, nén dữ liệu bí mật cùng dữ liệu do attacker kiểm soát rồi quan sát kích thước ciphertext có thể tạo side-channel. Với response có secret và input không tin cậy cùng xuất hiện, cần đánh giá rủi ro compression side-channel và áp dụng chính sách phù hợp. Không bật compression cho mọi response một cách máy móc nếu threat model có rủi ro này.
+In certain protocols, compressing secrets alongside attacker-controlled input and observing ciphertext size can expose side-channels. For responses combining secrets and untrusted input, evaluate compression side-channel risks and enforce appropriate policies. Never enable compression blindly across all responses if your threat model includes this risk.
 
-## 15. Message broker và transport batching
+## 15. Message Brokers and Transport Batching
 
-Với message broker, format serialization là một lớp trong message body; broker transport có các chi phí riêng:
+With message brokers, serialization format sits in the message body; broker transport introduces its own costs:
 
-- Batch publish và batch fetch.
-- Compression ở batch/message level.
-- Message size limit.
-- Acknowledgement mode.
+- Batch publishing and batch fetching.
+- Batch/message-level compression.
+- Message size limits.
+- Acknowledgement modes.
 - Prefetch/consumer concurrency.
-- Retry và dead-letter routing.
+- Retries and dead-letter routing.
 - Partition/key distribution.
 
-Nếu producer gửi nhiều message nhỏ, batch publish có thể tăng throughput. Nhưng batch lớn làm tăng memory và có thể kéo dài thời gian chờ trước khi gửi.
+If a producer emits many tiny messages, batch publishing can boost throughput. Yet large batches raise memory and can lengthen send latency.
 
-Nếu consumer xử lý chậm, tăng prefetch có thể làm queue nội bộ phình ra và tăng thời gian chờ. Cần đo consumer lag, unacked message count và xử lý per-message.
+If a consumer processes slowly, raising prefetch can swell internal queues and increase wait times. Monitor consumer lag, unacked message counts, and per-message processing time.
 
-Không gộp tất cả event thành một binary blob lớn nếu broker cần định tuyến, retry, audit hoặc xử lý độc lập từng message. Transport optimization phải giữ semantics delivery và observability.
+Do not pack unrelated events into one giant binary blob if the broker needs per-message routing, retries, auditing, or independent processing. Transport optimizations must preserve delivery semantics and observability.
 
-## 16. Framing: ranh giới message phải rõ ràng
+## 16. Framing: Message Boundaries Must Be Explicit
 
-Một `byte[]` từ `writeValueAsBytes()` thường đại diện một payload. Nhưng nếu nhiều payload được ghi nối tiếp vào cùng stream, consumer phải biết mỗi payload kết thúc ở đâu.
+A `byte[]` from `writeValueAsBytes()` typically represents one payload. Yet if multiple payloads are written sequentially into the same stream, the consumer must know where each payload ends.
 
-Các lựa chọn framing:
+Framing options:
 
-- Một HTTP body hoặc broker message chứa đúng một document.
-- Length prefix trước mỗi payload.
-- Container/sequence format được contract quy định.
-- Record boundary do transport cung cấp.
+- One HTTP body or broker message holds exactly one document.
+- Length prefix before each payload.
+- Container/sequence format specified by contract.
+- Record boundaries provided by transport.
 
-Không giả định mọi binary format tự tìm được boundary trong một TCP byte stream. TCP là byte stream, không phải message protocol. Nếu gửi nhiều message qua TCP, ứng dụng phải định nghĩa framing.
+Do not assume binary formats automatically detect boundaries inside a raw TCP byte stream. TCP is a byte stream, not a message protocol. When sending multiple messages over TCP, the application must define framing.
 
-Framing cũng là một phần của performance: length prefix có thể giúp allocate/read chính xác, nhưng cần kiểm tra giới hạn length trước khi cấp phát. Nếu length prefix không tin cậy, attacker có thể khai báo kích thước cực lớn và gây áp lực bộ nhớ.
+Framing also touches performance: length prefixes allow exact buffer allocation/reading, though length bounds must be checked prior to allocation. If length prefixes are untrusted, an attacker can declare a huge size and cause memory pressure.
 
-## 17. Đo CPU, network và latency riêng biệt
+## 17. Measure CPU, Network, and Latency Separately
 
-Một benchmark hữu ích cần đo ít nhất:
+A useful benchmark measures at least:
 
-| Metric | Điều nó cho biết |
+| Metric | What It Shows |
 |---|---|
-| Serialize time | CPU/latency để tạo payload |
-| Deserialize time | CPU/latency để parse và tạo object |
-| Uncompressed bytes | Kích thước do format tạo ra |
-| Compressed bytes | Kích thước thực sau compression |
-| Compression/decompression time | Chi phí CPU của compression |
-| Time-to-first-byte | Thời điểm byte đầu tiên được gửi/nhận |
-| Network transfer time | Thời gian chuyển body qua transport |
-| End-to-end latency | Tổng thời gian từ producer đến consumer |
-| Throughput | Message/record/byte mỗi giây |
-| Allocation/GC | Áp lực bộ nhớ do encode, buffer và decode |
-| p50/p95/p99 | Phân bố latency, đặc biệt tail latency |
+| Serialize time | CPU/latency to create the payload |
+| Deserialize time | CPU/latency to parse and instantiate objects |
+| Uncompressed bytes | Size produced by the format |
+| Compressed bytes | Actual size after compression |
+| Compression/decompression time | CPU cost of compression |
+| Time-to-first-byte | When the first byte is sent/received |
+| Network transfer time | Time moving the body across transport |
+| End-to-end latency | Total time from producer to consumer |
+| Throughput | Messages/records/bytes per second |
+| Allocation/GC | Memory pressure from encoding, buffering, and decoding |
+| p50/p95/p99 | Latency distribution, especially tail latency |
 
-Không chỉ nhìn average. Một thay đổi có thể cải thiện p50 nhưng làm p99 xấu đi do batch lớn, GC hoặc queueing.
+Do not look only at averages. A change might improve p50 while degrading p99 due to large batches, GC, or queueing.
 
-### 17.1. Dùng cùng payload và cùng semantics
+### 17.1. Use Identical Payloads and Semantics
 
-So sánh format cần dùng cùng dataset, cùng object semantics và cùng điều kiện runtime. Nếu JSON output chứa field mà CBOR output bỏ qua, kích thước nhỏ hơn không phải tối ưu hợp lệ.
+Format comparisons must use the same dataset, object semantics, and runtime conditions. If JSON output carries fields that CBOR output drops, a smaller size is not a valid optimization.
 
-### 17.2. Tách benchmark codec khỏi benchmark transport
+### 17.2. Separate Codec Benchmarks from Transport Benchmarks
 
-Benchmark codec trong process giúp đo serialize/deserialize và allocation mà không bị network làm nhiễu.
+In-process codec benchmarks measure serialization/deserialization and allocation without network noise.
 
-Integration/load test đo transport cần chạy qua connection, compression, proxy, broker và consumer gần production. Không dùng kết quả microbenchmark để dự đoán trực tiếp network latency.
+Integration/load tests measuring transport must exercise real connections, compression, proxies, brokers, and production-like consumers. Never use microbenchmark numbers to directly predict network latency.
 
-## 18. Benchmark Jackson với JMH
+## 18. Benchmarking Jackson with JMH
 
-JMH phù hợp để benchmark các thao tác codec trong JVM. Ví dụ khung benchmark:
+JMH is well suited for benchmarking in-JVM codec operations. Example benchmark skeleton:
 
 ```java
 @State(Scope.Thread)
@@ -654,121 +654,121 @@ public class SerializationBenchmark {
 }
 ```
 
-Đây là skeleton cần được bổ sung dependency JMH, benchmark runner và test data thực tế. JMH cần warmup, measurement iterations, forks và JVM settings phù hợp. Tránh tự viết vòng lặp `System.nanoTime()` đơn giản rồi xem kết quả là benchmark đáng tin cậy.
+This skeleton needs JMH dependencies, a benchmark runner, and realistic test data. JMH requires proper warmup, measurement iterations, forks, and JVM flags. Avoid writing simple `System.nanoTime()` loops and treating them as reliable benchmarks.
 
-### 18.1. Tránh benchmark sai
+### 18.1. Avoid Bad Benchmarks
 
-- Không tạo `ObjectMapper` mới trong mỗi invocation nếu production tái sử dụng mapper.
-- Không benchmark một payload duy nhất nếu production có nhiều loại message.
-- Không bỏ kết quả trả về; JMH cần tiêu thụ kết quả để tránh dead-code elimination.
-- Không benchmark khi máy đang bị tải không kiểm soát.
-- Không so sánh một format đã warm với format chưa warm.
-- Không dùng cùng một byte array đã cache để đo serialize.
-- Không bỏ qua allocation/GC và chỉ nhìn average time.
+- Do not create a new `ObjectMapper` on every invocation if production reuses mappers.
+- Do not benchmark a single payload if production handles diverse message types.
+- Do not discard return values; JMH must consume results to avoid dead-code elimination.
+- Do not benchmark while the machine is under uncontrolled load.
+- Do not compare a warmed format against an unwarmed format.
+- Do not return a cached byte array to measure serialization.
+- Do not ignore allocation/GC and look only at average time.
 
-### 18.2. Đo compression trong benchmark riêng
+### 18.2. Measure Compression in Separate Benchmarks
 
-Compression benchmark nên đo cả output size và thời gian nén/giải nén. Có thể dùng JMH method riêng cho gzip, zstd hoặc algorithm đã chọn. Giữ nguyên input bytes để tách chi phí compression khỏi chi phí Jackson codec.
+Compression benchmarks should record both output size and compression/decompression duration. Dedicated JMH methods can cover gzip, zstd, or selected algorithms. Hold input bytes constant to separate compression cost from Jackson codec cost.
 
-## 19. Load test end-to-end
+## 19. End-to-End Load Testing
 
-Sau microbenchmark, chạy load test qua đường đi thực tế:
+After microbenchmarking, run load tests over realistic paths:
 
-1. Producer dùng cùng client/connection pool như production.
-2. Gửi payload qua gateway/server hoặc broker thật trong môi trường test.
-3. Bật compression/protocol tương ứng.
-4. Consumer dùng decoder thực tế và xử lý payload.
-5. Thu thập latency, throughput, error rate, CPU, memory, network bytes và queue lag.
+1. Producers use the same clients/connection pools as production.
+2. Payloads flow through real gateways/servers or brokers in a test environment.
+3. Enable matching compression/protocols.
+4. Consumers run real decoders and process payloads.
+5. Collect latency, throughput, error rate, CPU, memory, network bytes, and queue lag.
 
-Kịch bản cần có:
+Scenarios to include:
 
-- Warm connection và cold connection.
-- Một request đơn lẻ và concurrency cao.
-- Payload nhỏ, trung bình, lớn.
-- Compression bật/tắt.
-- Batch size nhỏ/lớn.
-- Consumer chậm để quan sát backpressure.
-- Network latency/bandwidth bị giới hạn gần môi trường production.
+- Warm connections and cold connections.
+- Single requests and high concurrency.
+- Small, medium, and large payloads.
+- Compression enabled/disabled.
+- Small/large batch sizes.
+- Slow consumers to observe backpressure.
+- Network latency/bandwidth constrained close to production.
 
-Đo ít nhất p50, p95, p99 và throughput ổn định. Một thử nghiệm ngắn có thể chưa bộc lộ GC pressure hoặc queue growth khi chạy lâu.
+Measure at least p50, p95, p99, and sustained throughput. Short tests may miss GC pressure or queue buildup over longer runs.
 
-## 20. Chọn tối ưu theo nút thắt thực tế
+## 20. Choose Optimizations Matching the Real Bottleneck
 
-| Triệu chứng | Hướng kiểm tra trước | Hướng tối ưu có thể phù hợp |
+| Symptom | What to Inspect First | Potentially Suitable Optimization |
 |---|---|---|
-| CPU producer cao khi serialize | Profiling serializer, allocation, custom serializer | Tối ưu object mapping, giảm conversion thừa, benchmark format khác |
-| CPU consumer cao khi parse | Profiling parser/deserializer và object creation | Tối ưu DTO, custom deserializer, thử codec khác |
-| Payload lớn nhưng CPU còn dư | Đo byte trước/sau compression | Compression hoặc binary format |
-| Network bandwidth là bottleneck | Wire bytes, throughput link, retransmission | Compression, format nhỏ hơn, batch hoặc giảm field |
-| Nhiều request nhỏ và latency cao | Round trips, connection churn, header overhead | Connection pooling, HTTP/2, batching |
-| Peak memory cao | Byte array/String copy, body buffering, queue | Streaming, bounded buffer, backpressure |
-| Consumer lag tăng | Processing rate, prefetch, queue depth | Batch/concurrency có kiểm soát, scale consumer |
-| p99 tăng mạnh khi batch lớn | Queue wait, batch flush time, GC | Giảm batch, flush theo deadline, bounded queue |
+| High producer CPU during serialization | Profile serializers, allocations, custom serializers | Optimize object mapping, cut unnecessary conversions, benchmark other formats |
+| High consumer CPU during parsing | Profile parsers/deserializers and object creation | Optimize DTOs, custom deserializers, test other codecs |
+| Large payloads with spare CPU headroom | Measure bytes before/after compression | Compression or binary format |
+| Network bandwidth is the bottleneck | Wire bytes, link throughput, retransmissions | Compression, smaller format, batching, or pruning fields |
+| Many small requests and high latency | Round trips, connection churn, header overhead | Connection pooling, HTTP/2, batching |
+| High peak memory | `byte[]`/`String` copies, body buffering, queues | Streaming, bounded buffers, backpressure |
+| Rising consumer lag | Processing rate, prefetch, queue depth | Controlled batching/concurrency, scale consumers |
+| p99 spikes with large batches | Queue waits, batch flush times, GC | Smaller batches, deadline-based flushing, bounded queues |
 
-Không áp dụng mọi tối ưu cùng lúc. Thay đổi từng yếu tố để biết yếu tố nào tạo ra cải thiện và yếu tố nào gây regression.
+Do not apply every optimization at once. Change one factor at a time to identify what helps and what causes regressions.
 
-## 21. Ví dụ chọn giữa JSON, CBOR và JSON gzip
+## 21. Example Choosing Among JSON, CBOR, and JSON + Gzip
 
-Giả sử benchmark trên một corpus đại diện cho kết quả:
+Suppose benchmarks on a representative corpus show:
 
-| Phương án | Serialized bytes | Bytes sau compression | Serialize + compress CPU |
+| Option | Serialized Bytes | Post-Compression Bytes | Serialize + Compress CPU |
 |---|---:|---:|---:|
 | JSON | 500 KB | 90 KB | 2.0 ms |
 | JSON + gzip | 500 KB | 90 KB | 3.1 ms |
 | CBOR | 360 KB | 105 KB | 2.4 ms |
 | CBOR + gzip | 360 KB | 95 KB | 3.6 ms |
 
-Các số trên chỉ là ví dụ minh họa. Trong trường hợp giả định này:
+These figures are purely illustrative. In this hypothetical case:
 
-- CBOR nhỏ hơn JSON trước nén.
-- JSON gzip lại nhỏ hơn CBOR gzip.
-- CBOR cần thêm CPU nhưng không giảm bytes trên đường truyền sau compression.
+- CBOR is smaller than JSON before compression.
+- Gzipped JSON is smaller than gzipped CBOR.
+- CBOR uses more CPU without cutting wire bytes after compression.
 
-Nếu network là bottleneck và consumer hỗ trợ gzip JSON sẵn có, đổi sang CBOR có thể không mang lại lợi ích. Nếu CPU encode là bottleneck hoặc cần CBOR native types, quyết định có thể khác. Kết luận phải dựa trên end-to-end load test và semantics contract.
+If network is the bottleneck and consumers already support gzipped JSON, switching to CBOR may offer no benefit. If encode CPU is the bottleneck or CBOR native types are required, the decision may differ. Conclusions must rest on end-to-end load tests and semantic contracts.
 
-## 22. Các tối ưu thường không nên làm trước khi đo
+## 22. Optimizations Usually Worth Avoiding Before Measuring
 
-**Đổi JSON sang binary chỉ vì binary “nhanh hơn”.** Đo payload, CPU và consumer support trước.
+**Switching JSON to binary solely because binary is "faster."** Measure payloads, CPU, and consumer support first.
 
-**Bật compression cho mọi body.** Body nhỏ hoặc đã nén có thể không được lợi.
+**Enabling compression on every body.** Small or already-compressed bodies may lose out.
 
-**Tạo mapper mới cho mỗi request.** Mapper có chi phí khởi tạo và cache metadata; tái sử dụng mapper đã cấu hình.
+**Creating a new mapper per request.** Mappers carry setup and metadata caching costs; reuse configured mappers.
 
-**Chuyển object thành String rồi mới UTF-8 encode.** Dùng `writeValueAsBytes()` hoặc ghi trực tiếp ra stream nếu phù hợp.
+**Converting objects to `String` before UTF-8 encoding.** Use `writeValueAsBytes()` or stream directly when suitable.
 
-**Buffer toàn bộ payload lớn chỉ để gọi một API tiện lợi.** Cân nhắc streaming và giới hạn memory.
+**Buffering huge payloads just to call a convenience API.** Consider streaming and memory bounds.
 
-**Gom batch không giới hạn.** Batch lớn có thể tăng latency, memory và chi phí retry.
+**Accumulating unbounded batches.** Huge batches inflate latency, memory, and retry costs.
 
-**Tăng concurrency mà không theo dõi queue.** Nhiều request hơn có thể làm consumer/server quá tải và p99 xấu đi.
+**Raising concurrency without monitoring queues.** Extra requests can overload consumers/servers and worsen p99.
 
-**Tối ưu format nhưng bỏ qua framing.** Binary payload nối không có boundary rõ ràng vẫn có thể khiến consumer đọc sai.
+**Optimizing format while neglecting framing.** Unframed concatenated binary payloads still cause consumer read failures.
 
-**So sánh benchmark không cùng semantics.** Payload nhỏ hơn do mất field hoặc precision không phải cải thiện hợp lệ.
+**Comparing benchmarks with mismatched semantics.** Smaller payloads achieved by dropping fields or precision are not valid optimizations.
 
-## 23. Quy trình tối ưu có kiểm soát
+## 23. Controlled Optimization Workflow
 
-1. Vẽ đường đi thực tế từ object producer đến object consumer.
-2. Đo serialize, deserialize, payload bytes, compressed bytes, CPU, network, queue và end-to-end latency.
-3. Xác định nút thắt chính: codec, payload size, connection, round trip, buffering hay consumer throughput.
-4. Nếu codec/payload là nút thắt, benchmark JSON, CBOR, Smile hoặc schema-based format với cùng semantics.
-5. Nếu byte truyền là nút thắt, đo compression algorithm và threshold trên payload thật.
-6. Nếu connection/round trip là nút thắt, xem connection pooling, keep-alive, HTTP/2 và batching.
-7. Nếu memory là nút thắt, loại bỏ String/byte[] copy thừa, dùng streaming và bounded buffers.
-8. Nếu consumer chậm, thiết kế backpressure, bounded queue và concurrency phù hợp.
-9. Giữ framing, content type, schema version và error handling rõ ràng.
-10. Chạy integration/load test với p50/p95/p99, throughput, CPU, memory và network.
-11. Thay đổi từng yếu tố, so sánh với baseline và kiểm tra không làm thay đổi semantics.
-12. Ghi kết quả, điều kiện benchmark và trade-off để lần tối ưu sau có thể tái lập.
+1. Map the real path from producer object to consumer object.
+2. Measure serialization, deserialization, payload bytes, compressed bytes, CPU, network, queues, and end-to-end latency.
+3. Pinpoint the primary bottleneck: codec, payload size, connections, round trips, buffering, or consumer throughput.
+4. If codec/payload is the bottleneck, benchmark JSON, CBOR, Smile, or schema-based formats with identical semantics.
+5. If wire bytes are the bottleneck, measure compression algorithms and thresholds on real payloads.
+6. If connections/round trips are the bottleneck, examine connection pooling, keep-alive, HTTP/2, and batching.
+7. If memory is the bottleneck, strip unnecessary `String`/`byte[]` copies and adopt streaming and bounded buffers.
+8. If consumers are slow, design backpressure, bounded queues, and appropriate concurrency.
+9. Keep framing, content types, schema versions, and error handling explicit.
+10. Run integration/load tests capturing p50/p95/p99, throughput, CPU, memory, and network.
+11. Change one factor at a time, compare against baseline, and verify semantics remain intact.
+12. Document results, benchmark conditions, and trade-offs so future optimizations can reproduce them.
 
-## Kết luận
+## Conclusion
 
-Tối ưu định dạng tập trung vào cách Jackson biểu diễn object thành bytes và ngược lại: JSON, CBOR, Smile hoặc format schema-based có thể khác về kích thước, CPU, allocation và interoperability. Tối ưu truyền dữ liệu tập trung vào đường đi của bytes: compression, connection reuse, HTTP/2, batching, streaming, buffering, framing và backpressure. Compression nằm giữa hai lớp vì nó thay đổi payload truyền đi nhưng cũng tiêu tốn CPU. Không có một lựa chọn luôn nhanh nhất; hãy đo codec riêng, sau đó chạy load test end-to-end với cùng semantics và payload đại diện. Chọn tối ưu theo nút thắt thực tế, giữ contract rõ ràng và theo dõi cả throughput lẫn tail latency, memory và chi phí vận hành.
+Format optimization focuses on how Jackson represents objects as bytes and back: JSON, CBOR, Smile, or schema-based formats can differ in size, CPU, allocation, and interoperability. Data transfer optimization focuses on the byte path: compression, connection reuse, HTTP/2, batching, streaming, buffering, framing, and backpressure. Compression bridges both layers because it shrinks transmitted payloads at a CPU cost. No single option is universally fastest; measure codecs separately, then run end-to-end load tests with identical semantics and representative payloads. Pick optimizations matching actual bottlenecks, keep contracts explicit, and track throughput alongside tail latency, memory, and operational cost.
 
-## Tài liệu tham khảo
+## References
 
-- [Jackson Databind](https://github.com/FasterXML/jackson-databind) — API `ObjectMapper`, `ObjectWriter`, streaming và data binding.
-- [Jackson Dataformats Binary](https://github.com/FasterXML/jackson-dataformats-binary) — các module CBOR và Smile.
-- [JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh) — framework benchmark JVM với warmup, fork và measurement iteration.
-- [HTTP Semantics — RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) — semantics của HTTP representation và content negotiation.
-- [HTTP/2 — RFC 9113](https://www.rfc-editor.org/rfc/rfc9113) — multiplexed streams, framing và flow control.
+- [Jackson Databind](https://github.com/FasterXML/jackson-databind) — `ObjectMapper`, `ObjectWriter`, streaming, and data binding APIs.
+- [Jackson Dataformats Binary](https://github.com/FasterXML/jackson-dataformats-binary) — CBOR and Smile modules.
+- [JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh) — JVM benchmarking framework with warmup, forks, and measurement iterations.
+- [HTTP Semantics — RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) — HTTP representation and content negotiation semantics.
+- [HTTP/2 — RFC 9113](https://www.rfc-editor.org/rfc/rfc9113) — multiplexed streams, framing, and flow control.

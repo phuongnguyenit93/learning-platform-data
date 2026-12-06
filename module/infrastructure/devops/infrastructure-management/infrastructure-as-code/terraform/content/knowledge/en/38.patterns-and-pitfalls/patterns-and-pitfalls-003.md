@@ -1,64 +1,64 @@
-# Quản lý nhiều tài khoản hoặc nhiều vùng với ranh giới state rõ ràng
+# Managing Multiple Accounts or Multiple Regions with Clear State Boundaries
 
-Khi một hệ thống Terraform triển khai trên nhiều tài khoản cloud hoặc nhiều vùng địa lý, cấu hình cần xác định rõ tài nguyên nào thuộc phạm vi quản lý của từng state. Nếu gom mọi môi trường, tài khoản và vùng vào một state lớn, một lần thay đổi nhỏ có thể kéo theo kế hoạch rất rộng, tăng quyền truy cập cần thiết và làm nhiều nhóm phụ thuộc vào cùng một nhịp triển khai. Nếu chia state quá nhỏ, việc quản lý phụ thuộc, đầu ra và quy trình phát hành lại trở nên phức tạp.
+When a Terraform system deploys across multiple cloud accounts or multiple geographic regions, configurations must clearly specify which resources belong to each state's management scope. Putting every environment, account, and region into a single large state causes even minor changes to produce massive plans, expands required access permissions, and forces multiple teams onto the same deployment cadence. Splitting state too finely, on the other hand, complicates dependency, output, and release management.
 
-Thiết kế tốt cần cân bằng ba ranh giới: **provider** xác định Terraform gọi API ở tài khoản và vùng nào; **state** xác định tập tài nguyên Terraform cùng quản lý; **module** đóng gói logic cấu hình có thể tái sử dụng. Ba khái niệm này liên quan nhưng không thay thế nhau. Provider alias không tạo ra state riêng, còn việc tạo nhiều workspace không tự động tạo ranh giới bảo mật giữa các tài khoản.
+Good design balances three boundaries: **provider** determines which account and region Terraform calls APIs against; **state** defines the set of resources Terraform manages together; **module** encapsulates reusable configuration logic. These three concepts are related but not interchangeable. A provider alias does not create a separate state, and creating multiple workspaces does not automatically establish a security boundary across accounts.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chọn ranh giới state theo môi trường, tài khoản, vùng, nhóm dịch vụ và quyền sở hữu.
-- Cấu hình provider cho nhiều tài khoản hoặc vùng, bao gồm alias và assume role.
-- Thiết kế backend key riêng và quy trình CI/CD cho từng state.
-- Chia sẻ thông tin giữa các state mà không tạo phụ thuộc vòng hoặc cấp quyền đọc quá rộng.
-- Nhận diện các lỗi thường gặp khi triển khai nhiều tài khoản, nhiều vùng và refactor state.
+- Choose state boundaries by environment, account, region, service group, and ownership.
+- Configure providers for multiple accounts or regions, including aliases and role assumption.
+- Design dedicated backend keys and CI/CD workflows per state.
+- Share information across states without introducing circular dependencies or overly broad read permissions.
+- Identify common pitfalls when deploying across multiple accounts/regions and refactoring state.
 
-## 1. Phân biệt provider, state và module
+## 1. Distinguishing provider, state, and module
 
-Terraform cần ba lớp cấu trúc để triển khai một hệ thống lớn:
+Terraform relies on three structural layers to deploy a large system:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Provider configuration | Chọn API, thông tin xác thực, tài khoản và vùng đích cho thao tác tài nguyên | AWS account `123456789012`, region `ap-southeast-1` |
-| State | Lưu ánh xạ địa chỉ Terraform với các đối tượng thật mà state đó quản lý | State của mạng production tại `ap-southeast-1` |
-| Module | Đóng gói tài nguyên và logic cấu hình để gọi lại | Module tạo VPC, subnet và route table |
+| Provider configuration | Selects API, authentication details, target account, and target region for resource operations | AWS account `123456789012`, region `ap-southeast-1` |
+| State | Stores the mapping between Terraform addresses and real-world objects managed by that state | State of the production network in `ap-southeast-1` |
+| Module | Encapsulates resources and configuration logic for reuse | Module creating VPC, subnets, and route tables |
 
-Một cấu hình có thể khai báo nhiều provider configuration bằng `alias`. Một lần chạy Terraform vẫn dùng một state backend và một workspace tại một thời điểm. Vì vậy, hai provider alias trong cùng root module có thể quản lý tài nguyên ở hai tài khoản, nhưng các tài nguyên đó vẫn nằm trong cùng state.
+A single configuration can declare multiple provider configurations using `alias`. A single Terraform run still uses one state backend and one workspace at a time. Therefore, two provider aliases in the same root module can manage resources in two accounts, yet those resources still live in the same state.
 
-Ngược lại, hai root module độc lập có thể dùng cùng một module nguồn, nhưng mỗi root module khởi tạo với backend key khác nhau và có state riêng. Đây thường là cách phù hợp khi các môi trường hoặc vùng cần triển khai, phân quyền, phê duyệt và phục hồi độc lập.
+Conversely, two independent root modules can call the same source module, while each initializes with a different backend key and maintains a separate state. This is typically appropriate when environments or regions need independent deployment, access control, approval, and recovery.
 
-## 2. Chọn ranh giới state theo vòng đời và quyền sở hữu
+## 2. Choosing state boundaries by lifecycle and ownership
 
-### 2.1. Các chiều cần cân nhắc
+### 2.1. Dimensions to consider
 
-Không có một công thức duy nhất cho mọi tổ chức. Trước khi tách state, hãy xem xét:
+There is no single formula for every organization. Before splitting states, evaluate:
 
-- **Môi trường:** development, staging và production thường cần quyền truy cập, lịch phát hành và mức độ bảo vệ khác nhau.
-- **Tài khoản:** tài khoản security, logging, shared services và workload thường có nhóm sở hữu và chính sách quyền riêng.
-- **Vùng:** mỗi vùng có thể có endpoint, quota, mạng, dữ liệu và quy trình phục hồi riêng.
-- **Nhóm dịch vụ:** mạng nền, identity, database và ứng dụng có thể có vòng đời thay đổi khác nhau.
-- **Quyền sở hữu:** nhóm nào được phép đọc, lập kế hoạch và áp dụng thay đổi cho tập tài nguyên đó?
-- **Phạm vi ảnh hưởng:** nếu state bị lỗi hoặc một lần apply thất bại, bao nhiêu hệ thống bị ảnh hưởng?
+- **Environment:** development, staging, and production usually require different access permissions, release schedules, and protection levels.
+- **Account:** security, logging, shared services, and workload accounts typically have distinct owning teams and permission policies.
+- **Region:** each region may have its own endpoints, quotas, networks, data, and recovery procedures.
+- **Service group:** core networking, identity, databases, and applications may follow different change lifecycles.
+- **Ownership:** which team is permitted to read, plan, and apply changes for that set of resources?
+- **Blast radius:** if a state breaks or an apply fails, how many systems are affected?
 
-Một state nên chứa những tài nguyên có quan hệ vận hành chặt chẽ, thường được thay đổi cùng nhau và có cùng ranh giới tin cậy. Không nên tách state chỉ vì muốn mỗi resource có một file riêng; điều đó tạo quá nhiều điểm phối hợp và làm tăng số lượng hợp đồng dữ liệu giữa các state.
+A state should contain resources that are operationally coupled, commonly changed together, and share the same trust boundary. Do not split state just to give every resource its own file; that creates excessive coordination points and multiplies inter-state data contracts.
 
-### 2.2. Ví dụ bố trí state
+### 2.2. Example state layout
 
-Một hệ thống có hai môi trường, hai tài khoản workload và hai vùng có thể tổ chức như sau:
+A system with two environments, two workload accounts, and two regions can be organized as follows:
 
-| Phạm vi | Backend key minh họa | Mục đích |
+| Scope | Illustrative backend key | Purpose |
 |---|---|---|
-| Production, account payments, vùng Singapore, network | `prod/payments/ap-southeast-1/network.tfstate` | VPC và mạng của workload payments |
-| Production, account payments, vùng Singapore, application | `prod/payments/ap-southeast-1/app.tfstate` | Compute và tài nguyên ứng dụng |
-| Production, account payments, vùng Sydney, network | `prod/payments/ap-southeast-2/network.tfstate` | Mạng cho vùng dự phòng hoặc vùng thứ hai |
-| Production, account payments, vùng Sydney, application | `prod/payments/ap-southeast-2/app.tfstate` | Compute và tài nguyên ứng dụng ở vùng thứ hai |
-| Staging, account staging, vùng Singapore, platform | `staging/platform/ap-southeast-1/platform.tfstate` | Tài nguyên phục vụ kiểm thử |
-| Shared services, account dùng chung, vùng Singapore | `shared/services/ap-southeast-1/shared.tfstate` | Dịch vụ dùng chung theo phạm vi được xác định |
+| Production, payments account, Singapore region, network | `prod/payments/ap-southeast-1/network.tfstate` | VPC and networking for the payments workload |
+| Production, payments account, Singapore region, application | `prod/payments/ap-southeast-1/app.tfstate` | Compute and application resources |
+| Production, payments account, Sydney region, network | `prod/payments/ap-southeast-2/network.tfstate` | Networking for the secondary or DR region |
+| Production, payments account, Sydney region, application | `prod/payments/ap-southeast-2/app.tfstate` | Compute and application resources in the second region |
+| Staging, staging account, Singapore region, platform | `staging/platform/ap-southeast-1/platform.tfstate` | Resources for testing |
+| Shared services, shared account, Singapore region | `shared/services/ap-southeast-1/shared.tfstate` | Shared services within defined scope |
 
-Các tên key chỉ là ví dụ. Tổ chức có thể chọn một state cho cả network và application nếu chúng do cùng một nhóm sở hữu, có cùng vòng đời và cần thay đổi cùng nhau. Nếu mạng được quản lý bởi nhóm platform độc lập, tách state giúp giới hạn quyền ghi và phạm vi tác động.
+These key names are examples only. An organization may choose a single state for both network and application if they share the same owning team, lifecycle, and need to change together. If networking is managed by an independent platform team, splitting the state helps limit write permissions and blast radius.
 
-### 2.3. Cấu trúc thư mục root module
+### 2.3. Root module directory structure
 
-Một cách tổ chức phổ biến là tách cấu hình triển khai thực tế (*live configuration*) khỏi module tái sử dụng:
+A common layout separates live deployment configurations (*live configuration*) from reusable modules:
 
 ```text
 terraform/
@@ -84,11 +84,11 @@ terraform/
         foundation/
 ```
 
-Mỗi thư mục triển khai là một root module có thể có backend key, biến đầu vào, provider configuration và pipeline riêng. Các root module gọi module nguồn để tái sử dụng logic, nhưng không chia sẻ state chỉ vì cùng dùng một module.
+Each deployment directory is a root module that can have its own backend key, input variables, provider configurations, and pipeline. Root modules call source modules to reuse logic, without sharing state merely because they use the same module.
 
-## 3. Tách backend key cho từng state
+## 3. Separating backend keys for each state
 
-Với nhóm làm việc chung, remote backend giúp lưu state tập trung, hỗ trợ kiểm soát truy cập và khóa khi nhiều người cùng thao tác. Mỗi root module độc lập phải trỏ tới một vị trí state riêng. Với S3 backend, có thể dùng cấu hình backend một phần trong HCL:
+For collaborating teams, a remote backend stores state centrally, supporting access control and locking when multiple operators work concurrently. Every independent root module must point to a distinct state location. With an S3 backend, you can use partial backend configuration in HCL:
 
 ```hcl
 terraform {
@@ -96,7 +96,7 @@ terraform {
 }
 ```
 
-Ví dụ file cấu hình backend dành cho state network production ở vùng Singapore:
+Example backend config file for the production network state in Singapore:
 
 ```hcl
 bucket  = "company-terraform-state"
@@ -105,23 +105,23 @@ region  = "ap-southeast-1"
 encrypt = true
 ```
 
-Khởi tạo root module với file backend tương ứng:
+Initialize the root module with the corresponding backend file:
 
 ```bash
 terraform init -backend-config=backend-prod-payments-sg.hcl
 ```
 
-File backend dành cho application, vùng Sydney hoặc staging phải có key riêng. Không dùng chung một key cho nhiều root module vì các lần ghi có thể ghi đè state của nhau hoặc làm các pipeline thao tác trên cùng một tập tài nguyên ngoài dự kiến.
+Backend files for application, Sydney region, or staging must use distinct keys. Never share a single key across multiple root modules because subsequent writes can overwrite each other's state or cause pipelines to operate unexpectedly on the same set of resources.
 
-Giá trị `region` trong cấu hình S3 backend là vùng lưu bucket state. Nó có thể khác vùng mà AWS provider dùng để tạo tài nguyên. Backend và provider là hai cấu hình riêng, có thể cần danh tính hoặc vai trò truy cập khác nhau.
+The `region` value in the S3 backend configuration specifies the region holding the state bucket. It can differ from the region the AWS provider uses to create resources. Backend and provider are two separate configurations and may require different identities or access roles.
 
-Không đặt access key, secret key hoặc token dài hạn trong file backend được commit vào repository. Dùng workload identity, biến môi trường, profile hoặc cơ chế xác thực được tổ chức phê duyệt. Bật mã hóa, versioning, phân quyền tối thiểu và cơ chế khóa phù hợp cho nơi lưu state.
+Do not place access keys, secret keys, or long-lived tokens in backend files committed to a repository. Use workload identity, environment variables, profiles, or authentication mechanisms approved by the organization. Enable encryption, versioning, least-privilege access, and appropriate locking on state storage.
 
-## 4. Cấu hình nhiều tài khoản và nhiều vùng bằng provider alias
+## 4. Configuring multiple accounts and regions with provider aliases
 
-### 4.1. Một root module điều phối hai phạm vi
+### 4.1. One root module coordinating two scopes
 
-Khi hai nhóm tài nguyên cần được quản lý trong cùng một lần thay đổi, root module có thể khai báo nhiều provider configuration. Ví dụ sau dùng AWS provider để tạo tài nguyên ở tài khoản chính và tài khoản phục hồi:
+When two sets of resources must be managed within a single change, the root module can declare multiple provider configurations. The following example uses the AWS provider to create resources in a primary account and a disaster recovery account:
 
 ```hcl
 variable "primary_account_id" {
@@ -188,13 +188,13 @@ module "dr_network" {
 }
 ```
 
-`allowed_account_ids` giúp provider từ chối làm việc nếu danh tính thực tế không thuộc tài khoản được khai báo. Đây là lớp bảo vệ bổ sung chống triển khai nhầm account. Các role trong ví dụ cần có trust policy cho phép danh tính CI/CD hoặc người vận hành assume role, đồng thời chỉ cấp quyền tối thiểu cho tài nguyên cần quản lý.
+`allowed_account_ids` causes the provider to refuse operations if the actual identity does not belong to the declared account. This is an extra safeguard against deploying to the wrong account. The roles in the example need trust policies permitting the CI/CD or operator identity to assume them, while granting least-privilege permissions for the managed resources.
 
-Root module truyền provider configuration vào module con qua thuộc tính `providers`. Module con dùng provider `aws` được ánh xạ từ root module; module con tái sử dụng không nên tự nhúng thông tin tài khoản hay region cố định.
+The root module passes provider configurations into child modules via the `providers` attribute. Child modules use the `aws` provider mapped from the root module; reusable child modules should not hardcode fixed account or region details.
 
-### 4.2. Quy ước trong module con
+### 4.2. Conventions in child modules
 
-Module con nên khai báo provider source và version constraint, nhưng để root module cấp cấu hình xác thực và vùng:
+Child modules should declare the provider source and version constraints, leaving the root module to supply authentication and region settings:
 
 ```hcl
 terraform {
@@ -223,11 +223,11 @@ resource "aws_vpc" "this" {
 }
 ```
 
-Ràng buộc phiên bản trên chỉ minh họa cách khai báo khoảng tương thích; dự án thực tế cần chọn và kiểm thử phiên bản provider phù hợp, đồng thời commit `.terraform.lock.hcl` để các lần khởi tạo có lựa chọn provider nhất quán. Module con không nên khai báo provider block riêng để giữ khả năng tái sử dụng và tương thích với module `for_each` hoặc `count`.
+The version constraint above simply illustrates how to declare a compatible range; real projects should select and test suitable provider versions and commit `.terraform.lock.hcl` so initializations select providers consistently. Child modules should not declare their own `provider` blocks in order to remain reusable and compatible with module `for_each` or `count`.
 
-Nếu một module con thật sự cần hai cấu hình provider cùng loại, module phải khai báo alias được chấp nhận trong `configuration_aliases`, rồi root module ánh xạ từng alias qua `providers`. Chỉ thêm alias khi logic module thực sự cần thao tác trên nhiều phạm vi cùng lúc.
+If a child module genuinely needs two provider configurations of the same type, it must declare accepted aliases in `configuration_aliases`, and the root module maps each alias via `providers`. Only add aliases when module logic actually needs to operate across multiple scopes simultaneously.
 
-Ví dụ module con cần provider thứ hai để cấu hình một tài nguyên ở vùng replica:
+Example of a child module needing a second provider to configure a resource in a replica region:
 
 ```hcl
 terraform {
@@ -244,7 +244,7 @@ data "aws_caller_identity" "replica" {
 }
 ```
 
-Ở root module, ánh xạ cấu hình provider cho cả tên mặc định và alias mà module con yêu cầu:
+In the root module, map provider configurations for both the default name and the alias required by the child module:
 
 ```hcl
 module "replication" {
@@ -257,30 +257,30 @@ module "replication" {
 }
 ```
 
-### 4.3. Khi nào nên dùng root module và state riêng?
+### 4.3. When to use separate root modules and states?
 
-Provider alias phù hợp khi một thay đổi có quan hệ chặt chẽ cần tác động tới nhiều account hoặc region cùng lúc, ví dụ cấu hình một quan hệ replication giữa hai vùng. Nếu các vùng có lịch phát hành, quyền sở hữu hoặc phương án phục hồi độc lập, nên dùng root module và state riêng cho từng vùng.
+Provider aliases are suitable when a tightly coupled change must affect multiple accounts or regions at once, such as configuring a replication relationship between two regions. If regions have independent release schedules, ownership, or recovery procedures, use separate root modules and states per region.
 
-Không nên đặt hàng trăm tài nguyên thuộc nhiều nhóm và tài khoản vào một state chỉ để có thể tham chiếu provider alias. State lớn làm tăng phạm vi quyền truy cập, thời gian plan và hậu quả của một thao tác sai. Một lần apply cũng có thể thành công một phần: tài nguyên ở account thứ nhất đã thay đổi trong khi API của account thứ hai gặp lỗi.
+Do not place hundreds of resources belonging to different teams and accounts into a single state just to reference provider aliases. Large states increase access scope, plan duration, and the consequences of a mistake. An apply can also partially succeed: resources in the first account change while an API call in the second account fails.
 
-## 5. Quản lý thông tin xác thực và ranh giới tin cậy
+## 5. Managing credentials and trust boundaries
 
-Mỗi tài khoản nên có role triển khai riêng hoặc một cơ chế liên kết danh tính được kiểm soát. Pipeline lấy danh tính từ workload identity/OIDC hoặc cơ chế xác thực tập trung, sau đó assume role vào đúng account. Hạn chế cấp quyền trực tiếp bằng access key dài hạn cho từng developer.
+Each account should have dedicated deployment roles or a controlled identity federation mechanism. Pipelines obtain identity from workload identity/OIDC or centralized authentication, then assume a role into the target account. Avoid issuing direct long-lived access keys to individual developers.
 
-Các nguyên tắc cần áp dụng:
+Principles to enforce:
 
-- Dùng role riêng theo môi trường hoặc phạm vi dịch vụ khi cần tách quyền ghi.
-- Giới hạn trust policy theo danh tính, repository, branch, môi trường CI/CD hoặc điều kiện tương ứng của nền tảng.
-- Tách quyền đọc state khỏi quyền ghi state và quyền thay đổi hạ tầng nếu hệ thống hỗ trợ.
-- Kiểm tra account ID, subscription ID hoặc project ID trước khi thao tác.
-- Không dùng cùng một danh tính production cho staging chỉ để đơn giản hóa cấu hình.
-- Lưu audit log cho thao tác assume role và thao tác thay đổi tài nguyên.
+- Use separate roles per environment or service scope when write permissions must be isolated.
+- Restrict trust policies by identity, repository, branch, CI/CD environment, or equivalent platform conditions.
+- Separate state read permissions from state write and infrastructure modification permissions if the platform supports it.
+- Verify account ID, subscription ID, or project ID before performing operations.
+- Never use the same production identity for staging merely to simplify setup.
+- Retain audit logs for role assumption and resource mutation operations.
 
-Tên profile hoặc tên role không đủ để chứng minh đang ở đúng account. Hãy kiểm tra danh tính thực tế bằng provider guard như `allowed_account_ids` và thông tin caller identity trong quy trình xác minh. Region cũng phải được khai báo tường minh; tránh phụ thuộc vào region mặc định từ máy developer hoặc runner.
+Profile names or role names alone are not sufficient proof of targeting the right account. Verify the actual identity with provider guards such as `allowed_account_ids` and caller identity checks during verification steps. Regions must also be declared explicitly; avoid relying on default regions from developer machines or runners.
 
-## 6. Chia sẻ đầu ra giữa các state
+## 6. Sharing outputs across states
 
-Khi state application cần biết ID subnet do state network quản lý, có thể sử dụng `terraform_remote_state` để đọc output của state nền:
+When the application state needs subnet IDs managed by the network state, `terraform_remote_state` can be used to read outputs from the foundational state:
 
 ```hcl
 data "terraform_remote_state" "network" {
@@ -300,99 +300,99 @@ module "application" {
 }
 ```
 
-Đây là ví dụ về cách truyền output, không phải lời khuyên cấp quyền đọc state một cách rộng rãi. Người có quyền đọc remote state object thường có thể đọc toàn bộ nội dung state ở backend, không chỉ những output được tham chiếu. State có thể chứa dữ liệu nhạy cảm. Nếu nhóm application không được phép đọc state network, hãy xuất thông tin cần thiết qua một kênh chia sẻ có kiểm soát hơn, chẳng hạn Parameter Store, service catalog, DNS hoặc artifact đầu ra đã được giới hạn.
+This illustrates how outputs are passed, not a recommendation to grant broad state read access. Anyone with permission to read a remote state object can typically read the entire state contents in the backend, not just the referenced outputs. State can contain sensitive data. If the application team is not permitted to read the network state, export the necessary values through a more controlled sharing channel, such as Parameter Store, a service catalog, DNS, or restricted output artifacts.
 
-Giữ hợp đồng giữa các state nhỏ và ổn định. Chỉ xuất các giá trị cần thiết như VPC ID, subnet ID hoặc endpoint. Tránh để state A đọc state B, trong khi state B lại đọc output của A; phụ thuộc vòng khiến thứ tự triển khai và phục hồi khó xác định.
+Keep contracts between states small and stable. Export only required values such as VPC IDs, subnet IDs, or endpoints. Avoid having state A read state B while state B also reads outputs from A; circular dependencies make deployment and recovery order indeterminate.
 
-Nếu cần thay đổi cấu trúc output, hãy cập nhật theo hướng tương thích: bổ sung output mới, cập nhật consumer, quan sát các pipeline đã chuyển đổi rồi mới loại bỏ output cũ. Không đổi tên hoặc xóa output dùng chung mà chưa xác định toàn bộ consumer.
+If an output structure must change, update it in a backward-compatible manner: add the new output, update consumers, observe migrated pipelines, and only then remove the old output. Never rename or delete shared outputs without identifying all consumers.
 
-## 7. Thiết kế CI/CD theo từng state
+## 7. Designing CI/CD per state
 
-Mỗi root module và state nên có một pipeline hoặc một job có tham số rõ ràng. Pipeline có thể dùng ma trận môi trường/tài khoản/vùng, nhưng mỗi job cần xác định tường minh:
+Each root module and state should have a dedicated pipeline or a clearly parameterized job. Pipelines can use an environment/account/region matrix, but each job must explicitly specify:
 
-- Thư mục root module và phiên bản Terraform.
-- Backend config và key của state.
-- Danh tính CI/CD được phép truy cập account đích.
-- Biến region, account ID và các giá trị đầu vào.
-- File plan, người phê duyệt và phạm vi áp dụng.
-- Cơ chế khóa state và giới hạn chạy đồng thời cho cùng state.
+- Root module directory and Terraform version.
+- Backend configuration and state key.
+- CI/CD identity permitted to access the target account.
+- Region, account ID, and input variables.
+- Plan file, approvers, and apply scope.
+- State locking mechanism and concurrency limits for the same state.
 
-Ví dụ một chuỗi bước ở mức khái niệm:
+Conceptual example of a step sequence:
 
 ```text
-Chọn root module: live/production/payments/ap-southeast-1/network
-Lấy danh tính CI/CD và assume role đúng account
-terraform init với backend config tương ứng
-Kiểm tra workspace, account ID và region
+Select root module: live/production/payments/ap-southeast-1/network
+Obtain CI/CD identity and assume role into target account
+terraform init with matching backend config
+Verify workspace, account ID, and region
 terraform plan -out=tfplan
-Lưu plan ở nơi được bảo vệ và yêu cầu phê duyệt
+Store plan in protected location and require approval
 terraform apply tfplan
-Kiểm tra output và trạng thái tài nguyên
+Verify outputs and resource status
 ```
 
-Không dùng cùng một plan file cho hai account hoặc hai region. Plan được tạo trong ngữ cảnh cấu hình, provider, biến và state cụ thể; cần tạo lại nếu một trong các yếu tố đó thay đổi. Plan file cũng có thể chứa dữ liệu nhạy cảm, nên phải bảo vệ quyền truy cập và thời hạn lưu trữ.
+Never reuse the same plan file across two accounts or two regions. A plan is generated within the context of a specific configuration, provider, variables, and state; it must be regenerated if any of those change. Plan files may also contain sensitive data, so access permissions and retention must be controlled.
 
-CI/CD nên khóa hoặc tuần tự hóa các lần apply cùng một state. Các state độc lập có thể chạy song song nếu không có phụ thuộc vận hành hoặc giới hạn API chung gây ảnh hưởng. Nếu state ứng dụng phụ thuộc state mạng, pipeline cần thể hiện thứ tự: triển khai nền tảng trước, sau đó mới triển khai consumer. Tránh dùng một job tổng hợp có quyền production trên mọi tài khoản nếu không cần thiết.
+CI/CD should lock or serialize applies targeting the same state. Independent states can run in parallel if there are no operational dependencies or shared API rate limits. If the application state depends on the network state, the pipeline must reflect the order: deploy the foundation first, then deploy consumers. Avoid using a single monolithic job holding production permissions across every account when unnecessary.
 
-## 8. Xử lý tài nguyên dùng chung và tài nguyên toàn cục
+## 8. Handling shared and global resources
 
-Một số thành phần được dùng ở nhiều vùng hoặc nhiều tài khoản nhưng không nhất thiết phải nhân bản ở mọi nơi. Ví dụ, tổ chức có thể có tài khoản quản lý DNS, tài khoản logging tập trung, mạng hub hoặc kho artifact dùng chung. Hãy xác định tài nguyên nào là:
+Some components are used across multiple regions or accounts without needing duplication everywhere. For example, an organization might have a DNS management account, a centralized logging account, a hub network, or a shared artifact repository. Identify which resources are:
 
-- **Theo vùng:** VPC, subnet, route table, compute, database và nhiều dịch vụ có endpoint theo region.
-- **Theo tài khoản:** IAM role, policy, account baseline, một số cấu hình bảo mật và logging.
-- **Dùng chung hoặc toàn cục:** DNS zone, registry trung tâm, danh mục dịch vụ hoặc tài nguyên được nền tảng quản lý tập trung.
+- **Regional:** VPCs, subnets, route tables, compute, databases, and many services with regional endpoints.
+- **Account-level:** IAM roles, policies, account baselines, and certain security and logging configurations.
+- **Shared or global:** DNS zones, central registries, service catalogs, or centrally managed platform resources.
 
-Không giả định một resource có tên giống nhau ở hai vùng là cùng một đối tượng. Cũng không giả định resource toàn cục có thể được tạo lặp trong mỗi state. Xác minh phạm vi của dịch vụ và provider resource trước khi chọn state sở hữu. Một đối tượng thật chỉ nên có một địa chỉ Terraform chịu trách nhiệm quản lý trong cùng mô hình vận hành.
+Do not assume a resource with the same name in two regions is the same object. Nor should you assume global resources can be created repeatedly in every state. Verify the scope of the service and provider resource before selecting the owning state. Each real-world object should have only one managing Terraform address within the same operational model.
 
-## 9. Các lỗi thường gặp khi quản lý nhiều account và region
+## 9. Common pitfalls in multi-account and multi-region management
 
-| Lỗi | Nguyên nhân | Cách phòng tránh hoặc xử lý |
+| Pitfall | Cause | Prevention or remediation |
 |---|---|---|
-| Tạo tài nguyên nhầm account | Dùng credential hoặc profile mặc định không đúng | Assume role tường minh, đặt `allowed_account_ids`, kiểm tra caller identity trước plan/apply |
-| Tạo tài nguyên nhầm region | Dựa vào region mặc định của runner hoặc máy cá nhân | Khai báo region trong provider và kiểm tra lại trong pipeline |
-| Nhiều root module dùng chung backend key | Sao chép file backend mà quên đổi key | Quy ước key chứa môi trường, account, region và nhóm dịch vụ; kiểm tra key trong review |
-| Nghĩ provider alias tạo state riêng | Nhầm lẫn provider và state | Tách root module/backend key nếu cần vòng đời và quyền truy cập độc lập |
-| Module con gọi sai provider | Không truyền alias qua `providers` hoặc module tự cấu hình provider | Khai báo mapping ở root và giữ module con có thể tái sử dụng |
-| Một state quá lớn | Gom nhiều nhóm sở hữu và nhiều vòng đời vào cùng state | Tách theo quyền sở hữu và blast radius, lập kế hoạch migration có backup |
-| Quá nhiều state nhỏ | Chia theo từng resource hoặc từng thuộc tính | Gom các tài nguyên thường thay đổi cùng nhau và giảm số hợp đồng output |
-| Phụ thuộc vòng giữa các state | Các root module đọc output lẫn nhau | Thiết kế hướng phụ thuộc một chiều, tách lớp nền và consumer |
-| Lộ thông tin nhạy cảm qua remote state | Consumer được cấp quyền đọc state chỉ để lấy vài output | Dùng kênh chia sẻ output hẹp hơn hoặc state không chứa bí mật |
-| Apply đồng thời gây xung đột | Nhiều pipeline thao tác cùng state hoặc tài nguyên dùng chung | Dùng state locking, CI concurrency và thứ tự triển khai rõ ràng |
-| Drift giữa các vùng | Thay đổi thủ công hoặc triển khai không đồng nhất | Chạy plan riêng từng vùng, quản lý phiên bản module và phát hành có kiểm soát |
-| Khó phục hồi sau lỗi một vùng | State và quy trình failover không được kiểm thử | Giữ state tách biệt, backup và diễn tập phục hồi/failover định kỳ |
+| Creating resources in the wrong account | Wrong default credentials or profile used | Explicitly assume role, set `allowed_account_ids`, verify caller identity before plan/apply |
+| Creating resources in the wrong region | Relying on runner or local machine default region | Declare region in provider and verify in pipeline |
+| Multiple root modules sharing a backend key | Copying backend files and forgetting to change the key | Establish key naming conventions with environment, account, region, and service; check in review |
+| Assuming provider aliases create separate states | Confusing provider and state | Split root modules/backend keys when independent lifecycles and permissions are needed |
+| Child module using wrong provider | Failing to pass alias via `providers` or module configuring provider itself | Declare mappings at root and keep child modules reusable |
+| One overly large state | Combining multiple owners and lifecycles in one state | Split by ownership and blast radius; plan migrations with backups |
+| Too many tiny states | Splitting per individual resource or attribute | Group resources that commonly change together and reduce output contracts |
+| Circular dependencies between states | Root modules reading each other's outputs | Design unidirectional dependencies, separating foundation and consumer layers |
+| Exposing sensitive info via remote state | Consumers granted state read access just for a few outputs | Use a narrower output sharing channel or keep secrets out of state |
+| Concurrent applies causing conflicts | Multiple pipelines operating on the same state or shared resource | Use state locking, CI concurrency controls, and explicit deployment order |
+| Drift across regions | Manual edits or inconsistent deployments | Run plans per region, version modules, and release systematically |
+| Difficult recovery from regional failure | States and failover processes untested | Keep states isolated, back them up, and run periodic failover/recovery drills |
 
-## 10. Thay đổi ranh giới state an toàn
+## 10. Changing state boundaries safely
 
-Khi một state cần được tách theo tài khoản, vùng hoặc nhóm sở hữu, đây là một hoạt động migration có rủi ro. Không chỉ di chuyển file backend hoặc sao chép object state rồi để hai state cùng quản lý một tài nguyên.
+When a state must be split by account, region, or owning team, it is a risky migration activity. Do not simply move backend files or copy state objects and let two states manage the same resource.
 
-Quy trình migration nên gồm:
+A migration procedure should include:
 
-1. Kiểm kê resource addresses, ID thực tế, phụ thuộc và nhóm sở hữu trong state hiện tại.
-2. Xác định state đích, backend key, provider configuration, quyền và output contract.
-3. Tạo backup có thể phục hồi và đóng băng các pipeline ghi state liên quan.
-4. Chọn cách chuyển binding phù hợp: chuyển địa chỉ bằng `moved` block hoặc `terraform state mv`, hoặc import vào state đích sau khi gỡ binding khỏi state nguồn theo một quy trình đã kiểm soát.
-5. Đảm bảo tại mỗi thời điểm chỉ một state chịu trách nhiệm quản lý một đối tượng.
-6. Chạy plan riêng cho state nguồn và state đích; xác nhận không có create/destroy ngoài dự kiến.
-7. Cập nhật consumer, pipeline, quyền backend và tài liệu vận hành.
-8. Chỉ mở lại apply sau khi có người rà soát độc lập và xác nhận phương án rollback.
+1. Inventory resource addresses, real-world IDs, dependencies, and owning teams in the current state.
+2. Define target states, backend keys, provider configurations, permissions, and output contracts.
+3. Take recoverable backups and freeze related state-writing pipelines.
+4. Choose an appropriate binding transfer method: refactor addresses with `moved` blocks or `terraform state mv`, or import into the target state after removing bindings from the source state under a controlled process.
+5. Ensure that at any point in time only one state is responsible for managing an object.
+6. Run separate plans for the source state and target state; confirm no unexpected create or destroy actions.
+7. Update consumers, pipelines, backend permissions, and operational documentation.
+8. Re-enable applies only after independent review and confirmation of a rollback plan.
 
-Việc chuyển tài nguyên giữa hai state remote có thể cần nhiều bước và cơ chế khác nhau tùy backend, phiên bản Terraform và công cụ quản lý. Hãy thử trước trên bản sao hoặc môi trường kiểm thử. Không chỉnh sửa JSON state bằng tay để thay thế quy trình migration.
+Moving resources between two remote states may involve multiple steps and mechanisms depending on the backend, Terraform version, and management tooling. Test first on a copy or staging environment. Do not manually edit state JSON as a substitute for a migration procedure.
 
-## 11. Bài tập thiết kế
+## 11. Design exercise
 
-Một công ty có ba tài khoản: `shared-services`, `production` và `staging`. Ứng dụng payments cần chạy tại Singapore và Sydney. Mạng do nhóm platform quản lý; nhóm ứng dụng chỉ được phép triển khai compute và database trong các subnet đã cấp. Tài khoản shared-services quản lý logging và DNS dùng chung. Production cần phê duyệt trước apply, staging có thể triển khai tự động.
+A company has three accounts: `shared-services`, `production`, and `staging`. The payments application needs to run in Singapore and Sydney. Networking is managed by the platform team; the application team is only allowed to deploy compute and databases into provisioned subnets. The `shared-services` account manages shared logging and DNS. Production requires approval before apply, while staging can deploy automatically.
 
-Hãy đề xuất thiết kế theo các câu hỏi:
+Propose a design addressing these questions:
 
-1. Nên có những root module và state nào? Tài nguyên nào thuộc state theo account, region hoặc dịch vụ?
-2. Pipeline cần assume role nào khi triển khai network, application, logging và DNS?
-3. Khi nào dùng provider alias trong một root module, khi nào tạo root module/state riêng cho từng vùng?
-4. Làm sao truyền subnet ID và endpoint từ state platform sang state application mà không cấp quyền đọc state quá rộng?
-5. Làm thế nào để staging tự động triển khai trong khi production cần phê duyệt?
-6. Nếu region Sydney thất bại, làm sao phục hồi region đó mà không tác động state Singapore?
+1. Which root modules and states should exist? Which resources belong to states by account, region, or service?
+2. Which roles must pipelines assume when deploying network, application, logging, and DNS?
+3. When should provider aliases be used in a single root module, and when should separate root modules/states be created per region?
+4. How should subnet IDs and endpoints be passed from the platform state to the application state without granting overly broad state read access?
+5. How can staging deploy automatically while production requires approval?
+6. If the Sydney region fails, how can it be recovered without impacting the Singapore state?
 
-Một thiết kế hợp lý có thể tách state network theo account và region do nhóm platform sở hữu; state application theo môi trường, account, region và dịch vụ; state logging/DNS theo phạm vi dùng chung. Các pipeline dùng role riêng, kiểm tra account ID và region trước plan/apply. State application nhận subnet ID qua hợp đồng output được kiểm soát. Mỗi vùng có backend key và lock riêng; lỗi tại Sydney không buộc phải thay đổi state Singapore. Production có bước phê duyệt, staging dùng cùng module đã kiểm thử nhưng có biến và quyền riêng.
+A reasonable design separates network states by account and region owned by the platform team; application states by environment, account, region, and service; and logging/DNS states by shared scope. Pipelines use dedicated roles, verifying account ID and region before plan/apply. Application states receive subnet IDs via a controlled output contract. Each region has its own backend key and lock; an outage in Sydney does not force changes to the Singapore state. Production has an approval gate, while staging uses the same tested modules with separate variables and permissions.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-Provider configuration quyết định Terraform thao tác ở đâu; state xác định Terraform đang quản lý tập đối tượng nào; module giúp tái sử dụng logic. Hãy chọn state theo vòng đời, quyền sở hữu và phạm vi ảnh hưởng; dùng backend key riêng cho từng ranh giới; kiểm tra account và region trước khi triển khai; chia sẻ output theo hợp đồng nhỏ; và tổ chức pipeline độc lập có khóa cùng thứ tự phụ thuộc rõ ràng. Provider alias hữu ích cho một thay đổi điều phối nhiều phạm vi, còn các môi trường hoặc vùng cần vận hành độc lập nên có root module và state riêng.
+Provider configurations decide where Terraform operates; state defines which set of objects Terraform manages; modules enable logic reuse. Choose state boundaries based on lifecycle, ownership, and blast radius; use dedicated backend keys for each boundary; verify accounts and regions before deploying; share outputs via small contracts; and organize independent pipelines with locking and clear dependency ordering. Provider aliases are useful for a single change coordinating multiple scopes, while environments or regions requiring independent operations should have separate root modules and states.

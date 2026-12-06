@@ -1,49 +1,49 @@
-# Quy tắc bao gồm hoặc loại trừ điểm biên của khoảng
+# Rules for Including or Excluding Interval Boundary Points
 
-Trong pipeline **DATA_PROCESSING**, các thao tác lọc, phân loại, join và tổng hợp thường phải trả lời câu hỏi tưởng như đơn giản: một giá trị nằm **trong** hay **ngoài** một khoảng? Đó có thể là đơn hàng phát sinh trong ngày, giá trị tiền nằm trong bậc chiết khấu, một phép đo thuộc cửa sổ 5 phút, hay phiên bản giá còn hiệu lực vào thời điểm giao dịch.
+In **DATA_PROCESSING** pipelines, filtering, classification, joining, and aggregation operations repeatedly have to answer a deceptively simple question: does a value lie **inside** or **outside** an interval? That might be an order occurring on a given day, a monetary amount falling in a discount tier, a measurement belonging to a 5-minute window, or a price version still effective at transaction time.
 
-Nếu không định nghĩa rõ **điểm biên có được tính vào khoảng hay không**, cùng một bản ghi có thể bị đếm ở **hai nhóm**, bị bỏ khỏi **cả hai nhóm**, ghép nhầm với hai bản ghi tham chiếu hoặc bị đánh dấu “đến muộn” không nhất quán. Lỗi thường xảy ra đúng tại các giá trị bằng điểm bắt đầu hoặc kết thúc, nên ít xuất hiện khi kiểm thử với dữ liệu ngẫu nhiên.
+Without an explicit rule for **whether boundary points are included in an interval**, the same record can get counted in **two groups**, omitted from **both groups**, joined to two reference rows by mistake, or marked "late" inconsistently. Bugs typically strike right at exact start or end values, so they rarely surface when testing only with random samples.
 
-Bài thuộc chương **Số và thời gian** này thiết lập một hợp đồng nhất quán cho khoảng số và khoảng thời gian, cách triển khai bằng **Java Collections và Stream API**, đối chiếu với SQL, và cách áp dụng cho batch, streaming, cửa sổ event time, join phân tán, giới hạn tài nguyên, xử lý lỗi và kiểm chứng kết quả.
+This lesson in the **Numbers and Time** chapter establishes a consistent contract for numeric and temporal intervals, demonstrates implementations using **Java Collections and the Stream API**, compares against SQL, and applies it to batch, streaming, event-time windows, distributed joins, resource bounds, error handling, and result verification.
 
-## 1. Bốn kiểu khoảng cơ bản
+## 1. Four Basic Interval Types
 
-Cho hai biên `a` và `b`, giả sử `a < b`:
+Given two bounds `a` and `b`, assuming `a < b`:
 
-| Ký hiệu | Tên | Điều kiện giá trị `x` được nhận | Có tính `a`? | Có tính `b`? |
+| Notation | Name | Condition for Value `x` to Be Accepted | Includes `a`? | Includes `b`? |
 |---|---|---|---|---|
-| `[a,b]` | Khoảng đóng | `a <= x && x <= b` | Có | Có |
-| `[a,b)` | Đóng trái, mở phải | `a <= x && x < b` | Có | Không |
-| `(a,b]` | Mở trái, đóng phải | `a < x && x <= b` | Không | Có |
-| `(a,b)` | Khoảng mở | `a < x && x < b` | Không | Không |
+| `[a,b]` | Closed interval | `a <= x && x <= b` | Yes | Yes |
+| `[a,b)` | Left-closed, right-open | `a <= x && x < b` | Yes | No |
+| `(a,b]` | Left-open, right-closed | `a < x && x <= b` | No | Yes |
+| `(a,b)` | Open interval | `a < x && x < b` | No | No |
 
-Ví dụ `a=10`, `b=20`:
+Example with `a=10`, `b=20`:
 
-| Giá trị thử | `[10,20]` | `[10,20)` | `(10,20]` | `(10,20)` |
+| Test Value | `[10,20]` | `[10,20)` | `(10,20]` | `(10,20)` |
 |---:|---|---|---|---|
-| 9 | Không | Không | Không | Không |
-| **10** | Có | **Có** | Không | Không |
-| 15 | Có | Có | Có | Có |
-| **20** | **Có** | Không | **Có** | Không |
-| 21 | Không | Không | Không | Không |
+| 9 | No | No | No | No |
+| **10** | Yes | **Yes** | No | No |
+| 15 | Yes | Yes | Yes | Yes |
+| **20** | **Yes** | No | **Yes** | No |
+| 21 | No | No | No | No |
 
-Một phép so sánh sai dấu `<`/`<=` có thể đổi kết quả cho toàn bộ những bản ghi nằm đúng tại biên. Với số tiền, ngày/giờ và các chỉ số cửa sổ, “bằng biên” không phải trường hợp đặc biệt hiếm: giá được làm tròn thường đúng các mức bậc, còn sự kiện và lịch batch thường rơi đúng giờ tròn.
+One wrong `<`/`<=` comparison can alter results for every record sitting right on a boundary. With money, dates/times, and window indices, "hitting the boundary" is not a rare edge case: rounded prices frequently land on tier cutoffs, while scheduled batches and events frequently land right on the top of the hour.
 
-### “Biên” là một phần của hợp đồng nghiệp vụ
+### "Boundaries" Are Part of the Business Contract
 
-Không tồn tại quy tắc rằng mọi khoảng đều phải là `[a,b)`. Cần chọn theo ý nghĩa dữ liệu:
+There is no rule saying every interval must be `[a,b)`. Choose according to data semantics:
 
-- Mức điểm “từ **80 trở lên** và **không quá 100**” là `[80,100]`.
-- Dải xếp loại “từ 0 tới **dưới 50**” là `[0,50)`.
-- “Phát sinh trong ngày 29/11 theo giờ Việt Nam” thường mô hình thành `[đầu ngày 29/11, đầu ngày 30/11)`.
-- Một phiên bản giá có hiệu lực từ `validFrom` cho tới trước `validTo` thường là `[validFrom,validTo)`.
-- “Lớn hơn mức cảnh báo 100” là `(100,+∞)`, không phải `[100,+∞)`.
+- Score range "**80 or higher** and **at most 100**" is `[80,100]`.
+- Tier range "from 0 to **below 50**" is `[0,50)`.
+- "Occurred on Nov 29 in Vietnam time" is typically modeled as `[start of Nov 29, start of Nov 30)`.
+- A price version effective from `validFrom` up to before `validTo` is usually `[validFrom,validTo)`.
+- "Greater than alert threshold 100" is `(100,+∞)`, not `[100,+∞)`.
 
-Tất cả các hệ thống đọc hoặc tính cùng dữ liệu phải dùng **cùng quy ước**, kể cả khi một tầng biểu diễn bằng Java `Instant`, tầng khác bằng SQL `TIMESTAMP` hoặc một engine streaming.
+Every system reading or computing the same data must apply the **same convention**, even when one layer represents bounds in Java `Instant`, another in SQL `TIMESTAMP`, and another in a streaming engine.
 
-## 2. Vì sao khoảng nửa mở `[start,end)` thường phù hợp cho phân vùng?
+## 2. Why Half-Open Intervals `[start,end)` Usually Fit Partitioning Best
 
-Với các khoảng **liền kề**:
+For **adjacent** intervals:
 
 ~~~text
 [0, 10)  [10, 20)  [20, 30)
@@ -51,57 +51,57 @@ Với các khoảng **liền kề**:
    0------10---------20---------30
 ~~~
 
-Giá trị đúng bằng `10` chỉ thuộc **khoảng thứ hai**; giá trị đúng bằng `20` chỉ thuộc **khoảng thứ ba**. Không trùng lặp và không tạo khe hở ở ranh giới.
+A value equal to `10` belongs **only to the second interval**; a value equal to `20` belongs **only to the third interval**. There is no overlap and no gap at the boundary.
 
-So sánh ba lựa chọn:
+Compare three options:
 
-| Phân hoạch | Tại ranh giới 10 | Vấn đề |
+| Partitioning | At Boundary 10 | Issue |
 |---|---|---|
-| `[0,10]` và `[10,20]` | Thuộc **hai** khoảng | Đếm/ghi trùng |
-| `[0,10)` và `(10,20]` | Không thuộc khoảng nào | Bỏ sót |
-| `[0,10)` và `[10,20)` | Chỉ thuộc khoảng thứ hai | Phân vùng liền kề không chồng lấn |
+| `[0,10]` and `[10,20]` | Belongs to **two** intervals | Double counting / duplicate writes |
+| `[0,10)` and `(10,20]` | Belongs to **neither** interval | Silent data loss |
+| `[0,10)` and `[10,20)` | Belongs only to the second interval | Adjacent non-overlapping partition |
 
-Đặc điểm hữu ích của khoảng nửa mở:
+Useful properties of half-open intervals:
 
-1. Có thể nối hai khoảng kề nhau: `[a,b) ∪ [b,c) = [a,c)` khi `a<=b<=c`.
-2. Không cần phát minh “thời điểm cuối ngày” phụ thuộc độ chính xác của đồng hồ.
-3. Với chỉ số số nguyên, kích thước đoạn `[start,end)` là `end-start` khi phép trừ không bị tràn và mỗi số nguyên biểu diễn một phần tử.
-4. Phù hợp với quy ước range trong nhiều API Java: `String.substring(begin,end)`, `List.subList(from,to)` và `IntStream.range(start,end)`.
-5. Giúp chia một snapshot thành nhiều lô batch hoặc nhiều cửa sổ không giao nhau.
+1. Adjacent intervals concatenate cleanly: `[a,b) ∪ [b,c) = [a,c)` when `a<=b<=c`.
+2. Eliminates inventing an "end-of-day instant" tied to clock precision.
+3. For integer indices, the size of `[start,end)` is `end-start` when subtraction does not overflow and each integer represents one element.
+4. Matches range conventions across Java APIs: `String.substring(begin,end)`, `List.subList(from,to)`, and `IntStream.range(start,end)`.
+5. Cleanly splits a snapshot into non-overlapping batches or time windows.
 
-**Chọn nửa mở là một quy ước thiết kế có lợi**, không phải giấy phép thay thế mọi điều kiện nghiệp vụ. Nếu hợp đồng yêu cầu biên phải đóng, phải thể hiện rõ và xử lý khả năng trùng tại các dải kề nhau.
+**Choosing half-open is a helpful design convention**, not a license to override business rules. If a contract explicitly mandates closed bounds, enforce them and handle potential overlaps across adjacent tiers.
 
-## 3. Các trường hợp đặc biệt: hai biên bằng nhau, khoảng đảo và vô hạn
+## 3. Special Cases: Equal Bounds, Inverted Intervals, and Infinity
 
-Quy tắc trên thường được trình bày với `start < end`. Khi thực tế có biên bằng nhau, cần nêu rõ:
+The rules above assume `start < end`. When equal bounds occur in practice, define them explicitly:
 
-| Kiểu khoảng | Khi `start == end == 10` |
+| Interval Type | When `start == end == 10` |
 |---|---|
-| `[10,10]` | Chứa đúng **một giá trị**: 10 |
-| `[10,10)` | **Rỗng** |
-| `(10,10]` | **Rỗng** |
-| `(10,10)` | **Rỗng** |
+| `[10,10]` | Contains **exactly one value**: 10 |
+| `[10,10)` | **Empty** |
+| `(10,10]` | **Empty** |
+| `(10,10)` | **Empty** |
 
-Khi `start > end`, ví dụ `[20,10)`, đây thường là **đầu vào không hợp lệ**. Không nên tự hoán đổi hai biên nếu việc đảo chiều có thể báo lỗi dữ liệu, lỗi timezone, lỗi phiên bản hoặc lỗi tính toán.
+When `start > end`, such as `[20,10)`, it is usually **invalid input**. Never silently swap the bounds when reversal could signal bad data, timezone bugs, versioning bugs, or calculation errors.
 
-Cần phân biệt:
+Distinguish:
 
-- **Khoảng rỗng hợp lệ:** một đoạn `[t,t)` có độ dài bằng 0 và không chứa thời điểm nào.
-- **Khoảng không hợp lệ:** `start > end` hoặc kiểu dữ liệu/đơn vị không nhất quán.
-- **Khoảng một điểm:** `[t,t]`, chỉ có ý nghĩa khi cả hai đầu đều đóng.
-- **Khoảng mở không giới hạn:** `(-∞,b)`, `[a,+∞)`. Dấu vô hạn là ký hiệu toán học; trong Java không có `Instant` “vô hạn” đúng nghĩa cho mọi phép cộng/trừ. Nên dùng kiểu `Optional` hoặc một biên tùy chọn có hợp đồng rõ ràng.
+- **Valid empty interval:** `[t,t)` has zero length and contains no instants.
+- **Invalid interval:** `start > end` or mismatched data types/units.
+- **Single-point interval:** `[t,t]`, meaningful only when both ends are closed.
+- **Unbounded open interval:** `(-∞,b)`, `[a,+∞)`. Infinity is mathematical notation; Java has no true "infinite" `Instant` supporting arbitrary arithmetic. Use `Optional` or optional-bound types with an explicit contract.
 
-**Không nên chuyển một khoảng đóng thành nửa mở bằng cách cộng bừa “đơn vị nhỏ nhất”.** Ví dụ `[a,b]` thành `[a,b+1]` chỉ có thể tương đương trong miền **số nguyên rời rạc** với bước 1, nếu `b+1` còn biểu diễn được. Với `BigDecimal` hoặc `Instant` có độ chính xác phụ thuộc storage, không có một epsilon phổ quát.
+**Do not convert a closed interval into a half-open one by arbitrarily adding "the smallest unit."** For example, `[a,b]` equals `[a,b+1)` only over **discrete integers** with step 1, provided `b+1` does not overflow. For `BigDecimal` or `Instant` whose resolution depends on storage, no universal epsilon exists.
 
-### Những biên cực trị
+### Extreme Bounds
 
-Nếu `end=Long.MAX_VALUE`, tính `end+1` sẽ tràn kiểu `long`. Nếu một DB lưu microsecond nhưng ứng dụng lưu nanosecond, “cộng một microsecond” có thể làm rơi bản ghi có thời điểm chính xác nanosecond. Giải pháp là **giữ trực tiếp toán tử `<` hoặc `<=` theo hợp đồng**, không lách bằng cách sửa biên tùy tiện.
+If `end=Long.MAX_VALUE`, computing `end+1` overflows `long`. If a DB stores microseconds while the app stores nanoseconds, "adding one microsecond" can drop records with nanosecond timestamps. The solution is to **preserve `<` or `<=` operators directly per contract**, rather than hacking around them by shifting bounds.
 
-## 4. Khoảng số: kiểu nguyên, BigDecimal và số thực dấu phẩy động
+## 4. Numeric Intervals: Integers, BigDecimal, and Floating Point
 
-### Số nguyên và chỉ số
+### Integers and Indices
 
-Với phạm vi chỉ số từ 0 đến trước 5:
+For an index range from 0 up to before 5:
 
 ~~~java
 import java.util.stream.IntStream;
@@ -109,17 +109,17 @@ import java.util.stream.IntStream;
 int count = (int) IntStream.range(0, 5).count(); // 5
 int sum = IntStream.range(0, 5).sum();           // 0+1+2+3+4 = 10
 
-// rangeClosed bao gồm điểm 5:
+// rangeClosed includes 5:
 int countClosed = (int) IntStream.rangeClosed(0, 5).count(); // 6
 ~~~
 
-`IntStream.range(start,end)` có biên phải mở; `IntStream.rangeClosed(start,end)` có biên phải đóng. Khác biệt này có thể gây lỗi khi đếm bản ghi hoặc chọn trang dữ liệu.
+`IntStream.range(start,end)` has an open right bound; `IntStream.rangeClosed(start,end)` has a closed right bound. Confusing them causes off-by-one errors when counting records or paging data.
 
-Không nên suy ra từ độ dài mảng rằng mọi giá trị thời gian hoặc tiền tệ đều có bước rời rạc là 1. Với vòng lặp chỉ số, `for (int i=start; i<end; i++)` thường đồng nhất với API `subList(start,end)`, nhưng phải kiểm tra `0<=start<=end<=size`.
+Do not assume from array indexing that every timestamp or monetary amount has a discrete step of 1. In index loops, `for (int i=start; i<end; i++)` aligns with `subList(start,end)`, provided `0<=start<=end<=size` is validated.
 
-### Số thập phân và `BigDecimal`
+### Decimals and `BigDecimal`
 
-Với tiền, tỷ lệ hoặc ngưỡng thập phân cần độ chính xác được kiểm soát, ưu tiên `BigDecimal`:
+For money, rates, or decimal thresholds needing controlled precision, prefer `BigDecimal`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -131,20 +131,20 @@ System.out.println(actual.compareTo(threshold) == 0); // true
 System.out.println(actual.equals(threshold));         // false
 ~~~
 
-`BigDecimal.compareTo` so sánh **giá trị số học**, còn `equals` xem cả `scale`. Khi xác định giá trị có nằm trên biên hay không, `compareTo` thường thể hiện đúng ý nghĩa khoảng số hơn `equals`:
+`BigDecimal.compareTo` compares **numeric value**, whereas `equals` checks `scale` as well. When testing whether a value sits inside or on a boundary, `compareTo` usually expresses numeric interval semantics more accurately than `equals`:
 
 ~~~java
 boolean atLeast100 = actual.compareTo(threshold) >= 0;
 boolean under100   = actual.compareTo(threshold) < 0;
 ~~~
 
-Nhưng cần để ý khử trùng lặp và nhóm khóa: `HashSet<BigDecimal>` sử dụng `equals/hashCode`, vì vậy `100.0` và `100.00` có thể là hai khóa khác nhau. Nếu nghiệp vụ cần coi chúng như nhau, phải chuẩn hóa số theo chính sách hoặc chọn cấu trúc/tính tương đương thích hợp; không trộn quy tắc so sánh khoảng với quy tắc nhận diện khóa một cách ngẫu nhiên.
+Watch out for deduplication and grouping keys, though: `HashSet<BigDecimal>` relies on `equals/hashCode`, so `100.0` and `100.00` can become two separate keys. If business rules treat them as identical, normalize scale per policy or pick an appropriate structure/equivalence rule; never mix interval comparison rules with key identity rules casually.
 
-Tránh tạo giá trị tiền từ `new BigDecimal(0.1)` khi cần chính xác thập phân; dùng chuỗi thập phân hoặc một pipeline chuyển đổi được định nghĩa rõ. Một khi đã parse sai hoặc làm tròn dữ liệu nguồn trước khi so sánh, biên có thể bị quyết định sai ngay cả khi toán tử `<` được viết đúng.
+Avoid creating monetary values via `new BigDecimal(0.1)` when decimal exactness is required; use decimal strings or a well-defined conversion pipeline. Once source data is misparsed or rounded before comparing, boundary checks fail even if `<` is coded right.
 
-### `double`, NaN và vô hạn
+### `double`, NaN, and Infinity
 
-IEEE 754 có những giá trị đặc biệt. Nếu dữ liệu là `Double.NaN`, cả phép so sánh `x >= start` và `x < end` đều trả `false`. `+Infinity`/`-Infinity` có thể tạo kết quả bất ngờ nếu luật nghiệp vụ không cho phép dữ liệu vô hạn.
+IEEE 754 defines special values. If data is `Double.NaN`, both `x >= start` and `x < end` evaluate to `false`. `+Infinity`/`-Infinity` can yield surprises if business rules disallow infinite values.
 
 ~~~java
 double measurement = Double.NaN;
@@ -156,11 +156,11 @@ boolean inRange = Double.isFinite(measurement)
         && measurement < end; // false
 ~~~
 
-Trong phép lọc dữ liệu đo, cần chính sách riêng cho `NaN`, vô hạn, dữ liệu thiếu và độ chính xác máy đo. **Không mặc định thêm epsilon** kiểu `x <= end + 1e-9` vì epsilon phụ thuộc đơn vị và độ lớn; hai khoảng liền kề có thể bắt đầu chồng lấn, đặc biệt khi giá trị scale rất khác nhau.
+When filtering measurements, define explicit policies for `NaN`, infinity, missing data, and sensor precision. **Never add an arbitrary epsilon** such as `x <= end + 1e-9` because epsilon depends on unit and magnitude; adjacent intervals can begin overlapping, especially when scales vary widely.
 
-## 5. Java 17: mô hình một khoảng số có hợp đồng rõ ràng
+## 5. Java 17: Modeling a Numeric Interval with an Explicit Contract
 
-Ví dụ độc lập sau có thể đặt trong file `DecimalIntervalsDemo.java` và chạy bằng Java 17. Nó cho phép khoảng nửa mở `[start,end)`, trong đó `start=end` là khoảng rỗng hợp lệ, còn `start>end` bị từ chối.
+This standalone example can be saved in `DecimalIntervalsDemo.java` and run with Java 17. It models half-open intervals `[start,end)`, where `start=end` is a valid empty interval and `start>end` is rejected.
 
 ~~~java
 import java.math.BigDecimal;
@@ -233,7 +233,7 @@ public final class DecimalIntervalsDemo {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 0 -> low=true, high=false
@@ -247,68 +247,68 @@ true
 false
 ~~~
 
-Để có dải `[500,+∞)`, nên thiết kế thêm kiểu khoảng có biên phải tùy chọn hoặc dùng predicate `value >= 500`. Không dùng `Double.POSITIVE_INFINITY` làm biên của `BigDecimal` vì `BigDecimal` không hỗ trợ vô hạn.
+To represent `[500,+∞)`, design an interval type with an optional right bound or use a predicate `value >= 500`. Never use `Double.POSITIVE_INFINITY` as a `BigDecimal` bound since `BigDecimal` does not support infinity.
 
-### Định nghĩa giao nhau có điểm biên
+### Defining Overlap with Boundary Points
 
-Hai khoảng `[0,100)` và `[100,500)` **chạm nhau** ở 100 nhưng **không giao nhau**, bởi không có giá trị nào nằm trong cả hai. Điều kiện giao của hai khoảng nửa mở **không rỗng**:
+Two intervals `[0,100)` and `[100,500)` **touch** at 100 yet **do not overlap**, because no value lies in both. The overlap condition for two **non-empty** half-open intervals is:
 
 ~~~text
 a.start < b.end AND b.start < a.end
 ~~~
 
-Công thức cần có điều kiện rằng **cả hai khoảng đều không rỗng**. Nếu một khoảng có `start=end`, một phép kiểm tra chỉ dựa vào hai bất đẳng thức có thể báo giao nhau không đúng trong một số cách sắp biên. Vì vậy `overlaps` trong mã kiểm tra `isEmpty()` trước.
+This formula requires that **both intervals are non-empty**. If one interval has `start=end`, checking only the two inequalities can falsely report an overlap in certain bound arrangements. That is why `overlaps` in the code checks `isEmpty()` first.
 
-Giao của hai khoảng có giao nhau là:
+The intersection of two overlapping intervals is:
 
 ~~~text
 [max(a.start, b.start), min(a.end, b.end))
 ~~~
 
-Ví dụ `[10,25)∩[20,30)=[20,25)`. Nếu chỉ “chạm” ở 25 như `[10,25)` và `[25,30)` thì giao rỗng.
+For example, `[10,25)∩[20,30)=[20,25)`. If they merely touch at 25, like `[10,25)` and `[25,30)`, the intersection is empty.
 
-## 6. Thời gian: Instant, LocalDate và ý nghĩa của “hết ngày”
+## 6. Time: Instant, LocalDate, and the Meaning of "End of Day"
 
-Một lỗi phổ biến là diễn đạt “các sự kiện trong ngày 29/11/2026” thành:
+A common bug is writing "events on 2026-11-29" as:
 
 ~~~text
 occurredAt >= 2026-11-29 00:00:00
 AND occurredAt <= 2026-11-29 23:59:59
 ~~~
 
-Điều kiện trên **bỏ sót** sự kiện ở `23:59:59.500` hoặc những phần nhỏ hơn giây. Sửa thành `23:59:59.999` vẫn có thể bỏ sót dữ liệu có độ chính xác microsecond/nanosecond, hoặc gặp khác biệt giữa Java và DB.
+That condition **misses** events at `23:59:59.500` or any sub-second fraction. Changing it to `23:59:59.999` still misses microsecond/nanosecond timestamps or suffers precision mismatches between Java and the DB.
 
-Hợp đồng có thể mô tả ngày nghiệp vụ bằng khoảng nửa mở:
+The contract should express a business day as a half-open interval:
 
 ~~~text
 [startOfDay(2026-11-29, zone),
  startOfDay(2026-11-30, zone))
 ~~~
 
-Tức mọi sự kiện không trước đầu ngày 29 và **trước** đầu ngày 30 đều thuộc ngày 29, bất kể độ chính xác timestamp.
+Every event not before the start of Nov 29 and **strictly before** the start of Nov 30 belongs to Nov 29, regardless of timestamp resolution.
 
-### Phân biệt ba kiểu thời gian
+### Distinguishing Temporal Types
 
-| Kiểu Java | Biểu diễn | Khi phù hợp |
+| Java Type | Representation | When Appropriate |
 |---|---|---|
-| `Instant` | Một thời điểm tuyệt đối trên trục thời gian UTC | Log sự kiện, điều kiện temporal join, so sánh phạm vi |
-| `LocalDate` | Ngày trên lịch, không có giờ và timezone | Nhãn ngày báo cáo, ngày nghiệp vụ |
-| `ZonedDateTime` | Ngày giờ cùng timezone/zone rules | Xác định đầu ngày địa phương, lịch, DST |
-| `LocalDateTime` | Ngày giờ địa phương không mang offset/zone | Giá trị lịch trước khi gắn vùng thời gian; không tự xem là instant |
-| `Duration` | Khoảng thời gian chính xác trên trục instant | “5 phút sau sự kiện” |
-| `Period` | Khoảng theo ngày/tháng/năm của lịch | “Tháng tiếp theo”, “ngày tiếp theo” theo lịch |
+| `Instant` | Absolute point on the UTC timeline | Event logs, temporal join predicates, range comparisons |
+| `LocalDate` | Calendar date with no time or timezone | Report date labels, business dates |
+| `ZonedDateTime` | Date-time with timezone/zone rules | Determining local start of day, schedules, DST |
+| `LocalDateTime` | Local date-time carrying no offset/zone | Calendar value before attaching zone; never treat directly as instant |
+| `Duration` | Exact time span on the instant timeline | "5 minutes after event" |
+| `Period` | Calendar days/months/years | "Next month", "next calendar day" |
 
-Giá trị `2026-11-29T00:00` của `LocalDateTime` **không** xác định duy nhất một instant nếu chưa biết timezone. Khi các worker chạy ở các múi giờ khác nhau, không được dùng timezone mặc định của JVM để quyết định biên ngày nghiệp vụ.
+A `LocalDateTime` of `2026-11-29T00:00` **does not** uniquely identify an instant without a timezone. When workers run in different timezones, never rely on the JVM default timezone to decide business-day bounds.
 
-### Ngày địa phương có thể không dài đúng 24 giờ
+### Local Days Need Not Be Exactly 24 Hours Long
 
-Khi một vùng thời gian áp dụng DST, một ngày có thể dài 23 hoặc 25 giờ. Vì vậy khoảng ngày phải tạo bằng **đầu ngày hôm nay** và **đầu ngày mai theo timezone đó**, không mặc định `start.plus(Duration.ofHours(24))`.
+When a timezone observes DST, a day can be 23 or 25 hours long. Always construct day intervals from **today's start of day** and **tomorrow's start of day in that timezone**, never assuming `start.plus(Duration.ofHours(24))`.
 
-Đối với múi giờ `Asia/Ho_Chi_Minh` hiện hành không có DST, hai cách có thể trùng cho các ngày thông thường; nhưng kiến trúc áp dụng cho nhiều nước vẫn nên theo quy tắc lịch địa phương.
+In `Asia/Ho_Chi_Minh`, which currently has no DST, both give the same result on ordinary days; however, multi-country architectures should follow local calendar rules consistently.
 
-## 7. Java 17: kiểm tra khoảng thời gian và ngày nghiệp vụ
+## 7. Java 17: Checking Time Intervals and Business Days
 
-Ví dụ độc lập, đặt trong file `TimeBoundaryDemo.java`. Nó phân biệt một khoảng thời điểm `[start,end)` với một ngày lịch trong timezone cụ thể:
+Standalone example in `TimeBoundaryDemo.java`. It separates an instant interval `[start,end)` from a calendar day in a specific timezone:
 
 ~~~java
 import java.time.Duration;
@@ -390,17 +390,17 @@ public final class TimeBoundaryDemo {
 }
 ~~~
 
-Thời điểm đầu ngày ở Việt Nam ngày 29/11/2026 tương ứng `17:00Z` ngày 28/11; cuối ngày ở `17:00Z` ngày 29/11. Sự kiện đúng bằng thời điểm đầu ngày sau **không thuộc** ngày trước, tránh trùng báo cáo khi ghép nhiều ngày.
+Start of day in Vietnam on Nov 29, 2026 corresponds to `17:00Z` on Nov 28; end of day is `17:00Z` on Nov 29. An event exactly equal to the next day's start **does not belong** to the previous day, preventing duplicates when merging daily reports.
 
-Ví dụ ngày 8/3 và 1/11 năm 2026 ở New York minh họa thời gian DST theo bộ quy tắc múi giờ thông dụng. Khi kiểm thử hệ thống cần dùng đúng phiên bản dữ liệu timezone được triển khai; quy định luật DST có thể thay đổi theo chính sách địa phương.
+The March 8 and November 1, 2026 New York examples illustrate DST transitions under standard time zone data. In system tests, run against the deployed tzdb version; DST legislation can change with regional policy updates.
 
-### Không suy ra độ dài khoảng bằng “số mốc nhãn”
+### Do Not Infer Interval Length from "Label Count"
 
-Khoảng thời gian `[10:00,11:00)` có thời lượng **1 giờ**, dù có vô số mốc nhỏ hơn giây trong cách biểu diễn liên tục. “Số phút trong khoảng” phải định nghĩa theo cách chia phút, ví dụ các cửa sổ 1 phút là 60 cửa sổ. Số lượng bản ghi sự kiện trong khoảng phụ thuộc dữ liệu, không thể suy ra từ `Duration.between`.
+The interval `[10:00,11:00)` has a duration of **1 hour**, even though infinitely many sub-second timestamps exist continuously inside it. "Minutes in the interval" must be defined by subdivision rules, e.g., 60 one-minute windows. The number of event records inside an interval depends on actual data and cannot be inferred from `Duration.between`.
 
-## 8. Cửa sổ thời gian trong streaming: biên là quy tắc phân nhóm
+## 8. Streaming Time Windows: Boundaries Are Grouping Rules
 
-Một hệ thống tổng hợp sự kiện theo cửa sổ **tumbling 5 phút** thường dùng các khoảng:
+A pipeline aggregating events in **5-minute tumbling windows** typically uses:
 
 ~~~text
 [10:00,10:05)
@@ -408,9 +408,9 @@ Một hệ thống tổng hợp sự kiện theo cửa sổ **tumbling 5 phút**
 [10:10,10:15)
 ~~~
 
-Dữ liệu:
+Sample events:
 
-| Event ID | Event time | Cửa sổ |
+| Event ID | Event time | Window |
 |---|---|---|
 | E1 | 10:00:00.000 | `[10:00,10:05)` |
 | E2 | 10:04:59.999 | `[10:00,10:05)` |
@@ -418,11 +418,11 @@ Dữ liệu:
 | E4 | 10:09:59.999 | `[10:05,10:10)` |
 | **E5** | **10:10:00.000** | **`[10:10,10:15)`** |
 
-Nếu một worker dùng `<= end` còn worker khác dùng `< end`, E3 có thể được đếm hai lần hoặc bỏ sót tùy cách routing. Cần thống nhất biên ngay ở **window assigner**, không sửa ở bước tính tổng cuối.
+If one worker uses `<= end` while another uses `< end`, E3 can be double-counted or dropped depending on routing. Align boundaries in the **window assigner**, rather than patching totals at the end.
 
-### Tính cửa sổ theo epoch
+### Computing Windows from Epoch
 
-Với thời lượng cố định `sizeMillis > 0` và các cửa sổ neo theo epoch UTC:
+For fixed duration `sizeMillis > 0` anchored to UTC epoch:
 
 ~~~text
 windowStart = floorDiv(eventEpochMillis, sizeMillis) * sizeMillis
@@ -430,7 +430,7 @@ windowEnd   = windowStart + sizeMillis
 window      = [windowStart, windowEnd)
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 long sizeMillis = Duration.ofMinutes(5).toMillis();
@@ -444,73 +444,73 @@ Instant windowStart = Instant.ofEpochMilli(startMillis);
 Instant windowEnd = Instant.ofEpochMilli(endMillis);
 ~~~
 
-Đây là **đoạn mã minh họa** giả định `eventTime` đã tồn tại và thuộc miền có thể chuyển sang epoch millisecond. Cần kiểm soát miền biểu diễn và phép toán tràn khi xử lý timestamp cực trị.
+This is an **illustrative snippet** assuming `eventTime` exists and falls within epoch millisecond bounds. Guard representation domain and overflow when processing extreme timestamps.
 
-Dùng `Math.floorDiv` thay cho phép chia nguyên `/` khi có timestamp **trước epoch**: phép chia nguyên Java cắt về 0, có thể phân loại sai cửa sổ âm. Ví dụ `-1 / 300000 == 0` trong phép chia nguyên, nhưng sự kiện ở thời điểm `-1 ms` phải thuộc cửa sổ `[-300000,0)`.
+Use `Math.floorDiv` instead of `/` integer division for **pre-epoch** timestamps: Java integer division truncates toward 0, misassigning negative windows. For instance, `-1 / 300000 == 0` under integer division, whereas an event at `-1 ms` must belong to `[-300000,0)`.
 
-Nếu window theo **ngày/tháng lịch** thay vì thời lượng cố định, phải sử dụng `ZoneId`, `LocalDate`/`ZonedDateTime` và lịch nghiệp vụ; không dùng công thức epoch/86.400.000 ms để mô hình mọi ngày có DST.
+When windows follow **calendar days/months** rather than fixed durations, use `ZoneId`, `LocalDate`/`ZonedDateTime`, and business calendars instead of dividing epoch millis by 86,400,000 ms for DST days.
 
-### Sliding và session window
+### Sliding and Session Windows
 
-- **Sliding window**: một sự kiện có thể thuộc **nhiều cửa sổ** theo chủ đích. Ví dụ cửa sổ 10 phút trượt mỗi 5 phút có chồng lấn. Không được dùng bất biến “mỗi sự kiện vào đúng một cửa sổ” cho sliding windows.
-- **Session window**: các phiên được hình thành theo khoảng gián đoạn hoạt động (*inactivity gap*), có thể **gộp** khi sự kiện đến muộn xuất hiện ở giữa. Quy tắc biên và điều kiện gộp phải theo framework/hợp đồng, không suy ra từ tumbling.
-- **Tumbling window**: nếu các cửa sổ liên tiếp không chồng lấn và bao phủ miền timestamp được quan tâm, mỗi event time hợp lệ được gán đúng **một** cửa sổ.
+- **Sliding window**: an event intentionally belongs to **multiple windows**. For example, a 10-minute window sliding every 5 minutes overlaps. Do not apply the "each event enters exactly one window" invariant to sliding windows.
+- **Session window**: sessions form around *inactivity gaps* and can **merge** when a late event fills the middle. Boundary and merge rules follow the framework/contract rather than tumbling rules.
+- **Tumbling window**: when consecutive windows do not overlap and cover the timestamp domain, every valid event time maps to **exactly one** window.
 
-Một dấu bằng sai ở biên có thể làm tổng một cửa sổ tăng và cửa sổ khác giảm, nhưng **tổng toàn ngày vẫn không đổi**, khiến kiểm thử chỉ đối soát tổng toàn ngày không phát hiện lỗi.
+A single off-by-one `=` at a boundary can inflate one window while shrinking the adjacent one, leaving **the daily grand total unchanged**—so tests that only reconcile daily totals will miss the bug.
 
-## 9. Biên cửa sổ khác với watermark và “đến muộn”
+## 9. Window Boundaries Differ from Watermarks and "Lateness"
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. **Membership**: event time `t` có thuộc cửa sổ `[start,end)` không?
-2. **Watermark**: engine đánh giá tiến độ event time tới đâu, theo chính sách và dữ liệu nguồn.
-3. **Allowed lateness/retention**: event đến sau khi cửa sổ đã có kết quả thì được sửa/công bố đến khi nào?
+1. **Membership**: does event time `t` lie inside `[start,end)`?
+2. **Watermark**: how far does the engine estimate event time has progressed, based on policy and sources?
+3. **Allowed lateness/retention**: after a window produces output, how long can late events still amend/republish it?
 
-Ví dụ, E3 có event time đúng `10:05:00` và được nhận lúc `10:08`. Nó **vẫn thuộc** cửa sổ `[10:05,10:10)` vì membership dựa trên event time, không dựa vào processing time. Nếu E3 đến muộn so với tiến độ watermark/cửa sổ đã chốt, hệ thống có thể cập nhật, gửi side output hoặc loại theo chính sách, nhưng không được tự chuyển E3 sang cửa sổ khác chỉ vì đến trễ.
+For example, E3 has event time `10:05:00` and arrives at `10:08`. It **still belongs** to `[10:05,10:10)` because membership uses event time, not processing time. If E3 arrives late relative to the watermark/closed window, the system may update, route to side output, or drop per policy—never reassign E3 to another window simply because it arrived late.
 
-### Không nhầm “end exclusive” với “khi nào phát kết quả”
+### Do Not Confuse "End Exclusive" with "When Output Fires"
 
-Với cửa sổ `[10:00,10:05)`, event time đúng `10:05` **không thuộc cửa sổ**. Điều đó không có nghĩa một engine luôn phát kết quả đúng khi đồng hồ tường chạm 10:05. Trigger và điều kiện hoàn tất phụ thuộc watermark, trạng thái nguồn, allowed lateness và cơ chế của framework.
+For `[10:00,10:05)`, event time `10:05` **is excluded from the window**. That does not mean an engine always fires output precisely when wall-clock time hits 10:05. Triggers and completion depend on watermarks, source state, allowed lateness, and framework semantics.
 
-Một số framework biểu diễn thời điểm tối đa trong cửa sổ ở độ chính xác mili giây là `end - 1 ms`; một engine khác có thể dùng trực tiếp biên `end` hoặc tick/time precision khác để kích hoạt. **Không tự sao chép công thức trigger từ engine này sang engine khác**; hợp đồng membership `[start,end)` và điều kiện timer của framework cần được kiểm tra độc lập.
+Some frameworks represent a window's maximum millisecond timestamp as `end - 1 ms`; another engine may use the `end` bound directly or a different timer tick precision. **Do not copy trigger formulas blindly across engines**; verify `[start,end)` membership and framework timer rules independently.
 
-### State TTL và dữ liệu muộn
+### State TTL and Late Data
 
-Nếu một cửa sổ còn có thể nhận sự kiện đến muộn, phải giữ đủ state để sửa kết quả. Đặt TTL đúng bằng thời lượng cửa sổ 5 phút không đương nhiên đủ, vì độ trễ mạng/broker, out-of-order và thời gian phục hồi có thể dài hơn.
+If a window can still receive late events, state must be retained long enough to update results. Setting TTL equal to the 5-minute window length is rarely sufficient, because broker/network lag, out-of-order arrivals, and recovery times can easily exceed it.
 
-Cần thiết kế:
+Design explicitly:
 
-- Khi nào một kết quả là **provisional**?
-- Khi nào là **final**?
-- Bản ghi sau mốc cuối có vào side output hoặc đối soát không?
-- Sink nhận sửa đổi bằng **upsert/retraction** hay chỉ append?
-- Có giữ ID/version để retry không đếm trùng?
-- Khi một partition idle, watermark tổng có thể bị giữ lại ra sao?
+- When is a result **provisional**?
+- When is it **final**?
+- Do records past the cutoff go to a side output or reconciliation log?
+- Does the sink apply updates via **upsert/retraction** or append-only?
+- Are IDs/versions retained so retries do not double-count?
+- How can an idle partition hold back the global watermark?
 
-Watermark là một đánh giá tiến độ có điều kiện, không chứng minh tuyệt đối rằng không còn dữ liệu phát sinh trước thời điểm đó.
+Watermarks are conditional progress estimates, never absolute proof that no earlier events remain in flight.
 
-## 10. SQL: `BETWEEN` gồm cả hai đầu, lọc thời gian nên cẩn thận
+## 10. SQL: `BETWEEN` Is Inclusive on Both Ends; Filter Time Carefully
 
-Trong SQL, `BETWEEN a AND b` theo ngữ nghĩa chuẩn là **bao gồm cả hai biên** (tương đương `x >= a AND x <= b` với giá trị không null):
+In standard SQL, `BETWEEN a AND b` **includes both bounds** (equivalent to `x >= a AND x <= b` for non-null values):
 
 ~~~sql
--- Hai biên đều đóng:
+-- Both bounds closed:
 SELECT *
 FROM orders
 WHERE amount BETWEEN 100 AND 500;
 
--- Biên phải mở:
+-- Right bound open:
 SELECT *
 FROM orders
 WHERE amount >= 100
   AND amount < 500;
 ~~~
 
-Hai truy vấn khác nhau ở giá trị đúng **500**. Nếu có hai bậc `[0,100]` và `[100,500]`, đơn hàng `amount=100` sẽ thuộc cả hai. Với phân hoạch bậc, nên dùng khoảng nửa mở hoặc một chính sách ưu tiên rõ ràng.
+The two queries differ at exact value **500**. If two tiers are `[0,100]` and `[100,500]`, an order with `amount=100` matches both. For tier partitioning, use half-open intervals or an explicit precedence policy.
 
-### SQL cho ngày nghiệp vụ
+### SQL for Business Days
 
-Giả sử cột `occurred_at` lưu thời điểm đã chuẩn hóa (UTC hoặc kiểu timestamp có ngữ nghĩa rõ). Để lấy sự kiện trong ngày 29/11/2026 theo giờ Việt Nam, hai biên instant là `2026-11-28T17:00:00Z` và `2026-11-29T17:00:00Z`:
+Suppose `occurred_at` stores normalized instants (UTC or typed timestamp with clear semantics). To query events on Nov 29, 2026 in Vietnam time, the instant bounds are `2026-11-28T17:00:00Z` and `2026-11-29T17:00:00Z`:
 
 ~~~sql
 SELECT *
@@ -519,38 +519,38 @@ WHERE occurred_at >= :day_start_in_utc
   AND occurred_at <  :next_day_start_in_utc;
 ~~~
 
-Các tham số phải được binding bằng đúng **kiểu timestamp** của DB/driver và đúng instant; không gửi chuỗi có timezone mơ hồ. Quy tắc áp dụng được cho ngày 23/25 giờ khi tính biên từ `LocalDate.atStartOfDay(zone)`.
+Bind parameters using the proper DB/driver **timestamp type** and exact instant; avoid passing strings with ambiguous timezones. The same rule handles 23-hour and 25-hour DST days when bounds come from `LocalDate.atStartOfDay(zone)`.
 
-**Tránh:**
+**Avoid:**
 
 ~~~sql
--- Dễ sót phần giây nhỏ hơn khi dữ liệu có độ chính xác cao:
+-- Easily misses sub-second timestamps under high-precision storage:
 WHERE occurred_at BETWEEN '2026-11-29 00:00:00'
                       AND '2026-11-29 23:59:59'
 ~~~
 
-Ngoài rủi ro biên phải, ví dụ trên còn thiếu timezone nên có thể chọn sai ngày khi DB/session dùng vùng giờ khác.
+Besides right-boundary loss, that snippet omits timezone context and can query the wrong date if the DB/session uses another timezone.
 
-### Điều kiện null và tối ưu truy vấn
+### Null Predicates and Query Optimization
 
-`WHERE x >= a AND x < b` không chọn những hàng có `x IS NULL`, vì so sánh với NULL không tạo TRUE trong SQL. Nếu dữ liệu thiếu cần được kiểm toán, phải đếm/định tuyến riêng, không mặc định cho rằng chúng ở ngoài khoảng nghiệp vụ.
+`WHERE x >= a AND x < b` excludes rows with `x IS NULL`, because comparing against `NULL` yields UNKNOWN in SQL. If missing data must be audited, count/route them explicitly instead of assuming they lie outside the business range.
 
-Đặt phép biến đổi lên cột, ví dụ `DATE(occurred_at) = ...`, có thể làm DB khó tận dụng một số index so với **range predicate trên cột gốc**; hiệu quả thực tế phụ thuộc engine và index chức năng. Với dữ liệu lớn, nên ưu tiên cách viết có thể tận dụng index phù hợp và đo bằng execution plan.
+Wrapping columns in functions such as `DATE(occurred_at) = ...` can prevent the database from leveraging standard indexes compared to **range predicates on raw columns**, depending on engine and functional indexes. For large tables, favor index-friendly range predicates and verify with execution plans.
 
-## 11. Ghép theo khoảng: điều kiện biên quyết định cardinality
+## 11. Interval Joins: Boundary Operators Determine Cardinality
 
-Khoảng thời gian xuất hiện trong **temporal join**, chẳng hạn chọn giá sản phẩm có hiệu lực khi đơn hàng phát sinh. Bảng lịch sử:
+Time intervals appear in **temporal joins**, such as picking the product price effective when an order occurred. History table:
 
 | SKU | validFrom | validTo | unitPrice |
 |---|---|---|---:|
 | PEN | 10:00 | 11:00 | 100 |
 | PEN | 11:00 | 12:00 | 120 |
 
-Với các khoảng `[validFrom,validTo)`:
+With `[validFrom,validTo)` intervals:
 
-- Đơn lúc `10:59:59.999` dùng giá 100.
-- Đơn lúc **11:00:00** dùng giá **120**.
-- Không có đơn nào đúng 11:00 bị join vào **cả hai** phiên bản giá.
+- Order at `10:59:59.999` gets price 100.
+- Order at **11:00:00** gets price **120**.
+- No order at exact 11:00 joins to **both** price versions.
 
 ~~~sql
 SELECT o.order_id, p.unit_price
@@ -561,67 +561,67 @@ JOIN price_versions AS p
  AND o.occurred_at < p.valid_to;
 ~~~
 
-Nếu phiên bản giá cuối có `valid_to IS NULL` theo nghĩa “không giới hạn”, phải thể hiện nhánh đó trong điều kiện. Nếu hai phiên bản có khoảng chồng lấn, một đơn có thể ghép nhiều giá; cần ngăn overlap bằng ràng buộc dữ liệu hoặc xử lý xung đột có kiểm toán.
+If the latest price version uses `valid_to IS NULL` to mean "unbounded," handle that branch explicitly in the predicate. If two versions overlap, one order can match multiple prices; prevent overlaps via data constraints or audited conflict resolution.
 
-### Kiểm tra hai khoảng giao nhau
+### Checking Two Intervals for Overlap
 
-Với hai khoảng **nửa mở không rỗng** `A=[aStart,aEnd)` và `B=[bStart,bEnd)`:
+For two **non-empty half-open** intervals `A=[aStart,aEnd)` and `B=[bStart,bEnd)`:
 
 ~~~text
 A overlaps B
     iff aStart < bEnd AND bStart < aEnd
 ~~~
 
-Ví dụ:
+Examples:
 
-| A | B | Giao nhau? |
+| A | B | Overlap? |
 |---|---|---|
-| `[10,20)` | `[15,25)` | Có: `[15,20)` |
-| `[10,20)` | `[20,30)` | **Không**, chỉ chạm nhau |
-| `[10,20)` | `[5,10)` | Không |
-| `[10,20)` | `[10,20)` | Có |
-| `[10,10)` | `[5,15)` | Không — A rỗng |
+| `[10,20)` | `[15,25)` | Yes: `[15,20)` |
+| `[10,20)` | `[20,30)` | **No**, merely touching |
+| `[10,20)` | `[5,10)` | No |
+| `[10,20)` | `[10,20)` | Yes |
+| `[10,10)` | `[5,15)` | No — A is empty |
 
-Nếu hai đầu **đều đóng**, hai khoảng `[10,20]` và `[20,30]` có giao tại điểm 20. Vì vậy điều kiện overlap cũng phải đổi theo quy tắc biên; không áp dụng máy móc công thức nửa mở.
+If both ends are **closed**, `[10,20]` and `[20,30]` overlap at point 20. Therefore, the overlap check must also change with boundary semantics; never apply the half-open formula mechanically.
 
-Với temporal join dữ liệu đến không theo thứ tự, việc có điều kiện khoảng đúng chưa đủ: hệ thống còn phải chờ bản ghi đối tác đến muộn và giữ state đủ lâu. Chính sách watermark/TTL và checkpoint không thể suy ra chỉ từ `<` hoặc `<=`.
+In out-of-order temporal joins, getting the interval predicate right is not enough: the engine must also wait for late partner records and retain state long enough. Watermark/TTL and checkpoint policies cannot be derived solely from `<` or `<=`.
 
-## 12. Batch: cutoff và phân trang phải thống nhất quy tắc biên
+## 12. Batch: Cutoffs and Pagination Must Align on Boundary Rules
 
-Giả sử pipeline chạy hai đợt trong ngày:
+Suppose a pipeline runs twice a day:
 
 ~~~text
 Batch 1: [00:00,12:00)
 Batch 2: [12:00,24:00)
 ~~~
 
-Sự kiện đúng 12:00 nằm **chỉ trong Batch 2**. Khi nối hai đợt, phạm vi là `[00:00,24:00)`, không có lỗ trống hoặc chồng lấn.
+An event at exact 12:00 belongs **only to Batch 2**. Concatenating both runs spans `[00:00,24:00)` with no gaps or overlaps.
 
-Nếu Batch 1 dùng `<=12:00` còn Batch 2 dùng `>=12:00`, cùng sự kiện có thể bị ghi hai lần. Nếu Batch 2 lại dùng `>12:00`, sự kiện ở đúng mốc sẽ bị bỏ qua.
+If Batch 1 used `<=12:00` and Batch 2 used `>=12:00`, that boundary event would be written twice. If Batch 2 used `>12:00`, the boundary event would be dropped.
 
-### Cutoff dùng event time hay ingestion time?
+### Cutoff by Event Time or Ingestion Time?
 
-Cần chọn rõ:
+Choose explicitly:
 
-- **Cutoff theo event time:** lấy sự kiện xảy ra trong `[start,end)`, dù có thể đến sau `end`. Muốn batch hoàn chỉnh phải có chính sách chờ/đối soát dữ liệu đến muộn.
-- **Cutoff theo ingestion time:** lấy sự kiện hệ thống nhận trong `[start,end)`. Cách này không đồng nghĩa báo cáo đầy đủ các sự kiện phát sinh trong kỳ.
-- **Snapshot/cursor theo source position:** nếu cần tái hiện chính xác lần đọc, có thể phải lưu offset/sequence number hoặc snapshot ID ngoài điều kiện thời gian.
+- **Event-time cutoff:** captures events occurring in `[start,end)`, even if arriving after `end`. Completeness requires late-data wait/reconciliation policies.
+- **Ingestion-time cutoff:** captures events received by the system in `[start,end)`. Does not guarantee completeness for all events occurring in the period.
+- **Source-position snapshot/cursor:** when exact read reproducibility is required, store offsets/sequence numbers or snapshot IDs alongside time bounds.
 
-Nếu sử dụng timestamp làm cursor phân trang theo keyset, **chỉ riêng timestamp không đủ** khi có nhiều bản ghi cùng thời điểm:
+When using timestamps as keyset pagination cursors, **timestamp alone is insufficient** if multiple records share the same timestamp:
 
 ~~~text
 (occurredAt, eventId) > (lastOccurredAt, lastEventId)
 ~~~
 
-Điều kiện trên biểu diễn thứ tự từ điển cho cặp khóa trong một cơ sở dữ liệu hỗ trợ so sánh tuple. Với API không hỗ trợ, dùng điều kiện tương đương `occurredAt > lastTime OR (occurredAt = lastTime AND eventId > lastId)`. Đây là ví dụ **cursor tiến qua từng bản ghi**, khác với phân hoạch thời gian `[start,end)`; không được dùng `occurredAt > lastTime` vì sẽ bỏ sót bản ghi cùng timestamp.
+That expresses lexicographic ordering on the key pair in databases supporting tuple comparisons. Where unsupported, write the equivalent `occurredAt > lastTime OR (occurredAt = lastTime AND eventId > lastId)`. This is a **per-record progress cursor**, distinct from `[start,end)` time partitioning; never write `occurredAt > lastTime` alone, or co-occurring records will be skipped.
 
-### Nhận diện đã hoàn tất
+### Knowing When a Batch Is Complete
 
-Batch chỉ có thể ghi kết quả cuối khi **toàn phạm vi snapshot được đọc và đầu ra đã commit**. Một lần đọc không có bản ghi không tự chứng minh rằng mọi dữ liệu event time trong khoảng đã đến nguồn; cần hợp đồng nguồn và mốc đóng snapshot.
+A batch can write final outputs only once **the full snapshot range is read and outputs commit**. An empty read does not prove all event-time data in that interval has reached the source; rely on source contracts and snapshot closure markers.
 
-## 13. Phân tán: biên là một phần của partitioning contract
+## 13. Distributed Systems: Boundaries Are Part of the Partitioning Contract
 
-Một tập đầu vào có thể được chia theo khoảng:
+An input set can be range-partitioned as:
 
 ~~~text
 Worker A: keys in [0, 100)
@@ -629,48 +629,48 @@ Worker B: keys in [100, 200)
 Worker C: keys in [200, 300)
 ~~~
 
-Khi mọi worker cùng dùng quy tắc nửa mở, giá trị `100` chỉ vào B; `200` chỉ vào C. Với **range partitioning**, phải lưu đúng schema của khoảng và version của ranh giới phân hoạch.
+When every worker applies half-open bounds, `100` goes solely to B and `200` goes solely to C. With **range partitioning**, store the interval schema and boundary-version metadata.
 
-Các lỗi phân tán thường gặp:
+Common distributed boundary bugs:
 
-| Lỗi | Hậu quả |
+| Bug | Consequence |
 |---|---|
-| Một worker dùng `<=end`, worker kế dùng `>=start` | Trùng dữ liệu tại biên |
-| Một worker dùng `<start` thay `<=start` | Mất dữ liệu đúng biên |
-| Mỗi worker dùng timezone mặc định khác nhau | Biên ngày/cửa sổ lệch nhau |
-| Worker A lưu microsecond, B lưu millisecond | Làm tròn timestamp có thể chuyển event sang khoảng khác |
-| Kích thước cửa sổ hoặc epoch anchor khác nhau | Cùng event có `windowId` khác |
-| Dùng phép chia nguyên cắt về 0 cho timestamp âm | Sai window của sự kiện trước epoch |
-| Đổi partition bounds khi retry mà không version | Có thể đọc lại hoặc bỏ sót phạm vi |
-| Duplicate sau crash được “chữa” bằng điều kiện biên | Chỉ che một phần lỗi; vẫn cần idempotency và checkpoint |
+| One worker uses `<=end`, neighbor uses `>=start` | Duplicate records at boundary |
+| One worker uses `<start` instead of `<=start` | Lost records right on boundary |
+| Workers use different default timezones | Misaligned day/window bounds |
+| Worker A stores microseconds, B stores milliseconds | Timestamp rounding shifts event across intervals |
+| Different window sizes or epoch anchors | Same event gets different `windowId` |
+| Integer division truncating toward 0 on negative epochs | Wrong windows for pre-epoch events |
+| Changing partition bounds on retry without versioning | Reprocessing or missed ranges |
+| "Fixing" post-crash duplicates via boundary tweaks | Masks only part of the bug; idempotency and checkpoints are still needed |
 
-### Ranh giới, phân vùng và số lượng đầu ra
+### Boundaries, Partitions, and Output Counts
 
-Đối với **tumbling windows/partitions không chồng lấn** trên miền được bao phủ:
+For **non-overlapping tumbling windows/partitions** spanning the covered domain:
 
 ~~~text
 sum(records_in_each_partition) = total_valid_records
 ~~~
 
-Bất biến này chỉ đúng nếu mọi bản ghi hợp lệ được gán **đúng một** partition và không có duplicate/replay ngoài chính sách. Với **sliding window**, một sự kiện có thể thuộc nhiều cửa sổ theo chủ đích, nên tổng số bản ghi trên từng cửa sổ có thể lớn hơn số sự kiện duy nhất.
+This invariant holds only when every valid record is assigned to **exactly one** partition and no unpolicied duplicates/replays exist. For **sliding windows**, an event intentionally enters multiple windows, so summed per-window counts can exceed unique event counts.
 
-### Không chỉ cần đúng tổng toàn cục
+### Global Totals Alone Are Not Enough
 
-Một lỗi biên có thể làm chuyển 1 sự kiện từ cửa sổ trước sang cửa sổ sau: tổng doanh thu toàn ngày vẫn đúng nhưng **báo cáo theo phút sai**. Do đó, kiểm thử phải so **window ID, event ID, count và aggregate theo từng khoảng**, không chỉ so tổng chung.
+A boundary bug can move one event from the prior window to the next: daily revenue remains accurate, yet **minute-level reports are wrong**. Therefore, test **window ID, event ID, count, and per-interval aggregates**, not just global sums.
 
-## 14. Lọc và tổng hợp: bậc số phải không chồng lấn ngoài ý muốn
+## 14. Filtering and Aggregation: Tiers Must Not Overlap Accidentally
 
-Giả sử tính số lượng đơn theo giá trị:
+Suppose orders are bucketed by value:
 
-| Mức | Khoảng đề xuất |
+| Tier | Recommended Interval |
 |---|---|
-| Nhỏ | `[0,100)` |
-| Trung bình | `[100,500)` |
-| Lớn | `[500,+∞)` |
+| Small | `[0,100)` |
+| Medium | `[100,500)` |
+| Large | `[500,+∞)` |
 
-Một đơn `amount=100` chỉ thuộc mức trung bình; `amount=500` chỉ thuộc mức lớn.
+An order with `amount=100` belongs only to Medium; `amount=500` belongs only to Large.
 
-Với Java Stream API:
+With the Java Stream API:
 
 ~~~java
 import java.math.BigDecimal;
@@ -697,7 +697,7 @@ static String tier(BigDecimal value) {
 }
 ~~~
 
-Đây là **đoạn phương thức minh họa để đặt trong lớp Java**, không phải một tệp chạy độc lập. Sau khi normalize/validate đầu vào, có thể tính:
+This is an **illustrative method to place inside a Java class**, not a standalone runnable file. After normalizing/validating inputs, you can compute:
 
 ~~~java
 Map<String, Long> counts = sales.stream()
@@ -706,9 +706,9 @@ Map<String, Long> counts = sales.stream()
                 Collectors.counting()));
 ~~~
 
-Nếu ngành nghiệp vụ không cho phép amount null hoặc âm, các trường hợp `UNKNOWN/INVALID` cần được đưa sang nhánh quarantine hoặc dừng xử lý; tên nhóm chỉ dùng để minh họa việc **không làm mất dấu dữ liệu sai**.
+If business rules prohibit null or negative amounts, route `UNKNOWN/INVALID` to quarantine or halt processing; those labels illustrate **never losing track of bad data**.
 
-### Kiểm thử bậc với tập giá trị nhỏ
+### Testing Tiers with a Minimal Value Set
 
 ~~~text
 Input: [0, 99.99, 100.00, 499.99, 500.00]
@@ -717,157 +717,157 @@ MEDIUM:  2
 LARGE:   1
 ~~~
 
-Khi đổi ngưỡng trong tương lai, cần version hóa chính sách. Nếu batch A dùng `100` còn batch B dùng `120`, một bản ghi ở giá 110 có thể bị phân loại khác, dù cả hai đều dùng khoảng nửa mở đúng cú pháp.
+When thresholds change later, version the policy. If batch A uses `100` and batch B uses `120`, a record at `110` gets categorized differently even though both use valid half-open intervals.
 
-## 15. Dữ liệu thiếu, null và điều kiện không xác định
+## 15. Missing Data, Nulls, and Unknown Conditions
 
-Một giá trị `null` **không nằm trong khoảng nào** theo phép so sánh Java thông thường — vì không thể so sánh nếu không có giá trị. Nhưng không nên coi tất cả null là `false` rồi âm thầm loại:
+A `null` value **belongs to no interval** under standard Java comparisons—because nothing can be compared when no value exists. Yet never treat all nulls as `false` and silently discard them:
 
-| Dữ liệu | Tình trạng | Hành vi phù hợp tùy hợp đồng |
+| Data | Status | Appropriate Behavior per Contract |
 |---|---|---|
-| `amount=100` | Biên hợp lệ | Đưa vào đúng một bậc |
-| `amount=null` | Giá trị chưa xác định | Quarantine/UNKNOWN, không ép 0 |
-| Thiếu khóa `amount` trong JSON | Có thể sai schema | Validation theo schema version |
-| `amount="abc"` | Sai kiểu | Reject/quarantine |
-| `amount=-10` | Có số nhưng ngoài dải cho phép | Validation lỗi nghiệp vụ hoặc nhóm riêng |
-| `occurredAt=null` | Thiếu thời điểm nghiệp vụ | Không tự gắn vào cửa sổ hiện tại |
-| Timestamp chưa gắn timezone | Thời điểm mơ hồ | Parse theo hợp đồng; không tự dùng giờ máy |
-| Khoảng `start > end` | Điều kiện không hợp lệ | Dừng/quarantine thay vì tự đảo biên |
+| `amount=100` | Valid boundary | Assigned to exactly one tier |
+| `amount=null` | Unknown value | Quarantine/UNKNOWN, do not coerce to 0 |
+| Missing `amount` key in JSON | Potential schema error | Validate against schema version |
+| `amount="abc"` | Wrong type | Reject/quarantine |
+| `amount=-10` | Numeric yet outside allowed range | Business validation error or dedicated bucket |
+| `occurredAt=null` | Missing business timestamp | Never default to current window |
+| Timestamp lacking timezone | Ambiguous instant | Parse per contract; never use host clock zone |
+| Interval `start > end` | Invalid condition | Halt/quarantine instead of swapping bounds |
 
-Trong SQL, phép so sánh với `NULL` cho kết quả UNKNOWN; bộ lọc `WHERE` chỉ giữ các hàng thỏa TRUE. Nếu cần quan sát số lượng dữ liệu sai, lưu các counter `records_seen`, `records_valid`, `records_outside_range`, `records_missing_value` và `records_rejected`.
+In SQL, comparing against `NULL` yields UNKNOWN; `WHERE` filters keep only TRUE rows. To audit bad records, track counters `records_seen`, `records_valid`, `records_outside_range`, `records_missing_value`, and `records_rejected`.
 
-Không dùng default `0` cho null amount hoặc default `Instant.now()` cho timestamp thiếu trừ khi hợp đồng nghiệp vụ cho phép rõ ràng. Một giá trị “bù” được tạo ra có thể đúng cú pháp khoảng nhưng **sai thực tế**.
+Never substitute `0` for null amounts or `Instant.now()` for missing timestamps unless explicitly permitted by the business contract. Fabricated fallback values may pass interval syntax checks yet remain **factually wrong**.
 
-## 16. Điều kiện biên và sai số phép tính
+## 16. Boundary Conditions and Arithmetic Precision Errors
 
-Không phải lúc nào giá trị nguồn cũng được tính chính xác bằng số nguyên/decimal. Ví dụ một hệ thống đo thời gian hoặc khoảng cách bằng số thực dấu phẩy động.
+Source values are not always exact integers or decimals. For instance, a system may measure time or distance using floating-point numbers.
 
-### So sánh phép tính với ngưỡng
+### Comparing Computed Values Against Thresholds
 
 ~~~java
 double calculated = 0.1 + 0.2;
 System.out.println(calculated == 0.3); // false
 ~~~
 
-Lý do là biểu diễn nhị phân của các số thập phân không phải luôn chính xác. Nếu ngưỡng là 0.3 và quy tắc yêu cầu bao gồm điểm biên, phép so sánh trên dữ liệu `double` cần **chính sách độ chính xác**: dùng `BigDecimal` phù hợp, lượng tử hóa về đơn vị đo được công bố hoặc thiết kế tolerance với ý nghĩa nghiệp vụ cụ thể.
+Binary representations of decimal numbers are not always exact. When a threshold is 0.3 and the rule includes the boundary, comparisons on `double` require a **precision policy**: use `BigDecimal`, quantize to a declared unit, or specify a domain-meaningful tolerance.
 
-**Không** thể tự thêm một epsilon cố định cho mọi khoảng. Ví dụ nếu dải A kết thúc ở 100 với tolerance +0.01 còn dải B bắt đầu ở 100 với tolerance -0.01, vùng chồng lấn có thể khiến cùng dữ liệu thuộc hai dải.
+**Do not** blindly apply a fixed epsilon to every interval. If range A ends at 100 with tolerance +0.01 and range B starts at 100 with tolerance -0.01, the overlap causes the same data to fall into both tiers.
 
-### Làm tròn phải xảy ra theo một thứ tự được định nghĩa
+### Rounding Must Happen in a Defined Order
 
-Giả sử `amount=99.995`, bậc trung bình bắt đầu ở 100:
+Suppose `amount=99.995` and the medium tier starts at 100:
 
-- Nếu **so sánh số gốc**, amount thuộc bậc nhỏ.
-- Nếu **làm tròn đến 2 chữ số thập phân theo HALF_UP** trước khi so sánh, amount thành 100.00 và thuộc bậc trung bình.
+- If **comparing raw values**, `amount` belongs to Small.
+- If **rounding to 2 decimal places via `HALF_UP`** before comparing, `amount` becomes `100.00` and belongs to Medium.
 
-Hai kết quả đều có thể nhất quán với **hai hợp đồng khác nhau**. Pipeline phải định nghĩa số liệu được lượng tử hóa ở đâu, dùng quy tắc rounding nào và bảo toàn giá trị gốc để kiểm toán khi cần. Đừng làm tròn một lần ở Java và một lần khác ở SQL với hai quy tắc không khớp.
+Both results are consistent under **two different contracts**. Pipelines must specify where quantization occurs, which rounding mode applies, and preserve raw values for auditing. Never round once in Java and again in SQL using mismatched rules.
 
-## 17. Hiệu năng, state và điều tiết tải khi chia theo khoảng
+## 17. Performance, State, and Backpressure in Range Partitioning
 
-Các điều kiện biên sai làm ảnh hưởng tính đúng; cách **áp dụng** điều kiện cũng ảnh hưởng tài nguyên.
+Wrong boundary conditions break correctness; **how** predicates are applied affects resource usage.
 
-| Tình huống | Rủi ro | Cách thiết kế |
+| Scenario | Risk | Design Approach |
 |---|---|---|
-| Lọc dữ liệu lớn theo ngày | Đọc quá nhiều nếu biến đổi cột trong query | Biên đã tính sẵn, range predicate, index/partition pruning |
-| Nhiều cửa sổ streaming mở đồng thời | State tăng khi lateness lớn | TTL và watermark phù hợp, đo state |
-| Cửa sổ không đều lưu lượng | Hot partition, worker quá tải | Phân hoạch/aggregation có kiểm soát |
-| Dữ liệu bị replay ở biên batch | Tăng double count | Dùng snapshot/cursor idempotent |
-| Giá trị sai/null dồn vào một “khoảng UNKNOWN” | Tăng tải nhánh lỗi hoặc hot key | Quarantine có hạn mức, metrics và backpressure |
-| Ranh giới phân hoạch thay đổi | Một phần dữ liệu được xử lý lại hoặc mất | Version partition scheme và checkpoint rõ ràng |
-| Điều kiện khoảng được áp dụng quá muộn | Join/shuffle nhân dữ liệu không cần thiết | Lọc sớm khi giữ nguyên ngữ nghĩa nghiệp vụ |
+| Filtering large tables by date | Full scans if columns are wrapped in functions | Precomputed bounds, range predicates, index/partition pruning |
+| Many open streaming windows simultaneously | State grows under large lateness | Appropriate TTL and watermarks; monitor state size |
+| Uneven traffic across windows | Hot partitions, overloaded workers | Controlled partitioning/aggregation |
+| Replaying data at batch boundaries | Inflated double counts | Idempotent snapshots/cursors |
+| Bad/null values piling into an "UNKNOWN bucket" | Error-branch overload or hot key | Bounded quarantine, metrics, and backpressure |
+| Partition bounds changing | Partial data reprocessed or dropped | Versioned partition schemes and checkpoints |
+| Range filters applied too late | Unnecessary join/shuffle data volume | Filter early when business semantics stay intact |
 
-Với batch có thể áp dụng filter ở nguồn để giảm dữ liệu; với streaming liên tục cần quan sát **watermark lag, queue depth, state bytes, output commit latency**. Không “tối ưu” bằng cách rút ngắn window/TTL hoặc đổi `<=` thành `<` nếu điều đó làm sai hợp đồng.
+In batch, push filters to sources to reduce read volume; in continuous streaming, monitor **watermark lag, queue depth, state bytes, and output commit latency**. Never "optimize" by shrinking window TTLs or flipping `<=` to `<` if it violates the contract.
 
-## 18. Bộ kiểm thử bắt buộc cho điểm biên
+## 18. Mandatory Boundary Test Suite
 
-Thử **trước biên, đúng biên và sau biên** là cách kiểm chứng cơ bản. Với dải `[100,500)`:
+Testing **just before, right on, and just after** boundaries is fundamental verification. For `[100,500)`:
 
-| Giá trị thử | Kết quả |
+| Test Value | Result |
 |---:|---|
-| 99.99 | Không thuộc |
-| **100.00** | **Thuộc** |
-| 100.01 | Thuộc |
-| 499.99 | Thuộc |
-| **500.00** | **Không thuộc** |
-| 500.01 | Không thuộc |
-| null | Không so sánh; xử lý nhánh thiếu dữ liệu |
+| 99.99 | Excluded |
+| **100.00** | **Included** |
+| 100.01 | Included |
+| 499.99 | Included |
+| **500.00** | **Excluded** |
+| 500.01 | Excluded |
+| null | Do not compare; route to missing-value branch |
 
-### Ma trận kiểm thử số và thời gian
+### Numeric and Temporal Test Matrix
 
-| Ca thử | Dữ liệu | Kỳ vọng |
+| Test Case | Data | Expected Outcome |
 |---|---|---|
-| Khoảng đóng | `[10,20]` với x=10 và x=20 | Cả hai đều thuộc |
-| Nửa mở | `[10,20)` với x=10 và x=20 | Chỉ x=10 thuộc |
-| Khoảng mở trái | `(10,20]` với x=10 và x=20 | Chỉ x=20 thuộc |
-| Biên bằng nhau | `[10,10)` | Rỗng |
-| Khoảng một điểm | `[10,10]` | Chứa đúng 10 |
-| Biên đảo | `start=20,end=10` | Bị từ chối hoặc trạng thái lỗi rõ |
-| Giá trị cực đại | `Long.MAX_VALUE` | Không tràn bởi `end+1` |
-| BigDecimal scale | `100.0` và `100.00` | Cùng vị trí trên biên theo `compareTo` |
-| NaN/vô hạn | `Double.NaN`, `Infinity` | Theo chính sách validation |
-| DST | Ngày chuyển giờ địa phương | Biên hai ngày liên tiếp liên tục, không mặc định 24h |
-| End-of-day | Sự kiện `23:59:59.999999` | Thuộc ngày, không bị bỏ vì độ chính xác |
-| Đúng đầu ngày kế tiếp | `nextDayStart` | Không thuộc ngày trước |
-| Window boundary | Event time đúng `10:05` | Thuộc cửa sổ bắt đầu 10:05 |
-| Trước epoch | Timestamp epoch `-1ms` | Thuộc cửa sổ âm qua `floorDiv` |
-| Hai khoảng chạm | `[0,10)` và `[10,20)` | Không overlap |
-| Hai khoảng giao | `[0,10)` và `[9,20)` | Giao `[9,10)` |
-| Khoảng rỗng giao khoảng khác | `[10,10)` và `[5,15)` | Không overlap |
-| Phân hoạch 3 worker | Ranh giới 100 và 200 | Mỗi bản ghi đúng một worker |
-| Sliding window | Một sự kiện trong hai cửa sổ hợp lệ | Được tính ở cả hai **theo chủ đích** |
-| SQL BETWEEN | x=500 với `BETWEEN 100 AND 500` | Có — khác `x<500` |
-| Timestamp trùng ở pagination | Nhiều ID cùng timestamp | Không bỏ sót nhờ khóa phụ cursor |
-| Dữ liệu đến muộn | Event time trước watermark | Membership đúng, late handling theo policy |
-| Sink lỗi khi batch cuối | Đúng mốc cuối kỳ | Retry không double count/mất dữ liệu |
+| Closed interval | `[10,20]` with x=10 and x=20 | Both included |
+| Half-open | `[10,20)` with x=10 and x=20 | Only x=10 included |
+| Left-open | `(10,20]` with x=10 and x=20 | Only x=20 included |
+| Equal bounds | `[10,10)` | Empty |
+| Single-point interval | `[10,10]` | Contains only 10 |
+| Inverted bounds | `start=20,end=10` | Rejected or explicit error status |
+| Maximum value | `Long.MAX_VALUE` | No overflow via `end+1` |
+| BigDecimal scale | `100.0` and `100.00` | Same boundary position under `compareTo` |
+| NaN/Infinity | `Double.NaN`, `Infinity` | Handled per validation policy |
+| DST | Local offset transition day | Adjacent days remain continuous; never assume 24h |
+| End-of-day | Event `23:59:59.999999` | Included in day, not dropped by precision |
+| Exact start of next day | `nextDayStart` | Excluded from previous day |
+| Window boundary | Event time exact `10:05` | Assigned to window starting 10:05 |
+| Pre-epoch | Epoch timestamp `-1ms` | Placed in negative window via `floorDiv` |
+| Touching intervals | `[0,10)` and `[10,20)` | Do not overlap |
+| Overlapping intervals | `[0,10)` and `[9,20)` | Intersect as `[9,10)` |
+| Empty intersecting another | `[10,10)` and `[5,15)` | Do not overlap |
+| 3-worker partitioning | Bounds 100 and 200 | Each record assigned to exactly one worker |
+| Sliding window | Event inside two valid windows | Counted in both **intentionally** |
+| SQL BETWEEN | x=500 with `BETWEEN 100 AND 500` | Included — differs from `x<500` |
+| Co-occurring pagination timestamps | Multiple IDs with same timestamp | None skipped due to secondary cursor key |
+| Late data | Event time behind watermark | Membership right, late handling follows policy |
+| Sink failure on final batch | Right at period boundary | Retry neither double-counts nor drops data |
 
-### Kiểm tra tính bao phủ không chồng lấn
+### Checking Non-Overlapping Coverage
 
-Với các cửa sổ nửa mở liền nhau `[a,b)`, `[b,c)`, `[c,d)`, trên miền `[a,d)`:
+For adjacent half-open windows `[a,b)`, `[b,c)`, `[c,d)` covering `[a,d)`:
 
 ~~~text
-Mỗi giá trị hợp lệ được phân vào đúng 1 cửa sổ.
-Số bản ghi toàn miền = tổng số bản ghi trong các cửa sổ.
+Each valid value maps to exactly 1 window.
+Total records across domain = sum of records across windows.
 ~~~
 
-Điều kiện trên cần giả định không có duplicate/replay và không có event bị reject/late-drop. Nếu có nhánh lỗi, cộng những nhánh đó vào đối soát; nếu sliding windows, thay bất biến bằng đúng quy tắc membership của từng cửa sổ.
+This assumes no duplicates/replays and no rejected/late-dropped events. If error branches exist, include them in reconciliation; for sliding windows, adjust the invariant to match multi-window membership.
 
-Một bộ property-based test có thể sinh nhiều biên với `a<=b<=c`, rồi xác nhận khoảng `[a,b)` không overlap `[b,c)` và hợp của chúng bằng `[a,c)`. Với timestamp, thử thêm dữ liệu ở mức nanosecond hoặc độ chính xác nhỏ nhất của nguồn/DB.
+A property-based test suite can generate random bounds `a<=b<=c` and assert `[a,b)` never overlaps `[b,c)` while their union equals `[a,c)`. For timestamps, include nanosecond resolution or the finest resolution of the source/DB.
 
-## 19. Các lỗi triển khai thường gặp
+## 19. Common Implementation Bugs
 
-1. **Nhầm `<` với `<=` tại ranh giới.** Tạo trùng hoặc mất bản ghi.
-2. **Dùng `BETWEEN` cho khoảng nửa mở.** SQL `BETWEEN` bao gồm cả hai biên.
-3. **Lấy “cuối ngày” là 23:59:59.** Bỏ sót phần nhỏ hơn giây.
-4. **Cộng “epsilon thời gian” tùy ý vào biên phải.** Không bền khi DB dùng độ chính xác khác.
-5. **Chuyển `[a,b]` thành `[a,b+1)` ở giới hạn kiểu số.** Có thể overflow.
-6. **Không định nghĩa trường hợp `start=end`.** Dễ tạo cửa sổ 0 độ dài được đếm nhầm.
-7. **Không kiểm tra `start>end`.** Khoảng đảo có thể do dữ liệu lỗi.
-8. **Lấy UTC midnight làm đầu ngày địa phương.** Phân sai ngày nghiệp vụ.
-9. **Cộng 24 giờ để lấy “đầu ngày mai” trong vùng có DST.** Sai ở ngày chuyển giờ.
-10. **Dùng phép chia nguyên `/` cho epoch âm.** Gán sai cửa sổ trước năm 1970.
-11. **So sánh `BigDecimal.equals` như so sánh giá trị số học.** Khác scale có thể cho kết quả sai ý nghĩa.
-12. **Không xử lý NaN, null và dữ liệu sai kiểu.** Bản ghi biến mất không rõ lý do.
-13. **Tự chuyển event đến muộn sang cửa sổ processing-time.** Làm sai event-time aggregate.
-14. **Hiểu end exclusive là trigger phát window.** Trigger phụ thuộc watermark/framework.
-15. **Join hai phiên bản hiệu lực với biên đóng cả hai.** Giao dịch đúng điểm đổi giá có thể nhân đôi.
-16. **Phân trang chỉ theo timestamp `> lastTime`.** Bỏ sót nhiều hàng có cùng timestamp.
-17. **Đổi quy tắc biên giữa worker và batch chạy lại.** Mất tính tái lập.
-18. **Chỉ kiểm tra tổng chung mà bỏ kiểm tra từng cửa sổ.** Lỗi chuyển dữ liệu giữa các khoảng có thể bị che giấu.
+1. **Confusing `<` with `<=` at boundaries.** Causes duplicate or dropped records.
+2. **Using `BETWEEN` for half-open intervals.** SQL `BETWEEN` includes both bounds.
+3. **Defining "end of day" as 23:59:59.** Drops sub-second events.
+4. **Adding an arbitrary "time epsilon" to the right bound.** Breaks when DB precision differs.
+5. **Rewriting `[a,b]` as `[a,b+1)` at numeric limits.** Risks overflow.
+6. **Leaving `start=end` undefined.** Risks miscounting zero-length windows.
+7. **Not checking `start>end`.** Inverted intervals from bad data go undetected.
+8. **Using UTC midnight as local day start.** Misassigns business dates.
+9. **Adding 24 hours to get "next day start" in DST zones.** Fails on clock-change days.
+10. **Using `/` integer division on negative epochs.** Assigns pre-1970 events to wrong windows.
+11. **Using `BigDecimal.equals` for numeric boundary checks.** Differing scales give wrong answers.
+12. **Ignoring `NaN`, null, and bad types.** Records vanish silently.
+13. **Moving late events into processing-time windows.** Corrupts event-time aggregates.
+14. **Mistaking exclusive end for window trigger time.** Triggers depend on watermarks and framework rules.
+15. **Joining validity versions with closed bounds on both ends.** Events at price-change boundaries get duplicated.
+16. **Paginating solely by `> lastTime`.** Drops co-occurring rows with identical timestamps.
+17. **Changing boundary rules between workers and reruns.** Breaks reproducibility.
+18. **Checking only global totals while ignoring per-window metrics.** Cross-boundary shifts go hidden.
 
-## 20. Checklist thiết kế khoảng số và thời gian
+## 20. Numeric and Time Interval Design Checklist
 
-- [ ] Đã xác định kiểu khoảng `[a,b]`, `[a,b)`, `(a,b]` hoặc `(a,b)` **theo hợp đồng nghiệp vụ**.
-- [ ] Đã xác định quy tắc cho biên bằng nhau, khoảng đảo, khoảng rỗng và biên không giới hạn.
-- [ ] Với số, đã chọn kiểu dữ liệu, độ chính xác, scale/rounding, overflow và chính sách NaN/vô hạn.
-- [ ] Với thời gian, đã phân biệt `Instant`, ngày lịch, timezone, event time, ingestion time và processing time.
-- [ ] Khoảng ngày dùng `[startOfDay,startOfNextDay)` trong zone nghiệp vụ, không tính “23:59:59”.
-- [ ] Window assigner, temporal join, batch cutoff, pagination và query SQL đều dùng đúng toán tử biên.
-- [ ] Đã kiểm tra sự kiện đúng start, đúng end, ngay trước/sau end và trường hợp nhiều sự kiện cùng timestamp.
-- [ ] Có quy tắc cho null/missing/sai kiểu, không âm thầm ép null thành 0 hoặc giờ hiện tại.
-- [ ] Với batch, có phạm vi snapshot, cutoff, tiến độ nguồn và ghi sink idempotent.
-- [ ] Với streaming, membership theo event time độc lập trigger, watermark, lateness, TTL và retraction/upsert.
-- [ ] Với phân tán, partition bounds và timezone/precision nhất quán, có policy version khi thay đổi.
-- [ ] Đã kiểm chứng không trùng/không mất ở ranh giới, cộng đối soát các nhánh lỗi, late event và replay.
-- [ ] Có metric cho lỗi tại biên, bản ghi thiếu timestamp, window lag, state size và commit failure.
+- [ ] Interval types `[a,b]`, `[a,b)`, `(a,b]`, or `(a,b)` are defined **per business contract**.
+- [ ] Rules for equal bounds, inverted bounds, empty intervals, and unbounded ends are defined.
+- [ ] For numbers, data types, precision, scale/rounding, overflow, and `NaN`/infinity policies are chosen.
+- [ ] For time, `Instant`, calendar date, timezone, event time, ingestion time, and processing time are distinguished.
+- [ ] Day intervals use `[startOfDay,startOfNextDay)` in the business zone, never `"23:59:59"`.
+- [ ] Window assigners, temporal joins, batch cutoffs, pagination, and SQL queries use matching boundary operators.
+- [ ] Events at exact start, exact end, just before/after end, and multiple events with identical timestamps are tested.
+- [ ] Null/missing/malformed values have explicit rules without defaulting to 0 or current time.
+- [ ] Batch pipelines track snapshot scopes, cutoffs, source progress, and idempotent sink writes.
+- [ ] Streaming pipelines decouple event-time membership from triggers, watermarks, lateness, TTL, and retractions/upserts.
+- [ ] Distributed pipelines align partition bounds and timezone/precision rules, with policy versioning on changes.
+- [ ] Zero boundary duplicates/losses are verified alongside reconciliation for errors, late events, and replays.
+- [ ] Metrics exist for boundary anomalies, missing timestamps, window lag, state size, and commit failures.
 
-**Ghi nhớ:** Điểm biên là một phần của **hợp đồng dữ liệu**, không chỉ là ký tự `<` hoặc `<=` trong mã. Khoảng nửa mở `[start,end)` là lựa chọn hữu ích cho phân vùng và cửa sổ không chồng lấn, nhưng chỉ đúng khi thống nhất trên toàn pipeline. Trong DATA_PROCESSING, cần kết hợp quy tắc biên với kiểu số, độ chính xác thời gian, timezone, trạng thái nguồn, watermark, checkpoint và kiểm thử đúng biên để kết quả batch, streaming và phân tán **không mất, không đếm trùng và có thể tái lập**.
+**Key Takeaways:** Boundary points are part of the **data contract**, not merely a `<` or `<=` character in code. Half-open intervals `[start,end)` are a practical default for non-overlapping partitions and windows, yet work only when enforced uniformly across the entire pipeline. In DATA_PROCESSING, combine boundary rules with numeric types, timestamp precision, timezones, source state, watermarks, checkpoints, and boundary tests so batch, streaming, and distributed results stay **lossless, duplicate-free, and reproducible**.

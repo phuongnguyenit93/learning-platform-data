@@ -1,56 +1,56 @@
-# Chọn thenApply, thenCompose hoặc thenCombine theo quan hệ dữ liệu
+# Choosing `thenApply`, `thenCompose`, or `thenCombine` Based on Data Relationships
 
-Trong **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu từ file, database hoặc API, kiểm tra bản ghi, chuẩn hóa, join với bảng tham chiếu và tổng hợp kết quả. Nhiều bước chỉ là phép biến đổi trên dữ liệu đã có; một số bước phải **chờ I/O bất đồng bộ phụ thuộc kết quả trước**; một số đầu vào khác có thể **tải độc lập rồi kết hợp**. Java `CompletableFuture` cung cấp ba cách nối các bước này:
+In **DATA_PROCESSING**, a pipeline may read data from files, databases, or APIs, validate records, normalize them, join with reference tables, and aggregate results. Many steps are pure transformations on already-available data; some steps must **wait for asynchronous I/O that depends on a prior result**; other inputs can be **loaded independently and combined**. Java's `CompletableFuture` provides three ways to connect these steps:
 
-- **`thenApply`**: đã có một kết quả, áp dụng một **hàm biến đổi thông thường** để tạo giá trị tiếp theo.
-- **`thenCompose`**: đã có một kết quả, dùng nó **khởi tạo/chọn một thao tác bất đồng bộ kế tiếp**, rồi nối (*flatten*) kết quả Future đó vào chuỗi.
-- **`thenCombine`**: có **hai CompletionStage độc lập về dữ liệu**, chờ cả hai thành công và kết hợp **hai giá trị** thành một kết quả.
+- **`thenApply`**: given an already-available result, apply a **regular transformation function** to produce the next value.
+- **`thenCompose`**: given an already-available result, use it to **initiate/select the next asynchronous operation**, and flatten the resulting Future into the chain.
+- **`thenCombine`**: given **two data-independent `CompletionStage`s**, wait for both to succeed and combine **both values** into a single result.
 
-Bài thuộc chương **Java bất đồng bộ** tập trung vào **chọn phép toán theo quan hệ dữ liệu**, không chọn theo sở thích cú pháp hay tên phương thức. Nội dung đặt trong module **DATA_PROCESSING**: chuẩn hóa, lọc, biến đổi, gom nhóm, join, xử lý theo lô và stream sự kiện, trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả. Ví dụ dùng **Java 17**, kết hợp `CompletableFuture`, Collections, Stream API, `ExecutorService` và các phép tổng hợp có kiểm soát.
+This lesson in the **Java Async** chapter focuses on **choosing operators based on data relationships**, rather than syntax preferences or method names. The material sits within the **DATA_PROCESSING** module: normalization, filtering, transformation, grouping, joining, batch and event-stream processing, state, time windows, load control, error handling, and result verification. Examples use **Java 17**, combining `CompletableFuture`, Collections, the Stream API, `ExecutorService`, and controlled aggregations.
 
-**Quy tắc ngắn gọn:** Hỏi “Bước sau cần giá trị trước để **tính một giá trị** (thenApply), để **gọi bất đồng bộ** (thenCompose), hay có **một nguồn độc lập khác** phải đợi để **join** (thenCombine)?”. Một dependency graph đúng quan trọng hơn việc đổi mọi phép toán sang phiên bản có chữ `Async`.
+**Short rule:** Ask "Does the next step need the previous value to **compute a value** (`thenApply`), to **make an async call** (`thenCompose`), or is there **another independent source** to wait on and **join** (`thenCombine`)?" A correct dependency graph matters more than switching every operator to its `Async`-suffixed variant.
 
-## 1. Ba quan hệ dữ liệu, ba kiểu nối
+## 1. Three Data Relationships, Three Composition Styles
 
-Giả sử xử lý đơn hàng O42:
+Suppose we are processing order `O42`:
 
 ~~~text
-(A) Biến đổi đồng bộ trên kết quả
+(A) Synchronous transformation on a result
     loadOrderAsync(O42) ---> normalizeOrder(Order)
                            thenApply(Order -> NormalizedOrder)
 
-(B) Tác vụ bất đồng bộ phụ thuộc giá trị trước
+(B) Asynchronous task depending on a prior value
     loadOrderAsync(O42) ---> fetchCustomerAsync(order.customerId())
                            thenCompose(Order -> CompletionStage<Customer>)
 
-(C) Hai nguồn dữ liệu độc lập rồi join
+(C) Two independent data sources then joined
     loadOrderAsync(O42) ---------------------+
                                              +--> enrich(Order, ExchangeRates)
     loadExchangeRatesAsync(snapshotId) -----+
                                             thenCombine
 ~~~
 
-Bảng quyết định:
+Decision table:
 
-| Câu hỏi | Chọn | Hàm đưa vào | Kết quả |
+| Question | Choose | Input Function | Result |
 |---|---|---|---|
-| Có **một Future** và chỉ cần biến đổi giá trị nó tạo ra? | `thenApply` | `Function<T,U>` | `CompletableFuture<U>` (với receiver là CompletableFuture) |
-| Có **một Future**; để làm bước sau phải dùng T để gọi một service trả về Future/Stage? | `thenCompose` | `Function<T,? extends CompletionStage<U>>` | Future của **U**, không lồng Future |
-| Có **hai CompletionStage** đã xác định và **không cần kết quả của nhau để khởi tạo**? | `thenCombine` | `BiFunction<T,U,V>` | Future của kết quả **V** sau khi cả hai thành công |
-| Muốn đợi **nhiều Future** rồi lấy các giá trị? | `allOf` hoặc tổ hợp `thenCombine` | Tùy chiến lược | `allOf` trả `CompletableFuture<Void>`; cần lấy kết quả từng nhánh |
-| Chỉ quan tâm một nhánh hoàn tất thành công trước? | `applyToEither` và họ related, nếu contract phù hợp | Hàm một giá trị | Không tương đương join tất cả dữ liệu bắt buộc |
+| Have **one Future** and only need to transform its produced value? | `thenApply` | `Function<T,U>` | `CompletableFuture<U>` (when receiver is `CompletableFuture`) |
+| Have **one Future**; next step must use `T` to call a service returning a Future/Stage? | `thenCompose` | `Function<T,? extends CompletionStage<U>>` | Future of **U**, without nested Futures |
+| Have **two `CompletionStage`s** already determined that **do not need each other's result to start**? | `thenCombine` | `BiFunction<T,U,V>` | Future of result **V** after both succeed |
+| Want to wait for **many Futures** and then collect their values? | `allOf` or combined `thenCombine` | Depends on strategy | `allOf` returns `CompletableFuture<Void>`; must extract each branch's result |
+| Only care about whichever branch succeeds first? | `applyToEither` and related family, if contract fits | Single-value function | Not equivalent to joining all required data |
 
-**“Độc lập” là độc lập về điều kiện khởi tạo dữ liệu**, không nhất thiết độc lập về tài nguyên: hai nguồn có thể cùng dùng database pool, network và quota; `thenCombine` không tự giải quyết quá tải.
+**"Independent" means independent in data-initialization requirements**, not necessarily independent in resources: two sources may share a database pool, network, and quota; `thenCombine` does not automatically solve overload.
 
-## 2. Nắm đúng kiểu dữ liệu: `T`, `U` và `CompletionStage<U>`
+## 2. Getting the Types Right: `T`, `U`, and `CompletionStage<U>`
 
-Trong ví dụ dưới đây, các phương thức `loadOrderAsync`, `fetchCustomerAsync` và `loadRatesAsync` là API giả định, được định nghĩa đầy đủ ở chương trình thực hành sau. Kiểu `Order` và `Customer` là record dữ liệu; `NormalizedOrder` là giá trị sau chuẩn hóa.
+In the snippet below, `loadOrderAsync`, `fetchCustomerAsync`, and `loadRatesAsync` are assumed APIs, fully defined in the practice program later. `Order` and `Customer` are data records; `NormalizedOrder` is the post-normalization value.
 
 ~~~java
 CompletableFuture<Order> orderFuture =
         loadOrderAsync("O42");
 
-// 1 -> 1 giá trị: Order -> NormalizedOrder
+// 1 -> 1 value: Order -> NormalizedOrder
 CompletableFuture<NormalizedOrder> normalized =
         orderFuture.thenApply(this::normalizeOrder);
 
@@ -59,7 +59,7 @@ CompletableFuture<Customer> customer =
         orderFuture.thenCompose(
                 order -> fetchCustomerAsync(order.customerId()));
 
-// 2 stages độc lập -> 1 value:
+// 2 independent stages -> 1 value:
 CompletableFuture<ExchangeRates> rates =
         loadRatesAsync("rates-S42");
 
@@ -69,7 +69,7 @@ CompletableFuture<EnrichedOrder> enriched =
                 (order, table) -> enrich(order, table));
 ~~~
 
-Đây là sự khác nhau giữa **hàm tạo giá trị** và **hàm tạo một phép tính bất đồng bộ**:
+Here is the difference between a **value-producing function** and an **async-computation-producing function**:
 
 ~~~text
 thenApply:
@@ -85,17 +85,17 @@ thenCombine:
          -> CompletableFuture<V>
 ~~~
 
-Khi receiver là `CompletableFuture<T>`, Java API trả `CompletableFuture<U>` trong các lời gọi nêu trên. Khi lập trình theo interface `CompletionStage<T>`, kiểu trả từ những phương thức tương đương là `CompletionStage<U>`; chỉ dùng `toCompletableFuture()` khi cần thao tác đặc thù và implementation hỗ trợ thích hợp.
+When the receiver is `CompletableFuture<T>`, the Java API returns `CompletableFuture<U>` in these calls. When coding against the `CompletionStage<T>` interface, the return type of equivalent methods is `CompletionStage<U>`; call `toCompletableFuture()` only when specific operations require it and the implementation supports it appropriately.
 
-### Không dùng quan hệ “sau khi xong” để suy độc lập
+### Do Not Infer Independence from Temporal Ordering
 
-Giả sử cần gọi API customer từ `customerId` **trong Order**. Không thể gọi `fetchCustomerAsync` đúng trước khi đọc Order, nên đó là **quan hệ phụ thuộc** → `thenCompose`.
+Suppose we must call the customer API using `customerId` **from `Order`**. You cannot properly call `fetchCustomerAsync` before reading `Order`, so this is a **dependent relationship** → `thenCompose`.
 
-Ngược lại, giá tỷ giá chung cho ngày đã biết từ `reportSnapshotId` **trước** khi đọc Order, nên có thể tải song song với Order rồi `thenCombine`. Nếu mã tiền tệ hoặc mốc thời gian hiệu lực chỉ biết **sau khi đọc Order**, việc tải tỷ giá đúng phiên bản lại là một thao tác phụ thuộc, nên dùng `thenCompose` (có thể kèm `thenApply` sau khi trả về).
+Conversely, if the daily exchange-rate table is known from `reportSnapshotId` **before** reading `Order`, it can be loaded in parallel with `Order` and combined via `thenCombine`. If the currency code or effective timestamp is known only **after reading `Order`**, loading the exact rate version is once again a dependent operation, so use `thenCompose` (optionally followed by `thenApply` on return).
 
-## 3. `thenApply`: xử lý một giá trị đã hoàn tất
+## 3. `thenApply`: Processing an Already-Completed Value
 
-Hình dung:
+Visualization:
 
 ~~~text
 CompletionStage<RawOrder>
@@ -122,22 +122,22 @@ System.out.println(normalized.join());
 // [VN, SG, VN]
 ~~~
 
-Ở đây `thenApply` **không tạo một tác vụ I/O mới**. Nó nhận một List và tạo một List khác bằng Java Stream API. Dùng `thenApply` là tự nhiên với những biến đổi ngắn, thuần, cần xảy ra sau khi dữ liệu có sẵn.
+Here `thenApply` **does not initiate any new I/O task**. It takes a `List` and builds another `List` via the Java Stream API. Using `thenApply` is natural for short, pure transformations that run once data is available.
 
-### Nếu hàm biến đổi trả Future thì sao?
+### What If the Transformation Function Returns a Future?
 
 ~~~java
 CompletableFuture<Order> order = loadOrderAsync("O42");
 
-// Sai kiểu mong muốn: Future lồng Future.
+// Wrong desired type: Future nested in Future.
 CompletableFuture<CompletableFuture<Customer>> nested =
         order.thenApply(
                 o -> fetchCustomerAsync(o.customerId()));
 ~~~
 
-`thenApply` chỉ lấy **giá trị trả về của lambda** làm kết quả. Nếu lambda trả `CompletableFuture<Customer>`, kiểu tổng trở thành `CompletableFuture<CompletableFuture<Customer>>`. Nó **không tự đợi Future bên trong**, và xử lý lỗi/timeout ở tầng ngoài trở nên rối rắm.
+`thenApply` simply uses the **lambda's return value** as the result. If the lambda returns `CompletableFuture<Customer>`, the outer type becomes `CompletableFuture<CompletableFuture<Customer>>`. It **does not await the inner Future**, and outer error/timeout handling becomes convoluted.
 
-Đúng hơn:
+Better:
 
 ~~~java
 CompletableFuture<Customer> customer =
@@ -145,23 +145,23 @@ CompletableFuture<Customer> customer =
                 o -> fetchCustomerAsync(o.customerId()));
 ~~~
 
-**Không bao giờ chọn `thenCompose` chỉ vì muốn “trông async hơn”.** Nếu callback trả `Customer` trực tiếp thì `thenApply` đúng; `thenCompose` yêu cầu callback trả một `CompletionStage<Customer>`.
+**Never choose `thenCompose` just to "look more async."** If the callback returns `Customer` directly, `thenApply` is right; `thenCompose` requires the callback to return a `CompletionStage<Customer>`.
 
-### Không dùng `thenApply` để thực hiện I/O chặn lâu
+### Do Not Use `thenApply` for Long Blocking I/O
 
 ~~~java
 CompletableFuture<Order> stage =
         orderFuture.thenApply(order -> {
-            // SAI nếu đây là lời gọi blocking lâu:
+            // WRONG if this is a long blocking call:
             return blockingHttpClient.getCustomer(order.customerId());
         });
 ~~~
 
-Code có thể biên dịch, nhưng callback là công việc **blocking** và có thể chiếm thread dùng để hoàn tất stage trước đó. `thenApplyAsync(..., executor)` có thể dời công việc blocking sang pool được cấp riêng, nhưng **không biến một lời gọi I/O blocking thành non-blocking**. Khi có API thật sự trả Future, ưu tiên `thenCompose` để nối nó.
+This compiles, yet the callback performs **blocking** work and can occupy the thread completing the preceding stage. `thenApplyAsync(..., executor)` can offload blocking work to a dedicated pool, but **does not make a blocking I/O call non-blocking**. When an API actually returns a Future, prefer `thenCompose` to chain it.
 
-## 4. `thenCompose`: bước sau phải dùng kết quả trước để mở một stage khác
+## 4. `thenCompose`: Next Step Uses Previous Result to Open Another Stage
 
-Ví dụ load đơn rồi load customer bằng ID tìm được từ đơn:
+Example: load an order, then load the customer using the ID found in the order:
 
 ~~~java
 CompletableFuture<Customer> customer =
@@ -170,7 +170,7 @@ CompletableFuture<Customer> customer =
                         fetchCustomerAsync(order.customerId()));
 ~~~
 
-Dòng chảy:
+Flow:
 
 ~~~text
 loadOrderAsync("O42")
@@ -185,9 +185,9 @@ fetchCustomerAsync(O42.customerId)
         Customer
 ~~~
 
-Stage thứ hai **không thể khởi tạo đúng** trước khi có `Order.customerId`. `thenCompose` thực hiện nối stage thứ hai vào kết quả tổng, không tạo nested future.
+The second stage **cannot be properly initiated** before `Order.customerId` is available. `thenCompose` chains the second stage into the overall result without creating a nested future.
 
-### Ví dụ chuỗi hai lần phụ thuộc
+### Two-Step Dependency Chain Example
 
 ~~~java
 CompletableFuture<Invoice> invoice =
@@ -198,14 +198,14 @@ CompletableFuture<Invoice> invoice =
                                         createInvoiceAsync(order, customer)));
 ~~~
 
-Có hai dependency:
+There are two dependencies:
 
-1. Load customer cần `order.customerId`.
-2. Tạo invoice cần **cả order lẫn customer**, khi cả hai đã có.
+1. Loading the customer requires `order.customerId`.
+2. Creating the invoice requires **both `order` and `customer`** once both are ready.
 
-Các data dependencies không cần biến thành các lệnh `join` nằm trong callback. Gọi `join` trong một continuation để đợi một Future khác có thể **chặn thread** và gây deadlock/thread starvation nếu pool nhỏ hoặc các tasks phụ thuộc vòng nhau.
+Data dependencies do not need to be expressed as `join` calls inside callbacks. Calling `join` inside a continuation to wait on another Future can **block threads** and cause deadlock/thread starvation if the pool is small or tasks have cyclic dependencies.
 
-### Dùng `thenCompose` cho conditional async workflow
+### Using `thenCompose` for Conditional Async Workflows
 
 ~~~java
 CompletableFuture<RoutingResult> routed =
@@ -218,19 +218,19 @@ CompletableFuture<RoutingResult> routed =
                 });
 ~~~
 
-Hai nhánh trả cùng loại `CompletionStage<RoutingResult>`. Một trong hai được chọn **sau khi validation hoàn tất**; đây là quan hệ **phụ thuộc và điều kiện**, không phải hai Futures độc lập nên dùng `thenCombine`.
+Both branches return the same type `CompletionStage<RoutingResult>`. One of the two is chosen **after validation completes**; this is a **dependent, conditional** relationship, not two independent Futures suited for `thenCombine`.
 
-**Lưu ý nghiệp vụ:** `thenCompose` giúp mô tả thứ tự kích hoạt; nó **không tự bảo đảm** sink write đã được transaction hóa, idempotent hoặc đã hoàn tất theo một checkpoint chung. API `writeAcceptedAsync` phải trả Future hoàn tất theo đúng nghĩa *commit receipt* mà hệ thống định nghĩa.
+**Business note:** `thenCompose` expresses activation ordering; it **does not automatically guarantee** that sink writes are transactional, idempotent, or committed under a shared checkpoint. The `writeAcceptedAsync` API must return a Future that completes according to the exact *commit receipt* contract defined by the system.
 
-## 5. `thenCombine`: hai nguồn độc lập rồi join
+## 5. `thenCombine`: Two Independent Sources Then Joined
 
-Nếu đã biết:
+If we already know:
 
 - `orderId = O42`;
 - `ratesSnapshotId = rate-S42`;
-- Order và bảng tỷ giá có thể được đọc **không phụ thuộc kết quả của nhau**;
+- `Order` and the exchange-rate table can be read **without depending on each other's result**;
 
-ta có thể khởi tạo cả hai Futures ngay:
+we can initiate both Futures immediately:
 
 ~~~java
 CompletableFuture<Order> orderFuture =
@@ -245,7 +245,7 @@ CompletableFuture<EnrichedOrder> enriched =
                 (order, rates) -> enrich(order, rates));
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Time --->
@@ -254,11 +254,11 @@ loadOrderAsync ------- Order -----------+
 loadRatesAsync --- Rates ---------------+
 ~~~
 
-Continuation `enrich` được kích hoạt khi **cả hai stage hoàn tất bình thường**. Hai lời gọi load có thể overlap nếu source/executor cho phép và chúng thực sự được khởi tạo trước khi kết hợp.
+The `enrich` continuation is triggered when **both stages complete normally**. The two load calls can overlap if the source/executor allows it and both are genuinely initiated prior to combining.
 
-### `thenCombine` không khởi chạy Futures thay bạn
+### `thenCombine` Does Not Launch Futures for You
 
-Nếu viết:
+If you write:
 
 ~~~java
 CompletableFuture<Order> a = loadOrderAsync("O42");
@@ -266,24 +266,24 @@ CompletableFuture<Rates> b = loadRatesAsync("rate-S42");
 return a.thenCombine(b, this::enrich);
 ~~~
 
-`a` và `b` đã được tạo/khởi động bởi các phương thức `load...Async` tùy implementation; `thenCombine` **chỉ đăng ký quan hệ phụ thuộc và phép join**. Nếu một Future không bao giờ được hoàn tất, stage kết hợp cũng có thể chờ mãi khi không có timeout/cancellation policy.
+`a` and `b` have already been created/started by the `load...Async` methods depending on their implementation; `thenCombine` **only registers the dependency and join operation**. If one Future never completes, the combined stage may also wait forever without a timeout/cancellation policy.
 
-### `thenCombine` không thay join semantics
+### `thenCombine` Does Not Replace Join Semantics
 
-Một join về dữ liệu vẫn phải xác định:
+A data join still requires defining:
 
-- Cùng tenant/namespace hay không?
-- Snapshot/version của bảng tỷ giá?
-- Có sử dụng **as-of event time** hay latest rate?
-- Key missing/duplicate được xử lý thế nào?
-- Có biến động reference giữa hai lần fetch không?
-- Có bảo đảm cardinality của kết quả hoặc điều kiện lấy rate không?
+- Same tenant/namespace?
+- Which snapshot/version of the rate table?
+- Using **as-of event time** or latest rate?
+- How are missing/duplicate keys handled?
+- Can reference data drift between the two fetches?
+- Are result cardinality and rate-selection conditions guaranteed?
 
-Hai Futures hoàn tất thành công chỉ chứng minh **hai thao tác tải trả kết quả** theo contract của chúng; không tự chứng minh dữ liệu đã **nhất quán theo cùng snapshot**.
+Both Futures completing successfully proves only that **two fetch operations returned results** per their contracts; it does not prove the data is **consistent on the same snapshot**.
 
-## 6. Khi bảng tham chiếu phụ thuộc Order, dùng Compose chứ không Combine trực tiếp
+## 6. When Reference Data Depends on Order, Use Compose, Not Direct Combine
 
-Giả sử `Rates` phải tra theo `currency` và `eventTime` nằm trong Order, vốn chưa biết trước khi load:
+Suppose `Rates` must be looked up by `currency` and `eventTime` inside `Order`, which are unknown before loading:
 
 ~~~java
 CompletableFuture<EnrichedOrder> enriched =
@@ -296,7 +296,7 @@ CompletableFuture<EnrichedOrder> enriched =
                                         enrich(order, rate)));
 ~~~
 
-Dòng chảy:
+Flow:
 
 ~~~text
 Order ID
@@ -307,15 +307,15 @@ Order ID
    -> enrich(Order, Rate)
 ~~~
 
-Ở đây:
+Here:
 
-- `thenCompose` dùng để **chờ một async lookup phụ thuộc Order**.
-- `thenApply` dùng để **biến đổi Order + Rate đã có thành EnrichedOrder**.
-- Không thể khởi tạo đúng `loadRateAsync(currency,eventTime)` ngay từ đầu nếu input chưa có currency/eventTime.
+- `thenCompose` **awaits an async lookup that depends on Order**.
+- `thenApply` **transforms the already-available Order + Rate into EnrichedOrder**.
+- You cannot properly initiate `loadRateAsync(currency, eventTime)` upfront if the input lacks currency/eventTime.
 
-### Nhưng vẫn có thể `thenCombine` bên trong một `thenCompose`
+### Yet You Can Still Use `thenCombine` Inside `thenCompose`
 
-Nếu sau khi đọc Order, ta có **hai lookup độc lập với nhau**, nhưng đều cần Order để chọn key:
+If after reading `Order`, you have **two lookups independent of each other**, though both require `Order` for their keys:
 
 ~~~java
 CompletableFuture<EnrichedOrder> enriched =
@@ -333,7 +333,7 @@ CompletableFuture<EnrichedOrder> enriched =
                 });
 ~~~
 
-**Đồ thị quan hệ**:
+**Dependency graph**:
 
 ~~~text
 loadOrder
@@ -343,11 +343,11 @@ loadOrder
    +---- loadCustomer(order.customerId) ------+
 ~~~
 
-Cách kết hợp **`thenCompose` bao ngoài + `thenCombine` bên trong** làm rõ: hai lookup **phụ thuộc Order** nhưng **độc lập với nhau** sau khi biết Order. Không cần ép cả pipeline dùng một loại operator.
+Combining **outer `thenCompose` + inner `thenCombine`** clarifies that both lookups **depend on Order** yet are **independent of each other** once Order is known. There is no need to force the whole pipeline into a single operator.
 
-## 7. Chọn theo đồ thị phụ thuộc (DAG), không theo độ dài mã
+## 7. Choose by Dependency Graph (DAG), Not by Code Length
 
-Xét ba bước nguồn và hai bước biến đổi:
+Consider three source steps and two transformation steps:
 
 ~~~mermaid
 flowchart TD
@@ -359,7 +359,7 @@ flowchart TD
   E --> F
 ~~~
 
-Cách diễn đạt bằng `CompletableFuture` có thể:
+An attempt with `CompletableFuture` might look like:
 
 ~~~java
 CompletableFuture<Order> order = loadOrderAsync(orderId);
@@ -381,7 +381,7 @@ CompletableFuture<Output> output =
                 (p, c) -> makeOutput(p, c));
 ~~~
 
-Nhưng đoạn `makeOutput(p,c)` **đã mất tham chiếu đến Order** nếu Output cần Order; cần mang theo context hoặc tổ chức nested stage thích hợp:
+However, `makeOutput(p, c)` **has lost its reference to `Order`** if `Output` needs `Order`; you must carry context forward or structure a nested stage appropriately:
 
 ~~~java
 CompletableFuture<Output> output =
@@ -397,11 +397,11 @@ CompletableFuture<Output> output =
         });
 ~~~
 
-**Thiết kế theo dữ liệu trả về**: mỗi bước cần có mọi giá trị để tính đúng, không chỉ chờ đúng số Futures. Nếu cần nhiều context fields qua pipeline, định nghĩa records trung gian như `OrderContext`, `PricedOrder` hoặc `EnrichedOrder` thay vì biến mutable bên ngoài callback.
+**Design around returned data**: every step must have all values required to compute accurately, not just wait on the right number of Futures. When many context fields flow through a pipeline, define intermediate records such as `OrderContext`, `PricedOrder`, or `EnrichedOrder` instead of mutable variables outside callbacks.
 
-## 8. `thenApply` khác `thenApplyAsync`; tương tự với Compose/Combine
+## 8. `thenApply` Differs from `thenApplyAsync`; Same for Compose/Combine
 
-Các overload đáng chú ý:
+Key overloads:
 
 ~~~java
 future.thenApply(fn);
@@ -417,49 +417,49 @@ future.thenCombineAsync(other, fn);
 future.thenCombineAsync(other, fn, executor);
 ~~~
 
-Hai câu hỏi **khác nhau**:
+These answer two **different** questions:
 
-1. **Quan hệ dữ liệu gì?** → Apply, Compose hay Combine.
-2. **Continuation chạy ở đâu và theo chính sách thực thi nào?** → Non-Async, Async mặc định hay Async với `Executor`.
+1. **What is the data relationship?** → Apply, Compose, or Combine.
+2. **Where and under what execution policy does the continuation run?** → Non-Async, default Async, or Async with `Executor`.
 
-| Dạng | Scheduling continuation | Ghi chú |
+| Variant | Continuation Scheduling | Note |
 |---|---|---|
-| `thenApply(fn)` | Có thể chạy trong thread hoàn tất stage trước hoặc thread gọi/thi hành completion phù hợp | Không cam kết một tên thread cố định |
-| `thenApplyAsync(fn, ex)` | Submit callback sang `ex` | Cần executor có capacity/lifecycle rõ |
-| `thenCompose(fn)` | Callback tạo stage tiếp theo khi stage trước hoàn tất; không chỉ định executor riêng | Stage trả về quyết định nơi I/O/công việc thực sự chạy |
-| `thenComposeAsync(fn, ex)` | Callback tạo stage sau được schedule lên executor | Không khiến I/O bên trong trở thành non-blocking nếu API vốn blocking |
-| `thenCombine(other, fn)` | Callback sau khi hai input hoàn tất bình thường, không chỉ định executor | Có thể chạy ở thread liên quan completion |
-| `thenCombineAsync(other, fn, ex)` | Callback gộp được schedule lên executor | Hữu ích khi phép gộp CPU-bound hoặc cần cô lập thread |
+| `thenApply(fn)` | May run on the thread completing the previous stage or the thread registering/completing it as appropriate | No guaranteed thread name |
+| `thenApplyAsync(fn, ex)` | Submits callback to `ex` | Requires an executor with clear capacity/lifecycle |
+| `thenCompose(fn)` | Callback creates the next stage upon prior completion; no separate executor specified | Returned stage decides where actual I/O/work runs |
+| `thenComposeAsync(fn, ex)` | Callback creating the next stage is scheduled on the executor | Does not make blocking inner I/O non-blocking |
+| `thenCombine(other, fn)` | Callback runs after both inputs complete normally, no executor specified | May run on a completion-related thread |
+| `thenCombineAsync(other, fn, ex)` | Combining callback is scheduled on the executor | Useful when combining is CPU-bound or thread isolation is needed |
 
-Các overload `...Async(fn)` **không truyền executor** dùng default asynchronous execution facility của `CompletableFuture`; thông thường là `ForkJoinPool.commonPool()` (có trường hợp runtime dùng cơ chế khác theo đặc tả và cấu hình). Không phụ thuộc tên thread cụ thể.
+Overloads `...Async(fn)` **without an executor** use `CompletableFuture`'s default asynchronous execution facility, typically `ForkJoinPool.commonPool()` (though runtimes may use another mechanism depending on specification and configuration). Never rely on specific thread names.
 
-### “Async” không bảo đảm luôn nhanh hơn
+### "Async" Does Not Guarantee Faster Execution
 
-Đối với phép biến đổi `String::trim` hoặc lấy một field, việc submit callback sang thread pool có thể tăng scheduling overhead. Ngược lại, đặt một phép CPU nặng hoặc blocking I/O trên thread completion của source có thể cản trở các stage khác. Cần đo và cấp tài nguyên theo đặc tính thực tế.
+For `String::trim` or reading a field, submitting callbacks to a thread pool can add scheduling overhead. Conversely, running heavy CPU work or blocking I/O on a source's completion thread can stall other stages. Measure and allocate resources according to actual workload characteristics.
 
-### Không chặn trong callback trên cùng pool nhỏ
+### Never Block in a Callback on the Same Small Pool
 
-Nếu một pool chỉ có một worker, callback lại gọi `join` để chờ một task khác **cũng được submit vào đúng pool đó**, hệ có thể rơi vào **thread starvation/deadlock**:
+If a pool has only one worker and a callback calls `join` to wait for another task **submitted to that exact same pool**, the system can enter **thread starvation/deadlock**:
 
 ~~~java
 future.thenApply(value -> {
     CompletableFuture<Result> next =
             CompletableFuture.supplyAsync(
                     () -> slowWork(value), singleThreadExecutor);
-    return next.join(); // Có nguy cơ chặn worker đang cần chạy next.
+    return next.join(); // Risks blocking the worker needed to run next.
 });
 ~~~
 
-Ưu tiên `thenCompose(value -> CompletableFuture.supplyAsync(..., executor))` để mô tả **phụ thuộc bất đồng bộ mà không chặn thread bằng join**. `thenCompose` không chữa được **chu trình phụ thuộc logic** hay executor đã nghẽn; phải kiểm tra toàn bộ DAG và capacity.
+Prefer `thenCompose(value -> CompletableFuture.supplyAsync(..., executor))` to express **asynchronous dependencies without blocking threads via `join`**. `thenCompose` cannot fix **logical dependency cycles** or an already saturated executor; inspect the entire DAG and capacity.
 
-## 9. Một Future có thể được dùng làm nguồn cho nhiều nhánh
+## 9. A Single Future Can Serve as Input to Multiple Branches
 
-Một `CompletableFuture<T>` khác `Stream<T>`:
+A `CompletableFuture<T>` differs from `Stream<T>`:
 
-- `Stream` là pipeline **one-shot**, thường không được thực thi hai terminal.
-- `CompletableFuture` đại diện một **kết quả sẽ có**; nhiều dependent stages có thể cùng đăng ký callback lên cùng Future, mỗi callback nhận kết quả tương ứng khi hoàn tất.
+- `Stream` is a **one-shot** pipeline that generally cannot execute two terminal operations.
+- `CompletableFuture` represents a **result that becomes available**; multiple dependent stages can register callbacks on the same Future, each receiving the result upon completion.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~java
 CompletableFuture<Order> orderFuture = loadOrderAsync("O42");
@@ -474,27 +474,27 @@ CompletableFuture<Summary> combined =
         idFuture.thenCombine(regionFuture, Summary::new);
 ~~~
 
-Không có lỗi “CompletableFuture đã tiêu thụ một lần” như Stream API. Tuy nhiên, **các callbacks có thể chạy đồng thời** và nếu cùng sửa một object mutable được giữ trong kết quả Future thì có race. Dùng **immutable records** hoặc synchronization/ownership phù hợp.
+There is no "CompletableFuture already consumed" error as with the Stream API. However, **callbacks can execute concurrently**, and mutating a shared mutable object held inside the Future's result introduces data races. Use **immutable records** or proper synchronization/ownership.
 
-### Kết quả chia sẻ có thể mutable
+### Shared Results Can Be Mutable
 
-Nếu `CompletableFuture<List<Order>>` hoàn tất với một `ArrayList` mutable, hai dependent callbacks có thể cùng nhận **tham chiếu cùng List**, chứ không được tự động deep-copy. Đừng để callback A xóa phần tử trong khi callback B tổng hợp trên danh sách.
+If `CompletableFuture<List<Order>>` completes with a mutable `ArrayList`, two dependent callbacks receive **references to the exact same `List`**, not automatic deep copies. Never let callback A remove elements while callback B aggregates over the list.
 
-Nếu cần snapshot:
+If you need a snapshot:
 
 ~~~java
 CompletableFuture<List<Order>> immutableSnapshot =
         rawFuture.thenApply(List::copyOf);
 ~~~
 
-`List.copyOf` tạo collection không chỉnh sửa được theo tham chiếu đó, **không deep-copy** các `Order` mutable. Nên dùng immutable model / pinned source manifest cho logic cần tái hiện.
+`List.copyOf` creates an unmodifiable collection over those references, **not a deep copy** of mutable `Order` elements. Use immutable models and pinned source manifests for reproducible logic.
 
 
-## 10. Java 17: chương trình độc lập dùng cả ba phép nối đúng chỗ
+## 10. Java 17: Standalone Program Using All Three Operators Properly
 
-Ví dụ này mô phỏng một pipeline lấy Order và snapshot tỷ giá độc lập, chuẩn hóa Order (biến đổi đồng bộ), rồi gọi customer lookup cần `customerId` từ Order. Sau khi các dữ liệu sẵn sàng, tính doanh thu USD và tạo dòng báo cáo. Các lời gọi tải dữ liệu được mô phỏng bằng `CompletableFuture.supplyAsync` trên executor; **không gọi network/DB thật**.
+This example simulates a pipeline that fetches an `Order` and an independent exchange-rate snapshot, normalizes the `Order` (synchronous transform), and then invokes a customer lookup requiring `customerId` from the `Order`. Once all data is ready, it computes USD revenue and creates a report row. Data fetches are simulated using `CompletableFuture.supplyAsync` on an executor; **no real network/DB calls are made**.
 
-Lưu toàn bộ vào `AsyncRelationDemo.java`:
+Save the full code to `AsyncRelationDemo.java`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -602,7 +602,7 @@ public final class AsyncRelationDemo {
     public static void main(String[] args) {
         ExecutorService io = Executors.newFixedThreadPool(3);
         try {
-            // Hai nguồn độc lập: Order và Rates.
+            // Two independent sources: Order and Rates.
             CompletableFuture<Order> normalized =
                     loadOrderAsync("O42", io)
                             .thenApply(AsyncRelationDemo::normalize);
@@ -610,8 +610,8 @@ public final class AsyncRelationDemo {
             CompletableFuture<Rates> rates =
                     loadRatesAsync("FX-S42", io);
 
-            // Customer phụ thuộc vào id của Order (compose).
-            // Rates và Customer có thể được join (combine).
+            // Customer depends on Order's id (compose).
+            // Rates and Customer can be joined (combine).
             CompletableFuture<ReportRow> row =
                     normalized.thenCompose(order -> {
                         CompletableFuture<Customer> customer =
@@ -624,8 +624,8 @@ public final class AsyncRelationDemo {
                                         build(order, rateSnapshot, c));
                     });
 
-            // Trường hợp rate lookup thực sự cần currency
-            // lấy từ Order -> compose, không thể start sớm.
+            // Case where rate lookup actually requires currency
+            // from Order -> compose, cannot start early.
             CompletableFuture<BigDecimal> dependentRate =
                     normalized.thenCompose(order ->
                             loadSpotRateAsync(order.currency(), io));
@@ -642,14 +642,14 @@ public final class AsyncRelationDemo {
 }
 ~~~
 
-Chạy với Java 17:
+Run with Java 17:
 
 ~~~text
 javac --release 17 AsyncRelationDemo.java
 java AsyncRelationDemo
 ~~~
 
-Kết quả cuối **deterministic** trong ví dụ (không phụ thuộc thread chạy trước):
+The final output is **deterministic** in this example (independent of which thread runs first):
 
 ~~~text
 ROW=ReportRow[orderId=O42, region=SG, customerTier=GOLD, usdAmount=150.00]
@@ -657,21 +657,21 @@ DEPENDENT_RATE=0.75
 RATE_SNAPSHOT=FX-S42
 ~~~
 
-### Vì sao ví dụ này chọn như vậy?
+### Why Did This Example Choose These Operators?
 
-1. `loadOrderAsync` và `loadRatesAsync` được **khởi tạo riêng** vì nguồn Order và rates snapshot độc lập khi đã biết hai IDs.
-2. `thenApply(AsyncRelationDemo::normalize)` biến Order thành Order đã chuẩn hóa, **không mở một Future mới**.
-3. `normalized.thenCompose(...)` cần `customerId` của Order để gọi `loadCustomerAsync`.
-4. Bên trong callback, `rates.thenCombine(customer, ...)` lấy **hai kết quả độc lập với nhau sau khi đã có Order**, rồi gọi `build(order, rates, customer)`.
-5. `dependentRate` minh họa trường hợp rate **không thể tải trước** vì currency chỉ có sau Order; dùng `thenCompose` là đúng.
-6. Một `CompletableFuture<Order> normalized` có thể có **hai dependent stages** (`row` và `dependentRate`); nó không one-shot như Java Stream.
-7. `BigDecimal` được dùng để tính tiền với scale và rounding rõ, không dùng `double` cho số tiền.
-8. `io.shutdown()` được gọi sau khi `join` của các nhánh trong ví dụ. Với chương trình thực tế, cần deadline/shutdown policy và quản lý mọi Future có thể còn chạy sau timeout.
-9. Kết quả được **in** ra, không commit database hay broker; không được gọi đây là exactly-once pipeline hoặc checkpointed job.
+1. `loadOrderAsync` and `loadRatesAsync` are **started separately** because the order source and rates snapshot are independent once both IDs are known.
+2. `thenApply(AsyncRelationDemo::normalize)` transforms `Order` into a normalized `Order` **without opening a new Future**.
+3. `normalized.thenCompose(...)` needs `Order`'s `customerId` to call `loadCustomerAsync`.
+4. Inside the callback, `rates.thenCombine(customer, ...)` takes **two results independent of each other once Order is available**, and then calls `build(order, rates, customer)`.
+5. `dependentRate` illustrates a case where the rate **cannot be preloaded** because the currency comes from `Order`; `thenCompose` is right here.
+6. One `CompletableFuture<Order> normalized` can feed **two dependent stages** (`row` and `dependentRate`); it is not one-shot like a Java Stream.
+7. `BigDecimal` is used for monetary math with explicit scale and rounding—never `double` for currency amounts.
+8. `io.shutdown()` is called after `join` on the branches in the example. In production, enforce deadline/shutdown policies and handle any Futures that may still be running after timeout.
+9. Results are **printed**, not committed to a database or broker; do not call this an exactly-once pipeline or checkpointed job.
 
-## 11. Những lựa chọn sai vẫn có thể biên dịch
+## 11. Wrong Choices That Still Compile
 
-### Sai 1 — `thenApply` tạo Future lồng Future
+### Mistake 1 — `thenApply` Creating a Nested Future
 
 ~~~java
 CompletableFuture<CompletableFuture<Customer>> nested =
@@ -680,32 +680,32 @@ CompletableFuture<CompletableFuture<Customer>> nested =
                         loadCustomerAsync(order.customerId()));
 ~~~
 
-Nếu người viết mong `CompletableFuture<Customer>` nhưng code trả `CompletableFuture<CompletableFuture<Customer>>`, phải đổi `thenApply` thành `thenCompose`. Dùng hai lần `join` để “vá” nested Future thường làm flow khó hiểu, không cần thiết và có thể chặn thread.
+If you expected `CompletableFuture<Customer>` and the code returns `CompletableFuture<CompletableFuture<Customer>>`, replace `thenApply` with `thenCompose`. Calling `join` twice to "patch" nested Futures obscures flow unnecessarily and can block threads.
 
-### Sai 2 — `thenCompose` để thực hiện tính toán thông thường
+### Mistake 2 — `thenCompose` for Ordinary Computation
 
 ~~~java
-// Callback trả BigDecimal, không phải CompletionStage<BigDecimal>:
+// Callback returns BigDecimal, not CompletionStage<BigDecimal>:
 future.thenCompose(order ->
-        order.amount().multiply(rate)); // sai kiểu
+        order.amount().multiply(rate)); // type error
 ~~~
 
-Dùng `thenApply(order -> order.amount().multiply(rate))` là đúng. Không bọc giá trị bình thường vào `CompletableFuture.completedFuture(value)` chỉ để mọi bước trông giống `thenCompose` nếu không có nhu cầu stage hóa hoặc chọn một Future thật.
+Use `thenApply(order -> order.amount().multiply(rate))`. Do not wrap plain values in `CompletableFuture.completedFuture(value)` just to make every step look like `thenCompose` when no stage selection or real Future is involved.
 
-### Sai 3 — `thenCombine` khi stage thứ hai cần kết quả của stage thứ nhất
+### Mistake 3 — `thenCombine` When the Second Stage Needs the First Stage's Result
 
 ~~~java
 CompletableFuture<Order> order = loadOrderAsync("O42");
 
-// Không thể lấy customerId đúng trước khi có Order.
-// Điều này KHÔNG phải hai nguồn độc lập sẵn sàng join.
+// Cannot know the right customerId before having Order.
+// These are NOT two independent sources ready to join.
 CompletableFuture<Customer> customer =
         loadCustomerAsync("UNKNOWN");
 ~~~
 
-Không thay bằng `thenCombine` chỉ vì có hai lời gọi tên `load...Async`. Phải dùng `order.thenCompose(o -> loadCustomerAsync(o.customerId()))` hoặc tổ hợp một cách tương đương giữ dependency đúng.
+Do not force `thenCombine` just because there are two `load...Async` calls. Use `order.thenCompose(o -> loadCustomerAsync(o.customerId()))` or an equivalent structure preserving the true dependency.
 
-### Sai 4 — Khởi tạo Future “song song” nhưng lại chờ tuần tự
+### Mistake 4 — Launching Futures "in Parallel" Yet Waiting Sequentially
 
 ~~~java
 Order o = loadOrderAsync("O42").join();
@@ -713,7 +713,7 @@ Rates r = loadRatesAsync("FX-S42").join();
 return enrich(o, r);
 ~~~
 
-Hai lời gọi được **khởi tạo sau nhau** vì lời gọi thứ hai chỉ xảy ra khi `join` thứ nhất hoàn tất. Nếu chúng thật sự độc lập, khởi tạo cả hai trước:
+These two calls are **initiated sequentially** because the second starts only after the first `join` finishes. If they are truly independent, initiate both first:
 
 ~~~java
 CompletableFuture<Order> o = loadOrderAsync("O42");
@@ -721,41 +721,41 @@ CompletableFuture<Rates> r = loadRatesAsync("FX-S42");
 return o.thenCombine(r, this::enrich);
 ~~~
 
-Ngay cả khi khởi tạo sớm, mức chồng lấp thực tế phụ thuộc nguồn và executor. `thenCombine` không ép API blocking tự trở thành non-blocking.
+Even when started early, actual overlap depends on the source and executor. `thenCombine` does not turn a blocking API into a non-blocking one.
 
-### Sai 5 — Giấu side effects trong `thenApply`
+### Mistake 5 — Hiding Side Effects Inside `thenApply`
 
 ~~~java
 CompletableFuture<Void> saved = orderFuture.thenApply(order -> {
-    database.save(order);  // có thể blocking hoặc commit không rõ
+    database.save(order);  // may block or have unclear commit semantics
     return null;
 });
 ~~~
 
-Code có thể chạy, nhưng loại `Void` không chứng minh `save` đã có durable receipt nếu API chỉ enqueue bất đồng bộ. Nếu `saveAsync` trả `CompletionStage<CommitReceipt>`, dùng `thenCompose` để Future cuối phản ánh đúng kết quả commit.
+This may run, yet `Void` does not prove `save` produced a durable receipt if the API only enqueues asynchronously. If `saveAsync` returns `CompletionStage<CommitReceipt>`, use `thenCompose` so the final Future reflects actual commit completion.
 
-## 12. Bảng lựa chọn theo số lượng input và quan hệ giữa chúng
+## 12. Selection Table by Input Count and Data Relationship
 
-| Tình huống trong pipeline | Quan hệ dữ liệu | Giải pháp |
+| Pipeline Scenario | Data Relationship | Solution |
 |---|---|---|
-| Parse JSON raw bytes thành DTO | Có RawBytes → DTO | `thenApply(parse)` |
-| Trim, normalize ID, validate cục bộ | Có Order → NormalizedOrder | `thenApply(normalize)` |
-| Dùng customerId đọc customer qua async API | Customer lookup phụ thuộc Order | `thenCompose` |
-| Dùng eventTime tra bản giá theo as-of qua async API | Lookup phụ thuộc record | `thenCompose` |
-| Bản rule/config đã biết từ run manifest | Config tải độc lập với Orders | `thenCombine` |
-| Tải snapshot Orders và reference cùng lúc | Hai nguồn độc lập với nhau, nếu snapshot keys đã biết | `thenCombine` |
-| Sau khi đọc Order, gọi rate và customer cùng lúc | Cả hai phụ thuộc Order, độc lập với nhau | `thenCompose` bao ngoài + `thenCombine` bên trong |
-| Validate trả `CompletableFuture<Decision>` | Async stage | `thenCompose` |
-| Validate trả `Decision` đồng bộ | Pure computation | `thenApply` |
-| Hai Futures có thể trả thành công riêng, cần cả hai | AND-join | `thenCombine` |
-| Một Future lỗi, muốn tự động query fallback async | Error-dependent async workflow | `exceptionallyCompose` (Java 12+) hoặc `handle` + compose |
-| Cần đợi 10 phân vùng | Nhiều Futures bắt buộc | `allOf` + lấy kết quả, có hạn mức in-flight |
-| Chỉ muốn log khi xong | Observation, không transform | `whenComplete`, không phục hồi lỗi |
-| Muốn biến lỗi thành kết quả hợp lệ có reason | Success/failure as data | `handle` hoặc `exceptionally` theo contract |
+| Parse raw JSON bytes into a DTO | Have `RawBytes` → `DTO` | `thenApply(parse)` |
+| Trim, normalize ID, validate locally | Have `Order` → `NormalizedOrder` | `thenApply(normalize)` |
+| Use `customerId` to read customer via async API | Customer lookup depends on `Order` | `thenCompose` |
+| Use `eventTime` to look up as-of rate via async API | Lookup depends on record | `thenCompose` |
+| Rule/config version already known from run manifest | Config loads independently of Orders | `thenCombine` |
+| Load Orders snapshot and reference concurrently | Both sources independent if snapshot keys known | `thenCombine` |
+| After reading `Order`, call rate and customer concurrently | Both depend on `Order`, independent of each other | Outer `thenCompose` + inner `thenCombine` |
+| Validate returns `CompletableFuture<Decision>` | Async stage | `thenCompose` |
+| Validate returns synchronous `Decision` | Pure computation | `thenApply` |
+| Two Futures can return independently, need both | AND-join | `thenCombine` |
+| One Future fails, query fallback async automatically | Error-dependent async workflow | `exceptionallyCompose` (Java 12+) or `handle` + compose |
+| Wait on 10 partitions | Many required Futures | `allOf` + extract results, with bounded in-flight limit |
+| Only log on completion | Observation, no value transform | `whenComplete`, no error recovery |
+| Convert errors into valid result with reason | Success/failure as data | `handle` or `exceptionally` per contract |
 
-## 13. Lỗi lan qua các phép nối như thế nào?
+## 13. How Do Errors Propagate Across Composition Operators?
 
-### `thenApply`: lỗi ở upstream hoặc trong mapper
+### `thenApply`: Error Upstream or Inside Mapper
 
 ~~~java
 CompletableFuture<Integer> failed =
@@ -764,18 +764,18 @@ CompletableFuture<Integer> failed =
                 .thenApply(String::length);
 ~~~
 
-Mapper không được gọi vì upstream đã hoàn tất **exceptionally**. Future `failed` tiếp tục mang kết quả lỗi.
+The mapper is not invoked because upstream completed **exceptionally**. The `failed` Future continues carrying the failure.
 
-Nếu mapper ném exception, dependent Future cũng hoàn tất exceptionally:
+If the mapper throws an exception, the dependent Future also completes exceptionally:
 
 ~~~java
 CompletableFuture<Integer> parsed =
         CompletableFuture.completedFuture("oops")
                 .thenApply(Integer::parseInt);
-// parsed hoàn tất exceptionally với NumberFormatException.
+// parsed completes exceptionally with NumberFormatException.
 ~~~
 
-### `thenCompose`: lỗi của stage thứ nhất hoặc stage thứ hai
+### `thenCompose`: Error in First Stage or Second Stage
 
 ~~~java
 CompletableFuture<Customer> customer =
@@ -784,37 +784,37 @@ CompletableFuture<Customer> customer =
                         loadCustomerAsync(order.customerId()));
 ~~~
 
-- Nếu `loadOrderAsync` lỗi, callback `thenCompose` không được gọi.
-- Nếu callback tạo Future nhưng Future đó lỗi, Future kết quả của `thenCompose` mang lỗi.
-- Nếu callback tự ném exception hoặc trả `null` thay vì một stage hợp lệ, phép nối không cho kết quả thành công bình thường.
+- If `loadOrderAsync` fails, the `thenCompose` callback is not called.
+- If the callback creates a Future and that Future fails, the resulting Future from `thenCompose` carries the error.
+- If the callback itself throws an exception or returns `null` instead of a valid stage, the composition cannot complete normally.
 
-### `thenCombine`: thiếu một nhánh bắt buộc
+### `thenCombine`: One Required Branch Missing
 
 ~~~java
 CompletableFuture<Output> combined =
         left.thenCombine(right, this::join);
 ~~~
 
-- Hàm `join` chỉ có thể chạy khi **cả hai** đầu vào hoàn tất bình thường.
-- Nếu một nhánh thất bại, stage kết hợp không thể cho ra kết quả join bình thường.
-- **Không mặc định kỳ vọng fail-fast ngay khi nhánh đầu thất bại** nếu nhánh kia còn pending: cách thức/thời điểm hoàn tất exceptional của dependent stage và propagation cụ thể không nên được dùng thay cho timeout tổng thể.
-- `thenCombine` không tự hủy truy vấn còn lại, không rollback output đã ghi, không “quarantine” nhánh hỏng.
+- The `join` function runs only when **both** inputs complete normally.
+- If one branch fails, the combined stage cannot produce a normal join result.
+- **Do not assume immediate fail-fast when the first branch fails** while the other is still pending: exact completion timing and propagation details of the dependent stage should not replace overall timeouts.
+- `thenCombine` does not cancel the remaining query, roll back written outputs, or quarantine the broken branch.
 
-### Phân biệt phương thức xử lý exception
+### Distinguishing Exception-Handling Methods
 
-| Phương thức | Nhận gì? | Có thể làm gì? |
+| Method | Receives What? | What Can It Do? |
 |---|---|---|
-| `exceptionally(ex -> fallback)` | Exception (khi upstream lỗi) | Phục hồi bằng **giá trị T** |
-| `handle((value, ex) -> result)` | Value hoặc exception | Biến cả success/failure thành kết quả |
-| `whenComplete((value, ex) -> sideEffect)` | Value hoặc exception | Quan sát/kết thúc phụ, **không thay thế** failure mặc định |
-| `exceptionallyCompose(ex -> fallbackStage)` | Exception | Phục hồi bằng **CompletionStage<T>** |
-| `thenApply/thenCompose` | Giá trị khi thành công | Không tự xử lý upstream exceptional completion |
+| `exceptionally(ex -> fallback)` | Exception (when upstream fails) | Recover with a **value of type T** |
+| `handle((value, ex) -> result)` | Value or exception | Turn both success and failure into a result |
+| `whenComplete((value, ex) -> sideEffect)` | Value or exception | Observe/run side cleanup; **does not replace** failure by default |
+| `exceptionallyCompose(ex -> fallbackStage)` | Exception | Recover with a **`CompletionStage<T>`** |
+| `thenApply/thenCompose` | Value on success | Do not handle upstream exceptional completions directly |
 
-**Đừng dùng `exceptionally(ex -> null)` bừa bãi** chỉ để pipeline tiếp tục: giá trị `null` có thể che lỗi dữ liệu nghiêm trọng. Trong DATA_PROCESSING, cần tách transient retry, validation error, missing reference, permanent poison record và sink unknown-outcome.
+**Do not recklessly use `exceptionally(ex -> null)`** just to keep the pipeline moving: `null` can hide severe data corruption. In `DATA_PROCESSING`, separate transient retries, validation errors, missing references, permanent poison records, and unknown-outcome sinks.
 
-## 14. Xử lý lỗi như dữ liệu: không giấu record thất bại
+## 14. Treating Errors as Data: Never Hide Failed Records
 
-Ví dụ chuyển thành một kiểu kết quả tường minh:
+Example converting into an explicit result type:
 
 ~~~java
 record Outcome<T>(T value, String errorCode) {
@@ -836,22 +836,22 @@ CompletableFuture<Outcome<ReportRow>> inspected =
             if (error == null) {
                 return Outcome.ok(row);
             }
-            // Trong production cần phân loại và lưu cause/correlation.
+            // In production, classify and persist cause/correlation.
             return Outcome.failed("ENRICHMENT_FAILED");
         });
 ~~~
 
-Kết quả `Outcome.failed` là **một outcome của xử lý**, không phải tự động một DLQ record bền vững. Nếu source đã được ACK mà output lỗi chỉ còn trong heap, crash có thể làm mất bản ghi. Cần error envelope/source identity, retry budget, durable side output/quarantine và checkpoint policy.
+Returning `Outcome.failed` is **a processing outcome**, not automatically a durable DLQ record. If the source was already ACKed while the failed output sits only in heap, a crash will lose the record. You need an error envelope with source identity, retry budget, durable side output/quarantine, and a checkpoint policy.
 
-### Chọn fallback theo ngữ nghĩa, không chỉ theo khả năng biên dịch
+### Choose Fallbacks by Semantics, Not Just Compilability
 
-Một tỷ giá không tải được **không nên** tự động thay bằng `BigDecimal.ONE` rồi công bố doanh thu sai. Fallback hợp lệ có thể là **verified cached snapshot** với version và hạn dùng, hoặc chuyển record sang trạng thái `WAITING_REFERENCE`.
+A failed exchange-rate lookup **must not** automatically fall back to `BigDecimal.ONE` and publish wrong revenue. A valid fallback might be a **verified cached snapshot** with version and TTL, or transitioning the record to `WAITING_REFERENCE`.
 
-Một trường email hiển thị thiếu có thể có fallback “unknown” nếu hợp đồng cho phép. Hai trường hợp khác nhau vì ảnh hưởng nghiệp vụ khác nhau. `exceptionally`/`handle` chỉ là cơ chế; **ngữ nghĩa dữ liệu do ứng dụng quyết định**.
+A missing display email field might legitimately fall back to `"unknown"` if the contract allows it. The two cases differ because their business impact differs. `exceptionally`/`handle` are merely mechanisms; **data semantics are decided by the application**.
 
-## 15. Timeout không đồng nghĩa công việc bên dưới đã dừng
+## 15. Timeout Does Not Mean Underlying Work Has Stopped
 
-`CompletableFuture` có:
+`CompletableFuture` provides:
 
 ~~~java
 CompletableFuture<Result> query =
@@ -859,50 +859,50 @@ CompletableFuture<Result> query =
                 .orTimeout(3, TimeUnit.SECONDS);
 ~~~
 
-Khi quá thời hạn, `orTimeout` có thể hoàn tất Future exceptionally bằng `TimeoutException`. Nhưng:
+When the deadline expires, `orTimeout` completes the Future exceptionally with `TimeoutException`. However:
 
-- `orTimeout` **tác động lên chính CompletableFuture receiver**; nếu nhiều dependent stages đang chia sẻ Future đó, cần hiểu rõ phạm vi ảnh hưởng.
-- Timeout của Future **không bảo đảm hủy được HTTP/DB task thật sự**. Công việc nền vẫn có thể tiếp tục, sử dụng tài nguyên hoặc tạo side effect.
-- Với query có giá trị business, phải phân biệt **deadline của tác vụ**, **deadline toàn pipeline** và **deadline commit**.
-- Nếu cần timeout riêng cho một người sử dụng mà không làm thay đổi shared Future, có thể dùng `source.copy().orTimeout(...)` (Java 9+) rồi xử lý derivative Future; điều này cũng không hủy nguồn đang chạy.
-- `completeOnTimeout(fallback, timeout, unit)` hoàn tất bình thường với fallback khi hết hạn; chỉ dùng khi fallback **được nghiệp vụ chấp thuận**.
+- `orTimeout` **mutates the receiver `CompletableFuture` itself**; if multiple dependent stages share that Future, understand the blast radius.
+- A Future timeout **does not guarantee cancelling the actual HTTP/DB task**. Background work may keep running, consuming resources, or producing side effects.
+- For business-critical queries, distinguish **task deadline**, **pipeline deadline**, and **commit deadline**.
+- If a single consumer needs a private timeout without altering a shared Future, use `source.copy().orTimeout(...)` (Java 9+) and handle the derived Future; this still does not cancel the running source.
+- `completeOnTimeout(fallback, timeout, unit)` completes normally with a fallback on expiration; use only when that fallback is **approved by business rules**.
 
-### Ví dụ snapshot tỷ giá dùng chung
+### Shared Exchange-Rate Snapshot Example
 
 ~~~java
 CompletableFuture<Rates> ratesShared =
         loadRatesAsync("FX-S42");
 
-// Chỉ nhánh báo cáo này hết hạn sau 2 giây,
-// không buộc nhánh khác thấy ratesShared bị timeout.
+// Only this report branch times out after 2 seconds,
+// without forcing other branches to see ratesShared timed out.
 CompletableFuture<Rates> ratesForReport =
         ratesShared.copy()
                 .orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Không dùng fallback sang rate latest nếu báo cáo cần snapshot `FX-S42`. Một timeout của lookup chỉ cho biết **chưa có kết quả trong thời hạn**, không chứng minh bản tỷ giá không tồn tại.
+Do not fall back to the latest rate if the report requires snapshot `FX-S42`. A lookup timeout proves only that **no result arrived within the deadline**, not that the rate record does not exist.
 
-## 16. Cancellation và retry không tự được điều phối bởi các phép nối
+## 16. Cancellation and Retry Are Not Orchestrated by Composition Alone
 
-`CompletableFuture.cancel(boolean)` làm Future đi vào trạng thái cancelled nếu thành công, nhưng không bảo đảm tác vụ I/O gốc, remote transaction hay worker thực sự dừng. Đặc biệt, `CompletableFuture` không sử dụng tham số `mayInterruptIfRunning` để điều khiển interrupt khi xử lý, không giống một số `FutureTask`.
+`CompletableFuture.cancel(boolean)` transitions the Future into the cancelled state if successful, yet does not guarantee the underlying I/O task, remote transaction, or worker actually stops. Specifically, `CompletableFuture` does not use the `mayInterruptIfRunning` flag to interrupt executing tasks, unlike `FutureTask`.
 
 ~~~java
 CompletableFuture<Result> running = startAsyncWork();
 boolean markedCancelled = running.cancel(true);
-// Không được suy remote DB đã rollback hoặc HTTP đã dừng.
+// Do not assume the remote DB rolled back or HTTP stopped.
 ~~~
 
-Muốn hủy thực sự, client/transport cần cancellation API và quản lý **unknown outcome** của những lần ghi có thể đã hoàn thành ở server.
+To cancel physically, the client/transport needs a cancellation API, and you must handle **unknown outcomes** for writes that may have already completed on the server.
 
-### Retry phải phân loại lỗi
+### Retries Must Classify Errors
 
-- **Transient:** mất kết nối, 503, pool cạn tạm thời — retry có giới hạn, backoff/jitter.
-- **Permanent input error:** schema sai, amount không parse được — sửa nguồn hoặc quarantine có reason.
-- **Reference missing:** cần đúng phiên bản dữ liệu tham chiếu, không mặc định dùng latest.
-- **Sink timeout sau write:** có thể đã commit — truy vấn commit receipt/idempotency key trước retry.
-- **Business conflict:** cùng eventId nhưng payload/revision khác — xử lý conflict/correction, không ghi đè âm thầm.
+- **Transient:** connection drop, 503, temporary pool exhaustion — bounded retry with backoff/jitter.
+- **Permanent input error:** bad schema, unparseable amount — fix at source or quarantine with reason.
+- **Reference missing:** need exact version of reference data, do not default to latest.
+- **Sink timeout after write:** may have committed — look up commit receipt/idempotency key before retrying.
+- **Business conflict:** same `eventId` with differing payload/revision — handle conflict/correction rather than overwriting silently.
 
-Java 17 có `exceptionallyCompose` để trả một fallback asynchronous stage:
+Java 17 includes `exceptionallyCompose` to return a fallback asynchronous stage:
 
 ~~~java
 CompletableFuture<Customer> recovered =
@@ -911,11 +911,11 @@ CompletableFuture<Customer> recovered =
                         loadCustomerFromVerifiedCacheAsync(customerId));
 ~~~
 
-Chỉ hợp lệ nếu fallback cache có version, freshness và quyền sử dụng phù hợp. Đừng viết `exceptionally(error -> null)` để mọi pipeline báo “thành công” khi thật ra output bị thiếu.
+Valid only if the fallback cache has matching version, freshness, and access permissions. Never write `exceptionally(error -> null)` to let every pipeline report "success" when output is actually missing.
 
-## 17. CompletableFuture không tự điều tiết tải hoặc cấp backpressure
+## 17. `CompletableFuture` Does Not Throttle Load or Provide Backpressure
 
-Một lỗi khi xử lý hàng triệu record:
+A mistake when processing millions of records:
 
 ~~~java
 List<CompletableFuture<Enriched>> tasks =
@@ -925,18 +925,18 @@ List<CompletableFuture<Enriched>> tasks =
                 .toList();
 ~~~
 
-Code có thể tạo số lượng lớn Future, callback, network requests và pending outputs cùng lúc. **`thenCompose` giải quyết dependency, không giới hạn in-flight**. **`thenCombine` nối hai kết quả, không hạn chế số Futures được tạo**.
+This code can instantiate massive numbers of Futures, callbacks, network requests, and pending outputs simultaneously. **`thenCompose` solves dependency, not in-flight limits**. **`thenCombine` joins two results, not Future creation rates**.
 
-Các giới hạn quan trọng:
+Important bounds to enforce:
 
-- Số record/byte đang in-flight, kể cả raw payload và kết quả decode.
-- HTTP/DB requests, connections, rate limit theo tenant/key và source partition.
-- Executor worker count **và queue capacity**. `Executors.newFixedThreadPool` có queue không giới hạn theo thiết kế thông dụng.
-- Retry attempts, backoff scheduling, deadline, task timeout và hủy thật ở transport.
-- Kích thước result staging/response buffer và số gap source offsets đang chờ commit.
-- DLQ capacity và retention khi xử lý lỗi không thể hoàn tất.
+- In-flight records/bytes, including raw payloads and decoded objects.
+- HTTP/DB requests, connections, per-tenant/key rate limits, and source partitions.
+- Executor worker count **and queue capacity**. `Executors.newFixedThreadPool` typically uses an unbounded queue.
+- Retry attempts, backoff scheduling, deadlines, task timeouts, and physical transport cancellation.
+- Result staging/response buffer sizes and source offset gaps awaiting commit.
+- DLQ capacity and retention for unrecoverable errors.
 
-### Với batch hữu hạn, chia waves là một cách dễ giải thích
+### For Finite Batches, Processing in Waves Is Easy to Reason About
 
 ~~~text
 Input N records, maxInFlight=B
@@ -946,13 +946,13 @@ Wave 2: B..2B-1      -> start B pipelines -> wait/validate
 Wave 3: ...          -> start at most B -> wait/validate
 ~~~
 
-Wave giúp giữ số pipelines được **khởi tạo đồng thời** có giới hạn, nhưng có thể gặp **head-of-line blocking** nếu một record trong wave chậm. Với event streaming lâu dài, cần demand/admission, bounded queues, per-key state và commit-frontier theo partition; không nên đọc vô hạn input vào List rồi mới tạo waves.
+Waves keep **concurrently initialized pipelines** bounded, though they can suffer **head-of-line blocking** if one record in a wave is slow. For long-running event streaming, you need demand/admission control, bounded queues, per-key state, and per-partition commit frontiers; never load an unbounded stream into a `List` to run waves.
 
-## 18. Java 17: chương trình batch bất đồng bộ có giới hạn số pipelines
+## 18. Java 17: Bounded Async Batch Program
 
-Ví dụ sau tạo tối đa hai pipelines trước khi đợi một wave. Mỗi pipeline thực hiện `fetchFactAsync`, rồi dựa vào currency của Fact để khởi tạo `fetchRateAsync` (**thenCompose**), sau đó tạo `PricedFact` (**thenApply**). Không gọi network thật.
+The following example creates at most two pipelines before waiting on a wave. Each pipeline calls `fetchFactAsync`, uses the `Fact`'s currency to start `fetchRateAsync` (**`thenCompose`**), and then builds `PricedFact` (**`thenApply`**). No real network calls are made.
 
-Lưu thành `BoundedAsyncBatchDemo.java`:
+Save as `BoundedAsyncBatchDemo.java`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -1055,7 +1055,7 @@ public final class BoundedAsyncBatchDemo {
 }
 ~~~
 
-Đối với Java 17:
+With Java 17:
 
 ~~~text
 javac --release 17 BoundedAsyncBatchDemo.java
@@ -1070,11 +1070,11 @@ TOTAL_USD=380.00
 OUTPUT_COUNT=5
 ~~~
 
-**Đọc giới hạn đúng:** Mỗi wave khởi tạo tối đa hai pipelines; `allOf` kết thúc bình thường khi mọi pipeline trong wave thành công. `join` chỉ nằm ở **batch driver**, không chặn một callback đang giữ worker dùng để chạy các tác vụ còn lại. Khi một wave lỗi, method ném exception và không trả result hoàn chỉnh; ví dụ không có quarantine/sink transaction. Toàn bộ input vẫn nằm trong RAM. Nếu nhiều caller cùng gọi `runWaves`, việc mỗi caller giới hạn hai pipeline **không** có nghĩa toàn ứng dụng giới hạn hai request. Production phải có admission chung, durable result/side outputs và checkpoint/commit riêng.
+**Interpreting the limits accurately:** Each wave launches at most two pipelines; `allOf` finishes normally when every pipeline in the wave succeeds. `join` sits solely in the **batch driver**, never blocking a callback holding a pool worker needed by other tasks. If a wave fails, the method throws an exception and does not return a partial result; the example omits quarantine/sink transactions. The entire input still resides in RAM. If multiple callers invoke `runWaves` concurrently, limiting two pipelines per caller does **not** limit the whole application to two requests. Production requires shared admission control, durable results/side outputs, and separate checkpoint/commit tracking.
 
-## 19. `thenCombine` và `allOf` khác nhau khi fan-in nhiều nguồn
+## 19. How `thenCombine` and `allOf` Differ for Multi-Source Fan-in
 
-### Hai kết quả có kiểu
+### Two Typed Results
 
 ~~~java
 CompletableFuture<Enriched> joined =
@@ -1082,9 +1082,9 @@ CompletableFuture<Enriched> joined =
                 ratesFuture, this::enrich);
 ~~~
 
-`thenCombine` đưa trực tiếp **hai giá trị đã hoàn tất bình thường** vào `BiFunction<T,U,V>`, phù hợp join hai nhánh dữ liệu.
+`thenCombine` directly passes **two normally completed values** to `BiFunction<T,U,V>`, making it ideal for joining two data branches.
 
-### Ba nguồn hoặc nhiều hơn
+### Three or More Sources
 
 ~~~java
 CompletableFuture<A> a = fetchAAsync();
@@ -1097,11 +1097,11 @@ CompletableFuture<Report> result =
                         buildReport(a.join(), b.join(), c.join()));
 ~~~
 
-`allOf` nhận một tập Futures và trả `CompletableFuture<Void>`. Nó **không tự mang danh sách kết quả**; trong callback chỉ chạy sau `allOf` hoàn tất bình thường, `a/b/c` đã hoàn tất thành công nên lấy bằng `join()` tại đó không phải chờ thêm. Khi có lỗi, stage `allOf` sẽ không chạy callback `thenApply` trên đường thành công; muốn biết **mọi lỗi**, phải kiểm tra outcomes từng nhánh thay vì chỉ ghi một `CompletionException` chung.
+`allOf` accepts a set of Futures and returns `CompletableFuture<Void>`. It **does not carry a result list**; inside the callback that runs only after `allOf` completes normally, `a`/`b`/`c` have already succeeded so calling `join()` there does not block further. On failure, `allOf` skips the success `thenApply` callback; to inspect **all errors**, collect per-branch outcomes instead of only catching a single `CompletionException`.
 
-`allOf` không điều tiết tải. Với mười nghìn Futures, cần giới hạn admission thay vì tạo tất cả rồi mới `allOf`.
+`allOf` does not throttle load. For ten thousand Futures, enforce admission limits before creating them rather than calling `allOf` over everything at once.
 
-### Kết hợp Compose và Combine theo graph lớn hơn
+### Combining Compose and Combine in Larger Graphs
 
 ~~~java
 CompletableFuture<Report> report =
@@ -1117,27 +1117,27 @@ CompletableFuture<Report> report =
                 });
 ~~~
 
-Ở đây cả hai lookup **phụ thuộc Order** nhưng **độc lập với nhau**. Nếu một snapshot reference đã biết từ run manifest trước Order, khởi động lookup đó **trước** `fetchOrderAsync` hoặc ngoài `thenCompose` có thể giảm đường tới hạn, miễn snapshot contract vẫn đúng.
+Here both lookups **depend on `Order`** yet are **independent of each other**. If a reference snapshot is already known from the run manifest before `Order`, starting that lookup **before** `fetchOrderAsync` or outside `thenCompose` can shorten the critical path, provided the snapshot contract remains valid.
 
-## 20. Phân biệt data dependency với control dependency
+## 20. Distinguishing Data Dependency from Control Dependency
 
-Một bước cần dữ liệu từ bước trước:
+A step needing data from the previous step:
 
 ~~~text
 Parse raw -> Order.customerId -> Customer lookup
 ~~~
 
-Đây là **data dependency**. `thenCompose` thể hiện rõ vì phải tạo Future dựa trên Order.
+This is a **data dependency**. `thenCompose` expresses it clearly because the next Future must be constructed from `Order`.
 
-Một bước chỉ cần chắc chắn việc trước đã hoàn tất nhưng **không cần giá trị**:
+A step needing only confirmation that the previous step finished, **without needing its value**:
 
 ~~~text
 Write audit record -> then publish signal
 ~~~
 
-Đây là **control dependency**; có thể vẫn dùng `thenCompose(receipt -> publishAsync(...))` khi bước sau là async, hoặc `thenRun`/`thenAccept` khi callback không trả dữ liệu và hợp đồng đã đủ. Không dùng `thenCombine` để ép publish chạy cùng lúc với audit nếu cần publish **sau commit**.
+This is a **control dependency**; you can still use `thenCompose(receipt -> publishAsync(...))` when the follow-up is async, or `thenRun`/`thenAccept` when the callback returns no value and the contract is satisfied. Never use `thenCombine` to run publish concurrently with audit if publish must happen **after commit**.
 
-### Tác vụ có điều kiện: chỉ chọn một nhánh
+### Conditional Tasks: Choosing Only One Branch
 
 ~~~java
 CompletableFuture<RouteReceipt> routed =
@@ -1150,27 +1150,27 @@ CompletableFuture<RouteReceipt> routed =
                 });
 ~~~
 
-Dùng `thenCompose` vì phải dựa vào kết quả validation để **chọn stage**. Nếu khởi động cả `writeAcceptedAsync` và `writeQuarantineAsync` rồi dùng `thenCombine`, cả hai side effects có thể chạy, trái hợp đồng routing.
+Use `thenCompose` because the validation result determines **which stage to run**. Launching both `writeAcceptedAsync` and `writeQuarantineAsync` and calling `thenCombine` would trigger both side effects, violating routing semantics.
 
-### Không thể dùng các phép nối để “sửa” chu trình phụ thuộc
+### Composition Cannot "Fix" Cyclic Dependencies
 
-Nếu A cần output B và B cần output A, đó là DAG **có chu trình**, không có nguồn thông tin khởi đầu. `thenCompose` không tự phá vòng chờ; `thenCombine` có thể đợi vô hạn. Phải chỉnh mô hình state, cơ chế bootstrap hoặc phân rã dependency trước.
+If A needs B's output and B needs A's output, the DAG **contains a cycle** with no starting input. `thenCompose` cannot break a dependency cycle; `thenCombine` can wait forever. Fix the state model, bootstrap mechanism, or dependency decomposition first.
 
-## 21. Thứ tự Future completion khác thứ tự source offset và business version
+## 21. Future Completion Order Differs from Source Offset and Business Version Order
 
-Một nguồn P0 có ba events:
+A source `P0` has three events:
 
 ~~~text
-P0 offset 10: lookup chậm -> done sau 900 ms
-P0 offset 11: lookup nhanh -> done sau 50 ms
-P0 offset 12: lookup nhanh -> done sau 70 ms
+P0 offset 10: slow lookup -> done after 900 ms
+P0 offset 11: fast lookup -> done after 50 ms
+P0 offset 12: fast lookup -> done after 70 ms
 ~~~
 
-Các chain `thenApply/thenCompose` của mỗi event có thể hoàn tất **không theo offset order**. `thenCombine` chỉ bảo đảm quan hệ join **trong một phép xử lý**, không ép event offset 10 phải hoàn tất trước offset 11.
+Each event's `thenApply/thenCompose` chain can finish **out of offset order**. `thenCombine` enforces only the join dependency **within one processing unit**, not that offset 10 finishes before offset 11.
 
-### Commit frontier của nguồn
+### Source Commit Frontier
 
-Giả sử sink:
+Suppose the sink state is:
 
 ~~~text
 offset 10 -> PENDING
@@ -1178,13 +1178,13 @@ offset 11 -> COMMITTED
 offset 12 -> COMMITTED
 ~~~
 
-Nếu checkpoint lưu `nextOffset` cho partition, không được lưu 13 khi offset 10 chưa có **durable main result hoặc durable routed failure record** theo policy. Frontier an toàn là 10, giả sử những offset trước 10 đã được xử lý an toàn.
+If the checkpoint stores `nextOffset` for the partition, never advance it to `13` while offset `10` lacks a **durable main result or durable routed failure record** per policy. The safe frontier is `10`, assuming offsets before `10` were processed safely.
 
-**Số Futures đã complete không bằng số records có thể ACK**, và completed Future chỉ là bằng chứng commit nếu API **định nghĩa completion theo durable receipt**.
+**Completed Future count does not equal ACKable record count**, and a completed Future proves commit only when the API **defines completion by durable receipt**.
 
-### State update theo key/version
+### Per-Key/Version State Updates
 
-Một tài khoản A có delta:
+Account A has deltas:
 
 ~~~text
 A version 10: balance += 100
@@ -1192,7 +1192,7 @@ A version 11: balance -= 20
 A version 12: balance += 50
 ~~~
 
-Nếu v12 hoàn tất lookup trước v11, không được apply vào keyed state trước khi xử lý v11 khi hợp đồng đòi version liên tục. Có thể tạo dependency chain:
+If v12 finishes its lookup before v11, it must not be applied to keyed state before v11 when the contract requires contiguous versions. You can form a dependency chain:
 
 ~~~java
 CompletableFuture<State> afterV11 =
@@ -1204,13 +1204,13 @@ CompletableFuture<State> afterV12 =
                 applyVersionAsync(state, eventV12));
 ~~~
 
-Chain thể hiện thứ tự **theo key** nhưng không chứng minh exactly-once sink effect hoặc tự phát hiện version bị trùng/gap. Cần sequence checks, conditional state revision, snapshot/checkpoint, per-key backpressure và handling khi một stage lỗi.
+The chain enforces **per-key** ordering, yet does not prove an exactly-once sink effect or detect duplicate/missing versions automatically. You still need sequence checks, conditional state revisions, snapshots/checkpoints, per-key backpressure, and failure handling if a stage fails.
 
-**Không tuần tự hóa toàn cluster một cách không cần thiết.** Các keys độc lập có thể chạy song song, nhưng cross-key business invariant vẫn cần transaction/protocol phù hợp.
+**Do not needlessly serialize the whole cluster.** Independent keys can run concurrently, though cross-key business invariants still need proper transactions/protocols.
 
-## 22. Streaming: ghép tương lai kết quả không tự tạo event-time window
+## 22. Streaming: Composing Futures Does Not Create Event-Time Windows
 
-Trong một micro-batch:
+In a micro-batch:
 
 ~~~text
 Event E1: eventTime=10:03, arrival=10:04
@@ -1218,26 +1218,26 @@ Event E2: eventTime=10:01, arrival=10:06
 Event E3: eventTime=10:02, arrival=11:00  (late)
 ~~~
 
-Có thể dùng `thenCompose` để tra reference theo thời gian sự kiện, rồi `thenCombine` với một config snapshot đã tải độc lập. Tuy nhiên không có phép nào tự:
+You can use `thenCompose` to look up reference data by event time, and `thenCombine` with an independently loaded config snapshot. Yet neither operator automatically:
 
-- gán event vào tumbling/session window;
-- phát watermark hoặc quyết định allowed lateness;
-- quản lý keyed/window state giữa các batches;
-- đóng cửa sổ khi đủ dữ liệu;
-- tạo retraction/correction khi event muộn đến sau bản tạm;
-- hỗ trợ checkpoint/restore sau crash.
+- assigns events into tumbling/session windows;
+- emits watermarks or enforces allowed lateness;
+- manages keyed/window state across batches;
+- closes windows when data is complete;
+- emits retractions/corrections when late events arrive after provisional results;
+- provides crash checkpoint/restore.
 
-### Source record và reference phải nhất quán theo thời gian
+### Source Records and References Must Align in Time
 
-Nếu E1 cần bản giá có hiệu lực tại 10:03, `fetchPriceAsync` phải nhận `sku, eventTime, referenceSnapshot/version` đúng. Lấy rate “latest tại lúc callback hoàn tất” có thể cho kết quả khác khi replay. Sự khác biệt là **time/reference contract**, không phải lỗi của `thenCombine`.
+If E1 needs the price effective at `10:03`, `fetchPriceAsync` must receive the right `sku, eventTime, referenceSnapshot/version`. Fetching "the latest rate when the callback finishes" can yield different numbers on replay. That discrepancy is a **time/reference contract** issue, not a bug in `thenCombine`.
 
-### Async lookup hoàn tất muộn không được tự đổi event time
+### Late-Completing Async Lookups Must Not Alter Event Time
 
-E3 được xử lý lúc 11:00 nhưng `eventTime=10:02` vẫn thuộc window `[10:00,10:05)` theo policy. Đừng gán processing timestamp mới chỉ vì lookup Future trả kết quả muộn.
+E3 is processed at `11:00`, yet `eventTime=10:02` still belongs to window `[10:00,10:05)` per policy. Never overwrite the event timestamp with processing time simply because the lookup Future finished late.
 
-## 23. Batch và phân tán: Future join không phải global data join
+## 23. Batch and Distributed: Future Joins Are Not Global Data Joins
 
-Ví dụ có ba workers:
+Suppose there are three workers:
 
 ~~~text
 Worker A: VN partial=120
@@ -1245,9 +1245,9 @@ Worker B: VN partial=80
 Worker C: SG partial=90
 ~~~
 
-Mỗi worker có thể sử dụng Java Stream và CompletableFuture để lấy dữ liệu, join reference và tính partial. Nhưng `thenCombine` giữa hai Futures trong **một JVM** không tự chuyển VN partial của A và B về cùng global reducer.
+Each worker can use Java Streams and `CompletableFuture` to fetch data, join references, and compute a partial. Yet `thenCombine` between two Futures inside **one JVM** does not route A's and B's `VN` partials to the same global reducer.
 
-Kết quả đúng cần bước phân tán:
+A correct result requires a distributed step:
 
 ~~~text
 A VN=120 ----+
@@ -1257,35 +1257,35 @@ B VN=80 -----+
 C SG=90 -------------------------------> SG=90
 ~~~
 
-Một global report cần:
+A global report requires:
 
-1. Source/chunk/partition manifest bất biến hoặc offset ranges rõ.
-2. Stable chunk ID và attempt identity để retry không tạo duplicate partial.
-3. Key partitioning/shuffle hoặc merge ở coordinator theo business grain.
-4. Phép gộp associative và identity phù hợp (sum, count, min/max), policy distinct/average riêng.
-5. Đối soát mọi chunk bắt buộc đã commit, rồi atomic publish output version.
+1. Immutable source/chunk/partition manifests or explicit offset ranges.
+2. Stable chunk IDs and attempt identities so retries do not create duplicate partials.
+3. Key partitioning/shuffle or coordinator-side merge at the business grain.
+4. Associative aggregation and proper identities (sum, count, min/max), with dedicated policies for distinct/average.
+5. Reconciliation that all required chunks committed, followed by atomic publication of the output version.
 
-### Aggregate dễ sai khi ghép results
+### Aggregations That Break When Merging Results
 
-Nếu mỗi worker trả average rồi coordinator trung bình các averages, kết quả sai khi số phần tử mỗi worker khác nhau. Phải gộp `sum + count` hoặc weighted statistics. Nếu mỗi worker trả distinct SKU count, cộng counts có thể đếm trùng SKU xuất hiện trên nhiều workers.
+If each worker returns an average and the coordinator averages those averages, the result is wrong whenever worker counts differ. Merge `(sum, count)` or weighted statistics instead. If each worker returns a distinct SKU count, summing those counts double-counts SKUs appearing on multiple workers.
 
-**Khởi tạo Futures đồng thời không quyết định kết quả đúng của phép merge.** Quan hệ dữ liệu của thuật toán tổng hợp quan trọng hơn scheduling.
+**Launching Futures concurrently does not guarantee a correct merge algorithm.** The mathematical properties of the aggregation matter more than scheduling.
 
-## 24. Side effects và output publication phải nằm sau commit receipt
+## 24. Side Effects and Output Publication Must Follow Commit Receipts
 
-Đây là pattern nguy hiểm:
+This is a dangerous pattern:
 
 ~~~java
 CompletableFuture<Void> saved =
         dataFuture.thenApply(data -> {
-            sink.writeAsync(data); // BỎ QUA Future của write!
+            sink.writeAsync(data); // IGNORES the write Future!
             return null;
         });
 ~~~
 
-`saved` có thể thành công ngay sau khi **gửi yêu cầu** mà write thật chưa hoàn tất. Nếu caller commit source offset khi `saved` xong, crash có thể gây mất dữ liệu.
+`saved` can complete right after **sending the request** while the actual write is unfinished. If the caller commits the source offset when `saved` finishes, a crash causes data loss.
 
-Đúng hơn:
+Better:
 
 ~~~java
 CompletableFuture<CommitReceipt> saved =
@@ -1293,11 +1293,11 @@ CompletableFuture<CommitReceipt> saved =
                 data -> sink.writeAsync(data));
 ~~~
 
-Khi đó Future kết quả phản ánh completion của `writeAsync`. Nhưng vẫn phải hỏi: API viết trả complete khi **đã queue**, **đã nhận ACK**, hay **đã commit durable**? Chỉ loại `CommitReceipt` và contract tương ứng mới giải thích được độ bền.
+Now the resulting Future reflects completion of `writeAsync`. Still ask: does the write API complete when **enqueued**, when **ACKed**, or when **durably committed**? Only a `CommitReceipt` type and matching contract define durability.
 
-### Publication barrier
+### Publication Barrier
 
-Một batch có thể:
+A batch may execute:
 
 ~~~text
 Input snapshot
@@ -1309,45 +1309,45 @@ Input snapshot
   -> atomic publish result manifest
 ~~~
 
-Không dùng `allOf` của những Futures chỉ đại diện “đã enqueue write” để tuyên bố công bố hoàn tất. Nếu một side effect đã xảy ra nhưng Future báo timeout, cần kiểm tra receipt/idempotency trước khi replay.
+Do not use `allOf` over Futures representing merely "write enqueued" to declare publication complete. If a side effect already occurred yet the Future timed out, verify the receipt/idempotency key before replaying.
 
-## 25. Bài tập nhận diện quan hệ dữ liệu: chọn phép nối trong tình huống cụ thể
+## 25. Practice Identifying Data Relationships: Choosing Operators in Concrete Scenarios
 
-Không chỉ nhớ tên phương thức; hãy phân tích những thông tin **đã có lúc bắt đầu** và kết quả **hàm callback sẽ trả**.
+Do not just memorize method names; analyze what information is **available at the start** and what **the callback returns**.
 
-| Yêu cầu | Đầu vào đã sẵn | Đầu vào còn phụ thuộc | Chọn và lý do |
+| Requirement | Already Available | Still Dependent | Choice and Reason |
 |---|---|---|---|
-| Chuẩn hóa mã vùng từ Order | Order | Không | `thenApply`: Order → Order |
-| Parse JSON thành một DTO | Raw JSON | Không | `thenApply`: String → DTO |
-| Lấy số lượng phần tử của List từ Future | List | Không | `thenApply`: List → int |
-| Tải customer theo customerId nằm trong Order | Future<Order> | customerId sau Order | `thenCompose` |
-| Tải rate theo currency/event time nằm trong Order | Future<Order> | key của rate sau Order | `thenCompose` |
-| Tải Order O42 và rates snapshot S42 | Biết cả O42 và S42 | Không | Khởi tạo hai Futures, `thenCombine` |
-| Tải profile và feature flags đã biết tenant | Biết profile key và tenant | Không | `thenCombine` khi cả hai kết quả cần thiết |
-| Sau Order, tải price và customer theo hai key khác nhau | Biết key sau Order | Hai lookup độc lập lẫn nhau | `thenCompose` bên ngoài, `thenCombine` bên trong |
-| Sau validation, ghi accepted hoặc quarantine | Validation result | Route được xác định sau | `thenCompose` chọn **một** Future |
-| Format ReportRow thành JSON | ReportRow | Không | `thenApply` |
-| Ghi JSON async và lấy receipt | JSON | Sink write phụ thuộc JSON | `thenCompose` |
-| Cần cả config và schema cùng phiên bản đã biết | Hai source IDs đã biết | Không | `thenCombine` hoặc `allOf` |
-| Một nhánh lookup lỗi, dùng cache versioned async | Kết quả lỗi | Fallback phát sinh khi lỗi | `exceptionallyCompose`, không dùng `thenCombine` |
-| Biến lỗi thành `Outcome<T>` | Completion result hoặc exception | Không | `handle` |
-| Log khi stage hoàn tất | Completion signal | Không cần đổi value | `whenComplete`, không thay recovery |
-| Đợi 20 partition reports | 20 Futures (đã có) | Không | `allOf` có bounded admission và checks |
-| Chỉ cần một response nhanh nhất | Hai nguồn thay thế thực sự | Không cần join cả hai | Họ `applyToEither` khi semantics cho phép |
-| Cập nhật cùng account theo version 10→11 | State version trước | Version sau phụ thuộc commit trước | `thenCompose` trong per-key chain |
+| Normalize region code from `Order` | `Order` | No | `thenApply`: `Order` → `Order` |
+| Parse JSON into a DTO | Raw JSON | No | `thenApply`: `String` → `DTO` |
+| Get element count of a `List` from Future | `List` | No | `thenApply`: `List` → `int` |
+| Load customer by `customerId` inside `Order` | `Future<Order>` | `customerId` after `Order` | `thenCompose` |
+| Look up rate by currency/event time inside `Order` | `Future<Order>` | Rate key after `Order` | `thenCompose` |
+| Load Order `O42` and rates snapshot `S42` | Both `O42` and `S42` known | No | Start both Futures, `thenCombine` |
+| Load profile and feature flags for known tenant | Profile key and tenant known | No | `thenCombine` when both results needed |
+| After `Order`, load price and customer by two distinct keys | Keys known after `Order` | Two lookups independent of each other | Outer `thenCompose`, inner `thenCombine` |
+| After validation, write accepted or quarantine | Validation result | Route chosen afterward | `thenCompose` choosing **one** Future |
+| Format `ReportRow` as JSON | `ReportRow` | No | `thenApply` |
+| Write JSON async and get receipt | JSON | Sink write depends on JSON | `thenCompose` |
+| Need both config and schema at known versions | Both source IDs known | No | `thenCombine` or `allOf` |
+| One lookup fails, fall back to versioned async cache | Error outcome | Fallback triggered on error | `exceptionallyCompose`, not `thenCombine` |
+| Convert failure into `Outcome<T>` | Completion result or exception | No | `handle` |
+| Log when stage completes | Completion signal | No value change needed | `whenComplete`, not recovery |
+| Wait for 20 partition reports | 20 Futures (existing) | No | `allOf` with bounded admission and checks |
+| Only need one fastest response | Two truly equivalent alternatives | No need to join both | `applyToEither` family when semantics allow |
+| Update same account from v10 → v11 | Prior state version | Next version depends on prior commit | `thenCompose` in per-key chain |
 
-### Một câu hỏi tự kiểm tra
+### Quick Self-Check Question
 
-Giả sử đã có:
+Suppose you already have:
 
 ~~~java
 CompletableFuture<Order> order = fetchOrderAsync(id);
 CompletableFuture<Rules> rules = fetchRulesAsync(ruleSnapshotId);
 ~~~
 
-Muốn tạo một `PricedOrder` cần `Order`, `Rules` và một `Rate` được tra bằng `Order.currency`.
+You want to produce a `PricedOrder` requiring `Order`, `Rules`, and a `Rate` looked up using `Order.currency`.
 
-Một đồ thị đúng:
+A valid graph:
 
 ~~~text
 orderId -> fetchOrder -> Order --------+---- fetchRate(Order.currency) -> Rate
@@ -1355,7 +1355,7 @@ orderId -> fetchOrder -> Order --------+---- fetchRate(Order.currency) -> Rate
 ruleSnapshotId -> fetchRules ---------+----------------------------------+--> price
 ~~~
 
-Một cách diễn đạt:
+One expression:
 
 ~~~java
 CompletableFuture<PricedOrder> priced =
@@ -1373,68 +1373,68 @@ CompletableFuture<PricedOrder> priced =
         });
 ~~~
 
-Ở đây `rules` có thể khởi tạo sớm, còn `rate` phải chờ Order. `r.forOrder(o)` là một phép biến đổi giá trị nên dùng `thenApply`. Các tên API/kiểu `OrderRules` và `calculate` chỉ là **pseudo-code dùng để luyện đọc quan hệ**, không phải chương trình độc lập.
+Here `rules` can start early, while `rate` must wait for `Order`. `r.forOrder(o)` is a pure value transformation, so it uses `thenApply`. The API/type names `OrderRules` and `calculate` are **pseudo-code for reading relationship structure**, not a standalone program.
 
-## 26. Ma trận kiểm thử `thenApply`, `thenCompose` và `thenCombine`
+## 26. Test Matrix for `thenApply`, `thenCompose`, and `thenCombine`
 
-| Ca thử | Thiết lập | Kết quả mong đợi |
+| Test Case | Setup | Expected Outcome |
 |---|---|---|
-| Apply biến đổi thuần | Future thành công với `Order` | Nhận `NormalizedOrder` |
-| Apply trả nested stage | Lambda trả `CompletableFuture<T>` | Kiểu là Future của Future; nhận ra cần Compose |
-| Apply callback ném lỗi | Parse dữ liệu sai | Dependent Future exceptional |
-| Apply upstream lỗi | Raw Future exceptional | Mapper không được gọi |
-| Apply Async executor | Callback rõ executor | Chạy theo scheduling executor được cấp, không dựa tên thread |
-| Compose lookup phụ thuộc | CustomerId chỉ biết sau Order | Không fetch customer trước Order |
-| Compose flatten | Callback trả `CompletionStage<Customer>` | Future cuối là Customer, không nested |
-| Compose stage bên trong lỗi | Customer lookup 404/error | Dependent Future exceptional |
-| Compose callback ném lỗi | Không có currency hợp lệ | Dependent Future exceptional |
-| Compose callback trả null | Stage không hợp lệ | Không thành công bình thường |
-| Compose conditional route | Validation PASS/FAIL | Chỉ route tương ứng được chạy |
-| Combine hai input thành công | Order và Rates | Join nhận cả hai giá trị |
-| Combine input chậm | Rates chậm hơn Order | Callback chỉ chạy khi cả hai success |
-| Combine một input fail | Rate error | Không gọi success-combiner |
-| Combine nhánh còn pending | Một Future fail, một Future chưa xong | Timeout/cancellation policy tránh chờ vô hạn |
-| Combine đã complete sẵn | Hai completed Futures | Kết quả đúng dù callback có thể chạy sớm |
-| Hai Futures khởi tạo tuần tự với `join` | B chỉ fetch sau A join | Không kỳ vọng overlap |
-| Hai Futures khởi tạo trước Combine | A/B độc lập | Cho phép overlap, đo thực tế |
-| Shared Future nhiều dependents | Cùng Order chia hai nhánh | Hợp lệ, không one-shot |
-| Shared mutable result | Hai callbacks cùng mutate List | Phát hiện race/aliasing |
-| `allOf` ba Futures | A/B/C success | Build report với cả ba |
-| `allOf` một Future error | B error | Không chạy callback success, xử lý lỗi |
-| Timeout `orTimeout` | Lookup không trả | Nhánh hết hạn, underlying I/O không mặc nhiên hủy |
-| Shared Future bị `orTimeout` | Nhiều dependents | Hiểu rõ tác động tới receiver/shared |
-| Timeout trên `copy()` | Nhánh riêng chậm | Không biến shared source thành timeout do thao tác trên copy |
-| `completeOnTimeout` | Rate API chậm | Không dùng fallback sai nghiệp vụ |
-| Cancel đang có I/O | Hủy Future | Không giả remote transaction đã rollback |
-| Single-thread executor + blocking join | Task chờ task cùng pool | Test phát hiện deadlock/starvation |
-| Fixed pool + overload | Nhiều callers | Bounded admission/queue thực tế |
-| Wave size 2 | 5 Facts | Không tạo quá 2 pipelines trong wave |
-| Wave results | E1..E5 | 5 outputs, sum 380.00 |
-| Wave một task fail | Unsupported currency | Không công bố result một phần |
-| Data snapshot sai | Rates snapshot khác run manifest | Preflight mismatch, không join bừa |
-| Temporal join | EventTime 10:03 | Rate as-of đúng, không lấy latest do callback muộn |
-| Keyed state order | A v11 chậm, v12 nhanh | Không commit v12 trước v11 theo contract |
-| Offset gap | P0 offset10 pending, 11/12 done | Checkpoint không vượt record chưa safe |
-| Sink enqueue vs committed | API trả Future hoàn tất khi enqueue | Không coi như durable receipt |
-| Unknown sink outcome | Timeout sau DB commit | Idempotency key/lookup receipt trước retry |
-| Parallel branch fail | One API fail, another still running | Cleanup/retry budget không phụ thuộc auto-cancel |
-| Empty batch | `List.of()` | Output rỗng hợp lệ, không tạo records |
-| Duplicate event | Replay cùng `eventId` | Idempotent sink không double count |
-| Collector numeric | BigDecimal 2 decimals | Đối soát đúng scale/rounding |
-| Main Java demo | O42 + FX-S42 + C7 | USD=150.00, tier GOLD |
-| Bounded demo | 5 Facts, wave 2 | Total 380.00 và count 5 |
+| Apply pure transform | Future succeeds with `Order` | Produces `NormalizedOrder` |
+| Apply returning nested stage | Lambda returns `CompletableFuture<T>` | Type is Future of Future; reveals need for Compose |
+| Apply callback throws | Malformed data parse | Dependent Future exceptional |
+| Apply upstream fails | Raw Future exceptional | Mapper not invoked |
+| Apply Async executor | Callback with explicit executor | Scheduled on given executor, no thread-name assumptions |
+| Compose dependent lookup | `CustomerId` known only after `Order` | Customer not fetched before `Order` |
+| Compose flatten | Callback returns `CompletionStage<Customer>` | Final Future is `Customer`, not nested |
+| Compose inner stage fails | Customer lookup 404/error | Dependent Future exceptional |
+| Compose callback throws | No valid currency | Dependent Future exceptional |
+| Compose callback returns null | Invalid stage | Does not complete normally |
+| Compose conditional route | Validation PASS/FAIL | Only matching route executes |
+| Combine two succeeding inputs | `Order` and `Rates` | Join receives both values |
+| Combine slow input | `Rates` slower than `Order` | Combiner runs only after both succeed |
+| Combine one failing input | Rate error | Success combiner not called |
+| Combine pending branch | One Future fails, one still pending | Timeout/cancellation policy prevents infinite wait |
+| Combine already completed | Two completed Futures | Correct result even if callback runs early |
+| Two Futures launched via `join` sequentially | B fetched only after A joins | No overlap expected |
+| Two Futures launched before Combine | A/B independent | Overlap allowed, verified empirically |
+| Shared Future multiple dependents | Same `Order` split into two branches | Valid, not one-shot |
+| Shared mutable result | Two callbacks mutate shared `List` | Race/aliasing detected |
+| `allOf` three Futures | A/B/C succeed | Builds report from all three |
+| `allOf` one failing Future | B fails | Success callback skipped, error handled |
+| `orTimeout` timeout | Lookup never returns | Branch expires; underlying I/O not auto-cancelled |
+| Shared Future with `orTimeout` | Multiple dependents | Understand receiver/shared impact |
+| Timeout on `copy()` | One slow branch | Does not time out shared source via copy |
+| `completeOnTimeout` | Slow Rate API | Never use invalid business fallback |
+| Cancel during I/O | Cancel Future | Never assume remote transaction rolled back |
+| Single-thread executor + blocking join | Task waits on inner task on same pool | Test detects deadlock/starvation |
+| Fixed pool + overload | Many callers | Realistic bounded admission/queue |
+| Wave size 2 | 5 Facts | Never creates more than 2 pipelines per wave |
+| Wave results | E1..E5 | 5 outputs, sum `380.00` |
+| Wave one task fails | Unsupported currency | Partial result never published |
+| Wrong data snapshot | Rates snapshot differs from run manifest | Preflight mismatch, never join blindly |
+| Temporal join | EventTime `10:03` | Exact as-of rate, not latest from late callback |
+| Keyed state order | A v11 slow, v12 fast | v12 never committed before v11 per contract |
+| Offset gap | P0 offset 10 pending, 11/12 done | Checkpoint never advances past unsafe record |
+| Sink enqueue vs committed | API completes Future on enqueue | Never treated as durable receipt |
+| Unknown sink outcome | Timeout after DB commit | Idempotency key/receipt lookup before retry |
+| Parallel branch fail | One API fails, another still running | Cleanup/retry budget does not rely on auto-cancel |
+| Empty batch | `List.of()` | Valid empty output, no spurious records |
+| Duplicate event | Replay same `eventId` | Idempotent sink avoids double count |
+| Numeric collector | `BigDecimal` 2 decimals | Reconciles exact scale/rounding |
+| Main Java demo | `O42` + `FX-S42` + `C7` | `USD=150.00`, tier `GOLD` |
+| Bounded demo | 5 Facts, wave 2 | Total `380.00` and count `5` |
 
-### Cách kiểm thử tránh phụ thuộc vào scheduler
+### Writing Tests Independent of the Scheduler
 
-Không viết test “A phải chạy trước B vì trên máy tôi `thenApply` luôn chạy cùng thread”. Thay vào đó, dùng **CompletableFuture chưa hoàn tất** được hoàn tất chủ động trong test, assertion trên:
+Never write a test asserting "A must run before B because on my machine `thenApply` always runs on the same thread." Instead, use **incomplete `CompletableFuture` instances** completed manually in tests, asserting on:
 
-- callback đã/chưa được gọi trước khi dependencies hoàn tất;
-- kết quả cuối đúng;
-- lỗi được lan truyền và phân loại đúng;
-- không phát side effects ở nhánh không được chọn;
-- không công bố khi còn một input bắt buộc unresolved.
+- whether callbacks ran or did not run before dependencies completed;
+- correctness of the final result;
+- proper propagation and classification of errors;
+- zero side effects on unchosen branches;
+- no publication while any required input remains unresolved.
 
-Ví dụ dùng manual completion:
+Manual completion example:
 
 ~~~java
 CompletableFuture<Integer> left = new CompletableFuture<>();
@@ -1448,143 +1448,140 @@ right.complete(22);
 assert sum.join() == 42;
 ~~~
 
-Đoạn test này không dựa vào thread nào chạy callback; nó kiểm tra **quan hệ AND giữa hai đầu vào**. Trong sản phẩm, dùng assertion framework rõ thay vì chỉ `assert` vì Java `assert` mặc định có thể bị vô hiệu nếu không bật `-ea`.
+This test does not rely on which thread executes the callback; it tests the **AND relationship between two inputs**. In production suites, use an explicit assertion library instead of Java `assert`, which is disabled by default without `-ea`.
 
-## 27. Quan sát vận hành: đo phụ thuộc dữ liệu và kết quả bền vững
+## 27. Operational Observability: Measuring Data Dependencies and Durable Outcomes
 
-| Metric | Câu hỏi |
+| Metric | Question Answered |
 |---|---|
-| `async_pipeline_created_total` | Có bao nhiêu pipeline/records được nhận? |
-| `async_pipeline_in_flight` | Bao nhiêu pipelines còn chưa complete? |
-| `async_input_bytes_in_flight` | Dung lượng raw/decoded đang giữ bao nhiêu? |
-| `async_executor_queue_depth` | Queue của executor có sắp quá giới hạn? |
-| `async_executor_active_threads` | Worker pool có bão hòa? |
-| `async_stage_duration_seconds{stage}` | Stage parse, lookup, combine, write mất bao lâu? |
-| `async_stage_failures_total{type}` | Validation, reference, timeout, sink lỗi loại nào? |
-| `async_stage_timeout_total` | Tác vụ nào vượt deadline? |
-| `async_dependency_wait_seconds` | Chờ dữ liệu bắt buộc chiếm bao nhiêu thời gian? |
-| `async_lookup_cache_hit_ratio` | Có giảm được API dependency và tải không? |
-| `async_retries_total{category}` | Retry transient hay retry vĩnh viễn? |
-| `async_sink_unknown_outcomes_total` | Có bao nhiêu lần timeout chưa rõ commit? |
-| `async_sink_commits_total` | Số result durable đã ghi, không chỉ enqueue |
-| `async_source_checkpoint_gaps` | Có offset bị pending nhưng offsets sau đã xong? |
-| `async_key_version_conflicts_total` | Có state theo key bị version gap/duplicate? |
-| `async_result_reconciliation_mismatch_total` | Group/window totals sau merge có đúng? |
-| `async_deadline_exceeded_total` | End-to-end SLA bị vi phạm bao nhiêu? |
-| `async_live_slo_violations_total` | Backfill/retry có làm ảnh hưởng traffic live? |
+| `async_pipeline_created_total` | How many pipelines/records were accepted? |
+| `async_pipeline_in_flight` | How many pipelines are still incomplete? |
+| `async_input_bytes_in_flight` | How many raw/decoded bytes are currently held? |
+| `async_executor_queue_depth` | Is the executor queue approaching capacity? |
+| `async_executor_active_threads` | Is the worker pool saturated? |
+| `async_stage_duration_seconds{stage}` | How long do parse, lookup, combine, and write stages take? |
+| `async_stage_failures_total{type}` | Which failures occur: validation, reference, timeout, sink? |
+| `async_stage_timeout_total` | Which tasks exceeded deadlines? |
+| `async_dependency_wait_seconds` | How much time is spent waiting on required data? |
+| `async_lookup_cache_hit_ratio` | Is caching reducing API dependencies and load? |
+| `async_retries_total{category}` | Are retries transient or permanent? |
+| `async_sink_unknown_outcomes_total` | How many timeouts left commit status unknown? |
+| `async_sink_commits_total` | Number of durable results written, not merely enqueued |
+| `async_source_checkpoint_gaps` | Are earlier offsets pending while later ones finished? |
+| `async_key_version_conflicts_total` | Are keyed states hitting version gaps or duplicates? |
+| `async_result_reconciliation_mismatch_total` | Do post-merge group/window totals reconcile? |
+| `async_deadline_exceeded_total` | How often are end-to-end SLAs violated? |
+| `async_live_slo_violations_total` | Are backfills/retries impacting live traffic? |
 
-Đặt scope nhãn có cardinality kiểm soát được (stage type, outcome, source type). Tránh đưa `customerId`, `eventId` hoặc raw request ID vào metric labels. Dùng tracing/log/audit có phân quyền cho từng record.
+Scope metric labels to bounded cardinality (stage type, outcome, source type). Avoid putting `customerId`, `eventId`, or raw request IDs into metric labels. Use access-controlled tracing, logs, and audits for per-record inspection.
 
-### Phân biệt thời gian chờ và thời gian thực thi
+### Distinguishing Wait Time from Execution Time
 
-Một pipeline cuối có latency cao có thể vì:
+High end-to-end pipeline latency may come from:
 
-- Chờ A hoàn tất mới biết key để khởi tạo B (**dependency wait**).
-- Bị executor queue chặn (**queue wait**).
-- Rate API chậm (**remote I/O**).
-- Chờ nhánh còn lại ở `thenCombine` (**join wait**).
-- Sink đã xếp hàng nhưng commit chậm (**durability wait**).
+- Waiting for A to complete before knowing the key to launch B (**dependency wait**).
+- Waiting in an executor queue (**queue wait**).
+- Slow Rate API (**remote I/O**).
+- Waiting on the slower branch in `thenCombine` (**join wait**).
+- Enqueued sink waiting to commit (**durability wait**).
 
-Tối ưu đúng chỗ: prefetch những nguồn thật sự độc lập, tăng capacity với quota hợp lệ, cache versioned reference, hoặc thay thuật toán. **Không đổi hết `thenApply` thành `thenApplyAsync`** khi bottleneck nằm ở DB.
+Optimize at the real bottleneck: prefetch truly independent sources, scale capacity within valid quotas, cache versioned references, or improve algorithms. **Do not blindly switch every `thenApply` to `thenApplyAsync`** when the bottleneck is the database.
 
-## 28. Những lỗi phổ biến cần tránh
+## 28. Common Pitfalls to Avoid
 
-1. **Chọn `thenCompose` cho mọi bước vì nghe có vẻ bất đồng bộ.** Nếu callback trả U thông thường, dùng `thenApply`.
-2. **Dùng `thenApply` với callback trả Future.** Tạo nested Future, lỗi/timeout khó quản lý.
-3. **Dùng `thenCombine` khi key của Future B chỉ có từ kết quả A.** B không thực sự độc lập.
-4. **Chặn bằng `join` trong callback trên executor nhỏ.** Có thể starvation/deadlock.
-5. **Bỏ qua việc tạo hai Futures trước Combine.** Nếu tạo B sau khi A join, không có overlap.
-6. **Cho rằng `thenCombine` tự chạy hai API.** Nó chỉ đăng ký quan hệ kết quả.
-7. **Cho rằng `thenCombine` tự làm relational join đúng.** Cần key/cardinality/reference snapshot.
-8. **Cho rằng `thenCompose` tự giao dịch hóa hai bước I/O.** Nó chỉ nối dependent stages.
-9. **Cho rằng `thenApplyAsync` tự làm blocking I/O non-blocking.** Nó chỉ dời callback sang executor.
-10. **Không cấp executor riêng cho task blocking/CPU nặng.** Có thể chiếm thread hoàn tất stage khác.
-11. **Quên đóng executor/service lifecycle.** Threads/queue và tài nguyên có thể rò rỉ.
-12. **Truyền mutable List/Map qua nhiều dependents không bảo vệ.** Có race, không deep-copy.
-13. **Bỏ mọi exception bằng fallback null/zero.** Dữ liệu sai nhưng pipeline báo success.
-14. **Retry write sau timeout không kiểm tra receipt.** Có thể double effect.
-15. **Nghĩ `cancel(true)` chắc chắn dừng HTTP/DB.** Future cancellation không tương đương remote cancellation.
-16. **Coi `orTimeout` chỉ tác động nhánh riêng.** Nó mutate receiver, có thể ảnh hưởng shared Future.
-17. **Cho rằng `allOf` tự trả List kết quả.** Nó trả Void và không giới hạn số Future.
-18. **Tạo một Future cho mọi record của input vô hạn.** Dễ hết RAM/connection pool.
-19. **Dùng fixed pool nhưng không giới hạn queue/clients.** Fixed threads không đồng nghĩa bounded workload.
-20. **Không định nghĩa deadline tổng pipeline và retry budget.** Một nhánh pending có thể giữ join vô hạn.
-21. **Không tách commit receipt khỏi “request queued”.** Source ACK sai thời điểm.
-22. **Không theo dõi contiguous offset frontier.** Event sau hoàn tất trước event trước làm checkpoint sai.
-23. **Để state delta v12 ghi trước v11.** Logic bị phá dù cả hai Future success.
-24. **Gán event time bằng callback completion time.** Sai cửa sổ khi lookup chậm/late event.
-25. **Lấy reference latest khi cần as-of snapshot.** Replay có thể tạo kết quả khác.
-26. **Coi Java CompletableFuture là streaming engine phân tán.** Nó không tự có shuffle, watermark và checkpoint.
-27. **Cộng distinct counts của các worker như sum.** Global distinct sai khi keys trùng.
-28. **Công bố kết quả sau `toList` hoặc `allOf` trong RAM.** Chưa có durable output.
-29. **Đánh đồng Future completed exceptionally với lỗi nguồn không thể retry.** Cần phân loại và lưu provenance.
-30. **Chỉ kiểm thử thứ tự log threads.** Quan hệ dữ liệu mới là đặc tính đúng cần test.
+1. **Choosing `thenCompose` for every step because it sounds async.** If the callback returns a plain `U`, use `thenApply`.
+2. **Using `thenApply` with a callback returning a Future.** Creates nested Futures with messy error/timeout handling.
+3. **Using `thenCombine` when Future B's key comes from A's result.** B is not genuinely independent.
+4. **Blocking with `join` inside a callback on a small executor.** Risks starvation/deadlock.
+5. **Failing to launch both Futures before Combine.** Creating B after joining A eliminates overlap.
+6. **Assuming `thenCombine` executes two APIs itself.** It only registers the result dependency.
+7. **Assuming `thenCombine` guarantees a valid relational join.** You still need key, cardinality, and reference snapshot semantics.
+8. **Assuming `thenCompose` makes two I/O steps transactional.** It only sequences dependent stages.
+9. **Assuming `thenApplyAsync` makes blocking I/O non-blocking.** It only moves the callback onto an executor.
+10. **Failing to assign dedicated executors for blocking/CPU-heavy tasks.** Can starve threads completing other stages.
+11. **Forgetting to close executor/service lifecycles.** Threads, queues, and resources can leak.
+12. **Passing a mutable `List`/`Map` to multiple dependents unprotected.** Causes races; no automatic deep copy occurs.
+13. **Masking all exceptions with null/zero fallbacks.** Data is wrong while the pipeline reports success.
+14. **Retrying writes after timeout without checking receipts.** Can double-apply effects.
+15. **Assuming `cancel(true)` reliably stops HTTP/DB work.** Future cancellation is not remote cancellation.
+16. **Treating `orTimeout` as isolated to one consumer.** It mutates the receiver, affecting shared Futures.
+17. **Assuming `allOf` returns a `List` of results.** It returns `Void` and does not bound Future count.
+18. **Creating one Future per record on unbounded input.** Exhausts RAM and connection pools.
+19. **Using a fixed pool without queue/client limits.** Fixed threads do not mean bounded workload.
+20. **Omitting overall pipeline deadlines and retry budgets.** A pending branch can stall a join indefinitely.
+21. **Failing to separate commit receipts from "request queued."** Causes premature source ACKs.
+22. **Failing to track contiguous offset frontiers.** Later events finishing early corrupt checkpoints.
+23. **Applying state delta v12 before v11.** Breaks state invariants even when both Futures succeed.
+24. **Assigning event time from callback completion time.** Corrupts windows on slow lookups or late events.
+25. **Fetching latest reference data when an as-of snapshot is required.** Replays produce inconsistent results.
+26. **Treating Java `CompletableFuture` as a distributed streaming engine.** Futures lack shuffling, watermarks, and checkpoints.
+27. **Summing worker-local distinct counts.** Global distinct is wrong when keys overlap.
+28. **Publishing results right after `toList` or `allOf` in RAM.** Output is not yet durable.
+29. **Equating an exceptionally completed Future with a non-retryable source error.** Classify errors and keep provenance.
+30. **Testing only log thread order.** Data relationships are the invariant that must be tested.
 
-## 29. Runbook thiết kế và triển khai một DAG bất đồng bộ
+## 29. Runbook for Designing and Implementing an Async DAG
 
-### Giai đoạn A — Mô hình hóa
+### Phase A — Modeling
 
-1. Ghi rõ **grain** của source và output: Order, LineItem, Customer, price snapshot, window, aggregate.
-2. Vẽ DAG và đánh dấu từng cạnh: **value transform**, **dependent async call**, hay **independent input join**.
-3. Pin source/rule/reference snapshot và event-time semantics cần tái hiện.
-4. Định nghĩa type cho từng stage bằng immutable records, không dùng context mutable không bảo vệ.
-5. Chọn `thenApply`, `thenCompose`, `thenCombine` theo **kiểu callback và dependency**, không theo performance đoán trước.
+1. Specify the **grain** of sources and outputs: `Order`, `LineItem`, `Customer`, price snapshot, window, aggregate.
+2. Draw the DAG and label every edge: **value transform**, **dependent async call**, or **independent input join**.
+3. Pin source/rule/reference snapshots and event-time semantics needed for reproducibility.
+4. Type each stage using immutable records, avoiding unprotected mutable context.
+5. Choose `thenApply`, `thenCompose`, `thenCombine` by **callback type and dependency**, not guessed performance.
 
-### Giai đoạn B — Điều phối
+### Phase B — Orchestration
 
-6. Khởi tạo các nguồn thật sự độc lập sớm, tránh blocking join trong callback.
-7. Chỉ định executor phù hợp cho CPU-bound/blocking callbacks; quản lý pool queue/lifecycle.
-8. Giới hạn records/bytes/in-flight và per-tenant/key quotas.
-9. Định nghĩa timeout, retry budget, transient/permanent error policy và cancellation ở transport.
-10. Dùng `handle`/`exceptionallyCompose` có kiểm soát; không che invalid data bằng mặc định thiếu nghĩa.
+6. Launch genuinely independent sources early; avoid blocking joins inside callbacks.
+7. Assign appropriate executors for CPU-bound/blocking callbacks; manage pool queues/lifecycles.
+8. Bound records/bytes/in-flight work and per-tenant/key quotas.
+9. Define timeouts, retry budgets, transient/permanent error policies, and transport-level cancellation.
+10. Use `handle`/`exceptionallyCompose` deliberately; never mask invalid data with meaningless defaults.
 
-### Giai đoạn C — Commit và vận hành
+### Phase C — Commit and Operations
 
-11. Thiết kế sink write Future hoàn tất theo **durable commit receipt** nếu dùng cho checkpoint.
-12. Thêm idempotency/result revision, xử lý unknown outcome.
-13. Với nguồn có offset, theo dõi contiguous committed frontier; với state, kiểm tra per-key version.
-14. Với streaming, quản lý watermark/window/late data bên ngoài `CompletableFuture`.
-15. Với batch/distributed, merge đúng chunk attempts, đối soát count/sum và publish immutable result version.
-16. Thêm metrics cho dependency wait, executor queue, remote I/O, in-flight và sink commits.
+11. Design sink write Futures to complete on **durable commit receipts** when used for checkpointing.
+12. Add idempotency/result revisions and handle unknown outcomes.
+13. For offset-based sources, track the contiguous committed frontier; for state, validate per-key versions.
+14. For streaming, manage watermarks/windows/late data outside `CompletableFuture`.
+15. For batch/distributed runs, merge valid chunk attempts, reconcile counts/sums, and publish immutable result versions.
+16. Instrument metrics for dependency wait, executor queue, remote I/O, in-flight load, and sink commits.
 
-### Giai đoạn D — Kiểm chứng
+### Phase D — Verification
 
-17. Unit-test các quan hệ bằng manually completed Futures, không dựa scheduler.
-18. Failure-injection: stage fail, rate missing, timeout, cancellation, sink unknown outcome, retry sau crash.
-19. Load-test số tasks đồng thời, hot key, queue saturation, latency p95/p99 và backpressure.
-20. Đối soát output theo logical events và reference implementation.
-21. Kiểm tra security: không log secrets/raw PII, giữ ACL/retention của intermediate result và failure store.
-22. Chỉ công bố kết quả và ACK nguồn khi đạt acceptance criteria, không khi vừa “tạo xong DAG”.
+17. Unit-test relationships using manually completed Futures, independent of the scheduler.
+18. Inject failures: stage failure, missing rate, timeout, cancellation, unknown sink outcome, post-crash retry.
+19. Load-test concurrency, hot keys, queue saturation, p95/p99 latency, and backpressure.
+20. Reconcile outputs against logical events and a sequential reference implementation.
+21. Verify security: never log secrets or raw PII; enforce ACLs and retention on intermediate results and failure stores.
+22. Publish results and ACK sources only after acceptance criteria pass—never upon merely "building the DAG."
 
-## 30. Checklist cuối và quy tắc nhớ nhanh
+## 30. Final Checklist and Quick Rules
 
-- [ ] Đã xác định đâu là **giá trị đã có**, đâu là **stage cần mở sau**, đâu là **nguồn độc lập**.
-- [ ] Lambda trả **U thông thường** → chọn `thenApply`.
-- [ ] Lambda trả **CompletionStage<U>` phụ thuộc T → chọn `thenCompose`.
-- [ ] Hai stages có thể khởi tạo độc lập, cần cả T và U → chọn `thenCombine`.
-- [ ] Khi nhiều stages, dùng `allOf`/tổ hợp có kiểu và giới hạn in-flight.
-- [ ] Nếu lookup B cần key từ A, không giả vờ B độc lập.
-- [ ] Nếu sau A có hai lookup độc lập với nhau, dùng `thenCompose` ngoài + `thenCombine` trong.
-- [ ] Không dùng `join` blocking bên trong callback đang giữ worker pool cần phục vụ phần còn lại.
-- [ ] Chọn `thenApplyAsync/thenComposeAsync/thenCombineAsync` theo scheduling thực sự, không đổi data semantics.
-- [ ] Executor có lifecycle rõ, queue/admission không vô hạn, backpressure phù hợp.
-- [ ] Dữ liệu chia sẻ qua nhiều Future branches là immutable hoặc có ownership/synchronization.
-- [ ] Có phân loại lỗi: invalid input, missing reference, timeout, transient 503, sink conflict.
-- [ ] `exceptionally`/`handle` không che lỗi bắt buộc phải quarantine hoặc retry.
-- [ ] `orTimeout` và `completeOnTimeout` được dùng đúng phạm vi; hiểu chúng có thể thay receiver.
-- [ ] Cancellation không được xem là remote rollback; unknown sink commit outcome có chính sách.
-- [ ] Source/rule/reference versions được pin khi cần replay và so sánh kết quả.
-- [ ] `thenCombine` không được coi là bằng chứng join đúng key/cardinality/time.
-- [ ] Có giới hạn in-flight theo record/byte/API key và per-tenant/partition.
-- [ ] Với batch, result chỉ công bố sau mọi input/chunk/side output bắt buộc hoàn thành.
-- [ ] Với streaming, offset frontier dựa trên durable results, không dựa vào Future completion thuần túy.
-- [ ] Với stateful processing, giữ per-key version, duplicate/gap/late policy.
-- [ ] Với event time, callback completion không được ghi đè mốc sự kiện.
-- [ ] Với distributed processing, có shuffle/merge, stable chunk IDs và idempotent output.
-- [ ] Có test cho cả ba phép nối, lỗi/timeout, Future lồng, race và kết quả rỗng.
-- [ ] Có đối soát count/sum/dedup theo grain và metric latency/in-flight/sink commits.
+- [ ] Identified what is an **available value**, what is a **subsequent stage to open**, and what is an **independent source**.
+- [ ] Lambda returns **plain `U`** → choose `thenApply`.
+- [ ] Lambda returns **`CompletionStage<U>` depending on `T`** → choose `thenCompose`.
+- [ ] Two stages can start independently, need both `T` and `U` → choose `thenCombine`.
+- [ ] With many stages, use `allOf`/typed combinations and bound in-flight work.
+- [ ] If lookup B needs a key from A, do not pretend B is independent.
+- [ ] If A is followed by two mutually independent lookups, use outer `thenCompose` + inner `thenCombine`.
+- [ ] Never perform blocking `join` inside a callback holding a pool worker needed by remaining tasks.
+- [ ] Choose `thenApplyAsync`/`thenComposeAsync`/`thenCombineAsync` for real scheduling needs, without changing data semantics.
+- [ ] Executors have clear lifecycles, bounded queues/admission, and proper backpressure.
+- [ ] Data shared across multiple Future branches is immutable or properly owned/synchronized.
+- [ ] Errors are classified: invalid input, missing reference, timeout, transient 503, sink conflict.
+- [ ] `exceptionally`/`handle` never hide errors that require quarantine or retry.
+- [ ] `orTimeout` and `completeOnTimeout` are scoped properly; understand they can mutate the receiver.
+- [ ] Cancellation is never treated as remote rollback; unknown sink commit outcomes have explicit policies.
+- [ ] Source/rule/reference versions are pinned for replay and result comparison.
+- [ ] `thenCombine` is never treated as proof of correct join keys/cardinality/time semantics.
+- [ ] In-flight limits cover records/bytes/API keys and per-tenant/partition quotas.
+- [ ] In batch, results publish only after all required inputs/chunks/side outputs complete.
+- [ ] In streaming, offset frontiers rely on durable results, not raw Future completion.
+- [ ] In stateful processing, enforce per-key versions and duplicate/gap/late policies.
+- [ ] With event time, callback completion never overwrites event timestamps.
+- [ ] In distributed processing, implement shuffle/merge, stable chunk IDs, and idempotent output.
+- [ ] Tests cover all three composition operators, errors/timeouts, nested Futures, races, and empty inputs.
+- [ ] Reconciliation checks count/sum/dedup at the target grain, with latency/in-flight/sink-commit metrics.
 
-**Ghi nhớ:** Trong Java 17, `thenApply` là lựa chọn khi bước sau **tính một giá trị từ một giá trị**; `thenCompose` khi bước sau **phải dùng giá trị trước để khởi tạo một Future phụ thuộc**; `thenCombine` khi **hai Future độc lập về điều kiện khởi tạo** cung cấp hai giá trị cần được kết hợp. Các phép nối mô tả **quan hệ dữ liệu và thứ tự kích hoạt**, không tự tạo transaction, backpressure, checkpoint hay đảm bảo kết quả nghiệp vụ đúng. Với **DATA_PROCESSING**, hãy vẽ DAG trước, chọn operator theo kiểu callback, bảo vệ snapshot/version, giới hạn tải, dùng durable commit receipts và đối soát kết quả trước khi công bố.
-
-
-
+**Key takeaway:** In Java 17, `thenApply` is the choice when the next step **computes a value from a value**; `thenCompose` when the next step **uses the prior value to launch a dependent Future**; `thenCombine` when **two initialization-independent Futures** supply two values to merge. Composition operators describe **data relationships and activation ordering**—they do not automatically provide transactions, backpressure, checkpoints, or business correctness. In **DATA_PROCESSING**, draw the DAG first, pick operators by callback types, pin snapshots/versions, bound load, rely on durable commit receipts, and reconcile results before publishing.

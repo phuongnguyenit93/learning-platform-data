@@ -1,9 +1,9 @@
-# Hợp đồng kết quả của Stream.toList và Collectors.toList
+# Result Contracts of Stream.toList and Collectors.toList
 
-> **Chương:** Java Stream  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Java Stream  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joins, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, failures, and result reconciliation.
 
-Giả sử một pipeline Java 17 đọc các giao dịch, chuẩn hóa dữ liệu, lọc trạng thái `PAID` rồi tạo danh sách kết quả để chuyển sang bước làm giàu dữ liệu khách hàng. Người viết có thể chọn một trong hai biểu thức rất giống nhau:
+Suppose a Java 17 pipeline reads transactions, normalizes fields, filters `PAID` status, and produces a result list to pass to a customer-enrichment stage. A developer may pick between two very similar expressions:
 
 ```java
 List<Sale> a = sales.stream()
@@ -15,20 +15,20 @@ List<Sale> b = sales.stream()
     .collect(Collectors.toList());
 ```
 
-Hai câu lệnh có thể tạo danh sách chứa **các phần tử bằng nhau và cùng thứ tự**, nhưng không có cùng **hợp đồng về khả năng chỉnh sửa**. Danh sách do `Stream.toList()` trả về là **unmodifiable**: mọi lời gọi mutator trên danh sách đều ném `UnsupportedOperationException`. Còn `Collectors.toList()` **không bảo đảm** danh sách kết quả mutable, không bảo đảm lớp triển khai, khả năng tuần tự hóa hoặc thread-safety; nếu cần một `ArrayList` có thể sửa, phải yêu cầu rõ bằng `Collectors.toCollection(ArrayList::new)` hoặc bản sao được quản lý có chủ đích.
+Both statements can produce lists containing **equal elements in the same order**, yet they do not share the same **mutability contract**. The list returned by `Stream.toList()` is **unmodifiable**: every mutator call on it throws `UnsupportedOperationException`. Meanwhile, `Collectors.toList()` makes **no guarantee** that the resulting list is mutable, nor does it guarantee its concrete implementation class, serializability, or thread safety; if a mutable `ArrayList` is required, request it explicitly via `Collectors.toCollection(ArrayList::new)` or an intentional defensive copy.
 
-Sự khác biệt có thể gây lỗi khi refactor:
+That distinction causes bugs during refactoring:
 
 ```java
-// Trước đây:
+// Before:
 List<Sale> selected = sales.stream()
     .filter(this::isPaid)
     .collect(Collectors.toList());
 
-// Một đoạn code phía sau muốn chèn phần tử:
+// Downstream code appends an item:
 selected.add(supplement);
 
-// Refactor tưởng chỉ rút ngắn cú pháp:
+// Refactoring assumed to be mere syntax shortening:
 List<Sale> selected = sales.stream()
     .filter(this::isPaid)
     .toList();
@@ -36,41 +36,41 @@ List<Sale> selected = sales.stream()
 // selected.add(supplement); // UnsupportedOperationException.
 ```
 
-Không chỉ chuyện `add`. Kết quả có thể được trả qua API, cache, chia sẻ giữa thread, serialize, sắp xếp lại, hoặc dùng làm snapshot kiểm chứng. Nếu không nắm hợp đồng, lập trình viên có thể làm lộ một danh sách có thể bị thay đổi ngoài ý muốn, hoặc trái lại cố sửa một danh sách chỉ-đọc và làm pipeline fail ở bước sau.
+And it is not just `add`. Results may be returned from APIs, cached, shared across threads, serialized, sorted in place, or used as verification snapshots. Without understanding the contract, a developer can expose a list to unintended mutation, or conversely try to mutate a read-only list and break a downstream stage.
 
-**Nguyên tắc cốt lõi:** đừng chọn terminal operation theo độ ngắn của cú pháp. Hãy chọn theo **hợp đồng của kết quả**: danh sách có được sửa cấu trúc không, các phần tử có bất biến không, có bảo đảm thứ tự không, có cho phép `null` không, có cần concrete collection type không, ai sở hữu dữ liệu và trạng thái có phải được lưu bền qua retry/checkpoint không.
+**Core rule:** Never pick a terminal operation by syntax brevity. Choose based on the **result contract**: whether the list may be structurally modified, whether its elements are immutable, whether encounter order is guaranteed, whether `null` is allowed, whether a concrete collection type is required, who owns the data, and whether state must persist across retries and checkpoints.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chính xác hợp đồng `Stream.toList()` với `stream.collect(Collectors.toList())` và cách hai API xuất hiện qua các phiên bản Java.
-2. Giải thích **unmodifiable list** khác **immutable elements**, snapshot cấu trúc và unmodifiable view trên danh sách backing.
-3. Chọn `Collectors.toCollection(ArrayList::new)` khi cần danh sách mutable có lớp triển khai cụ thể; chọn `Stream.toList()` khi muốn kết quả read-only.
-4. So sánh `Collectors.toUnmodifiableList()`, `List.of(...)`, `List.copyOf(...)`, `Collections.unmodifiableList(...)`, nêu rõ chính sách `null` và sao chép.
-5. Hiểu encounter order, unordered/parallel streams, sự khác nhau giữa **thứ tự phần tử** và **thứ tự task hoàn thành**.
-6. Nhận diện những giả định sai về class name, serializability, object identity, đồng bộ hóa, memory footprint và hiệu năng.
-7. Viết ví dụ Java 17 chạy độc lập để kiểm chứng các bất biến: nội dung, thứ tự, tính không thể sửa, nullable elements, shallow snapshot và collector mutable rõ ràng.
-8. Thiết kế API nhận/trả `List<T>` có ownership rõ, tránh làm hỏng dữ liệu trong các bước normalize, enrich, dedup, grouping và join.
-9. Sử dụng terminal materialization đúng ranh giới trong batch, streaming, phân tán; không nhầm `toList` trong RAM với sink commit/checkpoint.
-10. Lập bộ kiểm thử cho việc refactor giữa hai API, đặc biệt các thao tác `add`, `sort`, `replaceAll`, `removeIf`, input `null`, parallel order và replay.
+1. Distinguish the contracts of `Stream.toList()` and `stream.collect(Collectors.toList())` and trace how both APIs evolved across Java versions.
+2. Explain how an **unmodifiable list** differs from **immutable elements**, structural snapshots, and unmodifiable views over a backing list.
+3. Choose `Collectors.toCollection(ArrayList::new)` when a mutable list of a concrete type is needed, and `Stream.toList()` when a read-only result is desired.
+4. Compare `Collectors.toUnmodifiableList()`, `List.of(...)`, `List.copyOf(...)`, and `Collections.unmodifiableList(...)`, detailing `null` policies and copying behavior.
+5. Understand encounter order, unordered/parallel streams, and the difference between **element order** and **task completion order**.
+6. Spot false assumptions about runtime class names, serializability, object identity, synchronization, memory footprint, and performance.
+7. Write self-contained Java 17 checks proving invariants: content, ordering, unmodifiability, nullable elements, shallow snapshots, and explicit mutable collectors.
+8. Design `List<T>` APIs with clear ownership to prevent corruption across normalize, enrich, dedup, grouping, and join steps.
+9. Place terminal materialization at proper boundaries in batch, streaming, and distributed pipelines without confusing in-RAM `toList` with sink commits or checkpoints.
+10. Build regression suites for refactoring between the two APIs covering `add`, `sort`, `replaceAll`, `removeIf`, `null` inputs, parallel ordering, and replay.
 
-## 2. Định vị hai API trong Java Stream
+## 2. Positioning Both APIs in Java Streams
 
-Java Stream là một chuỗi thao tác **lazy** trên phần tử. Các phép `map`, `filter`, `flatMap`, `distinct`, `sorted` thường là intermediate operations. `toList()` và `collect(...)` là **terminal operations** — chúng tiêu thụ pipeline để tạo kết quả.
+A Java Stream is a **lazy** pipeline of element operations. `map`, `filter`, `flatMap`, `distinct`, and `sorted` are intermediate operations. `toList()` and `collect(...)` are **terminal operations**—they consume the pipeline to materialize a result.
 
 ```mermaid
 flowchart LR
-    A["Source: List / file chunk / query result"] --> B["filter: chọn bản ghi"]
-    B --> C["map: chuẩn hóa / projection"]
-    C --> D["distinct / sorted nếu cần"]
+    A["Source: List / file chunk / query result"] --> B["filter: select records"]
+    B --> C["map: normalize / project"]
+    C --> D["distinct / sorted if needed"]
     D --> E{"Terminal operation"}
     E --> F["Stream.toList(): unmodifiable List"]
-    E --> G["collect(Collectors.toList()): List, mutability không cam kết"]
-    E --> H["collect(toCollection(...)): collection được yêu cầu"]
+    E --> G["collect(Collectors.toList()): List, mutability unguaranteed"]
+    E --> H["collect(toCollection(...)): requested collection type"]
 ```
 
-Một ví dụ rõ:
+A concrete example:
 
 ```java
 List<String> input = List.of(" hcm ", "HN", " hcm ");
@@ -82,23 +82,23 @@ List<String> output = input.stream()
 // ["HCM", "HN"]
 ```
 
-Trong ví dụ này, `map` thay đổi giá trị từng phần tử, `distinct` loại bản trùng theo `equals`, `toList` materialize kết quả. **Không** có bảo đảm `output` là `ArrayList`, và `output.add("DN")` không được phép.
+Here `map` transforms values, `distinct` drops duplicates per `equals`, and `toList` materializes the result. There is **no** guarantee `output` is an `ArrayList`, and `output.add("DN")` is disallowed.
 
-### Các mốc phiên bản cần biết
+### Version Milestones to Know
 
-| API | Phiên bản Java khả dụng | Mục tiêu/hợp đồng cần nhớ |
+| API | Java version | Key purpose/contract |
 | --- | --- | --- |
-| `Stream.collect(Collector)` cùng `Collectors.toList()` | Java 8+ | Thu kết quả thành `List`, không cam kết mutability/type |
-| `Collectors.toCollection(Supplier)` | Java 8+ | Cho phép chỉ định collection factory |
-| `Collections.unmodifiableList(List)` | Có trước Stream API | Tạo **view** không sửa được qua wrapper |
-| `List.of(...)` | Java 9+ | List unmodifiable, không nhận `null` |
-| `List.copyOf(Collection)` | Java 10+ | List unmodifiable, không nhận `null`, copy/snapshot cấu trúc theo contract |
-| `Collectors.toUnmodifiableList()` | Java 10+ | List unmodifiable, không nhận phần tử `null` |
-| `Stream.toList()` | Java 16+ | List unmodifiable, có encounter order nếu stream có; có thể value-based |
+| `Stream.collect(Collector)` with `Collectors.toList()` | Java 8+ | Collects into a `List`; mutability/type unguaranteed |
+| `Collectors.toCollection(Supplier)` | Java 8+ | Lets caller supply the collection factory |
+| `Collections.unmodifiableList(List)` | Pre-Stream API | Wraps an existing list in an unmodifiable **view** |
+| `List.of(...)` | Java 9+ | Unmodifiable list, disallows `null` |
+| `List.copyOf(Collection)` | Java 10+ | Unmodifiable list, disallows `null`, structural copy/snapshot per contract |
+| `Collectors.toUnmodifiableList()` | Java 10+ | Unmodifiable list, rejects `null` elements |
+| `Stream.toList()` | Java 16+ | Unmodifiable list preserving encounter order if present; may be value-based |
 
-Trong module sử dụng **Java 17**, `Stream.toList()` có sẵn. Nếu dự án còn target Java 8 hoặc Java 11, phải chọn API có sẵn cho target runtime/compiler thực tế; không thể chỉ thay code Java 11 bằng `.toList()` rồi giả định build sẽ thành công.
+In this module targeting **Java 17**, `Stream.toList()` is available. If a project still compiles for Java 8 or Java 11, choose an API supported by the actual runtime/compiler target; do not blindly rewrite Java 11 code to `.toList()` expecting it to build.
 
-**Lưu ý thuật ngữ:** `stream.toList()` là method của `Stream<T>` dạng object stream, không phải lời hứa `IntStream/LongStream/DoubleStream` có cùng method trả `List`. Với primitive stream có thể dùng `boxed().toList()` khi cần danh sách wrapper:
+**Terminology note:** `stream.toList()` is a method on object `Stream<T>`, not a promise that `IntStream`/`LongStream`/`DoubleStream` share a `List`-returning method. On primitive streams, use `boxed().toList()` when a boxed list is needed:
 
 ```java
 List<Integer> numbers = IntStream.range(1, 4)
@@ -107,84 +107,84 @@ List<Integer> numbers = IntStream.range(1, 4)
 // [1, 2, 3]
 ```
 
-Nếu chỉ muốn tổng, đếm hoặc min/max, đừng box và materialize không cần thiết: dùng terminal reduction như `sum()`/`count()` trên primitive stream.
+If you only need sum, count, or min/max, avoid unnecessary boxing and materialization: use primitive terminal reductions like `sum()` or `count()`.
 
-## 3. Bảng so sánh hợp đồng cốt lõi
+## 3. Core Contract Comparison Table
 
-| Thuộc tính | `stream.toList()` | `stream.collect(Collectors.toList())` |
+| Property | `stream.toList()` | `stream.collect(Collectors.toList())` |
 | --- | --- | --- |
-| Terminal operation | Có | Có, thông qua `collect` |
-| Kết quả | `List<T>` | `List<T>` |
-| Giữ encounter order nếu có | Có | Có theo contract collector cho ordered stream |
-| **Khả năng sửa danh sách** | **Không thể sửa**; mutator ném `UnsupportedOperationException` | **Không có bảo đảm** mutable hay unmodifiable |
-| Có thể yêu cầu `ArrayList`? | Không | Không qua `toList()` collector; hãy dùng `toCollection(ArrayList::new)` |
-| Lớp triển khai cụ thể | Không cam kết | Không cam kết |
-| Serializability của kết quả | Không cam kết | Không cam kết |
-| Thread-safety của danh sách trả về | Không tự được bảo đảm là thread-safe cho object graph | Không cam kết thread-safety |
-| Object identity | Kết quả **có thể value-based**; tránh `==`, identity hash/synchronization | Không dùng class/identity ngẫu nhiên làm hợp đồng nghiệp vụ |
-| Có cần accumulator kiểu collector? | Không cần cung cấp collector | Có collector do `Collectors.toList()` tạo |
-| Độ phức tạp/bộ nhớ | Materialize kết quả, phụ thuộc N và pipeline | Materialize kết quả, phụ thuộc N và pipeline |
-| Có tự tạo dữ liệu bền/checkpoint? | Không | Không |
-| Có làm phần tử T bất biến? | Không | Không |
+| Terminal operation | Yes | Yes, via `collect` |
+| Return type | `List<T>` | `List<T>` |
+| Preserves encounter order if present | Yes | Yes, per collector contract on ordered streams |
+| **List mutability** | **Unmodifiable**; mutators throw `UnsupportedOperationException` | **No guarantee** of mutable or unmodifiable |
+| Can request `ArrayList`? | No | Not via `toList()` collector; use `toCollection(ArrayList::new)` |
+| Concrete implementation class | Unguaranteed | Unguaranteed |
+| Result serializability | Unguaranteed | Unguaranteed |
+| Thread-safety of returned list | Not guaranteed thread-safe across object graphs | Thread-safety unguaranteed |
+| Object identity | Result **may be value-based**; avoid `==`, identity hash/locking | Never treat accidental class/identity as a business contract |
+| Needs a `Collector` argument? | No | Uses the collector built by `Collectors.toList()` |
+| Time/memory complexity | Materializes N output items; depends on pipeline | Materializes N output items; depends on pipeline |
+| Creates durable data/checkpoints? | No | No |
+| Makes elements `T` immutable? | No | No |
 
-Hai phép có thể đều bảo toàn **nội dung/encounter order** trong pipeline tuần tự được xác định. Nhưng **“bằng nhau về nội dung” không đồng nghĩa “thay thế được ở mọi nơi”**. Nếu một API downstream dựa vào `list.add`, `sort` hoặc cast sang `ArrayList` thì hai kết quả không có cùng khả năng tương thích.
+Both can preserve **contents and encounter order** in a deterministic sequential pipeline. Yet **"equal contents" does not mean "drop-in interchangeable everywhere"**. If downstream calls `list.add`, `sort`, or casts to `ArrayList`, the two results are not compatible.
 
-### Nhận xét về implementation hiện tại
+### Note on Current JDK Implementations
 
-Nhiều bản JDK từng trả `ArrayList` mutable cho `Collectors.toList()`. Đó là **chi tiết triển khai**. Không viết tài liệu hay API theo khẳng định “`Collectors.toList()` luôn trả `ArrayList` và sửa thoải mái”, vì contract không yêu cầu điều ấy.
+Many JDK versions happen to return a mutable `ArrayList` from `Collectors.toList()`. That is an **implementation detail**. Never document or build APIs assuming "`Collectors.toList()` always returns an `ArrayList` safe to mutate", because the contract promises no such thing.
 
-Tương tự, không dựa vào tên lớp nội bộ của đối tượng trả bởi `Stream.toList()`, hoặc suy kết quả luôn là một loại `ImmutableCollections` cụ thể. JDK có thể thay implementation miễn tuân thủ contract.
+Likewise, never rely on the internal class name of `Stream.toList()`'s return value or assume it is always a specific `ImmutableCollections` subtype. JDKs may swap implementations freely while honoring the contract.
 
-## 4. `Stream.toList()`: unmodifiable nghĩa chính xác là gì?
+## 4. `Stream.toList()`: What Does Unmodifiable Mean Exactly?
 
-Một danh sách **unmodifiable** là danh sách mà các phương thức biến đổi cấu trúc/trạng thái của chính danh sách không được phép thành công. Với `Stream.toList()`, lời gọi mutator luôn gây `UnsupportedOperationException`:
+An **unmodifiable** list forbids structural or element-reference mutators on the list itself. On `Stream.toList()`, mutator calls fail with `UnsupportedOperationException`:
 
 ```java
 List<String> regions = Stream.of("HCM", "HN").toList();
 
 regions.add("DN");         // UnsupportedOperationException.
-// regions.remove("HN");    // Cũng không được.
-// regions.set(0, "DN");    // Cũng không được.
-// regions.clear();         // Cũng không được.
+// regions.remove("HN");    // Also disallowed.
+// regions.set(0, "DN");    // Also disallowed.
+// regions.clear();         // Also disallowed.
 ```
 
-Đây là các ví dụ **không chạy cùng lúc** vì dòng `add` đầu tiên đã ném exception. Với test, dùng một hàm riêng bắt `UnsupportedOperationException` để kiểm chứng từng trường hợp.
+These lines **do not run sequentially in one block** because the first `add` throws immediately. In tests, wrap each check in an assertion helper expecting `UnsupportedOperationException`.
 
-### Những thao tác không được phép
+### Disallowed Operations
 
-| Thao tác | Lý do |
+| Operation | Reason |
 | --- | --- |
-| `list.add(element)` | Thêm phần tử vào danh sách |
-| `list.addAll(...)` | Thêm hàng loạt |
-| `list.remove(...)` / `removeIf(...)` | Xóa phần tử |
-| `list.set(index,value)` | Thay tham chiếu phần tử |
-| `list.clear()` | Làm rỗng |
-| `list.replaceAll(fn)` | Thay các phần tử theo hàm |
-| `list.sort(comparator)` | Thường dùng mutator để đổi thứ tự danh sách |
-| `Collections.sort(list)` | Cố sắp lại danh sách |
-| `ListIterator.set/add/remove` | Thao tác thay đổi qua iterator |
+| `list.add(element)` | Appends/inserts an element |
+| `list.addAll(...)` | Bulk insertion |
+| `list.remove(...)` / `removeIf(...)` | Removes elements |
+| `list.set(index, value)` | Replaces element reference |
+| `list.clear()` | Empties list |
+| `list.replaceAll(fn)` | Replaces elements in place |
+| `list.sort(comparator)` | Reorders list via mutation |
+| `Collections.sort(list)` | Attempts in-place sort |
+| `ListIterator.set/add/remove` | Mutates via iterator |
 
-Không nên suy rằng mutator chỉ thất bại khi làm thay đổi thực tế. Hợp đồng `Stream.toList()` nêu các lời gọi mutator sẽ gây `UnsupportedOperationException`; với các wrapper/unmodifiable collections khác, một số trường hợp biên của default methods có thể có chi tiết riêng. Khi cần bảo đảm kết quả có thể sửa, hãy yêu cầu mutable collection rõ ràng thay vì dựa vào hành vi của một lời gọi “không làm gì”.
+Do not assume mutators only fail when they actually change data. The `Stream.toList()` contract specifies that mutator calls throw `UnsupportedOperationException`; with other wrappers/unmodifiable collections, edge cases of default methods may have nuances. Whenever mutability is required, explicitly allocate a mutable collection rather than trusting no-op mutator edge behavior.
 
-### Những thao tác vẫn hợp lệ
+### Still-Valid Operations
 
 ```java
 List<String> regions = Stream.of("HCM", "HN").toList();
 
-int size = regions.size();             // 2
-String first = regions.get(0);         // "HCM"
-boolean found = regions.contains("HN");// true
+int size = regions.size();              // 2
+String first = regions.get(0);          // "HCM"
+boolean found = regions.contains("HN"); // true
 
 List<String> other = regions.stream()
     .filter(region -> region.startsWith("H"))
-    .toList();                         // List unmodifiable mới.
+    .toList();                          // New unmodifiable List.
 ```
 
-Bạn có thể **đọc, duyệt, lọc và tạo kết quả mới**. Unmodifiable không ngăn xử lý dữ liệu; nó chỉ ngăn cập nhật **trực tiếp lên chính danh sách**.
+You can **read, iterate, filter, and derive new lists**. Unmodifiable does not block data processing; it only blocks **mutating that list instance directly**.
 
-### Phép materialize này là read-only snapshot cấu trúc
+### Materialization Produces a Structurally Detached Read-Only Snapshot
 
-Sau khi `toList()` hoàn tất, danh sách không phải một live view của cấu trúc source:
+Once `toList()` finishes, the result is not a live view backed by the source structure:
 
 ```java
 List<String> source = new ArrayList<>();
@@ -193,46 +193,46 @@ source.add("HCM");
 List<String> result = source.stream().toList();
 
 source.add("HN");
-// result vẫn có đúng một phần tử "HCM".
+// result still has only one element: "HCM".
 ```
 
-Điều này khác với wrapper `Collections.unmodifiableList(source)`, vốn phản ánh thay đổi được thực hiện thông qua tham chiếu `source` gốc. Tuy nhiên, **snapshot ở đây là snapshot của tham chiếu phần tử**, không phải deep copy của mọi object lồng nhau.
+This contrasts with `Collections.unmodifiableList(source)`, which reflects subsequent modifications made through the original `source` reference. Remember, however, that **this snapshot copies element references**, not deep copies of nested mutable objects.
 
-## 5. `Collectors.toList()`: “không bảo đảm mutable” là một hợp đồng
+## 5. `Collectors.toList()`: "No Mutability Guarantee" Is Itself a Contract
 
-Javadoc của `Collectors.toList()` cố ý **không cam kết**:
+The Javadoc of `Collectors.toList()` deliberately gives **no guarantee** on:
 
-- Loại class triển khai cụ thể.
-- Danh sách kết quả có thể chỉnh sửa hay không.
-- Danh sách kết quả có thể serialize hay không.
-- Thread-safety của danh sách kết quả.
+- Concrete implementation class.
+- Mutability of the returned list.
+- Serializability of the returned list.
+- Thread-safety of the returned list.
 
-Điều nên nói trong code review:
+In code reviews:
 
-> `collect(Collectors.toList())` biểu đạt yêu cầu **thu các phần tử vào một List**. Nó không biểu đạt yêu cầu **tôi cần một ArrayList mutable**.
+> `collect(Collectors.toList())` expresses **collect elements into a `List`**. It does not express **I need a mutable `ArrayList`**.
 
-### Tại sao code sau thường chạy nhưng không nên phụ thuộc?
+### Why Does the Snippet Below Usually Run Yet Shouldn't Be Relied Upon?
 
 ```java
 List<String> values = Stream.of("HCM", "HN")
     .collect(Collectors.toList());
 
-// Trên nhiều JDK, values.add("DN") có thể chạy.
-// Nhưng đây KHÔNG phải bảo đảm API của toList collector.
+// On many JDKs, values.add("DN") happens to work.
+// Yet that is NOT an API guarantee of Collectors.toList().
 values.add("DN");
 ```
 
-Ví dụ này chỉ mô tả tình huống thường thấy, không phải test portability. Nếu cần mutability có bảo đảm, thay bằng `Collectors.toCollection(ArrayList::new)`.
+This merely depicts a common accidental observation, not a portable contract. When guaranteed mutability is needed, replace it with `Collectors.toCollection(ArrayList::new)`.
 
-### Nếu không cam kết mutable thì có thể dùng làm kết quả đọc không?
+### Without a Mutability Guarantee, Can It Still Serve Read-Only Callers?
 
-Có. `Collectors.toList()` thích hợp khi muốn **một danh sách kết quả** mà downstream chỉ đọc, không phụ thuộc lớp triển khai hoặc mutability. Nhưng trong Java 16+ nếu mục tiêu chỉ đọc và muốn thể hiện rõ danh sách không thể sửa, `Stream.toList()` thường diễn đạt ý định trực tiếp và chặt hơn.
+Yes. `Collectors.toList()` works when you simply need **a result list** that downstream only reads without relying on concrete type or mutability. Still, on Java 16+ when read-only intent is desired and you want enforcement, `Stream.toList()` states that contract directly and strictly.
 
-Không suy rằng list từ collector là immutable chỉ vì code của bạn **không có lệnh sửa trong hàm hiện tại**. Một reference được truyền sang nơi khác có thể bị sửa nếu implementation cho phép; cần xác định ownership khi xuất bản qua API.
+Never assume a collector's list is immutable just because **your current function never mutates it**. Passing that reference elsewhere lets recipients mutate it if the underlying JDK implementation allows it; define ownership explicitly at API boundaries.
 
-## 6. Muốn mutable có bảo đảm: `Collectors.toCollection(ArrayList::new)`
+## 6. When You Need Guaranteed Mutability: `Collectors.toCollection(ArrayList::new)`
 
-Nếu đoạn code phía sau thực sự phải thêm/xóa/sắp xếp lại, dùng collector nói rõ loại collection:
+If downstream genuinely needs `add`, `remove`, or in-place `sort`, specify the collection factory explicitly:
 
 ```java
 ArrayList<String> editable = Stream.of("HCM", "HN")
@@ -244,33 +244,33 @@ editable.sort(Comparator.naturalOrder());
 // editable == ["DN", "HCM"]
 ```
 
-`Collectors.toCollection(Supplier<C>)` cho phép chỉ định factory tạo collection. Với `ArrayList::new`, bạn yêu cầu một `ArrayList` mới theo contract của supplier và có thể gọi mutator mà `ArrayList` hỗ trợ.
+`Collectors.toCollection(Supplier<C>)` lets you choose the collection factory. Passing `ArrayList::new` requests a fresh `ArrayList` per supplier contract, supporting every mutator `ArrayList` offers.
 
-### Có cần `ArrayList` chính xác không?
+### Do You Specifically Need `ArrayList`?
 
-Nếu downstream yêu cầu một `List` mutable nhưng không cần concrete class, có thể chọn:
+If downstream wants any mutable `List` without needing the concrete class in the signature:
 
 ```java
 List<String> editable = source.stream()
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Nếu cần thứ tự chèn, một số bài toán dùng `LinkedList`; nếu cần uniqueness, `toCollection(LinkedHashSet::new)` trả `Set` chứ không phải List. Không “cưỡng ép” một `Set` thành List chỉ vì API đang yêu cầu list.
+Some cases pick `LinkedList` if needed, while uniqueness calls for `toCollection(LinkedHashSet::new)` returning a `Set` rather than a `List`. Never shoehorn a `Set` where an API expects a `List`.
 
-### Tạo bản sao mutable từ `toList()`
+### Creating a Mutable Copy from `toList()`
 
 ```java
 List<String> readOnly = source.stream().toList();
 List<String> editable = new ArrayList<>(readOnly);
 
-editable.add("DN"); // Được phép.
+editable.add("DN"); // Allowed.
 ```
 
-Đây là cách hợp lệ khi một API upstream trả read-only list còn một bước downstream cần working copy. Nó có chi phí copy O(N) và thêm bộ nhớ; nếu luôn cần mutable và chưa có list trung gian, `toCollection(ArrayList::new)` trực tiếp thường rõ nghĩa hơn.
+This is completely valid when an upstream API returns a read-only list and one downstream stage needs a working copy. It pays an O(N) copy and extra allocation; if mutability is always required upfront with no intermediate read-only list needed, `toCollection(ArrayList::new)` directly is clearer.
 
-### Không trả working list mutable của bộ phận nội bộ
+### Never Leak an Internal Mutable Working List
 
-Một service giữ `ArrayList` để bổ sung kết quả trước khi commit nên cân nhắc xuất bản **bản sao read-only**:
+A service building results in a working `ArrayList` before committing should publish a **read-only copy**:
 
 ```java
 List<PublicRecord> published = new ArrayList<>(working)
@@ -278,11 +278,11 @@ List<PublicRecord> published = new ArrayList<>(working)
     .toList();
 ```
 
-Đây chỉ là snapshot **của các reference PublicRecord**. Nếu `PublicRecord` là mutable, consumer vẫn có thể thay đổi nội dung bên trong phần tử. Trường hợp cần snapshot nghiệp vụ thực sự bất biến, hãy copy phần tử sang DTO immutable trước khi publish.
+Again, this snapshots **only `PublicRecord` references**. If `PublicRecord` itself is mutable, consumers can still mutate fields inside elements. When a truly immutable business snapshot is required, convert elements to immutable DTOs before publishing.
 
-## 7. `Collectors.toUnmodifiableList()` và `List.copyOf(...)`
+## 7. `Collectors.toUnmodifiableList()` and `List.copyOf(...)`
 
-Một lựa chọn gần `Stream.toList()` về khả năng sửa là:
+Close alternatives to `Stream.toList()` regarding list mutability:
 
 ```java
 List<String> a = Stream.of("HCM", "HN")
@@ -296,21 +296,21 @@ List<String> c = Stream.of("HCM", "HN")
     .toList();
 ```
 
-Cả ba kết quả đều unmodifiable. Nhưng **khả năng nhận phần tử `null` khác nhau**, và không được xem chúng có cùng implementation type hoặc object identity.
+All three produce unmodifiable lists. However, their **`null` element policies differ**, and you must not assume identical implementation classes or object identities.
 
-| API | Unmodifiable? | `null` trong phần tử? | Ý định sử dụng |
+| API | Unmodifiable? | Allows `null` elements? | Intended use |
 | --- | --- | --- | --- |
-| `Stream.toList()` | **Có** | **Được phép** theo hành vi/hợp đồng Java 17 | Materialize stream dạng read-only |
-| `Collectors.toUnmodifiableList()` | **Có** | **Không**; ném `NullPointerException` | Materialize và buộc không có null |
-| `List.of(...)` | **Có** | **Không** | Tạo danh sách hằng/nhỏ, không có null |
-| `List.copyOf(collection)` | **Có** | **Không** | Tạo bản sao read-only từ collection, kiểm tra null |
-| `Collections.unmodifiableList(backing)` | View unmodifiable | Phụ thuộc backing | Bọc một list hiện hữu; thay đổi qua backing vẫn được phản ánh |
-| `Collectors.toList()` | **Không cam kết** | Không nên dùng làm chính sách null validation | Materialize List không ràng buộc mutability |
-| `toCollection(ArrayList::new)` | Không, mutable | `ArrayList` nhận null | Working list có thể sửa |
+| `Stream.toList()` | **Yes** | **Permitted** per Java 17 contract | Materialize stream as read-only list |
+| `Collectors.toUnmodifiableList()` | **Yes** | **No**; throws `NullPointerException` | Materialize and forbid nulls |
+| `List.of(...)` | **Yes** | **No** | Small/constant lists with no nulls |
+| `List.copyOf(collection)` | **Yes** | **No** | Read-only copy from collection, rejecting nulls |
+| `Collections.unmodifiableList(backing)` | Unmodifiable view | Depends on backing | Wrap an existing list; backing changes show through |
+| `Collectors.toList()` | **Unguaranteed** | Do not rely on it for null validation | General `List` collection with no mutability promise |
+| `toCollection(ArrayList::new)` | No, mutable | `ArrayList` accepts nulls | Editable working list |
 
-**Đừng nói `Stream.toList()` tương đương `Collectors.toUnmodifiableList()` về mọi mặt.** Một danh sách có `null` là ví dụ phản chứng rõ ở Java 17.
+**Never claim `Stream.toList()` and `Collectors.toUnmodifiableList()` are identical in all respects.** A stream containing `null` immediately disproves that in Java 17.
 
-### Ví dụ `null` trên Java 17
+### Null Example in Java 17
 
 ```java
 List<String> withNull = Stream.<String>of(
@@ -322,14 +322,14 @@ System.out.println(withNull.get(1)); // null
 
 List<String> noNulls = Stream.of("HCM", "HN")
     .collect(Collectors.toUnmodifiableList());
-// noNulls hợp lệ, không thể sửa.
+// noNulls is valid and unmodifiable.
 ```
 
-Với `Stream.of("HCM", null, "HN").collect(Collectors.toUnmodifiableList())`, collector sẽ ném `NullPointerException`. `List.copyOf(withNull)` cũng ném `NullPointerException`.
+With `Stream.of("HCM", null, "HN").collect(Collectors.toUnmodifiableList())`, the collector throws `NullPointerException`. `List.copyOf(withNull)` likewise throws `NullPointerException`.
 
-### “Có thể chứa null” không có nghĩa dữ liệu đầu vào nên chứa null
+### "Permits Null" Does Not Mean Inputs Should Carry Nulls
 
-Trong DATA_PROCESSING, một `null` có thể là biểu hiện dữ liệu nguồn thiếu/invalid, hoặc một trạng thái nghiệp vụ hợp lệ nếu contract cho phép. Nếu trường như `amount` bắt buộc không được null, **validate và phân loại trước** khi chọn collection materialization. Không dùng việc `Collectors.toUnmodifiableList()` ném NPE như “data quality pipeline” đầy đủ, vì nó không ghi reason code/source position.
+In `DATA_PROCESSING`, a `null` may signify missing/invalid source data or a contractually allowed optional value. If a field such as `amount` is mandatory, **validate and classify upstream** rather than letting downstream collection choice decide. Never treat `Collectors.toUnmodifiableList()` throwing NPE as a complete data-quality pipeline—it records neither reason codes nor source positions.
 
 ```java
 List<ValidationResult> decisions = input.stream()
@@ -337,11 +337,11 @@ List<ValidationResult> decisions = input.stream()
     .toList();
 ```
 
-Ví dụ minh họa: `validateAndClassify` nên trả một kết quả có kiểu rõ (ví dụ `Valid` / `Invalid(reason)`), không trả `null` để biểu diễn mọi lỗi. Khi đó `toList()` chứa decision objects được phép đọc mà không cần sửa cấu trúc.
+Here `validateAndClassify` should return a well-typed union (`Valid` / `Invalid(reason)`), never `null` to represent errors. `toList()` then yields read-only decision objects.
 
-## 8. Unmodifiable list khác immutable object graph
+## 8. Unmodifiable Lists vs. Immutable Object Graphs
 
-Một danh sách có thể **không cho phép `set/add/remove`**, nhưng nếu chứa tham chiếu tới object mutable thì trạng thái object vẫn đổi được.
+A list can forbid `set`/`add`/`remove` while holding references to mutable objects whose internal state can still change.
 
 ```java
 final class MutableBox {
@@ -359,22 +359,22 @@ List<MutableBox> snapshot = Stream.of(box)
 box.label = "COMMITTED";
 
 System.out.println(snapshot.get(0).label);
-// COMMITTED — element vẫn là cùng object mutable.
+// COMMITTED — the element is still the same mutable object.
 ```
 
-Vì thế:
+Therefore, keep these distinct:
 
-- **Unmodifiable collection:** không thay cấu trúc hoặc element references qua API list.
-- **Immutable element:** object không cho thay đổi trạng thái quan sát được sau khi tạo.
-- **Deeply immutable snapshot:** cả cấu trúc lẫn phần tử/các object lồng nhau đều không thay đổi theo hợp đồng.
-- **Detached reference snapshot:** một danh sách mới, nhưng có thể chia sẻ các phần tử mutable với source.
-- **Durable snapshot:** dữ liệu được ghi bền ở storage cùng version/checksum, có thể phục hồi sau crash.
+- **Unmodifiable collection:** structure and element references cannot be changed via the `List` API.
+- **Immutable element:** object allows zero observable state changes after construction.
+- **Deeply immutable snapshot:** both collection structure and all nested objects are contractually immutable.
+- **Detached reference snapshot:** a newly allocated list container that may still share mutable element objects with the source.
+- **Durable snapshot:** persisted in durable storage with version/checksum, recoverable across crashes.
 
-Chỉ `Stream.toList()` **không biến các khái niệm này thành một**.
+`Stream.toList()` alone **never collapses these concepts into one**.
 
-### DTO bất biến trong Java 17
+### Immutable DTOs in Java 17
 
-Dùng `record` với component bất biến:
+Use `record`s with immutable components:
 
 ```java
 record PublishedSale(
@@ -385,25 +385,25 @@ record PublishedSale(
 ) {}
 ```
 
-`String` và `BigDecimal` là các kiểu bất biến; do đó record này có thể phù hợp để công bố dữ liệu chỉ-đọc. Nhưng nếu record chứa `List<MutableItem>`, chỉ là bất biến nông. Cần defensive copy phù hợp:
+`String` and `BigDecimal` are immutable types, making this record well-suited for read-only publication. However, if a record holds a `List<MutableItem>`, immutability is only shallow. Apply defensive copies where appropriate:
 
 ```java
 record Report(String id, List<String> tags) {
     Report {
-        tags = List.copyOf(tags); // Từ chối null trong tags.
+        tags = List.copyOf(tags); // Also rejects null elements inside tags.
     }
 }
 ```
 
-Nếu `tags` chứa object mutable, `List.copyOf` vẫn không deep-copy chúng. Với array, byte buffer, mutable date hoặc map lồng nhau cần xem xét chiến lược copy/ownership riêng.
+If `tags` contained mutable elements, `List.copyOf` still wouldn't deep-copy them. Arrays, byte buffers, mutable dates, or nested maps need explicit copy/ownership strategies.
 
-### Không dùng unmodifiable list làm khóa chống giả mạo dữ liệu
+### Never Treat an Unmodifiable List as Anti-Tampering Verification
 
-Một API trả read-only list chưa tự xác thực **schema, business ID, source position hoặc checksum**. Consumer vẫn có thể nhận dữ liệu sai nghiệp vụ hoặc object chứa trường mutable. Đúng “collection contract” và đúng “data contract” là hai kiểm chứng khác nhau.
+Returning a read-only list does not validate **schema, business IDs, source positions, or checksums**. Consumers can still receive business-invalid data or mutable fields. "Collection contract compliance" and "data contract compliance" are two independent checks.
 
-## 9. View và bản sao: `Collections.unmodifiableList` rất khác `toList`
+## 9. View vs. Copy: `Collections.unmodifiableList` Differs Sharply from `toList`
 
-`Collections.unmodifiableList(backing)` trả một **view** đọc, không sao chép cấu trúc backing. Nếu một chủ thể khác còn tham chiếu tới backing và sửa nó, view thấy sự thay đổi.
+`Collections.unmodifiableList(backing)` returns a read-only **view**, copying no backing structure. If another holder retains a reference to `backing` and modifies it, the view reflects those changes.
 
 ```java
 List<String> backing = new ArrayList<>(
@@ -421,19 +421,19 @@ System.out.println(view);     // [HCM, HN]
 System.out.println(detached); // [HCM]
 ```
 
-Cả `view.add(...)` và `detached.add(...)` đều bị chặn, nhưng **khả năng quan sát thay đổi từ backing khác nhau**.
+Both `view.add(...)` and `detached.add(...)` throw, yet **their visibility of backing mutations differs**.
 
-### Vì sao điều này quan trọng với concurrency?
+### Why Does This Matter for Concurrency?
 
-Nếu một thread ghi vào backing mutable trong khi thread khác đọc view, wrapper `unmodifiableList` không tự tạo thread-safety hoặc consistent snapshot. Bạn có thể thấy dữ liệu đổi giữa hai lần đọc.
+If one thread writes to the mutable `backing` list while another reads `view`, `unmodifiableList` provides neither thread safety nor a consistent snapshot. Readers can observe mutations between consecutive reads.
 
-Nếu cần một snapshot cấu trúc phục vụ báo cáo, tạo list mới tại một ranh giới đồng bộ/transaction/ownership rõ. Sau đó chuyển các phần tử thành object immutable nếu cần đảm bảo dữ liệu không bị sửa gián tiếp.
+When a structural snapshot is needed for reporting, construct a fresh list at a clear synchronization, transaction, or ownership boundary, and convert elements to immutable objects if indirect edits must also be impossible.
 
-Không dùng `unmodifiableList` để “đóng băng” object mà code vẫn tiếp tục sửa qua reference gốc.
+Never call `unmodifiableList` hoping to "freeze" an object that code keeps mutating through the original reference.
 
-## 10. Thứ tự phần tử: encounter order và parallel streams
+## 10. Element Order: Encounter Order and Parallel Streams
 
-Với một source có encounter order như `List`, cả hai cách thường dùng để materialize danh sách đều giữ **encounter order** theo contract.
+With an ordered source such as `List`, both list-materializing terminals preserve **encounter order** per contract:
 
 ```java
 List<String> input =
@@ -447,12 +447,12 @@ List<String> collected = input.stream()
     .map(String::toUpperCase)
     .collect(Collectors.toList());
 
-// direct và collected đều ["A", "B", "C", "D"].
+// Both direct and collected equal ["A", "B", "C", "D"].
 ```
 
-### Song song có làm đảo thứ tự trả về?
+### Does Parallel Execution Scramble Returned Order?
 
-Với **ordered stream** như `List.parallelStream()`, kết quả `toList()` vẫn theo encounter order dù các task có thể thực thi hoặc hoàn thành lệch thứ tự:
+On an **ordered stream** such as `List.parallelStream()`, `toList()` preserves encounter order even though tasks run and complete out of order:
 
 ```java
 List<Integer> ordered = IntStream.range(0, 100)
@@ -460,14 +460,14 @@ List<Integer> ordered = IntStream.range(0, 100)
     .boxed()
     .toList();
 
-// ordered bằng [0,1,...,99].
+// ordered equals [0, 1, ..., 99].
 ```
 
-Tương tự, `collect(Collectors.toList())` trên một ordered stream tuân thủ ordering semantics của collector. Nhưng **thứ tự của side effects** trong `parallel().forEach(...)` không nhất thiết là encounter order.
+Likewise, `collect(Collectors.toList())` on an ordered stream honors the collector's ordering semantics. However, **side-effect order** inside `parallel().forEach(...)` does not follow encounter order.
 
-### Nguồn không có encounter order
+### Sources Without Encounter Order
 
-Với `HashSet` hoặc sau `unordered()`, không nên kỳ vọng một thứ tự list xác định:
+For a `HashSet` or after `unordered()`, never expect a fixed list order:
 
 ```java
 Set<String> set = new HashSet<>(
@@ -475,12 +475,12 @@ Set<String> set = new HashSet<>(
 );
 
 List<String> output = set.stream().toList();
-// Đủ các phần tử, không dựa vào thứ tự cụ thể.
+// Contains all elements; never rely on a specific order.
 ```
 
-`toList()` bảo toàn encounter order **nếu stream có encounter order**; nó **không tự sort** kết quả.
+`toList()` preserves encounter order **when the stream has one**; it **does not sort** elements automatically.
 
-### Sắp xếp trước khi materialize
+### Sorting Before Materialization
 
 ```java
 List<String> sorted = set.stream()
@@ -489,111 +489,111 @@ List<String> sorted = set.stream()
 // ["DN", "HCM", "HN"].
 ```
 
-Nếu nghiệp vụ cần thứ tự tái lập, đặt `sorted(comparator)` với tie-break phù hợp. Việc chọn `Collectors.toList()` thay cho `Stream.toList()` không tạo ordering mới.
+When business logic needs reproducible ordering, place `sorted(comparator)` with proper tie-breakers upstream. Switching between `Collectors.toList()` and `Stream.toList()` does not invent ordering.
 
-### Unordered + `limit` có thể đổi dữ liệu được chọn
+### `unordered()` + `limit` Can Change Which Items Are Selected
 
-`list.parallelStream().unordered().limit(3).toList()` không phải API để chọn chính xác ba phần tử đầu danh sách nguồn. Khi bỏ encounter order, runtime có thể chọn bất kỳ ba phần tử phù hợp. Kết quả có thể nhanh hơn trong một số workload nhưng không tương đương khi business yêu cầu prefix theo source position.
+`list.parallelStream().unordered().limit(3).toList()` is not the way to take the exact first three source elements. Once encounter order is relaxed, the runtime may pick any three qualifying items. It may run faster on some workloads, yet it is non-equivalent whenever business rules demand a positional prefix.
 
-## 11. Lazy, short-circuit và thời điểm materialization
+## 11. Lazy Evaluation, Short-Circuiting, and Materialization Timing
 
-Cả hai cách đều là terminal operations, nên chúng bắt đầu traversal/đánh giá pipeline khi được gọi. Intermediate operations **lazy**.
+Both APIs are terminal operations, initiating pipeline evaluation upon invocation. Intermediate operations stay **lazy**.
 
 ```java
 Stream<String> pipeline = source.stream()
     .map(String::strip)
     .filter(s -> !s.isBlank());
 
-// Chưa có materialized List ở đây.
+// No List materialized yet.
 List<String> result = pipeline.toList();
 ```
 
-Một `Stream` không phải reusable collection. Sau `toList` hoặc `collect`, stream đã bị tiêu thụ; không dùng lại cùng stream cho terminal operation khác.
+A `Stream` is not a reusable collection. After `toList()` or `collect()`, the stream is consumed; never run a second terminal operation on it.
 
-### Terminal operation không đồng nghĩa đã đi qua mọi phần tử
+### A Terminal Operation Does Not Imply Visiting Every Element
 
-Nếu upstream có `limit(3)`, chỉ cần đủ ba phần tử theo pipeline. Nếu có `takeWhile`, nó có thể dừng trước cuối input. Nếu source là vô hạn và pipeline không có giới hạn dừng, cả `toList` và `collect(Collectors.toList())` đều không phải phương án an toàn để chờ “toàn bộ” luồng.
+With `limit(3)` upstream, only three passing elements are needed. With `takeWhile`, traversal stops at the boundary. If the source is infinite with no stopping bound, neither `toList()` nor `collect(Collectors.toList())` can safely finish.
 
 ```java
 List<Integer> small = Stream.iterate(1, n -> n + 1)
     .filter(n -> n % 2 == 0)
     .limit(5)
     .toList();
-// [2, 4, 6, 8, 10] trong pipeline tuần tự có nguồn vô hạn.
+// [2, 4, 6, 8, 10] in a bounded sequential pipeline over an infinite source.
 ```
 
-Đừng hiểu rằng `toList` tự xử lý dữ liệu theo mô hình backpressure hoặc phân trang. Nó **materialize tất cả phần tử được yêu cầu trong kết quả**; không phải một storage bền hoặc streaming sink.
+Never imagine `toList()` implements backpressure or pagination. It **materializes every requested output item in memory**; it is neither durable storage nor a streaming sink.
 
-### Short-circuit không được dùng để tính số record đã commit
+### Short-Circuiting Cannot Measure Committed Record Counts
 
-Một pipeline `events.stream().limit(100).toList()` chỉ lấy một prefix 100 phần tử, không chứng minh source có đúng 100 event hay mọi event đã được phân loại. Nếu hệ thống cần đối soát toàn bộ input snapshot, phải chốt input boundary và số record dự kiến riêng.
+`events.stream().limit(100).toList()` only captures a 100-item prefix; it proves neither that the source had 100 events nor that all events were classified. Reconciling a full snapshot requires locking input boundaries and expected counts separately.
 
-## 12. Object identity và value-based instances
+## 12. Object Identity and Value-Based Instances
 
-Hợp đồng `Stream.toList()` cho phép kết quả là **value-based instance**. Điều này có hậu quả quan trọng:
+The `Stream.toList()` contract permits returning a **value-based instance**. This carries important rules:
 
-- Không dùng `list1 == list2` để xác định hai kết quả nghiệp vụ giống nhau.
-- Không dùng `System.identityHashCode(list)` làm khóa để theo dõi một phiên bản báo cáo.
-- Không dùng chính list làm monitor để `synchronized(list)` trong một protocol cần identity ổn định.
-- Không giả định mỗi lần `toList` chắc chắn tạo một instance khác nhau, hoặc mọi kết quả rỗng cùng một instance.
+- Never use `list1 == list2` to check whether two business results match.
+- Never use `System.identityHashCode(list)` as a key tracking a report revision.
+- Never synchronize on the list (`synchronized(list)`) in protocols expecting stable object identity.
+- Never assume each `toList()` allocates a distinct object identity, or that all empty results share one singleton instance.
 
-Đúng cách so kết quả nội dung:
+Compare contents properly:
 
 ```java
 List<Integer> a = Stream.of(1, 2).toList();
 List<Integer> b = Stream.of(1, 2).toList();
 
 boolean sameValues = a.equals(b); // true.
-// Không kiểm tra a == b để xác định dữ liệu giống nhau.
+// Never check a == b to test data equality.
 ```
 
-### Dùng business ID/version thay cho identity object
+### Use Business IDs/Versions Instead of Object Identity
 
-Một báo cáo nên có `reportId`, `sourceSnapshotId`, `ruleVersion`, `publishedVersion` và checksum tùy mục đích, không lấy identity của `List` trong RAM làm version.
+Reports should carry `reportId`, `sourceSnapshotId`, `ruleVersion`, `publishedVersion`, and checksums as needed—never an in-memory `List` identity as a version.
 
-Với retry và phân tán, hai JVM tạo hai list có cùng phần tử vẫn là hai object khác nhau; chúng có thể đại diện cùng logical result khi contract/source versions giống nhau. Vì thế **content/lineage/version/transaction status** mới là bằng chứng đối soát, không phải `==`.
+Across retries and distributed nodes, two JVMs building identical lists have distinct object instances yet represent the same logical result when contracts and source versions match. **Content, lineage, versions, and transaction status** establish reconciliation, not `==`.
 
-### Về `Collectors.toList()`
+### Regarding `Collectors.toList()`
 
-Dù API đó không gắn đúng câu chữ “may be value-based” như `Stream.toList()`, nó cũng không bảo đảm class hay object identity như một business protocol. Đừng dựa vào việc hiện tại collector trả `new ArrayList()` để làm cơ chế đồng bộ/distributed identity.
+While its Javadoc does not use the exact phrase "may be value-based", `Collectors.toList()` likewise makes no class or identity promise suitable for business protocols. Never rely on it returning `new ArrayList()` for synchronization or distributed identity.
 
-## 13. Serializability: đừng serialize chỉ vì List có vẻ đơn giản
+## 13. Serializability: Never Serialize Simply Because `List` Looks Simple
 
-Cả hai API trong chủ đề không hứa kết quả list có thể serialize theo Java Object Serialization.
+Neither API promises that its returned list supports Java Object Serialization.
 
 ```java
 List<PublishedSale> result = sales.stream()
     .map(this::project)
     .toList();
 
-// Đừng giả định rằng ObjectOutputStream.writeObject(result)
-// luôn thành công chỉ vì result là java.util.List.
+// Never assume ObjectOutputStream.writeObject(result)
+// will succeed just because result is a java.util.List.
 ```
 
-Thêm nữa, ngay cả khi container hỗ trợ serialization, **mỗi phần tử** cũng phải phù hợp với cơ chế serialization cụ thể. Một record không tự động là `Serializable`. Và Java Object Serialization không phải định dạng trao đổi khuyến nghị mặc định giữa các dịch vụ không cùng trust boundary.
+Moreover, even when a container supports serialization, **every element** must also support that serializer. A `record` is not automatically `Serializable`, and Java Object Serialization is generally discouraged across service trust boundaries.
 
-### Khi cần ghi ra file, broker hoặc HTTP
+### Writing to Files, Brokers, or HTTP
 
-Ưu tiên dùng một **schema có version** (JSON/Avro/Protobuf hoặc định dạng phù hợp) để xuất dữ liệu, kèm ID/partition/window/outputVersion/checksum. Đừng phụ thuộc implementation class của list, hay dùng Java serialization làm hợp đồng dữ liệu xuyên hệ thống.
+Prefer **versioned schemas** (JSON, Avro, Protobuf, or similar) carrying ID, partition, window, `outputVersion`, and checksum. Never depend on a list's runtime subclass or use Java serialization as a cross-system data contract.
 
-Với batch result, materialized list trong RAM chỉ là một bước trước **stage, validate, commit manifest**. Một file JSON đã ghi dở cũng chưa phải kết quả published.
+For batch jobs, an in-RAM materialized list is just an intermediate step before **staging, validating, and committing a manifest**. A half-written JSON file is not a published result.
 
-## 14. Ví dụ Java 17 hoàn chỉnh: kiểm tra nội dung, mutability, null và ownership
+## 14. Complete Java 17 Example: Checking Contents, Mutability, Nulls, and Ownership
 
-Ví dụ độc lập sau đặt các khác biệt cạnh nhau mà **không** khẳng định `Collectors.toList()` mutable theo contract. Nó cũng xử lý một tình huống DATA_PROCESSING: có 10 giao dịch, tám bản `PAID`, hai bản `CANCELLED`; tính tổng tiền theo currency từ danh sách kết quả đã materialize.
+This self-contained example places both behaviors side by side **without** claiming `Collectors.toList()` is contractually mutable. It also models a `DATA_PROCESSING` slice: 10 transactions, eight `PAID` and two `CANCELLED`, reconciling counts and revenue per currency from the materialized result.
 
-Các hành vi được kiểm chứng:
+Verified behaviors:
 
-- `Stream.toList()` trả `List` unmodifiable.
-- `collect(Collectors.toList())` có cùng phần tử và thứ tự trong pipeline được chọn, nhưng demo **không phụ thuộc** khả năng chỉnh sửa.
-- `collect(Collectors.toCollection(ArrayList::new))` tạo một working list có thể sửa.
-- `Collectors.toUnmodifiableList()` từ chối `null`; `Stream.toList()` có thể chứa `null` trên Java 17.
-- `Collections.unmodifiableList(backing)` là view; `backing.stream().toList()` là detached structure.
-- `toList()` chỉ bất biến về **cấu trúc**, không đóng băng một phần tử mutable.
-- `parallel().toList()` giữ encounter order khi source là ordered stream.
-- Count và revenue theo currency được đối chiếu, không cộng xuyên VND/USD.
+- `Stream.toList()` returns an unmodifiable `List`.
+- `collect(Collectors.toList())` yields equal elements in the same order for the pipeline, while the demo **never relies** on mutability.
+- `collect(Collectors.toCollection(ArrayList::new))` produces a mutable working list.
+- `Collectors.toUnmodifiableList()` rejects `null`; `Stream.toList()` permits `null` on Java 17.
+- `Collections.unmodifiableList(backing)` is a live view; `backing.stream().toList()` is structurally detached.
+- `toList()` guarantees only **structural** unmodifiability, without freezing mutable elements.
+- `parallel().toList()` preserves encounter order on ordered streams.
+- Counts and revenue per currency reconcile cleanly without mixing VND and USD.
 
-Lưu thành `StreamToListContractsDemo.java` và dùng Java 17+:
+Save as `StreamToListContractsDemo.java` and run with Java 17+:
 
 ```java
 import java.math.BigDecimal;
@@ -726,7 +726,7 @@ public class StreamToListContractsDemo {
                 Status.PAID)
         );
 
-        // Cả hai kết quả chứa cùng 8 sale đã chiếu.
+        // Both results hold the same 8 projected PAID sales.
         List<PublishedSale> readOnly = input.stream()
             .filter(s -> s.status() == Status.PAID)
             .map(StreamToListContractsDemo::project)
@@ -742,7 +742,7 @@ public class StreamToListContractsDemo {
                 && readOnly.equals(viaCollector),
             "List contents / encounter order differ");
 
-        // Stream.toList(): mọi mutator trên list bị chặn.
+        // Stream.toList(): every list mutator is blocked.
         PublishedSale first = readOnly.get(0);
         expectUnsupported(
             () -> readOnly.add(first),
@@ -754,8 +754,8 @@ public class StreamToListContractsDemo {
             () -> readOnly.clear(),
             "Stream.toList must reject clear");
 
-        // Không gọi viaCollector.add: mutability không
-        // được Collectors.toList cam kết.
+        // Never call viaCollector.add: mutability is not
+        // guaranteed by Collectors.toList.
         ArrayList<PublishedSale> editable = input.stream()
             .filter(s -> s.status() == Status.PAID)
             .map(StreamToListContractsDemo::project)
@@ -768,7 +768,7 @@ public class StreamToListContractsDemo {
                 && readOnly.size() == 8,
             "Mutating working copy affected readOnly");
 
-        // Java 17 Stream.toList nhận phần tử null.
+        // Java 17 Stream.toList permits null elements.
         List<String> withNull = Stream.<String>of(
             "HCM", null, "HN"
         ).toList();
@@ -776,7 +776,7 @@ public class StreamToListContractsDemo {
                 && withNull.get(1) == null,
             "Stream.toList nullable element contract");
 
-        // Collector và List.copyOf dưới đây từ chối null.
+        // The collector and List.copyOf below reject null.
         expectNullPointer(
             () -> Stream.<String>of("HCM", null)
                 .collect(
@@ -786,7 +786,7 @@ public class StreamToListContractsDemo {
             () -> List.copyOf(withNull),
             "List.copyOf must reject null");
 
-        // So sánh unmodifiable VIEW và detached list.
+        // Compare unmodifiable VIEW vs. detached list.
         List<String> backing = new ArrayList<>(
             List.of("HCM"));
         List<String> liveView =
@@ -798,7 +798,7 @@ public class StreamToListContractsDemo {
                 && detached.equals(List.of("HCM")),
             "View and detached list must differ");
 
-        // Unmodifiable list KHÔNG deep-freeze phần tử.
+        // Unmodifiable list does NOT deep-freeze elements.
         MutableLabel label = new MutableLabel("PENDING");
         List<MutableLabel> shallow =
             Stream.of(label).toList();
@@ -807,7 +807,7 @@ public class StreamToListContractsDemo {
         check(shallow.get(0).text.equals("COMMITTED"),
             "Mutable element was expected to remain shared");
 
-        // Ordered parallel stream vẫn giữ encounter order.
+        // Ordered parallel stream still preserves encounter order.
         List<Integer> parallelOrder =
             IntStream.range(0, 20)
                 .parallel()
@@ -824,8 +824,8 @@ public class StreamToListContractsDemo {
                 && parallelOrder.get(19) == 19,
             "Ordered parallel list changed ordering");
 
-        // Revenue theo currency: read-only List vẫn là
-        // nguồn input cho các bước phân tích tiếp.
+        // Revenue per currency: read-only List still serves
+        // as input to downstream analytics.
         Map<String, BigDecimal> totalsByCurrency =
             readOnly.stream()
                 .collect(Collectors.groupingBy(
@@ -888,7 +888,7 @@ public class StreamToListContractsDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Input=10, PAID=8, CANCELLED=2
@@ -904,80 +904,80 @@ Currency USD count=2 sum=15.00
 Reconciliation: PASS
 ```
 
-### 14.1. Vì sao bài demo không kiểm tra `viaCollector.add`?
+### 14.1. Why Did the Demo Not Test `viaCollector.add`?
 
-Mục tiêu là **dạy theo contract**. Nếu demo buộc `viaCollector.add(...)` thành công, người học có thể hiểu sai rằng API Collector cam kết mutable. Nhiều JDK hiện tại thực hiện được thao tác đó, nhưng một test portability **không được yêu cầu** điều contract không hứa.
+The goal is **teaching by contract**. If the demo asserted `viaCollector.add(...)` succeeds, learners might falsely assume `Collectors.toList()` promises mutability. Current JDKs may happen to allow it, yet portability tests **must never depend** on behavior the contract omits.
 
-Thay vào đó, ví dụ tạo `ArrayList` bằng `toCollection(ArrayList::new)` và kiểm tra sửa được. Code nhìn vào có thể biết ngay ý định và ranh giới ownership.
+Instead, the demo allocates `ArrayList` via `toCollection(ArrayList::new)` and checks mutability there, making ownership and intent unmistakable.
 
-### 14.2. Vì sao danh sách read-only vẫn có thể dùng để group?
+### 14.2. Why Can a Read-Only List Still Feed Grouping?
 
-“Unmodifiable” chỉ cấm **sửa danh sách**, không cấm đọc phần tử. Bạn vẫn có thể gọi `stream()` lại trên một `List` đã materialize, thực hiện `groupingBy`, `counting` và `reducing`. Chính các terminal collector tạo trạng thái tổng hợp mới; chúng không sửa danh sách input nếu behavioral parameters được thiết kế non-interfering.
+"Unmodifiable" forbids **mutating the list**, not reading elements. You can still call `stream()` again on a materialized `List` for `groupingBy`, `counting`, and `reducing`. Those terminal collectors create new aggregate containers without altering the input list as long as behavioral parameters stay non-interfering.
 
-### 14.3. Vì sao `withNull` được cho phép nhưng vẫn không được khuyến khích?
+### 14.3. Why Is `withNull` Allowed Yet Discouraged?
 
-Đây là **kiểm chứng hợp đồng API** trên Java 17, không phải chính sách dữ liệu. Với giao dịch thiếu ID/amount, một pipeline đáng tin nên xuất `FAILED_DATA` hoặc typed validation result chứa reason/source position. Nó không nên đẩy `null` vào nhiều stage rồi chờ một collector ném NPE không có ngữ cảnh.
+That tests **the Java 17 API contract**, not a good data policy. For records missing IDs or amounts, a reliable pipeline emits `FAILED_DATA` or typed validation results with reason codes and source positions rather than passing `null` across stages until a collector throws an uncontextualized NPE.
 
-### 14.4. Vì sao tổng VND là 470, không phải 520?
+### 14.4. Why Is VND Sum 470 Instead of 520?
 
-Dữ liệu VND đã thanh toán gồm:
+Paid VND amounts are:
 
 \[
 100 + 200 + 80 + 40 + 20 + 30 = 470.
 \]
 
-Bản `e03` VND 50 đã `CANCELLED` nên **không** đóng góp. Bản `e08` cũng `CANCELLED`. Hai giao dịch USD là `10+5=15`. Không cộng 470 VND và 15 USD thành một số doanh thu chung không có đơn vị.
+`e03` (`50` VND) was `CANCELLED` and contributes nothing; `e08` was also `CANCELLED`. The two USD sales sum to `10 + 5 = 15`. Never combine `470` VND and `15` USD into a single unitless figure.
 
-### 14.5. Một list unmodifiable có “thread-safe” không?
+### 14.5. Is an Unmodifiable List "Thread-Safe"?
 
-Read-only structure giúp tránh một lớp lỗi do consumer thay cấu trúc, nhưng **không bảo đảm mọi object phần tử bất biến**, không cho phép sửa source đồng thời khi đang traverse nó, cũng không tự tạo cơ chế publish an toàn với thread khác. Trong thiết kế multi-thread, phải có ownership/happens-before và immutable DTO/snapshot thích hợp.
+Read-only list structure eliminates structural mutation bugs by consumers, yet **does not make element objects immutable**, does not allow concurrent mutation of the source during traversal, and does not provide safe publication across threads by itself. Multi-threaded designs still need proper ownership/`happens-before` edges and immutable DTOs/snapshots.
 
-## 15. Refactor từ `collect(Collectors.toList())` sang `toList()`
+## 15. Refactoring from `collect(Collectors.toList())` to `toList()`
 
-Đây là thay đổi phổ biến khi nâng target JDK lên 17. Nhưng nên coi nó là **thay đổi hợp đồng** có thể quan sát được, không chỉ là rút ngắn cú pháp.
+This is a frequent cleanup when upgrading to JDK 17. Treat it as an observable **contract change**, not mere syntactic shortening.
 
-### Quy trình kiểm tra từng call site
+### Per-Call-Site Checklist
 
-1. **Tìm consumer của list trả về.** Có `add`, `remove`, `set`, `sort`, `replaceAll`, `removeIf` hay `Collections.shuffle` không?
-2. **Tìm consumer gián tiếp.** List có được truyền vào method có quyền sửa hoặc cache với ownership mơ hồ không?
-3. **Kiểm tra cụ thể target type.** Có cast sang `ArrayList`, dùng API cần mutable hoặc một subclass method không?
-4. **Kiểm tra `null`.** Có ý định cho phép/bắt lỗi phần tử null không? Có cần `toUnmodifiableList`/validation thay vì `toList`?
-5. **Kiểm tra ordering.** Stream source có encounter order không? Có `unordered` hoặc `parallel` làm thay câu hỏi nghiệp vụ không?
-6. **Kiểm tra DTO immutability.** List read-only có chứa object mutable mà downstream có thể sửa không?
-7. **Kiểm tra identity/serialization.** Có dùng `==`, monitor/synchronization, class name hoặc Java serialization không?
-8. **Kiểm tra state boundary.** Đây là output chỉ đọc trong RAM hay kết quả cần stage/commit/ack?
-9. **Viết test theo contract mới.** Test không những kiểm tra elements, mà kiểm tra cấm sửa và bảo toàn đối soát.
-10. **Chọn rõ API.** Read-only → `toList`; mutable list → `toCollection(ArrayList::new)`; không null → validate/`toUnmodifiableList`.
+1. **Inspect consumers of the returned list.** Are `add`, `remove`, `set`, `sort`, `replaceAll`, `removeIf`, or `Collections.shuffle` called?
+2. **Inspect indirect consumers.** Is the list passed to mutating methods or cached with unclear ownership?
+3. **Check concrete target types.** Are there casts to `ArrayList`, APIs demanding mutable lists, or subclass methods?
+4. **Check `null`s.** Are null elements allowed or meant to fail? Is `toUnmodifiableList`/validation needed instead of `toList`?
+5. **Check ordering.** Does the stream have encounter order, or could `unordered`/`parallel` alter business meaning?
+6. **Check DTO immutability.** Could a read-only list hold mutable objects altered downstream?
+7. **Check identity/serialization.** Does anything rely on `==`, `synchronized(list)`, class names, or Java serialization?
+8. **Check state boundaries.** Is this an in-memory read-only output or something needing staging/commit/ack?
+9. **Add contract tests.** Assert not just element contents, but forbidden mutations and reconciliation invariants.
+10. **Choose explicitly.** Read-only -> `toList()`; mutable -> `toCollection(ArrayList::new)`; no nulls -> validate/`toUnmodifiableList()`.
 
-### Các ca migration
+### Migration Cases
 
-| Mã cũ | Nhu cầu thực | Cách viết đúng |
+| Old code | Real requirement | Right replacement |
 | --- | --- | --- |
-| `collect(toList())` rồi chỉ duyệt | Read-only result | `toList()` |
-| `collect(toList())` rồi `sort` | Cần reorder | `sorted(comparator).toList()` nếu chỉ cần sorted result, hoặc `toCollection(ArrayList::new)` rồi sort |
-| `collect(toList())` rồi `add` | Working list mutable | `collect(toCollection(ArrayList::new))` |
-| `collect(toList())` dùng làm DTO trả ra | Không cho sửa structure | `toList()` + immutable element DTO |
-| `collect(toList())` rồi truyền vào API được sửa | Consumer sở hữu bản sao | `new ArrayList<>(stream.toList())` hoặc `toCollection` |
-| `collect(toList())` rồi `Collections.shuffle` | Cần shuffle | `ArrayList` mutable riêng |
-| `collect(toList())` rồi cast `(ArrayList)` | Muốn class cụ thể | `toCollection(ArrayList::new)`, không cast |
-| `collect(toList())` với record nullable | Giữ null theo contract? | `toList()` nếu cho phép; hoặc validate/filter typed result |
-| `collect(toUnmodifiableList())` | Unmodifiable, null không hợp lệ | Giữ nguyên nếu muốn null rejection |
-| `collect(toList())` trong Java 11 | Chưa hỗ trợ `Stream.toList` | Giữ collector hoặc nâng target có kiểm soát |
+| `collect(toList())` iterated only | Read-only result | `toList()` |
+| `collect(toList())` then `sort` | Needs reordering | `sorted(comparator).toList()` if only sorted list is needed, or `toCollection(ArrayList::new)` then sort |
+| `collect(toList())` then `add` | Mutable working list | `collect(toCollection(ArrayList::new))` |
+| `collect(toList())` returned as DTO | Structural read-only | `toList()` + immutable element DTOs |
+| `collect(toList())` passed to mutating API | Consumer owns a copy | `new ArrayList<>(stream.toList())` or `toCollection` |
+| `collect(toList())` then `Collections.shuffle` | Needs shuffling | Dedicated mutable `ArrayList` |
+| `collect(toList())` cast to `(ArrayList)` | Concrete class wanted | `toCollection(ArrayList::new)`, never cast |
+| `collect(toList())` with nullable items | Preserve nulls per contract? | `toList()` if allowed; else validate/filter typed results |
+| `collect(toUnmodifiableList())` | Unmodifiable, disallow null | Keep as-is if null rejection is wanted |
+| `collect(toList())` in Java 11 | `Stream.toList` unavailable | Keep collector or upgrade target deliberately |
 
-**Không viết một lệnh tìm–thay toàn bộ repository một cách máy móc** nếu API downstream có thể sửa list. Hai chữ `toList` giống nhau không chứng minh behavior tương đương.
+**Never run a blind repository-wide search-and-replace** if callers might mutate the returned list. Sharing the letters `toList` does not guarantee identical behavior.
 
-### Chú ý generic type inference
+### Watch Out for Generic Type Inference
 
-`Stream.toList()` trả kiểu `List<T>` theo **kiểu phần tử đã được xác định của stream**. `collect` có cơ chế generic target inference riêng. Trong một số call site, đổi sang `toList()` có thể làm lộ lỗi assign giữa `List<Subtype>` và `List<Supertype>` do Java generics invariant.
+`Stream.toList()` returns `List<T>` based on **the stream's inferred element type `T`**. `collect` participates differently in generic target-type inference. Switching to `toList()` at some sites exposes assignment mismatches between `List<Subtype>` and `List<Supertype>` due to invariant Java generics.
 
-Ví dụ diễn đạt kiểu một cách rõ:
+Specify the type explicitly when needed:
 
 ```java
 List<CharSequence> texts =
     Stream.<CharSequence>of("a", "b").toList();
 ```
 
-Nếu source đã là `Stream<String>`, `List<String>` không tự gán được cho `List<CharSequence>`. Có thể widen trước khi terminal:
+If the source is already `Stream<String>`, `List<String>` cannot be assigned directly to `List<CharSequence>`. Widen before the terminal:
 
 ```java
 List<CharSequence> texts = Stream.of("a", "b")
@@ -985,47 +985,47 @@ List<CharSequence> texts = Stream.of("a", "b")
     .toList();
 ```
 
-Đừng dùng unchecked cast `(List<CharSequence>)(List<?>)...` để che lỗi khi không cần thiết.
+Avoid raw/unchecked casts like `(List<CharSequence>)(List<?>)...` to silence errors unnecessarily.
 
-## 16. Tại sao “không thể sửa danh sách” không đồng nghĩa dữ liệu đã publish?
+## 16. Why "Unmodifiable List" Does Not Mean "Published Data"
 
-Trong DATA_PROCESSING, một `List` read-only chỉ là **kết quả của một terminal operation trong JVM**. Nó có thể tồn tại trước bất kỳ thao tác ghi bền nào.
+In `DATA_PROCESSING`, a read-only `List` is merely **an in-JVM result of a terminal operation**, existing before any durable persistence happens.
 
 ```text
 Source FETCHED
- → Java Stream normalize/filter/project
- → Stream.toList() [READ-ONLY IN MEMORY]
- → validate count/amount/identity
- → stage result / write sink
- → sink COMMITTED
- → checkpoint source ACKED
- → output PUBLISHED / visible
+ -> Java Stream normalize/filter/project
+ -> Stream.toList() [READ-ONLY IN MEMORY]
+ -> validate count/amount/identity
+ -> stage result / write sink
+ -> sink COMMITTED
+ -> checkpoint source ACKED
+ -> output PUBLISHED / visible
 ```
 
-Nếu JVM chết sau `toList()` nhưng trước khi ghi sink, kết quả có thể mất hoàn toàn. Nếu nguồn đã ack sớm, lần chạy mới có thể bỏ qua record hợp lệ. Do đó:
+If the JVM crashes after `toList()` and before writing the sink, the result is lost completely. If the source was ACKed early, the next run can miss valid records. Hence:
 
-- `Stream.toList()` **không** có durability.
-- `Collectors.toList()` **không** có durability.
-- `Collections.unmodifiableList(...)` **không** có durability.
-- Immutable DTO **không** đồng nghĩa idempotent sink.
-- Một collection bị cấm sửa **không** ngăn source replay tạo thêm đóng góp trong lần chạy sau.
+- `Stream.toList()` provides **zero** durability.
+- `Collectors.toList()` provides **zero** durability.
+- `Collections.unmodifiableList(...)` provides **zero** durability.
+- Immutable DTOs do **not** create idempotent sinks.
+- Disallowing list edits does **not** stop source replays from duplicating effects on reruns.
 
-Phải phân biệt **hợp đồng Java collection** và **hợp đồng kết quả pipeline**.
+Keep **Java collection contracts** separate from **pipeline result contracts**.
 
-### Bản kết quả trong RAM và bản ghi bền có version
+### In-Memory Lists vs. Durable Versioned Outputs
 
-Một pipeline có thể tạo `List<PublishedSale>`, kiểm tra số PAID và tổng tiền theo currency, sau đó ghi file part/DB transaction. Chỉ sau khi sink commit hoặc manifest final hợp lệ, các downstream readers mới được coi kết quả là published theo contract.
+A pipeline may build `List<PublishedSale>`, check PAID counts and per-currency totals, then write file parts or run a DB transaction. Only after sink commit or valid manifest publication may downstream readers treat outputs as contractually published.
 
-`toList()` giúp tránh consumer vô tình `add` vào một danh sách dùng chung, nhưng mọi bước sink commit, identity dedup, checkpoint và đối soát vẫn phải thiết kế riêng.
+`toList()` prevents callers from accidentally calling `add` on a shared list, while sink commits, identity deduplication, checkpoints, and reconciliation must still be designed explicitly.
 
-## 17. Batch: làm việc với list hữu hạn và ranh giới sở hữu
+## 17. Batch: Finite Lists and Ownership Boundaries
 
-Batch thường có input snapshot và số lượng record dự kiến. Có thể chia thành chunk, dùng Java Stream để xử lý một chunk rồi materialize list của chunk đó.
+Batches typically operate over an input snapshot with expected record counts. Chunks can be processed with Java Streams and materialized into per-chunk lists.
 
 ```mermaid
 flowchart TD
     I["Input snapshot / chunk"] --> N["normalize & validate"]
-    N --> F["filter, map, dedup theo policy"]
+    N --> F["filter, map, dedup per policy"]
     F --> L["toList(): read-only intermediate result"]
     L --> V{"Validate count / amount / IDs"}
     V -->|FAIL| Q["Quarantine / fail scope / repair"]
@@ -1033,26 +1033,26 @@ flowchart TD
     S --> C["Sink commit / manifest publish"]
 ```
 
-### Khi nào `toList()` hợp lý?
+### When Does `toList()` Make Sense?
 
-- Chunk đủ nhỏ để materialize trong RAM.
-- Bước sau chỉ đọc danh sách để kiểm chứng hoặc chuyển thành payload.
-- Cần tách boundary rõ giữa tính toán và publish.
-- Elements là DTO immutable hoặc có ownership được kiểm soát.
-- Không cần thêm/xóa phần tử trực tiếp sau materialization.
+- The chunk fits comfortably in RAM.
+- Downstream only reads the list to validate or serialize payloads.
+- You want a clear boundary between computation and publication.
+- Elements are immutable DTOs or have controlled ownership.
+- No direct additions or deletions are needed post-materialization.
 
-### Khi nào nên dùng `toCollection(ArrayList::new)`?
+### When Should `toCollection(ArrayList::new)` Be Used?
 
-- Bước enrichment được thiết kế **thêm dòng kết quả** vào working set.
-- Cần sắp xếp lại/sửa cấu trúc sau khi đã materialize.
-- Một API thư viện **ghi rõ yêu cầu collection mutable**.
-- Cần thao tác in-place có chủ đích trong phạm vi owner duy nhất.
+- An enrichment step intentionally **appends/inserts derived rows** into a working set.
+- In-place sorting/restructuring is needed after materialization.
+- A library API **explicitly requires a mutable collection**.
+- Intentional in-place edits occur under a single owner.
 
-Ngay cả khi mutable là cần thiết, hãy giữ **working list ở trong stage** và chỉ xuất bản một bản đã validate, không trả nó cho các consumer khác để sửa tùy ý.
+Even when mutability is needed, keep **working lists private to the stage** and emit only validated snapshots rather than handing mutable lists to outside consumers.
 
-### Tránh materialize toàn bộ N record không cần thiết
+### Avoid Unnecessary Materialization of All N Records
 
-Nếu mục tiêu chỉ cần count/sum/average theo key:
+If only counts, sums, or averages per key are needed:
 
 ```java
 Map<GroupKey, Summary> grouped = chunk.stream()
@@ -1060,125 +1060,126 @@ Map<GroupKey, Summary> grouped = chunk.stream()
     .collect(groupingCollector);
 ```
 
-Đây là snippet theo ngữ cảnh; `GroupKey`, `Summary`, `groupingCollector` được định nghĩa trong ứng dụng. Nếu collector giữ state O(K), không cần tạo `List` chứa tất cả N accepted records chỉ để ngay sau đó lại group. Nhưng nếu K≈N hoặc collector giữ list per key, tổng bộ nhớ vẫn có thể lớn.
+This snippet assumes application-defined `GroupKey`, `Summary`, and `groupingCollector`. When the collector holds O(K) state, there is no reason to materialize a `List` of all N accepted records only to group them right afterward. Note, though, that if K ≈ N or collectors accumulate per-key lists, memory can still grow large.
 
-### Staging và retry
+### Staging and Retries
 
-Retry một chunk không nên cộng hai lần cùng logical contribution. Dùng `(jobId,partition,sourceRange,ruleVersion)` hoặc contribution ID phù hợp để nhận diện output đã commit; đừng dùng object identity của `List` làm dấu hiệu chunk mới.
+Retrying a chunk must never double-count its logical contribution. Use `(jobId, partition, sourceRange, ruleVersion)` or a matching contribution ID to identify committed outputs; never treat the `List` object's identity as a new chunk marker.
 
-## 18. Streaming: Java `toList()` không có watermark hay checkpoint
+## 18. Streaming: Java `toList()` Has No Watermarks or Checkpoints
 
-Khi dữ liệu đi liên tục, một cách viết:
+On continuous streams, writing:
 
 ```java
 List<Event> all = eventStream.toList();
 ```
 
-không thể là phương án tổng quát cho một stream không có điểm kết thúc. Java Stream materialize tất cả output được terminal operation yêu cầu. Nếu nguồn vô hạn hoặc phình không giới hạn, có rủi ro không hoàn thành hoặc hết bộ nhớ.
+cannot work for unbounded streams. Java Streams materialize all requested terminal results; on infinite or unbounded sources, this either hangs forever or hits OOM.
 
-Trong streaming thực tế, có thể materialize **micro-batch hữu hạn** hoặc **cửa sổ đã chốt**:
+In real streaming, materialize only **bounded micro-batches** or **closed windows**:
 
 ```text
 bounded micro-batch / window snapshot
-  → Java Stream transformations
-  → toList() for read-only payload
-  → validate
-  → transactional sink / idempotent upsert
-  → checkpoint state + source progress
+  -> Java Stream transformations
+  -> toList() for read-only payload
+  -> validate
+  -> transactional sink / idempotent upsert
+  -> checkpoint state + source progress
 ```
 
-### State windows khác list trong RAM
+### Window State Differs from In-RAM Lists
 
-Một window 5 phút có `count,sum` và có thể nhận late event. Trạng thái này cần:
+A 5-minute window holding `(count, sum)` may receive late events. That state needs:
 
-- Key window theo `(tenant,region,currency,windowStart)`.
-- Event time và watermark.
-- Allowed lateness/late corrections.
-- State TTL và checkpoint tương thích replay horizon.
-- Output version, upsert hoặc retraction.
-- Idempotent sink và owner/fencing khi distributed.
+- Window keys like `(tenant, region, currency, windowStart)`.
+- Event time and watermarks.
+- Allowed lateness and late corrections.
+- State TTL and checkpoints aligned with the replay horizon.
+- Output versions, upserts, or retractions.
+- Idempotent sinks and owner/fencing in distributed mode.
 
-Một `List` unmodifiable của snapshot version 1 **không tự** đảm bảo version 2 sẽ thay thế đúng version 1 trong database hoặc webhook. Khi late correction xảy ra, hệ thống phải tạo snapshot/delta mới với identity và policy.
+An unmodifiable `List` of snapshot v1 **does not** make v2 overwrite v1 properly in a database or webhook. When late corrections arrive, emit versioned snapshots/deltas under explicit identity and policy.
 
-### Lỗ hổng offset
+### Offset Gaps
 
-Nếu micro-batch đã tạo `toList()` cho offset 100–109 nhưng sink chưa commit offset 104, checkpoint không được nhảy qua 104 chỉ vì danh sách đã materialize. Tiến độ ack phải dựa trên **các tác động/decision bền của tiền tố**, không phải số phần tử ở `List`.
+If a micro-batch calls `toList()` over offsets `100–109` yet the sink has not committed offset `104`, the checkpoint must never jump past `104` merely because the list materialized. Advance ACKs strictly by **durable prefix outcomes/decisions**, not `List.size()`.
 
-## 19. Xử lý phân tán: mỗi worker có List không có nghĩa global result
+## 19. Distributed Processing: Per-Worker Lists Are Not a Global Result
 
-Giả sử bốn worker xử lý các partition nguồn:
+Suppose four workers process source partitions:
 
 ```text
-worker A → read-only List partial-A
-worker B → read-only List partial-B
-worker C → read-only List partial-C
-worker D → read-only List partial-D
-              ↓
+worker A -> read-only List partial-A
+worker B -> read-only List partial-B
+worker C -> read-only List partial-C
+worker D -> read-only List partial-D
+              |
+              v
         global merge / validate / publish
 ```
 
-Có thể dùng `Stream.toList()` trong từng worker để biểu diễn kết quả cục bộ không cho sửa cấu trúc. Nhưng:
+Workers can use `Stream.toList()` for unmodifiable local partials. However:
 
-- Danh sách các worker không tự theo **một thứ tự toàn cục**.
-- `toList()` cục bộ không dedup duplicate xuất hiện giữa partition A/B.
-- Một worker retry có thể gửi lại chính partial của nó.
-- Một worker cũ có thể hoàn thành sau khi owner mới đã tiếp quản.
-- Cùng một `eventId` có thể xuất hiện ở hai partial khác nhau.
-- List trong JVM của worker A không thể được truyền sang node B chỉ vì lớp list có vẻ Serializable.
+- Worker lists do not form a **global order** automatically.
+- Local `toList()` cannot deduplicate duplicates spanning partitions A and B.
+- Worker retries can resend the same partial.
+- A stale worker can finish after a new owner took over.
+- Identical `eventId`s can appear in two different partials.
+- A `List` in Worker A's JVM cannot safely be sent to Node B merely by trusting container serializability.
 
-### Merge toàn cục cần semantic protocol
+### Global Merges Need Semantic Protocols
 
-Với aggregate theo key, có thể merge partial summaries khi phép merge associative và dữ liệu không trùng theo logical contribution. Nhưng mỗi partial cần identity, source range/checkpoint epoch và version rõ:
+Keyed aggregates can merge partials when operators are associative and logical contributions do not duplicate. Still, each partial needs identity, source range/checkpoint epoch, and version:
 
 ```text
 logicalPartialId = (jobId, sourcePartition, range, epoch)
-attemptId       = lượt chạy A / B / C
-ownerEpoch      = thế hệ có quyền commit
-payloadVersion  = schema/rule/reference version
+attemptId        = run attempt A / B / C
+ownerEpoch       = fenced commit generation
+payloadVersion   = schema/rule/reference version
 ```
 
-Đừng coi `List.equals` hoặc `List.hashCode` là giải pháp thay thế đầy đủ cho protocol commit. Hai partial giống nội dung có thể thuộc hai phạm vi nguồn khác nhau, và hai partial khác nội dung có thể là correction hợp lệ của cùng phạm vi.
+Never let `List.equals` or `List.hashCode` substitute for a commit protocol. Identical list contents can come from different source ranges, while differing contents can be a valid correction for the same range.
 
-### Sắp xếp toàn cục khác thứ tự trong mỗi List
+### Global Sorting Differs from Per-List Ordering
 
-Mỗi worker `sorted().toList()` chỉ tạo danh sách sorted cục bộ. Global report sorted cần merge theo comparator/tie-break, hoặc shuffle/sort theo khóa. **Kết quả của `toList()` giữ encounter order cục bộ không tự tạo ordering xuyên cluster.**
+`sorted().toList()` per worker yields only locally sorted lists. Globally sorted reports require merging by comparator/tie-breaker or key-range shuffles. **Local encounter order preserved by `toList()` never establishes cluster-wide order.**
 
-## 20. Độ phức tạp và hiệu năng: tránh benchmark dựa vào giả định
+## 20. Complexity and Performance: Do Not Benchmark on Assumptions
 
-Cả `Stream.toList()` và `collect(Collectors.toList())` đều materialize **một List có N phần tử đầu ra**. Do đó không thể coi một trong hai là thuật toán O(1) bộ nhớ chỉ vì cú pháp ngắn.
+Both `Stream.toList()` and `collect(Collectors.toList())` materialize **a `List` of N output elements**. Neither is O(1) memory merely because syntax is short.
 
-| Công đoạn | Chi phí cần xét |
+| Stage | Cost considerations |
 | --- | --- |
-| `map/filter` trước terminal | Thường duyệt mỗi input, chi phí phụ thuộc mapper/predicate |
-| `distinct` | State theo số giá trị khác nhau D, hash/equals và ordering |
-| `sorted` | Thường O(N log N) thời gian, có thể cần buffer lớn |
-| `toList()` | Chứa N references/output elements trong kết quả; có thể có buffer/phân bổ tùy implementation |
-| `collect(toList())` | Tạo list qua collector, phụ thuộc accumulate/combiner và allocation |
-| `toCollection(ArrayList::new)` | Tạo ArrayList mutable qua factory, có capacity/allocation phù hợp |
-| `new ArrayList<>(readOnly)` | Thêm một lượt copy O(N) và bộ nhớ cho bản mutable |
-| `List.copyOf(collection)` | Sao chép cấu trúc theo hợp đồng; không hứa luôn copy physically nếu có tối ưu |
-| `parallel().toList()` | Có overhead split/merge/coordination; ordered output vẫn có contract |
-| Serialize result | Chi phí số phần tử, payload bytes, schema và I/O, không phải do List method một mình |
+| Upstream `map`/`filter` | Evaluates inputs; cost depends on predicates/mappers |
+| `distinct` | State proportional to distinct count D, hash/`equals`, and ordering |
+| `sorted` | Typically O(N log N) time; can buffer heavily |
+| `toList()` | Holds N output references/elements; allocation/buffering depends on implementation |
+| `collect(toList())` | Builds list via collector accumulate/combiner/resizing |
+| `toCollection(ArrayList::new)` | Allocates mutable `ArrayList` via factory |
+| `new ArrayList<>(readOnly)` | Adds an extra O(N) copy and allocation for mutability |
+| `List.copyOf(collection)` | Structural copy per contract; implementation may optimize |
+| `parallel().toList()` | Adds split/merge/coordination overhead while keeping ordered contract |
+| Serializing result | Scales with element count, payload bytes, schema, and I/O—not List method choice alone |
 
-### N không phải lúc nào cũng là số input raw
+### Output Size N Is Not Always Raw Input Size
 
-Nếu `filter` loại 90% input, list đầu ra chỉ chứa 10%. Nếu `flatMap` fan-out 10 lần, list đầu ra có thể lớn gấp 10 input. Nếu `distinct` giảm N xuống D, list chứa D elements (với business equality tương ứng). Vì vậy cần định nghĩa **N của đầu ra thực tế** khi lập ngân sách RAM.
+If `filter` rejects 90% of inputs, output size is 10%. If `flatMap` fans out 10x, output can be 10x input. If `distinct` collapses N to D, output holds D items (per business equality). Budget RAM around **actual output cardinality N**.
 
-### Đừng tuyên bố phương án nào luôn nhanh nhất
+### Never Claim One API Is Always Faster
 
-Một JDK có thể tối ưu `Stream.toList()` tốt khi biết kích thước nguồn, trong khi collector tạo buffer/combiner khác. Nhưng kết quả hiệu năng phụ thuộc:
+A JDK may optimize `Stream.toList()` nicely for sized streams while a collector allocates buffers differently. Actual throughput depends on:
 
-- Java version/JDK implementation.
-- N và hình dạng pipeline.
-- Stream source có `SIZED`/`ORDERED` hay không.
-- `parallel` và số core/độ phức tạp mapper.
-- Allocation/GC, escape analysis, memory limits.
-- Phần tử lớn, boxing/unboxing, cache locality.
-- Có cần copy mutable hay validate null không.
+- Java version / JDK implementation.
+- N and pipeline shape.
+- Source characteristics (`SIZED` / `ORDERED`).
+- `parallel` mode, core count, and mapper cost.
+- Allocation/GC, escape analysis, and memory headroom.
+- Element size, boxing/unboxing, and cache locality.
+- Whether mutable copies or null checks are needed afterward.
 
-**Hợp đồng API là quyết định đúng trước**, sau đó benchmark trên workload thật để tối ưu. Không hứa `toList()` luôn ít cấp phát hơn hoặc nhanh hơn `Collectors.toList()`.
+**Get the API contract right first**, then benchmark on realistic workloads to optimize. Never promise `toList()` always allocates less or runs faster than `Collectors.toList()`.
 
-### Các phép không nên materialize chỉ để đếm
+### Never Materialize Only to Count
 
 ```java
 long count = sales.stream()
@@ -1186,15 +1187,15 @@ long count = sales.stream()
     .count();
 ```
 
-Nếu chỉ cần count, gọi `toList().size()` tạo một List không cần thiết. Với tổng tiền, dùng `reduce` hoặc collector phù hợp. Chọn terminal operation theo **output mong muốn**, không tự thêm một list vì quen dùng `toList()`.
+Calling `toList().size()` allocates an unnecessary `List`. For sums, use `reduce` or appropriate collectors. Pick the terminal operation matching the **actual needed output**, never defaulting blindly to `toList()`.
 
-## 21. Trạng thái, concurrency và quyền sở hữu dữ liệu
+## 21. State, Concurrency, and Data Ownership
 
-Unmodifiable structure giúp đơn giản hóa hợp đồng **giữa các thành phần**, nhưng không thay thế synchronization/ownership khi source hoặc elements mutable.
+Unmodifiable structures simplify **inter-component contracts**, yet do not replace synchronization or ownership when sources or elements are mutable.
 
-### Cạnh tranh khi source đang được duyệt
+### Races While Traversing a Source
 
-Một lời gọi như:
+A call like:
 
 ```java
 List<Event> result = mutableEvents.parallelStream()
@@ -1202,37 +1203,37 @@ List<Event> result = mutableEvents.parallelStream()
     .toList();
 ```
 
-không nên chạy đồng thời với thread khác `mutableEvents.add(...)` nếu source không hỗ trợ concurrency theo contract. Behavioral parameters không được can thiệp source đang được traversal. Kết quả có thể không xác định, thiếu/bỏ record hoặc xảy ra `ConcurrentModificationException`.
+must never run concurrently with another thread calling `mutableEvents.add(...)` unless the source explicitly supports concurrent modification per contract. Behavioral parameters must not interfere with the traversed source. Races produce undefined results, dropped items, or `ConcurrentModificationException`.
 
-**Snapshot sau khi traversal kết thúc không sửa được** không chữa được một traversal đã bị race trước đó.
+**An unmodifiable snapshot taken after traversal cannot cure a race that happened during traversal.**
 
-### Immutable DTO và publication giữa thread
+### Immutable DTOs and Cross-Thread Publication
 
-Nếu mọi object trong danh sách là immutable, việc bàn giao một `List` unmodifiable sau khi xây dựng và publish an toàn theo Java Memory Model có thể giảm rủi ro sửa shared state. Nhưng vẫn cần một cơ chế **happens-before** hợp lệ, ví dụ thread-safe queue hoặc field/lock được quản lý đúng.
+When every element is immutable, handing off an unmodifiable `List` built and published safely under the Java Memory Model prevents shared-state mutation bugs. Even then, use a proper **happens-before** publication mechanism such as a thread-safe queue or guarded lock/field.
 
-Một `List` unmodifiable không phải “memory barrier” cho mọi dữ liệu được ghi tùy ý trong các object mutable bên trong.
+An unmodifiable `List` is not a magic memory barrier for arbitrary writes inside mutable nested objects.
 
-### Nếu cần thay đổi state qua nhiều lần chạy
+### Mutating State Across Runs
 
-Giữ working state trong `Map<Key,Accumulator>` hoặc keyed state backend theo ownership. Chỉ xuất một snapshot immutable tại ranh giới **giao dữ liệu cho consumer**. Không cố “mở khóa” một list unmodifiable bằng reflection/cast hoặc lấy internal array.
+Maintain working state in `Map<Key, Accumulator>` or a keyed state backend under clear ownership, emitting immutable snapshots only at **consumer handoff boundaries**. Never use reflection, unsafe casts, or backing array tricks to bypass unmodifiability.
 
-### Java parallel collectors
+### Java Parallel Collectors
 
-`Collectors.toList()` không cam kết thread-safety của **List trả về**, nhưng Java Stream framework có thể tổ chức các accumulator partial và combine đúng khi dùng `parallel().collect(...)` trong phạm vi collector contract. Điều đó **không** cho phép nhiều thread tùy tiện `add` vào cùng list sau khi collect hoàn tất.
+`Collectors.toList()` makes no thread-safety guarantee on the **returned `List`**, even though the Stream framework safely isolates partial accumulators and merges them during `parallel().collect(...)`. Multiple threads still cannot safely call `add` on the returned list afterward.
 
-Đừng đánh đồng “collector được framework dùng trong parallel stream” với “kết quả là thread-safe mutable list”.
+Do not confuse "collector used safely by parallel Stream internals" with "returns a thread-safe mutable list".
 
-## 22. Dữ liệu lỗi, `null` và hợp đồng API đầu ra
+## 22. Bad Data, `null`, and Output API Contracts
 
-Trong một pipeline dữ liệu, input có thể thiếu `region` hoặc `amount`. Có ít nhất ba cách xử lý:
+Inputs may lack `region` or `amount`. Handle gaps deliberately in at least three ways:
 
-1. **Quarantine / typed validation result:** giữ record và reason code, quyết định terminal theo contract.
-2. **Filter/drop có chính sách:** nếu dữ liệu hợp lệ nhưng không thuộc phạm vi báo cáo, như `CANCELLED`.
-3. **Biểu diễn optional field:** nếu schema cho phép thiếu, dùng type rõ và null policy có căn cứ.
+1. **Quarantine / typed validation result:** keep record and reason code, handling terminally per contract.
+2. **Policy-driven filter/drop:** exclude valid records outside report scope, such as `CANCELLED`.
+3. **Explicit optional modeling:** when schema permits omission, use clear types and documented null policies.
 
-Không để cách chọn `toList` quyết định nghiệp vụ: vì `Stream.toList()` nhận `null`, một bản ghi thiếu vẫn có thể nằm trong list; vì `toUnmodifiableList()` từ chối `null`, pipeline có thể ném NPE ở cuối mà không giải thích được nguồn hay trường sai.
+Never let `toList` quirks set business policy: `Stream.toList()` quietly accepts `null`s into downstream lists, whereas `toUnmodifiableList()` throws NPE at the end without naming source offsets or bad fields.
 
-### Mô hình kết quả validation gợi ý
+### Recommended Validation Result Model
 
 ```java
 sealed interface ValidationResult
@@ -1252,11 +1253,11 @@ List<ValidationResult> decisions = rawSales.stream()
     .toList();
 ```
 
-Đây là snippet minh họa, `PublishedSale`, `rawSales` và `validate` cần được định nghĩa trong ứng dụng. Ý tưởng: một record sai được thể hiện bởi **đối tượng lỗi có reason**, không phải một phần tử `null` vô nghĩa.
+This snippet illustrates the pattern with application-defined `PublishedSale`, `rawSales`, and `validate`. Bad inputs become **typed error values with reasons**, not meaningless `null` elements.
 
-### Đọc kết quả rồi đối soát
+### Reading Results and Reconciling
 
-Nếu một snapshot có N raw events, mọi record phải thuộc một trạng thái rõ:
+Across N raw snapshot events, every record must account into an explicit state:
 
 \[
 N_{\text{raw}}
@@ -1267,83 +1268,83 @@ N_{\text{raw}}
 +N_{\text{pending}}.
 \]
 
-Công thức yêu cầu các nhóm được định nghĩa **không chồng lấp** trong cùng một phạm vi/đơn vị. `List.size()` sau `filter` không tự giải thích bản bị loại do business rule hay do data error; cần ledger/metrics cho các quyết định.
+Categories must be **mutually exclusive** at a consistent scope/grain. `List.size()` after `filter` never distinguishes business exclusions from data errors on its own; keep decision ledgers/metrics.
 
-### Ghi side output trước checkpoint
+### Persist Side Outputs Before Checkpointing
 
-Nếu record invalid cần gửi quarantine, chỉ ack nguồn khi decision hoặc side output đã commit theo contract. `List<InvalidSale> errors = ...toList()` trong RAM không phải quarantine bền. Khi DLQ lỗi, giữ trạng thái pending hoặc fail-safe thay vì ack vì danh sách errors đã tồn tại.
+When invalid records go to quarantine, ACK the source only after decisions or side outputs commit per contract. `List<InvalidSale> errors = ...toList()` in memory is not durable quarantine. If the DLQ fails, keep records pending or fail safe rather than ACKing just because an in-RAM error list exists.
 
-## 23. Những anti-pattern cần loại bỏ
+## 23. Anti-Patterns to Eliminate
 
-| Anti-pattern | Hậu quả | Thay thế |
+| Anti-pattern | Consequence | Replacement |
 | --- | --- | --- |
-| “`Stream.toList` và `Collectors.toList` hoàn toàn giống nhau.” | Refactor làm `add/sort/remove` ném lỗi | Chọn theo mutability contract |
-| “`Collectors.toList` luôn là `ArrayList`.” | Phụ thuộc implementation | `toCollection(ArrayList::new)` khi cần |
-| “`Stream.toList` trả immutable objects.” | Mutable elements vẫn đổi | Immutable DTO / defensive copy |
-| “Unmodifiable List là durable snapshot.” | Crash vẫn mất kết quả RAM | Sink commit/checkpoint/manifest |
-| “`Collections.unmodifiableList` tạo bản copy.” | Backing đổi thì view đổi | `toList` / `List.copyOf` theo null policy |
-| “`List.copyOf` deep copy mọi thứ.” | Mutable nested objects vẫn bị sửa | Deep copy thích hợp |
-| “`Collectors.toUnmodifiableList` nhận null như `toList`.” | NPE | Validate trước, chọn null policy |
-| “`List.of(null)` hợp lệ.” | NPE | Dùng typed optional/validation |
-| “Không sửa list nên code chắc thread-safe.” | Mutable elements/source vẫn race | Immutable state và safe publication |
-| Cast list từ `toList` sang `ArrayList` | ClassCastException, vi phạm contract | Không cast; `toCollection` |
-| Dùng `==` so kết quả list | Identity không có nghĩa dữ liệu | `equals`, business ID/version |
-| Dùng list làm lock lâu dài | Value-based instance không phải monitor an toàn | Lock/owner object riêng |
-| Serialize list tùy ý | Container/elements không hứa Serializable | Schema/version serializer |
-| `parallel().forEach` ghi mutable list chung | Race/ordering lỗi | `collect` hoặc `toList` |
-| Giữ list của cả infinite stream | OOM hoặc không kết thúc | Bounded micro-batch/window |
-| Gọi `toList().size()` chỉ để đếm | Materialize thừa | `count()` |
-| Materialize N raw rồi ngay lập tức group | Tốn RAM không cần thiết | Downstream collector/aggregation |
-| Thấy `toList` thì ack source | Chưa commit kết quả | Durable decision/sink rồi checkpoint |
-| Cho rằng `toList` tự dedup event | Nhân logical effects khi replay | Identity/resolver/state rõ |
-| Cho rằng list order là global order | Sai khi merge worker | Global comparator/order protocol |
-| Gọi remote I/O trong `map/peek` | Retry/side effects khó kiểm soát | Isolate I/O/outbox và idempotency |
+| "`Stream.toList` and `Collectors.toList` are identical." | Refactor breaks `add`/`sort`/`remove` | Choose by mutability contract |
+| "`Collectors.toList` is always an `ArrayList`." | Relies on implementation | `toCollection(ArrayList::new)` when needed |
+| "`Stream.toList` makes objects immutable." | Mutable elements still mutate | Immutable DTOs / defensive copies |
+| "An unmodifiable `List` is a durable snapshot." | Crashes lose RAM state | Sink commits/checkpoints/manifests |
+| "`Collections.unmodifiableList` copies data." | Backing edits leak through | `toList` / `List.copyOf` per null policy |
+| "`List.copyOf` deep-copies everything." | Nested mutable objects still mutate | Proper deep copy |
+| "`Collectors.toUnmodifiableList` allows nulls like `toList`." | NPE | Validate upstream, choose null policy |
+| "`List.of(null)` is valid." | NPE | Typed optionals / validation |
+| "Unmodifiable list guarantees thread safety." | Mutable elements/source still race | Immutable state + safe publication |
+| Casting `toList()` result to `ArrayList` | `ClassCastException`, contract violation | Never cast; use `toCollection` |
+| Comparing result lists via `==` | Reference identity lacks data meaning | `equals`, business IDs/versions |
+| Locking long-term on returned list | Value-based instances are unsafe monitors | Dedicated lock/owner object |
+| Arbitrary Java serialization of list | Container/elements lack `Serializable` promise | Versioned schema serializer |
+| `parallel().forEach` writing shared mutable list | Data races / ordering bugs | `collect` or `toList()` |
+| Collecting an infinite stream into a list | OOM or non-termination | Bounded micro-batches/windows |
+| Calling `toList().size()` just to count | Wasteful materialization | `count()` |
+| Materializing N raw items only to group immediately | Unnecessary RAM pressure | Downstream grouping collector |
+| ACKing source upon seeing `toList()` complete | Sink not yet committed | Durable decisions/sink then checkpoint |
+| Assuming `toList()` deduplicates events | Multiplies effects on replay | Explicit identity/state resolution |
+| Assuming list order is global cluster order | Breaks across worker merges | Global comparator/order protocol |
+| Issuing remote I/O inside `map`/`peek` | Uncontrolled retries/side effects | Isolate I/O/outbox + idempotency |
 
-## 24. Bộ kiểm thử thực tế cho hai hợp đồng
+## 24. Practical Test Suite for Both Contracts
 
-| Test | Thiết lập | Kết quả mong muốn |
+| Test | Setup | Expected outcome |
 | --- | --- | --- |
-| Input rỗng | `Stream.empty()` | List rỗng, `toList` unmodifiable |
-| Một phần tử | `Stream.of(x)` | Một phần tử đúng |
-| Ordered list source | A,B,C | Cả hai trả A,B,C theo encounter order |
-| Unordered source | `HashSet` | Không cố định thứ tự nếu không sort |
-| Parallel ordered | `IntStream.range(...).parallel()` | Output vẫn đúng encounter order |
-| `Stream.toList.add` | List nonempty | `UnsupportedOperationException` |
-| `Stream.toList.set` | Set phần tử đầu | `UnsupportedOperationException` |
+| Empty input | `Stream.empty()` | Empty list; `toList` unmodifiable |
+| Single element | `Stream.of(x)` | Single matching element |
+| Ordered list source | A, B, C | Both yield A, B, C in encounter order |
+| Unordered source | `HashSet` | No fixed order assumed without `sorted` |
+| Parallel ordered | `IntStream.range(...).parallel()` | Preserves encounter order |
+| `Stream.toList.add` | Non-empty list | `UnsupportedOperationException` |
+| `Stream.toList.set` | Set element 0 | `UnsupportedOperationException` |
 | `Stream.toList.clear` | Clear | `UnsupportedOperationException` |
-| `Stream.toList.sort` | Sort chính list | `UnsupportedOperationException` |
-| `Collectors.toList` | Thu N phần tử | Kiểm tra nội dung, **không bắt buộc mutable** |
-| `toCollection(ArrayList::new)` | Thêm/xóa sau collect | Mutable operation hợp lệ |
-| `toUnmodifiableList` | Thêm/xóa | Bị chặn |
-| `Stream.toList` với null | `Stream.of("a",null)` | Có phần tử null trên Java 17 |
-| `toUnmodifiableList` với null | `Stream.of("a",null)` | `NullPointerException` |
-| `List.copyOf` với null | Collection có null | `NullPointerException` |
-| `List.of(null)` | Một phần tử null | `NullPointerException` |
-| `Collections.unmodifiableList` | Sửa backing sau khi tạo view | View phản ánh thay đổi backing |
-| `source.stream().toList` | Sửa source sau materialize | List kết quả không thêm phần tử |
-| Mutable element | Sửa object sau toList | List vẫn thấy object đổi |
-| Immutable DTO | Record với fields immutable | Content không bị đổi gián tiếp |
-| Stream reuse | Gọi terminal hai lần trên stream | Nhận biết single-use |
-| `filter + count` | Không cần list | Kết quả count đúng |
-| `sorted().toList` | Sorted source subset | Thứ tự theo comparator/tie-break |
-| `parallel().unordered().limit` | Nhiều candidates | Không đòi prefix cụ thể |
-| Source concurrent mutation | Thread khác sửa list | Test/design ngăn vi phạm non-interference |
-| Generic widening | `List<CharSequence>` | Dùng stream/map typing đúng |
-| Refactor mutation path | Code cũ `add/remove` | Chọn mutable API, không đổi mù |
-| Serialization | DTO cần lưu file | Dùng serializer/schema rõ, không tin List subtype |
-| Batch staging | Result trong RAM chưa commit | Chưa báo PUBLISHED |
-| Checkpoint gap | Offset thiếu, list đủ kích thước | Không ack vượt gap |
-| Replay chunk | Cùng source range xử lý lại | Không double count sink |
-| Late correction | Window version 1/2 | Upsert/retraction đúng |
-| Cross-partition duplicate | Cùng event ID trên hai list | Dedup theo business identity |
-| Large N | N≈10^7, K nhỏ | Đo RAM/GC, cân nhắc collector |
-| Fan-out lớn | `flatMap` sinh E≫N | Budget theo E output |
-| Quarantine unavailable | Invalid list có nhưng DLQ lỗi | Không ack bừa |
-| Property-based oracle | Input nhiều cấu hình | Contents/ordering/contract bền qua refactor |
+| `Stream.toList.sort` | Sort in place | `UnsupportedOperationException` |
+| `Collectors.toList` | Collect N elements | Check contents; **never require mutability** |
+| `toCollection(ArrayList::new)` | Add/remove post-collect | Mutator succeeds |
+| `toUnmodifiableList` | Add/remove | Blocked |
+| `Stream.toList` with null | `Stream.of("a", null)` | Contains null on Java 17 |
+| `toUnmodifiableList` with null | `Stream.of("a", null)` | `NullPointerException` |
+| `List.copyOf` with null | Collection containing null | `NullPointerException` |
+| `List.of(null)` | Single null arg | `NullPointerException` |
+| `Collections.unmodifiableList` | Mutate backing after wrapping | View reflects backing edits |
+| `source.stream().toList` | Mutate source after materialize | Result list stays unchanged |
+| Mutable element | Mutate object post-`toList` | List reflects object field edit |
+| Immutable DTO | Record with immutable fields | Content protected from indirect edits |
+| Stream reuse | Second terminal on same stream | Enforce single-use |
+| `filter + count` | No list needed | Exact count returned |
+| `sorted().toList` | Sorted subset | Comparator/tie-breaker order |
+| `parallel().unordered().limit` | Multiple candidates | Never assert specific prefix |
+| Concurrent source mutation | Another thread edits list | Tests/design prevent interference |
+| Generic widening | `List<CharSequence>` | Proper stream/map typing |
+| Refactoring mutable path | Legacy `add`/`remove` calls | Pick mutable API instead of blind switch |
+| Serialization | File-persisted DTOs | Explicit schema/serializer, not List subtype |
+| Batch staging | In-RAM result uncommitted | Status not `PUBLISHED` |
+| Checkpoint gap | Missing offset, list sized | Never ACK past gap |
+| Chunk replay | Reprocess same source range | Sink avoids double counting |
+| Late correction | Window v1 vs v2 | Proper upsert/retraction |
+| Cross-partition duplicate | Same event ID in two lists | Deduplicate by business identity |
+| Large N | N ≈ 10^7, small K | Measure RAM/GC, prefer collector |
+| High fan-out | `flatMap` yields E >> N | Budget against E output elements |
+| Quarantine unavailable | Errors exist yet DLQ fails | Do not blindly ACK |
+| Property-based oracle | Diverse input configs | Content/order/contracts hold across refactors |
 
-### Không test chi tiết mà contract không hứa
+### Never Test Implementation Details Omitted from the Contract
 
-Một test như:
+A test like:
 
 ```java
 assertTrue(
@@ -1352,98 +1353,97 @@ assertTrue(
 );
 ```
 
-là test một **implementation**, không phải hợp đồng `Collectors.toList`. Nếu production cần `ArrayList`, test đúng lựa chọn `toCollection(ArrayList::new)`.
+tests an **implementation**, not the `Collectors.toList()` contract. When `ArrayList` is genuinely required, use `toCollection(ArrayList::new)` and test that choice.
 
-Tương tự, không viết test đòi `toList()` trả đúng tên class, đúng identity hash hoặc đúng định dạng Java serialization nội bộ.
+Similarly, never assert specific internal class names, identity hash values, or Java serialization internals on `toList()`.
 
-### Test mutability cho API của riêng mình
+### Testing Your Own API Mutability Contracts
 
-Nếu một method của ứng dụng hứa trả mutable list, test `add`/`remove`. Nếu hứa unmodifiable list, test mutator ném exception. Nếu hứa **deeply immutable report**, test cả phần tử lồng nhau — chỉ kiểm tra `list.add` thất bại là chưa đủ.
+If your method promises a mutable list, test `add`/`remove`. If it promises an unmodifiable list, test that mutators throw. If it promises a **deeply immutable report**, test nested elements too—checking `list.add` fails is insufficient.
 
-## 25. Quan sát pipeline và chi phí trong production
+## 25. Production Observability and Costs
 
-Các metric quan trọng không phải tên class list, mà là **đầu vào, đầu ra, dung lượng và khả năng phục hồi**.
+Important production metrics track **inputs, outputs, footprint, and recoverability**, not list implementation class names.
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `raw_records_total` | Số record thuộc snapshot/range nguồn |
-| `validated_records_total` | Số record qua contract validation |
-| `business_rejected_total` | Số record bị filter hợp lệ |
-| `invalid_records_total{reason}` | Data errors theo reason ổn định |
-| `distinct_logical_ids_total` | Số logical events sau dedup đúng key |
-| `materialized_output_count` | Số phần tử sau `toList` |
-| `materialized_output_bytes` | Kích thước dữ liệu thực, không chỉ count |
-| `stream_terminal_duration_seconds` | Độ trễ terminal operation |
-| `heap_used_bytes` và `gc_pause_seconds` | Áp lực bộ nhớ/allocation |
-| `parallel_task_count` / `merge_wait_seconds` | Overhead song song nếu instrument được |
-| `validation_count_gap` | Chênh phân loại input/output |
-| `amount_gap_by_currency` | Đối soát sum đã chấp nhận và đã publish |
-| `sink_committed_unique_total` | Số result/contribution bền |
-| `checkpoint_lag` | Khoảng xử lý chưa ack |
-| `replay_attempts_total` | Lượt xử lý lại, không phải event mới |
-| `window_state_bytes` và `watermark_lag` | Trạng thái streaming/event-time |
-| `manifest_publish_status` | STAGED/VALIDATED/PUBLISHED |
+| `raw_records_total` | Records in source snapshot/range |
+| `validated_records_total` | Records passing contract validation |
+| `business_rejected_total` | Legitimately filtered records |
+| `invalid_records_total{reason}` | Data errors by stable reason code |
+| `distinct_logical_ids_total` | Logical events post key-based deduplication |
+| `materialized_output_count` | Elements returned by `toList` |
+| `materialized_output_bytes` | Actual payload bytes, not count alone |
+| `stream_terminal_duration_seconds` | Terminal execution latency |
+| `heap_used_bytes` and `gc_pause_seconds` | Memory/allocation pressure |
+| `parallel_task_count` / `merge_wait_seconds` | Parallel overhead where instrumented |
+| `validation_count_gap` | Input/output classification discrepancy |
+| `amount_gap_by_currency` | Reconciliation between accepted and published sums |
+| `sink_committed_unique_total` | Durably persisted results/contributions |
+| `checkpoint_lag` | Unacknowledged processing backlog |
+| `replay_attempts_total` | Reprocessing attempts vs. new events |
+| `window_state_bytes` and `watermark_lag` | Streaming/event-time health |
+| `manifest_publish_status` | `STAGED`/`VALIDATED`/`PUBLISHED` |
 
-Tránh gắn từng `eventId` hay nội dung payload vào label của time-series metric vì làm cardinality tăng không kiểm soát. Giữ thông tin chi tiết trong audit/trace có giới hạn retention và quyền truy cập phù hợp.
+Never attach raw `eventId`s or payloads as time-series metric labels due to unbounded cardinality. Keep detailed lineage in access-controlled audits/traces with bounded retention.
 
-### Benchmark đúng cách
+### Benchmarking Properly
 
-1. Dùng cùng input snapshot, cùng JDK/config và môi trường tương đương.
-2. Đo **terminal operation hoàn tất**, không chỉ thời gian dựng pipeline lazy.
-3. Chạy warm-up/đo nhiều vòng; dùng công cụ benchmark thích hợp trong giai đoạn QA.
-4. So **nội dung** và order của hai kết quả trước khi so thời gian.
-5. Thay đổi N, fan-out, tỉ lệ filter, kích thước elements, ordered/unordered và parallel.
-6. Ghi peak heap, allocation, GC, CPU, p95/p99 và số bản cuối đã commit.
-7. Không xem việc thay đổi collector khiến kết quả khác hoặc mutability khác là một “tối ưu” tương đương.
-8. Khi cần list mutable, tính chi phí cách giải quyết: `toCollection` trực tiếp hay `new ArrayList<>(toList())`.
+1. Use the same input snapshot, JDK/flags, and comparable hardware.
+2. Time **terminal completion**, not just lazy pipeline construction.
+3. Warm up the JVM and run multiple iterations with an appropriate QA harness.
+4. Verify **identical contents** and order before comparing runtime.
+5. Vary N, fan-out, filter selectivity, element size, ordered/unordered, and parallelism.
+6. Record peak heap, allocation rate, GC, CPU, p95/p99, and final committed items.
+7. Never treat a collector change that alters output contents or mutability as an equivalent "optimization".
+8. When mutability is required, compare `toCollection` directly vs. `new ArrayList<>(toList())`.
 
-**Không có một đáp án “API nào nhanh hơn mọi lúc”.** Trên workload thật, contract correctness thường quan trọng hơn phần chênh rất nhỏ của cách materialize.
+**No single API is universally fastest.** On real workloads, contract clarity usually outweighs tiny differences in list allocation strategy.
 
-## 26. Bài tập vận dụng
+## 26. Practice Exercises
 
-Một nền tảng DATA_PROCESSING chạy Java 17, đọc 10 triệu sự kiện/ngày từ nhiều partition. Mỗi event có:
+A `DATA_PROCESSING` platform on Java 17 reads 10 million events/day across multiple partitions. Each event contains:
 
 ```text
 tenantId, eventId, revision, status, region, currency,
 amount, eventTime, sourcePartition, sourceOffset
 ```
 
-Pipeline dùng Java Collections và Stream API để chuẩn hóa, lọc `PAID`, dedup, join customer reference, group doanh thu theo `(tenantId,region,currency,5-minute-window)`, xuất output batch và phát cập nhật streaming. Một số phần cần danh sách tạm để enrich, một số chỉ đọc để đối soát, còn kết quả cuối phải được publish qua sink/manifest. Nhóm code muốn chuyển toàn bộ `collect(Collectors.toList())` thành `toList()`.
+The pipeline uses Java Collections and Streams to normalize, filter `PAID`, deduplicate, join customer references, group revenue by `(tenantId, region, currency, 5-minute-window)`, emit batch outputs, and push streaming updates. Some stages need temporary working lists for enrichment, others only read to reconcile, and final results publish through sinks/manifests. The team proposes replacing all `collect(Collectors.toList())` with `toList()`.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Viết bảng hợp đồng cho `Stream.toList`, `Collectors.toList`, `Collectors.toCollection(ArrayList::new)`, `Collectors.toUnmodifiableList`, `List.of` và `List.copyOf`.
-2. Tìm những đoạn code có `add`, `set`, `removeIf`, `sort`, `Collections.shuffle` sau khi materialize. Chọn API phù hợp cho từng đoạn, có giải thích.
-3. Viết Java 17 kiểm tra một list từ `Stream.toList` ném `UnsupportedOperationException` ở ba mutator khác nhau.
-4. Viết kiểm thử nội dung `Stream.toList` và `Collectors.toList` bằng `List.equals`, không so concrete class hay identity.
-5. Giải thích vì sao không được khẳng định `Collectors.toList` luôn trả `ArrayList`.
-6. Dùng `toCollection(ArrayList::new)` tạo working list, thay đổi nó rồi so với read-only snapshot tạo từ cùng input.
-7. Tạo source chứa phần tử `null`; so kết quả `Stream.toList`, `Collectors.toUnmodifiableList` và `List.copyOf`. Đề xuất data validation có reason code thay vì để NPE mơ hồ.
-8. Tạo `record` chứa `List<MutableItem>`; giải thích bất biến nông và đề xuất snapshot bất biến theo business contract.
-9. Tạo `Collections.unmodifiableList(backing)`, sau đó sửa backing; so với danh sách từ `backing.stream().toList()`.
-10. Tạo `List<Integer>` từ `IntStream.range(...).boxed().toList()`; giải thích vì sao primitive stream không tự trả cùng kiểu List.
-11. So ordered sequential và ordered parallel Stream; kiểm tra thứ tự `toList`/`collect(toList)`.
-12. Gọi `unordered().limit(10)` trên parallel stream rồi giải thích vì sao không nên dùng khi cần mười bản ghi đầu theo source position.
-13. Thiết kế API `getPublishedReport()` trả list read-only có immutable DTO và outputVersion; không dùng list object identity làm revision.
-14. Thiết kế boundary staging/validation/commit cho output list từ batch; nêu rõ khi nào có thể đặt `PUBLISHED`.
-15. Đặt lỗi giả lập sau `toList()` nhưng trước sink commit; giải thích tại sao nguồn không được ack sớm.
-16. Thiết kế idempotent sink theo logical contribution ID để retry cùng chunk sau crash không nhân doanh thu.
-17. Xử lý cùng event ID xuất hiện ở hai list worker khác nhau; chỉ ra vì sao một List unmodifiable không giải quyết global dedup.
-18. Thiết kế 5-minute event-time window với late correction và versioned upsert; không cộng hai snapshot.
-19. Viết thử nghiệm so `toList().size()` với `count()` khi chỉ cần đếm; phân tích chi phí materialize.
-20. Benchmark N nhỏ/lớn, filter selectivity cao/thấp, fan-out lớn, ordered/parallel và record size; đo heap/GC/latency trên cùng nội dung.
-21. Viết ít nhất mười hai test kiểm tra mutation contract, null, order, shallow state, serialization policy, source replay và checkpoint.
-22. Lập bảng `input→accepted/rejected/invalid/duplicate→published`, đối soát số đóng góp và amount **theo currency**.
-23. Viết một *decision record* cho việc nâng JDK và refactor `collect(toList())` thành `toList()`: những call site nào chuyển, những call site nào giữ, lý do và bài test bắt buộc.
-24. Chọn một đoạn code downstream thực sự yêu cầu mutable `List` và một đoạn chỉ cần đọc; viết lại cả hai với API thể hiện ý định rõ ràng, không dựa vào implementation.
+1. Build a contract comparison table for `Stream.toList`, `Collectors.toList`, `Collectors.toCollection(ArrayList::new)`, `Collectors.toUnmodifiableList`, `List.of`, and `List.copyOf`.
+2. Identify call sites performing `add`, `set`, `removeIf`, `sort`, or `Collections.shuffle` after materialization. Pick the proper API for each with justification.
+3. Write a Java 17 check proving `Stream.toList` throws `UnsupportedOperationException` on three different mutators.
+4. Write content equality tests comparing `Stream.toList` and `Collectors.toList` via `List.equals`, without checking concrete classes or identity.
+5. Explain why code must never assume `Collectors.toList` always returns `ArrayList`.
+6. Create a mutable working list via `toCollection(ArrayList::new)`, modify it, and verify a read-only snapshot from the same input stays untouched.
+7. Test a `null`-containing source across `Stream.toList`, `Collectors.toUnmodifiableList`, and `List.copyOf`. Design typed validation with reason codes instead of ambiguous NPEs.
+8. Create a `record` holding a `List<MutableItem>`; explain shallow immutability and propose a contractually immutable snapshot.
+9. Wrap a list with `Collections.unmodifiableList(backing)`, mutate `backing`, and contrast with `backing.stream().toList()`.
+10. Build `List<Integer>` via `IntStream.range(...).boxed().toList()`; explain why primitive streams lack a direct `toList()`.
+11. Compare ordered sequential and ordered parallel Streams; verify ordering of `toList`/`collect(toList)`.
+12. Call `unordered().limit(10)` on a parallel stream and explain why it must not be used when the first ten source-ordered records are needed.
+13. Design a `getPublishedReport()` API returning a read-only list of immutable DTOs with `outputVersion`, without using list object identity as a revision.
+14. Design staging/validation/commit boundaries for a batch output list, stating exactly when `PUBLISHED` may be set.
+15. Inject a failure after `toList()` yet before sink commit; explain why early source ACKs fail recovery.
+16. Design an idempotent sink keyed by logical contribution ID so chunk retries never double revenue.
+17. Handle an identical `eventId` appearing in two worker lists; show why unmodifiable lists do not solve global deduplication.
+18. Design a 5-minute event-time window with late corrections and versioned upserts without summing snapshots.
+19. Compare `toList().size()` against `count()` when only a count is needed; analyze materialization cost.
+20. Benchmark small/large N, high/low selectivity, high fan-out, ordered/parallel, and record sizes; track heap/GC/latency at identical output.
+21. Write at least twelve tests covering mutation contracts, nulls, order, shallow state, serialization policy, source replay, and checkpoints.
+22. Produce a reconciliation table `input -> accepted/rejected/invalid/duplicate -> published`, reconciling counts and amounts **per currency**.
+23. Draft an Architecture Decision Record for upgrading the JDK and migrating `collect(toList())` to `toList()`: which call sites migrate, which stay, rationale, and mandatory tests.
+24. Pick one downstream stage requiring a mutable `List` and one needing read-only access; rewrite both using intent-revealing APIs rather than implementation assumptions.
 
-**Tiêu chí hoàn thành:** reviewer có thể kiểm tra **hợp đồng unmodifiable/mutability, null, encounter order, snapshot và element immutability, generic target, ownership của danh sách, số phần tử/thời điểm materialize, cùng sự khác biệt giữa kết quả Java trong RAM với output nghiệp vụ đã commit**.
+**Completion criteria:** A reviewer can verify **unmodifiable/mutability contracts, nulls, encounter order, snapshot vs. element immutability, generic targets, list ownership, materialization cardinality/timing, and the boundary between in-RAM Java lists and committed business outputs**.
 
-## Ghi nhớ
+## Summary
 
-**`Stream.toList()` (Java 16+) trả một `List` unmodifiable**, bảo toàn encounter order khi stream có order; không bảo đảm class/serializability và kết quả có thể value-based. **`Collectors.toList()` (Java 8+) trả một `List` nhưng không cam kết mutability, concrete implementation, serializability hoặc thread-safety**. Vì vậy, hai cách có thể cho cùng nội dung nhưng **không được thay thế máy móc** nếu downstream cần sửa danh sách.
+**`Stream.toList()` (Java 16+) returns an unmodifiable `List`**, preserving encounter order when present, offering no class or serializability guarantees, and possibly returning value-based instances. **`Collectors.toList()` (Java 8+) returns a `List` without guaranteeing mutability, concrete implementation, serializability, or thread safety.** Consequently, they can produce equal elements yet **must not be swapped mechanically** if downstream mutates the list.
 
-Khi cần mutable `ArrayList`, dùng **`collect(Collectors.toCollection(ArrayList::new))`**. Khi cần unmodifiable list **và từ chối null**, cân nhắc `Collectors.toUnmodifiableList()` hoặc `List.copyOf(...)` theo nhu cầu; `Stream.toList()` trên Java 17 cho phép phần tử null. `Collections.unmodifiableList(backing)` là một view, không phải bản sao tách biệt. Mọi danh sách unmodifiable chỉ bất biến **về cấu trúc**: phần tử mutable vẫn có thể thay đổi.
+When a mutable `ArrayList` is needed, use **`collect(Collectors.toCollection(ArrayList::new))`**. When an unmodifiable list **rejecting nulls** is needed, choose `Collectors.toUnmodifiableList()` or `List.copyOf(...)` accordingly; `Stream.toList()` in Java 17 allows null elements. `Collections.unmodifiableList(backing)` is a live view rather than a detached copy. All unmodifiable lists enforce only **structural** immutability: mutable elements inside can still change.
 
-Trong DATA_PROCESSING, chọn đúng List contract giúp kiểm soát ownership giữa normalize, filter, join, group và publish, nhưng **không tự bảo đảm kết quả đã commit hoặc có thể replay**. Hãy giữ source identity, schema/rule version, checkpoint và sink idempotency; đối soát count/amount theo currency; tách bản kết quả read-only trong JVM khỏi business output đã staged, committed và published. **Đúng hợp đồng Java Collection là một nền móng của pipeline đáng tin, không phải là toàn bộ bảo đảm kết quả.**
-
+In `DATA_PROCESSING`, choosing the right `List` contract governs ownership across normalize, filter, join, group, and publish stages, yet **never guarantees committed or replay-safe results on its own**. Maintain source identity, schema/rule versions, checkpoints, and sink idempotency; reconcile counts and amounts per currency; and separate in-JVM read-only lists from staged, committed, and published business outputs. **Solid Java Collection contracts are a foundation of reliable pipelines, not the entirety of output guarantees.**

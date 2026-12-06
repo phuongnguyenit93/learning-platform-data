@@ -1,24 +1,24 @@
-# Xử lý TechDocs không build, không publish hoặc trả nội dung cũ
+# Handling TechDocs Failing to Build, Failing to Publish, or Serving Stale Content
 
-Trong module `DEVOPS_BACKSTAGE`, TechDocs biến tài liệu nằm cùng repository với mã nguồn thành trang tài liệu gắn với Software Catalog entity. Developer có thể mở runbook, kiến trúc, hướng dẫn vận hành và tài liệu onboarding ngay từ trang service. Luồng này có nhiều thành phần: Catalog xác định entity và nguồn tài liệu; MkDocs cùng `techdocs-core` tạo site; CI hoặc TechDocs backend thực hiện build; publisher lưu artifact; TechDocs backend phục vụ file; frontend hiển thị nội dung.
+In the `DEVOPS_BACKSTAGE` module, TechDocs turns documentation co-located with source code into documentation pages attached to Software Catalog entities. Developers can open runbooks, architecture docs, operational guides, and onboarding docs directly from a service page. This pipeline spans multiple components: Catalog identifies the entity and doc source; MkDocs with `techdocs-core` generates the site; CI or the TechDocs backend performs the build; the publisher stores artifacts; the TechDocs backend serves files; and the frontend renders the content.
 
-Khi trang TechDocs trống, build thất bại hoặc vẫn hiển thị nội dung cũ, cần xác định lỗi xuất hiện ở bước nào. Build thành công ở máy developer không chứng minh artifact đã được publish; upload thành công không chứng minh backend đang đọc đúng bucket/prefix; Catalog entity đúng không chứng minh `backstage.io/techdocs-ref` trỏ đến đúng thư mục. Bài này cung cấp quy trình chẩn đoán từ source đến browser, cách kiểm tra từng lớp và cách khôi phục an toàn mà không làm lộ credential.
+When a TechDocs page is blank, fails to build, or keeps displaying stale content, you must pinpoint which step broke. A local build succeeding on a developer's laptop does not prove artifacts were published; a successful upload does not prove the backend is reading from the right bucket/prefix; a valid Catalog entity does not prove `backstage.io/techdocs-ref` points to the right folder. This lesson provides an end-to-end diagnostic workflow from source to browser, explaining how to verify each layer and recover safely without leaking credentials.
 
-## 1. Mục tiêu chẩn đoán
+## 1. Diagnostic Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi source/catalog, MkDocs generation, publish, storage, backend serving và browser/cache.
-- Xác minh entity ref và `backstage.io/techdocs-ref` trỏ đúng tài liệu.
-- Build TechDocs cục bộ bằng cùng phiên bản dependency với CI.
-- Đọc log để tìm lỗi MkDocs, plugin, Python package, Docker hoặc thiếu file.
-- Kiểm tra publisher và quyền ghi/đọc object storage.
-- Xác minh artifact mới được publish đúng entity, branch và commit.
-- Điều tra trang hiển thị nội dung cũ, asset 404 hoặc navigation sai.
-- Thiết kế CI publish có provenance, thứ tự chạy và quyền tối thiểu.
-- Phục hồi theo từng lớp và xác nhận người dùng thực sự thấy phiên bản mới.
+- Distinguish source/catalog, MkDocs generation, publish, storage, backend serving, and browser/cache errors.
+- Verify that entity refs and `backstage.io/techdocs-ref` point to the right documentation.
+- Build TechDocs locally using the exact same dependency versions as CI.
+- Read logs to pinpoint MkDocs, plugin, Python package, Docker, or missing-file errors.
+- Inspect publishers and object storage read/write permissions.
+- Confirm new artifacts are published for the right entity, branch, and commit.
+- Investigate pages returning stale content, 404 assets, or broken navigation.
+- Design CI publishing with provenance, execution ordering, and least privilege.
+- Recover layer by layer and verify users actually receive the updated version.
 
-## 2. Hiểu luồng TechDocs trước khi điều tra
+## 2. Understanding the TechDocs Flow Before Investigating
 
 ```mermaid
 flowchart TD
@@ -33,67 +33,67 @@ flowchart TD
     H --> I[Browser / CDN cache]
 ```
 
-Các bước chính:
+Key stages:
 
-1. Repository chứa Markdown, ảnh, `mkdocs.yml` và dependency của TechDocs.
-2. Software Catalog tạo entity, ví dụ `default/component/payments-api`.
-3. Annotation `backstage.io/techdocs-ref` chỉ vị trí source docs của entity.
-4. MkDocs đọc source và plugin `techdocs-core` để tạo static site.
-5. Publisher lưu site theo entity identity vào nơi lưu trữ được cấu hình.
-6. TechDocs backend đọc artifact và cung cấp nội dung cho frontend.
-7. Browser hoặc CDN có thể cache một số response/static asset.
+1. The repository contains Markdown files, images, `mkdocs.yml`, and TechDocs dependencies.
+2. Software Catalog creates an entity, e.g., `default/component/payments-api`.
+3. The `backstage.io/techdocs-ref` annotation specifies where the entity's doc source lives.
+4. MkDocs reads the source with `techdocs-core` to generate a static site.
+5. The publisher stores the site keyed by entity identity into configured storage.
+6. TechDocs backend reads the artifact and serves content to the frontend.
+7. Browsers or CDNs may cache certain responses/static assets.
 
-Lỗi ở một bước không nhất thiết làm các bước khác thất bại. Vì vậy, hãy kiểm tra theo thứ tự source → entity → build → publish → storage → backend → browser.
+A failure in one step does not necessarily break earlier or later steps. Check in order: source -> entity -> build -> publish -> storage -> backend -> browser.
 
-### 2.1. Phân biệt local builder và external builder
+### 2.1. Distinguishing Local Builder from External Builder
 
-TechDocs thường có hai cách tổ chức build:
+TechDocs typically supports two build architectures:
 
-| Cách | Nơi build | Khi phù hợp | Rủi ro cần kiểm tra |
+| Mode | Where Builds Run | Best Fit | Risks to Check |
 |---|---|---|---|
-| Local builder | TechDocs backend tạo tài liệu theo yêu cầu hoặc theo cơ chế backend của phiên bản đang dùng | Development, thử nghiệm hoặc portal nhỏ | Backend cần runtime/build dependency; nhiều replica cần storage/cache dùng chung và capacity phù hợp |
-| External builder | CI/CD tạo site rồi publish vào storage; backend chủ yếu phục vụ artifact | Production, build có kiểm soát và có provenance | Pipeline phải publish đúng entity/commit; backend và CI phải dùng cùng publisher/storage contract |
+| Local builder | TechDocs backend builds docs on demand or per the active version's backend mechanism | Development, testing, or small portals | Backend needs runtime/build dependencies; multiple replicas need shared storage/cache and adequate capacity |
+| External builder | CI/CD builds the site and publishes to storage; backend mainly serves artifacts | Production, controlled builds with provenance | Pipeline must publish for the right entity/commit; backend and CI must share the exact publisher/storage contract |
 
-Không nhầm `techdocs.builder` với `techdocs.generator.runIn`. `builder` chọn cách TechDocs tổ chức việc build (local hay external); `generator.runIn` điều khiển nơi chạy MkDocs generator trong cấu hình có generator tương ứng (ví dụ Docker hoặc local). Tên trường và hỗ trợ cụ thể phụ thuộc phiên bản Backstage/TechDocs đang cài.
+Do not confuse `techdocs.builder` with `techdocs.generator.runIn`. `builder` selects the overall build orchestration (local vs. external); `generator.runIn` controls where the MkDocs generator runs when generator config applies (such as Docker vs. local). Exact field names and support depend on your installed Backstage/TechDocs version.
 
-## 3. Phân loại triệu chứng ban đầu
+## 3. Initial Symptom Classification
 
-| Triệu chứng | Lớp cần kiểm tra đầu tiên | Bằng chứng cần lấy |
+| Symptom | First Layer to Check | Evidence to Gather |
 |---|---|---|
-| Entity không có tab/đường dẫn TechDocs | Catalog entity và frontend route | Entity kind/namespace/name, annotation, plugin route |
-| Trang báo không tìm thấy tài liệu | `techdocs-ref`, build artifact và publisher | EntityRef, source path, storage lookup, backend response |
-| Build thất bại | MkDocs/Python/plugin/source | Exit code, stack trace, dependency versions, missing files |
-| Build thành công nhưng không có trang mới | Publish/CI artifact | Commit được build, entity được publish, upload result |
-| Publish lỗi AccessDenied/403 | Publisher identity/IAM | Principal, bucket/container, object prefix, KMS permission |
-| Publish thành công nhưng portal vẫn 404 | Backend storage config/identity | Backend đọc đúng bucket/prefix/region và entityRef chưa |
-| Portal vẫn hiển thị nội dung cũ | CI ordering, entityRef, cache/CDN | Commit marker, artifact timestamp, response headers, publish order |
-| Trang chính có nhưng ảnh/CSS lỗi | Relative links/base path/static assets | Browser network requests, generated site paths |
-| Navigation/sidebar sai | `mkdocs.yml`, nav và source tree | MkDocs build output, nav entries, case-sensitive paths |
+| Entity has no TechDocs tab/route | Catalog entity and frontend route | Entity kind/namespace/name, annotation, plugin route |
+| Page reports documentation not found | `techdocs-ref`, build artifacts, and publisher | EntityRef, source path, storage lookup, backend response |
+| Build fails | MkDocs/Python/plugins/source | Exit code, stack trace, dependency versions, missing files |
+| Build succeeds, no new page appears | Publish/CI artifact | Built commit, published entity, upload outcome |
+| Publish fails with AccessDenied/403 | Publisher identity/IAM | Principal, bucket/container, object prefix, KMS permissions |
+| Publish succeeds, portal still 404 | Backend storage config/identity | Whether backend reads the right bucket/prefix/region and entityRef |
+| Portal still serves stale content | CI ordering, entityRef, cache/CDN | Commit marker, artifact timestamp, response headers, publish order |
+| Main page loads, images/CSS fail | Relative links/base path/static assets | Browser network requests, generated site paths |
+| Navigation/sidebar wrong | `mkdocs.yml`, nav, and source tree | MkDocs build output, nav entries, case-sensitive paths |
 
-Ghi nhận thời điểm, entityRef, repository, branch, commit SHA, build ID, publisher type, storage location và URL trang lỗi trước khi thay đổi cấu hình.
+Record timestamp, entityRef, repository, branch, commit SHA, build ID, publisher type, storage location, and failing URL before changing configuration.
 
-## 4. Kiểm tra Catalog entity và nguồn tài liệu
+## 4. Checking the Catalog Entity and Documentation Source
 
-### 4.1. Xác minh entity identity
+### 4.1. Verify Entity Identity
 
-Entity TechDocs được xác định bằng entity reference gồm namespace, kind và name. Ví dụ:
+A TechDocs entity is keyed by its entity reference consisting of namespace, kind, and name. For example:
 
 ```text
 default/component/payments-api
 ```
 
-Tên repository hoặc tên Deployment không tự động quyết định entityRef. Kiểm tra entity đang được Catalog ingest có đúng `kind`, `metadata.namespace` và `metadata.name` không. Nếu entity thực tế là `payments-api-prod` nhưng pipeline publish dưới `payments-api`, artifact có thể được lưu ở một identity khác và trang entity sẽ không tìm thấy.
+Repository names or Deployment names do not automatically determine the `entityRef`. Verify the entity ingested by the Catalog has the exact `kind`, `metadata.namespace`, and `metadata.name`. If the actual entity is `payments-api-prod` while the pipeline publishes under `payments-api`, artifacts are stored under a different identity and the entity page will not find them.
 
-### 4.2. Kiểm tra `catalog-info.yaml`
+### 4.2. Inspect `catalog-info.yaml`
 
-Ví dụ entity Component có tài liệu nằm trong root repository:
+Example Component entity with docs in the repository root:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payments processing API
   annotations:
     backstage.io/techdocs-ref: dir: .
     github.com/project-slug: acme/payments-api
@@ -103,23 +103,23 @@ spec:
   owner: group:default/payments
 ```
 
-`dir: .` có nghĩa source directory được chỉ định tương đối với location/repository được Catalog xử lý theo cấu hình của Backstage. Nếu `mkdocs.yml` và tài liệu nằm trong thư mục con, hãy trỏ annotation tới đúng thư mục chứa cấu hình/source TechDocs theo layout repository. Không tự đổi annotation sang URL khác trước khi xác minh Catalog location.
+`dir: .` specifies the source directory relative to the location/repository processed by the Catalog per Backstage config. If `mkdocs.yml` and docs sit in a subdirectory, point the annotation to the exact folder containing the TechDocs config/source per repository layout. Do not switch the annotation to another URL before verifying the Catalog location.
 
-Kiểm tra:
+Check:
 
-- Catalog entity đang dùng đúng repository và branch/location.
-- Annotation `backstage.io/techdocs-ref` có mặt và đúng đường dẫn.
-- `mkdocs.yml` nằm tại nơi TechDocs generator mong đợi.
-- CI publish dùng đúng entityRef tương ứng với Catalog.
-- Không có hai entity trùng identity nhưng dùng nguồn docs khác nhau.
+- Catalog entity uses the right repository and branch/location.
+- `backstage.io/techdocs-ref` annotation exists and points to the right path.
+- `mkdocs.yml` sits where the TechDocs generator expects it.
+- CI publish uses the exact `entityRef` matching the Catalog.
+- No duplicate entities share the identity while pointing to different doc sources.
 
-### 4.3. Entity refresh không phải là build
+### 4.3. Entity Refresh Is Not a Build
 
-Refresh Catalog có thể cập nhật metadata/annotation từ source location. Nó không nhất thiết chạy lại MkDocs hoặc publish artifact. Nếu annotation vừa thay đổi, hãy xác nhận entity đã ingest giá trị mới, sau đó kích hoạt build/publish theo pipeline. Đừng lặp refresh nhiều lần để xử lý lỗi do CI chưa publish.
+Refreshing the Catalog updates metadata/annotations from the source location. It does not necessarily rerun MkDocs or publish artifacts. If an annotation changed recently, verify the entity ingested the new value, then trigger the build/publish pipeline. Do not hit Refresh repeatedly expecting it to fix an un-published CI job.
 
-## 5. Kiểm tra cấu trúc tài liệu và MkDocs
+## 5. Checking Documentation Structure and MkDocs
 
-Một repository đơn giản có thể có cấu trúc:
+A simple repository layout may look like:
 
 ```text
 payments-api/
@@ -135,42 +135,42 @@ payments-api/
         └── architecture.png
 ```
 
-Ví dụ `mkdocs.yml`:
+Example `mkdocs.yml`:
 
 ```yaml
 site_name: Payments API
-site_description: Kiến trúc và vận hành Payments API
+site_description: Architecture and operations for Payments API
 docs_dir: docs
 nav:
-  - Tổng quan: index.md
-  - Kiến trúc: architecture.md
-  - Vận hành:
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Operations:
       - Runbook: operations/runbook.md
 plugins:
   - techdocs-core
 ```
 
-File `requirements.txt` cần khai báo `mkdocs-techdocs-core` và các plugin/theme mà tài liệu thực sự sử dụng. Hãy pin version đã kiểm thử trong repository thay vì để môi trường local và CI tự cài các version mới nhất khác nhau.
+`requirements.txt` should declare `mkdocs-techdocs-core` and any plugins/themes actually used by the docs. Pin tested versions in the repository rather than letting local machines and CI resolve differing latest versions.
 
-### 5.1. Lỗi cấu trúc thường gặp
+### 5.1. Common Structural Errors
 
-- Thiếu `mkdocs.yml` hoặc file đặt sai thư mục.
-- `docs_dir` trỏ tới thư mục không tồn tại.
-- `nav` trỏ tới file bị đổi tên hoặc sai chữ hoa/thường.
-- Markdown include/import trỏ tới file ngoài build context.
-- Ảnh hoặc file download dùng đường dẫn tuyệt đối không phù hợp site base path.
-- Plugin được khai báo trong `mkdocs.yml` nhưng chưa cài trong `requirements.txt`.
-- Phiên bản MkDocs/Python/plugin không tương thích.
-- `techdocs-core` bị thiếu khỏi danh sách plugin.
-- Tài liệu có cú pháp YAML/Markdown lỗi hoặc cấu hình plugin sai.
+- Missing `mkdocs.yml` or placed in the wrong folder.
+- `docs_dir` pointing to a non-existent folder.
+- `nav` pointing to renamed files or mismatched casing.
+- Markdown includes/imports referencing files outside the build context.
+- Images or downloadable files using absolute paths incompatible with the site base path.
+- Plugins declared in `mkdocs.yml` missing from `requirements.txt`.
+- Incompatible MkDocs/Python/plugin versions.
+- `techdocs-core` missing from the plugins list.
+- Broken YAML/Markdown syntax or invalid plugin configuration.
 
-Trên Linux container, tên file phân biệt chữ hoa/thường. `Runbook.md` và `runbook.md` có thể hoạt động trên máy developer Windows nhưng fail trong CI Linux.
+On Linux containers, filenames are case-sensitive. `Runbook.md` vs. `runbook.md` may work on a developer's Windows machine yet fail in Linux CI.
 
-## 6. Reproduce lỗi build tại local hoặc CI runner
+## 6. Reproducing Build Failures Locally or on CI Runners
 
-### 6.1. Kiểm tra công cụ và dependency
+### 6.1. Check Tools and Dependencies
 
-Trong repository docs, ghi lại version:
+In the docs repository, record versions:
 
 ```bash
 python --version
@@ -179,7 +179,7 @@ node --version
 npx @techdocs/cli --version
 ```
 
-Nếu dự án dùng Python virtual environment:
+If using a Python virtual environment:
 
 ```bash
 python -m venv .venv
@@ -190,19 +190,19 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Không cài package vào Python global trên runner dùng chung nếu pipeline có thể cô lập dependency. So sánh version Python, MkDocs, `mkdocs-techdocs-core`, theme và plugin giữa local với CI.
+Do not install packages into global Python on shared runners if the pipeline can isolate dependencies. Compare Python, MkDocs, `mkdocs-techdocs-core`, theme, and plugin versions between local and CI.
 
-### 6.2. Chạy MkDocs strict để lộ warning
+### 6.2. Run MkDocs Strict Mode to Surface Warnings
 
 ```bash
 mkdocs build --strict --clean
 ```
 
-`--strict` biến warning thành lỗi để phát hiện link/nav/plugin issue sớm; `--clean` xóa output cũ trước khi build. Nếu strict build fail, đọc warning đầu tiên và sửa source/config. Không tắt strict chỉ để pipeline xanh nếu warning phản ánh link hỏng hoặc tài liệu bị bỏ qua.
+`--strict` treats warnings as errors to catch broken links/nav/plugin issues early; `--clean` wipes stale output prior to building. If strict build fails, read the first warning and fix source/config. Do not turn off strict mode merely to make the pipeline green if warnings reflect broken links or skipped docs.
 
-### 6.3. Dùng TechDocs CLI để mô phỏng generator
+### 6.3. Use TechDocs CLI to Simulate the Generator
 
-TechDocs CLI có thể tạo site bằng môi trường gần với TechDocs workflow. Ví dụ với CLI đã được pin trong dự án:
+The TechDocs CLI can generate the site in an environment close to the TechDocs workflow. Example with a project-pinned CLI:
 
 ```bash
 npx @techdocs/cli generate \
@@ -211,29 +211,29 @@ npx @techdocs/cli generate \
   --output-dir ./site
 ```
 
-Tùy version, CLI có thể hỗ trợ hoặc yêu cầu Docker; xem `npx @techdocs/cli generate --help` và dùng đúng chế độ mà CI đang chạy. Nếu production build bằng Docker, kiểm tra Docker daemon, image pull, filesystem mount và quyền truy cập source directory. Nếu CI build local Python, đảm bảo dependency được cài giống môi trường production pipeline.
+Depending on version, the CLI may support or require Docker; check `npx @techdocs/cli generate --help` and run the exact mode CI uses. If production builds via Docker, check Docker daemon, image pulls, filesystem mounts, and source directory permissions. If CI builds via local Python, ensure installed dependencies match the production pipeline.
 
-Sau build, xác minh output có `index.html`, các trang được khai báo trong nav, asset và metadata do TechDocs generator tạo. Một thư mục `site/` cũ còn sót lại không chứng minh lần build mới thành công; dùng clean workspace hoặc xóa output trước khi chạy.
+After building, verify the output includes `index.html`, pages declared in `nav`, assets, and metadata generated by TechDocs. A leftover `site/` directory from an earlier run does not prove the new build succeeded; use a clean workspace or delete output beforehand.
 
-### 6.4. Phân tích log build
+### 6.4. Analyze Build Logs
 
-Đọc từ lỗi đầu tiên theo thứ tự:
+Read from the first error in sequence:
 
-1. Checkout/source path: đúng commit, đúng subdirectory và có đủ file chưa?
-2. Python/MkDocs bootstrap: cài dependency thành công không?
-3. Plugin loading: có import error hoặc version conflict không?
-4. Config parsing: `mkdocs.yml` hợp lệ và key/plugin đúng không?
-5. Nav/link resolution: file có tồn tại với đúng case không?
-6. Page generation: macro/include/plugin có lỗi runtime không?
-7. Output: site có được tạo mới và chứa trang mong đợi không?
+1. Checkout/source path: right commit, right subdirectory, and all files present?
+2. Python/MkDocs bootstrap: did dependency installation succeed?
+3. Plugin loading: any import errors or version conflicts?
+4. Config parsing: is `mkdocs.yml` valid with right keys/plugins?
+5. Nav/link resolution: do files exist with exact casing?
+6. Page generation: any macro/include/plugin runtime errors?
+7. Output: was the site freshly generated with expected pages?
 
-Lưu exit code, log và commit SHA. Không chỉ lưu đoạn log cuối cùng vì traceback thường nêu nguyên nhân ở phía trên.
+Preserve exit code, logs, and commit SHA. Do not save only the tail of the log, because tracebacks usually explain the cause higher up.
 
-## 7. Kiểm tra cấu hình TechDocs backend
+## 7. Checking TechDocs Backend Configuration
 
-### 7.1. Ví dụ cấu hình external builder với object storage
+### 7.1. Example External Builder with Object Storage
 
-Trong production, một mô hình phổ biến là CI build và publish; backend đọc artifact từ object storage. Ví dụ cấu hình khái niệm với S3:
+In production, a common pattern is CI building and publishing while the backend serves artifacts from object storage. Conceptual S3 example:
 
 ```yaml
 techdocs:
@@ -245,92 +245,92 @@ techdocs:
       region: ${AWS_REGION}
 ```
 
-Đây là phần cấu hình rút gọn; cấu trúc đầy đủ phụ thuộc phiên bản Backstage và publisher package. Dùng workload identity/role của backend để đọc object và identity riêng của CI để publish. Không commit access key vào `app-config.yaml`.
+This is a condensed configuration snippet; the full structure depends on Backstage version and publisher package. Use a workload identity/role for backend reads and a separate CI identity for publishing. Never commit access keys into `app-config.yaml`.
 
-Với development local, có thể dùng publisher `local` theo cấu hình và đường dẫn hỗ trợ bởi phiên bản đang cài. Local publisher phù hợp thử nghiệm; nếu backend chạy nhiều replica hoặc nhiều node, filesystem local của từng instance có thể không được chia sẻ và gây tình trạng instance A có docs nhưng instance B trả 404.
+For local development, you may use the `local` publisher per supported config and paths of your installed version. The local publisher is suited for testing; if the backend runs multiple replicas or nodes, instance-local filesystems may not be shared, causing Instance A to serve docs while Instance B returns 404.
 
-### 7.2. Đối chiếu builder với pipeline
+### 7.2. Cross-Check Builder Against Pipeline
 
-| Cấu hình backend | Pipeline cần làm gì? | Dấu hiệu cấu hình lệch |
+| Backend Config | Required Pipeline Action | Drift Indicator |
 |---|---|---|
-| `builder: local` | Backend có môi trường generator và quyền đọc source/build | CI publish không được dùng hoặc artifact external không nằm nơi backend mong đợi |
-| `builder: external` | CI build và publish artifact trước khi người dùng truy cập | Trang 404 nếu pipeline chỉ build nhưng chưa publish |
+| `builder: local` | Backend has generator runtime and read/build access to sources | CI publish goes unused or external artifacts land elsewhere |
+| `builder: external` | CI builds and publishes artifacts before users access them | Pages return 404 if pipeline builds without publishing |
 
-Nếu chuyển từ local sang external builder, cần triển khai pipeline publish và cấu hình publisher trước khi đổi backend. Nếu chỉ thay `builder` mà chưa có external artifact, TechDocs không tự tạo tài liệu.
+When switching from local to external builder, deploy the publish pipeline and configure the publisher before switching the backend. Changing `builder` alone without published external artifacts prevents TechDocs from generating pages.
 
-### 7.3. Kiểm tra backend runtime
+### 7.3. Inspect Backend Runtime
 
-Kiểm tra log của TechDocs backend khi mở entity docs:
+Check TechDocs backend logs when opening entity docs:
 
-- Backend đang dùng publisher type nào?
-- Bucket/container, region/endpoint và prefix có đúng môi trường không?
-- EntityRef backend nhận được có đúng `default/component/payments-api` không?
-- Backend có thể đọc object và metadata cần thiết không?
-- Credential/role có hết hạn hoặc bị policy deny không?
-- Có lỗi TLS, DNS, timeout, proxy hoặc network egress không?
-- Các replica backend có cùng cấu hình và cùng quyền truy cập không?
+- Which publisher type is the backend using?
+- Do bucket/container, region/endpoint, and prefix match the environment?
+- Does the `entityRef` received by the backend match `default/component/payments-api`?
+- Can the backend read the objects and required metadata?
+- Are credentials/roles expired or policy-denied?
+- Are there TLS, DNS, timeout, proxy, or network egress errors?
+- Do all backend replicas share identical config and access rights?
 
-Không gửi token, secret hoặc signed URL vào ticket/log công khai. Khi chia sẻ log, che thông tin xác thực và dữ liệu nhạy cảm.
+Never paste tokens, secrets, or signed URLs into public tickets/logs. Mask credentials and sensitive data when sharing logs.
 
-## 8. Build thành công nhưng publish thất bại
+## 8. Build Succeeds, Yet Publish Fails
 
-Build và publish là hai kết quả độc lập. CI cần ghi nhận riêng:
+Build and publish are independent outcomes. CI should track both separately:
 
-| Stage | Bằng chứng thành công |
+| Stage | Evidence of Success |
 |---|---|
-| Checkout | Commit SHA và source path đúng |
-| Generate | MkDocs/TechDocs CLI exit code 0; site artifact mới được tạo |
-| Validate | `index.html`, nav pages, assets và metadata tồn tại |
-| Publish | Publisher trả thành công; object storage nhận artifact đúng entity |
-| Verify | Backend đọc được artifact mới và portal hiển thị đúng commit |
+| Checkout | Right commit SHA and source path |
+| Generate | MkDocs/TechDocs CLI exit code 0; fresh site artifact created |
+| Validate | `index.html`, nav pages, assets, and metadata exist |
+| Publish | Publisher returns success; object storage receives artifact for exact entity |
+| Verify | Backend reads updated artifact and portal renders right commit |
 
-### 8.1. Các lỗi publish phổ biến
+### 8.1. Common Publish Failures
 
-- CI identity thiếu quyền `PutObject`/upload hoặc quyền tương đương.
-- Bucket/container hoặc region sai.
-- Endpoint S3-compatible yêu cầu path-style hoặc cấu hình TLS riêng.
-- KMS encryption yêu cầu quyền encrypt/data key mà CI chưa có.
-- Network egress/firewall chặn runner đến storage.
-- Publisher type trong CLI khác backend publisher.
-- `entity`/namespace/kind/name trong lệnh publish không khớp Catalog.
-- Artifact directory trỏ nhầm hoặc rỗng.
-- Publish bị race: job cũ hoàn tất sau job mới và ghi đè artifact mới.
+- CI identity lacks `PutObject`/upload or equivalent permissions.
+- Wrong bucket/container or region.
+- S3-compatible endpoint requires path-style addressing or custom TLS config.
+- KMS encryption requires encrypt/data-key permissions missing on CI role.
+- Network egress/firewall blocks runner access to storage.
+- Publisher type in CLI differs from backend publisher.
+- `entity`/namespace/kind/name in publish command mismatches Catalog.
+- Artifact directory points to the wrong path or is empty.
+- Publish race: an older job finishes after a newer job and overwrites new artifacts.
 
-### 8.2. Quyền tối thiểu cho publisher và backend
+### 8.2. Least-Privilege Permissions for Publisher and Backend
 
-Tách hai danh tính:
+Separate the two identities:
 
-| Identity | Quyền cần thiết |
+| Identity | Required Permissions |
 |---|---|
-| CI publisher | Ghi/replace object trong prefix TechDocs được phép; đọc metadata cần thiết nếu publisher yêu cầu |
-| TechDocs backend | Đọc/list object trong phạm vi docs được phục vụ |
-| Cleanup job (nếu có) | Xóa object cũ trong prefix được phê duyệt; tách khỏi quyền publish thông thường nếu có thể |
+| CI publisher | Write/replace objects within permitted TechDocs prefixes; read metadata if publisher requires |
+| TechDocs backend | Read/list objects within served docs scope |
+| Cleanup job (if any) | Delete stale objects within approved prefixes; isolate from regular publish if possible |
 
-Với S3, policy thường cần quyền ghi object cho CI và quyền đọc object cho backend; `ListBucket`, multipart upload hoặc KMS permissions tùy publisher implementation. Giới hạn resource/prefix cụ thể. Không cấp `s3:*` trên toàn bucket/account để xử lý một lỗi AccessDenied.
+For S3, policies typically grant object write to CI and object read to the backend; `ListBucket`, multipart upload, or KMS permissions depend on the publisher implementation. Scope resources/prefixes narrowly. Never grant `s3:*` across an entire bucket/account to bypass an `AccessDenied` error.
 
-Kiểm tra identity thật của process CI/backend, không chỉ identity của developer chạy lệnh local. Với Kubernetes workload, ưu tiên IAM Roles for Service Accounts/workload identity hoặc cơ chế tương đương thay vì access key tĩnh.
+Check the actual identity of the CI/backend process—not just a developer's local identity. For Kubernetes workloads, prefer IAM Roles for Service Accounts / workload identity or equivalent over static access keys.
 
-### 8.3. Kiểm tra lệnh publish theo đúng CLI version
+### 8.3. Verify Publish Command Against Exact CLI Version
 
-TechDocs CLI có lệnh publish với các tham số publisher, storage và entity; tên/thứ tự tham số có thể khác theo phiên bản. Trước khi sửa pipeline, kiểm tra:
+The TechDocs CLI exposes a `publish` command with flags for publisher, storage, and entity; flag names/order vary by version. Before editing pipelines, check:
 
 ```bash
 npx @techdocs/cli publish --help
 ```
 
-Đảm bảo lệnh publish sử dụng:
+Ensure the publish command uses:
 
-- Publisher type giống backend (`awsS3`, `googleGcs`, `azureBlobStorage` hoặc loại đang cấu hình).
-- Storage/bucket/container đúng môi trường.
-- EntityRef chính xác, ví dụ `default/component/payments-api`.
-- Thư mục output của chính lần build vừa chạy.
-- Credential được inject an toàn trong job.
+- The exact same publisher type as the backend (`awsS3`, `googleGcs`, `azureBlobStorage`, or configured type).
+- Environment-matching storage/bucket/container.
+- Exact `entityRef`, e.g., `default/component/payments-api`.
+- The output directory from the current build run.
+- Credentials injected securely into the job.
 
-Không copy một lệnh publish từ dự án khác mà chưa kiểm tra CLI version và publisher config tại repository hiện tại.
+Do not copy a publish command from another project without verifying the CLI version and publisher config of the active repository.
 
-## 9. Ví dụ pipeline CI cho TechDocs
+## 9. Sample CI Pipeline for TechDocs
 
-Ví dụ GitHub Actions dưới đây minh họa các gate generate/validate và gọi script publish đã được repository chuẩn hóa. Script publish cần gọi TechDocs CLI version đã pin với đúng publisher/entity arguments; phần credential lấy từ OIDC/workload role hoặc secret store, không hardcode trong workflow.
+The GitHub Actions example below illustrates generate/validate gates and invokes standardized repository publish scripts. The publish script should invoke the pinned TechDocs CLI version with the right publisher/entity arguments; credentials come from OIDC/workload roles or secret stores rather than hardcoding in the workflow.
 
 ```yaml
 name: Publish TechDocs
@@ -394,250 +394,250 @@ jobs:
         run: ./scripts/publish-techdocs.sh
 ```
 
-Đây là mẫu pipeline, không phải file có thể áp dụng nguyên trạng: `configure-techdocs-publisher-identity.sh` và `publish-techdocs.sh` phải được tạo theo cloud/provider và TechDocs CLI version của tổ chức. Nếu dùng `mkdocs build` để tạo `site/`, script publish phải publish đúng thư mục `site/`; nếu dùng TechDocs CLI generate, thống nhất output directory giữa các bước. Pin action theo commit SHA theo policy supply-chain của tổ chức thay vì chỉ dựa vào major tag.
+This is a template workflow, not a drop-in file: `configure-techdocs-publisher-identity.sh` and `publish-techdocs.sh` must be implemented to match your cloud/provider and TechDocs CLI version. If using `mkdocs build` to generate `site/`, the publish script must publish `site/`; if using TechDocs CLI `generate`, standardize the output directory across steps. Pin actions by commit SHA per your organization's supply-chain policy rather than relying solely on major tags.
 
-### 9.1. Ngăn publish artifact cũ ghi đè artifact mới
+### 9.1. Preventing Stale Artifacts from Overwriting Newer Artifacts
 
-Một race có thể xảy ra khi hai job chạy gần nhau:
+A race condition can occur when two jobs run closely together:
 
-1. Job A build commit cũ và chạy lâu.
-2. Job B build commit mới, publish trước.
-3. Job A kết thúc muộn và ghi đè docs mới bằng artifact cũ.
+1. Job A builds an older commit and runs slowly.
+2. Job B builds a newer commit and publishes first.
+3. Job A finishes late and overwrites the newer docs with the older artifact.
 
-Giảm rủi ro bằng cách:
+Mitigate this risk by:
 
-- Chỉ publish từ branch/release được chỉ định.
-- Serialize publish theo entity bằng concurrency group hoặc lock.
-- Trước khi publish, kiểm tra commit đang chạy còn là revision được phép phát hành.
-- Ghi commit SHA, build ID và timestamp vào release artifact/metadata.
-- Không cho job chạy lại từ commit cũ tự động ghi đè docs mới nếu đã có revision mới hơn.
-- Giữ log/audit của từng publish để xác định artifact nào đã được upload.
+- Publishing only from designated branches/releases.
+- Serializing publishes per entity using concurrency groups or locks.
+- Checking before upload that the current commit is still an authorized release revision.
+- Writing commit SHA, build ID, and timestamp into release artifact/metadata.
+- Preventing reruns of older commits from overwriting docs when a newer revision exists.
+- Keeping publish audit logs to trace which artifact was uploaded.
 
-`cancel-in-progress: false` trong ví dụ giữ job đang chạy không bị hủy giữa lúc publish; concurrency behavior của CI provider vẫn cần được hiểu rõ để biết pending job nào được giữ. Với hệ thống có nhiều branch, thiết kế khóa/queue và policy promotion theo branch cụ thể.
+`cancel-in-progress: false` in the example prevents cancelling an active publish mid-upload; still verify your CI provider's concurrency semantics to understand how pending jobs queue. For multi-branch setups, design explicit branch locks/queues and promotion policies.
 
-## 10. Trang TechDocs trả nội dung cũ
+## 10. TechDocs Page Serves Stale Content
 
-Khi trang vẫn hiển thị nội dung cũ, đừng bắt đầu bằng cách xóa toàn bộ bucket hoặc restart tất cả backend. Xác định artifact mới đã tới storage chưa và backend có đọc đúng entity/prefix không.
+When the page continues showing old content, do not start by wiping the entire bucket or restarting all backends. Verify whether the updated artifact reached storage and whether the backend reads the right entity/prefix.
 
-### 10.1. Kiểm tra commit thực sự được build
+### 10.1. Verify Which Commit Was Actually Built
 
-Đối chiếu:
+Cross-check:
 
-- Commit SHA trong CI checkout.
-- Commit SHA/branch trong build log.
-- File Markdown có thay đổi trong commit đó không.
-- `mkdocs.yml` và docs source có nằm trong build context không.
-- EntityRef được publish.
-- Timestamp/build ID của publish thành công gần nhất.
+- Commit SHA in CI checkout.
+- Commit SHA/branch in build logs.
+- Whether Markdown files actually changed in that commit.
+- Whether `mkdocs.yml` and docs source are inside the build context.
+- Published `entityRef`.
+- Timestamp/build ID of the latest successful publish.
 
-Nếu pipeline build từ `main` nhưng thay đổi nằm ở nhánh feature chưa merge, nội dung cũ là kết quả đúng. Nếu pipeline checkout đúng commit nhưng source directory sai, MkDocs có thể build một thư mục khác mà vẫn exit 0.
+If the pipeline builds from `main` while changes sit on an unmerged feature branch, stale content is expected. If the pipeline checks out the right commit yet targets the wrong source directory, MkDocs may build a different folder and still exit 0.
 
-### 10.2. Kiểm tra đúng entity và storage
+### 10.2. Verify Exact Entity and Storage
 
-Một số lỗi mapping thường gặp:
+Common mapping mistakes:
 
-- Entity Catalog `default/component/payments-api`, nhưng pipeline publish `default/component/payment-api`.
-- CI publish namespace `production` trong khi entity ở namespace `default`.
-- Frontend mở entity mới nhưng publisher vẫn ghi artifact cho entity đã đổi tên.
-- Backend đọc bucket dev trong khi CI publish vào bucket prod (hoặc ngược lại).
-- Nhiều Backstage environment dùng chung bucket/prefix và ghi đè lẫn nhau.
+- Catalog entity is `default/component/payments-api`, while pipeline publishes `default/component/payment-api`.
+- CI publishes under namespace `production`, while entity lives in `default`.
+- Frontend opens a renamed entity while publisher still writes artifacts under the old name.
+- Backend reads the dev bucket while CI publishes to the prod bucket (or vice versa).
+- Multiple Backstage environments share one bucket/prefix and overwrite each other.
 
-Đối chiếu entityRef từ Catalog, tham số publish, publisher config CI và publisher config backend. Không giả định bucket giống nhau chỉ vì hai môi trường có cùng tên plugin.
+Compare `entityRef` from Catalog, publish arguments, CI publisher config, and backend publisher config. Never assume bucket names match merely because two environments share the same plugin name.
 
-### 10.3. Phân biệt stale ở storage với cache
+### 10.3. Distinguish Storage Staleness from Caching
 
-| Bằng chứng | Khả năng cao | Bước tiếp theo |
+| Evidence | Likely Cause | Next Step |
 |---|---|---|
-| Object storage vẫn có timestamp/ETag cũ | Publish chưa chạy, upload sai prefix hoặc upload thất bại | Kiểm tra publish log và identity |
-| Storage có artifact mới nhưng backend trả nội dung cũ | Backend đọc sai prefix/region, cache backend hoặc nhiều replica cấu hình lệch | Kiểm tra backend config/log và cache behavior |
-| Backend response mới nhưng browser hiển thị cũ | Browser/CDN/service worker cache hoặc URL asset cũ | Kiểm tra response headers, hard reload và CDN cache policy |
-| Trang chính mới nhưng ảnh/CSS cũ hoặc 404 | Relative asset path, base URL hoặc cache key | Kiểm tra Network tab và generated site paths |
+| Object storage still holds old timestamp/ETag | Publish never ran, uploaded to wrong prefix, or failed | Inspect publish logs and identity |
+| Storage holds new artifact, backend returns old content | Backend reads wrong prefix/region, backend cache, or replica config drift | Inspect backend config/logs and cache behavior |
+| Backend response is fresh, browser renders old content | Browser/CDN/service-worker cache or stale asset URL | Inspect response headers, hard reload, and CDN cache policy |
+| Main page is fresh, images/CSS are stale or 404 | Relative asset paths, base URL, or cache keys | Inspect Network tab and generated site paths |
 
-### 10.4. Xác minh cache một cách có kiểm soát
+### 10.4. Controlled Cache Verification
 
-1. Mở trang bằng cửa sổ riêng tư hoặc hard reload để loại browser cache cục bộ.
-2. Kiểm tra Network tab: URL, status code, response headers, `ETag`, `Last-Modified`, `Cache-Control` và response body.
-3. Gọi endpoint qua cùng Backstage backend nhưng bỏ qua browser nếu có cách kiểm tra được phê duyệt.
-4. So sánh response của các backend replica nếu portal chạy nhiều instance.
-5. Chỉ purge CDN/cache đúng entity/path sau khi chứng minh storage/backend đã có artifact mới.
+1. Open the page in a private window or hard-reload to rule out local browser cache.
+2. Inspect the Network tab: URL, status code, response headers, `ETag`, `Last-Modified`, `Cache-Control`, and response body.
+3. Call the endpoint through the same Backstage backend bypassing the browser if an approved verification method exists.
+4. Compare responses across backend replicas if running multiple instances.
+5. Purge CDN/cache only for the exact entity/path after proving storage/backend already hold the new artifact.
 
-Không thêm query string ngẫu nhiên hoặc xóa toàn bộ CDN cache như giải pháp mặc định; điều đó có thể che vấn đề publish và tạo tải lớn.
+Never append random query strings or wipe the entire CDN cache as a default fix; doing so hides publish bugs and causes load spikes.
 
-## 11. Lỗi ảnh, link và navigation sau khi publish
+## 11. Broken Images, Links, and Navigation After Publish
 
-Build có thể thành công nhưng trang con hoặc asset vẫn hỏng.
+Builds may succeed while sub-pages or assets still break.
 
-Kiểm tra:
+Check:
 
-- `nav` trỏ tới file tồn tại trong `docs_dir`.
-- Relative link được tính từ trang nguồn và không đi ra ngoài docs root.
-- Ảnh được lưu trong repository và đường dẫn giữ đúng case.
-- Không tham chiếu file trên máy developer bằng absolute path.
-- Plugin/theme không sinh URL phụ thuộc hostname local.
-- Base URL/path của reverse proxy không làm sai đường dẫn static assets.
-- File tải xuống có được copy vào generated site không.
-- Browser không chặn mixed content hoặc request cross-origin.
+- `nav` points to files existing within `docs_dir`.
+- Relative links resolve from the source page without escaping the docs root.
+- Images are committed to the repository and paths preserve exact casing.
+- No references point to developer-local absolute paths.
+- Plugins/themes do not emit URLs tied to local hostnames.
+- Reverse proxy base URLs/paths do not mangle static asset paths.
+- Downloadable files are copied into the generated site.
+- Browser does not block mixed content or cross-origin requests.
 
-Ví dụ Markdown dùng relative path:
+Example Markdown using relative paths:
 
 ```markdown
-![Sơ đồ kiến trúc](assets/architecture.png)
+![Architecture diagram](assets/architecture.png)
 
-[Runbook triển khai](operations/runbook.md)
+[Deployment runbook](operations/runbook.md)
 ```
 
-Trong Network tab, lọc `Img`, `CSS`, `JS` và `Doc` để tìm request 404/403. Kiểm tra generated `site/` trước khi đổ lỗi cho publisher; nếu file không tồn tại trong output, lỗi nằm ở source/build/nav.
+In the Network tab, filter by `Img`, `CSS`, `JS`, and `Doc` to spot 404/403 requests. Inspect the generated `site/` directory before blaming the publisher; if a file is missing from output, the bug lies in source/build/nav.
 
-## 12. Quan sát và log cần có
+## 12. Required Observability and Logging
 
-Một pipeline TechDocs nên ghi nhận:
+A TechDocs pipeline should record:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `entity_ref` | Entity mà tài liệu thuộc về |
-| `repository` / `source_location` | Nguồn tài liệu |
-| `branch` / `commit_sha` | Revision được build |
-| `build_id` | Lần chạy pipeline/generator |
-| `generator_version` | TechDocs CLI, MkDocs, Python và plugin versions |
-| `build_status` / `build_duration` | Kết quả và thời gian generate |
-| `publish_status` / `publisher_type` | Kết quả upload và đích lưu trữ |
-| `artifact_timestamp` / `etag` | Dấu vết artifact được publish |
-| `backend_instance` | Instance phục vụ request |
-| `request_id` / `response_status` | Đối chiếu lỗi khi người dùng mở docs |
+| `entity_ref` | Entity owning the documentation |
+| `repository` / `source_location` | Documentation source |
+| `branch` / `commit_sha` | Built revision |
+| `build_id` | Pipeline/generator run |
+| `generator_version` | TechDocs CLI, MkDocs, Python, and plugin versions |
+| `build_status` / `build_duration` | Generation outcome and elapsed time |
+| `publish_status` / `publisher_type` | Upload outcome and storage target |
+| `artifact_timestamp` / `etag` | Trace of published artifact |
+| `backend_instance` | Instance serving the request |
+| `request_id` / `response_status` | Request correlation when users open docs |
 
-Không đưa token, secret, signed URL hoặc nội dung nhạy cảm vào metric/log. Tránh dùng `commit_sha`, request ID hoặc entityRef không giới hạn làm metric label nếu gây cardinality cao; các trường này phù hợp hơn trong structured logs/traces.
+Never put tokens, secrets, signed URLs, or sensitive content into metrics/logs. Avoid using `commit_sha`, request IDs, or unbounded `entityRef` values as metric labels if they cause high cardinality; those fields belong in structured logs/traces.
 
-### 12.1. Alert gợi ý
+### 12.1. Suggested Alerts
 
-- Build fail trên branch/release được chỉ định.
-- Publish fail hoặc AccessDenied.
-- Thời gian từ commit docs đến publish thành công vượt ngưỡng.
-- Entity production không có artifact mới sau một số lần publish.
-- TechDocs backend trả 5xx/404 tăng đột biến.
-- Backend không đọc được storage hoặc credentials sắp hết hạn.
-- Publish artifact có commit SHA cũ hơn revision đã promote.
+- Builds fail on designated branches/releases.
+- Publish fails or returns `AccessDenied`.
+- Time from docs commit to successful publish exceeds thresholds.
+- Production entity lacks fresh artifacts after consecutive publish runs.
+- TechDocs backend 5xx/404 spikes.
+- Backend cannot read storage or credentials near expiration.
+- Published artifact carries an older commit SHA than the promoted revision.
 
-Alert “docs stale” cần biết revision mong đợi. Nếu repository không có thay đổi tài liệu, không nên báo lỗi chỉ vì timestamp artifact cũ.
+"Docs stale" alerts must know the expected revision. If a repository had no documentation changes, do not alert simply because artifact timestamps are old.
 
-## 13. Runbook xử lý theo triệu chứng
+## 13. Symptom-Based Runbooks
 
-### A. Entity không hiển thị TechDocs
+### A. Entity Does Not Display TechDocs
 
-1. Xác nhận entity đã ingest thành công trong Catalog.
-2. Kiểm tra kind/namespace/name và `backstage.io/techdocs-ref`.
-3. Xác nhận frontend có TechDocs route/plugin.
-4. Kiểm tra Catalog location/repository permissions.
-5. Nếu entity đúng, chuyển sang kiểm tra build/publish.
+1. Confirm entity ingested cleanly in Catalog.
+2. Check kind/namespace/name and `backstage.io/techdocs-ref`.
+3. Confirm the frontend includes the TechDocs route/plugin.
+4. Check Catalog location/repository permissions.
+5. If entity looks right, move on to build/publish checks.
 
-### B. Build thất bại
+### B. Build Failed
 
-1. Lấy commit SHA, build ID và full log.
-2. Reproduce bằng cùng Python/MkDocs/plugin versions.
-3. Kiểm tra `mkdocs.yml`, `docs_dir`, `nav`, plugin và relative path.
-4. Chạy `mkdocs build --strict --clean` hoặc TechDocs CLI generate.
-5. Sửa source/dependency, chạy lại trên branch kiểm thử.
-6. Chỉ publish khi output được tạo mới và validation pass.
+1. Capture commit SHA, build ID, and full logs.
+2. Reproduce using identical Python/MkDocs/plugin versions.
+3. Inspect `mkdocs.yml`, `docs_dir`, `nav`, plugins, and relative paths.
+4. Run `mkdocs build --strict --clean` or TechDocs CLI `generate`.
+5. Fix source/dependencies and rerun on a test branch.
+6. Publish only when output is freshly built and validation passes.
 
-### C. Build pass nhưng publish fail
+### C. Build Passed, Publish Failed
 
-1. Xác nhận output directory và entityRef.
-2. Xác nhận publisher type/storage config giữa CLI và backend.
-3. Kiểm tra CI principal, IAM/RBAC, bucket/prefix, region, KMS và network.
-4. Thử quyền ghi bằng identity của pipeline trong môi trường kiểm thử.
-5. Publish lại artifact của đúng commit sau khi policy được sửa.
+1. Verify output directory and `entityRef`.
+2. Verify publisher type/storage config aligns between CLI and backend.
+3. Inspect CI principal, IAM/RBAC, bucket/prefix, region, KMS, and network.
+4. Test write permissions with the pipeline's identity in a test environment.
+5. Republish the exact commit's artifact after fixing policies.
 
-### D. Publish pass nhưng portal 404
+### D. Publish Passed, Portal Returns 404
 
-1. Đối chiếu entityRef và storage prefix.
-2. Kiểm tra backend đang dùng đúng publisher, bucket/container và region.
-3. Kiểm tra backend read permission, network, TLS và log.
-4. So sánh các backend replica nếu cấu hình không đồng nhất.
-5. Xác minh object/metadata của entity tồn tại theo layout publisher.
+1. Cross-check `entityRef` and storage prefix.
+2. Verify the backend uses the right publisher, bucket/container, and region.
+3. Check backend read permissions, network, TLS, and logs.
+4. Compare backend replicas for config drift.
+5. Verify entity objects/metadata exist in storage per publisher layout.
 
-### E. Portal hiển thị nội dung cũ
+### E. Portal Serves Stale Content
 
-1. Xác nhận CI build đúng commit mới.
-2. Xác nhận publish đúng entity và upload thành công sau build.
-3. Kiểm tra storage timestamp/ETag hoặc artifact marker.
-4. Kiểm tra backend đọc đúng storage và không giữ cache cũ.
-5. Kiểm tra browser/CDN cache và response headers.
-6. Purge đúng path nếu cần, sau khi storage/backend đã được xác minh.
+1. Verify CI built the right new commit.
+2. Verify publish targeted the right entity and completed after the build.
+3. Check storage timestamp/ETag or artifact marker.
+4. Check backend reads the right storage without holding stale cache.
+5. Check browser/CDN caches and response headers.
+6. Purge only the exact path if needed, after verifying storage/backend.
 
 ### F. Rollback
 
-Nếu artifact mới gây lỗi render hoặc navigation:
+If a newly published artifact breaks rendering or navigation:
 
-1. Giữ lại artifact lỗi và build log để điều tra.
-2. Re-publish artifact cuối cùng đã được xác minh hoặc revert docs commit qua pipeline chuẩn.
-3. Không xóa bucket hoặc prefix chung.
-4. Xác nhận backend phục vụ artifact rollback và browser tải đúng nội dung.
-5. Ghi lại commit/ETag mới và thông báo owner của entity.
+1. Preserve the broken artifact and build logs for investigation.
+2. Republish the last verified artifact or revert the docs commit via the standard pipeline.
+3. Never delete the shared bucket or prefix.
+4. Confirm the backend serves the rolled-back artifact and browsers load cleanly.
+5. Record the new commit/ETag and notify the entity owner.
 
-## 14. Bài thực hành: sửa lỗi TechDocs không cập nhật
+## 14. Practice Exercise: Fixing Un-Updated TechDocs
 
-Giả sử `payments-api` vừa merge thay đổi `docs/operations/runbook.md`, nhưng portal vẫn hiển thị hướng dẫn cũ.
+Suppose `payments-api` recently merged changes to `docs/operations/runbook.md`, yet the portal continues displaying the old guide.
 
-**Bước 1 — Ghi nhận.** Lưu entityRef `default/component/payments-api`, URL trang, thời điểm merge, commit SHA và ảnh chụp nội dung cũ.
+**Step 1 — Record.** Save `entityRef` `default/component/payments-api`, page URL, merge time, commit SHA, and a screenshot of the stale content.
 
-**Bước 2 — Kiểm tra Catalog.** Xác nhận entity đang trỏ tới repository `acme/payments-api`, annotation `backstage.io/techdocs-ref: dir: .` và namespace `default`.
+**Step 2 — Check Catalog.** Confirm the entity points to repository `acme/payments-api`, annotation `backstage.io/techdocs-ref: dir: .`, and namespace `default`.
 
-**Bước 3 — Kiểm tra CI.** Xác nhận workflow được kích hoạt bởi path `docs/**`; checkout commit vừa merge; `mkdocs.yml` dùng `docs_dir: docs`; build output có nội dung runbook mới.
+**Step 3 — Check CI.** Confirm the workflow triggered on `docs/**`; checked out the merged commit; `mkdocs.yml` sets `docs_dir: docs`; build output contains the new runbook content.
 
-**Bước 4 — Kiểm tra publish.** Xác nhận publish job dùng entityRef chính xác, publisher type đúng và role có quyền ghi prefix của `payments-api`. Đối chiếu build ID/commit SHA với log upload.
+**Step 4 — Check Publish.** Confirm the publish job used the exact `entityRef`, right publisher type, and a role authorized to write the `payments-api` prefix. Match build ID/commit SHA with upload logs.
 
-**Bước 5 — Kiểm tra storage/backend.** Xác minh artifact mới tồn tại trong storage mà backend production đang đọc. Nếu CI publish vào bucket staging còn backend production đọc bucket production, sửa environment mapping.
+**Step 5 — Check Storage/Backend.** Verify the fresh artifact exists in the storage read by the production backend. If CI published to the staging bucket while production backend reads the production bucket, fix the environment mapping.
 
-**Bước 6 — Kiểm tra cache.** Nếu backend đọc nội dung mới nhưng browser cũ, kiểm tra `ETag`, `Cache-Control`, CDN và hard reload. Purge đúng entity path nếu policy yêu cầu.
+**Step 6 — Check Cache.** If the backend reads fresh content while browsers see stale content, inspect `ETag`, `Cache-Control`, CDN, and hard-reload. Purge the exact entity path if policy requires.
 
-**Bước 7 — Xác nhận khôi phục.** Mở lại trang entity, truy cập runbook và ảnh liên quan, đối chiếu nội dung với commit mới. Ghi release record gồm entityRef, commit, build ID, publisher và thời điểm người dùng nhìn thấy bản mới.
+**Step 7 — Confirm Recovery.** Reopen the entity page, visit the runbook and related images, and match content against the new commit. Log a release record with `entityRef`, commit, build ID, publisher, and timestamp when users see the updated version.
 
-## 15. Những anti-pattern cần tránh
+## 15. Anti-Patterns to Avoid
 
-- **Refresh Catalog liên tục để ép build:** Catalog refresh metadata, không thay thế generator/publisher.
-- **Chỉ nhìn build xanh:** build không chứng minh publish hoặc serving thành công.
-- **Dùng builder external nhưng không có publish pipeline:** backend không có artifact để phục vụ.
-- **Local publisher trên backend nhiều replica:** mỗi instance có thể thấy filesystem khác nhau.
-- **Dùng chung credential toàn quyền:** tăng blast radius khi CI/backend bị xâm nhập.
-- **Bỏ TLS verification:** che lỗi CA và mở nguy cơ MITM.
-- **Publish nhầm entityRef:** artifact tồn tại nhưng entity cần xem không tìm thấy.
-- **Publish từ branch/commit cũ:** ghi đè nội dung mới.
-- **Không serialize publish:** job cũ có thể hoàn tất sau và ghi đè artifact mới.
-- **Purge toàn bucket/CDN:** ảnh hưởng docs của entity khác và che nguyên nhân gốc.
-- **Đưa token vào frontend/catalog metadata:** làm lộ credential.
-- **Chỉ test trên Windows:** bỏ sót case-sensitive path và khác biệt container Linux.
+- **Refreshing Catalog repeatedly to force builds:** Catalog refreshes metadata, not generators/publishers.
+- **Watching only green builds:** a build does not prove publish or serving succeeded.
+- **Using external builder without a publish pipeline:** the backend has no artifacts to serve.
+- **Local publisher on multi-replica backends:** each instance sees a separate filesystem.
+- **Sharing overly broad credentials:** enlarges blast radius if CI/backend is compromised.
+- **Disabling TLS verification:** masks CA errors and introduces MITM risk.
+- **Publishing wrong `entityRef`:** artifacts exist, yet the target entity cannot find them.
+- **Publishing from old branches/commits:** overwrites fresh content.
+- **Unserialized publishes:** slower old jobs finish later and overwrite new artifacts.
+- **Purging entire buckets/CDNs:** disrupts other entities' docs and hides root causes.
+- **Putting tokens in frontend/catalog metadata:** leaks credentials.
+- **Testing only on Windows:** misses case-sensitive paths and Linux container differences.
 
-## 16. Checklist nghiệm thu TechDocs
+## 16. TechDocs Acceptance Checklist
 
-### Source và Catalog
+### Source and Catalog
 
-- [ ] EntityRef chính xác và duy nhất.
-- [ ] `backstage.io/techdocs-ref` trỏ đúng source directory.
-- [ ] `mkdocs.yml`, `docs_dir`, `nav` và asset path hợp lệ.
-- [ ] `techdocs-core` cùng plugin/theme được pin và cài đúng.
-- [ ] Repository/branch/commit được ghi trong build record.
+- [ ] `EntityRef` is accurate and unique.
+- [ ] `backstage.io/techdocs-ref` points to the right source directory.
+- [ ] `mkdocs.yml`, `docs_dir`, `nav`, and asset paths are valid.
+- [ ] `techdocs-core` and plugins/themes are pinned and installed properly.
+- [ ] Repository/branch/commit are captured in build records.
 
 ### Build
 
-- [ ] Build local/CI dùng dependency version đã kiểm soát.
-- [ ] `mkdocs build --strict --clean` hoặc TechDocs CLI generate pass.
-- [ ] Output directory được tạo mới và có `index.html`/trang/asset cần thiết.
-- [ ] Không có warning bị bỏ qua liên quan link, nav hoặc plugin.
+- [ ] Local/CI builds use controlled dependency versions.
+- [ ] `mkdocs build --strict --clean` or TechDocs CLI `generate` passes.
+- [ ] Output directory is freshly generated with `index.html`/pages/assets.
+- [ ] No warnings ignored regarding links, nav, or plugins.
 
-### Publish và storage
+### Publish and Storage
 
-- [ ] Builder mode phù hợp với CI/backend architecture.
-- [ ] Publisher type, bucket/container, region và prefix khớp.
-- [ ] CI identity chỉ có quyền ghi cần thiết; backend identity chỉ có quyền đọc cần thiết.
-- [ ] Publish dùng đúng entityRef và output của build hiện tại.
-- [ ] Concurrent publish không thể ghi artifact cũ đè artifact mới.
-- [ ] Artifact metadata/ETag/timestamp có thể truy vết.
+- [ ] Builder mode matches CI/backend architecture.
+- [ ] Publisher type, bucket/container, region, and prefix match.
+- [ ] CI identity holds only required write permissions; backend holds only required read permissions.
+- [ ] Publish uses the exact `entityRef` and current build output.
+- [ ] Concurrent publishes cannot overwrite newer artifacts with older ones.
+- [ ] Artifact metadata/ETag/timestamp are traceable.
 
-### Backend và browser
+### Backend and Browser
 
-- [ ] Backend đọc được artifact mới từ đúng storage.
-- [ ] Các replica backend có cùng config và network access.
-- [ ] Entity page mở đúng docs; link, ảnh, CSS và navigation không 404.
-- [ ] Cache/CDN policy phù hợp; không giữ stale content ngoài TTL mong muốn.
-- [ ] Có runbook rollback và owner chịu trách nhiệm.
+- [ ] Backend reads fresh artifacts from the right storage.
+- [ ] Backend replicas share identical config and network access.
+- [ ] Entity page opens docs cleanly; links, images, CSS, and navigation return no 404s.
+- [ ] Cache/CDN policy is appropriate; stale content is not held beyond intended TTLs.
+- [ ] Rollback runbook and accountable owner are documented.
 
-TechDocs chỉ thực sự cập nhật khi toàn bộ đường đi từ source đến browser hoạt động đúng. Hãy xác minh entityRef và source annotation trước, tái hiện build với dependency giống CI, kiểm tra publish bằng identity đúng, xác nhận backend đọc artifact mới rồi mới xử lý cache. Tách rõ build, publish và serving giúp tìm đúng nguyên nhân, tránh cấp quyền quá rộng hoặc xóa storage diện rộng, đồng thời bảo đảm developer nhìn thấy tài liệu đúng với commit đã phát hành.
+TechDocs is truly up to date only when the entire path from source to browser works seamlessly. Verify `entityRef` and source annotations first, reproduce builds with CI-identical dependencies, verify publish with the right identity, confirm the backend reads the new artifact, and only then address caches. Separating build, publish, and serving reveals the true cause, avoids over-privileging permissions or wiping shared storage, and ensures developers read documentation matching the released commit.

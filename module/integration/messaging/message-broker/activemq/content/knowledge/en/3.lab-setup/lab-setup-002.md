@@ -1,54 +1,54 @@
-# Khởi chạy ActiveMQ Classic độc lập và xác định tệp `activemq.xml`
+# Starting Standalone ActiveMQ Classic and Identifying `activemq.xml`
 
-> **Chương:** Môi trường thực hành  
-> **Phạm vi:** Apache ActiveMQ **Classic** chạy độc lập (*standalone broker*) và xác minh cấu hình đang có hiệu lực. Classic và Artemis là hai dòng broker khác nhau; `activemq.xml` ở bài này thuộc Classic, không phải `broker.xml` của Artemis.
+> **Chapter:** Lab Setup  
+> **Scope:** Apache ActiveMQ **Classic** running standalone (*standalone broker*) and verifying which configuration is actually in effect. Classic and Artemis are two different broker lines; `activemq.xml` in this guide belongs to Classic, not Artemis's `broker.xml`.
 
-ActiveMQ Classic là message broker trung gian để **producer** gửi thông điệp đến **queue/topic**, còn **consumer** kết nối nhận và xác nhận thông điệp. Trước khi thực hành acknowledgment, transaction, redelivery hay dead-letter queue (DLQ), bạn cần có một broker đang chạy và xác định chính xác **nó nạp tệp cấu hình nào**. Sự khác biệt giữa “trên đĩa có `conf/activemq.xml`” và “tiến trình Java đang dùng chính tệp đó” là trọng tâm của bài.
+ActiveMQ Classic is an intermediary message broker where **producers** send messages to **queues/topics** and **consumers** connect to receive and acknowledge messages. Before practicing acknowledgment, transactions, redelivery, or dead-letter queues (DLQ), you need a running broker and must know **precisely which configuration file it loaded**. The difference between "`conf/activemq.xml` exists on disk" and "the Java process is actually using that file" is the focus of this guide.
 
-Bài thực hành sử dụng bản phân phối Apache ActiveMQ Classic dạng `.zip`/`.tar.gz` chạy trực tiếp trên máy, không cần Docker, và một Java/JMS client để kiểm tra từ đầu đến cuối.
+This lab uses the Apache ActiveMQ Classic `.zip`/`.tar.gz` distribution running directly on the host without Docker, plus a Java/JMS client for end-to-end verification.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After completing this guide, you will be able to:
 
-1. Phân biệt `ACTIVEMQ_HOME` (thư mục cài đặt), `ACTIVEMQ_BASE` (thư mục instance, nếu cấu hình tách riêng) và `ACTIVEMQ_CONF` (thư mục chứa cấu hình mà launcher sử dụng).
-2. Khởi động/dừng ActiveMQ Classic bằng chế độ `console`; hiểu sự khác biệt với `start` chạy nền.
-3. Tìm `activemq.xml` và xác minh được **tệp mà broker thực tế nạp**.
-4. Đối chiếu cổng **OpenWire/JMS** và cổng **web console** từ config, log và socket.
-5. Chạy chương trình Java/JMS gửi message vào queue, nhận và acknowledge.
-6. Xử lý các sự cố sai thư mục, cổng trùng, JVM không tương thích, tài khoản và kho dữ liệu bị khóa.
+1. Distinguish `ACTIVEMQ_HOME` (installation directory), `ACTIVEMQ_BASE` (instance directory, if separated), and `ACTIVEMQ_CONF` (configuration directory used by the launcher).
+2. Start and stop ActiveMQ Classic in `console` mode; understand how it differs from background `start`.
+3. Locate `activemq.xml` and verify **which file the broker actually loaded**.
+4. Cross-check the **OpenWire/JMS** port and the **web console** port from configuration, logs, and sockets.
+5. Run a Java/JMS program that sends a message to a queue, receives it, and acknowledges it.
+6. Troubleshoot wrong directories, port conflicts, incompatible JVMs, credentials, and locked data stores.
 
-## 2. Sơ đồ môi trường lab
+## 2. Lab Environment Diagram
 
 ```mermaid
 flowchart LR
     P["Java/JMS client<br/>producer + consumer"] -->|"tcp://127.0.0.1:61616"| B["ActiveMQ Classic broker"]
-    X["activemq.xml<br/>broker + connector"] -.->|"được nạp khi startup"| B
+    X["activemq.xml<br/>broker + connector"] -.->|"loaded at startup"| B
     B --> Q["Queue: lab.classic.quickstart"]
-    B --> T["Topic: các bài tiếp theo"]
-    W["Trình duyệt<br/>127.0.0.1:8161/admin"] -->|"HTTP nếu console được bật"| B
+    B --> T["Topic: subsequent lessons"]
+    W["Browser<br/>127.0.0.1:8161/admin"] -->|"HTTP if console is enabled"| B
 ```
 
-| Giá trị thường gặp | Vai trò | Nơi xác minh |
+| Common value | Role | Where to verify |
 |---|---|---|
-| `tcp://127.0.0.1:61616` | Endpoint **OpenWire** cho ActiveMQ Classic JMS client. | `transportConnectors` trong broker config đang chạy, log và socket. |
-| `http://127.0.0.1:8161/admin/` | Web console nếu được cấu hình và bật. | Thành phần web/Jetty (thường là `conf/jetty.xml`), log và HTTP response. |
-| `conf/activemq.xml` | Tệp broker config thường có sẵn trong bản phân phối Classic. | Phải đối chiếu với launcher/instance và log nạp cấu hình. |
-| `data/` | Khu vực dữ liệu lưu trữ bền vững, log tùy phiên bản và cấu hình. | `dataDirectory`, persistence adapter, thư mục instance. |
+| `tcp://127.0.0.1:61616` | **OpenWire** endpoint for ActiveMQ Classic JMS clients. | `transportConnectors` in the running broker config, logs, and sockets. |
+| `http://127.0.0.1:8161/admin/` | Web console if configured and enabled. | Web/Jetty component (typically `conf/jetty.xml`), logs, and HTTP response. |
+| `conf/activemq.xml` | Default broker configuration file typically included in the Classic distribution. | Must be cross-checked against the launcher/instance and configuration loading logs. |
+| `data/` | Persistent data storage area, plus logs depending on version and configuration. | `dataDirectory`, persistence adapter, instance directory. |
 
-**Hai cổng 61616 và 8161 không có chức năng giống nhau.** Một cổng có thể hoạt động trong khi cổng kia bị tắt. Giá trị cũng có thể khác nếu người vận hành đã chỉnh cấu hình.
+**Ports 61616 and 8161 do not serve the same function.** One port can be active while the other is disabled. Values can also differ if an operator has customized the configuration.
 
-## 3. Chuẩn bị môi trường
+## 3. Preparing the Environment
 
-### 3.1. Yêu cầu
+### 3.1. Requirements
 
-- **Java:** JDK tương thích với phiên bản ActiveMQ Classic đang sử dụng. Với ví dụ Maven/Java dưới đây, có thể dùng **JDK 17** cùng một bản Classic **5.18.x** tương thích. Hãy tra yêu cầu Java của **bản cụ thể** trước khi chạy.
-- **Broker:** Bản nhị phân Apache ActiveMQ **Classic**, chẳng hạn nhánh 5.18.x cho lab. Sử dụng bản được vá và được hỗ trợ trong môi trường triển khai thực.
-- **Maven:** Maven 3.x cho Java/JMS smoke test.
-- **Network:** Chưa có tiến trình khác chiếm cổng mà `activemq.xml` định nghĩa, thường gồm 61616 và 8161.
-- **Quyền ghi:** User chạy broker có quyền ghi vào data/log directory.
+- **Java:** A JDK compatible with the ActiveMQ Classic version in use. For the Maven/Java example below, you can use **JDK 17** with a compatible Classic **5.18.x** release. Check the Java requirements for your **specific release** before running.
+- **Broker:** Apache ActiveMQ **Classic** binary distribution, such as the 5.18.x branch for the lab. Use patched and supported versions in real deployment environments.
+- **Maven:** Maven 3.x for the Java/JMS smoke test.
+- **Network:** No other process occupying the ports defined in `activemq.xml`, typically 61616 and 8161.
+- **Write permissions:** The user running the broker has write permission to the data and log directories.
 
-Kiểm tra Java và Maven trong terminal:
+Check Java and Maven in a terminal:
 
 ```bash
 java -version
@@ -56,16 +56,16 @@ javac -version
 mvn -version
 ```
 
-Nếu `java` của launcher khác JVM mà Maven dùng, cần kiểm tra `JAVA_HOME` và `PATH`. Lỗi `UnsupportedClassVersionError` thường đến từ không tương thích phiên bản bytecode và runtime.
+If the launcher's `java` differs from the JVM used by Maven, check `JAVA_HOME` and `PATH`. `UnsupportedClassVersionError` usually comes from a mismatch between bytecode version and runtime.
 
-### 3.2. Tải và giải nén Classic
+### 3.2. Downloading and Extracting Classic
 
-Tải archive từ [trang phân phối chính thức của Apache ActiveMQ Classic](https://activemq.apache.org/components/classic/download/). Chọn file `.zip` hoặc `.tar.gz` đúng với phiên bản mong muốn.
+Download the archive from the [official Apache ActiveMQ Classic download page](https://activemq.apache.org/components/classic/download/). Choose the `.zip` or `.tar.gz` matching your desired version.
 
 **Linux/macOS:**
 
 ```bash
-# Thay tên file bằng archive đã tải thực tế.
+# Replace the filename with the actual downloaded archive.
 tar -xzf apache-activemq-5.18.x-bin.tar.gz
 cd apache-activemq-5.18.x
 pwd
@@ -74,36 +74,36 @@ pwd
 **Windows PowerShell:**
 
 ```powershell
-# Thay tên archive và thư mục bằng phiên bản thực tế.
+# Replace the archive name and directory with the actual version.
 Expand-Archive -LiteralPath .\apache-activemq-5.18.x-bin.zip -DestinationPath .
 Set-Location .\apache-activemq-5.18.x
 Get-Location
 ```
 
-`5.18.x` chỉ là **placeholder**: không dán nguyên tên này khi file thực có số phiên bản cụ thể như `5.18.4`. Từ đây, các lệnh dùng đường dẫn tương đối đều giả định terminal đang ở thư mục gốc của bản phân phối.
+`5.18.x` is only a **placeholder**: do not paste this name literally when the actual file has a concrete version number like `5.18.4`. From this point on, commands using relative paths assume the terminal is in the root directory of the distribution.
 
-### 3.3. Cấu trúc cần nhận diện
+### 3.3. Structure to Recognize
 
-Một bản phân phối Classic điển hình có cấu trúc tương tự:
+A typical Classic distribution has a structure similar to:
 
 ```text
 apache-activemq-<version>/
 ├── bin/
-│   ├── activemq                   # launcher Unix-like
-│   └── activemq.bat               # launcher Windows ở các bản có file này
+│   ├── activemq                   # Unix-like launcher
+│   └── activemq.bat               # Windows launcher in releases that include this file
 ├── conf/
-│   ├── activemq.xml               # cấu hình broker mặc định
-│   └── jetty.xml                  # cấu hình web console nếu có
-├── data/                          # dữ liệu và log tùy cấu hình
+│   ├── activemq.xml               # default broker configuration
+│   └── jetty.xml                  # web console configuration, if present
+├── data/                          # data and logs depending on configuration
 ├── lib/
-└── webapps/                       # các ứng dụng web, tùy phiên bản
+└── webapps/                       # web applications, depending on version
 ```
 
-Một số phân phối Windows có thêm script trong `bin/win64`. Nếu không thấy `bin/activemq.bat`, kiểm tra launcher của đúng bản bạn đã tải; không dùng lệnh khởi động Artemis thay thế.
+Some Windows distributions include additional scripts under `bin/win64`. If you do not see `bin/activemq.bat`, check the launcher for the exact release you downloaded; do not substitute the Artemis startup command.
 
-## 4. Khởi chạy broker độc lập trong console
+## 4. Starting the Standalone Broker in Console Mode
 
-Với bài lab, **foreground console** giúp nhìn rõ log khởi động, thông báo lỗi và quá trình dừng broker. Mở terminal tại thư mục gốc bản phân phối Classic.
+For the lab, running in **foreground console** mode makes startup logs, error messages, and the shutdown process clearly visible. Open a terminal at the root of the Classic distribution.
 
 **Linux/macOS:**
 
@@ -118,17 +118,17 @@ Test-Path .\bin\activemq.bat
 .\bin\activemq.bat console
 ```
 
-Nếu `Test-Path` trả `False`, tìm đúng launcher được đóng gói trước khi chạy. Khi khởi động thành công, console sẽ hiển thị thông tin broker, các transport connector được khởi tạo và thông báo tương đương **broker started**. Chuỗi log cụ thể thay đổi theo phiên bản; cần xem nội dung và exception, không phụ thuộc một câu chữ duy nhất.
+If `Test-Path` returns `False`, locate the right packaged launcher before running. Upon successful startup, the console displays broker information, initialized transport connectors, and a message equivalent to **broker started**. The exact log wording varies by version; read the content and exceptions rather than relying on a single fixed string.
 
-Trong khi terminal này còn gắn với broker:
+While this terminal remains attached to the broker:
 
-1. Giữ terminal console mở.
-2. Mở terminal **khác** để kiểm tra cổng và chạy Java/JMS client.
-3. Khi muốn dừng, quay lại terminal broker và nhấn **Ctrl+C**, chờ đóng broker và data store hoàn tất.
+1. Keep the console terminal open.
+2. Open **another** terminal to check ports and run the Java/JMS client.
+3. When you want to stop, return to the broker terminal and press **Ctrl+C**, waiting for the broker and data store to close completely.
 
-### 4.1. Chạy nền sau khi đã kiểm thử console
+### 4.1. Running in the Background After Testing Console Mode
 
-Launcher Classic trên Unix-like thường cung cấp:
+The Classic launcher on Unix-like systems typically provides:
 
 ```bash
 ./bin/activemq start
@@ -136,15 +136,15 @@ Launcher Classic trên Unix-like thường cung cấp:
 ./bin/activemq stop
 ```
 
-Chế độ `start` chạy nền nên không hiển thị toàn bộ log theo thời gian thực như `console`. Trên Windows, cách chạy nền/cài service tùy script và Windows service wrapper của từng bản phát hành; trong bài này chỉ cần `console`. Không chạy một tiến trình console và một tiến trình background trùng cổng/dữ liệu.
+The `start` mode runs in the background, so it does not display all logs in real time like `console`. On Windows, background execution/service installation depends on the scripts and Windows service wrapper of each release; for this guide, `console` is all you need. Do not run a console process and a background process on the same ports/data directory.
 
-Một thông báo “start invoked” chỉ chứng tỏ lệnh launcher đã được gọi; cần kiểm tra log và cổng trước khi xem broker đã sẵn sàng.
+A "start invoked" message only shows that the launcher command was called; check logs and ports before considering the broker ready.
 
-## 5. Xác định đúng `activemq.xml` đang có hiệu lực
+## 5. Identifying the Effective `activemq.xml`
 
-Cần trả lời lần lượt ba câu hỏi: **Tệp nằm đâu? Launcher chọn thư mục cấu hình nào? Broker đã nạp chính xác tệp nào?**
+You must answer three questions in order: **Where is the file located? Which configuration directory does the launcher choose? Which exact file did the broker load?**
 
-### 5.1. Xem tệp cấu hình mặc định
+### 5.1. Inspecting the Default Configuration File
 
 **Linux/macOS:**
 
@@ -163,18 +163,18 @@ Select-String -Path .\conf\activemq.xml `
     -Pattern 'brokerName|transportConnector|dataDirectory'
 ```
 
-Lệnh trên xác nhận **tệp tồn tại** và cho thấy một số thẻ XML quan trọng. Nó **chưa đủ** để chứng minh JVM đang sử dụng tệp đó.
+These commands confirm the **file exists** and show several key XML tags. They are **not enough** to prove that the JVM is using that file.
 
-### 5.2. Phân biệt HOME, BASE và CONF
+### 5.2. Distinguishing HOME, BASE, and CONF
 
-| Biến/thành phần | Ý nghĩa |
+| Variable/Component | Meaning |
 |---|---|
-| `ACTIVEMQ_HOME` | Thư mục cài đặt Classic; thường chứa `bin` và `lib`. |
-| `ACTIVEMQ_BASE` | Thư mục trạng thái riêng của instance khi tách khỏi HOME; có thể chứa `conf`/`data`. |
-| `ACTIVEMQ_CONF` | Thư mục cấu hình mà script launcher dùng; có thể được xác định từ BASE. |
-| `activemq.xml` | Tài nguyên XML cho broker qua Spring/XBean; có thể lấy từ thư mục mặc định hoặc URI tùy chỉnh. |
+| `ACTIVEMQ_HOME` | Classic installation directory; usually contains `bin` and `lib`. |
+| `ACTIVEMQ_BASE` | Instance-specific state directory when separated from HOME; can contain `conf`/`data`. |
+| `ACTIVEMQ_CONF` | Configuration directory used by the launcher script; may be derived from BASE. |
+| `activemq.xml` | XML broker resource via Spring/XBean; can come from the default directory or a custom URI. |
 
-Kiểm tra biến môi trường hiện tại.
+Check current environment variables.
 
 **Linux/macOS:**
 
@@ -192,95 +192,95 @@ $env:ACTIVEMQ_BASE
 $env:ACTIVEMQ_CONF
 ```
 
-**Không đồng nhất biến môi trường của terminal mới với cấu hình của Windows Service, unit `systemd` hoặc một broker đã chạy từ trước.** Dịch vụ có thể khởi động từ môi trường và thư mục làm việc khác.
+**Do not equate a new terminal's environment variables with the configuration of a Windows Service, a `systemd` unit, or an already-running broker.** A service may start with a different environment and working directory.
 
-### 5.3. Xác minh từ launcher và log thực tế
+### 5.3. Verifying from the Launcher and Actual Logs
 
-Thực hiện theo thứ tự:
+Proceed in order:
 
-1. Dừng instance của **riêng bài lab** nếu đã chạy trước đó, tránh nhầm sang một broker cũ.
-2. Chạy lại `console` từ thư mục dự định sử dụng.
-3. Quan sát phần đầu log, tìm thông báo tương đương `Loading message broker from ...`, URI `xbean:...` hoặc đường dẫn `conf` được launcher truyền vào.
-4. Đối chiếu URI/đường dẫn với HOME, BASE, CONF, thư mục hiện tại và tên file `activemq.xml`.
-5. Nếu log chỉ hiện đường dẫn tương đối như `xbean:activemq.xml`, xem cách launcher phân giải classpath/resource trong **đúng instance đó**; chưa kết luận từ tên file đơn lẻ.
+1. Stop your **lab-specific** instance if it was already running, to avoid mistaking an old broker for the current one.
+2. Re-run `console` from the intended directory.
+3. Observe the beginning of the log, looking for a message equivalent to `Loading message broker from ...`, an `xbean:...` URI, or the `conf` path passed by the launcher.
+4. Cross-check the URI/path against HOME, BASE, CONF, the current working directory, and the filename `activemq.xml`.
+5. If the log only shows a relative path like `xbean:activemq.xml`, check how the launcher resolves the classpath/resource in **that specific instance**; do not draw conclusions from the filename alone.
 
-Với cấu hình chỉ định riêng, các bản Classic có thể dùng URI XBean dạng:
+For custom configurations, Classic releases may use an XBean URI such as:
 
 ```text
 xbean:file:/absolute/path/to/custom-activemq.xml
 ```
 
-Đây là **ví dụ định dạng URI cấu hình**, không phải dòng lệnh có thể chạy nguyên xi. Cách truyền URI vào launcher phụ thuộc script, service wrapper và version; bài nhập môn nên bắt đầu bằng file mặc định và log console.
+This is an **example of a configuration URI format**, not a runnable command line. How the URI is passed to the launcher depends on scripts, service wrappers, and versions; an introductory lab should start with the default file and console logs.
 
-### 5.4. Kiểm tra bằng thay đổi có thể quan sát
+### 5.4. Verifying with an Observable Change
 
-Khi đã xác nhận cấu hình đang dùng, có thể thực hiện thử nghiệm **trên bản lab được phép thay đổi**: sao lưu config, dừng broker, đổi thuộc tính `brokerName` của phần tử `broker` hiện hữu thành `classic-lab-002`, rồi restart. Quan sát tên mới trong log/JMX và hoàn nguyên sau bài tập. Không thêm một phần tử `broker` thứ hai.
+Once you have confirmed which configuration is in use, you can perform a test **on a lab instance you are allowed to modify**: back up the config, stop the broker, change the `brokerName` attribute of the existing `broker` element to `classic-lab-002`, and restart. Observe the new name in logs/JMX, then revert it after the exercise. Do not add a second `broker` element.
 
-Nếu thay đổi không có tác dụng, kiểm tra:
+If the change has no effect, check:
 
-- Broker khác có đang giữ cổng hoặc đang chạy từ đường dẫn khác không?
-- `ACTIVEMQ_BASE` có trỏ đến instance khác với thư mục vừa sửa không?
-- Launcher có URI `xbean:...` tùy chỉnh không?
-- Process có thực sự được restart và nạp lại XML không?
-- XML có lỗi khiến startup mới thất bại trong khi log bạn đang đọc là log cũ không?
+- Is another broker holding the port or running from a different path?
+- Is `ACTIVEMQ_BASE` pointing to a different instance than the directory you just edited?
+- Does the launcher have a custom `xbean:...` URI?
+- Was the process actually restarted and did it reload the XML?
+- Did an XML error cause the new startup to fail while the log you are reading is an old log?
 
-**Timestamp của file không thay thế được bằng chứng từ log và broker runtime.**
+**A file timestamp cannot replace evidence from logs and the running broker.**
 
-## 6. Đọc các phần quan trọng của `activemq.xml`
+## 6. Reading Key Sections of `activemq.xml`
 
-Classic thường sử dụng cấu hình XML theo **Spring/XBean**. File thực có thể chứa namespace, bean, import và nhiều nhóm thiết lập. Không xóa các phần không hiểu rồi thay toàn bộ bằng snippet rút gọn.
+Classic typically uses **Spring/XBean** XML configuration. The actual file may contain namespaces, beans, imports, and multiple configuration groups. Do not delete sections you do not understand and replace the entire file with a minimal snippet.
 
-| Cấu hình | Vai trò | Điều cần quan sát |
+| Configuration | Role | What to observe |
 |---|---|---|
-| `broker` / `brokerName` | Khai báo instance và tên nhận diện. | Tên broker khớp với log/JMX. |
-| `transportConnectors` / `transportConnector` | Endpoint và protocol để client kết nối. | URI `tcp://...`, tên connector và cổng đang bind. |
-| `persistenceAdapter` | Bộ lưu trữ message. | Ví dụ KahaDB theo cấu hình cụ thể. |
-| `dataDirectory` | Thư mục dữ liệu. | Có quyền ghi và không trùng với instance khác. |
-| `destinationPolicy` / `policyEntry` | Chính sách queue/topic. | Pending limits, resource, redelivery/DLQ tùy cấu hình. |
-| `plugins` / security settings | Authentication/authorization. | Quyền connect, send, consume; tránh phơi broker ra mạng. |
-| `networkConnectors` | Kết nối giữa broker. | Không cần cho lab standalone cơ bản. |
+| `broker` / `brokerName` | Declares the instance and identifier name. | Broker name matches logs/JMX. |
+| `transportConnectors` / `transportConnector` | Endpoints and protocols for client connections. | `tcp://...` URI, connector name, and bound port. |
+| `persistenceAdapter` | Message store. | For example KahaDB depending on the specific configuration. |
+| `dataDirectory` | Data directory. | Writable and not shared with another instance. |
+| `destinationPolicy` / `policyEntry` | Queue/topic policies. | Pending limits, resources, redelivery/DLQ depending on configuration. |
+| `plugins` / security settings | Authentication/authorization. | Connect, send, and consume permissions; avoid exposing the broker to the network. |
+| `networkConnectors` | Broker-to-broker connections. | Not needed for a basic standalone lab. |
 
-Ví dụ **một đoạn con** có thể đặt bên trong broker hiện hữu:
+Example of **a sub-section** that can be placed inside an existing broker:
 
 ```xml
 <transportConnectors>
-    <!-- OpenWire dành riêng cho client local -->
+    <!-- OpenWire dedicated to local clients -->
     <transportConnector name="openwire"
                         uri="tcp://127.0.0.1:61616"/>
 </transportConnectors>
 ```
 
-Đoạn này **không phải một file `activemq.xml` hoàn chỉnh**. Khi thử sửa, hãy thay đổi connector đã có trong tệp thực, không thêm connector thứ hai sử dụng cùng cổng, bởi điều đó có thể gây `Address already in use`.
+This snippet **is not a complete `activemq.xml` file**. When testing edits, modify the connector already present in the actual file; do not add a second connector using the same port, as that can cause `Address already in use`.
 
-### 6.1. Loopback và bind address
+### 6.1. Loopback and Bind Addresses
 
-- `127.0.0.1:61616`: chỉ lắng nghe loopback IPv4 trên máy lab, thích hợp khi client chạy cùng máy.
-- `0.0.0.0:61616`: lắng nghe tất cả giao diện IPv4, việc truy cập từ xa còn phụ thuộc firewall/route/security.
-- `localhost:61616`: tên máy có thể phân giải thành IPv4/IPv6 tùy cấu hình OS.
+- `127.0.0.1:61616`: listens only on IPv4 loopback on the lab machine, suitable when clients run on the same machine.
+- `0.0.0.0:61616`: listens on all IPv4 interfaces; remote access still depends on firewalls/routing/security.
+- `localhost:61616`: hostname may resolve to IPv4 or IPv6 depending on OS configuration.
 
-Khi lab không có yêu cầu truy cập từ xa, ưu tiên loopback. Đối với môi trường dùng chung, cần tính đến TLS, xác thực, phân quyền và firewall.
+When the lab has no remote access requirement, prefer loopback. For shared environments, account for TLS, authentication, authorization, and firewalls.
 
-### 6.2. Cổng 8161 là phần cấu hình web
+### 6.2. Port 8161 Belongs to Web Configuration
 
-Web console Classic thường vận hành nhờ Jetty, có thể dùng cấu hình `conf/jetty.xml` và được lắp vào broker qua cấu hình web. Vì vậy:
+Classic's web console typically runs on Jetty, may use `conf/jetty.xml`, and is wired into the broker via web configuration. Therefore:
 
-- Thấy `61616` trong `transportConnector` không chứng minh trang web `8161` hoạt động.
-- Không thấy chuỗi `8161` trong `activemq.xml` không chứng minh web console đã bị loại bỏ.
-- Web console lỗi chưa chắc khiến client JMS qua OpenWire lỗi.
+- Seeing `61616` in `transportConnector` does not prove the web page on `8161` works.
+- Not seeing the string `8161` in `activemq.xml` does not prove the web console has been removed.
+- A broken web console does not necessarily break JMS clients over OpenWire.
 
-JMS smoke test có thể thành công mà không cần truy cập giao diện web.
+A JMS smoke test can succeed without accessing the web UI.
 
-## 7. Xác minh broker đang thực sự lắng nghe
+## 7. Verifying the Broker Is Actually Listening
 
-### 7.1. Kiểm tra socket và tiến trình
+### 7.1. Checking Sockets and Processes
 
-**Linux (nếu có `ss`):**
+**Linux (if `ss` is available):**
 
 ```bash
 ss -ltn | grep -E ':(61616|8161)([[:space:]]|$)'
 ```
 
-**macOS (nếu có `lsof`):**
+**macOS (if `lsof` is available):**
 
 ```bash
 lsof -nP -iTCP:61616 -sTCP:LISTEN
@@ -295,9 +295,9 @@ Get-NetTCPConnection -State Listen |
     Select-Object LocalAddress, LocalPort, OwningProcess
 ```
 
-Khi nhìn thấy cổng ở trạng thái LISTEN, cần xác nhận **PID thực sự thuộc broker Classic của lab**. Trên Windows, dùng `Get-Process -Id <PID>` (thay `<PID>` bằng số thật). Trên Linux, có thể dùng `ss -ltnp` nếu user có quyền xem process. Một ứng dụng bất kỳ có thể chiếm cổng 61616; trạng thái LISTEN **không chứng minh protocol OpenWire hay đúng broker**.
+When you see a port in LISTEN state, verify that **the PID actually belongs to the lab's Classic broker**. On Windows, use `Get-Process -Id <PID>` (replace `<PID>` with the real number). On Linux, you can use `ss -ltnp` if your user has permission to view processes. Any application could occupy port 61616; LISTEN state **does not prove the OpenWire protocol or the right broker**.
 
-### 7.2. Kiểm tra kết nối TCP/HTTP
+### 7.2. Checking TCP/HTTP Connectivity
 
 **PowerShell:**
 
@@ -306,30 +306,30 @@ Test-NetConnection 127.0.0.1 -Port 61616
 Test-NetConnection 127.0.0.1 -Port 8161
 ```
 
-**Linux/macOS nếu cài `nc`:**
+**Linux/macOS if `nc` is installed:**
 
 ```bash
 nc -vz 127.0.0.1 61616
 nc -vz 127.0.0.1 8161
 ```
 
-Nếu web console được bật, mở `http://127.0.0.1:8161/admin/`. HTTP 401 hoặc biểu mẫu đăng nhập cho thấy **web server** đã trả lời, chưa cho thấy JMS thành công. Không suy rằng tài khoản/mật khẩu mẫu luôn được bật trên mọi bản phân phối; xác thực web và JMS có thể được cấu hình ở những lớp khác nhau.
+If the web console is enabled, open `http://127.0.0.1:8161/admin/`. An HTTP 401 or login form indicates the **web server** responded, not that JMS works. Do not assume sample usernames/passwords are always enabled across all distributions; web and JMS authentication can be configured at different layers.
 
-Có ba mức kiểm chứng:
+There are three levels of verification:
 
-1. **Process:** JVM đang chạy, log cho biết broker startup.
-2. **Socket:** Endpoint có listener và TCP handshake thành công.
-3. **JMS round-trip:** Client gửi message, broker route, consumer nhận và ack.
+1. **Process:** The JVM is running and logs show broker startup.
+2. **Socket:** The endpoint has a listener and the TCP handshake succeeds.
+3. **JMS round-trip:** A client sends a message, the broker routes it, and a consumer receives and acknowledges it.
 
-Mức thứ ba là phép thử có ý nghĩa nhất cho luồng tích hợp cơ bản.
+The third level is the most meaningful test for a basic integration flow.
 
-## 8. Viết một Java/JMS smoke test thực tế
+## 8. Writing a Practical Java/JMS Smoke Test
 
-Đoạn mã sau dùng ActiveMQ Classic **5.x** và API `javax.jms` phổ biến trên dòng client này. Nó sử dụng **queue**, tạo một thông điệp persistent, gửi vào broker standalone, nhận bằng selector theo `JMSCorrelationID` rồi gọi `acknowledge()`. Selector giúp các lần chạy dễ phân biệt message của mình với backlog cũ.
+The following code uses ActiveMQ Classic **5.x** and the `javax.jms` API common to this client line. It uses a **queue**, creates a persistent message, sends it to the standalone broker, receives it using a `JMSCorrelationID` selector, and calls `acknowledge()`. The selector helps separate each run's message from old backlog.
 
-Đối với **Jakarta Messaging** hoặc client tương ứng với Artemis, cần chọn dependency/namespace phù hợp; không đổi riêng `import` trong khi giữ thư viện của API khác.
+For **Jakarta Messaging** or the Artemis-corresponding client, choose the appropriate dependency/namespace; do not change only the `import` statements while keeping a library for a different API.
 
-Tạo dự án Maven trên máy thực hành ở một thư mục **ngoài thư mục cài đặt broker**:
+Create a Maven project on the lab machine in a directory **outside the broker installation directory**:
 
 ```text
 classic-smoke-test/
@@ -337,7 +337,7 @@ classic-smoke-test/
 └── src/main/java/lab/ClassicStandaloneSmokeTest.java
 ```
 
-### 8.1. File `pom.xml`
+### 8.1. `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -380,9 +380,9 @@ classic-smoke-test/
 </project>
 ```
 
-`5.18.4` là **phiên bản client ví dụ để tái lập mã nguồn**, không phải tuyên bố đây là phiên bản mới nhất hay thích hợp cho production. Khi đổi version broker, kiểm tra ma trận tương thích và cập nhật thư viện client tương ứng. Thuộc tính `maven.compiler.release=11` là mức ngôn ngữ sinh bytecode; bản JDK thực để chạy Maven vẫn phải có khả năng hỗ trợ mức này.
+`5.18.4` is an **example client version for reproducing the source code**, not a claim that it is the latest or suitable for production. When changing the broker version, check the compatibility matrix and update the client library accordingly. The `maven.compiler.release=11` property sets the target bytecode language level; the actual JDK running Maven must still support this level.
 
-### 8.2. File `ClassicStandaloneSmokeTest.java`
+### 8.2. `ClassicStandaloneSmokeTest.java`
 
 ```java
 package lab;
@@ -408,8 +408,8 @@ public final class ClassicStandaloneSmokeTest {
             brokerUrl = "tcp://127.0.0.1:61616";
         }
 
-        // Authentication tùy thuộc cấu hình broker lab.
-        // Không hardcode tài khoản/mật khẩu vào source code.
+        // Authentication depends on lab broker configuration.
+        // Do not hardcode credentials in source code.
         String username = System.getenv("ACTIVEMQ_USER");
         String password = System.getenv("ACTIVEMQ_PASSWORD");
         ActiveMQConnectionFactory factory =
@@ -426,7 +426,7 @@ public final class ClassicStandaloneSmokeTest {
             Queue destination =
                     session.createQueue("lab.classic.quickstart");
 
-            // Mỗi lần chạy có token riêng để tránh nhận nhầm message cũ.
+            // Each run uses a unique token to avoid picking up stale messages.
             String correlationId = UUID.randomUUID().toString();
             String selector =
                     "JMSCorrelationID = '" + correlationId + "'";
@@ -447,11 +447,11 @@ public final class ClassicStandaloneSmokeTest {
             Message incoming = consumer.receive(10000);
             if (!(incoming instanceof TextMessage)) {
                 throw new IllegalStateException(
-                        "Không nhận được TextMessage trong 10 giây");
+                        "Did not receive TextMessage within 10 seconds");
             }
             if (!correlationId.equals(incoming.getJMSCorrelationID())) {
                 throw new IllegalStateException(
-                        "JMSCorrelationID không đúng lượt chạy");
+                        "JMSCorrelationID does not match this run");
             }
 
             System.out.println("RECEIVED: "
@@ -459,7 +459,7 @@ public final class ClassicStandaloneSmokeTest {
             System.out.println("JMSMessageID: "
                     + incoming.getJMSMessageID());
 
-            // Giả lập xử lý nghiệp vụ hoàn tất; sau đó mới ack.
+            // Simulate business processing completion; acknowledge afterward.
             incoming.acknowledge();
             System.out.println("ACKNOWLEDGED");
 
@@ -475,7 +475,7 @@ public final class ClassicStandaloneSmokeTest {
 }
 ```
 
-Chạy từ thư mục dự án `classic-smoke-test` khi broker vẫn đang hoạt động:
+Run from the `classic-smoke-test` project directory while the broker is still running:
 
 **Linux/macOS:**
 
@@ -489,7 +489,7 @@ mvn -q compile exec:java -Dexec.mainClass=lab.ClassicStandaloneSmokeTest
 mvn -q compile exec:java "-Dexec.mainClass=lab.ClassicStandaloneSmokeTest"
 ```
 
-Kết quả mong đợi tương tự:
+Expected output is similar to:
 
 ```text
 SENT: Hello from ActiveMQ Classic standalone
@@ -498,41 +498,41 @@ JMSMessageID: ID:...
 ACKNOWLEDGED
 ```
 
-`JMSMessageID` thực tế do JMS provider gán. Nếu broker yêu cầu authentication, đặt biến môi trường `ACTIVEMQ_USER`/`ACTIVEMQ_PASSWORD` trong phiên terminal test theo quy trình an toàn của môi trường; nếu broker dùng TLS, URL và cấu hình truststore/client phải tương ứng.
+The actual `JMSMessageID` is assigned by the JMS provider. If the broker requires authentication, set `ACTIVEMQ_USER`/`ACTIVEMQ_PASSWORD` environment variables in your test terminal session following your environment's security practices; if the broker uses TLS, the URL and truststore/client configuration must match.
 
-**Giải thích kết quả:**
+**Explaining the output:**
 
-- `factory.createConnection` và `connection.start()` chứng tỏ đường kết nối JMS đã thiết lập và bắt đầu nhận.
-- `producer.send` gửi message lên queue qua broker; mặc dù gửi persistent, thời hạn lưu còn phụ thuộc các chính sách TTL/quota/storage.
-- `receive(10000)` chờ tối đa 10 giây; khi không có message đúng selector thì trả `null`.
-- `incoming.acknowledge()` xác nhận message đã tiêu thụ trong **session** theo ngữ nghĩa `CLIENT_ACKNOWLEDGE`. Nếu một session đã nhận nhiều message, lệnh này có thể xác nhận toàn bộ message đã tiêu thụ trước đó trên session, không chỉ một message.
-- Nếu client lỗi sau khi nhận nhưng trước ack, message có thể được giao lại. Những bài về transaction/redelivery sẽ đi sâu hơn vào điểm này.
+- `factory.createConnection` and `connection.start()` prove the JMS connection path is established and message delivery has started.
+- `producer.send` sends the message to the queue via the broker; although sent as persistent, retention duration still depends on TTL/quota/storage policies.
+- `receive(10000)` waits up to 10 seconds; if no message matches the selector, it returns `null`.
+- `incoming.acknowledge()` confirms the message was consumed in the **session** under `CLIENT_ACKNOWLEDGE` semantics. If a session has received multiple messages, this call can acknowledge all previously consumed messages on that session, not just one message.
+- If the client fails after receiving but before acknowledging, the message can be redelivered. Lessons on transactions/redelivery explore this in more depth.
 
-Selector riêng theo `JMSCorrelationID` không ngăn message của lần test lỗi nằm lại queue. Khi luyện tập nhiều lần, hãy kiểm tra backlog và dead-letter policy; không purge queue chung của ứng dụng khác. Một consumer khác trên cùng queue cũng có thể cạnh tranh nhận message nếu không dùng selector tương thích; hãy giữ lab độc lập.
+A `JMSCorrelationID` selector does not prevent messages from failed test runs from remaining in the queue. When practicing repeatedly, check backlog and dead-letter policies; do not purge a shared queue used by other applications. Another consumer on the same queue could also compete for messages if it does not use a compatible selector; keep labs isolated.
 
-## 9. Thử nghiệm xác định cấu hình bằng dấu hiệu quan sát được
+## 9. Experiment to Identify Configuration via Observable Signs
 
-Sau khi Java/JMS smoke test PASS:
+After the Java/JMS smoke test passes:
 
-1. Ghi nhận đường dẫn đầy đủ tới `activemq.xml` đã xác minh ở mục 5 và giá trị `brokerName` hiện tại.
-2. Dừng broker `console` bằng Ctrl+C và chờ shutdown.
-3. **Sao lưu file** của instance lab để có thể phục hồi.
-4. Thay đổi **thuộc tính `brokerName` của phần tử broker hiện hữu** thành `classic-lab-002`, không xóa các bean/namespace khác.
-5. Khởi động lại `console`, xác nhận tên broker mới xuất hiện đúng trong log/JMX.
-6. Chạy lại Java smoke test. Nếu OpenWire vẫn dùng đúng endpoint, kết quả phải tiếp tục có `SENT`, `RECEIVED` và `ACKNOWLEDGED`.
-7. Dừng broker, hoàn nguyên cấu hình rồi khởi động lại nếu cần.
+1. Record the full path to `activemq.xml` verified in section 5 and the current `brokerName` value.
+2. Stop the `console` broker with Ctrl+C and wait for shutdown.
+3. **Back up the file** of the lab instance so you can restore it.
+4. Change the **`brokerName` attribute of the existing broker element** to `classic-lab-002`, without deleting other beans/namespaces.
+5. Restart `console` and confirm the new broker name appears properly in logs/JMX.
+6. Re-run the Java smoke test. If OpenWire still uses the right endpoint, the output must continue showing `SENT`, `RECEIVED`, and `ACKNOWLEDGED`.
+7. Stop the broker, revert the configuration, and restart if needed.
 
-Nếu `brokerName` không đổi sau restart, có thể bạn đang sửa **khác tệp runtime** hoặc đang quan sát process cũ. Kiểm tra lại URI XBean, BASE/CONF, PID và log. Thử nghiệm này chỉ thay đổi **broker lab** mà người học có quyền quản lý, không áp dụng vào broker production hoặc của nhóm khác.
+If `brokerName` does not change after restart, you may be editing **a different file than the runtime one** or observing an old process. Recheck the XBean URI, BASE/CONF, PID, and logs. This experiment only modifies a **lab broker** you are authorized to manage; do not apply it to production or another team's broker.
 
-## 10. Lỗi cổng trùng và thư mục dữ liệu bị khóa
+## 10. Port Conflicts and Locked Data Directories
 
-Nếu broker báo:
+If the broker reports:
 
 ```text
 java.net.BindException: Address already in use
 ```
 
-thì một trong các cổng mà broker muốn bind đã có tiến trình sử dụng. Không chỉ kiểm tra 61616: nếu config bật connector khác hoặc web 8161, cổng bị trùng có thể nằm ở đó.
+then one of the ports the broker wants to bind is already used by another process. Do not check only 61616: if the config enables another connector or web port 8161, the conflicting port may be there.
 
 **Linux:**
 
@@ -548,63 +548,63 @@ Get-NetTCPConnection -State Listen |
     Select-Object LocalAddress, LocalPort, OwningProcess
 ```
 
-Không kết thúc một PID khi chưa biết đó là dịch vụ nào. Nếu đúng là instance lab cũ, dừng nó bằng cách dừng launcher/service tương ứng.
+Do not terminate a PID before knowing what service it is. If it is indeed an old lab instance, stop it by stopping the corresponding launcher/service.
 
-Một lỗi khác xuất phát từ **KahaDB/store lock**: hai broker khác cổng nhưng trỏ cùng `dataDirectory` vẫn có thể tranh chấp khóa dữ liệu. Nếu muốn tạo hai instance độc lập, cần tách **cổng, tên broker và thư mục data**. Không xóa file journal/lock tùy tiện để “ép” broker khởi động khi một process khác còn giữ store.
+Another error comes from the **KahaDB/store lock**: two brokers on different ports pointing to the same `dataDirectory` will still contend for the data lock. If you want two independent instances, separate the **ports, broker name, and data directory**. Do not arbitrarily delete journal/lock files to "force" a broker to start while another process still holds the store.
 
-## 11. Bảng chẩn đoán nhanh
+## 11. Quick Diagnostic Table
 
-| Triệu chứng | Khả năng | Cách xác minh |
+| Symptom | Possibility | How to verify |
 |---|---|---|
-| `java` không tìm thấy | `PATH`/`JAVA_HOME` chưa đúng. | `java -version`, `javac -version`, biến môi trường. |
-| `UnsupportedClassVersionError` | JDK runtime không phù hợp bytecode của broker/client. | So sánh yêu cầu Java của bản Classic/JMS client và JVM thực tế. |
-| Không có `bin/activemq.bat` | Sai thư mục hoặc bản phân phối có script Windows ở vị trí khác. | Tìm launcher trong `bin` của đúng bản đã tải. |
-| Broker thoát ngay sau khi chạy | Lỗi XML, quyền ghi, Java, port, store hoặc plugin. | Xem exception đầu tiên trong log console, đừng chỉ đọc dòng cuối. |
-| `Address already in use` | Một connector trùng với process khác. | Đối chiếu các port trong config với PID đang LISTEN. |
-| Lỗi KahaDB lock | Hai broker dùng cùng kho dữ liệu. | Kiểm tra dataDirectory và instance còn chạy. |
-| TCP 61616 mở nhưng JMS client lỗi | Sai broker/protocol, authentication hoặc TLS. | Đối chiếu transport URI, client stack trace, server log. |
-| Java báo `not authorized` | Client không có quyền connect/send/consume. | Kiểm tra security plugin, user và quyền destination. |
-| `receive` timeout | Sai queue, selector, có consumer cạnh tranh hoặc message không được lưu/route. | Kiểm tra queue count, selector, producer log và destination. |
-| Sửa XML nhưng không có tác dụng | Sai BASE/CONF, URI override hoặc chưa restart. | Đối chiếu process, URI cấu hình được nạp và brokerName sau khởi động. |
-| Không mở được web 8161 nhưng JMS chạy | Web console bị tắt, đổi port hoặc firewall chặn. | Kiểm tra web/Jetty riêng; OpenWire không phụ thuộc cổng HTTP. |
-| Message xuất hiện lần nữa | Chưa ack/commit, mất kết nối hoặc redelivery. | Kiểm tra quy tắc acknowledgment, log và `JMSRedelivered`. |
+| `java` not found | `PATH`/`JAVA_HOME` is incorrect. | `java -version`, `javac -version`, environment variables. |
+| `UnsupportedClassVersionError` | Runtime JDK does not match broker/client bytecode. | Compare Java requirements of the Classic/JMS client version with the actual JVM. |
+| Missing `bin/activemq.bat` | Wrong directory or Windows scripts are in a different location in this distribution. | Locate the launcher in `bin` of the exact distribution downloaded. |
+| Broker exits immediately after start | XML error, write permissions, Java, port, store, or plugin issue. | Read the first exception in the console log, not just the last line. |
+| `Address already in use` | A connector conflicts with another process. | Cross-check ports in config with PIDs in LISTEN state. |
+| KahaDB lock error | Two brokers are using the same data store. | Check `dataDirectory` and still-running instances. |
+| TCP 61616 is open but JMS client fails | Wrong broker/protocol, authentication, or TLS mismatch. | Cross-check transport URI, client stack trace, and server logs. |
+| Java reports `not authorized` | Client lacks connect/send/consume permission. | Check security plugin, user, and destination permissions. |
+| `receive` times out | Wrong queue, selector, competing consumer, or message not stored/routed. | Check queue count, selector, producer logs, and destination. |
+| Editing XML has no effect | Wrong BASE/CONF, URI override, or forgot to restart. | Cross-check process, loaded config URI, and `brokerName` after startup. |
+| Cannot open web 8161 while JMS works | Web console disabled, port changed, or firewall blocked. | Check web/Jetty separately; OpenWire does not depend on the HTTP port. |
+| Message reappears | Not acknowledged/committed, lost connection, or redelivery. | Check acknowledgment rules, logs, and `JMSRedelivered`. |
 
-Khi gặp lỗi, nên lưu lại **thời điểm**, **PID**, **brokerName**, **URI connector**, **đường dẫn cấu hình runtime**, **tên queue/topic** và **stack trace**. Những dữ kiện này giúp tránh sửa nhầm file hoặc chẩn đoán nhầm một process khác.
+When troubleshooting, record the **timestamp**, **PID**, **`brokerName`**, **connector URI**, **runtime config path**, **queue/topic name**, and **stack trace**. These facts help prevent editing the wrong file or diagnosing a different process.
 
-## 12. Những nguyên tắc an toàn và vận hành khi làm lab
+## 12. Safety and Operational Principles for Labs
 
-- **Chỉ mở cổng cần thiết:** Trong lab một máy, bind OpenWire về `127.0.0.1` nếu không cần client từ máy khác. Trên môi trường dùng chung, cần firewall, TLS và phân quyền.
-- **Không tin credential mặc định:** Một số bản mẫu có tài khoản demo; không dùng mặc định trong môi trường công khai. Không ghi mật khẩu vào source code hoặc commit lên repository.
-- **Không nhầm cơ chế persistence:** `DeliveryMode.PERSISTENT` không có nghĩa dữ liệu được lưu vô thời hạn; TTL, quota, store và DLQ policy vẫn áp dụng.
-- **Không dùng chung data directory:** Tách store của các instance để tránh lock và hỏng giả định dữ liệu.
-- **Dừng đúng cách:** Dừng broker qua console/launcher và chờ store shutdown trước khi thay hoặc di chuyển thư mục data.
-- **Phân biệt sản phẩm:** Classic dùng `activemq.xml` theo Spring/XBean; Artemis có mô hình address/routing type/queue và cấu hình broker riêng. Lệnh `activemq console` ở đây là launcher của Classic.
+- **Open only necessary ports:** In a single-machine lab, bind OpenWire to `127.0.0.1` if clients from other machines are not needed. In shared environments, use firewalls, TLS, and authorization.
+- **Do not trust default credentials:** Some sample distributions include demo accounts; do not use defaults in exposed environments. Never write passwords into source code or commit them to a repository.
+- **Do not misunderstand persistence:** `DeliveryMode.PERSISTENT` does not mean data is stored indefinitely; TTL, quotas, store limits, and DLQ policies still apply.
+- **Do not share a data directory:** Separate stores across instances to prevent lock contention and data corruption assumptions.
+- **Stop cleanly:** Stop the broker via console/launcher and wait for the store to shut down before replacing or moving the data directory.
+- **Distinguish products:** Classic uses `activemq.xml` with Spring/XBean; Artemis has its own address/routing type/queue model and broker configuration. The `activemq console` command here is Classic's launcher.
 
-## 13. Checklist hoàn thành lab
+## 13. Lab Completion Checklist
 
-- [ ] Ghi nhận phiên bản Java, Maven và Apache ActiveMQ Classic.
-- [ ] Xác định thư mục cài đặt và đường dẫn tuyệt đối tới tệp `activemq.xml`.
-- [ ] Khởi động `console` và quan sát broker started không có lỗi fatal.
-- [ ] Xác minh cấu hình **đang nạp**, không chỉ file tồn tại trên ổ đĩa.
-- [ ] Kiểm tra cổng OpenWire từ file, log và listener thực tế.
-- [ ] Phân biệt được port JMS 61616 và web console 8161.
-- [ ] Chạy được Java/JMS smoke test `SENT` → `RECEIVED` → `ACKNOWLEDGED`.
-- [ ] Dừng/restart broker và có thể nhận biết thay đổi `brokerName` trong bản lab.
+- [ ] Recorded Java, Maven, and Apache ActiveMQ Classic versions.
+- [ ] Identified the installation directory and absolute path to `activemq.xml`.
+- [ ] Started `console` and observed broker started without fatal errors.
+- [ ] Verified the **loaded** configuration, not merely that a file exists on disk.
+- [ ] Verified the OpenWire port from config file, logs, and actual listener.
+- [ ] Distinguished JMS port 61616 from web console port 8161.
+- [ ] Ran the Java/JMS smoke test `SENT` → `RECEIVED` → `ACKNOWLEDGED`.
+- [ ] Stopped/restarted the broker and confirmed observable `brokerName` changes in the lab instance.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Có hai bản Classic A và B, mỗi bản đều có `conf/activemq.xml`. Sửa A nhưng broker chạy từ B thì sao?**  
-Broker B không tự đọc file của A. Phải xác nhận launcher, BASE/CONF và log XBean để tìm đúng tệp runtime.
+**1. There are two Classic installations A and B, each with its own `conf/activemq.xml`. What happens if you edit A while the broker runs from B?**  
+Broker B does not automatically read A's file. You must verify the launcher, BASE/CONF, and XBean logs to find the actual runtime file.
 
-**2. TCP 61616 đang LISTEN có đủ để kết luận Java/JMS hoạt động?**  
-Chưa. Cần xác nhận PID của broker, protocol OpenWire, quyền kết nối và làm phép thử gửi/nhận message.
+**2. Is TCP 61616 in LISTEN state enough to conclude Java/JMS works?**  
+No. You must verify the broker PID, OpenWire protocol, connection permissions, and perform a message send/receive test.
 
-**3. Đổi OpenWire sang port 8161 thì có biến nó thành web console?**  
-Không. OpenWire là transport JMS, còn web console dùng HTTP/Jetty. Cùng số cổng không làm hai giao thức thay thế nhau.
+**3. Does changing OpenWire to port 8161 turn it into the web console?**  
+No. OpenWire is a JMS transport, whereas the web console uses HTTP/Jetty. Using the same port number does not make the two protocols interchangeable.
 
-**4. Hai broker khác port nhưng dùng chung KahaDB có thể coi là hai instance độc lập?**  
-Không. Store lock và trạng thái persistence có thể xung đột. Tách data directory cho các instance độc lập, trừ khi thiết kế một kiến trúc shared-store HA có kiểm soát.
+**4. Can two brokers on different ports sharing the same KahaDB be considered two independent instances?**  
+No. Store locks and persistence state will conflict. Separate data directories for independent instances, unless designing a controlled shared-store HA architecture.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Quy trình làm việc vững chắc với ActiveMQ Classic standalone là: **kiểm tra JDK và bản phân phối → chạy đúng launcher → xác định tệp `activemq.xml` đang nạp → xác minh connector và port → gửi/nhận/acknowledge bằng Java/JMS**. File `conf/activemq.xml` là điểm bắt đầu thường gặp, nhưng chỉ đường dẫn runtime và bằng chứng khởi động mới khẳng định nó có hiệu lực. Khi nền tảng này ổn định, các bài queue/topic, acknowledgment, transaction, redelivery, DLQ và bảo mật sẽ có môi trường thực hành dễ quan sát và gỡ lỗi.
+A solid workflow with standalone ActiveMQ Classic is: **verify JDK and distribution → run the right launcher → identify the loaded `activemq.xml` → verify connectors and ports → send/receive/acknowledge with Java/JMS**. `conf/activemq.xml` is the usual starting point, but only the runtime path and startup evidence prove it is in effect. Once this foundation is stable, lessons on queues/topics, acknowledgment, transactions, redelivery, DLQ, and security will have an observable, easy-to-debug lab environment.

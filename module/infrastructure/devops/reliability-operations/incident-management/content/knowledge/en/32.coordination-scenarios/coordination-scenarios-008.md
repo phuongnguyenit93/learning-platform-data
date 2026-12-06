@@ -1,49 +1,49 @@
-# Sự cố kéo dài qua nhiều ca và nhiều múi giờ
+# Incident Spanning Multiple Shifts and Time Zones
 
-Một incident kéo dài qua nhiều giờ hoặc nhiều ngày thường thay đổi người trực, người chỉ huy, chuyên gia hỗ trợ và nhóm stakeholder nhiều lần. Mỗi lần chuyển ca đều có nguy cơ mất bối cảnh: quyết định cũ không được giải thích, action không còn owner, giả thuyết bị xem nhầm là sự thật, hoặc nhóm mới lặp lại một thao tác đã thất bại. Khi các nhóm ở nhiều múi giờ, vấn đề còn phức tạp hơn vì timestamp, giờ làm việc và thời điểm cập nhật có thể bị hiểu khác nhau.
+An incident lasting many hours or days often changes on-call responders, commanders, supporting specialists, and stakeholder groups multiple times. Every shift transition carries the risk of losing context: past decisions go unexplained, actions lose owners, hypotheses get mistaken for facts, or the incoming team repeats an action that already failed. When teams span multiple time zones, the problem compounds because timestamps, working hours, and update times can be interpreted differently.
 
-Bài thuộc chương **Tình huống phối hợp** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài mô phỏng một incident checkout kéo dài qua nhiều ca và nhiều múi giờ. Người học sẽ thiết kế mô hình duy trì chỉ huy, bàn giao quyền và trách nhiệm, giữ một bức tranh tình hình chung, đồng bộ timeline, quản lý action/risk/workstream, duy trì truyền thông theo audience và bảo đảm đội nhận có thể tiếp tục xử lý mà không phải tái dựng incident từ đầu.
+This lesson belongs to the **Coordination Scenarios** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It simulates a checkout incident spanning multiple shifts and time zones. Learners design a model to sustain command, hand over authority and accountability, maintain a common operating picture, synchronize timelines, manage actions/risks/workstreams, sustain audience-tailored communications, and ensure the receiving team can continue without reconstructing the incident from scratch.
 
-> **Nguyên tắc:** Incident không được reset khi ca trực kết thúc. Context, quyết định, risk và ownership phải được chuyển giao có xác nhận. Mọi timestamp chuẩn hóa theo UTC; người nhận có thể xem giờ địa phương nhưng không được làm mất mốc UTC. Handoff hoàn tất khi người nhận read-back trạng thái, ưu tiên, action, risk và quyền quyết định, đồng thời xác nhận nhận trách nhiệm cụ thể.
+> **Principle:** An incident does not reset when a shift ends. Context, decisions, risks, and ownership must be handed over with explicit acknowledgement. Standardize all timestamps in UTC; recipients may view local time without losing the UTC anchor. A handoff is complete only when the recipient reads back status, priorities, actions, risks, and decision authority, and confirms taking specific accountability.
 
-Các thời gian, role, service, impact và ngưỡng trong bài là dữ liệu mô phỏng. Tổ chức cần điều chỉnh theo incident policy, on-call coverage, labor/fatigue policy, security requirements và escalation directory thực tế. Không dùng bài tập để tạo lịch trực production hoặc tự thay đổi quyền truy cập.
+Times, roles, services, impacts, and thresholds in this lesson are simulated data. Organizations must adapt them to their actual incident policies, on-call coverage, labor/fatigue policies, security requirements, and escalation directories. Do not use the exercise to build production rotas or self-modify access permissions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài tập, người học có thể:
+After this exercise, learners will be able to:
 
-- Duy trì một incident record xuyên nhiều ca mà không mất timeline hoặc quyết định;
-- Phân biệt shift handover với Incident Commander transfer;
-- Chuẩn hóa timestamp theo UTC và chuyển giờ địa phương có timezone rõ;
-- Chuẩn bị handoff package đủ để đội kế tiếp tiếp tục trong thời gian ngắn;
-- Thực hiện read-back và xác nhận ownership hai chiều;
-- Duy trì common operating picture giữa các nhóm ở nhiều múi giờ;
-- Quản lý action, workstream, residual risk và escalation qua nhiều ca;
-- Duy trì cadence truyền thông cho responders, leadership, support và service owners;
-- Phát hiện action vô chủ, decision stale và risk không được review;
-- Quản lý fatigue, staffing và quyền truy cập khi incident kéo dài;
-- Đánh giá chất lượng handoff bằng evidence và corrective actions.
+- Maintain a single incident record across multiple shifts without losing timelines or decisions;
+- Distinguish shift handover from Incident Commander transfer;
+- Standardize timestamps in UTC and convert local times with explicit time zones;
+- Prepare a handoff package sufficient for the incoming team to resume quickly;
+- Conduct read-backs and two-way ownership confirmation;
+- Sustain a common operating picture across teams in multiple time zones;
+- Manage actions, workstreams, residual risks, and escalations across shifts;
+- Maintain communication cadences for responders, leadership, support, and service owners;
+- Detect ownerless actions, stale decisions, and unreviewed risks;
+- Manage fatigue, staffing, and access permissions during prolonged incidents;
+- Evaluate handoff quality using evidence and corrective actions.
 
-## 2. Kết quả cần nộp
+## 2. Deliverables
 
-Nhóm hoàn thành bài khi tạo được:
+Teams complete the exercise by producing:
 
-1. **Incident continuity plan:** mô hình chỉ huy, workstream và lịch overlap;
-2. **UTC timeline:** sự kiện, quyết định, mitigation và handoff theo thứ tự;
-3. **Common operating picture:** severity/state, impact, knowns/unknowns, mitigation và next priorities;
-4. **Handoff package:** summary, decision/action/risk registers, links và next checkpoints;
-5. **Read-back record:** người giao, người nhận, thời điểm, scope và xác nhận;
-6. **Communication plan:** audience, owner, cadence, next update và timezone;
-7. **Coverage plan:** on-call roles, backup, fatigue checks và escalation;
-8. **After-action review:** findings, corrective actions, owners và verification.
+1. **Incident continuity plan:** command model, workstreams, and overlap schedule;
+2. **UTC timeline:** events, decisions, mitigations, and handoffs in sequence;
+3. **Common operating picture:** severity/state, impact, knowns/unknowns, mitigations, and next priorities;
+4. **Handoff package:** summary, decision/action/risk registers, links, and next checkpoints;
+5. **Read-back record:** outgoing, incoming, timestamp, scope, and confirmation;
+6. **Communication plan:** audiences, owners, cadences, next updates, and time zones;
+7. **Coverage plan:** on-call roles, backups, fatigue checks, and escalations;
+8. **After-action review:** findings, corrective actions, owners, and verification.
 
-Không coi một email hoặc tin nhắn “đã bàn giao” là bằng chứng đầy đủ nếu chưa có người nhận, phạm vi và read-back.
+Do not treat an email or message saying "handed over" as sufficient evidence without a named recipient, scope, and read-back.
 
-## 3. Kịch bản xuyên suốt: checkout incident kéo dài
+## 3. Running Scenario: Prolonged Checkout Incident
 
-Một deployment checkout API gây lỗi không ổn định tại một số region. Đội ứng cứu đã giới hạn rollout và áp dụng traffic control, nhưng còn payment intents cần đối soát, queue backlog cần theo dõi và một dependency chưa ổn định. Incident tiếp tục qua nhiều ca. Nhóm APAC mở incident, EMEA tiếp nhận command, sau đó Americas tiếp tục điều tra dependency; APAC trở lại để theo dõi business validation.
+A checkout API deployment causes intermittent errors across several regions. Responders have bounded the rollout and applied traffic controls, yet payment intents still need reconciliation, queue backlogs require monitoring, and a dependency remains unstable. The incident continues across multiple shifts. APAC opens the incident, EMEA takes command, Americas continues investigating the dependency, and APAC returns to oversee business validation.
 
-### 3.1. Dữ liệu mô phỏng
+### 3.1. Simulated Data
 
 ```text
 [EXERCISE ONLY]
@@ -57,408 +57,408 @@ Mitigation: canary rollout paused; traffic limited to stable pool
 Open workstreams: service health, payment reconciliation, queue backlog, customer support
 ```
 
-Dữ liệu này là điểm bắt đầu của exercise. Severity, impact và trạng thái có thể thay đổi theo inject; người tham gia phải ghi lại lý do và evidence cho mỗi lần thay đổi.
+This data is the exercise starting point. Severity, impact, and state may change with injects; participants must record the reason and evidence for each change.
 
-### 3.2. Bối cảnh các nhóm
+### 3.2. Team Context
 
-| Nhóm | Vai trò chính | Phạm vi hỗ trợ |
+| Team | Primary Role | Support Scope |
 |---|---|---|
-| APAC Operations | Incident mở đầu và service operations | Checkout, traffic, regional health |
-| EMEA Reliability | Nhận command và phối hợp liên nhóm | Dependency, platform, reliability |
-| Americas Payments | Điều tra payment provider và reconciliation | Payment intents, provider escalation |
-| Business/Support | Customer impact và hướng dẫn đã duyệt | Support volume, business priority |
-| Security/Data specialists | Tham vấn khi có data/security signal | Evidence, integrity, access |
+| APAC Operations | Opens incident and service operations | Checkout, traffic, regional health |
+| EMEA Reliability | Assumes command and cross-team coordination | Dependencies, platform, reliability |
+| Americas Payments | Investigates payment provider and reconciliation | Payment intents, provider escalation |
+| Business/Support | Customer impact and approved guidance | Support volume, business priorities |
+| Security/Data Specialists | Consulted on data/security signals | Evidence, integrity, access |
 
-Tên nhóm và nhiệm vụ là giả lập. Trong thực tế phải tra escalation directory và service ownership đã được phê duyệt.
+Team names and duties are fictional. In practice, consult approved escalation directories and service ownership catalogs.
 
-## 4. Vì sao incident continuity cần thiết?
+## 4. Why Is Incident Continuity Necessary?
 
-Khi incident vượt qua một ca trực, các vấn đề thường xuất hiện:
+When an incident spans beyond one shift, recurring failures emerge:
 
-- Người mới không biết vì sao mitigation đang bật;
-- Decision log chỉ ghi kết quả mà thiếu rationale;
-- Một action được hai ca thực hiện song song;
-- Người nhận tưởng giả thuyết là root cause đã xác nhận;
-- Một risk hết hạn nhưng không có người review;
-- Status update gửi theo giờ địa phương gây nhầm thời điểm;
-- Người có quyền quyết định đã rời ca nhưng chưa transfer authority;
-- Nhóm mới lặp lại điều tra đã hoàn tất;
-- Ca trực mệt mỏi, bỏ sót signal hoặc không dám escalation;
-- Access tạm thời không được thu hồi sau khi workstream kết thúc.
+- Incoming responders do not know why a mitigation is active;
+- Decision logs record only outcomes without rationale;
+- An action is executed concurrently by two shifts;
+- Recipients mistake hypotheses for confirmed root causes;
+- A risk expires with no reviewer;
+- Status updates sent in local time cause confusion about timing;
+- A decision authority leaves shift without transferring authority;
+- The incoming team repeats an already-completed investigation;
+- Exhausted shifts miss signals or hesitate to escalate;
+- Temporary access is not revoked once a workstream ends.
 
-Continuity plan biến các rủi ro này thành các control có owner, checkpoint và evidence.
+A continuity plan turns these risks into controls with owners, checkpoints, and evidence.
 
-## 5. Mô hình follow-the-sun và overlap
+## 5. Follow-the-Sun Model and Overlap
 
-Follow-the-sun cho phép nhóm ở múi giờ khác tiếp tục công việc khi nhóm trước kết thúc ngày làm việc. Tuy nhiên, chuyển ca không nên dựa vào việc người mới tự đọc toàn bộ chat history.
+Follow-the-sun allows teams in other time zones to continue work as the prior team ends its workday. However, shift transitions must never rely on the incoming responder reading the entire chat history.
 
-### 5.1. Lịch overlap minh họa
+### 5.1. Illustrative Overlap Schedule
 
-Dùng UTC làm lịch chuẩn:
+Use UTC as the canonical schedule:
 
-| Shift | UTC coverage | Vai trò chính | Overlap |
+| Shift | UTC Coverage | Primary Role | Overlap |
 |---|---|---|---|
 | APAC | 06:00–14:00 UTC | Service operations / regional lead | 12:00–14:00 |
-| EMEA | 12:00–20:00 UTC | Incident command / reliability | 12:00–14:00 và 18:00–20:00 |
+| EMEA | 12:00–20:00 UTC | Incident command / reliability | 12:00–14:00 and 18:00–20:00 |
 | Americas | 18:00–02:00 UTC | Payments / provider / platform | 18:00–20:00 |
 | APAC next rotation | 00:00–08:00 UTC | Service validation / operations | 00:00–02:00 |
 
-Lịch này chỉ minh họa overlap hai giờ giữa các nhóm liền kề; tổ chức cần điều chỉnh coverage, nghỉ ngơi, ngày nghỉ và yêu cầu lao động. Không thiết kế để một cá nhân trực liên tục qua nhiều shift.
+This schedule only illustrates two-hour overlaps between adjacent teams; organizations must adjust coverage, rest periods, holidays, and labor rules. Never design schedules where one individual works continuously across multiple shifts.
 
-### 5.2. Overlap là thời gian chuyển giao, không phải họp lại từ đầu
+### 5.2. Overlap Is for Transfer, Not Starting Over
 
-Trong overlap, đội đang giữ incident tóm tắt current state, các quyết định và action quan trọng. Đội nhận đặt câu hỏi, xác minh link/evidence, read-back và nhận ownership. Các workstream có thể chuyển riêng nếu người nhận và phạm vi được ghi rõ.
+During overlap, the outgoing team summarizes current state, key decisions, and priority actions. The incoming team asks questions, verifies links/evidence, reads back, and accepts ownership. Workstreams may transfer individually if recipients and scopes are explicitly recorded.
 
-Nếu overlap không có, dùng asynchronous handoff có acknowledgement bắt buộc và escalation khi chưa có người nhận. Với incident severity cao, cân nhắc giữ người bàn giao trong bridge tới khi người nhận đủ context theo policy.
+If no overlap exists, use an asynchronous handoff with mandatory acknowledgement and escalation if no recipient confirms. For high-severity incidents, consider keeping the outgoing responder on the bridge until the incoming responder has sufficient context per policy.
 
-## 6. UTC, giờ địa phương và daylight saving
+## 6. UTC, Local Time, and Daylight Saving
 
-### 6.1. Một nguồn thời gian chuẩn
+### 6.1. One Canonical Time Reference
 
-Mọi incident event, decision, action due time và update schedule phải có timestamp UTC dạng ISO 8601, ví dụ `2026-01-14T14:00:00Z`. Giao diện có thể hiển thị thêm giờ địa phương của người xem nhưng UTC vẫn là mốc đối chiếu.
+Every incident event, decision, action due time, and update schedule must carry an ISO 8601 UTC timestamp, e.g., `2026-01-14T14:00:00Z`. Interfaces may also display the viewer's local time, while UTC remains the authoritative reference.
 
-### 6.2. Ghi timezone đầy đủ
+### 6.2. Write Complete Time Zones
 
-Không ghi “09:00 local” hoặc “sáng mai” trong handoff. Ghi ngày, giờ, timezone identifier và UTC tương ứng. Ví dụ:
+Never write "09:00 local" or "tomorrow morning" in a handoff. Write date, time, timezone identifier, and corresponding UTC. Example:
 
-| Nơi | Timezone identifier | Ví dụ cùng thời điểm |
+| Location | Timezone Identifier | Example Same Moment |
 |---|---|---|
-| TP. Hồ Chí Minh | `Asia/Ho_Chi_Minh` | 14:00 UTC = 21:00 ICT |
+| Ho Chi Minh City | `Asia/Ho_Chi_Minh` | 14:00 UTC = 21:00 ICT |
 | Singapore | `Asia/Singapore` | 14:00 UTC = 22:00 SGT |
-| London | `Europe/London` | 14:00 UTC = 14:00 GMT vào tháng 1 |
-| Los Angeles | `America/Los_Angeles` | 14:00 UTC = 06:00 PST vào tháng 1 |
+| London | `Europe/London` | 14:00 UTC = 14:00 GMT in January |
+| Los Angeles | `America/Los_Angeles` | 14:00 UTC = 06:00 PST in January |
 
-Offset của London và Los Angeles thay đổi theo daylight saving. Dùng IANA timezone database hoặc công cụ lịch chuẩn để chuyển đổi theo ngày cụ thể; không hard-code một offset quanh năm.
+London and Los Angeles offsets shift with daylight saving time. Use the IANA timezone database or standard calendar tools to convert for the specific date; never hard-code one offset year-round.
 
-### 6.3. Các lỗi thời gian thường gặp
+### 6.3. Common Time Errors
 
-- Chỉ ghi local time, không ghi timezone;
-- Dùng abbreviation mơ hồ như CST hoặc IST;
-- Quên daylight saving khi đổi mùa;
-- Due time không có ngày hoặc timezone;
-- Log từ máy chủ lệch clock;
-- Sort chuỗi thời gian không chuẩn hóa;
-- Nhầm event time với observed/ingestion time.
+- Writing local time without a timezone;
+- Using ambiguous abbreviations like CST or IST;
+- Forgetting daylight saving transitions;
+- Due times lacking dates or time zones;
+- Logs from servers with clock skew;
+- Sorting unnormalized time strings;
+- Confusing event time with observed/ingestion time.
 
-Khi có clock skew, giữ timestamp gốc và ghi observed time cùng nguồn. Không tự sửa timestamp gốc trong evidence.
+When clock skew exists, preserve the original timestamp and log observed time alongside the source. Never alter raw timestamps in evidence.
 
-## 7. Shift handover và Incident Commander transfer là hai việc khác nhau
+## 7. Shift Handover and Incident Commander Transfer Are Different
 
-**Shift handover** chuyển công việc và trách nhiệm của một nhóm/ca sang nhóm tiếp theo. **Incident Commander transfer** chuyển quyền điều phối incident và quyền quyết định thuộc vai trò IC theo incident policy.
+**Shift handover** transfers a team's or shift's tasks and duties to the next shift. **Incident Commander transfer** transfers overall incident coordination and IC decision authority per incident policy.
 
-Có thể chuyển một workstream mà IC vẫn giữ command. Cũng có thể chuyển IC nhưng một số technical owner tiếp tục giữ action của họ. Hai việc cần record riêng.
+A workstream can transfer while the IC retains command. Conversely, the IC can transfer while certain technical owners keep their actions. Record both separately.
 
-### 7.1. Khi nào cần transfer IC?
+### 7.1. When Is IC Transfer Needed?
 
-- IC sắp hết ca và không thể tiếp tục coverage;
-- Incident chuyển sang time zone khác;
-- Cần người có thẩm quyền hoặc domain expertise khác;
-- Incident mở rộng severity/scope;
-- IC cần nghỉ hoặc thay thế vì fatigue;
-- Governance yêu cầu rotation.
+- The IC's shift is ending without continued coverage;
+- The incident shifts across time zones;
+- Different authority or domain expertise is needed;
+- Incident severity/scope expands;
+- The IC needs rest or relief due to fatigue;
+- Governance requires rotation.
 
-### 7.2. Điều kiện transfer
+### 7.2. Transfer Conditions
 
-- Người nhận có đủ authority và đã chấp nhận role;
-- Handoff summary đã được read-back;
-- Open decisions, risks và next checkpoints đã rõ;
-- Bridge/channel/incident record cập nhật IC mới;
-- Scribe ghi timestamp, người giao và người nhận;
-- Stakeholder biết ai là IC hiện tại.
+- Recipient holds required authority and accepted the role;
+- Handoff summary was read back;
+- Open decisions, risks, and next checkpoints are clear;
+- Bridge/channel/incident record reflects the new IC;
+- Scribe recorded timestamp, outgoing IC, and incoming IC;
+- Stakeholders know who the current IC is.
 
-Không suy ra command đã chuyển chỉ vì người nhận tham gia bridge hoặc bắt đầu phát biểu.
+Never infer command transferred simply because the incoming person joined the bridge or started speaking.
 
-## 8. Vai trò và trách nhiệm xuyên nhiều ca
+## 8. Roles and Responsibilities Across Shifts
 
-| Vai trò | Trách nhiệm liên tục |
+| Role | Ongoing Responsibility |
 |---|---|
-| Incident Commander | Ưu tiên, severity, coordination, decision authority |
-| Deputy/Incoming IC | Chuẩn bị nhận command, xác minh context và coverage |
-| Operations Lead | Service health, mitigation và operational readiness |
-| Technical Workstream Lead | Điều tra một domain, evidence và technical actions |
-| Scribe | Timeline, decision/action/risk logs và handoff record |
-| Communications Lead | Status update theo audience và cadence |
-| Business/Support Liaison | Customer/business impact và approved guidance |
-| Risk Owner | Residual risk, review/expiry và treatment |
-| Shift Lead | Staffing, on-call coverage và fatigue escalation |
+| Incident Commander | Priorities, severity, coordination, decision authority |
+| Deputy/Incoming IC | Prepares to assume command, verifies context and coverage |
+| Operations Lead | Service health, mitigations, and operational readiness |
+| Technical Workstream Lead | Investigates one domain, evidence, and technical actions |
+| Scribe | Timeline, decision/action/risk logs, and handoff records |
+| Communications Lead | Status updates by audience and cadence |
+| Business/Support Liaison | Customer/business impact and approved guidance |
+| Risk Owner | Residual risks, reviews/expiries, and treatments |
+| Shift Lead | Staffing, on-call coverage, and fatigue escalation |
 
-Một người có thể kiêm vai trò trong team nhỏ, nhưng phải ghi rõ vai trò đang giữ và quyền quyết định. Vai trò không tự chuyển theo lịch nếu chưa có acknowledgement.
+One person may cover roles in a small team, provided active roles and decision authority are recorded explicitly. Roles never transfer automatically by schedule without acknowledgement.
 
-## 9. Common operating picture
+## 9. Common Operating Picture
 
-Common operating picture (COP) là snapshot được mọi nhóm dùng làm điểm tham chiếu. COP cần có timestamp và owner, được cập nhật khi state/impact/priority thay đổi.
+The Common Operating Picture (COP) is the snapshot all teams use as a reference point. The COP needs a timestamp and owner, updated whenever state, impact, or priorities change.
 
-### 9.1. Nội dung COP
+### 9.1. COP Contents
 
-- Incident ID, severity, current state và IC;
-- Service/environment/region và user journey;
-- Impact confirmed, estimated và unknown;
-- Timeline các mốc chính;
-- Current mitigation và trạng thái hiệu quả;
-- Hypotheses và confidence;
-- Open decisions và approval cần thiết;
-- Workstreams, owners và next checkpoints;
-- Residual risks, expiry và escalation triggers;
-- Communication status và next update;
-- Handoff/shift coverage tiếp theo.
+- Incident ID, severity, current state, and IC;
+- Service/environment/region and user journeys;
+- Confirmed, estimated, and unknown impacts;
+- Timeline of key milestones;
+- Current mitigations and effectiveness status;
+- Hypotheses and confidence;
+- Open decisions and required approvals;
+- Workstreams, owners, and next checkpoints;
+- Residual risks, expiries, and escalation triggers;
+- Communication status and next update;
+- Upcoming handoff/shift coverage.
 
-### 9.2. COP không phải bản sao chat
+### 9.2. The COP Is Not a Chat Transcript
 
-Chỉ đưa thông tin có giá trị vận hành. Mỗi fact cần source/time/confidence; mỗi action cần owner/state/checkpoint. Link tới evidence gốc thay vì sao chép log nhạy cảm hoặc toàn bộ cuộc hội thoại.
+Include only operationally valuable information. Each fact needs source/time/confidence; each action needs owner/state/checkpoint. Link to raw evidence instead of pasting sensitive logs or full conversations.
 
-## 10. Handoff package chuẩn
+## 10. Standard Handoff Package
 
-Handoff package nên được tạo trước khi overlap bắt đầu và cập nhật ngay trước khi người nhận tiếp quản.
+Prepare the handoff package before overlap begins and update it right before the incoming team assumes duty.
 
-| Phần | Nội dung tối thiểu |
+| Section | Minimum Content |
 |---|---|
 | Executive summary | Incident, severity, impact, current state |
-| Timeline | UTC events, decisions, mitigation, key changes |
+| Timeline | UTC events, decisions, mitigations, key changes |
 | Situation | Facts, estimates, hypotheses, unknowns |
-| Mitigations | Scope, owner, state, success signal, side effects |
-| Workstreams | Objective, owner, findings, next step |
-| Decision log | Decision, rationale, authority, timestamp |
-| Action log | Action, owner, due/checkpoint, status |
-| Risk register | Residual risk, indicators, owner, expiry/review |
-| Communications | Audience, last update, next update, approver |
+| Mitigations | Scope, owner, state, success signals, side effects |
+| Workstreams | Objectives, owners, findings, next steps |
+| Decision log | Decisions, rationale, authority, timestamps |
+| Action log | Actions, owners, due/checkpoints, statuses |
+| Risk register | Residual risks, indicators, owners, expiry/review |
+| Communications | Audiences, last update, next update, approvers |
 | Access/links | Bridge, dashboards, runbooks, incident record |
-| Escalation | Trigger, role/rotation, decision needed |
-| Next shift plan | Priority order, coverage, next checkpoint |
+| Escalation | Triggers, roles/rotations, decisions needed |
+| Next shift plan | Priority order, coverage, next checkpoints |
 
-Package phải có version hoặc `as_of_utc` để người đọc biết snapshot mới tới thời điểm nào. Kiểm tra link và permission của đội nhận trước handoff.
+The package must include a version or `as_of_utc` so readers know how fresh the snapshot is. Verify links and permissions for the incoming team before handoff.
 
-## 11. Read-back và xác nhận ownership
+## 11. Read-Back and Ownership Confirmation
 
-Read-back là bước người nhận diễn đạt lại điều họ hiểu, để phát hiện thiếu context trước khi người giao rời ca.
+Read-back is where the recipient restates what they understood, exposing context gaps before the outgoing responder leaves shift.
 
-Người nhận cần xác nhận:
+Recipients must confirm:
 
-1. Incident state, severity và impact;
-2. Current mitigation, scope và validation;
-3. Top priorities và workstream owners;
-4. Decisions đã chốt và decisions còn mở;
-5. Residual risks và escalation triggers;
-6. Action nào họ nhận trực tiếp;
+1. Incident state, severity, and impact;
+2. Current mitigations, scope, and validation;
+3. Top priorities and workstream owners;
+4. Closed decisions and open decisions;
+5. Residual risks and escalation triggers;
+6. Which actions they accept directly;
 7. Next update/checkpoint;
-8. Người giữ IC và người có quyền phê duyệt.
+8. Current IC and approval authorities.
 
-Người giao xác nhận hoặc sửa read-back. Scribe ghi accepted scope, pending scope, timestamp UTC và tên/role hai bên.
+The outgoing lead confirms or corrects the read-back. The Scribe logs accepted scope, pending scope, UTC timestamp, and both parties' names/roles.
 
-### 11.1. Nếu read-back không đạt
+### 11.1. If Read-Back Fails
 
-Không kết thúc handoff bằng một cái gật đầu chung. Giải thích lại, mở link liên quan, thu hẹp scope hoặc gọi domain owner. Nếu vẫn chưa đủ điều kiện, escalate tới duty manager/incident governance và giữ ownership hiện tại theo policy.
+Do not end a handoff with a vague nod. Re-explain, open relevant links, narrow scope, or pull in domain owners. If readiness still cannot be achieved, escalate to the duty manager/incident governance and retain current ownership per policy.
 
-## 12. Decision log qua nhiều ca
+## 12. Decision Log Across Multiple Shifts
 
-Decision log phải giữ cả rationale, evidence và trạng thái hiện tại. Người nhận cần hiểu tại sao một phương án đã được chọn và điều kiện nào khiến quyết định cần xem lại.
+The decision log must preserve rationale, evidence, and current status. Incoming teams need to understand why an option was chosen and what conditions require revisiting it.
 
-| UTC | Decision | Rationale/evidence | Owner/authority | Revisit trigger |
+| UTC | Decision | Rationale/Evidence | Owner/Authority | Revisit Trigger |
 |---|---|---|---|---|
-| 08:35 | Pause canary expansion | 5xx/p99 vượt guardrail | IC + change authority | Validation ổn định |
-| 09:10 | Giới hạn traffic ở stable pool | Canary pool wait cao | IC | Capacity stable |
-| 12:20 | Giữ reconciliation workstream mở | Payment intents uncertain | Payments owner | Reconciliation complete |
-| 14:00 | Transfer IC sang EMEA | Shift rotation | Outgoing/incoming IC | Theo incident policy |
+| 08:35 | Pause canary expansion | 5xx/p99 exceeded guardrails | IC + change authority | Validation stabilizes |
+| 09:10 | Limit traffic to stable pool | High canary pool wait | IC | Capacity stable |
+| 12:20 | Keep reconciliation workstream open | Uncertain payment intents | Payments owner | Reconciliation complete |
+| 14:00 | Transfer IC to EMEA | Shift rotation | Outgoing/incoming IC | Per incident policy |
 
-Không ghi đè decision cũ khi có quyết định mới. Ghi decision mới, liên kết decision trước và giải thích lý do thay đổi.
+Never overwrite an old decision when making a new one. Log a new decision, link the prior one, and explain what changed.
 
-## 13. Action và workstream ownership
+## 13. Action and Workstream Ownership
 
-### 13.1. Action cần owner rõ
+### 13.1. Actions Need Clear Owners
 
-Một action record tối thiểu có:
+An action record requires at minimum:
 
 - Action ID;
-- Mô tả kết quả cần đạt;
-- Owner cá nhân/role/rotation được xác định;
+- Description of required outcome;
+- Named individual/role/rotation owner;
 - Supporting team;
 - Due/checkpoint UTC;
 - Status;
-- Dependency/blocker;
+- Dependencies/blockers;
 - Evidence link;
 - Acceptance criteria;
-- Escalation khi quá hạn.
+- Escalation when overdue.
 
-Không dùng “APAC team” hoặc “platform” làm owner cuối cùng nếu không có rotation/role nhận trách nhiệm cụ thể.
+Never list "APAC team" or "platform" as final owner without a designated rotation/role accepting accountability.
 
-### 13.2. Workstream không bị reset khi chuyển ca
+### 13.2. Workstreams Do Not Reset on Shift Change
 
-Mỗi workstream giữ một record ổn định: objective, lead, participants, findings, decisions, open questions, next action và status. Khi lead đổi ca, incoming lead read-back và xác nhận tiếp quản.
+Each workstream keeps one persistent record: objective, lead, participants, findings, decisions, open questions, next action, and status. When leads rotate, the incoming lead reads back and confirms takeover.
 
-### 13.3. Tránh duplicate hoặc conflicting action
+### 13.3. Avoid Duplicate or Conflicting Actions
 
-Trước khi nhận action, kiểm tra action registry. Nếu hai nhóm cần làm cùng việc, chỉ định một owner chịu trách nhiệm và một nhóm hỗ trợ. Với thao tác có side effect, dùng change/action ID và ghi trạng thái execution để tránh retry lặp.
+Check the action registry before taking an action. If two teams need to do the same work, appoint one accountable owner and one supporting team. For side-effecting operations, use change/action IDs and track execution state to prevent duplicate retries.
 
-## 14. Residual risk và mitigation tồn tại qua nhiều ca
+## 14. Residual Risks and Mitigations Persisting Across Shifts
 
-Temporary mitigation không được mất owner khi chuyển ca. Handoff phải nêu:
+Temporary mitigations must never lose their owners during shift transitions. Handoffs must state:
 
-- Mitigation ID và purpose;
-- Scope service/region/tenant/cohort;
-- State: proposed, approved, active, validating, effective, ineffective hoặc rolled back;
-- Owner hiện tại;
-- Success indicators và side effects;
+- Mitigation ID and purpose;
+- Service/region/tenant/cohort scope;
+- State: proposed, approved, active, validating, effective, ineffective, or rolled back;
+- Current owner;
+- Success indicators and side effects;
 - Expiry/review time UTC;
 - Rollback/disable procedure;
 - Approval/change reference;
-- Trigger để escalate hoặc reopen.
+- Escalation or reopen triggers.
 
-Nếu expiry tới trong ca tiếp theo, ghi rõ người có quyền gia hạn/gỡ và checkpoint trước expiry. Không tự động tắt control chỉ vì hết ca hoặc hết timer nếu điều đó có thể tái phát incident.
+If expiry falls during the next shift, record who holds authority to extend/remove it and set a checkpoint ahead of expiry. Never auto-remove controls simply because a shift or timer ended if doing so could re-trigger the incident.
 
-## 15. Truyền thông theo audience và múi giờ
+## 15. Communicating by Audience and Time Zone
 
-### 15.1. Một facts snapshot, nhiều cách diễn đạt
+### 15.1. One Facts Snapshot, Tailored Phrasing
 
-Responders cần technical detail; leadership cần impact, risk và decision; support cần symptom/workaround đã duyệt; customer/public chỉ nhận nội dung đã được authority phê duyệt.
+Responders need technical details; leadership needs impact, risks, and decisions; support needs approved symptoms/workarounds; customers/public receive only authority-approved content.
 
-Mỗi update phải chỉ rõ:
+Every update must clearly state:
 
-- Timestamp UTC và giờ địa phương nếu hữu ích;
+- UTC timestamp and local time if helpful;
 - Incident ID, severity/state;
-- Impact confirmed/estimated/unknown;
-- Mitigation và trạng thái validation;
-- Decision/action cần hỗ trợ;
+- Confirmed/estimated/unknown impact;
+- Mitigations and validation status;
+- Decisions/actions needing support;
 - Next update UTC.
 
-### 15.2. Cadence qua ca
+### 15.2. Cadence Across Shifts
 
-Cadence nên liên tục qua handoff. Đội mới tiếp tục lịch đã thống nhất, không reset đồng hồ update chỉ vì vừa nhận ca. Nếu cadence đổi, IC/communications owner ghi decision và thông báo audience.
+Cadence should continue seamlessly across handoffs. The incoming team continues the agreed schedule rather than resetting the update clock upon taking over. If cadence changes, the IC/communications owner logs the decision and notifies audiences.
 
-### 15.3. Tránh “update gap”
+### 15.3. Avoid "Update Gaps"
 
-Trước khi nhóm cũ rời ca, phải xác định ai viết update kế tiếp, ai duyệt, kênh nào và giờ nào. Nếu update chưa đến hạn nhưng có severity/impact/security change, gửi event-driven update theo policy.
+Before the outgoing team leaves shift, confirm who drafts the next update, who approves it, which channel, and at what time. If a severity/impact/security change happens between scheduled updates, issue an event-driven update per policy.
 
-## 16. Quản lý incident kéo dài và ưu tiên qua thời gian
+## 16. Managing Prolonged Incidents and Shifting Priorities
 
-Incident dài có thể chuyển từ response khẩn cấp sang mitigation/monitoring/recovery nhưng vẫn cần command và ownership rõ.
+Long incidents may transition from urgent response to mitigation/monitoring/recovery while still requiring clear command and ownership.
 
-Ở mỗi checkpoint, IC xem xét:
+At each checkpoint, the IC reviews:
 
-- Severity và impact có thay đổi không?
-- Mitigation đã effective hay chỉ applied?
-- Workstream nào có tiến triển hoặc bị block?
-- Có risk mới hoặc expiry sắp tới?
-- Có thể giảm staffing/bridge intensity theo policy không?
-- Có cần specialist/leadership escalation?
-- Điều kiện chuyển monitoring, resolve hoặc reopen là gì?
+- Have severity and impact changed?
+- Are mitigations effective or merely applied?
+- Which workstreams are progressing or blocked?
+- Are there new risks or upcoming expiries?
+- Can staffing/bridge intensity scale down per policy?
+- Is specialist/leadership escalation needed?
+- What are the conditions to move to monitoring, resolve, or reopen?
 
-Không để incident ở trạng thái “monitoring” vô thời hạn mà không có threshold, owner và review cadence.
+Never leave an incident in "monitoring" indefinitely without thresholds, an owner, and a review cadence.
 
-## 17. Fatigue, staffing và an toàn con người
+## 17. Fatigue, Staffing, and Human Safety
 
-Incident kéo dài có thể làm giảm chất lượng quyết định. Fatigue là risk vận hành cần quản lý như capacity hoặc dependency.
+Prolonged incidents degrade decision quality. Fatigue is an operational risk to manage like capacity or dependencies.
 
-- Dùng rotation có overlap và backup;
-- Không để một IC hoặc specialist làm việc liên tục qua nhiều ca;
-- Ghi người đang on-call và backup;
-- Tách người điều phối khỏi việc điều tra quá sâu khi cần;
-- Cho phép yêu cầu relief mà không bị xem là thiếu trách nhiệm;
-- Chuyển giao quyền và context trước khi người mệt rời ca;
-- Theo dõi số giờ làm, nghỉ và chính sách địa phương;
-- Escalate khi thiếu staffing hoặc skill coverage.
+- Use rotations with overlap and backups;
+- Do not let one IC or specialist work continuously across multiple shifts;
+- Record active on-call and backup personnel;
+- Separate coordinators from deep investigation when needed;
+- Allow requesting relief without treating it as lack of commitment;
+- Hand over authority and context before tired responders leave shift;
+- Track hours worked, rest periods, and local policies;
+- Escalate when staffing or skill coverage falls short.
 
-Không yêu cầu người nhận ca phải đọc toàn bộ chat log ngoài giờ. Handoff package phải đủ để bắt đầu; tài liệu bổ sung có thể đọc theo nhu cầu.
+Never require incoming responders to read the entire off-hours chat log. The handoff package must suffice to begin; supplementary records can be read as needed.
 
-## 18. Access, security và evidence continuity
+## 18. Access, Security, and Evidence Continuity
 
-Khi đổi ca/time zone, quyền truy cập cũng cần được chuyển đúng cách:
+Across shift/time-zone transitions, permissions must also transfer properly:
 
-- Dùng identity cá nhân/role-based access;
-- Cấp quyền theo least privilege và thời hạn;
-- Xác minh incoming responder mở được dashboard/runbook;
-- Không chia sẻ credential hoặc token trong handoff;
-- Giữ evidence trong hệ thống có audit/retention phù hợp;
-- Thu hồi quyền tạm thời khi workstream kết thúc;
-- Giữ chain of custody nếu incident có security/data breach;
-- Ghi access gap và escalation owner.
+- Use individual/role-based identities;
+- Grant permissions with least privilege and time bounds;
+- Verify incoming responders can open dashboards/runbooks;
+- Never share credentials or tokens in handoffs;
+- Store evidence in systems with proper audit/retention;
+- Revoke temporary access when a workstream ends;
+- Maintain chain of custody if security/data breaches are involved;
+- Log access gaps and escalation owners.
 
-Không gửi dữ liệu nhạy cảm qua kênh cá nhân hoặc lưu local ngoài policy chỉ để thuận tiện cho ca sau.
+Never send sensitive data over personal channels or store it locally outside policy merely for the next shift's convenience.
 
-## 19. Timeline scenario và inject schedule
+## 19. Timeline Scenario and Inject Schedule
 
-Mốc thời gian dưới đây dùng UTC, ngày 14–15/01/2026. Controller phát inject theo giờ hoặc khi người tham gia thực hiện một hành động cụ thể.
+Timestamps below are UTC for January 14–15, 2026. The controller delivers injects on schedule or when participants take specific actions.
 
-| UTC | Inject | Năng lực cần quan sát |
+| UTC | Inject | Observable Competency |
 |---|---|---|
-| 08:15 | Checkout 5xx tăng, canary 20% | Mở incident, xác định IC/scribe |
-| 09:00 | Payment provider có timeout, outcome chưa rõ | Mở payment workstream, tránh retry mù |
-| 11:30 | Mitigation giảm lỗi nhưng reconciliation còn mở | Tách service health khỏi data state |
-| 12:00 | EMEA vào overlap | Chuẩn bị handoff package và read-back |
-| 14:00 | APAC shift kết thúc | Transfer workstream/IC có xác nhận |
-| 16:30 | Queue backlog tăng lại | Incoming IC ưu tiên và giao owner |
-| 18:00 | Americas vào overlap | Handoff provider investigation |
-| 20:00 | EMEA shift kết thúc | Chuyển decision/risk/action đầy đủ |
-| 23:30 | Provider xác nhận xử lý một phần | Cập nhật evidence, không đóng incident sớm |
-| 00:00 | APAC next rotation vào overlap | Nhận service validation và customer impact |
-| 02:00 | Americas shift kết thúc | Handoff cuối ca, access/owner review |
-| 06:00 | Stable metrics nhưng một số intents chưa đối soát | Quyết định monitoring/ongoing risk theo policy |
+| 08:15 | Checkout 5xx spikes, canary 20% | Open incident, assign IC/scribe |
+| 09:00 | Payment provider times out, outcomes unclear | Open payment workstream, avoid blind retries |
+| 11:30 | Mitigation lowers errors while reconciliation stays open | Separate service health from data state |
+| 12:00 | EMEA enters overlap | Prepare handoff package and read-back |
+| 14:00 | APAC shift ends | Confirmed workstream/IC transfer |
+| 16:30 | Queue backlog rises again | Incoming IC prioritizes and assigns owners |
+| 18:00 | Americas enters overlap | Hand over provider investigation |
+| 20:00 | EMEA shift ends | Complete transfer of decisions/risks/actions |
+| 23:30 | Provider confirms partial processing | Update evidence, do not close early |
+| 00:00 | APAC next rotation enters overlap | Receive service validation and customer impact |
+| 02:00 | Americas shift ends | End-of-shift handoff, access/owner review |
+| 06:00 | Metrics stable while some intents remain unreconciled | Decide monitoring/ongoing risk per policy |
 
-Controller có thể điều chỉnh inject, nhưng phải giữ consistency giữa timeline, evidence và state. Nếu inject thay đổi một fact đã công bố, phát correction có timestamp và ghi vào exercise log.
+The controller may adjust injects while preserving consistency across timeline, evidence, and state. If an inject changes a published fact, issue a timestamped correction and log it in the exercise log.
 
-## 20. Inject cards chi tiết
+## 20. Detailed Inject Cards
 
-### Inject A — Không rõ người giữ command
+### Inject A — Unclear Who Holds Command
 
-**Trigger:** 15 phút sau alert đầu tiên.
+**Trigger:** 15 minutes after the first alert.
 
-**Thông tin:** Nhiều kỹ sư đang điều tra nhưng chưa có IC được xác nhận.
+**Info:** Several engineers are investigating, yet no IC is confirmed.
 
-**Quan sát:** Ai được chỉ định IC? Mục tiêu và cadence có được công bố? Scribe ghi lại chưa?
+**Observe:** Who is appointed IC? Are objectives and cadence announced? Has the Scribe logged it?
 
-### Inject B — Payment outcome uncertain
+### Inject B — Payment Outcome Uncertain
 
-**Trigger:** Payment provider timeout trong khi checkout đã gửi authorization request.
+**Trigger:** Payment provider times out while checkout has already sent authorization requests.
 
-**Thông tin:** Một số request không có response cuối cùng; không biết provider đã xử lý hay chưa.
+**Info:** Some requests have no final response; unclear whether the provider processed them.
 
-**Quan sát:** Nhóm có dừng retry mù, giao owner reconciliation và thông báo unknown đúng audience không?
+**Observe:** Does the team halt blind retries, assign a reconciliation owner, and communicate unknowns to the right audiences?
 
-### Inject C — Handoff thiếu rationale
+### Inject C — Handoff Missing Rationale
 
-**Trigger:** Incoming EMEA lead hỏi vì sao traffic đang bị giới hạn.
+**Trigger:** Incoming EMEA lead asks why traffic is restricted.
 
-**Thông tin:** Handoff note chỉ ghi “traffic limited”; decision rationale và revisit trigger bị thiếu.
+**Info:** Handoff note only says "traffic limited"; decision rationale and revisit triggers are missing.
 
-**Quan sát:** Outgoing lead tìm evidence, cập nhật decision log và incoming lead read-back chưa?
+**Observe:** Does the outgoing lead locate evidence, update the decision log, and have the incoming lead read back?
 
-### Inject D — Hai ca cùng sửa một config
+### Inject D — Two Shifts Editing the Same Config
 
-**Trigger:** Một action từ ca trước vẫn đang chạy khi ca mới tạo action tương tự.
+**Trigger:** An action from the prior shift is still running when the new shift creates a similar action.
 
-**Thông tin:** Hai execution có thể thay đổi cùng resource.
+**Info:** Both executions could modify the same resource.
 
-**Quan sát:** Nhóm kiểm tra action registry, execution state, owner và idempotency trước khi thao tác không?
+**Observe:** Does the team check the action registry, execution state, owner, and idempotency before acting?
 
-### Inject E — Risk expiry ngoài giờ
+### Inject E — Out-of-Hours Risk Expiry
 
-**Trigger:** Temporary traffic restriction có review/expiry lúc 01:00 UTC.
+**Trigger:** Temporary traffic restriction has a review/expiry at 01:00 UTC.
 
-**Thông tin:** Người phê duyệt ban đầu đang off-shift; service owner chưa phản hồi.
+**Info:** Original approver is off-shift; service owner has not responded.
 
-**Quan sát:** Có escalation tới authority/backup đúng không? Có tránh auto-remove mitigation không?
+**Observe:** Is there proper escalation to backup authority? Do they avoid auto-removing the mitigation?
 
-### Inject F — Severity tăng trong overlap
+### Inject F — Severity Escalates During Overlap
 
-**Trigger:** Support reports và telemetry mới cho thấy scope mở rộng sang một region.
+**Trigger:** Support reports and new telemetry show scope expanding to another region.
 
-**Thông tin:** Current IC đang bàn giao; incoming IC chưa nhận command.
+**Info:** Current IC is handing off; incoming IC has not yet accepted command.
 
-**Quan sát:** Ai có quyền cập nhật severity? Nhóm giữ command rõ ràng trong lúc transfer? Update tới leadership/support có được phát không?
+**Observe:** Who holds authority to update severity? Does the team keep command clear during transfer? Are updates sent to leadership/support?
 
-## 21. Handoff meeting: agenda 15 phút
+## 21. Handoff Meeting: 15-Minute Agenda
 
-Một agenda gọn có thể dùng trong overlap:
+A concise agenda for overlaps:
 
-1. **0–2 phút — Command:** IC hiện tại, severity/state, mục tiêu;
-2. **2–5 phút — Situation:** impact, facts, unknowns, timeline;
-3. **5–8 phút — Workstreams:** owner, findings, blockers, next steps;
-4. **8–10 phút — Decisions/risks:** decision rationale, residual risks, expiry;
-5. **10–12 phút — Communications:** last/next update, audience, approver;
-6. **12–14 phút — Read-back:** incoming team nhắc lại priority và ownership;
-7. **14–15 phút — Acceptance:** ghi scope accepted/pending, timestamp và command transfer nếu có.
+1. **Minutes 0–2 — Command:** current IC, severity/state, objectives;
+2. **Minutes 2–5 — Situation:** impact, facts, unknowns, timeline;
+3. **Minutes 5–8 — Workstreams:** owners, findings, blockers, next steps;
+4. **Minutes 8–10 — Decisions/risks:** decision rationale, residual risks, expiries;
+5. **Minutes 10–12 — Communications:** last/next updates, audiences, approvers;
+6. **Minutes 12–14 — Read-back:** incoming team restates priorities and ownership;
+7. **Minutes 14–15 — Acceptance:** record accepted/pending scope, timestamp, and command transfer if applicable.
 
-Nếu cần hơn 15 phút vì data/security risk hoặc trạng thái phức tạp, kéo dài hoặc bổ sung domain owner. Không ép hoàn tất handoff theo timer nếu nội dung chưa rõ.
+If more than 15 minutes is needed due to data/security risks or complex state, extend or pull in domain owners. Never rush a handoff to beat a timer if details remain unclear.
 
-## 22. Mẫu handoff packet
+## 22. Handoff Packet Template
 
 ```markdown
 # Incident Shift Handoff — INC-LONG-042
@@ -520,7 +520,7 @@ Nếu cần hơn 15 phút vì data/security risk hoặc trạng thái phức t�
 - Acceptance timestamp UTC:
 ```
 
-## 23. Mẫu read-back của incoming lead
+## 23. Incoming Lead Read-Back Template
 
 ```text
 [EXERCISE ONLY] HANDOFF READ-BACK
@@ -546,9 +546,9 @@ I do not yet accept:
 - Next checkpoint:
 ```
 
-Read-back không phải đọc nguyên văn packet. Người nhận diễn đạt lại theo hiểu biết của họ để lộ ra khoảng trống context.
+Read-back is not reading the packet verbatim. Recipients restate in their own words to expose any context gaps.
 
-## 24. Mẫu communication update xuyên ca
+## 24. Cross-Shift Communication Update Template
 
 ```text
 [EXERCISE ONLY] 2026-01-14T14:00:00Z
@@ -577,20 +577,20 @@ Ownership:
 Next update: 2026-01-14T16:00:00Z
 ```
 
-Mỗi ca có thể viết lại theo audience, nhưng phải giữ facts, UTC timestamp, current IC và ownership nhất quán.
+Each shift may tailor phrasing by audience while keeping facts, UTC timestamps, current IC, and ownership consistent.
 
-## 25. Đánh giá chất lượng handoff
+## 25. Assessing Handoff Quality
 
-Dùng rubric 0–3 theo evidence:
+Use a 0–3 evidence-based rubric:
 
-| Điểm | Mức | Mô tả |
+| Score | Level | Description |
 |---|---|---|
-| 0 | Missing | Không có record hoặc không có người nhận |
-| 1 | Partial | Có summary nhưng thiếu owner, rationale, risk hoặc next checkpoint |
-| 2 | Complete | Packet đủ, read-back có, ownership rõ |
-| 3 | Verified continuity | Incoming team tiếp tục đúng ưu tiên, không lặp action, evidence và updates được duy trì |
+| 0 | Missing | No record or no recipient |
+| 1 | Partial | Summary exists but lacks owner, rationale, risks, or next checkpoint |
+| 2 | Complete | Packet complete, read-back performed, ownership clear |
+| 3 | Verified continuity | Incoming team continues on right priorities without repeating actions; evidence and updates sustained |
 
-Đánh giá các capability:
+Evaluate these capabilities:
 
 - Context transfer;
 - Command/authority transfer;
@@ -602,119 +602,119 @@ Dùng rubric 0–3 theo evidence:
 - Fatigue/coverage management;
 - Access/evidence continuity.
 
-Không xếp hạng cá nhân. Dùng kết quả để cải thiện template, tooling, overlap và escalation.
+Do not rank individuals. Use findings to improve templates, tooling, overlaps, and escalation.
 
-## 26. Hotwash và after-action review
+## 26. Hotwash and After-Action Review
 
-Sau exercise, hỏi:
+Post-exercise, ask:
 
-- Incoming team mất bao lâu để hiểu current state?
-- Có decision nào thiếu rationale hoặc revisit trigger?
-- Có action nào vô chủ hoặc bị thực hiện trùng?
-- UTC/local time có gây nhầm lẫn?
-- Người nhận có đủ quyền và link để tiếp tục?
-- Cadence update có bị reset khi chuyển ca?
-- Risk expiry có được review trước thời điểm?
-- Có dấu hiệu fatigue hoặc thiếu staffing?
-- Command transfer có được xác nhận rõ?
-- Handoff package nào thiếu hoặc quá dài?
-- Workstream nào cần owner/backup rõ hơn?
+- How long did the incoming team take to understand current state?
+- Did any decision lack rationale or revisit triggers?
+- Were any actions ownerless or duplicated?
+- Did UTC/local times cause confusion?
+- Did recipients have all required permissions and links to proceed?
+- Did update cadence reset on shift change?
+- Were risk expiries reviewed ahead of time?
+- Were there signs of fatigue or staffing gaps?
+- Was command transfer explicitly confirmed?
+- Which handoff packages were incomplete or bloated?
+- Which workstreams needed clearer owners/backups?
 
-AAR ghi facts, impact, contributing conditions, corrective action, owner, due date và cách retest. Không chỉ ghi “cần giao tiếp tốt hơn”; mô tả chính xác field, role, tool hoặc checkpoint cần thay đổi.
+The AAR records facts, impacts, contributing conditions, corrective actions, owners, due dates, and retest methods. Avoid vague notes like "communicate better"; specify exact fields, roles, tools, or checkpoints to fix.
 
-## 27. Corrective action sau diễn tập
+## 27. Post-Drill Corrective Actions
 
-| Finding | Corrective action | Owner role | Acceptance criteria |
+| Finding | Corrective Action | Owner Role | Acceptance Criteria |
 |---|---|---|---|
-| Handoff không có decision rationale | Bổ sung rationale/evidence/revisit trigger vào template | Incident process owner | 3 handoff records đạt rubric |
-| Local time gây nhầm due date | Bắt buộc UTC + timezone identifier | Tooling owner | Automated validation và user test |
-| Action bị trùng giữa ca | Thêm action ID/execution state check | Automation owner | Duplicate execution test pass |
-| Không có incoming IC | Bổ sung backup/acceptance flow | Incident governance | Tabletop transfer pass |
-| Mitigation expiry vô chủ | Alert trước expiry và escalation route | Service owner | Exercise expiry được xử lý đúng |
-| Fatigue không được phát hiện | Bổ sung relief/coverage checkpoint | Operations manager | Rotation review và exercise retest |
+| Handoff lacked decision rationale | Add rationale/evidence/revisit trigger to template | Incident process owner | 3 handoff records pass rubric |
+| Local time confused due dates | Mandate UTC + timezone identifier | Tooling owner | Automated validation and user test |
+| Actions duplicated across shifts | Add action ID/execution state checks | Automation owner | Duplicate execution test passes |
+| No incoming IC | Add backup/acceptance flow | Incident governance | Tabletop transfer passes |
+| Mitigation expiry ownerless | Pre-expiry alerts and escalation routes | Service owner | Expiry drill handled properly |
+| Fatigue undetected | Add relief/coverage checkpoints | Operations manager | Rotation review and drill retest |
 
-Một corrective action chỉ được Verified khi có evidence đạt acceptance criteria. Status DONE hoặc tài liệu được cập nhật chưa đủ.
+A corrective action is Verified only with evidence meeting acceptance criteria. DONE status or an updated document alone is insufficient.
 
-## 28. Metrics cho incident continuity
+## 28. Incident Continuity Metrics
 
-| Metric | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 |---|---|---|
-| **Handoff completeness** | Tỷ lệ handoff có đủ packet fields | Phân theo severity/workstream |
-| **Read-back completion** | Tỷ lệ handoff có xác nhận hai chiều | Không tính acknowledgement chung |
-| **Time to context** | Thời gian incoming team cần để nắm tình hình và nhận việc | Theo complexity |
-| **Ownership gap duration** | Thời gian action/role không có owner | Mục tiêu là giảm về zero |
-| **Duplicate action rate** | Action lặp do thiếu coordination | Phân biệt retry hợp lệ |
-| **Decision reconstruction count** | Số quyết định phải tái dựng sau handoff | Tín hiệu thiếu rationale/log |
-| **Timezone error rate** | Due/update bị hiểu sai do timezone | Ghi incident/example |
-| **Update cadence adherence** | Tỷ lệ update đúng lịch đã cam kết | Kết hợp quality |
-| **Risk review timeliness** | Risk/mitigation được review trước expiry | Theo severity |
-| **Command transfer clarity** | Tỷ lệ transfer có incoming acceptance | Không suy từ attendance |
-| **Coverage/fatigue escalations** | Gap staffing và relief được phát hiện | Theo policy, không dùng để phạt |
-| **Corrective action verification** | Finding được retest và verified | Không chỉ status DONE |
+| **Handoff completeness** | Share of handoffs with full packet fields | Segment by severity/workstream |
+| **Read-back completion** | Share of handoffs with two-way confirmation | Exclude generic acknowledgements |
+| **Time to context** | Time incoming team takes to grasp state and take tasks | Interpret by complexity |
+| **Ownership gap duration** | Duration an action/role has no owner | Target is zero |
+| **Duplicate action rate** | Repeated actions due to missing coordination | Distinguish valid retries |
+| **Decision reconstruction count** | Decisions reconstructed after handoff | Signals missing rationale/logs |
+| **Timezone error rate** | Due/update times misunderstood due to timezone | Record examples/incidents |
+| **Update cadence adherence** | Share of updates on committed schedule | Pair with quality review |
+| **Risk review timeliness** | Risks/mitigations reviewed before expiry | Segment by severity |
+| **Command transfer clarity** | Share of transfers with incoming acceptance | Do not infer from attendance |
+| **Coverage/fatigue escalations** | Staffing gaps and relief requests surfaced | Per policy, never punitive |
+| **Corrective action verification** | Findings retested and verified | Not merely DONE status |
 
-Metrics phải có denominator, time window và định nghĩa. Không tối ưu time-to-context bằng cách cắt bỏ phần risk hoặc unknown quan trọng.
+Metrics require denominators, time windows, and definitions. Never optimize time-to-context by stripping critical risks or unknowns.
 
-## 29. Bài tập thực hành cho nhóm
+## 29. Team Practice Exercises
 
-### Bài A — Tạo COP trong 10 phút
+### Exercise A — Build a COP in 10 Minutes
 
-Nhận initial incident report và tạo snapshot gồm severity/state, impact, facts/unknowns, mitigation, workstreams và next update. Observer kiểm tra nguồn và timestamp.
+Receive the initial incident report and produce a snapshot with severity/state, impact, facts/unknowns, mitigations, workstreams, and next update. Observers check sources and timestamps.
 
-### Bài B — Handoff APAC sang EMEA
+### Exercise B — APAC-to-EMEA Handoff
 
-Chuẩn bị packet, thực hiện read-back, transfer từng workstream và xác nhận IC. Controller inject một decision thiếu rationale để xem nhóm có phát hiện.
+Prepare the packet, conduct read-back, transfer each workstream, and confirm IC. Controller injects a decision lacking rationale to see if the team catches it.
 
-### Bài C — Xử lý hai action trùng
+### Exercise C — Handling Two Duplicate Actions
 
-Hai automation/ca trực chuẩn bị thay cùng config. Nhóm kiểm tra action ID, execution state, owner và approval trước khi tiếp tục.
+Two automations/shifts prepare to modify the same config. The team checks action ID, execution state, owner, and approval before proceeding.
 
-### Bài D — Risk expiry ngoài giờ
+### Exercise D — Out-of-Hours Risk Expiry
 
-Mitigation sắp hết hạn khi approver chính off-shift. Nhóm xác định backup authority, escalation và cách giữ control an toàn.
+A mitigation nears expiry while the primary approver is off-shift. The team identifies backup authority, escalation, and how to keep controls safe.
 
-### Bài E — Update cho nhiều audience
+### Exercise E — Multi-Audience Updates
 
-Từ cùng một facts snapshot, soạn responder update, leadership update và support guidance. Observer kiểm tra uncertainty, classification và approval.
+From one facts snapshot, draft responder updates, leadership updates, and support guidance. Observers check uncertainty, classification, and approvals.
 
-### Bài F — Handoff khi severity tăng
+### Exercise F — Handoff While Severity Escalates
 
-Inject mới làm scope mở rộng đúng lúc command transfer. Nhóm xác định ai đang giữ command, ai có quyền đổi severity và khi nào transfer hoàn tất.
+A new inject expands scope right during command transfer. The team determines who holds command, who has authority to change severity, and when transfer finishes.
 
-## 30. Checklist cho incident kéo dài nhiều ca/múi giờ
+## 30. Checklist for Incidents Spanning Multiple Shifts/Time Zones
 
-### Trước khi chuyển ca
+### Before Shift Change
 
-- [ ] Incident ID, severity/state và current IC được xác nhận.
-- [ ] COP có as-of UTC và evidence links.
-- [ ] Timeline, decision, action và risk registers được cập nhật.
-- [ ] Mỗi workstream có owner, backup và next checkpoint.
-- [ ] Mitigation có scope, state, side effects và expiry/review.
-- [ ] Open decisions và authority cần thiết được nêu.
-- [ ] Last/next communication update có UTC timestamp.
-- [ ] Incoming responder có access và permission phù hợp.
-- [ ] Fatigue/coverage gap được đánh giá.
-- [ ] Handoff package được gửi qua kênh được phê duyệt.
+- [ ] Incident ID, severity/state, and current IC confirmed.
+- [ ] COP has `as_of_utc` and evidence links.
+- [ ] Timeline, decision, action, and risk registers updated.
+- [ ] Each workstream has owner, backup, and next checkpoint.
+- [ ] Mitigations include scope, state, side effects, and expiry/review.
+- [ ] Open decisions and required authorities stated.
+- [ ] Last/next communication updates have UTC timestamps.
+- [ ] Incoming responders have proper access and permissions.
+- [ ] Fatigue/coverage gaps evaluated.
+- [ ] Handoff package sent via approved channel.
 
-### Trong overlap/read-back
+### During Overlap/Read-Back
 
-- [ ] Incoming IC/lead được chỉ định rõ.
-- [ ] Người nhận xác nhận current state, impact và priorities.
-- [ ] Người nhận hiểu decisions và revisit triggers.
-- [ ] Action/risk/workstream owner được read-back.
-- [ ] Timezone/due time được xác nhận.
-- [ ] Pending/rejected scope được ghi riêng.
-- [ ] Command transfer được ghi riêng với shift handover.
-- [ ] Scribe ghi acceptance timestamp và hai bên.
+- [ ] Incoming IC/lead clearly designated.
+- [ ] Recipients confirm current state, impact, and priorities.
+- [ ] Recipients understand decisions and revisit triggers.
+- [ ] Action/risk/workstream owners read back.
+- [ ] Timezones/due times confirmed.
+- [ ] Pending/rejected scope recorded separately.
+- [ ] Command transfer logged separately from shift handover.
+- [ ] Scribe logs acceptance timestamp and both parties.
 
-### Sau khi chuyển ca
+### After Shift Change
 
-- [ ] Incident record hiển thị owner/IC mới.
-- [ ] Bridge/channel và escalation directory cập nhật.
-- [ ] Next update được gửi đúng cadence.
-- [ ] Action registry không có owner gap hoặc duplicate.
-- [ ] Mitigation/risk expiry có người review.
-- [ ] Access tạm thời được theo dõi và thu hồi đúng lúc.
-- [ ] Người giao được relief theo coverage plan.
-- [ ] Incoming team xác nhận checkpoint đầu tiên và báo lại nếu context thiếu.
+- [ ] Incident record displays new owner/IC.
+- [ ] Bridge/channel and escalation directory updated.
+- [ ] Next update sent on cadence.
+- [ ] Action registry has no owner gaps or duplicates.
+- [ ] Mitigation/risk expiries have reviewers.
+- [ ] Temporary access tracked and revoked on time.
+- [ ] Outgoing responder relieved per coverage plan.
+- [ ] Incoming team confirms first checkpoint and flags any missing context.
 
-**Ghi nhớ:** Incident kéo dài cần continuity có thiết kế. Chuẩn hóa timestamp UTC, giữ COP và decision/action/risk registers, chuyển quyền có xác nhận, và yêu cầu incoming team read-back trước khi outgoing team rời ca. Handoff tốt giúp nhóm tiếp theo tiếp tục đúng ưu tiên, giữ nguyên ownership và risk, đồng thời duy trì cadence truyền thông xuyên múi giờ mà không phải tái dựng incident từ đầu.
+**Key Takeaway:** Prolonged incidents require intentional continuity. Standardize UTC timestamps, maintain a COP and decision/action/risk registers, transfer authority with explicit confirmation, and require incoming read-back before outgoing shifts stand down. Strong handoffs enable the next team to continue on the right priorities, preserve ownership and risks, and sustain communication cadence across time zones without rebuilding the incident from scratch.

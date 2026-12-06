@@ -1,90 +1,90 @@
-# Đóng ứng dụng đúng thứ tự để dừng tác vụ và thu hồi khi thích hợp
+# Shutting Down the Application in the Right Order to Stop Tasks and Revoke When Appropriate
 
-## Mục tiêu và bối cảnh
+## Goals and Context
 
-Trong hệ thống **Spring Vault**, ứng dụng Java thường dùng `VaultTemplate` thông qua `VaultOperations` để truy cập HashiCorp Vault. Workload đăng nhập bằng Kubernetes Auth, AppRole hoặc cơ chế được tổ chức cho phép, rồi dùng policy giới hạn để đọc KV secrets, lấy database credentials động, mã hóa qua Transit hoặc cấp chứng thư PKI. Khi ứng dụng chạy, một số thành phần còn gia hạn Vault token hoặc dynamic secret theo lịch. Vì vậy, **đóng ứng dụng** có thể tác động trực tiếp đến credential đang được các tác vụ sử dụng.
+In **Spring Vault** systems, Java applications typically use `VaultTemplate` via `VaultOperations` to access HashiCorp Vault. Workloads authenticate via Kubernetes Auth, AppRole, or an organization-approved mechanism, and use scoped policies to read KV secrets, fetch dynamic database credentials, encrypt via Transit, or issue PKI certificates. While running, some components also renew Vault tokens or dynamic secrets on schedules. Consequently, **shutting down the application** directly affects credentials actively used by running tasks.
 
-Chủ đề của chương **Quan sát và hiệu năng** là **đóng ứng dụng đúng thứ tự để dừng tác vụ và thu hồi khi thích hợp**. Mục tiêu không chỉ là JVM thoát nhanh: tránh cắt ngang giao dịch, tránh thu hồi dynamic credential khi connection pool vẫn đang dùng, không để scheduler cấp secret mới sau khi ứng dụng đã ngừng nhận công việc, và không vô tình revoke token hoặc lease của workload khác.
+The topic in the **Observability and Performance** chapter is **shutting down the application in the right order to stop tasks and revoke when appropriate**. The goal is not merely fast JVM exit: avoid interrupting transactions mid-flight, avoid revoking dynamic credentials while a connection pool is still using them, prevent schedulers from issuing new secrets after the app stops accepting work, and never accidentally revoke another workload's token or lease.
 
-Ví dụ xuyên suốt: `orders-api` có HTTP endpoint, background worker tiêu thụ hàng đợi, datasource dùng dynamic database credential qua Vault, `SecretLeaseContainer` quản lý renewal/rotation và `LifecycleAwareSessionManager` quản lý token đăng nhập. Khi một pod nhận tín hiệu kết thúc, ứng dụng cần cho các tác vụ đang chạy kết thúc hợp lý rồi giải phóng tài nguyên theo phạm vi sở hữu.
+Running example: `orders-api` has HTTP endpoints, background workers consuming queues, a datasource using dynamic database credentials via Vault, `SecretLeaseContainer` managing renewals/rotations, and `LifecycleAwareSessionManager` managing the login token. When a Pod receives a termination signal, the application must let in-flight tasks finish gracefully and then release resources according to ownership scope.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **ngừng nhận công việc**, **drain tác vụ**, **stop** renewal/rotation, **destroy/revoke** lease và **đóng session**.
-- Hiểu `SecretLeaseContainer.stop()` khác `SecretLeaseContainer.destroy()` và giới hạn của `LifecycleAwareSessionManager`.
-- Chọn thứ tự shutdown phù hợp với HTTP, message worker, scheduler, datasource, dynamic lease và login token.
-- Thiết kế thời hạn shutdown ở Spring Boot/Kubernetes, chính sách xử lý lỗi revoke và các chỉ số quan sát.
-- Kiểm thử graceful shutdown, lỗi Vault, rollback/force termination và trường hợp nhiều instance chia sẻ credentials.
+- Distinguish **stopping new intake**, **draining tasks**, **stopping** renewals/rotations, **destroying/revoking** leases, and **closing sessions**.
+- Understand how `SecretLeaseContainer.stop()` differs from `SecretLeaseContainer.destroy()` and the boundaries of `LifecycleAwareSessionManager`.
+- Choose a shutdown order fitting HTTP, message workers, schedulers, datasources, dynamic leases, and login tokens.
+- Design shutdown budgets in Spring Boot/Kubernetes, revocation failure policies, and observability metrics.
+- Test graceful shutdown, Vault failures, rollbacks/forced termination, and multi-instance shared credentials.
 
-## 1. Mục tiêu shutdown và điều kiện tiên quyết
+## 1. Shutdown Objectives and Prerequisites
 
-Trước hết, phân biệt bốn sự kiện:
+First, distinguish five events:
 
-| Sự kiện | Điều chắc chắn xảy ra | Điều **chưa** được bảo đảm |
+| Event | What Definitely Happens | What Is **Not** Guaranteed |
 |---|---|---|
-| Ứng dụng nhận `SIGTERM`/đóng Spring context | Spring bắt đầu vòng đời shutdown nếu được xử lý bình thường | Mọi request/job đã kết thúc |
-| HTTP server graceful shutdown | Thực hiện quy trình ngừng nhận request mới, cho request đang xử lý một khoảng thời gian để hoàn tất | Worker hàng đợi và tác vụ định kỳ khác tự động dừng |
-| `SecretLeaseContainer.stop()` | Dừng renewal, rotation và phát sự kiện của container | **Không thu hồi** active leases |
-| `SecretLeaseContainer.destroy()` | Dừng container và thực hiện logic revoke các lease đang quản lý | Mọi backend/provider bên ngoài chắc chắn đã xóa resource trong mọi tình huống |
-| Session manager đóng | Dừng quản lý phiên và có thể revoke login token phù hợp | Mọi token tĩnh/chia sẻ đều cần hoặc có thể bị thu hồi |
+| App receives `SIGTERM`/Spring context closes | Spring initiates lifecycle shutdown if handled normally | All requests/jobs have finished |
+| HTTP server graceful shutdown | Stops accepting new requests and gives in-flight requests a window to finish | Queue workers and other scheduled tasks stop automatically |
+| `SecretLeaseContainer.stop()` | Stops renewals, rotations, and container event publishing | **Does not revoke** active leases |
+| `SecretLeaseContainer.destroy()` | Stops container and executes revocation logic for managed leases | Every external backend/provider definitely deleted resources in all cases |
+| Session manager closes | Stops session management and may revoke eligible login tokens | All static/shared tokens should or can be revoked |
 
-**Các bước không hoán đổi tự do.** Nếu revoke database lease trước khi worker hoàn thành, credential có thể bị vô hiệu hóa trong lúc worker còn cần database. Nếu revoke token đăng nhập trước khi lease container thực hiện revoke, lời gọi cleanup có thể bị từ chối do không còn thông tin xác thực hợp lệ. Nếu đóng scheduler sau khi revoke, một tác vụ xoay vòng có thể cố xin credential mới trong lúc ứng dụng đang tắt.
+**Steps cannot be reordered freely.** If you revoke a database lease before workers finish, credentials become invalid while workers still need the database. If you revoke the login token before the lease container runs revocation, cleanup calls can be rejected due to missing valid credentials. If you stop schedulers after revoking, a rotation task might try requesting new credentials while the app is shutting down.
 
-Mặt khác, giữ token và secret lâu hơn cần thiết có thể gia tăng cửa sổ quyền truy cập. Bởi vậy, **cần xác nhận chủ sở hữu và giới hạn thời gian từng giai đoạn**, thay vì chỉ gọi `revoke-self` hoặc `close()` ngay khi nhận `SIGTERM`.
+On the other hand, keeping tokens and secrets longer than needed widens the access window. Therefore, **verify ownership and bound each phase with timeouts**, rather than calling `revoke-self` or `close()` the instant `SIGTERM` arrives.
 
-## 2. Thứ tự shutdown mục tiêu
+## 2. Target Shutdown Order
 
-Trong hệ thống có HTTP, hàng đợi và dynamic database credentials, thứ tự **logic** thường là:
+In a system with HTTP, queues, and dynamic database credentials, the **logical** order is usually:
 
-1. **Đánh dấu đang kết thúc, giảm tải mới:** readiness chuyển sang trạng thái không nhận traffic; HTTP graceful shutdown ngừng nhận request mới; worker ngừng poll queue/nhận job mới. Không khởi tạo tác vụ Vault dài hạn mới trong khoảng đóng.
-2. **Drain công việc đã nhận:** chờ request/job đang xử lý hoàn tất tới deadline. Hoàn thành commit, ack message hoặc ghi trạng thái `UNKNOWN`/pending recovery nếu một bước đã gửi nhưng không chắc kết quả.
-3. **Ngừng tác vụ định kỳ do ứng dụng sở hữu:** dừng scheduler tự tạo, hàng chờ retry, timer cấp token/credential mới. Renewal cần còn sống đủ lâu cho công việc chưa hoàn tất; không tự đóng sớm nếu in-flight cần lease.
-4. **Đóng consumer và các tài nguyên sử dụng secret:** đóng connection pool/datasource, HTTP client kết nối bằng credential, tạm dừng handler dùng private key hoặc secret động. Kiểm tra không còn thành phần sống cần credential đó.
-5. **Kết thúc vòng đời secret:** với secret **do instance sở hữu**, để container được Spring hủy và revoke các lease theo chính sách, hoặc thực hiện cleanup thủ công có kiểm soát nếu chính ứng dụng là owner. Nếu chỉ dùng `stop()`, không suy ra lease đã được revoke.
-6. **Kết thúc phiên xác thực Vault:** hủy lifecycle session manager theo cấu hình, để revoke **login token** thuộc phạm vi của instance khi được hỗ trợ. Giữ xác thực hợp lệ cho những bước cleanup cần Vault.
-7. **Ghi nhận shutdown:** xuất metric/log kết quả và đóng telemetry exporters/transport theo cơ chế vòng đời tương ứng; lưu thông tin cần đối soát nếu một bước cleanup thất bại.
+1. **Mark terminating and shed new load:** readiness flips to not accepting traffic; HTTP graceful shutdown stops taking new requests; workers stop polling queues/accepting new jobs. Start no new long-lived Vault operations during shutdown.
+2. **Drain accepted work:** wait for in-flight requests/jobs to finish up to a deadline. Complete commits, ack messages, or record `UNKNOWN`/pending-recovery state if a step was dispatched with an uncertain outcome.
+3. **Stop application-owned periodic tasks:** stop custom schedulers, retry queues, and timers issuing new tokens/credentials. Keep renewals alive long enough for unfinished work; do not shut them down early while in-flight work still needs the lease.
+4. **Close consumers and secret-using resources:** close connection pools/datasources, HTTP clients holding credentials, and pause handlers using private keys or dynamic secrets. Confirm no live component still needs those credentials.
+5. **End secret lifecycles:** for secrets **owned by this instance**, let Spring destroy the container and revoke leases per policy, or run controlled manual cleanup if the application itself is the owner. Calling `stop()` alone does not mean leases were revoked.
+6. **End the Vault authentication session:** destroy the session manager lifecycle per config so **login tokens** scoped to this instance are revoked when supported. Keep authentication valid through any cleanup steps that need Vault.
+7. **Record shutdown outcomes:** emit result metrics/logs and close telemetry exporters/transports per lifecycle; persist reconciliation metadata if any cleanup step failed.
 
 ```mermaid
 flowchart TD
-    A["Pod/process nhận shutdown"] --> B["Readiness thấp, ngừng công việc mới"]
-    B --> C["Drain HTTP + queue jobs với deadline"]
-    C --> D["Dừng scheduler/retry riêng của ứng dụng"]
-    D --> E["Đóng consumer, datasource, client dùng secret"]
-    E --> F{"Instance sở hữu dynamic lease?"}
-    F -->|Có| G["Cho SecretLeaseContainer destroy/revoke"]
-    F -->|Không| H["Không revoke lease dùng chung"]
-    G --> I["Đóng login session nếu sở hữu token"]
+    A["Pod/process receives shutdown"] --> B["Drop readiness, stop new work"]
+    B --> C["Drain HTTP + queue jobs with deadline"]
+    C --> D["Stop app-owned schedulers/retries"]
+    D --> E["Close consumers, datasource, secret-using clients"]
+    E --> F{"Instance owns dynamic leases?"}
+    F -->|Yes| G["Let SecretLeaseContainer destroy/revoke"]
+    F -->|No| H["Do not revoke shared leases"]
+    G --> I["Close login session if token is owned"]
     H --> I
-    I --> J["Ghi kết quả shutdown / reconciliation"]
+    I --> J["Record shutdown result / reconciliation"]
 ```
 
-Sơ đồ mô tả **thứ tự mong muốn**, không khẳng định Spring tự bảo đảm đầy đủ mọi quan hệ cho bất kỳ cấu hình bean nào. `SmartLifecycle`, thứ tự phụ thuộc bean, auto-configuration và loại web/message runtime đều ảnh hưởng thứ tự thực tế; cần kiểm thử bằng trace sự kiện và fault injection.
+This diagram shows the **desired order**, not a claim that Spring automatically guarantees every ordering across arbitrary bean setups. `SmartLifecycle`, bean dependency graphs, auto-configuration, and web/messaging runtimes all influence actual order; verify using event traces and fault injection.
 
-### Điểm đặc biệt: renew còn cần khi drain kéo dài
+### Special Case: Renewals May Still Be Needed During Long Drains
 
-Nếu worker đang thực thi một giao dịch dự kiến kéo dài thêm 20 giây, trong khi dynamic lease sẽ hết hạn sau 10 giây, dừng mọi renewal từ đầu shutdown có thể làm job thất bại giữa chừng. Thông thường nên **ngừng cấp job mới trước, chờ job hiện tại hoàn tất, rồi mới kết thúc quản lý lease**. Với những lease quá ngắn hoặc workload có thời gian drain dài, cần điều chỉnh lease TTL/renewal và deadline vận hành từ trước; không gia hạn vô hạn trong lúc shutdown.
+If a worker is executing a transaction expected to run another 20 seconds while its dynamic lease expires in 10 seconds, halting all renewals at the start of shutdown can break the job mid-flight. Normally **stop accepting new jobs first, wait for current jobs to finish, and only then stop lease management**. For very short leases or long-draining workloads, tune lease TTLs/renewals and operational deadlines ahead of time rather than renewing indefinitely during shutdown.
 
-### Thời gian đóng là ngân sách, không phải thời gian chờ vô hạn
+### Shutdown Time Is a Budget, Not an Infinite Wait
 
-Phải có trần cho các bước như “chờ request”, “đợi message ack”, “flush batch”, “đóng datasource” và “gọi Vault revoke”. Khi deadline cạn, ghi nhận công việc chưa giải quyết để hệ thống khác tiếp tục hoặc đối soát. Chờ vô hạn khiến Kubernetes hoặc runtime có thể dùng `SIGKILL`, bỏ qua mọi callback Java còn lại.
+Cap steps such as "wait for requests", "wait for message acks", "flush batches", "close datasource", and "call Vault revoke". When a deadline runs out, record unresolved work so another system can resume or reconcile it. Waiting forever causes Kubernetes or the runtime to send `SIGKILL`, bypassing all remaining Java callbacks.
 
-## 3. Quản lý lease bằng SecretLeaseContainer
+## 3. Managing Leases with `SecretLeaseContainer`
 
-Spring Vault có `SecretLeaseContainer` quản lý những `RequestedSecret` đã đăng ký, lấy secret ban đầu và thực hiện renew/rotate theo chính sách. Ví dụ đường dẫn `database/creds/orders-ro` trả về **credential động** cùng `lease_id`/`lease_duration`/`renewable`; khác với KV v2 secret tĩnh hoặc Transit ciphertext.
+Spring Vault's `SecretLeaseContainer` manages registered `RequestedSecret`s, fetches initial secrets, and performs renewals/rotations per policy. For example, `database/creds/orders-ro` returns **dynamic credentials** with `lease_id`/`lease_duration`/`renewable`—unlike static KV v2 secrets or Transit ciphertexts.
 
-Hai API lifecycle rất dễ nhầm:
+Two easily confused lifecycle APIs:
 
-| Phương thức | Tác động được Spring Vault ghi trong Javadoc | Khi nào dùng |
+| Method | Effect Documented in Spring Vault Javadoc | When to Use |
 |---|---|---|
-| `start()` | Bắt đầu container, thực hiện lấy secret/lease ban đầu cho những request đã đăng ký | Khi khởi chạy lifecycle |
-| `stop()` | **Dừng renewal, rotation và event publishing; active leases không bị expire/revoke** | Khi tạm dừng lifecycle mà chưa được phép thu hồi |
-| `destroy()` | Đóng container, vô hiệu renewal và **revoke leases** được quản lý | Khi ứng dụng thật sự kết thúc và owner cho phép cleanup |
-| `requestRenewableSecret(path)` | Đăng ký dynamic secret để theo dõi/gia hạn | Khi cần giữ resource theo lease |
-| `requestRotatingSecret(path)` | Đăng ký secret theo kiểu xoay vòng | Khi ứng dụng cần cập nhật secret mới, không mặc định cho mọi static secret |
+| `start()` | Starts the container and acquires initial secrets/leases for registered requests | During lifecycle startup |
+| `stop()` | **Stops renewals, rotations, and event publishing; active leases are not expired/revoked** | When pausing lifecycle without revoking yet |
+| `destroy()` | Closes the container, disables renewals, and **revokes managed leases** | When the app truly shuts down and the owner permits cleanup |
+| `requestRenewableSecret(path)` | Registers a dynamic secret for tracking/renewal | When retaining a resource by lease |
+| `requestRotatingSecret(path)` | Registers a secret for rotation | When the app needs fresh secrets, not by default for every static secret |
 
-**Không gọi `destroy()` trong lúc những consumer vẫn cần credential.** Ngược lại, một lời gọi `stop()` thành công **không đủ** để tuyên bố database user đã bị thu hồi. Trong Spring application context thông thường, bean `SecretLeaseContainer` được quản lý bởi Spring và có vòng đời `DisposableBean`; khi context bị hủy, Spring gọi cleanup phù hợp. Nếu chính ứng dụng tự gọi `destroy()`, phải nắm rõ owner, thứ tự và tránh logic cleanup trùng hoặc gây tranh chấp với container đang được Spring quản lý.
+**Never call `destroy()` while consumers still need credentials.** Conversely, a successful `stop()` call is **not enough** to claim a database user was revoked. In a standard Spring application context, a Spring-managed `SecretLeaseContainer` bean implements `DisposableBean`; when the context shuts down, Spring runs cleanup appropriately. If the app calls `destroy()` manually, ensure clear ownership and ordering and avoid duplicate or conflicting cleanup against Spring's managed container.
 
-Ví dụ đăng ký trên một container **đã được cấp qua DI** (mảnh mã, không tạo mới container trong từng request):
+Example registering on a **DI-provided container** (snippet only; never create a new container per request):
 
 ```java
 import org.springframework.stereotype.Component;
@@ -99,56 +99,56 @@ final class DatabaseCredentialRegistration {
 }
 ```
 
-Snippet chỉ minh họa cách **đăng ký** request; trong ứng dụng thực tế, việc đăng ký phải xảy ra vào thời điểm thích hợp với lifecycle `SecretLeaseContainer` và code tiêu thụ cần lắng nghe `SecretLeaseEvent`/các event tương ứng để nhận credential mới. Không triển khai constructor như trên nếu ứng dụng đã dùng Spring Cloud Vault tạo registration cho cùng đường dẫn, vì có thể tạo hai luồng yêu cầu/renewal không cần thiết.
+This snippet illustrates **registering** a request; in real applications, registration must align with `SecretLeaseContainer`'s lifecycle and consumer code must listen to `SecretLeaseEvent`/matching events to adopt new credentials. Do not write a constructor like this if Spring Cloud Vault already creates a registration for the same path, as doing so can spawn two redundant request/renewal streams.
 
-Khi container được Spring quản lý, ưu tiên **để framework quản lý start/stop/destroy** và xác minh các bean phụ thuộc cũng tắt theo thứ tự phù hợp. Với cấu hình tự xây dựng, chỉ gọi các phương thức lifecycle một lần theo hợp đồng của container; không hiểu `stop()` là cách thực hiện revoke.
+When Spring manages the container, prefer **letting the framework manage `start`/`stop`/`destroy`** and verify dependent beans shut down in compatible order. In manual setups, call lifecycle methods once per container contract, and never mistake `stop()` for revocation.
 
-### Lease không phải mọi loại secret
+### Not Every Secret Is Leased
 
-| Tài nguyên | Revoke khi shutdown? | Lý do |
+| Resource | Revoke on Shutdown? | Reason |
 |---|---|---|
-| Dynamic database credential **riêng cho instance**, không còn consumer | Thường **nên** revoke lease đúng ID qua lifecycle đã cấu hình | Rút ngắn cửa sổ tài khoản còn hiệu lực |
-| Dynamic credential **chia sẻ nhiều instance/job** | **Không** revoke chỉ vì một instance dừng | Các consumer khác có thể mất quyền đột ngột |
-| KV v2 secret tĩnh | Không có lease động để revoke như DB credential | Không nên xóa secret khi pod tắt |
-| Transit key / ciphertext | Không thực hiện revoke key chỉ vì process dừng | Khóa dùng bởi nhiều dịch vụ, có quy trình key rotation riêng |
-| PKI leaf certificate | Phụ thuộc chính sách chứng thư và khả năng thu hồi | `NotAfter`/CRL/OCSP là vòng đời X.509 riêng, không mặc định revoke khi pod thoát |
-| Login token do instance nhận từ auth login | Thường để lifecycle session manager revoke nếu token thuộc sở hữu phù hợp | Giảm quyền còn tồn tại sau khi process kết thúc |
-| Static/shared token cấp từ ngoài | Thường **không** revoke tự động | Có thể là credential dùng chung; chính sách quản trị quyết định vòng đời |
+| Instance-specific dynamic DB credential with no remaining consumers | Usually **yes**, revoke exact lease ID via configured lifecycle | Shortens account exposure window |
+| Dynamic credential **shared across instances/jobs** | **No**, do not revoke just because one instance stops | Other consumers would lose access abruptly |
+| Static KV v2 secret | No dynamic lease to revoke like DB credentials | Never delete secrets when a Pod exits |
+| Transit keys / ciphertexts | Do not revoke keys when a process stops | Keys serve multiple services with their own rotation workflows |
+| PKI leaf certificate | Depends on certificate policy and revocation support | `NotAfter`/CRL/OCSP is a separate X.509 lifecycle; do not auto-revoke on Pod exit by default |
+| Login token obtained by this instance via auth login | Usually let session manager lifecycle revoke if appropriately owned | Reduces lingering privileges after process exit |
+| Externally issued static/shared token | Usually **no** automatic revocation | May be a shared credential governed by admin lifecycle policy |
 
-## 4. SessionManager: đóng phiên sau các thao tác cleanup
+## 4. SessionManager: Closing Sessions After Cleanup Operations
 
-Trong Spring Vault, `SessionManager` cấp token cho những yêu cầu mà `VaultTemplate` gửi tới Vault. `LifecycleAwareSessionManager` có thể tự login/renew theo TTL và thực hiện cleanup khi bean bị destroy. Có sự khác biệt cần nhớ:
+In Spring Vault, `SessionManager` supplies tokens for requests sent by `VaultTemplate` to Vault. `LifecycleAwareSessionManager` handles login/renewal by TTL and performs cleanup on bean destruction. Keep these distinctions in mind:
 
-- **`LoginToken` do phương thức login nhận được:** Spring Vault quản lý vòng đời và có thể revoke khi session manager bị hủy, với điều kiện loại token và phương thức xác thực cho phép.
-- **`VaultToken` do `TokenAuthentication` cung cấp:** thường là token tĩnh do bên ngoài quản lý; Spring Vault không tự revoke loại token này chỉ vì ứng dụng dừng.
-- **Service token so với batch token:** chúng có tính chất renew/revoke khác nhau. Không mặc định mọi login đều trả token có thể thu hồi thủ công.
+- **`LoginToken` returned from a login method:** Spring Vault manages its lifecycle and can revoke it when the session manager is destroyed, provided token type and auth method permit.
+- **`VaultToken` supplied via `TokenAuthentication`:** typically an externally managed static token; Spring Vault does not revoke it automatically on shutdown.
+- **Service tokens vs. batch tokens:** they have different renew/revoke semantics. Never assume every login returns a manually revocable token.
 
-Đối với một token **do workload riêng sở hữu**, revoke sớm làm mất quyền gọi `sys/leases/revoke` hoặc endpoint cleanup khác. Nếu token còn là **parent của các child token hoặc lease**, revoke parent có thể khiến các tài nguyên phụ thuộc bị thu hồi đồng loạt. Vì vậy hãy kiểm tra quyền sở hữu, phạm vi ảnh hưởng và thứ tự trước khi gọi `revoke`.
+For a **workload-owned token**, revoking too early strips permission to call `sys/leases/revoke` or other cleanup endpoints. If the token is also a **parent of child tokens or leases**, revoking the parent can revoke dependent resources en masse. Always verify ownership, blast radius, and ordering before calling `revoke`.
 
-Trong ứng dụng bình thường, **không tự gọi `sessionManager.revoke()` trong `@PreDestroy` của một controller**. Một `@PreDestroy` chạy không đúng thứ tự có thể cắt token trong lúc `SecretLeaseContainer` hoặc worker vẫn đang dùng. Hãy để Spring quản lý bean lifecycle, hoặc tự xác định rõ quan hệ phụ thuộc trong cấu hình dùng nhiều `SessionManager`; kiểm tra bằng integration test xem cleanup lease thực sự diễn ra trước khi token không còn sử dụng được.
+In normal applications, **never call `sessionManager.revoke()` inside a controller's `@PreDestroy`**. An out-of-order `@PreDestroy` can cut off the token while `SecretLeaseContainer` or workers still need it. Let Spring manage bean lifecycles, or explicitly wire dependencies when using multiple `SessionManager`s; verify with integration tests that lease cleanup runs before the token becomes unusable.
 
-Ví dụ trường hợp sở hữu nhiều token:
+Examples across token ownership models:
 
-| Tình huống | Cách đóng phù hợp |
+| Scenario | Appropriate Shutdown Handling |
 |---|---|
-| Mỗi pod login Kubernetes Auth và nhận service login token riêng | Drain workload, xử lý lease của pod, sau đó để session lifecycle revoke token được quản lý |
-| Vault Agent cấp và quản lý token riêng, Java chỉ sử dụng token đó | Agent/sidecar là owner của token; ứng dụng không tự revoke chỉ vì pod Java kết thúc |
-| Nhiều pod dùng cùng static token qua hệ thống phân phối cấu hình | Không revoke tại shutdown của một pod; cần quy trình rotation/revoke tập trung |
-| Workload tự tạo child token cho job ngắn hạn | Cần journal + owner và quy trình revoke token/job cụ thể; không phụ thuộc hoàn toàn vào lúc JVM dừng |
-| Root/admin token dùng để quản trị Vault | Không cấp cho ứng dụng runtime; không dùng cleanup tự động để thay quản trị quyền |
+| Each Pod logs in via Kubernetes Auth and gets its own service login token | Drain workload, clean up Pod leases, then let session lifecycle revoke the managed token |
+| Vault Agent provisions and manages its own token; Java only uses that token | Agent/sidecar owns the token; Java app does not revoke it just because the Java container exits |
+| Multiple Pods share one static token distributed via config management | Do not revoke when one Pod stops; use centralized rotation/revocation |
+| Workload creates child tokens for short-lived jobs | Maintain an owner journal and explicit job/token revocation; do not rely solely on JVM exit |
+| Root/admin token for Vault administration | Never give to runtime apps; never rely on app cleanup instead of privilege governance |
 
-### Đóng ứng dụng không phải “revoke tất cả”
+### Application Shutdown Does Not Mean "Revoke Everything"
 
-Đối tượng cần thu hồi là **lease/token thuộc phạm vi có thể xác định và không còn consumer**. Nếu dynamic secret dùng chung bởi nhiều service, thu hồi theo shutdown của một instance có thể gây lỗi toàn hệ thống. Với KV tĩnh, Transit và PKI, vòng đời không giống database lease; không gọi những endpoint quản trị key/secret/certificate chỉ để đưa hệ thống về trạng thái “sạch”.
+Only **identifiable leases/tokens with no remaining consumers** should be revoked. If a dynamic secret is shared across services, revoking it on one instance's shutdown breaks the fleet. For static KV, Transit, and PKI, lifecycles differ from database leases; never call key/secret/certificate management endpoints just to make shutdown look "clean".
 
-Nếu quyền revoke bị từ chối bằng HTTP 403, kiểm tra lại **policy theo trách nhiệm**. Không giải quyết bằng cách cấp root token cho mọi pod hoặc thêm `sys/leases/revoke-prefix/*` vào policy ứng dụng. Một số cleanup cần quyền riêng do operator thực hiện sau khi đủ bằng chứng.
+If a revoke call fails with HTTP 403, review **responsibility-scoped policies**. Never fix it by handing root tokens to every Pod or adding `sys/leases/revoke-prefix/*` to app policies. Some cleanup requires dedicated operator privileges executed with sufficient evidence.
 
-## 5. Spring Boot và Kubernetes: dành đủ thời gian cho shutdown
+## 5. Spring Boot and Kubernetes: Allowing Enough Shutdown Time
 
-Spring Boot hỗ trợ graceful shutdown trên các embedded web server phù hợp. Trong các phiên bản Spring Boot hiện hành, graceful shutdown được bật mặc định; ở phiên bản cũ có thể cần khai báo `server.shutdown=graceful`. Nên khai báo rõ ý định và thời hạn:
+Spring Boot supports graceful shutdown on compatible embedded web servers. In current Spring Boot versions, graceful shutdown is enabled by default; older versions may require `server.shutdown=graceful`. Declare intent and timeouts explicitly:
 
 ```yaml
-# application.yml (ví dụ Spring Boot với web server hỗ trợ graceful shutdown)
+# application.yml (Spring Boot example with graceful-shutdown-capable web server)
 server:
   shutdown: graceful
 
@@ -157,9 +157,9 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-`spring.lifecycle.timeout-per-shutdown-phase` là **ngân sách cho từng phase dừng `SmartLifecycle`**, không nhất thiết là tổng thời gian JVM sẽ đóng. Nó không bảo đảm kết thúc các thao tác `@PreDestroy`/destroy hoặc lời gọi Vault bị treo đúng sau 30 giây. Đặt timeout ở HTTP client và logic drain để shutdown có giới hạn rõ ràng.
+`spring.lifecycle.timeout-per-shutdown-phase` is the **budget per `SmartLifecycle` stop phase**, not necessarily the total JVM exit time. It does not guarantee `@PreDestroy`/destroy methods or hung Vault calls terminate strictly at 30 seconds. Configure HTTP client timeouts and drain deadlines so shutdown stays cleanly bounded.
 
-Khi chạy trên Kubernetes, ví dụ:
+Example on Kubernetes:
 
 ```yaml
 apiVersion: apps/v1
@@ -189,26 +189,26 @@ spec:
             periodSeconds: 5
 ```
 
-Đây là **mẫu deployment rút gọn**, giả định đã bật Spring Boot Actuator, health probes phù hợp và image tồn tại. Chạy thực tế cần bổ sung security context, resource limit, Secret/ServiceAccount, cấu hình Vault và các thuộc tính triển khai của tổ chức.
+This is a **minimal deployment excerpt**, assuming Spring Boot Actuator, appropriate health probes, and the image are already in place. Real deployments need security contexts, resource limits, Secrets/ServiceAccounts, Vault configs, and organizational settings.
 
-Kubernetes bắt đầu khoảng grace khi pod bị đánh dấu terminating và cuối khoảng sẽ cưỡng bức dừng process còn sống. `preStop` hook (nếu có) **cũng tiêu tốn ngân sách grace**, nên không thêm các lệnh `sleep` kéo dài theo thói quen. Các pod terminating bị loại khỏi các endpoint đang phục vụ theo cơ chế Kubernetes, nhưng quá trình lan truyền tới load balancer hoặc client bên ngoài có thể có độ trễ; ứng dụng vẫn cần tránh nhận công việc mới ở tầng chính nó.
+Kubernetes starts the grace period when a Pod enters `Terminating` and forcibly kills any surviving process at the end. A `preStop` hook (if used) **also consumes the grace budget**, so avoid adding arbitrary long `sleep` commands out of habit. Terminating Pods are removed from Service endpoints by Kubernetes, yet propagation to load balancers or external clients takes time; the application itself must still shed new work.
 
-Ví dụ cách phân bổ thời gian để thảo luận trong nhóm (không phải con số chuẩn cho mọi dịch vụ):
+Example team time-budget breakdown (not universal numbers for every service):
 
-| Giai đoạn | Ngân sách mục tiêu |
+| Phase | Target Budget |
 |---|---:|
-| Propagate readiness / ngừng nhận việc mới | 10 giây |
-| Drain HTTP + queue jobs | 35 giây |
-| Dừng scheduler và đóng connection pool | 15 giây |
-| Revoke lease/token còn thuộc quyền sở hữu | 15 giây |
-| Phần dự phòng và flush telemetry | 15 giây |
-| **Tổng mục tiêu** | **90 giây** |
+| Propagate readiness / stop accepting new work | 10 seconds |
+| Drain HTTP + queue jobs | 35 seconds |
+| Stop schedulers and close connection pools | 15 seconds |
+| Revoke owned leases/tokens | 15 seconds |
+| Buffer and flush telemetry | 15 seconds |
+| **Target total** | **90 seconds** |
 
-Các bước trong thực tế có thể chồng lấn; bảng là **ngân sách thiết kế tổng**, không phải phép cộng tự động của các phase trong Spring. Nếu một job có thể chạy lâu hơn phần thời gian dành cho drain, thiết kế cơ chế checkpoint/ack/retry qua queue thay vì giữ tiến trình chờ quá deadline.
+In practice phases may overlap; this table is an **overall design budget**, not an automatic sum of Spring phases. If a job can run longer than the drain window, design queue checkpointing/ack/retry mechanisms instead of holding the process past its deadline.
 
-## 6. Ví dụ Spring: chặn công việc mới và chờ phần đang chạy
+## 6. Spring Example: Blocking New Work and Waiting for In-Flight Tasks
 
-Một cách chủ động quản lý những **tác vụ tự tạo bởi ứng dụng** là dùng `SmartLifecycle` để ngăn bắt đầu operation mới và chờ các operation đã được chấp nhận kết thúc. Ví dụ sau dùng khóa đọc/ghi: mỗi tác vụ giữ read lock trong lúc cần secret, còn shutdown ngừng chấp nhận và đợi write lock. Đây là **một thành phần** của shutdown; Spring Boot vẫn chịu trách nhiệm graceful HTTP và các container messaging/lease có lifecycle riêng.
+One way to actively manage **application-created tasks** is using `SmartLifecycle` to reject new operations and wait for accepted ones to finish. The example below uses a read/write lock: each task holds the read lock while needing secrets, while shutdown stops accepting work and waits for the write lock. This is **one component** of shutdown; Spring Boot still handles graceful HTTP shutdown, and messaging/lease containers keep their own lifecycles.
 
 ```java
 import java.util.concurrent.Callable;
@@ -254,7 +254,7 @@ public final class VaultWorkGate implements SmartLifecycle {
         accepting.set(false);
         boolean acquired = false;
         try {
-            // Chờ các tác vụ đang giữ read lock, có giới hạn.
+            // Wait for tasks holding the read lock, bounded by timeout.
             acquired = barrier.writeLock().tryLock(15, TimeUnit.SECONDS);
             drained.set(acquired);
         } catch (InterruptedException ex) {
@@ -264,7 +264,7 @@ public final class VaultWorkGate implements SmartLifecycle {
             if (acquired) {
                 barrier.writeLock().unlock();
             }
-            // Thông báo Spring rằng phần stop của bean đã kết thúc.
+            // Notify Spring that this bean's stop step has finished.
             callback.run();
         }
     }
@@ -290,70 +290,70 @@ public final class VaultWorkGate implements SmartLifecycle {
 }
 ```
 
-Trong service thực tế, gọi operation qua gate:
+In real services, route operations through the gate:
 
 ```java
-// Phương thức của service đã inject VaultWorkGate và nghiệp vụ tương ứng.
+// Service method with VaultWorkGate and business processor injected.
 public Receipt processOrder(String orderId) throws Exception {
     return gate.withinWork(() -> {
-        // Đọc/cấp secret và thực hiện toàn bộ phần công việc
-        // vẫn cần credential. Khi return, read lock được giải phóng.
+        // Fetch/read secret and run all work that still needs credentials.
+        // On return, the read lock is released.
         return orderProcessor.process(orderId);
     });
 }
 ```
 
-Ở đây `gate` và `orderProcessor` là các dependency đã inject. Tất cả đường thực thi dùng credential cần đi qua cùng một cơ chế admission/drain, kể cả job background; nếu một worker vẫn chạy ngoài gate thì `wasDrained()` không thể chứng minh worker đó đã hoàn tất. Ngoài ra, ví dụ đặt toàn bộ operation bên trong lock để dễ hiểu; trong hệ thống lớn cần đánh giá thời gian giữ lock, khả năng hủy tác vụ và phạm vi chia sẻ.
+Here `gate` and `orderProcessor` are injected dependencies. Every execution path using credentials—including background jobs—must go through the same admission/drain gate; if a worker runs outside the gate, `wasDrained()` cannot prove that worker finished. Also, this example wraps the whole operation for simplicity; in large systems evaluate lock hold duration, task cancellation, and lock scope.
 
-**Giới hạn quan trọng:** Nếu sau 15 giây vẫn còn operation đang giữ read lock, `wasDrained()` là `false`, nhưng Spring vẫn sẽ tiếp tục đóng các bean khác sau khi `stop` hoàn thành. Do đó phải **ghi trạng thái công việc chưa hoàn tất, cảnh báo và tránh giả định tài nguyên đã được giải phóng**; không có cơ chế Java nào bảo đảm an toàn hoàn toàn khi deadline cưỡng bức tới. Điều chỉnh thời gian drain và kế hoạch xử lý việc dở dang phù hợp với tải thực tế.
+**Important limitation:** if operations still hold the read lock after 15 seconds, `wasDrained()` becomes `false`, yet Spring continues destroying other beans once `stop` returns. You must therefore **record unfinished work state, alert, and avoid assuming resources were freed**; no Java construct guarantees total safety once a hard deadline hits. Tune drain windows and incomplete-work recovery plans to real load.
 
-Với `SmartLifecycle`, phase cao hơn thường được **dừng trước**, phase thấp dừng sau. Tuy nhiên, web server, message listener và các bean do auto-configuration tạo có phase riêng; **không đoán thứ tự chỉ từ mã nguồn ví dụ**. Hãy kiểm tra thực tế thứ tự callback `stop()`/`destroy()` trên phiên bản Spring Boot và các starter đang dùng. Nếu phải quản lý thứ tự hủy bean chặt chẽ, xác định dependency hoặc `@DependsOn` một cách có chủ ý và kiểm thử (dependent bean được hủy trước dependency).
+With `SmartLifecycle`, higher phases generally **stop first**, and lower phases stop later. However, web servers, message listeners, and auto-configured beans use their own phases; **do not guess ordering from sample code alone**. Verify actual `stop()`/`destroy()` callback order on your exact Spring Boot version and starters. When strict bean teardown order is required, declare explicit dependencies or `@DependsOn` intentionally and test it (dependent beans destroy before their dependencies).
 
-## 7. Chính sách thu hồi có điều kiện và khi cleanup thất bại
+## 7. Conditional Revocation Policy and Handling Cleanup Failures
 
-### Trước khi revoke, trả lời ba câu hỏi
+### Before Revoking, Answer Three Questions
 
-Một cleanup đúng cần xác định:
+Proper cleanup must determine:
 
-1. **Ai sở hữu?** Lease do pod này cấp và chỉ pod này dùng, do shared controller quản lý hay cấp cho một job còn hoạt động?
-2. **Còn consumer?** HTTP request, worker, datasource, message handler hoặc instance khác có đang sử dụng resource không?
-3. **Có thể thu hồi an toàn bằng gì?** Lease ID, token accessor, certificate serial hoặc API chuyên biệt đã được policy cấp quyền; không thu hồi theo đường dẫn quá rộng chỉ vì không biết ID cụ thể.
+1. **Who owns it?** Was the lease issued by and solely for this Pod, managed by a shared controller, or tied to an active job?
+2. **Are any consumers left?** Is an HTTP request, worker, datasource, message handler, or other instance still using the resource?
+3. **What can revoke safely?** Exact lease ID, token accessor, certificate serial, or a policy-permitted API; never revoke broad prefixes just because the exact ID wasn't tracked.
 
-Ví dụ: `orders-api` dùng dynamic database credentials riêng cho mỗi pod và `SecretLeaseContainer` tự theo dõi lease. Khi rolling update, pod A ngừng nhận request, chờ worker/transaction kết thúc, đóng datasource, rồi bean lease container bị destroy và cố revoke lease của A. Pod B vẫn dùng lease riêng của B. **Không revoke toàn bộ `database/creds/orders-ro`** và không thu hồi token chung của cả Deployment.
+Example: `orders-api` uses per-Pod dynamic database credentials tracked by `SecretLeaseContainer`. During a rolling update, Pod A stops taking requests, waits for workers/transactions to finish, closes its datasource, and then its lease container bean is destroyed and attempts to revoke A's lease. Pod B keeps its own lease. **Never revoke all of `database/creds/orders-ro`** or revoke a Deployment-wide shared token.
 
-Nếu ngược lại A và B dùng **một** tài khoản database do service trung gian quản lý, A **không được** tự revoke lease chung khi nó kết thúc. Owner trung gian hoặc bộ điều phối vòng đời phải quyết định khi không còn consumer nào.
+Conversely, if A and B share **one** database account managed by an intermediary service, A **must not** revoke that shared lease when exiting. The intermediary owner or lifecycle coordinator decides when zero consumers remain.
 
-### Lỗi khi revoke không đồng nghĩa mọi tài nguyên đã mất
+### Revocation Errors Do Not Mean Resources Are Gone
 
-| Kết quả lúc shutdown | Có thể kết luận | Hành động |
+| Shutdown Outcome | What You Can Conclude | Action |
 |---|---|---|
-| Revoke API trả kết quả thành công, không có lỗi | Vault đã chấp nhận yêu cầu cleanup | Có thể ghi `REVOKE_REQUEST_ACCEPTED`; kiểm tra backend nếu nghiệp vụ cần chứng cứ đã vô hiệu hóa |
-| HTTP 403 | Thiếu quyền hoặc session không hợp lệ | Ghi mã lỗi, điều tra policy/thứ tự đóng, không mở rộng quyền bừa bãi |
-| HTTP 429 hoặc 5xx | Vault đang từ chối/quá tải | Retry ít lần có giới hạn **trước khi hết deadline** nếu có ID chính xác |
-| Timeout sau khi gửi revoke | Chưa biết Vault đã xử lý revoke hay chưa | Ghi `REVOKE_UNKNOWN`, đối soát; không tuyên bố đã dọn xong |
-| Không còn token hợp lệ trước khi revoke lease | Thứ tự shutdown/session không phù hợp | Kiểm tra lifecycle các bean; operator xử lý nếu cần quyền riêng |
-| JVM bị `SIGKILL` hoặc node mất điện | Cleanup Java có thể hoàn toàn không chạy | Dựa vào TTL, Vault/backend và quy trình đối soát sau sự cố |
-| Lease hết TTL nhưng backend revoke thất bại | Có thể còn tài khoản/resource bên ngoài | Cảnh báo, kiểm tra Vault và downstream; không coi TTL là chứng cứ xóa xong |
+| Revoke API returns success, no errors | Vault accepted the cleanup request | Record `REVOKE_REQUEST_ACCEPTED`; verify backend if business rules demand proof of disablement |
+| HTTP 403 | Missing permission or invalid session | Log error code, investigate policy/teardown order; never widen permissions recklessly |
+| HTTP 429 or 5xx | Vault rejecting/overloaded | Retry a bounded few times **before deadline** if exact ID is known |
+| Timeout after sending revoke | Unknown whether Vault processed revoke | Log `REVOKE_UNKNOWN` and reconcile; never claim cleanup succeeded |
+| No valid token left before lease revoke | Wrong shutdown/session ordering | Fix bean lifecycle order; let operators clean up if elevated rights are needed |
+| JVM receives `SIGKILL` or node loses power | Java cleanup may not run at all | Rely on TTLs, Vault/backend cleanup, and post-incident reconciliation |
+| Lease hits TTL yet backend revoke fails | External account/resource may persist | Alert, inspect Vault and downstream; never treat TTL alone as proof of deletion |
 
-**Best effort không có nghĩa là im lặng.** Khi deadline gần hết hoặc kết quả revoke không rõ, ứng dụng nên lưu/công bố metadata **không nhạy cảm** cho hệ thống vận hành: owner ID, engine/role, thời điểm, loại resource, trạng thái kết thúc và correlation ID. Nếu cần lưu lease ID hoặc token accessor để operator revoke đúng đối tượng, đặt chúng ở storage hạn chế quyền truy cập; không đẩy vào public log hoặc metric label.
+**Best effort does not mean silent.** When deadlines expire or revoke outcomes are ambiguous, emit/store **non-sensitive** operational metadata: owner ID, engine/role, timestamp, resource type, exit status, and correlation ID. If lease IDs or token accessors must be saved so operators can revoke exact targets, store them in access-restricted storage—never in public logs or metric labels.
 
-Không thực hiện **retry vô hạn** khi process đang shutdown, không giữ JVM mở để đợi Vault khỏe lại. Nếu yêu cầu thu hồi là bắt buộc theo quy định, cần bổ sung **reconciliation worker bên ngoài vòng đời pod**, có quyền và audit riêng, hoặc giải pháp operator được phân công. Phải đánh giá rủi ro credential còn tồn tại từ lúc pod chết đến lúc cleanup hoàn tất.
+Never run **infinite retries** during shutdown, and never keep the JVM alive waiting for Vault to recover. If revocation is mandatory for compliance, add an **external reconciliation worker outside Pod lifecycles** with dedicated audited permissions, or an operator-assigned procedure. Assess exposure risk during the window between Pod death and cleanup completion.
 
-### Khi nào có thể đợi TTL?
+### When Can You Wait for TTL?
 
-TTL là cơ chế quan trọng để giảm thời gian tồn tại của credential khi cleanup không chạy, nhưng phải biết **max TTL**, renewal, hành vi backend và thời gian thực tế để revoke. Với database engine, Vault có thể có công việc cleanup cần retry khi database không sẵn sàng; với PKI leaf certificate, `NotAfter` và thu hồi qua CRL/OCSP lại là bài toán khác.
+TTL is an important safety net limiting credential lifetime when cleanup fails to run, but you must know **max TTL**, renewals, backend behavior, and real revocation timing. With database engines, Vault may queue cleanup retries when a database is unreachable; with PKI leaf certificates, `NotAfter` and CRL/OCSP revocation are a separate problem.
 
-Nếu credential có TTL 1 giờ và doanh nghiệp chỉ chấp nhận nguy cơ còn quyền trong 5 phút sau khi pod tắt, việc “chờ nó tự hết hạn” không đủ đáp ứng mục tiêu. Phải chọn TTL/cơ chế revoke phù hợp, kết hợp giám sát và phương án cleanup khi mạng/Vault lỗi.
+If a credential has a 1-hour TTL while the business tolerates at most 5 minutes of lingering access after a Pod exits, "waiting for expiration" does not meet requirements. Pick appropriate TTLs/revocation mechanisms alongside monitoring and fallback cleanup for network/Vault failures.
 
-## 8. Spring Cloud Vault: để lifecycle do framework quản lý
+## 8. Spring Cloud Vault: Letting the Framework Manage Lifecycle
 
-Khi dùng Spring Cloud Vault, có các lớp vòng đời cho **session/token** và **secret lease**. Tùy phiên bản, các cấu hình liên quan gồm:
+When using Spring Cloud Vault, lifecycle layers exist for **sessions/tokens** and **secret leases**. Depending on version, relevant settings include:
 
 ```yaml
 spring:
   cloud:
     vault:
-      # Với Spring Cloud Vault có hỗ trợ các property này:
+      # For Spring Cloud Vault versions supporting these properties:
       session:
         lifecycle:
           enabled: true
@@ -362,38 +362,38 @@ spring:
           enabled: true
 ```
 
-Trong các bản Spring Cloud Vault phù hợp, lifecycle session/lease thường được bật mặc định. `spring.cloud.vault.config.lifecycle.enabled=false` vô hiệu quản lý lease tự động và có thể khiến credentials động không được renew/revoke theo cơ chế mặc định. Trước khi đổi cấu hình, đối chiếu tài liệu của **đúng Spring Cloud Vault release train** vì tên property và phạm vi auto-configuration thay đổi qua phiên bản.
+In compatible Spring Cloud Vault versions, session/lease lifecycles are usually enabled by default. Setting `spring.cloud.vault.config.lifecycle.enabled=false` disables automatic lease management and can stop dynamic credentials from renewing/revoking automatically. Before changing properties, check documentation for your **exact Spring Cloud Vault release train**, as property names and auto-configuration scope evolve across versions.
 
-Theo tài liệu Spring Cloud Vault, ứng dụng shutdown sẽ thu hồi login token và renewable leases được framework quản lý **khi điều kiện cho phép**; static token không bị revoke. Spring Vault lõi có các API lifecycle tương ứng, nhưng dùng bean `VaultTemplate` tự tạo **không tự chứng minh** bạn đã bật mọi cơ chế lease/session management. Hãy kiểm tra cấu hình thực của ứng dụng.
+Per Spring Cloud Vault docs, application shutdown revokes framework-managed login tokens and renewable leases **when conditions permit**; static tokens are not revoked. Core Spring Vault provides matching lifecycle APIs, yet manually instantiating a `VaultTemplate` bean **does not automatically enable** all lease/session management features. Inspect your application's actual configuration.
 
-Một số giới hạn cần kiểm tra:
+Limits to verify:
 
-- Nếu Spring Cloud Vault đã tự cấu hình `SecretLeaseContainer` cho secret của datasource, **không tạo thêm container/registration thủ công** cho cùng resource mà không có kế hoạch.
-- Nếu quản lý nhiều Vault namespace/cluster, tách ownership và lifecycle của các `VaultOperations`/`SessionManager`. Không dùng token của cluster A để revoke lease cluster B.
-- Nếu session manager bị destroy trước lease container trong cấu hình tùy biến, cleanup có thể thất bại; dùng dependency wiring đúng và integration test xác thực thứ tự.
-- Nếu secret cache được tự quản lý không tham gia `SecretLeaseContainer`, ứng dụng phải tự có owner và cách đóng hoặc để TTL/đơn vị vận hành quyết định. Spring không thể revoke một lease mà nó không theo dõi.
-- Nếu sử dụng Vault Agent Injector hoặc sidecar, phân biệt **vòng đời của Java process**, Vault Agent và token/secret mà Agent tạo; bảo đảm không có tác vụ phụ thuộc Agent sau khi Agent dừng.
+- If Spring Cloud Vault already auto-configures `SecretLeaseContainer` for datasource secrets, **do not add manual duplicate containers/registrations** for the same resource without a clear plan.
+- If managing multiple Vault namespaces/clusters, separate ownership and lifecycles of `VaultOperations`/`SessionManager`. Never use cluster A's token to revoke cluster B's lease.
+- If the session manager destroys before the lease container in custom setups, cleanup fails; verify ordering with proper dependency wiring and integration tests.
+- If a custom secret cache sits outside `SecretLeaseContainer`, the application must provide its own owner/cleanup or rely on TTLs/operations. Spring cannot revoke leases it does not track.
+- When using Vault Agent Injector or a sidecar, distinguish the **Java process lifecycle**, Vault Agent lifecycle, and Agent-managed tokens/secrets; ensure no Java work depends on the Agent after the Agent stops.
 
-Không tùy tiện gọi `secretLeaseContainer.stop()` hoặc `sessionManager.revoke()` trong một `@PreDestroy` với mục đích “chủ động dọn sạch hơn”. Framework có quy trình `stop` và `destroy` riêng, và token bị revoke quá sớm có thể khiến các bước cleanup còn lại không thực hiện được.
+Never arbitrarily call `secretLeaseContainer.stop()` or `sessionManager.revoke()` inside a `@PreDestroy` trying to "clean up more proactively." The framework runs its own `stop` and `destroy` sequence, and revoking tokens early can break remaining cleanup steps.
 
-## 9. Quan sát và đánh giá hiệu năng shutdown
+## 9. Observing and Evaluating Shutdown Performance
 
-Shutdown là một giao dịch vận hành gồm nhiều giai đoạn, nên **đo thời gian và trạng thái của từng giai đoạn**, không chỉ số lần ứng dụng “đã tắt”.
+Shutdown is a multi-phase operational transaction, so **measure duration and status of each phase**, not merely how many times the app "exited".
 
-| Metric gợi ý | Ý nghĩa | Nhãn nên dùng |
+| Suggested Metric | Meaning | Recommended Labels |
 |---|---|---|
-| `app_shutdown_phase_duration_seconds` | Thời gian từng giai đoạn ngừng intake, drain, đóng pool, cleanup | `phase`, `outcome` |
-| `app_shutdown_inflight_tasks` | Số tác vụ còn hoạt động khi đang đóng | `component` hoặc loại job |
-| `app_shutdown_deadline_exceeded_total` | Lần shutdown vượt ngân sách | `phase` |
-| `vault_lease_revoke_attempts_total` | Số yêu cầu revoke lease trong shutdown | `engine`, `outcome` |
-| `vault_lease_revoke_unknown_total` | Trường hợp revoke mất xác nhận | `engine` |
-| `vault_login_token_cleanup_total` | Kết quả kết thúc phiên/token được quản lý | `auth_method`, `outcome` |
-| `vault_renewal_after_shutdown_total` | Sự kiện renewal bất ngờ sau khi đã ngừng intake/đến giai đoạn cleanup | `engine` |
-| `app_shutdown_pending_cleanup` | Số resource chưa xác nhận đã cleanup | `resource_type` |
+| `app_shutdown_phase_duration_seconds` | Duration of intake stop, drain, pool close, and cleanup phases | `phase`, `outcome` |
+| `app_shutdown_inflight_tasks` | Tasks still active during shutdown | `component` or job type |
+| `app_shutdown_deadline_exceeded_total` | Shutdowns exceeding their phase budget | `phase` |
+| `vault_lease_revoke_attempts_total` | Lease revoke requests during shutdown | `engine`, `outcome` |
+| `vault_lease_revoke_unknown_total` | Revokes with lost/ambiguous confirmation | `engine` |
+| `vault_login_token_cleanup_total` | Outcome of closing managed sessions/tokens | `auth_method`, `outcome` |
+| `vault_renewal_after_shutdown_total` | Unexpected renewals firing after intake stop/cleanup | `engine` |
+| `app_shutdown_pending_cleanup` | Resources not yet confirmed cleaned up | `resource_type` |
 
-Đây là **tên metric đề xuất cho ứng dụng**, không phải tên metric mặc định mà Spring Vault tự xuất. Nếu dùng Micrometer, có thể xây `Timer`/`Counter`/`Gauge` ở adapter và lifecycle coordinator, với tag cardinality thấp. Không dùng `lease_id`, token/accessor, username, password, certificate private key hoặc business request ID làm tag.
+These are **application-suggested metric names**, not default metrics exported by Spring Vault. With Micrometer, build `Timer`/`Counter`/`Gauge` instruments in adapters and lifecycle coordinators using low-cardinality tags. Never use `lease_id`, tokens/accessors, usernames, passwords, certificate private keys, or business request IDs as tags.
 
-Một chuỗi sự kiện log tối thiểu, không chứa secret:
+A minimal secret-free shutdown log sequence:
 
 ```text
 shutdown_started instance=orders-7c4 phase=admission
@@ -405,89 +405,89 @@ vault_session_cleanup_result kind=owned_login_token outcome=accepted
 shutdown_completed duration_ms=36100 pending_cleanup=0
 ```
 
-Không được phát log `pending_cleanup=0` chỉ vì đã gửi một HTTP revoke: nếu hệ thống yêu cầu **xác nhận tài nguyên ở backend đã mất**, phải tách `revoke request accepted` khỏi `backend cleanup verified`. Tương tự, khi pod bị `SIGKILL`, dòng `shutdown_completed` có thể không xuất hiện; cần quan sát cả số pod bị force-kill, timeout, exit code và trạng thái external resource bằng công cụ vận hành.
+Never emit `pending_cleanup=0` solely because an HTTP revoke request was sent: if the system requires **proof the backend resource is gone**, separate `revoke request accepted` from `backend cleanup verified`. Likewise, when a Pod receives `SIGKILL`, `shutdown_completed` never appears; track force-kills, timeouts, exit codes, and external resource state using operational tooling.
 
-### Tracing của đường shutdown
+### Tracing the Shutdown Path
 
-Có thể tạo span cho `shutdown.drain`, `shutdown.pool_close` và `shutdown.vault_cleanup`, chỉ gắn `roleAlias` và kết quả chuẩn hóa. Phải bảo đảm exporter còn hoạt động đủ lâu để flush span cuối cùng, nhưng cũng có deadline để không làm shutdown bị treo. Audit của Vault giúp xác minh request revoke được gửi bằng identity nào; audit không thay thế chính sách bảo vệ secret hoặc khả năng đối soát backend.
+You can emit spans for `shutdown.drain`, `shutdown.pool_close`, and `shutdown.vault_cleanup` carrying only `roleAlias` and normalized outcomes. Ensure exporters stay alive long enough to flush final spans, bounded by a deadline so shutdown never hangs. Vault audit logs help verify which identity issued revoke requests; audit does not replace secret-protection policies or backend reconciliation.
 
-### Những quyết định ảnh hưởng hiệu năng
+### Decisions That Affect Performance
 
-- Drain quá ngắn làm tăng lỗi request và job bị phát lại; drain quá dài có nguy cơ bị `SIGKILL`, kéo dài rolling deployment.
-- Revoke theo từng lease có thể làm tăng tải Vault/backend; cần giới hạn đồng thời và chủ động ước lượng số lease trên mỗi instance.
-- Không thực hiện các truy vấn Vault mới để “liệt kê cho sạch” trong shutdown trừ khi quy trình yêu cầu, vì có endpoint `read` của dynamic engine **phát hành thêm secret**.
-- Pool kết nối có thể đang chờ query dài; shutdown phải biết transaction timeout, HTTP timeout, số message in-flight và phương án chuyển công việc về queue.
-- TTL ngắn giúp giảm rủi ro resource dư nhưng làm renewal thường xuyên hơn; đo tradeoff giữa tải lên Vault và độ dài cửa sổ credential còn hiệu lực.
+- Too short a drain increases failed requests and redelivered jobs; too long risks `SIGKILL` and slows rolling deployments.
+- Per-lease revocation can add load to Vault/backends; bound concurrency and estimate per-instance lease counts upfront.
+- Never issue new Vault queries just to "list for cleanup" during shutdown unless required by procedure, since some dynamic engine `read` endpoints **mint additional secrets**.
+- Connection pools may wait on slow queries; shutdown design must know transaction timeouts, HTTP timeouts, in-flight message counts, and queue requeue behavior.
+- Short TTLs shrink leftover resource risk at the cost of more frequent renewals; measure the tradeoff between Vault load and credential validity windows.
 
-## 10. Kiểm thử tích hợp và sự cố cần tái hiện
+## 10. Integration Testing and Incidents to Reproduce
 
-Sử dụng Vault **dev/test cô lập**, một database test cho dynamic role, và một ứng dụng Spring Boot có HTTP hoặc message worker. Kiểm tra thứ tự bằng log/audit/metric. Không dùng root token sản xuất hoặc tài nguyên database thực để thử thu hồi.
+Use an **isolated dev/test Vault**, a test database for dynamic roles, and a Spring Boot app with HTTP or message workers. Verify ordering via logs/audit/metrics. Never use production root tokens or real database resources to test revocation.
 
-| Bài kiểm thử | Điều cần khẳng định |
+| Test Case | What to Verify |
 |---|---|
-| Gửi `SIGTERM` khi HTTP có request ngắn đang chạy | Server ngừng nhận request mới theo graceful behavior, request được drain trong deadline |
-| Worker queue đang dùng DB credential khi shutdown | Ngừng nhận job mới; job đang chạy hoàn thành hoặc ghi checkpoint trước khi đóng pool/revoke lease |
-| Gọi `SecretLeaseContainer.stop()` trong test có lease sống | Renewal/rotation dừng; **lease vẫn còn**, không ngộ nhận đã revoke |
-| Hủy container được sở hữu sau khi consumer đã đóng | Container thử revoke lease; kiểm chứng bằng Vault/database test |
-| Token do workload login quản lý | Session manager thực hiện cleanup token được phép sau bước sử dụng Vault cuối cùng |
-| Static token do bên ngoài cấp | Shutdown không thu hồi token dùng chung |
-| Hai pod cùng dùng credential do operator quản lý | Pod A dừng không cắt credential mà pod B còn dùng |
-| Vault trả 403 khi revoke | Báo lỗi cleanup, ghi pending, không tự mở rộng quyền |
-| Timeout sau khi gửi request revoke | Ghi trạng thái chưa rõ, có quy trình đối soát, không ghi thành công giả |
-| Vault down tại lúc shutdown | Không treo vô hạn; telemetry và record pending cleanup được ghi nếu có thể |
-| Gửi `SIGKILL`/kill -9 | Cleanup Java có thể không chạy; TTL và external reconciler phát hiện tài nguyên còn hiệu lực |
-| Readiness đã từ chối traffic | Không bắt đầu cấp dynamic secret/token mới cho request mới trong lúc shutdown |
-| Task chạy lâu hơn drain deadline | Có dấu hiệu quá hạn, dữ liệu dở dang được xử lý theo recovery policy |
-| Rolling deployment 2+ replicas | Không tạo lỗi xác thực hàng loạt do revoke token/lease của replica khác |
+| Send `SIGTERM` while short HTTP requests run | Server stops taking new requests gracefully; in-flight requests drain within deadline |
+| Queue worker uses DB credentials during shutdown | Stops taking new jobs; running job completes or checkpoints before closing pool/revoking lease |
+| Call `SecretLeaseContainer.stop()` in test with live lease | Renewals/rotations stop; **lease still remains**, not mistakenly treated as revoked |
+| Destroy owned container after consumers close | Container attempts lease revocation; verified against test Vault/database |
+| Workload-login-managed token | Session manager cleans up eligible token after the final Vault call |
+| Externally issued static token | Shutdown does not revoke shared token |
+| Two Pods share an operator-managed credential | Stopping Pod A does not break credentials Pod B still uses |
+| Vault returns 403 on revoke | Reports cleanup error, records pending state, never widens permissions |
+| Timeout after sending revoke request | Records ambiguous state and reconciliation need; never fakes success |
+| Vault down during shutdown | Never hangs infinitely; telemetry and pending-cleanup records written if possible |
+| Send `SIGKILL`/kill -9 | Java cleanup may not run; TTLs and external reconciler catch surviving resources |
+| Readiness already rejects traffic | No new dynamic secrets/tokens issued for incoming work during shutdown |
+| Task runs past drain deadline | Overrun flagged; incomplete work handled per recovery policy |
+| Rolling deployment with 2+ replicas | No widespread auth errors from revoking another replica's token/lease |
 
-### Fault injection theo thời gian
+### Time-Ordered Fault Injection
 
-Ví dụ chuỗi kiểm thử khi pod `orders-A` có dynamic database lease `lease-A`:
+Example test timeline when Pod `orders-A` holds dynamic database lease `lease-A`:
 
 ```text
-T0  orders-A đang phục vụ request, lease-A còn hiệu lực.
-T1  Kubernetes gửi SIGTERM; app báo readiness không còn sẵn sàng.
-T2  HTTP ngừng nhận request mới, consumer queue ngừng poll.
-T3  Request/job cuối hoàn tất commit và ack; không còn consumer của lease-A.
-T4  DataSource/connection pool của A đóng.
-T5  SecretLeaseContainer destroy: thử revoke lease-A.
-T6  Session manager kết thúc login token do A sở hữu.
-T7  App ghi kết quả shutdown và thoát trong deadline.
+T0  orders-A is serving requests; lease-A is valid.
+T1  Kubernetes sends SIGTERM; app flips readiness to not ready.
+T2  HTTP stops accepting new requests; queue consumer stops polling.
+T3  Last request/job commits and acks; zero consumers remain for lease-A.
+T4  DataSource/connection pool on A closes.
+T5  SecretLeaseContainer destroys: attempts to revoke lease-A.
+T6  Session manager closes A's owned login token.
+T7  App logs shutdown result and exits within deadline.
 ```
 
-Thử đảo bước **T5 trước T3** trong môi trường test để quan sát job lỗi do database credential bị thu hồi sớm. Thử lỗi mạng ở T5 và `SIGKILL` ở T3 để nhận ra vì sao cleanup cần deadline, báo động và đối soát bên ngoài. Dòng thời gian này mô tả **kỳ vọng được cấu hình và kiểm chứng**, không bảo đảm tự xuất hiện chỉ vì bật graceful shutdown của HTTP server.
+Try swapping **T5 before T3** in a test environment to observe jobs failing due to premature database credential revocation. Inject network errors at T5 and `SIGKILL` at T3 to see why cleanup needs deadlines, alerts, and external reconciliation. This timeline illustrates **configured and tested expectations**, not behavior guaranteed automatically merely by enabling HTTP server graceful shutdown.
 
-### Bài tập tự đánh giá
+### Self-Assessment Exercises
 
-1. **Vì sao `SecretLeaseContainer.stop()` chưa đủ để đảm bảo user database bị xóa?** Vì `stop()` dừng renewal/rotation và event, còn active leases **không bị revoke**; cleanup nằm ở `destroy()` hoặc thao tác thu hồi phù hợp khác.
-2. **Có nên revoke token tĩnh được một operator chia sẻ cho ba pod khi pod thứ nhất tắt?** Không; phải theo ownership và chính sách token dùng chung, nếu không hai pod còn lại có thể mất quyền.
-3. **Nếu đóng datasource xong nhưng Vault revoke bị timeout thì có thể ghi `cleanup=SUCCESS` không?** Không; kết quả revoke chưa rõ, cần trạng thái chưa xác nhận/đối soát và có thể dựa vào TTL khi phù hợp.
-4. **Nếu job còn sử dụng lease nhưng `spring.lifecycle.timeout-per-shutdown-phase` đã hết?** Không giả định lease an toàn để revoke; ghi trạng thái công việc chưa hoàn tất, có cơ chế resume/retry và giám sát rủi ro khi process bị cưỡng bức dừng.
-5. **Vì sao không thể dựa hoàn toàn vào `@PreDestroy`?** JVM có thể bị `SIGKILL`/crash, callback có thể không chạy; cần TTL, owner và reconciler.
+1. **Why is `SecretLeaseContainer.stop()` insufficient to ensure a database user is deleted?** Because `stop()` halts renewals/rotations and events while **active leases are not revoked**; cleanup happens in `destroy()` or another explicit revocation step.
+2. **Should a static token shared by an operator across three Pods be revoked when the first Pod stops?** No; follow ownership and shared-token policy, otherwise the remaining two Pods lose access.
+3. **If datasource closing succeeds yet Vault revoke times out, can you log `cleanup=SUCCESS`?** No; revocation outcome is unknown—mark unconfirmed/pending reconciliation and rely on TTL where appropriate.
+4. **What if a job still uses a lease when `spring.lifecycle.timeout-per-shutdown-phase` expires?** Do not assume the lease is safe to revoke; record incomplete job state, support resume/retry, and monitor risk if the process is force-killed.
+5. **Why can you not rely solely on `@PreDestroy`?** The JVM can receive `SIGKILL` or crash so callbacks never run; TTLs, clear ownership, and reconcilers are still needed.
 
-## 11. Checklist đưa vào môi trường vận hành
+## 11. Production Readiness Checklist
 
-1. **Xác định ownership:** biết token/lease nào riêng cho instance, cái nào dùng chung, cái nào do Agent/operator quản lý.
-2. **Dừng intake:** ngừng request/job mới và các lịch cấp secret/token mới trước khi đóng những thành phần mà chúng phụ thuộc.
-3. **Drain có deadline:** hoàn tất hoặc checkpoint request/job đang chạy; không chờ vô hạn.
-4. **Đóng consumer:** dừng scheduler, queue handler, datasource và TLS/HTTP clients khi không còn tác vụ cần secret.
-5. **Hiểu lifecycle:** `SecretLeaseContainer.stop()` dừng renew, `destroy()` xử lý revoke; session manager kết thúc login token đúng loại và đúng owner.
-6. **Giữ token cho cleanup:** xác minh thứ tự bean/lifecycle để lease được cleanup trước khi token xác thực mất hiệu lực.
-7. **Không thu hồi rộng:** revoke theo lease/accessor/serial đã được ủy quyền; tránh hủy token cha hoặc static token dùng chung.
-8. **Cấu hình grace:** Spring Boot graceful, lifecycle timeout, Kubernetes grace budget, HTTP timeout và job deadline tương thích với nhau.
-9. **Quan sát kết quả:** metric cho drain/revoke, log không có secret, trạng thái `UNKNOWN`/pending cleanup và quy trình đối soát ngoài pod.
-10. **Thử sự cố:** Vault lỗi, revocation 403, timeout, `SIGKILL` và rolling update nhiều replica trước khi đưa production.
+1. **Define ownership:** know which tokens/leases are instance-owned, which are shared, and which are managed by Agents/operators.
+2. **Stop intake:** halt new requests/jobs and new secret/token issuance schedules before closing components they depend on.
+3. **Drain with deadlines:** finish or checkpoint running requests/jobs; never wait forever.
+4. **Close consumers:** stop schedulers, queue handlers, datasources, and TLS/HTTP clients once no tasks need secrets.
+5. **Know the lifecycle:** `SecretLeaseContainer.stop()` stops renewals, `destroy()` handles revocation; session managers close only owned, eligible login tokens.
+6. **Keep tokens alive for cleanup:** verify bean/lifecycle ordering so leases clean up before authentication tokens expire or revoke.
+7. **Avoid broad revokes:** revoke by authorized lease/accessor/serial; avoid revoking parent tokens or shared static tokens.
+8. **Align grace budgets:** Spring Boot graceful shutdown, lifecycle timeouts, Kubernetes grace periods, HTTP timeouts, and job deadlines must all align.
+9. **Observe outcomes:** drain/revoke metrics, secret-free logs, `UNKNOWN`/pending-cleanup states, and off-Pod reconciliation workflows.
+10. **Inject failures:** test Vault outages, 403 revocations, timeouts, `SIGKILL`, and multi-replica rolling updates before production.
 
-**Nguyên tắc chính:** Đóng ứng dụng an toàn nghĩa là **ngừng công việc mới, hoàn tất công việc đang dùng credential, giải phóng các consumer, thu hồi đúng tài nguyên có thể và nên thu hồi, rồi kết thúc phiên Vault**. Khi shutdown không sạch, phải có TTL, giám sát và đối soát làm lớp bảo vệ còn lại.
+**Core principle:** Safe application shutdown means **stopping new work, finishing active credential-using work, closing consumers, revoking only what should and can be revoked, and then closing the Vault session**. Whenever shutdown is unclean, TTLs, monitoring, and reconciliation serve as the remaining safety net.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): khác nhau giữa `stop()`, `destroy()`, renewal/rotation và quản lý lease.
-2. [Spring Vault — Authentication and token lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `LoginToken`, `VaultToken` và `LifecycleAwareSessionManager`.
-3. [Spring Vault — LifecycleAwareSessionManager Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html): vòng đời token và `destroy()`/`revoke()`.
-4. [Spring Cloud Vault — Lease lifecycle management](https://docs.spring.io/spring-cloud-vault/reference/advanced-topics.html): cấu hình session/lease lifecycle và cleanup khi ứng dụng đóng.
-5. [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): web server shutdown và `spring.lifecycle.timeout-per-shutdown-phase`.
-6. [Spring Framework — SmartLifecycle](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/SmartLifecycle.html): phase, callback dừng và thứ tự lifecycle.
-7. [HashiCorp Vault — Lease, renew and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): lease TTL, renewal, revoke và vòng đời dynamic secret.
-8. [HashiCorp Vault — Token concepts](https://developer.hashicorp.com/vault/docs/concepts/tokens): service/batch tokens, parent-child token và thời hạn.
-9. [Kubernetes — Pod termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): `SIGTERM`, `terminationGracePeriodSeconds` và xử lý pod terminating.
+1. [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): differences between `stop()`, `destroy()`, renewal/rotation, and lease management.
+2. [Spring Vault — Authentication and Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `LoginToken`, `VaultToken`, and `LifecycleAwareSessionManager`.
+3. [Spring Vault — LifecycleAwareSessionManager Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html): token lifecycle and `destroy()`/`revoke()`.
+4. [Spring Cloud Vault — Lease Lifecycle Management](https://docs.spring.io/spring-cloud-vault/reference/advanced-topics.html): session/lease lifecycle settings and cleanup on shutdown.
+5. [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): web server shutdown and `spring.lifecycle.timeout-per-shutdown-phase`.
+6. [Spring Framework — SmartLifecycle](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/SmartLifecycle.html): phases, stop callbacks, and lifecycle ordering.
+7. [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): lease TTL, renewal, revocation, and dynamic secret lifecycles.
+8. [HashiCorp Vault — Token Concepts](https://developer.hashicorp.com/vault/docs/concepts/tokens): service/batch tokens, parent-child tokens, and lifetimes.
+9. [Kubernetes — Pod Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): `SIGTERM`, `terminationGracePeriodSeconds`, and terminating Pod handling.

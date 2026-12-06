@@ -1,88 +1,88 @@
-# Phân bố dữ liệu, số lượng giá trị khác nhau và độ lệch khóa
+# Data Distribution, Cardinality, and Key Skew
 
-Trong một pipeline xử lý dữ liệu, việc biết có bao nhiêu bản ghi chưa đủ để dự đoán chi phí xử lý. Một triệu sự kiện có thể trải đều trên hàng nghìn khách hàng, hoặc một khách hàng có thể tạo ra hơn nửa tổng số sự kiện. Hai tập dữ liệu có cùng kích thước nhưng đòi hỏi cách phân vùng, gom nhóm, join và quản lý trạng thái rất khác nhau.
+In a data processing pipeline, knowing how many records exist is not enough to predict processing cost. One million events might spread evenly across thousands of customers, or a single customer might generate more than half of all events. Two datasets of equal size can demand vastly different approaches to partitioning, grouping, joins, and state management.
 
-Bài học thuộc chương **Mô hình dữ liệu** của module **DATA_PROCESSING**. Các khái niệm ở đây giúp thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API; đồng thời chuẩn bị cho các vấn đề về batch, streaming, xử lý phân tán, trạng thái, cửa sổ thời gian, điều tiết tải và kiểm chứng kết quả.
+This lesson belongs to the **Data Models** chapter of the **DATA_PROCESSING** module. These concepts guide designing normalization, filtering, transformation, grouping, join, and aggregation pipelines with Java Collections and the Stream API, while preparing for batch, streaming, distributed execution, state, time windows, backpressure, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phân bố dữ liệu** (distribution), **số lượng giá trị khác nhau** (cardinality/distinct count) và **độ lệch khóa** (key skew).
-2. Tính tần suất của từng khóa, tỷ trọng khóa lớn nhất, tỷ lệ giá trị khác nhau và mức mất cân bằng.
-3. Giải thích vì sao các đặc điểm này chi phối chi phí `groupBy`, `join`, phân vùng, lưu trạng thái và độ trễ.
-4. Sử dụng Java Collections và Stream API để lập bảng tần suất và kiểm tra phân bố trước khi chọn thuật toán.
-5. Chọn biện pháp xử lý phù hợp và kiểm chứng rằng kết quả nghiệp vụ không thay đổi.
+1. Distinguish **data distribution**, **cardinality / distinct count**, and **key skew**.
+2. Compute per-key frequencies, top-key share, distinct ratio, and imbalance ratios.
+3. Explain why these characteristics govern `groupBy`, `join`, partitioning, state storage, and latency costs.
+4. Use Java Collections and the Stream API to build frequency tables and inspect distributions before choosing algorithms.
+5. Select appropriate mitigations and verify that business results remain unchanged.
 
-## 2. Ba khái niệm thường bị nhầm lẫn
+## 2. Three Commonly Confused Concepts
 
-Xét tập sự kiện mua hàng, mỗi bản ghi có một `customerId`:
+Consider a set of purchase events, each carrying a `customerId`:
 
-| Khách hàng | Số sự kiện |
+| Customer | Event count |
 |---|---:|
 | A | 6 |
 | B | 3 |
 | C | 2 |
 | D | 1 |
-| **Tổng** | **12** |
+| **Total** | **12** |
 
-Ký hiệu:
+Notation:
 
-- `N`: tổng số bản ghi hợp lệ được đưa vào phép phân tích; ở đây `N = 12`.
-- `K`: tập khóa phân biệt xuất hiện trong dữ liệu; ở đây `K = {A, B, C, D}`.
-- `D = |K|`: **cardinality**, tức số khóa phân biệt; ở đây `D = 4`.
-- `n(k)`: số bản ghi mang khóa `k`; ví dụ `n(A) = 6`.
-- `p(k) = n(k) / N`: tỷ trọng của khóa `k`; ví dụ `p(A) = 50%`.
+- `N`: total valid records entering the analysis; here `N = 12`.
+- `K`: set of distinct keys present in the data; here `K = {A, B, C, D}`.
+- `D = |K|`: **cardinality**, the count of distinct keys; here `D = 4`.
+- `n(k)`: number of records carrying key `k`; e.g. `n(A) = 6`.
+- `p(k) = n(k) / N`: proportion (share) of key `k`; e.g. `p(A) = 50%`.
 
-**Phân bố dữ liệu** mô tả các bản ghi được phân chia thế nào giữa các giá trị khóa. Ta có thể biểu diễn nó bằng bảng tần suất `n(k)` hoặc tỷ trọng `p(k)`. Phân bố đều nghĩa là các khóa có tần suất gần nhau; phân bố lệch nghĩa là một số khóa chiếm tỷ trọng vượt trội.
+**Data distribution** describes how records are spread across key values. It can be represented by a frequency table `n(k)` or share distribution `p(k)`. A uniform distribution means keys appear at similar frequencies; a skewed distribution means a few keys dominate.
 
-**Cardinality** là số giá trị **phân biệt** của một trường hoặc một bộ trường. Cardinality không phải tổng số bản ghi: 12 sự kiện ở ví dụ trên chỉ có 4 `customerId` khác nhau. Chẳng hạn, `eventId` có thể gần như duy nhất cho từng sự kiện, còn `countryCode` chỉ có một số ít giá trị.
+**Cardinality** is the number of **distinct** values of a field or composite key. Cardinality is not total record count: the 12 events above have only 4 distinct `customerId`s. For instance, `eventId` may be nearly unique per event, while `countryCode` has only a small set of values.
 
-**Key skew** là tình trạng tải theo khóa hoặc theo phân vùng bị lệch đáng kể. Ở ví dụ trên, A chiếm một nửa dữ liệu, dù chỉ là một trong bốn khóa. Khóa như A thường được gọi là **khóa nóng** (hot key/heavy hitter). Độ lệch phải được đánh giá theo **khóa đang dùng cho thao tác cụ thể**: dữ liệu có thể cân bằng theo `eventId` nhưng rất lệch theo `customerId`.
+**Key skew** is severe imbalance in load across keys or partitions. Above, A accounts for half the dataset despite being one of four keys. A key like A is often called a **hot key** (heavy hitter). Skew must be evaluated on the **specific key used by a given operation**: data may be balanced by `eventId` yet heavily skewed by `customerId`.
 
-| Đặc điểm | Câu hỏi cần trả lời | Ví dụ chỉ số |
+| Characteristic | Question to answer | Example metric |
 |---|---|---|
-| Quy mô | Có bao nhiêu bản ghi? | `N = 12` |
-| Cardinality | Có bao nhiêu giá trị khóa khác nhau? | `D = 4` |
-| Phân bố | Mỗi khóa chiếm bao nhiêu bản ghi? | A: 50%; B: 25%; C: 16,7%; D: 8,3% |
-| Key skew | Khóa/partition nào đang nhận quá nhiều tải? | A có tần suất gấp 2 lần trung bình |
+| Scale | How many records exist? | `N = 12` |
+| Cardinality | How many distinct key values exist? | `D = 4` |
+| Distribution | How many records belong to each key? | A: 50%; B: 25%; C: 16.7%; D: 8.3% |
+| Key skew | Which key/partition receives excessive load? | A occurs at 2× the average frequency |
 
-> **Lưu ý:** Cardinality cao không đồng nghĩa với phân bố đều; cardinality thấp cũng không tự động cho biết mức lệch giữa các khóa. Phải quan sát **cả số lượng khóa và tần suất từng khóa**. Phân bố theo khóa và phân bố tải thực tế giữa các worker cũng có thể khác nhau do chi phí xử lý của từng bản ghi.
+> **Note:** High cardinality does not imply uniform distribution; low cardinality likewise does not automatically reveal skew across keys. Inspect **both the number of keys and per-key frequencies**. Key distribution and actual worker load distribution can also differ due to per-record processing costs.
 
-## 3. Những chỉ số nên đo
+## 3. Metrics Worth Measuring
 
-Với `N > 0` và `D > 0`:
+With `N > 0` and `D > 0`:
 
-| Chỉ số | Công thức | Ý nghĩa |
+| Metric | Formula | Meaning |
 |---|---|---|
-| Cardinality | `D = COUNT(DISTINCT key)` | Số nhóm/khóa có thể hình thành |
-| Tỷ lệ phân biệt | `D / N` | Mức gần-duy-nhất của khóa; không đo trực tiếp độ lệch |
-| Tần suất trung bình trên khóa đã xuất hiện | `N / D` | Mốc tham chiếu cho một khóa |
-| Tỷ trọng khóa nóng nhất | `max(n(k)) / N` | Phần dữ liệu dồn vào một khóa |
-| Tỷ trọng top-k | Tổng `n(k)` của k khóa lớn nhất chia `N` | Mức tập trung của một nhóm khóa |
-| Tỷ lệ lệch theo khóa | `max(n(k)) / (N / D)` | Khóa lớn nhất nặng gấp bao nhiêu lần trung bình |
-| Tỷ lệ lệch theo partition | `max(load(partition)) / avg(load(partition))` | Mức mất cân bằng của các đơn vị chạy thực tế |
+| Cardinality | `D = COUNT(DISTINCT key)` | Number of groups/keys that can form |
+| Distinct ratio | `D / N` | How close the key is to unique; does not measure skew directly |
+| Mean frequency per present key | `N / D` | Baseline average per key |
+| Top-1 key share | `max(n(k)) / N` | Fraction of data concentrated on one key |
+| Top-k share | Sum of `n(k)` for top k keys divided by `N` | Concentration across the top keys |
+| Key skew ratio | `max(n(k)) / (N / D)` | How many times heavier the largest key is than the mean |
+| Partition skew ratio | `max(load(partition)) / avg(load(partition))` | Actual load imbalance across execution units |
 
-Đối với ví dụ 12 sự kiện: `D/N = 4/12 ≈ 33,3%`; tần suất trung bình `N/D = 3`; tỷ trọng top-1 là `6/12 = 50%`; tỷ lệ lệch theo khóa là `6/3 = 2`.
+For the 12-event example: `D/N = 4/12 ≈ 33.3%`; mean frequency `N/D = 3`; top-1 share is `6/12 = 50%`; key skew ratio is `6/3 = 2`.
 
-Những chỉ số này cần được đọc cùng nhau. Ví dụ, tập gồm 1.000.000 sự kiện có 901 `customerId` khác nhau, trong đó A có 550.000 sự kiện và 900 khách hàng còn lại mỗi người có 500 sự kiện:
+Read these metrics together. For example, a dataset of 1,000,000 events has 901 distinct `customerId`s, where A has 550,000 events and the other 900 customers each have 500 events:
 
-- `N = 1.000.000`, `D = 901`, tỷ lệ phân biệt chỉ `0,0901%`.
-- A chiếm **55%** tổng sự kiện.
-- Tần suất trung bình khoảng `1.110` sự kiện/khóa, còn A có **550.000**: tỷ lệ lệch gần **496 lần**.
+- `N = 1,000,000`, `D = 901`, distinct ratio is just `0.0901%`.
+- A accounts for **55%** of all events.
+- Mean frequency is around `1,110` events/key, while A has **550,000**: skew ratio nearly **496×**.
 
-Nếu dùng `customerId` làm khóa phân vùng, tăng số partition từ 8 lên 16 không tự chia nhỏ 550.000 sự kiện của A: cơ chế hash thông thường vẫn đưa **cùng một khóa** vào **cùng một partition**.
+If partitioning by `customerId`, increasing partitions from 8 to 16 will not split A's 550,000 events: standard hashing still routes **the same key** to **the same partition**.
 
-### Cardinality phụ thuộc vào định nghĩa khóa và phạm vi quan sát
+### Cardinality Depends on Key Definition and Observation Scope
 
-- Đếm `customerId` khác với đếm cặp `(customerId, productId)`. Thêm trường vào khóa thường làm cardinality tăng, nhưng cũng thay đổi ý nghĩa nhóm và kết quả phép gom.
-- Đếm trong **toàn bộ tháng** khác đếm trong **mỗi cửa sổ 5 phút**. Một khách hàng có thể rất thường gặp theo tháng nhưng không nóng ở từng cửa sổ.
-- `null`, chuỗi trắng, khác chữ hoa/thường và khoảng trắng có thể làm sai số distinct nếu không chuẩn hóa nhất quán. Cần quyết định liệu giá trị thiếu được loại bỏ, coi là một nhóm hay định tuyến sang luồng xử lý lỗi.
-- Các chỉ số phải nói rõ được tính **trước hay sau lọc, loại trùng và chuẩn hóa**. Mọi bước này có thể làm thay đổi `N`, `D` và độ lệch.
+- Counting `customerId` differs from counting `(customerId, productId)`. Adding fields to a key usually raises cardinality, and also changes group semantics and aggregation outputs.
+- Counting across **an entire month** differs from counting in **each 5-minute window**. A customer may be frequent over a month without being hot in any individual window.
+- `null`, blank strings, case differences, and whitespace can distort distinct counts unless normalized consistently. Decide whether missing values are dropped, grouped together, or routed to an error stream.
+- Metrics must specify whether they are measured **before or after filtering, deduplication, and normalization**. Every one of these steps alters `N`, `D`, and skew.
 
-## 4. Đo phân bố bằng Java Collections và Stream API
+## 4. Measuring Distribution with Java Collections and the Stream API
 
-Ví dụ Java 17+ dưới đây chuẩn hóa khóa, đếm tần suất, tính cardinality, tỷ trọng top-1 và tỷ lệ lệch. Dùng `long` cho bộ đếm vì lượng sự kiện thực tế có thể vượt giới hạn của `int`.
+The Java 17+ snippet below normalizes keys, counts frequencies, and calculates cardinality, top-1 share, and skew ratio. Use `long` counters because real event volumes can exceed `int` limits.
 
 ```java
 import java.util.ArrayList;
@@ -102,7 +102,7 @@ public class KeyDistributionDemo {
     }
 
     public static void main(String[] args) {
-        // 6 A, 3 B, 2 C, 1 D sau khi chuẩn hóa.
+        // 6 A, 3 B, 2 C, 1 D after normalization.
         List<String> rawKeys = Arrays.asList(
                 "a", " A ", "A", "a", "A", "A",
                 "b", "B", "B", "C", "c", "D"
@@ -119,7 +119,7 @@ public class KeyDistributionDemo {
         int distinct = frequencies.size();
 
         if (total == 0L) {
-            System.out.println("Không có sự kiện hợp lệ.");
+            System.out.println("No valid events.");
             return;
         }
 
@@ -146,7 +146,7 @@ public class KeyDistributionDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 N=12, D=4, D/N=33.3%, top1=50.0%, max/mean=2.00
@@ -156,10 +156,10 @@ C: 2
 D: 1
 ```
 
-Một cách viết ngắn gọn hơn bằng Stream API là:
+A more concise Stream API version is:
 
 ```java
-// rawKeys là List<String> của ví dụ trước.
+// rawKeys is the List<String> from the previous example.
 Map<String, Long> frequencies = rawKeys.stream()
         .map(KeyDistributionDemo::normalizeKey)
         .collect(java.util.stream.Collectors.groupingBy(
@@ -168,13 +168,13 @@ Map<String, Long> frequencies = rawKeys.stream()
         ));
 ```
 
-Cả hai cách đếm đều cần bộ nhớ phụ xấp xỉ `O(D)` cho các khóa đã xuất hiện; đoạn ví dụ đã có danh sách đầu vào trong RAM. Với luồng đầu vào rất lớn, đọc theo từng bản ghi và cập nhật map sẽ tránh phải gom toàn bộ `N` bản ghi vào một `List`. Nếu cần **chỉ số lượng**, dùng `counting()`; `groupingBy(key, toList())` lưu cả các phần tử vào từng nhóm và có thể tiêu thụ bộ nhớ theo `O(N)`.
+Both approaches use roughly `O(D)` auxiliary memory for distinct observed keys; the snippet already holds the input list in RAM. For huge streams, reading record-by-record and updating a map avoids materializing all `N` inputs in a `List`. If you only need **counts**, use `counting()`; `groupingBy(key, toList())` retains all elements in each bucket and consumes `O(N)` memory.
 
-Đếm xong có thể sắp xếp các nhóm theo tần suất để tìm top-k; sắp xếp toàn bộ `D` nhóm tốn khoảng `O(D log D)` thời gian. Với cardinality rất cao, sử dụng cấu trúc giữ top-k giới hạn thay vì sắp xếp mọi nhóm. `parallelStream()` hoặc `groupingByConcurrent()` không tự chữa được một khóa nóng, và **Java Stream API** dùng ở đây không đồng nghĩa với hệ thống **stream processing** chạy liên tục theo thời gian sự kiện.
+After counting, sorting all `D` groups to find top-k takes roughly `O(D log D)` time. With very high cardinality, use a bounded top-k structure rather than sorting every group. Neither `parallelStream()` nor `groupingByConcurrent()` cures a single hot key, and the **Java Stream API** used here is not equivalent to a continuous **stream processing** engine driven by event time.
 
-### Xem tải theo partition, không chỉ theo khóa
+### Inspect Partition Load, Not Just Key Load
 
-Giả sử dùng hash đơn giản để mô phỏng 4 partition:
+Suppose we simulate 4 partitions using simple hashing:
 
 ```java
 int partitionCount = 4;
@@ -186,176 +186,176 @@ frequencies.forEach((key, count) -> {
 });
 ```
 
-Một khóa luôn đi tới một partition theo hàm hash này, nhưng nhiều khóa khác nhau có thể **đụng cùng partition**. Vì vậy, độ lệch theo khóa và độ lệch theo partition đều cần được đo. Đây chỉ là mô phỏng để giải thích nguyên lý; hệ thống thực tế có thể dùng hàm băm, bộ tuần tự hóa, virtual partition và chiến lược gán worker khác.
+A key always routes to one partition under this hash function, yet multiple distinct keys can **collide onto the same partition**. Hence both per-key skew and per-partition skew must be measured. This simulation illustrates the concept; production engines may use different hash functions, serializers, virtual partitions, and worker assignment strategies.
 
-## 5. Vì sao phân bố ảnh hưởng đến thiết kế pipeline?
+## 5. Why Distribution Shapes Pipeline Design
 
-| Bước xử lý | Cardinality/phân bố tác động thế nào? | Rủi ro khi bỏ qua |
+| Processing step | How cardinality/distribution affects it | Risk if ignored |
 |---|---|---|
-| Chuẩn hóa và lọc | Đổi giá trị khóa, hợp nhất biến thể hoặc làm phát sinh khóa “không xác định” | Gom nhầm nhóm; nhóm giá trị thiếu trở thành khóa nóng |
-| `groupBy` / tổng hợp | Số nhóm xấp xỉ `D`; kích thước mỗi nhóm phụ thuộc `n(k)` | Map/trạng thái quá lớn hoặc một nhóm chiếm quá nhiều thời gian |
-| `join` theo khóa | Số bản ghi khớp phụ thuộc tần suất khóa ở **hai bên** | Khóa nóng tạo lượng kết quả nhân bội, tốn RAM và thời gian |
-| Hash partition / shuffle | Bản ghi cùng khóa thường dồn vào cùng partition | Worker mất cân bằng; một task hoàn thành rất muộn |
-| Streaming có trạng thái | Số khóa và cửa sổ đang mở quyết định số state entry | State tăng không giới hạn; checkpoint lớn; khôi phục chậm |
-| Batch xử lý phân tán | Partition lớn nhất có thể quyết định thời gian hoàn thành cả job | Tài nguyên rảnh ở nhiều worker nhưng một worker vẫn quá tải |
+| Normalization and filtering | Alters key values, merges variants, or creates an "unknown" key | Misgrouped buckets; missing-value bucket turns into a hot key |
+| `groupBy` / aggregation | Group count roughly `D`; group size depends on `n(k)` | Oversized maps/state or one group dominating execution time |
+| Keyed `join` | Matched record count depends on key frequency on **both sides** | Hot keys cause multiplicative output blow-up, RAM/time spikes |
+| Hash partition / shuffle | Same-key records converge onto the same partition | Unbalanced workers; one straggler task delays completion |
+| Stateful streaming | Active keys and open windows govern state entry count | Unbounded state growth; large checkpoints; slow recovery |
+| Distributed batch | Largest partition can dictate total job runtime | Other workers sit idle while one worker is overloaded |
 
-### 5.1. Gom nhóm và tổng hợp
+### 5.1. Grouping and Aggregation
 
-Đếm số sự kiện trên khách hàng có thể thực hiện bằng `Map<String, Long>`: lưu một bộ đếm cho mỗi khóa. Trường hợp **cardinality cao**, phần lớn chi phí đến từ số mục trong map và overhead của chuỗi, object, hash table. Trường hợp **cardinality thấp nhưng lệch mạnh**, số nhóm có thể ít nhưng một nhóm phải xử lý vô số sự kiện.
+Counting events per customer can be done with `Map<String, Long>`: one counter per key. Under **high cardinality**, most cost comes from map entries and string/object/hash-table overhead. Under **low cardinality with heavy skew**, groups may be few, yet one group processes massive event volume.
 
-Với các phép tổng hợp **có thể kết hợp** như đếm hoặc cộng, có thể tính tổng cục bộ rồi gộp kết quả. Tuy nhiên, thao tác như “lấy bản ghi đầu tiên theo thời gian” có thể cần bảo toàn thứ tự, hoặc phải định nghĩa quy tắc sắp thứ tự trước khi chia nhóm.
+For **associative** aggregations like counts or sums, you can compute partial aggregates locally and merge. However, operations such as "take earliest record by time" may require order preservation or explicit ordering rules before splitting groups.
 
-### 5.2. Join có khóa nóng
+### 5.2. Joins with Hot Keys
 
-Giả sử join hai bảng theo `productId` và một mã sản phẩm X xuất hiện 1.000 lần bên trái, 700 lần bên phải. Nếu cả hai phía đều chứa các bản ghi trùng khóa và thực hiện equi-join theo ngữ nghĩa nhiều-nhiều, riêng X có thể tạo ra **1.000 × 700 = 700.000** cặp kết quả.
+Suppose you join two tables on `productId`, and product X appears 1,000 times on the left and 700 times on the right. If both sides have duplicate keys under many-to-many equi-join semantics, X alone generates **1,000 × 700 = 700,000** output pairs.
 
-Vì thế, trước khi join phải xem **tần suất từng khóa ở cả hai đầu vào**, không chỉ nhìn cardinality hoặc kích thước bảng. Nếu một phía là bảng tra cứu có đúng một dòng cho mỗi khóa, kết quả và chiến lược join lại khác. `broadcast join` chỉ phù hợp khi phía được phát tán thực sự đủ nhỏ và đúng với mô hình join.
+Therefore, before joining, inspect **per-key frequencies on both inputs**, not merely cardinality or table size. If one side is a lookup table with exactly one row per key, the output and join strategy differ. A `broadcast join` is suitable only when the broadcast side genuinely fits in memory and matches the join semantics.
 
-### 5.3. Phân vùng dữ liệu và khóa nóng
+### 5.3. Data Partitioning and Hot Keys
 
-Hệ thống thường áp dụng `partition = hash(key) % số_partition` để đưa các bản ghi cùng khóa tới cùng một bộ xử lý. Quy tắc này thuận lợi cho tổng hợp/join theo khóa, nhưng làm khóa nóng trở thành điểm nghẽn. Thậm chí một tập có nhiều khóa vẫn có thể lệch partition nếu các khóa lớn rơi vào cùng một nơi.
+Systems often compute `partition = hash(key) % num_partitions` to send same-key records to the same processor. This works well for keyed aggregations/joins, yet turns hot keys into bottlenecks. Even datasets with many keys can skew partitions when large keys collide on the same bucket.
 
-Phải phân biệt **số bản ghi** với **chi phí xử lý**: hai partition có cùng 100.000 bản ghi nhưng một phía chứa bản ghi lớn hơn hoặc các phép biến đổi tốn CPU hơn thì tải vẫn lệch. Khi vận hành, cần theo dõi thêm byte, thời gian CPU, độ trễ, độ dài hàng đợi và tốc độ xử lý.
+Distinguish **record count** from **processing cost**: two partitions each receiving 100,000 records will still suffer load imbalance if one holds larger payloads or triggers costlier CPU work. In operations, also track bytes, CPU time, latency, queue depth, and throughput.
 
-### 5.4. Streaming, cửa sổ và trạng thái
+### 5.4. Streaming, Windows, and State
 
-Với sự kiện chạy liên tục, phân bố khóa thay đổi theo thời gian: một sản phẩm bất ngờ nổi tiếng có thể nóng trong 10 phút rồi trở về bình thường. Mọi phép đo nên gắn với cửa sổ quan sát cụ thể, chẳng hạn 1 phút, 5 phút hoặc 1 giờ.
+In continuous streams, key distributions shift over time: a suddenly viral product may run hot for 10 minutes and then cool down. Always measure within concrete observation windows, such as 1 minute, 5 minutes, or 1 hour.
 
-Nếu mỗi `(key, window)` cần một bộ đếm, tổng số state entry phụ thuộc số cặp khóa–cửa sổ **đang còn hoạt động**, không đơn thuần bằng distinct count trên toàn lịch sử. Cần xác định event time, watermark, chính sách sự kiện đến muộn, TTL và lúc giải phóng trạng thái. Dồn tải vào một khóa có thể gây **backpressure** ngay cả khi tổng bộ nhớ trạng thái còn đủ.
+If each `(key, window)` requires a counter, total state entries depend on the number of **currently active** key–window pairs, not solely historical distinct count. Define event time, watermarks, late-event policies, TTL, and state eviction points. Concentrating load onto one key can trigger **backpressure** even when total state memory has plenty of headroom.
 
-## 6. Quy trình phân tích trước khi tối ưu
+## 6. Analysis Workflow Before Optimizing
 
 ```mermaid
 flowchart LR
-    A[Đọc dữ liệu] --> B[Chuẩn hóa và lọc]
-    B --> C[Thống kê N, D và top-k]
-    C --> D[Đo tải theo partition và cửa sổ]
-    D --> E{Nghẽn ở đâu?}
-    E -->|Nhiều khóa| F[Giảm hoặc giới hạn state]
-    E -->|Một vài khóa nóng| G[Chia tải có kiểm soát]
-    E -->|Join nhân bội| H[Kiểm tra ngữ nghĩa và kế hoạch join]
-    F --> I[Đối chiếu kết quả]
+    A[Read data] --> B[Normalize and filter]
+    B --> C[Measure N, D, and top-k]
+    C --> D[Measure load per partition and window]
+    D --> E{Where is the bottleneck?}
+    E -->|Many keys| F[Reduce or bound state]
+    E -->|Few hot keys| G[Controlled load splitting]
+    E -->|Join blow-up| H[Verify join semantics and plan]
+    F --> I[Reconcile results]
     G --> I
     H --> I
 ```
 
-Thực hiện theo thứ tự sau:
+Follow this order:
 
-1. **Chọn đúng khóa và phạm vi:** `customerId`, `productId` hay khóa tổng hợp? Tính trên toàn batch hay cửa sổ 5 phút? Đang đếm trước hay sau khi lọc?
-2. **Chuẩn hóa khóa:** quy định kiểu dữ liệu, chữ hoa/thường, khoảng trắng, múi giờ, mã thiếu và chính sách loại trùng. Một giá trị thiếu chung có thể biến thành hot key ngoài ý muốn.
-3. **Thống kê:** thu thập `N`, `D`, top-1/top-10, `max/mean` và phân vị tần suất nhóm nếu có. So sánh giữa các khoảng thời gian, nguồn dữ liệu và phân vùng.
-4. **Kiểm tra tải thật:** số bản ghi/byte theo partition, thời gian chạy task, throughput, queue lag, state size, checkpoint latency và tài nguyên của worker.
-5. **Chọn thay đổi nhỏ nhất phù hợp với ngữ nghĩa nghiệp vụ**, rồi đối chiếu tính đúng đắn trên dữ liệu đại diện.
+1. **Choose the right key and scope:** `customerId`, `productId`, or composite key? Full batch or 5-minute window? Measured before or after filtering?
+2. **Normalize keys:** fix types, case, whitespace, time zones, missing codes, and deduplication policies. A single shared placeholder for missing values can unintentionally create a hot key.
+3. **Collect statistics:** gather `N`, `D`, top-1/top-10, `max/mean`, and frequency percentiles if available. Compare across time intervals, sources, and partitions.
+4. **Inspect real runtime load:** records/bytes per partition, task durations, throughput, queue lag, state size, checkpoint latency, and worker resource usage.
+5. **Apply the smallest change compatible with business semantics**, then reconcile correctness on representative data.
 
-Không có một ngưỡng `max/mean` cố định dùng cho mọi hệ thống. Ví dụ tỷ lệ bằng 3 có thể chấp nhận được với tác vụ nhẹ, nhưng rất nguy hiểm nếu mỗi bản ghi của khóa nóng phải thực hiện truy vấn tốn kém. Hãy kết hợp số đo phân bố với giới hạn RAM, độ trễ mục tiêu và chi phí từng thao tác.
+No universal `max/mean` threshold fits every system. A ratio of 3 may be harmless for lightweight work, yet dangerous when each hot-key record triggers an expensive lookup. Combine distribution metrics with RAM limits, latency targets, and per-record cost.
 
-## 7. Những cách xử lý phổ biến và giới hạn của chúng
+## 7. Common Mitigations and Their Limits
 
-| Tình huống | Cách tiếp cận | Điều kiện và lưu ý |
+| Situation | Approach | Conditions and caveats |
 |---|---|---|
-| Cardinality cao, state/map quá lớn | Lọc sớm, chỉ lưu trường cần thiết, TTL, dọn cửa sổ, tổng hợp tăng dần; cân nhắc đếm distinct xấp xỉ | Không làm mất khóa còn cần cho kết quả chính xác |
-| Một khóa rất nóng trong phép đếm/tổng hợp | Tổng hợp cục bộ, chia khóa nóng thành nhiều khóa phụ (salting), sau đó gộp lại | Phép tổng hợp phải hỗ trợ kết hợp kết quả đúng |
-| Nhiều partition có tải lệch | Theo dõi hash/partition, cân bằng phân bố, cân nhắc thêm partition hoặc thay khóa | Thêm partition **không** tự tách một khóa nóng |
-| Join bị lệch và nhân bội | Thống kê hai phía, dùng chiến lược xử lý skew, broadcast phía nhỏ nếu phù hợp; có thể salting đúng quy tắc | Phải giữ nguyên số cặp khớp và ngữ nghĩa join |
-| Streaming có nhiều state entry | TTL, watermark, đóng cửa sổ, lưu state bền vững, điều chỉnh lịch checkpoint | Phải xác định rõ xử lý late event và replay |
-| Chỉ cần ước lượng distinct/top-k trên dữ liệu cực lớn | HyperLogLog cho distinct; Count-Min Sketch hoặc thuật toán heavy-hitter cho tần suất/top-k | Đây là ước lượng, có sai số; cần nêu sai số và mục đích sử dụng |
+| High cardinality, oversized state/maps | Filter early, keep only needed fields, TTL, window eviction, incremental aggregation; consider approximate distinct | Must not lose keys required for exact output |
+| One very hot key in count/sum | Local pre-aggregation, split hot key into salted sub-keys, then merge | Aggregation must support associative merging |
+| Skewed partition loads | Inspect hash/partitions, rebalance distribution, consider more partitions or changing key | Adding partitions does **not** split a single hot key |
+| Skewed and exploding joins | Profile both sides, use skew-join strategies, broadcast small side if valid; controlled salting | Must preserve exact matched pairs and join semantics |
+| Streaming with many state entries | TTL, watermarks, window closing, durable state backend, tune checkpoint schedule | Must specify late-event and replay handling |
+| Only approximate distinct/top-k needed at huge scale | HyperLogLog for distinct; Count-Min Sketch or heavy-hitter algorithms for frequencies/top-k | Approximate with error bounds; document error budget and purpose |
 
-### 7.1. Tổng hợp hai giai đoạn
+### 7.1. Two-Stage Aggregation
 
-Với phép **đếm**, thay vì chuyển tất cả sự kiện của A về một điểm gom, mỗi worker đếm cục bộ:
+For **counting**, instead of sending all events for A to one aggregator, each worker counts locally:
 
 ```text
-Worker 1: A -> 120.000
-Worker 2: A -> 140.000
-Worker 3: A -> 135.000
-Worker 4: A -> 155.000
+Worker 1: A -> 120,000
+Worker 2: A -> 140,000
+Worker 3: A -> 135,000
+Worker 4: A -> 155,000
                      |
                      v
-                 A -> 550.000
+                 A -> 550,000
 ```
 
-Vì phép cộng có tính kết hợp, `sum(partialCount(A)) = count(A)`. Cách này giảm lưu lượng shuffle và chi phí gom cuối. Cần tính toán cẩn thận nếu sự kiện được gửi lại: yêu cầu **exactly-once** hoặc cơ chế khử trùng lặp phải được bảo đảm ở lớp xử lý có trạng thái.
+Because addition is associative, `sum(partialCount(A)) = count(A)`. This reduces shuffle traffic and final merge cost. Be careful if events can be redelivered: **exactly-once** semantics or stateful deduplication must be enforced at the right layer.
 
-### 7.2. Salting khóa nóng
+### 7.2. Hot-Key Salting
 
-Nếu bộ xử lý cần phân tán thêm một khóa A, có thể tạm tạo các khóa phụ `A#0`, `A#1`, …, `A#7` và phân phối sự kiện của A vào tám nhóm. Sau phép tổng hợp có thể kết hợp, bỏ phần salt để tạo lại kết quả cho A.
+If processing needs to spread a single key A further, temporarily assign sub-keys `A#0`, `A#1`, …, `A#7` to distribute A's events across eight buckets. After an associative aggregation, strip the salt and merge back into A.
 
-Với 550.000 sự kiện, nếu chia đều vào tám nhóm thì mỗi nhóm có khoảng 68.750 sự kiện. Đây là **ước lượng minh họa**, không phải đảm bảo phân bố đều: các nhóm có thể va chạm partition, và thuật toán chọn salt cũng có thể lệch.
+With 550,000 events split evenly across eight buckets, each gets roughly 68,750 events. This is an **illustrative estimate**, not a guarantee of uniform spread: salted keys can still collide on partitions, and salt selection can itself skew.
 
-Salting cần xét **ngữ nghĩa**:
+Salting requires **semantic care**:
 
-- Đếm hoặc cộng có thể gộp tổng một cách trực tiếp; tính trung bình phải gộp **tổng và số lượng**, không lấy trung bình không trọng số của các trung bình cục bộ.
-- Join theo khóa nhiều-nhiều không thể chỉ salt một phía rồi join như cũ. Phải thiết kế phân phối/bản sao của phía đối ứng để vẫn sinh đủ đúng các cặp khớp.
-- Các phép cần thứ tự toàn cục theo khóa hoặc cập nhật tuần tự cùng một thực thể có thể không cho phép tách khóa theo cách này.
+- Counts or sums merge directly; averages must merge **(sum, count)** pairs rather than taking an unweighted average of local averages.
+- Many-to-many joins cannot simply salt one side and join unchanged. You must replicate/distribute the opposite side appropriately so all valid pairs still match.
+- Operations requiring global per-key ordering or sequential updates to the same entity generally forbid splitting keys this way.
 
-### 7.3. Ước lượng khi không thể giữ tất cả khóa
+### 7.3. Approximation When Keeping All Keys Is Infeasible
 
-Với hàng trăm triệu khóa phân biệt, một `HashSet` để đếm distinct có thể không đáp ứng RAM. **HyperLogLog** ước lượng cardinality bằng bộ nhớ nhỏ và có sai số thống kê; **Count-Min Sketch** ước lượng tần suất với khả năng đếm thừa do va chạm; các thuật toán heavy-hitter như Space-Saving phù hợp tìm khóa phổ biến.
+With hundreds of millions of distinct keys, a `HashSet` for exact distinct counting can exhaust RAM. **HyperLogLog** estimates cardinality in tiny memory with statistical error; **Count-Min Sketch** estimates frequencies with potential overcounting from hash collisions; heavy-hitter algorithms like Space-Saving find frequent keys.
 
-Trong Java Collections/Stream API thuần, `HashMap` và `HashSet` cung cấp kết quả chính xác cho dữ liệu vừa bộ nhớ. Các kỹ thuật ước lượng cần thư viện hoặc hiện thực chuyên dụng và phải chọn tham số theo ngân sách sai số. Không thay phép đếm chính xác bằng ước lượng cho tính phí, đối soát hoặc yêu cầu nghiệp vụ đòi độ chính xác tuyệt đối.
+In plain Java Collections/Stream API, `HashMap` and `HashSet` give exact results for data fitting in memory. Approximate algorithms require specialized libraries or implementations and must tune parameters to an explicit error budget. Never swap exact counts for approximations in billing, reconciliation, or business domains demanding exactness.
 
-## 8. Ví dụ thiết kế: một triệu sự kiện theo khách hàng
+## 8. Design Example: One Million Events by Customer
 
-Giả sử pipeline cần tạo số sự kiện trên khách hàng trong từng cửa sổ 5 phút. Trong một cửa sổ có 1.000.000 sự kiện: khách hàng A tạo 550.000, còn 900 khách hàng khác tạo 500 sự kiện mỗi người.
+Suppose a pipeline computes event counts per customer in 5-minute windows. One window receives 1,000,000 events: customer A generates 550,000, while 900 other customers generate 500 events each.
 
-**Nếu hash partition theo `customerId`:** tất cả 550.000 sự kiện A có thể tập trung vào một partition. Với 16 partition, tải trung bình lý tưởng là 62.500 sự kiện/partition; partition chứa A đã mang ít nhất 550.000 sự kiện, chưa kể khóa khác. Worker đó có nguy cơ quyết định độ trễ toàn cửa sổ.
+**If hash-partitioned by `customerId`:** all 550,000 events for A concentrate into one partition. Across 16 partitions, the ideal mean load is 62,500 events/partition; A's partition already carries at least 550,000 events, plus any colliding keys. That worker threatens to dictate end-to-end window latency.
 
-**Thiết kế có thể áp dụng cho phép đếm:**
+**An applicable counting design:**
 
-1. Chuẩn hóa `customerId`, xác định rõ sự kiện hợp lệ và chính sách loại trùng.
-2. Đếm top khóa theo cửa sổ; đánh dấu A là khóa nóng dựa trên số đo.
-3. Tính đếm cục bộ hoặc chia A thành các khóa phụ nếu cách phân phối thực tế cần điều đó.
-4. Gộp partial count về `(customerId, windowStart)`; giữ nguyên ranh giới cửa sổ.
-5. So sánh tổng đầu vào và tổng các bộ đếm sau gộp; giám sát lag, thời gian checkpoint và phân bố partition.
+1. Normalize `customerId`, define valid events and deduplication rules.
+2. Track top keys per window; flag A as a hot key from measurements.
+3. Perform local pre-aggregation or split A into salted sub-keys if actual distribution demands it.
+4. Merge partial counts back to `(customerId, windowStart)`, preserving window boundaries.
+5. Verify input totals equal post-merge counter totals; monitor lag, checkpoint duration, and partition distribution.
 
-**Đánh đổi:** salting và tổng hợp hai giai đoạn tăng số công đoạn và yêu cầu gộp đúng. Nếu A cần duy trì thứ tự giao dịch theo khóa để cập nhật một trạng thái tuần tự, giải pháp chia khóa có thể làm sai logic; khi đó cần xem lại thuật toán trạng thái, định nghĩa khóa hoặc cách phân phối công việc không phụ thuộc thứ tự.
+**Trade-off:** salting and two-stage aggregation add stages and require exact merging. If A requires strict per-key transaction ordering for sequential state updates, splitting the key breaks logic; revisit the state algorithm, key definition, or order-independent decomposition instead.
 
-## 9. Kiểm chứng kết quả và quan sát khi chạy
+## 9. Verifying Results and Runtime Observability
 
-Với tác vụ đếm đơn giản, bất biến cơ bản là:
+For simple counting, basic invariants are:
 
 ```text
-Tổng số bản ghi hợp lệ = tổng số count của các khóa
-count(A) trước tối ưu = tổng partial count(A) sau tối ưu
+Total valid records = sum of counts across all keys
+count(A) before optimization = sum of partial counts(A) after optimization
 ```
 
-Khi có `filter` hoặc `deduplication`, “tổng số bản ghi hợp lệ” phải được tính **sau đúng các bước đó**. Khi tính tổng theo số tiền, phải kiểm tra tổng tiền sau gom bằng tổng tiền trước gom theo quy tắc số học và cách làm tròn được chọn. Với join, cần kiểm tra tổng số cặp khớp, khóa không khớp, xử lý `null` và khả năng sinh bản ghi trùng.
+When `filter` or `deduplication` is present, "total valid records" must be measured **right after those exact steps**. When summing money, assert post-group sums equal pre-group sums under the chosen arithmetic and rounding rules. For joins, check total matched pairs, unmatched keys, `null` handling, and unintended duplicates.
 
-Các trường hợp kiểm thử có giá trị:
+Valuable test datasets:
 
-| Bộ dữ liệu | Điều muốn phát hiện |
+| Dataset | What it uncovers |
 |---|---|
-| Không có sự kiện | Tránh chia cho 0; không sinh nhóm giả |
-| Mọi sự kiện cùng khóa | Cực trị `D = 1`; tải tập trung và salting |
-| Các khóa xuất hiện gần đều | Mốc so sánh với phân bố lệch |
-| Mỗi sự kiện một khóa | `D ≈ N`; nguy cơ bùng nổ state/map |
-| Khóa `null`, trắng, khác chữ hoa/thường | Chuẩn hóa và chính sách dữ liệu thiếu |
-| Hai phía join cùng có khóa lặp lớn | Phát hiện kết quả nhân bội |
-| Sự kiện đến muộn, gửi lại, hoặc hot key đổi theo thời gian | Window, watermark, replay và tính đúng đắn tổng hợp |
+| Zero events | Avoids division by zero; avoids emitting phantom groups |
+| All events share one key | Extreme `D = 1`; concentrated load and salting behavior |
+| Nearly uniform keys | Baseline against skewed distributions |
+| One distinct key per event | `D ≈ N`; map/state explosion risk |
+| `null`, blank, mixed-case keys | Normalization and missing-data policy |
+| High key repetition on both join sides | Catches multiplicative blow-up |
+| Late, redelivered, or time-shifting hot keys | Windows, watermarks, replay, and aggregation correctness |
 
-Trong môi trường thực tế, theo dõi thêm phân vị thời gian xử lý (p95/p99), dung lượng state, lượng byte shuffle, backlog/consumer lag, thời gian checkpoint và phân bố tài nguyên giữa các worker. Chỉ số trung bình toàn hệ thống có thể che lấp một partition bị nghẽn.
+In production, monitor processing latency percentiles (p95/p99), state size, shuffle bytes, backlog/consumer lag, checkpoint duration, and resource spread across workers. Cluster-wide averages easily mask a single saturated partition.
 
-## 10. Những sai lầm hay gặp
+## 10. Common Mistakes
 
-1. **Chỉ dùng cardinality để kết luận dữ liệu cân bằng.** Hai tập có cùng `D` vẫn có phân bố khác hẳn nhau.
-2. **Nhầm cardinality với số lượng bản ghi.** `COUNT(*)` và `COUNT(DISTINCT key)` trả lời hai câu hỏi khác nhau.
-3. **Chỉ xem tần suất toàn lịch sử.** Điểm nóng của luồng có thể tồn tại trong vài phút; cần cửa sổ và event time phù hợp.
-4. **Nhóm tất cả bản ghi thành `List`.** Nếu chỉ cần count/sum, lưu toàn bộ nhóm gây lãng phí bộ nhớ, nhất là với khóa nóng.
-5. **Tăng số partition và mặc định vấn đề biến mất.** Hash theo khóa vẫn giữ toàn bộ bản ghi cùng khóa trong một partition.
-6. **Salt khóa tùy tiện khi join hoặc xử lý trạng thái có thứ tự.** Việc này có thể làm mất bản ghi ghép hoặc phá vỡ quy tắc nghiệp vụ.
-7. **Bỏ qua khóa thiếu/sai định dạng.** Một giá trị mặc định duy nhất dễ biến thành hot key; việc gộp khóa sai có thể tạo kết quả nghiệp vụ sai.
-8. **Chỉ kiểm chứng tốc độ, không kiểm chứng kết quả.** Mọi tối ưu phân vùng, join, gom nhóm và window phải đi kèm bất biến dữ liệu tương ứng.
+1. **Using cardinality alone to conclude data is balanced.** Two datasets with identical `D` can have completely different distributions.
+2. **Confusing cardinality with record count.** `COUNT(*)` and `COUNT(DISTINCT key)` answer different questions.
+3. **Inspecting only all-time frequencies.** Hot spots in streams can spike for minutes; measure within windows and event time.
+4. **Grouping records into `List` unnecessarily.** If you only need counts or sums, buffering entire lists wastes memory—especially on hot keys.
+5. **Adding partitions and assuming skew disappears.** Keyed hashing still places every record of a hot key onto one partition.
+6. **Salting keys blindly for joins or ordered state.** This can drop valid join matches or violate business ordering rules.
+7. **Ignoring missing/malformed keys.** A single fallback placeholder easily turns into a hot key; merging bad keys can distort business numbers.
+8. **Benchmarking speed without verifying correctness.** Every partitioning, join, grouping, and windowing optimization must preserve data invariants.
 
-## 11. Câu hỏi tự luyện
+## 11. Practice Questions
 
-1. Có 100.000 bản ghi, 1.000 khóa khác nhau và một khóa xuất hiện 30.000 lần. Hãy tính `D/N`, tỷ trọng top-1 và `max/mean`. Bạn có thể kết luận các partition cân bằng không? Vì sao?
-2. Một pipeline cần tính doanh thu trung bình theo khách hàng. Nếu chia khóa nóng thành bốn khóa phụ, dữ liệu trung gian cần lưu gì để gộp đúng trung bình?
-3. Một phép join theo `productId` tạo nhiều kết quả hơn dự tính. Bạn sẽ đo thông tin nào ở hai phía trước khi sửa cách join?
-4. Tại sao cardinality của `(customerId, windowStart)` và trạng thái đang hoạt động quan trọng hơn cardinality `customerId` toàn lịch sử đối với hệ thống streaming?
-5. Trong trường hợp nào bạn chọn đếm distinct chính xác, và khi nào có thể chấp nhận HyperLogLog?
+1. A dataset has 100,000 records, 1,000 distinct keys, and one key appears 30,000 times. Compute `D/N`, top-1 share, and `max/mean`. Can you conclude partitions are balanced? Why or why not?
+2. A pipeline computes average revenue per customer. If a hot key is split into four salted sub-keys, what intermediate values must be stored to merge averages accurately?
+3. A join on `productId` emits far more rows than expected. Which statistics on both sides should you measure before changing the join plan?
+4. Why do the cardinality of `(customerId, windowStart)` and active state size matter more for streaming systems than all-time `customerId` cardinality?
+5. When should you insist on exact distinct counting, and when is HyperLogLog acceptable?
 
-**Gợi ý câu 1:** `D/N = 1%`; top-1 = `30%`; trung bình 100 bản ghi/khóa nên `max/mean = 300`. Chưa thể khẳng định độ cân bằng của partition nếu chưa biết hàm phân vùng và các khóa còn lại được phân phối ra sao.
+**Hint for Q1:** `D/N = 1%`; top-1 = `30%`; mean is 100 records/key so `max/mean = 300`. Partition balance cannot be confirmed without knowing the partition function and how the remaining keys are distributed.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Khi thiết kế pipeline DATA_PROCESSING, hãy bắt đầu bằng ba câu hỏi: **Có bao nhiêu bản ghi (`N`)? Có bao nhiêu khóa (`D`)? Các bản ghi tập trung vào những khóa và partition nào (`n(k)`, top-k, skew)?** Chỉ sau khi trả lời cả ba mới có thể chọn hợp lý cách gom nhóm, join, phân vùng, quản lý trạng thái và giới hạn tải. Bất kỳ cách tối ưu nào cũng phải được kiểm tra lại bằng kết quả nghiệp vụ và số đo vận hành.
+When designing a `DATA_PROCESSING` pipeline, start with three questions: **How many records (`N`)? How many distinct keys (`D`)? How are records concentrated across keys and partitions (`n(k)`, top-k, skew)?** Only after answering all three can you sensibly choose grouping, join, partitioning, state management, and load-limiting strategies. Every optimization must be re-verified against both business invariants and operational metrics.

@@ -1,93 +1,93 @@
-# Thiết kế thông báo lỗi có ngữ cảnh và hướng sửa cụ thể
+# Designing Error Messages with Context and Specific Fix Guidance
 
-## Vì sao thông báo lỗi cần có ngữ cảnh?
+## Why Do Error Messages Need Context?
 
-Terraform có thể kiểm tra giá trị đầu vào, điều kiện trước khi thao tác tài nguyên, kết quả sau khi provider xử lý và một số điều kiện vận hành cần theo dõi. Khi một điều kiện không đạt, thông báo lỗi hoặc cảnh báo là phần giao tiếp giữa module với người sử dụng nó. Một thông báo chỉ ghi `Invalid configuration` không giúp người vận hành biết biến nào sai, giá trị nào đang được dùng, kỳ vọng là gì hoặc nên sửa ở đâu.
+Terraform can check input values, conditions before operating on resources, results after providers process operations, and certain operational conditions to monitor. When a condition fails, the error or warning message is the communication channel between the module and its users. A message that merely says `Invalid configuration` does not tell the operator which variable is wrong, what value is being used, what is expected, or where to fix it.
 
-Một thông báo có ích cần gắn với ngữ cảnh của cấu hình: tên biến, resource hoặc môi trường liên quan; giá trị hay điều kiện đã được kiểm tra; quy tắc mong đợi; và hành động tiếp theo có thể thực hiện. Ví dụ, thay vì báo “CIDR không hợp lệ”, hãy cho biết `vpc_cidr` nhận giá trị nào, định dạng nào được chấp nhận và nơi cần cập nhật giá trị đó.
+A useful message needs to be tied to the configuration context: the relevant variable, resource, or environment name; the value or condition checked; the expected rule; and the next actionable step. For example, instead of saying "Invalid CIDR", state which value `vpc_cidr` received, what format is accepted, and where to update that value.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, thông báo có ngữ cảnh giúp giảm thời gian chẩn đoán khi chạy `terraform plan`, làm module dễ dùng hơn và giúp pipeline CI/CD đưa ra phản hồi có thể hành động. Tuy nhiên, cần chọn đúng cơ chế kiểm tra: một số điều kiện phải chặn plan/apply, trong khi một số điều kiện chỉ nên tạo cảnh báo để nhóm vận hành theo dõi.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, contextual messages shorten diagnostic time when running `terraform plan`, make modules easier to use, and help CI/CD pipelines provide actionable feedback. However, you must choose the right checking mechanism: some conditions must block plan/apply, whereas others should only emit warnings for operations teams to monitor.
 
-## Ba thành phần của một thông báo có thể hành động
+## Three Components of an Actionable Message
 
-Một thông báo lỗi rõ ràng thường trả lời ba câu hỏi:
+A clear error message typically answers three questions:
 
-1. **Điều gì đang được kiểm tra?** Nêu tên biến, resource, module, endpoint hoặc môi trường.
-2. **Vấn đề cụ thể là gì?** Nêu giá trị hiện tại hoặc điều kiện không đạt và quy tắc mong đợi.
-3. **Người dùng nên làm gì tiếp theo?** Chỉ ra biến, file, module, resource hoặc quy trình cần kiểm tra.
+1. **What is being checked?** Name the variable, resource, module, endpoint, or environment.
+2. **What is the specific problem?** State the current value or unmet condition and the expected rule.
+3. **What should the user do next?** Point to the variable, file, module, resource, or procedure to check.
 
-Ví dụ thông báo yếu:
+Weak message example:
 
 ```hcl
 error_message = "Invalid port."
 ```
 
-Thông báo tốt hơn:
+Better message:
 
 ```hcl
-error_message = "app_port nhận giá trị ${var.app_port}; cổng TCP phải nằm trong khoảng 1 đến 65535. Hãy sửa app_port trong file tfvars hoặc module call của môi trường đang triển khai."
+error_message = "app_port received value ${var.app_port}; TCP port must be between 1 and 65535. Update app_port in the tfvars file or module call for the target environment."
 ```
 
-Thông báo thứ hai giúp người đọc biết giá trị hiện tại, miền giá trị hợp lệ và vị trí có thể sửa. Nếu không thể xác định chính xác file nguồn vì module được dùng theo nhiều cách, hãy chỉ rõ tên input variable hoặc module call thay vì đoán một đường dẫn.
+The second message tells readers the current value, the valid range, and where to make the fix. If you cannot pinpoint the exact source file because the module is used in multiple ways, name the input variable or module call instead of guessing a path.
 
-Không đưa secret, token, password, private key hoặc dữ liệu cá nhân vào thông báo. Một lỗi có ngữ cảnh không có nghĩa là phải in toàn bộ dữ liệu đầu vào; chỉ hiển thị những giá trị không nhạy cảm thực sự cần cho chẩn đoán.
+Do not include secrets, tokens, passwords, private keys, or personal data in messages. A contextual error does not mean printing all input data; display only non-sensitive values truly needed for diagnosis.
 
-## Chọn đúng cơ chế kiểm tra trong Terraform
+## Choosing the Right Checking Mechanism in Terraform
 
-Terraform có một số cơ chế kiểm tra với thời điểm đánh giá và mức độ tác động khác nhau.
+Terraform provides several checking mechanisms with different evaluation times and impact levels.
 
-| Cơ chế | Nơi khai báo | Khi nào được đánh giá? | Khi điều kiện sai |
+| Mechanism | Where Declared | When Evaluated? | When Condition Is False |
 |---|---|---|---|
-| Variable validation | `validation` bên trong `variable` | Khi Terraform kiểm tra giá trị đầu vào | Báo lỗi và chặn tiếp tục thao tác |
-| Preconditions | `precondition` trong `lifecycle` | Trước khi Terraform thực hiện thao tác liên quan đến resource/data/module | Báo lỗi và chặn thao tác phụ thuộc vào điều kiện |
-| Postconditions | `postcondition` trong `lifecycle` | Sau khi Terraform đọc hoặc thao tác resource/data tương ứng | Báo lỗi; các bước phụ thuộc có thể bị chặn, nhưng thao tác trước đó có thể đã xảy ra |
-| Check assertions | `assert` bên trong `check` block | Ở cuối plan/apply khi dữ liệu cần thiết đã sẵn sàng | Phát cảnh báo; không dùng như điều kiện bắt buộc để chặn apply |
+| Variable validation | `validation` inside `variable` | When Terraform validates input values | Reports an error and blocks continuing the operation |
+| Preconditions | `precondition` inside `lifecycle` | Before Terraform executes an operation on a resource/data/module | Reports an error and blocks the condition-dependent operation |
+| Postconditions | `postcondition` inside `lifecycle` | After Terraform reads or operates on the corresponding resource/data | Reports an error; dependent steps may be blocked, though the prior operation may have already occurred |
+| Check assertions | `assert` inside a `check` block | At the end of plan/apply once needed data is ready | Emits a warning; not used as a mandatory condition to block apply |
 
-Các cơ chế này được bổ sung qua nhiều phiên bản Terraform: precondition và postcondition có từ Terraform 1.2; `check` block có từ Terraform 1.5; variable validation tham chiếu các biến khác trong cùng module có từ Terraform 1.9. Hãy đặt `required_version` phù hợp với tính năng cấu hình đang sử dụng và đồng bộ phiên bản CLI giữa máy phát triển với CI/CD.
+These mechanisms were introduced across several Terraform releases: preconditions and postconditions arrived in Terraform 1.2; `check` blocks arrived in Terraform 1.5; variable validation referencing other variables in the same module arrived in Terraform 1.9. Set `required_version` to match the configuration features in use and align CLI versions between developer machines and CI/CD.
 
-Chọn validation cho hợp đồng đầu vào, precondition cho điều kiện phải đúng trước khi thao tác, postcondition để xác nhận kết quả sau thao tác, và check block cho các kiểm tra vận hành mang tính cảnh báo. Không dùng check block thay cho validation hoặc precondition nếu điều kiện sai phải ngăn thay đổi hạ tầng.
+Choose validation for the input contract, preconditions for conditions that must hold before an operation, postconditions to verify results after an operation, and check blocks for warning-level operational checks. Do not use a check block instead of validation or a precondition if a false condition must prevent infrastructure changes.
 
-## Viết variable validation với thông báo cụ thể
+## Writing Variable Validation with Specific Messages
 
-Variable validation kiểm tra giá trị đầu vào trước khi Terraform dùng chúng để lập kế hoạch. Đây là nơi phù hợp để kiểm tra miền giá trị, định dạng, tên hoặc giới hạn mà module yêu cầu.
+Variable validation checks input values before Terraform uses them for planning. This is the right place to check value ranges, formats, names, or limits required by the module.
 
-### Kiểm tra số cổng
+### Checking Port Numbers
 
 ```hcl
 variable "app_port" {
-  description = "Cổng TCP mà ứng dụng sử dụng."
+  description = "TCP port used by the application."
   type        = number
 
   validation {
     condition     = var.app_port >= 1 && var.app_port <= 65535
-    error_message = "app_port nhận giá trị ${var.app_port}; cổng TCP phải nằm trong khoảng 1 đến 65535. Hãy sửa app_port trong file tfvars hoặc module call."
+    error_message = "app_port received value ${var.app_port}; TCP port must be between 1 and 65535. Fix app_port in the tfvars file or module call."
   }
 }
 ```
 
-Điều kiện là biểu thức boolean. Nếu giá trị ngoài miền cho phép, Terraform dừng với thông báo chỉ rõ biến, giá trị và phạm vi hợp lệ.
+The condition is a boolean expression. If the value falls outside the allowed range, Terraform halts with a message identifying the variable, value, and valid range.
 
-### Kiểm tra định dạng CIDR
+### Checking CIDR Format
 
 ```hcl
 variable "vpc_cidr" {
-  description = "Dải IPv4 CIDR của VPC."
+  description = "VPC IPv4 CIDR range."
   type        = string
 
   validation {
     condition     = can(cidrnetmask(var.vpc_cidr))
-    error_message = "vpc_cidr '${var.vpc_cidr}' không phải CIDR IPv4 hợp lệ. Hãy nhập dải theo dạng ví dụ 10.20.0.0/16."
+    error_message = "vpc_cidr '${var.vpc_cidr}' is not a valid IPv4 CIDR. Enter a range such as 10.20.0.0/16."
   }
 }
 ```
 
-Hàm `cidrnetmask` trả về subnet mask của một CIDR IPv4 hợp lệ và báo lỗi nếu chuỗi không phù hợp; `can` chuyển lỗi đánh giá đó thành kết quả boolean để dùng trong validation. Thông báo nên hướng người dùng tới đúng input và đưa ví dụ định dạng, nhưng không khẳng định dải CIDR đó chắc chắn không chồng lấn với mạng khác nếu module chưa kiểm tra điều kiện chồng lấn.
+The `cidrnetmask` function returns the subnet mask of a valid IPv4 CIDR and errors if the string is invalid; `can` turns that evaluation error into a boolean result for validation. The message should guide the user to the right input and provide a format example, without claiming that the CIDR definitely does not overlap another network if the module does not check for overlap.
 
-### Kiểm tra danh sách giá trị được hỗ trợ
+### Checking a List of Supported Values
 
 ```hcl
 variable "instance_type" {
-  description = "Loại EC2 instance được module hỗ trợ."
+  description = "EC2 instance type supported by the module."
   type        = string
 
   validation {
@@ -97,18 +97,18 @@ variable "instance_type" {
       "t3.medium"
     ], var.instance_type)
 
-    error_message = "instance_type '${var.instance_type}' chưa được module hỗ trợ. Chọn một trong các giá trị: t3.micro, t3.small hoặc t3.medium."
+    error_message = "instance_type '${var.instance_type}' is not supported by the module. Choose one of: t3.micro, t3.small, or t3.medium."
   }
 }
 ```
 
-Danh sách trong validation phải phản ánh hợp đồng module thực tế. Nếu module hỗ trợ nhiều loại instance theo region hoặc account, không nên đưa ra một danh sách cố định gây hiểu nhầm; hãy kiểm tra theo dữ liệu và quy tắc mà module thực sự có thể xác định.
+The list in validation must reflect the real module contract. If the module supports different instance types by region or account, do not present a misleading fixed list; validate against data and rules the module can actually determine.
 
-## Kiểm tra quan hệ giữa nhiều giá trị
+## Checking Relationships Between Multiple Values
 
-Một giá trị riêng lẻ có thể hợp lệ nhưng kết hợp với giá trị khác lại không hợp lệ. Ví dụ, `max_size` phải lớn hơn hoặc bằng `min_size`; subnet phải thuộc VPC được chọn; hoặc cổng ứng dụng phải nằm trong phạm vi mà security group cho phép.
+An individual value can be valid on its own yet invalid in combination with another value. For example, `max_size` must be greater than or equal to `min_size`; a subnet must belong to the chosen VPC; or the application port must fall within the range allowed by the security group.
 
-Với Terraform 1.9 trở lên, variable validation có thể tham chiếu các biến khác trong cùng module. Ví dụ:
+Starting with Terraform 1.9, variable validation can reference other variables in the same module. Example:
 
 ```hcl
 variable "min_size" {
@@ -122,18 +122,18 @@ variable "max_size" {
 
   validation {
     condition     = var.max_size >= var.min_size
-    error_message = "max_size (${var.max_size}) phải lớn hơn hoặc bằng min_size (${var.min_size}). Hãy kiểm tra cặp biến min_size/max_size của môi trường."
+    error_message = "max_size (${var.max_size}) must be greater than or equal to min_size (${var.min_size}). Check the min_size/max_size pair for this environment."
   }
 }
 ```
 
-Nếu cần hỗ trợ Terraform cũ hơn, có thể đặt kiểm tra quan hệ ở một precondition phù hợp thay vì tham chiếu chéo trong variable validation. Dù đặt ở đâu, thông báo cần nêu cả hai giá trị vì chỉ hiển thị `max_size` sẽ không giải thích được nguyên nhân.
+If older Terraform versions must be supported, place the relational check in an appropriate precondition instead of cross-referencing variables inside variable validation. Wherever it lives, the message needs to mention both values because displaying `max_size` alone would not explain the cause.
 
-## Dùng precondition để chặn thao tác khi điều kiện nền không đạt
+## Using Preconditions to Block Operations When Baseline Conditions Fail
 
-Precondition phù hợp với điều kiện phải đúng trước khi Terraform tạo hoặc cập nhật resource. Nó có thể kiểm tra quan hệ giữa resource, data source và input đã chọn.
+Preconditions fit conditions that must be true before Terraform creates or updates a resource. They can check relationships between resources, data sources, and selected inputs.
 
-Ví dụ, một ứng dụng nhận `vpc_id` và `subnet_id`. Cả hai đều có thể là chuỗi hợp lệ nhưng subnet có thể thuộc một VPC khác.
+For example, an application accepts `vpc_id` and `subnet_id`. Both may be valid strings, yet the subnet might belong to a different VPC.
 
 ```hcl
 variable "vpc_id" {
@@ -156,21 +156,21 @@ resource "aws_instance" "application" {
   lifecycle {
     precondition {
       condition     = data.aws_subnet.selected.vpc_id == var.vpc_id
-      error_message = "Subnet '${var.subnet_id}' thuộc VPC '${data.aws_subnet.selected.vpc_id}', nhưng module yêu cầu VPC '${var.vpc_id}'. Hãy chọn subnet thuộc đúng VPC hoặc sửa vpc_id trong module call."
+      error_message = "Subnet '${var.subnet_id}' belongs to VPC '${data.aws_subnet.selected.vpc_id}', whereas the module requires VPC '${var.vpc_id}'. Choose a subnet in the right VPC or fix vpc_id in the module call."
     }
   }
 }
 ```
 
-Nếu quan hệ không đúng, Terraform báo lỗi trước khi thực hiện thao tác tạo instance. Thông báo chỉ ra subnet được chọn, VPC thực tế của subnet và VPC mà module mong đợi.
+If the relationship is wrong, Terraform reports an error before attempting to create the instance. The message points out the chosen subnet, the subnet's actual VPC, and the VPC the module expects.
 
-Precondition nên kiểm tra điều kiện có ý nghĩa với resource. Không lặp lại các kiểm tra đơn giản đã được variable validation xử lý nếu điều đó chỉ tạo thêm thông báo trùng lặp. Dùng precondition khi cần dữ liệu từ data source, resource khác hoặc một quan hệ chỉ có thể đánh giá trong ngữ cảnh resource.
+Preconditions should check conditions meaningful to the resource. Do not duplicate simple checks already handled by variable validation if that only creates redundant messages. Use preconditions when you need data from a data source, another resource, or a relationship evaluable only in the resource context.
 
-## Dùng postcondition để kiểm tra kết quả sau thao tác
+## Using Postconditions to Check Results After an Operation
 
-Postcondition xác minh một thuộc tính sau khi Terraform đọc hoặc thực hiện thao tác với resource/data. Nó phù hợp khi module cần đảm bảo provider trả về kết quả đáp ứng một điều kiện.
+Postconditions verify an attribute after Terraform reads or operates on a resource/data source. They fit when the module must ensure the provider returns a result satisfying a condition.
 
-Ví dụ, một load balancer phải có DNS name sau khi được tạo:
+For example, a load balancer must have a DNS name after being created:
 
 ```hcl
 resource "aws_lb" "application" {
@@ -182,21 +182,21 @@ resource "aws_lb" "application" {
   lifecycle {
     postcondition {
       condition     = self.dns_name != ""
-      error_message = "Load balancer '${self.name}' không trả về DNS name sau khi provider đọc trạng thái. Kiểm tra trạng thái load balancer, subnet và quyền truy cập của provider."
+      error_message = "Load balancer '${self.name}' did not return a DNS name after the provider read its state. Check load balancer status, subnets, and provider permissions."
     }
   }
 }
 ```
 
-Trong postcondition, `self` tham chiếu thuộc tính của resource hoặc data object đang được kiểm tra. Nếu điều kiện thất bại sau khi provider đã tạo hoặc cập nhật resource, thao tác đó có thể đã xảy ra; Terraform không tự động rollback tài nguyên vừa tạo. Các bước phụ thuộc vào resource có thể bị chặn để tránh tiếp tục triển khai dựa trên kết quả không đạt.
+In a postcondition, `self` references attributes of the resource or data object being inspected. If the condition fails after the provider has created or updated the resource, that operation may already have occurred; Terraform does not automatically roll back the newly created resource. Steps depending on the resource can be blocked to avoid continuing deployment on an unsatisfactory result.
 
-Thông báo postcondition nên nói rõ đây là lỗi ở kết quả sau thao tác. Đừng hướng dẫn người dùng “sửa input” nếu nguyên nhân thực tế có thể là provider, quyền, API hoặc trạng thái dịch vụ.
+Postcondition messages should make clear that this is a post-operation result error. Do not tell the user to "fix input" if the real cause could be the provider, permissions, API, or service state.
 
-## Dùng check block cho cảnh báo vận hành
+## Using Check Blocks for Operational Warnings
 
-`check` block chứa một hoặc nhiều assertion để kiểm tra điều kiện ở cuối plan/apply. Nếu assertion không đạt, Terraform phát cảnh báo nhưng vẫn cho phép quy trình tiếp tục. Đây là điểm khác biệt quan trọng so với variable validation, precondition và postcondition.
+A `check` block contains one or more assertions to inspect conditions at the end of plan/apply. If an assertion fails, Terraform emits a warning while still allowing the workflow to continue. This is a key distinction from variable validation, preconditions, and postconditions.
 
-Ví dụ kiểm tra endpoint ứng dụng:
+Example checking an application endpoint:
 
 ```hcl
 terraform {
@@ -209,7 +209,7 @@ terraform {
 }
 
 variable "application_url" {
-  description = "URL health endpoint của ứng dụng."
+  description = "Application health endpoint URL."
   type        = string
 }
 
@@ -220,58 +220,58 @@ check "application_health" {
 
   assert {
     condition     = data.http.application.status_code == 200
-    error_message = "Health endpoint '${var.application_url}' trả HTTP ${data.http.application.status_code}; kỳ vọng HTTP 200. Kiểm tra service, route, security group và trạng thái rollout."
+    error_message = "Health endpoint '${var.application_url}' returned HTTP ${data.http.application.status_code}; expected HTTP 200. Check service, routes, security groups, and rollout status."
   }
 }
 ```
 
-Nếu endpoint không trả HTTP 200, assertion tạo cảnh báo để người vận hành xem xét. Vì check assertion không chặn apply, không dùng nó cho điều kiện bắt buộc như “subnet phải thuộc đúng VPC” hoặc “không được triển khai nếu encryption bị tắt”. Những điều kiện bắt buộc cần dùng validation hoặc precondition.
+If the endpoint does not return HTTP 200, the assertion creates a warning for operators to review. Because check assertions do not block apply, do not use them for mandatory rules like "subnet must belong to the right VPC" or "do not deploy if encryption is disabled." Mandatory rules require validation or preconditions.
 
-Lưu ý: lỗi khi truy vấn data source hoặc lỗi provider có thể tạo diagnostic riêng; tính chất cảnh báo của check áp dụng cho assertion không đạt. Cần phân biệt cảnh báo assertion với lỗi không thể đọc dữ liệu đầu vào của assertion.
+Note: errors when querying a data source or provider errors can emit separate diagnostics; the warning semantics of a check apply to a failed assertion. Distinguish an assertion warning from an inability to read the assertion's input data.
 
-## Viết error_message có ngữ cảnh nhưng không làm lộ bí mật
+## Writing Contextual error_message Without Exposing Secrets
 
-Terraform cho phép nội suy biểu thức vào `error_message`. Điều này hữu ích để hiển thị giá trị thực tế, nhưng không nên đưa mọi biến vào thông báo một cách tự động.
+Terraform lets you interpolate expressions into `error_message`. This is helpful for displaying actual values, but do not automatically embed every variable into messages.
 
-Nên hiển thị:
+Display:
 
-- Tên input variable hoặc resource address liên quan.
-- Giá trị không nhạy cảm đang gây lỗi.
-- Miền giá trị hoặc điều kiện được mong đợi.
-- Tên môi trường hoặc thành phần nếu đã biết và cần thiết.
-- Hướng sửa cụ thể ở mức module call, file biến hoặc cấu hình resource.
+- Relevant input variable name or resource address.
+- Non-sensitive value causing the error.
+- Expected range or condition.
+- Environment or component name if known and necessary.
+- Specific fix guidance at the module call, variable file, or resource configuration level.
 
-Không hiển thị:
+Do not display:
 
-- Password, token, private key, access key hoặc connection string có secret.
-- Toàn bộ object đầu vào nếu chỉ một thuộc tính cần chẩn đoán.
-- Nội dung state, provider response hoặc payload lớn có thể chứa dữ liệu riêng tư.
-- Giá trị chưa được xác minh như thể đó là nguyên nhân chắc chắn.
+- Passwords, tokens, private keys, access keys, or connection strings containing secrets.
+- The entire input object if only one attribute is needed for diagnosis.
+- State contents, provider responses, or large payloads that might hold private data.
+- Unverified values stated as though they were the guaranteed root cause.
 
-Ví dụ với một biến nhạy cảm, thông báo chỉ nên nêu rằng secret chưa được cấp hoặc không đáp ứng điều kiện cần thiết; không nội suy chính giá trị secret vào `error_message`.
+For example, with a sensitive variable, the message should only state that the secret was not supplied or does not meet required criteria; do not interpolate the secret value itself into `error_message`.
 
 ```hcl
 variable "database_password" {
-  description = "Mật khẩu database được cấp từ secret manager."
+  description = "Database password provided from secret manager."
   type        = string
   sensitive   = true
 
   validation {
     condition     = length(var.database_password) >= 16
-    error_message = "database_password phải có ít nhất 16 ký tự. Hãy kiểm tra secret trong hệ thống quản lý bí mật; không đưa giá trị secret vào log hoặc file tfvars."
+    error_message = "database_password must be at least 16 characters long. Check the secret in the secret management system; do not place secret values in logs or tfvars files."
   }
 }
 ```
 
-Thông báo này cho biết yêu cầu và nơi cần kiểm tra mà không tiết lộ password. `sensitive = true` giúp hạn chế hiển thị một số giá trị trong CLI, nhưng không thay thế việc bảo vệ state, log, plan artifact và backend.
+This message states the requirement and where to check without leaking the password. `sensitive = true` helps restrict display of some values in the CLI, but does not replace protecting state, logs, plan artifacts, and backends.
 
-## Dùng can và try đúng mục đích
+## Using can and try for Their Intended Purpose
 
-`can` hữu ích khi muốn kiểm tra một biểu thức có thể được đánh giá thành công hay không, ví dụ xác thực cú pháp CIDR hoặc định dạng chuỗi. Nó phù hợp với variable validation vì lỗi của biểu thức được chuyển thành `false`.
+`can` is useful when checking whether an expression evaluates without error, such as validating CIDR syntax or string format. It suits variable validation because expression errors are turned into `false`.
 
-`try` hữu ích khi chuẩn hóa dữ liệu có cấu trúc không đồng nhất hoặc chọn giá trị dự phòng có chủ đích. Không nên dùng `try` để âm thầm thay mọi input sai bằng một giá trị mặc định rồi tiếp tục triển khai.
+`try` is useful when normalizing heterogeneously structured data or intentionally choosing a fallback value. Do not use `try` to silently replace every bad input with a default value and continue deploying.
 
-Ví dụ không nên che giấu lỗi:
+Example of not hiding errors:
 
 ```hcl
 variable "config" {
@@ -279,55 +279,55 @@ variable "config" {
 }
 
 locals {
-  # Không nên nếu app_port là bắt buộc: thiếu key sẽ âm thầm dùng 8080.
+  # Avoid if app_port is required: a missing key will silently fall back to 8080.
   selected_port = try(var.config["app_port"], 8080)
 }
 ```
 
-Nếu `app_port` là input bắt buộc, hãy khai báo kiểu và validation để chỉ rõ giá trị nào được chấp nhận. Giá trị mặc định chỉ nên được dùng khi đó thực sự là hành vi được thiết kế và mô tả trong contract module. `try` không thay thế việc kiểm tra miền giá trị: nếu key tồn tại nhưng chứa port không hợp lệ, validation vẫn cần phát hiện điều đó.
+If `app_port` is a required input, declare its type and validation to specify accepted values clearly. Default values should only be used when that behavior is intentionally designed and documented in the module contract. `try` does not replace range checking: if the key exists but holds an invalid port, validation still needs to catch it.
 
-## Xử lý giá trị chưa biết tại thời điểm plan
+## Handling Unknown Values at Plan Time
 
-Một số giá trị chỉ được provider trả về sau khi tạo resource. Trong quá trình plan, điều kiện dùng các giá trị này có thể chưa xác định. Terraform có thể trì hoãn đánh giá precondition/postcondition hoặc assertion cho đến khi dữ liệu cần thiết đã biết.
+Some values are only returned by the provider after resource creation. During plan, conditions using those values may be undetermined. Terraform can defer evaluating a precondition/postcondition or assertion until the necessary data is known.
 
-Khi thiết kế điều kiện:
+When designing conditions:
 
-- Ưu tiên kiểm tra input đã biết trước plan bằng variable validation.
-- Dùng precondition cho quan hệ cần data source hoặc thuộc tính resource, chấp nhận rằng một số điều kiện có thể được đánh giá muộn hơn nếu phụ thuộc unknown values.
-- Dùng postcondition khi cần kiểm tra thuộc tính do provider trả về.
-- Viết thông báo không giả định một giá trị đã biết nếu Terraform có thể chỉ xác định nó ở apply.
-- Không dùng giá trị được tạo sau apply làm khóa `for_each` hoặc điều kiện cần biết để lập kế hoạch.
+- Prefer checking inputs known before plan with variable validation.
+- Use preconditions for relationships needing data sources or resource attributes, accepting that some conditions may be evaluated later if they depend on unknown values.
+- Use postconditions when you need to check attributes returned by the provider.
+- Write messages that do not assume a value is already known if Terraform can only resolve it at apply.
+- Do not use values created after apply as `for_each` keys or conditions required to be known for planning.
 
-Nếu condition phụ thuộc vào một data source, kiểm tra xem data source có thể đọc trong plan hay bị trì hoãn vì dependency chưa sẵn sàng. Một thông báo lỗi nên phản ánh điều kiện thực sự thất bại thay vì gán lỗi cho một input mà người dùng không thể kiểm soát.
+If a condition depends on a data source, check whether the data source can be read during plan or gets deferred because a dependency is not ready. An error message should reflect the condition that actually failed rather than blaming an input the user cannot control.
 
-## Đặt điều kiện ở đúng ranh giới module
+## Placing Conditions at the Right Module Boundary
 
-Một module dùng lại ở nhiều môi trường cần kiểm tra những điều kiện thuộc hợp đồng của nó. Ví dụ, module network có thể xác nhận CIDR hợp lệ; module application có thể xác nhận port trong miền cho phép; root module có thể xác minh VPC và subnet được chọn thuộc đúng môi trường.
+A module reused across environments should enforce conditions belonging to its contract. For example, a network module can verify valid CIDRs; an application module can verify ports within allowed bounds; a root module can verify that the selected VPC and subnet belong to the right environment.
 
-Không nên đặt mọi điều kiện vào một root module hoặc lặp lại cùng một validation ở mọi tầng. Phân chia hợp lý:
+Do not put all conditions into one root module or repeat the same validation at every layer. Sensible division:
 
-| Phạm vi | Ví dụ điều kiện | Cơ chế phù hợp |
+| Scope | Example Condition | Appropriate Mechanism |
 |---|---|---|
-| Input module | CIDR đúng định dạng, port hợp lệ, instance type được hỗ trợ | Variable validation |
-| Quan hệ resource | Subnet thuộc VPC được chọn, encryption key cùng region | Precondition |
-| Kết quả provider | Endpoint hoặc thuộc tính bắt buộc đã được trả về | Postcondition |
-| Theo dõi vận hành | Endpoint health, trạng thái phụ trợ hoặc chỉ số không bắt buộc chặn apply | Check assertion |
-| Tích hợp giữa module | Root module truyền đúng ID và output theo contract | Input validation và precondition tại nơi sở hữu quan hệ |
+| Module input | Well-formed CIDR, valid port, supported instance type | Variable validation |
+| Resource relationship | Subnet belongs to selected VPC, encryption key in same region | Precondition |
+| Provider result | Endpoint or required attribute was returned | Postcondition |
+| Operational monitoring | Endpoint health, auxiliary state, or metrics that must not block apply | Check assertion |
+| Cross-module integration | Root module passes right IDs and outputs per contract | Input validation and preconditions at the relationship owner |
 
-Module nên đưa ra thông báo theo góc nhìn của người gọi. Nếu lỗi do input của module, nêu tên input; nếu lỗi do resource quan hệ, nêu các resource/ID liên quan; nếu lỗi do dịch vụ sau khi tạo, nêu kết quả provider và hướng kiểm tra vận hành.
+Modules should frame messages from the caller's perspective. If the error is in a module input, name the input; if it is in a resource relationship, name the relevant resources/IDs; if it is in the post-creation service, state the provider result and operational investigation steps.
 
-## Ví dụ kết hợp nhiều loại condition
+## Example Combining Multiple Condition Types
 
-Một module ứng dụng có thể kết hợp validation cho input, precondition cho quan hệ subnet/VPC, postcondition cho resource được tạo và check block cho health endpoint.
+An application module can combine validation for inputs, a precondition for the subnet/VPC relationship, a postcondition for the created resource, and a check block for the health endpoint.
 
 ```hcl
 variable "app_port" {
-  description = "Cổng TCP của ứng dụng."
+  description = "Application TCP port."
   type        = number
 
   validation {
     condition     = var.app_port >= 1 && var.app_port <= 65535
-    error_message = "app_port=${var.app_port} không hợp lệ; hãy chọn cổng từ 1 đến 65535 trong cấu hình ứng dụng."
+    error_message = "app_port=${var.app_port} is invalid; choose a port from 1 to 65535 in the application configuration."
   }
 }
 
@@ -351,12 +351,12 @@ resource "aws_instance" "application" {
   lifecycle {
     precondition {
       condition     = data.aws_subnet.selected.vpc_id == var.vpc_id
-      error_message = "subnet_id '${var.subnet_id}' thuộc VPC '${data.aws_subnet.selected.vpc_id}', không phải vpc_id '${var.vpc_id}'. Hãy chọn subnet trong đúng VPC."
+      error_message = "subnet_id '${var.subnet_id}' belongs to VPC '${data.aws_subnet.selected.vpc_id}', not vpc_id '${var.vpc_id}'. Choose a subnet in the right VPC."
     }
 
     postcondition {
       condition     = self.id != ""
-      error_message = "Provider không trả về instance ID sau thao tác tạo. Kiểm tra trạng thái instance và quyền đọc của AWS provider trước khi triển khai các thành phần phụ thuộc."
+      error_message = "Provider did not return an instance ID after creation. Check instance status and AWS provider read permissions before deploying dependent components."
     }
   }
 }
@@ -368,50 +368,50 @@ check "application_endpoint" {
 
   assert {
     condition     = data.http.health.status_code == 200
-    error_message = "Endpoint '${var.application_url}' trả HTTP ${data.http.health.status_code}; kỳ vọng 200. Kiểm tra health service và network path."
+    error_message = "Endpoint '${var.application_url}' returned HTTP ${data.http.health.status_code}; expected 200. Check service health and network path."
   }
 }
 ```
 
-Trong ví dụ, validation chặn port không hợp lệ trước khi triển khai; precondition ngăn tạo instance trong subnet thuộc sai VPC; postcondition kiểm tra provider trả về instance ID; check assertion cảnh báo nếu endpoint chưa khỏe. Các thông báo nêu đúng thành phần và bước kiểm tra tiếp theo.
+In the example, validation blocks invalid ports before deployment; the precondition stops creating an instance in a subnet from the wrong VPC; the postcondition verifies the provider returned an instance ID; the check assertion warns if the endpoint is not healthy yet. The messages identify the exact components and next steps to inspect.
 
-Ví dụ là minh họa cấu trúc. Cấu hình thực tế cần khai báo các input còn lại, provider requirements và data source phù hợp; health endpoint cũng cần có thể truy cập từ môi trường chạy Terraform. Không dùng check assertion thay cho kiểm tra bắt buộc nếu endpoint phải khỏe trước khi pipeline được phép tiếp tục.
+The example illustrates structure. A real configuration must declare the remaining inputs, provider requirements, and appropriate data sources; the health endpoint must also be reachable from the Terraform execution environment. Do not use a check assertion instead of a mandatory check if the endpoint must be healthy before the pipeline is allowed to proceed.
 
-## Những lỗi thường gặp khi thiết kế thông báo
+## Common Mistakes When Designing Error Messages
 
-**Thông báo quá chung chung.** `Invalid value` không nêu biến hoặc quy tắc. Hãy chỉ ra tên input, giá trị không nhạy cảm và miền hợp lệ.
+**Overly generic messages.** `Invalid value` does not name the variable or rule. Specify the input name, non-sensitive value, and valid range.
 
-**Chỉ nêu giá trị sai mà không nêu cách sửa.** Người dùng biết `app_port=70000` nhưng không biết giới hạn. Thêm phạm vi hợp lệ và nơi cập nhật input.
+**Stating only the wrong value without fix guidance.** Users see `app_port=70000` yet do not know the limits. Add the valid range and where to update the input.
 
-**Thông báo nói sai tầng lỗi.** Một postcondition thất bại sau khi provider thao tác không nên được mô tả như thể validation input đã chặn từ đầu. Nêu đúng thời điểm và thành phần liên quan.
+**Message refers to the wrong error layer.** A postcondition failing after provider action should not be worded as if input validation stopped things upfront. State the right timing and components involved.
 
-**Dùng check cho điều kiện bắt buộc.** Check assertion chỉ cảnh báo khi false. Dùng variable validation hoặc precondition nếu apply phải dừng.
+**Using check for mandatory conditions.** Check assertions only warn when false. Use variable validation or preconditions if apply must stop.
 
-**Dùng precondition cho kết quả sau khi tạo.** Nếu cần xác minh thuộc tính provider trả về, postcondition thường phù hợp hơn.
+**Using preconditions for post-creation results.** When verifying attributes returned by the provider, postconditions are usually more suitable.
 
-**Nội suy secret vào error_message.** Không đưa password, token hoặc private key vào diagnostic. Chỉ nêu tên secret và hệ thống cần kiểm tra.
+**Interpolating secrets into error_message.** Do not place passwords, tokens, or private keys into diagnostics. Name only the secret and the system to inspect.
 
-**Dùng try để che input sai.** Fallback không chủ đích làm lỗi biến mất và khiến người vận hành triển khai bằng giá trị không mong đợi. Dùng validation để báo lỗi rõ.
+**Using try to mask bad inputs.** Unintended fallbacks hide errors and cause operators to deploy with unexpected values. Use validation to fail loudly.
 
-**Lặp lại cùng một điều kiện ở nhiều tầng.** Điều này tạo nhiều thông báo trùng và khiến người dùng khó biết nơi sửa. Đặt điều kiện ở tầng sở hữu dữ liệu hoặc quan hệ đó.
+**Repeating the same condition at multiple layers.** This produces duplicate messages and confuses users about where to make fixes. Place the condition at the layer owning that data or relationship.
 
-**Thông báo khẳng định nguyên nhân chưa được xác minh.** Nếu lỗi có thể do quyền, region, provider hoặc dữ liệu remote, hãy nêu các điểm cần kiểm tra thay vì kết luận chắc chắn một nguyên nhân.
+**Messages asserting unverified root causes.** If an error could stem from permissions, region, provider, or remote data, list the points to check instead of concluding one cause with certainty.
 
-## Checklist review condition và error message
+## Condition and Error Message Review Checklist
 
-| Câu hỏi review | Tiêu chí đạt |
+| Review Question | Acceptance Criterion |
 |---|---|
-| Điều kiện đặt đúng nơi? | Input dùng validation; điều kiện trước thao tác dùng precondition; kết quả dùng postcondition; cảnh báo dùng check |
-| Thông báo có ngữ cảnh? | Nêu input/resource/endpoint hoặc môi trường liên quan |
-| Có giải thích vấn đề? | Nêu giá trị không nhạy cảm hoặc điều kiện không đạt và quy tắc mong đợi |
-| Có hướng sửa? | Chỉ ra biến, module call, file cấu hình hoặc thành phần cần kiểm tra |
-| Có đúng mức độ blocking? | Không dùng check cho điều kiện bắt buộc; hiểu postcondition có thể thất bại sau khi resource đã thay đổi |
-| Có bảo vệ dữ liệu? | Không in secret, credential hoặc payload nhạy cảm |
-| Có xử lý unknown values? | Không giả định mọi giá trị đã biết trong plan |
-| Có tránh che giấu lỗi? | Không dùng `try` hoặc `ignore` để bỏ qua input không hợp lệ |
-| Có tránh trùng lặp? | Điều kiện có owner rõ và chỉ được kiểm tra ở tầng phù hợp |
-| Có thể hành động? | Người đọc biết bước tiếp theo để sửa hoặc điều tra |
+| Is the condition in the right place? | Inputs use validation; pre-operation conditions use preconditions; results use postconditions; warnings use checks |
+| Does the message have context? | Names the relevant input/resource/endpoint or environment |
+| Does it explain the issue? | States the non-sensitive value or unmet condition and the expected rule |
+| Does it provide fix guidance? | Points to the variable, module call, config file, or component to check |
+| Is the blocking level right? | Does not use check for mandatory rules; recognizes postconditions can fail after resource changes |
+| Is data protected? | Does not print secrets, credentials, or sensitive payloads |
+| Are unknown values handled? | Does not assume every value is known in plan |
+| Are errors not hidden? | Does not use `try` or `ignore` to bypass invalid inputs |
+| Is duplication avoided? | Condition has a clear owner and is checked only at the appropriate layer |
+| Is it actionable? | Readers know the next step to fix or investigate |
 
-## Kết luận
+## Conclusion
 
-Thông báo lỗi Terraform hữu ích cần nêu rõ thành phần đang được kiểm tra, giá trị hoặc điều kiện không đạt, quy tắc mong đợi và hướng sửa cụ thể. Dùng variable validation cho hợp đồng input, precondition để chặn thao tác khi điều kiện nền không đạt, postcondition để kiểm tra kết quả provider và check assertion cho cảnh báo vận hành không bắt buộc chặn apply. Viết `error_message` có ngữ cảnh nhưng không tiết lộ secret, xử lý cẩn thận giá trị chưa biết tại plan time và đặt mỗi điều kiện ở đúng tầng sở hữu dữ liệu. Khi mức độ blocking, nội dung thông báo và bước khắc phục được thiết kế nhất quán, người vận hành có thể xử lý lỗi nhanh hơn mà vẫn giữ được tính an toàn của quy trình plan/apply.
+Useful Terraform error messages clearly state the component being checked, the failing value or condition, the expected rule, and specific fix guidance. Use variable validation for input contracts, preconditions to block operations when baseline conditions are unmet, postconditions to verify provider results, and check assertions for operational warnings that do not need to block apply. Write contextual `error_message` values without leaking secrets, handle plan-time unknown values carefully, and place each condition at the layer owning the data. When blocking severity, message clarity, and remediation steps are designed consistently, operators can resolve errors faster while keeping the plan/apply workflow safe.

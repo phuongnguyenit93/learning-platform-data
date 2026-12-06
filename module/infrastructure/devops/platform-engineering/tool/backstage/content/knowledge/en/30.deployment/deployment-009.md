@@ -1,109 +1,109 @@
-# Triển khai cập nhật và xác minh khả năng tương thích dữ liệu
+# Deploying Updates and Verifying Data Compatibility
 
-## 1. Mục tiêu bài học
+## 1. Lesson objective
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành một developer portal tự phục vụ. Portal chạy bằng backend plugin, dùng database để lưu trạng thái và metadata, đồng thời kết nối với SCM, CI/CD, Kubernetes, hệ thống xác thực và các dịch vụ nội bộ. Khi phát hành phiên bản mới, đội Platform phải cập nhật ứng dụng mà vẫn bảo toàn dữ liệu và duy trì khả năng phục vụ request.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service developer portal. The portal runs on backend plugins, uses a database to store state and metadata, and connects to SCM, CI/CD, Kubernetes, authentication systems, and internal services. When releasing a new version, the Platform team must update the application while preserving data and maintaining request availability.
 
-Một lần triển khai thành công không chỉ là container mới chuyển sang trạng thái Running. Phiên bản mới cần đọc được dữ liệu đã tồn tại, ghi dữ liệu theo schema mà các instance đang chạy có thể hiểu, xử lý được cấu hình hiện hành và tiếp tục giao tiếp với các dịch vụ phụ thuộc. Trong rolling update, nhiều phiên bản ứng dụng có thể cùng tồn tại trong một khoảng thời gian. Nếu chúng không tương thích với cùng schema, quá trình cập nhật có thể gây lỗi đọc/ghi, mất dữ liệu hoặc buộc phải dừng portal.
+A successful deployment is not merely a new container reaching the `Running` state. The new version must read existing data, write data in a schema understood by running instances, handle current configuration, and continue communicating with dependent services. During a rolling update, multiple application versions can coexist temporarily. If they are incompatible with the same schema, updating can cause read/write errors, data loss, or force portal downtime.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Lập release contract cho image, source revision, cấu hình và schema.
-2. Đánh giá tương thích dữ liệu giữa phiên bản ứng dụng cũ và mới.
-3. Chọn rolling update, canary, blue-green hoặc recreate theo đặc điểm plugin.
-4. Sắp xếp migration, backfill và rollout theo thứ tự an toàn.
-5. Cấu hình startup, readiness và liveness probes cho Backstage.
-6. Xác minh dữ liệu, API, plugin và workload sau triển khai.
-7. Phân biệt rollback ứng dụng với rollback schema/database.
-8. Thiết lập rollout gate, monitoring và runbook phục hồi.
+1. Create a release contract covering image, source revision, configuration, and schema.
+2. Evaluate data compatibility between old and new application versions.
+3. Choose rolling update, canary, blue-green, or recreate based on plugin characteristics.
+4. Order migrations, backfills, and rollouts safely.
+5. Configure startup, readiness, and liveness probes for Backstage.
+6. Verify data, APIs, plugins, and workloads post-deployment.
+7. Distinguish application rollback from schema/database rollback.
+8. Establish rollout gates, monitoring, and recovery runbooks.
 
-## 2. Triển khai Backstage có trạng thái ở đâu?
+## 2. Where does Backstage deployment state live?
 
-Backstage backend thường được triển khai như ứng dụng stateless, còn dữ liệu bền vững được lưu trong dịch vụ bên ngoài như PostgreSQL. Có thể chạy nhiều backend replica sau load balancer; các replica cùng sử dụng database và các dịch vụ chia sẻ được cấu hình. Vì vậy, cập nhật một Pod không đồng nghĩa cập nhật hoặc thay thế database.
+The Backstage backend is typically deployed as a stateless application, while persistent data is stored in an external service such as PostgreSQL. Multiple backend replicas can run behind a load balancer; replicas share the configured database and shared services. Hence, updating a Pod does not mean updating or replacing the database.
 
-Các thành phần có vòng đời khác nhau:
+Components have distinct lifecycles:
 
-| Thành phần | Ví dụ | Điều cần xác minh khi cập nhật |
+| Component | Examples | What to verify when updating |
 | --- | --- | --- |
-| Application image | Frontend, backend và plugin packages | Image đúng digest, đúng source revision |
-| Database | PostgreSQL, plugin tables, migration ledger | Schema tương thích, dữ liệu còn nguyên |
-| Search/index | Search engine hoặc index do plugin quản lý | Index có thể rebuild hoặc tương thích phiên bản |
-| File/object storage | TechDocs artifacts, file upload nếu có | Storage tồn tại qua rollout và đúng quyền |
-| Configuration | app-config, environment, secret references | Key còn hợp lệ, giá trị phù hợp phiên bản mới |
-| Authentication | OAuth/OIDC provider, signing keys | Callback, issuer, audience và secret còn đúng |
-| Background tasks | Catalog processing, scheduled plugin tasks | Không chạy trùng hoặc bỏ sót công việc |
-| External integrations | SCM, CI/CD, Kubernetes, cloud API | Token, API contract, rate limit và quyền truy cập |
+| Application image | Frontend, backend, and plugin packages | Image has right digest and source revision |
+| Database | PostgreSQL, plugin tables, migration ledger | Compatible schema, intact data |
+| Search/index | Search engine or plugin-managed index | Index can rebuild or is version-compatible |
+| File/object storage | TechDocs artifacts, file uploads if any | Storage persists across rollouts with right permissions |
+| Configuration | `app-config`, environment, secret references | Keys remain valid, values match the new version |
+| Authentication | OAuth/OIDC providers, signing keys | Callbacks, issuers, audiences, and secrets remain valid |
+| Background tasks | Catalog processing, scheduled plugin tasks | No duplicate runs or dropped work |
+| External integrations | SCM, CI/CD, Kubernetes, cloud APIs | Tokens, API contracts, rate limits, and permissions |
 
-Backstage app nên được coi là một workload stateless có database ngoài. Không lưu dữ liệu nghiệp vụ duy nhất trên filesystem tạm của container vì Pod có thể bị thay thế bất cứ lúc nào. Nếu plugin cần lưu file, phải dùng storage bền vững hoặc object storage phù hợp.
+The Backstage app should be treated as a stateless workload with an external database. Never store unique business data on a container's ephemeral filesystem because Pods can be replaced at any moment. If a plugin must store files, use persistent storage or appropriate object storage.
 
-### 2.1. Phân biệt application version và data version
+### 2.1. Distinguishing application version and data version
 
-Release thường có ít nhất bốn định danh:
+A release typically has at least four identifiers:
 
-- **Application version:** phiên bản code/plugin được đóng gói.
-- **Source revision:** Git commit đã tạo ra artifact.
-- **Image digest:** định danh chính xác image được triển khai.
-- **Schema/data version:** trạng thái migration và quy tắc dữ liệu mà code yêu cầu.
+- **Application version:** packaged code/plugin version.
+- **Source revision:** Git commit that produced the artifact.
+- **Image digest:** exact identifier of the deployed image.
+- **Schema/data version:** migration state and data rules expected by the code.
 
-Một image mới có thể chạy trên schema cũ nếu code hỗ trợ tương thích ngược. Ngược lại, migration có thể đã chạy nhưng image mới chưa được triển khai. Vì vậy, pipeline cần ghi nhận app version và schema state riêng.
+A new image can run on an old schema if the code supports backward compatibility. Conversely, migrations may have executed while the new image is not yet deployed. Therefore, pipelines should track app versions and schema states separately.
 
 ### 2.2. Release contract
 
-Trước khi triển khai, ghi nhận các thông tin tối thiểu:
+Before deploying, record at minimum:
 
-| Trường | Nội dung |
+| Field | Contents |
 | --- | --- |
-| Release ID | Mã release của pipeline |
-| Image reference | Registry path kèm digest |
+| Release ID | Pipeline release identifier |
+| Image reference | Registry path with digest |
 | Source revision | Full Git SHA |
-| Application version | Version hoặc build identifier |
-| Required schema | Migration/schema version tối thiểu |
-| Supported schema | Khoảng schema mà app có thể đọc/ghi |
-| Configuration revision | Config bundle hoặc GitOps commit |
-| Database backup | Backup/snapshot ID và thời điểm |
-| Rollout strategy | Rolling, canary, blue-green hoặc recreate |
-| Rollback target | Image digest và điều kiện schema tương thích |
+| Application version | Version or build identifier |
+| Required schema | Minimum migration/schema version |
+| Supported schema | Range of schemas the app can read/write |
+| Configuration revision | Config bundle or GitOps commit |
+| Database backup | Backup/snapshot ID and timestamp |
+| Rollout strategy | Rolling, canary, blue-green, or recreate |
+| Rollback target | Image digest and schema compatibility conditions |
 
-Release contract giúp người vận hành trả lời được: image nào đang chạy, image đó yêu cầu schema nào, database hiện tại ở trạng thái nào và có thể quay lại phiên bản trước hay không.
+A release contract lets operators answer: which image is running, which schema it expects, what state the database is in, and whether reverting to the prior version is safe.
 
-## 3. Tương thích dữ liệu giữa phiên bản cũ và mới
+## 3. Data compatibility between old and new versions
 
-Khi cập nhật ứng dụng dùng chung database, cần xem xét hai chiều tương thích:
+When updating an application sharing a database, evaluate two directions of compatibility:
 
-- **Backward compatibility:** code mới hoạt động với schema dữ liệu cũ.
-- **Forward compatibility:** code cũ vẫn hoạt động với schema đã được mở rộng bởi release mới.
+- **Backward compatibility:** new code works with the old data schema.
+- **Forward compatibility:** old code continues working with a schema already expanded by the new release.
 
-Trong rolling update, hai điều kiện này thường cùng quan trọng vì Pod cũ và Pod mới có thể cùng truy cập một database.
+In rolling updates, both conditions usually matter together because old and new Pods can access the same database concurrently.
 
-### 3.1. Ma trận tương thích
+### 3.1. Compatibility matrix
 
-Giả sử app v1 dùng cột `environment_name` và app v2 muốn dùng `environment`:
+Suppose app v1 uses the `environment_name` column and app v2 wants to use `environment`:
 
-| Ứng dụng | Schema S1 (cũ) | Schema S2 (mở rộng) | Schema S3 (đã contract) |
+| Application | Schema S1 (old) | Schema S2 (expanded) | Schema S3 (contracted) |
 | --- | --- | --- | --- |
-| App v1 | Hỗ trợ | Hỗ trợ nếu cột cũ còn nguyên | Không hỗ trợ nếu cột cũ đã bị xóa |
-| App v2 | Chỉ hỗ trợ nếu có fallback | Hỗ trợ | Hỗ trợ nếu code không còn đọc cột cũ |
-| App v3 | Không yêu cầu | Hỗ trợ | Hỗ trợ |
+| App v1 | Supported | Supported if old column remains intact | Not supported if old column was dropped |
+| App v2 | Supported only with fallback | Supported | Supported if code no longer reads old column |
+| App v3 | Not required | Supported | Supported |
 
-S2 chứa cả cột cũ và cột mới. Điều này cho phép v1 tiếp tục hoạt động trong lúc v2 được rollout. Chỉ sau khi không còn instance v1 và thời gian rollback đã kết thúc mới xóa cột cũ để tạo S3.
+S2 contains both the old and new columns. This allows v1 to keep functioning while v2 rolls out. Only after zero v1 instances remain and the rollback window closes is the old column dropped to reach S3.
 
-### 3.2. Các thay đổi có thể phá vỡ tương thích
+### 3.2. Changes that can break compatibility
 
-| Thay đổi schema/dữ liệu | Rủi ro khi triển khai đồng thời | Cách giảm rủi ro |
+| Schema/data change | Risk during concurrent deployment | Mitigation |
 | --- | --- | --- |
-| Xóa hoặc rename cột | Code cũ truy vấn cột không còn tồn tại | Thêm cột mới, dual-read/write, contract ở release sau |
-| Thêm cột NOT NULL không có default | Code cũ insert thiếu giá trị sẽ thất bại | Thêm nullable/default, backfill, sau đó mới siết constraint |
-| Đổi kiểu dữ liệu | Code cũ/new có thể parse hoặc ghi sai | Thêm cột mới và chuyển đổi theo giai đoạn |
-| Đổi ý nghĩa enum/status | Code cũ không hiểu giá trị mới | Mở rộng reader trước, rồi mới cho phép writer phát sinh giá trị |
-| Thay JSON structure | Reader cũ có thể không hiểu field hoặc shape mới | Giữ field cũ, version payload hoặc dùng tolerant reader |
-| Thay đổi uniqueness/constraint | Dữ liệu hiện tại có thể vi phạm constraint mới | Kiểm tra và xử lý duplicate trước khi áp constraint |
-| Xóa dữ liệu cũ | Rollback app có thể không còn dữ liệu cần thiết | Chỉ xóa sau retention window và xác minh consumer |
+| Dropping or renaming a column | Old code queries a missing column | Add new column, dual-read/write, contract in a later release |
+| Adding `NOT NULL` column without default | Old code inserts missing the value fail | Add nullable/default, backfill, then tighten constraint |
+| Changing data type | Old/new code may parse or write incorrectly | Add new column and migrate in stages |
+| Changing enum/status meaning | Old code does not understand new values | Expand readers first, then allow writers to emit new values |
+| Changing JSON structure | Old readers fail on new fields or shapes | Retain old fields, version payloads, or use tolerant readers |
+| Changing uniqueness/constraints | Existing data may violate new constraints | Audit and clean duplicates before enforcing constraints |
+| Deleting old data | App rollback may lose needed data | Delete only after retention window and consumer checks |
 
-Không chỉ kiểm tra schema. Cần kiểm tra cả **ngữ nghĩa dữ liệu**. Ví dụ, đổi status từ `pending` sang `queued` có thể không làm migration lỗi, nhưng frontend hoặc plugin cũ có thể coi giá trị mới là trạng thái không hợp lệ.
+Do not inspect only schema DDL. Also check **data semantics**. For example, renaming status `pending` to `queued` may not fail a migration, yet an older frontend or plugin might treat the new value as invalid.
 
 ### 3.3. Expand–migrate–contract
 
-Chiến lược này chia thay đổi phá vỡ tương thích thành các release nhỏ:
+This strategy breaks breaking changes into small releases:
 
 ~~~mermaid
 flowchart LR
@@ -115,77 +115,77 @@ flowchart LR
   F --> G["Contract S3: remove old field"]
 ~~~
 
-**Expand:** chỉ thêm cấu trúc mà code cũ có thể bỏ qua, như bảng mới, cột nullable hoặc index được tạo theo cách phù hợp với database engine.
+**Expand:** add only structures old code can safely ignore, such as new tables, nullable columns, or indexes created in a database-appropriate way.
 
-**Migrate:** triển khai code hiểu cả cấu trúc cũ và mới. Nếu cần, dual-write trong một khoảng thời gian; backfill dữ liệu cũ theo batch và đối chiếu kết quả.
+**Migrate:** deploy code that understands both old and new structures. If needed, dual-write temporarily; backfill historical rows in batches and reconcile results.
 
-**Contract:** chỉ xóa cột, bảng hoặc giá trị cũ khi không còn code hay consumer nào sử dụng chúng. Phải tính cả thời gian rollback, job nền, worker, công cụ báo cáo và phiên bản frontend còn được phục vụ từ cache.
+**Contract:** drop old columns, tables, or values only when no code or consumer uses them anymore. Account for rollback windows, background jobs, workers, reporting tools, and cached frontend versions.
 
-Chi tiết viết migration Knex, transaction, lock và backfill thuộc quy trình quản lý migration của plugin. Ở bước triển khai, điều quan trọng là bảo đảm từng release chỉ phụ thuộc vào schema đã được chuẩn bị và mọi phiên bản đang chạy cùng đọc/ghi được dữ liệu.
+Details of writing Knex migrations, transactions, locks, and backfills belong to plugin migration management. At deployment time, the priority is ensuring each release depends only on prepared schemas and all running versions can read/write consistently.
 
-## 4. Chuẩn bị trước khi cập nhật
+## 4. Preparing before an update
 
-Không bắt đầu rollout chỉ vì image build thành công. Một release cần có preflight để phát hiện sớm vấn đề tương thích.
+Never start a rollout merely because the image build succeeded. A release needs preflight checks to catch compatibility issues early.
 
-### 4.1. Kiểm tra artifact và cấu hình
+### 4.1. Verifying artifacts and configuration
 
-- Xác nhận image reference dùng digest đã được pipeline phát hành.
-- Đối chiếu Git SHA, release ID và image labels.
-- Kiểm tra cấu hình mới theo schema của phiên bản ứng dụng.
-- Xác nhận secret reference tồn tại và workload có quyền đọc.
-- Kiểm tra endpoint, callback URL, issuer, audience và external integration.
-- Xác nhận plugin packages và backend/frontend assets thuộc cùng release dự kiến.
-- Kiểm tra resource requests/limits và dung lượng cluster cho surge Pods.
+- Confirm the image reference uses the pipeline-issued digest.
+- Cross-check Git SHA, release ID, and image labels.
+- Validate the new config against the application version's schema.
+- Confirm secret references exist and workloads have read access.
+- Verify endpoints, callback URLs, issuers, audiences, and external integrations.
+- Confirm plugin packages and backend/frontend assets belong to the intended release.
+- Check resource requests/limits and cluster capacity for surge Pods.
 
-Không sửa trực tiếp cấu hình của Pod đang chạy để hoàn thành rollout. Cập nhật ConfigMap/Secret hoặc GitOps source theo release đã review, sau đó rollout có kiểm soát. Secret value không được đưa vào image hoặc log.
+Never edit a running Pod's config directly to push a rollout through. Update ConfigMaps/Secrets or GitOps sources via reviewed releases, then roll out cleanly. Never put secret values in images or logs.
 
-### 4.2. Kiểm tra database
+### 4.2. Checking the database
 
-Trước migration hoặc deploy:
+Before migrating or deploying:
 
-1. Xác nhận database endpoint, engine version và connection capacity.
-2. Kiểm tra migration history so với schema thực tế.
-3. Xác định migration nào cần chạy trước app mới.
-4. Kiểm tra dữ liệu hiện tại có vi phạm constraint sắp áp dụng không.
-5. Đánh giá lock duration, dung lượng bảng và replication lag.
-6. Xác nhận backup gần nhất và đã thử restore theo quy trình.
-7. Xác định app version cũ có tương thích với schema sau migration hay không.
-8. Kiểm tra connection pool để database không bị quá tải khi tăng replica.
+1. Confirm database endpoint, engine version, and connection capacity.
+2. Compare migration history against the actual schema.
+3. Identify which migrations must run before the new app.
+4. Check whether existing data violates upcoming constraints.
+5. Assess lock duration, table size, and replication lag.
+6. Confirm the latest backup and verify restore testing per procedure.
+7. Determine whether the old app version remains compatible with the post-migration schema.
+8. Check connection pools so the database does not overload when replicas surge.
 
-Backup chỉ hữu ích khi có thể restore. Với release có thay đổi dữ liệu lớn hoặc thao tác phá hủy, hãy kiểm tra restore trên môi trường phù hợp trước khi production rollout.
+Backups are only useful if restorable. For releases with large data changes or destructive operations, test restoring in a suitable environment before production rollout.
 
-### 4.3. Xác định thứ tự triển khai
+### 4.3. Determining deployment order
 
-Một trình tự thường dùng:
+A typical sequence:
 
-1. Tạo backup/snapshot theo policy.
-2. Chạy migration mở rộng schema bằng một migration job có kiểm soát, hoặc dùng startup migration theo chiến lược replica phù hợp.
-3. Xác minh migration hoàn tất và dữ liệu cũ vẫn đọc được.
-4. Triển khai application version mới.
-5. Chờ readiness và rollout hoàn tất.
-6. Chạy smoke test và data integrity checks.
-7. Bắt đầu backfill hoặc bật feature mới theo từng bước nếu cần.
-8. Theo dõi lỗi, latency, database load và plugin metrics.
-9. Contract schema ở một release riêng sau khi hết thời gian tương thích.
+1. Create a backup/snapshot per policy.
+2. Run schema-expanding migrations via a controlled migration job, or startup migrations with an appropriate replica strategy.
+3. Confirm migrations completed and old data remains readable.
+4. Deploy the new application version.
+5. Wait for readiness and rollout completion.
+6. Run smoke tests and data integrity checks.
+7. Start backfills or gradually enable new features if needed.
+8. Monitor errors, latency, database load, and plugin metrics.
+9. Contract the schema in a separate release once the compatibility window closes.
 
-Nếu migration được plugin chạy ngay trong startup, không để nhiều replica cùng khởi động migration mà chưa có kế hoạch. Helm chart Backstage khuyến nghị dùng `Recreate` hoặc `RollingUpdate` với `maxSurge: 0` để bảo đảm chỉ có một Pod Backstage chạy tại một thời điểm khi migration chạy lúc startup. Phương án khác là chạy migration job riêng trước khi rollout app.
+If migrations run during plugin startup, do not let multiple replicas start migrating simultaneously without a plan. Backstage's Helm chart recommends `Recreate` or `RollingUpdate` with `maxSurge: 0` to ensure only one Backstage Pod runs at a time when migrations execute on startup. Another option is running a dedicated migration job before rolling out the app.
 
-## 5. Chọn chiến lược rollout
+## 5. Choosing a rollout strategy
 
-Không có một chiến lược duy nhất phù hợp mọi plugin. Quyết định dựa trên việc các phiên bản có thể cùng chạy hay không, migration chạy ở đâu và mức downtime chấp nhận được.
+No single strategy fits every plugin. Decide based on whether versions can coexist, where migrations run, and acceptable downtime.
 
-| Chiến lược | Cách hoạt động | Ưu điểm | Điều kiện/rủi ro |
+| Strategy | How it works | Advantages | Conditions/risks |
 | --- | --- | --- | --- |
-| Rolling update | Thay Pod cũ dần bằng Pod mới | Cập nhật liên tục, không cần nhân đôi toàn bộ môi trường | App cũ/mới phải cùng tương thích schema và API |
-| Canary | Cho một phần nhỏ traffic tới phiên bản mới | Phát hiện lỗi với blast radius nhỏ | Cần routing/metrics và kiểm soát side effects |
-| Blue-green | Chạy môi trường mới song song rồi chuyển traffic | Có thể chuyển traffic nhanh và giữ môi trường cũ để phục hồi | Hai môi trường cùng truy cập database; schema vẫn phải tương thích |
-| Recreate | Dừng Pod cũ rồi mới tạo Pod mới | Không có hai app version cùng chạy | Có downtime trong thời gian chuyển đổi |
+| Rolling update | Gradually replaces old Pods with new Pods | Continuous updates without duplicating the entire environment | Old/new apps must share schema and API compatibility |
+| Canary | Sends a small share of traffic to the new version | Detects errors with a small blast radius | Requires routing/metrics and side-effect controls |
+| Blue-green | Runs a parallel new environment then switches traffic | Fast traffic cutover while keeping the old environment for recovery | Both environments hit the same DB; schema must stay compatible |
+| Recreate | Stops old Pods before creating new Pods | Two app versions never run concurrently | Causes downtime during transition |
 
 ### 5.1. Rolling update
 
-Kubernetes Deployment mặc định dùng `RollingUpdate`, thường với `maxSurge: 25%` và `maxUnavailable: 25%` nếu không cấu hình khác. `maxSurge` giới hạn số Pod bổ sung trong lúc rollout; `maxUnavailable` giới hạn số Pod có thể không sẵn sàng.
+Kubernetes Deployments default to `RollingUpdate`, usually with `maxSurge: 25%` and `maxUnavailable: 25%` if unspecified. `maxSurge` caps extra Pods created during rollout; `maxUnavailable` caps Pods allowed to be unavailable.
 
-Ví dụ ba replica, rollout tạo thêm tối đa một Pod và không cho phép Pod nào unavailable trong quá trình cập nhật:
+Example with three replicas, allowing at most one extra Pod and zero unavailable Pods during updates:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -217,84 +217,84 @@ spec:
               containerPort: 7007
 ~~~
 
-Đây là khung Deployment minh họa; bổ sung ConfigMap, Secret, service account, resources, security context và probes phù hợp môi trường. Digest placeholder phải được thay bằng output thật của pipeline.
+This is an illustrative Deployment skeleton; add ConfigMaps, Secrets, service accounts, resources, security contexts, and probes appropriate for your environment. Replace the digest placeholder with real pipeline output.
 
-Rolling update chỉ an toàn khi:
+Rolling updates are safe only when:
 
-- Schema hỗ trợ cả code cũ và mới trong thời gian overlap.
-- Plugin background tasks không tạo side effect trùng hoặc không tương thích.
-- Frontend assets và backend API giữ tương thích trong thời gian cache/rollout.
-- Readiness probe chỉ cho traffic vào Pod đã sẵn sàng.
-- Database đủ connection capacity cho số replica tạm thời tăng lên.
+- The schema supports both old and new code during the overlap window.
+- Plugin background tasks do not produce duplicate or incompatible side effects.
+- Frontend assets and backend APIs remain compatible across cache/rollout periods.
+- Readiness probes admit traffic only to ready Pods.
+- The database has connection capacity for temporary surge replicas.
 
-Nếu migration chạy trong startup của từng replica, cân nhắc migration job riêng hoặc cấu hình update strategy tránh nhiều Pod cùng chạy migration. Rolling update với `maxSurge: 1` có thể tạo Pod mới trong khi Pod cũ vẫn chạy; không chọn cấu hình này một cách máy móc cho migration-on-startup.
+If migrations run during each replica's startup, consider a dedicated migration job or an update strategy preventing concurrent migrations across Pods. A rolling update with `maxSurge: 1` starts a new Pod while old Pods still run; do not apply this blindly to migration-on-startup setups.
 
 ### 5.2. Canary deployment
 
-Canary đưa một phần nhỏ traffic tới version mới trước khi rollout rộng. Có thể triển khai bằng service mesh, ingress routing hoặc progressive delivery controller.
+Canary shifts a small fraction of traffic to the new version before a full rollout. Implemented via service meshes, ingress routing, or progressive delivery controllers.
 
-Canary phù hợp khi:
+Canary fits when:
 
-- API và schema đã tương thích với version cũ.
-- Có metrics tách biệt theo version.
-- Có thể giới hạn traffic hoặc nhóm người dùng.
-- Background job, Catalog processing và scheduler không chạy trùng ngoài ý muốn.
+- APIs and schemas are compatible with the old version.
+- Metrics are segmented by version.
+- Traffic or user cohorts can be scoped.
+- Background jobs, Catalog processing, and schedulers do not run unintended duplicates.
 
-Theo dõi error rate, latency, database connection, plugin task failures và kết quả nghiệp vụ. Với Backstage, nên kiểm tra các luồng chính như Catalog entity lookup, Software Template task, TechDocs page và authentication.
+Monitor error rates, latency, database connections, plugin task failures, and business outcomes. For Backstage, test core flows such as Catalog entity lookups, Software Template tasks, TechDocs pages, and authentication.
 
-Không chỉ định canary 5% traffic nếu toàn bộ scheduled task vẫn chạy trên cả hai version. Tách scheduler/worker hoặc dùng cơ chế leader/lock phù hợp để tránh thực hiện cùng một tác vụ hai lần.
+Never send 5% canary traffic while all scheduled tasks run on both versions simultaneously. Isolate schedulers/workers or use proper leader/locking mechanisms to avoid executing the same job twice.
 
 ### 5.3. Blue-green deployment
 
-Blue-green duy trì hai môi trường:
+Blue-green maintains two environments:
 
-- **Blue:** version hiện đang phục vụ traffic.
-- **Green:** version mới được triển khai và kiểm tra trước khi chuyển traffic.
+- **Blue:** version currently serving traffic.
+- **Green:** new version deployed and verified before switching traffic.
 
-Trình tự:
+Sequence:
 
-1. Chuẩn bị schema tương thích với cả blue và green.
-2. Deploy green bằng image digest mới.
-3. Chạy smoke test qua endpoint nội bộ hoặc test route.
-4. Kiểm tra database read/write, auth và plugin integrations.
-5. Chuyển traffic sang green.
-6. Theo dõi sau cutover.
-7. Giữ blue trong thời gian rollback được cho phép.
-8. Xóa blue sau khi hết thời gian giữ lại và xác nhận không còn cần rollback.
+1. Prepare a schema compatible with both blue and green.
+2. Deploy green using the new image digest.
+3. Run smoke tests over an internal endpoint or test route.
+4. Verify database reads/writes, auth, and plugin integrations.
+5. Switch traffic to green.
+6. Monitor post-cutover.
+7. Retain blue during the allowed rollback window.
+8. Tear down blue once the retention period passes and rollback is no longer needed.
 
-Blue-green không tự giải quyết data compatibility. Nếu green ghi dữ liệu mà blue không hiểu, quay traffic về blue có thể gây lỗi dù blue Pod vẫn còn chạy.
+Blue-green does not automatically solve data compatibility. If green writes data blue cannot understand, shifting traffic back to blue can still fail even though blue Pods remain running.
 
 ### 5.4. Recreate deployment
 
-Recreate dừng các Pod cũ trước khi tạo Pod mới. Cách này tạo khoảng downtime nhưng bảo đảm không có hai phiên bản ứng dụng cùng chạy.
+Recreate terminates old Pods before creating new Pods. This introduces downtime, yet guarantees two application versions never run together.
 
-Chọn Recreate khi:
+Choose Recreate when:
 
-- Plugin không hỗ trợ hai version đồng thời.
-- Migration chỉ an toàn khi không có app instance cũ truy cập database.
-- Một thay đổi cấu hình hoặc runtime không thể overlap.
-- Tổ chức chấp nhận maintenance window.
+- A plugin does not support two concurrent versions.
+- Migrations are safe only with no old app instances touching the database.
+- A configuration or runtime change cannot overlap.
+- The organization accepts a maintenance window.
 
-Recreate không thay thế backup, migration verification hoặc data compatibility review. Database vẫn tồn tại sau khi Pod bị thay thế; dữ liệu phải được giữ độc lập với lifecycle của container.
+Recreate does not replace backups, migration verification, or data compatibility reviews. The database persists across Pod replacements; data must remain decoupled from container lifecycles.
 
-## 6. Health probes và readiness của Backstage
+## 6. Backstage health probes and readiness
 
-Kubernetes sử dụng probe để quyết định khi nào container đã khởi động, có thể nhận traffic và cần restart hay không. Ba loại probe có vai trò khác nhau:
+Kubernetes uses probes to decide when a container has started, can accept traffic, and needs restarting. Three probe types serve distinct roles:
 
-| Probe | Câu hỏi | Khi thất bại |
+| Probe | Question | On failure |
 | --- | --- | --- |
-| Startup | Ứng dụng đã hoàn tất khởi động chưa? | Kubelet restart container nếu vượt ngưỡng |
-| Readiness | Pod có thể nhận request lúc này không? | Pod bị loại khỏi endpoint nhận traffic |
-| Liveness | Process có còn hoạt động và cần tiếp tục chạy không? | Kubelet restart container nếu vượt ngưỡng |
+| Startup | Has the application finished starting up? | Kubelet restarts the container if threshold exceeded |
+| Readiness | Can the Pod handle requests right now? | Pod is removed from traffic endpoints |
+| Liveness | Is the process alive and able to continue running? | Kubelet restarts the container if threshold exceeded |
 
-Với Backstage backend system mới từ phiên bản 1.29, Root Health Service cung cấp:
+In Backstage's new backend system starting in version 1.29, the Root Health Service exposes:
 
-- `/.backstage/health/v1/readiness`: backend đã sẵn sàng phục vụ request.
-- `/.backstage/health/v1/liveness`: process/backend còn sống.
+- `/.backstage/health/v1/readiness`: backend is ready to serve requests.
+- `/.backstage/health/v1/liveness`: process/backend is alive.
 
-Ở backend cũ hoặc ứng dụng đã tùy biến, endpoint có thể khác. Xác minh endpoint thực sự tồn tại trong phiên bản Backstage của mình trước khi cấu hình probe. Không giả định `/healthcheck` hoặc đường dẫn của chart là có sẵn trong mọi app.
+In older backends or customized apps, endpoints may differ. Verify the endpoints actually present in your Backstage version before configuring probes. Do not assume `/healthcheck` or a Helm chart default path exists in every app.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 containers:
@@ -326,29 +326,29 @@ containers:
       timeoutSeconds: 2
 ~~~
 
-Giá trị ở đây là điểm khởi đầu để điều chỉnh theo thời gian startup và tải thực tế. `startupProbe` cho ứng dụng đủ thời gian khởi động trước khi liveness/readiness bắt đầu. Readiness cần phản ánh khả năng nhận request; liveness nên phát hiện process bị treo hoặc không thể tiến triển.
+Values here are starting points to tune for actual startup times and load. `startupProbe` gives the application enough time to start before liveness/readiness take over. Readiness should reflect request-serving ability; liveness should catch wedged or non-progressing processes.
 
-Không để liveness phụ thuộc trực tiếp vào mọi dịch vụ ngoài như SCM, search hoặc database nếu một outage tạm thời của dependency sẽ khiến tất cả Pod liên tục restart. Điều đó có thể tạo vòng lặp restart và tăng tải lên hệ thống đang gặp sự cố. Readiness có thể kiểm tra dependency bắt buộc nếu app không thể phục vụ request khi dependency đó không khả dụng; các integration tùy chọn nên được giám sát riêng.
+Never tie liveness directly to all external services like SCM, search, or the database if a transient outage would cause all Pods to restart in a loop. That creates restart storms and amplifies load on struggling dependencies. Readiness can check mandatory dependencies if the app cannot serve requests without them; optional integrations should be monitored independently.
 
 ### 6.1. Graceful termination
 
-Khi Kubernetes thay Pod, process cũ cần có thời gian dừng nhận traffic và hoàn tất request đang xử lý:
+When Kubernetes replaces a Pod, the old process needs time to stop accepting traffic and finish active requests:
 
-- Cấu hình `terminationGracePeriodSeconds` đủ cho request/job cần hoàn tất.
-- Đảm bảo ứng dụng xử lý `SIGTERM` và đóng HTTP server, connection pool, worker.
-- Không bắt đầu công việc mới trong giai đoạn shutdown.
-- Kiểm tra readiness/endpoint removal khi Pod bị terminate.
-- Tránh thời gian drain ngắn hơn request dài nhất được phép.
+- Set `terminationGracePeriodSeconds` large enough for in-flight requests/jobs to finish.
+- Ensure the app handles `SIGTERM` and closes HTTP servers, connection pools, and workers.
+- Do not start new work during shutdown.
+- Verify readiness/endpoint removal when the Pod terminates.
+- Avoid drain windows shorter than the longest permitted request.
 
-Với task nền, xác định rõ task nào có thể retry và task nào cần checkpoint. Một Pod bị terminate giữa chừng không được để lại trạng thái dữ liệu nửa hoàn tất mà không có cách phục hồi.
+For background tasks, distinguish tasks that can safely retry from those needing checkpoints. A Pod terminated mid-execution must not leave half-finished data without a recovery path.
 
-## 7. Triển khai migration cùng release
+## 7. Running migrations alongside a release
 
-Migration thay đổi schema hoặc chuyển đổi dữ liệu. Quy trình triển khai phải biết migration được chạy ở đâu và khi nào.
+Migrations alter schemas or transform data. Deployment workflows must define where and when migrations run.
 
-### 7.1. Migration job riêng
+### 7.1. Dedicated migration job
 
-Với production nhiều replica, migration job riêng thường dễ kiểm soát:
+For multi-replica production, a dedicated migration job is usually easier to control:
 
 ~~~mermaid
 flowchart TD
@@ -362,66 +362,66 @@ flowchart TD
   H --> I["Observe and close release"]
 ~~~
 
-Migration job phải dùng cùng migration artifact/release đã được kiểm tra, có timeout và log riêng, đồng thời chỉ chạy một lần cho database đích. Nếu job thất bại, dừng rollout code phụ thuộc schema mới.
+The migration job must use the exact tested migration artifact/release, have its own timeout and logs, and execute once against the target database. If the job fails, halt rolling out code dependent on the new schema.
 
-### 7.2. Migration trong plugin startup
+### 7.2. Migrations during plugin startup
 
-Một số plugin gọi Knex migration khi khởi tạo. Khi đó:
+Some plugins invoke Knex migrations during initialization. In that case:
 
-- Xác định plugin nào chạy migration và migration có idempotent không.
-- Kiểm tra lock behavior của migration framework.
-- Tránh tạo nhiều startup migration process đồng thời nếu chart/plugin không thiết kế cho việc đó.
-- Cấu hình `Recreate` hoặc `RollingUpdate` với `maxSurge: 0` theo khuyến nghị chart Backstage khi cần bảo đảm một Pod chạy tại một thời điểm.
-- Theo dõi startup duration và readiness timeout.
+- Identify which plugins run migrations and whether migrations are idempotent.
+- Check locking behavior of the migration framework.
+- Avoid launching multiple concurrent startup migration processes unless the chart/plugin is built for it.
+- Configure `Recreate` or `RollingUpdate` with `maxSurge: 0` per Backstage chart guidance when guaranteeing a single Pod at a time is needed.
+- Watch startup durations and readiness timeouts.
 
-Migration lock là lớp bảo vệ quan trọng nhưng không thay thế release coordination. Hai app version vẫn có thể không tương thích với schema mới dù chỉ có một process chạy migration.
+Migration locks are an important safeguard, yet do not replace release coordination. Two app versions can still clash with a new schema even when only one process runs migrations.
 
-### 7.3. Chỉ contract sau khi hết thời gian tương thích
+### 7.3. Contract only after the compatibility window ends
 
-Không xóa cột/bảng cũ ngay trong release đầu tiên chuyển code sang schema mới. Chỉ contract khi:
+Never drop old columns/tables in the very first release shifting code to a new schema. Contract only when:
 
-1. Không còn Pod, worker hoặc job chạy code cũ.
-2. Không còn client/reporting process đọc cấu trúc cũ.
-3. Backfill đã hoàn tất và dữ liệu được đối chiếu.
-4. Không còn tính năng cần fallback.
-5. Thời gian rollback về app cũ đã kết thúc.
-6. Backup/restore policy đáp ứng yêu cầu lưu giữ.
+1. No Pods, workers, or jobs run the old code.
+2. No clients or reporting processes read the old structure.
+3. Backfills are complete and data is reconciled.
+4. No features require fallback.
+5. The rollback window for the old app has passed.
+6. Backup/restore policies satisfy retention rules.
 
-Nếu không thể đáp ứng các điều kiện trên, giữ schema tương thích và trì hoãn contract.
+If any of these conditions are unmet, keep the schema compatible and defer contraction.
 
-## 8. Xác minh dữ liệu sau triển khai
+## 8. Verifying data after deployment
 
-Sau rollout, cần chứng minh cả ứng dụng và dữ liệu hoạt động đúng. Kiểm tra readiness chỉ chứng minh backend đạt health policy; nó không xác nhận dữ liệu nghiệp vụ đã được chuyển đổi đúng.
+After rollout, prove that both the application and data behave properly. Passing readiness only proves the backend satisfies health policies; it does not confirm business data migrated cleanly.
 
-### 8.1. Xác minh migration state
+### 8.1. Verifying migration state
 
-Đọc migration ledger và schema state bằng tài khoản vận hành có quyền phù hợp. Với Knex, migration history thường được lưu trong bảng `knex_migrations`, nhưng tên bảng và schema có thể được plugin tùy chỉnh.
+Inspect the migration ledger and schema state using an operations account with proper permissions. With Knex, migration history is typically stored in `knex_migrations`, though table names and schemas may be customized by plugins.
 
-Kiểm tra:
+Verify:
 
-- Migration bắt buộc đã được áp dụng.
-- Không có migration pending ngoài kế hoạch.
-- Không có lock bị giữ bất thường.
-- Bảng/cột/index/constraint mong đợi tồn tại.
-- Không có migration chạy lặp hoặc batch chưa hoàn tất.
+- Required migrations have been applied.
+- No unexpected pending migrations exist.
+- No abnormal locks are held.
+- Expected tables, columns, indexes, and constraints exist.
+- No duplicate migrations or incomplete batches exist.
 
-Không sửa migration ledger bằng tay chỉ để làm trạng thái trông như đã hoàn tất. Nếu ledger khác schema thật, cần điều tra và đối chiếu trước khi tiếp tục.
+Never manually edit the migration ledger just to make status appear complete. If the ledger diverges from the actual schema, investigate and reconcile before proceeding.
 
-### 8.2. Xác minh tính toàn vẹn dữ liệu
+### 8.2. Verifying data integrity
 
-Chọn phép kiểm tra theo thay đổi cụ thể:
+Select checks tailored to the specific change:
 
-| Kiểm tra | Ví dụ |
+| Check | Example |
 | --- | --- |
-| Row count | So sánh số release/entity trước và sau migration |
-| Nullability | Đếm số row còn thiếu giá trị ở cột mới |
-| Mapping | So sánh giá trị cột cũ và cột mới sau backfill |
-| Uniqueness | Tìm duplicate trước khi bật unique constraint |
-| Referential integrity | Kiểm tra foreign key hoặc quan hệ owner/component |
-| State transition | Xác minh trạng thái mới ánh xạ đúng từ trạng thái cũ |
-| Recent writes | Tạo và đọc lại một bản ghi kiểm thử qua API |
+| Row count | Compare release/entity counts before and after migration |
+| Nullability | Count rows still missing values in the new column |
+| Mapping | Compare old and new column values after backfill |
+| Uniqueness | Find duplicates before enabling a unique constraint |
+| Referential integrity | Check foreign keys or owner/component relations |
+| State transition | Verify new statuses map accurately from old statuses |
+| Recent writes | Create and read back a test record via API |
 
-Ví dụ kiểm tra cột mới đã được backfill:
+Example query checking a newly backfilled column:
 
 ~~~sql
 SELECT
@@ -431,9 +431,9 @@ SELECT
 FROM release_history;
 ~~~
 
-Đây là cú pháp PostgreSQL. Điều chỉnh query cho database engine thực tế và chỉ chạy trên bảng/field thuộc plugin đang triển khai. Không lấy dữ liệu nhạy cảm ra log hoặc report.
+This uses PostgreSQL syntax. Adapt queries for your actual database engine and run only against tables/fields owned by the deployed plugin. Never export sensitive data into logs or reports.
 
-Nếu thực hiện dual-write, đối chiếu giá trị hai cột trong một tập dữ liệu đại diện:
+If dual-writing, reconcile values across both columns on a representative dataset:
 
 ~~~sql
 SELECT COUNT(*) AS mismatched_rows
@@ -441,42 +441,42 @@ FROM release_history
 WHERE environment IS DISTINCT FROM environment_name;
 ~~~
 
-Kết quả mong đợi phụ thuộc quy tắc chuẩn hóa dữ liệu. Nếu có mapping, hãy so sánh sau khi áp dụng mapping thay vì đòi hỏi hai cột giống từng byte.
+Expected results depend on normalization rules. When transformations apply, compare after applying the mapping rather than expecting byte-for-byte equality.
 
-### 8.3. Smoke test các luồng Backstage
+### 8.3. Smoke testing Backstage flows
 
-Sau khi Pod Ready, kiểm tra các luồng quan trọng bằng user/service account kiểm thử:
+Once Pods are Ready, test critical flows using a test user or test service account:
 
-1. Đăng nhập qua authentication provider.
-2. Mở Catalog entity đã biết và kiểm tra metadata, owner, relations.
-3. Tìm kiếm component và xác minh kết quả.
-4. Mở TechDocs của một component đã có tài liệu.
-5. Chạy một Software Template an toàn trên repository thử nghiệm.
-6. Xem task log và kết quả publish.
-7. Kiểm tra CI/CD plugin đọc trạng thái build/deploy.
-8. Kiểm tra Kubernetes plugin đọc cluster/namespace được phép.
-9. Kiểm tra plugin nội bộ truy cập dữ liệu đã tồn tại.
-10. Xác minh thao tác ghi thử có thể đọc lại và cleanup được.
+1. Sign in via the authentication provider.
+2. Open a known Catalog entity and check metadata, owner, and relations.
+3. Search for a component and verify results.
+4. Open TechDocs for a documented component.
+5. Run a safe Software Template against a test repository.
+6. Inspect task logs and publish outputs.
+7. Verify CI/CD plugins read build/deploy statuses.
+8. Verify Kubernetes plugins read permitted clusters/namespaces.
+9. Verify internal plugins access existing data.
+10. Confirm test writes can be read back and cleaned up.
 
-Không dùng smoke test có thể tạo repository, deploy hoặc xóa resource production. Chuẩn bị fixture và target test được kiểm soát.
+Never run smoke tests that create production repositories, trigger production deployments, or delete production resources. Prepare controlled test fixtures and targets.
 
-### 8.4. So sánh trước/sau
+### 8.4. Before/after comparison
 
-Lưu baseline trước rollout và so sánh sau rollout:
+Capture a pre-rollout baseline and compare post-rollout:
 
-- Số lượng Catalog entities và processing errors.
-- Số task Scaffolder thành công/thất bại.
-- Tỷ lệ HTTP 4xx/5xx và latency theo plugin.
-- Database connection count, query latency và lock wait.
-- Search indexing lag và kết quả truy vấn.
-- Số background task đang chạy hoặc pending.
-- Lỗi authentication, permission và external integration.
+- Catalog entity counts and processing errors.
+- Scaffolder task successes/failures.
+- HTTP 4xx/5xx rates and per-plugin latency.
+- Database connection counts, query latency, and lock waits.
+- Search indexing lag and query results.
+- Running or pending background task counts.
+- Authentication, permission, and external integration errors.
 
-Backstage có metrics cho Catalog processing và Scaffolder task; tên metric cụ thể có thể khác theo plugin/version. So sánh cùng cửa sổ thời gian và lưu ý traffic thay đổi để tránh kết luận sai.
+Backstage exposes metrics for Catalog processing and Scaffolder tasks; exact names vary by plugin/version. Compare identical time windows and watch for traffic shifts to avoid false conclusions.
 
-## 9. Rollout commands và quan sát
+## 9. Rollout commands and observation
 
-Các lệnh sau minh họa cách quan sát Kubernetes Deployment. Nếu tổ chức dùng Helm/GitOps, thay đổi manifest qua nguồn quản lý đã review và để controller thực hiện apply.
+The commands below illustrate observing a Kubernetes Deployment. If your organization uses Helm/GitOps, update manifests via reviewed managed sources and let controllers apply changes.
 
 ~~~sh
 kubectl rollout status deployment/devops-backstage -n backstage
@@ -487,177 +487,177 @@ kubectl rollout history deployment/devops-backstage -n backstage
 kubectl get pods -n backstage -l app=devops-backstage -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.status.containerStatuses[0].imageID}{"\n"}{end}'
 ~~~
 
-Nếu rollout không tiến triển:
+If a rollout stalls:
 
-1. Kiểm tra Pod Pending, ImagePullBackOff hoặc CrashLoopBackOff.
-2. Kiểm tra readiness/startup probe và container logs.
-3. Kiểm tra ConfigMap/Secret reference và quyền truy cập.
-4. Kiểm tra database connection, migration error và lock.
-5. Kiểm tra `Progressing` condition, ReplicaSet và Kubernetes events.
-6. Xác định Pod mới đã nhận traffic hay chưa.
-7. Dừng rollout hoặc phục hồi theo release runbook nếu data compatibility bị ảnh hưởng.
+1. Check for Pod `Pending`, `ImagePullBackOff`, or `CrashLoopBackOff`.
+2. Inspect readiness/startup probes and container logs.
+3. Verify ConfigMap/Secret references and permissions.
+4. Check database connectivity, migration errors, and locks.
+5. Inspect `Progressing` conditions, ReplicaSets, and Kubernetes events.
+6. Determine whether new Pods are receiving traffic.
+7. Halt the rollout or recover per the release runbook if data compatibility is affected.
 
-`kubectl rollout undo` chỉ đổi Deployment về revision trước. Lệnh này không hoàn tác database migration, không phục hồi dữ liệu đã bị ghi theo format mới và không tự đổi external configuration.
+`kubectl rollout undo` only reverts the Deployment to a previous revision. It does not undo database migrations, restore data written in a new format, or automatically revert external configuration.
 
-## 10. Rollback ứng dụng và phục hồi dữ liệu
+## 10. Application rollback and data recovery
 
-Rollback cần được quyết định dựa trên trạng thái schema và dữ liệu hiện tại.
+Rollbacks must be decided based on current schema and data state.
 
-| Tình huống | Hướng xử lý |
+| Scenario | Resolution |
 | --- | --- |
-| App mới lỗi, schema vẫn backward-compatible | Rollback app về digest cũ và giữ schema mở rộng |
-| Readiness fail trước khi nhận traffic | Dừng rollout, kiểm tra config/dependency; rollback app nếu cần |
-| App mới ghi dữ liệu theo format mới | Chỉ rollback nếu app cũ hiểu format đó; nếu không, forward-fix |
-| Migration chỉ thêm nullable column/table | Thường có thể giữ schema mới khi rollback app |
-| Backfill đã hoàn tất | Giữ dữ liệu mới nếu tương thích; kiểm tra mapping trước khi đổi app |
-| Contract đã xóa cột cũ | Không rollback về app còn truy cập cột đó nếu chưa phục hồi schema |
-| Dữ liệu bị ghi sai hoặc mất | Dừng ghi liên quan, đánh giá restore/repair và đối chiếu audit |
+| New app fails, schema remains backward-compatible | Roll back app to old digest and keep expanded schema |
+| Readiness fails before receiving traffic | Pause rollout, inspect config/dependencies; roll back app if needed |
+| New app wrote data in new format | Roll back only if old app understands that format; otherwise forward-fix |
+| Migration only added nullable column/table | Usually safe to keep new schema when rolling back app |
+| Backfill completed | Retain new data if compatible; check mapping before changing app |
+| Contract already dropped old column | Do not roll back to an app reading that column without restoring schema |
+| Data written incorrectly or lost | Halt related writes, evaluate restore/repair, reconcile audits |
 
-### 10.1. Rollback app trước, schema sau
+### 10.1. Roll back app first, schema later
 
-Trong giai đoạn expand, schema mới vẫn chứa cấu trúc cũ nên rollback app thường chỉ cần đổi image về digest đã biết. Đây là lý do không nên contract trong cùng release với lần chuyển code đầu tiên.
+During the expand phase, the new schema still retains old structures, so rolling back the app usually only requires switching the image back to a known digest. This is why contracting should never occur in the same release as the initial code switch.
 
-Nếu schema đã contract hoặc dữ liệu mới không tương thích app cũ, rollback app có thể làm tình hình tệ hơn. Khi đó:
+If the schema was already contracted or new data is incompatible with the old app, rolling back the app can worsen the outage. In that case:
 
-- Giữ traffic ở phiên bản có thể đọc schema hiện tại nếu có.
-- Ưu tiên forward-fix để khôi phục tương thích.
-- Nếu phải restore database, xác định rõ mất dữ liệu phát sinh sau backup.
-- Chỉ chạy migration down khi đã hiểu tác động lên dữ liệu và đã thử trên bản sao.
+- Keep traffic on a version able to read the current schema if available.
+- Prefer a forward-fix to restore compatibility.
+- If a database restore is required, explicitly assess data lost after the backup point.
+- Run down migrations only when you understand their data impact and have tested on a copy.
 
 ### 10.2. Roll-forward
 
-Roll-forward là phát hành phiên bản sửa lỗi mới hoặc migration bổ sung để đưa hệ thống về trạng thái hợp lệ. Đây thường là hướng an toàn hơn khi migration đã ghi dữ liệu mới hoặc thao tác không thể đảo ngược.
+Rolling forward releases a hotfix version or supplemental migration to bring the system back to a valid state. This is often safer once migrations have written new data or performed irreversible operations.
 
-Mọi hành động restore/repair cần ghi lại:
+Every restore/repair action must record:
 
-- Thời điểm và release ID.
-- Image digest trước/sau.
-- Schema state trước/sau.
-- Backup/snapshot được sử dụng.
-- Phạm vi dữ liệu bị ảnh hưởng.
-- Kết quả integrity checks và smoke tests.
+- Timestamp and release ID.
+- Before/after image digests.
+- Before/after schema states.
+- Backup/snapshot used.
+- Scope of affected data.
+- Integrity check and smoke test results.
 
-Không dùng `down` hoặc `rollback --all` làm phản xạ mặc định trên production.
+Never use `down` or `rollback --all` as a knee-jerk reaction in production.
 
-## 11. Frontend, backend và cấu hình cùng phiên bản
+## 11. Keeping frontend, backend, and configuration aligned
 
-Backstage frontend và backend thường được build thành cùng release image, nhưng browser có thể giữ static assets trong cache trong khi backend đã được cập nhật. Nếu API response hoặc config contract thay đổi không tương thích, user có thể tải frontend cũ và gọi backend mới.
+Backstage frontend and backend are usually built into the same release image, yet browsers may serve cached static assets while the backend has already updated. If API responses or config contracts break compatibility, users could load an old frontend against a new backend.
 
-Khi phát hành:
+When releasing:
 
-- Giữ API contract tương thích trong khoảng cache/rollout.
-- Dùng asset hashing/versioning và cache policy phù hợp.
-- Tránh đổi tên API field hoặc enum mà frontend cũ còn dùng.
-- Nếu frontend/backend được triển khai riêng, định nghĩa compatibility matrix giữa hai version.
-- Kiểm tra config public/frontend không chứa secret và không bị lệch với backend config.
+- Keep API contracts compatible across cache/rollout windows.
+- Use asset hashing/versioning and appropriate cache policies.
+- Avoid renaming API fields or enums still used by older frontends.
+- If frontend/backend deploy separately, define a version compatibility matrix.
+- Confirm public/frontend config contains no secrets and stays aligned with backend config.
 
-Configuration cũng là một phần của release. Một image tương thích database vẫn có thể không khởi động nếu config key bị xóa, secret reference sai hoặc callback URL đổi trước khi provider được cập nhật.
+Configuration is also part of the release. A database-compatible image can still fail to start if a config key was removed, a secret reference is wrong, or a callback URL changed before the provider updated.
 
-## 12. Background tasks và nhiều replica
+## 12. Background tasks and multiple replicas
 
-Backstage backend có thể chạy Catalog processing, Scaffolder tasks, scheduler và plugin workers. Khi rollout nhiều replica, cần hiểu tác vụ nào chạy trên từng instance và tác vụ nào được điều phối qua database/lock.
+The Backstage backend can run Catalog processing, Scaffolder tasks, schedulers, and plugin workers. When rolling out multiple replicas, understand which tasks run per instance and which coordinate via database/locks.
 
-Trước khi tăng replica hoặc canary:
+Before scaling replicas or canarying:
 
-- Xác minh task có cơ chế lock/coordination phù hợp.
-- Không để cùng một event bị xử lý hai lần nếu handler không idempotent.
-- Đảm bảo task cũ và mới dùng chung payload/schema trong giai đoạn overlap.
-- Kiểm tra job đang chạy có thể hoàn tất hoặc resume sau Pod termination.
-- Theo dõi retry, queue depth và dead-letter/error state nếu có.
-- Không xóa bảng/trạng thái task cũ khi worker phiên bản trước còn cần đọc.
+- Verify tasks have proper locking/coordination mechanisms.
+- Never let the same event execute twice if handlers are not idempotent.
+- Ensure old and new tasks share compatible payloads/schemas during overlap.
+- Verify running jobs can complete or resume after Pod termination.
+- Monitor retries, queue depth, and dead-letter/error states if applicable.
+- Never drop old task tables/states while prior-version workers still read them.
 
-Nếu cần thay đổi payload hoặc task state format, dùng versioned payload hoặc reader tương thích nhiều phiên bản trước khi chuyển writer.
+If changing payload or task state formats, use versioned payloads or multi-version readers before switching writers.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Pod mới Ready nhưng API trả lỗi dữ liệu | Readiness chỉ kiểm tra backend, migration/backfill chưa hoàn tất | Chạy data integrity checks và kiểm tra migration state |
-| Pod cũ lỗi sau khi migration | Migration xóa/rename cấu trúc cũ quá sớm | Giữ schema backward-compatible hoặc forward-fix |
-| Rolling update tạo nhiều Pod cùng chạy migration | Migration được kích hoạt trong startup và maxSurge cho phép overlap | Dùng migration job riêng hoặc update strategy phù hợp |
-| Pod mới CrashLoopBackOff | Config thiếu key, database connection lỗi hoặc migration fail | Kiểm tra startup logs, config và DB |
-| Readiness fail nhưng liveness pass | Backend chưa sẵn sàng hoặc dependency bắt buộc chưa khả dụng | Kiểm tra readiness detail và dependency |
-| Liveness restart liên tục khi database outage | Liveness phụ thuộc vào database/external API | Tách process health khỏi dependency readiness |
-| Rollout bị stalled | Pod mới không Ready, image pull fail hoặc thiếu resource | Xem Deployment conditions, events, probes và capacity |
-| Catalog entity count giảm | Processing error, migration mapping sai hoặc filter thay đổi | So sánh baseline, logs và dữ liệu nguồn |
-| Search trả kết quả cũ | Index chưa rebuild hoặc indexing lag | Theo dõi indexing task và rebuild theo runbook |
-| Scaffolder task bị lặp | Hai scheduler/worker cùng xử lý hoặc retry không idempotent | Kiểm tra lock, task state và deduplication |
-| Rollback app vẫn lỗi | Schema đã contract hoặc dữ liệu đã đổi format | Đánh giá forward-fix/restore, không lặp rollback mù |
-| Database quá tải khi rollout | Surge replica làm tăng connection và query load | Giảm surge, điều chỉnh pool và rollout theo đợt |
-| Smoke test pass nhưng user vẫn lỗi | Test không bao phủ auth, cache, plugin hoặc nhóm quyền | Mở rộng test theo persona và plugin quan trọng |
+| New Pod Ready but APIs return data errors | Readiness checks only backend; migration/backfill incomplete | Run data integrity checks and check migration state |
+| Old Pod errors after migration | Migration dropped/renamed old structures too early | Keep schema backward-compatible or forward-fix |
+| Rolling update spawns multiple Pods running migrations | Migrations run at startup and `maxSurge` permits overlap | Use a dedicated migration job or compatible update strategy |
+| New Pod in `CrashLoopBackOff` | Missing config key, DB connection error, or failed migration | Check startup logs, config, and DB |
+| Readiness fails while liveness passes | Backend not ready or mandatory dependency unavailable | Inspect readiness details and dependencies |
+| Liveness restarts repeatedly during DB outage | Liveness depends on database/external API | Decouple process health from dependency readiness |
+| Rollout stalled | New Pod not Ready, image pull failure, or resource shortage | Check Deployment conditions, events, probes, and capacity |
+| Catalog entity count drops | Processing errors, bad migration mapping, or filter change | Compare baseline, logs, and source data |
+| Search returns stale results | Index not rebuilt or indexing lag | Watch indexing task and rebuild per runbook |
+| Duplicate Scaffolder tasks | Two schedulers/workers processing or non-idempotent retry | Check locks, task state, and deduplication |
+| App rollback still fails | Schema already contracted or data format changed | Evaluate forward-fix/restore instead of blind repeated rollbacks |
+| Database overloaded during rollout | Surge replicas raise connections and query load | Reduce surge, tune pools, and roll out in batches |
+| Smoke tests pass yet users hit errors | Tests miss auth, caching, plugins, or permission groups | Expand tests across key personas and plugins |
 
-### Quy trình chẩn đoán
+### Diagnostic workflow
 
-1. Ghi nhận release ID, image digest, Git SHA và schema version.
-2. Xác định Pod nào đang chạy version cũ/mới và Pod nào nhận traffic.
-3. Kiểm tra Deployment conditions, readiness, liveness và events.
-4. Đọc log backend theo plugin và correlation ID.
-5. Đối chiếu migration history với schema thực tế.
-6. Kiểm tra null/mapping/constraint và dữ liệu mới ghi.
-7. Xác định rollback app có tương thích với schema hiện tại không.
-8. Chọn rollback, forward-fix hoặc restore theo runbook.
-9. Chạy lại smoke tests và integrity checks trước khi mở traffic toàn bộ.
+1. Record release ID, image digest, Git SHA, and schema version.
+2. Identify which Pods run old/new versions and which receive traffic.
+3. Check Deployment conditions, readiness, liveness, and events.
+4. Read backend logs by plugin and correlation ID.
+5. Compare migration history against actual schema.
+6. Check nullability/mapping/constraints and newly written data.
+7. Determine whether an app rollback is compatible with the current schema.
+8. Choose rollback, forward-fix, or restore per the runbook.
+9. Re-run smoke tests and integrity checks before opening full traffic.
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercise
 
-**Tình huống:** DEVOPS_BACKSTAGE chạy ba Backstage backend replicas sau Kubernetes Service và dùng PostgreSQL bên ngoài. Release v1 lưu môi trường release trong cột `environment_name`. Release v2 thêm cột `environment`, thay đổi một plugin Catalog và cập nhật cấu hình SCM. Hiện tại deployment dùng RollingUpdate mặc định.
+**Scenario:** DEVOPS_BACKSTAGE runs three Backstage backend replicas behind a Kubernetes Service using external PostgreSQL. Release v1 stores release environments in column `environment_name`. Release v2 adds column `environment`, modifies a Catalog plugin, and updates SCM configuration. Currently the deployment uses default `RollingUpdate`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập release contract gồm image digest, source revision, app version, schema version, config revision và backup ID.
-2. Xác định app v1 có thể chạy trên schema sau migration v2 hay không.
-3. Thiết kế expand migration thêm cột `environment` nullable.
-4. Cập nhật app v2 đọc fallback và dual-write theo quy tắc nhất quán.
-5. Chạy migration bằng một job riêng và xác minh migration history.
-6. Backfill dữ liệu cũ theo batch; so sánh giá trị hai cột.
-7. Chọn RollingUpdate với readiness/startup/liveness probes phù hợp.
-8. Kiểm tra health endpoints của đúng phiên bản Backstage đang chạy.
-9. Rollout một canary hoặc một nhóm Pod và theo dõi error rate, latency, DB load.
-10. Chạy smoke test Catalog, TechDocs, Scaffolder, SCM integration và authentication.
-11. Đối chiếu entity count, task state và dữ liệu release trước/sau.
-12. Thử rollback app v2 về v1 trong khi schema S2 vẫn giữ cột cũ.
-13. Chỉ thiết kế contract migration sau khi không còn v1 và rollback window kết thúc.
-14. Viết runbook xử lý migration fail, readiness fail, stalled rollout và data mismatch.
+1. Write a release contract containing image digest, source revision, app version, schema version, config revision, and backup ID.
+2. Determine whether app v1 can run against the schema after v2's migration.
+3. Design an expand migration adding a nullable `environment` column.
+4. Update app v2 to read with fallback and dual-write consistently.
+5. Execute the migration via a dedicated job and verify migration history.
+6. Backfill old rows in batches; compare values between the two columns.
+7. Configure `RollingUpdate` with appropriate readiness/startup/liveness probes.
+8. Verify health endpoints for the exact Backstage version in use.
+9. Roll out a canary or subset of Pods and monitor error rates, latency, and DB load.
+10. Run smoke tests for Catalog, TechDocs, Scaffolder, SCM integration, and authentication.
+11. Reconcile entity counts, task states, and release records before/after.
+12. Test rolling back app v2 to v1 while schema S2 still retains the old column.
+13. Design the contract migration only after zero v1 instances remain and the rollback window ends.
+14. Write runbooks for failed migrations, readiness failures, stalled rollouts, and data mismatches.
 
-**Tiêu chí hoàn thành:** Không có thời điểm app v1 truy cập schema đã xóa cột cũ; migration chỉ chạy theo quy trình có kiểm soát; Pod mới chỉ nhận traffic khi Ready; dữ liệu được đối chiếu sau rollout; rollback app không đòi hỏi rollback schema trong giai đoạn expand.
+**Completion criteria:** at no point does app v1 hit a schema missing the old column; migrations run strictly under controlled processes; new Pods accept traffic only when Ready; data is reconciled post-rollout; app rollback does not require schema rollback during the expand phase.
 
-## 15. Checklist trước và sau deployment
+## 15. Pre- and post-deployment checklist
 
-### Trước deployment
+### Before deployment
 
-- [ ] Release contract có image digest và source revision.
-- [ ] Application version và required schema version được ghi riêng.
-- [ ] Đã kiểm tra backward/forward compatibility giữa app versions.
-- [ ] Migration và backfill có thứ tự thực hiện rõ ràng.
-- [ ] Backup/snapshot đã được xác nhận và có restore procedure.
-- [ ] Config schema, environment và secret references hợp lệ.
-- [ ] SCM, auth, Kubernetes và cloud integrations đã được kiểm tra.
-- [ ] Chọn rollout strategy phù hợp với migration lifecycle.
-- [ ] Nếu migration chạy startup, đã kiểm soát số Pod khởi chạy.
-- [ ] Startup/readiness/liveness probes trỏ tới endpoint tồn tại.
-- [ ] Resource/connection capacity đủ cho surge replicas.
-- [ ] Có rollback target và điều kiện schema compatibility.
+- [ ] Release contract includes image digest and source revision.
+- [ ] Application version and required schema version are recorded separately.
+- [ ] Backward/forward compatibility verified between app versions.
+- [ ] Migrations and backfills have an explicit execution order.
+- [ ] Backups/snapshots confirmed with a tested restore procedure.
+- [ ] Config schemas, environment variables, and secret references validated.
+- [ ] SCM, auth, Kubernetes, and cloud integrations verified.
+- [ ] Rollout strategy matches the migration lifecycle.
+- [ ] If migrations run on startup, concurrent Pod startup is controlled.
+- [ ] Startup/readiness/liveness probes point to existing endpoints.
+- [ ] Resource/connection capacity accommodates surge replicas.
+- [ ] Rollback target and schema compatibility criteria are documented.
 
-### Sau deployment
+### After deployment
 
-- [ ] Rollout status hoàn tất và toàn bộ Pod mong muốn Ready.
-- [ ] Pod imageID khớp digest được phát hành.
-- [ ] Không có migration pending ngoài kế hoạch hoặc lock bất thường.
-- [ ] Row count, nullability, mapping và constraint checks đạt.
-- [ ] Catalog, Search, TechDocs và Scaffolder hoạt động.
-- [ ] Authentication và permission hoạt động theo nhóm user.
-- [ ] SCM/CI/CD/Kubernetes integrations hoạt động.
-- [ ] Background task không bị lặp hoặc mắc kẹt.
-- [ ] HTTP error rate, latency và database load nằm trong ngưỡng.
-- [ ] Không có data mismatch hoặc lỗi processing tăng bất thường.
-- [ ] Release record và deployment record được cập nhật.
-- [ ] Contract migration được trì hoãn tới khi hết thời gian tương thích.
+- [ ] Rollout status completed and all desired Pods are Ready.
+- [ ] Pod `imageID` matches the released digest.
+- [ ] No unexpected pending migrations or abnormal locks exist.
+- [ ] Row count, nullability, mapping, and constraint checks pass.
+- [ ] Catalog, Search, TechDocs, and Scaffolder operate properly.
+- [ ] Authentication and permissions function across user groups.
+- [ ] SCM/CI/CD/Kubernetes integrations operate properly.
+- [ ] Background tasks are neither duplicating nor stalled.
+- [ ] HTTP error rates, latency, and database load remain within thresholds.
+- [ ] No data mismatches or unexpected processing error spikes exist.
+- [ ] Release records and deployment records are updated.
+- [ ] Contract migration is deferred until the compatibility window closes.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-Triển khai cập nhật Backstage là thay đổi đồng thời giữa application, schema, cấu hình và các dependency. Trong rolling update, app cũ và mới có thể cùng truy cập database; do đó schema phải tương thích với cả hai. Hãy chuẩn bị schema theo expand–migrate–contract, chạy migration có kiểm soát, dùng readiness để điều khiển traffic, và xác minh dữ liệu bằng migration state, integrity checks cùng smoke tests của các plugin. Rollback Deployment chỉ đổi image, không tự phục hồi database. Với DEVOPS_BACKSTAGE, release contract, rollout gate, monitoring và runbook giúp mỗi lần nâng cấp giữ được dữ liệu Catalog, TechDocs, Scaffolder và trạng thái tích hợp trong khi portal tiếp tục phục vụ lập trình viên.
+Deploying Backstage updates involves coordinated changes across the application, schema, configuration, and dependencies. During rolling updates, old and new apps can access the database concurrently; therefore, the schema must stay compatible with both. Prepare schemas using expand–migrate–contract, execute migrations controllably, use readiness to gate traffic, and verify data via migration state, integrity checks, and plugin smoke tests. Deployment rollbacks only change images and do not restore databases. In DEVOPS_BACKSTAGE, release contracts, rollout gates, monitoring, and runbooks ensure each upgrade preserves Catalog data, TechDocs, Scaffolder, and integration states while keeping the portal available to developers.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Deploying Backstage to production](https://backstage.io/docs/next/golden-path/deployment/)
 - [Backstage — Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/)

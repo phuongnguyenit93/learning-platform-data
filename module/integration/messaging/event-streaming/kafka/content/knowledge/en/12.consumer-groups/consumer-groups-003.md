@@ -1,20 +1,20 @@
-# Số consumer hữu ích và giới hạn từ số partition
+# Useful Consumer Count and Limits Imposed by Partition Count
 
-Trong một Kafka consumer group, số consumer có thể xử lý dữ liệu song song bị giới hạn bởi số partition được gán cho group. Với một topic có \(P\) partition và một group có \(C\) consumer cùng subscribe topic đó, số consumer được cấp ít nhất một partition tại cùng thời điểm không thể vượt quá:
+In a Kafka consumer group, the number of consumers that can process data in parallel is bounded by the number of partitions assigned to the group. For a topic with \(P\) partitions and a group with \(C\) consumers all subscribed to that topic, the number of consumers granted at least one partition at the same time cannot exceed:
 
 \[
-\text{consumer hoạt động tối đa} = \min(P, C)
+\text{maximum active consumers} = \min(P, C)
 \]
 
-Nếu có ít consumer hơn partition, mỗi consumer thường nhận nhiều partition. Nếu số consumer lớn hơn số partition, phần consumer dư sẽ không được gán partition và không trực tiếp tăng throughput của group.
+If there are fewer consumers than partitions, each consumer typically receives multiple partitions. If the number of consumers exceeds the number of partitions, the excess consumers receive no partitions and do not directly increase group throughput.
 
-Đây là giới hạn quan trọng khi thiết kế Kafka. Tăng số consumer chỉ có ích khi group còn partition chưa được khai thác hoặc consumer hiện tại đang là nút thắt có thể chia nhỏ theo partition. Ngược lại, tạo thêm consumer khi mọi partition đã có người xử lý thường chỉ làm tăng tài nguyên và hoạt động rebalance.
+This is a critical limit when designing Kafka systems. Adding consumers is only beneficial when the group still has underutilized partitions or when existing consumers are a bottleneck that can be split by partition. Conversely, spinning up more consumers once every partition already has a handler usually only increases resource usage and rebalance activity.
 
-## 1. Vì sao partition giới hạn số consumer hữu ích?
+## 1. Why Do Partitions Limit the Useful Consumer Count?
 
-Kafka chia topic thành các partition độc lập. Trong một consumer group, tại một thời điểm, mỗi partition chỉ được gán cho tối đa một consumer member của group. Quy tắc này giúp group quản lý offset và duy trì thứ tự đọc trong từng partition.
+Kafka divides a topic into independent partitions. Within a consumer group, at any given time, each partition is assigned to at most one consumer member of the group. This rule helps the group manage offsets and maintain reading order within each partition.
 
-Ví dụ, topic orders có bốn partition:
+For example, topic orders has four partitions:
 
 ~~~text
 orders
@@ -24,14 +24,14 @@ orders
   partition 3
 ~~~
 
-Nếu group billing có hai consumer, Kafka có thể phân bổ:
+If the billing group has two consumers, Kafka can distribute them as:
 
 ~~~text
 Consumer A: partition 0, partition 1
 Consumer B: partition 2, partition 3
 ~~~
 
-Hai consumer có thể poll và xử lý các partition được giao đồng thời. Nếu group có bốn consumer:
+Both consumers can poll and process their assigned partitions concurrently. If the group has four consumers:
 
 ~~~text
 Consumer A: partition 0
@@ -40,62 +40,62 @@ Consumer C: partition 2
 Consumer D: partition 3
 ~~~
 
-Mỗi consumer có thể tập trung vào một partition. Nếu group có sáu consumer, vẫn chỉ có bốn consumer được gán partition:
+Each consumer can focus on one partition. If the group has six consumers, still only four consumers are assigned partitions:
 
 ~~~text
 Consumer A: partition 0
 Consumer B: partition 1
 Consumer C: partition 2
 Consumer D: partition 3
-Consumer E: không có partition
-Consumer F: không có partition
+Consumer E: no partition
+Consumer F: no partition
 ~~~
 
-Consumer E và F vẫn có thể là thành viên group và duy trì kết nối với Kafka, nhưng không nhận record từ topic orders trong assignment hiện tại. Chúng không làm tăng khả năng xử lý song song của group.
+Consumers E and F can still be group members and maintain connections to Kafka, but they do not receive records from topic orders under the current assignment. They do not increase the group's parallel processing capacity.
 
-## 2. Công thức xác định số consumer hoạt động
+## 2. Formula for Determining Active Consumers
 
-Với một topic mà tất cả consumer trong group đều subscribe:
+For a topic to which all consumers in the group subscribe:
 
-- \(P\): tổng số partition của topic.
-- \(C\): số consumer member trong group.
-- \(A\): số consumer được gán ít nhất một partition.
+- \(P\): total number of partitions in the topic.
+- \(C\): number of consumer members in the group.
+- \(A\): number of consumers assigned at least one partition.
 
-Khi assignment đã ổn định:
+Once assignment has stabilized:
 
 \[
 A \leq \min(P,C)
 \]
 
-Trong trường hợp tất cả consumer cùng subscribe topic và assignor phân phối partition bình thường, số consumer hoạt động thường đạt \(\min(P,C)\). Consumer dư khi \(C>P\) sẽ không có partition.
+When all consumers subscribe to the topic and the assignor distributes partitions normally, the number of active consumers typically reaches \(\min(P,C)\). Excess consumers when \(C>P\) will have no partitions.
 
-Số partition trung bình trên mỗi consumer đang hoạt động khi \(C \leq P\) là:
+The average number of partitions per active consumer when \(C \leq P\) is:
 
 \[
-\text{partition trung bình/consumer} \approx \frac{P}{C}
+\text{average partitions/consumer} \approx \frac{P}{C}
 \]
 
-Phân bổ thực tế là số nguyên và có thể không đều tuyệt đối. Với một topic có 10 partition và 3 consumer, một cách phân bổ cân bằng có thể là 4, 3 và 3 partition.
+Actual allocations are integers and may not be strictly equal. With a topic of 10 partitions and 3 consumers, a balanced allocation can be 4, 3, and 3 partitions.
 
-### Ví dụ theo các tỷ lệ khác nhau
+### Examples Across Different Ratios
 
-| Partition \(P\) | Consumer \(C\) | Consumer hoạt động tối đa | Consumer không có partition | Ý nghĩa |
+| Partitions \(P\) | Consumers \(C\) | Max active consumers | Consumers without partitions | Meaning |
 |---:|---:|---:|---:|---|
-| 4 | 1 | 1 | 0 | Một consumer xử lý cả bốn partition |
-| 4 | 2 | 2 | 0 | Mỗi consumer thường nhận hai partition |
-| 4 | 4 | 4 | 0 | Mỗi consumer có thể nhận một partition |
-| 4 | 6 | 4 | 2 | Hai consumer dư không tăng throughput |
-| 8 | 4 | 4 | 0 | Mỗi consumer trung bình nhận hai partition |
-| 8 | 8 | 8 | 0 | Có thể xử lý song song trên cả tám partition |
-| 8 | 12 | 8 | 4 | Bốn consumer dư không được gán partition |
+| 4 | 1 | 1 | 0 | One consumer handles all four partitions |
+| 4 | 2 | 2 | 0 | Each consumer typically receives two partitions |
+| 4 | 4 | 4 | 0 | Each consumer can receive one partition |
+| 4 | 6 | 4 | 2 | Two excess consumers do not increase throughput |
+| 8 | 4 | 4 | 0 | Each consumer receives an average of two partitions |
+| 8 | 8 | 8 | 0 | Parallel processing is possible across all eight partitions |
+| 8 | 12 | 8 | 4 | Four excess consumers are not assigned partitions |
 
-Bảng giả định các consumer cùng subscribe một topic và group đã hoàn tất assignment. Nếu consumer subscribe các tập topic khác nhau, số consumer hữu ích còn phụ thuộc tập partition mà từng member có thể nhận.
+This table assumes all consumers subscribe to the same topic and the group has completed assignment. If consumers subscribe to different sets of topics, the useful consumer count also depends on the set of partitions each member is eligible to receive.
 
-## 3. Consumer nhận nhiều partition khác gì một consumer nhận một partition?
+## 3. How Does a Consumer Receiving Multiple Partitions Differ from One Receiving a Single Partition?
 
-Khi một consumer được gán nhiều partition, một vòng poll() có thể trả về record từ nhiều partition. Consumer duy trì tiến độ riêng cho từng partition và xử lý chúng trong cùng poll loop.
+When a consumer is assigned multiple partitions, a single poll() cycle can return records from multiple partitions. The consumer maintains separate progress per partition and processes them within the same poll loop.
 
-Ví dụ một consumer nhận partition 0, 1 và 2:
+For example, a consumer assigned partitions 0, 1, and 2:
 
 ~~~text
 Consumer A
@@ -105,23 +105,23 @@ Consumer A
     └── partition 2: offset 80, 81, 82
 ~~~
 
-Consumer có thể lần lượt xử lý các record này. Kafka giữ thứ tự offset trong từng partition, nhưng không tạo thứ tự tổng thể giữa partition 0, 1 và 2.
+The consumer can process these records sequentially. Kafka preserves offset order within each partition, but does not establish a global order across partitions 0, 1, and 2.
 
-Nếu một consumer xử lý chậm một record của partition 0, các partition khác vẫn có thể có record trong cùng batch. Tuy nhiên, nếu ứng dụng xử lý tuần tự trong một thread, thời gian xử lý lâu có thể làm chậm việc xử lý toàn bộ poll loop.
+If a consumer processes a record from partition 0 slowly, other partitions may still have records in the same batch. However, if the application processes sequentially in a single thread, long processing times can slow down the entire poll loop.
 
-Một consumer nhận một partition có thể dễ dự đoán tải và thứ tự hơn, nhưng không phải lúc nào cũng cần cấu hình đúng một partition cho mỗi consumer. Nhiều consumer có thể cùng xử lý nhiều partition tùy số lượng partition, chi phí tài nguyên và throughput thực tế.
+One consumer per partition can make load and ordering easier to predict, yet it is not always necessary to configure exactly one partition per consumer. Multiple consumers can handle multiple partitions depending on partition count, resource overhead, and actual throughput.
 
-### Một partition không đồng nghĩa chỉ có một record mỗi lần poll
+### One Partition Does Not Mean Only One Record per Poll
 
-Consumer có thể nhận nhiều record từ một partition trong một poll, tùy lượng dữ liệu sẵn có và các giới hạn như max.poll.records, fetch.max.bytes và max.partition.fetch.bytes. Giới hạn số consumer không phải giới hạn số record được đọc trong một lần poll.
+A consumer can receive multiple records from a partition in a single poll, depending on available data and limits such as max.poll.records, fetch.max.bytes, and max.partition.fetch.bytes. The limit on consumer count is not a limit on the number of records read in a single poll.
 
-## 4. Consumer group là phạm vi chia sẻ partition
+## 4. Consumer Group Is the Scope of Partition Sharing
 
-Cần phân biệt consumer trong cùng group và consumer thuộc các group khác nhau.
+It is important to distinguish consumers in the same group from consumers in different groups.
 
-### 4.1. Cùng group: chia nhau partition
+### 4.1. Same Group: Sharing Partitions
 
-Hai consumer có cùng group.id tham gia cùng một consumer group. Các partition được phân phối giữa các member; một partition không đồng thời được gán cho hai member trong cùng group.
+Two consumers with the same group.id join the same consumer group. Partitions are distributed among members; a single partition is not simultaneously assigned to two members in the same group.
 
 ~~~text
 Topic orders: P0, P1, P2, P3
@@ -131,11 +131,11 @@ Group billing:
   Consumer B2 -> P2, P3
 ~~~
 
-Mục tiêu là chia tải xử lý một luồng dữ liệu giữa các consumer trong cùng ứng dụng logic.
+The goal is to share the processing load of a data stream across consumers within the same logical application.
 
-### 4.2. Khác group: mỗi group đọc độc lập
+### 4.2. Different Groups: Each Group Reads Independently
 
-Nếu một group khác cũng subscribe topic orders, group đó có assignment riêng:
+If another group also subscribes to topic orders, that group gets its own assignment:
 
 ~~~text
 Topic orders: P0, P1, P2, P3
@@ -149,154 +149,154 @@ Group analytics:
   Consumer A2 -> P2, P3
 ~~~
 
-Cả billing và analytics đều có thể đọc toàn bộ dữ liệu của topic theo tiến độ riêng. Consumer group khác không làm giảm số partition có thể cấp cho group billing.
+Both billing and analytics can read all data from the topic at their own pace. Another consumer group does not reduce the number of partitions available to the billing group.
 
-Vì vậy, không cộng số consumer của các group khác nhau để tính giới hạn song song của một group. Công thức \(\min(P,C)\) được tính riêng cho từng group.
+Therefore, do not sum consumers across different groups when calculating the parallelism limit for one group. The \(\min(P,C)\) formula is evaluated separately for each group.
 
-## 5. Nếu consumer subscribe nhiều topic thì tính thế nào?
+## 5. How Is It Calculated If Consumers Subscribe to Multiple Topics?
 
-Một consumer group có thể subscribe nhiều topic. Khi tất cả member subscribe cùng tập topic, tổng số partition có thể được phân phối là tổng partition của các topic đó.
+A consumer group can subscribe to multiple topics. When all members subscribe to the same set of topics, the total distributable partitions equal the sum of partitions across those topics.
 
-Giả sử:
+Suppose:
 
-- orders có 6 partition.
-- payments có 4 partition.
-- Group billing subscribe cả hai topic.
-- Group có 5 consumer.
+- orders has 6 partitions.
+- payments has 4 partitions.
+- Group billing subscribes to both topics.
+- The group has 5 consumers.
 
-Tổng cộng có 10 partition. Về giới hạn số member nhận ít nhất một partition:
+There are 10 partitions in total. For the upper bound on members receiving at least one partition:
 
 \[
 A \leq \min(5, 6+4) = 5
 \]
 
-Cả năm consumer đều có thể nhận partition. Mỗi consumer có thể nhận partition từ một hoặc cả hai topic, tùy assignor.
+All five consumers can receive partitions. Each consumer can receive partitions from one or both topics, depending on the assignor.
 
-Tuy nhiên, nếu consumer subscribe bằng pattern hoặc mỗi member có subscription khác nhau, không thể chỉ lấy tổng partition rồi mặc định mọi consumer đều nhận được partition. Assignment còn bị giới hạn bởi subscription và chiến lược phân bổ.
+However, if consumers subscribe by pattern or each member has different subscriptions, you cannot simply take the total partition count and assume every consumer will receive partitions. Assignment is also constrained by subscriptions and the allocation strategy.
 
-Một điểm nữa: khi một consumer group subscribe nhiều topic, số partition lớn ở một topic không nhất thiết bù được partition không tương thích subscription của topic khác. Cần kiểm tra assignment thực tế theo từng member.
+Furthermore, when a consumer group subscribes to multiple topics, a large number of partitions in one topic does not necessarily compensate for subscription-incompatible partitions in another topic. Always verify the actual assignment per member.
 
-## 6. Tăng consumer có luôn làm throughput tăng không?
+## 6. Does Adding Consumers Always Increase Throughput?
 
-Không. Tăng consumer chỉ có thể tăng throughput khi:
+No. Adding consumers can only increase throughput when:
 
-- Group có partition chưa được khai thác.
-- Các consumer hiện tại đang có đủ CPU, network hoặc khả năng xử lý để chia tải.
-- Downstream như database hoặc HTTP service có thể chịu thêm request đồng thời.
-- Partition có lưu lượng đủ để việc phân chia tạo ra lợi ích.
-- Assignment phân bổ tải tương đối hợp lý.
+- The group has underutilized partitions.
+- Existing consumers have enough CPU, network, or processing capacity to share the load.
+- Downstream systems such as databases or HTTP services can handle additional concurrent requests.
+- Partitions carry enough traffic that splitting them provides a benefit.
+- The assignment distributes load reasonably evenly.
 
-Ví dụ, topic có 12 partition và group có 3 consumer. Mỗi consumer nhận trung bình bốn partition. Nếu CPU của consumer gần chạm giới hạn, tăng group lên sáu consumer có thể giảm số partition mỗi member xuống khoảng hai và tăng khả năng xử lý song song.
+For example, a topic has 12 partitions and a group has 3 consumers. Each consumer receives an average of four partitions. If consumer CPU is near its limit, scaling the group to six consumers reduces partitions per member to about two and can increase parallel processing capacity.
 
-Nhưng nếu topic chỉ có ba partition và group đã có ba consumer, tăng lên sáu consumer không tăng số partition được xử lý. Ba member mới không nhận partition.
+But if a topic only has three partitions and the group already has three consumers, scaling to six consumers does not increase the number of partitions being processed. The three new members receive no partitions.
 
-Ngay cả khi \(C<P\), tăng consumer cũng chưa chắc tăng throughput nếu bottleneck nằm ở database, API downstream, lock trong ứng dụng hoặc một partition nóng.
+Even when \(C<P\), adding consumers is not guaranteed to increase throughput if the bottleneck is a database, downstream API, application lock, or a hot partition.
 
-## 7. Giới hạn theo partition và vấn đề hot partition
+## 7. Partition Limits and the Hot Partition Problem
 
-Công thức \(\min(P,C)\) chỉ cho biết số consumer có thể được gán partition. Nó không bảo đảm tải được chia đều.
+The \(\min(P,C)\) formula only tells you how many consumers can be assigned partitions. It does not guarantee balanced load.
 
-Kafka thường chọn partition dựa trên key. Các record có cùng key thường đi về cùng partition để giữ thứ tự theo key. Nếu một key tạo ra phần lớn lưu lượng, partition chứa key đó có thể nóng hơn các partition còn lại.
+Kafka typically selects partitions based on keys. Records with the same key usually go to the same partition to preserve per-key ordering. If a single key generates most of the traffic, the partition holding that key can become much hotter than the rest.
 
-Ví dụ:
+Example:
 
 ~~~text
 Topic orders: 4 partitions
 
-partition 0: 10% lưu lượng
-partition 1: 15% lưu lượng
-partition 2: 70% lưu lượng  <- hot partition
-partition 3:  5% lưu lượng
+partition 0: 10% traffic
+partition 1: 15% traffic
+partition 2: 70% traffic  <- hot partition
+partition 3:  5% traffic
 ~~~
 
-Dù có bốn consumer và mỗi consumer nhận một partition, consumer nhận partition 2 vẫn có thể quá tải. Ba consumer còn lại có thể nhàn rỗi.
+Even with four consumers and one partition per consumer, the consumer assigned partition 2 can still be overloaded. The other three consumers may remain underutilized.
 
-Thêm consumer không chia nhỏ một partition thành nhiều assignment trong cùng group. Để giải quyết hot partition, cần xem xét:
+Adding consumers does not split a single partition across multiple assignments in the same group. To address a hot partition, examine:
 
-- Key có phân bố đều không?
-- Một khách hàng hoặc tài khoản có tạo ra lượng sự kiện quá lớn không?
-- Có thể chia nhỏ logical key hoặc dùng nhiều shard không?
-- Có yêu cầu giữ thứ tự tuyệt đối theo key không?
-- Consumer có thể tối ưu xử lý theo batch hoặc giảm chi phí I/O không?
+- Are keys distributed evenly?
+- Is one customer or account generating an outsized volume of events?
+- Can the logical key be split or sharded across multiple partitions?
+- Is strict per-key ordering required?
+- Can the consumer optimize batch processing or reduce I/O costs?
 
-Nếu chia một key thành nhiều shard, cần cân nhắc vì các sự kiện của cùng thực thể có thể không còn nằm trong một partition và thứ tự theo thực thể sẽ cần cơ chế bổ sung.
+If you shard a key across multiple partitions, be careful because events for the same entity will no longer reside in a single partition and per-entity ordering will require additional mechanisms.
 
-## 8. Partition count là giới hạn song song, nhưng không phải mục tiêu càng lớn càng tốt
+## 8. Partition Count Is a Parallelism Limit, Not "Bigger Is Always Better"
 
-Tăng số partition có thể tạo thêm cơ hội cho consumer group mở rộng. Tuy nhiên, mỗi partition làm tăng chi phí quản lý trên broker và client:
+Increasing the partition count can create more room for a consumer group to scale out. However, each partition adds management overhead on brokers and clients:
 
-- File log segment, index và metadata.
-- Replica cần lưu trữ và đồng bộ.
-- Partition assignment và rebalance.
-- File descriptor, memory và cache.
-- Công việc phục hồi sau broker restart hoặc failure.
-- Chi phí quản lý offset và metrics.
+- Log segment files, indexes, and metadata.
+- Replicas that must be stored and synchronized.
+- Partition assignments and rebalances.
+- File descriptors, memory, and caches.
+- Recovery work after broker restarts or failures.
+- Offset management and metrics overhead.
 
-Số partition nên được chọn theo throughput mục tiêu, số consumer dự kiến, dung lượng broker, replication factor, kích thước record và yêu cầu ordering.
+The partition count should be chosen based on target throughput, expected consumer count, broker capacity, replication factor, record size, and ordering requirements.
 
-Nếu cần tăng số consumer nhưng topic đã có đủ partition, cần đánh giá việc tăng partition trước. Thay đổi partition count có thể ảnh hưởng key-to-partition mapping, thứ tự theo key và compacted topic. Các record cũ không tự di chuyển sang partition mới. Không nên tăng partition chỉ để làm cho số consumer bằng số partition mà chưa kiểm tra các ràng buộc dữ liệu.
+If you need more consumers but the topic already has enough partitions, evaluate partition expansion carefully first. Changing the partition count can affect key-to-partition mapping, per-key ordering, and compacted topics. Existing records do not automatically move to new partitions. Do not increase partitions solely to match consumer count without checking data constraints.
 
-### Tăng partition không tự tăng số consumer
+### Increasing Partitions Does Not Automatically Increase Consumers
 
-Nếu topic có bốn partition và group có hai consumer, tăng topic lên tám partition sẽ tạo thêm partition cho group phân phối. Nhưng nếu vẫn chỉ có hai consumer, tối đa vẫn có hai member hoạt động. Mỗi consumer sẽ có thể nhận thêm partition.
+If a topic has four partitions and a group has two consumers, increasing the topic to eight partitions creates more partitions for the group to distribute. But if there are still only two consumers, at most two members remain active. Each consumer will simply receive more partitions.
 
-Muốn khai thác mức song song mới, ứng dụng cần tăng số consumer member phù hợp, đồng thời bảo đảm tài nguyên downstream đáp ứng được tải.
+To take advantage of the new parallelism, the application must also scale consumer members appropriately while ensuring downstream resources can absorb the load.
 
-## 9. Rebalance khi thêm hoặc bớt consumer
+## 9. Rebalancing When Adding or Removing Consumers
 
-Khi một consumer tham gia hoặc rời group, group có thể cần phân phối lại partition. Quá trình này gọi là rebalance.
+When a consumer joins or leaves a group, the group may need to redistribute partitions. This process is called a rebalance.
 
-Ví dụ group đang có hai consumer trên topic bốn partition:
+For example, a group has two consumers on a four-partition topic:
 
 ~~~text
-Trước khi scale:
+Before scaling:
   Consumer A -> P0, P1
   Consumer B -> P2, P3
 
-Thêm Consumer C:
-  Sau rebalance:
+Adding Consumer C:
+  After rebalance:
   Consumer A -> P0, P1
   Consumer B -> P2
   Consumer C -> P3
 ~~~
 
-Assignment cụ thể phụ thuộc partition assignor và trạng thái group. Trong thời gian rebalance, việc xử lý có thể bị tạm dừng hoặc thay đổi tùy giao thức và assignor. Với cooperative assignor, partition có thể được thu hồi và chuyển giao theo từng phần thay vì thu hồi toàn bộ trong một lần.
+The exact assignment depends on the partition assignor and group state. During a rebalance, processing may pause or shift depending on the protocol and assignor. With a cooperative assignor, partitions can be revoked and transferred incrementally instead of revoking everything at once.
 
-Nếu liên tục thêm/bớt instance, group có thể rebalance nhiều lần, gây ảnh hưởng đến throughput và latency. Vì vậy, cần tránh autoscaling dao động quá nhanh quanh một ngưỡng.
+If instances are added and removed continuously, the group can rebalance repeatedly, hurting throughput and latency. Therefore, avoid autoscaling that oscillates rapidly around a threshold.
 
-### 9.1. Consumer chết và failover
+### 9.1. Consumer Failure and Failover
 
-Giả sử group có bốn partition và bốn consumer, mỗi consumer nhận một partition. Nếu một consumer chết, sau khi group phát hiện member mất và rebalance, partition của member đó có thể được gán cho consumer còn lại.
+Suppose a group has four partitions and four consumers, each assigned one partition. If one consumer dies, once the group detects the lost member and rebalances, that member's partition can be assigned to a remaining consumer.
 
 ~~~text
-Trước sự cố:
+Before failure:
   C1 -> P0
   C2 -> P1
   C3 -> P2
   C4 -> P3
 
-C4 dừng:
-  Sau rebalance:
+C4 stops:
+  After rebalance:
   C1 -> P0, P3
   C2 -> P1
   C3 -> P2
 ~~~
 
-Ba consumer còn lại tiếp tục xử lý cả bốn partition. Mỗi consumer có thể nhận nhiều partition cho đến khi member mới gia nhập.
+The three remaining consumers continue processing all four partitions. A consumer can handle multiple partitions until a new member joins.
 
-Thời gian phát hiện member chết phụ thuộc heartbeat, session timeout, poll behavior và group protocol. Không nên giả định partition được chuyển ngay tức thì khi process vừa dừng.
+The time to detect a dead member depends on heartbeats, session timeout, poll behavior, and the group protocol. Do not assume partitions transfer instantaneously the moment a process stops.
 
-### 9.2. Static membership
+### 9.2. Static Membership
 
-Kafka hỗ trợ static membership qua group.instance.id. Static membership giúp giảm một số rebalance không cần thiết khi instance tạm thời khởi động lại với cùng định danh trong giới hạn timeout. Mỗi member đồng thời trong group phải có group.instance.id duy nhất.
+Kafka supports static membership via group.instance.id. Static membership helps reduce unnecessary rebalances when an instance restarts briefly with the same identifier within the timeout window. Each concurrent member in a group must have a unique group.instance.id.
 
-Static membership không tạo thêm partition và không làm tăng giới hạn song song. Nó chỉ ảnh hưởng cách group nhận diện member và xử lý việc member rời/vào.
+Static membership does not create additional partitions and does not raise the parallelism limit. It only affects how the group identifies members and handles leaves/joins.
 
-## 10. Cấu hình và quan sát số consumer trong Java
+## 10. Configuring and Observing Consumer Count in Java
 
-Một KafkaConsumer là một đối tượng không thread-safe. Thông thường, mỗi consumer instance có một poll loop riêng và được quản lý bởi một thread. Không nên dùng một KafkaConsumer để nhiều thread cùng gọi poll, commit hoặc thay đổi assignment.
+A KafkaConsumer is not thread-safe. Typically, each consumer instance has its own poll loop managed by a dedicated thread. Do not share a single KafkaConsumer across multiple threads calling poll, commit, or modifying assignments.
 
-Ví dụ cấu hình consumer:
+Consumer configuration example:
 
 ~~~java
 Properties properties = new Properties();
@@ -319,9 +319,9 @@ KafkaConsumer<String, String> consumer =
 consumer.subscribe(List.of("orders"));
 ~~~
 
-Nếu cần nhiều consumer song song trong cùng group, tạo nhiều KafkaConsumer instance với cùng group.id, mỗi instance có poll loop và lifecycle riêng. Không chia sẻ một KafkaConsumer giữa nhiều thread.
+If you need multiple parallel consumers in the same group, create multiple KafkaConsumer instances with the same group.id, each with its own poll loop and lifecycle. Do not share one KafkaConsumer across threads.
 
-Ví dụ đơn giản về số member:
+Simple example calculating member bounds:
 
 ~~~java
 int partitionCount = 12;
@@ -337,11 +337,11 @@ System.out.println("Active upper bound: " + maxActiveConsumers);
 System.out.println("Consumers without partition: " + idleConsumers);
 ~~~
 
-Đây là phép tính giới hạn cho một topic và một tập consumer cùng subscribe topic đó; nó không thay thế việc kiểm tra assignment thật từ group coordinator.
+This is a bound calculation for a single topic and a set of consumers all subscribed to that topic; it does not replace checking actual assignments from the group coordinator.
 
-## 11. Cấu hình concurrency trong Spring Kafka
+## 11. Configuring Concurrency in Spring Kafka
 
-Spring Kafka cho phép tăng số consumer thread của listener container bằng concurrency.
+Spring Kafka allows increasing the number of consumer threads in a listener container via concurrency.
 
 ~~~java
 @Bean
@@ -359,11 +359,11 @@ public ConcurrentKafkaListenerContainerFactory<String, String>
 }
 ~~~
 
-Với listener container concurrency bằng 4, Spring Kafka tạo các consumer instance riêng để tham gia group. Nếu topic chỉ có hai partition, tối đa hai consumer trong số đó có thể nhận partition; các consumer còn lại không có assignment cho topic đó.
+With listener container concurrency set to 4, Spring Kafka creates separate consumer instances to join the group. If the topic only has two partitions, at most two of those consumers can receive partitions; the remaining consumers have no assignment for that topic.
 
-Concurrency nên được cấu hình dựa trên số partition và năng lực xử lý. Đặt concurrency cao hơn partition count không làm listener xử lý song song hơn trên topic đó.
+Concurrency should be configured based on the partition count and processing capacity. Setting concurrency higher than the partition count does not make the listener process that topic with higher parallelism.
 
-Có thể cấu hình riêng theo listener bằng thuộc tính concurrency của @KafkaListener trong các phiên bản Spring Kafka hỗ trợ:
+You can configure concurrency per listener using the concurrency attribute on @KafkaListener in supported Spring Kafka versions:
 
 ~~~java
 @KafkaListener(
@@ -376,83 +376,83 @@ public void consume(String event) {
 }
 ~~~
 
-Cần kiểm tra phiên bản Spring Kafka và cấu hình container factory đang dùng. Nếu listener subscribe nhiều topic, số partition có thể nhận được khác với trường hợp chỉ một topic.
+Check the Spring Kafka version and container factory configuration in use. If the listener subscribes to multiple topics, the number of assignable partitions may differ from the single-topic case.
 
-## 12. Phân biệt consumer concurrency với xử lý song song bên trong ứng dụng
+## 12. Distinguishing Consumer Concurrency from In-Application Parallel Processing
 
-Có hai cách mở rộng thường bị nhầm:
+Two scaling approaches are frequently confused:
 
-1. Tăng số KafkaConsumer instance trong cùng group để nhận thêm partition.
-2. Một consumer nhận nhiều partition rồi chuyển record sang worker pool xử lý song song.
+1. Increasing the number of KafkaConsumer instances in the same group to receive more partitions.
+2. Having one consumer receive multiple partitions and offload records to a worker pool for parallel processing.
 
-Cách thứ nhất chịu giới hạn trực tiếp bởi số partition được gán. Cách thứ hai có thể tạo nhiều tác vụ xử lý đồng thời bên trong ứng dụng, nhưng consumer vẫn chỉ có một poll loop và phải quản lý offset cẩn thận.
+The first approach is directly bounded by the assigned partition count. The second approach can create multiple concurrent processing tasks inside the application, yet the consumer still has a single poll loop and must manage offsets carefully.
 
-Nếu đưa record sang worker pool:
+If offloading records to a worker pool:
 
-- Không commit offset của partition vượt qua record chưa xử lý xong.
-- Theo dõi thứ tự hoàn thành theo từng partition.
-- Bảo đảm xử lý idempotent vì record có thể được giao lại.
-- Giữ poll loop hoạt động để tránh vượt max.poll.interval.ms.
-- Dùng pause/resume hoặc giới hạn hàng đợi để tạo backpressure khi worker pool đầy.
+- Do not commit a partition's offset past records that have not finished processing.
+- Track completion order per partition.
+- Ensure processing is idempotent because records may be redelivered.
+- Keep the poll loop active to avoid exceeding max.poll.interval.ms.
+- Use pause/resume or bounded queues to apply backpressure when the worker pool is full.
 
-Việc xử lý song song trong một partition có thể làm mất thứ tự hoàn thành nghiệp vụ dù Kafka vẫn trả record theo thứ tự offset. Nếu thứ tự theo key quan trọng, cần tuần tự hóa công việc theo partition hoặc key và chỉ commit khi các record trước đó đã hoàn tất.
+Parallel processing within a partition can break business completion ordering even though Kafka delivers records in offset order. If per-key ordering matters, serialize work by partition or key and only commit once preceding records have completed.
 
-## 13. Chọn số consumer cho một topic
+## 13. Choosing the Consumer Count for a Topic
 
-Không có tỷ lệ consumer/partition duy nhất phù hợp mọi tải. Có thể bắt đầu bằng các bước:
+There is no single consumer-to-partition ratio that fits every workload. You can start with these steps:
 
-1. Xác định partition count và lưu lượng trung bình/cao điểm của từng partition.
-2. Đo thời gian xử lý một record và tài nguyên tiêu thụ của consumer.
-3. Ước lượng throughput cần thiết cho mỗi consumer.
-4. Bắt đầu với số consumer không vượt số partition đang hoạt động.
-5. Theo dõi consumer lag, processing latency, CPU, memory và downstream latency.
-6. Tăng consumer nếu partition chưa được khai thác và consumer hiện tại thực sự là nút thắt.
-7. Nếu cần thêm mức song song vượt số partition, đánh giá tăng partition và ảnh hưởng đến key mapping, ordering, compaction.
-8. Kiểm tra rebalance và khả năng phục hồi khi một consumer dừng.
+1. Determine the partition count and average/peak traffic per partition.
+2. Measure per-record processing time and consumer resource consumption.
+3. Estimate the required throughput per consumer.
+4. Start with a consumer count that does not exceed the active partition count.
+5. Monitor consumer lag, processing latency, CPU, memory, and downstream latency.
+6. Increase consumers if partitions remain underutilized and existing consumers are genuinely the bottleneck.
+7. If you need parallelism beyond the partition count, evaluate increasing partitions along with its impact on key mapping, ordering, and compaction.
+8. Test rebalances and recovery when a consumer stops.
 
-### Ví dụ sizing
+### Sizing Example
 
-Giả sử topic orders có 12 partition. Benchmark cho thấy một consumer xử lý ổn định khoảng 1.500 record/giây với workload hiện tại. Tổng tải cao điểm là 6.000 record/giây.
+Suppose topic orders has 12 partitions. Benchmarks show one consumer stably processes about 1,500 records/second under the current workload. Total peak load is 6,000 records/second.
 
-Ước lượng sơ bộ:
+Initial estimate:
 
 \[
-C_{\text{cần}} = \left\lceil \frac{6000}{1500} \right\rceil = 4
+C_{\text{needed}} = \left\lceil \frac{6000}{1500} \right\rceil = 4
 \]
 
-Bốn consumer có thể là điểm bắt đầu vì topic có 12 partition và group có thể phân bổ khoảng ba partition cho mỗi consumer. Sau đó cần đo lại lag và latency. Nếu một partition nóng hoặc database downstream chỉ xử lý được 3.000 record/giây, thêm consumer có thể không giải quyết được bottleneck.
+Four consumers is a reasonable starting point because the topic has 12 partitions and the group can allocate roughly three partitions per consumer. Afterward, measure lag and latency again. If one partition is hot or the downstream database only handles 3,000 records/second, adding consumers may not resolve the bottleneck.
 
-Phép tính này chỉ là sizing ban đầu. Throughput mỗi consumer phụ thuộc kích thước record, batch, logic xử lý, network, broker và downstream.
+This calculation is only an initial sizing estimate. Per-consumer throughput depends on record size, batching, business logic, network, brokers, and downstream systems.
 
-## 14. Checklist trước khi tăng consumer
+## 14. Checklist Before Adding Consumers
 
-| Câu hỏi | Cách đánh giá |
+| Question | How to evaluate |
 |---|---|
-| Topic có bao nhiêu partition? | Kiểm tra metadata và partition assignment |
-| Group hiện có bao nhiêu member? | Kiểm tra consumer group state |
-| Có consumer nào không được gán partition? | Xem assignment và member count |
-| Partition có tải đều không? | So sánh lag và throughput theo partition |
-| Consumer hiện tại có phải bottleneck? | Đo CPU, processing latency và downstream |
-| Database/API downstream chịu được concurrency mới không? | Benchmark và theo dõi connection pool, latency |
-| Rebalance có thường xuyên không? | Kiểm tra group logs và rebalance metrics |
-| Có xử lý bất đồng bộ bên trong consumer không? | Kiểm tra thứ tự hoàn thành và offset commit |
-| Có cần tăng partition không? | Đánh giá key mapping, ordering, compaction và broker capacity |
-| Consumer dư có mục đích failover không? | Cân nhắc chi phí tài nguyên và thời gian failover |
+| How many partitions does the topic have? | Check topic metadata and partition assignment |
+| How many members are currently in the group? | Inspect consumer group state |
+| Are any consumers without assigned partitions? | Check assignment and member count |
+| Is load balanced across partitions? | Compare lag and throughput per partition |
+| Are current consumers actually the bottleneck? | Measure CPU, processing latency, and downstream |
+| Can the downstream database/API handle the new concurrency? | Benchmark and monitor connection pools and latency |
+| Are rebalances frequent? | Check group logs and rebalance metrics |
+| Is there asynchronous processing inside the consumer? | Verify completion order and offset commits |
+| Is partition expansion needed? | Evaluate key mapping, ordering, compaction, and broker capacity |
+| Are extra consumers intended for failover? | Weigh resource cost against failover time |
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-- **“Càng nhiều consumer thì throughput càng cao.”** Trong cùng group, số consumer nhận partition bị giới hạn bởi số partition.
-- **“Một consumer chỉ xử lý được một partition.”** Consumer có thể được gán nhiều partition và poll record từ tất cả partition đó.
-- **“Consumer dư sẽ tự chia partition thành nhiều luồng.”** Một partition chỉ được gán cho tối đa một member trong cùng group tại một thời điểm.
-- **“Consumer ở group khác làm giảm partition của group hiện tại.”** Mỗi group có assignment và offset độc lập.
-- **“Bốn partition và bốn consumer luôn chia tải đều.”** Partition có thể có lưu lượng khác nhau; hot partition vẫn là nút thắt.
-- **“Tăng concurrency trong Spring luôn tăng throughput.”** Nếu concurrency vượt partition count, một số consumer không có assignment.
-- **“Một KafkaConsumer có thể được nhiều thread dùng chung.”** KafkaConsumer không thread-safe; mỗi consumer instance cần poll loop được quản lý rõ ràng.
-- **“Tăng partition không có tác động khác.”** Key mapping, ordering, compaction và chi phí broker có thể thay đổi.
-- **“Có nhiều consumer là có nhiều xử lý song song an toàn.”** Worker pool bên trong ứng dụng cần quản lý thứ tự và offset commit riêng.
+- **"More consumers always means higher throughput."** Within the same group, the number of consumers receiving partitions is bounded by the partition count.
+- **"A consumer can only process one partition."** A consumer can be assigned multiple partitions and poll records from all of them.
+- **"Extra consumers will automatically split a partition into multiple streams."** A partition is assigned to at most one member in the same group at a time.
+- **"Consumers in another group reduce partitions available to the current group."** Each group has independent assignments and offsets.
+- **"Four partitions and four consumers always split load evenly."** Partitions can carry different traffic volumes; a hot partition remains a bottleneck.
+- **"Increasing concurrency in Spring always increases throughput."** If concurrency exceeds partition count, some consumers receive no assignment.
+- **"One KafkaConsumer can be shared across multiple threads."** KafkaConsumer is not thread-safe; each consumer instance needs a clearly managed poll loop.
+- **"Increasing partitions has no side effects."** Key mapping, ordering, compaction, and broker overhead can change.
+- **"Having more consumers gives safe parallel processing automatically."** An in-application worker pool must manage ordering and offset commits explicitly.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Số partition đặt giới hạn trên cho số consumer có thể nhận dữ liệu song song trong cùng một consumer group. Với một topic, số consumer hoạt động tối đa không vượt quá \(\min(P,C)\). Khi consumer ít hơn partition, mỗi consumer nhận nhiều partition; khi consumer nhiều hơn partition, phần dư không được gán partition và không trực tiếp tăng throughput.
+Partition count sets an upper bound on how many consumers can receive data in parallel within the same consumer group. For a single topic, the maximum number of active consumers never exceeds \(\min(P,C)\). When there are fewer consumers than partitions, each consumer handles multiple partitions; when there are more consumers than partitions, the excess consumers receive no partitions and do not directly boost throughput.
 
-Chọn số consumer cần dựa trên partition count, lưu lượng từng partition, tốc độ xử lý và năng lực hệ thống downstream. Hãy theo dõi assignment và lag theo từng partition, kiểm tra hot partition và rebalance trước khi tăng concurrency. Nếu cần nhiều mức song song hơn số partition, hãy đánh giá việc mở rộng topic cùng ảnh hưởng đến key mapping, ordering và storage thay vì chỉ tăng số instance consumer.
+Choosing the consumer count must be based on partition count, per-partition traffic, processing speed, and downstream capacity. Monitor assignments and per-partition lag, and check for hot partitions and rebalances before raising concurrency. If you need higher parallelism than the partition count allows, evaluate expanding the topic along with its effects on key mapping, ordering, and storage rather than simply adding consumer instances.

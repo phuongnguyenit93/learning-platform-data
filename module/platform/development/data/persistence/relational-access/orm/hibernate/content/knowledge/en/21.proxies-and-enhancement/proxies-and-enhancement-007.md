@@ -1,8 +1,8 @@
-# Bytecode enhancement cho tải trì hoãn thuộc tính hoặc theo dõi thay đổi trong Hibernate
+# Bytecode Enhancement for Lazy Attribute Loading or Change Tracking in Hibernate
 
-## 1. Khái niệm
+## 1. Concept
 
-Bytecode enhancement là bước biến đổi class entity đã biên dịch để thêm hook phục vụ Hibernate. Nó có thể hỗ trợ lazy basic attribute loading, inline dirty tracking và đồng bộ hai phía của association. Thường cấu hình build-time enhancer chạy sau compile, trước test/package.
+Bytecode enhancement is a step that transforms compiled entity classes to add hooks serving Hibernate. It can support lazy basic attribute loading, inline dirty tracking, and bidirectional association synchronization. Typically, a build-time enhancer is configured to run after compilation and before testing/packaging.
 
 ```java
 @Entity
@@ -19,33 +19,33 @@ public class Document {
 }
 ```
 
-## 2. Lazy basic attributes
+## 2. Lazy Basic Attributes
 
-Proxy thường được dùng cho association to-one và persistent wrapper cho collection. Bytecode enhancement mở rộng khả năng trì hoãn tới field cơ bản như String, byte array hoặc LOB. @Basic(fetch = LAZY) là fetch hint; với Hibernate cần bật lazy initialization enhancement để lazy basic field hoạt động theo mong đợi.
+Proxies are typically used for to-one associations and persistent wrappers for collections. Bytecode enhancement extends deferral capabilities to basic fields such as Strings, byte arrays, or LOBs. `@Basic(fetch = LAZY)` is a fetch hint; in Hibernate, enabling lazy initialization enhancement is required for lazy basic fields to work as expected.
 
-Khi entity được load, Hibernate có thể lấy id/title trước. Lần đầu gọi getBody() trong khi Session còn mở, nó có thể SELECT cột body riêng. Nếu field chưa tải mà Session đã đóng, truy cập vẫn có thể gây LazyInitializationException. Enhancement không vượt qua persistence-context boundary.
+When the entity is loaded, Hibernate can fetch id/title first. The first time `getBody()` is called while the Session is open, it can SELECT the `body` column separately. If the field has not been loaded and the Session has closed, accessing it can still throw `LazyInitializationException`. Enhancement does not cross persistence-context boundaries.
 
-## 3. Lazy groups
+## 3. Lazy Groups
 
-@LazyGroup("body") đặt field vào nhóm tải riêng. Các lazy attribute cùng nhóm có thể được tải cùng nhau khi một thành viên được truy cập. Tách nội dung lớn khỏi metadata nếu use case thường chỉ cần metadata. Lazy group gom field trên một entity; batch fetching gom nhiều owner/entity và là cơ chế khác.
+`@LazyGroup("body")` places a field into a separate fetch group. Lazy attributes in the same group can be loaded together when one member is accessed. Separate large content from metadata if use cases typically only need metadata. Lazy groups bundle fields on a single entity; batch fetching groups multiple owners/entities and is a different mechanism.
 
-## 4. Inline dirty tracking
+## 4. Inline Dirty Tracking
 
-Snapshot-based dirty checking so sánh trạng thái managed entity với snapshot. Khi bật enableDirtyTracking, enhancer instrument field write để ghi nhận thuộc tính nào thay đổi. Điều này có thể giảm công việc so sánh trong workload phù hợp, nhưng không loại bỏ mọi snapshot cho mọi kiểu dữ liệu.
+Snapshot-based dirty checking compares the managed entity's state against a snapshot. When `enableDirtyTracking` is enabled, the enhancer instruments field writes to record which attributes changed. This can reduce comparison work in suitable workloads, though it does not eliminate all snapshots for all data types.
 
-Mutable object có thể bị sửa bên trong mà không gán lại field, ví dụ Date.setTime(). Inline tracker có thể không nhận biết mutation đó qua field write. Ưu tiên value object bất biến như Instant hoặc gán instance mới. Persistent collections có cơ chế theo dõi riêng.
+Mutable objects can be mutated internally without reassigning the field, such as `Date.setTime()`. An inline tracker may fail to detect that mutation via a field write. Prefer immutable value objects like `Instant` or assign a new instance. Persistent collections have their own tracking mechanism.
 
-Dirty tracking không phải optimistic locking. @Version vẫn dùng để phát hiện stale update. @DynamicUpdate lại điều khiển cột trong SQL SET; nó khác với việc nhận diện field dirty.
+Dirty tracking is not optimistic locking. `@Version` is still used to detect stale updates. `@DynamicUpdate` controls columns in the SQL SET clause; it differs from identifying dirty fields.
 
-## 5. Cấu hình và kiểm thử
+## 5. Configuration and Testing
 
-Bật enableLazyInitialization, enableDirtyTracking và khi cần enableAssociationManagement trong enhancer Maven hoặc Gradle. Dùng plugin tương thích với Hibernate runtime. Clean build, xác nhận task chạy trên module chứa entity, và bảo đảm artifact runtime chứa class đã enhanced.
+Enable `enableLazyInitialization`, `enableDirtyTracking`, and when needed `enableAssociationManagement` in the Maven or Gradle enhancer. Use a plugin compatible with the Hibernate runtime. Run a clean build, confirm the task runs on the module containing the entities, and ensure the runtime artifact contains the enhanced classes.
 
-Kiểm tra lazy field bằng Hibernate.isPropertyInitialized(entity, "body") trước và sau getter; đồng thời quan sát SQL. Đo dirty tracking bằng integration test và SQL ở flush. Không dùng debugger, logger hoặc serializer truy cập field trước phép đo.
+Verify lazy fields using `Hibernate.isPropertyInitialized(entity, "body")` before and after the getter, while observing SQL. Verify dirty tracking via integration tests and SQL at flush. Do not let a debugger, logger, or serializer access the field before measurement.
 
-## 6. Giới hạn
+## 6. Limitations
 
-Lazy field có thể tạo N+1 khi đọc trên nhiều entity. Fetch plan có thể yêu cầu field tải sớm. Association management enhancement không thay thế cascade, orphanRemoval, owning-side mapping hoặc database foreign key. Enhancement không thay thế fetch join, EntityGraph, projection, transaction isolation hay @Version.
+Lazy fields can cause N+1 when read across multiple entities. A fetch plan can still require a field to load early. Association management enhancement does not replace cascade, `orphanRemoval`, owning-side mapping, or database foreign keys. Enhancement does not replace fetch join, EntityGraph, projection, transaction isolation, or `@Version`.
 
 ```java
 Document document = entityManager.find(Document.class, 100L);
@@ -62,20 +62,20 @@ product.changePrice(new BigDecimal("120.00"));
 entityManager.flush();
 ```
 
-## 7. Nguyên tắc
+## 7. Principles
 
-- Lazy basic attributes cần enhancement và Session còn khả năng tải.
-- Lazy groups gom field cùng entity, không gom nhiều entity.
-- Inline dirty tracking quan sát field write; mutation nội bộ của mutable object cần lưu ý.
-- @DynamicUpdate, @Version và enhancement có trách nhiệm riêng.
-- Kiểm tra build artifact và đo SQL trong integration test.
+- Lazy basic attributes require enhancement and a Session still capable of loading.
+- Lazy groups bundle fields on the same entity, not across multiple entities.
+- Inline dirty tracking observes field writes; internal mutation of mutable objects requires care.
+- `@DynamicUpdate`, `@Version`, and enhancement have distinct responsibilities.
+- Inspect build artifacts and measure SQL in integration tests.
 
 
-## 8. Cấu hình Maven enhancer
+## 8. Maven Enhancer Configuration
 
-Với Maven, Hibernate cung cấp `hibernate-enhance-maven-plugin`. Plugin cần dùng version phù hợp với Hibernate ORM runtime.
+For Maven, Hibernate provides `hibernate-enhance-maven-plugin`. The plugin must use a version matching the Hibernate ORM runtime.
 
-Ví dụ cấu hình cho Hibernate 6.x:
+Example configuration for Hibernate 6.x:
 
 ```xml
 <properties>
@@ -105,20 +105,20 @@ Ví dụ cấu hình cho Hibernate 6.x:
 </build>
 ```
 
-Đây là cấu hình minh họa. Khi áp dụng, dùng version đã được quản lý trong dự án và đối chiếu tên/khả năng cấu hình của plugin tương ứng. Tránh để enhancer và dependency Hibernate lệch version.
+This is an illustrative configuration. When applying it, use the version managed in your project and cross-check the plugin's exact naming/configuration options. Avoid version mismatches between the enhancer and Hibernate dependencies.
 
-Mục tiêu enhancement phải chạy sau khi Java compiler tạo class và trước khi test/package sử dụng class cần enhanced. Sau khi cấu hình:
+The enhancement goal must run after the Java compiler produces classes and before tests/packaging consume the enhanced classes. After configuring:
 
-- Chạy build sạch để tránh dùng class cũ.
-- Kiểm tra log cho thấy plugin đã xử lý entity.
-- Chạy integration test trên class output đã enhanced.
-- Đảm bảo artifact cuối cùng chứa class đã enhancement.
+- Run a clean build to avoid using stale classes.
+- Check logs showing the plugin processed the entities.
+- Run integration tests against the enhanced class output.
+- Ensure the final artifact contains the enhanced classes.
 
-Không chỉ nhìn thấy plugin trong `pom.xml` rồi kết luận enhancer đã chạy.
+Do not merely see the plugin in `pom.xml` and conclude the enhancer ran.
 
-## 9. Cấu hình Gradle enhancer
+## 9. Gradle Enhancer Configuration
 
-Hibernate có Gradle plugin hỗ trợ enhancement. Ví dụ Groovy DSL:
+Hibernate has a Gradle plugin supporting enhancement. Groovy DSL example:
 
 ```groovy
 plugins {
@@ -139,28 +139,28 @@ hibernate {
 }
 ```
 
-Nếu dự án dùng Kotlin DSL, cú pháp block có thể khác cách truy cập property nhưng các tùy chọn tương ứng giữ cùng ý nghĩa. Hãy theo tài liệu Gradle plugin của đúng Hibernate version.
+If the project uses Kotlin DSL, block syntax may differ in property access, yet the corresponding options keep the same meaning. Follow the Gradle plugin documentation for your exact Hibernate version.
 
-### 9.1. Không để plugin và dependency lệch version
+### 9.1. Do Not Let Plugin and Dependency Versions Drift
 
-Ví dụ cấu hình có rủi ro:
+Risky configuration examples:
 
-- Dependency `hibernate-core` dùng một version.
-- Enhancer plugin dùng version khác không tương thích.
-- CI chạy plugin khác cấu hình local.
-- Runtime artifact chứa class được enhanced bởi tool cũ.
+- The `hibernate-core` dependency uses one version.
+- The enhancer plugin uses a different incompatible version.
+- CI runs a plugin differing from local configuration.
+- The runtime artifact contains classes enhanced by an older tool.
 
-Hãy quản lý version nhất quán qua version catalog, property hoặc dependency management của dự án. Khi nâng Hibernate, kiểm tra cả enhancer plugin và integration tests.
+Manage versions consistently via a version catalog, property, or project dependency management. When upgrading Hibernate, verify both the enhancer plugin and integration tests.
 
-### 9.2. Build incremental và class cũ
+### 9.2. Incremental Builds and Stale Classes
 
-Nếu build tool không re-enhance class sau một thay đổi cấu hình hoặc entity, output cũ có thể làm kết quả khó đoán. Trong quá trình bật enhancement lần đầu, nên chạy clean build và xác nhận task enhancement thực sự chạy.
+If the build tool fails to re-enhance classes after a configuration or entity change, stale output can make results unpredictable. When enabling enhancement for the first time, run a clean build and confirm the enhancement task actually runs.
 
-Không sửa bytecode output bằng tay trong thư mục build. Hãy sửa source/config và để build tool tái tạo artifact.
+Do not manually edit bytecode output inside the build directory. Update source/config and let the build tool regenerate artifacts.
 
-## 10. Kiểm tra lazy attribute đã khởi tạo hay chưa
+## 10. Checking Whether a Lazy Attribute Is Initialized
 
-Hibernate cung cấp API:
+Hibernate provides the API:
 
 ```java
 import org.hibernate.Hibernate;
@@ -171,7 +171,7 @@ boolean bodyLoaded =
     Hibernate.isPropertyInitialized(document, "body");
 ```
 
-Nếu field `body` chưa được tải, kết quả có thể là `false`. Sau khi đọc:
+If the `body` field has not been loaded, the result can be `false`. After reading:
 
 ```java
 String body = document.getBody();
@@ -180,9 +180,9 @@ boolean bodyLoadedAfter =
     Hibernate.isPropertyInitialized(document, "body");
 ```
 
-kết quả thường chuyển thành `true`.
+the result usually changes to `true`.
 
-API JPA có thể kiểm tra trạng thái load:
+A JPA API can check load state:
 
 ```java
 import jakarta.persistence.PersistenceUnitUtil;
@@ -194,63 +194,63 @@ PersistenceUnitUtil util =
 boolean loaded = util.isLoaded(document, "body");
 ```
 
-`Hibernate.isPropertyInitialized` là API Hibernate-specific; `PersistenceUnitUtil.isLoaded` thuộc Jakarta Persistence. Chúng hữu ích cho integration test và chẩn đoán, nhưng không nên dùng trạng thái initialized làm điều kiện nghiệp vụ.
+`Hibernate.isPropertyInitialized` is a Hibernate-specific API; `PersistenceUnitUtil.isLoaded` belongs to Jakarta Persistence. They are useful for integration tests and diagnostics, yet initialized state should not be used as a business condition.
 
-### 10.1. Kiểm tra SQL trước và sau khi truy cập
+### 10.1. Checking SQL Before and After Access
 
-Một integration test nên:
+An integration test should:
 
-1. Mở persistence context mới.
-2. Load entity bằng query không yêu cầu lazy attribute.
-3. Kiểm tra property chưa initialized.
-4. Đọc field lazy.
-5. Kiểm tra property đã initialized.
-6. Quan sát SQL để xác nhận truy vấn bổ sung chỉ lấy nhóm thuộc tính cần thiết.
+1. Open a fresh persistence context.
+2. Load the entity using a query that does not request the lazy attribute.
+3. Verify the property is not initialized.
+4. Read the lazy field.
+5. Verify the property is initialized.
+6. Inspect SQL to confirm the additional query selects only the needed attribute group.
 
-Test phải chạy với class đã enhanced và fixture phù hợp. Nếu test framework đã load field trước assertion hoặc entity nằm trong context dùng lại, kết quả sẽ không còn kiểm tra được lazy loading.
+Tests must run with enhanced classes and suitable fixtures. If the test framework already loaded the field before assertions or the entity resides in a reused context, the test will no longer verify lazy loading.
 
-### 10.2. Kiểm tra lazy groups
+### 10.2. Checking Lazy Groups
 
-Nếu có hai nhóm `content` và `metadata`, kiểm tra từng property:
+If there are two groups `content` and `metadata`, check each property:
 
-- Load entity: cả hai nhóm chưa initialized nếu query không yêu cầu.
-- Đọc `content`: nhóm content được tải.
-- Kiểm tra metadata: vẫn chưa initialized nếu được tách nhóm và không có fetch plan khác.
-- Đọc `checksum`: nhóm metadata được tải.
+- Load entity: both groups are uninitialized if the query does not request them.
+- Read `content`: the content group is loaded.
+- Check metadata: still uninitialized if separated into its own group with no other fetch plan.
+- Read `checksum`: the metadata group is loaded.
 
-Quan sát SQL để xác nhận field nào xuất hiện trong từng SELECT. Không chỉ dựa vào số query vì cache và các thuộc tính khác có thể ảnh hưởng.
+Inspect SQL to confirm which fields appear in each SELECT. Do not rely solely on query counts, as caches and other attributes can affect them.
 
-## 11. Kiểm tra inline dirty tracking
+## 11. Testing Inline Dirty Tracking
 
-Không cần gọi trực tiếp interface/hook nội bộ do enhancer sinh ra để chứng minh tính năng hoạt động. Hãy quan sát hành vi qua integration test và SQL.
+There is no need to directly invoke internal interfaces/hooks generated by the enhancer to prove the feature works. Observe behavior via integration tests and SQL.
 
-Có thể kiểm tra:
+You can check:
 
-- Entity có phát sinh UPDATE khi field thay đổi không?
-- Không thay đổi entity có tránh UPDATE không?
-- Field nào được đánh dấu dirty khi thay đổi nhiều thuộc tính?
-- Kiểu mutable có thay đổi nội bộ mà tracker không nhận biết không?
-- `@DynamicUpdate` có làm SQL SET chỉ chứa cột cần thiết không?
-- `@Version` có tăng đúng khi update không?
+- Does the entity emit an UPDATE when a field changes?
+- Does leaving the entity unchanged avoid an UPDATE?
+- Which fields are marked dirty when modifying multiple attributes?
+- Do mutable types have internal mutations that the tracker fails to detect?
+- Does `@DynamicUpdate` restrict SQL SET to only the needed columns?
+- Does `@Version` increment properly on update?
 
-Đừng suy từ một câu UPDATE có một cột rằng inline dirty tracking chắc chắn đã bật; `@DynamicUpdate`, mapping và provider behavior cũng ảnh hưởng SQL shape.
+Do not infer from a single-column UPDATE that inline dirty tracking is definitely enabled; `@DynamicUpdate`, mappings, and provider behavior also affect SQL shape.
 
-### 11.1. Benchmark snapshot và inline dirty tracking
+### 11.1. Benchmarking Snapshot vs. Inline Dirty Tracking
 
-Một benchmark nên so sánh hai build khác nhau trên cùng dataset/workload. Đo:
+A benchmark should compare two builds on the same dataset/workload. Measure:
 
-- Thời gian flush.
-- CPU trong dirty checking.
-- Allocation và heap.
-- Số lượng entity managed.
-- Số thuộc tính trên entity.
-- Tỷ lệ entity thực sự thay đổi.
-- Loại value type, đặc biệt mutable types.
-- SQL và số cột được update.
+- Flush duration.
+- CPU spent in dirty checking.
+- Allocations and heap usage.
+- Number of managed entities.
+- Number of attributes per entity.
+- Percentage of entities actually modified.
+- Value types, especially mutable types.
+- SQL and number of columns updated.
 
-Inline tracking có thể có lợi khi persistence context lớn và entity có nhiều thuộc tính, nhưng không phải lúc nào cũng nhanh hơn. Một use case nhỏ với ít entity có thể không thấy lợi ích đáng kể.
+Inline tracking can help when the persistence context is large and entities have many attributes, though it is not always faster. Small use cases with few entities may see no significant benefit.
 
-## 12. Enhancement và @DynamicUpdate phối hợp ra sao?
+## 12. How Do Enhancement and @DynamicUpdate Work Together?
 
 ```java
 @Entity
@@ -268,12 +268,12 @@ public class InventoryItem {
 }
 ```
 
-Khi ứng dụng chỉ đổi `quantity`, hai quyết định tách biệt:
+When the application only changes `quantity`, two decisions remain separate:
 
-1. Enhanced dirty tracking giúp xác định `quantity` đã thay đổi.
-2. `@DynamicUpdate` cho phép câu UPDATE chỉ ghi cột dirty thay vì ghi nhiều cột hơn.
+1. Enhanced dirty tracking helps determine that `quantity` changed.
+2. `@DynamicUpdate` allows the UPDATE statement to write only the dirty column rather than writing more columns.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE inventory_item
@@ -281,49 +281,49 @@ SET quantity = ?
 WHERE id = ?;
 ```
 
-Nếu bỏ `@DynamicUpdate`, Hibernate vẫn có thể biết field nào dirty nhưng SQL mặc định có thể chứa nhiều cột hơn theo update strategy. Ngược lại, `@DynamicUpdate` không đòi hỏi phải dùng inline dirty tracking; Hibernate có thể xác định dirty state bằng snapshot.
+Without `@DynamicUpdate`, Hibernate can still know which field is dirty, yet the default SQL may include more columns depending on the update strategy. Conversely, `@DynamicUpdate` does not require inline dirty tracking; Hibernate can determine dirty state via snapshots.
 
-Nhiều tổ hợp field dirty có thể sinh nhiều hình dạng SQL. Điều này ảnh hưởng statement cache và batching. Không bật chỉ vì muốn SQL ngắn hơn; cần benchmark và kiểm tra execution plan.
+Many combinations of dirty fields can generate many SQL shapes. This affects statement caches and batching. Do not enable it merely to make SQL shorter; benchmark and inspect execution plans.
 
-## 13. Enhancement không loại bỏ proxy
+## 13. Enhancement Does Not Eliminate Proxies
 
-Bytecode enhancement và proxy thường được nhắc cùng nhau nhưng không phải một cơ chế duy nhất.
+Bytecode enhancement and proxies are often mentioned together, yet they are not one single mechanism.
 
-- Proxy có thể đại diện entity association chưa được tải.
-- Persistent collection wrapper trì hoãn tải collection.
-- Enhanced entity có thể intercept truy cập thuộc tính và hỗ trợ lazy loading ở cấp field.
-- Hibernate có thể phối hợp các cơ chế này tùy loại association, mapping và version.
+- Proxies can represent unloaded entity associations.
+- Persistent collection wrappers defer loading collections.
+- Enhanced entities can intercept attribute access and support field-level lazy loading.
+- Hibernate can combine these mechanisms depending on association type, mapping, and version.
 
-Bật enhancement không có nghĩa toàn bộ proxy biến mất. Một entity vẫn có thể được tham chiếu qua proxy; collection vẫn có thể dùng wrapper.
+Enabling enhancement does not mean all proxies disappear. An entity can still be referenced through a proxy; collections can still use wrappers.
 
-### 13.1. Lazy to-one association
+### 13.1. Lazy To-One Associations
 
-Enhancement có thể hỗ trợ lazy loading cho một số to-one association mà không phải dựa hoàn toàn vào subclass proxy truyền thống. Tuy nhiên, chi tiết yêu cầu mapping và annotation đã thay đổi giữa các phiên bản Hibernate.
+Enhancement can support lazy loading for certain to-one associations without relying entirely on traditional subclass proxies. However, exact mapping and annotation requirements have changed across Hibernate versions.
 
-Một số dự án cũ có thể gặp `@LazyToOne(LazyToOneOption.NO_PROXY)` trong cấu hình legacy. Trước khi thêm annotation này vào dự án mới, hãy kiểm tra tài liệu đúng major version; không sao chép cấu hình cũ một cách máy móc.
+Some older projects may encounter `@LazyToOne(LazyToOneOption.NO_PROXY)` in legacy configurations. Before adding this annotation to a new project, check the documentation for your exact major version; do not copy old configurations mechanically.
 
-### 13.2. Runtime class không phải hợp đồng domain
+### 13.2. Runtime Class Is Not a Domain Contract
 
-Runtime class của entity có thể chịu ảnh hưởng proxy, enhancement, inheritance và classloader. Không viết logic domain phụ thuộc tên class được sinh hoặc kiểm tra class runtime để quyết định một field đã tải chưa.
+An entity's runtime class can be affected by proxies, enhancement, inheritance, and classloaders. Do not write domain logic depending on generated class names or inspect runtime classes to decide whether a field is loaded.
 
-Dùng API trạng thái load/initialized được hỗ trợ khi kiểm thử, và dùng entity API bình thường trong nghiệp vụ.
+Use supported load/initialized state APIs when testing, and normal entity APIs in business logic.
 
-## 14. Enhancement không thay thế fetch plan
+## 14. Enhancement Does Not Replace a Fetch Plan
 
-Lazy attribute loading cho phép trì hoãn field, nhưng một query vẫn có thể yêu cầu fetch sớm. Nếu use case cần `body`, có thể chủ động fetch qua query/projection hoặc đọc field trong transaction. Enhancement không tự biết use case nào cần nội dung.
+Lazy attribute loading allows deferring a field, yet a query can still request eager fetching. If a use case needs `body`, actively fetch it via query/projection or read the field within the transaction. Enhancement does not know on its own which use case needs the content.
 
-Đối với association, vẫn dùng các công cụ fetch plan:
+For associations, continue using fetch-plan tools:
 
 - `JOIN FETCH`.
 - `@EntityGraph`.
 - Batch fetching.
 - Subselect fetching.
 - DTO projection.
-- Query phân trang cho collection lớn.
+- Paginated queries for large collections.
 
-**Enhancement điều khiển cách entity hỗ trợ tải/tracking; fetch plan quyết định dữ liệu nào cần có trong use case.**
+**Enhancement controls how an entity supports loading/tracking; the fetch plan decides which data must be present in the use case.**
 
-### 14.1. Lazy attribute có thể tạo N+1
+### 14.1. Lazy Attributes Can Cause N+1
 
 ```java
 List<Document> documents = entityManager.createQuery(
@@ -336,13 +336,13 @@ for (Document document : documents) {
 }
 ```
 
-Nếu `body` chưa tải và không có cơ chế batching phù hợp, truy cập từng entity có thể tạo một SELECT phụ cho mỗi document. Đây là N+1 ở cấp thuộc tính.
+If `body` is unloaded and no suitable batching mechanism applies, accessing each entity can emit an extra SELECT per document. That is N+1 at the attribute level.
 
-Nếu tất cả body đều cần, cân nhắc query lấy chúng theo use case hoặc projection/streaming thích hợp. Nếu chỉ một phần nhỏ cần body, lazy loading có thể tiết kiệm dữ liệu. Hãy đo cả số statement và tổng bytes.
+If all bodies are needed, consider a query fetching them per use case or suitable projection/streaming. If only a small fraction needs `body`, lazy loading can save data transfer. Measure both statement count and total bytes.
 
-## 15. Lazy attribute và DTO projection
+## 15. Lazy Attributes and DTO Projections
 
-Nếu endpoint chỉ cần tiêu đề và ngày tạo, không cần load entity body:
+If an endpoint only needs title and creation date, there is no need to load the entity body:
 
 ```java
 public record DocumentRow(Long id, String title) {}
@@ -358,109 +358,109 @@ List<DocumentRow> rows = entityManager.createQuery(
 ).getResultList();
 ```
 
-Projection chỉ chọn các giá trị cần thiết và không cần materialize entity đầy đủ. Nó thường là lựa chọn rõ ràng cho danh sách/report.
+The projection selects only needed values and avoids materializing full entities. It is usually a clean choice for lists/reports.
 
-Lazy attribute hữu ích khi use case vẫn cần entity managed nhưng chỉ thỉnh thoảng truy cập field lớn. DTO projection hữu ích khi chỉ cần dữ liệu hiển thị và không cần lifecycle entity.
+Lazy attributes are useful when a use case still needs a managed entity yet only occasionally accesses a large field. DTO projections are useful when only display data is needed and entity lifecycle is unnecessary.
 
-Không dùng lazy loading như lý do để trả entity trực tiếp qua API rồi để serializer tự quyết định field nào cần đọc.
+Do not use lazy loading as an excuse to return entities directly over an API and let the serializer decide which fields to read.
 
-## 16. Lazy loading và serialization/logging
+## 16. Lazy Loading and Serialization/Logging
 
-Serializer đi qua mọi getter có thể kích hoạt lazy attribute:
+A serializer walking every getter can trigger lazy attributes:
 
 ```java
 return objectMapper.writeValueAsString(document);
 ```
 
-Nếu serializer đọc `body`, nó có thể gây SELECT bổ sung. Nếu Session đã đóng, có thể gặp `LazyInitializationException`.
+If the serializer reads `body`, it can trigger additional SELECTs. If the Session is closed, `LazyInitializationException` may occur.
 
-Tương tự:
+Similarly:
 
 ```java
 log.debug("Document={}", document);
 ```
 
-Nếu `toString()` in `body`, việc log sẽ tải nội dung. Hãy giữ `toString()` ngắn, chỉ in ID và field nhỏ được phép log.
+If `toString()` prints `body`, logging will load the content. Keep `toString()` short, printing only IDs and small allowed fields.
 
-API response nên dùng DTO và service tải đúng field trong transaction. Điều này làm ranh giới dữ liệu API rõ ràng và tránh serializer tùy tiện mở rộng entity graph.
+API responses should use DTOs, with services loading the exact fields inside transactions. This keeps API data boundaries clear and prevents serializers from arbitrarily expanding entity graphs.
 
-## 17. Build enhancement trong multi-module project
+## 17. Build Enhancement in Multi-Module Projects
 
-Một cấu hình đúng trong local chưa đủ nếu CI hoặc production artifact không chạy enhancer.
+A configuration that works locally is insufficient if CI or production artifacts fail to run the enhancer.
 
-Kiểm tra pipeline:
+Check the pipeline:
 
-1. Dependency Hibernate và enhancer plugin cùng version phù hợp.
-2. Enhancement được bật cho đúng tính năng cần dùng.
-3. Task/plugin chạy sau compile và trước test/package.
-4. Test sử dụng class output đã enhanced.
-5. Artifact triển khai chứa class đã enhanced.
-6. Không có module/entity nằm ngoài phạm vi enhancer.
-7. Clean build cho kết quả nhất quán với incremental build.
+1. Hibernate dependency and enhancer plugin share matching compatible versions.
+2. Enhancement is enabled for the exact features needed.
+3. The task/plugin runs after compile and before test/package.
+4. Tests use the enhanced class output.
+5. The deployed artifact contains the enhanced classes.
+6. No module/entity sits outside the enhancer's scope.
+7. Clean builds yield results consistent with incremental builds.
 
-Nếu entity nằm trong module `domain-persistence`, còn application nằm ở module `web-app`, phải bảo đảm enhancer chạy trên module tạo ra entity class. Chỉ cấu hình plugin ở module ứng dụng không nhất thiết biến đổi các class đã đóng gói trong dependency JAR khác.
+If entities reside in a `domain-persistence` module while the application is in `web-app`, ensure the enhancer runs on the module producing the entity classes. Configuring the plugin only in the application module does not necessarily transform classes already packaged in another dependency JAR.
 
-Nếu thư viện chứa entity được build riêng, pipeline tạo thư viện đó cần thực hiện enhancement hoặc có quy trình enhancement được thiết kế rõ ràng.
+If a library containing entities is built separately, the pipeline producing that library must perform enhancement or follow a clearly designed enhancement process.
 
-## 18. Các giới hạn và chi phí cần cân nhắc
+## 18. Limitations and Costs to Consider
 
-- **Thêm một bước vào build:** plugin/version mismatch hoặc cấu hình không đồng nhất giữa developer machine và CI có thể gây lỗi khó tái hiện.
-- **Runtime phụ thuộc class đã enhanced:** nếu entity class không được enhancer xử lý, tính năng cần enhancement có thể không hoạt động như mong muốn.
-- **Lazy loading có thể tạo query bổ sung:** đọc field lazy trong vòng lặp có thể tạo N+1; nếu hầu hết use case đều cần field đó, tải riêng có thể tốn hơn.
-- **Mutable value có giới hạn:** mutation bên trong object mà không gán lại reference có thể không được inline tracker phát hiện theo cách đơn giản.
-- **Không thay thế concurrency:** dirty tracker không tạo version column, không khóa database và không ngăn lost update.
-- **Không thay thế association lifecycle:** association management enhancement không tự thêm cascade, orphan removal hoặc database FK.
-- **Phụ thuộc Hibernate:** các annotation lazy group và plugin enhancer là phần mở rộng của Hibernate, không phải mọi JPA provider đều hỗ trợ giống nhau.
+- **Adds a build step:** plugin/version mismatches or inconsistent configs between developer machines and CI can cause hard-to-reproduce bugs.
+- **Runtime depends on enhanced classes:** if entity classes are not processed by the enhancer, features needing enhancement may not behave as expected.
+- **Lazy loading can generate extra queries:** reading lazy fields in a loop can produce N+1; if most use cases need the field, separate loading can cost more.
+- **Mutable value limits:** internal object mutations without reassigning the reference may not be detected simply by an inline tracker.
+- **Does not replace concurrency control:** dirty trackers do not create version columns, lock database rows, or prevent lost updates.
+- **Does not replace association lifecycle:** association management enhancement does not automatically add cascade, orphan removal, or database FKs.
+- **Hibernate dependency:** lazy group annotations and enhancer plugins are Hibernate extensions; not every JPA provider supports them identically.
 
-## 19. Chẩn đoán khi enhancement không hoạt động như mong đợi
+## 19. Diagnosing When Enhancement Does Not Work as Expected
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
-|---|---|---|
-| `@Basic(fetch = LAZY)` vẫn lấy cột ngay | Class chưa enhancement hoặc query yêu cầu field | Kiểm tra build log, artifact, fetch plan |
-| Đọc field lazy gây `LazyInitializationException` | Context đã đóng trước khi field được tải | Đọc trong transaction hoặc query DTO |
-| Đọc một lazy field làm nhiều field khác tải | Các field cùng lazy group | Kiểm tra `@LazyGroup` và SQL |
-| Lazy field phát N+1 | Truy cập field lần lượt trên nhiều entity | Đo SQL, dùng query/projection phù hợp |
-| Thay đổi object mutable không được ghi | Mutation nội bộ không tạo field write | Dùng immutable type hoặc gán instance mới |
-| Entity không có UPDATE dù field đã sửa | Dirty tracking/build enhancement hoặc lifecycle có vấn đề | Kiểm tra managed state, flush và class output |
-| SQL UPDATE có nhiều cột | Không bật `@DynamicUpdate` hoặc update strategy khác | Phân biệt dirty tracking với SQL shape |
-| Thêm child nhưng phía inverse không cập nhật | Association management chưa bật hoặc helper/mapping không đúng | Kiểm tra enhancer và owning side |
-| Đổi enhancement config nhưng test không đổi | Incremental build giữ class cũ | Clean build và kiểm tra classpath |
-| Local chạy nhưng CI không chạy lazy | Plugin chỉ được cấu hình ở module khác | Kiểm tra module chứa entity và CI task |
-| Proxy vẫn xuất hiện sau enhancement | Enhancement không loại bỏ mọi proxy | Kiểm tra association và fetch mechanism thực tế |
+| Symptom | Possible cause | What to check |
+| --- | --- | --- |
+| `@Basic(fetch = LAZY)` still fetches the column immediately | Classes not enhanced or query requests field | Check build log, artifact, fetch plan |
+| Reading lazy field throws `LazyInitializationException` | Context closed before field was loaded | Read inside transaction or query DTO |
+| Reading one lazy field loads several other fields | Fields share the same lazy group | Check `@LazyGroup` and SQL |
+| Lazy field emits N+1 | Accessing field sequentially across many entities | Measure SQL; use suitable query/projection |
+| Mutable object changes are not persisted | Internal mutation creates no field write | Use immutable type or assign new instance |
+| Entity emits no UPDATE despite field edits | Dirty tracking/build enhancement or lifecycle issue | Check managed state, flush, and class output |
+| SQL UPDATE includes many columns | `@DynamicUpdate` not enabled or different update strategy | Distinguish dirty tracking from SQL shape |
+| Adding child leaves inverse side out of sync | Association management disabled or wrong helper/mapping | Check enhancer and owning side |
+| Changed enhancement config yet tests behave identically | Incremental build kept old classes | Clean build and inspect classpath |
+| Works locally but lazy fails in CI | Plugin configured only in another module | Check module holding entities and CI tasks |
+| Proxies still appear after enhancement | Enhancement does not eliminate all proxies | Inspect associations and actual fetch mechanism |
 
-### 19.1. Trình tự điều tra lazy basic attribute
+### 19.1. Investigation Order for Lazy Basic Attributes
 
-1. Kiểm tra annotation `@Basic(fetch = LAZY)` và tên property.
-2. Kiểm tra enhancer bật `enableLazyInitialization`.
-3. Chạy clean build và xem log task enhancement.
-4. Xác nhận class runtime đến từ output/artifact đã enhanced.
-5. Kiểm tra query không có entity graph/fetch plan yêu cầu field.
-6. Tránh getter bị gọi bởi mapper, logger hoặc debugger.
-7. Quan sát SQL và `Hibernate.isPropertyInitialized`.
+1. Check `@Basic(fetch = LAZY)` annotation and property name.
+2. Check enhancer enables `enableLazyInitialization`.
+3. Run a clean build and inspect enhancement task logs.
+4. Confirm runtime classes come from enhanced output/artifacts.
+5. Verify queries do not have an entity graph/fetch plan requesting the field.
+6. Prevent getters from being called by mappers, loggers, or debuggers.
+7. Observe SQL and `Hibernate.isPropertyInitialized`.
 
-### 19.2. Trình tự điều tra dirty tracking
+### 19.2. Investigation Order for Dirty Tracking
 
-1. Xác nhận `enableDirtyTracking` được bật.
-2. Xác nhận entity đang managed.
-3. Xác nhận transaction và flush xảy ra.
-4. Kiểm tra code có gán field hay chỉ sửa object mutable bên trong.
-5. Phân biệt việc entity được đánh dấu dirty với số cột trong SQL UPDATE.
-6. Kiểm tra bulk DML, read-only transaction hoặc detached entity có làm thay đổi luồng xử lý không.
+1. Confirm `enableDirtyTracking` is enabled.
+2. Confirm the entity is managed.
+3. Confirm transaction and flush occur.
+4. Check whether code reassigns the field or only mutates an object internally.
+5. Distinguish marking an entity dirty from the column count in SQL UPDATE.
+6. Check whether bulk DML, read-only transactions, or detached entities alter execution flow.
 
-## 20. Bài thực hành A — Lazy loading nội dung tài liệu
+## 20. Hands-On Exercise A — Lazy Loading Document Content
 
-Một bảng `document` có 100.000 bản ghi. Mỗi row có tiêu đề nhỏ và nội dung CLOB trung bình 200 KB. Màn hình danh sách chỉ cần ID và tiêu đề; màn hình chi tiết cần nội dung.
+A `document` table has 100,000 rows. Each row has a small title and a CLOB body averaging 200 KB. The list screen only needs ID and title; the detail screen needs content.
 
-### Yêu cầu
+### Requirements
 
-1. Khai báo `body` với `@Basic(fetch = FetchType.LAZY)`.
-2. Đặt `body` vào lazy group riêng.
-3. Bật lazy initialization trong enhancer.
-4. Viết test xác nhận sau `find()` field chưa initialized.
-5. Đọc `body` khi Session còn mở và kiểm tra field đã initialized.
-6. Đo số SQL và lượng dữ liệu cho màn hình danh sách so với màn hình chi tiết.
+1. Declare `body` with `@Basic(fetch = FetchType.LAZY)`.
+2. Place `body` in its own lazy group.
+3. Enable lazy initialization in the enhancer.
+4. Write a test confirming the field is uninitialized after `find()`.
+5. Read `body` while the Session is open and verify the field becomes initialized.
+6. Measure SQL count and data volume for the list screen versus the detail screen.
 
-Mapping gợi ý:
+Suggested mapping:
 
 ```java
 @Entity
@@ -482,9 +482,9 @@ public class Document {
 }
 ```
 
-Màn hình danh sách không truy cập `body`, nên lazy loading có thể tránh đọc cột CLOB. Màn hình chi tiết truy cập field trong transaction, Hibernate mới tải nhóm body. Nếu endpoint danh sách serialize entity và vô tình gọi `getBody()`, lợi ích sẽ mất.
+The list screen does not access `body`, so lazy loading can avoid reading the CLOB column. The detail screen accesses the field inside the transaction, prompting Hibernate to load the body group. If the list endpoint serializes entities and inadvertently calls `getBody()`, the benefit is lost.
 
-## 21. Bài thực hành B — Inline dirty tracking và mutable value
+## 21. Hands-On Exercise B — Inline Dirty Tracking and Mutable Values
 
 ```java
 @Entity
@@ -505,21 +505,21 @@ public class ScheduleEntry {
 }
 ```
 
-Câu hỏi:
+Questions:
 
-1. Vì sao `postponeInPlace()` có thể không được inline tracker nhận biết như một field assignment?
-2. Vì sao `reschedule()` dễ được enhancer quan sát hơn?
-3. Có kiểu dữ liệu nào phù hợp hơn `Date` mutable cho thời điểm không?
-4. Bật dirty tracking có thay thế `@Version` không?
+1. Why might `postponeInPlace()` not be recognized by the inline tracker as a field assignment?
+2. Why is `reschedule()` easier for the enhancer to observe?
+3. Is there a data type better suited than mutable `Date` for timestamps?
+4. Does enabling dirty tracking replace `@Version`?
 
-Gợi ý trả lời:
+Suggested answers:
 
-- Reference `scheduledAt` không bị gán lại; chỉ object bên trong bị mutation.
-- Method gán instance mới vào field, tạo thao tác field write có thể được instrument.
-- `Instant` là value type bất biến, phù hợp hơn cho thời điểm.
-- Không. Dirty tracking xác định field thay đổi; `@Version` phát hiện cập nhật đồng thời.
+- The `scheduledAt` reference is not reassigned; only the inner object is mutated.
+- The method assigns a new instance to the field, creating an instrumentable field write.
+- `Instant` is an immutable value type, better suited for points in time.
+- No. Dirty tracking identifies changed fields; `@Version` detects concurrent updates.
 
-## 22. Bài thực hành C — Phân biệt enhancement, dynamic update và optimistic lock
+## 22. Hands-On Exercise C — Distinguishing Enhancement, Dynamic Update, and Optimistic Locking
 
 ```java
 @Entity
@@ -538,36 +538,36 @@ public class InventoryItem {
 }
 ```
 
-Giả sử enhancer bật cả lazy initialization và dirty tracking.
+Assume the enhancer enables both lazy initialization and dirty tracking.
 
-### Yêu cầu
+### Requirements
 
-1. Nêu trách nhiệm của inline dirty tracking.
-2. Nêu trách nhiệm của `@DynamicUpdate`.
-3. Nêu trách nhiệm của `@Version`.
-4. Nếu chỉ đổi quantity, mô tả SQL update có thể được tạo.
-5. Nếu transaction khác đã cập nhật entity trước đó, cơ chế nào phát hiện stale update?
+1. State the responsibility of inline dirty tracking.
+2. State the responsibility of `@DynamicUpdate`.
+3. State the responsibility of `@Version`.
+4. If only `quantity` changes, describe the SQL update that can be generated.
+5. If another transaction updated the entity earlier, which mechanism detects the stale update?
 
-Gợi ý trả lời:
+Suggested answers:
 
-- Inline dirty tracking ghi nhận `quantity` đã thay đổi.
-- `@DynamicUpdate` cho phép SQL SET chỉ chứa cột cần cập nhật.
-- `@Version` thêm điều kiện version vào UPDATE và phát hiện xung đột.
-- Ba cơ chế phối hợp nhưng không thay thế nhau.
+- Inline dirty tracking records that `quantity` changed.
+- `@DynamicUpdate` allows SQL SET to contain only columns needing updates.
+- `@Version` adds a version condition to the UPDATE and detects conflicts.
+- All three mechanisms cooperate without replacing one another.
 
-## 23. Nguyên tắc ghi nhớ
+## 23. Principles to Remember
 
-- **Bytecode enhancement biến đổi class entity đã biên dịch** để bổ sung khả năng persistence như lazy attribute loading và inline dirty tracking.
-- **`@Basic(fetch = LAZY)` cho phép trì hoãn thuộc tính cơ bản**, nhưng cần enhancement phù hợp trong Hibernate để thực hiện đúng mục tiêu.
-- **`@LazyGroup` nhóm lazy attribute**; truy cập một thành viên có thể tải các thuộc tính cùng nhóm.
-- **Lazy loading cần persistence context còn khả năng phục vụ truy vấn.** Enhancement không cho phép tải field sau khi Session đã đóng.
-- **Lazy attribute không loại bỏ N+1.** Đọc field lazy trong vòng lặp có thể tạo query phụ cho từng entity.
-- **Inline dirty tracking ghi nhận field write**, giúp Hibernate biết thuộc tính nào đã thay đổi.
-- **Mutation bên trong object mutable có thể không tạo field write**; ưu tiên value object bất biến hoặc gán instance mới.
-- **`@DynamicUpdate` và inline dirty tracking khác trách nhiệm.** Một bên theo dõi dirty state, một bên ảnh hưởng SQL SET.
-- **Dirty tracking không thay thế `@Version` hoặc transaction isolation.** Nó không tự bảo vệ cập nhật đồng thời.
-- **Association management enhancement không thay thế cascade, orphan removal hoặc foreign key constraint.**
-- **Build phải chạy enhancer trên đúng module/entity classes** và artifact runtime phải chứa class đã enhanced.
-- **Đo SQL, trạng thái property và hiệu năng trên workload thật.** Không kết luận tính năng hoạt động chỉ từ annotation hoặc file cấu hình.
+- **Bytecode enhancement transforms compiled entity classes** to add persistence capabilities such as lazy attribute loading and inline dirty tracking.
+- **`@Basic(fetch = LAZY)` allows deferring basic attributes**, yet requires appropriate enhancement in Hibernate to fulfill that goal.
+- **`@LazyGroup` groups lazy attributes**; accessing one member can load attributes in the same group.
+- **Lazy loading requires a persistence context still capable of serving queries.** Enhancement does not allow loading fields after the Session has closed.
+- **Lazy attributes do not eliminate N+1.** Reading lazy fields in a loop can generate extra queries per entity.
+- **Inline dirty tracking records field writes**, helping Hibernate know which attributes changed.
+- **Mutations inside mutable objects may not produce field writes**; prefer immutable value objects or assign new instances.
+- **`@DynamicUpdate` and inline dirty tracking have distinct responsibilities.** One tracks dirty state, the other shapes SQL SET.
+- **Dirty tracking does not replace `@Version` or transaction isolation.** It does not automatically protect against concurrent updates.
+- **Association management enhancement does not replace cascade, orphan removal, or foreign key constraints.**
+- **The build must run the enhancer on the right module/entity classes**, and the runtime artifact must contain enhanced classes.
+- **Measure SQL, property state, and performance on real workloads.** Do not conclude a feature works solely from annotations or config files.
 
-Bytecode enhancement hữu ích khi cần trì hoãn các field lớn hoặc giảm công việc theo dõi thay đổi của entity nhiều thuộc tính. Hãy chọn nhóm lazy theo cách sử dụng dữ liệu, dùng inline tracking với hiểu biết về mutable value, và tách rõ enhancement khỏi fetch plan, dynamic update và optimistic locking. Khi build pipeline và transaction boundary được kiểm soát, những khả năng này giúp Hibernate làm việc hiệu quả hơn mà vẫn giữ được hành vi dữ liệu có thể dự đoán.
+Bytecode enhancement is useful when large fields need deferral or when reducing change-tracking overhead on entities with many attributes. Choose lazy groups based on data usage, use inline tracking with awareness of mutable values, and keep enhancement distinct from fetch plans, dynamic updates, and optimistic locking. When build pipelines and transaction boundaries are well controlled, these capabilities help Hibernate work more efficiently while maintaining predictable data behavior.

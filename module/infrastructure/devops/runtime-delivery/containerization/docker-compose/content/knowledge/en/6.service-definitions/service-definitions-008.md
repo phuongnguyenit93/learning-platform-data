@@ -1,64 +1,64 @@
-# Phân biệt tài nguyên được khai báo với hành vi ứng dụng bên trong container
+# Distinguishing Declared Resources from In-Container Application Behavior
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Khai báo service** của module **DEVOPS_DOCKER_COMPOSE**, người học sử dụng Docker Compose để mô tả một ứng dụng nhiều container: service nào chạy từ image nào, kết nối network ra sao, gắn volume nào, nhận biến môi trường hay secrets gì, phụ thuộc vào service nào và được healthcheck thế nào. Những khai báo này giúp dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo.
+In the **Service Definitions** chapter of the **DEVOPS_DOCKER_COMPOSE** module, learners use Docker Compose to describe a multi-container application: which service runs from which image, how networks connect, which volumes attach, which environment variables or secrets are passed, which services depend on others, and how healthchecks run. These declarations help build reproducible development or integration-testing stacks.
 
-Tuy nhiên, có một ranh giới rất quan trọng: **Compose khai báo cách chuẩn bị và vận hành container; chương trình chạy bên trong container quyết định phần lớn hành vi nghiệp vụ của ứng dụng**. Viết `ports: ["8080:80"]` không khiến chương trình tự mở cổng 80. Khai báo `environment: {CACHE_HOST: cache}` không khiến chương trình tự kết nối Redis. Gắn volume vào `/data` không khiến mọi dữ liệu của chương trình tự động được ghi ở `/data`.
+However, there is a crucial boundary: **Compose declares how containers are prepared and operated; the program running inside each container determines most of the application's actual behavior**. Writing `ports: ["8080:80"]` does not make a program listen on port 80. Declaring `environment: {CACHE_HOST: cache}` does not make a program connect to Redis. Mounting a volume at `/data` does not automatically cause all program data to be written to `/data`.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **cấu hình mong muốn** trong Compose YAML và **trạng thái/hành vi thực tế** khi container chạy.
-- Phân tích đúng vai trò của `image`, `build`, `command`, `entrypoint`, `ports`, `environment`, `volumes`, `networks`, `depends_on`, `healthcheck`, `restart` và `secrets`.
-- Dùng lệnh Compose để kiểm tra lần lượt cấu hình đã được phân tích, container đã tạo, tiến trình đang chạy và kết quả ứng dụng thực sự trả về.
-- Thực hành một stack Python HTTP + Redis và cố ý tạo lỗi để nhận diện phần nào thuộc trách nhiệm Compose, phần nào thuộc chương trình.
+- Explain the difference between **desired configuration** in Compose YAML and **actual runtime state/behavior** when containers run.
+- Accurately analyze the roles of `image`, `build`, `command`, `entrypoint`, `ports`, `environment`, `volumes`, `networks`, `depends_on`, `healthcheck`, `restart`, and `secrets`.
+- Use Compose commands to verify, in order, the parsed configuration, created containers, running processes, and actual responses returned by the application.
+- Practice on a Python HTTP + Redis stack and intentionally inject faults to tell apart Compose responsibilities from application responsibilities.
 
-## 1. Ba lớp cần phân biệt khi đọc `compose.yaml`
+## 1. Three Layers to Distinguish When Reading `compose.yaml`
 
-Hãy hình dung cùng một ứng dụng qua ba lớp:
+Picture the same application across three layers:
 
 ~~~mermaid
 flowchart TD
-    A["Khai báo Compose YAML<br/>image, ports, environment, volumes..."]
-    B["Docker Engine tạo tài nguyên<br/>container, network, volume, cấu hình chạy"]
-    C["Tiến trình trong container<br/>mở socket, đọc biến, truy cập file, xử lý request"]
-    D["Kết quả quan sát được<br/>HTTP response, log, dữ liệu, sức khỏe"]
+    A["Compose YAML Declaration<br/>image, ports, environment, volumes..."]
+    B["Docker Engine Creates Resources<br/>containers, networks, volumes, runtime config"]
+    C["Process Inside Container<br/>opens sockets, reads vars, accesses files, handles requests"]
+    D["Observable Results<br/>HTTP responses, logs, data, health"]
     A -->|"docker compose up"| B
-    B -->|"khởi động entrypoint / command"| C
+    B -->|"starts entrypoint / command"| C
     C --> D
-    E["docker compose config<br/>kiểm tra lớp khai báo"] -.-> A
-    F["docker compose ps / inspect<br/>kiểm tra lớp runtime"] -.-> B
-    G["logs / exec / HTTP request<br/>kiểm tra ứng dụng"] -.-> C
+    E["docker compose config<br/>checks declaration layer"] -.-> A
+    F["docker compose ps / inspect<br/>checks runtime layer"] -.-> B
+    G["logs / exec / HTTP request<br/>checks application"] -.-> C
 ~~~
 
-1. **Mô hình Compose**: nói Docker cần tạo những tài nguyên nào và truyền cấu hình nào vào container.
-2. **Runtime container**: Docker Engine tạo container, network, volume, mount, quy tắc publish port; khởi chạy tiến trình chính từ image theo cấu hình.
-3. **Hành vi ứng dụng**: mã nguồn của chương trình quyết định có đọc biến môi trường không, có lắng nghe cổng nào không, có ghi dữ liệu vào volume không, có kết nối được tới service khác không.
+1. **Compose model:** tells Docker which resources to create and which configuration to pass into containers.
+2. **Container runtime:** Docker Engine creates containers, networks, volumes, mounts, and port-publishing rules; launches the main process from the image as configured.
+3. **Application behavior:** the program's source code decides whether it reads environment variables, which port it listens on, whether it writes to the volume, and whether it connects to other services.
 
-Một tệp YAML **hợp lệ** chưa chứng minh một ứng dụng **hoạt động đúng**. `docker compose config` có thể thành công trong khi container vừa khởi động đã thoát, cổng HTTP trả lỗi hoặc ứng dụng không truy cập được database.
+A **valid** YAML file does not prove an application **works properly**. `docker compose config` can succeed even when a container exits right after starting, an HTTP port returns errors, or the app fails to reach its database.
 
-## 2. Bảng đối chiếu: khai báo nào thực sự bảo đảm điều gì?
+## 2. Comparison Table: What Each Declaration Actually Guarantees
 
-| Khai báo trong Compose | Compose / Docker thực hiện | Không tự bảo đảm |
+| Compose declaration | What Compose / Docker does | What it does NOT automatically guarantee |
 | --- | --- | --- |
-| `image: nginx:alpine` | Dùng image để tạo container | Ứng dụng đã cấu hình phù hợp mọi yêu cầu của bạn |
-| `build: .` | Build image theo cấu hình build | Source build thành công trong mọi môi trường, ứng dụng chạy đúng |
-| `command:` / `entrypoint:` | Chọn lệnh/tiến trình khởi động | Tiến trình không lỗi, xử lý tín hiệu đúng hoặc sẽ chạy mãi |
-| `ports: ["8088:8000"]` | Publish host port 8088 tới container port 8000 | Có chương trình thực sự lắng nghe trên cổng 8000 |
-| `expose: ["8000"]` | Công bố metadata về cổng container; không publish ra host | Mở socket hoặc giới hạn quyền truy cập giữa các container |
-| `environment:` / `env_file:` | Đưa biến vào môi trường tiến trình trong container | Ứng dụng biết hoặc chịu dùng các biến đó |
-| `volumes:` | Mount volume/bind mount vào đường dẫn chỉ định | Ứng dụng ghi dữ liệu đúng vào đường dẫn được mount |
-| `networks:` | Kết nối container vào các network đã chọn | Ứng dụng tự thiết lập phiên TCP hoặc giao thức nghiệp vụ |
-| `depends_on:` | Điều phối thứ tự tạo/khởi động; có thể chờ trạng thái healthy | Dịch vụ phụ thuộc luôn sẵn sàng trong suốt vòng đời |
-| `healthcheck:` | Thực thi phép kiểm tra và ghi nhận trạng thái sức khỏe | Toàn bộ nghiệp vụ hoạt động tốt hoặc container tự được sửa chữa |
-| `restart:` | Áp dụng chính sách khởi động lại theo sự kiện được hỗ trợ | Sửa lỗi ứng dụng hoặc tự restart chỉ vì healthcheck unhealthy |
-| `secrets:` | Cấp secret đã khai báo cho service qua cơ chế mount được hỗ trợ | Ứng dụng đọc secret, xác thực thành công hoặc secret được mã hóa đầu cuối |
+| `image: nginx:alpine` | Uses the image to create the container | That the app is configured to meet all your requirements |
+| `build: .` | Builds an image per build configuration | That source builds cleanly in every environment or the app runs properly |
+| `command:` / `entrypoint:` | Chooses the startup command/process | That the process won't crash, handles signals properly, or stays running |
+| `ports: ["8088:8000"]` | Publishes host port 8088 to container port 8000 | That any program is actually listening on port 8000 |
+| `expose: ["8000"]` | Declares metadata about a container port; does not publish to host | That a socket is open or access between containers is restricted |
+| `environment:` / `env_file:` | Injects variables into the container process's environment | That the app knows about or uses those variables |
+| `volumes:` | Mounts a volume/bind mount at the specified path | That the app writes its data to that mounted path |
+| `networks:` | Attaches the container to the chosen networks | That the app establishes TCP sessions or application protocols |
+| `depends_on:` | Orders creation/startup; can wait for healthy state | That the dependency stays available for the entire lifecycle |
+| `healthcheck:` | Runs the probe command and records health status | That all business logic works or the container self-heals |
+| `restart:` | Applies a restart policy on supported exit events | That app bugs are fixed or containers auto-restart solely for being unhealthy |
+| `secrets:` | Exposes declared secrets to the service via supported mounts | That the app reads the secret, authenticates, or encrypts data end-to-end |
 
-Bảng trên là cách đọc thực tế để tránh đồng nhất “đã khai báo” với “đã sử dụng thành công”.
+This table is a practical lens to avoid equating "declared" with "successfully used."
 
-## 3. Image, build, command và entrypoint: container thật sự chạy gì?
+## 3. Image, Build, Command, and Entrypoint: What Does the Container Actually Run?
 
-### 3.1. `image` chỉ chọn nền tảng thực thi
+### 3.1. `image` Only Chooses the Execution Foundation
 
 ~~~yaml
 services:
@@ -66,9 +66,9 @@ services:
     image: nginx:alpine
 ~~~
 
-Compose sử dụng image `nginx:alpine` để tạo container. Image thường có filesystem, metadata, chương trình và chỉ dẫn mặc định `ENTRYPOINT`/`CMD`. Compose không tự tạo cấu hình Nginx tùy chỉnh hoặc trang web nghiệp vụ; nếu cần, phải cung cấp đúng file cấu hình, image tùy chỉnh hoặc các tham số mà ứng dụng hỗ trợ.
+Compose uses `nginx:alpine` to create the container. The image includes a filesystem, metadata, binaries, and default `ENTRYPOINT`/`CMD` instructions. Compose does not invent custom Nginx configurations or your business web pages; when needed, you must supply the right config files, a custom image, or supported parameters.
 
-Tương tự:
+Similarly:
 
 ~~~yaml
 services:
@@ -76,9 +76,9 @@ services:
     image: python:3.12-alpine
 ~~~
 
-Image Python có trình thông dịch, **không tự chứa API của bạn**. Bạn phải cung cấp mã nguồn và lệnh chạy phù hợp, hoặc build image ứng dụng riêng.
+A Python image provides the interpreter; **it does not contain your API**. You must supply source code and a suitable run command, or build a dedicated application image.
 
-### 3.2. `build` định nghĩa cách tạo image, không thay thế ứng dụng
+### 3.2. `build` Defines How to Create an Image, Not How the App Behaves
 
 ~~~yaml
 services:
@@ -88,11 +88,11 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-`build` yêu cầu Compose dùng build context và Dockerfile để tạo image. Build có thể hoàn thành nhưng chương trình vẫn lỗi khi chạy do thiếu biến môi trường, chưa có database, sai cổng lắng nghe hoặc lỗi mã nguồn.
+`build` tells Compose to use the build context and Dockerfile to build an image. The build may succeed while the program still fails at runtime due to missing environment variables, an absent database, the wrong listening port, or bugs in source code.
 
-### 3.3. `command` và `entrypoint` điều khiển tiến trình đầu tiên
+### 3.3. `command` and `entrypoint` Control the First Process
 
-Ví dụ một tác vụ chỉ in thông tin rồi thoát:
+Example of a task that merely prints a message and exits:
 
 ~~~yaml
 services:
@@ -101,20 +101,20 @@ services:
     command: ["sh", "-c", "echo job-completed"]
 ~~~
 
-Container `job` có thể chuyển sang trạng thái `exited (0)` ngay sau khi in `job-completed`. Đây là **hành vi bình thường của một tác vụ chạy xong**, không có nghĩa Compose thất bại.
+Container `job` may enter `exited (0)` right after printing `job-completed`. That is **normal behavior for a completed task**, not a Compose failure.
 
-Hai trường cần phân biệt:
+Two fields to distinguish:
 
-- `entrypoint` có thể ghi đè ENTRYPOINT mặc định từ image, xác định chương trình được gọi trước.
-- `command` có thể ghi đè CMD mặc định; khi kết hợp với entrypoint, nó thường là các đối số/lệnh được truyền theo cơ chế của image.
-- Với lệnh cần shell expansion, pipe hay redirect, hãy gọi shell một cách tường minh, ví dụ `command: ["sh", "-c", "echo hello > /tmp/out"]`. Compose không mặc nhiên diễn giải mọi chuỗi `command` như một lệnh shell.
-- Nếu thay `entrypoint`, cần kiểm tra lại image vì việc ghi đè có thể làm mất cơ chế khởi tạo quan trọng của image.
+- `entrypoint` can override the image's default ENTRYPOINT, choosing the initial program invoked.
+- `command` can override the default CMD; when paired with an entrypoint, it typically provides arguments/commands per the image's convention.
+- For commands needing shell expansion, pipes, or redirects, invoke a shell explicitly—e.g., `command: ["sh", "-c", "echo hello > /tmp/out"]`. Compose does not implicitly interpret every `command` string as a shell command.
+- If overriding `entrypoint`, inspect the image first because overriding can skip essential image initialization logic.
 
-Tiến trình chính có kết thúc, bắt tín hiệu dừng và thoát êm hay không là hành vi của chương trình; `stop_grace_period` chỉ cho thời gian để chương trình xử lý việc dừng.
+Whether the main process exits, catches stop signals, and shuts down cleanly depends on the program itself; `stop_grace_period` only grants time for the program to handle shutdown.
 
-## 4. `ports` không có chức năng mở cổng bên trong ứng dụng
+## 4. `ports` Does Not Open a Port Inside the Application
 
-Xét cấu hình:
+Consider:
 
 ~~~yaml
 services:
@@ -125,32 +125,32 @@ services:
       - "8088:8000"
 ~~~
 
-Hai con số mang vai trò khác nhau:
+The two numbers have different roles:
 
 ~~~text
-Trình duyệt trên host: localhost:8088
+Browser on host: localhost:8088
               |
-        Docker publish port
+        Docker publishes port
               |
-Container api: cổng 8000 <--- Python HTTP server phải thực sự lắng nghe
+Container api: port 8000 <--- Python HTTP server must actually listen here
 ~~~
 
-- **8088** là cổng công bố trên máy host.
-- **8000** là cổng đích **bên trong container**.
-- Tiến trình Python phải lắng nghe cổng 8000 và địa chỉ giao diện thích hợp, thường là `0.0.0.0`, để nhận kết nối từ bên ngoài chính container.
+- **8088** is the published port on the host machine.
+- **8000** is the target port **inside the container**.
+- Python must listen on port 8000 and an appropriate interface address—typically `0.0.0.0`—to accept connections coming from outside the container itself.
 
-Nếu sửa thành:
+If you change it to:
 
 ~~~yaml
 ports:
   - "8088:9000"
 ~~~
 
-nhưng Python vẫn lắng nghe 8000, Compose có thể tạo container và thiết lập publish port thành công; truy cập `localhost:8088` vẫn thất bại do **không có tiến trình phục vụ tại container port 9000**.
+while Python still listens on 8000, Compose creates the container and publishes the port successfully, yet accessing `localhost:8088` still fails because **no process is serving container port 9000**.
 
-Nếu ứng dụng chỉ bind `127.0.0.1` **bên trong container**, nó thường không nhận kết nối được chuyển tới địa chỉ network của container từ host/container khác. Phải chỉnh cấu hình lắng nghe của **ứng dụng**, không thể chỉ sửa `ports` để giải quyết.
+If the application binds only to `127.0.0.1` **inside the container**, it usually cannot accept connections forwarded to the container's network address from the host or other containers. You must adjust the **application's** listening address; changing `ports` alone cannot fix it.
 
-### `expose` cũng không khởi chạy máy chủ
+### `expose` Does Not Launch a Server Either
 
 ~~~yaml
 services:
@@ -161,30 +161,30 @@ services:
       - "8000"
 ~~~
 
-`expose` là metadata về cổng container; nó không publish ra host, không tự làm chương trình lắng nghe, và cũng không hoạt động như firewall chỉ cho phép đúng một cổng. Các container cùng network Compose có thể truy cập các cổng mà tiến trình thực sự mở dù không khai báo `expose`, tùy cấu hình mạng và ứng dụng.
+`expose` is container-port metadata; it neither publishes to the host, makes a program listen, nor acts as a firewall restricting access to only that port. Containers on the same Compose network can reach whatever ports a process actually opens even without `expose`, depending on network and app configuration.
 
-## 5. Biến môi trường: Compose truyền giá trị, ứng dụng quyết định sử dụng
+## 5. Environment Variables: Compose Passes Values, the App Decides Whether to Use Them
 
 ~~~yaml
 services:
   web:
     image: nginx:alpine
     environment:
-      APP_MESSAGE: "Xin chao"
+      APP_MESSAGE: "Hello"
       CACHE_HOST: cache
 ~~~
 
-Hai biến sẽ xuất hiện trong môi trường container `web`, nhưng Nginx mặc định **không tự thay nội dung trang HTML vì có `APP_MESSAGE`**, cũng không tự kết nối một service tên `cache` chỉ vì nhận `CACHE_HOST`.
+Both variables appear in the `web` container's environment, yet default Nginx **does not automatically alter its HTML pages because `APP_MESSAGE` is set**, nor does it connect to a `cache` service merely because `CACHE_HOST` exists.
 
-Để biến phát huy tác dụng, cần một trong các điều kiện:
+For a variable to take effect, one of the following is required:
 
-- Ứng dụng có logic **đọc** `APP_MESSAGE`, `CACHE_HOST` và sử dụng giá trị.
-- Entrypoint hoặc script khởi động chuyển biến thành cấu hình thực tế mà ứng dụng hiểu.
-- Công cụ cấu hình/template sinh file từ biến trước khi khởi chạy ứng dụng.
+- The application explicitly **reads** `APP_MESSAGE` or `CACHE_HOST` and uses its value.
+- An entrypoint or startup script translates the variables into concrete configuration the app understands.
+- A config/template tool renders config files from those variables before starting the app.
 
-Vì vậy cần đọc tài liệu của từng image/ứng dụng để biết **tên biến được hỗ trợ và ý nghĩa chính xác**.
+Therefore, read each image/application's documentation to see **supported variable names and their exact semantics**.
 
-### Phân biệt nội suy Compose với biến môi trường của container
+### Distinguishing Compose Interpolation from Container Environment Variables
 
 ~~~yaml
 services:
@@ -196,11 +196,11 @@ services:
       APP_MODE: "${APP_MODE:-development}"
 ~~~
 
-`${HOST_PORT}` được Compose **nội suy trước khi tạo container**, giúp chọn host port. `HOST_PORT` **không tự xuất hiện trong môi trường container** trừ khi khai báo thêm vào `environment:` hoặc `env_file:`. Ngược lại, `APP_MODE` được đưa vào container bởi trường `environment:`, nhưng Python chỉ dùng nó khi mã nguồn có đọc biến này.
+`${HOST_PORT}` is **interpolated by Compose before container creation** to pick the host port. `HOST_PORT` **does not automatically appear inside the container's environment** unless also declared in `environment:` or `env_file:`. Conversely, `APP_MODE` is injected into the container via `environment:`, yet Python only uses it if the source code reads that variable.
 
-Tệp `.env` thường cung cấp giá trị cho nội suy Compose. `env_file:` ở cấp service là cơ chế **đưa biến vào môi trường container**. Hai cơ chế có thể phối hợp nhưng không đồng nghĩa.
+`.env` primarily supplies values for Compose interpolation. Service-level `env_file:` injects **variables into the container environment**. Both can work together, yet they are not synonymous.
 
-## 6. Volume: dữ liệu bền vững chỉ khi chương trình ghi đúng vị trí
+## 6. Volumes: Data Persists Only When the Program Writes to the Right Path
 
 ~~~yaml
 services:
@@ -214,23 +214,23 @@ volumes:
   cache_data:
 ~~~
 
-Compose tạo/gắn named volume `cache_data` tại `/data`. Redis với `--appendonly yes` sử dụng cơ chế AOF để lưu trạng thái xuống đường dẫn dữ liệu, nên có thể giữ dữ liệu khi container được tạo lại **nếu các tệp dữ liệu thật sự nằm trong mount**.
+Compose creates/mounts the named volume `cache_data` at `/data`. Redis with `--appendonly yes` uses AOF persistence at its data path, so data survives container recreation **when data files actually live inside the mount**.
 
-Nếu chương trình lại ghi vào `/tmp/state.json` hoặc một thư mục khác ngoài mount, việc gắn volume vào `/data` **không bảo vệ** dữ liệu đó khi container bị xóa. Tương tự, cấu hình bind mount `./uploads:/uploads` không khiến ứng dụng tự chuyển nơi lưu file upload sang `/uploads`.
+If a program instead writes to `/tmp/state.json` or another directory outside the mount, mounting a volume at `/data` **does not protect** that data when the container is removed. Likewise, configuring a bind mount `./uploads:/uploads` does not make an application automatically start saving uploads to `/uploads`.
 
-| Tình huống | Trạng thái dữ liệu |
+| Situation | Data state |
 | --- | --- |
-| `docker compose stop` | Container và volume còn; lớp ghi của container cũng còn |
-| `docker compose down` | Container bị gỡ; named volume được giữ theo mặc định |
-| `docker compose down -v` | Named/anonymous volume do Compose quản lý có thể bị xóa cùng dữ liệu trong đó |
-| Tái tạo container không có volume phù hợp | Dữ liệu trong lớp ghi container cũ không còn |
-| Dùng bind mount từ thư mục host | File trong thư mục host không tự bị xóa bởi `down -v` |
+| `docker compose stop` | Container and volume remain; container writable layer remains too |
+| `docker compose down` | Container is removed; named volumes are kept by default |
+| `docker compose down -v` | Compose-managed named/anonymous volumes and their data can be deleted |
+| Recreating container without a suitable volume | Data in the old container's writable layer is gone |
+| Using a bind mount from a host directory | Files in the host directory are not automatically deleted by `down -v` |
 
-Một volume có thể che khuất nội dung đã có trong thư mục image tại điểm mount. Kiểm tra kỹ đường dẫn thực tế, quyền ghi, user chạy tiến trình và cách ứng dụng flush dữ liệu. **“Đã có volume” là điều kiện hạ tầng, không phải chứng nhận backup hoặc bảo đảm dữ liệu đã được lưu.**
+A volume mount can shadow files already present in the image at the mount point. Verify the actual path, write permissions, process user, and how the app flushes data. **"Having a volume" is an infrastructure prerequisite, not a backup guarantee or proof that data was saved.**
 
-## 7. Network và phụ thuộc: có đường kết nối chưa có nghĩa ứng dụng đã giao tiếp
+## 7. Networks and Dependencies: Having a Route Does Not Mean Apps Communicate
 
-Các service trong một project Compose mặc định thường tham gia network chung. Ví dụ:
+Services in a Compose project join a shared default network. Example:
 
 ~~~yaml
 services:
@@ -240,9 +240,9 @@ services:
     image: redis:7-alpine
 ~~~
 
-Trên network mặc định, container `web` có thể phân giải hostname `cache` theo tên service. Nhưng Nginx mặc định **không biết cần giao tiếp Redis**; ứng dụng hoặc cấu hình proxy/driver phải chủ động tạo kết nối tới `cache:6379`.
+On the default network, `web` can resolve hostname `cache` by service name. However, default Nginx **does not know it should talk to Redis**; your application or proxy/driver configuration must actively open a connection to `cache:6379`.
 
-### `depends_on` quyết định thứ tự, không viết logic retry cho ứng dụng
+### `depends_on` Controls Order, Not Application Retry Logic
 
 ~~~yaml
 services:
@@ -256,9 +256,9 @@ services:
     image: redis:7-alpine
 ~~~
 
-`service_started` chỉ yêu cầu `cache` đã được khởi động theo thứ tự do Compose điều phối; điều đó **không chứng minh Redis đã sẵn sàng nhận yêu cầu**.
+`service_started` only asks Compose to start `cache` first in startup order; it **does not prove Redis is ready to serve requests**.
 
-Một lựa chọn mạnh hơn:
+A stronger option:
 
 ~~~yaml
 services:
@@ -277,13 +277,13 @@ services:
       retries: 5
 ~~~
 
-Trong `docker compose up`, Compose chờ healthcheck của `cache` đạt healthy trước khi khởi động service phụ thuộc theo điều kiện này. Nhưng ứng dụng `web` vẫn cần cơ chế retry và xử lý lỗi kết nối, vì Redis có thể mất kết nối **sau khi web đã chạy**.
+During `docker compose up`, Compose waits for `cache`'s healthcheck to turn healthy before starting dependent services with this condition. Still, `web` needs retry and connection-error handling because Redis could drop connections **after `web` has started**.
 
-Và dù `web` có phụ thuộc vào `cache`, Compose không tự truyền dữ liệu, tự gọi API hay tự cấu hình Nginx làm Redis client.
+And even though `web` depends on `cache`, Compose does not transfer data, call APIs, or turn Nginx into a Redis client on its own.
 
-## 8. Healthcheck, trạng thái running và hành vi nghiệp vụ
+## 8. Healthchecks, Running State, and Business Behavior
 
-Một container có thể ở trạng thái `running` vì tiến trình chính chưa thoát, nhưng vẫn không phản hồi HTTP hoặc đang bị lỗi logic.
+A container can remain `running` because its main process hasn't exited, while still failing to serve HTTP or suffering logic errors.
 
 ~~~yaml
 services:
@@ -302,19 +302,19 @@ services:
       start_period: 5s
 ~~~
 
-Healthcheck chạy lệnh Python **bên trong container** để thử yêu cầu HTTP tới loopback container trên cổng 8000. Nếu phép kiểm tra thất bại đủ số lần, Docker ghi trạng thái `unhealthy`.
+The healthcheck runs a Python command **inside the container** to make an HTTP request to container loopback on port 8000. If it fails enough times, Docker records status `unhealthy`.
 
-Phân biệt:
+Distinguish:
 
-- **Running:** tiến trình chính còn hoạt động.
-- **Healthy:** lệnh healthcheck được cấu hình gần đây trả về thành công.
-- **Ứng dụng đúng nghiệp vụ:** những chức năng thật sự quan trọng vẫn trả kết quả đúng, cần được kiểm chứng riêng.
+- **Running:** the main process is still alive.
+- **Healthy:** the configured healthcheck recently succeeded.
+- **Business-correct:** critical features actually return valid results, which must be verified separately.
 
-Phép kiểm tra `GET /` thành công **không chứng minh** mọi endpoint, database transaction hoặc external API đều ổn. Hơn nữa, trạng thái `unhealthy` **không mặc định làm Compose tự restart container**. Chính sách `restart: unless-stopped` thường phản ứng với việc tiến trình container thoát, không phải với một healthcheck thất bại khi tiến trình vẫn chạy.
+A passing `GET /` check **does not prove** all endpoints, database transactions, or external APIs are healthy. Moreover, `unhealthy` **does not cause Compose to automatically restart a container by default**. `restart: unless-stopped` reacts to container process exit, not a failing healthcheck while the process keeps running.
 
-## 9. Secrets: có file secret không có nghĩa ứng dụng sẽ đọc
+## 9. Secrets: Having a Secret File Does Not Mean the App Reads It
 
-Compose có thể khai báo secret từ một file nguồn, sau đó cấp quyền cho service:
+Compose can declare a secret from a source file and grant a service access:
 
 ~~~yaml
 services:
@@ -332,23 +332,23 @@ secrets:
     file: ./api-token.txt
 ~~~
 
-Trong ví dụ này, trước khi chạy phải có file `api-token.txt` tại đường dẫn được chỉ định. Compose cung cấp file secret cho container dưới `/run/secrets/api_token` theo cấu hình mặc định. Lệnh minh họa chỉ **kiểm tra file có thể đọc** và không in giá trị; một ứng dụng thực tế cần chủ động mở file hoặc được cấu hình trỏ tới đường dẫn đó.
+Here, `api-token.txt` must exist at the specified path before running. Compose provides the secret file at `/run/secrets/api_token` by default. The sample command only **checks whether the file is readable** without printing its value; a real application must actively open the file or be configured to point to that path.
 
-Lưu ý: cơ chế `secrets` của Compose không tự làm image/ứng dụng hiểu bí mật, cũng không bảo đảm file nguồn trên host đã được mã hóa hoặc quản lý vòng đời đúng cách. Không đưa mật khẩu thật vào ví dụ, log hoặc file Compose được commit công khai.
+Note: Compose `secrets` does not automatically teach an image/app how to use secrets, nor does it guarantee the host source file is encrypted or lifecycle-managed properly. Never put real passwords into examples, logs, or publicly committed Compose files.
 
-## 10. Lab: một Compose stack nhưng hai trách nhiệm riêng
+## 10. Lab: One Compose Stack, Two Separate Responsibilities
 
-Thí nghiệm sử dụng HTTP service Python và Redis. Mục đích là quan sát **cùng lúc**:
+This experiment uses a Python HTTP service and Redis to observe **simultaneously**:
 
-1. Compose chuyển `APP_MESSAGE` vào container; **mã Python đọc biến này** để tạo phản hồi HTTP.
-2. Compose cũng chuyển `CACHE_HOST=cache`; nhưng mã Python **chưa đọc và chưa kết nối Redis**.
-3. Compose publish cổng host `8088` đến container `8000`; Python **chủ động lắng nghe** `0.0.0.0:8000`.
-4. Compose gắn volume Redis; Redis **chủ động ghi dữ liệu** vào `/data`.
-5. Healthcheck và `depends_on` kiểm tra/điều phối khởi động; chúng không thay thế nghiệp vụ ứng dụng.
+1. Compose passes `APP_MESSAGE` into the container; **Python code reads this variable** to build its HTTP response.
+2. Compose also passes `CACHE_HOST=cache`, yet the Python code **does not read it or connect to Redis**.
+3. Compose publishes host port `8088` to container `8000`; Python **actively listens** on `0.0.0.0:8000`.
+4. Compose attaches a Redis volume; Redis **actively writes data** to `/data`.
+5. Healthchecks and `depends_on` verify/order startup; they do not replace application logic.
 
-**Điều kiện:** Docker Engine/Desktop đang chạy, `docker compose version` thành công, có kết nối tới registry để tải image và cổng host 8088 chưa được dùng. Tạo thư mục lab riêng với duy nhất tệp `compose.yaml` sau.
+**Prerequisites:** Docker Engine/Desktop running, `docker compose version` succeeding, registry connectivity to pull images, and host port 8088 free. Create a dedicated lab directory containing only this `compose.yaml`.
 
-### Bước 1: Tạo `compose.yaml`
+### Step 1: Create `compose.yaml`
 
 ~~~yaml
 name: declared-vs-runtime-lab
@@ -376,7 +376,7 @@ services:
 
         HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
     environment:
-      APP_MESSAGE: "Xin chao tu Docker Compose"
+      APP_MESSAGE: "Hello from Docker Compose"
       CACHE_HOST: cache
     ports:
       - "8088:8000"
@@ -408,9 +408,9 @@ volumes:
   redis_data:
 ~~~
 
-Đây là thí nghiệm tối giản, không yêu cầu Dockerfile. Python chạy mã nhúng qua `command`; Redis dùng image có sẵn và AOF để duy trì dữ liệu. Service `web` không có thư viện Redis client hay đoạn mã gọi Redis, vì vậy **không nên suy đoán nó đã kết nối `cache`** chỉ từ `CACHE_HOST` và `depends_on`.
+This is a minimal experiment requiring no Dockerfile. Python runs inline code via `command`; Redis uses an official image with AOF persistence. Service `web` has no Redis client library or code calling Redis, so **do not infer it connected to `cache`** just from `CACHE_HOST` and `depends_on`.
 
-### Bước 2: Kiểm tra YAML và khởi chạy
+### Step 2: Validate YAML and Start
 
 ~~~bash
 docker compose config --quiet
@@ -420,42 +420,42 @@ docker compose ps
 docker compose logs --tail=30 web
 ~~~
 
-`config --quiet` kiểm tra cú pháp/model Compose và giá trị cần nội suy; `config` cho biết cấu hình cuối cùng. `up -d` tạo/khởi động container và tài nguyên. `ps` hiển thị trạng thái; hai container có thể cần thêm thời gian để đạt healthy.
+`config --quiet` validates syntax/Compose model and interpolation values; `config` prints the resolved configuration. `up -d` creates/starts containers and resources. `ps` displays status; both containers may take a few seconds to become healthy.
 
-### Bước 3: Kiểm tra hành vi HTTP và biến môi trường
+### Step 3: Verify HTTP Behavior and Environment Variables
 
-Trên host, dùng trình duyệt mở `http://localhost:8088/`, hoặc gọi:
+On the host, open `http://localhost:8088/` in a browser or run:
 
 ~~~bash
 curl http://localhost:8088/
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
-Xin chao tu Docker Compose
+Hello from Docker Compose
 ~~~
 
-Đây là kết quả do mã Python **đọc `APP_MESSAGE` và gửi HTTP response**. Trong container, kiểm tra:
+This output is produced by Python **reading `APP_MESSAGE` and sending the HTTP response**. Inside the container, verify:
 
 ~~~bash
 docker compose exec web printenv APP_MESSAGE
 docker compose exec web printenv CACHE_HOST
 ~~~
 
-Kết quả tương ứng là `Xin chao tu Docker Compose` và `cache`. Tuy nhiên `CACHE_HOST` vẫn chỉ là một chuỗi trong môi trường; không có kết nối Redis nào được tạo tự động vì biến đó.
+The outputs are `Hello from Docker Compose` and `cache`, respectively. Yet `CACHE_HOST` is still just a string in the environment; no Redis connection is automatically created because of it.
 
-### Bước 4: Chứng minh Redis ghi được dữ liệu thật
+### Step 4: Prove Redis Actually Persists Data
 
 ~~~bash
 docker compose exec cache redis-cli PING
-docker compose exec cache redis-cli SET lesson_key "du-lieu-redis"
+docker compose exec cache redis-cli SET lesson_key "redis-data"
 docker compose exec cache redis-cli GET lesson_key
 ~~~
 
-Dự kiến nhận `PONG`, `OK`, `"du-lieu-redis"`. Redis xử lý lệnh, còn volume chỉ cung cấp đường lưu trữ.
+Expect `PONG`, `OK`, and `"redis-data"`. Redis processes the commands while the volume simply provides the storage path.
 
-Thử gỡ rồi dựng lại stack:
+Tear down and bring the stack back up:
 
 ~~~bash
 docker compose down
@@ -463,18 +463,18 @@ docker compose up -d
 docker compose exec cache redis-cli GET lesson_key
 ~~~
 
-Dữ liệu trong named volume `redis_data` vẫn còn theo mặc định sau `down`. Nếu ứng dụng ghi dữ liệu ngoài điểm mount, việc tồn tại volume sẽ không mang lại kết quả như vậy.
+Data in named volume `redis_data` persists by default after `down`. Had the app written outside the mount point, having the volume would not produce this result.
 
-### Bước 5: Cố ý tạo lỗi “YAML hợp lệ nhưng ứng dụng không truy cập được”
+### Step 5: Intentionally Inject a "Valid YAML, Unreachable App" Error
 
-Trong service `web`, chỉ đổi phần `ports:` thành:
+In `web`, change only `ports:` to:
 
 ~~~yaml
 ports:
   - "8088:9000"
 ~~~
 
-**Giữ nguyên lệnh Python** đang lắng nghe cổng `8000`, rồi chạy:
+**Keep the Python command untouched** (still listening on port `8000`), then run:
 
 ~~~bash
 docker compose config --quiet
@@ -482,131 +482,131 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Cấu hình vẫn có thể hợp lệ và container có thể tiếp tục chạy, nhưng truy cập `http://localhost:8088/` sẽ thất bại vì host port 8088 đã được chuyển tới **container port 9000**, nơi Python không lắng nghe. Thậm chí healthcheck `web` có thể tiếp tục báo healthy vì nó kiểm tra **trực tiếp cổng 8000 bên trong container**.
+Configuration remains valid and the container keeps running, yet `http://localhost:8088/` fails because host port 8088 now forwards to **container port 9000**, where Python is not listening. Even `web`'s healthcheck may keep reporting healthy because it probes **container port 8000 directly**.
 
-Đây là ví dụ quan trọng: **YAML hợp lệ + container running + healthcheck healthy vẫn chưa chứng minh cổng host đang hoạt động theo mong muốn**.
+This is an important demonstration: **valid YAML + running container + healthy healthcheck still does not prove the host port works as intended**.
 
-Sửa lại thành:
+Change it back to:
 
 ~~~yaml
 ports:
   - "8088:8000"
 ~~~
 
-Sau đó chạy `docker compose up -d` để áp dụng thay đổi và kiểm tra HTTP lần nữa.
+Then run `docker compose up -d` to apply the fix and re-test HTTP.
 
-### Bước 6: Sửa biến nhưng ứng dụng có thực sự dùng không?
+### Step 6: Edit a Variable—Does the App Actually Use It?
 
-Thay `APP_MESSAGE`:
+Change `APP_MESSAGE`:
 
 ~~~yaml
 environment:
-  APP_MESSAGE: "Thong diep moi"
+  APP_MESSAGE: "New message"
   CACHE_HOST: cache
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose up -d
 curl http://localhost:8088/
 ~~~
 
-Phản hồi chuyển thành `Thong diep moi` vì ứng dụng Python **có đọc** `APP_MESSAGE` khi xử lý request và container được tạo lại để nhận giá trị môi trường mới.
+The response changes to `New message` because Python **reads** `APP_MESSAGE` on each request and the container was recreated with the new environment value.
 
-Bây giờ thay riêng `CACHE_HOST` thành `some-other-name`. Compose sẽ đưa giá trị mới vào container sau `up -d`, nhưng phản hồi HTTP **không thay đổi**: mã Python không sử dụng biến `CACHE_HOST` cho chức năng HTTP và cũng không thực hiện truy vấn Redis. Việc khai báo một biến không tự sinh ra hành vi ứng dụng.
+Now change only `CACHE_HOST` to `some-other-name`. Compose injects the new value into the container after `up -d`, yet the HTTP response **does not change**: the Python code neither uses `CACHE_HOST` for HTTP output nor queries Redis. Declaring a variable does not generate application behavior by itself.
 
-### Bước 7: Dọn môi trường thí nghiệm
+### Step 7: Clean Up the Lab Environment
 
-Khi đã hoàn tất, dùng:
+When done, run:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh trên giữ named volume. Chỉ khi không cần dữ liệu thử nghiệm và xác nhận đúng project lab:
+This preserves named volumes. Only if you no longer need the test data and have confirmed the exact lab project:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Lệnh `-v` xóa named volume do project quản lý, nên không sử dụng tùy tiện với database/file cần bảo tồn.
+`-v` deletes named volumes managed by the project, so never run it carelessly on databases or files you need to preserve.
 
-## 11. Quy trình chẩn đoán: kiểm tra từng lớp theo đúng thứ tự
+## 11. Diagnostic Workflow: Check Each Layer in Order
 
-Khi hệ thống không hoạt động như mong đợi, đặt các câu hỏi sau thay vì chỉ xem `compose.yaml`.
+When a system fails to behave as expected, ask these questions rather than staring only at `compose.yaml`.
 
-| Câu hỏi cần trả lời | Cách kiểm tra | Kết luận có thể rút ra |
+| Question to answer | How to check | Conclusion you can draw |
 | --- | --- | --- |
-| Compose đã hiểu file và biến đúng chưa? | `docker compose config` | Model sau khi merge/nội suy; **chưa** kiểm chứng runtime |
-| Container service đã được tạo/chạy chưa? | `docker compose ps -a` | Trạng thái `running`, `exited`, `healthy`, cổng publish |
-| Tiến trình thực hiện điều gì? | `docker compose logs web` | Log khởi động, request, lỗi ứng dụng nếu được ghi ra stdout/stderr |
-| Biến đã vào container chưa? | `docker compose exec web printenv APP_MESSAGE` | Có biến trong môi trường; **chưa** chứng minh mã nguồn đã dùng |
-| Cổng có phản hồi bên trong container không? | Healthcheck hoặc lệnh HTTP phù hợp trong container | Tiến trình có phục vụ endpoint nội bộ |
-| Cổng host có nhận kết nối không? | `curl http://localhost:8088/` | Có thể truy cập qua publish port từ host |
-| Service phụ thuộc có thực sự sẵn sàng không? | `docker compose ps` và healthcheck/log của service đó | Sức khỏe theo phép kiểm tra được cấu hình |
-| Dữ liệu có được lưu vào mount không? | Truy vấn ứng dụng trước/sau `down`–`up`, kiểm tra volume | Có lưu bền vững theo đúng đường dẫn/thiết kế |
-| Secret có được cấp và ứng dụng đọc chưa? | Kiểm tra file secret tồn tại và log an toàn của ứng dụng | Chỉ xác minh cách cấp; không in giá trị bí mật |
+| Did Compose parse files and variables right? | `docker compose config` | Resolved model after merging/interpolation; **does not** prove runtime works |
+| Were service containers created/started? | `docker compose ps -a` | Status `running`, `exited`, `healthy`, published ports |
+| What is the process doing? | `docker compose logs web` | Startup logs, requests, app errors written to stdout/stderr |
+| Did the variable enter the container? | `docker compose exec web printenv APP_MESSAGE` | Variable exists in environment; **does not** prove code used it |
+| Does the port respond inside the container? | Healthcheck or appropriate internal HTTP check | Process serves the internal endpoint |
+| Does the host port accept connections? | `curl http://localhost:8088/` | Reachable via published port from host |
+| Is the dependent service truly ready? | `docker compose ps` and that service's healthcheck/logs | Health per the configured probe |
+| Is data written inside the mount? | Query app before/after `down`–`up`, inspect volume | Persists properly per path/design |
+| Was the secret provided and read by the app? | Verify secret file exists and check safe app logs | Verifies delivery only; never print secret values |
 
-Mỗi câu trả lời giới hạn ở **lớp được kiểm tra**. Ví dụ: có biến trong `printenv` không chứng minh chương trình dùng biến; có Redis healthy không chứng minh API ứng dụng đã dùng Redis thành công.
+Each answer is scoped strictly to **the layer checked**. Seeing a variable in `printenv` does not prove the program uses it; seeing Redis healthy does not prove the API uses Redis successfully.
 
-## 12. Lỗi tư duy thường gặp và cách sửa
+## 12. Common Mental Mistakes and How to Fix Them
 
-### Nhầm 1: “Đã publish port thì ứng dụng phải truy cập được”
+### Mistake 1: "If the port is published, the app must be reachable"
 
-**Sai ở chỗ:** publish port chỉ là ánh xạ network. Chương trình phải lắng nghe đúng container port/giao diện, có thể phải chờ khởi tạo xong. Cần xem `command`, log, healthcheck và thử endpoint từ trong container rồi từ host.
+**What is wrong:** port publishing is only a network mapping. The program must listen on the matching container port/interface and finish initializing. Check `command`, logs, and healthchecks, then test the endpoint inside the container before testing from the host.
 
-### Nhầm 2: “Khai báo `environment` là ứng dụng sẽ có tính năng đó”
+### Mistake 2: "Declaring `environment` gives the app that feature"
 
-**Sai ở chỗ:** biến chỉ là dữ liệu đầu vào. Image/ứng dụng cần hỗ trợ tên biến hoặc mã phải đọc biến. Đối chiếu tài liệu image, code và cấu hình được sinh ra khi startup.
+**What is wrong:** variables are merely inputs. The image/app must support that variable name or source code must read it. Cross-check image docs, source code, and configs generated at startup.
 
-### Nhầm 3: “`depends_on` nghĩa là các service sẽ luôn kết nối ổn định”
+### Mistake 3: "`depends_on` means services will always stay connected"
 
-**Sai ở chỗ:** `depends_on` điều phối vòng đời, có thể chờ healthy lúc khởi động nhưng không triển khai cơ chế retry, timeout, circuit breaker hay reconnect trong chương trình.
+**What is wrong:** `depends_on` orchestrates lifecycle and can wait for healthy at startup, but it does not implement retries, timeouts, circuit breakers, or reconnects in your program.
 
-### Nhầm 4: “Container running là API healthy”
+### Mistake 4: "Container running means API healthy"
 
-**Sai ở chỗ:** tiến trình có thể còn sống nhưng không phục vụ request hoặc trả kết quả sai. Thiết kế healthcheck đúng mức, thêm kiểm thử nghiệp vụ, log và metrics thích hợp.
+**What is wrong:** a process can stay alive without serving requests or while returning wrong responses. Design proper healthchecks and add functional tests, logs, and metrics.
 
-### Nhầm 5: “Thêm volume là dữ liệu chắc chắn bền vững”
+### Mistake 5: "Adding a volume guarantees data persistence"
 
-**Sai ở chỗ:** phải gắn đúng đường dẫn chương trình dùng, có quyền ghi và bảo đảm ứng dụng thực sự flush dữ liệu. Cần hiểu `down` khác `down -v` và có sao lưu đối với dữ liệu cần giữ.
+**What is wrong:** you must mount the exact path the program writes to, grant write permissions, and ensure the app flushes data. Know how `down` differs from `down -v` and back up critical data.
 
-### Nhầm 6: “Khai báo secret thì ứng dụng tự xác thực”
+### Mistake 6: "Declaring a secret means the app authenticates automatically"
 
-**Sai ở chỗ:** secret được cấp dưới dạng file theo cấu hình, còn mã hoặc entrypoint phải đọc và dùng đúng giao thức. Cơ chế Compose không thay thế quản lý bí mật của tổ chức.
+**What is wrong:** secrets are delivered as files as configured, while code or entrypoints must read and use them with the right protocol. Compose secrets do not replace organizational secret management.
 
-### Nhầm 7: “`restart: always` sẽ tự sửa lỗi healthy/unhealthy”
+### Mistake 7: "`restart: always` fixes healthy/unhealthy errors"
 
-**Sai ở chỗ:** restart policy dựa vào điều kiện vòng đời container mà Docker hỗ trợ; nó không tự sửa logic chương trình và không mặc định restart khi riêng healthcheck chuyển thành unhealthy.
+**What is wrong:** restart policies act on container lifecycle exit conditions supported by Docker; they do not fix program logic and do not automatically restart a container merely because its healthcheck turned unhealthy.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. **Một service khai báo `ports: ["9000:8080"]` nhưng ứng dụng bên trong lắng nghe 7000. Vì sao không truy cập được `localhost:9000`?**  
-   Vì Docker chuyển yêu cầu đến container port 8080, nhưng không có chương trình phục vụ tại đó. Phải sửa port mapping hoặc cổng lắng nghe của ứng dụng.
+1. **A service declares `ports: ["9000:8080"]`, but the app inside listens on 7000. Why is `localhost:9000` unreachable?**  
+   Because Docker forwards traffic to container port 8080, where nothing is listening. You must fix either the port mapping or the app's listening port.
 
-2. **Compose đã truyền `DATABASE_URL`; vì sao API vẫn dùng database mặc định?**  
-   Có thể ứng dụng không đọc biến đó, tên biến không đúng hoặc entrypoint/config ưu tiên nguồn khác. Phải kiểm tra tài liệu và mã nguồn.
+2. **Compose passed `DATABASE_URL`; why is the API still using its default database?**  
+   The app might not read that variable, the variable name may be wrong, or the entrypoint/config prioritizes another source. Check docs and source code.
 
-3. **Service A có `depends_on` B với `condition: service_healthy`. Có cần logic retry khi A gọi B không?**  
-   Có. B có thể mất kết nối sau khi A khởi chạy; healthcheck ban đầu không bảo đảm kết nối dài hạn.
+3. **Service A has `depends_on` B with `condition: service_healthy`. Does A still need retry logic when calling B?**  
+   Yes. B can lose connectivity after A starts; an initial healthcheck does not guarantee permanent connectivity.
 
-4. **Redis dùng named volume ở `/data` nhưng ứng dụng thực tế ghi vào `/other`. Dữ liệu ở `/other` có được volume đó bảo vệ không?**  
-   Không. Cần mount tại đúng đường ghi hoặc điều chỉnh cấu hình ứng dụng.
+4. **Redis mounts a named volume at `/data`, yet the app actually writes to `/other`. Does that volume protect data in `/other`?**  
+   No. Mount at the actual write path or adjust the application configuration.
 
-5. **Container đang `running` và có `APP_MESSAGE` trong `printenv`, nhưng trang HTTP không đổi. Điều gì cần xem?**  
-   Mã xử lý HTTP, cách tạo phản hồi, cổng/ngữ cảnh request, cách chương trình nạp cấu hình và việc container đã được tạo lại để nhận biến mới hay chưa.
+5. **The container is `running` and `printenv` shows `APP_MESSAGE`, yet the HTTP page did not change. What should you check?**  
+   The HTTP handler code, response-building logic, request port/context, how the program loads configuration, and whether the container was recreated to pick up the new variable.
 
-6. **Muốn biết một service đang hoạt động đúng, có nên dừng kiểm tra ở `docker compose config` không?**  
-   Không. Cần theo dõi `ps`, `logs`, healthcheck và kiểm tra request/dữ liệu thực tế.
+6. **To confirm a service works properly, should you stop checking after `docker compose config`?**  
+   No. Inspect `ps`, `logs`, healthchecks, and test actual requests/data.
 
-**Ghi nhớ:** Compose mô tả và thiết lập **điều kiện vận hành**; chính process trong container quyết định cách đọc cấu hình, lắng nghe network, xử lý request, ghi dữ liệu và đáp ứng lỗi. Dựng stack có thể tái tạo phải kiểm tra cả **cấu hình Compose** lẫn **hành vi thật của ứng dụng**.
+**Key takeaway:** Compose describes and establishes **operating conditions**; the process inside each container determines how configuration is read, how sockets are bound, how requests are handled, where data is written, and how errors are handled. Building reproducible stacks requires verifying both the **Compose configuration** and **actual application behavior**.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Compose file reference — services](https://docs.docker.com/reference/compose-file/services/): các trường `image`, `build`, `command`, `entrypoint`, `ports`, `environment`, `volumes`, `depends_on`, `healthcheck`, `restart`.
-- Docker Docs — [Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): network mặc định, service discovery và cổng host/container.
-- Docker Docs — [Set environment variables within a container](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): `environment`, `env_file`; phân biệt với nội suy biến.
-- Docker Docs — [Compose volumes](https://docs.docker.com/reference/compose-file/volumes/) và [storage overview](https://docs.docker.com/engine/storage/): mount và dữ liệu bền vững.
-- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): secret dưới dạng file cho service.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/), [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/) và [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): kiểm tra cấu hình, chạy và gỡ stack.
+- Docker Docs — [Compose file reference — services](https://docs.docker.com/reference/compose-file/services/): `image`, `build`, `command`, `entrypoint`, `ports`, `environment`, `volumes`, `depends_on`, `healthcheck`, `restart`.
+- Docker Docs — [Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): default network, service discovery, and host/container ports.
+- Docker Docs — [Set environment variables within a container](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): `environment`, `env_file`; distinction from variable interpolation.
+- Docker Docs — [Compose volumes](https://docs.docker.com/reference/compose-file/volumes/) and [storage overview](https://docs.docker.com/engine/storage/): mounts and persistent data.
+- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): file-based secrets for services.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/), [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/), and [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): validating config, starting, and tearing down stacks.

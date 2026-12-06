@@ -1,223 +1,223 @@
-# Lựa chọn Recreate có kế hoạch cho thay đổi không hỗ trợ đa phiên bản
+# Planned Recreate Strategy for Changes Without Multi-Version Support
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, Recreate là chiến lược triển khai phù hợp khi phiên bản cũ và phiên bản mới không thể cùng chạy trong một khoảng thời gian. Tình huống này thường xuất hiện khi thay đổi giao thức nội bộ không tương thích, thay đổi schema dữ liệu theo cách phá vỡ khả năng đọc/ghi của phiên bản cũ, nâng cấp runtime hoặc thư viện có trạng thái dùng chung không tương thích, hay chuyển đổi một thành phần chỉ cho phép một phiên bản hoạt động.
+Within the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, Recreate is the appropriate deployment strategy when the old version and new version cannot run concurrently for a period of time. This situation commonly arises with incompatible internal protocol changes, database schema changes that break the old version's ability to read/write, runtime or library upgrades involving incompatible shared state, or transitions of a component that permits only a single active version.
 
-Recreate dừng các Pod của phiên bản cũ trước khi tạo Pod mới. Đổi lại, dịch vụ có một khoảng gián đoạn có chủ đích. Vì vậy lựa chọn Recreate cần đi kèm kế hoạch downtime, kiểm soát traffic, dừng producer/consumer, hoàn tất hoặc drain công việc đang chạy, sao lưu và migration dữ liệu, triển khai phiên bản mới, xác minh health rồi mới mở traffic lại. Nếu không thể chấp nhận downtime, cần xem xét lại thiết kế thay đổi để hỗ trợ tương thích nhiều phiên bản hoặc tạo ranh giới cô lập khác.
+Recreate stops Pods of the old version before creating new Pods. In exchange, the service incurs an intentional period of interruption. Therefore, choosing Recreate must come with a downtime plan, traffic controls, stopping producers/consumers, completing or draining in-flight work, backing up and migrating data, deploying the new version, verifying health, and only then reopening traffic. If downtime cannot be accepted, reconsider the change design to support multi-version compatibility or introduce another isolation boundary.
 
-Bài học này giúp người học nhận diện trường hợp thực sự cần Recreate, phân biệt giới hạn tương thích với lựa chọn vận hành, lập kế hoạch downtime có thể đo lường, thực hiện rollout trên Kubernetes, bảo vệ dữ liệu và side effect, xác định điều kiện rollback/roll-forward và tổ chức diễn tập trước khi thực hiện trên production.
+This lesson helps learners recognize scenarios that genuinely require Recreate, distinguish compatibility constraints from operational preferences, plan measurable downtime, execute rollouts on Kubernetes, protect data and side effects, establish rollback/roll-forward criteria, and organize rehearsals prior to production execution.
 
-## 1. Vì sao có thay đổi không hỗ trợ đa phiên bản?
+## 1. Why do changes lack multi-version support?
 
-Trong nhiều chiến lược rollout, phiên bản cũ và mới cùng tồn tại trong một khoảng thời gian. Điều này chỉ an toàn khi hai phiên bản có thể cùng đọc/ghi dữ liệu, giao tiếp với nhau và xử lý trạng thái đang hoạt động.
+In many rollout strategies, old and new versions coexist temporarily. This is safe only when both versions can read/write data together, communicate with each other, and handle active state.
 
-Một thay đổi không hỗ trợ đa phiên bản có thể xảy ra khi:
+A change lacking multi-version support can occur when:
 
-- Phiên bản mới đổi wire protocol mà phiên bản cũ không parse được, hoặc ngược lại.
-- Database migration đổi kiểu dữ liệu, rename/drop column hoặc thay semantics khiến binary cũ lỗi ngay khi truy vấn.
-- Hai phiên bản dùng chung file/state/lock nhưng định dạng hoặc thuật toán không tương thích.
-- Nâng cấp runtime/native library làm extension hoặc shared memory không thể cùng tồn tại.
-- Thay đổi encryption/signing format khiến một phiên bản không thể đọc token hoặc ciphertext do phiên bản kia tạo.
-- Chỉ có một leader/worker được phép chạy một loại tác vụ và hai phiên bản cùng hoạt động có thể tạo duplicate side effect.
-- Thiết bị, agent hoặc protocol downstream chỉ cho phép một phiên bản client/server hoạt động tại một thời điểm.
+- The new version changes a wire protocol the old version cannot parse, or vice versa.
+- A database migration alters data types, renames/drops columns, or changes semantics so the old binary fails immediately on query.
+- Both versions share files/state/locks with incompatible formats or algorithms.
+- A runtime/native library upgrade prevents extensions or shared memory from coexisting.
+- Encryption/signing format changes prevent one version from reading tokens or ciphertext created by the other.
+- Only one leader/worker may execute a task type, and two active versions would produce duplicate side effects.
+- Downstream devices, agents, or protocols allow only one client/server version active at a time.
 
-Ví dụ: phiên bản `orders-api:v3` lưu `amount` bằng integer cents, còn phiên bản `v4` thay trường này thành decimal với semantics mới và bỏ logic đọc format cũ. Nếu `v3` còn chạy trong lúc migration đã chuyển dữ liệu sang format mới, request đến Pod cũ có thể lỗi hoặc ghi sai dữ liệu. Nếu `v4` chạy trước migration, nó cũng có thể không đọc được schema hiện tại. Khi không thể tạo giai đoạn tương thích, cần dừng workload cũ, chuyển dữ liệu có kiểm soát rồi mới chạy workload mới.
+For example: `orders-api:v3` stores `amount` as integer cents, whereas `v4` changes the field to decimal with new semantics and removes legacy format parsing. If `v3` keeps running after migration converts data to the new format, requests hitting old Pods may fail or write corrupted data. If `v4` runs before migration, it likewise may fail to read the current schema. When a compatibility window cannot be built, you must stop old workloads, migrate data under control, and then start new workloads.
 
-### 1.1. Đừng chọn Recreate chỉ vì muốn đơn giản
+### 1.1. Do not choose Recreate merely for simplicity
 
-Việc old/new cùng chạy được thường đem lại lợi ích về availability và rollback. Trước khi chọn Recreate, hãy xác minh:
+Allowing old/new coexistence generally improves availability and rollback. Before choosing Recreate, verify:
 
-1. Có thể dùng expand-contract migration để old/new cùng hoạt động không?
-2. Có thể thêm API/protocol version mới mà vẫn giữ endpoint cũ không?
-3. Có thể dual-read/dual-write trong một giai đoạn có kiểm soát không?
-4. Có thể tách candidate sang database, queue hoặc namespace riêng rồi cutover không?
-5. Có thể chuyển state qua một adapter tương thích không?
+1. Can expand-contract migration allow old/new to operate together?
+2. Can a new API/protocol version be added while retaining the old endpoint?
+3. Can dual-read/dual-write run during a controlled phase?
+4. Can the candidate be isolated to a separate database, queue, or namespace before cutover?
+5. Can state be translated through a compatibility adapter?
 
-Nếu có cách tương thích an toàn, Rolling Update, Blue-Green hoặc Canary thường giúp giảm downtime và giảm rủi ro cutover. Chọn Recreate khi đã xác định được điều kiện không thể chạy đồng thời và downtime được chấp nhận, đo lường, thông báo cũng như diễn tập.
+If a safe compatible path exists, Rolling Update, Blue-Green, or Canary usually reduces downtime and cutover risk. Choose Recreate once simultaneous execution is proven impossible and downtime is accepted, measured, communicated, and rehearsed.
 
-## 2. Nhận diện incompatibility và đánh giá phạm vi ảnh hưởng
+## 2. Identifying incompatibility and assessing impact scope
 
-Không phải mọi thay đổi schema hoặc API đều buộc phải Recreate. Cần phân biệt thay đổi additive với thay đổi breaking.
+Not every schema or API change forces Recreate. Distinguish additive changes from breaking changes.
 
-| Thay đổi | Có thể tương thích nhiều phiên bản? | Cách tiếp cận thường dùng |
+| Change | Multi-version compatible? | Typical approach |
 |---|---|---|
-| Thêm nullable column hoặc field tùy chọn | Thường có, nếu code cũ bỏ qua field mới và code mới xử lý dữ liệu thiếu | Expand migration, deploy dần |
-| Thêm endpoint/API version mới | Thường có nếu endpoint cũ vẫn tồn tại | Versioned API, route theo client |
-| Thêm enum value | Phụ thuộc client có xử lý unknown value không | Kiểm tra tolerant reader; có thể cần rollout theo thứ tự |
-| Đổi tên hoặc xóa column đang được code cũ dùng | Thường không nếu không có compatibility layer | Expand-contract hoặc Recreate nếu không thể duy trì cả hai |
-| Đổi kiểu dữ liệu với semantics khác | Thường không nếu old/new cùng đọc ghi trực tiếp | Backfill/transform có kiểm soát; Recreate khi không thể dual-format |
-| Đổi message schema phá vỡ consumer cũ | Không nếu producer mới gửi format consumer cũ không đọc được | Versioned topic/schema hoặc dừng producer-consumer theo thứ tự |
-| Thay encryption/signing format | Có thể không nếu key/format cũ bị loại ngay | Key rotation có overlap hoặc planned cutover |
-| Thay đổi singleton job/leader protocol | Có thể không nếu hai phiên bản cùng chạy tạo split-brain/duplicate | Quiesce, fence old leader, chuyển quyền rồi start new |
+| Add nullable column or optional field | Usually yes, if old code ignores new fields and new code handles missing data | Expand migration, gradual deploy |
+| Add new endpoint/API version | Usually yes if old endpoint remains | Versioned API, route by client |
+| Add enum value | Depends on whether clients handle unknown values | Check tolerant reader; may require ordered rollout |
+| Rename or drop a column used by old code | Usually no without a compatibility layer | Expand-contract, or Recreate if maintaining both is impossible |
+| Change data type with different semantics | Usually no if old/new read and write directly | Controlled backfill/transform; Recreate when dual-format is impossible |
+| Message schema change breaking old consumers | No if new producer sends formats old consumers cannot read | Versioned topic/schema or ordered stop of producer-consumer |
+| Change encryption/signing format | Possibly no if old keys/formats are dropped immediately | Overlapping key rotation or planned cutover |
+| Change singleton job/leader protocol | Possibly no if concurrent runs cause split-brain/duplicates | Quiesce, fence old leader, hand over, then start new |
 
-### 2.1. Lập compatibility matrix
+### 2.1. Build a compatibility matrix
 
-Trước khi quyết định, lập ma trận giữa binary và trạng thái dữ liệu/protocol:
+Before deciding, build a matrix mapping binaries to data/protocol states:
 
-| Binary | Schema hiện tại | Schema sau migration | Message cũ | Message mới |
+| Binary | Current schema | Post-migration schema | Old message | New message |
 |---|---|---|---|---|
 | Old | Pass | Fail | Pass | Fail |
 | New | Fail | Pass | Fail | Pass |
 
-Nếu ma trận thực tế giống ví dụ này, không thể cho old và new cùng xử lý dữ liệu sau migration hoặc message mới. Recreate có thể cần thiết, nhưng vẫn phải xác định khoảng dừng giữa lúc old ngừng hoạt động và new bắt đầu.
+If the real matrix matches this example, old and new cannot concurrently handle post-migration data or new messages. Recreate may be necessary, yet the pause between stopping old and starting new must still be planned.
 
-### 2.2. Xác định phạm vi cần dừng
+### 2.2. Identify everything that must stop
 
-Không chỉ Deployment API chính có thể cần dừng. Kiểm tra các thành phần phụ thuộc:
+More than just the main API Deployment may need to stop. Check dependent components:
 
-- Worker/background job đang đọc hoặc ghi cùng schema.
-- Consumer queue/stream có thể nhận message mới trong lúc migration.
-- CronJob hoặc scheduled task có thể khởi chạy giữa cửa sổ cutover.
-- Admin tool, batch process, data pipeline và integration service.
-- Replica, read model, cache warmer, CDC connector hoặc search indexer.
-- Client/agent cũ còn gửi request theo protocol trước đó.
+- Workers/background jobs reading or writing the same schema.
+- Queue/stream consumers that could receive new messages during migration.
+- CronJobs or scheduled tasks that could trigger mid-cutover.
+- Admin tools, batch processes, data pipelines, and integration services.
+- Replicas, read models, cache warmers, CDC connectors, or search indexers.
+- Older clients/agents still sending requests using the prior protocol.
 
-Một Recreate chỉ dừng API Pod nhưng để worker cũ tiếp tục chạy trên schema mới vẫn có thể gây lỗi dữ liệu. Phạm vi dừng phải bao gồm mọi writer/reader không tương thích, không chỉ workload có tên trong Deployment.
+A Recreate that stops only API Pods while leaving old workers running against a new schema will still corrupt data. The stop scope must encompass every incompatible writer/reader, not only the workload named in the Deployment.
 
-## 3. Recreate hoạt động thế nào trên Kubernetes?
+## 3. How does Recreate work on Kubernetes?
 
-Kubernetes Deployment hỗ trợ `strategy.type: Recreate`. Khi Pod template thay đổi, Deployment controller scale các ReplicaSet cũ về 0 trước, sau đó mới scale ReplicaSet mới lên. Không có giai đoạn chủ đích chạy đồng thời Pod cũ và Pod mới như Rolling Update.
+Kubernetes Deployment supports `strategy.type: Recreate`. When the Pod template changes, the Deployment controller scales old ReplicaSets down to 0 first, then scales up the new ReplicaSet. There is no intentional period where old and new Pods run concurrently as in Rolling Update.
 
 ```mermaid
 flowchart TD
-    A[Stable version đang phục vụ] --> B[Đưa hệ thống vào maintenance / chặn traffic mới]
-    B --> C[Drain request và dừng producer / worker]
-    C --> D[Scale down ReplicaSet cũ]
-    D --> E[Xác nhận old process đã dừng]
-    E --> F[Chạy backup / migration / state conversion]
-    F --> G[Scale up ReplicaSet mới]
-    G --> H[Startup và readiness checks]
-    H --> I{Health và dữ liệu đạt?}
-    I -->|Không| J[Giữ traffic đóng, xử lý rollback hoặc roll-forward]
-    I -->|Có| K[Mở traffic và giám sát]
-    K --> L[Hoàn tất release]
+    A[Stable version serving] --> B[Enter maintenance / block new traffic]
+    B --> C[Drain requests and stop producers / workers]
+    C --> D[Scale down old ReplicaSet]
+    D --> E[Confirm old processes have stopped]
+    E --> F[Run backup / migration / state conversion]
+    F --> G[Scale up new ReplicaSet]
+    G --> H[Startup and readiness checks]
+    H --> I{Health and data pass?}
+    I -->|No| J[Keep traffic closed, execute rollback or roll-forward]
+    I -->|Yes| K[Open traffic and monitor]
+    K --> L[Complete release]
 ```
 
-Recreate giúp tránh overlap của Pod thuộc các ReplicaSet revision trong Deployment. Nó không tự động:
+Recreate avoids overlapping Pods across ReplicaSet revisions within a Deployment. It does not automatically:
 
-- Chặn mọi request ở ingress/API gateway.
-- Dừng worker, CronJob hoặc workload khác nằm ngoài Deployment.
-- Đảm bảo request đang xử lý đã hoàn tất trước khi Pod bị terminate.
-- Chạy database migration đúng thứ tự.
-- Backup hoặc tự khôi phục dữ liệu.
-- Đảm bảo client bên ngoài đã ngừng dùng protocol cũ.
-- Tự rollback khi Deployment không tiến triển.
+- Block incoming requests at the ingress/API gateway.
+- Stop workers, CronJobs, or workloads outside the Deployment.
+- Ensure in-flight requests finish before Pods terminate.
+- Execute database migrations in the proper order.
+- Back up or automatically restore data.
+- Ensure external clients stop using the old protocol.
+- Automatically roll back if the Deployment stalls.
 
-Các bước này cần được điều phối bằng runbook, pipeline hoặc release controller.
+These steps must be orchestrated by a runbook, pipeline, or release controller.
 
-### 3.1. Recreate và downtime
+### 3.1. Recreate and downtime
 
-Khoảng downtime thực tế không chỉ là thời gian Pod mới khởi động. Có thể mô hình hóa:
+Actual downtime is more than just new Pod startup time. It can be modeled as:
 
 \[
 T_{downtime}=T_{quiesce}+T_{terminate}+T_{migration}+T_{startup}+T_{health}+T_{route}
 \]
 
-Trong đó:
+Where:
 
-- `T_quiesce`: dừng nhận request/job mới và drain công việc đang chạy.
-- `T_terminate`: shutdown graceful và xác nhận old process đã dừng.
-- `T_migration`: backup/checkpoint, schema/data transformation và validation.
-- `T_startup`: schedule, image pull, init container và application startup.
-- `T_health`: readiness và smoke test.
-- `T_route`: mở lại traffic, propagation của ingress/gateway/DNS nếu có.
+- `T_quiesce`: stop accepting new requests/jobs and drain in-flight work.
+- `T_terminate`: graceful shutdown and confirmation old processes stopped.
+- `T_migration`: backup/checkpoint, schema/data transformation, and validation.
+- `T_startup`: scheduling, image pull, init containers, and application startup.
+- `T_health`: readiness and smoke tests.
+- `T_route`: reopening traffic and ingress/gateway/DNS propagation if applicable.
 
-Đây là ngân sách lập kế hoạch. Một số bước có thể chạy song song trước maintenance window, nhưng bước phụ thuộc phải giữ đúng thứ tự. Đo thời gian p50/p95/p99 từ các lần diễn tập thay vì chỉ cộng ước lượng lý thuyết.
+This is a planning budget. Some tasks can run in parallel prior to the maintenance window, but dependent steps must preserve strict ordering. Measure p50/p95/p99 timings from rehearsals rather than summing theoretical estimates.
 
-## 4. Khi nào Recreate là lựa chọn hợp lý?
+## 4. When is Recreate a reasonable choice?
 
-Recreate có thể phù hợp khi đồng thời thỏa các điều kiện:
+Recreate is appropriate when all of the following hold:
 
-- Old và new thực sự không thể cùng chạy hoặc cùng truy cập trạng thái dùng chung.
-- Không có đường tương thích đơn giản, an toàn và đã kiểm thử.
-- Downtime có thể được chấp nhận theo SLO/SLA hoặc maintenance window.
-- Có thể dừng mọi producer/consumer/writer liên quan.
-- Có backup, migration plan, validation và quyết định rollback/roll-forward rõ ràng.
-- Client có thể được drain, chuyển sang maintenance response hoặc retry an toàn.
-- Có owner, approver, thời điểm bắt đầu/kết thúc và điều kiện abort.
+- Old and new genuinely cannot run together or share state concurrently.
+- No simple, safe, tested compatibility path exists.
+- Downtime is acceptable under the SLO/SLA or maintenance window.
+- All relevant producers/consumers/writers can be stopped.
+- A clear backup, migration plan, validation, and rollback/roll-forward decision exist.
+- Clients can be drained, served a maintenance response, or safely retry.
+- An owner, approver, start/end times, and abort conditions are established.
 
-Không nên dùng Recreate nếu hệ thống cần zero-downtime tuyệt đối mà chưa có cơ chế phục vụ thay thế, nếu migration không thể hoàn thành trong downtime cho phép hoặc nếu không có cách khôi phục dữ liệu sau migration phá vỡ.
+Do not use Recreate if the system strictly requires zero downtime without an alternate serving mechanism, if migration cannot finish within allowed downtime, or if data cannot be recovered after a breaking migration.
 
-## 5. Lập kế hoạch downtime và maintenance window
+## 5. Planning downtime and maintenance windows
 
-### 5.1. Xác định downtime budget
+### 5.1. Define a downtime budget
 
-Đặt mục tiêu downtime dựa trên SLO, business calendar và dependency. Ví dụ:
+Set downtime targets based on SLOs, business calendars, and dependencies. Example:
 
-| Giai đoạn | Ngân sách ví dụ | Điều kiện hoàn thành |
+| Phase | Example budget | Completion criteria |
 |---|---:|---|
-| Quiesce và drain | 2 phút | Không còn request/job mới; in-flight giảm về 0 hoặc ngưỡng được chấp nhận |
-| Shutdown old workload | 1 phút | Pod cũ terminated; process/leader cũ không còn hoạt động |
-| Backup/checkpoint | 3 phút | Backup/snapshot hoặc checkpoint được xác nhận |
-| Data migration | 5 phút | Migration exit 0 và validation đạt |
-| Start new workload | 2 phút | Pod mới khởi động và startup probe pass |
-| Readiness/smoke test | 2 phút | Đủ replica Available và smoke/business check pass |
-| Reopen traffic | 1 phút | Router/gateway nhận config mới và synthetic request thành công |
-| Tổng ngân sách | 16 phút | Có thêm buffer theo kết quả diễn tập |
+| Quiesce and drain | 2 minutes | No new requests/jobs; in-flight drops to 0 or approved threshold |
+| Shutdown old workload | 1 minute | Old Pods terminated; old processes/leaders inactive |
+| Backup/checkpoint | 3 minutes | Backup/snapshot or checkpoint confirmed |
+| Data migration | 5 minutes | Migration exits 0 and validation passes |
+| Start new workload | 2 minutes | New Pods start and startup probes pass |
+| Readiness/smoke test | 2 minutes | Enough replicas Available and smoke/business checks pass |
+| Reopen traffic | 1 minute | Router/gateway picks up new config and synthetic requests succeed |
+| Total budget | 16 minutes | Includes buffer derived from rehearsal results |
 
-Con số trên chỉ là ví dụ. Migration thực tế có thể lâu hơn nhiều; nếu không thể đáp ứng downtime budget, hãy tối ưu migration hoặc thiết kế lại tương thích trước khi đặt lịch.
+Figures above are examples. Real migrations can take much longer; if they cannot fit within the downtime budget, optimize the migration or redesign compatibility before scheduling.
 
-### 5.2. Thông báo và điều phối
+### 5.2. Notification and coordination
 
-Maintenance plan cần ghi:
+The maintenance plan must record:
 
-- Dịch vụ, endpoint, region và caller bị ảnh hưởng.
-- Bắt đầu/kết thúc dự kiến, timezone và maintenance response.
-- Những thao tác bị tạm dừng: checkout, write API, queue consumer, scheduled job.
-- Người điều phối, operator, database owner và approver.
-- Kênh thông báo trạng thái và điều kiện kéo dài cửa sổ.
-- Điều kiện abort, rollback/roll-forward và escalation.
+- Affected services, endpoints, regions, and callers.
+- Planned start/end times, timezone, and maintenance response.
+- Suspended operations: checkout, write APIs, queue consumers, scheduled jobs.
+- Coordinator, operators, database owner, and approver.
+- Status communication channels and window extension criteria.
+- Abort conditions, rollback/roll-forward, and escalation paths.
 
-Nếu client tự retry, đặt retry budget/backoff và idempotency để tránh retry storm khi traffic mở lại. Không để hàng nghìn client retry đồng thời sau maintenance.
+If clients auto-retry, configure retry budgets/backoff and idempotency to prevent a retry storm when traffic reopens. Do not let thousands of clients retry simultaneously post-maintenance.
 
-### 5.3. Đo downtime thực tế
+### 5.3. Measuring actual downtime
 
-Đo bằng synthetic request từ bên ngoài service và metric ở ingress/gateway. Ghi thời điểm:
+Measure with external synthetic requests and ingress/gateway metrics. Record timestamps for:
 
-1. Bắt đầu chặn traffic.
-2. Request cuối cùng được xử lý thành công bởi old version.
-3. Old process cuối cùng dừng.
-4. Migration bắt đầu và kết thúc.
-5. New version đầu tiên Ready/Available.
-6. Request đầu tiên thành công sau khi mở traffic.
-7. Hệ thống đạt lại SLO bình thường.
+1. Traffic blocking begins.
+2. Last request successfully served by the old version.
+3. Last old process stops.
+4. Migration starts and finishes.
+5. First new version becomes Ready/Available.
+6. First successful request after traffic reopens.
+7. System returns to normal SLOs.
 
-Phân biệt thời gian “đã có Pod Ready” với thời gian “khách hàng có thể sử dụng dịch vụ”. Route có thể vẫn đang ở maintenance hoặc chưa propagate sau khi Pod Ready.
+Distinguish "a Pod is Ready" from "customers can use the service." Routes may still be in maintenance mode or propagating after Pods report Ready.
 
-## 6. Quiesce traffic và dừng công việc đang chạy
+## 6. Quiescing traffic and stopping in-flight work
 
-Trước khi dừng old version, cần ngăn công việc mới đi vào và xử lý công việc đang chạy an toàn.
+Before stopping the old version, prevent new work from entering and safely handle in-flight work.
 
 ### 6.1. HTTP/API
 
-- Đưa ingress/gateway vào maintenance mode hoặc trả response 503/maintenance có `Retry-After` phù hợp.
-- Chặn write request mới trước khi chạy migration.
-- Nếu có read-only mode, xác định route nào còn phục vụ được với schema hiện tại.
-- Drain connection và request đang chạy; đặt timeout có giới hạn.
-- Xác nhận load balancer không còn gửi request đến Pod cũ.
-- Kiểm tra client retry/idempotency để tránh duplicate khi request bị ngắt.
+- Put the ingress/gateway into maintenance mode or return 503/maintenance responses with an appropriate `Retry-After`.
+- Block new write requests prior to running migrations.
+- If a read-only mode exists, identify which routes remain servable under the current schema.
+- Drain active connections and in-flight requests; enforce bounded timeouts.
+- Confirm load balancers no longer send requests to old Pods.
+- Verify client retries/idempotency to prevent duplicates from interrupted requests.
 
-Chỉ scale Deployment về 0 không đảm bảo người dùng nhận maintenance response có kiểm soát. Nếu không chặn ingress trước, request có thể nhận connection reset/502 trong thời gian Pod biến mất.
+Scaling the Deployment to 0 alone does not guarantee users receive a controlled maintenance response. Without blocking at the ingress first, requests may suffer connection resets/502s while Pods disappear.
 
-### 6.2. Queue và background worker
+### 6.2. Queues and background workers
 
-- Tạm dừng producer hoặc route message vào buffer/queue phù hợp.
-- Dừng consumer nhận message mới.
-- Chờ in-flight message hoàn tất hoặc checkpoint an toàn.
-- Kiểm tra visibility timeout, lease, offset và retry state.
-- Ghi nhận queue depth, oldest message age và số message đang xử lý.
-- Chỉ chạy migration khi không còn worker cũ ghi schema/format không tương thích.
+- Pause producers or route messages to appropriate buffers/queues.
+- Stop consumers from pulling new messages.
+- Wait for in-flight messages to complete or checkpoint safely.
+- Check visibility timeouts, leases, offsets, and retry state.
+- Record queue depth, oldest message age, and in-flight message counts.
+- Run migrations only once no old workers remain writing incompatible schemas/formats.
 
-Nếu không thể dừng producer, cần có buffer và cơ chế giữ message an toàn trong cửa sổ migration. Không xóa queue hoặc reset offset chỉ để làm rollout “sạch”.
+If producers cannot be stopped, provide buffering and safe message retention during the migration window. Never purge queues or reset offsets just to make a rollout "clean."
 
-### 6.3. CronJob và scheduled task
+### 6.3. CronJobs and scheduled tasks
 
-Tạm suspend CronJob hoặc scheduler ngoài cluster trước cửa sổ migration; kiểm tra không có job đang chạy. Sau khi new version ổn định, bật lại lịch và xác minh không bỏ sót hoặc chạy trùng lịch.
+Suspend CronJobs or external schedulers before the migration window; verify no jobs are currently running. After the new version stabilizes, re-enable schedules and verify no runs were missed or duplicated.
 
-## 7. Shutdown graceful và xác nhận old process đã dừng
+## 7. Graceful shutdown and confirming old processes stopped
 
-Kubernetes gửi SIGTERM đến container khi Pod bị terminate và chờ trong `terminationGracePeriodSeconds` trước khi gửi SIGKILL nếu process chưa thoát. `preStop` hook có thể dùng để bắt đầu drain, nhưng thời gian hook tiêu thụ nằm trong grace period.
+Kubernetes sends SIGTERM to containers upon Pod termination and waits `terminationGracePeriodSeconds` before sending SIGKILL if processes have not exited. A `preStop` hook can initiate draining, though hook execution time counts against the grace period.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 apiVersion: apps/v1
@@ -279,38 +279,38 @@ spec:
               memory: 1Gi
 ```
 
-Lệnh `/app/drain` là chương trình minh họa do ứng dụng cung cấp; Kubernetes không có executable này mặc định. Ứng dụng cần xử lý SIGTERM, ngừng nhận việc mới, hoàn tất hoặc checkpoint công việc đang chạy và thoát trước grace period. `preStop` không thay thế logic shutdown trong ứng dụng.
+The `/app/drain` command is an illustrative application-provided executable; Kubernetes does not include it by default. The application must handle SIGTERM, stop accepting new work, complete or checkpoint in-flight work, and exit within the grace period. `preStop` does not replace shutdown logic inside the application.
 
-### 7.1. Kiểm tra process cũ đã dừng
+### 7.1. Verifying old processes have stopped
 
-Với workload có leader hoặc worker singleton, chỉ nhìn Pod phase `Terminating` chưa đủ. Xác minh:
+For workloads with leaders or singleton workers, checking Pod phase `Terminating` is insufficient. Verify:
 
-- Pod cũ đã biến mất hoặc container đã exited.
-- Process/leader lease đã được release hoặc fencing token cũ mất hiệu lực.
-- Không còn worker ngoài cluster dùng credential/schema cũ.
-- Connection đến database/queue từ identity cũ đã đóng.
-- Không còn scheduled job cũ hoặc process ngoài Kubernetes.
+- Old Pods are gone or containers have exited.
+- Process/leader leases are released or old fencing tokens invalidated.
+- No external workers outside the cluster are using old credentials/schemas.
+- Connections to databases/queues from old identities are closed.
+- No legacy scheduled jobs or non-Kubernetes processes remain.
 
-Nếu cần đảm bảo tuyệt đối không có old writer, dùng fencing/lease/version epoch ở tầng dữ liệu hoặc service control plane. Tránh dựa duy nhất vào thời gian chờ cố định.
+If strict exclusion of old writers is required, use fencing/leases/version epochs at the data layer or service control plane. Avoid relying purely on fixed sleep intervals.
 
-## 8. Backup, migration và xác minh dữ liệu
+## 8. Backup, migration, and data verification
 
-### 8.1. Chọn loại backup phù hợp
+### 8.1. Choosing the right backup
 
-Backup phải có thể khôi phục trong thời gian và mức mất dữ liệu cho phép. Xác định:
+Backups must be restorable within allowable time and data-loss limits. Verify:
 
-- Snapshot/database backup có nhất quán transaction không.
-- WAL/binlog/point-in-time recovery có được bật và kiểm tra không.
-- File/object store và database có cần snapshot đồng bộ không.
-- Encryption key/credential để restore có sẵn và được kiểm soát không.
-- Backup có được thử restore gần đây không.
-- RPO/RTO thực tế so với yêu cầu.
+- Snapshots/database backups are transactionally consistent.
+- WAL/binlog/point-in-time recovery is enabled and tested.
+- File/object stores and databases require synchronized snapshots or not.
+- Encryption keys/credentials for restoration are available and controlled.
+- Backups have been tested for restoration recently.
+- Actual RPO/RTO meets requirements.
 
-Một dòng log “backup succeeded” không chứng minh backup có thể restore. Nếu migration destructive, cần xác minh restore path hoặc có snapshot/clone để rehearsal.
+A log line reading "backup succeeded" does not prove a backup can be restored. For destructive migrations, verify the restore path or maintain a snapshot/clone for rehearsal.
 
-### 8.2. Chạy migration một lần, có kiểm soát
+### 8.2. Running migrations once, under control
 
-Không nên để mọi Pod mới tự chạy destructive migration trong init container. Khi nhiều replica cùng khởi động, migration có thể chạy đồng thời, tranh lock hoặc dừng giữa chừng. Dùng một Job hoặc migration runner riêng có lock/ownership rõ ràng:
+Never let every new Pod run destructive migrations inside an init container. When multiple replicas start simultaneously, migrations may run concurrently, contend for locks, or abort mid-way. Use a dedicated Job or migration runner with explicit locking/ownership:
 
 ```yaml
 apiVersion: batch/v1
@@ -334,37 +334,37 @@ spec:
                 name: orders-migration-credential
 ```
 
-Job trên chỉ minh họa cấu trúc. Cần cấu hình resource requests/limits, secret provider, database lock, timeout, audit và policy của môi trường. Migration runner phải kiểm tra schema version hiện tại, tránh chạy lặp ngoài ý muốn và trả exit code rõ ràng.
+This Job illustrates structure only. Configure resource requests/limits, secret providers, database locks, timeouts, auditing, and environment policies. The migration runner must check the current schema version, prevent accidental re-runs, and return clear exit codes.
 
-### 8.3. Migration có thể resume hoặc không?
+### 8.3. Can the migration resume or not?
 
-Một migration dài nên có checkpoint và trạng thái rõ ràng:
+Long migrations should maintain checkpoints and clear states:
 
-- `PENDING`: chưa bắt đầu.
-- `RUNNING`: đang chuyển đổi.
-- `SUCCEEDED`: đã hoàn tất và validation đạt.
-- `FAILED_SAFE`: dừng ở checkpoint an toàn, có thể resume.
-- `FAILED_UNSAFE`: trạng thái dữ liệu chưa xác định; cần điều tra/restore.
+- `PENDING`: not yet started.
+- `RUNNING`: transforming data.
+- `SUCCEEDED`: completed and validation passed.
+- `FAILED_SAFE`: stopped at a safe checkpoint; resumable.
+- `FAILED_UNSAFE`: data state indeterminate; requires investigation/restore.
 
-Không chạy lại migration khi chưa biết nó có idempotent hay không. Nếu migration không thể resume, rehearsal và backup/restore plan càng quan trọng.
+Never re-run a migration without knowing whether it is idempotent. If a migration is non-resumable, rehearsals and backup/restore plans are even more vital.
 
-### 8.4. Kiểm tra sau migration
+### 8.4. Post-migration verification
 
-Không chỉ kiểm tra Job exit 0. Xác minh:
+Do not check only for Job exit 0. Verify:
 
-- Schema version và constraint/index đã đúng.
-- Row count, checksum, aggregate và invariant nghiệp vụ.
-- Null/duplicate/orphan records trong phạm vi thay đổi.
-- Referential integrity và dữ liệu partition.
-- Read/write test với phiên bản mới.
-- Message/event schema và consumer compatibility.
-- Encryption/signature/key version nếu có thay đổi.
+- Schema versions, constraints, and indexes are accurate.
+- Row counts, checksums, aggregates, and business invariants.
+- Null/duplicate/orphan records within the modified scope.
+- Referential integrity and partitioned data.
+- Read/write tests against the new version.
+- Message/event schemas and consumer compatibility.
+- Encryption/signing/key versions if changed.
 
-Nếu validation thất bại, giữ traffic đóng. Không mở ứng dụng mới chỉ vì migration process kết thúc.
+If validation fails, keep traffic closed. Do not open the new application merely because the migration process finished.
 
-## 9. Triển khai Recreate trên Kubernetes
+## 9. Deploying Recreate on Kubernetes
 
-Một Deployment có thể khai báo:
+A Deployment can declare:
 
 ```yaml
 spec:
@@ -372,228 +372,228 @@ spec:
     type: Recreate
 ```
 
-Khi cập nhật Pod template, controller dừng các Pod thuộc ReplicaSet cũ rồi mới scale ReplicaSet mới. `maxSurge` và `maxUnavailable` là tham số của RollingUpdate; chúng không điều khiển Recreate.
+When the Pod template is updated, the controller terminates Pods in the old ReplicaSet before scaling up the new ReplicaSet. `maxSurge` and `maxUnavailable` are RollingUpdate parameters; they do not govern Recreate.
 
-Lệnh quan sát:
+Observation commands:
 
 ```bash
-# Xem strategy và replica counts
+# View strategy and replica counts
 kubectl get deployment orders-api -n production -o wide
 
-# Xem trạng thái, condition, event và ReplicaSet
+# View status, conditions, events, and ReplicaSets
 kubectl describe deployment orders-api -n production
 
-# Theo dõi revision đang triển khai
+# Follow deploying revision
 kubectl rollout status deployment/orders-api -n production --timeout=10m
 
-# Xem Pod và node
+# View Pods and nodes
 kubectl get pods -n production -l app=orders-api -o wide
 
-# Xem ReplicaSet lịch sử
+# View historical ReplicaSets
 kubectl get rs -n production -l app=orders-api -o wide
 
-# Xem events gần đây
+# View recent events
 kubectl get events -n production --sort-by=.lastTimestamp
 ```
 
-`kubectl rollout status --timeout` là timeout của client chờ trạng thái. Nếu timeout, Deployment vẫn có thể tiếp tục. Đọc `Progressing` condition và `ProgressDeadlineExceeded` để xác định rollout stalled.
+`kubectl rollout status --timeout` is a client-side wait timeout. If it times out, the Deployment may still continue. Inspect the `Progressing` condition and `ProgressDeadlineExceeded` to determine if the rollout has stalled.
 
-### 9.1. Recreate không tự chèn migration giữa hai phiên bản
+### 9.1. Recreate does not inject migrations between versions
 
-`strategy: Recreate` chỉ điều khiển thứ tự thay Pod: dừng ReplicaSet cũ rồi mới tạo Pod của ReplicaSet mới. Nó không cung cấp hook để chạy database migration sau khi Pod cũ dừng nhưng trước khi Pod mới khởi động. Nếu migration bắt buộc phải chạy trong khoảng đó, release pipeline/orchestrator phải chia cutover thành các bước riêng:
+`strategy: Recreate` controls only Pod replacement order: stop old ReplicaSet, then create new ReplicaSet Pods. It provides no hook to run a database migration after old Pods stop and before new Pods start. If a migration must run in that gap, the release pipeline/orchestrator must break cutover into separate steps:
 
-1. Chặn traffic và dừng producer/consumer/CronJob theo runbook.
-2. Tạm dừng cơ chế tự reconcile replica count của HPA/GitOps theo quy trình môi trường.
-3. Scale Deployment về 0 và chờ Pod cũ biến mất.
-4. Chạy migration Job một lần, chờ hoàn tất và xác minh dữ liệu.
-5. Cập nhật Pod template sang artifact mới và khôi phục desired replicas.
-6. Chờ Pod mới Ready/Available, chạy smoke test rồi mở traffic.
+1. Block traffic and stop producers/consumers/CronJobs per runbook.
+2. Suspend HPA/GitOps automatic replica reconciliation per environment procedure.
+3. Scale Deployment to 0 and wait for old Pods to disappear.
+4. Run the migration Job once, wait for completion, and verify data.
+5. Update Pod template to the new artifact and restore desired replicas.
+6. Wait for new Pods to become Ready/Available, run smoke tests, then reopen traffic.
 
-Ví dụ lệnh minh họa sau khi maintenance gate đã bật và owner đã xác nhận phạm vi:
+Illustrative commands after the maintenance gate is enabled and the owner has confirmed scope:
 
 ```bash
-# Dừng workload cũ
+# Stop old workload
 kubectl scale deployment/orders-api -n production --replicas=0
 
-# Chờ Pod thuộc workload cũ biến mất; kiểm tra label selector đúng trước khi chạy
+# Wait for old workload Pods to disappear; confirm label selector before running
 kubectl get pods -n production -l app=orders-api -w
 
-# Chạy migration Job đã được review và lưu trong release artifact
+# Run the reviewed migration Job stored in release artifacts
 kubectl apply -f orders-schema-migration-v4.yaml
 kubectl wait -n production --for=condition=complete job/orders-schema-migration-v4 --timeout=15m
 kubectl logs -n production job/orders-schema-migration-v4
 
-# Sau khi validation pass, apply manifest new version với replicas mong muốn
+# After validation passes, apply the new version manifest with desired replicas
 kubectl apply -f orders-api-v4.yaml
 kubectl rollout status deployment/orders-api -n production --timeout=10m
 ```
 
-Các lệnh trên là trình tự tham khảo, không phải script tự động có đủ mọi guardrail. `kubectl get pods -w` cần operator xác nhận không còn Pod cũ; pipeline nên có điều kiện máy đọc được thay vì chỉ dựa vào quan sát thủ công. Manifest `orders-api-v4.yaml` phải chứa Pod template mới và số replicas mong muốn. Đừng apply manifest cũ trong lúc đang chờ migration nếu manifest đó sẽ scale workload lên lại.
+The commands above are a reference sequence, not an automated script with all guardrails. `kubectl get pods -w` requires an operator to verify zero old Pods remain; pipelines should use machine-readable checks rather than manual observation alone. The `orders-api-v4.yaml` manifest must contain the new Pod template and desired replica count. Never apply an old manifest while waiting for migration if it would scale the workload back up.
 
-Nếu HPA tiếp tục điều khiển Deployment, nó có thể scale Pod lên trong khoảng migration; nếu GitOps tiếp tục reconcile replicas hoặc manifest cũ, nó cũng có thể đảo thao tác scale về 0. Dùng cơ chế pause/suspend được hỗ trợ bởi autoscaler và GitOps controller, ghi nhận cấu hình ban đầu, rồi khôi phục và xác minh chúng sau cutover. Không chỉ dựa vào `kubectl scale` khi còn controller khác sở hữu replica count.
+If HPA continues controlling the Deployment, it may scale Pods up mid-migration; if GitOps keeps reconciling replicas or the old manifest, it may undo scaling to 0. Use supported pause/suspend mechanisms on autoscalers and GitOps controllers, record initial configs, and restore/verify them post-cutover. Never rely on `kubectl scale` alone when another controller owns replica counts.
 
-### 9.2. Lưu ý về PDB
+### 9.2. Notes on PDB
 
-PodDisruptionBudget chủ yếu bảo vệ voluntary eviction qua eviction API, ví dụ node drain. PDB không phải cơ chế bảo đảm Deployment Recreate giữ lại một số Pod cũ trong quá trình rollout. Với Recreate, Deployment chủ động scale ReplicaSet cũ về 0 theo strategy; PDB không thay thế maintenance gate hoặc traffic drain.
+PodDisruptionBudgets primarily protect against voluntary evictions via the eviction API, such as node drains. A PDB does not force a Recreate Deployment to keep old Pods running during a rollout. With Recreate, the Deployment actively scales the old ReplicaSet to 0 per strategy; PDBs do not replace maintenance gates or traffic draining.
 
-### 9.3. HPA và Recreate
+### 9.3. HPA and Recreate
 
-HPA có thể tiếp tục thay đổi desired replica count trong khi Deployment rollout. Cần xác định HPA có nên được giữ hoạt động, tạm giữ ở mức an toàn hay suspend theo release procedure. Nếu HPA scale up trong lúc Recreate đang chuyển phiên bản, điều đó không loại bỏ downtime vì old ReplicaSet vẫn phải dừng trước new ReplicaSet. Tránh để GitOps và HPA cùng ghi đè `spec.replicas`.
+HPA may continue modifying desired replica counts during a Deployment rollout. Determine whether HPA should remain active, be held at a safe bound, or be suspended per release procedure. If HPA scales up during a Recreate version transition, it does not eliminate downtime because the old ReplicaSet must still stop before the new ReplicaSet starts. Avoid letting both GitOps and HPA overwrite `spec.replicas`.
 
-## 10. Trình tự cutover khuyến nghị
+## 10. Recommended cutover sequence
 
-Một trình tự Recreate có kế hoạch có thể gồm các giai đoạn:
+A planned Recreate sequence can include these phases:
 
-| Giai đoạn | Hành động | Gate để đi tiếp |
+| Phase | Action | Gate to proceed |
 |---|---|---|
-| Prepare | Kiểm tra artifact, config, backup, migration, capacity, owner và rollback plan | Tất cả preflight pass |
-| Announce | Bật maintenance mode, thông báo client và operator | Traffic mới bị chặn hoặc xử lý theo maintenance policy |
-| Quiesce | Dừng producer, consumer, CronJob và write path | Không còn công việc mới đi vào phạm vi migration |
-| Drain | Hoàn tất/checkpoint request, job, transaction và message | In-flight count về 0 hoặc ngưỡng đã phê duyệt |
-| Stop old | Scale down old workload và xác nhận process/leader cũ đã dừng | Không còn old writer/consumer |
-| Backup/migrate | Tạo checkpoint/backup, chạy migration và validation | Data invariant đạt; migration state `SUCCEEDED` |
-| Start new | Cập nhật Pod template và scale new ReplicaSet | Startup probe pass; Pod Ready/Available |
-| Verify | Smoke, integration, business, security và dependency checks | Error/latency/business guardrail đạt |
-| Reopen | Mở traffic, producer và consumer theo thứ tự | Synthetic request thành công; queue/traffic ổn định |
-| Observe | Theo dõi release trong cửa sổ sau cutover | SLO và business metrics duy trì ổn định |
+| Prepare | Verify artifacts, configs, backups, migrations, capacity, owners, and rollback plan | All preflight checks pass |
+| Announce | Enable maintenance mode, notify clients and operators | New traffic blocked or handled per maintenance policy |
+| Quiesce | Stop producers, consumers, CronJobs, and write paths | No new work enters migration scope |
+| Drain | Complete/checkpoint requests, jobs, transactions, and messages | In-flight count reaches 0 or approved threshold |
+| Stop old | Scale down old workloads and confirm old processes/leaders stopped | Zero old writers/consumers active |
+| Backup/migrate | Take checkpoint/backup, run migration and validation | Data invariants met; migration state `SUCCEEDED` |
+| Start new | Update Pod template and scale new ReplicaSet | Startup probes pass; Pods Ready/Available |
+| Verify | Smoke, integration, business, security, and dependency checks | Error/latency/business guardrails pass |
+| Reopen | Open traffic, producers, and consumers in order | Synthetic requests succeed; queues/traffic stable |
+| Observe | Monitor release during post-cutover window | SLOs and business metrics remain stable |
 
-Không mở producer/consumer cùng lúc nếu thứ tự tạo message và xử lý phụ thuộc schema. Ví dụ, consumer mới cần sẵn sàng trước khi producer bắt đầu gửi message format mới.
+Do not restart producers and consumers simultaneously if message production and processing depend on schema order. For instance, new consumers must be ready before producers emit the new message format.
 
-## 11. Rollback khi migration không tương thích
+## 11. Rollback when a migration is incompatible
 
-Với Recreate, rollback không đơn giản là scale lại Pod cũ. Nếu migration đã thay đổi schema hoặc dữ liệu theo cách binary cũ không đọc được, chạy lại image cũ có thể khiến hệ thống hỏng ngay lập tức.
+With Recreate, rollback is not simply scaling old Pods back up. If a migration altered schemas or data in a way the old binary cannot read, restarting the old image can break the system immediately.
 
-Trước khi chọn rollback, trả lời:
+Before choosing rollback, answer:
 
-- Migration đã bắt đầu chưa? Đã commit transaction hay thay đổi nhiều batch?
-- Schema mới có còn giữ dữ liệu/field mà old version cần không?
-- Dữ liệu mới được ghi bởi new version có thể được old version đọc không?
-- Message mới đã publish ra queue/topic chưa?
-- Có side effect bên ngoài như payment, email, shipment hoặc webhook không?
-- Có backup/snapshot và restore time nằm trong RTO không?
-- Có migration ngược đã được rehearsal hay cần roll-forward?
+- Has migration started? Has it committed transactions or altered multiple batches?
+- Does the new schema still retain data/fields the old version requires?
+- Can data newly written by the new version be read by the old version?
+- Have new messages been published to queues/topics?
+- Are there external side effects such as payments, emails, shipments, or webhooks?
+- Are backups/snapshots available, and is restore time within RTO?
+- Is there a rehearsed reverse migration, or is a roll-forward needed?
 
-### 11.1. Ba hướng phục hồi
+### 11.1. Three recovery paths
 
-| Hướng | Khi phù hợp | Rủi ro/điều kiện |
+| Path | When appropriate | Risks/conditions |
 |---|---|---|
-| Rollback binary + schema | Có migration ngược đã kiểm thử và dữ liệu mới có thể chuyển về format cũ | Có thể mất dữ liệu hoặc cần downtime bổ sung; migration ngược không phải lúc nào khả thi |
-| Restore backup/snapshot | Trạng thái dữ liệu không thể phục hồi bằng migration ngược và RPO cho phép | Có thể mất write sau snapshot; cần xác minh consistency và restore time |
-| Roll-forward hotfix | Dữ liệu mới không thể quay lại an toàn hoặc migration đã irreversible | Cần sửa lỗi tiến về phía trước, giữ traffic đóng/giới hạn và kiểm chứng kỹ |
+| Binary + schema rollback | Tested reverse migration exists and new data can convert back to old format | May lose data or require extra downtime; reverse migration is not always feasible |
+| Restore backup/snapshot | Data state cannot be recovered via reverse migration and RPO allows | May lose writes after snapshot; must verify consistency and restore time |
+| Roll-forward hotfix | New data cannot safely revert or migration is irreversible | Must fix issues moving forward, keep traffic closed/limited, and test thoroughly |
 
-### 11.2. `kubectl rollout undo` có giới hạn
+### 11.2. Limitations of `kubectl rollout undo`
 
-Lệnh `kubectl rollout undo deployment/orders-api` đưa Pod template về revision trước. Nó không hoàn tác database migration, queue message, external side effect, secret rotation hoặc thay đổi cloud resource. Chỉ dùng sau khi xác nhận old binary tương thích với trạng thái hiện tại.
+`kubectl rollout undo deployment/orders-api` reverts the Pod template to the prior revision. It does not undo database migrations, queue messages, external side effects, secret rotations, or cloud resource changes. Use it only after confirming the old binary is compatible with the current state.
 
-Nếu old binary không tương thích, không khởi động lại chỉ để “thử xem”. Giữ maintenance mode, đánh giá restore hoặc roll-forward. Với dữ liệu tài chính/đơn hàng, cần reconciliation và audit trước khi mở lại traffic.
+If the old binary is incompatible, do not restart it just to "see if it works." Hold maintenance mode and evaluate restore or roll-forward. For financial/order data, reconcile and audit before reopening traffic.
 
-## 12. So sánh Recreate với Rolling Update, Blue-Green và Canary
+## 12. Comparing Recreate with Rolling Update, Blue-Green, and Canary
 
-| Tiêu chí | Recreate | Rolling Update | Blue-Green | Canary |
+| Criterion | Recreate | Rolling Update | Blue-Green | Canary |
 |---|---|---|---|---|
-| Old/new cùng chạy | Không trong cùng Deployment rollout | Có | Có, ở hai môi trường | Có |
-| Downtime | Có khoảng dừng nếu không có lớp phục vụ thay thế | Có thể không nếu readiness/capacity tốt | Có thể rất thấp khi cutover nhanh | Có thể rất thấp khi stable tiếp tục phục vụ |
-| Tài nguyên | Không cần surge old/new cùng lúc trong Deployment; vẫn cần capacity khởi động new | Cần capacity cho surge | Thường cần gần hai bộ workload | Cần stable cộng candidate và headroom |
-| Phù hợp breaking change | Có, nếu old/new không thể tương thích | Không phù hợp khi old/new không thể cùng tồn tại | Chỉ khi Green có thể chạy tách biệt và dữ liệu/side effect được cô lập | Chỉ khi candidate có thể nhận một phần traffic mà không xung đột với stable |
-| Rollback | Có thể phức tạp nếu migration irreversible | Nhanh với binary nếu schema tương thích | Chuyển route về Blue nếu dữ liệu tương thích | Đưa weight candidate về 0 nếu side effect cho phép |
-| Blast radius | Toàn dịch vụ trong downtime/cutover | Theo batch nhưng có mixed-version risk | Toàn traffic sau cutover | Giới hạn theo candidate exposure |
-| Điều kiện then chốt | Downtime được chấp nhận; migration và shutdown có kế hoạch | Old/new tương thích và đủ capacity | Hai môi trường độc lập, route switch và data compatibility | Metric theo version, traffic split và guardrail |
+| Old/new coexist | No within same Deployment rollout | Yes | Yes, across two environments | Yes |
+| Downtime | Intentional pause if no fallback serving layer | Potentially zero with good readiness/capacity | Potentially very low with fast cutover | Potentially very low while stable keeps serving |
+| Resources | No simultaneous old/new surge in Deployment; still needs capacity to start new | Needs surge capacity | Typically needs nearly two full workload sets | Needs stable plus candidate and headroom |
+| Suits breaking changes | Yes, when old/new cannot coexist | Unsuitable when old/new cannot coexist | Only if Green runs separately and data/side effects are isolated | Only if candidate handles a slice of traffic without conflicting with stable |
+| Rollback | Complex if migration is irreversible | Fast for binaries if schema is compatible | Switch route back to Blue if data is compatible | Set candidate weight to 0 if side effects permit |
+| Blast radius | Entire service during downtime/cutover | By batch, with mixed-version risk | All traffic post-cutover | Bounded by candidate exposure |
+| Key condition | Downtime accepted; planned migration and shutdown | Old/new compatible and enough capacity | Two independent environments, route switch, and data compatibility | Versioned metrics, traffic splitting, and guardrails |
 
-Blue-Green hoặc Canary không tự giải quyết breaking database migration nếu hai version cùng ghi vào một database không tương thích. Chúng chỉ an toàn khi trạng thái dữ liệu và side effect được tách biệt hoặc có cơ chế tương thích. Nếu Green dùng database riêng, cutover dữ liệu và đồng bộ write vẫn là bài toán cần giải quyết.
+Blue-Green or Canary do not automatically solve breaking database migrations if two versions write to an incompatible shared database. They are safe only when data state and side effects are isolated or compatible. If Green uses a separate database, data cutover and write synchronization remain challenges to solve.
 
-## 13. Ví dụ thực hành: Orders API đổi schema phá vỡ tương thích
+## 13. Practical example: Orders API breaking schema change
 
-Giả sử `orders-api:v3` dùng schema `orders.amount_cents` và `orders-api:v4` dùng `orders.total_amount` với decimal semantics mới. Binary v3 không biết trường mới; binary v4 không còn đọc trường cũ. Worker v3 cũng ghi vào `amount_cents`.
+Suppose `orders-api:v3` uses `orders.amount_cents` and `orders-api:v4` uses `orders.total_amount` with decimal semantics. Binary v3 does not know the new column; binary v4 no longer reads the old column. Worker v3 also writes to `amount_cents`.
 
-**Bước 1 — Xác minh incompatibility.** Test matrix cho thấy v3 fail với schema mới và v4 fail với schema cũ. Expand-contract không thể hoàn thành trong release hiện tại do thư viện mapping cũ đã bị loại bỏ và không có dual-write path được kiểm thử.
+**Step 1 — Verify incompatibility.** The test matrix shows v3 fails against the new schema and v4 fails against the old schema. Expand-contract cannot be completed in the current release because legacy mapping libraries were removed and no dual-write path was tested.
 
-**Bước 2 — Chốt phạm vi.** Liệt kê API Deployment, worker Deployment, CronJob, admin tool và producer có thể đọc/ghi bảng `orders`. Không chỉ dừng API.
+**Step 2 — Lock scope.** List the API Deployment, worker Deployment, CronJobs, admin tools, and producers that read/write the `orders` table. Do not stop only the API.
 
-**Bước 3 — Diễn tập.** Restore snapshot vào staging, chạy migration và đo thời gian. Test row count/checksum, decimal conversion, rounding, null và reconciliation với tổng đơn hàng.
+**Step 3 — Rehearse.** Restore a snapshot into staging, run the migration, and time it. Test row counts/checksums, decimal conversions, rounding, nulls, and reconciliation against order totals.
 
-**Bước 4 — Bắt đầu maintenance.** Gateway trả maintenance response cho write API; producer ngừng publish; worker dừng nhận message mới và hoàn tất message đang xử lý. Queue giữ nguyên message chưa xử lý.
+**Step 4 — Begin maintenance.** Gateway returns a maintenance response for write APIs; producers stop publishing; workers stop pulling new messages and finish in-flight messages. Queues retain unprocessed messages.
 
-**Bước 5 — Dừng old workload.** Scale down API/worker v3, suspend CronJob và xác nhận không còn process cũ giữ database connection hoặc leader lease.
+**Step 5 — Stop old workloads.** Scale down API/worker v3, suspend CronJobs, and confirm no old processes hold database connections or leader leases.
 
-**Bước 6 — Backup và migration.** Tạo snapshot/checkpoint, chạy migration Job một lần, kiểm tra schema version, chuyển đổi dữ liệu và xác minh aggregate/invariant.
+**Step 6 — Backup and migrate.** Take a snapshot/checkpoint, run the migration Job once, verify schema version, transform data, and validate aggregates/invariants.
 
-**Bước 7 — Khởi động v4.** Deploy Recreate cho API và worker v4 theo thứ tự phụ thuộc; chờ startup/readiness, chạy smoke và test đọc/ghi trên dữ liệu đã chuyển.
+**Step 7 — Start v4.** Deploy Recreate for API and worker v4 in dependency order; wait for startup/readiness, run smoke tests, and test reads/writes on migrated data.
 
-**Bước 8 — Mở lại traffic có kiểm soát.** Mở read/write API, sau đó bật producer và worker theo thứ tự đã xác định. Theo dõi queue age, error rate, payment/order completion và duplicate.
+**Step 8 — Reopen traffic under control.** Open read/write APIs, then enable producers and workers in the defined order. Monitor queue age, error rates, payment/order completion, and duplicates.
 
-**Bước 9 — Nếu lỗi.** Nếu migration chưa làm mất format cũ và migration ngược đã được kiểm thử, có thể phục hồi theo runbook. Nếu dữ liệu đã irreversible, giữ maintenance mode và roll-forward hotfix hoặc restore snapshot theo RPO; không chạy v3 trên schema v4 một cách tùy tiện.
+**Step 9 — If something fails.** If the migration has not discarded the old format and a reverse migration is tested, recover per runbook. If data is irreversible, keep maintenance mode and roll forward a hotfix or restore snapshot within RPO; never blindly run v3 against the v4 schema.
 
-## 14. Diễn tập trước production
+## 14. Pre-production rehearsal
 
-Một lần diễn tập cần tái hiện cả đường thành công lẫn failure path:
+A rehearsal must cover both the happy path and failure paths:
 
-1. Chạy preflight kiểm tra artifact digest, config, migration version, backup và dependency.
-2. Bật maintenance mode và kiểm tra client nhận đúng response.
-3. Dừng producer/consumer/CronJob và đo drain time.
-4. Terminate old Pod, kiểm tra SIGTERM/preStop và thời gian grace period.
-5. Chạy migration trên bản sao dữ liệu gần production.
-6. Cố tình làm migration fail ở checkpoint giữa chừng để xác minh resume/restore plan.
-7. Khởi động new version với startup delay hoặc readiness fail để xác minh traffic vẫn bị giữ.
-8. Chạy smoke/business test và kiểm tra dữ liệu.
-9. Mở traffic, producer và consumer; đo recovery time.
-10. Thử rollback/roll-forward trong môi trường staging và ghi lại giới hạn.
+1. Run preflight checking artifact digests, configs, migration versions, backups, and dependencies.
+2. Enable maintenance mode and verify clients receive expected responses.
+3. Stop producers/consumers/CronJobs and measure drain times.
+4. Terminate old Pods, checking SIGTERM/`preStop` and grace periods.
+5. Run migration on a production-like data copy.
+6. Intentionally fail the migration mid-checkpoint to validate resume/restore plans.
+7. Start the new version with a startup delay or readiness failure to verify traffic remains held.
+8. Run smoke/business tests and validate data.
+9. Open traffic, producers, and consumers; measure recovery time.
+10. Test rollback/roll-forward in staging and document limitations.
 
-Diễn tập cần đo RTO thực tế, thời gian từng bước, lượng queue backlog, dữ liệu có thể mất và mức độ phụ thuộc vào thao tác thủ công. Không chỉ diễn tập happy path.
+Rehearsals must measure actual RTO, per-step durations, queue backlog volume, potential data loss, and reliance on manual actions. Never rehearse only the happy path.
 
-## 15. Những anti-pattern cần tránh
+## 15. Anti-patterns to avoid
 
-- **Chọn Recreate vì dễ cấu hình:** chưa chứng minh old/new không thể tương thích.
-- **Chỉ dừng API Deployment:** worker, CronJob hoặc batch cũ vẫn ghi dữ liệu.
-- **Scale về 0 mà không chặn ingress:** người dùng nhận reset/502 không có kế hoạch.
-- **Không drain in-flight work:** transaction/message có thể bị xử lý dở hoặc duplicate.
-- **Chạy migration trong mọi Pod init container:** nhiều Pod có thể chạy migration đồng thời.
-- **Không kiểm tra backup restore:** backup tồn tại nhưng không thể phục hồi trong RTO.
-- **Mở traffic khi chỉ Pod Ready:** chưa xác minh schema, business invariant và downstream.
-- **Cho producer chạy trước consumer mới:** message format mới đến consumer cũ.
-- **Giả định PDB bảo vệ Recreate:** PDB không giữ old ReplicaSet trong Deployment rollout.
-- **Giả định rollout undo hoàn tác database:** binary rollback không phải data rollback.
-- **Không kiểm tra HPA/GitOps:** desired replica/config có thể bị controller khác ghi đè trong cutover.
-- **Không có owner và abort criteria:** downtime kéo dài mà không có quyết định rõ ràng.
+- **Choosing Recreate because it is easy to configure:** without proving old/new cannot be compatible.
+- **Stopping only the API Deployment:** old workers, CronJobs, or batches keep writing data.
+- **Scaling to 0 without blocking ingress:** users suffer unplanned connection resets/502s.
+- **Not draining in-flight work:** transactions/messages get truncated or duplicated.
+- **Running migration in every Pod's init container:** multiple Pods run migrations concurrently.
+- **Not testing backup restores:** backups exist yet cannot restore within RTO.
+- **Opening traffic as soon as Pods are Ready:** schema, business invariants, and downstream dependencies remain unverified.
+- **Starting producers before new consumers:** new message formats reach old consumers.
+- **Assuming PDBs protect Recreate:** PDBs do not retain old ReplicaSets during Deployment rollouts.
+- **Assuming `rollout undo` reverts databases:** binary rollback is not data rollback.
+- **Ignoring HPA/GitOps:** desired replicas/configs get overwritten by other controllers mid-cutover.
+- **Missing owner and abort criteria:** downtime drags on without clear decisions.
 
-## 16. Checklist lựa chọn và thực hiện Recreate
+## 16. Checklist for selecting and executing Recreate
 
-### Trước khi chọn chiến lược
+### Before choosing the strategy
 
-- [ ] Có compatibility matrix cho old/new binary, schema, message và state.
-- [ ] Đã đánh giá expand-contract, versioned API, dual-read/write và isolated Blue-Green.
-- [ ] Xác định rõ lý do kỹ thuật buộc old/new không thể chạy đồng thời.
-- [ ] Downtime nằm trong SLO/SLA hoặc maintenance window được phê duyệt.
-- [ ] Xác định toàn bộ API, worker, CronJob, producer và consumer phải dừng.
+- [ ] Compatibility matrix covers old/new binaries, schemas, messages, and state.
+- [ ] Expand-contract, versioned APIs, dual-read/write, and isolated Blue-Green have been evaluated.
+- [ ] Technical reason forcing old/new incompatibility is clearly identified.
+- [ ] Downtime fits within SLO/SLA or an approved maintenance window.
+- [ ] All APIs, workers, CronJobs, producers, and consumers that must stop are identified.
 
-### Trước cutover
+### Before cutover
 
-- [ ] Artifact digest, config revision và migration version được khóa.
-- [ ] Backup/snapshot và restore path đã được thử.
-- [ ] Migration có owner, lock, timeout, checkpoint và validation.
-- [ ] Maintenance response và ingress gate đã được thử.
-- [ ] Client retry/backoff/idempotency được xác minh.
-- [ ] Queue, transaction, leader lease và in-flight job có quy trình drain.
-- [ ] Graceful shutdown và termination grace period đủ thời gian.
-- [ ] Có operator, database owner, approver và abort criteria.
+- [ ] Artifact digest, config revision, and migration version are locked.
+- [ ] Backup/snapshot and restore path have been tested.
+- [ ] Migration has an owner, lock, timeout, checkpoint, and validation.
+- [ ] Maintenance response and ingress gate have been tested.
+- [ ] Client retry/backoff/idempotency are verified.
+- [ ] Queues, transactions, leader leases, and in-flight jobs have drain procedures.
+- [ ] Graceful shutdown and termination grace periods have sufficient duration.
+- [ ] Operator, database owner, approver, and abort criteria are assigned.
 
-### Trong cutover
+### During cutover
 
-- [ ] Chặn traffic mới và dừng producer/consumer/CronJob theo thứ tự.
-- [ ] Xác nhận old process/writer/leader đã dừng hoàn toàn.
-- [ ] Chạy backup/checkpoint và migration một lần.
-- [ ] Xác minh schema, row count, checksum và business invariant.
-- [ ] Khởi động new version, startup probe và readiness đạt.
-- [ ] Chạy smoke, integration và business verification trước khi mở traffic.
-- [ ] Mở traffic và worker theo thứ tự dependency.
-- [ ] Theo dõi error, latency, queue age và business outcome.
+- [ ] Block new traffic and stop producers/consumers/CronJobs in order.
+- [ ] Confirm old processes/writers/leaders have completely stopped.
+- [ ] Run backup/checkpoint and migration once.
+- [ ] Verify schema, row counts, checksums, and business invariants.
+- [ ] Start new version; startup probes and readiness pass.
+- [ ] Run smoke, integration, and business verification before opening traffic.
+- [ ] Open traffic and workers in dependency order.
+- [ ] Monitor errors, latency, queue age, and business outcomes.
 
-### Sau cutover
+### After cutover
 
-- [ ] Đo downtime thực tế và so với budget.
-- [ ] Xác minh không còn process hoặc credential cũ hoạt động.
-- [ ] Xác minh queue backlog được xử lý và không có duplicate/mất message.
-- [ ] Ghi release decision, migration ID, artifact digest và evidence.
-- [ ] Thu hồi maintenance mode, quyền tạm và tài nguyên test theo kế hoạch.
-- [ ] Cập nhật runbook với thời gian thực tế và bài học từ diễn tập.
+- [ ] Measure actual downtime and compare against budget.
+- [ ] Confirm no old processes or credentials remain active.
+- [ ] Verify queue backlog drains with zero duplicate/lost messages.
+- [ ] Record release decision, migration ID, artifact digest, and evidence.
+- [ ] Revoke maintenance mode, temporary permissions, and test resources per plan.
+- [ ] Update runbooks with actual timings and rehearsal lessons.
 
-Recreate là lựa chọn có chủ đích cho thay đổi thật sự không hỗ trợ đa phiên bản. Giá trị của nó nằm ở việc tránh old/new cùng truy cập một trạng thái không tương thích; đổi lại, nhóm phải quản lý downtime và cutover như một quy trình có kiểm soát. Hãy chứng minh incompatibility, dừng mọi writer/consumer cũ, drain công việc, backup và migration có validation, khởi động phiên bản mới rồi chỉ mở traffic khi health lẫn dữ liệu đều đạt. Luôn chuẩn bị rollback dữ liệu hoặc roll-forward riêng, vì quay lại image cũ không tự khôi phục schema và side effect.
+Recreate is an intentional choice for truly incompatible multi-version changes. Its value lies in preventing old and new from accessing incompatible state simultaneously; in return, teams must manage downtime and cutover as a controlled workflow. Prove incompatibility, stop all old writers/consumers, drain work, back up and run validated migrations, start the new version, and open traffic only when both health and data pass. Always prepare data rollback or roll-forward separately, because reverting to an old image does not restore schemas and side effects.

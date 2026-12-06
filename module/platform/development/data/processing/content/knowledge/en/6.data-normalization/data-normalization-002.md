@@ -1,42 +1,42 @@
-# Chuẩn hóa Unicode và quy tắc so sánh ký tự
+# Unicode Normalization and Character Comparison Rules
 
-## 1. Vì sao Unicode ảnh hưởng đến kết quả xử lý dữ liệu?
+## 1. Why Does Unicode Affect Data Processing Results?
 
-Trong module **DATA_PROCESSING**, pipeline đọc dữ liệu từ collection, tệp, truy vấn hoặc nguồn sự kiện rồi chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API hoặc các hệ thống xử lý batch/streaming phân tán. Khi dữ liệu có tiếng Việt hoặc ký tự đa ngôn ngữ, hai chuỗi **nhìn giống nhau** trên màn hình chưa chắc được máy tính coi là bằng nhau.
+In the **DATA_PROCESSING** module, pipelines read data from collections, files, queries, or event streams, then normalize, filter, transform, group, join, and aggregate using Java Collections, the Stream API, or distributed batch/streaming systems. When data contains Vietnamese or multilingual characters, two strings that **look identical** on screen are not necessarily considered equal by a computer.
 
-Giả sử hai nguồn gửi mã khách hàng trông đều là `KH-Ắ`:
+Suppose two sources send a customer code that looks like `KH-Ắ`:
 
-- Nguồn A sử dụng ký tự `Ắ` được biểu diễn sẵn bằng một code point Unicode.
-- Nguồn B sử dụng ký tự `A` kết hợp dấu breve (`◌̆`) và dấu sắc (`◌́`).
+- Source A uses the character `Ắ` represented as a single precomposed Unicode code point.
+- Source B uses the character `A` combined with a breve (`◌̆`) and an acute accent (`◌́`).
 
-Nếu khóa join hoặc group được so sánh bằng `String.equals()` trên chuỗi thô, các bản ghi có thể đi vào **hai nhóm khác nhau**. Hệ thống vẫn chạy không lỗi nhưng báo cáo thiếu doanh thu hoặc tỷ lệ join giảm.
+If join or grouping keys are compared with `String.equals()` on raw strings, records may end up in **two different groups**. The system runs without throwing an error, yet reports undercount revenue or join match rates drop.
 
-Ngược lại, nếu tùy tiện loại dấu để “cho các chuỗi bằng nhau”, tên `ma`, `má` và `mà` có thể bị gộp, làm mất thông tin nghiệp vụ. Quy tắc chuẩn hóa luôn phải phụ thuộc **ý nghĩa của trường dữ liệu**.
+Conversely, arbitrarily stripping diacritics to "make strings equal" can merge names like `ma`, `má`, and `mà`, losing business meaning. Normalization rules must always depend on **the semantics of the field**.
 
-Sau bài học, người học sẽ có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt mã hóa ký tự, code point, đơn vị UTF-16, ký tự kết hợp và cụm ký tự hiển thị.
-2. Giải thích và sử dụng đúng các dạng chuẩn hóa Unicode **NFC, NFD, NFKC, NFKD**.
-3. Phân biệt **chuẩn hóa để so sánh bằng nhau** với **so sánh để sắp xếp theo ngôn ngữ**.
-4. Dùng `java.text.Normalizer`, `String`, `Locale` và `java.text.Collator` trong Java.
-5. Thiết kế khóa chuẩn hóa cho `filter`, `join`, `groupingBy`, dedup và xử lý phân tán có thể chạy lại.
-6. Nhận biết rủi ro về chữ hoa/thường, dấu, khoảng trắng, ký tự giống nhau, phiên bản Unicode và sự khác nhau giữa Java với database.
+1. Distinguish character encoding, code points, UTF-16 code units, combining characters, and grapheme clusters.
+2. Explain and properly use the Unicode normalization forms **NFC, NFD, NFKC, and NFKD**.
+3. Distinguish **normalization for equality comparison** from **collation for language-specific sorting**.
+4. Use `java.text.Normalizer`, `String`, `Locale`, and `java.text.Collator` in Java.
+5. Design normalized keys for `filter`, `join`, `groupingBy`, deduplication, and replayable distributed processing.
+6. Recognize risks involving letter case, diacritics, whitespace, visually similar characters, Unicode versions, and differences between Java and databases.
 
-## 2. Nền tảng: chữ nhìn thấy và chuỗi trong bộ nhớ
+## 2. Fundamentals: Visible Characters vs. In-Memory Strings
 
-### 2.1. Code point, UTF-8 và UTF-16
+### 2.1. Code Points, UTF-8, and UTF-16
 
-**Unicode code point** là giá trị định danh cho một ký tự/ký hiệu trừu tượng, thường viết ở dạng `U+XXXX`. **UTF-8** và **UTF-16** là các cách mã hóa code point thành chuỗi đơn vị lưu trữ. Chúng không quyết định hai cách viết có cùng ý nghĩa hay không.
+A **Unicode code point** is an identifier for an abstract character or symbol, usually written as `U+XXXX`. **UTF-8** and **UTF-16** are encodings that map code points to sequences of storage units. They do not determine whether two spellings carry the same meaning.
 
-Java `String` lưu nội dung dưới mô hình các **đơn vị mã UTF-16**. Vì vậy:
+Java `String` stores content as a sequence of **UTF-16 code units**. Therefore:
 
-- `String.length()` đếm **đơn vị mã UTF-16**, không luôn là số code point hoặc số ký tự người dùng nhìn thấy.
-- `charAt(index)` truy cập một đơn vị UTF-16; ký tự ngoài Basic Multilingual Plane có thể cần **surrogate pair** gồm hai đơn vị.
-- `codePointCount(0, text.length())` đếm code point.
-- `codePoints()` duyệt theo code point, phù hợp hơn `chars()` khi cần xét các ký tự ngoài BMP.
-- Cụm ký tự mà người dùng cảm nhận là **một ký tự** (grapheme cluster) có thể chứa nhiều code point; ví dụ chữ có dấu kết hợp hoặc emoji có zero-width joiner.
+- `String.length()` counts **UTF-16 code units**, not necessarily the number of code points or user-perceived characters.
+- `charAt(index)` accesses one UTF-16 code unit; characters outside the Basic Multilingual Plane may require a **surrogate pair** of two units.
+- `codePointCount(0, text.length())` counts code points.
+- `codePoints()` iterates by code point, which is better than `chars()` when inspecting characters outside the BMP.
+- A user-perceived character (**grapheme cluster**) may contain multiple code points, such as an accented letter or an emoji with a zero-width joiner.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ~~~java
 public class UnicodeUnits {
@@ -46,7 +46,7 @@ public class UnicodeUnits {
         System.out.println(emoji.codePointCount(0, emoji.length())); // 1
 
         String composed = "ắ";                 // U+1EAF
-        String decomposed = "a\u0306\u0301";   // a + dấu breve + dấu sắc
+        String decomposed = "a\u0306\u0301";   // a + breve + acute accent
 
         System.out.println(composed.length());   // 1
         System.out.println(decomposed.length()); // 3
@@ -55,42 +55,42 @@ public class UnicodeUnits {
 }
 ~~~
 
-Cùng một hình thức hiển thị có thể có nhiều biểu diễn nội bộ. Khi lưu dữ liệu, cần phân biệt **đọc đúng encoding** với **chuẩn hóa biểu diễn Unicode**. Nếu đọc bytes UTF-8 sai encoding khiến văn bản thành các ký tự lỗi như `HÃ ` hoặc ký tự thay thế `�` (U+FFFD), chỉ gọi `Normalizer` **không thể tự phục hồi dữ liệu gốc**.
+The same visual appearance can have multiple internal representations. When storing data, distinguish **decoding with the right encoding** from **normalizing Unicode representation**. If UTF-8 bytes are decoded with the wrong encoding, turning text into garbled characters like `HÃ ` or replacement characters `` (U+FFFD), calling `Normalizer` alone **cannot recover the original data**.
 
-### 2.2. Canonical equivalence và compatibility equivalence
+### 2.2. Canonical Equivalence and Compatibility Equivalence
 
-Unicode có hai loại quan hệ quan trọng:
+Unicode defines two important equivalence relationships:
 
-- **Canonical equivalence**: các chuỗi có biểu diễn khác nhau nhưng được Unicode xem là tương đương chuẩn tắc, chẳng hạn `ắ` và `a + ◌̆ + ◌́`.
-- **Compatibility equivalence**: các ký tự có quan hệ tương đương rộng hơn về cách trình bày/chức năng, chẳng hạn chữ Latin toàn chiều rộng `Ａ` và `A`, hoặc chữ số khoanh tròn `①` và `1`. Những khác biệt này đôi khi **có ý nghĩa nghiệp vụ**, nên không nên tự gộp trong mọi trường hợp.
+- **Canonical equivalence**: strings with different representations that Unicode considers canonically equivalent, such as `ắ` and `a + ◌̆ + ◌́`.
+- **Compatibility equivalence**: a broader equivalence in presentation or function, such as fullwidth Latin `Ａ` and `A`, or circled digit `①` and `1`. These differences sometimes carry **business meaning**, so they should not be merged automatically in every case.
 
-Chuẩn hóa Unicode định nghĩa cách biến đổi về dạng biểu diễn nhất quán. Đây là một quy tắc kỹ thuật cho **biểu diễn**, không tự xác định rằng hai tài khoản, hai mã sản phẩm hoặc hai tên người là cùng một thực thể.
+Unicode normalization defines how to transform text into a consistent representation. It is a technical rule for **representation**, and does not by itself determine that two accounts, two product codes, or two person names refer to the same entity.
 
-## 3. Bốn dạng chuẩn hóa Unicode
+## 3. The Four Unicode Normalization Forms
 
-Java cung cấp `java.text.Normalizer` với bốn dạng chuẩn hóa chính:
+Java provides `java.text.Normalizer` with four main normalization forms:
 
-| Dạng | Tên đầy đủ | Đặc điểm | Trường hợp sử dụng |
+| Form | Full name | Characteristics | Use cases |
 | --- | --- | --- | --- |
-| **NFC** | Normalization Form C | Phân rã chuẩn tắc rồi kết hợp các ký tự có thể kết hợp lại | Dạng chuẩn phổ biến cho văn bản, khóa cần bảo toàn phân biệt ngữ nghĩa |
-| **NFD** | Normalization Form D | Phân rã chuẩn tắc và sắp xếp dấu kết hợp theo quy tắc Unicode | Phân tích dấu hoặc các thuật toán cần tách ký tự kết hợp |
-| **NFKC** | Normalization Form KC | Phân rã tương thích rồi kết hợp lại | Chuẩn hóa có chủ đích các biến thể tương thích trong tìm kiếm/đầu vào giới hạn |
-| **NFKD** | Normalization Form KD | Phân rã tương thích, không kết hợp lại | Phân tích ký tự tương thích, xử lý tìm kiếm đặc thù |
+| **NFC** | Normalization Form C | Canonical decomposition followed by canonical composition | Common canonical form for text and keys that must preserve semantic distinctions |
+| **NFD** | Normalization Form D | Canonical decomposition and ordering of combining marks per Unicode rules | Diacritic analysis or algorithms requiring separated combining characters |
+| **NFKC** | Normalization Form KC | Compatibility decomposition followed by canonical composition | Intentional normalization of compatibility variants in search or constrained inputs |
+| **NFKD** | Normalization Form KD | Compatibility decomposition without recomposition | Compatibility character analysis and specialized search processing |
 
-Trong đó, chữ **K** chỉ việc xét thêm **compatibility decomposition**. Một phép chuyển NFKC/NFKD có thể làm mất khác biệt mà NFC/NFD giữ lại.
+The letter **K** indicates applying **compatibility decomposition**. An NFKC/NFKD conversion can erase distinctions that NFC/NFD preserve.
 
-Ví dụ:
+Examples:
 
-| Đầu vào | NFC | NFD | NFKC | Ý nghĩa |
+| Input | NFC | NFD | NFKC | Meaning |
 | --- | --- | --- | --- | --- |
-| `"ắ"` và `"a\u0306\u0301"` | Cùng biểu diễn NFC | Cùng biểu diễn NFD | Cùng biểu diễn NFKC | Tương đương chuẩn tắc |
-| `"Ａ"` (fullwidth Latin A) | Giữ `Ａ` | Giữ `Ａ` | `A` | Tương đương tương thích |
-| `"①"` | Giữ `①` | Giữ `①` | `1` | Có thể làm mất ý nghĩa “số khoanh tròn” |
-| `"ﬃ"` (ligature) | Giữ ligature | Giữ ligature | `ffi` | Có thể làm thay đổi cách biểu diễn văn bản |
+| `"ắ"` and `"a\u0306\u0301"` | Same NFC representation | Same NFD representation | Same NFKC representation | Canonical equivalence |
+| `"Ａ"` (fullwidth Latin A) | Keeps `Ａ` | Keeps `Ａ` | `A` | Compatibility equivalence |
+| `"①"` | Keeps `①` | Keeps `①` | `1` | Can lose the "circled number" meaning |
+| `"ﬃ"` (ligature) | Keeps ligature | Keeps ligature | `ffi` | Can alter text representation |
 
-Bảng thể hiện kết quả điển hình, không phải toàn bộ các luật của chuẩn Unicode.
+This table illustrates typical outcomes, not the complete Unicode rule set.
 
-### 3.1. Thực hành với Normalizer trong Java
+### 3.1. Practicing with `Normalizer` in Java
 
 ~~~java
 import java.text.Normalizer;
@@ -118,43 +118,43 @@ public class NormalizationExample {
 }
 ~~~
 
-Tính chất hữu ích của chuẩn hóa theo cùng một dạng là **idempotent**: chuẩn hóa một chuỗi đã ở dạng NFC thêm lần nữa không làm đổi chuỗi. Tuy nhiên, sau những phép biến đổi khác như chuyển hoa/thường, có thể cần chuẩn hóa lại để bảo đảm đầu ra giữ dạng mong muốn.
+A useful property of normalizing with the same form is **idempotence**: normalizing a string already in NFC form again does not alter it. However, after other transformations such as case conversion, you may need to normalize again to ensure the output retains the desired form.
 
-### 3.2. Có nên dùng NFKC cho tất cả dữ liệu?
+### 3.2. Should NFKC Be Used for All Data?
 
-Không. Ví dụ một mã sản phẩm sử dụng `①` để phân biệt dòng sản phẩm có ký hiệu khoanh tròn với mã `1`. Nếu chuyển NFKC trên toàn bộ dữ liệu, hai mã khác nhau có thể trùng khóa.
+No. For example, a product code might use `①` to distinguish a circled-symbol product line from code `1`. Applying NFKC across all data can cause two distinct codes to collide on the same key.
 
-Một số quyết định thường gặp:
+Common design decisions:
 
-- **Tên hiển thị:** chuẩn hóa NFC để giảm biến thể biểu diễn, nhưng giữ dấu và bản gốc để hiển thị/truy vết.
-- **Định danh nghiệp vụ:** dùng NFC hoặc quy tắc định danh đã công bố. Không bỏ dấu hoặc đổi chữ hoa/thường nếu hợp đồng định danh phân biệt những giá trị đó.
-- **Từ khóa tìm kiếm:** có thể có thêm khóa tìm kiếm NFKC, lower-case, bỏ dấu hoặc collation tùy nhu cầu; không sử dụng khóa tìm kiếm làm định danh chính.
-- **Mã máy, token, mã chứng thực:** phải tuân theo chính xác hợp đồng byte/ký tự của nhà phát hành. Không tự chuẩn hóa token, chữ ký, password, URL đã ký hoặc khóa kiểm tra toàn vẹn.
-- **Nhãn trong báo cáo:** có thể so sánh tương đương chuẩn tắc bằng NFC, còn sắp xếp theo ngôn ngữ dùng collation.
+- **Display names:** normalize to NFC to reduce representation variants, while keeping diacritics and the raw value for display/audit.
+- **Business identifiers:** use NFC or the published identifier rule. Do not strip diacritics or alter case if the identifier contract distinguishes them.
+- **Search keys:** you may maintain an additional search key using NFKC, lowercasing, diacritic stripping, or collation as needed; do not use a search key as the primary identifier.
+- **Machine codes, tokens, verification codes:** must follow the issuer's exact byte/character contract. Do not normalize tokens, signatures, passwords, signed URLs, or integrity-check keys.
+- **Report labels:** can be compared for canonical equivalence using NFC, while language-specific sorting uses collation.
 
-**Quy tắc quan trọng:** phạm vi chuẩn hóa nên được định nghĩa **theo từng trường** trong schema, không phải một hàm “làm sạch mọi chuỗi” dùng cho cả hệ thống.
+**Important rule:** normalization scope must be defined **per field** in the schema, not as a single "clean all strings" function applied system-wide.
 
-## 4. Năm cách so sánh cần phân biệt
+## 4. Five Ways to Compare Strings That Must Be Distinguished
 
-Hai chuỗi cần được so sánh cho các mục đích khác nhau: xác định cùng định danh, lọc một từ khóa, sắp xếp tên, tìm kiếm gần đúng hoặc kiểm tra tính duy nhất.
+Strings are compared for different purposes: checking identifier equality, filtering a keyword, sorting names, approximate search, or enforcing uniqueness.
 
-| Cách so sánh | Ví dụ Java | Đặc điểm |
+| Comparison method | Java example | Characteristics |
 | --- | --- | --- |
-| So sánh chính xác | `a.equals(b)` | Đối chiếu chuỗi UTF-16 theo giá trị, phân biệt mọi khác biệt |
-| So sánh chuẩn tắc | `nfc(a).equals(nfc(b))` | Gộp các biểu diễn canonical-equivalent |
-| So sánh không phân biệt hoa/thường | `equalsIgnoreCase` hoặc quy tắc case-folding | Cần xác định locale, biến đổi nhiều ký tự và hợp đồng ứng dụng |
-| So sánh theo locale | `Collator.compare(a, b)` | Dùng cho sắp xếp/tìm kiếm ngôn ngữ tự nhiên; phụ thuộc locale và độ mạnh |
-| So sánh gần đúng | Bỏ dấu, fuzzy matching, search index | Có thể tạo collision; không mặc nhiên là quan hệ đồng nhất định danh |
+| Exact comparison | `a.equals(b)` | Compares UTF-16 code unit sequences by value; distinguishes every difference |
+| Canonical comparison | `nfc(a).equals(nfc(b))` | Unifies canonically equivalent representations |
+| Case-insensitive comparison | `equalsIgnoreCase` or case-folding rules | Requires specifying locale, multi-character mappings, and application contract |
+| Locale-sensitive comparison | `Collator.compare(a, b)` | Used for natural-language sorting/searching; depends on locale and strength |
+| Approximate comparison | Diacritic stripping, fuzzy matching, search index | Can cause collisions; not an identifier-equality relation by default |
 
-### 4.1. String.equals và String.compareTo
+### 4.1. `String.equals` and `String.compareTo`
 
-`String.equals` và `String.compareTo` làm việc với các đơn vị UTF-16 trong `String`. Chúng không tự gọi Unicode normalization và **không phải** bộ so sánh từ điển theo quy tắc ngôn ngữ.
+`String.equals` and `String.compareTo` operate on the UTF-16 code units inside `String`. They do not perform Unicode normalization and are **not** lexicographical comparators following language rules.
 
 ~~~java
 import java.text.Normalizer;
 
-String left = "Café";                 // é tạo sẵn
-String right = "Cafe\u0301";          // e + dấu sắc
+String left = "Café";                 // precomposed é
+String right = "Cafe\u0301";          // e + acute accent
 
 System.out.println(left.equals(right)); // false
 System.out.println(
@@ -163,11 +163,11 @@ System.out.println(
 ); // true
 ~~~
 
-`compareTo` vẫn hữu ích khi cần thứ tự ổn định của các giá trị kỹ thuật được định nghĩa theo mã ký tự, nhưng không nên dùng để kết luận thứ tự chữ cái tiếng Việt trong giao diện hoặc danh sách người dùng.
+`compareTo` remains useful when a deterministic code-unit ordering is needed for technical values, but it should not be used to determine Vietnamese alphabetical order in UIs or user lists.
 
-### 4.2. Chữ hoa, chữ thường và locale
+### 4.2. Uppercase, Lowercase, and Locale
 
-Chuyển hoa/thường không đơn giản là thay một đơn vị chữ cái. Một số quy tắc phụ thuộc ngôn ngữ; phép đổi chữ có thể tạo thêm code point.
+Case conversion is not simply replacing a single letter unit. Some rules depend on language, and casing can produce additional code points.
 
 ~~~java
 import java.util.Locale;
@@ -177,26 +177,26 @@ System.out.println(label.toLowerCase(Locale.ROOT));
 System.out.println(label.toLowerCase(Locale.forLanguageTag("tr-TR")));
 ~~~
 
-Hai kết quả có thể khác nhau vì tiếng Thổ Nhĩ Kỳ có quy tắc phân biệt `I`, `İ`, `i` và `ı`. Vì vậy:
+The two outputs can differ because Turkish distinguishes `I`, `İ`, `i`, and `ı`. Therefore:
 
-- Với **định danh không phụ thuộc ngôn ngữ**, có thể chọn `Locale.ROOT` nếu hợp đồng cho phép phép lower-case, rồi chuẩn hóa lại khi cần.
-- Với **văn bản ngôn ngữ tự nhiên**, chọn locale thích hợp và kiểm thử quy tắc thực tế.
-- `equalsIgnoreCase` **không thay thế đầy đủ** cho Unicode case folding và không thực hiện so sánh theo locale. Chẳng hạn, phép so sánh một ký tự `ß` với chuỗi hai ký tự `SS` đòi hỏi chính sách Unicode case folding rõ ràng, không được giả định `equalsIgnoreCase` sẽ xử lý.
-- Java `String.toLowerCase(Locale.ROOT)` là phép chuyển chữ thường, **không đồng nghĩa** với đầy đủ thuật toán Unicode Default Case Folding hay `NFKC_Casefold`. Khi yêu cầu chuẩn đó, nên sử dụng thư viện có hỗ trợ chính thức (ví dụ ICU4J) và cố định phiên bản.
+- For **locale-independent identifiers**, you can choose `Locale.ROOT` if the contract permits lowercasing, then re-normalize if needed.
+- For **natural-language text**, choose the appropriate locale and test the actual rules.
+- `equalsIgnoreCase` **does not fully replace** Unicode case folding and does not perform locale-aware comparison. For example, comparing single character `ß` with two-character string `SS` requires an explicit Unicode case-folding policy; do not assume `equalsIgnoreCase` handles it.
+- Java's `String.toLowerCase(Locale.ROOT)` is case conversion, **not synonymous** with full Unicode Default Case Folding or `NFKC_Casefold`. When those standards are required, use a library that officially supports them (such as ICU4J) and pin its version.
 
-Dùng `toLowerCase()` không truyền locale dựa vào locale mặc định của tiến trình. Trong môi trường phân tán, các node đặt locale khác nhau có thể tạo **khóa join/group khác nhau** từ cùng input.
+Calling `toLowerCase()` without a locale relies on the process's default locale. In a distributed environment, nodes configured with different locales can produce **different join/group keys** from the same input.
 
-### 4.3. Chữ có dấu và sự khác nhau về ý nghĩa
+### 4.3. Accented Characters and Semantic Differences
 
-Trong tiếng Việt, `ma`, `má`, `mà`, `mả`, `mã`, `mạ` là các chuỗi khác nhau và có thể chỉ các từ khác nhau. Bỏ dấu trong bài toán định danh sẽ phá hủy tính phân biệt.
+In Vietnamese, `ma`, `má`, `mà`, `mả`, `mã`, and `mạ` are distinct strings that can denote different words. Stripping diacritics in identifier matching destroys distinction.
 
-Một cách “bỏ dấu” thường gặp là đưa chuỗi về NFD rồi loại các ký tự thuộc nhóm Unicode combining mark. Cách này **mất thông tin**, đồng thời chưa giải quyết đầy đủ mọi chữ cái như `đ` vì chúng không nhất thiết phân rã thành `d` và dấu. Nếu tính năng tìm kiếm cho phép bỏ dấu, hãy tạo **search key riêng**, giữ raw text, quy định trường hợp `đ/d`, và kiểm thử các collision. Không dùng kết quả đó làm khóa thanh toán hay khóa danh tính khi chưa có hợp đồng.
+A common "diacritic removal" trick normalizes to NFD and removes characters in the Unicode combining mark category. This is **lossy** and does not handle letters such as `đ`, which do not decompose into `d` plus a combining mark. If search features allow accent-insensitive matching, build a **separate search key**, keep the raw text, explicitly specify `đ/d` handling, and test for collisions. Never use that result as a payment key or identity key without a contract.
 
-## 5. Sắp xếp theo ngôn ngữ với Collator
+## 5. Language-Specific Sorting with `Collator`
 
-`java.text.Collator` so sánh văn bản dựa trên quy tắc collation phụ thuộc `Locale`. Điều này phù hợp cho **hiển thị danh sách tên**, nhưng không mặc định phù hợp để tạo khóa định danh chính xác.
+`java.text.Collator` compares text using `Locale`-dependent collation rules. This suits **displaying sorted name lists**, but is not suitable by default for constructing exact identifier keys.
 
-### 5.1. Ví dụ sắp xếp chuỗi tiếng Việt
+### 5.1. Vietnamese String Sorting Example
 
 ~~~java
 import java.text.Collator;
@@ -218,64 +218,64 @@ public class VietnameseSorting {
 
         names.sort(collator::compare);
         System.out.println(names);
-        // Thứ tự do bộ quy tắc collation của JDK/locale quyết định.
+        // Order is determined by the JDK/locale collation rule set.
     }
 }
 ~~~
 
-`setDecomposition(Collator.CANONICAL_DECOMPOSITION)` yêu cầu Collator xét các chuỗi tương đương chuẩn tắc theo cách nhất quán. Các mức `strength` thường có ý nghĩa:
+`setDecomposition(Collator.CANONICAL_DECOMPOSITION)` instructs the `Collator` to treat canonically equivalent strings consistently. Common `strength` levels mean:
 
-| Strength | Tác dụng điển hình | Lưu ý |
+| Strength | Typical effect | Notes |
 | --- | --- | --- |
-| `PRIMARY` | Phân biệt chữ cơ bản; thường bỏ qua nhiều khác biệt dấu/case | Chi tiết chính xác phụ thuộc locale |
-| `SECONDARY` | Xét thêm những khác biệt thứ cấp như dấu | Quy tắc từng ngôn ngữ khác nhau |
-| `TERTIARY` | Xét thêm khác biệt như chữ hoa/thường | Thường phù hợp sắp xếp hiển thị chính xác hơn |
-| `IDENTICAL` | Mức phân biệt cuối cùng khi các mức trên coi là ngang nhau | Chậm và chi tiết hơn; xem quy tắc decomposition |
+| `PRIMARY` | Distinguishes base letters; typically ignores many diacritic/case differences | Exact behavior depends on locale |
+| `SECONDARY` | Also considers secondary differences such as diacritics | Rules vary by language |
+| `TERTIARY` | Also considers differences such as uppercase/lowercase | Usually more appropriate for accurate display sorting |
+| `IDENTICAL` | Final tie-breaker when upper levels treat strings as equal | Slower and finer-grained; check decomposition rules |
 
-Ví dụ về việc `PRIMARY` hay `SECONDARY` gộp dấu và chữ hoa chỉ là hành vi điển hình; không được giả định cùng kết quả cho mọi locale/JDK. Khi thứ tự chính xác là yêu cầu nghiệp vụ, cần tạo test với dữ liệu tiếng Việt thật trên **chính JDK và thư viện collation được triển khai**.
+Descriptions of `PRIMARY` or `SECONDARY` collapsing accents and case reflect typical behavior; do not assume identical results across all locales or JDK versions. When exact sort order is a business requirement, write tests with real Vietnamese data on **the exact JDK and collation library deployed**.
 
-### 5.2. Comparator “bằng nhau” khác với String.equals
+### 5.2. Comparator "Equality" Differs from `String.equals`
 
-Nếu `collator.compare(a, b) == 0`, hai chuỗi được xem là tương đương **theo quy tắc collation đang chọn**. Điều đó không có nghĩa `a.equals(b)` trả về `true`.
+If `collator.compare(a, b) == 0`, the two strings are considered equivalent **under the selected collation rules**. That does not mean `a.equals(b)` returns `true`.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- `HashMap<String, V>` và `HashSet<String>` dùng `equals/hashCode`, không tự dùng `Collator`.
-- `TreeSet<String>` hoặc `TreeMap<String, V>` nhận một comparator có thể coi hai chuỗi khác nhau là **cùng một khóa** nếu comparator trả về 0.
-- Nếu dùng collation mức `PRIMARY` cho khóa của `TreeMap`, việc chèn một tên có thể ghi đè giá trị của tên khác, dù chúng không giống nhau theo `String.equals`.
-- Kết quả collation có thể thay đổi khi JDK, dữ liệu locale hoặc cấu hình collation thay đổi; không lấy sort key sinh từ bộ collation chưa cố định phiên bản làm ID vĩnh viễn.
+- `HashMap<String, V>` and `HashSet<String>` use `equals/hashCode` and do not automatically use `Collator`.
+- `TreeSet<String>` or `TreeMap<String, V>` given a comparator treats two distinct strings as **the same key** if the comparator returns `0`.
+- Using `PRIMARY` collation for `TreeMap` keys can cause inserting one name to overwrite another name's value, even though they differ under `String.equals`.
+- Collation results can change when the JDK, locale data, or collation configuration changes; do not use sort keys generated by an unpinned collation implementation as permanent IDs.
 
-**Tách biệt công dụng:** dùng khóa chuẩn hóa theo hợp đồng để **join/group/dedup**, còn dùng `Collator` để **sort/display/search** khi yêu cầu ngôn ngữ tự nhiên.
+**Separate concerns:** use contract-defined canonical keys for **join/group/dedup**, and use `Collator` for **sort/display/search** when natural-language ordering is required.
 
-## 6. Thiết kế chính sách chuẩn hóa theo từng trường
+## 6. Designing Per-Field Normalization Policies
 
-Một pipeline thanh toán có các trường `eventId`, `customerId`, `customerName`, `currency`, `note`. Mỗi trường cần quy tắc độc lập:
+A payment pipeline has fields `eventId`, `customerId`, `customerName`, `currency`, and `note`. Each field requires an independent rule:
 
-| Trường | Chính sách minh họa | Lý do |
+| Field | Illustrative policy | Rationale |
 | --- | --- | --- |
-| `eventId` | Giữ nguyên nếu phát hành theo hợp đồng chính xác; chỉ NFC khi hai phía cùng cam kết | Đảm bảo dedup/idempotency không gộp ID hợp lệ khác nhau |
-| `customerId` | NFC; giữ phân biệt hoa/thường theo hợp đồng; kiểm tra ký tự hợp lệ | Dùng chung làm khóa join, partition, group |
-| `customerName` | Lưu raw để truy vết; có thể lưu thêm NFC để hiển thị | Tên có dấu có ý nghĩa; không tự suy ra danh tính qua tên |
-| `nameSearchKey` | Khóa tìm kiếm riêng có thể case-fold/NFKC hoặc bỏ dấu theo yêu cầu | Tìm kiếm linh hoạt, cho phép trùng key nhưng không dùng để nhận diện khách hàng duy nhất |
-| `currency` | Chuẩn mã được công bố (ví dụ ba chữ cái ASCII viết hoa theo hợp đồng) | Tránh lỗi nhóm tổng tiền; kiểm tra miền giá trị |
-| `note` | Giữ văn bản gốc; NFC nếu yêu cầu; không loại điều khiển/whitespace bừa bãi | Giữ nội dung văn bản và ngữ cảnh |
+| `eventId` | Keep exact if issued under an exact-match contract; apply NFC only if both sides agree | Ensures dedup/idempotency never merges distinct valid IDs |
+| `customerId` | NFC; preserve case sensitivity per contract; validate allowed characters | Shared key for joins, partitioning, and grouping |
+| `customerName` | Store raw for traceability; optionally store NFC for display | Accents carry meaning; do not infer identity from name |
+| `nameSearchKey` | Separate search key that may use case-folding/NFKC or accent stripping as required | Flexible search; allows key duplicates, not used for unique customer identification |
+| `currency` | Published code standard (e.g., three uppercase ASCII letters per contract) | Prevents misgrouping monetary sums; validates value domain |
+| `note` | Keep raw text; apply NFC if required; do not strip control/whitespace arbitrarily | Preserves text content and context |
 
-Điều kiện **NFC cho customerId** ở đây chỉ là giả định để minh họa. Nếu mã do hệ thống ngoài phát hành và hợp đồng yêu cầu khớp từng byte, phải giữ nguyên mã theo hợp đồng; việc chuẩn hóa có thể tạo collision.
+The condition **NFC for `customerId`** here is merely an illustrative assumption. If codes are issued by an external system whose contract requires byte-for-byte matching, keep the code exact per contract; normalizing could create collisions.
 
-Đặc biệt, cần công bố quy tắc **khoảng trắng**:
+In particular, publish explicit **whitespace rules**:
 
-- Dấu cách thường `U+0020` có thể khác **no-break space** `U+00A0`.
-- `String.strip()` dựa trên `Character.isWhitespace`, không loại bỏ mọi code point nhìn giống khoảng trắng; một số non-breaking space không được coi là whitespace theo phương thức này.
-- `String.trim()` có quy tắc cũ dựa trên đơn vị ký tự, không thay thế một chính sách Unicode whitespace.
-- Zero-width joiner và các dấu kết hợp có thể là thành phần hợp lệ của văn bản; xóa mọi ký tự “vô hình” sẽ làm sai nội dung trong một số ngôn ngữ hoặc emoji.
+- Regular space `U+0020` differs from **no-break space** `U+00A0`.
+- `String.strip()` relies on `Character.isWhitespace`, which does not remove every whitespace-like code point; several non-breaking spaces are not treated as whitespace by this method.
+- `String.trim()` uses legacy code-unit rules and is not a substitute for a Unicode whitespace policy.
+- Zero-width joiners and combining marks can be valid text components; deleting all "invisible" characters corrupts content in several scripts and emoji.
 
-Nếu muốn trim/chuẩn hóa whitespace, cần mô tả rõ code point nào được chấp nhận, loại bỏ hoặc thay thế. Hãy tách **kiểm tra input** khỏi **chuyển đổi input** để không che giấu dữ liệu ngoài hợp đồng.
+If you want to trim/normalize whitespace, explicitly document which code points are accepted, removed, or replaced. Separate **input validation** from **input transformation** so out-of-contract data is not hidden.
 
-## 7. Ví dụ Java: chuẩn hóa trước khi groupingBy và join
+## 7. Java Example: Normalizing Before `groupingBy` and Join
 
-Bài toán: nguồn batch gửi mã khách hàng ở dạng NFC, nguồn sự kiện gửi cùng mã ở dạng phân rã. Nếu nhóm trực tiếp theo chuỗi thô, dữ liệu bị tách nhóm.
+Scenario: a batch source sends customer IDs in NFC form, while an event stream sends the same ID in decomposed form. Grouping directly on raw strings splits the data into separate groups.
 
-Ví dụ dưới đây sử dụng Java 17, không phụ thuộc thư viện ngoài:
+The example below uses Java 17 with no external libraries:
 
 ~~~java
 import java.math.BigDecimal;
@@ -296,7 +296,7 @@ public class UnicodePipelineExample {
         if (raw.isEmpty()) {
             throw new IllegalArgumentException("Empty customerId");
         }
-        // Hợp đồng ví dụ: chỉ NFC; không đổi case, bỏ dấu hay cắt khoảng trắng.
+        // Sample contract: NFC only; do not change case, strip accents, or trim whitespace.
         return Normalizer.normalize(raw, Normalizer.Form.NFC);
     }
 
@@ -330,218 +330,218 @@ public class UnicodePipelineExample {
 }
 ~~~
 
-Chương trình nhóm cùng khách hàng vì hai biểu diễn chuẩn tắc được chuyển về cùng **NFC**. `BigDecimal` dùng để tổng tiền không gặp sai số nhị phân của `double`; quy tắc tiền tệ, số chữ số thập phân và xử lý giá trị bất thường cần thêm validator riêng.
+The program groups the same customer together because the two canonically equivalent forms normalize to the same **NFC** string. `BigDecimal` is used so monetary sums avoid binary floating-point errors from `double`; currency rules, decimal scales, and anomaly handling require dedicated validators.
 
-**Giới hạn có chủ đích của ví dụ:** hàm `canonicalCustomerId` không kiểm tra khoảng trắng, ký tự điều khiển, độ dài hay miền định danh. Nó chỉ minh họa Unicode NFC. Hệ thống thực tế phải xác định các ràng buộc này ở hợp đồng schema.
+**Intentional limitations of the example:** `canonicalCustomerId` does not validate whitespace, control characters, length, or identifier domain. It illustrates only Unicode NFC. Production systems must enforce those constraints in the schema contract.
 
-### 7.1. Dùng cùng khóa cho join
+### 7.1. Using the Same Key for Joins
 
-Nếu `Map<String, Customer>` được lập từ một bảng tra cứu, cần áp dụng **cùng quy tắc chuẩn hóa** ở phía danh mục khách hàng và phía giao dịch:
+If `Map<String, Customer>` is built from a lookup table, **the same normalization rule** must be applied to both the customer catalog and the transactions:
 
 ~~~java
-// Customer là mô hình nghiệp vụ do ứng dụng định nghĩa.
-// Trước khi gọi Map.get:
+// Customer is an application-defined business model.
+// Before calling Map.get:
 String lookupKey = canonicalCustomerId(payment.rawCustomerId());
 Customer customer = customersByCanonicalId.get(lookupKey);
 ~~~
 
-`customersByCanonicalId` phải được xây dựng bằng chính hàm `canonicalCustomerId`, không chỉ chuẩn hóa một phía.
+`customersByCanonicalId` must be constructed using `canonicalCustomerId` itself, rather than normalizing only one side.
 
-Trước khi tạo map, kiểm tra **collision**: có hai `rawCustomerId` khác nhau nhưng cho cùng một khóa NFC hay không. Chúng có thể là hai biểu diễn của cùng khách hàng, hoặc là hai danh tính vốn bị hệ nguồn phân biệt. Không tự động dùng `Collectors.toMap(..., (first, second) -> first)` để bỏ qua xung đột mà chưa xác nhận ý nghĩa.
+Before building the map, check for **collisions**: whether two distinct `rawCustomerId` values produce the same NFC key. They may be two encodings of the same customer, or two identities distinguished by the source system. Do not automatically use `Collectors.toMap(..., (first, second) -> first)` to drop conflicts without confirming their meaning.
 
-Khi cần kiểm tra collision trên một tập khóa, có thể lập bảng `canonicalKey → các rawKey` rồi điều tra nhóm có nhiều giá trị gốc. Chỉ sau khi hợp đồng định danh xác nhận hai biểu diễn canonical-equivalent chỉ cùng một thực thể mới cho phép merge.
+To audit collisions across a key set, build a `canonicalKey → list of rawKeys` map and investigate groups with multiple raw values. Merge only after the identity contract confirms that canonically equivalent representations denote the same entity.
 
-### 7.2. Khi nào chuẩn hóa trong pipeline?
+### 7.2. When to Normalize in the Pipeline
 
-Cách tổ chức thường là:
+A common structure is:
 
 ~~~mermaid
 flowchart LR
-    A["Collection / File / JDBC / Event"] --> B["Decode đúng UTF-8 / charset"]
-    B --> C["Parse + kiểm tra schema"]
-    C --> D["Chính sách Unicode theo từng field"]
+    A["Collection / File / JDBC / Event"] --> B["Decode with correct UTF-8 / charset"]
+    B --> C["Parse + schema validation"]
+    C --> D["Per-field Unicode policy"]
     D --> E["Canonical record + raw metadata"]
-    E --> F["Validate khóa + phát hiện collision"]
+    E --> F["Validate keys + detect collisions"]
     F --> G["Dedup / join / group / aggregate"]
-    G --> H["Sink + đối soát"]
-    C --> X["Lỗi dữ liệu / quarantine"]
+    G --> H["Sink + reconciliation"]
+    C --> X["Data errors / quarantine"]
     D --> X
     F --> X
 ~~~
 
-Chuẩn hóa **trước khi tạo khóa join, group, partition hoặc dedup** để hai biểu diễn tương đương không đi vào hai nhánh khác nhau. Nếu lưu khóa đã chuẩn hóa trong dữ liệu, cần ghi rõ `normalizationPolicyVersion` hoặc phiên bản schema, giúp truy vết khi thay đổi quy tắc sau này.
+Normalize **before creating keys for joins, grouping, partitioning, or deduplication** so equivalent representations do not take different paths. When storing normalized keys in data, record `normalizationPolicyVersion` or the schema version to preserve traceability when rules change later.
 
-Ví dụ cụ thể về thứ tự xử lý:
+Concrete processing order:
 
-1. Đọc bytes với charset đúng; phát hiện encoding lỗi.
-2. Parse trường và xác định schema version.
-3. Áp dụng NFC cho trường được hợp đồng cho phép.
-4. Validate trường bắt buộc, độ dài, bộ ký tự và tính duy nhất trong miền nghiệp vụ.
-5. Phát hiện va chạm giữa các raw key; lưu bản gốc để tra cứu.
-6. Thực hiện dedup, filter, join, group và aggregate theo khóa chuẩn.
-7. Đối soát kết quả và ghi checkpoint sau khi kết quả đã được xử lý bền vững theo cơ chế đang dùng.
+1. Read bytes using the right charset; detect decoding errors.
+2. Parse fields and determine the schema version.
+3. Apply NFC to fields permitted by the contract.
+4. Validate required fields, length, character sets, and uniqueness within the business domain.
+5. Detect collisions among raw keys; keep raw values for lookup/audit.
+6. Execute deduplication, filtering, joining, grouping, and aggregation on the canonical key.
+7. Reconcile results and commit checkpoints only after outputs are durably processed under the chosen mechanism.
 
-## 8. Chuẩn hóa Unicode trong batch, streaming và xử lý phân tán
+## 8. Unicode Normalization in Batch, Streaming, and Distributed Processing
 
-### 8.1. Batch và backfill
+### 8.1. Batch and Backfill
 
-Trong batch, một job có thể đọc hàng triệu chuỗi từ nhiều nguồn đã ghi vào các thời điểm khác nhau. Nếu từng nguồn dùng cách nhập hoặc encoding khác nhau, một báo cáo hôm nay có thể tạo ra nhóm khác với báo cáo tháng trước.
+In batch processing, a job may read millions of strings from multiple sources written at different times. If sources used different input methods or encodings, today's report might form different groups than last month's report.
 
-Cần quan tâm:
+Key considerations:
 
-- **Quy tắc ổn định:** khóa canonical phải dùng chung chính sách cho toàn bộ dữ liệu trong một lần chạy và mọi batch cần đối soát với nhau.
-- **Version hóa:** thay đổi từ NFC sang NFKC hoặc đổi chính sách case folding có thể làm gộp các key trước đây riêng biệt; phải đánh giá collision và backfill.
-- **Sắp xếp:** nếu kết quả cần thứ tự tiếng Việt, sắp xếp theo `Collator` ở bước hiển thị hoặc báo cáo, với cấu hình đã được kiểm thử.
-- **Tài nguyên:** gọi `Normalizer.normalize` trong mỗi lần comparator so sánh sẽ lặp công việc rất nhiều. Nên chuẩn hóa một lần ở ranh giới ingest hoặc khi tạo projection cần dùng.
-- **Đối soát:** so sánh số khóa trước/sau, số collision và tổng doanh thu từng khóa để phát hiện gộp không mong muốn.
+- **Stable rules:** canonical keys must share one policy across the entire run and across all batches that reconcile with one another.
+- **Versioning:** switching from NFC to NFKC or changing case-folding policies can merge previously distinct keys; assess collisions and backfills first.
+- **Sorting:** if output requires Vietnamese order, sort via `Collator` at the presentation or reporting stage using tested settings.
+- **Resources:** calling `Normalizer.normalize` inside every comparator invocation repeats a lot of work. Normalize once at the ingest boundary or when building the required projection.
+- **Reconciliation:** compare key counts before/after, collision counts, and per-key revenue totals to catch unintended merges.
 
-Ví dụ: `records_read = 100000` nhưng số `distinct(rawCustomerId)` giảm từ 5000 xuống `distinct(canonicalCustomerId) = 4980` không tự chứng minh chuẩn hóa đúng. Cần kiểm tra 20 nhóm bị gộp để đảm bảo hợp đồng định danh cho phép.
+For example, seeing `records_read = 100000` while `distinct(rawCustomerId)` drops from `5000` to `distinct(canonicalCustomerId) = 4980` does not by itself prove normalization succeeded. Inspect the 20 merged groups to confirm the identity contract permits them.
 
-### 8.2. Streaming, partition và state
+### 8.2. Streaming, Partitioning, and State
 
-Trong streaming, cùng một khách hàng có thể đến ở nhiều dạng Unicode khác nhau. Nếu partition theo **rawCustomerId**, hai biến thể có thể vào **hai partition** rồi hình thành hai trạng thái tổng hợp. Khi đó, chỉ chuẩn hóa bên trong một operator đã chạy sau partition có thể là quá muộn.
+In streaming, the same customer may arrive in multiple Unicode forms. If partitioned by **`rawCustomerId`**, two variants can land in **two partitions** and build two separate aggregate states. At that point, normalizing inside an operator downstream of partitioning may be too late.
 
-Phải xác định:
+You must specify:
 
-- **Partition key:** chuẩn hóa trước khi tính hash/route nếu muốn mọi sự kiện của một danh tính tới cùng nhóm xử lý; việc này có thể cần thay đổi producer hoặc bước repartition.
-- **Keyed state:** đổi phép chuẩn hóa ở phiên bản ứng dụng mới có thể tạo **state key mới**, khiến state cũ không được tìm thấy; cần kế hoạch di trú state/checkpoint hoặc khởi tạo lại có đối soát.
-- **Dedup:** `eventId` và `customerId` có thể có quy tắc riêng; không được dùng chung một chính sách một cách máy móc.
-- **Replay:** chạy lại dữ liệu lịch sử phải dùng chính sách có thể tái hiện kết quả, hoặc phải ghi nhận rằng quy tắc đã thay đổi và backfill một cách có kiểm soát.
-- **Window:** chuẩn hóa Unicode không thay thế chuẩn hóa timestamp; record bị lỗi hoặc đến muộn cần chính sách watermark và tính kết quả riêng.
-- **Backpressure:** chuẩn hóa và kiểm tra chuỗi dài tốn CPU/bộ nhớ; giới hạn độ dài input, số công việc đang xử lý và theo dõi queue lag, throughput, thời gian xử lý.
+- **Partition key:** normalize before hashing/routing if all events for one identity must reach the same processor; this may require updating the producer or adding a repartition step.
+- **Keyed state:** changing normalization in a new application version can generate **new state keys**, making old state unreachable; plan state/checkpoint migration or a reconciled reset.
+- **Dedup:** `eventId` and `customerId` may have separate rules; do not apply one policy mechanically to both.
+- **Replay:** replaying historical data must either use a reproducible policy or document that rules changed and perform a controlled backfill.
+- **Windows:** Unicode normalization does not replace timestamp normalization; malformed or late records require separate watermark and output policies.
+- **Backpressure:** normalizing and validating long strings consumes CPU and memory; cap input lengths, bound in-flight work, and monitor queue lag, throughput, and processing latency.
 
-Trong xử lý phân tán, mọi node cần cùng **chính sách chuẩn hóa, phiên bản runtime/thư viện phù hợp và cấu hình locale**. Nếu một node lower-case theo `Locale.getDefault()` còn node khác dùng `Locale.ROOT`, hệ thống có thể phát sinh khóa không nhất quán.
+In distributed processing, every node must share **the same normalization policy, compatible runtime/library versions, and locale settings**. If one node lowercases using `Locale.getDefault()` while another uses `Locale.ROOT`, inconsistent keys can emerge.
 
-### 8.3. Khi Java và database có quy tắc so sánh khác nhau
+### 8.3. When Java and the Database Have Different Comparison Rules
 
-Database có collation, kiểu dữ liệu và quy tắc so sánh riêng. Ví dụ:
+Databases have their own collations, data types, and comparison rules. For example:
 
-- Câu truy vấn `WHERE customer_name = ?` có thể dùng collation không phân biệt case/accent, trong khi `String.equals` của Java phân biệt.
-- `GROUP BY customer_name` trong SQL có thể gộp nhóm khác với `Collectors.groupingBy(Payment::customerName)`.
-- Chỉ mục unique theo collation của database có thể từ chối hai raw string mà `HashSet` trong Java xem là khác nhau.
-- Hàm SQL `LOWER` và Java `toLowerCase(Locale.ROOT)` không mặc nhiên có cùng quy tắc xử lý ký tự mọi ngôn ngữ.
+- `WHERE customer_name = ?` may use a case-insensitive or accent-insensitive collation, whereas Java's `String.equals` is sensitive to both.
+- `GROUP BY customer_name` in SQL may group differently from `Collectors.groupingBy(Payment::customerName)`.
+- A unique index under a database collation may reject two raw strings that a Java `HashSet` treats as distinct.
+- SQL `LOWER` and Java `toLowerCase(Locale.ROOT)` do not automatically share identical rules across all languages.
 
-Để tránh lệch, hãy xác định một **quy tắc khóa chuẩn** được dùng ở cả hai phía, ví dụ cột `customer_key_nfc` lưu theo hợp đồng và unique constraint trên khóa đã chuẩn hóa với collation phù hợp. Nếu làm điều này, bắt buộc có chính sách xử lý collision trước khi ghi dữ liệu.
+To avoid drift, establish a **canonical key rule** shared by both sides, such as storing a `customer_key_nfc` column per contract with a unique constraint using an appropriate collation. If you do this, you must have a collision-handling policy before writing data.
 
-## 9. An toàn, tính nhất quán và giới hạn của normalization
+## 9. Safety, Consistency, and Limitations of Normalization
 
-### 9.1. Ký tự trông giống nhau nhưng khác code point
+### 9.1. Visually Similar Characters with Different Code Points
 
-Chữ `a` Latin (U+0061) và `а` Cyrillic (U+0430) có hình thức tương tự trong nhiều font nhưng **không** tương đương chuẩn tắc. NFC/NFKC không biến mọi ký tự giống hình thành một ký tự.
+Latin `a` (U+0061) and Cyrillic `а` (U+0430) look alike in many fonts but are **not** canonically equivalent. NFC/NFKC do not collapse all look-alike characters into one.
 
-Điều này ảnh hưởng tên đăng nhập, mã sản phẩm, đường dẫn, domain và định danh nhập từ bên ngoài. Nếu cần chống nhầm lẫn hoặc giả mạo dạng **homoglyph/confusable**, phải dùng chính sách ký tự cho phép, kiểm tra script và/hoặc dữ liệu Unicode confusables chuyên dụng. Không coi normalizer là bộ phát hiện giả mạo.
+This affects usernames, product codes, paths, domains, and external identifiers. To prevent confusion or **homoglyph/confusable** spoofing, enforce an allowed character policy, script checks, and/or dedicated Unicode confusables data. Do not treat a normalizer as a spoofing detector.
 
-### 9.2. Không sửa im lặng mọi chuỗi không hợp lệ
+### 9.2. Do Not Silently "Fix" Every Invalid String
 
-Một chuỗi trông khác thường không nhất thiết sai. Zero-width joiner, dấu kết hợp, emoji variation selector và whitespace đặc biệt có thể hợp lệ tùy ngôn ngữ. Ngược lại, trường định danh chỉ cho phép ASCII lại nên từ chối những giá trị ngoài bảng ký tự đã định.
+An unusual-looking string is not necessarily invalid. Zero-width joiners, combining marks, emoji variation selectors, and special whitespace can be valid depending on language. Conversely, an ASCII-only identifier field should reject values outside its defined character table.
 
-Một cách tiếp cận an toàn là:
+A safe approach is:
 
-1. Định nghĩa bộ ký tự hợp lệ cho từng field.
-2. Giữ raw value để đối soát và chẩn đoán, theo chính sách bảo mật dữ liệu.
-3. Chạy normalization đã công bố và validate sau normalization.
-4. Phát hiện collision với dữ liệu hiện có.
-5. Với bản ghi không thể xử lý, đưa vào quarantine/DLQ có mã lỗi rõ ràng, thay vì âm thầm thay thế ký tự.
-6. Không áp dụng normalization không được phép lên dữ liệu dùng cho chữ ký số, mật khẩu hay token.
+1. Define the valid character set for each field.
+2. Retain the raw value for reconciliation and diagnostics according to data security policies.
+3. Run the published normalization and validate post-normalization.
+4. Detect collisions against existing data.
+5. Route unprocessable records to quarantine/DLQ with clear error codes rather than silently substituting characters.
+6. Never apply unauthorized normalization to data used for digital signatures, passwords, or tokens.
 
-Lỗi UTF-8 khi giải mã, ký tự điều khiển không cho phép, chuỗi chỉ có dấu kết hợp, khóa quá dài hoặc mã khách hàng chứa script không được phép đều cần kiểm tra theo **hợp đồng nghiệp vụ**, không chỉ dựa vào `Normalizer.isNormalized`.
+UTF-8 decoding errors, disallowed control characters, strings consisting only of combining marks, oversized keys, or customer codes containing disallowed scripts must all be checked against the **business contract**, not merely `Normalizer.isNormalized`.
 
-### 9.3. Chính sách thay đổi sẽ ảnh hưởng dữ liệu đã lưu
+### 9.3. Policy Changes Affect Stored Data
 
-Giả sử hệ thống v1 chỉ NFC, còn hệ thống v2 đổi sang NFKC cho `customerId`. Hai mã `"Ａ-001"` và `"A-001"` trước đây là hai khóa; sau nâng cấp chúng có thể trùng. Thay đổi đó ảnh hưởng:
+Suppose v1 uses NFC only, while v2 switches `customerId` to NFKC. Codes `"Ａ-001"` and `"A-001"` were two keys before; after the upgrade they may collide. Such a change impacts:
 
-- Khóa duy nhất của cơ sở dữ liệu và chỉ mục tra cứu.
-- Dữ liệu cũ trong batch, join và materialized view.
-- Hash partitioning, keyed state và checkpoint.
-- Kết quả tổng hợp đã lưu và khả năng rollback.
-- Dữ liệu trong queue, replay hoặc CDC được phát từ phiên bản cũ.
+- Database unique keys and lookup indexes.
+- Historical batch data, joins, and materialized views.
+- Hash partitioning, keyed state, and checkpoints.
+- Stored aggregate results and rollback capability.
+- Queued data, replays, or CDC emitted from older versions.
 
-Do đó, đổi normalization policy phải được quản lý như một **thay đổi hợp đồng dữ liệu**: lập bảng tác động, kiểm tra collision, migration/backfill, theo dõi và rollback.
+Therefore, changing a normalization policy must be managed as a **data contract change**: build an impact matrix, test for collisions, plan migration/backfill, monitor, and prepare rollback.
 
-## 10. Kiểm thử các quy tắc Unicode
+## 10. Testing Unicode Rules
 
-Kiểm thử ở đây cần có cả giá trị mong đợi và **quy tắc được tuyên bố**, vì không phải mọi bài toán đều muốn gộp cùng các ký tự.
+Tests here need both expected outputs and **declared rules**, because not every use case wants to merge the same characters.
 
-| Dữ liệu hoặc tình huống | Kỳ vọng cần kiểm chứng |
+| Data or scenario | Expected behavior to verify |
 | --- | --- |
-| `"ắ"` so với `"a\u0306\u0301"` | `String.equals` false; sau NFC hai chuỗi bằng nhau |
-| `"Café"` so với `"Cafe\u0301"` | Cùng khóa nếu trường sử dụng NFC |
-| `"Ａ"` so với `"A"` | NFC giữ khác; NFKC có thể gộp |
-| `"①"` so với `"1"` | NFC giữ khác; NFKC gộp, cần xác nhận ý nghĩa |
-| `"ma"`, `"má"`, `"mà"` | Không bị gộp trong khóa định danh yêu cầu phân biệt dấu |
-| `"đ"` và `"d"` | Không được giả định NFD sẽ biến `đ` thành `d` |
-| `"I"`, `"İ"`, `"i"`, `"ı"` | Case mapping dưới `Locale.ROOT` và locale tiếng Thổ có thể khác |
-| `"ß"` so với `"SS"` | Không dựa vào `equalsIgnoreCase` như Unicode full case folding |
-| `"a"` Latin với `"а"` Cyrillic | Không bị NFC/NFKC gộp; phát hiện confusable theo chính sách riêng |
-| Dấu cách thường và `U+00A0` | Thử quy tắc whitespace cụ thể, không giả định `strip` xóa mọi loại |
-| Chuỗi chỉ chứa emoji và dấu kết hợp | Đo length/code point/grapheme bằng công cụ đúng với yêu cầu |
-| Customer ID có hai biểu diễn NFC-equivalent | Tạo một nhóm khi đã xác nhận chung định danh; ghi nhận collision |
-| `TreeSet` dùng Collator mức PRIMARY | Có thể gộp phần tử khác nhau theo `String.equals`; kiểm tra trước khi dùng |
-| Java và SQL có collation khác nhau | Số nhóm và số khóa unique không được lệch ngoài chính sách đã định |
-| Dữ liệu v1 + v2 đi qua nhiều node | Mọi node tạo cùng canonical key cho cùng raw input |
-| Đổi policy ở giữa batch hoặc streaming job | Không trộn quy tắc âm thầm; cần version và migration |
-| Replay sau restart | Kết quả join/group/dedup và tổng hợp không tạo khác biệt ngoài kỳ vọng |
+| `"ắ"` vs `"a\u0306\u0301"` | `String.equals` is false; equal after NFC |
+| `"Café"` vs `"Cafe\u0301"` | Same key if the field uses NFC |
+| `"Ａ"` vs `"A"` | Kept distinct by NFC; may merge under NFKC |
+| `"①"` vs `"1"` | Kept distinct by NFC; merged by NFKC, verify semantics |
+| `"ma"`, `"má"`, `"mà"` | Not merged in identifier keys requiring diacritic distinction |
+| `"đ"` and `"d"` | Do not assume NFD turns `đ` into `d` |
+| `"I"`, `"İ"`, `"i"`, `"ı"` | Case mapping under `Locale.ROOT` and Turkish locale can differ |
+| `"ß"` vs `"SS"` | Do not rely on `equalsIgnoreCase` as full Unicode case folding |
+| Latin `"a"` vs Cyrillic `"а"` | Not merged by NFC/NFKC; detect confusables via dedicated policy |
+| Regular space and `U+00A0` | Test explicit whitespace rules; do not assume `strip` removes all types |
+| Strings with only emoji and combining marks | Measure length/code points/graphemes using tools matching requirements |
+| Customer ID with two NFC-equivalent spellings | Forms one group once shared identity is confirmed; log collision |
+| `TreeSet` with `PRIMARY` Collator | Can merge strings that differ under `String.equals`; verify before use |
+| Java vs SQL with different collations | Group counts and unique key counts must not diverge beyond defined policy |
+| v1 + v2 data across multiple nodes | Every node produces the same canonical key for the same raw input |
+| Policy change mid-batch or mid-stream | Do not mix rules silently; require versioning and migration |
+| Replay after restart | Join/group/dedup and aggregate results show no unexpected differences |
 
-### 10.1. Kiểm thử tính đúng đắn của tổng hợp
+### 10.1. Verifying Aggregation Correctness
 
-Với hai sự kiện trong ví dụ Java:
+For the two events in the Java example:
 
-- `e-1`: mã `KH-Ắ` dạng tạo sẵn, số tiền `12.50`.
-- `e-2`: mã `KH-A\u0306\u0301` dạng phân rã, số tiền `7.25`.
+- `e-1`: code `KH-Ắ` in precomposed form, amount `12.50`.
+- `e-2`: code `KH-A\u0306\u0301` in decomposed form, amount `7.25`.
 
-Nếu hợp đồng xác nhận chúng là cùng khách hàng thì **kết quả đúng phải là một nhóm, tổng 19.75**. Nếu chưa có normalization, có thể xuất hiện hai nhóm với tổng `12.50` và `7.25`.
+If the contract confirms they belong to the same customer, **the correct output must be one group totaling 19.75**. Without normalization, two groups totaling `12.50` and `7.25` could appear.
 
-Một hệ thống thực tế cần thêm ca kiểm thử mà **hai raw ID khác nhau sau normalization bị collision nhưng không cùng thực thể**, để bảo đảm hệ thống cảnh báo và từ chối gộp không hợp lệ.
+A real system also needs a test case where **two distinct raw IDs collide after normalization without representing the same entity**, ensuring the system alerts and rejects invalid merges.
 
-Nên theo dõi tối thiểu các chỉ số:
+Track at least these metrics:
 
 - `input_records`, `invalid_unicode_records`, `normalization_failures`.
 - `distinct_raw_keys`, `distinct_canonical_keys`, `canonical_collisions`.
-- `join_match_rate` trước/sau cập nhật quy tắc.
-- `dedup_count`, `records_quarantined`, tổng kết quả theo khóa nghiệp vụ.
-- Thời gian chuẩn hóa, độ trễ pipeline, mức dùng RAM/CPU, lag và retry theo partition khi streaming.
+- `join_match_rate` before/after rule updates.
+- `dedup_count`, `records_quarantined`, totals by business key.
+- Normalization duration, pipeline latency, RAM/CPU usage, and per-partition lag/retries in streaming.
 
-**Chênh lệch số nhóm không đủ kết luận lỗi hoặc thành công.** Cần truy vết từng nhóm bị gộp, giải thích theo hợp đồng và đối soát các phép tổng hợp liên quan.
+**A difference in group counts alone is not enough to prove failure or success.** Trace each merged group, explain it against the contract, and reconcile related aggregations.
 
-## 11. Bài tập tình huống: hợp nhất dữ liệu khách hàng Việt Nam
+## 11. Case Study: Consolidating Vietnamese Customer Data
 
-Một hệ thống thương mại điện tử có ba nguồn:
+An e-commerce system has three sources:
 
-- Tệp CSV lịch sử chứa `customerId` với Unicode dạng NFC.
-- API nhập liệu có thể trả tên tiếng Việt ở dạng ký tự tổ hợp và có chữ hoa/thường khác nhau.
-- Kafka topic phát giao dịch mới, có thể replay và có nguy cơ trùng `eventId`.
+- Historical CSV files containing `customerId` in NFC Unicode form.
+- An entry API that may return Vietnamese names with combining characters and inconsistent casing.
+- A Kafka topic emitting new transactions, subject to replay and duplicate `eventId`s.
 
-Hệ thống muốn join giao dịch với danh mục khách hàng, tổng hợp doanh thu và hiển thị danh sách khách hàng theo thứ tự tiếng Việt. Một số dữ liệu nguồn có `U+00A0` xen kẽ với dấu cách thường.
+The system needs to join transactions with the customer catalog, aggregate revenue, and display the customer list in Vietnamese alphabetical order. Some source data mixes `U+00A0` with regular spaces.
 
-**Yêu cầu thiết kế:**
+**Design requirements:**
 
-1. Chỉ rõ trường nào dùng `String.equals`, trường nào nên chuẩn hóa NFC, trường nào được phép tạo search key riêng.
-2. Chọn chính sách cho `customerId`: có phân biệt chữ hoa/thường và khoảng trắng không; nếu bỏ dấu hoặc dùng NFKC sẽ có hậu quả gì?
-3. Viết adapter Java chuyển schema nguồn về bản ghi chuẩn, giữ thông tin nguồn gốc và phiên bản chính sách.
-4. Thực hiện join theo canonical key ở cả hai phía; xác định cách phát hiện collision và cách đối soát tỷ lệ join.
-5. Sắp xếp danh sách `customerName` bằng `Collator` với locale `vi-VN` và bộ test phù hợp.
-6. Mô tả việc repartition/state migration khi thay đổi quy tắc canonical key trong pipeline Kafka phân tán.
-7. Thiết kế test cho hai cách viết `ắ`, hai script Latin/Cyrillic có ký tự giống hình, khoảng trắng đặc biệt và replay giao dịch.
+1. Specify which fields use `String.equals`, which should normalize to NFC, and which may have a separate search key.
+2. Choose the policy for `customerId`: is it case- and whitespace-sensitive; what happens if diacritics are stripped or NFKC is applied?
+3. Write a Java adapter converting source schemas to canonical records while preserving provenance and policy version.
+4. Perform the join on the canonical key on both sides; specify collision detection and join-rate reconciliation.
+5. Sort the `customerName` list using `Collator` with locale `vi-VN` and write appropriate tests.
+6. Describe repartitioning/state migration when changing canonical key rules in a distributed Kafka pipeline.
+7. Design tests for both spellings of `ắ`, Latin/Cyrillic look-alikes, special whitespace, and transaction replays.
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Mã khách hàng phải theo hợp đồng định danh; chỉ dùng NFC nếu hai nguồn đã thống nhất coi canonical-equivalent là cùng ID.
-- `customerName` được lưu bản gốc, có thể thêm bản NFC để xử lý hiển thị. Không join khách hàng theo tên vì trùng tên và khác cách gõ.
-- `Collator` chỉ giải quyết yêu cầu sort theo tiếng Việt, không thay thế khóa group/dedup.
-- Kafka cần tạo partition key chuẩn trước route hoặc dùng bước repartition, đồng thời lập kế hoạch xử lý state cũ sau đổi policy.
-- Quá trình backfill phải có kiểm tra số khóa bị gộp, giao dịch trùng, tỷ lệ join và doanh thu trước/sau.
+- Customer IDs must follow the identity contract; apply NFC only if sources agree canonical equivalence implies the same ID.
+- `customerName` stores the raw value, optionally adding an NFC copy for display handling. Do not join customers by name due to homonyms and spelling variations.
+- `Collator` solves only Vietnamese sorting requirements and does not replace grouping/dedup keys.
+- Kafka needs canonical partition keys prior to routing or a repartition step, along with a plan for existing state after policy changes.
+- Backfills must verify merged key counts, duplicate transactions, join match rates, and before/after revenue.
 
-## 12. Checklist áp dụng trong pipeline DATA_PROCESSING
+## 12. Checklist for Applying in DATA_PROCESSING Pipelines
 
-- Đọc đúng encoding và phân biệt lỗi giải mã với sự khác biệt Unicode canonical.
-- Có quy tắc normalization **theo từng trường** và lý do nghiệp vụ cho việc dùng NFC/NFKC.
-- Không đồng nhất `String.length` với số ký tự hiển thị; biết khi nào cần code point hoặc grapheme cluster.
-- Tách so sánh định danh, tìm kiếm không phân biệt hoa/thường và sắp xếp theo locale.
-- Không âm thầm bỏ dấu, đổi case hoặc xóa whitespace nếu hợp đồng không cho phép.
-- Dùng cùng canonical key khi tạo khóa join, groupingBy, dedup và partition; giữ raw value để truy vết.
-- Có cơ chế phát hiện collision và xử lý chuỗi ngoài hợp đồng.
-- Đã kiểm thử Java/JDBC/database collation, nhiều locale, nhiều nguồn và mọi phiên bản schema cần hỗ trợ.
-- Đã đánh giá backfill, checkpoint, keyed state, event replay và khả năng rollback khi đổi chính sách.
-- Có metric, ca kiểm thử dữ liệu tiếng Việt, đối soát số nhóm, tỷ lệ join và kết quả tổng hợp.
+- Decode with the right encoding and distinguish decoding errors from Unicode canonical differences.
+- Define **per-field** normalization rules and business justification for NFC/NFKC.
+- Do not equate `String.length` with visible character count; know when code points or grapheme clusters are needed.
+- Separate identifier comparison, case-insensitive search, and locale-sensitive sorting.
+- Never silently strip diacritics, alter case, or delete whitespace unless permitted by the contract.
+- Use the same canonical key for join, `groupingBy`, dedup, and partition keys; keep the raw value for traceability.
+- Detect collisions and handle out-of-contract strings explicitly.
+- Test Java/JDBC/database collations, multiple locales, multiple sources, and all supported schema versions.
+- Evaluate backfills, checkpoints, keyed state, event replays, and rollback paths when changing policies.
+- Maintain metrics, Vietnamese test cases, and reconciliation of group counts, join rates, and aggregate totals.
 
-**Kết luận:** Chuẩn hóa Unicode giúp các biểu diễn tương đương được xử lý nhất quán, nhưng không tự quyết định hai chuỗi có cùng danh tính hay ý nghĩa nghiệp vụ. Trong Java, `Normalizer` phù hợp để tạo biểu diễn chuẩn theo hợp đồng; `Collator` phục vụ so sánh và sắp xếp theo ngôn ngữ. Khi đưa các quy tắc này vào pipeline batch, streaming và phân tán, cần chọn chính sách theo trường, xử lý collision và kiểm chứng kết quả join/group/aggregate qua các phiên bản dữ liệu.
+**Conclusion:** Unicode normalization ensures equivalent representations are processed consistently, yet it does not by itself determine whether two strings share identity or business meaning. In Java, `Normalizer` is suited to producing canonical representations per contract; `Collator` handles language-aware comparison and sorting. When bringing these rules into batch, streaming, and distributed pipelines, define per-field policies, handle collisions, and verify join/group/aggregate results across data versions.

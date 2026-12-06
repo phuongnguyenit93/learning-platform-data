@@ -1,29 +1,29 @@
-# Vai trò của FilteredRowSet và JoinRowSet trong JDBC
+# Role of FilteredRowSet and JoinRowSet in JDBC
 
-## 1. Tại sao cần RowSet ngoại tuyến?
+## 1. Why Are Offline RowSets Needed?
 
-Khi làm việc với **JDBC**, cách phổ biến để đọc dữ liệu là thực thi SQL qua `PreparedStatement` rồi duyệt `ResultSet`. Trong mô hình này, `ResultSet` thường gắn với `Statement` và `Connection` đang mở. Đọc hàng, đóng tài nguyên và xử lý transaction phải diễn ra đúng vòng đời của kết nối.
+When working with **JDBC**, the standard way to read data is executing SQL via `PreparedStatement` and iterating over a `ResultSet`. In this model, `ResultSet` is typically bound to an open `Statement` and `Connection`. Reading rows, closing resources, and handling transactions must follow the connection's lifecycle.
 
-Nhưng không phải thao tác nào cũng cần giữ kết nối với cơ sở dữ liệu:
+However, not every operation requires keeping a database connection open:
 
-- Một màn hình cần lấy danh sách nhân viên **một lần**, rồi chuyển qua lại giữa những tập nhân viên đáp ứng điều kiện lọc mà không truy vấn lại ngay.
-- Một công cụ quản trị đã tải hai tập dữ liệu nhỏ và muốn **ghép** chúng tại phía Java để xem thông tin kết hợp.
-- Một quy trình cần xử lý bản sao dữ liệu, có thể kiểm tra hoặc chỉnh sửa tạm thời trước khi quyết định đồng bộ trở lại database.
-- Một bộ kiểm thử muốn thao tác tập hàng có metadata và con trỏ giống JDBC nhưng không duy trì `Connection` trong toàn bộ bước tính toán.
+- A screen needs to fetch a list of employees **once**, then switch back and forth between subsets matching filter criteria without immediately re-querying.
+- An admin tool has loaded two small datasets and wants to **combine** them in Java to display joined information.
+- A workflow needs to process a copy of data, inspecting or temporarily editing it before deciding whether to sync back to the database.
+- A test suite wants to manipulate a row set with JDBC-like metadata and cursor without holding a `Connection` open across the entire computation step.
 
-Các giao diện **RowSet** trong `javax.sql.rowset` hỗ trợ những nhu cầu này. Trong đó:
+The **RowSet** interfaces in `javax.sql.rowset` support these needs. Specifically:
 
-- **`FilteredRowSet`** cung cấp một góc nhìn được lọc bằng đối tượng `Predicate` trên dữ liệu RowSet.
-- **`JoinRowSet`** giúp kết hợp hai hoặc nhiều RowSet dựa trên những cột dùng để ghép (*match columns*).
-- **`CachedRowSet`** là kiểu nền tảng hữu ích để giữ bản sao dữ liệu ở bộ nhớ và làm việc khi đã đóng kết nối.
+- **`FilteredRowSet`** provides a filtered view over RowSet data using a `Predicate` object.
+- **`JoinRowSet`** combines two or more RowSets based on designated *match columns*.
+- **`CachedRowSet`** serves as a foundational type for keeping a copy of data in memory and working after the connection closes.
 
-Bài thuộc chương **RowSet ngoại tuyến** của module **JDBC**, gắn với việc lấy dữ liệu qua driver, `DataSource`, `PreparedStatement` và `ResultSet`, xử lý SQL tham số hóa, quản lý kết nối và hiểu ranh giới transaction. Trọng tâm ở đây là **vai trò, cách dùng, giới hạn và tiêu chí lựa chọn** giữa `FilteredRowSet` và `JoinRowSet`, không coi chúng là bản thay thế toàn diện cho SQL.
+This lesson belongs to the **Offline Row Sets** chapter of the **JDBC** module, connecting data retrieval via drivers, `DataSource`, `PreparedStatement`, and `ResultSet` with parameterized SQL, connection management, and transaction boundaries. The focus here is **roles, usage, limitations, and selection criteria** between `FilteredRowSet` and `JoinRowSet`, without treating them as full replacements for SQL.
 
-Sau bài này, bạn có thể tạo RowSet qua `RowSetProvider`, lọc hàng bằng `Predicate`, ghép dữ liệu theo khóa khớp, nhận biết các trường hợp cần SQL `WHERE`/`JOIN` thay vì lọc/ghép phía Java, và tránh hiểu nhầm dữ liệu ngoại tuyến là dữ liệu đang được cập nhật tự động.
+After this lesson, you will be able to create RowSets via `RowSetProvider`, filter rows with `Predicate`, join datasets by match keys, identify cases where SQL `WHERE`/`JOIN` should be used instead of Java-side filtering/joining, and avoid mistaking offline data for automatically refreshed data.
 
-## 2. Đặt FilteredRowSet và JoinRowSet vào đúng hệ thống API
+## 2. Placing FilteredRowSet and JoinRowSet in the API Hierarchy
 
-Các kiểu liên quan thuộc Java/JDBC chuẩn:
+The related types belong to standard Java/JDBC:
 
 ```text
 javax.sql.RowSet
@@ -37,9 +37,9 @@ javax.sql.RowSet
                   +-- javax.sql.rowset.JoinRowSet
 ```
 
-Sơ đồ nhấn mạnh quan hệ mở rộng giao diện; việc tạo đối tượng cụ thể do **RowSet provider** đảm nhiệm.
+This diagram highlights interface inheritance; concrete object creation is handled by the **RowSet provider**.
 
-Trong Java hiện đại, nên dùng factory:
+In modern Java, use the factory:
 
 ```java
 import javax.sql.rowset.RowSetFactory;
@@ -55,24 +55,24 @@ FilteredRowSet filtered = factory.createFilteredRowSet();
 JoinRowSet joined = factory.createJoinRowSet();
 ```
 
-Đây là ví dụ tạo đối tượng; trong ứng dụng thực tế cần **đóng các RowSet** sau khi sử dụng, chẳng hạn bằng `try-with-resources`. API `RowSetProvider` nằm trong module `java.sql.rowset` khi xây dựng ứng dụng Java sử dụng JPMS.
+This is an instantiation example; in real applications, **close the RowSets** after use, such as with `try-with-resources`. The `RowSetProvider` API lives in module `java.sql.rowset` when building Java applications with JPMS.
 
-### 2.1. So sánh nhanh ba loại RowSet
+### 2.1. Quick Comparison of Three RowSet Types
 
-| Giao diện | Trách nhiệm chính | Tình huống phù hợp |
+| Interface | Primary Responsibility | Suitable Scenarios |
 |---|---|---|
-| `CachedRowSet` | Giữ một tập hàng/metadata trong bộ nhớ, có thể làm việc sau khi kết nối đã đóng | Đọc snapshot nhỏ, tách bước nhận dữ liệu khỏi bước xử lý |
-| `FilteredRowSet` | Hiển thị/điều hướng các hàng thỏa `Predicate` và áp dụng predicate trong những thao tác cập nhật phù hợp | Lọc dữ liệu **đã nạp** theo điều kiện ở Java |
-| `JoinRowSet` | Ghép các RowSet theo cột khớp thành một kết quả liên hợp | Kết hợp những tập dữ liệu nhỏ đã có ở phía Java |
+| `CachedRowSet` | Holds a set of rows/metadata in memory, usable after connection closes | Reading small snapshots, separating retrieval from processing |
+| `FilteredRowSet` | Exposes/navigates rows satisfying a `Predicate` and applies the predicate during eligible update operations | Filtering **already-loaded** data in Java |
+| `JoinRowSet` | Joins RowSets by match columns into a combined result | Combining small datasets already present on the Java side |
 
-Hai điểm quan trọng:
+Two key points:
 
-1. **“Ngoại tuyến” không có nghĩa không từng kết nối tới DB.** RowSet có thể được nạp từ `ResultSet` lúc `Connection` đang mở, rồi xử lý về sau khi kết nối đã đóng.
-2. **“Ngoại tuyến” không có nghĩa tự đồng bộ trở lại DB.** Nếu RowSet hỗ trợ sửa dữ liệu, việc ghi lại vẫn cần cơ chế đồng bộ, quyền cập nhật, thông tin khóa, kết nối và xử lý conflict phù hợp; chỉ gọi `updateString(...)` hoặc thay bộ lọc không làm DB tự thay đổi.
+1. **"Offline" does not mean never connecting to the DB.** A RowSet can be populated from a `ResultSet` while `Connection` is open, then processed later after the connection closes.
+2. **"Offline" does not mean automatic sync back to the DB.** If a RowSet supports edits, writing back still requires an appropriate synchronization mechanism, write permissions, key info, a connection, and conflict handling; calling `updateString(...)` or changing a filter does not alter the DB automatically.
 
-## 3. Ví dụ dữ liệu: nhân viên và phòng ban
+## 3. Sample Dataset: Employees and Departments
 
-Để thống nhất ví dụ, giả sử cơ sở dữ liệu có hai bảng:
+For consistent examples, assume the database has two tables:
 
 ```sql
 CREATE TABLE departments (
@@ -98,29 +98,29 @@ VALUES
     (104, 8, 'Dung', 'ACTIVE');
 ```
 
-DDL và cú pháp chèn nhiều hàng ở đây có tính minh họa; cần điều chỉnh khi driver hoặc hệ quản trị yêu cầu dialect khác.
+DDL and multi-row insert syntax here are illustrative; adjust as needed for drivers or DBMS dialects.
 
-Hãy xét hai nhu cầu:
+Consider two requirements:
 
-- **Lọc:** tải nhân viên phòng ban 7 rồi chỉ hiển thị những người có `status = 'ACTIVE'`.
-- **Ghép:** tải danh sách nhân viên phòng ban 7 và thông tin phòng ban 7 thành hai RowSet, sau đó ghép chúng theo `department_id` để có tên nhân viên kèm tên phòng ban.
+- **Filter:** load employees in department 7, then display only those with `status = 'ACTIVE'`.
+- **Join:** load employees in department 7 and department 7's info into two RowSets, then join them by `department_id` to get employee names alongside department name.
 
-Các kết quả kỳ vọng:
+Expected outcomes:
 
-| Thao tác | Hàng nhìn thấy |
+| Operation | Visible Rows |
 |---|---|
-| Dữ liệu nhân viên phòng 7 chưa lọc | An (ACTIVE), Bình (INACTIVE) |
-| `FilteredRowSet` với điều kiện ACTIVE | An |
-| `JoinRowSet` giữa nhân viên phòng 7 và phòng ban 7, dạng inner join | An — Engineering; Bình — Engineering |
-| Inner join khi phòng ban không có hàng ghép phù hợp | Không có hàng tương ứng ở kết quả ghép |
+| Unfiltered department 7 employees | An (ACTIVE), Bình (INACTIVE) |
+| `FilteredRowSet` with ACTIVE condition | An |
+| `JoinRowSet` between dept 7 employees and dept 7, inner join | An — Engineering; Bình — Engineering |
+| Inner join when department has no matching row | No corresponding row in joined result |
 
-Kết quả của bộ lọc khác kết quả ghép: **lọc chọn một tập con của hàng**, còn **ghép tạo hàng kết hợp từ nhiều nguồn**.
+Filtering differs from joining: **filtering selects a subset of rows**, whereas **joining builds combined rows from multiple sources**.
 
-## 4. Vai trò của FilteredRowSet
+## 4. Role of FilteredRowSet
 
-### 4.1. Predicate là gì?
+### 4.1. What Is `Predicate`?
 
-`FilteredRowSet` dùng một đối tượng triển khai `javax.sql.rowset.Predicate` để xác định hàng nào đáp ứng điều kiện hiển thị. Giao diện có ba phương thức:
+`FilteredRowSet` uses an implementation of `javax.sql.rowset.Predicate` to decide which rows satisfy the visibility condition. The interface has three methods:
 
 ```java
 boolean evaluate(javax.sql.RowSet rowSet);
@@ -128,17 +128,17 @@ boolean evaluate(Object value, int column);
 boolean evaluate(Object value, String columnName);
 ```
 
-Ý nghĩa thực tế:
+Practical meaning:
 
-- **`evaluate(RowSet)`** kiểm tra hàng hiện tại trong quá trình RowSet lọc/điều hướng; có thể đọc các cột của hàng đó qua getter.
-- **`evaluate(Object, int)`** và **`evaluate(Object, String)`** giúp đánh giá một giá trị theo vị trí hoặc tên cột trong ngữ cảnh thao tác sửa/thêm dữ liệu mà implementation sử dụng.
-- Điều kiện lọc nằm trong **code Java**, không phải mệnh đề `WHERE` được DB thực thi.
+- **`evaluate(RowSet)`** checks the current row during RowSet filtering/navigation; it can read that row's columns via getters.
+- **`evaluate(Object, int)`** and **`evaluate(Object, String)`** evaluate a value by column index or name during edit/insert operations as used by the implementation.
+- The filter condition runs in **Java code**, not as a `WHERE` clause executed by the DB.
 
-Vì `Predicate` không khai báo `throws SQLException`, cần quyết định rõ cách phản ứng nếu đọc dữ liệu hàng gặp lỗi: ví dụ ném một exception không kiểm tra được để làm lỗi lộ ra, thay vì âm thầm đánh dấu mọi hàng là không hợp lệ.
+Because `Predicate` does not declare `throws SQLException`, decide clearly how to react if reading row data fails—for example, throwing an unchecked exception so the failure surfaces rather than silently marking every row invalid.
 
-### 4.2. Viết predicate lọc nhân viên ACTIVE
+### 4.2. Writing a Predicate to Filter ACTIVE Employees
 
-Truy vấn dùng cho ví dụ sẽ lấy bốn cột theo đúng thứ tự:
+The query for our example retrieves four columns in exact order:
 
 ```sql
 SELECT e.id            AS employee_id,
@@ -150,7 +150,7 @@ WHERE e.department_id = ?
 ORDER BY e.id
 ```
 
-Vị trí `status` là cột thứ 3. Predicate sau dùng trạng thái `ACTIVE`:
+`status` is at column position 3. The following predicate filters for `ACTIVE`:
 
 ```java
 import javax.sql.RowSet;
@@ -167,13 +167,13 @@ public final class ActiveEmployeePredicate implements Predicate {
             return "ACTIVE".equals(row.getString(STATUS_COLUMN_NAME));
         } catch (SQLException failure) {
             throw new IllegalStateException(
-                    "Không thể đọc status để lọc RowSet", failure);
+                    "Unable to read status for RowSet filtering", failure);
         }
     }
 
     @Override
     public boolean evaluate(Object value, int column) {
-        // Chỉ áp dụng điều kiện cho cột status.
+        // Apply condition only to the status column.
         return column != STATUS_COLUMN_INDEX
                 || "ACTIVE".equals(value);
     }
@@ -186,13 +186,13 @@ public final class ActiveEmployeePredicate implements Predicate {
 }
 ```
 
-**Vì sao cần cả ba overload?** Một implementation có thể cần kiểm tra hàng khi di chuyển con trỏ và kiểm tra giá trị của cột khi thao tác sửa/thêm. Mã ví dụ cho phép giá trị của các cột khác đi qua, còn cột `status` phải là `ACTIVE` để thỏa predicate. Việc xác định cột thứ 3 là **ràng buộc theo thứ tự SELECT**; nếu đổi thứ tự các cột, phải cập nhật code hoặc thiết kế mapping khác.
+**Why are all three overloads needed?** An implementation may check rows when moving the cursor and check column values during edit/insert operations. The example lets values for other columns pass while requiring column `status` to equal `ACTIVE` to satisfy the predicate. Hardcoding column index 3 creates **coupling to the SELECT column order**; if you reorder columns, update the code or design another mapping.
 
-**Lưu ý:** Predicate không phải cơ chế bắt buộc để validate dữ liệu nghiệp vụ ở DB. Ràng buộc về giá trị trạng thái nên có ở nơi thích hợp (schema/validation/service), kể cả khi ứng dụng dùng RowSet để lọc tạm thời.
+**Note:** `Predicate` is not a substitute for enforcing business data validation in the DB. Constraints on status values should reside in appropriate places (schema/validation/service) even when the application uses RowSets for temporary filtering.
 
-### 4.3. Nạp FilteredRowSet, đóng JDBC rồi mới lọc
+### 4.3. Populate FilteredRowSet, Close JDBC, Then Filter
 
-Ví dụ Java 17+ dùng `DataSource`, SQL tham số hóa và `ResultSet`:
+Java 17+ example using `DataSource`, parameterized SQL, and `ResultSet`:
 
 ```java
 import javax.sql.DataSource;
@@ -233,7 +233,7 @@ public final class EmployeeFilterService {
         try (FilteredRowSet rowSet =
                      RowSetProvider.newFactory().createFilteredRowSet()) {
 
-            // Lấy dữ liệu qua JDBC; populate sao chép các hàng vào RowSet.
+            // Fetch data via JDBC; populate copies rows into RowSet.
             try (Connection connection = dataSource.getConnection();
                  PreparedStatement ps = connection.prepareStatement(sql)) {
                 ps.setLong(1, departmentId);
@@ -243,7 +243,7 @@ public final class EmployeeFilterService {
                 }
             }
 
-            // JDBC resources đã đóng; thực hiện lọc trên RowSet.
+            // JDBC resources are closed; filter on the RowSet.
             rowSet.setFilter(new ActiveEmployeePredicate());
             rowSet.beforeFirst();
 
@@ -251,7 +251,7 @@ public final class EmployeeFilterService {
             while (rowSet.next()) {
                 long id = rowSet.getLong("employee_id");
                 if (rowSet.wasNull()) {
-                    throw new SQLException("employee_id không được NULL");
+                    throw new SQLException("employee_id must not be NULL");
                 }
 
                 result.add(new Employee(
@@ -266,64 +266,64 @@ public final class EmployeeFilterService {
 }
 ```
 
-Phân biệt rõ ba giai đoạn:
+Distinguish the three phases clearly:
 
-1. **Truy vấn DB:** `PreparedStatement` và `ResultSet` được dùng khi kết nối đang mở, với `department_id = ?` được bind an toàn.
-2. **Tạo snapshot:** `rowSet.populate(rs)` sao chép dữ liệu của kết quả vào RowSet. Lúc này chi phí bộ nhớ phụ thuộc số lượng hàng và độ rộng của cột.
-3. **Lọc ngoại tuyến:** sau khi đóng connection, `rowSet.setFilter(...)` và `rowSet.next()` hoạt động trên các hàng đã nạp, không gửi lại `SELECT` tới DB trong ví dụ.
+1. **Query DB:** `PreparedStatement` and `ResultSet` are used while the connection is open, binding `department_id = ?` safely.
+2. **Create snapshot:** `rowSet.populate(rs)` copies result data into the RowSet. Memory cost at this point depends on row count and column width.
+3. **Filter offline:** after closing the connection, `rowSet.setFilter(...)` and `rowSet.next()` operate on the loaded rows without sending another `SELECT` to the DB in this example.
 
-Với dữ liệu mục 3, gọi `findActiveInDepartment(7)` trả về danh sách chỉ có **An**. Trạng thái `INACTIVE` của Bình vẫn là dữ liệu đã được lấy từ DB, nhưng không xuất hiện trong vòng lặp khi predicate đang có hiệu lực.
+With the dataset from Section 3, calling `findActiveInDepartment(7)` returns a list containing only **An**. Bình's `INACTIVE` row is still data that was fetched from the DB, but it does not appear in the loop while the predicate is active.
 
-### 4.4. Thay bộ lọc không đồng nghĩa xóa dữ liệu
+### 4.4. Changing the Filter Does Not Delete Data
 
-Một RowSet đã nạp có thể đổi bộ lọc:
+A populated RowSet can switch filters:
 
 ```java
 rowSet.setFilter(new ActiveEmployeePredicate());
 rowSet.beforeFirst();
 while (rowSet.next()) {
-    // Chỉ các hàng ACTIVE được lộ ra trong lần duyệt này.
+    // Only ACTIVE rows are exposed in this pass.
 }
 
-// Khi muốn bỏ filter, với provider hỗ trợ theo hợp đồng:
+// When clearing the filter, per supporting provider contract:
 rowSet.setFilter(null);
 rowSet.beforeFirst();
 while (rowSet.next()) {
-    // Duyệt tập dữ liệu đã nạp mà không dùng filter.
+    // Iterate over loaded data without a filter.
 }
 ```
 
-Đoạn trích giả định `rowSet` là `FilteredRowSet` còn mở. Dữ liệu bị ẩn do predicate **không tự bị xóa** khỏi bản sao ngoại tuyến. Đây là một điểm khác với SQL `DELETE`, hoặc với việc query DB bằng `WHERE status = 'ACTIVE'` ngay từ đầu.
+This snippet assumes `rowSet` is an open `FilteredRowSet`. Data hidden by a predicate **is not deleted** from the offline copy. This differs from SQL `DELETE` or querying the DB with `WHERE status = 'ACTIVE'` from the start.
 
-Vì vậy, **không dùng FilteredRowSet để thực thi bảo mật mức hàng**. Nếu người dùng chỉ có quyền đọc nhân viên trong một tenant, điều kiện tenant và quyền truy cập phải được áp dụng ở tầng DB/API trước khi dữ liệu được tải, thay vì tải tất cả về rồi chỉ ẩn một số hàng bằng predicate.
+Therefore, **never use `FilteredRowSet` to enforce row-level security**. If a user is only allowed to read employees of a single tenant, tenant filtering and authorization must happen at the DB/API layer before data is loaded, rather than loading everything and merely hiding some rows with a predicate.
 
-## 5. FilteredRowSet so với WHERE trong SQL
+## 5. `FilteredRowSet` vs. SQL `WHERE`
 
-| Tiêu chí | SQL `WHERE` | `FilteredRowSet` |
+| Criterion | SQL `WHERE` | `FilteredRowSet` |
 |---|---|---|
-| Nơi thực thi | Cơ sở dữ liệu | Trong Java, trên dữ liệu RowSet đã có |
-| Dữ liệu truyền từ DB | Chỉ những hàng SQL trả về | Vẫn cần truyền những hàng được nạp trước khi lọc |
-| Dùng chỉ mục của DB | DB có thể dùng index, optimizer và thống kê | Không thay thế khả năng tối ưu SQL bằng index |
-| Điều kiện lọc | Dựa trên SQL/dialect và giá trị bind | Dựa trên `Predicate` Java |
-| Thay điều kiện không query lại | Không mặc định; thường cần gửi SQL mới | Có thể thay predicate trên snapshot đang có |
-| Dữ liệu mới được cập nhật từ DB | Truy vấn lại lấy dữ liệu theo trạng thái DB hiện tại | Không tự thấy cập nhật bên ngoài nếu không nạp lại |
-| Quyền truy cập dữ liệu | Có thể áp dụng khi truy vấn/DB policy | Không phải ranh giới phân quyền |
-| Tập dữ liệu lớn | Thường phù hợp hơn khi lọc càng sớm càng tốt | Có thể tiêu thụ nhiều bộ nhớ và CPU nếu đã tải nhiều hàng |
+| Where executed | Database | In Java, over existing RowSet data |
+| Data transferred from DB | Only rows returned by SQL | Must still transfer all populated rows before filtering |
+| DB index usage | DB can use indexes, optimizer, and statistics | Does not replace SQL index optimization |
+| Filter condition | Based on SQL/dialect and bound parameters | Based on Java `Predicate` |
+| Change filter without re-querying | Not automatic; usually requires new SQL | Can swap predicate on existing snapshot |
+| Fresh DB updates | Re-querying reads current DB state | Does not see external updates without reloading |
+| Data access control | Enforced at query/DB policy level | Not an authorization boundary |
+| Large datasets | Usually better when filtering as early as possible | Can consume heavy memory and CPU if many rows were loaded |
 
-**Nên ưu tiên SQL `WHERE`** khi điều kiện đã biết trước lúc query, nhất là với hàng triệu bản ghi hoặc dữ liệu nhạy cảm. `FilteredRowSet` có lợi khi tập dữ liệu đã được tải và ứng dụng cần nhiều **góc nhìn cục bộ** mà chưa muốn thực hiện thêm round-trip tới DB.
+**Prefer SQL `WHERE`** when filter criteria are known at query time, especially for millions of records or sensitive data. `FilteredRowSet` is helpful when a dataset is already loaded and the application needs multiple **local views** without making another round-trip to the DB.
 
-Hai cách không loại trừ nhau. Trong ví dụ, SQL `WHERE department_id = ?` thu hẹp dữ liệu theo phòng ban, còn Java predicate chọn trạng thái ACTIVE trong **tập nhỏ đã nạp**.
+The two approaches are not mutually exclusive. In our example, SQL `WHERE department_id = ?` narrows data by department, while the Java predicate selects `ACTIVE` rows within the **small loaded subset**.
 
-## 6. Vai trò của JoinRowSet
+## 6. Role of JoinRowSet
 
-### 6.1. Ghép hai tập dữ liệu đã có mà không gửi SQL JOIN mới
+### 6.1. Combining Two Existing Datasets Without Issuing a New SQL JOIN
 
-`JoinRowSet` cho phép ghép nhiều RowSet dựa trên những cột được chỉ định là **match columns**. Đây là phép kết hợp dữ liệu phía Java và thích hợp cho các tập dữ liệu ngoại tuyến nhỏ.
+`JoinRowSet` lets you combine multiple RowSets based on columns designated as **match columns**. This is a Java-side join and suits small offline datasets.
 
-Khái niệm:
+Concept:
 
 ```text
-CachedRowSet nhân viên                 CachedRowSet phòng ban
+Employee CachedRowSet                  Department CachedRowSet
 +-------------+---------+              +---------------+-------------+
 | employee_id | dept_id |              | department_id | dept_name   |
 +-------------+---------+              +---------------+-------------+
@@ -339,35 +339,35 @@ CachedRowSet nhân viên                 CachedRowSet phòng ban
                                   102, Engineering
 ```
 
-`JoinRowSet` có các phương thức như:
+`JoinRowSet` provides methods such as:
 
-- `addRowSet(RowSet rowSet)`: thêm RowSet đã được cấu hình match column.
-- `addRowSet(RowSet rowSet, int columnIdx)` hoặc `addRowSet(RowSet rowSet, String columnName)`: thêm RowSet với cột khớp được chỉ định.
-- `setJoinType(int joinType)`: chọn loại join được provider hỗ trợ.
-- `supportsJoinType(int joinType)`: kiểm tra khả năng hỗ trợ một kiểu join.
-- `getJoinType()`: truy vấn loại join đang dùng.
-- `getWhereClause()`: cung cấp dạng diễn giải về điều kiện ghép của RowSet; không coi đó là câu SQL để tự thực thi thay vì join.
+- `addRowSet(RowSet rowSet)`: adds a RowSet whose match column has already been set.
+- `addRowSet(RowSet rowSet, int columnIdx)` or `addRowSet(RowSet rowSet, String columnName)`: adds a RowSet with the specified match column.
+- `setJoinType(int joinType)`: chooses a join type supported by the provider.
+- `supportsJoinType(int joinType)`: checks whether a join type is supported.
+- `getJoinType()`: queries the active join type.
+- `getWhereClause()`: provides a textual description of the RowSet join condition; do not treat it as an SQL query to execute instead of joining.
 
-Bản thân việc `addRowSet` không giống gọi `Connection.prepareStatement("SELECT ... JOIN ...")`. Nó **không thay thế SQL join trong database**; các RowSet nguồn thường đã được nạp vào bộ nhớ phía Java.
+Calling `addRowSet` is not equivalent to calling `Connection.prepareStatement("SELECT ... JOIN ...")`. It **does not replace SQL joins in the database**; source RowSets are usually already loaded into Java memory.
 
-### 6.2. Match columns phải có ý nghĩa quan hệ rõ ràng
+### 6.2. Match Columns Must Have Clear Relational Meaning
 
-Với schema ví dụ:
+With our example schema:
 
-- Cột bên nhân viên: `employee_department_id`.
-- Cột bên phòng ban: `department_id`.
+- Employee side column: `employee_department_id`.
+- Department side column: `department_id`.
 
-Hai cột đều có kiểu `BIGINT` và cùng biểu diễn khóa phòng ban. Không nên ghép hai cột chỉ vì chúng có cùng tên nhưng ý nghĩa khác nhau (ví dụ `employee_id` với `department_id`).
+Both columns have type `BIGINT` and represent the department key. Do not join two columns merely because they share a name if their meanings differ (for example, `employee_id` with `department_id`).
 
-Nếu một phòng ban có 10 nhân viên, inner join theo phòng ban có thể tạo **10 hàng**. Nếu cả hai phía chứa các khóa ghép lặp, số hàng liên hợp có thể tăng theo số cặp khớp. Ví dụ có 2 hàng bên trái và 3 hàng bên phải cùng match key, một phép inner join kiểu quan hệ có thể tạo **6 hàng** cho khóa đó; đừng mặc định đây là kết quả 1–1.
+If one department has 10 employees, an inner join by department produces **10 rows**. If both sides contain duplicate match keys, the joined row count grows by matching pairs. For instance, with 2 rows on the left and 3 rows on the right sharing the same match key, a relational inner join can yield **6 rows** for that key; do not assume a 1-to-1 result.
 
-Khi giá trị match key là SQL `NULL` hoặc kiểu dữ liệu khác nhau, cách xử lý và khả năng tương thích phải được kiểm tra với provider và schema thực tế. Trong ví dụ, khóa được thiết kế `NOT NULL` và cùng kiểu để tránh tình huống mơ hồ.
+When match keys are SQL `NULL` or differ in data type, behavior and compatibility must be tested with the actual provider and schema. In our example, keys are declared `NOT NULL` with matching types to avoid ambiguity.
 
-## 7. Ví dụ Java: ghép hai CachedRowSet theo phòng ban
+## 7. Java Example: Joining Two `CachedRowSet`s by Department
 
-### 7.1. Nạp hai snapshot trong khi còn Connection
+### 7.1. Populating Two Snapshots While `Connection` Is Open
 
-Ví dụ dưới đây cố ý tách hai truy vấn và chỉ join sau khi connection đã đóng. Hai truy vấn dùng cùng tham số `departmentId`.
+The example below intentionally separates the two queries and performs the join only after the connection closes. Both queries use the same `departmentId` parameter.
 
 ```java
 import javax.sql.DataSource;
@@ -420,7 +420,7 @@ public final class OfflineEmployeeJoin {
              CachedRowSet departments = factory.createCachedRowSet();
              JoinRowSet joined = factory.createJoinRowSet()) {
 
-            // Chỉ lúc populate() mới cần JDBC Connection/ResultSet.
+            // JDBC Connection/ResultSet needed only during populate().
             try (Connection connection = dataSource.getConnection()) {
                 try (PreparedStatement ps =
                              connection.prepareStatement(EMPLOYEES_SQL)) {
@@ -439,13 +439,13 @@ public final class OfflineEmployeeJoin {
                 }
             }
 
-            // Từ đây Connection đã đóng; join dùng các hàng đã nạp.
+            // From here Connection is closed; join uses loaded rows.
             employees.setMatchColumn("employee_department_id");
             departments.setMatchColumn("department_id");
 
             if (!joined.supportsJoinType(JoinRowSet.INNER_JOIN)) {
                 throw new SQLException(
-                        "RowSet provider không hỗ trợ INNER_JOIN");
+                        "RowSet provider does not support INNER_JOIN");
             }
             joined.setJoinType(JoinRowSet.INNER_JOIN);
             joined.addRowSet(employees);
@@ -455,11 +455,11 @@ public final class OfflineEmployeeJoin {
             joined.beforeFirst();
 
             while (joined.next()) {
-                // Alias giúp phân biệt các cột của hai nguồn.
-                // Cần kiểm tra metadata cột trên provider cụ thể.
+                // Aliases help distinguish columns from the two sources.
+                // Verify column metadata on the target provider.
                 long employeeId = joined.getLong("employee_id");
                 if (joined.wasNull()) {
-                    throw new SQLException("employee_id không hợp lệ");
+                    throw new SQLException("Invalid employee_id");
                 }
 
                 result.add(new EmployeeDepartment(
@@ -474,13 +474,13 @@ public final class OfflineEmployeeJoin {
 }
 ```
 
-Ví dụ cho thấy **không dùng `Connection` trong bước ghép**. Mỗi `CachedRowSet` đã chứa dữ liệu và metadata cần thiết. Kết quả từ `JoinRowSet` được ánh xạ thành các Java record; danh sách trả về độc lập với tài nguyên JDBC đã đóng.
+The example demonstrates **no `Connection` is used in the join step**. Each `CachedRowSet` already holds its required data and metadata. Results from `JoinRowSet` are mapped into Java records; the returned list is independent of the closed JDBC resources.
 
-Trong một số provider, nhãn/tên cột sau join có thể được xử lý khác nhau, đặc biệt với cột khóa trùng hoặc cột có alias. Vì vậy, **đừng mặc định vị trí hay tên cột của kết quả join y hệt hai nguồn cộng lại**. Có thể đọc `joined.getMetaData()` để kiểm tra `getColumnCount()`, `getColumnLabel(i)`, `getColumnName(i)` và kiểu dữ liệu, sau đó cố định hợp đồng bằng kiểm thử tích hợp.
+In some providers, column labels/names after a join may be handled differently, especially for duplicate key columns or aliased columns. Therefore, **do not assume post-join column positions or names are simply the concatenation of both sources**. Inspect `joined.getMetaData()` (`getColumnCount()`, `getColumnLabel(i)`, `getColumnName(i)`, and types), then lock down the contract with integration tests.
 
-### 7.2. Kết quả mong đợi và ý nghĩa
+### 7.2. Expected Results and Meaning
 
-Với dữ liệu mục 3:
+With the dataset from Section 3:
 
 ```text
 joinInMemory(7)
@@ -492,13 +492,13 @@ joinInMemory(8)
     -> EmployeeDepartment(104, "Dung", "Sales")
 ```
 
-Nếu tập phòng ban không chứa phòng ban tương ứng, **inner join** không trả ra các nhân viên không có hàng ghép. Đó là ngữ nghĩa của join, không phải cơ chế báo lỗi JDBC.
+If the department set lacks the corresponding department, an **inner join** emits no rows for unmatched employees. That is join semantics, not a JDBC error condition.
 
-Phép ghép tại Java không tự cập nhật khi dữ liệu phòng ban thay đổi trong database sau khi đã nạp snapshot. Nếu muốn kết quả mới, phải chạy lại bước nhận dữ liệu thích hợp, hoặc dùng một cách đồng bộ rõ ràng.
+A Java-side join does not automatically update when department data changes in the database after loading snapshots. To get fresh results, re-run the appropriate retrieval step or use an explicit synchronization mechanism.
 
-### 7.3. Xác minh cột sau join bằng ResultSetMetaData
+### 7.3. Verifying Post-Join Columns via `ResultSetMetaData`
 
-Nếu gặp lỗi như “column not found” ở tên alias sau join, hãy quan sát metadata:
+If you hit errors like "column not found" on an alias after joining, inspect metadata:
 
 ```java
 import java.sql.ResultSetMetaData;
@@ -515,46 +515,46 @@ for (int i = 1; i <= meta.getColumnCount(); i++) {
 }
 ```
 
-Đoạn này giả định `joined` đang mở. Đặt việc kiểm tra trong kiểm thử/diagnostic, không in cấu trúc schema nhạy cảm vào log công khai. Những trường hợp nhiều nguồn có cột cùng tên, có cột bị gộp hoặc thứ tự thay đổi nên được xử lý bằng mapping đã được kiểm chứng trên RowSet provider thực tế.
+This snippet assumes `joined` is open. Place such inspection in tests/diagnostics rather than printing sensitive schema structures into public logs. Cases where multiple sources share column names, merge columns, or shift column order should use mappings verified against the actual RowSet provider.
 
-## 8. JoinRowSet hỗ trợ những loại JOIN nào?
+## 8. Which JOIN Types Does `JoinRowSet` Support?
 
-`JoinRowSet` có các hằng loại join, bao gồm:
+`JoinRowSet` defines join-type constants, including:
 
-| Hằng | Ngữ nghĩa quan hệ kỳ vọng |
+| Constant | Expected Relational Semantics |
 |---|---|
-| `JoinRowSet.INNER_JOIN` | Chỉ giữ các cặp hàng có match key khớp |
-| `JoinRowSet.LEFT_OUTER_JOIN` | Giữ cả hàng phía trái không có đối tác, điền NULL cho cột phía phải |
-| `JoinRowSet.RIGHT_OUTER_JOIN` | Giữ cả hàng phía phải không có đối tác |
-| `JoinRowSet.FULL_JOIN` | Giữ hàng của cả hai phía khi không có đối tác |
-| `JoinRowSet.CROSS_JOIN` | Tạo các cặp kết hợp theo tích Đề-các |
+| `JoinRowSet.INNER_JOIN` | Keeps only row pairs with matching keys |
+| `JoinRowSet.LEFT_OUTER_JOIN` | Keeps unmatched left rows, filling NULL for right columns |
+| `JoinRowSet.RIGHT_OUTER_JOIN` | Keeps unmatched right rows |
+| `JoinRowSet.FULL_JOIN` | Keeps unmatched rows from both sides |
+| `JoinRowSet.CROSS_JOIN` | Produces Cartesian-product pairs |
 
-**Hằng có trong API không chứng minh implementation hỗ trợ loại join đó.** Nhiều provider chỉ thực sự hỗ trợ `INNER_JOIN`. Phải kiểm tra bằng `supportsJoinType(type)` trước khi gọi `setJoinType(type)` và thử thực tế với provider được dùng.
+**Having a constant in the API does not prove an implementation supports that join type.** Many providers only genuinely support `INNER_JOIN`. Check with `supportsJoinType(type)` before calling `setJoinType(type)` and test against your actual provider.
 
-Ví dụ kiểm tra:
+Verification example:
 
 ```java
 if (joined.supportsJoinType(JoinRowSet.LEFT_OUTER_JOIN)) {
     joined.setJoinType(JoinRowSet.LEFT_OUTER_JOIN);
-    // Sau đó tạo join và kiểm tra hàng không có match.
+    // Then build the join and verify unmatched rows.
 } else {
-    // Cân nhắc thực hiện LEFT JOIN bằng SQL tại database.
+    // Consider performing LEFT JOIN in SQL at the database.
 }
 ```
 
-Nếu nghiệp vụ **bắt buộc** giữ những hàng bên trái không có khóa khớp, đừng viết code sử dụng `LEFT_OUTER_JOIN` mà bỏ qua khả năng unsupported. Giải pháp thay thế đơn giản hơn thường là SQL `LEFT JOIN` trên DB, hoặc một thuật toán ghép riêng có kiểm thử chặt chẽ.
+If business logic **requires** preserving left rows without matching keys, do not write code assuming `LEFT_OUTER_JOIN` while ignoring unsupported cases. Simpler alternatives are usually SQL `LEFT JOIN` in the DB or a thoroughly tested custom join algorithm.
 
-### 8.1. Những giới hạn thực tế của JoinRowSet
+### 8.1. Practical Limitations of `JoinRowSet`
 
-- Tập trung vào ghép theo **cột khớp**, không phải cơ chế đầy đủ để biểu đạt mọi predicate join phức tạp (dải giá trị, bất đẳng thức, nhiều điều kiện tuỳ ý).
-- Các nguồn đã được tải vào Java nên bộ nhớ và thời gian xử lý tăng theo số hàng và cấu trúc khóa.
-- Nếu có nhiều cặp match, kết quả có thể lớn hơn từng nguồn và cần xem nguy cơ nhân bản hàng.
-- Cách biểu diễn NULL, tên cột, thứ tự cột và các chức năng nâng cao có thể khác nhau giữa provider.
-- Việc nhận một kết quả join không chứng minh có thể **ghi ngược an toàn vào nhiều bảng**; cập nhật các nguồn thường cần repository/transaction riêng.
+- Focuses on joining by **match columns**, not a full engine for arbitrary complex join predicates (ranges, inequalities, arbitrary multi-condition logic).
+- Sources are already loaded into Java, so memory and processing time grow with row counts and key structure.
+- With many matching pairs, the result can be larger than either source, requiring attention to row multiplication.
+- `NULL` handling, column names, column order, and advanced features can differ across providers.
+- Obtaining a joined result does not imply you can **safely write back to multiple base tables**; updating source tables normally requires dedicated repository/transaction logic.
 
-## 9. SQL JOIN so với JoinRowSet: chọn đúng nơi xử lý
+## 9. SQL `JOIN` vs. `JoinRowSet`: Choosing Where to Process
 
-Nếu hai bảng đều ở cùng database và chỉ cần kết quả kết hợp một lần, SQL thường đơn giản và hiệu quả hơn:
+If both tables reside in the same database and you only need the combined result once, SQL is usually simpler and more efficient:
 
 ```sql
 SELECT e.id AS employee_id,
@@ -566,29 +566,29 @@ WHERE e.department_id = ?
 ORDER BY e.id;
 ```
 
-`PreparedStatement` gán `department_id` ở dấu `?`. Database có thể dùng index và optimizer để chỉ trả dữ liệu cần thiết, thay vì tải hai RowSet về JVM rồi mới ghép.
+`PreparedStatement` binds `department_id` at the `?` placeholder. The database can use indexes and the optimizer to return only needed data instead of transferring two RowSets into the JVM and joining afterward.
 
-| Tiêu chí | `JOIN` trong SQL | `JoinRowSet` |
+| Criterion | SQL `JOIN` | `JoinRowSet` |
 |---|---|---|
-| Nơi xử lý | Database | Ứng dụng Java |
-| Cần kết nối trong lúc join | Có cho truy vấn; có thể đóng sau khi lấy kết quả | Không cần kết nối ở bước join nếu các RowSet đã được nạp |
-| Khả năng tối ưu | Có optimizer, index, join algorithms của DB | Phụ thuộc RowSet provider và dữ liệu trong bộ nhớ |
-| Tính năng join | Theo khả năng dialect SQL (INNER/OUTER/... và predicate) | Phải kiểm tra `supportsJoinType`; thường giới hạn hơn |
-| Dữ liệu cần truyền | Có thể chỉ trả projection sau join và filter | Các nguồn phải được truyền/nạp trước khi ghép |
-| Thay đổi dữ liệu ngoài ứng dụng | Query lại có thể lấy trạng thái mới | RowSet đã nạp là snapshot, không tự refresh |
-| Dữ liệu nguồn từ những kết quả đã có | Có thể cần query lại hoặc đưa dữ liệu trở lại DB | Hữu ích khi đã có nhiều RowSet nhỏ và không muốn query ngay |
-| Quyền truy cập | Có thể thực thi tại DB theo schema/policy | Không nên dùng làm ranh giới quyền đọc |
+| Where processed | Database | Java application |
+| Connection needed during join | Yes for the query; can close after retrieving results | No connection needed at join step if RowSets are already loaded |
+| Optimization capability | Uses DB optimizer, indexes, and join algorithms | Depends on RowSet provider and in-memory data |
+| Join capabilities | Per SQL dialect (`INNER`/`OUTER`/... and predicates) | Must check `supportsJoinType`; generally more limited |
+| Data transferred | Can return only post-join and post-filter projection | Sources must be transferred/loaded before joining |
+| External data changes | Re-querying reads current state | Loaded RowSets are snapshots and do not auto-refresh |
+| Source data from existing results | May require re-querying or pushing data back to DB | Helpful when small RowSets already exist and re-querying is undesired |
+| Access control | Can be enforced at DB via schema/policies | Should not be used as a read-permission boundary |
 
-**Quy tắc chọn:** dùng `JoinRowSet` khi giá trị nằm ở việc **tái sử dụng dữ liệu đã nạp** hoặc xử lý ngoại tuyến một tập nhỏ. Nếu mục tiêu là truy vấn dữ liệu lớn từ nhiều bảng trên DB, ưu tiên SQL `JOIN` với `WHERE` và projection phù hợp.
+**Rule of thumb:** use `JoinRowSet` when the value lies in **reusing already-loaded data** or offline processing of small sets. If the goal is querying large multi-table data from a DB, prefer SQL `JOIN` with `WHERE` and proper projection.
 
-Đừng cố thay hết SQL JOIN bằng JoinRowSet chỉ vì ứng dụng muốn “ít phụ thuộc DB”. Bản thân schema, kiểu dữ liệu và cú pháp chọn dữ liệu vẫn phụ thuộc SQL và driver; việc chuyển join sang Java có thể tăng chi phí mạng/bộ nhớ đáng kể.
+Do not try to replace every SQL JOIN with `JoinRowSet` just to feel "less coupled to the DB". Schema, data types, and selection syntax still depend on SQL and the driver; moving joins into Java can significantly increase network and memory costs.
 
-## 10. Kết hợp FilteredRowSet và JoinRowSet
+## 10. Combining `FilteredRowSet` and `JoinRowSet`
 
-Hai giao diện giải quyết hai việc khác nhau nên có thể xuất hiện trong cùng pipeline:
+The two interfaces solve distinct tasks and can appear in the same pipeline:
 
 ```text
-ResultSet (từ SELECT có WHERE phù hợp)
+ResultSet (from SELECT with appropriate WHERE)
           |
           v
 CachedRowSet / FilteredRowSet
@@ -596,154 +596,154 @@ CachedRowSet / FilteredRowSet
    setFilter(Predicate)
           |
           v
-Các hàng phù hợp trong snapshot
+Matching rows in snapshot
           |
-       match column <------ CachedRowSet phòng ban
+       match column <------ Department CachedRowSet
           |
           v
 JoinRowSet
           |
           v
-DTO cho màn hình
+DTO for UI
 ```
 
-Ví dụ, lọc nhân viên ACTIVE rồi ghép tên phòng ban. Về ý tưởng, `FilteredRowSet` là một RowSet, nên có thể được cấp làm nguồn cho `JoinRowSet`; tuy nhiên, cần kiểm thử cụ thể việc provider áp dụng predicate lên những hàng nào trong lúc join và cách quản lý match column. Nếu việc lọc là điều kiện bắt buộc của dữ liệu đầu ra, một phương án dễ kiểm chứng hơn là:
+For example, filter ACTIVE employees and then attach department names. Conceptually, `FilteredRowSet` is a RowSet and can be passed as an input to `JoinRowSet`; however, verify specifically how the provider applies the predicate during the join and manages match columns. If filtering is a mandatory output requirement, a more predictable approach is:
 
-1. **Lọc sớm tại SQL** bằng `WHERE e.status = ?` và điều kiện phòng ban/tenant phù hợp.
-2. Chỉ populate dữ liệu đã được phép và thực sự cần dùng.
-3. Dùng `JoinRowSet` nếu những nguồn này còn phải ghép ngoại tuyến.
+1. **Filter early in SQL** using `WHERE e.status = ?` and appropriate department/tenant conditions.
+2. Populate only authorized and genuinely needed data.
+3. Use `JoinRowSet` if those sources still need offline joining.
 
-Nếu yêu cầu cần thay đổi nhiều bộ lọc tại Java sau khi đã có kết quả join nhỏ, cũng có thể cân nhắc dùng `FilteredRowSet` chứa những hàng kết quả rồi áp dụng `Predicate` trên dữ liệu đó. Nhưng phải kiểm tra metadata, hỗ trợ của provider và chi phí sao chép dữ liệu.
+If you need to swap multiple filters in Java after producing a small joined result, you can also consider holding result rows in a `FilteredRowSet` and applying `Predicate`s over it. Still, check metadata, provider support, and copying cost.
 
-**Không coi chuỗi “FilteredRowSet → JoinRowSet” là một câu SQL ảo được tự tối ưu.** Các phép lọc/ghép diễn ra trên dữ liệu đã được tải, nên thứ tự thực hiện có thể ảnh hưởng đến bộ nhớ, số hàng, và cách nhận diện tên cột.
+**Do not treat a "FilteredRowSet -> JoinRowSet" chain as a self-optimizing virtual SQL query.** Filtering and joining happen over already-loaded data, so execution order affects memory, row counts, and column name resolution.
 
-## 11. Vòng đời kết nối, dữ liệu cũ và việc đồng bộ
+## 11. Connection Lifecycle, Stale Data, and Synchronization
 
-### 11.1. RowSet ngoại tuyến không cập nhật khi DB thay đổi
+### 11.1. Offline RowSets Do Not Update When the DB Changes
 
-Xét trình tự:
+Consider this sequence:
 
 ```text
 10:00:00  JDBC SELECT -> populate CachedRowSet/FilteredRowSet
-10:00:01  Đóng Connection
-10:01:00  Một transaction khác sửa departments.name
-10:02:00  JoinRowSet ghép dữ liệu đã lưu ở 10:00:00
+10:00:01  Close Connection
+10:01:00  Another transaction updates departments.name
+10:02:00  JoinRowSet joins data saved at 10:00:00
 ```
 
-Kết quả join dùng tên phòng ban **cũ trong snapshot**, không tự đồng bộ với transaction lúc 10:01. Nếu nghiệp vụ cần thấy dữ liệu mới, phải thiết kế refresh/repopulate hoặc truy vấn mới.
+The joined result uses the **stale department name from the snapshot**, not syncing automatically with the 10:01 transaction. If the business logic must see fresh data, design a refresh/repopulate step or a new query.
 
-Thậm chí hai RowSet được nạp ở **hai câu SELECT khác nhau** trên cùng Connection cũng không mặc định là một snapshot nhất quán theo thời gian: mức isolation và cách DB thực thi mỗi truy vấn quyết định điều đó. Nếu yêu cầu đọc nhất quán giữa hai bảng, cần transaction/isolation phù hợp ở bước nạp dữ liệu.
+Even two RowSets populated by **two separate `SELECT` statements** on the same Connection do not automatically form a point-in-time consistent snapshot: isolation level and DB execution semantics determine that. If cross-table consistency is required, use an appropriate transaction/isolation level during loading.
 
-### 11.2. acceptChanges và đồng bộ không phải chức năng của bộ lọc
+### 11.2. `acceptChanges` and Sync Are Not Filter Features
 
-`CachedRowSet` và các giao diện mở rộng có thể hỗ trợ thao tác sửa hàng và phương thức `acceptChanges(...)` để yêu cầu đồng bộ thay đổi về nguồn dữ liệu theo cơ chế `SyncProvider`/writer của RowSet provider. Tuy nhiên:
+`CachedRowSet` and its subinterfaces may support row edits and `acceptChanges(...)` to request synchronizing changes back to the data source via the provider's `SyncProvider`/writer mechanism. However:
 
-- Không có nghĩa chỉ tạo một `FilteredRowSet`, sửa vài trường và gọi `acceptChanges()` là mọi bản ghi được cập nhật thành công. Có thể cần cấu hình command, table name, key columns, DataSource/connection và provider phù hợp.
-- Nếu dữ liệu DB đã thay đổi kể từ khi nạp, quá trình đồng bộ có thể gặp **xung đột** và ném `SyncProviderException`; cần đọc và giải quyết theo hợp đồng.
-- `JoinRowSet` kết hợp dữ liệu nhiều nguồn **không phải một repository ORM** có thể tự chia một lần update kết quả join thành những lệnh UPDATE đúng cho mọi bảng nguồn.
-- Nếu nghiệp vụ phải sửa nhiều bảng cùng nguyên tử, dùng `Connection` và transaction rõ ràng ở tầng repository, thay vì trông cậy vào hiệu ứng phụ không kiểm soát từ một RowSet ngoại tuyến.
+- Simply creating a `FilteredRowSet`, editing a few fields, and calling `acceptChanges()` does not guarantee all records update cleanly. You may need command configuration, table name, key columns, DataSource/connection, and a compatible provider.
+- If DB data changed since load, sync can hit **conflicts** and throw `SyncProviderException`, which must be read and resolved per contract.
+- `JoinRowSet` combining multiple sources **is not an ORM repository** that automatically splits a joined-row update into valid UPDATEs across all base tables.
+- When business logic must update multiple tables atomically, use `Connection` and explicit transactions in the repository layer instead of relying on uncontrolled side effects from an offline RowSet.
 
-Với các ví dụ của bài này, hai giao diện được dùng **để đọc**. Không gọi `acceptChanges()` và không ghi ngược DB, vì trọng tâm là vai trò lọc/ghép.
+In this lesson's examples, both interfaces are used **for reading**. Neither calls `acceptChanges()` nor writes back to the DB, keeping focus on filtering and joining roles.
 
-### 11.3. Trách nhiệm đóng tài nguyên
+### 11.3. Resource Closing Responsibilities
 
-Trong các ví dụ:
+In our examples:
 
-| Tài nguyên | Thời điểm đóng |
+| Resource | When to Close |
 |---|---|
-| `ResultSet` từ JDBC | Sau khi `populate(...)` đã hoàn tất |
-| `PreparedStatement` | Sau khi đã thực thi và lấy dữ liệu |
-| `Connection` | Sau khi đã nạp những RowSet cần thiết |
-| `FilteredRowSet`/`CachedRowSet`/`JoinRowSet` | Sau khi đã điều hướng, lọc/ghép và ánh xạ kết quả |
-| DTO/`List` đã tạo | Có thể sử dụng sau khi mọi tài nguyên JDBC đã đóng |
+| `ResultSet` from JDBC | After `populate(...)` completes |
+| `PreparedStatement` | After execution and data extraction |
+| `Connection` | After populating the needed RowSets |
+| `FilteredRowSet`/`CachedRowSet`/`JoinRowSet` | After navigating, filtering/joining, and mapping results |
+| Created DTO/`List` | Usable after all JDBC resources are closed |
 
-Đóng kết nối trước khi dùng RowSet ngoại tuyến là mục tiêu của ví dụ, nhưng **không được đóng ResultSet trong lúc `populate(...)` đang còn chạy**. `populate(...)` có thể cần duyệt hết tập kết quả nên với bảng lớn có thể làm giữ kết nối khá lâu.
+Closing the connection before using offline RowSets is the goal of the examples, yet **never close `ResultSet` while `populate(...)` is still running**. `populate(...)` may iterate through the entire result set, so on large tables it can keep the connection open for a noticeable time.
 
-## 12. Rủi ro về hiệu năng, bộ nhớ và bảo mật
+## 12. Performance, Memory, and Security Risks
 
-### 12.1. Bộ nhớ và độ lớn snapshot
+### 12.1. Memory and Snapshot Size
 
-Nếu một `ResultSet` chứa 500.000 hàng với nhiều cột chuỗi dài hoặc BLOB, việc `populate` tất cả vào RowSet có thể chiếm rất nhiều RAM. Sau đó:
+If a `ResultSet` contains 500,000 rows with long string or BLOB columns, calling `populate` on all of it can consume huge amounts of RAM. Then:
 
-- `FilteredRowSet` chỉ thay góc nhìn; những hàng không phù hợp **vẫn đã được tải**.
-- `JoinRowSet` có thể tạo thêm kết quả ghép với số hàng lớn hơn nguồn ban đầu.
-- Nếu mã tạo thêm `List<DTO>`, có thể có bản sao dữ liệu khác trong heap.
-- Các hàng sau khi tải không được tự giải phóng chỉ vì thay predicate.
+- `FilteredRowSet` only changes the view; non-matching rows **were still loaded**.
+- `JoinRowSet` can generate a joined result with more rows than the original sources.
+- If code also builds a `List<DTO>`, another copy of the data may exist on the heap.
+- Loaded rows are not freed simply by swapping predicates.
 
-Với dữ liệu lớn, nên ưu tiên giới hạn hàng ngay tại SQL, chọn cột cần thiết, phân trang hoặc xử lý `ResultSet` tuần tự. Nếu cần phân tích dữ liệu lớn theo quan hệ, SQL JOIN và DB có thể tận dụng index/optimizer mà RowSet trong bộ nhớ không có.
+For large datasets, prefer limiting rows in SQL, selecting only needed columns, paginating, or processing `ResultSet` sequentially. For large relational analytics, SQL `JOIN` and the DB leverage indexes/optimizers unavailable to in-memory RowSets.
 
-### 12.2. Dữ liệu nhạy cảm và kiểm soát truy cập
+### 12.2. Sensitive Data and Access Control
 
-Không được dùng điều kiện `Predicate` làm cơ chế che dữ liệu mà caller không được phép xem. Người dùng có thể bỏ filter hoặc việc debug/serialization có thể vô tình đi qua dữ liệu đã được nạp.
+Never use a `Predicate` to hide data the caller is unauthorized to see. Code may clear the filter, or debugging/serialization may accidentally inspect the loaded rows.
 
-Điều kiện tenant, quyền sở hữu, trạng thái cho phép công bố và chính sách bảo mật phải được kiểm tra **trước khi populate** hoặc thực thi tại DB bằng các cơ chế được thiết kế để phân quyền.
+Tenant filters, ownership checks, publication statuses, and security policies must be enforced **before `populate`** or at the DB layer using mechanisms designed for authorization.
 
-### 12.3. Mã đồng thời và vòng đời
+### 12.3. Concurrency and Lifecycle
 
-Một RowSet là đối tượng có trạng thái con trỏ và có thể có bộ lọc đang được thay đổi. Không nên chia sẻ cùng `FilteredRowSet` hoặc `JoinRowSet` cho nhiều thread đang gọi `next()`, `setFilter(...)` hoặc thêm nguồn cùng lúc khi chưa có thiết kế đồng bộ tường minh. Dễ hơn là coi mỗi RowSet là tài nguyên thuộc về một luồng xử lý, rồi trả về DTO bất biến.
+A RowSet is stateful with a mutable cursor and potentially mutable filter. Never share the same `FilteredRowSet` or `JoinRowSet` across multiple threads calling `next()`, `setFilter(...)`, or adding sources concurrently without explicit synchronization. It is simpler to scope each RowSet to one processing flow and return immutable DTOs.
 
-Với `Predicate` có tham chiếu đến trạng thái bên ngoài thay đổi liên tục, kết quả lọc có thể không nhất quán giữa các lượt duyệt. Nên thiết kế predicate đơn giản, có thể kiểm thử, và tránh tác động phụ trong `evaluate(...)`.
+With a `Predicate` referencing continuously changing external state, filter results can become inconsistent across passes. Keep predicates simple, testable, and free of side effects inside `evaluate(...)`.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Fixes
 
-| Tình huống | Nguyên nhân | Khắc phục |
+| Situation | Cause | Fix |
 |---|---|---|
-| `FilteredRowSet` vẫn thấy dữ liệu ngoài mong muốn | Predicate sai hoặc đang duyệt trước khi `setFilter` | Kiểm tra logic `evaluate` và vị trí con trỏ, `beforeFirst()` trước khi duyệt |
-| Gọi `evaluate(RowSet)` gây lỗi | Cột không tồn tại, RowSet chưa đứng trên hàng phù hợp, chuyển kiểu sai | Dùng đúng label/kiểu, hiển thị lỗi thay vì âm thầm bỏ qua |
-| Đổi thứ tự SELECT khiến predicate giá trị kiểm tra sai cột | Hardcode index cột `status` nhưng schema output đổi | Dùng quy ước vị trí đã kiểm thử hoặc metadata |
-| Tin rằng filter đã loại dữ liệu khỏi RAM | Filter chỉ thay cách nhìn hàng đã nạp | Lọc trước bằng SQL nếu cần giảm dữ liệu truyền/bộ nhớ |
-| Dùng FilteredRowSet cho phân quyền | Dữ liệu đã tới phía Java | Áp dụng quyền ở DB/API trước khi tải |
-| `JoinRowSet` không biết ghép theo cột nào | Chưa cấu hình match column hoặc chọn sai tên | `setMatchColumn(...)` hoặc `addRowSet(..., key)` cho từng nguồn |
-| Join trả 0 hàng | Match key khác nhau, thiếu hàng nguồn hoặc inner join loại hàng không khớp | Kiểm tra keys, dữ liệu nguồn và loại join |
-| Kết quả join nhân số hàng | Khóa ghép không unique ở một/both phía | Kiểm tra cardinality, không giả định 1–1 |
-| `LEFT_OUTER_JOIN` báo không hỗ trợ | Provider chỉ hỗ trợ kiểu join nhất định | `supportsJoinType(...)` và fallback SQL |
-| `joined.getString("name")` đọc nhầm cột | Các nguồn có tên cột trùng/metadata khác dự kiến | Alias riêng và kiểm tra metadata sau join |
-| Kết quả ngoại tuyến cũ | DB thay đổi sau `populate` | Refresh/repopulate hoặc truy vấn SQL mới |
-| `acceptChanges()` gặp conflict | Dữ liệu nguồn đã thay đổi hoặc thiếu cấu hình writer | Xử lý `SyncProviderException` và transaction phù hợp |
-| Memory tăng cao | Populate quá nhiều hàng và ghép kết quả nhân bản | Đẩy lọc/join xuống DB, giới hạn dữ liệu |
-| Đóng JDBC quá sớm | `ResultSet` đóng trong khi RowSet chưa populate xong | Chờ `populate` hoàn thành, sau đó mới đóng |
-| Đọc RowSet sau khi đóng chính RowSet | Vòng đời tài nguyên bị vi phạm | Ánh xạ DTO trước khi kết thúc khối `try` |
+| `FilteredRowSet` still shows unexpected rows | Wrong predicate or iterating before `setFilter` | Check `evaluate` logic and cursor position; call `beforeFirst()` before iterating |
+| `evaluate(RowSet)` throws error | Missing column, RowSet not on valid row, type mismatch | Use right label/type; surface errors instead of silently ignoring |
+| Reordering SELECT breaks value predicate | Hardcoded `status` column index changed with output schema | Use tested positional conventions or metadata |
+| Believing filter freed rows from RAM | Filter only changes visibility of loaded rows | Filter earlier in SQL to cut transfer/memory |
+| Using `FilteredRowSet` for authorization | Unauthorized data already reached Java | Enforce permissions in DB/API prior to loading |
+| `JoinRowSet` does not know which column to join on | Match column not configured or wrong name | `setMatchColumn(...)` or `addRowSet(..., key)` per source |
+| Join returns 0 rows | Mismatched keys, missing source rows, or inner join drops unmatched rows | Check keys, source data, and join type |
+| Join multiplies row count | Match key is non-unique on one/both sides | Check cardinality; do not assume 1-to-1 |
+| `LEFT_OUTER_JOIN` reports unsupported | Provider supports only certain join types | Check `supportsJoinType(...)` and fall back to SQL |
+| `joined.getString("name")` reads wrong column | Sources share column names / metadata differs from expectations | Use distinct aliases and inspect post-join metadata |
+| Offline result is stale | DB changed after `populate` | Refresh/repopulate or run a fresh SQL query |
+| `acceptChanges()` hits conflict | Source data changed or writer config missing | Handle `SyncProviderException` and transactions properly |
+| High memory usage | Populating too many rows and multiplying joined rows | Push filter/join to DB, cap data size |
+| Closing JDBC too early | `ResultSet` closed before RowSet finished populating | Wait for `populate` to finish, then close |
+| Reading RowSet after closing the RowSet itself | Resource lifecycle violation | Map to DTOs before exiting the `try` block |
 
-Khi bắt `SQLException`, giữ `SQLState`, mã lỗi của driver và nguyên nhân trong logging nội bộ phù hợp, tránh log dữ liệu cá nhân, mật khẩu hoặc chuỗi truy vấn có tham số nhạy cảm. Phân biệt lỗi truy vấn SQL, lỗi metadata, lỗi predicate Java và lỗi đồng bộ RowSet.
+When catching `SQLException`, preserve `SQLState`, driver error codes, and causes in internal logs without logging personal data, passwords, or sensitive query parameters. Distinguish SQL query errors, metadata errors, Java predicate errors, and RowSet sync errors.
 
-## 14. Kiểm thử tích hợp
+## 14. Integration Testing
 
-Nên kiểm thử trên **DB, driver và RowSet provider dự kiến triển khai**, không chỉ với mock. Tối thiểu cần các trường hợp sau:
+Test against the **target DB, driver, and RowSet provider**, not only mocks. At a minimum cover these cases:
 
-| Trường hợp | Hành động | Kỳ vọng |
+| Test Case | Action | Expected Outcome |
 |---|---|---|
-| Nạp FilteredRowSet | Populate nhân viên phòng 7 rồi đóng Connection | RowSet vẫn duyệt được các hàng đã nạp |
-| Lọc ACTIVE | `setFilter(new ActiveEmployeePredicate())` | Chỉ An được nhìn thấy trong vòng lặp |
-| Bỏ filter | `setFilter(null)` và duyệt lại | Có An và Bình, không mất hàng |
-| Tập kết quả rỗng | FilteredRowSet populate từ SQL trả 0 hàng | `next()` trả `false`, không đọc getter |
-| Predicate đọc sai cột | Đổi alias `status` hoặc xóa cột khỏi SELECT | Lỗi được phát hiện rõ |
-| Join chính xác | Nhân viên và phòng ban đều có id 7 | An và Bình được ghép với Engineering |
-| Không có phòng ban khớp | Một phía không chứa id tương ứng | Inner join không sinh hàng không khớp |
-| Match key khác kiểu | Một phía trả `VARCHAR`, phía khác `BIGINT` | Kiểm tra thông báo lỗi hoặc hành vi cụ thể, không giả định tự ép kiểu |
-| Khóa ghép trùng | Nhiều hàng cùng key ở cả hai phía | Xác nhận cardinality và không vô tình lặp nghiệp vụ |
-| Loại join khác | Thử `LEFT_OUTER_JOIN` nếu cần | Chỉ dùng khi `supportsJoinType` trả true và kết quả đúng |
-| Metadata sau join | In column labels/names bằng `getMetaData()` | Mapper đọc đúng cột cần thiết |
-| DB đổi dữ liệu sau populate | Đổi tên phòng ban trong DB sau khi đã đóng Connection | RowSet cũ chưa tự refresh |
-| Transaction khi nạp | Hai SELECT dưới isolation phù hợp | Kiểm tra tính nhất quán snapshot nếu nghiệp vụ cần |
-| Dữ liệu nhiều hàng | Nạp 100, 10.000, 100.000 hàng | Đo heap, latency, tốc độ populate và join |
-| Đồng bộ trở lại DB | Chỉnh sửa RowSet ở một ví dụ riêng | Kiểm tra cấu hình writer và xử lý conflict, không nhầm với filter |
+| Load FilteredRowSet | Populate dept 7 employees then close Connection | RowSet still traverses loaded rows |
+| Filter ACTIVE | `setFilter(new ActiveEmployeePredicate())` | Only An is visible in loop |
+| Remove filter | `setFilter(null)` and iterate again | Both An and Bình appear, no lost rows |
+| Empty result set | Populate FilteredRowSet from SQL returning 0 rows | `next()` returns `false`, getters not called |
+| Predicate reads wrong column | Rename `status` alias or omit column from SELECT | Error surfaces clearly |
+| Exact join | Both employees and departments have id 7 | An and Bình joined with Engineering |
+| No matching department | One side lacks matching id | Inner join emits no unmatched rows |
+| Mismatched match key types | One side returns `VARCHAR`, other `BIGINT` | Verify explicit error or exact behavior; do not assume implicit cast |
+| Duplicate join keys | Multiple rows share key on both sides | Verify cardinality and no accidental business duplication |
+| Other join type | Test `LEFT_OUTER_JOIN` if needed | Use only when `supportsJoinType` returns true and results match |
+| Post-join metadata | Print column labels/names via `getMetaData()` | Mapper reads the exact needed columns |
+| DB changes after populate | Rename department in DB after closing Connection | Old RowSet does not auto-refresh |
+| Transaction during load | Two SELECTs under suitable isolation | Verify snapshot consistency if required by business |
+| Large row counts | Load 100, 10,000, 100,000 rows | Measure heap, latency, populate and join speed |
+| Sync back to DB | Edit RowSet in a separate example | Verify writer setup and conflict handling; do not confuse with filter |
 
-### Bài tập thực hành
+### Practice Exercise
 
-Hãy xây dựng một màn hình quản trị phòng ban có dữ liệu mẫu như mục 3:
+Build a department admin view using the sample dataset from Section 3:
 
-1. Truy vấn nhân viên phòng 7 bằng `PreparedStatement`, populate `FilteredRowSet`, đóng Connection và đếm số hàng trước/sau khi áp dụng predicate ACTIVE.
-2. Tạo thêm predicate lọc theo **tên chứa chuỗi** (ví dụ ký tự "n"), triển khai đủ các overload của `Predicate`, và xác định cách xử lý chuỗi `NULL` nếu schema cho phép.
-3. Populate phòng ban vào `CachedRowSet` riêng, tạo `JoinRowSet` với match columns được chỉ định rõ, rồi ánh xạ kết quả thành Java record.
-4. Đổi tên phòng ban trong DB sau khi snapshot đã tạo; chứng minh rằng join ngoại tuyến dùng dữ liệu cũ cho tới khi được nạp lại.
-5. Thêm một phòng ban không có nhân viên, so sánh kết quả `INNER_JOIN` với yêu cầu “giữ mọi phòng ban”; thử kiểm tra hỗ trợ `LEFT_OUTER_JOIN` hoặc viết SQL `LEFT JOIN`.
-6. Đo thời gian và bộ nhớ của cách **SQL WHERE + JOIN** so với **populate + FilteredRowSet + JoinRowSet** trên một tập dữ liệu nhiều hàng. Ghi lại số lượng hàng truyền từ DB và số hàng còn sau lọc.
-7. Thêm kiểm thử xác nhận filter không phải biện pháp phân quyền: SQL phải giới hạn dữ liệu theo quyền trước khi được phép đưa vào RowSet.
+1. Query department 7 employees via `PreparedStatement`, populate a `FilteredRowSet`, close the Connection, and count rows before and after applying the ACTIVE predicate.
+2. Create another predicate filtering by **name containing a substring** (e.g., `"n"`), implement all `Predicate` overloads, and define `NULL` string handling if allowed by the schema.
+3. Populate departments into a separate `CachedRowSet`, create a `JoinRowSet` with explicit match columns, and map the output into Java records.
+4. Rename a department in the DB after creating the snapshots; prove the offline join uses the old data until reloaded.
+5. Add a department with no employees, compare `INNER_JOIN` output against the requirement "keep all departments"; check `LEFT_OUTER_JOIN` support or write an SQL `LEFT JOIN`.
+6. Measure duration and memory of **SQL WHERE + JOIN** versus **populate + FilteredRowSet + JoinRowSet** on a large dataset. Record rows transferred from the DB vs. rows remaining after filtering.
+7. Add a test confirming filtering is not an authorization control: SQL must restrict data by permissions before rows may enter the RowSet.
 
-## 15. Tổng kết
+## 15. Summary
 
-- **`FilteredRowSet`** là RowSet với khả năng áp dụng **`Predicate`** để lọc góc nhìn các hàng đã nạp, phù hợp khi dữ liệu ngoại tuyến nhỏ và cần thay bộ lọc trong Java.
-- **`JoinRowSet`** là RowSet hỗ trợ kết hợp dữ liệu từ các RowSet khác qua **match columns**, hữu ích cho các tập dữ liệu đã có trong bộ nhớ; phải kiểm tra **loại join** do provider hỗ trợ.
-- **SQL `WHERE`/`JOIN` thường là lựa chọn tốt hơn cho dữ liệu lớn hoặc dữ liệu chưa tải**, vì DB có optimizer, index và khả năng lọc trước khi truyền qua mạng.
-- **Ngoại tuyến nghĩa là dùng snapshot**, không phải tự refresh hoặc tự commit. Muốn đồng bộ thay đổi về DB cần cơ chế riêng, xử lý conflict và ranh giới transaction.
-- **Cả hai giao diện đều cần kiểm thử về metadata, chi phí bộ nhớ, vòng đời RowSet và driver/provider**. Bộ lọc hoặc join trong Java không được coi là cơ chế bảo mật, thay thế transaction hoặc đảm bảo cập nhật nhiều bảng.
+- **`FilteredRowSet`** is a RowSet supporting a **`Predicate`** to filter the view of loaded rows, fitting small offline datasets that need filter changes in Java.
+- **`JoinRowSet`** is a RowSet supporting combining data from other RowSets via **match columns**, helpful for datasets already in memory; verify **join types** supported by the provider.
+- **SQL `WHERE`/`JOIN` is usually the better choice for large or unloaded datasets**, because the DB has an optimizer, indexes, and pre-transfer filtering.
+- **Offline means working with a snapshot**, not auto-refreshing or auto-committing. Writing changes back to the DB requires separate mechanisms, conflict handling, and transaction boundaries.
+- **Both interfaces require testing for metadata, memory overhead, RowSet lifecycle, and driver/provider behavior**. Java-side filtering or joining must never be treated as a security control, transaction replacement, or multi-table update guarantee.

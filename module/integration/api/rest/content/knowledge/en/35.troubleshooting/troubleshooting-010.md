@@ -1,28 +1,28 @@
-# Bỏ sót hoặc lặp phần tử do phân trang không ổn định
+# Missing or Duplicate Items Due to Unstable Pagination
 
-Một khách hàng mở danh sách đơn hàng, tải trang đầu gồm **A, B, C**, rồi cuộn xuống thấy **C xuất hiện lần nữa**. Người khác lại phản ánh đơn **D không bao giờ xuất hiện**, dù tìm trực tiếp bằng ID vẫn có. Lỗi thường bị quy cho frontend append sai dữ liệu, nhưng nguyên nhân cũng có thể ở **ORDER BY thiếu khóa phụ, OFFSET bị dịch bởi giao dịch mới, cursor tạo sai, sort key thay đổi, cache lẫn trang hoặc replica đọc khác thời điểm**. Không thể chữa bằng cách tăng page size hay xóa cache tùy tiện.
+A customer opens their order list, loads page 1 containing **A, B, C**, scrolls down, and sees **C appear again**. Another customer reports order **D never appears**, even though direct lookup by ID finds it. The bug is often blamed on frontend append logic, yet the root cause can equally lie in **an `ORDER BY` lacking a tie-breaker, `OFFSET` shifting due to new writes, a broken cursor, a mutable sort key, mixed page caches, or reading replicas at different points in time**. Increasing page size or clearing caches arbitrarily will not fix it.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module **INTEGRATION_API_REST**: tập trung điều tra theo HTTP resource/URI, hợp đồng JSON/Link, SQL, Java/Spring, quyền theo tenant và kiểm thử đồng thời. Mục tiêu không phải khẳng định mọi kiểu phân trang đều bảo đảm một ảnh chụp dữ liệu; ta sẽ tìm **hợp đồng mà client được hứa**, so với **hành vi thực tế**, rồi chọn cách sửa phù hợp.
+This lesson belongs to the **Troubleshooting** chapter of module **INTEGRATION_API_REST**: it investigates through HTTP resources/URIs, JSON/`Link` contracts, SQL, Java/Spring, per-tenant authorization, and concurrency testing. The goal is not to claim every pagination style guarantees a frozen snapshot; rather, we compare **what contract was promised to the client** against **actual behavior** and choose the right fix.
 
-## 1. Nhận diện triệu chứng trước khi sửa
+## 1. Identify Symptoms Before Editing Code
 
-### 1.1. Các hiện tượng dễ nhầm nhau
+### 1.1. Commonly Confused Phenomena
 
-| Triệu chứng client thấy | Nguyên nhân có thể | Bằng chứng nên thu thập |
+| Client symptom | Possible cause | Evidence to collect |
 |---|---|---|
-| Item cuối trang 1 lặp ở đầu trang 2 | OFFSET drift, cursor dùng điều kiện bao gồm, sort key đổi | Hai response theo thứ tự thời gian, SQL/page token |
-| Item còn tồn tại nhưng bị bỏ sót khi duyệt | OFFSET drift, thiếu tie-breaker, cursor làm tròn timestamp, filter đổi | Snapshot danh sách ID theo khóa, cursor boundary |
-| Trang 2 trả rỗng rồi trang 3 lại có dữ liệu | Replica lag, cursor/filter sai, cache key lỗi, dữ liệu thêm mới | Route tới replica, cache HIT/MISS, request query |
-| Trang 2 có item của tenant khác | Thiếu điều kiện tenant, cursor không ràng buộc actor, cache chia sẻ | Query plan, principal/tenant scope, cache policy |
-| Cùng cursor, hai lần gọi cho kết quả khác | Phân trang trên **live dataset**, status/sort thay đổi, replica khác | Commit timeline, semantics tài liệu |
-| Trang 1 chưa đủ page size dù còn item | Filter/authorization sau LIMIT, N+1 query, scan sai | SQL thực thi và chỗ áp filter |
-| “hasMore=true” nhưng next luôn rỗng | Chọn sai row làm lookahead, count không đồng bộ, dữ liệu đã biến động | Logic limit+1, nextCursor/Link và test trang cuối |
+| Last item on page 1 repeats at start of page 2 | `OFFSET` drift, inclusive cursor predicate, mutable sort key | Two responses in chronological order, SQL/page tokens |
+| Existing item skipped during traversal | `OFFSET` drift, missing tie-breaker, rounded cursor timestamp, filter change | Snapshot of IDs by sort key, cursor boundaries |
+| Page 2 returns empty while page 3 has items | Replica lag, broken cursor/filter, bad cache key, new inserts | Replica routing, cache HIT/MISS, request queries |
+| Page 2 contains another tenant's item | Missing tenant predicate, unbound cursor, shared cache | Query plan, principal/tenant scope, cache policy |
+| Calling same cursor twice yields different results | Paginating over a **live dataset**, status/sort changed, different replica | Commit timeline, documented semantics |
+| Page 1 has fewer than page size despite remaining items | Post-`LIMIT` filtering/authorization, N+1 filtering, bad scan | Executed SQL and where filters apply |
+| `hasMore=true` yet next page is always empty | Wrong lookahead row, out-of-sync count, mutated dataset | `limit+1` logic, `nextCursor`/`Link`, and last-page tests |
 
-**Trùng ID trên hai trang không luôn là lỗi cùng loại.** Nếu một request dùng filter A và request sau dùng filter B, hai danh sách khác nhau có thể chứa cùng item hợp lệ. Nếu client tự refresh trang 1 và đồng thời append trang 2 cũ, UI có thể tạo duplicate dù server mỗi chuỗi đều đúng. Luôn xác định **hai request có cùng hành trình phân trang hay không**.
+**Duplicate IDs across two pages are not always the same bug.** If request 1 uses filter A and request 2 uses filter B, two distinct lists can legitimately contain the same item. If the client refreshes page 1 while appending an older page 2, the UI creates duplicates even though both server sequences are valid. Always verify whether **both requests belong to the same pagination session**.
 
-### 1.2. Thu thập dữ liệu sự cố tối thiểu
+### 1.2. Collect Minimal Incident Data
 
-Yêu cầu người báo lỗi cung cấp **thời điểm UTC, environment, route template, sort/filter/page size, status HTTP, request/trace ID**, hai response liên tiếp và cách client lấy next link. Với dữ liệu cá nhân, chỉ lưu **ID đã pseudonymize hoặc fixture test** trong ticket; không đòi JWT, cookie, access token hay full body nhạy cảm.
+Ask the reporter for **UTC timestamps, environment, route template, sort/filter/page size, HTTP status, request/trace IDs**, two consecutive responses, and how the client constructed the next link. For personal data, record only **pseudonymized IDs or test fixtures** in tickets—never ask for JWTs, cookies, access tokens, or raw sensitive bodies.
 
 ~~~http
 GET /v1/orders?status=OPEN&limit=3 HTTP/1.1
@@ -48,62 +48,62 @@ Link: </v1/orders?status=OPEN&limit=3&cursor=sample-opaque-token>; rel="next"
 }
 ~~~
 
-Đây là **ví dụ mô tả**, chuỗi sample-opaque-token không phải cursor đã được ký. Trong API công khai, **cursor là opaque và phải URL-encode khi cần**; đừng gắn placeholder vào request thật. Nếu chỉ nhận được screenshot màn hình mà không có request/response, chưa thể kết luận frontend, proxy hay DB làm sai.
+This is an **illustrative example**; `sample-opaque-token` is not a signed cursor. In public APIs, **cursors are opaque and must be URL-encoded as needed**—never embed placeholders in real requests. A UI screenshot alone without requests/responses cannot prove whether the frontend, proxy, or DB failed.
 
-### 1.3. Tách hai loại “ổn định” ngay ở bước triage
+### 1.3. Separate Two Kinds of "Stability" During Triage
 
-- **Live feed:** mỗi trang đọc dữ liệu hiện còn đủ điều kiện tại thời điểm query và tiếp nối theo một ranh giới khóa. Item bị xóa/chuyển trạng thái có thể không còn xuất hiện. Keyset ổn định tốt trước insert ở *đầu* nhưng không tự cố định snapshot.
-- **Snapshot/export:** danh sách tại một mốc logic phải được duyệt **đủ và không trùng**, dù dữ liệu live thay đổi. Cần materialized snapshot/temporal versions hoặc cơ chế tương đương; một cursor chỉ lưu lastId chưa đủ.
+- **Live feed:** each page reads currently qualifying data continuing past a key boundary. Deleted or status-changed items may drop out. Keyset pagination stays stable across inserts at the *head*, yet does not freeze a snapshot.
+- **Snapshot / export:** the exact list at a logical point in time must be traversed **completely with zero duplicates**, even as live data changes. Requires materialized snapshots, temporal versions, or equivalent; a `lastId` cursor alone is insufficient.
 
-Hỏi product owner: “Người dùng cần cuộn feed mới nhất hay cần danh sách chính xác để kiểm toán/xuất dữ liệu?” Đây là **câu hỏi về hợp đồng nghiệp vụ**, không chỉ chọn SQL tối ưu.
+Ask the product owner: "Do users need to scroll a live feed, or do they need an exact list for auditing/exporting?" That is a **business contract question**, not merely SQL tuning.
 
-## 2. Chẩn đoán nhanh bằng ba câu hỏi
+## 2. Rapid Diagnosis with Three Questions
 
 ~~~mermaid
 flowchart TD
-    A["Có ID lặp/thiếu khi phân trang"] --> B{"Hai request cùng tenant/filter/sort/limit?"}
-    B -->|Không| C["Sửa client state/cache key, tách chuỗi phân trang"]
-    B -->|Có| D{"ORDER BY có unique tiebreaker?"}
-    D -->|Không| E["Bổ sung total order, test timestamp tie"]
-    D -->|Có| F{"Phân trang bằng OFFSET?"}
-    F -->|Có| G["Reproduce insert/delete giữa page 1 & 2"]
-    F -->|Không| H{"Keyset predicate & cursor có đúng?"}
-    H -->|Không| I["Fix boundary, precision, validation"]
-    H -->|Có| J["Kiểm tra mutation sort/filter, replica, cache"]
-    J --> K{"Contract yêu cầu snapshot?"}
-    K -->|Có| L["Materialized/temporal snapshot"]
-    K -->|Không| M["Mô tả live semantics và kiểm thử"]
+    A["Duplicate or skipped IDs during pagination"] --> B{"Same tenant/filter/sort/limit on both requests?"}
+    B -->|No| C["Fix client state/cache key, separate pagination chains"]
+    B -->|Yes| D{"Does ORDER BY have a unique tie-breaker?"}
+    D -->|No| E["Add total order, test timestamp ties"]
+    D -->|Yes| F{"Paginating with OFFSET?"}
+    F -->|Yes| G["Reproduce insert/delete between pages 1 & 2"]
+    F -->|No| H{"Are keyset predicate & cursor correct?"}
+    H -->|No| I["Fix boundary, precision, validation"]
+    H -->|Yes| J["Check sort/filter mutations, replica, cache"]
+    J --> K{"Does contract require a snapshot?"}
+    K -->|Yes| L["Materialized/temporal snapshot"]
+    K -->|No| M["Document live semantics and test"]
 ~~~
 
-Một runbook ngắn cho điều tra ban đầu:
+Short initial investigation runbook:
 
-1. **Xác nhận cùng chuỗi:** ghi full query được chuẩn hóa (**không log bearer token**), phiên bản API, tenant scope được xác minh và cursor/page index; kiểm tra app không vừa reset filter vừa append.
-2. **Đối chiếu response:** lập danh sách các ID của page 1/page 2, xác định duplicate ID nào và item nào bị skip so với truy vấn gốc.
-3. **Đọc SQL/ORM thực thi:** kiểm tra ORDER BY, WHERE, LIMIT/OFFSET hoặc tuple comparator; không chỉ tin tên method Repository.
-4. **Dựng timeline commit:** ghi transaction thêm/xóa/đổi status/sort giữa hai GET; đừng đồng nhất thời gian tạo object ở Java với thời gian COMMIT.
-5. **Kiểm tra routing:** primary/read replica, cache/CDN, gateway path/query rewrite và token scope.
-6. **Chọn bản sửa theo contract:** live keyset hoặc snapshot, kèm test hồi quy. Không “chữa” bằng cách lọc trùng trong UI rồi coi dữ liệu đã đầy đủ.
+1. **Confirm same chain:** record normalized full query (**never log Bearer tokens**), API version, verified tenant scope, and cursor/page index; verify the app did not reset filters while still appending.
+2. **Compare responses:** list IDs from page 1 and page 2, identifying exact duplicates and skipped items against the underlying dataset.
+3. **Inspect executed SQL/ORM queries:** verify `ORDER BY`, `WHERE`, `LIMIT`/`OFFSET`, or tuple comparators—never trust repository method names blindly.
+4. **Build commit timeline:** record inserts, deletes, and status/sort updates occurring between the two GETs; do not equate Java object creation timestamps with DB `COMMIT` time.
+5. **Check routing:** primary vs. read replica, cache/CDN, gateway path/query rewrites, and token scopes.
+6. **Pick fix per contract:** live keyset or snapshot, backed by regression tests. Never "fix" by deduplicating in the UI and declaring data complete.
 
-## 3. Lỗi số một: OFFSET/LIMIT bị dịch bởi dữ liệu mới
+## 3. Mistake #1: OFFSET/LIMIT Shifted by New Writes
 
-Giả sử dữ liệu ban đầu sắp theo created_at giảm dần:
+Suppose data starts ordered by `created_at` descending:
 
-| Vị trí | 1 | 2 | 3 | 4 | 5 | 6 |
+| Position | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|---|
 | ID | A | B | C | D | E | F |
 
-**Trang 1:** LIMIT 3 OFFSET 0 trả **A, B, C**.
+**Page 1:** `LIMIT 3 OFFSET 0` returns **A, B, C**.
 
-### 3.1. Insert ở đầu làm item bị lặp
+### 3.1. Head Insert Causes Duplicate Item
 
-Khi client chưa gọi trang 2, transaction khác COMMIT đơn mới **X** lên đầu. Danh sách giờ là **X, A, B, C, D, E, F**. **LIMIT 3 OFFSET 3** trả **C, D, E** → **C lặp**. Không có lỗi SQL syntax và cả hai GET đều trả 200.
+Before the client fetches page 2, another transaction COMMITs a new order **X** at the top. The list is now **X, A, B, C, D, E, F**. **`LIMIT 3 OFFSET 3`** returns **C, D, E** → **C repeats**. No SQL error occurs and both GETs return 200.
 
-### 3.2. Delete ở trước offset làm item bị bỏ sót
+### 3.2. Pre-Offset Delete Causes Skipped Item
 
-Từ dataset ban đầu, xóa **B** sau trang 1. Danh sách còn **A, C, D, E, F**. **LIMIT 3 OFFSET 3** trả **E, F**; **D bị bỏ qua** dù D vẫn tồn tại. Nếu service chỉ trả id cuối hoặc tổng count, frontend không thể phát hiện skip chỉ bằng cách kiểm tra số item của trang sau.
+From the initial dataset, **B** is deleted after page 1. The list becomes **A, C, D, E, F**. **`LIMIT 3 OFFSET 3`** returns **E, F**; **D is skipped** even though D still exists. If the service returns only the last ID or total count, the frontend cannot detect the skip merely from the next page's item count.
 
 ~~~sql
--- OFFSET không gắn với phiên bản danh sách ở lần gọi trước.
+-- OFFSET is not anchored to the list version seen on the prior call.
 SELECT id, created_at
   FROM orders
  WHERE tenant_id = :tenant_id
@@ -111,52 +111,52 @@ SELECT id, created_at
  LIMIT 3 OFFSET 3;
 ~~~
 
-**ORDER BY đầy đủ không ngăn OFFSET drift**; nó chỉ loại sự tùy ý khi các khóa sắp xếp trùng nhau. Truy vấn theo offset vẫn phù hợp với dữ liệu nhỏ/ít biến động hoặc trải nghiệm chấp nhận refresh và nhảy trang tùy ý. Vấn đề là **không được quảng bá nó như duyệt snapshot ổn định** qua nhiều request nếu không có snapshot backing.
+**A complete `ORDER BY` does not prevent `OFFSET` drift**; it only eliminates arbitrary ordering among ties. Offset pagination still works for small/rarely changing datasets or UX where arbitrary page jumps and refreshes are acceptable. The mistake is **promising stable multi-request snapshot traversal** without snapshot backing.
 
-### 3.3. Kiểm thử để chứng minh trước khi sửa
+### 3.3. Reproduce with Tests Before Fixing
 
 ~~~text
 Fixture: A(600), B(500), C(400), D(300), E(200), F(100).
 T1: GET ?limit=3&offset=0       -> A,B,C.
 T2: INSERT X(700), COMMIT.
-T3: GET ?limit=3&offset=3       -> C,D,E.   [lặp C]
+T3: GET ?limit=3&offset=3       -> C,D,E.   [C repeats]
 
 Reset fixture.
 T1: GET ?limit=3&offset=0       -> A,B,C.
 T2: DELETE B, COMMIT.
-T3: GET ?limit=3&offset=3       -> E,F.     [mất D]
+T3: GET ?limit=3&offset=3       -> E,F.     [D skipped]
 ~~~
 
-Đây là **negative test** dùng để tái hiện bug, không phải assertion mà bản sửa keyset phải giữ nguyên kết quả. Khi chuyển sang cursor, cần thêm test tương ứng cho insert ở đầu để chứng minh không lặp C và không skip D; cùng lúc định nghĩa rõ dữ liệu **mới xuất hiện phía sau cursor** có được đưa vào feed hay không.
+This is a **negative test** reproducing the bug, not an assertion that a keyset fix must keep. When switching to cursors, add matching tests for head inserts proving neither C repeats nor D skips, while explicitly defining whether items **inserted behind the cursor** appear in the feed.
 
-## 4. Lỗi số hai: ORDER BY không tạo thứ tự toàn phần
+## 4. Mistake #2: `ORDER BY` Fails to Establish a Total Order
 
-Với **ORDER BY created_at DESC** và page size 2, nếu ba đơn cùng timestamp, DB có quyền thay đổi thứ tự giữa hai truy vấn. Điều này có thể xảy ra **ngay cả khi không có insert/delete**, vì relational tables không có thứ tự mặc định cho các row đồng hạng.
+With **`ORDER BY created_at DESC`** and page size 2, if three orders share the same timestamp, the DB is free to reorder them between queries. This happens **even with zero inserts or deletes**, because relational tables have no inherent ordering for tied rows.
 
 ~~~sql
--- Sai nếu created_at không unique:
+-- Wrong if created_at is not unique:
 SELECT id FROM orders
  WHERE tenant_id = :tenant_id
  ORDER BY created_at DESC
  LIMIT :limit OFFSET :offset;
 
--- Chọn một tie-breaker unique và ổn định:
+-- Pick a unique, stable tie-breaker:
 SELECT id FROM orders
  WHERE tenant_id = :tenant_id
  ORDER BY created_at DESC, id DESC
  LIMIT :limit OFFSET :offset;
 ~~~
 
-Ví dụ với cùng thời điểm **09:00** có **c3, c2, c1**, và **b9** ở 08:59. Một chuỗi đúng theo (created_at DESC, id DESC) là **c3, c2, c1, b9**. Nếu dùng cursor **chỉ có created_at** và predicate created_at **< 09:00**, c1 bị skip sau trang 1 [c3,c2]. Nếu dùng **<= 09:00**, c3/c2 có thể lặp. Giữ **cả created_at và id** trong cursor.
+For example, at **`09:00`** we have **c3, c2, c1**, followed by **b9** at 08:59. A deterministic sequence under `(created_at DESC, id DESC)` is **c3, c2, c1, b9**. If a cursor stores **only `created_at`** with predicate `created_at < 09:00`, `c1` is skipped after page 1 `[c3, c2]`. Using `<= 09:00` repeats `c3`/`c2`. Store **both `created_at` and `id`** in the cursor.
 
-**Cần kiểm tra:** tất cả ORDER BY columns có **collation, null ordering, timezone/precision** xác định; khóa tie-breaker là unique trong phạm vi filter; backend dùng cùng chiều sắp xếp khi tạo cursor và khi query trang sau. Nếu API cho sort động như price/name/priority, mỗi sort cần logic cursor riêng và test theo **NULLS FIRST/LAST** tương ứng. Đừng dùng UUID như “timestamp thay thế”: UUID có thể so sánh ổn định nhưng không mặc nhiên chứa thứ tự thời gian tạo.
+**Verify:** all `ORDER BY` columns have deterministic **collation, null ordering, and timezone/precision**; the tie-breaker is unique within the filtered scope; and the backend uses identical sort directions when generating cursors and querying subsequent pages. If the API allows dynamic sorts like price/name/priority, each sort needs its own cursor logic tested for **`NULLS FIRST/LAST`**. Never treat arbitrary UUIDs as "timestamp proxies": UUIDs compare deterministically yet do not inherently encode creation time unless specifically designed (e.g., UUIDv7).
 
-## 5. Lỗi số ba: keyset dùng sai boundary hoặc tạo cursor từ row sai
+## 5. Mistake #3: Wrong Keyset Boundary or Cursor Derived from Wrong Row
 
-Keyset/cursor tránh dịch offset nhưng chỉ đúng khi query dùng cùng quy tắc thứ tự mà cursor lưu. Với created_at DESC, id DESC, sau item có khóa (t, id) phải lấy **tuple nhỏ hơn**, không bao gồm chính item đó:
+Keyset/cursor pagination avoids offset drift only when the query enforces the exact ordering encoded in the cursor. For `created_at DESC, id DESC`, after item `(t, id)` you must fetch **strictly smaller tuples**, excluding that item itself:
 
 ~~~sql
--- PostgreSQL, created_at và id NOT NULL.
+-- PostgreSQL, created_at and id NOT NULL.
 SELECT id, created_at, status
   FROM orders
  WHERE tenant_id = :tenant_id
@@ -166,7 +166,7 @@ SELECT id, created_at, status
  LIMIT :requested_size_plus_one;
 ~~~
 
-Với DB không hỗ trợ row-value comparator tương ứng, điều kiện logic là:
+For databases lacking equivalent row-value comparators, the logical predicate is:
 
 ~~~sql
 AND (
@@ -175,102 +175,102 @@ AND (
 )
 ~~~
 
-**Điều kiện này dành cho cả hai khóa DESC**. Khi sort hỗn hợp như created_at DESC, id ASC, không copy tuple comparator nguyên xi; cần điều kiện **created_at < t OR (created_at = t AND id > lastId)**. Nếu sort key nullable, điều kiện phải khớp NULLS FIRST/LAST; so sánh SQL với NULL thường cho UNKNOWN nên row có thể bị bỏ sót.
+**This predicate assumes both keys are `DESC`.** For mixed directions like `created_at DESC, id ASC`, never copy the tuple comparator verbatim; write **`created_at < t OR (created_at = t AND id > lastId)`**. If sort keys are nullable, match `NULLS FIRST/LAST`; SQL comparisons against `NULL` evaluate to `UNKNOWN`, dropping rows.
 
-### 5.1. Nhầm dấu so sánh
+### 5.1. Wrong Comparison Operators
 
-| ORDER BY | Cursor tại B | Điều kiện đúng cho trang sau |
+| `ORDER BY` | Cursor at B | Correct predicate for next page |
 |---|---|---|
-| created_at DESC, id DESC | (t, B) | (created_at, id) **nhỏ hơn** (t, B) |
-| created_at ASC, id ASC | (t, B) | (created_at, id) **lớn hơn** (t, B) |
-| created_at DESC, id ASC | (t, B) | created_at < t **OR** (created_at = t AND id > B) |
+| `created_at DESC, id DESC` | `(t, B)` | `(created_at, id)` **less than** `(t, B)` |
+| `created_at ASC, id ASC` | `(t, B)` | `(created_at, id)` **greater than** `(t, B)` |
+| `created_at DESC, id ASC` | `(t, B)` | `created_at < t` **OR** `(created_at = t AND id > B)` |
 
-Dùng **<=** hoặc **>=** có thể trả lại item cuối trang trước; chỉ so sánh created_at mà không có id sẽ gây bỏ sót hàng đồng timestamp. Test cả ca **cùng timestamp, cùng ngày, precision microsecond**, không chỉ dữ liệu giả mỗi item cách nhau một giờ.
+Using **`<=`** or **`>=`** repeats the previous page's last row; comparing `created_at` without `id` drops tied rows. Always test **identical timestamps, same day, and microsecond differences**, not just synthetic rows spaced an hour apart.
 
-### 5.2. Lookahead row làm mất item
+### 5.2. Using the Lookahead Row Drops an Item
 
-Để biết còn trang sau, query **limit + 1**, trả **limit** item. Nếu lấy **row thứ limit+1** làm cursor, chính row đó sẽ bị lọt khỏi chuỗi:
+To detect a next page, query **`limit + 1`** and return **`limit`** items. Using the **`limit+1`th row** as the cursor drops that row from the sequence:
 
 ~~~text
 Dataset DESC: A, B, C, D, E.
-Client yêu cầu limit=2; SQL đọc [A, B, C].
-ĐÚNG: body=[A,B], nextCursor=key(B), hasMore=true.
-SAI:  body=[A,B], nextCursor=key(C) -> trang 2 [D,E], mất C.
+Client requests limit=2; SQL reads [A, B, C].
+RIGHT: body=[A,B], nextCursor=key(B), hasMore=true.
+WRONG: body=[A,B], nextCursor=key(C) -> page 2 [D,E], C skipped.
 ~~~
 
-Với dữ liệu không thay đổi, nếu query chỉ trả đúng **limit** item, không được suy hasMore=true từ việc “đầy trang”; có thể đã đến cuối. Dùng row thứ limit+1 để quyết định hasMore. Đối với trang cuối, **nextCursor=null và không có Link rel=next**. Tránh tạo cursor mới từ item cuối nếu **hasMore=false**, khiến client gọi một trang rỗng không cần thiết.
+Even on static data, if the query returns exactly `limit` rows, never infer `hasMore=true` just because the page is "full"—it may be the final page. Use the `limit+1`th row to set `hasMore`. On the final page, **`nextCursor=null` and omit `Link rel=next`**. Avoid generating a cursor from the last item when `hasMore=false`, which forces clients to make a pointless empty-page request.
 
-### 5.3. Timestamp bị làm tròn hoặc mất timezone
+### 5.3. Truncated Timestamps or Lost Timezones
 
-PostgreSQL **timestamptz** có thể lưu độ phân giải microsecond. Backend serialize createdAt cho client dưới dạng chỉ **millisecond**, rồi lấy timestamp đó làm cursor ở request sau: ranh giới bị làm tròn có thể làm một row rơi sang sai phía comparator. Không lấy lastCreatedAt từ **giá trị JSON đã làm tròn**; tạo cursor từ khóa chính xác đọc từ DB và codec bảo toàn precision/timezone. Khi dùng Instant/OffsetDateTime, kiểm tra driver/database serialization và format. Test các cặp thời điểm **chỉ khác nhau vài microsecond**.
+PostgreSQL **`timestamptz`** stores microsecond precision. If the backend serializes `createdAt` to the client at **millisecond** precision and then builds the next cursor from that rounded value, boundary rounding can push a row onto the wrong side of the comparator. Never build `lastCreatedAt` from **rounded JSON values**; build cursors from exact DB keys using codecs that preserve precision and timezone. Check driver/DB serialization for `Instant`/`OffsetDateTime`, and test pairs differing by **just a few microseconds**.
 
-Đừng đồng nhất **created_at** với **commit timestamp**. Một transaction tạo row sớm nhưng commit muộn có thể khiến row mới xuất hiện *phía sau cursor* dù người dùng đã nhận trang đầu. Một watermark tính bằng **MAX(id)** hoặc **MAX(created_at)** không đủ chứng minh snapshot nếu có backfill/commit out of order.
+Do not equate **`created_at`** with **commit timestamp**. A transaction creating a row early and committing late can insert a new row *behind the cursor* after the user already fetched page 1. Watermarks based on `MAX(id)` or `MAX(created_at)` cannot prove a clean snapshot under backfills or out-of-order commits.
 
-## 6. Lỗi số bốn: sort key và tập lọc thay đổi khi đang duyệt
+## 6. Mistake #4: Sort Keys or Filter Criteria Mutate Mid-Traversal
 
-Keyset không phải snapshot. Giả sử sort theo **score DESC, id DESC** với các điểm A=100, B=90, C=80, D=70; client nhận **A,B** và cursor B=90.
+Keyset pagination is not a snapshot. Suppose results sort by **`score DESC, id DESC`** with A=100, B=90, C=80, D=70; client receives **`A, B`** and cursor `B=90`.
 
-| Mutation trước trang 2 | Kết quả có thể xảy ra |
+| Mutation before page 2 | Possible outcome |
 |---|---|
-| Chèn X=110 vào đầu | X không xuất hiện trong chuỗi hiện tại, nhưng A/B không bị lặp |
-| Chèn X=75 phía sau B | X có thể đi vào trang sau dù không tồn tại lúc trang 1 |
-| **Đổi A: 100 → 60** | A có thể **lặp** ở trang sau vì nhảy qua cursor |
-| **Đổi D: 70 → 95** | D có thể **bị bỏ sót** vì chuyển lên trước cursor chưa đọc |
-| Xóa C trước trang 2 | C không xuất hiện; live feed không hứa giữ item bị xóa |
+| Insert X=110 at head | X does not appear in current traversal, yet A/B do not repeat |
+| Insert X=75 behind B | X may appear on page 2 despite not existing during page 1 |
+| **Update A: 100 → 60** | A can **repeat** on page 2 because it jumped past the cursor |
+| **Update D: 70 → 95** | D can **be skipped** because it moved ahead of the unread cursor |
+| Delete C before page 2 | C disappears; live feeds do not promise retaining deleted rows |
 
-Kể cả sort key bất biến **created_at**, một filter như **status=OPEN** vẫn có thể đổi:
+Even with immutable **`created_at`**, a filter like **`status=OPEN`** can mutate:
 
-- Item C chuyển từ OPEN → CLOSED sau trang 1: trang sau không còn C.
-- Item D chuyển CLOSED → OPEN trong vùng phía sau cursor: D có thể xuất hiện “mới”.
-- Quyền đọc của actor bị thu hồi: item phải biến mất hoặc request bị từ chối, **không được giữ quyền cũ chỉ vì cursor đã ký**.
+- Item C moves from `OPEN` → `CLOSED` after page 1: C vanishes from subsequent pages.
+- Item D moves `CLOSED` → `OPEN` behind the cursor: D appears "new".
+- Actor's read permission is revoked: the item must vanish or the request must fail—**never preserve stale permissions just because the cursor is signed**.
 
-**Không sửa lỗi dữ liệu biến động bằng cách vô hiệu hóa authorization.** Nếu product yêu cầu duyệt **chính xác tập OPEN tại mốc ban đầu**, thay contract/implementation bằng **snapshot backed by persisted IDs + versions/representations** hoặc temporal query. Nếu chỉ cần feed live, mô tả rõ item mới/đã đổi trạng thái có thể cần refresh và thay đổi sort key có thể gây lệch.
+**Never fix mutating-data quirks by disabling authorization.** If product requirements demand traversing **the exact `OPEN` set at the initial timestamp**, switch the contract/implementation to a **snapshot backed by persisted IDs + versions/representations** or temporal queries. If a live feed suffices, clearly document that newly arriving/mutated items may shift and require a refresh.
 
-### 6.1. Ba cách xử lý tùy nghiệp vụ
+### 6.1. Three Approaches Based on Business Needs
 
-1. **Live feed có khóa bất biến:** sắp theo **created_at/id** không đổi, dùng keyset. Trường status/score có thể hiển thị nhưng không tham gia ORDER BY nếu UX cho phép.
-2. **Snapshot ID list:** khi GET trang đầu, tạo snapshotId và lưu danh sách ID tại mốc logic; các trang sau đọc danh sách đó. Nếu cần cả giá trị cũ, phải lưu **representation/version** hoặc có temporal history: ID list đơn thuần không hồi sinh row đã xóa.
-3. **Báo cáo/export bất đồng bộ:** POST tạo job bền vững trả **202 Accepted** kèm Location; worker materialize kết quả có TTL, client tải theo snapshot pages. Dùng idempotency và quota, không giữ transaction DB qua nhiều phút người dùng cuộn.
+1. **Live feed with immutable keys:** sort by immutable **`created_at`/`id`** using keyset. Mutable fields like `status`/`score` can be displayed without participating in `ORDER BY` if UX permits.
+2. **Snapshot ID list:** on page 1 GET, mint a `snapshotId` and persist the matching ID list at that logical point; subsequent pages read from that list. If old field values are also needed, store **representations/versions** or use temporal history—an ID list alone cannot resurrect deleted rows.
+3. **Async report/export:** `POST` creates a durable job returning **`202 Accepted`** with `Location`; a worker materializes the result with a TTL, and the client downloads snapshot pages. Use idempotency and quotas rather than holding DB transactions open across minutes of user scrolling.
 
-**REPEATABLE READ trong một HTTP GET** không tạo snapshot xuyên nhiều GET: mỗi request thường là một transaction khác nhau. Giữ transaction/snapshot DB mở suốt phiên cuộn thường gây connection exhaustion và vấn đề cleanup/vacuum; nếu cần tính nhất quán mạnh, thiết kế snapshot resource có lifecycle.
+**`REPEATABLE READ` inside one HTTP GET** does not span multiple GETs: each HTTP request normally runs its own transaction. Keeping a DB transaction/snapshot open across an entire user browsing session risks connection exhaustion and vacuum/bloat issues; when strong consistency is needed, design explicit lifecycle-managed snapshot resources.
 
-## 7. Lỗi số năm: cursor, cache hoặc replica thay đổi phạm vi
+## 7. Mistake #5: Cursors, Caching, or Replicas Alter Scope
 
-### 7.1. Cursor không phải quyền truy cập
+### 7.1. A Cursor Is Not an Access Credential
 
-Một cursor có thể chứa **lastCreatedAt, lastId, sort, status, pageSize, tenant scope, expiry và version**. Trong API public, client phải coi nó là **opaque**; backend xác minh toàn vẹn bằng HMAC/AEAD hoặc lưu state server-side, kiểm tra scope hiện tại và TTL. **HMAC không mã hóa payload**: đừng nhét JWT, raw email, phone, user profile hoặc secret vào token.
+A cursor may encode **`lastCreatedAt`, `lastId`, `sort`, `status`, `pageSize`, `tenant scope`, `expiry`, and `version`**. Public API clients must treat it as **opaque**; the backend verifies integrity with HMAC/AEAD or server-side state, checking current scope and TTL. **HMAC does not encrypt payloads**: never pack JWTs, raw emails, phone numbers, user profiles, or secrets into cursor tokens.
 
-Nếu client dùng cursor của **status=OPEN** cho request **status=CLOSED**, các cặp khóa có thể hợp lệ về hình thức nhưng tạo kết quả sai. Phải **từ chối với 400 Problem Details** hoặc yêu cầu bắt đầu lại theo contract; không âm thầm áp filter mới lên boundary cũ. Cursor tenant A dùng với JWT tenant B phải bị từ chối **trước khi truy vấn**, tránh rò ID/sự tồn tại của tenant A; mọi SQL vẫn phải có tenant/owner predicate độc lập với kiểm tra cursor.
+If a client sends a cursor from **`status=OPEN`** on a request for **`status=CLOSED`**, the key pair may look syntactically valid yet produce wrong results. Reject with **`400` Problem Details** or require restarting per contract—never silently apply new filters against an old boundary. A cursor from tenant A presented with tenant B's JWT must be rejected **before querying**, preventing leakage of tenant A's IDs or existence; every SQL query must also enforce tenant/owner predicates independently of cursor validation.
 
-| Sai sót cursor | Dấu hiệu | Cách xác minh |
-|---|---|---|
-| Không bind tenant/filter/sort/page size | Lặp/thiếu khi client đổi query | Decode an toàn ở backend, so policy/scope |
-| Không ký hoặc tin JSON base64 | Client tự đặt lastId để truy cập dữ liệu trái phép | Fuzz MAC, tenant, lastId |
-| Codec làm tròn timestamp | Skip ở row sát nhau | DB precision test |
-| Token hết hạn nhưng fallback trang đầu | A/B/C lặp “ngẫu nhiên” | Test expired token → 400/410, không reset im lặng |
-| Cursor dùng row lookahead | Bỏ một row mỗi trang | Test N+1 và cursor last emitted |
-| Không version codec | Sau deploy token cũ giải mã sai | Compatibility tests/expiry/migration |
+| Cursor bug | Symptom | How to verify |
+| --- | --- | --- |
+| Unbound tenant/filter/sort/page size | Repeats/skips when client changes query | Decode safely server-side, compare against policy/scope |
+| Unsigned or trusts base64 JSON | Client forges `lastId` to probe unauthorized data | Fuzz MAC, tenant, `lastId` |
+| Codec truncates timestamps | Skips adjacent rows | DB precision tests |
+| Expired token falls back to page 1 | A/B/C repeat "randomly" | Test expired token → `400`/`410`, no silent reset |
+| Cursor built from lookahead row | Drops one row per page | Test N+1 and last-emitted-row cursor |
+| Unversioned codec | Old tokens fail decoding after deploy | Compatibility tests/expiry/migration |
 
-### 7.2. Cache key, đường Link và query parameter
+### 7.2. Cache Keys, `Link` Headers, and Query Parameters
 
-Nếu gateway/CDN cache trang 2 theo **path mà bỏ query cursor hoặc status**, response của user khác có thể bị tái sử dụng. Điều này vừa gây duplicate/missing vừa là **rò dữ liệu xuyên tenant**. Với collection nhạy cảm, bắt đầu bằng **Cache-Control: private, no-store**; nếu dùng cache, phân tích **Authorization, Cookie, Vary, tenant scope, query và TTL**, không mặc định cache chung được.
+If a gateway/CDN caches page 2 by **path while ignoring `cursor` or `status` query params**, one user's response gets served to another. That causes both duplicates/skips and **cross-tenant data leaks**. For sensitive collections, start with **`Cache-Control: private, no-store`**; if caching is used, audit **`Authorization`, `Cookie`, `Vary`, tenant scope, query strings, and TTLs** rather than assuming shared caching is safe.
 
-Một số UI vô tình lấy cursor mới nhưng giữ **sort/limit cũ ở request**, hoặc nối query string sai khiến cursor bị **double URL encoding**. Header **Link rel="next"** và field **nextCursor** nếu cùng được công bố phải thống nhất route, filter, limit và token. Frontend cần thay thế/khóa chuỗi pagination khi người dùng đổi filter, không append trang cũ vào danh sách mới.
+Some UIs grab a new cursor while keeping **stale `sort`/`limit` params**, or concatenate query strings wrongly so the cursor undergoes **double URL encoding**. Both **`Link rel="next"`** and body **`nextCursor`**, if published together, must agree on route, filters, limit, and token. Frontends must reset/lock pagination state when filters change instead of appending stale pages onto a new list.
 
-### 7.3. Read replica lag và consistency window
+### 7.3. Read Replica Lag and Consistency Windows
 
-Trang 1 có thể đọc primary sau commit, trang 2 đọc một replica chưa bắt kịp (hoặc ngược lại). Cùng cursor nhưng dữ liệu nhìn thấy ở hai replica khác nhau, làm chẩn đoán nhầm thành lỗi SQL:
+Page 1 may hit primary after a commit while page 2 hits a lagging replica (or vice versa). With the exact same cursor, two replicas see different datasets, masquerading as a SQL bug:
 
 ~~~text
-T1: Primary committed order X.
-T2: GET page1 trên primary -> thấy X.
-T3: GET page2 trên replica lag -> snapshot cũ hơn.
-T4: Replica bắt kịp; GET lại page2 -> dữ liệu khác.
+T1: Primary commits order X.
+T2: GET page 1 on primary -> sees X.
+T3: GET page 2 on lagging replica -> older snapshot.
+T4: Replica catches up; repeat GET page 2 -> different results.
 ~~~
 
-Nếu contract đòi **monotonic read/read-your-writes**, cần route primary trong phiên nhạy cảm hoặc dùng consistency watermark/LSN token và chờ replica đạt mốc; **không dùng sleep(500ms)** để “đợi chắc đồng bộ”. Điều này vẫn **không tự tạo snapshot** khi các writer tiếp tục thay dữ liệu. Đo replica lag, cache HIT/MISS và deployment version trong tracing để đối chiếu.
+If the contract promises **monotonic reads or read-your-writes**, route sensitive sessions to primary or pass a consistency watermark/LSN token waiting for the replica to catch up—**never `sleep(500ms)`** hoping replication finishes. Note that even primary reads **do not create a snapshot** while concurrent writers mutate rows. Instrument replica lag, cache HIT/MISS, and deployment version in traces for correlation.
 
-### 7.4. HTTP status khi cursor lỗi hoặc snapshot hết hạn
+### 7.4. HTTP Status for Invalid Cursors or Expired Snapshots
 
 ~~~http
 GET /v1/orders?status=OPEN&limit=20&cursor=corrupted HTTP/1.1
@@ -291,13 +291,13 @@ Cache-Control: no-store
 }
 ~~~
 
-Đối với **snapshot có TTL và đã bị xóa**, API có thể trả **410 Gone** với mã **SNAPSHOT_EXPIRED** theo contract, hướng dẫn client bắt đầu truy vấn mới. Một cursor hỏng không được coi là trang đầu và trả 200, vì hành vi đó vừa lặp item vừa che lỗi tampering. **401/403/404** dành cho xác thực/quyền, không được chuyển thành 400 chỉ vì cursor cùng lúc sai; thứ tự kiểm tra phải bảo đảm không làm lộ dữ liệu tenant khác. Lỗi DB/proxy phải là 5xx phù hợp, không trả **200 + items=[]**.
+For an **expired/deleted TTL snapshot**, the API may return **`410 Gone`** with code **`SNAPSHOT_EXPIRED`** per contract, guiding the client to start a new query. Never treat a corrupted cursor as page 1 returning `200`, which both duplicates items and hides tampering. **`401`/`403`/`404`** are for auth/permissions and must not turn into `400` simply because a cursor is also invalid; check order must prevent leaking another tenant's data. DB/proxy failures must return appropriate `5xx`, never **`200 + items=[]`**.
 
-## 8. Bản sửa mẫu: PostgreSQL keyset + Java/Spring MVC
+## 8. Reference Fix: PostgreSQL Keyset + Java/Spring MVC
 
-Giả sử product chốt hợp đồng **live feed của các order OPEN trong một tenant**. Order được tạo với created_at **bất biến** và UUID id unique. Client chỉ duyệt theo **created_at DESC, id DESC**, không có yêu cầu nhảy thẳng đến page N. Lựa chọn này xử lý **OFFSET drift** và tie timestamp, nhưng không biến status OPEN thành snapshot cố định.
+Suppose product locks in a **live feed of `OPEN` orders within a tenant**. Orders have immutable `created_at` and unique UUID `id`. Clients only traverse **`created_at DESC, id DESC`** with no jump-to-page-N requirement. This fixes **`OFFSET` drift** and timestamp ties, without turning `status=OPEN` into a frozen snapshot.
 
-### 8.1. Schema/index cho đúng truy vấn
+### 8.1. Matching Schema and Index
 
 ~~~sql
 CREATE TABLE orders (
@@ -312,9 +312,9 @@ CREATE INDEX ix_orders_tenant_owner_status_created_id
   ON orders (tenant_id, owner_id, status, created_at DESC, id DESC);
 ~~~
 
-Đây là DDL **minh họa cho schema migration**, không chạy mỗi HTTP request. Nếu quyền của API cho phép một admin xem toàn tenant, query và index cho admin phải khác với query theo owner của user thường; **không tùy tiện bỏ owner_id** để làm pagination nhanh hơn. Database cần dữ liệu test có trùng timestamp, nhiều tenant và status khác nhau để kiểm chứng index/filter.
+This DDL is **illustrative for schema migrations**, not executed per HTTP request. If API permissions allow an admin to view an entire tenant, admin queries and indexes differ from normal per-owner queries; **never arbitrarily drop `owner_id`** just to speed up pagination. Seed test databases with duplicate timestamps, multiple tenants, and varied statuses to test indexes and filters.
 
-### 8.2. Cursor contract và query service
+### 8.2. Cursor Contract and Query Service
 
 ~~~java
 import java.time.Clock;
@@ -339,7 +339,7 @@ record PageCursor(UUID tenantId, UUID userId, String status,
                   Instant expiresAt) {}
 
 interface SignedCursorCodec {
-    // Verify HMAC/AEAD, expiry, tenant/user, filter, limit and version.
+    // Verify HMAC/AEAD, expiry, tenant/user, filter, limit, and version.
     PageCursor decode(String token, Actor actor, String status, int limit);
     String encode(PageCursor cursor);
 }
@@ -419,17 +419,17 @@ class OrderPaginationService {
 }
 ~~~
 
-Điểm sửa then chốt:
+Key fixes:
 
-- **WHERE tenant_id và owner_id** được áp ngay trong SQL, không lọc quyền sau LIMIT. Nếu phải dùng policy phức tạp, đưa điều kiện vào query/RLS hoặc truy vấn có tính đến nó trước khi xác định ranh giới trang.
-- **ORDER BY và cursor comparator** nhất quán; **id** phá ties của created_at. Cursor lấy từ **row cuối được trả**, không lấy lookahead.
-- **Timestamp lấy trực tiếp từ DB**, chuyển đổi qua Instant/OffsetDateTime mà không làm tròn từ JSON response.
-- **SignedCursorCodec** là interface cần implementation có **HMAC/AEAD, version, TTL, strict parsing, scope binding**; không phải placeholder được phép trả dữ liệu khi token invalid.
-- Các điều kiện SQL được chọn từ đoạn constant; **không nối trực tiếp token hoặc sort expression do client khai**. Chọn sort từ allowlist.
+- **`WHERE tenant_id` and `owner_id`** apply directly in SQL—never filter permissions post-`LIMIT`. For complex policies, push conditions into SQL/RLS or account for them before computing page boundaries.
+- **`ORDER BY` and cursor comparator** align; **`id`** breaks `created_at` ties. Cursor derives from the **last returned row**, never the lookahead row.
+- **Timestamps come directly from DB** via `Instant`/`OffsetDateTime` without rounding through JSON responses.
+- **`SignedCursorCodec`** is an interface requiring an implementation with **HMAC/AEAD, version, TTL, strict parsing, and scope binding**—never a stub returning data on invalid tokens.
+- SQL clauses come from constants; **never concatenate client-supplied tokens or sort expressions**. Select sort fields from an allowlist.
 
-Nếu **hasMore=false**, JSON serializer có thể phát nextCursor=null và HTTP không có Link next. Trường hợp bằng đúng limit item nhưng không còn row thứ limit+1 vẫn là trang cuối. Dùng phép chia truy vấn trên database production-compatible để test PostgreSQL uuid ordering và timestamp precision; một mock list sắp trong JVM chưa đủ.
+When **`hasMore=false`**, JSON emits `nextCursor=null` and HTTP omits `Link` next. Having exactly `limit` rows with no `limit+1`th row is still the final page. Run tests against a production-compatible database engine to verify PostgreSQL UUID ordering and timestamp precision; sorting an in-memory JVM mock list is insufficient.
 
-### 8.3. Controller giữ hợp đồng HTTP nhất quán
+### 8.3. Controller Preserving Consistent HTTP Contract
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -442,7 +442,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.util.UriComponentsBuilder;
 
 interface VerifiedActorResolver {
-    // tenant/owner từ JWT đã xác minh và membership được phép.
+    // Extract tenant/owner from verified JWT and permitted membership.
     Actor resolve(Jwt jwt);
 }
 
@@ -482,35 +482,35 @@ class OrderPaginationController {
 }
 ~~~
 
-Backend cần được cấu hình **OAuth2 Resource Server** với signature/issuer/audience/lifetime và scope thích hợp; controller này giả định JWT đã qua security filter. **Route-level scope không thay truy vấn theo tenant/owner**. Relative Link tránh dùng absolute Host do header X-Forwarded-Host có thể bị giả nếu ingress không kiểm soát. Kiểm thử thêm proxy prefix và URL encoding nếu public route không phải /v1/orders.
+The backend must configure **OAuth2 Resource Server** validating signature/issuer/audience/lifetime and scopes; this controller assumes JWTs passed security filters. **Route-level scopes do not replace per-tenant/owner queries.** Relative `Link` URIs avoid echoing untrusted `Host`/`X-Forwarded-Host` headers when ingress lacks strict sanitization. Also test proxy prefixes and URL encoding if the public path differs from `/v1/orders`.
 
-### 8.4. Không sửa sai bằng client-side deduping đơn độc
+### 8.4. Never Rely on Client-Side Deduplication Alone
 
-Frontend có thể dùng Map/Set keyed by ID để **không hiển thị duplicate**, nhưng không khôi phục item bị skip. Nếu dữ liệu bị đổi sort hoặc mất snapshot, “lọc C khỏi trang 2” sẽ làm trang chỉ còn hai item và có thể bỏ qua D mãi mãi. Dedupe UI là **biện pháp phòng vệ trải nghiệm**, không phải bằng chứng SQL contract đúng. Khi sort/filter đổi, client phải **reset list + cursor + pending requests**, bỏ response cũ đến muộn và giữ một logical page chain nhất quán.
+A frontend can use a `Map`/`Set` keyed by ID to **hide duplicates**, yet it cannot recover skipped rows. If sort keys mutate or snapshots drift, "filtering C out of page 2" leaves only two items on the page and may lose D permanently. UI deduplication is a **defensive UX layer**, not proof of a sound SQL contract. Whenever sort/filter changes, the client must **reset list + cursor + in-flight requests**, discarding late stale responses to keep one coherent logical page chain.
 
-## 9. Kiểm thử hồi quy: từ SQL tới HTTP qua hai trang
+## 9. Regression Testing: From SQL to HTTP Across Two Pages
 
-Một test gọi GET trang 1 và GET trang 2 **không có writer** chỉ chứng minh thuật toán trên dữ liệu tĩnh. Với bug thực tế, phải **commit mutation xen giữa hai HTTP requests**, và dùng DB/driver gần production để tái hiện timestamp, isolation và tuple comparison.
+A test calling GET page 1 then GET page 2 **with no concurrent writer** only validates static data. Real pagination bugs require **committing mutations between HTTP calls** against a production-compatible DB/driver to exercise timestamp precision, isolation, and tuple comparisons.
 
-| Test case | Thiết lập | Kỳ vọng đúng |
+| Test case | Setup | Correct expectation |
 |---|---|---|
-| 0, 1, N−1, N, N+1 items | Page size N | Không next khi hết, next khi thực sự còn |
-| Timestamp bằng nhau | 3 item cùng created_at | Không lặp/thiếu, id phá ties |
-| Insert ở đầu sau page 1 | Commit X có key lớn hơn cursor | Page 2 không lặp item đã phát |
-| Delete item đã phát | Commit DELETE B sau page 1 | Không dịch ranh giới cursor; tiếp tục row phía sau |
-| Insert phía sau cursor | Backfill X có key nhỏ hơn | X có thể xuất hiện trong live feed; không gọi là snapshot |
-| Update sort key qua cursor | Đổi score A giảm và D tăng | Test minh họa giới hạn của live keyset, không assert snapshot |
-| Update status | OPEN → CLOSED phía sau cursor | Không còn item bị loại khỏi filter |
-| Cursor làm tròn microsecond | Hai row lệch vài microsecond | Query dùng đúng khóa DB, không skip |
-| Cursor của tenant B | Token/actor thuộc tenant A | 400/403 theo contract, tuyệt đối không leak B |
-| Limit/sort/filter bị thay | Reuse cursor cũ | 400, không silently reset trang đầu |
-| Cursor bị sửa/hết hạn | MAC invalid, TTL cũ | 400 hoặc 410 theo contract, không full scan |
-| Replica lag/cache collision | Route qua replica cũ/cache sai key | Test consistency policy hoặc cấu hình no-store |
-| Client đổi filter khi request cũ còn chạy | Out-of-order HTTP responses | UI bỏ trang cũ, không append vào chuỗi mới |
+| 0, 1, N−1, N, N+1 items | Page size N | No next when exhausted; next when more remain |
+| Identical timestamps | 3 items sharing `created_at` | No repeats/skips; `id` breaks ties |
+| Head insert after page 1 | Commit X with key > cursor | Page 2 does not repeat already-emitted items |
+| Delete emitted item | Commit `DELETE B` after page 1 | Cursor boundary unaffected; continues with subsequent rows |
+| Insert behind cursor | Backfill X with key < cursor | X may appear in live feed; not claimed as snapshot |
+| Update sort key across cursor | Lower A's score and raise D's | Illustrates live keyset limits without asserting snapshot |
+| Update status | `OPEN` → `CLOSED` behind cursor | Item drops out of filtered feed |
+| Microsecond cursor precision | Two rows differing by microseconds | Query uses exact DB key; no skip |
+| Tenant B's cursor | Token/actor belongs to tenant A | `400`/`403` per contract; zero leakage of B |
+| Mutated limit/sort/filter | Reuse old cursor | `400`; no silent reset to page 1 |
+| Tampered/expired cursor | Invalid MAC, old TTL | `400` or `410` per contract; no full scan |
+| Replica lag / cache collision | Route via lagging replica / bad cache key | Meets consistency policy or `no-store` |
+| Client changes filter mid-flight | Out-of-order HTTP responses | UI discards stale page without appending to new chain |
 
-### 9.1. Integration test mẫu với MockMvc
+### 9.1. Sample Integration Test with MockMvc
 
-Đoạn JUnit sau là **test skeleton**: cần triển khai fixture ghi PostgreSQL và actor/JWT test tương ứng. Dữ liệu A/B/C/D được seed với **created_at khác nhau, tất cả nhỏ hơn thời điểm insert X**, tenant/owner đúng.
+The JUnit snippet below is a **test skeleton**: provide real PostgreSQL write fixtures and matching test actor/JWT setups. Seed A/B/C/D with **distinct `created_at` timestamps all older than X's insert timestamp**, under matching tenant/owner:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -543,7 +543,7 @@ class OrderPaginationIncidentIT {
         UUID tenant = UUID.randomUUID();
         UUID owner = UUID.randomUUID();
         List<UUID> oldIds = seedFourOpenOrdersInDescendingOrder(
-                tenant, owner); // fixture COMMIT; A,B,C,D.
+                tenant, owner); // fixture COMMITs A,B,C,D.
 
         var first = mvc.perform(get("/v1/orders")
                 .with(jwt().jwt(t -> t.subject(owner.toString())
@@ -587,72 +587,72 @@ class OrderPaginationIncidentIT {
 }
 ~~~
 
-**Giới hạn:** fixture methods là pseudocode, cần test database đã migration/seed, implementation SignedCursorCodec, Clock, JWT claim mapping và SecurityFilterChain tương ứng. **jwt() mock authentication**, không kiểm tra chữ ký/issuer/audience thực; thêm integration test với JWKS/token test để xác minh boundary. Không bọc cả test trong một outer **@Transactional** khiến các transaction HTTP/fixture vô tình không thấy dữ liệu đã commit.
+**Limitations:** fixture methods are pseudocode; you need a migrated/seeded test database, `SignedCursorCodec`, `Clock`, JWT claim mapping, and `SecurityFilterChain`. **`jwt()` mocks authentication** without verifying signatures, issuer, or audience; add separate integration tests with test JWKS/tokens for those boundaries. Never wrap the entire test method in an outer **`@Transactional`** that prevents HTTP/fixture transactions from seeing committed rows.
 
-### 9.2. Test điều kiện cạnh tranh có kiểm soát
+### 9.2. Controlled Concurrency Testing
 
 ~~~text
-Client thread: GET page 1 -> lưu nextCursor -> signal page1Done.
+Client thread: GET page 1 -> save nextCursor -> signal page1Done.
 Writer thread: wait page1Done -> INSERT/DELETE/UPDATE -> COMMIT.
 Writer thread: signal mutationCommitted.
 Client thread: wait mutationCommitted -> GET page 2 -> assert IDs.
 ~~~
 
-Dùng **CountDownLatch/CyclicBarrier** hoặc orchestration bằng futures, đảm bảo writer dùng **transaction/connection riêng**. Không dùng Thread.sleep(500) để giả định commit xong. Với snapshot, assert **set equality và representation version** như mốc chụp. Với live keyset, assert **monotonic key boundary và không lặp do insert ở đầu**, không đòi đủ mọi item từng tồn tại khi đã bị xóa/đổi sort.
+Use **`CountDownLatch`/`CyclicBarrier`** or futures, ensuring the writer uses a **separate transaction/connection**. Never use `Thread.sleep(500)` assuming commit finished. For snapshots, assert **set equality and representation versions** as of snapshot creation. For live keysets, assert **monotonic key boundaries and no duplicates from head inserts**, rather than expecting deleted or status-changed rows to remain.
 
-### 9.3. Property-based và fault injection
+### 9.3. Property-Based Testing and Fault Injection
 
-Sinh danh sách random có nhiều timestamp trùng, status/tenant xen kẽ, các thao tác insert/delete/update và page size từ 1 tới max. Ghi random seed, commit order và cursor boundary khi test fail để tái hiện. Những thuộc tính đúng khi **không có mutation**: duyệt hết sẽ ra đúng ID theo total order, không trùng, không skip, next luôn tiến về phía khóa nhỏ hơn và kết thúc. **Khi có mutation**, oracle phải mô phỏng dữ liệu nhìn thấy tại từng SELECT, không lấy snapshot ban đầu làm chuẩn cho live feed.
+Generate randomized datasets with tied timestamps, interleaved statuses/tenants, concurrent inserts/deletes/updates, and page sizes from `1` to max. Log random seeds, commit ordering, and cursor boundaries on failure for deterministic replay. Invariants without mutations: full traversal returns exact IDs in total order, zero duplicates, zero skips, `next` strictly advances toward smaller keys, and traversal terminates. **With concurrent mutations**, the test oracle must model visibility at each `SELECT` instead of comparing a live feed against the initial snapshot.
 
-Đối với replica/cache, inject **lag có kiểm soát, cache stale hoặc CDN bỏ query param**, kiểm tra response vẫn đúng isolation hoặc ứng dụng cấu hình **no-store/routing primary** theo contract. Test outage trả 5xx phù hợp chứ không trả danh sách rỗng giả. Với gateway, đo **query parameters có được preserve và URL encoded đúng** khi client theo Link rel=next.
+For replicas/caches, inject **controlled lag, stale cache hits, or query-stripping CDNs**, verifying responses preserve isolation or enforce **`no-store`/primary routing** per contract. Test outages returning proper `5xx` rather than fake empty lists. At the gateway, verify **query parameters remain preserved and URL-encoded** when clients follow `Link rel=next`.
 
-## 10. Runbook giảm tác động khi bug đang xảy ra
+## 10. Runbook to Mitigate Impact During an Active Bug
 
-| Bước | Hành động an toàn | Điều cần tránh |
+| Step | Safe action | What to avoid |
 |---|---|---|
-| **1. Phân loại impact** | Tách UI duplicate với API skip, tính route/tenant/bản deploy ảnh hưởng | Suy đoán mọi 404/duplicate cùng nguyên nhân |
-| **2. Ghi chứng cứ** | Request ID, hai page, cursor hash, SQL shape, thời điểm commit, replica/cache | Log raw JWT/cursor chứa PII hoặc cả payload |
-| **3. Kiểm tra deployment** | Diff sort/query/cursor version, feature flag, migration, query plan | Rollback khi schema/token format không tương thích |
-| **4. Chặn rủi ro dữ liệu** | Với export chính xác, tạm dùng snapshot job/primary hoặc giới hạn chức năng | Tiếp tục xuất thiếu dòng rồi tuyên bố thành công |
-| **5. Giảm trải nghiệm xấu** | Cho refresh/restart cursor chain, cảnh báo dữ liệu đang live | Lọc trùng ở UI rồi coi đã hết skip |
-| **6. Sửa và kiểm thử** | Regression tests cho offset drift, tie, limit+1, tenant, cache/replica | Chỉ test dữ liệu tĩnh hoặc chỉ unit mock |
-| **7. Xác nhận phục hồi** | So ID với nguồn đúng theo contract, đo duplicate/skip, kiểm tra 4xx/5xx | Chỉ xem RPS/CPU rồi đóng incident |
+| **1. Classify impact** | Separate UI duplicates from API skips; bound affected routes, tenants, deploys | Assuming every 404/duplicate shares one cause |
+| **2. Gather evidence** | Request IDs, two pages, cursor hash, SQL shape, commit timeline, replica/cache state | Logging raw JWTs, PII cursors, or full payloads |
+| **3. Check deployment** | Diff sort/query/cursor versions, feature flags, migrations, query plans | Blindly rolling back incompatible schemas/token formats |
+| **4. Stop data risk** | For exact exports, temporarily route to snapshot jobs/primary or restrict feature | Letting truncated exports report success |
+| **5. Improve UX safely** | Allow refresh/restart cursor chain, warn that feed is live | Deduplicating in UI and treating skips as fixed |
+| **6. Fix and test** | Regression tests for offset drift, ties, `limit+1`, tenants, cache/replicas | Testing only static data or unit mocks |
+| **7. Confirm recovery** | Reconcile IDs against source per contract, track duplicates/skips and 4xx/5xx | Closing incident on RPS/CPU alone |
 
-Nếu báo cáo tải xuống đã được tạo **không đầy đủ** và có ảnh hưởng nghiệp vụ, đánh dấu output bị tác động, **đối soát lại từ nguồn dữ liệu** và cân nhắc phát hành lại theo cơ chế idempotent. Không “bổ sung thiếu” bằng cách gửi lại toàn bộ POST export với key mới khi có thể tạo nhiều job/charge. Với feed live, có thể khuyến nghị người dùng **refresh từ đầu** sau khi bản sửa triển khai; với snapshot export, cần **phiên bản ảnh chụp có khả năng tái lập**.
+If an exported report went out **incomplete** with business impact, mark affected outputs, **reconcile against the source of truth**, and consider idempotent re-generation. Never "patch missing rows" by firing a brand-new `POST` export key if that spawns duplicate jobs or charges. For live feeds, advise users to **refresh from page 1** once fixed; for snapshot exports, provide **reproducible snapshot versions**.
 
-Quan sát vận hành nên đo **page request rate, p95/p99 latency, deep-page query time, rows scanned, cursor invalid/expired, cache HIT/MISS, replica lag, số user refresh**, và nếu có hỗ trợ đối soát, **duplicate/skipped IDs** theo tập test. Metric không được chứa raw cursor, orderId, JWT, URL có token hoặc userId làm label. Dùng trace/sample logs có truy cập giới hạn; đừng xây hệ thống logging theo dõi mỗi row của mọi khách hàng chỉ để phát hiện lỗi.
+Operational telemetry should track **page request rate, p95/p99 latency, deep-page query times, rows scanned, invalid/expired cursors, cache HIT/MISS, replica lag, user refresh rates**, and where supported by reconciliation, **duplicate/skipped IDs** on test cohorts. Metrics must never carry raw cursors, `orderId`, JWTs, URLs with tokens, or `userId` as labels. Use access-controlled traces/sampled logs rather than logging every customer row just to catch pagination bugs.
 
-## 11. Bài tập chẩn đoán: feed đơn hàng và báo cáo doanh thu
+## 11. Diagnostic Exercise: Order Feed and Revenue Export
 
-Một Orders API có bốn Spring Boot replicas, PostgreSQL primary với hai read replicas, Redis cache và gateway. Endpoint **GET /v1/orders?status=OPEN&limit=3** đang dùng OFFSET, sắp theo **updated_at DESC** mà nhiều row có cùng timestamp. Một khách hàng báo **B lặp** trong feed; một đối tác tải toàn bộ đơn để đối soát thấy **D bị mất**. Trong lúc duyệt, nhân viên thường chuyển order từ OPEN sang CLOSED và worker có thể backfill dữ liệu.
+An Orders API runs four Spring Boot replicas, PostgreSQL primary with two read replicas, Redis cache, and a gateway. **`GET /v1/orders?status=OPEN&limit=3`** uses `OFFSET`, sorted by **`updated_at DESC`** where many rows share identical timestamps. One customer reports **B repeats** in the feed; a partner exporting all orders for reconciliation finds **D missing**. During traversal, staff regularly move orders from `OPEN` to `CLOSED`, and workers backfill records.
 
-Hãy thực hiện theo thứ tự:
+Work through these steps in order:
 
-1. Viết **hai request/response HTTP** có đủ filter, limit, cursor/offset và ID; tái hiện duplicate bằng INSERT và skip bằng DELETE/đổi status.
-2. Chỉ ra vì sao **ORDER BY updated_at DESC** không đủ ổn định; bổ sung tie-breaker và giải thích tại sao sửa này **chưa xử lý OFFSET drift**.
-3. Viết SQL **created_at DESC, id DESC** dùng keyset cho feed live, thêm tenant/owner filter và logic **limit+1**; test row trùng timestamp.
-4. Dự đoán kết quả khi A đổi updated_at từ mới thành cũ sau page 1 hoặc D chuyển CLOSED; tại sao keyset cũng có thể lặp/skip nếu sort key/filter biến động?
-5. Thiết kế **snapshot-backed export** trả đúng tập order tại thời điểm yêu cầu, gồm snapshot ID, TTL, URI job, representation/version và trường hợp row bị xóa.
-6. Thử cursor tenant A với JWT tenant B, đổi status khi reuse cursor, làm hỏng MAC; xác định mã HTTP và bảo vệ không rò dữ liệu.
-7. Kiểm tra **Redis cache key** và đường truy cập primary/replica; đề xuất một chiến lược read consistency và bộ metric để phân biệt lag với SQL lỗi.
-8. Xây tối thiểu **tám test tự động**, trong đó có writer commit giữa hai GET, timestamp microsecond, N+1 lookahead, hết cursor và gateway Link encoding.
-9. Viết **runbook một trang** cho đội trực: impact, bằng chứng, rollback guard, giảm rủi ro báo cáo không đầy đủ và tiêu chí đóng sự cố.
+1. Write **two HTTP requests/responses** with filters, limit, cursor/offset, and IDs; reproduce a duplicate via `INSERT` and a skip via `DELETE`/status change.
+2. Show why **`ORDER BY updated_at DESC`** is unstable; add a tie-breaker and explain why that **does not fix `OFFSET` drift**.
+3. Write keyset SQL **`created_at DESC, id DESC`** for the live feed, including tenant/owner filters and **`limit+1`** logic; test tied timestamps.
+4. Predict outcomes when A's `updated_at` moves from newer to older after page 1 or D transitions to `CLOSED`; why can keyset still repeat/skip when sort keys/filters mutate?
+5. Design a **snapshot-backed export** returning the exact order set at request time, covering snapshot ID, TTL, job URI, representations/versions, and deleted rows.
+6. Test tenant A's cursor with tenant B's JWT, changing `status` while reusing a cursor, and corrupting the MAC; specify HTTP codes and non-leakage guards.
+7. Inspect **Redis cache keys** and primary/replica routing; propose a read-consistency strategy and metrics distinguishing lag from SQL bugs.
+8. Build at least **eight automated tests**, covering a writer committing between two GETs, microsecond timestamps, N+1 lookahead, end-of-cursor, and gateway `Link` encoding.
+9. Write a **one-page on-call runbook**: impact, evidence, rollback guards, mitigating incomplete exports, and closure criteria.
 
-**Gợi ý:** feed dùng keyset với sort key bất biến và chính sách refresh; export cần snapshot **có khả năng tái lập**. Đừng lấy MAX(id) làm commit watermark nếu database cấp sequence trước COMMIT. Nếu snapshot chỉ lưu ID mà row bị xóa/đổi nội dung, API phải có policy hoặc versioned representation để giữ đúng lời hứa. Không bỏ tenant filter hay sửa 404 thành 200 để “làm sạch” thống kê. Client-side dedupe chỉ che duplicate, **không bù được dữ liệu bị skip**.
+**Hints:** feeds use keyset pagination on immutable sort keys with a refresh policy; exports need **reproducible** snapshots. Never use `MAX(id)` as a commit watermark if sequences allocate before `COMMIT`. If a snapshot stores IDs only and rows are deleted/mutated, the API needs a policy or versioned representations to honor its promise. Never drop tenant filters or turn `404` into `200` to "clean up" metrics. Client-side deduplication only hides duplicates—it **never restores skipped data**.
 
-## 12. Checklist sau khi khắc phục và tài liệu tham khảo
+## 12. Post-Fix Checklist and References
 
-- [ ] Đã tách **live feed** và **snapshot/export** thành hai hợp đồng rõ ràng.
-- [ ] Có bằng chứng hai HTTP requests, cùng tenant/filter/sort/limit và timeline COMMIT.
-- [ ] **ORDER BY** tạo total order, với tie-breaker unique, nullable/collation được định nghĩa.
-- [ ] Không tuyên bố OFFSET ổn định xuyên request khi có insert/delete.
-- [ ] Keyset predicate khớp chiều sort; dùng **cặp khóa đầy đủ**, đúng precision timestamp.
-- [ ] **nextCursor lấy từ row cuối đã trả**, không phải lookahead; no next ở trang cuối.
-- [ ] Dùng tenant/owner filter **trước LIMIT**, authz ở mọi request; cursor có MAC, expiry, version và binding.
-- [ ] Có policy cho update sort/filter, replica lag, cache key, query encoding và đổi filter ở frontend.
-- [ ] Test với PostgreSQL thật/production-compatible, writer transaction riêng, boundary N/N+1 và mutation có barrier.
-- [ ] Có runbook, rollback có điều kiện, phương án đối soát lại export bị thiếu và telemetry an toàn.
+- [ ] Separated **live feed** and **snapshot/export** into two explicit contracts.
+- [ ] Captured two HTTP requests/responses with identical tenant/filter/sort/limit plus `COMMIT` timeline.
+- [ ] **`ORDER BY`** defines a total order with unique tie-breaker, explicit null ordering, and collation.
+- [ ] Stopped claiming `OFFSET` is stable across concurrent inserts/deletes.
+- [ ] Keyset predicate matches sort directions, uses the **full key tuple**, and preserves timestamp precision.
+- [ ] **`nextCursor` comes from the last emitted row**, never lookahead; no `next` on the final page.
+- [ ] Tenant/owner filters run **before `LIMIT`**, authz runs on every request, and cursors carry MAC, expiry, version, and scope binding.
+- [ ] Defined policies for sort/filter mutations, replica lag, cache keys, query encoding, and frontend filter resets.
+- [ ] Tested against real/production-compatible PostgreSQL, separate writer transactions, N/N+1 boundaries, and barrier-synchronized mutations.
+- [ ] Prepared runbooks, conditional rollbacks, export reconciliation, and safe telemetry.
 
-Tham khảo: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 8288 Web Linking**, https://www.rfc-editor.org/rfc/rfc8288.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **PostgreSQL SELECT/ORDER BY/LIMIT/OFFSET**, https://www.postgresql.org/docs/current/sql-select.html; **PostgreSQL Transaction Isolation**, https://www.postgresql.org/docs/current/transaction-iso.html; **Spring Data JDBC**, https://docs.spring.io/spring-framework/reference/data-access/jdbc.html; **Spring MVC Testing (MockMvc)**, https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html; **Testcontainers PostgreSQL**, https://java.testcontainers.org/modules/databases/postgres/.
+References: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 8288 Web Linking**, https://www.rfc-editor.org/rfc/rfc8288.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **PostgreSQL SELECT/ORDER BY/LIMIT/OFFSET**, https://www.postgresql.org/docs/current/sql-select.html; **PostgreSQL Transaction Isolation**, https://www.postgresql.org/docs/current/transaction-iso.html; **Spring Data JDBC**, https://docs.spring.io/spring-framework/reference/data-access/jdbc.html; **Spring MVC Testing (MockMvc)**, https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html; **Testcontainers PostgreSQL**, https://java.testcontainers.org/modules/databases/postgres/.
 
-**Kết luận:** Bỏ sót/lặp phần tử không có một nguyên nhân duy nhất. Hãy bắt đầu từ **hợp đồng dữ liệu tại từng thời điểm**, tái hiện bằng **request và transaction đã commit**, rồi phân biệt **OFFSET drift, thứ tự không toàn phần, cursor boundary, thay đổi sort/filter và replica/cache**. Chọn **keyset cho feed phù hợp**, **snapshot cho dữ liệu phải tái lập**, giữ phân quyền theo tenant và xác nhận bằng kiểm thử hồi quy thay vì chỉ che triệu chứng trên giao diện.
+**Conclusion:** Missing or duplicate items have no single root cause. Start from **the data contract at a point in time**, reproduce with **requests and committed transactions**, and distinguish **`OFFSET` drift, non-total ordering, cursor boundaries, sort/filter mutations, and replica/cache issues**. Choose **keyset for live feeds** and **snapshots for reproducible datasets**, preserve per-tenant authorization, and verify with regression tests rather than masking symptoms in the UI.

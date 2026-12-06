@@ -1,71 +1,71 @@
-# JMSMessageID, JMSCorrelationID, JMSReplyTo và định danh nghiệp vụ
+# JMSMessageID, JMSCorrelationID, JMSReplyTo, and Business Identifiers
 
-> **Chương:** Thiết kế thông điệp  
-> **Phạm vi:** Thiết kế danh tính, liên kết yêu cầu–phản hồi và chống xử lý trùng khi dùng Java/JMS với Apache ActiveMQ Classic hoặc ActiveMQ Artemis.
+> **Chapter:** Message Design  
+> **Scope:** Designing identity, request–reply correlation, and deduplication when using Java/JMS with Apache ActiveMQ Classic or ActiveMQ Artemis.
 
-Trong ứng dụng bất đồng bộ, cùng một yêu cầu thanh toán có thể đi qua nhiều lần gửi, nhiều lần giao cho consumer và nhiều lần kết nối lại. Việc chọn sai ID sẽ tạo ra lỗi khó thấy: consumer coi một retry là lệnh thanh toán mới; requester không ghép được phản hồi đã đến; hoặc reply được gửi vào hàng đợi tạm đã biến mất.
+In asynchronous applications, the same payment request may go through multiple sends, multiple consumer deliveries, and multiple reconnects. Choosing the wrong ID creates subtle bugs: a consumer treats a retry as a new payment command; a requester fails to match an arriving reply; or a reply is sent to a temporary queue that has already vanished.
 
-Bài này phân biệt rõ **ID của message do JMS provider cấp**, **ID liên kết request và reply**, **destination trả lời**, và **ID của tác vụ nghiệp vụ**. Từng loại có vòng đời, phạm vi duy nhất và cách dùng khác nhau. Những khác biệt này quan trọng hơn cú pháp tạo UUID.
+This lesson clearly distinguishes **the provider-assigned message ID**, **the ID linking request and reply**, **the reply destination**, and **the business operation ID**. Each has a different lifecycle, uniqueness scope, and usage pattern. These differences matter more than UUID generation syntax.
 
-## 1. Bốn loại thông tin có vai trò khác nhau
+## 1. Four pieces of information with distinct roles
 
-| Thông tin | Ai gán? | Trả lời câu hỏi | Có thích hợp để chống trùng nghiệp vụ? |
+| Information | Who assigns it? | Question it answers | Suitable for business deduplication? |
 |---|---|---|---|
-| **JMSMessageID** | JMS provider khi gửi message | Đây là message nào trong lần gửi/đường đi của provider? | **Không** cho trường hợp producer gửi lại bằng một message mới |
-| **JMSCorrelationID** | Thường do ứng dụng đặt | Message này thuộc request hay workflow nào? | Chỉ khi hợp đồng quy định nó cũng là ID của một thao tác logic |
-| **JMSReplyTo** | Requester đặt một JMS Destination | Phải trả kết quả về đâu? | **Không**, đây là địa chỉ nhận |
-| **commandId/eventId/paymentAttemptId** | Ứng dụng nghiệp vụ | Đây là tác vụ/sự kiện logic nào, dù được gửi bao nhiêu lần? | **Có**, nếu phạm vi và quy tắc phát sinh ID đúng |
+| **JMSMessageID** | JMS provider when sending a message | Which message is this within a provider send/path? | **No**, if a producer resends using a new message |
+| **JMSCorrelationID** | Typically set by the application | Which request or workflow does this message belong to? | Only if the contract defines it as the ID of a single logical operation |
+| **JMSReplyTo** | Requester sets a JMS Destination | Where should the result be returned? | **No**, this is a target address |
+| **commandId/eventId/paymentAttemptId** | Business application | Which logical task/event is this, regardless of send count? | **Yes**, provided scope and ID generation rules are sound |
 
-Ba trường **JMSMessageID**, **JMSCorrelationID**, **JMSReplyTo** là **JMS header**. ID nghiệp vụ thường được đặt trong **body có schema** và có thể lặp thêm trong **JMS properties** khi consumer/selector/telemetry cần đọc. Không dùng một tên chung “messageId” để vừa chỉ ID của broker, vừa chỉ ID lệnh thanh toán.
+The three fields **JMSMessageID**, **JMSCorrelationID**, and **JMSReplyTo** are **JMS headers**. Business IDs usually live in a **schema-defined body** and can be mirrored in **JMS properties** when consumers, selectors, or telemetry need to read them. Never use a single generic name like "messageId" to refer to both the broker ID and the payment command ID.
 
-### 1.1. Ví dụ cùng command gửi hai lần
+### 1.1. Example: the same command sent twice
 
 ~~~text
-Yêu cầu logic: xử lý lần thanh toán pay-try-7f3 cho đơn OD-1042
+Logical request: process payment attempt pay-try-7f3 for order OD-1042
 
-Lần send A:
+Send attempt A:
   JMSMessageID     ID:provider-001
   JMSCorrelationID req-8bd9
   commandId        cmd-4c91
   paymentAttemptId pay-try-7f3
 
-Lần send B do producer timeout rồi retry:
+Send attempt B after producer timeout and retry:
   JMSMessageID     ID:provider-002
   JMSCorrelationID req-8bd9
   commandId        cmd-4c91
   paymentAttemptId pay-try-7f3
 ~~~
 
-**JMSMessageID khác nhau không có nghĩa đây là hai khoản thanh toán hợp lệ.** Consumer phải dựa trên **commandId/paymentAttemptId** và trạng thái đã lưu để đảm bảo một hiệu ứng nghiệp vụ, kể cả khi broker nhìn thấy hai message.
+**Different `JMSMessageID` values do not mean two valid payments.** The consumer must rely on **commandId/paymentAttemptId** and persisted state to guarantee a single business effect, even when the broker sees two messages.
 
-## 2. JMSMessageID: ID của lần gửi do provider quản lý
+## 2. JMSMessageID: provider-managed send identifier
 
-JMS provider gán **JMSMessageID** trong quá trình producer gửi message, trừ trường hợp tính năng tạo ID bị vô hiệu hóa bằng tùy chọn được provider hỗ trợ. Giá trị thường là chuỗi bắt đầu bằng **ID:**. Đây là chuỗi mờ đối với ứng dụng: không phân tích nó để lấy timestamp, broker name hoặc thứ tự gửi.
+The JMS provider assigns **JMSMessageID** while the producer sends the message, unless ID generation is disabled via a provider-supported option. Values typically start with **ID:**. This is an opaque string to the application: do not parse it for timestamps, broker names, or send ordering.
 
 ~~~mermaid
 sequenceDiagram
     participant P as Java Producer
     participant B as JMS Provider / Broker
     P->>P: createTextMessage(...)
-    Note over P: Chưa có message ID của lần gửi này
+    Note over P: No message ID for this send yet
     P->>B: send(destination, message)
-    B->>B: Gán provider JMSMessageID
-    B-->>P: Send hoàn tất
+    B->>B: Assign provider JMSMessageID
+    B-->>P: Send completes
     P->>P: message.getJMSMessageID()
 ~~~
 
-**Hệ quả:**
+**Consequences:**
 
-1. Đọc **getJMSMessageID() sau khi send**, không tạo business ID bằng giá trị chưa được provider cấp.
-2. Nếu session transacted, **send hoàn tất chưa đồng nghĩa transaction đã commit**. Không coi một ID đã có là bằng chứng message đã được lưu bền vững và consumer đã nhận.
-3. Một **send mới** có thể nhận **ID mới**, dù body và commandId giống hệt lần trước.
-4. Broker **redelivery message đang giữ** thường giữ ID của message đó, nhưng điều này không giải quyết producer resend hoặc bridge tạo message mới.
-5. Header có thể bị thay đổi qua bridge, chuyển đổi protocol hoặc provider khác; nếu cần danh tính xuyên ranh giới, gửi **ID nghiệp vụ ổn định**.
-6. Không dùng JMSMessageID làm khóa sắp xếp thời gian. Nếu phải áp dụng sự kiện theo phiên bản, dùng **aggregateVersion/sequence** thuộc contract nghiệp vụ.
+1. Read **getJMSMessageID() after send**; never build a business ID from a value not yet assigned by the provider.
+2. In a transacted session, **send completion does not mean the transaction has committed**. Do not treat a populated ID as proof the message is durably stored and consumed.
+3. A **new send** can receive a **new ID**, even if the body and `commandId` are identical to the previous send.
+4. Broker **redelivery of a retained message** usually keeps that message's ID, but that does not cover producer resends or bridges creating new messages.
+5. Headers may be altered across bridges, protocol conversions, or different providers; when identity must cross boundaries, send a **stable business ID**.
+6. Do not use `JMSMessageID` as a chronological sort key. If events must be applied in version order, use **aggregateVersion/sequence** from the business contract.
 
-### 2.1. Gửi message và đọc ID sau send
+### 2.1. Sending a message and reading the ID after send
 
-Ví dụ JMS 2.x với Artemis client tương thích **javax.jms**:
+JMS 2.x example with the Artemis client compatible with **javax.jms**:
 
 ~~~java
 import javax.jms.ConnectionFactory;
@@ -95,36 +95,36 @@ public final class ProviderMessageIdExample {
                 .setDeliveryMode(DeliveryMode.PERSISTENT)
                 .send(queue, message);
 
-            // Provider đã gán JMSMessageID của lần send này.
+            // The provider has assigned the JMSMessageID for this send.
             System.out.println("Provider ID=" + message.getJMSMessageID());
-            ctx.commit(); // Hoàn tất transaction JMS.
+            ctx.commit(); // Complete the JMS transaction.
         }
     }
 }
 ~~~
 
-**Điều kiện thực hành:** broker Artemis có queue **billing.payment.commands.v1** (hoặc cấu hình auto-create hợp lệ), tài khoản có quyền send, thư viện **org.apache.activemq:artemis-jms-client** tương thích với phiên bản broker, Java và API **javax.jms**. Nếu dùng **jakarta.jms**, chọn client Jakarta phù hợp và thay toàn bộ import. **createQueue()** trong Java chỉ tạo handle Destination, không tự chứng minh queue vật lý đã tồn tại.
+**Lab prerequisites:** an Artemis broker with queue **billing.payment.commands.v1** (or valid auto-create configuration), an account with send permission, and **org.apache.activemq:artemis-jms-client** compatible with the broker, Java, and **javax.jms** API. If using **jakarta.jms**, pick the appropriate Jakarta client and update all imports. Calling **createQueue()** in Java only creates a Destination handle; it does not prove the physical queue exists.
 
-### 2.2. Khi ID không được tạo
+### 2.2. When IDs are not generated
 
-JMS có tùy chọn như **JMSProducer.setDisableMessageID(true)** để yêu cầu provider tối ưu bằng cách không tạo ID. Provider có thể chấp nhận hoặc bỏ qua tùy chọn theo API và implementation.
+JMS offers options such as **JMSProducer.setDisableMessageID(true)** to hint that the provider may skip generating IDs for optimization. Providers may honor or ignore this hint depending on API and implementation.
 
-Nếu ứng dụng chọn kiểu request–reply mà reply dùng **JMSMessageID của request** làm correlation key, phải bảo đảm tính năng ID được bật, giá trị thực sự có sau send và được bảo toàn trên đường kết nối cần thiết. **Không giả định ID luôn khác null trong mọi cấu hình tối ưu hoặc giao thức chuyển tiếp.**
+If an application uses a request–reply style where replies correlate via the request's **JMSMessageID**, it must ensure ID generation is enabled, the value is populated after send, and it is preserved across every hop. **Never assume the ID is always non-null under all optimization settings or forwarding protocols.**
 
-### 2.3. Phân biệt redelivery với producer resend
+### 2.3. Distinguishing redelivery from producer resend
 
-| Tình huống | JMSMessageID | commandId/eventId |
+| Scenario | JMSMessageID | commandId/eventId |
 |---|---|---|
-| Consumer rollback và broker giao lại message đang giữ | Thường là ID của message cũ | Không đổi |
-| Producer tạo một lần gửi mới sau timeout | Thường có ID mới | **Phải giữ nguyên** nếu đây vẫn là cùng tác vụ/sự kiện |
-| Bridge tạo message mới ở provider khác | Có thể khác theo bridge/protocol | Phải được truyền rõ qua contract |
-| Responder tạo reply message | Reply có ID riêng của nó | Có thể sao chép requestId và business ID liên quan |
+| Consumer rolls back and broker redelivers retained message | Usually the original message's ID | Unchanged |
+| Producer initiates a new send after timeout | Usually gets a new ID | **Must stay the same** if it is still the same task/event |
+| Bridge creates a new message on another provider | May differ by bridge/protocol | Must be passed explicitly in the contract |
+| Responder creates a reply message | Reply gets its own ID | May copy `requestId` and related business IDs |
 
-**JMSRedelivered** và **JMSXDeliveryCount** chỉ là tín hiệu về delivery và phụ thuộc khả năng provider. Chúng không chứng minh hai message từ **hai send** có cùng một hiệu ứng nghiệp vụ.
+**JMSRedelivered** and **JMSXDeliveryCount** are solely delivery signals and depend on provider capabilities. They do not prove whether two messages from **two sends** share the same business effect.
 
-## 3. JMSCorrelationID: liên kết request–reply và workflow
+## 3. JMSCorrelationID: linking request–reply and workflows
 
-**JMSCorrelationID** là header mà ứng dụng có thể đặt để nối những message có quan hệ. Một use case điển hình: requester đặt ID trên request; responder sao chép ID tương ứng sang reply; requester nhận reply và đối chiếu ID.
+**JMSCorrelationID** is an application-settable header used to link related messages. A typical use case: the requester sets an ID on the request; the responder copies that ID onto the reply; the requester receives the reply and matches the ID.
 
 ~~~text
 Request:
@@ -138,112 +138,112 @@ Reply:
   JMSReplyTo         null
 ~~~
 
-**JMSMessageID của reply không bằng JMSMessageID của request** là điều bình thường. Chúng là hai message độc lập. Requester ghép chúng qua **JMSCorrelationID theo hợp đồng**.
+It is completely normal that **the reply's `JMSMessageID` does not equal the request's `JMSMessageID`**. They are two independent messages. The requester matches them via **JMSCorrelationID per contract**.
 
-### 3.1. Hai quy ước correlation đều hợp lệ
+### 3.1. Two valid correlation conventions
 
-**Quy ước A — requester tự tạo ID trước send:**
+**Convention A — requester generates the ID before send:**
 
 ~~~text
-requestId = UUID được tạo và lưu bởi ứng dụng
+requestId = UUID generated and persisted by application
 request.setJMSCorrelationID(requestId)
 send(request)
 reply.setJMSCorrelationID(request.getJMSCorrelationID())
-requester tìm reply có JMSCorrelationID == requestId
+requester looks for reply with JMSCorrelationID == requestId
 ~~~
 
-Ưu điểm: biết ID **trước khi gửi**, dễ lưu trạng thái request/outbox và sử dụng lại khi retry. Đây thường là lựa chọn tốt cho tích hợp bất đồng bộ cần phục hồi qua restart.
+Advantage: the ID is known **before sending**, making it easy to save request/outbox state and reuse across retries. This is usually the better choice for asynchronous integrations that must survive restarts.
 
-**Quy ước B — reply liên kết bằng JMSMessageID của request:**
+**Convention B — reply correlates using the request's `JMSMessageID`:**
 
 ~~~text
 send(request)
 sentId = request.getJMSMessageID()
 reply.setJMSCorrelationID(request.getJMSMessageID())
-requester tìm reply có JMSCorrelationID == sentId
+requester looks for reply with JMSCorrelationID == sentId
 ~~~
 
-Quy ước B có trong các thiết kế JMS request–reply truyền thống. Nhược điểm: requester chỉ biết ID sau send và một lần send mới có thể có provider ID khác. Nó cũng phụ thuộc việc Message ID không bị vô hiệu hóa và được giữ nguyên qua các lớp trung gian.
+Convention B appears in traditional JMS request–reply designs. Drawback: the requester only learns the ID after send, and a new send may get a different provider ID. It also depends on Message ID generation not being disabled and surviving intermediaries.
 
-**Phải thỏa thuận quy ước duy nhất cho mỗi integration.** Nếu requester dùng quy ước A còn responder dùng B, message vẫn có thể được gửi và nhận nhưng không khớp phiên chờ.
+**Each integration must agree on a single convention.** If the requester uses Convention A while the responder uses B, messages may still be sent and received without ever matching the waiting session.
 
-### 3.2. Khi nào nên dùng ID như thế nào?
+### 3.2. When to use which ID
 
-- Với **requestId**, dùng chuỗi ASCII/UUID đủ duy nhất trong phạm vi các request đang theo dõi.
-- Với **workflowCorrelationId**, giữ ổn định qua nhiều bước của cùng quy trình.
-- Với **causationId**, lưu ID của message hoặc sự kiện logic đã tạo ra bước hiện tại.
-- Với **commandId**, dùng khóa của một command nghiệp vụ cụ thể; cùng workflow có thể có nhiều command khác nhau.
-- Với **eventId**, mỗi sự kiện logic có một ID ổn định ngay cả khi được phát lại.
+- For **requestId**, use an ASCII/UUID string unique enough within tracked requests.
+- For **workflowCorrelationId**, keep it stable across multiple steps of the same process.
+- For **causationId**, store the ID of the logical message or event that triggered the current step.
+- For **commandId**, use the key of a specific business command; one workflow can have multiple distinct commands.
+- For **eventId**, give each logical event a stable ID even when replayed.
 
-JMSCorrelationID **không tự động trở thành khóa chống trùng**. Nếu một saga có ba command **reserve-stock**, **authorize-payment**, **ship-order**, cả ba có thể cùng workflowCorrelationId nhưng mỗi command vẫn phải được xử lý riêng.
+`JMSCorrelationID` **does not automatically become a deduplication key**. If a saga issues three commands—**reserve-stock**, **authorize-payment**, **ship-order**—all three may share `workflowCorrelationId`, yet each command must still be processed individually.
 
-### 3.3. Vấn đề định dạng
+### 3.3. Formatting considerations
 
-Dùng ID ứng dụng kiểu chuỗi, ví dụ UUID, giúp dễ trao đổi qua Classic, Artemis, API JSON và log. JMS cũng có API correlation ID dạng byte array trong những trường hợp nhất định; support và mapping có thể khác theo provider. Không dựa vào định dạng nhị phân nếu nhiều phía chưa thống nhất.
+Using string application IDs such as UUIDs makes exchange across Classic, Artemis, JSON APIs, and logs straightforward. JMS also has a byte-array correlation ID API in certain cases; support and mapping can vary by provider. Do not rely on binary formats unless all parties agree.
 
-Không đưa mật khẩu, token, thông tin thẻ hay email khách hàng vào correlation ID. Header có thể bị ghi vào dashboard, metric, trace và DLQ.
+Never place passwords, tokens, card details, or customer emails in a correlation ID. Headers can end up in dashboards, metrics, traces, and DLQs.
 
-## 4. JMSReplyTo: destination trả kết quả
+## 4. JMSReplyTo: destination for returning results
 
-**JMSReplyTo** chứa một đối tượng **Destination**: Queue, Topic hoặc TemporaryQueue/TemporaryTopic tùy kịch bản. Requester đặt nó trước send; responder đọc rồi **chủ động gửi** một reply. Broker không tạo reply thay ứng dụng.
+**JMSReplyTo** holds a **Destination** object: a Queue, Topic, TemporaryQueue, or TemporaryTopic depending on the scenario. The requester sets it before send; the responder reads it and **actively sends** a reply. The broker does not generate replies on the application's behalf.
 
 ~~~mermaid
 sequenceDiagram
     participant R as Requester
     participant B as ActiveMQ
     participant S as Responder
-    R->>B: Tạo reply destination / consumer
+    R->>B: Create reply destination / consumer
     R->>B: Send request (correlationId=req-8bd9, replyTo=Q)
     B->>S: Deliver request
-    S->>S: Xử lý nghiệp vụ
+    S->>S: Process business logic
     S->>B: Send reply to Q (correlationId=req-8bd9)
     S->>B: Ack/commit request
     B->>R: Deliver reply
     R->>R: Match correlationId
 ~~~
 
-Không được đồng nhất **JMSReplyTo tồn tại** với việc một consumer đang online hoặc reply chắc chắn sẽ tới. Responder vẫn phải kiểm tra destination, quyền send, thời hạn reply và khả năng mất kết nối.
+Do not equate **a populated `JMSReplyTo`** with a consumer being online or a reply being guaranteed to arrive. The responder must still check destination validity, send permissions, reply deadlines, and disconnect scenarios.
 
-### 4.1. TemporaryQueue so với queue cố định
+### 4.1. TemporaryQueue vs. fixed queue
 
-| Yêu cầu | **TemporaryQueue** | **Reply queue cố định** |
+| Requirement | **TemporaryQueue** | **Fixed reply queue** |
 |---|---|---|
-| Chờ phản hồi nhanh, requester đang online | Phù hợp | Phù hợp |
-| Reply có thể tới sau khi requester restart | Không phù hợp | Có thể thiết kế để giữ lâu |
-| Vòng đời | Phụ thuộc connection tạo đích | Được quản lý độc lập với connection |
-| Gửi từ connection khác | Có thể nếu destination còn hiệu lực và ACL cho phép | Có |
-| Nhận reply | Bị ràng buộc bởi connection tạo temporary destination | Theo quyền và mô hình consumer/subscription |
-| Quản lý nhiều request | Có thể tách bằng đích tạm | Cần correlation selector hoặc dispatcher |
-| Recovery và backlog | Không dùng cho kết quả quan trọng tới trễ | Cần policy durability, TTL, retention, owner |
+| Waiting briefly for response while requester stays online | Suitable | Suitable |
+| Reply may arrive after requester restarts | Not suitable | Can be designed for long retention |
+| Lifecycle | Bound to the connection that created it | Managed independently of connections |
+| Sending from another connection | Possible if destination is still valid and ACL permits | Yes |
+| Receiving replies | Bound to the connection that created the temporary destination | Governed by permissions and consumer/subscription model |
+| Managing multiple requests | Can isolate via temporary destinations | Needs correlation selector or dispatcher |
+| Recovery and backlog | Do not use for critical late-arriving results | Needs durability, TTL, retention, and owner policies |
 
-Temporary destination thường có vòng đời gắn với **connection**; đóng connection sẽ chấm dứt khả năng dựa vào đích đó để nhận phản hồi. Trường hợp reply đến sau khi connection đã đóng cần được coi là **kết quả chưa rõ ở phía requester**, không mặc định nghiệp vụ thất bại.
+A temporary destination typically has its lifecycle tied to a **connection**; closing the connection ends the ability to receive replies on it. A reply arriving after the connection closes must be treated as an **unknown outcome on the requester side**, never assumed to be a business failure.
 
-### 4.2. Rủi ro bảo mật
+### 4.2. Security risks
 
-Một producer có thể đặt **JMSReplyTo** tới destination không thuộc quyền nhận hợp lệ của nó. Responder không nên mù quáng gửi dữ liệu nhạy cảm tới bất kỳ địa chỉ nào mà request cung cấp. Cần:
+A producer could set **JMSReplyTo** to a destination it is not legitimately permitted to receive from. A responder must not blindly send sensitive data to any arbitrary address supplied in a request. You need:
 
-- Quyền **send/consume** giới hạn cho từng ứng dụng hoặc tenant.
-- Namespace reply được quản trị và kiểm tra theo hợp đồng.
-- Xác thực chủ thể của request, kiểm tra bên nhận dự kiến.
-- TTL hợp lý cho reply và giới hạn kích thước nội dung.
-- Tránh lộ dữ liệu thanh toán/PII trong reply queue dùng chung.
+- Restricted **send/consume** permissions per application or tenant.
+- Governed reply namespaces validated against the contract.
+- Authentication of the request principal and verification of the intended recipient.
+- Sensible reply TTL and payload size limits.
+- Avoiding exposure of payment/PII data in shared reply queues.
 
-Nếu replyTo thiếu, responder phải phân loại theo contract: request có thể là **one-way command** hợp lệ, hoặc là request–reply bị thiếu metadata và cần reject/quarantine. Không viết logic gửi reply khi chưa kiểm tra null.
+If `replyTo` is missing, the responder must classify it per contract: the request could be a valid **one-way command**, or a malformed request–reply missing metadata that must be rejected/quarantined. Never write reply-sending logic without a null check.
 
-## 5. Chọn ID nghiệp vụ theo phạm vi đúng
+## 5. Choosing business IDs at the right scope
 
-| ID nghiệp vụ | Ví dụ | Ý nghĩa | Sai lầm thường gặp |
+| Business ID | Example | Meaning | Common mistake |
 |---|---|---|---|
-| **orderId** | OD-1042 | Một đơn hàng | Dùng làm dedup key cho mọi lần thanh toán của đơn |
-| **commandId** | cmd-4c91 | Một lệnh logic cụ thể | Sinh lại ID cho mỗi retry |
-| **eventId** | evt-3b17 | Một sự kiện logic | Dùng JMSMessageID thay thế khi phát lại outbox |
-| **paymentAttemptId** | pay-try-7f3 | Một lần thử thanh toán do nghiệp vụ định nghĩa | Tạo attempt mới khi mạng timeout nhưng chưa rõ kết quả |
-| **requestId** | req-8bd9 | Một yêu cầu đang chờ reply | Dùng như định danh toàn bộ saga nhiều bước |
-| **workflowCorrelationId** | checkout-7e82 | Một quy trình gồm nhiều command/event | Dedupe mọi message trong workflow như thể chúng trùng nhau |
-| **causationId** | evt-previous-09 | Message/sự kiện gây ra bước tiếp theo | Đồng nhất với current eventId |
-| **traceId** | ID trace OpenTelemetry | Kết nối các span/log | Xem như idempotency key |
+| **orderId** | OD-1042 | An order | Using it as a dedup key for all payments on that order |
+| **commandId** | cmd-4c91 | One specific logical command | Regenerating a new ID on every retry |
+| **eventId** | evt-3b17 | One logical event | Substituting `JMSMessageID` when replaying from an outbox |
+| **paymentAttemptId** | pay-try-7f3 | One business-defined payment attempt | Creating a new attempt when the network times out with unknown result |
+| **requestId** | req-8bd9 | One request awaiting a reply | Using it to identify an entire multi-step saga |
+| **workflowCorrelationId** | checkout-7e82 | A process spanning multiple commands/events | Deduplicating every message in the workflow as duplicates |
+| **causationId** | evt-previous-09 | Message/event that caused the next step | Equating it with the current `eventId` |
+| **traceId** | OpenTelemetry trace ID | Connects spans/logs | Treating it as an idempotency key |
 
-Ví dụ một luồng checkout:
+Example checkout flow:
 
 ~~~text
 workflowCorrelationId = checkout-7e82
@@ -253,9 +253,9 @@ workflowCorrelationId = checkout-7e82
   commandId = create-shipment-c12     (Shipping Service)
 ~~~
 
-Tất cả thuộc một workflow, nhưng là **ba tác vụ khác nhau**. Một ID duy nhất của saga không đủ để nhận biết nghiệp vụ đã xử lý bước nào.
+All belong to one workflow, yet they are **three distinct tasks**. A single saga ID cannot tell you which step the business domain has already processed.
 
-### 5.1. Một hợp đồng message cụ thể
+### 5.1. A concrete message contract
 
 ~~~json
 {
@@ -272,7 +272,7 @@ Tất cả thuộc một workflow, nhưng là **ba tác vụ khác nhau**. Một
 }
 ~~~
 
-Các property cần tra cứu/selector có thể được lặp lại:
+Properties needed for lookup/selectors can be mirrored:
 
 ~~~java
 message.setStringProperty("commandId", "cmd-4c91");
@@ -282,28 +282,28 @@ message.setIntProperty("schemaVersion", 1);
 message.setJMSCorrelationID("req-8bd9");
 ~~~
 
-Không tự động đưa tất cả body vào message properties. Chỉ sao chép trường cần thiết và bảo đảm **property khớp body**; nếu commandId giữa property và body khác nhau, consumer phải coi đây là lỗi contract để xử lý có kiểm soát.
+Do not automatically copy the entire body into message properties. Mirror only necessary fields and ensure **properties match the body**; if `commandId` differs between property and body, the consumer must treat that as a contract error and handle it safely.
 
-### 5.2. Quy tắc tạo ID trước khi publish
+### 5.2. Rules for generating IDs before publishing
 
-1. ID của tác vụ logic phải được tạo tại **ranh giới nhận yêu cầu** hoặc transaction nghiệp vụ ban đầu, trước khi outbox publisher bắt đầu retry.
-2. Nếu publish thất bại mơ hồ, phát lại **cùng commandId/eventId**; không sinh ID mới theo mỗi lần gửi.
-3. Nếu người dùng chủ động tạo một tác vụ mới theo quy tắc nghiệp vụ, có thể cần ID mới, dù orderId không đổi.
-4. Khi gọi payment provider có hỗ trợ idempotency key, dùng khóa ổn định phù hợp của **paymentAttemptId** và không thay giữa các retry của cùng lần thử.
-5. Với bridge hoặc đổi wire protocol, truyền ID nghiệp vụ như dữ liệu contract; đừng dựa riêng vào JMSMessageID.
+1. Logical task IDs must be generated at the **request ingress boundary** or initial business transaction, before the outbox publisher begins retrying.
+2. If publishing fails ambiguously, replay the **same `commandId`/`eventId`**; do not generate a new ID per send attempt.
+3. If a user explicitly initiates a new action under business rules, a new ID may be warranted even if `orderId` stays the same.
+4. When calling a payment provider supporting idempotency keys, pass a stable key derived from **paymentAttemptId** and do not change it across retries of the same attempt.
+5. Across bridges or wire protocol changes, carry business IDs as contract data; do not rely solely on `JMSMessageID`.
 
-## 6. Lab request–reply Java/JMS với Artemis
+## 6. Java/JMS request–reply lab with Artemis
 
-Lab sử dụng **JMS 2.x**, namespace **javax.jms** và **org.apache.activemq:artemis-jms-client** tương thích. Nếu dự án dùng **jakarta.jms**, thay toàn bộ API import và client Jakarta theo phiên bản đang dùng.
+The lab uses **JMS 2.x**, the **javax.jms** namespace, and a compatible **org.apache.activemq:artemis-jms-client**. If your project uses **jakarta.jms**, update all API imports and the Jakarta client to match your version.
 
-**Chuẩn bị:** broker Artemis đang chạy; queue ANYCAST **billing.payment.commands.v1** đã được provision hoặc được phép auto-create; ứng dụng có quyền gửi/nhận queue và tạo temporary reply destination; đặt **MQ_URL**, **MQ_USER**, **MQ_PASSWORD**. URI ví dụ **tcp://localhost:61616** chỉ có hiệu lực khi acceptor tương ứng đang hoạt động.
+**Setup:** running Artemis broker; ANYCAST queue **billing.payment.commands.v1** provisioned or permitted to auto-create; application has send/consume permissions on the queue and permission to create temporary reply destinations; **MQ_URL**, **MQ_USER**, **MQ_PASSWORD** set. The example URI **tcp://localhost:61616** only works when the matching acceptor is active.
 
-Hợp đồng của lab:
+Lab contract:
 
-- Requester tạo **requestId** trước send rồi đặt **JMSCorrelationID=requestId**, **commandId=requestId** để đơn giản hóa ví dụ.
-- Requester tạo **TemporaryQueue** và đặt vào **JMSReplyTo**.
-- Responder đọc JMSReplyTo, sao chép **JMSCorrelationID** sang reply, gửi reply và commit JMS.
-- Requester chỉ chấp nhận reply có correlation ID khớp. **Không có cổng thanh toán hoặc database thật trong lab.**
+- The requester generates **requestId** before send and sets **JMSCorrelationID=requestId** and **commandId=requestId** to keep the example simple.
+- The requester creates a **TemporaryQueue** and sets it on **JMSReplyTo**.
+- The responder reads `JMSReplyTo`, copies **JMSCorrelationID** to the reply, sends the reply, and commits JMS.
+- The requester accepts only replies with a matching correlation ID. **No real payment gateway or database is used in the lab.**
 
 ### 6.1. Requester
 
@@ -349,7 +349,7 @@ public final class PaymentRequester {
                    .setDeliveryMode(DeliveryMode.PERSISTENT)
                    .send(commands, request);
 
-                // ID provider chỉ đọc sau send.
+                // Provider ID can only be read after send.
                 System.out.println("requestId=" + requestId);
                 System.out.println("JMSMessageID="
                     + request.getJMSMessageID());
@@ -391,9 +391,9 @@ public final class PaymentRequester {
 }
 ~~~
 
-Mã minh họa quy tắc A: **requestId của ứng dụng được biết trước send**, reply phải giữ correlation đó. TemporaryQueue sẽ hết vòng đời khi connection đóng; **delete()** trong finally chỉ thu hồi đích tạm, không liên quan việc xóa queue thanh toán.
+The code illustrates Convention A: the application's **requestId is known before send**, and the reply preserves that correlation. A `TemporaryQueue` ends its lifecycle when the connection closes; **delete()** in `finally` only reclaims the temporary destination and does not delete the payment queue.
 
-**Khi timeout, requester không biết chắc nghiệp vụ đã hoàn tất hay chưa.** Demo chỉ in thông báo; production phải lưu requestId/commandId bền vững trước khi gửi, có API hoặc query để tra cứu kết quả, và không tự tạo một paymentAttemptId mới vì chưa thấy reply.
+**On timeout, the requester does not know for sure whether the operation completed.** The demo only prints a message; production systems must persist `requestId`/`commandId` durably before sending, provide an API or query to look up the outcome, and never generate a new `paymentAttemptId` merely because a reply was not seen.
 
 ### 6.2. Responder
 
@@ -443,7 +443,7 @@ public final class PaymentResponder {
                             "Unexpected request message type");
                     }
 
-                    // LAB ONLY: giả lập kết quả, không có DB/payment API.
+                    // LAB ONLY: simulate result, no DB/payment API.
                     TextMessage reply = ctx.createTextMessage(
                         "{\"status\":\"ACCEPTED\","
                         + "\"orderId\":\"OD-1042\"}");
@@ -456,7 +456,7 @@ public final class PaymentResponder {
                        .setTimeToLive(15000)
                        .send(replyTo, reply);
 
-                    // Receive request và send reply thuộc transaction JMS.
+                    // Receiving request and sending reply belong to the JMS transaction.
                     ctx.commit();
                     System.out.println("requestId=" + requestId);
                     System.out.println("Request JMSMessageID="
@@ -464,7 +464,7 @@ public final class PaymentResponder {
                     System.out.println("Reply JMSMessageID="
                         + reply.getJMSMessageID());
                 } catch (Exception error) {
-                    ctx.rollback(); // Request có thể được giao lại.
+                    ctx.rollback(); // Request can be redelivered.
                     throw error;
                 }
             } finally {
@@ -483,71 +483,71 @@ public final class PaymentResponder {
 }
 ~~~
 
-**Đọc ví dụ đúng giới hạn:** responder dùng một **JMSContext transacted** để nhận request và gửi reply trong cùng transaction messaging. **Transaction JMS không bao trùm PostgreSQL hoặc một API thanh toán bên ngoài**. Nếu responder cập nhật database, cần cơ chế chống trùng nghiệp vụ và phối hợp transaction phù hợp. Reply **NON_PERSISTENT** chỉ phù hợp với destination tạm và lab ngắn hạn; reply cần tồn tại qua restart phải dùng queue/retention và delivery mode thích hợp.
+**Read this example within its boundaries:** the responder uses a **transacted `JMSContext`** to receive the request and send the reply inside the same messaging transaction. **A JMS transaction does not span PostgreSQL or an external payment API.** If the responder updates a database, it needs business deduplication and appropriate transaction coordination. **NON_PERSISTENT** replies suit temporary destinations and short-lived labs; replies that must survive restarts require durable queues/retention and matching delivery modes.
 
-### 6.3. Chạy và kiểm tra
+### 6.3. Running and verifying
 
-Chạy **PaymentResponder** trước, rồi **PaymentRequester** trước khi responder hết thời gian chờ 10 giây. Requester chờ reply tối đa 15 giây.
+Start **PaymentResponder** first, then **PaymentRequester** before the responder's 10-second wait expires. The requester waits up to 15 seconds for a reply.
 
 ~~~text
-Kết quả kỳ vọng:
-  Request JMSMessageID = ID:...          (provider cấp)
-  Reply JMSMessageID   = ID:...          (một message khác)
+Expected output:
+  Request JMSMessageID = ID:...          (provider-assigned)
+  Reply JMSMessageID   = ID:...          (a different message)
   Request JMSCorrelationID = requestId
   Reply JMSCorrelationID   = requestId
-  Requester nhận {"status":"ACCEPTED", ...}
+  Requester receives {"status":"ACCEPTED", ...}
 ~~~
 
-Test lỗi:
+Failure tests:
 
-1. Chạy requester khi responder chưa chạy; sau timeout, temporary reply queue có thể bị thu hồi khi requester đóng connection.
-2. Chạy responder sau đó; việc gửi tới replyTo đã hết hiệu lực có thể thất bại và transaction JMS rollback. Cần chính sách retry/DLQ hoặc quản lý response timeout, tránh retry vĩnh viễn vào đích không còn.
-3. Dùng **reply queue cố định** để thử phản hồi tới muộn hoặc cần lưu qua reconnect; bảo đảm có ACL, TTL, persistence và consumer phù hợp.
-4. Gửi hai request khác nhau, cho responder trả reply ngược thứ tự; ghép bằng correlation ID, không dựa vào thứ tự nhận.
-5. Thử hai lần send cùng commandId; quan sát ID provider khác nhưng ứng dụng phải chống trùng bằng commandId.
+1. Run the requester while the responder is stopped; after timeout, the temporary reply queue is reclaimed when the requester closes its connection.
+2. Start the responder afterward; sending to an expired `replyTo` can fail and roll back the JMS transaction. You need a retry/DLQ policy or response timeout handling rather than retrying forever against a gone destination.
+3. Use a **fixed reply queue** to test late replies or persistence across reconnects; ensure proper ACLs, TTL, persistence, and consumers.
+4. Send two distinct requests and make the responder reply out of order; correlate by correlation ID, never by arrival order.
+5. Perform two sends with the same `commandId`; observe different provider IDs while the application deduplicates via `commandId`.
 
-## 7. Reply queue chung: selector hoặc dispatcher
+## 7. Shared reply queues: selector or dispatcher
 
-Nếu dùng **reply queue cố định** cho nhiều request đồng thời, cần cơ chế phân phối kết quả theo correlation ID.
+When using a **fixed reply queue** across many concurrent requests, you need a mechanism to route results by correlation ID.
 
 ### 7.1. JMS message selector
 
-JMS cho phép lọc bằng **JMSCorrelationID**:
+JMS allows filtering by **JMSCorrelationID**:
 
 ~~~java
 String requestId = "req-8bd9";
-// Ví dụ chỉ dùng ID do ứng dụng tạo theo định dạng an toàn.
+// Example using only application-generated IDs in a safe format.
 String selector = "JMSCorrelationID = '" + requestId + "'";
 JMSConsumer consumer = context.createConsumer(replyQueue, selector);
 ~~~
 
-Selector chỉ đọc header/property hỗ trợ, **không parse JSON body**. Không nối chuỗi input chưa được kiểm tra vào selector vì dấu nháy hoặc ký tự đặc biệt có thể tạo lỗi cú pháp hoặc làm thay đổi điều kiện. Có thể dùng UUID do ứng dụng sinh, giới hạn định dạng, hoặc escape đúng theo cú pháp selector.
+Selectors only read supported headers/properties and **do not parse JSON bodies**. Never concatenate unvalidated input into a selector because quotes or special characters can cause syntax errors or alter filter conditions. Use application-generated UUIDs, enforce strict formatting, or escape properly per selector syntax.
 
-**Chi phí:** hàng nghìn request đồng thời có thể dẫn tới hàng nghìn consumer/selector ngắn hạn. Cần đo CPU, metadata, broker dispatch và cleanup trước khi chọn kiểu này.
+**Cost:** thousands of concurrent requests can create thousands of short-lived consumers/selectors. Measure CPU, metadata, broker dispatch, and cleanup before choosing this pattern.
 
-### 7.2. Một reply dispatcher dùng correlation map
+### 7.2. A reply dispatcher using a correlation map
 
 ~~~mermaid
 flowchart LR
-    Q["Reply queue cố định"] --> C["Reply Dispatcher"]
+    Q["Fixed reply queue"] --> C["Reply Dispatcher"]
     C --> M["requestId → waiter / result"]
     M --> R1["Request A"]
     M --> R2["Request B"]
 ~~~
 
-Một consumer đọc reply, so khớp **JMSCorrelationID**, rồi cập nhật promise/future hoặc database.
+One consumer reads replies, matches **JMSCorrelationID**, and resolves a promise/future or updates a database.
 
-- **Map trong RAM** mất khi process crash; chỉ phù hợp khi chấp nhận mất waiter và có cơ chế tra cứu kết quả khác.
-- **Shared database result store** giúp nhiều replica đọc kết quả và khôi phục request state, nhưng phải ghi result rồi mới ack reply.
-- Reply **đến trễ** vẫn có thể cập nhật trạng thái dù HTTP request ban đầu đã timeout.
-- Reply **gửi trùng** phải idempotent theo requestId và reply result version.
-- Nếu nhiều dispatcher cùng đọc một queue, reply có thể tới một replica khác requester ban đầu; hệ thống cần shared state hoặc cơ chế routing rõ ràng.
+- An **in-memory map** is lost on process crash; suitable only when losing waiters is acceptable and another result-lookup path exists.
+- A **shared database result store** allows multiple replicas to read results and recover request state, provided the result is persisted before acking the reply.
+- A **late** reply can still update state even if the initial HTTP request timed out.
+- **Duplicate** replies must be idempotent by `requestId` and reply result version.
+- If multiple dispatchers read from the same queue, a reply can land on a different replica from the original requester; the system needs shared state or explicit routing.
 
-**JMSReplyTo** chỉ cung cấp đích trả lời. Khả năng ghép reply với đúng waiter là trách nhiệm của ứng dụng.
+**JMSReplyTo** only provides the return address. Matching replies to the right waiter is the application's responsibility.
 
-## 8. Ba cửa sổ lỗi và chiến lược nhận diện
+## 8. Three failure windows and detection strategies
 
-### 8.1. Producer đã gửi nhưng phản hồi commit bị mất
+### 8.1. Producer sent, but commit response was lost
 
 ~~~mermaid
 sequenceDiagram
@@ -555,44 +555,44 @@ sequenceDiagram
     participant B as Broker
     participant C as Consumer
     P->>B: send(commandId=cmd-4c91)
-    B->>B: Lưu message A
-    Note over P,B: Network timeout trước phản hồi
+    B->>B: Store message A
+    Note over P,B: Network timeout before response
     P->>B: resend(commandId=cmd-4c91)
-    B->>B: Lưu message B
+    B->>B: Store message B
     B->>C: Deliver A, B
-    C->>C: Dedupe theo cmd-4c91
+    C->>C: Dedupe by cmd-4c91
 ~~~
 
-Hai message có thể có **JMSMessageID khác nhau**; producer phải giữ **commandId** ổn định qua resend. Khi có transactional outbox, tạo ID trước khi ghi outbox và publisher dùng lại ID từ bản ghi đó.
+The two messages can have **different `JMSMessageID`s**; the producer must keep **commandId** stable across resends. With a transactional outbox, generate the ID before inserting into the outbox and have the publisher reuse the ID from that record.
 
-### 8.2. Consumer commit database nhưng chưa ack JMS
+### 8.2. Consumer commits database before JMS ack
 
 ~~~text
-1. Nhận commandId=cmd-4c91
-2. Database commit kết quả nghiệp vụ thành công
-3. Process crash trước JMS ack/commit
-4. Broker redeliver message
-5. Consumer tra cmd-4c91: đã xử lý → không thực hiện side effect
-6. Ack/commit JMS, hoàn tất delivery
+1. Receive commandId=cmd-4c91
+2. Database commits business outcome successfully
+3. Process crashes before JMS ack/commit
+4. Broker redelivers message
+5. Consumer looks up cmd-4c91: already processed → skip side effect
+6. Ack/commit JMS, completing delivery
 ~~~
 
-Dùng ID nghiệp vụ vừa giải quyết **producer resend** vừa giải quyết **consumer redelivery**. **JMSRedelivered** có thể giúp debug, nhưng không thay thế idempotency.
+Using a business ID handles both **producer resends** and **consumer redeliveries**. **JMSRedelivered** helps with debugging, but does not replace idempotency.
 
-### 8.3. Requester timeout nhưng payment đã hoàn tất
+### 8.3. Requester times out while payment completes
 
 ~~~text
-Requester send req-8bd9, JMSReplyTo = TemporaryQueue
-Responder hoàn thành payment nhưng reply bị trễ
-Requester hết thời gian chờ, đóng connection
-TemporaryQueue không còn hợp lệ
-Requester không nhận reply dù payment đã thành công
+Requester sends req-8bd9, JMSReplyTo = TemporaryQueue
+Responder completes payment, but reply is delayed
+Requester times out and closes connection
+TemporaryQueue is no longer valid
+Requester misses reply even though payment succeeded
 ~~~
 
-Không xem **timeout = thất bại**. Hãy tra trạng thái dựa trên **paymentAttemptId/commandId** và có phương án **RECONCILING** khi chưa xác định được kết quả. Nếu bên thanh toán ngoài cung cấp idempotency key, giữ nguyên khóa qua retry để không thu tiền hai lần.
+Never treat **timeout = failure**. Query state using **paymentAttemptId/commandId** and support a **RECONCILING** state when the outcome is unknown. If an external payment provider supports idempotency keys, keep the same key across retries to avoid double-charging.
 
-## 9. Idempotency bằng inbox: không dùng JMSMessageID làm khóa
+## 9. Inbox-based idempotency: never use JMSMessageID as the key
 
-Một bảng chống trùng theo ID nghiệp vụ có thể dùng PostgreSQL:
+A deduplication table keyed by business ID can use PostgreSQL:
 
 ~~~sql
 CREATE TABLE processed_commands (
@@ -604,7 +604,7 @@ CREATE TABLE processed_commands (
 );
 ~~~
 
-Flow nghiệp vụ:
+Business flow:
 
 ~~~text
 BEGIN DATABASE TRANSACTION
@@ -613,20 +613,20 @@ BEGIN DATABASE TRANSACTION
   ON CONFLICT DO NOTHING
   RETURNING command_id
 
-  Nếu chèn thành công:
-      thực hiện cập nhật nghiệp vụ / ghi kết quả
-  Nếu commandId đã có:
-      lấy kết quả xử lý trước đó
+  If insert succeeded:
+      perform business update / store result
+  If commandId already existed:
+      fetch previously processed result
 COMMIT DATABASE TRANSACTION
 
 ACK / COMMIT JMS RECEIVE
 ~~~
 
-Mọi cập nhật **processed_commands** và thay đổi nghiệp vụ trong database phải thuộc **cùng transaction**; nếu nghiệp vụ rollback, marker chống trùng cũng phải rollback. Unique constraint giúp xử lý hai message trùng đến đồng thời; ứng dụng phải quản lý tình huống transaction thứ nhất còn chạy hoặc kết quả chưa sẵn sàng.
+All updates to **processed_commands** and business changes in the database must share the **same transaction**; if business logic rolls back, the deduplication marker must roll back too. The unique constraint handles two duplicate messages arriving concurrently; the application must handle the case where the first transaction is still in progress or the result is not ready yet.
 
-**Nếu consumer gọi API ngoài database**, transaction SQL không bao trùm side effect đó. Dùng idempotency key của API downstream khi hỗ trợ, lưu kết quả và đối soát trạng thái không rõ. Với payment, không gọi charge lần nữa bằng attempt ID mới chỉ vì mất JMS ack.
+**If the consumer calls an API outside the database**, the SQL transaction does not cover that side effect. Use the downstream API's idempotency key when supported, record results, and reconcile unknown states. For payments, never charge again with a fresh attempt ID merely because a JMS ack was lost.
 
-### 9.1. Chọn phạm vi unique key
+### 9.1. Choosing the unique key scope
 
 ~~~text
 (consumer_name, commandId)
@@ -634,11 +634,11 @@ Mọi cập nhật **processed_commands** và thay đổi nghiệp vụ trong da
 (consumer_group, eventId)
 ~~~
 
-Phạm vi phải xuất phát từ logic nghiệp vụ. **UNIQUE(orderId)** quá thô nếu một đơn có nhiều lần thanh toán hợp lệ. **UNIQUE(JMSMessageID)** quá hẹp nếu producer có thể phát lại cùng command bằng message mới. Dùng **workflowCorrelationId** để dedup toàn bộ saga cũng sai vì một workflow có nhiều bước độc lập.
+Scope must come from business logic. **`UNIQUE(orderId)`** is too coarse if an order can legitimately have multiple payments. **`UNIQUE(JMSMessageID)`** is too narrow if a producer can resend the same command as a new message. Using **workflowCorrelationId** to deduplicate an entire saga is also wrong because a workflow has multiple independent steps.
 
-## 10. Log và tracing theo đúng loại ID
+## 10. Logging and tracing with the right ID types
 
-Để chẩn đoán message trùng hoặc reply mất, log nên có cả ID provider và business ID:
+To diagnose duplicate messages or lost replies, logs should contain both provider IDs and business IDs:
 
 ~~~json
 {
@@ -656,103 +656,103 @@ Phạm vi phải xuất phát từ logic nghiệp vụ. **UNIQUE(orderId)** quá
 }
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc log. Các provider có thể cung cấp **JMSXDeliveryCount** và **JMSRedelivered** theo hành vi delivery tương ứng; đừng coi một count cụ thể là định nghĩa chuẩn của tất cả hình thức retry.
+This example only illustrates log structure. Providers may populate **JMSXDeliveryCount** and **JMSRedelivered** according to their delivery behavior; do not treat a specific count as a universal definition of all retry forms.
 
-Các khóa truy vấn có ý nghĩa khác nhau:
+Query keys serve different purposes:
 
-| Khóa truy vấn | Dùng để |
+| Query key | Used for |
 |---|---|
-| **JMSMessageID** | Theo dõi một message tại broker, DLQ và lần giao cụ thể |
-| **commandId/eventId** | Gom tất cả lần gửi/giao của cùng một thao tác hoặc sự kiện logic |
-| **JMSCorrelationID/requestId** | Ghép request, reply và tìm nguyên nhân timeout |
-| **workflowCorrelationId** | Xem hành trình nhiều bước |
-| **traceId/spanId** | Điều tra span và log trong hệ quan sát, không dùng dedup |
+| **JMSMessageID** | Tracing a specific message at the broker, DLQ, and particular delivery |
+| **commandId/eventId** | Grouping all sends/deliveries of the same logical operation or event |
+| **JMSCorrelationID/requestId** | Matching requests and replies and investigating timeouts |
+| **workflowCorrelationId** | Inspecting a multi-step journey |
+| **traceId/spanId** | Investigating spans and logs in observability tools; never for dedup |
 
-Với OpenTelemetry, có thể truyền **traceparent** qua message property theo chuẩn instrumentation phù hợp. **JMSCorrelationID không tự động là traceparent**, và một workflow có thể trải qua nhiều trace. Không lưu dữ liệu cá nhân, mật khẩu hoặc token trong các ID chỉ để tiện tìm log.
+With OpenTelemetry, you can propagate **traceparent** via a message property per the appropriate instrumentation standard. **JMSCorrelationID is not automatically `traceparent`**, and a single workflow can span multiple traces. Never store personal data, passwords, or tokens inside IDs just for search convenience.
 
-## 11. ActiveMQ Classic, Artemis và chuyển đổi protocol
+## 11. ActiveMQ Classic, Artemis, and protocol conversions
 
-JMS định nghĩa ý nghĩa chung của các header, nhưng khi chạy Classic/Artemis hoặc đi qua bridge, phải thử sự tương thích thực tế.
+JMS defines general semantics for headers, but across Classic/Artemis or bridges, you must test actual compatibility.
 
-| Trường hợp | Điểm cần kiểm chứng |
+| Case | What to verify |
 |---|---|
-| **Classic + OpenWire JMS client** | Header request/reply, quyền tạo TemporaryQueue, mapping queue/topic và phiên bản client |
-| **Artemis + Core JMS client** | Address/queue routing type, temporary destination, quyền send/consume và transaction |
-| **AMQP/STOMP/bridge** | Mapping correlation ID, reply-to, message ID và các properties được giữ hay chuyển đổi |
-| **Forward nhiều broker** | Temporary reply destination có route được tới requester không, ID provider có bị thay không |
-| **Reply queue cố định** | ACL, persistence, retention, selector/dispatcher và quyền giữa nhiều replica |
-| **Failover/reconnect** | Requester phục hồi correlation state thế nào, reply queue tạm cũ có còn hiệu lực không |
-| **javax.jms / jakarta.jms** | Dependency đúng phiên bản; không trộn hai namespace |
+| **Classic + OpenWire JMS client** | Request/reply headers, permission to create `TemporaryQueue`, queue/topic mapping, and client version |
+| **Artemis + Core JMS client** | Address/queue routing type, temporary destinations, send/consume permissions, and transactions |
+| **AMQP/STOMP/bridge** | Whether correlation ID, reply-to, message ID, and properties are preserved or transformed |
+| **Multi-broker forwarding** | Whether temporary reply destinations route back to the requester and whether provider IDs change |
+| **Fixed reply queue** | ACLs, persistence, retention, selector/dispatcher, and permissions across replicas |
+| **Failover/reconnect** | How the requester recovers correlation state and whether old temporary reply queues stay valid |
+| **javax.jms / jakarta.jms** | Matching dependency versions; never mix the two namespaces |
 
-**JMSReplyTo là đối tượng Destination** theo client/provider tương ứng. Đừng giả định có thể chuyển nguyên một Destination tạo bởi Classic sang Artemis qua bridge, hoặc từ Core sang STOMP mà vẫn giữ ý nghĩa định tuyến. Với tích hợp liên protocol, nên dùng **business ID và correlation key dạng chuỗi** trong contract, đồng thời thiết kế reply routing rõ ràng cho topology.
+**JMSReplyTo is a `Destination` object** tied to the respective client/provider. Do not assume you can forward a `Destination` created by Classic straight into Artemis via a bridge, or from Core to STOMP, and preserve routing semantics. For cross-protocol integrations, put **string business IDs and correlation keys** in the contract and design explicit reply routing for the topology.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Sai sót | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dedupe bằng JMSMessageID | Producer resend có ID mới nên xử lý trùng | Dùng commandId/eventId ổn định |
-| Mỗi retry tạo commandId mới | Mất khả năng nhận diện cùng thao tác | Sinh và lưu ID tại ranh giới nghiệp vụ |
-| Requester dùng app requestId, responder dùng provider message ID | Reply đến nhưng không match waiter | Thống nhất quy ước correlation |
-| Lấy JMSMessageID trước send | Không có ID của lần gửi hiện tại | Lấy sau send; hoặc dùng requestId ứng dụng |
-| Reply gửi vào JMSReplyTo không kiểm tra | Có thể gửi sai đích hoặc đích không còn tồn tại | Validate contract, ACL, expiry, error policy |
-| Dùng TemporaryQueue cho kết quả tới sau nhiều giờ | Reply mất khi requester connection kết thúc | Reply queue bền vững và lưu trạng thái |
-| Timeout thì coi payment thất bại | Có thể thanh toán hai lần | Query/reconcile bằng attempt ID cũ |
-| Lấy workflowCorrelationId làm dedup key cho tất cả message | Bỏ nhầm các bước khác trong cùng saga | Dedupe theo commandId của từng bước |
-| ACK JMS trước khi nghiệp vụ bền vững | Crash mất hiệu ứng hoặc kết quả | Commit nghiệp vụ trước ACK, idempotency |
-| Tưởng JMS transaction bao trùm API ngoài | Có cửa sổ lỗi giữa các hệ thống | Outbox/inbox, khóa idempotency, đối soát |
+| Deduplicating by `JMSMessageID` | Producer resends get new IDs and cause duplicate processing | Use a stable `commandId`/`eventId` |
+| Generating a new `commandId` per retry | Loses ability to recognize the same operation | Generate and persist the ID at the business boundary |
+| Requester uses app `requestId`, responder uses provider message ID | Reply arrives but never matches the waiter | Agree on a single correlation convention |
+| Reading `JMSMessageID` before send | Current send's ID is not available yet | Read after send, or use an application `requestId` |
+| Replying to `JMSReplyTo` without validation | May send to wrong or expired destination | Validate contract, ACL, expiry, and error policy |
+| Using `TemporaryQueue` for results arriving hours later | Reply is lost when requester connection closes | Use a durable reply queue and persisted state |
+| Treating timeout as payment failure | Can charge the customer twice | Query/reconcile using the old attempt ID |
+| Using `workflowCorrelationId` as dedup key for all messages | Wrongly drops subsequent steps in the same saga | Deduplicate by each step's `commandId` |
+| Acking JMS before business state is durable | Crash loses side effects or results | Commit business state before ACK, with idempotency |
+| Assuming JMS transactions span external APIs | Leaves failure windows across systems | Use outbox/inbox, idempotency keys, and reconciliation |
 
-## 13. Bài tập thực hành có tiêu chí đạt
+## 13. Practical exercises with passing criteria
 
-### Lab A — Message ID và correlation ID
+### Lab A — Message ID and correlation ID
 
-Chạy hai chương trình ở mục 6. Ghi ID provider của request và reply, so sánh với requestId. Kiểm tra reply giữ nguyên **JMSCorrelationID=requestId**, dù JMSMessageID của hai message khác nhau.
+Run both programs from Section 6. Record the provider IDs of the request and reply and compare with `requestId`. Verify the reply preserves **JMSCorrelationID=requestId**, even though the two messages have different `JMSMessageID` values.
 
-**Đạt:** giải thích được vì sao requester không cần dùng JMSMessageID của reply để ghép kết quả.
+**Pass:** able to explain why the requester does not need the reply's `JMSMessageID` to match the result.
 
-### Lab B — Producer resend và consumer redelivery
+### Lab B — Producer resend and consumer redelivery
 
-Gửi **hai message mới** cùng commandId, ghi hai JMSMessageID. Sau đó thử rollback một message để broker redeliver và quan sát **JMSRedelivered**.
+Send **two new messages** with the same `commandId` and record both `JMSMessageID`s. Then roll back one message so the broker redelivers it and observe **JMSRedelivered**.
 
-**Đạt:** cả hai đường gây lặp đều được nhận diện bằng commandId, không phụ thuộc chỉ số redelivery hoặc provider ID.
+**Pass:** both duplication paths are caught via `commandId`, independent of the redelivery flag or provider ID.
 
-### Lab C — Reply đến muộn
+### Lab C — Late-arriving reply
 
-Gửi request với TemporaryQueue, để requester timeout rồi đóng connection; sau đó chạy responder. So sánh với bài thử sử dụng **reply queue cố định đã provision** và persistent reply có retention phù hợp.
+Send a request with a `TemporaryQueue`, let the requester time out and close its connection, then run the responder. Compare against using a **provisioned fixed reply queue** and persistent replies with appropriate retention.
 
-**Đạt:** phân biệt **kết quả nghiệp vụ** với **khả năng chuyển reply**; không kết luận timeout là lỗi payment.
+**Pass:** clearly separates **business outcome** from **reply delivery capability**; never concludes timeout means payment failed.
 
-### Lab D — Reply đảo thứ tự
+### Lab D — Out-of-order replies
 
-Gửi request A và B, cố tình xử lý B trước A. Dùng selector **JMSCorrelationID** hoặc một dispatcher chia kết quả theo requestId.
+Send requests A and B, intentionally processing B before A. Use a **JMSCorrelationID** selector or a dispatcher routing results by `requestId`.
 
-**Đạt:** reply được ghép đúng request bất kể thứ tự consumer xử lý xong.
+**Pass:** each reply is matched to the right request regardless of consumer completion order.
 
-### Lab E — Lỗi correlation contract
+### Lab E — Broken correlation contract
 
-Requester mong correlation theo **app requestId**, còn responder cố tình đặt correlation bằng **JMSMessageID request**. Quan sát sự không khớp, sau đó sửa theo một quy ước thống nhất.
+Have the requester expect correlation by **app `requestId`**, while the responder intentionally correlates by **request `JMSMessageID`**. Observe the mismatch, then fix both to follow one convention.
 
-**Đạt:** xác định lỗi ở tầng hợp đồng correlation, không nhầm với lỗi broker không gửi reply.
+**Pass:** identifies the bug at the correlation contract layer rather than blaming the broker for dropping replies.
 
-### Lab F — Mất ACK sau database commit
+### Lab F — Lost ACK after database commit
 
-Consumer ghi marker chống trùng và kết quả database trong cùng transaction, rồi bị crash trước JMS ACK. Broker giao lại message; consumer nhận ra commandId cũ và bỏ qua side effect, sau đó ACK.
+Consumer writes the deduplication marker and business result in the same database transaction, then crashes before JMS ACK. The broker redelivers the message; the consumer recognizes the existing `commandId`, skips the side effect, and ACKs.
 
-**Đạt:** hai lần delivery nhưng **một hiệu ứng nghiệp vụ**, có dữ liệu chứng minh trong database.
+**Pass:** two deliveries result in **one business effect**, verified in database records.
 
-## 14. Checklist dùng trước khi triển khai
+## 14. Pre-deployment checklist
 
-- [ ] Phân biệt rõ **JMSMessageID**, **JMSCorrelationID**, **JMSReplyTo** và ID nghiệp vụ trong contract.
-- [ ] **commandId/eventId/paymentAttemptId** được tạo và lưu trước publish; giữ nguyên khi retry hoặc outbox replay.
-- [ ] Chọn một quy ước correlation cho request–reply; hai phía dùng cùng quy ước.
-- [ ] Thiết kế reply destination: temporary hay cố định, TTL, ACL, retention, timeout và cleanup.
-- [ ] Requester xác minh correlation ID, xử lý duplicate/late/out-of-order reply.
-- [ ] Timeout không đồng nghĩa command thất bại; có cơ chế tra trạng thái bằng ID nghiệp vụ.
-- [ ] Consumer có idempotency theo phạm vi hợp lý và transaction database.
-- [ ] Khi có API ngoài, sử dụng idempotency key và đối soát nếu được hỗ trợ.
-- [ ] Không dùng JMSMessageID hoặc delivery count làm khóa dedup nghiệp vụ.
-- [ ] Log có ID provider, business ID, correlation ID, destination và trạng thái thực thi.
-- [ ] Không đưa token/PII vào header ID hoặc JMS properties.
-- [ ] Kiểm tra mapping header và ReplyTo nếu đi qua Classic/Artemis, AMQP/STOMP hoặc bridge.
-- [ ] Đã thử resend, rollback, timeout, mất ACK và reply queue không còn tồn tại.
+- [ ] Clearly separated **JMSMessageID**, **JMSCorrelationID**, **JMSReplyTo**, and business IDs in the contract.
+- [ ] **commandId/eventId/paymentAttemptId** is generated and persisted before publish; kept unchanged across retries or outbox replays.
+- [ ] Single correlation convention selected for request–reply; both sides follow it.
+- [ ] Reply destination designed: temporary vs. fixed, TTL, ACLs, retention, timeout, and cleanup.
+- [ ] Requester verifies correlation ID and handles duplicate/late/out-of-order replies.
+- [ ] Timeouts do not imply command failure; status lookup via business ID is in place.
+- [ ] Consumer implements appropriately scoped idempotency inside the database transaction.
+- [ ] When calling external APIs, idempotency keys and reconciliation are used where supported.
+- [ ] `JMSMessageID` or delivery count is never used as a business dedup key.
+- [ ] Logs capture provider ID, business ID, correlation ID, destination, and execution outcome.
+- [ ] No tokens/PII placed in header IDs or JMS properties.
+- [ ] Header and `ReplyTo` mapping tested across Classic/Artemis, AMQP/STOMP, or bridges if applicable.
+- [ ] Tested resends, rollbacks, timeouts, lost ACKs, and expired reply queues.
 
-**Điểm cần nhớ:** **JMSMessageID** nhận diện message do provider quản lý; **JMSCorrelationID** nối các message liên quan; **JMSReplyTo** xác định kênh phản hồi; **ID nghiệp vụ** mới quyết định tác vụ nào cần được xử lý đúng một lần về mặt hiệu ứng. Thiết kế cả bốn rõ ràng giúp ActiveMQ Classic và Artemis hỗ trợ request–reply, retry và redelivery mà vẫn đối soát được những kết quả chưa chắc chắn.
+**Key takeaway:** **JMSMessageID** identifies a provider-managed message; **JMSCorrelationID** links related messages; **JMSReplyTo** specifies the return channel; **business IDs** determine which operation must execute with once-only business effect. Designing all four cleanly enables ActiveMQ Classic and Artemis to support request–reply, retries, and redelivery while keeping uncertain outcomes reconcilable.

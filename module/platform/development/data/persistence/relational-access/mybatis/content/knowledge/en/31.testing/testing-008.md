@@ -1,12 +1,12 @@
-# Kiểm thử resultMap, JOIN và kết quả có quan hệ lồng nhau
+# Testing resultMap, JOINs, and Nested Relationship Results
 
-Một hàng SQL không luôn tương ứng một object gốc trong MyBatis. Khi JOIN đơn hàng với dòng hàng và nhãn, database có thể trả nhiều hàng cho cùng một đơn; `resultMap` cần ghép chúng thành một object có association và các collection đúng.
+One SQL row does not always correspond to one root object in MyBatis. When joining orders with line items and tags, the database can return multiple rows for the same order; `resultMap` must assemble them into a single object with the right associations and collections.
 
-Test chỉ kiểm tra “query không lỗi” hoặc “list có một phần tử” dễ bỏ qua con bị thiếu, dữ liệu bị lặp, association giả ở LEFT JOIN và đối tượng bị ghép nhầm. Cần kiểm chứng hình dạng toàn bộ kết quả: định danh, thuộc tính, số lượng, quan hệ giữa các object và cách truy vấn được thực thi.
+Tests that only check "the query threw no error" or "the list has one element" easily miss missing children, duplicated rows, phantom associations from LEFT JOINs, and mis-grouped objects. You must verify the shape of the entire result: identifiers, attributes, counts, relationships between objects, and how the query executed.
 
-## 1. Phân biệt hàng SQL và object graph
+## 1. Distinguish SQL rows from the object graph
 
-Giả sử đơn hàng 100 có hai dòng hàng và hai nhãn:
+Suppose order 100 has two line items and two tags:
 
 ```text
 Order 100
@@ -15,7 +15,7 @@ Order 100
     tags: Tag 501, Tag 502
 ```
 
-JOIN đồng thời hai collection có thể tạo bốn hàng:
+Joining both collections simultaneously can produce four rows:
 
 | order_id | item_id | tag_id |
 |---|---|---|
@@ -24,29 +24,29 @@ JOIN đồng thời hai collection có thể tạo bốn hàng:
 | 100 | 1002 | 501 |
 | 100 | 1002 | 502 |
 
-Kết quả Java mong đợi vẫn là một Order, hai Item và hai Tag. Không phải bốn Order, bốn Item hoặc bốn Tag.
+The expected Java result is still one Order, two Items, and two Tags—not four Orders, four Items, or four Tags.
 
 ```mermaid
 flowchart LR
-    A[4 hàng JOIN] --> B[resultMap và định danh cha/con]
-    B --> C[1 Order]
-    C --> D[1 Customer]
-    C --> E[2 Item]
-    C --> F[2 Tag]
+    A["4 JOIN rows"] --> B["resultMap and parent/child identity"]
+    B --> C["1 Order"]
+    C --> D["1 Customer"]
+    C --> E["2 Items"]
+    C --> F["2 Tags"]
 ```
 
-Một test tốt cố tình tạo dữ liệu có hiện tượng nhân hàng này thay vì chỉ dùng một cha và một con.
+A good test intentionally creates data exhibiting this row multiplication rather than using only one parent and one child.
 
-## 2. Hợp đồng graph cần được định nghĩa trước
+## 2. Define the graph contract upfront
 
-Ví dụ mô hình trả về:
+Example return model:
 
 ```text
 OrderView
     tenantId: Long
     id: Long
     orderNumber: String
-    customer: CustomerView hoặc null
+    customer: CustomerView or null
     items: List<ItemView>
     tags: List<TagView>
 
@@ -64,22 +64,22 @@ TagView
     label: String
 ```
 
-Các lớp là JavaBean có constructor và getter/setter tương thích MyBatis. `items` và `tags` được khởi tạo thành collection rỗng cho từng instance; `customer` mặc định là null.
+These classes are JavaBeans with constructors and getters/setters compatible with MyBatis. `items` and `tags` are initialized as empty collections per instance; `customer` defaults to null.
 
-Hợp đồng ví dụ:
+Example contract:
 
-- Một hàng cha được nhận diện bằng tenant và ID cục bộ.
-- Không có customer thì `customer == null`.
-- Không có dòng hàng hoặc nhãn thì collection rỗng.
-- Các con khác ID phải tồn tại riêng dù thuộc tính khác giống nhau.
-- Các hàng lặp do JOIN không tạo bản sao trùng con.
-- Thứ tự cha/con được xác định theo SQL nếu API cam kết có thứ tự.
+- A parent row is identified by tenant and local ID.
+- When no customer exists, `customer == null`.
+- When no items or tags exist, the collections are empty.
+- Children with different IDs must remain separate even if other attributes match.
+- Repeated rows from JOINs do not create duplicate children.
+- Parent/child order follows SQL ordering if the API promises ordering.
 
-Không nên đòi hỏi hai association trỏ cùng customer ID phải là cùng một Java reference, trừ khi ứng dụng có một hợp đồng riêng như vậy. Bình đẳng dữ liệu và đồng nhất object reference là hai điều khác nhau.
+Do not require two associations pointing to the same customer ID to be the exact same Java reference unless the application explicitly defines such an identity-map contract. Data equality and Java reference identity are two different things.
 
-## 3. SQL dùng alias rõ cho từng nhóm cột
+## 3. SQL uses explicit aliases for each column group
 
-Schema minh họa:
+Illustrative schema:
 
 ```text
 orders(tenant_id, id, order_number, customer_id)
@@ -118,13 +118,13 @@ SQL:
 </select>
 ```
 
-Không dùng `SELECT *` cho một graph gồm nhiều bảng có cùng cột `id`, `name` hoặc `status`. Alias tường minh làm hợp đồng giữa SQL và `resultMap` nhìn thấy được và giảm phụ thuộc vào thứ tự/cách driver trả các cột trùng tên.
+Do not use `SELECT *` for a graph joining multiple tables that share `id`, `name`, or `status` columns. Explicit aliases make the contract between SQL and `resultMap` visible and reduce sensitivity to column order or how the driver handles duplicate column names.
 
-Điều kiện JOIN có cả tenant và ID vì trong ví dụ ID là cục bộ theo tenant. Nếu chỉ nối `order_id`, dữ liệu con ở tenant khác có thể bị gắn nhầm vào cha dù WHERE của bảng cha đã lọc tenant.
+JOIN conditions include both tenant and ID because in this example IDs are tenant-local. Joining only on `order_id` could attach child rows from another tenant even when the parent WHERE clause filters by tenant.
 
-## 4. resultMap dùng định danh và columnPrefix có chủ đích
+## 4. resultMap uses explicit identity and columnPrefix
 
-Các map dưới đây nằm cùng namespace với statement:
+The maps below belong to the same namespace as the statement:
 
 ```xml
 <resultMap id="customer" type="com.example.view.CustomerView"
@@ -169,53 +169,53 @@ Các map dưới đây nằm cùng namespace với statement:
 </resultMap>
 ```
 
-### Vai trò của id
+### Role of id
 
-`<id>` giúp MyBatis nhận diện các object khi ghép nhiều hàng thành graph. Định danh cha và con cần đúng với mô hình dữ liệu.
+`<id>` lets MyBatis identify objects when folding multiple rows into a graph. Parent and child identifiers must match the data model.
 
-Nếu không khai báo `<id>`, MyBatis có thể dùng các mapping khác để tạo khóa ghép; không phải mọi trường hợp đều lập tức sinh bản sao. Nhưng cách dựa vào thuộc tính thông thường có thể tốn hơn và không biểu diễn đúng danh tính nghiệp vụ. Hai con có cùng sku và quantity vẫn có thể là hai hàng khác nhau nếu ID khác.
+Without `<id>`, MyBatis falls back to comparing all mapped properties to build a composite key; not every case immediately produces duplicates. However, comparing ordinary fields can be more expensive and fails to represent business identity accurately. Two children sharing the same `sku` and `quantity` are still two distinct rows if their IDs differ.
 
-Khi identity có nhiều thành phần, khai báo các `<id>` cần thiết. Nếu một graph thật sự có thể chứa nhiều tenant với ID cục bộ trùng nhau, chỉ một `<id>` theo order ID có thể không đủ để phân biệt cha. Quyền đọc nhiều tenant vẫn là chính sách riêng, không được cấp chỉ vì resultMap hỗ trợ định danh ghép.
+When identity has multiple parts, declare all required `<id>` elements. If a graph can legitimately hold multiple tenants whose local IDs overlap, a single `<id>` on order ID alone will not distinguish parents. Permission to read across multiple tenants remains a separate policy, never granted merely because `resultMap` supports composite identity.
 
-### Vai trò của prefix
+### Role of prefix
 
-Map `item` khai báo các tên cột cục bộ `id`, `sku`, `quantity`. `columnPrefix="item_"` khiến chúng khớp với `item_id`, `item_sku`, `item_quantity` của query ngoài.
+The `item` map declares local column names `id`, `sku`, `quantity`. `columnPrefix="item_"` matches them to `item_id`, `item_sku`, `item_quantity` in the outer query.
 
-`notNullColumn="id"` trong cấu hình này được xét cùng prefix, nghĩa là kiểm tra cột `item_id`. Không tự thêm prefix lần nữa thành một cấu hình yêu cầu `item_item_id`.
+`notNullColumn="id"` here is evaluated with the prefix, meaning it checks column `item_id`. Do not pre-prepend the prefix and configure `item_item_id`.
 
-Alias và prefix nên được kiểm tra qua kết quả thật, không chỉ bằng việc XML parse thành công.
+Verify aliases and prefixes against real results, not merely by confirming the XML parses cleanly.
 
-### Vai trò của notNullColumn
+### Role of notNullColumn
 
-LEFT JOIN có thể tạo hàng mà toàn bộ cột của con đều null. `notNullColumn` xác định dấu hiệu tồn tại của con theo khóa phù hợp, tránh object con giả.
+LEFT JOINs can produce rows where all child columns are null. `notNullColumn` designates the presence marker for the child using an appropriate key column, preventing phantom child objects.
 
-Điều này đặc biệt quan trọng khi SQL có `COALESCE`, giá trị mặc định hoặc biểu thức khiến một cột không phải khóa vẫn non-null dù con không tồn tại. Không dùng một cột hiển thị có thể mặc định thành chuỗi rỗng làm bằng chứng tồn tại của con.
+This matters especially when SQL contains `COALESCE`, defaults, or expressions that yield a non-null non-key column even when no child exists. Never rely on a display column that could default to an empty string as proof a child row exists.
 
-## 5. Fixture phải có khả năng làm lộ sai mapping
+## 5. Fixtures must be able to expose mapping errors
 
-Một bộ dữ liệu nhỏ nhưng có chủ đích:
+A small but purposeful dataset:
 
-| Tenant | Order | Customer | Item | Tag | Mục đích |
+| Tenant | Order | Customer | Item | Tag | Purpose |
 |---|---|---|---|---|---|
-| 7 | 100 | 10 | 1001, 1002 | 501, 502 | Nhân hàng giữa hai collection |
-| 7 | 101 | 10 | Không có | Không có | Cha vẫn tồn tại khi LEFT JOIN không có con |
-| 7 | 102 | Không có | Không có | 503 | Association null nhưng collection khác vẫn có dữ liệu |
-| 8 | 100 | 10 | 9001 | 9501 | Phát hiện JOIN thiếu tenant |
+| 7 | 100 | 10 | 1001, 1002 | 501, 502 | Row multiplication across two collections |
+| 7 | 101 | 10 | None | None | Parent remains when LEFT JOIN has no children |
+| 7 | 102 | None | None | 503 | Null association while another collection has data |
+| 8 | 100 | 10 | 9001 | 9501 | Detect JOIN missing tenant predicate |
 
-Thêm các thuộc tính:
+Add these properties:
 
-- Item 1001 và 1002 có cùng sku và quantity nhưng khác ID.
-- Tag 501 và 502 có thể có cùng label nhưng khác ID nếu schema cho phép.
-- Customer 10 của tenant 8 có tên khác customer 10 của tenant 7.
-- Item 9001 và Tag 9501 có dữ liệu dễ nhận biết là ngoài tenant 7.
+- Items 1001 and 1002 have the same `sku` and `quantity` but different IDs.
+- Tags 501 and 502 may share the same `label` with different IDs if the schema permits.
+- Tenant 8's Customer 10 has a different name from tenant 7's Customer 10.
+- Item 9001 and Tag 9501 have values easily recognizable as outside tenant 7.
 
-Nếu schema cấm hai tag có cùng label trong một đơn, không tạo dữ liệu vi phạm chỉ để test. Có thể dùng hai con bằng nhau ở những thuộc tính khác được phép, hoặc tập trung vào trường hợp item phù hợp ràng buộc thật.
+If the schema forbids two tags with the same label on one order, do not insert violating data just for testing. Use two children matching on other allowed attributes, or focus the duplicate-attribute test on items compatible with real constraints.
 
-Query tenant 7 trong cấu trúc này trả ba Order. Với các quan hệ đúng, các hàng JOIN của tenant 7 gồm bốn hàng cho Order 100 và một hàng cho mỗi Order 101, 102. Số hàng SQL và số object gốc khác nhau có chủ ý.
+Querying tenant 7 in this setup returns three Orders. Under the right relationships, tenant 7's JOIN rows consist of four rows for Order 100 and one row each for Orders 101 and 102. The SQL row count and root object count differ intentionally.
 
-## 6. Assert toàn bộ quan hệ quan trọng
+## 6. Assert all critical relationships
 
-Một test JUnit 5 cho integration fixture đã chuẩn bị dữ liệu:
+A JUnit 5 test against an integration fixture with prepared data:
 
 ```java
 @Test
@@ -263,32 +263,32 @@ void mapsJoinedRowsIntoTheExpectedOrderGraphs() {
 }
 ```
 
-Ví dụ dùng Java 17 cho `Stream.toList()`. Kiểu DTO và fixture phải có đúng các tên và giá trị đã nêu.
+The example uses Java 17 for `Stream.toList()`. DTO types and fixtures must match the exact names and values shown.
 
-Các assertion này kiểm tra nhiều loại lỗi cùng phát sinh từ một hợp đồng graph:
+These assertions detect multiple classes of bugs arising from one graph contract:
 
-- Sai số lượng cha.
-- Mất con có thuộc tính bằng nhau.
-- Lặp con vì nhân hàng JOIN.
-- Association không tồn tại lại thành object rỗng.
-- Cha không có con bị loại khỏi kết quả.
-- Dữ liệu tenant khác lọt vào graph.
-- Thứ tự không còn theo hợp đồng.
+- Wrong parent count.
+- Dropping children with identical non-key attributes.
+- Duplicating children due to JOIN row multiplication.
+- Turning an absent association into an empty object.
+- Dropping a parent that has no children.
+- Leaking another tenant's data into the graph.
+- Ordering drifting from the contract.
 
-Nếu API không cam kết thứ tự, có thể so sánh theo tập hoặc map theo ID. Không phụ thuộc vào thứ tự tình cờ của database khi query chưa có ORDER BY.
+If the API does not guarantee order, compare as sets or maps by ID. Do not rely on incidental database return order when the query lacks `ORDER BY`.
 
-## 7. LEFT JOIN có thể bị biến nghĩa bởi WHERE
+## 7. LEFT JOIN semantics can be broken by WHERE
 
-Giả sử muốn giữ mọi đơn, kể cả đơn không có item. Câu:
+Suppose you want to keep every order, including orders without items. Writing:
 
 ```sql
 LEFT JOIN order_item i ON ...
 WHERE i.active = TRUE
 ```
 
-có thể loại các hàng không có item vì điều kiện ở WHERE không đúng cho giá trị null của phía JOIN.
+can drop orders without items because the WHERE condition fails on the null rows produced on the joined side.
 
-Nếu ý định là chỉ đưa item active vào collection nhưng vẫn giữ cha, điều kiện có thể cần nằm trong ON theo hợp đồng cụ thể:
+If the intent is to include only active items in the collection while preserving the parent, the predicate may belong in the `ON` clause depending on the contract:
 
 ```sql
 LEFT JOIN order_item i
@@ -297,150 +297,150 @@ LEFT JOIN order_item i
  AND i.active = TRUE
 ```
 
-Test có cha không có con và cha chỉ có con không thỏa bộ lọc giúp phát hiện khác biệt đó. Không chỉ assert danh sách item của một cha đang có nhiều item hợp lệ.
+Tests with a childless parent and a parent having only filtered-out children catch this difference. Do not assert only on a parent that happens to have several active items.
 
-Association tùy chọn cũng cần các test tương tự. Một fixture mọi đơn đều có customer không phát hiện được việc vô tình đổi LEFT JOIN thành INNER JOIN.
+Optional associations need similar tests. A fixture where every order has a customer cannot detect accidentally turning a LEFT JOIN into an INNER JOIN.
 
-## 8. Hai collection và định danh không đầy đủ
+## 8. Two collections and incomplete identity
 
-Với hai collection, dữ liệu vật lý có thể tăng theo tích số lượng con. Các vấn đề thường gặp:
+With two collections, physical rows can grow as the product of child counts. Common pitfalls:
 
-| Sai lệch | Biểu hiện có thể thấy | Fixture cần có |
+| Mistake | Observable symptom | Fixture needed |
 |---|---|---|
-| Không nhận diện con đúng | Collection có bản sao lặp hoặc ghép mất hàng | Hai collection cùng nhiều phần tử |
-| Dùng thuộc tính hiển thị làm identity | Hai con khác ID bị nhập thành một | Hai con có cùng các thuộc tính hiển thị |
-| Sai alias/prefix | ID hoặc field con null/sai | Các bảng có cột trùng tên với giá trị khác nhau |
-| Sai JOIN | Con thuộc cha/tenant khác xuất hiện | ID cục bộ trùng và dữ liệu ngoài phạm vi |
-| Thiếu id cha cần thiết | Các cha bị ghép hoặc tách không đúng | Các thành phần định danh có thể trùng ở phạm vi khác |
+| Missing child `<id>` | Collection contains duplicates or collapses rows | Two collections each with multiple items |
+| Using display fields as identity | Two distinct-ID children merge into one | Two children sharing all display fields |
+| Wrong alias/prefix | Child IDs or fields are null/wrong | Tables sharing column names with distinct values |
+| Broken JOIN condition | Children from another parent/tenant appear | Overlapping local IDs and out-of-scope rows |
+| Missing parent `<id>` part | Parents merge or split improperly | Identity parts that overlap across scopes |
 
-Đừng chỉ dùng collection kiểu Set để che dữ liệu lặp. Nếu SQL hoặc mapping đang ghép sai, đổi cấu trúc collection có thể làm mất dấu hiệu mà không giải quyết nguyên nhân.
+Do not simply switch to a `Set` collection to hide duplicate objects. If SQL or mapping is merging wrongly, changing the collection type masks the symptom without fixing the root cause.
 
-`<id>` trong `resultMap` cũng không phải ràng buộc duy nhất ở database. Schema vẫn cần các khóa và constraint phù hợp; test graph không thay thế kiểm tra toàn vẹn dữ liệu.
+`<id>` in `resultMap` is also not a database uniqueness constraint. The schema still needs proper keys and constraints; graph tests do not replace data-integrity checks.
 
-## 9. Phân trang trên hàng JOIN có thể cắt mất collection
+## 9. Paginating over JOIN rows can truncate collections
 
-Nếu thêm `LIMIT 2` vào query đang JOIN Order 100 với hai item và hai tag, database giới hạn hàng kết quả JOIN, không tự hiểu cần hai Order hoàn chỉnh.
+Adding `LIMIT 2` to a query joining Order 100 with two items and two tags tells the database to limit JOIN result rows, not return two complete Orders.
 
-Một trang có thể chứa một cha với collection bị cắt. Thậm chí số cha trả về có thể ít hơn kích thước trang mà người dùng mong đợi.
+A page can end up holding a parent with truncated collections. Even the number of returned parents can be smaller than the expected page size.
 
-Cần test khi:
+Test when:
 
-- Cha đầu tiên có nhiều con hơn số hàng được giới hạn.
-- Một cha nằm sát ranh giới trang.
-- Có hai collection gây nhân hàng.
-- Query count cần đếm cha, không đếm hàng JOIN.
+- The first parent has more children than the row limit.
+- A parent straddles a page boundary.
+- Two collections multiply rows.
+- A count query must count parents, not JOIN rows.
 
-Các thiết kế thường gặp là phân trang cha trước rồi tải dữ liệu con, hoặc giới hạn tập cha trong subquery/CTE phù hợp trước khi JOIN. Lựa chọn phụ thuộc database và use case.
+Common designs paginate parents first and then load children, or cap the parent set inside a subquery/CTE before joining. The right choice depends on the database and use case.
 
-Không chỉ kiểm tra `orders.size()` của trang. Phải xác nhận các collection của từng cha đầy đủ theo hợp đồng. Một trang trả đúng một cha nhưng thiếu một nửa item vẫn là kết quả sai.
+Do not check only `orders.size()` for a page. Verify each parent's collections are complete per contract. A page returning one expected parent missing half its items is still wrong.
 
-Nếu dùng `RowBounds` hoặc plugin phân trang với nested result, cần kiểm tra cấu hình và giới hạn của đường đó thay vì suy luận từ một query không có quan hệ.
+If using `RowBounds` or a pagination plugin with nested results, verify the configuration and limitations of that path rather than extrapolating from a flat query.
 
-## 10. resultOrdered chỉ phù hợp khi thứ tự hàng đáp ứng giả định
+## 10. resultOrdered only works when row ordering meets its assumption
 
-MyBatis có tùy chọn `resultOrdered` cho một số cách xử lý nested results. Nó dựa vào giả định các hàng của một object gốc được nhóm liên tiếp theo thứ tự phù hợp.
+MyBatis provides `resultOrdered` for certain nested-result processing paths. It assumes all rows belonging to a root object are grouped contiguously in matching order.
 
-Nếu dùng tùy chọn này để quản lý bộ nhớ hoặc vòng đời xử lý, query cần bảo đảm nhóm hàng cha đúng. Một ORDER BY chủ yếu theo thuộc tính con có thể làm các hàng của cùng cha xuất hiện tách rời.
+When enabling this option to manage memory or streaming lifecycle, the query must guarantee proper parent grouping. An `ORDER BY` driven primarily by a child attribute can interleave rows of the same parent.
 
-Test nên tạo dữ liệu khiến thứ tự của nhiều cha và con dễ xen kẽ, rồi xác nhận graph vẫn đúng theo cấu hình. Không bật một tùy chọn tối ưu chỉ vì tên gọi gợi ý nó sẽ tự sắp xếp dữ liệu.
+Tests should construct data likely to interleave multiple parents and children, then confirm the graph remains valid under that setting. Never enable an optimization flag just because its name sounds like it sorts results automatically.
 
-`<id>` nhận diện đối tượng; nó không tự tạo ORDER BY. `resultOrdered` cũng không thay thế SQL sắp xếp.
+`<id>` identifies objects; it does not generate an `ORDER BY`. `resultOrdered` does not replace SQL sorting either.
 
-## 11. Nested result và nested select cần chiến lược kiểm thử khác
+## 11. Nested results vs. nested selects require different test strategies
 
-### Nested result từ JOIN
+### Nested results from JOIN
 
-Dữ liệu được lấy trong result set của query JOIN, rồi ghép bằng association/collection như ví dụ. Test tập trung vào alias, identity, null, cardinality và ranh giới phân trang.
+Data arrives in the JOIN query's result set and is assembled via association/collection as shown. Tests focus on aliases, identity, nulls, cardinality, and pagination boundaries.
 
 ### Nested select
 
-Một association hoặc collection có thể dùng một statement khác để lấy dữ liệu. Khi đó ngoài graph cần kiểm tra:
+An association or collection can call another statement to load data. Beyond the graph itself, verify:
 
-- Tham số nào được truyền sang statement con.
-- Tenant hoặc thành phần khóa ghép có được giữ không.
-- Số lần truy vấn thực tế.
-- Session và transaction còn phù hợp khi dữ liệu được tải không.
-- Cache ảnh hưởng thế nào đến số lượt truy cập.
+- Which parameters are passed to the child statement.
+- Whether tenant or composite key parts are preserved.
+- Actual query count.
+- Whether session and transaction remain valid when data loads.
+- How caching affects query counts.
 
-Một danh sách cha có thể gây thêm nhiều truy vấn, thường được gọi là vấn đề N+1. Tuy nhiên, số câu không luôn bằng một cộng số cha: local cache, khóa lặp lại và cấu hình tải có thể làm số thực tế khác. Hãy đo và đặt kỳ vọng dựa trên hợp đồng đã thiết kế.
+A list of parents can trigger additional queries, commonly known as the N+1 problem. However, the count is not always one plus parent count: local cache, repeated keys, and fetch settings can alter actual counts. Measure and set expectations against the designed contract.
 
 ### Lazy loading
 
-Test trả về graph rồi không bao giờ truy cập association lazy chưa chứng minh dữ liệu con có thể dùng đúng ở luồng thực tế.
+A test that returns a graph and never touches a lazy association does not prove child data works in real execution flows.
 
-Cần chủ động xác định thời điểm truy cập:
+Explicitly control access timing:
 
 ```text
-Lấy danh sách cha
-    → truy cập collection/association
-    → chuyển DTO hoặc serialize theo luồng ứng dụng
-    → đóng tài nguyên theo hợp đồng.
+Fetch parent list
+    → access collection/association
+    → map to DTO or serialize per application flow
+    → close resources per contract.
 ```
 
-Một số lời gọi như `toString`, kiểm tra equality hoặc serializer có thể kích hoạt tải tùy cấu hình. Đo số query trước và sau các bước này để biết công việc thực sự xảy ra ở đâu.
+Calls such as `toString`, equality checks, or serializers can trigger loading depending on configuration. Measure queries before and after those steps to see where work actually occurs.
 
-Không mặc định mọi lazy access ngoài transaction đều chắc chắn lỗi hoặc chắc chắn an toàn. Cần kiểm tra cơ chế của phiên bản/cấu hình đang dùng và tính nhất quán dữ liệu mà use case yêu cầu.
+Do not assume lazy access outside a transaction always fails or is always safe. Check the mechanism of the version/configuration in use and the data-consistency level the use case requires.
 
-## 12. Đếm truy vấn ở đúng tầng
+## 12. Count queries at the right layer
 
-Nếu mục tiêu là số câu JDBC thật, nên quan sát ở datasource/JDBC hoặc một cơ chế kiểm thử phù hợp. Đếm số lần `Executor.query(...)` không luôn bằng số SQL gửi database vì cache hoặc đường gọi nội bộ.
+If your goal is real JDBC query counts, observe at the datasource/JDBC layer or an appropriate test hook. Counting `Executor.query(...)` calls does not always match SQL sent to the database because of caching or internal calls.
 
-Một số điểm cần giữ:
+Points to maintain:
 
-- Reset bộ đếm trước phần hành vi cần đo, sau khi fixture đã được tạo.
-- Không tính các câu migration hoặc dọn dữ liệu vào số query của use case.
-- Phân biệt query chính với nested query và công việc do serializer kích hoạt.
-- Không ghi toàn bộ tham số nhạy cảm chỉ để đếm.
-- Xác định cấu hình cache trong test, không để kết quả phụ thuộc thứ tự các test.
+- Reset counters before the behavior under measurement, after fixtures are created.
+- Exclude migration or cleanup statements from the use case's query count.
+- Distinguish the main query from nested queries and serializer-triggered work.
+- Avoid logging all sensitive parameters just to count queries.
+- Fix cache configuration in tests so results never depend on test execution order.
 
-Test hiệu năng ở mức query count giúp phát hiện N+1, nhưng không chứng minh một JOIN lớn là nhanh. Hai collection có cardinality lớn vẫn có thể tạo rất nhiều hàng dù chỉ dùng một SQL statement.
+Query-count checks catch N+1 issues, but do not prove a large JOIN is fast. Two high-cardinality collections can still produce huge row counts even in a single SQL statement.
 
-## 13. Các nhánh mapping khác cần fixture riêng
+## 13. Other mapping branches need dedicated fixtures
 
-Nếu `resultMap` có thêm constructor mapping, discriminator hoặc kiểu dữ liệu đặc biệt, hãy kiểm tra các nhánh đó theo hợp đồng:
+If `resultMap` adds constructor mapping, discriminators, or special types, test those branches per contract:
 
-- Constructor nhận đúng cột, kiểu và nullability.
-- Mỗi giá trị discriminator tạo đúng kiểu hoặc cấu trúc.
-- Mã enum và `TypeHandler` của con được áp dụng đúng.
-- Một trường có thể null không biến thành giá trị mặc định ngoài ý muốn.
-- Alias khi map cùng một loại đối tượng ở hai vai trò không bị tráo.
+- Constructor receives exact columns, types, and nullability.
+- Each discriminator value instantiates the expected subtype or structure.
+- Child enum codes and `TypeHandler`s apply properly.
+- Nullable fields do not turn into unintended defaults.
+- Aliases when mapping the same object type in two roles never swap.
 
-Ví dụ một đơn có `billingAddress` và `shippingAddress` cùng kiểu Java cần hai prefix riêng. Fixture nên làm hai địa chỉ khác nhau; nếu dùng cùng nội dung, test có thể không phát hiện bị tráo mapping.
+For example, an order with `billingAddress` and `shippingAddress` of the same Java type needs two distinct prefixes. Fixtures should give the two addresses different contents; using identical contents can hide swapped mappings.
 
-Đối với dữ liệu tổng hợp, kiểm tra kiểu của COUNT/SUM và giá trị null khi không có dữ liệu. Một alias đúng nhưng kiểu Java không đủ lớn vẫn là lỗi mapping.
+For aggregate fields, check the Java type of `COUNT`/`SUM` and null when no rows match. A matching column alias with an undersized Java type is still a mapping bug.
 
-## 14. Tổ chức test để đọc được nguyên nhân thất bại
+## 14. Organize tests so failure causes are clear
 
-Có thể chia theo các hợp đồng:
+You can split by contract:
 
 ```text
 OrderGraphMapperTest
-    → alias và thuộc tính cơ bản
-    → một cha nhiều con
-    → hai collection nhân hàng
-    → không có association/collection
-    → tenant và khóa ghép
-    → thứ tự và phân trang
+    → aliases and basic attributes
+    → one parent, many children
+    → two collections multiplying rows
+    → absent association/collection
+    → tenant and composite keys
+    → ordering and pagination
 
 OrderLazyLoadingTest
-    → thời điểm tải
-    → số truy vấn
-    → vòng đời session/transaction
+    → load timing
+    → query counts
+    → session/transaction lifecycle
 ```
 
-Không cần tách mỗi assertion thành một test riêng nếu chúng cùng chứng minh một graph có ý nghĩa. Ngược lại, một test khổng lồ bao mọi chế độ eager, lazy, cache và phân trang có thể khó xác định lỗi.
+There is no need to isolate every single assertion into its own test method when they prove one cohesive graph. Conversely, one giant test mixing eager, lazy, caching, and pagination modes makes failures hard to diagnose.
 
-Fixture nên nhỏ, có tên và ID dễ hiểu, đồng thời tuân theo constraint thật. Database đích hoặc một môi trường đủ tương ứng giúp kiểm tra alias, kiểu JDBC và cú pháp query chính xác hơn một mock Mapper.
+Fixtures should be small, with clear names and IDs, while obeying real constraints. The target database or a closely matching environment verifies aliases, JDBC types, and query syntax far more accurately than a mock Mapper.
 
-## 15. Tiêu chí đánh giá một test graph
+## 15. Evaluation criteria for a graph test
 
-Một test có chiều sâu cần trả lời:
+A thorough test answers:
 
-1. Có đúng những cha mong đợi không?
-2. Mỗi cha có đúng association và tập con theo ID không?
-3. Con khác identity nhưng giống thuộc tính có bị nhập nhầm không?
-4. Hàng lặp do JOIN có tạo bản sao không?
-5. LEFT JOIN không có dữ liệu tạo null/collection rỗng đúng hợp đồng không?
-6. Thứ tự, tenant, phân trang và số query có được bảo đảm theo thiết kế không?
+1. Were the exact expected parents returned?
+2. Does each parent hold the exact expected association and child IDs?
+3. Do distinct-identity children with matching attributes stay separate?
+4. Do repeated JOIN rows avoid creating duplicates?
+5. Do empty LEFT JOINs yield null/empty collections per contract?
+6. Are ordering, tenant isolation, pagination, and query count upheld as designed?
 
-`resultMap` là hợp đồng chuyển từ tập hàng quan hệ sang cấu trúc Java. Kiểm thử hợp đồng đó cần dữ liệu có nhiều cha, nhiều con, giá trị trùng và quan hệ vắng mặt có chủ ý, để kết quả đúng được chứng minh bằng graph thực tế thay vì chỉ bằng việc câu SQL chạy thành công.
+`resultMap` is the contract translating relational row sets into Java structures. Testing that contract requires data with multiple parents, multiple children, duplicate attributes, and intentional absent relationships so correctness is proved on real object graphs rather than just SQL execution success.

@@ -1,40 +1,40 @@
-# SOAP Envelope, Header, Body và vai trò của từng thành phần
+# SOAP Envelope, Header, Body and the Role of Each Component
 
-## 1. Bức tranh tổng thể: một thông điệp SOAP gồm những gì?
+## 1. The Big Picture: What Does a SOAP Message Consist Of?
 
-**SOAP (Simple Object Access Protocol)** là giao thức trao đổi thông điệp dựa trên XML. SOAP xác định cấu trúc thông điệp, cách các nút xử lý phần mở rộng của thông điệp và cách biểu diễn lỗi. SOAP thường được truyền qua HTTP/HTTPS trong hệ thống doanh nghiệp, nhưng mô hình thông điệp của SOAP **không đồng nhất với HTTP** và có thể dùng các cơ chế truyền tải khác.
+**SOAP (Simple Object Access Protocol)** is an XML-based message exchange protocol. SOAP defines the message structure, how nodes process message extensions, and how errors are represented. SOAP is commonly transmitted over HTTP/HTTPS in enterprise systems, but the SOAP message model **is not identical to HTTP** and can use other transport mechanisms.
 
-Trong **Spring Web Services (Spring-WS)**, hiểu cấu trúc SOAP là điều kiện nền tảng để thiết kế dịch vụ **contract-first**: xây dựng dữ liệu bằng XSD, công bố hợp đồng WSDL, ánh xạ XML qua JAXB, xử lý bằng endpoint, gọi bằng SOAP client và kiểm thử tính tương thích. Các chủ đề mở rộng như SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và chính sách bảo mật cũng tác động lên những thành phần của thông điệp được giới thiệu ở đây.
+In **Spring Web Services (Spring-WS)**, understanding SOAP structure is a foundational prerequisite for designing **contract-first** services: building data models with XSD, publishing WSDL contracts, mapping XML via JAXB, processing requests with endpoints, invoking services with a SOAP client, and testing interoperability. Advanced topics such as SOAP Faults, interceptors, XML security, WS-Security, certificates, and security policies also operate on the message components introduced here.
 
-Mỗi SOAP message có **một phần tử gốc `Envelope`**, trong đó có thể có `Header` và phải có `Body`:
+Every SOAP message has **a single root element `Envelope`**, inside which there may be a `Header` and there must be a `Body`:
 
 ```text
 SOAP Envelope
-├── SOAP Header (tùy chọn)
-│   ├── Header block: định danh/định tuyến
-│   ├── Header block: bảo mật
-│   └── Header block: ngữ cảnh nghiệp vụ
-└── SOAP Body (bắt buộc)
-    ├── Payload: yêu cầu hoặc phản hồi nghiệp vụ
-    └── hoặc SOAP Fault: thông tin lỗi theo cấu trúc SOAP
+├── SOAP Header (optional)
+│   ├── Header block: identification/routing
+│   ├── Header block: security
+│   └── Header block: business context
+└── SOAP Body (required)
+    ├── Payload: business request or response
+    └── or SOAP Fault: structured SOAP error information
 ```
 
-| Thành phần | Bắt buộc? | Chức năng chính | Ví dụ |
+| Component | Required? | Primary Function | Example |
 | --- | --- | --- | --- |
-| **Envelope** | Có | Đánh dấu tài liệu là một thông điệp SOAP, thiết lập phiên bản SOAP bằng namespace và bao chứa các phần. | `env:Envelope` |
-| **Header** | Không | Chứa những **header block** bổ sung để nút SOAP xử lý: định tuyến, xác thực, chữ ký, mã theo dõi, giao dịch… | `wsse:Security`, `wsa:Action`, `ctx:Tracking` |
-| **Body** | Có | Chứa nội dung chính của thông điệp: payload yêu cầu/phản hồi hoặc cấu trúc `Fault` khi xảy ra lỗi. | `ord:GetOrderRequest`, `ord:GetOrderResponse` |
-| **Fault** | Chỉ khi báo lỗi SOAP | Mô tả lỗi xử lý SOAP theo dạng được tiêu chuẩn hóa; nằm **bên trong Body**, không đứng ngang hàng với Header hoặc Body. | `env:Fault` |
+| **Envelope** | Yes | Marks the document as a SOAP message, establishes the SOAP version via namespace, and encloses the parts. | `env:Envelope` |
+| **Header** | No | Contains additional **header blocks** for SOAP nodes to process: routing, authentication, signatures, tracking IDs, transactions… | `wsse:Security`, `wsa:Action`, `ctx:Tracking` |
+| **Body** | Yes | Contains the main message content: request/response payload or a `Fault` structure when an error occurs. | `ord:GetOrderRequest`, `ord:GetOrderResponse` |
+| **Fault** | Only when reporting a SOAP error | Describes a SOAP processing error in a standardized format; resides **inside Body**, not as a sibling of Header or Body. | `env:Fault` |
 
-> Một SOAP message có thể **không có `Header`**, nhưng **không được thiếu `Envelope` hoặc `Body`**. `Body` vẫn có thể không mang payload nghiệp vụ trong một số kịch bản; việc rỗng hay không phải phù hợp với hợp đồng và cách trao đổi thông điệp.
+> A SOAP message can **omit `Header`**, but **must not omit `Envelope` or `Body`**. `Body` can still carry no business payload in certain scenarios; whether it is empty or not must conform to the contract and the message exchange pattern.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-Bạn sẽ đọc được XML SOAP, giải thích trách nhiệm của `Envelope`/`Header`/`Body`, phân biệt SOAP Header với HTTP header, xác định header nào cần hiểu theo `mustUnderstand`, nhận diện SOAP Fault, và liên hệ đúng từng phần với mô hình lập trình Spring-WS.
+You will be able to read SOAP XML, explain the responsibilities of `Envelope`/`Header`/`Body`, distinguish SOAP Headers from HTTP headers, determine which headers must be understood according to `mustUnderstand`, identify a SOAP Fault, and map each part accurately to the Spring-WS programming model.
 
-## 2. Phân tích một thông điệp SOAP 1.1 hoàn chỉnh
+## 2. Analyzing a Complete SOAP 1.1 Message
 
-Giả sử một ứng dụng đối tác gọi dịch vụ tra cứu đơn hàng `GetOrder`. Hai bên thống nhất namespace nghiệp vụ `https://example.com/orders/v1` và namespace metadata `https://example.com/context/v1`.
+Suppose a partner application invokes the `GetOrder` order lookup service. Both parties agree on the business namespace `https://example.com/orders/v1` and the metadata namespace `https://example.com/context/v1`.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -57,38 +57,38 @@ Giả sử một ứng dụng đối tác gọi dịch vụ tra cứu đơn hàn
 </env:Envelope>
 ```
 
-Đọc từ ngoài vào trong:
+Reading from the outside in:
 
-1. `env:Envelope` là phần tử gốc thuộc **namespace của SOAP 1.1**.
-2. `env:Header` chứa `ctx:Tracking`, một header block do ứng dụng định nghĩa để chuyển mã tương quan nhằm truy vết yêu cầu.
-3. `env:mustUnderstand="0"` cho biết nút nhận được header này **không bắt buộc** phải hiểu và xử lý nó theo cơ chế `mustUnderstand` của SOAP.
-4. `env:Body` chứa `ord:GetOrderRequest`, là phần tử gốc của payload nghiệp vụ.
-5. `ord:orderId` là dữ liệu cần xử lý. Các ràng buộc của nó được mô tả trong XSD nghiệp vụ và kiểm tra ở tầng schema hoặc nghiệp vụ.
+1. `env:Envelope` is the root element belonging to the **SOAP 1.1 namespace**.
+2. `env:Header` contains `ctx:Tracking`, an application-defined header block for passing a correlation ID to trace the request.
+3. `env:mustUnderstand="0"` indicates that the node receiving this header is **not required** to understand and process it under SOAP's `mustUnderstand` mechanism.
+4. `env:Body` contains `ord:GetOrderRequest`, which is the root element of the business payload.
+5. `ord:orderId` is the data to be processed. Its constraints are described in the business XSD and validated at the schema or business layer.
 
-**Điểm cốt lõi:** `env`, `ord`, `ctx` chỉ là **tiền tố** do người viết XML chọn. XML được xác định bằng cặp `{namespace URI}localName` (QName). Đổi `env` thành `soap`, hoặc `ord` thành `o`, không đổi ý nghĩa nếu URI namespace vẫn giữ nguyên. Ngược lại, đổi URI sẽ đổi tên định danh của phần tử.
+**Key point:** `env`, `ord`, and `ctx` are only **prefixes** chosen by the XML author. XML elements are identified by the `{namespace URI}localName` pair (QName). Changing `env` to `soap`, or `ord` to `o`, does not change the meaning as long as the namespace URI remains the same. Conversely, changing the URI changes the element's identity.
 
-Ví dụ hai cách ghi sau là tương đương về QName:
+For example, the following two forms are equivalent in terms of QName:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="https://example.com/orders/v1"/>
 <o:GetOrderRequest xmlns:o="https://example.com/orders/v1"/>
 ```
 
-Nhưng cách ghi này **không tương đương**, vì namespace khác:
+However, this form is **not equivalent**, because the namespace differs:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="https://example.com/orders/v2"/>
 ```
 
-## 3. Envelope: khung bên ngoài và định danh phiên bản SOAP
+## 3. Envelope: Outer Frame and SOAP Version Identifier
 
-`Envelope` có ba trách nhiệm quan trọng:
+`Envelope` has three key responsibilities:
 
-- **Định danh SOAP:** Một thông điệp SOAP không chỉ là XML bất kỳ; phần tử gốc phải thuộc namespace SOAP tương ứng.
-- **Tổ chức thông điệp:** Envelope bao chứa `Header` tùy chọn và `Body` bắt buộc, với `Header` đứng **trước** `Body` nếu hiện diện.
-- **Tạo phạm vi xử lý:** Các vai trò (role/actor), cơ chế `mustUnderstand` và Fault được diễn giải theo mô hình xử lý SOAP của phiên bản tương ứng.
+- **SOAP identification:** A SOAP message is not just arbitrary XML; the root element must belong to the corresponding SOAP namespace.
+- **Message organization:** Envelope encloses the optional `Header` and the required `Body`, with `Header` placed **before** `Body` if present.
+- **Establishing processing scope:** Roles (role/actor), the `mustUnderstand` mechanism, and Faults are interpreted according to the SOAP processing model of the corresponding version.
 
-Ví dụ Envelope tối giản của SOAP 1.1:
+Example of a minimal SOAP 1.1 Envelope:
 
 ```xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -98,24 +98,24 @@ Ví dụ Envelope tối giản của SOAP 1.1:
 </soap:Envelope>
 ```
 
-`Envelope` không quy định sẵn phần tử `m:Ping` có nghĩa gì. Tầng nghiệp vụ hoặc hợp đồng WSDL/XSD mới xác định ý nghĩa, kiểu dữ liệu và thao tác xử lý của payload.
+`Envelope` does not predefine what the `m:Ping` element means. The business layer or the WSDL/XSD contract defines the meaning, data types, and processing operation of the payload.
 
-### 3.1. Namespace SOAP 1.1 và SOAP 1.2
+### 3.1. SOAP 1.1 and SOAP 1.2 Namespaces
 
-Hai phiên bản SOAP quan trọng nhất trong tích hợp doanh nghiệp là **SOAP 1.1** và **SOAP 1.2**. Không thể chỉ đổi cách viết tiền tố để chuyển giữa hai phiên bản, vì **namespace, một số quy tắc xử lý và định dạng Fault khác nhau**.
+The two most important SOAP versions in enterprise integration are **SOAP 1.1** and **SOAP 1.2**. You cannot simply change prefix notation to switch between the two versions, because **their namespaces, certain processing rules, and Fault formats differ**.
 
-| Thuộc tính | SOAP 1.1 | SOAP 1.2 |
+| Property | SOAP 1.1 | SOAP 1.2 |
 | --- | --- | --- |
-| Namespace của Envelope | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| HTTP `Content-Type` thường dùng | `text/xml; charset=utf-8` | `application/soap+xml; charset=utf-8` |
-| Thuộc tính xác định đích header | `env:actor` | `env:role` |
-| Yêu cầu hiểu header | `env:mustUnderstand="0"` hoặc `"1"` | `env:mustUnderstand="true"`/`"false"` hoặc `"1"`/`"0"` |
-| Hỗ trợ chuyển tiếp header không xử lý | Không có thuộc tính `relay` như SOAP 1.2 | Có `env:relay` theo quy tắc SOAP 1.2 |
-| Cấu trúc Fault | `faultcode`, `faultstring`, `faultactor`, `detail` | `Code`, `Reason`, `Node`, `Role`, `Detail` (có phần tùy chọn) |
+| Envelope Namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
+| Commonly Used HTTP `Content-Type` | `text/xml; charset=utf-8` | `application/soap+xml; charset=utf-8` |
+| Attribute Identifying Header Target | `env:actor` | `env:role` |
+| Header Understanding Requirement | `env:mustUnderstand="0"` or `"1"` | `env:mustUnderstand="true"`/`"false"` or `"1"`/`"0"` |
+| Forwarding Unprocessed Headers | No `relay` attribute like SOAP 1.2 | Has `env:relay` per SOAP 1.2 rules |
+| Fault Structure | `faultcode`, `faultstring`, `faultactor`, `detail` | `Code`, `Reason`, `Node`, `Role`, `Detail` (some parts optional) |
 
-Với SOAP 1.1 qua HTTP, header HTTP `SOAPAction` có vai trò riêng và nhiều tích hợp mong đợi giá trị cụ thể. Với SOAP 1.2, tham số `action` có thể nằm trong media type `application/soap+xml` khi được sử dụng; cách cấu hình phụ thuộc binding và hợp đồng. Không suy ra phiên bản chỉ từ tên endpoint `/ws` hay từ lớp Java.
+With SOAP 1.1 over HTTP, the `SOAPAction` HTTP header plays a specific role and many integrations expect a specific value. With SOAP 1.2, the `action` parameter may appear in the `application/soap+xml` media type when used; how it is configured depends on the binding and contract. Do not infer the version solely from an endpoint name like `/ws` or from a Java class.
 
-Ví dụ SOAP 1.2 tương đương về ý định tra cứu đơn hàng:
+Example of an equivalent SOAP 1.2 message for looking up an order:
 
 ```xml
 <env:Envelope
@@ -129,11 +129,11 @@ Ví dụ SOAP 1.2 tương đương về ý định tra cứu đơn hàng:
 </env:Envelope>
 ```
 
-**Lỗi thường gặp:** gửi XML có namespace SOAP 1.2 nhưng HTTP `Content-Type: text/xml` theo SOAP 1.1; hoặc dùng SOAP 1.1 trong khi binding máy chủ chỉ hỗ trợ SOAP 1.2. Endpoint có thể từ chối thông điệp trước khi vào mã nghiệp vụ.
+**Common pitfall:** sending XML with the SOAP 1.2 namespace but HTTP `Content-Type: text/xml` as in SOAP 1.1; or using SOAP 1.1 when the server binding only supports SOAP 1.2. The endpoint may reject the message before reaching business code.
 
-### 3.2. Thứ tự và tính hợp lệ của Envelope
+### 3.2. Envelope Order and Structural Validity
 
-SOAP quy định cấu trúc khung; ví dụ sau **sai** vì `Header` đặt sau `Body`:
+SOAP specifies the frame structure; the following example is **invalid** because `Header` is placed after `Body`:
 
 ```xml
 <env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/">
@@ -142,7 +142,7 @@ SOAP quy định cấu trúc khung; ví dụ sau **sai** vì `Header` đặt sau
 </env:Envelope>
 ```
 
-Ví dụ sau cũng **sai** vì thiếu `Body`:
+The following example is also **invalid** because `Body` is missing:
 
 ```xml
 <env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/">
@@ -150,25 +150,25 @@ Ví dụ sau cũng **sai** vì thiếu `Body`:
 </env:Envelope>
 ```
 
-Các kiểm tra cấu trúc này độc lập với việc payload nghiệp vụ có hợp lệ theo XSD của đơn hàng hay không.
+These structural checks are independent of whether the business payload is valid according to the order XSD.
 
-## 4. Header: metadata và yêu cầu xử lý trên đường đi
+## 4. Header: Metadata and Processing Requirements Along the Path
 
-`Header` là khu vực mở rộng của SOAP. Mỗi phần tử con trực tiếp của `env:Header` là một **header block**. Một thông điệp có thể chứa nhiều block, mỗi block có namespace riêng và chính sách xử lý riêng.
+`Header` is the extension area of SOAP. Each direct child element of `env:Header` is a **header block**. A message can contain multiple blocks, each with its own namespace and its own processing policy.
 
-Các ví dụ header trong hệ thống doanh nghiệp:
+Examples of headers in enterprise systems:
 
-| Nhóm | Dữ liệu thường gặp | Mục đích |
+| Category | Common Data | Purpose |
 | --- | --- | --- |
-| Truy vết | `correlationId`, `requestId` | Liên kết log và sự kiện của cùng một yêu cầu đi qua nhiều hệ thống. |
-| Định tuyến | WS-Addressing `To`, `Action`, `MessageID`, `ReplyTo` | Cung cấp thông tin định tuyến/trao đổi thông điệp khi ứng dụng dùng WS-Addressing. |
-| Bảo mật thông điệp | WS-Security `Security` với token, timestamp, chữ ký… | Mang dữ liệu an ninh ở tầng thông điệp khi cấu hình chính sách bảo mật thích hợp. |
-| Điều phối | Mã giao dịch, bối cảnh tương tác | Truyền thông tin liên quan đến giao dịch hoặc luồng xử lý. |
-| Nghiệp vụ liên hệ | Tenant, kênh bán hàng, locale | Bổ sung ngữ cảnh xử lý theo hợp đồng tích hợp. |
+| Tracing | `correlationId`, `requestId` | Links logs and events of the same request across multiple systems. |
+| Routing | WS-Addressing `To`, `Action`, `MessageID`, `ReplyTo` | Provides routing/message-exchange information when the application uses WS-Addressing. |
+| Message Security | WS-Security `Security` with tokens, timestamps, signatures… | Carries message-level security data when an appropriate security policy is configured. |
+| Coordination | Transaction ID, interaction context | Passes information related to a transaction or processing flow. |
+| Related Business Context | Tenant, sales channel, locale | Supplies processing context per the integration contract. |
 
-`Header` **không tự động bảo mật**. Một trường `Authentication` tùy ý trong header không tương đương cơ chế xác thực đáng tin cậy. Muốn xác thực hoặc bảo vệ nội dung, phải có quy tắc tin cậy, kiểm tra token/chữ ký/timestamp phù hợp, kiểm tra quyền truy cập và bảo vệ kênh truyền như TLS khi cần.
+`Header` is **not automatically secure**. An arbitrary `Authentication` field in the header does not constitute a trustworthy authentication mechanism. To authenticate or protect content, there must be trust rules, proper validation of tokens/signatures/timestamps, access control checks, and transport protection such as TLS when needed.
 
-### 4.1. Header block và phần tử con
+### 4.1. Header Blocks and Child Elements
 
 ```xml
 <env:Header xmlns:env="http://schemas.xmlsoap.org/soap/envelope/"
@@ -182,48 +182,48 @@ Các ví dụ header trong hệ thống doanh nghiệp:
 </env:Header>
 ```
 
-Trong ví dụ này, `ctx:Tracking` và `ctx:ClientContext` là **hai header block**; `ctx:correlationId` và `ctx:channel` chỉ là các phần tử con bên trong block. Các thuộc tính SOAP như `mustUnderstand`, `actor`/`role` được đặt trên **header block** cần điều khiển, không được hiểu là áp dụng tùy ý cho toàn bộ thông điệp.
+In this example, `ctx:Tracking` and `ctx:ClientContext` are **two header blocks**; `ctx:correlationId` and `ctx:channel` are merely child elements inside the blocks. SOAP attributes such as `mustUnderstand` and `actor`/`role` are placed on the **header block** to be controlled, and must not be assumed to apply arbitrarily to the entire message.
 
-### 4.2. `mustUnderstand`: khi nào không được bỏ qua header?
+### 4.2. `mustUnderstand`: When Must a Header Not Be Ignored?
 
-Thuộc tính `env:mustUnderstand` cho biết **nút SOAP được nhắm đến bởi header block** có bắt buộc hiểu và xử lý đúng phần mở rộng đó hay không.
+The `env:mustUnderstand` attribute indicates whether **the SOAP node targeted by the header block** is required to understand and properly process that extension.
 
 ```xml
 <sec:Security env:mustUnderstand="1"
               xmlns:sec="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
               xmlns:env="http://schemas.xmlsoap.org/soap/envelope/">
-    <!-- Nội dung bảo mật được tạo bởi công cụ WS-Security -->
+    <!-- Security content generated by a WS-Security tool -->
 </sec:Security>
 ```
 
-Với SOAP 1.1, `"1"` nghĩa là bắt buộc hiểu; `"0"` nghĩa là không bắt buộc. SOAP 1.2 cho phép cả dạng `true`/`false` lẫn `1`/`0`.
+In SOAP 1.1, `"1"` means mandatory to understand; `"0"` means optional. SOAP 1.2 allows both `true`/`false` and `1`/`0`.
 
-Quy tắc xử lý cốt lõi:
+Core processing rules:
 
-1. Nút SOAP xác định những header block **nhắm tới nó**.
-2. Với block có `mustUnderstand=true`/`1`, nút đó phải hiểu và xử lý đúng ngữ nghĩa của block.
-3. Nếu không thể hiểu hoặc không thể thực hiện quy tắc bắt buộc của header, nút phải phát sinh **SOAP Fault kiểu `MustUnderstand`** theo phiên bản SOAP đang dùng, thay vì lặng lẽ bỏ qua.
-4. Với block không bắt buộc, việc xử lý hoặc bỏ qua được quyết định theo vai trò nút và chính sách của ứng dụng; không có nghĩa dữ liệu đó luôn vô hại.
+1. The SOAP node identifies which header blocks **target it**.
+2. For a block with `mustUnderstand=true`/`1`, that node must understand and properly process the semantics of the block.
+3. If the node cannot understand or cannot enforce the mandatory rules of the header, it must generate a **SOAP `MustUnderstand` Fault** according to the SOAP version in use, rather than silently ignoring it.
+4. For an optional block, processing or ignoring it is decided based on the node's role and the application's policy; this does not mean the data is always harmless.
 
-**Lưu ý quan trọng:** `mustUnderstand` **không chứng minh** chữ ký hợp lệ, token đúng hay người gọi có quyền. Đây là quy tắc xử lý header ở tầng SOAP. Việc xác thực, xác minh chữ ký và chống phát lại do cơ chế bảo mật thực sự đảm trách.
+**Important note:** `mustUnderstand` **does not prove** that a signature is valid, a token is correct, or the caller is authorized. It is a SOAP-layer header processing rule. Authentication, signature verification, and replay protection are handled by actual security mechanisms.
 
-### 4.3. `actor`/`role`: header gửi cho nút nào?
+### 4.3. `actor`/`role`: Which Node Is the Header Addressed To?
 
-Một thông điệp SOAP có thể đi qua nhiều nút trung gian trước khi tới đích cuối. Mỗi nút có thể nhận trách nhiệm với một số header, trong khi payload ở `Body` thường dành cho **ultimate receiver** (nút nhận cuối).
+A SOAP message can pass through multiple intermediary nodes before reaching its final destination. Each node may take responsibility for certain headers, while the payload in `Body` is typically intended for the **ultimate receiver**.
 
 ```mermaid
 flowchart LR
     A["SOAP client"] --> B["Gateway / SOAP intermediary"]
     B --> C["Spring-WS service"]
-    B -.-> D["Xử lý header nhắm tới trung gian"]
-    C -.-> E["Xử lý header và Body ở đích cuối"]
+    B -.-> D["Process headers targeted at intermediary"]
+    C -.-> E["Process headers and Body at ultimate receiver"]
 ```
 
-**SOAP 1.1:** Dùng `env:actor` để nhắm header tới vai trò xử lý nhất định; có URI đặc biệt `http://schemas.xmlsoap.org/soap/actor/next` dành cho nút SOAP tiếp theo. Header không khai báo `actor` thường được hiểu là dành cho nút nhận cuối.
+**SOAP 1.1:** Uses `env:actor` to target a header at a specific processing role; there is a special URI `http://schemas.xmlsoap.org/soap/actor/next` for the next SOAP node. A header that does not declare `actor` is typically understood to be intended for the ultimate receiver.
 
-**SOAP 1.2:** Dùng `env:role`. Các role chuẩn gồm `next` (nút SOAP xử lý tiếp theo), `ultimateReceiver` (đích cuối) và `none` (không nhắm tới nút xử lý nào). Header không khai báo `role` mặc định nhắm tới ultimate receiver. SOAP 1.2 cũng có thuộc tính `relay` để kiểm soát trường hợp một header chưa được xử lý cần được chuyển tiếp qua trung gian theo các quy tắc cụ thể của giao thức.
+**SOAP 1.2:** Uses `env:role`. Standard roles include `next` (the next processing SOAP node), `ultimateReceiver` (the final destination), and `none` (not targeted at any processing node). A header that does not declare `role` defaults to targeting the ultimate receiver. SOAP 1.2 also has the `relay` attribute to control cases where an unprocessed header needs to be forwarded through an intermediary according to specific protocol rules.
 
-Ví dụ SOAP 1.2 nhắm header tới nút SOAP tiếp theo:
+Example of SOAP 1.2 targeting a header at the next SOAP node:
 
 ```xml
 <env:Header xmlns:env="http://www.w3.org/2003/05/soap-envelope"
@@ -237,11 +237,11 @@ Ví dụ SOAP 1.2 nhắm header tới nút SOAP tiếp theo:
 </env:Header>
 ```
 
-`relay` là quy tắc chuyển tiếp của SOAP 1.2, không phải yêu cầu trung gian tự ý sao chép mọi header, và cũng không phải cơ chế thay thế cho bảo mật. Việc dùng trung gian trong thực tế cần tuân thủ chính sách định tuyến/bảo mật và các vai trò SOAP mà nút công bố hỗ trợ.
+`relay` is a SOAP 1.2 forwarding rule, not a requirement for intermediaries to arbitrarily copy every header, nor is it a substitute for security. Using intermediaries in practice must comply with routing/security policies and the SOAP roles that the node advertises support for.
 
-### 4.4. Phân biệt SOAP Header và HTTP header
+### 4.4. Distinguishing SOAP Headers from HTTP Headers
 
-Một yêu cầu gửi qua HTTPS có **hai lớp header độc lập**:
+A request sent over HTTPS has **two independent header layers**:
 
 ```http
 POST /ws HTTP/1.1
@@ -251,28 +251,28 @@ SOAPAction: "https://example.com/orders/GetOrder"
 
 <env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/">
   <env:Header>
-    <!-- SOAP header blocks nằm trong nội dung XML -->
+    <!-- SOAP header blocks reside inside the XML content -->
   </env:Header>
   <env:Body>
-    <!-- XML payload nằm trong nội dung XML -->
+    <!-- XML payload resides inside the XML content -->
   </env:Body>
 </env:Envelope>
 ```
 
-| Tiêu chí | HTTP header | SOAP Header |
+| Criterion | HTTP Header | SOAP Header |
 | --- | --- | --- |
-| Vị trí | Phần đầu thông điệp HTTP, nằm ngoài XML. | Nằm trong phần tử `Envelope` của XML SOAP. |
-| Ví dụ | `Content-Type`, `Authorization`, `SOAPAction`. | `wsse:Security`, `wsa:Action`, `ctx:Tracking`. |
-| Quy tắc xử lý | Theo HTTP, giao thức truyền tải và cấu hình máy chủ. | Theo phiên bản SOAP, vai trò header, `mustUnderstand` và các phần mở rộng. |
-| Liên hệ WSDL | Có thể được ràng buộc bởi SOAP/HTTP binding và chính sách tích hợp. | Có thể được mô tả trong binding/chính sách và schema của header. |
+| Location | At the beginning of the HTTP message, outside the XML. | Inside the `Envelope` element of the SOAP XML. |
+| Example | `Content-Type`, `Authorization`, `SOAPAction`. | `wsse:Security`, `wsa:Action`, `ctx:Tracking`. |
+| Processing Rules | Governed by HTTP, transport protocol, and server configuration. | Governed by SOAP version, header roles, `mustUnderstand`, and extensions. |
+| WSDL Relationship | May be bound by the SOAP/HTTP binding and integration policies. | May be described in the binding/policy and header schema. |
 
-**Không nhầm `SOAPAction` của HTTP với phần tử `wsa:Action` của WS-Addressing**: hai cơ chế có thể liên quan theo quy định của hệ thống nhưng không phải cùng một trường hay luôn có cùng giá trị.
+**Do not confuse HTTP `SOAPAction` with the `wsa:Action` element of WS-Addressing**: the two mechanisms may be related according to system specifications, but they are neither the same field nor guaranteed to always have the same value.
 
-## 5. Body: nơi đặt payload yêu cầu, phản hồi hoặc Fault
+## 5. Body: Where Request, Response, or Fault Payloads Reside
 
-Trong mô hình document/literal phổ biến của SOAP doanh nghiệp, `Body` mang một phần tử XML nghiệp vụ gốc, kèm các phần tử con được mô tả bằng XSD.
+In the common document/literal model of enterprise SOAP, `Body` carries a root business XML element, along with child elements described by XSD.
 
-Ví dụ request:
+Example request:
 
 ```xml
 <env:Body xmlns:env="http://schemas.xmlsoap.org/soap/envelope/"
@@ -283,7 +283,7 @@ Ví dụ request:
 </env:Body>
 ```
 
-Ví dụ response:
+Example response:
 
 ```xml
 <env:Body xmlns:env="http://schemas.xmlsoap.org/soap/envelope/"
@@ -295,43 +295,43 @@ Ví dụ response:
 </env:Body>
 ```
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- `env:Body` thuộc **namespace SOAP**; `ord:GetOrderRequest` thuộc **namespace nghiệp vụ**.
-- `Body` không nhất thiết chứa tên phương thức Java. Trong Spring-WS, endpoint thường được chọn dựa trên **QName của phần tử payload**.
-- XML payload phải thỏa mãn hợp đồng XSD: tên phần tử, namespace, kiểu dữ liệu, thứ tự `xs:sequence` và tính bắt buộc/tùy chọn của trường.
-- SOAP cho phép những kiểu trao đổi thông điệp khác nhau; ví dụ một chiều (one-way) không đòi hỏi phản hồi nghiệp vụ trong mọi trường hợp. Không mặc định mọi `Body` đều có cặp request–response.
-- XSD cho biết **hình dạng** dữ liệu; hành vi nghiệp vụ, quyền truy cập và tác dụng phụ của thao tác vẫn do ứng dụng thực thi.
+- `env:Body` belongs to the **SOAP namespace**; `ord:GetOrderRequest` belongs to the **business namespace**.
+- `Body` does not necessarily contain a Java method name. In Spring-WS, endpoints are typically selected based on the **QName of the payload element**.
+- The XML payload must satisfy the XSD contract: element names, namespaces, data types, `xs:sequence` order, and required/optional status of fields.
+- SOAP allows different message exchange patterns; for example, one-way messaging does not require a business response in all cases. Do not assume every `Body` has a request–response pair.
+- XSD describes the **shape** of the data; business behavior, access permissions, and operational side effects are still enforced by the application.
 
-### 5.1. SOAP Body không nhất thiết là RPC
+### 5.1. SOAP Body Is Not Necessarily RPC
 
-SOAP từng được sử dụng cho các kiểu biểu diễn dựa trên RPC, nhưng **SOAP không bắt buộc mô hình RPC**. Trong dịch vụ **document/literal**, phần tử của Body đại diện một tài liệu/thông điệp nghiệp vụ đã thống nhất. `GetOrderRequest` là tên phần tử XML trong hợp đồng, không có yêu cầu phải bằng tên phương thức Java xử lý nó.
+SOAP was historically used for RPC-based representations, but **SOAP does not mandate the RPC model**. In **document/literal** services, the Body element represents an agreed-upon business document/message. `GetOrderRequest` is the XML element name in the contract, with no requirement that it match the name of the Java method handling it.
 
-Ở hướng **contract-first**, trình tự phù hợp với Spring-WS thường là:
+In the **contract-first** approach, the sequence aligning with Spring-WS is typically:
 
 ```mermaid
 flowchart LR
-    A["XSD định nghĩa payload"] --> B["WSDL mô tả operation / binding"]
-    A --> C["JAXB ánh xạ XML ↔ Java"]
-    D["SOAP Envelope"] --> E["Spring-WS nhận SOAP Body"]
-    E --> F["Định tuyến theo QName payload"]
-    F --> G["@Endpoint xử lý nghiệp vụ"]
+    A["XSD defines payload"] --> B["WSDL describes operation / binding"]
+    A --> C["JAXB maps XML ↔ Java"]
+    D["SOAP Envelope"] --> E["Spring-WS receives SOAP Body"]
+    E --> F["Routes by payload QName"]
+    F --> G["@Endpoint processes business logic"]
     C --> G
 ```
 
-WSDL mô tả cách phía khách gọi và trao đổi thông điệp; XSD mô tả phần tử payload và kiểu dữ liệu. `Envelope` là lớp giao thức bao ngoài những dữ liệu đó.
+WSDL describes how clients call the service and exchange messages; XSD describes the payload elements and data types. `Envelope` is the protocol layer wrapping that data.
 
-### 5.2. Header có thể thay đổi mà Body vẫn giữ nguyên
+### 5.2. Headers Can Vary While Body Remains Unchanged
 
-Hai ứng dụng có thể gửi cùng `GetOrderRequest` trong Body, nhưng sử dụng cách truy vết hoặc chính sách bảo mật khác nhau ở Header. Điều này giúp giữ payload nghiệp vụ ổn định trong khi bổ sung những thông tin xuyên suốt hệ thống.
+Two applications can send the exact same `GetOrderRequest` in the Body while using different tracing schemes or security policies in the Header. This keeps the business payload stable while adding cross-cutting system information.
 
-Tuy nhiên, nếu một header **bắt buộc theo hợp đồng tích hợp** mà phía client không gửi, dịch vụ vẫn có thể từ chối xử lý dù Body hợp lệ theo XSD. Các ràng buộc này có thể được mô tả bằng WSDL, WS-Policy hoặc tài liệu tích hợp bổ sung, tùy hệ thống.
+However, if a header is **required by the integration contract** and the client omits it, the service can still reject the request even if the Body is valid against the XSD. These constraints may be described via WSDL, WS-Policy, or supplementary integration documentation, depending on the system.
 
-## 6. SOAP Fault nằm ở đâu và để làm gì?
+## 6. Where Does SOAP Fault Live and What Is It For?
 
-Khi xử lý thông điệp gặp lỗi, SOAP định nghĩa phần tử `Fault` **bên trong Body**. Fault thường thay cho payload phản hồi nghiệp vụ bình thường, cung cấp mã lỗi, diễn giải và thông tin chi tiết khi được phép.
+When message processing encounters an error, SOAP defines the `Fault` element **inside Body**. Fault usually replaces the normal business response payload, providing an error code, a description, and detailed information when permitted.
 
-Ví dụ lỗi theo **SOAP 1.1**:
+Example error in **SOAP 1.1**:
 
 ```xml
 <env:Envelope
@@ -340,11 +340,11 @@ Ví dụ lỗi theo **SOAP 1.1**:
     <env:Body>
         <env:Fault>
             <faultcode>env:Client</faultcode>
-            <faultstring xml:lang="vi">Yêu cầu không hợp lệ</faultstring>
+            <faultstring xml:lang="en">Invalid request</faultstring>
             <detail>
                 <err:ValidationError>
                     <err:field>orderId</err:field>
-                    <err:message>Không được để trống</err:message>
+                    <err:message>Must not be blank</err:message>
                 </err:ValidationError>
             </detail>
         </env:Fault>
@@ -352,12 +352,12 @@ Ví dụ lỗi theo **SOAP 1.1**:
 </env:Envelope>
 ```
 
-- `faultcode` cho biết nhóm lỗi; SOAP 1.1 thường có các mã cơ bản như `Client`, `Server`, `MustUnderstand`, `VersionMismatch`.
-- `faultstring` cung cấp diễn giải dễ đọc.
-- `faultactor` (khi có) chỉ ra nút phát sinh Fault theo cơ chế SOAP 1.1.
-- `detail` (khi có) mang dữ liệu chi tiết liên quan lỗi xử lý Body, ví dụ mã lỗi nghiệp vụ có namespace riêng.
+- `faultcode` indicates the error category; SOAP 1.1 commonly uses basic codes such as `Client`, `Server`, `MustUnderstand`, and `VersionMismatch`.
+- `faultstring` provides a human-readable explanation.
+- `faultactor` (when present) identifies the node that generated the Fault under the SOAP 1.1 mechanism.
+- `detail` (when present) carries detailed data related to Body processing errors, such as a business error code with its own namespace.
 
-Với **SOAP 1.2**, hình dạng Fault **khác**, không dùng `faultcode`/`faultstring` như SOAP 1.1:
+With **SOAP 1.2**, the Fault shape is **different** and does not use `faultcode`/`faultstring` like SOAP 1.1:
 
 ```xml
 <env:Envelope
@@ -368,26 +368,26 @@ Với **SOAP 1.2**, hình dạng Fault **khác**, không dùng `faultcode`/`faul
                 <env:Value>env:Sender</env:Value>
             </env:Code>
             <env:Reason>
-                <env:Text xml:lang="vi">Yêu cầu không hợp lệ</env:Text>
+                <env:Text xml:lang="en">Invalid request</env:Text>
             </env:Reason>
         </env:Fault>
     </env:Body>
 </env:Envelope>
 ```
 
-SOAP 1.2 còn cho phép các phần thông tin như `Subcode`, `Node`, `Role`, `Detail` theo ngữ cảnh. Mã lỗi phía gửi là `Sender`; phía xử lý là `Receiver`; các nhóm khác gồm `MustUnderstand`, `VersionMismatch`, `DataEncodingUnknown`.
+SOAP 1.2 also allows elements such as `Subcode`, `Node`, `Role`, and `Detail` depending on context. The sender-side error code is `Sender`; the receiver-side error code is `Receiver`; other categories include `MustUnderstand`, `VersionMismatch`, and `DataEncodingUnknown`.
 
-**Một số lỗi SOAP xảy ra trước khi gọi endpoint.** Ví dụ sai namespace của Envelope có thể gây `VersionMismatch`; header có `mustUnderstand=1` mà nút nhận không hỗ trợ có thể gây `MustUnderstand`. Một `orderId` không tồn tại lại thường là lỗi nghiệp vụ cần được ánh xạ nhất quán thành SOAP Fault hoặc phản hồi nghiệp vụ theo hợp đồng.
+**Some SOAP errors occur before the endpoint is invoked.** For example, an incorrect Envelope namespace can trigger `VersionMismatch`; a header with `mustUnderstand=1` that the receiving node does not support can trigger `MustUnderstand`. A non-existent `orderId`, by contrast, is typically a business error that needs to be mapped consistently into a SOAP Fault or a business response according to the contract.
 
-Đừng suy ra thành công hay thất bại chỉ từ HTTP status: khi tích hợp SOAP qua HTTP phải kiểm tra cả **HTTP status, loại SOAP message và nội dung Body/Fault** theo binding và chính sách thực tế. Không trả lộ stack trace, thông tin bí mật hoặc chi tiết nội bộ không cần thiết trong `detail`.
+Do not infer success or failure from the HTTP status alone: when integrating SOAP over HTTP, you must inspect the **HTTP status, SOAP message type, and Body/Fault content** according to the actual binding and policy. Never expose stack traces, secrets, or unnecessary internal details inside `detail`.
 
-## 7. Spring-WS nhìn các thành phần của SOAP như thế nào?
+## 7. How Does Spring-WS View SOAP Components?
 
-Spring-WS xây dựng quanh ý tưởng **message-oriented** (xử lý theo thông điệp). Mã endpoint thường quan tâm trực tiếp tới phần tử payload của SOAP Body, trong khi thông tin Header được truy cập và kiểm tra riêng khi cần.
+Spring-WS is built around a **message-oriented** paradigm. Endpoint code typically focuses directly on the payload element of the SOAP Body, while Header information is accessed and inspected separately when needed.
 
-### 7.1. Định tuyến theo Body bằng `@PayloadRoot`
+### 7.1. Routing by Body Using `@PayloadRoot`
 
-Giả sử `GetOrderRequest`/`GetOrderResponse` là các lớp được sinh từ XSD bằng JAXB, cấu hình marshalling đã được thiết lập và `OrderService` là dịch vụ nghiệp vụ do ứng dụng triển khai:
+Suppose `GetOrderRequest`/`GetOrderResponse` are classes generated from XSD using JAXB, marshalling configuration is already set up, and `OrderService` is a business service implemented by the application:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -413,13 +413,13 @@ public class OrderEndpoint {
 }
 ```
 
-Điều kiện định tuyến nằm ở **`{https://example.com/orders/v1}GetOrderRequest` trong Body**. Tên Java `handle`, tên class `OrderEndpoint` và tiền tố XML `ord` không quyết định endpoint có khớp hay không.
+The routing condition lies in **`{https://example.com/orders/v1}GetOrderRequest` inside the Body**. The Java method name `handle`, the class name `OrderEndpoint`, and the XML prefix `ord` do not determine whether the endpoint matches.
 
-Đoạn code là **minh họa về điểm mở rộng**, không phải project tự chạy: cần cấu hình Spring-WS, `MessageDispatcherServlet`, JAXB marshal/unmarshal, lớp nghiệp vụ và lỗi tương ứng. Không nên dựa vào chữ ký phương thức Java để kết luận WSDL đã được sinh tự động; trong mô hình contract-first của Spring-WS, XSD/WSDL vẫn phải được quản lý riêng.
+This code snippet is an **illustration of an extension point**, not a standalone runnable project: it requires Spring-WS configuration, `MessageDispatcherServlet`, JAXB marshalling/unmarshalling, business classes, and corresponding error handling. Do not rely on Java method signatures to conclude that a WSDL has been automatically generated; in Spring-WS's contract-first model, XSD/WSDL must still be managed separately.
 
-### 7.2. Truy cập Header và Body của thông điệp gốc
+### 7.2. Accessing the Raw Message's Header and Body
 
-Đối với header cần xử lý trong endpoint, Spring-WS cho phép truy cập `MessageContext` và kiểu `SoapMessage`:
+For headers that need to be handled inside an endpoint, Spring-WS allows access to `MessageContext` and the `SoapMessage` type:
 
 ```java
 import org.springframework.ws.context.MessageContext;
@@ -449,82 +449,82 @@ public class OrderEndpointWithContext {
         SoapMessage soapRequest = (SoapMessage) messageContext.getRequest();
         SoapHeader soapHeader = soapRequest.getSoapHeader();
 
-        // Một bộ phận chuyên trách phải kiểm tra các header bắt buộc,
-        // chính sách bảo mật và quyền truy cập trước khi xử lý nghiệp vụ.
-        // soapHeader có thể được sử dụng làm đầu vào cho bộ xử lý đó.
+        // A dedicated component must validate required headers,
+        // security policies, and access permissions before business processing.
+        // soapHeader can be passed as input to that processor.
         return orderService.getOrder(request);
     }
 }
 ```
 
-Ví dụ này minh họa **vị trí lấy SOAP Header**, chưa thực thi kiểm tra Header hay xác thực. Trong ứng dụng thật, nếu header bắt buộc thì phải kiểm tra đúng loại header, giá trị, quyền xử lý và biểu diễn lỗi khi thiếu/sai; không được coi việc chỉ gọi `getSoapHeader()` là đã xử lý bảo mật. Nhiều quy tắc chung nên đặt trong **interceptor** hoặc tích hợp **WS-Security** tương thích để tránh lặp mã tại từng endpoint.
+This example illustrates **where to retrieve the SOAP Header**; it does not yet perform header validation or authentication. In a real application, if a header is mandatory, you must verify the correct header type, value, processing permissions, and error representation when missing or invalid; merely calling `getSoapHeader()` must not be considered security enforcement. Common cross-cutting rules should be placed in an **interceptor** or compatible **WS-Security** integration to avoid duplicating code across endpoints.
 
-Spring-WS còn cung cấp `WebServiceTemplate` ở phía SOAP client để gửi thông điệp, marshal/unmarshal payload qua OXM/JAXB và tùy biến thông điệp gửi đi (ví dụ thêm header phù hợp với hợp đồng). Thư viện có các lớp thao tác SOAP message và SOAP Fault; sử dụng API phù hợp phiên bản Spring-WS đang triển khai.
+Spring-WS also provides `WebServiceTemplate` on the SOAP client side to send messages, marshal/unmarshal payloads via OXM/JAXB, and customize outgoing messages (for example, adding contract-compliant headers). The library includes classes for manipulating SOAP messages and SOAP Faults; use the API appropriate for the deployed Spring-WS version.
 
-### 7.3. Nơi thực thi các loại ràng buộc
+### 7.3. Where Each Type of Constraint Is Enforced
 
-| Ràng buộc | Lớp xử lý phù hợp |
+| Constraint | Appropriate Handling Layer |
 | --- | --- |
-| Envelope đúng phiên bản SOAP, thông điệp có cấu trúc SOAP hợp lệ | SOAP message factory/stack giao thức. |
-| Nhận diện header và kiểm tra quy tắc `mustUnderstand`/role | SOAP processing layer và các phần mở rộng được đăng ký. |
-| Kiểm tra chữ ký, token, timestamp, quyền truy cập | Cấu hình WS-Security, cơ chế xác thực/ủy quyền và interceptor bảo mật. |
-| Validate cấu trúc dữ liệu ở Body | XSD/schema validation; có thể dùng `PayloadValidatingInterceptor` của Spring-WS. |
-| Ánh xạ XML payload ↔ Java object | JAXB/OXM. |
-| Xử lý `GetOrderRequest` thành kết quả nghiệp vụ | `@Endpoint` cùng service nghiệp vụ. |
-| Ánh xạ lỗi thành SOAP Fault | Cơ chế exception resolver/ fault handling theo hợp đồng. |
+| Envelope matches SOAP version, message has valid SOAP structure | SOAP message factory / protocol stack. |
+| Header recognition and `mustUnderstand`/role rule checks | SOAP processing layer and registered extensions. |
+| Signature, token, timestamp, and access permission checks | WS-Security configuration, authentication/authorization mechanisms, and security interceptors. |
+| Validating data structure in Body | XSD/schema validation; Spring-WS's `PayloadValidatingInterceptor` can be used. |
+| Mapping XML payload ↔ Java object | JAXB/OXM. |
+| Processing `GetOrderRequest` into business result | `@Endpoint` together with business services. |
+| Mapping errors to SOAP Faults | Contract-aligned exception resolver / fault handling mechanism. |
 
-Phân chia trách nhiệm này giúp cùng một endpoint nghiệp vụ giữ cấu trúc rõ ràng trong khi bổ sung truy vết, an ninh và xử lý lỗi.
+This separation of concerns keeps the business endpoint clean and well-structured while adding tracing, security, and error handling.
 
-## 8. Quy trình đọc một yêu cầu SOAP khi xảy ra sự cố
+## 8. Troubleshooting Workflow for Reading a SOAP Request
 
-Khi một request không được xử lý như dự kiến, hãy đi theo thứ tự sau:
+When a request is not processed as expected, follow this sequence:
 
 ```mermaid
 flowchart TD
-    A["Nhận HTTP request / SOAP message"] --> B{"Envelope và phiên bản SOAP hợp lệ?"}
-    B -->|Không| V["Lỗi giao thức / VersionMismatch"]
-    B -->|Có| C{"Header yêu cầu hiểu đã được xử lý?"}
-    C -->|Không| M["SOAP MustUnderstand Fault"]
-    C -->|Có| D{"Body payload có QName phù hợp?"}
-    D -->|Không| R["Không định tuyến đúng endpoint"]
-    D -->|Có| E{"Payload hợp lệ theo schema?"}
-    E -->|Không| S["Lỗi validation / Fault theo cấu hình"]
-    E -->|Có| F["Xử lý nghiệp vụ"]
-    F --> G["SOAP response hoặc SOAP Fault"]
+    A["Receive HTTP request / SOAP message"] --> B{"Valid Envelope and SOAP version?"}
+    B -->|No| V["Protocol error / VersionMismatch"]
+    B -->|Yes| C{"Mandatory headers understood and processed?"}
+    C -->|No| M["SOAP MustUnderstand Fault"]
+    C -->|Yes| D{"Body payload has matching QName?"}
+    D -->|No| R["Failed to route to correct endpoint"]
+    D -->|Yes| E{"Payload valid against schema?"}
+    E -->|No| S["Validation error / Configured Fault"]
+    E -->|Yes| F["Business processing"]
+    F --> G["SOAP response or SOAP Fault"]
 ```
 
-Sơ đồ là một **checklist chẩn đoán khái niệm**, không phải cam kết thứ tự gọi nội bộ của mọi cấu hình Spring-WS. Một interceptor bảo mật có thể từ chối yêu cầu sớm; một stack SOAP có thể phát hiện lỗi cấu trúc trước khi chuyển đến endpoint.
+This diagram is a **conceptual diagnostic checklist**, not a guarantee of the internal call order in every Spring-WS configuration. A security interceptor may reject a request early; a SOAP stack may detect structural errors before dispatching to an endpoint.
 
-### Tình huống A — Sai namespace của Envelope
+### Scenario A — Incorrect Envelope Namespace
 
-Client gửi SOAP 1.2 tới endpoint/stack chỉ chấp nhận SOAP 1.1. Kết quả có thể là lỗi phiên bản hoặc từ chối tại tầng giao thức. Cần xem đúng namespace `Envelope`, HTTP media type và binding WSDL.
+The client sends SOAP 1.2 to an endpoint/stack that only accepts SOAP 1.1. The result may be a version error or rejection at the protocol layer. Check the `Envelope` namespace, HTTP media type, and WSDL binding.
 
-### Tình huống B — Header chưa được hỗ trợ nhưng bắt buộc
+### Scenario B — Unsupported Mandatory Header
 
-Client gửi header tùy biến với `mustUnderstand="1"`; nút nhận là đích của header nhưng không có xử lý tương ứng. Đây là lỗi tuân thủ SOAP, thường cần SOAP Fault `MustUnderstand`. Không được bỏ qua chỉ vì Body trông hợp lệ.
+The client sends a custom header with `mustUnderstand="1"`; the receiving node is the header's target but has no corresponding handler. This is a SOAP conformance error and typically requires a `MustUnderstand` SOAP Fault. It must not be ignored simply because the Body looks valid.
 
-### Tình huống C — Body sai QName
+### Scenario C — Wrong Body QName
 
-`GetOrderRequest` nằm ở namespace `.../v2` nhưng endpoint ánh xạ namespace `.../v1`. Kết quả có thể không tìm được endpoint đúng. Chỉ sửa tên hàm Java không khắc phục; phải sửa hợp đồng/routing hoặc gửi request thuộc namespace đúng.
+`GetOrderRequest` is in namespace `.../v2` while the endpoint maps namespace `.../v1`. As a result, the matching endpoint may not be found. Renaming the Java method alone will not fix it; you must fix the contract/routing or send the request with the correct namespace.
 
-### Tình huống D — XML hợp schema nhưng vi phạm nghiệp vụ
+### Scenario D — Schema-Valid XML Violating Business Rules
 
-`orderId` đúng kiểu string và đúng namespace, nhưng đơn hàng không tồn tại hoặc người gọi không có quyền xem. XSD không phát hiện được. Mã nghiệp vụ và lớp bảo mật cần xử lý theo hợp đồng lỗi phù hợp.
+`orderId` is a valid string in the right namespace, but the order does not exist or the caller lacks permission to view it. XSD cannot detect this. Business logic and the security layer must handle it according to the appropriate error contract.
 
-## 9. Những quy tắc thiết kế và bảo mật nên áp dụng
+## 9. Design and Security Practices to Apply
 
-1. **Giữ ranh giới rõ ràng:** Envelope/Header thuộc khung SOAP; payload của Body thuộc schema nghiệp vụ. Không nhét mọi metadata vào payload khi dữ liệu đó được quy định là header dùng chung.
-2. **Công bố các header thật sự bắt buộc:** Mô tả rõ namespace, tên header, giá trị, vai trò xử lý, thời điểm gửi, cách ứng xử khi thiếu hoặc không hợp lệ; phối hợp với WSDL và chính sách bảo mật khi cần.
-3. **Không đặt tên theo tiền tố cố định:** Dùng QName (`namespace URI` + `localName`) khi định tuyến, kiểm tra và truy xuất XML, vì tiền tố do người gửi lựa chọn.
-4. **Kiểm tra phiên bản SOAP và binding:** SOAP 1.1/1.2 có namespace, media type, actor/role, Fault và quy tắc truyền tải khác nhau.
-5. **Không coi SOAP Header là kênh bí mật:** SOAP qua HTTP vẫn là dữ liệu XML có thể bị ghi log hoặc đi qua trung gian. Dùng TLS, WS-Security, quản trị chứng chỉ và quy định che dữ liệu nhạy cảm trong log theo yêu cầu tích hợp.
-6. **Tách xử lý lỗi giao thức với lỗi nghiệp vụ:** `VersionMismatch`/`MustUnderstand` khác với lỗi `OrderNotFound`. Thiết kế Fault rõ, nhất quán và không lộ dữ liệu nội bộ.
-7. **Cấu hình bộ phân tích XML an toàn:** Áp dụng biện pháp phòng chống XXE, giới hạn kích thước/tài nguyên xử lý, kiểm soát attachment khi có MTOM và kiểm tra chữ ký trên đúng nội dung được sử dụng.
-8. **Kiểm thử trên thông điệp XML thực:** Tương thích không chỉ là compile thành công; cần kiểm tra cả Envelope, Header, QName của Body, SOAP Fault, WSDL/XSD và client đối tác.
+1. **Keep boundaries clear:** Envelope/Header belong to the SOAP frame; Body payload belongs to the business schema. Do not stuff all metadata into the payload when that data is designated as a shared header.
+2. **Publish truly mandatory headers:** Clearly document the namespace, header name, values, processing roles, when to send, and behavior when missing or invalid; coordinate with WSDL and security policies as needed.
+3. **Never hardcode prefix names:** Use QName (`namespace URI` + `localName`) for routing, checking, and extracting XML, because prefixes are chosen by the sender.
+4. **Verify SOAP version and binding:** SOAP 1.1/1.2 differ in namespaces, media types, actor/role, Faults, and transport rules.
+5. **Do not treat SOAP Header as a confidential channel:** SOAP over HTTP is still XML data that can be logged or pass through intermediaries. Use TLS, WS-Security, certificate management, and sensitive-data log masking rules as required by the integration.
+6. **Separate protocol errors from business errors:** `VersionMismatch`/`MustUnderstand` differ from `OrderNotFound`. Design Faults clearly, consistently, and without leaking internal data.
+7. **Configure XML parsers securely:** Apply XXE prevention, limit processing size/resources, control attachments when using MTOM, and verify signatures over the exact content being used.
+8. **Test with real XML messages:** Interoperability is not just a successful compile; test Envelope, Header, Body QName, SOAP Faults, WSDL/XSD, and partner clients.
 
-## 10. Tình huống thực hành: xử lý thông điệp từ một đối tác
+## 10. Practical Scenario: Handling a Message from a Partner
 
-Đối tác gửi SOAP 1.1 sau:
+A partner sends the following SOAP 1.1 message:
 
 ```xml
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
@@ -546,39 +546,39 @@ Client gửi header tùy biến với `mustUnderstand="1"`; nút nhận là đí
 </s:Envelope>
 ```
 
-**Cách đánh giá:**
+**Evaluation:**
 
-- **Envelope:** đúng namespace của SOAP 1.1, các phần tử `Header` và `Body` ở đúng thứ tự.
-- **Header block 1:** `Tracking` không bắt buộc hiểu theo `mustUnderstand`; có thể dùng cho truy vết nếu có bộ xử lý phù hợp.
-- **Header block 2:** `PolicyContext` bắt buộc hiểu tại nút nhận được nhắm tới (không khai báo `actor`, nên mặc định là đích cuối). Nếu dịch vụ không hỗ trợ ý nghĩa và xử lý của `PolicyContext`, phải trả `MustUnderstand` Fault; không được tiếp tục xử lý như thể header không tồn tại.
-- **Body:** payload root có QName `{https://example.com/orders/v1}GetOrderRequest`, khớp với ví dụ `@PayloadRoot` ở trên. Tuy nhiên, điều này mới xác nhận khả năng định tuyến; cần validate schema và xử lý nghiệp vụ trước khi tạo phản hồi.
+- **Envelope:** Correct SOAP 1.1 namespace, `Header` and `Body` elements in the proper order.
+- **Header block 1:** `Tracking` is not mandatory to understand per `mustUnderstand`; it can be used for tracing if a suitable processor exists.
+- **Header block 2:** `PolicyContext` is mandatory to understand at the targeted receiving node (no `actor` is declared, so it defaults to the ultimate receiver). If the service does not support the semantics and processing of `PolicyContext`, it must return a `MustUnderstand` Fault; it must not proceed as if the header did not exist.
+- **Body:** Payload root has QName `{https://example.com/orders/v1}GetOrderRequest`, matching the `@PayloadRoot` example above. However, this only confirms routing capability; schema validation and business processing are still required before producing a response.
 
-**Nếu chỉ có `Tracking` và không có `PolicyContext`**, thông điệp có thể đi tới bước xử lý Body mà không mắc lỗi `MustUnderstand` này. Dịch vụ vẫn có thể yêu cầu `PolicyContext` theo **hợp đồng nghiệp vụ/chính sách**; trường hợp đó phải được kiểm tra như một yêu cầu tích hợp riêng. `mustUnderstand` và “header bắt buộc phải được gửi” là **hai khái niệm khác nhau**.
+**If only `Tracking` is present and `PolicyContext` is absent**, the message may proceed to Body processing without hitting this `MustUnderstand` error. The service may still require `PolicyContext` under the **business/policy contract**; that case must be enforced as a separate integration requirement. `mustUnderstand` and "a header that must be sent" are **two distinct concepts**.
 
-## 11. Các nhầm lẫn phổ biến
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “SOAP = XML truyền bằng HTTP.” | SOAP có mô hình thông điệp và quy tắc xử lý riêng; HTTP là một cách truyền tải phổ biến. |
-| “Header và Body ngang hàng với Envelope.” | `Envelope` là phần tử gốc; `Header` và `Body` là các phần tử con của Envelope. |
-| “Mọi SOAP message đều phải có Header.” | `Header` tùy chọn; `Body` và `Envelope` bắt buộc. |
-| “Header đứng sau Body cũng không sao.” | Nếu có `Header`, nó phải đứng trước `Body` theo cấu trúc SOAP. |
-| “`mustUnderstand=1` có nghĩa header đã được xác thực.” | Chỉ nói nút đích bắt buộc hiểu/xử lý header; xác thực và ủy quyền là trách nhiệm khác. |
-| “SOAP Header chính là HTTP `Authorization`/`SOAPAction`.” | HTTP header nằm ngoài XML; SOAP Header là một phần của XML Envelope. |
-| “Body luôn chứa tên phương thức Java.” | Trong Spring-WS, QName của XML payload có thể độc lập với tên phương thức Java. |
-| “SOAP Fault đứng trong Header.” | SOAP Fault là cấu trúc lỗi nằm trong `Body`. |
-| “Đổi prefix `soap` thành `env` sẽ đổi phiên bản SOAP.” | Phiên bản được xác định bằng namespace URI của Envelope. |
-| “XSD valid thì Header bảo mật cũng hợp lệ.” | Validate schema payload không đồng nghĩa đã xác minh token, chữ ký hay chính sách bảo mật. |
+| "SOAP = XML sent over HTTP." | SOAP has its own message model and processing rules; HTTP is just one common transport. |
+| "Header and Body are siblings of Envelope." | `Envelope` is the root element; `Header` and `Body` are child elements of Envelope. |
+| "Every SOAP message must have a Header." | `Header` is optional; `Body` and `Envelope` are required. |
+| "Placing Header after Body is fine." | If `Header` is present, it must precede `Body` according to the SOAP structure. |
+| "`mustUnderstand=1` means the header is authenticated." | It only means the target node must understand/process the header; authentication and authorization are separate responsibilities. |
+| "SOAP Header is the same as HTTP `Authorization`/`SOAPAction`." | HTTP headers live outside the XML; SOAP Header is part of the XML Envelope. |
+| "Body always contains a Java method name." | In Spring-WS, the XML payload QName can be completely independent of Java method names. |
+| "SOAP Fault lives inside Header." | SOAP Fault is an error structure located inside `Body`. |
+| "Changing prefix `soap` to `env` changes the SOAP version." | The version is determined by the Envelope's namespace URI. |
+| "If XSD is valid, the security Header is valid too." | Payload schema validation does not verify tokens, signatures, or security policies. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Trong SOAP message, phần tử nào là gốc, phần tử nào tùy chọn và phần tử nào bắt buộc?
-2. `env:Header` có ba phần tử con trực tiếp. Có bao nhiêu header block? Một phần tử con của một block có tự động trở thành block khác không?
-3. Client gửi `s:GetOrderRequest` thay vì `ord:GetOrderRequest` nhưng hai prefix cùng trỏ tới URI `https://example.com/orders/v1`. Endpoint định tuyến theo `@PayloadRoot` có thể nhận không?
-4. Tại sao `mustUnderstand="1"` không đồng nghĩa với việc xác thực WS-Security thành công?
-5. Trường hợp nào sinh SOAP Fault `MustUnderstand`, và lỗi đó nằm ở đâu trong Envelope?
-6. Một client gửi SOAP 1.2 Envelope với HTTP `Content-Type: text/xml`. Cần kiểm tra những gì khi máy chủ từ chối request?
-7. `SOAPAction` HTTP và `wsa:Action` trong SOAP Header có phải là một trường không?
-8. Nếu `Body` hợp lệ theo XSD nhưng mã đơn hàng không tồn tại, nên xử lý lỗi ở lớp giao thức, validation hay nghiệp vụ?
+1. In a SOAP message, which element is the root, which is optional, and which is required?
+2. `env:Header` has three direct child elements. How many header blocks are there? Does a child element of a block automatically become another block?
+3. A client sends `s:GetOrderRequest` instead of `ord:GetOrderRequest`, but both prefixes point to the URI `https://example.com/orders/v1`. Can an endpoint routing via `@PayloadRoot` receive it?
+4. Why does `mustUnderstand="1"` not equate to successful WS-Security authentication?
+5. Under what circumstances is a `MustUnderstand` SOAP Fault generated, and where does that error reside in the Envelope?
+6. A client sends a SOAP 1.2 Envelope with HTTP `Content-Type: text/xml`. What should be checked when the server rejects the request?
+7. Are HTTP `SOAPAction` and `wsa:Action` in the SOAP Header the same field?
+8. If `Body` is valid against the XSD but the order ID does not exist, should the error be handled at the protocol, validation, or business layer?
 
-**Ghi nhớ:** `Envelope` xác định khung và phiên bản SOAP; `Header` mang các thông tin bổ sung và quy tắc xử lý hướng tới từng nút SOAP; `Body` chứa nội dung nghiệp vụ hoặc `Fault`. Đọc đúng ranh giới giữa ba thành phần giúp thiết kế hợp đồng XSD/WSDL chính xác, ánh xạ JAXB và `@Endpoint` trong Spring-WS ổn định, đồng thời kiểm soát tốt bảo mật và khả năng tương thích giữa các hệ thống doanh nghiệp.
+**Key takeaway:** `Envelope` defines the SOAP frame and version; `Header` carries supplementary information and processing rules targeted at specific SOAP nodes; `Body` contains business content or a `Fault`. Reading the boundaries among these three components accurately enables clean XSD/WSDL contract design, reliable JAXB and `@Endpoint` mapping in Spring-WS, and strong control over security and interoperability across enterprise systems.

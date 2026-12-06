@@ -1,19 +1,19 @@
-# Phân biệt cấu hình nghiêm ngặt và các tính năng cú pháp mở rộng
+# Distinguishing Strict Configuration from Relaxed Syntax Features
 
-Jackson có thể đọc JSON theo quy tắc cú pháp chuẩn hoặc chấp nhận thêm một số dạng viết mở rộng để tương thích với dữ liệu cũ và các nguồn không tạo JSON chuẩn. Ngoài cú pháp, Jackson Databind còn có những tùy chọn quyết định có chấp nhận chuyển đổi kiểu đầu vào hay không, ví dụ chuỗi số thành số nguyên, một giá trị đơn thành danh sách một phần tử hoặc số thành ordinal của enum.
+Jackson can read JSON according to standard syntax rules or accept additional relaxed notation forms for compatibility with legacy data and non-standard JSON producers. Beyond syntax, Jackson Databind also provides options determining whether input type conversions are allowed, such as numeric strings to integers, single values to one-element lists, or numbers to enum ordinals.
 
-Hai nhóm cấu hình giải quyết hai vấn đề khác nhau:
+These two configuration groups solve two different problems:
 
-- **Cấu hình parser** quyết định văn bản đầu vào có phải cú pháp JSON được chấp nhận hay không.
-- **Cấu hình databind** quyết định token JSON hợp lệ được ánh xạ vào kiểu Java đích theo quy tắc nào.
+- **Parser configuration** decides whether input text is acceptable JSON syntax.
+- **Databind configuration** decides the rules by which valid JSON tokens map to target Java types.
 
-Hiểu rõ hai lớp này giúp thiết kế ranh giới dữ liệu có thể dự đoán: dữ liệu không hợp lệ được từ chối ở đúng bước, còn ngoại lệ tương thích được bật có chủ đích và có phạm vi rõ ràng.
+Understanding these two layers helps design predictable data boundaries: invalid data is rejected at the right stage, while compatibility exceptions are enabled intentionally with clear scope.
 
-## 1. JSON chuẩn và cú pháp mở rộng
+## 1. Standard JSON and Relaxed Syntax
 
-JSON chuẩn yêu cầu tên property và string dùng dấu ngoặc kép, không có comment, không có dấu phẩy thừa, không có dấu cộng hoặc số 0 thừa ở đầu number. Các literal chuẩn là true, false và null. Một JSON document biểu diễn một giá trị gốc.
+Standard JSON requires property names and strings to use double quotes, with no comments, no trailing commas, and no leading plus signs or leading zeros on numbers. Standard literals are true, false, and null. A JSON document represents a single root value.
 
-Ví dụ JSON chuẩn:
+Standard JSON example:
 
 ```json
 {
@@ -24,7 +24,7 @@ Ví dụ JSON chuẩn:
 }
 ```
 
-Một số nguồn dữ liệu lại tạo dạng viết tiện dụng nhưng không tuân theo cú pháp JSON chuẩn:
+Some data sources produce convenient notation that violates standard JSON syntax:
 
 ```text
 {
@@ -35,47 +35,47 @@ Một số nguồn dữ liệu lại tạo dạng viết tiện dụng nhưng kh
 }
 ```
 
-Đoạn trên có comment, tên property không có dấu ngoặc kép, string dùng dấu nháy đơn, số có số 0 ở đầu và dấu phẩy thừa. Parser JSON chuẩn sẽ từ chối.
+This snippet has comments, unquoted property names, single-quoted strings, a number with a leading zero, and a trailing comma. A standard JSON parser will reject it.
 
-Jackson có các tính năng mở rộng để đọc một số dạng như vậy. Chúng không biến dữ liệu đó thành JSON chuẩn; chúng chỉ làm parser chấp nhận thêm cú pháp ngoài chuẩn.
+Jackson has extension features to read several such forms. They do not turn that data into standard JSON; they simply make the parser accept extra non-standard syntax.
 
-## 2. Hai lớp cấu hình cần phân biệt
+## 2. Two Configuration Layers to Distinguish
 
-Luồng xử lý có thể hình dung:
+The processing flow can be visualized as:
 
 ```text
-Văn bản đầu vào
+Input text
       │
       ▼
 Jackson Core: tokenizer/parser
       │
-      │  Cú pháp có hợp lệ theo cấu hình parser?
+      │  Is syntax valid per parser configuration?
       ▼
-Các JSON token
+JSON tokens
       │
       ▼
 Jackson Databind
       │
-      │  Token có khớp kiểu Java?
-      │  Có được phép coercion không?
+      │  Do tokens match Java types?
+      │  Is coercion permitted?
       ▼
 DTO / record / Map / List / scalar
       │
       ▼
-Validation nghiệp vụ
+Business validation
 ```
 
-Ví dụ:
+For example:
 
-- JSON có tên field không quote hoặc string dùng dấu nháy đơn có thể bị từ chối ở parser.
-- JSON có property age là string "21" là JSON hợp lệ, nhưng Databind phải quyết định có cho phép chuyển nó thành Java int hay không.
-- JSON có age bằng -5 có thể parse và bind thành công nhưng vẫn không hợp lệ về nghiệp vụ nếu tuổi phải không âm.
+- JSON with unquoted field names or single-quoted strings may be rejected at the parser.
+- JSON with property age as string "21" is valid JSON, but Databind must decide whether to allow converting it to Java int.
+- JSON with age equal to -5 may parse and bind successfully yet still be invalid under business rules if age must be non-negative.
 
-Không nên dùng một tùy chọn parser để giải quyết lỗi chuyển kiểu, hoặc dùng coercion để hợp thức hóa JSON sai cú pháp.
+Do not use a parser option to fix type conversion errors, or use coercion to legitimize syntactically invalid JSON.
 
-## 3. Cấu hình parser nghiêm ngặt
+## 3. Strict Parser Configuration
 
-Jackson không bật các cú pháp mở rộng phổ biến theo mặc định. Có thể tạo JsonFactory nghiêm ngặt và truyền vào ObjectMapper:
+Jackson disables common syntax extensions by default. You can build a strict JsonFactory and pass it to ObjectMapper:
 
 ```java
 JsonFactory strictFactory = JsonFactory.builder()
@@ -84,9 +84,9 @@ JsonFactory strictFactory = JsonFactory.builder()
 ObjectMapper strictMapper = new ObjectMapper(strictFactory);
 ```
 
-Trong cấu hình hiện đại, các tính năng đọc mở rộng được biểu diễn bằng JsonReadFeature thuộc package com.fasterxml.jackson.core.json.
+In modern configuration, relaxed reading features are represented by JsonReadFeature in package com.fasterxml.jackson.core.json.
 
-Mặc định, các feature mở rộng này bị tắt. Có thể tạo mapper nghiêm ngặt một cách tường minh để thể hiện chính sách của ứng dụng:
+By default, these extension features are disabled. You can explicitly build a strict mapper to document the application's policy:
 
 ```java
 JsonFactory strictFactory = JsonFactory.builder()
@@ -101,11 +101,11 @@ JsonFactory strictFactory = JsonFactory.builder()
 ObjectMapper strictMapper = new ObjectMapper(strictFactory);
 ```
 
-Các lệnh disable ở đây làm rõ chính sách trong code review. Với mapper mới, đây cũng là trạng thái mặc định của các feature đọc mở rộng tương ứng.
+These disable calls make the policy explicit during code review. On a fresh mapper, this is also the default state of the corresponding relaxed reading features.
 
-### 3.1. Khi parser từ chối cú pháp không chuẩn
+### 3.1. When the parser rejects non-standard syntax
 
-Ví dụ:
+For example:
 
 ```java
 String json = "{ username: 'an' }";
@@ -113,13 +113,13 @@ String json = "{ username: 'an' }";
 UserInput input = strictMapper.readValue(json, UserInput.class);
 ```
 
-Parser sẽ ném lỗi vì username không phải tên property được đặt trong dấu ngoặc kép theo JSON chuẩn. Việc DTO có property username không làm cú pháp trên trở thành hợp lệ.
+The parser throws an error because username is not a double-quoted property name per standard JSON. Having a username property on the DTO does not make that syntax valid.
 
-Một số lỗi parser thường thuộc nhóm JsonParseException hoặc lớp con của JsonProcessingException. Thông tin exception thường có vị trí dòng/cột hoặc vị trí byte/character giúp tìm đoạn văn bản gây lỗi.
+Parser errors typically belong to JsonParseException or subclasses of JsonProcessingException. Exception details usually include line/column or byte/character offsets to locate the offending text.
 
-### 3.2. Bật phát hiện key trùng lặp
+### 3.2. Enabling duplicate key detection
 
-JSON object không nên chứa nhiều property trùng tên. Ví dụ:
+A JSON object should not contain multiple properties with the same name. For example:
 
 ```json
 {
@@ -128,7 +128,7 @@ JSON object không nên chứa nhiều property trùng tên. Ví dụ:
 }
 ```
 
-Nếu không bật kiểm tra, một số cách biểu diễn dữ liệu có thể giữ giá trị cuối cùng, khiến ý nghĩa payload không rõ ràng. Có thể bật phát hiện key trùng ở tầng parser:
+Without validation, some data representations may keep the last value, rendering the payload's meaning ambiguous. Duplicate key detection can be enabled at the parser layer:
 
 ```java
 JsonFactory strictFactory = JsonFactory.builder()
@@ -138,37 +138,37 @@ JsonFactory strictFactory = JsonFactory.builder()
 ObjectMapper strictMapper = new ObjectMapper(strictFactory);
 ```
 
-Khi phát hiện tên property lặp trong cùng object, parser báo lỗi thay vì để ứng dụng tiếp tục với một giá trị không rõ ràng.
+When detecting repeated property names within the same object, the parser reports an error rather than letting the application proceed with an ambiguous value.
 
-Phát hiện trùng lặp có thêm chi phí theo dõi tên field khi parse. Với payload từ bên ngoài, cấu hình này hữu ích khi tính rõ ràng và tính nhất quán quan trọng. Hãy đo hiệu năng nếu xử lý khối lượng dữ liệu rất lớn.
+Duplicate detection adds overhead to track field names during parsing. For external payloads, this configuration is useful when clarity and consistency matter. Measure performance if processing very large data volumes.
 
-FAIL_ON_READING_DUP_TREE_KEY là một tùy chọn Databind riêng dành cho duplicate key khi đọc tree model. Nếu cần phát hiện trùng lặp ở cấp parser cho nhiều kiểu đọc khác nhau, STRICT_DUPLICATE_DETECTION thể hiện chính sách ở tầng phù hợp hơn.
+FAIL_ON_READING_DUP_TREE_KEY is a separate Databind option for duplicate keys when reading tree models. If duplicate detection is needed at the parser level across multiple read styles, STRICT_DUPLICATE_DETECTION expresses the policy at a more appropriate layer.
 
-## 4. Các tính năng cú pháp mở rộng của JsonReadFeature
+## 4. Relaxed Syntax Features in JsonReadFeature
 
-Các feature sau cho phép parser chấp nhận những dạng viết tiện dụng ngoài JSON chuẩn. Chỉ bật feature mà nguồn dữ liệu thực sự cần.
+The following features let the parser accept convenient notation outside standard JSON. Enable only features the data source truly requires.
 
-| Feature | Dạng đầu vào được chấp nhận | Lưu ý |
+| Feature | Accepted input form | Notes |
 | --- | --- | --- |
-| ALLOW_JAVA_COMMENTS | Comment // và /* ... */ | Comment không thuộc JSON chuẩn |
-| ALLOW_YAML_COMMENTS | Comment bắt đầu bằng # | Cú pháp này thường gặp trong file cấu hình |
-| ALLOW_SINGLE_QUOTES | String dùng dấu nháy đơn | JSON chuẩn yêu cầu dấu nháy kép |
-| ALLOW_UNQUOTED_FIELD_NAMES | Tên property không có dấu ngoặc kép | Không phải tên field JSON chuẩn |
-| ALLOW_TRAILING_COMMA | Dấu phẩy trước dấu đóng object hoặc array | JSON chuẩn không cho phép |
-| ALLOW_MISSING_VALUES | Phần tử array bị bỏ trống giữa hai dấu phẩy | Parser có thể biểu diễn phần tử thiếu như null |
-| ALLOW_LEADING_ZEROS_FOR_NUMBERS | Number như 0012 | JSON chuẩn không cho phép số 0 thừa ở đầu |
-| ALLOW_LEADING_PLUS_SIGN_FOR_NUMBERS | Number như +12 | JSON chuẩn không dùng dấu cộng đầu số |
-| ALLOW_LEADING_DECIMAL_POINT_FOR_NUMBERS | Number như .5 | JSON chuẩn yêu cầu chữ số trước dấu thập phân |
-| ALLOW_TRAILING_DECIMAL_POINT_FOR_NUMBERS | Number như 5. | JSON chuẩn yêu cầu chữ số sau dấu thập phân |
-| ALLOW_NON_NUMERIC_NUMBERS | Giá trị như NaN, Infinity | Không phải JSON number chuẩn |
-| ALLOW_BACKSLASH_ESCAPING_ANY_CHARACTER | Escape ký tự không nằm trong tập escape chuẩn | Có thể che giấu dữ liệu được tạo sai |
-| ALLOW_UNESCAPED_CONTROL_CHARS | Control character trực tiếp trong string | JSON chuẩn yêu cầu escape các ký tự điều khiển |
+| ALLOW_JAVA_COMMENTS | // and /* ... */ comments | Comments are not part of standard JSON |
+| ALLOW_YAML_COMMENTS | Comments starting with # | This syntax is common in configuration files |
+| ALLOW_SINGLE_QUOTES | Single-quoted strings | Standard JSON requires double quotes |
+| ALLOW_UNQUOTED_FIELD_NAMES | Unquoted property names | Not standard JSON field names |
+| ALLOW_TRAILING_COMMA | Comma before closing object or array brace | Disallowed by standard JSON |
+| ALLOW_MISSING_VALUES | Omitted array elements between two commas | Parser may represent missing elements as null |
+| ALLOW_LEADING_ZEROS_FOR_NUMBERS | Numbers like 0012 | Standard JSON disallows leading zeros |
+| ALLOW_LEADING_PLUS_SIGN_FOR_NUMBERS | Numbers like +12 | Standard JSON does not use leading plus signs |
+| ALLOW_LEADING_DECIMAL_POINT_FOR_NUMBERS | Numbers like .5 | Standard JSON requires a digit before the decimal point |
+| ALLOW_TRAILING_DECIMAL_POINT_FOR_NUMBERS | Numbers like 5. | Standard JSON requires a digit after the decimal point |
+| ALLOW_NON_NUMERIC_NUMBERS | Values like NaN, Infinity | Not standard JSON numbers |
+| ALLOW_BACKSLASH_ESCAPING_ANY_CHARACTER | Escaping characters outside the standard escape set | May mask improperly generated data |
+| ALLOW_UNESCAPED_CONTROL_CHARS | Literal control characters inside strings | Standard JSON requires escaping control characters |
 
-Tên feature và mức hỗ trợ có thể phụ thuộc phiên bản Jackson Core. Hãy kiểm tra Javadoc của đúng release line mà dự án đang dùng.
+Feature names and support levels may depend on the Jackson Core version. Check the Javadoc for the exact release line used by the project.
 
-### 4.1. Comment và dấu nháy đơn
+### 4.1. Comments and single quotes
 
-Ví dụ input:
+Example input:
 
 ```text
 {
@@ -179,7 +179,7 @@ Ví dụ input:
 }
 ```
 
-Cấu hình parser:
+Parser configuration:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -190,9 +190,9 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Cấu hình này cho phép comment kiểu Java và string dùng dấu nháy đơn. Nó vẫn không tự bật các extension khác như tên field không có dấu ngoặc kép hoặc dấu phẩy thừa.
+This configuration permits Java-style comments and single-quoted strings. It still does not enable other extensions like unquoted field names or trailing commas.
 
-### 4.2. Tên field không có dấu ngoặc kép
+### 4.2. Unquoted field names
 
 Input:
 
@@ -203,7 +203,7 @@ Input:
 }
 ```
 
-Bật riêng feature:
+Enable the specific feature:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -213,11 +213,11 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Chỉ nên dùng khi nguồn dữ liệu cũ thực sự tạo kiểu tên field này. Tên field có dấu cách, dấu gạch hoặc ký tự đặc biệt có thể không phù hợp với quy tắc identifier mà parser cho phép.
+Use only when a legacy data source genuinely emits unquoted field names. Field names with spaces, hyphens, or special characters may not match identifier rules allowed by the parser.
 
-### 4.3. Dấu phẩy thừa và phần tử thiếu
+### 4.3. Trailing commas and missing elements
 
-Dấu phẩy thừa:
+Trailing comma:
 
 ```text
 {
@@ -226,7 +226,7 @@ Dấu phẩy thừa:
 }
 ```
 
-Cho phép bằng:
+Permitted by:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -234,17 +234,17 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-Phần tử array bị bỏ trống:
+Omitted array element:
 
 ```text
 [1, , 3]
 ```
 
-Có thể được chấp nhận bằng ALLOW_MISSING_VALUES; vị trí thiếu được xử lý như một giá trị null trong quá trình đọc. Đây là extension dễ làm dữ liệu trở nên mơ hồ, vì vậy thường nên tránh đối với payload API.
+Can be accepted with ALLOW_MISSING_VALUES; missing positions are treated as null values while reading. This extension easily makes data ambiguous, so it should generally be avoided for API payloads.
 
-### 4.4. Number không chuẩn
+### 4.4. Non-standard numbers
 
-Các ví dụ sau không phải JSON number chuẩn:
+The following examples are not standard JSON numbers:
 
 ```text
 +12
@@ -255,11 +255,11 @@ NaN
 Infinity
 ```
 
-Jackson có feature riêng cho từng dạng. Không nên bật tất cả chỉ vì một nguồn dữ liệu có một kiểu number bất thường. Đặc biệt, NaN và Infinity không thuộc tập giá trị number của JSON chuẩn và nhiều hệ thống JSON khác có thể không đọc được chúng.
+Jackson has separate features for each form. Do not enable all of them just because a single data source has one unusual number format. In particular, NaN and Infinity do not belong to standard JSON's number set, and many other JSON systems cannot parse them.
 
-### 4.5. Kết hợp một số extension có chủ đích
+### 4.5. Combining specific extensions intentionally
 
-Nếu một file cấu hình legacy cần comment, dấu nháy đơn và dấu phẩy thừa, có thể cấu hình đúng ba feature:
+If a legacy configuration file needs comments, single quotes, and trailing commas, configure exactly those three features:
 
 ```java
 JsonFactory legacyFactory = JsonFactory.builder()
@@ -271,13 +271,13 @@ JsonFactory legacyFactory = JsonFactory.builder()
 ObjectMapper legacyMapper = new ObjectMapper(legacyFactory);
 ```
 
-Cấu hình này vẫn từ chối những extension chưa bật. Đó là cách kiểm soát tốt hơn việc bật mọi feature cú pháp mở rộng.
+This configuration still rejects unenabled extensions. That offers better control than enabling every relaxed syntax feature.
 
-## 5. Phân biệt cú pháp mở rộng với coercion của Databind
+## 5. Distinguishing Relaxed Syntax from Databind Coercion
 
-Một payload có thể là JSON chuẩn nhưng vẫn cần chuyển đổi kiểu khi ánh xạ vào Java.
+A payload can be standard JSON yet still require type conversion when mapping into Java.
 
-Ví dụ JSON hợp lệ:
+Valid JSON example:
 
 ```json
 {
@@ -287,7 +287,7 @@ Ví dụ JSON hợp lệ:
 }
 ```
 
-DTO đích:
+Target DTO:
 
 ```java
 public record UserInput(
@@ -297,31 +297,31 @@ public record UserInput(
 ) {}
 ```
 
-Parser đọc được JSON này vì tất cả property đều có cú pháp chuẩn. Databind sau đó phải quyết định:
+The parser reads this JSON because all properties use standard syntax. Databind must then decide:
 
-- Có chuyển string "21" thành int không?
-- Có chuyển string "true" thành boolean không?
-- Có chuyển số thập phân 9.5 thành int không, và nếu có thì làm tròn, cắt phần thập phân hay từ chối?
+- Should string "21" convert to int?
+- Should string "true" convert to boolean?
+- Should decimal number 9.5 convert to int, and if so, should it round, truncate, or reject?
 
-Đây là **coercion** — chuyển đổi giữa các hình dạng input JSON và kiểu Java đích. Nó khác với JsonReadFeature.
+This is **coercion** — converting between JSON input shapes and target Java types. It differs from JsonReadFeature.
 
-### 5.1. Các kiểu coercion thường gặp
+### 5.1. Common coercion types
 
-| Input JSON | Kiểu Java đích | Quyết định cần kiểm soát |
+| Input JSON | Target Java type | Decision to control |
 | --- | --- | --- |
-| String "21" | int | Cho phép parse chuỗi số hay từ chối? |
-| Number 21.5 | int | Có cho phép mất phần thập phân? |
-| String "true" | boolean | Có cho phép chuyển chuỗi thành boolean? |
-| Scalar 21 | List<Integer> | Có tự bọc thành danh sách một phần tử? |
-| Array [21] | int | Có tự mở array một phần tử thành scalar? |
-| Number 1 | Enum | Có coi là ordinal của enum? |
-| Empty string "" | Object/number | Có chuyển thành null hoặc giá trị rỗng? |
+| String "21" | int | Allow parsing numeric strings or reject? |
+| Number 21.5 | int | Allow losing the fractional part? |
+| String "true" | boolean | Allow converting strings to boolean? |
+| Scalar 21 | List<Integer> | Wrap into a single-element list? |
+| Array [21] | int | Unwrap a single-element array to a scalar? |
+| Number 1 | Enum | Treat as enum ordinal? |
+| Empty string "" | Object/number | Convert to null or an empty value? |
 
-Không nên giả định mọi chuyển đổi đều được bật hoặc tắt giống nhau. Hành vi mặc định có thể phụ thuộc kiểu đích, feature, phiên bản Jackson và cấu hình framework.
+Do not assume all conversions are enabled or disabled alike. Default behavior can depend on target type, features, Jackson version, and framework configuration.
 
-## 6. Cấu hình Databind nghiêm ngặt
+## 6. Strict Databind Configuration
 
-Có một số feature giúp từ chối input không phù hợp với kiểu Java.
+Several features help reject inputs incompatible with Java types.
 
 ```java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -333,17 +333,17 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ```
 
-Ý nghĩa:
+Meaning:
 
-- FAIL_ON_UNKNOWN_PROPERTIES: từ chối property JSON không có trong kiểu Java đích. Feature này được bật mặc định ở một ObjectMapper Jackson thuần, nhưng cấu hình framework như Spring Boot có thể thay đổi mặc định.
-- FAIL_ON_NULL_FOR_PRIMITIVES: từ chối JSON null cho Java primitive thay vì âm thầm dùng giá trị mặc định như 0 hoặc false.
-- FAIL_ON_NUMBERS_FOR_ENUMS: từ chối ánh xạ number thành ordinal của enum.
-- ACCEPT_SINGLE_VALUE_AS_ARRAY: khi tắt, không tự bọc scalar thành collection một phần tử.
-- UNWRAP_SINGLE_VALUE_ARRAYS: khi tắt, không tự lấy phần tử duy nhất trong array để gán cho scalar.
+- FAIL_ON_UNKNOWN_PROPERTIES: rejects JSON properties absent from the target Java type. This feature is enabled by default on a plain Jackson ObjectMapper, though framework configurations like Spring Boot may alter defaults.
+- FAIL_ON_NULL_FOR_PRIMITIVES: rejects JSON null for Java primitives instead of silently using defaults like 0 or false.
+- FAIL_ON_NUMBERS_FOR_ENUMS: rejects mapping numbers to enum ordinals.
+- ACCEPT_SINGLE_VALUE_AS_ARRAY: when disabled, does not wrap scalars into single-element collections.
+- UNWRAP_SINGLE_VALUE_ARRAYS: when disabled, does not extract the sole element of an array for a scalar.
 
-Các feature trên không làm parser chấp nhận hoặc từ chối comment, dấu nháy đơn hay dấu phẩy thừa. Chúng tác động sau khi parser đã tạo token.
+These features do not make the parser accept or reject comments, single quotes, or trailing commas. They take effect after the parser has produced tokens.
 
-### 6.1. Unknown property
+### 6.1. Unknown properties
 
 DTO:
 
@@ -364,13 +364,13 @@ JSON:
 }
 ```
 
-Nếu bật FAIL_ON_UNKNOWN_PROPERTIES, Jackson báo lỗi vì DTO không có property admin. Điều này giúp phát hiện field sai tên, client gửi thừa hoặc schema không đồng bộ.
+With FAIL_ON_UNKNOWN_PROPERTIES enabled, Jackson reports an error because the DTO has no admin property. This helps detect misspelled fields, extra client data, or out-of-sync schemas.
 
-Nếu consumer cần tương thích với producer có thể thêm field, có thể dùng JsonIgnoreProperties(ignoreUnknown = true) ở DTO cụ thể hoặc cấu hình phù hợp. Hãy quyết định theo hợp đồng, không nên tắt strictness toàn cục mà không hiểu hệ quả.
+If a consumer needs compatibility with producers that may add fields, use JsonIgnoreProperties(ignoreUnknown = true) on the specific DTO or configure appropriately. Decide based on the contract rather than disabling strictness globally without understanding the consequences.
 
-### 6.2. Null cho primitive
+### 6.2. Null for primitives
 
-Với DTO:
+With DTO:
 
 ```java
 public record AccountInput(
@@ -388,13 +388,13 @@ Payload:
 }
 ```
 
-Primitive Java không thể chứa null. Nếu FAIL_ON_NULL_FOR_PRIMITIVES bị tắt, Jackson có thể dùng giá trị mặc định cho primitive tùy ngữ cảnh. Điều này có thể khiến payload sai bị hiểu thành id = 0 hoặc active = false.
+Java primitives cannot hold null. If FAIL_ON_NULL_FOR_PRIMITIVES is disabled, Jackson may use primitive defaults depending on context. That can cause malformed payloads to be interpreted as id = 0 or active = false.
 
-Bật feature giúp từ chối null rõ ràng. Nếu nghiệp vụ cần phân biệt không gửi field, gửi null và gửi giá trị, hãy cân nhắc wrapper type (Long, Boolean), creator configuration hoặc mô hình presence-aware.
+Enabling the feature rejects null explicitly. If business logic needs to distinguish omitted fields, sent null, and sent values, consider wrapper types (Long, Boolean), creator configuration, or presence-aware models.
 
-### 6.3. Number thành enum
+### 6.3. Numbers to enums
 
-Giả sử:
+Suppose:
 
 ```java
 public enum AccountStatus {
@@ -404,40 +404,40 @@ public enum AccountStatus {
 }
 ```
 
-Nếu nhận JSON:
+If receiving JSON:
 
 ```json
 {"status": 1}
 ```
 
-Một số cấu hình Jackson có thể ánh xạ số 1 thành enum ở ordinal tương ứng. Ordinal phụ thuộc thứ tự khai báo enum; thêm hoặc sắp xếp lại enum constant có thể làm thay đổi ý nghĩa.
+Some Jackson configurations can map 1 to the enum at the corresponding ordinal. Ordinals depend on enum declaration order; adding or reordering enum constants can change meanings.
 
-Bật FAIL_ON_NUMBERS_FOR_ENUMS để yêu cầu client gửi tên hoặc dạng biểu diễn được định nghĩa rõ:
+Enable FAIL_ON_NUMBERS_FOR_ENUMS to require clients to send the enum name or explicitly defined representation:
 
 ```json
 {"status": "ACTIVE"}
 ```
 
-Nếu API dùng code riêng như "A" hoặc "S", hãy định nghĩa mapping tường minh thay vì phụ thuộc ordinal.
+If the API uses custom codes like "A" or "S", define an explicit mapping rather than relying on ordinals.
 
-## 7. Kiểm soát coercion chi tiết bằng CoercionConfig
+## 7. Granular Coercion Control with CoercionConfig
 
-Từ Jackson 2.12, Databind cung cấp cấu hình coercion chi tiết hơn thông qua CoercionConfig. Có thể chỉ định hành vi cho một nhóm kiểu Java và một dạng input cụ thể.
+Starting in Jackson 2.12, Databind provides finer coercion configuration via CoercionConfig. You can specify behavior for a Java type group and a particular input shape.
 
-Các hành động thường dùng:
+Commonly used actions:
 
-| CoercionAction | Ý nghĩa |
+| CoercionAction | Meaning |
 | --- | --- |
-| Fail | Từ chối chuyển đổi |
-| TryConvert | Thử chuyển đổi theo quy tắc của Jackson |
-| AsNull | Ánh xạ input thành null |
-| AsEmpty | Ánh xạ thành giá trị rỗng/mặc định phù hợp với kiểu |
+| Fail | Reject conversion |
+| TryConvert | Attempt conversion per Jackson's rules |
+| AsNull | Map input to null |
+| AsEmpty | Map to an empty/default value appropriate for the type |
 
-Các dạng input có thể cấu hình gồm string, integer, float, boolean, array, object và các dạng rỗng tương ứng.
+Configurable input shapes include string, integer, float, boolean, array, object, and corresponding empty shapes.
 
-### 7.1. Từ chối string cho kiểu số nguyên
+### 7.1. Rejecting strings for integer types
 
-Ví dụ yêu cầu property integer phải là JSON number, không chấp nhận chuỗi "21":
+Example requiring integer properties to be JSON numbers, rejecting the string "21":
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -449,21 +449,21 @@ mapper.coercionConfigFor(LogicalType.Integer)
     );
 ```
 
-Với cấu hình này:
+With this configuration:
 
 ```json
 {"age": 21}
 ```
 
-được chấp nhận, còn:
+is accepted, whereas:
 
 ```json
 {"age": "21"}
 ```
 
-bị từ chối khi bind vào kiểu integer.
+is rejected when binding to an integer type.
 
-Cần import các kiểu cấu hình:
+Import the configuration types:
 
 ```java
 import com.fasterxml.jackson.databind.cfg.CoercionAction;
@@ -471,9 +471,9 @@ import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.type.LogicalType;
 ```
 
-### 7.2. Từ chối số thập phân cho integer
+### 7.2. Rejecting decimals for integers
 
-Nếu không muốn cắt phần thập phân:
+If fractional truncation is unwanted:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Integer)
@@ -483,9 +483,9 @@ mapper.coercionConfigFor(LogicalType.Integer)
     );
 ```
 
-Khi đó JSON number 21.5 không được chuyển thành integer một cách âm thầm. Nếu hợp đồng cần số nguyên, client phải gửi 21.
+JSON number 21.5 will then not silently convert to an integer. If the contract needs an integer, the client must send 21.
 
-### 7.3. Từ chối string cho boolean
+### 7.3. Rejecting strings for booleans
 
 ```java
 mapper.coercionConfigFor(LogicalType.Boolean)
@@ -495,42 +495,42 @@ mapper.coercionConfigFor(LogicalType.Boolean)
     );
 ```
 
-Cấu hình này yêu cầu boolean phải được gửi bằng literal JSON true hoặc false, không phải string "true" hoặc "false".
+This configuration requires booleans to be sent using JSON literals true or false, not strings "true" or "false".
 
-### 7.4. Cấu hình theo kiểu cụ thể hoặc logical type
+### 7.4. Configuring by specific type or logical type
 
-coercionConfigFor(LogicalType) áp dụng cho nhóm kiểu logic, ví dụ integer, float, boolean, enum hoặc textual. Khi cần chính sách cho một class cụ thể, Jackson cũng có API cấu hình theo kiểu Java cụ thể ở các phiên bản hỗ trợ.
+coercionConfigFor(LogicalType) applies to logical type groups such as integer, float, boolean, enum, or textual. When a policy is needed for a specific class, Jackson also has APIs targeting specific Java types in supported versions.
 
-Không nên đặt một quy tắc coercion quá rộng nếu chỉ một field cần xử lý đặc biệt. Hãy cân nhắc DTO riêng, kiểu wrapper hoặc cấu hình ở phạm vi hẹp để tránh ảnh hưởng tới các property không liên quan.
+Do not set overly broad coercion rules if only a single field needs special handling. Consider separate DTOs, wrapper types, or narrow-scoped configuration to avoid affecting unrelated properties.
 
-## 8. Tính năng chấp nhận scalar/array
+## 8. Scalar/Array Acceptance Features
 
-Hai feature dễ bị nhầm lẫn:
+Two easily confused features:
 
-- ACCEPT_SINGLE_VALUE_AS_ARRAY: cho phép một scalar trở thành collection có một phần tử.
-- UNWRAP_SINGLE_VALUE_ARRAYS: cho phép array có đúng một phần tử trở thành scalar.
+- ACCEPT_SINGLE_VALUE_AS_ARRAY: allows a scalar to become a single-element collection.
+- UNWRAP_SINGLE_VALUE_ARRAYS: allows an array with strictly one element to become a scalar.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record SearchRequest(List<String> tags) {}
 ```
 
-JSON array chuẩn:
+Standard JSON array:
 
 ```json
 {"tags": ["java", "jackson"]}
 ```
 
-Input scalar:
+Scalar input:
 
 ```json
 {"tags": "java"}
 ```
 
-Nếu bật ACCEPT_SINGLE_VALUE_AS_ARRAY, Jackson có thể ánh xạ "java" thành List.of("java"). Nếu tắt, kiểu input không khớp collection sẽ bị từ chối.
+If ACCEPT_SINGLE_VALUE_AS_ARRAY is enabled, Jackson can map "java" to List.of("java"). If disabled, the input type mismatch with the collection is rejected.
 
-Chiều ngược lại, với property Java là String:
+In the opposite direction, with a String Java property:
 
 ```java
 public record LabelRequest(String label) {}
@@ -542,13 +542,13 @@ Payload:
 {"label": ["primary"]}
 ```
 
-UNWRAP_SINGLE_VALUE_ARRAYS cho phép lấy "primary" từ array một phần tử. Nếu array có nhiều phần tử, mapping vẫn không phù hợp với scalar đích.
+UNWRAP_SINGLE_VALUE_ARRAYS allows extracting "primary" from the single-element array. If the array has multiple elements, mapping still fails for the scalar target.
 
-Đây là tiện ích tương thích cho nguồn dữ liệu không nhất quán. Với API mới, nên yêu cầu client gửi một hình dạng duy nhất để giảm mơ hồ.
+These are compatibility utilities for inconsistent data sources. For new APIs, require clients to send a single consistent shape to reduce ambiguity.
 
-## 9. Cấu hình mở rộng cú pháp và coercion không nên trộn lẫn
+## 9. Relaxed Syntax and Coercion Should Not Be Conflated
 
-Có thể tạo một mapper chấp nhận cú pháp legacy nhưng vẫn giữ coercion nghiêm ngặt:
+You can create a mapper that accepts legacy syntax while keeping coercion strict:
 
 ```java
 JsonFactory legacyFactory = JsonFactory.builder()
@@ -568,28 +568,28 @@ legacySyntaxStrictBinding.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.String, CoercionAction.Fail);
 ```
 
-Mapper này chấp nhận một số extension cú pháp nhưng vẫn từ chối unknown property, null cho primitive, enum ordinal và string chuyển thành integer theo quy tắc đã cấu hình.
+This mapper accepts several syntax extensions while still rejecting unknown properties, nulls for primitives, enum ordinals, and string-to-integer conversions per the configured rules.
 
-Ngược lại, một mapper có thể đọc JSON chuẩn nhưng cho phép coercion. Hai trục độc lập, vì vậy hãy mô tả chính sách của ứng dụng theo từng trục thay vì gọi chung là strict hoặc lenient.
+Conversely, a mapper can read standard JSON while permitting coercion. These are two independent axes, so describe your application's policy along each axis rather than labeling it generically as strict or lenient.
 
-## 10. Chọn chính sách theo nguồn dữ liệu
+## 10. Choosing Policies by Data Source
 
-| Nguồn dữ liệu | Parser | Databind | Lý do |
+| Data source | Parser | Databind | Reason |
 | --- | --- | --- | --- |
-| Public REST API mới | JSON chuẩn | Nghiêm ngặt với unknown field và coercion quan trọng | Hợp đồng cần rõ ràng, lỗi được phát hiện sớm |
-| File cấu hình legacy | Chỉ bật extension thực sự xuất hiện | Bind theo schema và kiểm tra kiểu | Hỗ trợ định dạng cũ trong phạm vi file đó |
-| Webhook từ đối tác | Ưu tiên JSON chuẩn | Có thể bỏ qua unknown field nếu hợp đồng cho phép mở rộng | Producer có thể thêm field mới |
-| Message nội bộ có schema version | JSON chuẩn | Ràng buộc theo version/schema | Lỗi schema cần được phát hiện, không nên bị che |
-| Dữ liệu do người dùng nhập tự do | Parser chuẩn | Coercion có chọn lọc, validation rõ ràng | Tránh tự diễn giải input theo nhiều cách |
-| Import dữ liệu cũ | Mapper tương thích riêng | Quy tắc chuyển đổi được ghi nhận | Có thể cần chuyển đổi rồi chuẩn hóa sang schema mới |
+| New public REST API | Standard JSON | Strict on unknown fields and critical coercions | Contract must be clear, errors caught early |
+| Legacy config file | Enable only extensions actually present | Bind to schema and validate types | Supports legacy format within that file's scope |
+| Partner webhook | Prefer standard JSON | May ignore unknown fields if contract allows evolution | Producer may add new fields |
+| Internal versioned-schema message | Standard JSON | Enforce by version/schema | Schema errors must be surfaced, not hidden |
+| Free-form user input | Standard parser | Selective coercion, explicit validation | Avoid interpreting input in multiple ways |
+| Legacy data import | Dedicated compatibility mapper | Documented conversion rules | May need conversion then normalization to new schema |
 
-Một nguyên tắc hữu ích là **đặt mapper theo ranh giới dữ liệu**. File cấu hình legacy có thể dùng factory riêng; API công khai dùng mapper nghiêm ngặt; message có version schema dùng cấu hình tương ứng. Không nên bật extension trên mapper toàn cục chỉ để đọc một file cũ.
+A helpful principle is **scoping mappers by data boundary**. Legacy config files can use a dedicated factory; public APIs use a strict mapper; versioned-schema messages use matching configurations. Do not enable extensions on a global mapper just to read one legacy file.
 
-## 11. Kiểm thử cấu hình nghiêm ngặt và mở rộng
+## 11. Testing Strict and Relaxed Configurations
 
-Cần kiểm thử cả hai chiều: input hợp lệ phải đọc được, input nằm ngoài chính sách phải bị từ chối.
+Test both directions: valid inputs must be readable, and out-of-policy inputs must be rejected.
 
-### 11.1. Test cú pháp chuẩn và cú pháp mở rộng
+### 11.1. Testing standard syntax and relaxed syntax
 
 ```java
 @Test
@@ -616,7 +616,7 @@ void relaxedParserAcceptsSingleQuotedString() throws Exception {
 }
 ```
 
-### 11.2. Test unknown property
+### 11.2. Testing unknown properties
 
 ```java
 @Test
@@ -636,7 +636,7 @@ void strictBindingRejectsUnknownProperty() {
 }
 ```
 
-### 11.3. Test coercion string sang integer
+### 11.3. Testing string-to-integer coercion
 
 ```java
 @Test
@@ -660,7 +660,7 @@ void rejectsStringForIntegerProperty() {
 }
 ```
 
-### 11.4. Test duplicate key
+### 11.4. Testing duplicate keys
 
 ```java
 @Test
@@ -680,92 +680,92 @@ void rejectsDuplicateObjectKeys() {
 }
 ```
 
-### 11.5. Test theo ma trận input
+### 11.5. Input matrix testing
 
-Với mỗi DTO quan trọng, tạo test cho:
+For each important DTO, write tests for:
 
-- Property đúng kiểu.
-- Property sai kiểu.
-- Property không xuất hiện.
-- Property có explicit null.
-- Property không được nhận diện.
-- String số và number thập phân khi đích là integer.
-- Scalar khi đích là List.
-- Array một phần tử khi đích là scalar.
-- JSON có comment, dấu nháy đơn hoặc trailing comma.
-- Object có key trùng lặp.
+- Properly typed properties.
+- Mistyped properties.
+- Omitted properties.
+- Properties with explicit null.
+- Unrecognized properties.
+- Numeric strings and decimal numbers when target is integer.
+- Scalars when target is List.
+- Single-element arrays when target is scalar.
+- JSON with comments, single quotes, or trailing commas.
+- Objects with duplicate keys.
 
-Các test này giúp chính sách được ghi lại bằng hành vi thực tế thay vì phụ thuộc vào mặc định của một phiên bản thư viện.
+These tests document policies through actual behavior rather than relying on defaults of a specific library version.
 
-## 12. Lưu ý khi tích hợp Spring Boot
+## 12. Notes on Spring Boot Integration
 
-Spring Boot có thể cấu hình ObjectMapper thông qua auto-configuration, builder customizer, module trên classpath và property riêng. Vì vậy, một mapper tạo bằng new ObjectMapper() trong unit test có thể không giống mapper xử lý HTTP request thực tế.
+Spring Boot may configure ObjectMapper through auto-configuration, builder customizers, classpath modules, and its own properties. Consequently, a mapper created via new ObjectMapper() in a unit test may not match the mapper handling actual HTTP requests.
 
-Khi cấu hình strictness trong Spring Boot:
+When configuring strictness in Spring Boot:
 
-1. Kiểm tra version Jackson do Spring Boot dependency management chọn.
-2. Xác định bean ObjectMapper nào được HTTP message converter sử dụng.
-3. Đặt parser feature trên JsonFactory của mapper/builder tương ứng.
-4. Đặt Databind feature và coercion policy trên đúng mapper.
-5. Kiểm tra cấu hình có ảnh hưởng tới endpoint khác hay không.
-6. Viết integration test gửi HTTP body thực tế để xác nhận status code, error response và Content-Type.
+1. Check the Jackson version selected by Spring Boot dependency management.
+2. Identify which ObjectMapper bean is used by the HTTP message converter.
+3. Set parser features on the corresponding mapper/builder's JsonFactory.
+4. Set Databind features and coercion policies on the right mapper.
+5. Check whether the configuration affects other endpoints.
+6. Write integration tests sending real HTTP bodies to verify status codes, error responses, and Content-Type.
 
-Không nên thay bean mapper toàn cục nếu chỉ một endpoint hoặc một nguồn file cần cú pháp mở rộng. Có thể dùng reader/mapper riêng ở service boundary để giới hạn phạm vi tương thích.
+Do not alter the global mapper bean if only one endpoint or file source needs relaxed syntax. Use a dedicated reader/mapper at the service boundary to limit compatibility scope.
 
-Nếu dự án có nhiều ObjectMapper, hãy đặt tên và mục đích rõ ràng, ví dụ mapper cho public API, mapper cho file legacy hoặc mapper cho event version cụ thể.
+If a project has multiple ObjectMappers, give them clear names and purposes—for example, a mapper for public APIs, a mapper for legacy files, or a mapper for specific event versions.
 
-## 13. Lỗi thường gặp và cách định vị
+## 13. Common Errors and Pinpointing Causes
 
-| Dấu hiệu | Lớp xử lý | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Processing layer | Possible cause | What to check |
 | --- | --- | --- | --- |
-| Parser báo lỗi ở dấu nháy đơn | Jackson Core | ALLOW_SINGLE_QUOTES đang tắt | Kiểm tra JsonFactory và feature đọc |
-| Parser không chấp nhận comment | Jackson Core | Comment không thuộc JSON chuẩn | Xác nhận nguồn có thật sự cần comment không |
-| Lỗi ở dấu phẩy trước dấu đóng object hoặc array | Jackson Core | Trailing comma không được bật | Kiểm tra ALLOW_TRAILING_COMMA |
-| String "21" không bind vào int | Databind | Coercion string sang integer bị từ chối | Kiểm tra CoercionConfig và kiểu đích |
-| 21.5 không bind vào int | Databind | Float-to-integer coercion bị từ chối hoặc feature liên quan | Kiểm tra CoercionConfig |
-| Unknown property gây lỗi | Databind | FAIL_ON_UNKNOWN_PROPERTIES bật | Kiểm tra schema và chính sách unknown field |
-| Null không bind vào primitive | Databind | FAIL_ON_NULL_FOR_PRIMITIVES bật | Dùng wrapper nếu null có ý nghĩa |
-| Number không bind vào enum | Databind | FAIL_ON_NUMBERS_FOR_ENUMS bật | Gửi enum name/code theo hợp đồng |
-| Scalar không bind vào List | Databind | ACCEPT_SINGLE_VALUE_AS_ARRAY tắt | Gửi array chuẩn hoặc bật riêng nếu cần tương thích |
-| Duplicate key gây lỗi | Parser | STRICT_DUPLICATE_DETECTION bật | Xác định producer tạo key trùng |
+| Parser fails on single quotes | Jackson Core | ALLOW_SINGLE_QUOTES is disabled | Check JsonFactory and read features |
+| Parser rejects comments | Jackson Core | Comments are not standard JSON | Verify whether source truly requires comments |
+| Error on comma before closing brace/bracket | Jackson Core | Trailing comma is not enabled | Check ALLOW_TRAILING_COMMA |
+| String "21" fails to bind to int | Databind | String-to-integer coercion is rejected | Check CoercionConfig and target type |
+| 21.5 fails to bind to int | Databind | Float-to-integer coercion or related feature disabled | Check CoercionConfig |
+| Unknown property causes error | Databind | FAIL_ON_UNKNOWN_PROPERTIES enabled | Check schema and unknown-field policy |
+| Null fails to bind to primitive | Databind | FAIL_ON_NULL_FOR_PRIMITIVES enabled | Use wrapper if null is meaningful |
+| Number fails to bind to enum | Databind | FAIL_ON_NUMBERS_FOR_ENUMS enabled | Send enum name/code per contract |
+| Scalar fails to bind to List | Databind | ACCEPT_SINGLE_VALUE_AS_ARRAY disabled | Send standard array or enable specifically for compatibility |
+| Duplicate key causes error | Parser | STRICT_DUPLICATE_DETECTION enabled | Identify producer generating duplicate keys |
 
-Khi debug, hãy đọc loại exception và vị trí lỗi. Nếu lỗi xuất hiện trước khi có DTO/property path, thường là parser. Nếu có thông tin kiểu đích và property gây lỗi, thường là Databind. Nếu Jackson mapping thành công nhưng dữ liệu bị từ chối, kiểm tra validation nghiệp vụ.
+When debugging, read the exception type and error location. If the error occurs before a DTO/property path exists, it is typically the parser. If target type and offending property details are present, it is typically Databind. If Jackson mapping succeeds yet data is rejected, check business validation.
 
-## 14. Quy trình xây dựng cấu hình phù hợp
+## 14. Process for Building the Right Configuration
 
-Khi tích hợp một nguồn dữ liệu mới:
+When integrating a new data source:
 
-### Bước 1 — Xác định định dạng nguồn
+### Step 1 — Identify the source format
 
-Kiểm tra payload thực tế. Đó có phải JSON chuẩn không? Có comment, dấu nháy đơn, field không quote, dấu phẩy thừa hoặc number không chuẩn không?
+Inspect actual payloads. Is it standard JSON? Are there comments, single quotes, unquoted fields, trailing commas, or non-standard numbers?
 
-### Bước 2 — Giữ parser chuẩn làm điểm xuất phát
+### Step 2 — Start with the standard parser
 
-Dùng JsonFactory mặc định. Chỉ bật từng JsonReadFeature nếu có ví dụ đầu vào thực tế yêu cầu nó.
+Use the default JsonFactory. Enable individual JsonReadFeature options only if real input examples require them.
 
-### Bước 3 — Xác định schema Java đích
+### Step 3 — Define the target Java schema
 
-Chọn DTO/record, Map/List hoặc JsonNode. Khai báo generic type đầy đủ để Jackson biết cấu trúc collection lồng nhau.
+Choose DTOs/records, Map/List, or JsonNode. Declare full generic types so Jackson knows nested collection structures.
 
-### Bước 4 — Quyết định chính sách coercion
+### Step 4 — Decide coercion policies
 
-Với từng property, quyết định có chấp nhận string số, float thành integer, null cho primitive, enum ordinal hoặc scalar thành array không.
+For each property, decide whether to accept numeric strings, floats to integers, null for primitives, enum ordinals, or scalars to arrays.
 
-### Bước 5 — Quyết định unknown field và duplicate key
+### Step 5 — Decide unknown fields and duplicate keys
 
-Xác định producer có thể mở rộng schema không. Với payload cần chính xác, bật unknown-property failure và duplicate detection. Với webhook mở rộng, có thể bỏ qua unknown field ở DTO cụ thể.
+Determine whether the producer can evolve the schema. For payloads requiring strictness, enable unknown-property failure and duplicate detection. For extensible webhooks, unknown fields may be ignored on specific DTOs.
 
-### Bước 6 — Viết test ranh giới
+### Step 6 — Write boundary tests
 
-Test các payload đúng, sai cú pháp, sai kiểu, null, missing, unknown field và key trùng. Kiểm thử trên đúng mapper được ứng dụng sử dụng.
+Test valid payloads, malformed syntax, mistyped values, nulls, missing fields, unknown fields, and duplicate keys. Test against the exact mapper used by the application.
 
-### Bước 7 — Cô lập cấu hình tương thích
+### Step 7 — Isolate compatibility configurations
 
-Nếu một nguồn legacy cần cú pháp mở rộng, dùng mapper/factory riêng cho nguồn đó. Sau khi đọc, có thể chuẩn hóa thành DTO hoặc JSON chuẩn để các lớp còn lại xử lý thống nhất.
+If a legacy source requires relaxed syntax, use a dedicated mapper/factory for that source. After reading, normalize into DTOs or standard JSON so the remaining layers process uniformly.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Hands-On Exercise
 
-Tạo DTO:
+Create the DTO:
 
 ```java
 public record UserInput(
@@ -782,34 +782,34 @@ public enum AccountStatus {
 }
 ```
 
-Thực hiện các trường hợp:
+Perform the following cases:
 
-1. Đọc JSON chuẩn với property được quote và string được double quote.
-2. Thử JSON có comment và xác nhận mapper chuẩn từ chối.
-3. Bật ALLOW_JAVA_COMMENTS và xác nhận parser đọc được.
-4. Thử single quote, unquoted field name và trailing comma từng trường hợp riêng.
-5. Thử age là string "21" và number 21.5.
-6. Cấu hình CoercionConfig để từ chối string/float cho integer.
-7. Thử active là string "true" rồi chuyển sang boolean literal.
-8. Thử status là number ordinal và bật FAIL_ON_NUMBERS_FOR_ENUMS.
-9. Thêm field admin không có trong DTO và kiểm tra unknown-property policy.
-10. Thêm duplicate key status và bật strict duplicate detection.
-11. So sánh kết quả với mapper dùng cho HTTP trong Spring Boot.
-12. Viết bảng chính sách ghi rõ nguồn nào được phép dùng cú pháp mở rộng và những coercion nào được chấp nhận.
+1. Read standard JSON with quoted properties and double-quoted strings.
+2. Try JSON with comments and confirm the standard mapper rejects it.
+3. Enable ALLOW_JAVA_COMMENTS and confirm the parser reads it.
+4. Test single quotes, unquoted field names, and trailing commas individually.
+5. Test age as string "21" and number 21.5.
+6. Configure CoercionConfig to reject string/float for integers.
+7. Test active as string "true", then switch to a boolean literal.
+8. Test status as an ordinal number and enable FAIL_ON_NUMBERS_FOR_ENUMS.
+9. Add an admin field absent from the DTO and check the unknown-property policy.
+10. Add a duplicate status key and enable strict duplicate detection.
+11. Compare results with the mapper used for HTTP in Spring Boot.
+12. Write a policy table documenting which sources may use relaxed syntax and which coercions are permitted.
 
-Bài thực hành hoàn thành khi có thể chỉ ra lỗi phát sinh ở parser, Databind hay validation, và giải thích được từng feature thay đổi hành vi nào.
+The exercise is complete when you can pinpoint whether an error originates in the parser, Databind, or validation, and explain what behavior each feature changes.
 
-## 16. Nguyên tắc ghi nhớ
+## 16. Key Principles to Remember
 
-- JSON chuẩn không có comment, single quote, unquoted field name, trailing comma, leading plus hoặc leading zero tùy tiện.
-- JsonReadFeature thuộc Jackson Core và kiểm soát cú pháp đầu vào.
-- DeserializationFeature và CoercionConfig thuộc Databind, kiểm soát mapping và chuyển kiểu.
-- Một JSON document có thể parse thành công nhưng vẫn không bind được vào kiểu Java đích.
-- FAIL_ON_UNKNOWN_PROPERTIES, FAIL_ON_NULL_FOR_PRIMITIVES và FAIL_ON_NUMBERS_FOR_ENUMS giúp ràng buộc input theo schema.
-- ACCEPT_SINGLE_VALUE_AS_ARRAY và UNWRAP_SINGLE_VALUE_ARRAYS là các tiện ích coercion, không phải cú pháp JSON mở rộng.
-- STRICT_DUPLICATE_DETECTION giúp từ chối object có key trùng.
-- Chỉ bật extension mà nguồn dữ liệu thực sự cần; tránh bật toàn bộ trên mapper toàn cục.
-- Test trên đúng ObjectMapper/JsonFactory của ứng dụng, nhất là khi Spring Boot có auto-configuration.
-- Parser, Databind và validation là ba bước khác nhau; xử lý lỗi ở đúng tầng.
+- Standard JSON has no comments, single quotes, unquoted field names, trailing commas, or arbitrary leading plus signs/zeros.
+- JsonReadFeature belongs to Jackson Core and controls input syntax.
+- DeserializationFeature and CoercionConfig belong to Databind, controlling mapping and type conversion.
+- A JSON document can parse successfully yet still fail to bind to the target Java type.
+- FAIL_ON_UNKNOWN_PROPERTIES, FAIL_ON_NULL_FOR_PRIMITIVES, and FAIL_ON_NUMBERS_FOR_ENUMS help constrain inputs to the schema.
+- ACCEPT_SINGLE_VALUE_AS_ARRAY and UNWRAP_SINGLE_VALUE_ARRAYS are coercion utilities, not relaxed JSON syntax.
+- STRICT_DUPLICATE_DETECTION helps reject objects with duplicate keys.
+- Enable only extensions the data source genuinely needs; avoid enabling everything on a global mapper.
+- Test on the application's actual ObjectMapper/JsonFactory, especially when Spring Boot auto-configuration is present.
+- Parser, Databind, and validation are three distinct steps; handle errors at the right layer.
 
-Khi phân biệt cấu hình nghiêm ngặt và cú pháp mở rộng, hãy bắt đầu bằng JSON chuẩn, quyết định riêng parser feature và coercion policy, rồi xác nhận chính sách bằng test trên đúng ranh giới dữ liệu.
+When distinguishing strict configuration from relaxed syntax, start with standard JSON, decide parser features and coercion policies separately, and verify the policy with tests right at the data boundary.

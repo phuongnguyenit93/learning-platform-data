@@ -1,8 +1,8 @@
-# Biểu diễn lỗi kiểm tra hợp lệ với đường dẫn trường và nhiều vi phạm
+# Representing Validation Errors with Field Paths and Multiple Violations
 
-## 1. Vì sao chỉ trả “Dữ liệu không hợp lệ” là chưa đủ?
+## 1. Why Returning Only "Invalid Data" Is Not Enough
 
-Một đối tác gửi yêu cầu tạo giao hàng. Request có tám vấn đề: mã đơn sai mẫu, tên người nhận rỗng, số điện thoại sai định dạng, hai kiện có cân nặng ngoài giới hạn, thiếu địa chỉ giao tận nhà, lại có mã điểm lấy hàng không phù hợp và thời gian không hợp lệ. Nếu API chỉ trả:
+A partner sends a shipment creation request. The request has eight issues: malformed order ID pattern, empty recipient name, invalid phone format, two packages with out-of-range weights, missing home delivery address, an invalid pickup point ID, and an invalid timestamp. If the API returns only:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -11,33 +11,33 @@ Content-Type: application/json
 {"message": "Invalid request"}
 ```
 
-thì phía gọi không biết **trường nào** cần sửa. Họ phải đoán, gọi lại nhiều lần, có thể ghi log toàn bộ dữ liệu cá nhân để điều tra, làm tăng tải và độ trễ tích hợp. Một hợp đồng lỗi hữu ích cần trả lời được:
+then the caller has no idea **which fields** need fixing. They must guess, make repeated calls, possibly log full personal data to investigate, increasing integration load and latency. A useful error contract must answer:
 
-1. **Request thất bại vì loại lỗi nào?** Sai cú pháp JSON, vi phạm schema, điều kiện liên trường, phân quyền hay xung đột nghiệp vụ?
-2. **Lỗi nằm ở đâu?** Body, query, path parameter hoặc header; với JSON lồng nhau, chỉ đúng thuộc tính hoặc phần tử mảng.
-3. **Có bao nhiêu vi phạm có thể xác định an toàn?** Client có thể sửa nhiều trường trong một lần thay vì gửi thử từng lỗi.
-4. **Bên gọi nên dựa vào dữ liệu nào để xử lý?** HTTP status, mã lỗi ổn định và đường dẫn trường; không phân nhánh logic dựa vào câu thông báo tự nhiên.
-5. **API đã thực hiện tác dụng phụ nào chưa?** Với lỗi validation được cam kết từ chối toàn bộ, không được tạo một phần giao hàng ngoài ý muốn.
+1. **What kind of error caused the failure?** Malformed JSON syntax, schema violation, cross-field constraint, authorization, or business conflict?
+2. **Where is the error?** Body, query, path parameter, or header; for nested JSON, the exact property or array element.
+3. **How many violations can be safely identified?** Clients can fix multiple fields in a single pass instead of probing one error at a time.
+4. **Which data should the caller rely on to handle it?** HTTP status, stable error codes, and field paths; never branch logic on natural-language message wording.
+5. **Did the API execute any side effects?** For validation errors committed to total rejection, no unintended partial shipment may be created.
 
-Trong chương **Thiết kế lỗi như một phần của hợp đồng**, lỗi không phải nội dung tùy ý thêm sau khi lập trình xong. Nó là **một loại response có schema và ngữ nghĩa ổn định**, tương tự response thành công. Việc thiết kế này phục vụ mục tiêu xây dựng API tích hợp tin cậy, an toàn, có khả năng kiểm thử và phát triển tương thích giữa nhiều hệ thống.
+In the **Designing Errors as Part of the Contract** chapter, errors are not arbitrary text added after coding finishes. They are **a response category with stable schemas and semantics**, just like success responses. Designing this supports reliable, secure, testable, and backward-compatible integration APIs across systems.
 
-### 1.1. Phân biệt lỗi tổng thể và từng vi phạm
+### 1.1. Distinguishing Overall Errors from Individual Violations
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **HTTP status** | Tín hiệu lớp HTTP về kết quả request | `422 Unprocessable Content` |
-| **Mã lỗi tổng thể** | Phân loại nguyên nhân ở cấp request | `INPUT_VALIDATION_FAILED` |
-| **Vi phạm (violation)** | Một quy tắc cụ thể không được đáp ứng | `OUT_OF_RANGE` ở `/packages/0/weightGrams` |
-| **Đường dẫn trường** | Xác định vị trí dữ liệu bị ảnh hưởng | `/recipient/phone` |
-| **Thông điệp cho người đọc** | Giúp sửa lỗi, có thể bản địa hóa | “Số điện thoại không đúng định dạng” |
-| **Thông số của quy tắc** | Giới hạn hoặc điều kiện có thể dùng hiển thị | `{"minimum": 1, "maximum": 30000}` |
-| **Request/correlation ID** | Liên hệ phản hồi với log và trace | `req-7731` |
+| **HTTP status** | HTTP-layer signal of request outcome | `422 Unprocessable Content` |
+| **Overall error code** | Request-level root cause classification | `INPUT_VALIDATION_FAILED` |
+| **Violation** | A specific rule that was not satisfied | `OUT_OF_RANGE` at `/packages/0/weightGrams` |
+| **Field path** | Locates the affected data | `/recipient/phone` |
+| **Human-readable message** | Helps fix the issue; localizable | "Phone number format is invalid" |
+| **Rule parameters** | Limits or conditions useful for display | `{"minimum": 1, "maximum": 30000}` |
+| **Request/correlation ID** | Links response to logs and traces | `req-7731` |
 
-Một request có thể nhận **một lỗi tổng thể nhưng nhiều vi phạm**. Đó không phải nhiều HTTP response và cũng không có nghĩa server đã xử lý thành công một phần dữ liệu.
+A single request can receive **one overall error with multiple violations**. That does not mean multiple HTTP responses, nor does it mean the server partially committed valid fields.
 
-## 2. Hợp đồng mẫu: API tạo yêu cầu giao hàng
+## 2. Sample Contract: Shipment Request Creation API
 
-Để minh họa nhất quán, giả sử API nhận:
+To illustrate consistently, assume the API accepts:
 
 ```http
 POST /v1/shipment-requests HTTP/1.1
@@ -50,39 +50,39 @@ Accept: application/json
   "orderId": "ORD-5831",
   "deliveryMethod": "HOME_DELIVERY",
   "recipient": {
-    "name": "Nguyễn An",
+    "name": "Nguyen An",
     "phone": "+84901234567"
   },
   "packages": [
     {"weightGrams": 1200}
   ],
   "deliveryAddress": {
-    "line1": "12 Nguyễn Trãi",
+    "line1": "12 Nguyen Trai",
     "countryCode": "VN"
   },
   "readyAt": "2026-12-01T09:00:00+07:00"
 }
 ```
 
-Hợp đồng minh họa quy định:
+The illustrative contract specifies:
 
-| Dữ liệu | Quy tắc |
+| Data | Rule |
 | --- | --- |
-| `orderId` | Bắt buộc; mẫu `^ORD-[A-Z0-9]{4,12}$` |
-| `deliveryMethod` | Bắt buộc; `HOME_DELIVERY` hoặc `PICKUP` |
-| `recipient.name` | Bắt buộc; chuỗi 1–80 Unicode code point |
-| `recipient.phone` | Bắt buộc; chuỗi dạng số điện thoại quốc tế theo quy tắc đã công bố |
-| `packages` | Mảng bắt buộc; 1–10 kiện |
-| `packages[i].weightGrams` | Số nguyên 1–30.000 gram |
-| `deliveryAddress` | Bắt buộc nếu `HOME_DELIVERY`; không cho phép khi `PICKUP` |
-| `deliveryAddress.line1` | Bắt buộc nếu có địa chỉ; chuỗi 1–160 ký tự |
-| `deliveryAddress.countryCode` | Bắt buộc nếu có địa chỉ; mã quốc gia được hỗ trợ |
-| `pickupPointId` | Bắt buộc nếu `PICKUP`; không cho phép khi `HOME_DELIVERY` |
-| `readyAt` | Bắt buộc; chuỗi thời gian RFC 3339 hợp lệ, có offset |
+| `orderId` | Required; pattern `^ORD-[A-Z0-9]{4,12}$` |
+| `deliveryMethod` | Required; `HOME_DELIVERY` or `PICKUP` |
+| `recipient.name` | Required; string of 1–80 Unicode code points |
+| `recipient.phone` | Required; international phone string per published rules |
+| `packages` | Required array; 1–10 packages |
+| `packages[i].weightGrams` | Integer 1–30,000 grams |
+| `deliveryAddress` | Required if `HOME_DELIVERY`; forbidden if `PICKUP` |
+| `deliveryAddress.line1` | Required if address present; string 1–160 characters |
+| `deliveryAddress.countryCode` | Required if address present; supported country code |
+| `pickupPointId` | Required if `PICKUP`; forbidden if `HOME_DELIVERY` |
+| `readyAt` | Required; valid RFC 3339 date-time string with offset |
 
-Ngoài cấu trúc, server còn kiểm tra **tổng khối lượng không quá 50.000 gram**, quyền với đơn và trạng thái đơn tại thời điểm ghi. Đây là những điều kiện nghiệp vụ có thể cần logic riêng, không nhất thiết được quyết định bởi JSON Schema.
+Beyond structure, the server checks **total weight does not exceed 50,000 grams**, permission on the order, and order state at write time. These are business conditions that may require custom logic rather than being decided solely by JSON Schema.
 
-### 2.1. Một body không hợp lệ với nhiều nguyên nhân
+### 2.1. An Invalid Body with Multiple Causes
 
 ```json
 {
@@ -101,20 +101,20 @@ Ngoài cấu trúc, server còn kiểm tra **tổng khối lượng không quá 
 }
 ```
 
-Đây là **JSON hợp lệ về cú pháp**. Server có thể parse thành object, sau đó phát hiện tám vi phạm: `orderId` không khớp pattern; `name` quá ngắn; `phone` sai định dạng; `weightGrams` ở phần tử 0 dưới mức tối thiểu; `weightGrams` ở phần tử 1 vượt mức tối đa; thiếu `deliveryAddress`; `pickupPointId` không được phép đối với giao tận nhà; và `readyAt` là ngày không tồn tại.
+This is **syntactically valid JSON**. The server can parse it into an object and detect eight violations: `orderId` fails the pattern; `name` is too short; `phone` is malformed; `weightGrams` at index 0 is below minimum; `weightGrams` at index 1 exceeds maximum; `deliveryAddress` is missing; `pickupPointId` is disallowed for home delivery; and `readyAt` is a nonexistent calendar date.
 
-Nếu hệ thống thực thi kiểm tra định dạng ngày giờ theo hợp đồng, nó có đủ thông tin để báo vi phạm về `readyAt`. Chỉ có keyword `format: "date-time"` trong JSON Schema không mặc nhiên bảo đảm mọi validator sẽ từ chối ngày sai: trong một số cấu hình Draft 2020-12, `format` chỉ là annotation.
+If the system enforces date-time format validation per contract, it has enough context to report the `readyAt` violation. Simply having `format: "date-time"` in JSON Schema does not automatically guarantee every validator rejects invalid dates: under some Draft 2020-12 configurations, `format` is treated as an annotation only.
 
-## 3. Một response lỗi có cấu trúc và nhiều vi phạm
+## 3. A Structured Error Response with Multiple Violations
 
-Có hai hướng thiết kế phổ biến:
+Two design directions are common:
 
-- Tạo **định dạng lỗi riêng** với một object `error` và mảng `violations`.
-- Dùng **Problem Details for HTTP APIs** (RFC 9457), media type `application/problem+json`, rồi mở rộng thêm các thuộc tính do API định nghĩa, ví dụ `code`, `requestId` và `violations`.
+- Create a **custom error format** with an `error` object and a `violations` array.
+- Use **Problem Details for HTTP APIs** (RFC 9457), media type `application/problem+json`, extended with API-defined properties such as `code`, `requestId`, and `violations`.
 
-Bài học chọn hướng thứ hai cho ví dụ chính. **RFC 9457 không định nghĩa sẵn một chuẩn mảng `violations` có cấu trúc bắt buộc**; đây là phần **mở rộng của hợp đồng API minh họa**. API khác có thể dùng định dạng riêng nếu ghi tài liệu và giữ nhất quán.
+This lesson picks the second direction for its primary example. **RFC 9457 does not predefine a standard `violations` array structure**; that is an **extension of the illustrative API contract**. Other APIs may use custom formats if documented and kept consistent.
 
-### 3.1. HTTP response minh họa
+### 3.1. Illustrative HTTP Response
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -126,7 +126,7 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/validation-error",
   "title": "Request validation failed",
   "status": 422,
-  "detail": "Yêu cầu có 8 vi phạm dữ liệu đầu vào",
+  "detail": "The request has 8 input data violations",
   "instance": "urn:example:problem-occurrence:req-7731",
   "code": "INPUT_VALIDATION_FAILED",
   "requestId": "req-7731",
@@ -135,102 +135,102 @@ Cache-Control: no-store
       "location": "body",
       "path": "/orderId",
       "code": "PATTERN_MISMATCH",
-      "message": "Mã đơn không đúng định dạng",
+      "message": "Order ID does not match the required format",
       "params": {"patternId": "ORDER_ID"}
     },
     {
       "location": "body",
       "path": "/recipient/name",
       "code": "TOO_SHORT",
-      "message": "Tên người nhận không được để rỗng",
+      "message": "Recipient name cannot be empty",
       "params": {"minLength": 1}
     },
     {
       "location": "body",
       "path": "/recipient/phone",
       "code": "INVALID_PHONE_FORMAT",
-      "message": "Số điện thoại không đúng định dạng được hỗ trợ"
+      "message": "Phone number does not match a supported format"
     },
     {
       "location": "body",
       "path": "/packages/0/weightGrams",
       "code": "OUT_OF_RANGE",
-      "message": "Khối lượng phải từ 1 đến 30000 gram",
+      "message": "Weight must be between 1 and 30000 grams",
       "params": {"minimum": 1, "maximum": 30000}
     },
     {
       "location": "body",
       "path": "/packages/1/weightGrams",
       "code": "OUT_OF_RANGE",
-      "message": "Khối lượng phải từ 1 đến 30000 gram",
+      "message": "Weight must be between 1 and 30000 grams",
       "params": {"minimum": 1, "maximum": 30000}
     },
     {
       "location": "body",
       "path": "/deliveryAddress",
       "code": "REQUIRED",
-      "message": "Cần địa chỉ khi giao tận nhà"
+      "message": "Delivery address is required for home delivery"
     },
     {
       "location": "body",
       "path": "/pickupPointId",
       "code": "FORBIDDEN_FOR_METHOD",
-      "message": "Không gửi điểm lấy hàng khi giao tận nhà"
+      "message": "Do not provide a pickup point for home delivery"
     },
     {
       "location": "body",
       "path": "/readyAt",
       "code": "INVALID_DATE_TIME",
-      "message": "Thời gian không tồn tại hoặc không đúng RFC 3339"
+      "message": "Timestamp does not exist or is not valid RFC 3339"
     }
   ],
   "truncated": false
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `422` là quy ước API chọn cho nội dung JSON parse được nhưng **không thể xử lý do các quy tắc validation**. Một API khác có thể chọn `400` cho lỗi schema và vẫn hợp lý nếu nhất quán.
-- `type` định danh **loại vấn đề**; `title` mô tả ngắn; `status` lặp lại status HTTP để hỗ trợ các tình huống đọc biểu diễn; `detail` mô tả tình huống cụ thể; `instance` định danh lần phát sinh lỗi theo cách ứng dụng lựa chọn.
-- `code` là **mã lỗi cấp request** ổn định dành cho client; `violations[].code` là **mã quy tắc cụ thể**, không phải status HTTP.
-- `location: "body"` cho biết đường dẫn trong phần JSON request, không phải URL trên máy chủ hay đường dẫn file.
-- `path` dùng cú pháp **JSON Pointer** để xác định vị trí trường, kể cả chỉ số phần tử trong mảng.
-- `params` là thông số hiển thị có thể an toàn để chia sẻ. Không bắt buộc mọi vi phạm phải có `params`.
-- `truncated: false` cho biết phản hồi **không bị giới hạn số vi phạm theo chính sách của ví dụ**; nếu có cắt bớt danh sách, server cần báo rõ.
+- `422` is the convention chosen by this API for parseable JSON that **cannot be processed due to validation rules**. Another API could choose `400` for schema errors and still be reasonable if consistent.
+- `type` identifies the **problem category**; `title` is a short summary; `status` echoes the HTTP status to aid contexts inspecting the representation alone; `detail` describes the specific incident; `instance` identifies the error occurrence as chosen by the application.
+- `code` is the stable **request-level error code** for clients; `violations[].code` is the **specific rule code**, not an HTTP status.
+- `location: "body"` indicates a path inside the JSON request body, not a server URL or filesystem path.
+- `path` uses **JSON Pointer** syntax to pinpoint the field location, including array indices.
+- `params` carries display parameters safe to share. Not every violation must include `params`.
+- `truncated: false` indicates the response **was not capped by the example policy's violation limit**; if truncated, the server must signal it clearly.
 
-**Lưu ý về `instance`:** một URI tham chiếu có thể giúp liên hệ lần phát sinh lỗi, nhưng không mặc định là endpoint có thể GET. Ở ví dụ này, `urn:example:problem-occurrence:req-7731` chỉ là định danh minh họa, không phải URI một tài nguyên công khai mà client có quyền truy cập.
+**Note on `instance`:** A reference URI helps correlate the incident, yet does not imply a `GET`-able endpoint. Here, `urn:example:problem-occurrence:req-7731` is purely an illustrative identifier, not a public resource URI accessible to clients.
 
-### 3.2. Các trường nào nên ổn định?
+### 3.2. Which Fields Should Remain Stable?
 
-| Trường | Client nên dùng để làm gì? | Có nên phụ thuộc nguyên văn? |
+| Field | What Should Clients Use It For? | Should Clients Depend on Exact Values? |
 | --- | --- | --- |
-| HTTP status | Phân biệt nhóm kết quả ở HTTP | Có, theo ngữ nghĩa và hợp đồng |
-| `type` | Nhận diện loại Problem Details | Có, nếu API công bố và quản lý URI này |
-| `code` | Phân nhánh xử lý ở cấp request | Có, theo bộ mã công bố |
-| `violations[].code` | Quyết định cách đánh dấu/sửa trường | Có, theo bộ mã công bố |
-| `location` + `path` | Gắn thông báo với vị trí input | Có, theo quy tắc vị trí và schema |
-| `params` | Hiển thị giới hạn, gợi ý sửa | Có điều kiện, theo từng mã quy tắc |
-| `message`/`detail` | Hiển thị và hỗ trợ người dùng | **Không** nên parse hoặc so chuỗi để ra quyết định |
-| `requestId` | Tìm log/trace và gửi yêu cầu hỗ trợ | Không dùng như định danh nghiệp vụ |
-| `truncated` | Biết danh sách còn có thể thiếu lỗi | Có, nếu đã được chuẩn hóa |
+| HTTP status | Distinguishing HTTP outcome classes | Yes, per semantics and contract |
+| `type` | Identifying Problem Details category | Yes, if published and managed by the API |
+| `code` | Request-level branching | Yes, per published code set |
+| `violations[].code` | Deciding how to highlight/fix fields | Yes, per published code set |
+| `location` + `path` | Attaching messages to input locations | Yes, per location rules and schema |
+| `params` | Displaying limits, correction hints | Conditionally, per rule code |
+| `message`/`detail` | Display and user support | **Never** parse or compare strings for decisions |
+| `requestId` | Searching logs/traces and filing support tickets | Never use as a business identifier |
+| `truncated` | Knowing the error list may be incomplete | Yes, if standardized |
 
-Khi sử dụng Problem Details, `status` trong body **không thay thế** status của HTTP response thực tế. Server phải giữ chúng nhất quán; client xử lý response HTTP nên ưu tiên status của thông điệp đang nhận khi quyết định ở tầng HTTP.
+When using Problem Details, `status` in the body **does not replace** the actual HTTP response status. Servers must keep them aligned; clients handling HTTP responses should prioritize the actual received status for HTTP-layer decisions.
 
-## 4. Đường dẫn trường JSON Pointer: xác định chính xác vị trí
+## 4. JSON Pointer Field Paths: Pinpointing Exact Locations
 
-**JSON Pointer** (RFC 6901) là cú pháp chỉ tới một vị trí trong một giá trị JSON. Trong dạng chuỗi JSON thường dùng tại trường `path`:
+**JSON Pointer** (RFC 6901) is a syntax referencing a location inside a JSON value. In the JSON string form commonly used in `path`:
 
-- Đường dẫn **rỗng `""`** chỉ toàn bộ giá trị JSON gốc.
-- `/recipient/name` chỉ trường `name` trong object `recipient`.
-- `/packages/0/weightGrams` chỉ trường cân nặng của phần tử mảng ở **chỉ số 0**.
-- Mỗi đoạn sau dấu `/` là một token; thứ tự token theo cấu trúc JSON.
+- The **empty string `""`** references the entire root JSON value.
+- `/recipient/name` references the `name` field inside the `recipient` object.
+- `/packages/0/weightGrams` references the weight field of the array element at **index 0**.
+- Each segment following `/` is a reference token ordered along the JSON structure.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "recipient": {
-    "name": "Nguyễn An"
+    "name": "Nguyen An"
   },
   "packages": [
     {"weightGrams": 1200},
@@ -239,23 +239,23 @@ Ví dụ:
 }
 ```
 
-| Pointer | Vị trí |
+| Pointer | Location |
 | --- | --- |
-| `""` | Toàn bộ JSON object |
-| `/recipient` | Object `recipient` |
-| `/recipient/name` | Thuộc tính `name` |
-| `/packages` | Mảng `packages` |
-| `/packages/0` | Phần tử đầu tiên |
-| `/packages/1/weightGrams` | Cân nặng của phần tử thứ hai |
+| `""` | Entire JSON object |
+| `/recipient` | `recipient` object |
+| `/recipient/name` | `name` property |
+| `/packages` | `packages` array |
+| `/packages/0` | First element |
+| `/packages/1/weightGrams` | Weight of the second element |
 
-### 4.1. Dấu `~` và `/` trong tên thuộc tính
+### 4.1. `~` and `/` Characters in Property Names
 
-Tên thuộc tính JSON **có thể chứa** dấu gạch chéo hoặc dấu ngã. Theo RFC 6901, khi đặt tên thuộc tính vào một token của JSON Pointer:
+JSON property names **can contain** slashes or tildes. Per RFC 6901, when encoding a property name into a JSON Pointer token:
 
-1. Thay `~` bằng `~0`.
-2. Thay `/` bằng `~1`.
+1. Replace `~` with `~0`.
+2. Replace `/` with `~1`.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -266,61 +266,61 @@ Ví dụ:
 }
 ```
 
-| Tên thuộc tính thật | Pointer |
+| Actual Property Name | Pointer |
 | --- | --- |
 | `sales/region` | `/metadata/sales~1region` |
 | `owner~team` | `/metadata/owner~0team` |
-| `a~1b` | `/metadata/a~01b` nếu thuộc tính này tồn tại |
+| `a~1b` | `/metadata/a~01b` if this property exists |
 
-Khi giải mã token, phải thay `~1` thành `/` **trước**, sau đó thay `~0` thành `~`. Ví dụ `~01` được giải mã thành chuỗi ký tự `~1`, **không** phải dấu `/`. Nhầm thứ tự có thể khiến client đánh dấu sai trường hoặc tạo rủi ro xử lý dữ liệu không tin cậy.
+When decoding a token, replace `~1` with `/` **first**, then replace `~0` with `~`. For example, `~01` decodes to the literal string `~1`, **not** `/`. Reversing that order causes clients to highlight the wrong field or introduces risks when handling untrusted data.
 
-### 4.2. Trường bắt buộc bị thiếu: pointer có thể chỉ nơi chưa có giá trị
+### 4.2. Missing Required Fields: Pointers Can Point Where No Value Exists Yet
 
-Giả sử request thiếu `deliveryAddress`. Trong response, API minh họa chọn:
+Suppose the request omits `deliveryAddress`. In the response, the illustrative API selects:
 
 ```json
 {
   "location": "body",
   "path": "/deliveryAddress",
   "code": "REQUIRED",
-  "message": "Thiếu trường deliveryAddress"
+  "message": "Missing deliveryAddress field"
 }
 ```
 
-**Pointer này biểu thị vị trí trường cần bổ sung nhưng hiện chưa tồn tại trong input.** Do đó, client không thể mặc định chạy “đọc giá trị theo `path`” rồi nhận được một giá trị. Hợp đồng cần nói rõ `path` là **vị trí trường liên quan đến vi phạm**, không phải lời hứa pointer luôn resolve được trong request đã gửi.
+**This pointer indicates where the field must be added, even though it does not yet exist in the input.** Hence, clients cannot blindly run "read value at `path`" expecting a value back. The contract must clarify that `path` is **the field location associated with the violation**, not a guarantee the pointer resolves inside the submitted request.
 
-Một lựa chọn khác là dùng pointer của object cha và bổ sung `field: "deliveryAddress"`. Cả hai đều có thể sử dụng được, **nhưng không nên trộn lẫn tùy hứng giữa các endpoint**. Bài này chọn trỏ trực tiếp tới trường thiếu để phía giao diện dễ ánh xạ.
+An alternative is pointing to the parent object and adding `field: "deliveryAddress"`. Both work, **but should never be mixed inconsistently across endpoints**. This lesson points directly to the missing field to simplify UI mapping.
 
-### 4.3. Lỗi toàn body và lỗi giữa nhiều trường
+### 4.3. Whole-Body Errors and Multi-Field Errors
 
-Nếu request đáng lẽ là object nhưng client gửi một array, vi phạm có thể trỏ tới gốc:
+If the request should be an object but the client sends an array, the violation can point to the root:
 
 ```json
 {
   "location": "body",
   "path": "",
   "code": "EXPECTED_OBJECT",
-  "message": "Body phải là một JSON object"
+  "message": "Body must be a JSON object"
 }
 ```
 
-Với quy tắc **tổng khối lượng tất cả kiện không quá 50.000 gram**, không có một trường `weightGrams` duy nhất là thủ phạm. Có thể dùng:
+For the rule **total weight of all packages must not exceed 50,000 grams**, no single `weightGrams` field is solely at fault. You can use:
 
 ```json
 {
   "location": "body",
   "path": "/packages",
   "code": "TOTAL_WEIGHT_EXCEEDED",
-  "message": "Tổng khối lượng vượt 50000 gram",
+  "message": "Total weight exceeds 50000 grams",
   "params": {"maximumTotalGrams": 50000}
 }
 ```
 
-Nếu cần một quy tắc phụ thuộc hai trường như `readyAt` phải trước `deliverBefore`, API có thể dùng `path: "/deliverBefore"` làm vị trí cần sửa và thêm `relatedPaths: ["/readyAt"]` theo hợp đồng mở rộng. Không nên lặp cùng một vi phạm thành hai lỗi giả chỉ để gắn được hai trường.
+For a two-field rule like `readyAt` must precede `deliverBefore`, the API can set `path: "/deliverBefore"` as the target to adjust and add `relatedPaths: ["/readyAt"]` per extension contract. Do not duplicate a single violation into two fake errors just to attach both fields.
 
-### 4.4. Phân biệt pointer trong body với query, path và header HTTP
+### 4.4. Distinguishing Body Pointers from HTTP Query, Path, and Header Parameters
 
-`/recipient/name` là **vị trí trong JSON body**, không phải đường dẫn URI `/v1/recipients/name`. Với tham số HTTP, nên công bố vị trí riêng:
+`/recipient/name` is a **location inside the JSON body**, not the URI path `/v1/recipients/name`. For HTTP parameters, publish a distinct location structure:
 
 ```json
 {
@@ -329,54 +329,54 @@ Nếu cần một quy tắc phụ thuộc hai trường như `readyAt` phải tr
       "location": "query",
       "name": "limit",
       "code": "OUT_OF_RANGE",
-      "message": "limit phải từ 1 đến 100"
+      "message": "limit must be between 1 and 100"
     },
     {
       "location": "path",
       "name": "orderId",
       "code": "PATTERN_MISMATCH",
-      "message": "Mã đơn không đúng cấu trúc"
+      "message": "Order ID format is invalid"
     },
     {
       "location": "header",
       "name": "If-Match",
       "code": "INVALID_HEADER_VALUE",
-      "message": "Header không đúng định dạng được yêu cầu"
+      "message": "Header does not match the required format"
     }
   ]
 }
 ```
 
-Ở ví dụ này, với `location = "body"` thì `path` là JSON Pointer; với `query`, `path` hoặc `header` thì dùng `name` là **tên tham số HTTP**, tránh diễn giải nhầm query string thành JSON. Cần công bố cách xử lý trường hợp một query parameter xuất hiện nhiều lần, header lặp hoặc tên header không phân biệt hoa/thường.
+In this example, when `location = "body"`, `path` is a JSON Pointer; for `query`, `path`, or `header`, `name` holds the **HTTP parameter name**, avoiding treating query strings as JSON. Publish how repeated query parameters, repeated headers, and case-insensitive header names are handled.
 
-**Không nên nhồi dữ liệu nhạy cảm của header `Authorization` vào `message` hoặc `params`**. Kiểm tra thông tin xác thực có thể cần response `401` riêng, không phải chỉ một `violation` thông thường.
+**Never embed sensitive `Authorization` header contents into `message` or `params`.** Credential validation failures generally warrant a dedicated `401` response, not an ordinary `violation`.
 
-## 5. Gộp nhiều vi phạm trong một response như thế nào?
+## 5. How to Aggregate Multiple Violations in One Response
 
-Một yêu cầu có thể sai ở nhiều trường độc lập. Trả nhiều vi phạm giúp client sửa một lần; nhưng gom lỗi cũng có giới hạn về bảo mật, chi phí tính toán và các điều kiện phụ thuộc.
+A request may fail on multiple independent fields. Returning multiple violations lets clients fix them in one pass; yet aggregation has boundaries around security, computation cost, and dependent conditions.
 
-### 5.1. Khi nào nên gom nhiều lỗi?
+### 5.1. When Should Multiple Errors Be Collected?
 
-- JSON **parse được**, body không vượt giới hạn và có thể đánh giá nhiều ràng buộc.
-- Các quy tắc độc lập, ví dụ `recipient.name` quá ngắn và `packages/0/weightGrams` bằng 0.
-- Client là một form hoặc hệ thống đồng bộ cần danh sách lỗi rõ ràng để sửa dữ liệu.
-- Việc thực hiện validation không cần truy vấn nhạy cảm hoặc không làm lộ trạng thái tài nguyên không có quyền.
+- The JSON **parses cleanly**, body size is within limits, and multiple constraints can be evaluated.
+- Rules are independent, e.g., `recipient.name` is too short and `packages/0/weightGrams` is `0`.
+- The client is a form or sync system needing a clear error list to fix data.
+- Validation does not require sensitive lookups or leak state of unauthorized resources.
 
-Nếu JSON bị cắt giữa chừng, không có cây dữ liệu hoàn chỉnh để đánh giá mọi field; **không nên bịa một mảng lỗi schema đầy đủ**. Nếu token không có quyền xem đối tượng, cũng không nên kiểm tra rồi tiết lộ toàn bộ trạng thái nội bộ để tạo danh sách lỗi.
+If JSON is truncated mid-stream, there is no complete data tree to validate every field; **do not fabricate a full schema error array**. If a token lacks access to an entity, do not validate and leak internal state just to build a violation list.
 
-### 5.2. Fail-fast và collect-all là hai lựa chọn hợp lệ
+### 5.2. Fail-Fast and Collect-All Are Both Valid Choices
 
-| Chiến lược | Ưu điểm | Hạn chế | Trường hợp phù hợp |
+| Strategy | Pros | Cons | Best Fit |
 | --- | --- | --- | --- |
-| **Fail-fast** | Ít chi phí; không xử lý sâu dữ liệu đáng ngờ | Client phải sửa và gửi lại từng lần | Cú pháp hỏng, auth thất bại, body quá lớn |
-| **Collect-all** | Client sửa nhiều lỗi trong một vòng; form dễ hiển thị | Tốn chi phí, cần quản lý thứ tự và giới hạn | Validation cấu trúc với dữ liệu đã được phép kiểm tra |
-| **Có điều kiện theo tầng** | Trả nhiều lỗi ở tầng an toàn, dừng trước khi dùng trạng thái nhạy cảm | Client không nhận được mọi vi phạm tiềm ẩn | Phần lớn API tích hợp thực tế |
+| **Fail-fast** | Low overhead; avoids deep processing of suspicious input | Client must fix and resubmit one by one | Broken syntax, auth failure, oversized body |
+| **Collect-all** | Client fixes many errors in one round; UI-friendly | Higher cost; requires ordering and caps | Structural validation on authorized inputs |
+| **Layered conditional** | Returns multiple errors at safe layers, stops before sensitive state | Client does not receive every potential violation | Most real-world integration APIs |
 
-Một trình tự hợp lý: giới hạn kích thước và kiểm tra lớp truy cập cần thiết; parse JSON; đánh giá các ràng buộc schema độc lập; sau đó xử lý ràng buộc liên trường; cuối cùng kiểm tra quyền/điều kiện nghiệp vụ ở các vị trí thích hợp. Thứ tự triển khai có thể khác, nhưng **không tạo tác dụng phụ nghiệp vụ trước khi các điều kiện bắt buộc được đáp ứng**, và không tiết lộ kết quả kiểm tra nhạy cảm khi caller chưa được phép biết.
+A sensible sequence: enforce size limits and required access checks; parse JSON; evaluate independent schema constraints; evaluate cross-field rules; finally enforce authorization/business conditions at appropriate points. Implementation order may vary, yet **never cause business side effects before required preconditions pass**, and never leak sensitive check outcomes to unauthorized callers.
 
-### 5.3. Giới hạn số vi phạm và công bố việc cắt bớt
+### 5.3. Capping Violation Counts and Signaling Truncation
 
-Một body có 10.000 phần tử sai có thể gây ra 10.000 thông điệp lỗi nếu server gom tất cả. Điều này tốn CPU, bộ nhớ, băng thông và dễ trở thành bề mặt lạm dụng. API nên giới hạn số lỗi trả về, ví dụ **tối đa 20 vi phạm** trong hợp đồng minh họa.
+A body with 10,000 invalid elements could generate 10,000 error objects if collected unrestricted. That wastes CPU, memory, and bandwidth and creates an abuse surface. APIs should cap returned errors—for instance, **at most 20 violations** in this illustrative contract.
 
 ```json
 {
@@ -389,56 +389,56 @@ Một body có 10.000 phần tử sai có thể gây ra 10.000 thông điệp l�
       "location": "body",
       "path": "/packages/0/weightGrams",
       "code": "OUT_OF_RANGE",
-      "message": "Khối lượng không hợp lệ"
+      "message": "Invalid weight"
     }
   ],
   "truncated": true
 }
 ```
 
-Để ngắn gọn, ví dụ này rút gọn mảng còn một phần tử nhưng `truncated: true` mô tả trường hợp hệ thống **không trả hết những vi phạm đã xác định**; response thực tế có thể chứa tới 20 phần tử. **Đừng hiểu số phần tử trong `violations` là tổng số lỗi** nếu danh sách bị cắt. Không nhất thiết phải tiết lộ tổng số lỗi thật, đặc biệt khi việc tính đầy đủ tốn tài nguyên hoặc liên quan dữ liệu nhạy cảm.
+For brevity, this example truncates the array to one element, whereas `truncated: true` indicates the system **did not return every violation found**; a real response could contain up to 20 items. **Do not treat `violations.length` as the total error count** when the list is truncated. Exposing the exact total error count is unnecessary, especially when computing all errors is expensive or involves sensitive data.
 
-### 5.4. Thứ tự, trùng lặp và các lỗi có điều kiện
+### 5.4. Ordering, Deduplication, and Conditional Errors
 
-Một số validator trả lỗi theo thứ tự field trong schema; validator khác theo thứ tự input. Nếu client dựa vào “phần tử đầu là lỗi quan trọng nhất”, đổi thư viện có thể phá hợp đồng. Vì vậy:
+Some validators emit errors in schema field order; others follow input order. If clients rely on "the first element is the most important error," swapping libraries can break the contract. Therefore:
 
-- Nếu thứ tự **có ý nghĩa**, công bố thứ tự rõ, ví dụ theo thứ tự schema/JSON Pointer hoặc một trường `priority`.
-- Nếu thứ tự **không có ý nghĩa**, client không được dùng vị trí mảng làm cơ sở quyết định.
-- Một đường dẫn có thể có **nhiều quy tắc vi phạm**: `/recipient/name` vừa không đúng pattern vừa quá dài. Không được giả định mỗi `path` chỉ có một lỗi.
-- Nếu `deliveryAddress` vắng mặt, không cần tạo thêm các lỗi “thiếu `line1`” và “thiếu `countryCode`” dưới một object **chưa tồn tại**, trừ khi hợp đồng cố ý thiết kế như vậy. Báo thiếu object cha thường rõ hơn.
-- Nếu một trường sai kiểu, ví dụ `packages: "abc"`, validator nên tránh những thông điệp phụ thuộc vô nghĩa như `/packages/0/weightGrams` thiếu, vì phần tử mảng chưa có để xét.
+- If order **matters**, publish the ordering rule (e.g., schema/JSON Pointer order or a `priority` field).
+- If order **is unspecified**, clients must not depend on array position for logic.
+- One path can violate **multiple rules**: `/recipient/name` can violate both pattern and max length. Do not assume each `path` appears at most once.
+- If `deliveryAddress` is missing, avoid emitting extra errors for missing `line1` and `countryCode` under an object **that does not exist**, unless intentionally designed that way. Reporting the missing parent object is clearer.
+- If a field has the wrong type, such as `packages: "abc"`, avoid nonsensical downstream errors like missing `/packages/0/weightGrams` since array elements do not exist.
 
-Việc loại lỗi trùng nên dựa vào **ý nghĩa quy tắc**, không đơn thuần ghép mảng rồi xóa theo text `message`, vì thông điệp có thể được dịch.
+Deduplication should operate on **rule semantics**, not by merging arrays and filtering on `message` text, because messages can be localized.
 
-## 6. Phân biệt lỗi cú pháp, validation, quyền và xung đột nghiệp vụ
+## 6. Distinguishing Syntax, Validation, Authorization, and Business Conflicts
 
-Không phải mọi request không được thực hiện đều là “validation error”, và không có quy tắc HTTP bắt buộc mọi lỗi dữ liệu phải trả cùng một status.
+Not every rejected request is a "validation error," and HTTP does not force every data error onto a single status code.
 
-| Tình huống | HTTP status thường phù hợp | Có mảng field violations? |
+| Scenario | Typically Appropriate HTTP Status | Field Violations Array? |
 | --- | --- | --- |
-| JSON sai cú pháp, chưa parse được | `400 Bad Request` | Có thể trả lỗi toàn body; không giả định có pointer tới field |
-| `Content-Type` không được hỗ trợ | `415 Unsupported Media Type` | Thường mô tả vấn đề media type, không phải lỗi từng field |
-| Body quá lớn | `413 Content Too Large` | Không nên parse hết chỉ để xây mảng lỗi |
-| Field thiếu, sai kiểu, sai giới hạn | `400` hoặc `422 Unprocessable Content` theo hợp đồng | Có thể trả nhiều violations |
-| Quan hệ trường mâu thuẫn | `400` hoặc `422` theo hợp đồng | Có thể trả một hay nhiều vi phạm có ngữ nghĩa |
-| Thiếu xác thực hợp lệ | `401 Unauthorized` | Không trả chi tiết nghiệp vụ nhạy cảm |
-| Không có quyền với tài nguyên | `403 Forbidden` hoặc `404` theo chính sách | Không đưa trạng thái tài nguyên vào violations |
-| Đơn đã hủy, không thể tạo giao | `409 Conflict` nếu là xung đột trạng thái | Nên dùng mã lỗi nghiệp vụ riêng |
-| `If-Match` không còn khớp | `412 Precondition Failed` | Lỗi điều kiện HTTP, không mặc định là sai field |
-| Quá giới hạn lưu lượng | `429 Too Many Requests` | Xử lý tốc độ/`Retry-After`, không sửa JSON |
-| Lỗi phụ thuộc/server | `5xx` thích hợp | Không bịa lỗi field để che nguyên nhân hệ thống |
+| Malformed JSON, unparseable | `400 Bad Request` | May return whole-body error; do not assume valid field pointers |
+| Unsupported `Content-Type` | `415 Unsupported Media Type` | Usually describes media type issue, not per-field errors |
+| Body too large | `413 Content Too Large` | Do not parse full body just to build error list |
+| Missing field, wrong type, out of bounds | `400` or `422 Unprocessable Content` per contract | Can return multiple violations |
+| Conflicting field combination | `400` or `422` per contract | Can return one or more semantic violations |
+| Missing valid authentication | `401 Unauthorized` | Do not expose sensitive business details |
+| No permission on resource | `403 Forbidden` or `404` per policy | Do not put resource state into violations |
+| Order cancelled, cannot ship | `409 Conflict` for state conflict | Use dedicated business error code |
+| `If-Match` no longer matches | `412 Precondition Failed` | HTTP precondition error, not a field validation failure |
+| Traffic limit exceeded | `429 Too Many Requests` | Throttle/`Retry-After`, do not edit JSON |
+| Dependency/server error | Appropriate `5xx` | Never invent field errors to hide system failures |
 
-Với **`422`**, giả định là server hiểu media type và cú pháp của nội dung nhưng không thể xử lý các chỉ dẫn trong body. Một API cũng có thể dùng **`400` cho validation**; cần công bố một quy tắc và kiểm thử nhất quán, không thiết kế client chỉ dựa vào lời văn `message`.
+With **`422`**, the assumption is that the server understands the media type and syntax of the content, yet cannot process the contained instructions. An API can equally use **`400` for validation**; publish one rule and test consistently rather than designing clients around `message` wording.
 
-### 6.1. Cú pháp JSON hỏng: không có pointer tới trường đáng tin
+### 6.1. Broken JSON Syntax: No Reliable Field Pointer
 
-Ví dụ body:
+Example body:
 
 ```text
-{"recipient": {"name": "Nguyễn An",}, "packages": [
+{"recipient": {"name": "Nguyen An",}, "packages": [
 ```
 
-JSON bị lỗi cú pháp. Parser có thể cung cấp **vị trí dòng/cột/offset byte** nơi phát hiện lỗi, nhưng đó không nhất thiết là field path có thể dereference theo JSON Pointer. Một response phù hợp:
+The JSON has a syntax error. Parsers may provide **line/column/byte offset** where parsing failed, yet that is not necessarily a dereferenceable JSON Pointer field path. An appropriate response:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -449,15 +449,15 @@ Content-Type: application/problem+json
   "title": "Invalid JSON",
   "status": 400,
   "code": "INVALID_JSON",
-  "detail": "Không thể đọc body dưới dạng JSON"
+  "detail": "Unable to parse request body as JSON"
 }
 ```
 
-Nếu API muốn trả vị trí parser, hãy dùng field riêng như `line` và `column` với đơn vị/định nghĩa được công bố. **Không biến vị trí parser thành JSON Pointer giả**; và không echo một đoạn body có thông tin nhạy cảm vào thông báo lỗi.
+If an API wishes to expose parser position, use dedicated fields such as `line` and `column` with documented units/definitions. **Do not turn parser positions into fake JSON Pointers**, and never echo raw body fragments containing sensitive data in the error message.
 
-### 6.2. Lỗi nghiệp vụ có thể cần context thay vì field path
+### 6.2. Business Errors May Need Context Instead of Field Paths
 
-Request có `orderId` đúng định dạng, đủ địa chỉ và cân nặng, nhưng đơn `ORD-5831` đã bị hủy. Lỗi:
+A request has a properly formatted `orderId`, valid address, and valid weight, yet order `ORD-5831` is already cancelled. Error:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -468,61 +468,61 @@ Content-Type: application/problem+json
   "title": "Order state conflict",
   "status": 409,
   "code": "ORDER_NOT_SHIPPABLE",
-  "detail": "Đơn không ở trạng thái cho phép tạo giao hàng"
+  "detail": "Order is not in a state that permits creating a shipment"
 }
 ```
 
-Ở đây chỉ ra `/orderId` có thể giúp giao diện định vị đơn, nhưng **nguyên nhân không phải `orderId` sai cú pháp**. Nên phân biệt mã `ORDER_NOT_SHIPPABLE` với `PATTERN_MISMATCH` để client không cố thay một ID hợp lệ thành ID khác một cách mù quáng.
+Pointing to `/orderId` might help the UI locate the order, yet **the root cause is not a syntactic problem with `orderId`**. Distinguish `ORDER_NOT_SHIPPABLE` from `PATTERN_MISMATCH` so the client does not blindly swap a valid ID for another.
 
-### 6.3. Một response lỗi validation không phải “thành công một phần”
+### 6.3. A Validation Error Response Is Not "Partial Success"
 
-Trong hợp đồng ví dụ, khi server trả `422`, **không tạo yêu cầu giao hàng mới**. Không nên dùng `207 Multi-Status` chỉ vì có nhiều field sai: `207` thuộc mô hình nhiều trạng thái của WebDAV, không phải cách chuẩn để báo nhiều vi phạm trong một JSON request đơn lẻ. Với API xử lý theo lô có kết quả từng item, cần **hợp đồng batch riêng** về thành công từng phần, rollback và retry.
+In the illustrative contract, when the server returns `422`, **no new shipment request is created**. Do not return `207 Multi-Status` simply because multiple fields failed: `207` belongs to WebDAV's multi-status model, not standard error reporting for multiple violations in a single JSON request. For batch APIs with per-item outcomes, define a **separate batch contract** covering partial success, rollback, and retries.
 
-Với lỗi validation bị từ chối toàn bộ, server vẫn có thể ghi log/audit kỹ thuật. Bảo đảm “không tạo nghiệp vụ” không đồng nghĩa “không ghi bất cứ dấu vết nào”.
+Even when a validation error causes total rejection, the server may still write technical/audit logs. Guaranteeing "no business side effect created" does not mean "write zero diagnostic traces."
 
-## 7. Thiết kế bộ mã vi phạm dễ xử lý máy
+## 7. Designing Machine-Readable Violation Codes
 
-Mã vi phạm nên **ổn định, ngắn gọn, không phụ thuộc ngôn ngữ hiển thị** và có ý nghĩa rõ trong tài liệu công khai.
+Violation codes should be **stable, concise, independent of display language**, and clearly defined in public docs.
 
-| `violations[].code` | Điều kiện điển hình | Thông số an toàn có thể cung cấp |
+| `violations[].code` | Typical Condition | Safe Parameters That Can Be Provided |
 | --- | --- | --- |
-| `REQUIRED` | Thiếu thuộc tính bắt buộc | `field` nếu dùng vị trí object cha |
-| `TYPE_MISMATCH` | Gửi chuỗi thay vì số hoặc object | `expectedType` |
-| `TOO_SHORT` | Độ dài dưới giới hạn | `minLength` |
-| `TOO_LONG` | Độ dài vượt giới hạn | `maxLength` |
-| `OUT_OF_RANGE` | Số ngoài `minimum`/`maximum` | `minimum`, `maximum`, `unit` |
-| `PATTERN_MISMATCH` | Mã đơn hoặc định danh sai mẫu | `patternId` thay vì lộ regex phức tạp |
-| `INVALID_PHONE_FORMAT` | Số điện thoại sai cách biểu diễn đã hỗ trợ | Mã format được công bố |
-| `INVALID_DATE_TIME` | Chuỗi thời gian không hợp lệ | `format: date-time` hoặc tên quy tắc |
-| `INVALID_ENUM_VALUE` | Giá trị không thuộc tập chấp nhận | Danh sách giá trị cho phép nếu không nhạy cảm |
-| `TOO_MANY_ITEMS` | Mảng vượt giới hạn | `maxItems` |
-| `DUPLICATE_ITEM` | Hai phần tử trùng theo khóa nghiệp vụ | `relatedPaths` nếu hữu ích |
-| `FORBIDDEN_FOR_METHOD` | Trường không được phép với lựa chọn hiện tại | `method` khi an toàn |
-| `INVALID_COMBINATION` | Hai trường mâu thuẫn | `relatedPaths` hoặc tên ràng buộc |
-| `TOTAL_WEIGHT_EXCEEDED` | Tổng khối lượng vượt mức được hỗ trợ | `maximumTotalGrams` |
+| `REQUIRED` | Missing required property | `field` if using parent object path |
+| `TYPE_MISMATCH` | String sent instead of number or object | `expectedType` |
+| `TOO_SHORT` | Length below minimum | `minLength` |
+| `TOO_LONG` | Length exceeds maximum | `maxLength` |
+| `OUT_OF_RANGE` | Number outside `minimum`/`maximum` | `minimum`, `maximum`, `unit` |
+| `PATTERN_MISMATCH` | Order ID or identifier fails pattern | `patternId` instead of exposing complex regex |
+| `INVALID_PHONE_FORMAT` | Phone number fails supported formats | Published format identifier |
+| `INVALID_DATE_TIME` | Invalid timestamp string | `format: date-time` or rule name |
+| `INVALID_ENUM_VALUE` | Value not in accepted set | Allowed values list if non-sensitive |
+| `TOO_MANY_ITEMS` | Array exceeds limit | `maxItems` |
+| `DUPLICATE_ITEM` | Two elements duplicate by business key | `relatedPaths` if helpful |
+| `FORBIDDEN_FOR_METHOD` | Field disallowed for current option | `method` when safe |
+| `INVALID_COMBINATION` | Two fields conflict | `relatedPaths` or constraint name |
+| `TOTAL_WEIGHT_EXCEEDED` | Total weight exceeds supported maximum | `maximumTotalGrams` |
 
-Không nhất thiết phải phát minh mã khác cho mọi thuộc tính: `OUT_OF_RANGE` có thể dùng ở nhiều đường dẫn, kèm `minimum`/`maximum`. Nhưng nếu client cần một quyết định nghiệp vụ khác biệt, có thể có mã chuyên biệt như `TOTAL_WEIGHT_EXCEEDED`.
+There is no need to invent a distinct code for every property: `OUT_OF_RANGE` works across many paths alongside `minimum`/`maximum`. Yet when clients need a distinct business decision, a specialized code like `TOTAL_WEIGHT_EXCEEDED` is appropriate.
 
-### 7.1. Không sử dụng `message` làm khóa điều khiển
+### 7.1. Never Use `message` as a Control Key
 
-Hôm nay server trả “Tên người nhận không được để rỗng”; ngày mai đội nội dung sửa thành “Vui lòng nhập tên người nhận”, hoặc phản hồi chuyển sang tiếng Anh. Cùng một vi phạm nên vẫn giữ `code: "TOO_SHORT"` và `path: "/recipient/name"`.
+Today the server returns "Recipient name cannot be empty"; tomorrow the content team changes it to "Please enter recipient name," or the response switches to English. The exact same violation should keep `code: "TOO_SHORT"` and `path: "/recipient/name"`.
 
-Client có thể:
+Clients can:
 
-- Hiển thị `message` đã được server bản địa hóa.
-- Hoặc tự dịch theo `code` và các `params` có ý nghĩa, nếu cả hai bên thống nhất.
+- Display the server-localized `message`.
+- Or translate locally using `code` and meaningful `params`, if both parties agree.
 
-Không nên parse số “80” từ một câu thông báo để xác định `maxLength`; dùng tham số có schema riêng nếu việc hiển thị giới hạn là nhu cầu của client.
+Do not parse the number `80` out of a sentence to determine `maxLength`; use schema-defined parameters if the client needs to render constraints.
 
-### 7.2. Ngữ cảnh của `params` cần được mô tả
+### 7.2. Context in `params` Must Be Documented
 
-`params: {"maximum": 30000}` chưa đủ nếu client không biết đơn vị. Có thể công bố `"unit": "gram"` hoặc giới hạn cố định trong schema của field. Không đưa nguyên giá trị người dùng nhập, token, địa chỉ đầy đủ hoặc danh sách đối tượng họ không có quyền xem vào `params`.
+`params: {"maximum": 30000}` is ambiguous if the client does not know the unit. Publish `"unit": "gram"` or fix the unit in the field's schema. Never place raw user-entered values, tokens, full addresses, or lists of entities they lack permission to view inside `params`.
 
-Thông số chỉ nên được cung cấp khi **có ích, ổn định và không làm lộ thông tin nhạy cảm**. Không phải mọi phép validation đều phải có `params`.
+Parameters should be included only when **useful, stable, and non-sensitive**. Not every validation rule needs `params`.
 
-## 8. Định nghĩa schema cho response lỗi
+## 8. Defining a Schema for Error Responses
 
-Một đội API nên mô tả response lỗi trong OpenAPI hoặc tài liệu hợp đồng tương ứng, thay vì chỉ đặt ví dụ vào README. Dưới đây là **JSON Schema Draft 2020-12 minh họa** cho phần mở rộng validation của Problem Details:
+An API team should specify error responses in OpenAPI or matching contract specs, rather than burying examples in a README. Below is an **illustrative JSON Schema Draft 2020-12** for the validation extension of Problem Details:
 
 ```json
 {
@@ -573,44 +573,44 @@ Một đội API nên mô tả response lỗi trong OpenAPI hoặc tài liệu h
 }
 ```
 
-Schema này chỉ mô tả **response lỗi validation theo quy ước của API ví dụ**: status cố định `422`, tối đa 20 phần tử, `location: body` cần `path` còn các vị trí HTTP khác cần `name`. Nếu API dùng `400` cho một số lỗi validation, cần thêm schema/response thích hợp thay vì sửa con số bằng tay trong runtime rồi tạo mâu thuẫn hợp đồng.
+This schema describes only **the validation error response under the example API's convention**: fixed `422` status, at most 20 items, `location: body` requiring `path`, and other HTTP locations requiring `name`. If an API returns `400` for some validation errors, add appropriate schemas/responses rather than altering the number manually at runtime and creating contract mismatches.
 
-Vì Problem Details cho phép các **extension members**, schema trên không cấm thuộc tính bổ sung. Client nên bỏ qua những thuộc tính mở rộng không hiểu, nhưng vẫn kiểm tra các trường mà chính nó sử dụng. Nếu muốn cấm field lạ, cần cân nhắc tác động tương thích khi provider thêm metadata mới.
+Because Problem Details permits **extension members**, this schema does not forbid extra properties. Clients should ignore unfamiliar extensions while validating fields they actually consume. If considering disallowing extra fields, evaluate the compatibility impact when the provider adds new metadata.
 
-**Schema không tự chứng minh `path` là JSON Pointer hợp lệ hoặc trỏ đúng vị trí**; chỉ `type: "string"` chưa đủ. Server cần kiểm thử logic tạo pointer (bao gồm escape `~`, `/`), việc đặt `path` cho trường thiếu và cách ánh xạ `location`. Cũng cần kiểm tra rằng `status` trong body khớp status HTTP thật và media type đúng `application/problem+json`.
+**A schema alone does not prove `path` is a valid JSON Pointer or targets the right node**; `type: "string"` is insufficient. The server must test pointer generation logic (including escaping `~` and `/`), `path` values for missing fields, and `location` mapping. Also verify that `status` in the body matches the actual HTTP status and media type is `application/problem+json`.
 
-### 8.1. Thiết kế của API và chuẩn chung phải được tách bạch
+### 8.1. API Design Choices and Shared Standards Must Be Kept Distinct
 
-Problem Details tiêu chuẩn hóa các trường lõi, **không quy định cách đặt `code` hay cấu trúc `violations` cho mọi nhà cung cấp**. Vì vậy, khi công bố:
+Problem Details standardizes core members, **not `code` naming or `violations` structure across all providers**. Therefore, when publishing:
 
-1. Ghi rõ version của hợp đồng lỗi.
-2. Cung cấp ví dụ cụ thể cho field, mảng và lỗi nhiều trường.
-3. Công bố bộ mã lỗi và cách ánh xạ tới status HTTP.
-4. Phân biệt những trường **bắt buộc** với những trường tùy chọn.
-5. Công bố quy tắc pointer, thứ tự, giới hạn danh sách và hành vi khi `truncated`.
-6. Quy định việc thêm mã lỗi hoặc `params` mới có ảnh hưởng consumer như thế nào.
+1. Specify the version of the error contract.
+2. Provide concrete examples for scalar fields, arrays, and multi-field errors.
+3. Publish the violation code catalog and HTTP status mappings.
+4. Distinguish **required** fields from optional ones.
+5. Document pointer syntax, ordering, list caps, and `truncated` behavior.
+6. Define how adding new error codes or `params` affects consumers.
 
-## 9. Cách client đọc và gắn nhiều lỗi vào giao diện
+## 9. How Clients Read and Map Multiple Errors to the UI
 
-Một giao diện hoặc service consumer thường cần **phân loại response trước**, rồi mới sử dụng `violations`. Không nên coi mọi phản hồi không phải 2xx đều có mảng lỗi field.
+A UI or consumer service must **classify the response first**, before inspecting `violations`. Never assume every non-2xx response contains a field violation array.
 
 ```mermaid
 flowchart TD
-    A["Client nhận HTTP response"] --> B{"Có response hoàn chỉnh?"}
-    B -->|Không| N["Lỗi mạng/timeout: kết quả có thể chưa rõ"]
-    B -->|Có| C{"Content-Type + status + loại lỗi đã công bố?"}
-    C -->|"422 + validation problem"| D["Đọc violations và kiểm tra schema"]
-    C -->|"401/403"| E["Xử lý xác thực/quyền"]
-    C -->|"409/412"| F["Xử lý xung đột/trạng thái hiện tại"]
-    C -->|"429/503"| G["Điều tiết request/retry an toàn"]
-    C -->|"Khác"| H["Xử lý lỗi tổng thể theo hợp đồng"]
-    D --> I["Nhóm theo location và path/name"]
-    I --> J["Đánh dấu field và hiển thị lỗi toàn form"]
+    A["Client receives HTTP response"] --> B{"Complete response received?"}
+    B -->|No| N["Network/timeout error: outcome may be unknown"]
+    B -->|Yes| C{"Published Content-Type + status + error type?"}
+    C -->|"422 + validation problem"| D["Read violations and validate schema"]
+    C -->|"401/403"| E["Handle auth/permissions"]
+    C -->|"409/412"| F["Handle conflict/current state"]
+    C -->|"429/503"| G["Throttle requests/safe retry"]
+    C -->|"Other"| H["Handle overall error per contract"]
+    D --> I["Group by location and path/name"]
+    I --> J["Highlight fields and show form-level errors"]
 ```
 
-### 9.1. Ví dụ ánh xạ JSON Pointer trong JavaScript
+### 9.1. JavaScript JSON Pointer Mapping Example
 
-Mã minh họa sau **chỉ chuyển pointer thành các token vị trí**, không truy cập object theo những khóa không tin cậy:
+The following sample **only converts pointers into location tokens** without indexing objects via untrusted keys:
 
 ```javascript
 function decodeJsonPointer(pointer) {
@@ -640,77 +640,77 @@ for (const path of examples) {
 // /metadata/owner~0team     -> ["metadata", "owner~team"]
 ```
 
-Trong production, nên **kiểm tra thêm cú pháp escape `~` hợp lệ** (ví dụ chỉ chấp nhận `~0`, `~1`), giới hạn chiều dài pointer và số token, không dùng các token không tin cậy để truy cập thuộc tính nguy hiểm như `__proto__` qua các thao tác ghi động. Nên ánh xạ pointer vào **bảng field đã biết của form**, thay vì cho server tùy ý chỉ định một cấu trúc đối tượng bất kỳ.
+In production, also **validate legal `~` escapes** (accepting only `~0` and `~1`), cap pointer length and token count, and never use untrusted tokens to access sensitive properties like `__proto__` in dynamic writes. Map pointers against **known form field registries**, rather than letting servers dictate arbitrary object structures.
 
-### 9.2. Gắn lỗi cho mảng động
+### 9.2. Attaching Errors to Dynamic Arrays
 
-Nếu form có hai kiện và nhận `path: "/packages/1/weightGrams"`, client gắn lỗi vào trường cân nặng của **kiện thứ hai trong request đã gửi**. Đường dẫn phản ánh **vị trí trong bản input được validation**, không phải ID vĩnh viễn của kiện.
+If a form has two packages and receives `path: "/packages/1/weightGrams"`, the client attaches the error to the weight input of **the second package in the submitted request**. The path reflects **the position in the validated input**, not a permanent package ID.
 
-Nếu người dùng xóa hoặc sắp xếp lại kiện **sau lúc gửi** nhưng trước lúc response đến, dùng ngay index 1 trên giao diện mới có thể gắn sai hàng. Có thể giải quyết bằng cách giữ snapshot/phiên bản form của request, đối chiếu request ID hoặc ánh xạ vị trí sang ID ổn định phía giao diện khi xây request.
+If the user deletes or reorders packages **after submitting** but before the response arrives, indexing directly into the live UI with index 1 could highlight the wrong row. Solve this by retaining a request form snapshot/version, matching request IDs, or mapping indices back to stable UI row IDs built when sending the request.
 
-### 9.3. Hiển thị lỗi nhiều trường và lỗi toàn form
+### 9.3. Displaying Multi-Field and Form-Wide Errors
 
-| Vi phạm | Gợi ý xử lý phía client |
+| Violation | Suggested Client Handling |
 | --- | --- |
-| `/recipient/name` `TOO_SHORT` | Đánh dấu input tên, hiển thị hướng dẫn nhập tên |
-| `/packages/0/weightGrams` `OUT_OF_RANGE` | Đánh dấu cân nặng kiện thứ nhất |
-| `/packages` `TOTAL_WEIGHT_EXCEEDED` | Hiển thị lỗi ở phần danh sách kiện, không gán bừa cho một kiện |
-| `/deliveryAddress` `REQUIRED` | Mở phần địa chỉ và nhắc nhập thông tin |
-| `""` `EXPECTED_OBJECT` | Hiển thị lỗi toàn form/request |
-| `location: "query", name: "limit"` | Sửa tham số request hoặc báo lỗi tích hợp; không ép gắn vào JSON form |
+| `/recipient/name` `TOO_SHORT` | Highlight name input, show name guidance |
+| `/packages/0/weightGrams` `OUT_OF_RANGE` | Highlight first package's weight |
+| `/packages` `TOTAL_WEIGHT_EXCEEDED` | Show error on the package list section, not randomly on one package |
+| `/deliveryAddress` `REQUIRED` | Expand address section and prompt for input |
+| `""` `EXPECTED_OBJECT` | Show top-level form/request error |
+| `location: "query", name: "limit"` | Fix request parameter or report integration bug; do not force onto JSON form |
 
-**API không nên trả mã lỗi khiến client phải tự suy đoán cách sửa**. Nhưng phía gọi cũng không nên tự động sửa dữ liệu mang ý nghĩa nghiệp vụ (ví dụ giảm số lượng đơn hàng từ 30 xuống 20) khi chưa có quyết định của người dùng hoặc quy tắc được ủy quyền.
+**APIs should not return error codes that force clients to guess fixes.** Likewise, callers should not silently alter business-meaningful values (like reducing order quantity from 30 to 20) without user confirmation or authorized rules.
 
-## 10. Bảo mật, độ tin cậy và hiệu năng của error response
+## 10. Security, Reliability, and Performance of Error Responses
 
-### 10.1. Không rò rỉ dữ liệu đầu vào và dữ liệu nội bộ
+### 10.1. Do Not Leak Input Data or Internal State
 
-Một response lỗi có thể bị lưu tại client, gateway, log, APM hoặc hệ thống hỗ trợ. Vì vậy:
+Error responses may be stored at clients, gateways, logs, APMs, or support tools. Therefore:
 
-- Không echo bearer token, mật khẩu, khóa API, thông tin thẻ, địa chỉ đầy đủ hay toàn bộ body vào `detail`/`message`.
-- Không đưa raw SQL, stack trace, tên bảng, shard hoặc đường dẫn tệp trong mã lỗi trả cho consumer.
-- Không tiết lộ “mã đơn có tồn tại ở tenant khác” chỉ để trả được một vi phạm thật chi tiết.
-- Chỉ trả `params` có ý nghĩa công khai; ví dụ mức giới hạn độ dài thường an toàn, nhưng số dư tài khoản khác có thể không.
-- Có thể kiểm tra xác thực và phân quyền thích hợp **trước khi công bố lỗi nghiệp vụ hoặc dữ liệu liên quan**, theo mô hình bảo mật của API.
+- Never echo bearer tokens, passwords, API keys, card details, full addresses, or entire bodies in `detail`/`message`.
+- Never include raw SQL, stack traces, table names, shards, or file paths in consumer error codes.
+- Never reveal "order ID exists in another tenant" just to return a detailed violation.
+- Return only public-safe `params`; length bounds are usually safe, whereas another account's balance is not.
+- Enforce proper authentication and authorization **before disclosing business or resource-specific errors**, matching the API's security model.
 
-Một mã `X-Request-Id` giúp hai phía đối chiếu log, nhưng **không phải một bí mật cấp quyền** và không nên chứa dữ liệu cá nhân hay ID nội bộ dễ suy đoán.
+An `X-Request-Id` helps both sides correlate logs, yet **is not an authorization secret** and should not embed personal data or guessable internal IDs.
 
-### 10.2. Giới hạn chi phí validation và số lỗi
+### 10.2. Bounding Validation Cost and Violation Counts
 
-Gom nhiều lỗi có thể tăng chi phí khi input cực lớn hoặc regex quá phức tạp. Bên cung cấp nên giới hạn:
+Collecting multiple errors can grow expensive on huge inputs or complex regexes. Providers should cap:
 
-- Kích thước body và độ sâu JSON trước khi validation nặng.
-- Số phần tử mảng và số lần kiểm tra liên trường.
-- Số lượng violations có thể thu thập/trả về.
-- Thời gian kiểm tra và tài nguyên dùng cho regex.
-- Chi phí xử lý các quy tắc cần truy vấn database/đối tác.
+- Body size and JSON nesting depth prior to heavy validation.
+- Array element counts and cross-field checks.
+- Number of violations collected/returned.
+- Execution time and resources allocated to regex evaluation.
+- Cost of rules requiring database or partner lookups.
 
-Một API không cần truy cập database để phát hiện `quantity: "abc"` sai kiểu. Ngược lại, kiểm tra “tồn kho đủ” có thể cần trạng thái động và **không nên được trả như lỗi schema tĩnh**.
+An API does not need a database query to notice `quantity: "abc"` has the wrong type. Conversely, checking "sufficient inventory" relies on dynamic state and **should not be disguised as a static schema error**.
 
-### 10.3. Validation thất bại và tác dụng phụ nghiệp vụ
+### 10.3. Failed Validation and Business Side Effects
 
-Trong API tạo giao hàng minh họa, một response `422 INPUT_VALIDATION_FAILED` cam kết **không tạo shipment request**. Bên cung cấp phải kiểm tra các điều kiện cần thiết trước khi ghi, hoặc bảo đảm rollback/ngữ nghĩa transaction phù hợp. Không được tạo một số kiện rồi mới trả `422` như thể toàn bộ request bị từ chối, trừ khi API đã công bố mô hình xử lý từng phần khác hẳn.
+In the illustrative shipment creation API, a `422 INPUT_VALIDATION_FAILED` response commits to **creating no shipment request**. The provider must verify all prerequisites before writing, or guarantee rollback/proper transaction semantics. Never create several packages and then return `422` as if the whole request were rejected, unless the API explicitly publishes a partial-processing model.
 
-Với các hệ thống phân tán, validation thành công tại thời điểm đọc chưa bảo đảm điều kiện còn đúng lúc ghi; cần bảo vệ bất biến trước race condition. Lỗi validation **không giải quyết** bài toán retry `POST` sau timeout: client vẫn cần idempotency key hoặc cách đối chiếu kết quả khi response bị mất.
+In distributed systems, passing validation at read time does not guarantee conditions still hold at write time; protect invariants against race conditions. Validation errors **do not solve** `POST` retries after timeouts: clients still need idempotency keys or result reconciliation when responses are lost.
 
-### 10.4. Quan sát lỗi mà không tạo dữ liệu metric quá nhiều
+### 10.4. Observing Errors Without Metric Cardinality Explosion
 
-Nên đo số request validation thất bại, tỉ lệ mã `code`/`violations[].code`, endpoint, phiên bản consumer và vùng triển khai phù hợp. **Không dùng nguyên giá trị `path` có ID, UUID hoặc chỉ số động tùy ý làm nhãn metric không giới hạn**, vì có thể gây cardinality quá cao. Chuẩn hóa đường dẫn như `/packages/{index}/weightGrams` để tổng hợp nếu cần.
+Track failed validation counts and rates of `code`/`violations[].code`, endpoint, consumer version, and deployment region. **Never put raw `path` values containing IDs, UUIDs, or arbitrary dynamic indices into unbounded metric labels**, as that causes cardinality spikes. Normalize paths like `/packages/{index}/weightGrams` for aggregation if needed.
 
-Ghi log đủ correlation ID và mã quy tắc; hạn chế lưu raw payload nhạy cảm. Một tăng đột biến `TYPE_MISMATCH` sau khi phát hành SDK mới có thể cho thấy consumer bị lỗi triển khai, còn một tăng đột biến `409` thường cần phân tích trạng thái nghiệp vụ khác với lỗi schema.
+Log sufficient correlation IDs and rule codes; avoid storing sensitive raw payloads. A spike in `TYPE_MISMATCH` after a new SDK release points to consumer integration issues, whereas a spike in `409` usually calls for analyzing business state separately from schema errors.
 
-## 11. Validation trong POST, PUT và PATCH: pointer trỏ vào đâu?
+## 11. Validation in POST, PUT, and PATCH: Where Do Pointers Point?
 
-Ở request `POST` tạo mới với body là biểu diễn tài nguyên, `path` trỏ vào input body rất tự nhiên. Nhưng các kiểu cập nhật có ngữ nghĩa khác:
+In a creation `POST` whose body is the resource representation, `path` naturally targets the input body. Update methods have different semantics:
 
-| Phương thức / định dạng | Điểm cần làm rõ |
+| Method / Format | Point to Clarify |
 | --- | --- |
-| `POST` tạo tài nguyên | Pointer thường trỏ tới request body gửi để tạo |
-| `PUT` thay thế tài nguyên | Pointer trỏ tới biểu diễn thay thế; field thiếu có thể khác nghĩa với PATCH |
-| `PATCH application/merge-patch+json` | Body chỉ có những thay đổi; field vắng mặt thường giữ nguyên, `null` yêu cầu loại bỏ thuộc tính theo JSON Merge Patch |
-| `PATCH application/json-patch+json` | Body là **mảng operation**; con trỏ tới operation sai khác con trỏ tới field đích trên resource |
+| `POST` create resource | Pointer normally targets the submitted creation body |
+| `PUT` replace resource | Pointer targets the replacement representation; missing fields differ in meaning from PATCH |
+| `PATCH application/merge-patch+json` | Body contains only changes; omitted fields stay intact, `null` requests property removal per JSON Merge Patch |
+| `PATCH application/json-patch+json` | Body is an **array of operations**; pointer to a faulty operation differs from pointer to the target field on the resource |
 
-Ví dụ JSON Patch:
+JSON Patch example:
 
 ```http
 PATCH /v1/shipments/SHP-9027 HTTP/1.1
@@ -723,102 +723,102 @@ If-Match: "shipment-rev-4"
 ]
 ```
 
-Có ít nhất **hai vị trí khác nhau**:
+There are at least **two distinct locations**:
 
-- `/0/value`: nơi chứa giá trị `-2` **trong request patch document**.
-- `/packages/0/weightGrams`: vị trí tài nguyên đích mà patch muốn thay đổi.
+- `/0/value`: where the value `-2` lives **inside the patch request document**.
+- `/packages/0/weightGrams`: the target resource location the patch intends to modify.
 
-Nếu API chỉ có trường `path`, client có thể nhầm hai phạm vi. Một lựa chọn là thêm `pathSpace: "request-body"` hoặc `"target-resource"` theo hợp đồng, hoặc dùng `path` luôn trỏ request body và `targetPath` biểu thị vị trí đích. **Không tự đổi ý nghĩa `path` giữa POST và PATCH mà không công bố**.
+If the API has only a `path` field, clients can confuse the two scopes. Options include adding `pathSpace: "request-body"` or `"target-resource"` per contract, or keeping `path` always on the request body with `targetPath` for the resource target. **Never silently flip the meaning of `path` between POST and PATCH without publishing it.**
 
-Nếu patch hợp lệ về cấu trúc nhưng không phù hợp với phiên bản tài nguyên hiện tại, `412 Precondition Failed` có thể đúng khi `If-Match` không khớp. Nếu trạng thái nghiệp vụ không cho cập nhật, `409 Conflict` có thể phù hợp. Mọi phép cập nhật còn cần kiểm tra quyền, schema trạng thái sau thay đổi và bảo đảm không ghi dữ liệu không hợp lệ.
+If a patch is structurally valid yet stale relative to the current resource version, `412 Precondition Failed` applies when `If-Match` fails. If business state forbids updates, `409 Conflict` may apply. Every update must still verify permissions, post-patch state schema, and ensure invalid data is never persisted.
 
-## 12. Khả năng tương thích của hợp đồng lỗi
+## 12. Compatibility of the Error Contract
 
-Hợp đồng lỗi thay đổi cũng có thể phá client, dù endpoint thành công giữ nguyên.
+Changing the error contract can break clients even when success endpoints stay unchanged.
 
-| Thay đổi | Nguy cơ đối với consumer |
+| Change | Risk to Consumers |
 | --- | --- |
-| Đổi `code: "INPUT_VALIDATION_FAILED"` thành mã mới | Nhánh xử lý lỗi tổng thể không còn hoạt động |
-| Đổi `path` từ JSON Pointer sang `recipient.name` | Client không xác định được vị trí trường |
-| Đổi chỉ số mảng từ 0-based sang 1-based | Gắn lỗi nhầm phần tử |
-| Đổi `location`/`name` thành đường dẫn lẫn lộn | Client không phân biệt query/header/body |
-| Xóa `violations` hoặc đổi từ array sang object | Parser và giao diện lỗi |
-| Đổi `status` từ 422 sang 200 rồi “báo lỗi trong body” | Sai kỳ vọng HTTP, ảnh hưởng gateway/SDK |
-| Thay `message` tiếng Việt thành tiếng Anh | Không nên phá client nếu đã dựa vào `code` thay vì text |
-| Thêm mã vi phạm hoặc `params` mới | Client cần fallback cho mã chưa biết |
-| Bỏ giới hạn danh sách hoặc thay `truncated` | Có thể tăng tải và làm UI hiểu sai số lỗi |
+| Changing `code: "INPUT_VALIDATION_FAILED"` to a new code | Overall error handling branches stop working |
+| Changing `path` from JSON Pointer to `recipient.name` | Client can no longer resolve field locations |
+| Switching array indices from 0-based to 1-based | Errors attach to the wrong elements |
+| Merging `location`/`name` into mixed path strings | Client cannot separate query/header/body |
+| Removing `violations` or changing array to object | Breaks parsers and error UI |
+| Changing `status` from 422 to 200 and "reporting errors in body" | Violates HTTP expectations, disrupts gateways/SDKs |
+| Switching `message` from Vietnamese to English | Safe if clients rely on `code` rather than text |
+| Adding new violation codes or `params` | Clients need fallbacks for unrecognized codes |
+| Removing list caps or changing `truncated` | Can spike load and mislead UI error counts |
 
-Để mở rộng an toàn:
+To evolve safely:
 
-1. Giữ **đường dẫn và ý nghĩa** ổn định cho các rule đã công bố.
-2. Client cần có **fallback** cho mã lỗi mới, không crash khi gặp thuộc tính mở rộng không biết.
-3. Với thay đổi breaking, công bố version/contract mới hoặc thời hạn hỗ trợ phù hợp.
-4. Kiểm thử cả **HTTP status, media type, schema response, mã lỗi, pointer và hậu điều kiện**, không chỉ text của body.
-5. Đánh giá việc thêm/sửa validation ở request: một trường từng hợp lệ nhưng nay bị từ chối là thay đổi hành vi đối với consumer, dù response lỗi được thiết kế đúng.
+1. Keep **paths and meanings** stable for published rules.
+2. Clients need **fallbacks** for new error codes and must not crash on unfamiliar extension properties.
+3. For breaking changes, publish a new version/contract or proper transition window.
+4. Test **HTTP status, media type, response schema, error codes, pointers, and postconditions**, not just body text.
+5. Evaluate adding/tightening request validation: rejecting a field value that used to be accepted is a behavioral change for consumers, even with a well-formed error response.
 
-## 13. Ma trận kiểm thử dành riêng cho lỗi nhiều vi phạm
+## 13. Test Matrix Specific to Multi-Violation Errors
 
-| Mã test | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expectation |
 | --- | --- | --- |
-| E01 | Request hợp lệ | Không có validation problem; kết quả thành công theo hợp đồng |
-| E02 | `recipient.name` rỗng | Một violation `TOO_SHORT` đúng pointer `/recipient/name` |
-| E03 | `packages[0].weightGrams = 0` | `OUT_OF_RANGE` tại `/packages/0/weightGrams` |
-| E04 | `packages[1].weightGrams = 35000` | Pointer chỉ đúng phần tử thứ hai, không phải thứ nhất |
-| E05 | Hai field độc lập cùng sai | Một response gồm cả hai violations, không mất lỗi |
-| E06 | Thiếu `deliveryAddress` khi `HOME_DELIVERY` | `REQUIRED` tại `/deliveryAddress` dù thuộc tính chưa tồn tại |
-| E07 | `HOME_DELIVERY` có `pickupPointId` | `FORBIDDEN_FOR_METHOD` tại field không được phép |
-| E08 | Mâu thuẫn tổng trọng lượng | Lỗi tại `/packages` hoặc quy ước liên trường được công bố |
-| E09 | JSON root là array thay vì object | Lỗi toàn body với `path: ""` nếu có cây JSON |
-| E10 | JSON sai cú pháp | `400 INVALID_JSON`, không bịa field pointer |
-| E11 | Content type `text/plain` | `415` hoặc phản hồi media type theo hợp đồng |
-| E12 | Body vượt giới hạn | `413`, không parse/echo toàn body |
-| E13 | Field có tên chứa `/` hoặc `~` | Pointer được escape `~1` và `~0` đúng |
-| E14 | Hơn 20 vi phạm có thể xác định | Tối đa 20 phần tử và `truncated: true` theo hợp đồng |
-| E15 | Một field vi phạm hai quy tắc | Cả hai code được biểu đạt hoặc quy tắc ưu tiên được công bố |
-| E16 | Lỗi độc lập nhưng một object cha sai kiểu | Không tạo hàng loạt lỗi con không có nghĩa |
-| E17 | Token không có quyền với đơn | Không rò rỉ trạng thái hoặc field lỗi nội bộ |
-| E18 | API trả bản dịch `message` khác | `code` và `path` giữ nghĩa, client xử lý như cũ |
-| E19 | Server trả status HTTP 422 nhưng body `status: 400` | Contract test phát hiện bất nhất |
-| E20 | Form thay đổi thứ tự mảng trong khi chờ response | Client không gắn lỗi nhầm phần tử |
-| E21 | `PATCH` với giá trị sai | Phân biệt pointer trong patch document và target resource |
-| E22 | Request bị từ chối vì validation | Không tạo shipment request/tác dụng phụ nghiệp vụ ngoài cam kết |
-| E23 | `type` hoặc `code` chưa biết với client cũ | Client có fallback an toàn |
-| E24 | Request ID được ghi ở header và body | Có thể đối chiếu log; không chứa bí mật |
+| E01 | Valid request | No validation problem; success outcome per contract |
+| E02 | Empty `recipient.name` | Single `TOO_SHORT` violation with pointer `/recipient/name` |
+| E03 | `packages[0].weightGrams = 0` | `OUT_OF_RANGE` at `/packages/0/weightGrams` |
+| E04 | `packages[1].weightGrams = 35000` | Pointer targets second element, not first |
+| E05 | Two independent invalid fields | Single response contains both violations, neither dropped |
+| E06 | Missing `deliveryAddress` with `HOME_DELIVERY` | `REQUIRED` at `/deliveryAddress` even though property is absent |
+| E07 | `HOME_DELIVERY` with `pickupPointId` | `FORBIDDEN_FOR_METHOD` on disallowed field |
+| E08 | Total weight violation | Error at `/packages` or published cross-field convention |
+| E09 | JSON root is an array instead of object | Whole-body error with `path: ""` when JSON tree exists |
+| E10 | Malformed JSON syntax | `400 INVALID_JSON`, no fabricated field pointers |
+| E11 | Content type `text/plain` | `415` or media type response per contract |
+| E12 | Oversized body | `413`, do not parse or echo full body |
+| E13 | Field name containing `/` or `~` | Pointer properly escaped with `~1` and `~0` |
+| E14 | More than 20 identifiable violations | At most 20 items and `truncated: true` per contract |
+| E15 | Single field violates two rules | Both codes expressed or documented precedence applied |
+| E16 | Independent error while parent object has wrong type | Avoid flood of meaningless child errors |
+| E17 | Token lacks permission on order | No state or internal error fields leaked |
+| E18 | API returns translated `message` | `code` and `path` keep meaning, client handles identically |
+| E19 | Server sends HTTP 422 with body `status: 400` | Contract test catches inconsistency |
+| E20 | Form reorders array while awaiting response | Client does not attach error to wrong row |
+| E21 | `PATCH` with invalid value | Distinguishes patch document pointer from target resource pointer |
+| E22 | Request rejected for validation | No shipment request or unintended business side effects created |
+| E23 | `type` or `code` unknown to old client | Client falls back safely |
+| E24 | Request ID logged in header and body | Correlates logs; contains no secrets |
 
-### 13.1. Kiểm thử dạng kịch bản
+### 13.1. Scenario-Based Tests
 
 ```gherkin
-Feature: Trả danh sách vi phạm của yêu cầu giao hàng
+Feature: Return list of violations for shipment requests
 
-  Scenario: Nhiều trường độc lập bị sai
-    Given người gọi đã được xác thực và được phép sử dụng API
-    And body là JSON hợp lệ nhưng tên người nhận rỗng
-    And khối lượng kiện đầu tiên là 0
-    When client gọi POST /v1/shipment-requests
-    Then server trả HTTP 422 và Content-Type application/problem+json
-    And code tổng thể là INPUT_VALIDATION_FAILED
-    And violations có TOO_SHORT tại /recipient/name
-    And violations có OUT_OF_RANGE tại /packages/0/weightGrams
-    And không có shipment request mới được tạo
+  Scenario: Multiple independent fields are invalid
+    Given the caller is authenticated and authorized to use the API
+    And the body is valid JSON but recipient name is empty
+    And the first package weight is 0
+    When the client calls POST /v1/shipment-requests
+    Then the server returns HTTP 422 and Content-Type application/problem+json
+    And the overall code is INPUT_VALIDATION_FAILED
+    And violations contains TOO_SHORT at /recipient/name
+    And violations contains OUT_OF_RANGE at /packages/0/weightGrams
+    And no new shipment request is created
 
-  Scenario: Thiếu một trường bắt buộc
-    Given body HOME_DELIVERY không có deliveryAddress
-    When client gửi yêu cầu hợp lệ ở những trường còn lại
-    Then violations chứa REQUIRED tại /deliveryAddress
-    And client không cần đọc được giá trị ở pointer đó
+  Scenario: Missing a required field
+    Given a HOME_DELIVERY body omits deliveryAddress
+    When the client sends valid values for all other fields
+    Then violations contains REQUIRED at /deliveryAddress
+    And the client does not need to resolve a value at that pointer
 
-  Scenario: Giới hạn lỗi
-    Given body có nhiều hơn 20 vi phạm có thể xác định
-    When server xác thực và kiểm tra body
-    Then response có tối đa 20 violations
-    And truncated là true
+  Scenario: Capping errors
+    Given a body has more than 20 identifiable violations
+    When the server validates and inspects the body
+    Then the response contains at most 20 violations
+    And truncated is true
 ```
 
-Những kịch bản này cố ý chọn `422` và giới hạn 20 theo **API minh họa**; không nên xem đó là ràng buộc chung của tất cả REST API. Khi hiện thực, cần test thực tế đúng schema và quy tắc lỗi của dịch vụ.
+These scenarios intentionally select `422` and a cap of 20 per the **illustrative API**; do not treat those as universal mandates across all REST APIs. When implementing, test against the actual service schema and error rules.
 
-## 14. Bài tập thực hành: thiết kế lỗi cho API đăng ký khóa học
+## 14. Practice Exercise: Designing Errors for a Course Enrollment API
 
-Giả sử `POST /v1/enrollments` nhận:
+Suppose `POST /v1/enrollments` receives:
 
 ```json
 {
@@ -836,34 +836,34 @@ Giả sử `POST /v1/enrollments` nhận:
 }
 ```
 
-Hợp đồng ví dụ: `displayName` dài 1–80 ký tự, email phải đúng định dạng được hỗ trợ, `seats` từ 1 đến 10, khi `ONLINE` thì **không gửi `campusId`**, khi `ON_CAMPUS` thì `campusId` bắt buộc. Câu hỏi:
+Example contract: `displayName` is 1–80 characters, `email` must match a supported format, `seats` is 1 to 10, when `ONLINE` **`campusId` must not be sent**, when `ON_CAMPUS` `campusId` is required. Questions:
 
-1. Hãy chỉ ra ít nhất năm vi phạm trong request và tạo `path` JSON Pointer tương ứng.
-2. Viết response HTTP `422` dạng Problem Details có `code` cấp request và mảng `violations`. Có cần `params` cho `seats` không?
-3. Nếu request thiếu hẳn `learner` thì trả lỗi ở `/learner` hay đồng thời báo thiếu `/learner/email` và `/learner/displayName`? Chọn quy ước và giải thích.
-4. Nếu `email` sai định dạng nhưng lại thuộc một người dùng không được phép xem, được trả chi tiết tài khoản tồn tại không?
-5. Nếu nhập thêm 100 session sai, server nên trả toàn bộ 100 lỗi hay dùng giới hạn? Client biết response có bị cắt không bằng cách nào?
-6. Nếu client đổi thứ tự `sessions` trong khi đang chờ response, phải ánh xạ lỗi theo chỉ số ra sao?
+1. Identify at least five violations in the request and construct the corresponding JSON Pointer `path`s.
+2. Write an HTTP `422` Problem Details response with a request-level `code` and `violations` array. Should `params` be included for `seats`?
+3. If the request omits `learner` completely, should the error point to `/learner` or simultaneously report missing `/learner/email` and `/learner/displayName`? Choose a convention and explain.
+4. If `email` is malformed yet belongs to a user the caller is unauthorized to view, may the response return details showing the account exists?
+5. If 100 invalid sessions are submitted, should the server return all 100 errors or enforce a cap? How does the client know the response was truncated?
+6. If the client reorders `sessions` while waiting for the response, how should index-based errors be mapped?
 
-**Gợi ý:** những pointer có thể có gồm `/learner/email`, `/learner/displayName`, `/sessions/0/seats`, `/sessions/1/seats` và `/campusId`. `params: {"minimum":1,"maximum":10}` có ích cho lỗi seats. Với object cha thiếu, nên báo một lỗi `REQUIRED` ở `/learner` nếu đó là quy ước của API; không được phát sinh chi tiết về dữ liệu người dùng hoặc khóa học mà caller không có quyền biết. Client nên gắn lỗi vào bản request được gửi, không tự gắn theo thứ tự form đã thay đổi.
+**Hints:** Possible pointers include `/learner/email`, `/learner/displayName`, `/sessions/0/seats`, `/sessions/1/seats`, and `/campusId`. `params: {"minimum":1,"maximum":10}` is helpful for seat errors. For a missing parent object, report a single `REQUIRED` error at `/learner` if that is the API convention; never disclose details about users or courses the caller lacks permission to see. Clients should map errors against the submitted request snapshot, not a mutated form order.
 
-## 15. Checklist trước khi công bố error contract
+## 15. Checklist Before Publishing an Error Contract
 
-1. **HTTP status đúng ngữ nghĩa:** phân biệt 400/415/413 với 422, 401/403, 409/412 và lỗi hệ thống.
-2. **Định dạng lỗi nhất quán:** media type, `type`, `code`, `requestId`, `violations` và các trường tùy chọn rõ ràng.
-3. **Mã máy đọc được:** mã tổng thể và mã từng quy tắc ổn định; `message` có thể bản địa hóa.
-4. **Đường dẫn thống nhất:** body dùng JSON Pointer, mảng dùng index bắt đầu từ 0, escape `~` và `/` đúng.
-5. **Trường thiếu và lỗi root có quy ước:** pointer có thể chỉ vị trí chưa tồn tại; `""` dùng cho toàn body khi có ý nghĩa.
-6. **Phân biệt vị trí HTTP:** query, path parameter, header và body không bị trộn thành một kiểu đường dẫn.
-7. **Quan hệ liên trường rõ:** lỗi tổng hợp có một vị trí gắn thích hợp hoặc `relatedPaths` theo hợp đồng.
-8. **Nhiều vi phạm có giới hạn:** xác định collect-all, thứ tự, ưu tiên, số tối đa và `truncated`.
-9. **Bảo vệ thông tin:** không echo secret/PII, không tiết lộ sự tồn tại dữ liệu không có quyền, giới hạn chi phí.
-10. **Kiểm thử schema và hậu điều kiện:** HTTP status/body nhất quán, lỗi không tạo tác dụng phụ trái cam kết, client có fallback khi gặp mã mới.
-11. **Quy tắc cập nhật rõ:** POST/PUT/PATCH phải định nghĩa pointer chỉ input hay tài nguyên đích.
-12. **Kế hoạch tương thích:** không đổi cú pháp pointer hay ý nghĩa mã lỗi âm thầm sau khi consumer đã sử dụng.
+1. **Semantically accurate HTTP statuses:** distinguish 400/415/413 from 422, 401/403, 409/412, and system errors.
+2. **Consistent error format:** clear media type, `type`, `code`, `requestId`, `violations`, and optional fields.
+3. **Machine-readable codes:** stable request-level and rule-level codes; `message` may be localized.
+4. **Uniform paths:** body uses JSON Pointer, arrays use 0-based indices, `~` and `/` escaped properly.
+5. **Missing fields and root errors have conventions:** pointers can target missing locations; `""` represents whole-body issues when meaningful.
+6. **Separate HTTP locations:** query, path parameter, header, and body are never mixed into one path syntax.
+7. **Clear cross-field relationships:** composite errors have an appropriate primary location or `relatedPaths` per contract.
+8. **Bounded multiple violations:** define collect-all vs. fail-fast, ordering, precedence, maximum count, and `truncated`.
+9. **Information protection:** never echo secrets/PII, never disclose unauthorized resource existence, bound validation cost.
+10. **Test schemas and postconditions:** HTTP status/body aligned, errors produce no unintended side effects, clients fall back on new codes.
+11. **Clear update rules:** POST/PUT/PATCH must clarify whether pointers target input or target resources.
+12. **Compatibility plan:** never silently change pointer syntax or code meanings once consumers depend on them.
 
-## 16. Tổng kết
+## 16. Summary
 
-Một lỗi kiểm tra hợp lệ tốt không chỉ nói “request sai” mà phải **biểu diễn được từng vi phạm**, gồm **vị trí trường, mã quy tắc, thông điệp và các giới hạn cần thiết**. JSON Pointer giúp xác định chính xác thuộc tính lồng và phần tử mảng; một mảng `violations` có cấu trúc giúp phía gọi sửa nhiều lỗi trong một vòng mà không phải đoán từ text.
+A good validation error does not just say "invalid request"—it **represents each individual violation**, including **field location, rule code, message, and needed bounds**. JSON Pointer pinpoints nested properties and array elements; a structured `violations` array lets callers fix multiple errors in a single round-trip without guessing from prose.
 
-Khi kết hợp với **HTTP status phù hợp**, Problem Details hoặc định dạng lỗi được công bố rõ, kiểm soát số lỗi, phân quyền, giới hạn thông tin nhạy cảm, xử lý đồng thời và kiểm thử hợp đồng, response lỗi trở thành một giao diện ổn định giữa các hệ thống. **Đường dẫn đúng, mã lỗi ổn định và ngữ nghĩa từ chối toàn bộ** là nền tảng để API dễ tích hợp, an toàn và phát triển tương thích theo thời gian.
+Combined with **appropriate HTTP status codes**, Problem Details or a clearly documented error format, violation caps, access control, sensitive-data filtering, concurrency handling, and contract testing, error responses become a stable interface between systems. **Accurate paths, stable error codes, and all-or-nothing rejection semantics** form the foundation for APIs that are easy to integrate, secure, and backward-compatible over time.

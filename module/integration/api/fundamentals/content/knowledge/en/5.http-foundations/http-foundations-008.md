@@ -1,24 +1,24 @@
-# Các thành phần trung gian và yêu cầu giữ đúng ngữ nghĩa HTTP
+# Intermediaries and Preserving HTTP Semantics
 
-## 1. Vì sao các thành phần trung gian là một phần của hợp đồng API?
+## 1. Why Are Intermediaries Part of the API Contract?
 
-Trong một hệ thống tích hợp, client hiếm khi giao tiếp trực tiếp với tiến trình ứng dụng xử lý yêu cầu. Trước khi đến dịch vụ đích, một request có thể đi qua CDN, reverse proxy, Web Application Firewall (WAF), API gateway, load balancer hoặc proxy của service mesh. Response có thể đi ngược qua nhiều tầng tương tự.
+In an integrated system, a client rarely communicates directly with the application process handling the request. Before reaching the target service, a request may traverse a CDN, reverse proxy, Web Application Firewall (WAF), API gateway, load balancer, or service mesh proxy. The response may travel back through several of the same layers.
 
-Ví dụ, ứng dụng bán hàng gửi `POST /v1/payments` để thu tiền. API gateway giới hạn tốc độ, một proxy đặt timeout, dịch vụ thanh toán ghi nhận giao dịch, nhưng response bị mất trên đường quay về. Nếu gateway tự động gửi lại POST mà không có cơ chế chống trùng, người mua có thể bị thu tiền hai lần. Ngược lại, với `GET /v1/products`, CDN lưu cache đúng cách có thể giảm tải rất lớn cho hệ thống danh mục.
+For example, a sales application sends `POST /v1/payments` to capture a payment. An API gateway enforces rate limits, a proxy applies a timeout, and the payment service records the transaction, yet the response is lost on the return path. If the gateway automatically retries the POST without a deduplication mechanism, the buyer could be charged twice. Conversely, for `GET /v1/products`, a properly caching CDN can dramatically reduce load on the catalog system.
 
-Các tầng trung gian tạo ra giá trị về **bảo mật, định tuyến, hiệu năng và độ tin cậy**; tuy nhiên, chúng cũng là điểm có thể làm sai ý nghĩa request–response nếu tự ý đổi method, status, header, nội dung hay hành vi retry. Đây là trọng tâm của bài **Các thành phần trung gian và yêu cầu giữ đúng ngữ nghĩa HTTP**, thuộc chương **Nền tảng HTTP và cấu trúc thông điệp** trong module `INTEGRATION_API_FUNDAMENTALS`.
+Intermediary layers deliver value in **security, routing, performance, and reliability**; however, they can also corrupt request–response meaning if they arbitrarily alter methods, statuses, headers, content, or retry behavior. That is the focus of **Intermediaries and Preserving HTTP Semantics**, in the chapter **HTTP Foundations and Message Structure** of module `INTEGRATION_API_FUNDAMENTALS`.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt vai trò của forward proxy, reverse proxy, API gateway, load balancer, CDN và service mesh.
-- Giải thích phần nào của thông điệp HTTP được phép biến đổi, phần nào phải giữ đúng ngữ nghĩa.
-- Phân biệt **header theo từng kết nối** (*hop-by-hop*) với metadata cần truyền xuyên các tầng.
-- Phân tích ảnh hưởng của cache, nén nội dung, chuyển hướng, timeout và retry đến hợp đồng API.
-- Thiết kế các kiểm thử qua nhiều tầng để bảo đảm bảo mật, đúng dữ liệu và không tạo tác động nghiệp vụ ngoài ý muốn.
+- Distinguish the roles of forward proxy, reverse proxy, API gateway, load balancer, CDN, and service mesh.
+- Explain which parts of an HTTP message may be transformed and which must preserve their semantics.
+- Distinguish **hop-by-hop headers** from metadata that must traverse across layers.
+- Analyze how caching, content compression, redirects, timeouts, and retries affect the API contract.
+- Design multi-layer tests to verify security, data integrity, and absence of unintended business side effects.
 
-## 2. Một request đi qua những thành phần nào?
+## 2. Which Components Does a Request Pass Through?
 
-Một kiến trúc minh họa cho API công khai:
+An illustrative architecture for a public API:
 
 ```mermaid
 flowchart LR
@@ -30,35 +30,35 @@ flowchart LR
     LB --> S2[Orders Service B]
     S1 --> DB[(Orders DB)]
     S2 --> DB
-    S1 -.-> M[Payment Service qua mesh proxy]
+    S1 -.-> M[Payment Service via mesh proxy]
     S2 -.-> M
 ```
 
-Không phải mọi hệ thống đều cần đầy đủ các tầng này; một sản phẩm có thể kết hợp nhiều chức năng trong cùng một dịch vụ, hoặc load balancer hoạt động ở tầng vận chuyển mà không hiểu HTTP. Khi xem xét lỗi, cần xác định **tầng nào thực sự đã nhận, chuyển tiếp, biến đổi hoặc tự tạo phản hồi**.
+Not every system needs all of these layers; one product may combine multiple functions in a single service, or a load balancer may operate at the transport layer without understanding HTTP. When investigating an error, determine **which layer actually received, forwarded, transformed, or originated the response**.
 
-| Thành phần | Vai trò điển hình | Điểm cần lưu ý về HTTP |
+| Component | Typical Role | HTTP Considerations |
 |---|---|---|
-| **Forward proxy** | Đại diện phía client truy cập máy chủ bên ngoài, kiểm soát egress | Xác định đích, hỗ trợ proxy authentication, tunnel hoặc chính sách outbound; không được âm thầm làm sai request. |
-| **Reverse proxy** | Là điểm vào phía server; chuyển tiếp đến origin hoặc backend | Bảo toàn host/authority, phương thức, URI và metadata theo chính sách; trả lỗi upstream chính xác. |
-| **Load balancer** | Phân phối lưu lượng sang nhiều instance | Loại hoạt động ở tầng 4 có thể chỉ xử lý kết nối; loại tầng 7 có thể đọc và biến đổi thông điệp HTTP. |
-| **API gateway** | Xác thực, định tuyến, hạn mức, version, quan sát, đôi khi chuyển đổi hợp đồng | Phải có quy tắc rõ ràng khi thêm header, đổi URL, đổi status hoặc retry. |
-| **CDN / HTTP cache** | Lưu và tái sử dụng phản hồi phù hợp | Phải tuân thủ `Cache-Control`, `Vary`, validator và ngữ cảnh quyền truy cập. |
-| **WAF** | Phát hiện/chặn các mẫu request nguy hiểm | Có thể chủ động trả `403`; phải phân biệt phản hồi do WAF tạo với lỗi nghiệp vụ từ origin. |
-| **Service mesh proxy / sidecar** | Quan sát, định tuyến và bảo vệ giao tiếp giữa các service | Timeout, retry, TLS và circuit breaking phải phù hợp ngữ nghĩa từng thao tác. |
+| **Forward proxy** | Acts on behalf of the client to reach external servers, controls egress | Determines target, supports proxy authentication, tunneling, or outbound policies; must not silently corrupt requests. |
+| **Reverse proxy** | Server-side entry point; forwards to origin or backend | Preserves host/authority, method, URI, and metadata per policy; returns accurate upstream errors. |
+| **Load balancer** | Distributes traffic across multiple instances | Layer-4 LBs may only handle connections; Layer-7 LBs can inspect and transform HTTP messages. |
+| **API gateway** | Authentication, routing, rate limits, versioning, observability, sometimes contract translation | Needs explicit rules when adding headers, rewriting URLs, mapping statuses, or retrying. |
+| **CDN / HTTP cache** | Stores and reuses eligible responses | Must obey `Cache-Control`, `Vary`, validators, and access-control context. |
+| **WAF** | Detects/blocks dangerous request patterns | May actively return `403`; distinguish WAF-generated responses from origin business errors. |
+| **Service mesh proxy / sidecar** | Observes, routes, and secures service-to-service traffic | Timeouts, retries, TLS, and circuit breaking must match each operation's semantics. |
 
-Một proxy HTTP có thể biết method, URI, status và header. Một thành phần chỉ truyền byte qua TCP hoặc tunnel TLS thường không nhìn thấy nội dung HTTP đã mã hóa. Do đó, không nên giả định “load balancer đã sửa header” nếu tầng đó thực tế chỉ cân bằng kết nối TCP.
+An HTTP proxy can see methods, URIs, statuses, and headers. A component that merely forwards TCP bytes or TLS tunnels usually cannot inspect encrypted HTTP content. Therefore, do not assume "the load balancer modified a header" if that layer only balances TCP connections.
 
-### Ba loại kết nối dễ nhầm
+### Three Easily Confused Connection Types
 
-- **Client → proxy → origin:** Proxy HTTP có thể nhận, phân tích và chuyển tiếp thông điệp HTTP; thông điệp ở chặng sau có thể được mã hóa lại theo phiên bản giao thức khác.
-- **HTTPS bị kết thúc ở edge:** Edge giải mã TLS của client, sau đó mở kết nối mới đến backend (có thể dùng TLS). Đây là một **ranh giới tin cậy** về nội dung và danh tính kết nối.
-- **Tunnel (ví dụ `CONNECT`):** Proxy thiết lập đường hầm; khi tunnel hoạt động, nó thường chuyển byte thay vì diễn giải từng thông điệp HTTP bên trong.
+- **Client → proxy → origin:** An HTTP proxy can receive, parse, and forward HTTP messages; the outbound hop may re-encode the message in a different protocol version.
+- **HTTPS terminated at the edge:** The edge decrypts client TLS, then opens a new connection to the backend (potentially also using TLS). This is a **trust boundary** for content and connection identity.
+- **Tunnel (e.g., `CONNECT`):** The proxy establishes a tunnel; once active, it typically forwards raw bytes rather than interpreting individual HTTP messages inside.
 
-## 3. “Giữ đúng ngữ nghĩa HTTP” có nghĩa là gì?
+## 3. What Does "Preserving HTTP Semantics" Mean?
 
-**Giữ đúng ngữ nghĩa** không có nghĩa mọi byte phải giống hệt giữa hai kết nối. HTTP cho phép các intermediary mã hóa lại thông điệp, quản lý kết nối, xử lý cache và trong một số trường hợp biến đổi biểu diễn. Điều bắt buộc là các thành phần phải giữ hoặc cố ý định nghĩa lại **ý nghĩa mà hai đầu đã thỏa thuận**.
+**Preserving semantics** does not mean every byte must be identical across both connections. HTTP allows intermediaries to re-encode messages, manage connections, handle caching, and in some cases transform representations. What is mandatory is that components preserve—or intentionally redefine per contract—**the meaning agreed upon by both ends**.
 
-Xét request:
+Consider the request:
 
 ```http
 GET /v1/products/p_204?currency=VND HTTP/1.1
@@ -67,27 +67,27 @@ Accept: application/json
 Authorization: Bearer <access_token>
 ```
 
-Client kỳ vọng một biểu diễn sản phẩm mà mình có quyền xem. Một reverse proxy có thể chuyển request sang `catalog.internal:8080`, đổi HTTP/2 thành HTTP/1.1 hoặc thêm trace ID; nhưng nó không nên âm thầm đổi `GET` thành lệnh ghi, bỏ `currency=VND`, làm mất header xác thực cần thiết, hoặc trả dữ liệu cá nhân của client khác từ cache.
+The client expects a product representation it is authorized to view. A reverse proxy can route the request to `catalog.internal:8080`, translate HTTP/2 to HTTP/1.1, or add a trace ID; yet it must not silently turn `GET` into a write command, drop `currency=VND`, strip required auth headers, or serve another client's private data from cache.
 
-Một bảng nguyên tắc thiết kế:
+A design principles table:
 
-| Thành phần thông điệp/hợp đồng | Biến đổi thường hợp lệ khi được thiết kế đúng | Sai lệch cần tránh |
+| Message / Contract Element | Valid Transformation When Properly Designed | Distortions to Avoid |
 |---|---|---|
-| **Method** | Giữ nguyên khi chuyển tiếp; chỉ đổi khi có quy tắc được công bố và phù hợp giao thức | Tự biến `POST` thành `GET` hoặc retry lệnh ghi không an toàn. |
-| **Target URI / authority** | Viết lại tuyến nội bộ nhưng giữ đúng tài nguyên được yêu cầu | Làm rơi path, query hoặc định tuyến nhầm tenant. |
-| **Request headers** | Loại header thuộc từng kết nối; thêm thông tin truy vết đáng tin cậy | Làm mất `Accept`, giả mạo `Authorization` hoặc tin header client tự khai là danh tính đã xác thực. |
-| **Request body** | Chuyển tiếp đầy đủ hoặc biến đổi theo hợp đồng cụ thể | Cắt body, giải nén mà không cập nhật metadata hoặc thay nội dung đã ký. |
-| **Status code** | Có thể trả status do gateway tạo khi chính gateway từ chối/lỗi | Đổi mọi lỗi thành `200 OK` hoặc biến timeout thành “nghiệp vụ thất bại”. |
-| **Response headers** | Cập nhật framing, cache metadata hoặc Content-Encoding nếu biểu diễn thực sự đổi | Giữ `Content-Length` cũ sau nén, bỏ `Vary` gây trộn cache. |
-| **Response body** | Cache/chuyển mã có quy tắc, giữ đúng media type và nội dung | Trả body ở những response không cho phép có body hoặc làm sai dữ liệu JSON. |
+| **Method** | Preserved when forwarding; changed only under published, protocol-compliant rules | Turning `POST` into `GET` or retrying unsafe writes. |
+| **Target URI / authority** | Rewriting internal routes while keeping the requested resource intact | Dropping path, query, or misrouting tenants. |
+| **Request headers** | Stripping hop-by-hop headers; adding trusted trace metadata | Dropping `Accept`, forging `Authorization`, or trusting client-claimed identity headers as authenticated. |
+| **Request body** | Forwarded intact or transformed per explicit contract | Truncating body, decompressing without updating metadata, or altering signed content. |
+| **Status code** | Gateway may return its own status when rejecting/failing itself | Turning all errors into `200 OK` or turning timeouts into "business failure". |
+| **Response headers** | Updating framing, cache metadata, or `Content-Encoding` if representation actually changes | Keeping stale `Content-Length` after compression, dropping `Vary` causing cache mixing. |
+| **Response body** | Rule-governed caching/transcoding preserving media type and content | Returning bodies on bodyless statuses or corrupting JSON data. |
 
-Các thành phần **được phép tạo response** của riêng mình, chẳng hạn gateway trả `401 Unauthorized` trước khi đi đến service. Điều này cần được ghi trong hợp đồng và quan sát được bằng log/trace để phía client biết lỗi từ lớp nào.
+Components are **allowed to originate responses** of their own, such as a gateway returning `401 Unauthorized` before reaching the service. This must be documented in the contract and observable via logs/traces so clients know which layer returned the error.
 
-## 4. Định tuyến đến đúng tài nguyên: URI, Host và authority
+## 4. Routing to the Right Resource: URI, Host, and Authority
 
-URI nhận dạng đích mà client yêu cầu. Trong HTTP/1.1, request thường có request-target dạng đường dẫn và trường `Host`. Với HTTP/2/HTTP/3, giao thức dùng các pseudo-header như `:method`, `:scheme`, `:authority` và `:path` thay cho dòng bắt đầu HTTP/1.1. Proxy chuyển đổi giữa các phiên bản cần ánh xạ các thông tin này nhất quán.
+The URI identifies the target requested by the client. In HTTP/1.1, requests typically carry a path-form request-target and a `Host` header. In HTTP/2 and HTTP/3, pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path` replace the HTTP/1.1 start line. Proxies translating across versions must map these fields consistently.
 
-Ví dụ bên ngoài:
+External example:
 
 ```http
 GET /v1/orders/o_204?include=items HTTP/1.1
@@ -95,57 +95,57 @@ Host: orders.example.test
 Accept: application/json
 ```
 
-Gateway có thể định tuyến tới backend theo một mapping nội bộ:
+The gateway may route to the backend using an internal mapping:
 
 ```text
-Public route:  https://orders.example.test/v1/orders/o_204?include=items
+Public route:   https://orders.example.test/v1/orders/o_204?include=items
 Internal route: http://orders.internal:8080/orders/o_204?include=items
 ```
 
-Việc bỏ prefix `/v1` có thể hợp lệ **nếu route được định nghĩa cụ thể** và backend vẫn hiểu đúng tài nguyên. Tuy nhiên, proxy không được vô tình:
+Stripping the `/v1` prefix can be valid **if the route is explicitly defined** and the backend still resolves the right resource. However, the proxy must not accidentally:
 
-- Xóa `?include=items` hoặc thay đổi cách diễn giải tham số có dấu ký tự đặc biệt.
-- Làm lẫn hai hostname/tenant vốn có chính sách truy cập khác nhau.
-- Tự giải mã hoặc chuẩn hóa đường dẫn không thống nhất với backend, dẫn đến vượt qua kiểm soát quyền.
-- Chuyển người dùng tới host ngoài danh sách tin cậy chỉ vì một giá trị `Host` hoặc header chuyển tiếp do client cung cấp.
+- Drop `?include=items` or alter how parameters with special characters are interpreted.
+- Mix up two hostnames/tenants that have different access policies.
+- Decode or normalize paths inconsistently with the backend, enabling authorization bypasses.
+- Route requests to untrusted external hosts simply because of a client-supplied `Host` or forwarding header.
 
-Cần quản lý nhất quán cách xử lý dấu gạch chéo, percent-encoding, dot-segments, chữ hoa/thường (nơi có phân biệt), query string và authority. Với URL đã ký, ngay cả thay đổi encoding tưởng vô hại cũng có thể làm sai chữ ký. Hợp đồng phải chỉ rõ URL nào là công khai, URL nào chỉ dùng nội bộ, và proxy có được quyền rewrite ở đâu.
+Consistently govern slashes, percent-encoding, dot-segments, casing (where case-sensitive), query strings, and authorities. For signed URLs, even seemingly harmless encoding tweaks can invalidate signatures. The contract must specify which URLs are public, which are internal, and where proxies are permitted to rewrite.
 
-## 5. Phương thức HTTP và tác động nghiệp vụ phải được giữ nguyên
+## 5. HTTP Methods and Business Impact Must Be Preserved
 
-HTTP method là một phần của hợp đồng về hành vi. Trung gian không được coi mọi request là thao tác có thể gửi lại tùy ý.
+The HTTP method is part of the behavioral contract. Intermediaries must not treat every request as an operation that can be resent at will.
 
-| Method | Ngữ nghĩa chính | Ảnh hưởng lên intermediary |
+| Method | Core Semantics | Impact on Intermediaries |
 |---|---|---|
-| `GET` | Đọc biểu diễn; safe và idempotent | Có thể cache/retry khi phù hợp, nhưng phải giữ quyền và độ mới dữ liệu. |
-| `HEAD` | Metadata tương ứng GET, **không có response body** | Không tạo body kể cả khi status lỗi; không được diễn giải `Content-Length` như body của HEAD. |
-| `POST` | Yêu cầu tài nguyên đích xử lý nội dung theo ngữ nghĩa được công bố | Không tự động retry lệnh tạo/thu tiền nếu không có bảo đảm chống trùng. |
-| `PUT` | Đặt/thay thế trạng thái tài nguyên tại URI đích; idempotent | Có thể retry có điều kiện; vẫn phải giữ precondition và xử lý xung đột. |
-| `PATCH` | Áp dụng tài liệu sửa đổi một phần | Không mặc định idempotent; tránh lặp patch kiểu “tăng số lượng”. |
-| `DELETE` | Yêu cầu gỡ liên kết tài nguyên với chức năng hiện tại; idempotent | Kết quả lặp lại có thể đổi status; không suy ra lần đầu thất bại chỉ vì lần sau trả `404`. |
-| `OPTIONS` | Hỏi khả năng giao tiếp được hỗ trợ | Gateway cần phân biệt preflight CORS với kiểm tra quyền thao tác thực tế. |
+| `GET` | Read representation; safe and idempotent | Eligible for caching/retries when appropriate, yet must preserve permissions and freshness. |
+| `HEAD` | Metadata equivalent to GET, **no response body** | Never synthesize a body even on error statuses; never interpret `Content-Length` as a HEAD body. |
+| `POST` | Request target resource to process payload per published semantics | Never auto-retry creation/payment calls without deduplication guarantees. |
+| `PUT` | Set/replace target resource state at URI; idempotent | Conditionally retryable; must still preserve preconditions and handle conflicts. |
+| `PATCH` | Apply partial modification document | Not idempotent by default; avoid repeating patches like "increment quantity". |
+| `DELETE` | Request removing resource association; idempotent | Repeated calls may return different statuses; do not infer first call failed just because the next returns `404`. |
+| `OPTIONS` | Query supported communication options | Gateways must distinguish CORS preflights from actual operation authorization checks. |
 
-Ví dụ sai:
+Bad example:
 
 ```text
 Client → Gateway: POST /v1/payments
 Gateway → Payments: POST /v1/payments
-Payments: đã commit khoản thu
-Gateway: timeout rồi tự retry POST
-Payments: tạo khoản thu thứ hai
+Payments: committed the charge
+Gateway: timed out and auto-retried POST
+Payments: created a second charge
 ```
 
-Đây là lỗi ngữ nghĩa nghiệp vụ ở tầng trung gian, dù nó có thể làm giảm tỷ lệ lỗi HTTP bề mặt. Với lệnh có tác động như thanh toán, gửi email hoặc tạo đơn, cần có **idempotency key được cả hệ thống thực thi đúng**, cơ chế kiểm tra trạng thái và chính sách retry đã thống nhất.
+This is a business semantics failure at the intermediary layer, even if it reduces surface HTTP error rates. For commands with side effects like payments, emails, or order creation, enforce **end-to-end idempotency keys**, status lookup mechanisms, and agreed retry policies.
 
-### Điều không được làm với GET
+### What Never to Do with GET
 
-Một endpoint `GET /v1/orders/o_204/cancel` mà server thực sự hủy đơn là thiết kế sai. CDN, crawler, prefetcher hoặc công cụ giám sát có thể chủ động gọi GET. Nếu GET có tác động nghiệp vụ, những lần truy cập tưởng chỉ để đọc sẽ làm thay đổi trạng thái hệ thống. Phải chuyển sang command qua phương thức và tài nguyên phù hợp, ví dụ `POST /v1/orders/o_204/cancellation-requests`, đồng thời xác thực ý định và quyền.
+An endpoint `GET /v1/orders/o_204/cancel` where the server actually cancels the order is a flawed design. CDNs, crawlers, prefetchers, or monitoring tools may proactively issue GETs. If GET has business side effects, visits intended solely to read will mutate system state. Move commands to appropriate methods and resources—such as `POST /v1/orders/o_204/cancellation-requests`—with explicit intent and permission checks.
 
-## 6. Header theo kết nối và header mang ngữ nghĩa đầu-cuối
+## 6. Hop-by-Hop Headers vs. End-to-End Semantic Headers
 
-Một HTTP intermediary có thể tạo **kết nối mới** tới hop kế tiếp. Một số trường header có ý nghĩa **chỉ cho kết nối hiện tại** (*hop-by-hop*), không được chuyển tiếp như metadata đầu-cuối.
+An HTTP intermediary may establish a **new connection** to the next hop. Certain header fields apply **only to the current connection** (*hop-by-hop*), and must not be forwarded as end-to-end metadata.
 
-Trong HTTP/1.1, `Connection` có thể liệt kê tên các trường dành riêng cho hop hiện tại:
+In HTTP/1.1, `Connection` can list field names reserved for the current hop:
 
 ```http
 GET /v1/products HTTP/1.1
@@ -155,40 +155,40 @@ X-Hop-Debug: local-value
 Accept: application/json
 ```
 
-Khi proxy chuyển tiếp, nó phải xử lý các connection options theo HTTP, loại trường `X-Hop-Debug` được nêu trong `Connection` và loại chính trường `Connection` ở hop sau. Không được chuyển tiếp một trường chỉ dành cho kết nối hiện tại chỉ vì tên nó không quen thuộc. Các trường liên quan đến quản lý kết nối/framing như `Transfer-Encoding`, `Upgrade` và những cơ chế tương tự phải được xử lý theo phiên bản giao thức, không sao chép máy móc.
+When forwarding, a proxy must process connection options per HTTP, stripping `X-Hop-Debug` listed in `Connection` as well as `Connection` itself on the outbound hop. Do not forward a connection-specific field simply because its name is unfamiliar. Fields related to connection management/framing such as `Transfer-Encoding`, `Upgrade`, and similar mechanisms must be handled according to protocol version, never copied blindly.
 
-Đối với HTTP/2 và HTTP/3, đa số trường header riêng cho kết nối của HTTP/1.1 là **không hợp lệ**; `TE: trailers` là ngoại lệ cụ thể ở HTTP/2 theo quy tắc giao thức. Proxy chuyển đổi HTTP/1.1 ↔ HTTP/2 cần tạo lại framing/metadata hợp lệ cho từng phía. Không được giả định mọi cặp request-response qua proxy đều có byte header giống nhau.
+In HTTP/2 and HTTP/3, most HTTP/1.1 connection-specific headers are **invalid**; `TE: trailers` is a specific HTTP/2 exception under protocol rules. Proxies converting HTTP/1.1 ↔ HTTP/2 must reconstruct valid framing/metadata for each side. Do not assume every request–response pair traversing a proxy keeps identical header bytes.
 
-### Các header cần phân biệt rõ
+### Headers to Distinguish Clearly
 
-| Header/nhóm | Vai trò | Nguyên tắc khi qua intermediary |
+| Header / Group | Role | Principle Across Intermediaries |
 |---|---|---|
-| `Host` / `:authority` | Xác định authority đích | Định tuyến nhất quán, chống giả mạo host và nhầm tenant. |
-| `Authorization` | Credential truy cập origin | Chỉ chuyển đến đích được phép; không log giá trị hoặc chuyển sang host lạ. |
-| `Proxy-Authorization` | Credential cho proxy phù hợp | Không được coi là token truy cập ứng dụng đích. |
-| `Accept`, `Accept-Language`, `Accept-Encoding` | Chọn biểu diễn | Giữ đúng hoặc cập nhật nếu proxy chủ động thương lượng lại; liên quan `Vary`. |
-| `Content-Type` | Kiểu media của nội dung | Không được để `application/json` nếu thực tế body bị chuyển sang dạng khác. |
-| `Content-Encoding` | Cách mã hóa biểu diễn | Nếu nén/giải nén phải cập nhật metadata tương ứng. |
-| `Content-Length` | Độ dài nội dung được truyền theo quy tắc HTTP | Phải đúng với nội dung thực tế của message phù hợp từng trường hợp. |
-| `ETag`, `Last-Modified` | Validator của biểu diễn | Không tái sử dụng validator sai khi nội dung/biến thể thay đổi. |
-| `Cache-Control`, `Vary` | Quy tắc cache và chọn biến thể | Phải được tôn trọng bởi shared/private cache. |
-| `traceparent` | Ngữ cảnh trace theo W3C | Có thể truyền theo chính sách tin cậy; không xem trace ID là bằng chứng xác thực. |
+| `Host` / `:authority` | Identifies target authority | Route consistently; prevent host spoofing and tenant mix-ups. |
+| `Authorization` | Credentials for origin access | Forward only to authorized destinations; never log values or send to unfamiliar hosts. |
+| `Proxy-Authorization` | Credentials for an applicable proxy | Never treat as an access token for the target application. |
+| `Accept`, `Accept-Language`, `Accept-Encoding` | Representation selection | Preserve or update if the proxy actively renegotiates; relates to `Vary`. |
+| `Content-Type` | Media type of content | Never leave `application/json` if body was transformed to another format. |
+| `Content-Encoding` | Representation coding | If compressing/decompressing, update corresponding metadata. |
+| `Content-Length` | Content length transmitted per HTTP rules | Must match actual message content where applicable. |
+| `ETag`, `Last-Modified` | Representation validators | Do not reuse stale validators when content or variant changes. |
+| `Cache-Control`, `Vary` | Caching and variant selection rules | Must be respected by shared/private caches. |
+| `traceparent` | W3C trace context | Can be propagated per trust policy; never treat trace IDs as proof of authentication. |
 
-### Via và thông tin chuyển tiếp
+### Via and Forwarding Metadata
 
-HTTP có header chuẩn `Via` để ghi nhận những trung gian chuyển tiếp thông điệp và hỗ trợ chẩn đoán phiên bản/protocol hops theo RFC 9110. Các proxy khi chuyển tiếp theo vai trò được chuẩn quy định phải tạo/cập nhật thông tin `Via` thích hợp. Không nên dùng `Via` làm nguồn duy nhất để xác định danh tính người dùng hoặc thực thi quyền nghiệp vụ.
+HTTP provides the standard `Via` header to record intermediaries forwarding messages and aid version/protocol-hop diagnostics per RFC 9110. Proxies acting in standard roles should generate/update `Via` appropriately. Do not use `Via` as the sole source for user identity or business authorization.
 
-Header chuẩn `Forwarded` có thể mang thông tin `for`, `by`, `host`, `proto`; trong triển khai cũng thường có `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`. Đây là **metadata do các thành phần trung gian khai báo**, không tự chứng minh tính xác thực. Gateway chỉ nên tin chúng khi đến từ proxy được cấu hình tin cậy; cần loại bỏ/chuẩn hóa giá trị do client không tin cậy tự gửi trước khi thêm thông tin xác định.
+The standard `Forwarded` header can carry `for`, `by`, `host`, and `proto`; deployments also frequently use `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host`. These are **claims asserted by intermediaries**, not self-proving authenticators. Gateways should only trust them from explicitly configured trusted proxies; strip or sanitize untrusted client-supplied values before appending verified info.
 
-Ví dụ, nếu service dùng `X-Forwarded-Proto: https` để tạo link tuyệt đối, nó phải biết header này đã được edge đáng tin đặt đúng. Tin một header giả mạo có thể làm ứng dụng tạo redirect sai hoặc bỏ qua kiểm tra HTTPS.
+For instance, if a service reads `X-Forwarded-Proto: https` to build absolute links, it must know that header was set cleanly by a trusted edge. Trusting a spoofed header can cause apps to issue wrong redirects or bypass HTTPS checks.
 
-## 7. Giữ đúng body, framing và encoding
+## 7. Preserving Body, Framing, and Encoding
 
-Proxy không nhất thiết phải gửi body theo cùng các khung byte trên cả hai kết nối. HTTP/1.1 có cách phân định nội dung qua framing; HTTP/2/HTTP/3 dùng cơ chế frame riêng. Dù chuyển giao thức, **nội dung mà client nhận phải phù hợp với metadata và ý nghĩa biểu diễn**.
+A proxy does not have to send the body using the exact same byte framing on both connections. HTTP/1.1 uses framing headers; HTTP/2 and HTTP/3 use their own frame mechanisms. Even across protocol translation, **the content received by the client must match the metadata and representation semantics**.
 
-### 7.1. `Content-Length` không được cũ sau khi biến đổi
+### 7.1. `Content-Length` Must Not Stay Stale After Transformation
 
-Giả sử origin trả JSON chưa nén:
+Suppose the origin returns uncompressed JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -198,19 +198,19 @@ Content-Length: 62
 {"id":"p_204","name":"Bottle","available":true,"price":249000}
 ```
 
-Body JSON ASCII trong ví dụ dài đúng **62 octet**; trong HTTP thực tế `Content-Length` **phải bằng đúng số octet của body**. Nếu intermediary nén JSON bằng gzip, nội dung byte đã đổi. Nó phải gửi `Content-Encoding: gzip` và làm đúng framing/`Content-Length` của phiên bản mã hóa thực tế, hoặc bỏ `Content-Length` khi giao thức và cách gửi cho phép. Không giữ độ dài cũ hoặc giữ ETag/metadata biểu diễn không còn phù hợp.
+The ASCII JSON body in the example is **62 octets** long; in real HTTP, `Content-Length` **must equal the exact octet count of the body**. If an intermediary compresses the JSON with gzip, the byte payload changes. It must send `Content-Encoding: gzip` and handle framing/`Content-Length` for the actual encoded version, or omit `Content-Length` where protocol and framing allow. Never keep the old length or an ETag/metadata belonging to the unmodified representation.
 
-**Không được nhầm**:
+**Do not confuse**:
 
-- `Content-Type` cho biết *loại dữ liệu* (ví dụ JSON).
-- `Content-Encoding` cho biết *mã hóa nội dung* (ví dụ gzip).
-- `Transfer-Encoding` trong HTTP/1.1 xử lý *framing theo kết nối* và có quy tắc chuyển tiếp riêng; nó không phải bản sao ý nghĩa của `Content-Encoding`.
+- `Content-Type` tells the *data type* (e.g., JSON).
+- `Content-Encoding` tells the *content coding* (e.g., gzip).
+- `Transfer-Encoding` in HTTP/1.1 handles *hop framing* with its own forwarding rules; it is not a synonym for `Content-Encoding`.
 
-Với `HEAD`, dù không có response body, server có thể trả `Content-Length` thể hiện độ dài nội dung của GET tương ứng nếu xác định chính xác. Với `204 No Content` và `304 Not Modified`, có những quy tắc đặc biệt về body và metadata; không được lấy quy tắc của response `200` áp đặt một cách máy móc.
+For `HEAD`, although there is no response body, the server may send `Content-Length` reflecting the length of the corresponding GET content if accurately known. For `204 No Content` and `304 Not Modified`, special rules govern bodies and metadata; do not apply `200` rules mechanically.
 
-### 7.2. Content negotiation và biến thể
+### 7.2. Content Negotiation and Variants
 
-Hai request cùng URL có thể chọn hai biểu diễn khác nhau:
+Two requests to the same URL can select two different representations:
 
 ```http
 GET /v1/catalog/p_204 HTTP/1.1
@@ -219,39 +219,39 @@ Accept: application/json
 Accept-Encoding: gzip
 ```
 
-Nếu CDN nén phản hồi phụ thuộc `Accept-Encoding`, nó phải bảo đảm cache phân biệt biến thể theo chính sách phù hợp, thường qua `Vary: Accept-Encoding`. Khi nội dung còn phụ thuộc `Accept-Language` hoặc `Accept`, các header đó cũng có thể cần xuất hiện trong `Vary`. Không được trả body gzip cho client không hỗ trợ gzip, hoặc trả HTML khi client trông đợi JSON mà không có hợp đồng nội dung phù hợp.
+If a CDN compresses responses based on `Accept-Encoding`, it must ensure caches distinguish variants using appropriate policy, typically `Vary: Accept-Encoding`. When content also depends on `Accept-Language` or `Accept`, those headers may likewise belong in `Vary`. Never serve a gzip body to a client that does not accept gzip, or return HTML when the client expects JSON without an appropriate content contract.
 
-Nếu phản hồi đã được ký hoặc có kiểm tra tính toàn vẹn ở tầng ứng dụng, một proxy **không thể tùy ý sửa body** mà bỏ qua quy tắc xác thực/chữ ký. Chuyển đổi representation đòi hỏi xem lại validator, digest, signature và khả năng tương thích client.
+If a response is signed or integrity-checked at the application layer, a proxy **cannot arbitrarily alter the body** while ignoring verification/signature rules. Transforming representations requires revisiting validators, digests, signatures, and client compatibility.
 
-### 7.3. Response không mang body
+### 7.3. Responses Without a Body
 
-Một số phản hồi hoặc phương thức có giới hạn rõ về content: `HEAD` không trả body; status `1xx`, `204` và `304` không mang nội dung phản hồi theo HTTP. Proxy không được bọc những phản hồi đó trong một JSON lỗi tùy ý hoặc “thêm body cho dễ debug”. `304` dùng để xác nhận bản cache còn phù hợp, không phải cơ hội gửi lại toàn bộ JSON.
+Certain responses or methods prohibit content: `HEAD` returns no body; statuses `1xx`, `204`, and `304` carry no response content per HTTP. Proxies must not wrap these responses in arbitrary error JSON or "add a body for easier debugging". `304` confirms a cached copy remains valid, not an opportunity to resend full JSON.
 
-## 8. Bảo toàn mã trạng thái và ý nghĩa lỗi
+## 8. Preserving Status Codes and Error Semantics
 
-Một gateway có thể chủ động từ chối request vì chưa xác thực, quá hạn mức hoặc lỗi định tuyến. Client cần biết **lỗi thuộc giao thức, gateway, upstream hay nghiệp vụ**, và status phải mô tả đúng.
+A gateway can proactively reject requests for missing authentication, rate limits, or routing errors. Clients need to know whether an **error came from the protocol, gateway, upstream, or business logic**, and the status code must report accurately.
 
-| Status | Tình huống thường gặp | Điều cần bảo toàn |
+| Status | Common Situation | What Must Be Preserved |
 |---|---|---|
-| `200 OK` | Đọc hoặc thao tác trả biểu diễn thành công | Không biến lỗi nghiệp vụ thành `200` chỉ để frontend “dễ xử lý”. |
-| `201 Created` | Tạo tài nguyên | Nếu có `Location`, target phải nhất quán với URI công khai và quyền truy cập. |
-| `202 Accepted` | Đã nhận để xử lý sau | Không hiểu là đã hoàn tất; cung cấp cách tra cứu trạng thái. |
-| `204 No Content` | Thành công không có body | Không chèn JSON hoặc body tùy tiện. |
-| `206 Partial Content` | Đáp ứng `Range` hợp lệ | Giữ `Content-Range`/byte range đúng với biểu diễn đã chọn. |
-| `301` / `302` | Redirect có lịch sử xử lý method đặc biệt | Cẩn thận thay đổi method khi client theo redirect; không dùng bừa cho lệnh ghi. |
-| `307` / `308` | Redirect bảo toàn method theo chuẩn | Bảo toàn phương thức và ngữ nghĩa body; bảo vệ credential khi chuyển host. |
-| `304 Not Modified` | Tái xác thực cache | Không có body; cập nhật cache metadata đúng cách. |
-| `401` / `403` | Chưa xác thực hoặc bị cấm | Không biến thành `404`/`200` tùy ý khi không có chính sách bảo mật rõ. |
-| `404 Not Found` | Không tìm thấy hoặc cố ý che giấu tài nguyên | Phân biệt lỗi route của gateway với không tìm thấy ở backend khi chẩn đoán. |
-| `409 Conflict` | Xung đột trạng thái nghiệp vụ | Không retry nguyên xi khi không xét nguyên nhân. |
-| `429 Too Many Requests` | Rate limit | Tôn trọng `Retry-After` nếu có. |
-| `502 Bad Gateway` | Gateway/proxy nhận phản hồi upstream không hợp lệ | Không tự kết luận tác động nghiệp vụ ở upstream chưa xảy ra. |
-| `503 Service Unavailable` | Thành phần chưa sẵn sàng | Có thể dùng `Retry-After`; cân nhắc backoff. |
-| `504 Gateway Timeout` | Gateway không nhận phản hồi upstream kịp | **Không chứng minh upstream đã rollback**. |
+| `200 OK` | Read or operation returning a successful representation | Do not turn business errors into `200` just to make frontend handling "easier". |
+| `201 Created` | Resource creation | If `Location` is present, the target must align with public URIs and access permissions. |
+| `202 Accepted` | Accepted for later processing | Do not treat as completed; provide a way to query status. |
+| `204 No Content` | Success without body | Do not inject arbitrary JSON or bodies. |
+| `206 Partial Content` | Satisfying a valid `Range` request | Keep `Content-Range`/byte ranges accurate for the selected representation. |
+| `301` / `302` | Redirects with historical method quirks | Watch for method rewriting when clients follow redirects; avoid carelessly on write commands. |
+| `307` / `308` | Method-preserving standard redirects | Preserve method and body semantics; protect credentials across host changes. |
+| `304 Not Modified` | Cache revalidation | No body; update cache metadata accurately. |
+| `401` / `403` | Unauthenticated or forbidden | Do not rewrite to `404`/`200` arbitrarily without an explicit security policy. |
+| `404 Not Found` | Not found or intentionally hidden | Distinguish gateway routing misses from backend not-found when diagnosing. |
+| `409 Conflict` | Business state conflict | Do not retry blindly without inspecting the cause. |
+| `429 Too Many Requests` | Rate limit | Respect `Retry-After` if provided. |
+| `502 Bad Gateway` | Gateway/proxy received invalid upstream response | Do not automatically conclude upstream business side effects never happened. |
+| `503 Service Unavailable` | Component temporarily unavailable | Can include `Retry-After`; consider backoff. |
+| `504 Gateway Timeout` | Gateway did not get upstream response in time | **Does not prove upstream rolled back**. |
 
-### Ví dụ: lỗi nghiệp vụ phải giữ ý nghĩa
+### Example: Business Errors Must Keep Their Meaning
 
-Origin từ chối hủy đơn vì đơn đã giao:
+Origin rejects order cancellation because the order already shipped:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -266,34 +266,34 @@ Cache-Control: no-store
 }
 ```
 
-Gateway không nên trả `200 OK` rồi bọc body thành `{"error": true}`, vì nhiều client, monitoring và chính sách retry dựa vào status HTTP. Nếu gateway cần biến đổi schema lỗi cho hợp đồng công khai, nó phải giữ **tính tương đương về ngữ nghĩa** và công bố mapping một cách nhất quán.
+The gateway must not return `200 OK` wrapping the body as `{"error": true}`, because clients, monitoring, and retry policies rely on HTTP status codes. If a gateway must translate error schemas for a public contract, it must preserve **semantic equivalence** and publish the mapping consistently.
 
-### Redirect không làm thay đổi ý định một cách bất ngờ
+### Redirects Should Not Unexpectedly Alter Intent
 
-Giả sử `POST /v1/payments` được trả `302` đến host khác. Một số client có hành vi lịch sử chuyển request tiếp theo sang GET; điều đó có thể đánh mất body hoặc thay đổi ý định ban đầu. Nếu muốn chuyển hướng mà giữ method và body, `307 Temporary Redirect` hoặc `308 Permanent Redirect` thể hiện rõ ngữ nghĩa bảo toàn phương thức, nhưng vẫn phải đánh giá việc gửi lại credential, khả năng phát lại body và chính sách xử lý lệnh ghi. Tốt hơn là gateway thường định tuyến nội bộ tới backend đúng mà không buộc client vòng qua redirect để thực hiện thanh toán.
+Suppose `POST /v1/payments` returns a `302` to another host. Some clients historically switch the follow-up request to GET; that can drop the body or alter the original intent. To redirect while preserving method and body, `307 Temporary Redirect` or `308 Permanent Redirect` express method-preserving semantics explicitly, yet you must still evaluate credential forwarding, body replayability, and write-command policies. Better yet, gateways should normally route internally to the right backend rather than forcing clients through redirects to execute payments.
 
-## 9. CDN và HTTP cache: nhanh nhưng phải trả đúng dữ liệu
+## 9. CDNs and HTTP Caches: Fast Yet Accurate Data
 
-Cache đúng cách giúp giảm độ trễ và tải origin. Cache sai cách có thể làm dữ liệu cũ, nhầm ngôn ngữ hoặc **rò rỉ thông tin giữa người dùng**. Khi một intermediary tự tạo phản hồi từ bản lưu, nó vẫn phải tuân thủ hợp đồng biểu diễn và quyền truy cập.
+Proper caching lowers latency and origin load. Improper caching causes stale data, wrong languages, or **cross-user data leaks**. When an intermediary serves a response from cache, it must still honor representation and access-control contracts.
 
-### 9.1. Các chỉ thị thường gặp
+### 9.1. Common Directives
 
-| Chỉ thị | Ý nghĩa khái quát | Ứng dụng |
+| Directive | General Meaning | Use Case |
 |---|---|---|
-| `Cache-Control: public, max-age=60` | Cho phép lưu ở shared cache khi các điều kiện khác phù hợp; tươi tối đa khoảng 60 giây | Danh mục sản phẩm công khai, chấp nhận độ trễ. |
-| `Cache-Control: private` | Không để shared cache lưu; cache riêng có thể lưu nếu điều kiện cho phép | Dữ liệu phụ thuộc người dùng. |
-| `Cache-Control: no-store` | Cache không được lưu thông điệp theo chỉ thị | Dữ liệu nhạy cảm hoặc khi chính sách yêu cầu không lưu. |
-| `Cache-Control: no-cache` | Có thể lưu nhưng phải tái xác thực trước khi dùng lại | Dữ liệu cần kiểm tra độ mới. |
-| `s-maxage` | Tuổi thọ trong shared cache theo hợp đồng caching | Cấu hình CDN độc lập với cache riêng khi cần. |
-| `Vary: Accept-Encoding` | Phân biệt các phản hồi theo giá trị header chọn biểu diễn | Không trộn gzip với biến thể khác. |
+| `Cache-Control: public, max-age=60` | Permits shared caching when other conditions hold; fresh for ~60 seconds | Public product catalogs tolerating brief staleness. |
+| `Cache-Control: private` | Must not be stored by shared caches; private caches may store if permitted | User-dependent data. |
+| `Cache-Control: no-store` | Caches must not store the message under this directive | Sensitive data or when policy forbids storage. |
+| `Cache-Control: no-cache` | May be stored, yet must revalidate before reuse | Data requiring freshness checks. |
+| `s-maxage` | Lifetime in shared caches per caching contract | Configuring CDN TTL separately from private caches when needed. |
+| `Vary: Accept-Encoding` | Distinguishes responses by representation-selection header value | Avoid mixing gzip with other variants. |
 
-**`no-cache` không đồng nghĩa với `no-store`.** Header `Authorization` cũng có quy tắc riêng đối với shared cache: không được giả định một phản hồi có xác thực được lưu dùng chung chỉ vì đó là GET. Cần tuân thủ RFC 9111 và thiết kế policy an toàn cho dữ liệu cá nhân hóa.
+**`no-cache` does not mean `no-store`.** The `Authorization` header also carries special shared-cache rules: never assume an authenticated response may be cached publicly just because it uses GET. Follow RFC 9111 and design safe policies for personalized data.
 
-Cache key phải phân biệt tài nguyên theo các thành phần URI liên quan, host/authority, biến thể do `Vary` và những ranh giới khác mà chính sách của hệ thống đòi hỏi. Ví dụ `GET /v1/orders/o_204` cho người dùng A và B không được lấy chung một response riêng tư không được kiểm soát quyền chỉ vì đường dẫn giống nhau.
+Cache keys must isolate resources by relevant URI components, host/authority, `Vary` variants, and any boundaries required by system policy. For example, `GET /v1/orders/o_204` for User A and User B must never share an unprotected private response simply because the path is identical.
 
-### 9.2. Conditional GET và ETag đi qua proxy
+### 9.2. Conditional GET and ETag Across Proxies
 
-Lần đầu origin trả:
+Initially, the origin returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -304,7 +304,7 @@ ETag: "product-p_204-v7"
 {"id":"p_204","price":249000}
 ```
 
-Khi bản lưu cần kiểm tra lại, intermediary hoặc client có thể gửi:
+When the stored entry needs revalidation, an intermediary or client can send:
 
 ```http
 GET /v1/products/p_204 HTTP/1.1
@@ -312,7 +312,7 @@ Host: api.example.test
 If-None-Match: "product-p_204-v7"
 ```
 
-Nếu biểu diễn chưa đổi, origin có thể trả:
+If the representation has not changed, the origin may reply:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -320,19 +320,19 @@ ETag: "product-p_204-v7"
 Cache-Control: public, max-age=60
 ```
 
-Proxy/cache sử dụng quy tắc HTTP để cập nhật metadata và tái sử dụng body đã lưu hợp lệ. Nó không nhận body mới từ `304`. Nếu biểu diễn đã đổi, origin trả `200` với body và validator mới.
+The proxy/cache follows HTTP rules to update metadata and reuse the valid stored body. It receives no new body from `304`. If the representation changed, the origin returns `200` with the new body and validator.
 
-Nếu proxy nén/chuyển đổi nội dung, validator và biến thể phải được quản lý đúng. Không gắn cùng một strong ETag cho hai biểu diễn có byte khác nhau rồi giả định client dùng `If-Match` hoặc `If-Range` vẫn nhận được bảo đảm về tính đồng nhất byte.
+If a proxy compresses or transforms content, validators and variants must be managed correctly. Never attach the same strong ETag to two byte-different representations and expect clients using `If-Match` or `If-Range` to receive byte-identity guarantees.
 
-### 9.3. Cache không thay thế kiểm tra giao dịch
+### 9.3. Caches Do Not Replace Transaction Checks
 
-Giá hiển thị ở cache có thể đủ tốt cho trang danh mục; khi xác nhận đơn, hệ thống chịu trách nhiệm vẫn phải kiểm tra giá và tồn kho theo quy tắc nghiệp vụ. CDN không bảo đảm một ảnh chụp nhất quán xuyên Payments, Inventory và OMS. Nếu phản hồi cho phép dữ liệu trễ, hợp đồng nên nói rõ mức độ mới và bước kiểm tra lại khi nghiệp vụ cần kết quả có thẩm quyền.
+Prices shown from a cache may be fine for a catalog page; at order confirmation, the authoritative system must still verify price and inventory per business rules. A CDN does not guarantee a consistent snapshot across Payments, Inventory, and OMS. When responses allow stale data, the contract should document freshness bounds and re-verification steps where authoritative results are needed.
 
-## 10. Timeout, retry và sự không chắc chắn qua nhiều hop
+## 10. Timeouts, Retries, and Multi-Hop Uncertainty
 
-Một request có thể chạy qua nhiều ngân sách thời gian: client đặt timeout 5 giây, gateway 4 giây, service 3 giây, và mỗi service còn gọi hệ thống phụ. Nếu cấu hình thiếu thống nhất, gateway có thể trả lỗi trước khi backend ghi xong hoặc ngược lại.
+A request can traverse multiple time budgets: client sets 5s timeout, gateway 4s, service 3s, and each service calls downstream systems. When configured inconsistently, the gateway can return an error before the backend finishes committing, or vice versa.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -342,80 +342,80 @@ sequenceDiagram
     participant P as Payments
     C->>G: POST /orders + Idempotency-Key
     G->>O: POST /orders
-    O->>P: Thu tiền theo paymentIntentId
-    P-->>O: Đã ghi nhận thanh toán
-    Note over G,O: Gateway hết thời gian chờ
+    O->>P: Charge via paymentIntentId
+    P-->>O: Payment recorded
+    Note over G,O: Gateway wait timeout expires
     G-->>C: 504 Gateway Timeout
-    Note over O: OMS có thể tiếp tục xử lý sau 504
-    O-->>G: Response thành công nhưng đã quá trễ
+    Note over O: OMS may continue processing after 504
+    O-->>G: Success response arrives too late
 ```
 
-**`504` là thông tin về thất bại quan sát tại gateway**, không phải bản án cuối cùng về giao dịch nghiệp vụ. Nếu gateway hoặc client gửi lại POST với một key mới, nguy cơ trùng lặp sẽ tăng.
+**`504` reports a failure observed at the gateway**, not a final verdict on the business transaction. If the gateway or client resends POST with a new key, duplicate risk increases.
 
-Quy tắc thiết kế:
+Design rules:
 
-1. **Phân biệt yêu cầu idempotent:** GET/HEAD có thể retry có giới hạn khi phù hợp. Với POST/PATCH có tác động, chỉ retry nếu hợp đồng cho phép an toàn.
-2. **Dùng định danh ý định:** Idempotency key hoặc operation ID phải được giữ **nguyên** giữa các lần retry cùng một hành động nghiệp vụ; backend phải thực thi chống trùng, không chỉ gateway.
-3. **Có cơ chế truy vấn trạng thái:** Khi mất response, client cần kiểm tra một nguồn có thẩm quyền bằng operation ID, tránh đoán rằng giao dịch thất bại.
-4. **Có ngân sách chung:** Timeout, số lần retry, backoff, jitter và `Retry-After` phải tránh khuếch đại tải khi upstream chậm.
-5. **Quan sát từng hop:** Biết gateway đã chuyển tiếp, upstream có nhận, có commit không và response đã mất ở đâu thông qua logs/traces được liên kết.
+1. **Separate idempotent requests:** GET/HEAD can have bounded retries when appropriate. For POST/PATCH with side effects, retry only when the contract guarantees safety.
+2. **Use intent identifiers:** The idempotency key or operation ID must stay **identical** across retries of the same business action; the backend must enforce deduplication, not only the gateway.
+3. **Provide status lookup:** On lost responses, clients must query an authoritative source by operation ID instead of guessing the transaction failed.
+4. **Align overall budgets:** Timeouts, retry counts, backoff, jitter, and `Retry-After` must avoid load amplification when upstream slows down.
+5. **Per-hop observability:** Track whether the gateway forwarded, whether upstream received and committed, and where the response dropped via correlated logs/traces.
 
-### Retry ở gateway đặc biệt dễ bị bỏ sót
+### Gateway Retries Are Easily Overlooked
 
-Một client có thể đã triển khai chống retry POST, nhưng proxy hoặc service mesh lại có cấu hình retry tự động cho tất cả `5xx` hoặc timeout. Khi kiểm tra hợp đồng, cần rà soát **mọi tầng** có thể phát lại lệnh. “Client chỉ gửi một request” không đủ để bảo đảm service chỉ nhận một request.
+A client might suppress retrying POSTs, yet a proxy or service mesh may have automatic retries configured for all `5xx` responses or timeouts. When reviewing a contract, inspect **every layer** capable of replaying calls. "The client only sends one request" is insufficient to guarantee the service only receives one.
 
-## 11. Ranh giới bảo mật và danh tính qua proxy
+## 11. Security and Identity Boundaries Across Proxies
 
-### 11.1. TLS termination và kết nối giữa các tầng
+### 11.1. TLS Termination and Inter-Layer Connections
 
-HTTPS bảo vệ kết nối giữa client với điểm kết thúc TLS. Nếu TLS được kết thúc ở reverse proxy, đoạn proxy → backend là kết nối khác và cần chính sách bảo vệ tương ứng, thường là TLS hoặc mạng nội bộ được kiểm soát theo mô hình rủi ro. Việc client thấy biểu tượng HTTPS không chứng minh tự động mọi kết nối nội bộ đều đã mã hóa.
+HTTPS protects the connection between the client and the TLS termination point. If TLS terminates at a reverse proxy, the proxy → backend leg is a separate connection requiring appropriate protection, typically TLS or a secured internal network matching the threat model. Seeing the HTTPS lock icon at the client does not automatically prove every internal hop is encrypted.
 
-Gateway cần xác thực token và truyền danh tính theo hợp đồng đã tin cậy. Backend không được chấp nhận một header tự đặt như `X-User-Role: admin` chỉ vì nó xuất hiện trong request; phải biết header do thành phần tin cậy xác lập, được bảo vệ trên đường đi, và quyền thực sự được kiểm tra.
+The gateway must validate tokens and propagate identity under a trusted contract. The backend must never accept a self-declared header like `X-User-Role: admin` merely because it appears in the request; it must verify the header was set by a trusted component, protected in transit, and permissions actually authorized.
 
-### 11.2. Tin cậy vào IP và host một cách có điều kiện
+### 11.2. Conditionally Trusting IP and Host Metadata
 
-`X-Forwarded-For` có thể chứa một chuỗi IP qua nhiều proxy. Nếu trực tiếp dùng giá trị đầu tiên do client có thể tự gửi, hệ thống rate limit hoặc kiểm soát truy cập theo IP có thể bị đánh lừa. Cần xác định proxy nào được phép ghi header, chuẩn hóa/loại dữ liệu không tin cậy, và tính địa chỉ nguồn theo chuỗi hop đã xác minh.
+`X-Forwarded-For` can contain a list of IPs across multiple proxies. Using the first value directly when clients can supply their own header lets callers spoof IP-based rate limits or access controls. Define which proxies may set the header, strip/sanitize untrusted values, and determine the client IP from the verified proxy chain.
 
-Tương tự, ứng dụng không nên dùng `Host` hoặc `X-Forwarded-Host` không được xác minh để tạo link đặt lại mật khẩu, URL callback hoặc redirect đến domain ngoài danh sách cho phép. Đây là vấn đề bảo mật lẫn toàn vẹn hợp đồng URI.
+Similarly, applications must not use unvalidated `Host` or `X-Forwarded-Host` values to build password-reset links, callback URLs, or redirects to domains outside an allowlist. This is both a security issue and a URI contract integrity issue.
 
-### 11.3. Phân tích HTTP không nhất quán tạo lỗ hổng
+### 11.3. Inconsistent HTTP Parsing Creates Vulnerabilities
 
-Nếu proxy và backend diễn giải khác nhau một thông điệp HTTP/1.1 mơ hồ, ví dụ các trường framing `Content-Length` và `Transfer-Encoding` xung đột hoặc xuất hiện bất thường, có thể dẫn đến **request smuggling** hoặc nhầm ranh giới giữa hai request. Các tầng phải tuân thủ quy tắc parsing/framing nghiêm ngặt, từ chối thông điệp không hợp lệ và không tái diễn giải thành một request khác khi chuyển tiếp.
+If a proxy and backend interpret an ambiguous HTTP/1.1 message differently—for example, conflicting or malformed `Content-Length` and `Transfer-Encoding` framing—it can lead to **request smuggling** or request boundary confusion. Layers must enforce strict parsing/framing rules, reject invalid messages, and never reinterpret them into different requests while forwarding.
 
-Các trường hợp cần chú ý khi thiết kế kiểm thử: header trùng, độ dài không hợp lệ, ký tự điều khiển trong header, URI được mã hóa nhiều lớp, path traversal, kích thước header/body vượt giới hạn và sự khác biệt giữa HTTP/1.1 và HTTP/2. Không cần công bố chi tiết cấu hình bảo vệ nhạy cảm trong hợp đồng công khai, nhưng phải xác nhận các tầng xử lý nhất quán.
+Test cases to cover: duplicate headers, invalid lengths, control characters in headers, multi-layer encoded URIs, path traversal, oversized headers/bodies, and HTTP/1.1 vs. HTTP/2 differences. Public contracts need not expose sensitive security configs, yet consistent multi-layer handling must be verified.
 
-### 11.4. Những dữ liệu không nên đi qua trung gian một cách vô điều kiện
+### 11.4. Data That Must Not Pass Through Intermediaries Unconditionally
 
-- Token/secret: không ghi nguyên vào log, không tự gửi đến host mới khi redirect.
-- Cookie và thông tin phiên: không dùng lại sai miền, path hoặc tenant; kiểm tra `Secure`, `HttpOnly`, `SameSite` khi phù hợp với trình duyệt.
-- Dữ liệu cá nhân hóa: không cache công khai nếu chưa có quy tắc an toàn.
-- Header nội bộ mang danh tính: chỉ tiếp nhận từ thành phần đã được xác thực và cho phép.
-- Đường dẫn callback/webhook: không mở kết nối đến địa chỉ nội bộ hoặc origin không tin cậy chỉ vì dữ liệu người gọi yêu cầu.
+- Tokens/secrets: never log verbatim; never forward automatically to a different host on redirect.
+- Cookies and session info: never reuse across wrong domains, paths, or tenants; verify `Secure`, `HttpOnly`, and `SameSite` for browser flows.
+- Personalized data: never cache publicly without verified safety rules.
+- Internal identity headers: accept only from authenticated, authorized components.
+- Callback/webhook URLs: never open connections to internal addresses or untrusted origins merely because caller data asks for them.
 
-## 12. Hiệu năng và độ tin cậy: tối ưu không được làm hỏng hợp đồng
+## 12. Performance and Reliability: Optimizations Must Not Break Contracts
 
-Các tầng trung gian thường được bổ sung để nâng hiệu năng: giữ kết nối, multiplex HTTP/2, nén dữ liệu, cache edge, phân phối tải và bảo vệ upstream. Nhưng mỗi tối ưu có điều kiện áp dụng.
+Intermediary layers are often added to boost performance: keep-alive pooling, HTTP/2 multiplexing, compression, edge caching, load balancing, and upstream protection. Each optimization carries conditions.
 
-| Tối ưu | Lợi ích | Rủi ro nếu thiếu hợp đồng |
+| Optimization | Benefit | Risk Without a Contract |
 |---|---|---|
-| Connection pooling / keep-alive | Giảm thiết lập kết nối | Sai ranh giới thông điệp có thể ảnh hưởng request kế tiếp. |
-| HTTP/2 multiplexing | Nhiều stream trên một kết nối | Cần xử lý đúng pseudo-header, flow control và giới hạn stream. |
-| Nén response | Tiết kiệm băng thông | Sai `Content-Encoding`, `Content-Length`, `Vary` hoặc validator. |
-| Edge caching | Giảm độ trễ và tải origin | Dữ liệu cũ hoặc lộ phản hồi cá nhân hóa. |
-| Load balancing | Phân phối tải, tăng khả năng sẵn sàng | State/phiên nội bộ không nhất quán; health check không phản ánh đủ nghiệp vụ. |
-| Timeout và circuit breaker | Hạn chế chờ kéo dài, tránh lỗi lan rộng | Không có response chưa chắc backend chưa thực hiện lệnh. |
-| Rate limiting | Bảo vệ hạ tầng | Client cần nhận `429`/`Retry-After` nhất quán, tránh retry đồng loạt. |
-| Retry ở mesh/gateway | Có thể phục hồi lỗi tạm thời | Lặp tác động ở POST/PATCH nếu không có idempotency. |
+| Connection pooling / keep-alive | Reduces connection setup overhead | Framing mismatches can corrupt subsequent requests. |
+| HTTP/2 multiplexing | Multiple streams per connection | Must handle pseudo-headers, flow control, and stream limits properly. |
+| Response compression | Saves bandwidth | Wrong `Content-Encoding`, `Content-Length`, `Vary`, or validators. |
+| Edge caching | Lowers latency and origin load | Stale data or leaking personalized responses. |
+| Load balancing | Spreads load, improves availability | Inconsistent local state/sessions; shallow health checks masking real issues. |
+| Timeouts and circuit breakers | Bounds wait times, stops cascading failures | Missing response does not guarantee backend did not run the command. |
+| Rate limiting | Protects infrastructure | Clients need consistent `429`/`Retry-After` to avoid synchronized retry storms. |
+| Mesh/gateway retries | Recovers transient failures | Duplicate side effects on POST/PATCH without idempotency. |
 
-Một health check `GET /health` phù hợp khi chỉ quan sát và không gây thay đổi nghiệp vụ. Tuy nhiên, HTTP `200` từ reverse proxy không tự chứng minh hệ thống thanh toán phụ thuộc đang hoạt động đầy đủ; nên phân biệt liveness, readiness và kiểm tra nghiệp vụ theo yêu cầu vận hành.
+A `GET /health` check is appropriate when read-only and side-effect-free. However, an HTTP `200` from a reverse proxy does not prove downstream payment dependencies are healthy; distinguish liveness, readiness, and operational business checks.
 
-## 13. Theo dõi một request xuyên nhiều tầng
+## 13. Tracing a Request Across Multiple Layers
 
-Khi phát sinh lỗi, câu hỏi thực tế là: “Phản hồi này do đâu tạo ra, và request gốc đã được xử lý đến đâu?”. Cần gắn kết dữ liệu quan sát qua các tầng.
+When an error occurs, the practical question is: "Where did this response originate, and how far did the original request get?" Observability data must correlate across layers.
 
-### Ví dụ phân tích trace
+### Trace Analysis Example
 
-Một khách gửi:
+A customer sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -428,43 +428,43 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 {"cartId":"cart_204"}
 ```
 
-Các log có thể tương ứng:
+Corresponding logs might show:
 
-| Tầng | Quan sát | Ý nghĩa |
+| Layer | Observation | Meaning |
 |---|---|---|
-| Edge | Request nhận lúc 10:00:00.000; xác thực và chuyển tiếp | Chứng minh edge thấy request, chưa chứng minh OMS commit. |
-| Gateway | Gửi upstream lúc 10:00:00.020; deadline 3 giây | Biết thời điểm chuyển tiếp và ngưỡng chờ. |
-| OMS | Tiếp nhận operation key, tạo bản ghi xử lý | Có dấu vết idempotency; chưa chắc kết quả cuối. |
-| OMS/DB | Commit đơn `o_204` lúc 10:00:02.700 | Tác động nghiệp vụ đã được xác nhận tại nguồn. |
-| Gateway | Hết hạn chờ và trả `504` lúc 10:00:03.000 | Gateway không nhận kịp response. |
-| Client | Nhận `504` và đánh dấu chưa xác định | Phải tra cứu theo key/operation ID thay vì tạo lệnh mới. |
+| Edge | Request received at 10:00:00.000; authenticated and forwarded | Proves edge saw the request, not that OMS committed. |
+| Gateway | Sent upstream at 10:00:00.020; 3-second deadline | Shows forwarding time and wait threshold. |
+| OMS | Accepted operation key, created processing record | Shows idempotency trace; final outcome still uncertain. |
+| OMS/DB | Committed order `o_204` at 10:00:02.700 | Business effect confirmed at the source of truth. |
+| Gateway | Wait timed out and returned `504` at 10:00:03.000 | Gateway did not receive the response in time. |
+| Client | Received `504` and marked outcome unknown | Must look up by key/operation ID instead of creating a new order. |
 
-Dữ liệu ở bảng **chỉ minh họa** một chuỗi sự kiện có thể xảy ra. Trong vận hành thật, cần đồng bộ thời gian và kết nối logs/traces một cách thích hợp; dấu thời gian giữa máy có thể sai lệch. `traceparent` phục vụ truy vết, còn idempotency key giúp nhận diện ý định nghiệp vụ. Không dùng trace ID làm khóa chống trùng khi chưa có hợp đồng và nơi lưu bền vững.
+The table data **only illustrates** one possible event sequence. In real operations, synchronize clocks and correlate logs/traces properly; timestamps across machines can drift. `traceparent` serves tracing, whereas idempotency keys identify business intent. Never use a trace ID as a deduplication key without an explicit contract and durable storage.
 
-Các metric hữu ích: tỷ lệ `4xx`/`5xx` theo tầng tạo, cache hit/miss, latency theo hop, upstream timeout, số retry, số lần request bị chặn WAF/rate limit, số lỗi sai encoding và tỷ lệ idempotency replay.
+Useful metrics: `4xx`/`5xx` rates by originating layer, cache hit/miss ratios, per-hop latency, upstream timeouts, retry counts, WAF/rate-limit block counts, encoding error rates, and idempotency replay rates.
 
-## 14. Kiểm thử hợp đồng qua intermediary
+## 14. Testing Contracts Through Intermediaries
 
-Kiểm thử trực tiếp service chưa đủ: API công khai vận hành **qua toàn bộ chuỗi proxy/gateway/cache**. Test cần đi từ endpoint mà client thật sử dụng, đồng thời đối chiếu với kết quả có thẩm quyền từ backend.
+Testing services directly is insufficient: public APIs run **through the full chain of proxies, gateways, and caches**. Tests must traverse the exact endpoints real clients hit, while cross-checking authoritative backend state.
 
-| Bài kiểm thử | Cách kiểm tra | Kết quả kỳ vọng |
+| Test Case | How to Verify | Expected Result |
 |---|---|---|
-| **Định tuyến URI** | Gửi cùng method và query qua gateway; dùng ký tự cần percent-encode | Backend nhận đúng tài nguyên và tham số, không nhầm tenant. |
-| **Method semantics** | Thử GET, HEAD, POST, PUT, PATCH theo hợp đồng | Method không bị thay ngoài ý muốn; HEAD không có body. |
-| **Status mapping** | Origin trả `201`, `202`, `204`, `409`, `429`, `503` | Gateway giữ/ánh xạ nhất quán ý nghĩa; không “bọc `200`”. |
-| **Hop-by-hop fields** | Gửi HTTP/1.1 `Connection` kèm trường được liệt kê | Trường chỉ theo kết nối không bị chuyển tiếp như end-to-end metadata. |
-| **Compression** | Gọi với và không có `Accept-Encoding: gzip` | Content-Encoding, length, Vary, body và validator hợp lệ. |
-| **Conditional GET** | ETag khớp/không khớp | `304` không có body; bản cache đúng; `200` có dữ liệu mới khi cần. |
-| **Private cache** | Hai người/tenant gọi cùng URI với quyền khác nhau | Không nhận dữ liệu của nhau; shared cache tuân thủ chính sách. |
-| **Range request** | Gọi GET với `Range` tới tệp được hỗ trợ | `206` và `Content-Range` phù hợp, không trả vùng byte sai. |
-| **Redirect** | Test `307`/`308` và link chuyển host | Method/body được giữ đúng; không phát tán credential sang host lạ. |
-| **Timeout sau commit** | Mô phỏng mất response giữa backend và gateway | Client thấy chưa xác định; không tạo trùng giao dịch khi phục hồi. |
-| **Retry nhiều tầng** | Gateway/mesh và client cùng có cơ chế retry | Tổng tác động nghiệp vụ vẫn đúng theo idempotency contract. |
-| **Forwarded metadata** | Thử giả mạo `X-Forwarded-For`/`Host` từ internet | Quyết định quyền/IP/redirect không tin giá trị do client giả mạo. |
-| **HTTP version conversion** | Gọi HTTP/1.1 và HTTP/2 qua cùng edge | Cùng method/target/biểu diễn/ngữ nghĩa; không rò connection-specific headers. |
-| **Parsing bất thường** | Header trùng, framing xung đột, đường dẫn mã hóa bất thường trong test an toàn | Các tầng từ chối nhất quán hoặc xử lý theo quy tắc rõ ràng. |
+| **URI routing** | Send same method and query through gateway; include percent-encoded chars | Backend receives exact resource and params, without tenant mix-ups. |
+| **Method semantics** | Test GET, HEAD, POST, PUT, PATCH per contract | Methods are not altered unexpectedly; HEAD has no body. |
+| **Status mapping** | Origin returns `201`, `202`, `204`, `409`, `429`, `503` | Gateway preserves or consistently maps semantics; no "wrapping in `200`". |
+| **Hop-by-hop fields** | Send HTTP/1.1 `Connection` listing a field | Connection-specific field is not forwarded as end-to-end metadata. |
+| **Compression** | Call with and without `Accept-Encoding: gzip` | Valid `Content-Encoding`, length, `Vary`, body, and validators. |
+| **Conditional GET** | Matching and non-matching ETags | `304` has no body; cached copy is valid; `200` returns fresh data when updated. |
+| **Private caching** | Two users/tenants call same URI with different permissions | Neither receives the other's data; shared caches obey policy. |
+| **Range requests** | Send GET with `Range` to supported file | Appropriate `206` and `Content-Range`, never wrong byte ranges. |
+| **Redirects** | Test `307`/`308` and cross-host links | Method/body preserved; credentials not leaked to unfamiliar hosts. |
+| **Timeout after commit** | Simulate dropped response between backend and gateway | Client sees unknown outcome; recovery does not duplicate transactions. |
+| **Multi-layer retries** | Both gateway/mesh and client have retry logic | Net business effect stays accurate under the idempotency contract. |
+| **Forwarded metadata** | Try spoofing `X-Forwarded-For`/`Host` from external internet | Auth/IP limits/redirects never trust client-spoofed values. |
+| **HTTP version translation** | Call via HTTP/1.1 and HTTP/2 through the same edge | Identical method/target/representation/semantics; no connection-specific header leaks. |
+| **Malformed parsing** | Duplicate headers, conflicting framing, unusual encoded paths in safe tests | Layers reject consistently or follow well-defined rules. |
 
-Một công cụ thử nhanh header:
+Quick header inspection tool:
 
 ```bash
 curl -i --max-time 10 \
@@ -472,43 +472,43 @@ curl -i --max-time 10 \
   'https://api.example.test/v1/products/p_204'
 ```
 
-Để thử HEAD:
+To test HEAD:
 
 ```bash
 curl -I --max-time 10 \
   'https://api.example.test/v1/products/p_204'
 ```
 
-Các URL thuộc miền `example.test` trong bài chỉ là ví dụ, không phải dịch vụ đang hoạt động. Khi chạy với hệ thống thật, dùng môi trường thử nghiệm và credential được quản lý an toàn. Kết quả `curl` quan sát từ phía client cần được đối chiếu log/trace của gateway và backend khi điều tra sự cố.
+The `example.test` URLs in this lesson are illustrative examples, not live services. Against real systems, use test environments and securely managed credentials. Client-side `curl` output should be correlated with gateway and backend logs/traces when investigating incidents.
 
-## 15. Bài tập tình huống: gateway, CDN và dịch vụ đơn hàng
+## 15. Case Study Exercise: Gateway, CDN, and Orders Service
 
-Một nhóm triển khai kiến trúc: Mobile Client → CDN → API Gateway → Orders Service. Họ đề xuất các cấu hình sau:
+A team deploys the architecture: Mobile Client → CDN → API Gateway → Orders Service. They propose the following configurations:
 
-1. CDN cache mọi response `GET /v1/orders/{id}` trong 10 phút với key chỉ gồm path.
-2. Gateway tự retry mọi request khi upstream trả `504`, kể cả `POST /v1/orders`.
-3. Reverse proxy nén response JSON bằng gzip nhưng giữ nguyên `Content-Length` và strong `ETag` do origin tạo cho body chưa nén.
-4. Gateway đổi mọi `409 Conflict` từ Orders Service thành `200 OK` với body `{"success":false}`.
-5. Backend dùng `X-Forwarded-For` đầu tiên để quyết định giới hạn theo IP dù client được phép gửi header đó.
-6. API trả `GET /v1/orders?limit=50` cùng header cache công khai, còn đơn hàng riêng đòi hỏi xác thực.
+1. CDN caches every `GET /v1/orders/{id}` response for 10 minutes keyed solely by path.
+2. Gateway automatically retries every request on upstream `504`, including `POST /v1/orders`.
+3. Reverse proxy compresses JSON responses with gzip while keeping the origin's `Content-Length` and strong `ETag` from the uncompressed body.
+4. Gateway converts every `409 Conflict` from Orders Service into `200 OK` with body `{"success":false}`.
+5. Backend uses the first `X-Forwarded-For` value to enforce IP rate limits even when clients can send that header.
+6. API returns `GET /v1/orders?limit=50` with public cache headers, even though private orders require authentication.
 
-**Câu hỏi:** Với mỗi cấu hình, hãy chỉ ra rủi ro ngữ nghĩa HTTP hoặc bảo mật, và đề xuất điều chỉnh. Trường hợp nào có nguy cơ tạo tác động nghiệp vụ trùng? Trường hợp nào có nguy cơ lộ dữ liệu?
+**Question:** For each configuration, identify the HTTP semantics or security risk and propose a fix. Which cases risk duplicate business effects? Which risk data exposure?
 
-**Gợi ý giải quyết:**
+**Suggested Resolutions:**
 
-- **(1)** Cache mọi đơn riêng theo path có thể trả dữ liệu của người dùng/tenant khác, đồng thời gây dữ liệu cũ. Cần phân quyền ở origin/gateway và chính sách `private`/`no-store` hoặc cấu hình shared cache được phân tách đúng, dựa trên quy tắc RFC 9111; không dùng cache key path đơn thuần.
-- **(2)** `504` không chứng minh backend chưa ghi đơn. Cấm retry POST mù quáng; dùng idempotency key bền vững, tra cứu trạng thái, giới hạn số lần và thời hạn retry.
-- **(3)** Nén thay đổi nội dung byte nên phải điều chỉnh `Content-Encoding`, framing/`Content-Length`, `Vary: Accept-Encoding` và validator phù hợp; cần kiểm tra chữ ký/digest nếu có.
-- **(4)** `409` truyền đạt xung đột trạng thái; đổi thành `200` làm client, metric và retry hiểu sai. Giữ `409` hoặc công bố mapping thật sự bảo toàn ngữ nghĩa cùng schema lỗi.
-- **(5)** Header chuyển tiếp phải được chuẩn hóa bởi proxy tin cậy; backend chỉ dựa vào chuỗi hop đã xác minh. Không coi header tùy ý do client gửi là IP xác thực.
-- **(6)** GET danh mục công khai có thể cache theo chính sách phù hợp; GET đơn hàng riêng phải tuân thủ quyền và cache riêng. Không có quy tắc duy nhất áp cho mọi GET chỉ vì cùng phương thức.
+- **(1)** Caching private orders keyed solely by path can serve one user's/tenant's data to another and return stale data. Enforce authorization at origin/gateway and apply `private`/`no-store` or properly partitioned shared-cache policies per RFC 9111; never use a path-only cache key.
+- **(2)** `504` does not prove the backend did not record the order. Forbid blind POST retries; use durable idempotency keys, status lookups, bounded retries, and retry deadlines.
+- **(3)** Compression changes byte content, so `Content-Encoding`, framing/`Content-Length`, `Vary: Accept-Encoding`, and validators must be updated accordingly; verify signatures/digests if present.
+- **(4)** `409` conveys state conflict; converting it to `200` misleads clients, metrics, and retries. Preserve `409` or publish a genuinely semantic-preserving error mapping and schema.
+- **(5)** Forwarding headers must be sanitized by trusted proxies; backends should rely only on verified proxy chains. Never treat arbitrary client-supplied headers as verified IPs.
+- **(6)** Public catalog GETs may be cached under suitable policies; private order GETs must honor authorization and private caching. No single cache rule applies to every GET merely because they share the same method.
 
-**Bài tập mở rộng:** Vẽ lại chuỗi kết nối với các điểm kết thúc TLS và deadline của từng tầng. Thiết kế một thử nghiệm “upstream commit rồi mất response” và mô tả làm sao chứng minh duy nhất một đơn hàng được tạo dù gateway có thể retry. Sau đó lập một bảng contract test dành riêng cho `ETag`, `304`, `Accept-Encoding` và dữ liệu của hai tenant.
+**Extension Exercise:** Redraw the connection chain showing TLS termination points and per-layer deadlines. Design a "commit upstream then drop response" test and describe how to prove only one order is created despite gateway retries. Then build a contract test table specifically covering `ETag`, `304`, `Accept-Encoding`, and two-tenant data isolation.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-**Thành phần trung gian có thể thay đổi cách thông điệp được vận chuyển, nhưng phải giữ đúng ngữ nghĩa HTTP và hợp đồng nghiệp vụ.** URI, method, status, header và representation mang thông tin mà client và server dựa vào để quyết định; việc proxy làm hỏng một thành phần có thể gây từ lỗi hiển thị đến giao dịch trùng hoặc rò dữ liệu.
+**Intermediaries may change how messages are transported, yet must preserve HTTP semantics and the business contract.** URIs, methods, statuses, headers, and representations carry information clients and servers rely on to make decisions; proxy corruption of any element can cause everything from display bugs to duplicate transactions or data leaks.
 
-Cần phân biệt rõ **hop-by-hop** với metadata mang ý nghĩa giữa các đầu giao tiếp; tôn trọng caching và content negotiation; bảo vệ thông tin danh tính qua TLS/proxy; kiểm soát redirect, timeout và retry; đặc biệt không suy ra thao tác thất bại chỉ vì gateway trả `504`. Một API tích hợp đáng tin cậy được kiểm thử **qua chính chuỗi thành phần mà người dùng thật đi qua**, với bằng chứng về cả response HTTP và trạng thái nghiệp vụ cuối cùng.
+Clearly separate **hop-by-hop** headers from end-to-end metadata; honor caching and content negotiation; protect identity across TLS/proxies; govern redirects, timeouts, and retries; and above all, never infer an operation failed solely because a gateway returned `504`. A reliable integration API is tested **through the exact chain of components real users traverse**, verifying both HTTP responses and final business state.
 
-**Tài liệu tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (method, status, intermediaries, header, representation); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) (cache và conditional requests); [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112) (message framing và parsing); [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) (phiên bản giao thức); [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239) (metadata chuyển tiếp); [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288) (quan hệ liên kết); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (biểu diễn lỗi); [W3C Trace Context](https://www.w3.org/TR/trace-context/) (tracing xuyên tầng).
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (methods, statuses, intermediaries, headers, representations); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) (caching and conditional requests); [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112) (message framing and parsing); [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) (protocol versions); [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239) (forwarding metadata); [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288) (link relations); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (error representation); [W3C Trace Context](https://www.w3.org/TR/trace-context/) (cross-layer tracing).

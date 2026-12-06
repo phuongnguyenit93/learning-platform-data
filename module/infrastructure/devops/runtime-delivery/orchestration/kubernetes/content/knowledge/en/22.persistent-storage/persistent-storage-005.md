@@ -1,78 +1,78 @@
-# Quá trình binding và lựa chọn StorageClass mặc định
+# Binding Process and Default StorageClass Selection
 
-## 1. Vì sao PVC cứ Pending hoặc tự tạo đĩa dù không chỉ định StorageClass?
+## 1. Why does a PVC stay Pending or automatically create a disk even without specifying a StorageClass?
 
-Một nhóm triển khai PostgreSQL trên Kubernetes. Họ tạo `PersistentVolumeClaim` (PVC) yêu cầu 10Gi và không ghi `storageClassName`. Trong cluster phát triển, PVC chuyển `Bound` ngay và một volume mới được tạo. Trên cluster khác, PVC vẫn `Pending` vì không có StorageClass mặc định. Ở môi trường thứ ba, PVC đã `Bound` nhưng Pod không schedule được vì volume nằm ở một availability zone không tương thích.
+A team deploys PostgreSQL on Kubernetes. They create a `PersistentVolumeClaim` (PVC) requesting 10Gi and omit `storageClassName`. In the development cluster, the PVC immediately transitions to `Bound` and a new volume is created. On another cluster, the PVC remains `Pending` because there is no default StorageClass. In a third environment, the PVC is `Bound` yet the Pod fails to schedule because the volume sits in an incompatible availability zone.
 
-Ba hành vi đó có thể **đều phù hợp với cấu hình cluster**. Cần phân biệt:
+All three behaviors can **be completely consistent with cluster configuration**. Distinguish:
 
-- **PVC**: yêu cầu lưu trữ mà workload muốn sử dụng.
-- **PV**: tài nguyên lưu trữ cụ thể được liên kết với một claim.
-- **StorageClass**: mô tả cách cấp phát/quản trị volume, bao gồm provisioner và thời điểm binding.
-- **Binding**: bước ghép một PVC với **một PV thích hợp**, không phải bước bảo đảm ứng dụng đã mount và ghi dữ liệu thành công.
-- **Default StorageClass**: lựa chọn do cluster quy định cho PVC không yêu cầu class tường minh, có thể dẫn đến **dynamic provisioning**.
+- **PVC**: a storage request that a workload wants to consume.
+- **PV**: a specific storage resource bound to a claim.
+- **StorageClass**: describes how volumes are provisioned/managed, including provisioner and binding timing.
+- **Binding**: the step matching a PVC with **a suitable PV**, not a guarantee that the application has mounted it and written data successfully.
+- **Default StorageClass**: the cluster-designated choice for PVCs that do not explicitly request a class, which may trigger **dynamic provisioning**.
 
-Bài thuộc chương **Lưu trữ bền vững** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Người học sẽ áp dụng tư duy desired state, theo dõi controller, scheduling, Service và quyền vận hành khi triển khai workload Kubernetes, tránh gây mất dữ liệu hoặc cấp phát tài nguyên cloud ngoài dự kiến.
+This lesson belongs to the **Persistent Storage** chapter of **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Learners apply desired-state thinking, controller observation, scheduling, Services, and operational permissions when deploying Kubernetes workloads, avoiding data loss or unintended cloud resource provisioning.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả quan hệ một-một giữa PV và PVC trong quá trình binding, phân biệt binding với attach/mount.
-2. Phân tích đường đi của **static provisioning** và **dynamic provisioning**.
-3. Đọc đúng `StorageClass.provisioner`, `volumeBindingMode`, `reclaimPolicy`, `allowVolumeExpansion` và các tham số liên quan.
-4. Phân biệt ba cách khai báo PVC: **bỏ qua `storageClassName`**, ghi `storageClassName: ""`, hoặc chỉ rõ **tên một StorageClass**.
-5. Giải thích annotation đánh dấu StorageClass mặc định, nhiều default class và cơ chế gán default cho một số PVC tạo trước đó.
-6. So sánh `Immediate` và `WaitForFirstConsumer`, đặc biệt khi PV/CSI bị giới hạn theo node/zone và scheduler phải chọn vị trí Pod.
-7. Xác minh trạng thái `Pending/Bound`, `Available/Released`, Events và các lỗi chọn class/binding phổ biến.
-8. Thực hành đọc cấu hình cluster, tạo một PVC **cố ý không cấp phát storage**, và tùy chọn tạo PVC được provision theo default class **khi được cấp phép**.
-9. Dọn tài nguyên thử nghiệm an toàn theo reclaim policy, không xóa PV/PVC chứa dữ liệu nghiệp vụ.
+1. Describe the one-to-one relationship between a PV and PVC during binding, distinguishing binding from attach/mount.
+2. Trace the paths of **static provisioning** and **dynamic provisioning**.
+3. Correctly read `StorageClass.provisioner`, `volumeBindingMode`, `reclaimPolicy`, `allowVolumeExpansion`, and related parameters.
+4. Distinguish the three PVC declaration patterns: **omitting `storageClassName`**, setting `storageClassName: ""`, or specifying an **explicit StorageClass name**.
+5. Explain the annotation marking a default StorageClass, multiple default classes, and retroactive default assignment for previously created PVCs.
+6. Compare `Immediate` and `WaitForFirstConsumer`, especially when PVs/CSI are constrained by node/zone and the scheduler must pick Pod placement.
+7. Verify `Pending/Bound`, `Available/Released` states, Events, and common class-selection/binding errors.
+8. Practice reading cluster configuration, creating a PVC **intentionally without provisioning storage**, and optionally creating a PVC provisioned via the default class **when authorized**.
+9. Safely clean up test resources according to reclaim policy without deleting PV/PVCs containing business data.
 
-> **An toàn:** Không tạo/xóa StorageClass hay PV cấp cluster trong các lab. Không sửa annotation default của StorageClass đang dùng chung, không xóa PVC production, không tự tạo cloud disk khi chưa được phê duyệt. Các manifest minh họa về PV/StorageClass chỉ để đọc, trừ những manifest được ghi rõ dành cho namespace lab.
+> **Safety:** Do not create or delete cluster-level StorageClasses or PVs in labs. Do not edit default annotations on shared StorageClasses, never delete production PVCs, and never provision cloud disks without authorization. Illustrative PV/StorageClass manifests are for reading only, unless explicitly marked for the lab namespace.
 
-## 2. Bốn thực thể và hai vòng đời khác nhau
+## 2. Four entities and two different lifecycles
 
 ### 2.1. PersistentVolume (PV)
 
-`PersistentVolume` là resource **cluster-scoped**, mô tả một volume có dung lượng, access modes, volume mode, StorageClass và thông tin backend. PV có thể do quản trị viên tạo trước, hoặc do dynamic provisioner tạo sau khi PVC yêu cầu.
+`PersistentVolume` is a **cluster-scoped** resource describing a volume with capacity, access modes, volume mode, StorageClass, and backend details. A PV can be pre-created by an administrator, or created by a dynamic provisioner after a PVC requests it.
 
-PV cũng có trạng thái và chính sách thu hồi. Nó không thuộc namespace của ứng dụng, nhưng khi đã bind có `spec.claimRef` chỉ tới PVC cụ thể.
+A PV also has a phase and reclaim policy. It does not belong to an application namespace, though once bound it holds `spec.claimRef` pointing to the specific PVC.
 
 ### 2.2. PersistentVolumeClaim (PVC)
 
-`PersistentVolumeClaim` là resource **namespaced**. Workload cùng namespace tham chiếu PVC bằng tên trong `spec.volumes[].persistentVolumeClaim.claimName`.
+`PersistentVolumeClaim` is a **namespaced** resource. Workloads in the same namespace reference a PVC by name in `spec.volumes[].persistentVolumeClaim.claimName`.
 
-Một PVC thường mô tả:
+A PVC typically declares:
 
-- `resources.requests.storage`: dung lượng cần.
-- `accessModes`: quyền truy cập theo semantics storage backend, ví dụ `ReadWriteOnce`.
-- `volumeMode`: `Filesystem` hoặc `Block`.
-- `storageClassName`: class muốn dùng, hoặc biểu thị không dùng class nếu đặt `""`.
-- `selector` hoặc `volumeName` nếu chọn trước volume tĩnh.
-- Các yêu cầu khác khi driver/API hỗ trợ, ví dụ volume attributes hoặc data source phù hợp.
+- `resources.requests.storage`: required capacity.
+- `accessModes`: access mode per storage backend semantics, e.g., `ReadWriteOnce`.
+- `volumeMode`: `Filesystem` or `Block`.
+- `storageClassName`: desired class, or `""` to indicate no class.
+- `selector` or `volumeName` when pre-selecting a static volume.
+- Other requirements where supported by driver/API, such as volume attributes or a valid data source.
 
-Một PVC `Bound` tới **một** PV. Một PV không được binder chia thành nhiều phần dung lượng để bind độc lập cho nhiều PVC. Một số access mode cho phép nhiều Pod cùng **dùng một PVC** theo backend/driver, nhưng đó không có nghĩa một PV bind đồng thời nhiều PVC.
+A PVC becomes `Bound` to **one** PV. The binder does not split one PV into multiple capacity slices to bind multiple PVCs independently. Certain access modes let multiple Pods **share one PVC** per backend/driver, yet that does not mean one PV binds multiple PVCs simultaneously.
 
 ### 2.3. StorageClass
 
-`StorageClass` là resource **cluster-scoped** mô tả nhóm storage và quy trình cấp phát. Tùy class, các thuộc tính chính:
+`StorageClass` is a **cluster-scoped** resource describing a storage tier and provisioning workflow. Depending on the class, primary fields include:
 
-| Field | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `metadata.name` | Tên class mà PVC dùng | Phải khớp `PVC.spec.storageClassName` khi chỉ định |
-| `provisioner` | Driver/provisioner tạo PV động | Driver có thể không tồn tại hoặc không khỏe dù class tồn tại |
-| `parameters` | Thuộc tính backend do provisioner hiểu | Thường vendor-specific; không chứa secret dạng rõ nếu không được thiết kế |
-| `reclaimPolicy` | Chính sách PV được tạo động sau khi claim bị giải phóng | Nếu không đặt, StorageClass mặc định thường dùng `Delete` |
-| `volumeBindingMode` | `Immediate` hoặc `WaitForFirstConsumer` | Nếu không đặt, mặc định là `Immediate` |
-| `allowVolumeExpansion` | Có cho phép yêu cầu tăng dung lượng claim không | Chỉ hoạt động nếu driver/backend hỗ trợ |
-| `mountOptions` | Tùy chọn mount cho volume được tạo | Sai cấu hình có thể làm mount thất bại |
-| `allowedTopologies` | Giới hạn topology khi driver/provisioner hỗ trợ | Có thể làm PVC không provision nếu không có node phù hợp |
+| `metadata.name` | Class name used by PVCs | Must match `PVC.spec.storageClassName` when specified |
+| `provisioner` | Driver/provisioner creating dynamic PVs | Driver may be missing or unhealthy even when the class exists |
+| `parameters` | Backend properties understood by the provisioner | Typically vendor-specific; should not hold plaintext secrets unless designed for it |
+| `reclaimPolicy` | Policy for dynamically provisioned PVs after claim release | If omitted, default StorageClasses normally use `Delete` |
+| `volumeBindingMode` | `Immediate` or `WaitForFirstConsumer` | Defaults to `Immediate` if omitted |
+| `allowVolumeExpansion` | Whether claim size expansion requests are allowed | Works only if driver/backend support it |
+| `mountOptions` | Mount options for created volumes | Misconfiguration can cause mount failures |
+| `allowedTopologies` | Topology restrictions when supported by driver/provisioner | Can leave PVCs unprovisioned if no matching nodes exist |
 
-**StorageClass không phải volume.** Nó mô tả cách cấp phát một hoặc nhiều volume khi có yêu cầu. Một class tồn tại không bảo đảm provisioner đã chạy hoặc backend còn quota/capacity.
+**A StorageClass is not a volume.** It describes how one or more volumes are provisioned upon request. A class existing does not guarantee the provisioner is running or that the backend has remaining quota/capacity.
 
-### 2.4. Pod tiêu thụ PVC
+### 2.4. Pod consuming a PVC
 
-Pod tham chiếu PVC rồi mount vào container:
+A Pod references a PVC and mounts it into a container:
 
 ```yaml
 apiVersion: v1
@@ -95,114 +95,114 @@ spec:
         claimName: db-data
 ```
 
-Manifest này chỉ minh họa **mối quan hệ**, không đủ để chạy nếu namespace `app` hoặc PVC `db-data` chưa có. Pod không tham chiếu trực tiếp StorageClass; nó tham chiếu PVC, còn PVC quyết định class/PV.
+This manifest illustrates **relationships only**; it will not run if namespace `app` or PVC `db-data` does not exist. The Pod does not reference the StorageClass directly; it references the PVC, while the PVC determines the class/PV.
 
-### 2.5. Sơ đồ quan hệ
+### 2.5. Relationship diagram
 
 ```mermaid
 flowchart TB
     POD["Pod / Deployment / StatefulSet"] -->|"claimName"| PVC["PVC: namespace app"]
     PVC -->|"Bound: spec.volumeName"| PV["PV: cluster-scoped"]
-    PVC -. "nếu cần cấp phát động" .-> SC["StorageClass: cluster-scoped"]
+    PVC -. "if dynamic provisioning needed" .-> SC["StorageClass: cluster-scoped"]
     SC -. "provisioner / CSI" .-> PV
     PV --> DISK["Backend disk / file share / storage system"]
     CTRL["PV controller / external provisioner"] -. "reconcile PVC/PV" .-> PVC
-    SCHED["Scheduler / VolumeBinding"] -. "chọn node & volume" .-> POD
+    SCHED["Scheduler / VolumeBinding"] -. "select node & volume" .-> POD
     SCHED -. "topology" .-> PVC
 ```
 
-**Đừng gộp ba cột trạng thái:** PVC `Bound` là binding về mặt control plane; Pod `PodScheduled=True` là được gán node; volume `Mounted` và app `Ready` còn phụ thuộc kubelet/CSI, filesystem và ứng dụng.
+**Do not conflate three distinct state columns:** `PVC Bound` is control-plane binding; `PodScheduled=True` is node assignment; `Mounted` and app `Ready` still depend on kubelet/CSI, filesystems, and the application.
 
-## 3. Binding PV ↔ PVC diễn ra như thế nào?
+## 3. How does PV ↔ PVC binding work?
 
-### 3.1. Các điều kiện matching quan trọng
+### 3.1. Key matching criteria
 
-Khi ghép một PVC với PV có sẵn, hệ thống cần xét tương thích giữa yêu cầu và tài nguyên. Các thuộc tính thường liên quan:
+When matching a PVC to an existing PV, the system evaluates compatibility between request and resource. Commonly involved attributes:
 
-| Điều kiện PVC | Điều kiện trên PV | Ví dụ |
+| PVC condition | PV condition | Example |
 | --- | --- | --- |
-| Dung lượng yêu cầu | PV capacity phải **đủ lớn** | PVC 5Gi có thể bind PV 10Gi, không dùng PV 2Gi |
-| `accessModes` | PV hỗ trợ các mode được yêu cầu | PVC RWO cần PV hỗ trợ RWO |
-| `volumeMode` | Cần phù hợp giữa `Filesystem` và `Block` | PVC Block không bind PV chỉ phù hợp Filesystem |
-| `storageClassName` | Class phải phù hợp | PVC `fast-ssd` không được bind PV `slow-hdd` |
-| `selector.matchLabels/matchExpressions` | PV labels phải khớp | Chỉ chọn PV thuộc nhóm volume chuẩn bị trước |
-| Binding/claimRef | PV chưa được dành cho PVC khác | PV Bound không sẵn cho claim mới |
-| Topology | Ảnh hưởng khả năng Pod sử dụng PV | PV nodeAffinity có thể chặn scheduling nếu node không hợp |
+| Requested capacity | PV capacity must be **large enough** | A 5Gi PVC can bind a 10Gi PV, not a 2Gi PV |
+| `accessModes` | PV supports the requested modes | An RWO PVC needs a PV supporting RWO |
+| `volumeMode` | Must match between `Filesystem` and `Block` | A Block PVC will not bind a Filesystem-only PV |
+| `storageClassName` | Classes must match | A `fast-ssd` PVC will not bind a `slow-hdd` PV |
+| `selector.matchLabels/matchExpressions` | PV labels must match | Selects only PVs from a pre-prepared volume group |
+| Binding/claimRef | PV is not reserved for another PVC | A Bound PV is unavailable for new claims |
+| Topology | Affects whether Pods can use the PV | PV `nodeAffinity` can block scheduling if nodes are incompatible |
 
-Thông tin **nodeAffinity** đặc biệt quan trọng: một PVC có thể bind vào PV nhưng Pod không thể chạy trên node có quyền truy cập PV. Điều này dễ xảy ra khi volume được bind/provision theo `Immediate` trước khi scheduler xem các ràng buộc Pod.
+**`nodeAffinity`** is especially important: a PVC may bind to a PV, yet the Pod cannot run on any node able to access that PV. This easily occurs when a volume is bound/provisioned under `Immediate` before the scheduler evaluates Pod constraints.
 
-### 3.2. PVC Bound có nghĩa gì?
+### 3.2. What does PVC Bound mean?
 
-Khi binding thành công:
+When binding succeeds:
 
-- `PVC.status.phase` thường là `Bound`.
-- `PVC.spec.volumeName` trỏ tên PV được bind.
-- `PV.status.phase` là `Bound`.
-- `PV.spec.claimRef` tham chiếu PVC (namespace/name và các thông tin định danh cần thiết).
+- `PVC.status.phase` is typically `Bound`.
+- `PVC.spec.volumeName` points to the bound PV name.
+- `PV.status.phase` is `Bound`.
+- `PV.spec.claimRef` references the PVC (namespace/name and required identifying details).
 
-Không tự xem `Bound` là bằng chứng:
+Never treat `Bound` as proof that:
 
-- Filesystem đã được tạo và mount.
-- Pod đã được schedule.
-- Dữ liệu có backup hoặc được nhân bản qua zone.
-- Volume được phép attach vào nhiều node.
-- Dung lượng backend và độ bền dữ liệu đáp ứng RPO/RTO.
+- A filesystem has been created and mounted.
+- A Pod has been scheduled.
+- Data is backed up or replicated across zones.
+- The volume can attach to multiple nodes.
+- Backend capacity and durability meet RPO/RTO.
 
-### 3.3. Trạng thái PV và PVC
+### 3.3. PV and PVC phases
 
-| Resource | Phase | Cách diễn giải |
+| Resource | Phase | Interpretation |
 | --- | --- | --- |
-| PV | `Available` | Volume có sẵn, chưa bind với claim |
-| PV | `Bound` | PV đã ghép với một PVC |
-| PV | `Released` | Claim đã xóa nhưng PV chưa sẵn sàng tái sử dụng |
-| PV | `Failed` | Xử lý tự động liên quan volume thất bại |
-| PVC | `Pending` | Chưa bind vào PV; có thể đang chờ provisioner hoặc consumer Pod |
-| PVC | `Bound` | Đã bind với một PV |
-| PVC | `Lost` | PVC từng bind nhưng không còn tìm thấy PV tương ứng trong một số tình huống lỗi |
+| PV | `Available` | Volume is available and not bound to any claim |
+| PV | `Bound` | PV is bound to a PVC |
+| PV | `Released` | Claim was deleted, but PV is not yet ready for reuse |
+| PV | `Failed` | Automated volume reclamation/operation failed |
+| PVC | `Pending` | Not yet bound to a PV; may be waiting for a provisioner or consumer Pod |
+| PVC | `Bound` | Bound to a PV |
+| PVC | `Lost` | PVC was bound, but its corresponding PV can no longer be found in certain error conditions |
 
-**PVC Pending không đồng nghĩa thất bại.** Với `WaitForFirstConsumer`, PVC mới tạo mà chưa có Pod consumer có thể Pending đúng thiết kế. Ngược lại PVC Pending lâu với `Immediate` và Events `ProvisioningFailed` thường đòi điều tra driver/quota.
+**PVC Pending does not equal failure.** With `WaitForFirstConsumer`, a newly created PVC without a consumer Pod stays Pending by design. Conversely, a PVC staying Pending long-term under `Immediate` with `ProvisioningFailed` Events calls for investigating drivers or quotas.
 
-### 3.4. Binding là một quy trình bất đồng bộ
+### 3.4. Binding is an asynchronous process
 
-Kubernetes hoạt động theo kiểu reconcile desired state:
+Kubernetes operates by reconciling desired state:
 
 ```mermaid
 flowchart TD
-    A["PVC được API server chấp nhận"] --> B{"Có PV tĩnh phù hợp?"}
-    B -->|"Có và có thể bind"| C["Binder gán PVC <-> PV"]
-    B -->|"Không"| D{"PVC dùng StorageClass với dynamic provisioner?"}
-    D -->|"Không"| E["PVC Pending, chờ PV phù hợp"]
-    D -->|"Có"| F{"Binding mode?"}
-    F -->|"Immediate"| G["Provision trước/sớm khi PVC xuất hiện"]
-    F -->|"WaitForFirstConsumer"| H["Chờ Pod consumer được scheduler xem xét"]
-    G --> I["Provisioner tạo PV và backend"]
+    A["PVC accepted by API server"] --> B{"Matching static PV available?"}
+    B -->|"Yes and eligible to bind"| C["Binder pairs PVC <-> PV"]
+    B -->|"No"| D{"Does PVC use a StorageClass with dynamic provisioner?"}
+    D -->|"No"| E["PVC Pending, waiting for matching PV"]
+    D -->|"Yes"| F{"Binding mode?"}
+    F -->|"Immediate"| G["Provision early when PVC appears"]
+    F -->|"WaitForFirstConsumer"| H["Wait for consumer Pod to be evaluated by scheduler"]
+    G --> I["Provisioner creates PV and backend"]
     H --> I
     I --> C
     C --> J["PVC/PV Bound"]
-    J --> K["Pod schedule / CSI attach-mount / app Ready"]
+    J --> K["Pod scheduled / CSI attach-mount / app Ready"]
 ```
 
-Sơ đồ lược giản: với `WaitForFirstConsumer` và **PV có sẵn**, scheduler cũng có thể phối hợp chọn PV phù hợp topology thay vì nhất thiết tạo PV mới. Ngoài ra một class có thể là class tĩnh với `kubernetes.io/no-provisioner`, không tạo PV động.
+Diagram simplified: with `WaitForFirstConsumer` and **existing PVs**, the scheduler can also coordinate selecting a topology-compatible PV rather than necessarily creating a new PV. Additionally, a class can be static using `kubernetes.io/no-provisioner`, creating no dynamic PVs.
 
-## 4. Static provisioning: ghép PVC với PV đã chuẩn bị
+## 4. Static provisioning: pairing a PVC with a pre-prepared PV
 
-### 4.1. Luồng static binding
+### 4.1. Static binding flow
 
-Quản trị viên tạo PV trước (đại diện NFS share, local volume hoặc backend khác). Người dùng tạo PVC yêu cầu storage phù hợp. Binder chọn PV `Available` đáp ứng điều kiện matching.
+An administrator creates a PV ahead of time (representing an NFS share, local volume, or other backend). A user creates a PVC requesting matching storage. The binder selects an `Available` PV meeting the matching rules.
 
 ```text
-Admin tạo PV (Available)
+Admin creates PV (Available)
     |
-    +--> PVC xuất hiện, size/mode/class/selector tương thích
+    +--> PVC appears with compatible size/mode/class/selector
                 |
-                +--> PV controller bind
+                +--> PV controller binds
                          |
                          +--> PV Bound <-> PVC Bound
                          |
-                         +--> Pod mount qua PVC (khi khả dụng)
+                         +--> Pod mounts via PVC (when ready)
 ```
 
-Ví dụ **PV local để đọc, KHÔNG APPLY** vì cần chuẩn bị path trên node, topology chính xác và quyền cluster-scoped:
+Example **local PV for reading only — DO NOT APPLY**, as it requires preparing a node path, exact topology, and cluster-scoped permissions:
 
 ```yaml
 apiVersion: v1
@@ -231,11 +231,11 @@ spec:
                 - example-worker
 ```
 
-**Không có volume thật** nếu chỉ copy YAML. Với `local` PV, path phải có trên node có hostname tương ứng, có quyền file đúng; scheduler còn phải chọn được node. Trong production, local PV không cung cấp replication/failover xuyên node.
+**No real volume exists** merely by copying YAML. With a `local` PV, the path must exist on the node with the matching hostname and have proper file permissions; the scheduler must also be able to select that node. In production, local PVs do not provide cross-node replication or failover.
 
-### 4.2. PVC yêu cầu PV không có class
+### 4.2. PVC requesting a classless PV
 
-Ví dụ **PVC khái niệm** muốn chọn static PV class rỗng:
+Example **conceptual PVC** selecting an empty-class static PV:
 
 ```yaml
 apiVersion: v1
@@ -256,14 +256,14 @@ spec:
       storage-lab: manual
 ```
 
-Nếu PV `manual-local-pv-demo` còn `Available`, class rỗng và điều kiện khác khớp, PVC có thể bind vào PV 5Gi dù chỉ yêu cầu 3Gi. Không phải PVC được chia cấp đúng 3Gi: **toàn bộ PV được dành cho PVC đó**.
+If `manual-local-pv-demo` is `Available`, classless, and satisfies other conditions, the PVC can bind to the 5Gi PV even though it only requested 3Gi. The PVC is not sliced exactly to 3Gi: **the entire PV is dedicated to that PVC**.
 
-### 4.3. Pre-binding bằng `volumeName` và `claimRef`
+### 4.3. Pre-binding with `volumeName` and `claimRef`
 
-Đôi khi cần chỉ định PV/PVC chính xác:
+Sometimes you must target an exact PV/PVC pair:
 
 ```yaml
-# Trích đoạn trong PVC.spec
+# Snippet inside PVC.spec
 spec:
   volumeName: manual-local-pv-demo
   storageClassName: ""
@@ -274,34 +274,34 @@ spec:
       storage: 3Gi
 ```
 
-Ở phía PV, admin có thể **dành trước** PV cho một PVC cụ thể:
+On the PV side, an admin can **pre-reserve** a PV for a specific PVC:
 
 ```yaml
-# Trích đoạn trong PV.spec
+# Snippet inside PV.spec
 spec:
   claimRef:
     namespace: app
     name: manual-claim
 ```
 
-Pre-binding hữu ích khi cần tái gắn PV đã giữ dữ liệu hoặc khi có nhiều PV cùng capacity/class. Tuy nhiên:
+Pre-binding is useful when reattaching a PV holding existing data or when multiple PVs share identical capacity/class. However:
 
-- Phải kiểm tra owner, namespace, thông tin claim và trạng thái PV thật.
-- Binding được yêu cầu đích danh có thể bỏ qua một số quy tắc matching tự động như node affinity; các điều kiện về **storageClass, access modes và requested storage size** vẫn được kiểm tra.
-- Pre-bind không tạo storage backend, không sửa data path, và **không đảm bảo Pod schedule được**.
-- Không tự patch `claimRef` trên PV đang Bound/Released có dữ liệu production; phải theo quy trình phục hồi/ownership.
+- You must verify the owner, namespace, claim details, and real PV state.
+- Explicit binding can bypass certain automatic matching rules like node affinity; **storageClass, access modes, and requested storage size** checks still apply.
+- Pre-binding does not create a storage backend, fix data paths, or **guarantee the Pod can schedule**.
+- Never manually patch `claimRef` on a Bound/Released PV holding production data; follow recovery/ownership procedures.
 
-### 4.4. Selector có thể ngăn dynamic provisioning
+### 4.4. Selectors can prevent dynamic provisioning
 
-Một PVC có `selector` không rỗng thường dùng để chọn PV tĩnh cụ thể. Theo cơ chế Kubernetes chuẩn, PVC có selector không rỗng **không được dynamic provision** như PVC không selector. Nếu không có PV match, nó có thể Pending dù cluster có default StorageClass.
+A PVC with a non-empty `selector` is normally used to target specific static PVs. Under standard Kubernetes mechanics, a PVC with a non-empty selector **is not dynamically provisioned** like a selector-less PVC. If no matching PV exists, it may stay Pending even when the cluster has a default StorageClass.
 
-Đây là một lý do phổ biến của câu hỏi “có StorageClass mặc định mà sao PVC không tạo đĩa?”. Đọc cả `spec.selector` và Events, không chỉ trường class.
+This is a frequent explanation for "there is a default StorageClass, so why isn't my PVC creating a disk?" Inspect both `spec.selector` and Events, not just the class field.
 
-## 5. Dynamic provisioning: StorageClass và external provisioner
+## 5. Dynamic provisioning: StorageClass and external provisioner
 
-### 5.1. Đường đi khi volume chưa tồn tại
+### 5.1. Path when the volume does not exist yet
 
-Với dynamic provisioning, người dùng không cần tạo PV thủ công cho mỗi PVC. PVC dùng một StorageClass có provisioner phù hợp:
+With dynamic provisioning, users do not manually create a PV for every PVC. The PVC references a StorageClass with a compatible provisioner:
 
 ```mermaid
 sequenceDiagram
@@ -311,18 +311,18 @@ sequenceDiagram
     participant PROV as External Provisioner / CSI
     participant STORE as Storage Backend
     U->>API: Create PVC (storageClassName)
-    API-->>PVCTRL: PVC chưa Bound
-    PVCTRL-->>PROV: PVC cần provisioning theo StorageClass
-    PROV->>STORE: CreateVolume theo params, capacity, topology
-    STORE-->>PROV: Volume được tạo
-    PROV->>API: Tạo PV và liên kết claim
+    API-->>PVCTRL: Unbound PVC
+    PVCTRL-->>PROV: PVC needs provisioning per StorageClass
+    PROV->>STORE: CreateVolume with params, capacity, topology
+    STORE-->>PROV: Volume created
+    PROV->>API: Create PV and link claim
     PVCTRL->>API: Bind PV <-> PVC
     API-->>U: PVC.status.phase = Bound
 ```
 
-Sơ đồ chỉ mô tả logic. Thực tế có nhiều controller/sidecar và phiên bản CSI; với `WaitForFirstConsumer`, scheduler phải tham gia chọn node/topology trước lúc cấp volume, nên thứ tự chi tiết khác.
+The diagram shows logical flow only. Real clusters involve multiple controllers/sidecars and CSI versions; with `WaitForFirstConsumer`, the scheduler must select a node/topology before volume creation, so the exact sequence differs.
 
-### 5.2. Ví dụ StorageClass (chỉ đọc, không apply)
+### 5.2. StorageClass example (read-only, do not apply)
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -337,9 +337,9 @@ allowVolumeExpansion: true
 volumeBindingMode: WaitForFirstConsumer
 ```
 
-`csi.example.invalid` chỉ là tên driver **giả**; manifest không hoạt động nếu không có provisioner. Các keys của `parameters` phụ thuộc driver thực tế.
+`csi.example.invalid` is a **dummy** driver name; the manifest will not work without a real provisioner. Valid keys in `parameters` depend on the actual driver.
 
-Khi PVC chỉ rõ class này (và driver có thật):
+When a PVC specifies this class (assuming a real driver):
 
 ```yaml
 apiVersion: v1
@@ -357,27 +357,27 @@ spec:
       storage: 10Gi
 ```
 
-Nếu driver không khỏe, thiếu cloud permissions, hết quota hoặc không tìm được topology/capacity phù hợp, PVC có thể Pending và ghi Events như `ExternalProvisioning` hay `ProvisioningFailed`.
+If the driver is unhealthy, lacks cloud permissions, hits quota limits, or cannot satisfy topology/capacity, the PVC can stay Pending and emit Events such as `ExternalProvisioning` or `ProvisioningFailed`.
 
-### 5.3. StorageClass không bảo đảm một chuẩn hiệu năng
+### 5.3. StorageClass does not guarantee a performance standard
 
-Tên `fast`, `gold` hay `ssd` chỉ là convention do tổ chức định nghĩa. Nó **không tự đảm bảo** IOPS, throughput, latency, độ bền dữ liệu, replication, snapshot, mã hóa hay backup.
+Names like `fast`, `gold`, or `ssd` are merely organizational conventions. They **do not automatically guarantee** IOPS, throughput, latency, durability, replication, snapshots, encryption, or backups.
 
-Khi chọn class cho database, cần xác minh:
+When choosing a class for a database, verify:
 
-- Storage backend và zone/region availability.
-- Hỗ trợ access mode, volume mode, expansion và snapshot.
-- IOPS/throughput/cost model.
-- Chính sách reclaim, mã hóa và data retention.
-- CSI driver compatibility, provisioner identity và limits.
-- Khả năng failover/attach/detach.
-- Quota của namespace, cloud account và storage pool.
+- Storage backend and zone/region availability.
+- Support for access modes, volume mode, expansion, and snapshots.
+- IOPS, throughput, and cost model.
+- Reclaim policy, encryption, and data retention.
+- CSI driver compatibility, provisioner identity, and limits.
+- Failover and attach/detach capabilities.
+- Namespace, cloud account, and storage pool quotas.
 
-## 6. Lựa chọn StorageClass mặc định
+## 6. Default StorageClass selection
 
-### 6.1. Đánh dấu class mặc định bằng annotation
+### 6.1. Marking the default class with an annotation
 
-Một StorageClass có thể được đánh dấu default:
+A StorageClass can be marked as default:
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -390,20 +390,20 @@ provisioner: csi.example.invalid
 volumeBindingMode: Immediate
 ```
 
-Đây là **ví dụ cấu trúc để đọc**, không tạo class. Một class đánh dấu default chỉ giúp Kubernetes biết nên gán class nào cho PVC **chưa chỉ định class**; nó không tự thay đổi PVC đã ghi rõ class khác.
+This is a **structural example for reading**; do not create the class. Marking a class as default tells Kubernetes which class to assign to PVCs **that omit a class**; it never alters PVCs that already specified another class.
 
-**Quan trọng:** Default class được nhận diện qua **annotation**, không phải vì tên class là `standard`, `default` hay vì nó đứng đầu bảng `kubectl get sc`.
+**Important:** The default class is identified via its **annotation**, not because its name is `standard`, `default`, or because it appears first in `kubectl get sc`.
 
-### 6.2. Ba cách khai báo PVC và hệ quả khác nhau
+### 6.2. Three PVC declarations and their distinct outcomes
 
-| PVC.spec | Ý nghĩa | Hành vi phổ biến |
+| PVC.spec | Meaning | Typical behavior |
 | --- | --- | --- |
-| Không có `storageClassName` | “Chưa chỉ định class; có thể dùng default” | Admission/controller có thể gán StorageClass mặc định |
-| `storageClassName: ""` | **Chủ động yêu cầu không dùng StorageClass** | Không được tự gán default; tìm PV không class phù hợp |
-| `storageClassName: fast-ssd` | **Chọn class cụ thể** | Chỉ tìm/provision theo class đó; không đổi sang default khác |
-| `storageClassName: null` | Trạng thái unset trong những trường hợp API/defaulting hỗ trợ | Không tương đương chuỗi rỗng; kiểm tra object sau admission |
+| No `storageClassName` | "Class omitted; default may be used" | Admission/controller can assign the default StorageClass |
+| `storageClassName: ""` | **Explicitly requests no StorageClass** | Not assigned default; looks for matching classless PV |
+| `storageClassName: fast-ssd` | **Selects a specific class** | Only binds/provisions via that class; never falls back to default |
+| `storageClassName: null` | Unset state in supported API/defaulting cases | Not equivalent to empty string; inspect the object post-admission |
 
-Ví dụ 1 — Không khai báo:
+Example 1 — Omitted:
 
 ```yaml
 apiVersion: v1
@@ -419,9 +419,9 @@ spec:
       storage: 2Gi
 ```
 
-Nếu cluster có default StorageClass phù hợp, PVC thường được gán class đó, rồi có thể bắt đầu dynamic provisioning hoặc đợi consumer theo binding mode.
+If the cluster has an eligible default StorageClass, the PVC is normally assigned that class and can proceed to dynamic provisioning or wait for a consumer depending on binding mode.
 
-Ví dụ 2 — Tường minh **không class**:
+Example 2 — Explicitly **classless**:
 
 ```yaml
 apiVersion: v1
@@ -438,9 +438,9 @@ spec:
       storage: 2Gi
 ```
 
-PVC này không được tự chọn default class. Nó cần PV class rỗng và các điều kiện matching khác phù hợp để bind; nếu không có, nó Pending. **Cách này không giống bỏ field.**
+This PVC will not receive the default class automatically. It needs a classless PV satisfying all matching criteria to bind; otherwise it stays Pending. **This differs from omitting the field.**
 
-Ví dụ 3 — Chọn class:
+Example 3 — Explicit class:
 
 ```yaml
 apiVersion: v1
@@ -457,61 +457,61 @@ spec:
       storage: 2Gi
 ```
 
-Nếu class `fast-ssd` không tồn tại hoặc không có provisioner thích hợp, PVC có thể Pending; Kubernetes không tự fallback sang default khác chỉ vì class được chọn lỗi.
+If class `fast-ssd` does not exist or lacks a healthy provisioner, the PVC can stay Pending; Kubernetes does not automatically fall back to a different default just because the selected class fails.
 
-### 6.3. Hệ quả cho GitOps, Helm và manifest dùng chung
+### 6.3. Implications for GitOps, Helm, and shared manifests
 
-Một chart Helm có PVC không khai báo `storageClassName` có thể:
+A Helm chart whose PVC omits `storageClassName` can:
 
-- Dùng storage khác nhau giữa clusters có default khác nhau.
-- Tạo disk cloud có chi phí ở production trong khi ở kind/minikube khác lại Pending.
-- Thay đổi behavior của các PVC **mới** sau khi platform đổi default.
-- Khó dự đoán zone, encryption, reclaim policy và performance.
+- Use different storage backends across clusters with different defaults.
+- Provision expensive cloud disks in production while remaining Pending on another kind/minikube setup.
+- Change behavior for **new** PVCs whenever the platform switches the default.
+- Make zone, encryption, reclaim policy, and performance unpredictable.
 
-Với workload có yêu cầu dữ liệu rõ ràng, nên **chỉ định StorageClass được phê duyệt** trong cấu hình môi trường, hoặc xác nhận default class như một phần contract vận hành.
+For workloads with clear data requirements, **specify an approved StorageClass** in environment config, or establish the default class as part of an explicit operational contract.
 
-Không dùng `storageClassName: ""` như cách chung để “ngăn tốn tiền” nếu ứng dụng thật cần persistent volume: nó sẽ yêu cầu PV tĩnh không class phù hợp và có thể khiến Pod Pending mãi.
+Do not use `storageClassName: ""` globally to "prevent spending money" if an application truly needs a persistent volume: it demands a matching classless static PV and can leave Pods Pending indefinitely.
 
-## 7. Khi default StorageClass được tạo hoặc thay đổi
+## 7. When a default StorageClass is created or changed
 
-### 7.1. Không có default lúc tạo PVC
+### 7.1. No default existed when the PVC was created
 
-Một PVC **không khai báo** `storageClassName` được tạo khi cluster chưa có default có thể Pending chờ volume phù hợp. Kubernetes có cơ chế **retroactive default StorageClass assignment** cho PVC chưa có class phù hợp khi default class xuất hiện về sau.
+A PVC that **omitted** `storageClassName` when the cluster had no default may stay Pending awaiting a matching volume. Kubernetes includes **retroactive default StorageClass assignment** for eligible classless PVCs once a default class appears later.
 
-Đặc điểm cần nhớ:
+Key points to remember:
 
-1. PVC đã ghi `storageClassName: ""` sẽ **không** được đổi sang default theo cơ chế đó.
-2. PVC không có field `storageClassName` có thể được cập nhật để dùng default được thiết lập sau.
-3. PVC **đã Bound** hoặc đã được gán class tường minh không nên xem là được di chuyển tự động sang backend khác.
-4. Cơ chế và thời điểm cập nhật phụ thuộc phiên bản/tình trạng controllers của cluster; phải kiểm tra object thực và Events.
+1. A PVC with `storageClassName: ""` will **not** be switched to the default via that mechanism.
+2. A PVC without the `storageClassName` field may be updated to use the newly established default.
+3. A **Bound** PVC or one with an explicit class should never be treated as automatically migrated to another backend.
+4. Exact behavior and timing depend on cluster version and controller health; always inspect the live object and Events.
 
-**Rủi ro:** Một PVC Pending nhiều ngày do không có class có thể bắt đầu **dynamic provisioning** sau khi platform bật default class, tạo volume và chi phí mới. Đội vận hành cần inventory các PVC chưa chỉ định class trước thay đổi default.
+**Risk:** A PVC sitting Pending for days without a class can suddenly begin **dynamic provisioning** once the platform enables a default class, creating new volumes and charges. Operations teams should inventory PVCs omitting a class before changing defaults.
 
-### 7.2. Nếu có nhiều StorageClass cùng đánh dấu default
+### 7.2. If multiple StorageClasses are marked default
 
-Kubernetes có thể có **nhiều class cùng annotation default**. Với PVC mới không chỉ định `storageClassName`, cơ chế mặc định chọn **StorageClass mặc định được tạo gần nhất** theo hành vi Kubernetes hiện hành.
+Kubernetes allows **multiple classes to carry the default annotation**. For a new PVC omitting `storageClassName`, the defaulting mechanism selects the **most recently created default StorageClass** under current Kubernetes behavior.
 
-Đừng xem đây là cấu hình mong muốn lâu dài. Nhiều default tạo rủi ro:
+Do not treat this as a desired long-term configuration. Multiple defaults create risks:
 
-- Người triển khai không biết PVC mới sẽ dùng class nào.
-- Mỗi cluster có lịch sử tạo StorageClass khác nhau.
-- Thay đổi lifecycle/default annotation có thể làm hành vi provisioning lệch.
-- Policy về encryption, dữ liệu, cost và topology dễ bị chọn nhầm.
+- Deployers cannot predict which class a new PVC will receive.
+- Clusters may have different StorageClass creation histories.
+- Changing lifecycles or default annotations can cause provisioning drift.
+- Encryption, data retention, cost, and topology policies can easily be misselected.
 
-Khác với một số API khác, **nhiều default StorageClass không nhất thiết khiến việc tạo PVC bị từ chối ngay**. Cần xem danh sách annotation và metadata creationTimestamp thay vì suy từ một giá trị `(default)` trên bảng.
+Unlike some other APIs, **having multiple default StorageClasses does not automatically cause PVC creation to be rejected immediately**. Inspect annotations and `metadata.creationTimestamp` rather than trusting a single `(default)` label in a table.
 
-### 7.3. Chuyển default class không di chuyển dữ liệu cũ
+### 7.3. Switching the default class does not migrate old data
 
-Nếu hôm nay default class là `standard-hdd`, mai đổi sang `premium-ssd`:
+If today's default class is `standard-hdd` and tomorrow it changes to `premium-ssd`:
 
-- **PVC mới không chỉ định class** có thể dùng class mới.
-- PVC đã có `spec.storageClassName: standard-hdd` và đã Bound không tự chuyển dữ liệu sang SSD.
-- StorageClass thay đổi không tự copy disk, resize filesystem hay chuyển availability zone.
-- Muốn migration cần thiết kế snapshot/restore, clone/replication hoặc ứng dụng chuyển dữ liệu theo backend hỗ trợ, và rollback.
+- **New PVCs omitting a class** can use the new class.
+- Existing Bound PVCs with `spec.storageClassName: standard-hdd` do not automatically move data to SSD.
+- Changing the default StorageClass does not copy disks, resize filesystems, or move availability zones.
+- Migration requires snapshots/restores, cloning/replication, or application-level data transfer per backend capabilities, plus a rollback plan.
 
-**Không sửa default class của cluster để chữa một PVC đơn lẻ** mà không kiểm tra toàn bộ workload sẽ tạo claim mới (StatefulSet, Helm releases, CronJob hoặc operator).
+**Never change the cluster-wide default class just to fix a single PVC** without auditing every workload that creates new claims (StatefulSets, Helm releases, CronJobs, or operators).
 
-### 7.4. Kiểm chứng default từ API, không chỉ bảng tóm tắt
+### 7.4. Verify defaults via the API, not just summary tables
 
 ```bash
 kubectl get storageclasses
@@ -519,107 +519,107 @@ kubectl get storageclasses -o yaml
 kubectl describe storageclass APPROVED_CLASS
 ```
 
-Thay `APPROVED_CLASS` bằng tên được trả về. Tìm:
+Replace `APPROVED_CLASS` with a returned name. Look for:
 
 - `metadata.annotations.storageclass.kubernetes.io/is-default-class`.
-- `metadata.creationTimestamp` nếu có nhiều default.
+- `metadata.creationTimestamp` if multiple defaults exist.
 - `provisioner`, `volumeBindingMode`, `reclaimPolicy`.
 - `allowedTopologies`, `parameters`, `allowVolumeExpansion`.
-- Quyền/chính sách nền tảng xác định class cho production.
+- Platform policies/permissions designating production classes.
 
-`kubectl get sc` thường hiển thị nhãn `(default)` để tiện nhận diện, nhưng **nội dung API YAML** mới là nguồn kiểm tra cụ thể.
+`kubectl get sc` typically prints a `(default)` tag for convenience, yet **the full API YAML** is the authoritative source to verify.
 
-## 8. Hai chế độ binding: Immediate và WaitForFirstConsumer
+## 8. Two binding modes: Immediate and WaitForFirstConsumer
 
-### 8.1. Immediate: cấp/bind volume trước khi biết Pod sẽ ở đâu
+### 8.1. Immediate: provision/bind volume before knowing where the Pod will run
 
-Với `volumeBindingMode: Immediate`, quy trình binding/provisioning bắt đầu khi PVC được tạo, **chưa cần Pod tiêu thụ**.
+With `volumeBindingMode: Immediate`, binding/provisioning begins when the PVC is created, **without waiting for a consumer Pod**.
 
 ```mermaid
 sequenceDiagram
     participant PVC as PVC
     participant PROV as Provisioner / Binder
     participant PV as PV + Backend
-    participant POD as Pod consumer
+    participant POD as Consumer Pod
     participant SCH as Scheduler
-    PVC->>PROV: PVC tạo với Immediate
-    PROV->>PV: Tìm/bind PV hoặc tạo volume
+    PVC->>PROV: PVC created with Immediate
+    PROV->>PV: Find/bind PV or create volume
     PV-->>PVC: Bound
-    POD->>SCH: Yêu cầu schedule và mount PVC
-    SCH->>PV: Kiểm tra topology/volume node affinity
-    PV-->>SCH: Compatible hoặc conflict
+    POD->>SCH: Request scheduling and mount PVC
+    SCH->>PV: Check topology/volume node affinity
+    PV-->>SCH: Compatible or conflict
 ```
 
-Ưu điểm: có thể thấy PVC Bound trước khi Pod tồn tại. Tuy nhiên, với storage bị ràng buộc zone/node, volume có thể được provision hoặc bind ở nơi không hợp với `nodeSelector`, node affinity, requests hoặc topology của Pod.
+Advantage: you can see the PVC Bound before any Pod exists. However, for zone/node-constrained storage, a volume may be provisioned or bound somewhere incompatible with the Pod's `nodeSelector`, node affinity, requests, or topology.
 
-Ví dụ: volume chỉ ở `zone-a` trong khi Pod có required node affinity bắt buộc `zone-b`. PVC Bound, nhưng Pod vẫn Pending và Events có thể báo `volume node affinity conflict`.
+Example: the volume ends up in `zone-a` while the Pod has required node affinity for `zone-b`. The PVC is Bound, yet the Pod stays Pending and Events may report `volume node affinity conflict`.
 
-### 8.2. WaitForFirstConsumer (WFFC): phối hợp scheduler và storage
+### 8.2. WaitForFirstConsumer (WFFC): coordinating scheduler and storage
 
-Với `volumeBindingMode: WaitForFirstConsumer`, việc bind/provision được trì hoãn tới khi có Pod dùng claim và scheduler có thể xem tổng thể:
+With `volumeBindingMode: WaitForFirstConsumer`, binding/provisioning waits until a Pod using the claim appears and the scheduler can evaluate the full picture:
 
-- Pod resource requests và node còn capacity.
+- Pod resource requests and available node capacity.
 - Pod `nodeSelector`, node affinity, taints/tolerations.
-- PV `nodeAffinity` đối với PV tĩnh.
-- CSI topology constraints và `StorageClass.allowedTopologies` nếu có.
-- Các PVC mà Pod cần dùng.
+- PV `nodeAffinity` for static PVs.
+- CSI topology constraints and `StorageClass.allowedTopologies` if defined.
+- Any other PVCs required by the Pod.
 
 ```mermaid
 sequenceDiagram
-    participant POD as Pod consumer
+    participant POD as Consumer Pod
     participant SCH as Scheduler / VolumeBinding
     participant PVC as PVC (WFFC)
     participant CSI as Provisioner / PV binding
-    participant NODE as Node được chọn
-    POD->>SCH: Pod cần PVC chưa bound
-    SCH->>SCH: Lọc node theo requests và affinity
-    SCH->>PVC: Phối hợp chọn topology/node
-    PVC->>CSI: Provision/bind theo kết quả phù hợp
-    CSI-->>PVC: PV/PVC Bound nếu thành công
-    SCH->>NODE: Gán Pod tới node
+    participant NODE as Selected Node
+    POD->>SCH: Pod needs unbound PVC
+    SCH->>SCH: Filter nodes by requests and affinity
+    SCH->>PVC: Coordinate topology/node selection
+    PVC->>CSI: Provision/bind matching topology
+    CSI-->>PVC: PV/PVC Bound if successful
+    SCH->>NODE: Bind Pod to selected node
     NODE->>NODE: Kubelet + CSI attach/mount
 ```
 
-Đây là mô hình logic; chi tiết reserve/bind/provisioning là bất đồng bộ. WFFC **không** bảo đảm volume được tạo nếu CSI driver, quota, topology hoặc node capacity không đáp ứng.
+This is a logical model; reservation/binding/provisioning happen asynchronously. WFFC **does not** guarantee a volume can be created if the CSI driver, quotas, topology, or node capacity fall short.
 
-### 8.3. PVC Pending trước consumer có thể là đúng
+### 8.3. A Pending PVC before a consumer exists can be normal
 
-Một claim dùng WFFC được tạo **không có Pod consumer** có thể giữ `Pending` và có Event liên quan `WaitForFirstConsumer`. Đây không phải lỗi cần khắc phục bằng cách tự chuyển sang `Immediate`.
+A WFFC claim created **with no consumer Pod** may remain `Pending` with an Event mentioning `WaitForFirstConsumer`. This is not an error to "fix" by switching to `Immediate`.
 
-Hãy kiểm tra:
+Verify:
 
-1. StorageClass thật sự có `volumeBindingMode: WaitForFirstConsumer`?
-2. Có Pod consumer tham chiếu đúng PVC trong cùng namespace không?
-3. Pod có bị loại hết node do requests/affinity/taints/topology không?
-4. Provisioner/CSI có khỏe, được phép tạo volume và còn quota không?
-5. Pod/PVC Events đang cho biết chờ consumer hay provision thất bại?
+1. Does the StorageClass actually set `volumeBindingMode: WaitForFirstConsumer`?
+2. Does a consumer Pod exist referencing the exact PVC in the same namespace?
+3. Are all nodes filtered out for the Pod due to requests, affinity, taints, or topology?
+4. Is the provisioner/CSI healthy, authorized to create volumes, and within quota?
+5. Do Pod/PVC Events report waiting for a consumer or a provisioning failure?
 
-### 8.4. Tránh `spec.nodeName` khi dùng WFFC
+### 8.4. Avoid `spec.nodeName` when using WFFC
 
-Gán trực tiếp `Pod.spec.nodeName` làm Pod **bỏ qua scheduler** thông thường. Với WFFC, đây có thể làm PVC Pending vì quy trình phối hợp volume binding/provisioning không diễn ra như dự kiến.
+Setting `Pod.spec.nodeName` directly causes the Pod to **bypass the normal scheduler**. With WFFC, this can leave the PVC Pending because coordinated volume binding/provisioning never executes as intended.
 
-**Không dùng `nodeName` để “sửa nhanh” Pod Pending khi PVC dùng WFFC.** Nếu cần giới hạn Pod ở node nhất định, dùng `nodeSelector` hoặc node affinity phù hợp để scheduler vẫn tham gia.
+**Never use `nodeName` as a "quick fix" for a Pending Pod with a WFFC PVC.** If you need to pin a Pod to a specific node, use `nodeSelector` or node affinity so the scheduler remains involved.
 
-### 8.5. So sánh ngắn
+### 8.5. Brief comparison
 
-| Tiêu chí | Immediate | WaitForFirstConsumer |
+| Criterion | Immediate | WaitForFirstConsumer |
 | --- | --- | --- |
-| Thời điểm binding/provision | Khi PVC được tạo | Khi có consumer Pod được scheduler xử lý |
-| PVC có thể Bound khi chưa có Pod? | Có | Thường chờ, tùy trạng thái/volume đã có |
-| Scheduler biết Pod constraints trước khi chọn volume? | Không nhất thiết | Có thể phối hợp trước khi chọn node/volume |
-| Phù hợp storage zonal/local | Có nguy cơ topology mismatch | Thường phù hợp hơn khi driver hỗ trợ |
-| Khi PVC Pending chưa có Pod | Có thể là vấn đề provisioning/matching | Có thể là trạng thái đúng |
-| Dùng Pod `spec.nodeName` | Có rủi ro placement khác | Đặc biệt dễ làm chậm/chặn WFFC |
-| Bảo đảm Pod mount thành công | Không | Không |
+| Binding/provisioning timing | When PVC is created | When a consumer Pod is evaluated by scheduler |
+| Can PVC become Bound without a Pod? | Yes | Usually waits, depending on pre-existing volumes/state |
+| Does scheduler know Pod constraints before picking volume? | Not necessarily | Coordinates before picking node/volume |
+| Suitability for zonal/local storage | Risks topology mismatch | Generally better suited when driver supports it |
+| When PVC is Pending with no Pod | May indicate provisioning/matching problem | Can be the intended normal state |
+| Using Pod `spec.nodeName` | Risks mismatched placement | Especially likely to stall/block WFFC |
+| Guarantees Pod mounts cleanly | No | No |
 
-## 9. Topology, access mode và giới hạn attach
+## 9. Topology, access modes, and attach limits
 
-### 9.1. PV nodeAffinity và availability zone
+### 9.1. PV nodeAffinity and availability zones
 
-Một PV bị giới hạn bởi node/zone:
+A PV constrained to a node or zone:
 
 ```yaml
-# Trích đoạn PV.spec: minh họa
+# Illustrative PV.spec snippet
 spec:
   nodeAffinity:
     required:
@@ -631,78 +631,78 @@ spec:
                 - zone-a
 ```
 
-PVC có thể Bound vào PV đó nhưng Pod required affinity `zone-b` sẽ không thể schedule lên một node vừa thỏa Pod vừa truy cập volume. Không tự thay PV `nodeAffinity` thành zone khác nếu dữ liệu vật lý không di chuyển.
+A PVC can bind to that PV, yet a Pod requiring `zone-b` cannot schedule onto a node that satisfies both the Pod and volume access. Never manually edit PV `nodeAffinity` to another zone if physical data has not moved.
 
-### 9.2. Binding khác attach và mount
+### 9.2. Binding differs from attach and mount
 
-Ba bước cần phân biệt:
+Distinguish three steps:
 
-1. **Binding:** PVC ↔ PV trong Kubernetes API.
-2. **Attach (nếu backend cần):** CSI/controller gắn volume vào node; bị giới hạn bởi storage/provider và access semantics.
-3. **Mount:** Kubelet/CSI trên node chuẩn bị filesystem hoặc block device cho container.
+1. **Binding:** PVC ↔ PV inside the Kubernetes API.
+2. **Attach (if backend requires):** CSI/controller attaches the volume to the node, subject to storage/provider limits and access semantics.
+3. **Mount:** Kubelet/CSI on the node prepares the filesystem or block device for the container.
 
-PVC Bound nhưng Pod ở `ContainerCreating` có thể do `FailedAttachVolume`/`FailedMount`, CSI node plugin, filesystem hoặc credentials. Đọc **Pod Events** thay vì sửa StorageClass mặc định.
+A Bound PVC with a Pod stuck in `ContainerCreating` may reflect `FailedAttachVolume`/`FailedMount`, CSI node plugins, filesystems, or credentials. Read **Pod Events** instead of modifying the default StorageClass.
 
-### 9.3. Access modes không phải lời hứa concurrency tuyệt đối
+### 9.3. Access modes are not absolute concurrency promises
 
-| Mode | Ý nghĩa khái quát | Cẩn trọng |
+| Mode | General meaning | Caution |
 | --- | --- | --- |
-| `ReadWriteOnce` (RWO) | Mount read-write bởi **một node** tại một thời điểm theo backend | Nhiều Pod trên cùng node có thể cùng dùng một PVC tùy điều kiện |
-| `ReadOnlyMany` (ROX) | Nhiều node có thể mount read-only nếu driver hỗ trợ | Không suy rằng volume được nhân bản hoặc có backup |
-| `ReadWriteMany` (RWX) | Nhiều node có thể mount read-write nếu storage hỗ trợ | Không phải mọi CSI driver hỗ trợ; app phải quản lý đồng thời |
-| `ReadWriteOncePod` (RWOP) | Giới hạn dùng volume read-write với **một Pod** theo driver/API hỗ trợ | Cần CSI và phiên bản/thành phần phù hợp |
+| `ReadWriteOnce` (RWO) | Mounted read-write by **one node** at a time per backend | Multiple Pods on the same node can share one PVC under compatible conditions |
+| `ReadOnlyMany` (ROX) | Multiple nodes can mount read-only if driver supports | Does not imply the volume is replicated or backed up |
+| `ReadWriteMany` (RWX) | Multiple nodes can mount read-write if storage supports | Not every CSI driver supports it; app must handle concurrency |
+| `ReadWriteOncePod` (RWOP) | Restricts read-write usage to **one Pod** where supported by driver/API | Requires compatible CSI and component versions |
 
-Không chọn RWX chỉ vì muốn scale nhiều replica của database: access mode không thay thế ứng dụng quản lý consistency, locks và replication.
+Do not select RWX just to scale database replicas: access modes never replace application-level consistency, locks, and replication.
 
-### 9.4. Một Pod có nhiều PVC còn khó schedule hơn
+### 9.4. A Pod with multiple PVCs is even harder to schedule
 
-Pod có hai PVC Bound vào hai PV bị khóa hai zone khác nhau có thể **không có node nào** truy cập được cả hai. WFFC giúp lựa chọn ở thời điểm thích hợp cho các PVC chưa bound, nhưng không tự di chuyển dữ liệu của các PV đã Bound.
+A Pod with two PVCs Bound to two PVs locked in two different zones may find **no node** able to access both. WFFC helps coordinate unbound PVCs at creation time, but cannot move data for PVCs that are already Bound.
 
-Tương tự, một node có đủ CPU/RAM nhưng vượt giới hạn **số volume attach** của CSI/cloud cũng có thể không chạy Pod mới. Khắc phục phải xét Node Allocatable, VolumeAttachment/CSI và topology cùng nhau.
+Similarly, a node with plenty of CPU/RAM that hits its CSI/cloud **volume attach limit** cannot run additional Pods. Troubleshooting must consider Node Allocatable limits, `VolumeAttachment`/CSI state, and topology together.
 
-## 10. Reclaim policy và vòng đời dữ liệu: tránh xóa nhầm
+## 10. Reclaim policy and data lifecycle: avoiding accidental deletion
 
-### 10.1. `Delete` khác `Retain`
+### 10.1. `Delete` vs. `Retain`
 
-`persistentVolumeReclaimPolicy` trên PV quyết định xử lý PV/backend volume khi claim được giải phóng:
+`persistentVolumeReclaimPolicy` on the PV governs how the PV/backend volume is handled when the claim is released:
 
-| Chính sách | Ý nghĩa | Rủi ro |
+| Policy | Meaning | Risk |
 | --- | --- | --- |
-| `Delete` | Khi claim/PV được thu hồi theo lifecycle, provisioner có thể xóa backend volume | **Dữ liệu có thể mất vĩnh viễn**, chi tiết tùy driver |
-| `Retain` | Giữ PV/backend sau khi PVC không còn; cần can thiệp thủ công để tái sử dụng | Lưu data/cost tồn đọng, dễ tái dùng sai nếu không xóa/kiểm tra claimRef đúng |
-| `Recycle` | Cơ chế cũ đã bị loại bỏ khỏi đa số workflow hiện đại | Không thiết kế workflow mới dựa vào nó |
+| `Delete` | When the claim/PV is reclaimed per lifecycle, the provisioner may delete the backend volume | **Data can be permanently lost**, exact behavior depends on driver |
+| `Retain` | Keeps the PV/backend after the PVC is gone; manual intervention required for reuse | Leaves lingering data/costs; risks unsafe reuse if `claimRef` is cleared improperly |
+| `Recycle` | Legacy mechanism removed from most modern workflows | Do not design new workflows around it |
 
-StorageClass `reclaimPolicy` quy định chính sách PV được **dynamic provision** (nếu không đặt thường mặc định `Delete`). **Quy tắc áp dụng khi xóa claim là policy của PV thực tế**, không suy chỉ từ tên StorageClass.
+StorageClass `reclaimPolicy` governs **dynamically provisioned** PVs (commonly defaulting to `Delete` if omitted). **The rule applied on claim deletion is the policy on the actual PV**, never guessed solely from the StorageClass name.
 
-### 10.2. Xóa PVC không giống ngừng Pod
+### 10.2. Deleting a PVC differs from stopping a Pod
 
-- Xóa Pod sử dụng PVC có thể ngừng consumer nhưng PVC/PV vẫn tồn tại, ứng dụng có thể mount lại theo ràng buộc access/topology.
-- Xóa PVC có thể dẫn tới reclaim volume theo PV policy; với `Delete`, backend disk có thể bị xóa.
-- PVC/PV có thể có **protection finalizers** khiến deletion bị trì hoãn khi tài nguyên vẫn đang được sử dụng.
-- Khi PV ở `Released` với `Retain`, dữ liệu cũ vẫn có thể tồn tại. Không gỡ claimRef và bind cho tenant khác nếu chưa có quy trình sanitization/ownership.
+- Deleting a Pod using a PVC stops the consumer while the PVC/PV remain, and an app can remount subject to access/topology rules.
+- Deleting a PVC can trigger volume reclamation per PV policy; with `Delete`, the backend disk may be deleted.
+- PVCs/PVs can hold **protection finalizers** delaying deletion while resources are still in use.
+- When a `Retain` PV enters `Released`, old data may still exist. Never clear `claimRef` and bind it to another tenant without sanitization/ownership procedures.
 
-**Không coi `kubectl delete pvc` là thao tác dọn metadata vô hại.** Với production, xác minh backup, snapshot, RPO/RTO, reclaim policy, application owner và ticket phê duyệt trước.
+**Never treat `kubectl delete pvc` as harmless metadata cleanup.** For production, confirm backups, snapshots, RPO/RTO, reclaim policy, application owner, and approval tickets first.
 
-### 10.3. Resize không phải binding
+### 10.3. Resizing is not binding
 
-Nếu `allowVolumeExpansion: true` và driver hỗ trợ, có thể tăng yêu cầu PVC storage. Việc này thuộc **mở rộng volume/filesystem**, khác quá trình chọn PV hoặc chọn default class. Không dùng resize để giải quyết sai `storageClassName`, thiếu PV phù hợp hoặc không có CSI provisioner.
+If `allowVolumeExpansion: true` and the driver supports it, you can increase PVC storage requests. That belongs to **volume/filesystem expansion**, distinct from PV selection or default class selection. Never use resizing to fix a wrong `storageClassName`, missing matching PVs, or a missing CSI provisioner.
 
-### 10.4. Quota và cost
+### 10.4. Quotas and costs
 
-PVC có thể bị từ chối ở admission vì `ResourceQuota`/`LimitRange`, hoặc provisioner có thể thất bại do:
+A PVC can be rejected at admission by a `ResourceQuota`/`LimitRange`, or provisioning can fail due to:
 
-- Hết cloud disk quota, storage pool capacity.
-- Thiếu quyền IAM/service account của CSI.
-- Thiếu IP/network reachability tới storage backend.
-- Không có topology khả dụng.
-- Có hạn mức kích thước tối thiểu/tối đa của provider.
-- Quota namespace theo storage size hoặc số PVC.
+- Exhausted cloud disk quotas or storage pool capacity.
+- Missing IAM/service account permissions for CSI.
+- Missing IP/network reachability to the storage backend.
+- No eligible topology available.
+- Provider minimum/maximum volume size limits.
+- Namespace storage size or PVC count quotas.
 
-Phân biệt **API admission từ chối việc tạo PVC** với **PVC đã được tạo nhưng Pending trong provisioning**. Hai tình huống cần hướng điều tra khác nhau.
+Distinguish **API admission rejecting PVC creation** from **a PVC created and sitting Pending in provisioning**. The two scenarios require different investigative paths.
 
-## 11. Đọc status, Events và dấu vết binding
+## 11. Reading status, Events, and binding traces
 
-### 11.1. Các lệnh nên bắt đầu
+### 11.1. Commands to start with
 
 ```bash
 kubectl config current-context
@@ -715,18 +715,18 @@ kubectl -n APP_NAMESPACE get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Thay `APP_NAMESPACE`, `PVC_NAME` bằng dữ liệu đã xác minh. Đọc:
+Replace `APP_NAMESPACE` and `PVC_NAME` with verified values. Inspect:
 
-- `PVC.spec.storageClassName`: giá trị thực sau admission/defaulting.
-- `PVC.spec.volumeName` và `status.phase`.
-- `PVC.spec.selector`, `volumeMode`, `accessModes`, requests storage.
-- Events: `WaitForFirstConsumer`, `ExternalProvisioning`, `Provisioning`, `ProvisioningFailed` hoặc thông điệp matching không có PV.
-- `StorageClass.provisioner`, `volumeBindingMode`, annotation default.
-- Nếu có Pod tiêu thụ, các `FailedScheduling`, `FailedMount`, `FailedAttachVolume`.
+- `PVC.spec.storageClassName`: actual value post-admission/defaulting.
+- `PVC.spec.volumeName` and `status.phase`.
+- `PVC.spec.selector`, `volumeMode`, `accessModes`, storage requests.
+- Events: `WaitForFirstConsumer`, `ExternalProvisioning`, `Provisioning`, `ProvisioningFailed`, or messages indicating no matching PV.
+- `StorageClass.provisioner`, `volumeBindingMode`, default annotation.
+- If a consumer Pod exists: `FailedScheduling`, `FailedMount`, `FailedAttachVolume`.
 
-**Đừng ghi nguyên thông tin định danh cloud, nội dung Secret hoặc credentials vào báo cáo công khai** khi chia sẻ output YAML đầy đủ.
+**Do not include raw cloud identifiers, Secret contents, or credentials in public reports** when sharing full YAML output.
 
-### 11.2. Xác định PV đã bind (nếu có)
+### 11.2. Identify the bound PV (if any)
 
 ```bash
 kubectl -n APP_NAMESPACE get pvc PVC_NAME \
@@ -735,11 +735,11 @@ kubectl get pv PV_NAME -o yaml
 kubectl describe pv PV_NAME
 ```
 
-Nếu chưa Bound, `spec.volumeName` thường rỗng và không có `PV_NAME` để tra. Không tự thay `PV_NAME` bằng một PV bất kỳ trên cluster rồi cho rằng đó là volume của PVC đang xét.
+If not yet Bound, `spec.volumeName` is typically empty and there is no `PV_NAME` to inspect. Never substitute an arbitrary PV name from the cluster and assume it belongs to the PVC under investigation.
 
-PV là resource cấp cluster nên có thể cần RBAC đọc riêng. Nếu không được phép, yêu cầu đội nền tảng cung cấp trường topology/reclaim liên quan; không tự nâng quyền.
+Because PVs are cluster-scoped, reading them may require dedicated RBAC. If unauthorized, ask the platform team for the relevant topology/reclaim fields rather than escalating privileges yourself.
 
-### 11.3. Đọc Pod khi PVC đã Bound nhưng app vẫn Pending
+### 11.3. Inspect the Pod when the PVC is Bound yet the app remains Pending
 
 ```bash
 kubectl -n APP_NAMESPACE get pods -o wide
@@ -747,19 +747,19 @@ kubectl -n APP_NAMESPACE describe pod POD_NAME
 kubectl -n APP_NAMESPACE get pod POD_NAME -o yaml
 ```
 
-Phân loại:
+Classify:
 
-| Pod | PVC | Khả năng |
+| Pod | PVC | Possibility |
 | --- | --- | --- |
-| `spec.nodeName` trống, `PodScheduled=False` | Pending WFFC | Có thể scheduler không tìm được node, hoặc chờ provisioning |
-| `spec.nodeName` trống | Bound vào PV zonal | Pod affinity/taint/topology không có node compatible |
-| Đã có `spec.nodeName`, `ContainerCreating` | Bound | CSI attach/mount, volume setup, image pull |
-| Pod Running nhưng không Ready | Bound | Probe/app logic, không nhất thiết binding |
-| Pod Running/Ready | Bound | Luồng app được kiểm tra, nhưng backup/durability vẫn là chuyện khác |
+| `spec.nodeName` empty, `PodScheduled=False` | Pending WFFC | Scheduler may find no eligible node, or provisioning is pending |
+| `spec.nodeName` empty | Bound to zonal PV | Pod affinity/taint/topology has no compatible node |
+| Has `spec.nodeName`, `ContainerCreating` | Bound | CSI attach/mount, volume setup, or image pull |
+| Pod Running but not Ready | Bound | Probe/app logic, not necessarily binding |
+| Pod Running/Ready | Bound | App flow verified, though backup/durability is separate |
 
-Không kết luận PV binding hỏng chỉ từ trạng thái Pod Pending. Phải xem **PVC status và Pod Events** cùng nhau.
+Do not assume PV binding is broken solely because a Pod is Pending. Inspect **both PVC status and Pod Events**.
 
-### 11.4. Bộ bằng chứng tối thiểu cho ticket sự cố
+### 11.4. Minimum evidence bundle for an incident ticket
 
 ```text
 Cluster context / namespace:
@@ -768,23 +768,23 @@ PVC storageClassName (absent, "", or explicit):
 PVC storage requests/accessModes/volumeMode/selector:
 PVC phase, volumeName:
 StorageClass default annotation/provisioner/volumeBindingMode/reclaimPolicy:
-PV phase, claimRef, nodeAffinity (nếu có):
-Pod consumer, nodeName, selector/affinity, Events:
-PVC/PV/CSI Events và thời điểm:
-Backend quota/capacity (nếu nền tảng cung cấp):
+PV phase, claimRef, nodeAffinity (if any):
+Consumer Pod, nodeName, selector/affinity, Events:
+PVC/PV/CSI Events and timestamps:
+Backend quota/capacity (if provided by platform):
 Data ownership / backup / cleanup approval:
 ```
 
-Ticket này giúp phân biệt **không có class**, **không có PV match**, **provisioner lỗi**, **topology mismatch** và **mount failure**.
+This evidence separates **missing class**, **no matching PV**, **provisioner failure**, **topology mismatch**, and **mount failure**.
 
-## 12. Lab A: khảo sát StorageClass và default mà không tạo đĩa
+## 12. Lab A: inspecting StorageClasses and defaults without creating disks
 
-### 12.1. Điều kiện thực hành
+### 12.1. Lab prerequisites
 
-- Chỉ làm trên cluster **dev/lab** đã được phép; không sửa resource cluster-wide.
-- Có `kubectl`, quyền đọc StorageClass/PVC; đọc PV/CSIDriver là tùy quyền.
-- Các ví dụ dùng context `kind-lab-k8s` **chỉ là placeholder**; thay bằng context cluster lab thật.
-- Không cần CNI đặc biệt hoặc CSI driver mới để làm phần **chỉ đọc** này.
+- Run only on an authorized **dev/lab** cluster; do not modify cluster-wide resources.
+- Have `kubectl` and read access to StorageClasses/PVCs; PV/CSIDriver read access depends on permissions.
+- Examples using context `kind-lab-k8s` are **placeholders**; replace with your real lab cluster context.
+- No special CNI or new CSI driver is needed for this **read-only** portion.
 
 ```bash
 kubectl config get-contexts
@@ -794,18 +794,18 @@ kubectl --context=kind-lab-k8s get storageclasses
 kubectl --context=kind-lab-k8s get storageclasses -o yaml
 ```
 
-Nếu cluster không có StorageClass, kết quả list rỗng là dữ kiện quan trọng: PVC thiếu `storageClassName` có thể không được cấp volume động; vẫn có khả năng bind PV tĩnh phù hợp.
+If the cluster has no StorageClasses, an empty list is an important finding: PVCs omitting `storageClassName` cannot dynamically provision volumes, though they may still bind matching static PVs.
 
-### 12.2. Ghi ma trận class hiện có
+### 12.2. Record the matrix of existing classes
 
-| Class thực tế | Default? | Provisioner | Binding mode | Reclaim policy | Topology/ghi chú |
+| Actual class | Default? | Provisioner | Binding mode | Reclaim policy | Topology/notes |
 | --- | --- | --- | --- | --- | --- |
-| Tên từ API | `true/false` | Từ `provisioner` | `Immediate/WFFC` | `Delete/Retain` | Theo platform |
+| Name from API | `true/false` | From `provisioner` | `Immediate/WFFC` | `Delete/Retain` | Per platform |
 | ... | ... | ... | ... | ... | ... |
 
-Đọc annotation `storageclass.kubernetes.io/is-default-class` trên **từng** class. Nếu thấy nhiều default, ghi nhận và báo người quản trị thay vì tự đổi annotation.
+Inspect the `storageclass.kubernetes.io/is-default-class` annotation on **each** class. If multiple defaults exist, note them and report to the administrator instead of changing annotations yourself.
 
-Đọc thêm nếu được cấp quyền:
+Inspect further if granted permissions:
 
 ```bash
 kubectl --context=kind-lab-k8s get csidrivers
@@ -814,34 +814,34 @@ kubectl --context=kind-lab-k8s get nodes \
 kubectl --context=kind-lab-k8s get pv -o wide
 ```
 
-Không có quyền đọc PV/CSI không có nghĩa bạn phải xin cluster-admin. Bài lab có thể dừng ở cấu hình StorageClass và trạng thái PVC trong namespace mình sở hữu.
+Lacking permission to inspect PVs/CSI does not mean you should request `cluster-admin`. The lab can stop at StorageClass configuration and PVC status in your owned namespace.
 
-### 12.3. Phân loại ba manifest PVC bằng suy luận, không apply
+### 12.3. Classify three PVC manifests by reasoning, without applying
 
-Giả định cluster có một default StorageClass `approved-standard`:
+Assume the cluster has one default StorageClass `approved-standard`:
 
-| PVC khai báo | Class có khả năng nhận | Dynamic provisioning? |
+| PVC declaration | Likely assigned class | Dynamic provisioning? |
 | --- | --- | --- |
-| Không ghi `storageClassName` | Default `approved-standard` | Có thể có, tùy provisioner/binding mode |
-| `storageClassName: ""` | Không class | Không theo default; cần PV no-class |
-| `storageClassName: premium` | `premium` | Chỉ theo class `premium` nếu tồn tại và hỗ trợ |
+| Omit `storageClassName` | Default `approved-standard` | Possible, depending on provisioner/binding mode |
+| `storageClassName: ""` | No class | Not via default; requires classless PV |
+| `storageClassName: premium` | `premium` | Only via `premium` if it exists and supports it |
 
-Nếu class default có `WaitForFirstConsumer`, PVC chưa có Pod consumer có thể vẫn Pending dù driver khỏe.
+If the default class uses `WaitForFirstConsumer`, a PVC without a consumer Pod can stay Pending even with a healthy driver.
 
-**Bài lab A hoàn tất** khi bạn biết chính xác tên default class, provisioner, binding mode, reclaim policy và điều gì sẽ xảy ra với PVC bỏ field/ghi chuỗi rỗng/chỉ định class trong cluster của mình.
+**Lab A is complete** when you know the exact default class name, provisioner, binding mode, reclaim policy, and what happens to PVCs that omit the field, use an empty string, or name an explicit class on your cluster.
 
-## 13. Lab B: PVC cố ý Pending mà **không cấp storage backend**
+## 13. Lab B: PVC intentionally Pending **without provisioning a storage backend**
 
-Lab này nhằm kiểm chứng `storageClassName: ""` **không kích hoạt default**. Nó tạo PVC yêu cầu 1Gi với một selector cố ý không khớp PV nào, nên không yêu cầu CSI tạo đĩa.
+This lab verifies that `storageClassName: ""` **does not trigger the default**. It creates a PVC requesting 1Gi with a selector intentionally matching no PV, so CSI is not asked to create a disk.
 
-### 13.1. Điều kiện an toàn
+### 13.1. Safety prerequisites
 
-- Chỉ làm trên cluster lab, có quyền tạo Namespace/PVC và xem PV labels (hoặc đã được nền tảng bảo đảm key marker không tồn tại).
-- Không có PV nào mang nhãn `lesson.storage.example.invalid/claim=never-match-005`. Nếu có, đổi key/value và xác minh lại trước khi chạy.
-- ResourceQuota/LimitRange có thể chặn PVC request 1Gi; nếu vậy bỏ qua, không đổi quota namespace chỉ để chạy bài.
-- Một PVC Pending vẫn tồn tại trong API và có thể chiếm quota **số PVC hoặc storage requests**; dọn sau khi thử.
+- Run only on a lab cluster where you have permission to create Namespaces/PVCs and inspect PV labels (or where the platform confirms the marker label does not exist).
+- No PV carries the label `lesson.storage.example.invalid/claim=never-match-005`. If one does, change the key/value and re-verify before running.
+- `ResourceQuota`/`LimitRange` may block a 1Gi PVC request; if so, skip rather than changing namespace quotas just to run the exercise.
+- A Pending PVC still exists in the API and can count against **PVC count or storage request** quotas; clean it up afterward.
 
-Kiểm tra:
+Check:
 
 ```bash
 kubectl config current-context
@@ -850,9 +850,9 @@ kubectl --context=kind-lab-k8s get pv \
 kubectl --context=kind-lab-k8s auth can-i create namespaces
 ```
 
-Nếu không được phép liệt kê PV để xác nhận selector chưa được dùng, **bỏ qua Lab B** hoặc nhờ đội nền tảng xác minh; không tạo claim có rủi ro bắt nhầm PV.
+If you are not permitted to list PVs to confirm the selector is unused, **skip Lab B** or ask the platform team to verify; never create a claim that risks matching an unintended PV.
 
-### 13.2. Tạo namespace riêng
+### 13.2. Create a dedicated namespace
 
 ```bash
 kubectl --context=kind-lab-k8s create namespace storage-binding-lab
@@ -862,11 +862,11 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   get persistentvolumeclaims
 ```
 
-Nếu namespace đã tồn tại, xác minh ownership/tài nguyên; không tự sử dụng namespace dùng chung.
+If the namespace already exists, verify ownership and resources; never use a shared namespace blindly.
 
-### 13.3. Manifest không dùng class và không PV match
+### 13.3. Manifest using no class and no matching PV
 
-Lưu `pvc-no-class-pending.yaml`:
+Save `pvc-no-class-pending.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -889,14 +889,14 @@ spec:
       lesson.storage.example.invalid/claim: never-match-005
 ```
 
-Tại sao manifest này an toàn hơn một PVC bỏ field?
+Why is this manifest safer than omitting the field?
 
-- `storageClassName: ""` **không nhận StorageClass default**.
-- `selector` chỉ nhận PV có label riêng đã kiểm tra không tồn tại.
-- Không có Pod consumer, không có StorageClass/provisioner nào được yêu cầu tạo đĩa cho claim này.
-- Kỳ vọng PVC `Pending`; nếu quota/admission không cho phép, Kubernetes có thể từ chối tạo ngay và không có PVC để quan sát.
+- `storageClassName: ""` **does not receive the default StorageClass**.
+- `selector` accepts only PVs with a custom label verified not to exist.
+- With no consumer Pod and no StorageClass, no provisioner is asked to create a disk for this claim.
+- Expected state is PVC `Pending`; if quotas/admission disallow it, Kubernetes may reject creation immediately and no PVC will exist to inspect.
 
-Áp dụng chỉ trong namespace lab:
+Apply only inside the lab namespace:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server \
@@ -909,11 +909,11 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   describe pvc intentionally-unbound
 ```
 
-Nếu API admission policy yêu cầu StorageClass cụ thể hoặc từ chối empty class, ghi nhận kết quả và **không vượt qua policy**.
+If API admission policy requires an explicit StorageClass or rejects empty class, record that outcome and **do not bypass the policy**.
 
-### 13.4. Quan sát và rút kết luận chính xác
+### 13.4. Observe and draw accurate conclusions
 
-Đọc object:
+Inspect the object:
 
 ```bash
 kubectl --context=kind-lab-k8s -n storage-binding-lab \
@@ -924,18 +924,18 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   get pvc intentionally-unbound -o yaml
 ```
 
-Kỳ vọng:
+Expected:
 
-- `spec.storageClassName` là chuỗi rỗng (JSONPath in dòng trống).
+- `spec.storageClassName` is an empty string (JSONPath prints a blank line).
 - `status.phase: Pending`.
-- `spec.volumeName` chưa có.
-- Events có thể báo không có PV phù hợp hoặc không có StorageClass; wording phụ thuộc control plane.
+- `spec.volumeName` is unset.
+- Events may report no matching PV or no StorageClass; exact wording depends on the control plane.
 
-**Không kết luận “cluster không hỗ trợ PVC” từ ví dụ này:** bạn **cố ý** tạo claim không thể match. Mục tiêu là chứng minh default class không bị gán khi `storageClassName: ""`. Đây là **negative control**, không phải bài kiểm tra provisioning thành công.
+**Do not conclude "the cluster doesn't support PVCs" from this example:** you **intentionally** created an unmatchable claim. The goal is to prove the default class is not assigned when `storageClassName: ""`. This is a **negative control**, not a provisioning success test.
 
-### 13.5. Dọn PVC Pending
+### 13.5. Clean up the Pending PVC
 
-Vì claim này chưa bound và không provision backend theo thiết kế, có thể dọn **đúng object lab**:
+Because this claim is unbound and provisioned no backend by design, clean up **only the lab object**:
 
 ```bash
 kubectl --context=kind-lab-k8s -n storage-binding-lab \
@@ -944,15 +944,15 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   get pvc
 ```
 
-Nếu đã phát hiện PVC thực sự Bound với một PV (do preflight selector sai hoặc thay đổi ngoài dự kiến), **dừng cleanup này** và kiểm tra PV/reclaim/ownership trước khi xóa. Không giả định dữ liệu an toàn chỉ vì tên claim chứa `intentionally-unbound`.
+If you discover the PVC somehow Bound to a PV (due to a bad selector preflight or unexpected change), **halt this cleanup** and inspect PV/reclaim/ownership before deleting. Never assume data is disposable solely because the claim is named `intentionally-unbound`.
 
-## 14. Lab C (tùy chọn): dynamic provisioning với default StorageClass
+## 14. Lab C (optional): dynamic provisioning with the default StorageClass
 
-**Chỉ làm khi có sự chấp thuận rõ ràng cho tạo 1Gi persistent volume** trên cluster lab. Có thể phát sinh disk, cloud charge, quota và dữ liệu còn tồn tại sau thử nghiệm. Nếu cluster không có default class hoặc nhiều default chưa được platform xác nhận, **bỏ qua Lab C**.
+**Perform only with explicit approval to provision a 1Gi persistent volume** on the lab cluster. This can create disks, cloud charges, quota consumption, and persistent data requiring post-test cleanup. If the cluster has no default class or multiple unapproved defaults, **skip Lab C**.
 
-### 14.1. Kiểm tra default và reclaim policy
+### 14.1. Inspect the default and reclaim policy
 
-Trước khi ghi:
+Before writing:
 
 ```bash
 kubectl config current-context
@@ -964,20 +964,20 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   get resourcequotas,limitranges
 ```
 
-Chọn đúng **một** default class được phê duyệt. Xác minh:
+Confirm **one** approved default class. Verify:
 
-1. Provisioner và CSI driver được đội nền tảng hỗ trợ.
-2. `volumeBindingMode`: `Immediate` hay `WaitForFirstConsumer`.
-3. `reclaimPolicy` của PV mới và chi phí.
-4. Class cho phép claim 1Gi, RWO/Filesystem trên cluster lab.
-5. Capacity và quota đủ; không có policy cấm tạo volume mới.
-6. Namespace `storage-binding-lab` vẫn thuộc bài, không dùng chung.
+1. Provisioner and CSI driver are supported by the platform team.
+2. `volumeBindingMode`: `Immediate` or `WaitForFirstConsumer`.
+3. `reclaimPolicy` of newly created PVs and associated cost.
+4. The class permits a 1Gi, RWO/Filesystem claim on the lab cluster.
+5. Capacity and quotas are sufficient; no policy forbids creating new volumes.
+6. Namespace `storage-binding-lab` remains dedicated to this lesson, not shared.
 
-**Bài lab này cố ý không ghi `storageClassName`** để quan sát default assignment. Nếu nhóm nền tảng yêu cầu khai báo explicit class, không sửa yêu cầu an toàn; thay bằng bài tập suy luận hoặc một lab khác được phê duyệt riêng.
+**This lab intentionally omits `storageClassName`** to observe default assignment. If your platform requires explicit classes on all PVCs, do not bypass that safety rule; substitute a reasoning exercise or a separately approved lab.
 
-### 14.2. Tạo PVC không khai báo StorageClass
+### 14.2. Create a PVC omitting StorageClass
 
-Lưu `pvc-default-class.yaml`:
+Save `pvc-default-class.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -996,7 +996,7 @@ spec:
       storage: 1Gi
 ```
 
-Không có `storageClassName` trong manifest. Cluster có thể điền class mặc định trong object được lưu.
+No `storageClassName` appears in the manifest. The cluster may populate the default class in the stored object.
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server \
@@ -1009,23 +1009,23 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   describe pvc default-class-claim
 ```
 
-Chú ý: server dry-run kiểm tra API/admission; nó **không chứng minh** provisioner đã cấp volume. Khi apply thật, quan sát `spec.storageClassName` đã được gán thành tên default. Nếu vẫn absent, kiểm tra admission/default controller và cấu hình cluster trước khi kết luận.
+Note: server dry-run checks API/admission; it **does not prove** the provisioner created a volume. After real apply, observe `spec.storageClassName` populated with the default class name. If it remains absent, check admission/defaulting controllers and cluster setup before concluding.
 
-### 14.3. Diễn giải kết quả theo binding mode
+### 14.3. Interpret results by binding mode
 
-| Quan sát | Nếu class `Immediate` | Nếu class `WaitForFirstConsumer` |
+| Observation | If class is `Immediate` | If class is `WaitForFirstConsumer` |
 | --- | --- | --- |
-| PVC Pending ngay sau tạo | Có thể đang provision/bind | Bình thường khi chưa có Pod consumer |
-| Event `WaitForFirstConsumer` | Không điển hình cho Immediate | Phù hợp với WFFC |
-| PVC Bound trước Pod | Có thể xảy ra | Không phải trạng thái bắt buộc trước consumer |
-| ProvisioningFailed | Kiểm tra CSI/quota/permissions | Kiểm tra CSI/quota/topology và scheduler |
-| Tạo consumer Pod | Kiểm tra attach/mount và node | Kích hoạt scheduler chọn node/topology và có thể provision/bind |
+| PVC Pending right after creation | Likely provisioning/binding | Normal when no consumer Pod exists yet |
+| Event `WaitForFirstConsumer` | Untypical for Immediate | Expected for WFFC |
+| PVC Bound before Pod | Possible | Not required before consumer exists |
+| `ProvisioningFailed` | Check CSI/quota/permissions | Check CSI/quota/topology and scheduler |
+| Create consumer Pod | Checks attach/mount and node | Triggers scheduler node/topology selection and provisioning/binding |
 
-Không tự chuyển mode của StorageClass mặc định để xử lý một claim Pending; hãy xem Pod consumer và Events trước.
+Do not switch the default StorageClass's mode just to fix a Pending claim; inspect the consumer Pod and Events first.
 
-### 14.4. Tạo Pod consumer nhỏ để kích hoạt WFFC
+### 14.4. Create a small consumer Pod to trigger WFFC
 
-Lưu `pod-default-consumer.yaml`:
+Save `pod-default-consumer.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1062,7 +1062,7 @@ spec:
         claimName: default-class-claim
 ```
 
-Không khai báo `spec.nodeName`: để scheduler tham gia quy trình WFFC. Nếu cluster có taints, affinity hoặc policy khác, chỉnh **Pod lab** theo chính sách phê duyệt, không sửa nhãn/taints node dùng chung.
+Do not set `spec.nodeName`: let the scheduler participate in WFFC. If the cluster has taints, affinities, or policies, adjust **the lab Pod** per approved policy rather than editing labels/taints on shared nodes.
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server \
@@ -1080,9 +1080,9 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   describe pod default-consumer
 ```
 
-Nếu CSI/backend/topology phù hợp, PVC có thể chuyển Bound và Pod chạy. Nếu vẫn Pending, xem `FailedScheduling`/provisioner Events, **không** đổi class hoặc xóa PV có dữ liệu của người khác.
+If CSI/backend/topology fit, the PVC should become Bound and the Pod should run. If still Pending, check `FailedScheduling`/provisioner Events; **never** switch classes or delete someone else's PV.
 
-### 14.5. Kiểm tra mount và marker (khi Pod đã Ready)
+### 14.5. Verify mount and marker (once Pod is Ready)
 
 ```bash
 kubectl --context=kind-lab-k8s -n storage-binding-lab \
@@ -1096,13 +1096,13 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   -o jsonpath='{.spec.storageClassName}{"\n"}{.status.phase}{"\n"}{.spec.volumeName}{"\n"}'
 ```
 
-Kỳ vọng `lab-marker-005` nếu volume được mount và lệnh startup ghi file thành công. Điều này chứng minh Pod test có thể ghi/đọc trong mount hiện tại, **chưa chứng minh** volume có backup, chịu mất zone hoặc được mã hóa theo yêu cầu nghiệp vụ.
+Expect `lab-marker-005` once the volume mounts and the startup command writes the file. This proves the test Pod can write/read on the current mount; it **does not prove** the volume has backups, survives zone loss, or is encrypted per business requirements.
 
-Không cần xóa/tạo lại Pod để xác nhận binding; nếu muốn thử tính bền vững qua Pod recreation, chỉ làm trên PVC lab có owner/cost/cleanup đã rõ và sau khi xác minh dữ liệu hoàn toàn là thử nghiệm.
+There is no need to delete/recreate the Pod just to confirm binding; if you choose to test persistence across Pod recreation, only do so on a lab PVC whose owner/cost/cleanup are clear and whose data is strictly test-only.
 
-### 14.6. Cleanup phải xét reclaim policy
+### 14.6. Cleanup must account for reclaim policy
 
-Trước khi dọn dynamic claim:
+Before cleaning up the dynamic claim:
 
 ```bash
 kubectl config current-context
@@ -1114,9 +1114,9 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   describe pvc default-class-claim
 ```
 
-Nếu PVC Bound, đọc `spec.volumeName` để tìm PV và kiểm tra `persistentVolumeReclaimPolicy` theo quyền được cấp. **Nếu không xác minh được reclaim/cost/owner, dừng ở bước đọc và báo đội nền tảng.**
+If the PVC is Bound, read `spec.volumeName` to find the PV and check `persistentVolumeReclaimPolicy` within your permissions. **If you cannot verify reclaim/cost/owner, stop at the read step and notify the platform team.**
 
-Khi đã phê duyệt xóa **chính PVC lab** và backend:
+Once authorized to delete **only the lab PVC** and backend:
 
 ```bash
 kubectl --context=kind-lab-k8s -n storage-binding-lab \
@@ -1125,46 +1125,46 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
   delete pvc default-class-claim
 ```
 
-Với `Delete`, backend volume có thể bị xóa **không khôi phục**; với `Retain`, PV/backend có thể tiếp tục tồn tại và cần người sở hữu xử lý để tránh chi phí. Không xóa PV trực tiếp hoặc gỡ finalizer để ép dọn nếu chưa hiểu CSI backend và không có quyền.
+With `Delete`, the backend volume may be **unrecoverably deleted**; with `Retain`, the PV/backend may remain and require owner cleanup to stop billing. Never delete the PV directly or strip finalizers to force cleanup without understanding the CSI backend and having authorization.
 
-## 15. Những tình huống Pending và hướng chẩn đoán
+## 15. Pending scenarios and diagnostic guide
 
-### 15.1. Bảng chẩn đoán theo triệu chứng
+### 15.1. Symptom-based diagnostic table
 
-| Hiện tượng | Nguồn cần đọc | Hướng xử lý |
+| Symptom | Sources to inspect | Resolution path |
 | --- | --- | --- |
-| PVC không có `storageClassName` và không có default | `get sc -o yaml`, PVC spec/events | Chọn class được phê duyệt cho PVC mới hoặc chuẩn bị PV tĩnh |
-| PVC ghi `storageClassName: ""` | PVC spec, PV no-class | Cần PV không class phù hợp; default không tự cấp |
-| PVC chỉ class không tồn tại | PVC spec, StorageClass list | Sửa manifest/source of truth, không kỳ vọng fallback |
-| Có default nhưng PVC vẫn Pending | PVC selector, mode, Events, quota | Kiểm tra non-empty selector, WFFC, driver/quota |
-| `WaitForFirstConsumer` khi chưa có Pod | StorageClass mode, PVC Events | Có thể bình thường; tạo consumer hợp lệ nếu được phép |
-| Pod chỉ định `nodeName` với WFFC | Pod spec, PVC Pending | Không bypass scheduler; dùng selector/affinity |
-| `ProvisioningFailed` | PVC Events, CSI controller/provisioner logs | Quota, credential, storage backend, size/topology |
-| `ExternalProvisioning` kéo dài | CSI provisioner health, class.provisioner | Driver chưa sẵn sàng hoặc chờ xử lý |
-| PV `Available` nhưng PVC không bind | Size, accessModes, volumeMode, class, selector, claimRef | Sửa mismatch đúng nguồn; không cưỡng ép volume đang dùng |
-| PVC Bound nhưng Pod Pending | PV nodeAffinity, Pod affinity, taints, node capacity | Tìm node tương thích hoặc migration volume được duyệt |
-| PVC Bound, Pod `ContainerCreating` | Pod Events, CSI attach/mount, volume permissions | Phân loại `FailedMount`/`FailedAttachVolume` |
-| PVC `Lost` | PVC/PV UIDs, PV deletion/retention | Incident về dữ liệu, không xóa bừa claim |
-| PVC xóa lâu ở `Terminating` | Pod còn dùng claim, finalizers | Kiểm tra PVC protection/consumer; không gỡ finalizer mù |
-| PV `Released` sau xóa PVC | PV reclaim policy `Retain` | Đội storage xử lý dữ liệu, claimRef, ownership và cleanup |
-| Lỗi ResourceQuota ngay lúc tạo | API admission errors, quota namespace | Đánh giá requests/limit và quyền, không đổi quota tùy tiện |
-| Nhiều default class | Annotation + creationTimestamp | Kiểm tra policy platform; chỉ định class rõ trong manifests |
-| Sau đổi default, PVC cũ vẫn class cũ | PVC Bound/spec.storageClassName | Dự kiến; migration dữ liệu là workflow khác |
-| Một PVC dùng nhiều Pod bị multi-attach | Access mode, CSI/VolumeAttachment Events | Xem RWO/RWOP/RWX, vị trí node và thiết kế stateful |
+| PVC omits `storageClassName` and no default exists | `get sc -o yaml`, PVC spec/events | Pick an approved class for new PVCs or prepare a static PV |
+| PVC sets `storageClassName: ""` | PVC spec, classless PVs | Needs a matching classless PV; default will not provision |
+| PVC names non-existent class | PVC spec, StorageClass list | Fix manifest/source of truth; do not expect fallback |
+| Default exists yet PVC stays Pending | PVC selector, mode, Events, quotas | Check non-empty selector, WFFC, driver/quotas |
+| `WaitForFirstConsumer` with no Pod yet | StorageClass mode, PVC Events | May be normal; create a valid consumer if authorized |
+| Pod specifies `nodeName` with WFFC | Pod spec, PVC Pending | Do not bypass scheduler; use selector/affinity |
+| `ProvisioningFailed` | PVC Events, CSI controller/provisioner logs | Quotas, credentials, storage backend, size/topology |
+| Prolonged `ExternalProvisioning` | CSI provisioner health, `class.provisioner` | Driver not ready or waiting for processing |
+| PV `Available` yet PVC doesn't bind | Size, `accessModes`, `volumeMode`, class, selector, `claimRef` | Fix mismatch at the source; do not hijack in-use volumes |
+| PVC Bound yet Pod Pending | PV `nodeAffinity`, Pod affinity, taints, node capacity | Find compatible node or perform approved volume migration |
+| PVC Bound, Pod `ContainerCreating` | Pod Events, CSI attach/mount, volume permissions | Separate `FailedMount` vs. `FailedAttachVolume` |
+| PVC `Lost` | PVC/PV UIDs, PV deletion/retention | Data incident; do not blindly delete the claim |
+| PVC stuck deleting in `Terminating` | Pods still using claim, finalizers | Check PVC protection/consumers; never blindly strip finalizers |
+| PV `Released` after PVC delete | PV reclaim policy `Retain` | Storage team handles data, `claimRef`, ownership, cleanup |
+| `ResourceQuota` error on creation | API admission errors, namespace quota | Adjust requests/limits and permissions; don't alter quotas casually |
+| Multiple default classes | Annotations + `creationTimestamp` | Check platform policy; specify explicit class in manifests |
+| After changing default, old PVCs keep old class | Bound PVC / `spec.storageClassName` | Expected; data migration is a separate workflow |
+| One PVC shared by multiple Pods hits Multi-Attach | Access mode, CSI/`VolumeAttachment` Events | Review RWO/RWOP/RWX, node placement, and stateful design |
 
-### 15.2. Runbook chín bước
+### 15.2. Nine-step runbook
 
-1. Ghi đúng cluster context, namespace, PVC name/UID và workload owner.
-2. Đọc PVC `spec.storageClassName` — absent, `""` hay class cụ thể?
-3. Đọc StorageClass list/default annotation, provisioner và binding mode.
-4. Đọc `PVC.status.phase`, `spec.volumeName` và PVC Events theo thời gian.
-5. Nếu static, đọc PV `capacity/accessModes/volumeMode/class/selector/claimRef`.
-6. Nếu dynamic, kiểm tra CSI driver/provisioner, quota, `allowedTopologies`, storage backend theo quyền.
-7. Nếu WFFC, tìm consumer Pod và scheduling conditions; tránh `nodeName`.
-8. Nếu PVC Bound mà Pod lỗi, điều tra attach/mount, PV node affinity và Node/Pod placement.
-9. Sửa source of truth có rollback, theo dõi Bound/Pod Ready và **không** xóa PV/PVC nếu chưa xác minh dữ liệu.
+1. Record exact cluster context, namespace, PVC name/UID, and workload owner.
+2. Read PVC `spec.storageClassName` — absent, `""`, or explicit class?
+3. Inspect StorageClass list, default annotations, provisioner, and binding mode.
+4. Read `PVC.status.phase`, `spec.volumeName`, and PVC Events chronologically.
+5. If static, inspect PV `capacity`/`accessModes`/`volumeMode`/class/selector/`claimRef`.
+6. If dynamic, check CSI driver/provisioner, quotas, `allowedTopologies`, and storage backend within permissions.
+7. If WFFC, locate the consumer Pod and scheduling conditions; avoid `nodeName`.
+8. If PVC is Bound while Pod fails, investigate attach/mount, PV node affinity, and Node/Pod placement.
+9. Fix source of truth with rollback, observe Bound/Pod Ready, and **never** delete PVs/PVCs without verifying data.
 
-### 15.3. Lệnh chỉ đọc với tên ví dụ
+### 15.3. Read-only commands using example names
 
 ```bash
 kubectl config current-context
@@ -1176,80 +1176,80 @@ kubectl -n storage-binding-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu chưa chạy Lab C, `default-class-claim`/`default-consumer` sẽ `NotFound`; thay bằng object đã tồn tại và được phép chẩn đoán. Không tạo một volume mới trên production chỉ để chạy lại lệnh.
+If you have not run Lab C, `default-class-claim`/`default-consumer` will return `NotFound`; substitute existing objects you are authorized to inspect. Never create a new volume in production just to re-run diagnostic commands.
 
-## 16. Quy trình vận hành chọn StorageClass an toàn
+## 16. Operational process for choosing a StorageClass safely
 
-### 16.1. Bắt đầu từ contract dữ liệu
+### 16.1. Start from the data contract
 
-Trước khi để PVC dùng default hay class tường minh, xác định:
+Before letting a PVC use the default or an explicit class, determine:
 
-- Workload stateless, cache có thể bỏ hay dữ liệu cần giữ?
-- Capacity ban đầu, resize, IOPS/throughput và traffic pattern?
-- Số Pod/node cần mount, access mode/volume mode?
-- RPO/RTO, snapshot/backup, replication/multi-zone?
-- Topology của compute pool và StorageClass CSI?
-- Reclaim policy, xóa theo Helm/GitOps/StatefulSet và data retention?
-- Encryption, compliance, owner và chi phí dự kiến?
-- Quota namespace/cloud và giới hạn attach của node?
-- Cần WFFC để phối hợp scheduling hay volume có thể cấp ngay?
-- Ai được phép thay default StorageClass và khi nào?
+- Is the workload stateless, using disposable cache, or holding data that must be retained?
+- Initial capacity, growth/resize, IOPS/throughput, and traffic patterns?
+- Number of Pods/nodes mounting it, access mode, and volume mode?
+- RPO/RTO, snapshots/backups, replication/multi-zone requirements?
+- Topology of compute pools and CSI StorageClasses?
+- Reclaim policy, deletion behavior via Helm/GitOps/StatefulSet, and data retention?
+- Encryption, compliance, owner, and projected cost?
+- Namespace/cloud quotas and node attach limits?
+- Is WFFC needed to align with scheduling, or can volumes be provisioned immediately?
+- Who is authorized to change the default StorageClass and when?
 
-### 16.2. Khi nào dùng default và khi nào explicit class?
+### 16.2. When to use default vs. explicit class
 
-| Bối cảnh | Khuyến nghị |
+| Context | Recommendation |
 | --- | --- |
-| Lab tạm chấp nhận backend chuẩn của cluster | Có thể bỏ class **sau khi đọc default/reclaim/cost** |
-| Production database với yêu cầu IOPS/encryption | Chọn StorageClass rõ tên qua cấu hình môi trường |
-| Static PV do storage admin chuẩn bị, không class | Dùng `storageClassName: ""` và matching/prebind khi phù hợp |
-| StorageClass zonal với Pod affinity phức tạp | Ưu tiên nghiên cứu WFFC và CSI topology |
-| Không có default hoặc nhiều default chưa được phê duyệt | Không dựa vào implicit class; phối hợp platform |
-| Migration dữ liệu từ class A sang B | Quy trình snapshot/replication/copy, không chỉ sửa default |
-| App cần RWX trên nhiều node | Xác nhận backend/CSI thực sự hỗ trợ RWX và consistency |
-| Muốn không phát sinh disk trong bài học | Dùng lab no-class có selector không match và cleanup |
+| Temporary lab accepting cluster's standard backend | May omit class **after verifying default/reclaim/cost** |
+| Production database with IOPS/encryption needs | Specify StorageClass explicitly via environment config |
+| Classless static PV prepared by storage admin | Use `storageClassName: ""` and matching/pre-binding as appropriate |
+| Zonal StorageClass with complex Pod affinity | Prioritize WFFC and CSI topology review |
+| No default or multiple unapproved defaults | Do not rely on implicit class; coordinate with platform |
+| Migrating data from class A to B | Use snapshot/replication/copy workflow, not just changing default |
+| App needs RWX across multiple nodes | Verify backend/CSI truly supports RWX and concurrency |
+| Want zero disk provisioning in an exercise | Use a classless lab PVC with non-matching selector and clean up |
 
-### 16.3. GitOps và Helm
+### 16.3. GitOps and Helm
 
-Trong templates, đừng vô tình biến ý định “không chỉ định class” thành “explicit empty” hoặc ngược lại:
+In templates, avoid accidentally turning "omit class" into "explicit empty" or vice versa:
 
 ```yaml
-# A: Không có field -> được default khi cluster có class mặc định
+# A: Field omitted -> receives default if cluster has a default class
 spec:
   accessModes: ["ReadWriteOnce"]
 
-# B: Field tường minh rỗng -> không nhận default
+# B: Explicit empty field -> opts out of default
 spec:
   storageClassName: ""
   accessModes: ["ReadWriteOnce"]
 
-# C: Explicit class -> ổn định lựa chọn giữa các cluster nếu class có thật
+# C: Explicit class -> consistent selection across clusters if class exists
 spec:
   storageClassName: approved-encrypted-ssd
   accessModes: ["ReadWriteOnce"]
 ```
 
-Đây là ba đoạn trích `spec` để đối chiếu, **không phải manifest PVC hoàn chỉnh**. Template engine có thể render null/empty/omit khác nhau; luôn xem **manifest đã render** và object sau admission.
+These are three `spec` snippets for comparison, **not complete PVC manifests**. Template engines may render null/empty/omitted differently; always inspect the **rendered manifest** and the object post-admission.
 
-Đổi class trên PVC đang Bound thường không phải phép đổi backend trực tiếp; không thiết kế migration bằng `kubectl patch pvc ... storageClassName=...`. Cần kế hoạch dữ liệu riêng, volume mới và chuyển workload an toàn.
+Changing the class on a Bound PVC is generally not an in-place backend conversion; never plan a migration via `kubectl patch pvc ... storageClassName=...`. Design a separate data plan, new volume, and safe workload cutover.
 
-### 16.4. Trước khi thay default cấp cluster
+### 16.4. Before changing the cluster-wide default
 
-Đội nền tảng nên:
+The platform team should:
 
-1. Inventory tất cả StorageClass, default annotations và PVC không khai báo class.
-2. Kiểm tra retroactive default behavior và các PVC Pending có thể được gán class sau thay đổi.
-3. Xác minh quota, cost, encryption, topology và reclaim của class mới.
-4. Đánh giá workload tự tạo PVC: StatefulSet volumeClaimTemplates, Helm, operators.
-5. Thử trên môi trường staging và đo provisioning/attach latency.
-6. Thông báo owners, chuẩn bị rollback/monitoring.
-7. Thay đổi có phê duyệt, quan sát PVC mới được provision đúng class.
-8. Không tự động thay class/dữ liệu của PVC đã Bound.
+1. Inventory all StorageClasses, default annotations, and PVCs omitting a class.
+2. Check retroactive default behavior and Pending PVCs that might receive a class after the change.
+3. Verify quotas, cost, encryption, topology, and reclaim policy of the new class.
+4. Audit workloads that generate PVCs: StatefulSet `volumeClaimTemplates`, Helm, operators.
+5. Test in staging and measure provisioning/attach latency.
+6. Notify owners and prepare rollback/monitoring.
+7. Apply the approved change and verify new PVCs provision on the intended class.
+8. Never automatically alter classes or data of already-Bound PVCs.
 
-## 17. Cleanup namespace lab và kiểm tra hậu quả
+## 17. Lab namespace cleanup and checking consequences
 
-Sau Lab B, PVC `intentionally-unbound` phải đã được xóa. Sau Lab C, xác nhận Pod đã xóa và PVC `default-class-claim` đã được xử lý theo reclaim policy bằng quyền được cấp.
+After Lab B, PVC `intentionally-unbound` must already be deleted. After Lab C, verify the Pod is deleted and PVC `default-class-claim` has been handled per its reclaim policy within your granted permissions.
 
-Kiểm tra lại:
+Re-check:
 
 ```bash
 kubectl config current-context
@@ -1258,96 +1258,96 @@ kubectl --context=kind-lab-k8s -n storage-binding-lab \
 kubectl --context=kind-lab-k8s get namespace storage-binding-lab
 ```
 
-**Chỉ xóa namespace khi** được tạo riêng cho bài, không có tài nguyên/dữ liệu của người khác và đã xác nhận trạng thái PV/backend của Lab C:
+**Delete the namespace only if** it was created specifically for this lesson, holds no one else's resources/data, and you have verified the PV/backend state from Lab C:
 
 ```bash
 kubectl --context=kind-lab-k8s delete namespace storage-binding-lab
 ```
 
-Xóa namespace sẽ xóa **mọi tài nguyên namespaced** bên trong, bao gồm PVC chưa được dọn; điều này có thể kích hoạt reclaim/xóa volume. Nếu namespace dùng chung, không xóa namespace; chỉ dọn resource bài học đã được xác minh quyền sở hữu.
+Deleting a namespace deletes **all namespaced resources** inside it, including uncleaned PVCs, which can trigger volume reclamation/deletion. If the namespace is shared, never delete the namespace; clean up only the lesson resources whose ownership you verified.
 
-**Không xóa StorageClass, PV, CSIDriver, VolumeAttachment hoặc gỡ finalizer** chỉ vì namespace còn Pending/Terminating; vấn đề persistent data cần đội nền tảng xử lý theo runbook.
+**Never delete StorageClasses, PVs, CSIDrivers, VolumeAttachments, or strip finalizers** just because a namespace stays Pending/Terminating; persistent data issues must be handled by the platform team per runbook.
 
-## 18. Bài tập tình huống
+## 18. Scenario exercises
 
-### Bài 1 — Absent khác explicit empty
+### Exercise 1 — Absent vs. explicit empty
 
-Cùng một cluster có default StorageClass `standard`. PVC A không ghi `storageClassName`; PVC B ghi `storageClassName: ""`. Dự đoán class mà mỗi claim nhận, cách binder/provisioner xử lý và tình huống nào có thể khiến B Pending.
+In the same cluster with default StorageClass `standard`, PVC A omits `storageClassName` while PVC B sets `storageClassName: ""`. Predict which class each claim receives, how the binder/provisioner handles each, and what could leave B Pending.
 
-### Bài 2 — Hai default StorageClass
+### Exercise 2 — Two default StorageClasses
 
-Cluster có `standard-a` và `standard-b` đều đánh dấu default; `standard-b` được tạo sau. Một PVC mới không khai báo class có thể nhận class nào theo hành vi Kubernetes hiện hành? Vì sao production vẫn không nên dựa vào tình trạng nhiều default?
+A cluster has `standard-a` and `standard-b` both marked default; `standard-b` was created later. Which class does a new PVC omitting `storageClassName` receive under current Kubernetes behavior? Why shouldn't production rely on having multiple defaults?
 
-### Bài 3 — Default được tạo sau PVC
+### Exercise 3 — Default created after PVCs
 
-Lúc 09:00 cluster chưa có StorageClass mặc định. PVC X không khai báo class và Pending; PVC Y khai báo `storageClassName: ""`. Lúc 10:00 đội nền tảng đánh dấu một class là default. PVC nào có thể được retroactively assigned? Điều gì còn phụ thuộc driver/binding mode?
+At 09:00, the cluster has no default StorageClass. PVC X omits class and stays Pending; PVC Y sets `storageClassName: ""`. At 10:00, the platform team marks a class as default. Which PVC can be retroactively assigned? What else still depends on the driver and binding mode?
 
-### Bài 4 — PVC Bound, Pod không schedule
+### Exercise 4 — PVC Bound, Pod won't schedule
 
-PV Bound vào PVC nhưng `PV.spec.nodeAffinity` chỉ cho `zone-a`. Pod có required node affinity `zone-b`. Tại sao `PVC.status.phase=Bound` không đảm bảo Pod chạy? Đề xuất phương án không làm mất dữ liệu.
+A PV binds to a PVC, yet `PV.spec.nodeAffinity` allows only `zone-a`. The Pod has required node affinity for `zone-b`. Why doesn't `PVC.status.phase=Bound` guarantee the Pod runs? Propose a solution without losing data.
 
-### Bài 5 — Immediate và WFFC
+### Exercise 5 — Immediate and WFFC
 
-Với storage zonal, hãy vẽ sự khác nhau giữa cấp volume theo `Immediate` và `WaitForFirstConsumer`. Nếu PVC WFFC Pending khi chưa có consumer Pod, có phải provisioning đã hỏng không?
+For zonal storage, diagram the difference between provisioning a volume with `Immediate` vs. `WaitForFirstConsumer`. If a WFFC PVC stays Pending with no consumer Pod yet, is provisioning broken?
 
-### Bài 6 — Pre-binding và mismatch
+### Exercise 6 — Pre-binding and mismatch
 
-Admin pre-bind PVC yêu cầu 10Gi vào PV chỉ có 5Gi, hoặc class khác. Control plane có bỏ qua mọi matching rule vì `spec.volumeName` không? Nêu những kiểm tra còn áp dụng và nguy cơ nodeAffinity mismatch.
+An admin pre-binds a PVC requesting 10Gi to a PV of only 5Gi, or of another class. Does the control plane bypass all matching rules because of `spec.volumeName`? List which checks still apply and the risk of `nodeAffinity` mismatch.
 
-### Bài 7 — PVC có selector
+### Exercise 7 — PVC with a selector
 
-PVC có `selector.matchLabels: {team: payments}`, nhưng không có PV phù hợp. Cluster có default CSI class đang khỏe. Vì sao PVC vẫn có thể Pending thay vì dynamic provision?
+A PVC has `selector.matchLabels: {team: payments}`, yet no matching PV exists. The cluster has a healthy default CSI class. Why can the PVC stay Pending instead of dynamically provisioning?
 
-### Bài 8 — Access mode và multi-attach
+### Exercise 8 — Access mode and multi-attach
 
-Hai replica chạy ở hai node cùng mount một PVC RWO. Một replica báo multi-attach. RWO có nghĩa chỉ một Pod hay một node được phép mount read-write theo semantics? So sánh RWOP/RWX khi storage driver hỗ trợ và đề xuất cách thiết kế dữ liệu.
+Two replicas on two nodes mount one RWO PVC. One replica reports multi-attach. Does RWO mean one Pod or one node is allowed read-write access semantically? Compare RWOP/RWX where supported by storage drivers and propose a proper data design.
 
-### Bài 9 — Xóa PVC có dữ liệu
+### Exercise 9 — Deleting PVCs containing data
 
-Một StatefulSet bị xóa; PVC cũ vẫn Bound với PV. Bạn muốn dọn nhanh để giảm chi phí. Liệt kê những điều phải kiểm tra trước khi xóa PVC và ý nghĩa `Delete`/`Retain`/finalizers đối với backend volume.
+A StatefulSet was deleted; its old PVCs remain Bound to PVs. You want to clean up quickly to cut costs. List everything you must check before deleting a PVC and explain `Delete`/`Retain`/finalizers regarding backend volumes.
 
-### Bài 10 — Di chuyển sang class khác
+### Exercise 10 — Migrating to another class
 
-Đội vận hành muốn chuyển PostgreSQL PVC từ class `standard-hdd` sang `premium-ssd`. Họ đề nghị đổi annotation default và patch `spec.storageClassName`. Vì sao cách này không migration volume? Hãy vạch ra các bước snapshot/replication/migration/rollback ở cấp tổng quan.
+Operations wants to move a PostgreSQL PVC from `standard-hdd` to `premium-ssd`. They suggest changing the default annotation and patching `spec.storageClassName`. Why won't that migrate the volume? Outline the high-level snapshot/replication/migration/rollback steps.
 
-### Bài 11 — Chẩn đoán Pending
+### Exercise 11 — Diagnosing Pending
 
-Cho ba trường hợp:
+Given three cases:
 
-- PVC không có class, không có default, `Pending`.
-- PVC WFFC có Event `WaitForFirstConsumer`, chưa có Pod.
-- PVC Immediate có Event `ProvisioningFailed` liên quan quota.
+- PVC has no class, no default exists, `Pending`.
+- WFFC PVC has Event `WaitForFirstConsumer`, no Pod exists.
+- Immediate PVC has Event `ProvisioningFailed` mentioning quota.
 
-Với mỗi trường hợp, nêu lệnh/nguồn kiểm tra, nguyên nhân chính, việc nên/không nên làm tiếp.
+For each case, state the inspection commands/sources, root cause, and what to do (and not do) next.
 
-### Bài 12 — Thiết kế lab không phát sinh cloud disk
+### Exercise 12 — Designing a lab without creating cloud disks
 
-Bạn muốn chứng minh explicit empty không dùng default class. Hãy viết manifest PVC có `storageClassName: ""` và selector không match, preflight kiểm tra PV labels, dự đoán phase, Events và cách cleanup mà không đụng PV cluster-scoped.
+You want to demonstrate that explicit empty avoids the default class. Write a PVC manifest with `storageClassName: ""` and a non-matching selector, preflight commands checking PV labels, expected phase, Events, and cleanup without touching cluster-scoped PVs.
 
-### Bài 13 — Điều kiện xác nhận dynamic provisioning
+### Exercise 13 — Criteria for confirming dynamic provisioning
 
-Một PVC dynamic báo `Bound`. Những bằng chứng bổ sung nào cần trước khi tuyên bố ứng dụng đã dùng persistent storage thành công? Xem Pod nodeName, CSI attach/mount, marker file, readiness, PV reclaim policy và backup.
+A dynamic PVC reports `Bound`. What additional evidence is needed before declaring the application is successfully using persistent storage? Consider Pod `nodeName`, CSI attach/mount, marker file, readiness, PV reclaim policy, and backups.
 
-### Bài 14 — ADR về default StorageClass
+### Exercise 14 — ADR on default StorageClass
 
-Viết Architecture Decision Record ngắn gồm: storage requirements, lựa chọn default/explicit/no-class, binding mode, topology, CSI, access mode, reclaim, encryption, chi phí, quotas, recovery plan, monitoring, rollback và tác động retroactive khi thay default.
+Write a brief Architecture Decision Record covering: storage requirements, default/explicit/classless policy, binding mode, topology, CSI, access modes, reclaim, encryption, cost, quotas, recovery plan, monitoring, rollback, and retroactive impact when changing defaults.
 
-## 19. Ghi nhớ trọng tâm và tài liệu tham khảo
+## 19. Key takeaways and references
 
-- **PVC là yêu cầu**, PV là volume cụ thể, StorageClass mô tả cách cấp phát. Binding là PVC↔PV, **không** tự chứng minh Pod đã mount/ứng dụng Ready.
-- **Static provisioning** ghép claim với PV có sẵn; **dynamic provisioning** dùng StorageClass/provisioner tạo PV/backend theo yêu cầu khi điều kiện cho phép.
-- **Bỏ `storageClassName` khác `storageClassName: ""`**. Bỏ field có thể nhận default; explicit empty ngăn gán default và yêu cầu PV no-class phù hợp.
-- **Chỉ định class tường minh** giúp kiểm soát chọn backend; class sai/không tồn tại không tự fallback sang default khác.
-- **Default class dùng annotation `storageclass.kubernetes.io/is-default-class: "true"`**, không dựa vào tên class.
-- **Có thể có nhiều default**; hành vi chọn default dựa trên class mặc định được tạo gần nhất, nhưng đây là tình trạng cần platform khắc phục để tránh khó dự đoán.
-- **Retroactive default assignment** có thể tác động PVC chưa khai báo class khi default xuất hiện sau; không tác động explicit `""` và không tự di chuyển volume đã Bound.
-- **Immediate** cấp/bind trước khi biết Pod placement; **WFFC** phối hợp scheduler, hữu ích với storage zonal/local. PVC Pending chưa có consumer trong WFFC có thể là bình thường.
-- **Không gán `spec.nodeName`** cho Pod WFFC để ép schedule; dùng nodeSelector/nodeAffinity để scheduler chọn topology.
-- **PV Bound không bảo đảm attach/mount**, cũng không bảo đảm RPO/RTO/backup. Kiểm tra Pod Events, CSI và readiness.
-- **ReclaimPolicy cực kỳ quan trọng:** xóa PVC có thể xóa backend với `Delete`; `Retain` giữ dữ liệu và cần xử lý thủ công.
-- **Vận hành an toàn:** đọc StorageClass/default/quota/reclaim trước khi tạo volume, tách lab không cấp đĩa với lab dynamic có phê duyệt, theo dõi Events và dọn đúng namespace.
+- **PVC is a request**, PV is a specific volume, and StorageClass describes how provisioning happens. Binding is PVC ↔ PV, **not** proof the Pod mounted or the app is Ready.
+- **Static provisioning** pairs claims with pre-existing PVs; **dynamic provisioning** uses a StorageClass/provisioner to create PVs/backends on demand when conditions permit.
+- **Omitting `storageClassName` differs from `storageClassName: ""`**. Omitting can inherit the default; explicit empty opts out of the default and seeks matching classless PVs.
+- **Explicitly specifying a class** gives control over backend selection; a wrong/non-existent class does not silently fall back to another default.
+- **Default class uses annotation `storageclass.kubernetes.io/is-default-class: "true"`**, not the class name.
+- **Multiple defaults can exist**; the defaulting mechanism picks the most recently created default class, though platforms should resolve multiple defaults to avoid unpredictability.
+- **Retroactive default assignment** can affect PVCs omitting class when a default appears later; it does not affect explicit `""` and never migrates already-Bound volumes.
+- **Immediate** provisions/binds before knowing Pod placement; **WFFC** coordinates with the scheduler, helpful for zonal/local storage. A Pending PVC without a consumer under WFFC can be normal.
+- **Never set `spec.nodeName`** on a WFFC Pod to force scheduling; use `nodeSelector`/`nodeAffinity` so the scheduler picks topology.
+- **PV Bound does not guarantee attach/mount**, nor RPO/RTO/backups. Inspect Pod Events, CSI, and readiness.
+- **ReclaimPolicy is critical:** deleting a PVC can delete the backend with `Delete`; `Retain` keeps data for manual handling.
+- **Safe operations:** verify StorageClass/default/quotas/reclaim before provisioning, separate zero-disk labs from approved dynamic labs, monitor Events, and clean up only your own namespace.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)
 - [Kubernetes — Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/)

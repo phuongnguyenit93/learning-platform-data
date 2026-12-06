@@ -1,8 +1,8 @@
-# @PathVariable, @RequestParam, @RequestHeader và @CookieValue
+# @PathVariable, @RequestParam, @RequestHeader, and @CookieValue
 
-## 1. Bốn nguồn dữ liệu trong một HTTP request
+## 1. Four Data Sources in an HTTP Request
 
-Trong Spring MVC, cùng một request có thể truyền nhiều loại dữ liệu đến controller. Điểm quan trọng không chỉ là biết cú pháp annotation mà là **lấy đúng thông tin từ đúng vị trí**, kiểm tra kiểu dữ liệu và không nhầm dữ liệu do client khai với thông tin đã được xác thực.
+In Spring MVC, a single request can deliver multiple kinds of data to a controller. What matters is not just knowing annotation syntax, but **reading the right information from the right location**, validating types, and never mistaking client-supplied data for verified identity.
 
 ~~~http
 GET /v1/orders/3b4c7a1e-659e-4cdb-a986-a0a54fae0b52?includeItems=true&limit=20 HTTP/1.1
@@ -13,22 +13,22 @@ X-Request-Id: req-972
 Cookie: ui_lang=vi; theme=dark
 ~~~
 
-| Annotation | Đọc từ đâu? | Ví dụ trong request | Vai trò thường gặp |
+| Annotation | Reads From | Example in Request | Typical Role |
 |---|---|---|---|
-| `@PathVariable` | Biến được khai báo trong **URI path pattern** | `3b4c...0b52` từ `/orders/{orderId}` | Định danh resource/parent |
-| `@RequestParam` | Servlet **request parameters**: query string và, tùy content type, form fields | `includeItems=true`, `limit=20` | Lọc, phân trang, mở rộng response |
-| `@RequestHeader` | **HTTP request header** | `Accept-Language: vi-VN`, `X-Request-Id` | Content negotiation, điều kiện HTTP, metadata |
-| `@CookieValue` | **Cookie** được gửi trong `Cookie` header | `ui_lang=vi` | Tùy chọn giao diện, token cookie theo policy |
+| `@PathVariable` | Variable declared in the **URI path pattern** | `3b4c...0b52` from `/orders/{orderId}` | Resource/parent identifier |
+| `@RequestParam` | Servlet **request parameters**: query string and, depending on content type, form fields | `includeItems=true`, `limit=20` | Filtering, pagination, response expansion |
+| `@RequestHeader` | **HTTP request header** | `Accept-Language: vi-VN`, `X-Request-Id` | Content negotiation, HTTP preconditions, metadata |
+| `@CookieValue` | **Cookie** sent in the `Cookie` header | `ui_lang=vi` | UI preferences, cookie tokens per policy |
 
-Các annotation này thuộc chương **Spring MVC** của module **INTEGRATION_API_REST**, nơi ta học thiết kế REST API theo resource, URI, method, status, hợp đồng dữ liệu, phân trang, cache, idempotency, xác thực/phân quyền và kiểm thử Java/Spring.
+These annotations belong to the **Spring MVC** chapter of the **INTEGRATION_API_REST** module, covering REST API design across resources, URIs, methods, statuses, data contracts, pagination, caching, idempotency, authentication/authorization, and Java/Spring testing.
 
-Sau bài học, bạn sẽ biết lựa chọn annotation đúng, sử dụng `required`/`defaultValue`/`Optional`, xử lý conversion và validation, tránh lỗi IDOR hoặc tin dữ liệu giả mạo, viết API minh họa và test hành vi HTTP bằng MockMvc.
+After this lesson, you will know how to choose the right annotation, use `required`/`defaultValue`/`Optional`, handle conversion and validation, avoid IDOR or trusting forged inputs, write illustrative APIs, and test HTTP behavior with MockMvc.
 
-**Không nên nhầm:** `@RequestBody` đọc body JSON/XML, `@RequestPart` đọc một phần multipart, còn `@RequestParam` có thể đọc field của form trong mô hình Servlet. Không dùng `@RequestParam` thay cho JSON body chỉ vì dữ liệu cũng là “tham số”.
+**Do not confuse:** `@RequestBody` reads JSON/XML bodies, `@RequestPart` reads a multipart part, whereas `@RequestParam` can read form fields in the Servlet model. Do not use `@RequestParam` in place of a JSON body just because the data is also "parameters."
 
-## 2. @PathVariable: định danh tài nguyên theo URI
+## 2. @PathVariable: Identifying Resources in the URI
 
-### 2.1. Khớp tên biến trong mapping
+### 2.1. Matching the Variable Name in the Mapping
 
 ~~~java
 @RestController
@@ -47,41 +47,41 @@ class OrderQueryController {
 }
 ~~~
 
-Request `GET /v1/orders/3b4c7a1e-659e-4cdb-a986-a0a54fae0b52` làm Spring MVC:
+A request `GET /v1/orders/3b4c7a1e-659e-4cdb-a986-a0a54fae0b52` causes Spring MVC to:
 
-1. Chọn handler theo HTTP method và URI pattern `/v1/orders/{orderId}`.
-2. Trích chuỗi segment của `{orderId}`.
-3. Chuyển chuỗi thành `UUID` qua cơ chế conversion.
-4. Gọi method; service quyết định resource có tồn tại và được phép xem không.
+1. Select the handler by HTTP method and URI pattern `/v1/orders/{orderId}`.
+2. Extract the segment string for `{orderId}`.
+3. Convert the string to `UUID` via the conversion mechanism.
+4. Invoke the method; the service determines whether the resource exists and is visible.
 
-**Khai báo tên tường minh** `@PathVariable("orderId")` giúp dễ kiểm tra khi đổi tên biến Java và tránh phụ thuộc vào compiler parameter-name metadata. Đặt `@PathVariable UUID orderId` không ghi tên có thể hoạt động nếu dự án build với `-parameters`, nhưng tên trong Java, mapping và build phải phù hợp.
+**Declaring the name explicitly** with `@PathVariable("orderId")` makes refactoring Java parameter names safer and avoids relying on compiler parameter-name metadata. Omitting the name in `@PathVariable UUID orderId` works if the project compiles with `-parameters`, but Java names, mapping names, and build settings must align.
 
-### 2.2. Nhiều biến path, đúng phạm vi nghiệp vụ
+### 2.2. Multiple Path Variables, Right Business Scope
 
-Ví dụ route `/v1/tenants/{tenantId}/orders/{orderId}` có hai tham số `@PathVariable("tenantId") UUID tenantId` và `@PathVariable("orderId") UUID orderId`.
+For example, route `/v1/tenants/{tenantId}/orders/{orderId}` has two parameters: `@PathVariable("tenantId") UUID tenantId` and `@PathVariable("orderId") UUID orderId`.
 
-`tenantId` là **dữ liệu client cung cấp trong path**, không phải bằng chứng user thuộc tenant ấy. Service phải đối chiếu tenant từ principal đã xác thực, ACL và chủ sở hữu resource. Nếu chỉ truy vấn `findById(orderId)` rồi trả kết quả, API có thể mắc **IDOR/BOLA**: người biết ID của tenant khác truy cập được dữ liệu.
+`tenantId` is **client-supplied path data**, not proof the user belongs to that tenant. The service must verify the tenant against the authenticated principal, ACLs, and resource ownership. Simply querying `findById(orderId)` and returning the result can introduce **IDOR/BOLA**: someone knowing another tenant's ID could access their data.
 
-Nếu một endpoint đại diện collection có biến động scope, chỉ dùng path phù hợp với resource model. Ví dụ `/v1/orders/{id}` và `/v1/tenants/{tenantId}/orders/{id}` đều khả thi, nhưng cần một quy ước URL rõ ràng, tránh nhân nhiều URI không có mục đích.
+If a collection endpoint varies by scope, keep paths consistent with the resource model. Both `/v1/orders/{id}` and `/v1/tenants/{tenantId}/orders/{id}` are viable, but stick to one clear URL convention without multiplying redundant URIs.
 
-### 2.3. 400 hay 404 khi path sai?
+### 2.3. 400 or 404 on Invalid Paths?
 
-| Request | Điều xảy ra thường gặp | HTTP status phù hợp |
+| Request | Typical Behavior | Appropriate HTTP Status |
 |---|---|---|
-| `GET /v1/orders/abc`, handler kỳ vọng `UUID` | Path khớp nhưng chuyển kiểu UUID thất bại | **400 Bad Request** |
-| `GET /v1/unknown/123`, không có route | Không tìm thấy mapping | **404 Not Found** |
-| `GET /v1/orders/{uuid}`, UUID hợp lệ nhưng bản ghi không tồn tại | Handler chạy, service không tìm thấy | **404 Not Found** |
-| UUID hợp lệ của tenant khác | Service nhận diện resource ngoài scope | **404 trung tính** hoặc 403 tùy chính sách tiết lộ |
+| `GET /v1/orders/abc`, handler expects `UUID` | Path matches, `UUID` conversion fails | **400 Bad Request** |
+| `GET /v1/unknown/123`, no route | No matching mapping | **404 Not Found** |
+| `GET /v1/orders/{uuid}`, valid UUID but record missing | Handler runs, service finds nothing | **404 Not Found** |
+| Valid UUID belonging to another tenant | Service detects out-of-scope resource | **Neutral 404** or 403 depending on disclosure policy |
 
-Nếu mapping có thêm regex hoặc điều kiện riêng, một giá trị path có thể **không match handler** ngay từ đầu và cho kết quả 404 thay vì 400. Không mặc định mọi lỗi trong URL đều cùng một status.
+If a mapping has a regex or extra condition, a path value may **fail to match the handler** upfront and result in 404 instead of 400. Do not assume every URL error produces the same status.
 
-### 2.4. Không chuyển đường dẫn file thành quyền truy cập file
+### 2.4. Never Turn a File Path Variable into Direct Filesystem Access
 
-Với `@PathVariable String filename`, không ghép trực tiếp `baseDir + "/" + filename` để mở file. Tên file trong URI có thể chứa encoding và ký tự đặc biệt; slash đã encode có cách xử lý phụ thuộc container/proxy. Cách an toàn hơn là nhận **opaque file ID**, tra metadata và authorization, rồi mở object key do server quản lý. Tránh thiết kế nơi client điều khiển đường dẫn file hệ thống.
+With `@PathVariable String filename`, never concatenate `baseDir + "/" + filename` directly to open a file. Filenames in URIs can carry encodings and special characters; encoded slashes behave differently across containers/proxies. A safer design accepts an **opaque file ID**, checks metadata and authorization, and opens a server-managed object key. Avoid designs where clients control filesystem paths.
 
-## 3. @RequestParam: query/filter/page và form fields
+## 3. @RequestParam: Query, Filter, Page, and Form Fields
 
-### 3.1. Required, optional và default
+### 3.1. Required, Optional, and Default
 
 ~~~java
 @GetMapping("/v1/orders")
@@ -98,15 +98,15 @@ PageView<OrderView> list(
 GET /v1/orders?status=SUBMITTED&limit=50&cursor=opaque-next-token HTTP/1.1
 ~~~
 
-Trong Spring MVC, `@RequestParam` mặc định là **`required=true`**. Không gửi tham số bắt buộc thường dẫn đến 400. Đặt `required=false` cho phép không truyền giá trị (đối với `String` thường nhận `null`); dùng `Optional<String>` khi muốn biểu đạt rõ optional. `defaultValue="25"` làm tham số không còn bắt buộc và thường cũng áp dụng khi giá trị rỗng; đừng dựa vào nó để phân biệt “không gửi” và “gửi chuỗi rỗng” nếu nghiệp vụ cần khác nhau.
+In Spring MVC, `@RequestParam` defaults to **`required=true`**. Omitting a required parameter typically yields 400. Setting `required=false` allows omission (`String` usually receives `null`); use `Optional<String>` to express optionality explicitly. `defaultValue="25"` makes the parameter optional and generally also applies when the value is empty; do not rely on it to distinguish "omitted" from "empty string" if business logic needs them separated.
 
-**Quan trọng:** default không có nghĩa được bỏ qua validation. Query `limit=100000` có thể làm database kiệt tải nếu không áp giới hạn 1–100. Tương tự, `cursor` nên là token mờ được ký/xác minh theo tenant, filter, sort và hạn dùng, không chuyển trực tiếp thành mệnh đề SQL.
+**Important:** having a default does not bypass validation. A query `limit=100000` can overload the database if you do not enforce a 1–100 cap. Likewise, `cursor` should be an opaque token signed/verified against tenant, filter, sort, and expiration—never interpolated directly into SQL clauses.
 
-### 3.2. Chuyển kiểu và trường hợp lỗi
+### 3.2. Type Conversion and Error Cases
 
-`@RequestParam("from") @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from` đọc ngày từ `?from=2026-11-18`; `@RequestParam(defaultValue="false") boolean includeArchived` đọc boolean. Giá trị sai cú pháp như `from=not-a-date` thường gây **400**. Với thời điểm có múi giờ, công bố rõ định dạng/offset, không dùng `LocalDateTime` mơ hồ.
+`@RequestParam("from") @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from` parses dates from `?from=2026-11-18`; `@RequestParam(defaultValue="false") boolean includeArchived` parses booleans. Invalid syntax like `from=not-a-date` usually causes **400**. For timestamps with time zones, publish a clear format/offset rather than ambiguous `LocalDateTime`.
 
-### 3.3. Tham số lặp lại và nhiều giá trị
+### 3.3. Repeated Parameters and Multiple Values
 
 ~~~http
 GET /v1/orders?status=SUBMITTED&status=APPROVED HTTP/1.1
@@ -121,13 +121,13 @@ List<OrderView> search(
 }
 ~~~
 
-Spring có hỗ trợ binding collection từ request parameter; với repeated parameter như ví dụ, `statuses` chứa nhiều phần tử. Nếu cần giữ **toàn bộ các giá trị của từng key** thay vì một value trên mỗi key, dùng `MultiValueMap<String,String>` trong trường hợp phù hợp. Không coi thứ tự và cách gộp các giá trị như hợp đồng mặc định cho mọi client; hãy nêu quy ước `status=...&status=...` rõ trong OpenAPI.
+Spring supports collection binding from request parameters; for repeated parameters like the example, `statuses` holds multiple elements. When you need **all values per key** instead of a single value per key, use `MultiValueMap<String,String>` where appropriate. Do not treat value ordering or merging as a universal client default; document the `status=...&status=...` convention clearly in OpenAPI.
 
-`@RequestParam Map<String,String>` thuận tiện với query động, nhưng dễ đánh mất validation, cho client tùy ý truyền tên filter/sort. Với REST API có hợp đồng ổn định, ưu tiên **parameter có tên, kiểu và whitelist**.
+`@RequestParam Map<String,String>` is convenient for dynamic queries, yet easily bypasses validation and lets clients pass arbitrary filter/sort names. For REST APIs with stable contracts, prefer **named, typed, allowlisted parameters**.
 
-### 3.4. Query parameter và form data không giống JSON body
+### 3.4. Query Parameters and Form Data Differ from JSON Bodies
 
-Spring MVC trên Servlet dùng `@RequestParam` cho query string **và request parameters do form encoding tạo ra**, ví dụ `application/x-www-form-urlencoded`; với multipart cũng có thể bind form field. Nhưng:
+Spring MVC on Servlet uses `@RequestParam` for query strings **and form-encoded request parameters**, such as `application/x-www-form-urlencoded`; it can also bind form fields in multipart requests. However:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -136,11 +136,11 @@ Content-Type: application/json
 {"productCode":"SKU-12","quantity":2}
 ~~~
 
-Trường `productCode` nằm trong JSON body, nên thích hợp với `@RequestBody @Valid CreateOrderRequest`. Đừng dùng `@RequestParam("productCode")` và chờ nó tự đọc field JSON. Với file multipart, dùng `@RequestPart MultipartFile` (hoặc binding multipart tương ứng) và xử lý kích thước/loại file riêng.
+`productCode` resides in the JSON body, so use `@RequestBody @Valid CreateOrderRequest`. Do not declare `@RequestParam("productCode")` expecting it to read JSON fields. For multipart files, use `@RequestPart MultipartFile` (or matching multipart binding) and enforce size/type checks separately.
 
-## 4. @RequestHeader: thông tin giao thức, không phải định danh đáng tin
+## 4. @RequestHeader: Protocol Metadata, Not Trusted Identity
 
-### 4.1. Đọc header có tên rõ ràng
+### 4.1. Reading Named Headers
 
 ~~~java
 @GetMapping("/v1/catalog")
@@ -154,19 +154,19 @@ CatalogView catalog(
 }
 ~~~
 
-Header HTTP **không phân biệt chữ hoa/chữ thường ở tên**: `accept-language` và `Accept-Language` cùng chỉ một field. Nhưng giá trị header vẫn phải được parse/validate theo **ngữ nghĩa từng header**; ví dụ `Accept-Language` có thể chứa danh sách ngôn ngữ và quality weights, không phải luôn một mã `vi` đơn giản. Khi muốn locale đã được Spring resolve, có thể dùng tham số `Locale` do MVC hỗ trợ thay vì tự parse header.
+HTTP header names are **case-insensitive**: `accept-language` and `Accept-Language` refer to the same field. However, header values must still be parsed/validated according to **each header's semantics**; `Accept-Language`, for example, may contain a weighted language list rather than a simple `vi` tag. When wanting Spring's resolved locale, inject MVC's `Locale` argument rather than manually parsing the header.
 
-Nếu header bắt buộc và bị thiếu, `@RequestHeader("X-Client-Version") String version` thường gây 400. Đặt `required=false` hoặc `Optional<String>` nếu thực sự không bắt buộc. Với default:
+If a required header is missing, `@RequestHeader("X-Client-Version") String version` typically produces 400. Use `required=false` or `Optional<String>` when truly optional. With a default:
 
 ~~~java
 @RequestHeader(name = "X-Channel", defaultValue = "web") String channel
 ~~~
 
-Giá trị `web` chỉ là lựa chọn hợp đồng cho header không có/rỗng; không được dùng `X-Channel` để tự cấp vai trò như `ADMIN`.
+`web` is only a contract default for missing/empty headers; never use `X-Channel` to grant elevated roles such as `ADMIN`.
 
-### 4.2. Header kiểm soát điều kiện HTTP
+### 4.2. HTTP Conditional Headers
 
-Một API sửa đơn có thể yêu cầu client gửi `If-Match` để tránh ghi đè bản cập nhật đồng thời:
+An update API may require `If-Match` to prevent concurrent overwrites:
 
 ~~~http
 PATCH /v1/orders/3b4c7a1e-659e-4cdb-a986-a0a54fae0b52 HTTP/1.1
@@ -174,7 +174,7 @@ Authorization: Bearer <access-token>
 If-Match: "order-v7"
 Content-Type: application/json
 
-{"note":"Giao vào chiều thứ Sáu"}
+{"note":"Deliver Friday afternoon"}
 ~~~
 
 ~~~java
@@ -186,31 +186,31 @@ ResponseEntity<OrderView> changeNote(
     @Valid @RequestBody ChangeNoteRequest body
 ) {
     if (ifMatch == null) {
-        throw new PreconditionRequiredException(); // 428 theo policy
+        throw new PreconditionRequiredException(); // 428 per policy
     }
-    // Service xác thực quyền, parse/so ETag mạnh, cập nhật nguyên tử.
+    // Service verifies permissions, parses/compares strong ETag, updates atomically.
     OrderUpdate updated = service.changeNote(orderId, ifMatch, body.note());
     return ResponseEntity.ok()
-        .eTag(updated.etag()) // giá trị cần đúng quy ước ETag của Spring
+        .eTag(updated.etag()) // value must follow Spring ETag conventions
         .body(updated.value());
 }
 ~~~
 
-Ví dụ chỉ minh họa **cách lấy header**; `If-Match` cần so sánh **strong validator** theo RFC 9110, gồm danh sách tag/wildcard nếu hỗ trợ. Không so chuỗi thô, và không dùng một lần `SELECT` rồi `UPDATE` không điều kiện: cần lock/CAS hoặc `@Version` trong transaction. Thiếu precondition bắt buộc có thể trả **428**; gửi nhưng không khớp thường trả **412 Precondition Failed**. Những yêu cầu bị cấm vẫn phải bị chặn theo chính sách trước khi tiết lộ trạng thái resource.
+This example only shows **reading the header**; `If-Match` must follow **strong validator** comparison per RFC 9110, including tag lists/wildcards if supported. Do not compare raw strings naively, and do not do an unconditional `SELECT` followed by `UPDATE`: use locking/CAS or `@Version` inside a transaction. Missing a required precondition may return **428**; sending a mismatched one typically returns **412 Precondition Failed**. Unauthorized requests must still be blocked per policy before revealing resource state.
 
-### 4.3. Authorization phải do Spring Security xử lý
+### 4.3. Authorization Must Be Handled by Spring Security
 
-Mặc dù có thể viết `@RequestHeader("Authorization") String authorization`, **không nên tự giải mã bearer token trong controller** rồi tin payload JWT chưa kiểm chứng. Spring Security phải xác minh signature, issuer, audience, expiry và quyền trước; controller/service nhận identity từ `Authentication`, `@AuthenticationPrincipal` hoặc security context đã xác thực.
+Although you can write `@RequestHeader("Authorization") String authorization`, **never decode bearer tokens manually in a controller** and trust unverified JWT payloads. Spring Security must verify signature, issuer, audience, expiry, and authorities first; controllers/services receive identity from `Authentication`, `@AuthenticationPrincipal`, or the verified security context.
 
-Tương tự, các header như `X-User-Id`, `X-Tenant-Id`, `X-Forwarded-For`, `X-Forwarded-Host` hoặc `X-Role` đều có thể bị client giả mạo khi không đi qua lớp proxy đáng tin. Chỉ tin header được gateway thiết lập khi ingress **xóa giá trị client gửi** và hệ thống có ranh giới trust rõ ràng.
+Similarly, headers like `X-User-Id`, `X-Tenant-Id`, `X-Forwarded-For`, `X-Forwarded-Host`, or `X-Role` can all be spoofed by clients when not behind a trusted proxy. Only trust gateway-set headers if ingress **strips client-supplied values** and trust boundaries are well defined.
 
-### 4.4. Header lặp và map
+### 4.4. Repeated Headers and Maps
 
-Để đọc nhiều giá trị header của cùng tên, có thể sử dụng `@RequestHeader("X-Feature") List<String> features` hoặc `HttpHeaders` nếu cần giữ cấu trúc nhiều giá trị. `@RequestHeader Map<String,String>` thường chỉ biểu diễn một giá trị cho mỗi tên; `MultiValueMap<String,String>`/`HttpHeaders` phù hợp hơn khi cần toàn bộ. Đừng dùng một header tùy ý để quyết định logic bảo mật chỉ vì dễ lấy.
+To read multiple values of the same header, use `@RequestHeader("X-Feature") List<String> features`, or `HttpHeaders` to retain full multi-value structure. `@RequestHeader Map<String,String>` usually captures only one value per name; `MultiValueMap<String,String>`/`HttpHeaders` fit better when all values are needed. Never make security decisions from an arbitrary header just because it is easy to read.
 
-## 5. @CookieValue: nhận cookie, không phải xác nhận phiên
+## 5. @CookieValue: Reading Cookies, Not Verifying Sessions
 
-Cookie được trình duyệt gửi qua `Cookie` header:
+Cookies are sent by browsers via the `Cookie` header:
 
 ~~~http
 GET /v1/preferences HTTP/1.1
@@ -229,47 +229,47 @@ PreferenceView preferences(
 }
 ~~~
 
-`@CookieValue` mặc định `required=true`, có thể nhận `String` hoặc kiểu được converter hỗ trợ; dùng `required=false`, `Optional<T>` hoặc `defaultValue` khi phù hợp. Nếu thiếu cookie bắt buộc thường dẫn tới 400. Nếu cookie có giá trị không thể chuyển sang kiểu Java tương ứng, request cũng có thể bị từ chối theo cơ chế binding.
+`@CookieValue` defaults to `required=true` and accepts `String` or converter-supported types; use `required=false`, `Optional<T>`, or `defaultValue` where fitting. Missing a required cookie typically results in 400. A cookie value that fails conversion to the target Java type can also be rejected by binding.
 
-**Cookie là dữ liệu client gửi.** `ui_lang=admin` hay `session_id=123` không chứng minh người gọi được làm admin hoặc sở hữu session 123. Tùy chọn UI có thể cần whitelist `vi`/`en`; cookie phiên hoặc JWT phải được xác minh qua Spring Security/session manager, không chỉ đọc bằng `@CookieValue` rồi dùng như identity.
+**Cookies are client-sent data.** `ui_lang=admin` or `session_id=123` does not prove the caller is an admin or owns session 123. UI preferences may need an allowlist like `vi`/`en`; session cookies or JWTs must be validated by Spring Security/session management rather than read with `@CookieValue` and trusted as identity.
 
-### 5.1. Cookie request khác Set-Cookie response
+### 5.1. Request Cookie vs. Set-Cookie Response
 
-`@CookieValue` chỉ **đọc cookie đến**, không tự tạo cookie mới. Server cấp/đổi cookie bằng header `Set-Cookie`:
+`@CookieValue` only **reads incoming cookies**; it does not emit new ones. The server issues or updates cookies with `Set-Cookie`:
 
-Ví dụ response: `Set-Cookie: ui_lang=vi; Path=/; Max-Age=2592000; Secure; SameSite=Lax`.
+Example response: `Set-Cookie: ui_lang=vi; Path=/; Max-Age=2592000; Secure; SameSite=Lax`.
 
-Với cookie xác thực/session, thường cần `HttpOnly`, `Secure`, `SameSite` và phạm vi Path/Domain hợp lý; thời hạn sống phải phù hợp chính sách đăng nhập. `HttpOnly` ngăn JavaScript đọc trực tiếp cookie, nhưng **không bảo vệ khỏi CSRF**: trình duyệt vẫn có thể tự gửi cookie theo quy tắc. Khi ứng dụng dùng cookie-based authentication, cần thiết kế kiểm soát CSRF phù hợp với các phương thức thay đổi trạng thái.
+Auth/session cookies typically require `HttpOnly`, `Secure`, `SameSite`, and appropriately scoped `Path`/`Domain` plus login-aligned lifetimes. `HttpOnly` prevents JavaScript from reading the cookie directly, yet **does not protect against CSRF**: browsers still attach cookies automatically per rules. Cookie-authenticated apps must enforce CSRF protections for state-changing methods.
 
-`SameSite` giảm một số nguy cơ gửi cookie cross-site nhưng không thay thế toàn bộ kiểm tra Origin/CSRF token. Không đưa session ID vào query parameter hoặc log nếu không cần. Nếu cookie có cấu trúc do client sửa được, dùng chữ ký/MAC khi cần bảo vệ tính toàn vẹn hoặc chỉ lưu một ID mờ để lookup server-side.
+`SameSite` reduces some cross-site cookie sending risks without replacing full Origin/CSRF token checks. Avoid putting session IDs in query parameters or logs. If a cookie holds client-mutable structure, protect integrity with a signature/MAC or store only an opaque ID for server-side lookup.
 
-### 5.2. Khi không nên đọc cookie trực tiếp
+### 5.2. When Not to Read Cookies Directly
 
-Đối với principal hiện hành, dùng Spring Security thay vì `@CookieValue("JSESSIONID")`. Đối với locale, ưu tiên cơ chế `LocaleResolver`/`LocaleContextResolver` khi ứng dụng đã có chiến lược ngôn ngữ thống nhất. `@CookieValue` phù hợp với dữ liệu cookie cụ thể mà endpoint thực sự cần, không phải thay thế mọi cơ chế framework.
+For the current principal, use Spring Security instead of `@CookieValue("JSESSIONID")`. For locale, prefer `LocaleResolver`/`LocaleContextResolver` when the app has a unified language strategy. `@CookieValue` fits specific cookie data an endpoint genuinely needs, not replacing framework mechanisms.
 
-## 6. Mặc định, null và lỗi binding: so sánh nhanh
+## 6. Defaults, Nulls, and Binding Errors: Quick Comparison
 
-| Tình huống | Annotation | Hành vi thường gặp |
+| Scenario | Annotation | Typical Behavior |
 |---|---|---|
-| Thiếu biến trong route pattern | `@PathVariable` | Không match route hoặc lỗi mapping; thường 404 |
-| Path có trong route nhưng UUID sai | `@PathVariable UUID` | Conversion error, thường **400** |
-| Query/header/cookie bắt buộc bị thiếu | `@RequestParam`/`@RequestHeader`/`@CookieValue` | **400 Bad Request** |
-| Query/header/cookie có `required=false` | Như trên | Giá trị `null` hoặc kiểu optional tương ứng |
-| Có `defaultValue` | RequestParam/Header/CookieValue | Dùng giá trị mặc định khi thiếu/rỗng theo Spring |
-| `Optional<T>` | Các nguồn phù hợp | Vắng mặt được biểu diễn thành `Optional.empty()` |
-| Query/header không chuyển được thành số/ngày/enum | Binding + conversion | Thường **400** |
-| Constraint `@Min`/`@Pattern` không đạt | Validation đã được bật | Kết quả phụ thuộc handler; API nên map thành **400** |
-| Principal không có quyền đọc resource | Service/security | **403** hoặc **404** để che giấu |
+| Missing variable in route pattern | `@PathVariable` | Route fails to match or mapping error; usually 404 |
+| Path matches route but invalid UUID | `@PathVariable UUID` | Conversion error, usually **400** |
+| Missing required query/header/cookie | `@RequestParam`/`@RequestHeader`/`@CookieValue` | **400 Bad Request** |
+| Query/header/cookie with `required=false` | Same as above | `null` or matching optional type |
+| `defaultValue` configured | RequestParam/Header/CookieValue | Uses default when missing/empty per Spring |
+| `Optional<T>` | Applicable sources | Absence represented as `Optional.empty()` |
+| Query/header fails conversion to number/date/enum | Binding + conversion | Usually **400** |
+| `@Min`/`@Pattern` constraint fails | Validation enabled | Result depends on handler; API should map to **400** |
+| Principal lacks permission on resource | Service/security | **403** or **404** to conceal existence |
 
-**Chi tiết phiên bản:** cơ chế method validation và exception cụ thể có thay đổi giữa các Spring Framework/Boot minor. Với Spring Framework 6.1+, MVC hỗ trợ method validation tích hợp cho constraint trên method parameters; dùng đúng `spring-boot-starter-validation`/Bean Validation dependency và kiểm thử response status/ProblemDetail thực tế. Đừng chỉ nhìn annotation rồi cho rằng hệ thống chắc chắn trả đúng status mong muốn.
+**Version details:** exact method validation mechanisms and exceptions vary across Spring Framework/Boot minors. Starting in Spring Framework 6.1+, MVC includes built-in method validation for constraints on method parameters; include `spring-boot-starter-validation`/Bean Validation dependencies and test actual response statuses/`ProblemDetail`. Do not assume annotations guarantee the desired status without testing.
 
-## 7. Ví dụ xuyên suốt: API tra cứu đơn hàng trong Spring Boot
+## 7. End-to-End Example: Order Lookup API in Spring Boot
 
-Giả sử dịch vụ REST có hai thao tác: tra cứu một đơn và liệt kê đơn. Bốn annotation phục vụ **bốn mục đích khác nhau**, trong khi quyền truy cập do service kiểm tra theo principal.
+Suppose a REST service exposes two operations: looking up one order and listing orders. The four annotations serve **four distinct roles**, while access control is enforced by the service using the principal.
 
-### 7.1. Controller minh họa (Java 17+, Spring Boot 3)
+### 7.1. Illustrative Controller (Java 17+, Spring Boot 3)
 
-Request mẫu ở Mục 1 truyền `orderId`, `includeItems`, `X-Request-Id` và `ui_lang`. Server trả `200` cùng `OrderView` sau khi xác thực và kiểm quyền; cookie chỉ điều khiển hiển thị, header request ID chỉ giúp truy vết, không thay đổi ACL.
+The sample request in Section 1 passes `orderId`, `includeItems`, `X-Request-Id`, and `ui_lang`. The server returns `200` with `OrderView` after authentication and authorization; the cookie only affects display, and the request ID header aids tracing without altering ACLs.
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -336,15 +336,15 @@ class OrderRestController {
 }
 ~~~
 
-`OrderService`, `ActorFactory`, `validateUiLanguage` và `normalizeRequestId` là thành phần minh họa cần hiện thực trong project; chúng **không phải method của Spring có sẵn**. DTO `OrderView`/`OrderPage` cũng phải được định nghĩa. Vì code này tập trung vào HTTP binding, nó không bao gồm SQL/JPA hoặc security config.
+`OrderService`, `ActorFactory`, `validateUiLanguage`, and `normalizeRequestId` are illustrative components you must implement in your project; they are **not built-in Spring methods**. DTOs `OrderView`/`OrderPage` must also be defined. Because this code focuses on HTTP binding, it omits SQL/JPA and security config.
 
-**Ranh giới trách nhiệm nên rõ:** controller nhận và convert đầu vào; validation từ chối cú pháp/kiểu/giới hạn không hợp lệ; service dùng principal đáng tin để lọc tenant/owner và áp dụng policy; repository chỉ truy vấn resource được phép. Đối với `status`, dùng enum/whitelist thay vì truyền string tùy ý vào SQL; đối với `cursor`, xác minh chữ ký/phạm vi nếu đó là token đã mã hóa.
+**Keep responsibility boundaries clear:** the controller receives and converts input; validation rejects invalid syntax/types/bounds; the service uses a trusted principal to scope tenant/owner and apply policy; the repository queries only permitted resources. For `status`, use an enum/allowlist instead of passing raw strings into SQL; for `cursor`, verify signature/scope if encoded.
 
-**Về `@Validated`:** annotation ở cấp class có thể dùng validation qua AOP; Spring MVC 6.1+ còn có method validation tích hợp. Chọn cơ chế phù hợp phiên bản, tránh hai đường validation chồng chéo và test response 400 thực tế.
+**On `@Validated`:** class-level annotation can trigger AOP-based validation; Spring MVC 6.1+ also supports integrated method validation. Pick the mechanism matching your version, avoid overlapping validation paths, and test actual 400 responses.
 
-### 7.2. Tài liệu OpenAPI cho bốn nguồn
+### 7.2. OpenAPI Documentation for the Four Sources
 
-Một operation GET sẽ có bốn `parameters` phân biệt bởi `in`:
+A GET operation will list four `parameters` distinguished by `in`:
 
 ~~~yaml
 paths:
@@ -376,42 +376,42 @@ paths:
             default: vi
       responses:
         "200":
-          description: Đơn hàng được phép xem
+          description: Visible order
         "400":
-          description: Input không hợp lệ
+          description: Invalid input
         "401":
-          description: Thiếu hoặc sai xác thực
+          description: Missing or invalid authentication
         "404":
-          description: Không có đơn hoặc không được phép tiết lộ
+          description: Order not found or not disclosed
 ~~~
 
-Đây là **trích đoạn OpenAPI**, không phải file spec hoàn chỉnh. Springdoc có thể suy một phần từ controller, nhưng cần xác minh tên parameter, `required`, default và lỗi trong tài liệu thực tế. Không viết `Authorization` như một header parameter độc lập để thay thế **security scheme** `http bearer`; auth nên được mô tả bằng `securitySchemes` và `security`.
+This is an **OpenAPI snippet**, not a complete spec file. `springdoc` can infer parts from controllers, but verify parameter names, `required`, defaults, and errors in the generated spec. Do not model `Authorization` as a standalone header parameter instead of an `http bearer` **security scheme**; auth should be declared via `securitySchemes` and `security`.
 
-## 8. Validation và lỗi HTTP có cấu trúc
+## 8. Validation and Structured HTTP Errors
 
-Binding thất bại và nghiệp vụ từ chối là **hai loại lỗi khác nhau**:
+Binding failures and business rejections are **two separate error categories**:
 
 ~~~text
 HTTP request
    |
-   +-- Không khớp path/method --> 404/405 theo routing
+   +-- No path/method match --> 404/405 from routing
    |
-   +-- Khớp handler
+   +-- Handler matched
           |
-          +-- Thiếu required / conversion lỗi --> 400
-          +-- Bean Validation không đạt --> lỗi validation (map 400)
-          +-- Identity không hợp lệ --> 401
-          +-- Không có quyền --> 403 hoặc 404 trung tính
-          +-- Không có resource --> 404
-          +-- Nghiệp vụ xung đột --> 409
-          +-- Thành công --> 200/201/204 tùy operation
+          +-- Missing required / conversion error --> 400
+          +-- Bean Validation failure --> validation error (mapped to 400)
+          +-- Invalid identity --> 401
+          +-- Unauthorized --> 403 or neutral 404
+          +-- Resource missing --> 404
+          +-- Business conflict --> 409
+          +-- Success --> 200/201/204 depending on operation
 ~~~
 
-Không nhất thiết mọi framework sẽ kiểm tra theo **đúng thứ tự dòng sơ đồ**: security filter có thể từ chối **trước MVC handler**; status cuối còn tùy exception handler, content negotiation và policy. Sơ đồ chỉ phân nhóm trách nhiệm giúp tránh trả 500 cho input sai.
+Not every framework checks strictly in **this exact line-by-line order**: security filters can reject **before the MVC handler**; final status also depends on exception handlers, content negotiation, and policy. The diagram simply groups responsibilities to avoid returning 500 for bad input.
 
-### 8.1. Map lỗi có ý nghĩa cho client
+### 8.1. Mapping Meaningful Errors for Clients
 
-Ví dụ `GET /v1/orders?limit=abc` dẫn tới 400:
+For instance, `GET /v1/orders?limit=abc` results in 400:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -422,47 +422,47 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/invalid-parameter",
   "title": "Bad Request",
   "status": 400,
-  "detail": "Tham số 'limit' phải là số nguyên từ 1 đến 100.",
+  "detail": "Parameter 'limit' must be an integer between 1 and 100.",
   "code": "INVALID_PARAMETER"
 }
 ~~~
 
-Trong Spring Boot 3, `ProblemDetail` giúp trình bày lỗi theo **RFC 9457**. Cần bổ sung handler cho các nhóm `MissingServletRequestParameterException`, `MethodArgumentTypeMismatchException`, lỗi validation và lỗi nghiệp vụ phù hợp. Không trả stack trace, SQL hay thông tin tenant khác; logger nội bộ có thể lưu exception chi tiết với request ID đã kiểm tra.
+In Spring Boot 3, `ProblemDetail` formats errors per **RFC 9457**. Add handlers for `MissingServletRequestParameterException`, `MethodArgumentTypeMismatchException`, validation failures, and domain errors as appropriate. Never leak stack traces, SQL, or other tenants' data; internal logs can record full exception details alongside a validated request ID.
 
-Với `@RestControllerAdvice`, map `MethodArgumentTypeMismatchException` sang `ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ...)` và `code=INVALID_PARAMETER`; xử lý riêng lỗi thiếu parameter, Bean Validation, quyền và nghiệp vụ. **Không bắt `Exception.class` rồi trả 400 cho mọi lỗi**, vì sẽ che giấu sự cố vận hành.
+In `@RestControllerAdvice`, map `MethodArgumentTypeMismatchException` to `ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ...)` with `code=INVALID_PARAMETER`; handle missing parameters, Bean Validation, permissions, and business errors separately. **Never catch `Exception.class` and return 400 for everything**, as that hides operational outages.
 
-## 9. Checklist bảo mật cho dữ liệu lấy từ request
+## 9. Security Checklist for Request-Bound Data
 
-| Nguồn | Điều phải kiểm tra |
+| Source | What Must Be Checked |
 |---|---|
-| `@PathVariable` | Chỉ dùng ID để lookup trong **scope đã xác thực**, không dùng ID thay quyền; không ghép filename vào path hệ thống |
-| `@RequestParam` | Whitelist filter/sort, giới hạn `limit`, validate cursor, không ghép chuỗi thành SQL |
-| `@RequestHeader` | Không tin `X-User-Id`/`X-Role` hoặc forwarded headers ngoài trusted proxy; giới hạn header tự do |
-| `@CookieValue` | Không coi cookie tự khai là principal; cookie auth qua Spring Security/session, chú ý CSRF/SameSite |
+| `@PathVariable` | Use IDs only for lookups within **authenticated scope**, never as authorization; never concatenate filenames into system paths |
+| `@RequestParam` | Allowlist filters/sorts, cap `limit`, validate cursors, never concatenate into SQL |
+| `@RequestHeader` | Never trust `X-User-Id`/`X-Role` or forwarded headers outside trusted proxies; bound free-form headers |
+| `@CookieValue` | Never treat self-declared cookies as principal; cookie auth goes through Spring Security/sessions with CSRF/SameSite protections |
 
-Ở mọi endpoint, **authentication** xác minh ai đang gọi, **authorization** xác định người ấy được xem/sửa resource nào, còn những annotation trên chỉ **bind dữ liệu do HTTP request cung cấp**. Các quyết định tenant/owner phải nằm ở service hoặc policy và được bảo vệ ở tầng truy vấn. Khi dùng cookie session, không bỏ kiểm soát CSRF cho POST/PUT/PATCH/DELETE chỉ vì GET đã hoạt động.
+On every endpoint, **authentication** verifies who is calling, **authorization** determines which resources they may read/modify, and these annotations merely **bind data supplied by the HTTP request**. Tenant/owner decisions must live in the service or policy and be enforced at the query layer. When using session cookies, never skip CSRF checks on POST/PUT/PATCH/DELETE just because GET works.
 
-## 10. Kiểm thử MockMvc: đọc đúng nguồn và từ chối đầu vào sai
+## 10. MockMvc Testing: Reading the Right Source and Rejecting Bad Input
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| Ca | Yêu cầu | Kỳ vọng |
+| Case | Input | Expectation |
 |---|---|---|
-| B01 | Path UUID hợp lệ, đơn trong tenant | 200 và đúng đơn |
-| B02 | Path UUID sai cú pháp | 400 khi route khớp |
-| B03 | Path ID hợp lệ nhưng resource không tồn tại | 404 |
-| B04 | Không truyền `includeItems` | Dùng default `false` |
-| B05 | `?includeItems=true` | Service nhận `true` |
-| B06 | `?limit=abc` | 400 do conversion |
-| B07 | `?limit=1000` | 400 nếu validation 1–100 được bật/map đúng |
-| B08 | Thiếu `X-Request-Id` optional | Request vẫn hợp lệ |
-| B09 | Có `Cookie: ui_lang=vi` | Đọc đúng cookie; không đổi quyền |
-| B10 | Không có `ui_lang` | Dùng default `vi` |
-| B11 | Token tenant B truy cập order tenant A | 404 trung tính theo policy |
-| B12 | Người dùng gửi `X-Role: ADMIN` giả | Không được cấp quyền mới |
-| B13 | PATCH thiếu `If-Match` trong API yêu cầu precondition | 428 theo hợp đồng |
+| B01 | Valid path UUID, order in tenant | 200 and matching order |
+| B02 | Malformed path UUID | 400 when route matches |
+| B03 | Valid path ID, resource missing | 404 |
+| B04 | `includeItems` omitted | Uses default `false` |
+| B05 | `?includeItems=true` | Service receives `true` |
+| B06 | `?limit=abc` | 400 from conversion |
+| B07 | `?limit=1000` | 400 when 1–100 validation is enabled/mapped |
+| B08 | Optional `X-Request-Id` omitted | Request still succeeds |
+| B09 | `Cookie: ui_lang=vi` present | Reads cookie; permissions unchanged |
+| B10 | `ui_lang` omitted | Uses default `vi` |
+| B11 | Tenant B token accesses tenant A order | Neutral 404 per policy |
+| B12 | User sends forged `X-Role: ADMIN` | No extra privileges granted |
+| B13 | PATCH missing `If-Match` where precondition required | 428 per contract |
 
-### 10.2. MockMvc tích hợp
+### 10.2. Integrated MockMvc
 
 ~~~java
 @SpringBootTest
@@ -502,29 +502,29 @@ class OrderRequestBindingTest {
 }
 ~~~
 
-Test là **khung minh họa**: cần import JUnit, Spring Security Test, `jakarta.servlet.http.Cookie`, fixtures, repository/service, JWT authority đúng policy. `jwt()` tạo principal cho test, **không kiểm chứng chữ ký/issuer/audience của token thật**; cần security integration test riêng. Với ca B11, dùng order fixture thuộc tenant A, gửi principal B và assert 404 cùng database không đổi.
+This test is an **illustrative skeleton**: add imports for JUnit, Spring Security Test, `jakarta.servlet.http.Cookie`, fixtures, repositories/services, and policy-appropriate JWT authorities. `jwt()` creates a test principal and **does not verify real token signature/issuer/audience**; add separate security integration tests. For case B11, seed a tenant A order fixture, send principal B, and assert 404 plus unchanged database state.
 
-Không chỉ assert status: có thể dùng spy/fake service để xác minh `includeItems=true`, `ui_lang=vi` và request ID được xử lý đúng; test header/cookie thiếu, lặp, input độc hại và `defaultValue`. Với API có session cookie thực, test CSRF khi gọi method ghi; MockMvc `.with(csrf())` chỉ mô phỏng token hợp lệ, không tự chứng minh mọi cấu hình production an toàn.
+Do not assert status alone: use spy/fake services to confirm `includeItems=true`, `ui_lang=vi`, and the request ID are handled properly; test missing, repeated, malicious inputs, and `defaultValue`. For APIs with real session cookies, test CSRF on mutating methods; MockMvc `.with(csrf())` only simulates a valid token and does not prove production security on its own.
 
-## 11. Bài tập thực hành và đáp án
+## 11. Practice Exercise and Answer
 
-**Bài tập:** thiết kế `GET /v1/tenants/{tenantId}/orders/{orderId}?includeItems=true&limit=20`, nhận `X-Request-Id` optional và cookie `ui_lang` mặc định `vi`. Yêu cầu: chọn bốn annotation, giải thích mã lỗi khi `limit=abc`, khi không có cookie, khi tenant trong path khác tenant của principal. Có nên lấy `Authorization` qua `@RequestHeader` và tự parse JWT?
+**Exercise:** design `GET /v1/tenants/{tenantId}/orders/{orderId}?includeItems=true&limit=20`, accepting optional `X-Request-Id` and cookie `ui_lang` defaulting to `vi`. Requirements: choose the four annotations, explain the status codes when `limit=abc`, when the cookie is absent, and when the path tenant differs from the principal's tenant. Should `Authorization` be read via `@RequestHeader` and parsed manually?
 
-**Gợi ý lời giải:** dùng `@PathVariable` cho `tenantId/orderId`; `@RequestParam` cho `includeItems/limit`; `@RequestHeader(required=false)` cho request ID; `@CookieValue(defaultValue="vi")` cho ngôn ngữ UI. `limit=abc` thông thường là **400** do conversion; thiếu cookie dùng `vi`; tenant không phù hợp phải bị **403/404 theo chính sách**, không phải vì UUID hợp lệ mà được truy cập. Token cần được Spring Security xác minh; controller lấy principal đáng tin, không tự parse bearer string chưa xác thực.
+**Suggested solution:** use `@PathVariable` for `tenantId`/`orderId`; `@RequestParam` for `includeItems`/`limit`; `@RequestHeader(required=false)` for request ID; `@CookieValue(defaultValue="vi")` for UI language. `limit=abc` usually returns **400** due to conversion; missing cookie falls back to `vi`; a mismatched tenant must return **403/404 per policy**, never granting access merely because the UUID is valid. Tokens must be verified by Spring Security; controllers consume the trusted principal rather than manually parsing unverified bearer strings.
 
-**Câu hỏi mở:** `limit` có ý nghĩa gì khi đang đọc **một đơn**? Nếu nó chỉ giới hạn số item của đơn, hãy đặt tên rõ như `itemsLimit` và mô tả pagination của subcollection; nếu không, **bỏ limit khỏi detail endpoint** và dùng nó trong `GET /v1/orders`. Thiết kế nguồn dữ liệu đúng còn phải đi cùng **hợp đồng API nhất quán**.
+**Open question:** what does `limit` mean when reading **a single order**? If it limits the order's line items, name it clearly like `itemsLimit` and document subcollection pagination; otherwise, **remove `limit` from the detail endpoint** and keep it on `GET /v1/orders`. Picking the right data sources also requires a **consistent API contract**.
 
-## 12. Checklist và nguồn tham khảo
+## 12. Checklist and References
 
-- [ ] URI template và tên `@PathVariable` khớp; ID được chuyển kiểu và kiểm quyền theo tenant/owner.
-- [ ] `@RequestParam` có kiểu, default, giới hạn, whitelist và quy ước nhiều giá trị rõ ràng.
-- [ ] `@RequestHeader` chỉ đọc metadata phù hợp; auth dùng principal đã được framework xác thực.
-- [ ] `@CookieValue` dùng cho cookie cần thiết; session/cookie auth bảo vệ CSRF và quyền truy cập.
-- [ ] Phân biệt path/query/header/cookie với JSON `@RequestBody` và multipart `@RequestPart`.
-- [ ] Thiếu input/conversion/validation được map thành 400; 401/403/404 phản ánh policy.
-- [ ] OpenAPI khai báo `in: path/query/header/cookie` đúng, không biến bearer thành header param tùy tiện.
-- [ ] MockMvc có cả happy path, missing/default, malformed value, cross-tenant và runtime security test.
+- [ ] URI template and `@PathVariable` names align; IDs are converted and checked against tenant/owner scope.
+- [ ] `@RequestParam` has clear types, defaults, bounds, allowlists, and multi-value conventions.
+- [ ] `@RequestHeader` reads only appropriate metadata; auth uses a framework-verified principal.
+- [ ] `@CookieValue` is used for needed cookies; session/cookie auth enforces CSRF and access control.
+- [ ] Path/query/header/cookie are kept distinct from JSON `@RequestBody` and multipart `@RequestPart`.
+- [ ] Missing inputs, conversion, and validation map to 400; 401/403/404 reflect policy.
+- [ ] OpenAPI declares `in: path/query/header/cookie` accurately without turning bearer auth into an ad-hoc header param.
+- [ ] MockMvc covers happy paths, missing/default values, malformed inputs, cross-tenant checks, and runtime security tests.
 
-**Đọc thêm:** [Spring Framework — Method Arguments](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/arguments.html), [@PathVariable](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/uri-templates.html), [@RequestParam](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestparam.html), [@RequestHeader](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestheader.html), [@CookieValue](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/cookievalue.html) và [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457).
+**Further reading:** [Spring Framework — Method Arguments](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/arguments.html), [@PathVariable](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/uri-templates.html), [@RequestParam](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestparam.html), [@RequestHeader](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestheader.html), [@CookieValue](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/cookievalue.html), and [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457).
 
-**Kết luận:** `@PathVariable` xác định resource, `@RequestParam` điều khiển truy vấn, `@RequestHeader` lấy metadata HTTP, còn `@CookieValue` đọc cookie. Cả bốn đều bind **dữ liệu từ client**, không thay thế xác thực, phân quyền, validation hay kiểm thử; một REST API tốt phải xác định rõ nguồn, kiểu, default và lỗi cho từng tham số.
+**Conclusion:** `@PathVariable` identifies resources, `@RequestParam` controls queries, `@RequestHeader` extracts HTTP metadata, and `@CookieValue` reads cookies. All four bind **client-supplied data** and never replace authentication, authorization, validation, or testing; a sound REST API defines the source, type, default, and error behavior for every parameter.

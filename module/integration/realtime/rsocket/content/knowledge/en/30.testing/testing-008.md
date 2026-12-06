@@ -1,42 +1,42 @@
-# Kiểm thử đủ bốn mô hình tương tác và yêu cầu ngược
+# Testing All Four Interaction Models and Reverse Requests
 
-RSocket có bốn mô hình tương tác chính: request-response, fire-and-forget, request-stream và request-channel. Cả bốn đều dùng cùng một connection nhưng có vòng đời, hướng dữ liệu, cách hoàn tất và ngữ nghĩa xác nhận khác nhau. Một bộ kiểm thử chỉ xác nhận request-response không đủ để chứng minh ứng dụng RSocket hoạt động đúng.
+RSocket defines four core interaction models: request-response, fire-and-forget, request-stream, and request-channel. All four share the same connection, yet differ in lifecycle, data flow direction, completion semantics, and acknowledgment rules. A test suite that only verifies request-response cannot prove an RSocket application behaves properly.
 
-RSocket còn là giao thức hai chiều: sau khi connection được thiết lập, server cũng có thể khởi tạo request tới client. Muốn kiểm thử chiều ngược, client phải đăng ký responder cho route mà server gọi. Bài này xây dựng cách kiểm thử cả bốn interaction từ client tới server và một request do server chủ động gửi về client, sử dụng Spring RSocket, Reactor Test và một transport thật trong test.
+RSocket is also a bidirectional protocol: once a connection is established, the server can initiate requests toward the client as well. To test the reverse direction, the client must register a responder for the route invoked by the server. This article walks through testing all four client-to-server interactions plus a server-initiated reverse request to the client, using Spring RSocket, Reactor Test, and a real transport in tests.
 
-## 1. Mục tiêu của bộ kiểm thử
+## 1. Objectives of the Test Suite
 
-Một bộ kiểm thử đủ sâu cần xác nhận:
+A thorough test suite should verify:
 
-- Request-response trả đúng một response rồi hoàn tất.
-- Fire-and-forget gửi được payload và server thực hiện side effect; việc send hoàn tất không tự chứng minh nghiệp vụ đã xử lý xong.
-- Request-stream phát nhiều phần tử theo demand, hoàn tất hoặc lỗi đúng cách.
-- Request-channel nhận một luồng request và phát luồng response tương ứng, đồng thời xử lý cancellation và backpressure.
-- Server có thể khởi tạo request ngược trên cùng connection và nhận response từ client responder.
-- Lỗi route, lỗi handler, timeout và đóng connection được truyền về phía gọi đúng cách.
-- Các subscription, stream và connection được đóng sau test để không rò rỉ tài nguyên.
+- Request-response returns exactly one response and completes.
+- Fire-and-forget delivers the payload and the server executes the side effect; send completion alone does not prove business processing finished.
+- Request-stream emits multiple elements according to demand, completing or erroring properly.
+- Request-channel consumes a request stream and emits a corresponding response stream while handling cancellation and backpressure.
+- The server can initiate a reverse request over the same connection and receive a response from the client responder.
+- Routing errors, handler errors, timeouts, and connection closes propagate properly to the caller.
+- Subscriptions, streams, and connections are closed after tests to prevent resource leaks.
 
-## 2. Sơ đồ các tương tác cần kiểm thử
+## 2. Diagram of Interactions to Test
 
 ~~~mermaid
 flowchart TD
     C[Client requester] -->|REQUEST_RESPONSE| S[Server handler]
-    S -->|Một response| C
+    S -->|One response| C
     C -->|REQUEST_FNF| S
-    S -->|Xử lý side effect, không response| S
+    S -->|Executes side effect, no response| S
     C -->|REQUEST_STREAM| S
-    S -->|Nhiều PAYLOAD theo demand| C
-    C -->|REQUEST_CHANNEL: stream request| S
-    S -->|Stream response| C
-    S -->|Request ngược qua cùng connection| C
-    C -->|Client responder trả response| S
+    S -->|Multiple PAYLOADs per demand| C
+    C -->|REQUEST_CHANNEL: request stream| S
+    S -->|Response stream| C
+    S -->|Reverse request over same connection| C
+    C -->|Client responder returns response| S
 ~~~
 
-Các test nên chạy qua transport RSocket thật, ví dụ TCP trên loopback. Unit test cho service hoặc handler vẫn hữu ích, nhưng không kiểm tra được việc đăng ký route, codec, framing, interaction model và responder hai chiều.
+Tests should run over a real RSocket transport, such as TCP on loopback. Unit tests for services or handlers remain valuable, but cannot verify route registration, codecs, framing, interaction models, or bidirectional responders.
 
-## 3. Chuẩn bị test dependencies
+## 3. Preparing Test Dependencies
 
-Với Maven, dự án Spring Boot thường đã có Reactor Test qua dependency quản lý phiên bản. Nếu chưa có, thêm:
+With Maven, a Spring Boot project usually already includes Reactor Test via managed dependencies. If missing, add:
 
 ~~~xml
 <dependency>
@@ -46,13 +46,13 @@ Với Maven, dự án Spring Boot thường đã có Reactor Test qua dependency
 </dependency>
 ~~~
 
-Nếu dùng JUnit 5, cần dependency test tương ứng của Spring Boot, thường là spring-boot-starter-test. Không tự ghim một phiên bản reactor-test khác với Reactor BOM của Spring Boot vì có thể gây lệch API.
+If using JUnit 5, include Spring Boot's matching test starter, typically `spring-boot-starter-test`. Do not pin a `reactor-test` version that differs from Spring Boot's Reactor BOM, as doing so can cause API mismatches.
 
-## 4. Tạo server và client responder trong integration test
+## 4. Setting Up Server and Client Responders in Integration Tests
 
-Để kiểm tra cả hai chiều, test cần dựng một RSocket server và kết nối một client có responder riêng. Spring cung cấp RSocketMessageHandler.responder để biến các object có phương thức được đánh dấu MessageMapping thành SocketAcceptor.
+To test both directions, the test needs to start an RSocket server and connect a client that has its own responder. Spring provides `RSocketMessageHandler.responder` to turn objects with `@MessageMapping`-annotated methods into a `SocketAcceptor`.
 
-Một fixture test có thể khởi tạo như sau:
+A test fixture can be initialized as follows:
 
 ~~~java
 import io.rsocket.core.RSocketServer;
@@ -110,9 +110,9 @@ class RSocketIntegrationFixture {
 }
 ~~~
 
-Fixture trên minh họa cấu trúc integration test với port dành riêng cho test. Trong suite chạy song song, không dùng một port cố định chung; hãy cấp port riêng cho mỗi fixture hoặc dùng cơ chế test server cấp ephemeral port rồi truyền port thực tế cho client. Cần gọi stop trong finally hoặc @AfterEach ngay cả khi assertion thất bại.
+This fixture illustrates the integration test structure with a dedicated test port. In parallel suites, do not share a single fixed port; assign a distinct port per fixture or let the test server allocate an ephemeral port and pass the actual port to the client. Always call `stop` in `finally` or `@AfterEach`, even if assertions fail.
 
-Ví dụ lifecycle JUnit cho fixture:
+JUnit lifecycle example for the fixture:
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -138,11 +138,11 @@ class RSocketInteractionTests {
 }
 ~~~
 
-ServerHandlers và ClientHandlers là các class test có các method MessageMapping được trình bày ở các phần tiếp theo. Cả hai phía dùng RSocketStrategies tương thích để encode/decode cùng DTO. Nếu ứng dụng dùng composite metadata, custom MIME type hoặc codec riêng, fixture phải sử dụng đúng cấu hình production.
+`ServerHandlers` and `ClientHandlers` are test classes with `@MessageMapping` methods shown in the sections below. Both sides use compatible `RSocketStrategies` to encode and decode the same DTOs. If your application uses composite metadata, custom MIME types, or custom codecs, the fixture must use the production configuration.
 
-## 5. Khai báo các handler server
+## 5. Declaring the Server Handlers
 
-Ví dụ dưới đây gom bốn route vào một class để dễ nhìn thấy hợp đồng của từng interaction:
+The example below groups four routes into one class so each interaction's contract is easy to see:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -177,9 +177,9 @@ class ServerHandlers {
 }
 ~~~
 
-Các DTO Query, Reply, AuditEvent, StreamQuery và Command là record hoặc class Java của test. Handler trả publisher để Spring quản lý subscription. Không gọi subscribe hoặc block bên trong handler.
+The DTOs `Query`, `Reply`, `AuditEvent`, `StreamQuery`, and `Command` are test Java records or classes. Handlers return publishers so Spring manages subscriptions. Never call `subscribe` or `block` inside a handler.
 
-Các DTO minh họa có thể khai báo dưới dạng record:
+The example DTOs can be declared as records:
 
 ~~~java
 record Query(String value) {}
@@ -191,9 +191,9 @@ record DeviceCommand(String id) {}
 record ClientAck(String commandId, boolean accepted) {}
 ~~~
 
-## 6. Kiểm thử request-response
+## 6. Testing Request-Response
 
-Request-response có một request payload và tối đa một response payload. Sau khi response được phát, interaction hoàn tất. Test cần kiểm tra nội dung response và trạng thái complete:
+Request-response takes one request payload and emits at most one response payload. Once the response is emitted, the interaction completes. Tests should verify both the response contents and completion state:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -214,17 +214,17 @@ void requestResponseReturnsOneReply() {
 }
 ~~~
 
-Nên bổ sung các trường hợp:
+Additional cases to cover:
 
-- Handler trả Mono.empty(): requester hoàn tất mà không có response.
-- Handler trả Mono.error(): requester nhận lỗi tương ứng.
-- Route không tồn tại: requester nhận lỗi route/protocol, không được giả định là response rỗng.
-- Payload không giải mã được: test xác nhận lỗi serialization hoặc metadata được truyền về đúng tầng.
-- Request vượt timeout: caller nhận timeout và không giữ subscription vô hạn.
+- Handler returns `Mono.empty()`: requester completes with no response.
+- Handler returns `Mono.error()`: requester receives the matching error.
+- Route does not exist: requester receives a route/protocol error, not an empty response.
+- Undecodable payload: test verifies serialization or metadata error propagates at the right layer.
+- Request exceeds timeout: caller receives a timeout without holding an infinite subscription.
 
-## 7. Kiểm thử fire-and-forget
+## 7. Testing Fire-and-Forget
 
-Fire-and-forget chỉ gửi request payload, không có response payload. Với Spring, client dùng send() và nhận Mono<Void> cho thao tác gửi:
+Fire-and-forget sends only a request payload, with no response payload. With Spring, the client calls `send()` and receives a `Mono<Void>` for the send operation:
 
 ~~~java
 import java.time.Duration;
@@ -250,16 +250,16 @@ void fireAndForgetDeliversEventToServerHandler() {
 }
 ~~~
 
-Hai assertion có ý nghĩa khác nhau:
+The two assertions mean different things:
 
-- Mono từ send() hoàn tất cho biết thao tác gửi ở phía requester đã hoàn tất theo API.
-- Sinks.One ở server xác nhận handler đã quan sát và xử lý event trong test.
+- The `Mono` from `send()` completing indicates the requester-side send operation finished per the API.
+- `Sinks.One` on the server verifies the handler observed and processed the event in the test.
 
-Không dùng riêng verifyComplete() trên send() để kết luận side effect nghiệp vụ đã commit. Nếu nghiệp vụ cần xác nhận, hãy dùng request-response hoặc một acknowledgement riêng. Với test fire-and-forget, nên dùng latch, sink hoặc probe có timeout để tránh test treo nếu handler không nhận event.
+Do not use `verifyComplete()` on `send()` alone to conclude a business side effect was committed. If business confirmation is needed, use request-response or a separate acknowledgment. In fire-and-forget tests, use a latch, sink, or probe with a timeout so the test does not hang if the handler never receives the event.
 
-## 8. Kiểm thử request-stream và demand
+## 8. Testing Request-Stream and Demand
 
-Request-stream trả nhiều response payload. Requester điều tiết số phần tử muốn nhận bằng demand. Test bắt đầu với một phần tử rồi tăng demand theo nhóm nhỏ để xác nhận stream không phát vượt lượng đã yêu cầu:
+Request-stream returns multiple response payloads. The requester paces how many items it wants via demand. Start the test with one item and increase demand in small batches to verify the stream does not emit beyond requested demand:
 
 ~~~java
 @Test
@@ -279,9 +279,9 @@ void requestStreamRespectsDemandAndCompletes() {
 }
 ~~~
 
-Test này xác nhận response stream phát đủ năm phần tử theo các lần request và sau đó complete. Nó không chỉ kiểm tra giá trị mà còn kiểm tra demand được điều khiển từ subscriber.
+This test confirms the response stream emits all five elements across the requested batches and then completes. It checks not only the values, but also subscriber-controlled demand.
 
-Một test khác nên hủy stream trước khi nguồn hoàn tất:
+Another test should cancel the stream before the source completes:
 
 ~~~java
 StepVerifier.create(response, 1)
@@ -290,11 +290,11 @@ StepVerifier.create(response, 1)
     .verify();
 ~~~
 
-Khi cancel, server nhận cancellation cho stream và publisher upstream cần dừng hoặc giải phóng tài nguyên. Có thể gắn doFinally trong test handler để xác nhận signal CANCEL được quan sát. Không yêu cầu server gửi tiếp các payload sau khi stream đã bị hủy.
+On cancel, the server receives cancellation for the stream, and the upstream publisher must stop or free resources. You can attach `doFinally` in the test handler to verify the `CANCEL` signal is observed. Do not require the server to keep sending payloads after the stream has been cancelled.
 
-## 9. Kiểm thử request-channel
+## 9. Testing Request-Channel
 
-Request-channel nhận một publisher request từ requester và trả một publisher response từ responder. Test phải kiểm tra cả việc gửi nhiều request lẫn nhận nhiều response:
+Request-channel takes a request publisher from the requester and returns a response publisher from the responder. Tests must verify both sending multiple requests and receiving multiple responses:
 
 ~~~java
 @Test
@@ -321,19 +321,19 @@ void requestChannelMapsEachCommandToAReply() {
 }
 ~~~
 
-Nếu handler dùng flatMap để xử lý command đồng thời, thứ tự response có thể khác thứ tự request. Khi thứ tự là một phần hợp đồng, dùng concatMap hoặc flatMapSequential và viết test xác nhận thứ tự. Nếu thứ tự không được bảo đảm, assertion nên so sánh tập kết quả hoặc kiểm tra theo command ID.
+If the handler uses `flatMap` to process commands concurrently, response order may differ from request order. When ordering is part of the contract, use `concatMap` or `flatMapSequential` and write tests asserting order. If order is not guaranteed, assertions should compare result sets or match by command ID.
 
-Các tình huống quan trọng khác:
+Other important scenarios:
 
-- Request publisher phát lỗi giữa chừng.
-- Client cancel channel khi response stream vẫn còn dữ liệu.
-- Server handler lỗi khi xử lý một command.
-- Downstream yêu cầu chậm để xác nhận backpressure.
-- Client gửi publisher rỗng và server hoàn tất đúng cách.
+- Request publisher errors mid-stream.
+- Client cancels the channel while the response stream still has data.
+- Server handler errors while processing a command.
+- Downstream requests slowly to verify backpressure.
+- Client sends an empty publisher and the server completes cleanly.
 
-## 10. Kiểm thử request ngược từ server về client
+## 10. Testing Reverse Requests from Server to Client
 
-Đây là phần dễ bị bỏ sót: server là requester của một interaction mới và client là responder. Client phải đăng ký route tương ứng trong SocketAcceptor khi kết nối:
+This is the part most easily overlooked: the server acts as requester for a new interaction and the client acts as responder. The client must register the matching route in its `SocketAcceptor` when connecting:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -349,7 +349,7 @@ class ClientHandlers {
 }
 ~~~
 
-Server handler nhận RSocketRequester gắn với connection hiện tại rồi gọi route trên client:
+The server handler receives the `RSocketRequester` bound to the current connection and calls a route on the client:
 
 ~~~java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -371,7 +371,7 @@ class ReverseRequestServerHandler {
 }
 ~~~
 
-Test gửi request tới server; trong khi xử lý, server khởi tạo request ngược trên cùng connection và chờ response từ ClientHandlers:
+The test sends a request to the server; while handling it, the server initiates a reverse request on the same connection and awaits the response from `ClientHandlers`:
 
 ~~~java
 import java.time.Duration;
@@ -392,38 +392,38 @@ void serverCanRequestClientOnTheSameConnection() {
 }
 ~~~
 
-Nếu client không đăng ký route client.command, test phải xác nhận server nhận lỗi route hoặc lỗi interaction. Nếu client handler phát lỗi hoặc không trả lời, test cần xác nhận lỗi được truyền về hoặc timeout được áp dụng.
+If the client has not registered the `client.command` route, the test should verify the server receives a routing or interaction error. If the client handler emits an error or does not reply, the test should verify the error propagates back or the timeout takes effect.
 
-Request ngược ở đây được compose trong handler MessageMapping thông thường. Với ConnectMapping xử lý SETUP, không nên giữ quá trình chấp nhận setup chờ một request ngược tới client; hãy hoàn tất setup trước rồi khởi chạy tác vụ độc lập theo lifecycle của connection.
+Here, the reverse request is composed inside a normal `@MessageMapping` handler. Inside a `@ConnectMapping` handling SETUP, do not block setup acceptance waiting on a reverse request to the client; finish setup first and launch any independent work according to the connection's lifecycle.
 
-## 11. Kiểm thử request ngược chủ động sau SETUP
+## 11. Testing Proactive Reverse Requests After SETUP
 
-Một biến thể khác là server lưu requester theo connection sau khi setup hoàn tất rồi chủ động gửi request khi có sự kiện nghiệp vụ. Test cần:
+Another variation is when the server stores the requester per connection after setup completes and proactively sends requests when a business event occurs. The test should:
 
-1. Kết nối client có client responder.
-2. Hoàn tất SETUP và xác nhận server đã đăng ký session.
-3. Kích hoạt một event phía server, ví dụ lệnh refresh.
-4. Server lấy requester của đúng connection và gọi route client.
-5. Client trả acknowledgement; test xác nhận command ID và kết quả.
-6. Đóng connection và xác nhận requester được gỡ khỏi registry.
+1. Connect a client that has a client responder.
+2. Complete SETUP and confirm the server registered the session.
+3. Trigger a server-side event, such as a refresh command.
+4. Have the server look up the requester for that exact connection and invoke the client route.
+5. Have the client return an acknowledgment; the test asserts the command ID and result.
+6. Close the connection and verify the requester is removed from the registry.
 
-Không gọi request ngược đồng bộ trong chính pipeline đang chấp nhận SETUP. Ngoài ra, requester được lưu phải gắn với connection ID và principal đã xác thực; không dùng một requester toàn cục cho nhiều client.
+Do not invoke a reverse request synchronously inside the pipeline accepting SETUP. Furthermore, the stored requester must be keyed by connection ID and authenticated principal; never share one global requester across multiple clients.
 
-## 12. Kiểm thử lỗi, timeout và cancellation
+## 12. Testing Errors, Timeouts, and Cancellation
 
-Với từng interaction, nên kiểm tra các đường kết thúc:
+For each interaction, verify its termination paths:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Complete | Publisher hoàn tất và tài nguyên được giải phóng. |
-| Application error | Requester nhận lỗi hoặc mã lỗi ứng dụng theo hợp đồng. |
-| Cancel | Publisher upstream dừng và cleanup được gọi. |
-| Timeout | Caller kết thúc đúng deadline; không giữ subscription vô hạn. |
-| Connection loss | Các stream đang chạy kết thúc bằng lỗi phù hợp; client có thể reconnect/resume theo chính sách riêng. |
-| Missing route | Requester nhận lỗi route, không bị nhầm thành response rỗng. |
-| Serialization failure | Lỗi codec được phát hiện và báo về test. |
+| Complete | Publisher completes and resources are released. |
+| Application error | Requester receives the error or application error code per contract. |
+| Cancel | Upstream publisher stops and cleanup runs. |
+| Timeout | Caller terminates at deadline; no infinite subscription remains. |
+| Connection loss | Active streams terminate with an appropriate error; client can reconnect/resume per policy. |
+| Missing route | Requester receives a routing error, not mistaken for an empty response. |
+| Serialization failure | Codec error is detected and reported to the test. |
 
-Ví dụ đặt timeout:
+Timeout example:
 
 ~~~java
 import java.time.Duration;
@@ -439,11 +439,11 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Timeout phía client không chứng minh server hoặc client responder chưa thực hiện side effect. Nếu test retry một command, dùng command ID và idempotency để tránh thực hiện trùng.
+A client-side timeout does not prove the server or client responder did not execute side effects. If a test retries a command, use a command ID and idempotency to avoid duplicate execution.
 
-## 13. Kiểm thử WebSocket ngoài TCP
+## 13. Testing WebSocket in Addition to TCP
 
-Các test interaction không phụ thuộc vào TCP nếu contract payload và route giống nhau. Có thể chạy cùng bộ test trên WebSocket bằng cách kết nối requester tới URI endpoint WebSocket của ứng dụng:
+Interaction tests do not depend on TCP when payload contracts and routes are identical. You can run the same tests over WebSocket by connecting the requester to the application's WebSocket endpoint URI:
 
 ~~~java
 import java.net.URI;
@@ -455,76 +455,76 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ~~~
 
-Endpoint server phải được cấu hình WebSocket transport và mapping path tương ứng. Nên có ít nhất một smoke test WebSocket để xác nhận HTTP Upgrade, mapping path, codec và route. Không cần lặp lại toàn bộ ma trận test trên WebSocket nếu transport-specific behavior không thay đổi; có thể dùng test parameterized để chạy cùng contract suite trên TCP và WebSocket.
+The server endpoint must be configured with the WebSocket transport and matching mapping path. Include at least a WebSocket smoke test to verify HTTP Upgrade, mapping path, codecs, and routing. You do not need to duplicate the entire test matrix over WebSocket if transport-specific behavior is unchanged; you can use parameterized tests to run the same contract suite over TCP and WebSocket.
 
-## 14. Dùng StepVerifier đúng cách
+## 14. Using StepVerifier Properly
 
-StepVerifier giúp kiểm tra publisher theo từng signal:
+StepVerifier inspects publishers signal by signal:
 
-- expectNext/expectNextMatches kiểm tra giá trị.
-- verifyComplete xác nhận complete.
-- expectError/expectErrorMatches xác nhận lỗi.
-- thenRequest(n) kiểm soát demand.
-- thenCancel kiểm tra cancellation.
-- verify(Duration) đặt giới hạn thời gian cho test để tránh treo vô hạn.
+- `expectNext`/`expectNextMatches` checks values.
+- `verifyComplete` verifies completion.
+- `expectError`/`expectErrorMatches` checks errors.
+- `thenRequest(n)` controls demand.
+- `thenCancel` tests cancellation.
+- `verify(Duration)` sets a time limit so tests do not hang indefinitely.
 
-Không dùng block() chỉ để lấy kết quả trong test reactive nếu có thể dùng StepVerifier. Với fixture khởi tạo server, việc block() ở ranh giới setup/teardown có thể chấp nhận được vì đó là lifecycle test, không phải trong handler hoặc event loop.
+Avoid calling `block()` just to grab a value in reactive tests when `StepVerifier` can be used. In fixture setup/teardown, calling `block()` at test-lifecycle boundaries is acceptable because that is test scaffolding, not inside a handler or event loop.
 
-Đối với Fire-and-Forget, hãy kiểm tra side effect riêng bằng sink/probe có timeout. Đối với request-channel, cần kiểm tra cả request publisher và response publisher, không chỉ xác nhận requester Mono/Flux được tạo ra.
+For Fire-and-Forget, verify side effects separately with a timed sink or probe. For request-channel, test both the request publisher and the response publisher rather than only checking that a requester Mono/Flux was created.
 
-## 15. Kiểm thử transport và cleanup
+## 15. Transport Testing and Cleanup
 
-Một integration test đáng tin cậy cần quản lý server và requester:
+A reliable integration test manages server and requester cleanly:
 
-- Khởi động server trước khi client kết nối.
-- Dùng port riêng hoặc ephemeral port để test có thể chạy song song.
-- Tạo client responder trước khi connect nếu cần server gọi ngược.
-- Dispose requester và server trong finally hoặc @AfterEach.
-- Chờ onClose khi cần xác nhận connection thực sự đóng.
-- Không chia sẻ một requester giữa các test độc lập nếu test thay đổi state của connection.
-- Đặt timeout cho mọi test có khả năng chờ network hoặc handler.
+- Start the server before the client connects.
+- Use a dedicated or ephemeral port so tests can run in parallel.
+- Create the client responder before connecting if the server will send reverse requests.
+- Dispose the requester and server in `finally` or `@AfterEach`.
+- Await `onClose` when you need to confirm the connection actually closed.
+- Do not share a single requester across independent tests if tests mutate connection state.
+- Set timeouts on any test that waits on network or handler work.
 
-Nếu dùng Spring Boot Test, có thể khởi chạy ApplicationContext với RSocket server thật và inject requester builder đã cấu hình. Test nên dùng đúng RSocketStrategies, authentication và route metadata như production để phát hiện lỗi wiring.
+When using Spring Boot Test, you can start an ApplicationContext with a real RSocket server and inject a pre-configured requester builder. Tests should use the same `RSocketStrategies`, authentication, and route metadata as production to catch wiring defects.
 
-## 16. Ma trận kiểm thử đề xuất
+## 16. Recommended Test Matrix
 
-| Interaction | Happy path | Demand/cancel | Error/timeout | Reverse request |
+| Interaction | Happy Path | Demand/Cancel | Error/Timeout | Reverse Request |
 | --- | --- | --- | --- | --- |
-| Request-response | Một response đúng | Không áp dụng nhiều phần tử; cancel trước response nếu cần | Handler error, missing route, timeout | Server gọi client và nhận một response |
-| Fire-and-Forget | Handler nhận event | Không có response demand | Connection loss hoặc lỗi gửi | Server gửi FNF tới client nếu client có route |
-| Request-stream | Nhiều response đúng thứ tự | Request từng phần, cancel giữa stream | Publisher error, timeout | Server mở stream từ client nếu có route |
-| Request-channel | Nhiều request và response | Backpressure hai chiều, cancel channel | Request source hoặc handler error | Server mở channel tới client nếu có responder |
+| Request-response | Single valid response | Multiple items N/A; cancel before response if needed | Handler error, missing route, timeout | Server calls client and receives one response |
+| Fire-and-Forget | Handler receives event | No response demand | Connection loss or send error | Server sends FNF to client if client defines the route |
+| Request-stream | Multiple responses in order | Incremental requests, cancel mid-stream | Publisher error, timeout | Server opens stream from client if route exists |
+| Request-channel | Multiple requests and responses | Bidirectional backpressure, channel cancel | Request source or handler error | Server opens channel to client if responder exists |
 
-Không phải mọi ứng dụng đều cần server khởi tạo cả bốn interaction về phía client. Tuy nhiên, nếu ứng dụng tuyên bố hỗ trợ hai chiều cho một mô hình cụ thể, cần có test tương ứng để xác nhận client đã đăng ký responder và server có thể khởi tạo tương tác đó.
+Not every application needs the server to initiate all four interactions toward the client. However, if an application claims bidirectional support for a particular model, include tests proving the client registered a responder and the server can initiate that interaction.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-**Chỉ test request-response.** Bốn interaction có semantics và lifecycle khác nhau; cần test riêng từng loại.
+**Testing only request-response.** The four interactions have distinct semantics and lifecycles; test each one individually.
 
-**Dùng send() để khẳng định Fire-and-Forget đã xử lý xong.** send() không trả response nghiệp vụ; cần quan sát handler hoặc dùng acknowledgement.
+**Using `send()` to assert Fire-and-Forget finished processing.** `send()` returns no business response; observe the handler or use an acknowledgment.
 
-**Dùng initial demand bằng 0 cho request-stream mà không xét protocol.** Request-stream có initialRequestN ở frame mở stream; dùng initial demand dương (ví dụ 1), rồi gọi thenRequest để kiểm tra các lần bổ sung demand.
+**Using initial demand 0 on request-stream without considering protocol rules.** Request-stream carries `initialRequestN` in the stream-opening frame; use positive initial demand (e.g., 1), then call `thenRequest` to test additional demand grants.
 
-**Không test cancellation.** Stream có thể giữ database cursor, subscription hoặc tài nguyên khác nếu cancel không được truyền và cleanup không chạy.
+**Not testing cancellation.** Streams can retain database cursors, subscriptions, or other resources if cancel is not propagated and cleanup does not run.
 
-**Quên client responder.** Server gọi route ngược nhưng client chưa đăng ký SocketAcceptor nên interaction thất bại.
+**Forgetting the client responder.** The server calls a reverse route, yet the client did not register a `SocketAcceptor`, causing the interaction to fail.
 
-**Gọi request ngược trong setup và chờ response.** SETUP phải hoàn tất trước khi request ứng dụng bắt đầu; khởi chạy tác vụ ngược độc lập sau khi connection sẵn sàng.
+**Issuing a reverse request inside setup and awaiting the response.** SETUP must finish before application requests begin; launch reverse work independently after the connection is ready.
 
-**Dùng một requester cho nhiều test song song.** State, stream và connection lifecycle có thể ảnh hưởng lẫn nhau; tạo fixture riêng.
+**Sharing one requester across parallel tests.** State, streams, and connection lifecycle can interfere across tests; create isolated fixtures.
 
-**Không dispose server/client.** Test để lại socket hoặc subscription có thể gây flaky test và giữ JVM không thoát.
+**Failing to dispose server/client.** Tests leave sockets or subscriptions open, causing flaky tests and preventing the JVM from exiting.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- Kiểm thử RSocket cần bao phủ request-response, fire-and-forget, request-stream và request-channel.
-- Dùng StepVerifier để kiểm tra value, complete, error, demand và cancellation.
-- Fire-and-Forget không có response payload; send() hoàn tất không đồng nghĩa side effect đã commit.
-- Request-stream phải kiểm tra demand từng phần và cancel khi subscriber không còn cần dữ liệu.
-- Request-channel cần kiểm tra publisher request và publisher response cùng backpressure hai chiều.
-- Muốn kiểm thử request ngược, client phải đăng ký responder trong SocketAcceptor khi connect.
-- Server có thể nhận RSocketRequester trong handler để gọi route trên đúng connection.
-- Không chờ request ngược trong pipeline chấp nhận SETUP; khởi chạy sau khi connection đã sẵn sàng.
-- Kiểm thử lỗi route, application error, timeout, connection loss và serialization failure.
-- Chạy integration test trên TCP và ít nhất một smoke test WebSocket nếu ứng dụng hỗ trợ cả hai.
-- Dispose requester/server và cleanup stream trong mọi đường kết thúc của test.
+- RSocket testing must cover request-response, fire-and-forget, request-stream, and request-channel.
+- Use `StepVerifier` to verify values, completion, errors, demand, and cancellation.
+- Fire-and-Forget has no response payload; `send()` completing does not mean side effects committed.
+- Request-stream must test incremental demand and cancellation when the subscriber no longer needs data.
+- Request-channel requires testing both the request publisher and response publisher along with bidirectional backpressure.
+- To test reverse requests, the client must register a responder in its `SocketAcceptor` when connecting.
+- The server can accept an `RSocketRequester` parameter in a handler to invoke routes on that exact connection.
+- Do not await reverse requests inside the SETUP acceptance pipeline; trigger them after the connection is ready.
+- Test routing errors, application errors, timeouts, connection loss, and serialization failures.
+- Run integration tests over TCP and include at least a WebSocket smoke test if the application supports both.
+- Dispose requesters/servers and clean up streams on every test exit path.

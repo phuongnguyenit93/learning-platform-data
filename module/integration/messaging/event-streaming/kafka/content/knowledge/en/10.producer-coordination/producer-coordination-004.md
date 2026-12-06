@@ -1,24 +1,24 @@
-# buffer.memory, max.block.ms và áp lực ngược lên bên gửi
+# buffer.memory, max.block.ms, and backpressure on the sender
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Kafka producer nhận record từ ứng dụng nhanh hơn hoặc chậm hơn tốc độ broker có thể tiếp nhận. Để hấp thụ các đợt tăng tải ngắn, producer giữ record trong bộ nhớ đệm và gom chúng thành batch trước khi gửi. Nếu dữ liệu đầu vào liên tục nhanh hơn tốc độ gửi, buffer dần đầy. Khi đó producer phải tạo áp lực ngược (backpressure) lên ứng dụng bằng cách chờ cấp phát bộ nhớ hoặc báo lỗi khi hết thời gian chờ.
+A Kafka producer can receive records from the application faster or slower than the broker can accept them. To absorb short load spikes, the producer holds records in a memory buffer and groups them into batches before sending. If incoming data continues to arrive faster than the send rate, the buffer gradually fills up. At that point, the producer must apply backpressure on the application by waiting for memory allocation or throwing an error when the wait timeout expires.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `buffer.memory` trong record accumulator và buffer pool.
-- Phân biệt `buffer.memory`, `batch.size`, `linger.ms` và `max.request.size`.
-- Mô tả khi nào `KafkaProducer.send()` phải chờ và khi nào ném `TimeoutException`.
-- Phân biệt `max.block.ms` với `request.timeout.ms` và `delivery.timeout.ms`.
-- Nhận diện tình trạng producer bị nghẽn do tốc độ đầu vào vượt tốc độ gửi.
-- Thiết kế giới hạn số record đang chờ, queue có giới hạn và cách phản hồi khi quá tải.
-- Theo dõi buffer pressure và điều chỉnh producer dựa trên metric thay vì tăng bộ nhớ theo cảm tính.
+- Explain the role of `buffer.memory` in the record accumulator and buffer pool.
+- Distinguish `buffer.memory`, `batch.size`, `linger.ms`, and `max.request.size`.
+- Describe when `KafkaProducer.send()` has to block and when it throws `TimeoutException`.
+- Distinguish `max.block.ms` from `request.timeout.ms` and `delivery.timeout.ms`.
+- Identify producer congestion when input rate exceeds send rate.
+- Design limits on pending records, bounded queues, and overload responses.
+- Monitor buffer pressure and tune the producer based on metrics rather than guessing memory sizes.
 
-## 1. Vì sao producer cần buffer?
+## 1. Why does the producer need a buffer?
 
-Ứng dụng có thể tạo record theo từng request, trong khi Kafka producer gửi dữ liệu theo batch. Nếu gửi một request mạng cho mỗi record, chi phí network, protocol và broker sẽ cao. Producer vì vậy giữ record tạm thời, phân nhóm theo partition rồi gửi nhiều record trong cùng một Produce request.
+An application may generate records per request, whereas the Kafka producer sends data in batches. Sending one network request per record incurs high network, protocol, and broker overhead. The producer therefore buffers records temporarily, groups them by partition, and sends multiple records in a single Produce request.
 
-Luồng đơn giản:
+Simplified flow:
 
 ```text
 Business threads
@@ -41,216 +41,216 @@ Sender thread
 Broker
 ```
 
-Buffer giúp producer hấp thụ burst ngắn, gom batch và tiếp tục nhận record trong lúc sender thread đang chờ response hoặc gửi batch khác. Nhưng buffer có dung lượng hữu hạn. Nếu producer nhận dữ liệu nhanh hơn khả năng gửi trong thời gian đủ dài, lượng record chờ sẽ tăng cho đến khi không còn buffer có thể cấp phát.
+The buffer helps the producer absorb short bursts, group batches, and continue accepting records while the sender thread awaits responses or sends other batches. However, the buffer has finite capacity. If the producer receives data faster than it can send for a long enough period, pending data grows until no more buffer space can be allocated.
 
-Backpressure là cách hệ thống phản hồi tình trạng này bằng cách làm chậm, giới hạn hoặc từ chối đầu vào để tốc độ tạo dữ liệu không vượt quá khả năng xử lý trong thời gian dài. Với Kafka producer, việc chờ cấp phát buffer có thể tạo backpressure trực tiếp lên thread gọi `send()`. Ứng dụng cũng nên chủ động kiểm soát tốc độ đầu vào thay vì phụ thuộc hoàn toàn vào thời gian chờ bên trong producer.
+Backpressure is how a system responds to this condition by slowing down, bounding, or rejecting input so the data creation rate does not exceed processing capacity for an extended time. With the Kafka producer, waiting for buffer allocation can apply backpressure directly onto the thread calling `send()`. The application should also proactively control the input rate instead of relying solely on wait times inside the producer.
 
-## 2. `buffer.memory` quản lý bộ nhớ nào?
+## 2. What memory does `buffer.memory` manage?
 
-### 2.1. Bộ nhớ dành cho record đang chờ gửi
+### 2.1. Memory dedicated to records waiting to be sent
 
-`buffer.memory` đặt tổng lượng bộ nhớ mà producer dùng cho việc buffer record đang chờ gửi đến broker. Producer quản lý vùng này thông qua buffer pool và record accumulator. Record được serialize, phân vào partition rồi lưu vào batch trong accumulator.
+`buffer.memory` sets the total amount of memory the producer uses to buffer records waiting to be sent to the broker. The producer manages this region through the buffer pool and record accumulator. Records are serialized, assigned to a partition, and stored in batches inside the accumulator.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 props.put("buffer.memory", 64L * 1024 * 1024); // 64 MiB
 ```
 
-Giá trị trên là ví dụ cú pháp, không phải khuyến nghị cho mọi workload. Kích thước phù hợp phụ thuộc số partition mà producer ghi đồng thời, kích thước record, batch, throughput, thời gian broker phản hồi và giới hạn heap/container.
+The value above is a syntax example, not a recommendation for every workload. The appropriate size depends on the number of partitions the producer writes to concurrently, record size, batch size, throughput, broker response times, and heap/container limits.
 
-### 2.2. `buffer.memory` không phải giới hạn toàn bộ heap
+### 2.2. `buffer.memory` is not a limit on the entire heap
 
-Không nên hiểu `buffer.memory` là tổng RAM tối đa mà process producer được phép sử dụng. Kafka producer còn cần bộ nhớ cho metadata, request/response, compression, serializer, interceptor, thread stack, object Java và các cấu trúc nội bộ khác. Một số vùng nhớ có thể nằm ngoài phần buffer được tính bởi cấu hình này.
+Do not interpret `buffer.memory` as the maximum total RAM the producer process is allowed to use. The Kafka producer also needs memory for metadata, requests/responses, compression, serializers, interceptors, thread stacks, Java objects, and other internal structures. Some memory allocations lie outside the buffer region counted by this setting.
 
-Vì vậy, nếu đặt `buffer.memory=64 MiB`, tổng heap hoặc resident memory của ứng dụng không bị giới hạn ở 64 MiB. Cần dự trù bộ nhớ cho toàn bộ process và các thư viện chạy cùng ứng dụng.
+Therefore, setting `buffer.memory=64 MiB` does not cap total heap or resident memory of the application at 64 MiB. You must budget memory for the entire process and all libraries running alongside the application.
 
-### 2.3. Buffer pool được dùng chung giữa các partition
+### 2.3. The buffer pool is shared across partitions
 
-Producer ghi vào nhiều partition có thể cần nhiều batch đang mở cùng lúc. Buffer pool được dùng chung để cấp phát bộ nhớ cho các batch. Khi số partition hoạt động tăng, số batch có thể tồn tại đồng thời cũng tăng; do đó, một producer ghi vào rất nhiều partition có thể tiêu thụ buffer theo cách khác với producer chỉ ghi vào một vài partition.
+A producer writing to many partitions may need many open batches at the same time. The buffer pool is shared to allocate memory for these batches. As the number of active partitions increases, the number of batches that can exist concurrently also grows; thus, a producer writing to very many partitions consumes buffer memory differently from a producer writing to only a few partitions.
 
-Nếu buffer pool không còn vùng nhớ đủ để cấp phát batch, producer có thể phải chờ cho đến khi sender gửi batch và giải phóng bộ nhớ, hoặc cho đến khi hết `max.block.ms`.
+If the buffer pool does not have enough free memory to allocate a batch, the producer may have to wait until the sender sends batches and frees memory, or until `max.block.ms` expires.
 
-## 3. Phân biệt các cấu hình bộ nhớ và batching
+## 3. Distinguishing memory and batching settings
 
-Các cấu hình sau liên quan với nhau nhưng không thay thế nhau:
+The following settings are related but do not replace one another:
 
-| Cấu hình | Phạm vi | Vai trò |
+| Configuration | Scope | Role |
 |---|---|---|
-| `buffer.memory` | Producer | Tổng bộ nhớ buffer dành cho record đang chờ gửi |
-| `batch.size` | Mỗi partition/batch | Kích thước batch mục tiêu khi gom record |
-| `linger.ms` | Producer/batch | Thời gian chờ thêm record để batch có cơ hội đầy hơn |
-| `max.request.size` | Produce request | Giới hạn kích thước request mà producer có thể gửi; cũng ảnh hưởng giới hạn record batch |
-| `max.block.ms` | Lời gọi ứng dụng | Thời gian tối đa `send()`/`partitionsFor()` chờ metadata hoặc buffer |
-| `delivery.timeout.ms` | Từng record gửi | Tổng thời gian tối đa producer cố gắng hoàn tất gửi sau khi `send()` trả về |
-| `request.timeout.ms` | Một request | Thời gian chờ response cho request mạng |
+| `buffer.memory` | Producer | Total buffer memory dedicated to records waiting to be sent |
+| `batch.size` | Per partition/batch | Target batch size when grouping records |
+| `linger.ms` | Producer/batch | Extra wait time for more records so a batch has a chance to fill further |
+| `max.request.size` | Produce request | Maximum request size the producer can send; also affects record batch limits |
+| `max.block.ms` | Application call | Maximum time `send()`/`partitionsFor()` waits for metadata or buffer space |
+| `delivery.timeout.ms` | Per sent record | Total maximum time the producer attempts to complete delivery after `send()` returns |
+| `request.timeout.ms` | Single request | Wait time for a network request's response |
 
 ### 3.1. `batch.size`
 
-`batch.size` đặt kích thước batch mục tiêu cho một partition. Record cùng partition có thể được gom chung để giảm số request và tăng hiệu quả nén.
+`batch.size` sets the target batch size for a single partition. Records for the same partition can be grouped together to reduce request count and improve compression efficiency.
 
-Ví dụ:
+Example:
 
 ```java
 props.put("batch.size", 32 * 1024); // 32 KiB
 ```
 
-Nếu batch đầy trước khi hết `linger.ms`, producer có thể gửi batch sớm. Nếu lưu lượng thấp, batch có thể nhỏ hơn `batch.size` nhưng vẫn được gửi khi hết thời gian chờ hoặc khi có điều kiện gửi khác.
+If a batch fills before `linger.ms` expires, the producer can send it early. If traffic is low, a batch may be smaller than `batch.size` and still be sent when the wait time expires or another send condition triggers.
 
-Tăng `batch.size` có thể cải thiện throughput khi workload đủ dữ liệu, nhưng cần nhiều buffer hơn và có thể làm tăng thời gian chờ để batch được lấp đầy. Nó không có nghĩa producer sẽ luôn cấp phát chính xác một batch lớn cho mọi partition ngay khi khởi động.
+Increasing `batch.size` can improve throughput when the workload has enough data, but it requires more buffer memory and can increase wait time for the batch to fill. It does not mean the producer will always allocate an exact full-sized batch for every partition immediately at startup.
 
 ### 3.2. `linger.ms`
 
-`linger.ms` cho producer thêm thời gian để gom record trước khi gửi batch chưa đầy. Giá trị lớn hơn có thể tăng batch size trung bình và hiệu quả compression, đổi lại tăng latency chờ trong trường hợp lưu lượng thấp.
+`linger.ms` gives the producer extra time to accumulate records before sending an unfilled batch. Larger values can increase average batch size and compression efficiency, at the expense of higher wait latency under low traffic.
 
-`linger.ms` không phải thời gian chờ buffer khi buffer đã đầy. Khi thiếu bộ nhớ, cơ chế cấp phát buffer và `max.block.ms` mới quyết định `send()` phải chờ bao lâu.
+`linger.ms` is not the buffer wait time when the buffer is full. When memory is exhausted, the buffer allocation mechanism and `max.block.ms` determine how long `send()` waits.
 
 ### 3.3. `max.request.size`
 
-`max.request.size` giới hạn kích thước request mà producer có thể gửi. Nó có liên quan đến kích thước record batch tối đa, nhưng không phải cấu hình tổng dung lượng buffer. Một record quá lớn vẫn có thể bị từ chối dù `buffer.memory` còn nhiều.
+`max.request.size` limits the size of a request the producer can send. It relates to maximum record batch size, but it is not a total buffer capacity setting. An oversized record can still be rejected even when `buffer.memory` has plenty of free space.
 
-Khi điều chỉnh kích thước message, cần xem đồng thời giới hạn ở producer, broker và topic, ví dụ `max.request.size`, `message.max.bytes` và `max.message.bytes`. Tên và hành vi chi tiết có thể phụ thuộc phiên bản Kafka.
+When tuning message sizes, check limits on the producer, broker, and topic together, such as `max.request.size`, `message.max.bytes`, and `max.message.bytes`. Exact names and behavior may depend on the Kafka version.
 
-## 4. Khi nào `send()` bị block?
+## 4. When does `send()` block?
 
-### 4.1. Chờ metadata
+### 4.1. Waiting for metadata
 
-Producer cần metadata để biết partition và broker leader. Nếu chưa có metadata cho topic hoặc metadata cần được làm mới, `send()` có thể chờ lấy metadata. Thời gian chờ này thuộc phạm vi `max.block.ms`.
+The producer needs metadata to know the partitions and broker leaders. If metadata for a topic is not yet available or needs refreshing, `send()` may block to fetch metadata. This wait falls under `max.block.ms`.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Topic chưa tồn tại hoặc chưa được tạo xong.
-- Broker bootstrap không truy cập được.
-- DNS, listener hoặc `advertised.listeners` sai.
-- Metadata request bị timeout hoặc cluster chưa sẵn sàng.
+- The topic does not exist yet or has not finished being created.
+- Bootstrap brokers are unreachable.
+- Incorrect DNS, listener, or `advertised.listeners`.
+- Metadata requests time out or the cluster is not ready.
 
-Trong tình huống này, tăng `buffer.memory` không giải quyết được gốc rễ vì producer đang thiếu metadata chứ không nhất thiết thiếu buffer.
+In this situation, increasing `buffer.memory` does not fix the root cause because the producer is missing metadata, not necessarily lacking buffer space.
 
-### 4.2. Chờ cấp phát buffer
+### 4.2. Waiting for buffer allocation
 
-Khi producer đã xác định partition nhưng buffer pool không còn bộ nhớ để cấp phát batch, thread gọi `send()` có thể chờ cho đến khi sender giải phóng buffer hoặc hết `max.block.ms`.
+Once the producer has determined the partition, if the buffer pool does not have memory to allocate a batch, the thread calling `send()` can wait until the sender frees buffers or `max.block.ms` expires.
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng gửi record liên tục
+Application sends records continuously
           |
           v
-Buffer pool còn bộ nhớ?
+Buffer pool has free memory?
       /           \
-    Có             Không
-    |                |
-    v                v
-Đưa record vào    Chờ buffer được giải phóng
-accumulator       hoặc hết max.block.ms
-    |                |
-    v                v
-send() trả về    Buffer có lại?
+    Yes            No
+    |               |
+    v               v
+Enqueue record    Wait for buffer to be freed
+into accumulator  or max.block.ms to expire
+    |               |
+    v               v
+send() returns    Buffer available?
 Future              /    \
-                   Có     Không
-                   |        |
-                   v        v
-               Tiếp tục   TimeoutException
+                  Yes     No
+                   |       |
+                   v       v
+               Continue   TimeoutException
 ```
 
-### 4.3. `max.block.ms` giới hạn điều gì?
+### 4.3. What does `max.block.ms` bound?
 
-`max.block.ms` đặt giới hạn thời gian các thao tác như `KafkaProducer.send()` và `partitionsFor()` có thể chờ metadata hoặc buffer allocation. Nếu không hoàn tất trong giới hạn, producer có thể ném `TimeoutException` ngay từ lời gọi.
+`max.block.ms` sets the time limit that operations like `KafkaProducer.send()` and `partitionsFor()` can wait for metadata or buffer allocation. If not completed within the limit, the producer can throw `TimeoutException` directly from the call.
 
-Lưu ý:
+Notes:
 
-- `max.block.ms` không phải timeout cho toàn bộ quá trình broker xử lý record sau khi `send()` đã trả về.
-- Thời gian thực thi serializer hoặc partitioner do ứng dụng cung cấp không được tính như một timeout tổng quát cho logic tùy chỉnh đó.
-- Nếu `send()` ném exception đồng bộ, callback của record đó không phải cơ chế để nhận lỗi; ứng dụng cần `try/catch` quanh chính lời gọi.
-- Tăng `max.block.ms` chỉ cho producer chờ lâu hơn. Nếu đầu vào tiếp tục vượt khả năng gửi, vấn đề buffer pressure vẫn còn.
+- `max.block.ms` is not a timeout for the entire broker processing of the record after `send()` has returned.
+- Execution time of application-supplied serializers or partitioners is not treated as an overall timeout for that custom logic.
+- If `send()` throws an exception synchronously, that record's callback is not the mechanism to receive the error; the application must use `try/catch` around the call itself.
+- Increasing `max.block.ms` only lets the producer wait longer. If input continues to exceed send capacity, the buffer pressure problem remains.
 
-Ví dụ:
+Example:
 
 ```java
-props.put("max.block.ms", 10_000); // 10 giây
+props.put("max.block.ms", 10_000); // 10 seconds
 
 try {
     producer.send(record, callback);
 } catch (org.apache.kafka.common.errors.TimeoutException ex) {
-    // Có thể là chờ metadata hoặc buffer quá lâu.
-    // Phân loại lỗi và áp dụng backpressure ở tầng ứng dụng.
+    // Could be waiting too long for metadata or buffer.
+    // Classify the error and apply backpressure at the application layer.
     handleSendCouldNotBeEnqueued(record, ex);
 }
 ```
 
-Đừng tự động gửi lại record vô hạn ngay trong `catch`. Nếu lỗi do broker chậm hoặc buffer đã đầy, retry lập tức sẽ làm tăng áp lực và khiến tình trạng quá tải kéo dài.
+Do not automatically retry the record indefinitely right inside `catch`. If the error is due to a slow broker or a full buffer, immediate retrying increases pressure and prolongs the overload.
 
-## 5. Phân biệt ba loại timeout quan trọng
+## 5. Distinguishing three important timeouts
 
-`max.block.ms`, `request.timeout.ms` và `delivery.timeout.ms` điều khiển các giai đoạn khác nhau:
+`max.block.ms`, `request.timeout.ms`, and `delivery.timeout.ms` govern different stages:
 
-| Cấu hình | Thời điểm áp dụng | Ý nghĩa |
+| Configuration | When it applies | Meaning |
 |---|---|---|
-| `max.block.ms` | Trước khi `send()` trả về | Giới hạn chờ metadata hoặc buffer allocation |
-| `request.timeout.ms` | Khi một request đã được gửi | Giới hạn thời gian chờ response của request đó |
-| `delivery.timeout.ms` | Sau khi `send()` trả về | Giới hạn tổng thời gian producer cố gắng giao record, bao gồm batching, request và retry |
+| `max.block.ms` | Before `send()` returns | Bounds waiting for metadata or buffer allocation |
+| `request.timeout.ms` | Once a request has been sent | Bounds waiting for that request's response |
+| `delivery.timeout.ms` | After `send()` returns | Bounds total time the producer tries to deliver the record, including batching, requests, and retries |
 
-Ví dụ timeline:
+Example timeline:
 
 ```text
 T0                  T1                    T2                  T3
 |-------------------|---------------------|-------------------|
-send() được gọi     send() trả Future     Produce request     Kết quả cuối
+send() is called    send() returns Future Produce request     Final outcome
                     ^                     ^                   ^
                     |                     |                   |
               max.block.ms          request.timeout.ms   delivery.timeout.ms
-              chờ metadata/         chờ response         hết hạn tổng thể
+              wait for metadata/    wait for response    overall deadline
               buffer
 ```
 
-Sơ đồ mang tính khái niệm: producer có thể gửi nhiều request và retry trong khoảng delivery deadline. `request.timeout.ms` có thể xảy ra nhiều lần trong một lần giao record; `delivery.timeout.ms` là ngân sách tổng thể để producer báo kết quả cuối cùng.
+Conceptual diagram: the producer can send multiple requests and retries within the delivery deadline. `request.timeout.ms` can occur multiple times during a single record delivery; `delivery.timeout.ms` is the overall budget for the producer to report the final outcome.
 
-Nếu `send()` trả về thành công nhưng broker không phản hồi đúng hạn, Future/callback sẽ hoàn tất theo kết quả retry và delivery timeout. Nếu `send()` chưa thể đưa record vào accumulator vì metadata hoặc buffer, lỗi có thể xuất hiện đồng bộ qua `max.block.ms`.
+If `send()` returns successfully but the broker fails to respond in time, the Future/callback will complete according to retry and delivery timeout outcomes. If `send()` cannot enqueue the record into the accumulator due to metadata or buffer issues, the error can appear synchronously via `max.block.ms`.
 
-## 6. Backpressure hình thành như thế nào?
+## 6. How does backpressure build up?
 
-### 6.1. Tốc độ đầu vào và tốc độ đầu ra
+### 6.1. Input rate vs. output rate
 
-Gọi:
+Let:
 
-- `R_in`: tốc độ ứng dụng tạo và đưa record vào producer.
-- `R_out`: tốc độ producer gửi record thành công và giải phóng buffer.
-- `B`: lượng buffer còn khả dụng.
+- `R_in`: rate at which the application creates and passes records to the producer.
+- `R_out`: rate at which the producer successfully sends records and frees buffers.
+- `B`: amount of available buffer remaining.
 
-Nếu trong một khoảng thời gian dài `R_in > R_out`, lượng dữ liệu chờ tăng. Khi buffer pool đầy, producer bắt đầu chờ cấp phát buffer. Nếu tình trạng kéo dài, `send()` có thể hết `max.block.ms` và ném lỗi.
+If for a sustained period `R_in > R_out`, pending data increases. Once the buffer pool fills, the producer starts waiting for buffer allocation. If the condition persists, `send()` may hit `max.block.ms` and throw an error.
 
-Ví dụ:
+Example:
 
 ```text
-Tốc độ ứng dụng tạo record:  80 MB/s
-Tốc độ producer gửi đi:      50 MB/s
-Chênh lệch tích lũy:         30 MB/s
+Application record generation rate: 80 MB/s
+Producer send rate:                 50 MB/s
+Accumulation delta:                 30 MB/s
 
-Buffer trống ban đầu:        300 MB
-Thời gian lấp đầy xấp xỉ:    300 / 30 = 10 giây
+Initial free buffer:                300 MB
+Approximate time to fill:           300 / 30 = 10 seconds
 ```
 
-Đây là phép tính minh họa, giả định tốc độ ổn định, bỏ qua batching, compression, overhead và thay đổi tốc độ broker. Nó cho thấy tăng buffer có thể kéo dài thời gian hấp thụ burst, nhưng không khắc phục tình trạng mất cân bằng kéo dài.
+This is an illustrative calculation assuming steady rates and ignoring batching, compression, overhead, and broker speed variations. It shows that increasing buffer size can extend burst absorption time, but does not fix a sustained imbalance.
 
-### 6.2. Buffer đầy là dấu hiệu, không phải nguyên nhân gốc duy nhất
+### 6.2. A full buffer is a symptom, not the sole root cause
 
-Producer buffer có thể đầy do:
+The producer buffer can fill up due to:
 
-- Broker xử lý produce request chậm.
-- Network giữa producer và broker bị nghẽn hoặc mất gói.
-- Broker đang rebalance, unavailable hoặc partition leader thay đổi.
-- Lưu lượng đầu vào tăng đột biến.
-- `linger.ms` hoặc batching làm record ở lại accumulator lâu hơn.
-- Producer gửi đến quá nhiều partition và tạo nhiều batch cùng lúc.
-- Callback hoặc thread ứng dụng xử lý kết quả chậm, khiến hệ thống phía trên không giải phóng được công việc đang chờ.
+- The broker processing produce requests slowly.
+- Network congestion or packet loss between producer and broker.
+- Brokers rebalancing, unavailable, or partition leaders changing.
+- Incoming traffic spiking suddenly.
+- `linger.ms` or batching keeping records in the accumulator longer.
+- The producer sending to too many partitions and creating many simultaneous batches.
+- Slow callbacks or application result-handling threads preventing upstream work from clearing.
 
-Chỉ tăng `buffer.memory` khi cần hấp thụ burst ngắn và process có đủ bộ nhớ. Nếu broker chỉ xử lý được 50 MB/s trong khi ứng dụng tạo 80 MB/s liên tục, mọi buffer hữu hạn cuối cùng đều đầy.
+Only increase `buffer.memory` when you need to absorb short bursts and the process has enough memory. If the broker can only handle 50 MB/s while the application continuously generates 80 MB/s, any finite buffer will eventually fill up.
 
-### 6.3. Backpressure cần truyền ngược lên nguồn tạo event
+### 6.3. Backpressure must propagate back to the event source
 
-Nếu producer chỉ block một thread nhưng ứng dụng tiếp tục nhận request và đưa chúng vào một queue không giới hạn, áp lực chỉ chuyển từ buffer Kafka sang heap của ứng dụng. Kết quả có thể là OutOfMemoryError hoặc độ trễ tăng không kiểm soát.
+If the producer only blocks one thread while the application keeps accepting requests and placing them into an unbounded queue, pressure merely shifts from Kafka's buffer to the application heap. The result can be `OutOfMemoryError` or uncontrolled latency growth.
 
-Một hệ thống có backpressure tốt cần giới hạn hàng đợi ở các tầng:
+A system with proper backpressure bounds queues across layers:
 
 ```text
 Incoming requests
@@ -268,13 +268,13 @@ Kafka producer buffer
 Broker capacity
 ```
 
-Khi tầng dưới không theo kịp, tầng trên phải có một hành động rõ ràng: giảm tốc độ nhận, chặn có thời hạn, trả lỗi quá tải, hoặc ghi vào một kho bền vững để xử lý sau. Không nên dùng queue vô hạn để che giấu tình trạng thiếu năng lực xử lý.
+When a lower layer cannot keep up, the upper layer must take explicit action: slow down intake, block with a timeout, return an overload error, or persist to durable storage for later processing. Do not use unbounded queues to hide insufficient processing capacity.
 
-## 7. Thiết kế giới hạn công việc đang chờ
+## 7. Designing limits on pending work
 
-### 7.1. Giới hạn số record in-flight bằng semaphore
+### 7.1. Bounding in-flight records with a semaphore
 
-Một cách đơn giản là giới hạn số record đang chờ kết quả. Khi một record được gửi thành công hoặc thất bại, callback giải phóng một permit. Nếu không còn permit trong khoảng chờ cho phép, ứng dụng áp dụng backpressure ngay ở tầng business.
+A straightforward approach is to bound the number of records awaiting completion. When a record succeeds or fails, the callback releases a permit. If no permit is available within the allowed wait time, the application applies backpressure right at the business layer.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -314,130 +314,130 @@ public void publish(ProducerRecord<String, String> record) throws InterruptedExc
 }
 ```
 
-Ví dụ giới hạn tối đa 500 record đang chờ kết quả và chờ tối đa một giây để lấy permit. `AtomicBoolean` bảo đảm permit chỉ được trả lại một lần trong các nhánh xử lý lỗi. Trong ứng dụng thực tế, `handleFailure` và `handleSuccess` cần nhanh; nếu xử lý lâu, hãy chuyển chúng sang executor có queue giới hạn.
+This example limits pending records to at most 500 and waits at most one second to acquire a permit. `AtomicBoolean` ensures the permit is released only once across error-handling branches. In a real application, `handleFailure` and `handleSuccess` must be fast; if processing takes long, offload them to an executor with a bounded queue.
 
-Giới hạn này là kiểm soát ở tầng ứng dụng. Nó không thay thế `buffer.memory`, vì mỗi record có kích thước khác nhau. 500 record nhỏ có thể chiếm ít bộ nhớ hơn 500 record lớn rất nhiều. Với workload có kích thước record biến động mạnh, có thể cần giới hạn theo byte hoặc kết hợp semaphore với bounded queue.
+This limit is an application-level control. It does not replace `buffer.memory`, because records differ in size. 500 small records can occupy far less memory than 500 large records. For workloads with wide variance in record size, you may need a byte-based limit or a combination of semaphore and bounded queue.
 
-### 7.2. Dùng queue có giới hạn
+### 7.2. Using a bounded queue
 
-Nếu business thread không nên gọi producer trực tiếp, có thể đưa event vào `ArrayBlockingQueue` và dùng một hoặc nhiều worker để gửi. Queue cần có capacity cố định và chính sách khi đầy.
+If business threads should not call the producer directly, events can be placed into an `ArrayBlockingQueue` and sent by one or more workers. The queue must have a fixed capacity and a policy when full.
 
 ```java
 BlockingQueue<OrderEvent> queue = new ArrayBlockingQueue<>(1_000);
 
 public boolean submit(OrderEvent event) {
-    return queue.offer(event); // false nếu queue đã đầy
+    return queue.offer(event); // false if the queue is full
 }
 ```
 
-Khi `offer()` trả về `false`, ứng dụng phải quyết định trả lỗi cho caller, thử lại có giới hạn, lưu event vào outbox hoặc áp dụng chính sách nghiệp vụ khác. Không nên bỏ qua giá trị trả về rồi giả định event đã được nhận.
+When `offer()` returns `false`, the application must decide to return an error to the caller, retry with limits, save the event to an outbox, or apply another business policy. Do not ignore the return value and assume the event was accepted.
 
-Nếu dùng `put()` thay cho `offer()`, thread gọi sẽ block cho đến khi queue có chỗ. Đây cũng là backpressure, nhưng cần giới hạn thời gian hoặc kiểm soát lifecycle để tránh làm nghẽn thread pool phía trên.
+If using `put()` instead of `offer()`, the calling thread blocks until space becomes available. This is also backpressure, but requires timeouts or lifecycle controls to avoid stalling upstream thread pools.
 
-### 7.3. Giới hạn theo byte
+### 7.3. Bounding by bytes
 
-Giới hạn số record phù hợp khi kích thước payload tương đối đồng đều. Nếu một record có thể lớn gấp hàng trăm lần record khác, nên ước lượng serialized size và quản lý ngân sách byte.
+Record-count limits work well when payload sizes are fairly uniform. If one record can be hundreds of times larger than another, estimate serialized size and manage a byte budget.
 
-Một bộ giới hạn theo byte có thể:
+A byte-based limiter can:
 
-1. Ước lượng hoặc đo kích thước serialized key/value.
-2. Giữ một ngân sách byte tối đa cho record đang chờ.
-3. Từ chối hoặc chờ khi không còn ngân sách.
-4. Hoàn trả ngân sách khi callback hoàn tất.
+1. Estimate or measure serialized key/value size.
+2. Maintain a maximum byte budget for pending records.
+3. Reject or wait when budget is exhausted.
+4. Return the budget when the callback completes.
 
-Kích thước trước serialize có thể khác kích thước sau serialize hoặc sau compression. Vì vậy, giới hạn byte của ứng dụng là cơ chế kiểm soát gần đúng; vẫn cần theo dõi buffer metrics của Kafka producer.
+Pre-serialization size can differ from post-serialization or post-compression size. Thus, an application byte limit is an approximate control; you still need to monitor Kafka producer buffer metrics.
 
-## 8. Điều chỉnh producer khi buffer pressure tăng
+## 8. Tuning the producer when buffer pressure rises
 
-Không có một bộ giá trị đúng cho mọi ứng dụng. Hãy điều chỉnh dựa trên dấu hiệu đo được:
+There is no single set of values right for every application. Tune based on measured signals:
 
-| Quan sát | Hướng kiểm tra/điều chỉnh |
+| Observation | Investigation/tuning direction |
 |---|---|
-| `buffer-available-bytes` liên tục gần 0 | Kiểm tra producer throughput, broker/network và số record đang chờ; cân nhắc tăng buffer nếu chỉ là burst ngắn |
-| `waiting-threads` tăng | `send()` đang phải chờ buffer; kiểm tra tốc độ đầu vào và tốc độ giải phóng batch |
-| `record-queue-time-avg/max` tăng | Record ở lâu trong accumulator; kiểm tra `linger.ms`, batch, broker response và tải partition |
-| Batch size trung bình nhỏ | Xem số record theo partition, `linger.ms`, tần suất flush và tốc độ đầu vào |
-| Produce request latency tăng | Điều tra broker, network, request queue và disk; tăng buffer đơn thuần chỉ trì hoãn lúc đầy |
-| Retry/error rate tăng | Kiểm tra broker availability, timeout, leader changes và network |
-| Heap/container memory gần giới hạn | Không tăng `buffer.memory` trước khi dự trù toàn bộ bộ nhớ process |
+| `buffer-available-bytes` stays near 0 | Check producer throughput, broker/network, and pending records; consider increasing buffer if only short bursts |
+| `waiting-threads` increases | `send()` is waiting for buffers; check input rate and batch drain rate |
+| `record-queue-time-avg/max` increases | Records sit long in the accumulator; check `linger.ms`, batching, broker responses, and partition load |
+| Small average batch size | Check per-partition record count, `linger.ms`, flush frequency, and input rate |
+| Produce request latency increases | Investigate broker, network, request queue, and disk; merely increasing buffer only delays filling up |
+| Retry/error rate increases | Check broker availability, timeouts, leader changes, and network |
+| Heap/container memory near limit | Do not increase `buffer.memory` before budgeting total process memory |
 
-### 8.1. Khi nào tăng `buffer.memory`?
+### 8.1. When to increase `buffer.memory`?
 
-Tăng `buffer.memory` có thể phù hợp khi:
+Increasing `buffer.memory` can be appropriate when:
 
-- Lưu lượng tăng theo burst ngắn, sau đó giảm về mức broker có thể xử lý.
-- Sender vẫn giải phóng buffer đều nhưng buffer hiện tại quá nhỏ để hấp thụ burst.
-- Process còn đủ heap/RAM và số producer/partition đã được tính đến.
-- Metric cho thấy chờ buffer chứ không phải chờ metadata hoặc broker/network lỗi kéo dài.
+- Traffic increases in short bursts and then returns to levels the broker can handle.
+- The sender drains buffers steadily, but the current buffer is too small to absorb the burst.
+- The process has sufficient heap/RAM and the number of producers/partitions has been accounted for.
+- Metrics show waiting on buffers rather than waiting on metadata or prolonged broker/network failures.
 
-Không nên tăng buffer khi:
+Do not increase the buffer when:
 
-- Tốc độ đầu vào cao hơn năng lực broker liên tục.
-- Producer bị nghẽn do broker unavailable hoặc network partition.
-- Ứng dụng có queue vô hạn phía trước producer.
-- Heap/container đã gần giới hạn.
-- Nhiều producer instance cùng tăng buffer khiến tổng memory vượt ngân sách.
+- Input rate continuously exceeds broker capacity.
+- The producer is stalled due to unavailable brokers or network partitions.
+- The application has an unbounded queue in front of the producer.
+- Heap/container is already near its limit.
+- Multiple producer instances increasing buffers together would push total memory over budget.
 
-### 8.2. Khi nào điều chỉnh `batch.size` và `linger.ms`?
+### 8.2. When to adjust `batch.size` and `linger.ms`?
 
-Nếu batch nhỏ do lưu lượng thấp trên từng partition, tăng `linger.ms` có thể cho producer thêm thời gian gom record. Nếu workload có nhiều record cùng partition, tăng `batch.size` có thể cải thiện batching và compression.
+If batches are small due to low per-partition traffic, increasing `linger.ms` can give the producer more time to group records. If the workload has many records per partition, increasing `batch.size` can improve batching and compression.
 
-Nếu batch đã lớn nhưng broker không thể xử lý đủ nhanh, tăng batch hoặc linger có thể chỉ làm record nằm trong buffer lâu hơn. Hãy đo throughput, latency, batch-size và queue-time trước khi thay đổi.
+If batches are already large but the broker cannot process them fast enough, increasing batch size or linger may just keep records in the buffer longer. Measure throughput, latency, batch size, and queue time before making changes.
 
-### 8.3. Khi nào tăng `max.block.ms`?
+### 8.3. When to increase `max.block.ms`?
 
-Tăng `max.block.ms` chỉ hợp lý khi ứng dụng chấp nhận chờ lâu hơn để metadata hoặc buffer được giải phóng và việc chờ đó là tạm thời. Nếu cần SLA phản hồi thấp, chờ lâu hơn có thể làm thread request bị chiếm dụng và tạo hàng đợi ở các tầng trên.
+Increasing `max.block.ms` only makes sense when the application accepts waiting longer for metadata or buffers to free and that wait is temporary. If a low response SLA is required, waiting longer can tie up request threads and build queues in upper layers.
 
-Khi `max.block.ms` hết hạn thường xuyên, hãy điều tra lý do producer không lấy được metadata hoặc buffer. Không dùng giá trị rất lớn để che giấu tình trạng broker không theo kịp.
+When `max.block.ms` expires frequently, investigate why the producer cannot obtain metadata or buffers. Do not use a huge value to mask a broker that cannot keep up.
 
-## 9. Quan sát producer buffer và backpressure
+## 9. Monitoring producer buffers and backpressure
 
-### 9.1. Các metric hữu ích
+### 9.1. Useful metrics
 
-Kafka producer cung cấp metric qua `producer.metrics()` và JMX. Tên metric cụ thể có thể khác theo phiên bản client và hệ thống exporter; các metric thường hữu ích gồm:
+The Kafka producer exposes metrics via `producer.metrics()` and JMX. Exact metric names can vary by client version and exporter; commonly useful metrics include:
 
-| Metric | Ý nghĩa vận hành |
+| Metric | Operational meaning |
 |---|---|
-| `buffer-available-bytes` | Số byte buffer còn khả dụng |
-| `buffer-total-bytes` | Tổng dung lượng buffer pool |
-| `waiting-threads` | Số thread đang chờ buffer allocation |
-| `bufferpool-wait-time-total` | Tổng thời gian chờ buffer pool |
-| `record-queue-time-avg` / `record-queue-time-max` | Thời gian record ở trong queue/accumulator trước khi gửi |
-| `batch-size-avg` / `batch-size-max` | Kích thước batch được gửi |
-| `records-per-request-avg` | Số record trung bình trong mỗi request |
-| `request-latency-avg` / `request-latency-max` | Độ trễ request đến broker |
-| `record-retry-rate` / `record-error-rate` | Tỷ lệ retry và lỗi record |
+| `buffer-available-bytes` | Available buffer bytes remaining |
+| `buffer-total-bytes` | Total capacity of the buffer pool |
+| `waiting-threads` | Number of threads waiting for buffer allocation |
+| `bufferpool-wait-time-total` | Total time spent waiting on the buffer pool |
+| `record-queue-time-avg` / `record-queue-time-max` | Time records spend in the queue/accumulator before sending |
+| `batch-size-avg` / `batch-size-max` | Size of batches sent |
+| `records-per-request-avg` | Average number of records per request |
+| `request-latency-avg` / `request-latency-max` | Request latency to the broker |
+| `record-retry-rate` / `record-error-rate` | Record retry and error rates |
 
-Không phải mọi metric đều xuất hiện dưới cùng tên ở mọi phiên bản. Hãy kiểm tra `producer.metrics()` hoặc danh sách MBean thực tế trước khi cấu hình dashboard và alert.
+Not every metric appears under the exact same name in every version. Check `producer.metrics()` or the actual MBean list before configuring dashboards and alerts.
 
-### 9.2. Theo dõi cùng metric của ứng dụng và broker
+### 9.2. Correlate with application and broker metrics
 
-Metric producer chỉ cho thấy một phần bức tranh. Cần đối chiếu:
+Producer metrics only show part of the picture. Correlate:
 
-- Tốc độ ứng dụng nhận event và tốc độ gọi `send()`.
-- Số record đang in-flight và độ dài queue ứng dụng.
-- Producer buffer availability và thời gian chờ buffer.
-- Produce request latency, retry và lỗi.
-- Broker request queue, CPU, disk latency và network throughput.
-- Consumer lag nếu consumer xử lý chậm làm downstream pipeline bị nghẽn.
+- Application event intake rate and `send()` call rate.
+- Number of in-flight records and application queue length.
+- Producer buffer availability and buffer wait time.
+- Produce request latency, retries, and errors.
+- Broker request queue, CPU, disk latency, and network throughput.
+- Consumer lag if slow consumers are backing up downstream pipelines.
 
-Nếu buffer giảm trong khi broker request latency tăng, có thể broker/network đang làm chậm tốc độ giải phóng buffer. Nếu buffer giảm ngay sau burst nhưng phục hồi nhanh, có thể buffer chỉ đang hấp thụ burst bình thường.
+If buffer availability drops while broker request latency rises, the broker/network may be slowing buffer release. If buffer availability drops briefly during a burst and recovers quickly, the buffer may simply be absorbing normal bursts.
 
-### 9.3. Alert theo xu hướng
+### 9.3. Trend-based alerting
 
-Không nên chỉ cảnh báo khi buffer bằng 0. Hãy kết hợp:
+Do not alert only when available buffer hits 0. Combine:
 
-- Buffer availability thấp liên tục trong một khoảng thời gian.
-- `waiting-threads` lớn hơn 0 hoặc tăng nhanh.
-- Buffer pool wait time tăng.
-- Record queue time và produce latency vượt ngưỡng SLA.
-- Ứng dụng bắt đầu từ chối event do queue/in-flight limit.
+- Sustained low buffer availability over a time window.
+- `waiting-threads` greater than 0 or rising rapidly.
+- Increasing buffer pool wait time.
+- Record queue time and produce latency exceeding SLA thresholds.
+- Application starting to reject events due to queue/in-flight limits.
 
-Một cảnh báo sớm cho phép giảm tốc độ đầu vào hoặc mở rộng năng lực broker trước khi producer liên tục ném timeout.
+Early alerts allow throttling input rates or scaling broker capacity before the producer continuously throws timeouts.
 
-## 10. Ví dụ cấu hình và chẩn đoán
+## 10. Configuration and diagnostics example
 
-### 10.1. Cấu hình minh họa
+### 10.1. Illustrative configuration
 
 ```java
 Properties props = new Properties();
@@ -455,64 +455,64 @@ props.put("delivery.timeout.ms", 120_000);
 KafkaProducer<String, String> producer = new KafkaProducer<>(props);
 ```
 
-Các giá trị chỉ nhằm minh họa mối quan hệ giữa cấu hình. Trong Kafka client hiện đại, `delivery.timeout.ms` phải đáp ứng các ràng buộc liên quan đến `request.timeout.ms` và `linger.ms`; kiểm tra validation và tài liệu của phiên bản đang dùng. Không sao chép nguyên bộ giá trị này vào production mà chưa đo tải.
+These values only illustrate relationships between settings. In modern Kafka clients, `delivery.timeout.ms` must satisfy constraints involving `request.timeout.ms` and `linger.ms`; check validation rules and documentation for your version. Do not copy this exact set of values into production without load testing.
 
-### 10.2. Phân biệt ba tình huống
+### 10.2. Distinguishing three scenarios
 
-**Tình huống A: thiếu metadata**
+**Scenario A: missing metadata**
 
-- `send()` chờ trước khi trả Future.
-- Log có thể báo metadata request timeout hoặc broker không truy cập được.
-- Tăng `buffer.memory` không giải quyết được vấn đề.
-- Kiểm tra bootstrap server, DNS, listener, topic và quyền truy cập.
+- `send()` blocks before returning a Future.
+- Logs may report metadata request timeouts or unreachable brokers.
+- Increasing `buffer.memory` does not solve the issue.
+- Check bootstrap servers, DNS, listeners, topics, and permissions.
 
-**Tình huống B: buffer pool cạn**
+**Scenario B: buffer pool exhausted**
 
-- `buffer-available-bytes` gần 0.
-- `waiting-threads` hoặc buffer pool wait time tăng.
-- `send()` có thể ném `TimeoutException` khi hết `max.block.ms`.
-- Kiểm tra tốc độ đầu vào, batch drain, broker latency, partition count và backpressure ở ứng dụng.
+- `buffer-available-bytes` is near 0.
+- `waiting-threads` or buffer pool wait time increases.
+- `send()` may throw `TimeoutException` when `max.block.ms` expires.
+- Check input rate, batch drain, broker latency, partition count, and application backpressure.
 
-**Tình huống C: record đã được gửi nhưng broker phản hồi chậm**
+**Scenario C: record sent, broker responds slowly**
 
-- `send()` đã trả Future.
-- Request latency tăng hoặc producer retry.
-- Kết quả cuối cùng được báo qua Future/callback khi hoàn tất hoặc hết delivery timeout.
-- Kiểm tra broker, network, `request.timeout.ms` và `delivery.timeout.ms`.
+- `send()` has already returned a Future.
+- Request latency increases or the producer retries.
+- Final outcome is reported via Future/callback upon completion or delivery timeout expiration.
+- Check broker, network, `request.timeout.ms`, and `delivery.timeout.ms`.
 
-Ba tình huống có thể cùng xuất hiện khi cluster quá tải, nhưng cần xác định điểm nghẽn đầu tiên trước khi thay đổi cấu hình.
+All three scenarios can occur together when a cluster is overloaded, so identify the primary bottleneck before changing configurations.
 
-## 11. Checklist thiết kế backpressure
+## 11. Backpressure design checklist
 
-Trước khi triển khai producer, hãy xác nhận:
+Before deploying a producer, verify:
 
-- `buffer.memory` phù hợp với ngân sách bộ nhớ toàn process và container.
-- `batch.size` và `linger.ms` phù hợp với throughput, latency và số partition.
-- `max.block.ms` phù hợp với thời gian chờ metadata/buffer mà ứng dụng chấp nhận.
-- `request.timeout.ms` và `delivery.timeout.ms` được thiết kế theo SLA và khả năng retry.
-- Ứng dụng bắt lỗi đồng bộ từ `send()` và lỗi bất đồng bộ qua callback/Future.
-- Queue ứng dụng và số record in-flight có giới hạn.
-- Khi queue đầy, ứng dụng có chính sách rõ ràng: block có thời hạn, trả lỗi, giảm tốc độ hoặc lưu bền vững.
-- Callback ngắn và không làm nghẽn sender thread.
-- Metric buffer availability, waiting threads, queue time và request latency được theo dõi.
-- Alert phát hiện buffer pressure trước khi liên tục hết `max.block.ms`.
-- Tăng buffer chỉ để hấp thụ burst có giới hạn, không dùng để che giấu throughput thiếu hụt kéo dài.
+- `buffer.memory` fits within overall process and container memory budgets.
+- `batch.size` and `linger.ms` match throughput, latency, and partition count.
+- `max.block.ms` fits the metadata/buffer wait time the application can tolerate.
+- `request.timeout.ms` and `delivery.timeout.ms` are designed around SLA and retry capacity.
+- The application catches synchronous errors from `send()` and asynchronous errors via callback/Future.
+- Application queues and in-flight record counts are bounded.
+- When queues fill, the application has a clear policy: bounded wait, return error, throttle, or persist durably.
+- Callbacks are short and do not stall the sender thread.
+- Metrics for buffer availability, waiting threads, queue time, and request latency are monitored.
+- Alerts detect buffer pressure before `max.block.ms` repeatedly expires.
+- Buffer increases are used only to absorb bounded bursts, not to hide sustained throughput deficits.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. `buffer.memory` được dùng cho phần nào trong Kafka producer?
-2. Vì sao `buffer.memory` không phải giới hạn tổng heap của process?
-3. `batch.size` khác `buffer.memory` ở phạm vi áp dụng nào?
-4. `linger.ms` giúp tăng batch size như thế nào và có đánh đổi gì?
-5. Những tình huống nào khiến `send()` phải chờ trước khi trả về?
-6. `max.block.ms` giới hạn việc chờ nào và không giới hạn việc gì?
-7. `max.block.ms` khác `request.timeout.ms` và `delivery.timeout.ms` ra sao?
-8. Vì sao tăng `buffer.memory` không giải quyết được tình trạng `R_in` cao hơn `R_out` liên tục?
-9. Làm thế nào dùng semaphore hoặc bounded queue để giới hạn số record đang chờ?
-10. Những metric nào giúp phân biệt thiếu buffer với broker/network phản hồi chậm?
-11. Vì sao queue không giới hạn phía trước producer chỉ chuyển vị trí xảy ra quá tải?
-12. Khi `send()` ném `TimeoutException` đồng bộ, callback có nhận lỗi đó không? Ứng dụng cần làm gì?
+1. Which part of the Kafka producer uses `buffer.memory`?
+2. Why is `buffer.memory` not the total heap limit of the process?
+3. How does `batch.size` differ from `buffer.memory` in scope?
+4. How does `linger.ms` help increase batch size, and what is the trade-off?
+5. What situations cause `send()` to wait before returning?
+6. What waiting does `max.block.ms` bound, and what does it not bound?
+7. How does `max.block.ms` differ from `request.timeout.ms` and `delivery.timeout.ms`?
+8. Why does increasing `buffer.memory` not fix a situation where `R_in` stays higher than `R_out` continuously?
+9. How can a semaphore or bounded queue be used to limit pending records?
+10. Which metrics help distinguish buffer exhaustion from slow broker/network responses?
+11. Why does an unbounded queue in front of the producer merely relocate where overload occurs?
+12. When `send()` throws `TimeoutException` synchronously, does the callback receive that error? What must the application do?
 
-## Kết luận
+## Conclusion
 
-`buffer.memory` cung cấp vùng đệm hữu hạn cho record đang chờ gửi; `batch.size` và `linger.ms` quyết định cách gom batch; `max.block.ms` giới hạn thời gian `send()` chờ metadata hoặc buffer. Nếu ứng dụng tạo record nhanh hơn producer có thể gửi trong thời gian dài, buffer sẽ đầy và backpressure cần truyền ngược lên nguồn tạo event. Kết hợp giới hạn in-flight, queue có giới hạn, xử lý timeout rõ ràng và metric producer/broker giúp hệ thống giữ được độ trễ cùng mức sử dụng bộ nhớ trong giới hạn có thể vận hành.
+`buffer.memory` provides a finite buffer for records waiting to be sent; `batch.size` and `linger.ms` determine how batches are grouped; `max.block.ms` bounds how long `send()` waits for metadata or buffer space. If the application generates records faster than the producer can send them over an extended period, the buffer fills up and backpressure must propagate upstream to the event source. Combining in-flight limits, bounded queues, explicit timeout handling, and producer/broker metrics keeps latency and memory usage within operable bounds.

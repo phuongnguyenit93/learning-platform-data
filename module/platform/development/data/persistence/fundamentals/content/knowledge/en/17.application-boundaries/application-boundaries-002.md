@@ -1,79 +1,79 @@
-# Vai trò của DAO, Repository và lớp truy cập dữ liệu
+# Roles of DAO, Repository, and the Data Access Layer
 
-Một ứng dụng Java cần lưu đơn hàng, truy vấn sản phẩm, cập nhật trạng thái thanh toán và đọc dữ liệu báo cáo. Nếu mọi service đều tự viết SQL, quản lý connection và diễn giải các cột trong database, mã nguồn sẽ nhanh chóng phụ thuộc vào cấu trúc lưu trữ: đổi schema kéo theo sửa nhiều nơi, khó kiểm thử nghiệp vụ, khó kiểm soát giao dịch và dễ phát sinh lỗi khi nhiều thao tác cùng chạy.
+A Java application needs to save orders, query products, update payment status, and read reporting data. If every service writes its own SQL, manages connections, and interprets database columns, the codebase quickly becomes coupled to the storage structure: schema changes force edits across many places, business logic becomes hard to test, transactions are difficult to control, and bugs easily arise under concurrent execution.
 
-**DAO, Repository và lớp truy cập dữ liệu** giúp thiết kế ranh giới rõ ràng giữa nghiệp vụ và persistence. Tuy nhiên ba thuật ngữ này không hoàn toàn đồng nghĩa, và đặt tên lớp là Repository không tự làm mã nguồn tách khỏi database.
+**DAO, Repository, and the data access layer** help establish a clear boundary between business logic and persistence. However, these three terms are not strictly synonymous, and naming a class `Repository` does not automatically decouple the codebase from the database.
 
-Bài thuộc chương **Ranh giới ứng dụng** trong module **DATA_PERSISTENCE_FUNDAMENTALS**. Người học sẽ kết nối các kiến thức về mô hình dữ liệu, SQL, chỉ mục, giao dịch, cô lập, quản lý kết nối, lỗi và tối ưu hiệu năng với cách tổ chức mã Java trong một hệ thống có thể bảo trì.
+This lesson belongs to the **Application Boundaries** chapter in the **DATA_PERSISTENCE_FUNDAMENTALS** module. Learners will connect concepts of data modeling, SQL, indexes, transactions, isolation, connection management, errors, and performance tuning to how Java code is organized in a maintainable system.
 
-> **Thông điệp chính:** tầng ứng dụng quyết định *cần hoàn thành nghiệp vụ gì*; domain quyết định *quy tắc nghiệp vụ nào phải đúng*; tầng truy cập dữ liệu quyết định *đọc và ghi vào hệ thống lưu trữ bằng cách nào*. Repository hay DAO là công cụ để biểu diễn ranh giới này, không phải một bảo đảm tự động.
+> **Key takeaway:** the application layer decides *what business operation needs to complete*; the domain decides *which business rules must hold*; the data access layer decides *how to read from and write to storage*. A Repository or DAO is a tool to express this boundary, not an automatic guarantee.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **DAO (Data Access Object)**, **Repository** và **data access layer/persistence adapter** theo trách nhiệm và mức trừu tượng.
-- Đặt interface truy cập dữ liệu ở vị trí hợp lý so với domain, application service và hạ tầng database.
-- Thiết kế method theo ý nghĩa nghiệp vụ hoặc nhu cầu truy vấn, tránh đưa JDBC/JPA và cấu trúc bảng vào domain một cách không cần thiết.
-- Dùng JDBC/JdbcTemplate, Spring Data JPA hoặc ORM như những lựa chọn triển khai, không xem chúng là định nghĩa của domain.
-- Xác định tầng sở hữu transaction, connection, ánh xạ dữ liệu và phân loại lỗi.
-- Bảo vệ invariant và khả năng xử lý đồng thời bằng constraint, cập nhật nguyên tử, optimistic locking hoặc isolation phù hợp.
-- Tổ chức luồng đọc, ghi và truy vấn báo cáo mà không tạo một repository quá lớn.
-- Kiểm thử riêng logic nghiệp vụ và hành vi persistence thật bằng database phù hợp.
-- Nhận diện các anti-pattern như generic repository quá trừu tượng, query leak, N+1, Open Session in View và service chỉ đóng vai trò chuyển tiếp.
+- Distinguish **DAO (Data Access Object)**, **Repository**, and **data access layer/persistence adapter** by responsibility and level of abstraction.
+- Place data access interfaces appropriately relative to the domain, application services, and database infrastructure.
+- Design methods around business intent or query needs, avoiding unnecessary leakage of JDBC/JPA and table structures into the domain.
+- Use JDBC/JdbcTemplate, Spring Data JPA, or an ORM as implementation choices rather than treating them as the domain definition.
+- Identify which layer owns transactions, connections, data mapping, and error classification.
+- Protect invariants and concurrency using constraints, atomic updates, optimistic locking, or appropriate isolation.
+- Organize read flows, write flows, and reporting queries without creating an oversized repository.
+- Test business logic separately and verify real persistence behavior against an appropriate database.
+- Recognize anti-patterns such as overly generic repositories, query leaks, N+1 queries, Open Session in View, and pass-through services.
 
-## 2. Bức tranh tổng thể về ranh giới ứng dụng
+## 2. Big Picture of the Application Boundary
 
-Xét ứng dụng đặt hàng có các phần:
+Consider an ordering application with these parts:
 
-- **HTTP controller:** nhận request, xác thực dữ liệu đầu vào và chuyển sang use case.
-- **Application service:** điều phối luồng đặt hàng, xác định transaction boundary và kết quả trả về.
-- **Domain model:** mô tả Order, trạng thái hợp lệ và quy tắc chuyển trạng thái.
-- **Repository port:** cung cấp thao tác cần thiết để lưu/lấy các đối tượng hoặc trạng thái phục vụ nghiệp vụ.
-- **Persistence adapter / DAO:** ánh xạ thao tác đó thành SQL/JPA, quản lý tương tác với DB.
-- **Database:** cưỡng chế khóa chính, khóa ngoại, UNIQUE, CHECK, transaction và các đảm bảo lưu trữ.
+- **HTTP controller:** receives requests, validates input data, and delegates to a use case.
+- **Application service:** orchestrates the ordering flow, defines the transaction boundary, and returns the result.
+- **Domain model:** describes `Order`, valid states, and state-transition rules.
+- **Repository port:** provides the operations needed to store/retrieve domain objects or state.
+- **Persistence adapter / DAO:** maps those operations into SQL/JPA and manages database interactions.
+- **Database:** enforces primary keys, foreign keys, `UNIQUE`, `CHECK`, transactions, and storage guarantees.
 
 ~~~mermaid
 flowchart TD
     H["HTTP Controller"] --> A["Application Service / Use Case"]
     A --> D["Domain Model + Invariants"]
     A --> P["OrderRepository interface (port)"]
-    P -. "được triển khai bởi" .-> J["JdbcOrderRepository / JpaOrderRepository"]
+    P -. "implemented by" .-> J["JdbcOrderRepository / JpaOrderRepository"]
     J --> Q["SQL / JPA / DAO / Row Mapper"]
     Q --> DB[("Relational Database")]
-    A --> O["Outbox / other ports khi cần"]
+    A --> O["Outbox / other ports when needed"]
 ~~~
 
-Mũi tên nét đứt thể hiện quan hệ triển khai interface; không có nghĩa ở thời điểm chạy service sẽ bỏ qua adapter. Một ứng dụng nhỏ có thể không cần đầy đủ tất cả các lớp này. Mục đích của sơ đồ là phân biệt **trách nhiệm và chiều phụ thuộc**, chứ không phải bắt buộc tạo một lớp Java cho mỗi hình chữ nhật.
+The dashed arrow represents interface implementation; it does not mean the service bypasses the adapter at runtime. A small application may not need every one of these layers. The diagram aims to distinguish **responsibilities and dependency direction**, not mandate a Java class for every rectangle.
 
-### 2.1. Phân biệt ba câu hỏi
+### 2.1. Distinguishing Three Questions
 
-| Câu hỏi | Thành phần thường trả lời | Ví dụ |
+| Question | Component That Typically Answers | Example |
 |---|---|---|
-| “Cho phép hủy đơn lúc này không?” | Domain hoặc application policy | Chỉ đơn PENDING mới được hủy |
-| “Cần lưu những thay đổi nào cùng transaction?” | Application service/transaction boundary | Đổi trạng thái đơn và ghi outbox event |
-| “Thực thi UPDATE và ánh xạ cột thế nào?” | Persistence adapter/DAO | SQL có WHERE tenant_id, id và version |
+| "Is cancelling the order allowed right now?" | Domain or application policy | Only `PENDING` orders can be cancelled |
+| "Which changes must be saved in the same transaction?" | Application service/transaction boundary | Change order status and write outbox event |
+| "How is the UPDATE executed and how are columns mapped?" | Persistence adapter/DAO | SQL with `WHERE` on `tenant_id`, `id`, and `version` |
 
-Nếu method xử lý nghiệp vụ trực tiếp cài DataSource, PreparedStatement, biết tên bảng và tự đóng connection, ranh giới đang bị trộn lẫn. Nếu DAO quyết định khi nào hoàn tiền, gửi email hay chọn chính sách hủy đơn, DAO cũng đang gánh trách nhiệm ngoài persistence.
+If a business-logic method directly imports `DataSource` and `PreparedStatement`, knows table names, and closes connections itself, boundaries are mixed. If a DAO decides when to issue a refund, send an email, or select a cancellation policy, the DAO is also taking on responsibilities outside persistence.
 
-## 3. DAO là gì?
+## 3. What Is a DAO?
 
-**DAO (Data Access Object)** là đối tượng đóng gói cách ứng dụng tiếp cận một nguồn dữ liệu cụ thể. DAO thường gần với thao tác truy vấn, câu SQL, bảng, view hoặc kết quả truy vấn.
+A **DAO (Data Access Object)** is an object that encapsulates how an application accesses a specific data source. A DAO typically stays close to queries, SQL statements, tables, views, or query results.
 
-Ví dụ những trách nhiệm phù hợp:
+Examples of appropriate responsibilities:
 
-- Đọc hàng order theo tenant_id và id.
-- INSERT hoặc UPDATE record bằng prepared statement.
-- Ánh xạ ResultSet/JPA projection thành một kiểu dữ liệu được định nghĩa.
-- Thi hành phân trang, sắp xếp, batch DML và trả số hàng bị tác động.
-- Chuyển lỗi hạ tầng thành nhóm lỗi để tầng gọi có thể xử lý theo hợp đồng.
-- Không tự quyết định điều kiện nghiệp vụ phức tạp ngoài hợp đồng truy cập dữ liệu.
+- Reading an `orders` row by `tenant_id` and `id`.
+- `INSERT` or `UPDATE` of a record using a prepared statement.
+- Mapping a `ResultSet`/JPA projection to a defined data type.
+- Executing pagination, sorting, batch DML, and returning affected row counts.
+- Translating infrastructure errors into error categories that callers can handle per contract.
+- Avoiding complex business-condition decisions outside the data access contract.
 
-Một DAO thường trả về các kiểu như OrderRow, InvoiceProjection, PageResult hoặc DTO báo cáo. Nó có thể dùng JDBC, JPA, jOOQ, mapper framework hay một REST storage API tùy hệ thống.
+A DAO commonly returns types like `OrderRow`, `InvoiceProjection`, `PageResult`, or reporting DTOs. Depending on the system, it may use JDBC, JPA, jOOQ, a mapper framework, or a REST storage API.
 
-### 3.1. Ví dụ DAO dùng JDBC
+### 3.1. Example DAO Using JDBC
 
-Giả sử bảng orders lưu id UUID, tenant_id, status, total_amount và version:
+Suppose the `orders` table stores a UUID `id`, `tenant_id`, `status`, `total_amount`, and `version`:
 
 ~~~sql
 CREATE TABLE orders (
@@ -90,7 +90,7 @@ CREATE INDEX idx_orders_tenant_created
     ON orders (tenant_id, created_at DESC, id DESC);
 ~~~
 
-Một DAO sử dụng JdbcTemplate có thể đơn giản như sau:
+A DAO using `JdbcTemplate` can be as simple as:
 
 ~~~java
 public record OrderRow(
@@ -147,21 +147,21 @@ public class JdbcOrderDao {
 }
 ~~~
 
-DAO biết SQL và tên cột; application service không cần biết chúng. Method changeStatus trả số hàng cập nhật để caller phát hiện không tìm thấy bản ghi hoặc không còn đúng status/version. Việc phân biệt các nguyên nhân có thể cần đọc lại hoặc một error contract rõ ràng.
+The DAO knows SQL and column names; the application service does not need to know them. The `changeStatus` method returns the updated row count so the caller can detect missing records or mismatched status/version. Distinguishing between causes may require re-reading or a clear error contract.
 
-**Lưu ý:** annotation @Repository của Spring đánh dấu stereotype và có thể tham gia cơ chế dịch ngoại lệ. Nó **không** tự biến mọi class được đánh dấu thành Repository theo định nghĩa DDD, cũng không tự tạo transaction quanh toàn bộ use case.
+**Note:** Spring's `@Repository` annotation marks a stereotype and can participate in exception translation. It does **not** automatically turn every annotated class into a DDD Repository, nor does it create a transaction around an entire use case.
 
-### 3.2. DAO theo bảng hay theo nhiệm vụ?
+### 3.2. DAO per Table or per Task?
 
-Không bắt buộc một DAO tương ứng chính xác một bảng. Một OrderReadDao có thể JOIN orders, order_items và customers để trả OrderDetailsProjection; một PaymentLedgerDao có thể ghi các bảng ledger liên quan trong cùng transaction. Cần cân bằng giữa khả năng tái sử dụng và ranh giới nghiệp vụ.
+A DAO does not have to correspond strictly one-to-one with a table. An `OrderReadDao` may JOIN `orders`, `order_items`, and `customers` to return `OrderDetailsProjection`; a `PaymentLedgerDao` may write to related ledger tables in the same transaction. Balance reusability with business boundaries.
 
-Các tên DAO quá tổng quát như DatabaseDao hoặc CommonSqlHelper thường che khuất hợp đồng. Ngược lại, tạo hàng trăm DAO chỉ làm một method gọi lại JdbcTemplate mà không bổ sung ý nghĩa cũng làm kiến trúc cồng kềnh.
+Overly generic DAO names like `DatabaseDao` or `CommonSqlHelper` often obscure contracts. Conversely, creating hundreds of DAOs that each contain a single pass-through method wrapping `JdbcTemplate` without adding meaning bloats the architecture.
 
-## 4. Repository là gì?
+## 4. What Is a Repository?
 
-Trong thiết kế domain-oriented, **Repository** biểu diễn tập hợp các đối tượng nghiệp vụ, thường là **aggregate root**, như thể chúng là một bộ sưu tập có thể tìm, thêm và lưu; phía dùng không phải quan tâm đối tượng đang ở bảng nào hay được ánh xạ bằng SQL/JPA.
+In domain-oriented design, a **Repository** represents a collection of domain objects—typically **aggregate roots**—as if they were an in-memory collection that can be searched, added to, and saved; callers do not need to care which table an object resides in or whether it is mapped via SQL/JPA.
 
-Một interface có thể mô tả:
+An interface might declare:
 
 ~~~java
 public interface OrderRepository {
@@ -171,27 +171,27 @@ public interface OrderRepository {
 }
 ~~~
 
-Ở đây Order là đối tượng domain, không phải ResultSet hoặc một bảng. Repository giúp ứng dụng giữ tập trung vào Order và invariant của nó. Cách triển khai có thể cần đọc nhiều bảng orders/order_items, ghi cả audit/outbox theo thiết kế, hoặc dùng một mapping ORM; interface không cần biết chi tiết.
+Here `Order` is a domain object, not a `ResultSet` or a table. The Repository helps the application stay focused on `Order` and its invariants. The implementation may read multiple tables (`orders`/`order_items`), write audit/outbox records per design, or use ORM mapping; the interface needs no knowledge of those details.
 
-Tuy nhiên **Repository không phải phép màu loại bỏ mọi phụ thuộc vào lưu trữ**. Nếu persistence adapter không thể thực thi một contract một cách hiệu quả hoặc nguyên tử, thiết kế interface phải được xem lại.
+However, **a Repository is not magic that eliminates all storage dependencies**. If a persistence adapter cannot execute a contract efficiently or atomically, the interface design must be revisited.
 
-### 4.1. Repository theo aggregate, không nhất thiết theo từng bảng
+### 4.1. Repository per Aggregate, Not Necessarily per Table
 
-Một Order aggregate có thể gồm:
+An `Order` aggregate might consist of:
 
 ~~~text
 Order
  ├── orderId, tenantId, status, version
  ├── OrderLine #1
  ├── OrderLine #2
- └── Quy tắc: không xác nhận khi chưa có hàng
+ └── Rule: cannot confirm without line items
 ~~~
 
-Repository của Order có thể lưu Order và các dòng hàng trong một local transaction, dù dữ liệu nằm ở hai bảng. Không nhất thiết tạo một OrderLineRepository để application service cập nhật trực tiếp từng dòng nếu điều đó cho phép phá invariant do Order quản lý.
+`Order`'s Repository can save the `Order` and its line items in a single local transaction, even though the data spans two tables. You do not necessarily create an `OrderLineRepository` for application services to update lines directly if doing so would allow breaking invariants managed by `Order`.
 
-Trong DDD, aggregate là **ranh giới consistency**: những invariant thuộc aggregate phải được bảo vệ trong giao dịch và cơ chế đồng thời phù hợp. Không nên gộp mọi đối tượng có liên hệ thành một aggregate khổng lồ; như vậy mọi thao tác đơn giản sẽ phải tải hoặc khóa quá nhiều dữ liệu.
+In DDD, an aggregate is a **consistency boundary**: invariants belonging to the aggregate must be protected within an appropriate transaction and concurrency mechanism. Do not merge every related object into one giant aggregate; otherwise, every simple operation will load or lock far too much data.
 
-### 4.2. Một interface repository có thể hướng nghiệp vụ
+### 4.2. A Repository Interface Can Be Behavior-Oriented
 
 ~~~java
 public interface OrderRepository {
@@ -205,29 +205,29 @@ public interface OrderRepository {
 }
 ~~~
 
-Với use case chỉ cần chuyển PENDING thành CONFIRMED theo version, một method update có điều kiện có thể tốt hơn tải toàn bộ aggregate, thay đổi entity rồi lưu lại. Việc sử dụng tên Repository ở đây vẫn hợp lý nếu interface biểu diễn thao tác trên đối tượng nghiệp vụ và bảo vệ đúng ranh giới.
+For a use case that only transitions `PENDING` to `CONFIRMED` by version, a conditional update method can be better than loading the entire aggregate, mutating the entity, and saving it back. Using the name `Repository` remains reasonable here if the interface expresses an operation on a domain object and preserves the proper boundary.
 
-Điều kiện quan trọng là không chuyển domain policy thành SQL rải rác không kiểm soát. Nếu confirmPending đòi nhiều invariant, phải bảo đảm adapter hoặc application service kiểm tra chúng trong cùng transaction và theo cơ chế cô lập phù hợp.
+The critical requirement is not turning domain policies into scattered, uncontrolled SQL. If `confirmPending` requires multiple invariants, ensure the adapter or application service checks them within the same transaction and under appropriate isolation.
 
-## 5. DAO, Repository và data access layer khác nhau thế nào?
+## 5. How Do DAO, Repository, and the Data Access Layer Differ?
 
-| Khía cạnh | DAO | Repository | Lớp truy cập dữ liệu / persistence adapter |
+| Aspect | DAO | Repository | Data Access Layer / Persistence Adapter |
 |---|---|---|---|
-| Mức trừu tượng điển hình | Gần câu truy vấn, record, kết quả SQL | Gần entity/aggregate và ngôn ngữ domain | Toàn bộ thành phần triển khai kết nối đến storage |
-| Interface thường phục vụ ai? | Service truy vấn hoặc lớp repository | Application/domain use case | Interface/port và các nhu cầu hạ tầng |
-| Phụ thuộc SQL/JDBC? | Thường có ở implementation | Không nên ở domain-facing interface | Implementation có thể có |
-| Kết quả trả về | Row, DTO, projection, số hàng | Domain object, aggregate hoặc trạng thái nghiệp vụ | Tùy loại adapter |
-| Mapping dữ liệu | Row-to-object, DTO | Storage representation ↔ domain | Mapping, conversion, cache, driver |
-| Kiểm soát transaction | Thường tham gia transaction do bên ngoài mở | Hợp đồng phải phù hợp ranh giới nhất quán | Tích hợp transaction manager/pool |
-| Ví dụ | JdbcOrderDao | OrderRepository | JdbcOrderRepository, JpaOrderRepository |
+| Typical abstraction level | Close to queries, records, SQL results | Close to entities/aggregates and domain language | The entire implementation component connecting to storage |
+| Who does the interface typically serve? | Query services or repository implementations | Application/domain use cases | Ports/interfaces and infrastructure needs |
+| SQL/JDBC dependency? | Usually present in implementation | Should not appear in domain-facing interface | May be present in implementation |
+| Return types | Rows, DTOs, projections, row counts | Domain objects, aggregates, or business outcomes | Depends on adapter type |
+| Data mapping | Row-to-object, DTOs | Storage representation ↔ domain | Mapping, conversion, caching, drivers |
+| Transaction control | Usually joins an externally opened transaction | Contract must fit consistency boundaries | Integrates with transaction manager/pool |
+| Example | `JdbcOrderDao` | `OrderRepository` | `JdbcOrderRepository`, `JpaOrderRepository` |
 
-Không có một quy tắc phổ quát “DAO luôn dùng JDBC, Repository luôn dùng JPA”. Trong thực tế, Spring Data đặt tên các interface như JpaRepository và cung cấp CRUD/query methods. Đó là **API persistence**; muốn đạt sự tách biệt của domain repository, có thể bọc nó sau một port độc lập với Spring Data.
+There is no universal rule that "DAOs always use JDBC and Repositories always use JPA." In practice, Spring Data names interfaces like `JpaRepository` and provides CRUD/query methods. That is a **persistence API**; to achieve domain repository decoupling, you can wrap it behind a port independent of Spring Data.
 
-**Cách đọc tên lớp:** xem input/output, phụ thuộc và nơi đặt logic, không quyết định chỉ dựa trên hậu tố Dao/Repository.
+**How to read class names:** look at inputs/outputs, dependencies, and where logic lives—do not judge solely by the `Dao`/`Repository` suffix.
 
-## 6. Dependency inversion: interface thuộc phía dùng, adapter thuộc phía hạ tầng
+## 6. Dependency Inversion: Interface Belongs to the Consumer, Adapter Belongs to Infrastructure
 
-Một cách tổ chức đơn giản:
+A simple organization:
 
 ~~~text
 application/
@@ -249,7 +249,7 @@ api/
   OrderController.java
 ~~~
 
-Đây là ví dụ cấu trúc gợi ý, không phải yêu cầu tuyệt đối về package. Khi domain chịu trách nhiệm định nghĩa abstraction, **domain không import org.springframework.jdbc.*, java.sql.* hoặc JPA repository chỉ để tồn tại**.
+This is a suggested structure, not a strict package mandate. When the domain owns the abstraction definition, **the domain does not import `org.springframework.jdbc.*`, `java.sql.*`, or JPA repositories just to exist**.
 
 ~~~mermaid
 flowchart LR
@@ -258,9 +258,9 @@ flowchart LR
     I --> B[("Database")]
 ~~~
 
-Mã hạ tầng phụ thuộc vào contract phía domain. Ở runtime dependency injection nối OrderRepository với implementation được cấu hình. Như vậy không phải domain gọi hạ tầng bằng cách import một class cụ thể.
+Infrastructure code depends on the domain-side contract. At runtime, dependency injection wires `OrderRepository` to the configured implementation. Thus, the domain does not call infrastructure by importing a concrete class.
 
-### 6.1. Một domain model nhỏ
+### 6.1. A Small Domain Model
 
 ~~~java
 public record TenantId(long value) {
@@ -307,9 +307,9 @@ public final class Order {
 }
 ~~~
 
-Order.confirm() chứa điều kiện chuyển trạng thái. Nó không xây SQL, không biết bảng orders và không đóng connection. Mẫu này giúp kiểm thử điều kiện nghiệp vụ bằng một unit test nhanh.
+`Order.confirm()` holds the state-transition condition. It builds no SQL, knows nothing about the `orders` table, and closes no connections. This pattern makes testing business conditions easy with a fast unit test.
 
-### 6.2. Port cho trường hợp cập nhật có điều kiện
+### 6.2. Port for Conditional Updates
 
 ~~~java
 public interface OrderRepository {
@@ -325,13 +325,13 @@ public interface OrderRepository {
 }
 ~~~
 
-Interface có thể được đặt ở domain hoặc application tùy trường phái và chủ sở hữu use case. Quan trọng là **phía cần chức năng định nghĩa contract**, không buộc nó phụ thuộc vào chi tiết truy vấn cụ thể.
+The interface can reside in `domain` or `application` depending on architectural style and use-case ownership. What matters is that **the side needing the capability defines the contract**, avoiding coupling to concrete query details.
 
-Ở trường hợp này, interface đã phơi ra version để người gọi xử lý cập nhật cạnh tranh. Điều đó chấp nhận được nếu version là khái niệm concurrency trong hợp đồng ứng dụng; nếu không, có thể định nghĩa một method nghiệp vụ như confirmPending và để adapter chịu trách nhiệm chiến lược concurrency cùng việc báo xung đột.
+In this case, the interface exposes `version` so the caller can handle concurrent updates. That is acceptable if `version` is a concurrency concept in the application contract; otherwise, you can define a business method like `confirmPending` and let the adapter own the concurrency strategy and conflict reporting.
 
-## 7. Adapter: nối domain port với JDBC DAO
+## 7. Adapter: Connecting the Domain Port to a JDBC DAO
 
-Một adapter có thể kết hợp DAO gần SQL với conversion từ OrderRow sang Order:
+An adapter can pair a SQL-adjacent DAO with conversion from `OrderRow` to `Order`:
 
 ~~~java
 @Repository
@@ -371,36 +371,36 @@ public class JdbcOrderRepository implements OrderRepository {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- OrderRepository là hợp đồng phục vụ nghiệp vụ.
-- JdbcOrderRepository là adapter chuyển kiểu domain sang kiểu phù hợp storage.
-- JdbcOrderDao thực thi SQL, quản lý mapping row và tham gia transaction.
-- JdbcTemplate dùng connection do Spring transaction manager quản lý khi cấu hình đúng.
+- `OrderRepository` is the business-facing contract.
+- `JdbcOrderRepository` is the adapter converting domain types to storage-friendly types.
+- `JdbcOrderDao` executes SQL, handles row mapping, and participates in the transaction.
+- `JdbcTemplate` uses connections managed by the Spring transaction manager when properly configured.
 
-**Không nhất thiết phải có đủ hai lớp JdbcOrderRepository và JdbcOrderDao** nếu cả hai chỉ làm công việc thừa. Ở hệ thống nhỏ, một JdbcOrderRepository có thể vừa implement port vừa trực tiếp dùng JdbcTemplate. Tách DAO khi nó gom những truy vấn phức tạp, dùng lại cho read projections hoặc giúp giảm phụ thuộc giữa mapping và domain.
+**Having both `JdbcOrderRepository` and `JdbcOrderDao` is not mandatory** if both merely perform redundant pass-through work. In a small system, a single `JdbcOrderRepository` can both implement the port and use `JdbcTemplate` directly. Separate out a DAO when it groups complex queries, serves reusable read projections, or reduces coupling between mapping and the domain.
 
-### 7.1. Không trả đối tượng hạ tầng qua domain port
+### 7.1. Do Not Return Infrastructure Objects Across a Domain Port
 
-Tránh interface kiểu:
+Avoid interfaces like:
 
 ~~~java
-// Không phù hợp làm domain-facing repository contract.
+// Unsuitable as a domain-facing repository contract.
 ResultSet findOrderResultSet(UUID orderId);
 EntityManager getEntityManager();
 Connection borrowConnectionForBusinessLogic();
 JpaSpecificationExecutor<OrderJpaEntity> getQueryExecutor();
 ~~~
 
-Nó khiến application service phải quản lý tài nguyên JDBC, biết JPA entity hoặc tự ghép truy vấn hạ tầng. Điều này làm ranh giới mờ đi và tăng khả năng rò connection hoặc truy vấn ngoài transaction.
+This forces application services to manage JDBC resources, know JPA entities, or assemble infrastructure queries themselves. It blurs boundaries and increases the risk of connection leaks or queries running outside transactions.
 
-Với nhu cầu truy vấn động thực sự, có thể dùng **query object/criteria của chính ứng dụng** có các trường được cho phép, không phơi một DSL quá cụ thể của persistence vào domain nếu không cần.
+For genuine dynamic querying needs, use an **application-owned query object/criteria** with allowlisted fields rather than exposing a persistence-specific DSL into the domain unnecessarily.
 
-## 8. Transaction boundary: nên đặt ở đâu?
+## 8. Transaction Boundary: Where Should It Live?
 
-Một application service thường biết **những thao tác nào phải commit nguyên tử**. Vì thế ranh giới transaction thường nằm ở use case, không nằm trong từng DAO nhỏ.
+An application service typically knows **which operations must commit atomically**. Therefore, the transaction boundary usually lives at the use case, not inside individual small DAOs.
 
-Ví dụ hủy đơn cần đổi status và ghi outbox event:
+Example: cancelling an order requires updating status and recording an outbox event:
 
 ~~~java
 @Service
@@ -438,30 +438,30 @@ public class CancelOrderService {
 }
 ~~~
 
-Giả định hai repository dùng cùng DataSource và transaction manager, method được gọi qua Spring transactional proxy, và outbox được ghi vào **cùng database transaction**. Khi UPDATE thất bại, exception trước outbox khiến transaction rollback; khi ghi outbox thất bại, cập nhật order cũng rollback. Nếu publish message trực tiếp qua HTTP/broker trong method, transaction DB **không tự bảo vệ** việc gửi ấy.
+Assume both repositories use the same `DataSource` and transaction manager, the method is invoked through the Spring transactional proxy, and the outbox is written within the **same database transaction**. If `UPDATE` fails, throwing before the outbox call rolls back the transaction; if writing the outbox fails, the order update also rolls back. If a message were published directly over HTTP/broker inside the method, the DB transaction **would not automatically protect** that send.
 
-### 8.1. Vì sao không để mỗi DAO tự mở/commit transaction?
+### 8.1. Why Shouldn't Each DAO Open/Commit Its Own Transaction?
 
-Nếu OrderDao.cancel() commit một lần còn OutboxDao.append() commit độc lập, crash giữa hai lời gọi có thể để đơn đã hủy nhưng không có event cần phát. Các thao tác vốn phải nguyên tử đã bị tách thành hai transaction.
+If `OrderDao.cancel()` commits once and `OutboxDao.append()` commits independently, a crash between the two calls can leave the order cancelled without the required event. Operations meant to be atomic were split into two transactions.
 
-DAO nên tham gia **transaction hiện tại** của use case; nơi sở hữu use case chịu trách nhiệm quyết định commit/rollback. Có ngoại lệ: tác vụ dữ liệu độc lập chỉ cần một câu SQL có thể tự đủ transaction autocommit, hoặc một adapter có transaction boundary riêng được định nghĩa rõ. Quan trọng là lựa chọn có chủ đích.
+A DAO should participate in the use case's **current transaction**; the owner of the use case decides commit/rollback. Exceptions exist: an independent single-SQL task can rely on autocommit, or an adapter may have a clearly defined separate transaction boundary. What matters is making that choice intentionally.
 
-### 8.2. Cùng tên @Transactional không tự phối hợp mọi tài nguyên
+### 8.2. Having `@Transactional` Does Not Automatically Coordinate Every Resource
 
-- Spring @Transactional chỉ có hiệu lực theo transaction manager và propagation thực tế.
-- Hai DataSource độc lập không tự có một transaction toàn cục.
-- Method con tham gia transaction đã tồn tại thường không tự commit khi return.
-- Lời gọi nội bộ qua this.method() trong cùng bean có thể không đi qua proxy.
-- JDBC Connection mượn raw không qua cơ chế transaction-aware có thể chạy ngoài transaction do Spring quản lý.
-- Một HTTP API, message broker hoặc email không tự rollback theo database. Dùng outbox/Saga/idempotency khi workflow vượt ranh giới tài nguyên.
+- Spring `@Transactional` takes effect only according to the actual transaction manager and propagation.
+- Two independent `DataSource`s do not automatically share a global transaction.
+- A child method joining an existing transaction does not normally commit upon returning.
+- Internal calls via `this.method()` within the same bean can bypass the proxy.
+- A raw JDBC `Connection` borrowed outside transaction-aware mechanisms may execute outside the Spring-managed transaction.
+- An HTTP API, message broker, or email does not automatically roll back with the database. Use outbox/Saga/idempotency when workflows cross resource boundaries.
 
-Những ranh giới này ảnh hưởng trực tiếp tính đúng đắn nghiệp vụ và cách xử lý lỗi, chứ không chỉ tổ chức package.
+These boundaries directly affect business correctness and error handling, not merely package organization.
 
-## 9. Spring Data JPA Repository và domain repository
+## 9. Spring Data JPA Repository vs. Domain Repository
 
-Spring Data JPA cung cấp các interface như JpaRepository<T, ID> để thực hiện CRUD và tạo query theo convention. Đây là công cụ persistence hữu ích, nhưng **repository của framework** không nhất thiết là **repository port của domain**.
+Spring Data JPA provides interfaces like `JpaRepository<T, ID>` for CRUD and convention-based queries. This is a useful persistence tool, but **a framework repository is not necessarily a domain repository port**.
 
-Ví dụ lớp ánh xạ:
+Example mapping class:
 
 ~~~java
 @Entity
@@ -479,7 +479,7 @@ public class OrderJpaEntity {
     @Version
     private Long version;
 
-    // Constructor và getters/setters phù hợp với JPA.
+    // Constructor and getters/setters suitable for JPA.
 }
 
 public interface SpringOrderJpaRepository
@@ -488,7 +488,7 @@ public interface SpringOrderJpaRepository
 }
 ~~~
 
-Trong ví dụ này, SpringOrderJpaRepository là một **persistence repository** thuộc framework. Nếu application service gọi thẳng nó, service có thể phụ thuộc vào JPA entity, persistence context, lazy loading và ORM semantics. Khi domain cần độc lập hơn, dùng adapter:
+In this example, `SpringOrderJpaRepository` is a framework **persistence repository**. If the application service calls it directly, the service becomes coupled to JPA entities, the persistence context, lazy loading, and ORM semantics. When greater domain independence is needed, wrap it in an adapter:
 
 ~~~java
 @Repository
@@ -510,35 +510,35 @@ public class JpaOrderRepositoryAdapter implements OrderRepository {
             ));
     }
 
-    // Implement các method khác theo contract của OrderRepository.
+    // Implement remaining methods per OrderRepository contract.
 }
 ~~~
 
-Ví dụ chỉ minh họa điểm nối port/adapter. Trong dự án thật cần khai báo đầy đủ mapping và implementation cập nhật, nhất là việc xử lý version conflict và transaction.
+This example only illustrates the port/adapter seam. Real projects must provide complete mappings and update implementations, especially for version conflicts and transactions.
 
-### 9.1. Có bắt buộc tách JPA entity và domain object?
+### 9.1. Is Separating JPA Entities and Domain Objects Mandatory?
 
-Không. Với CRUD đơn giản, dùng JPA entity làm model ứng dụng có thể hợp lý hơn việc viết hai loại class chỉ để copy từng field. Khi domain có quy tắc phức tạp, nhiều value object, hoặc schema legacy không đồng nhất với khái niệm nghiệp vụ, tách domain khỏi JPA có thể giảm phụ thuộc framework và giúp kiểm thử.
+No. For simple CRUD, using JPA entities as the application model can be more sensible than writing two classes solely to copy fields. When the domain has complex rules, many value objects, or a legacy schema misaligned with business concepts, separating the domain from JPA reduces framework coupling and aids testing.
 
-Hãy cân nhắc chi phí mapping và độ phức tạp. **Mục tiêu là ranh giới đủ rõ**, không phải có càng nhiều abstraction càng tốt.
+Weigh mapping costs against complexity. **The goal is a sufficiently clear boundary**, not maximizing abstractions.
 
-### 9.2. Lazy loading và vòng đời EntityManager
+### 9.2. Lazy Loading and `EntityManager` Lifecycle
 
-Một quan hệ JPA lazy có thể truy vấn DB khi getter được gọi. Nếu controller trả entity và JSON serializer truy cập getter sau khi transaction/persistence context đã đóng, có thể phát sinh lazy initialization error. Nếu giữ session mở qua giai đoạn render HTTP, kết nối hoặc truy vấn có thể bị kéo dài ngoài phạm vi use case.
+A lazy JPA association can query the DB when a getter is called. If a controller returns an entity and the JSON serializer accesses getters after the transaction/persistence context closes, a lazy initialization error can occur. Conversely, keeping the session open through HTTP rendering can stretch connections or queries beyond the use case scope.
 
-Phương án thường tốt hơn:
+Better approaches generally include:
 
-- Application/query adapter đọc đúng dữ liệu cần thiết trong scope hợp lệ.
-- Trả DTO/projection độc lập với session của ORM.
-- Sử dụng join fetch, entity graph hoặc batch fetching theo trường hợp để tránh N+1.
-- Không cấu hình tất cả quan hệ thành EAGER như một cách chữa lỗi chung.
-- Không trả entity hai chiều thẳng ra JSON khi chưa xét lặp tham chiếu và lộ dữ liệu nhạy cảm.
+- Having the application/query adapter fetch exactly the needed data within a valid scope.
+- Returning DTOs/projections independent of the ORM session.
+- Using join fetch, entity graphs, or batch fetching case-by-case to avoid N+1 queries.
+- Avoiding setting every association to `EAGER` as a blanket fix.
+- Avoiding returning bidirectional entities straight to JSON without addressing circular references and sensitive data exposure.
 
-## 10. Tách mô hình truy vấn đọc khỏi mô hình ghi
+## 10. Separating Read Query Models from Write Models
 
-Một màn hình quản trị cần danh sách đơn hàng cùng tên khách hàng, số tiền và thời điểm tạo. Trong khi đó use case xác nhận đơn chỉ cần một thao tác cập nhật có điều kiện trên một order.
+An admin screen needs a list of orders with customer name, amount, and creation time. Meanwhile, the order confirmation use case only needs a conditional update on a single order.
 
-Nếu OrderRepository luôn tải toàn bộ aggregate chỉ để vẽ danh sách, hệ thống có thể tăng lượng SQL và bộ nhớ không cần thiết. Có thể tách contract:
+If `OrderRepository` always loads the full aggregate just to render a list, the system can incur unnecessary SQL and memory overhead. Contracts can be split:
 
 ~~~java
 public interface OrderRepository {
@@ -564,9 +564,9 @@ public record OrderListItem(
 ) {}
 ~~~
 
-OrderQueryService có thể dùng JOIN và read projection tối ưu cho màn hình mà không cần dựng full aggregate. **Đây chỉ là tách luồng đọc/ghi trong code**, chưa phải yêu cầu triển khai CQRS lớn, hai database hoặc event sourcing.
+`OrderQueryService` can use `JOIN`s and a read projection optimized for the screen without reconstructing full aggregates. **This is merely separating read/write paths in code**, not yet a requirement for full-blown CQRS, two databases, or event sourcing.
 
-Một DAO truy vấn có thể triển khai:
+A query DAO might implement it as:
 
 ~~~java
 public List<OrderListItem> listRecentOrders(long tenantId, int limit) {
@@ -596,22 +596,22 @@ public List<OrderListItem> listRecentOrders(long tenantId, int limit) {
 }
 ~~~
 
-Ví dụ query giả định schema bổ sung bảng customers và khóa orders.customer_id; không phải tất cả các cột này đều xuất hiện trong DDL tối giản ở phần đầu. Trong triển khai thực tế cần căn chỉnh schema và ràng buộc tenant.
+This query assumes the schema adds a `customers` table and an `orders.customer_id` key; not all of these columns appeared in the minimal DDL earlier. In real implementations, align the schema and tenant constraints.
 
-### 10.1. Phân trang và khối lượng dữ liệu
+### 10.1. Pagination and Data Volume
 
-- Page có COUNT phù hợp khi giao diện cần số trang, nhưng COUNT trên tập lớn có thể tốn kém.
-- Slice hoặc trang giới hạn số hàng có thể tránh COUNT khi chỉ cần biết còn dữ liệu hay không.
-- Keyset pagination phù hợp với tập lớn và thứ tự ổn định, chẳng hạn created_at cộng id.
-- Streaming/cursor có thể giảm bộ nhớ nhưng giữ connection và transaction lâu nếu người gọi xử lý chậm.
+- `Page` with `COUNT` works when the UI needs page totals, though `COUNT` over large sets can be expensive.
+- `Slice` or row-limited pages avoid `COUNT` when only knowing whether more data exists is needed.
+- Keyset pagination fits large sets with a stable order, such as `created_at` plus `id`.
+- Streaming/cursors reduce memory but hold connections and transactions open long if callers process slowly.
 
-**Không trả raw ResultSet hoặc lazy Stream qua interface rồi mặc định controller sẽ tiêu thụ an toàn**. Nếu cần export hàng triệu record, cân nhắc job theo batch hoặc callback thực hiện trong một scope quản lý rõ ràng.
+**Never return a raw `ResultSet` or lazy `Stream` across an interface assuming controllers will consume it safely.** For exporting millions of records, consider batch jobs or callbacks executed within an explicitly managed scope.
 
-## 11. Một contract truy cập dữ liệu tốt
+## 11. A Good Data Access Contract
 
-### 11.1. Phương thức nói rõ mục đích
+### 11.1. Methods Express Clear Intent
 
-Những method sau làm người dùng phải biết chi tiết SQL hoặc trạng thái kỹ thuật:
+These methods force callers to know SQL details or technical state:
 
 ~~~java
 Object execute(String sql, Object[] args);
@@ -619,7 +619,7 @@ Map<String, Object> getData(int type, String where);
 Connection borrowConnection();
 ~~~
 
-Một contract rõ hơn:
+A clearer contract:
 
 ~~~java
 Optional<Order> findById(TenantId tenant, OrderId id);
@@ -627,40 +627,40 @@ boolean confirmPending(TenantId tenant, OrderId id, long expectedVersion);
 List<OrderListItem> listRecentOrders(TenantId tenant, int limit);
 ~~~
 
-Input/output biểu đạt đúng vấn đề, có tenant scope, giới hạn truy vấn và phản ánh khả năng tranh chấp.
+Inputs/outputs express the problem accurately, include tenant scope, bound query size, and reflect contention possibilities.
 
-### 11.2. Kết quả không tìm thấy và lỗi ghi
+### 11.2. Not-Found Results vs. Write Failures
 
-| Trường hợp | Hợp đồng gợi ý | Cần cẩn thận |
+| Case | Suggested Contract | Watch Out For |
 |---|---|---|
-| Không có một order | Optional.empty() | Đừng lạm dụng null |
-| Danh sách không có dữ liệu | Danh sách rỗng | Không tự coi là lỗi |
-| UPDATE có điều kiện trả 0 hàng | false hoặc conflict result | Có thể không tồn tại, status sai hoặc version cũ |
-| UNIQUE conflict | Lỗi xung đột có ý nghĩa | Không retry bừa toàn bộ nghiệp vụ |
-| Lỗi mạng lúc commit | Unknown outcome | Không khẳng định transaction rollback |
-| DB tạm hết connection | Hạ tầng tạm thời không sẵn sàng | Retry có budget và backoff |
+| Single order absent | `Optional.empty()` | Do not overuse `null` |
+| Empty list | Empty list | Do not treat as an error automatically |
+| Conditional `UPDATE` affects 0 rows | `false` or conflict result | May be missing, wrong status, or stale version |
+| `UNIQUE` conflict | Meaningful conflict error | Do not blindly retry the whole business flow |
+| Network error on commit | Unknown outcome | Do not assume the transaction rolled back |
+| DB temporarily out of connections | Transient infrastructure unavailability | Bounded retry with backoff |
 
-Không phải mọi SQLException đều nên được dịch thành IllegalArgumentException: như vậy mất thông tin quan trọng để phân biệt lỗi nghiệp vụ, lỗi tạm thời và kết quả commit chưa rõ.
+Not every `SQLException` should be translated into `IllegalArgumentException`: doing so loses critical information needed to distinguish business errors, transient errors, and unknown commit outcomes.
 
-### 11.3. Hợp đồng cần nêu rõ consistency
+### 11.3. Contracts Must State Consistency Guarantees
 
-Nếu read adapter lấy dữ liệu từ read replica bất đồng bộ, method findLatestBalance không thể hứa đọc mọi commit mới nhất trên primary. Hãy ghi rõ consistency cần thiết cho từng use case. Các quyết định quan trọng như kiểm tra số dư và xác nhận trả tiền có thể cần đọc nguồn authoritative hoặc dùng thao tác nguyên tử trực tiếp.
+If a read adapter queries an asynchronous read replica, `findLatestBalance` cannot promise to see every latest commit on the primary. Document the consistency required by each use case. Critical decisions like checking balances and confirming payments may require reading the authoritative source or executing atomic operations directly.
 
-## 12. Bảo mật ở ranh giới persistence
+## 12. Security at the Persistence Boundary
 
-Trừ khi được bảo vệ phù hợp, các phương thức truy cập dữ liệu có thể vô tình làm lộ record giữa tenant hoặc đưa input người dùng vào SQL.
+Unless properly guarded, data access methods can accidentally leak cross-tenant records or inject user input into SQL.
 
-### 12.1. Parameterized query
+### 12.1. Parameterized Queries
 
-Không làm:
+Do not do:
 
 ~~~java
-// Nguy hiểm: nối input chưa kiểm soát vào cú pháp SQL.
+// Dangerous: concatenating untrusted input into SQL syntax.
 String sql = "SELECT * FROM orders WHERE customer_email = '"
            + emailFromRequest + "'";
 ~~~
 
-Dùng PreparedStatement/JdbcTemplate:
+Use `PreparedStatement`/`JdbcTemplate`:
 
 ~~~java
 jdbc.query(
@@ -674,11 +674,11 @@ jdbc.query(
 );
 ~~~
 
-Tham số phân biệt dữ liệu với cú pháp truy vấn. Tuy nhiên danh sách tên cột, tên bảng hoặc hướng ORDER BY không thể bind như giá trị bình thường; nếu cần sắp xếp động, hãy dùng **whitelist** các trường được phép, không ghép biểu thức tùy ý từ người dùng.
+Parameters separate data from query syntax. However, column lists, table names, or `ORDER BY` directions cannot be bound like normal values; if dynamic sorting is needed, use an **allowlist** of permitted fields rather than concatenating arbitrary user expressions.
 
-### 12.2. Tenant scope và kiểm tra quyền
+### 12.2. Tenant Scope and Authorization Checks
 
-Một method truy vấn theo id mà bỏ tenant_id có thể trả dữ liệu của tenant khác nếu người gọi đoán được UUID:
+A method querying by ID without `tenant_id` can return another tenant's data if a caller guesses the UUID:
 
 ~~~sql
 UPDATE orders
@@ -688,17 +688,17 @@ WHERE tenant_id = :tenantId
   AND status = 'PENDING';
 ~~~
 
-TenantId phải đến từ ngữ cảnh xác thực đáng tin cậy, không chỉ trường JSON do khách hàng tự khai. Khi thích hợp, cân nhắc row-level security ở database và kiểm thử với nhiều tenant. DAO chịu trách nhiệm đưa phạm vi truy cập vào câu truy vấn; application/domain xác định **ai được phép làm nghiệp vụ gì**.
+`TenantId` must originate from a trusted authentication context, not merely a self-declared JSON field from the client. When appropriate, consider database row-level security and test with multiple tenants. The DAO is responsible for applying access scoping in queries; the application/domain determines **who is allowed to perform which business action**.
 
-### 12.3. Tối thiểu hóa dữ liệu và log
+### 12.3. Data Minimization and Logging
 
-Đừng SELECT toàn bộ thông tin thanh toán, địa chỉ, token hoặc dữ liệu riêng tư nếu màn hình chỉ cần id và trạng thái. Không log raw entity, connection string chứa mật khẩu hoặc các câu SQL in-line có tham số nhạy cảm một cách vô thức.
+Do not `SELECT` full payment details, addresses, tokens, or private data when a screen only needs `id` and `status`. Do not carelessly log raw entities, connection strings containing passwords, or inlined SQL with sensitive parameters.
 
-## 13. Đồng thời và invariant ở ranh giới ghi
+## 13. Concurrency and Invariants at the Write Boundary
 
-Một Repository.save() không tự ngăn lost update hay write skew. Khi có nhiều request đồng thời, phải bảo vệ bằng constraint, câu SQL nguyên tử, version, khóa hoặc isolation phù hợp.
+`Repository.save()` alone does not prevent lost updates or write skew. Under concurrent requests, protect invariants using constraints, atomic SQL, versions, locks, or suitable isolation.
 
-### 13.1. Optimistic locking
+### 13.1. Optimistic Locking
 
 ~~~sql
 UPDATE orders
@@ -710,9 +710,9 @@ WHERE tenant_id = :tenantId
   AND version = :expectedVersion;
 ~~~
 
-Khi ảnh hưởng 0 hàng, application service phải từ chối hoặc đọc lại. Không phát OrderCancelled nếu DB không cập nhật gì. Với JPA @Version, ORM có thể thực hiện check phiên bản khi cập nhật entity qua cơ chế tương ứng; các câu bulk SQL bỏ qua version sẽ phá bảo vệ nếu không xử lý riêng.
+When 0 rows are affected, the application service must reject or reload. Do not emit `OrderCancelled` if the DB updated nothing. With JPA `@Version`, the ORM can perform version checks when updating entities through its managed mechanism; bulk SQL statements bypassing version checks will break protection unless handled explicitly.
 
-### 13.2. Một hàng: SQL nguyên tử
+### 13.2. Single Row: Atomic SQL
 
 ~~~sql
 UPDATE inventory
@@ -720,45 +720,45 @@ SET available = available - :quantity
 WHERE sku = :sku AND available >= :quantity;
 ~~~
 
-Repository.reserveStock có thể dùng update count để trả kết quả. Cách đọc available rồi tự tính trong Java và ghi giá trị cố định dễ mất cập nhật khi hai request cùng chạy.
+`Repository.reserveStock` can use the update count to return the outcome. Reading `available`, computing the new value in Java, and writing a fixed number invites lost updates when two requests run concurrently.
 
-### 13.3. Nhiều hàng: isolation và khóa nhất quán
+### 13.3. Multi-Row: Isolation and Consistent Locking
 
-Với luật “mỗi ca phải còn ít nhất một bác sĩ trực”, hai transaction có thể cùng đếm 2 và cho hai bác sĩ khác nhau nghỉ, gây **write skew** ở PostgreSQL REPEATABLE READ. Các cách bảo vệ có thể gồm:
+For the rule "every shift must keep at least one doctor on call", two transactions could both count 2 and let two different doctors leave, causing **write skew** under PostgreSQL `REPEATABLE READ`. Protections include:
 
-- Constraint biểu diễn được bất biến, nếu có.
-- Một guard row theo shift mà mọi writer đều khóa trước khi đếm và cập nhật.
-- SERIALIZABLE kết hợp retry **toàn bộ transaction** nếu nhận serialization failure.
+- A constraint capable of expressing the invariant, if available.
+- A shift-level guard row that all writers lock before counting and updating.
+- `SERIALIZABLE` combined with retrying the **entire transaction** on serialization failure.
 
-Repository và application service phải thống nhất ranh giới, không để một worker nền bỏ qua cơ chế.
+The repository and application service must agree on the boundary so background workers do not bypass the mechanism.
 
-### 13.4. Transaction ngắn và thứ tự khóa
+### 13.4. Short Transactions and Lock Ordering
 
-Khi một use case cập nhật nhiều hàng, giữ thứ tự thao tác nhất quán giúp giảm nguy cơ deadlock. Không giữ transaction mở trong lúc chờ HTTP, email hoặc upload. Một use case quá dài dù ít SQL vẫn có thể làm đầy connection pool vì giữ kết nối và snapshot/lock quá lâu.
+When a use case updates multiple rows, maintaining consistent operation order reduces deadlock risk. Never hold a transaction open while waiting on HTTP, email, or file uploads. A long-running use case, even with minimal SQL, can exhaust the connection pool by holding connections and snapshots/locks too long.
 
-## 14. Lỗi truy cập dữ liệu và chính sách retry
+## 14. Data Access Errors and Retry Policies
 
-Tầng persistence là nơi tiếp xúc trực tiếp với SQLSTATE, lỗi kết nối, khóa, timeout và constraint. Nhưng nơi quyết định **có retry cả use case hay không** thường là application boundary, bởi chỉ tầng này biết thao tác có tạo side effect nào ngoài database hay không.
+The persistence layer directly touches `SQLSTATE`, connection failures, locks, timeouts, and constraints. However, the decision of **whether to retry the whole use case** typically belongs to the application boundary, as only that layer knows whether the flow triggers non-database side effects.
 
-### 14.1. Phân loại lỗi có ý nghĩa
+### 14.1. Meaningful Error Classification
 
-| Nhóm lỗi | Ví dụ | Chính sách thường phù hợp |
+| Error Group | Example | Typically Appropriate Policy |
 |---|---|---|
-| Dữ liệu không hợp lệ | NOT NULL, CHECK, format | Không retry; kiểm tra request/schema |
-| Xung đột định danh | UNIQUE constraint | Xử lý duplicate/idempotency hoặc trả conflict |
-| Không tìm thấy record | UPDATE 0 hàng | Theo contract nghiệp vụ, không tự coi là sự cố hạ tầng |
-| Optimistic conflict | expectedVersion cũ | Đọc lại và quyết định hoặc trả 409 |
-| Serialization failure | PostgreSQL 40001 | Retry toàn transaction nếu workload và nghiệp vụ cho phép |
-| Deadlock | PostgreSQL 40P01 | Retry toàn transaction có giới hạn khi an toàn |
-| Pool hết connection | Hết thời gian chờ getConnection | Điều tra pool, giới hạn tải và retry có backoff |
-| Lỗi mạng ở COMMIT | Mất ACK dù DB có thể đã commit | Kết quả chưa rõ; dùng idempotency và xác minh trạng thái |
-| Lỗi cấu hình/quyền | Credentials, access denied | Cần sửa nguyên nhân; không retry liên tục |
+| Invalid data | `NOT NULL`, `CHECK`, format | Do not retry; validate request/schema |
+| Identity conflict | `UNIQUE` constraint | Handle duplicate/idempotency or return conflict |
+| Record not found | `UPDATE` 0 rows | Follow business contract; do not treat automatically as infra outage |
+| Optimistic conflict | Stale `expectedVersion` | Reload and decide, or return 409 |
+| Serialization failure | PostgreSQL `40001` | Retry whole transaction if workload and business logic permit |
+| Deadlock | PostgreSQL `40P01` | Bounded retry of whole transaction when safe |
+| Pool exhausted | Timeout waiting on `getConnection` | Investigate pool, shed/limit load, and retry with backoff |
+| Network error on COMMIT | Lost ACK though DB may have committed | Unknown outcome; use idempotency and verify state |
+| Config/permission error | Credentials, access denied | Fix root cause; do not continuously retry |
 
-**Timeout không chứng minh thao tác ghi chưa xảy ra.** Một client có thể mất phản hồi sau khi database đã commit. Nếu code tự bắt mọi lỗi rồi tạo orderId mới để retry, một yêu cầu có thể tạo hai đơn.
+**A timeout does not prove the write did not happen.** A client can lose the response after the database has already committed. If code catches any error and generates a fresh `orderId` to retry, a single request can create two orders.
 
-### 14.2. Đặt idempotency ở ranh giới phù hợp
+### 14.2. Placing Idempotency at the Right Boundary
 
-Ví dụ endpoint tạo đơn nhận requestKey ổn định:
+For example, an order-creation endpoint accepts a stable `requestKey`:
 
 ~~~sql
 CREATE TABLE order_requests (
@@ -771,40 +771,40 @@ CREATE TABLE order_requests (
 );
 ~~~
 
-Trong cùng transaction, application service yêu cầu repository:
+Within the same transaction, the application service asks the repository to:
 
-1. Thử ghi requestKey (và dấu vết payload) được bảo vệ bằng UNIQUE.
-2. Nếu key đã tồn tại, kiểm tra payload khớp và trả lại orderId cũ.
-3. Nếu key mới, tạo order và ghi các record liên quan.
-4. COMMIT một lần cho key và order.
-5. Nếu ACK commit mất, request mới vẫn dùng **cùng key**, cho phép đọc lại hoặc replay an toàn theo contract.
+1. Attempt to insert `requestKey` (and payload fingerprint) protected by `UNIQUE`.
+2. If the key already exists, verify payload match and return the existing `orderId`.
+3. If the key is new, create the order and related records.
+4. `COMMIT` once for both the key and the order.
+5. If the commit ACK is lost, retries reuse the **same key**, allowing safe lookup or replay per contract.
 
-Không lưu key chỉ trong RAM nếu nhiều instance/restart có thể xảy ra. Không xóa key trước khi hết cửa sổ retry thực tế. Nếu API còn gọi cổng thanh toán bên ngoài, cần idempotency tương ứng ở cổng thanh toán; transaction DB không bao phủ nó.
+Do not store keys solely in RAM if multiple instances or restarts can occur. Do not purge keys before the realistic retry window expires. If the API also calls an external payment gateway, corresponding idempotency is needed at the payment gateway; the DB transaction does not cover it.
 
-### 14.3. Retry phải bao quanh đúng transaction
+### 14.3. Retries Must Wrap the Entire Transaction
 
-Nếu @Transactional đặt ở method inner được gọi qua proxy, lớp retry bên ngoài phải tạo **transaction mới cho mỗi attempt**. Việc retry riêng câu UPDATE sau khi transaction bị serialization failure là sai vì dữ liệu đọc trước đó có thể đã lỗi thời.
+If `@Transactional` is placed on an inner proxied method, the outer retry wrapper must start a **fresh transaction per attempt**. Retrying only a single `UPDATE` statement after a transaction suffers a serialization failure is wrong because previously read data may already be stale.
 
-Đừng nhét chính sách retry phân tán vào DAO với mục tiêu “mọi SELECT/UPDATE tự chạy lại vài lần”: điều này che khuất việc những SQL thuộc **một transaction lớn hơn** và có thể tạo side effect ngoài DB.
+Do not bury scattered retry policies inside a DAO aiming to "automatically re-run every `SELECT`/`UPDATE` a few times": this obscures the fact that those SQL calls belong to **a larger transaction** and risks triggering non-DB side effects.
 
-## 15. Thiết kế API của repository không đồng nghĩa tối ưu SQL
+## 15. Designing a Repository API Does Not Equal Optimizing SQL
 
-Một interface đẹp vẫn có thể được triển khai bằng câu SQL chậm. Việc tách ranh giới làm cho nơi tối ưu truy vấn rõ ràng hơn, chứ không làm các vấn đề hiệu năng tự biến mất.
+A clean interface can still be backed by slow SQL. Separating boundaries clarifies where to optimize queries, rather than making performance problems vanish automatically.
 
-### 15.1. Nhận diện N+1
+### 15.1. Recognizing N+1
 
-Một query lấy 100 đơn, sau đó code vòng lặp gọi repository.findItems(orderId) cho từng đơn tạo thêm 100 query. Tổng cộng 101 truy vấn dù màn hình chỉ cần một trang danh sách.
+One query fetches 100 orders, and a loop calls `repository.findItems(orderId)` for each order, issuing 100 extra queries—101 queries total when the screen only needs one list page.
 
-Các lựa chọn:
+Options:
 
-- Tạo read projection JOIN với các trường cần thiết.
-- Dùng batch fetch hoặc truy vấn theo tập order IDs, sau đó map về nhóm.
-- Dùng fetch plan JPA phù hợp; tránh JOIN FETCH nhiều collection gây bùng nổ số hàng.
-- Đo số query thật bằng log/metrics ở môi trường test.
+- Create a `JOIN` read projection with the required fields.
+- Use batch fetching or query by the set of order IDs, then group-map in memory.
+- Use an appropriate JPA fetch plan; avoid `JOIN FETCH` across multiple collections causing row multiplication.
+- Measure actual query counts via logs/metrics in test environments.
 
-### 15.2. Index phải gắn với predicate thực tế
+### 15.2. Indexes Must Match Real Predicates
 
-Nếu truy vấn chính là:
+If the primary query is:
 
 ~~~sql
 SELECT id, status, total_amount
@@ -814,23 +814,23 @@ ORDER BY created_at DESC, id DESC
 LIMIT :pageSize;
 ~~~
 
-Một index bắt đầu bằng tenant_id rồi các cột sắp xếp có thể hỗ trợ truy cập hiệu quả hơn việc quét toàn bộ bảng, tùy dữ liệu và planner. Hãy kiểm chứng bằng EXPLAIN (ANALYZE, BUFFERS) trên dữ liệu đại diện và xét chi phí cập nhật index; đừng thêm index cho mọi cột chỉ vì repository có method tìm kiếm.
+An index starting with `tenant_id` followed by the sort columns can support efficient access instead of full table scans, depending on data and the planner. Verify with `EXPLAIN (ANALYZE, BUFFERS)` on representative data and weigh index maintenance overhead; do not add indexes for every column simply because a repository has a search method.
 
-### 15.3. Batch và giới hạn truy vấn
+### 15.3. Batching and Query Limits
 
-- Batch insert/update giúp giảm round-trip nhưng cần kiểm soát transaction size và xử lý lỗi từng lô.
-- Projection chỉ tải cột cần dùng, giảm network và object mapping.
-- LIMIT và keyset pagination tránh đưa hàng triệu dòng tới JVM.
-- Timeout truy vấn và connection acquisition timeout là hai loại khác nhau.
-- Chỉ cache khi có chính sách invalidation, TTL và consistency phù hợp; cache không tự tạo ranh giới giao dịch chung với DB.
+- Batch inserts/updates reduce round trips, though transaction size and per-batch error handling must be controlled.
+- Projections load only required columns, reducing network traffic and object mapping.
+- `LIMIT` and keyset pagination avoid pulling millions of rows into the JVM.
+- Query timeout and connection acquisition timeout are two distinct settings.
+- Cache only with proper invalidation, TTL, and consistency policies; caching does not create a shared transaction boundary with the DB.
 
-### 15.4. Ngăn abstraction che đi truy vấn khó
+### 15.4. Prevent Abstractions from Hiding Expensive Queries
 
-GenericRepository<T> với phương thức findAll(Specification<T>) không phải lúc nào là contract tốt cho use case. Nó có thể khiến tầng trên tạo query tùy ý, khó kiểm soát tenant scoping, N+1 và mục tiêu hiệu năng. Với truy vấn phức tạp, một interface hẹp, có tên rõ ràng như findOrdersReadyForSettlement() thường dễ kiểm thử và tối ưu hơn.
+`GenericRepository<T>` with `findAll(Specification<T>)` is not always a good use-case contract. It can let upper layers construct arbitrary queries, complicating tenant scoping, N+1 prevention, and performance targets. For complex queries, a narrow, explicitly named interface like `findOrdersReadyForSettlement()` is usually easier to test and tune.
 
-## 16. Kiểm thử theo ranh giới trách nhiệm
+## 16. Testing by Boundary of Responsibility
 
-### 16.1. Unit test domain không cần database
+### 16.1. Domain Unit Tests Without a Database
 
 ~~~java
 @Test
@@ -846,9 +846,9 @@ void cannotConfirmCancelledOrder() {
 }
 ~~~
 
-Test này chứng minh quy tắc trạng thái của Order, không chứng minh SQL mapping hay transaction. Nó nhanh, đơn giản và không cần test container.
+This test proves `Order`'s state transition rule; it does not prove SQL mapping or transactions. It is fast, simple, and requires no test containers.
 
-### 16.2. Unit test application service với fake repository
+### 16.2. Application Service Unit Tests with a Fake Repository
 
 ~~~java
 public final class InMemoryOrderRepository implements OrderRepository {
@@ -882,67 +882,67 @@ public final class InMemoryOrderRepository implements OrderRepository {
 }
 ~~~
 
-Fake repository giúp kiểm tra application service quyết định đúng khi order không tồn tại hoặc version mismatch, nhưng nó **không thay thế integration test**: HashMap không có isolation, row locks, SQL constraints, JDBC connection hoặc hành vi PostgreSQL.
+A fake repository verifies that the application service makes the right decisions on missing orders or version mismatches, but it **does not replace integration tests**: a `HashMap` has no isolation, row locks, SQL constraints, JDBC connections, or PostgreSQL behavior.
 
-Có thể dùng mock để xác nhận ứng dụng gọi appendOutbox sau khi cập nhật thành công, nhưng test tương tác không chứng minh hai thao tác thực sự commit nguyên tử khi triển khai thật.
+Mocks can verify that the application calls `appendOutbox` after a successful update, yet interaction tests do not prove both operations truly commit atomically in real deployment.
 
-### 16.3. Integration test persistence adapter với database thật
+### 16.3. Persistence Adapter Integration Tests Against a Real Database
 
-Kiểm thử dùng database gần với production và migration thật, có thể thông qua Testcontainers hoặc hạ tầng staging chuyên dụng:
+Test with a database close to production and real migrations, via Testcontainers or dedicated staging infrastructure:
 
-- INSERT và SELECT trả đúng mapping kiểu UUID, DECIMAL, timestamp và enum.
-- Query bắt buộc có tenant_id, không đọc chéo tenant.
-- UNIQUE/CHECK/FK được DB cưỡng chế.
-- Hai request cùng expectedVersion không cùng ghi đè thành công.
-- Method use case ghi order và outbox cùng transaction; nếu append outbox lỗi thì order rollback.
-- Transaction dùng nhiều repository có cùng DataSource/transaction manager.
-- Lazy relation và mapping proxy hoạt động trong scope đúng.
-- Query danh sách có giới hạn số hàng, không gây N+1 bất ngờ.
-- Khi SQL ném exception, connection/statement được hoàn trả, không giữ transaction treo.
+- `INSERT` and `SELECT` properly map `UUID`, `DECIMAL`, timestamps, and enums.
+- Queries strictly require `tenant_id` and never read cross-tenant.
+- `UNIQUE`/`CHECK`/`FK` constraints are enforced by the DB.
+- Two concurrent requests with the same `expectedVersion` cannot both overwrite successfully.
+- The use-case method writes order and outbox in the same transaction; if appending outbox fails, the order rolls back.
+- Transactions spanning multiple repositories share the same `DataSource`/transaction manager.
+- Lazy associations and proxy mappings work within the proper scope.
+- List queries bound row counts and avoid unexpected N+1 queries.
+- When SQL throws an exception, connections/statements are released without leaving dangling transactions.
 
-Không dùng H2 như bằng chứng duy nhất cho concurrency và SQL đặc thù PostgreSQL. Hai database có thể khác nhau về isolation, locking, SQLSTATE và cú pháp.
+Do not rely on H2 as sole proof for concurrency and PostgreSQL-specific SQL. The two databases differ in isolation, locking, `SQLSTATE`, and syntax.
 
-### 16.4. Kiểm thử concurrency có điều phối
+### 16.4. Coordinated Concurrency Testing
 
-Thử hai connection riêng, dùng barrier để hai transaction cùng đọc phiên bản cũ rồi mới cập nhật. Assert sau commit rằng invariant và version đúng. Test này có thể phát hiện lost update/write skew mà unit test đơn luồng không thấy.
+Use two separate connections and a barrier so both transactions read the old version before updating. Assert after commit that invariants and versions are right. This catches lost updates/write skew missed by single-threaded unit tests.
 
-Khi mô phỏng lỗi COMMIT mất phản hồi, xác minh requestKey vẫn ngăn tạo tác động thứ hai. Đừng chỉ assert “có exception”; hãy assert trạng thái database sau khi hệ thống khôi phục.
+When simulating lost `COMMIT` responses, verify `requestKey` prevents a second side effect. Do not merely assert "an exception was thrown"; assert the database state after system recovery.
 
-## 17. Anti-pattern thường gặp
+## 17. Common Anti-Patterns
 
-| Anti-pattern | Vì sao có vấn đề | Hướng thay thế |
+| Anti-Pattern | Why It Is Problematic | Alternative |
 |---|---|---|
-| Controller trực tiếp tạo JDBC Connection | HTTP dính vào SQL/resource lifecycle | Controller gọi application service |
-| Service nhận Connection rồi trả ResultSet cho UI | Rò tài nguyên và persistence details | Mapping trong adapter, trả DTO/domain |
-| Một GenericDao chứa mọi SQL của hệ thống | Coupling cao, ownership mơ hồ | DAO/repository theo tính năng hoặc aggregate |
-| Repository quyết định gửi email/thu tiền | Trộn I/O ngoài DB với persistence và transaction | Application orchestration + port/outbox |
-| Domain entity biết JdbcTemplate hoặc EntityManager | Khó test và bị khóa vào framework | Domain model + adapter |
-| Mỗi DAO tự commit riêng khi use case có nhiều thao tác | Mất atomicity | Transaction boundary ở use case |
-| @Transactional áp mọi method kể cả render và gọi HTTP | Giữ connection/lock lâu | Transaction ngắn quanh DB operation |
-| Return JPA entity trực tiếp ra controller | Lazy loading, N+1, rò dữ liệu | Query projection/DTO |
-| SELECT rồi INSERT để chống trùng | Hai request có thể cùng thấy rỗng | UNIQUE và xử lý xung đột |
-| Bắt mọi SQLException rồi retry với ID mới | Có thể tạo hai thao tác khi mất ACK | Idempotency + phân loại lỗi |
-| Chỉ mock DAO, không kiểm thử SQL | Lỗi mapping/constraint/transaction lọt qua | Integration test DB thật |
-| Tạo nhiều lớp pass-through chỉ để đúng mô hình | Tăng chi phí mà không thêm trách nhiệm | Giữ abstraction khi nó giải quyết vấn đề cụ thể |
+| Controller directly creates JDBC `Connection` | Couples HTTP to SQL/resource lifecycle | Controller invokes application service |
+| Service accepts `Connection` and returns `ResultSet` to UI | Leaks resources and persistence details | Map inside adapter, return DTO/domain |
+| One `GenericDao` holds all SQL in the system | High coupling, unclear ownership | Organize DAOs/repositories by feature or aggregate |
+| Repository decides to send email or charge payment | Mixes external I/O with persistence and transactions | Application orchestration + ports/outbox |
+| Domain entity knows `JdbcTemplate` or `EntityManager` | Hard to test and locked to framework | Domain model + adapter |
+| Each DAO auto-commits in a multi-step use case | Breaks atomicity | Transaction boundary at use case |
+| `@Transactional` applied across rendering and HTTP calls | Holds connections/locks too long | Short transactions around DB operations |
+| Returning JPA entities directly from controller | Lazy loading, N+1, data leaks | Query projections/DTOs |
+| `SELECT` then `INSERT` to prevent duplicates | Two requests can both observe nothing | `UNIQUE` constraint and conflict handling |
+| Catching every `SQLException` and retrying with a new ID | Can duplicate operations on lost ACK | Idempotency + error classification |
+| Only mocking DAOs without testing SQL | Mapping/constraint/transaction bugs slip through | Integration tests on real DB |
+| Creating pass-through layers purely to fit a diagram | Adds overhead without adding responsibility | Keep abstractions where they solve real problems |
 
-**Một kiến trúc vừa đủ** thường có ít điểm nối nhưng mỗi điểm nối rõ ràng: application service, repository interface khi cần, adapter truy cập DB, domain invariant và tập integration test. Các lớp còn lại xuất hiện khi có yêu cầu thực tế.
+**A right-sized architecture** usually has few seams, with each seam crystal clear: application service, repository interfaces where needed, DB adapters, domain invariants, and integration tests. Additional layers appear only when driven by real requirements.
 
-## 18. Tình huống thiết kế: hủy đơn có lưu lịch sử
+## 18. Design Case Study: Cancelling an Order with History
 
-Yêu cầu: người dùng hủy một đơn PENDING; hệ thống cần ghi trạng thái CANCELLED, thêm audit và phát sự kiện cho dịch vụ kho. Không được phát sự kiện nếu transaction DB rollback.
+Requirement: a user cancels a `PENDING` order; the system must record `CANCELLED` status, add an audit entry, and emit an event for the warehouse service. No event may be emitted if the DB transaction rolls back.
 
-Một cách chia trách nhiệm:
+One division of responsibilities:
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 |---|---|
-| Controller | Xác thực request, lấy tenant/actor từ security context, chuyển command |
-| CancelOrderService | Kiểm tra quyền, đặt transaction boundary, điều phối cập nhật order và outbox |
-| Order/domain policy | Quy tắc trạng thái có thể hủy |
-| OrderRepository | Đọc order, cập nhật có điều kiện và version |
-| AuditDao | Ghi record kiểm toán trong cùng transaction |
-| OutboxRepository | Ghi intent phát OrderCancelled trong cùng DB |
-| Outbox dispatcher | Sau commit, gửi event qua broker với retry và event ID ổn định |
-| Consumer kho | Xử lý idempotent, không lặp lại release reservation |
+| Controller | Authenticate request, extract tenant/actor from security context, forward command |
+| `CancelOrderService` | Check authorization, establish transaction boundary, coordinate order and outbox updates |
+| Order/domain policy | Rules for whether status allows cancellation |
+| `OrderRepository` | Read order, perform conditional update with version |
+| `AuditDao` | Insert audit record in the same transaction |
+| `OutboxRepository` | Record `OrderCancelled` emission intent in the same DB |
+| Outbox dispatcher | After commit, publish event to broker with retries and stable event ID |
+| Warehouse consumer | Process idempotently without releasing reservation twice |
 
 ~~~mermaid
 sequenceDiagram
@@ -953,7 +953,7 @@ sequenceDiagram
     participant O as OutboxRepository
     participant DB as Database
     C->>A: cancel(tenant, orderId)
-    Note over A,DB: BEGIN một local transaction
+    Note over A,DB: BEGIN one local transaction
     A->>R: findById(...)
     R->>DB: SELECT
     DB-->>R: Order PENDING, version=4
@@ -963,100 +963,100 @@ sequenceDiagram
     U->>DB: INSERT audit
     A->>O: appendOrderCancelled(...)
     O->>DB: INSERT outbox
-    Note over A,DB: COMMIT hoặc ROLLBACK cả ba thay đổi
-    A-->>C: Kết quả commit theo transaction manager
+    Note over A,DB: COMMIT or ROLLBACK all three changes
+    A-->>C: Commit outcome via transaction manager
 ~~~
 
-Dispatcher chạy **sau đó**, không nằm trong DB transaction nói trên. Khi broker ACK mất, dispatcher có thể gửi lại event; consumer phải chịu được thông điệp trùng. Như vậy các ranh giới dữ liệu, nghiệp vụ và tài nguyên bên ngoài được mô tả rõ, không hứa nguyên tử trên hai hệ thống khác nhau.
+The dispatcher runs **afterward**, outside the DB transaction above. If the broker ACK is lost, the dispatcher may resend the event; the consumer must tolerate duplicate messages. Thus data, business, and external-resource boundaries are cleanly stated without promising atomicity across two separate systems.
 
-### 18.1. Cách đánh giá thiết kế
+### 18.1. How to Evaluate the Design
 
-Hãy tự hỏi:
+Ask yourself:
 
-1. Nếu UPDATE order không có hàng nào bị ảnh hưởng, AuditDao/OutboxRepository có được gọi không?
-2. Nếu INSERT audit lỗi, trạng thái order có rollback không?
-3. Nếu DB commit thành công nhưng HTTP response bị mất, retry cùng requestKey có tạo audit/event lần hai không?
-4. Nếu dispatcher chết ngay sau broker ACK, event trùng có gây release tồn kho hai lần không?
-5. Nếu khách hàng thuộc tenant khác đoán được orderId, DAO có vô tình trả dữ liệu không?
-6. Nếu khóa order bị tranh chấp, method repository có báo conflict và cho tầng ứng dụng xử lý đúng không?
+1. If the order `UPDATE` affects 0 rows, are `AuditDao`/`OutboxRepository` still called?
+2. If the audit `INSERT` fails, does the order status roll back?
+3. If DB commit succeeds but the HTTP response is lost, does retrying with the same `requestKey` create a duplicate audit/event?
+4. If the dispatcher crashes right after the broker ACK, does a duplicate event release inventory twice?
+5. If a customer from another tenant guesses an `orderId`, does the DAO accidentally return data?
+6. If the order row lock is contended, does the repository method signal conflict so the application layer handles it properly?
 
-Câu trả lời phải dựa trên SQL, transaction manager và test thật, không chỉ dựa trên tên class.
+Answers must be grounded in actual SQL, the transaction manager, and real tests—not just class names.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-### Bài A — Đặt ranh giới sai
+### Exercise A — Misplaced Boundaries
 
-Một Controller mở transaction, gọi một Repository.saveOrder(), gửi HTTP API thanh toán, ghi AuditDao, rồi render PDF trong cùng transaction.
+A Controller opens a transaction, calls `Repository.saveOrder()`, sends an HTTP payment request, writes `AuditDao`, and renders a PDF inside the same transaction.
 
-**Hỏi:** Vấn đề nằm ở đâu? Nên chia lại trách nhiệm thế nào?
+**Question:** Where is the problem? How should responsibilities be redistributed?
 
-**Gợi ý:** Controller đang gánh orchestration và giữ DB transaction qua mạng/render. Đặt use case ở application service; giữ transaction ngắn cho dữ liệu cần nguyên tử; xử lý thanh toán qua port và state machine/idempotency phù hợp.
+**Hint:** The Controller is handling orchestration and holding a DB transaction across network calls/rendering. Place the use case in an application service; keep transactions short around atomic DB writes; handle payment via a port and an appropriate state machine/idempotency.
 
-### Bài B — DAO hay Repository?
+### Exercise B — DAO or Repository?
 
-Một interface có phương thức findInvoiceRowsByDateRange trả List<InvoiceReportRow> được dùng cho dashboard. Một interface khác có findById(OrderId) và save(Order aggregate).
+One interface has `findInvoiceRowsByDateRange` returning `List<InvoiceReportRow>` for a dashboard. Another has `findById(OrderId)` and `save(Order aggregate)`.
 
-**Hỏi:** Tên gọi nào diễn tả vai trò tốt hơn?
+**Question:** Which naming best expresses each role?
 
-**Gợi ý:** Interface đầu thiên về query DAO/read model; interface sau là domain-facing repository. Tên thật có thể khác, nhưng input/output và ownership mới quyết định mức trừu tượng.
+**Hint:** The first interface leans toward a query DAO/read model; the second is a domain-facing repository. Actual names can vary, but inputs/outputs and ownership determine the abstraction level.
 
-### Bài C — N+1
+### Exercise C — N+1
 
-API liệt kê 100 order và gọi getCustomer() cho từng order, tạo tổng cộng 101 câu SQL.
+An API lists 100 orders and calls `getCustomer()` for each order, generating 101 SQL statements.
 
-**Hỏi:** Nên thay đổi controller, domain hay adapter?
+**Question:** Should you change the controller, domain, or adapter?
 
-**Gợi ý:** Thiết kế read projection/query adapter lấy dữ liệu cần hiển thị bằng truy vấn hoặc batch phù hợp; không ép UI duyệt lazy JPA entity ngoài transaction.
+**Hint:** Design a read projection/query adapter that retrieves display data via an appropriate query or batch fetch; avoid forcing the UI to traverse lazy JPA entities outside a transaction.
 
-### Bài D — Hai use case cùng cập nhật version
+### Exercise D — Two Use Cases Updating the Same Version
 
-Hai request đọc Order version=4. Cả hai muốn đổi status. Một request commit trước.
+Two requests read `Order` at `version=4`. Both want to change status. One commits first.
 
-**Hỏi:** Làm sao ngăn request sau ghi đè mù quáng?
+**Question:** How do you prevent the second request from blindly overwriting?
 
-**Gợi ý:** UPDATE có điều kiện version=4, tăng version khi thành công; request thứ hai thấy 0 hàng và báo conflict/đọc lại. Đối với JPA, cân nhắc @Version và kiểm tra đường ghi bulk.
+**Hint:** Conditional `UPDATE` with `version=4`, incrementing version on success; the second request sees 0 rows and reports conflict/reloads. For JPA, consider `@Version` and watch out for bulk writes.
 
-### Bài E — DAO đóng Connection được truyền vào
+### Exercise E — DAO Closing a Passed-In `Connection`
 
-Application service mở transaction và truyền Connection cho hai DAO. DAO đầu gọi connection.close() sau INSERT.
+An application service opens a transaction and passes `Connection` to two DAOs. The first DAO calls `connection.close()` after `INSERT`.
 
-**Hỏi:** Tại sao không nên đóng?
+**Question:** Why shouldn't it close the connection?
 
-**Gợi ý:** DAO đầu không sở hữu Connection; transaction coordinator sở hữu nó. DAO chỉ đóng PreparedStatement/ResultSet do mình tạo. Close quá sớm có thể phá transaction nhiều bước.
+**Hint:** The first DAO does not own the `Connection`; the transaction coordinator owns it. The DAO should only close the `PreparedStatement`/`ResultSet` it creates. Closing early can break multi-step transactions.
 
-### Bài F — Giao dịch cross-service
+### Exercise F — Cross-Service Transaction
 
-Một OrderRepository thay đổi DB rồi gọi emailClient.send() bên trong method save().
+An `OrderRepository` updates the DB and then calls `emailClient.send()` inside `save()`.
 
-**Hỏi:** Nếu email gửi xong nhưng DB rollback, có rollback email không?
+**Question:** If the email sends and the DB rolls back, is the email rolled back?
 
-**Gợi ý:** Không. Persistence repository không nên che một side effect không thể hoàn tác như thể nó thuộc ACID transaction. Dùng application orchestration/outbox và thiết kế idempotency nếu email bắt buộc phải gửi.
+**Hint:** No. A persistence repository must not disguise an irreversible side effect as part of an ACID transaction. Use application orchestration/outbox and design idempotency if sending the email is mandatory.
 
-### Bài G — Unit test có đủ không?
+### Exercise G — Are Unit Tests Enough?
 
-Team tạo FakeOrderRepository trên HashMap, tất cả test use case đều pass nhưng production vẫn có lỗi unique và deadlock.
+A team creates `FakeOrderRepository` over a `HashMap`; all use-case tests pass, yet production still hits unique constraint errors and deadlocks.
 
-**Hỏi:** Thiếu tầng kiểm thử nào?
+**Question:** Which testing layer is missing?
 
-**Gợi ý:** Integration test adapter với DB thực, migration và các lịch concurrent transaction. Fake repository không tái hiện SQL constraint, MVCC, lock hay transaction manager.
+**Hint:** Adapter integration tests against a real DB, migrations, and concurrent transaction schedules. Fake repositories do not reproduce SQL constraints, MVCC, locks, or transaction managers.
 
-## 20. Checklist triển khai ranh giới dữ liệu
+## 20. Data Boundary Implementation Checklist
 
-- [ ] Đã phân biệt domain policy, application orchestration và thao tác lưu trữ.
-- [ ] DAO hoặc adapter có hợp đồng rõ, không phơi Connection/ResultSet cho controller.
-- [ ] Repository domain-oriented diễn đạt nhu cầu của use case hoặc aggregate.
-- [ ] Chỉ tách interface/adapter bổ sung khi sự tách biệt tạo lợi ích thực tế.
-- [ ] Hợp đồng method thể hiện tenant, ownership, điều kiện trạng thái và version khi cần.
-- [ ] SQL dùng parameter binding, giới hạn tập dữ liệu và không trả dữ liệu nhạy cảm thừa.
-- [ ] Transaction được đặt quanh toàn bộ thay đổi DB cần nguyên tử, trên cùng transaction manager.
-- [ ] Repository không âm thầm tạo transaction riêng khiến use case mất atomicity.
-- [ ] Bảo vệ UNIQUE/CHECK/FK và invariant dưới truy cập đồng thời.
-- [ ] Có chính sách rõ cho conflict, not found, retryable error và ambiguous commit.
-- [ ] Các tác động ngoài DB được điều phối qua port/outbox/idempotency thích hợp.
-- [ ] Read projection tránh tải aggregate quá lớn, lazy loading và N+1.
-- [ ] Có giới hạn kết quả, pagination và index được kiểm chứng bằng execution plan.
-- [ ] Tài nguyên JDBC, persistence context và connection có vòng đời rõ ràng.
-- [ ] Domain tests, application tests và database integration tests bổ sung cho nhau.
-- [ ] Có metrics SQL, connection pool, lock wait, retry và request latency trong production.
+- [ ] Distinguished domain policies, application orchestration, and storage operations.
+- [ ] DAOs or adapters have clear contracts and do not expose `Connection`/`ResultSet` to controllers.
+- [ ] Domain-oriented repositories express use-case or aggregate needs.
+- [ ] Additional interfaces/adapters are introduced only when separation brings real benefits.
+- [ ] Method contracts express tenant, ownership, status preconditions, and versions when needed.
+- [ ] SQL uses parameter binding, bounds result sets, and avoids returning unneeded sensitive data.
+- [ ] Transactions wrap all DB changes requiring atomicity on the same transaction manager.
+- [ ] Repositories do not silently start separate transactions that break use-case atomicity.
+- [ ] `UNIQUE`/`CHECK`/`FK` constraints and invariants are protected under concurrent access.
+- [ ] Clear policies exist for conflicts, not-found, retryable errors, and ambiguous commits.
+- [ ] Non-DB side effects are coordinated through appropriate ports/outbox/idempotency.
+- [ ] Read projections avoid loading oversized aggregates, lazy loading, and N+1 queries.
+- [ ] Result limits, pagination, and indexes are verified via execution plans.
+- [ ] JDBC resources, persistence contexts, and connections have clear lifecycles.
+- [ ] Domain tests, application tests, and database integration tests complement one another.
+- [ ] Production metrics track SQL, connection pools, lock waits, retries, and request latency.
 
-**Ghi nhớ:** DAO, Repository và lớp truy cập dữ liệu không phải ba tên thay thế hoàn toàn cho nhau. DAO thường gần truy vấn và record; Repository có thể biểu diễn một tập aggregate/domain object; persistence adapter là mã hiện thực kết nối đến database hoặc nguồn lưu trữ. Ranh giới tốt đặt **quy tắc ở domain, điều phối và transaction ở application service, SQL/mapping ở adapter**, đồng thời vẫn nhìn thẳng vào constraint, concurrency, lỗi kết nối và hiệu năng của DB thật.
+**Takeaway:** DAO, Repository, and the data access layer are not completely interchangeable names. A DAO usually stays close to queries and records; a Repository can represent a collection of aggregates/domain objects; a persistence adapter is the implementation connecting to a database or storage source. Good boundaries place **rules in the domain, orchestration and transactions in the application service, and SQL/mapping in the adapter**, while directly accounting for constraints, concurrency, connection failures, and real-DB performance.

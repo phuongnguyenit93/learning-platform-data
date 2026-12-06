@@ -1,25 +1,25 @@
-# MockProducer, MockConsumer và giới hạn mô phỏng
+# MockProducer, MockConsumer, and Simulation Limits
 
-Kafka cung cấp `MockProducer` và `MockConsumer` trong Java client để kiểm thử logic ứng dụng mà không cần chạy broker. Chúng hữu ích khi muốn xác nhận producer tạo đúng record, xử lý callback đúng, consumer điều phối poll/offset đúng hoặc ứng dụng phản ứng ra sao khi một lần gửi thất bại.
+Kafka provides `MockProducer` and `MockConsumer` in the Java client to test application logic without running a broker. They are useful when you want to verify that a producer creates the right records and handles callbacks properly, that a consumer coordinates polling and offsets correctly, or how an application reacts when a send fails.
 
-Mock không phải Kafka broker thu nhỏ. `MockProducer` và `MockConsumer` không thực hiện network protocol, replication, partition leader election hay group coordination thật. Vì vậy, hãy dùng chúng cho unit test ở ranh giới ứng dụng; dùng broker thật trong integration test khi cần xác nhận behavior của Kafka.
+A mock is not a miniature Kafka broker. `MockProducer` and `MockConsumer` do not perform real network protocol operations, replication, partition leader election, or group coordination. Therefore, use them for unit tests at the application boundary; use a real broker in integration tests when you need to verify Kafka behavior.
 
-## 1. Khi nào nên dùng MockProducer và MockConsumer?
+## 1. When Should You Use MockProducer and MockConsumer?
 
-| Công cụ | Mô phỏng | Phù hợp để kiểm tra |
+| Tool | What It Simulates | Suitable for Testing |
 |---|---|---|
-| `MockProducer` | Producer API và kết quả gửi được điều khiển trong test | Topic/key/value/header, callback, lỗi gửi, luồng transaction ở mức gọi API |
-| `MockConsumer` | Consumer API, record được nạp trực tiếp vào test | Poll loop, handler, seek, commit, pause/resume, logic khi partition được assign/revoke |
-| Embedded Kafka / Testcontainers | Kafka broker thực tế trong test | Protocol, serialization, group coordination, transaction và integration |
-| Multi-broker test cluster | Nhiều broker có replication | ISR, leader failover, replication và durability behavior |
+| `MockProducer` | Producer API and test-controlled send outcomes | Topic/key/value/header, callbacks, send errors, transaction flows at the API-call level |
+| `MockConsumer` | Consumer API with records injected directly in the test | Poll loop, handler, seek, commit, pause/resume, logic when partitions are assigned/revoked |
+| Embedded Kafka / Testcontainers | Actual Kafka broker in tests | Protocol, serialization, group coordination, transactions, and integration |
+| Multi-broker test cluster | Multiple brokers with replication | ISR, leader failover, replication, and durability behavior |
 
-Dùng mock khi câu hỏi là “ứng dụng của tôi gọi Kafka API và xử lý kết quả thế nào?”. Dùng broker thật khi câu hỏi là “Kafka có thực hiện protocol, coordination hoặc replication đúng như cấu hình không?”.
+Use a mock when the question is "how does my application call the Kafka API and handle the results?". Use a real broker when the question is "does Kafka perform the protocol, coordination, or replication as configured?".
 
-## 2. Thêm dependency kiểm thử
+## 2. Adding Test Dependencies
 
-`MockProducer` và `MockConsumer` nằm trong artifact `kafka-clients`, cùng package với producer/consumer API. Nếu project đã phụ thuộc Kafka client để chạy ứng dụng, test thường có thể dùng trực tiếp cùng version đó.
+`MockProducer` and `MockConsumer` reside in the `kafka-clients` artifact, in the same package as the producer/consumer API. If the project already depends on the Kafka client to run the application, tests can usually use that same version directly.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 dependencies {
@@ -28,7 +28,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependency>
@@ -38,9 +38,9 @@ Ví dụ Maven:
 </dependency>
 ~~~
 
-Các placeholder version cần được thay bằng version mà ứng dụng đang dùng. Tránh để test compile với một Kafka client version khác runtime vì API và behavior của mock có thể thay đổi giữa release.
+Version placeholders must be replaced with the version the application is using. Avoid compiling tests against a different Kafka client version than runtime because mock APIs and behavior can change across releases.
 
-Các class chính:
+Main classes:
 
 ~~~java
 import org.apache.kafka.clients.producer.MockProducer;
@@ -48,18 +48,18 @@ import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 ~~~
 
-## 3. MockProducer hoạt động như thế nào?
+## 3. How Does MockProducer Work?
 
-`MockProducer<K, V>` triển khai Kafka `Producer<K, V>` nhưng giữ trạng thái trong bộ nhớ. Test có thể:
+`MockProducer<K, V>` implements Kafka's `Producer<K, V>` while keeping state in memory. A test can:
 
-- Gửi `ProducerRecord` và kiểm tra record đã gửi qua `history()`.
-- Chọn chế độ tự hoàn tất hoặc chờ test gọi hoàn tất.
-- Gọi `completeNext()` để hoàn tất lần gửi đang chờ.
-- Gọi `errorNext(exception)` để lần gửi tiếp theo được hoàn tất với lỗi.
-- Kiểm tra callback nhận `RecordMetadata` hay exception.
-- Kiểm tra một số trạng thái flush, close và transaction được mock hỗ trợ.
+- Send a `ProducerRecord` and inspect sent records via `history()`.
+- Choose auto-complete mode or wait for the test to trigger completion.
+- Call `completeNext()` to complete the pending send.
+- Call `errorNext(exception)` so the next send completes with an error.
+- Verify whether the callback receives `RecordMetadata` or an exception.
+- Verify some flush, close, and transaction states supported by the mock.
 
-Constructor thường dùng:
+Commonly used constructor:
 
 ~~~java
 MockProducer<String, String> producer =
@@ -70,13 +70,13 @@ MockProducer<String, String> producer =
     );
 ~~~
 
-Tham số `autoComplete=true` làm lần gửi được mock hoàn tất tự động. Với `false`, test chủ động điều khiển thời điểm hoàn tất bằng `completeNext()` hoặc lỗi bằng `errorNext()` kết hợp với việc hoàn tất lần gửi đang chờ.
+The parameter `autoComplete=true` causes the mock to complete sends automatically. With `false`, the test explicitly controls when completion occurs using `completeNext()`, or triggers failure using `errorNext()` combined with completing the pending send.
 
-Khi test producer service, nên phụ thuộc vào interface `Producer<K,V>` thay vì khởi tạo `KafkaProducer` trực tiếp bên trong business logic. Nhờ vậy, production dùng KafkaProducer còn unit test truyền MockProducer.
+When testing a producer service, depend on the `Producer<K,V>` interface rather than instantiating `KafkaProducer` directly inside business logic. That way, production uses KafkaProducer while unit tests pass in MockProducer.
 
-## 4. Unit test gửi record thành công
+## 4. Unit Testing Successful Record Sends
 
-Ví dụ service xuất bản event:
+Example event-publishing service:
 
 ~~~java
 public final class OrderPublisher {
@@ -94,7 +94,7 @@ public final class OrderPublisher {
 }
 ~~~
 
-Test kiểm tra topic, key và value:
+Test verifying topic, key, and value:
 
 ~~~java
 class OrderPublisherTest {
@@ -119,9 +119,9 @@ class OrderPublisherTest {
 }
 ~~~
 
-Ví dụ trên kiểm tra ứng dụng tạo đúng record và gọi producer. Nó chưa chứng minh broker đã nhận record, replica đã xác nhận hoặc consumer khác đọc được event.
+The example above verifies that the application constructs the right record and calls the producer. It does not prove that the broker received the record, replicas acknowledged it, or another consumer can read the event.
 
-`history()` là lịch sử record của mock, không phải log Kafka. Nếu ứng dụng gửi nhiều record, có thể kiểm tra thứ tự gọi và header. Ví dụ đọc header:
+`history()` is the mock's record history, not the Kafka log. If the application sends multiple records, you can verify call order and headers. Example reading a header:
 
 ~~~java
 MockProducer<String, String> producer =
@@ -142,9 +142,9 @@ assertEquals(
 );
 ~~~
 
-## 5. Kiểm tra callback và lỗi gửi bất đồng bộ
+## 5. Testing Callbacks and Asynchronous Send Errors
 
-Producer API trả về `Future<RecordMetadata>` và có thể nhận callback. Với mock không tự hoàn tất, test có thể kiểm soát lúc callback được gọi.
+The Producer API returns a `Future<RecordMetadata>` and can accept a callback. With a non-auto-completing mock, the test can control when the callback is invoked.
 
 ~~~java
 class ProducerCallbackTest {
@@ -176,7 +176,7 @@ class ProducerCallbackTest {
 }
 ~~~
 
-Test lỗi:
+Error test:
 
 ~~~java
 class ProducerFailureTest {
@@ -202,17 +202,17 @@ class ProducerFailureTest {
 }
 ~~~
 
-Ví dụ dùng partition `0` tường minh để không phụ thuộc vào broker metadata hoặc partitioner. Hành vi chi tiết của `errorNext`, `completeNext` và callback cần được kiểm tra theo version `kafka-clients` mà project đang dùng.
+The example uses an explicit partition `0` so it does not depend on broker metadata or a partitioner. The detailed behavior of `errorNext`, `completeNext`, and callbacks should be verified against the `kafka-clients` version your project uses.
 
-### Kiểm tra retry ở tầng ứng dụng
+### Testing Application-Level Retries
 
-Nếu service có retry policy riêng, có thể dùng mock để tạo lần gửi lỗi rồi kiểm tra ứng dụng có lên lịch retry, ghi metric hoặc chuyển sang error path đúng không. Tuy nhiên, `MockProducer` không tái hiện retry nội bộ, backoff, request timeout, network reconnect hoặc idempotent sequence của `KafkaProducer` thật.
+If the service has its own retry policy, you can use the mock to fail a send and verify whether the application schedules a retry, records a metric, or transitions to the proper error path. However, `MockProducer` does not reproduce internal retries, backoff, request timeouts, network reconnects, or the idempotent sequence handling of a real `KafkaProducer`.
 
-Không viết unit test để khẳng định broker sẽ trả đúng một loại lỗi trong một tình huống mạng cụ thể. Hãy kiểm tra nhánh xử lý lỗi bằng mock; kiểm tra retry/protocol thật bằng integration test.
+Do not write unit tests asserting that the broker will return a specific error type in a given network scenario. Test error-handling branches with mocks; test real retries and protocol behavior with integration tests.
 
-## 6. Kiểm tra flush, close và transaction ở mức API
+## 6. Testing flush, close, and Transactions at the API Level
 
-MockProducer có các trạng thái hỗ trợ test việc ứng dụng gọi `flush()` và `close()`. Có thể kiểm tra producer lifecycle khi service shutdown:
+MockProducer tracks state to support testing application calls to `flush()` and `close()`. You can verify the producer lifecycle during service shutdown:
 
 ~~~java
 @Test
@@ -226,7 +226,7 @@ void closesProducerOnShutdown() {
 }
 ~~~
 
-Với transaction, mock có thể hỗ trợ các lời gọi như `initTransactions`, `beginTransaction`, `sendOffsetsToTransaction`, `commitTransaction` và `abortTransaction`, tùy version client. Test có thể xác nhận code đi đúng nhánh commit/abort và không quên đóng transaction.
+For transactions, the mock can support calls such as `initTransactions`, `beginTransaction`, `sendOffsetsToTransaction`, `commitTransaction`, and `abortTransaction`, depending on the client version. Tests can verify that the code takes the right commit/abort branch and does not forget to close the transaction.
 
 ~~~java
 @Test
@@ -243,32 +243,32 @@ void executesTransactionalApiFlow() {
 }
 ~~~
 
-Đây là kiểm tra luồng gọi API trong mock. Nó không chứng minh transaction coordinator, producer ID/epoch, fencing, transaction timeout, commit marker, read_committed isolation hoặc atomicity giữa output topic và consumer offsets trên broker thật.
+This tests the API call flow inside the mock. It does not prove the transaction coordinator, producer ID/epoch, fencing, transaction timeout, commit markers, `read_committed` isolation, or atomicity between output topics and consumer offsets on a real broker.
 
-## 7. MockConsumer hoạt động như thế nào?
+## 7. How Does MockConsumer Work?
 
-`MockConsumer<K, V>` triển khai `Consumer<K, V>` với record và trạng thái do test điều khiển. Test có thể:
+`MockConsumer<K, V>` implements `Consumer<K, V>` with test-controlled records and state. A test can:
 
-- Gán partition bằng `assign()` hoặc mô phỏng assignment bằng `subscribe()` và `rebalance()`.
-- Nạp record bằng `addRecord()`.
-- Thiết lập beginning/end offset bằng `updateBeginningOffsets()` và `updateEndOffsets()`.
-- Gọi `poll()` để lấy record.
-- Kiểm tra `position()`, `seek()`, committed offsets.
-- Gọi `pause()`/`resume()` và kiểm tra partition đang pause.
-- Đăng ký poll task bằng `schedulePollTask()` để điều khiển hành động trong lần poll tiếp theo.
+- Assign partitions with `assign()` or simulate assignment with `subscribe()` and `rebalance()`.
+- Inject records with `addRecord()`.
+- Set beginning/end offsets with `updateBeginningOffsets()` and `updateEndOffsets()`.
+- Call `poll()` to retrieve records.
+- Inspect `position()`, `seek()`, and committed offsets.
+- Call `pause()`/`resume()` and check paused partitions.
+- Register poll tasks with `schedulePollTask()` to control actions during the next poll.
 
-Khởi tạo:
+Initialization:
 
 ~~~java
 MockConsumer<String, String> consumer =
     new MockConsumer<>(OffsetResetStrategy.EARLIEST);
 ~~~
 
-`MockConsumer` không kết nối broker. Test đưa trực tiếp `ConsumerRecord` đã có key/value vào mock; vì vậy nó không thực hiện fetch protocol hoặc deserialize bytes như consumer thật.
+`MockConsumer` does not connect to a broker. The test feeds `ConsumerRecord` objects that already contain keys and values directly into the mock; therefore, it does not perform the fetch protocol or deserialize bytes like a real consumer.
 
-## 8. Unit test poll và xử lý record
+## 8. Unit Testing Poll and Record Processing
 
-Ví dụ một handler nhận record và cập nhật trạng thái đơn hàng:
+Example of a handler that receives a record and updates order status:
 
 ~~~java
 interface OrderService {
@@ -288,7 +288,7 @@ public final class OrderRecordHandler {
 }
 ~~~
 
-Test dùng MockConsumer để cấp record:
+Test using MockConsumer to supply the record:
 
 ~~~java
 class OrderRecordHandlerTest {
@@ -320,11 +320,11 @@ class OrderRecordHandlerTest {
 }
 ~~~
 
-Test này kiểm tra logic đọc record và có thể được mở rộng để gọi handler/service. Nếu cần xác nhận ứng dụng commit sau khi handler thành công, hãy kiểm tra commit offset trong poller/service adapter thay vì chỉ assert số record được trả về.
+This test verifies record-reading logic and can be extended to call a handler/service. If you need to verify that the application commits after the handler succeeds, verify offset commits in the poller/service adapter rather than only asserting the number of returned records.
 
-### Nạp nhiều record và nhiều partition
+### Adding Multiple Records and Multiple Partitions
 
-`addRecord()` nhận `ConsumerRecord` có topic/partition cụ thể. Partition cần được assign cho mock trước khi nạp record. Có thể nạp nhiều record để kiểm tra thứ tự xử lý trong một partition:
+`addRecord()` accepts a `ConsumerRecord` with a specific topic/partition. The partition must be assigned to the mock before adding records. You can add multiple records to test processing order within a partition:
 
 ~~~java
 consumer.addRecord(new ConsumerRecord<>("orders", 0, 0L, "order-1", "CREATED"));
@@ -335,11 +335,11 @@ ConsumerRecords<String, String> batch = consumer.poll(Duration.ofMillis(1));
 assertEquals(3, batch.count());
 ~~~
 
-Thứ tự record được test đưa vào không chứng minh Kafka broker sẽ lưu thứ tự tương tự khi nhiều producer gửi đồng thời. Đây chỉ là dữ liệu đầu vào của unit test.
+The record order fed by the test does not prove that a Kafka broker will store the same order when multiple producers send concurrently. It is merely the unit test's input data.
 
-## 9. Kiểm tra commit offset và seek
+## 9. Testing Offset Commits and Seek
 
-Consumer nên commit offset tiếp theo sau record đã xử lý thành công. Ví dụ record offset `10` hoàn tất thì offset được commit thường là `11`.
+A consumer should commit the next offset after a successfully processed record. For example, once record offset `10` completes, the committed offset is usually `11`.
 
 ~~~java
 @Test
@@ -367,20 +367,20 @@ void commitsNextOffsetAfterProcessing() {
 }
 ~~~
 
-Mock lưu committed offset trong bộ nhớ để test. Nó không ghi vào `__consumer_offsets`, không gọi group coordinator và không kiểm tra commit có được replicate hay không.
+The mock stores committed offsets in memory for testing. It does not write to `__consumer_offsets`, call the group coordinator, or verify whether the commit is replicated.
 
-Để kiểm tra logic replay, có thể dùng `seek()` đưa position về offset đã chọn rồi xác nhận consumer position:
+To test replay logic, you can use `seek()` to move the position back to a chosen offset and verify the consumer position:
 
 ~~~java
 consumer.seek(partition, 10L);
 assertEquals(10L, consumer.position(partition));
 ~~~
 
-Mock giúp kiểm tra code chọn offset. Nó không kiểm tra broker retention, offset out of range sau khi segment bị xóa hoặc reset behavior của group coordinator thực tế.
+The mock helps test offset-selection code. It does not test broker retention, out-of-range offsets after segment deletion, or actual group coordinator reset behavior.
 
-## 10. Kiểm tra pause/resume và backpressure
+## 10. Testing Pause/Resume and Backpressure
 
-Ứng dụng có thể pause partition khi downstream quá tải rồi resume khi xử lý kịp. MockConsumer cho phép kiểm tra nhánh điều khiển:
+An application may pause partitions when downstream is overloaded and resume when processing catches up. MockConsumer lets you test the control flow:
 
 ~~~java
 @Test
@@ -398,11 +398,11 @@ void pausesAndResumesPartition() {
 }
 ~~~
 
-Unit test xác nhận ứng dụng gọi pause/resume đúng điều kiện. Nó không mô phỏng đầy đủ fetch buffer, network traffic, heartbeat, `max.poll.interval.ms` hoặc tác động của pause tới group membership.
+Unit tests verify that the application calls pause/resume under the right conditions. They do not fully simulate fetch buffers, network traffic, heartbeats, `max.poll.interval.ms`, or the impact of pausing on group membership.
 
-## 11. Mô phỏng assignment và rebalance callback
+## 11. Simulating Assignment and Rebalance Callbacks
 
-Với consumer subscribe theo topic, test có thể gắn `ConsumerRebalanceListener` rồi yêu cầu MockConsumer mô phỏng assignment:
+For topic-subscribed consumers, tests can attach a `ConsumerRebalanceListener` and instruct MockConsumer to simulate an assignment:
 
 ~~~java
 @Test
@@ -436,11 +436,11 @@ void invokesAssignmentCallback() {
 }
 ~~~
 
-Có thể dùng `schedulePollTask()` để xếp một hành động sẽ chạy trong lần poll kế tiếp, ví dụ mô phỏng assignment thay đổi trong khi poll loop tiếp tục hoạt động. Tuy nhiên, `rebalance()` của mock chỉ gọi logic mô phỏng; nó không chạy JoinGroup/SyncGroup protocol, cooperative revoke, heartbeat timeout hay coordinator failover thật.
+You can use `schedulePollTask()` to queue an action to run on the next poll, for instance simulating an assignment change while the poll loop continues running. However, the mock's `rebalance()` only runs simulated logic; it does not execute the JoinGroup/SyncGroup protocol, cooperative revocation, heartbeat timeouts, or real coordinator failover.
 
-## 12. Kiểm tra lỗi xử lý và không commit khi thất bại
+## 12. Testing Processing Errors and Not Committing on Failure
 
-Một invariant quan trọng là không commit offset vượt qua record chưa được xử lý thành công. Có thể kiểm tra logic của poller bằng cách tiêm handler giả ném exception:
+An important invariant is never committing an offset past a record that has not been successfully processed. You can test poller logic by injecting a fake handler that throws an exception:
 
 ~~~java
 @FunctionalInterface
@@ -479,13 +479,13 @@ public final class OrderPoller {
 }
 ~~~
 
-Ví dụ đơn giản trên xử lý tuần tự. Nếu nhiều record cùng partition được xử lý bất đồng bộ, không được commit offset cao nhất khi vẫn còn record thấp hơn chưa hoàn tất. Cần quản lý contiguous completed offset hoặc một cơ chế checkpoint tương đương.
+The simple example above processes records sequentially. If multiple records from the same partition are processed asynchronously, do not commit the highest offset while earlier records remain unfinished. You must manage contiguous completed offsets or an equivalent checkpointing mechanism.
 
-Test có thể nạp record, cấu hình handler ném exception và xác nhận committed offset chưa tiến lên. Điều này kiểm tra logic poller; nó không xác minh commit/rebalance race của broker.
+A test can feed records, configure the handler to throw an exception, and verify that the committed offset has not advanced. This tests poller logic; it does not verify broker commit/rebalance race conditions.
 
-## 13. Tách adapter để unit test dễ hơn
+## 13. Separating Adapters to Make Unit Testing Easier
 
-Không nên để business logic phụ thuộc trực tiếp vào toàn bộ Kafka Consumer API. Một lớp adapter mỏng có thể chuyển record thành command/domain event:
+Do not let business logic depend directly on the entire Kafka Consumer API. A thin adapter layer can translate records into commands or domain events:
 
 ~~~java
 public interface EventPublisher {
@@ -497,104 +497,104 @@ public interface EventHandler {
 }
 ~~~
 
-Production adapter dùng KafkaProducer/KafkaConsumer. Unit test business service có thể dùng fake hoặc mock interface đơn giản; chỉ những test tập trung vào cách adapter tương tác với Kafka API mới cần MockProducer/MockConsumer.
+Production adapters use KafkaProducer/KafkaConsumer. Unit tests for business services can use simple fakes or mock interfaces; only tests focused on how the adapter interacts with the Kafka API need MockProducer/MockConsumer.
 
-Điều này giúp test không bị khóa vào chi tiết `poll()`, `ConsumerRecord` hoặc `ProducerRecord` nếu business logic không cần biết chúng.
+This prevents tests from being coupled to `poll()`, `ConsumerRecord`, or `ProducerRecord` details when business logic does not need to know about them.
 
-## 14. Những điều MockProducer không mô phỏng
+## 14. What MockProducer Does Not Simulate
 
-| Hành vi Kafka thật | Vì sao mock không đủ |
+| Real Kafka Behavior | Why Mocks Are Not Enough |
 |---|---|
-| Broker network và protocol | Không có socket, request/response hoặc network failure |
-| Partition metadata và leader | Không có controller/metadata refresh thật |
-| Partitioner theo cluster | Nếu không cung cấp metadata/cluster thích hợp, mock không chứng minh partition mapping trên cluster |
-| Replication và ISR | Không có follower, high watermark hoặc leader election |
-| `acks=all` và `min.insync.replicas` | Không có broker để kiểm tra durability policy |
-| Idempotent producer protocol | Không có producer ID/epoch và broker sequence validation thật |
-| Retry/backoff của KafkaProducer | `errorNext()` chỉ tiêm lỗi cho test, không chạy network retry engine |
-| Transaction coordinator | Không có coordinator, transaction marker hoặc fencing thật |
-| ACL/TLS/SASL | Không có authentication/authorization handshake |
-| Broker quota/throttling | Không có quota manager và throttle time thật |
+| Broker network and protocol | No sockets, request/response exchange, or network failures |
+| Partition metadata and leader | No real controller/metadata refresh |
+| Cluster-aware partitioner | Without supplying appropriate metadata/cluster state, mocks do not prove cluster partition mapping |
+| Replication and ISR | No followers, high watermark, or leader election |
+| `acks=all` and `min.insync.replicas` | No broker to enforce durability policies |
+| Idempotent producer protocol | No real producer ID/epoch or broker sequence validation |
+| KafkaProducer retry/backoff | `errorNext()` only injects errors for tests; it does not run the network retry engine |
+| Transaction coordinator | No real coordinator, transaction markers, or fencing |
+| ACL/TLS/SASL | No authentication/authorization handshake |
+| Broker quota/throttling | No real quota manager or throttle time |
 
-Có thể dùng MockProducer để kiểm tra ứng dụng xử lý callback exception, nhưng cần broker thật để xác minh producer retry, idempotence, transaction và durability.
+You can use MockProducer to test how the application handles callback exceptions, but a real broker is needed to verify producer retries, idempotence, transactions, and durability.
 
-## 15. Những điều MockConsumer không mô phỏng
+## 15. What MockConsumer Does Not Simulate
 
-| Hành vi Kafka thật | Vì sao mock không đủ |
+| Real Kafka Behavior | Why Mocks Are Not Enough |
 |---|---|
-| Fetch protocol và broker response | Record được test nạp trực tiếp |
-| Group coordinator | Không có JoinGroup/SyncGroup/Heartbeat protocol |
-| Partition assignment algorithm | Test tự gọi assign/rebalance hoặc điều khiển assignment |
-| Rebalance timing | Không mô phỏng timeout, network delay hoặc member failure |
-| `__consumer_offsets` | Commit được lưu trong mock memory |
-| Retention và offset out of range | Không có log segment bị xóa theo retention |
-| Read committed/isolation | Không có transaction marker và LSO của broker |
-| Consumer lag thực tế | Không có log end offset của cluster |
-| Deserializer/network errors | ConsumerRecord đã có object key/value |
-| Cooperative rebalance và fencing | Không chạy group protocol thật |
+| Fetch protocol and broker responses | Records are injected directly by the test |
+| Group coordinator | No JoinGroup/SyncGroup/Heartbeat protocol |
+| Partition assignment algorithm | The test calls assign/rebalance directly or controls assignment |
+| Rebalance timing | Does not simulate timeouts, network delays, or member failures |
+| `__consumer_offsets` | Commits are stored in mock memory |
+| Retention and offset out of range | No log segments deleted by retention |
+| Read committed/isolation | No transaction markers or broker LSO |
+| Actual consumer lag | No cluster log end offset |
+| Deserializer/network errors | `ConsumerRecord` already contains object key/value |
+| Cooperative rebalance and fencing | Does not run the real group protocol |
 
-MockConsumer phù hợp để kiểm tra poll loop, handler và quyết định offset. Dùng broker thật để xác nhận consumer group, rebalance, commit timing, isolation level và behavior khi broker/consumer member gặp sự cố.
+MockConsumer is suitable for testing poll loops, handlers, and offset decisions. Use a real broker to verify consumer groups, rebalances, commit timing, isolation levels, and behavior when brokers or consumer members fail.
 
-## 16. Các lỗi thường gặp khi viết test mock
+## 16. Common Pitfalls When Writing Mock Tests
 
-- **Assert mock history rồi kết luận record đã được Kafka lưu:** history chỉ là trạng thái trong mock.
-- **Dùng autoComplete cho mọi test:** không kiểm tra được callback đang chờ và thứ tự hoàn tất.
-- **Không điều khiển lỗi gửi:** bỏ qua nhánh callback failure và retry logic của ứng dụng.
-- **Dùng MockConsumer để chứng minh rebalance thật:** `rebalance()` không chạy group coordinator.
-- **Nạp record trước khi assign partition:** mock có thể từ chối record vì partition chưa được gán.
-- **Commit offset cao nhất khi xử lý song song:** có thể bỏ qua record chưa hoàn tất ở giữa.
-- **Dùng mock để kiểm tra serializer:** MockConsumer nhận object đã deserialize; hãy test serializer riêng hoặc dùng broker integration.
-- **Giả định mock thread-safe như client thật:** chỉ thao tác từ test thread theo API mock; không dùng mock để chứng minh concurrency/network behavior.
-- **Không pin Kafka client version:** test có thể compile hoặc chạy khác production.
-- **Mock mọi thứ:** test chỉ xác nhận implementation giả lập, không còn bằng chứng integration với Kafka.
+- **Asserting mock history and concluding the record was stored by Kafka:** history is only state inside the mock.
+- **Using autoComplete for every test:** fails to test pending callbacks and completion order.
+- **Not controlling send errors:** skips callback failure branches and application retry logic.
+- **Using MockConsumer to prove real rebalances:** `rebalance()` does not run the group coordinator.
+- **Adding records before assigning partitions:** the mock may reject records because the partition is not yet assigned.
+- **Committing the highest offset during parallel processing:** may skip unfinished records in between.
+- **Using mocks to test serializers:** MockConsumer receives already-deserialized objects; test serializers separately or use broker integration tests.
+- **Assuming mocks are thread-safe like real clients:** interact only from the test thread according to the mock API; do not use mocks to prove concurrency or network behavior.
+- **Not pinning the Kafka client version:** tests may compile or run differently from production.
+- **Mocking everything:** tests only verify simulated implementations and leave no evidence of Kafka integration.
 
-## 17. Chọn đúng cấp độ kiểm thử
+## 17. Choosing the Right Testing Level
 
-| Cấp kiểm thử | Công cụ | Câu hỏi chính |
+| Testing Level | Tool | Primary Question |
 |---|---|---|
-| Domain unit test | Fake service/interface | Business rule có đúng không? |
-| Kafka adapter unit test | MockProducer/MockConsumer | Ứng dụng gọi API và xử lý callback/offset đúng không? |
-| Serialization test | Serializer/Deserializer trực tiếp | Payload, header và schema có encode/decode đúng không? |
-| Broker integration test | Embedded Kafka hoặc Testcontainers | Client, broker, protocol, group và transaction có tương tác đúng không? |
-| Cluster/system test | Nhiều broker, controller và dependency thật | Replication, failover, ACL, quota và recovery có đạt yêu cầu không? |
+| Domain unit test | Fake service/interface | Are the business rules correct? |
+| Kafka adapter unit test | MockProducer/MockConsumer | Does the application call the API and handle callbacks/offsets properly? |
+| Serialization test | Direct Serializer/Deserializer | Are payloads, headers, and schemas encoded/decoded properly? |
+| Broker integration test | Embedded Kafka or Testcontainers | Do clients, brokers, protocol, groups, and transactions interact properly? |
+| Cluster/system test | Multiple brokers, controllers, and real dependencies | Do replication, failover, ACLs, quotas, and recovery meet requirements? |
 
-Spring Kafka cung cấp `spring-kafka-test` và `@EmbeddedKafka` để chạy broker trong integration test. Testcontainers có thể khởi chạy Kafka container gần với deployment hơn và hữu ích khi cần kiểm tra image/config thực tế. Để test replication factor, ISR hoặc broker failure, cần topology nhiều broker; một broker đơn lẻ không chứng minh được behavior đó.
+Spring Kafka provides `spring-kafka-test` and `@EmbeddedKafka` to run a broker in integration tests. Testcontainers can spin up a Kafka container closer to deployment and is useful when testing real images/configurations. To test replication factor, ISR, or broker failures, a multi-broker topology is required; a single broker does not prove those behaviors.
 
-Kafka Streams có `TopologyTestDriver` cho kiểm thử topology và state logic ở mức test. Nó phục vụ mục đích khác với MockProducer/MockConsumer và cũng không thay thế integration test với broker.
+Kafka Streams provides `TopologyTestDriver` for testing topology and state logic at the test level. It serves a different purpose from MockProducer/MockConsumer and likewise does not replace broker integration tests.
 
-## 18. Ví dụ chiến lược test cho Order Service
+## 18. Example Test Strategy for an Order Service
 
-Một service xử lý đơn hàng có thể chia test như sau:
+An order-processing service can divide tests as follows:
 
-| Hành vi | Cấp test phù hợp |
+| Behavior | Appropriate Test Level |
 |---|---|
-| Chuyển trạng thái CREATED sang PAID | Domain unit test |
-| Publisher tạo record đúng topic/key/header | MockProducer |
-| Publisher phản ứng đúng khi callback lỗi | MockProducer |
-| Consumer handler gọi đúng domain service | MockConsumer hoặc EventHandler adapter |
-| Không commit khi handler thất bại | MockConsumer + poller unit test |
-| JSON/Avro serializer tương thích schema | Serializer test và schema integration |
-| Consumer group rebalance khi scale member | Broker integration test |
-| Producer transaction và read_committed | Broker integration test |
-| RF=3, ISR shrink và leader failover | Multi-broker cluster test |
+| Transitioning status from CREATED to PAID | Domain unit test |
+| Publisher builds record with right topic/key/header | MockProducer |
+| Publisher reacts properly to callback error | MockProducer |
+| Consumer handler invokes right domain service | MockConsumer or EventHandler adapter |
+| No commit when handler fails | MockConsumer + poller unit test |
+| JSON/Avro serializer schema compatibility | Serializer test and schema integration |
+| Consumer group rebalance when scaling members | Broker integration test |
+| Producer transactions and `read_committed` | Broker integration test |
+| RF=3, ISR shrink, and leader failover | Multi-broker cluster test |
 | ACL/TLS/SASL | Security integration test |
 
-Một test suite cân bằng không cần biến mọi test thành integration test. Giữ phần lớn business logic test nhanh, thêm một số integration test tập trung vào Kafka behavior thực sự cần xác minh.
+A balanced test suite does not need to turn every test into an integration test. Keep most business logic tests fast and add focused integration tests for the Kafka behaviors that truly need verification.
 
-## 19. Production-oriented checklist
+## 19. Production-Oriented Checklist
 
-- [ ] Service nhận `Producer`/`Consumer` qua constructor hoặc adapter để có thể inject mock.
-- [ ] Unit test xác nhận topic, key, value, header và callback.
-- [ ] Có test send success và send failure.
-- [ ] Có test ứng dụng gọi flush/close/transaction theo lifecycle cần thiết.
-- [ ] MockConsumer được assign partition trước khi nạp record.
-- [ ] Có test poll, handler, seek, commit, pause/resume và assignment callback nếu ứng dụng dùng chúng.
-- [ ] Không commit offset khi handler thất bại hoặc record trước đó chưa hoàn tất.
-- [ ] Kafka client version của test trùng version runtime đã chọn.
-- [ ] Serializer/deserializer được test riêng với payload thực tế.
-- [ ] Integration test dùng broker thật cho protocol, group coordination, transaction và security.
-- [ ] Multi-broker test được dùng khi cần xác minh replication, ISR hoặc failover.
-- [ ] Không dùng mock history/committed map làm bằng chứng broker đã lưu dữ liệu.
-- [ ] Test mock không được xem là bằng chứng hiệu năng hoặc concurrency của Kafka thật.
+- [ ] Service receives `Producer`/`Consumer` via constructor or adapter so mocks can be injected.
+- [ ] Unit tests verify topic, key, value, headers, and callbacks.
+- [ ] Tests cover both send success and send failure.
+- [ ] Tests verify the application calls flush/close/transaction methods per required lifecycle.
+- [ ] MockConsumer has partitions assigned before adding records.
+- [ ] Tests cover poll, handler, seek, commit, pause/resume, and assignment callbacks if used by the application.
+- [ ] Offset is never committed when a handler fails or an earlier record has not finished.
+- [ ] Test Kafka client version matches the chosen runtime version.
+- [ ] Serializers/deserializers are tested separately with realistic payloads.
+- [ ] Integration tests use a real broker for protocol, group coordination, transactions, and security.
+- [ ] Multi-broker tests are used when verifying replication, ISR, or failover.
+- [ ] Mock history or committed maps are not treated as proof that the broker stored data.
+- [ ] Mock tests are not treated as evidence of real Kafka performance or concurrency.
 
-`MockProducer` và `MockConsumer` giúp kiểm tra nhanh cách ứng dụng sử dụng Kafka API và xử lý các nhánh thành công/thất bại có thể điều khiển. Chúng không thay thế broker, controller, replication hay group coordinator. Chọn mock cho unit test, broker thật cho integration test và multi-broker cluster cho durability/failover sẽ tạo bằng chứng phù hợp ở từng lớp.
+`MockProducer` and `MockConsumer` allow quick verification of how an application uses the Kafka API and handles controllable success/failure branches. They do not replace brokers, controllers, replication, or group coordinators. Choosing mocks for unit tests, a real broker for integration tests, and a multi-broker cluster for durability/failover yields appropriate evidence at each layer.

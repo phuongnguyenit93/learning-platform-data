@@ -1,87 +1,87 @@
-# Hiểu chuyển đổi kiểu tự động và các trường hợp không chuyển đổi được
+# Understanding Automatic Type Conversion and Unconvertible Cases
 
-Trong Terraform, giá trị trong HCL có kiểu dữ liệu như `string`, `number`, `bool`, `list`, `set`, `map`, `tuple` và `object`. Khi một biểu thức được dùng ở nơi đã xác định kiểu cần nhận, Terraform có thể tự chuyển đổi giá trị sang kiểu đó. Cơ chế này giúp cấu hình linh hoạt hơn, nhưng cũng có thể làm một giá trị trông hợp lệ dù kiểu ban đầu khác với kiểu mà module mong đợi.
+In Terraform, HCL values have data types such as `string`, `number`, `bool`, `list`, `set`, `map`, `tuple`, and `object`. When an expression is used where a target type is already known, Terraform can automatically convert the value to that type. This mechanism makes configurations more flexible, but it can also make a value appear valid even if its original type differs from what the module expects.
 
-Người viết module cần hiểu **chuyển đổi tự động xảy ra khi nào, chuyển đổi nào được hỗ trợ và điều kiện nào khiến chuyển đổi thất bại**. Đây là kỹ năng cần thiết khi thiết kế input variable, truyền dữ liệu giữa module, đọc giá trị từ tệp `.tfvars` và chẩn đoán lỗi kiểu trong cấu hình hạ tầng.
+Module authors need to understand **when automatic conversion occurs, which conversions are supported, and what conditions cause conversions to fail**. This skill is essential when designing input variables, passing data between modules, reading values from `.tfvars` files, and diagnosing type errors in infrastructure configurations.
 
-## 1. Kiểu dữ liệu và ngữ cảnh chuyển đổi
+## 1. Data Types and Conversion Contexts
 
-HCL phân biệt kiểu của giá trị. Một số ví dụ cơ bản:
+HCL distinguishes the types of values. Basic examples:
 
-| Biểu thức | Kiểu | Ví dụ |
+| Expression | Type | Example |
 | --- | --- | --- |
-| `"ap-southeast-1"` | `string` | Chuỗi ký tự |
-| `8080` | `number` | Số |
-| `true`, `false` | `bool` | Giá trị logic |
-| `["dev", "prod"]` | `tuple` | Danh sách có vị trí và kiểu phần tử xác định |
-| `{ name = "api", port = 8080 }` | `object` | Tập thuộc tính có tên và kiểu có thể khác nhau |
+| `"ap-southeast-1"` | `string` | Character string |
+| `8080` | `number` | Number |
+| `true`, `false` | `bool` | Logical value |
+| `["dev", "prod"]` | `tuple` | Sequence with fixed positions and element types |
+| `{ name = "api", port = 8080 }` | `object` | Named attributes whose types can differ |
 
-Các kiểu collection có ràng buộc riêng. `list(T)` là danh sách có thứ tự với các phần tử cùng kiểu `T`; `set(T)` là tập hợp các phần tử duy nhất cùng kiểu `T`; `map(T)` là tập các cặp khóa-giá trị, trong đó các giá trị có cùng kiểu `T`. Ngược lại, `tuple([...])` và `object({...})` mô tả cấu trúc có thể chứa nhiều kiểu phần tử hoặc thuộc tính khác nhau.
+Collection types have their own constraints. `list(T)` is an ordered sequence with elements of the same type `T`; `set(T)` is a collection of unique elements of the same type `T`; `map(T)` is a set of key-value pairs whose values share the same type `T`. By contrast, `tuple([...])` and `object({...})` describe structures that can contain elements or attributes of different types.
 
-Chuyển đổi tự động thường được thực hiện khi Terraform có một kiểu đích rõ ràng, chẳng hạn:
+Automatic conversion typically happens when Terraform has an explicit target type, such as:
 
-- Giá trị truyền vào một input variable có khai báo `type`.
-- Giá trị truyền vào một module qua đối số của `module` block.
-- Giá trị được gán cho thuộc tính có kiểu do schema của provider xác định.
-- Các nhánh của biểu thức điều kiện cần một kiểu kết quả chung.
+- A value passed to an input variable with a declared `type`.
+- A value passed to a module via a `module` block argument.
+- A value assigned to an attribute whose type is defined by a provider schema.
+- Branches of a conditional expression requiring a common result type.
 
-Terraform không chuyển mọi giá trị sang một kiểu tùy ý ở mọi vị trí. Một chuỗi `"8080"` vẫn là `string` nếu chưa có ngữ cảnh yêu cầu nó là `number`. Việc một giá trị có thể chuyển đổi hay không phụ thuộc vào kiểu đích và nội dung thực tế của giá trị.
+Terraform does not convert every value to an arbitrary type everywhere. A string `"8080"` remains a `string` unless a context requires it to be a `number`. Whether a value can convert depends on both the target type and the actual content of the value.
 
-## 2. Chuyển đổi tự động giữa các kiểu nguyên thủy
+## 2. Automatic Conversion Between Primitive Types
 
-Ba kiểu nguyên thủy thường gặp là `string`, `number` và `bool`. Terraform hỗ trợ các hướng chuyển đổi sau khi ngữ cảnh yêu cầu:
+The three common primitive types are `string`, `number`, and `bool`. Terraform supports the following conversion directions when context requires them:
 
-| Kiểu nguồn | Kiểu đích | Điều kiện |
+| Source type | Target type | Condition |
 | --- | --- | --- |
-| `number` | `string` | Có thể biểu diễn số thành chuỗi |
-| `bool` | `string` | Có thể biểu diễn `true` hoặc `false` thành chuỗi |
-| `string` | `number` | Nội dung chuỗi phải là biểu diễn số hợp lệ |
-| `string` | `bool` | Nội dung chuỗi phải biểu diễn `true` hoặc `false` |
+| `number` | `string` | The number can be formatted as a string |
+| `bool` | `string` | `true` or `false` can be formatted as a string |
+| `string` | `number` | String content must be a valid numeric representation |
+| `string` | `bool` | String content must represent `true` or `false` |
 
-Terraform không tự chuyển trực tiếp `number` thành `bool` hoặc `bool` thành `number`. Ví dụ, `1` không mặc nhiên có nghĩa là `true`, và `0` không mặc nhiên có nghĩa là `false`.
+Terraform does not automatically convert directly between `number` and `bool`. For instance, `1` does not implicitly mean `true`, and `0` does not implicitly mean `false`.
 
-### Chuỗi được chuyển thành số
+### Strings Converted to Numbers
 
-Giả sử module yêu cầu số lượng máy ảo là `number`:
+Suppose a module requires the number of VMs as a `number`:
 
 ```hcl
 variable "instance_count" {
-  description = "Số máy ảo cần triển khai"
+  description = "Number of virtual machines to deploy"
   type        = number
 }
 ```
 
-Tệp `terraform.tfvars` có thể truyền giá trị số trực tiếp:
+A `terraform.tfvars` file can pass a numeric value directly:
 
 ```hcl
 instance_count = 3
 ```
 
-Một chuỗi biểu diễn số cũng có thể được chuyển thành `number` khi Terraform kiểm tra kiểu của biến:
+A string representing a number can also convert to `number` when Terraform checks the variable's type:
 
 ```hcl
 instance_count = "3"
 ```
 
-Trong ngữ cảnh này, Terraform nhận được số `3`. Nhưng nếu truyền `instance_count = "ba"`, Terraform không thể phân tích chuỗi thành số và sẽ báo lỗi chuyển đổi kiểu. Cần phân biệt việc chuỗi có chứa chữ số với việc chuỗi có biểu diễn một số hợp lệ: các giá trị như `"3.5"` cũng là biểu diễn số, dù không phải số nguyên.
+In this context, Terraform receives the number `3`. However, passing `instance_count = "three"` prevents Terraform from parsing the string as a number and triggers a type conversion error. Distinguish between a string containing digits and a string representing a valid number: values like `"3.5"` are also valid numeric representations, even though they are not integers.
 
-### Chuỗi được chuyển thành boolean
+### Strings Converted to Booleans
 
-Với input variable kiểu `bool`:
+With an input variable of type `bool`:
 
 ```hcl
 variable "enable_monitoring" {
-  description = "Bật giám sát cho môi trường"
+  description = "Enable monitoring for the environment"
   type        = bool
   default     = true
 }
 ```
 
-Giá trị chuỗi `"false"` có thể được chuyển thành boolean `false` khi truyền vào biến này. Chuỗi `"enabled"` hoặc `"yes"` không phải biểu diễn boolean hợp lệ trong phép chuyển đổi tự động đó và sẽ gây lỗi.
+The string `"false"` can convert to boolean `false` when passed to this variable. Strings like `"enabled"` or `"yes"` are not valid boolean representations for automatic conversion and will cause an error.
 
-### Số hoặc boolean được chuyển thành chuỗi
+### Numbers or Booleans Converted to Strings
 
-Khi module yêu cầu `string`, Terraform có thể chuyển số hoặc boolean sang chuỗi:
+When a module expects `string`, Terraform can convert numbers or booleans into strings:
 
 ```hcl
 variable "release_label" {
@@ -89,19 +89,19 @@ variable "release_label" {
 }
 ```
 
-Nếu đầu vào là `release_label = 2026`, giá trị được chuyển thành chuỗi `"2026"`. Nếu đầu vào là `release_label = true`, giá trị được chuyển thành chuỗi `"true"`.
+If the input is `release_label = 2026`, the value converts to `"2026"`. If the input is `release_label = true`, it converts to `"true"`.
 
-Việc chuyển đổi thành công không có nghĩa dữ liệu đã mang đúng ý nghĩa nghiệp vụ. Nếu một biến cần tên phiên bản, truyền số `2026` có thể hợp lệ về kiểu nhưng chưa chắc đúng định dạng mà hệ thống phát hành yêu cầu. Khi cần ràng buộc ý nghĩa, hãy bổ sung `validation` cho biến.
+A successful conversion does not mean the data carries valid business meaning. If a variable expects a release tag, passing `2026` may be type-valid yet fail the format expected by the release system. To enforce semantic rules, add a `validation` block to the variable.
 
-## 3. Chuyển đổi giữa các kiểu collection
+## 3. Conversion Between Collection Types
 
-Terraform có thể chuyển đổi giữa một số kiểu collection có cấu trúc tương tự. Khi chuyển đổi, Terraform phải xác định kiểu phần tử đích và kiểm tra từng phần tử có thể chuyển được hay không.
+Terraform can convert between structurally similar collection types. During conversion, Terraform determines the target element type and checks whether every element can be converted.
 
-### List và tuple
+### List and Tuple
 
-`list` yêu cầu mọi phần tử có cùng kiểu. `tuple` cho phép mỗi vị trí có một kiểu riêng và số lượng phần tử cố định theo định nghĩa kiểu.
+`list` requires all elements to share the same type. `tuple` allows each position to have its own type and a fixed element count defined by the type.
 
-Ví dụ, một tuple chứa hai chuỗi số có thể được chuyển thành `list(number)`:
+For example, a tuple containing two numeric strings can convert to `list(number)`:
 
 ```hcl
 variable "ports" {
@@ -109,19 +109,19 @@ variable "ports" {
 }
 ```
 
-Giá trị đầu vào:
+Input value:
 
 ```hcl
 ports = ["80", "443"]
 ```
 
-Terraform chuyển từng chuỗi thành số, nên module nhận danh sách số `[80, 443]`. Nếu một phần tử là `"https"`, toàn bộ phép chuyển đổi sang `list(number)` thất bại vì phần tử đó không thể chuyển thành số.
+Terraform converts each string to a number, so the module receives `[80, 443]`. If one element is `"https"`, the entire conversion to `list(number)` fails because that element cannot convert to a number.
 
-Khi chuyển một list sang tuple có kiểu đích cụ thể, số phần tử phải khớp với số vị trí trong tuple và từng phần tử phải chuyển được sang kiểu tương ứng. Ví dụ, tuple có kiểu `tuple([number, string])` cần đúng hai phần tử; phần tử thứ nhất phải chuyển được thành số và phần tử thứ hai phải chuyển được thành chuỗi.
+When converting a list to a tuple with a specific target type, the element count must match the number of tuple positions, and each element must convert to the corresponding position's type. For instance, `tuple([number, string])` requires exactly two elements: the first convertible to a number and the second convertible to a string.
 
-### List và set
+### List and Set
 
-`list` có thứ tự và có thể chứa phần tử trùng lặp; `set` không duy trì thứ tự và chỉ giữ các phần tử duy nhất. Terraform có thể chuyển đổi giữa list và set nếu kiểu phần tử tương thích.
+`list` is ordered and can contain duplicates; `set` does not preserve order and retains only unique elements. Terraform can convert between list and set if element types are compatible.
 
 ```hcl
 variable "availability_zones" {
@@ -129,7 +129,7 @@ variable "availability_zones" {
 }
 ```
 
-Giá trị đầu vào:
+Input value:
 
 ```hcl
 availability_zones = [
@@ -139,13 +139,13 @@ availability_zones = [
 ]
 ```
 
-Khi chuyển thành set, phần tử `"ap-southeast-1a"` bị trùng nên chỉ còn một lần xuất hiện. Không dựa vào thứ tự phần tử khi dùng set; nếu thứ tự là yêu cầu nghiệp vụ, hãy dùng list hoặc tuple.
+When converted to a set, the duplicate `"ap-southeast-1a"` appears only once. Do not rely on element order when using a set; if ordering is a business requirement, use a list or tuple.
 
-### Map và object
+### Map and Object
 
-`map(T)` yêu cầu các giá trị trong map có cùng kiểu `T`. `object` mô tả tập thuộc tính cụ thể; mỗi thuộc tính có thể có kiểu khác nhau.
+`map(T)` requires map values to share the same type `T`. `object` defines specific named attributes, each with its own type.
 
-Ví dụ, module nhận một object:
+For example, a module accepts an object:
 
 ```hcl
 variable "service" {
@@ -156,7 +156,7 @@ variable "service" {
 }
 ```
 
-Đầu vào sau có thể chuyển đổi thành kiểu object yêu cầu:
+The following input can convert to the required object type:
 
 ```hcl
 service = {
@@ -166,34 +166,34 @@ service = {
 }
 ```
 
-Terraform chuyển `"8080"` thành số cho thuộc tính `port`. Thuộc tính `debug` không nằm trong kiểu object đích nên bị loại khỏi giá trị sau chuyển đổi; module không thể truy cập thuộc tính này qua `var.service.debug`. Nếu thiếu thuộc tính bắt buộc `name` hoặc `port`, phép chuyển đổi thất bại.
+Terraform converts `"8080"` into a number for the `port` attribute. The `debug` attribute is not in the target object type, so it is discarded from the converted value; the module cannot access it via `var.service.debug`. If a required attribute such as `name` or `port` is missing, conversion fails.
 
-Khi chuyển object thành map, Terraform phải tìm được một kiểu chung cho tất cả giá trị thuộc tính vì map chỉ có một kiểu phần tử. Chẳng hạn, một object có `name = "api"` và `port = 8080` có thể được chuyển thành map chuỗi bằng cách chuyển `8080` thành `"8080"`. Nếu các giá trị không thể quy về một kiểu chung phù hợp, phép chuyển đổi không thực hiện được.
+When converting an object to a map, Terraform must find a single common type for all attribute values because a map has only one element type. For example, an object with `name = "api"` and `port = 8080` can convert to a string map by converting `8080` to `"8080"`. If values cannot unify to a compatible common type, conversion cannot proceed.
 
-## 4. Quy tắc và hệ quả cần nhớ khi chuyển collection
+## 4. Rules and Consequences to Remember When Converting Collections
 
-| Phép chuyển đổi | Điều kiện hoặc hệ quả |
+| Conversion | Condition or consequence |
 | --- | --- |
-| Tuple sang list | Các phần tử phải có thể chuyển thành cùng một kiểu phần tử của list |
-| List sang tuple | Số phần tử phải khớp với tuple đích; từng phần tử phải chuyển được sang kiểu tại vị trí tương ứng |
-| List sang set | Phần tử phải chuyển được sang kiểu phần tử đích; phần tử trùng bị gộp |
-| Set sang list | Phần tử phải tương thích với kiểu list; không nên phụ thuộc vào thứ tự của set |
-| Map sang object | Các thuộc tính bắt buộc của object phải có và giá trị phải chuyển được; khóa dư có thể bị loại |
-| Object sang map | Các giá trị thuộc tính phải quy về một kiểu phần tử chung |
+| Tuple to list | Elements must all be convertible to the same list element type |
+| List to tuple | Element count must match the target tuple; each element must convert to its corresponding positional type |
+| List to set | Elements must be convertible to the target element type; duplicates are deduplicated |
+| Set to list | Elements must be compatible with the list type; do not rely on set order |
+| Map to object | Required object attributes must be present and convertible; extra keys may be dropped |
+| Object to map | Attribute values must unify to a common element type |
 
-Các phép chuyển đổi collection có thể chuyển đổi từng phần tử bên trong. Ví dụ, list các chuỗi số có thể trở thành set số nếu mỗi chuỗi đều hợp lệ. Nhưng chỉ một phần tử không chuyển đổi được cũng đủ làm toàn bộ giá trị đầu vào không đáp ứng kiểu đích.
+Collection conversions can convert individual inner elements. For example, a list of numeric strings can become a set of numbers if every string is valid. However, a single unconvertible element causes the entire input value to fail the target type check.
 
-Không nên dùng chuyển đổi kiểu để che giấu sự không nhất quán của dữ liệu. Nếu một biến được thiết kế là `list(number)`, hãy cung cấp danh sách số rõ ràng ở nơi tạo dữ liệu; chuyển đổi tự động nên là tiện ích tương thích ở ranh giới module, không phải cách thay thế cho thiết kế đầu vào rõ ràng.
+Do not use type conversion to hide inconsistent data. If a variable is designed as `list(number)`, supply a clear list of numbers at the data source; automatic conversion should serve as a compatibility convenience at module boundaries, not a substitute for clean input design.
 
-## 5. Giá trị null và kiểu any
+## 5. Null Values and the any Type
 
-### Giá trị null
+### Null Values
 
-`null` biểu thị sự vắng mặt của một giá trị. Khi có kiểu đích, Terraform có thể xem `null` là giá trị null của kiểu đó. Ví dụ, nếu một input variable có kiểu `string` nhận `null`, biến vẫn có kiểu chuỗi nhưng không có giá trị cụ thể.
+`null` represents the absence of a value. When a target type exists, Terraform treats `null` as a null value of that type. For example, if a `string` input variable receives `null`, the variable still has string type but holds no concrete value.
 
-Trong cấu hình resource, gán `null` cho một thuộc tính thường tương đương với việc không cung cấp thuộc tính đó; provider có thể dùng giá trị mặc định hoặc báo lỗi nếu thuộc tính bắt buộc. Vì vậy, `null` không phải chuỗi rỗng `""`, số `0` hay boolean `false`.
+In resource configurations, assigning `null` to an attribute is usually equivalent to omitting that attribute; the provider may use a default or report an error if the attribute is required. Thus, `null` is not an empty string `""`, the number `0`, or boolean `false`.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "description" {
@@ -202,43 +202,43 @@ variable "description" {
 }
 ```
 
-Người gọi có thể bỏ qua biến `description` hoặc truyền `null`. Module cần xử lý trường hợp không có mô tả, thay vì giả định luôn nhận một chuỗi có nội dung.
+Callers can omit `description` or pass `null`. The module should handle the case where no description is present rather than assuming it always receives a non-empty string.
 
-### Kiểu any
+### The any Type
 
-`any` là từ khóa đại diện cho một kiểu chưa xác định trong khai báo type constraint; nó không phải một kiểu dữ liệu cụ thể mà người viết dùng để ép mọi giá trị thành cùng một dạng.
+`any` is a placeholder keyword representing an unspecified type in a type constraint; it is not a concrete type used to coerce every value into one uniform form.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "policy_document" {
-  description = "Dữ liệu chính sách có cấu trúc linh hoạt"
+  description = "Policy data with a flexible structure"
   type        = any
 }
 ```
 
-Với `type = any`, Terraform giữ kiểu thực tế của giá trị được truyền vào để module sử dụng. Trong các ràng buộc như `list(any)`, Terraform vẫn phải suy ra một kiểu phần tử chung cho toàn bộ list. Nếu các phần tử có kiểu khác nhau nhưng có thể chuyển đổi về cùng kiểu, Terraform có thể chuyển chúng; nếu không có kiểu chung phù hợp thì phép chuyển đổi thất bại.
+With `type = any`, Terraform preserves the actual type of the passed value for the module to use. In constraints like `list(any)`, Terraform still must infer a single common element type for the entire list. If elements have different types that can convert to one common type, Terraform converts them; if no compatible common type exists, conversion fails.
 
-Chỉ dùng `any` khi module thực sự cần nhận cấu trúc linh hoạt và có cách xử lý các dạng giá trị đó. Nếu module luôn cần một object với các thuộc tính cụ thể, khai báo `object({...})` sẽ giúp người gọi biết chính xác cấu trúc đầu vào và giúp Terraform kiểm tra lỗi sớm hơn.
+Use `any` only when the module truly needs to accept flexible structures and knows how to handle them. If the module always expects an object with specific attributes, declaring `object({...})` lets callers know the exact input contract and lets Terraform catch errors earlier.
 
-## 6. Chuyển đổi tường minh bằng hàm chuyển kiểu
+## 6. Explicit Conversion with Conversion Functions
 
-Khi muốn thể hiện rõ ý định chuyển đổi trong biểu thức, có thể dùng các hàm chuyển kiểu:
+When you want to make conversion intent explicit in an expression, use type conversion functions:
 
-| Hàm | Kết quả |
+| Function | Result |
 | --- | --- |
-| `tostring(value)` | Chuyển giá trị tương thích thành `string` |
-| `tonumber(value)` | Chuyển giá trị tương thích thành `number` |
-| `tobool(value)` | Chuyển giá trị tương thích thành `bool` |
-| `tolist(value)` | Chuyển collection tương thích thành `list` |
-| `toset(value)` | Chuyển collection tương thích thành `set` |
-| `tomap(value)` | Chuyển collection tương thích thành `map` |
+| `tostring(value)` | Converts a compatible value to `string` |
+| `tonumber(value)` | Converts a compatible value to `number` |
+| `tobool(value)` | Converts a compatible value to `bool` |
+| `tolist(value)` | Converts a compatible collection to `list` |
+| `toset(value)` | Converts a compatible collection to `set` |
+| `tomap(value)` | Converts a compatible collection to `map` |
 
-Ví dụ, một hệ thống bên ngoài cung cấp số lượng bản sao dưới dạng chuỗi:
+For example, an external system supplies the replica count as a string:
 
 ```hcl
 variable "replicas_text" {
-  description = "Số bản sao nhận từ hệ thống triển khai"
+  description = "Replica count received from the deployment system"
   type        = string
 }
 
@@ -247,54 +247,54 @@ locals {
 }
 ```
 
-Việc gọi `tonumber` làm ý định chuyển chuỗi thành số hiển thị ngay trong cấu hình. Nếu chuỗi không biểu diễn số hợp lệ, biểu thức sẽ phát sinh lỗi. Hàm chuyển kiểu không tự sửa dữ liệu sai và không cung cấp giá trị dự phòng.
+Calling `tonumber` makes the intent to convert string to number visible directly in the configuration. If the string does not represent a valid number, the expression raises an error. Type conversion functions do not fix bad data and do not supply fallback values.
 
-Nếu cần kiểm tra đầu vào trước khi dùng, có thể kết hợp `can` trong validation:
+To validate inputs before use, combine `can` inside a validation block:
 
 ```hcl
 variable "replicas_text" {
-  description = "Số bản sao nhận từ hệ thống triển khai"
+  description = "Replica count received from the deployment system"
   type        = string
 
   validation {
     condition     = can(tonumber(var.replicas_text)) ? tonumber(var.replicas_text) >= 1 : false
-    error_message = "replicas_text phải biểu diễn một số hợp lệ lớn hơn hoặc bằng 1."
+    error_message = "replicas_text must represent a valid number greater than or equal to 1."
   }
 }
 ```
 
-`can` kiểm tra xem biểu thức có thể được đánh giá mà không phát sinh lỗi hay không. Phần so sánh tiếp theo kiểm tra thêm quy tắc nghiệp vụ. Với đầu vào phức tạp, hãy tách kiểm tra kiểu và kiểm tra miền giá trị thành các điều kiện dễ đọc.
+`can` checks whether an expression evaluates without errors. The subsequent comparison checks the business rule. For complex inputs, separate type checks and value-range checks into readable conditions.
 
-## 7. Các trường hợp không thể chuyển đổi
+## 7. Unconvertible Cases
 
-Một phép chuyển đổi thất bại khi giá trị không thể biểu diễn theo kiểu đích hoặc không đáp ứng cấu trúc mà kiểu đích yêu cầu. Các tình huống thường gặp gồm:
+A conversion fails when a value cannot be represented in the target type or does not satisfy the target type's structure. Common scenarios include:
 
-| Đầu vào | Kiểu đích | Vì sao thất bại |
+| Input | Target type | Why it fails |
 | --- | --- | --- |
-| `"three"` | `number` | Chuỗi không biểu diễn số hợp lệ |
-| `"yes"` | `bool` | Chuỗi không phải biểu diễn boolean được hỗ trợ |
-| `1` | `bool` | Terraform không tự chuyển số thành boolean |
-| `true` | `number` | Terraform không tự chuyển boolean thành số |
-| `["80", "https"]` | `list(number)` | Phần tử thứ hai không chuyển được thành số |
-| `["api"]` | `tuple([string, number])` | List chỉ có một phần tử trong khi tuple đích yêu cầu hai |
-| `{ port = 8080 }` | `object({ name = string, port = number })` | Thiếu thuộc tính bắt buộc `name` |
+| `"three"` | `number` | String does not represent a valid number |
+| `"yes"` | `bool` | String is not a supported boolean representation |
+| `1` | `bool` | Terraform does not automatically convert numbers to booleans |
+| `true` | `number` | Terraform does not automatically convert booleans to numbers |
+| `["80", "https"]` | `list(number)` | Second element cannot convert to a number |
+| `["api"]` | `tuple([string, number])` | List has only one element while target tuple expects two |
+| `{ port = 8080 }` | `object({ name = string, port = number })` | Missing required attribute `name` |
 
-Ngoài nội dung giá trị, các lỗi có thể đến từ cấu trúc sai: truyền một object khi module yêu cầu list, truyền list khi module cần map, hoặc truyền một collection có phần tử không thể quy về kiểu chung. Khi đọc thông báo lỗi, hãy xác định kiểu đích mà Terraform yêu cầu, giá trị thực tế nhận được và phần tử hoặc thuộc tính gây lỗi.
+Beyond value content, errors can stem from mismatched structures: passing an object where a module expects a list, passing a list where a module needs a map, or passing a collection whose elements cannot unify to a common type. When reading error messages, identify the target type Terraform expects, the actual value received, and the offending element or attribute.
 
-### Phân biệt lỗi chuyển kiểu với lỗi validation
+### Distinguishing Type Conversion Errors from Validation Errors
 
-Hai lớp lỗi này có ý nghĩa khác nhau:
+These two error classes mean different things:
 
-- **Lỗi chuyển kiểu:** Terraform không thể biến giá trị đầu vào thành kiểu đã khai báo. Ví dụ, chuỗi `"abc"` không thể trở thành `number`.
-- **Lỗi validation:** giá trị đã có đúng kiểu nhưng vi phạm quy tắc nghiệp vụ. Ví dụ, `-1` là `number` hợp lệ nhưng không hợp lệ nếu số lượng máy chủ phải lớn hơn hoặc bằng 1.
+- **Type conversion error:** Terraform cannot convert the input value into the declared type. For example, `"abc"` cannot become a `number`.
+- **Validation error:** the value already has the right type, but violates a business rule. For example, `-1` is a valid `number` but is invalid if server count must be at least 1.
 
-Có thể kết hợp type constraint và validation để kiểm tra cả hai lớp. Type constraint bảo đảm hình dạng và kiểu dữ liệu; validation bảo đảm miền giá trị có ý nghĩa đối với module.
+You can combine type constraints and validations to enforce both layers. Type constraints guarantee shape and data types; validations guarantee meaningful value ranges for the module.
 
-## 8. Biểu thức điều kiện và kiểu kết quả chung
+## 8. Conditional Expressions and Common Result Types
 
-Biểu thức điều kiện có dạng `condition ? true_value : false_value`. Hai nhánh cần có kiểu kết quả tương thích để Terraform xác định kiểu của toàn biểu thức. Trong một số trường hợp, Terraform tự chuyển một nhánh sang kiểu chung.
+A conditional expression has the form `condition ? true_value : false_value`. Both branches must have compatible result types so Terraform can determine the type of the whole expression. In some cases, Terraform automatically converts one branch to a common type.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "use_numeric_name" {
@@ -307,33 +307,33 @@ locals {
 }
 ```
 
-Hai nhánh là `number` và `string`. Terraform có thể chuyển số `8080` thành chuỗi để tạo kiểu kết quả chung `string`; vì vậy `local.resource_label` là chuỗi dù một nhánh được viết dưới dạng số.
+The two branches are `number` and `string`. Terraform can convert `8080` to a string to produce a common `string` result type; therefore `local.resource_label` is a string even though one branch is written as a number.
 
-Điều này có thể gây bất ngờ nếu người viết cho rằng kiểu kết quả được quyết định riêng bởi nhánh được chọn lúc chạy. Terraform cần xác định kiểu của biểu thức trong quá trình phân tích cấu hình, nên các nhánh phải có khả năng quy về một kiểu chung ngay cả khi chỉ một nhánh được chọn ở một lần chạy cụ thể.
+This can surprise authors who assume the result type is determined solely by whichever branch executes at runtime. Terraform must resolve the expression's type during configuration analysis, so branches must be able to unify to a common type even when only one branch is selected in a given run.
 
-Nếu hai nhánh có cấu trúc không tương thích và không thể chuyển đổi về cùng kiểu, Terraform báo lỗi. Cách dễ bảo trì nhất là viết hai nhánh với kiểu nhất quán hoặc chuyển đổi tường minh để người đọc thấy rõ kiểu kết quả dự kiến.
+If the two branches have incompatible structures that cannot convert to a shared type, Terraform reports an error. The most maintainable practice is writing both branches with consistent types or converting explicitly so readers see the expected result type.
 
-## 9. Cách chẩn đoán lỗi chuyển đổi kiểu
+## 9. How to Diagnose Type Conversion Errors
 
-Khi gặp lỗi kiểu dữ liệu, hãy lần lượt kiểm tra:
+When encountering a data type error, check these in order:
 
-1. **Kiểu đích:** xem khai báo `type` của input variable, kiểu collection hoặc thuộc tính resource đang yêu cầu gì.
-2. **Giá trị nguồn:** kiểm tra giá trị thực tế từ `.tfvars`, biến môi trường, đối số dòng lệnh hoặc biểu thức.
-3. **Khả năng chuyển đổi:** với chuỗi số hoặc boolean, kiểm tra nội dung có biểu diễn hợp lệ không; với collection, kiểm tra từng phần tử và cấu trúc.
-4. **Nguồn ghi đè:** nếu giá trị không như dự kiến, kiểm tra thứ tự ưu tiên của các nguồn biến và đối số truyền vào module.
-5. **Quy tắc nghiệp vụ:** nếu kiểu đã hợp lệ, kiểm tra validation để tìm điều kiện về miền giá trị.
+1. **Target type:** inspect the input variable's `type` declaration, collection type, or resource attribute requirement.
+2. **Source value:** inspect the actual value from `.tfvars`, environment variables, CLI flags, or expressions.
+3. **Convertibility:** for numeric or boolean strings, verify the content is a valid representation; for collections, inspect each element and structure.
+4. **Override sources:** if the value differs from expectations, check variable precedence across input sources and module arguments.
+5. **Business rules:** if the type is valid, check `validation` blocks for range constraints.
 
-Ví dụ, nếu biến khai báo `type = number` nhưng plan báo không chuyển được chuỗi, hãy kiểm tra tệp biến và các nguồn truyền giá trị. Có thể một biến môi trường `TF_VAR_instance_count` đang cung cấp `"many"` và ghi đè giá trị số trong tệp `.tfvars`.
+For example, if a variable declares `type = number` and `plan` fails to convert a string, inspect variable files and all value sources. An environment variable `TF_VAR_instance_count` might be providing `"many"` and overriding the numeric value in `.tfvars`.
 
-`terraform console` có thể giúp thử biểu thức trong ngữ cảnh của cấu hình đã khởi tạo. Trong console, có thể dùng `type(...)` để xem kiểu của một biểu thức và thử các hàm như `tonumber`, `tobool`, `tolist` hoặc `tomap`. Việc thử chuyển đổi riêng giúp xác định lỗi nằm ở giá trị nguồn hay ở cấu trúc kiểu đích.
+`terraform console` helps test expressions within an initialized configuration. In the console, use `type(...)` to inspect an expression's type and test functions like `tonumber`, `tobool`, `tolist`, or `tomap`. Testing conversions in isolation helps determine whether the issue lies in the source value or the target type structure.
 
-## 10. Thực hành thiết kế input variable an toàn
+## 10. Practicing Safe Input Variable Design
 
-Một module triển khai dịch vụ có thể khai báo input rõ ràng như sau:
+A service deployment module can declare inputs clearly as follows:
 
 ```hcl
 variable "service" {
-  description = "Cấu hình dịch vụ cần triển khai"
+  description = "Service configuration to deploy"
   type = object({
     name     = string
     replicas = number
@@ -347,12 +347,12 @@ variable "service" {
       var.service.replicas >= 1 &&
       alltrue([for port in var.service.ports : port >= 1 && port <= 65535])
     )
-    error_message = "Tên dịch vụ không được rỗng, replicas phải từ 1 trở lên và port phải trong khoảng 1-65535."
+    error_message = "Service name must be non-empty, replicas must be at least 1, and ports must be within 1-65535."
   }
 }
 ```
 
-Giá trị truyền vào:
+Passed input:
 
 ```hcl
 service = {
@@ -363,32 +363,32 @@ service = {
 }
 ```
 
-Terraform có thể chuyển `replicas` thành số, `enabled` thành boolean và các phần tử của `ports` thành số rồi tạo set. Phần tử port trùng lặp được gộp vì kiểu đích là set. Sau khi chuyển đổi, validation kiểm tra tên không rỗng, số bản sao ít nhất là một và từng port nằm trong miền hợp lệ.
+Terraform can convert `replicas` to a number, `enabled` to a boolean, and the elements of `ports` to numbers before building a set. The duplicate port is deduplicated because the target type is a set. After conversion, validation checks that the name is non-empty, replica count is at least one, and every port lies in the valid range.
 
-Trong module dùng chung, nên ưu tiên type constraint cụ thể, mô tả biến bằng `description`, cung cấp `default` khi có giá trị mặc định an toàn và dùng validation cho quy tắc nghiệp vụ. Tránh khai báo `any` chỉ để né lỗi kiểu; điều đó chuyển gánh nặng kiểm tra sang phần thân module và khiến lỗi xuất hiện muộn hơn.
+In shared modules, prefer specific type constraints, document variables with `description`, provide `default` when safe defaults exist, and use `validation` for business rules. Avoid declaring `any` just to bypass type errors; doing so pushes validation burden into the module body and causes errors to surface later.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-**“Terraform sẽ chuyển mọi chuỗi thành số.”** Không đúng. Chỉ chuỗi có biểu diễn số hợp lệ mới chuyển được sang `number`.
+**"Terraform will convert any string into a number."** Incorrect. Only strings with a valid numeric representation can convert to `number`.
 
-**“Số 0 và 1 có thể dùng thay cho false và true.”** Không đúng. Terraform không tự chuyển `number` thành `bool`.
+**"0 and 1 can be used instead of false and true."** Incorrect. Terraform does not automatically convert `number` to `bool`.
 
-**“List và set giống nhau.”** Không đúng. List có thứ tự và giữ phần tử trùng; set không giữ thứ tự và loại phần tử trùng.
+**"Lists and sets are the same."** Incorrect. Lists are ordered and preserve duplicates; sets are unordered and remove duplicates.
 
-**“Object có thể chứa thuộc tính nào cũng được dù kiểu đích không khai báo.”** Không đúng. Khi chuyển sang object có kiểu cụ thể, thuộc tính bắt buộc phải có; thuộc tính dư có thể bị loại khỏi giá trị sau chuyển đổi.
+**"An object can hold any arbitrary attributes even if the target type does not declare them."** Incorrect. When converting to a typed object, required attributes must be present; extra attributes may be dropped from the converted value.
 
-**“Chuyển đổi thành công nghĩa là dữ liệu hợp lệ về nghiệp vụ.”** Không đúng. Giá trị `-1` vẫn là number hợp lệ về kiểu, nhưng có thể vi phạm yêu cầu số lượng tài nguyên.
+**"Successful conversion means the data is valid for the business domain."** Incorrect. `-1` is a valid `number` type-wise, yet it may violate a resource count requirement.
 
-**“`any` là kiểu dữ liệu dùng để bỏ qua mọi kiểm tra.”** Không đúng. `any` là chỗ giữ chỗ trong type constraint; Terraform vẫn cần suy ra kiểu cụ thể khi cấu trúc như `list(any)` yêu cầu một kiểu phần tử chung.
+**"`any` is a data type used to skip all checks."** Incorrect. `any` is a placeholder in type constraints; Terraform still needs to infer a concrete type when a structure like `list(any)` requires a common element type.
 
-## 12. Tự kiểm tra mức độ hiểu bài
+## 12. Self-Check Questions
 
-1. Một input variable có `type = number` nhận giá trị chuỗi `"4"`. Terraform có thể xử lý thế nào? Điều gì xảy ra nếu giá trị là `"four"`?
-2. Vì sao `1` không thể tự chuyển thành `true`, dù nhiều ngôn ngữ lập trình dùng quy ước truthy/falsy?
-3. Khi chuyển list thành set, điều gì xảy ra với phần tử trùng lặp và thứ tự?
-4. Một biến yêu cầu `object({ name = string, port = number })` nhận thêm thuộc tính `debug`. Module có thể truy cập thuộc tính đó sau chuyển đổi không? Điều gì xảy ra nếu thiếu `name`?
-5. Phân biệt lỗi chuyển đổi kiểu với lỗi validation khi một biến số lượng nhận giá trị `-1`.
-6. Vì sao hai nhánh của biểu thức điều kiện cần có kiểu tương thích ngay cả khi mỗi lần chạy chỉ chọn một nhánh?
-7. Khi nào nên khai báo `object({...})` cụ thể thay vì dùng `any`?
+1. An input variable with `type = number` receives the string `"4"`. How can Terraform handle it? What happens if the value is `"four"`?
+2. Why does `1` not automatically convert to `true`, even though many programming languages use truthy/falsy conventions?
+3. When converting a list to a set, what happens to duplicate elements and ordering?
+4. A variable requiring `object({ name = string, port = number })` receives an extra `debug` attribute. Can the module access that attribute after conversion? What happens if `name` is missing?
+5. Distinguish a type conversion error from a validation error when a count variable receives `-1`.
+6. Why must both branches of a conditional expression have compatible types even though only one branch is chosen per run?
+7. When should you declare a concrete `object({...})` instead of `any`?
 
-Khi trả lời được các câu hỏi này, người học có thể dự đoán cách Terraform xử lý đầu vào khác kiểu, nhận diện giới hạn chuyển đổi và thiết kế type constraint cùng validation để module nhận dữ liệu rõ ràng, ổn định.
+When you can answer these questions, you can predict how Terraform handles inputs of varying types, recognize conversion limits, and design type constraints and validations so modules receive clear, reliable data.

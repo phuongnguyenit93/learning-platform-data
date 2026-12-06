@@ -1,138 +1,138 @@
-# Tổng quan IPv4, IPv6, dual-stack và điều kiện hỗ trợ của hạ tầng
+# Overview of IPv4, IPv6, Dual-Stack, and Infrastructure Support Requirements
 
-Một cluster Kubernetes có thể dùng địa chỉ **IPv4**, **IPv6** hoặc **dual-stack** (cả hai họ địa chỉ). Nhưng “cluster hỗ trợ dual-stack” không chỉ có nghĩa API server chấp nhận hai dải CIDR. Để Pod thực sự giao tiếp bằng hai họ địa chỉ, nhiều lớp phải khớp nhau: dải IP của Pod và Service, CNI/IPAM và tuyến mạng, node/kernel, dataplane cho Service, DNS, NetworkPolicy, ingress/load balancer và hệ thống quan sát. **Một lớp hoạt động bằng IPv6 không chứng minh toàn bộ đường truyền end-to-end đã hỗ trợ IPv6.**
+A Kubernetes cluster can use **IPv4**, **IPv6**, or **dual-stack** (both address families). However, "the cluster supports dual-stack" does not merely mean the API server accepts two CIDR ranges. For Pods to actually communicate using both address families, multiple layers must align: Pod and Service IP ranges, CNI/IPAM and network routes, node/kernel, Service dataplane, DNS, NetworkPolicy, ingress/load balancers, and observability. **One layer working with IPv6 does not prove the entire end-to-end path supports IPv6.**
 
-Trong chương **Mạng trong cụm** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, bài này liên kết Pod, Deployment, Service với networking, scheduling, RBAC, autoscaling, storage và vận hành an toàn theo trạng thái mong muốn. Bạn sẽ học cách đọc cấu hình mạng, hiểu giới hạn của mỗi họ IP, kiểm tra khả năng hỗ trợ thực tế và khắc phục sự cố mà không thay đổi mạng của cluster một cách tùy tiện.
+Within the **Cluster Networking** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, this lesson connects Pods, Deployments, and Services with networking, scheduling, RBAC, autoscaling, storage, and safe desired-state operations. You will learn to read network configurations, understand each IP family's limits, verify real support, and troubleshoot without arbitrarily altering cluster networking.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **IPv4**, **IPv6**, **single-stack** và **dual-stack** trong mạng Kubernetes.
-- Giải thích địa chỉ **Pod IP**, **Service ClusterIP**, **Node IP** và **địa chỉ ngoài cluster** là những lớp khác nhau.
-- Đọc đúng `spec.ipFamilyPolicy`, `spec.ipFamilies`, `spec.clusterIPs` của Service và `status.podIPs` của Pod.
-- Phân tích vai trò của CNI/IPAM, kube-proxy hoặc dataplane thay thế, CoreDNS, EndpointSlice, NetworkPolicy và load balancer.
-- Nhận biết điều kiện hỗ trợ của node, đường định tuyến, MTU, ICMPv6, firewall, DNS và ingress/egress.
-- Thực hành tạo Service `PreferDualStack` trong namespace lab, đọc hai họ IP nếu cluster có hỗ trợ, và phân biệt **cấu hình khai báo** với **kết nối đã hoạt động**.
-- Xây checklist nâng cấp từ IPv4 sang dual-stack, kiểm tra bằng chứng và xử lý các lỗi thường gặp.
+- Distinguish **IPv4**, **IPv6**, **single-stack**, and **dual-stack** in Kubernetes networking.
+- Explain **Pod IP**, **Service ClusterIP**, **Node IP**, and **external addresses** as distinct layers.
+- Accurately read `spec.ipFamilyPolicy`, `spec.ipFamilies`, `spec.clusterIPs` on Services and `status.podIPs` on Pods.
+- Analyze the roles of CNI/IPAM, `kube-proxy` or alternative dataplanes, CoreDNS, EndpointSlices, NetworkPolicies, and load balancers.
+- Recognize infrastructure requirements across nodes, routing paths, MTU, ICMPv6, firewalls, DNS, and ingress/egress.
+- Practice creating a `PreferDualStack` Service in a lab namespace, inspecting dual address families if supported by the cluster, and distinguishing **declarative config** from **working connectivity**.
+- Build an upgrade checklist from IPv4 to dual-stack, verify evidence, and resolve common errors.
 
-## 1. IPv4, IPv6 và dual-stack ở mức nền tảng
+## 1. IPv4, IPv6, and Dual-Stack at the Foundational Level
 
 ### 1.1. IPv4
 
-IPv4 sử dụng địa chỉ dài **32 bit**, thường viết bằng bốn số thập phân tách dấu chấm, ví dụ `192.0.2.10`. Trong cluster, những dải riêng như `10.0.0.0/8`, `172.16.0.0/12` hoặc `192.168.0.0/16` thường được dùng cho Pod/node tùy thiết kế mạng.
+IPv4 uses **32-bit** addresses, typically written as four dot-separated decimals, e.g., `192.0.2.10`. In clusters, private ranges such as `10.0.0.0/8`, `172.16.0.0/12`, or `192.168.0.0/16` are commonly used for Pods/nodes depending on network design.
 
-Ví dụ một địa chỉ và mạng:
+Example address and network:
 
 ```text
-Địa chỉ IPv4:     10.244.1.12
-Mạng IPv4 CIDR:   10.244.0.0/16
+IPv4 address:     10.244.1.12
+IPv4 CIDR network:10.244.0.0/16
 Service VIP:      10.96.12.30
 ```
 
-Đây là **giá trị minh họa**, không phải địa chỉ của cluster thực. CIDR `/16` mô tả số bit tiền tố mạng, không phải một lệnh Kubernetes hay giới hạn số Pod mà scheduler tự áp đặt.
+These are **illustrative values**, not real cluster addresses. A `/16` CIDR describes network prefix bits, not a Kubernetes command or a Pod cap enforced by the scheduler.
 
 ### 1.2. IPv6
 
-IPv6 sử dụng địa chỉ dài **128 bit**, thường biểu diễn bằng các nhóm hexadecimal có dấu hai chấm, ví dụ `2001:db8::25`. Ký hiệu `::` được dùng để rút gọn một dãy nhóm bằng 0 theo quy tắc IPv6.
+IPv6 uses **128-bit** addresses, typically represented as colon-separated hexadecimal groups, e.g., `2001:db8::25`. The `::` shorthand compresses a contiguous sequence of all-zero groups per IPv6 rules.
 
 ```text
-IPv6 dùng cho tài liệu: 2001:db8::25
-Ví dụ ULA:          fd00:10:244:1::25
-IPv6 loopback:      ::1
-IPv6 link-local:    fe80::/10
+IPv6 documentation address: 2001:db8::25
+ULA example:                fd00:10:244:1::25
+IPv6 loopback:              ::1
+IPv6 link-local:            fe80::/10
 ```
 
-Dải `2001:db8::/32` được dành cho **tài liệu và ví dụ**, không dùng làm định tuyến Internet thực. Dải ULA `fc00::/7` (trên thực tế thường gặp prefix `fd...`) phục vụ địa chỉ nội bộ theo kế hoạch tổ chức; **ULA không tự tạo kết nối Internet IPv6**. Link-local chỉ có phạm vi liên kết và thường cần thông tin interface khi sử dụng.
+The `2001:db8::/32` range is reserved for **documentation and examples**, never real Internet routing. ULA `fc00::/7` (commonly seen with `fd...` prefixes) serves internal addressing under organizational plans; **ULA does not automatically grant IPv6 Internet connectivity**. Link-local is scoped to a single link and typically requires interface context when used.
 
-IPv6 không chỉ là “IPv4 nhưng có nhiều địa chỉ hơn”. Nó kéo theo các điểm vận hành như Neighbor Discovery, ICMPv6, Path MTU Discovery, định tuyến IPv6 của hạ tầng, và cách ứng dụng chọn địa chỉ từ DNS.
+IPv6 is not merely "IPv4 with more addresses." It introduces operational requirements around Neighbor Discovery, ICMPv6, Path MTU Discovery, infrastructure IPv6 routing, and how applications pick addresses from DNS.
 
-### 1.3. Single-stack và dual-stack
+### 1.3. Single-Stack and Dual-Stack
 
-| Mô hình | Pod IP thông thường | Service IP thông thường | Phụ thuộc hạ tầng |
+| Model | Typical Pod IP | Typical Service IP | Infrastructure Dependencies |
 | --- | --- | --- | --- |
-| **IPv4-only** | Một địa chỉ IPv4 | Một ClusterIP IPv4 | CNI, route, DNS A và dataplane IPv4 |
-| **IPv6-only** | Một địa chỉ IPv6 | Một ClusterIP IPv6 | CNI, route, DNS AAAA và dataplane IPv6 |
-| **Dual-stack** | Có thể có cả IPv4 và IPv6 | Service có thể được cấp một hoặc hai ClusterIP tùy policy | Cả hai họ IP ở những lớp cần thiết |
+| **IPv4-only** | One IPv4 address | One IPv4 ClusterIP | IPv4 CNI, routes, DNS A, and dataplane |
+| **IPv6-only** | One IPv6 address | One IPv6 ClusterIP | IPv6 CNI, routes, DNS AAAA, and dataplane |
+| **Dual-stack** | Can have both IPv4 and IPv6 | Service may receive one or two ClusterIPs per policy | Both IP families across required layers |
 
-**Dual-stack không nhất thiết có nghĩa mọi Service đều phải có hai ClusterIP.** Trong cluster hỗ trợ hai họ IP, một Service vẫn có thể chủ động là `SingleStack`; cũng có những workload/hạ tầng chỉ hỗ trợ một họ tại một lớp cụ thể.
+**Dual-stack does not mean every Service must have two ClusterIPs.** In a cluster supporting both IP families, a Service can still intentionally choose `SingleStack`; similarly, certain workloads or infrastructure layers may support only one family.
 
-### 1.4. IPv6 trong URL và log
+### 1.4. IPv6 in URLs and Logs
 
-Với địa chỉ IPv6 literal trong URL HTTP, đặt địa chỉ trong **dấu ngoặc vuông** để không nhầm dấu hai chấm của địa chỉ với cổng:
+With literal IPv6 addresses in HTTP URLs, wrap the address in **square brackets** so address colons are not confused with the port separator:
 
 ```text
 IPv4 URL:   http://192.0.2.10:8080/
 IPv6 URL:   http://[2001:db8::25]:8080/
 ```
 
-Hai địa chỉ đều là **ví dụ tài liệu**, không dùng để thử Internet. Ứng dụng, proxy, logging, firewall rule và metric label phải parse địa chỉ đúng dạng; không tách IP/port bằng cách đơn giản lấy đoạn trước/sau dấu hai chấm đầu tiên.
+Both addresses are **documentation examples**, not for testing the Internet. Applications, proxies, logging, firewall rules, and metric labels must parse addresses cleanly; never split IP/port by naively splitting on the first colon.
 
-## 2. Mô hình mạng Kubernetes: phân biệt bốn lớp địa chỉ
+## 2. Kubernetes Network Model: Distinguishing Four Address Layers
 
-Trong Kubernetes, các địa chỉ có mục đích khác nhau:
+In Kubernetes, addresses serve distinct purposes:
 
-1. **Node IP**: địa chỉ máy chạy kubelet; có thể có một hoặc nhiều địa chỉ ở một/hai họ IP.
-2. **Pod IP**: địa chỉ mà CNI cung cấp cho network namespace của Pod; các container trong cùng Pod thường chia sẻ networking.
-3. **Service ClusterIP**: IP ảo ổn định của Service, được dataplane chuyển đến endpoint Pod phù hợp.
-4. **Địa chỉ truy cập ngoài**: IP/DNS của LoadBalancer, Ingress, Gateway hoặc reverse proxy nằm trước cluster.
+1. **Node IP**: address of the machine running kubelet; may hold one or more addresses across one or two IP families.
+2. **Pod IP**: address provided by CNI for the Pod's network namespace; containers inside the same Pod typically share networking.
+3. **Service ClusterIP**: stable virtual IP of a Service, forwarded by the dataplane to eligible Pod endpoints.
+4. **External access address**: IP/DNS of a LoadBalancer, Ingress, Gateway, or reverse proxy sitting in front of the cluster.
 
 ```mermaid
 flowchart LR
-    Client["Client IPv4 / IPv6"] --> EDGE["Ingress / Gateway / LoadBalancer"]
-    EDGE --> SVC["Service ClusterIP (1 hoặc 2 họ IP)"]
-    DNS["CoreDNS: A và/hoặc AAAA"] -. "Tên Service" .-> SVC
+    Client["IPv4 / IPv6 Client"] --> EDGE["Ingress / Gateway / LoadBalancer"]
+    EDGE --> SVC["Service ClusterIP (1 or 2 IP families)"]
+    DNS["CoreDNS: A and/or AAAA"] -. "Service name" .-> SVC
     SVC --> EP["EndpointSlice IPv4 / IPv6"]
     EP --> PA["Pod A: Pod IP(s)"]
     EP --> PB["Pod B: Pod IP(s)"]
-    NODE["Node + CNI/IPAM + dataplane"] -. "Vận chuyển gói tin" .-> PA
-    NODE -. "Vận chuyển gói tin" .-> PB
+    NODE["Node + CNI/IPAM + dataplane"] -. "Packet transport" .-> PA
+    NODE -. "Packet transport" .-> PB
 ```
 
-Sơ đồ là cấu trúc **logic**. Địa chỉ Service không phải một NIC vật lý mặc định gắn vào Pod; việc chuyển tiếp có thể do kube-proxy hoặc dataplane tương thích như eBPF/mesh thực hiện theo cấu hình nền tảng.
+This diagram shows a **logical structure**. A Service address is not a physical NIC attached to Pods by default; forwarding may be handled by `kube-proxy` or compatible dataplanes like eBPF/mesh per platform configuration.
 
-### 2.1. Pod IP và `status.podIPs`
+### 2.1. Pod IPs and `status.podIPs`
 
-Pod có các trường status liên quan:
+Pods expose relevant status fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `status.podIP` | Địa chỉ Pod **chính** được công bố, thường là địa chỉ đầu tiên |
-| `status.podIPs[]` | Danh sách IP được cấp cho Pod theo các họ được hỗ trợ |
-| `spec.nodeName` | Node mà Pod được scheduler gán |
-| `status.hostIP` / `hostIPs[]` nếu được cluster hỗ trợ | Địa chỉ node được công bố trong Pod status |
+| `status.podIP` | **Primary** published Pod address, usually the first address |
+| `status.podIPs[]` | List of IPs allocated to the Pod across supported families |
+| `spec.nodeName` | Node to which the scheduler assigned the Pod |
+| `status.hostIP` / `hostIPs[]` if supported by cluster | Node addresses published in Pod status |
 
-Trong môi trường dual-stack được cấu hình phù hợp, `status.podIPs` có thể chứa **một IPv4 và một IPv6**. Không kết luận “Pod đã dual-stack” từ một Service có hai ClusterIP; cần xem Pod thực tế.
+In a properly configured dual-stack environment, `status.podIPs` can hold **one IPv4 and one IPv6 address**. Do not conclude "Pods are dual-stack" just because a Service has two ClusterIPs; inspect the actual Pods.
 
 ```bash
-# Thay namespace/label theo workload thật hoặc dùng lab ở phần sau
+# Substitute real namespace/labels or use the lab below
 kubectl -n network-families-lab get pods -l app=web-families -o wide
 kubectl -n network-families-lab get pods -l app=web-families \
   -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .status.podIPs[*]}{.ip}{" "}{end}{"\n"}{end}'
 ```
 
-Các lệnh này chỉ có dữ liệu sau khi lab được triển khai. `kubectl get pods -o wide` thường chỉ hiển thị một IP chính, nên **không đủ để xác nhận có hai địa chỉ**.
+These commands only return data after deploying the lab. `kubectl get pods -o wide` usually prints only one primary IP, so it is **not enough to confirm dual addresses**.
 
-### 2.2. CNI/IPAM quyết định địa chỉ Pod
+### 2.2. CNI/IPAM Determines Pod Addressing
 
-Container Network Interface (CNI) và hệ thống IP Address Management (IPAM) của nền tảng chịu trách nhiệm cấp địa chỉ và thiết lập đường kết nối Pod. Đối với dual-stack:
+The platform's Container Network Interface (CNI) and IP Address Management (IPAM) system allocate addresses and build Pod connectivity. For dual-stack:
 
-- Phải có **dải Pod IPv4 và IPv6** được thiết kế không chồng lấn sai cách, có thể phân bổ theo node/pool.
-- CNI/IPAM phải hỗ trợ cấp và quản lý **hai họ địa chỉ** trên Pod cần dual-stack.
-- Routing giữa node, overlay/underlay, firewall và chính sách mạng phải xử lý được cả IPv4 lẫn IPv6.
-- Kiến trúc nền tảng có thể dùng bridge, overlay, BGP, VPC-native IPAM, eBPF hoặc công nghệ khác; cách triển khai phụ thuộc sản phẩm.
+- Non-overlapping **Pod IPv4 and IPv6 ranges** must be planned and allocatable per node/pool.
+- CNI/IPAM must support allocating and managing **both address families** on Pods needing dual-stack.
+- Inter-node routing, overlays/underlays, firewalls, and network policies must handle both IPv4 and IPv6.
+- Platform architecture may use bridges, overlays, BGP, VPC-native IPAM, eBPF, or other technologies depending on the product.
 
-**Không phải cứ bật IPv6 trên hệ điều hành node thì Pod tự có IPv6.** CNI, IPAM và cấu hình cluster phải phối hợp; một số nền tảng managed Kubernetes có giới hạn riêng theo region, cluster type hoặc plugin.
+**Merely enabling IPv6 on the node OS does not automatically give Pods IPv6.** CNI, IPAM, and cluster config must coordinate; some managed Kubernetes platforms have constraints by region, cluster type, or plugin.
 
-## 3. Service IP family: ba trường cấu hình quan trọng
+## 3. Service IP Family: Three Crucial Configuration Fields
 
-Đối với Service phù hợp, Kubernetes dùng ba trường chính:
+For applicable Services, Kubernetes uses three primary fields:
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| `spec.ipFamilyPolicy` | `SingleStack`, `PreferDualStack`, `RequireDualStack` | Policy chọn một hoặc hai họ IP |
-| `spec.ipFamilies[]` | `["IPv4", "IPv6"]` | Các họ IP của Service, theo **thứ tự** |
-| `spec.clusterIPs[]` | Một IPv4 và một IPv6 | Danh sách ClusterIP được cấp; thứ tự khớp `ipFamilies` |
+| `spec.ipFamilyPolicy` | `SingleStack`, `PreferDualStack`, `RequireDualStack` | Policy selecting one or two IP families |
+| `spec.ipFamilies[]` | `["IPv4", "IPv6"]` | Service IP families, in **order** |
+| `spec.clusterIPs[]` | One IPv4 and one IPv6 | List of allocated ClusterIPs; order matches `ipFamilies` |
 
-Trường `spec.clusterIP` (số ít) vẫn tồn tại để tương thích với cấu hình Service trước đây và thường thể hiện **ClusterIP đầu tiên/primary**. Vì thế, chỉ đọc `kubectl get svc` có thể bỏ sót ClusterIP thứ hai.
+The singular `spec.clusterIP` field remains for backward compatibility with older Service specs and normally holds the **first/primary ClusterIP**. Consequently, reading only `kubectl get svc` can miss the second ClusterIP.
 
 ### 3.1. `SingleStack`
 
@@ -153,9 +153,9 @@ spec:
       targetPort: 80
 ```
 
-Mẫu này yêu cầu Service IPv4 single-stack khi cluster có Service CIDR IPv4. **Không apply nguyên trạng nếu cluster chỉ có Service CIDR IPv6**. Trong nhiều cluster, Service mặc định `SingleStack`; họ mặc định phụ thuộc cấu hình primary service IP family.
+This snippet requests an IPv4 single-stack Service when the cluster has an IPv4 Service CIDR. **Do not apply as-is if the cluster only has an IPv6 Service CIDR.** In many clusters, Services default to `SingleStack`; the default family depends on the primary service IP family config.
 
-Nếu dùng `ipFamilies: [IPv6]` trên cluster hỗ trợ IPv6, Service có thể được cấp **một IPv6 ClusterIP**. Khả năng phục vụ traffic còn phụ thuộc Pod endpoints cùng họ và dataplane.
+Setting `ipFamilies: [IPv6]` on an IPv6-capable cluster allocates **one IPv6 ClusterIP**. Ability to serve traffic still depends on matching Pod endpoints and dataplane support.
 
 ### 3.2. `PreferDualStack`
 
@@ -174,9 +174,9 @@ spec:
       targetPort: 80
 ```
 
-Trên cluster hỗ trợ dual-stack với cấu hình Service CIDR phù hợp, policy này **ưu tiên** cấp hai họ địa chỉ. Nếu cluster chỉ có một họ được hỗ trợ, mục đích của `PreferDualStack` là **chấp nhận vận hành single-stack** thay vì bắt buộc phải có hai họ.
+On a dual-stack cluster with matching Service CIDRs, this policy **prefers** allocating two address families. If the cluster supports only one family, `PreferDualStack` is designed to **accept single-stack operation** rather than failing if two families are unavailable.
 
-Ở môi trường cụ thể, kết quả vẫn phải đọc từ **Service đã được API server lưu**; đừng khẳng định một Service đã có hai địa chỉ chỉ vì file YAML ghi `PreferDualStack`.
+In a concrete environment, read the actual result from the **Service stored by the API server**; never claim a Service has two addresses solely because the YAML states `PreferDualStack`.
 
 ### 3.3. `RequireDualStack`
 
@@ -195,29 +195,29 @@ spec:
       targetPort: 80
 ```
 
-Policy `RequireDualStack` chỉ phù hợp khi cluster có khả năng cấp **cả IPv4 và IPv6 cho Service**. Trên cluster không có đủ điều kiện, việc tạo/cập nhật Service có thể bị từ chối hoặc không cấp được IP theo yêu cầu. **Không dùng nó như một công tắc tự kích hoạt dual-stack cho CNI, node hay mạng cloud.**
+`RequireDualStack` fits only when the cluster can allocate **both IPv4 and IPv6 for the Service**. On clusters lacking support, creating/updating the Service will be rejected or fail allocation. **Never treat it as a toggle that automatically enables dual-stack on CNI, nodes, or cloud networks.**
 
-### 3.4. Bảng quyết định
+### 3.4. Decision Table
 
-| Yêu cầu sản phẩm | Policy thường cân nhắc | Cần kiểm chứng |
+| Product Requirement | Policy Typically Considered | What to Verify |
 | --- | --- | --- |
-| Bắt buộc một họ IP xác định | `SingleStack` với `ipFamilies` tương ứng | Họ IP được cluster hỗ trợ và Pod/backend có đường tương ứng |
-| Muốn dùng hai họ nếu hạ tầng có, vẫn cho phép fallback | `PreferDualStack` | Số ClusterIP thực tế; DNS và endpoint theo từng họ |
-| Release không chấp nhận thiếu bất kỳ họ nào | `RequireDualStack` | Cluster Service CIDRs, CNI, dataplane và đường end-to-end |
-| Không cần thay đổi kiến trúc, ưu tiên giữ tương thích | Single-stack hiện tại hoặc chuyển dần có kiểm soát | Không ngắt client cũ, không mất chính sách mạng |
+| Require one specific IP family | `SingleStack` with matching `ipFamilies` | Cluster supports that family and Pods/backends have matching paths |
+| Want both families if infra supports, allow fallback | `PreferDualStack` | Actual ClusterIP count; per-family DNS and endpoints |
+| Release cannot tolerate missing either family | `RequireDualStack` | Cluster Service CIDRs, CNI, dataplane, and end-to-end paths |
+| No architecture change needed, prioritize compatibility | Current single-stack or controlled gradual rollout | Avoid breaking legacy clients or losing network policies |
 
-**Thứ tự họ IP có ý nghĩa:** phần tử đầu là **primary family**, tương ứng ClusterIP chính. Khi chuyển đổi Service đã tồn tại, không tự ý thay họ primary bằng cách sửa tay `clusterIPs` hoặc đảo thứ tự; những trường này có ràng buộc API và quy trình thay đổi tùy trường hợp.
+**Family order matters:** the first element is the **primary family**, matching the primary ClusterIP. When converting an existing Service, never arbitrarily swap the primary family by hand-editing `clusterIPs` or reordering; these fields carry API constraints and specific change procedures.
 
-## 4. Pod IP, Service IP và EndpointSlice phải đồng bộ
+## 4. Pod IP, Service IP, and EndpointSlice Must Align
 
-Một Service được cấp hai ClusterIP chưa tự chứng minh nó có endpoint dùng được trên cả hai họ.
+A Service receiving two ClusterIPs does not by itself prove it has usable endpoints on both families.
 
-### 4.1. EndpointSlice có `addressType`
+### 4.1. EndpointSlice Has `addressType`
 
-Kubernetes dùng EndpointSlice để biểu diễn endpoint của Service, với trường:
+Kubernetes uses EndpointSlice to represent Service endpoints, including:
 
 ```yaml
-# Dạng rút gọn để giải thích, không phải manifest cần apply
+# Condensed illustration only, not a manifest to apply
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
 addressType: IPv6
@@ -233,27 +233,27 @@ endpoints:
       - "fd00:10:244:1::25"
 ```
 
-Với Service có backend dual-stack, controller có thể tạo EndpointSlice **riêng theo họ IP**, thường thấy cả `addressType: IPv4` và `addressType: IPv6`. Địa chỉ là ví dụ; Kubernetes controller thực tế còn quản lý nhiều metadata/conditions.
+For a Service with dual-stack backends, the controller can create **separate EndpointSlices per IP family**, commonly showing both `addressType: IPv4` and `addressType: IPv6`. Addresses are illustrative; real Kubernetes controllers manage additional metadata/conditions.
 
-### 4.2. Vì sao hai ClusterIP không đủ?
+### 4.2. Why Two ClusterIPs Are Not Enough
 
-Cần phân biệt:
+Distinguish:
 
 ```text
 Service ClusterIPs: [IPv4, IPv6]       ← frontend
              ↓
-EndpointSlice IPv4 và EndpointSlice IPv6
+IPv4 EndpointSlice and IPv6 EndpointSlice
              ↓
-Pod IP IPv4 / IPv6 và tiến trình đang listen
+IPv4 / IPv6 Pod IPs and listening process
              ↓
-NetworkPolicy + CNI + dataplane + routes thực tế
+NetworkPolicy + CNI + dataplane + real routes
 ```
 
-Nếu Pod chỉ có IPv4, không thể **mặc nhiên giả định** IPv6 Service VIP vẫn hoạt động qua một cơ chế NAT64 vô hình. Kubernetes không cung cấp một bảo đảm tổng quát rằng mọi đường IPv6-to-IPv4 được dịch địa chỉ; cơ chế chuyển đổi, nếu cần, phải được thiết kế riêng trong hạ tầng/proxy.
+If Pods have only IPv4, you cannot **blindly assume** the IPv6 Service VIP works through an invisible NAT64 layer. Kubernetes provides no universal guarantee that IPv6-to-IPv4 paths are translated; any translation mechanism must be explicitly designed into infrastructure/proxies.
 
-Nếu Pod có IPv6 nhưng ứng dụng chỉ bind `127.0.0.1` hoặc `0.0.0.0` theo cách không nhận IPv6, kết nối IPv6 cũng có thể thất bại. **Network capability, endpoint availability và socket listening** là ba kiểm tra riêng.
+If a Pod has IPv6 yet the app binds `127.0.0.1` or `0.0.0.0` in a way that ignores IPv6, IPv6 connections still fail. **Network capability, endpoint availability, and socket listening** are three separate checks.
 
-### 4.3. Các trường nên đọc
+### 4.3. Fields to Inspect
 
 ```bash
 kubectl -n network-families-lab get service web-families -o yaml
@@ -262,64 +262,64 @@ kubectl -n network-families-lab get endpointslices \
 kubectl -n network-families-lab get pods -l app=web-families -o wide
 ```
 
-Đừng dựa riêng vào danh sách `Endpoints` đời cũ hoặc một cột `CLUSTER-IP` để kết luận toàn bộ trạng thái dual-stack. EndpointSlice giúp đọc rõ **addressType** và điều kiện endpoint.
+Do not rely solely on legacy `Endpoints` lists or a single `CLUSTER-IP` column to judge full dual-stack health. EndpointSlices clearly expose **`addressType`** and endpoint conditions.
 
-## 5. DNS: khi nào có bản ghi A và AAAA?
+## 5. DNS: When Do A and AAAA Records Exist?
 
-CoreDNS hoặc DNS cluster tương đương cung cấp tên Service. Với **Service ClusterIP** thông thường:
+CoreDNS or equivalent cluster DNS serves Service names. For a standard **ClusterIP Service**:
 
-- **A** là bản ghi địa chỉ IPv4.
-- **AAAA** là bản ghi địa chỉ IPv6.
-- Một Service single-stack chỉ có thể công bố họ tương ứng theo cấu hình và trạng thái Service.
-- Một Service dual-stack được cấp hai ClusterIP có thể được công bố bằng **cả A và AAAA** cho tên Service.
+- **A** is an IPv4 address record.
+- **AAAA** is an IPv6 address record.
+- A single-stack Service publishes only its corresponding family per Service config and state.
+- A dual-stack Service allocated two ClusterIPs can publish **both A and AAAA** for the Service name.
 
-Ví dụ lý tưởng:
+Ideal example:
 
 ```text
 web-families.network-families-lab.svc.cluster.local.   A     10.96.12.30
 web-families.network-families-lab.svc.cluster.local.   AAAA  fd00:10:96::30
 ```
 
-Đây là **địa chỉ minh họa**, không phải kết quả truy vấn thật. Cluster domain có thể **khác `cluster.local`**; trong cùng namespace, có thể thử tên ngắn `web-families` thay vì tự giả định DNS suffix.
+These are **illustrative addresses**, not real query results. Cluster domain may **differ from `cluster.local`**; within the same namespace, test the short name `web-families` instead of assuming the DNS suffix.
 
-### 5.1. DNS trả hai địa chỉ chưa chắc ứng dụng kết nối được cả hai
+### 5.1. DNS Returning Two Addresses Does Not Guarantee Apps Can Connect via Both
 
-Ứng dụng hoặc thư viện có thể:
+Applications or libraries may:
 
-- Ưu tiên IPv6 hoặc IPv4 tùy OS resolver, cấu hình và cơ chế Happy Eyeballs.
-- Chỉ tạo socket IPv4, dù DNS trả AAAA.
-- Gặp lỗi đường IPv6 khiến kết nối đầu tiên chậm rồi mới fallback sang IPv4.
-- Cache DNS lâu hơn TTL hoặc giữ connection pool tới một địa chỉ đã cũ.
+- Prefer IPv6 or IPv4 depending on OS resolver, settings, and Happy Eyeballs behavior.
+- Open only IPv4 sockets even when DNS returns AAAA.
+- Hit timeouts on the IPv6 path first, delaying fallback to IPv4.
+- Cache DNS longer than TTL or hold connection pools to a stale address.
 
-Phải kiểm tra **phân giải tên và kết nối TCP/HTTP thực tế qua từng họ**. Lệnh `nslookup` chỉ xác nhận DNS, không chứng minh tuyến mạng/Service dataplane/backend hoạt động.
+Verify **both name resolution and actual TCP/HTTP connectivity per family**. `nslookup` confirms DNS only; it does not prove network paths/Service dataplanes/backends work.
 
-### 5.2. Headless Service là trường hợp khác
+### 5.2. Headless Services Behave Differently
 
-Với `clusterIP: None`, Service **không cấp VIP ClusterIP** theo cách Service thông thường; DNS có thể công bố địa chỉ Pod/endpoint phù hợp. Trong cluster dual-stack, có thể có cả A và AAAA cho endpoint hỗ trợ. Cần kiểm tra `EndpointSlice.addressType` và DNS cụ thể, nhất là với StatefulSet hoặc discovery trực tiếp Pod.
+With `clusterIP: None`, the Service **does not allocate a virtual ClusterIP** like a regular Service; DNS publishes eligible Pod/endpoint addresses. In dual-stack clusters, both A and AAAA records may appear for supporting endpoints. Inspect `EndpointSlice.addressType` and exact DNS output, especially for StatefulSets or direct Pod discovery.
 
-Đừng dùng một headless Service làm bằng chứng rằng Service VIP dual-stack hay kube-proxy đã được kiểm chứng, vì đường đi mạng có thể bỏ qua chính VIP/proxy ấy.
+Never use a headless Service as proof that dual-stack Service VIPs or `kube-proxy` have been tested, since that path bypasses the VIP/proxy.
 
-## 6. Điều kiện hỗ trợ từ control plane đến CNI
+## 6. Support Requirements from Control Plane to CNI
 
-Để triển khai dual-stack đáng tin cậy, cần kế hoạch **end-to-end**:
+Reliable dual-stack deployment requires **end-to-end** planning:
 
-| Lớp | Điều kiện/điểm cần xác minh | Ví dụ lỗi nếu thiếu |
+| Layer | Condition / Point to Verify | Example Failure If Missing |
 | --- | --- | --- |
-| Kubernetes/API server | Phiên bản/feature hỗ trợ dual-stack, dải Service IPv4+IPv6, trường ipFamilyPolicy được phục vụ | Service không được cấp hai ClusterIP |
-| Controller quản lý IP/CIDR | Dải Pod CIDR và phân bổ node phù hợp, cấu hình controller/IPAM | Node hoặc Pod không có IPv6 |
-| Node/kernel | IPv6 được bật và cấu hình đúng, địa chỉ/tuyến/veth/bridge phù hợp | Pod có IPv6 nhưng liên node không truyền được |
-| CNI/IPAM | Có khả năng cấp IPv4/IPv6 và liên thông các node; policy tương thích | Chỉ một Pod IP, route lỗi |
-| Service dataplane | kube-proxy hoặc giải pháp thay thế lập trình VIP và backend cho cả họ | DNS đúng nhưng kết nối Service IPv6 thất bại |
-| DNS | CoreDNS/cluster DNS xử lý A và AAAA theo trạng thái Service | Lookup AAAA không có hoặc sai |
-| NetworkPolicy | CNI thực thi đúng chính sách cho IPv4 và IPv6 | IPv6 đi vòng qua rule IPv4-only hoặc bị chặn nhầm |
-| Node/underlay routing | Đường IPv6 từ node tới node, tunnel/MTU, firewall/ICMPv6 | Pod liên node timeout, lỗi gói lớn |
-| Ingress/Gateway/LB | Controller/provider hỗ trợ listener và frontend IPv6 khi cần | Cluster dùng IPv6 nội bộ nhưng client IPv6 ngoài không vào được |
-| Egress/NAT/DNS ngoài | IPv6 route tới dependency và firewall hoặc proxy thích hợp | Pod có AAAA nhưng không ra được Internet |
-| Monitoring/CI | Log, metric, probe và bài test có cả hai họ | Sự cố IPv6 bị che bởi kết nối IPv4 thành công |
+| Kubernetes/API server | Version/features support dual-stack, IPv4+IPv6 Service CIDRs, `ipFamilyPolicy` supported | Service fails to get two ClusterIPs |
+| IP/CIDR controllers | Matching Pod CIDR ranges and node allocation, controller/IPAM config | Nodes or Pods lack IPv6 |
+| Node/kernel | IPv6 enabled and configured cleanly, matching addresses/routes/veths/bridges | Pods get IPv6 yet cross-node fails |
+| CNI/IPAM | Can allocate IPv4/IPv6 and route across nodes; compatible policies | Only one Pod IP, broken routes |
+| Service dataplane | `kube-proxy` or replacement programs VIPs and backends for both families | DNS works yet IPv6 Service fails |
+| DNS | CoreDNS/cluster DNS serves A and AAAA matching Service state | AAAA missing or wrong |
+| NetworkPolicy | CNI enforces policies properly for both IPv4 and IPv6 | IPv6 bypasses IPv4-only rules or gets blocked wrongly |
+| Node/underlay routing | Node-to-node IPv6 path, tunnels/MTU, firewalls/ICMPv6 | Cross-node Pods time out, large packets fail |
+| Ingress/Gateway/LB | Controller/provider supports IPv6 listeners and frontends where needed | Internal IPv6 works, external IPv6 clients fail |
+| External egress/NAT/DNS | IPv6 routes to dependencies and matching firewalls or proxies | Pods have AAAA yet cannot reach Internet |
+| Monitoring/CI | Logs, metrics, probes, and tests cover both families | IPv6 outages masked by passing IPv4 |
 
-### 6.1. Kế hoạch dải Pod CIDR và Service CIDR
+### 6.1. Pod CIDR and Service CIDR Planning
 
-Một kiến trúc minh họa:
+An illustrative architecture:
 
 ```text
 Pod IPv4 CIDR:      10.244.0.0/16
@@ -328,74 +328,74 @@ Service IPv4 CIDR:  10.96.0.0/12
 Service IPv6 CIDR:  fd00:10:96::/112
 ```
 
-Đây là dải **minh họa**, không phải cấu hình mặc định bắt buộc. Cần chọn prefix IPv6 theo kế hoạch địa chỉ và nền tảng; dải Pod/Service phải tránh trùng hoặc xung đột với VPC, VPN, on-prem, địa chỉ khách hàng và hệ thống khác. Không dùng các dải ví dụ làm cấu hình production mà chưa thiết kế/rà soát.
+These are **illustrative** ranges, not mandatory defaults. Pick IPv6 prefixes per your addressing plan and platform; Pod/Service ranges must avoid overlapping or colliding with VPCs, VPNs, on-prem, customer addresses, and other systems. Never copy example ranges into production without review.
 
-Ở các cluster tự quản lý, control plane có các cấu hình liên quan tới **service cluster IP range**, **cluster CIDR** và việc phân bổ địa chỉ cho node; có thể khai báo hai dải với mỗi họ một dải khi phiên bản/thành phần hỗ trợ. **Không tự sửa cờ API server/controller manager trên cluster đang chạy** theo một ví dụ tổng quan: thay đổi CIDR cluster là công việc hạ tầng có rủi ro cao và có thể đòi tạo cluster mới/migration theo quy trình của nền tảng.
+On self-managed clusters, the control plane exposes settings for **service cluster IP ranges**, **cluster CIDRs**, and node address allocation; two ranges (one per family) can be configured where versions/components support it. **Never edit API server/controller-manager flags on a running cluster** from a generic guide: changing cluster CIDRs is high-risk infrastructure work that may require a new cluster/migration per platform procedures.
 
-### 6.2. Node dual-stack không đồng nghĩa Pod dual-stack
+### 6.2. Dual-Stack Nodes Do Not Guarantee Dual-Stack Pods
 
-Node có thể công bố một IPv4 và một IPv6 nhưng CNI vẫn chỉ cấp địa chỉ IPv4 cho Pod. Ngược lại, một giải pháp overlay có thể cho Pod dùng IPv6 trong khi underlay và node có cấu hình truyền tải đặc thù.
+A node may advertise an IPv4 and an IPv6 address while CNI still allocates only IPv4 to Pods. Conversely, an overlay solution may give Pods IPv6 while underlay and nodes have specific transport configurations.
 
-Hãy xác nhận cả:
+Verify both:
 
 ```bash
 kubectl get nodes -o wide
 kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .status.addresses[*]}{.type}={.address}{" "}{end}{"\n"}{end}'
 ```
 
-Sau đó so với **`status.podIPs`** của Pod thực tế và đường truyền liên node. Một địa chỉ InternalIP IPv6 trên node **không phải chứng chỉ CNI hỗ trợ dual-stack**.
+Then compare against **`status.podIPs`** of live Pods and inter-node paths. An IPv6 `InternalIP` on a node **is not a certificate that CNI supports dual-stack**.
 
-### 6.3. Kube-proxy và dataplane thay thế
+### 6.3. `kube-proxy` and Alternative Dataplanes
 
-Nhiều cluster dùng `kube-proxy` để quản lý Service VIP qua iptables/IPVS/nftables tùy phiên bản và chế độ, nhưng cũng có nền tảng thay thế một phần hoặc toàn bộ bằng dataplane eBPF hoặc cơ chế riêng.
+Many clusters use `kube-proxy` to manage Service VIPs via iptables/IPVS/nftables depending on version and mode, while other platforms replace part or all of it with eBPF dataplanes or custom mechanisms.
 
-Do đó, kiểm tra hạ tầng đang dùng **dataplane nào**, chính sách hỗ trợ dual-stack trong đúng chế độ đó và tương thích với Service/EndpointSlice. **Không xóa hoặc sửa DaemonSet mạng** chỉ vì ví dụ tài liệu nhắc `kube-proxy`: một cluster chạy dataplane thay thế có thể không có thành phần này theo kiến trúc hợp lệ.
+Check **which dataplane** your infrastructure uses, dual-stack support in that exact mode, and compatibility with Services/EndpointSlices. **Do not delete or modify network DaemonSets** just because sample docs mention `kube-proxy`: a cluster using an alternative dataplane validly lacks that component.
 
-### 6.4. Managed Kubernetes có thể có ràng buộc riêng
+### 6.4. Managed Kubernetes May Have Provider Constraints
 
-Nhà cung cấp cloud/managed Kubernetes có thể giới hạn dual-stack theo loại cluster, region, VPC/subnet, node image, CNI mode, load balancer hoặc Kubernetes version. Có nền tảng cho Pod/Service dual-stack nội bộ nhưng **không cung cấp external IPv6 LoadBalancer giống hệt IPv4**.
+Cloud/managed Kubernetes providers can restrict dual-stack by cluster type, region, VPC/subnet, node image, CNI mode, load balancer, or Kubernetes version. Some platforms allow internal dual-stack Pods/Services yet **do not provide external IPv6 LoadBalancers identically to IPv4**.
 
-Không giả định mọi cluster cùng hành vi chỉ vì đều chạy Kubernetes. Cần tham khảo capability matrix và tài liệu **đúng nhà cung cấp, phiên bản, chế độ mạng** trước khi chọn manifest sản xuất.
+Never assume identical behavior across clusters just because both run Kubernetes. Consult the capability matrix and docs for your **exact provider, version, and network mode** before finalizing production manifests.
 
-## 7. Định tuyến IPv6, MTU và ICMPv6
+## 7. IPv6 Routing, MTU, and ICMPv6
 
-### 7.1. Có địa chỉ nhưng chưa chắc có route
+### 7.1. Having an Address Does Not Guarantee a Route
 
-Một Pod có IPv6 `fd00:...` nhưng muốn kết nối tới Pod IPv6 ở node khác cần tuyến mạng được CNI/underlay xử lý. Với overlay, còn có tunnel encapsulation và MTU; với route trực tiếp/BGP, cần quảng bá prefix và route phù hợp.
+A Pod with IPv6 `fd00:...` connecting to an IPv6 Pod on another node needs routes handled by CNI/underlay. Overlays add tunnel encapsulation and MTU considerations; direct/BGP routing requires advertising matching prefixes and routes.
 
-Các vấn đề thường gặp:
+Common failures:
 
-- Node có IPv6 address nhưng default IPv6 route chưa đúng.
-- Security group/firewall chỉ cho IPv4 traffic, IPv6 bị drop.
-- Prefix Pod IPv6 không được quảng bá giữa node hoặc không có đường quay về.
-- CNI thiết lập IPv6 trên một node nhưng không liên thông cross-node.
-- Hệ thống upstream chặn gói đáp ứng hoặc thiếu NAT64/proxy khi truy cập dịch vụ chỉ IPv4.
+- Node has an IPv6 address yet lacks a proper default IPv6 route.
+- Security groups/firewalls permit IPv4 traffic only, dropping IPv6.
+- Pod IPv6 prefixes are not advertised between nodes or lack a return path.
+- CNI configures IPv6 on a single node without cross-node connectivity.
+- Upstream systems drop return packets or lack NAT64/proxies when calling IPv4-only services.
 
-### 7.2. MTU và Path MTU Discovery
+### 7.2. MTU and Path MTU Discovery
 
-IPv6 yêu cầu cơ chế Path MTU Discovery và có **minimum link MTU 1280 byte** trong đặc tả IPv6. Nếu CNI dùng encapsulation, MTU hiệu dụng của Pod thấp hơn MTU physical interface do overhead tunnel.
+IPv6 relies on Path MTU Discovery and mandates a **minimum link MTU of 1280 bytes** in the IPv6 specification. If CNI uses encapsulation, effective Pod MTU is lower than physical interface MTU due to tunnel overhead.
 
-Một mạng có thể hoạt động cho gói nhỏ nhưng treo khi truyền payload lớn nếu:
+A network can pass small packets while hanging on large payloads if:
 
-- MTU của Pod/tunnel không phù hợp.
-- ICMPv6 **Packet Too Big** bị firewall chặn.
-- Proxy hoặc thiết bị mạng xử lý fragmented/PMTU sai.
+- Pod/tunnel MTU is misconfigured.
+- ICMPv6 **Packet Too Big** messages are blocked by firewalls.
+- Proxies or network appliances mishandle fragmentation/PMTU.
 
-**Không chặn toàn bộ ICMPv6 theo tư duy “ICMP chỉ phục vụ ping”.** Neighbor Discovery, Router Advertisement (tùy thiết kế) và Path MTU Discovery phụ thuộc những thông điệp ICMPv6 nhất định. Cần firewall policy cụ thể, không mở tràn lan cũng không cấm tuyệt đối.
+**Never block all ICMPv6 under the mindset "ICMP is only for ping."** Neighbor Discovery, Router Advertisements (depending on design), and Path MTU Discovery rely on specific ICMPv6 messages. Use targeted firewall policies—neither wide open nor totally blocked.
 
-### 7.3. Không mặc định IPv6 cần NAT66
+### 7.3. Do Not Assume IPv6 Needs NAT66
 
-IPv4 thường dùng NAT ở biên mạng riêng, còn IPv6 có thể dùng địa chỉ global hoặc ULA với chiến lược route/NAT/proxy phù hợp. Kubernetes **không bảo đảm** Pod IPv6 có egress Internet chỉ vì được cấp IPv6. Nếu Pod dùng ULA, tổ chức cần định tuyến riêng, proxy hoặc cơ chế dịch/egress được thiết kế nếu muốn tới mạng ngoài.
+IPv4 commonly uses NAT at private network boundaries, whereas IPv6 can use global or ULA addresses with appropriate routing/NAT/proxy strategies. Kubernetes **does not guarantee** IPv6 Pods have Internet egress simply from having IPv6 addresses. If Pods use ULA, the organization needs dedicated routing, proxies, or engineered translation/egress to reach external networks.
 
-Đặc biệt, truy cập dependency **chỉ có IPv4** từ môi trường **IPv6-only** có thể cần NAT64/DNS64 hoặc proxy tương thích; đây **không phải** thành phần được Kubernetes tự triển khai cho mọi cluster.
+In particular, reaching **IPv4-only** dependencies from an **IPv6-only** environment may require NAT64/DNS64 or compatible proxies; these are **not** deployed automatically by Kubernetes on every cluster.
 
-## 8. NetworkPolicy và bảo mật ở môi trường dual-stack
+## 8. NetworkPolicy and Security in Dual-Stack Environments
 
-Một chính sách mạng chỉ được thiết kế/kiểm thử cho IPv4 có thể **không che phủ chính xác traffic IPv6** sau khi bật dual-stack.
+A network policy designed/tested strictly for IPv4 may **not cover IPv6 traffic properly** once dual-stack is enabled.
 
-### 8.1. Hai họ địa chỉ cần được xét riêng
+### 8.1. Both Address Families Must Be Considered Separately
 
-Ví dụ minh họa các dải **dành cho tài liệu**, không phải mạng production:
+Illustrative example using **documentation ranges**, not production networks:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -416,61 +416,61 @@ spec:
             cidr: 2001:db8:abcd::/48
 ```
 
-Các prefix `203.0.113.0/24` và `2001:db8::/32` là vùng địa chỉ **tài liệu**, không thể dùng làm “allowlist ứng dụng thật”. Manifest này cũng **không cho phép DNS egress** và không nên apply nguyên trạng: nó chỉ minh họa rằng rule theo `ipBlock` phải xét **cả hai họ** theo nhu cầu.
+`203.0.113.0/24` and `2001:db8::/32` are **documentation** ranges, never usable as "real application allowlists." This manifest also **omits DNS egress** and should not be applied as-is: it merely illustrates that `ipBlock` rules must account for **both families** as needed.
 
-Việc thực thi `NetworkPolicy` phụ thuộc CNI/dataplane. Cần kiểm chứng việc triển khai hỗ trợ IPv6 policy, nhất là khi CNI dùng eBPF, kube-proxy replacement hoặc VPC-native networking.
+`NetworkPolicy` enforcement depends on the CNI/dataplane. Verify IPv6 policy support, especially when CNI uses eBPF, `kube-proxy` replacement, or VPC-native networking.
 
-### 8.2. Quy tắc không thể chỉ dựa vào IP
+### 8.2. Rules Cannot Rely Solely on IPs
 
-- NetworkPolicy có `podSelector`/`namespaceSelector` thường thuận tiện hơn CIDR cứng khi phân quyền workload nội bộ.
-- Egress tới DNS, registry, API server, logging, metadata endpoint và dependency ngoài cần được phân tích đủ hai họ nếu chính sách có default deny.
-- Nếu workload có cả IPv4 và IPv6, phải bảo đảm **một đường không vô tình đi vòng qua chính sách của đường kia**.
-- IPv6 firewall ngoài cluster và Kubernetes NetworkPolicy là **hai lớp khác nhau**; không có cái nào mặc nhiên thay thế cái kia.
-- Pod có `hostNetwork: true` hoặc các đường traffic đặc biệt có thể chịu cách thực thi policy khác tùy CNI; cần kiểm thử thực tế.
+- `podSelector`/`namespaceSelector` NetworkPolicies are generally cleaner than hard-coded CIDRs for internal workload segmentation.
+- Egress to DNS, registries, API server, logging, metadata endpoints, and external dependencies must be analyzed for both families under default-deny policies.
+- If a workload has both IPv4 and IPv6, ensure **one path does not accidentally bypass policies meant for the other**.
+- External IPv6 firewalls and Kubernetes NetworkPolicies are **two distinct layers**; neither replaces the other by default.
+- `hostNetwork: true` Pods or special traffic paths may encounter CNI-specific policy enforcement differences; test in practice.
 
-### 8.3. RBAC và Secret không thay thế policy mạng
+### 8.3. RBAC and Secrets Do Not Replace Network Policies
 
-RBAC quyết định ai được tạo/sửa API object; NetworkPolicy quyết định traffic giữa các endpoint được CNI hỗ trợ. Việc user có quyền tạo Pod không tự nói rằng IPv6 egress đã bị hạn chế. Tương tự, Secret được bảo vệ bằng RBAC không có nghĩa Pod đã được cấp credential sẽ không truyền dữ liệu qua IPv6.
+RBAC governs who can create/modify API objects; NetworkPolicy governs traffic between CNI-managed endpoints. Restricting who creates Pods does not prove IPv6 egress is restricted. Likewise, protecting a Secret with RBAC does not stop a Pod granted those credentials from exfiltrating data over IPv6.
 
-Trong quy trình phát hành an toàn, nên cùng kiểm tra **RBAC/admission, NetworkPolicy, firewall cloud, Secret, ServiceAccount và đường mạng hai họ** thay vì coi IPv6 chỉ là bài toán địa chỉ.
+In safe release pipelines, evaluate **RBAC/admission, NetworkPolicy, cloud firewalls, Secrets, ServiceAccounts, and dual-family network paths** together rather than treating IPv6 purely as an addressing task.
 
-## 9. Ingress, Gateway, LoadBalancer và kết nối tới mạng ngoài
+## 9. Ingress, Gateway, LoadBalancer, and External Connectivity
 
-### 9.1. Frontend dual-stack khác backend dual-stack
+### 9.1. Dual-Stack Frontend Differs from Dual-Stack Backend
 
-Một ứng dụng có thể có Service nội bộ dual-stack nhưng endpoint **công khai** vẫn chỉ có IPv4 nếu load balancer/Ingress controller không hỗ trợ IPv6 listener. Ngược lại, một gateway có thể tiếp nhận IPv6 bên ngoài rồi proxy tới backend IPv4 trong một kiến trúc cho phép, dù Service/backend không dual-stack end-to-end.
+An app can have a dual-stack internal Service while its **public** endpoint remains IPv4-only if the load balancer/Ingress controller lacks IPv6 listeners. Conversely, a gateway may accept external IPv6 and proxy to IPv4 backends in a supported architecture even without end-to-end dual-stack Services/backends.
 
 ```text
-Client IPv6 ──> Public IPv6 LB/Gateway ──> proxy layer ──> IPv4 Pod
-                                                    hoặc
-Client IPv6 ──> Public IPv6 LB/Gateway ──> IPv6 Service ──> IPv6 Pod
+IPv6 Client ──> Public IPv6 LB/Gateway ──> proxy layer ──> IPv4 Pod
+                                                or
+IPv6 Client ──> Public IPv6 LB/Gateway ──> IPv6 Service ──> IPv6 Pod
 ```
 
-Hai luồng này **không tương đương** về kiến trúc và fault domain. Cần xác định lớp nào thực hiện termination, translation hoặc proxy, và địa chỉ nguồn client có được truyền qua header/protocol phù hợp hay không.
+These two flows **are not equivalent** architecturally or in fault domains. Identify which layer performs termination, translation, or proxying, and whether client source IP is preserved via appropriate headers/protocols.
 
-### 9.2. Những câu hỏi trước khi mở IPv6 public
+### 9.2. Questions Before Opening Public IPv6
 
-1. DNS ngoài có công bố AAAA tới listener IPv6 có thật không?
-2. Load balancer/Gateway/Ingress controller có hỗ trợ IPv6 ở **frontend**, **backend** hoặc cả hai?
-3. Security group, ACL, DDoS/WAF, firewall và TLS có bao phủ IPv6 tương đương IPv4 không?
-4. Health check của LB kiểm tra họ IP nào, có phát hiện backend IPv6 lỗi không?
-5. Client thực có dùng AAAA và kết nối thành công không, hay fallback về IPv4?
-6. Log, rate limit và phân tích bảo mật có lưu/parse IPv6 đúng không?
-7. Nếu cần NodePort, node listener và implementation có thực sự phục vụ được họ IPv6 mong muốn không?
+1. Does public DNS publish AAAA pointing to a real IPv6 listener?
+2. Does the LoadBalancer/Gateway/Ingress controller support IPv6 on the **frontend**, **backend**, or both?
+3. Do security groups, ACLs, DDoS/WAF, firewalls, and TLS cover IPv6 equivalently to IPv4?
+4. Which IP family do LB health checks probe, and do they detect unhealthy IPv6 backends?
+5. Do real clients use AAAA and succeed, or silently fall back to IPv4?
+6. Do logs, rate limiters, and security analytics store/parse IPv6 cleanly?
+7. If NodePort is used, do node listeners and implementations actually serve the desired IPv6 family?
 
-**Không tự thêm bản ghi AAAA public** nếu chưa xác nhận listener IPv6 hoạt động; client có thể ưu tiên IPv6 và thấy lỗi dù IPv4 vẫn khỏe.
+**Never publish public AAAA records** before confirming the IPv6 listener works; clients preferring IPv6 will experience failures even while IPv4 remains healthy.
 
-### 9.3. Egress cũng cần kiểm tra
+### 9.3. Egress Also Needs Verification
 
-Pod có địa chỉ IPv6 không đồng nghĩa kết nối được API hoặc database có AAAA bên ngoài. Cần xem outbound policy, default route, proxy, firewall, nguồn DNS, IPv6 từ VPC và khả năng endpoint đích. Nhiều sự cố chỉ xuất hiện ở **chiều đi** hoặc **chiều về**, nên test TCP hai phía cần đọc cùng network flow.
+Having an IPv6 address on a Pod does not guarantee reaching external APIs or databases with AAAA records. Inspect outbound policies, default routes, proxies, firewalls, DNS sources, VPC IPv6 routing, and destination readiness. Many faults appear only on **outbound** or **return** legs, so two-way TCP checks should accompany network flow inspection.
 
-## 10. Thực hành an toàn: kiểm tra Service `PreferDualStack`
+## 10. Safe Hands-On Practice: Testing a `PreferDualStack` Service
 
-Lab chỉ tạo một namespace, Deployment nginx, Service ClusterIP và Pod client đơn giản. **Không chỉnh CIDR, CNI, kube-proxy, route, IPv6 sysctl, firewall hoặc hạ tầng cloud.** Mục tiêu là đọc được kết quả thực tế của cluster hiện có và hiểu tại sao `PreferDualStack` có thể cấp **một hoặc hai IP**.
+This lab creates only a namespace, an nginx Deployment, a ClusterIP Service, and a simple client Pod. **Never modify CIDRs, CNI, `kube-proxy`, routes, IPv6 sysctls, firewalls, or cloud infrastructure.** The goal is reading actual cluster output and understanding why `PreferDualStack` may allocate **one or two IPs**.
 
-**Điều kiện:** có `kubectl`, quyền tạo namespace/Deployment/Service/Pod và đọc Pod, EndpointSlice, node (quyền node có thể chỉ read-only hoặc bị RBAC từ chối). Node kéo được image `nginx:stable-alpine` và `busybox:1.36`. Trên cluster áp dụng Pod Security Restricted, image nginx thường cần bản unprivileged và cổng thích hợp; không tắt chính sách bảo mật để chạy lab.
+**Prerequisites:** `kubectl`, permissions to create namespaces/Deployments/Services/Pods and read Pods, EndpointSlices, and nodes (node access may be read-only or denied by RBAC). Nodes can pull `nginx:stable-alpine` and `busybox:1.36`. On clusters enforcing Pod Security Restricted, the nginx image typically needs an unprivileged variant and port; never disable security policies just to run a lab.
 
-### 10.1. Xác nhận cluster và capability
+### 10.1. Verify Cluster and Capabilities
 
 ```bash
 kubectl config current-context
@@ -479,15 +479,15 @@ kubectl get nodes -o wide
 kubectl api-resources | grep -E 'services|endpointslices'
 ```
 
-`grep` là lệnh theo shell Unix/Bash. Với PowerShell, có thể dùng:
+`grep` uses Unix/Bash shell syntax. In PowerShell, use:
 
 ```powershell
 kubectl api-resources | Select-String "services|endpointslices"
 ```
 
-**Không suy ra cluster hỗ trợ dual-stack chỉ vì API có resource Service/EndpointSlice.** Những resource ấy có cả trên cluster single-stack. Phải kiểm tra Service IP đã cấp, Pod IP và đường kết nối.
+**Do not conclude the cluster supports dual-stack just because the API lists Service/EndpointSlice resources.** Single-stack clusters have those too. Inspect allocated Service IPs, Pod IPs, and actual connectivity.
 
-Tạo namespace riêng:
+Create a dedicated namespace:
 
 ```bash
 kubectl create namespace network-families-lab
@@ -496,9 +496,9 @@ kubectl auth can-i create services -n network-families-lab
 kubectl auth can-i create pods -n network-families-lab
 ```
 
-Nếu namespace đã tồn tại hoặc do người khác quản lý, chọn tên namespace riêng được cấp quyền và thay nhất quán trong tất cả manifest/lệnh. Không dùng `kube-system` cho bài tập.
+If the namespace exists or is managed by someone else, choose an authorized personal namespace name and update all manifests/commands consistently. Never use `kube-system` for exercises.
 
-### 10.2. Lưu manifest `network-families-lab.yaml`
+### 10.2. Save Manifest `network-families-lab.yaml`
 
 ```yaml
 apiVersion: apps/v1
@@ -580,22 +580,22 @@ spec:
           drop: ["ALL"]
 ```
 
-Giải thích:
+Explanation:
 
-- Deployment tạo **một nginx Pod** để quan sát Pod IP và endpoint.
-- Service yêu cầu `PreferDualStack` nhưng **không ép cụ thể `ipFamilies`**, cho API server chọn họ primary và cấp họ còn lại khi có thể.
-- Service dùng selector khớp Pod của Deployment; nếu Pod Ready, EndpointSlice thường thể hiện endpoint tương ứng.
-- Pod `dns-tool` chỉ dùng để hỏi DNS và HTTP nội bộ, không cần ServiceAccount API token hay quyền host.
-- Cấu hình nginx mặc định có thể khác nhau theo image/version; readiness HTTP cơ bản **không kiểm tra độc lập cả IPv4 và IPv6**. Phần đo end-to-end cần test từng họ nếu cluster hỗ trợ.
+- The Deployment creates **one nginx Pod** to observe Pod IPs and endpoints.
+- The Service requests `PreferDualStack` without **forcing `ipFamilies`**, letting the API server choose the primary family and allocate the secondary when available.
+- The Service selector matches the Deployment's Pod; once the Pod is Ready, EndpointSlice reflects matching endpoints.
+- Pod `dns-tool` runs internal DNS and HTTP checks with no ServiceAccount API token or host privileges.
+- Default nginx config varies by image/version; basic HTTP readiness **does not test IPv4 and IPv6 independently**. End-to-end validation requires testing each family if supported by the cluster.
 
-### 10.3. Kiểm tra và triển khai
+### 10.3. Validate and Deploy
 
 ```bash
-# Kiểm tra yêu cầu bằng API server, chưa lưu resource
+# Validate against API server without saving resources
 kubectl -n network-families-lab apply --dry-run=server \
   -f network-families-lab.yaml
 
-# Chỉ triển khai khi dry-run phù hợp và cluster là môi trường thử nghiệm
+# Deploy only after dry-run passes and cluster is verified as test
 kubectl -n network-families-lab apply -f network-families-lab.yaml
 kubectl -n network-families-lab rollout status deployment/web-families --timeout=180s
 kubectl -n network-families-lab wait --for=condition=Ready \
@@ -604,9 +604,9 @@ kubectl -n network-families-lab wait --for=condition=Ready \
 kubectl -n network-families-lab get deployments,pods,services -o wide
 ```
 
-Nếu API server từ chối `ipFamilyPolicy`, kiểm tra phiên bản/supported schema và chính sách nền tảng. **Không sửa hạ tầng cluster để ép mẫu dual-stack chạy được.** Nếu Pod Pending/ImagePullBackOff, xử lý image, node, quota và sự cố scheduling riêng trước khi kiểm tra DNS.
+If the API server rejects `ipFamilyPolicy`, check version/supported schema and platform policy. **Never modify cluster infrastructure just to force a dual-stack example to run.** If Pods hit Pending/ImagePullBackOff, troubleshoot image, node, quota, and scheduling separately before testing DNS.
 
-### 10.4. Xem Service IP thực được cấp
+### 10.4. Inspect Actual Allocated Service IPs
 
 ```bash
 kubectl -n network-families-lab get service web-families -o yaml
@@ -615,7 +615,7 @@ kubectl -n network-families-lab get service web-families \
   -o jsonpath='{.spec.ipFamilyPolicy}{"\n"}{range .spec.ipFamilies[*]}{.}{" "}{end}{"\n"}{range .spec.clusterIPs[*]}{.}{" "}{end}{"\n"}'
 ```
 
-Kỳ vọng **nếu Service nhận hai họ IP**:
+Expected **if the Service receives two IP families**:
 
 ```text
 PreferDualStack
@@ -623,9 +623,9 @@ IPv4 IPv6
 10.96.12.30 fd00:10:96::30
 ```
 
-Đây là **ví dụ giả định**, không phải output thực tế, và họ primary có thể là IPv6 trước IPv4. Trên single-stack cluster, có thể chỉ thấy **một** họ/một ClusterIP dù policy là `PreferDualStack`. Xác nhận sự thật qua dữ liệu do API server trả về.
+This is a **hypothetical example**, not real output, and the primary family could be IPv6 before IPv4. On a single-stack cluster, you may see only **one** family/one ClusterIP despite `PreferDualStack`. Verify reality from API server output.
 
-### 10.5. Xem địa chỉ Pod và EndpointSlice
+### 10.5. Inspect Pod Addresses and EndpointSlice
 
 ```bash
 kubectl -n network-families-lab get pods -l app=web-families -o wide
@@ -637,155 +637,155 @@ kubectl -n network-families-lab get endpointslices \
   -l kubernetes.io/service-name=web-families -o yaml
 ```
 
-Hãy ghi lại ba điều **độc lập**:
+Record three **independent** facts:
 
-1. **Service có mấy ClusterIP và thuộc những họ nào?**
-2. **Pod có mấy Pod IP và thuộc những họ nào?**
-3. **EndpointSlice có `addressType` nào và endpoint Ready tương ứng hay chưa?**
+1. **How many ClusterIPs does the Service have, and which families?**
+2. **How many Pod IPs does the Pod have, and which families?**
+3. **Which `addressType` values exist in EndpointSlice, and are matching endpoints Ready?**
 
-Chỉ khi các lớp phù hợp mới chuyển sang kiểm tra kết nối. Nếu chỉ có một họ ở Pod hoặc Service, đó là **bằng chứng hạn chế về mức dual-stack**, chưa đủ kết luận cụ thể nguyên nhân; xem capability của CNI/nền tảng.
+Proceed to connectivity tests only when layers align. If only one family appears on Pods or Services, that is **evidence of limited dual-stack support**, not yet proof of a specific root cause; check CNI/platform capabilities.
 
-### 10.6. Kiểm tra DNS A/AAAA và HTTP bằng Pod client
+### 10.6. Test DNS A/AAAA and HTTP with the Client Pod
 
-Trong namespace lab, tên ngắn Service thường được resolver tìm thấy:
+In the lab namespace, the resolver normally finds the short Service name:
 
 ```bash
 kubectl -n network-families-lab exec pod/dns-tool -- \
   nslookup web-families
 
-# Nếu bản BusyBox nslookup hỗ trợ -type:
+# If your BusyBox nslookup build supports -type:
 kubectl -n network-families-lab exec pod/dns-tool -- \
   nslookup -type=A web-families
 
 kubectl -n network-families-lab exec pod/dns-tool -- \
   nslookup -type=AAAA web-families
 
-# Kiểm tra HTTP qua tên Service; client có thể tự chọn họ địa chỉ
+# Test HTTP via Service name; client picks an address family itself
 kubectl -n network-families-lab exec pod/dns-tool -- \
   wget -qO- http://web-families/
 ```
 
-**Chú ý:** một số build của BusyBox `nslookup` có lựa chọn query type khác hoặc giới hạn hỗ trợ IPv6; nếu lệnh `-type=AAAA` không được công cụ chấp nhận, dùng DNS client tương thích đã được đội vận hành phê duyệt thay vì kết luận DNS lỗi.
+**Note:** some BusyBox `nslookup` builds vary in query-type flags or IPv6 support; if `-type=AAAA` is rejected by the binary, use an operations-approved DNS client rather than concluding DNS is broken.
 
-Nếu tên Service có cả A và AAAA nhưng `wget` thành công, điều đó **chưa chứng minh cả hai họ kết nối được**: resolver/client có thể chỉ chọn một họ. Cần kiểm tra explicit IPv4 và IPv6 với client có hỗ trợ, đồng thời theo dõi route/EndpointSlice.
+If the Service name returns both A and AAAA while `wget` succeeds, that **does not prove both families connect**: the resolver/client may have used only one family. Explicitly test IPv4 and IPv6 with a supporting client while monitoring routes/EndpointSlices.
 
-### 10.7. Kiểm tra kết nối từng họ (tùy chọn)
+### 10.7. Per-Family Connectivity Test (Optional)
 
-Khi cluster đã có client Pod hỗ trợ `curl -4`/`curl -6` và môi trường chấp thuận, có thể thử:
+If your cluster has an approved client Pod supporting `curl -4`/`curl -6`, you may test:
 
 ```bash
-# Cú pháp mẫu thực hiện TRONG container có curl hỗ trợ IPv4/IPv6
+# Example syntax run INSIDE a container with curl supporting IPv4/IPv6
 curl -4 --fail --show-error http://web-families/
 curl -6 --fail --show-error http://web-families/
 ```
 
-Hai lệnh này **không giả định** BusyBox lab có sẵn `curl`. Chúng chỉ chạy trong container có `curl` và stack tương thích. Nếu cần dùng địa chỉ IPv6 literal, nhớ cú pháp ngoặc vuông:
+These two commands **do not assume** lab BusyBox has `curl`. Run them only inside a container with `curl` and compatible stacks. When using literal IPv6 addresses, remember square brackets:
 
 ```text
-http://[<IPv6-ClusterIP-thực-tế>]:80/
+http://[<actual-IPv6-ClusterIP>]:80/
 ```
 
-Thay placeholder bằng địa chỉ Service thực **trước** khi dùng với công cụ test. Nếu `curl -4` thành công còn `curl -6` thất bại, không kết luận ngay do CNI: kiểm tra Pod IP, EndpointSlice IPv6, Service dataplane, DNS, policy, listen socket và route.
+Substitute the real Service address **before** running the tool. If `curl -4` succeeds while `curl -6` fails, do not blame CNI right away: inspect Pod IP, IPv6 EndpointSlice, Service dataplane, DNS, policies, listening sockets, and routes.
 
-**Không dùng `kubectl port-forward` làm bằng chứng end-to-end IPv6 của Service**, vì nó đi qua tunnel/API/kubelet theo cơ chế riêng, có thể không kiểm tra đường định tuyến IPv6 Pod-to-Service mà bạn muốn xác minh.
+**Never use `kubectl port-forward` as end-to-end IPv6 Service proof**, because it tunnels over API/kubelet mechanisms that may skip the IPv6 Pod-to-Service routing path you intend to verify.
 
-### 10.8. Dọn dẹp lab
+### 10.8. Lab Cleanup
 
 ```bash
 kubectl -n network-families-lab delete -f network-families-lab.yaml
 ```
 
-Chỉ xóa namespace khi **chính bạn đã tạo riêng** và đã xác nhận nó không chứa resource hoặc dữ liệu của người khác:
+Delete the namespace only when **created solely by you** and confirmed to hold no one else's resources or data:
 
 ```bash
 kubectl delete namespace network-families-lab
 ```
 
-Không xóa Service hệ thống, đổi CIDR hay thay CNI để “dọn lab”; bài tập chỉ sở hữu các resource được tạo trong namespace riêng.
+Never delete system services, change CIDRs, or swap CNI to "clean up a lab"; this exercise owns only resources created inside its dedicated namespace.
 
-## 11. Chuyển từ IPv4-only sang dual-stack theo từng lớp
+## 11. Migrating from IPv4-Only to Dual-Stack Layer by Layer
 
-Chuyển đổi production cần xem như **dự án mạng/hạ tầng**, không phải một lệnh patch Service.
+Production transitions must be treated as a **network/infrastructure project**, not a one-line Service patch.
 
-### 11.1. Kiểm kê trước khi quyết định
+### 11.1. Inventory Before Deciding
 
-1. Xác định phiên bản Kubernetes, nhà cung cấp, CNI/IPAM và dataplane hiện có.
-2. Kiểm tra Node IP, Pod CIDRs, Service CIDRs, subnet VPC/on-prem, route và firewall.
-3. Xác định các workload có IP hard-coded, allowlist IPv4-only, URL parser không hỗ trợ IPv6, chỉ bind IPv4 hoặc phụ thuộc API IPv4-only.
-4. Kiểm tra Ingress/Gateway/LB, DNS ngoài, NetworkPolicy, service mesh và egress proxy.
-5. Phân loại traffic **Pod-to-Pod**, **Pod-to-Service**, **Pod-to-Internet**, **Internet-to-Service** và **cross-cluster**.
-6. Lập yêu cầu SLO/rollback và kết luận xem dual-stack **có được nền tảng hỗ trợ để nâng cấp in place** hay cần tạo cluster mới và chuyển workload.
+1. Identify current Kubernetes version, provider, CNI/IPAM, and dataplane.
+2. Audit Node IPs, Pod CIDRs, Service CIDRs, VPC/on-prem subnets, routes, and firewalls.
+3. Identify workloads with hard-coded IPs, IPv4-only allowlists, URL parsers broken on IPv6, IPv4-only binds, or IPv4-only API dependencies.
+4. Inspect Ingress/Gateway/LBs, external DNS, NetworkPolicy, service mesh, and egress proxies.
+5. Classify traffic across **Pod-to-Pod**, **Pod-to-Service**, **Pod-to-Internet**, **Internet-to-Service**, and **cross-cluster**.
+6. Define SLO/rollback requirements and determine whether the platform supports **in-place dual-stack upgrade** or requires provisioning a new cluster and migrating workloads.
 
-### 11.2. Trình tự triển khai đề xuất
+### 11.2. Recommended Rollout Sequence
 
 ```text
-Inventory + thiết kế CIDR
+Inventory + CIDR design
           ↓
-Kiểm tra cloud/VPC/node/CNI/dataplane hỗ trợ IPv6
+Verify cloud/VPC/node/CNI/dataplane IPv6 support
           ↓
-Thử dual-stack trên cluster/pool staging riêng
+Test dual-stack on a dedicated staging cluster/pool
           ↓
-Đo Pod IPv4/IPv6 + Service ClusterIPs + EndpointSlices
+Measure Pod IPv4/IPv6 + Service ClusterIPs + EndpointSlices
           ↓
-Kiểm thử DNS A/AAAA + TCP HTTP từng họ
+Test DNS A/AAAA + TCP HTTP per family
           ↓
-Kiểm thử NetworkPolicy/firewall/MTU/ICMPv6
+Test NetworkPolicy/firewalls/MTU/ICMPv6
           ↓
-Kiểm thử Ingress/Gateway/LB và egress dependency
+Test Ingress/Gateway/LB and egress dependencies
           ↓
-Canary workload + quan sát SLO theo họ địa chỉ
+Canary workloads + monitor SLOs by address family
           ↓
-Chuyển dần production theo runbook được duyệt
+Gradual production cutover per approved runbook
 ```
 
-Một số nền tảng **không cho đổi CIDR hoặc mode IP của cluster đã tồn tại**. Khi ấy phương án đúng có thể là provision cluster dual-stack mới và migrate workload bằng quy trình release/traffic cutover, không cố sửa tay cấu hình control plane.
+Some platforms **forbid changing CIDRs or IP modes on existing clusters**. In that case, the right path may be provisioning a new dual-stack cluster and migrating workloads via release/traffic cutover, rather than hand-editing control-plane settings.
 
-### 11.3. Service cũ và primary family
+### 11.3. Existing Services and Primary Family
 
-Kubernetes cho phép điều chỉnh một số cấu hình `ipFamilyPolicy` khi cluster đã có hai Service CIDR phù hợp; ví dụ chuyển một Service từ single-stack sang dual-stack. Tuy nhiên:
+Kubernetes allows adjusting certain `ipFamilyPolicy` settings once a cluster has two matching Service CIDRs, e.g., migrating a Service from single-stack to dual-stack. However:
 
-- **Primary family** của Service đã tồn tại có ràng buộc và không nên đổi tùy tiện.
-- Cần đọc `clusterIPs` trước/sau, kiểm tra liệu secondary ClusterIP có được cấp không.
-- Dịch vụ headless, ExternalName, NodePort/LoadBalancer và controller cloud có hành vi hoặc ràng buộc riêng.
-- Quá trình nâng cấp cluster và chuyển Service có thể khác nhau theo phiên bản/cài đặt.
+- An existing Service's **primary family** has constraints and should not be changed arbitrarily.
+- Inspect `clusterIPs` before and after to verify whether the secondary ClusterIP was allocated.
+- Headless, ExternalName, NodePort/LoadBalancer Services, and cloud controllers carry distinct behaviors and constraints.
+- Cluster upgrade and Service transition steps vary by version/setup.
 
-**Không áp dụng một lệnh patch `ipFamilies`/`clusterIPs` mẫu lên production** khi chưa có runbook, backup manifest, quyền phù hợp và thông tin khả năng nâng cấp từ nền tảng.
+**Never apply sample `ipFamilies`/`clusterIPs` patch commands on production** without a runbook, manifest backups, proper permissions, and confirmed platform upgrade support.
 
-### 11.4. Chiến lược rollback
+### 11.4. Rollback Strategy
 
-Rollback dual-stack không chỉ là đổi lại manifest Service. Nếu đã công bố AAAA public hoặc cho client kết nối IPv6, cần:
+Dual-stack rollback is not merely reverting a Service manifest. Once public AAAA records or IPv6 client paths are live, you need:
 
-- Có đường đưa traffic về IPv4 đã được kiểm tra, gồm TTL/cache DNS ngoài.
-- Giữ NetworkPolicy/firewall IPv4 hợp lệ và theo dõi kết nối đang mở.
-- Hiểu Service IP có thể thay đổi khi recreate; client phải dùng tên DNS thay vì lưu IP tĩnh.
-- Lưu cấu hình CNI/node/LB và image version để phục hồi theo **cách được nhà cung cấp hỗ trợ**.
-- Không xóa vội hạ tầng IPv6 khi còn workload/clients phụ thuộc hoặc session đang hoạt động.
+- A tested fallback path back to IPv4, accounting for external DNS TTL/caching.
+- Valid IPv4 NetworkPolicies/firewalls and tracking of active sessions.
+- Understanding that Service IPs can change on recreate; clients must rely on DNS names rather than static IPs.
+- Saved CNI/node/LB configs and image versions to restore via **vendor-supported procedures**.
+- Restraint against hastily tearing down IPv6 infrastructure while workloads/clients still depend on it or active sessions remain open.
 
-Đối với thay đổi Service nhỏ, có thể revert policy theo hướng dẫn của API; đối với thay đổi IPAM/underlay/CNI, rollback có thể là một **migration riêng** thay vì quay về tức thì.
+Small Service changes may revert policies per API rules; IPAM/underlay/CNI changes may require a **separate reverse migration** rather than instant rollback.
 
-## 12. Bảng lỗi thường gặp và cách chẩn đoán
+## 12. Common Failure Matrix and Diagnosis
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra đúng lớp |
+| Symptom | Likely Cause | Right Layer to Inspect |
 | --- | --- | --- |
-| `RequireDualStack` không tạo được Service | Cluster thiếu Service CIDR một họ, schema/admission hoặc allocation lỗi | Lỗi API, phiên bản, Service IP configuration |
-| `PreferDualStack` chỉ có một ClusterIP | Nền tảng đang single-stack hoặc không cấp được secondary family | `spec.ipFamilies`/`clusterIPs` và capability thực |
-| Node có IPv6 nhưng Pod chỉ có IPv4 | CNI/IPAM chưa dual-stack hoặc Pod networking bị giới hạn | `status.podIPs`, CNI/node pool config |
-| Pod có hai IP nhưng Service chỉ có một | `ipFamilyPolicy: SingleStack` hoặc Service IP allocation/policy | `spec.ipFamilyPolicy`, `ipFamilies`, `clusterIPs` |
-| DNS chỉ trả A, không trả AAAA | Service chỉ có IPv4, DNS config hoặc query client không phù hợp | Service IP family và DNS lookup |
-| DNS A/AAAA đúng nhưng HTTP IPv6 lỗi | Pod endpoint/listener, proxy/dataplane, route hoặc policy | EndpointSlice IPv6, Pod IP, socket, CNI |
-| IPv6 hoạt động trên cùng node nhưng không liên node | Underlay route, overlay, BGP, firewall hoặc MTU | CNI và routing từng node |
-| Gói nhỏ qua, gói lớn timeout | MTU/PMTU, ICMPv6 Packet Too Big bị chặn | MTU thực, tunnel overhead, firewall/ICMPv6 |
-| IPv6 ra Internet lỗi nhưng Pod-to-Pod IPv6 được | Egress route, ULA/global IPv6, proxy/NAT64 hoặc firewall | Node/egress gateway, DNS ngoài, đường về |
-| IPv4 bình thường, IPv6 bị NetworkPolicy chặn | Rule IPv4-only hoặc CNI không xử lý IPv6 đúng | Policy theo family và test kết nối |
-| IPv6 traffic đi qua policy ngoài dự kiến | Firewall/cloud ACL chưa có rule IPv6 phù hợp | Security groups, firewall, CNI enforcement |
-| Public hostname có AAAA nhưng người dùng lỗi | LB/Gateway chưa listen IPv6, TLS/firewall, route | DNS public và kiểm tra frontend độc lập |
-| `kubectl get svc` chỉ hiển thị một IP | Cột hiển thị primary ClusterIP | Đọc `spec.clusterIPs`, không kết luận vội |
-| Service IPv6 có IP nhưng không có endpoint IPv6 | Pod/CNI không có IPv6 hoặc EndpointSlice chưa Ready | `status.podIPs` và `EndpointSlice.addressType` |
-| Đã bật dual-stack, metric/log mất địa chỉ | Parser chỉ hỗ trợ IPv4, cardinality/label sai | Logging/tracing, URL/IP parser, dashboard filters |
+| `RequireDualStack` Service creation fails | Cluster lacks one Service CIDR family, schema/admission, or allocation failure | API errors, version, Service IP config |
+| `PreferDualStack` gets only one ClusterIP | Platform is single-stack or cannot allocate secondary family | `spec.ipFamilies`/`clusterIPs` and actual capabilities |
+| Node has IPv6, Pod has only IPv4 | CNI/IPAM not dual-stack yet or Pod networking restricted | `status.podIPs`, CNI/node pool config |
+| Pod has two IPs, Service has only one | `ipFamilyPolicy: SingleStack` or Service IP allocation/policy | `spec.ipFamilyPolicy`, `ipFamilies`, `clusterIPs` |
+| DNS returns A only, no AAAA | Service is IPv4-only, DNS config, or wrong client query | Service IP family and DNS lookup |
+| DNS A/AAAA right, IPv6 HTTP fails | Pod endpoint/listener, proxy/dataplane, routes, or policies | IPv6 EndpointSlice, Pod IP, sockets, CNI |
+| IPv6 works same-node, fails cross-node | Underlay routes, overlays, BGP, firewalls, or MTU | CNI and per-node routing |
+| Small packets pass, large packets time out | MTU/PMTU, ICMPv6 Packet Too Big blocked | Actual MTU, tunnel overhead, firewalls/ICMPv6 |
+| IPv6 fails to Internet, Pod-to-Pod IPv6 works | Egress routes, ULA/global IPv6, proxy/NAT64, or firewalls | Node/egress gateway, external DNS, return path |
+| IPv4 works, IPv6 blocked by NetworkPolicy | IPv4-only rules or CNI mishandling IPv6 | Per-family policies and connectivity tests |
+| IPv6 traffic bypasses expected policy | Firewalls/cloud ACLs lack matching IPv6 rules | Security groups, firewalls, CNI enforcement |
+| Public hostname has AAAA yet users fail | LB/Gateway lacks IPv6 listener, TLS/firewalls, routes | Public DNS and independent frontend checks |
+| `kubectl get svc` shows only one IP | Column displays primary ClusterIP only | Read `spec.clusterIPs` before jumping to conclusions |
+| IPv6 Service has IP yet no IPv6 endpoints | Pod/CNI lacks IPv6 or EndpointSlice unready | `status.podIPs` and `EndpointSlice.addressType` |
+| Dual-stack enabled, metrics/logs drop addresses | IPv4-only parsers, cardinality/wrong labels | Logging/tracing, URL/IP parsers, dashboard filters |
 
-### 12.1. Runbook kiểm tra từ API xuống dataplane
+### 12.1. Runbook from API Down to Dataplane
 
-**Bước 1 — Context và resource**
+**Step 1 — Context and resources**
 
 ```bash
 kubectl config current-context
@@ -793,7 +793,7 @@ kubectl -n network-families-lab get pods,services -o wide
 kubectl -n network-families-lab describe service web-families
 ```
 
-**Bước 2 — Đối chiếu Service, Pod và EndpointSlice**
+**Step 2 — Cross-check Service, Pod, and EndpointSlice**
 
 ```bash
 kubectl -n network-families-lab get service web-families -o yaml
@@ -802,7 +802,7 @@ kubectl -n network-families-lab get endpointslices \
   -l kubernetes.io/service-name=web-families -o yaml
 ```
 
-**Bước 3 — Kiểm tra DNS, kết nối và Events**
+**Step 3 — Check DNS, connectivity, and Events**
 
 ```bash
 kubectl -n network-families-lab exec pod/dns-tool -- \
@@ -812,50 +812,50 @@ kubectl -n network-families-lab get events \
 kubectl -n network-families-lab describe deployment web-families
 ```
 
-**Bước 4 — Nếu có quyền hạ tầng và vấn đề đã được khoanh vùng:** xem logs/metrics của CNI, kube-proxy hoặc dataplane thay thế, CoreDNS, Node conditions, MTU/routes/firewall, cloud LB và network flow. Không sửa iptables/eBPF/routing trên production khi chưa có quy trình được phê duyệt.
+**Step 4 — With infrastructure permissions once the fault is scoped:** inspect logs/metrics of CNI, `kube-proxy` or alternative dataplane, CoreDNS, Node conditions, MTU/routes/firewalls, cloud LBs, and network flows. Never modify iptables/eBPF/routing in production without an approved procedure.
 
-### 12.2. Phân tích ba tình huống
+### 12.2. Three Scenario Analyses
 
-**Tình huống A — Service `PreferDualStack` chỉ nhận IPv4.** Điều này có thể là **fallback hợp lệ** nếu cluster hiện có một họ Service IP. Kiểm tra API/capability trước; không coi policy khai báo là bằng chứng cluster đã dual-stack.
+**Scenario A — `PreferDualStack` Service receives only IPv4.** This can be a **valid fallback** if the cluster currently has one Service IP family. Verify API/capabilities first; never treat the declared policy as proof the cluster is dual-stack.
 
-**Tình huống B — Service có IPv4 và IPv6, DNS trả A và AAAA; IPv4 HTTP hoạt động, IPv6 HTTP timeout.** Kiểm tra EndpointSlice IPv6 và Pod IPv6, tiếp theo là socket lắng nghe IPv6, dataplane, NetworkPolicy, route/MTU và firewall. **Không kết luận DNS đúng tức là mạng đúng**.
+**Scenario B — Service has IPv4 and IPv6, DNS returns A and AAAA; IPv4 HTTP works, IPv6 HTTP times out.** Inspect IPv6 EndpointSlice and IPv6 Pod IP, followed by IPv6 listening socket, dataplane, NetworkPolicy, routes/MTU, and firewalls. **Never assume right DNS equals healthy network.**
 
-**Tình huống C — IPv6 nội bộ chạy được nhưng người dùng ngoài Internet không vào được.** Kiểm tra DNS public AAAA, LB/Gateway listener IPv6, cloud firewall/ACL, TLS và đường về. **Nội bộ dual-stack không tự kích hoạt Internet-facing IPv6**.
+**Scenario C — Internal IPv6 works, external Internet users cannot connect.** Inspect public AAAA DNS, LB/Gateway IPv6 listeners, cloud firewalls/ACLs, TLS, and return paths. **Internal dual-stack does not automatically enable Internet-facing IPv6.**
 
-## 13. Nguyên tắc vận hành dual-stack an toàn
+## 13. Principles for Safe Dual-Stack Operations
 
-1. **Không dùng tên field thay cho bằng chứng:** xác minh Service `clusterIPs`, Pod `podIPs` và EndpointSlice.
-2. **Kiểm thử từng họ IP:** DNS A/AAAA, TCP/HTTP, TLS và đường đi thực; dùng client có `-4`/`-6` khi thích hợp.
-3. **Phân biệt frontend/backend:** Service dual-stack không bảo đảm LB public dual-stack, và ngược lại.
-4. **Tôn trọng CNI/dataplane của nền tảng:** không lấy hướng dẫn cho plugin A áp đặt lên plugin B.
-5. **Quản lý IPAM/CIDR có kế hoạch:** tránh trùng dải Pod/Service/VPC/on-prem, đủ địa chỉ cho scale-out và node pool.
-6. **Kiểm tra MTU/ICMPv6:** đừng chặn các thông điệp mạng thiết yếu, đặc biệt Path MTU Discovery.
-7. **Rà soát an ninh hai họ:** NetworkPolicy, firewall, egress, WAF, audit/metrics phải có coverage IPv4 lẫn IPv6.
-8. **Tránh hard-coded IP:** dùng DNS/Service discovery, thiết kế client fallback và cache hợp lý.
-9. **Giữ tương thích ứng dụng:** bind socket trên IPv6 khi cần, xử lý URL/log với `[IPv6]` và kiểm thử dependency IPv4-only.
-10. **Quan sát ảnh hưởng rollout:** Pod mới có thể chọn họ khác, Service endpoints thay đổi, HPA/scheduling/capacity vẫn phải khỏe.
-11. **Có phương án rollback thực tế:** kể cả DNS TTL, LB, route, CNI và migration giữa cluster nếu cần.
-12. **Không thay hạ tầng chỉ để thử lab:** tạo Service/Pod riêng, thu bằng chứng trước khi xin thay đổi control plane/CNI.
+1. **Do not substitute field names for evidence:** verify Service `clusterIPs`, Pod `podIPs`, and EndpointSlices.
+2. **Test each IP family separately:** DNS A/AAAA, TCP/HTTP, TLS, and real paths; use `-4`/`-6` clients where appropriate.
+3. **Separate frontend from backend:** a dual-stack Service does not guarantee a public dual-stack LB, and vice versa.
+4. **Respect your platform's CNI/dataplane:** never apply instructions for plugin A onto plugin B.
+5. **Manage IPAM/CIDRs deliberately:** avoid overlapping Pod/Service/VPC/on-prem ranges, and size capacity for scale-out and node pools.
+6. **Verify MTU/ICMPv6:** do not block essential network control messages, especially Path MTU Discovery.
+7. **Audit security across both families:** NetworkPolicies, firewalls, egress, WAF, and audits/metrics must cover both IPv4 and IPv6.
+8. **Avoid hard-coded IPs:** use DNS/Service discovery with sensible client fallback and caching.
+9. **Keep applications compatible:** bind IPv6 sockets where needed, handle `[IPv6]` in URLs/logs, and test IPv4-only dependencies.
+10. **Watch rollout effects:** new Pods may select different families, Service endpoints shift, and HPA/scheduling/capacity must remain healthy.
+11. **Maintain a realistic rollback plan:** including DNS TTLs, LBs, routes, CNI, and inter-cluster migration if needed.
+12. **Do not modify infrastructure just for a lab:** create isolated Services/Pods and gather evidence before requesting control-plane/CNI changes.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. IPv4 và IPv6 khác nhau về độ dài địa chỉ, cách viết và những yêu cầu hạ tầng thường gặp như thế nào?
-2. Dual-stack có đồng nghĩa mọi Service và Pod trong cluster đều có hai địa chỉ hay không?
-3. `status.podIP` và `status.podIPs[]` khác nhau thế nào khi quan sát Pod dual-stack?
-4. Vì sao `kubectl get service -o wide` có thể không hiển thị hết ClusterIP của Service dual-stack?
-5. Phân biệt `SingleStack`, `PreferDualStack` và `RequireDualStack`. Policy nào cho phép fallback về một họ?
-6. `spec.ipFamilies` và `spec.clusterIPs` liên quan nhau về thứ tự như thế nào?
-7. Một Service có IPv4 và IPv6 ClusterIP nhưng Pod chỉ có IPv4. Có thể mặc nhiên khẳng định IPv6 frontend hoạt động không?
-8. `EndpointSlice.addressType` giúp chẩn đoán điều gì?
-9. DNS A và AAAA là gì? Vì sao DNS trả AAAA chưa chứng minh HTTP IPv6 hoạt động?
-10. Node có IPv6 InternalIP có đủ để khẳng định CNI sẽ cấp IPv6 cho Pod không?
-11. Vì sao một kết nối IPv6 gói nhỏ thành công vẫn có thể gặp timeout khi payload lớn?
-12. Nếu NetworkPolicy chỉ kiểm tra IPBlock IPv4, rủi ro gì xuất hiện khi Pod có IPv6?
-13. Vì sao Service dual-stack không có nghĩa LoadBalancer/Ingress có IPv6 public?
-14. Trong môi trường IPv6-only cần gọi API IPv4-only, cơ chế bổ sung nào có thể cần đến?
-15. Với cluster hiện dùng IPv4-only, các bước kiểm chứng nào bắt buộc trước khi mở dual-stack production?
-16. Một Service `PreferDualStack` có một ClusterIP IPv4. Bạn cần kiểm tra gì trước khi gọi đây là lỗi?
+1. How do IPv4 and IPv6 differ in address length, notation, and common infrastructure requirements?
+2. Does dual-stack mean every Service and Pod in the cluster gets two addresses?
+3. How do `status.podIP` and `status.podIPs[]` differ when inspecting dual-stack Pods?
+4. Why might `kubectl get service -o wide` hide a dual-stack Service's full ClusterIPs?
+5. Distinguish `SingleStack`, `PreferDualStack`, and `RequireDualStack`. Which policy allows falling back to one family?
+6. How do `spec.ipFamilies` and `spec.clusterIPs` relate in ordering?
+7. A Service has IPv4 and IPv6 ClusterIPs while Pods have only IPv4. Can you assume the IPv6 frontend works?
+8. What does `EndpointSlice.addressType` help diagnose?
+9. What are DNS A and AAAA? Why does returning AAAA not prove IPv6 HTTP works?
+10. Is an IPv6 `InternalIP` on a Node enough to guarantee CNI allocates IPv6 to Pods?
+11. Why can an IPv6 connection pass small packets yet time out on large payloads?
+12. If a NetworkPolicy checks only IPv4 `ipBlock`s, what risk arises when Pods gain IPv6?
+13. Why does a dual-stack Service not imply LoadBalancer/Ingress has public IPv6?
+14. In an IPv6-only environment needing to call an IPv4-only API, what extra mechanism may be needed?
+15. For an existing IPv4-only cluster, which verification steps are mandatory before enabling dual-stack in production?
+16. A `PreferDualStack` Service has one IPv4 ClusterIP. What must you check before calling this a bug?
 
-**Gợi ý trả lời:** (1) IPv4 32 bit; IPv6 128 bit và có yêu cầu route/Neighbor Discovery/ICMPv6/PMTU phù hợp. (2) Không, từng Pod/Service còn phụ thuộc policy và CNI/hạ tầng. (3) `podIP` là địa chỉ chính, `podIPs` là danh sách địa chỉ được cấp. (4) Cột thường chỉ hiển thị primary; xem `clusterIPs`. (5) SingleStack một họ, PreferDualStack ưu tiên hai họ và có thể fallback, RequireDualStack yêu cầu đủ cả hai. (6) Cùng thứ tự family tương ứng IP, phần tử đầu là primary. (7) Không, còn endpoint và cơ chế route/cross-family. (8) Phân biệt endpoint IPv4/IPv6 và readiness. (9) A trả IPv4, AAAA trả IPv6; còn dataplane, socket, policy, route. (10) Không; phải kiểm tra CNI/IPAM và Pod IP. (11) MTU/PMTUD và ICMPv6 Packet Too Big. (12) Có thể không chặn đúng IPv6 traffic hoặc chặn nhầm tùy chính sách/CNI. (13) Frontend public cần listener/LB và firewall riêng. (14) NAT64/DNS64 hoặc proxy có hỗ trợ nếu được thiết kế. (15) Inventory, thiết kế CIDR, CNI/node/dataplane, DNS/EndpointSlice, policy, routing, LB, load test và rollback. (16) Kiểm tra khả năng Service CIDR hai họ, nền tảng, trường ipFamilies/clusterIPs và trạng thái cluster thực.
+**Answer hints:** (1) IPv4 is 32-bit; IPv6 is 128-bit and requires proper routing/Neighbor Discovery/ICMPv6/PMTU. (2) No, individual Pods/Services depend on policies and CNI/infrastructure. (3) `podIP` is primary; `podIPs` lists all allocated addresses. (4) The column normally shows only primary; check `clusterIPs`. (5) `SingleStack` uses one family, `PreferDualStack` prefers two with fallback, `RequireDualStack` mandates both. (6) Matching ordered family-to-IP mapping; the first element is primary. (7) No; endpoints and cross-family routing mechanisms matter. (8) Distinguishes IPv4 vs. IPv6 endpoints and readiness. (9) A returns IPv4, AAAA returns IPv6; dataplane, sockets, policies, and routes still matter. (10) No; verify CNI/IPAM and Pod IPs. (11) MTU/PMTUD and ICMPv6 Packet Too Big. (12) It may fail to block IPv6 traffic or block unexpectedly depending on policy/CNI. (13) Public frontends need separate listeners/LBs and firewalls. (14) NAT64/DNS64 or a supporting proxy if architected. (15) Inventory, CIDR design, CNI/node/dataplane, DNS/EndpointSlice, policies, routing, LBs, load tests, and rollback. (16) Check cluster dual-family Service CIDR support, platform capability, `ipFamilies`/`clusterIPs`, and live cluster state.
 
-**Ghi nhớ:** **IPv4/IPv6 dual-stack là năng lực của toàn bộ chuỗi mạng, không phải chỉ một trường trong YAML.** Hãy kiểm chứng theo thứ tự **Pod IP → Service IP families/ClusterIPs → EndpointSlice → DNS A/AAAA → kết nối từng họ → CNI/routes/MTU/NetworkPolicy → Gateway/LB/egress**. `PreferDualStack` cho phép fallback, còn `RequireDualStack` thể hiện yêu cầu cứng đối với Service trên cluster có hỗ trợ. Một cấu hình được API chấp nhận chỉ là **bước đầu**; kết nối thực tế và khả năng vận hành an toàn mới quyết định dual-stack đã sẵn sàng hay chưa.
+**Key takeaway:** **IPv4/IPv6 dual-stack is a capability of the entire networking chain, not just a YAML field.** Verify in order: **Pod IPs → Service IP families/ClusterIPs → EndpointSlices → DNS A/AAAA → per-family connectivity → CNI/routes/MTU/NetworkPolicy → Gateway/LB/egress**. `PreferDualStack` allows fallback, while `RequireDualStack` asserts a strict requirement for the Service on supporting clusters. API acceptance of a configuration is only the **first step**; real connectivity and safe operability determine whether dual-stack is truly ready.

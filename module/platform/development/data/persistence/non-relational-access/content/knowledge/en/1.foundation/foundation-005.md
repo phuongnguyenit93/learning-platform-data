@@ -1,122 +1,122 @@
-# Phân biệt kho dữ liệu gốc, bộ nhớ đệm và dữ liệu dẫn xuất
+# Distinguishing Source of Truth, Cache, and Derived Data
 
-## 1. Vì sao phải phân biệt vai trò của dữ liệu?
+## 1. Why Must Data Roles Be Distinguished?
 
-Một ứng dụng Java có thể lưu cùng một thông tin ở nhiều hệ thống: MongoDB giữ đơn hàng, Redis tăng tốc tra cứu đơn, Cassandra phục vụ lịch sử mua hàng theo khách, còn Neo4j hỗ trợ phân tích quan hệ giữa khách hàng và sản phẩm. Dù các bản ghi trông giống nhau, **chúng không có cùng thẩm quyền và không được cập nhật theo cùng một cách**.
+A Java application may store the same piece of information in multiple systems: MongoDB holds orders, Redis speeds up order lookups, Cassandra serves purchase history per customer, and Neo4j supports analyzing relationships between customers and products. Even though the records look similar, **they do not have the same authority and are not updated in the same way**.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ta tìm hiểu cách Java truy cập NoSQL theo các mô hình document, key-value, wide-column và graph; chọn driver và thiết kế đọc/ghi với MongoDB, Redis, Cassandra, Neo4j; đồng thời xem xét chỉ mục, nhất quán, giao dịch, khả năng mở rộng và xử lý lỗi. Trước khi lựa chọn API hay database, cần trả lời: *Nếu hai nơi lưu cùng một thông tin nhưng khác nhau, nơi nào quyết định giá trị đúng?*
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, we explore how Java accesses NoSQL across document, key-value, wide-column, and graph models; choose drivers and design reads/writes with MongoDB, Redis, Cassandra, and Neo4j; and examine indexing, consistency, transactions, scalability, and error handling. Before choosing an API or database, one question must be answered: *If two places store the same information yet disagree, which one decides the true value?*
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện **kho dữ liệu gốc** (source of truth), **bộ nhớ đệm** (cache) và **dữ liệu dẫn xuất** (derived data/materialized view) theo trách nhiệm nghiệp vụ.
-- Thiết kế luồng đọc/ghi, làm mới, vô hiệu hóa và tái tạo dữ liệu khi một hệ thống gặp lỗi.
-- Giải thích vì sao lưu cùng dữ liệu vào nhiều database không tự tạo ra nhất quán hay giao dịch xuyên database.
-- Lựa chọn cách kết hợp MongoDB, Redis, Cassandra và Neo4j theo truy vấn, mức độ mới của dữ liệu và yêu cầu khôi phục.
+- Identify the **source of truth**, **cache**, and **derived data** (materialized view) by business responsibility.
+- Design flows for reading, writing, refreshing, invalidating, and rebuilding data when a system fails.
+- Explain why writing the same data to multiple databases does not automatically create cross-database consistency or transactions.
+- Choose how to combine MongoDB, Redis, Cassandra, and Neo4j based on queries, data freshness, and recovery requirements.
 
-## 2. Ba vai trò cốt lõi
+## 2. Three Core Roles
 
-### 2.1. Kho dữ liệu gốc: nơi có thẩm quyền
+### 2.1. Source of Truth: The Authoritative Store
 
-**Kho dữ liệu gốc** là nơi mà hệ thống quy định có thẩm quyền xác nhận trạng thái của một tập dữ liệu hoặc sự kiện nghiệp vụ. Các thao tác tạo, sửa, hủy hợp lệ phải được ghi nhận tại đây; những bản sao còn lại được đối chiếu hoặc tái dựng từ đây.
+The **source of truth** is the place designated by the system as having authority to confirm the state of a dataset or business event. Valid creations, modifications, and cancellations must be recorded here; remaining copies are reconciled against or rebuilt from here.
 
-Ví dụ: với dịch vụ đặt hàng, collection `orders` trong MongoDB là nguồn có thẩm quyền cho `orderId`, trạng thái đơn, số tiền và phiên bản thay đổi. Nếu Redis báo `PENDING` nhưng MongoDB đã ghi `PAID`, nghiệp vụ phải xử lý theo `PAID` tại nguồn gốc.
+For example: in an ordering service, the `orders` collection in MongoDB is the authoritative source for `orderId`, order status, amount, and change version. If Redis reports `PENDING` while MongoDB has already recorded `PAID`, business logic must act on `PAID` from the source of truth.
 
-Một kho dữ liệu gốc cần có hợp đồng rõ ràng:
+A source of truth needs a clear contract:
 
-- **Phạm vi sở hữu:** ai được phép cập nhật loại dữ liệu nào, theo quy tắc nghiệp vụ gì.
-- **Tính bền vững và khôi phục:** sao lưu, khôi phục, replication, giới hạn mất mát dữ liệu và lịch sử thay đổi nếu cần.
-- **Kiểm soát cạnh tranh:** dùng giao dịch, optimistic locking, mã yêu cầu/idempotency khi có nhiều lệnh cập nhật.
-- **Hợp đồng đọc:** thao tác nào phải đọc trực tiếp nơi có thẩm quyền, nhất là quyết định thanh toán hoặc thay đổi quyền truy cập.
+- **Ownership scope:** who is allowed to update which data types, under which business rules.
+- **Durability and recovery:** backups, restoration, replication, data loss bounds, and change history if needed.
+- **Concurrency control:** using transactions, optimistic locking, and request/idempotency keys when concurrent updates occur.
+- **Read contract:** which operations must read directly from the authoritative source, especially payment decisions or access permission changes.
 
-“Gốc” là **vai trò theo phạm vi dữ liệu**, không phải tên một sản phẩm. Cassandra có thể là nguồn gốc của dữ liệu đo đạc; Neo4j có thể là nguồn gốc của quan hệ do người dùng chỉnh sửa; Redis có thể giữ trạng thái phiên làm việc có thời hạn nếu thiết kế chấp nhận đặc tính độ bền của Redis. Một tổ chức có thể có nhiều nguồn gốc cho **các tập dữ liệu khác nhau**. Điều cần tránh là hai nơi độc lập đều tự nhận quyền sửa *cùng một sự thật* mà không có quy tắc giải quyết xung đột.
+“Source of truth” is a **role per data scope**, not a product name. Cassandra can be the source of truth for telemetry data; Neo4j can be the source of truth for user-edited relationships; Redis can hold short-lived session state if the design accepts Redis durability characteristics. An organization can have multiple sources of truth for **different datasets**. What must be avoided is two independent places both claiming authority to mutate *the exact same fact* without conflict resolution rules.
 
-### 2.2. Bộ nhớ đệm: bản sao để truy cập nhanh
+### 2.2. Cache: A Copy for Fast Access
 
-**Bộ nhớ đệm** giữ một bản sao có thể bỏ đi và nạp lại nhằm giảm độ trễ, giảm số lần truy vấn kho gốc hoặc chi phí tính toán. Cache thường có TTL (thời gian sống), chính sách loại bỏ khi thiếu bộ nhớ và có thể mất dữ liệu khi restart.
+A **cache** holds a disposable, reloadable copy to reduce latency, reduce queries against the source of truth, or save computation cost. Caches typically have a TTL (time to live), eviction policies under memory pressure, and can lose data on restart.
 
-Ví dụ: key `order:v1:O-108` trong Redis chứa JSON của đơn hàng O-108 lấy từ MongoDB trong 60 giây. Khi cache bị xóa hoặc hết hạn, dịch vụ lấy lại từ MongoDB. Nếu Redis ngừng hoạt động nhưng MongoDB vẫn sẵn sàng, ứng dụng *có thể* tiếp tục phục vụ qua kho gốc, với điều kiện đã thiết kế timeout và dự phòng tải phù hợp.
+For example: key `order:v1:O-108` in Redis holds the JSON of order O-108 fetched from MongoDB for 60 seconds. When the cache entry is deleted or expires, the service fetches it again from MongoDB. If Redis goes down while MongoDB remains available, the application *can* continue serving through the source of truth, provided timeouts and load fallback have been properly designed.
 
-Cache trả lời câu hỏi **“Có thể lấy giá trị này nhanh hơn ở đâu?”**, chứ không quyết định nghiệp vụ đúng hay sai. Giá trị cache có nguy cơ cũ khi nguồn vừa thay đổi. TTL chỉ giới hạn thời gian tồn tại của *một mục cache*, không tự bảo đảm mọi lần đọc đều mới nhất.
+A cache answers **“Where can I fetch this value faster?”**, not whether business state is valid or invalid. Cached values risk becoming stale right after the source changes. TTL only bounds the lifetime of *a single cache entry*; it does not guarantee every read sees the latest state.
 
-### 2.3. Dữ liệu dẫn xuất: mô hình được tạo từ dữ liệu khác
+### 2.3. Derived Data: A Model Built from Other Data
 
-**Dữ liệu dẫn xuất** là kết quả của phép biến đổi, kết hợp, tổng hợp hoặc sắp xếp lại dữ liệu gốc nhằm phục vụ kiểu truy vấn khác với mô hình ghi ban đầu. Nó có thể được lưu bền vững và có chỉ mục riêng, nhưng **giá trị phải có thể giải thích hoặc tái dựng từ nguồn có thẩm quyền cùng quy tắc biến đổi**.
+**Derived data** is the result of transforming, combining, aggregating, or reorganizing source data to serve a different query pattern from the original write model. It may be persisted durably with its own indexes, yet **its values must be explainable or rebuildable from the authoritative source and transformation rules**.
 
-Ví dụ:
+Examples:
 
-- MongoDB lưu đơn theo `orderId`; Cassandra lưu bảng `orders_by_customer` theo `customerId` và thời gian đặt để liệt kê nhanh lịch sử mua.
-- Từ các đơn hàng và sản phẩm, hệ thống tạo các cạnh `(:Customer)-[:BOUGHT]->(:Product)` trong Neo4j để truy vấn đồ thị.
-- Một pipeline tính `totalSpentLast30Days` từ các giao dịch nhằm phục vụ báo cáo.
+- MongoDB stores orders by `orderId`; Cassandra stores an `orders_by_customer` table keyed by `customerId` and order timestamp for fast purchase-history listing.
+- From orders and products, the system creates `(:Customer)-[:BOUGHT]->(:Product)` edges in Neo4j for graph queries.
+- A pipeline computes `totalSpentLast30Days` from transactions for reporting.
 
-Không phải cứ “đặt dữ liệu vào database thứ hai” là tạo dữ liệu dẫn xuất hữu ích. Điểm phân biệt nằm ở **quy tắc tạo dữ liệu, mục đích truy vấn, trách nhiệm cập nhật, khả năng tái dựng**. Dữ liệu dẫn xuất đôi khi được cache thêm; chẳng hạn bảng xếp hạng tổng hợp được đưa vào Redis để trả về nhanh hơn.
+Merely “putting data into a second database” does not create useful derived data. The distinction lies in **data creation rules, query purpose, update responsibility, and rebuildability**. Derived data is sometimes cached further; for example, an aggregated leaderboard is placed in Redis to return faster.
 
-### 2.4. Bảng đối chiếu
+### 2.4. Comparison Table
 
-| Tiêu chí | Kho dữ liệu gốc | Bộ nhớ đệm | Dữ liệu dẫn xuất |
+| Criterion | Source of Truth | Cache | Derived Data |
 |---|---|---|---|
-| Mục đích | Xác lập sự thật nghiệp vụ | Giảm độ trễ và tải đọc | Phục vụ mô hình truy vấn, phân tích hoặc tổng hợp khác |
-| Nguồn cập nhật | Lệnh nghiệp vụ đã kiểm tra | Đọc từ nguồn hoặc từ kết quả tính toán | Sự kiện, CDC, batch hoặc tính toán từ nguồn |
-| Quyền quyết định khi khác nhau | Có thẩm quyền trong phạm vi sở hữu | Không; phải làm mới hoặc vô hiệu hóa | Không; phải đối chiếu với nguồn và phép biến đổi |
-| Có được mất dữ liệu? | Phải đáp ứng yêu cầu mất mát/khôi phục đã cam kết | Thông thường có thể xóa và nạp lại | Có thể xây dựng lại **nếu** còn đủ nguồn và lịch sử cần thiết |
-| Độ mới | Theo mức nhất quán của kho và cách đọc | Có thể cũ đến khi làm mới/hết hạn | Có thể trễ theo pipeline cập nhật |
-| Cách xử lý sự cố | Phục hồi nguồn, bảo vệ tính toàn vẹn | Bỏ qua cache, nạp lại, giảm tải | Chạy bù, phát lại hoặc tái tạo projection |
-| Ví dụ | MongoDB `orders` | Redis `order:v1:<id>` | Cassandra `orders_by_customer`, đồ thị mua hàng Neo4j |
+| Purpose | Establish business truth | Reduce latency and read load | Serve a different query, analytics, or aggregation model |
+| Update source | Validated business commands | Reads from source or computed results | Events, CDC, batch jobs, or computations from source |
+| Authority on mismatch | Authoritative within ownership scope | None; must refresh or invalidate | None; must reconcile with source and transformation |
+| Can data be lost? | Must meet committed loss/recovery requirements | Normally disposable and reloadable | Rebuildable **if** required source and history still exist |
+| Freshness | Follows store consistency and read mode | May be stale until refresh/expiration | May lag behind update pipeline |
+| Incident handling | Restore source, protect integrity | Bypass cache, reload, shed load | Backfill, replay, or rebuild projection |
+| Example | MongoDB `orders` | Redis `order:v1:<id>` | Cassandra `orders_by_customer`, Neo4j purchase graph |
 
-> **Quy tắc nhận diện:** Hỏi “Nếu xóa hoàn toàn nơi lưu này, có khôi phục đúng thông tin từ chỗ khác được không?”. Nếu *không*, nó có thể là nơi nắm giữ dữ liệu gốc hoặc một phần nguồn gốc. Nếu *có*, tiếp tục hỏi dữ liệu chỉ là bản sao để đọc nhanh (cache) hay được biến đổi để phục vụ truy vấn mới (dẫn xuất). Cần xét cả lịch sử nguồn, không chỉ dữ liệu hiện tại.
+> **Identification rule:** Ask “If this store were wiped completely, could the exact information be recovered from elsewhere?”. If *no*, it likely holds the source of truth or part of it. If *yes*, ask next whether the data is just a copy for fast reads (cache) or transformed to serve a new query (derived). Consider source history as well, not only current state.
 
-## 3. Ví dụ xuyên suốt: hệ thống đơn hàng
+## 3. Running Example: An Order System
 
-Giả sử yêu cầu gồm:
+Suppose the requirements are:
 
-1. Tra cứu một đơn theo mã, ưu tiên phản hồi nhanh.
-2. Cập nhật trạng thái `PENDING → PAID → SHIPPED` theo quy tắc nghiệp vụ.
-3. Hiển thị các đơn gần nhất theo khách hàng.
-4. Truy vấn khách đã mua cùng nhóm sản phẩm để phục vụ gợi ý.
+1. Look up an order by ID, prioritizing fast response.
+2. Update status `PENDING → PAID → SHIPPED` according to business rules.
+3. Display the most recent orders by customer.
+4. Query customers who bought the same product group for recommendations.
 
-Thiết kế minh họa:
+Illustrative design:
 
-| Nơi lưu | Mô hình | Vai trò trong ví dụ | Đường truy cập từ Java |
+| Store | Model | Role in Example | Java Access Path |
 |---|---|---|---|
-| MongoDB, `orders` | Document | Nguồn gốc của đơn hàng, trạng thái và phiên bản | MongoDB Java Driver; truy vấn `_id`, điều kiện cập nhật và giao dịch |
-| Redis, `order:v1:{id}` | Key-value | Cache chi tiết đơn theo ID, TTL ngắn | Jedis hoặc Lettuce; `GET`, `SET EX`, `DEL` |
-| Cassandra, `orders_by_customer` | Wide-column | Projection lịch sử đơn theo khách, sắp xếp theo thời gian | Cassandra Java Driver; truy vấn theo partition key |
-| Neo4j, `Customer-BOUGHT-Product` | Graph | Projection quan hệ mua hàng cho truy vấn đường đi/mối quan hệ | Neo4j Java Driver; truy vấn Cypher |
+| MongoDB, `orders` | Document | Source of truth for orders, status, and version | MongoDB Java Driver; `_id` queries, conditional updates, and transactions |
+| Redis, `order:v1:{id}` | Key-value | Cache for order details by ID, short TTL | Jedis or Lettuce; `GET`, `SET EX`, `DEL` |
+| Cassandra, `orders_by_customer` | Wide-column | Customer order history projection, sorted by time | Cassandra Java Driver; queries by partition key |
+| Neo4j, `Customer-BOUGHT-Product` | Graph | Purchase relationship projection for path/relationship queries | Neo4j Java Driver; Cypher queries |
 
 ~~~mermaid
 flowchart TD
-    UI["Ứng dụng Java / API"]
+    UI["Java application / API"]
     REDIS["Redis: cache order:v1:{id}"]
-    MONGO["MongoDB: orders + outbox (nguồn có thẩm quyền)"]
+    MONGO["MongoDB: orders + outbox (authoritative source)"]
     RELAY["Outbox relay / CDC consumer"]
     CASS["Cassandra: orders_by_customer"]
-    NEO["Neo4j: quan hệ mua hàng"]
-    UI -->|"Đọc nhanh: thử GET"| REDIS
-    UI -->|"Cache miss: đọc; lệnh nghiệp vụ: ghi"| MONGO
-    MONGO -->|"Sự kiện đã commit"| RELAY
+    NEO["Neo4j: purchase relationships"]
+    UI -->|"Fast read: try GET"| REDIS
+    UI -->|"Cache miss: read; business command: write"| MONGO
+    MONGO -->|"Committed events"| RELAY
     RELAY -->|"Upsert projection"| CASS
-    RELAY -->|"Upsert quan hệ"| NEO
-    UI -.->|"Sau khi ghi thành công: DEL best effort"| REDIS
-    UI -->|"Truy vấn danh sách"| CASS
-    UI -->|"Truy vấn quan hệ"| NEO
+    RELAY -->|"Upsert relationship"| NEO
+    UI -.->|"After successful write: best-effort DEL"| REDIS
+    UI -->|"List queries"| CASS
+    UI -->|"Relationship queries"| NEO
 ~~~
 
-Ở đây, ta **chọn** MongoDB làm nguồn gốc đơn hàng vì cần cập nhật từng document, điều kiện phiên bản và giao dịch cho thay đổi nhiều document khi cần. Đó là quyết định kiến trúc của ví dụ, không phải đặc tính bắt buộc của mọi hệ NoSQL. Cassandra và Neo4j mang đến đường truy vấn thích hợp, còn Redis hấp thụ các lượt đọc lặp lại.
+Here, we **choose** MongoDB as the order source of truth because we need per-document updates, version conditions, and multi-document transactions when required. That is an architectural choice for this example, not a mandatory property of all NoSQL systems. Cassandra and Neo4j provide suitable query paths, while Redis absorbs repeated reads.
 
-**Chú ý về chỉ mục:** index `_id` hoặc index hỗ trợ truy vấn trong MongoDB là cấu trúc do chính database quản lý cùng dữ liệu gốc. Nó không tương đương với một projection nghiệp vụ do ứng dụng duy trì ở Cassandra. Projection có schema, độ trễ, quy trình vận hành và cơ chế khôi phục độc lập.
+**Note on indexes:** the `_id` index or query-supporting indexes in MongoDB are structures managed by the database alongside the source data itself. They are not equivalent to an application-maintained business projection in Cassandra. Projections have independent schemas, lag, operational procedures, and recovery mechanisms.
 
-## 4. Dòng thời gian đọc, ghi và đồng bộ
+## 4. Timeline of Reads, Writes, and Synchronization
 
-### 4.1. Đọc bằng cache-aside
+### 4.1. Reading via Cache-Aside
 
-Với mô hình *cache-aside* (lazy loading), ứng dụng điều phối việc đọc:
+With *cache-aside* (lazy loading), the application coordinates reads:
 
-1. Nhận `GET /orders/O-108`; kiểm tra `order:v1:O-108` trong Redis.
-2. Nếu cache hit và API cho phép mức mới dữ liệu đó, trả kết quả.
-3. Nếu cache miss hoặc Redis lỗi, đọc document từ MongoDB.
-4. Nếu MongoDB trả về đơn hợp lệ, ghi cache với TTL rồi trả dữ liệu.
-5. Nếu MongoDB không có đơn, trả `404`; có thể cache kết quả âm trong thời gian rất ngắn nếu thiết kế chấp nhận, nhưng cần cân nhắc khi đơn mới có thể được tạo ngay.
+1. Receive `GET /orders/O-108`; check `order:v1:O-108` in Redis.
+2. On a cache hit and if the API permits that freshness level, return the result.
+3. On a cache miss or Redis error, read the document from MongoDB.
+4. If MongoDB returns a valid order, write to cache with TTL and return the data.
+5. If MongoDB has no order, return `404`; negative caching for a very short duration is possible if acceptable to the design, though care is needed if a new order may be created immediately.
 
-Mã Java minh họa với MongoDB Java Driver và Jedis (các đối tượng driver được khởi tạo và quản lý vòng đời ở lớp cấu hình):
+Illustrative Java code with MongoDB Java Driver and Jedis (driver objects are initialized and lifecycle-managed in the configuration layer):
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -151,14 +151,14 @@ public final class OrderReader {
             LOG.warning("Redis unavailable; read from MongoDB");
         }
 
-        // Truy vấn nguồn gốc. Lỗi MongoDB cần được báo cho tầng API.
+        // Query authoritative source. MongoDB errors must be surfaced to the API layer.
         Document order = orders.find(eq("_id", orderId)).first();
         if (order == null) {
             return Optional.empty();
         }
 
         try {
-            redis.setex(key, 60, order.toJson()); // TTL 60 giây, chỉ là ví dụ
+            redis.setex(key, 60, order.toJson()); // 60s TTL, illustrative only
         } catch (JedisException ex) {
             LOG.warning("Redis unavailable; response still uses MongoDB");
         }
@@ -167,17 +167,17 @@ public final class OrderReader {
 }
 ~~~
 
-Đoạn mã chủ ý đơn giản: chưa bao gồm policy về dữ liệu nhạy cảm, kích thước cache, phiên bản serialization, timeout, circuit breaker hoặc cơ chế chống nhiều cache miss đồng thời (*cache stampede*). Khi áp dụng thực tế, cần cấu hình các vấn đề này. Thời gian sống 60 giây chỉ là ví dụ, không phải cam kết nhất quán.
+This snippet is intentionally minimal: it omits policies for sensitive data, cache size limits, serialization versioning, timeouts, circuit breakers, or mitigation against concurrent cache misses (*cache stampede*). In real deployments, configure these explicitly. The 60-second lifetime is only an example, not a consistency guarantee.
 
-### 4.2. Ghi vào nguồn gốc rồi cập nhật các bản sao
+### 4.2. Writing to the Source of Truth, Then Updating Replicas
 
-Thứ tự khuyến nghị cho lệnh nghiệp vụ `markPaid(orderId)`:
+Recommended sequence for the business command `markPaid(orderId)`:
 
-1. Kiểm tra quyền, trạng thái hợp lệ và mã yêu cầu idempotency.
-2. Ghi thay đổi vào MongoDB bằng điều kiện trạng thái/phiên bản để tránh ghi đè cập nhật đồng thời.
-3. Ghi **bản ghi outbox** trong cùng giao dịch MongoDB khi cần bảo đảm rằng sự kiện sẽ được phát cho projection. Chỉ xác nhận thành công sau khi transaction commit.
-4. Sau commit, cố gắng xóa cache Redis tương ứng. Nếu xóa thất bại, ghi nhận lỗi để retry/cảnh báo và dựa vào TTL như lớp bảo vệ bổ sung.
-5. Worker chuyển sự kiện từ outbox, cập nhật Cassandra và Neo4j; đánh dấu tiến độ sau khi các đích cần thiết đã xử lý thành công.
+1. Verify authorization, valid state, and idempotency request key.
+2. Write the change to MongoDB using a status/version condition to prevent overwriting concurrent updates.
+3. Write an **outbox record** in the same MongoDB transaction when it is necessary to guarantee the event will be published to projections. Confirm success only after the transaction commits.
+4. After commit, attempt to delete the corresponding Redis cache key. If deletion fails, log the error for retry/alerting and rely on TTL as an additional safeguard.
+5. A worker relays events from the outbox, updates Cassandra and Neo4j, and records progress after required targets succeed.
 
 ~~~text
 MongoDB transaction:
@@ -188,163 +188,163 @@ MongoDB transaction:
     INSERT outbox(eventId, orderId, newVersion, type = "OrderPaid")
 COMMIT
 
-try Redis.DEL("order:v1:O-108")   // sau commit, không tham gia giao dịch
+try Redis.DEL("order:v1:O-108")   // post-commit, not part of the transaction
 
 Outbox worker:
-    đọc OrderPaid(eventId, orderId, newVersion)
-    cập nhật/ghi mới orders_by_customer trong Cassandra
-    cập nhật các quan hệ liên quan trong Neo4j (nếu sự kiện ảnh hưởng)
-    ghi tiến độ; retry an toàn khi gặp lỗi
+    read OrderPaid(eventId, orderId, newVersion)
+    update/insert orders_by_customer in Cassandra
+    update related relationships in Neo4j (if affected by event)
+    save checkpoint; retry safely on error
 ~~~
 
-Đây là **mã giả về hợp đồng xử lý**, không phải một giao dịch ACID chung giữa MongoDB, Redis, Cassandra và Neo4j. Với MongoDB, giao dịch nhiều document cần cấu hình triển khai có hỗ trợ transaction; nếu chỉ cập nhật một document, bản thân thao tác cập nhật một document đã có tính nguyên tử ở mức document. Sử dụng outbox yêu cầu event ID ổn định, cơ chế phát sự kiện, nơi lưu tiến độ và xử lý phát lại.
+This is **pseudocode illustrating the processing contract**, not a shared ACID transaction across MongoDB, Redis, Cassandra, and Neo4j. In MongoDB, multi-document transactions require a deployment configuration that supports transactions; if updating only a single document, the single-document update itself is already atomic at the document level. Using an outbox requires stable event IDs, an event relay mechanism, checkpoint storage, and replay handling.
 
-Tại sao không cập nhật MongoDB rồi viết thẳng sang Cassandra và Redis trong cùng request? Vì request có thể chết sau khi một hệ đã ghi thành công. Nếu không có giao dịch phân tán được thiết kế rõ ràng, ứng dụng có thể trả lỗi dù MongoDB đã thay đổi, hoặc trả thành công khi projection chưa cập nhật. **Transactional outbox** giảm khoảng trống “đã commit dữ liệu nhưng chưa ghi nhận sự kiện phải phát”; nó không khiến mọi projection đồng bộ ngay lập tức.
+Why not update MongoDB and then write directly to Cassandra and Redis in the same request? Because the request can fail after one system has committed. Without an explicitly designed distributed workflow, the application could return an error even though MongoDB changed, or return success while projections remain stale. **Transactional outbox** closes the gap of “data committed but event-to-publish not recorded”; it does not make every projection update instantaneously.
 
-### 4.3. Độ trễ xuất hiện ở đâu?
+### 4.3. Where Does Lag Appear?
 
-| Thời điểm | MongoDB (gốc) | Redis (cache) | Cassandra / Neo4j (dẫn xuất) |
+| Time | MongoDB (source) | Redis (cache) | Cassandra / Neo4j (derived) |
 |---|---|---|---|
-| `t0` | `PENDING` | Có thể đang giữ `PENDING` | Dữ liệu liên quan đến `PENDING` |
-| `t1`: commit `PAID` | `PAID` | Có thể vẫn `PENDING` | Có thể vẫn là bản cũ |
-| `t2`: xóa cache thành công | `PAID` | Miss; lượt đọc sau tải từ gốc | Có thể vẫn là bản cũ |
-| `t3`: worker xử lý sự kiện | `PAID` | Dần có `PAID` | Được cập nhật thành projection mới |
+| `t0` | `PENDING` | May hold `PENDING` | Data associated with `PENDING` |
+| `t1`: commit `PAID` | `PAID` | May still hold `PENDING` | May still be old state |
+| `t2`: cache delete succeeds | `PAID` | Miss; next read loads from source | May still be old state |
+| `t3`: worker processes event | `PAID` | Eventually holds `PAID` | Updated to new projection |
 
-Khoảng `t1 → t2` tạo độ trễ cache. Khoảng `t1 → t3` tạo **projection lag**. Nếu API yêu cầu “sau khi thanh toán phải thấy trạng thái mới nhất”, có thể đọc trực tiếp từ nguồn gốc ở thao tác xác nhận, hoặc thực hiện cơ chế đồng bộ/đợi projection đến phiên bản mong muốn với timeout rõ ràng. Không nên hứa *read-your-writes* qua projection cập nhật bất đồng bộ nếu chưa có cơ chế tương ứng.
+The interval `t1 → t2` creates cache staleness. The interval `t1 → t3` creates **projection lag**. If an API requires “after paying, the latest state must be visible immediately”, you can read directly from the source of truth on the confirmation step, or implement synchronization/waiting for the projection to reach the expected version with a clear timeout. Never promise *read-your-writes* via asynchronously updated projections without an explicit mechanism.
 
-## 5. Những bẫy nhất quán cần nhận diện
+## 5. Consistency Traps to Recognize
 
-### 5.1. TTL và xóa cache không triệt tiêu mọi race condition
+### 5.1. TTL and Cache Deletion Do Not Eliminate Every Race Condition
 
-Xem tình huống:
+Consider this scenario:
 
-1. Request A cache miss, đọc `PENDING` từ MongoDB.
-2. Request B commit `PAID` rồi xóa key Redis.
-3. Request A vừa đọc xong, ghi lại `PENDING` vào Redis.
+1. Request A gets a cache miss and reads `PENDING` from MongoDB.
+2. Request B commits `PAID` and deletes the Redis key.
+3. Request A finishes reading and writes `PENDING` back into Redis.
 
-Kết quả: cache vẫn chứa giá trị cũ **sau khi đã thực hiện xóa**. TTL làm giảm thời gian tồn tại của bản cũ nhưng không giải quyết hoàn toàn cuộc đua. Với trường hợp nhạy cảm, cân nhắc đọc trực tiếp nguồn gốc, đưa version vào cache, áp dụng cập nhật có điều kiện hoặc thiết kế quy trình vô hiệu hóa/đồng bộ chặt hơn. Luôn đánh giá chính xác cửa sổ stale mà nghiệp vụ chịu được.
+Result: the cache still holds the stale value **even after deletion ran**. TTL limits the lifetime of stale entries but does not completely eliminate the race. For sensitive cases, consider reading directly from the source of truth, including version numbers in cached values, applying conditional updates, or designing stricter invalidation/synchronization flows. Always evaluate the exact staleness window the business can tolerate.
 
-Một vài chiến lược cache phổ biến:
+Some common caching strategies:
 
-| Chiến lược | Cách thực hiện | Điểm cần chú ý |
+| Strategy | How It Works | Points of Attention |
 |---|---|---|
-| Cache-aside | Ứng dụng đọc cache, miss thì đọc gốc và lưu cache | Dễ triển khai; phải chủ động invalidation và xử lý cache stampede |
-| Write-through | Mỗi thao tác ghi đi qua lớp đồng bộ cache/gốc | Cần thiết kế thứ tự và kết quả lỗi; không mặc nhiên tạo giao dịch xuyên hai kho |
-| Write-behind | Đưa ghi vào cache/hàng đợi rồi đẩy về gốc sau | Dễ mất dữ liệu hoặc đảo thứ tự nếu cache/queue chưa đủ độ bền; chỉ dùng khi chấp nhận rủi ro đó |
-| TTL / refresh ahead | Hết hạn hoặc làm mới trước khi hết hạn | Có thể phục vụ bản cũ; phải cân bằng tải làm mới và độ mới |
+| Cache-aside | App reads cache; on miss, reads source and populates cache | Simple to implement; must handle invalidation actively and mitigate cache stampedes |
+| Write-through | Every write goes through a layer updating cache/source | Must design ordering and failure outcomes; does not implicitly create a cross-store transaction |
+| Write-behind | Writes go to cache/queue first and flush to source later | Risk of data loss or reordering if cache/queue lacks durability; use only when that risk is acceptable |
+| TTL / refresh-ahead | Expire or refresh before expiration | May serve stale entries; must balance refresh load against freshness |
 
-Cache hữu ích nhất khi tỷ lệ đọc lặp lại cao, dữ liệu có thể tái tạo và cửa sổ stale được xác định. Cache hit rate cao không chứng minh dữ liệu đúng; phải đo cả độ trễ cập nhật, số lần phục vụ bản cũ và ảnh hưởng đến nghiệp vụ.
+Caching helps most when repeated read ratios are high, data is regenerable, and the staleness window is well-defined. A high cache hit rate does not prove data correctness; also measure update lag, stale-read occurrences, and business impact.
 
-### 5.2. Sự kiện trùng, đến muộn hoặc đảo thứ tự
+### 5.2. Duplicate, Late, or Out-of-Order Events
 
-Worker cập nhật dữ liệu dẫn xuất thường xử lý *at least once*: một sự kiện có thể được nhận lại sau timeout, retry hoặc failover. Hai sự kiện `OrderPaid(version=8)` và `OrderCancelled(version=9)` cũng có thể tới consumer theo thứ tự ngược. Nếu cập nhật vô điều kiện, bản dẫn xuất có thể quay lùi về phiên bản cũ.
+Workers updating derived data typically operate with *at-least-once* delivery: an event may be redelivered after timeouts, retries, or failovers. Two events `OrderPaid(version=8)` and `OrderCancelled(version=9)` can also arrive at a consumer out of order. Unconditional updates would cause derived data to regress to an older version.
 
-Biện pháp:
+Mitigations:
 
-- Mỗi sự kiện có `eventId`, `aggregateId` và `version` hoặc thứ tự có ý nghĩa trong phạm vi một aggregate.
-- Consumer idempotent: cùng sự kiện xử lý lại không tạo thêm đơn/cạnh, không tăng doanh số hai lần.
-- Projection chỉ áp dụng sự kiện khi phiên bản hợp lệ; cần quy tắc xử lý sự kiện thiếu đoạn và đảo thứ tự. Trong một số mô hình, phải đọc lại trạng thái gốc rồi xây dựng lại projection.
-- Lưu checkpoint và quản lý dead-letter/retry; thiết kế thời hạn giữ sự kiện đủ cho phục hồi.
+- Every event carries `eventId`, `aggregateId`, and `version` or a meaningful per-aggregate sequence.
+- Idempotent consumers: processing the same event again does not create duplicate orders/edges or double-count revenue.
+- Projections apply an event only when the version is valid; define rules for missing-sequence gaps and out-of-order events. In some models, re-reading source state is necessary to rebuild the projection.
+- Persist checkpoints and manage dead-letter/retry queues; size event retention long enough for recovery.
 
-Ví dụ với Cassandra, nên thiết kế bảng theo truy vấn (`customerId` làm partition key, thời gian/mã đơn để sắp xếp) và xác định cách kiểm soát phiên bản khi cùng hàng được cập nhật nhiều lần. Một thao tác `INSERT`/upsert thông thường **không tự bảo đảm chống ghi đè bằng sự kiện cũ**; cần cơ chế ghi có điều kiện hoặc bước kiểm soát thứ tự phù hợp. Với Neo4j, `MERGE` giúp tránh tạo quan hệ trùng trong điều kiện schema/constraint được thiết kế đúng, nhưng chưa giải quyết việc sự kiện cũ ghi đè thuộc tính mới.
+For example, with Cassandra, design tables around queries (`customerId` as partition key, timestamp/order ID for clustering) and determine how to control versions when the same row is updated multiple times. A plain `INSERT`/upsert **does not automatically guard against overwrites by older events**; conditional writes or an appropriate ordering check are required. With Neo4j, `MERGE` helps avoid duplicate relationships when schemas/constraints are properly designed, yet does not stop an older event from overwriting newer properties.
 
-### 5.3. Không phải mọi bản sao đều tái dựng được
+### 5.3. Not Every Copy Is Rebuildable
 
-Một projection từ sự kiện `OrderPaid` có thể tái tạo nếu hệ thống còn snapshot gốc và đủ lịch sử biến đổi. Nếu đã xóa sự kiện, dữ liệu gốc không chứa lịch sử cần thiết, hoặc phép tính dùng thông tin ngoài không còn lưu, phép “rebuild từ hiện tại” có thể cho kết quả khác ban đầu.
+A projection built from `OrderPaid` events can be rebuilt if the system still retains source snapshots and sufficient change history. If events have been purged, source data lacks historical fields, or calculations depended on external data no longer stored, “rebuilding from current state” may yield different results from the original.
 
-Vì thế cần định nghĩa **có thể tái dựng từ nguồn nào, tại thời điểm nào, với phiên bản logic nào**, cùng retention, snapshot, backup và quy trình khôi phục thử nghiệm.
+Therefore, define **what source it can be rebuilt from, as of what point in time, and with which logic version**, along with retention, snapshots, backups, and tested recovery drills.
 
-## 6. Chọn database theo vai trò, thay vì gán vai trò cố định cho database
+## 6. Choosing Databases by Role Rather Than Fixing One Role per Database
 
-### MongoDB: document và cập nhật theo thực thể
+### MongoDB: Documents and Entity-Level Updates
 
-Thích hợp khi một thực thể có cấu trúc document, cần truy cập theo ID hoặc điều kiện truy vấn trên thuộc tính. Trong ví dụ, `orders` là nguồn gốc. Có thể tạo index hỗ trợ truy vấn nghiệp vụ; cập nhật có điều kiện và `version` để chống mất cập nhật. Các thao tác quan trọng cần kiểm tra write concern, read concern, lựa chọn node đọc và hợp đồng nhất quán của ứng dụng.
+Fits when an entity has document structure and needs access by ID or attribute predicates. In our example, `orders` is the source of truth. Indexes can support business queries; conditional updates and `version` prevent lost updates. Critical operations require checking write concern, read concern, read node selection, and the application's consistency contract.
 
-MongoDB cũng có thể chỉ chứa **bản dẫn xuất** (ví dụ collection `daily_sales_summary`). Vai trò do nguồn cập nhật và quyền sở hữu quyết định.
+MongoDB can also hold only **derived data** (e.g., a `daily_sales_summary` collection). The role is dictated by the update source and ownership.
 
-### Redis: key-value với độ trễ thấp
+### Redis: Low-Latency Key-Value
 
-Redis thường làm cache cho document, khóa rate limit hoặc dữ liệu tạm. Dùng namespace/version của key, TTL phù hợp, giới hạn kích thước, timeout và chiến lược miss. Cơ chế persistence và replication của Redis phụ thuộc cấu hình; không mặc nhiên coi dữ liệu Redis là bền vững.
+Redis often serves as a cache for documents, rate-limit keys, or temporary data. Use key namespaces/versions, appropriate TTLs, size bounds, timeouts, and miss strategies. Redis persistence and replication depend on configuration; never assume Redis data is durable by default.
 
-Nếu Redis được chọn làm **nguồn gốc** của một loại dữ liệu (chẳng hạn trạng thái phiên sống ngắn), cần xác định chấp nhận mất mát tới mức nào, hành vi khi restart/failover và có cần sao lưu hay không. “Dùng Redis” không đồng nghĩa “chỉ dùng cache”.
+If Redis is chosen as the **source of truth** for a data type (such as short-lived session state), define the acceptable data-loss tolerance, restart/failover behavior, and whether backups are needed. “Using Redis” does not mean “cache-only”.
 
-### Cassandra: wide-column phục vụ truy vấn và phân vùng
+### Cassandra: Wide-Column for Query-Driven Partitioning
 
-Cassandra phù hợp với dữ liệu phân tán khối lượng lớn, truy vấn biết trước theo partition key và tốc độ ghi cao. Trong ví dụ, `orders_by_customer` là projection được cập nhật từ MongoDB. Thiết kế partition key, clustering column, kích thước partition và TTL cần bám theo truy vấn; không bê nguyên cấu trúc collection MongoDB sang rồi kỳ vọng truy vấn tùy ý.
+Cassandra suits high-volume distributed data, queries known upfront by partition key, and high write throughput. In our example, `orders_by_customer` is a projection updated from MongoDB. Design partition keys, clustering columns, partition sizes, and TTLs strictly around queries; do not lift-and-shift a MongoDB collection structure expecting ad-hoc queries.
 
-Cassandra cũng có thể **là nguồn gốc** của sự kiện thiết bị/telemetry nếu ứng dụng ghi trực tiếp vào đó. Mức nhất quán đọc/ghi phụ thuộc replication factor, consistency level, mô hình lỗi và cách thiết kế ghi; không mặc định có giao dịch ACID toàn cục như một hệ quan hệ truyền thống.
+Cassandra can also **be the source of truth** for device/telemetry events if the application writes directly to it. Read/write consistency depends on replication factor, consistency level, failure model, and write design; do not assume global ACID transactions like a traditional relational system.
 
-### Neo4j: mô hình quan hệ và truy vấn đồ thị
+### Neo4j: Relationship Modeling and Graph Queries
 
-Neo4j phù hợp khi mô hình trọng tâm là node, edge và đường đi: quan hệ người dùng, sản phẩm, phụ thuộc, quyền truy cập nhiều cấp. Trong ví dụ, quan hệ mua hàng được xây từ dữ liệu đơn hàng. Cần thiết kế constraint/uniqueness và thao tác tạo/cập nhật quan hệ an toàn khi retry.
+Neo4j fits when the core model revolves around nodes, edges, and paths: users, products, dependencies, multi-level access permissions. In our example, purchase relationships are built from order data. Design constraints/uniqueness and retry-safe relationship creation/update operations.
 
-Ngược lại, nếu sản phẩm cho phép người quản trị **chỉnh sửa trực tiếp** quan hệ trong Neo4j và Neo4j được xác lập là nơi có thẩm quyền, chính các quan hệ ấy là dữ liệu gốc. Lúc đó không được tùy tiện ghi đè từ một projection khác.
+Conversely, if a product lets admins **edit relationships directly** in Neo4j and Neo4j is designated as the authoritative store, those relationships themselves are source-of-truth data. They must not be blindly overwritten by another projection.
 
-## 7. Quyết định thiết kế theo yêu cầu nhất quán và khôi phục
+## 7. Making Design Decisions Around Consistency and Recovery
 
-Trước khi lưu một tập dữ liệu, hãy trả lời lần lượt:
+Before storing a dataset, answer in order:
 
-1. **Ai được quyền thay đổi?** Nêu một nguồn có thẩm quyền cho từng thực thể/trường dữ liệu; chỉ định cách xử lý khi nhiều dịch vụ cùng tham gia.
-2. **Truy vấn nào cần tối ưu?** Theo ID, theo khách và thời gian, theo quan hệ đồ thị, hay theo thống kê tổng hợp? Từ đó mới chọn document, key-value, wide-column hoặc graph.
-3. **Chấp nhận cũ bao lâu?** Ví dụ danh sách gợi ý có thể trễ vài giây, nhưng quyết định “đã thanh toán để giao hàng” phải kiểm tra nguồn được xác nhận. Những con số này phải do nghiệp vụ quyết định và đo đạc.
-4. **Nếu bản sao biến mất sẽ làm gì?** Nạp cache lại, phát lại outbox, rebuild projection từ snapshot hay khôi phục backup? Nếu không có câu trả lời, đừng xem bản sao là có thể bỏ đi.
-5. **Nếu mạng bị chia cắt hoặc một kho ngừng hoạt động thì sao?** Quy định timeout, retry có giới hạn, idempotency và hành vi trả lỗi hoặc phục vụ bản cũ có điều kiện.
+1. **Who is allowed to mutate it?** Name one authoritative source per entity/field; specify coordination when multiple services participate.
+2. **Which queries must be optimized?** By ID, by customer and time, by graph relationships, or by aggregated statistics? Only then choose document, key-value, wide-column, or graph.
+3. **How much staleness is acceptable?** For example, a recommendation list may lag by seconds, whereas “paid enough to ship” must check the confirmed source. These numbers must be decided by the business and measured.
+4. **What happens if a copy disappears?** Reload cache, replay outbox, rebuild projection from snapshot, or restore backup? If there is no answer, do not treat the copy as disposable.
+5. **What if the network partitions or a store goes down?** Define timeouts, bounded retries, idempotency, and error responses or conditional stale-data fallback.
 
-Một bảng quyết định minh họa:
+Illustrative decision table:
 
-| Nhu cầu | Đường truy cập gợi ý | Vì sao |
+| Need | Suggested Access Path | Why |
 |---|---|---|
-| Xác nhận đơn vừa được thanh toán | MongoDB `orders` theo ID, đủ mức nhất quán cần thiết | Quyết định nghiệp vụ dựa vào nguồn có thẩm quyền |
-| Xem chi tiết đơn được đọc nhiều lần | Redis cache-aside → MongoDB khi miss | Giảm độ trễ và tải; chấp nhận/kiểm soát staleness |
-| Lấy 50 đơn gần nhất của khách | Cassandra `orders_by_customer` | Tối ưu truy vấn theo partition/clustering, cho phép projection lag đã xác định |
-| Tìm khách đã mua các sản phẩm có liên hệ | Neo4j projection | Tối ưu truy vấn mô hình graph; cần xử lý dữ liệu trễ |
-| Đọc số dư điểm thưởng để trừ điểm | Nguồn gốc có kiểm soát cạnh tranh | Tránh ghi đè và chi tiêu hai lần; cache chỉ là tham khảo nếu chưa có đồng bộ chặt |
+| Confirm an order was just paid | MongoDB `orders` by ID, with needed consistency level | Business decision relies on authoritative source |
+| View frequently read order details | Redis cache-aside → MongoDB on miss | Reduces latency and load; accepts/bounds staleness |
+| Fetch customer's 50 latest orders | Cassandra `orders_by_customer` | Optimized for partition/clustering queries, tolerates bounded projection lag |
+| Find customers who bought related products | Neo4j projection | Optimized for graph queries; handles lagging data |
+| Read loyalty point balance to deduct points | Source of truth with concurrency control | Prevents overwrites and double-spending; cache is advisory unless tightly synchronized |
 
-**Bảo mật và xóa dữ liệu** cũng nằm trong thiết kế: yêu cầu xóa/chỉnh sửa dữ liệu cá nhân ở nguồn gốc phải được lan truyền đến cache và projection có liên quan. Hết TTL không thay thế chính sách xóa; quyền truy cập, mã hóa, giới hạn retention và che thông tin nhạy cảm phải áp dụng tại từng kho.
+**Security and data deletion** are also part of the design: requests to delete/modify personal data at the source of truth must propagate to related caches and projections. TTL expiration does not replace deletion policies; access control, encryption, retention limits, and masking of sensitive fields must apply at every store.
 
-## 8. Sự cố thực tế và cách kiểm chứng
+## 8. Real-World Incidents and Verification
 
-| Sự cố | Ứng xử mong muốn | Điều cần giám sát |
+| Incident | Desired Behavior | What to Monitor |
 |---|---|---|
-| Redis timeout hoặc bị xóa sạch | Đọc từ gốc nếu còn khả năng đáp ứng; giới hạn concurrency và timeout để tránh dồn tải | Cache hit/miss, thời gian gọi Redis, tải tăng lên MongoDB |
-| MongoDB không sẵn sàng | Các thao tác cần sự thật mới phải trả lỗi phù hợp; chỉ phục vụ stale cache nếu API và nghiệp vụ cho phép rõ ràng | Tỷ lệ lỗi ghi/đọc, replication/availability, thời gian phục hồi |
-| Consumer cập nhật Cassandra/Neo4j bị ngừng | Giữ sự kiện để xử lý bù, không cho tiến độ đi qua sự kiện chưa xử lý theo hợp đồng | Outbox backlog, tuổi sự kiện cũ nhất, projection lag, lỗi retry |
-| Sự kiện bị gửi hai lần hoặc đảo thứ tự | Consumer idempotent, kiểm tra version, có cơ chế xây dựng lại | Số sự kiện trùng, xung đột phiên bản, hàng lỗi |
-| Cần thay đổi mô hình projection | Tạo schema mới, snapshot + replay/catch-up an toàn, so sánh và chuyển dần truy vấn | Tiến độ backfill, sai khác giữa nguồn và projection, độ trễ đồng bộ |
+| Redis times out or is flushed | Read from source if capacity permits; bound concurrency and timeouts to avoid cascading overload | Cache hit/miss, Redis call latency, increased load on MongoDB |
+| MongoDB unavailable | Operations needing fresh truth must fail appropriately; serve stale cache only if API and business explicitly allow | Read/write error rate, replication/availability, recovery time |
+| Consumer updating Cassandra/Neo4j stops | Retain events for catch-up processing; do not advance checkpoint past unprocessed events per contract | Outbox backlog, oldest event age, projection lag, retry errors |
+| Events delivered twice or out of order | Idempotent consumers, version checks, rebuild mechanism | Duplicate event count, version conflicts, dead-letter queue |
+| Projection model needs changes | Create new schema, safe snapshot + replay/catch-up, compare, and gradually shift queries | Backfill progress, source-vs-projection diff, sync lag |
 
-Kịch bản kiểm thử tối thiểu cho thiết kế ví dụ:
+Minimum test scenarios for the example design:
 
-1. **Cache hit/miss:** tạo một đơn trong MongoDB; truy vấn lần đầu từ gốc, lần sau có thể từ Redis; xóa key rồi xác minh kết quả vẫn đúng.
-2. **Cập nhật cạnh tranh:** gửi hai yêu cầu đổi trạng thái với cùng `expectedVersion`; chỉ một yêu cầu được cập nhật và yêu cầu còn lại nhận xung đột hoặc được xử lý lại có chủ đích.
-3. **Cache lỗi:** tạm ngừng Redis; kiểm tra đường đọc từ MongoDB và lỗi cache không làm hỏng giao dịch ghi đơn.
-4. **Consumer lỗi và retry:** ngừng consumer, tạo sự kiện, bật lại; xác minh projection hội tụ về nguồn và không bị nhân đôi dữ liệu khi phát lại.
-5. **Race và đảo thứ tự:** cố ý tạo tình huống đọc cũ rồi ghi cache sau khi nguồn đổi; phát sự kiện phiên bản 9 trước phiên bản 8; xác nhận policy stale/version xử lý đúng.
-6. **Rebuild:** xóa môi trường projection dùng cho thử nghiệm, nạp lại từ snapshot/lịch sử nguồn; đối chiếu số lượng, phiên bản và các trường quan trọng.
+1. **Cache hit/miss:** create an order in MongoDB; query first from source, subsequent read from Redis; delete key and verify result remains accurate.
+2. **Concurrent updates:** send two status-change requests with the same `expectedVersion`; only one succeeds and the other receives a conflict or is intentionally handled.
+3. **Cache failure:** stop Redis; verify MongoDB read path works and cache errors do not break order-write transactions.
+4. **Consumer failure and retry:** stop consumer, emit events, restart; verify projection converges to source without duplicating data on replay.
+5. **Race and out-of-order:** deliberately trigger a stale read writing cache after source changes; emit version 9 before version 8; verify staleness/version policy handles both properly.
+6. **Rebuild:** wipe the test projection environment and reload from source snapshot/history; reconcile counts, versions, and key fields.
 
-Không thể dùng cache hit rate hoặc độ trễ trung bình làm tiêu chí duy nhất. Với hệ nhiều NoSQL, nên thêm các chỉ số **độ mới dữ liệu**, **độ trễ đồng bộ**, **sai khác đối soát**, **khả năng phục hồi** và **số lần xử lý lại thất bại**.
+Cache hit rate or average latency cannot be the sole metrics. With polyglot NoSQL systems, add **data freshness**, **sync lag**, **reconciliation discrepancy**, **recoverability**, and **failed-retry counts**.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Tình huống A.** Redis chứa `inventory:SKU-42 = 5`, nhưng kho có thẩm quyền đã ghi tồn kho `3`. Có được dựa vào Redis để chấp nhận mua 5 sản phẩm không?
+**Scenario A.** Redis holds `inventory:SKU-42 = 5`, while the authoritative store records stock `3`. May we rely on Redis to accept a purchase of 5 items?
 
-**Trả lời:** Không, nếu Redis chỉ là cache và thao tác này cần bảo đảm không bán vượt tồn. Phải kiểm tra và giữ chỗ/trừ hàng tại nguồn có kiểm soát cạnh tranh theo hợp đồng nghiệp vụ.
+**Answer:** No, if Redis is only a cache and this operation must prevent overselling. You must check and reserve/deduct stock at the authoritative source with concurrency control per the business contract.
 
-**Tình huống B.** Cassandra lưu bảng đơn hàng theo khách, dữ liệu cập nhật từ sự kiện MongoDB. Cassandra chứa đầy đủ dữ liệu và có replication. Nó có trở thành nguồn gốc không?
+**Scenario B.** Cassandra stores an orders-by-customer table updated from MongoDB events. Cassandra contains complete data and has replication. Does it become the source of truth?
 
-**Trả lời:** Không chỉ vì chứa đủ dữ liệu hoặc có replication. Trong kiến trúc đang xét, lệnh nghiệp vụ ghi MongoDB, còn Cassandra được tái dựng từ sự kiện và không có quyền độc lập quyết định trạng thái đơn.
+**Answer:** Not merely because it holds complete data or has replication. In this architecture, business commands write to MongoDB, while Cassandra is rebuilt from events and has no independent authority to decide order state.
 
-**Tình huống C.** Redis lưu bảng xếp hạng được tính từ Cassandra, còn Cassandra lại lấy từ các giao dịch MongoDB. Redis thuộc loại nào?
+**Scenario C.** Redis stores a leaderboard computed from Cassandra, while Cassandra is populated from MongoDB transactions. Which category does Redis belong to?
 
-**Trả lời:** Xét theo nguồn gốc, bảng xếp hạng là dữ liệu **dẫn xuất**. Redis đang đóng vai trò **cache** của kết quả dẫn xuất ấy. Hai khái niệm mô tả hai khía cạnh khác nhau nên có thể đồng thời đúng.
+**Answer:** With respect to origin, the leaderboard is **derived data**. Redis acts as a **cache** for that derived result. The two terms describe different dimensions, so both can be true simultaneously.
 
-**Tình huống D.** Đã xóa cache ngay sau khi cập nhật MongoDB; liệu mọi lượt đọc tiếp theo đều thấy trạng thái mới?
+**Scenario D.** Cache was deleted immediately after updating MongoDB; will every subsequent read see the new state?
 
-**Trả lời:** Chưa chắc. Request đang đọc giá trị cũ có thể ghi lại cache sau thao tác xóa; replica đọc có thể trễ; projection bất đồng bộ có thể chưa xử lý xong. Cần thiết kế theo mức nhất quán mà API thực sự cam kết.
+**Answer:** Not necessarily. An in-flight request reading the old value might repopulate the cache after deletion; a read replica may lag; an asynchronous projection may not have finished processing. Design according to the consistency level the API actually promises.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- **Kho dữ liệu gốc** quyết định sự thật trong phạm vi sở hữu và phải có quy trình cập nhật, khôi phục phù hợp.
-- **Cache** tăng tốc truy cập bằng bản sao có thể làm mới, nhưng phải tính đến stale data, cache miss, eviction và race condition.
-- **Dữ liệu dẫn xuất** tối ưu truy vấn mới bằng chuyển đổi/tổng hợp dữ liệu; cần pipeline, idempotency, kiểm soát phiên bản và khả năng tái dựng.
-- **MongoDB, Redis, Cassandra, Neo4j là công nghệ; “gốc”, “cache”, “dẫn xuất” là vai trò kiến trúc**. Vai trò do hợp đồng sở hữu dữ liệu và luồng cập nhật quyết định.
-- Khi kết hợp nhiều kho, hãy thiết kế từ câu hỏi **“Dữ liệu nào có thẩm quyền, được đồng bộ theo cách nào, stale được bao lâu và phục hồi ra sao?”** rồi mới chọn driver, chỉ mục và kỹ thuật tối ưu.
+- The **source of truth** defines truth within its ownership scope and must have appropriate update and recovery procedures.
+- A **cache** accelerates access using refreshable copies, yet must account for stale data, cache misses, eviction, and race conditions.
+- **Derived data** optimizes new queries by transforming/aggregating data; it requires pipelines, idempotency, version control, and rebuildability.
+- **MongoDB, Redis, Cassandra, and Neo4j are technologies; “source of truth”, “cache”, and “derived” are architectural roles**. Roles are determined by data ownership contracts and update flows.
+- When combining multiple stores, design from the question **“Which data is authoritative, how is it synchronized, how stale can it be, and how is it recovered?”** before selecting drivers, indexes, and optimization techniques.

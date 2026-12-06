@@ -1,37 +1,37 @@
-# Phân biệt đối tượng miền, đối tượng lưu trữ và dữ liệu trả về truy vấn
+# Distinguishing Domain Objects, Persistence Objects, and Query Result DTOs
 
-Trong ứng dụng Java truy cập NoSQL, một “đơn hàng” có thể xuất hiện dưới nhiều dạng: đối tượng Java chứa quy tắc nghiệp vụ, document BSON trong MongoDB, một dòng tổng hợp trong Cassandra, một giá trị cache ở Redis hoặc một nhóm node và relationship trong Neo4j. API lại có thể chỉ trả về mã đơn, trạng thái và tổng tiền. **Đó là các cách biểu diễn phục vụ những mục đích khác nhau**; cố gắng dùng một lớp Java duy nhất cho mọi mục đích thường khiến logic nghiệp vụ phụ thuộc vào database, làm lộ dữ liệu và khiến việc tối ưu truy vấn khó khăn.
+In a Java application accessing NoSQL datastores, an “order” can appear in several forms: a Java object holding business rules, a BSON document in MongoDB, a summary row in Cassandra, a cached value in Redis, or a cluster of nodes and relationships in Neo4j. Meanwhile, an API might only return the order code, status, and total amount. **These are representations serving different purposes**; trying to use a single Java class for every purpose often couples business logic to the database, leaks data, and makes query optimization harder.
 
-Bài học thuộc chương **Kiến trúc tích hợp** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Mục tiêu là thiết kế ranh giới giữa nghiệp vụ, cơ chế lưu trữ và kết quả truy vấn cho ứng dụng Java có thể sử dụng MongoDB (document), Redis (key–value), Cassandra (wide-column) hoặc Neo4j (graph), đồng thời kiểm soát chỉ mục, nhất quán, giao dịch, mở rộng và lỗi truy cập dữ liệu.
+This lesson belongs to the **Integration Architecture** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. Its goal is to design boundaries among business logic, storage mechanics, and query results for Java applications that may use MongoDB (document), Redis (key–value), Cassandra (wide-column), or Neo4j (graph), while controlling indexes, consistency, transactions, scalability, and data-access errors.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Nhận diện **domain object**, **persistence object** và **query result/read DTO** trong cùng một luồng xử lý.
-- Xác định trách nhiệm của từng mô hình và viết mapper giữa chúng mà không đưa chi tiết lưu trữ vào quy tắc nghiệp vụ.
-- Phân biệt dữ liệu dùng để **khôi phục trạng thái miền** với dữ liệu **chỉ phục vụ hiển thị hoặc báo cáo**.
-- Thiết kế lớp repository và query service cho Java, kể cả trường hợp dữ liệu được nhân bản, phi chuẩn hóa hoặc lấy từ nhiều hệ NoSQL.
-- Nhận diện tác động của cập nhật đồng thời, dữ liệu nhạy cảm, thay đổi schema, lỗi driver và độ trễ đồng bộ.
+- Identify **domain objects**, **persistence objects**, and **query result/read DTOs** within the same processing flow.
+- Define the responsibilities of each model and write mappers between them without introducing storage details into business rules.
+- Distinguish data used to **rehydrate domain state** from data **meant solely for display or reporting**.
+- Design repository and query service classes for Java, including cases where data is replicated, denormalized, or fetched across multiple NoSQL systems.
+- Recognize the impacts of concurrent updates, sensitive data, schema changes, driver errors, and synchronization lag.
 
-## 1. Ba cách nhìn một thực thể
+## 1. Three Ways of Viewing One Entity
 
-| Cách biểu diễn | Mục đích chính | Ví dụ đối với đơn hàng | Ai nên phụ thuộc vào nó? |
+| Representation | Primary purpose | Example for an order | Who should depend on it? |
 | --- | --- | --- | --- |
-| **Đối tượng miền** (*domain object*) | Thể hiện khái niệm, trạng thái và bất biến nghiệp vụ | `Order` có `markPaid()`, kiểm tra không thanh toán hai lần, tính tổng từ dòng hàng | Domain service, use case, repository interface |
-| **Đối tượng lưu trữ** (*persistence object*) | Khớp định dạng, khóa, chỉ mục và giới hạn của một kho dữ liệu | `OrderDocument` có `_id`, `tenantId`, `schemaVersion`; hoặc row Cassandra có partition key | Adapter, driver, mapper, migration |
-| **Dữ liệu trả về truy vấn** (*query result / read DTO*) | Trả đúng phần dữ liệu mà một truy vấn hoặc người tiêu dùng cần | `OrderSummary` gồm `id`, `status`, `totalVnd`, `createdAt` | Query service, application service, API presenter |
+| **Domain object** | Expresses business concepts, state, and invariants | `Order` with `markPaid()`, checks against paying twice, computes total from line items | Domain services, use cases, repository interfaces |
+| **Persistence object** | Matches the format, keys, indexes, and constraints of a datastore | `OrderDocument` with `_id`, `tenantId`, `schemaVersion`; or a Cassandra row with partition key | Adapters, drivers, mappers, migrations |
+| **Query result / read DTO** | Returns the exact subset of data a query or consumer needs | `OrderSummary` containing `id`, `status`, `totalVnd`, `createdAt` | Query services, application services, API presenters |
 
-**Cùng khái niệm nghiệp vụ nhưng không nhất thiết cùng cấu trúc.** `Order` có thể chứa hành vi và quy tắc; `OrderDocument` có thêm metadata để lưu trữ; `OrderSummary` có thể chỉ mang bốn trường và không có khả năng cập nhật đơn.
+**The same business concept does not require the same structure.** `Order` may carry behavior and rules; `OrderDocument` carries extra storage metadata; `OrderSummary` may carry only four fields and have no capability to mutate an order.
 
-Cần phân biệt thêm hai thuật ngữ thường bị gọi chung là “DTO”:
+Also distinguish two terms often lumped together as “DTO”:
 
-- **Projection/read DTO**: kết quả nội bộ của một truy vấn, ví dụ một bản tóm tắt lấy từ MongoDB hoặc Cassandra.
-- **Response DTO**: hợp đồng dữ liệu của API HTTP/gRPC. Có thể map từ projection sang response để ổn định tên trường, định dạng thời gian, mã trạng thái, đơn vị tiền và quyền truy cập.
+- **Projection/read DTO**: the internal result of a query, such as a summary retrieved from MongoDB or Cassandra.
+- **Response DTO**: the data contract of an HTTP/gRPC API. A projection can be mapped to a response to stabilize field names, date formatting, status codes, currency units, and access controls.
 
-Trong ứng dụng nhỏ, projection và response DTO có thể trùng kiểu nếu trách nhiệm không xung đột. Khi API có phiên bản, nhiều client hoặc quy tắc bảo mật khác nhau, nên tách rõ hơn.
+In small applications, projection and response DTOs may share a type if responsibilities do not conflict. When APIs are versioned, serve multiple clients, or have differing security rules, separate them more cleanly.
 
-### Một ví dụ so sánh
+### A Comparative Example
 
-Đơn hàng `O-100` có ba cách biểu diễn:
+Order `O-100` has three representations:
 
 ```text
 DOMAIN
@@ -40,7 +40,7 @@ Order(id="O-100", status=PAID, lines=[...], version=3)
   - totalVnd()
   - markPaid()
 
-MONGODB STORAGE (ví dụ)
+MONGODB STORAGE (example)
 {
   "_id": "T-1:O-100",
   "tenantId": "T-1",
@@ -53,7 +53,7 @@ MONGODB STORAGE (ví dụ)
   "schemaVersion": 1
 }
 
-QUERY RESULT (ví dụ)
+QUERY RESULT (example)
 {
   "orderId": "O-100",
   "status": "PAID",
@@ -61,18 +61,18 @@ QUERY RESULT (ví dụ)
 }
 ```
 
-Trong đó `totalVnd` là dữ liệu **có thể tính được từ domain** và **có thể được lưu lặp** để tăng tốc truy vấn. Nếu lưu lặp, adapter ghi dữ liệu phải giữ giá trị này đồng bộ với dòng hàng. Không được mặc định rằng mọi dữ liệu có trong đối tượng lưu trữ đều an toàn để trả về API.
+Here `totalVnd` is data that **can be derived from the domain** and **may be stored redundantly** to speed up queries. If stored redundantly, the write adapter must keep this value in sync with line items. Never assume that every field present in a persistence object is safe to return via an API.
 
-## 2. Đối tượng miền: bảo vệ ý nghĩa và bất biến nghiệp vụ
+## 2. Domain Objects: Protecting Business Meaning and Invariants
 
-Đối tượng miền thể hiện điều mà hệ thống *biết và cho phép* về nghiệp vụ. Ví dụ:
+Domain objects express what the system *knows and permits* regarding business rules. For example:
 
-- Đơn hàng phải có ít nhất một dòng hàng.
-- Số lượng hàng phải dương, đơn giá không âm.
-- Đơn chỉ được chuyển từ `CREATED` sang `PAID` theo quy tắc đã chọn.
-- Tổng tiền được tính nhất quán từ các dòng hàng, không nhận một con số tùy ý từ client.
+- An order must have at least one line item.
+- Item quantities must be positive, and unit prices non-negative.
+- An order may transition from `CREATED` to `PAID` only under defined rules.
+- The total amount is computed consistently from line items, rather than accepting an arbitrary number from the client.
 
-Một phiên bản Java minh họa:
+An illustrative Java version:
 
 ```java
 import java.time.Instant;
@@ -138,23 +138,23 @@ final class Order {
 }
 ```
 
-Đây là ví dụ rút gọn: sản phẩm thực tế cần quy tắc về thanh toán, hoàn tiền, giá, tiền tệ và số nguyên nhỏ nhất của tiền. Việc dùng `long` phù hợp cho số tiền VND nguyên trong miền giá trị dự kiến; `Math.addExact` và `Math.multiplyExact` giúp phát hiện tràn số. Nếu hỗ trợ nhiều đồng tiền hay số thập phân, cần mô hình `Money` xác định rõ tiền tệ và scale.
+This is a simplified example: real products require rules for payments, refunds, pricing, currencies, and minor currency units. Using `long` suits integer VND amounts within expected ranges; `Math.addExact` and `Math.multiplyExact` help detect overflow. If supporting multiple currencies or decimals, use a `Money` model that explicitly specifies currency and scale.
 
-**Điểm đáng chú ý:** `Order` không biết `_id`, collection, partition key, TTL hay cú pháp Cypher/CQL. Nó thực hiện nghiệp vụ ngay cả khi hệ thống đổi từ MongoDB sang một cách lưu trữ khác. Cách tách này không bắt buộc với mọi CRUD rất đơn giản; giá trị của nó tăng lên khi có bất biến và nhiều kiểu lưu trữ.
+**Notable point:** `Order` knows nothing about `_id`, collections, partition keys, TTLs, or Cypher/CQL syntax. It enforces business logic even if the system switches from MongoDB to another storage mechanism. This separation is not mandatory for every trivial CRUD case; its value grows with richer invariants and multiple storage styles.
 
-Đối tượng miền thường **không phải** đối tượng trả về HTTP: method `markPaid()` có ý nghĩa nghiệp vụ, còn các trường như giá vốn, metadata, version nội bộ hoặc thông tin nhạy cảm không mặc nhiên được phép công khai.
+Domain objects are usually **not** what should be returned over HTTP: methods like `markPaid()` carry business semantics, while fields like cost prices, metadata, internal versions, or sensitive data must not be exposed by default.
 
-## 3. Đối tượng lưu trữ: phản ánh đặc tính của từng database
+## 3. Persistence Objects: Reflecting Each Database's Characteristics
 
-Đối tượng lưu trữ được thiết kế để lưu và lấy dữ liệu hiệu quả, phù hợp định dạng và giới hạn của engine. Nó có thể bao gồm:
+Persistence objects are designed to store and retrieve data efficiently, matching the engine's format and constraints. They may include:
 
-- Khóa truy cập (`_id`, partition key, Redis key, graph node ID ứng dụng) và trường phục vụ chỉ mục.
-- Trường phiên bản để chống ghi đè, `schemaVersion` để đọc dữ liệu cũ.
-- Thông tin dẫn xuất như `totalVnd`, `customerNameSnapshot`, `lastUpdatedAt` để tránh join hoặc hỗ trợ lọc/sắp xếp.
-- Cách nhúng/tách, chuẩn hóa/phi chuẩn hóa phù hợp thao tác đọc và ghi.
-- Chuyển đổi kiểu `Instant` sang BSON datetime, UUID, số, danh sách hoặc thuộc tính graph.
+- Access keys (`_id`, partition keys, Redis keys, application graph node IDs) and fields serving indexes.
+- A version field to prevent overwrites, and `schemaVersion` for reading legacy data.
+- Derived fields such as `totalVnd`, `customerNameSnapshot`, or `lastUpdatedAt` to avoid joins or support filtering/sorting.
+- Embedding/splitting and normalization/denormalization suited to read and write operations.
+- Type conversions for `Instant` to BSON datetime, UUID, numbers, lists, or graph properties.
 
-Ví dụ, một đơn hàng có thể được lưu trong MongoDB theo dạng document:
+For instance, an order can be stored in MongoDB as a document:
 
 ```json
 {
@@ -172,11 +172,11 @@ Ví dụ, một đơn hàng có thể được lưu trong MongoDB theo dạng do
 }
 ```
 
-Cấu trúc này cố ý khác domain: `qty` và `priceVnd` là tên trường lưu trữ, `totalVnd` được vật chất hóa, `_id` kết hợp tenant và mã đơn để tránh va chạm khi ID chỉ duy nhất trong phạm vi tenant. Nếu ứng dụng dùng ID toàn cục duy nhất, có thể chọn khóa khác. Việc chọn khóa và chỉ mục phụ thuộc truy vấn thực tế.
+This structure deliberately differs from the domain: `qty` and `priceVnd` are storage field names, `totalVnd` is materialized, and `_id` combines tenant and order ID to prevent collisions when IDs are unique only within a tenant. If the application uses globally unique IDs, a different key may be chosen. Key and index choices depend on actual queries.
 
-### Adapter MongoDB chuyển giữa domain và document
+### MongoDB Adapter Translating Between Domain and Document
 
-Đặt mapper trong tầng hạ tầng, nơi được phép phụ thuộc vào MongoDB Java Driver:
+Place mappers inside the infrastructure layer, where depending on the MongoDB Java Driver is permitted:
 
 ```java
 import java.util.Date;
@@ -223,32 +223,32 @@ final class MongoOrderMapper {
 }
 ```
 
-Hai phương thức trên minh họa *ranh giới chuyển đổi*. Đoạn `toDomain` giả định dữ liệu đã qua kiểm tra phiên bản schema và có đủ trường; adapter thực tế cần quy tắc cho thiếu field, giá trị `null`, trạng thái cũ/không hợp lệ, overflow, ngày tháng và migration. Nếu document bị lỗi, phải trả lỗi dữ liệu rõ ràng, không âm thầm dựng một `Order` vi phạm bất biến. Khi cập nhật, có thể chỉ `$set` những trường thay đổi hoặc thay thế có điều kiện, tùy yêu cầu và cơ chế tránh lost update.
+These two methods illustrate the *translation boundary*. `toDomain` assumes data has passed schema version checks and contains all required fields; production adapters need rules for missing fields, `null` values, legacy/invalid statuses, overflow, dates, and migrations. If a document is malformed, fail with a clear data error rather than silently constructing an `Order` that violates invariants. On updates, you may `$set` only changed fields or perform a conditional replacement, depending on requirements and lost-update prevention.
 
-Trong kiến trúc dùng một database, repository có thể đọc document → chuyển thành `Order` → thực hiện nghiệp vụ → ghi trạng thái hợp lệ. Nếu nhiều service dùng chung database, cần thống nhất quyền sở hữu schema và chiến lược cập nhật.
+In a single-database architecture, the repository can read the document → convert to `Order` → execute business logic → write back valid state. If multiple services share a database, align on schema ownership and update strategies.
 
-### Một miền có thể cần nhiều đối tượng lưu trữ
+### One Domain Concept May Require Multiple Persistence Objects
 
-Một `Order` trong domain có thể có những biểu diễn phục vụ truy vấn khác:
+A single `Order` in the domain can have multiple query-serving representations:
 
-| Hệ lưu trữ | Biểu diễn lưu trữ điển hình | Vì sao khác domain? |
+| Storage system | Typical persistence representation | Why it differs from the domain |
 | --- | --- | --- |
-| **MongoDB** | Document `orders` với `_id`, `lineItems`, `version`, dữ liệu đọc cùng nhau | Nhúng phần có giới hạn; chỉ mục theo truy vấn; giới hạn kích thước BSON document |
-| **Redis** | `order-summary:T-1:O-100` → JSON/hash được cache, có TTL | Key và TTL phục vụ truy cập nhanh; không lưu đầy đủ quy tắc miền |
-| **Cassandra** | `orders_by_id` và `orders_by_customer_month` có partition/clustering keys riêng | Nhân bản dữ liệu theo truy vấn, có thể cần cập nhật nhiều bảng |
-| **Neo4j** | `(:Customer)-[:PLACED]->(:Order)-[:CONTAINS]->(:Product)` với properties | Lưu quan hệ để duyệt đồ thị thay vì nhúng mọi liên kết vào object |
+| **MongoDB** | `orders` document with `_id`, `lineItems`, `version`, data read together | Bounded embedding; query-driven indexes; BSON document size limits |
+| **Redis** | `order-summary:T-1:O-100` → cached JSON/hash with TTL | Keys and TTLs serve fast access; does not hold full domain rules |
+| **Cassandra** | `orders_by_id` and `orders_by_customer_month` with distinct partition/clustering keys | Data duplication per query, potentially requiring multi-table writes |
+| **Neo4j** | `(:Customer)-[:PLACED]->(:Order)-[:CONTAINS]->(:Product)` with properties | Stores relationships for graph traversal instead of embedding every link in an object |
 
-**Redis:** giá trị trong cache có thể chứa bản tóm tắt serialized và `expiresAt`, không nên coi đó là nguồn duy nhất để kiểm chứng số dư hay trạng thái thanh toán nếu hệ thống không thiết kế durability cho mục đích đó. Số lượng key, TTL, khả năng eviction và serialization đều là quyết định lưu trữ, không phải quy tắc của `Order`.
+**Redis:** cached values may hold a serialized summary and `expiresAt`; they should not be treated as the sole source for verifying balances or payment status unless the system is explicitly designed with durability for that purpose. Key counts, TTLs, eviction behavior, and serialization are storage decisions, not `Order` rules.
 
-**Cassandra:** lưu theo `orders_by_customer_month` có nghĩa một dòng tóm tắt có thể chỉ gồm `customerId`, `createdAt`, `orderId`, `statusCode`, `totalVnd`. Một aggregate miền có thể được ghi ra nhiều bảng; cách ghi lặp tăng tốc đọc nhưng cần xử lý cập nhật, retry và đối soát. Partition key và clustering columns quyết định truy vấn hỗ trợ được.
+**Cassandra:** storing by `orders_by_customer_month` means a summary row might only contain `customerId`, `createdAt`, `orderId`, `statusCode`, and `totalVnd`. One domain aggregate may be written across multiple tables; redundant writes speed up reads but require handling updates, retries, and reconciliation. Partition keys and clustering columns dictate supported queries.
 
-**Neo4j:** domain `Order` có thể được khôi phục từ node `Order` và các relationship `CONTAINS`. Node/relationship là cách biểu diễn lưu trữ; domain không nhất thiết phải có lớp `Node` hay `Relationship`. Khi quan hệ nhiều bước là thao tác chính, adapter có thể trả luôn projection từ Cypher thay vì nạp đầy đủ aggregate.
+**Neo4j:** an `Order` domain object could be reconstructed from an `Order` node and `CONTAINS` relationships. Nodes/relationships are storage representations; the domain does not need `Node` or `Relationship` classes. When multi-hop relationships are the primary operation, the adapter can return projections directly from Cypher without hydrating full aggregates.
 
-Không cần dùng cả bốn công nghệ trong một hệ thống. Nên chọn kho và số lượng read model bằng dữ liệu tải thực tế và chi phí vận hành.
+There is no need to use all four technologies in one system. Choose stores and read-model counts using real workload data and operational costs.
 
-## 4. Dữ liệu trả về truy vấn: hợp đồng tối thiểu cho người sử dụng
+## 4. Query Result Data: Minimal Contracts for Consumers
 
-Một màn hình danh sách đơn hàng thường không cần khôi phục toàn bộ `Order` để áp dụng bất biến. Nó chỉ cần dữ liệu cho một câu hỏi cụ thể:
+An order-list screen usually does not need to rehydrate the entire `Order` to enforce invariants. It only needs data for a specific question:
 
 ```java
 import java.time.Instant;
@@ -261,9 +261,9 @@ public record OrderSummary(
 ) {}
 ```
 
-`OrderSummary` là read DTO: không có thao tác `markPaid()`, không sở hữu các dòng hàng và không có quyền ghi trở lại database. Nó cũng không nên chứa trường chỉ dành cho nội bộ (token, giá vốn, khóa lưu trữ, dữ liệu khách hàng nhạy cảm).
+`OrderSummary` is a read DTO: it has no `markPaid()` operation, owns no line items, and has no permission to write back to the database. It also must not contain internal-only fields (tokens, cost prices, storage keys, sensitive customer data).
 
-Một read adapter có thể **project trực tiếp** từ MongoDB sang DTO, không cần dựng `Order`:
+A read adapter can **project directly** from MongoDB to the DTO without building `Order`:
 
 ```java
 import static com.mongodb.client.model.Filters.eq;
@@ -300,13 +300,13 @@ final class MongoOrderSummaryQueries {
 }
 ```
 
-Ví dụ này giả định `_id` thực sự được tạo bằng `tenantId + ":" + orderId` ở tầng ghi và dữ liệu có đúng các trường. Trong sản phẩm thực tế, cần chuẩn hóa/kiểm tra ID, tenant authorization, schema evolution, chiến lược xử lý projection thiếu trường và kiểm thử chỉ mục/truy vấn. Chỉ có `tenantId` trong tham số không thay thế bước xác thực quyền; tenant phải được xác định từ ngữ cảnh tin cậy.
+This example assumes `_id` was indeed constructed as `tenantId + ":" + orderId` on the write path and that documents contain the expected fields. In production, enforce ID normalization/validation, tenant authorization, schema evolution, handling of missing projection fields, and index/query testing. Passing `tenantId` as a parameter alone does not replace authorization; the tenant must come from a trusted context.
 
-**Lợi ích:** đọc ít byte hơn, số object cấp phát ít hơn và không phải hydrate những trường không dùng. Nhưng DTO không có nghĩa là được bỏ qua quy tắc bảo mật: API còn phải kiểm soát những đơn nào người gọi được xem và trường nào được hiển thị.
+**Benefits:** fewer bytes read, fewer object allocations, and no hydrating unused fields. Still, DTOs do not bypass security rules: the API must still control which orders callers may view and which fields are exposed.
 
-### Phân biệt projection từ database và response API
+### Distinguishing Database Projections from API Responses
 
-Một projection có thể mang mã lưu trữ `statusCode = "PAID"`, còn response cần nhãn quốc tế hóa hoặc hợp đồng khác:
+A projection may carry storage code `statusCode = "PAID"`, while the response requires localized labels or a different contract:
 
 ```json
 {
@@ -319,11 +319,11 @@ Một projection có thể mang mã lưu trữ `statusCode = "PAID"`, còn respo
 }
 ```
 
-Tầng trình bày có thể chuyển `OrderSummary` sang JSON phù hợp hợp đồng. Việc chuyển trạng thái thành chuỗi `paid`, thêm currency và đổi tên `orderId` thành `id` là **quyết định API**, không nên buộc schema database đổi theo mỗi lần client đổi thiết kế.
+The presentation layer can convert `OrderSummary` into JSON fitting the contract. Lowercasing status to `paid`, adding currency, and renaming `orderId` to `id` are **API decisions** and should not force database schema changes every time a client updates its design.
 
-Một số truy vấn có thể trả **stream, trang kết quả hoặc tổng hợp** thay vì đối tượng đơn lẻ. Với Cassandra, DTO có thể được dựng từ từng `Row` qua `CqlSession`; với Neo4j, từ các cột `RETURN` của `Record`; với Redis, từ một hash hoặc JSON trong cache. Không nên chuyển trực tiếp `Row`, `Document`, `Record` của driver cho controller hay client bên ngoài.
+Some queries may return **streams, paginated results, or aggregations** rather than a single object. With Cassandra, DTOs can be built from each `Row` via `CqlSession`; with Neo4j, from `RETURN` columns of a `Record`; with Redis, from a cached hash or JSON payload. Never pass driver `Row`, `Document`, or `Record` objects directly to controllers or external clients.
 
-## 5. Các luồng ứng dụng: khi nào cần domain, khi nào chỉ cần DTO?
+## 5. Application Flows: When Do You Need Domain Objects vs. DTOs Only?
 
 ```mermaid
 flowchart TD
@@ -345,13 +345,13 @@ flowchart TD
     T --> U[Map to API response]
 ```
 
-**Luồng command:** ứng dụng nhận ý định đổi trạng thái, lấy aggregate bằng repository, gọi `markPaid()`, ghi kết quả theo điều kiện phiên bản, sau đó trả kết quả hoặc báo xung đột. Quy tắc chuyển trạng thái nằm ở domain; điều kiện cập nhật với driver nằm trong adapter.
+**Command flow:** the application receives an intent to change state, loads the aggregate via a repository, invokes `markPaid()`, writes the result with a version condition, and returns the outcome or reports a conflict. State-transition rules live in the domain; driver-level conditional update logic lives in the adapter.
 
-**Luồng query:** ứng dụng nhận yêu cầu hiển thị, thực hiện projection, phân trang và map sang DTO/response; thường không cần `Order` đầy đủ vì không kiểm tra chuyển trạng thái.
+**Query flow:** the application receives a display request, performs projection, pagination, and maps to a DTO/response; it usually does not need the full `Order` because no state transition is being validated.
 
-Có ngoại lệ hợp lý. Truy vấn phục vụ một nghiệp vụ có quy tắc phức tạp có thể cần domain object. Ngược lại, CRUD đơn giản có thể dùng cùng một kiểu dữ liệu trong phạm vi hẹp. Quy tắc kiến trúc là **không để một kiểu đại diện cho những trách nhiệm xung đột**.
+Reasonable exceptions exist. A query serving a complex business decision may need domain objects. Conversely, simple CRUD can reuse a single data type within a narrow scope. The architectural rule is **never let one type represent conflicting responsibilities**.
 
-### Dùng repository interface để giữ ranh giới phụ thuộc
+### Using Repository Interfaces to Maintain Dependency Boundaries
 
 ```java
 import java.util.Optional;
@@ -359,7 +359,7 @@ import java.util.Optional;
 interface OrderRepository {
     Optional<Order> findById(String tenantId, String orderId);
 
-    // Lưu trạng thái mới nếu dữ liệu hiện hành còn đúng phiên bản đã đọc.
+    // Save new state if current stored data still matches expected version.
     boolean saveIfVersion(Order updated, long expectedVersion);
 }
 
@@ -368,9 +368,9 @@ interface OrderSummaryQueries {
 }
 ```
 
-Repository interface mô tả năng lực nghiệp vụ cần. Adapter có thể hiện thực bằng MongoDB Java Driver, thư viện Spring Data, hoặc một engine khác. `saveIfVersion` phải chuyển thành conditional update thực sự, không chỉ đọc phiên bản rồi ghi hai lệnh độc lập.
+Repository interfaces describe required business capabilities. Adapters can implement them with the MongoDB Java Driver, Spring Data, or another engine. `saveIfVersion` must translate into a true conditional update, not a read followed by two independent write commands.
 
-Ví dụ hướng cập nhật MongoDB:
+Example MongoDB update approach:
 
 ```java
 import static com.mongodb.client.model.Filters.and;
@@ -399,131 +399,130 @@ boolean savePaid(
 }
 ```
 
-Đoạn ví dụ giả định `paid` được tạo bằng `original.markPaid()` và không thay đổi dòng hàng. Điều kiện phiên bản giúp chống **lost update** giữa hai thao tác cạnh tranh, nhưng chỉ bao phủ những đường ghi cùng tuân thủ phiên bản. Nếu cần cập nhật nhiều document/collection nguyên tử, phải đánh giá transaction phù hợp. Khi gặp timeout, không thể suy ra chắc chắn đã ghi thành công hay chưa; nên đọc lại trạng thái hoặc dùng định danh thao tác idempotent trước khi retry.
+This snippet assumes `paid` was created via `original.markPaid()` and no line items changed. The version condition prevents **lost updates** between concurrent writers, though only across write paths that respect the version check. If multiple documents/collections must be updated atomically, evaluate an appropriate transaction. When a timeout occurs, you cannot deduce for certain whether the write succeeded; re-read state or use idempotent operation identifiers before retrying.
 
-## 6. Một domain object có nhiều representation và read model
+## 6. One Domain Object Can Have Multiple Representations and Read Models
 
-Trong hệ thống thực, quan hệ ánh xạ thường là **1–n hoặc n–1**, không nhất thiết 1–1:
+In real systems, mapping cardinality is often **1-to-N or N-to-1**, not strictly 1-to-1:
 
 ```text
 Order domain
    |
-   +--> orders MongoDB (nguồn trạng thái)
+   +--> orders MongoDB (source of state)
    |
-   +--> orders_by_customer Cassandra (danh sách phân trang)
+   +--> orders_by_customer Cassandra (paginated lists)
    |
-   +--> order_summary Redis cache (đọc nhanh theo khóa)
+   +--> order_summary Redis cache (fast key lookup)
    |
-   +--> graph relationships Neo4j (nếu có truy vấn quan hệ)
+   +--> graph relationships Neo4j (if relationship queries exist)
 
-Các câu hỏi truy vấn:
+Query questions:
   GET /orders/O-100          -> OrderDetailsResponse
   GET /customers/C-7/orders  -> Page<OrderSummaryResponse>
   GET /analytics/revenue     -> RevenueReportRow
 ```
 
-Sơ đồ chỉ minh họa các khả năng triển khai; không khuyến nghị mặc định dùng bốn kho. Nếu chỉ MongoDB đã đáp ứng truy vấn và mục tiêu vận hành, projection ngay từ MongoDB có thể đủ.
+This diagram only illustrates deployment possibilities; it does not recommend using four stores by default. If MongoDB alone satisfies queries and operational goals, projecting directly from MongoDB may be enough.
 
-**Nguồn dữ liệu chuẩn (source of truth)** là nơi quyết định trạng thái nghiệp vụ cuối cùng. Read model, cache và báo cáo là những hình ảnh dẫn xuất có thể đến chậm. Nếu có cache hoặc bản sao ở kho khác, phải làm rõ:
+The **source of truth** is where authoritative business state is decided. Read models, caches, and reports are derived views that may lag. Whenever caches or replicas exist in other stores, clarify:
 
-1. **Ai được ghi:** write owner duy nhất hay nhiều dịch vụ? Có chấp nhận sửa trực tiếp read model không?
-2. **Khi nào đồng bộ:** cùng transaction, sự kiện qua outbox/CDC, cập nhật bất đồng bộ hay tái tính định kỳ?
-3. **Thứ tự và trùng lặp:** mỗi thay đổi có `eventId`, `aggregateId`, `version`; consumer xử lý lại có an toàn không?
-4. **Độ trễ:** người dùng vừa thanh toán có thể nhìn thấy trạng thái cũ ở danh sách trong bao lâu?
-5. **Khôi phục:** khi cache mất, read table sai hoặc event bị xử lý lỗi, có cách rebuild và đối soát không?
+1. **Who writes:** a single write owner or multiple services? Are direct edits to read models allowed?
+2. **When sync happens:** same transaction, events via outbox/CDC, asynchronous updates, or periodic recomputation?
+3. **Ordering and duplicates:** does each change carry `eventId`, `aggregateId`, `version`; are consumers safe on replay?
+4. **Lag:** how long might a customer who just paid see an older status in list views?
+5. **Recovery:** if the cache is wiped, read table corrupted, or events fail processing, is there a rebuild and reconciliation path?
 
-Nếu write model ở MongoDB và bản tóm tắt ở Cassandra/Redis, việc ghi đồng thời hai kho từ Java không có bảo đảm giao dịch nguyên tử xuyên hệ. Một lựa chọn là lưu outbox cùng giao dịch với thay đổi nguồn (khi khả thi), rồi đẩy sự kiện cho consumer cập nhật các bản chiếu. Consumer phải idempotent và có cơ chế xử lý thứ tự sai. Cách này có đánh đổi về nhất quán cuối cùng; nó **không phù hợp** khi một bất biến nghiệp vụ bắt buộc được giữ nguyên tử xuyên hai kho tại thời điểm commit.
+If the write model lives in MongoDB and summaries live in Cassandra/Redis, simultaneous writes to two stores from Java have no cross-system atomic transaction guarantee. One option is writing an outbox record in the same transaction as the source change (when feasible), then publishing events to consumers updating projections. Consumers must be idempotent and handle out-of-order delivery. This trades off for eventual consistency; it is **unsuitable** when a business invariant strictly requires atomicity across two stores at commit time.
 
-## 7. Những lỗi kiến trúc thường gặp
+## 7. Common Architectural Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Trả trực tiếp `Document`/Cassandra `Row`/Neo4j `Record` ra API | Lộ khóa nội bộ, trường nhạy cảm, phụ thuộc schema database và codec | Chuyển sang response DTO, chọn trường theo quyền, kiểm thử hợp đồng API |
-| Gắn chú thích lưu trữ và phụ thuộc driver vào mọi domain object | Quy tắc nghiệp vụ dính với engine, khó kiểm thử và đổi mô hình lưu trữ | Tách mapper/adapter khi độ phức tạp nghiệp vụ và nhu cầu thay đổi yêu cầu |
-| Dùng `OrderSummary` để cập nhật đơn | Thiếu dòng hàng, phiên bản, bất biến; dễ ghi đè dữ liệu không tải về | Command đọc aggregate hoặc cập nhật có điều kiện với đầy đủ bất biến |
-| Luôn dựng aggregate đầy đủ cho truy vấn danh sách | Đọc thừa, tốn bộ nhớ và lượt truy vấn, khó phân trang | Truy vấn projection trực tiếp, read model đúng query |
-| Cho read DTO chứa `passwordHash`, token hoặc dữ liệu giá vốn | Rủi ro lộ dữ liệu cho client | Allowlist field, ủy quyền theo tenant/đối tượng và kiểm thử serialization |
-| Dùng `enum.name()` làm hợp đồng API không có phiên bản | Đổi tên enum làm hỏng client hoặc dữ liệu cũ | Mã ổn định, mapper chuyển đổi và chính sách tương thích |
-| Phi chuẩn hóa nhiều bảng/khóa nhưng không có cơ chế đối soát | Trạng thái hiển thị sai khi một bước ghi lỗi | Outbox/CDC, idempotency, version, replay/rebuild và giám sát lag |
-| Mapper mặc định null/giá trị sai thành dữ liệu “hợp lệ” | Che giấu corruption, làm sai bất biến nghiệp vụ | Validation, migration có phiên bản, lỗi rõ ràng và cảnh báo |
-| Controller tự dựng câu CQL/Cypher/Mongo query | Business logic trộn chi tiết driver, khó kiểm soát tenant/timeout | Query service + adapter chuyên biệt với truy vấn kiểm thử được |
+| Returning `Document`/Cassandra `Row`/Neo4j `Record` directly from APIs | Leaks internal keys, sensitive fields, database schemas, and codecs | Map to response DTOs, filter fields by authorization, test API contracts |
+| Attaching storage annotations and driver dependencies to every domain object | Couples business rules to the engine, hard to test and switch storage models | Separate mappers/adapters when business complexity and change needs justify it |
+| Using `OrderSummary` to update orders | Missing line items, version, invariants; easily overwrites unloaded fields | Commands load the aggregate or perform conditional updates preserving all invariants |
+| Always hydrating full aggregates for list queries | Over-reading, wasted memory and extra queries, awkward pagination | Query projections directly, use query-aligned read models |
+| Letting read DTOs carry `passwordHash`, tokens, or cost data | Risk of leaking data to clients | Field allowlisting, tenant/object authorization, and serialization tests |
+| Using `enum.name()` as an unversioned API contract | Renaming enums breaks clients or legacy data | Stable codes, conversion mappers, and compatibility policies |
+| Denormalizing across tables/keys without reconciliation | Stale/wrong display state when one write fails | Outbox/CDC, idempotency, versioning, replay/rebuild, and lag monitoring |
+| Mappers silently turning nulls/invalid values into “valid” data | Masks corruption, violates business invariants | Validation, versioned migrations, explicit errors, and alerts |
+| Controllers building raw CQL/Cypher/Mongo queries | Mixes business logic with driver details, hard to enforce tenant/timeouts | Query services + dedicated adapters with testable queries |
 
-Không phải mọi hệ thống cần ba bộ class cho mỗi entity. Sự tách lớp là công cụ giảm phụ thuộc và rủi ro khi trách nhiệm khác biệt; có thể áp dụng có chọn lọc cho aggregate phức tạp hoặc các API có cấu trúc trả về khác đáng kể.
+Not every system needs three class sets for every entity. Layer separation is a tool to reduce coupling and risk when responsibilities diverge; apply it selectively to complex aggregates or APIs with notably different response shapes.
 
-## 8. Quyết định kỹ thuật khi hiện thực với Java và NoSQL
+## 8. Technical Decisions When Implementing with Java and NoSQL
 
-### 8.1. Kiểu dữ liệu, null và version
+### 8.1. Data Types, Nulls, and Versioning
 
-- **Identifier:** thống nhất chuỗi/UUID/long và phạm vi duy nhất; không cho client tự đoán khóa ghép tenant.
-- **Tiền:** xác định minor unit, tiền tệ và kiểu lưu chính xác, tránh dùng `double` cho tổng tiền nghiệp vụ.
-- **Thời gian:** lưu `Instant` theo UTC để so sánh/sắp xếp, chuyển timezone khi trình bày; cân nhắc precision khác nhau của engine.
-- **Trường tùy chọn:** phân biệt `missing`, `null` và giá trị mặc định; dùng migration hoặc mapper có chủ đích.
-- **Schema evolution:** gắn `schemaVersion` nếu dữ liệu tồn tại lâu; chuyển dữ liệu cũ có kiểm soát, không giả định mọi document có cùng cấu trúc.
-- **Concurrent update:** dùng optimistic lock/version hoặc transaction đúng phạm vi; giữ kiểm tra bất biến ở đường command.
+- **Identifiers:** standardize strings/UUIDs/longs and uniqueness scopes; never let clients forge tenant-prefixed composite keys.
+- **Money:** define minor units, currency, and exact storage types; avoid `double` for business monetary totals.
+- **Timestamps:** store `Instant` in UTC for comparison/sorting and convert timezones at presentation; mind differing engine precisions.
+- **Optional fields:** distinguish `missing`, `null`, and defaults; use deliberate migrations or mappers.
+- **Schema evolution:** include `schemaVersion` for long-lived data; migrate legacy data safely rather than assuming uniform structure across all documents.
+- **Concurrent updates:** use optimistic locking/versions or properly scoped transactions; keep invariant checks on the command path.
 
-### 8.2. Chọn truy vấn và chỉ mục theo DTO
+### 8.2. Choosing Queries and Indexes Based on DTOs
 
-Thiết kế DTO xuất phát từ câu hỏi nghiệp vụ rồi suy ra truy vấn. Ví dụ một trang danh sách đơn theo khách cần `customerId`, `createdAt`, `status`, `totalVnd`; các thành phần lọc/sắp xếp quyết định index MongoDB hay partition/clustering key Cassandra. Trong Neo4j, `RETURN` chỉ lấy những thuộc tính cần thiết và bắt đầu từ node có index/constraint phù hợp. Với Redis, xác định một key có trả đủ giá trị cần dùng không hay phải ghép nhiều key.
+Design DTOs from business questions, then derive queries. For instance, a customer order list page needs `customerId`, `createdAt`, `status`, and `totalVnd`; filtering/sorting needs drive MongoDB indexes or Cassandra partition/clustering keys. In Neo4j, `RETURN` only needed properties and start from indexed/constrained nodes. With Redis, decide whether one key returns all needed values or multiple keys must be combined.
 
-Không thể tối ưu chỉ bằng cách giảm số trường DTO nếu query vẫn phải scan hoặc duyệt nhiều quan hệ; cần xem execution plan, partition fan-out, latency và byte đọc thực tế.
+You cannot optimize performance solely by trimming DTO fields if the query still scans collections or traverses excessive relationships; inspect execution plans, partition fan-out, latency, and actual bytes read.
 
-### 8.3. Phân biệt lỗi ở đúng tầng
+### 8.3. Distinguishing Errors at the Right Layer
 
-| Tình huống | Tầng xử lý chính | Hành vi hợp lý |
+| Scenario | Primary handling layer | Reasonable behavior |
 | --- | --- | --- |
-| Chuyển trạng thái trái nghiệp vụ | Domain | Trả lỗi nghiệp vụ cụ thể |
-| Bản ghi không tồn tại | Repository/query adapter + application | `Optional.empty()` hoặc lỗi not-found có kiểm soát |
-| Hai lệnh ghi cùng phiên bản | Adapter phát hiện, application quyết định | Conflict và đọc lại/retry có chủ đích |
-| Database timeout hoặc mất kết nối | Adapter/infrastructure | Phân loại transient/unknown outcome, retry theo idempotency |
-| Dữ liệu cũ thiếu trường hoặc codec sai | Mapper/migration | Chuyển phiên bản, ghi log/metric hoặc báo lỗi dữ liệu |
-| Read model cập nhật chậm | Query service/application | Thể hiện chính sách eventual consistency, đo lag, có đường truy vấn nguồn khi cần |
-| Không có quyền đọc đơn của tenant khác | Authentication/authorization ở application và query | Từ chối, không để lộ bản ghi dù biết ID |
+| Invalid business state transition | Domain | Return specific business error |
+| Record does not exist | Repository/query adapter + application | `Optional.empty()` or controlled not-found error |
+| Two writes on same version | Detected by adapter, decided by application | Conflict and deliberate re-read/retry |
+| Database timeout or lost connection | Adapter/infrastructure | Classify transient/unknown outcome, retry per idempotency |
+| Legacy data missing fields or codec error | Mapper/migration | Version translation, log/metric recording, or data error |
+| Read model lagging | Query service/application | Reflect eventual consistency policy, measure lag, offer source read when required |
+| Unauthorized read of another tenant's order | Authentication/authorization in application and query | Reject without leaking record existence even if ID is known |
 
-Driver cụ thể ảnh hưởng cách ánh xạ exception, timeout, transaction, session và retry. Domain không nên phụ thuộc trực tiếp vào `MongoException`, `DriverException`, `RedisCommandTimeoutException` hay kiểu kết quả riêng của Neo4j; adapter chuyển chúng thành tín hiệu lỗi mà application có thể xử lý đúng.
+Specific drivers influence how exceptions, timeouts, transactions, sessions, and retries map. The domain should not depend directly on `MongoException`, `DriverException`, `RedisCommandTimeoutException`, or Neo4j-specific result types; adapters translate them into error signals the application can handle cleanly.
 
-## 9. Quy trình thiết kế từ một truy vấn cụ thể
+## 9. Design Workflow Starting from a Concrete Query
 
-Với `GET /customers/{customerId}/orders?status=PAID`, có thể đi qua chuỗi quyết định sau:
+For `GET /customers/{customerId}/orders?status=PAID`, walk through this decision sequence:
 
-1. **Xác định điều cần trả về:** mỗi dòng có `orderId`, `createdAt`, `totalVnd`, `status`; có phân trang và sắp xếp.
-2. **Xác định bất biến:** lệnh GET không đổi trạng thái đơn; không cần hydrate `Order` để gọi hành vi nghiệp vụ.
-3. **Thiết kế DTO:** `CustomerOrderListItem` và `Page<...>`, không lộ địa chỉ giao hàng hay item chi tiết.
-4. **Chọn biểu diễn lưu trữ:** với MongoDB, thử chỉ mục theo tenant/customer/status/createdAt; với Cassandra, cân nhắc bảng theo customer, bucket và trạng thái nếu phù hợp truy vấn; với cache, xác định chính sách làm mới.
-5. **Hiện thực adapter:** truy vấn có filter, sort, page size và projection; map kết quả riêng của driver sang DTO.
-6. **Kiểm tra quyền truy cập:** tenant và customerId do ngữ cảnh đáng tin cậy cung cấp, không chỉ tin tham số URL.
-7. **Đo và kiểm chứng:** dữ liệu có khách hàng rất nhiều đơn; P95/P99 truy vấn, byte tải, số partition, chỉ mục, retry và trường hợp trạng thái mới chưa đồng bộ lên read model.
+1. **Identify what must be returned:** each row has `orderId`, `createdAt`, `totalVnd`, `status`; with pagination and sorting.
+2. **Identify invariants:** GET does not mutate order state; no need to hydrate `Order` to invoke business behaviors.
+3. **Design DTOs:** `CustomerOrderListItem` and `Page<...>`, omitting shipping addresses or line-item details.
+4. **Choose storage representations:** in MongoDB, evaluate indexing by tenant/customer/status/createdAt; in Cassandra, consider a table by customer, bucket, and status if it fits query patterns; for caching, define refresh policies.
+5. **Implement the adapter:** query with filters, sorting, page size, and projection; map driver-specific results to DTOs.
+6. **Enforce access checks:** derive tenant and customerId from trusted security context, not merely trusting URL parameters.
+7. **Measure and verify:** test with high-order-count customers; measure P95/P99 latency, bytes transferred, partition counts, indexes, retries, and newly updated statuses not yet synced to read models.
 
-Bảng kiểm nhanh trước khi merge một tính năng:
+Quick pre-merge checklist for a feature:
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expectation |
 | --- | --- |
-| Quy tắc nghiệp vụ có nằm ngoài mapper/driver không? | Domain hoặc use case chịu trách nhiệm rõ ràng |
-| Schema database có thể đổi mà không phá API? | Mapper và DTO là ranh giới chuyển đổi |
-| Query chỉ trả trường cần thiết? | Projection hoặc read model có căn cứ |
-| DTO có thiếu thông tin bắt buộc để cập nhật? | Không được dùng làm command model nếu thiếu bất biến |
-| Có chính sách version, null, lỗi parse, timeout? | Có ví dụ và hành vi kiểm thử được |
-| Nhân bản dữ liệu có cơ chế đồng bộ, idempotency, đối soát? | Có quy trình cụ thể và metric theo dõi |
-| Đã kiểm tra quyền, tenant, dữ liệu nhạy cảm? | Mọi đường đọc/ghi đều áp dụng |
+| Are business rules kept outside mappers/drivers? | Domain or use case owns clear responsibility |
+| Can database schema change without breaking the API? | Mappers and DTOs act as translation boundaries |
+| Do queries return only needed fields? | Justified projections or read models |
+| Do DTOs lack fields required for updates? | Never used as command models if missing invariants |
+| Are there policies for versions, nulls, parse errors, timeouts? | Concrete examples and testable behaviors |
+| Does replicated data have sync, idempotency, reconciliation? | Concrete workflow and monitoring metrics |
+| Are authorization, tenant scope, and sensitive fields checked? | Enforced across all read/write paths |
 
-## 10. Bài tập vận dụng
+## 10. Applied Exercise
 
-Một dịch vụ Java quản lý bài viết có các chức năng:
+A Java post-management service has these features:
 
-- Tác giả chỉnh sửa tiêu đề và nội dung, chỉ được xuất bản khi nội dung hợp lệ.
-- `GET /posts/{id}` hiển thị bài viết và tên tác giả.
-- `GET /feeds?topic=java` trả 20 bài gần nhất với tiêu đề, tóm tắt, ảnh thumbnail và số lượt thích.
-- Mỗi bài có thể có hàng trăm nghìn bình luận; người dùng phân trang theo thời gian.
-- `GET /recommendations/{userId}` tìm bài được người mà người dùng theo dõi yêu thích.
+- Authors edit titles and content, and may publish only when content is valid.
+- `GET /posts/{id}` shows the post and the author's name.
+- `GET /feeds?topic=java` returns the 20 latest posts with title, summary, thumbnail image, and like count.
+- Each post can receive hundreds of thousands of comments; users paginate chronologically.
+- `GET /recommendations/{userId}` finds posts liked by people the user follows.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xác định domain object và ít nhất hai bất biến của `Post`; giải thích vì sao danh sách bình luận không nên tự động nằm trong mọi `Post` aggregate.
-2. Đề xuất một persistence object document cho nội dung bài, một read model cho feed và một cách lưu comment có hỗ trợ truy vấn phân trang.
-3. Nêu vai trò khả dĩ của MongoDB, Redis, Cassandra và Neo4j mà không mặc định phải dùng tất cả.
-4. Thiết kế DTO cho feed và cho chi tiết bài; chỉ rõ những trường nhạy cảm/nội bộ không được trả về.
-5. Mô tả cách xử lý trường hợp bài đã được xuất bản nhưng feed chưa hiện bản mới.
+1. Define the domain object and at least two invariants for `Post`; explain why comments should not automatically live inside every `Post` aggregate.
+2. Propose a document persistence object for post content, a read model for feeds, and a way to store comments supporting paginated queries.
+3. State possible roles for MongoDB, Redis, Cassandra, and Neo4j without assuming all must be used.
+4. Design DTOs for the feed and for post details; specify sensitive/internal fields excluded from responses.
+5. Describe how to handle cases where a post is published but the feed does not yet show the new item.
 
-**Gợi ý lời giải:** `Post` trong domain giữ `authorId`, nội dung, trạng thái và quy tắc xuất bản; version bảo vệ khỏi ghi đè. Document nội dung có `_id`, `authorId`, `content`, `statusCode`, `version` và index theo truy vấn. Bình luận lưu riêng theo `postId` và thời gian, tránh mảng vô hạn. `FeedItem` chỉ cần ID, tiêu đề, tóm tắt, thumbnail, thời gian, số lượt thích; feed có thể là projection MongoDB hoặc read model riêng theo chủ đề nếu tải chứng minh cần thiết. Redis có thể cache feed với TTL/invalidation; Cassandra phù hợp một số luồng ghi sự kiện hoặc read table có partition key dựa trên truy vấn; Neo4j có thể hỗ trợ duyệt quan hệ FOLLOW/LIKES nếu đề xuất dựa vào graph. Khi feed cập nhật bất đồng bộ, cần sự kiện có định danh, consumer idempotent, giám sát lag và chiến lược truy vấn nguồn nếu cần nhất quán ngay.
+**Solution hints:** domain `Post` holds `authorId`, content, status, and publishing rules; `version` guards against overwrites. Content documents have `_id`, `authorId`, `content`, `statusCode`, `version`, and query indexes. Comments are stored separately by `postId` and timestamp, avoiding unbounded arrays. `FeedItem` needs only ID, title, summary, thumbnail, timestamp, and like count; feeds can be MongoDB projections or topic-partitioned read models if load warrants it. Redis can cache feeds with TTL/invalidation; Cassandra fits certain event streams or query-driven read tables; Neo4j can assist `FOLLOW`/`LIKES` traversals if recommendations rely on graph queries. When feeds update asynchronously, use identifiable events, idempotent consumers, lag monitoring, and source-read fallback strategies when immediate consistency is required.
 
-**Ghi nhớ:** đối tượng miền trả lời **“điều gì hợp lệ trong nghiệp vụ?”**; đối tượng lưu trữ trả lời **“dữ liệu được tổ chức để đọc/ghi hiệu quả ra sao?”**; dữ liệu trả về truy vấn trả lời **“người gọi cần biết chính xác những gì?”**. Ánh xạ rõ ba trách nhiệm là nền tảng để ứng dụng Java tích hợp NoSQL mà vẫn duy trì được bất biến, hiệu năng và khả năng thay đổi kiến trúc.
-
+**Remember:** domain objects answer **“what is valid in the business?”**; persistence objects answer **“how is data organized for efficient reads/writes?”**; query result DTOs answer **“what exactly does the caller need to know?”** Clearly mapping these three responsibilities is the foundation for integrating NoSQL in Java while preserving invariants, performance, and architectural adaptability.

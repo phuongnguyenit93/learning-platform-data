@@ -1,82 +1,82 @@
-# Thông tin phản hồi: đã khớp, đã sửa, đã ghi nhận hay đã bền vững
+# Response Feedback: Matched, Modified, Acknowledged, or Durable
 
-Ứng dụng Java gọi một thao tác cập nhật NoSQL và nhận phản hồi thành công. **Thành công đó có nghĩa chính xác là gì?** Có thể server đã tìm thấy tài liệu nhưng giá trị không đổi, đã ghi nhận lệnh nhưng chưa đạt mức nhân bản mong muốn, đã thực thi trên một node mà các lần đọc khác chưa nhìn thấy, hoặc đã hoàn tất giao dịch theo bảo đảm mà hệ quản trị cung cấp. Đánh đồng tất cả với “dữ liệu đã được lưu an toàn” dẫn đến lỗi nghiệp vụ, retry tạo bản ghi trùng và đánh giá sai khả năng phục hồi.
+A Java application invokes a NoSQL update operation and receives a success response. **What does that "success" actually mean?** The server might have matched a document whose value was already unchanged, acknowledged the command without meeting the desired replication level, executed on one node not yet visible to other reads, or committed a transaction within the engine's guarantees. Equating all of these with "data is safely persisted" causes business bugs, duplicate records on retry, and misjudged recovery capabilities.
 
-Bài thuộc chương **Thao tác đọc ghi** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Chúng ta khảo sát cách ứng dụng Java đọc kết quả ghi với MongoDB (document), Redis (key-value), Apache Cassandra (wide-column) và Neo4j (graph), đồng thời liên hệ tới chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi.
+This lesson belongs to the **Read-Write Operations** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. We examine how Java applications interpret write outcomes in MongoDB (document), Redis (key-value), Apache Cassandra (wide-column), and Neo4j (graph), connecting them to indexes, consistency, transactions, scaling, and error handling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **đã khớp đối tượng đích**, **đã thay đổi dữ liệu**, **đã được ghi nhận (acknowledged)** và **đã đạt mức bền vững (durability)**.
-- Đọc đúng giá trị phản hồi của MongoDB Java Driver, Redis client, Cassandra Java Driver và Neo4j Java Driver.
-- Xác định điều gì **không thể suy ra** từ một câu trả lời thành công, timeout hoặc một con số đếm.
-- Chọn mức ghi nhận, nhân bản, consistency và transaction theo yêu cầu nghiệp vụ.
-- Thiết kế retry, idempotency, đối soát và kiểm thử cho tình huống kết quả ghi chưa rõ.
+- Distinguish **matched target**, **modified data**, **acknowledged**, and **durable**.
+- Interpret response values from the MongoDB Java Driver, Redis clients, Cassandra Java Driver, and Neo4j Java Driver accurately.
+- Identify what **cannot be inferred** from a success reply, timeout, or single counter.
+- Choose acknowledgment, replication, consistency, and transaction settings matched to business needs.
+- Design retries, idempotency, reconciliation, and tests for indeterminate write outcomes.
 
-## 1. Bốn câu hỏi khác nhau về cùng một thao tác ghi
+## 1. Four Distinct Questions About the Same Write Operation
 
-Giả sử nghiệp vụ muốn chuyển đơn hàng **order-42** sang trạng thái **PAID**. Trước khi trả HTTP 200, service cần hiểu bốn câu hỏi độc lập:
+Suppose business logic wants to transition order **order-42** to **PAID**. Before returning HTTP 200, the service must understand four independent questions:
 
-| Câu hỏi | Ý nghĩa | Ví dụ kết quả | Điều không thể kết luận |
+| Question | Meaning | Example outcome | What cannot be concluded |
 | --- | --- | --- | --- |
-| **Đã khớp (matched)?** | Điều kiện tìm đối tượng đích có chọn được dữ liệu hay không? | Tìm thấy 1 document có **_id = order-42** | Chưa chứng minh dữ liệu đổi hoặc đã được ghi an toàn |
-| **Đã sửa (modified/changed)?** | Thao tác có làm thay đổi dữ liệu được báo cáo hay không? | Trạng thái từ **PENDING** thành **PAID** | Chưa tự chứng minh bản sao, ổ đĩa và các lần đọc sau đều thấy giá trị |
-| **Đã ghi nhận (acknowledged)?** | Server hoặc đủ số node theo chính sách đã phản hồi điều kiện thành công nào? | Primary nhận ghi; hoặc số replica cần thiết xác nhận | Không phải mọi mức ack đều tương đương durability hoặc linearizability |
-| **Đã bền vững (durable)?** | Ghi đã đạt mục tiêu tồn tại qua loại sự cố nào theo cấu hình? | Journal/commit log, AOF, đủ bản sao theo chính sách | Không có bảo đảm tuyệt đối trước mọi mất mát, sai thao tác hoặc mất cả vùng |
+| **Matched?** | Did the target condition select any data? | Found 1 document with **_id = order-42** | Does not prove data changed or was safely persisted |
+| **Modified/changed?** | Did the operation alter reported data? | Status moved from **PENDING** to **PAID** | Does not prove replicas, disk, or subsequent reads see the value |
+| **Acknowledged?** | Did the server or required number of nodes reply with a configured success criterion? | Primary accepted write; or required replicas confirmed | Not every ACK level equals durability or linearizability |
+| **Durable?** | Does the write meet survival goals across configured failure modes? | Journal/commit log, AOF, sufficient replicas per policy | No absolute guarantee against every data loss, human error, or full-region outage |
 
-Hai khái niệm đầu nói về **đối tượng được chọn và hiệu ứng thay đổi**; hai khái niệm sau nói về **phạm vi ghi nhận và khả năng tồn tại của dữ liệu**. Chúng không phải bốn bước tuyến tính mà server nào cũng tuần tự báo đủ bốn trạng thái. Có engine trả số bản ghi khớp, có engine chỉ trả **OK**, và có engine không thể xác định “đã sửa bao nhiêu” từ kết quả lệnh thông thường.
+The first two concepts concern **target selection and mutation effect**; the latter two concern **confirmation scope and data survival**. They are not four linear steps that every server sequentially reports. Some engines report matched/modified counts, some reply simply **OK**, and some cannot tell "how many modified" from ordinary write responses.
 
 ~~~mermaid
 flowchart TB
-    A["Ứng dụng Java gửi write"] --> B["Engine kiểm tra điều kiện / khóa"]
-    B --> C["Thao tác dữ liệu hoặc không có đối tượng phù hợp"]
-    C --> D["Server phản hồi theo chính sách ghi nhận"]
-    D --> E["Driver chuyển phản hồi thành kết quả / exception"]
-    C -.-> F["Journal, commit log, AOF hoặc bản sao tùy engine"]
-    F -.-> G["Bảo đảm tồn tại trước loại sự cố xác định"]
-    E --> H["Service quyết định phản hồi nghiệp vụ"]
+    A["Java app sends write"] --> B["Engine checks conditions / locks"]
+    B --> C["Mutates data or finds no matching target"]
+    C --> D["Server responds per acknowledgment policy"]
+    D --> E["Driver maps response to result / exception"]
+    C -.-> F["Journal, commit log, AOF, or replicas depending on engine"]
+    F -.-> G["Survival guarantee against defined failure modes"]
+    E --> H["Service decides business response"]
     G -.-> H
 ~~~
 
-Sơ đồ cho thấy phản hồi từ driver và bảo đảm bền vững phụ thuộc vào **chính sách riêng của hệ quản trị**. Một phản hồi nhanh có thể là mục tiêu hợp lý của cache, trong khi một thanh toán hoặc sự kiện kế toán thường đòi hỏi xác nhận mạnh hơn và khả năng đối soát.
+The diagram highlights that driver responses and durability guarantees depend on **the database engine's specific policies**. A fast acknowledgment may be appropriate for a cache, whereas payments or accounting events typically require stronger confirmations and reconciliation.
 
-## 2. Các kết quả dễ gây hiểu lầm
+## 2. Misleading Outcomes
 
-Một lệnh cập nhật có điều kiện có thể rơi vào nhiều trường hợp:
+A conditional update can land in multiple cases:
 
-| Tình huống | Khớp? | Có thay đổi? | Có phản hồi thành công? | Ý nghĩa nghiệp vụ |
+| Situation | Matched? | Changed? | Success response? | Business meaning |
 | --- | --- | --- | --- | --- |
-| Bản ghi tồn tại, giá trị cũ khác mới | Có | Có | Có, nếu lệnh được ghi nhận theo chính sách | Có thể báo cập nhật thành công theo điều kiện đã chọn |
-| Bản ghi tồn tại, giá trị đã bằng giá trị mới | Có | Có thể không | Có | Có thể là thao tác **idempotent** hợp lệ; không đồng nghĩa “không tìm thấy” |
-| Không có bản ghi phù hợp, không bật upsert | Không | Không | Có | Yêu cầu được xử lý nhưng không cập nhật dữ liệu nào |
-| Không có bản ghi, bật upsert | Không có bản ghi cũ | Có thể thêm bản ghi mới | Có | Cần phân biệt **insert** do upsert với **update** |
-| Không nhận được phản hồi do timeout | Không biết | Không biết | Ứng dụng không xác nhận được | Không thể mặc nhiên kết luận server chưa ghi |
-| Engine trả thành công theo mức ack yếu | Tùy thao tác | Tùy thao tác | Có | Vẫn phải xem chính sách persistence, replication và failover |
+| Record exists, old value differs | Yes | Yes | Yes, if write acknowledged per policy | Can report update succeeded under chosen condition |
+| Record exists, value already equals target | Yes | Possibly not | Yes | May be a valid **idempotent** no-op; does not mean "not found" |
+| No matching record, upsert off | No | No | Yes | Request processed, zero records updated |
+| No matching record, upsert on | No old record | May insert new record | Yes | Must distinguish upsert **insert** from **update** |
+| No response due to timeout | Unknown | Unknown | App cannot confirm | Cannot assume server did not write |
+| Engine succeeds under weak ACK level | Depends on op | Depends on op | Yes | Still must inspect persistence, replication, and failover policies |
 
-**Đã xử lý lệnh không giống đã đạt mục tiêu nghiệp vụ.** Ví dụ, service muốn trừ tồn kho từ 3 xuống 2; phản hồi “có một bản ghi được cập nhật” chưa chứng minh số tồn kho vẫn không âm nếu điều kiện cập nhật thiếu kiểm tra **available >= 1** và có request cạnh tranh.
+**Command processed does not equal business goal achieved.** For example, a service wants to deduct stock from 3 to 2; "one record updated" does not prove stock remains non-negative if the update filter omitted **available >= 1** under concurrent requests.
 
-## 3. MongoDB: matchedCount, modifiedCount, upsertedId và acknowledged
+## 3. MongoDB: `matchedCount`, `modifiedCount`, `upsertedId`, and `acknowledged`
 
-MongoDB Java Driver cung cấp **UpdateResult** cho **updateOne/updateMany** và **DeleteResult** cho **deleteOne/deleteMany**. Với ghi được ghi nhận, UpdateResult cho biết:
+The MongoDB Java Driver returns **UpdateResult** for **updateOne/updateMany** and **DeleteResult** for **deleteOne/deleteMany**. For acknowledged writes, `UpdateResult` provides:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| **wasAcknowledged()** | Ghi có sử dụng cơ chế write acknowledgment hay không; không phải bằng chứng đã đến mọi replica |
-| **getMatchedCount()** | Số document phù hợp với filter của lệnh update |
-| **getModifiedCount()** | Số document được server báo là đã bị sửa đổi |
-| **getUpsertedId()** | Định danh document được chèn mới bởi upsert, nếu có |
-| **DeleteResult.getDeletedCount()** | Số document đã được xóa theo phản hồi của lệnh |
+| **wasAcknowledged()** | Whether the write used write acknowledgment; not proof it reached all replicas |
+| **getMatchedCount()** | Number of documents matching the update filter |
+| **getModifiedCount()** | Number of documents the server reports as modified |
+| **getUpsertedId()** | Identifier of newly inserted document via upsert, if any |
+| **DeleteResult.getDeletedCount()** | Number of documents deleted according to command response |
 
-Với **WriteConcern.UNACKNOWLEDGED**, các bộ đếm và thông tin kết quả có thể không khả dụng; không nên gọi **getMatchedCount()** hoặc **getModifiedCount()** để suy luận như với một phản hồi có xác nhận.
+With **WriteConcern.UNACKNOWLEDGED**, counts and result metadata may be unavailable; never call **getMatchedCount()** or **getModifiedCount()** expecting acknowledged semantics.
 
-### 3.1. Ví dụ Java Driver: cập nhật đơn hàng theo ID
+### 3.1. Java Driver Example: Updating Order by ID
 
-Giả sử collection **orders** có document với **_id** là BSON String và field **status**:
+Suppose collection **orders** holds a document with a BSON String **_id** and **status** field:
 
 ~~~json
 { "_id": "order-42", "status": "PENDING" }
 ~~~
 
-Mã Java sử dụng MongoDB Java Driver đồng bộ:
+Java code using the synchronous MongoDB Java Driver:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -86,8 +86,8 @@ import org.bson.Document;
 import static com.mongodb.client.model.Filters.eq;
 import static com.mongodb.client.model.Updates.set;
 
-// orders là MongoCollection<Document> được tạo từ MongoClient
-// sống theo vòng đời ứng dụng.
+// orders is a MongoCollection<Document> obtained from a MongoClient
+// scoped to the application lifecycle.
 UpdateResult result = orders.updateOne(
     eq("_id", "order-42"),
     set("status", "PAID")
@@ -95,19 +95,19 @@ UpdateResult result = orders.updateOne(
 
 if (!result.wasAcknowledged()) {
     throw new IllegalStateException(
-        "Không có xác nhận từ write concern");
+        "No acknowledgment from write concern");
 }
 
 if (result.getMatchedCount() == 0) {
-    System.out.println("Không tìm thấy order-42");
+    System.out.println("order-42 not found");
 } else if (result.getModifiedCount() == 0) {
-    System.out.println("Đã khớp nhưng không báo thay đổi");
+    System.out.println("Matched but no modification reported");
 } else {
-    System.out.println("Đã cập nhật theo phản hồi server");
+    System.out.println("Updated per server response");
 }
 ~~~
 
-Nếu **status** đã là **PAID**, server có thể trả **matchedCount = 1** và **modifiedCount = 0**. Việc ghi lại cùng giá trị có thể là thành công hợp lệ của thao tác “đặt trạng thái thành PAID”. Tuy nhiên, nếu mục tiêu là **chỉ chuyển từ PENDING sang PAID**, hãy đưa điều kiện trạng thái cũ vào filter để kiểm soát cạnh tranh:
+If **status** was already **PAID**, the server can return **matchedCount = 1** and **modifiedCount = 0**. Writing the same value may be a valid success for "set status to PAID". However, if the intent is **transition strictly from PENDING to PAID**, put the prior-status condition into the filter to guard concurrency:
 
 ~~~java
 import static com.mongodb.client.model.Filters.and;
@@ -119,13 +119,13 @@ UpdateResult transition = orders.updateOne(
 
 if (transition.wasAcknowledged()
         && transition.getMatchedCount() == 1) {
-    System.out.println("Điều kiện chuyển trạng thái đã khớp");
+    System.out.println("State transition condition matched");
 }
 ~~~
 
-**matchedCount = 0** trong trường hợp thứ hai có thể có hai nguyên nhân: đơn hàng không tồn tại, hoặc đã tồn tại nhưng trạng thái không còn **PENDING**. Nếu cần phân biệt **404 Not Found** và **409 Conflict**, ứng dụng có thể thực hiện đọc bổ sung; cần cân nhắc dữ liệu có thể tiếp tục đổi giữa các thao tác và thiết kế concurrency/transaction cho yêu cầu nghiêm ngặt.
+**matchedCount = 0** in the second snippet has two possible causes: the order does not exist, or it exists but its status is no longer **PENDING**. To distinguish **404 Not Found** from **409 Conflict**, the application can run an additional read; remember data can keep changing between operations, so design concurrency/transactions for strict invariants.
 
-### 3.2. Upsert: matched = 0 không đồng nghĩa không ghi gì
+### 3.2. Upsert: `matched = 0` Does Not Mean Nothing Was Written
 
 ~~~java
 import com.mongodb.client.model.UpdateOptions;
@@ -139,30 +139,30 @@ UpdateResult result = orders.updateOne(
 
 if (result.wasAcknowledged()) {
     if (result.getUpsertedId() != null) {
-        System.out.println("Đã chèn mới bằng upsert");
+        System.out.println("Inserted via upsert");
     } else {
         System.out.println(
-            "Document có sẵn: khớp=" + result.getMatchedCount()
-                + ", sửa=" + result.getModifiedCount()
+            "Existing document: matched=" + result.getMatchedCount()
+                + ", modified=" + result.getModifiedCount()
         );
     }
 }
 ~~~
 
-Khi upsert thực sự chèn mới, **getMatchedCount()** thường bằng 0 và **getUpsertedId()** chứa ID được tạo/chèn. Để phân biệt insert với update, không chỉ dựa vào modifiedCount. Với **replaceOne** và một số thao tác bulk, cần đọc kiểu result tương ứng; không giả định mọi API đều trả cùng số đếm.
+When upsert actually inserts a document, **getMatchedCount()** is typically 0 and **getUpsertedId()** holds the inserted ID. Do not rely solely on `modifiedCount` to separate insert from update. For **replaceOne** and bulk operations, inspect the corresponding result types rather than assuming uniform counters across all APIs.
 
-### 3.3. Write concern: “đã được ghi nhận” ở mức nào?
+### 3.3. Write Concern: At What Level Is It "Acknowledged"?
 
-MongoDB có các thiết lập **write concern**, ví dụ:
+MongoDB offers **write concern** settings such as:
 
-| Write concern | Diễn giải cơ bản | Lưu ý |
+| Write concern | Basic interpretation | Notes |
 | --- | --- | --- |
-| **w: 0** | Không yêu cầu server xác nhận thao tác ghi theo cách thông thường | Ứng dụng không có bộ đếm tin cậy; lỗi ghi có thể không được báo theo cùng cách |
-| **w: 1** | Chờ ghi được xác nhận bởi primary theo cơ chế write concern | Không tự chứng minh replica khác đã nhận; sau failover có khả năng mất ghi chưa được đa số xác nhận |
-| **w: majority** | Chờ ghi được xác nhận theo đa số các thành viên có quyền bỏ phiếu mang dữ liệu theo cơ chế MongoDB | Tăng bảo đảm trước các kiểu failover được hỗ trợ; vẫn phải xét cấu hình journaling, topology và loại sự cố |
-| **j: true** | Yêu cầu xác nhận journal theo semantics cấu hình và write concern | Journal không thay thế backup, nhân bản hay phục hồi trước mọi loại sự cố |
+| **w: 0** | Does not request standard server write acknowledgment | App gets no reliable counts; write errors may not surface identically |
+| **w: 1** | Waits for acknowledgment from primary per write concern | Does not prove replicas received it; un-majority-replicated writes can roll back on failover |
+| **w: majority** | Waits for acknowledgment from a majority of data-bearing voting members per MongoDB rules | Strengthens guarantees across supported failovers; still requires verifying journaling, topology, and failure modes |
+| **j: true** | Requests journal acknowledgment per configured semantics and write concern | Journaling does not replace backups, replication, or disaster recovery |
 
-Ví dụ đặt write concern cho collection cần bảo đảm cao hơn:
+Example configuring higher guarantees on a collection:
 
 ~~~java
 import com.mongodb.WriteConcern;
@@ -175,24 +175,24 @@ MongoCollection<Document> importantOrders =
     );
 ~~~
 
-Đây là lựa chọn minh họa cho replica set/cluster hỗ trợ mức ghi yêu cầu; một hệ triển khai không đáp ứng được số node hoặc journal phù hợp có thể trả lỗi hoặc timeout. Kiểm tra **writeConcernError**, ngoại lệ driver, phiên bản và cấu hình thực tế. **Write concern điều khiển khi nào server báo ghi đạt điều kiện**, không thay thế **read concern**, transaction boundary hoặc khả năng khôi phục từ backup.
+This is an illustrative choice for replica sets/clusters supporting the requested level; a deployment unable to satisfy the node count or journal requirement can error or time out. Inspect **writeConcernError**, driver exceptions, versions, and real configuration. **Write concern controls when the server reports a write succeeded**, and does not replace **read concern**, transaction boundaries, or backup recovery.
 
-**Lưu ý:** MongoDB có ngữ nghĩa durability chi tiết phụ thuộc version, topology và tham số journaling. Không nên diễn giải **w: majority** đơn giản thành “đã ghi vĩnh viễn vào mọi ổ đĩa”. Để xác nhận đúng cam kết, cần đối chiếu cấu hình journal/majority và thử failover phù hợp với RPO.
+**Note:** MongoDB durability semantics depend in detail on version, topology, and journaling settings. Never oversimplify **w: majority** as "permanently flushed to every disk". Verify exact guarantees against journal/majority configuration and run failover tests aligned with your RPO.
 
-## 4. Redis: OK, số key bị tác động, replication và persistence
+## 4. Redis: OK, Affected Counts, Replication, and Persistence
 
-Redis có nhiều lệnh và mỗi lệnh trả về một loại kết quả riêng. Không tồn tại một **matchedCount/modifiedCount** chung cho mọi thao tác Redis.
+Redis provides diverse commands, each returning its own result format. There is no universal **matchedCount/modifiedCount** across Redis operations.
 
-| Lệnh hoặc kết quả | Thông tin phản hồi | Cạm bẫy |
+| Command or Result | Feedback provided | Pitfalls |
 | --- | --- | --- |
-| **SET key value** | Phản hồi thành công, thường là **OK** với chế độ mặc định | Không cho biết giá trị mới có khác giá trị cũ không |
-| **SET ... NX** | Chỉ đặt khi key chưa tồn tại; phản hồi phân biệt thành công/không thực hiện theo tùy chọn | Không thực hiện do key đã có khác với lỗi kết nối |
-| **DEL key** | Số key thực sự bị xóa | Giá trị 0 có thể do key không tồn tại hoặc đã hết TTL |
-| **EXISTS key** | Key hiện tồn tại hay không tại thời điểm kiểm tra | Kiểm tra rồi ghi là hai thao tác; có race nếu không dùng lệnh nguyên tử |
-| **HSET key field value** | Số field **mới được thêm** | Giá trị 0 không chứng minh field không thay đổi; có thể là cập nhật field có sẵn |
-| **INCR key** | Giá trị mới của bộ đếm sau thao tác | Retry khi mất phản hồi có thể tăng hai lần |
+| **SET key value** | Success response, typically **OK** in default mode | Does not tell whether the new value differed from the old value |
+| **SET ... NX** | Sets only if key absent; response distinguishes success vs. not applied | Not executing because key exists differs from connection failure |
+| **DEL key** | Number of keys actually deleted | 0 could mean key never existed or TTL already expired |
+| **EXISTS key** | Whether key exists at check time | Check-then-write is two commands; race condition unless atomic |
+| **HSET key field value** | Count of **newly added** fields | 0 does not prove value was unchanged; may have updated an existing field |
+| **INCR key** | Counter's new value after operation | Retrying after lost response can increment twice |
 
-### 4.1. Java Lettuce: phản hồi thành công khác thay đổi nội dung
+### 4.1. Java Lettuce: Success Reply Differs from Content Change
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -205,60 +205,60 @@ try (StatefulRedisConnection<String, String> conn =
     RedisCommands<String, String> commands = conn.sync();
 
     String setReply = commands.set("order:42:status", "PAID");
-    System.out.println(setReply); // Thường là OK.
+    System.out.println(setReply); // Typically OK.
 
     Long deleted = commands.del("order:42:status");
-    System.out.println(deleted); // 1 nếu xóa được key, 0 nếu không.
+    System.out.println(deleted); // 1 if key deleted, 0 otherwise.
 } finally {
     client.shutdown();
 }
 ~~~
 
-Đây là chương trình ngắn; trong service chạy lâu nên tái sử dụng RedisClient và quản lý connection theo scope phù hợp. **SET trả OK** nói Redis đã chấp nhận và thực hiện lệnh theo cơ chế phản hồi hiện hành, không chỉ ra liệu giá trị cũ có khác và không tự bảo đảm đã fsync hay bản sao đã ghi bền vững.
+This is a short standalone example; long-running services should reuse `RedisClient` and manage connections cleanly. **SET returning OK** means Redis accepted and executed the command under its active reply mechanism—it does not reveal whether the prior value differed, nor guarantee fsync or replica persistence.
 
-Nếu nghiệp vụ yêu cầu **chỉ tạo khi chưa tồn tại**, sử dụng thao tác nguyên tử với **NX**:
+If business logic requires **create only if absent**, use an atomic **NX** operation:
 
 ~~~java
 Boolean inserted =
     commands.setnx("order:42:processing", "request-123");
 
 if (Boolean.TRUE.equals(inserted)) {
-    System.out.println("Đã tạo key mới");
+    System.out.println("Created new key");
 } else {
-    System.out.println("Key đã tồn tại");
+    System.out.println("Key already exists");
 }
 ~~~
 
-Đoạn này giả định **commands** còn ở trong phạm vi kết nối đang mở. Trong ứng dụng thực tế, cần thiết kế thời gian sống (TTL) nếu đây là khóa tạm và kiểm soát việc xóa/cập nhật khi nhiều worker cạnh tranh. **SETNX** không tự tạo cơ chế exactly-once cho cả quy trình liên quan nhiều hệ thống.
+This assumes **commands** operates on an open connection. In real apps, attach a TTL for temporary locks and control deletion/updates under competing workers. **SETNX** alone does not create end-to-end exactly-once semantics across multiple systems.
 
-### 4.2. Ghi vào bộ nhớ, replica và đĩa là các tầng khác nhau
+### 4.2. Memory Writes, Replicas, and Disk Are Separate Layers
 
-Redis thường xử lý lệnh trên bộ nhớ, còn độ bền vững phụ thuộc cấu hình **RDB snapshot**, **AOF**, replication và cơ chế failover. Những thiết lập này trả lời các câu hỏi khác nhau:
+Redis typically processes commands in memory, while durability depends on **RDB snapshots**, **AOF**, replication, and failover setup. These mechanisms answer different questions:
 
-- **RDB** ghi snapshot theo lịch/sự kiện cấu hình; có thể mất các thay đổi sau snapshot gần nhất khi máy chủ gặp sự cố.
-- **AOF** ghi các thao tác theo chính sách append và fsync; độ rủi ro mất ghi phụ thuộc thiết lập như appendfsync và tình trạng hạ tầng.
-- **Replication** cho phép replica nhận trạng thái từ primary; replication thông thường không biến mọi thao tác thành một giao dịch ghi đồng bộ bền vững trên mọi node.
-- **WAIT** có thể đợi một số replica xác nhận đã nhận các lệnh ghi trước đó trên connection theo semantics của lệnh; kết quả là **số replica xác nhận**, không phải bằng chứng mọi replica đã fsync hoặc chắc chắn không mất ghi sau failover.
-- **WAITAOF**, trên các phiên bản Redis hỗ trợ, có thể đợi các điều kiện AOF/fsync ở local và replica theo tham số; phải kiểm tra phiên bản, cấu hình AOF và giá trị trả về. Nó vẫn không thay thế backup hoặc bảo đảm vượt mọi sự cố.
+- **RDB** writes snapshots on schedule/conditions; changes since the latest snapshot can be lost on crash.
+- **AOF** appends operations per append/fsync policy; write-loss exposure depends on settings like `appendfsync` and infrastructure health.
+- **Replication** streams state from primary to replicas; standard replication does not turn every command into a synchronous multi-node durable commit.
+- **WAIT** waits for a number of replicas to acknowledge receiving prior write commands on the connection per command semantics; it returns **replica count acknowledged**, not proof replicas fsynced or that failovers never lose writes.
+- **WAITAOF**, on supported Redis versions, waits for local and replica AOF/fsync conditions per parameters; verify version, AOF config, and return values. It still does not replace backups or survive every outage.
 
-Ví dụ về ý nghĩa của các phản hồi:
+Examples of interpreting responses:
 
-| Phản hồi | Có thể kết luận | Không thể tự kết luận |
+| Response | What can be concluded | What cannot be assumed |
 | --- | --- | --- |
-| **SET → OK** | Lệnh đã được thực thi và phản hồi thành công trên server đã kết nối | Replica đã nhận đủ, AOF đã fsync, ghi không thể mất |
-| **WAIT 1 ... → 1** | Có 1 replica đáp ứng điều kiện chờ replication của lệnh | Ghi đã bền vững trên đĩa replica hoặc failover luôn giữ được ghi |
-| **DEL → 0** | Lệnh không xóa được key nào tại thời điểm thực thi | Đã xảy ra lỗi ghi, hay key chưa bao giờ tồn tại |
-| **INCR → 7** | Server báo giá trị bộ đếm sau lệnh | Chạy lại INCR sau timeout sẽ vẫn là 7 |
+| **SET → OK** | Command executed and returned success on connected server | Replicas received it, AOF fsynced, write cannot be lost |
+| **WAIT 1 ... → 1** | 1 replica satisfied the command's replication wait | Write is fsynced on replica disk or guaranteed to survive every failover |
+| **DEL → 0** | Command deleted zero keys at execution time | Write error occurred, or key never existed |
+| **INCR → 7** | Server reported counter value after command | Retrying INCR after timeout will still yield 7 |
 
-Đối với cache có thể tái tạo, một mức ghi nhận thấp có thể phù hợp. Với session, quota hoặc trạng thái nghiệp vụ quan trọng, hãy xác định rõ mức mất dữ liệu được chấp nhận và liệu Redis có phải **nguồn dữ liệu chính** hay chỉ là projection/cache.
+For rebuildable caches, weaker acknowledgment is often appropriate. For sessions, quotas, or critical business state, explicitly define acceptable data loss and whether Redis is an **authoritative source** or merely a projection/cache.
 
-## 5. Cassandra: ghi bình thường không trả matchedCount
+## 5. Cassandra: Normal Writes Do Not Return `matchedCount`
 
-Cassandra tổ chức dữ liệu theo partition key và clustering columns. Với **INSERT** hoặc **UPDATE** thông thường, một câu lệnh CQL được thực thi thành công **không trả số hàng đã khớp/đã thay đổi** giống MongoDB. Nhiều thao tác có semantics **upsert**: UPDATE theo khóa chính có thể tạo dữ liệu ở khóa chưa tồn tại.
+Cassandra organizes data by partition keys and clustering columns. For normal **INSERT** or **UPDATE** statements, a successful CQL write **does not return matched or modified row counts** like MongoDB. Most writes have **upsert semantics**: `UPDATE` by primary key can create data at an unused key.
 
-### 5.1. Ghi theo khóa với consistency level
+### 5.1. Keyed Writes with Consistency Level
 
-Ví dụ giả sử bảng:
+Example table:
 
 ~~~sql
 CREATE TABLE shop.order_state (
@@ -267,7 +267,7 @@ CREATE TABLE shop.order_state (
 );
 ~~~
 
-Ứng dụng Java dùng Apache Cassandra Java Driver:
+Java application using the Apache Cassandra Java Driver:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -275,7 +275,7 @@ import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import java.util.UUID;
 
-// session là CqlSession dùng chung, có kết nối tới cluster.
+// session is a shared CqlSession connected to the cluster.
 UUID orderId = UUID.fromString(
     "6f9f2d4e-94d3-47bd-94a4-55853e534d35");
 
@@ -287,16 +287,16 @@ SimpleStatement statement = SimpleStatement.builder(
     .build();
 
 session.execute(statement);
-// Không có matchedCount hoặc modifiedCount kiểu MongoDB.
+// No MongoDB-style matchedCount or modifiedCount.
 ~~~
 
-Nếu lệnh thành công theo **QUORUM**, điều đó nói thao tác đã đạt điều kiện phản hồi ở số replica cần thiết theo consistency level được chọn. Nó **không chứng minh** hàng đã tồn tại trước khi UPDATE, nội dung trước đó khác **PAID**, hoặc một truy vấn ở mọi vùng sẽ thấy cùng kết quả tức thì.
+Succeeding at **QUORUM** means the write satisfied response thresholds across the required replicas for that consistency level. It **does not prove** the row existed prior to UPDATE, that the prior value differed from **PAID**, or that queries in every region immediately observe the same result.
 
-Kết quả ghi Cassandra còn phụ thuộc replication factor, topology, tình trạng node và cấu hình durability của table/commit log. Cassandra thường ghi dữ liệu vào memtable và commit log theo cơ chế cấu hình; việc được xác nhận ở **ONE**, **QUORUM**, **LOCAL_QUORUM** hay **ALL** không được diễn giải độc lập khỏi mức replication và cơ chế flush/commit log. Khi đánh giá khả năng mất dữ liệu phải xét cả chính sách commit log sync và khả năng phục hồi.
+Cassandra write outcomes also depend on replication factor, topology, node health, and table/commit-log durability settings. Cassandra writes to memtable and commit log per configuration; acknowledgment at **ONE**, **QUORUM**, **LOCAL_QUORUM**, or **ALL** cannot be interpreted independently of replication factor and commit-log flush/sync policies when evaluating data loss.
 
-### 5.2. Nếu cần biết điều kiện đã khớp: conditional write/LWT
+### 5.2. When Condition Checks Are Needed: Conditional Write / LWT
 
-Cassandra có **Lightweight Transactions (LWT)** cho các ghi có điều kiện, ví dụ chỉ đổi từ **PENDING** sang **PAID**:
+Cassandra provides **Lightweight Transactions (LWT)** for conditional writes, such as transitioning strictly from **PENDING** to **PAID**:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
@@ -312,33 +312,33 @@ ResultSet result = session.execute(
 );
 
 if (result.wasApplied()) {
-    System.out.println("Điều kiện được áp dụng");
+    System.out.println("Condition applied");
 } else {
-    System.out.println("Điều kiện không được áp dụng");
+    System.out.println("Condition not applied");
 }
 ~~~
 
-**wasApplied()** trả về ý nghĩa của thao tác có điều kiện; không phải “số hàng đã sửa” hay “đã bền vững trên mọi node”. Nếu điều kiện không được áp dụng, cần quyết định đó là xung đột phiên bản, trạng thái đã chuyển từ trước hay khóa chưa có. Có thể đọc giá trị hiện tại từ kết quả LWT/đọc bổ sung theo API và nhu cầu.
+**wasApplied()** reports the conditional check outcome—not "modified row count" or "durable on every node". When not applied, decide whether it was a version conflict, prior transition, or missing key; you can read current values returned in the LWT result or perform follow-up reads per API and needs.
 
-LWT có chi phí đồng thuận cao hơn ghi thông thường và cần cấu hình serial consistency khi phù hợp; không dùng nó cho tất cả câu ghi chỉ để có một cờ boolean. Nếu yêu cầu là **chèn lần đầu**, có thể dùng **INSERT ... IF NOT EXISTS**; phải xác định khóa chính và xử lý retry dựa trên cùng một ID ổn định.
+LWT carries higher consensus cost than ordinary writes and requires appropriate serial consistency; never enable it on every write just to get a boolean flag. For **first-time insertion**, use **INSERT ... IF NOT EXISTS**; define the primary key and handle retries with the same stable ID.
 
-### 5.3. Đọc sau ghi và mức nhất quán
+### 5.3. Read-After-Write and Consistency Levels
 
-Cassandra cho phép chọn consistency level của mỗi thao tác. Với replication factor **RF**, một cấu hình quorum đọc và quorum ghi có thể tạo giao nhau của các replica khi tổng ngưỡng phù hợp (**R + W > RF**) trong mô hình áp dụng. Tuy nhiên, điều kiện lý thuyết đó không thay thế kiểm tra topology, tính năng, concurrent updates, repair và semantics của từng mức consistency. Đừng suy rằng ghi QUORUM rồi đọc ONE từ bất kỳ node nào luôn thấy dữ liệu mới nhất.
+Cassandra lets you configure consistency per operation. With replication factor **RF**, quorum reads and quorum writes can overlap replicas when the threshold condition (**R + W > RF**) holds in the applicable topology. However, that formula does not replace verifying topology, concurrent updates, repairs, and exact consistency semantics. Never assume writing at QUORUM and reading at ONE from any node always returns the latest data.
 
-## 6. Neo4j: query summary nói về thao tác, commit nói về giao dịch
+## 6. Neo4j: Query Summary Reflects Operations, Commit Reflects Transaction
 
-Neo4j Java Driver trả về **ResultSummary** và **SummaryCounters** cho lệnh Cypher. Các bộ đếm có thể bao gồm số node/relationship được tạo hoặc xóa, property được set, label được thêm và chỉ báo có cập nhật.
+The Neo4j Java Driver exposes **ResultSummary** and **SummaryCounters** for Cypher execution. Counters cover created/deleted nodes and relationships, properties set, labels added, and an update indicator.
 
-| Thông tin | Diễn giải | Không nên suy ra |
+| Field | Interpretation | What must not be assumed |
 | --- | --- | --- |
-| **nodesCreated()** | Số node được tạo bởi câu truy vấn | Tổng số node khớp điều kiện MATCH |
-| **relationshipsCreated()** | Số relationship được tạo | Tổng số quan hệ được truy vấn hoặc thay đổi khác |
-| **propertiesSet()** | Số thao tác đặt property được bộ đếm báo cáo | Mọi giá trị property chắc chắn khác giá trị trước đó |
-| **containsUpdates()** | Câu truy vấn có thực hiện các loại cập nhật được theo dõi | Dữ liệu đã bền vững ở mọi replica hoặc ứng dụng khác đã đọc được |
-| **Giao dịch commit thành công** | Transaction đã được Neo4j xác nhận commit theo semantics và cấu hình triển khai | Không cần quan tâm tới backup, replication, đọc từ bản sao hay sự cố diện rộng |
+| **nodesCreated()** | Nodes created by the query | Total nodes matched by MATCH |
+| **relationshipsCreated()** | Relationships created | Total relationships queried or other mutations |
+| **propertiesSet()** | Number of property-set operations reported | Every property actually changed from its prior value |
+| **containsUpdates()** | Whether the query performed tracked updates | Data is durable on every replica or readable elsewhere |
+| **Transaction committed** | Transaction committed by Neo4j per deployment semantics | No need to consider backups, replication, replica reads, or wide outages |
 
-### 6.1. Java Driver: nhận counters sau giao dịch
+### 6.1. Java Driver: Reading Counters After Transaction
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -346,7 +346,7 @@ import org.neo4j.driver.Session;
 import org.neo4j.driver.Values;
 import org.neo4j.driver.summary.SummaryCounters;
 
-// neo4jDriver được tạo và quản lý ở cấp ứng dụng.
+// neo4jDriver is created and managed at the application level.
 try (Session session = neo4jDriver.session()) {
     SummaryCounters counters = session.executeWrite(tx ->
         tx.run(
@@ -366,11 +366,11 @@ try (Session session = neo4jDriver.session()) {
 }
 ~~~
 
-Trong **executeWrite**, callback chạy trong managed transaction; driver chỉ trả kết quả từ **executeWrite** sau khi transaction được thực thi/commit thành công theo API. Nếu commit thất bại, có thể nhận exception hoặc cơ chế retry của driver; counters được tạo bên trong callback **chưa phải kết luận cuối cùng** trước khi commit.
+In **executeWrite**, the callback runs inside a managed transaction; `executeWrite` returns only after the API executes/commits the transaction. If commit fails, you may get an exception or driver retry; counters inspected inside the callback **are not final** until commit completes.
 
-**MERGE** có thể tìm thấy node đã tồn tại hoặc tạo node mới; **nodesCreated = 0** không đồng nghĩa không có node phù hợp. **propertiesSet** phản ánh tác vụ đặt property do truy vấn thực hiện, không phải phép so sánh domain bảo đảm giá trị thay đổi. Nếu nghiệp vụ phải phân biệt “đã tồn tại” với “được tạo mới”, thiết kế câu Cypher trả về thông tin phù hợp và bảo đảm constraint duy nhất cho **Order.id**.
+**MERGE** can match an existing node or create a new one; **nodesCreated = 0** does not mean no matching node existed. **propertiesSet** counts property assignments executed by the query, not domain-level diffs proving values changed. If business logic must distinguish "already existed" from "newly created", design the Cypher `RETURN` clause explicitly and enforce uniqueness constraints on **Order.id**.
 
-### 6.2. Đếm các node khớp phải được truy vấn rõ
+### 6.2. Counting Matched Nodes Must Be Queried Explicitly
 
 ~~~cypher
 MATCH (o:Order {id: $id})
@@ -378,86 +378,86 @@ SET o.status = $status
 RETURN count(o) AS matched;
 ~~~
 
-Truy vấn trả một giá trị **matched** về số node được MATCH trong phạm vi query. Với ràng buộc duy nhất trên **Order.id**, con số kỳ vọng là 0 hoặc 1. Đây là thông tin nghiệp vụ được yêu cầu bằng **RETURN**, khác với **SummaryCounters.propertiesSet()**.
+This query returns **matched** counting nodes matched by `MATCH` within the query scope. With a uniqueness constraint on **Order.id**, expected values are `0` or `1`. This is business data requested via **RETURN**, distinct from **SummaryCounters.propertiesSet()**.
 
-Neo4j hỗ trợ transaction graph, nhưng ứng dụng vẫn phải xem vùng dữ liệu, cấu hình cluster, routing và chính sách đọc khi đánh giá visibility sau commit. Nếu callback transaction có tác dụng phụ bên ngoài database như gửi email hoặc xuất message, cơ chế retry có thể thực thi callback nhiều lần; đặt tác dụng phụ đó sau commit hoặc dùng outbox/idempotency theo thiết kế.
+Neo4j supports graph transactions, yet applications still must evaluate data placement, cluster configuration, routing, and read policies for post-commit visibility. If a transaction callback performs external side effects like sending email or publishing messages, driver retries can execute them multiple times; move external effects post-commit or use outbox/idempotency patterns.
 
-## 7. Đặt bốn hệ cạnh nhau: hỏi đúng những gì API thực sự trả
+## 7. Comparing All Four Stores: Ask Only What Each API Truly Reports
 
-| Hệ | Kết quả ghi thông thường | Có báo matched/modified? | Cơ chế liên quan độ bền vững | Điểm cần kiểm soát trong Java |
+| Store | Typical write result | Reports matched/modified? | Durability-related mechanisms | What to control in Java |
 | --- | --- | --- | --- | --- |
-| **MongoDB** | UpdateResult/DeleteResult, exception, write concern | Có bộ đếm matched/modified cho update được acknowledge | Write concern, majority, journal, replication/backup | Kiểm tra wasAcknowledged, counts, upsertedId và lỗi write concern; chọn read/write concern |
-| **Redis** | OK, số key/field, giá trị trả theo từng lệnh | Không có chuẩn chung; mỗi lệnh có semantics riêng | RDB/AOF, replication, WAIT/WAITAOF theo hỗ trợ | Phân biệt OK và thay đổi, đặt NX/XX khi cần, xử lý retry của lệnh không idempotent |
-| **Cassandra** | Lệnh thành công theo consistency level hoặc exception | Ghi thường không; LWT có wasApplied | Replication, consistency, commit log/flush, repair/backup | Chọn CL, hiểu upsert và LWT, không diễn giải execute thành modifiedCount |
-| **Neo4j** | Transaction success, ResultSummary/SummaryCounters | Counters cho thao tác, MATCH cần RETURN nếu muốn đếm | Transaction log, commit/cluster/backup theo cấu hình | Kết thúc transaction và consume result, phân biệt counters với số node matched và trạng thái commit |
+| **MongoDB** | UpdateResult/DeleteResult, exceptions, write concern | Matched/modified counts for acknowledged updates | Write concern, majority, journal, replication/backups | Check `wasAcknowledged`, counts, `upsertedId`, and writeConcernErrors; select read/write concern |
+| **Redis** | OK, key/field counts, command-specific values | No unified standard; each command has own semantics | RDB/AOF, replication, WAIT/WAITAOF where supported | Distinguish OK from mutation, use NX/XX as needed, handle retries on non-idempotent commands |
+| **Cassandra** | Success per consistency level or exception | Normal writes no; LWT provides `wasApplied` | Replication, consistency, commit log/flush, repair/backups | Choose CL, understand upsert and LWT, never treat `execute` as `modifiedCount` |
+| **Neo4j** | Transaction success, ResultSummary/SummaryCounters | Counters for ops; `MATCH` needs `RETURN` to count | Transaction log, commit/cluster/backups per config | Complete transaction and consume result; separate counters from matched nodes and commit state |
 
-Một **phản hồi của driver** là dữ liệu để service quyết định, chứ chưa phải một hợp đồng nghiệp vụ hoàn chỉnh. Chẳng hạn:
+A **driver response** provides input for service decisions, not a complete business contract by itself. For instance:
 
-- HTTP **201 Created** nên gắn với điều kiện tạo mới thực sự được xác nhận; **upsert** trên bản ghi cũ không tự động là “created”.
-- HTTP **200 OK/204 No Content** có thể dùng cho thao tác đặt trạng thái idempotent nếu hợp đồng API chấp nhận “giá trị đã như mong muốn”.
-- HTTP **202 Accepted** thường nói yêu cầu đã được nhận để xử lý tiếp, không nói công việc bất đồng bộ đã hoàn thành hoặc bền vững. Nếu dùng queue, phải xem queue có ghi nhận bền vững chưa.
-- HTTP **409 Conflict** có thể phù hợp khi compare-and-set hoặc conditional write không thỏa điều kiện; phải xác định nguyên nhân và dữ liệu cạnh tranh.
-- HTTP **5xx/timeout** nói request không hoàn tất thành công theo đường quan sát của client; thao tác phía database có thể đã diễn ra.
+- HTTP **201 Created** should correspond to confirmed new creation; an **upsert** hitting an existing record is not automatically "created".
+- HTTP **200 OK/204 No Content** can suit idempotent state-setting operations if the API contract accepts "already in desired state".
+- HTTP **202 Accepted** means the request was accepted for further processing, not that async work finished or became durable. When queuing, verify queue persistence guarantees.
+- HTTP **409 Conflict** fits when CAS or conditional writes fail preconditions; identify the cause and competing data.
+- HTTP **5xx/timeout** indicates the request did not finish cleanly from the client's perspective; database writes may already have occurred.
 
-## 8. Acknowledgment, durability và visibility là ba góc nhìn khác nhau
+## 8. Acknowledgment, Durability, and Visibility Are Three Different Lenses
 
-Giả sử một request Java đã nhận ACK từ database. Một service khác lập tức đọc theo ID nhưng nhận giá trị cũ. Điều đó có thể xảy ra nếu đọc từ replica chưa cập nhật, cache còn dữ liệu cũ, hoặc mức consistency đọc/ghi không bảo đảm read-after-write trong trường hợp đó.
+Suppose a Java request receives an ACK from the database. Another service immediately reads by ID and gets the old value. This can happen if it reads from a lagging replica, hits a stale cache, or uses read/write consistency levels that do not guarantee read-after-write in that path.
 
-| Thuộc tính | Câu hỏi nên hỏi |
+| Property | Question to ask |
 | --- | --- |
-| **Acknowledgment** | Có bao nhiêu node/điều kiện đã xác nhận lệnh? |
-| **Durability** | Dữ liệu sẽ còn sau những loại crash, mất node hoặc mất vùng nào? Đã journal/fsync hay backup theo yêu cầu? |
-| **Visibility** | Những lần đọc nào, ở vùng/node nào và sau bao lâu thấy kết quả? |
-| **Atomicity** | Nếu nhiều thay đổi thuộc một đơn vị nghiệp vụ, có thể xảy ra trạng thái dở dang không? |
-| **Idempotency** | Gửi lại cùng một yêu cầu có tạo thêm tác dụng phụ không? |
+| **Acknowledgment** | How many nodes/criteria confirmed the command? |
+| **Durability** | Across which crash types, node losses, or region outages will data survive? Were journal/fsync/backups configured as required? |
+| **Visibility** | Which reads, in which regions/nodes, and after how long will see the result? |
+| **Atomicity** | If multiple changes belong to one business unit, can partial state become visible? |
+| **Idempotency** | Does resending the same request create extra side effects? |
 
-**Đọc lại ngay sau ghi** không phải phép thử durability đầy đủ. Nếu đọc trả giá trị mới, điều đó chứng minh một đường đọc nhìn thấy giá trị tại thời điểm kiểm tra; không chứng minh dữ liệu sống sót khi server mất điện hoặc cả cluster bị xóa. Ngược lại, một phản hồi ghi bền vững theo chính sách không tự bảo đảm đường đọc qua cache luôn mới nhất.
+**Reading back right after writing** is not a complete durability test. Observing the new value proves one read path saw it at check time; it does not prove data survives power loss or cluster failure. Conversely, a durable write confirmation does not guarantee cached read paths reflect it immediately.
 
-### Transaction và nhiều nguồn dữ liệu
+### Transactions and Multiple Datastores
 
-Transaction của một engine có phạm vi cụ thể. Việc dùng MongoDB, Redis, Cassandra và Neo4j trong cùng một service Java **không tự tạo giao dịch nguyên tử xuyên bốn hệ**.
+An engine's transaction applies within its specific boundary. Using MongoDB, Redis, Cassandra, and Neo4j in one Java service **does not automatically create an atomic transaction across all four stores**.
 
-Ví dụ service ghi đơn hàng ở MongoDB rồi cập nhật cache Redis. MongoDB trả ACK, Redis bị timeout. Nếu MongoDB là nguồn dữ liệu chính và Redis chỉ là cache, chính sách có thể cho phép hoàn tất nghiệp vụ rồi lên lịch xóa/tái tạo cache. Với dữ liệu thanh toán, cần quy trình idempotency và đối soát chặt hơn. Không dùng **@Transactional** của Spring như lời hứa có một commit chung giữa các engine nếu không có một cơ chế transaction phân tán thích hợp.
+For example, the service writes an order to MongoDB and then updates a Redis cache. MongoDB returns ACK, Redis times out. If MongoDB is authoritative and Redis is only a cache, policy may allow completing the business action and scheduling cache invalidation/rebuild. For payment data, stricter idempotency and reconciliation are required. Never treat Spring's **@Transactional** as a promise of cross-engine commit without an appropriate distributed transaction mechanism.
 
-## 9. Timeout khi ghi: kết quả có thể đã xảy ra nhưng client không biết
+## 9. Write Timeouts: The Effect May Have Happened Without Client Knowledge
 
-Đường đi đơn giản:
+Simple sequence:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Java Service
     participant D as DB Driver
     participant S as DB Server
-    A->>D: Ghi order-42
-    D->>S: Gửi lệnh
-    S->>S: Thực hiện ghi
-    S--xD: Phản hồi bị mất / timeout
-    D-->>A: Exception / kết quả chưa rõ
-    Note over A,S: Server có thể đã ghi dù Java chưa nhận ACK
+    A->>D: Write order-42
+    D->>S: Send command
+    S->>S: Execute write
+    S--xD: Response lost / timeout
+    D-->>A: Exception / indeterminate result
+    Note over A,S: Server may have written even without Java receiving ACK
 ~~~
 
-Nếu thao tác là **INCR**, thêm sự kiện mới với ID mới mỗi lần hoặc phát thông báo, retry mù quáng có thể tạo tác dụng hai lần. Với thao tác **đặt trạng thái theo ID cố định**, retry thường dễ thiết kế an toàn hơn nhưng vẫn phải xem điều kiện cạnh tranh và semantics của engine.
+If the operation is **INCR**, inserting an event with a fresh ID each time, or sending a notification, blind retries can apply the effect twice. For **setting status by fixed ID**, safe retries are easier to design, though concurrency conditions and engine semantics still matter.
 
-### 9.1. Phân loại thao tác theo khả năng retry
+### 9.1. Classifying Operations by Retry Safety
 
-| Loại ghi | Ví dụ | Hướng xử lý khi timeout |
+| Write type | Example | Timeout handling approach |
 | --- | --- | --- |
-| **Idempotent theo khóa và giá trị** | Đặt **status = PAID** cho cùng orderId, với điều kiện phù hợp | Retry giới hạn hoặc đọc/đối soát, tránh ghi đè trạng thái mới hơn |
-| **Create-if-absent** | Redis **SET NX**, Cassandra **IF NOT EXISTS**, MongoDB insert với unique ID | Gửi lại cùng ID/operation key, coi xung đột phù hợp là dấu hiệu cần kiểm tra kết quả cũ |
-| **Không idempotent** | Redis **INCR**, thêm event với ID tạo mới mỗi lần, trừ tiền không có khóa nghiệp vụ | Không retry mù; dùng operationId, deduplication, transaction/outbox nếu cần |
-| **Transaction nhiều thao tác** | Cập nhật nhiều document/relationship | Theo đúng quy tắc retry và trạng thái commit của driver/engine; kiểm tra tác dụng ngoài DB |
+| **Key-and-value idempotent** | Set **status = PAID** for same `orderId` with proper conditions | Bounded retry or read/reconcile, avoiding overwriting newer state |
+| **Create-if-absent** | Redis **SET NX**, Cassandra **IF NOT EXISTS**, MongoDB insert with unique ID | Resend with same ID/operation key; treat matching conflict as signal to check prior result |
+| **Non-idempotent** | Redis **INCR**, appending events with newly generated IDs, unkeyed balance deductions | Never retry blindly; use `operationId`, deduplication, transaction/outbox if needed |
+| **Multi-operation transaction** | Mutating multiple documents/relationships | Follow driver/engine retry and commit rules; guard external effects |
 
-Các driver có thể tự retry một phần thao tác theo loại lỗi và cấu hình. Không chồng thêm retry ở Spring/application mà không hiểu retry của driver; hai tầng retry có thể nhân số lần thực thi và kéo dài latency. Đặt **deadline tổng thể**, backoff, giới hạn số lần và quan sát được attempt count.
+Drivers may automatically retry certain operations depending on error type and settings. Do not layer Spring/application retries on top without understanding driver retries; stacked retries multiply execution attempts and inflate latency. Enforce an **overall deadline**, backoff, bounded attempts, and observable attempt counts.
 
-### 9.2. Lưu operationId và kết quả nghiệp vụ
+### 9.2. Persisting `operationId` and Business Outcomes
 
-Với endpoint tạo thanh toán, một thiết kế có thể yêu cầu client gửi **idempotencyKey** ổn định. Server lưu kết quả của thao tác theo key đó bằng cơ chế atomicity/uniqueness phù hợp với nguồn dữ liệu chính. Khi request lặp lại, server trả cùng kết quả hoặc báo rằng thao tác đang xử lý.
+For payment-creation endpoints, a design may require clients to send a stable **idempotencyKey**. The server stores the operation outcome under that key using the primary datastore's atomicity/uniqueness mechanisms. On repeated requests, the server returns the stored result or indicates processing is in progress.
 
-Một idempotency key **không tự giải quyết** ghi đồng thời nếu hai request cùng thấy “chưa có khóa” rồi đều thực thi. Cần ràng buộc duy nhất hoặc lệnh có điều kiện ở engine, cùng logic xử lý lỗi và khả năng khôi phục khi request đầu bị mất phản hồi.
+An idempotency key **does not solve concurrent writes by itself** if two requests both see "key absent" and proceed to execute. Engine-level unique constraints or conditional writes, plus error handling and recovery logic for lost responses, are required.
 
-## 10. Mô hình trạng thái phản hồi của ứng dụng
+## 10. Application Response State Model
 
-Thay vì trả về một cờ **boolean success** không có ngữ nghĩa, service có thể dùng kết quả có tên rõ:
+Instead of returning an uninformative **boolean success**, services can expose explicit outcomes:
 
 ~~~java
 public enum WriteOutcome {
@@ -470,89 +470,89 @@ public enum WriteOutcome {
 }
 ~~~
 
-Enum minh họa **ý nghĩa nghiệp vụ**, không ánh xạ trực tiếp một-một với số đếm của tất cả hệ NoSQL. Adapter hoặc application service phải kết hợp kết quả từ engine, điều kiện ban đầu, transaction và các bước đọc/đối soát để đưa ra outcome đáng tin cậy.
+This enum illustrates **business semantics**, rather than mapping 1-to-1 to counters across all NoSQL engines. The adapter or application service combines engine feedback, initial preconditions, transactions, and readback/reconciliation to produce reliable outcomes.
 
-Ví dụ, MongoDB **matched = 1, modified = 0** có thể là **ALREADY_IN_TARGET_STATE** khi lệnh chỉ đặt một field về giá trị yêu cầu; nhưng nếu lệnh có nhiều phép update, giá trị bằng nhau, hoặc điều kiện tương tranh phức tạp, không thể luôn gán như vậy mà không kiểm chứng trạng thái.
+For example, MongoDB **matched = 1, modified = 0** can map to **ALREADY_IN_TARGET_STATE** when setting a single field to its target value; however, if the command has multiple updates, identical values, or complex concurrent conditions, you cannot always infer that without verifying state.
 
-Với Cassandra UPDATE thường, một ACK thành công không đủ để phân biệt **UPDATED** và **CREATED** vì upsert semantics. Nếu API cần phân biệt hai tình huống, thiết kế schema và conditional write phù hợp. Với Neo4j, một **MERGE** có thể tạo node hoặc dùng node cũ; muốn báo **CREATED** phải xác định điều đó từ dữ liệu truy vấn và constraint trong transaction.
+With ordinary Cassandra UPDATEs, a successful ACK cannot distinguish **UPDATED** from **CREATED** due to upsert semantics. If the API needs that distinction, design schema and conditional writes accordingly. In Neo4j, a **MERGE** may reuse an existing node or create one; reporting **CREATED** requires checking query outputs and constraints inside the transaction.
 
-## 11. Cách chọn mức ghi nhận theo mức độ quan trọng
+## 11. Choosing Acknowledgment Levels by Data Criticality
 
-| Loại dữ liệu | Mục tiêu điển hình | Cần xem xét khi thiết kế |
+| Data category | Typical goal | Design considerations |
 | --- | --- | --- |
-| **Cache tái tạo được** | Độ trễ thấp, chịu được mất một số key | Redis SET/TTL, eviction, warm-up, hành vi cache miss |
-| **Session hoặc token thu hồi** | Không dùng lại sau thu hồi, bảo đảm truy cập phù hợp | TTL/expiration, consistency của đường đọc, replication, cách kiểm tra quyền khi cache lỗi |
-| **Dữ liệu nghiệp vụ chính** | Không mất thay đổi đã xác nhận vượt mức RPO chấp nhận | Write concern/consistency, transaction, backup và diễn tập failover |
-| **Sự kiện cần xử lý đúng một lần về mặt nghiệp vụ** | Không bỏ/lặp tác dụng dù delivery có thể lặp | ID bất biến, idempotency, deduplication, outbox, replay/đối soát |
-| **Dữ liệu tài chính hoặc yêu cầu kiểm toán** | Khả năng chứng minh trạng thái và khôi phục cao | Ghi nhận mạnh theo khả năng engine, immutable audit/event, đối soát, RPO/RTO, thử sự cố |
+| **Rebuildable cache** | Low latency, tolerates occasional key loss | Redis SET/TTL, eviction, warm-up, cache-miss behavior |
+| **Sessions or revocable tokens** | Must not be reused after revocation; consistent access | TTL/expiration, read-path consistency, replication, permission checks on cache error |
+| **Core business data** | Zero confirmed-write loss beyond acceptable RPO | Write concern/consistency, transactions, backups, failover drills |
+| **Business once-only events** | No dropped/duplicated effects despite duplicate delivery | Immutable IDs, idempotency, deduplication, outbox, replay/reconciliation |
+| **Financial or audit-regulated data** | High state provability and recovery | Strongest engine ack, immutable audit/events, reconciliation, RPO/RTO, chaos testing |
 
-Không chọn mức bảo đảm chỉ theo tên “NoSQL” hoặc chỉ theo API driver. Với MongoDB cần xem **write concern**; Redis xem **persistence và replication**; Cassandra xem **consistency level cùng replication/commit log**; Neo4j xem **transaction commit, topology và replication**. Hãy chốt những loại lỗi cần chịu được, đo latency/throughput và xác minh bằng bài kiểm tra khôi phục.
+Never pick guarantees solely from the label "NoSQL" or driver defaults. In MongoDB examine **write concern**; in Redis examine **persistence and replication**; in Cassandra examine **consistency level alongside replication/commit log**; in Neo4j examine **transaction commit, topology, and replication**. Define tolerated failure classes, benchmark latency/throughput, and verify with recovery drills.
 
-## 12. Kiểm thử phản hồi và lỗi ghi
+## 12. Testing Write Feedback and Failures
 
-Một bộ kiểm thử cần gồm cả logic Java lẫn engine thực:
+Test suites must exercise both Java logic and real engines:
 
-| Trường hợp | Điều cần chứng minh |
+| Case | What to prove |
 | --- | --- |
-| Ghi giá trị mới vào bản ghi tồn tại | Phản hồi được phân loại chính xác; dữ liệu sau ghi đúng |
-| Ghi lại đúng giá trị cũ | Không hiểu modified=0 là lỗi hay không tìm thấy |
-| Filter không khớp | Không báo thành công nghiệp vụ khi không có tác động mong muốn |
-| Upsert | Phân biệt insert mới với update cũ |
-| Cassandra conditional write thất bại | **wasApplied=false** được xử lý là điều kiện không thỏa, không phải timeout |
-| Redis SET NX khi key đã tồn tại | Không báo “created” nếu lệnh không đặt key |
-| Neo4j MERGE node đã tồn tại | Không dùng nodesCreated=0 để kết luận không có đối tượng |
-| Timeout sau khi server đã thực hiện ghi | Retry không sinh thêm tác dụng nghiệp vụ; có cơ chế đối soát |
-| Failover và mất replica | Dữ liệu tồn tại/đọc thấy ở mức yêu cầu; RPO/RTO được đo |
-| Nhiều ghi cạnh tranh | Không có lost update hoặc vi phạm bất biến nghiệp vụ |
+| Write new value to existing record | Response classified accurately; stored data matches |
+| Rewrite identical prior value | `modified=0` is not misread as error or not-found |
+| Unmatched filter | Never reports business success when intended effect did not occur |
+| Upsert | Separates newly inserted records from updated existing records |
+| Failed Cassandra conditional write | **wasApplied=false** handled as unmet precondition, not timeout |
+| Redis SET NX when key exists | Does not report "created" when key was not set |
+| Neo4j MERGE on existing node | Does not treat `nodesCreated=0` as object missing |
+| Timeout after server wrote | Retries produce zero duplicate business effects; reconciliation works |
+| Failover and replica loss | Data survives/is visible as required; RPO/RTO measured |
+| Concurrent writes | No lost updates or violated business invariants |
 
-### Thử nghiệm tình huống MongoDB
+### MongoDB Scenario Walkthrough
 
-Với collection **orders** và **_id** cố định:
+With collection **orders** and a fixed **_id**:
 
-1. Chèn document trạng thái **PENDING**.
-2. **updateOne** sang **PAID**; kỳ vọng matched = 1, modified = 1 ở dữ liệu đơn giản.
-3. Chạy cùng update lần nữa; kỳ vọng matched = 1, modified = 0 nếu giá trị đã trùng.
-4. Đổi ID sang không tồn tại và tắt upsert; kỳ vọng matched = 0.
-5. Bật upsert cho ID mới; kiểm tra **upsertedId** và document được tạo.
-6. Thử lỗi mạng giữa ghi/phản hồi trong môi trường kiểm thử; không khẳng định câu lệnh không thực thi chỉ vì driver timeout.
+1. Insert document with status **PENDING**.
+2. **updateOne** to **PAID**; expect `matched = 1`, `modified = 1` on clean data.
+3. Repeat the same update; expect `matched = 1`, `modified = 0` since value already matches.
+4. Change ID to non-existent with upsert disabled; expect `matched = 0`.
+5. Enable upsert for a new ID; verify **upsertedId** and created document.
+6. Inject network failure between write and response in a test environment; never assume the command failed to execute solely because the driver timed out.
 
-Những kiểm tra này xác minh ý nghĩa của result, chưa phải thử nghiệm durability. Muốn đánh giá durability cần mô phỏng loại sự cố nằm trong phạm vi cho phép, kiểm tra tình trạng replica, journal/commit log/AOF và phục hồi.
+These checks verify result semantics, not durability. Testing durability requires simulating in-scope crashes, inspecting replicas, journals/commit logs/AOF, and verifying recovery.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercises
 
-**Câu 1 — MongoDB.** Một lần cập nhật trả **matchedCount = 1**, **modifiedCount = 0**, **wasAcknowledged = true**. API trả lỗi 404 “không tìm thấy”. Nhận định này sai ở đâu?
+**Question 1 — MongoDB.** An update returns **matchedCount = 1**, **modifiedCount = 0**, **wasAcknowledged = true**. The API returns 404 "not found". Where is this reasoning wrong?
 
-**Câu 2 — Upsert.** Lệnh MongoDB updateOne có **upsert = true**, trả **matchedCount = 0**, **upsertedId** không null. Có phải “không ghi gì” không?
+**Question 2 — Upsert.** A MongoDB `updateOne` with **upsert = true** returns **matchedCount = 0** and a non-null **upsertedId**. Did it "write nothing"?
 
-**Câu 3 — Redis.** Java gọi SET key sang giá trị **PAID** và nhận **OK**. Có thể nói chắc dữ liệu đã fsync trên hai replica và sẽ sống sót sau sự cố cả vùng không?
+**Question 3 — Redis.** Java calls `SET` to change a key to **PAID** and receives **OK**. Can you state for sure that data fsynced on two replicas and will survive a full-region outage?
 
-**Câu 4 — HSET.** Redis HSET một field đã tồn tại, giá trị mới khác cũ, nhưng số đếm field thêm mới bằng **0**. Có phải server không sửa field?
+**Question 4 — HSET.** Redis `HSET` updates an existing field to a different value, yet returns **0** newly added fields. Did the server skip modifying the field?
 
-**Câu 5 — Cassandra.** CQL UPDATE thường trả thành công ở CL QUORUM. Ứng dụng muốn biết liệu có row tồn tại trước đó hay không. Có đọc được từ matchedCount không? Khi nào cân nhắc LWT?
+**Question 5 — Cassandra.** A normal CQL UPDATE succeeds at `QUORUM`. The application wants to know whether the row previously existed. Can it read that from `matchedCount`? When should LWT be considered?
 
-**Câu 6 — Neo4j.** MERGE node trả **nodesCreated = 0** và transaction commit thành công. Có thể kết luận node không tồn tại không?
+**Question 6 — Neo4j.** `MERGE` on a node returns **nodesCreated = 0** and the transaction commits. Can you conclude the node does not exist?
 
-**Câu 7 — Timeout.** Client gọi Redis INCR, server đã tăng nhưng phản hồi bị mất. Retry INCR một lần có thể gây điều gì?
+**Question 7 — Timeout.** A client invokes Redis `INCR`; the server increments, yet the response is lost. What can retrying `INCR` once cause?
 
-**Câu 8 — Read-after-write.** MongoDB ghi đã được majority acknowledge nhưng một API khác đọc từ cache Redis cũ. Lỗi nằm ở durability của MongoDB hay ở cơ chế visibility/cache?
+**Question 8 — Read-after-write.** A MongoDB write received majority acknowledgment, yet another API reads stale data from a Redis cache. Is the bug in MongoDB durability or in visibility/caching?
 
-**Câu 9 — HTTP.** Một endpoint nhận yêu cầu rồi đẩy vào queue để xử lý sau, ngay lập tức trả **202**. Có thể khẳng định đơn hàng đã được ghi vào MongoDB không?
+**Question 9 — HTTP.** An endpoint receives a request, pushes it onto a queue for later processing, and immediately returns **202**. Can you claim the order has already been written to MongoDB?
 
-**Câu 10 — SLO.** Một nhóm cam kết “không mất bất kỳ ghi nào đã trả 200” nhưng chỉ kiểm tra HTTP response. Cần bổ sung các thử nghiệm và cấu hình nào?
+**Question 10 — SLO.** A team promises "zero loss of any write returning 200" while testing only HTTP responses. Which configurations and tests must be added?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. **matched = 1** đã chứng minh có document phù hợp ở lần update đó. Modified = 0 thường có thể xảy ra khi đặt lại giá trị cũ; 404 không phản ánh đúng kết quả. Cần quyết định semantics API theo nghiệp vụ.
-2. Không. **upsertedId** cho thấy một document được chèn mới; matchedCount đếm document cũ phù hợp filter, không phải số lần insert.
-3. Không. OK không tự bảo đảm replication/fsync. Phải xác minh cơ chế AOF/RDB, WAIT/WAITAOF nếu dùng, gói triển khai và thử sự cố.
-4. Không. HSET trả số field mới thêm, nên cập nhật field đã tồn tại vẫn có thể trả 0.
-5. Không có matchedCount chuẩn cho UPDATE CQL thường; có thể dùng LWT **IF EXISTS** hoặc điều kiện trạng thái khi thực sự cần kiểm tra atomically và chấp nhận chi phí.
-6. Không. Node có thể đã tồn tại và MERGE sử dụng node đó; **nodesCreated** chỉ đếm node mới được tạo.
-7. Bộ đếm có thể tăng hai lần. Cần operationId/idempotency hoặc cơ chế ghi nhận và đối soát phù hợp.
-8. Đó là vấn đề đường đọc, invalidation và visibility của cache; không thể chỉ từ đó kết luận MongoDB thiếu durability.
-9. Không. 202 thường chỉ nói yêu cầu đã được chấp nhận để xử lý bất đồng bộ; phải xem queue và trạng thái worker/database.
-10. Định nghĩa loại sự cố được bảo vệ, cấu hình write concern/consistency và persistence phù hợp, kiểm tra failover, khôi phục backup, timeout sau commit, retry/idempotency và đối soát kết quả.
+1. **matched = 1** already proves a matching document existed during that update. `modified = 0` commonly happens when setting an identical value; 404 misrepresents the outcome. Define API semantics per business rules.
+2. No. **upsertedId** shows a new document was inserted; `matchedCount` counts existing documents matching the filter, not inserts.
+3. No. `OK` does not by itself guarantee replication/fsync. Verify AOF/RDB settings, `WAIT`/`WAITAOF` if used, deployment topology, and failure drills.
+4. No. `HSET` returns the count of newly added fields, so updating an existing field still returns 0.
+5. Normal CQL UPDATEs have no standard `matchedCount`; use LWT **IF EXISTS** or a status condition only when atomic verification is truly needed and overhead is acceptable.
+6. No. The node may have already existed and `MERGE` matched it; **nodesCreated** counts only newly created nodes.
+7. The counter can increment twice. Use `operationId`/idempotency or an appropriate tracking and reconciliation mechanism.
+8. That is a read-path, cache invalidation, and visibility issue; you cannot conclude MongoDB lacks durability from stale cache reads.
+9. No. `202` normally means only that the request was accepted for asynchronous handling; inspect queue persistence and worker/database state.
+10. Define covered failure modes, configure appropriate write concern/consistency and persistence, and test failovers, backup restores, post-commit timeouts, retry/idempotency, and outcome reconciliation.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đã khớp**, **đã sửa**, **đã ghi nhận** và **đã bền vững** trả lời các câu hỏi khác nhau. MongoDB cho phép quan sát matchedCount/modifiedCount và write concern; Redis có phản hồi theo từng lệnh cùng cơ chế AOF/RDB/replication; Cassandra thông thường xác nhận theo consistency level và dùng LWT khi cần điều kiện; Neo4j có counters cho thao tác và transaction commit. Khi Java nhận timeout hoặc một phản hồi thành công, hãy diễn giải đúng semantics của engine, phạm vi transaction, visibility của đường đọc và loại sự cố cần chịu được trước khi báo kết quả nghiệp vụ.
+**Matched**, **modified**, **acknowledged**, and **durable** answer distinct questions. MongoDB exposes `matchedCount`/`modifiedCount` and write concern; Redis exposes command-specific responses alongside AOF/RDB/replication; Cassandra confirms normal writes by consistency level and uses LWT for conditions; Neo4j exposes operation counters and transaction commits. Whenever Java receives a timeout or a success response, interpret the engine's exact semantics, transaction boundaries, read-path visibility, and tolerated failure modes before reporting business outcomes.

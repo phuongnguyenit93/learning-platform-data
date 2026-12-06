@@ -1,21 +1,21 @@
-# Thiết lập command, args, biến môi trường và working directory
+# Configuring command, args, Environment Variables, and Working Directory
 
-Một container image chứa chương trình và các thiết lập khởi chạy mặc định. Nhưng cùng một image có thể cần tham số, cấu hình và thư mục làm việc khác nhau giữa môi trường development, staging và production. Kubernetes cho phép định nghĩa **`command`**, **`args`**, **`env`/`envFrom`** và **`workingDir`** trong Pod spec, từ đó chạy workload theo **trạng thái mong muốn** mà không cần build lại image chỉ để đổi tham số.
+A container image contains the program and default startup settings. Yet the same image may need different arguments, configuration, and working directories across development, staging, and production environments. Kubernetes allows defining **`command`**, **`args`**, **`env`/`envFrom`**, and **`workingDir`** in the Pod spec, enabling workloads to run according to **desired state** without rebuilding the image just to change parameters.
 
-Bài thuộc chương **Pod và container** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, trong lộ trình học điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling. Hiểu chính xác các field này là điều kiện để triển khai, cập nhật, giám sát và xử lý sự cố workload an toàn.
+This lesson belongs to the **Pods and Containers** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, along the Kubernetes orchestration path from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. Understanding these fields accurately is essential for deploying, updating, monitoring, and troubleshooting workloads safely.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Phân biệt `command`/`args` với `ENTRYPOINT`/`CMD` của Docker image.
-- Chọn cách chạy trực tiếp executable hay thông qua shell; truyền đúng tham số và mở rộng biến.
-- Cấu hình biến môi trường từ giá trị trực tiếp, ConfigMap, Secret và Downward API.
-- Điều chỉnh `workingDir` và giải thích tác động đối với đường dẫn tương đối.
-- Thực hành manifest hoàn chỉnh, quan sát kết quả và sửa lỗi thường gặp.
-- Hiểu cách thay đổi Pod template của Deployment để cập nhật cấu hình có kiểm soát.
+- Distinguish Kubernetes `command`/`args` from a Docker image's `ENTRYPOINT`/`CMD`.
+- Choose between running an executable directly or via a shell; pass arguments and expand variables properly.
+- Configure environment variables from literal values, ConfigMaps, Secrets, and the Downward API.
+- Adjust `workingDir` and explain its impact on relative paths.
+- Practice a complete manifest, observe results, and troubleshoot common failures.
+- Understand how modifying a Deployment's Pod template updates configuration in a controlled manner.
 
-## 1. Các field nằm ở đâu trong Pod spec?
+## 1. Where Do These Fields Live in a Pod Spec?
 
-Một Pod có thể chứa nhiều container. Mỗi container có `command`, `args`, `env` và `workingDir` riêng; chúng không tự được chia sẻ với container khác trong Pod.
+A Pod can contain multiple containers. Each container has its own `command`, `args`, `env`, and `workingDir`; they are not automatically shared with other containers in the Pod.
 
 ```yaml
 apiVersion: v1
@@ -34,31 +34,31 @@ spec:
           value: "4"
 ```
 
-Image/đường dẫn ở ví dụ trên là **giả định**, chỉ để giải thích schema.
+The image and paths in the example above are **illustrative**, solely for explaining the schema.
 
-| Field | Chức năng | Đường dẫn trong Pod |
+| Field | Function | Path in Pod |
 | --- | --- | --- |
-| `image` | Chỉ định image chứa filesystem và chương trình | `spec.containers[].image` |
-| `command` | Chỉ định lệnh/entrypoint khởi chạy | `spec.containers[].command` |
-| `args` | Truyền đối số cho lệnh | `spec.containers[].args` |
-| `env` | Cung cấp biến riêng lẻ | `spec.containers[].env` |
-| `envFrom` | Nạp nhiều biến từ ConfigMap/Secret | `spec.containers[].envFrom` |
-| `workingDir` | Thư mục làm việc ban đầu | `spec.containers[].workingDir` |
+| `image` | Specifies the image containing the filesystem and program | `spec.containers[].image` |
+| `command` | Specifies the startup command/entrypoint | `spec.containers[].command` |
+| `args` | Passes arguments to the command | `spec.containers[].args` |
+| `env` | Provides individual variables | `spec.containers[].env` |
+| `envFrom` | Loads multiple variables from a ConfigMap/Secret | `spec.containers[].envFrom` |
+| `workingDir` | Initial working directory | `spec.containers[].workingDir` |
 
-Đối với Deployment, các field tương ứng nằm trong **`Deployment.spec.template.spec.containers[]`**, vì controller tạo Pod từ **Pod template**. Đặt chúng trực tiếp dưới `Deployment.spec` hoặc `Pod.metadata` là sai schema.
+For a Deployment, the corresponding fields reside under **`Deployment.spec.template.spec.containers[]`**, because the controller creates Pods from the **Pod template**. Placing them directly under `Deployment.spec` or `Pod.metadata` violates the schema.
 
 ```mermaid
 flowchart TD
     D["Deployment.spec.template"] --> P["Pod.spec"]
     P --> C["containers[0]: image, command, args, workingDir, env, envFrom"]
-    P --> I["initContainers[]: cấu hình riêng nếu có"]
+    P --> I["initContainers[]: separate config if present"]
     C --> K["Kubelet + container runtime"]
-    K --> R["Tiến trình chạy trong container"]
+    K --> R["Process runs inside container"]
 ```
 
-## 2. `command`/`args` và Docker `ENTRYPOINT`/`CMD`
+## 2. `command`/`args` and Docker `ENTRYPOINT`/`CMD`
 
-Giả sử image được tạo từ Dockerfile:
+Suppose an image is built from this Dockerfile:
 
 ```dockerfile
 FROM alpine:3.20
@@ -68,15 +68,15 @@ ENTRYPOINT ["/app/worker"]
 CMD ["--mode", "default"]
 ```
 
-Khi **không** khai báo `command`/`args` trong Kubernetes, container runtime dùng cấu hình khởi chạy mặc định từ image. Khi muốn điều chỉnh từ Pod spec:
+When you **do not** declare `command`/`args` in Kubernetes, the container runtime uses the image's default startup configuration. When you want to customize it from the Pod spec:
 
-| Kubernetes | Tương ứng trong image | Mục đích |
+| Kubernetes | Equivalent in Image | Purpose |
 | --- | --- | --- |
-| `command` | `ENTRYPOINT` | Ghi đè lệnh khởi chạy |
-| `args` | `CMD` | Ghi đè đối số |
-| Không khai báo cả hai | Mặc định của image | Giữ cách khởi chạy do tác giả image xác định |
+| `command` | `ENTRYPOINT` | Overrides the startup executable |
+| `args` | `CMD` | Overrides the arguments |
+| Neither declared | Image defaults | Keeps startup behavior defined by the image author |
 
-Ví dụ:
+Example:
 
 ```yaml
 containers:
@@ -86,32 +86,32 @@ containers:
     args: ["--mode", "batch", "--log-level", "info"]
 ```
 
-Ý nghĩa tương đương:
+Effective equivalent:
 
 ```text
 /app/worker --mode batch --log-level info
 ```
 
-Nếu chỉ đặt `args`, entrypoint mặc định của image thường được giữ lại; khi chỉ đặt `command`, cần xét các đối số mặc định còn lại của image/runtime. Trong workload quan trọng, hãy **khai báo cả hai khi muốn kiểm soát chắc chắn** để tránh phụ thuộc vào mặc định có thể thay đổi sau khi cập nhật image.
+If you set only `args`, the image's default entrypoint is normally retained; if you set only `command`, watch out for any remaining default arguments from the image/runtime. In critical workloads, **declare both when you want predictable control** to avoid depending on defaults that might change when the image is updated.
 
-### 2.1. Kubernetes không tự chạy một shell
+### 2.1. Kubernetes Does Not Automatically Run a Shell
 
-`command` và `args` là **mảng chuỗi**, mỗi phần tử có ý nghĩa riêng. Cách viết đúng:
+`command` and `args` are **string arrays**, where each element has its own meaning. Correct usage:
 
 ```yaml
 command: ["/bin/echo"]
 args: ["Hello", "Kubernetes"]
 ```
 
-Cách viết dễ lỗi:
+Error-prone usage:
 
 ```yaml
 command: ["/bin/echo Hello Kubernetes"]
 ```
 
-Ở ví dụ lỗi, runtime có thể cố tìm executable có tên nguyên chuỗi `/bin/echo Hello Kubernetes`; Kubernetes **không tự tách câu lệnh theo khoảng trắng**. Toán tử `&&`, `|`, redirect `>` và cú pháp `$VAR` cũng không tự được diễn giải nếu không có shell.
+In the faulty example, the runtime may look for an executable literally named `/bin/echo Hello Kubernetes`; Kubernetes **does not automatically split command strings on whitespace**. Operators like `&&`, `|`, redirection `>`, and `$VAR` syntax are also not interpreted without a shell.
 
-### 2.2. Khi cần shell, hãy gọi rõ ràng
+### 2.2. When a Shell Is Needed, Invoke It Explicitly
 
 ```yaml
 containers:
@@ -125,13 +125,13 @@ containers:
         exec sleep 3600
 ```
 
-`/bin/sh -c` nhận **một chuỗi script** để shell xử lý. `exec sleep 3600` thay shell bằng tiến trình `sleep`, giúp tiến trình chính nhận tín hiệu dừng trực tiếp. Ví dụ này chỉ dùng để quan sát; sau khoảng một giờ `sleep` kết thúc, container có thể restart theo chính sách Pod.
+`/bin/sh -c` takes **one script string** for the shell to process. `exec sleep 3600` replaces the shell with the `sleep` process so the main process receives stop signals directly. This example is only for observation; after about an hour `sleep` exits, and the container may restart per the Pod policy.
 
-Không phải image nào cũng có `/bin/sh`. Image distroless hoặc tối giản thường không có shell; khi đó chạy executable trực tiếp. Shell cũng làm tăng rủi ro quoting sai, exit code không được xử lý và tín hiệu không được chuyển tiếp nếu script giữ nhiều tiến trình con.
+Not every image includes `/bin/sh`. Distroless or minimal images usually have no shell; in those cases run the executable directly. A shell also increases risks of misquoting, unhandled exit codes, and signals not reaching child processes if the script spawns multiple sub-processes.
 
-## 3. `env`: cung cấp các biến môi trường
+## 3. `env`: Providing Environment Variables
 
-Các cặp `name`/`value` giúp ứng dụng nhận cấu hình:
+`name`/`value` pairs deliver configuration to the application:
 
 ```yaml
 env:
@@ -145,13 +145,13 @@ env:
     value: "false"
 ```
 
-`env.value` là **chuỗi** trong schema Kubernetes. Giá trị trông như số hoặc boolean nên đặt trong dấu nháy: `"4"`, `"false"`. Viết `value: 4` có thể làm YAML diễn giải thành số và server từ chối vì kiểu không phù hợp.
+`env.value` is a **string** in the Kubernetes schema. Values that look like numbers or booleans should be quoted: `"4"`, `"false"`. Writing `value: 4` can cause YAML to parse it as a number and the API server to reject it due to a type mismatch.
 
-Kubernetes chỉ **cung cấp** biến cho tiến trình; ứng dụng phải có mã đọc chúng thì cấu hình mới phát huy tác dụng.
+Kubernetes only **supplies** variables to the process; the application must contain code to read them for the settings to take effect.
 
-### 3.1. Thay thế biến theo cú pháp Kubernetes
+### 3.1. Variable Substitution Using Kubernetes Syntax
 
-Trong `env.value`, `command` và `args`, Kubernetes hỗ trợ tham chiếu biến bằng cú pháp **`$(VAR_NAME)`**:
+Inside `env.value`, `command`, and `args`, Kubernetes supports referencing variables with **`$(VAR_NAME)`** syntax:
 
 ```yaml
 env:
@@ -165,31 +165,31 @@ command: ["/app/worker"]
 args: ["--label=$(APP_LABEL)"]
 ```
 
-Khi các biến được giải quyết thành công, ứng dụng có thể nhận `--label=report-worker-staging`. **Thứ tự khai báo biến nguồn rất quan trọng** nếu một biến phụ thuộc vào biến được khai báo trước đó. Tham chiếu không giải quyết được có thể được giữ nguyên dạng `$(MISSING)` thay vì tự biến thành chuỗi rỗng.
+When variables resolve successfully, the application can receive `--label=report-worker-staging`. **Declaration order of source variables matters** if one variable depends on a previously declared variable. Unresolved references may remain literally as `$(MISSING)` instead of silently becoming an empty string.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `$(APP_NAME)` là cú pháp mở rộng được Kubernetes hỗ trợ trong các field liên quan, không cần shell.
-- `$APP_NAME` là cú pháp quen thuộc của shell, chỉ được shell hoặc chương trình tự xử lý khi có shell.
-- `$$(APP_NAME)` cho phép thoát cú pháp mở rộng để giữ nguyên chuỗi `$(APP_NAME)` khi cần.
+- `$(APP_NAME)` is Kubernetes-supported expansion syntax in the relevant fields, requiring no shell.
+- `$APP_NAME` is shell syntax, handled only by a shell or a program that interprets it itself when a shell is used.
+- `$$(APP_NAME)` escapes expansion syntax to preserve the literal string `$(APP_NAME)` when needed.
 
-Đừng trộn lẫn cú pháp mở rộng của Kubernetes với các bước render manifest bằng Helm, CI/CD hoặc script shell. Hãy kiểm tra **manifest cuối cùng** thực sự gửi lên API server.
+Do not confuse Kubernetes expansion syntax with manifest-rendering steps in Helm, CI/CD, or shell scripts. Always inspect the **final manifest** actually sent to the API server.
 
-## 4. `valueFrom` và `envFrom` với ConfigMap/Secret
+## 4. `valueFrom` and `envFrom` With ConfigMap/Secret
 
-Không nên nhúng mọi cấu hình vào Pod template. **ConfigMap** dành cho dữ liệu cấu hình không nhạy cảm; **Secret** dành cho dữ liệu cần kiểm soát truy cập như token, password và key.
+Do not embed all configuration inside Pod templates. **ConfigMap** is for non-sensitive configuration data; **Secret** is for access-controlled data such as tokens, passwords, and keys.
 
-| Nhu cầu | Field sử dụng | Ví dụ |
+| Need | Field Used | Example |
 | --- | --- | --- |
-| Khai báo giá trị cố định | `env[].value` | `LOG_LEVEL=info` |
-| Đọc một key từ ConfigMap | `env[].valueFrom.configMapKeyRef` | `LOG_LEVEL` |
-| Đọc một key từ Secret | `env[].valueFrom.secretKeyRef` | `API_TOKEN` |
-| Đọc nhiều key từ ConfigMap | `envFrom[].configMapRef` | `APP_MODE`, `LOG_LEVEL` |
-| Đọc nhiều key từ Secret | `envFrom[].secretRef` | Nhiều credential cùng nguồn |
+| Declare a static value | `env[].value` | `LOG_LEVEL=info` |
+| Read one key from a ConfigMap | `env[].valueFrom.configMapKeyRef` | `LOG_LEVEL` |
+| Read one key from a Secret | `env[].valueFrom.secretKeyRef` | `API_TOKEN` |
+| Load multiple keys from a ConfigMap | `envFrom[].configMapRef` | `APP_MODE`, `LOG_LEVEL` |
+| Load multiple keys from a Secret | `envFrom[].secretRef` | Multiple credentials from one source |
 
-### 4.1. Lấy từng key qua `valueFrom`
+### 4.1. Reading Individual Keys via `valueFrom`
 
-Ví dụ ConfigMap:
+Example ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -201,7 +201,7 @@ data:
   APP_MODE: "training"
 ```
 
-Trong container:
+Inside the container:
 
 ```yaml
 env:
@@ -217,9 +217,9 @@ env:
         key: API_TOKEN
 ```
 
-`app-credentials` phải là một Secret thực sự tồn tại và chứa key `API_TOKEN`; ví dụ trên chỉ diễn tả cách tham chiếu, **không tạo Secret**. ConfigMap/Secret dùng để tạo biến môi trường phải thuộc **cùng namespace với Pod**. Nếu nguồn/key bắt buộc bị thiếu, container có thể dừng ở `CreateContainerConfigError`; xem Pod Events để biết nguyên nhân.
+`app-credentials` must be a Secret that actually exists and contains the key `API_TOKEN`; the snippet above only shows how to reference it and **does not create the Secret**. ConfigMaps/Secrets used to populate environment variables must belong to the **same namespace as the Pod**. If a required source/key is missing, the container may stop at `CreateContainerConfigError`; check Pod Events to find the cause.
 
-### 4.2. Nạp nhiều key bằng `envFrom`
+### 4.2. Loading Multiple Keys With `envFrom`
 
 ```yaml
 envFrom:
@@ -229,7 +229,7 @@ envFrom:
       name: app-credentials
 ```
 
-Muốn tránh trùng tên, có thể đặt tiền tố:
+To avoid naming collisions, you can add a prefix:
 
 ```yaml
 envFrom:
@@ -238,23 +238,23 @@ envFrom:
       name: app-settings
 ```
 
-Khi đó `LOG_LEVEL` trở thành `CFG_LOG_LEVEL`. Các key không đáp ứng quy tắc tên biến môi trường được cluster hỗ trợ có thể bị bỏ qua và tạo Events để cảnh báo.
+`LOG_LEVEL` then becomes `CFG_LOG_LEVEL`. Keys that do not meet environment variable naming rules supported by the cluster may be skipped and generate warning Events.
 
-**Quy tắc ưu tiên:** Nếu nhiều `envFrom` cung cấp cùng tên, nguồn xuất hiện sau thường được ưu tiên; biến khai báo tường minh trong `env` ghi đè biến cùng tên đến từ `envFrom`. Nên tránh trùng tên không chủ đích, đặc biệt đối với credential.
+**Precedence rules:** If multiple `envFrom` entries supply the same name, later sources generally take precedence; variables explicitly declared in `env` override variables with the same name coming from `envFrom`. Avoid unintended name collisions, especially for credentials.
 
-### 4.3. Secret không tự an toàn chỉ vì nằm trong API
+### 4.3. Secrets Are Not Automatically Secure Just Because They Live in the API
 
-`Secret` dùng biểu diễn base64 khi truyền dưới field `data`, nhưng **base64 không phải mã hóa bảo mật**. Bảo vệ Secret cần chính sách RBAC, mã hóa dữ liệu khi lưu trong etcd (nếu được cấu hình), quản lý khóa và kiểm soát hệ thống log/backup. Không in biến chứa credential vào log, không commit token thật vào Git và không chia sẻ toàn bộ kết quả `printenv` của container.
+`Secret` uses base64 representation under the `data` field, but **base64 is not security encryption**. Protecting Secrets requires RBAC policies, encryption at rest in etcd (when configured), key management, and controls over logging/backup systems. Never print credential variables to logs, commit real tokens to Git, or share unfiltered `printenv` output from a container.
 
-### 4.4. Đổi ConfigMap/Secret có cập nhật env tức thì?
+### 4.4. Does Changing a ConfigMap/Secret Immediately Update `env`?
 
-**Không.** Các biến từ `env`/`envFrom` được thiết lập khi container được khởi chạy. Sửa ConfigMap hoặc Secret sau đó **không tự đổi** environment của tiến trình đang chạy. Cần tạo Pod mới hoặc rollout workload để container mới nhận giá trị cập nhật.
+**No.** Variables from `env`/`envFrom` are set when the container starts. Modifying a ConfigMap or Secret afterward **does not automatically change** the environment of running processes. You must create a new Pod or roll out the workload so new containers pick up the updated values.
 
-Một ConfigMap/Secret được mount qua volume có cơ chế cập nhật nội dung riêng trong một số tình huống; không đánh đồng hành vi mount với **environment variables**. Nếu ứng dụng yêu cầu reload trực tiếp, cần thiết kế cơ chế đọc cấu hình và reload phù hợp.
+A ConfigMap/Secret mounted as a volume has its own content-update mechanism in some cases; do not equate volume mount behavior with **environment variables**. If an application requires live reloading, design an appropriate configuration-reading and reload mechanism.
 
-## 5. Downward API và thông tin tài nguyên của container
+## 5. Downward API and Container Resource Information
 
-Đôi khi ứng dụng cần biết tên Pod, namespace, node hoặc IP để gắn nhãn log và metric. **Downward API** cho phép đưa một số trường vào biến môi trường mà không cần chương trình gọi Kubernetes API:
+Sometimes an application needs to know its Pod name, namespace, node, or IP to tag logs and metrics. The **Downward API** lets you inject several fields into environment variables without requiring the program to call the Kubernetes API:
 
 ```yaml
 env:
@@ -276,9 +276,9 @@ env:
         fieldPath: spec.nodeName
 ```
 
-Không phải mọi field của Pod đều hỗ trợ `fieldRef`; tra schema/tài liệu Downward API nếu cần trường khác. Đối với Service discovery, nên dùng Service/DNS thay vì gắn cứng Pod IP.
+Not every Pod field supports `fieldRef`; consult the schema/Downward API docs if you need other fields. For service discovery, use Services/DNS rather than hard-coding Pod IPs.
 
-`resourceFieldRef` giúp đọc **requests/limits khai báo** của container:
+`resourceFieldRef` reads **declared requests/limits** of the container:
 
 ```yaml
 resources:
@@ -301,11 +301,11 @@ env:
         divisor: 1Mi
 ```
 
-Với cấu hình trên, kỳ vọng `CPU_REQUEST_MILLICORES=250` và `MEMORY_LIMIT_MIB=256`. Đây là con số từ spec, **không phản ánh mức CPU/RAM thực tế đang sử dụng**. Muốn đo mức dùng, cần metric lịch sử hoặc `kubectl top` khi cluster có nguồn metric phù hợp.
+With this configuration, expect `CPU_REQUEST_MILLICORES=250` and `MEMORY_LIMIT_MIB=256`. These are numbers from the spec, **not actual CPU/RAM usage**. To measure consumption, use historical metrics or `kubectl top` when the cluster has an active metrics source.
 
-## 6. `workingDir` và đường dẫn tương đối
+## 6. `workingDir` and Relative Paths
 
-`workingDir` là **thư mục làm việc ban đầu** của tiến trình. Nó có thể ghi đè `WORKDIR` trong Docker image:
+`workingDir` is the **initial working directory** of the process. It can override `WORKDIR` in a Docker image:
 
 ```yaml
 containers:
@@ -316,22 +316,22 @@ containers:
     args: ["pwd; exec sleep 3600"]
 ```
 
-Trong môi trường ví dụ, `pwd` sẽ in `/tmp`. Nếu ứng dụng thực hiện `open("./config.json")`, file được tìm tương đối với thư mục hiện hành, ví dụ `/app/config.json` khi `workingDir: /app`. Đường dẫn **tuyệt đối** như `/etc/app/config.yaml` không chịu ảnh hưởng của working directory.
+In this example environment, `pwd` prints `/tmp`. If the application runs `open("./config.json")`, the file is resolved relative to the current directory—for example `/app/config.json` when `workingDir: /app`. **Absolute** paths such as `/etc/app/config.yaml` are unaffected by the working directory.
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| `workingDir` khác `WORKDIR` trong image | File có đường dẫn tương đối không được tìm thấy | Căn chỉnh image/manifest hoặc dùng đường dẫn tuyệt đối |
-| Thư mục không tồn tại/không truy cập được theo runtime và user | Lỗi tạo hoặc khởi chạy container | Đảm bảo đường dẫn và quyền phù hợp trong image/volume |
-| Chương trình ghi dữ liệu vào working directory | Dữ liệu nằm trong writable layer tạm của container | Dùng volume/PVC nếu cần lưu trữ bền vững |
-| Volume được mount ở đường dẫn khác | Chương trình đọc nhầm cấu hình | Kiểm tra `volumeMounts`, `pwd` và đường dẫn app |
+| `workingDir` differs from `WORKDIR` in the image | Files with relative paths are not found | Align image/manifest or use absolute paths |
+| Directory does not exist / lacks access for the runtime user | Container creation or startup fails | Ensure path and permissions exist in image/volume |
+| Program writes data into working directory | Data goes into the container's temporary writable layer | Use a volume/PVC if durable storage is needed |
+| Volume is mounted at a different path | Program reads the wrong configuration | Check `volumeMounts`, `pwd`, and app paths |
 
-**`workingDir` không phải một PersistentVolume.** Đường dẫn này chỉ đặt vị trí làm việc, không bảo đảm dữ liệu sống sót khi container/Pod được thay thế.
+**`workingDir` is not a PersistentVolume.** This setting only sets the initial working directory; it does not guarantee data survives when a container/Pod is replaced.
 
-## 7. Thực hành một Pod có đủ command, args, env và workingDir
+## 7. Hands-On: A Pod With command, args, env, and workingDir
 
-Ví dụ dưới đây dùng `busybox:1.36` để dễ quan sát, ConfigMap chứa cấu hình không nhạy cảm và Secret với **giá trị giả hoàn toàn** cho mục đích học tập. Bạn cần cluster thực hành có `kubectl`, quyền tạo namespace/Pod/ConfigMap/Secret và worker node có khả năng tải image.
+The example below uses `busybox:1.36` for easy observation, a ConfigMap with non-sensitive configuration, and a Secret with a **completely dummy value** for learning purposes. You need a practice cluster with `kubectl`, permissions to create namespaces/Pods/ConfigMaps/Secrets, and worker nodes able to pull the image.
 
-### 7.1. Chuẩn bị namespace riêng
+### 7.1. Prepare a Dedicated Namespace
 
 ```bash
 kubectl config current-context
@@ -342,11 +342,11 @@ kubectl auth can-i create configmaps -n pod-config-lab
 kubectl auth can-i create secrets -n pod-config-lab
 ```
 
-Nếu namespace đã tồn tại, xác minh chủ sở hữu và sử dụng một tên thực hành khác khi cần. Không triển khai mẫu vào môi trường production hay namespace dùng chung khi chưa có quyền.
+If the namespace already exists, verify its owner and use a separate practice name if needed. Do not deploy samples into production or shared namespaces without authorization.
 
 ### 7.2. Manifest `pod-config-lab.yaml`
 
-Tạo file dưới đây. `demo-not-a-real-token` **không phải credential thật**; không thay bằng token thực rồi đưa YAML vào repository.
+Create the file below. `demo-not-a-real-token` **is not a real credential**; do not replace it with a real token and push YAML to a repository.
 
 ```yaml
 apiVersion: v1
@@ -419,37 +419,37 @@ spec:
           memory: "128Mi"
 ```
 
-Manifest kết hợp những khái niệm:
+This manifest combines several concepts:
 
-1. `command: ["/bin/sh", "-c"]` chọn shell, `args` chứa script in biến không nhạy cảm.
-2. `workingDir: /tmp` làm cho `pwd` hiển thị thư mục làm việc đã cấu hình.
-3. `envFrom` nạp `APP_MODE`/`LOG_LEVEL` từ ConfigMap; `env` đặt thêm `APP_NAME` và một số biến từ `valueFrom`.
-4. `APP_LABEL` tham chiếu các biến đã định nghĩa bằng `$(APP_NAME)-$(APP_MODE)`.
-5. `API_TOKEN` được đọc từ Secret nhưng **không in ra log**; `POD_NAME` dùng Downward API.
-6. `exec sleep 3600` giữ container hoạt động để kiểm tra. Sau thời gian này container có thể khởi động lại theo restart policy mặc định `Always`.
+1. `command: ["/bin/sh", "-c"]` selects the shell; `args` contains the script printing non-sensitive variables.
+2. `workingDir: /tmp` makes `pwd` print the configured working directory.
+3. `envFrom` loads `APP_MODE`/`LOG_LEVEL` from the ConfigMap; `env` adds `APP_NAME` and additional variables via `valueFrom`.
+4. `APP_LABEL` references previously defined variables via `$(APP_NAME)-$(APP_MODE)`.
+5. `API_TOKEN` is read from the Secret but **not printed to logs**; `POD_NAME` uses the Downward API.
+6. `exec sleep 3600` keeps the container running for inspection. Afterward, the container may restart per the default `Always` restart policy.
 
-Trong môi trường thật, nên cấp Secret qua giải pháp quản lý credential được phê duyệt; `stringData` chỉ giúp truyền chuỗi, **không làm file manifest chứa dữ liệu nhạy cảm trở nên an toàn**.
+In real environments, provision Secrets via an approved credential-management solution; `stringData` only makes writing string values convenient and **does not make a manifest containing sensitive data safe**.
 
-### 7.3. Áp dụng, quan sát và kiểm chứng
+### 7.3. Apply, Observe, and Verify
 
 ```bash
-# Kiểm tra schema/admission trên API server, không lưu tài nguyên
+# Check schema/admission on the API server without persisting resources
 kubectl -n pod-config-lab apply --dry-run=server -f pod-config-lab.yaml
 
-# Tạo ConfigMap, Secret và Pod theo manifest
+# Create ConfigMap, Secret, and Pod from the manifest
 kubectl -n pod-config-lab apply -f pod-config-lab.yaml
 
-# Xem Pod và Events nếu đang khởi tạo
+# Inspect Pod and Events if still initializing
 kubectl -n pod-config-lab get pod pod-options-demo -o wide
 kubectl -n pod-config-lab describe pod pod-options-demo
 kubectl -n pod-config-lab get events \
   --sort-by=.metadata.creationTimestamp
 
-# Đọc log chứa thông tin không nhạy cảm
+# Read logs containing non-sensitive output
 kubectl -n pod-config-lab logs pod/pod-options-demo -c worker
 ```
 
-Kỳ vọng khi Pod khởi chạy thành công:
+Expected output when the Pod starts successfully:
 
 ```text
 Application: demo-worker
@@ -460,9 +460,9 @@ Pod: pod-options-demo
 Working directory: /tmp
 ```
 
-Đây là **đầu ra kỳ vọng**, không phải kết quả đã thực thi trên cluster. Một Pod ở `Pending` do thiếu node hoặc `ImagePullBackOff` do registry sẽ chưa có log ứng dụng; hãy xem Events trước.
+This is **expected output**, not a captured run from a live cluster. A Pod in `Pending` due to lack of nodes or `ImagePullBackOff` due to registry issues will not have application logs yet; check Events first.
 
-### 7.4. Xem spec và kiểm tra trong container
+### 7.4. Inspect Spec and Verify Inside the Container
 
 ```bash
 kubectl -n pod-config-lab get pod pod-options-demo \
@@ -471,45 +471,45 @@ kubectl -n pod-config-lab get pod pod-options-demo \
 kubectl -n pod-config-lab get pod pod-options-demo \
   -o jsonpath='{.spec.containers[0].workingDir}{"\n"}'
 
-# Chỉ in các biến KHÔNG nhạy cảm
+# Print ONLY non-sensitive variables
 kubectl -n pod-config-lab exec pod-options-demo -c worker -- \
   sh -c 'pwd; printf "APP_MODE=%s\n" "$APP_MODE"; printf "POD_NAME=%s\n" "$POD_NAME"'
 ```
 
-`kubectl exec` yêu cầu container đang chạy và người dùng có quyền `pods/exec`. Không chạy `printenv` không lọc, `env` không lọc hoặc `echo "$API_TOKEN"` trong môi trường chia sẻ vì chúng có thể tiết lộ credential.
+`kubectl exec` requires a running container and `pods/exec` permissions. Never run unfiltered `printenv`, unfiltered `env`, or `echo "$API_TOKEN"` in shared environments because they can expose credentials.
 
-### 7.5. Kiểm tra hành vi khi ConfigMap thay đổi
+### 7.5. Testing Behavior When a ConfigMap Changes
 
-Chỉ trong namespace bài tập, cập nhật một giá trị không nhạy cảm:
+Only within the exercise namespace, update a non-sensitive value:
 
 ```bash
 kubectl -n pod-config-lab patch configmap demo-settings \
   --type=merge -p '{"data":{"LOG_LEVEL":"debug"}}'
 
-# Container hiện tại vẫn thường đọc giá trị đã nhận khi khởi chạy
+# The existing container still reads the value received at startup
 kubectl -n pod-config-lab exec pod-options-demo -c worker -- \
   sh -c 'printf "LOG_LEVEL=%s\n" "$LOG_LEVEL"'
 ```
 
-Giá trị `LOG_LEVEL` trong container **vẫn là `info`** đến khi có container mới được tạo. Đây là hành vi mong đợi đối với biến môi trường, không phải lỗi cập nhật ConfigMap. Hãy tạo lại Pod trong lab hoặc rollout Pod template nếu workload được Deployment quản lý.
+`LOG_LEVEL` inside the container **remains `info`** until a new container is created. This is expected behavior for environment variables, not a ConfigMap update bug. Recreate the Pod in the lab or roll out the Pod template if the workload is managed by a Deployment.
 
-### 7.6. Dọn dẹp
+### 7.6. Cleanup
 
 ```bash
 kubectl -n pod-config-lab delete -f pod-config-lab.yaml
 ```
 
-Chỉ xóa namespace nếu **bạn tạo riêng namespace đó** và đã xác minh không có tài nguyên/dữ liệu của người khác:
+Delete the namespace only if **you created that namespace specifically** and confirmed no one else's resources/data live inside it:
 
 ```bash
 kubectl delete namespace pod-config-lab
 ```
 
-## 8. Thay đổi command/env trên Deployment
+## 8. Changing command/env on a Deployment
 
-Phần lớn field như `command`, `args`, `env` và `workingDir` **không thể cập nhật trực tiếp trên một Pod đã tồn tại**. Với Deployment, bạn sửa **`spec.template`**, để Deployment controller tạo Pod mới qua rolling update.
+Most fields such as `command`, `args`, `env`, and `workingDir` **cannot be updated directly on an existing Pod**. For a Deployment, edit **`spec.template`** so the Deployment controller creates new Pods through a rolling update.
 
-Ví dụ minh họa một Deployment riêng (image và executable giả định):
+Illustrative example of a separate Deployment (placeholder image and executable):
 
 ```yaml
 apiVersion: apps/v1
@@ -541,36 +541,36 @@ spec:
               memory: "128Mi"
 ```
 
-Sau khi cập nhật Pod template và apply, controller tạo rollout. Với một Deployment thực sự đã tồn tại, có thể theo dõi:
+After updating the Pod template and applying, the controller performs a rollout. For an actual existing Deployment, you can track progress:
 
 ```bash
-# Thay giá trị NAMESPACE_THUC bằng namespace đang sở hữu workload
-kubectl -n NAMESPACE_THUC rollout status deployment/report-worker
-kubectl -n NAMESPACE_THUC rollout history deployment/report-worker
-kubectl -n NAMESPACE_THUC get pods -l app=report-worker
+# Replace REAL_NAMESPACE with the namespace owning the workload
+kubectl -n REAL_NAMESPACE rollout status deployment/report-worker
+kubectl -n REAL_NAMESPACE rollout history deployment/report-worker
+kubectl -n REAL_NAMESPACE get pods -l app=report-worker
 ```
 
-Sửa ConfigMap/Secret **đơn lẻ không tự kích hoạt rollout** của Deployment khi nó chỉ được dùng để cấp biến môi trường. Nếu cần container mới nhận giá trị, có thể áp dụng một thay đổi Pod template có kiểm soát hoặc `kubectl rollout restart deployment/report-worker` theo quy trình, sau khi xem readiness, số replica và tình trạng xử lý request/job.
+Editing a ConfigMap/Secret **alone does not automatically trigger a Deployment rollout** when it is used solely for environment variables. If new containers must pick up updated values, apply a controlled Pod template change or run `kubectl rollout restart deployment/report-worker` per procedure after checking readiness, replica counts, and active request/job processing.
 
-Rollback revision của Deployment không tự hoàn tác dữ liệu ngoài container. Trong production, cân nhắc khả năng graceful shutdown, retry/idempotency và chiến lược rolling update.
+Rolling back a Deployment revision does not automatically revert external data outside containers. In production, account for graceful shutdown, retry/idempotency, and rolling update strategy.
 
-## 9. Chẩn đoán lỗi thường gặp
+## 9. Diagnosing Common Failures
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra và xử lý |
+| Symptom | Possible Cause | Inspection and Resolution |
 | --- | --- | --- |
-| `exec: ... executable file not found` | `command` sai tên/đường dẫn hoặc nhét cả câu lệnh vào một chuỗi | `kubectl describe pod`, xem command/args và image thực tế |
-| `/bin/sh: not found` | Image tối giản không có shell | Chạy executable trực tiếp hoặc chọn image phù hợp |
-| `CrashLoopBackOff` | Process thoát liên tục vì args, config, lỗi chương trình hoặc probe | `kubectl logs --previous`, exit code, Events |
-| `CreateContainerConfigError` | Thiếu Secret/ConfigMap/key bắt buộc | Kiểm tra `kubectl describe pod`, tên key và namespace |
-| Kubernetes từ chối `env.value` | YAML number/boolean thay vì string | Đặt `value: "4"`, `value: "true"` |
-| `$(MISSING)` còn nguyên | Biến không tồn tại hoặc chưa được giải quyết | Kiểm tra tên, thứ tự và cách khai báo `env` |
-| Đổi ConfigMap nhưng env trong Pod không thay | Biến được chốt khi container tạo | Tạo lại Pod/rollout Deployment |
-| File cấu hình không tìm thấy | `workingDir` và đường dẫn tương đối lệch, mount sai | Xem `pwd`, volumeMounts, quyền và đường dẫn thực |
-| `Pending` kèm `FailedScheduling` | Không đủ tài nguyên, taint/affinity, quota | Xem Events, requests và node |
-| `ImagePullBackOff` | Image/registry/auth/TLS/network lỗi | Xem Events, image reference, imagePullSecrets |
-| Pod `Running` nhưng Service không có backend Ready | App sai port, readiness probe lỗi hoặc selector không khớp | Xem Pod condition, probe, labels, EndpointSlice |
+| `exec: ... executable file not found` | Wrong `command` name/path or entire command packed into one string | `kubectl describe pod`; check command/args and actual image |
+| `/bin/sh: not found` | Minimal image lacks a shell | Run executable directly or choose a suitable image |
+| `CrashLoopBackOff` | Process keeps exiting due to args, config, program error, or probe | `kubectl logs --previous`, exit code, Events |
+| `CreateContainerConfigError` | Missing required Secret/ConfigMap/key | Check `kubectl describe pod`, key names, and namespace |
+| Kubernetes rejects `env.value` | YAML number/boolean instead of string | Quote `value: "4"`, `value: "true"` |
+| `$(MISSING)` left literal | Variable does not exist or failed to resolve | Check variable name, order, and `env` declarations |
+| ConfigMap updated, Pod env unchanged | Variables are fixed at container creation | Recreate Pod / roll out Deployment |
+| Config file not found | Mismatch between `workingDir` and relative paths, or wrong mount | Check `pwd`, `volumeMounts`, permissions, and actual path |
+| `Pending` with `FailedScheduling` | Insufficient resources, taint/affinity, quota | Check Events, requests, and nodes |
+| `ImagePullBackOff` | Image/registry/auth/TLS/network error | Check Events, image reference, `imagePullSecrets` |
+| Pod `Running`, Service has no Ready backends | App wrong port, failing readiness probe, or mismatched selector | Check Pod conditions, probes, labels, EndpointSlice |
 
-### 9.1. Lệnh gỡ lỗi theo từng chặng
+### 9.1. Step-by-Step Debugging Commands
 
 ```bash
 kubectl -n pod-config-lab get pod pod-options-demo -o wide
@@ -579,48 +579,48 @@ kubectl -n pod-config-lab get events \
   --sort-by=.metadata.creationTimestamp
 kubectl -n pod-config-lab logs pod/pod-options-demo -c worker
 
-# Có ích nếu container đã từng chạy và restart
+# Useful if the container has already run and restarted
 kubectl -n pod-config-lab logs pod/pod-options-demo -c worker --previous
 
-# Xem command, args và workingDir đã khai báo
+# Inspect declared command, args, and workingDir
 kubectl -n pod-config-lab get pod pod-options-demo \
   -o jsonpath='{.spec.containers[0].command}{"\n"}{.spec.containers[0].args}{"\n"}{.spec.containers[0].workingDir}{"\n"}'
 ```
 
-`--previous` chỉ trả log nếu còn dữ liệu của lần chạy trước. `kubectl exec` không thể truy cập một container chưa chạy hoặc đã dừng hẳn; Events và logs là điểm bắt đầu tốt hơn.
+`--previous` only returns logs if data from a prior run remains. `kubectl exec` cannot enter a container that has not started or has completely stopped; Events and logs are better starting points.
 
-### 9.2. Ba tình huống phân tích
+### 9.2. Three Analytical Cases
 
-**Ca A — Cả chuỗi lệnh nằm trong `command`.** `command: ["python app.py --port 8080"]` có thể khiến runtime tìm executable có tên chứa dấu cách. Sửa thành `command: ["python"]`, `args: ["app.py", "--port", "8080"]` và bảo đảm image có Python cùng file `app.py` ở đúng đường dẫn.
+**Case A — Entire command string inside `command`.** `command: ["python app.py --port 8080"]` can cause the runtime to search for an executable whose name contains spaces. Fix to `command: ["python"]`, `args: ["app.py", "--port", "8080"]` and ensure the image has Python and `app.py` at the expected path.
 
-**Ca B — Biến ConfigMap không cập nhật.** `LOG_LEVEL` vẫn là `info` dù ConfigMap đã có `debug`. Với env, thay đổi chỉ có hiệu lực cho container mới; cần rollout/tạo lại Pod, rồi kiểm tra ứng dụng thực sự đọc `LOG_LEVEL`.
+**Case B — ConfigMap variable not updating.** `LOG_LEVEL` stays `info` even though the ConfigMap already has `debug`. For env vars, changes apply only to new containers; roll out/recreate the Pod, then verify the app actually reads `LOG_LEVEL`.
 
-**Ca C — Lệnh chạy đúng nhưng file biến mất.** Image được build để chạy ở `/app` và mở `./config.json`, nhưng Pod đặt `workingDir: /tmp`. File tương đối nay được tìm ở `/tmp/config.json`. Cần dùng đường dẫn tuyệt đối, thay workingDir hoặc chỉnh mount/permission phù hợp.
+**Case C — Command runs, but file disappears.** The image was built to run in `/app` and open `./config.json`, but the Pod sets `workingDir: /tmp`. Relative paths now look up `/tmp/config.json`. Either use an absolute path, adjust `workingDir`, or configure mounts/permissions accordingly.
 
-## 10. Nguyên tắc vận hành an toàn
+## 10. Safe Operational Principles
 
-1. **Tách image và cấu hình:** build một image có thể kiểm chứng, dùng manifest được review để thay tham số theo môi trường.
-2. **Lệnh khởi chạy rõ ràng:** ưu tiên executable trực tiếp; nếu dùng shell phải hiểu quoting, exit code, PID 1 và chuyển tiếp tín hiệu.
-3. **Bảo vệ Secret:** không lưu token thật trong Git, command/args hoặc log. Giới hạn RBAC đọc Secret, quyền `pods/exec`, và thiết lập cơ chế mã hóa khi lưu theo chính sách cụm.
-4. **Đảm bảo namespace đúng:** ConfigMap/Secret được tham chiếu từ env cần tồn tại trong namespace Pod; kiểm tra quyền và cách cấp phát credential.
-5. **Ghim image phù hợp:** chú ý thay đổi ENTRYPOINT/CMD, shell và WORKDIR giữa các phiên bản; cân nhắc pin digest.
-6. **Dry-run trước khi apply:** `kubectl apply --dry-run=server` giúp xác minh schema/admission nhưng không chứng minh chương trình thực sự khởi chạy.
-7. **Đọc status và logs:** phân biệt lỗi admission, scheduling, image pull, container config, runtime và readiness; đừng chỉ nhìn thông báo `apply` thành công.
-8. **Rollout qua controller:** dùng Deployment hoặc Job/CronJob phù hợp; đánh giá ảnh hưởng đến request, queue và dữ liệu khi thay tiến trình đang chạy.
+1. **Separate image and configuration:** build a verifiable image and use reviewed manifests to vary parameters per environment.
+2. **Clear startup commands:** prefer running executables directly; when using a shell, understand quoting, exit codes, PID 1, and signal forwarding.
+3. **Protect Secrets:** never store real tokens in Git, `command`/`args`, or logs. Restrict RBAC Secret reads and `pods/exec`, and enable encryption at rest per cluster policy.
+4. **Ensure matching namespaces:** ConfigMaps/Secrets referenced from env must exist in the Pod's namespace; verify permissions and credential provisioning.
+5. **Pin images appropriately:** watch for changes to `ENTRYPOINT`/`CMD`, shell, and `WORKDIR` across versions; consider pinning digests.
+6. **Dry-run before applying:** `kubectl apply --dry-run=server` validates schema/admission, though it does not prove the program will actually start.
+7. **Read status and logs:** distinguish admission, scheduling, image pull, container config, runtime, and readiness errors; do not stop at seeing `apply` succeed.
+8. **Roll out through controllers:** use Deployments or Jobs/CronJobs appropriately; assess impact on in-flight requests, queues, and data when replacing running processes.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. `command` và `args` tương ứng với hai lệnh Dockerfile nào? Nếu không khai báo chúng trong Pod spec, ai quyết định cách khởi chạy?
-2. Vì sao `command: ["/bin/sh -c echo hello"]` thường sai? Viết lại đúng theo dạng mảng.
-3. So sánh `$(APP_MODE)` trong manifest và `$APP_MODE` trong shell script. Cần làm gì để giữ nguyên chuỗi `$(APP_MODE)` khi Kubernetes hỗ trợ expansion?
-4. Vì sao `env.value: 10` có thể bị API từ chối? Hãy viết một giá trị string an toàn.
-5. So sánh `envFrom.configMapRef` với `env.valueFrom.configMapKeyRef`; trường hợp nào phù hợp khi chỉ cần một khóa?
-6. Pod ở `team-a` có lấy `API_TOKEN` bằng `secretKeyRef` từ Secret chỉ tồn tại ở `team-b` được không?
-7. Vì sao sửa ConfigMap không khiến `LOG_LEVEL` của một container đang chạy thay đổi tức thì?
-8. `workingDir` có bảo đảm dữ liệu ghi vào đó bền vững không?
-9. Pod hiển thị `CreateContainerConfigError`: những lệnh quan sát nào nên chạy trước? Nếu container restart, xem log lần trước bằng gì?
-10. Khi sửa `Deployment.spec.template.spec.containers[0].args`, điều gì xảy ra? Sửa riêng ConfigMap có tự rollout không?
+1. Which two Dockerfile instructions correspond to `command` and `args`? If neither is declared in the Pod spec, what determines startup behavior?
+2. Why is `command: ["/bin/sh -c echo hello"]` usually wrong? Rewrite it properly as arrays.
+3. Compare `$(APP_MODE)` in a manifest with `$APP_MODE` in a shell script. What must you do to keep the literal string `$(APP_MODE)` when Kubernetes expansion applies?
+4. Why can `env.value: 10` be rejected by the API? Write a safe string value.
+5. Compare `envFrom.configMapRef` with `env.valueFrom.configMapKeyRef`; when is referencing a single key preferable?
+6. Can a Pod in `team-a` load `API_TOKEN` using `secretKeyRef` from a Secret existing only in `team-b`?
+7. Why does editing a ConfigMap not immediately change `LOG_LEVEL` inside a running container?
+8. Does `workingDir` guarantee that data written there is persistent?
+9. A Pod displays `CreateContainerConfigError`: which inspection commands should you run first? If a container restarted, how do you view logs from the previous run?
+10. When you modify `Deployment.spec.template.spec.containers[0].args`, what happens? Does modifying only a ConfigMap automatically trigger a rollout?
 
-**Gợi ý:** (1) `ENTRYPOINT`/`CMD`; runtime dùng mặc định từ image khi không override. (2) Kubernetes không tách câu lệnh; dùng `command: ["/bin/sh", "-c"]` và `args: ["echo hello"]`. (3) `$(...)` do Kubernetes mở rộng; `$VAR` do shell xử lý; `$$(...)` để escape. (4) `env.value` là chuỗi, dùng `value: "10"`. (5) `configMapKeyRef` khi chỉ lấy một key; `envFrom` cho nhiều key. (6) Không bằng tham chiếu env Secret thông thường; Secret cần cùng namespace với Pod. (7) Environment được chốt lúc container tạo, cần tạo mới/rollout. (8) Không; cần volume/PVC và chiến lược lưu trữ phù hợp. (9) `kubectl describe pod`, Events; dùng `kubectl logs --previous` nếu có lần chạy trước. (10) Pod template mới kích hoạt rollout, còn sửa ConfigMap riêng không tự rollout.
+**Hints:** (1) `ENTRYPOINT`/`CMD`; runtime uses image defaults when not overridden. (2) Kubernetes does not split command strings; use `command: ["/bin/sh", "-c"]` and `args: ["echo hello"]`. (3) `$(...)` is expanded by Kubernetes; `$VAR` is handled by the shell; `$$(...)` escapes expansion. (4) `env.value` is a string, use `value: "10"`. (5) `configMapKeyRef` when taking a single key; `envFrom` for multiple keys. (6) Not via standard Secret env references; the Secret must be in the same namespace as the Pod. (7) Environment variables are frozen when the container starts, requiring recreation/rollout. (8) No; appropriate volumes/PVCs and storage strategies are needed. (9) `kubectl describe pod` and Events; use `kubectl logs --previous` if a prior run exists. (10) A new Pod template triggers a rollout, whereas modifying a ConfigMap alone does not auto-rollout.
 
-**Ghi nhớ:** **`command` chọn tiến trình, `args` truyền tham số, `env`/`envFrom` cung cấp cấu hình và `workingDir` xác định thư mục làm việc ban đầu**. Những field này được khai báo trên từng container. Khi sự cố xảy ra, lần lượt kiểm tra **manifest → API/admission → scheduling/image pull → container runtime → process/env → readiness và logs** để tìm đúng nguyên nhân.
+**Takeaway:** **`command` picks the process, `args` supplies parameters, `env`/`envFrom` provides configuration, and `workingDir` sets the initial working directory**. These fields are declared per container. When issues occur, check **manifest → API/admission → scheduling/image pull → container runtime → process/env → readiness and logs** in order to find the exact cause.

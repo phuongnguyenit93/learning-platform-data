@@ -1,85 +1,85 @@
-# Thêm host trong phiên chạy bằng add_host hoặc tạo nhóm bằng group_by
+# Adding Hosts at Runtime with add_host or Creating Groups with group_by
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong vận hành hạ tầng, tập máy cần quản lý đôi khi chỉ được xác định sau khi playbook bắt đầu chạy. Ví dụ, một play có thể gọi API cấp phát máy ảo, nhận về địa chỉ của các instance vừa tạo rồi cần cấu hình chúng ngay trong cùng lượt chạy. Ở tình huống khác, playbook thu thập facts từ các máy hiện có và muốn nhóm chúng theo hệ điều hành, phiên bản hoặc vai trò để các play tiếp theo áp dụng cấu hình phù hợp.
+In infrastructure operations, the set of machines to manage is sometimes determined only after a playbook starts running. For example, one play might call an API to provision virtual machines, receive the addresses of newly created instances, and then need to configure them within the same run. In another scenario, a playbook gathers facts from existing machines and wants to group them by operating system, version, or role so subsequent plays apply appropriate configurations.
 
-Ansible cung cấp hai module thuộc `ansible.builtin` cho hai nhu cầu này:
+Ansible provides two `ansible.builtin` modules for these two needs:
 
-- **`ansible.builtin.add_host`** thêm một host và có thể gắn host đó vào một hoặc nhiều group trong inventory đang được giữ trong bộ nhớ của lượt chạy `ansible-playbook`.
-- **`ansible.builtin.group_by`** tạo group trong inventory đang chạy dựa trên biến của host hiện tại, thường là facts đã thu thập.
+- **`ansible.builtin.add_host`** adds a host and can attach it to one or more groups in the in-memory inventory of the current `ansible-playbook` run.
+- **`ansible.builtin.group_by`** creates groups in the active inventory based on variables of the current host, typically gathered facts.
 
-Cả hai đều thay đổi cấu trúc inventory **trong bộ nhớ của lượt chạy**; chúng không ghi file inventory tĩnh xuống đĩa và không thay thế inventory plugin động. Bài học tập trung vào cách thêm host hoặc phân nhóm để các play sau có thể nhắm đúng tập máy.
+Both modify the inventory structure **in memory for the current run**; they do not write static inventory files to disk and do not replace dynamic inventory plugins. This lesson focuses on adding hosts or grouping them so subsequent plays can target the right set of machines.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thêm host mới bằng `add_host` với phân nhóm host hiện có bằng `group_by`.
-- Khai báo alias, địa chỉ kết nối, cổng, user và biến host khi thêm máy vào inventory trong bộ nhớ.
-- Dùng group động trong play sau và hiểu vì sao không thể thay đổi danh sách host của play hiện tại giữa chừng.
-- Nhóm máy theo facts và nhóm lồng nhau bằng `parents`.
-- Nhận diện giới hạn quan trọng của `--limit`, `hostvars`, `groups`, thứ tự play và dữ liệu đầu vào động.
-- Thiết kế ví dụ có kiểm tra, tránh thêm host sai hoặc nhắm nhầm máy trong quá trình tự động hóa.
+- Distinguish adding new hosts with `add_host` from grouping existing hosts with `group_by`.
+- Specify aliases, connection addresses, ports, users, and host variables when adding machines to the in-memory inventory.
+- Target dynamic groups in subsequent plays and understand why the current play's host list cannot be changed mid-play.
+- Group machines by facts and create nested groups with `parents`.
+- Recognize important limitations involving `--limit`, `hostvars`, `groups`, play ordering, and dynamic input data.
+- Design validated examples that avoid adding incorrect hosts or targeting wrong machines during automation.
 
-## 1. Inventory trong bộ nhớ của một lượt chạy
+## 1. In-memory inventory for a single run
 
-Inventory cung cấp cho Ansible danh sách host, group và các biến liên quan. Inventory có thể đến từ file INI/YAML, nhiều nguồn cùng lúc hoặc plugin truy vấn nền tảng như cloud/CMDB.
+Inventory provides Ansible with the list of hosts, groups, and associated variables. Inventory can come from INI/YAML files, multiple combined sources, or plugins querying platforms such as cloud providers/CMDBs.
 
-Khi một playbook chạy, Ansible nạp inventory ban đầu rồi duy trì một inventory trong bộ nhớ. Hai module trong bài có thể bổ sung thông tin cho inventory đang hoạt động:
+When a playbook runs, Ansible loads the initial inventory and maintains an in-memory inventory. The two modules in this lesson can augment that active inventory:
 
 ```text
-Inventory ban đầu
-(file / plugin / nhiều nguồn)
+Initial inventory
+(file / plugin / multiple sources)
           |
           v
-ansible-playbook nạp host, group, variables
+ansible-playbook loads hosts, groups, variables
           |
           +-----------------------------+
           |                             |
           v                             v
     add_host                         group_by
-    thêm host mới                    gom host hiện có
-    và group tùy chọn                 vào group theo key
+    adds new host                    groups existing hosts
+    and optional groups              into groups by key
           |                             |
           +-------------+---------------+
                         |
                         v
-           Inventory trong bộ nhớ đã cập nhật
+            Updated in-memory inventory
                         |
                         v
-             Các play tiếp theo nhắm group/host mới
+             Subsequent plays target new groups/hosts
 ```
 
-| Thành phần | Nội dung |
+| Component | Description |
 | --- | --- |
-| Host | Một máy hoặc endpoint được Ansible quản lý, có tên inventory và biến kết nối |
-| Group | Tập host được đặt tên để chọn cùng nhau |
-| Host variables | Biến gắn với từng host, ví dụ `ansible_host`, `ansible_port`, `ansible_user` |
-| Dynamic group | Group được tạo trong thời gian chạy bằng `group_by` hoặc được thêm cùng host bằng `add_host` |
-| In-memory inventory | Cấu trúc host/group đang tồn tại trong tiến trình `ansible-playbook` hiện tại |
+| Host | A machine or endpoint managed by Ansible, with an inventory name and connection variables |
+| Group | A named set of hosts for selecting targets together |
+| Host variables | Variables bound to individual hosts, e.g., `ansible_host`, `ansible_port`, `ansible_user` |
+| Dynamic group | A group created at runtime via `group_by` or added alongside a host via `add_host` |
+| In-memory inventory | The host/group structure existing inside the current `ansible-playbook` process |
 
-Điểm quan trọng là **thứ tự play**. Danh sách host của một play được xác định khi play bắt đầu. Nếu task trong play thêm host hoặc group, play đó không tự mở rộng để chạy lại các task trước đó trên host mới. Một play tiếp theo mới có thể dùng group vừa được tạo.
+The key point is **play order**. A play's host list is determined when the play starts. If a task inside a play adds a host or group, that play does not automatically expand to re-run prior tasks on the new host. A subsequent play is required to target the newly created group.
 
-Cả `add_host` và `group_by` là module có sẵn trong `ansible-core`; không cần cài collection bên ngoài.
+Both `add_host` and `group_by` are built into `ansible-core`; no external collections are required.
 
-## 2. Phân biệt add_host và group_by
+## 2. Distinguishing add_host and group_by
 
-Hai module có mục đích khác nhau:
+The two modules serve different purposes:
 
-| Tiêu chí | `ansible.builtin.add_host` | `ansible.builtin.group_by` |
+| Criterion | `ansible.builtin.add_host` | `ansible.builtin.group_by` |
 | --- | --- | --- |
-| Đối tượng chính | Host chưa có hoặc cần bổ sung vào inventory hiện tại | Host đã thuộc play đang chạy |
-| Nhiệm vụ | Thêm host, có thể gắn vào group và thêm biến | Tạo group dựa trên biến của từng host |
-| Dữ liệu đầu vào thường gặp | Tên máy, IP, port, user, dữ liệu API/cloud | Facts như OS family, distribution, architecture, role |
-| Tạo host mới? | Có | Không |
-| Tạo group? | Có thể thêm host vào group chỉ định | Tạo group theo khóa `key` |
-| Có tác dụng lên máy từ xa? | Không tự tạo máy; chỉ thêm thông tin host vào inventory | Không thay đổi máy; chỉ cập nhật group membership |
-| Dữ liệu tồn tại ở đâu? | Inventory trong bộ nhớ của lượt chạy hiện tại | Inventory trong bộ nhớ của lượt chạy hiện tại |
-| Dùng trong play sau? | Có | Có |
+| Primary target | Hosts not yet in or needing addition to current inventory | Hosts already belonging to the running play |
+| Purpose | Adds a host, optionally assigns groups and variables | Creates groups based on each host's variables |
+| Typical inputs | Hostname, IP, port, user, API/cloud data | Facts such as OS family, distribution, architecture, role |
+| Creates new hosts? | Yes | No |
+| Creates groups? | Can add the host to specified groups | Creates groups from `key` |
+| Affects remote machines? | Does not provision machines; only adds host entries to inventory | Does not alter machines; only updates group membership |
+| Where does data live? | In-memory inventory of the current run | In-memory inventory of the current run |
+| Usable in subsequent plays? | Yes | Yes |
 
-Ví dụ ngắn:
+Short examples:
 
 ```yaml
-# Thêm một máy vừa được cấp phát
+# Add a newly provisioned machine
 - name: Đưa host mới vào group app_new
   ansible.builtin.add_host:
     name: app-2026-01
@@ -87,17 +87,17 @@ Ví dụ ngắn:
     ansible_host: 192.0.2.31
     ansible_user: deploy
 
-# Phân nhóm host hiện tại theo họ hệ điều hành
+# Group existing hosts by OS family
 - name: Gom host theo OS
   ansible.builtin.group_by:
     key: "os_{{ ansible_facts['os_family'] | lower }}"
 ```
 
-Địa chỉ `192.0.2.31` ở ví dụ là địa chỉ dành cho tài liệu, không phải máy thật. `add_host` không gọi API cloud để tạo instance; nó chỉ ghi nhận host mà một bước cấp phát trước đó đã tạo. `group_by` cũng không thu thập facts thay cho `gather_facts`; nếu key dựa vào facts, cần bảo đảm facts đã tồn tại.
+The address `192.0.2.31` in the example is a documentation-range address, not a real machine. `add_host` does not call cloud APIs to create instances; it only records hosts created by a prior provisioning step. Similarly, `group_by` does not gather facts in place of `gather_facts`; if the key relies on facts, ensure facts already exist.
 
-## 3. Thêm host bằng ansible.builtin.add_host
+## 3. Adding hosts with ansible.builtin.add_host
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```yaml
 - name: Thêm host vào inventory trong bộ nhớ
@@ -112,20 +112,20 @@ Cú pháp cơ bản:
     app_environment: staging
 ```
 
-Các tham số thường dùng:
+Common parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `name` | Tên host/alias được thêm vào inventory; bắt buộc |
-| `groups` | Danh sách group muốn gắn host vào |
-| `ansible_host` | Địa chỉ hoặc tên endpoint thực tế dùng để kết nối |
-| `ansible_port` | Cổng kết nối nếu không dùng mặc định |
-| `ansible_user` | User kết nối |
-| Các biến khác | Có thể truyền cùng host để dùng trong play sau |
+| `name` | Hostname/alias added to inventory; required |
+| `groups` | List of groups to attach the host to |
+| `ansible_host` | Actual connection address or endpoint name |
+| `ansible_port` | Connection port if different from default |
+| `ansible_user` | Connection user |
+| Other variables | Can be passed along with the host for use in later plays |
 
-`name` xác định tên host trong Ansible, còn `ansible_host` cho biết địa chỉ kết nối. Hai giá trị có thể khác nhau: alias có thể là `new-web-01`, trong khi địa chỉ thực tế là IP hoặc DNS do hệ thống cấp phát trả về.
+`name` defines the host name inside Ansible, while `ansible_host` specifies the connection address. The two can differ: the alias might be `new-web-01`, while the actual address is an IP or DNS name returned by a provisioning system.
 
-Ví dụ thêm máy qua bastion/tunnel:
+Example adding a machine via bastion/tunnel:
 
 ```yaml
 - name: Thêm host với alias và endpoint quản trị
@@ -137,11 +137,11 @@ Ví dụ thêm máy qua bastion/tunnel:
     ansible_user: deploy
 ```
 
-Ví dụ chỉ có ý nghĩa khi đường kết nối và thông tin xác thực đã được chuẩn bị. Không đặt private key, mật khẩu hoặc token dạng rõ trong các tham số biến được log; dùng cơ chế credential/secret phù hợp như Ansible Vault hoặc secret manager.
+This example only works once the connection path and credentials are prepared. Do not place plaintext private keys, passwords, or tokens inside logged variable parameters; use proper credential/secret mechanisms such as Ansible Vault or a secret manager.
 
-### Thêm nhiều host bằng loop
+### Adding multiple hosts with a loop
 
-Giả sử một task trước đã nhận danh sách instance từ hệ thống cấp phát:
+Suppose an earlier task received a list of instances from a provisioning system:
 
 ```yaml
 new_instances:
@@ -155,7 +155,7 @@ new_instances:
     environment: staging
 ```
 
-Có thể thêm từng host:
+Each host can be added:
 
 ```yaml
 - name: Đưa các instance mới vào inventory
@@ -173,13 +173,13 @@ Có thể thêm từng host:
     label: "{{ instance.name }}"
 ```
 
-Ở đây `loop_var: instance` tránh dùng tên chung `item`, còn `label` làm output gọn và dễ xác định instance. Trước khi gọi `add_host`, cần kiểm tra schema: `name`, `address`, `port`, `environment` phải tồn tại và có kiểu/giá trị hợp lệ.
+Here `loop_var: instance` avoids the generic `item` name, and `label` keeps output concise and easy to trace per instance. Before calling `add_host`, validate the schema: `name`, `address`, `port`, and `environment` must exist and have valid types/values.
 
-Module chỉ thêm các host vào inventory trong bộ nhớ. Playbook không tự tạo VM, không tự cấp IP và cũng không xác nhận rằng endpoint SSH có thể truy cập. Đó là trách nhiệm của bước cấp phát, kiểm tra trạng thái cloud và kết nối.
+The module only adds hosts to the in-memory inventory. The playbook does not create VMs, assign IPs, or confirm that SSH endpoints are reachable. Those responsibilities belong to provisioning steps, cloud status checks, and connectivity verification.
 
-## 4. Play sau nhắm tới host vừa được thêm
+## 4. Subsequent plays targeting newly added hosts
 
-Một host mới được thêm trong play hiện tại có thể được chọn trong **play tiếp theo**. Ví dụ hoàn chỉnh:
+A host added in the current play can be selected in a **subsequent play**. Complete example:
 
 ```yaml
 ---
@@ -216,46 +216,46 @@ Một host mới được thêm trong play hiện tại có thể được chọ
           - "lab_role={{ lab_role }}"
 ```
 
-Play đầu chạy trên localhost và chỉ sửa inventory trong bộ nhớ. Play thứ hai chọn group `lab_dynamic` vừa được tạo. Trong lab, các alias đều dùng kết nối local để không cần máy SSH thật; chúng không phải hai máy độc lập.
+The first play runs on `localhost` and only modifies the in-memory inventory. The second play selects the newly created `lab_dynamic` group. In the lab, all aliases use local connections to avoid requiring real SSH machines; they are not two independent machines.
 
-Trong môi trường thực tế, thay `ansible_connection: ansible.builtin.local` bằng thông tin kết nối hợp lệ do inventory/cấp phát cung cấp và thực hiện các bước kiểm tra kết nối trước khi thay đổi cấu hình.
+In real environments, replace `ansible_connection: ansible.builtin.local` with valid connection details supplied by inventory/provisioning and verify connectivity before making configuration changes.
 
-### Vì sao không thêm rồi xử lý ngay trong cùng play?
+### Why not add and process immediately in the same play?
 
-Giả sử play có `hosts: localhost`. Sau khi chạy `add_host`, tập host của play đó vẫn là localhost. Task sau trong cùng play không tự chuyển sang chạy trên host mới chỉ vì inventory đã được cập nhật.
+Suppose a play has `hosts: localhost`. After running `add_host`, that play's target host set remains `localhost`. Later tasks in the same play do not automatically switch to running on the new hosts simply because the inventory was updated.
 
-Cách tổ chức thường rõ ràng hơn:
+A clearer structure is usually:
 
-1. Play 1: gọi API/cấp phát hoặc xác định host và thêm chúng bằng `add_host`.
-2. Play 2: chọn group vừa tạo trong `hosts:`.
-3. Play 3 (nếu cần): xác minh/đăng ký host sau cấu hình hoặc đưa kết quả vào một group khác.
+1. Play 1: call provisioning APIs or identify hosts and add them with `add_host`.
+2. Play 2: target the newly created group in `hosts:`.
+3. Play 3 (if needed): verify/register hosts after configuration or place results into another group.
 
-Đừng cố thay đổi `hosts:` bằng biến trong lúc play đang thực thi. `hosts:` được dùng để xác định mục tiêu khi play bắt đầu.
+Do not try to mutate `hosts:` via variables while a play is already executing. `hosts:` determines targets when the play begins.
 
-## 5. Giới hạn quan trọng của --limit
+## 5. Important limitation of --limit
 
-`--limit` trên dòng lệnh lọc tập host được phép tham gia lượt chạy. Host được thêm bằng `add_host` **không vượt qua giới hạn này**. Vì vậy, nếu gọi playbook với limit chỉ chứa một nhóm ban đầu không bao gồm host mới, play sau có thể không chạy trên những host vừa thêm.
+`--limit` on the command line filters which hosts are allowed to participate in the run. Hosts added with `add_host` **do not bypass this limit**. Therefore, if you invoke a playbook with a limit containing only an initial group that excludes the new hosts, later plays may not run on those newly added hosts.
 
-Ví dụ chạy:
+Example run:
 
 ```bash
 ansible-playbook -i inventory.ini provision-and-configure.yml --limit existing_hosts
 ```
 
-Nếu playbook thêm host vào group `new_targets`, giới hạn `existing_hosts` không tự mở rộng thành `new_targets`. Muốn xử lý host mới, limit phải bao gồm các alias/group đó theo mục tiêu vận hành và được kiểm thử trước.
+If the playbook adds hosts to group `new_targets`, the `existing_hosts` limit does not automatically expand to include `new_targets`. To process the new hosts, the limit must include those new aliases/groups per operational policy and be tested beforehand.
 
-| Tình huống | Kết quả cần hiểu |
+| Situation | Outcome to understand |
 | --- | --- |
-| Không dùng `--limit` | Play sau có thể nhắm group mới được tạo trong bộ nhớ |
-| Limit chỉ gồm group cũ | Host mới không vượt qua limit |
-| Limit có tên/group của host mới | Các host phù hợp có thể được chọn theo limit |
-| Host mới vẫn được tham chiếu qua `hostvars` hoặc delegation | Có thể còn truy cập dữ liệu host dù không được chọn làm target play |
+| No `--limit` used | Subsequent plays can target new in-memory groups |
+| Limit contains only old groups | New hosts do not bypass the limit |
+| Limit includes new host names/groups | Eligible hosts can be selected per the limit |
+| New hosts still referenced via `hostvars` or delegation | Host data may still be accessible even when not selected as play targets |
 
-Không nên dùng `--limit all` theo thói quen để né vấn đề. Hãy xác định rõ phạm vi triển khai. Với pipeline production, có thể có bước lập inventory ngoài playbook hoặc tạo artifact inventory đã review, sau đó gọi một lượt chạy riêng với giới hạn host được phê duyệt.
+Do not fall back on `--limit all` out of habit to dodge the issue. Define deployment scope explicitly. In production pipelines, you can generate an inventory outside the playbook or produce a reviewed inventory artifact, then invoke a separate run with the approved host limit.
 
-## 6. Phân nhóm host bằng ansible.builtin.group_by
+## 6. Grouping hosts with ansible.builtin.group_by
 
-`group_by` tạo group từ dữ liệu của **host hiện tại**. Use case thường gặp là phân nhóm theo hệ điều hành sau khi thu thập facts, rồi chọn cấu hình phù hợp ở play tiếp theo.
+`group_by` creates groups from data on the **current host**. A common use case is grouping by operating system after gathering facts, then selecting matching configurations in subsequent plays.
 
 ```yaml
 ---
@@ -285,11 +285,11 @@ Không nên dùng `--limit all` theo thói quen để né vấn đề. Hãy xác
         msg: "{{ inventory_hostname }} thuộc RedHat family"
 ```
 
-Ví dụ này giả định group `linux` chỉ chứa host có fact `os_family`. `group_by` chạy một lần trên mỗi host của play, đọc giá trị của host đó rồi đưa host vào group tương ứng. Các group mới được dùng trong play sau của cùng lượt chạy.
+This example assumes the `linux` group only contains hosts with the `os_family` fact. `group_by` runs once per host in the play, reads that host's value, and places the host into the corresponding group. The new groups are used in subsequent plays of the same run.
 
-### Tạo group theo nhiều fact
+### Creating groups from multiple facts
 
-Có thể kết hợp nhiều fact để phân loại chi tiết hơn:
+You can combine multiple facts for finer classification:
 
 ```yaml
 - name: Phân nhóm theo OS và kiến trúc
@@ -297,13 +297,13 @@ Có thể kết hợp nhiều fact để phân loại chi tiết hơn:
     key: "platform_{{ ansible_facts['os_family'] | lower }}_{{ ansible_facts['architecture'] }}"
 ```
 
-Ví dụ tạo các group dạng `platform_debian_x86_64` hoặc `platform_redhat_aarch64`, tùy facts thật của từng host.
+This creates groups like `platform_debian_x86_64` or `platform_redhat_aarch64`, depending on each host's actual facts.
 
-Chỉ dùng trường fact đã có; nếu play đặt `gather_facts: false` và chưa có fact cache hợp lệ, biểu thức có thể undefined. Có thể dùng task assert trước group_by hoặc bảo đảm gather diễn ra trong play.
+Only reference fact fields known to exist; if a play sets `gather_facts: false` without a valid fact cache, expressions can become undefined. You can add an `assert` task before `group_by` or ensure fact gathering runs in the play.
 
-### Group lồng nhau với parents
+### Nested groups with parents
 
-Tham số `parents` cho phép đặt group động bên dưới một hoặc nhiều group cha:
+The `parents` parameter places a dynamic group underneath one or more parent groups:
 
 ```yaml
 - name: Phân nhóm OS theo version và kiến trúc
@@ -313,33 +313,33 @@ Tham số `parents` cho phép đặt group động bên dưới một hoặc nhi
       - "enterprise_linux"
 ```
 
-Host vừa tham gia group được tạo từ key, vừa nằm trong parent group `enterprise_linux` theo cấu trúc group. Từ đó play sau có thể chọn group cha nếu muốn quản lý tất cả host enterprise Linux, hoặc group con khi cần cấu hình cụ thể hơn.
+The host joins both the group created from `key` and the `enterprise_linux` parent group in the group hierarchy. Subsequent plays can select the parent group to manage all enterprise Linux hosts, or the child group for more specific configuration.
 
-Lưu ý: ví dụ dùng prefix `el` chỉ phù hợp khi tập host mục tiêu đã được giới hạn vào các hệ tương ứng; không nên áp dụng cho mọi OS family. Hãy đặt tên group phản ánh thực tế và tránh tạo một group có tên gây hiểu nhầm.
+Note: using the `el` prefix only makes sense when target hosts are already restricted to matching systems; do not apply it across arbitrary OS families. Name groups accurately to reflect reality and avoid misleading group names.
 
-Tên group được tạo từ chuỗi key. Theo tài liệu module, khoảng trắng trong group name được chuyển thành dấu gạch ngang; tốt nhất chủ động tạo key chỉ gồm chữ, số, gạch dưới hoặc gạch nối để tên ổn định, dễ dùng trong host pattern.
+Group names are generated from the `key` string. Per the module documentation, spaces in group names are converted to hyphens; it is best to construct keys containing only letters, digits, underscores, or hyphens so names remain predictable and easy to use in host patterns.
 
-## 7. Khi nào nên dùng add_host, khi nào nên dùng group_by?
+## 7. When to use add_host vs. group_by?
 
-Dùng `add_host` khi bạn có **một máy mới** hoặc một alias mới cần xuất hiện trong inventory của lượt chạy hiện tại. Ví dụ: cấp phát VM qua cloud API, nhận IP từ quy trình provisioning, hoặc tạo danh sách máy tạm từ kết quả của một bước orchestration.
+Use `add_host` when you have **a new machine** or new alias that must appear in the current run's inventory—for example, provisioning a VM via cloud APIs, receiving an IP from a provisioning workflow, or creating temporary targets from an orchestration step's output.
 
-Dùng `group_by` khi các host **đã được chọn trong play hiện tại** và bạn muốn nhóm chúng theo facts/host variables. Ví dụ: phân tách Debian/RedHat, chia nhóm theo kiến trúc, theo môi trường đã được khai báo hoặc theo capability được phát hiện.
+Use `group_by` when hosts **are already selected in the current play** and you want to group them by facts/host variables—for example, separating Debian/RedHat, splitting by architecture, declared environment, or discovered capabilities.
 
-| Nhu cầu | Lựa chọn |
+| Requirement | Choice |
 | --- | --- |
-| Máy ảo vừa được tạo cần cấu hình ngay | `add_host` |
-| Gán host mới vào các group theo vai trò | `add_host` với `groups` |
-| Gom host đã gather facts theo OS | `group_by` |
-| Chia host theo architecture | `group_by` |
-| Tạo nhóm con theo distribution major version | `group_by` với key kết hợp |
-| Lưu inventory để lần chạy sau vẫn thấy host | Inventory file/plugin/CMDB/cloud dynamic inventory, không phải hai module này |
-| Tạo máy thật hoặc cấp IP | Công cụ provisioning/cloud API; sau đó mới có thể `add_host` |
+| Newly created VM needs immediate configuration | `add_host` |
+| Assign new hosts to groups by role | `add_host` with `groups` |
+| Group hosts with gathered facts by OS | `group_by` |
+| Split hosts by architecture | `group_by` |
+| Create subgroups by distribution major version | `group_by` with a composite key |
+| Persist inventory so future runs see hosts | Inventory files/plugins/CMDB/cloud dynamic inventory, not these two modules |
+| Provision actual machines or assign IPs | Provisioning tools/cloud APIs; then `add_host` can follow |
 
-Hai module có thể phối hợp: một play thêm các host mới vào group tổng, sau đó một play kết nối/gather facts, và một play tiếp theo dùng `group_by` để phân loại các host đó. Đây là quy trình nhiều giai đoạn, phù hợp khi dữ liệu từ hệ thống cấp phát chỉ cung cấp thông tin kết nối ban đầu.
+The two modules can work together: one play adds newly provisioned hosts to a general group, a second play connects and gathers facts, and a subsequent task/play uses `group_by` to classify those hosts. This multi-stage workflow fits well when provisioning systems return only initial connection metadata.
 
-## 8. Kết hợp add_host với dữ liệu trả về từ API
+## 8. Combining add_host with API response data
 
-Ví dụ minh họa sau giả định task gọi API đã trả về danh sách máy mới trong biến `provision_result.json.instances`. Tên endpoint, token và schema thực tế phụ thuộc cloud/CMDB; module `uri` ở đây chỉ thể hiện cách truyền kết quả sang inventory.
+The following illustrative example assumes an API-calling task returned a list of new machines in `provision_result.json.instances`. Actual endpoints, tokens, and schemas depend on your cloud/CMDB; the `uri` module here simply demonstrates passing results into inventory.
 
 ```yaml
 ---
@@ -386,36 +386,36 @@ Ví dụ minh họa sau giả định task gọi API đã trả về danh sách 
       ansible.builtin.ping:
 ```
 
-Đây là mẫu cấu trúc, không phải endpoint công khai dùng được ngay. Trước khi chạy thật, cần xác nhận API trả JSON đúng schema, cấu hình xác thực, TLS, quyền đọc và giới hạn dữ liệu. `no_log: true` giúp tránh hiển thị response có thể chứa dữ liệu nhạy cảm; khi bật, log cũng khó chẩn đoán hơn, nên hãy tạo thông tin debug không nhạy cảm riêng.
+This is a structural pattern, not a public ready-to-run endpoint. Before running in production, confirm the API returns JSON matching the expected schema, and configure authentication, TLS, read permissions, and data limits. `no_log: true` prevents printing responses that could contain sensitive data; when enabled, logs are harder to diagnose, so emit separate non-sensitive debug information.
 
-`assert` trên kiểu dữ liệu tổng quát chưa đủ để xác nhận từng phần tử. Trong quy trình thật, cần kiểm tra từng instance có `inventory_name`, `address`, `environment` và `id`, đồng thời xác minh IP/domain nằm trong dải được phép, tên không trùng và môi trường đúng. Không nhận dữ liệu API không tin cậy rồi đưa trực tiếp vào host pattern hoặc biến có quyền cao mà không validate.
+An `assert` on general container type alone is insufficient for validating every element. In real workflows, verify each instance has `inventory_name`, `address`, `environment`, and `id`, and validate that IPs/domains fall within allowed ranges, names do not collide, and environments are valid. Never feed untrusted API data straight into host patterns or privileged variables without validation.
 
-### Kết nối và identity của host mới
+### Connectivity and identity of new hosts
 
-Sau khi thêm host, Ansible cần biết cách kết nối:
+After adding a host, Ansible needs to know how to connect:
 
-- `name`: alias duy nhất và ổn định trong inventory của lượt chạy.
-- `ansible_host`: địa chỉ/endpoint thực tế.
-- `ansible_port`: cổng kết nối khi khác mặc định.
-- `ansible_user`: tài khoản quản trị được cấp.
-- `ansible_connection`: connection plugin nếu khác SSH mặc định.
-- Các biến ứng dụng: environment, role, region, provision ID.
+- `name`: unique, stable alias in the run's inventory.
+- `ansible_host`: actual endpoint/address.
+- `ansible_port`: connection port when non-default.
+- `ansible_user`: provisioned administrative account.
+- `ansible_connection`: connection plugin if different from default SSH.
+- Application variables: environment, role, region, provision ID.
 
-Không nhầm `inventory_hostname` với `ansible_host`. Play sau thường hiển thị alias trong `inventory_hostname`, trong khi connection plugin dùng `ansible_host` để kết nối.
+Do not confuse `inventory_hostname` with `ansible_host`. Later plays normally display the alias in `inventory_hostname`, while the connection plugin connects using `ansible_host`.
 
-## 9. Kiểm tra group và host sau khi tạo
+## 9. Inspecting groups and hosts after creation
 
-Một số magic variables hữu ích:
+Useful magic variables:
 
-| Biến | Nội dung |
+| Variable | Contents |
 | --- | --- |
-| `groups` | Mapping group name → danh sách inventory host |
-| `hostvars` | Mapping inventory host → variables đã biết |
-| `inventory_hostname` | Alias inventory của host hiện tại |
-| `ansible_play_hosts_all` | Các host ban đầu được chọn cho play hiện tại |
-| `ansible_play_batch` | Host còn hoạt động trong batch hiện tại nếu dùng serial |
+| `groups` | Mapping of group name → list of inventory hosts |
+| `hostvars` | Mapping of inventory host → known variables |
+| `inventory_hostname` | Inventory alias of the current host |
+| `ansible_play_hosts_all` | Initial hosts selected for the current play |
+| `ansible_play_batch` | Active hosts in the current batch when `serial` is used |
 
-Ví dụ xem group vừa tạo:
+Example inspecting newly created groups:
 
 ```yaml
 - name: Kiểm tra group mới
@@ -433,58 +433,58 @@ Ví dụ xem group vừa tạo:
         msg: "{{ hostvars['app-new-01']['ansible_host'] | default('chưa có địa chỉ') }}"
 ```
 
-Tên host `app-new-01` chỉ là ví dụ; phải thay bằng alias đã thêm. Dùng `default` khi trường tùy chọn có thể vắng và dùng assert nếu trường bắt buộc.
+`app-new-01` is only an example hostname; replace it with an added alias. Use `default` when an optional field may be absent, and `assert` when a field is mandatory.
 
-Một group có thể rỗng hoặc chưa tồn tại nếu không có host nào được đưa vào. Trước khi lặp qua `groups['provisioned']`, có thể dùng `groups.get('provisioned', [])` để tránh lỗi undefined khi group chưa tạo. Tuy nhiên, nếu nghiệp vụ yêu cầu phải có instance, nên assert số lượng lớn hơn 0 thay vì âm thầm bỏ qua.
+A group can be empty or absent if no hosts were added to it. Before looping over `groups['provisioned']`, you can use `groups.get('provisioned', [])` to prevent undefined errors if the group was never created. However, if business logic requires instances to exist, assert that the count is greater than 0 instead of silently skipping.
 
-## 10. Phạm vi, biến và thứ tự thực thi
+## 10. Scope, variables, and execution order
 
-Các thay đổi inventory trong bộ nhớ có ảnh hưởng tới những play tiếp theo trong cùng lượt chạy, nhưng không tự động trở thành cấu hình vĩnh viễn.
+In-memory inventory changes affect subsequent plays in the same run, but do not automatically persist as permanent configuration.
 
-| Nguồn | Tồn tại sau khi playbook kết thúc? | Ghi chú |
+| Source | Persists after playbook finishes? | Notes |
 | --- | --- | --- |
-| Host/group ban đầu từ file inventory | Có, trong file nguồn | Lần chạy sau nạp lại từ nguồn |
-| Host thêm bởi `add_host` | Không tự ghi vào file inventory | Chỉ tồn tại trong tiến trình playbook |
-| Group tạo bởi `group_by` | Không tự ghi vào file inventory | Được dùng bởi play sau trong cùng lượt |
-| Biến gắn với host được add_host | Không tự lưu thành inventory file | Có thể đọc qua hostvars trong lượt chạy |
-| Fact cache cấu hình riêng | Có thể tồn tại theo cache plugin/TTL | Là cơ chế khác, không phải lưu dynamic group |
+| Initial hosts/groups from inventory files | Yes, in source files | Reloaded from source on next run |
+| Hosts added by `add_host` | Not automatically written to inventory files | Exists only within the playbook process |
+| Groups created by `group_by` | Not automatically written to inventory files | Usable by later plays in the same run |
+| Variables attached via `add_host` | Not automatically saved to inventory files | Readable via `hostvars` during the run |
+| Separately configured fact cache | Can persist per cache plugin/TTL | A separate mechanism, not saving dynamic groups |
 
-Nếu cần giữ host cho lượt sau, hãy ghi chúng vào nguồn inventory có kiểm soát hoặc để plugin/CMDB/cloud inventory truy vấn lại ở lần chạy mới. Không dùng `add_host` như cơ sở dữ liệu inventory lâu dài.
+To retain hosts for later runs, write them to a controlled inventory source or let plugins/CMDB/cloud inventory re-query them on subsequent runs. Do not treat `add_host` as a long-term inventory database.
 
-### Biến group và host
+### Group and host variables
 
-`add_host` có thể gắn biến trực tiếp cho host mới; `group_by` chủ yếu tạo group membership, còn biến host/group vẫn đến từ inventory và các nguồn biến khác. Nếu nhiều host được thêm vào cùng group nhưng cần cấu hình dùng chung, có thể dùng biến group được khai báo từ nguồn inventory hoặc tạo biến khi thêm từng host. Tránh giả định group động tự sinh mọi biến ứng dụng cần thiết.
+`add_host` can attach variables directly to a new host; `group_by` primarily creates group membership, while host/group variables still come from inventory and other variable sources. When multiple hosts are added to the same group and need shared configuration, declare group variables in inventory sources or attach variables when adding each host. Avoid assuming dynamic groups automatically generate every application variable needed.
 
-Với một host thuộc nhiều group, quy tắc precedence và hợp nhất group vars vẫn có ý nghĩa. Không dùng tên group động để ghi đè tùy tiện cấu hình nhạy cảm; hãy đặt tên rõ, xác định nguồn dữ liệu và kiểm tra giá trị hiệu lực.
+When a host belongs to multiple groups, variable precedence and group-var merging rules still apply. Do not use dynamic group names to arbitrarily override sensitive settings; choose clear names, define data sources, and verify effective values.
 
-## 11. Những rủi ro và lỗi thường gặp
+## 11. Common risks and errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Play sau không thấy host vừa thêm | Sai group, sai thứ tự play hoặc host không vượt qua `--limit` | Kiểm tra group name, vị trí play và limit |
-| Thêm host nhưng không kết nối được | `ansible_host`, port, user hoặc connection plugin sai | Kiểm tra dữ liệu provision và chạy ping trên đúng host |
-| `group_by` tạo group sai | Fact chưa gather, key sai hoặc giá trị khác giả định | Assert fact trước, hiển thị key không nhạy cảm và kiểm tra chính tả |
-| Group name có khoảng trắng đổi thành dấu gạch ngang | Hành vi chuẩn hóa tên group của module | Chủ động dùng key không có khoảng trắng |
-| Host mới không được xử lý với `--limit` | Host không khớp giới hạn CLI | Giới hạn phải chứa alias/group mới được chọn |
-| Host thêm vào cùng alias bị xung đột | Tên inventory trùng hoặc biến không nhất quán | Dùng định danh duy nhất, kiểm tra trước khi add |
-| Dữ liệu API làm sai host/group | Không validate tên, địa chỉ hoặc environment | Kiểm tra schema, allowlist, dải IP và quyền trước add_host |
-| Host đã thêm biến nhưng play không dùng được | Đặt biến sai key hoặc tham chiếu nhầm `inventory_hostname`/`ansible_host` | Kiểm tra `hostvars` và phân biệt alias với endpoint |
-| Group_by không thêm host mới | Module chỉ phân nhóm host hiện tại, không cấp phát host | Dùng add_host sau khi có dữ liệu máy mới |
-| Mong nhóm tồn tại ở lần chạy sau nhưng không thấy | In-memory inventory không được lưu vào file | Dùng inventory source/plugin hoặc quy trình ghi inventory được review |
-| `groups['x']` undefined | Không có task nào tạo group hoặc tên group khác | Kiểm tra tên và dùng `groups.get` khi phù hợp |
-| Lệnh add_host báo changed dù không thay máy | Module cập nhật in-memory inventory và báo changed | Đây là thay đổi trạng thái inventory, không phải thay đổi remote host |
+| Later play does not see newly added host | Wrong group name, wrong play order, or excluded by `--limit` | Check group name, play placement, and limit |
+| Host added yet unreachable | Incorrect `ansible_host`, port, user, or connection plugin | Verify provisioning data and run `ping` against that host |
+| `group_by` creates wrong groups | Facts not gathered, wrong key, or unexpected values | Assert facts first, print non-sensitive keys, and check spelling |
+| Group names with spaces turn into hyphens | Module group-name normalization behavior | Construct keys without spaces |
+| New host is skipped under `--limit` | Host does not match CLI limit | Limit must include the newly chosen alias/group |
+| Adding host with existing alias causes conflicts | Duplicate inventory names or inconsistent variables | Use unique identifiers and check before adding |
+| API data corrupts hosts/groups | Missing validation on names, addresses, or environments | Validate schemas, allowlists, IP ranges, and permissions before `add_host` |
+| Host variables added yet unusable in play | Wrong variable key or confusing `inventory_hostname`/`ansible_host` | Inspect `hostvars` and distinguish alias from endpoint |
+| `group_by` does not add new hosts | Module only groups existing hosts, does not register new hosts | Use `add_host` once new machine data is available |
+| Expected group missing on next run | In-memory inventory is not persisted to files | Use an inventory source/plugin or a reviewed inventory-writing workflow |
+| `groups['x']` undefined | No task created the group or group name differs | Verify names and use `groups.get` where appropriate |
+| `add_host` reports `changed` despite not changing machines | Module updates in-memory inventory and reports `changed` | This reflects inventory state change, not remote host change |
 
-### Giới hạn với --check và dữ liệu phát sinh
+### Limitations with --check and generated data
 
-`add_host` và `group_by` là thao tác trên inventory trong bộ nhớ, không phải thay đổi máy đích. Tài liệu module mô tả check mode của chúng ở mức partial; inventory trong bộ nhớ vẫn có thể được cập nhật trong lúc kiểm tra, dù không tác động hệ thống từ xa. Vì vậy đừng xem `--check` là bằng chứng rằng cả playbook có provisioning/API side effect đều an toàn.
+`add_host` and `group_by` operate on in-memory inventory rather than target machines. Module documentation characterizes their check-mode support as partial; in-memory inventory may still be updated during a check run even though remote systems are untouched. Therefore, do not treat `--check` as proof that an entire playbook with provisioning/API side effects is safe.
 
-Nếu playbook gọi API tạo VM, task API đó có thể có tác dụng thật tùy module và check-mode support. Tách bước cấp phát khỏi bước cấu hình hoặc dùng môi trường staging khi cần kiểm chứng toàn bộ luồng.
+If a playbook calls an API to create VMs, that API task may still have real side effects depending on the module and check-mode support. Separate provisioning from configuration or use staging when validating the entire flow.
 
-## 12. Bài thực hành localhost
+## 12. Localhost hands-on lab
 
-Bài lab này mô phỏng thêm host và tạo group trong cùng lượt chạy mà không kết nối máy từ xa.
+This lab simulates adding hosts and creating groups in the same run without connecting to remote machines.
 
-Tạo tệp `dynamic-groups-lab.yml`:
+Create `dynamic-groups-lab.yml`:
 
 ```yaml
 ---
@@ -537,44 +537,44 @@ Tạo tệp `dynamic-groups-lab.yml`:
         msg: "{{ inventory_hostname }} được chọn trong role_api"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook dynamic-groups-lab.yml --syntax-check
 ansible-playbook dynamic-groups-lab.yml
 ```
 
-Kết quả mong đợi:
+Expected output:
 
-- Play đầu tạo group `lab_dynamic` gồm `lab-api-01` và `lab-worker-01`.
-- Play thứ hai chọn hai host mới; mỗi host hiển thị biến `lab_role`.
-- `group_by` tạo các group `role_api` và `role_worker` dựa trên biến của host.
-- Play cuối chỉ nhắm tới group `role_api`, nên chỉ host `lab-api-01` được chọn.
+- The first play creates group `lab_dynamic` containing `lab-api-01` and `lab-worker-01`.
+- The second play targets both new hosts; each host prints its `lab_role` variable.
+- `group_by` creates groups `role_api` and `role_worker` from each host's variable.
+- The final play targets only group `role_api`, so only host `lab-api-01` is selected.
 
-Các alias trong lab đều kết nối local tới cùng control node. Mục đích chỉ là chứng minh cách inventory và group thay đổi theo thời gian; nó không kiểm tra network, SSH hoặc khả năng chịu tải của nhiều máy.
+All aliases in the lab connect locally to the same control node. The sole purpose is demonstrating how inventory and groups change over a run; it does not test networking, SSH, or multi-machine load capacity.
 
-### Thực hành thêm group_by theo facts
+### Extra practice: group_by by facts
 
-Thử đổi play lab để bật `gather_facts: true` trên localhost, rồi tạo group theo `ansible_facts['os_family']`. Xác nhận group được tạo có tên phù hợp và có thể được chọn trong play sau. Nếu chạy trên managed node thật, mỗi host có thể vào một group khác nhau tùy hệ điều hành.
+Try editing the lab play to enable `gather_facts: true` on `localhost`, then create groups based on `ansible_facts['os_family']`. Confirm the created group has the expected name and can be targeted in a subsequent play. When run across real managed nodes, each host can land in a different group depending on its OS.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-1. Tạo hai alias bằng `add_host` trong play localhost; đưa chúng vào hai group khác nhau và đọc biến của chúng trong play kế tiếp.
-2. Đổi alias nhưng giữ `ansible_host`; giải thích vì sao `inventory_hostname` đổi trong khi địa chỉ kết nối giữ nguyên.
-3. Dùng một list JSON giả lập do API trả về, validate từng bản ghi trước khi gọi add_host. Xác định những trường nào bắt buộc.
-4. Thử chạy playbook với `--limit` chỉ chứa group ban đầu và quan sát host mới có được xử lý không. Điều chỉnh limit để bao gồm nhóm mới theo cách có kiểm soát.
-5. Dùng `group_by` tạo nhóm theo OS family và architecture; kiểm tra membership bằng `groups`.
-6. Tạo group lồng bằng `parents`; vẽ quan hệ group cha/con và giải thích play sau có thể chọn từng cấp như thế nào.
-7. Giải thích tại sao `group_by` không thay thế `add_host`, và tại sao `add_host` không thay thế dynamic inventory plugin.
-8. Viết luồng gồm provisioning → add_host → gather facts → group_by → cấu hình theo group. Thêm bước dừng nếu không có instance hợp lệ.
-9. Giải thích vì sao các host được add không tự tồn tại ở lượt chạy playbook tiếp theo, và chọn một nguồn inventory lâu dài thích hợp.
+1. Create two aliases with `add_host` in a `localhost` play; place them into two different groups and read their variables in the next play.
+2. Change an alias while keeping `ansible_host`; explain why `inventory_hostname` changes while the connection address stays the same.
+3. Using a mock JSON list returned by an API, validate each record before calling `add_host`. Identify which fields are mandatory.
+4. Try running the playbook with `--limit` containing only an initial group and observe whether new hosts are processed. Adjust the limit to include the new group in a controlled way.
+5. Use `group_by` to create groups by OS family and architecture; inspect membership via `groups`.
+6. Create nested groups using `parents`; sketch the parent/child group relationship and explain how subsequent plays can target each tier.
+7. Explain why `group_by` does not replace `add_host`, and why `add_host` does not replace a dynamic inventory plugin.
+8. Write a flow covering provisioning → `add_host` → gather facts → `group_by` → per-group configuration. Add a halting step if no valid instances exist.
+9. Explain why added hosts do not automatically persist in the next playbook run, and select an appropriate persistent inventory source.
 
-**Tiêu chí hoàn thành:** bạn chọn đúng module cho host mới hoặc group mới, triển khai được luồng nhiều play, giải thích đúng tác động của `--limit`, kiểm tra được membership/hostvars, và không nhầm inventory trong bộ nhớ với nguồn inventory lâu dài.
+**Completion criteria:** you choose the right module for new hosts vs. new groups, implement multi-play flows, explain `--limit` effects accurately, inspect membership/`hostvars`, and avoid confusing in-memory inventory with persistent inventory sources.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — ansible.builtin.add_host](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/add_host_module.html): thêm host và group vào in-memory inventory, tham số name/groups và giới hạn `--limit`.
-- [Ansible — ansible.builtin.group_by](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/group_by_module.html): tạo group dựa trên biến của host, key và parents.
-- [Ansible — Patterns: targeting hosts and groups](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_patterns.html): chọn host/group trong play và trên dòng lệnh.
-- [Ansible — Inventory introduction](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): host, group, host variables và inventory sources.
-- [Ansible — Special variables](https://docs.ansible.com/projects/ansible/latest/reference_appendices/special_variables.html): `groups`, `hostvars`, `inventory_hostname` và các magic variables.
+- [Ansible — ansible.builtin.add_host](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/add_host_module.html): adding hosts and groups to in-memory inventory, `name`/`groups` parameters, and `--limit` behavior.
+- [Ansible — ansible.builtin.group_by](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/group_by_module.html): creating groups from host variables, `key`, and `parents`.
+- [Ansible — Patterns: targeting hosts and groups](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_patterns.html): selecting hosts/groups in plays and on the command line.
+- [Ansible — Inventory introduction](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): hosts, groups, host variables, and inventory sources.
+- [Ansible — Special variables](https://docs.ansible.com/projects/ansible/latest/reference_appendices/special_variables.html): `groups`, `hostvars`, `inventory_hostname`, and magic variables.

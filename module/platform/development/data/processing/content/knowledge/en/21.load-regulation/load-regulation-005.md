@@ -1,152 +1,152 @@
-# Giới hạn số tác vụ đang thực thi đồng thời
+# Limiting Concurrent Executing Tasks
 
-Một pipeline DATA_PROCESSING thường đọc bản ghi, chuẩn hóa, lọc, biến đổi, nhóm, join và tổng hợp rồi ghi kết quả vào cơ sở dữ liệu, kho đối tượng hoặc dịch vụ khác. Tăng số task chạy song song có thể giúp tận dụng CPU và che giấu thời gian chờ I/O. Nhưng **càng nhiều task không đồng nghĩa càng nhiều kết quả hoàn tất**. Nếu 2.000 request cùng gửi tới một cơ sở dữ liệu chỉ xử lý ổn định 50 request, số connection đang chờ, timeout, retry và bộ nhớ có thể tăng nhanh hơn throughput. Ngược lại, giới hạn quá thấp có thể để tài nguyên nhàn rỗi và làm backlog ngày càng lớn.
+A DATA_PROCESSING pipeline typically reads records, normalizes, filters, transforms, groups, joins, and aggregates them, then writes results to a database, object store, or external service. Increasing parallel task execution can utilize CPU cores and hide I/O wait times. However, **more tasks do not automatically mean more completed results**. If 2,000 concurrent requests hit a database that stably handles 50, waiting connections, timeouts, retries, and memory can grow faster than throughput. Conversely, setting the limit too low leaves resources idle and lets backlogs grow.
 
-Trong chương **Điều tiết tải**, bài này giải thích cách xác định và thực thi **giới hạn số tác vụ đang thực thi đồng thời** (*concurrency limit*). Trọng tâm không chỉ là chọn một con số, mà còn xác định **tác vụ bắt đầu khi nào, kết thúc khi nào, ai được quyền nhận thêm việc, xử lý khi đầy ra sao, và bảo vệ tính đúng đắn của dữ liệu khi retry hoặc crash**. Ví dụ sử dụng Java 17, Java Collections và Stream API, kết hợp mô hình batch, streaming và xử lý phân tán.
+In the **Load Regulation** chapter, this lesson explains how to determine and enforce **concurrency limits**. The focus is not only picking a number, but defining **when a task starts, when it finishes, who gets permission to take more work, what happens when saturated, and how data correctness is preserved under retries or crashes**. Examples use Java 17, Java Collections, and the Stream API, alongside batch, streaming, and distributed models.
 
-> **Nguyên tắc:** đặt giới hạn ở **ranh giới tài nguyên thực sự cần bảo vệ**. Một task đã gửi request bất đồng bộ nhưng chưa nhận kết quả vẫn có thể đang chiếm tài nguyên ở hệ downstream, dù thread Java gọi request đã rảnh.
+> **Principle:** place limits at the **boundary of the resource actually needing protection**. A task that has dispatched an asynchronous request without receiving a result may still occupy downstream resources even after the calling Java thread returns.
 
-## 1. Định nghĩa tác vụ, công việc đang chạy và đang chờ
+## 1. Defining Tasks, Running Work, and Pending Work
 
-Giả sử công đoạn làm giàu đơn hàng gọi API kiểm tồn kho. Có thể có ba con số rất khác nhau:
+Suppose an order-enrichment stage calls an inventory API. Three very different counts can exist:
 
-| Trạng thái | Ví dụ | Có tính là đang thực thi? |
+| State | Example | Counts as Executing? |
 |---|---|---|
-| **Queued** | 100 đơn đã vào hàng đợi nhưng chưa gọi API | Không, nếu định nghĩa concurrency là số API call đang chạy |
-| **Active / running** | 8 task đang thực thi mã trên executor | Có, đối với giới hạn task Java |
-| **In-flight downstream** | 20 API request đã gửi nhưng chưa nhận kết quả cuối | Có, đối với giới hạn request đồng thời, kể cả thread gửi đã rảnh |
-| **Completed locally** | `CompletableFuture` của bước map đã hoàn tất | Không nhất thiết là sink đã commit |
-| **Committed / acknowledged** | Đích đã xác nhận kết quả theo hợp đồng durability | Có thể kết thúc trách nhiệm của request tương ứng |
+| **Queued** | 100 orders entered a queue but haven't called the API yet | No, if concurrency means active API calls |
+| **Active / running** | 8 tasks currently executing code on an executor | Yes, for Java task limits |
+| **In-flight downstream** | 20 API requests sent without final responses yet | Yes, for concurrent request limits even if caller threads are free |
+| **Completed locally** | A map step's `CompletableFuture` completed | Not necessarily committed at the sink |
+| **Committed / acknowledged** | Target confirmed result per durability contract | Can close that request's responsibility |
 
-Trong một ứng dụng cụ thể, có thể dùng từ “in-flight” để bao gồm cả queue + running; hệ khác chỉ đếm request đã gửi. **Phải ghi rõ định nghĩa metric và permit**. Trong bài này:
+A specific application may define “in-flight” to include queued + running; another counts only dispatched requests. **Explicitly document metric and permit definitions.** In this lesson:
 
-- `queuedTasks` = số task đã được nhận nhưng chưa bắt đầu chạy.
-- `activeTasks` = số task đang chạy trong executor.
-- `inFlightWrites` = số lệnh ghi bên ngoài đã khởi phát nhưng chưa biết kết quả hoàn tất.
-- `unfinishedTasks` = queued + active + những bước bất đồng bộ chưa kết thúc, nếu chúng thuộc cùng một đơn vị công việc.
+- `queuedTasks` = tasks admitted but not started running yet.
+- `activeTasks` = tasks currently running inside the executor.
+- `inFlightWrites` = external writes initiated whose completion outcome is still unknown.
+- `unfinishedTasks` = queued + active + unfinished async steps if part of the same unit of work.
 
-Một hạn mức `maxActiveTasks=4` **không** tự giới hạn `queuedTasks` hoặc số API request khởi phát bằng `thenCompose`. Tương tự, `maxQueuedTasks=100` không nói worker đang có bao nhiêu socket và connection.
+A limit of `maxActiveTasks=4` **does not** automatically limit `queuedTasks` or API calls launched via `thenCompose`. Likewise, `maxQueuedTasks=100` says nothing about how many sockets and connections workers hold open.
 
-## 2. Ba cơ chế thường bị nhầm: concurrency, rate và queue
+## 2. Three Commonly Confused Controls: Concurrency, Rate, and Queue
 
-| Cơ chế | Câu hỏi kiểm soát | Ví dụ | Không tự bảo đảm |
+| Mechanism | Question Controlled | Example | Does Not Guarantee |
 |---|---|---|---|
-| **Concurrency limit** | Có tối đa bao nhiêu việc đang chạy tại cùng thời điểm? | Không quá 8 request API chưa hoàn tất | Không tự giới hạn 8 request mỗi giây |
-| **Rate limit** | Được khởi phát bao nhiêu việc trong một khoảng thời gian? | Không quá 100 request/giây | Không tự giới hạn số request in-flight khi mỗi request rất chậm |
-| **Queue capacity** | Có thể chờ bao nhiêu việc trước khi phải chặn/từ chối? | Tối đa 200 record đang chờ | Không tự giới hạn thời gian chờ hay số bytes |
+| **Concurrency limit** | At most how many tasks execute at the same instant? | At most 8 incomplete API requests | Does not cap at 8 requests/second |
+| **Rate limit** | How many tasks may start within a time window? | At most 100 requests/second | Does not cap in-flight count when each request is slow |
+| **Queue capacity** | How many tasks may wait before blocking/rejecting? | At most 200 waiting records | Does not bound wait time or byte size |
 
-Ví dụ một hệ nhận đúng 100 request/giây. Khi mỗi request mất 0,05 giây, số request đang xử lý trung bình có thể khoảng 5. Nếu latency tăng lên 2 giây, cùng 100 request/giây có thể có khoảng **200 request đang xử lý**. Chỉ giới hạn rate mà không giới hạn concurrency có thể làm cạn connection khi downstream chậm.
+For instance, a system receives exactly 100 requests/second. When each takes 0.05 seconds, average active requests hover around 5. If latency jumps to 2 seconds, the same 100 requests/second can yield roughly **200 concurrent requests**. Limiting rate without limiting concurrency can exhaust connections when downstream slows down.
 
-Ngược lại, chỉ giới hạn concurrency 8 mà một request hoàn thành trong 10 ms thì hệ có thể bắt đầu hàng trăm request mỗi giây, vượt quota rate của API đối tác. Khi hợp đồng upstream/downstream yêu cầu cả hai, cần **hai bộ điều tiết độc lập**.
+Conversely, capping concurrency at 8 when requests finish in 10 ms lets the system fire hundreds of requests per second, blowing past partner rate quotas. When upstream/downstream contracts require both, use **two independent regulators**.
 
-### Cơ chế thứ tư: số bytes/in-memory state
+### Fourth Control: Bytes / In-Memory State
 
-Một queue chứa 200 phần tử có thể chỉ chiếm vài KiB nếu là record nhỏ, hoặc hàng trăm MiB nếu mỗi phần tử có một payload lớn. Giới hạn số task cần đi kèm hạn mức **bytes**, tuổi bản ghi, số group/window đang giữ và state chờ join. Cắt số task đang chạy từ 20 xuống 5 có thể làm queue phình ra nếu nguồn tiếp tục gửi không giới hạn.
+A 200-element queue might occupy a few KiB for tiny records, or hundreds of MiB if each item carries a huge payload. Task limits must pair with **byte limits**, record age, active group/window counts, and pending join state. Cutting active tasks from 20 to 5 can bloat queues if the source keeps emitting unboundedly.
 
-## 3. Vì sao chạy quá nhiều task làm pipeline chậm hơn?
+## 3. Why Running Too Many Tasks Slows the Pipeline Down
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. **CPU contention:** số tác vụ CPU-bound vượt số lõi có thể làm tăng context switching và cache misses.
-2. **Connection pool contention:** 100 request cùng tranh 10 connection sẽ chỉ làm tăng số waiter nếu không có cơ chế admission thích hợp.
-3. **Tăng heap và garbage collection:** mỗi task giữ input, buffer, stack, kết quả trung gian và metadata.
-4. **Downstream saturation:** DB, API, broker hoặc file store có thể tăng độ trễ mạnh khi vượt ngưỡng tối ưu.
-5. **Retry amplification:** task timeout rồi retry đồng thời; hàng nghìn retry tạo tải mới lên dịch vụ đang suy yếu.
-6. **Head-of-line blocking:** một vài request chậm chiếm các slot khiến công việc nhanh phải chờ.
-7. **Checkpoint/restore nặng:** nhiều state, buffer và kết quả in-flight khó chốt nhất quán; restart kéo dài hơn.
-8. **Hot key/lock contention:** cùng một `customerId` bị nhiều task tranh cập nhật hoặc tạo fan-out join quá lớn.
+1. **CPU contention:** more CPU-bound tasks than cores increase context switching and cache misses.
+2. **Connection pool contention:** 100 requests fighting over 10 connections just create waiters without proper admission control.
+3. **Heap and GC growth:** each task holds inputs, buffers, stacks, intermediate results, and metadata.
+4. **Downstream saturation:** DBs, APIs, brokers, or file stores suffer steep latency spikes past optimal thresholds.
+5. **Retry amplification:** tasks time out and retry together; thousands of retries hammer a weakened service.
+6. **Head-of-line blocking:** a few slow requests hog slots while fast tasks wait.
+7. **Heavy checkpoints/restores:** large state, buffers, and in-flight results hinder consistent snapshots and lengthen restarts.
+8. **Hot keys / lock contention:** many tasks racing to update the same `customerId` or creating huge join fan-outs.
 
-Chạy quá nhiều task có thể gây **concurrency collapse**: input vẫn tăng, active giữ mức tối đa, latency và retry tăng nhưng số commit/giây giảm. Cách đo đúng là **throughput được sink xác nhận**, không phải chỉ “số thread hoạt động” hoặc “số request đã gửi”.
+Over-concurrency causes **concurrency collapse**: inputs keep rising, active slots stay pegged at max, latency and retries climb, yet commits/second drop. Measure **sink-confirmed throughput**, not “active threads” or “requests dispatched”.
 
-## 4. Ước lượng giới hạn ban đầu bằng tốc độ và latency
+## 4. Estimating Initial Limits From Rate and Latency
 
-Với hệ ổn định, định luật Little cho quan hệ trung bình:
+In steady state, Little's Law gives the average relationship:
 
 \[
 L=\lambda\times W
 \]
 
-trong đó `L` là **số việc trung bình đang ở trong hệ được đo**, `\lambda` là tốc độ hoàn tất trung bình và `W` là thời gian trung bình một việc nằm trong **chính hệ đó**. Nếu đo `W` từ lúc gọi API tới lúc nhận xác nhận, `L` tương ứng với số API request in-flight, **không** bao gồm queue chờ trước khi gọi.
+where `L` is **average work items inside the measured system**, `\lambda` is average completion rate, and `W` is average residence time inside **that exact system**. Measuring `W` from API call start to confirmation makes `L` the in-flight API requests, **excluding** pre-call queues.
 
-Ví dụ:
+Example:
 
-| Đại lượng | Số đo minh họa |
+| Quantity | Illustrative Value |
 |---|---:|
-| Throughput downstream mục tiêu | 400 commit/giây |
-| Latency trung bình của lệnh ghi | 0,2 giây |
-| In-flight trung bình tương ứng | 400 × 0,2 = **80** |
-| Giới hạn thử nghiệm ban đầu | Có thể thử gần 80, rồi đo và điều chỉnh |
+| Target downstream throughput | 400 commits/second |
+| Average write latency | 0.2 seconds |
+| Corresponding average in-flight | 400 × 0.2 = **80** |
+| Initial test limit | Try near 80, then measure and tune |
 
-**80 không phải một đáp án cố định.** Đây chỉ là ước lượng trung bình tại tải, phân phối latency, kích thước request và cấu hình dịch vụ cụ thể. Nếu p99 latency là 3 giây, một số request giữ slot rất lâu; nếu downstream chỉ cho 50 connection, đặt 80 request chờ đồng thời chưa chắc hữu ích. Cần đo `p50/p95/p99`, throughput, lỗi và dung lượng thực.
+**80 is not a fixed answer.** It is merely an average estimate for a specific load, latency distribution, request size, and service setup. If p99 latency is 3 seconds, some requests hold slots much longer; if downstream allows only 50 connections, 80 concurrent waiters may not help. Measure `p50/p95/p99`, throughput, errors, and actual capacity.
 
-### Với CPU-bound và I/O-bound, giới hạn khác nhau
+### CPU-Bound vs. I/O-Bound Limits Differ
 
-- **CPU-bound** (parse phức tạp, mã hóa, nén, sort): bắt đầu thử gần số lõi CPU khả dụng cho stage, có tính đến GC và các dịch vụ khác. Không tăng thread vô hạn để làm phép tính nhanh hơn.
-- **Blocking I/O** (JDBC, đọc file mạng, HTTP đồng bộ): cần đủ thread để che giấu thời gian chờ, nhưng không vượt connection pool, bộ nhớ và giới hạn downstream.
-- **Asynchronous I/O** (HTTP async, non-blocking client): một thread có thể quản lý nhiều request; phải giới hạn **in-flight operation**, không suy từ số thread.
-- **Stateful keyed operator**: một khóa có thể cần cập nhật tuần tự để giữ đúng state, dù nhiều khóa khác được xử lý song song.
+- **CPU-bound** (complex parsing, encryption, compression, sorting): start testing near available CPU cores for the stage, leaving room for GC and co-located services. Adding endless threads will not compute faster.
+- **Blocking I/O** (JDBC, network file reads, synchronous HTTP): needs enough threads to hide wait time without exceeding connection pools, memory, and downstream limits.
+- **Asynchronous I/O** (async HTTP, non-blocking clients): one thread can drive many requests; bound **in-flight operations**, not thread counts.
+- **Stateful keyed operators**: one key may need sequential updates to preserve state even as other keys run in parallel.
 
-Không sử dụng `maxThreads = throughput × latency` như công thức áp dụng vô điều kiện. Trước hết phải định nghĩa `latency` gồm những giai đoạn nào và công việc cần giới hạn là thread, API call, chunk hay transaction.
+Never apply `maxThreads = throughput × latency` blindly. First define which phases `latency` covers and whether you are bounding threads, API calls, chunks, or transactions.
 
-## 5. Vòng đời admission của một tác vụ
+## 5. Admission Lifecycle of a Task
 
-Một tác vụ điển hình:
+A typical lifecycle:
 
 ```text
-SOURCE (còn quyền replay)
+SOURCE (retains replay capability)
     |
     v
 [validate / normalize / estimate resource]
     |
     v
-[admission check] --- không đủ slot ---> backpressure / retry / reject
+[admission check] --- insufficient slots ---> backpressure / retry / reject
     |
     v
-[bounded queue] ------ chưa bắt đầu ---> queued
+[bounded queue] ------ not started yet -----> queued
     |
     v
-[running task] ------- active slot ----> transform / compute
+[running task] ------- active slot ---------> transform / compute
     |
     v
-[async sink request] -- in-flight -----> chờ durable ack
+[async sink request] -- in-flight ----------> await durable ack
     |
     v
-[commit confirmed] -------------------> output completed
+[commit confirmed] -------------------------> output completed
     |
     v
-[checkpoint / ack nguồn khi an toàn]
+[checkpoint / ack source when safe]
 ```
 
-Cần xác định:
+Clarify:
 
-- **Acquire** permit tại ranh giới nào? Trước khi submit executor, trước khi khởi phát HTTP request, hay lúc nhận vào operator?
-- **Release** permit khi nào? Khi hàm Java trả về, khi future hoàn tất, khi sink commit, hay sau khi nhận xác nhận thất bại có thể retry?
-- **Rejected** task vẫn thuộc về ai? Nguồn, retry queue bền, hay một nhánh lỗi đã lưu?
-- **Timeout** có hủy tác vụ phía remote thực sự không? Nếu không, việc thả permit ngay có thể cho phép nhiều hoạt động remote hơn giới hạn dự định.
-- **Crash/restart** có khiến một tác vụ đã ghi bền được xử lý lại không? Idempotency key và checkpoint hỗ trợ thế nào?
+- At which boundary do you **acquire** a permit? Before executor submission, before HTTP dispatch, or at operator entry?
+- When do you **release** a permit? When the Java method returns, when the future completes, when the sink commits, or after receiving a retryable failure?
+- Who owns **rejected** tasks? Source, durable retry queue, or a persisted error branch?
+- Does a **timeout** actually cancel the remote operation? If not, releasing the permit immediately can exceed the intended remote concurrency cap.
+- On **crash/restart**, can durably written tasks be reprocessed? How do idempotency keys and checkpoints protect them?
 
-### Giới hạn đang chạy khác giới hạn công việc đã nhận
+### Active Execution Limit Differs From Admitted Work Limit
 
-Với executor có 4 worker và queue 8, trong điều kiện tải bão hòa có thể có **4 task chạy, 8 task chờ**. Giới hạn active là 4, còn số việc chưa hoàn tất đã nhận có thể là 12. Nếu yêu cầu “không nhận quá 4 task chưa được giải quyết” thì chỉ cấu hình pool size 4 **không đạt**: cần quota admission cho cả queue/in-flight hoặc từ chối tác vụ thứ 5.
+An executor with 4 workers and a queue of 8 can hold **4 running tasks and 8 waiting tasks** under saturation. The active limit is 4, yet unfinished admitted work is 12. If the requirement is “never admit more than 4 unresolved tasks”, setting pool size to 4 **is insufficient**: enforce admission quotas across queue + in-flight or reject the 5th task.
 
-Không dùng một biến tên `maxConcurrent` rồi coi nó đương nhiên biểu diễn cả ba loại. Tên/metric nên nêu rõ **active execution**, **admitted work** và **downstream in-flight**.
+Do not name a single variable `maxConcurrent` and assume it covers all three concepts. Names and metrics should separate **active execution**, **admitted work**, and **downstream in-flight**.
 
-## 6. Lựa chọn cơ chế điều tiết trong Java 17
+## 6. Choosing Throttling Tools in Java 17
 
-| Công cụ | Cơ chế | Khi phù hợp | Cảnh báo |
+| Tool | Mechanism | Best Fit | Warning |
 |---|---|---|---|
-| `ThreadPoolExecutor` có `core=max=C` | Không quá C task chạy đồng thời trong pool | Công việc blocking/CPU trong một JVM | Queue phải bounded; rejected policy phải rõ |
-| `ArrayBlockingQueue` | Giới hạn số task chờ | Buffer giữa producer/worker | Không tự giới hạn bytes hoặc durability |
-| `Semaphore` | Giới hạn số permit hoạt động | Giới hạn request/resource, cả async | Acquire/release phải đúng vòng đời, kể cả lỗi |
-| `CompletableFuture` | Biểu diễn hoàn tất bất đồng bộ | HTTP/DB async và pipeline callback | Không tự áp concurrency limit |
-| `BlockingQueue.put/take` | Producer có thể bị chặn khi queue đầy | Kiến trúc thread blocking hỗ trợ backpressure | Không block event-loop; xử lý interrupt |
-| `Flow.Subscription.request(n)` | Consumer yêu cầu lượng phần tử theo demand | Reactive Streams có backpressure | Demand không tự bằng số tác vụ chưa hoàn tất |
-| Rate limiter/token bucket | Điều tiết tốc độ khởi phát | Quota request/giây của API | Không tự giới hạn request đang chạy |
-| Keyed partition/actor | Mỗi key có owner state | Aggregation, dedup, window, join | Không tự giới hạn tải tổng, cần quota và checkpoint |
+| `ThreadPoolExecutor` (`core=max=C`) | At most C concurrent tasks in pool | Blocking/CPU work in one JVM | Queue must be bounded; explicit rejection policy |
+| `ArrayBlockingQueue` | Bounds waiting task count | Producer/worker buffer | Does not bound bytes or durability |
+| `Semaphore` | Bounds active permits | Resource/request caps, including async | Acquire/release lifecycle must cover errors |
+| `CompletableFuture` | Models async completion | Async HTTP/DB and callback pipelines | Does not enforce concurrency limits itself |
+| `BlockingQueue.put/take` | Blocks producer when queue full | Blocking threads supporting backpressure | Never block event loops; handle interrupts |
+| `Flow.Subscription.request(n)` | Consumer requests items by demand | Backpressured Reactive Streams | Demand does not automatically equal unfinished tasks |
+| Rate limiter / token bucket | Throttles initiation rate | Partner API RPS quotas | Does not bound concurrently running requests |
+| Keyed partition / actor | Per-key state owner | Aggregation, dedup, windows, joins | Doesn't cap global load; needs quotas and checkpoints |
 
-**Trong Java 17**, các ví dụ dùng platform threads và `java.util.concurrent`. Không áp các giả định về virtual threads của những phiên bản Java mới hơn vào Java 17.
+**In Java 17**, examples use platform threads and `java.util.concurrent`. Do not project virtual-thread assumptions from newer Java releases onto Java 17.
 
-### Bẫy cấu hình executor
+### Executor Configuration Pitfalls
 
 ```java
 import java.util.concurrent.Executors;
@@ -154,19 +154,19 @@ import java.util.concurrent.Executors;
 var executor = Executors.newFixedThreadPool(4);
 ```
 
-Hàm này có **4 worker cố định**, nhưng hàng đợi mặc định của pool là **không giới hạn dung lượng bằng cấu hình số phần tử**. Nếu nguồn gửi việc nhanh hơn 4 worker tiêu thụ, số Runnable trong queue có thể tăng rất lớn. Cần xem `ThreadPoolExecutor` với queue bounded hoặc lớp admission riêng nếu muốn bảo vệ bộ nhớ.
+This creates **4 fixed workers**, yet its default queue has **effectively unbounded item capacity**. If the source submits faster than 4 workers drain, queued `Runnable`s can grow enormously. Use `ThreadPoolExecutor` with a bounded queue or a dedicated admission layer to protect memory.
 
-Một bẫy khác: dùng `ThreadPoolExecutor` với queue không giới hạn và đặt `maximumPoolSize=100` có thể **không khiến pool mở tới 100 worker** như tưởng tượng, vì executor thường ưu tiên xếp vào queue sau khi đạt core size thay vì tăng worker khi queue còn chỗ. Hãy hiểu chính xác cơ chế `corePoolSize`, queue và rejected policy.
+Another trap: configuring `ThreadPoolExecutor` with an unbounded queue and `maximumPoolSize=100` **will not scale up to 100 workers** as expected, because executors typically enqueue after reaching core size rather than spawning extra threads while queue space remains. Know exact `corePoolSize`, queue, and rejection policy rules.
 
-## 7. Java 17: pool có giới hạn task đang chạy và hàng đợi
+## 7. Java 17: Bounding Both Running Tasks and Queue
 
-Ví dụ này xây một công đoạn tính toán theo batch: đọc `WorkItem` gồm mã dòng, số lượng và giá cent; `transform` tạo `WorkResult`. Mỗi result chỉ cho biết **tính toán trong JVM đã xong**, chưa phải output được ghi bền. Giới hạn:
+This example builds a batch computation stage: reading `WorkItem`s with row ID, units, and unit price in cents; `transform` produces `WorkResult`. Each result only indicates **in-JVM computation finished**, not durable output. Bounds:
 
-- Tối đa `maxActive=4` Runnable đang thực thi trên executor.
-- Tối đa `maxQueued=8` Runnable đã được nhận nhưng đang chờ.
-- Khi không còn chỗ và worker bận, `AbortPolicy` từ chối có thể quan sát; **không** tự bỏ việc.
+- At most `maxActive=4` Runnables executing on the executor.
+- At most `maxQueued=8` Runnables admitted and waiting.
+- When full and workers are busy, `AbortPolicy` rejects observably; **never** silently drops work.
 
-### Một lớp Java 17 có thể chạy độc lập
+### Standalone Java 17 Class
 
 ```java
 import java.util.ArrayList;
@@ -230,7 +230,7 @@ public final class BoundedTasksExample {
                     }
                 });
             } catch (RejectedExecutionException rejected) {
-                // Không được coi item là đã được xử lý.
+                // Item must not be considered processed.
                 result.completeExceptionally(rejected);
             }
             return result;
@@ -250,7 +250,7 @@ public final class BoundedTasksExample {
 
         @Override
         public void close() {
-            // Ngừng nhận task mới; không tự chứng minh mọi task đã xong.
+            // Stop accepting new tasks; does not prove all tasks finished.
             executor.shutdown();
         }
     }
@@ -297,21 +297,21 @@ public final class BoundedTasksExample {
 }
 ```
 
-Trong chương trình trên, ta **không khẳng định** bao nhiêu task bị từ chối khi gửi 10 item: chúng có thể được worker xử lý rất nhanh nên queue chưa đầy. Điều bảo đảm về mặt cấu hình là tối đa 4 task thực thi trong executor đồng thời và queue chứa tối đa 8 task chờ. Muốn kiểm rejection chắc chắn cần cố ý giữ worker bận bằng công cụ đồng bộ trong test, như mục kiểm thử sau.
+In this program, we **do not assert** how many tasks get rejected when submitting 10 items: workers might finish fast enough that the queue never fills. The structural guarantee is at most 4 concurrently executing tasks and at most 8 queued tasks. To deterministically test rejection, deliberately hold workers busy with synchronization primitives, as shown in the testing section later.
 
-### Những giới hạn cần nhớ
+### Limitations to Remember
 
-1. `ThreadPoolExecutor` quản lý task **trên một JVM**; không giới hạn số worker ở máy khác.
-2. Queue hữu hạn theo **số Runnable**, không giới hạn bytes của item hoặc các bản ghi đang được consumer giữ.
-3. `CompletableFuture.join()` chỉ báo kết quả tính toán; chưa ghi database, chưa commit sink.
-4. Bài toán có thể nhận lại item khi crash/replay. Muốn chống nhân số liệu cần `eventId`, output key/idempotency và checkpoint tương ứng.
-5. `close()` ở đây chỉ gọi `shutdown`, không đợi task hoàn tất; ví dụ `main` đã chờ các future được nhận. Trong chương trình thật cần quy trình shutdown drain, timeout và phản hồi những task chưa xong.
-6. `AbortPolicy` giúp quan sát overload, nhưng caller phải giữ item chưa được nhận để retry/backpressure hoặc fail batch. Việc bắt lỗi rồi bỏ qua **không** bảo toàn dữ liệu.
-7. `peakActiveTasks` giúp kiểm định ranh giới **thực thi Runnable**, không đo các HTTP request bất đồng bộ mà Runnable đã khởi phát.
+1. `ThreadPoolExecutor` bounds tasks **within one JVM**; it does not bound workers on other hosts.
+2. The queue bounds **Runnable count**, not item bytes or records retained by consumers.
+3. `CompletableFuture.join()` signals computation completion only; no database write or sink commit happened.
+4. Crashes/replays can re-deliver items. Preventing double counting requires `eventId`, output keys/idempotency, and matching checkpoints.
+5. `close()` here only calls `shutdown` without awaiting completion; `main` awaited the admitted futures instead. Production code needs shutdown draining, timeouts, and handling unfinished tasks.
+6. `AbortPolicy` exposes overload, yet callers must retain un-admitted items for retry/backpressure or fail the batch. Catching and ignoring rejections **loses** data.
+7. `peakActiveTasks` verifies the **Runnable execution** boundary, not async HTTP requests dispatched inside those Runnables.
 
-## 8. `Semaphore`: giới hạn tài nguyên tại đúng công đoạn
+## 8. `Semaphore`: Bounding Resources at the Exact Stage
 
-Nếu cùng một thread pool xử lý nhiều loại công việc, có thể chỉ muốn giới hạn **4 phép ghi DB đang hoạt động** chứ không giới hạn toàn bộ việc parse/normalize. Một `Semaphore` đại diện cho số slot ghi DB.
+If one thread pool handles mixed work, you might want to cap **4 active DB writes** without capping all parsing/normalization. A `Semaphore` represents DB write slots.
 
 ```java
 import java.util.concurrent.RejectedExecutionException;
@@ -334,41 +334,41 @@ final class SynchronousDbGate {
             throw new RejectedExecutionException("DB_WRITE_CAPACITY");
         }
         try {
-            blockingWrite.run(); // Lệnh đồng bộ, chỉ trả khi đã hoàn tất.
+            blockingWrite.run(); // Synchronous call; returns only when done.
         } finally {
-            slots.release(); // Kể cả khi write ném ngoại lệ.
+            slots.release(); // Even if write throws an exception.
         }
     }
 }
 ```
 
-**Đặt `tryAcquire` trước lời gọi I/O**, thả ở `finally`. Nếu hết slot, producer chờ tối đa 200 ms rồi nhận lỗi rõ; không tiếp tục gửi lệnh ghi vượt quota. Nếu luồng bị interrupt khi đang chờ, `InterruptedException` truyền ra để tầng điều phối xử lý việc dừng; không nên nuốt ngắt rồi nhận thêm vô hạn.
+**Call `tryAcquire` before I/O**, and release in `finally`. If slots are exhausted, the producer waits at most 200 ms and gets an explicit failure instead of exceeding write quotas. If interrupted while waiting, `InterruptedException` propagates so the coordinator can halt cleanly rather than swallowing interrupts and accepting unbounded work.
 
-### Lưu ý về fairness và deadline
+### Notes on Fairness and Deadlines
 
-`new Semaphore(limit, true)` có chính sách xếp hàng công bằng cho **một số thao tác acquire có chờ**; nhưng không thay thế quota per-tenant hoặc cam kết fairness toàn hệ thống, và `tryAcquire()` không có timeout có thể không tôn trọng tính công bằng ấy theo semantics Java. Nếu một request có deadline 300 ms và đã chờ permit 200 ms, không được mặc nhiên cho nó thêm 300 ms downstream mà không xét ngân sách **end-to-end timeout**.
+`new Semaphore(limit, true)` enforces fair queuing for **blocking acquire operations**; however, it does not replace per-tenant quotas or guarantee system-wide fairness, and zero-timeout `tryAcquire()` can barge past fairness per Java semantics. If a request has a 300 ms deadline and already waited 200 ms for a permit, never blindly grant it another 300 ms downstream without tracking the **end-to-end timeout budget**.
 
-**Quan trọng:** ở ví dụ synchronous, `blockingWrite.run()` trả về có thể chỉ là **đã gửi vào buffer** tùy adapter. `Semaphore` chỉ giới hạn số lời gọi `run()` đang chạy, **không** xác nhận tác động đã commit bền. Giao thức checkpoint vẫn phải dựa trên ack thật của sink.
+**Important:** in the synchronous example, `blockingWrite.run()` returning might still mean **buffered locally** depending on the adapter. `Semaphore` bounds concurrent `run()` calls, **not** durable commits. Checkpoint protocols must still rely on real sink ACKs.
 
-## 9. Asynchronous I/O: giữ permit cho đến khi có kết quả cuối
+## 9. Asynchronous I/O: Hold Permits Until Final Outcome
 
-Một lỗi phổ biến là giới hạn chỉ đoạn **khởi phát request**:
+A common bug is bounding only **request dispatch**:
 
 ```java
-// SAI VỀ RANH GIỚI: permit được thả ngay sau khi gửi request.
+// WRONG BOUNDARY: permit released right after starting request.
 slots.acquire();
 try {
-    sink.writeAsync(payment); // Trả future ngay, remote vẫn đang chạy.
+    sink.writeAsync(payment); // Returns future immediately while remote runs.
 } finally {
-    slots.release();          // Cho request khác vượt giới hạn in-flight.
+    slots.release();          // Lets other requests exceed in-flight cap.
 }
 ```
 
-Nếu 1.000 lời gọi gửi async trong vài mili-giây, `Semaphore(4)` ở đoạn sai không chặn việc có hàng trăm request remote chưa hoàn tất. Giới hạn đúng là **giữ permit từ lúc bắt đầu request đến khi callback xác nhận kết quả cuối của request ấy**.
+If 1,000 async calls dispatch in milliseconds, `Semaphore(4)` above fails to stop hundreds of unfinished remote requests. The right boundary **holds the permit from request start until the callback confirms that request's final outcome**.
 
-### Java 17: limiter cho các phép ghi bất đồng bộ
+### Java 17: Limiter for Asynchronous Writes
 
-Adapter sink cần trả một `CompletionStage<CommitReceipt>` chỉ hoàn tất thành công khi sink đã xác nhận ghi theo **hợp đồng bền vững tương ứng**. Limiter không tạo durability; nó chỉ quản lý **admission/in-flight**.
+The sink adapter should return a `CompletionStage<CommitReceipt>` that succeeds only when the sink confirms persistence per its **durability contract**. The limiter does not provide durability; it enforces **admission/in-flight limits**.
 
 ```java
 import java.util.Objects;
@@ -405,7 +405,7 @@ final class AsyncCommitLimiter {
         }
 
         if (!inFlight.tryAcquire()) {
-            // Request chưa được khởi phát. Caller vẫn sở hữu việc retry.
+            // Request was never started. Caller retains retry ownership.
             return CompletableFuture.failedFuture(
                 new RejectedExecutionException("SINK_IN_FLIGHT_LIMIT")
             );
@@ -413,19 +413,19 @@ final class AsyncCommitLimiter {
 
         CompletionStage<CommitReceipt> stage;
         try {
-            // Khởi phát request CHỈ SAU khi lấy được slot.
+            // Dispatch request ONLY AFTER acquiring a slot.
             stage = Objects.requireNonNull(
                 sink.apply(payment), "sink returned null stage"
             );
         } catch (RuntimeException error) {
-            inFlight.release(); // Lỗi đồng bộ trước khi có stage.
+            inFlight.release(); // Synchronous error before returning a stage.
             return CompletableFuture.failedFuture(error);
         }
 
         CompletableFuture<CommitReceipt> result =
             new CompletableFuture<>();
         stage.whenComplete((receipt, error) -> {
-            // Khi callback chạy, stage đã báo hoàn tất.
+            // When callback runs, the stage reported completion.
             inFlight.release();
             if (error != null) {
                 result.completeExceptionally(error);
@@ -449,9 +449,9 @@ final class AsyncCommitLimiter {
 }
 ```
 
-**Cách hoạt động:** chỉ khi đã lấy permit mới gọi `sink.apply`. Nếu adapter ném lỗi trước khi trả stage, limiter thả permit. Với stage trả về bình thường, permit tiếp tục được giữ cho tới khi callback `whenComplete` chạy, bất kể thành công hay thất bại. Kết quả trả cho caller **không hoàn tất thành công** khi receipt thiếu hoặc không khớp `eventId`.
+**How it works:** `sink.apply` is called only after obtaining a permit. If the adapter throws before returning a stage, the limiter releases the permit. Once a stage is returned, the permit remains held until `whenComplete` runs, whether it succeeds or fails. The returned future **does not succeed** if the receipt is missing or mismatches `eventId`.
 
-### Một ví dụ xác định được giới hạn bằng future giả
+### Deterministic Example With Fake Futures
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -470,7 +470,7 @@ var b = limiter.submit(
     new PaymentToWrite("e2", 2000),
     p -> remoteB
 );
-// Hai request đã khởi phát, stage chưa xong, inFlightCount() == 2.
+// Two requests dispatched, stages incomplete, inFlightCount() == 2.
 
 var rejected = limiter.submit(
     new PaymentToWrite("e3", 3000),
@@ -497,24 +497,24 @@ if (!a.join().eventId().equals("e1")
 }
 ```
 
-Đây là **mô phỏng callback**, chưa có API mạng hoặc durable sink. Nó kiểm trực tiếp hai thuộc tính: (1) request thứ ba không được **khởi phát** khi hai slot còn bận và (2) permit được trả khi stage hoàn tất.
+This is a **callback simulation** without real network APIs or durable sinks. It directly verifies two properties: (1) a third request is never **dispatched** while two slots are busy, and (2) permits are released when stages complete.
 
-### Timeout và cancellation có một bẫy quan trọng
+### Timeouts and Cancellation Hold a Crucial Trap
 
-Một timeout phía client **không chứng minh** server chưa commit. Nếu chỉ gọi `future.orTimeout(...)` để future báo lỗi rồi thả permit, request thực tế có thể **vẫn đang chạy trên remote**. Khi đó giới hạn số request thực tế đang chạy ở remote **không còn bảo đảm tuyệt đối**.
+A client-side timeout **does not prove** the server never committed. Calling `future.orTimeout(...)` to fail the future and releasing the permit can leave the actual remote request **still running**. Your cap on real active remote requests **no longer strictly holds**.
 
-Khi cần giới hạn cứng số tác vụ remote, phải có:
+When strict remote concurrency caps are required, you need:
 
-- Giao thức **cancel có xác nhận**, hoặc một nguồn sự thật cho biết request đã kết thúc;
-- Quota riêng cho các thao tác **unknown commit outcome** đang chờ đối soát;
-- Idempotency key và cách truy vấn commit marker trước khi retry;
-- Deadline tổng và cơ chế dừng có giới hạn của nhà cung cấp.
+- An **acknowledged cancellation** protocol, or a source of truth confirming the request ended;
+- A separate quota for **unknown commit outcome** operations awaiting reconciliation;
+- Idempotency keys and commit-marker queries before retrying;
+- Overall deadlines and provider-enforced bounded cancellation.
 
-`result.cancel(true)` ở future mà limiter trả về **không tự hủy** `CompletionStage` hoặc tác vụ remote. Trong ví dụ, permit vẫn được giữ tới khi stage gốc hoàn tất; nếu stage không bao giờ hoàn tất, slot có thể bị giữ vô hạn. Production cần xử lý timeout, hủy thật hoặc quarantine trạng thái đang không rõ kết quả, **không giải phóng mù quáng rồi tuyên bố chỉ có N request remote**.
+Calling `result.cancel(true)` on the wrapper future returned by the limiter **does not automatically cancel** the underlying `CompletionStage` or remote work. In the example, the permit stays held until the original stage finishes; if that stage hangs forever, the slot leaks indefinitely. Production needs real timeouts, actual cancellation, or quarantining unknown states — **never blindly releasing permits and claiming only N remote requests exist**.
 
-## 10. Phân biệt giới hạn task với giới hạn đầu ra và state
+## 10. Distinguishing Task Limits From Output and State Limits
 
-Một pipeline ba công đoạn:
+A three-stage pipeline:
 
 ```text
                     maxActive=8
@@ -536,29 +536,29 @@ Input -> [normalize CPU] ------+
                          maxInFlightWrites=4
 ```
 
-Không thể chỉ đặt `maxActive=8` ở bước chuẩn hóa rồi mặc định toàn pipeline được bảo vệ. Mỗi stage có đặc trưng tài nguyên khác nhau: CPU, connection, pending join state, window accumulator và output chờ ack.
+Setting `maxActive=8` at normalization does not protect the entire pipeline. Each stage uses different resources: CPU, connections, pending join state, window accumulators, and unACKed outputs.
 
-Để tránh nghẽn chéo:
+To prevent cross-stage congestion:
 
-- **Stage CPU**: chọn số worker hợp lý và queue bounded, tránh tạo triệu `CompletableFuture` trước khi chờ.
-- **Stage API**: dùng in-flight semaphore và quota rate nếu đối tác giới hạn RPS.
-- **Stage join/window**: giới hạn state count, bytes, tuổi pending theo event-time/watermark; không xóa state còn cần chỉ để giảm RAM.
-- **Stage sink**: chỉ phát lệnh khi có permit, kiểm receipt; checkpoint/progress chỉ tiến qua những kết quả đã xác nhận an toàn.
-- **Tại ranh giới giữa các stage**: khi stage sau đầy, truyền backpressure lên stage trước hoặc giữ quyền retry bền, không để queue vô hạn.
+- **CPU stage**: pick sensible worker counts and bounded queues; avoid creating millions of `CompletableFuture`s before awaiting.
+- **API stage**: use in-flight semaphores and rate quotas if partners cap RPS.
+- **Join/window stage**: bound state count, bytes, and pending age by event-time/watermark; never delete needed state just to save RAM.
+- **Sink stage**: dispatch only with permits and verify receipts; advance checkpoints only past safely confirmed outputs.
+- **Stage boundaries**: when downstream fills, backpressure upstream or preserve durable retry ownership rather than letting queues grow unboundedly.
 
-Nếu một bước join N:M có 100 bản trái và 50 bản phải cùng khóa, nó có thể phát **5.000 kết quả**. Giới hạn số task join đang chạy không tự giới hạn số output in-flight; phải có quota buffer và downstream phù hợp.
+If an N:M join matches 100 left rows with 50 right rows on the same key, it emits **5,000 results**. Limiting concurrent join tasks does not bound in-flight outputs; buffer and downstream quotas are needed too.
 
-**Đầu ra được “tính xong” khác đầu ra được “ghi bền”.** Một `CompletableFuture` của phép map có thể hoàn tất trước khi request sink khởi phát, trong khi một future của API có thể trả “accepted for processing” nhưng dịch vụ đích chưa commit. Hãy dùng đúng mốc xác nhận theo hợp đồng để quyết định thả permit, ghi trạng thái và lưu checkpoint.
+**“Computed” output differs from “durably written” output.** A mapping `CompletableFuture` finishes before the sink write starts, whereas an API future returning “accepted for processing” might mean the target has not committed yet. Tie permit release, state updates, and checkpoints to the right contracted confirmation milestone.
 
-## 11. Batch hữu hạn: không tạo hàng triệu tác vụ rồi mới đợi
+## 11. Finite Batches: Never Spawn Millions of Tasks Before Waiting
 
-Một lỗi phổ biến khi dùng `CompletableFuture` là:
+A common `CompletableFuture` anti-pattern:
 
 ```java
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-// Mã chạy được, nhưng cách tổ chức SAI cho tập rất lớn:
+// Runs fine, but WRONG structure for huge datasets:
 List<Integer> source = List.of(1, 2, 3, 4);
 var futures = source.stream()
     .map(row -> CompletableFuture.supplyAsync(
@@ -571,17 +571,17 @@ CompletableFuture.allOf(
 ).join();
 ```
 
-Mặc dù `supplyAsync` chạy trên executor, đoạn trên có thể tạo rất nhiều future và task đang chờ; nếu không truyền executor riêng, `supplyAsync` thường dùng `ForkJoinPool.commonPool` theo hợp đồng Java. Không nên dùng common pool chung cho toàn ứng dụng như một **quota riêng của công đoạn**. Việc gọi `allOf(...).join()` **sau khi đã submit hết** không tạo backpressure trước lúc queue/future phình to.
+Although `supplyAsync` runs on an executor, this can allocate vast numbers of pending futures and queued tasks; without an explicit executor, `supplyAsync` uses `ForkJoinPool.commonPool` per Java contract. Never rely on the application-wide common pool as a **stage-specific quota**. Calling `allOf(...).join()` **after submitting everything** creates zero backpressure before queues/futures explode.
 
-### `parallelStream()` cũng không phải bộ giới hạn in-flight cho sink
+### `parallelStream()` Is Not a Sink In-Flight Limiter Either
 
-`source.parallelStream().map(...).toList()` có thể hữu ích cho một tập hữu hạn và các phép biến đổi **thuần, CPU-bound**, nhưng mức song song thực tế chịu ảnh hưởng của nguồn, terminal operation và executor/runtime liên quan; nó không cung cấp một tham số quota **theo từng dịch vụ downstream**. Đặc biệt, nếu bên trong `map` gọi `writeAsync` và trả future rất nhanh, việc chỉ điều khiển số thread chạy `map` không bảo đảm giới hạn số lệnh ghi chưa hoàn tất. Hãy áp in-flight gate ngay trước lời gọi sink như ở mục 9.
+`source.parallelStream().map(...).toList()` helps on finite sets with **pure, CPU-bound** transforms, yet actual parallelism depends on the source, terminal operation, and runtime executor; it does not enforce a **per-downstream-service** quota. Especially if `map` invokes `writeAsync` and returns futures immediately, limiting `map` threads fails to bound incomplete writes. Place an in-flight gate right before the sink call as in Section 9.
 
-Không dùng `parallelStream().forEach(...)` để cùng sửa `HashMap`/accumulator chưa đồng bộ. Với các phép tổng hợp có thể phân tách, ưu tiên collector/reduction có combiner đúng, giữ identity của event và bù trừ khi có cập nhật; việc song song hóa không tự khử replay hoặc biến một thao tác có side effect thành idempotent.
+Never use `parallelStream().forEach(...)` to mutate an unsynchronized `HashMap`/accumulator. For splittable aggregations, prefer collectors/reductions with valid combiners, keeping event identity and handling update compensations; parallelism does not eliminate replays or make side effects idempotent.
 
-### Giữ số tác vụ chưa hoàn tất dưới một ngưỡng
+### Keeping Unfinished Tasks Below a Threshold
 
-Với batch, có thể dùng `ExecutorCompletionService` để giới hạn số công việc đã submit nhưng chưa thu kết quả. Ví dụ dưới đây chỉ nhằm minh họa **tính toán trong JVM**, không phải ghi sink bền:
+For batches, `ExecutorCompletionService` can cap submitted-but-uncollected tasks. The snippet below demonstrates **in-JVM computation** only, not durable sink writes:
 
 ```java
 import java.util.List;
@@ -595,7 +595,7 @@ ExecutorService pool = Executors.newFixedThreadPool(4);
 ExecutorCompletionService<Long> completed =
     new ExecutorCompletionService<>(pool);
 
-int maxOutstanding = 6; // active + đã submit nhưng chưa thu kết quả
+int maxOutstanding = 6; // active + submitted but not yet collected
 int outstanding = 0;
 long checksum = 0L;
 try {
@@ -619,45 +619,45 @@ try {
         pool.shutdownNow();
     }
 }
-// checksum == 550; tối đa 6 job đã submit mà chưa thu kết quả.
+// checksum == 550; at most 6 tasks submitted and uncollected.
 ```
 
-Trong Java 17, phép `get()` của `Future` có thể ném `ExecutionException` và `InterruptedException`, vì vậy snippet trên cần nằm trong một phương thức có `throws Exception` hoặc xử lý các ngoại lệ đó. **Nếu một task thất bại hoặc bị ngắt**, vòng xử lý phải đánh dấu batch chưa hoàn tất, lưu quyền replay và kiểm soát các task còn lại; `shutdown()` không tự đảm bảo xuất kết quả hoàn chỉnh.
+In Java 17, `Future.get()` throws `ExecutionException` and `InterruptedException`, so this snippet belongs inside a method declaring `throws Exception` or handling those exceptions. **If any task fails or interrupts**, the loop must mark the batch incomplete, retain replay rights, and clean up remaining tasks; `shutdown()` alone does not guarantee complete outputs.
 
-**Tại sao dùng `newFixedThreadPool(4)` vẫn chấp nhận được trong ví dụ này?** Hàng đợi mặc định không có capacity, nhưng **caller áp `maxOutstanding=6` trước khi submit** nên số tác vụ trong queue của riêng ví dụ được chặn theo một bất biến bên ngoài. Nếu executor được chia sẻ với producer khác, hoặc một đường code bỏ qua quy tắc này, không còn bảo đảm queue bounded toàn cục.
+**Why is `newFixedThreadPool(4)` acceptable in this example?** Its default queue has no capacity limit, yet the **caller enforces `maxOutstanding=6` prior to submission**, bounding queued tasks via an external invariant. If that executor were shared with another producer, or another code path bypassed the rule, global queue boundedness would break.
 
-### Một chunk xong tính toán chưa có nghĩa checkpoint được tiến
+### Finished Chunk Computation Does Not Advance Checkpoints
 
-Khi batch đọc chunk `[100,200)`, quyền lưu `nextOffset=200` chỉ có sau khi **đầu ra của toàn bộ chunk và các nhánh rejected bắt buộc** được xác nhận theo hợp đồng. Việc `Future.get()` thành công chỉ báo tính toán trong executor hoàn tất; không thay thế durable receipt ở sink. Với các chunk chạy song song, checkpoint chỉ tiến tới **ranh giới liên tục đã xác nhận**, không nhảy qua một chunk đang retry vì chunk sau đã xong.
+When a batch reads chunk `[100,200)`, advancing `nextOffset=200` is allowed only after **all chunk outputs and mandatory rejected branches** are confirmed per contract. `Future.get()` succeeding only proves executor calculation completed; it does not replace durable sink receipts. With parallel chunks, checkpoints advance only to the **contiguous confirmed frontier**, never jumping past a retrying chunk just because a later chunk finished.
 
-### Chi phí đầu ra còn phải được giới hạn
+### Output Cost Must Also Be Bounded
 
-Nếu một task đọc 1.000 dòng, `flatMap` hoặc join N:M có thể tạo 100.000 kết quả; giới hạn sáu task không giới hạn kích thước result. Cần thêm **maximum output rows/bytes in-flight**, ghi từng chunk và cơ chế spill nếu cần. Với bộ nhớ hạn chế, đừng lưu mọi kết quả của hàng triệu future vào một `List` chờ publish cuối.
+If a task reads 1,000 rows, `flatMap` or an N:M join could emit 100,000 results; capping six tasks does not bound result size. Add **maximum in-flight output rows/bytes**, write incrementally in chunks, and spill if needed. Under tight memory, never accumulate millions of future results in a `List` waiting to publish at the end.
 
-## 12. Streaming: backpressure phải đi ngược đến nguồn
+## 12. Streaming: Backpressure Must Reach the Source
 
-Trong pipeline streaming, producer có thể gửi dữ liệu liên tục và không có điểm kết thúc tổng thể. Nếu tốc độ nhận trung bình `\lambda_{\mathrm{in}}` vượt tốc độ xử lý/commit `\lambda_{\mathrm{out}}`:
+In streaming pipelines, producers emit continuously without a global end. If average admission rate `\lambda_{\mathrm{in}}` exceeds processing/commit rate `\lambda_{\mathrm{out}}`:
 
 \[
 \Delta \text{backlog} \approx
 (\lambda_{\mathrm{in}}-\lambda_{\mathrm{out}})\times \Delta t
 \]
 
-với điều kiện các tốc độ gần như ổn định trong khoảng `\Delta t` và không có biện pháp điều tiết. Ví dụ nhận 1.000 event/giây nhưng sink chỉ commit 800/giây trong 5 phút thì backlog tăng xấp xỉ **60.000 event**. Giới hạn concurrency làm giảm số tác vụ chạy, **không tự khiến producer dừng gửi**.
+assuming nearly steady rates over `\Delta t` with no throttling. Receiving 1,000 events/second while the sink commits 800/second for 5 minutes adds ~**60,000 events** to backlog. Concurrency limits reduce executing tasks, **not** producer emission by themselves.
 
-### Tín hiệu ngược dòng
+### Upstream Signals
 
 ```text
-Broker / source (có thể replay)
+Broker / source (replayable)
           |
           v
   [decoder / validator]
           |
           v
-  [bounded queue]  <--- đầy
+  [bounded queue]  <--- full
           |              |
           v              v
-  [workers / state]   PAUSE / giảm demand / retry sau
+  [workers / state]   PAUSE / reduce demand / retry later
           |
           v
   [sink concurrency limiter]
@@ -666,48 +666,48 @@ Broker / source (có thể replay)
   [durable ack -> checkpoint]
 ```
 
-Các hệ streaming có thể hỗ trợ **pause/resume partition**, demand-based subscription, bounded mailboxes, operator backpressure, quota theo connector hoặc external retry store. Chọn cơ chế dựa trên runtime thật; không mặc định mọi `Stream` trong Java có chức năng ấy.
+Streaming systems support **partition pause/resume**, demand-based subscriptions, bounded mailboxes, operator backpressure, connector quotas, or external retry stores. Choose mechanisms matching the actual runtime; never assume Java `Stream`s provide these automatically.
 
-### `Flow.Subscription.request(n)` và số lượng đang xử lý
+### `Flow.Subscription.request(n)` and In-Flight Counts
 
-Trong Java `java.util.concurrent.Flow`, một subscriber có thể yêu cầu thêm `n` item bằng `request(n)`. Nhưng **demand còn lại không tự bằng số request HTTP đang xử lý**:
+In Java `java.util.concurrent.Flow`, a subscriber requests `n` items via `request(n)`. However, **outstanding demand does not automatically equal active HTTP requests**:
 
-- Subscriber có thể nhận một event rồi khởi phát nhiều operation async.
-- Xử lý một event có thể sinh nhiều output từ join/`flatMap`.
-- Một event đã được giao tới subscriber nhưng vẫn chưa hoàn tất sink.
-- Một lần `request(100)` không tự giới hạn số DB connection ở mức 10.
+- A subscriber might receive one event and fire multiple async operations.
+- One event might fan out multiple outputs via joins/`flatMap`.
+- An event delivered to the subscriber may still be unfinished at the sink.
+- Calling `request(100)` does not cap DB connections at 10.
 
-Với async stage, mô hình thực hành là **chỉ mở thêm demand khi có quota cho các công việc downstream phát sinh**, và có cơ chế quản lý kết quả/ack tương ứng. Nếu một event có thể tạo nhiều request, cần dự toán/quota ở **cấp request**, không chỉ số input item.
+With async stages, a practical pattern is **issuing new demand only when downstream work quotas have room**, paired with outcome/ACK tracking. If one event spawns multiple requests, budget/quota at the **request level**, not solely by input items.
 
-### Offset không được đi trước phần đã được xử lý an toàn
+### Offsets Must Not Run Ahead of Safely Processed Work
 
-Một nguồn có replay có thể được pause khi downstream đầy. Không commit offset chỉ vì event đã vào queue RAM hoặc vì một task đã khởi phát request. Nếu worker crash sau khi commit offset nhưng trước khi sink ghi bền, kết quả có thể mất; nếu sink ghi trước offset, event sẽ được replay, cần idempotent sink.
+Replayable sources can pause when downstream fills. Never commit offsets merely because events entered RAM queues or tasks initiated requests. Crashing after offset commit but before durable sink write loses data; writing sink before offset causes replays, requiring idempotent sinks.
 
-Với streaming có checkpoint state, watermark và event-time timers, giới hạn concurrency cần phối hợp với **checkpoint barriers**, các bản chưa ack và state snapshot. Cắt task đang chạy mà không hoàn tất/cancel có kiểm soát có thể khiến checkpoint chứa trạng thái không tương thích với output đã phát.
+In streaming with checkpointed state, watermarks, and event-time timers, concurrency limits must coordinate with **checkpoint barriers**, unACKed records, and state snapshots. Killing active tasks without controlled completion/cancellation can leave checkpoints inconsistent with emitted outputs.
 
-## 13. Theo khóa, theo tenant và theo loại tài nguyên
+## 13. Per-Key, Per-Tenant, and Per-Resource Quotas
 
-Giới hạn 20 task toàn job có thể không công bằng khi một tenant tạo 19 task lâu còn các tenant khác chỉ còn một slot. Một hot key có thể khiến tất cả worker bận với cùng khóa mà không tăng throughput vì còn phải khóa state.
+A job-wide cap of 20 tasks is unfair if one tenant submits 19 slow tasks and leaves everyone else 1 slot. A hot key can tie up every worker on the same key without improving throughput due to state locking.
 
-Thiết kế quota nhiều tầng:
+Design multi-tier quotas:
 
-| Phạm vi | Ví dụ | Mục đích |
+| Scope | Example | Purpose |
 |---|---|---|
-| **Global/job** | 100 request in-flight | Bảo vệ tổng ngân sách tài nguyên |
-| **Per-worker** | 10 request đang xử lý | Tránh một JVM cạn thread/connection |
-| **Per-tenant** | 4 request/tenant | Tránh tenant lớn làm đói tenant nhỏ |
-| **Per-key** | 1 mutation đang áp dụng cho `orderId` | Bảo vệ bất biến state/changelog |
-| **Per-resource** | 6 write vào DB-X, 12 lookup API-Y | Tôn trọng giới hạn của từng downstream |
-| **Per-operation** | 2 thao tác export file lớn | Bảo vệ tác vụ tốn bộ nhớ/đĩa đặc biệt |
+| **Global / job** | 100 in-flight requests | Protect total resource budget |
+| **Per-worker** | 10 active requests | Prevent one JVM from exhausting threads/connections |
+| **Per-tenant** | 4 requests/tenant | Prevent large tenants from starving small ones |
+| **Per-key** | 1 active mutation per `orderId` | Protect state/changelog invariants |
+| **Per-resource** | 6 writes to DB-X, 12 lookups to API-Y | Respect each downstream dependency's limits |
+| **Per-operation** | 2 large file exports | Protect memory/disk-heavy operations |
 
-Khi acquire nhiều permit, phải quy định **thứ tự và cách hoàn lại quota** để tránh deadlock/rò rỉ:
+When acquiring multiple permits, define **acquisition order and release rules** to avoid deadlocks or leaks:
 
 ```java
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 
 Semaphore global = new Semaphore(8);
-Semaphore tenant = new Semaphore(2); // Ví dụ tenant cụ thể.
+Semaphore tenant = new Semaphore(2); // Example for a specific tenant.
 
 void runForTenant(Runnable operation) {
     if (!global.tryAcquire()) {
@@ -724,212 +724,212 @@ void runForTenant(Runnable operation) {
         if (tenantAcquired) {
             tenant.release();
         }
-        global.release(); // Kể cả khi không lấy được slot tenant.
+        global.release(); // Even if acquiring the tenant slot failed.
     }
 }
 ```
 
-Đây là ví dụ thao tác **đồng bộ**; với async operation phải giữ **cả hai permit tới khi kết quả async tương ứng hoàn tất**, không thả khi chỉ vừa khởi phát. Nếu có nhiều resource cần acquire theo thứ tự khác nhau, phải thiết kế thứ tự cố định hoặc nonblocking rollback/retry để tránh các task giữ quota A mãi trong khi chờ quota B.
+This example is **synchronous**; for async operations, hold **both permits until the async outcome finishes**, never releasing immediately upon dispatch. If tasks must acquire multiple resources in different orders, enforce a strict lock-ordering hierarchy or non-blocking rollback/retry so tasks holding quota A never deadlock waiting on quota B.
 
-### Công bằng không chỉ là dùng `Semaphore(true)`
+### Fairness Is Not Just `Semaphore(true)`
 
-Fair semaphore có thể giúp về thứ tự một số thao tác chờ, nhưng không bảo đảm công bằng giữa tenant nếu một tenant tạo hàng nghìn request liên tục. Có thể cần **queue per-tenant**, lịch round-robin/weighted fair queuing, concurrency limit per-tenant và policy ưu tiên được xác nhận. Trong một hệ xử lý nghiệp vụ, priority cao cũng không có nghĩa được phép bỏ qua các event priority thấp mà vẫn lưu checkpoint như đã xử lý.
+Fair semaphores help thread-queuing order for blocking acquires, yet fail to ensure tenant fairness when one tenant submits thousands of consecutive requests. Use **per-tenant queues**, round-robin / weighted fair queuing, per-tenant concurrency limits, and approved priority policies. In business processing, high priority still never justifies skipping low-priority events while committing checkpoints past them.
 
-## 14. Retry, timeout và độ nhân tải
+## 14. Retries, Timeouts, and Load Amplification
 
-Khi request thất bại tạm thời, retry là cần thiết nhưng có thể biến **một** event thành nhiều request đồng thời:
+When transient failures occur, retries are necessary yet can turn **one** event into multiple concurrent requests:
 
 ```text
-Event E -> request attempt #1 -> timeout (remote có thể vẫn đang chạy)
+Event E -> request attempt #1 -> timeout (remote may still be running)
         -> request attempt #2 -> timeout
-        -> request attempt #3 -> thành công
+        -> request attempt #3 -> success
 
-Client nhìn thấy một thao tác nghiệp vụ.
-Remote có thể đã thực thi nhiều hơn một attempt.
+Client observes one business operation.
+Remote may have executed more than one attempt.
 ```
 
-Nếu mỗi lần retry lại cấp `eventId` hoặc idempotency key mới, dịch vụ đích không nhận ra cùng một nghiệp vụ. Tăng concurrency để “bù các request đang timeout” còn có thể làm tải tăng khi downstream đang suy yếu.
+Assigning a fresh `eventId` or idempotency key per retry prevents the target service from recognizing it as the same operation. Raising concurrency to “compensate for timing-out requests” makes load worse when downstream is already struggling.
 
-### Các chính sách retry cần có
+### Required Retry Policies
 
-1. **Idempotency key ổn định** cho cùng thao tác nghiệp vụ, được sink hỗ trợ trong thời hạn cam kết.
-2. **Retry budget có giới hạn**: tối đa số lần, tổng thời gian và số request chưa biết kết quả.
-3. **Backoff với jitter** để các worker không retry cùng một nhịp; tránh retry storm.
-4. **Phân loại lỗi**: input invalid hoặc conflict vĩnh viễn không được retry vô hạn như lỗi mạng.
-5. **Timeout end-to-end**: thời gian queue + acquire permit + connect + xử lý + ack phải được tính theo SLA.
-6. **Circuit breaker / overload response** khi downstream không còn đáp ứng, có cách phục hồi/thăm dò phù hợp.
-7. **Quyền sở hữu khi từ chối**: nếu request không được admission, nguồn hoặc retry store phải giữ bản ghi; không ack thành công.
+1. **Stable idempotency keys** for the same logical operation, honored by the sink for the contracted window.
+2. **Bounded retry budgets**: max attempts, total duration, and unknown-outcome in-flight cap.
+3. **Backoff with jitter** so workers don't retry in lockstep; avoids retry storms.
+4. **Error classification**: invalid inputs or permanent conflicts must not retry endlessly like network glitches.
+5. **End-to-end timeouts**: queuing + permit wait + connect + execution + ACK must fit within SLA.
+6. **Circuit breakers / overload responses** when downstream stops responding, with controlled recovery probing.
+7. **Ownership on rejection**: when denied admission, the source or retry store retains the record; never ACK success.
 
-### Hai loại giới hạn trong chuỗi retry
+### Two Limits in a Retry Chain
 
-- **Concurrency của attempt:** có bao nhiêu request hiện đang chạy.
-- **Concurrency của business operation chưa hoàn tất:** có bao nhiêu sự kiện nghiệp vụ đang chờ kết quả cuối, có thể trải qua nhiều attempt.
+- **Attempt concurrency:** how many physical requests are currently running.
+- **Unfinished business-operation concurrency:** how many logical events await final outcomes across potentially multiple attempts.
 
-Nếu mỗi operation luôn chỉ cho một attempt chạy tại một thời điểm, hai hạn mức gần nhau. Nếu thư viện tự hedge/retry trong nền, một operation có thể tạo nhiều request thực sự; phải kiểm hợp đồng client và giới hạn tổng số attempt, không chỉ số operation.
+If each operation runs at most one attempt at a time, the two limits align closely. If a client library hedges or retries in the background, one operation spawns multiple physical requests; verify client contracts and bound total attempts, not just logical operations.
 
-**Không nhầm timeout với rollback.** Khi remote có thể đã commit nhưng client không nhận ack, trạng thái phải được xem là **UNKNOWN_COMMIT**, cần truy vấn commit marker hoặc retry idempotent, không tự cộng lại tiền rồi cho rằng lần trước thất bại.
+**Never equate timeout with rollback.** When remote might have committed without returning an ACK, treat state as **UNKNOWN_COMMIT**, query a commit marker or retry idempotently, and never add money again assuming the prior attempt failed.
 
-## 15. Concurrency trong group, join và keyed state
+## 15. Concurrency in Grouping, Joins, and Keyed State
 
-Tăng số task đồng thời còn liên quan tới **quyền sở hữu trạng thái**:
+Raising concurrent tasks also affects **state ownership**:
 
-| Công đoạn | Có thể tăng concurrency ra sao? | Bất biến cần giữ |
+| Stage | How to Scale Concurrency? | Invariant to Preserve |
 |---|---|---|
-| Parse/normalize thuần | Chia input, mỗi task tạo record bất biến | Không chia sẻ object mutable bị ghi cùng lúc |
-| Filter thuần | Chia theo chunk/partition | Cùng rule/version và không bỏ nhánh lỗi |
-| Group/aggregate | Local partial aggregation rồi merge hoặc keyed owner | Không mất update, không cộng replay |
-| Dedup | Partition theo event key hoặc atomic idempotency store | Cùng event không được áp tác động hai lần |
-| Window | Key/window owner với state và timer | Event-time, watermark, late update đúng |
-| Stream join | Partition theo join key và giữ pending mỗi phía | Không bỏ match muộn, không nhân N:M sai |
-| Incremental UPSERT/DELETE | Owner theo entity hoặc conditional version update | Revision cũ không ghi đè revision mới |
+| Pure parse/normalize | Split input; each task produces immutable records | Never share concurrently mutated objects |
+| Pure filter | Split by chunk/partition | Same rule/version and preserve error branches |
+| Group/aggregate | Local partial aggregation + merge, or keyed owners | No lost updates, no double-counted replays |
+| Dedup | Partition by event key or atomic idempotency store | Same event never applies effect twice |
+| Window | Key/window owner with state and timers | Correct event time, watermarks, late updates |
+| Stream join | Partition by join key and buffer pending sides | Don't drop late matches or mis-multiply N:M |
+| Incremental UPSERT/DELETE | Single owner per entity or conditional version update | Old revisions never overwrite newer revisions |
 
-Một `HashMap` được dùng chung giữa 8 task không trở thành đúng chỉ vì đã giới hạn concurrency xuống 4. Nếu các task cùng sửa state, vẫn có **race/lost update**. Cần thread confinement, `ConcurrentHashMap.compute` đúng phạm vi, lock, transaction hoặc single-writer theo key.
+A shared `HashMap` accessed by 8 tasks does not become thread-safe just by lowering concurrency to 4. Concurrent writes still cause **races / lost updates**. Use thread confinement, properly scoped `ConcurrentHashMap.compute`, locks, transactions, or single-writer-per-key routing.
 
-### Nhiều task cùng key không tăng khả năng cập nhật tuần tự
+### Multiple Tasks on the Same Key Do Not Speed Up Sequential Updates
 
-Nếu tất cả event đều là cập nhật của một đơn hàng, các revision cần áp theo logic version/transition. Việc tạo 20 task cùng sửa một entity có thể chỉ tạo contention; tăng số worker không phá giới hạn logic của một owner. Để mở rộng, cần chia theo **khóa độc lập**, có thể tách local pre-aggregation khi phép toán kết hợp được, rồi merge đúng; không tự chia một chuỗi patch có thứ tự cho nhiều owner rồi kỳ vọng kết quả tự hội tụ.
+If all events update a single order, revisions must apply in version/transition order. Spawning 20 tasks mutating one entity only creates contention; extra workers cannot bypass single-owner sequential logic. To scale, partition by **independent keys** or use associative local pre-aggregation followed by proper merges; never split an ordered patch stream across independent owners expecting state to converge.
 
-### Concurrency limit và fan-out là hai rủi ro khác nhau
+### Concurrency Limits and Fan-Out Are Separate Risks
 
-Một join có 10 task active nhưng mỗi task tạo 100.000 output có thể vẫn làm sink/heap quá tải. Ngoài `maxConcurrentJoins`, phải giới hạn output count/bytes, pending-per-key và **số cặp match phát ra đồng thời**. Không cắt số match tùy ý nếu nghiệp vụ yêu cầu đầy đủ; hãy backpressure/spill/chunk output hoặc thay thuật toán join theo cardinality thực.
+A join with 10 active tasks where each emits 100,000 outputs can still overwhelm the sink and heap. Beyond `maxConcurrentJoins`, bound output counts/bytes, pending items per key, and **simultaneously emitted match pairs**. Never silently truncate matches if completeness is required; apply backpressure/spilling/chunked output or switch join strategies based on cardinality.
 
-## 16. Phân tán: giới hạn per-worker khác giới hạn toàn hệ
+## 16. Distributed Systems: Per-Worker Limits Differ From System-Wide Limits
 
-Giả sử một cluster có 5 worker, mỗi worker cấu hình `maxInFlightWrites=8`. Trong lúc mọi worker bận:
+Suppose a 5-worker cluster sets `maxInFlightWrites=8` per worker. When all workers are busy:
 
 \[
 \text{possibleClusterInFlight} \le 5\times 8=40.
 \]
 
-Nếu dịch vụ đích chỉ cho phép **20 request đồng thời trên toàn cluster**, cấu hình từng worker 8 **không đạt** quota toàn hệ. Cần:
+If the target service allows only **20 concurrent requests cluster-wide**, setting 8 per worker **violates** the global quota. Options:
 
-- Phân bổ ngân sách trước cho từng worker, ví dụ mỗi worker 4 khi có đúng 5 worker và quota tổng 20;
-- Hoặc một **shared/distributed concurrency limiter** có thao tác cấp slot nguyên tử, lease/TTL và xử lý crash;
-- Hoặc một scheduler tập trung đưa việc tới số worker/slot đã cam kết, với cơ chế failover và fencing.
+- Pre-allocate budgets per worker, e.g., 4 per worker when strictly 5 workers share a 20 quota;
+- Use a **shared/distributed concurrency limiter** with atomic slot grants, leases/TTLs, and crash handling;
+- Use a centralized scheduler dispatching work to committed worker slots with failover and fencing.
 
-### Khi worker tự tăng giảm, quota phải được điều phối lại
+### When Workers Autoscale, Quotas Must Rebalance
 
-Một ngân sách cố định per-worker có thể mất đúng đắn khi autoscale từ 5 lên 10 worker. Nếu mỗi worker vẫn cho 4 request, tổng có thể tăng từ 20 lên 40. Phải điều chỉnh lại quota hoặc dùng một giới hạn toàn cục đủ mạnh.
+A static per-worker budget breaks when scaling from 5 to 10 workers: 4 per worker jumps from 20 to 40 total. Recompute budgets or enforce a sufficiently strong global limit.
 
-Nhưng **central limiter** cũng không đơn giản là một `AtomicInteger` trong một JVM. Nó cần:
+However, a **central limiter** is not a simple `AtomicInteger` in one JVM. It needs:
 
-- Cơ chế cấp slot **nguyên tử** trên nhiều node, không cấp cùng slot hai lần do race.
-- Xử lý worker chết khi đang giữ permit.
-- Timeout/lease có thể thu hồi slot nhưng phải xét **request remote còn chạy**.
-- **Fencing token/epoch** nếu owner cũ thức dậy sau khi slot bị chuyển cho owner mới và muốn ghi tiếp.
-- Tính nhất quán cần thiết trước network partition; trong trường hợp không thể chắc chắn, chọn từ chối/tạm dừng hơn là vượt quota cứng.
-- Metrics per-node và toàn cluster, cùng phiên bản cấu hình.
+- **Atomic** cross-node slot allocation so races never grant the same slot twice.
+- Handling dead workers holding permits.
+- Lease timeouts to reclaim slots while accounting for **still-running remote requests**.
+- **Fencing tokens/epochs** in case an old owner wakes up after losing a slot and tries to write.
+- Consistency under network partitions; when uncertain, fail closed or pause rather than exceeding hard quotas.
+- Per-node and cluster-wide metrics plus config versions.
 
-### Hard global cap và soft operational target
+### Hard Global Caps vs. Soft Operational Targets
 
-Nên phân biệt:
+Distinguish:
 
-- **Hard cap:** không được vượt, ví dụ giấy phép/connection tối đa của downstream; khi không chứng minh còn slot thì fail closed hoặc chờ.
-- **Soft target:** mức đồng thời giúp throughput/latency tốt; có thể điều chỉnh khi đo đạc thay đổi.
+- **Hard cap:** must never be exceeded, e.g., max downstream connections/licenses; fail closed or wait when slots cannot be proven free.
+- **Soft target:** concurrency sweet spot optimizing throughput/latency; tunable as measurements shift.
 
-Một hệ điều phối eventual-consistency có thể phù hợp soft target nhưng **không đủ** khi cần hard cap có bảo đảm nghiêm ngặt trong mọi tình huống partition/crash. Đồng thời, một lease hết hạn trong coordinator chưa chắc request ở remote đã chấm dứt; cần xác định chính xác tài nguyên được bảo vệ và khả năng hủy/kiểm tra trạng thái của nó.
+An eventually consistent coordinator may fit soft targets yet **falls short** for strict hard caps across arbitrary partitions/crashes. Furthermore, an expired coordinator lease does not prove a remote request terminated; know the exact protected resource and its cancellation/status capabilities.
 
-## 17. Điều chỉnh động giới hạn đồng thời
+## 17. Dynamic Concurrency Adjustment
 
-Giới hạn cố định là điểm bắt đầu dễ kiểm soát. Khi downstream thay đổi theo giờ hoặc theo tải, có thể xem xét **adaptive concurrency limit** dựa trên quan sát:
+Fixed limits are an easy starting point. When downstream shifts by time of day or load, consider **adaptive concurrency limits** driven by observations:
 
-| Tín hiệu | Nếu tăng bất thường, có thể chỉ ra |
+| Signal | If Spiking Unusually, May Indicate |
 |---|---|
-| `p95/p99 request latency` | Downstream bắt đầu bão hòa, queue hoặc network trễ |
-| `timeout/error rate` | Quá tải, lỗi mạng hoặc dependency hỏng |
-| `confirmed throughput` | Concurrency tăng nhưng commit không tăng nữa |
-| `queue oldest age` | Backlog đang kéo dài |
-| `connection pool wait time` | Client đang tranh connection |
-| `CPU/GC/memory` | Worker bị giới hạn bởi tài nguyên cục bộ |
-| `retry attempts per operation` | Hệ đang khuếch đại tải lên dependency |
+| `p95/p99 request latency` | Downstream nearing saturation, queuing, or network lag |
+| `timeout/error rate` | Overload, network faults, or broken dependency |
+| `confirmed throughput` | Concurrency rises while commits plateau |
+| `queue oldest age` | Backlog aging steadily |
+| `connection pool wait time` | Client thread contention for connections |
+| `CPU/GC/memory` | Workers constrained by local resources |
+| `retry attempts per operation` | System amplifying load onto dependency |
 
-Một vòng điều khiển có thể:
+A control loop can:
 
-1. Chọn `minLimit`, `maxLimit` và hard cap theo hợp đồng dịch vụ.
-2. Bắt đầu ở mức an toàn, tăng dần khi throughput còn cải thiện và lỗi/latency trong ngân sách.
-3. Giảm giới hạn khi p95 latency, timeout hoặc queue age tăng rõ.
-4. Dùng cửa sổ quan sát, hysteresis và thời gian ổn định để tránh tăng/giảm liên tục.
-5. Theo dõi chất lượng dữ liệu và số retry, không chỉ tốc độ.
+1. Set `minLimit`, `maxLimit`, and hard cap per service contract.
+2. Start safely and increase gradually while throughput improves within error/latency budgets.
+3. Lower limits sharply when p95 latency, timeouts, or queue age climb.
+4. Use observation windows, hysteresis, and stabilization periods to prevent flapping.
+5. Monitor data quality and retry counts, not speed alone.
 
-Ví dụ **AIMD (additive increase, multiplicative decrease)** là một họ chiến lược: tăng nhẹ khi hệ ổn định, giảm theo tỷ lệ khi phát hiện quá tải. Đây không phải công thức tối ưu cho mọi workload; cần kiểm bằng load test và quy tắc giám sát cụ thể. **Không vượt hard cap** chỉ để đạt throughput mục tiêu.
+For example, **AIMD (additive increase, multiplicative decrease)** grows steadily during stability and cuts proportionally on overload. It is not optimal for every workload; validate with load tests and monitoring rules. **Never exceed hard caps** just to chase target throughput.
 
-### Không điều chỉnh rate để che lỗi cấu trúc
+### Do Not Tune Rates to Mask Structural Bugs
 
-Nếu một hot key làm nghẽn operator, tăng concurrency toàn job có thể không cải thiện. Nếu join thiếu điều kiện và nhân số dòng, tăng quota chỉ làm sai số liệu nhanh hơn. Nếu sink thiếu idempotency, tăng/giảm concurrency không sửa được replay. Hãy xác nhận **nguyên nhân nghẽn và tính đúng đắn nghiệp vụ** trước khi tự động tuning.
+If a hot key bottlenecks an operator, raising job-wide concurrency will not help. If a join lacks a condition and multiplies rows, higher quotas just produce wrong numbers faster. If a sink lacks idempotency, changing concurrency will not fix replay corruption. Verify **bottleneck causes and business correctness** before enabling auto-tuning.
 
-## 18. Metrics, cảnh báo và đối soát
+## 18. Metrics, Alerts, and Reconciliation
 
-Nên đo theo stage/resource/worker và phiên bản cấu hình; tránh dùng từng event ID hoặc ID khách hàng làm metric label có cardinality vô hạn.
+Measure by stage, resource, worker, and config version; avoid putting event IDs or customer IDs into high-cardinality metric labels.
 
-| Metric | Ý nghĩa | Mục đích |
+| Metric | Meaning | Purpose |
 |---|---|---|
-| `active_tasks` | Số task đang chạy trong pool | Kiểm có vượt `maxActive` không |
-| `queued_tasks` / `queued_bytes` | Số task/bytes đang chờ | Phát hiện backlog, rủi ro heap |
-| `oldest_queue_age` | Độ tuổi item chờ lâu nhất | Cảnh báo SLA trước khi timeout |
-| `inflight_sink_requests` | Lệnh sink đã gửi nhưng chưa hoàn tất | Kiểm hard/soft limit downstream |
-| `available_permits` | Số slot hiện còn | Phát hiện thiếu/không trả permit |
-| `admission_rejections{reason}` | Số request bị từ chối trước khi chạy | Đo overload và quyền retry |
-| `task_completion_rate` | Số phép tính hoàn tất/giây | So với confirmed throughput |
-| `sink_commit_rate` | Số kết quả ghi bền/giây | Đo năng lực thật |
-| `sink_ack_latency_p95` | Thời gian từ request đến ack | Điều chỉnh in-flight limit |
-| `timeout_rate` / `unknown_commit_count` | Không biết kết quả request | Ưu tiên idempotent reconciliation |
-| `retry_attempts` / `retry_backlog_age` | Tải do retry | Phòng retry storm |
-| `checkpoint_lag` / `restore_failures` | Tiến độ bền và phục hồi | Phát hiện cửa sổ lỗi |
-| `state_keys` / `window_state_bytes` | Dung lượng keyed/window state | Theo dõi tác động khi backpressure |
-| `hot_key_lag` / `tenant_slot_wait` | Phân bố tải không công bằng | Tuning per-key/tenant |
-| `global_quota_usage` | Slot dùng toàn cluster | Kiểm quota phân tán |
+| `active_tasks` | Tasks currently executing in pool | Verify `maxActive` is not exceeded |
+| `queued_tasks` / `queued_bytes` | Pending tasks/bytes | Detect backlog and heap risk |
+| `oldest_queue_age` | Age of longest-waiting item | Alert on SLA before timeouts |
+| `inflight_sink_requests` | Dispatched sink calls awaiting completion | Enforce hard/soft downstream caps |
+| `available_permits` | Remaining free slots | Detect permit starvation/leaks |
+| `admission_rejections{reason}` | Requests rejected before running | Measure overload and retry needs |
+| `task_completion_rate` | Calculations finishing/second | Compare against confirmed throughput |
+| `sink_commit_rate` | Durable commits/second | Measure real capacity |
+| `sink_ack_latency_p95` | Time from request to ACK | Tune in-flight limits |
+| `timeout_rate` / `unknown_commit_count` | Calls with uncertain outcomes | Prioritize idempotent reconciliation |
+| `retry_attempts` / `retry_backlog_age` | Load from retries | Prevent retry storms |
+| `checkpoint_lag` / `restore_failures` | Durability progress and recovery | Detect failure windows |
+| `state_keys` / `window_state_bytes` | Keyed/window state footprint | Track backpressure memory effects |
+| `hot_key_lag` / `tenant_slot_wait` | Uneven load distribution | Tune per-key/tenant limits |
+| `global_quota_usage` | Cluster-wide slot consumption | Verify distributed quotas |
 
-**Metric phải có cùng phạm vi và thời gian đo** nếu dùng để đối soát. `task_completion_rate` có thể cao vì hàng nghìn phép map đã xong, trong khi `sink_commit_rate` thấp vì DB chậm. Nếu báo “đã xử lý 1 triệu bản ghi” dựa trên số task hoàn thành nhưng chỉ 800 nghìn kết quả đã commit, báo cáo sẽ sai về mức hoàn tất.
+**Metrics must share the same scope and time cutoff** when used for reconciliation. `task_completion_rate` might look high because thousands of map steps finished, while `sink_commit_rate` lags due to a slow DB. Reporting “1 million records processed” based on completed tasks when only 800,000 committed misstates completeness.
 
-### Bất biến có thể kiểm tra
+### Verifiable Invariants
 
-Cho một stage có định nghĩa rời nhau theo từng **lượt nhận**:
+For a stage with mutually exclusive outcomes per **admission attempt**:
 
 \[
 \text{admissionAttempts}
 = \text{acceptedAttempts}+\text{rejectedAttempts}.
 \]
 
-Trong một snapshot của các công việc đã nhận nhưng chưa kết thúc:
+In a snapshot of admitted yet unfinished work:
 
 \[
 \text{acceptedUnfinished}
 =\text{queued}+\text{running}+\text{asyncPending}
 \]
 
-**chỉ khi** mỗi việc nằm đúng một trạng thái và các phép đếm dùng cùng một cutoff. Nếu một task vừa chạy vừa chờ I/O async, nó có thể được hai metric khác nhau đếm theo **hai chiều quan sát**, không được cộng vào phương trình rời nhau một cách mù quáng.
+**only if** each work item occupies one exclusive state and counters share a cutoff. If a task runs while awaiting async I/O, two metrics might count it across **two orthogonal dimensions**, so do not blindly add them in disjoint sums.
 
-Tương tự, trong batch có thể so unique input events với unique committed outputs theo grain **sau validation/dedup/filter/group/join**. Số output rows không nhất thiết bằng input rows: group làm giảm, join N:M làm tăng. Cần một bất biến theo **đơn vị nghiệp vụ**, không chỉ so số dòng.
+Likewise, in batches, compare unique input events against unique committed outputs at the grain **after validation/dedup/filter/group/join**. Output row counts need not equal input row counts: grouping shrinks them, N:M joins expand them. Build invariants around **business units**, not raw line counts.
 
-## 19. Kiểm thử giới hạn đồng thời và xử lý khi quá tải
+## 19. Testing Concurrency Limits and Overload Behavior
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Cách tạo | Kỳ vọng |
+| Scenario | How to Trigger | Expected Result |
 |---|---|---|
-| Dưới quota | 2 công việc, giới hạn 4 | Tất cả được nhận và hoàn tất |
-| Đúng quota active | 4 task giữ worker bận | `activeTasks <= 4` mọi thời điểm |
-| Queue đầy | 4 worker + 8 task xếp hàng, thêm task nữa | Rejection rõ, không làm mất input chưa ack |
-| Task hoàn tất | Một worker trả kết quả | Slot được tái sử dụng |
-| Task ném ngoại lệ | Biến đổi gặp overflow/sai schema | Slot/permit được trả, lỗi không biến thành thành công |
-| Semaphore sync | Một write ném exception | `finally` trả permit đúng một lần |
-| Async còn pending | 2 future chưa hoàn tất, limit 2 | Request thứ ba bị từ chối **trước khi khởi phát** |
-| Async hoàn tất | Future gốc được complete | Thả permit, request mới có thể vào |
-| Async cancel ở caller | Cancel future wrapper | Remote request không mặc nhiên hủy; không giải phóng quota thiếu căn cứ |
-| Remote timeout chưa biết commit | Future kết thúc lỗi, remote có thể còn chạy | Idempotency/reconciliation, không tự nhận là rollback |
-| Producer nhanh, sink chậm | Duy trì `inRate > outRate` | Backpressure, không queue vô hạn |
-| Retry storm | Nhiều timeout cùng lúc | Retry budget/backoff, cap attempt và rate |
-| Hot key | 90% record cùng entity | Không race, có lag/quota và cảnh báo |
-| Hai tenant | Tenant A chiếm nhiều slot | Tenant B vẫn có chính sách admission rõ |
-| Global cap | 5 worker, hard cap 20 | Tổng slot không vượt 20 kể cả autoscale |
-| Worker crash | Đang giữ lease/permit | Quy trình recover/fencing không tạo hai owner hợp lệ |
-| Sink commit rồi checkpoint fail | Replay input | Kết quả không bị áp dụng hai lần |
-| Join fan-out | 1 key sinh rất nhiều cặp | Giới hạn output/in-flight, không drop âm thầm |
-| Restart/rescale | Đổi số worker | State/offset và quota owner được khôi phục theo contract |
+| Under quota | 2 jobs, limit 4 | All admitted and completed |
+| At active quota | 4 tasks hold workers busy | `activeTasks <= 4` at all times |
+| Queue full | 4 workers + 8 queued tasks, submit more | Explicit rejection, no loss of unACKed input |
+| Task completes | Worker returns result | Slot reused cleanly |
+| Task throws exception | Transform hits overflow/bad schema | Slot/permit released; error never reported as success |
+| Sync semaphore | Write throws exception | `finally` releases permit exactly once |
+| Async pending | 2 incomplete futures, limit 2 | 3rd request rejected **before dispatch** |
+| Async completes | Underlying future completes | Permit released, new request enters |
+| Caller cancels async | Cancel wrapper future | Remote call not assumed canceled; quota not prematurely freed |
+| Remote timeout uncertain commit | Future fails on timeout while remote may run | Idempotency/reconciliation handles; never assumed rolled back |
+| Fast producer, slow sink | Sustained `inRate > outRate` | Backpressure engages, no unbounded queue |
+| Retry storm | Simultaneous timeouts | Retry budget/backoff caps attempts and rate |
+| Hot key | 90% records share one entity | No races; lag/quotas tracked and alerted |
+| Two tenants | Tenant A hogs slots | Tenant B retains explicit admission policy |
+| Global cap | 5 workers, hard cap 20 | Total slots never exceed 20 even on autoscale |
+| Worker crash | Holding lease/permit | Recovery/fencing prevents dual valid owners |
+| Sink commits, checkpoint fails | Replay input | Effects never applied twice |
+| Join fan-out | 1 key produces many pairs | Output/in-flight bounded, no silent drops |
+| Restart/rescale | Change worker count | State/offsets and quota owners restored per contract |
 
-### Test xác định được việc từ chối queue
+### Deterministic Queue-Rejection Test
 
-Trong `BoundedTasksExample`, task tính quá nhanh để dự đoán chính xác thời điểm đầy queue. Đoạn Java 17 dưới đây dùng `CountDownLatch` để **giữ hai worker đang chạy**, sau đó nạp đúng hai task chờ và kiểm chắc task tiếp theo bị từ chối:
+In `BoundedTasksExample`, tasks finish too fast to reliably trigger queue saturation. The Java 17 snippet below uses `CountDownLatch` to **hold two workers busy**, fill exactly two queue slots, and verify the fifth task is rejected:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -973,7 +973,7 @@ public final class QueueCapacityTest {
 
             boolean rejected = false;
             try {
-                pool.execute(() -> {}); // vượt capacity
+                pool.execute(() -> {}); // exceeds capacity
             } catch (RejectedExecutionException expected) {
                 rejected = true;
             }
@@ -991,37 +991,37 @@ public final class QueueCapacityTest {
 }
 ```
 
-Kiểm thử này xác nhận **pool-local**: 2 active, 2 queued; task thứ 5 bị từ chối. Nó **không** kiểm durably acknowledged sink hay bảo đảm toàn cluster. Production cần test bổ sung:
+This test verifies **pool-local** bounds: 2 active, 2 queued; 5th task rejected. It does **not** test durably acknowledged sinks or cluster-wide enforcement. Production also needs tests that:
 
-- Theo dõi số active/queue/in-flight bằng metric ở cùng thời điểm và so với hard cap.
-- Inject network timeout, remote ack trễ, retry, cancellation và process crash.
-- Kiểm case một thao tác đã commit nhưng client không nhận ack: replay **không làm tăng tác động** nhờ idempotency.
-- Thử cả task nhỏ, payload cực lớn, nhóm có hàng triệu key và join fan-out để đo bytes/state.
-- Dùng cùng snapshot để đối soát kết quả batch và streaming sau khi chốt; so theo event identity, watermark policy và sink commit cutoff.
-- Stress nhiều producer cùng gọi `submit`, nhiều worker autoscale và hot key để tìm race hoặc starvation.
+- Track active/queue/in-flight metrics concurrently against hard caps.
+- Inject network timeouts, delayed remote ACKs, retries, cancellations, and process crashes.
+- Verify post-commit missing-ACK replays **do not double effects** thanks to idempotency.
+- Test tiny tasks, huge payloads, millions of group keys, and join fan-outs to measure bytes/state.
+- Reconcile batch and streaming outputs over the same snapshot by event identity, watermark policy, and sink commit cutoff.
+- Stress concurrent `submit` callers, autoscaling workers, and hot keys to uncover races or starvation.
 
-### Đo hiệu năng mà không làm sai mục tiêu
+### Benchmarking Without Losing Sight of the Goal
 
-Một kịch bản benchmark nên tăng concurrency theo từng bậc, ghi **throughput commit bền, p95/p99 latency, error rate, bytes/state, CPU, queue age**. Nếu throughput không tăng nhưng p99 tăng mạnh, tăng thêm task chỉ làm hệ chậm/thiếu ổn định hơn. Kiểm kết quả nghiệp vụ trong mọi mức tải, vì một benchmark đạt RPS cao nhưng bỏ bản ghi khi queue đầy không phải một pipeline đúng.
+A benchmark should step concurrency up incrementally while recording **durable commit throughput, p95/p99 latency, error rate, bytes/state, CPU, and queue age**. If throughput plateaus while p99 shoots up, adding concurrency only makes the system slower and less stable. Verify business results at every load level, because high RPS achieved by dropping records when queues fill is never a valid pipeline.
 
-## 20. Checklist trước khi triển khai
+## 20. Pre-Deployment Checklist
 
-1. **Đơn vị “concurrent task” đã rõ chưa?** Thread đang chạy, job đã nhận, hay request remote chưa hoàn tất?
-2. **Từng stage có quota riêng chưa?** CPU, blocking I/O, async HTTP, DB sink, pending join và window state cần ngân sách khác nhau.
-3. **Rate limit, concurrency limit và queue capacity** có được định nghĩa riêng, tránh lấy một con số thay cả ba không?
-4. **Giới hạn được giữ tại admission**, trước khi tạo request/tác động khó đảo ngược, hay chỉ kiểm khi queue đã phình?
-5. **Acquire/release permit có đúng vòng đời không?** Ngoại lệ, timeout, cancellation và unknown remote commit đã có chính sách?
-6. **Queue và bộ nhớ có bounded không?** Có giới hạn cả số task, bytes, thời gian chờ và in-flight output?
-7. **Nguồn có nhận backpressure không?** Khi stage đầy, event chưa được nhận vẫn có quyền replay; có tránh ack quá sớm?
-8. **Thread pool có đúng cấu hình không?** `newFixedThreadPool` hoặc common pool có thể để hàng đợi không được giới hạn theo nhu cầu.
-9. **Async request được tính tới kết quả cuối chưa?** Không thả permit chỉ vì `writeAsync` trả future.
-10. **Retry có giới hạn và idempotent không?** Timeout chưa biết commit không bị coi là rollback mặc định.
-11. **State dùng chung có bảo đảm đồng thời không?** Một bộ `get-put` trên map chia sẻ không đủ; keyed ownership, atomic update hay transaction cần được xác nhận.
-12. **Hard cap toàn cluster** có còn đúng khi tăng số worker, mất mạng hoặc worker cũ chưa bị fence không?
-13. **Per-tenant/per-key fairness** đã được xét để tránh một nguồn nóng dùng hết quota chưa?
-14. **Checkpoint/offset** có chỉ tiến qua dữ liệu đã xử lý an toàn và kết quả tương ứng đã được sink xác nhận không?
-15. **Giám sát** có phân biệt active, queued, in-flight, attempted, committed, rejected, retried và unknown outcome không?
-16. **Test biên** đã có queue đầy chắc chắn, exception, canceled future, remote timeout, worker crash, rescale, hot key và fan-out chưa?
-17. **Tuning** có dựa trên confirmed throughput và latency/tỷ lệ lỗi, không chỉ số thread hoặc số message đã gửi?
+1. **Is “concurrent task” unambiguously defined?** Running thread, admitted job, or incomplete remote request?
+2. **Does each stage have its own quota?** CPU, blocking I/O, async HTTP, DB sink, pending joins, and window state need separate budgets.
+3. **Are rate limits, concurrency limits, and queue capacities distinct**, avoiding using one number for all three?
+4. **Are limits enforced at admission**, before starting hard-to-reverse requests/side effects, rather than after queues bloat?
+5. **Do permit acquire/release lifecycles handle all exits?** Are policies defined for exceptions, timeouts, cancellations, and unknown remote commits?
+6. **Are queues and memory bounded?** Are task counts, bytes, wait times, and in-flight outputs all capped?
+7. **Does the source receive backpressure?** When stages fill, do unadmitted events stay replayable without premature ACKs?
+8. **Are thread pools configured safely?** `newFixedThreadPool` or the common pool may leave queues effectively unbounded.
+9. **Are async requests tracked to final outcome?** Never release permits merely because `writeAsync` returned a future.
+10. **Are retries bounded and idempotent?** Timeouts with unknown commits are never assumed rolled back by default.
+11. **Is shared state concurrency-safe?** Plain `get-put` on shared maps fails; confirm keyed ownership, atomic updates, or transactions.
+12. **Do cluster-wide hard caps hold** during worker scaling, network partitions, or unfenced stale workers?
+13. **Is per-tenant/per-key fairness enforced** so one hot source cannot exhaust all quotas?
+14. **Do checkpoints/offsets advance only past safely processed, sink-confirmed data?**
+15. **Does monitoring separate active, queued, in-flight, attempted, committed, rejected, retried, and unknown outcomes?**
+16. **Do edge tests cover deterministic full queues, exceptions, canceled futures, remote timeouts, crashes, rescales, hot keys, and fan-outs?**
+17. **Is tuning driven by confirmed throughput, latency, and error rates**, rather than thread counts or sent messages alone?
 
-**Kết luận:** giới hạn số tác vụ đang thực thi đồng thời là **một hợp đồng quản lý tài nguyên và quyền xử lý**, không chỉ là đặt `threadCount`. Cần xác định rõ đơn vị đo, giữ số active và in-flight trong giới hạn, dùng queue bounded/backpressure khi đầy, và bảo đảm tác vụ chưa nhận vẫn có đường retry an toàn. Với Java 17, `ThreadPoolExecutor` phù hợp để giới hạn task đang chạy; `Semaphore` hữu ích để giữ slot cho đến khi công đoạn đồng bộ hoặc bất đồng bộ thật sự hoàn tất. Khi mở rộng sang batch, streaming và phân tán, phải phối hợp điều tiết tải với state ownership, idempotency, checkpoint và xác nhận đầu ra bền. Làm đúng các ranh giới ấy giúp pipeline DATA_PROCESSING ổn định dưới tải cao **mà không đánh đổi tính đầy đủ và chính xác của dữ liệu**.
+**Conclusion:** limiting concurrent executing tasks is **a contract for managing resources and execution authority**, not simply setting `threadCount`. Define clear measurement units, keep active and in-flight counts within bounds, use bounded queues and backpressure when full, and ensure unadmitted tasks keep safe retry paths. In Java 17, `ThreadPoolExecutor` bounds running tasks while `Semaphore` holds slots until synchronous or asynchronous stages truly complete. When scaling to batch, streaming, and distributed pipelines, coordinate concurrency limits with state ownership, idempotency, checkpoints, and durable output confirmations. Getting these boundaries right keeps DATA_PROCESSING pipelines stable under heavy load **without sacrificing data completeness or accuracy**.

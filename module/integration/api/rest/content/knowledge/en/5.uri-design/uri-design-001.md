@@ -1,83 +1,83 @@
-# Quy ước đặt tên path, danh từ và tính nhất quán
+# Path Naming Conventions, Nouns, and Consistency
 
-Một API có thể trả đúng dữ liệu nhưng vẫn khó sử dụng nếu cùng một ý nghĩa lại xuất hiện dưới nhiều tên: `/getOrders`, `/order-list`, `/customers/42/order` và `/OrderDetails/9001`. Người dùng API phải nhớ ngoại lệ cho từng endpoint; nhóm phát triển cũng khó mở rộng hợp đồng mà không tạo thêm cách đặt tên mới.
+An API can return the right data and still be hard to use if the same concept appears under multiple names: `/getOrders`, `/order-list`, `/customers/42/order`, and `/OrderDetails/9001`. API consumers have to memorize exceptions for every endpoint, and the development team struggles to evolve the contract without introducing yet more naming styles.
 
-Trong chương **Thiết kế URI** của module **INTEGRATION_API_REST**, bài này tập trung vào cách đặt tên path để người đọc nhận ra resource, tập hợp resource và quan hệ giữa chúng. Các ví dụ dùng API quản lý đơn hàng, có thể triển khai bằng Java/Spring hoặc công nghệ tương đương. Mục tiêu là tạo một hợp đồng dễ hiểu và ổn định, làm nền cho tài liệu OpenAPI, phân quyền và kiểm thử API.
+Within the **URI Design** chapter of the **INTEGRATION_API_REST** module, this lesson focuses on naming paths so readers can recognize resources, resource collections, and the relationships between them. The examples use an order management API, which can be implemented in Java/Spring or an equivalent stack. The goal is an understandable, stable contract that serves as the foundation for OpenAPI documentation, authorization, and API testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phần path với các phần khác của URI, đồng thời xác định vai trò của từng segment.
-- Chọn danh từ, số nhiều, dấu phân cách và tên tham số theo một quy ước thống nhất.
-- Biểu diễn collection, resource đơn, singleton và quan hệ lồng nhau.
-- Phân biệt thay đổi tên endpoint với thay đổi mô hình resource.
-- Đánh giá một thiết kế URI bằng tiêu chí cụ thể và đưa nó vào hợp đồng Java/Spring.
+- Distinguish the path from other parts of a URI and identify the role of each segment.
+- Choose nouns, plurals, separators, and parameter names following a unified convention.
+- Represent collections, single resources, singletons, and nested relationships.
+- Distinguish renaming an endpoint from changing the resource model.
+- Evaluate a URI design using concrete criteria and reflect it in a Java/Spring contract.
 
-## 1. Path là một phần của hợp đồng API
+## 1. Path as Part of the API Contract
 
-Xét một URI ví dụ:
+Consider an example URI:
 
 ```text
 https://api.example.com/api/v1/orders/ord_9001/items?status=available
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `https` là scheme.
-- `api.example.com` là host trong authority.
-- `/api/v1/orders/ord_9001/items` là path.
-- `status=available` là query.
+- `https` is the scheme.
+- `api.example.com` is the host in the authority.
+- `/api/v1/orders/ord_9001/items` is the path.
+- `status=available` is the query.
 
-Path gồm các segment được ngăn cách bằng `/`: `api`, `v1`, `orders`, `ord_9001`, `items`. Các segment không bắt buộc phải ánh xạ thành thư mục trên máy chủ hoặc bảng trong cơ sở dữ liệu.
+The path consists of segments separated by `/`: `api`, `v1`, `orders`, `ord_9001`, `items`. Segments do not have to map one-to-one to directories on the server or tables in a database.
 
-Bài học sử dụng base path `/api/v1` như một lựa chọn đã thống nhất cho API ví dụ. Các bảng ngắn bên dưới thường lược bỏ base path để dễ đọc. Đặt phiên bản trong path là một chiến lược quản lý phiên bản; đây không phải yêu cầu bắt buộc của REST.
+This lesson uses the base path `/api/v1` as an agreed choice for the example API. Short tables below often omit the base path for readability. Putting the version in the path is one versioning strategy; it is not a mandatory requirement of REST.
 
-Trong thiết kế thường gặp:
+In a common design:
 
 ```text
-/orders                       tập hợp đơn hàng
-/orders/ord_9001              một đơn hàng
-/orders/ord_9001/items        tập hợp dòng hàng của đơn hàng đó
+/orders                       orders collection
+/orders/ord_9001              a single order
+/orders/ord_9001/items        line-items collection of that order
 ```
 
-Query thường thể hiện bộ lọc, cách sắp xếp hoặc phân trang:
+The query typically expresses filters, sorting, or pagination:
 
 ```http
 GET /api/v1/orders?status=paid&page=0&size=20
 ```
 
-Không nên suy ra rằng query không tham gia định danh. URI đầy đủ bao gồm cả query; hai URI có query khác nhau có thể định danh hai tập kết quả khác nhau. Quy ước thực dụng ở đây là dùng path để diễn đạt cấu trúc resource và dùng query cho các biến thể truy vấn collection.
+You should not infer that the query does not participate in identification. The full URI includes the query; two URIs with different queries can identify two different result sets. The pragmatic convention here is to use the path to express resource structure and use the query for collection query variants.
 
-### 1.1. Resource không đồng nghĩa với bản ghi dữ liệu
+### 1.1. A Resource Is Not Synonymous with a Database Record
 
-Resource là khái niệm mà API cho phép client tham chiếu và tương tác. Một resource có thể là:
+A resource is a concept that an API allows clients to reference and interact with. A resource can be:
 
-- Đơn hàng được tổng hợp từ nhiều bảng.
-- Collection các sản phẩm có thể mua.
-- Giỏ hàng hiện tại của người dùng.
-- Một yêu cầu xuất báo cáo đang được xử lý.
-- Một bản tóm tắt được tính toán từ dữ liệu khác.
+- An order aggregated from multiple tables.
+- A collection of purchasable products.
+- A user's current shopping cart.
+- A report export request being processed.
+- A summary computed from other data.
 
-Vì vậy, việc có các bảng `order_header`, `order_detail` và `order_status_history` không buộc API phải công bố các tên tương ứng. API có thể cung cấp `/orders`, `/orders/{orderId}/items` và `/orders/{orderId}/status-events` nếu đó là các khái niệm phù hợp với người sử dụng.
+Therefore, having tables `order_header`, `order_detail`, and `order_status_history` does not force the API to expose matching names. The API can provide `/orders`, `/orders/{orderId}/items`, and `/orders/{orderId}/status-events` if those are the concepts that make sense to consumers.
 
-Tên resource nên thuộc ngôn ngữ nghiệp vụ. Tránh để tên lớp Java, framework hay thủ tục lưu trữ trở thành hợp đồng công khai như `/OrderController`, `/orderService` hoặc `/spGetOrder`.
+Resource names should belong to the domain language. Avoid letting Java class names, frameworks, or stored procedures become the public contract, such as `/OrderController`, `/orderService`, or `/spGetOrder`.
 
-### 1.2. HTTP method và path đảm nhiệm các vai trò khác nhau
+### 1.2. HTTP Methods and Paths Serve Different Roles
 
-Path giúp xác định resource đích; HTTP method thể hiện cách tương tác với resource đó. Vì vậy, nhiều thao tác có thể dùng chung một path:
+The path identifies the target resource; the HTTP method expresses how to interact with that resource. Therefore, multiple operations can share the same path:
 
-| Mục đích | Method và path | Ý nghĩa của tên path |
+| Purpose | Method and path | Meaning of the path name |
 | --- | --- | --- |
-| Liệt kê đơn hàng | `GET /orders` | Collection đơn hàng |
-| Tạo đơn hàng | `POST /orders` | Gửi dữ liệu vào collection theo hợp đồng tạo mới |
-| Đọc một đơn hàng | `GET /orders/{orderId}` | Một đơn hàng xác định |
-| Cập nhật một phần | `PATCH /orders/{orderId}` | Tác động lên đơn hàng đã xác định |
-| Đọc các dòng hàng | `GET /orders/{orderId}/items` | Collection thuộc đơn hàng |
+| List orders | `GET /orders` | Orders collection |
+| Create an order | `POST /orders` | Submit data to the collection under the creation contract |
+| Read an order | `GET /orders/{orderId}` | A specific order |
+| Partially update | `PATCH /orders/{orderId}` | Act on the identified order |
+| Read line items | `GET /orders/{orderId}/items` | Collection belonging to the order |
 
-API phải định nghĩa riêng phương thức nào được hỗ trợ và điều kiện nghiệp vụ của từng phương thức. Không phải mọi resource đều cần đủ `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. Đặc biệt, xóa một đơn hàng và hủy một đơn hàng là hai nghiệp vụ khác nhau.
+The API must define separately which methods are supported and the business conditions for each method. Not every resource needs all of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. In particular, deleting an order and cancelling an order are two different business operations.
 
-## 2. Ưu tiên danh từ thể hiện resource
+## 2. Prefer Nouns Representing Resources
 
-Một quy ước dễ áp dụng là đặt tên các segment cố định theo danh từ:
+An easy-to-apply convention is to name fixed segments with nouns:
 
 ```text
 /orders
@@ -86,23 +86,23 @@ Một quy ước dễ áp dụng là đặt tên các segment cố định theo 
 /shipping-addresses
 ```
 
-So sánh hai cách diễn đạt:
+Compare two ways of expressing endpoints:
 
-| Thiết kế dễ gây khó nhớ | Thiết kế theo resource | Điều được cải thiện |
+| Hard-to-remember design | Resource-oriented design | What improves |
 | --- | --- | --- |
-| `GET /getOrders` | `GET /orders` | Method đã thể hiện thao tác đọc |
-| `POST /createOrder` | `POST /orders` | Tạo mới qua collection |
-| `GET /getOrderById?id=ord_9001` | `GET /orders/ord_9001` | ID nằm cạnh tên loại resource |
-| `PATCH /updateOrder/ord_9001` | `PATCH /orders/ord_9001` | Một địa chỉ cho đơn hàng qua nhiều method |
-| `GET /listOrderItems/ord_9001` | `GET /orders/ord_9001/items` | Quan hệ giữa đơn hàng và dòng hàng rõ ràng |
+| `GET /getOrders` | `GET /orders` | The method already expresses the read operation |
+| `POST /createOrder` | `POST /orders` | Creation goes through the collection |
+| `GET /getOrderById?id=ord_9001` | `GET /orders/ord_9001` | The ID sits next to the resource type name |
+| `PATCH /updateOrder/ord_9001` | `PATCH /orders/ord_9001` | One address for the order across multiple methods |
+| `GET /listOrderItems/ord_9001` | `GET /orders/ord_9001/items` | The relationship between order and line items is clear |
 
-Đây là quy ước thiết kế hữu ích, không phải quy định cú pháp URI hay phép kiểm tra đầy đủ để chứng minh một API là REST. Một path chứa toàn danh từ vẫn có thể mô hình hóa sai nghiệp vụ, dùng sai HTTP method hoặc thiếu kiểm soát truy cập.
+This is a useful design convention, not a URI syntax rule or a complete test proving an API is RESTful. A path containing only nouns can still mismodel the domain, misuse HTTP methods, or lack access control.
 
-### 2.1. Chọn danh từ đúng với miền nghiệp vụ
+### 2.1. Choose Nouns That Fit the Business Domain
 
-Đừng chỉ bỏ động từ khỏi tên cũ. Trước tiên, hãy xác định client đang làm việc với đối tượng nào.
+Do not merely strip verbs from old names. First, identify what object the client is working with.
 
-Ví dụ, chức năng “xuất báo cáo” có thể tạo một công việc chạy bất đồng bộ. Resource phù hợp là một yêu cầu xuất báo cáo có vòng đời:
+For example, a "report export" feature may create a job that runs asynchronously. The appropriate resource is a report export request with its own lifecycle:
 
 ```http
 POST /api/v1/report-exports
@@ -114,35 +114,35 @@ Content-Type: application/json
 }
 ```
 
-Sau khi được chấp nhận, client có thể nhận địa chỉ để theo dõi công việc:
+Once accepted, the client can receive an address to track the job:
 
 ```http
 GET /api/v1/report-exports/exp_127
 ```
 
-Tên `report-exports` có ích vì công việc thực sự có ID, trạng thái và kết quả. Nếu hệ thống chỉ ghép động từ thành một danh từ giả mà không có resource hoặc hợp đồng tương ứng, thiết kế chưa chắc đã dễ hiểu hơn.
+The name `report-exports` is helpful because the job genuinely has an ID, status, and result. If the system merely turns a verb into a contrived noun without a corresponding resource or contract, the design is not necessarily easier to understand.
 
-### 2.2. Có phải cấm mọi động từ trong path?
+### 2.2. Are All Verbs Forbidden in Paths?
 
-Không. Một số API có thao tác miền nghiệp vụ khó diễn đạt tự nhiên như CRUD. Điều quan trọng là mô hình và quy ước phải nhất quán, có chủ đích.
+No. Some APIs have domain operations that are awkward to express purely as CRUD. What matters is that the model and conventions are consistent and intentional.
 
-Với “hủy đơn hàng”, có thể cân nhắc:
+For "cancel an order", you can consider:
 
-| Cách mô hình hóa | Ví dụ | Khi phù hợp |
+| Modeling approach | Example | When it fits |
 | --- | --- | --- |
-| Tạo một yêu cầu hủy | `POST /orders/{orderId}/cancellations` | Yêu cầu có lý do, thời điểm, người yêu cầu và trạng thái riêng |
-| Thay đổi trạng thái của đơn hàng | `PATCH /orders/{orderId}` với body đã định nghĩa | Trạng thái là thuộc tính được phép cập nhật và có kiểm soát chuyển trạng thái |
-| Một thao tác rõ nghĩa trong miền | `POST /orders/{orderId}/cancel` | Hợp đồng chủ động chọn kiểu action cho thao tác này |
+| Create a cancellation request | `POST /orders/{orderId}/cancellations` | The request has its own reason, timestamp, requester, and status |
+| Change the order's status | `PATCH /orders/{orderId}` with a defined body | Status is an updatable attribute with controlled transitions |
+| A well-defined domain operation | `POST /orders/{orderId}/cancel` | The contract intentionally adopts an action style for this operation |
 
-Không chọn tên `cancellations` chỉ để tránh từ `cancel`. Hãy chọn dựa vào mô hình nghiệp vụ. Nếu dùng action, cần quy ước thống nhất về tên, HTTP method, trạng thái kết quả, xử lý gửi lặp và quyền thực hiện. Không dùng `GET` để kích hoạt việc hủy đơn hàng.
+Do not pick the name `cancellations` solely to avoid the word `cancel`. Choose based on the business model. If using an action, you need consistent conventions for naming, HTTP method, result status, duplicate-submission handling, and permissions. Never use `GET` to trigger order cancellation.
 
-Trong phần còn lại của bài học, API ví dụ ưu tiên resource; khi một yêu cầu hủy có vòng đời riêng, nó được mô hình hóa bằng collection `cancellations`.
+In the rest of this lesson, the example API prefers resources; when a cancellation request has its own lifecycle, it is modeled as the `cancellations` collection.
 
-## 3. Số nhiều cho collection, ngoại lệ rõ ràng cho singleton
+## 3. Plurals for Collections, Explicit Exceptions for Singletons
 
-### 3.1. Dùng số nhiều nhất quán cho collection
+### 3.1. Use Plurals Consistently for Collections
 
-Quy ước của API ví dụ là dùng danh từ số nhiều cho collection và giữ nguyên tên đó khi truy cập một phần tử:
+The example API's convention is to use plural nouns for collections and keep that same name when accessing a single item:
 
 ```text
 /orders
@@ -155,20 +155,20 @@ Quy ước của API ví dụ là dùng danh từ số nhiều cho collection v�
 /products/{productId}
 ```
 
-Không đổi từ số nhiều sang số ít giữa hai route:
+Do not switch from plural to singular between two routes:
 
 ```text
 /orders                  collection
-/order/{orderId}         cách đặt tên không nhất quán với collection trên
+/order/{orderId}         naming inconsistent with the collection above
 ```
 
-Cả số ít lẫn số nhiều đều có thể được một hệ thống chọn làm quy ước. Lợi ích chính đến từ việc thống nhất toàn bộ hợp đồng, không phải từ việc một dạng số nhiều có tính hợp lệ HTTP cao hơn dạng số ít.
+Either singular or plural can be chosen as a system's convention. The main benefit comes from consistency across the entire contract, not from plural forms having higher HTTP validity than singular forms.
 
-Với danh từ bất quy tắc, nên chốt trong bảng thuật ngữ của API. Ví dụ dùng `/people` và `/people/{personId}`, tránh để một nhóm chọn `/persons`, nhóm khác chọn `/people` cho cùng một loại resource mà không có lý do nghiệp vụ.
+For irregular nouns, settle them in the API glossary. For example, use `/people` and `/people/{personId}`, avoiding having one team pick `/persons` and another pick `/people` for the same resource type without a business reason.
 
-### 3.2. Singleton không cần bị ép thành collection
+### 3.2. Singletons Need Not Be Forced into Collections
 
-Singleton là một resource đơn trong một ngữ cảnh xác định. Ví dụ:
+A singleton is a single resource within a defined context. For example:
 
 ```text
 /me
@@ -177,15 +177,15 @@ Singleton là một resource đơn trong một ngữ cảnh xác định. Ví d�
 /orders/{orderId}/billing-address
 ```
 
-`billing-address` có thể ở số ít nếu mỗi đơn hàng chỉ có đúng một địa chỉ xuất hóa đơn trong mô hình API. Ngược lại, `/customers/{customerId}/addresses` phù hợp khi một khách hàng có nhiều địa chỉ.
+`billing-address` can be singular if each order has at most one billing address in the API model. Conversely, `/customers/{customerId}/addresses` fits when a customer has multiple addresses.
 
-Path tự nó không quyết định cardinality. Hợp đồng cần nói rõ `preferences` là một tài liệu cấu hình đơn hay một collection các mục. Một tên có hình thức số nhiều vẫn có thể đại diện cho một singleton; không nên suy luận cấu trúc response chỉ từ hậu tố của từ.
+The path alone does not determine cardinality. The contract must state clearly whether `preferences` is a single configuration document or a collection of items. A plural-looking name can still represent a singleton; do not infer response structure solely from a word's suffix.
 
-`/me` là bí danh phụ thuộc danh tính đang xác thực. Hai người gọi cùng path có thể nhận hai resource khác nhau. Nếu sử dụng, API cần xác định hành vi xác thực và cache tương ứng; `/me` không tự thay thế mọi địa chỉ ổn định như `/users/{userId}`.
+`/me` is an alias that depends on the authenticated identity. Two callers hitting the same path may receive two different resources. If used, the API must define corresponding authentication and caching behavior; `/me` does not automatically replace stable addresses like `/users/{userId}`.
 
-### 3.3. Tránh trộn ngôn ngữ và thuật ngữ
+### 3.3. Avoid Mixing Languages and Terminology
 
-Một API có thể dùng tên tiếng Việt hoặc tiếng Anh. Trong API mẫu, nhóm chọn tiếng Anh để đồng nhất với hợp đồng tích hợp:
+An API can use Vietnamese or English names. In the sample API, the team chooses English to align with integration contracts:
 
 ```text
 /orders
@@ -193,7 +193,7 @@ Một API có thể dùng tên tiếng Việt hoặc tiếng Anh. Trong API mẫ
 /shipping-addresses
 ```
 
-Không trộn thành:
+Do not mix them into:
 
 ```text
 /orders
@@ -201,13 +201,13 @@ Không trộn thành:
 /customerDiaChi
 ```
 
-Đây là quyết định của hợp đồng, không phải giới hạn rằng URI chỉ được chứa tiếng Anh. Với IRI hoặc dữ liệu tên gọi Unicode, cần quy định cách biểu diễn và mã hóa nhất quán. Bài này dùng tên segment cố định bằng ASCII để việc trao đổi qua công cụ và hệ thống tích hợp đơn giản hơn.
+This is a contract decision, not a restriction that URIs may only contain English. For IRIs or Unicode naming data, consistent representation and encoding rules must be specified. This lesson uses ASCII fixed segment names to simplify exchange across tools and integrated systems.
 
-## 4. Chữ thường, dấu phân cách và tên rõ nghĩa
+## 4. Lowercase, Separators, and Clear Names
 
-### 4.1. Dùng chữ thường cho các segment do API định nghĩa
+### 4.1. Use Lowercase for API-Defined Segments
 
-Quy ước đề xuất:
+Recommended convention:
 
 ```text
 /order-items
@@ -215,7 +215,7 @@ Quy ước đề xuất:
 /payment-methods
 ```
 
-Tránh công bố nhiều kiểu tên cho cùng một khái niệm:
+Avoid publishing multiple casing styles for the same concept:
 
 ```text
 /OrderItems
@@ -224,19 +224,19 @@ Tránh công bố nhiều kiểu tên cho cùng một khái niệm:
 /order-items
 ```
 
-Path có thể phân biệt chữ hoa và chữ thường. Không dựa vào cách một framework, proxy hoặc hệ điều hành đang xử lý để xem `/Orders` và `/orders` mặc nhiên là cùng một địa chỉ. Hợp đồng nên công bố một cách viết chính thức.
+Paths can be case-sensitive. Do not rely on how a particular framework, proxy, or operating system happens to behave to assume `/Orders` and `/orders` are automatically the same address. The contract should publish one canonical spelling.
 
-Quy ước chữ thường áp dụng cho các segment cố định mà nhóm API thiết kế. Không tự chuyển chữ thường một ID hoặc một giá trị path do client cung cấp, vì hệ thống định danh có thể phân biệt hoa thường:
+The lowercase convention applies to fixed segments designed by the API team. Do not automatically lowercase a client-supplied ID or path value, because identification systems may be case-sensitive:
 
 ```text
 /products/SKU-AbC9
 ```
 
-Nếu `SKU-AbC9` và `sku-abc9` là hai mã khác nhau, việc chuẩn hóa tùy tiện sẽ làm sai resource đích.
+If `SKU-AbC9` and `sku-abc9` are two different codes, arbitrary normalization will resolve the wrong target resource.
 
-### 4.2. Dùng dấu gạch nối cho tên nhiều từ
+### 4.2. Use Hyphens for Multi-Word Names
 
-Chọn `kebab-case` cho các tên cố định:
+Choose `kebab-case` for fixed names:
 
 ```text
 /payment-methods
@@ -244,162 +244,162 @@ Chọn `kebab-case` cho các tên cố định:
 /report-exports
 ```
 
-Dấu gạch dưới và camelCase vẫn có thể là URI hợp lệ. Vấn đề là không nên đổi quy ước giữa các endpoint khi không có nhu cầu rõ ràng.
+Underscores and camelCase can still produce valid URIs. The point is not to switch conventions between endpoints without a clear reason.
 
-Phân biệt tên trong path với tên tham số của tài liệu hoặc code:
+Distinguish names in the path from parameter names in documentation or code:
 
 ```text
 /orders/{orderId}/items/{itemId}
 ```
 
-Trong OpenAPI và Spring, `orderId` và `itemId` là tên biến của hợp đồng hoặc code; chúng không xuất hiện nguyên văn trong URL gửi qua mạng. URL thực tế có thể là:
+In OpenAPI and Spring, `orderId` and `itemId` are variable names in the contract or code; they do not appear literally in the URL sent over the wire. The actual URL might be:
 
 ```text
 /orders/ord_9001/items/item_4
 ```
 
-Vì vậy, việc dùng `kebab-case` cho segment và `camelCase` cho biến path không phải mâu thuẫn. Cần thống nhất hai quy ước này và giữ tên biến khớp giữa tài liệu và mã nguồn.
+Therefore, using `kebab-case` for segments and `camelCase` for path variables is not a contradiction. Keep these two conventions consistent and ensure variable names match between documentation and source code.
 
-### 4.3. Ưu tiên rõ nghĩa hơn viết tắt khó hiểu
+### 4.3. Prefer Clarity Over Cryptic Abbreviations
 
-| Nên cân nhắc dùng | Tên dễ gây hiểu nhầm | Lý do |
+| Consider using | Confusing name | Reason |
 | --- | --- | --- |
-| `/customers` | `/cust` | Không buộc client học viết tắt nội bộ |
-| `/shipping-addresses` | `/ship-addr` | Đọc được đầy đủ ý nghĩa nghiệp vụ |
-| `/payment-methods` | `/pm` | Tránh xung đột nghĩa giữa các bộ phận |
-| `/orders/{orderId}` | `/data/{id}` | Nhìn path biết loại resource |
+| `/customers` | `/cust` | Does not force clients to learn internal abbreviations |
+| `/shipping-addresses` | `/ship-addr` | Full business meaning is readable |
+| `/payment-methods` | `/pm` | Avoids meaning collisions across departments |
+| `/orders/{orderId}` | `/data/{id}` | The path reveals the resource type at a glance |
 
-Không phải mọi chữ viết tắt đều xấu. Các từ đã là thuật ngữ chung của miền có thể phù hợp. Điều cần tránh là tên chỉ người viết hệ thống hiểu.
+Not every abbreviation is bad. Terms already established as universal domain terminology can be appropriate. What to avoid are names only the system's author understands.
 
-## 5. Thiết kế quan hệ lồng nhau có chủ đích
+## 5. Design Nested Relationships Intentionally
 
-### 5.1. Lồng nhau khi ngữ cảnh cha giúp định danh hoặc diễn đạt quan hệ
+### 5.1. Nest When Parent Context Helps Identify or Express the Relationship
 
-Ví dụ:
+Example:
 
 ```text
 /orders/{orderId}/items
 /orders/{orderId}/items/{itemId}
 ```
 
-Cách này cho biết collection dòng hàng được đặt trong ngữ cảnh một đơn hàng. Nó đặc biệt phù hợp khi mã dòng hàng chỉ có ý nghĩa trong đơn hàng đó.
+This indicates that the line-items collection sits within the context of an order. It is especially appropriate when a line-item identifier is meaningful only within that order.
 
-Giả sử dòng số `1` tồn tại trong nhiều đơn hàng:
+Suppose line number `1` exists in multiple orders:
 
 ```text
 /orders/ord_9001/items/1
 /orders/ord_9002/items/1
 ```
 
-Hai URI chỉ hai dòng hàng khác nhau. Lúc này, chỉ `/items/1` không đủ thông tin để định danh nếu hệ thống không có một định danh toàn cục khác.
+The two URIs point to two different line items. Here, `/items/1` alone lacks enough information to identify the item unless the system has another global identifier.
 
-### 5.2. Không lồng mọi mối quan hệ trong mô hình dữ liệu
+### 5.2. Do Not Nest Every Relationship in the Data Model
 
-Một khách hàng có nhiều đơn hàng, nhưng điều đó không buộc mọi địa chỉ của đơn hàng phải có tiền tố khách hàng:
+A customer has many orders, but that does not force every order address to be prefixed with the customer:
 
 ```text
 /customers/{customerId}/orders/{orderId}
 ```
 
-Nếu `orderId` đã định danh duy nhất toàn hệ thống và client thường truy cập đơn hàng trực tiếp, địa chỉ chính thức có thể là:
+If `orderId` is already globally unique across the system and clients often access orders directly, the canonical address can be:
 
 ```text
 /orders/{orderId}
 ```
 
-Danh sách đơn hàng của khách hàng vẫn có thể được cung cấp qua một collection theo quan hệ:
+A customer's list of orders can still be exposed via a relationship collection:
 
 ```text
 /customers/{customerId}/orders
 ```
 
-Hoặc qua bộ lọc của collection tổng:
+Or via a filter on the top-level collection:
 
 ```text
 /orders?customerId={customerId}
 ```
 
-Cả hai cách đều có thể hợp lý. Hãy chọn theo nhu cầu truy cập, phạm vi quyền và khả năng diễn đạt của hợp đồng; tránh thêm cả hai chỉ vì chưa quyết định được.
+Both approaches can be reasonable. Choose based on access patterns, permission boundaries, and contract clarity; avoid adding both just because a decision was not made.
 
-### 5.3. Đừng để path dài chỉ để phản chiếu sơ đồ quan hệ
+### 5.3. Do Not Make Paths Long Just to Mirror an Entity Diagram
 
-Ví dụ khó sử dụng:
+Hard-to-use example:
 
 ```text
 /organizations/{organizationId}/departments/{departmentId}/customers/{customerId}/orders/{orderId}/items/{itemId}
 ```
 
-Nếu chỉ cần `orderId` và `itemId` để định danh, có thể dùng:
+If only `orderId` and `itemId` are needed for identification, you can use:
 
 ```text
 /orders/{orderId}/items/{itemId}
 ```
 
-Nếu phạm vi tổ chức là một phần cần thiết của định danh và hợp đồng tenant, có thể giữ:
+If organizational scope is a necessary part of identification and the tenant contract, you can keep:
 
 ```text
 /organizations/{organizationId}/orders/{orderId}
 ```
 
-Không có quy tắc phổ quát rằng path chỉ được lồng đúng một hoặc hai cấp. Mỗi cấp nên có lý do cụ thể: bổ sung thông tin định danh, phạm vi truy cập hoặc quan hệ có ý nghĩa với client. Nếu bỏ một cấp mà hợp đồng không mất thông tin cần thiết, nên xem xét rút gọn.
+There is no universal rule that paths may only nest exactly one or two levels. Every level should have a specific reason: adding identification info, access scope, or a relationship meaningful to clients. If removing a level loses no essential contract information, consider shortening it.
 
-### 5.4. Path lồng nhau không tự thực thi phân quyền
+### 5.4. Nested Paths Do Not Enforce Authorization Automatically
 
-Với yêu cầu:
+For a request:
 
 ```http
 GET /api/v1/customers/cus_42/orders/ord_9001
 ```
 
-Máy chủ cần kiểm tra các điều kiện liên quan:
+The server must verify the relevant conditions:
 
-1. Người gọi có quyền truy cập ngữ cảnh khách hàng `cus_42` hay không.
-2. Đơn hàng `ord_9001` có thực sự thuộc khách hàng đó hay không.
-3. Người gọi có quyền đọc đơn hàng cụ thể hay không.
+1. Whether the caller is authorized to access the `cus_42` customer context.
+2. Whether order `ord_9001` actually belongs to that customer.
+3. Whether the caller is authorized to read that specific order.
 
-Không được lấy đơn hàng chỉ bằng `orderId` rồi bỏ qua `customerId` trên path. Tương tự, thay ID tuần tự bằng UUID không thay thế kiểm soát truy cập. Quy ước URI giúp diễn đạt phạm vi; logic ứng dụng mới thực thi phạm vi đó.
+Never fetch the order by `orderId` alone and ignore `customerId` in the path. Similarly, replacing sequential IDs with UUIDs does not replace access control. URI conventions express scope; application logic enforces that scope.
 
-## 6. Phân biệt resource đích với tiêu chí truy vấn
+## 6. Distinguish Target Resources from Query Criteria
 
-Dùng path cho một resource đã được định danh:
+Use the path for an identified resource:
 
 ```http
 GET /api/v1/orders/ord_9001
 ```
 
-Dùng query khi truy vấn collection theo các điều kiện có thể kết hợp:
+Use the query when querying a collection by combinable criteria:
 
 ```http
 GET /api/v1/orders?status=paid&customerId=cus_42
 ```
 
-Nếu đưa mọi điều kiện vào path:
+If you put every condition into the path:
 
 ```text
 /orders/status/paid/customer/cus_42/created-after/2026-10-01
 ```
 
-thì việc thêm điều kiện hoặc đổi thứ tự trở nên khó quản lý. Query thường phù hợp hơn:
+then adding criteria or changing their order becomes unwieldy. A query is usually a better fit:
 
 ```text
 /orders?status=paid&customerId=cus_42&createdAfter=2026-10-01
 ```
 
-Quy ước này cũng giúp giữ path ổn định khi mở rộng phân trang và sắp xếp:
+This convention also keeps the path stable when extending pagination and sorting:
 
 ```text
 /orders?status=paid&sort=createdAt,desc&page=0&size=20
 ```
 
-Tên query, kiểu dữ liệu, thứ tự sắp xếp, múi giờ và cách đánh số trang phải được định nghĩa trong hợp đồng riêng. Ví dụ `page=0` ở trên chỉ là lựa chọn của API mẫu, không phải quy tắc chung của HTTP.
+Query parameter names, data types, sort order, time zones, and page numbering must be defined in a dedicated contract. For example, `page=0` above is just the sample API's choice, not a universal HTTP rule.
 
-Một collection con như `/customers/{customerId}/orders` và một collection lọc như `/orders?customerId=...` không bắt buộc phải có mọi hành vi giống hệt nhau. Nếu cung cấp cả hai, cần nói rõ phạm vi dữ liệu, quyền và cấu trúc response để client không suy đoán.
+A sub-collection like `/customers/{customerId}/orders` and a filtered collection like `/orders?customerId=...` do not have to share identical behavior in every detail. If both are provided, clearly document data scope, permissions, and response structure so clients do not guess.
 
-## 7. Quy ước cho ID, slug và các segment đặc biệt
+## 7. Conventions for IDs, Slugs, and Special Segments
 
-### 7.1. Coi ID là giá trị không cần bóc tách ở phía client
+### 7.1. Treat IDs as Opaque Values on the Client Side
 
-Ví dụ:
+Examples:
 
 ```text
 /orders/ord_9001
@@ -407,157 +407,157 @@ Ví dụ:
 /customers/550e8400-e29b-41d4-a716-446655440000
 ```
 
-Client nên lưu và gửi lại ID theo hợp đồng, không suy ra quy tắc nghiệp vụ từ từng ký tự nếu API không công bố quy tắc đó. Tránh bắt client phân tích tiền tố để biết trạng thái, khu vực hoặc loại tài khoản.
+Clients should store and send back IDs according to the contract, without inferring business rules from individual characters unless the API publishes such rules. Avoid forcing clients to parse prefixes to determine status, region, or account type.
 
-Có thể dùng số nguyên, UUID hoặc một định danh khác. Điều cần xác định rõ là:
+Integers, UUIDs, or another identifier format can be used. What must be defined clearly is:
 
-- ID duy nhất toàn hệ thống hay chỉ trong một resource cha.
-- ID có phân biệt chữ hoa, chữ thường không.
-- ID có ổn định trong suốt vòng đời resource không.
-- Định dạng nào được chấp nhận và giá trị nào bị từ chối.
+- Whether the ID is globally unique or scoped to a parent resource.
+- Whether the ID is case-sensitive.
+- Whether the ID remains stable throughout the resource's lifecycle.
+- Which formats are accepted and which values are rejected.
 
-Không đưa token, mật khẩu hoặc bí mật vào path. URI có thể xuất hiện trong log, lịch sử truy cập và các công cụ giám sát. Dù dùng loại ID nào, máy chủ vẫn cần kiểm tra quyền truy cập.
+Do not put tokens, passwords, or secrets in the path. URIs can appear in logs, access histories, and monitoring tools. Regardless of the ID type, the server must still enforce access permissions.
 
-### 7.2. Slug dễ đọc cần chính sách ổn định
+### 7.2. Human-Readable Slugs Need a Stability Policy
 
-Slug có thể tạo URI dễ nhận biết:
+Slugs can make URIs easy to recognize:
 
 ```text
 /articles/thiet-ke-uri-rest
 ```
 
-Nhưng tiêu đề bài viết có thể đổi. Nếu slug là một phần định danh, hợp đồng cần quyết định:
+However, article titles can change. If a slug is part of the identifier, the contract must decide:
 
-- Slug có thay đổi khi tiêu đề thay đổi không.
-- Slug có duy nhất trong phạm vi nào.
-- Địa chỉ cũ sẽ được giữ, chuyển hướng hay báo không còn tồn tại.
-- Client nên lưu ID ổn định hay lưu liên kết do API trả về.
+- Whether the slug changes when the title changes.
+- Within what scope the slug is unique.
+- Whether old addresses are preserved, redirected, or reported as no longer existing.
+- Whether clients should store a stable ID or store links returned by the API.
 
-Với resource nghiệp vụ như đơn hàng, một ID ổn định thường dễ quản lý hơn việc lấy tên hiển thị làm địa chỉ. Với nội dung công khai, slug có thể hữu ích nếu hệ thống quản lý tốt liên kết cũ.
+For operational resources such as orders, a stable ID is usually easier to manage than using a display name as the address. For public content, slugs can be useful if the system manages old links properly.
 
-### 7.3. Mã hóa từng giá trị segment đúng cách
+### 7.3. Encode Individual Segment Values Properly
 
-Không nối trực tiếp chuỗi do người dùng nhập vào path:
+Do not concatenate raw user input directly into a path:
 
 ```text
 /products/ + externalCode
 ```
 
-Nếu `externalCode` chứa `/`, `?`, `#` hoặc ký tự cần mã hóa, cấu trúc URI có thể thay đổi. Hãy dùng URI builder phù hợp và quy định rõ tập ký tự của ID.
+If `externalCode` contains `/`, `?`, `#`, or characters requiring encoding, the URI structure can break. Use an appropriate URI builder and specify the allowed character set for IDs clearly.
 
-Việc mã hóa dấu `/` trong một segment cũng có thể được proxy hoặc router xử lý khác nhau. Một hợp đồng ID đơn giản, không chứa dấu phân cách path, thường dễ triển khai hơn. Không tự thay thế ký tự hoặc giải mã nhiều lần để cố làm cho một ID không hợp lệ trở nên hợp lệ.
+Encoding `/` within a segment can also be handled differently by proxies or routers. A simple ID contract without path separators is usually easier to implement. Do not silently replace characters or decode multiple times to force an invalid ID to look valid.
 
-Trong hợp đồng ví dụ, các ID dạng `ord_9001` và `item_4` tránh những ký tự phân cách này. Dấu gạch dưới trong **giá trị ID** không mâu thuẫn với quy ước gạch nối cho **tên segment cố định**.
+In the example contract, IDs like `ord_9001` and `item_4` avoid these separator characters. Underscores inside **ID values** do not contradict the hyphen convention for **fixed segment names**.
 
-### 7.4. Dành trước tên đặc biệt khi cần
+### 7.4. Reserve Special Names When Needed
 
-Cân nhắc hai route:
+Consider two routes:
 
 ```text
 /orders/{orderId}
 /orders/search
 ```
 
-Nếu chuỗi `search` cũng được phép là một `orderId`, hợp đồng có thể trở nên mơ hồ. Router có thể có quy tắc ưu tiên riêng, nhưng client vẫn cần một thiết kế dễ hiểu.
+If the string `search` is also allowed as an `orderId`, the contract can become ambiguous. A router may have its own precedence rules, but clients still need a clear, predictable design.
 
-Với tìm kiếm thông thường, ưu tiên truy vấn collection:
+For ordinary search, prefer querying the collection:
 
 ```text
 /orders?query=invoice-2026
 ```
 
-Nếu cần một endpoint tìm kiếm chuyên biệt, hãy quy định tên dành riêng, giới hạn ID và kiểm thử cách router phân giải. Không mặc nhiên coi một regex hoặc quy tắc ưu tiên của framework là giải pháp đầy đủ cho thiết kế hợp đồng.
+If a dedicated search endpoint is needed, specify reserved names, constrain the ID format, and test how the router resolves routes. Do not blindly treat a regex or framework precedence rule as a complete solution for contract design.
 
-## 8. Một địa chỉ chính thức và chính sách chuẩn hóa
+## 8. One Canonical Address and Normalization Policy
 
-### 8.1. Thống nhất dấu `/` ở cuối
+### 8.1. Be Consistent with Trailing `/`
 
-Chọn một dạng chính thức, ví dụ không có dấu `/` cuối:
+Pick one canonical form, for example without a trailing `/`:
 
 ```text
 /orders
 /orders/ord_9001
 ```
 
-Đừng dựa vào giả định rằng những cặp sau luôn tương đương:
+Do not assume the following pairs are always equivalent:
 
 ```text
 /orders
 /orders/
 ```
 
-Tùy máy chủ và cấu hình định tuyến, chúng có thể được xử lý khác nhau. Nếu hỗ trợ dạng thay thế, cần có chính sách rõ ràng: chấp nhận, chuyển hướng hoặc từ chối. Kiểm thử hành vi qua cả gateway và ứng dụng, nhất là với các yêu cầu có body.
+Depending on the server and routing configuration, they may be handled differently. If an alternate form is supported, define a clear policy: accept, redirect, or reject. Test behavior across both the gateway and the application, especially for requests with bodies.
 
-Không thêm chuyển hướng một cách máy móc cho mọi method. Nếu hợp đồng chọn chuyển hướng, mã trạng thái và hành vi giữ nguyên method/body cần phù hợp với client đang hỗ trợ.
+Do not add redirects mechanically for all methods. If the contract chooses redirects, the status code and method/body preservation behavior must match supported clients.
 
-### 8.2. Không gắn phần mở rộng định dạng theo thói quen
+### 8.2. Do Not Append Format Extensions by Habit
 
-Với API JSON thông thường:
+For a typical JSON API:
 
 ```http
 GET /api/v1/orders/ord_9001
 Accept: application/json
 ```
 
-thường dễ mở rộng hơn việc bắt mọi resource mang hậu tố `.json`:
+is usually easier to evolve than forcing every resource to carry a `.json` suffix:
 
 ```text
 /orders/ord_9001.json
 ```
 
-Header `Accept` mô tả dạng biểu diễn mà client muốn nhận; API cần công bố những dạng được hỗ trợ. Tuy vậy, phần mở rộng không bị URI hay REST cấm. Nếu resource thực sự là một tệp tải xuống, tên có phần mở rộng có thể có ý nghĩa với sản phẩm và hợp đồng.
+The `Accept` header describes the representation the client wants; the API should document supported formats. That said, extensions are not forbidden by URI syntax or REST. If the resource genuinely represents a downloadable file, a name with an extension can be meaningful for the product and contract.
 
-Điểm cần giữ là phân biệt định danh resource với một lựa chọn biểu diễn, rồi áp dụng cùng một chính sách trên toàn API.
+The key is separating resource identification from representation selection, then applying the same policy across the entire API.
 
-### 8.3. Hạn chế nhiều địa chỉ tương đương không có chủ đích
+### 8.3. Limit Unintentional Multiple Equivalent Addresses
 
-Ví dụ, nếu cùng một đơn hàng xuất hiện ở cả:
+For example, if the same order appears at both:
 
 ```text
 /orders/ord_9001
 /customers/cus_42/orders/ord_9001
 ```
 
-hãy xác định đâu là địa chỉ chính thức, còn địa chỉ kia có vai trò gì. Các bí danh không tự chia sẻ cache hoặc tự có cùng quy tắc phân quyền. Chúng cũng có thể làm phân tán log, số liệu theo dõi và tài liệu.
+determine which is the canonical address and what role the other plays. Aliases do not automatically share caches or automatically inherit the same authorization rules. They can also fragment logs, monitoring metrics, and documentation.
 
-Nếu API trả liên kết `self` hoặc header `Location` sau tạo mới, nên dùng địa chỉ chính thức đã công bố. Có thể dùng URI tuyệt đối hoặc tham chiếu URI tương đối theo hợp đồng; điều quan trọng là client phân giải được và kết quả nhất quán.
+If the API returns `self` links or a `Location` header upon creation, use the published canonical address. Either an absolute URI or a relative URI reference can be used per the contract; what matters is that clients can resolve it and results are consistent.
 
-### 8.4. Đổi tên path là thay đổi hợp đồng
+### 8.4. Renaming a Path Is a Contract Change
 
-Đổi `/order-items` thành `/line-items` có thể làm hỏng client dù hai tên cùng chỉ một dữ liệu và response không đổi.
+Changing `/order-items` to `/line-items` can break clients even when both names point to the same data and the response is unchanged.
 
-Khi API đã có người sử dụng:
+Once an API already has consumers:
 
-1. Đánh giá client, tài liệu, SDK, gateway và liên kết đang phụ thuộc path cũ.
-2. Xác định cách hỗ trợ chuyển tiếp phù hợp với chính sách phiên bản.
-3. Công bố path mới và thời gian ngừng hỗ trợ nếu có.
-4. Đo việc sử dụng trước khi loại bỏ path cũ.
+1. Assess which clients, docs, SDKs, gateways, and links depend on the old path.
+2. Decide on a transition approach aligned with your versioning policy.
+3. Announce the new path and any deprecation/sunset timeline.
+4. Measure usage before removing the old path.
 
-Không đổi hàng loạt tên chỉ để đạt vẻ đồng nhất nếu không có kế hoạch tương thích. Với API mới, thống nhất từ đầu rẻ hơn nhiều so với sửa sau khi đã tích hợp.
+Do not rename endpoints in bulk merely for cosmetic consistency without a compatibility plan. For new APIs, being consistent from the start is far cheaper than fixing names after integration.
 
-## 9. Bộ quy ước hoàn chỉnh cho API ví dụ
+## 9. Complete Convention Set for the Example API
 
-Một quy ước ngắn, có ví dụ cụ thể sẽ dễ áp dụng hơn danh sách khẩu hiệu.
+A concise convention backed by concrete examples is easier to follow than a list of slogans.
 
-| Thành phần | Quy ước của API mẫu | Ví dụ |
+| Component | Example API convention | Example |
 | --- | --- | --- |
-| Base path | Dùng `/api/v1` theo chính sách phiên bản đã chọn | `/api/v1/orders` |
-| Ngôn ngữ tên cố định | Tiếng Anh theo bảng thuật ngữ nghiệp vụ | `orders`, `customers` |
-| Collection | Danh từ số nhiều | `/orders` |
-| Resource trong collection | Giữ tên collection, thêm ID | `/orders/{orderId}` |
-| Singleton | Tên diễn tả đúng một resource trong ngữ cảnh | `/orders/{orderId}/billing-address` |
-| Chữ và dấu phân cách | Chữ thường, gạch nối cho tên nhiều từ | `/payment-methods` |
-| Biến path trong hợp đồng | Tên có ngữ nghĩa, camelCase | `{customerId}`, `{orderId}` |
-| Giá trị ID | Tuân thủ định dạng ID, không tự đổi chữ hoa/thường | `ord_9001` |
-| Quan hệ lồng nhau | Thêm ngữ cảnh cha khi cần cho định danh hoặc hợp đồng | `/orders/{orderId}/items/{itemId}` |
-| Lọc và phân trang | Query của collection | `/orders?status=paid&page=0&size=20` |
-| Dấu `/` cuối | Không có trong URI chính thức | `/orders`, không công bố thêm `/orders/` |
-| Dạng biểu diễn | Công bố qua hợp đồng media type | `Accept: application/json` |
-| Bí danh | Có lý do và xác định địa chỉ chính thức | `Location` trỏ đến `/orders/{orderId}` |
+| Base path | Use `/api/v1` per chosen versioning policy | `/api/v1/orders` |
+| Fixed-name language | English aligned with the domain glossary | `orders`, `customers` |
+| Collection | Plural noun | `/orders` |
+| Resource in collection | Keep collection name, append ID | `/orders/{orderId}` |
+| Singleton | Name describing a single resource in context | `/orders/{orderId}/billing-address` |
+| Casing and separator | Lowercase, hyphens for multi-word names | `/payment-methods` |
+| Path variable in contract | Meaningful name, camelCase | `{customerId}`, `{orderId}` |
+| ID value | Follow ID format, do not alter casing | `ord_9001` |
+| Nested relationship | Add parent context when needed for ID or contract | `/orders/{orderId}/items/{itemId}` |
+| Filtering and pagination | Collection query | `/orders?status=paid&page=0&size=20` |
+| Trailing `/` | Omitted in canonical URIs | `/orders`, do not also publish `/orders/` |
+| Representation | Published via media-type contract | `Accept: application/json` |
+| Alias | Intentional and canonical address identified | `Location` points to `/orders/{orderId}` |
 
-### 9.1. Áp dụng lên một nhóm endpoint
+### 9.1. Applying the Conventions to an Endpoint Group
 
-Giả sử ứng dụng cần: liệt kê đơn hàng, tạo đơn, xem chi tiết, đọc dòng hàng, đọc địa chỉ xuất hóa đơn và tạo yêu cầu hủy.
+Suppose the application needs to: list orders, create an order, view details, read line items, read the billing address, and create a cancellation request.
 
 ```http
 GET   /api/v1/orders
@@ -569,13 +569,13 @@ GET   /api/v1/orders/{orderId}/billing-address
 POST  /api/v1/orders/{orderId}/cancellations
 ```
 
-Ở đây, `{itemId}` được hiểu trong phạm vi một đơn hàng. `billing-address` là một singleton. `cancellations` là collection các yêu cầu hủy có vòng đời riêng, không phải một tên thay thế tùy tiện cho việc xóa đơn hàng.
+Here, `{itemId}` is interpreted within the scope of an order. `billing-address` is a singleton. `cancellations` is a collection of cancellation requests with its own lifecycle, not an arbitrary substitute name for deleting an order.
 
-Từ các path này, client có thể đoán được cấu trúc chung. Tuy nhiên, vẫn phải đọc hợp đồng để biết body, response, trạng thái HTTP, điều kiện hủy và quyền truy cập.
+From these paths, clients can predict the overall structure. However, they must still read the contract for request bodies, responses, HTTP statuses, cancellation conditions, and access permissions.
 
-## 10. Ví dụ Java/Spring: giữ path thống nhất trong controller
+## 10. Java/Spring Example: Keeping Paths Consistent in a Controller
 
-Ví dụ dưới đây minh họa một thao tác tạo mới qua collection và một thao tác đọc resource đơn. Đây là khung cho ứng dụng Spring MVC hỗ trợ Java records; ứng dụng cần cung cấp một bean triển khai `OrderService`, xử lý xác thực và các kiểm tra dữ liệu theo hợp đồng thực tế.
+The example below illustrates a collection create operation and a single-resource read operation. This is a skeleton for a Spring MVC application supporting Java records; the application must provide a bean implementing `OrderService`, handle authentication, and perform validation per the actual contract.
 
 ```java
 package example.orders;
@@ -636,49 +636,49 @@ public class OrderController {
 }
 ```
 
-Những lựa chọn liên quan trực tiếp đến thiết kế URI:
+Choices directly tied to URI design:
 
-- Controller ánh xạ collection bằng `/api/v1/orders`, không dùng `/createOrder` hoặc `/getOrder` làm route.
-- `GET /api/v1/orders/{orderId}` và `POST /api/v1/orders` chia sẻ cùng một tên resource.
-- Tên `orderId` trong annotation khớp với placeholder của path.
-- `Location` sau khi tạo mới trỏ đến địa chỉ chính thức của đơn hàng vừa tạo.
-- URI builder nhận ID như một giá trị, tránh lắp ghép URL bằng phép cộng chuỗi.
+- The controller maps the collection at `/api/v1/orders`, rather than using `/createOrder` or `/getOrder` as routes.
+- `GET /api/v1/orders/{orderId}` and `POST /api/v1/orders` share the same resource name.
+- The `orderId` name in the annotation matches the path placeholder.
+- `Location` after creation points to the canonical address of the newly created order.
+- The URI builder accepts the ID as a value, avoiding URL construction via string concatenation.
 
-Dữ liệu `customerId` trong request không chứng minh người gọi được phép tạo đơn cho khách hàng đó. Phần triển khai service phải kiểm tra quyền trước khi xử lý. Tương tự, `findVisibleToCurrentUser` biểu đạt yêu cầu lọc theo quyền; tên phương thức tự nó không thực thi bảo mật.
+The `customerId` field in the request does not prove the caller is allowed to create an order for that customer. The service implementation must verify permissions before processing. Similarly, `findVisibleToCurrentUser` expresses the requirement to filter by authorization; the method name alone does not enforce security.
 
-Khi ứng dụng chạy sau reverse proxy, việc tạo URI tuyệt đối từ request cần cấu hình tin cậy và xử lý forwarded headers đúng với hạ tầng. Nếu không, `Location` có thể mang host hoặc scheme không đúng địa chỉ công khai. Đây là điều kiện triển khai cần xác minh, bên cạnh quy ước đặt tên path.
+When the application runs behind a reverse proxy, building absolute URIs from the request requires trusted configuration and proper forwarded-header handling matching the infrastructure. Otherwise, `Location` may carry a host or scheme that does not match the public address. That is a deployment requirement to verify alongside path naming conventions.
 
-### 10.1. Giữ tên path trong OpenAPI khớp với code
+### 10.1. Keep Path Names in OpenAPI Aligned with Code
 
-Đoạn YAML sau là một phần trích của tài liệu OpenAPI, không phải toàn bộ đặc tả:
+The following YAML snippet is an excerpt of an OpenAPI document, not a complete specification:
 
 ```yaml
 paths:
   /api/v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Lấy một đơn hàng mà người gọi được phép đọc
+      summary: Retrieve an order that the caller is permitted to read
       parameters:
         - name: orderId
           in: path
           required: true
           schema:
             type: string
-          description: Định danh ổn định của đơn hàng
+          description: Stable identifier of the order
       responses:
         '200':
-          description: Đã trả về đơn hàng
+          description: Order returned
         '404':
-          description: Không tìm thấy đơn hàng trong phạm vi truy cập
+          description: Order not found within access scope
 ```
 
-`operationId: getOrder` có động từ là bình thường: đây là tên thao tác trong tài liệu hoặc SDK, không phải tên resource trong path. Không cần ép tên hàm Java và tên path có cùng hình thức.
+Having a verb in `operationId: getOrder` is normal: this is the operation name in documentation or SDKs, not the resource name in the path. You do not need to force Java method names and path names into the same form.
 
-Placeholder `{orderId}` phải khớp với parameter `name: orderId`. Một tài liệu dùng `{id}` trong path nhưng lại khai báo `name: orderId` tạo ra hợp đồng không nhất quán dù controller hoạt động.
+The `{orderId}` placeholder must match the parameter `name: orderId`. A document using `{id}` in the path while declaring `name: orderId` creates an inconsistent contract even if the controller runs.
 
-## 11. Chuyển một thiết kế thiếu nhất quán thành hợp đồng rõ ràng
+## 11. Turning an Inconsistent Design into a Clear Contract
 
-Giả sử nhóm đang đề xuất các endpoint mới sau:
+Suppose a team proposes the following new endpoints:
 
 ```text
 GET  /getAllOrders
@@ -689,24 +689,24 @@ GET  /orders/{id}/order_items
 POST /orders/{id}/delete
 ```
 
-Trước khi đổi tên, hãy hỏi thao tác cuối thật sự có nghĩa là xóa dữ liệu hay tạo yêu cầu hủy. Sau khi xác nhận mô hình, bảng chuyển đổi cho **API đang thiết kế, chưa phát hành** có thể là:
+Before renaming, ask whether the last operation truly means deleting data or creating a cancellation request. After confirming the model, a conversion table for an **API currently in design, not yet released** could be:
 
-| Đề xuất ban đầu | Hợp đồng thống nhất | Giải thích |
+| Initial proposal | Unified contract | Explanation |
 | --- | --- | --- |
-| `GET /getAllOrders` | `GET /orders` | Collection, không cam kết trả mọi bản ghi trong một lần |
-| `GET /Order/{id}` | `GET /orders/{orderId}` | Chữ thường, số nhiều, tên biến rõ nghĩa |
-| `POST /orders/create` | `POST /orders` | Dùng method và hợp đồng tạo mới |
-| `GET /customer/{customerId}/orderList` | `GET /customers/{customerId}/orders` | Cả resource cha lẫn collection con thống nhất số nhiều |
-| `GET /orders/{id}/order_items` | `GET /orders/{orderId}/items` | Bỏ phần `order` lặp nghĩa, dùng tên quan hệ gọn |
-| `POST /orders/{id}/delete` | `POST /orders/{orderId}/cancellations` nếu nghiệp vụ là yêu cầu hủy | Sửa mô hình theo ý nghĩa thực, không chỉ thay động từ |
+| `GET /getAllOrders` | `GET /orders` | Collection, without promising to return every record at once |
+| `GET /Order/{id}` | `GET /orders/{orderId}` | Lowercase, plural, descriptive variable name |
+| `POST /orders/create` | `POST /orders` | Use the HTTP method and creation contract |
+| `GET /customer/{customerId}/orderList` | `GET /customers/{customerId}/orders` | Both parent resource and child collection consistently plural |
+| `GET /orders/{id}/order_items` | `GET /orders/{orderId}/items` | Remove redundant `order`, use concise relationship name |
+| `POST /orders/{id}/delete` | `POST /orders/{orderId}/cancellations` if business meaning is cancellation request | Fix the model to match real intent, not just swap verbs |
 
-Nếu nghiệp vụ cuối thật sự là xóa resource và hệ thống cho phép xóa, một lựa chọn là `DELETE /orders/{orderId}` với điều kiện và phản hồi được định nghĩa rõ. Không được đổi hủy thành xóa chỉ để tạo một bảng CRUD cân đối.
+If the last operation truly deletes the resource and the system allows deletion, one option is `DELETE /orders/{orderId}` with clearly defined conditions and responses. Never turn cancellation into deletion merely to achieve a symmetrical CRUD table.
 
-Nếu các endpoint ban đầu đã được phát hành, bảng trên là định hướng thiết kế mới; nó không cho phép xóa route cũ ngay lập tức. Cần áp dụng chính sách tương thích đã nêu ở phần trước.
+If the initial endpoints have already been released, the table above is a target design for new work; it does not permit deleting old routes immediately. Apply the compatibility policy outlined earlier.
 
-## 12. Lỗi thường gặp và cách nhận ra
+## 12. Common Mistakes and How to Spot Them
 
-### 12.1. Dùng một path tổng quát cho mọi thao tác
+### 12.1. Using One Generic Path for All Operations
 
 ```http
 POST /api
@@ -718,9 +718,9 @@ Content-Type: application/json
 }
 ```
 
-Kiểu hợp đồng này có thể thuộc một lựa chọn RPC có chủ đích, nhưng không thể hiện rõ resource qua URI như API đang học. Client và công cụ quan sát phải đọc body mới biết thao tác gì đang diễn ra. Với nhu cầu đọc một đơn hàng trong thiết kế hiện tại, `GET /orders/{orderId}` diễn đạt trực tiếp hơn.
+This style of contract may belong to an intentional RPC choice, but it does not express resources through URIs like the API being studied here. Clients and observability tools must inspect the body to know which operation is occurring. For reading an order in the current design, `GET /orders/{orderId}` expresses it directly.
 
-### 12.2. Biến trạng thái thành nhiều path cố định
+### 12.2. Turning Statuses into Multiple Fixed Paths
 
 ```text
 /paid-orders
@@ -728,7 +728,7 @@ Kiểu hợp đồng này có thể thuộc một lựa chọn RPC có chủ đ�
 /cancelled-orders
 ```
 
-Nếu đây chỉ là ba bộ lọc trên cùng collection đơn hàng, nên cân nhắc:
+If these are just three filters on the same orders collection, consider:
 
 ```text
 /orders?status=paid
@@ -736,9 +736,9 @@ Nếu đây chỉ là ba bộ lọc trên cùng collection đơn hàng, nên câ
 /orders?status=cancelled
 ```
 
-Ngược lại, nếu “hàng chờ xử lý” là một resource có quyền truy cập và vòng đời riêng, một collection như `/fulfillment-tasks` có thể có lý do tồn tại. Đừng quyết định chỉ bằng việc hai response hiện cùng chứa đơn hàng.
+Conversely, if a "fulfillment queue" is a resource with its own permissions and lifecycle, a collection such as `/fulfillment-tasks` can have a valid reason to exist. Do not decide solely because two responses currently contain orders.
 
-### 12.3. Đưa chi tiết triển khai vào địa chỉ công khai
+### 12.3. Exposing Implementation Details in Public Addresses
 
 ```text
 /v2/order-table
@@ -746,39 +746,39 @@ Ngược lại, nếu “hàng chờ xử lý” là một resource có quyền 
 /spring-order-service/get
 ```
 
-Các tên này gắn client với công nghệ hoặc cấu trúc bên trong. Đổi ORM hay tách service không nên buộc client đổi URI nếu ý nghĩa resource không đổi.
+These names couple clients to internal technology or structure. Switching ORMs or splitting a service should not force clients to change URIs when the resource's meaning has not changed.
 
-### 12.4. Nghĩ rằng lồng sâu sẽ an toàn hơn
+### 12.4. Assuming Deep Nesting Makes Security Stronger
 
-Một path dài chứa đủ `organizationId`, `customerId`, `orderId` không có tác dụng bảo vệ nếu backend bỏ qua quan hệ và quyền. Hãy giữ những ngữ cảnh cần thiết, rồi kiểm tra chúng tại lớp xử lý có trách nhiệm.
+A long path containing `organizationId`, `customerId`, and `orderId` offers no protection if the backend ignores the relationship and permissions. Keep the contexts that are needed, then validate them in the responsible processing layer.
 
-### 12.5. Chuẩn hóa quá mức giá trị path
+### 12.5. Over-Normalizing Path Values
 
-Chuyển mọi ký tự thành chữ thường, xóa dấu câu hoặc giải mã nhiều lần có thể biến một ID thành ID khác. Chỉ chuẩn hóa những thành phần mà hợp đồng cho phép và giữ phân biệt giữa tên route cố định với dữ liệu định danh.
+Lowercasing every character, stripping punctuation, or decoding multiple times can turn one ID into another ID. Only normalize components permitted by the contract, and keep fixed route names distinct from identifier data.
 
-## 13. Tự đánh giá thiết kế trước khi triển khai
+## 13. Self-Review Before Implementation
 
-Khi rà soát một nhóm endpoint, hãy trả lời các câu hỏi sau:
+When reviewing a group of endpoints, answer these questions:
 
-1. **Resource là gì?** Người ngoài nhóm có hiểu được tên mà không biết bảng dữ liệu hoặc tên lớp không?
-2. **Collection và resource đơn có cùng quy ước không?** Ví dụ `/orders` đi với `/orders/{orderId}`.
-3. **Singleton có thực sự là một đối tượng trong ngữ cảnh đó không?** Nếu có nhiều địa chỉ, vì sao lại đặt `/address`?
-4. **Các tên nhiều từ có cùng cách viết không?** Kiểm tra chữ thường, gạch nối và bảng thuật ngữ.
-5. **Mỗi cấp lồng nhau có lý do không?** Ngữ cảnh cha có cần cho định danh hoặc hợp đồng không?
-6. **Điều kiện lọc có đang làm path phình ra không?** Có thể dùng query rõ ràng hơn không?
-7. **ID có hợp đồng ổn định không?** Có quy định phạm vi, phân biệt hoa thường và ký tự hợp lệ không?
-8. **Địa chỉ chính thức là gì?** `Location`, liên kết trả về và tài liệu có sử dụng cùng cách viết không?
-9. **Path có khớp với code và OpenAPI không?** Đặc biệt là placeholder và tên path parameter.
-10. **Quan hệ trong path có được kiểm tra khi xử lý không?** Thử trường hợp ID con thuộc một cha khác.
-11. **Tên mới có làm hỏng client hiện tại không?** Nếu có, kế hoạch chuyển tiếp là gì?
+1. **What is the resource?** Can someone outside the team understand the names without knowing table names or class names?
+2. **Do the collection and single resource share the same convention?** For example, `/orders` paired with `/orders/{orderId}`.
+3. **Is a singleton truly a single object in that context?** If there are multiple addresses, why name it `/address`?
+4. **Do multi-word names use the same style?** Check lowercase, hyphens, and the glossary.
+5. **Does every nested level have a reason?** Is parent context needed for identification or the contract?
+6. **Are filter criteria bloating the path?** Would a query be clearer?
+7. **Do IDs have a stable contract?** Are scope, case sensitivity, and allowed characters specified?
+8. **What is the canonical address?** Do `Location`, returned links, and documentation use the same form?
+9. **Do paths match code and OpenAPI?** Especially placeholders and path parameter names.
+10. **Are relationships in the path checked during handling?** Test the case where a child ID belongs to a different parent.
+11. **Will new names break existing clients?** If so, what is the transition plan?
 
-Đây là bộ tiêu chí để tự xem xét thiết kế URI, không thay thế kiểm thử toàn bộ chức năng, bảo mật hoặc đánh giá học thuật của tài liệu.
+This checklist is for self-reviewing URI design; it does not replace full functional testing, security testing, or formal review of the documentation.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1: Chuẩn hóa tên và giải thích lựa chọn
+### Exercise 1: Standardize Names and Explain Choices
 
-Hãy thiết kế lại nhóm endpoint chưa phát hành sau:
+Redesign the following unreleased endpoint group:
 
 ```text
 GET  /GetProducts
@@ -788,14 +788,14 @@ GET  /products/{id}/ProductReviews
 GET  /products/category/books/status/active
 ```
 
-Yêu cầu:
+Requirements:
 
-- Dùng một quy ước cho collection và resource đơn.
-- Tách tên segment cố định khỏi tên biến path.
-- Giữ ngữ cảnh sản phẩm cho collection đánh giá.
-- Chuyển các tiêu chí lọc có thể kết hợp sang query.
+- Use one convention for collections and single resources.
+- Separate fixed segment names from path variable names.
+- Preserve product context for the reviews collection.
+- Move combinable filter criteria into the query.
 
-Một phương án tham khảo:
+One reference solution:
 
 ```text
 GET  /products
@@ -805,17 +805,17 @@ GET  /products/{productId}/reviews
 GET  /products?category=books&status=active
 ```
 
-Điểm cần giải thích là lý do giữ `/products/{productId}/reviews`: collection đánh giá đang được truy cập trong ngữ cảnh một sản phẩm. Nếu cần địa chỉ cho một đánh giá cụ thể, hãy xác định trước `reviewId` duy nhất toàn hệ thống hay chỉ trong một sản phẩm.
+The key point to explain is why `/products/{productId}/reviews` is kept: the reviews collection is being accessed in the context of a product. If an address for an individual review is needed, first determine whether `reviewId` is globally unique or only unique within a product.
 
-### Bài tập 2: Chọn mức lồng nhau
+### Exercise 2: Choose the Nesting Level
 
-Hệ thống có `orderId` duy nhất toàn cục. Mỗi dòng hàng dùng số thứ tự chỉ duy nhất trong đơn hàng. Hãy chọn URI cho:
+The system has a globally unique `orderId`. Each line item uses a sequence number that is unique only within its order. Choose URIs for:
 
-1. Một đơn hàng.
-2. Danh sách dòng hàng của đơn đó.
-3. Dòng số `3` của đơn đó.
+1. A single order.
+2. The list of line items for that order.
+3. Line item `3` of that order.
 
-Phương án tham khảo:
+Reference solution:
 
 ```text
 /orders/ord_9001
@@ -823,39 +823,39 @@ Phương án tham khảo:
 /orders/ord_9001/items/3
 ```
 
-Không thể rút trường hợp cuối thành `/items/3` nếu hệ thống không có định danh toàn cục khác cho dòng hàng.
+The last one cannot be shortened to `/items/3` unless the system has another globally unique identifier for line items.
 
-### Bài tập 3: Phân biệt collection và singleton
+### Exercise 3: Distinguish Collection and Singleton
 
-Một khách hàng lưu nhiều địa chỉ giao hàng; mỗi đơn hàng lưu đúng một bản chụp địa chỉ xuất hóa đơn tại thời điểm mua. Hãy đặt path cho hai loại dữ liệu.
+A customer stores multiple shipping addresses; each order stores a single snapshot of the billing address at purchase time. Name the paths for both types of data.
 
-Phương án tham khảo:
+Reference solution:
 
 ```text
 /customers/{customerId}/shipping-addresses
 /orders/{orderId}/billing-address
 ```
 
-Giải thích vì sao một bên là collection và một bên là singleton. Bản chụp địa chỉ của đơn hàng cũng không nhất thiết là cùng resource với địa chỉ hiện tại trong hồ sơ khách hàng.
+Explain why one is a collection and the other is a singleton. Also note that an order's address snapshot is not necessarily the same resource as the current address in the customer profile.
 
-### Bài tập 4: Quyết định mô hình cho thao tác hủy
+### Exercise 4: Model a Cancellation Operation
 
-Nghiệp vụ yêu cầu lưu người gửi yêu cầu, lý do, thời điểm và kết quả phê duyệt việc hủy đơn. Hãy đề xuất path và mô tả resource đích.
+Business requirements state that the requester, reason, timestamp, and approval outcome of an order cancellation must be stored. Propose paths and describe the target resource.
 
-Phương án tham khảo:
+Reference solution:
 
 ```text
 POST /orders/{orderId}/cancellations
 GET  /orders/{orderId}/cancellations/{cancellationId}
 ```
 
-Resource đích là yêu cầu hủy có vòng đời riêng. Path chỉ là một phần của thiết kế: hợp đồng vẫn cần định nghĩa ai được tạo yêu cầu, trạng thái phản hồi và cách xử lý khi client gửi lặp.
+The target resource is a cancellation request with its own lifecycle. Paths are only part of the design: the contract must still define who is authorized to create the request, response statuses, and how client retries are handled.
 
-## 15. Ghi nhớ để áp dụng
+## 15. Takeaways
 
-Một path tốt giúp người đọc xác định **đang nói đến loại resource nào, một phần tử hay một collection, và trong phạm vi nào**. Hãy bắt đầu từ mô hình nghiệp vụ, ưu tiên danh từ, rồi thống nhất số nhiều, cách viết tên, cấu trúc quan hệ và địa chỉ chính thức.
+A good path helps the reader identify **which resource type is being referenced, whether it is an item or a collection, and within what scope**. Start from the domain model, prefer nouns, then standardize plurals, naming style, relationship structure, and canonical addresses.
 
-Với API ví dụ, trục thiết kế là:
+For the example API, the design backbone is:
 
 ```text
 /orders
@@ -864,4 +864,4 @@ Với API ví dụ, trục thiết kế là:
 /orders/{orderId}/items/{itemId}
 ```
 
-Tính nhất quán giúp client học một quy tắc rồi áp dụng sang nhiều endpoint. Giá trị của quy ước nằm ở một hợp đồng dễ hiểu và ổn định, đi cùng HTTP method, quyền truy cập và dữ liệu được định nghĩa rõ ràng.
+Consistency lets clients learn one convention and apply it across many endpoints. The value of conventions lies in a clear, stable contract paired with well-defined HTTP methods, access control, and data schemas.

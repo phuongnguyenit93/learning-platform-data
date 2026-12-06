@@ -1,53 +1,53 @@
-# Gán tham số theo tên và theo vị trí trong JPQL
+# Binding Named and Positional Parameters in JPQL
 
-Trong Jakarta Persistence (JPA), JPQL (*Jakarta Persistence Query Language*) cho phép truy vấn **entity và thuộc tính Java** thay vì viết trực tiếp tên bảng, cột như SQL. Khi truy vấn cần nhận dữ liệu thay đổi theo request — ID khách hàng, trạng thái đơn hàng, thời gian bắt đầu, giá tối thiểu — ta không nên nối giá trị người dùng trực tiếp vào chuỗi truy vấn. Cách chuẩn là **khai báo tham số trong JPQL và truyền giá trị qua `setParameter(...)`**.
+In Jakarta Persistence (JPA), JPQL (*Jakarta Persistence Query Language*) lets you query **entities and Java attributes** instead of directly writing SQL table and column names. When a query needs request-varying inputs — customer ID, order status, start time, minimum price — you should not concatenate user-supplied values directly into the query string. The standard approach is to **declare parameters in JPQL and pass values via `setParameter(...)`**.
 
-Có hai hình thức chính:
+There are two main forms:
 
 ```jpql
--- Tham số theo tên (named parameters)
+-- Named parameters
 SELECT o FROM PurchaseOrder o
 WHERE o.status = :status
   AND o.totalAmount >= :minimumTotal
 ```
 
 ```jpql
--- Tham số theo vị trí (positional parameters)
+-- Positional parameters
 SELECT o FROM PurchaseOrder o
 WHERE o.status = ?1
   AND o.totalAmount >= ?2
 ```
 
-Tương ứng trong Java:
+Correspondingly in Java:
 
 ```java
-// Theo tên
+// Named
 query.setParameter("status", OrderStatus.PAID);
 query.setParameter("minimumTotal", new BigDecimal("100000.00"));
 
-// Theo vị trí: đánh số từ 1, không phải 0
+// Positional: 1-based numbering, not 0
 query.setParameter(1, OrderStatus.PAID);
 query.setParameter(2, new BigDecimal("100000.00"));
 ```
 
-Hai cách đều giải quyết một bài toán: **tách cấu trúc truy vấn khỏi giá trị dữ liệu**. Khác biệt chủ yếu nằm ở cách định danh tham số và khả năng đọc/bảo trì code.
+Both approaches solve the same problem: **separating query structure from data values**. The primary differences lie in how parameters are identified and in code readability/maintainability.
 
-> **Quy tắc dễ nhớ:** Trong JPQL, `:status` được gán bằng `setParameter("status", value)`, còn `?1` được gán bằng `setParameter(1, value)`. Không đặt dấu `:` trong tên truyền vào `setParameter`, vị trí bắt đầu từ **1**, và không trộn hai kiểu tham số trong cùng một câu JPQL.
+> **Easy rule to remember:** In JPQL, `:status` is bound via `setParameter("status", value)`, whereas `?1` is bound via `setParameter(1, value)`. Do not include the `:` inside the name passed to `setParameter`, positional numbering starts at **1**, and do not mix both parameter styles in the same JPQL query.
 
-Bài học này thuộc chương **JPQL cơ bản** của module **Data Persistence Relational Access ORM JPA**. Nội dung đi từ cú pháp cơ bản đến kiểu dữ liệu, tham số lặp lại, `IN`, `LIKE`, `NULL`, truy vấn động, Spring Data JPA, Criteria API, kiểm soát SQL injection và các lỗi thường gặp.
+This lesson belongs to the **JPQL Basics** chapter of the **Data Persistence Relational Access ORM JPA** module. It covers basic syntax, data types, repeated parameters, `IN`, `LIKE`, `NULL`, dynamic queries, Spring Data JPA, Criteria API, SQL injection prevention, and common pitfalls.
 
-## 1. JPQL là truy vấn trên entity, không phải bảng
+## 1. JPQL Queries Entities, Not Tables
 
-Giả sử hệ thống có entity `PurchaseOrder` với các thuộc tính:
+Suppose the system has a `PurchaseOrder` entity with attributes:
 
-- `id`: ID đơn hàng.
-- `orderCode`: mã đơn hàng.
-- `status`: enum trạng thái.
-- `totalAmount`: tổng tiền.
-- `createdAt`: thời điểm tạo.
-- `customer`: quan hệ `@ManyToOne` đến `Customer`.
+- `id`: order ID.
+- `orderCode`: order code.
+- `status`: status enum.
+- `totalAmount`: total amount.
+- `createdAt`: creation timestamp.
+- `customer`: `@ManyToOne` relationship to `Customer`.
 
-Một khai báo rút gọn:
+An abbreviated declaration:
 
 ```java
 import jakarta.persistence.*;
@@ -81,11 +81,11 @@ public class PurchaseOrder {
 
     protected PurchaseOrder() {}
 
-    // Constructor, domain methods và getters được lược bớt.
+    // Constructors, domain methods, and getters omitted.
 }
 ```
 
-Và:
+And:
 
 ```java
 public enum OrderStatus {
@@ -93,7 +93,7 @@ public enum OrderStatus {
 }
 ```
 
-Entity `Customer` có ID kiểu `Long`, được ánh xạ bằng `@Entity` và `@Id`:
+The `Customer` entity has a `Long` ID, mapped with `@Entity` and `@Id`:
 
 ```java
 @Entity
@@ -110,7 +110,7 @@ public class Customer {
 }
 ```
 
-Khi viết JPQL:
+When writing JPQL:
 
 ```jpql
 SELECT o
@@ -118,23 +118,23 @@ FROM PurchaseOrder o
 WHERE o.orderCode = :orderCode
 ```
 
-ta dùng **tên entity `PurchaseOrder`** và **tên thuộc tính `orderCode`**, không viết `purchase_orders.order_code` theo tên SQL. JPA provider dịch JPQL thành SQL dựa trên mapping.
+we use the **entity name `PurchaseOrder`** and **attribute name `orderCode`**, not SQL names like `purchase_orders.order_code`. The JPA provider translates JPQL into SQL based on the mapping.
 
-### Khác biệt giữa JPQL và SQL
+### Differences Between JPQL and SQL
 
-| Trong JPQL | Trong SQL thông thường |
+| In JPQL | In Typical SQL |
 |---|---|
 | `PurchaseOrder` | `purchase_orders` |
 | `o.orderCode` | `o.order_code` |
-| `o.customer.id` | Thường được hiện thực bằng `customer_id` hoặc JOIN tùy truy vấn/provider |
-| `:orderCode` | Placeholder JDBC phù hợp với dialect/driver |
-| `?1` | Positional JPQL parameter được provider dịch sang cơ chế bind thích hợp |
+| `o.customer.id` | Often realized via `customer_id` or a JOIN depending on query/provider |
+| `:orderCode` | JDBC placeholder matching dialect/driver |
+| `?1` | Positional JPQL parameter translated by the provider into appropriate bind mechanism |
 
-**Tham số chỉ thay thế giá trị.** Nó không đổi cách truy vấn entity theo mapping và không thay thế tên entity, thuộc tính hay toán tử JPQL.
+**Parameters only substitute values.** They do not alter mapping-based entity querying, nor do they replace entity names, attribute names, or JPQL operators.
 
-## 2. Vì sao cần bind tham số?
+## 2. Why Bind Parameters?
 
-Một cách không nên làm:
+An approach to avoid:
 
 ```java
 String jpql =
@@ -146,15 +146,15 @@ List<PurchaseOrder> orders =
                  .getResultList();
 ```
 
-Đoạn này ghép trực tiếp đầu vào vào cú pháp truy vấn. Nó gây nhiều vấn đề:
+This snippet concatenates input directly into query syntax. It causes several issues:
 
-1. **Injection:** dữ liệu đầu vào có thể trở thành một phần cú pháp truy vấn nếu bị ghép không an toàn.
-2. **Ký tự đặc biệt:** mã đơn chứa dấu nháy đơn có thể phá cú pháp.
-3. **Kiểu dữ liệu:** số, enum và thời gian có thể bị chuyển thành chuỗi sai quy cách.
-4. **Dễ bảo trì:** khi thêm điều kiện, code phải tự quản lý dấu nháy, escape và định dạng.
-5. **Tối ưu:** bind parameters có thể hỗ trợ database/provider tái sử dụng cấu trúc statement, tùy hệ thống.
+1. **Injection:** input data can become part of the query syntax if concatenated unsafely.
+2. **Special characters:** an order code containing a single quote can break syntax.
+3. **Data types:** numbers, enums, and timestamps can be formatted improperly as strings.
+4. **Maintainability:** as conditions grow, code must manually handle quotes, escaping, and formatting.
+5. **Optimization:** bind parameters can help the database/provider reuse statement structures, depending on the system.
 
-Cách có tham số:
+Parameterized approach:
 
 ```java
 String jpql =
@@ -167,15 +167,15 @@ List<PurchaseOrder> orders = entityManager
     .getResultList();
 ```
 
-Ở đây `requestedCode` là **giá trị** của tham số, không bị coi là một đoạn JPQL mới.
+Here `requestedCode` is a parameter **value**, never treated as new JPQL code.
 
-Bind tham số không phải cơ chế bảo mật duy nhất: ứng dụng vẫn cần authentication, authorization, giới hạn dữ liệu theo tenant, validation, kiểm soát truy vấn động và quản lý transaction.
+Parameter binding is not the only security mechanism: the application still needs authentication, authorization, tenant data isolation, validation, dynamic query control, and transaction management.
 
-## 3. Gán tham số theo tên: `:parameterName`
+## 3. Named Parameters: `:parameterName`
 
-**Named parameter** bắt đầu bằng dấu hai chấm `:` trong JPQL, theo sau là một tên hợp lệ.
+A **named parameter** begins with a colon `:` in JPQL, followed by a valid identifier.
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT o
@@ -197,14 +197,14 @@ query.setParameter("status", OrderStatus.PAID);
 List<PurchaseOrder> result = query.getResultList();
 ```
 
-Từng phần:
+Part by part:
 
-- `:status` trong chuỗi JPQL là **vị trí nhận giá trị**.
-- `setParameter("status", ...)` tìm tham số **tên status**, không gồm dấu `:`.
-- `OrderStatus.PAID` là giá trị Java được truyền vào.
-- `getResultList()` thực hiện truy vấn để lấy danh sách kết quả.
+- `:status` in the JPQL string is the **placeholder receiving the value**.
+- `setParameter("status", ...)` looks up the parameter **named `status`**, without the `:`.
+- `OrderStatus.PAID` is the Java value passed in.
+- `getResultList()` executes the query to fetch the result list.
 
-### Hai điều kiện có hai tên
+### Two Conditions with Two Names
 
 ```java
 TypedQuery<PurchaseOrder> query = entityManager.createQuery(
@@ -223,9 +223,9 @@ query.setParameter(
 List<PurchaseOrder> orders = query.getResultList();
 ```
 
-Việc đặt tên tham số theo ý nghĩa nghiệp vụ khiến một query có nhiều điều kiện dễ đọc hơn so với các vị trí số.
+Naming parameters by business meaning makes queries with multiple conditions easier to read than numeric positions.
 
-### Đọc mã đúng cách
+### Reading the Code Properly
 
 ```text
 JPQL: WHERE o.status = :status
@@ -234,27 +234,27 @@ Java: setParameter("status", OrderStatus.PAID)
                     └───────┘
 ```
 
-Tên phải khớp với tham số được khai báo. `"status"` khác `"orderStatus"`.
+Names must match the declared parameters. `"status"` is not `"orderStatus"`.
 
-### Không thêm dấu hai chấm vào lời gọi Java
+### Do Not Include the Colon in the Java Call
 
-Sai:
+Incorrect:
 
 ```java
 query.setParameter(":status", OrderStatus.PAID);
 ```
 
-Đúng:
+Correct:
 
 ```java
 query.setParameter("status", OrderStatus.PAID);
 ```
 
-Dấu `:` là **ký hiệu cú pháp trong JPQL**; API `setParameter(String name, ...)` nhận tên thuần.
+The `:` is a **JPQL syntax marker**; the `setParameter(String name, ...)` API expects the bare name.
 
-## 4. Gán tham số theo vị trí: `?1`, `?2`, ...
+## 4. Positional Parameters: `?1`, `?2`, ...
 
-**Positional parameter** dùng dấu hỏi và chỉ số nguyên dương trong JPQL:
+**Positional parameters** use a question mark and a positive integer index in JPQL:
 
 ```jpql
 SELECT o
@@ -279,55 +279,55 @@ query.setParameter(2, new BigDecimal("100000.00"));
 List<PurchaseOrder> orders = query.getResultList();
 ```
 
-**JPQL positional parameters đánh số bắt đầu từ 1.**
+**JPQL positional parameters are numbered starting from 1.**
 
-| Ký hiệu JPQL | Lời gọi tương ứng |
+| JPQL Syntax | Corresponding Call |
 |---|---|
 | `?1` | `setParameter(1, value)` |
 | `?2` | `setParameter(2, value)` |
 | `?3` | `setParameter(3, value)` |
 
-Không viết `?0` cho tham số đầu tiên trong JPQL. Java collections có index bắt đầu từ 0, nhưng điều đó không áp dụng cho positional parameters của JPQL.
+Do not write `?0` for the first parameter in JPQL. Java collections use 0-based indexing, but that does not apply to JPQL positional parameters.
 
-### Số vị trí có nghĩa, không phải thứ tự gọi setParameter
+### Position Numbers Matter, Not `setParameter` Call Order
 
 ```java
 query.setParameter(2, new BigDecimal("100000.00"));
 query.setParameter(1, OrderStatus.PAID);
 ```
 
-Đoạn này vẫn gán đúng nếu query sử dụng `?1` cho status và `?2` cho minimumTotal. Thứ tự *lời gọi Java* không cần giống thứ tự xuất hiện tham số trong chuỗi, miễn là giá trị gắn đúng ID tham số.
+This still binds properly if the query uses `?1` for `status` and `?2` for `minimumTotal`. The order of *Java calls* does not have to match the order parameters appear in the string, as long as each value is bound to the correct parameter ID.
 
-Nên đánh số tuần tự từ 1 theo thứ tự xuất hiện để dễ đọc và tránh lỗi. Không dựa vào cú pháp placeholder trần `?` thường gặp trong JDBC để viết JPQL chuẩn:
+Number parameters sequentially starting from 1 in order of appearance for readability and fewer mistakes. Do not rely on bare `?` placeholders common in JDBC when writing portable JPQL:
 
 ```java
-// Không nên dùng dấu ? trần như JPQL positional parameter.
+// Do not use bare ? as a JPQL positional parameter.
 "select o from PurchaseOrder o where o.status = ?"
 ```
 
-Ký hiệu chính xác cho tham số thứ nhất là `?1`.
+The proper notation for the first parameter is `?1`.
 
-## 5. So sánh named và positional parameters
+## 5. Comparing Named and Positional Parameters
 
-| Tiêu chí | Theo tên | Theo vị trí |
+| Criterion | Named | Positional |
 |---|---|---|
-| Cú pháp JPQL | `:status` | `?1` |
-| Gán Java | `setParameter("status", value)` | `setParameter(1, value)` |
-| Dễ đọc trong query dài | Thường tốt hơn | Phải nhớ mỗi số là gì |
-| Thêm một điều kiện ở đầu | Ít ảnh hưởng tên tham số cũ | Dễ phải đánh số lại nếu muốn thứ tự liên tục |
-| Dùng cùng tham số nhiều lần | Lặp tên `:keyword`, bind một lần | Lặp cùng vị trí `?1`, bind một lần |
-| Nguy cơ lỗi phổ biến | Gõ sai tên, sai hoa/thường | Lệch thứ tự, nhầm vị trí bắt đầu từ 0 |
-| Phù hợp | Query có nhiều điều kiện, code dài, maintain lâu | Query ngắn, repository method đơn giản |
-| Bảo vệ injection cho giá trị | Có | Có |
-| Tính portable trong JPQL | Có | Có, với số vị trí hợp lệ |
+| JPQL syntax | `:status` | `?1` |
+| Java binding | `setParameter("status", value)` | `setParameter(1, value)` |
+| Readability in long queries | Usually better | Must remember what each number means |
+| Adding a condition at the start | Minimal impact on existing names | Easy to require renumbering if keeping sequential order |
+| Reusing the same parameter | Repeat `:keyword`, bind once | Repeat `?1`, bind once |
+| Common error risk | Typos in name, wrong casing | Index mismatch, 0-based indexing mistake |
+| Best suited for | Multi-condition queries, long-lived code | Short queries, simple repository methods |
+| Injection protection for values | Yes | Yes |
+| Portability in JPQL | Yes | Yes, with valid position numbers |
 
-**Không có loại nào mặc định nhanh hơn loại kia chỉ vì cú pháp.** Provider xử lý binding và dịch truy vấn xuống SQL tương ứng; hiệu năng phụ thuộc query plan, index, dữ liệu, cách fetch, database và cache nhiều hơn cách viết `:status` hay `?1`.
+**Neither style is inherently faster just because of syntax.** The provider handles binding and translates the query to SQL; performance depends on query plans, indexes, data, fetching, database, and caching far more than whether `:status` or `?1` is used.
 
-Trong phần lớn code nghiệp vụ có nhiều điều kiện, nên ưu tiên **named parameters** vì tính rõ nghĩa.
+In most business code with multiple conditions, prefer **named parameters** for clarity.
 
-## 6. Không trộn named và positional trong cùng một JPQL
+## 6. Do Not Mix Named and Positional Parameters in the Same JPQL
 
-Không nên viết:
+Do not write:
 
 ```jpql
 SELECT o FROM PurchaseOrder o
@@ -335,9 +335,9 @@ WHERE o.status = :status
   AND o.totalAmount >= ?1
 ```
 
-Trong một câu JPQL, hãy chọn **một hệ thống tham số**. JPA quy định không được trộn named và positional parameters trong cùng query.
+Within a single JPQL query, choose **one parameter style**. JPA specifies that named and positional parameters must not be mixed in the same query.
 
-Hai phiên bản hợp lệ:
+Two valid versions:
 
 ```jpql
 SELECT o FROM PurchaseOrder o
@@ -345,7 +345,7 @@ WHERE o.status = :status
   AND o.totalAmount >= :minimumTotal
 ```
 
-hoặc:
+or:
 
 ```jpql
 SELECT o FROM PurchaseOrder o
@@ -353,11 +353,11 @@ WHERE o.status = ?1
   AND o.totalAmount >= ?2
 ```
 
-Việc một provider cụ thể có thể chấp nhận một số cú pháp mở rộng không phải lý do để dựa vào hành vi không portable.
+The fact that a specific provider might accept certain extensions is no reason to depend on non-portable behavior.
 
-## 7. Tham số theo tên có thể xuất hiện nhiều lần
+## 7. Named Parameters Can Appear Multiple Times
 
-Giả sử cần tìm đơn hàng có code đúng từ khóa hoặc customer display name đúng từ khóa:
+Suppose you need to find orders whose code matches a keyword or whose customer display name matches that keyword:
 
 ```jpql
 SELECT o
@@ -367,7 +367,7 @@ WHERE o.orderCode = :keyword
    OR c.displayName = :keyword
 ```
 
-Dù `:keyword` xuất hiện hai lần, code chỉ cần bind một giá trị:
+Even though `:keyword` appears twice, code only needs to bind one value:
 
 ```java
 TypedQuery<PurchaseOrder> query = entityManager.createQuery(
@@ -381,20 +381,20 @@ TypedQuery<PurchaseOrder> query = entityManager.createQuery(
 query.setParameter("keyword", keyword);
 ```
 
-Mọi chỗ tham chiếu `:keyword` trong query nhận **cùng một giá trị**. Nếu hai điều kiện cần giá trị khác nhau, phải dùng hai tên:
+Every occurrence of `:keyword` in the query receives the **same value**. If two conditions require different values, use two distinct names:
 
 ```jpql
 WHERE o.orderCode = :orderCode
    OR c.displayName = :customerName
 ```
 
-Tương tự, positional parameter `?1` có thể xuất hiện nhiều lần để dùng chung giá trị. Đây là lý do mỗi tham số phải có ý nghĩa rõ ràng thay vì lặp số/tên tùy tiện.
+Similarly, a positional parameter `?1` can appear multiple times to share a value. This is why each parameter should have a clear meaning rather than reusing numbers/names arbitrarily.
 
-## 8. Kiểu dữ liệu tham số được đối chiếu với mapping
+## 8. Parameter Types Are Checked Against the Mapping
 
-Một tham số JPQL không đơn thuần là đoạn chuỗi thay thế văn bản. Provider dùng giá trị Java cùng metadata mapping và ngữ cảnh biểu thức để bind kiểu SQL phù hợp.
+A JPQL parameter is not merely a text-substitution snippet. The provider uses the Java value together with mapping metadata and expression context to bind the appropriate SQL type.
 
-Ví dụ `o.totalAmount` có kiểu `BigDecimal`:
+For example, `o.totalAmount` has type `BigDecimal`:
 
 ```java
 query.setParameter(
@@ -403,17 +403,17 @@ query.setParameter(
 );
 ```
 
-Không nên mặc định truyền một `String`:
+Do not default to passing a `String`:
 
 ```java
-query.setParameter("minimumTotal", "500000.00"); // Dễ sai kiểu.
+query.setParameter("minimumTotal", "500000.00"); // Prone to type mismatch.
 ```
 
-Một số database có ép kiểu ngầm, nhưng code portable nên truyền giá trị tương thích với kiểu property/parameter mong đợi.
+Some databases perform implicit casts, but portable code should pass values compatible with the expected property/parameter type.
 
-Các ví dụ:
+Examples:
 
-| Property JPA | Kiểu Java thường dùng để bind | Ví dụ |
+| JPA Property | Typical Java Type to Bind | Example |
 |---|---|---|
 | `Long id` | `Long` | `42L` |
 | `String orderCode` | `String` | `"PO-1001"` |
@@ -421,11 +421,11 @@ Các ví dụ:
 | `OrderStatus status` | `OrderStatus` | `OrderStatus.PAID` |
 | `LocalDate date` | `LocalDate` | `LocalDate.of(2026, 1, 1)` |
 | `LocalDateTime createdAt` | `LocalDateTime` | `LocalDateTime.of(2026, 1, 1, 0, 0)` |
-| `Customer customer` | Entity tham chiếu `Customer` | `entityManager.getReference(Customer.class, id)` |
+| `Customer customer` | `Customer` entity reference | `entityManager.getReference(Customer.class, id)` |
 
-Một JPA provider có thể phát hiện sai kiểu khi gọi `setParameter`, khi thực thi truy vấn hoặc khi JDBC/database bind; exception và thời điểm khác nhau giữa cách triển khai.
+A JPA provider may detect a type mismatch when `setParameter` is called, during query execution, or during JDBC/database binding; exceptions and timing vary across implementations.
 
-## 9. Enum parameter: truyền enum, không phải chuỗi tùy ý
+## 9. Enum Parameters: Pass the Enum, Not an Arbitrary String
 
 Entity:
 
@@ -452,15 +452,15 @@ TypedQuery<PurchaseOrder> query = entityManager.createQuery(
 query.setParameter("status", OrderStatus.PAID);
 ```
 
-Không nên viết:
+Do not write:
 
 ```java
 query.setParameter("status", "PAID");
 ```
 
-chỉ vì database lưu enum dưới dạng chuỗi. **Property của entity có kiểu `OrderStatus`**; mapping `EnumType.STRING` là cách JPA chuyển giá trị enum xuống cột SQL.
+simply because the database stores the enum as a string. **The entity property has type `OrderStatus`**; the `EnumType.STRING` mapping tells JPA how to persist enum values to the SQL column.
 
-Nếu lấy giá trị request dạng chuỗi, nên parse/validate sang enum **trước khi bind**:
+If receiving a status string from a request, parse/validate it into the enum **before binding**:
 
 ```java
 OrderStatus status;
@@ -474,18 +474,18 @@ try {
 query.setParameter("status", status);
 ```
 
-Cần xử lý input `null` và quy tắc phân biệt chữ hoa/chữ thường theo hợp đồng API; `valueOf` mặc định yêu cầu đúng tên enum.
+Handle `null` inputs and case-sensitivity rules according to your API contract; `valueOf` requires the exact enum constant name by default.
 
-## 10. Tham số ngày tháng và thời gian
+## 10. Date and Time Parameters
 
-Với thuộc tính:
+Given the attribute:
 
 ```java
 @Column(name = "created_at", nullable = false)
 private LocalDateTime createdAt;
 ```
 
-có thể truy vấn một khoảng thời gian:
+you can query a time range:
 
 ```java
 LocalDateTime from =
@@ -505,13 +505,13 @@ query.setParameter("from", from);
 query.setParameter("to", to);
 ```
 
-Sử dụng khoảng **[from, to)** (bao gồm bắt đầu, không bao gồm kết thúc) giúp chia các khoảng liền kề mà không cần đặt thời điểm cuối ngày kiểu `23:59:59.999` phụ thuộc độ chính xác.
+Using a **[from, to)** interval (inclusive start, exclusive end) lets you partition adjacent intervals without needing end-of-day timestamps like `23:59:59.999` that depend on precision.
 
-### `java.time` và `@Temporal`
+### `java.time` and `@Temporal`
 
-Trong các phiên bản JPA hỗ trợ Java Time (từ JPA 2.2 trở đi), `LocalDate`, `LocalDateTime`, `LocalTime` và các kiểu được hỗ trợ khác có thể bind trực tiếp phù hợp mapping. **Không dùng `@Temporal` trên `LocalDateTime`**.
+In JPA versions supporting Java Time (since JPA 2.2), `LocalDate`, `LocalDateTime`, `LocalTime`, and other supported types can be bound directly according to the mapping. **Do not put `@Temporal` on `LocalDateTime`.**
 
-Với legacy `java.util.Date` hoặc `Calendar`, JPA có overload `setParameter` nhận `TemporalType` để chỉ độ chính xác:
+With legacy `java.util.Date` or `Calendar`, JPA provides `setParameter` overloads accepting `TemporalType` to specify precision:
 
 ```java
 java.util.Date legacyFrom = ...;
@@ -523,17 +523,17 @@ query.setParameter(
 );
 ```
 
-Đoạn này chỉ minh họa overload cho tham số có property legacy date/time tương ứng. Không trộn tùy tiện `java.util.Date` với `LocalDateTime` mà bỏ qua kiểu mapping.
+This snippet only illustrates the overload for parameters whose corresponding property is a legacy date/time type. Do not arbitrarily mix `java.util.Date` with `LocalDateTime` while ignoring the mapping type.
 
-### Vấn đề timezone
+### Timezone Concerns
 
-`LocalDateTime` không mang timezone/offset. Nếu hệ thống nhận thời gian theo múi giờ người dùng rồi lưu UTC, ứng dụng cần có chính sách chuyển đổi rõ ràng trước khi bind tham số.
+`LocalDateTime` carries no timezone or offset. If the system receives timestamps in the user's timezone and stores them in UTC, the application must establish a clear conversion policy before binding parameters.
 
-Việc bind đúng kiểu không tự sửa được lỗi “lọc sai ngày” do timezone, độ chính xác cột hoặc business rule. Cần nhất quán giữa API, domain, JDBC mapping và database.
+Correct type binding alone does not fix "wrong date filter" bugs caused by timezones, column precision, or business rules. Maintain consistency across the API, domain, JDBC mapping, and database.
 
-## 11. Bind tham số cho quan hệ entity
+## 11. Binding Parameters for Entity Associations
 
-JPQL cho phép so sánh association trực tiếp với entity có định danh:
+JPQL lets you compare an association directly with an identifiable entity:
 
 ```jpql
 SELECT o
@@ -558,9 +558,9 @@ List<PurchaseOrder> orders = entityManager
     .getResultList();
 ```
 
-Provider có thể dùng ID của entity reference để so sánh khóa ngoại mà không cần tải toàn bộ thuộc tính Customer, tùy mapping và cách hiện thực.
+The provider can use the ID of the entity reference for foreign-key comparison without needing to load all `Customer` attributes, depending on the mapping and implementation.
 
-Nếu đã có ID và không cần object entity, một cách khác là so sánh đường dẫn ID:
+If you already have the ID and do not need an entity object, another option is comparing the ID path:
 
 ```jpql
 SELECT o
@@ -574,29 +574,29 @@ Java:
 query.setParameter("customerId", customerId);
 ```
 
-Cả hai cách đều có ngữ nghĩa rõ ràng nhưng kiểu tham số khác nhau:
+Both approaches have clear semantics, but different parameter types:
 
-- `o.customer = :customer` → bind `Customer`.
-- `o.customer.id = :customerId` → bind ID, ví dụ `Long`.
+- `o.customer = :customer` -> binds `Customer`.
+- `o.customer.id = :customerId` -> binds an ID, e.g., `Long`.
 
-Đừng bind `Long` vào `:customer` nếu expression mong đợi một entity, hoặc truyền `Customer` vào `:customerId` nếu expression mong đợi Long.
+Do not bind `Long` to `:customer` when the expression expects an entity, or pass `Customer` to `:customerId` when the expression expects a `Long`.
 
-### `getReference()` không phải kiểm tra tồn tại
+### `getReference()` Is Not an Existence Check
 
-Nếu dùng:
+If you use:
 
 ```java
 Customer reference =
     entityManager.getReference(Customer.class, customerId);
 ```
 
-thì reference không đảm bảo hàng Customer thật sự tồn tại. Với truy vấn chỉ lọc theo FK, nếu ID không có, kết quả thường rỗng; với thao tác tạo quan hệ, database FK vẫn cần bảo vệ tính toàn vẹn.
+the reference does not guarantee that the `Customer` row actually exists. In a query only filtering by FK, if the ID does not exist, the result is simply empty; in write operations creating a relationship, the database FK still enforces integrity.
 
-Khi nghiệp vụ cần kiểm tra customer tồn tại hoặc trạng thái ACTIVE, dùng `find` hoặc truy vấn thích hợp.
+When business logic needs to verify that a customer exists or is `ACTIVE`, use `find` or an appropriate query.
 
-## 12. Tham số cho `IN`: truyền một tập giá trị
+## 12. Parameters for `IN`: Passing a Set of Values
 
-Một tình huống thường gặp là lấy nhiều đơn hàng theo danh sách ID:
+A common scenario is fetching multiple orders by a list of IDs:
 
 ```jpql
 SELECT o
@@ -620,9 +620,9 @@ query.setParameter("ids", ids);
 List<PurchaseOrder> result = query.getResultList();
 ```
 
-Named parameter `:ids` nhận **collection** cho biểu thức `IN`. Provider sẽ xử lý danh sách giá trị theo cách hỗ trợ của nó, thường chuyển thành một tập bind markers trong SQL.
+Named parameter `:ids` accepts a **collection** for the `IN` expression. The provider handles the value list according to its supported strategy, typically expanding it into a set of SQL bind markers.
 
-Với positional parameter:
+With a positional parameter:
 
 ```java
 TypedQuery<PurchaseOrder> query = entityManager.createQuery(
@@ -632,33 +632,33 @@ TypedQuery<PurchaseOrder> query = entityManager.createQuery(
 query.setParameter(1, ids);
 ```
 
-Cú pháp có/không có ngoặc quanh collection-valued parameter trong các biến thể JPQL/HQL và native SQL có thể khác nhau; dùng cú pháp JPA được provider mục tiêu hỗ trợ. Tránh nhầm cơ chế collection-valued binding của JPQL với một placeholder duy nhất trong native JDBC SQL.
+Syntax with or without parentheses around a collection-valued parameter can vary across JPQL/HQL variants and native SQL; use the JPA syntax supported by your target provider. Avoid confusing JPQL's collection-valued binding mechanism with a single placeholder in native JDBC SQL.
 
-### Không truyền danh sách ID thành một chuỗi
+### Do Not Pass an ID List as a Single String
 
-Sai:
+Incorrect:
 
 ```java
 query.setParameter("ids", "101,102,103");
 ```
 
-Nếu JPQL mong đợi collection giá trị Long, chuỗi này **không phải** một collection Long hợp lệ. Cách đúng là:
+If JPQL expects a collection of `Long` values, that string is **not** a valid `Long` collection. The right way is:
 
 ```java
 query.setParameter("ids", List.of(101L, 102L, 103L));
 ```
 
-### Danh sách rỗng là trường hợp đặc biệt
+### An Empty List Is a Special Case
 
-Một danh sách `ids` rỗng:
+An empty `ids` list:
 
 ```java
 List<Long> ids = List.of();
 ```
 
-không được bảo đảm tạo ra cú pháp SQL hợp lệ khi bind vào `IN` trên mọi JPA provider/database. Một số provider chuyển đổi đặc biệt, một số có thể sinh cú pháp không tương thích hoặc ném lỗi.
+is not guaranteed to produce valid SQL when bound to `IN` across all JPA providers and databases. Some providers apply special rewrites, while others may generate incompatible syntax or throw an error.
 
-Nếu ngữ nghĩa nghiệp vụ là “không có ID nào được yêu cầu”, xử lý ngay tại service:
+If the business semantics are "no IDs requested," handle it immediately in the service:
 
 ```java
 public List<PurchaseOrder> findByIds(List<Long> ids) {
@@ -675,15 +675,15 @@ public List<PurchaseOrder> findByIds(List<Long> ids) {
 }
 ```
 
-Đối với điều kiện `NOT IN`, danh sách rỗng lại có ngữ nghĩa khác (“không loại trừ ID nào”), nên giải pháp phù hợp thường là **bỏ điều kiện lọc** thay vì trả danh sách rỗng. Phải quyết định theo ý nghĩa nghiệp vụ.
+For `NOT IN`, an empty list has different semantics ("exclude no IDs"), so the appropriate solution is usually **omitting the filter condition** rather than returning an empty list. Decide based on business meaning.
 
-### Danh sách rất lớn
+### Very Large Lists
 
-Khi `ids` có hàng chục nghìn phần tử, câu SQL sau khi mở rộng bind markers có thể quá dài hoặc vượt giới hạn tham số/IN-list của database. Cân nhắc chia lô theo ràng buộc hệ quản trị, tạm lưu các ID trong bảng tạm, join với bảng dữ liệu, hoặc thay đổi API truy vấn. Một collection parameter không tự giải quyết bài toán hiệu năng của IN-list rất lớn.
+When `ids` contains tens of thousands of elements, the expanded SQL bind markers may become too long or exceed database parameter/IN-list limits. Consider batching within DBMS limits, storing IDs in a temporary table, joining against a data table, or redesigning the query API. A collection parameter does not automatically solve the performance problem of huge IN-lists.
 
-## 13. Tham số `LIKE` và ký tự đại diện
+## 13. `LIKE` Parameters and Wildcards
 
-JPQL hỗ trợ `LIKE` tương tự SQL cho chuỗi:
+JPQL supports `LIKE` for strings similarly to SQL:
 
 ```jpql
 SELECT o
@@ -705,19 +705,19 @@ TypedQuery<PurchaseOrder> query = entityManager.createQuery(
 query.setParameter("pattern", userInput + "%");
 ```
 
-Ở đây ký tự `%` nằm trong **giá trị được bind** và có nghĩa wildcard của LIKE. Cách này an toàn hơn ghép trực tiếp chuỗi người dùng vào JPQL.
+Here, the `%` character is inside the **bound value** and acts as a `LIKE` wildcard. This is safer than concatenating user strings directly into JPQL.
 
-| Ký tự LIKE | Ý nghĩa thường dùng |
+| LIKE Character | Common Meaning |
 |---|---|
-| `%` | Không hoặc nhiều ký tự |
-| `_` | Chính xác một ký tự |
-| `\` hoặc ký tự escape được khai báo | Cách escape phụ thuộc cú pháp `ESCAPE` và dialect |
+| `%` | Zero or more characters |
+| `_` | Exactly one character |
+| `\` or declared escape character | Escaping behavior depends on `ESCAPE` syntax and dialect |
 
-**Bind parameter giúp tránh injection vào cú pháp truy vấn nhưng không tự escape wildcard LIKE.**
+**Parameter binding prevents query syntax injection, but does not automatically escape `LIKE` wildcards.**
 
-### Khi muốn tìm literal chứa `%` hoặc `_`
+### When Searching for Literals Containing `%` or `_`
 
-Nếu người dùng tìm ký tự `%` theo nghĩa “dấu phần trăm thật”, cần escape nó. Ví dụ chọn dấu `!` làm escape character:
+If a user searches for `%` as an "actual percent sign," it must be escaped. For example, choose `!` as the escape character:
 
 ```jpql
 SELECT o
@@ -725,7 +725,7 @@ FROM PurchaseOrder o
 WHERE o.orderCode LIKE :pattern ESCAPE '!'
 ```
 
-Code hỗ trợ:
+Helper code:
 
 ```java
 private static String escapeLike(String raw) {
@@ -735,7 +735,7 @@ private static String escapeLike(String raw) {
 }
 ```
 
-Bind:
+Binding:
 
 ```java
 String pattern = "%" + escapeLike(userInput.trim()) + "%";
@@ -749,11 +749,11 @@ TypedQuery<PurchaseOrder> query = entityManager.createQuery(
 query.setParameter("pattern", pattern);
 ```
 
-Cách escape trên có ý nghĩa vì query khai `ESCAPE '!'`. Nếu thay ký tự escape ở JPQL thì phải sửa hàm escape tương ứng.
+This escaping works because the query declares `ESCAPE '!'`. If you change the escape character in JPQL, update the helper accordingly.
 
-### Tìm kiếm không phân biệt hoa/thường
+### Case-Insensitive Search
 
-Một cách portable ở mức ngữ nghĩa JPQL:
+A portable approach at the JPQL semantic level:
 
 ```jpql
 SELECT o
@@ -770,13 +770,13 @@ String input = escapeLike(
 query.setParameter("pattern", "%" + input + "%");
 ```
 
-Điều này có thể giảm khả năng tận dụng index thông thường vì có hàm `LOWER` trên cột; các database có case-insensitive collation, functional index hoặc full-text search riêng. Chọn kỹ thuật phù hợp với yêu cầu tìm kiếm và dữ liệu thực tế.
+This can reduce regular index usability because `LOWER` wraps the column; databases offer case-insensitive collations, functional indexes, or dedicated full-text search. Choose a technique suited to search requirements and actual data.
 
-**Tham số luôn biểu diễn giá trị chuỗi.** Không dùng `:pattern` thay cho một đoạn cú pháp SQL như `LIKE`, `LOWER` hoặc `ORDER BY`.
+**Parameters always represent string values.** Do not use `:pattern` in place of SQL syntax fragments such as `LIKE`, `LOWER`, or `ORDER BY`.
 
-## 14. Tham số `NULL`: `= NULL` không giống `IS NULL`
+## 14. `NULL` Parameters: `= NULL` Is Not `IS NULL`
 
-Một lỗi logic phổ biến:
+A common logic mistake:
 
 ```jpql
 SELECT o
@@ -784,15 +784,15 @@ FROM PurchaseOrder o
 WHERE o.orderCode = :code
 ```
 
-và:
+with:
 
 ```java
 query.setParameter("code", null);
 ```
 
-Trong logic ba giá trị của SQL, so sánh thông thường với NULL không cho kết quả TRUE. Điều kiện kiểu `column = NULL` không chọn các hàng có NULL như `IS NULL`.
+In SQL's three-valued logic, ordinary comparisons with `NULL` do not evaluate to `TRUE`. A condition like `column = NULL` does not select rows with `NULL` the way `IS NULL` does.
 
-Nếu muốn lọc các hàng có thuộc tính nullable là NULL, viết:
+If you want to filter rows where a nullable attribute is `NULL`, write:
 
 ```jpql
 SELECT o
@@ -800,13 +800,13 @@ FROM PurchaseOrder o
 WHERE o.customer IS NULL
 ```
 
-Trong ví dụ này `customer` đang bắt buộc nên truy vấn minh họa sẽ không trả dữ liệu hợp lệ; với một quan hệ nullable như `salesAgent` thì `o.salesAgent IS NULL` là tình huống thực tế.
+In this example, `customer` is required, so the illustrative query will not return valid rows; with a nullable relationship like `salesAgent`, `o.salesAgent IS NULL` is a realistic scenario.
 
-### Điều kiện tùy chọn theo request
+### Optional Conditions from Requests
 
-Giả sử filter status có thể vắng mặt. Có hai chiến lược.
+Suppose the `status` filter may be absent. There are two strategies.
 
-**Chiến lược A: Chọn JPQL theo ngữ nghĩa**
+**Strategy A: Choose JPQL Semantically**
 
 ```java
 public List<PurchaseOrder> findOrders(OrderStatus status) {
@@ -827,9 +827,9 @@ public List<PurchaseOrder> findOrders(OrderStatus status) {
 }
 ```
 
-Cách này giúp truy vấn không có điều kiện khi status null và không buộc database phải suy luận kiểu cho `NULL` placeholder.
+This keeps the query free of the condition when `status` is null and avoids forcing the database to infer types for a `NULL` placeholder.
 
-**Chiến lược B: Điều kiện OR có tham số null**
+**Strategy B: OR Condition with Null Parameter**
 
 ```jpql
 SELECT o
@@ -837,27 +837,27 @@ FROM PurchaseOrder o
 WHERE (:status IS NULL OR o.status = :status)
 ```
 
-và:
+and:
 
 ```java
 query.setParameter("status", status);
 ```
 
-Cách B đôi khi tiện, nhưng có thể gặp vấn đề suy luận kiểu NULL ở một số database/driver, ảnh hưởng query plan và khả năng dùng index. Với nhiều điều kiện tùy chọn, dựng JPQL có kiểm soát hoặc Criteria API thường dễ tối ưu hơn.
+Approach B is sometimes convenient, but can run into `NULL` type inference issues on certain databases/drivers, affecting query plans and index usage. With multiple optional conditions, controlled JPQL construction or the Criteria API is usually easier to optimize.
 
-### Tham số lặp lại trong OR
+### Repeated Parameter in OR
 
-Trong:
+In:
 
 ```jpql
 WHERE (:status IS NULL OR o.status = :status)
 ```
 
-`:status` chỉ là **một named parameter** dù xuất hiện hai lần. Chỉ cần một lời gọi `setParameter("status", status)`.
+`:status` is **a single named parameter** even though it appears twice. Only one call to `setParameter("status", status)` is needed.
 
-## 15. So sánh hai khoảng giá trị
+## 15. Comparing a Value Range
 
-Một điều kiện khoảng tổng tiền:
+A total amount range condition:
 
 ```jpql
 SELECT o
@@ -885,31 +885,31 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-`BETWEEN` bao gồm hai đầu mút. Đối với thời gian hoặc phân trang theo mốc, đôi khi `>= :from` và `< :to` tốt hơn để tránh trùng ở ranh giới; đối với số tiền, chọn theo quy tắc kinh doanh.
+`BETWEEN` is inclusive of both boundaries. For timestamps or boundary-based pagination, `>= :from` and `< :to` is often better to avoid boundary overlap; for monetary amounts, choose according to business rules.
 
-Đổi sang positional:
+Switching to positional parameters:
 
 ```jpql
 WHERE o.totalAmount BETWEEN ?1 AND ?2
 ```
 
-và:
+and:
 
 ```java
 query.setParameter(1, from);
 query.setParameter(2, to);
 ```
 
-Nếu đảo thứ tự hai giá trị ở `setParameter`, query không có lỗi cú pháp nhưng có thể trả kết quả sai — một ví dụ điển hình về nhược điểm của positional parameters khi query dài.
+If you swap the order of those two `setParameter` calls, the query has no syntax error yet returns wrong results — a classic example of the drawback of positional parameters in long queries.
 
-## 16. `TypedQuery` và `Query`: cách gán giống nhau, kiểu kết quả khác nhau
+## 16. `TypedQuery` and `Query`: Same Binding, Different Result Typing
 
-API JPA có:
+JPA APIs include:
 
-- `TypedQuery<T>`: biết kiểu kết quả, chẳng hạn `PurchaseOrder` hoặc `Long`.
-- `Query`: kiểu truy vấn tổng quát, thường dùng cho bulk update/delete hoặc trường hợp kết quả động.
+- `TypedQuery<T>`: knows the result type, such as `PurchaseOrder` or `Long`.
+- `Query`: general query type, often used for bulk update/delete or dynamic result cases.
 
-Ví dụ typed query:
+Typed query example:
 
 ```java
 TypedQuery<PurchaseOrder> query = entityManager.createQuery(
@@ -921,7 +921,7 @@ query.setParameter("status", OrderStatus.NEW);
 List<PurchaseOrder> result = query.getResultList();
 ```
 
-Ví dụ COUNT:
+`COUNT` example:
 
 ```java
 TypedQuery<Long> countQuery = entityManager.createQuery(
@@ -935,7 +935,7 @@ Long count = countQuery
     .getSingleResult();
 ```
 
-Ví dụ bulk update:
+Bulk update example:
 
 ```java
 Query updateQuery = entityManager.createQuery(
@@ -950,13 +950,13 @@ updateQuery.setParameter("oldStatus", OrderStatus.NEW);
 int affected = updateQuery.executeUpdate();
 ```
 
-Đối với bulk JPQL update/delete, code cần transaction phù hợp. Bulk operations thường **bỏ qua việc đồng bộ từng managed entity qua dirty checking và lifecycle callbacks**, và có thể khiến persistence context đang giữ entity có state cũ. Không dùng chúng như một bản sao hoàn toàn của thao tác sửa managed entity.
+For bulk JPQL update/delete, code needs an appropriate transaction. Bulk operations typically **bypass synchronizing individual managed entities via dirty checking and lifecycle callbacks**, and can leave the persistence context holding entities with stale state. Do not treat them as an exact equivalent to modifying managed entities.
 
-Điểm chung: named/positional parameter vẫn được gán bằng `setParameter`.
+Commonality: named/positional parameters are still bound using `setParameter`.
 
-## 17. `getResultList()`, `getSingleResult()` và tham số
+## 17. `getResultList()`, `getSingleResult()`, and Parameters
 
-Ví dụ tìm theo mã đơn duy nhất:
+Example looking up a unique order code:
 
 ```java
 TypedQuery<PurchaseOrder> query = entityManager.createQuery(
@@ -968,27 +968,27 @@ TypedQuery<PurchaseOrder> query = entityManager.createQuery(
 query.setParameter("code", requestedCode);
 ```
 
-Có thể gọi:
+You can call:
 
 ```java
 List<PurchaseOrder> matches = query.getResultList();
 ```
 
-hoặc:
+or:
 
 ```java
 PurchaseOrder order = query.getSingleResult();
 ```
 
-Sự khác nhau:
+Differences:
 
-- `getResultList()` trả danh sách, có thể rỗng.
-- `getSingleResult()` thường ném `NoResultException` nếu không có kết quả.
-- `getSingleResult()` ném `NonUniqueResultException` nếu có nhiều hơn một kết quả theo hợp đồng.
-- Không có kết quả **khác** với lỗi bind tham số hay lỗi database.
-- Tùy phiên bản JPA có thêm API trả về single-result với semantics khác; cần xem framework đang dùng.
+- `getResultList()` returns a list, possibly empty.
+- `getSingleResult()` normally throws `NoResultException` if no results exist.
+- `getSingleResult()` throws `NonUniqueResultException` if more than one result exists per its contract.
+- Having no results is **different** from a parameter binding error or database failure.
+- Depending on the JPA version, additional single-result APIs with different semantics may exist; check your framework.
 
-Nếu mục tiêu là “lấy tối đa một đơn hàng để hiển thị”, có thể:
+If the goal is "get at most one order to display," you can write:
 
 ```java
 List<PurchaseOrder> matches = query
@@ -1000,11 +1000,11 @@ PurchaseOrder first = matches.isEmpty()
     : matches.get(0);
 ```
 
-Nhưng khi dữ liệu buộc phải unique theo nghiệp vụ, cần **UNIQUE constraint ở database** thay vì chỉ giới hạn một dòng truy vấn để che dữ liệu trùng.
+However, when business logic mandates uniqueness, you need a **UNIQUE constraint in the database** rather than simply limiting the query to one row to hide duplicate data.
 
-## 18. Phân trang không phải là bind `LIMIT` trong JPQL
+## 18. Pagination Is Not Binding `LIMIT` in JPQL
 
-Ví dụ lấy các order đã thanh toán trong trang kết quả:
+Example fetching paid orders for a result page:
 
 ```java
 TypedQuery<PurchaseOrder> query = entityManager.createQuery(
@@ -1021,17 +1021,17 @@ query.setMaxResults(10);
 List<PurchaseOrder> orders = query.getResultList();
 ```
 
-Ý nghĩa: bỏ qua 20 kết quả đầu và lấy tối đa 10 kết quả tiếp theo.
+Meaning: skip the first 20 results and take up to the next 10 results.
 
-JPA cung cấp `setFirstResult(...)` và `setMaxResults(...)` để phân trang portable thay vì giả định JPQL hỗ trợ cú pháp native SQL:
+JPA provides `setFirstResult(...)` and `setMaxResults(...)` for portable pagination rather than assuming JPQL supports native SQL syntax:
 
 ```sql
 LIMIT :limit OFFSET :offset
 ```
 
-Cú pháp SQL cụ thể do dialect/provider quyết định. Cần `ORDER BY` ổn định (ở ví dụ có thêm `id` làm tie-breaker) nếu muốn phân trang có kết quả dễ dự đoán.
+The exact SQL syntax is determined by the dialect/provider. Stable `ORDER BY` (with `id` added as a tie-breaker in the example) is required if you want predictable paginated results.
 
-### Kiểm tra dữ liệu phân trang
+### Validating Pagination Inputs
 
 ```java
 if (page < 0 || pageSize <= 0 || pageSize > 100) {
@@ -1043,11 +1043,11 @@ query.setFirstResult(firstResult);
 query.setMaxResults(pageSize);
 ```
 
-Đây là validation của API, độc lập với named/positional parameters. Không dựa vào việc bind parameter để chặn toàn bộ việc request truy vấn dữ liệu quá lớn.
+This is API validation, independent of named/positional parameters. Do not rely on parameter binding alone to prevent requests for overly large result sets.
 
-## 19. Không thể bind tên cột, tên entity hoặc đoạn JPQL
+## 19. Cannot Bind Column Names, Entity Names, or JPQL Fragments
 
-Một nhầm lẫn quan trọng:
+An important misconception:
 
 ```jpql
 SELECT o
@@ -1055,25 +1055,25 @@ FROM PurchaseOrder o
 ORDER BY :sortColumn
 ```
 
-và:
+with:
 
 ```java
 query.setParameter("sortColumn", "createdAt");
 ```
 
-không biến `:sortColumn` thành tên thuộc tính `o.createdAt`. **Tham số biểu diễn giá trị, không phải cú pháp định danh**. Tùy provider, query này có thể bị từ chối hoặc được diễn giải thành order by một biểu thức/giá trị, nhưng không đạt mục tiêu sắp xếp động theo tên field.
+does not turn `:sortColumn` into the attribute name `o.createdAt`. **Parameters represent values, not identifier syntax.** Depending on the provider, this query may be rejected or interpreted as ordering by a constant expression/value, failing to achieve dynamic sorting by field name.
 
-Tương tự, không thể viết:
+Similarly, you cannot write:
 
 ```jpql
 SELECT o FROM :entityName o
 ```
 
-rồi bind một tên entity. Tên entity, property, join và toán tử phải là một phần của cú pháp JPQL đã xác định.
+and bind an entity name. Entity names, properties, joins, and operators must be part of the fixed JPQL syntax.
 
-### Sắp xếp động bằng whitelist
+### Dynamic Sorting via Whitelist
 
-Nếu người dùng được phép sắp theo mã hoặc thời điểm tạo:
+If users are allowed to sort by code or creation timestamp:
 
 ```java
 String orderBy = switch (sortField) {
@@ -1098,13 +1098,13 @@ TypedQuery<PurchaseOrder> query =
 query.setParameter("status", status);
 ```
 
-Cách này chỉ ghép những **đoạn cú pháp hardcoded đã qua whitelist**, không đưa chuỗi tên field không kiểm soát từ request vào JPQL.
+This approach only concatenates **hardcoded, whitelisted syntax fragments**, never unvalidated field-name strings from the request.
 
-Với truy vấn động phức tạp, dùng Criteria API hoặc Spring Data `Sort` với các ràng buộc property phù hợp có thể dễ bảo trì hơn.
+For complex dynamic queries, using the Criteria API or Spring Data `Sort` with proper property validation can be easier to maintain.
 
-## 20. Named query: tên truy vấn khác tên tham số
+## 20. Named Queries: Query Name vs. Parameter Name
 
-JPA cho phép khai báo `@NamedQuery`:
+JPA lets you declare `@NamedQuery`:
 
 ```java
 @Entity
@@ -1114,16 +1114,16 @@ JPA cho phép khai báo `@NamedQuery`:
             "where o.status = :status"
 )
 public class PurchaseOrder {
-    // Các field và mapping như ví dụ trước.
+    // Fields and mapping as in the previous example.
 }
 ```
 
-Ở đây có **hai loại tên**:
+There are **two kinds of names** here:
 
-- `PurchaseOrder.byStatus`: tên của **câu truy vấn được đặt sẵn**.
-- `status` trong `:status`: tên của **tham số dữ liệu**.
+- `PurchaseOrder.byStatus`: the name of the **predefined query**.
+- `status` in `:status`: the name of the **data parameter**.
 
-Sử dụng:
+Usage:
 
 ```java
 TypedQuery<PurchaseOrder> query =
@@ -1137,19 +1137,19 @@ query.setParameter("status", OrderStatus.NEW);
 List<PurchaseOrder> result = query.getResultList();
 ```
 
-Không viết:
+Do not write:
 
 ```java
 query.setParameter("PurchaseOrder.byStatus", OrderStatus.NEW);
 ```
 
-vì tên của named query không phải tên parameter.
+because the named query's name is not a parameter name.
 
-Named query có thể được phân tích/kiểm tra bởi provider vào thời điểm khởi tạo tùy phiên bản và cấu hình; điều đó không thay đổi quy tắc gán tham số ở runtime.
+Named queries may be parsed/validated by the provider at startup depending on version and configuration; that does not alter runtime parameter binding rules.
 
-## 21. Spring Data JPA: `@Query` với named parameters
+## 21. Spring Data JPA: `@Query` with Named Parameters
 
-Khi dùng Spring Data JPA:
+When using Spring Data JPA:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -1174,14 +1174,14 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `:status` trong JPQL liên kết với method argument được đánh dấu `@Param("status")`.
-- `:minimumTotal` tương tự liên kết với `@Param("minimumTotal")`.
-- `@Param` là annotation của **Spring Data**, không phải `jakarta.persistence.Parameter`.
-- Spring Data thực hiện binding vào JPA query khi repository method được gọi.
+- `:status` in JPQL binds to the method argument annotated with `@Param("status")`.
+- `:minimumTotal` similarly binds to `@Param("minimumTotal")`.
+- `@Param` is a **Spring Data** annotation, not `jakarta.persistence.Parameter`.
+- Spring Data performs binding onto the JPA query when the repository method is called.
 
-Gọi:
+Invocation:
 
 ```java
 List<PurchaseOrder> orders = repository.findOrders(
@@ -1190,15 +1190,15 @@ List<PurchaseOrder> orders = repository.findOrders(
 );
 ```
 
-### Có thể bỏ `@Param` không?
+### Can `@Param` Be Omitted?
 
-Một số phiên bản/cấu hình Spring Data JPA hỗ trợ lấy tên tham số của method từ metadata Java khi compile với `-parameters`. Tuy nhiên, để ví dụ không phụ thuộc vào compiler metadata, **ghi rõ `@Param` là lựa chọn dễ hiểu**.
+Some Spring Data JPA versions/configurations support resolving method parameter names from Java bytecode metadata when compiled with `-parameters`. However, to avoid depending on compiler flags, **explicitly writing `@Param` is the clearest choice**.
 
-Tên trong `@Param` phải khớp với placeholder trong JPQL, không kèm dấu `:`.
+The name inside `@Param` must match the placeholder in JPQL without the `:`.
 
-## 22. Spring Data JPA: `@Query` với positional parameters
+## 22. Spring Data JPA: `@Query` with Positional Parameters
 
-Cùng truy vấn có thể dùng vị trí:
+The same query can use positions:
 
 ```java
 @Query("""
@@ -1212,11 +1212,11 @@ List<PurchaseOrder> findOrders(
 );
 ```
 
-`?1` liên kết với **đối số thứ nhất của repository method**, `?2` với **đối số thứ hai**.
+`?1` binds to the **first argument of the repository method**, `?2` to the **second argument**.
 
-Đây là lựa chọn ngắn gọn cho query đơn giản. Nhưng khi method có nhiều argument cùng kiểu hoặc thứ tự thay đổi, rất dễ bind nhầm.
+This is concise for simple queries. However, when a method has multiple arguments of the same type or its argument order changes, it is easy to bind the wrong value.
 
-Ví dụ:
+Example:
 
 ```java
 @Query("""
@@ -1229,11 +1229,11 @@ List<PurchaseOrder> betweenAmounts(
 );
 ```
 
-Nếu đổi thứ tự arguments mà quên cập nhật JPQL, code vẫn có thể compile nhưng kết quả sai. Named parameters làm quan hệ giữa tham số và ngữ nghĩa rõ hơn.
+If you swap the argument order and forget to update the JPQL, the code will still compile yet produce wrong results. Named parameters make the relationship between parameters and meaning clearer.
 
-### Native query khác JPQL
+### Native Queries Differ from JPQL
 
-Trong Spring Data:
+In Spring Data:
 
 ```java
 @Query(
@@ -1243,13 +1243,13 @@ Trong Spring Data:
 List<PurchaseOrder> findNativeByCode(@Param("code") String code);
 ```
 
-Đây là **native SQL** vì `nativeQuery = true`, nên dùng tên bảng/cột SQL. Cú pháp parameter có thể được Spring Data/provider hỗ trợ, nhưng khả năng bind collection, kiểu database-specific và các biểu thức native không hoàn toàn giống JPQL portable.
+This is **native SQL** because `nativeQuery = true`, so it uses SQL table and column names. Parameter syntax may be supported by Spring Data/provider, but collection binding, database-specific types, and native expressions do not behave identically to portable JPQL.
 
-Đừng đổi `nativeQuery = true` chỉ để “sửa” một câu JPQL viết sai tên entity/property.
+Do not flip `nativeQuery = true` just to "fix" a JPQL query whose entity/property name was mistyped.
 
-## 23. `@Query` cập nhật dữ liệu với `@Modifying`
+## 23. `@Query` Updating Data with `@Modifying`
 
-Spring Data JPA cần đánh dấu truy vấn thay đổi dữ liệu:
+Spring Data JPA requires marking data-modifying queries:
 
 ```java
 import org.springframework.data.jpa.repository.Modifying;
@@ -1268,7 +1268,7 @@ int replaceStatus(
 );
 ```
 
-Lời gọi cần nằm trong transaction phù hợp, thường do service cung cấp:
+The call must execute inside an appropriate transaction, typically provided by the service:
 
 ```java
 @Transactional
@@ -1280,21 +1280,21 @@ public int cancelNewOrders() {
 }
 ```
 
-Hãy nhớ:
+Remember:
 
-- Parameter binding trong `UPDATE` giống query `SELECT`.
-- `executeUpdate()`/return value thể hiện số hàng bị ảnh hưởng theo cách provider báo.
-- Bulk update có thể bỏ qua cơ chế dirty checking đối với từng managed entity và không tự cập nhật những instance đã có trong persistence context.
-- Nếu entity có `@Version`, bulk JPQL không mặc nhiên thực hiện cùng version management như cập nhật từng entity thông thường.
-- Nếu cần cập nhật state hiện đang managed, cân nhắc thao tác trên entity rồi flush thay vì bulk update.
+- Parameter binding in `UPDATE` works the same as in `SELECT` queries.
+- `executeUpdate()`/return value indicates the affected row count as reported by the provider.
+- Bulk updates may bypass dirty checking for individual managed entities and do not automatically update instances already in the persistence context.
+- If the entity has `@Version`, bulk JPQL does not automatically perform the same version management as updating individual entities.
+- If currently managed state needs updating, consider modifying the entity and flushing instead of a bulk update.
 
-Phần quan trọng của bài vẫn là **bind đúng dữ liệu**; lựa chọn bulk update phụ thuộc vòng đời entity và tính nhất quán.
+The main focus of this lesson remains **binding data properly**; choosing a bulk update depends on entity lifecycle and consistency requirements.
 
-## 24. Criteria API: tham số khai báo bằng đối tượng `ParameterExpression`
+## 24. Criteria API: Parameters Declared as `ParameterExpression` Objects
 
-Khi JPQL phải có nhiều điều kiện động, Criteria API có thể diễn tả truy vấn bằng Java types thay vì nối chuỗi.
+When JPQL needs many dynamic conditions, the Criteria API can express the query using Java types rather than string concatenation.
 
-Ví dụ lọc theo status:
+Example filtering by status:
 
 ```java
 import jakarta.persistence.TypedQuery;
@@ -1324,35 +1324,35 @@ query.setParameter("status", OrderStatus.PAID);
 List<PurchaseOrder> results = query.getResultList();
 ```
 
-Hoặc bind qua chính đối tượng `ParameterExpression`:
+Or bind via the `ParameterExpression` object directly:
 
 ```java
 query.setParameter(statusParam, OrderStatus.PAID);
 ```
 
-Đây vẫn là **parameter binding**: phần truy vấn mô tả expression, dữ liệu được truyền riêng.
+This is still **parameter binding**: the query describes the expression, and data is passed separately.
 
-Với metamodel tĩnh được sinh phù hợp, có thể thay `order.get("status")` bằng thuộc tính kiểu an toàn hơn, giảm lỗi khi đổi tên field.
+With a properly generated static metamodel, `order.get("status")` can be replaced with a more type-safe attribute reference, reducing field-renaming errors.
 
-### Khi nào Criteria có lợi?
+### When Is Criteria Advantageous?
 
-- Nhiều điều kiện tùy chọn.
-- Chỉ thêm predicate khi parameter tương ứng có giá trị.
-- Tạo query theo filter object.
-- Dùng CriteriaBuilder thay vì nối chuỗi JPQL phức tạp.
-- Tích hợp Specifications trong Spring Data JPA.
+- Many optional conditions.
+- Adding a predicate only when the corresponding parameter has a value.
+- Building queries from filter objects.
+- Using `CriteriaBuilder` instead of complex JPQL string concatenation.
+- Integrating Specifications in Spring Data JPA.
 
-Criteria không loại bỏ nhu cầu validation, authorization, index, fetch plan hay kiểm soát query quá lớn.
+Criteria does not eliminate the need for validation, authorization, indexes, fetch plans, or controlling overly broad queries.
 
-## 25. Truy vấn động: chỉ tạo placeholder cho điều kiện tồn tại
+## 25. Dynamic Queries: Only Create Placeholders for Present Conditions
 
-Giả sử form tìm kiếm cho phép lọc:
+Suppose a search form allows filtering by:
 
-- `status`: có thể null.
-- `minimumTotal`: có thể null.
-- `customerId`: có thể null.
+- `status`: nullable.
+- `minimumTotal`: nullable.
+- `customerId`: nullable.
 
-Có thể xây query theo điều kiện đã cung cấp:
+You can build the query based on provided conditions:
 
 ```java
 public List<PurchaseOrder> search(
@@ -1396,19 +1396,19 @@ public List<PurchaseOrder> search(
 }
 ```
 
-Đoạn này **chỉ nối những đoạn JPQL cố định, được kiểm soát trong code**. Nó không nối giá trị `status`, `customerId` hay `minimumTotal` vào chuỗi.
+This code **only concatenates fixed, controlled JPQL fragments**. It never concatenates the values of `status`, `customerId`, or `minimumTotal` into the string.
 
-Ưu điểm: không cố bind null cho điều kiện không dùng; query plan có thể dễ tối ưu hơn so với một chuỗi gồm nhiều OR-NULL predicate.
+Advantage: avoids binding null for unused conditions; query plans can be easier to optimize than a chain of OR-NULL predicates.
 
-Nhược điểm: khi có nhiều nhóm AND/OR và JOIN, nối chuỗi thủ công dễ sai ngoặc hoặc alias. Khi độ phức tạp tăng, Criteria API hoặc một query builder có ràng buộc thường đáng cân nhắc.
+Disadvantage: with many nested AND/OR groups and JOINs, manual string appending becomes error-prone with parentheses or aliases. As complexity increases, the Criteria API or a constrained query builder is worth considering.
 
-## 26. Tham số với phép đếm, HAVING và subquery
+## 26. Parameters with Counting, HAVING, and Subqueries
 
-Parameter binding không chỉ áp dụng trong `WHERE` đơn giản.
+Parameter binding is not restricted to simple `WHERE` clauses.
 
-### Trong `HAVING`
+### In `HAVING`
 
-Tìm Customer có ít nhất một số lượng đơn hàng:
+Finding Customers with at least a certain number of orders:
 
 ```jpql
 SELECT c.id, COUNT(o)
@@ -1431,11 +1431,11 @@ List<Object[]> rows = entityManager.createQuery(
 .getResultList();
 ```
 
-`COUNT` trong JPQL trả giá trị kiểu `Long`; truyền `5L` biểu diễn rõ ngữ nghĩa số lượng.
+`COUNT` in JPQL returns a `Long` value; passing `5L` clearly expresses the numeric count semantics.
 
-### Trong subquery
+### In Subqueries
 
-Ví dụ tìm đơn có tổng tiền cao hơn tổng trung bình của những đơn ở một trạng thái nhất định:
+For example, finding orders whose total exceeds the average total of orders in a given status:
 
 ```jpql
 SELECT o
@@ -1453,9 +1453,9 @@ Bind:
 query.setParameter("referenceStatus", OrderStatus.PAID);
 ```
 
-Tham số bên trong subquery được bind như tham số ở query ngoài; nếu cùng tên được tham chiếu nhiều nơi trong cùng query, nó là cùng một named parameter.
+Parameters inside a subquery are bound just like parameters in the outer query; if the same name is referenced in multiple places within the same query, it refers to the same named parameter.
 
-### Trong phép `DELETE`
+### In `DELETE`
 
 ```jpql
 DELETE FROM PurchaseOrder o
@@ -1463,11 +1463,11 @@ WHERE o.status = :status
   AND o.createdAt < :beforeTime
 ```
 
-Code cần transaction, `executeUpdate()` và hiểu các ảnh hưởng bulk delete đối với managed entities và foreign keys. Tên/vị trí tham số hoạt động giống các ví dụ khác.
+The code needs a transaction, `executeUpdate()`, and awareness of bulk delete impacts on managed entities and foreign keys. Parameter names/positions work identically to other examples.
 
-## 27. Có thể truy xuất metadata của tham số
+## 27. Accessing Parameter Metadata
 
-JPA cung cấp API để đọc metadata của parameters mà query nhận:
+JPA provides an API to inspect metadata of parameters accepted by a query:
 
 ```java
 TypedQuery<PurchaseOrder> query = entityManager.createQuery(
@@ -1479,9 +1479,9 @@ TypedQuery<PurchaseOrder> query = entityManager.createQuery(
 Set<Parameter<?>> parameters = query.getParameters();
 ```
 
-Với query có named parameter, metadata có thể chứa `getName()`. Với positional parameter, có thể có `getPosition()`.
+For queries with named parameters, metadata can provide `getName()`. For positional parameters, it can provide `getPosition()`.
 
-Ví dụ:
+Example:
 
 ```java
 for (Parameter<?> parameter : query.getParameters()) {
@@ -1490,43 +1490,43 @@ for (Parameter<?> parameter : query.getParameters()) {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Named parameter thường có name và không có position.
-- Positional parameter thường có position và không có name.
-- Provider có thể suy luận type theo ngữ cảnh hoặc báo type không xác định trong vài trường hợp.
+- Named parameters usually have a name and no position.
+- Positional parameters usually have a position and no name.
+- The provider may infer types from context or report an unknown type in certain cases.
 
-Đây là API hữu ích cho framework/debugging, nhưng trong code nghiệp vụ thường chỉ cần bind bằng tên/vị trí đã biết.
+This API is useful for frameworks and debugging, though in business code you normally bind using known names or positions directly.
 
-### Tránh dùng introspection để che vấn đề thiết kế
+### Avoid Using Introspection to Mask Design Issues
 
-Nếu một query được xây dựng bằng code của ứng dụng, không cần lấy tất cả parameter names từ metadata rồi gán một map giá trị mơ hồ. Với truy vấn cố định, các lời gọi `setParameter` tường minh có ý nghĩa nghiệp vụ rõ ràng hơn.
+If a query is constructed by application code, there is no need to extract all parameter names from metadata and assign an ambiguous value map. For fixed queries, explicit `setParameter` calls express business intent much more clearly.
 
-## 28. Không nên dùng lại `Query` giữa các luồng
+## 28. Do Not Reuse `Query` Across Threads
 
-Một `EntityManager` không được coi là thread-safe theo hợp đồng JPA. Query được tạo từ EntityManager có trạng thái bind parameters, pagination, hints... và không nên chia sẻ tùy tiện giữa các request hoặc luồng.
+An `EntityManager` is not thread-safe under the JPA contract. A `Query` created from an `EntityManager` holds mutable state for bound parameters, pagination, hints, etc., and must not be shared across requests or threads.
 
 Anti-pattern:
 
 ```java
-// Không nên giữ instance query có trạng thái bind toàn cục:
+// Do not keep a global query instance with mutable bound state:
 private static TypedQuery<PurchaseOrder> sharedQuery;
 ```
 
-Rồi mỗi request:
+Then per request:
 
 ```java
 sharedQuery.setParameter("status", requestStatus);
 return sharedQuery.getResultList();
 ```
 
-Hai request có thể ghi đè parameter của nhau và EntityManager gắn với query cũng có vấn đề concurrency.
+Two requests can overwrite each other's parameters, and the underlying `EntityManager` also suffers concurrency issues.
 
-Cách đúng: **tạo query object cho mỗi đơn vị công việc** từ EntityManager thích hợp. Nếu muốn tái sử dụng cấu trúc truy vấn, dùng hằng số JPQL, `@NamedQuery` hoặc repository method, không dùng một `TypedQuery` instance mutable chung cho mọi request.
+Correct approach: **create a query object per unit of work** from the appropriate `EntityManager`. To reuse query structure, use JPQL constants, `@NamedQuery`, or repository methods — never a shared mutable `TypedQuery` instance across requests.
 
-## 29. Cú pháp tham số dễ bị nhầm với chuỗi literal
+## 29. Parameter Syntax Easily Confused with String Literals
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT o
@@ -1534,102 +1534,102 @@ FROM PurchaseOrder o
 WHERE o.orderCode = ':code'
 ```
 
-Ở đây `':code'` nằm **trong dấu nháy chuỗi JPQL**, nên được hiểu là một chuỗi literal gồm các ký tự `:code`, không phải một named parameter.
+Here `':code'` is **inside JPQL string quotes**, so it is interpreted as a string literal consisting of the characters `:code`, not as a named parameter.
 
-Đúng:
+Correct:
 
 ```jpql
 WHERE o.orderCode = :code
 ```
 
-Tương tự:
+Similarly:
 
 ```jpql
 WHERE o.orderCode LIKE '%:keyword%'
 ```
 
-không bind `:keyword` theo ý định. Cần viết:
+does not bind `:keyword` as intended. You must write:
 
 ```jpql
 WHERE o.orderCode LIKE :pattern
 ```
 
-và bind giá trị có wildcard:
+and bind a value containing wildcards:
 
 ```java
 query.setParameter("pattern", "%" + keyword + "%");
 ```
 
-Nếu muốn tìm literal `%` hoặc `_`, dùng cơ chế `ESCAPE` như phần trước.
+If you want to search for literal `%` or `_`, use `ESCAPE` as shown in the previous section.
 
-## 30. Tên tham số phân biệt chữ hoa/chữ thường
+## 30. Parameter Names Are Case-Sensitive
 
-Ví dụ JPQL:
+Example JPQL:
 
 ```jpql
 WHERE o.status = :orderStatus
 ```
 
-Bind đúng:
+Correct binding:
 
 ```java
 query.setParameter("orderStatus", OrderStatus.PAID);
 ```
 
-Có thể sai:
+Likely errors:
 
 ```java
 query.setParameter("orderstatus", OrderStatus.PAID);
 query.setParameter("OrderStatus", OrderStatus.PAID);
 ```
 
-Named parameters là định danh, thường được phân biệt hoa/thường. Hãy dùng quy ước nhất quán như `camelCase` và tránh những tên quá gần nhau về cách viết.
+Named parameters are identifiers and are generally case-sensitive. Use a consistent convention like `camelCase` and avoid names differing only by case.
 
-Cần giữ chính xác **tên field trong JPQL** và **tên parameter**. Chúng là hai loại tên khác nhau:
+Keep **JPQL field names** and **parameter names** accurate. They are two distinct kinds of names:
 
 ```jpql
 WHERE o.orderCode = :code
 ```
 
-- `o.orderCode`: property Java, phải tồn tại trên entity.
-- `code`: tên parameter do người viết query chọn; có thể khác property.
+- `o.orderCode`: Java property, must exist on the entity.
+- `code`: parameter name chosen by the query author; may differ from the property name.
 
-## 31. Gán thiếu tham số hoặc gán sai tên
+## 31. Missing Parameters or Wrong Parameter Names
 
-Giả sử query:
+Suppose the query is:
 
 ```jpql
 WHERE o.status = :status
   AND o.totalAmount >= :minimumTotal
 ```
 
-Nhưng chỉ bind:
+But code only binds:
 
 ```java
 query.setParameter("status", OrderStatus.PAID);
 query.getResultList();
 ```
 
-Tham số `minimumTotal` chưa được gán. Provider sẽ không tự biến nó thành `NULL` chỉ vì ứng dụng quên bind; thường báo lỗi query parameter chưa được cung cấp trước hoặc khi thực thi.
+Parameter `minimumTotal` has not been bound. The provider will not turn it into `NULL` automatically just because the application forgot to bind it; it typically throws an error for the unbound parameter before or during execution.
 
-Một lỗi khác:
+Another mistake:
 
 ```java
 query.setParameter("minTotal", new BigDecimal("100000.00"));
 ```
 
-trong khi JPQL khai `:minimumTotal`. Đây là tham số **không tồn tại theo tên đó**.
+when JPQL declares `:minimumTotal`. That parameter name **does not exist**.
 
-Các exception có thể là `IllegalArgumentException` hoặc exception provider-specific như `QueryParameterException`, tùy tình huống và phiên bản. Không nên viết logic chỉ bắt một tên exception rồi cho rằng mọi bind error đều thuộc nhóm đó.
+Exceptions may be `IllegalArgumentException` or provider-specific such as `QueryParameterException`, depending on the situation and version. Do not write logic that catches only one exception class and assumes all binding errors belong to it.
 
-### Hướng xử lý
+### How to Avoid
 
-- Giữ tên parameter gần code khai báo hoặc dùng constants/abstraction khi cần.
-- Với query có điều kiện, chỉ bind tham số khi điều kiện tương ứng được thêm vào query.
-- Dùng named parameters cho query nhiều điều kiện để tránh nhầm index.
-- Dùng API repository có `@Param` rõ ràng khi làm việc với Spring Data JPA.
+- Keep parameter names close to query declarations or use constants/abstractions when appropriate.
+- For conditional queries, only bind a parameter when its corresponding condition was added to the query.
+- Use named parameters for multi-condition queries to avoid index mistakes.
+- Use repository APIs with explicit `@Param` when working with Spring Data JPA.
 
-## 32. Sai kiểu dữ liệu và sai ngữ nghĩa tham số
+## 32. Wrong Data Type and Wrong Parameter Semantics
 
 JPQL:
 
@@ -1637,28 +1637,28 @@ JPQL:
 WHERE o.totalAmount >= :minAmount
 ```
 
-nhưng code:
+but code does:
 
 ```java
 query.setParameter("minAmount", OrderStatus.PAID);
 ```
 
-có giá trị không tương thích với property số tiền. Provider có thể báo lỗi type binding/parameter mismatch.
+which passes a value incompatible with the monetary property. The provider may report a type binding/parameter mismatch error.
 
-Những sai lầm tương tự:
+Similar mistakes:
 
-- Bind `String "2026-01-01"` vào `LocalDateTime` mà không parse.
-- Bind `String "PAID"` vào enum property thay vì `OrderStatus.PAID`.
-- Bind entity `Customer` vào predicate `o.customer.id = :id`.
-- Bind `Long` vào predicate `o.customer = :customer`.
-- Bind một chuỗi có dấu phẩy vào `IN :ids` thay vì collection đúng kiểu.
-- Bind `null` rồi dùng toán tử `=` thay vì thiết kế điều kiện NULL.
+- Binding `String "2026-01-01"` to `LocalDateTime` without parsing.
+- Binding `String "PAID"` to an enum property instead of `OrderStatus.PAID`.
+- Binding a `Customer` entity to predicate `o.customer.id = :id`.
+- Binding `Long` to predicate `o.customer = :customer`.
+- Binding a comma-separated string to `IN :ids` instead of a properly typed collection.
+- Binding `null` and using `=` instead of designing a `NULL` condition.
 
-JPA không bảo đảm tất cả sai kiểu đều được phát hiện đúng tại `setParameter()`; lỗi có thể xuất hiện khi query được biên dịch, thực thi hoặc khi database kiểm tra giá trị.
+JPA does not guarantee that all type errors are caught immediately at `setParameter()`; errors may appear when the query is compiled, executed, or when the database checks values.
 
-## 33. Kiểm tra kết quả thực tế khi câu query có nhiều tham số
+## 33. Checking Actual Results When a Query Has Multiple Parameters
 
-Ví dụ truy vấn gồm bốn điều kiện:
+Suppose a query has four conditions:
 
 ```jpql
 SELECT o
@@ -1670,22 +1670,22 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC
 ```
 
-Nếu kết quả rỗng, đừng lập tức kết luận query syntax hoặc JPA lỗi. Có thể:
+If the result is empty, do not immediately blame JPQL syntax or JPA. Possible causes include:
 
-1. Enum status bind không đúng giá trị.
-2. `minimumTotal` cao hơn dữ liệu.
-3. Khoảng ngày không giao với dữ liệu thực.
+1. Enum `status` was bound with an unexpected value.
+2. `minimumTotal` is higher than existing data.
+3. Date range does not intersect actual data.
 4. `fromTime >= toTime`.
-5. Timezone của API khác timezone lưu dữ liệu.
-6. Truy vấn bị lọc thêm bởi tenant/security/provider filters.
-7. Dữ liệu đang được sửa trong transaction và flush mode ảnh hưởng kết quả.
-8. Database chưa có những hàng đã được mong đợi.
+5. API timezone differs from stored data timezone.
+6. Query is additionally filtered by tenant/security/provider filters.
+7. Data was modified inside the transaction and flush mode affects results.
+8. Database does not yet contain the expected rows.
 
-Khi chẩn đoán, kiểm tra **giá trị và kiểu từng parameter** (trong môi trường an toàn), predicate semantics và SQL được sinh ra. Không vô hiệu hóa parameter binding để nối chuỗi cho “dễ debug” vì sẽ tạo nguy cơ injection và lỗi định dạng.
+When diagnosing, inspect the **value and type of each parameter** (in a safe environment), predicate semantics, and generated SQL. Never disable parameter binding to concatenate strings for "easier debugging," as that introduces injection risks and formatting bugs.
 
-## 34. SQL logging và dữ liệu nhạy cảm
+## 34. SQL Logging and Sensitive Data
 
-Với Hibernate 6 trong Spring Boot, ở môi trường phát triển có thể dùng:
+With Hibernate 6 in Spring Boot, in development environments you can enable:
 
 ```yaml
 logging:
@@ -1694,72 +1694,72 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-- `org.hibernate.SQL` giúp quan sát SQL đã được sinh.
-- Logging bind parameter có thể cho thấy giá trị và kiểu JDBC mà provider dùng.
-- Các giá trị bind có thể chứa thông tin khách hàng, email, mã định danh, token hoặc dữ liệu tài chính.
-- Không bật TRACE bind logging bừa bãi trong production hoặc log chia sẻ không có kiểm soát.
+- `org.hibernate.SQL` lets you observe the generated SQL.
+- Bind parameter logging shows the JDBC values and types used by the provider.
+- Bound values may contain customer info, emails, identifiers, tokens, or financial data.
+- Do not enable `TRACE` bind logging indiscriminately in production or uncontrolled shared logs.
 
-Log query không chứng minh transaction đã commit. Query có thể phát sinh trong transaction rollback, hoặc ORM có thể flush trước khi SELECT tùy flush mode.
+Query logs do not prove a transaction committed. A query can be logged inside a rolled-back transaction, or the ORM may flush before a SELECT depending on flush mode.
 
-### Tham số trong log SQL
+### Parameters in SQL Logs
 
-Một query JPQL:
+A JPQL query:
 
 ```jpql
 WHERE o.status = :status
 ```
 
-có thể biến thành SQL dạng:
+can translate to SQL like:
 
 ```sql
 WHERE o.status = ?
 ```
 
-vì Hibernate/JDBC dùng bind marker riêng. Việc không thấy `:status` trong SQL log **không có nghĩa query mất tham số**: tên tham số ở tầng JPQL được ánh xạ thành vị trí bind của câu SQL JDBC.
+because Hibernate/JDBC uses positional bind markers. Not seeing `:status` in the SQL log **does not mean the query lost its parameter**: the named JPQL parameter was mapped to a JDBC SQL bind position.
 
-## 35. Tác động hiệu năng: named vs positional không phải điểm chính
+## 35. Performance Impact: Named vs. Positional Is Not the Main Factor
 
-Điều thường tác động mạnh hơn đến hiệu năng:
+Factors that usually have a much greater impact on performance:
 
-- Index trên các cột được lọc hoặc sắp xếp.
-- Tính chọn lọc của `status`, `customer_id`, `created_at`.
-- JOIN và fetch plan.
-- Việc sử dụng `LOWER()`, `LIKE '%keyword%'`, `OR :param IS NULL`.
-- Kích thước danh sách `IN`.
-- Pagination và số hàng trả về.
-- Query plan và thống kê database.
-- Cache của JPA/provider.
-- Phân vùng dữ liệu theo tenant, permission và workload.
+- Indexes on filtered or sorted columns.
+- Selectivity of `status`, `customer_id`, `created_at`.
+- JOINs and fetch plans.
+- Use of `LOWER()`, `LIKE '%keyword%'`, `OR :param IS NULL`.
+- Size of `IN` lists.
+- Pagination and returned row count.
+- Query plans and database statistics.
+- JPA/provider caching.
+- Data partitioning by tenant, permissions, and workload.
 
-Một query có named parameters:
+A query with named parameters:
 
 ```jpql
 WHERE o.customer.id = :customerId
   AND o.createdAt >= :from
 ```
 
-và positional tương đương:
+and its positional equivalent:
 
 ```jpql
 WHERE o.customer.id = ?1
   AND o.createdAt >= ?2
 ```
 
-thường có thể được dịch thành SQL với cùng điều kiện. Không nên đổi sang positional chỉ vì hy vọng database chạy nhanh hơn.
+typically translate to SQL with identical conditions. Do not switch to positional parameters hoping the database will run faster.
 
-## 36. Bảo mật: bind values là cần thiết nhưng chưa đủ
+## 36. Security: Binding Values Is Necessary, Not Sufficient
 
-Parameter binding giúp dữ liệu không bị ghép trực tiếp vào **cú pháp** JPQL ở các vị trí giá trị. Tuy nhiên, nó không tự:
+Parameter binding prevents data from being injected directly into **JPQL syntax** at value positions. However, it does not automatically:
 
-- Xác thực người dùng.
-- Kiểm tra quyền đọc đơn hàng của người khác.
-- Áp tenant isolation.
-- Giới hạn dữ liệu quá lớn.
-- Chặn việc lạm dụng wildcard LIKE tạo truy vấn tốn tài nguyên.
-- Bảo đảm tên field sort do client yêu cầu là an toàn.
-- Bảo vệ các truy vấn được ghép động không kiểm soát ở phần cú pháp.
+- Authenticate users.
+- Authorize access to another user's orders.
+- Enforce tenant isolation.
+- Bound excessively large result sets.
+- Prevent abuse of `LIKE` wildcards causing expensive queries.
+- Guarantee client-requested sort field names are safe.
+- Protect dynamically constructed queries whose syntax parts are built without validation.
 
-Ví dụ ứng dụng đa tenant:
+Multi-tenant application example:
 
 ```jpql
 SELECT o
@@ -1768,15 +1768,15 @@ WHERE o.customer.id = :customerId
   AND o.tenantId = :tenantId
 ```
 
-Ở đây `tenantId` là property **giả định có tồn tại** trong một phiên bản entity đa tenant; nó không nằm trong class PurchaseOrder tối giản đầu bài.
+Here `tenantId` is a property **assumed to exist** in a multi-tenant version of the entity; it is not in the minimal `PurchaseOrder` class at the start of the lesson.
 
-Khi triển khai thực tế, giá trị `tenantId` cần lấy từ **ngữ cảnh xác thực đáng tin cậy**, không chỉ dựa vào field tenantId mà client tự gửi. Binding ngăn thay cú pháp nhưng không ngăn người dùng cố truy vấn tenant khác bằng một ID tùy ý.
+In real implementations, `tenantId` must come from a **trusted authentication context**, not blindly from a `tenantId` field sent by the client. Binding prevents syntax tampering, not a user attempting to query another tenant by supplying an arbitrary ID.
 
-Với dynamic `ORDER BY`, whitelist các property và hướng sắp; không ghép request string thô thành cú pháp JPQL.
+For dynamic `ORDER BY`, whitelist properties and sort directions; never concatenate raw request strings into JPQL syntax.
 
-## 37. Ví dụ repository service hoàn chỉnh dùng named parameters
+## 37. Complete Repository Service Example Using Named Parameters
 
-Một chức năng lọc đơn hàng theo trạng thái và tổng tiền:
+A feature filtering orders by status and total amount:
 
 ```java
 public record OrderSearchRequest(
@@ -1837,9 +1837,9 @@ public class OrderSearchService {
 }
 ```
 
-Trong REST API, thường nên trả DTO thay vì entity trực tiếp để tránh lazy loading ngoài transaction và tiết lộ các trường không cần thiết. Ví dụ service này tập trung vào parameter binding, nên để nguyên kiểu trả entity của repository.
+In REST APIs, it is generally better to return a DTO rather than the entity directly to avoid lazy loading outside transactions and exposing unnecessary fields. Because this service example focuses on parameter binding, it retains the repository's entity return type.
 
-### Phiên bản positional tương đương
+### Equivalent Positional Version
 
 ```java
 @Query("""
@@ -1854,80 +1854,80 @@ List<PurchaseOrder> findByStatusAndAmount(
 );
 ```
 
-Nhận xét: cả hai được gọi bằng cùng hai argument Java. Nếu method có nhiều tham số, named parameters có xu hướng giảm nhầm lẫn trong bảo trì.
+Note: both are called with the same two Java arguments. When a method has multiple parameters, named parameters tend to reduce maintenance mistakes.
 
-## 38. Những lỗi thường gặp
+## 38. Common Mistakes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Likely Cause | Fix |
 |---|---|---|
-| `Could not locate named parameter ...` | Tên ở `setParameter` không giống `:name` trong JPQL | Dùng đúng tên, không có dấu `:`. |
-| `Named parameter not bound` | Query được thực thi trước khi gán một parameter | Bind đầy đủ các parameter thực sự xuất hiện. |
-| Positional parameter `?0` lỗi | JPQL bắt đầu đánh số từ 1 | Dùng `?1`, `?2`... |
-| Dùng `setParameter(0, ...)` | Nhầm với index Java bắt đầu từ 0 | Dùng vị trí 1 cho `?1`. |
-| Trộn `:status` và `?1` | Trộn hai hệ thống parameter | Chọn một cách trong mỗi query. |
-| Query cho kết quả sai khi thay method arguments | Positional index không khớp ý nghĩa | Rà mapping `?1`/argument thứ nhất, cân nhắc named parameters. |
-| `:status` trong dấu nháy không được bind | Nó là string literal | Bỏ dấu nháy: `= :status`. |
-| `LIKE '%:term%'` không hoạt động | Parameter bị đặt trong string literal | Dùng `LIKE :pattern` rồi bind wildcard. |
-| Input `%` cho LIKE trả quá nhiều hàng | Wildcard không được escape theo nghĩa literal | Dùng `ESCAPE` và escape user text khi cần literal search. |
-| `= :value` với value null không tìm hàng null | SQL NULL cần `IS NULL` | Dựng predicate đúng semantics. |
-| `IN :ids` với ids rỗng bị lỗi | SQL/provider xử lý danh sách rỗng khác nhau | Xử lý trường hợp rỗng trước. |
-| Bind enum bằng String gặp lỗi type | Property là enum Java | Bind enum constant đúng kiểu. |
-| Bind ID vào association parameter gặp type mismatch | `o.customer = :customer` mong entity | Dùng entity reference hoặc đổi predicate sang `o.customer.id`. |
-| `ORDER BY :field` không sắp theo field | Parameter không thay tên property | Whitelist field rồi tạo cú pháp có kiểm soát. |
-| `@Query` named parameter không tìm thấy | `@Param` không khớp, hoặc compiler metadata thiếu | Khai `@Param("...")` tường minh. |
-| `@Query` JPQL báo table/column không hợp lệ | Dùng tên SQL thay entity/property | Dùng `PurchaseOrder` và `o.orderCode`, không dùng tên bảng/cột. |
-| Native query không bind collection như JPQL | Cơ chế provider/native SQL khác | Xem khả năng bind collection theo dialect/provider. |
-| SQL log chỉ thấy `?` mà không có `:status` | Provider dịch named JPQL parameter sang JDBC marker | Đây thường là hành vi bình thường. |
-| Hai request ảnh hưởng parameter của nhau | Dùng chung mutable Query/EntityManager giữa luồng | Tạo query theo transaction/request; không share Query object. |
-| Không thấy hàng vừa ghi trong kết quả | Flush mode/transaction hoặc logic filter | Xem thời điểm flush, query và transaction. |
+| `Could not locate named parameter ...` | Name in `setParameter` does not match `:name` in JPQL | Use exact name without `:`. |
+| `Named parameter not bound` | Query executed before binding a parameter | Bind all parameters that appear in the query. |
+| Positional parameter `?0` fails | JPQL numbering starts at 1 | Use `?1`, `?2`... |
+| Calling `setParameter(0, ...)` | Confused with 0-based Java indexing | Use position 1 for `?1`. |
+| Mixing `:status` and `?1` | Mixed two parameter styles | Choose one style per query. |
+| Wrong results after changing method args | Positional index no longer matches meaning | Check `?1`/first-arg mapping; consider named parameters. |
+| `:status` inside quotes is not bound | It is a string literal | Remove quotes: `= :status`. |
+| `LIKE '%:term%'` does not work | Parameter placed inside string literal | Use `LIKE :pattern` and bind wildcards. |
+| `%` input for LIKE returns too many rows | Wildcard not escaped for literal search | Use `ESCAPE` and escape user text when literal search is intended. |
+| `= :value` with null does not find null rows | SQL NULL requires `IS NULL` | Construct predicate with proper semantics. |
+| `IN :ids` with empty list fails | SQL/provider handles empty lists differently | Handle empty case upfront. |
+| Binding enum as String causes type error | Property is a Java enum | Bind the typed enum constant. |
+| Binding ID to association parameter mismatches | `o.customer = :customer` expects entity | Use entity reference or change predicate to `o.customer.id`. |
+| `ORDER BY :field` does not sort by field | Parameters do not replace property names | Whitelist fields and build controlled syntax. |
+| `@Query` named parameter not found | `@Param` mismatch or missing compiler metadata | Declare `@Param("...")` explicitly. |
+| `@Query` JPQL reports invalid table/column | Used SQL names instead of entity/property | Use `PurchaseOrder` and `o.orderCode`, not table/column names. |
+| Native query does not bind collection like JPQL | Provider/native SQL mechanism differs | Check collection binding support for dialect/provider. |
+| SQL log only shows `?` instead of `:status` | Provider translates named JPQL parameter to JDBC marker | This is normal behavior. |
+| Two requests overwrite each other's parameters | Shared mutable Query/EntityManager across threads | Create queries per transaction/request; do not share Query objects. |
+| Newly written rows missing in results | Flush mode/transaction or filter logic | Check flush timing, query, and transaction. |
 
-## 39. Các câu hỏi tự kiểm tra
+## 39. Self-Check Questions
 
-**Câu 1.** Trong query `WHERE o.status = :status`, lời gọi nào đúng?
+**Question 1.** In the query `WHERE o.status = :status`, which call is correct?
 
 ```java
-// Đúng:
+// Correct:
 query.setParameter("status", OrderStatus.PAID);
 
-// Sai vì đặt dấu : trong tên:
+// Incorrect because : is included in the name:
 query.setParameter(":status", OrderStatus.PAID);
 ```
 
-**Câu 2.** `?1` tương ứng với index nào của `setParameter`?
+**Question 2.** Which index in `setParameter` corresponds to `?1`?
 
 ```java
 query.setParameter(1, value);
 ```
 
-Không phải 0.
+Not 0.
 
-**Câu 3.** Nếu `:keyword` xuất hiện hai lần trong cùng query thì bind mấy lần?
+**Question 3.** If `:keyword` appears twice in the same query, how many times should it be bound?
 
-Một lần bằng `setParameter("keyword", value)` là đủ, vì cả hai chỗ dùng cùng named parameter.
+Once with `setParameter("keyword", value)` is sufficient, because both places reference the same named parameter.
 
-**Câu 4.** Có thể bind tên property cho `ORDER BY :field` không?
+**Question 4.** Can you bind a property name for `ORDER BY :field`?
 
-Không theo mục tiêu đổi cột sắp xếp. Parameter đại diện giá trị; tên field phải được lựa chọn trong cú pháp JPQL có kiểm soát, ví dụ whitelist hoặc Criteria.
+Not to dynamically change the sort column. Parameters represent values; field names must be chosen via controlled JPQL syntax, such as a whitelist or Criteria.
 
-**Câu 5.** Có thể dùng `setParameter("status", null)` với `o.status = :status` để tìm hàng có status NULL không?
+**Question 5.** Can you use `setParameter("status", null)` with `o.status = :status` to find rows with `NULL` status?
 
-Không. So sánh với SQL NULL qua `=` không có cùng ngữ nghĩa với `IS NULL`. Chọn predicate phù hợp.
+No. Comparing against SQL `NULL` via `=` does not have the same semantics as `IS NULL`. Choose the appropriate predicate.
 
-**Câu 6.** Nếu `o.status` là enum `OrderStatus` nhưng cột database lưu VARCHAR, nên truyền gì?
+**Question 6.** If `o.status` is an `OrderStatus` enum while the database column stores `VARCHAR`, what should you pass?
 
-Truyền `OrderStatus.PAID`, vì parameter tương ứng property enum của JPA. Provider xử lý mapping enum xuống SQL.
+Pass `OrderStatus.PAID`, because the parameter corresponds to the JPA enum property. The provider handles enum mapping to SQL.
 
-**Câu 7.** Khi `ids` rỗng, có nên luôn gọi query `IN :ids` không?
+**Question 7.** When `ids` is empty, should you always run the `IN :ids` query?
 
-Không nên phụ thuộc vào hành vi provider/database với empty collection. Xử lý ngữ nghĩa empty list ở application.
+No, do not rely on provider/database behavior with empty collections. Handle empty-list semantics in the application.
 
-**Câu 8.** Named parameters có tự ngăn người dùng truy cập đơn của tenant khác không?
+**Question 8.** Do named parameters automatically prevent users from accessing another tenant's orders?
 
-Không. Binding chỉ tách giá trị khỏi cú pháp; authorization và tenant isolation phải được thiết kế riêng.
+No. Binding only separates values from syntax; authorization and tenant isolation must be designed separately.
 
-## 40. Tổng kết: chọn cách bind rõ nghĩa và an toàn
+## 40. Summary: Choosing Clear and Safe Parameter Binding
 
-Cùng một yêu cầu “lấy các đơn PAID có tổng tiền tối thiểu 100.000” có hai phiên bản.
+For the same requirement "fetch PAID orders with a minimum total of 100,000," there are two versions.
 
 **Named parameters:**
 
@@ -1957,12 +1957,12 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-Cần giữ riêng năm nguyên tắc:
+Keep five principles in mind:
 
-1. **Tham số theo tên dùng `:name` trong JPQL và `setParameter("name", value)` trong Java.**
-2. **Tham số theo vị trí dùng `?1`, `?2`... và `setParameter(1, value)`, `setParameter(2, value)`...; vị trí bắt đầu từ 1.**
-3. **Không trộn named và positional parameters trong cùng query.** Named thường dễ bảo trì hơn khi nhiều điều kiện.
-4. **Bind đúng kiểu và đúng ngữ nghĩa:** enum, số tiền, thời gian, association, `IN`, `LIKE`, `NULL` đều có quy tắc riêng.
-5. **Bind chỉ thay thế giá trị, không thay cú pháp.** Với identifier/sort động, dùng whitelist hoặc Criteria API; với dữ liệu người dùng, luôn giữ authorization và validation.
+1. **Named parameters use `:name` in JPQL and `setParameter("name", value)` in Java.**
+2. **Positional parameters use `?1`, `?2`... and `setParameter(1, value)`, `setParameter(2, value)`...; positions start at 1.**
+3. **Do not mix named and positional parameters in the same query.** Named is usually easier to maintain with multiple conditions.
+4. **Bind the right types and semantics:** enums, monetary amounts, timestamps, associations, `IN`, `LIKE`, and `NULL` each have their own rules.
+5. **Binding only substitutes values, not syntax.** For dynamic identifiers/sorting, use a whitelist or the Criteria API; for user data, always enforce authorization and validation.
 
-Khi hiểu rõ sự khác nhau giữa `:status` và `?1`, bạn có thể viết JPQL dễ đọc, tránh nhầm parameter, giảm nguy cơ injection, hỗ trợ truy vấn linh hoạt và kiểm soát tốt hơn hoạt động truy cập dữ liệu trong ứng dụng ORM/JPA.
+Once you clearly understand the difference between `:status` and `?1`, you can write readable JPQL, avoid parameter mismatches, reduce injection risks, support flexible queries, and maintain better control over data access in ORM/JPA applications.

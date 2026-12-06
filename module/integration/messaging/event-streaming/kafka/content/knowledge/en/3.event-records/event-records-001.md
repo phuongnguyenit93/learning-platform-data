@@ -1,46 +1,46 @@
-# Cấu trúc record: key, value, headers, timestamp, partition và offset
+# Record structure: key, value, headers, timestamp, partition, and offset
 
-Trong Apache Kafka, record là đơn vị dữ liệu logic mà producer gửi vào topic và consumer đọc ra. Một record thường mang nội dung sự kiện trong `key` và `value`, kèm metadata như `headers` và `timestamp`. Khi được ghi vào log, record thuộc về một `partition` và có một `offset` xác định vị trí của nó trong partition đó.
+In Apache Kafka, a record is the logical unit of data that a producer sends to a topic and a consumer reads out. A record typically carries the event content in `key` and `value`, along with metadata such as `headers` and `timestamp`. When written to the log, the record belongs to a `partition` and has an `offset` that identifies its position within that partition.
 
-Hiểu rõ từng thành phần giúp thiết kế khóa phân vùng đúng, giữ thứ tự sự kiện theo yêu cầu nghiệp vụ, truy vết request xuyên các dịch vụ và xử lý việc đọc lại dữ liệu an toàn. Trong module Kafka, các khái niệm này là nền tảng để triển khai producer, consumer group, retry, replication và các luồng sự kiện bằng Java/Spring Kafka.
+Understanding each component clearly helps you design proper partitioning keys, preserve event ordering according to business requirements, trace requests across services, and handle data replay safely. In the Kafka module, these concepts are the foundation for implementing producers, consumer groups, retries, replication, and event streams in Java/Spring Kafka.
 
-## 1. Record trong luồng sự kiện Kafka
+## 1. Record in a Kafka event stream
 
-Một luồng cơ bản có thể hình dung như sau:
+A basic flow can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    A[Đối tượng sự kiện trong ứng dụng] --> B[Serializer]
+    A[Event object in application] --> B[Serializer]
     B --> C[ProducerRecord]
     C --> D[Partitioner]
     D --> E[Topic partition]
-    E --> F[Offset được gán khi append]
+    E --> F[Offset assigned on append]
     F --> G[ConsumerRecord]
     G --> H[Deserializer]
-    H --> I[Ứng dụng xử lý sự kiện]
+    H --> I[Application processes event]
 ```
 
-Producer bắt đầu với một đối tượng trong ứng dụng, chẳng hạn `OrderCreated`. Serializer chuyển key và value thành byte. Producer tạo record, chọn partition, rồi gửi dữ liệu đến broker. Broker leader append record vào log của partition và gán offset. Consumer fetch dữ liệu và Kafka client cung cấp một `ConsumerRecord` cho ứng dụng sau khi deserialize key/value.
+The producer starts with an object in the application, such as `OrderCreated`. The serializer converts the key and value into bytes. The producer creates the record, selects a partition, and sends the data to the broker. The partition leader broker appends the record to the partition log and assigns an offset. The consumer fetches the data, and the Kafka client provides a `ConsumerRecord` to the application after deserializing the key/value.
 
-Cần phân biệt hai cách nhìn:
+Two perspectives need to be distinguished:
 
-- **Record trong giao thức/lưu trữ Kafka** chứa các trường dữ liệu như key, value, headers và timestamp. Record được đặt trong record batch.
-- **API của Java client** cung cấp `ProducerRecord` để gửi và `ConsumerRecord` để nhận. API nhận còn có topic, partition, offset và thông tin timestamp để ứng dụng biết record đến từ đâu.
+- **Record in the Kafka protocol/storage** contains data fields such as key, value, headers, and timestamp. Records are placed inside a record batch.
+- **The Java client API** provides `ProducerRecord` for sending and `ConsumerRecord` for receiving. The receiving API also includes topic, partition, offset, and timestamp information so the application knows where the record came from.
 
-Partition và offset là ngữ cảnh vị trí của record trong log Kafka. Chúng không phải là dữ liệu nghiệp vụ mà ứng dụng cần nhúng vào value.
+Partition and offset are the positional context of a record in the Kafka log. They are not business data that the application needs to embed into the value.
 
-## 2. Nhìn tổng thể các thành phần
+## 2. Overview of components
 
-| Thành phần | Vai trò | Câu hỏi cần trả lời khi thiết kế |
+| Component | Role | Design question to answer |
 | --- | --- | --- |
-| `key` | Định danh hoặc phân nhóm record; thường tham gia quyết định partition. | Các sự kiện nào phải đi cùng một partition để giữ thứ tự? |
-| `value` | Payload chính, chứa nội dung sự kiện. | Consumer cần dữ liệu gì để xử lý và phiên bản schema được quản lý ra sao? |
-| `headers` | Metadata phụ đi kèm record dưới dạng cặp key/byte value. | Cần truyền trace ID, loại sự kiện hoặc thông tin schema nào? |
-| `timestamp` | Mốc thời gian của record theo chính sách timestamp của Kafka. | Cần dùng thời gian tạo sự kiện hay thời gian broker ghi nhận? |
-| `partition` | Phân vùng log mà record được ghi vào. | Cần phân phối tải và bảo toàn thứ tự theo khóa nào? |
-| `offset` | Vị trí logic của record trong một partition. | Consumer đã đọc đến đâu và cần tiếp tục từ vị trí nào? |
+| `key` | Identifies or groups records; usually participates in determining the partition. | Which events must go to the same partition to preserve ordering? |
+| `value` | Main payload containing the event content. | What data does the consumer need to process, and how is schema versioning managed? |
+| `headers` | Additional metadata attached to the record as key/byte-value pairs. | What trace ID, event type, or schema information needs to be passed? |
+| `timestamp` | Timestamp of the record according to Kafka's timestamp policy. | Should event creation time or broker log-append time be used? |
+| `partition` | Log partition to which the record is written. | Which key should be used to distribute load and preserve ordering? |
+| `offset` | Logical position of the record within a partition. | How far has the consumer read, and from which position should it resume? |
 
-Ví dụ một sự kiện đơn hàng có thể được mô tả ở mức ứng dụng như sau:
+An example order event can be represented at the application level as follows:
 
 ```json
 {
@@ -63,44 +63,44 @@ Ví dụ một sự kiện đơn hàng có thể được mô tả ở mức ứ
 }
 ```
 
-Đây là cách minh họa để đọc một record, không phải JSON wire format của Kafka. Trong ví dụ, `partition=2` và `offset=105` là metadata do Kafka xác định khi ghi; ứng dụng không tự đặt hai giá trị này trong payload.
+This is an illustrative way to read a record, not Kafka's JSON wire format. In the example, `partition=2` and `offset=105` are metadata determined by Kafka on write; the application does not set these two values inside the payload itself.
 
-## 3. Key: định tuyến và nhận diện sự kiện
+## 3. Key: routing and identifying events
 
-Key là phần dữ liệu tùy chọn được serialize thành byte. Producer có thể dùng key để định tuyến các record liên quan đến cùng một partition. Ví dụ, nếu các thay đổi của một đơn hàng phải được xử lý theo thứ tự, dùng `orderId` làm key thường là lựa chọn phù hợp.
+Key is an optional piece of data serialized into bytes. A producer can use the key to route related records to the same partition. For example, if changes to an order must be processed in order, using `orderId` as the key is usually the appropriate choice.
 
-### Cách partitioner sử dụng key
+### How the partitioner uses the key
 
-Nếu ứng dụng không chỉ định partition cụ thể, producer gọi partitioner để chọn partition. Với partitioner mặc định của Java producer, key đã serialize được băm để xác định partition. Những record có cùng key thường được đưa đến cùng partition khi số partition và cấu hình định tuyến không đổi.
+If the application does not specify a concrete partition, the producer calls the partitioner to choose a partition. With the Java producer's default partitioner, the serialized key is hashed to determine the partition. Records with the same key are usually routed to the same partition as long as the partition count and routing configuration remain unchanged.
 
-Khi key là null, producer có thể sử dụng cơ chế sticky partitioning để gửi nhiều record liên tiếp vào một partition trong một khoảng thời gian, giúp gom batch hiệu quả. Hành vi chính xác phụ thuộc partitioner và phiên bản client; ứng dụng có thể thay partitioner mặc định bằng cấu hình riêng.
+When the key is null, the producer can use sticky partitioning to send multiple consecutive records to one partition over a period of time, enabling efficient batching. Exact behavior depends on the partitioner and client version; the application can replace the default partitioner with a custom configuration.
 
-Ví dụ:
+Example:
 
-| Key | Ý nghĩa | Mục tiêu định tuyến |
+| Key | Meaning | Routing goal |
 | --- | --- | --- |
-| `ORD-1001` | Đơn hàng 1001 | Gom các sự kiện của đơn hàng này vào cùng partition. |
-| `ORD-1002` | Đơn hàng 1002 | Có thể nằm ở partition khác để tăng khả năng xử lý song song. |
-| `CUS-42` | Khách hàng 42 | Phù hợp nếu thứ tự cần bảo toàn theo khách hàng thay vì theo đơn hàng. |
-| `null` | Không có khóa định tuyến | Producer chọn partition theo chiến lược dành cho record không có key. |
+| `ORD-1001` | Order 1001 | Group events for this order into the same partition. |
+| `ORD-1002` | Order 1002 | Can reside in another partition to increase parallel processing. |
+| `CUS-42` | Customer 42 | Suitable if ordering must be preserved per customer instead of per order. |
+| `null` | No routing key | Producer selects a partition using the strategy for keyless records. |
 
-### Chọn key theo bất biến nghiệp vụ
+### Choosing a key by business invariants
 
-Chọn key dựa trên thực thể mà thứ tự sự kiện cần được bảo toàn. Nếu yêu cầu là mọi thay đổi trạng thái của một đơn hàng phải theo đúng trình tự, key nên là `orderId`. Nếu yêu cầu là mọi giao dịch của một tài khoản phải được tuần tự hóa, key có thể là `accountId`.
+Choose the key based on the entity for which event ordering must be preserved. If the requirement is that all state changes of an order follow the exact sequence, the key should be `orderId`. If the requirement is that all transactions of an account be serialized, the key can be `accountId`.
 
-Kafka bảo đảm thứ tự append trong một partition. Kafka không bảo đảm thứ tự tổng thể giữa nhiều partition. Vì vậy, hai sự kiện cùng thuộc một nghiệp vụ nhưng có key khác nhau có thể được xử lý song song và quan sát theo thứ tự khác nhau.
+Kafka guarantees append order within a single partition. Kafka does not guarantee total ordering across multiple partitions. Therefore, two events belonging to the same business process but having different keys may be processed in parallel and observed in a different order.
 
-### Lưu ý khi thay đổi số partition
+### Notes when changing the partition count
 
-Với cách phân vùng dựa trên hash, tăng số partition có thể làm thay đổi partition được chọn cho một key ở các lần gửi sau. Các record cũ vẫn nằm ở partition cũ, trong khi record mới có thể đi sang partition khác. Nếu ứng dụng phụ thuộc vào thứ tự theo key trong thời gian dài, cần lập kế hoạch mở rộng partition và đánh giá tác động đến routing trước khi thay đổi.
+With hash-based partitioning, increasing the partition count can change the partition chosen for a key on subsequent sends. Old records remain in the old partition, while new records may go to a different partition. If the application relies on key-based ordering over a long period, you need to plan partition scaling and evaluate the impact on routing before making changes.
 
-Key cũng có thể tham gia cơ chế log compaction. Với topic bật `cleanup.policy=compact`, Kafka giữ lại giá trị mới nhất theo key trong quá trình compact (cùng các quy tắc về tombstone và retention). Vì thế, key cần ổn định và phản ánh đúng danh tính của thực thể mà topic muốn lưu trạng thái.
+The key can also participate in log compaction. For a topic with `cleanup.policy=compact` enabled, Kafka retains the latest value per key during compaction (along with tombstone and retention rules). Therefore, the key must be stable and accurately reflect the identity of the entity whose state the topic intends to store.
 
-## 4. Value: nội dung chính của sự kiện
+## 4. Value: main content of the event
 
-Value là payload của record, được serializer chuyển thành byte trước khi gửi. Ứng dụng có thể dùng JSON, Avro, Protocol Buffers, String, byte array hoặc định dạng riêng. Kafka lưu byte và không tự hiểu ý nghĩa nghiệp vụ của payload.
+Value is the record's payload, converted into bytes by the serializer before sending. Applications can use JSON, Avro, Protocol Buffers, String, byte array, or a custom format. Kafka stores bytes and does not interpret the business meaning of the payload itself.
 
-Một value tốt nên chứa đủ thông tin để consumer xử lý sự kiện theo hợp đồng đã thống nhất. Ví dụ:
+A good value should contain enough information for the consumer to process the event according to the agreed contract. For example:
 
 ```java
 public record OrderCreated(
@@ -112,34 +112,34 @@ public record OrderCreated(
 ) {}
 ```
 
-Serializer JSON có thể chuyển đối tượng này thành JSON. Consumer cần cấu hình deserializer tương ứng để chuyển byte trở lại thành `OrderCreated`. Producer và consumer phải thống nhất schema, quy tắc tương thích phiên bản và cách xử lý field mới hoặc field bị bỏ.
+A JSON serializer can convert this object into JSON. The consumer must configure a matching deserializer to convert bytes back into `OrderCreated`. Producer and consumer must agree on the schema, version compatibility rules, and how to handle added or removed fields.
 
-### Phân biệt value null và value rỗng
+### Distinguishing null value and empty value
 
-Hai trường hợp sau không giống nhau:
+The following two cases are not the same:
 
-- **Value null**: record không có payload value. Với topic compacted, record có key và value null được dùng làm *tombstone* để đánh dấu key đó cần bị xóa khỏi trạng thái đã compact.
-- **Value rỗng**: value là một mảng byte có độ dài 0. Đây vẫn là một value tồn tại, không phải tombstone.
+- **Null value**: the record has no value payload. For a compacted topic, a record with a key and a null value is used as a *tombstone* to mark that key for deletion from the compacted state.
+- **Empty value**: the value is a byte array of length 0. This is still an existing value, not a tombstone.
 
-Tombstone phải có key để xác định bản ghi nào bị xóa. Tombstone được giữ theo chính sách xóa tombstone của topic trước khi log cleaner có thể loại bỏ nó; consumer cần hiểu rằng việc compact không nhất thiết xóa dữ liệu ngay lập tức. Với topic không bật compaction, value null chỉ là record có payload null và không tự mang ý nghĩa xóa theo key.
+A tombstone must have a key to identify which record is deleted. Tombstones are retained according to the topic's tombstone retention policy before the log cleaner can remove them; consumers must understand that compaction does not necessarily remove data immediately. For topics without compaction enabled, a null value is simply a record with a null payload and does not automatically carry key-deletion semantics.
 
-Không nên đưa mọi dữ liệu lớn vào một record mà không cân nhắc giới hạn kích thước message, bộ nhớ producer/consumer, độ trễ và chi phí replication. Payload nên tập trung vào sự kiện; dữ liệu nhị phân lớn có thể được lưu ở object storage và chỉ đưa tham chiếu cùng metadata cần thiết vào Kafka.
+You should not put arbitrarily large data into a single record without considering message size limits, producer/consumer memory, latency, and replication cost. The payload should focus on the event; large binary data can be stored in object storage with only a reference and necessary metadata placed in Kafka.
 
-## 5. Headers: metadata đi kèm record
+## 5. Headers: metadata attached to a record
 
-Headers cho phép producer đính kèm metadata mà không phải thêm các trường kỹ thuật vào schema value. Trong Java Kafka client, mỗi header có tên dạng chuỗi và giá trị là byte array. Một record có thể có nhiều header cùng tên; do đó không nên giả định tên header luôn duy nhất.
+Headers allow the producer to attach metadata without adding technical fields to the value schema. In the Java Kafka client, each header has a string name and a byte array value. A record can have multiple headers with the same name; therefore, do not assume header names are always unique.
 
-Một số mục đích thường gặp:
+Some common purposes:
 
-- `trace-id` hoặc `correlation-id`: liên kết log và trace giữa các dịch vụ.
-- `event-type`: nhận diện loại sự kiện khi một topic chứa nhiều loại event.
-- `schema-version` hoặc schema ID: hỗ trợ chọn schema/phiên bản phù hợp.
-- `content-type`: mô tả định dạng payload.
-- Metadata phục vụ tích hợp hoặc định tuyến ở tầng ứng dụng.
+- `trace-id` or `correlation-id`: link logs and traces across services.
+- `event-type`: identify the event type when a topic carries multiple event types.
+- `schema-version` or schema ID: help select the appropriate schema/version.
+- `content-type`: describe the payload format.
+- Metadata supporting integration or routing at the application layer.
 
-Headers không thay thế value. Nếu consumer cần dữ liệu để thực hiện nghiệp vụ, dữ liệu đó nên thuộc payload và hợp đồng schema. Headers phù hợp với metadata hỗ trợ truyền tải, quan sát và giải mã.
+Headers do not replace the value. If a consumer needs data to execute business logic, that data should belong in the payload and schema contract. Headers are suitable for metadata supporting transport, observability, and decoding.
 
-Ví dụ thêm header trong Java:
+Example of adding headers in Java:
 
 ```java
 List<Header> headers = List.of(
@@ -152,70 +152,70 @@ List<Header> headers = List.of(
 );
 ```
 
-Ở phía consumer, dùng `lastHeader(name)` nếu chỉ cần giá trị cuối cùng của một header có tên đó. Nếu hợp đồng cho phép nhiều header cùng tên, duyệt toàn bộ `headers(name)` để không bỏ sót giá trị. Header value có thể null; kiểm tra null trước khi chuyển byte thành chuỗi.
+On the consumer side, use `lastHeader(name)` if you only need the last value of a header with that name. If the contract allows multiple headers with the same name, iterate through all `headers(name)` so no value is missed. A header value can be null; check for null before converting bytes to a string.
 
-Không nên dùng headers để chuyển payload lớn hoặc bí mật. Header vẫn là dữ liệu của record, có thể được lưu trong log và truyền qua các broker/consumer; hãy áp dụng chính sách bảo vệ dữ liệu và tránh đưa token, mật khẩu hay thông tin nhạy cảm vào đây.
+Do not use headers to transmit large payloads or secrets. Headers are still part of the record data, can be stored in the log, and are transmitted across brokers/consumers; apply data protection policies and avoid putting tokens, passwords, or sensitive information here.
 
-## 6. Timestamp: thời gian của record
+## 6. Timestamp: time of the record
 
-Timestamp của Kafka được biểu diễn bằng số mili giây tính từ Unix epoch. Cần phân biệt timestamp của record Kafka với trường thời gian nghiệp vụ trong payload, chẳng hạn `occurredAt`.
+Kafka timestamps are represented in milliseconds since the Unix epoch. Distinguish the Kafka record timestamp from business time fields in the payload, such as `occurredAt`.
 
-Kafka hỗ trợ hai loại timestamp thường gặp:
+Kafka supports two common timestamp types:
 
-| Loại | Ý nghĩa |
+| Type | Meaning |
 | --- | --- |
-| `CreateTime` | Thời gian do producer cung cấp. Nếu producer không đặt timestamp tường minh, client thường dùng thời điểm gửi record. |
-| `LogAppendTime` | Thời gian broker ghi record vào log; broker đặt lại timestamp khi append. |
+| `CreateTime` | Time provided by the producer. If the producer does not set a timestamp explicitly, the client usually uses the time the record is sent. |
+| `LogAppendTime` | Time the broker writes the record to the log; the broker overwrites the timestamp on append. |
 
-Chính sách timestamp được điều khiển bởi cấu hình timestamp của topic/broker, thường được gọi là `message.timestamp.type`. Khi cần phân tích độ trễ đầu-cuối, hãy xác định timestamp nào đang được sử dụng. Với `CreateTime`, timestamp có thể bị ảnh hưởng bởi đồng hồ máy producer. Với `LogAppendTime`, thời điểm ghi nhận phản ánh broker append record, nhưng không phải thời điểm nghiệp vụ thực sự xảy ra.
+The timestamp policy is controlled by the topic/broker timestamp configuration, typically called `message.timestamp.type`. When analyzing end-to-end latency, determine which timestamp is being used. With `CreateTime`, the timestamp can be affected by the producer machine's clock. With `LogAppendTime`, the recorded time reflects when the broker appended the record, not when the business event actually occurred.
 
-Ví dụ, đơn hàng được tạo lúc 08:30 nhưng mạng bị gián đoạn và producer gửi thành công lúc 08:32. Trường `occurredAt` trong value có thể giữ 08:30. Timestamp Kafka có thể là 08:30 nếu dùng CreateTime và producer gửi timestamp sự kiện, hoặc gần 08:32 nếu dùng LogAppendTime. Giữ riêng thời gian nghiệp vụ trong payload giúp consumer không mất ngữ nghĩa khi chính sách timestamp thay đổi.
+For example, an order is created at 08:30, but the network is disrupted and the producer sends successfully at 08:32. The `occurredAt` field in the value can keep 08:30. The Kafka timestamp can be 08:30 if `CreateTime` is used and the producer sends the event timestamp, or close to 08:32 if `LogAppendTime` is used. Keeping business time separate in the payload ensures consumers do not lose semantics when the timestamp policy changes.
 
-Timestamp hữu ích cho quan sát độ trễ, xử lý theo thời gian sự kiện và một số thao tác quản trị log. Tuy nhiên, không nên xem nó là đồng hồ thứ tự tuyệt đối giữa nhiều producer; đồng hồ hệ thống có thể lệch và record được ghi vào các partition khác nhau.
+Timestamps are useful for latency observation, event-time processing, and certain log management operations. However, do not treat them as an absolute ordering clock across multiple producers; system clocks can drift and records are written to different partitions.
 
-## 7. Partition: phạm vi lưu trữ và thứ tự
+## 7. Partition: scope of storage and ordering
 
-Topic được chia thành một hoặc nhiều partition. Mỗi partition là một log append-only có thứ tự riêng, được lưu trên broker và có thể được replication sang broker khác. Producer gửi record vào một partition cụ thể hoặc để partitioner lựa chọn.
+A topic is divided into one or more partitions. Each partition is an ordered append-only log, stored on a broker and optionally replicated to other brokers. A producer sends a record to a specific partition or lets the partitioner choose.
 
-Có ba cách phổ biến để xác định partition:
+There are three common ways to determine the partition:
 
-1. Ứng dụng chỉ định partition trong `ProducerRecord`. Cách này hữu ích khi có chiến lược định tuyến riêng, nhưng ứng dụng phải quản lý hệ quả khi topology thay đổi.
-2. Ứng dụng cung cấp key và để partitioner mặc định chọn partition dựa trên key đã serialize.
-3. Ứng dụng không cung cấp key hoặc partition; producer dùng chiến lược phân phối record không key để tận dụng batching và phân phối tải.
+1. The application specifies the partition in `ProducerRecord`. This is useful when there is a custom routing strategy, but the application must manage the consequences when topology changes.
+2. The application provides a key and lets the default partitioner choose the partition based on the serialized key.
+3. The application provides neither key nor partition; the producer uses the keyless distribution strategy to leverage batching and load distribution.
 
-Partition quyết định phạm vi thứ tự. Nếu các record của một đơn hàng cùng vào partition 2, Kafka giữ thứ tự append của chúng trong partition 2. Consumer group có thể phân phối các partition cho nhiều consumer để xử lý song song, nhưng một partition tại một thời điểm chỉ được gán cho tối đa một consumer trong cùng group.
+Partition defines the scope of ordering. If all records of an order go into partition 2, Kafka preserves their append order within partition 2. A consumer group can distribute partitions across multiple consumers for parallel processing, but a single partition at any given time is assigned to at most one consumer in the same group.
 
-Số partition là quyết định kiến trúc: quá ít partition có thể giới hạn khả năng song song; quá nhiều partition làm tăng metadata, file log, chi phí recovery và tải quản trị. Chọn số partition dựa trên throughput mục tiêu, số consumer cần chạy song song, kích thước dữ liệu và khả năng vận hành.
+The partition count is an architectural decision: too few partitions can limit parallelism; too many partitions increase metadata, log files, recovery cost, and operational overhead. Choose the partition count based on target throughput, number of parallel consumers needed, data size, and operational capacity.
 
-## 8. Offset: vị trí record trong một partition
+## 8. Offset: record position within a partition
 
-Offset là số thứ tự logic được Kafka gán cho record khi append vào partition. Offset chỉ có ý nghĩa trong phạm vi một partition. Vì vậy, `partition=2, offset=105` xác định vị trí cụ thể; chỉ nói `offset=105` thì chưa đủ để xác định record trong toàn cluster.
+Offset is a logical sequence number assigned by Kafka to a record when appended to a partition. An offset only has meaning within the scope of a single partition. Thus, `partition=2, offset=105` identifies a specific position; saying only `offset=105` is not enough to identify a record across the entire cluster.
 
-Ví dụ:
+Example:
 
-| Partition | Các offset minh họa |
+| Partition | Illustrative offsets |
 | --- | --- |
 | 0 | 0, 1, 2, 3, 4 |
 | 1 | 0, 1, 2 |
 | 2 | 0, 1, 2, 3 |
 
-Offset giữa các partition không tạo thành một dãy toàn cục. Record mới trong partition nhận offset tăng dần theo log của partition đó. Consumer dùng offset để theo dõi vị trí đọc và khôi phục tiến trình sau khi restart hoặc rebalance.
+Offsets across partitions do not form a global sequence. New records in a partition receive monotonically increasing offsets in that partition's log. Consumers use offsets to track read position and resume progress after a restart or rebalance.
 
-### Offset đã đọc và offset commit
+### Read offset vs. committed offset
 
-Trong Kafka consumer, `ConsumerRecord.offset()` là offset của record đang được xử lý. Offset được commit cho consumer group thường biểu thị vị trí tiếp theo cần đọc. Nếu xử lý thành công record offset 105 và muốn tiếp tục từ record kế tiếp, consumer commit offset 106.
+In a Kafka consumer, `ConsumerRecord.offset()` is the offset of the record currently being processed. The offset committed for a consumer group usually represents the next position to read. If the consumer successfully processes the record at offset 105 and wants to continue from the next record, it commits offset 106.
 
-Commit quá sớm có thể làm mất xử lý: ứng dụng commit offset rồi crash trước khi hoàn tất side effect, khi khởi động lại consumer sẽ tiếp tục sau record đó. Commit quá muộn có thể khiến record được xử lý lại sau crash. Vì thế, consumer cần chọn chiến lược commit phù hợp với yêu cầu at-least-once, at-most-once hoặc phối hợp transaction/idempotency cho luồng xử lý.
+Committing too early can lose processing: the application commits the offset and then crashes before completing side effects, so upon restart the consumer continues past that record. Committing too late can cause records to be reprocessed after a crash. Therefore, the consumer must choose a commit strategy aligned with at-least-once, at-most-once requirements, or combine transactions/idempotency for the processing pipeline.
 
-### Vì sao offset có thể không liên tục?
+### Why can offsets be non-contiguous?
 
-Consumer không nên giả định các offset nhìn thấy luôn liên tiếp. Có thể xuất hiện khoảng trống do log compaction loại bỏ record cũ, do record thuộc transaction bị abort hoặc do các control record và cơ chế nội bộ của log. Với `read_committed`, consumer chỉ nhận record thuộc transaction đã commit và có thể bỏ qua dữ liệu chưa được phép hiển thị. Việc thấy offset nhảy không tự động có nghĩa là dữ liệu đang bị mất.
+Consumers should not assume observed offsets are always contiguous. Gaps can appear due to log compaction removing old records, aborted transactional records, or control records and internal log mechanisms. With `read_committed`, consumers only receive records belonging to committed transactions and may skip data not yet visible. Seeing an offset jump does not automatically mean data is being lost.
 
-Các mốc như log start offset, high watermark và last stable offset phục vụ những mục đích khác nhau trong quản lý log và đọc dữ liệu. Khi debug lag hoặc retention, cần phân biệt offset hiện tại của consumer với các mốc của partition, thay vì chỉ so sánh một con số.
+Markers such as log start offset, high watermark, and last stable offset serve different purposes in log management and reading data. When debugging lag or retention, distinguish the consumer's current offset from partition watermarks instead of simply comparing a single number.
 
-## 9. Ví dụ gửi và nhận record bằng Spring Kafka
+## 9. Example of sending and receiving records with Spring Kafka
 
-Ví dụ sau dùng Spring Kafka 3.x, với `KafkaTemplate` và `CompletableFuture`. Ứng dụng đã cấu hình serializer/deserializer JSON phù hợp cho `OrderCreated`.
+The following example uses Spring Kafka 3.x with `KafkaTemplate` and `CompletableFuture`. The application has configured an appropriate JSON serializer/deserializer for `OrderCreated`.
 
 ### Producer
 
@@ -255,7 +255,7 @@ public class OrderEventPublisher {
         ProducerRecord<String, OrderCreated> record =
             new ProducerRecord<>(
                 "orders",
-                null, // Để partitioner chọn partition theo key
+                null, // Let the partitioner choose the partition by key
                 event.occurredAt().toEpochMilli(),
                 event.orderId(),
                 event,
@@ -267,21 +267,21 @@ public class OrderEventPublisher {
 }
 ```
 
-Ở đây:
+Here:
 
-- `event.orderId()` là key để các sự kiện của cùng đơn hàng được định tuyến nhất quán theo partitioner mặc định.
-- `event` là value được serializer chuyển thành byte.
-- Headers chứa loại event, trace ID và phiên bản schema.
-- Timestamp producer truyền vào là `occurredAt`; broker có thể giữ hoặc ghi đè tùy chính sách timestamp.
-- Partition được để null để producer tự chọn. Offset chỉ có sau khi broker append thành công.
+- `event.orderId()` is the key so events of the same order are consistently routed by the default partitioner.
+- `event` is the value converted into bytes by the serializer.
+- Headers contain event type, trace ID, and schema version.
+- The timestamp passed by the producer is `occurredAt`; the broker may preserve or overwrite it depending on the timestamp policy.
+- Partition is left null so the producer chooses automatically. Offset is only available after the broker appends successfully.
 
-Ứng dụng cần quan sát kết quả gửi. Với Spring Kafka 3.x, có thể xử lý future như sau:
+The application needs to observe the send result. With Spring Kafka 3.x, the future can be handled as follows:
 
 ```java
 publisher.publish(event, traceId)
     .whenComplete((result, error) -> {
         if (error != null) {
-            log.error("Không gửi được OrderCreated", error);
+            log.error("Failed to send OrderCreated", error);
             return;
         }
 
@@ -294,7 +294,7 @@ publisher.publish(event, traceId)
     });
 ```
 
-Không xem việc gọi `send()` là bằng chứng record đã được ghi thành công. Chỉ khi future hoàn tất thành công mới có metadata xác nhận từ broker theo cấu hình producer hiện tại. Nếu dùng Spring Kafka phiên bản cũ hơn, kiểu future trả về có thể khác.
+Do not treat calling `send()` as proof that the record was successfully written. Only when the future completes successfully do you have acknowledgment metadata from the broker under the current producer configuration. If using an older version of Spring Kafka, the returned future type may differ.
 
 ### Consumer
 
@@ -320,7 +320,7 @@ public class OrderEventListener {
         OrderCreated event = record.value();
 
         log.info(
-            "Nhận orderId={}, partition={}, offset={}, timestamp={}, traceId={}",
+            "Received orderId={}, partition={}, offset={}, timestamp={}, traceId={}",
             event.orderId(),
             record.partition(),
             record.offset(),
@@ -328,16 +328,16 @@ public class OrderEventListener {
             traceId
         );
 
-        // Thực hiện xử lý nghiệp vụ và quản lý commit theo chiến lược của ứng dụng.
+        // Execute business processing and manage commit according to the application's strategy.
     }
 }
 ```
 
-Consumer nhận được key/value đã deserialize cùng metadata về topic, partition, offset và timestamp. Header được truy xuất riêng. Nếu topic chứa nhiều loại event, listener cần kiểm tra loại sự kiện và schema trước khi ép kiểu hoặc xử lý payload.
+The consumer receives the deserialized key/value along with metadata about topic, partition, offset, and timestamp. Headers are accessed separately. If the topic contains multiple event types, the listener must check the event type and schema before casting or processing the payload.
 
-## 10. Cấu hình serializer và deserializer
+## 10. Configuring serializers and deserializers
 
-Key và value được lưu dưới dạng byte, vì vậy producer và consumer phải thống nhất cách chuyển đổi. Ví dụ cấu hình cơ bản cho String key và JSON value trong Spring Boot:
+Key and value are stored as bytes, so the producer and consumer must agree on how to convert them. Example basic configuration for a String key and JSON value in Spring Boot:
 
 ```yaml
 spring:
@@ -352,38 +352,38 @@ spring:
         spring.json.trusted.packages: com.example.orders
 ```
 
-Đây là ví dụ cấu hình khởi đầu. Ứng dụng thực tế cần cấu hình kiểu đích/default type và chính sách trusted packages phù hợp với phiên bản Spring Kafka, đồng thời tránh tin cậy mọi package một cách tùy tiện. Khi dùng schema registry hoặc Avro/Protobuf, serializer và deserializer tương ứng phải cùng tuân theo hợp đồng schema.
+This is a starter configuration example. A real application needs to configure the target/default type and trusted packages policy appropriate for the Spring Kafka version, while avoiding blindly trusting all packages. When using a schema registry or Avro/Protobuf, the corresponding serializer and deserializer must adhere to the same schema contract.
 
-Headers thường được giữ ở dạng byte. Nếu gửi chuỗi UTF-8, consumer cần dùng cùng charset để giải mã. Không được giả định mọi header value đều là chuỗi; một số tích hợp dùng byte format riêng hoặc schema ID dạng nhị phân.
+Headers are typically kept as bytes. If sending UTF-8 strings, the consumer must use the same charset to decode them. Do not assume every header value is a string; some integrations use custom byte formats or binary schema IDs.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Dùng key ngẫu nhiên cho sự kiện cần giữ thứ tự theo thực thể | Sự kiện của cùng thực thể có thể nằm ở nhiều partition. | Chọn key theo định danh của thực thể cần tuần tự hóa. |
-| Dùng null key cho mọi record dù cần thứ tự theo đơn hàng | Partitioner không có căn cứ định tuyến theo đơn hàng. | Gửi key ổn định như `orderId`. |
-| Cho rằng offset là duy nhất toàn cluster | Có thể xác định nhầm record khi tra cứu hoặc log. | Luôn ghi nhận cặp topic, partition, offset. |
-| Coi timestamp Kafka là thời gian nghiệp vụ | Sai lệch khi broker dùng LogAppendTime hoặc đồng hồ producer lệch. | Giữ `occurredAt` trong payload và hiểu loại timestamp Kafka. |
-| Dùng headers thay cho payload | Consumer thiếu dữ liệu nghiệp vụ hoặc phụ thuộc metadata không được quản lý schema. | Đặt dữ liệu nghiệp vụ trong value; chỉ dùng headers cho metadata phụ trợ. |
-| Coi value rỗng và value null là giống nhau | Có thể phát sinh tombstone ngoài ý muốn hoặc không xóa được key cần xóa. | Kiểm tra null riêng biệt và hiểu chính sách compaction. |
-| Commit offset trước khi xử lý xong | Có thể bỏ qua sự kiện sau khi ứng dụng crash. | Chọn thời điểm commit phù hợp và làm side effect idempotent. |
-| Tăng partition mà không đánh giá key routing | Các sự kiện mới của cùng key có thể chuyển sang partition khác. | Lập kế hoạch mở rộng và đánh giá yêu cầu thứ tự theo key. |
+| Using a random key for events that need ordering per entity | Events of the same entity may end up in different partitions. | Choose a key based on the identifier of the entity to serialize. |
+| Using a null key for all records even when order-level ordering is needed | The partitioner has no basis to route by order. | Send a stable key such as `orderId`. |
+| Assuming offset is unique across the cluster | Records may be misidentified in lookups or logs. | Always record the `(topic, partition, offset)` tuple. |
+| Treating Kafka timestamp as business time | Inaccuracy when the broker uses `LogAppendTime` or producer clocks drift. | Keep `occurredAt` in the payload and understand the Kafka timestamp type. |
+| Using headers instead of payload | Consumers miss business data or depend on schema-less metadata. | Place business data in the value; use headers only for auxiliary metadata. |
+| Treating empty value and null value as identical | May produce unintended tombstones or fail to delete the intended key. | Check for null separately and understand the compaction policy. |
+| Committing offset before processing completes | Events may be skipped after an application crash. | Choose an appropriate commit point and make side effects idempotent. |
+| Increasing partitions without evaluating key routing | New events for the same key may move to a different partition. | Plan scaling and evaluate key-ordering requirements. |
 
-## 12. Thực hành: theo dấu một sự kiện qua producer và consumer
+## 12. Practice: tracing an event through producer and consumer
 
-Tạo một topic thử nghiệm `orders-lab` có ít nhất ba partition. Viết producer gửi các sự kiện cho hai đơn hàng với key lần lượt là `ORD-1001` và `ORD-1002`. Mỗi sự kiện nên có value JSON, header `trace-id`, `event-type` và timestamp được đặt rõ ràng.
+Create a test topic `orders-lab` with at least three partitions. Write a producer that sends events for two orders with keys `ORD-1001` and `ORD-1002`, respectively. Each event should have a JSON value, `trace-id` header, `event-type` header, and an explicitly set timestamp.
 
-Thực hiện lần lượt:
+Perform sequentially:
 
-1. Gửi nhiều sự kiện cập nhật trạng thái cho `ORD-1001`, rồi gửi sự kiện cho `ORD-1002`.
-2. Ghi lại metadata trả về từ producer: topic, partition, offset và timestamp.
-3. Dùng consumer group riêng để đọc topic. In key, value, headers, partition, offset và timestamp của từng record.
-4. Kiểm tra các record cùng key có đi vào cùng partition hay không và thứ tự offset của chúng trong partition.
-5. Khởi động lại consumer để quan sát cách group tiếp tục từ committed offset.
-6. Thử gửi value null cho một key trên topic compacted trong môi trường thử nghiệm; quan sát ý nghĩa tombstone và lưu ý rằng log cleaner không nhất thiết xóa record ngay lập tức.
-7. Thử thay đổi số partition trên topic thử nghiệm và quan sát cách key được định tuyến ở các lần gửi mới. Không dùng thao tác này trên topic production khi chưa đánh giá tác động.
+1. Send multiple status update events for `ORD-1001`, then send events for `ORD-1002`.
+2. Record the metadata returned by the producer: topic, partition, offset, and timestamp.
+3. Use a separate consumer group to read the topic. Print the key, value, headers, partition, offset, and timestamp of each record.
+4. Verify whether records with the same key go to the same partition and check their offset order within the partition.
+5. Restart the consumer to observe how the group resumes from the committed offset.
+6. Try sending a null value for a key on a compacted topic in the test environment; observe tombstone semantics and note that the log cleaner does not necessarily delete the record immediately.
+7. Try changing the partition count on the test topic and observe how keys are routed on new sends. Do not perform this operation on a production topic without evaluating the impact.
 
-Mẫu bảng ghi kết quả:
+Result recording table template:
 
 | Key | Event type | Partition | Offset | Timestamp type/time | Trace ID |
 | --- | --- | ---: | ---: | --- | --- |
@@ -391,17 +391,16 @@ Mẫu bảng ghi kết quả:
 | ORD-1001 | OrderPaid | — | — | — | — |
 | ORD-1002 | OrderCreated | — | — | — | — |
 
-Điền kết quả thực tế từ lần chạy. Không tự giả định hai key khác nhau chắc chắn nằm ở hai partition khác nhau; kết quả phụ thuộc partitioner, số partition và hash của key.
+Fill in the actual results from your run. Do not assume two different keys will necessarily land in two different partitions; the outcome depends on the partitioner, partition count, and key hash.
 
-## 13. Những điểm cần nhớ
+## 13. Key takeaways
 
-- Key giúp định tuyến và xác định phạm vi thứ tự; chọn key theo thực thể mà nghiệp vụ cần xử lý tuần tự.
-- Value chứa payload sự kiện và được serialize thành byte; producer/consumer phải thống nhất schema và serializer.
-- Headers mang metadata dạng byte, có thể có nhiều header cùng tên; chúng không thay thế dữ liệu nghiệp vụ trong value.
-- Timestamp Kafka có thể là CreateTime hoặc LogAppendTime. Giữ thời gian nghiệp vụ riêng trong payload nếu cần ngữ nghĩa ổn định.
-- Partition là phạm vi log có thứ tự. Kafka không tạo thứ tự toàn cục giữa các partition.
-- Offset là vị trí trong một partition, không phải số thứ tự toàn cluster. Offset commit của consumer group biểu thị vị trí tiếp theo cần đọc.
-- Khi quan sát offset có khoảng trống, hãy xét compaction, transaction và trạng thái log trước khi kết luận dữ liệu bị mất.
+- Key drives routing and defines ordering scope; choose the key based on the entity that business logic requires to be processed sequentially.
+- Value carries the event payload and is serialized into bytes; producer/consumer must agree on the schema and serializers.
+- Headers carry byte-format metadata, and multiple headers can share the same name; they do not replace business data in the value.
+- Kafka timestamp can be `CreateTime` or `LogAppendTime`. Keep business time separate in the payload when stable semantics are needed.
+- Partition is the scope of an ordered log. Kafka does not provide global ordering across partitions.
+- Offset is the position within a single partition, not a cluster-wide sequence number. A consumer group's committed offset represents the next position to read.
+- When observing gaps in offsets, consider compaction, transactions, and log state before concluding data is lost.
 
-Một record Kafka không chỉ là một payload. Key quyết định cách các sự kiện liên quan được nhóm lại, value mang nội dung nghiệp vụ, headers hỗ trợ truyền metadata, timestamp cung cấp mốc thời gian, còn partition và offset xác định vị trí cùng thứ tự trong log. Thiết kế đúng các thành phần này giúp hệ thống event streaming bằng Kafka có thể mở rộng, truy vết và xử lý sự kiện đáng tin cậy.
-
+A Kafka record is more than just a payload. The key determines how related events are grouped, the value carries the business content, headers help pass metadata, the timestamp provides a time reference, while partition and offset establish position and order in the log. Designing these components properly makes a Kafka event streaming system scalable, traceable, and reliable in event processing.

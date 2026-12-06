@@ -1,53 +1,53 @@
-# Phân biệt làm mới view với đi vào state lần nữa
+# Distinguishing View Refresh From Re-entering a State
 
-Trong chương **Vòng đời thực thi**, bài này làm rõ một khác biệt quan trọng khi xây dựng ứng dụng bằng **Spring Web Flow**: một `view-state` có thể hiển thị lại nhiều lần trong cùng một lần đi vào state, hoặc flow có thể rời state rồi đi vào chính state đó một lần nữa. Hai tình huống có vẻ giống nhau trên giao diện nhưng kích hoạt các phần khác nhau của vòng đời.
+In the **Execution Lifecycle** chapter, this lesson clarifies an important distinction when building applications with **Spring Web Flow**: a `view-state` can render multiple times during a single state entry, or the flow can exit a state and enter that same state again. Both situations look similar in the UI yet trigger different parts of the lifecycle.
 
-Phân biệt đúng hai tình huống giúp đặt hành động vào đúng thời điểm, tránh tải dữ liệu quá nhiều lần, tạo bản ghi trùng hoặc thực hiện side effect ngoài ý muốn. Đây là một phần trong mục tiêu của module `SPRING_WEB_FLOW`: điều phối hành trình nhiều bước qua state, event, transition và subflow, đồng thời quản lý binding, validation, scope, phiên, tích hợp Spring MVC, kiểm thử và phục hồi lỗi.
+Accurately distinguishing the two situations helps place actions at the right point, avoiding excessive data reloading, duplicate records, or unintended side effects. This aligns with the `SPRING_WEB_FLOW` module's goal: orchestrating multi-step journeys through states, events, transitions, and subflows while managing binding, validation, scopes, sessions, Spring MVC integration, testing, and error recovery.
 
-## 1. Một view-state có thể được render nhiều lần
+## 1. A `view-state` Can Render Multiple Times
 
-Flow là định nghĩa quy trình; flow execution là một lần chạy cụ thể của định nghĩa đó. Trong một execution, flow đang ở một state tại một thời điểm. Với `view-state`, flow hiển thị view rồi tạm dừng để chờ người dùng gửi event hoặc request tiếp theo.
+A flow is a process definition; a flow execution is a specific run of that definition. Inside an execution, the flow resides in one state at a time. For a `view-state`, the flow renders a view and pauses to wait for the user to submit the next event or request.
 
-Điểm cần nhớ là **render view không đồng nghĩa với đi vào state**. Khi flow đã ở trong một `view-state`, view có thể được render lại mà state hiện tại vẫn giữ nguyên. Ví dụ thường gặp:
+The key point is that **rendering a view is not the same as entering a state**. When a flow is already inside a `view-state`, the view can be re-rendered while the current state remains unchanged. Common examples:
 
-- Người dùng gửi form nhưng dữ liệu không vượt qua binding hoặc validation, nên flow hiển thị lại form để sửa.
-- Một request yêu cầu flow hiển thị lại view hiện tại.
-- View được render lại sau khi một thao tác chỉ cập nhật dữ liệu trình bày.
+- The user submits a form whose data fails binding or validation, so the flow re-displays the form to correct.
+- A request asks the flow to re-display the current view.
+- The view re-renders after an operation that updates only presentation data.
 
-Trong các trường hợp render lại mà không có transition rời state, flow vẫn ở state cũ. Vì thế action gắn với lúc vào state không chạy lại; action gắn với lúc render sẽ chạy khi view được chuẩn bị hiển thị lần nữa.
+When re-rendering occurs without a transition leaving the state, the flow stays in the old state. Therefore, actions tied to state entry do not run again; actions tied to rendering run when the view is prepared for display again.
 
-## 2. Ba hook cần phân biệt
+## 2. Three Hooks to Distinguish
 
-Spring Web Flow cung cấp ba hook thường dùng để xử lý vòng đời của state:
+Spring Web Flow provides three hooks commonly used to manage a state's lifecycle:
 
-| Hook | Thời điểm chạy | Cách sử dụng phù hợp |
+| Hook | When it runs | Appropriate usage |
 | --- | --- | --- |
-| `on-entry` | Khi flow đi vào state. Chạy khi state được kích hoạt, kể cả khi transition quay lại chính state đó. | Chuẩn bị dữ liệu hoặc khởi tạo trạng thái chỉ cần làm khi bắt đầu một lượt ở state. |
-| `on-render` | Mỗi lần `view-state` chuẩn bị render view. | Chuẩn bị dữ liệu hiển thị cần có mỗi lần render, chẳng hạn danh sách lựa chọn mới nhất hoặc thông tin trình bày. |
-| `on-exit` | Khi flow rời state để chuyển sang state khác, kể cả self-transition. | Giải phóng tài nguyên tạm hoặc ghi nhận việc rời state khi nghiệp vụ cần. |
+| `on-entry` | When the flow enters the state. Runs whenever the state is activated, including when a transition returns to the same state. | Preparing data or initializing state needed only at the start of a stay in the state. |
+| `on-render` | Every time the `view-state` prepares to render the view. | Preparing display data needed on every render, such as fresh option lists or presentation details. |
+| `on-exit` | When the flow leaves the state to move to another state, including a self-transition. | Releasing temporary resources or recording state exit when business rules require it. |
 
-`on-entry` và `on-exit` thuộc vòng đời state. `on-render` gắn với việc render của `view-state`; nó không phải hook thay thế cho entry action và không chạy khi flow đang ở một action state mà không render view.
+`on-entry` and `on-exit` belong to the state lifecycle. `on-render` is tied to rendering a `view-state`; it is not a replacement for entry actions and does not run when a flow is in an action state without rendering a view.
 
-Vòng đời điển hình của một view state:
+Typical lifecycle of a `view-state`:
 
 ```mermaid
 flowchart TD
-    A[Flow đi vào view-state] --> B[on-entry]
+    A[Flow enters view-state] --> B[on-entry]
     B --> C[on-render]
-    C --> D[Hiển thị view và chờ request]
-    D --> E{Request tiếp theo}
-    E -->|Render lại, vẫn ở state hiện tại| C
-    E -->|Transition sang state khác| F[on-exit]
-    F --> G[Đi vào state đích]
-    E -->|Self-transition về chính state| F
-    G --> H[on-entry của state đích]
+    C --> D[Display view and wait for request]
+    D --> E{Next request}
+    E -->|Re-render, stay in current state| C
+    E -->|Transition to another state| F[on-exit]
+    F --> G[Enter target state]
+    E -->|Self-transition back to same state| F
+    G --> H[Target state on-entry]
 ```
 
-Sơ đồ thể hiện thứ tự khái niệm. Khi đi vào một `view-state` mới, flow chạy entry action rồi chuẩn bị render view. Khi view được render lại mà không rời state, flow chạy phần render tương ứng. Khi transition rời state, exit action chạy trước khi state đích được kích hoạt.
+The diagram shows the conceptual order. When entering a new `view-state`, the flow runs entry actions and prepares to render the view. When re-rendering the view without leaving the state, the flow runs the corresponding render actions. When a transition leaves the state, exit actions run before the target state becomes active.
 
-## 3. Ví dụ: màn hình chọn khung giờ
+## 3. Example: Time Slot Selection Screen
 
-Giả sử flow đặt lịch có màn hình `chooseSlot`. Khi vào màn hình, ứng dụng tải các khung giờ còn trống. Mỗi lần view được render, ứng dụng chuẩn bị thêm thông tin hiển thị như ghi chú về múi giờ hoặc thời gian cập nhật.
+Suppose a booking flow has a `chooseSlot` screen. Upon entering the screen, the application loads available time slots. Each time the view renders, the application prepares extra display information such as timezone notes or update timestamps.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -80,81 +80,81 @@ Giả sử flow đặt lịch có màn hình `chooseSlot`. Khi vào màn hình, 
 </flow>
 ```
 
-Các bean `slotService`, `stateAudit` và dữ liệu `flowScope.booking` là thành phần của ứng dụng, cần được đăng ký hoặc khởi tạo trong Spring context/flow phù hợp.
+`slotService`, `stateAudit`, and `flowScope.booking` are application components that must be registered or initialized in the appropriate Spring context/flow.
 
-Ở đây có hai kiểu hành vi:
+Two distinct behaviors appear here:
 
-- Nếu `chooseSlot` chỉ được render lại trong khi flow vẫn ở state này, `on-render` chạy lại. `on-entry` không chạy lại, nên danh sách `availableSlots` được giữ trong `viewScope` từ lần vào state hiện tại.
-- Nếu người dùng phát event `refresh` và transition có đích `chooseSlot`, đây là **self-transition**. Flow rời `chooseSlot`, chạy `on-exit`, sau đó vào lại `chooseSlot`, chạy `on-entry` và chuẩn bị render view. Danh sách khung giờ được tải lại.
+- If `chooseSlot` merely re-renders while the flow stays in this state, `on-render` runs again. `on-entry` does not re-run, so `availableSlots` stays in `viewScope` from the current state entry.
+- If the user fires `refresh` and the transition targets `chooseSlot`, that is a **self-transition**. The flow leaves `chooseSlot`, runs `on-exit`, then re-enters `chooseSlot`, runs `on-entry`, and prepares to render the view. The time slot list is reloaded.
 
-Nếu người dùng chọn `continue`, flow rời `chooseSlot` để vào `review`. `on-exit` của `chooseSlot` chạy; entry và render của `review` sẽ được xử lý theo cấu hình state đó. Nếu người dùng quay lại bằng event `back`, flow đi vào `chooseSlot` lần nữa và `on-entry` của state này chạy lại.
+If the user chooses `continue`, the flow leaves `chooseSlot` to enter `review`. `chooseSlot`'s `on-exit` runs; `review`'s entry and render run per that state's configuration. If the user returns via `back`, the flow enters `chooseSlot` once more and its `on-entry` executes again.
 
-Trong JSP, view có thể đọc dữ liệu thuộc view scope, ví dụ `${viewScope.availableSlots}` và `${viewScope.displayHints}`. Dữ liệu nghiệp vụ cần giữ qua nhiều state nên nằm trong `flowScope` hoặc được lưu qua service; dữ liệu chỉ phục vụ màn hình hiện tại phù hợp hơn với `viewScope`.
+In JSP, the view can read view-scoped data such as `${viewScope.availableSlots}` and `${viewScope.displayHints}`. Business data needed across multiple states belongs in `flowScope` or persisted via a service; data serving only the current screen fits `viewScope`.
 
-## 4. So sánh các tình huống theo thứ tự chạy
+## 4. Comparing Scenarios by Execution Order
 
-| Tình huống | `on-exit` của state hiện tại | `on-entry` của state hiện tại | `on-render` của view-state hiện tại |
+| Scenario | Current state `on-exit` | Current state `on-entry` | Current `view-state` `on-render` |
 | --- | --- | --- | --- |
-| Lần đầu đi vào view-state | Không | Có | Có khi view được render |
-| Render lại view, không rời state | Không | Không | Có |
-| Validation thất bại và hiển thị lại cùng view | Không | Không | Có |
-| Transition sang state khác | Có | Không còn là entry của state cũ; state đích chạy entry của nó | Không render lại view của state cũ; view state đích có render riêng |
-| Self-transition về cùng state | Có | Có | Có sau khi state được vào lại và view được render |
+| First entry into `view-state` | No | Yes | Yes when view renders |
+| Re-render view without leaving state | No | No | Yes |
+| Validation fails and re-displays same view | No | No | Yes |
+| Transition to another state | Yes | No longer old state's entry; target state runs its entry | Old state view does not re-render; target view-state renders separately |
+| Self-transition back to same state | Yes | Yes | Yes after state re-entry and view render |
 
-Một ví dụ cụ thể giúp tránh nhầm lẫn: người dùng mở màn hình chọn giờ, nhập dữ liệu sai và gửi form. Nếu validation ngăn transition, flow vẫn ở `chooseSlot`; việc render lại form không làm `on-entry` chạy lần nữa. Ngược lại, nếu người dùng chọn nút **Tải lại khung giờ** được ánh xạ đến event `refresh` với transition quay về `chooseSlot`, flow rời rồi vào lại state. Cả `on-exit` và `on-entry` đều được thực hiện.
+A concrete example prevents confusion: a user opens the slot selection screen, enters invalid data, and submits the form. When validation blocks the transition, the flow stays in `chooseSlot`; re-rendering the form does not trigger `on-entry` again. Conversely, if the user clicks a **Reload Time Slots** button mapped to event `refresh` with a transition pointing back to `chooseSlot`, the flow leaves and re-enters the state. Both `on-exit` and `on-entry` execute.
 
-## 5. Chọn vị trí đặt logic
+## 5. Choosing Where to Place Logic
 
-Hãy chọn hook theo yêu cầu về thời điểm chạy:
+Pick the hook based on execution timing requirements:
 
-**Đặt trong `on-entry` khi dữ liệu cần được chuẩn bị mỗi lần bắt đầu một lượt ở state.** Ví dụ tải danh sách khung giờ khi người dùng lần đầu vào màn hình hoặc khi họ quay lại màn hình sau bước review. Nếu người dùng chỉ xem lại cùng view vì lỗi validation, không cần tải lại toàn bộ dữ liệu theo cách này.
+**Place in `on-entry` when data must be prepared once at the start of a stay in the state.** For example, loading the slot list when the user first reaches the screen or returns from the review step. If the user only views the same form again due to a validation error, there is no need to reload everything this way.
 
-**Đặt trong `on-render` khi dữ liệu cần được chuẩn bị mỗi lần view được hiển thị.** Hook này thích hợp cho dữ liệu trình bày có thể thay đổi giữa hai lần render. Vì nó có thể chạy nhiều lần trong một state, hãy giữ action ngắn, có thể chạy lặp và ưu tiên đọc dữ liệu. Không gửi email, thu tiền, tạo đơn hoặc giữ chỗ trong `on-render`.
+**Place in `on-render` when data must be prepared every time the view is displayed.** This hook fits presentation data that may change between renders. Because it can run multiple times within a state, keep actions short, repeatable, and read-focused. Never send emails, charge money, create orders, or reserve slots in `on-render`.
 
-**Đặt trong `on-exit` khi cần phản ứng với việc rời state.** Có thể dùng để giải phóng tài nguyên tạm hoặc ghi nhận dấu mốc kỹ thuật. Nếu thao tác dọn dẹp có thể được gọi lại, hãy thiết kế nó an toàn khi lặp. Không dùng `on-exit` làm cơ chế duy nhất để bảo đảm một nghiệp vụ quan trọng đã hoàn tất.
+**Place in `on-exit` when reacting to leaving the state.** It can release temporary resources or record technical milestones. If cleanup can be called again, make it safe to repeat. Never rely on `on-exit` as the sole mechanism guaranteeing a critical business operation completed.
 
-**Đặt nghiệp vụ có side effect trong service/action phù hợp với transition.** Các thao tác như xác nhận lịch, tạo giao dịch, thu tiền hoặc gửi thông báo cần được gọi tại bước nghiệp vụ có chủ đích. Service cần kiểm tra điều kiện hiện tại và hỗ trợ idempotency khi request có thể được gửi lại. Lifecycle hook không phải cơ chế đảm bảo một thao tác chỉ chạy đúng một lần trong mọi tình huống lỗi hoặc phục hồi session.
+**Place side-effecting business logic in services/actions tied to transitions.** Operations like confirming an appointment, creating a transaction, charging payment, or sending notifications should be invoked at intentional business steps. Services must check current conditions and support idempotency when requests may be re-sent. Lifecycle hooks do not guarantee an operation runs once across every error or session-recovery scenario.
 
-## 6. Ảnh hưởng của scope khi vào lại state
+## 6. Impact of Scopes When Re-entering a State
 
-Phân biệt render và entry còn quan trọng vì dữ liệu trong các scope có vòng đời khác nhau:
+Distinguishing render from entry also matters because data across scopes has different lifetimes:
 
-| Scope | Khi view chỉ render lại | Khi flow rời rồi vào lại view-state |
+| Scope | When the view only re-renders | When the flow leaves and re-enters the `view-state` |
 | --- | --- | --- |
-| `requestScope` | Dữ liệu của request mới được tạo theo request đó. | Request mới cũng có request scope mới. |
-| `viewScope` | Vẫn thuộc lượt hiện tại của view-state. | Lượt view-state mới được tạo; không nên dựa vào dữ liệu view scope cũ để giữ nghiệp vụ. |
-| `flowScope` | Tiếp tục tồn tại trong flow execution. | Tiếp tục tồn tại trong cùng flow execution, trừ khi ứng dụng chủ động thay đổi hoặc kết thúc flow. |
-| `conversationScope` | Tiếp tục tồn tại trong conversation của flow. | Tiếp tục được chia sẻ theo vòng đời conversation, bao gồm các subflow liên quan. |
+| `requestScope` | New request data created for that request. | New request also gets a fresh request scope. |
+| `viewScope` | Still belongs to the current stay in the `view-state`. | A new `view-state` instance starts; do not rely on old view scope to retain business state. |
+| `flowScope` | Continues to exist in the flow execution. | Continues to exist in the same flow execution, unless the application explicitly modifies it or ends the flow. |
+| `conversationScope` | Continues to exist in the flow's conversation. | Remains shared for the conversation lifetime, including related subflows. |
 
-Ví dụ, `availableSlots` là dữ liệu hiển thị có thể tải lại nên phù hợp với `viewScope`. Ngày người dùng đã chọn và mã bản nháp đặt lịch cần tồn tại khi họ đi từ `chooseSlot` sang `review`, vì vậy nên giữ trong `flowScope` hoặc lưu bền vững qua service. Không dùng `viewScope` làm nơi lưu duy nhất cho dữ liệu phải tồn tại sau khi rời view-state.
+For example, `availableSlots` is reloadable display data, so `viewScope` fits. The user's chosen date and booking draft ID must survive moving from `chooseSlot` to `review`, so keep them in `flowScope` or persist via a service. Never use `viewScope` as the sole store for data that must outlive leaving the `view-state`.
 
-## 7. Làm mới view trong trình duyệt không đồng nghĩa với self-transition
+## 7. Refreshing in the Browser Is Not a Self-Transition
 
-Nút reload của trình duyệt, nút quay lại của trình duyệt và event do form gửi đến flow là các hành vi ở những lớp khác nhau. Một request từ trình duyệt chỉ làm flow re-render, tiếp tục execution hoặc phát event khi URL, execution key và loại request được Spring Web Flow xử lý theo cách tương ứng.
+The browser's reload button, the browser's back button, and form-submitted events operate at different layers. A browser request only causes the flow to re-render, resume an execution, or fire an event when the URL, execution key, and request type are handled accordingly by Spring Web Flow.
 
-Vì vậy, không suy ra rằng cứ nhấn F5 là `on-entry` sẽ chạy lại. Trình duyệt có thể tải lại một URL hiển thị, yêu cầu gửi lại POST hoặc dùng một execution key cũ. Hành vi cụ thể phụ thuộc vào request được gửi và cơ chế continuation/redirect của ứng dụng. Hãy kiểm tra request và trạng thái flow thực tế khi debug.
+Therefore, never assume pressing F5 automatically re-runs `on-entry`. The browser may reload a display URL, prompt to re-submit a POST, or send a stale execution key. Exact behavior depends on the sent request and the application's continuation/redirect mechanism. Inspect actual requests and flow state when debugging.
 
-Form cần gửi execution key mà Spring Web Flow cấp cho lần thực thi hiện tại, ví dụ:
+Forms must submit the execution key issued by Spring Web Flow for the current run, for example:
 
 ```jsp
 <form method="post">
     <input type="hidden" name="_flowExecutionKey" value="${flowExecutionKey}" />
 
     <button type="submit" name="_eventId_refresh" value="true">
-        Tải lại khung giờ
+        Reload time slots
     </button>
 
     <button type="submit" name="_eventId_continue" value="true">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-Event `refresh` trong ví dụ được định nghĩa thành self-transition nên chủ động kích hoạt một lượt vào state mới. Event `continue` chuyển sang state khác. Không tự tạo, sửa hoặc lưu execution key bằng JavaScript; hãy để Spring Web Flow quản lý định danh và việc tiếp tục flow execution.
+The `refresh` event in this example is defined as a self-transition, so it intentionally triggers a fresh entry into the state. Event `continue` moves to another state. Never forge, edit, or store execution keys in JavaScript manually; let Spring Web Flow manage execution identity and resumption.
 
-## 8. Kiểm thử để xác nhận lifecycle
+## 8. Testing to Verify the Lifecycle
 
-Đừng chỉ kiểm tra nội dung HTML sau mỗi request. Hãy kiểm tra cả số lần và thứ tự các hook đã chạy. Có thể tạo một bean probe dành cho test với ba bộ đếm `entries`, `renders` và `exits`; các method `recordEntry()`, `recordRender()` và `recordExit()` tăng bộ đếm tương ứng. Gọi chúng từ các hook của state:
+Do not check only the HTML output after each request. Also verify the execution counts and ordering of hooks. You can create a test probe bean with three counters—`entries`, `renders`, and `exits`—where `recordEntry()`, `recordRender()`, and `recordExit()` increment each counter. Invoke them from the state's hooks:
 
 ```xml
 <view-state id="chooseSlot" view="booking/slots">
@@ -173,44 +173,44 @@ Event `refresh` trong ví dụ được định nghĩa thành self-transition n�
 </view-state>
 ```
 
-Với một execution mới, các kết quả mong đợi có thể kiểm tra theo bảng:
+For a new execution, expected counts can be checked against this table:
 
-| Thao tác | `entries` của `chooseSlot` | `renders` của `chooseSlot` | `exits` của `chooseSlot` |
+| Action | `chooseSlot` `entries` | `chooseSlot` `renders` | `chooseSlot` `exits` |
 | --- | ---: | ---: | ---: |
-| Khởi chạy flow và hiển thị lần đầu | 1 | 1 | 0 |
-| Render lại cùng view do validation không đạt | 1 | 2 | 0 |
-| Gửi event `refresh` về chính state | 2 | 3 | 1 |
-| Gửi event `continue` sang `review` | 2 | 3 | 2 |
+| Launch flow and initial display | 1 | 1 | 0 |
+| Re-render same view due to failed validation | 1 | 2 | 0 |
+| Send `refresh` event back to same state | 2 | 3 | 1 |
+| Send `continue` event to `review` | 2 | 3 | 2 |
 
-Đây là chuỗi thao tác minh họa; nếu test render thêm lần nào thì bộ đếm `renders` tăng tương ứng. Có thể kiểm thử flow XML bằng test support của Spring Web Flow, khởi chạy flow rồi gửi event qua `MockExternalContext` hoặc cơ chế test tương ứng với phiên bản thư viện đang dùng. Mỗi test nên tạo probe mới hoặc reset bộ đếm để kết quả không bị ảnh hưởng bởi test trước.
+This is an illustrative sequence; each additional render in a test increments `renders` accordingly. You can test XML flows with Spring Web Flow's test support, launching flows and firing events via `MockExternalContext` or the test mechanism matching your library version. Each test should create a fresh probe or reset counters so previous tests do not pollute results.
 
-Các trường hợp nên có trong bộ kiểm thử:
+Cases to include in the test suite:
 
-1. Khởi chạy flow: xác nhận entry và render xảy ra theo đúng thứ tự.
-2. Gửi form không hợp lệ: xác nhận view được render lại, nhưng entry và exit không tăng.
-3. Gửi event self-transition: xác nhận exit, entry và render đều tăng.
-4. Chuyển sang state khác rồi quay lại: xác nhận state cũ được rời và vào lại.
-5. Gửi request với execution key không còn hợp lệ: xác nhận ứng dụng đưa ra phản hồi hết hạn hoặc không hợp lệ có thể hiểu được, thay vì dựa vào việc lifecycle hook sẽ tự khôi phục dữ liệu.
+1. Launch flow: verify entry and render occur in the expected order.
+2. Submit invalid form: verify the view re-renders while `entries` and `exits` do not increment.
+3. Fire self-transition event: verify `exits`, `entries`, and `renders` all increment.
+4. Transition to another state and return: verify the old state exits and is re-entered.
+5. Submit a request with a stale execution key: verify the application returns a clear expired or invalid response rather than relying on lifecycle hooks to recover data automatically.
 
-## 9. Lỗi thường gặp
+## 9. Common Pitfalls
 
-- Đặt truy vấn tốn kém trong `on-render`, khiến truy vấn chạy lại sau mỗi lần view được hiển thị.
-- Đặt thao tác tạo đơn, giữ chỗ hoặc gửi thông báo trong `on-render`, dẫn đến side effect lặp khi form bị render lại.
-- Nghĩ rằng self-transition chỉ vẽ lại HTML, trong khi nó làm flow rời và vào lại state.
-- Đặt dữ liệu cần dùng ở state tiếp theo trong `viewScope`, rồi mất dữ liệu khi rời view-state.
-- Dùng `on-exit` để hoàn tất nghiệp vụ quan trọng mà không có cơ chế retry, idempotency hoặc lưu trạng thái bền vững.
-- Nhầm lẫn thao tác reload/back của trình duyệt với event transition của flow.
-- Chỉ kiểm tra state cuối cùng mà không xác nhận số lần hook chạy trong các nhánh validation, self-transition và quay lại.
+- Placing expensive queries in `on-render`, causing them to re-run every time the view displays.
+- Placing order creation, reservations, or notifications in `on-render`, causing duplicate side effects when forms re-render.
+- Assuming a self-transition merely repaints HTML, when in fact it exits and re-enters the state.
+- Storing data needed in the next state inside `viewScope`, losing it upon leaving the `view-state`.
+- Using `on-exit` to complete critical business work without retries, idempotency, or durable state persistence.
+- Confusing browser reload/back actions with flow transition events.
+- Asserting only the final state without verifying hook invocation counts across validation failures, self-transitions, and backward navigation.
 
-## 10. Tiêu chí hoàn thành
+## 10. Completion Criteria
 
-Bạn đã phân biệt đúng hai hành vi khi có thể giải thích và kiểm chứng được các điểm sau:
+You have mastered the distinction when you can explain and verify the following points:
 
-- Render lại view trong khi giữ nguyên state sẽ chạy `on-render`; nó không tự kích hoạt `on-entry` hay `on-exit`.
-- Transition sang state khác chạy `on-exit` của state hiện tại và `on-entry` của state đích.
-- Self-transition rời state hiện tại rồi vào lại chính state đó, nên entry và exit được chạy lại trước lần render tiếp theo.
-- Dữ liệu hiển thị và dữ liệu nghiệp vụ được đặt vào scope có vòng đời phù hợp.
-- Các hook có thể chạy lặp được thiết kế an toàn; side effect quan trọng được bảo vệ ở tầng service.
-- Bộ kiểm thử phân biệt được render lại, validation thất bại, self-transition và chuyển state.
+- Re-rendering a view while remaining in the same state runs `on-render`; it does not automatically trigger `on-entry` or `on-exit`.
+- Transitioning to another state runs `on-exit` of the current state and `on-entry` of the target state.
+- A self-transition leaves the current state and re-enters that same state, so exit and entry run again before the next render.
+- Display data and business data are placed in scopes with matching lifetimes.
+- Repeatable hooks are designed safely; critical side effects are protected in the service layer.
+- Test suites distinguish re-rendering, validation failures, self-transitions, and state transitions.
 
-Khi nắm rõ vòng đời này, bạn có thể quyết định chính xác lúc nào cần làm mới dữ liệu của một màn hình và lúc nào cần khởi động lại một lượt ở state. Điều đó giúp flow Spring Web Flow dễ dự đoán hơn khi người dùng sửa form, quay lại bước trước, tải lại dữ liệu hoặc tiếp tục một execution sau nhiều request.
+Once you understand this lifecycle, you can decide precisely when to refresh a screen's data versus when to restart a visit to a state. That makes Spring Web Flow journeys far more predictable as users edit forms, go back, reload data, or resume an execution across many requests.

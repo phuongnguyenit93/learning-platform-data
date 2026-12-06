@@ -1,148 +1,148 @@
-# Kiểm thử hợp đồng giữa phiên bản cũ, phiên bản mới và dịch vụ phụ thuộc
+# Testing Contracts Between Old Versions, New Versions, and Dependent Services
 
-## 1. Vì sao cần kiểm thử hợp đồng trước khi triển khai?
+## 1. Why Is Contract Testing Needed Before Deployment?
 
-Một ứng dụng production hiếm khi hoạt động độc lập. Nó gọi API của service khác, đọc/ghi database, phát và nhận event, dùng cache, queue, identity provider và các dịch vụ cloud. Khi một thành phần được nâng cấp, những thành phần còn lại có thể vẫn đang chạy phiên bản cũ.
+A production application rarely operates in isolation. It calls APIs of other services, reads and writes databases, publishes and consumes events, and uses caches, queues, identity providers, and cloud services. When one component is upgraded, the remaining components may still be running older versions.
 
-Trong Rolling Update, Blue-Green hoặc Canary, hai phiên bản của cùng service có thể cùng nhận traffic. Trong một đợt triển khai nhiều service, provider có thể đã nâng cấp trong khi consumer chưa nâng cấp, hoặc ngược lại. Nếu chỉ kiểm thử phiên bản mới với phiên bản mới, ta có thể bỏ sót lỗi xuất hiện trong giai đoạn coexistence.
+During Rolling Update, Blue-Green, or Canary deployments, two versions of the same service may receive traffic concurrently. During a multi-service deployment, a provider may already be upgraded while a consumer has not yet upgraded, or vice versa. Testing only new versions against new versions can miss failures that emerge during the coexistence phase.
 
-Ví dụ:
+Examples:
 
-- Orders v2 gửi thêm field bắt buộc vào Inventory API, nhưng Inventory vẫn chạy v1 và không hiểu payload mới.
-- Pricing v2 đổi một enum; Orders v1 không xử lý enum lạ và trả lỗi.
-- Event producer v2 phát OrderCreated schema v3 trong khi consumer v1 chỉ đọc schema v2.
-- Migration thêm cột mới nhưng code cũ vẫn ghi vào cột cũ; rollback code mới khiến dữ liệu đọc không nhất quán.
-- Dependency mới thay đổi mã lỗi hoặc timeout semantics, khiến consumer cũ retry quá nhiều.
+- Orders v2 sends a new required field to the Inventory API, but Inventory is still running v1 and does not understand the new payload.
+- Pricing v2 changes an enum; Orders v1 fails to handle the unknown enum value and throws an error.
+- Event producer v2 emits `OrderCreated` schema v3 while consumer v1 only reads schema v2.
+- A migration adds a new column while old code still writes to the old column; rolling back the new code causes inconsistent reads.
+- A new dependency changes error codes or timeout semantics, causing old consumers to retry excessively.
 
-**Kiểm thử hợp đồng (contract testing)** xác minh rằng hai phía giao tiếp vẫn tuân thủ những quy tắc đã thống nhất: cấu trúc request/response, kiểu dữ liệu, field bắt buộc, semantics, lỗi, thứ tự, timeout, retry và các bất biến nghiệp vụ liên quan.
+**Contract testing** verifies that both communicating sides continue to adhere to agreed rules: request/response structure, data types, required fields, semantics, errors, ordering, timeouts, retries, and relevant business invariants.
 
-Mục tiêu là chứng minh những cặp phiên bản có thể cùng tồn tại trong thời gian triển khai và rollback. Đây là một quality gate quan trọng bên cạnh unit test, integration test, smoke test và quan sát production.
+The goal is to prove that version pairs can coexist during deployment and rollback windows. It serves as a critical quality gate alongside unit tests, integration tests, smoke tests, and production observability.
 
-## 2. Hợp đồng là gì và ai sở hữu hợp đồng?
+## 2. What Is a Contract and Who Owns It?
 
-Một hợp đồng mô tả cách một thành phần sử dụng khả năng của thành phần khác. Hợp đồng có thể là:
+A contract describes how one component consumes the capabilities of another component. Contracts can cover:
 
-- HTTP API: method, path, header, request, response, status code và error body.
-- gRPC: service, RPC method, message và semantics của field.
-- Event: event type, schema, version, ordering và delivery expectations.
-- Database: table, column, constraint, transaction và query behavior mà application phụ thuộc.
-- Cache/session: key format, serialized value, TTL và invalidation semantics.
-- Configuration: environment variable, config key, default value và cách xử lý giá trị thiếu.
-- Dependency behavior: timeout, retry, rate limit, idempotency và authentication.
+- HTTP APIs: method, path, headers, request, response, status codes, and error bodies.
+- gRPC: service, RPC methods, messages, and field semantics.
+- Events: event type, schema, version, ordering, and delivery expectations.
+- Databases: tables, columns, constraints, transactions, and query behaviors the application relies on.
+- Cache/session: key format, serialized value, TTL, and invalidation semantics.
+- Configuration: environment variables, config keys, default values, and missing-value handling.
+- Dependency behavior: timeouts, retries, rate limits, idempotency, and authentication.
 
-Hai vai trò cơ bản:
+Two fundamental roles:
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| Consumer | Gọi API, đọc event hoặc sử dụng capability | Orders gọi Inventory API |
-| Provider | Cung cấp API, phát event hoặc sở hữu capability | Inventory cung cấp stock reservation |
+| Consumer | Calls APIs, reads events, or uses capabilities | Orders calls Inventory API |
+| Provider | Exposes APIs, emits events, or owns capabilities | Inventory provides stock reservation |
 
-Một service có thể vừa là consumer vừa là provider. Orders tiêu thụ Inventory API nhưng đồng thời phát OrderCreated cho Shipping và Analytics.
+A single service can be both a consumer and a provider. Orders consumes the Inventory API while also publishing `OrderCreated` for Shipping and Analytics.
 
-### 2.1. Contract không chỉ là JSON schema
+### 2.1. Contracts Are More Than JSON Schemas
 
-Hai payload có thể cùng hợp lệ về cú pháp nhưng khác semantics. Ví dụ trường amount trước đây là số tiền theo đơn vị đồng, phiên bản mới chuyển sang đơn vị xu nhưng vẫn giữ tên field và kiểu integer. Schema validator vẫn pass nhưng consumer tính sai tiền.
+Two payloads can be syntactically valid yet differ in semantics. For example, an `amount` field previously represented currency in major units (VND/dollars), and a new version switches to minor units (cents) while keeping the same field name and integer type. Schema validators still pass, yet consumers miscalculate money.
 
-Hợp đồng cần ghi cả:
+A contract must also record:
 
-- Ý nghĩa và đơn vị của field.
-- Field có thể vắng mặt, null hay luôn phải có.
-- Giá trị mặc định và semantics khi không có giá trị.
-- Enum có thể mở rộng hay consumer phải từ chối giá trị lạ.
-- Error code nào là retryable, permanent hoặc business rejection.
-- Thứ tự event và khả năng duplicate.
-- Timeout budget, rate limit và idempotency.
-- Invariant nghiệp vụ cần giữ.
+- Field meaning and units.
+- Whether a field may be absent, null, or always required.
+- Default values and semantics when a value is missing.
+- Whether enums are extensible or consumers must reject unknown values.
+- Which error codes are retryable, permanent, or business rejections.
+- Event ordering and duplication possibilities.
+- Timeout budgets, rate limits, and idempotency.
+- Business invariants to preserve.
 
-### 2.2. Hợp đồng có owner và version
+### 2.2. Contracts Have Owners and Versions
 
-Mỗi contract cần có owner chịu trách nhiệm thay đổi, version hoặc revision, danh sách consumer, chính sách tương thích và nơi lưu định nghĩa. Nếu không biết consumer nào đang dùng field cũ, không thể xác định thời điểm an toàn để xóa field.
+Every contract needs an owner responsible for changes, a version or revision, a consumer list, a compatibility policy, and a storage location for the definition. Without knowing which consumers rely on an old field, it is impossible to determine when it is safe to delete it.
 
-Nên có catalog hoặc registry ghi provider, consumer, contract version, môi trường, release đang sử dụng và ngày ngừng hỗ trợ. Đây là dữ liệu phục vụ quyết định rollout, không chỉ tài liệu tham khảo.
+Maintain a catalog or registry recording provider, consumer, contract version, environment, active release, and deprecation/end-of-support dates. This is operational data for rollout decisions, not merely reference documentation.
 
-## 3. Backward compatibility, forward compatibility và version skew
+## 3. Backward Compatibility, Forward Compatibility, and Version Skew
 
-### 3.1. Backward compatibility
+### 3.1. Backward Compatibility
 
-Một provider mới tương thích ngược khi nó tiếp tục hỗ trợ consumer cũ đang sử dụng contract trước đó.
+A new provider is backward compatible when it continues to support old consumers using the prior contract.
 
-Ví dụ: Inventory v2 thêm response field availableQuantity nhưng vẫn giữ field available và semantics cũ. Orders v1 tiếp tục đọc available bình thường.
+Example: Inventory v2 adds the `availableQuantity` response field while retaining the `available` field and its old semantics. Orders v1 continues reading `available` normally.
 
-### 3.2. Forward compatibility
+### 3.2. Forward Compatibility
 
-Một consumer mới tương thích xuôi khi nó có thể làm việc với provider cũ hoặc payload cũ mà chưa có field/tính năng mới.
+A new consumer is forward compatible when it can work with an old provider or old payload that lacks the new field/feature.
 
-Ví dụ: Orders v2 biết xử lý availableQuantity, nhưng nếu Inventory vẫn trả available thì Orders v2 có fallback tương thích.
+Example: Orders v2 knows how to process `availableQuantity`, but if Inventory still returns `available`, Orders v2 has a compatible fallback.
 
-### 3.3. Version skew
+### 3.3. Version Skew
 
-Version skew là tình huống các thành phần liên quan đang chạy các version khác nhau. Đây là trạng thái bình thường trong deployment phân tán:
+Version skew occurs when related components run different versions simultaneously. This is normal in distributed deployments:
 
-- Provider đã rollout 100%, consumer mới chỉ rollout 20%.
-- Consumer mới đã được deploy nhưng provider vẫn ở version cũ.
-- Queue chứa event được phát bởi producer trước đó.
-- Blue và Green cùng đọc/ghi một database.
-- Một region đã nâng cấp trong khi region khác còn version cũ.
+- The provider is rolled out to 100%, while the new consumer is only at 20%.
+- The new consumer is deployed while the provider remains on the old version.
+- A queue holds events emitted by a prior producer.
+- Blue and Green read/write to the same database concurrently.
+- One region has upgraded while another remains on the old version.
 
-Không giả định deployment diễn ra đồng thời trên toàn hệ thống. Thiết kế contract phải chịu được các tổ hợp version tồn tại trong rollout window, retry/retention window và rollback window.
+Never assume deployments happen atomically across the entire system. Contract designs must tolerate version combinations present during the rollout window, retry/retention window, and rollback window.
 
-### 3.4. Ma trận tương thích consumer/provider
+### 3.4. Consumer/Provider Compatibility Matrix
 
-Giả sử provider có v1 và v2; consumer có v1 và v2:
+Assume provider has v1 and v2; consumer has v1 and v2:
 
 | Consumer | Provider v1 | Provider v2 |
 | --- | --- | --- |
-| Consumer v1 | Baseline đã biết | Bắt buộc kiểm tra backward compatibility |
-| Consumer v2 | Bắt buộc kiểm tra forward compatibility/fallback | Cặp version đích |
+| Consumer v1 | Known baseline | Must verify backward compatibility |
+| Consumer v2 | Must verify forward compatibility/fallback | Target version pair |
 
-Một cặp chỉ được đánh dấu PASS khi contract tests và các kiểm tra semantics cần thiết đạt. Nếu chưa kiểm tra, trạng thái phải là UNKNOWN, không tự coi là tương thích.
+A pair is marked PASS only when contract tests and required semantic checks pass. If untested, the status must be UNKNOWN—never assume compatibility by default.
 
-### 3.5. Ma trận theo thứ tự rollout
+### 3.5. Matrix by Rollout Order
 
-| Thứ tự triển khai | Cặp cần chạy test | Lý do |
+| Deployment Order | Pairs to Test | Reason |
 | --- | --- | --- |
-| Provider trước, consumer sau | Consumer cũ + provider mới | Provider mới phải phục vụ consumer cũ |
-| Consumer trước, provider sau | Consumer mới + provider cũ | Consumer mới phải chịu được provider cũ |
-| Cùng rollout, có overlap | Consumer cũ/mới + provider cũ/mới | Kiểm tra các cặp có thể tồn tại trong cửa sổ overlap |
-| Rollback consumer | Consumer cũ + provider mới | Code cũ phải đọc được contract/data mới |
-| Rollback provider | Consumer mới + provider cũ | Consumer mới phải có fallback hoặc yêu cầu thứ tự rollback khác |
+| Provider first, consumer second | Old consumer + new provider | New provider must serve old consumer |
+| Consumer first, provider second | New consumer + old provider | New consumer must tolerate old provider |
+| Concurrent rollout with overlap | Old/new consumer + old/new provider | Verify all pairs possible in the overlap window |
+| Consumer rollback | Old consumer + new provider | Old code must read new contract/data |
+| Provider rollback | New consumer + old provider | New consumer must fall back or require a different rollback order |
 
-Không cần chạy mọi tổ hợp giữa mọi version lịch sử. Chọn các tổ hợp có thể xuất hiện theo deployment plan, retry/retention window và rollback policy; ghi rõ tổ hợp nào không được phép.
+There is no need to test every combination across all historical versions. Select combinations that can arise given the deployment plan, retry/retention window, and rollback policy; explicitly document any excluded combinations.
 
-## 4. Kiểm thử hợp đồng khác gì các loại kiểm thử khác?
+## 4. How Contract Testing Differs from Other Test Types
 
-| Loại test | Câu hỏi chính | Phạm vi |
+| Test Type | Core Question | Scope |
 | --- | --- | --- |
-| Unit test | Logic nội bộ có đúng không? | Một hàm/module |
-| Component test | Thành phần hoạt động đúng với dependency được kiểm soát không? | Một service với stub/fake hoặc dependency test |
-| Contract test | Hai phía có tuân thủ giao diện và semantics đã thống nhất không? | Consumer-provider hoặc producer-consumer |
-| Integration test | Các thành phần thật có phối hợp đúng không? | Nhiều service/database/broker |
-| End-to-end test | Luồng nghiệp vụ xuyên hệ thống có hoàn thành không? | Toàn bộ workflow |
-| Smoke test | Bản triển khai có thể phục vụ luồng cơ bản không? | Môi trường sau deploy |
-| Load/resilience test | Hệ thống chịu tải và lỗi dependency ra sao? | Performance và failure behavior |
+| Unit test | Is internal logic correct? | A single function/module |
+| Component test | Does the component work with controlled dependencies? | One service with stubs/fakes or test dependencies |
+| Contract test | Do both sides adhere to agreed interfaces and semantics? | Consumer-provider or producer-consumer |
+| Integration test | Do real components coordinate properly? | Multiple services/databases/brokers |
+| End-to-end test | Does the cross-system business flow complete? | Full workflow |
+| Smoke test | Can the deployment serve basic flows? | Post-deploy environment |
+| Load/resilience test | How does the system handle load and dependency failures? | Performance and failure behavior |
 
-Contract test thường nhanh và tập trung hơn end-to-end test. Nó phát hiện mismatch giao diện trước khi phải triển khai toàn bộ hệ thống.
+Contract tests are typically faster and more focused than end-to-end tests. They catch interface mismatches before deploying the entire system.
 
-Contract test không thay thế integration test. Nó cũng không chứng minh latency production, network policy hoặc database capacity sẽ phù hợp. Các kiểm tra đó cần test ở tầng tương ứng.
+Contract tests do not replace integration tests. Nor do they prove that production latency, network policies, or database capacity will be adequate. Those must be tested at their respective layers.
 
-## 5. Consumer-driven contract testing
+## 5. Consumer-Driven Contract Testing
 
-Consumer-driven contract (CDC) bắt đầu từ nhu cầu thực tế của consumer:
+Consumer-driven contracts (CDC) start from the actual needs of the consumer:
 
-1. Consumer ghi lại request/response hoặc message shape mà nó phụ thuộc.
-2. Contract được publish vào broker/registry cùng tên consumer, provider và version.
-3. Provider chạy verification để xác nhận mình đáp ứng contract.
-4. Kết quả verification được lưu cùng provider build.
-5. Deployment pipeline kiểm tra các cặp version dự kiến có verification phù hợp.
+1. The consumer captures the request/response or message shape it depends on.
+2. The contract is published to a broker/registry with consumer name, provider name, and version.
+3. The provider runs verification to confirm it satisfies the contract.
+4. Verification results are stored alongside the provider build.
+5. The deployment pipeline checks that intended version pairs have matching verifications.
 
-Ví dụ Orders cần Inventory API:
+Example where Orders calls Inventory API:
 
 ~~~http
 GET /v1/inventory/SKU-100
 Accept: application/json
 ~~~
 
-Consumer contract có thể yêu cầu response:
+The consumer contract may require the response:
 
 ~~~json
 {
@@ -151,7 +151,7 @@ Consumer contract có thể yêu cầu response:
 }
 ~~~
 
-Provider được phép thêm field không ảnh hưởng consumer:
+The provider is allowed to add fields that do not break the consumer:
 
 ~~~json
 {
@@ -162,75 +162,75 @@ Provider được phép thêm field không ảnh hưởng consumer:
 }
 ~~~
 
-Nếu consumer chỉ cần sku và available, contract nên xác nhận các field đó và semantics. Nó không nên khóa cứng response vào đúng hai field nếu provider có quyền mở rộng schema.
+If the consumer only needs `sku` and `available`, the contract should assert those fields and their semantics. It should not rigidly lock the response to exactly two fields if the provider is allowed to extend the schema.
 
-### 5.1. Consumer test và provider verification
+### 5.1. Consumer Tests and Provider Verification
 
-Consumer test trả lời: consumer có tạo request đúng và xử lý response theo contract không?
+Consumer tests answer: does the consumer construct valid requests and handle responses per the contract?
 
-Provider verification trả lời: provider thật có thể nhận request đó và trả kết quả phù hợp không?
+Provider verification answers: can the real provider accept those requests and return compliant responses?
 
-Chỉ có consumer test với mock thì chưa chứng minh provider thực tế đáp ứng contract. Chỉ có provider schema test cũng chưa chứng minh consumer hiểu đúng semantics.
+Consumer tests against mocks alone do not prove the real provider satisfies the contract. Provider schema tests alone do not prove the consumer interprets semantics correctly.
 
-### 5.2. Contract broker hoặc registry
+### 5.2. Contract Broker or Registry
 
-Một broker có thể lưu:
+A broker can store:
 
 - Consumer/provider names.
-- Contract content và version.
-- Consumer application version hoặc build SHA.
-- Provider verification result và provider version.
-- Môi trường hoặc tag deployment.
-- Thời điểm publish, verify và hết hạn.
+- Contract content and version.
+- Consumer application version or build SHA.
+- Provider verification result and provider version.
+- Environment or deployment tags.
+- Publish, verification, and expiration timestamps.
 
-Pipeline dùng thông tin này để hỏi: provider build mới có tương thích với consumer versions đang chạy production không? Consumer build mới có tương thích với provider version đang chạy không?
+Pipelines query this data to ask: is the new provider build compatible with consumer versions currently running in production? Is the new consumer build compatible with the currently running provider version?
 
-### 5.3. Pact và các công cụ CDC
+### 5.3. Pact and CDC Tools
 
-Pact là một công cụ phổ biến cho consumer-driven contract testing. Consumer tạo pact file; provider verification chạy against provider implementation; broker có thể lưu kết quả và hỗ trợ can-i-deploy decision.
+Pact is a popular tool for consumer-driven contract testing. Consumers generate pact files; provider verification runs against the provider implementation; a broker stores results and supports can-i-deploy decisions.
 
-Có thể dùng công cụ khác hoặc tự xây contract suite. Điều quan trọng là contract được tạo từ nhu cầu consumer thật, provider có verification, và kết quả được liên kết với version cụ thể.
+Other tools or custom contract suites can be used. What matters is that contracts derive from real consumer expectations, providers execute verification, and results are linked to specific versions.
 
-Không đánh dấu một provider build là compatible chỉ vì contract file tồn tại. Cần có verification result của đúng provider artifact.
+Never mark a provider build as compatible merely because a contract file exists. A verification result for the exact provider artifact is required.
 
-## 6. Kiểm thử hợp đồng HTTP và REST API
+## 6. HTTP and REST API Contract Testing
 
-### 6.1. Các phần cần kiểm tra
+### 6.1. Elements to Verify
 
-- HTTP method và path.
-- Request headers, content type và authentication.
+- HTTP method and path.
+- Request headers, content type, and authentication.
 - Required/optional fields.
-- Data type, format, range, unit và enum.
-- Response status code và response body.
-- Error model và retryability.
-- Pagination, filtering, sorting và default behavior.
-- Idempotency key và duplicate request semantics.
-- Timeout, rate limit và version/deprecation policy.
+- Data types, formats, ranges, units, and enums.
+- Response status codes and response bodies.
+- Error models and retryability.
+- Pagination, filtering, sorting, and default behavior.
+- Idempotency keys and duplicate request semantics.
+- Timeouts, rate limits, and version/deprecation policies.
 
-### 6.2. Thay đổi thường tương thích
+### 6.2. Typically Compatible Changes
 
-Thường có thể tương thích nếu contract cho phép:
+Usually compatible if permitted by the contract:
 
-- Thêm response field optional.
-- Thêm endpoint mới.
-- Thêm query parameter optional với default giữ hành vi cũ.
-- Thêm error detail mà không đổi status/semantics cũ.
-- Tăng giới hạn theo hướng consumer hiện tại vẫn hoạt động.
+- Adding optional response fields.
+- Adding new endpoints.
+- Adding optional query parameters whose defaults preserve old behavior.
+- Adding error details without changing legacy status codes/semantics.
+- Relaxing limits so existing consumers continue to work.
 
-Tuy nhiên, thêm field không luôn an toàn. Một số client deserialize strict và từ chối unknown field. Contract test cần phản ánh hành vi client thực tế.
+However, adding fields is not always safe. Some clients use strict deserialization and reject unknown fields. Contract tests must reflect actual client behavior.
 
-### 6.3. Thay đổi có nguy cơ breaking
+### 6.3. Potentially Breaking Changes
 
-- Xóa hoặc đổi tên field.
-- Đổi field optional thành required.
-- Đổi type hoặc unit.
-- Đổi meaning của status code.
-- Thay đổi enum theo cách consumer không xử lý được giá trị mới.
-- Đổi default hoặc pagination behavior.
-- Siết validation khiến request cũ bị từ chối.
-- Đổi authentication scope hoặc header bắt buộc.
+- Removing or renaming fields.
+- Changing an optional field to required.
+- Changing types or units.
+- Changing the meaning of status codes.
+- Modifying enums in ways consumers cannot handle new values.
+- Changing defaults or pagination behavior.
+- Tightening validation so previously valid requests are rejected.
+- Changing authentication scopes or required headers.
 
-### 6.4. Ví dụ OpenAPI
+### 6.4. OpenAPI Example
 
 ~~~yaml
 openapi: 3.0.3
@@ -268,34 +268,34 @@ paths:
                     type: string
 ~~~
 
-Schema cần phản ánh contract được consumer dùng. Nếu availableQuantity chỉ là field mới bổ sung, đừng đưa nó vào required trước khi mọi consumer cũ đã được nâng cấp.
+Schemas must reflect contracts actually used by consumers. If `availableQuantity` is newly added, do not add it to `required` before all old consumers are upgraded.
 
-### 6.5. Error contract
+### 6.5. Error Contracts
 
-Không chỉ test happy path. Consumer cần biết:
+Do not test only the happy path. Consumers need to know:
 
-- 400/422 có phải lỗi request không thể retry?
-- 401/403 có yêu cầu refresh token hoặc thay scope?
-- 404 có nghĩa không tồn tại hay resource chưa đồng bộ?
-- 409 có thể retry sau khi đọc state mới không?
-- 429 có Retry-After không?
-- 5xx có retry được không và giới hạn bao nhiêu?
+- Are 400/422 non-retryable request errors?
+- Do 401/403 require token refresh or scope changes?
+- Does 404 mean non-existent or resource not yet synced?
+- Can 409 be retried after re-reading fresh state?
+- Does 429 include `Retry-After`?
+- Are 5xx errors retryable and up to what limit?
 
-Đổi error code hoặc retry semantics có thể tạo retry storm hoặc làm consumer bỏ qua business rejection.
+Changing error codes or retry semantics can trigger retry storms or cause consumers to swallow business rejections.
 
-## 7. Kiểm thử hợp đồng gRPC và Protobuf
+## 7. gRPC and Protobuf Contract Testing
 
-Với gRPC/Protobuf, ngoài RPC method và status code, cần kiểm tra quy tắc tương thích schema:
+With gRPC/Protobuf, beyond RPC methods and status codes, verify schema compatibility rules:
 
-- Không tái sử dụng field number đã xóa.
-- Reserve field number/name khi xóa field.
-- Thêm field mới theo cách tương thích.
-- Không đổi type/meaning của field đang sử dụng nếu wire compatibility không đảm bảo.
-- Consumer xử lý enum value chưa biết an toàn.
-- Không đổi package/service/method path tùy tiện.
-- Kiểm tra deadline, cancellation và status semantics.
+- Never reuse deleted field numbers.
+- Reserve field numbers/names when removing fields.
+- Add new fields in a compatible manner.
+- Do not change types/meanings of active fields if wire compatibility is not guaranteed.
+- Ensure consumers handle unknown enum values safely.
+- Do not arbitrarily rename packages/services/method paths.
+- Verify deadline, cancellation, and status semantics.
 
-Ví dụ Protobuf:
+Protobuf example:
 
 ~~~protobuf
 message InventoryResponse {
@@ -305,7 +305,7 @@ message InventoryResponse {
 }
 ~~~
 
-Nếu xóa field warehouse, nên reserve số 3 và tên field nếu cần:
+If removing the `warehouse` field, reserve number 3 and the field name as needed:
 
 ~~~protobuf
 message InventoryResponse {
@@ -316,25 +316,25 @@ message InventoryResponse {
 }
 ~~~
 
-Wire compatibility không đảm bảo semantic compatibility. Nếu field available đổi từ số lượng vật lý sang số lượng có thể bán sau khi trừ reservation, type vẫn là int32 nhưng consumer có thể tính sai. Hợp đồng cần mô tả ý nghĩa.
+Wire compatibility does not guarantee semantic compatibility. If `available` changes from physical stock count to sellable stock after subtracting reservations, the type remains `int32` yet consumers may miscalculate. Contracts must describe meaning.
 
-## 8. Kiểm thử event và message contract
+## 8. Event and Message Contract Testing
 
-### 8.1. Producer và consumer có thể lệch version
+### 8.1. Producers and Consumers Can Skew in Version
 
-Producer phát event vào queue/topic; consumer có thể xử lý sau vài giây, vài giờ hoặc vài ngày. Trong khoảng đó, producer có thể đã nâng cấp nhiều lần. Vì vậy, compatibility window của event thường dài hơn HTTP request.
+A producer publishes events to a queue/topic; a consumer might process them seconds, hours, or days later. Meanwhile, the producer may have upgraded multiple times. Consequently, event compatibility windows are often longer than HTTP request windows.
 
-Kiểm tra:
+Verify:
 
-- Event type/name và schema version.
-- Required/optional fields và default.
-- Enum, timestamp, currency, identifier format.
-- Ordering/partition key.
-- At-least-once delivery và duplicate behavior.
-- Retry, DLQ, replay và retention.
-- Consumer có bỏ qua field không biết hay fail closed?
+- Event type/name and schema version.
+- Required/optional fields and defaults.
+- Enums, timestamps, currencies, and identifier formats.
+- Ordering/partition keys.
+- At-least-once delivery and duplicate handling.
+- Retries, DLQ, replay, and retention.
+- Whether consumers ignore unknown fields or fail closed.
 
-### 8.2. Ví dụ event schema
+### 8.2. Event Schema Example
 
 ~~~json
 {
@@ -351,61 +351,61 @@ Kiểm tra:
 }
 ~~~
 
-Field amountMinor cần ghi rõ đơn vị là minor currency unit (cent với USD). Nếu version cũ dùng amount theo đơn vị nguyên tệ, đổi semantics mà không đổi contract sẽ gây sai số dù JSON schema vẫn hợp lệ.
+The `amountMinor` field must specify minor currency units (cents for USD). If an older version used `amount` in whole currency units, changing semantics without updating the contract causes numerical errors even though JSON schema validation passes.
 
-### 8.3. Schema compatibility policy
+### 8.3. Schema Compatibility Policies
 
-| Policy | Ý nghĩa | Trường hợp sử dụng |
+| Policy | Meaning | When to Use |
 | --- | --- | --- |
-| BACKWARD | Consumer mới đọc được data/schema cũ | Nâng consumer trước producer |
-| FORWARD | Consumer cũ đọc được data/schema mới | Nâng producer trước consumer |
-| FULL | Cả backward và forward | Coexistence hai chiều |
-| NONE | Không đảm bảo tương thích | Chỉ dùng khi có versioned topic/route và migration plan |
+| BACKWARD | New consumer reads old data/schemas | Upgrade consumer before producer |
+| FORWARD | Old consumer reads new data/schemas | Upgrade producer before consumer |
+| FULL | Both backward and forward | Bidirectional coexistence |
+| NONE | No compatibility guarantee | Only with versioned topics/routes and a migration plan |
 
-Tên policy cụ thể của Schema Registry có thể khác nhau. Luôn xác minh semantics của registry đang dùng.
+Exact policy names vary by Schema Registry. Always verify the semantics of your specific registry.
 
-### 8.4. AsyncAPI và schema registry
+### 8.4. AsyncAPI and Schema Registry
 
-AsyncAPI có thể mô tả channel, message, operation và protocol. JSON Schema, Avro hoặc Protobuf có thể định nghĩa payload. Schema Registry hỗ trợ compatibility check trước khi producer publish schema mới.
+AsyncAPI describes channels, messages, operations, and protocols. JSON Schema, Avro, or Protobuf defines payloads. Schema Registries perform compatibility checks before a producer publishes a new schema.
 
-Schema check cần được chạy trong CI và gắn với producer artifact. Consumer contract test vẫn cần xác minh handler xử lý payload đúng, bao gồm unknown fields, unknown enum, duplicate và malformed event.
+Schema checks must run in CI and bind to the producer artifact. Consumer contract tests still must verify that handlers process payloads accurately, including unknown fields, unknown enums, duplicates, and malformed events.
 
-## 9. Kiểm thử hợp đồng database
+## 9. Database Contract Testing
 
-Database thường là dependency được chia sẻ giữa các phiên bản. Trong Blue-Green hoặc Rolling Update, code cũ và mới có thể cùng truy cập một schema.
+Databases are often shared dependencies across versions. During Blue-Green or Rolling Updates, old and new code may access the same schema concurrently.
 
-### 9.1. Expand-contract migration
+### 9.1. Expand-Contract Migrations
 
-Một trình tự an toàn:
+A safe sequence:
 
-1. **Expand:** thêm cột/bảng/index mới theo cách không phá code cũ.
-2. **Dual-compatible application:** code mới đọc/ghi theo cách hỗ trợ schema cũ và mới.
-3. **Backfill:** chuyển dữ liệu cũ sang cấu trúc mới, có checkpoint và retry an toàn.
-4. **Switch reads:** chuyển đọc sang field/schema mới sau khi xác minh dữ liệu.
-5. **Stop old writes:** bảo đảm không còn instance cũ ghi field cũ.
-6. **Contract:** chỉ xóa field cũ sau khi rollback window và compatibility window kết thúc.
+1. **Expand:** add new columns/tables/indexes without breaking old code.
+2. **Dual-compatible application:** new code reads/writes in a manner supporting both old and new schemas.
+3. **Backfill:** migrate old data to the new structure safely with checkpoints and retries.
+4. **Switch reads:** switch reads to the new field/schema after verifying data.
+5. **Stop old writes:** ensure no old instances continue writing to the old field.
+6. **Contract:** drop the old field only after rollback and compatibility windows close.
 
-Không gộp expand và contract vào một release nếu các phiên bản cũ còn có thể chạy.
+Never combine expand and contract in a single release if old versions might still run.
 
-### 9.2. Database contract test
+### 9.2. Database Contract Tests
 
-Kiểm tra:
+Verify:
 
-- Column name/type/nullability/default.
-- Constraint, unique key và foreign key.
-- Index cần thiết cho query mới.
-- Transaction isolation và locking assumptions.
-- Stored procedure/function signature.
+- Column names/types/nullability/defaults.
+- Constraints, unique keys, and foreign keys.
+- Indexes required by new queries.
+- Transaction isolation and locking assumptions.
+- Stored procedure/function signatures.
 - View/trigger semantics.
-- Permission và role.
-- Migration có chạy được trên dữ liệu gần production không.
-- Code cũ và mới cùng đọc/ghi schema trong giai đoạn overlap.
+- Permissions and roles.
+- Whether migrations run cleanly against production-like data volumes.
+- Old and new code concurrently reading/writing the schema during overlap.
 
-Schema diff tool có thể phát hiện thay đổi cấu trúc nhưng không đủ để xác nhận query plan, lock duration hoặc business semantics. Cần migration test và performance test riêng.
+Schema diff tools detect structural changes but cannot validate query plans, lock durations, or business semantics. Dedicated migration and performance tests are required.
 
-### 9.3. Ví dụ expand-contract
+### 9.3. Expand-Contract Example
 
-Giả sử bảng orders có cột total_amount; release mới cần amount_minor:
+Suppose the `orders` table has column `total_amount`; the new release needs `amount_minor`:
 
 ~~~sql
 -- Expand: additive change
@@ -419,54 +419,54 @@ ALTER TABLE orders ADD COLUMN amount_minor BIGINT NULL;
 -- ALTER TABLE orders DROP COLUMN total_amount;
 ~~~
 
-Đoạn SQL là ví dụ minh họa. Cú pháp, lock behavior và chiến lược backfill phụ thuộc database. Không chạy contract migration trong rollback window nếu code cũ còn cần total_amount.
+This SQL is illustrative. Exact syntax, lock behavior, and backfill strategies depend on the database engine. Never run contract migrations inside the rollback window if old code still relies on `total_amount`.
 
-## 10. Cache, session, configuration và external dependencies
+## 10. Cache, Session, Configuration, and External Dependencies
 
-### 10.1. Cache contract
+### 10.1. Cache Contracts
 
-Kiểm tra key format, namespace/version, serialized value, TTL, invalidation và behavior khi cache miss. Nếu v2 ghi object mà v1 không deserialize được, rollback có thể khiến request lỗi dù API contract vẫn pass.
+Verify key formats, namespaces/versions, serialized values, TTLs, invalidation, and cache-miss behavior. If v2 writes an object v1 cannot deserialize, rollback can cause request failures even when API contracts pass.
 
-Giải pháp thường dùng là version hóa cache key/value, giữ reader tương thích trong overlap và chỉ dọn format cũ sau khi rollback window kết thúc.
+Common solutions include versioning cache keys/values, keeping readers compatible during overlap, and purging old formats only after the rollback window closes.
 
-### 10.2. Session contract
+### 10.2. Session Contracts
 
-Blue và Green có thể cùng đọc session store. Kiểm tra:
+Blue and Green may read the same session store concurrently. Verify:
 
-- Session schema và serialization format.
-- Cookie name, signing/encryption key và expiry.
-- Session migration hoặc lazy upgrade.
-- Concurrent update và lost update.
+- Session schema and serialization format.
+- Cookie names, signing/encryption keys, and expiry.
+- Session migration or lazy upgrades.
+- Concurrent updates and lost updates.
 - Logout/revocation semantics.
 
-Không đổi session encryption key mà không có kế hoạch cho session đang tồn tại.
+Never rotate session encryption keys without a plan for active sessions.
 
-### 10.3. Configuration contract
+### 10.3. Configuration Contracts
 
-Code mới có thể yêu cầu env var hoặc config key mới. Trong rolling deployment, instance cũ vẫn khởi động sau khi config đã thay đổi. Thêm config theo hướng optional/default trước, deploy consumer code, sau đó mới bắt buộc key mới khi mọi instance cũ đã retire.
+New code may require new environment variables or config keys. During rolling deployments, old instances may still restart after configs change. Add new configs as optional/defaulted first, deploy consumer code, and enforce new keys only after all old instances retire.
 
-Kiểm tra missing value, empty value, default, type parsing và secret reference. Không đưa secret value vào contract fixture.
+Test missing values, empty values, defaults, type parsing, and secret references. Never put real secret values into contract fixtures.
 
-### 10.4. External dependency contract
+### 10.4. External Dependency Contracts
 
-Với payment, identity, email, shipping hoặc partner API, kiểm tra:
+For payment, identity, email, shipping, or partner APIs, verify:
 
-- Authentication scope và certificate.
-- Rate limit/quota.
-- Timeout/deadline.
-- Retryability và Retry-After.
-- Idempotency key.
+- Authentication scopes and certificates.
+- Rate limits/quotas.
+- Timeouts/deadlines.
+- Retryability and `Retry-After`.
+- Idempotency keys.
 - Error mapping.
-- Version/deprecation policy.
-- Sandbox behavior có khác production không.
+- Version/deprecation policies.
+- Differences between sandbox and production behavior.
 
-Contract test với mock cần bổ sung provider verification hoặc test sandbox khi semantics phụ thuộc hệ thống thật.
+Mock-based contract tests must be supplemented by provider verification or sandbox testing when semantics depend on real external systems.
 
-## 11. Thiết kế compatibility test matrix
+## 11. Designing a Compatibility Test Matrix
 
-### 11.1. Bắt đầu từ dependency graph
+### 11.1. Start from the Dependency Graph
 
-Liệt kê service và hướng giao tiếp:
+Map services and communication directions:
 
 ~~~mermaid
 flowchart LR
@@ -479,66 +479,66 @@ flowchart LR
     P --> C[(Price cache)]
 ~~~
 
-Mỗi cạnh là một contract cần owner và test. Một provider có nhiều consumer thì thay đổi provider phải kiểm tra tất cả consumer đang được hỗ trợ.
+Every edge represents a contract requiring an owner and tests. When a provider has multiple consumers, provider changes must be tested against every supported consumer.
 
-### 11.2. Ma trận kiểm thử minh họa
+### 11.2. Illustrative Test Matrix
 
-Giả sử release mới nâng Orders và Inventory:
+Suppose a new release upgrades both Orders and Inventory:
 
-| Consumer | Provider | Kiểm thử | Mục tiêu |
+| Consumer | Provider | Test | Objective |
 | --- | --- | --- | --- |
-| Orders v1 | Inventory v1 | Baseline | Xác nhận fixture cũ |
-| Orders v1 | Inventory v2 | Backward contract | Provider mới không phá consumer cũ |
-| Orders v2 | Inventory v1 | Forward/fallback contract | Consumer mới làm việc với provider cũ |
-| Orders v2 | Inventory v2 | Target contract | Cặp version đích hoạt động |
-| Shipping v1 | OrderCreated v2 | Event compatibility | Consumer cũ đọc event mới |
-| Shipping v2 | OrderCreated v1 | Event fallback | Consumer mới đọc event cũ |
+| Orders v1 | Inventory v1 | Baseline | Confirm legacy fixtures |
+| Orders v1 | Inventory v2 | Backward contract | New provider does not break old consumer |
+| Orders v2 | Inventory v1 | Forward/fallback contract | New consumer works with old provider |
+| Orders v2 | Inventory v2 | Target contract | Target version pair works |
+| Shipping v1 | OrderCreated v2 | Event compatibility | Old consumer reads new event |
+| Shipping v2 | OrderCreated v1 | Event fallback | New consumer reads old event |
 
-Thêm cặp database schema cũ/mới và cache/session version tương ứng. Không cần kiểm thử cặp không thể tồn tại theo deployment graph, nhưng phải ghi lý do loại trừ.
+Include old/new database schema pairs and corresponding cache/session versions. Pairs impossible under the deployment graph need not be tested, but exclusions must be documented with reasons.
 
-### 11.3. Chọn matrix theo rollout plan
+### 11.3. Selecting the Matrix Based on Rollout Plan
 
-Với provider-first rollout, ưu tiên consumer cũ/provider mới. Với consumer-first rollout, ưu tiên consumer mới/provider cũ. Với Blue-Green, xác minh candidate và stable cùng đọc/ghi shared dependencies. Với rollback, chạy lại cặp version sau rollback chứ không chỉ cặp version trước cutover.
+For provider-first rollouts, prioritize old consumer/new provider. For consumer-first rollouts, prioritize new consumer/old provider. For Blue-Green, verify candidate and stable concurrently reading/writing shared dependencies. For rollback, re-test post-rollback version pairs, not just pre-cutover pairs.
 
-### 11.4. N-1 và N+1
+### 11.4. N-1 and N+1
 
-Một policy phổ biến là hỗ trợ phiên bản liền trước (N-1) trong thời gian rollout và rollback. Với event retention dài hoặc client cập nhật chậm, có thể cần hỗ trợ nhiều version hơn.
+A common policy is supporting the immediately preceding version (N-1) throughout rollout and rollback windows. For long event retention or slow-updating clients, broader version support may be needed.
 
-N+1 test hữu ích khi consumer mới có thể gặp provider mới hơn do service rollout độc lập. Không cần cam kết hỗ trợ mọi version tương lai; xác định compatibility window và deprecation policy rõ.
+N+1 tests are valuable when a new consumer might encounter an even newer provider due to independent service rollouts. You do not need to promise support for every future version; define explicit compatibility windows and deprecation policies.
 
-## 12. Tích hợp contract test vào CI/CD
+## 12. Integrating Contract Tests into CI/CD
 
-### 12.1. Consumer pipeline
+### 12.1. Consumer Pipeline
 
-1. Chạy unit/component tests.
-2. Tạo contract từ các interaction consumer thực sự dùng.
-3. Kiểm tra contract không chứa secret hoặc dữ liệu thật.
-4. Publish contract gắn với commit/build SHA.
-5. Chạy consumer test với mock để xác minh code tiêu thụ contract.
-6. Lưu danh sách provider/version mà build yêu cầu.
+1. Run unit/component tests.
+2. Generate contracts from interactions the consumer actually uses.
+3. Verify contracts contain no secrets or real data.
+4. Publish contracts tagged with commit/build SHA.
+5. Run consumer tests with mocks to verify contract consumption code.
+6. Record the list of provider/versions required by the build.
 
-### 12.2. Provider pipeline
+### 12.2. Provider Pipeline
 
-1. Lấy contract của các consumer đang được hỗ trợ.
-2. Khởi chạy provider build trong test environment.
-3. Chạy provider verification cho từng consumer contract.
-4. Kiểm tra schema compatibility và semantics.
-5. Publish verification result gắn với provider artifact SHA.
-6. Chặn release nếu consumer production còn contract chưa được đáp ứng.
+1. Fetch contracts for all supported consumers.
+2. Start the provider build in a test environment.
+3. Run provider verification against each consumer contract.
+4. Verify schema compatibility and semantics.
+5. Publish verification results linked to the provider artifact SHA.
+6. Block release if any production consumer contract fails verification.
 
-### 12.3. Deployment gate
+### 12.3. Deployment Gate
 
-Trước khi deploy:
+Before deploying:
 
-- Xác định consumer/provider versions đang chạy ở production.
-- Xác định version sẽ được triển khai và thứ tự rollout.
-- Kiểm tra mọi cặp version có thể coexist đã PASS.
-- Xác minh database/event/cache contract còn tương thích trong rollback window.
-- Chỉ cho phép deploy khi verification result thuộc đúng artifact/build.
+- Identify consumer/provider versions currently running in production.
+- Identify versions being deployed and the rollout sequence.
+- Verify every coexisting version pair has PASSED.
+- Verify database/event/cache contracts remain compatible throughout the rollback window.
+- Allow deployment only when verification results belong to the exact artifact/build.
 
-Không dùng kết quả test của một commit cũ để approve artifact mới. Contract verification phải truy vết được tới đúng version.
+Never use test results from an older commit to approve a new artifact. Contract verifications must be traceable to exact versions.
 
-### 12.4. Ví dụ pipeline logic
+### 12.4. Pipeline Logic Example
 
 ~~~yaml
 stages:
@@ -559,244 +559,244 @@ compatibility-matrix:
     - if: '$CI_COMMIT_BRANCH'
 ~~~
 
-Đây là pseudo configuration để minh họa thứ tự gate, không phải cú pháp bắt buộc của một CI provider. Thay lệnh verify bằng công cụ và script thực tế của repository.
+This is pseudo-configuration illustrating gate ordering, not mandatory syntax for any specific CI provider. Replace verification commands with actual repository tools and scripts.
 
-## 13. Contract gate theo từng chiến lược triển khai
+## 13. Contract Gates by Deployment Strategy
 
-| Chiến lược | Version coexistence | Cặp contract quan trọng | Điều kiện trước promotion |
+| Strategy | Version Coexistence | Critical Contract Pairs | Pre-Promotion Conditions |
 | --- | --- | --- | --- |
-| Recreate | Có thể có khoảng downtime; request mới vào version mới sau khi thay | New consumer/provider với dependency hiện tại; data compatibility với rollback target | Startup, migration và smoke test đạt |
-| Rolling Update | Instance cũ/mới chạy đồng thời | Old consumer + new provider; new consumer + old provider | Tất cả cặp overlap PASS trước khi tăng rollout |
-| Blue-Green | Hai môi trường cùng chạy và thường dùng chung data/dependency | Old/new app với schema, cache, session, event contract dùng chung | Green pass contract và rollback compatibility trước cutover |
-| Canary | Candidate và stable cùng nhận traffic | Candidate consumer/provider với production dependencies; event consumers downstream | Contract PASS, metrics và business gates đạt theo từng bước |
+| Recreate | Potential downtime gap; new requests hit new version after replacement | New consumer/provider with current dependencies; data compatibility with rollback target | Startup, migration, and smoke tests pass |
+| Rolling Update | Old/new instances run concurrently | Old consumer + new provider; new consumer + old provider | All overlap pairs PASS before advancing rollout |
+| Blue-Green | Both environments run and typically share data/dependencies | Old/new apps against shared schema, cache, session, event contracts | Green passes contract and rollback compatibility before cutover |
+| Canary | Candidate and stable both receive traffic | Candidate consumer/provider with production dependencies; downstream event consumers | Contracts PASS; metrics and business gates pass at each step |
 
 ### 13.1. Recreate
 
-Recreate có thể giảm thời gian coexistence của application instance nhưng không xóa version skew giữa các service độc lập. Event đã được queue vẫn có thể do consumer cũ xử lý sau khi producer đã nâng cấp.
+Recreate reduces application instance coexistence time but does not eliminate version skew across independent services. Queued events may still be processed by old consumers after a producer upgrades.
 
-Test schema và dependency trước downtime window; xác minh migration tương thích với rollback target. Nếu migration phá hủy dữ liệu, rollback code có thể không còn an toàn.
+Test schemas and dependencies before the downtime window; verify migrations are compatible with the rollback target. If a migration is destructive, code rollback may no longer be safe.
 
 ### 13.2. Rolling Update
 
-Đây là trường hợp cần backward và forward compatibility rõ nhất vì instance cũ/mới cùng phục vụ. Không chỉ test new-new. Test old consumer/new provider và new consumer/old provider trên từng dependency edge.
+This scenario most clearly requires both backward and forward compatibility because old and new instances serve simultaneously. Do not test only new-new. Test old consumer/new provider and new consumer/old provider across every dependency edge.
 
 ### 13.3. Blue-Green
 
-Blue và Green có thể cùng ghi database hoặc cache. Test concurrency, session, event schema và write semantics. Green đạt health không đồng nghĩa Blue có thể tiếp tục đọc dữ liệu Green đã ghi khi rollback.
+Blue and Green may write to the same database or cache. Test concurrency, sessions, event schemas, and write semantics. Green passing health checks does not guarantee Blue can continue reading data written by Green upon rollback.
 
 ### 13.4. Canary
 
-Canary chỉ đưa một phần traffic tới candidate, nhưng event producer có thể phát event mới cho toàn bộ consumer. Tách canary traffic cho HTTP khỏi event publishing nếu cần; có thể dùng shadow event hoặc topic riêng để kiểm tra trước khi mở producer rollout.
+Canary routes only a fraction of HTTP traffic to the candidate, yet an event producer may emit new events to all consumers. Isolate canary HTTP traffic from event publishing if necessary; use shadow events or separate topics to verify before widening producer rollouts.
 
-Contract gate không thay thế metric gate. Candidate có contract hợp lệ vẫn có thể chậm, tốn connection hoặc gây business regression.
+Contract gates do not replace metric gates. A contract-compliant candidate can still be slow, exhaust connections, or cause business regressions.
 
-## 14. Test data và môi trường kiểm thử
+## 14. Test Data and Testing Environments
 
-### 14.1. Dữ liệu đại diện
+### 14.1. Representative Data
 
-Fixture nên bao gồm:
+Fixtures should include:
 
-- Field đầy đủ, field optional bị thiếu và field null.
-- Giá trị biên, chuỗi rỗng, enum mới và unknown enum.
-- Payload cũ còn nằm trong queue.
-- Duplicate event và out-of-order event.
-- Error response, timeout và partial failure.
-- Dữ liệu đã được backfill và dữ liệu chưa backfill.
-- Session/cache entry được tạo bởi version cũ.
+- Complete fields, missing optional fields, and null fields.
+- Boundary values, empty strings, new enums, and unknown enums.
+- Legacy payloads still sitting in queues.
+- Duplicate events and out-of-order events.
+- Error responses, timeouts, and partial failures.
+- Backfilled data and un-backfilled data.
+- Session/cache entries created by older versions.
 
-Không dùng PII hoặc secret production trong contract fixtures. Dùng dữ liệu tổng hợp hoặc đã được làm sạch.
+Never use PII or production secrets in contract fixtures. Use synthetic or sanitized data.
 
-### 14.2. Environment parity
+### 14.2. Environment Parity
 
-Test environment cần tương đồng về contract version, auth policy, schema, broker configuration và API gateway behavior. Không cần copy toàn bộ production data, nhưng phải biết khác biệt nào có thể làm test pass giả.
+Test environments must match contract versions, auth policies, schemas, broker configurations, and API gateway behaviors. Copying all production data is unnecessary, but you must know which differences could produce false-positive test passes.
 
-### 14.3. Test consumer/provider thật và mock
+### 14.3. Real vs. Mock Consumer/Provider Testing
 
-Mock hữu ích để kiểm tra consumer logic nhanh. Provider verification cần chạy provider implementation thật hoặc môi trường provider đủ trung thực. Integration test cần xác minh network/auth/serialization giữa các thành phần thực.
+Mocks are useful for rapidly testing consumer logic. Provider verification must run against the real provider implementation or a sufficiently faithful provider environment. Integration tests must verify networking, auth, and serialization across real components.
 
-Ghi rõ test nào là mock, test nào là provider verification và test nào chạy trên dependency thật.
+Clearly distinguish which tests are mocked, which are provider verifications, and which run against real dependencies.
 
-## 15. Các trường hợp contract test dễ bỏ sót
+## 15. Contract Test Cases Commonly Missed
 
-| Trường hợp | Vì sao nguy hiểm | Cách kiểm tra |
+| Case | Why It Is Dangerous | How to Test |
 | --- | --- | --- |
-| Field optional chuyển thành required | Consumer cũ không gửi field | Test payload cũ |
-| Unknown enum | Client strict parser có thể fail | Thêm enum value lạ vào fixture |
-| Null khác missing | Default behavior thay đổi | Test cả absent và explicit null |
-| Unit/meaning thay đổi | Schema vẫn hợp lệ nhưng kết quả sai | Semantic assertion và documentation |
-| Error code đổi | Retry/alert behavior thay đổi | Test error mapping và retryability |
-| Timeout giảm | Consumer cũ hết deadline | Test deadline budget end-to-end |
-| Event duplicate | Side effect chạy hai lần | Replay cùng event ID |
-| Out-of-order event | State bị ghi đè lùi | Test sequence/version guard |
-| DB column drop quá sớm | Code cũ crash | Test old binary trên schema mới |
-| Config key đổi tên | Instance cũ khởi động lỗi | Test config cũ/mới cùng tồn tại |
-| Auth scope bị thu hẹp | Consumer production mất quyền | Contract + identity integration test |
-| Pagination/default đổi | Consumer bỏ sót record | Test nhiều trang và default behavior |
+| Optional field becomes required | Old consumers omit the field | Test legacy payloads |
+| Unknown enum | Strict client parsers may fail | Include unknown enum values in fixtures |
+| Null vs. missing | Default behavior changes | Test both absent keys and explicit `null` |
+| Unit/meaning changes | Schema validates yet results are wrong | Semantic assertions and documentation |
+| Error code changes | Retry/alert behavior changes | Test error mapping and retryability |
+| Timeout reduced | Old consumer misses deadline | Test end-to-end deadline budgets |
+| Duplicate events | Side effects execute twice | Replay the same event ID |
+| Out-of-order events | State is overwritten backward | Test sequence/version guards |
+| DB column dropped too early | Old code crashes | Test old binary against new schema |
+| Config key renamed | Old instances fail on startup | Test old/new configs coexisting |
+| Auth scope narrowed | Production consumers lose access | Contract + identity integration tests |
+| Pagination/defaults changed | Consumers miss records | Test multi-page and default behavior |
 
-## 16. Rollback readiness và contract compatibility
+## 16. Rollback Readiness and Contract Compatibility
 
-Rollback không chỉ là deploy lại binary cũ. Code cũ phải đọc được dữ liệu mà code mới đã tạo và phải gọi được dependency hiện tại.
+Rollback is not merely redeploying an old binary. Old code must read data created by new code and invoke current dependencies cleanly.
 
-Trước khi mở rộng rollout:
+Before expanding a rollout:
 
-1. Xác định rollback target cho từng service.
-2. Kiểm tra old consumer/new provider.
-3. Kiểm tra old application/new database schema.
-4. Kiểm tra old event consumer với event mới đã phát.
-5. Kiểm tra cache/session data được ghi bởi version mới.
-6. Kiểm tra dependency API, auth scope và config.
-7. Xác định migration/side effect không thể revert.
+1. Identify the rollback target for each service.
+2. Verify old consumer/new provider.
+3. Verify old application/new database schema.
+4. Verify old event consumers against newly emitted events.
+5. Verify cache/session data written by the new version.
+6. Verify dependency APIs, auth scopes, and configs.
+7. Identify irreversible migrations/side effects.
 
-Nếu rollback code không tương thích với schema hoặc event mới, có thể cần roll-forward, feature flag, adapter hoặc compatibility layer. Không tự động chạy down migration phá hủy chỉ vì application rollback.
+If rollback code is incompatible with the new schema or events, you may need a roll-forward, feature flag, adapter, or compatibility layer. Never automatically run destructive down-migrations simply because the application rolls back.
 
-### 16.1. Rollback contract matrix
+### 16.1. Rollback Contract Matrix
 
-| Thành phần đã nâng cấp | Rollback về | Điều kiện an toàn |
+| Upgraded Component | Roll Back To | Safety Condition |
 | --- | --- | --- |
-| Consumer application | Consumer cũ | Provider mới vẫn giữ contract cũ |
-| Provider API | Provider cũ | Consumer mới có fallback với response cũ |
-| Event producer | Producer cũ | Event mới đã phát vẫn được consumer hỗ trợ |
-| Database schema | Code cũ | Schema mới vẫn giữ cột/semantics cũ |
-| Cache/session writer | Reader cũ | Reader cũ hiểu format đã ghi hoặc có migration |
-| Auth/config | Version cũ | Credential/scope/key cũ còn hiệu lực |
+| Consumer application | Old consumer | New provider retains the old contract |
+| Provider API | Old provider | New consumer falls back cleanly on old responses |
+| Event producer | Old producer | Newly emitted events remain supported by consumers |
+| Database schema | Old code | New schema retains old columns/semantics |
+| Cache/session writer | Old reader | Old reader understands written format or has migration |
+| Auth/config | Old version | Old credentials/scopes/keys remain valid |
 
-### 16.2. Khi cần roll-forward
+### 16.2. When Roll-Forward Is Needed
 
-Nếu version mới đã tạo data không thể đọc bởi code cũ, lựa chọn an toàn có thể là sửa version mới rồi roll forward thay vì rollback. Hoặc triển khai adapter chuyển đổi payload, giữ cả hai schema trong một compatibility window và tắt feature mới.
+If the new version has already written data unreadable by old code, the safer option may be fixing the new version and rolling forward rather than rolling back. Alternatively, deploy a payload-translation adapter, keep both schemas during a compatibility window, and disable the new feature.
 
-Quyết định cần dựa trên data integrity, business impact và khả năng phục hồi, không chỉ trạng thái deployment controller.
+Decisions must be based on data integrity, business impact, and recoverability—not merely deployment controller status.
 
-## 17. Observability sau khi contract test pass
+## 17. Observability After Contract Tests Pass
 
-Contract tests xác minh giao diện ở thời điểm build. Production vẫn cần theo dõi:
+Contract tests verify interfaces at build time. Production must still monitor:
 
 - Request/response validation failures.
 - Unknown enum/field parsing errors.
-- 4xx/5xx và timeout theo consumer/provider version.
-- Retry rate, duplicate event và DLQ count.
+- 4xx/5xx and timeouts by consumer/provider version.
+- Retry rates, duplicate events, and DLQ counts.
 - Event schema version distribution.
-- Database migration progress và query errors.
+- Database migration progress and query errors.
 - Cache/session deserialization failures.
-- Dependency latency, rate limit và circuit breaker state.
-- Business invariant như order/payment/shipment consistency.
+- Dependency latency, rate limits, and circuit breaker states.
+- Business invariants such as order/payment/shipment consistency.
 
-Gắn release ID, consumer version, provider version, contract version và correlation ID vào telemetry. Không đưa payload nhạy cảm vào metric labels hoặc logs.
+Attach release ID, consumer version, provider version, contract version, and correlation ID to telemetry. Never put sensitive payloads into metric labels or logs.
 
-Khi phát hiện mismatch production, dừng promotion, giữ bằng chứng request/event ID và xác định cặp version gây lỗi. Cập nhật contract và regression test trước khi mở rollout lại.
+When a production mismatch is detected, halt promotion, preserve request/event ID evidence, and identify the offending version pair. Update contracts and regression tests before resuming the rollout.
 
-## 18. Runbook xử lý contract failure
+## 18. Contract Failure Handling Runbook
 
-### Trước deploy
+### Before Deploy
 
-1. Xác định consumer/provider graph và owner.
-2. Lấy danh sách version production và candidate.
-3. Chạy contract verification cho mọi cặp overlap.
-4. Kiểm tra schema/database/event compatibility.
-5. Ghi rõ cặp version chưa được hỗ trợ.
+1. Identify the consumer/provider graph and owners.
+2. List production and candidate versions.
+3. Run contract verification for all overlap pairs.
+4. Verify schema/database/event compatibility.
+5. Document unsupported version pairs explicitly.
 
-### Khi CI contract gate fail
+### When the CI Contract Gate Fails
 
-1. Không promote artifact.
-2. Xác định consumer hay provider contract thay đổi.
-3. Đọc diff để tìm field/semantics/error behavior thay đổi.
-4. Kiểm tra consumer nào đang phụ thuộc contract đó.
-5. Sửa theo hướng additive/backward-compatible hoặc tạo versioned contract.
-6. Chạy lại consumer test và provider verification.
+1. Do not promote the artifact.
+2. Identify whether the consumer or provider contract changed.
+3. Inspect the diff for altered fields, semantics, or error behaviors.
+4. Check which consumers depend on that contract.
+5. Fix using additive/backward-compatible changes or introduce a versioned contract.
+6. Re-run consumer tests and provider verification.
 
-### Khi contract failure xuất hiện sau deploy
+### When a Contract Failure Appears Post-Deploy
 
 1. Freeze rollout/canary promotion.
-2. Xác định cặp consumer/provider version theo trace và release ID.
-3. Nếu có thể, chuyển traffic về stable hoặc tắt feature mới.
-4. Kiểm tra event đã phát, data đã ghi và side effect.
-5. Chỉ rollback khi contract/data compatibility cho phép.
-6. Nếu rollback không an toàn, roll forward hoặc dùng adapter.
-7. Thêm regression test tái hiện lỗi và cập nhật compatibility matrix.
+2. Identify the failing consumer/provider version pair via traces and release IDs.
+3. If possible, route traffic back to stable or disable the new feature.
+4. Inspect emitted events, written data, and side effects.
+5. Roll back only when contract/data compatibility permits.
+6. If rollback is unsafe, roll forward or deploy an adapter.
+7. Add a regression test reproducing the fault and update the compatibility matrix.
 
-## 19. Bài thực hành: kiểm tra hợp đồng Orders và Inventory qua rollout
+## 19. Lab Exercise: Verifying Orders and Inventory Contracts Across a Rollout
 
-**Bối cảnh:** Orders v1 gọi Inventory v1. Inventory v2 chuẩn bị thêm availableQuantity và đổi một error response. Orders v2 muốn dùng field mới. Hai service được deploy độc lập theo Rolling Update; rollback về version trước vẫn cần khả thi.
+**Context:** Orders v1 calls Inventory v1. Inventory v2 is preparing to add `availableQuantity` and modify an error response. Orders v2 wants to adopt the new field. Both services deploy independently via Rolling Update; rollback to the prior version must remain feasible.
 
-### Phần A – Xây contract inventory
+### Part A – Build the Contract Inventory
 
-1. Vẽ dependency graph Orders → Inventory.
-2. Ghi request/response, error semantics và timeout budget.
-3. Xác định field nào required, optional, nullable và unit.
-4. Ghi consumer/provider owner và contract version.
-5. Tạo compatibility matrix Orders v1/v2 với Inventory v1/v2.
+1. Draw the Orders → Inventory dependency graph.
+2. Document request/response shapes, error semantics, and timeout budgets.
+3. Specify required, optional, nullable fields, and units.
+4. Record consumer/provider owners and contract versions.
+5. Build a compatibility matrix for Orders v1/v2 against Inventory v1/v2.
 
-**Kết quả cần ghi:** contract document và version matrix.
+**Deliverables:** contract document and version matrix.
 
-### Phần B – Tạo consumer contract
+### Part B – Create Consumer Contracts
 
-1. Viết consumer test cho Orders v1 chỉ dùng available.
-2. Viết consumer test cho Orders v2 có fallback khi availableQuantity chưa có.
-3. Tạo fixture response từ Inventory v1 và v2.
-4. Kiểm tra 404, 409, 429 và 5xx semantics.
-5. Publish contract gắn với build SHA.
+1. Write consumer tests for Orders v1 using only `available`.
+2. Write consumer tests for Orders v2 with a fallback when `availableQuantity` is absent.
+3. Create response fixtures from Inventory v1 and v2.
+4. Verify 404, 409, 429, and 5xx semantics.
+5. Publish contracts tied to build SHAs.
 
-**Kết quả cần ghi:** consumer contract files và test report.
+**Deliverables:** consumer contract files and test report.
 
-### Phần C – Provider verification và rollout gate
+### Part C – Provider Verification and Rollout Gate
 
-1. Chạy Inventory v2 provider verification với contract Orders v1.
-2. Chạy verification với contract Orders v2.
-3. Xác nhận field mới là additive và error behavior không phá consumer cũ.
-4. Kiểm tra các cặp version có thể cùng tồn tại khi Rolling Update.
-5. Chặn rollout nếu bất kỳ cặp bắt buộc nào fail hoặc chưa có kết quả.
+1. Run Inventory v2 provider verification against Orders v1 contract.
+2. Run verification against Orders v2 contract.
+3. Confirm the new field is additive and error behavior does not break old consumers.
+4. Check version pairs that can coexist during Rolling Update.
+5. Block rollout if any required pair fails or lacks verification.
 
-**Kết quả cần ghi:** provider verification report và deployment decision.
+**Deliverables:** provider verification report and deployment decision.
 
-### Phần D – Diễn tập rollback
+### Part D – Rollback Rehearsal
 
-1. Deploy Inventory v2 nhưng giữ Orders v1.
-2. Xác minh Orders v1 vẫn hoạt động với Inventory v2.
-3. Nâng Orders v2 và kiểm tra fallback với Inventory v1.
-4. Giả lập lỗi Orders v2 rồi rollback về v1.
-5. Kiểm tra schema/event/cache data do v2 tạo vẫn đọc được bởi v1.
+1. Deploy Inventory v2 while keeping Orders v1.
+2. Verify Orders v1 still functions against Inventory v2.
+3. Upgrade to Orders v2 and test fallback against Inventory v1.
+4. Simulate an Orders v2 failure and roll back to v1.
+5. Verify schemas/events/cache data written by v2 remain readable by v1.
 
-**Tiêu chí hoàn thành:** người học xác định được mọi cặp version cần kiểm thử; tạo consumer contract và provider verification; dùng kết quả làm deployment gate; và chứng minh rollback vẫn an toàn với dependency/data hiện tại.
+**Completion criteria:** learners identify all version pairs needing testing; create consumer contracts and provider verifications; enforce results as a deployment gate; and prove rollback remains safe against current dependencies and data.
 
-## 20. Checklist kiểm thử hợp đồng giữa các phiên bản
+## 20. Cross-Version Contract Testing Checklist
 
-### Contract ownership
+### Contract Ownership
 
-- [ ] Đã xác định consumer, provider và owner cho từng dependency edge.
-- [ ] Contract có version/revision và semantics rõ.
-- [ ] Có danh sách consumer đang sử dụng contract.
-- [ ] Có deprecation và compatibility window.
+- [ ] Consumer, provider, and owner identified for each dependency edge.
+- [ ] Contracts have explicit versions/revisions and semantics.
+- [ ] Active consumers using each contract are listed.
+- [ ] Deprecation and compatibility windows are defined.
 
-### Compatibility matrix
+### Compatibility Matrix
 
-- [ ] Đã kiểm tra old consumer/new provider.
-- [ ] Đã kiểm tra new consumer/old provider.
-- [ ] Đã kiểm tra các cặp có thể coexist trong rollout.
-- [ ] Đã kiểm tra rollback target với dependency/schema hiện tại.
-- [ ] Cặp chưa test được đánh dấu UNKNOWN, không mặc định PASS.
+- [ ] Old consumer/new provider tested.
+- [ ] New consumer/old provider tested.
+- [ ] All pairs capable of coexisting during rollout tested.
+- [ ] Rollback target tested against current dependencies/schema.
+- [ ] Untested pairs marked UNKNOWN, never defaulted to PASS.
 
-### API, event và data
+### API, Events, and Data
 
-- [ ] Request/response fields, types, nullability và units được test.
-- [ ] Error/status/retry semantics được test.
-- [ ] Event schema, ordering, duplicate và replay được test.
-- [ ] Database expand-contract giữ tương thích với code cũ.
-- [ ] Cache/session/config format được kiểm tra giữa các version.
-- [ ] Secret/PII không xuất hiện trong contract fixture.
+- [ ] Request/response fields, types, nullability, and units tested.
+- [ ] Error/status/retry semantics tested.
+- [ ] Event schemas, ordering, duplicates, and replay tested.
+- [ ] Database expand-contract preserves compatibility with old code.
+- [ ] Cache/session/config formats tested across versions.
+- [ ] Secrets/PII excluded from contract fixtures.
 
-### CI/CD và rollout
+### CI/CD and Rollout
 
-- [ ] Consumer contract được publish theo build SHA.
-- [ ] Provider verification chạy trên đúng artifact.
-- [ ] CI kiểm tra compatibility matrix theo deployment plan.
-- [ ] Recreate/Rolling/Blue-Green/Canary có gate phù hợp.
-- [ ] Canary promotion yêu cầu contract, health và metric gates.
-- [ ] Rollback/roll-forward decision có compatibility evidence.
+- [ ] Consumer contracts published by build SHA.
+- [ ] Provider verification executed on the exact artifact.
+- [ ] CI checks the compatibility matrix matching the deployment plan.
+- [ ] Recreate/Rolling/Blue-Green/Canary have appropriate gates.
+- [ ] Canary promotion requires contract, health, and metric gates.
+- [ ] Rollback/roll-forward decisions have compatibility evidence.
 
-### Production verification
+### Production Verification
 
-- [ ] Telemetry có consumer/provider/release/contract version.
-- [ ] Theo dõi validation error, timeout, retry, DLQ và business KPI.
-- [ ] Có runbook freeze promotion và xử lý contract failure.
-- [ ] Có regression test cho mọi mismatch đã gặp.
+- [ ] Telemetry includes consumer/provider/release/contract versions.
+- [ ] Validation errors, timeouts, retries, DLQs, and business KPIs monitored.
+- [ ] Runbook exists to freeze promotion and handle contract failures.
+- [ ] Regression tests added for every encountered mismatch.
 
-**Ghi nhớ:** khi triển khai phân tán, phiên bản cũ và mới gần như luôn có lúc phải giao tiếp với nhau. Hãy kiểm thử cả chiều old consumer/new provider và new consumer/old provider, kiểm tra API, event, database, cache và dependency semantics, rồi dùng kết quả đó làm gate cho rollout và rollback. Chỉ một cặp version có bằng chứng tương thích mới được coi là PASS.
+**Remember:** in distributed deployments, old and new versions will almost always need to communicate at some point. Test both old consumer/new provider and new consumer/old provider directions, check API, event, database, cache, and dependency semantics, and use those results to gate rollouts and rollbacks. Only a version pair with compatibility evidence should be marked PASS.

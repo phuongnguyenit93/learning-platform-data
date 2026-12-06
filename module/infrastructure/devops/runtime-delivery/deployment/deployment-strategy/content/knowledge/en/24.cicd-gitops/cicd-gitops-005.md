@@ -1,10 +1,10 @@
-# Quản lý hủy, tiếp tục và chạy lại quy trình sau khi bị gián đoạn
+# Managing Cancellation, Resumption, and Reruns After Workflow Interruption
 
-> **Phạm vi bài học:** CI/CD và GitOps trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn điều khiển vòng đời pipeline khi người dùng hủy, workflow bị timeout, runner mất kết nối, bước triển khai bị gián đoạn hoặc một lần chạy mới thay thế lần chạy cũ. Trọng tâm là phân biệt cancel, resume và rerun; xác định trạng thái từng bước; bảo đảm thao tác có thể retry an toàn; giữ nguyên artifact/release identity; và phối hợp pipeline với GitOps controller để tránh triển khai nửa chừng hoặc ghi đè trạng thái ngoài ý muốn.
+> **Lesson Scope:** CI/CD and GitOps within module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. This lesson guides controlling pipeline lifecycles when users cancel, workflows time out, runners disconnect, deployment steps are interrupted, or a new run supersedes an older run. The focus is distinguishing cancel, resume, and rerun; determining per-step state; ensuring operations can be safely retried; preserving artifact/release identity; and coordinating pipelines with GitOps controllers to avoid partial deployments or unintended state overwrites.
 
-## 1. Vì sao pipeline cần cơ chế hủy, tiếp tục và chạy lại?
+## 1. Why Do Pipelines Need Cancellation, Resumption, and Rerun Mechanisms?
 
-Một pipeline triển khai có nhiều bước và có thể kéo dài từ vài phút đến hàng giờ:
+A deployment pipeline has multiple steps and can take anywhere from several minutes to hours:
 
 ~~~text
 Commit
@@ -28,64 +28,64 @@ Validate -> Test -> Build -> Scan -> Publish artifact
                           Observe -> Promote / Complete
 ~~~
 
-Pipeline có thể bị gián đoạn tại bất kỳ điểm nào:
+A pipeline can be interrupted at any point:
 
-- Người dùng bấm Cancel vì phát hiện commit sai.
-- Một commit mới làm lần chạy cũ không còn cần thiết.
-- Runner/agent bị mất kết nối hoặc hết tài nguyên.
-- Job vượt timeout.
-- Registry, cluster, cloud API hoặc secret manager tạm thời không truy cập được.
-- Approval bị thu hồi hoặc change window kết thúc.
-- Pipeline deploy đã cập nhật desired state nhưng chưa nhận được kết quả từ controller.
-- Một migration hoặc external operation đã thành công nhưng job chết trước khi ghi nhận trạng thái.
+- A user clicks Cancel after discovering a bad commit.
+- A new commit renders the old run unnecessary.
+- A runner/agent disconnects or runs out of resources.
+- A job exceeds its timeout.
+- Registry, cluster, cloud API, or secret manager becomes temporarily unreachable.
+- Approval is revoked or the change window closes.
+- The deploy pipeline updated desired state but has not yet received a response from the controller.
+- A migration or external operation succeeded, yet the job died before recording state.
 
-Nếu chỉ bấm Run lại toàn bộ pipeline, hệ thống có thể build artifact khác, publish lại tag, chạy migration hai lần hoặc gửi một lệnh deploy trùng. Nếu chỉ bấm Cancel, deployment hoặc GitOps reconciliation có thể vẫn tiếp tục ở phía cluster.
+Merely clicking Run again for the entire pipeline can build a different artifact, re-publish a tag, run migrations twice, or send a duplicate deploy command. Merely clicking Cancel may leave the deployment or GitOps reconciliation still running on the cluster side.
 
-Vì vậy, pipeline cần quản lý được trạng thái bền vững của từng bước, biết bước nào đã hoàn tất, bước nào đang chạy, bước nào có side effect chưa xác định và điều kiện nào cho phép tiếp tục.
+Therefore, pipelines must maintain durable per-step state—knowing which steps completed, which are running, which have indeterminate side effects, and what conditions permit resumption.
 
-## 2. Phân biệt Cancel, Resume, Rerun và Retry
+## 2. Distinguishing Cancel, Resume, Rerun, and Retry
 
-Bốn thao tác này có mục đích khác nhau:
+These four operations serve different purposes:
 
-| Thao tác | Ý nghĩa | Phạm vi |
+| Operation | Meaning | Scope |
 | --- | --- | --- |
-| **Cancel** | Yêu cầu dừng một lần chạy hoặc công việc đang thực thi | Run, job hoặc deployment operation |
-| **Resume** | Tiếp tục một workflow từ checkpoint hợp lệ sau khi gián đoạn | Các bước còn lại trong cùng release context |
-| **Rerun** | Tạo lần thực thi mới cho một phần hoặc toàn bộ workflow | Job, stage hoặc toàn pipeline |
-| **Retry** | Thử lại một thao tác thất bại do lỗi tạm thời | Một operation cụ thể, theo policy |
+| **Cancel** | Request stopping a running execution or task | Run, job, or deployment operation |
+| **Resume** | Continue a workflow from a valid checkpoint after interruption | Remaining steps within the same release context |
+| **Rerun** | Create a new execution for part or all of a workflow | Job, stage, or entire pipeline |
+| **Retry** | Re-attempt an operation that failed due to a transient error | A specific operation, per policy |
 
-Ví dụ:
+For example:
 
-- Unit test lỗi do runner tạm thời không tải được dependency: retry job test có thể phù hợp.
-- Pipeline đã build và scan artifact, chờ approval: resume sau khi approval được cấp.
-- Một deploy job timeout nhưng cluster có thể đã nhận manifest: reconcile trạng thái cluster trước khi retry deploy.
-- Commit mới thay thế commit cũ trước khi publish: cancel run cũ và tạo run mới cho commit mới.
-- Migration đã commit nhưng runner mất kết nối: không chạy lại mù quáng; kiểm tra migration ledger rồi mới resume.
+- Unit tests fail because the runner temporarily cannot download dependencies: retrying the test job may be appropriate.
+- Pipeline built and scanned the artifact and is awaiting approval: resume after approval is granted.
+- A deploy job timed out, though the cluster may have received the manifest: reconcile cluster state before retrying deploy.
+- A new commit supersedes an old commit before publish: cancel the old run and start a new run for the new commit.
+- A migration committed, yet the runner disconnected: do not blindly re-run; inspect the migration ledger before resuming.
 
-Cancel không đồng nghĩa rollback. Resume không đồng nghĩa bỏ qua mọi bước trước đó. Rerun không mặc định an toàn nếu bước trước có side effect. Retry cần biết operation có idempotent hay không.
+Cancel does not mean rollback. Resume does not mean skipping all prior checks. Rerun is not safe by default if earlier steps had side effects. Retry requires knowing whether the operation is idempotent.
 
-## 3. Mô hình trạng thái của pipeline
+## 3. Pipeline State Model
 
-Một pipeline nên có trạng thái rõ ràng ở cấp run và cấp job/step.
+A pipeline should have explicit states at both the run level and the job/step level.
 
-| Trạng thái | Ý nghĩa | Hành động thường gặp |
+| State | Meaning | Common Action |
 | --- | --- | --- |
-| QUEUED | Đang chờ runner hoặc concurrency slot | Chờ hoặc cancel |
-| RUNNING | Đang thực thi | Theo dõi, cancel theo policy |
-| WAITING_APPROVAL | Đang chờ người phê duyệt | Approve, reject hoặc cancel |
-| PAUSED | Tạm dừng có chủ đích tại checkpoint | Resume khi điều kiện đạt |
-| SUCCEEDED | Tất cả gate bắt buộc hoàn tất | Lưu release record |
-| FAILED | Có bước thất bại | Phân loại lỗi và retry/rerun |
-| CANCELED | Run đã được hủy | Kiểm tra side effect và cleanup |
-| TIMED_OUT | Vượt thời hạn cho phép | Kiểm tra operation đang dở |
-| UNKNOWN | Không xác định được kết quả operation | Reconcile trước khi retry |
-| SUPERSEDED | Run cũ bị thay thế bởi revision mới | Đóng run cũ, tạo run mới có kiểm soát |
+| QUEUED | Waiting for runner or concurrency slot | Wait or cancel |
+| RUNNING | Executing | Monitor, cancel per policy |
+| WAITING_APPROVAL | Waiting for human approver | Approve, reject, or cancel |
+| PAUSED | Intentionally paused at a checkpoint | Resume when conditions are met |
+| SUCCEEDED | All mandatory gates completed | Save release record |
+| FAILED | A step failed | Classify error and retry/rerun |
+| CANCELED | Run was canceled | Inspect side effects and clean up |
+| TIMED_OUT | Exceeded allowed time limit | Inspect interrupted operations |
+| UNKNOWN | Unable to determine operation outcome | Reconcile before retrying |
+| SUPERSEDED | Old run replaced by a newer revision | Close old run, start new run under control |
 
-Không phải mọi CI engine có đúng các tên trạng thái này. Đây là mô hình khái niệm để tổ chức workflow và dashboard.
+Not every CI engine uses these exact state names. This is a conceptual model for organizing workflows and dashboards.
 
-### 3.1. Trạng thái cấp run không đủ
+### 3.1. Run-Level Status Alone Is Insufficient
 
-Một run có thể được đánh dấu FAILED dù artifact đã publish thành công, hoặc CANCELED dù deployment controller vẫn đang rollout. Cần ghi trạng thái từng bước:
+A run may be marked FAILED even though the artifact published successfully, or CANCELED even though the deployment controller is still rolling out. Record per-step status:
 
 ~~~text
 Run: release-482 / commit abc123
@@ -102,31 +102,31 @@ deploy-production UNKNOWN
 post-deploy-check NOT_STARTED
 ~~~
 
-Trong ví dụ này, không được build/publish lại ngay. Cần kiểm tra cluster và GitOps controller để biết production deploy đã được áp dụng hay chưa.
+In this example, do not immediately rebuild/republish. Check the cluster and GitOps controller to determine whether the production deploy has already been applied.
 
-### 3.2. Terminal state và state có thể tiếp tục
+### 3.2. Terminal States and Resumable States
 
-SUCCEEDED, FAILED, CANCELED và TIMED_OUT thường là trạng thái kết thúc của một run. Resume có thể tạo một continuation run tham chiếu run gốc, hoặc dùng cơ chế resume của workflow engine. Không tự ý đổi trạng thái lịch sử thành RUNNING; cần giữ audit trail của lần chạy trước và liên kết continuation với release identity ban đầu.
+SUCCEEDED, FAILED, CANCELED, and TIMED_OUT are usually terminal states of a run. Resuming can create a continuation run referencing the original run, or use the workflow engine's resume mechanism. Do not arbitrarily overwrite historical status back to RUNNING; preserve the audit trail of the prior run and link the continuation to the original release identity.
 
-## 4. Xác định ranh giới checkpoint
+## 4. Defining Checkpoint Boundaries
 
-Checkpoint là mốc bền vững chứng minh một phần công việc đã hoàn tất và có thể được dùng lại.
+A checkpoint is a durable milestone proving a portion of work completed and can be reused.
 
-Checkpoint tốt nên ghi:
+A sound checkpoint should record:
 
-- Pipeline run ID và workflow version.
-- Commit SHA và source repository.
-- Artifact digest hoặc immutable artifact reference.
+- Pipeline run ID and workflow version.
+- Commit SHA and source repository.
+- Artifact digest or immutable artifact reference.
 - Config/manifest revision.
-- Environment, region và target cluster.
-- Job/step đã hoàn tất.
-- Kết quả validation và test report.
-- Migration ID/ledger state nếu có.
-- Approval identity, thời điểm và phạm vi.
-- Side effect/reference ID của external system.
-- Timestamp và trạng thái reconciliation.
+- Environment, region, and target cluster.
+- Completed jobs/steps.
+- Validation results and test reports.
+- Migration ID/ledger state if any.
+- Approval identity, timestamp, and scope.
+- External system side effect/reference IDs.
+- Timestamp and reconciliation status.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -141,81 +141,81 @@ Ví dụ:
 }
 ~~~
 
-Đây là dữ liệu minh họa; checkpoint thực tế phải được lưu trong CI platform, release database hoặc artifact metadata có quyền truy cập phù hợp. Không ghi secret value vào checkpoint.
+This is illustrative data; real checkpoints must be stored in the CI platform, release database, or artifact metadata with appropriate access controls. Do not write secret values into checkpoints.
 
-### 4.1. Checkpoint phải bền vững
+### 4.1. Checkpoints Must Be Durable
 
-Log của runner hoặc filesystem tạm thời không phải checkpoint đáng tin cậy. Runner có thể bị xóa sau khi job kết thúc. Lưu artifact, test report, deployment reference và operation ledger ở nơi có retention phù hợp.
+Runner logs or temporary filesystems are not reliable checkpoints. Runners can be deleted after a job finishes. Persist artifacts, test reports, deployment references, and operation ledgers in storage with appropriate retention.
 
-### 4.2. Checkpoint phải gắn với đúng input
+### 4.2. Checkpoints Must Bind to the Exact Inputs
 
-Một test report chỉ có thể tái sử dụng nếu nó thuộc đúng commit, dependency lockfile, build configuration và test suite version. Một artifact chỉ có thể deploy lại nếu digest và provenance khớp với release đã được kiểm tra.
+A test report can only be reused if it belongs to the exact commit, dependency lockfile, build configuration, and test suite version. An artifact can only be redeployed if its digest and provenance match the verified release.
 
-Không dùng kết quả build của commit cũ để đại diện cho commit mới chỉ vì branch name giống nhau.
+Do not use an old commit's build output to represent a new commit merely because the branch name is the same.
 
-## 5. Cancel an toàn: dừng điều gì và giữ điều gì?
+## 5. Safe Cancellation: What to Stop and What to Keep
 
-Cancel là yêu cầu dừng công việc mới hoặc đang chạy. Hành vi cụ thể phụ thuộc loại job.
+Cancel is a request to halt new or running work. Specific behavior depends on the job type.
 
-| Loại công việc | Hành vi khi cancel |
+| Job Type | Cancellation Behavior |
 | --- | --- |
-| Lint/unit test | Có thể dừng process ngay sau khi lưu log cần thiết |
-| Build chưa publish | Có thể dừng và xóa workspace tạm |
-| Security scan | Dừng scan; giữ report nếu đã hoàn tất |
-| Publish artifact | Kiểm tra upload/tag đã commit chưa; không ghi đè artifact |
-| Approval wait | Hủy yêu cầu hoặc đánh dấu expired/rejected theo policy |
-| Database migration | Chỉ dừng ở boundary an toàn; kiểm tra transaction/ledger |
-| Kubernetes rollout | Pause/abort theo controller và xác minh trạng thái cluster |
-| GitOps sync | Dừng pipeline không tự hủy desired state đã commit |
-| Traffic shift | Dừng tăng traffic; chuyển về stable chỉ theo quyết định rõ |
-| Data repair | Dừng giữa batch có checkpoint và audit; không giả định rollback |
-| External API call | Ghi operation UNKNOWN nếu không biết phía ngoài đã xử lý chưa |
+| Lint/unit tests | Can stop the process immediately after saving needed logs |
+| Unpublished build | Can stop and clean up temporary workspace |
+| Security scan | Stop scan; keep report if already completed |
+| Publish artifact | Verify whether upload/tag committed; do not overwrite artifact |
+| Approval wait | Cancel request or mark expired/rejected per policy |
+| Database migration | Stop only at a safe boundary; inspect transaction/ledger |
+| Kubernetes rollout | Pause/abort per controller and verify cluster state |
+| GitOps sync | Stopping pipeline does not automatically cancel committed desired state |
+| Traffic shift | Stop increasing traffic; shift back to stable only by explicit decision |
+| Data repair | Stop at batch boundary with checkpoint and audit; do not assume rollback |
+| External API call | Mark operation UNKNOWN if external execution outcome is unconfirmed |
 
-### 5.1. Cooperative cancellation
+### 5.1. Cooperative Cancellation
 
-Với job dài, ứng dụng nên nhận tín hiệu cancel và dừng ở điểm an toàn:
+For long-running jobs, applications should receive cancellation signals and halt at safe points:
 
-1. Ngừng nhận công việc mới.
-2. Hoàn tất hoặc checkpoint đơn vị đang xử lý.
-3. Ghi trạng thái operation.
-4. Đóng tài nguyên.
-5. Trả exit code phản ánh CANCELED.
-6. Giữ artifact/report đã hoàn tất.
+1. Stop accepting new work.
+2. Finish or checkpoint the current unit of work.
+3. Record operation status.
+4. Close resources.
+5. Return an exit code reflecting CANCELED.
+6. Preserve completed artifacts/reports.
 
-Không phải mọi process đều có thể dừng tức thì. Một build có thể dừng ngay; một migration DDL hoặc data repair có thể cần chờ transaction kết thúc.
+Not every process can stop instantaneously. A build can stop right away; a DDL migration or data repair may need to wait for a transaction to conclude.
 
-### 5.2. Cancel timeout không có nghĩa operation thất bại
+### 5.2. Cancellation Timeouts Do Not Mean Operations Failed
 
-Nếu pipeline gọi cloud API, database hoặc deployment controller rồi timeout, operation có thể đã thành công. Đánh dấu UNKNOWN và truy vấn trạng thái đích trước khi retry.
+If a pipeline calls a cloud API, database, or deployment controller and times out, the operation may have succeeded. Mark it UNKNOWN and query target state before retrying.
 
-Không biến “client không nhận response” thành “server chưa thực hiện”.
+Do not turn "client did not receive a response" into "server did not execute."
 
-### 5.3. Cleanup phải có giới hạn
+### 5.3. Cleanup Must Be Bounded
 
-Cleanup có thể xóa workspace tạm, credential session hoặc namespace test riêng của run. Không xóa artifact đã phát hành, ConfigMap/Secret dùng chung, database record hay tài nguyên production nếu chưa xác định owner và release state.
+Cleanup can delete temporary workspaces, session credentials, or run-specific test namespaces. Do not delete published artifacts, shared ConfigMaps/Secrets, database records, or production resources without confirming owner and release state.
 
-## 6. Resume từ checkpoint hay rerun từ đầu?
+## 6. Resume from Checkpoint or Rerun from Scratch?
 
-Resume chỉ an toàn khi các input và trạng thái nền vẫn còn phù hợp. Nếu có thay đổi quan trọng, cần invalidation checkpoint và chạy lại phần phụ thuộc.
+Resuming is safe only when inputs and underlying state remain valid. If significant changes occurred, invalidate checkpoints and re-run dependent parts.
 
-| Thay đổi sau khi gián đoạn | Cách xử lý |
+| Change After Interruption | Handling |
 | --- | --- |
-| Runner restart, commit và dependency không đổi | Resume hoặc retry job bị gián đoạn |
-| Source commit thay đổi | Tạo run mới; không resume artifact/test cũ cho commit mới |
-| Lockfile/dependency thay đổi | Chạy lại dependency install, test và build liên quan |
-| Build config/toolchain thay đổi | Build và scan lại |
-| Artifact digest không xác định | Kiểm tra registry/provenance trước khi publish/deploy |
-| Config revision thay đổi | Revalidate compatibility và approval |
-| Target environment/cluster thay đổi | Chạy lại preflight, policy và approval |
-| Approval hết hạn | Yêu cầu approval mới |
-| Schema/database state thay đổi | Kiểm tra migration ledger và compatibility |
-| Security policy/baseline thay đổi | Chạy lại scan/gate theo policy mới |
+| Runner restart, commit and dependencies unchanged | Resume or retry the interrupted job |
+| Source commit changed | Create a new run; do not resume old artifacts/tests for the new commit |
+| Lockfile/dependencies changed | Re-run dependency install, tests, and relevant builds |
+| Build config/toolchain changed | Rebuild and rescan |
+| Artifact digest unknown | Check registry/provenance before publishing/deploying |
+| Config revision changed | Revalidate compatibility and approvals |
+| Target environment/cluster changed | Re-run preflight, policies, and approvals |
+| Approval expired | Request new approval |
+| Schema/database state changed | Check migration ledger and compatibility |
+| Security policy/baseline changed | Re-run scans/gates against the new policy |
 
-### 6.1. Rerun failed job
+### 6.1. Rerunning a Failed Job
 
-Rerun một job thất bại có thể tiết kiệm thời gian, nhưng cần biết CI engine chạy lại toàn job hay tiếp tục từ step lỗi. Nhiều hệ thống chạy lại toàn bộ job từ đầu, không tiếp tục đúng instruction cuối cùng.
+Rerunning a failed job saves time, yet you need to know whether the CI engine re-runs the entire job or resumes at the failing step. Many systems re-run the entire job from the start rather than continuing from the last instruction.
 
-Nếu job có các bước:
+If a job has steps:
 
 ~~~text
 1. Create cloud resource
@@ -224,41 +224,41 @@ Nếu job có các bước:
 4. Verify endpoint
 ~~~
 
-và thất bại ở bước 4, rerun job có thể chạy lại bước 1. Nếu bước 1 không idempotent, có thể tạo resource trùng. Thiết kế job cần query resource theo stable operation key hoặc chia checkpoint theo stage.
+and fails at step 4, rerunning the job may re-execute step 1. If step 1 is not idempotent, duplicate resources can be created. Design jobs to query resources by a stable operation key or split checkpoints by stage.
 
-### 6.2. Rerun toàn pipeline
+### 6.2. Rerunning the Entire Pipeline
 
-Chỉ rerun toàn pipeline khi:
+Rerun the entire pipeline only when:
 
-- Input commit/release được xác định rõ.
-- Side effect trước đó đã được kiểm tra.
-- Artifact có thể tái sử dụng hoặc build mới được gắn digest riêng.
-- Migration và external operation có idempotency/reconciliation.
-- Concurrency lock và approval được áp dụng lại.
-- Các gate cần thiết không bị bỏ qua.
+- Input commit/release is clearly identified.
+- Prior side effects have been inspected.
+- Artifacts can be reused or new builds receive distinct digests.
+- Migrations and external operations have idempotency/reconciliation.
+- Concurrency locks and approvals are re-applied.
+- Required gates are not bypassed.
 
-Rerun toàn pipeline không phải cách sửa mọi lỗi transient. Nó có thể tạo tải, duplicate publish hoặc triển khai lại vào môi trường đã thay đổi.
+Rerunning the entire pipeline is not the remedy for every transient failure. It can add load, duplicate publishes, or redeploy into an altered environment.
 
-## 7. Idempotency cho từng bước CI/CD
+## 7. Idempotency for Each CI/CD Step
 
-Một bước idempotent có thể chạy lại mà không tạo trạng thái sai hoặc side effect trùng. Pipeline cần thiết kế điều này cho cả cloud resource, artifact, migration và traffic.
+An idempotent step can execute repeatedly without producing invalid states or duplicate side effects. Pipelines need this for cloud resources, artifacts, migrations, and traffic alike.
 
-### 7.1. Ví dụ idempotent và không idempotent
+### 7.1. Idempotent vs. Non-Idempotent Examples
 
-| Thao tác | Thiết kế kém an toàn | Thiết kế an toàn hơn |
+| Operation | Less Safe Design | Safer Design |
 | --- | --- | --- |
-| Publish image | Ghi đè tag mutable latest | Publish theo digest/tag bất biến |
-| Tạo namespace | Tạo namespace mới theo random ID mỗi lần | Dùng tên gắn với release/test run và kiểm tra tồn tại |
-| Database migration | Chạy SQL không có ledger | Migration version + lock + transaction/checkpoint |
-| Tạo cloud resource | Tạo mới mỗi retry | Upsert/reconcile theo stable resource ID |
-| Traffic shift | Gửi lệnh tăng weight tương đối nhiều lần | Set weight tuyệt đối về giá trị mong muốn |
-| Gửi notification | Gửi lại mỗi khi job retry | Idempotency key theo release/event |
-| Ghi deployment record | Insert bản ghi mới không kiểm tra | Upsert theo release ID và environment |
-| Promote artifact | Copy/overwrite không xác minh | Promote đúng digest đã scan và ký |
+| Publish image | Overwrite mutable `latest` tag | Publish by immutable digest/tag |
+| Create namespace | Create a new namespace with random ID each run | Use name tied to release/test run and check existence |
+| Database migration | Run SQL without a ledger | Migration version + lock + transaction/checkpoint |
+| Create cloud resource | Create fresh on each retry | Upsert/reconcile by stable resource ID |
+| Traffic shift | Send relative weight increment commands repeatedly | Set absolute target weight |
+| Send notification | Re-send on every job retry | Idempotency key per release/event |
+| Write deployment record | Insert new record without checking | Upsert by release ID and environment |
+| Promote artifact | Copy/overwrite without verification | Promote exact scanned and signed digest |
 
-### 7.2. Dùng stable operation key
+### 7.2. Using a Stable Operation Key
 
-Một operation key có thể tạo từ:
+An operation key can be built from:
 
 ~~~text
 operation_key =
@@ -268,33 +268,33 @@ operation_key =
   + target_resource
 ~~~
 
-Nếu rerun một operation cùng mục đích, giữ key để downstream deduplicate. Nếu đây là một release mới hoặc hành động nghiệp vụ mới, tạo operation ID mới có chủ đích.
+When rerunning an operation with the same intent, preserve the key so downstream deduplicates. If it is a new release or a new business action, intentionally generate a new operation ID.
 
-Không đưa secret vào key. Key phải ổn định nhưng không chứa thông tin nhạy cảm.
+Do not include secrets in the key. Keys must be stable without containing sensitive information.
 
-### 7.3. Desired-state operation
+### 7.3. Desired-State Operations
 
-Ưu tiên lệnh mô tả trạng thái đích:
+Prefer commands describing the target state:
 
-- Set replicas = 6 thay vì tăng replicas thêm 1.
-- Set traffic weight = 10% thay vì “tăng thêm 10%”.
-- Apply manifest version cụ thể thay vì tạo resource mới mỗi lần.
-- Ensure migration version V đã applied thay vì chạy lại SQL vô điều kiện.
+- Set `replicas = 6` instead of "increment replicas by 1."
+- Set `traffic weight = 10%` instead of "increase by 10%."
+- Apply a specific manifest version instead of creating a new resource every time.
+- Ensure migration version V is applied instead of unconditionally re-running SQL.
 
-Desired-state operation thường dễ retry và reconcile hơn imperative side effect.
+Desired-state operations are generally easier to retry and reconcile than imperative side effects.
 
-## 8. Giữ artifact và release identity khi chạy lại
+## 8. Preserving Artifact and Release Identity Across Reruns
 
-Pipeline nên tách **build once, promote many**:
+Pipelines should separate **build once, promote many**:
 
-1. Build artifact từ commit đã khóa.
-2. Scan/test artifact đó.
-3. Ghi digest bất biến và provenance.
-4. Publish một lần.
-5. Promote cùng digest qua staging và production.
-6. Ghi config/manifest revision riêng theo environment.
+1. Build artifact from locked commit.
+2. Scan/test that artifact.
+3. Record immutable digest and provenance.
+4. Publish once.
+5. Promote the same digest through staging and production.
+6. Record per-environment config/manifest revisions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Commit abc123
@@ -317,102 +317,102 @@ checkout@sha256:7f...
         Same image digest
 ~~~
 
-Nếu rerun chỉ để tiếp tục production deploy, dùng cùng digest đã được kiểm tra. Nếu source thay đổi, đó là release input mới và phải build/scan lại.
+If rerunning merely to continue a production deploy, use the exact verified digest. If source changed, it is a new release input and must be rebuilt/rescanned.
 
-### 8.1. Không dùng tag mutable làm checkpoint
+### 8.1. Do Not Use Mutable Tags as Checkpoints
 
-Tag như latest, stable hoặc main có thể trỏ sang digest khác. Release record cần lưu digest. Tag có thể hỗ trợ người dùng nhưng không phải định danh artifact duy nhất.
+Tags like `latest`, `stable`, or `main` can point to different digests. Release records must store digests. Tags may assist humans, but are not unique artifact identifiers.
 
-### 8.2. Provenance và attestation
+### 8.2. Provenance and Attestation
 
-Khi pipeline resume hoặc promote artifact, xác minh:
+When a pipeline resumes or promotes an artifact, verify:
 
-- Digest khớp release record.
-- Build đến từ commit/repository được tin cậy.
-- Scan/test report gắn đúng digest.
-- Signature/attestation hợp lệ nếu policy yêu cầu.
-- Artifact chưa bị thu hồi hoặc đánh dấu compromised.
+- Digest matches release record.
+- Build originates from a trusted commit/repository.
+- Scan/test reports bind to the exact digest.
+- Signatures/attestations are valid if required by policy.
+- Artifact has not been revoked or marked compromised.
 
-Không reuse report của artifact khác chỉ vì version string giống nhau.
+Do not reuse another artifact's reports solely because the version string matches.
 
-## 9. Cancel và resume khi đang chờ approval
+## 9. Cancellation and Resumption While Waiting for Approval
 
-Approval là một gate có trạng thái riêng, không chỉ là một bước chờ vô hạn.
+Approval is a stateful gate, not just an indefinite pause.
 
-Cần lưu:
+Record:
 
-- Người/nhóm có quyền approve.
-- Release ID, commit SHA và image digest.
-- Environment/region được phê duyệt.
+- Authorized approvers/groups.
+- Release ID, commit SHA, and image digest.
+- Approved environment/region.
 - Config/manifest revision.
-- Risk summary và test evidence.
-- Thời điểm yêu cầu, expiry và quyết định.
-- Lý do reject/cancel nếu có.
+- Risk summary and test evidence.
+- Request timestamp, expiry, and decision.
+- Rejection/cancellation reason if applicable.
 
-Nếu pipeline bị hủy trong WAITING_APPROVAL, yêu cầu approval nên chuyển thành canceled/expired theo policy. Không tái sử dụng approval cũ cho artifact, config hoặc environment khác.
+If a pipeline is canceled during WAITING_APPROVAL, the approval request should transition to canceled/expired per policy. Do not reuse old approvals for different artifacts, configs, or environments.
 
-### 9.1. Approval phải gắn với đúng release
+### 9.1. Approvals Must Bind to the Exact Release
 
-Nếu digest hoặc manifest thay đổi sau khi approve, approval có thể mất hiệu lực. Pipeline cần yêu cầu review lại khi thay đổi ảnh hưởng nội dung được duyệt.
+If the digest or manifest changes after approval, the approval may become invalid. The pipeline must require re-review when changes affect the approved content.
 
-### 9.2. Resume sau approval
+### 9.2. Resuming After Approval
 
-Khi approval được cấp, workflow có thể tiếp tục từ checkpoint trước gate. Trước khi deploy, chạy preflight ngắn:
+Once approval is granted, the workflow can resume from the pre-gate checkpoint. Before deploying, run a brief preflight:
 
-- Release identity vẫn đúng.
-- Artifact tồn tại và không bị thu hồi.
-- Approval chưa hết hạn.
-- Environment vẫn trong change window.
-- Concurrency lock đã được cấp.
-- Policy và health của cluster vẫn đạt.
+- Release identity remains valid.
+- Artifact exists and is not revoked.
+- Approval has not expired.
+- Environment remains within the change window.
+- Concurrency lock is acquired.
+- Cluster policies and health still pass.
 
-Không giả định trạng thái môi trường vẫn giống lúc pipeline vào WAITING_APPROVAL.
+Do not assume environment state remains identical to when the pipeline entered WAITING_APPROVAL.
 
-## 10. Concurrency và hủy run cũ khi có run mới
+## 10. Concurrency and Canceling Old Runs on New Runs
 
-Hai pipeline cùng deploy một environment có thể ghi đè lẫn nhau. Cần lock hoặc concurrency group theo service/environment.
+Two pipelines deploying to the same environment can overwrite each other. A lock or concurrency group per service/environment is needed.
 
-### 10.1. Serialize deployment
+### 10.1. Serializing Deployments
 
-Ví dụ:
+Example:
 
 ~~~text
 lock_key = deployment:{service}:{environment}
 
 Acquire lock
   |
-  +-- Nếu đang có deploy khác:
+  +-- If another deploy is active:
   |      wait / reject / require operator decision
   |
-  +-- Nếu lock được cấp:
+  +-- If lock is granted:
          verify release identity
          deploy
          verify health
          release lock
 ~~~
 
-Lock cần có lease/expiry và cơ chế xử lý owner chết. Không giữ lock vô thời hạn nếu runner biến mất; cũng không cho lock hết hạn quá sớm khi deployment vẫn đang diễn ra.
+Locks need leases/expiries and handling for dead owners. Do not hold locks indefinitely if a runner vanishes; nor allow locks to expire prematurely while deployment is still underway.
 
-### 10.2. Cancel-in-progress policy
+### 10.2. Cancel-in-Progress Policy
 
-Có thể hủy các run cũ khi có commit mới, nhưng không phải job nào cũng nên bị hủy:
+Older runs can be canceled upon new commits, though not every job should be canceled:
 
-- Lint/test/build chưa publish: thường có thể cancel nếu run mới thay thế.
-- Security scan: có thể cancel khi artifact không còn là candidate, nhưng giữ report đã hoàn tất.
-- Production migration: không cancel giữa transaction hoặc batch không có checkpoint.
-- Production rollout: cần policy pause/abort rõ và xác minh controller.
-- Data repair: chỉ dừng ở batch boundary đã định nghĩa.
-- Approval: có thể expire khi release bị supersede.
+- Unpublished lint/test/build: generally safe to cancel when superseded by a new run.
+- Security scans: can cancel when the artifact is no longer a candidate, while preserving completed reports.
+- Production migrations: do not cancel mid-transaction or mid-uncheckpointed batch.
+- Production rollouts: require clear pause/abort policies and controller verification.
+- Data repairs: stop only at defined batch boundaries.
+- Approvals: can expire when a release is superseded.
 
-Một concurrency group chỉ điều khiển pipeline runner; nó không tự dừng deployment controller hoặc cloud operation đã khởi tạo.
+A concurrency group controls only pipeline runners; it does not automatically halt already-initiated deployment controllers or cloud operations.
 
-### 10.3. Latest commit không luôn là release nên deploy
+### 10.3. The Latest Commit Is Not Always the Release to Deploy
 
-Nếu commit mới chỉ cập nhật tài liệu hoặc thay đổi không liên quan service, không nhất thiết hủy một release đã được phê duyệt. Chính sách supersede cần dựa trên branch/ref, path filter, release train và dependency graph.
+If a new commit only updates documentation or changes unrelated to the service, it does not necessarily require canceling an already-approved release. Supersession policies should rely on branch/ref, path filters, release trains, and dependency graphs.
 
-## 11. GitOps: cancel pipeline không tự hủy reconciliation
+## 11. GitOps: Canceling a Pipeline Does Not Automatically Cancel Reconciliation
 
-Trong GitOps, pipeline thường cập nhật Git repository hoặc tạo Pull Request; controller như Argo CD/Flux quan sát desired state và reconcile cluster độc lập.
+In GitOps, pipelines typically update a Git repository or open a Pull Request; controllers like Argo CD/Flux observe desired state and reconcile the cluster independently.
 
 ~~~text
 CI pipeline
@@ -436,43 +436,43 @@ Reconcile Kubernetes cluster
 Health / sync status
 ~~~
 
-Nếu pipeline bị cancel sau khi commit desired state, GitOps controller vẫn có thể tiếp tục sync. Cancel job chỉ dừng runner, không xóa commit và không đảm bảo cluster quay về revision trước.
+If a pipeline is canceled after committing desired state, the GitOps controller may still continue syncing. Canceling the job stops only the runner; it does not erase the commit or guarantee the cluster returns to the previous revision.
 
-### 11.1. Hủy trước khi commit
+### 11.1. Canceling Before Commit
 
-Nếu pipeline chưa merge/commit desired state, cancel thường chỉ cần dừng job và đóng PR/draft theo policy. Kiểm tra không có bot hoặc workflow khác đã merge thay đổi.
+If the pipeline has not merged/committed desired state yet, canceling usually just stops the job and closes the PR/draft per policy. Verify that no bot or other workflow already merged the change.
 
-### 11.2. Hủy sau khi commit
+### 11.2. Canceling After Commit
 
-Nếu desired state đã commit:
+If desired state was already committed:
 
-- Xác định commit/revision đã được controller quan sát chưa.
-- Kiểm tra sync/reconcile status.
-- Xác định resource nào đã được áp dụng.
-- Nếu cần rollback, revert commit hoặc tạo commit mới khôi phục desired state.
-- Chờ controller reconcile và kiểm tra health.
-- Không giả định cancel pipeline sẽ dừng cluster.
+- Check whether the commit/revision has been observed by the controller.
+- Inspect sync/reconcile status.
+- Identify which resources were applied.
+- If rollback is needed, revert the commit or create a new commit restoring desired state.
+- Wait for controller reconciliation and check health.
+- Do not assume canceling the pipeline stops the cluster.
 
-### 11.3. Reconciliation là vòng lặp
+### 11.3. Reconciliation Is a Loop
 
-GitOps controller liên tục so sánh actual state với desired state. Nếu sửa cluster bằng lệnh imperative nhưng Git vẫn chứa cấu hình lỗi, controller có thể đưa cluster trở lại trạng thái lỗi. Rollback bền vững cần sửa desired state trong Git theo đúng quy trình.
+A GitOps controller continuously compares actual state to desired state. If the cluster is fixed with imperative commands while Git still contains the faulty config, the controller can return the cluster to the faulty state. Durable rollbacks must update desired state in Git following proper procedures.
 
-### 11.4. Sync wave và hook
+### 11.4. Sync Waves and Hooks
 
-Nếu deployment dùng sync waves hoặc hooks:
+If a deployment uses sync waves or hooks:
 
-- Xác định hook nào đã chạy.
-- Kiểm tra Job/Hook có side effect hay không.
-- Xác định resource nào đã apply trước khi cancel.
-- Không rerun hook không idempotent.
-- Dùng hook delete policy và operation ID phù hợp.
-- Verify trạng thái từng wave trước khi resume.
+- Identify which hooks already executed.
+- Check whether Jobs/Hooks have side effects.
+- Identify which resources applied before cancellation.
+- Do not rerun non-idempotent hooks.
+- Use appropriate hook deletion policies and operation IDs.
+- Verify the state of each wave before resuming.
 
-## 12. Resume deployment trên Kubernetes
+## 12. Resuming Deployments on Kubernetes
 
-Kubernetes controller có thể tiếp tục reconcile desired state sau khi client/pipeline bị ngắt. Cần phân biệt rollout controller với CI job.
+Kubernetes controllers can continue reconciling desired state after a client/pipeline disconnects. Distinguish rollout controllers from CI jobs.
 
-### 12.1. Kiểm tra trước khi tiếp tục
+### 12.1. Checking Before Resuming
 
 ~~~bash
 kubectl -n production get deployment checkout
@@ -483,11 +483,11 @@ kubectl -n production get pods -l app=checkout -L version
 kubectl -n production get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu rollout vẫn đang tiến triển, pipeline continuation có thể chờ và xác minh thay vì apply lại. Nếu rollout bị kẹt, đọc conditions, events, Pod readiness và image pull errors trước khi quyết định.
+If the rollout is still progressing, the continuation pipeline can wait and verify rather than re-applying. If the rollout is stuck, read conditions, events, Pod readiness, and image pull errors before deciding.
 
-### 12.2. Pause và resume Deployment
+### 12.2. Pausing and Resuming Deployments
 
-Trong môi trường không bị GitOps controller quản lý trực tiếp hoặc khi thao tác đã được điều phối qua desired state:
+In environments not directly managed by a GitOps controller, or when operations are coordinated via desired state:
 
 ~~~bash
 kubectl -n staging rollout pause deployment/checkout
@@ -496,11 +496,11 @@ kubectl -n staging rollout resume deployment/checkout
 kubectl -n staging rollout status deployment/checkout --timeout=300s
 ~~~
 
-Pause dừng tiến trình rollout của Deployment controller; nó không tự dừng request đang chạy, không chuyển traffic về phiên bản cũ và không tự rollback. Resume cho controller tiếp tục tiến trình dựa trên Pod template hiện tại.
+Pause halts Deployment controller rollout progression; it does not stop in-flight requests, shift traffic back to the old version, or automatically roll back. Resume lets the controller continue progression based on the current Pod template.
 
-Nếu GitOps quản lý Deployment, thao tác imperative pause/resume có thể bị controller reconcile lại. Thực hiện qua desired state hoặc quy trình được phép của tổ chức.
+If GitOps manages the Deployment, imperative pause/resume commands may be reconciled back by the controller. Execute via desired state or organization-approved procedures.
 
-### 12.3. Rollback khi không thể resume
+### 12.3. Rollback When Unable to Resume
 
 ~~~bash
 kubectl -n production rollout history deployment/checkout
@@ -508,67 +508,67 @@ kubectl -n production rollout undo deployment/checkout --to-revision=12
 kubectl -n production rollout status deployment/checkout --timeout=300s
 ~~~
 
-Revision 12 chỉ là ví dụ. Xác minh revision/image digest và compatibility trước khi rollback. Trong GitOps, thay desired state trong Git thay vì chỉ dùng rollout undo trên cluster.
+Revision 12 is an example only. Verify revision/image digest and compatibility before rolling back. Under GitOps, change desired state in Git rather than solely using `rollout undo` in the cluster.
 
-### 12.4. Pipeline status phải phản ánh cluster status
+### 12.4. Pipeline Status Must Reflect Cluster Status
 
-Nếu job deploy timeout nhưng Deployment đã đạt Available, continuation nên reconcile kết quả và ghi deployment stage thành SUCCEEDED với bằng chứng. Không chạy lại lệnh deploy chỉ để làm pipeline xanh nếu trạng thái đích đã đúng.
+If a deploy job times out yet the Deployment reached Available, the continuation should reconcile the outcome and mark the deployment stage SUCCEEDED with evidence. Do not rerun the deploy command merely to make the pipeline green if the target state is already correct.
 
-## 13. Database migration và job có side effect khi bị gián đoạn
+## 13. Interrupted Database Migrations and Side-Effect Jobs
 
-Migration và data repair là các bước cần quy tắc đặc biệt.
+Migrations and data repairs require special rules.
 
-### 13.1. Migration ledger
+### 13.1. Migration Ledger
 
-Mỗi migration cần ID/version và trạng thái được lưu bền vững. Khi pipeline gián đoạn:
+Every migration needs an ID/version and durably stored status. When a pipeline is interrupted:
 
-- Kiểm tra migration ledger.
-- Kiểm tra DDL/data state thực tế.
-- Xác định transaction đã commit hay chưa.
-- Kiểm tra lock hoặc migration process còn chạy.
-- Xác định migration có thể retry hay cần recovery.
-- Chỉ resume khi precondition/postcondition rõ.
+- Check the migration ledger.
+- Inspect actual DDL/data state.
+- Determine whether the transaction committed.
+- Check for locks or still-running migration processes.
+- Determine whether the migration can be retried or requires recovery.
+- Resume only when preconditions/postconditions are clear.
 
-Không chạy lại SQL chỉ vì CI job được đánh dấu failed. Job có thể đã thực thi migration thành công nhưng mất kết nối trước khi nhận kết quả.
+Do not re-run SQL merely because the CI job was marked failed. The job may have executed the migration successfully before losing connectivity prior to receiving the result.
 
-### 13.2. Batch backfill
+### 13.2. Batch Backfills
 
-Với backfill dài:
+For long backfills:
 
-- Chia thành batch có checkpoint.
-- Lưu last processed key/watermark.
-- Dùng điều kiện update idempotent.
-- Có giới hạn tốc độ và pause boundary.
-- Lưu số record thành công/thất bại.
-- Reconcile sau khi resume.
-- Không bỏ qua batch chỉ vì checkpoint đã ghi nếu transaction chưa commit.
+- Split into checkpointed batches.
+- Save last processed key/watermark.
+- Use idempotent update conditions.
+- Have rate limits and pause boundaries.
+- Record succeeded/failed record counts.
+- Reconcile after resuming.
+- Do not skip a batch merely because a checkpoint was written if the transaction did not commit.
 
-### 13.3. External side effect
+### 13.3. External Side Effects
 
-Nếu job gọi payment provider, gửi notification hoặc publish event:
+If a job calls a payment provider, sends notifications, or publishes events:
 
-- Dùng stable idempotency key.
-- Lưu operation state trước/sau call.
-- Nếu timeout, đánh dấu UNKNOWN.
-- Query hệ thống đích trước retry.
-- Không tạo key mới cho cùng logical operation.
-- Ghi audit cho replay/manual recovery.
+- Use a stable idempotency key.
+- Save operation state before/after the call.
+- On timeout, mark UNKNOWN.
+- Query the target system before retrying.
+- Do not generate a new key for the same logical operation.
+- Log audits for replays/manual recovery.
 
-Cancel không thể thu hồi side effect đã được hệ thống ngoài chấp nhận.
+Cancellation cannot revoke side effects already accepted by external systems.
 
-## 14. Retry policy, timeout và backoff
+## 14. Retry Policies, Timeouts, and Backoff
 
-Retry chỉ dành cho lỗi có khả năng tạm thời. Một policy tốt xác định:
+Retries are intended only for likely transient errors. A sound policy specifies:
 
-- Loại lỗi được retry.
-- Số lần tối đa.
-- Exponential backoff và jitter.
-- Timeout cho từng attempt và tổng operation.
-- Idempotency requirement.
-- Điều kiện chuyển FAILED/UNKNOWN.
-- Cách báo alert và yêu cầu can thiệp.
+- Retryable error types.
+- Maximum attempt count.
+- Exponential backoff and jitter.
+- Per-attempt and total operation timeouts.
+- Idempotency requirements.
+- Conditions to transition to FAILED/UNKNOWN.
+- Alerting and intervention escalation.
 
-Ví dụ:
+Example:
 
 ~~~text
 attempt = 1
@@ -592,11 +592,11 @@ while attempt <= max_attempts:
     attempt += 1
 ~~~
 
-Không retry vô hạn các lỗi validation, permission denied hoặc schema mismatch. Những lỗi này cần sửa input/config/policy trước khi chạy lại.
+Do not infinitely retry validation, permission denied, or schema mismatch errors. Such errors require fixing inputs/configs/policies before rerunning.
 
-### 14.1. Timeout ở nhiều lớp
+### 14.1. Multi-Layer Timeouts
 
-Tách rõ:
+Distinguish clearly:
 
 - Step timeout.
 - Job timeout.
@@ -607,209 +607,209 @@ Tách rõ:
 - Approval expiry.
 - Lock lease expiry.
 
-Nếu job timeout trước operation phía ngoài, trạng thái có thể UNKNOWN. Nếu lock lease hết hạn trong khi deployment vẫn chạy, run khác có thể bắt đầu đồng thời. Các timeout phải được thiết kế cùng nhau.
+If a job times out before an external operation finishes, state can be UNKNOWN. If a lock lease expires while deployment continues, another run can start concurrently. Timeouts must be designed together.
 
-### 14.2. Không nhầm retry với rerun
+### 14.2. Do Not Confuse Retry with Rerun
 
-Retry có thể chạy lại cùng operation key và cùng input. Rerun có thể tạo run ID mới nhưng vẫn cần tham chiếu release ID cũ nếu đang tiếp tục release. Hãy giữ logical operation identity ổn định xuyên các attempt.
+Retry can re-execute with the same operation key and inputs. Rerun may create a new run ID, yet must still reference the old release ID if continuing a release. Keep logical operation identity stable across attempts.
 
-## 15. Bảo toàn log, artifact và bằng chứng khi cancel
+## 15. Preserving Logs, Artifacts, and Evidence Upon Cancellation
 
-Khi cancel, không xóa ngay mọi thứ liên quan đến run. Cần giữ đủ bằng chứng để điều tra và tiếp tục.
+When canceling, do not immediately delete everything associated with the run. Retain sufficient evidence for investigation and resumption.
 
-Nên lưu:
+Preserve:
 
-- Run/job/step ID và trạng thái cuối.
-- Commit SHA và workflow definition revision.
-- Artifact digest và provenance.
+- Run/job/step IDs and final states.
+- Commit SHA and workflow definition revision.
+- Artifact digest and provenance.
 - Test/scan reports.
-- Deployment revision và cluster events.
-- Config/secret version reference không nhạy cảm.
-- Migration ledger/checkpoint.
-- Approval record.
-- Operation IDs và external references.
-- Cancel reason, actor và timestamp.
+- Deployment revision and cluster events.
+- Non-sensitive config/secret version references.
+- Migration ledger/checkpoints.
+- Approval records.
+- Operation IDs and external references.
+- Cancel reason, actor, and timestamp.
 
-Workspace tạm có thể cleanup sau khi artifact/report đã được lưu. Secret/credential session cần revoke hoặc hết hạn theo policy. Không giữ credential trong log hoặc checkpoint.
+Temporary workspaces can be cleaned up after artifacts/reports are saved. Session secrets/credentials must be revoked or expired per policy. Do not keep credentials in logs or checkpoints.
 
-## 16. Runbook khi pipeline bị gián đoạn
+## 16. Runbook for Interrupted Pipelines
 
-### Bước 1 — Phân loại nguyên nhân
+### Step 1 — Classify the Cause
 
-- User cancel.
-- Superseded bởi commit/release mới.
+- User cancellation.
+- Superseded by new commit/release.
 - Runner/agent lost.
 - Step/job/workflow timeout.
 - Approval expired/rejected.
 - Dependency outage.
-- Deployment controller/GitOps reconcile vẫn đang chạy.
+- Deployment controller/GitOps reconcile still running.
 
-Ghi run ID, commit SHA, release ID, environment và bước cuối cùng được xác nhận thành công.
+Record run ID, commit SHA, release ID, environment, and last confirmed successful step.
 
-### Bước 2 — Xác định side effect đã xảy ra
+### Step 2 — Identify Side Effects That Already Occurred
 
-- Artifact đã build/publish chưa?
-- Config/manifest đã commit chưa?
-- GitOps controller đã sync chưa?
-- Migration đã commit chưa?
-- Traffic đã thay đổi chưa?
-- External API đã nhận request chưa?
-- Job/message đã ACK chưa?
-- Approval có còn hợp lệ không?
+- Was the artifact built/published?
+- Were configs/manifests committed?
+- Did the GitOps controller sync?
+- Did the migration commit?
+- Did traffic shift?
+- Did external APIs receive requests?
+- Were jobs/messages ACKed?
+- Is the approval still valid?
 
-Nếu không xác định được kết quả, đánh dấu UNKNOWN và reconcile với hệ thống đích.
+If the outcome cannot be determined, mark UNKNOWN and reconcile with the target system.
 
-### Bước 3 — Chọn cancel, resume hay rerun
+### Step 3 — Choose Cancel, Resume, or Rerun
 
-- Cancel nếu release không còn hợp lệ hoặc có nguy cơ an toàn.
-- Resume nếu checkpoint/input/approval vẫn hợp lệ và trạng thái đích đã được kiểm tra.
-- Retry nếu lỗi transient và operation idempotent.
-- Rerun stage phụ thuộc nếu source/config/toolchain thay đổi.
-- Tạo run mới nếu commit hoặc release identity thay đổi.
+- Cancel if the release is no longer valid or poses a safety risk.
+- Resume if checkpoints/inputs/approvals remain valid and target state has been inspected.
+- Retry if the error is transient and the operation is idempotent.
+- Rerun dependent stages if source/config/toolchain changed.
+- Create a new run if commit or release identity changed.
 
-### Bước 4 — Kiểm tra môi trường đích
+### Step 4 — Inspect the Target Environment
 
-- Cluster/namespace/region có khỏe không?
-- Deployment/ReplicaSet/Pod đang ở version nào?
-- GitOps sync status và desired revision là gì?
-- Database migration ledger ra sao?
-- Queue lag/DLQ và external operation state thế nào?
-- Concurrency lock có owner hợp lệ không?
+- Is the cluster/namespace/region healthy?
+- Which version are Deployments/ReplicaSets/Pods running?
+- What are the GitOps sync status and desired revision?
+- What is the database migration ledger state?
+- What are queue lag/DLQ and external operation states?
+- Does the concurrency lock have a valid owner?
 
-### Bước 5 — Tiếp tục có kiểm soát
+### Step 5 — Controlled Continuation
 
-- Khôi phục đúng artifact digest.
-- Chạy lại preflight.
-- Revalidate approval và policy.
-- Acquire deployment lock.
-- Resume từ checkpoint hợp lệ.
-- Theo dõi health và ghi stage result.
-- Giải phóng lock khi kết thúc hoặc chuyển giao owner an toàn.
+- Restore the exact artifact digest.
+- Re-run preflight checks.
+- Revalidate approvals and policies.
+- Acquire the deployment lock.
+- Resume from a valid checkpoint.
+- Monitor health and record stage results.
+- Release lock upon completion or hand over ownership safely.
 
-### Bước 6 — Đóng run cũ
+### Step 6 — Close the Old Run
 
-Ghi CANCELED/SUPERSEDED/FAILED/TIMED_OUT đúng nguyên nhân. Liên kết run tiếp tục với run gốc. Không xóa lịch sử chỉ để dashboard hiển thị một run xanh.
+Record CANCELED/SUPERSEDED/FAILED/TIMED_OUT accurately with reasons. Link the continuation run to the original run. Do not erase history merely so the dashboard shows a green run.
 
-## 17. Bài thực hành: gián đoạn pipeline giữa publish và production deploy
+## 17. Hands-On Exercise: Pipeline Interruption Between Publish and Production Deploy
 
-### Mục tiêu
+### Objectives
 
-- Hủy pipeline ở các stage khác nhau và quan sát trạng thái.
-- Phân biệt run canceled với deployment đã dừng.
-- Resume từ checkpoint bằng cùng artifact digest.
-- Retry operation idempotent.
-- Xử lý migration/job có trạng thái UNKNOWN.
-- Phối hợp GitOps desired state với continuation pipeline.
+- Cancel pipelines at different stages and observe states.
+- Distinguish a canceled run from a stopped deployment.
+- Resume from a checkpoint using the same artifact digest.
+- Retry idempotent operations.
+- Handle migrations/jobs in an UNKNOWN state.
+- Coordinate GitOps desired state with continuation pipelines.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- CI runner hoặc pipeline simulator.
-- Git repository thử nghiệm và registry sandbox.
-- Kubernetes namespace staging/production mô phỏng.
-- GitOps controller nếu có.
-- Artifact image có digest bất biến.
-- Database sandbox có migration ledger.
-- Deployment dashboard và release record.
-- Không dùng credential hoặc production environment thật.
+- CI runner or pipeline simulator.
+- Test Git repository and sandbox registry.
+- Simulated Kubernetes staging/production namespaces.
+- GitOps controller if available.
+- Artifact image with an immutable digest.
+- Sandbox database with a migration ledger.
+- Deployment dashboard and release records.
+- Do not use real credentials or production environments.
 
-### Thực hành A — Cancel trước khi publish
+### Exercise A — Cancel Before Publish
 
-1. Tạo commit và chạy validate/test/build.
-2. Cancel khi build chưa hoàn tất.
-3. Xác nhận artifact chưa được publish.
-4. Chạy lại job build với cùng commit.
-5. Ghi run ID mới và xác minh digest artifact.
-6. Không reuse report từ build khác.
+1. Create a commit and run validate/test/build.
+2. Cancel before the build finishes.
+3. Confirm no artifact was published.
+4. Rerun the build job with the same commit.
+5. Record the new run ID and verify the artifact digest.
+6. Do not reuse reports from a different build.
 
-### Thực hành B — Cancel sau publish, trước deploy
+### Exercise B — Cancel After Publish, Before Deploy
 
-1. Build, scan và publish image.
-2. Ghi digest và provenance.
-3. Cancel pipeline trước approval/deploy.
-4. Resume continuation với cùng release ID/digest.
-5. Xác minh không build hoặc ghi đè artifact.
-6. Xin approval gắn đúng digest/environment.
-7. Deploy staging và kiểm tra health.
+1. Build, scan, and publish the image.
+2. Record digest and provenance.
+3. Cancel the pipeline before approval/deploy.
+4. Resume continuation with the same release ID/digest.
+5. Verify the artifact is not rebuilt or overwritten.
+6. Request approval bound to the exact digest/environment.
+7. Deploy staging and check health.
 
-### Thực hành C — Runner mất kết nối sau khi apply manifest
+### Exercise C — Runner Disconnects After Applying Manifest
 
-1. Pipeline cập nhật desired state hoặc apply Deployment.
-2. Giả lập runner mất kết nối trước khi nhận kết quả.
-3. Đánh dấu deploy step UNKNOWN.
-4. Kiểm tra GitOps sync hoặc Kubernetes Deployment/ReplicaSet.
-5. Nếu desired state đã được áp dụng và health đạt, ghi nhận stage thành công.
-6. Nếu rollout chưa hoàn tất, chờ/reconcile; không apply một release khác mù quáng.
-7. Nếu cần hủy, revert desired state hoặc abort theo controller policy.
+1. Pipeline updates desired state or applies the Deployment.
+2. Simulate runner disconnect before receiving results.
+3. Mark deploy step UNKNOWN.
+4. Inspect GitOps sync or Kubernetes Deployment/ReplicaSet.
+5. If desired state was applied and health passes, record stage success.
+6. If rollout has not completed, wait/reconcile; do not blindly apply another release.
+7. If cancellation is needed, revert desired state or abort per controller policy.
 
-### Thực hành D — Migration job timeout
+### Exercise D — Migration Job Timeout
 
-1. Chạy migration có ledger.
-2. Giả lập client timeout sau khi database commit.
-3. Không chạy SQL lại ngay.
-4. Kiểm tra migration ledger và schema/data.
-5. Nếu đã hoàn tất, ghi checkpoint và tiếp tục.
-6. Nếu dở dang, chạy recovery procedure hoặc retry idempotent.
-7. Xác minh không có duplicate hoặc partial state.
+1. Run a ledgered migration.
+2. Simulate client timeout after the database commits.
+3. Do not immediately re-run SQL.
+4. Inspect the migration ledger and schema/data.
+5. If complete, record checkpoint and proceed.
+6. If incomplete, run recovery procedure or idempotent retry.
+7. Verify no duplicate or partial state exists.
 
-### Thực hành E — Supersede bởi commit mới
+### Exercise E — Superseded by New Commit
 
-1. Chạy pipeline cho commit A.
-2. Trước production deploy, tạo commit B.
-3. Áp dụng concurrency/supersede policy.
-4. Cancel run A nếu chưa có side effect cần hoàn tất.
-5. Nếu A đã cập nhật GitOps desired state, revert hoặc xử lý theo policy trước khi B deploy.
-6. Chạy pipeline B với artifact/digest mới.
-7. Xác minh không có hai deployment cạnh tranh cùng environment.
+1. Run pipeline for commit A.
+2. Before production deploy, create commit B.
+3. Apply concurrency/supersession policy.
+4. Cancel run A if it has no side effects requiring completion.
+5. If A already updated GitOps desired state, revert or handle per policy before B deploys.
+6. Run pipeline B with the new artifact/digest.
+7. Verify two deployments are not competing for the same environment.
 
-### Nhật ký lab
+### Lab Log
 
-| Tình huống | Trạng thái run | Trạng thái đích | Hành động | Kết quả |
+| Scenario | Run Status | Target Status | Action | Outcome |
 | --- | --- | --- | --- | --- |
-| Cancel trước publish | CANCELED | Chưa có artifact | Rerun build | Build mới |
-| Cancel sau publish | CANCELED | Artifact đã có | Resume cùng digest | Không publish trùng |
-| Runner lost sau apply | UNKNOWN | Cluster có thể đã đổi | Reconcile | Xác nhận actual state |
-| Migration timeout | TIMED_OUT | DB có thể đã commit | Check ledger | Không chạy trùng |
-| Commit mới supersede | SUPERSEDED | Run cũ có thể đã commit desired state | Reconcile/revert rồi chạy B | Một release owner |
-| Approval expired | WAITING/EXPIRED | Chưa deploy production | Approve lại đúng release | Gate hợp lệ |
+| Cancel before publish | CANCELED | No artifact yet | Rerun build | New build |
+| Cancel after publish | CANCELED | Artifact exists | Resume same digest | No duplicate publish |
+| Runner lost after apply | UNKNOWN | Cluster may have changed | Reconcile | Confirmed actual state |
+| Migration timeout | TIMED_OUT | DB may have committed | Check ledger | No duplicate execution |
+| New commit supersedes | SUPERSEDED | Old run may have committed desired state | Reconcile/revert then run B | Single release owner |
+| Approval expired | WAITING/EXPIRED | Production not yet deployed | Re-approve exact release | Valid gate |
 
-Các trạng thái là ví dụ. Trong lab, ghi run ID, commit SHA, image digest, config revision, migration ID, deployment revision, actor và timestamp.
+Statuses are examples. In the lab, record run ID, commit SHA, image digest, config revision, migration ID, deployment revision, actor, and timestamp.
 
-## 18. Sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Coi Cancel là rollback deployment | Controller vẫn tiếp tục reconcile | Kiểm tra cluster/GitOps và revert desired state nếu cần |
-| Rerun toàn pipeline sau timeout | Publish/migration/side effect bị lặp | Reconcile state và resume checkpoint |
-| Không lưu artifact digest | Rerun có thể deploy binary khác | Build once, promote many, pin digest |
-| Coi job failed là operation chưa chạy | External operation có thể đã thành công | Trạng thái UNKNOWN và query hệ thống đích |
-| Retry không có idempotency | Tạo resource/event/giao dịch trùng | Stable operation key và desired-state operation |
-| Hủy migration giữa transaction | Schema/data ở trạng thái không rõ | Migration ledger, lock và recovery boundary |
-| Reuse approval cho digest khác | Deploy nội dung chưa được duyệt | Approval gắn artifact/config/environment |
-| Hai run deploy cùng environment | Release ghi đè lẫn nhau | Concurrency lock/serialization |
-| Cancel run cũ nhưng GitOps commit vẫn tồn tại | Controller tiếp tục triển khai release cũ | Revert/update desired state |
-| Dùng mutable tag làm checkpoint | Không tái lập artifact | Digest bất biến và provenance |
-| Cleanup xóa report/checkpoint | Không thể audit hoặc resume | Retention và cleanup policy |
-| Dùng cache làm checkpoint duy nhất | Runner mất là mất trạng thái | Lưu checkpoint bền vững |
-| Bỏ qua config/schema khi resume | Candidate chạy với contract không tương thích | Preflight và compatibility gate |
-| Coi rollout status là business success | API có thể Ready nhưng nghiệp vụ lỗi | Post-deploy smoke, SLI và business checks |
+| Treating Cancel as deployment rollback | Controller continues reconciling | Check cluster/GitOps and revert desired state if needed |
+| Rerunning full pipeline after timeout | Publish/migration/side effects repeat | Reconcile state and resume checkpoint |
+| Not saving artifact digest | Rerun may deploy different binary | Build once, promote many, pin digest |
+| Treating job failed as operation never ran | External operation may have succeeded | UNKNOWN state and query target system |
+| Retrying without idempotency | Creates duplicate resources/events/transactions | Stable operation key and desired-state operations |
+| Canceling migration mid-transaction | Schema/data left in unknown state | Migration ledger, lock, and recovery boundaries |
+| Reusing approval for different digest | Deploys unapproved content | Approval binds to artifact/config/environment |
+| Two runs deploying same environment | Releases overwrite each other | Concurrency locks/serialization |
+| Canceling old run while GitOps commit remains | Controller keeps deploying old release | Revert/update desired state |
+| Using mutable tag as checkpoint | Artifact not reproducible | Immutable digests and provenance |
+| Cleanup deleting reports/checkpoints | Cannot audit or resume | Retention and cleanup policies |
+| Using cache as sole checkpoint | Runner loss loses state | Persist durable checkpoints |
+| Ignoring config/schema on resume | Candidate runs with incompatible contracts | Preflight and compatibility gates |
+| Treating rollout status as business success | API may be Ready while business logic fails | Post-deploy smoke tests, SLIs, and business checks |
 
-## 19. Tự kiểm tra kiến thức
+## 19. Knowledge Self-Check
 
-1. Phân biệt Cancel, Resume, Rerun và Retry.
-2. Vì sao run CANCELED không chứng minh deployment đã dừng?
-3. Một checkpoint tốt cần gắn với những input/release identity nào?
-4. Khi nào nên rerun job và khi nào nên tạo run mới?
-5. Vì sao CI job timeout sau khi gọi cloud API cần trạng thái UNKNOWN?
-6. Làm thế nào để bảo đảm retry không tạo artifact hoặc resource trùng?
-7. Vì sao approval cần gắn với image digest và config revision?
-8. Nếu GitOps desired state đã commit rồi pipeline bị cancel, controller sẽ làm gì?
-9. Vì sao imperative rollback trong cluster có thể bị GitOps reconcile ghi đè?
-10. Khi nào nên cancel run cũ khi có commit mới?
-11. Vì sao migration và data repair cần checkpoint/ledger?
-12. Những gì cần kiểm tra trước khi resume production deployment?
+1. Distinguish Cancel, Resume, Rerun, and Retry.
+2. Why does a CANCELED run not prove a deployment has stopped?
+3. Which inputs/release identities must a good checkpoint bind to?
+4. When should you rerun a job versus create a new run?
+5. Why does a CI job timing out after calling a cloud API need an UNKNOWN state?
+6. How do you ensure retries do not create duplicate artifacts or resources?
+7. Why must approvals bind to the image digest and config revision?
+8. If GitOps desired state was already committed and the pipeline is canceled, what will the controller do?
+9. Why can an imperative rollback in the cluster be overwritten by GitOps reconciliation?
+10. When should an old run be canceled upon a new commit?
+11. Why do migrations and data repairs need checkpoints/ledgers?
+12. What must be verified before resuming a production deployment?
 
-**Gợi ý đối chiếu:** (1) cancel dừng run, resume tiếp từ checkpoint, rerun tạo lần chạy mới cho job/stage/run, retry thử lại operation; (2) deployment controller/GitOps có vòng đời độc lập; (3) commit SHA, workflow version, artifact digest, config/manifest revision, environment và kết quả gate; (4) rerun khi input vẫn đúng và operation an toàn, run mới khi release identity thay đổi; (5) server có thể đã thực hiện nhưng response bị mất; (6) immutable digest, stable operation key và reconcile desired state; (7) tránh approve một nội dung khác với nội dung thực deploy; (8) controller tiếp tục reconcile commit đã merge; (9) desired state trong Git vẫn yêu cầu trạng thái cũ; (10) khi run cũ chưa có side effect cần hoàn tất và commit mới thực sự thay thế release; (11) để biết bước nào đã commit và tiếp tục an toàn; (12) actual cluster state, GitOps revision, migration ledger, artifact/config identity, approval, lock và health.
+**Reference answers:** (1) cancel stops a run, resume continues from a checkpoint, rerun creates a new execution for a job/stage/run, retry re-attempts an operation; (2) deployment controllers/GitOps have independent lifecycles; (3) commit SHA, workflow version, artifact digest, config/manifest revision, environment, and gate results; (4) rerun when inputs remain valid and operations are safe, new run when release identity changes; (5) server may have executed while response was lost; (6) immutable digests, stable operation keys, and desired-state reconciliation; (7) avoid approving content different from what is actually deployed; (8) controller keeps reconciling the merged commit; (9) desired state in Git still requests the old state; (10) when the old run has no pending side effects to finish and the new commit actually replaces the release; (11) to know which steps committed and resume safely; (12) actual cluster state, GitOps revision, migration ledger, artifact/config identities, approvals, locks, and health.
 
 ---
 
-**Nguyên tắc vận hành:** hủy một pipeline không đồng nghĩa hủy mọi operation mà pipeline đã khởi tạo. Trước khi retry hoặc resume, đối chiếu trạng thái đích, giữ nguyên release identity và artifact digest, kiểm tra checkpoint/approval/concurrency, rồi chỉ tiếp tục từ bước có thể chứng minh an toàn. Với GitOps, desired state đã commit vẫn được controller reconcile cho đến khi được thay đổi trong Git.
+**Operational principle:** canceling a pipeline does not equate to canceling every operation the pipeline initiated. Before retrying or resuming, reconcile target state, preserve release identity and artifact digest, verify checkpoints/approvals/concurrency, and resume only from steps provably safe. With GitOps, committed desired state continues to be reconciled by the controller until changed in Git.

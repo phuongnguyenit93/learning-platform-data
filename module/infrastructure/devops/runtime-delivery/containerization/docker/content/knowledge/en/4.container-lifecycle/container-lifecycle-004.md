@@ -1,53 +1,53 @@
-# Đặt tên, nhận diện và lọc container bằng `docker ps`
+# Naming, Identifying, and Filtering Containers with `docker ps`
 
-Khi một Docker host có vài chục hoặc vài trăm container, câu hỏi đầu tiên khi vận hành thường là: **container nào đang chạy, container nào đã dừng, tên nào thuộc ứng dụng nào và làm sao tìm đúng container cần xử lý?** Docker cung cấp lệnh `docker ps` để quan sát danh sách container và bộ lọc để thu hẹp kết quả theo trạng thái, tên, ID, nhãn, image, mạng và các thuộc tính khác.
+When a Docker host holds dozens or hundreds of containers, the first operational questions are usually: **which containers are running, which have stopped, which name belongs to which application, and how do I find the exact container to act on?** Docker provides the `docker ps` command to inspect container lists and filters to narrow results by status, name, ID, label, image, network, and other attributes.
 
-Bài này thuộc phần **Vòng đời container** của mô-đun Docker. Sau khi học, bạn có thể đặt tên có chủ đích, phân biệt tên với ID, hiểu các cột do `docker ps` hiển thị, tìm container đang chạy hoặc đã dừng, kết hợp các bộ lọc và dùng kết quả để chẩn đoán sự cố. Những kỹ năng này liên hệ trực tiếp đến việc chạy Docker Engine, triển khai bằng Compose, quan sát tài nguyên và xử lý lỗi vận hành.
+This lesson belongs to the **Container Lifecycle** section of the Docker module. After completing it, you will be able to name containers intentionally, distinguish names from IDs, read the columns displayed by `docker ps`, locate running or stopped containers, combine filters, and use the output for incident diagnostics. These skills connect directly to running Docker Engine, deploying with Compose, monitoring resources, and troubleshooting operational issues.
 
-## 1. Tên, ID và image: ba thứ khác nhau
+## 1. Name, ID, and Image: Three Distinct Concepts
 
-Một container có nhiều thuộc tính để nhận diện:
+A container has several identifying attributes:
 
-| Thuộc tính | Ví dụ | Ý nghĩa | Có thay đổi không? |
+| Attribute | Example | Meaning | Does it change? |
 | --- | --- | --- | --- |
-| **Container name** | `shop-api-dev` | Tên thuận tiện cho con người và script | Có thể đổi bằng `docker rename`; tên có thể được tái sử dụng sau khi xóa container |
-| **Container ID** | `4f3e2d1c0b9a...` | Định danh do Docker gán khi tạo container | Giữ nguyên khi restart/rename; container tạo lại có ID mới |
-| **Image reference** | `nginx:stable-alpine` | Image dùng làm cơ sở tạo container | Nhiều container có thể dùng chung một image; tag không phải định danh container |
-| **Label** | `app=shop`, `env=dev` | Metadata dạng khóa/giá trị để phân nhóm, lọc | Gắn trong lúc tạo container; không đổi trực tiếp trên container đã tồn tại |
+| **Container name** | `shop-api-dev` | Human- and script-friendly name | Can be changed with `docker rename`; the name can be reused after removing the container |
+| **Container ID** | `4f3e2d1c0b9a...` | Identifier assigned by Docker upon container creation | Unchanged across restart/rename; recreated containers receive new IDs |
+| **Image reference** | `nginx:stable-alpine` | Image used as the base to create the container | Multiple containers can share one image; a tag is not a container identifier |
+| **Label** | `app=shop`, `env=dev` | Key/value metadata for grouping and filtering | Attached at container creation; cannot be modified directly on an existing container |
 
-Một **image** có thể sinh ra nhiều **container**. Mỗi container là một đối tượng với ID, tên, cấu hình, trạng thái và vòng đời riêng. Vì vậy, nhìn hai dòng cùng có `IMAGE=nginx:stable-alpine` **không có nghĩa** là chỉ có một container.
+One **image** can spawn many **containers**. Each container is an object with its own ID, name, configuration, state, and lifecycle. Therefore, seeing two rows sharing `IMAGE=nginx:stable-alpine` **does not mean** there is only one container.
 
 ### Container name
 
-Nếu không truyền `--name` lúc tạo, Docker thường tự sinh tên dễ đọc như `happy_turing`. Để vận hành thuận tiện, nên chỉ định tên mang ý nghĩa: `shop-api-dev`, `shop-db-test`, `billing-worker-1`.
+If `--name` is omitted at creation time, Docker normally auto-generates a readable name such as `happy_turing`. For smooth operations, assign meaningful names: `shop-api-dev`, `shop-db-test`, `billing-worker-1`.
 
 ```bash
-# Tạo container có tên cụ thể:
+# Create a container with a specific name:
 docker run -d --name shop-api-dev nginx:stable-alpine
 
-# Thao tác bằng tên:
+# Operate by name:
 docker logs shop-api-dev
 docker stop shop-api-dev
 docker start shop-api-dev
 
-# Xóa container sau khi dừng:
+# Remove the container after stopping:
 docker stop shop-api-dev
 docker rm shop-api-dev
 ```
 
-Tên container phải **duy nhất trong phạm vi Docker daemon** ở một thời điểm. Nếu `shop-api-dev` đã tồn tại, `docker run --name shop-api-dev ...` sẽ báo **conflict** dù container cũ đang ở trạng thái `exited`. Tên chỉ được giải phóng khi container cũ bị xóa hoặc được đổi tên.
+Container names must be **unique within the scope of a Docker daemon** at any given time. If `shop-api-dev` already exists, `docker run --name shop-api-dev ...` reports a **conflict**, even if the old container is in the `exited` state. The name is only freed when the old container is removed or renamed.
 
-Có thể đổi tên mà không tạo lại container:
+You can rename a container without recreating it:
 
 ```bash
 docker rename old-container new-container
 ```
 
-Thay `old-container` và `new-container` bằng tên thực tế. Việc đổi tên giữ nguyên **container ID** và không tự đổi image hay làm mới dữ liệu. Tuy nhiên, các script, lệnh giám sát hoặc cấu hình đang tham chiếu tên cũ có thể cần điều chỉnh.
+Replace `old-container` and `new-container` with actual names. Renaming preserves the **container ID** and does not change the image or refresh data. However, scripts, monitoring checks, or configs referencing the old name may need updating.
 
 ### Container ID
 
-Docker gán **ID đầy đủ** khi tạo container, thường được biểu diễn dưới dạng chuỗi hex dài 64 ký tự. `docker ps` mặc định hiển thị **ID rút gọn** để dễ đọc; `--no-trunc` hiển thị đầy đủ.
+Docker assigns a **full ID** at container creation, commonly represented as a 64-character hexadecimal string. `docker ps` displays a **shortened ID** by default for readability; `--no-trunc` prints the full string.
 
 ```bash
 docker ps
@@ -55,57 +55,57 @@ docker ps --no-trunc
 docker inspect --format '{{.Id}}' shop-api-dev
 ```
 
-Lệnh Docker thường chấp nhận một **tiền tố ID đủ để phân biệt duy nhất** container trong daemon, hoặc tên container. Nếu có nhiều ID trùng tiền tố, phải cung cấp thêm ký tự.
+Docker commands generally accept a **unique ID prefix** sufficient to distinguish the container within the daemon, or the container name. If multiple IDs share the same prefix, more characters must be supplied.
 
-ID hữu ích khi cần tra cứu chính xác một lần tạo container cụ thể. Chẳng hạn, nếu nền tảng triển khai xóa `shop-api-dev` rồi tạo container mới cùng tên, container mới có **ID khác**. Đây là khác biệt quan trọng khi ghép log, sự kiện và sự cố theo vòng đời container.
+IDs are useful when tracing an exact container instantiation. For instance, if a deployment platform removes `shop-api-dev` and creates a new container with the same name, the new container has a **different ID**. This is an important distinction when correlating logs, events, and incidents across the container lifecycle.
 
-## 2. Đọc kết quả `docker ps`
+## 2. Reading `docker ps` Output
 
-Hai câu lệnh cơ bản:
+Two fundamental commands:
 
 ```bash
 docker ps
 docker ps -a
 ```
 
-- `docker ps` (tương đương `docker container ls`) hiển thị container **đang hoạt động** theo mặc định; đây là lệnh thường dùng để xem container đang chạy.
-- `docker ps -a` (hay `docker container ls --all`) hiển thị **toàn bộ container** thuộc Docker daemon hiện tại, bao gồm `created`, `exited` và các trạng thái khác.
+- `docker ps` (equivalent to `docker container ls`) shows **active** containers by default; this is the usual command to see running containers.
+- `docker ps -a` (or `docker container ls --all`) shows **all containers** managed by the current Docker daemon, including `created`, `exited`, and other states.
 
-Các cột thường gặp:
+Common columns:
 
-| Cột | Diễn giải | Ví dụ |
+| Column | Interpretation | Example |
 | --- | --- | --- |
-| `CONTAINER ID` | ID rút gọn | `4f3e2d1c0b9a` |
-| `IMAGE` | Image reference được ghi nhận cho container | `nginx:stable-alpine` |
-| `COMMAND` | Lệnh khởi động được cấu hình, thường bị rút gọn | `\"nginx -g ...\"` |
-| `CREATED` | Thời điểm container được **tạo** | `3 minutes ago` |
-| `STATUS` | Trạng thái hiện tại và thông tin thời gian/exit code | `Up 2 minutes`, `Exited (7) 10 seconds ago` |
-| `PORTS` | Cổng expose và các ánh xạ đã publish được Docker hiển thị | `127.0.0.1:18080->80/tcp` |
-| `NAMES` | Tên container | `shop-api-dev` |
+| `CONTAINER ID` | Shortened ID | `4f3e2d1c0b9a` |
+| `IMAGE` | Image reference recorded for the container | `nginx:stable-alpine` |
+| `COMMAND` | Configured startup command, often truncated | `\"nginx -g ...\"` |
+| `CREATED` | When the container was **created** | `3 minutes ago` |
+| `STATUS` | Current status and timing/exit code info | `Up 2 minutes`, `Exited (7) 10 seconds ago` |
+| `PORTS` | Exposed ports and published mappings shown by Docker | `127.0.0.1:18080->80/tcp` |
+| `NAMES` | Container name | `shop-api-dev` |
 
-**`CREATED` khác `STATUS`.** Container có thể được tạo từ hôm qua, nhưng mới được `docker start` lại cách đây một phút. Khi đó thời gian tạo và thời gian chạy hiện tại không trùng nhau.
+**`CREATED` differs from `STATUS`.** A container could have been created yesterday, yet restarted via `docker start` only one minute ago. In that case, creation time and current uptime do not match.
 
-**`Up` không đồng nghĩa ứng dụng khỏe.** Nó chỉ cho biết container/tiến trình đang hoạt động. Ứng dụng có thể chưa sẵn sàng nhận request hoặc đang trả lỗi. Muốn theo dõi tình trạng ứng dụng, cần health check, log, metric và kiểm thử thực tế.
+**`Up` does not mean the application is healthy.** It only indicates that the container/process is active. The application may not be ready for requests yet or may be returning errors. Tracking application health requires health checks, logs, metrics, and actual probing.
 
-### Một số trạng thái cần nhận diện
+### States to recognize
 
-| Trạng thái | Ý nghĩa thực tế |
+| State | Practical meaning |
 | --- | --- |
-| `created` | Đã tạo đối tượng container nhưng chưa bắt đầu chạy |
-| `running` | Tiến trình chính trong container đang chạy |
-| `paused` | Tiến trình đã bị tạm dừng bằng cơ chế pause |
-| `restarting` | Docker đang thử khởi động lại theo cơ chế restart |
-| `exited` | Tiến trình chính đã kết thúc; có thể thành công hoặc lỗi |
-| `dead` | Trạng thái bất thường khi Docker chưa thể dọn dẹp container đúng cách |
-| `removing` | Đang trong quá trình xóa container |
+| `created` | Container object created, execution has not started |
+| `running` | Main process inside the container is running |
+| `paused` | Processes have been frozen by the pause mechanism |
+| `restarting` | Docker is attempting a restart under its restart mechanism |
+| `exited` | Main process has terminated; may have succeeded or failed |
+| `dead` | Abnormal state when Docker has not been able to clean up the container properly |
+| `removing` | Container is currently in the process of being removed |
 
-Trường `STATUS` hiển thị dạng thân thiện như `Up 5 minutes` hoặc `Exited (1)`; bộ lọc `status` sử dụng giá trị trạng thái logic như `running`, `exited`. Đừng đưa nguyên chuỗi `Up 5 minutes` vào `status=...`.
+The `STATUS` column prints human-friendly strings like `Up 5 minutes` or `Exited (1)`; the `status` filter expects logical status values like `running` or `exited`. Do not pass the literal string `Up 5 minutes` into `status=...`.
 
-## 3. Bài thực hành: tạo một nhóm container có thể lọc
+## 3. Hands-On Lab: Creating a Filterable Group of Containers
 
-Các ví dụ dùng Docker CLI kết nối đến Docker Engine có quyền chạy Linux container và có khả năng kéo image từ registry. Tên có tiền tố `pslab-` để dễ nhận diện và dọn dẹp. Không cần cài Kubernetes hay Compose cho bài thực hành này.
+These examples use a Docker CLI connected to a Docker Engine authorized to run Linux containers and able to pull images from a registry. Names are prefixed with `pslab-` for easy identification and cleanup. Neither Kubernetes nor Compose is needed for this lab.
 
-### Bước 1: Tạo hai web container đang chạy
+### Step 1: Create two running web containers
 
 ```bash
 docker run -d --name pslab-web-dev \
@@ -122,30 +122,30 @@ docker run -d --name pslab-web-stage \
   nginx:stable-alpine
 ```
 
-Container `pslab-web-dev` publish cổng HTTP qua `127.0.0.1:18080` trên host; container `pslab-web-stage` không publish cổng ra host. Cả hai có nhãn `training=ps-lab`, `role=web`; nhãn `env` khác nhau để phục vụ truy vấn. Cổng `127.0.0.1:18080` chỉ truy cập qua loopback trên host theo ánh xạ đã khai báo, khi không có điều kiện mạng hoặc proxy khác làm thay đổi đường truy cập.
+Container `pslab-web-dev` publishes its HTTP port via `127.0.0.1:18080` on the host; container `pslab-web-stage` publishes no port to the host. Both carry labels `training=ps-lab` and `role=web`; the `env` label differs to support querying. Port `127.0.0.1:18080` is reachable only over host loopback per the declared mapping, provided no other network condition or proxy alters the path.
 
-### Bước 2: Tạo ba container ở trạng thái khác nhau
+### Step 2: Create three containers in different states
 
 ```bash
-# Tạo nhưng chưa start: trạng thái created.
+# Create without starting: created state.
 docker create --name pslab-pending \
   --label training=ps-lab \
   busybox:stable sh -c 'echo waiting'
 
-# Lệnh thoát thành công: trạng thái exited, mã 0.
+# Command exits successfully: exited state, code 0.
 docker run --name pslab-ok \
   --label training=ps-lab \
   busybox:stable sh -c 'echo ok'
 
-# Lệnh cố ý thất bại: trạng thái exited, mã 7.
+# Command fails intentionally: exited state, code 7.
 docker run --name pslab-fail \
   --label training=ps-lab \
   busybox:stable sh -c 'echo failed >&2; exit 7'
 ```
 
-**Lưu ý:** lệnh cuối chủ động trả exit code `7`, không phải lỗi của tài liệu. Nếu terminal có cơ chế dừng script khi một lệnh trả nonzero, hãy chạy các lệnh lần lượt hoặc tách bước tạo container lỗi ra khỏi script tự động.
+**Note:** the final command intentionally returns exit code `7`; this is not a typo in the documentation. If your terminal is configured to abort scripts on non-zero exit codes, run the commands one by one or isolate the failing-container step from automated scripts.
 
-### Bước 3: So sánh các cách liệt kê
+### Step 3: Compare listing outputs
 
 ```bash
 docker ps
@@ -153,173 +153,173 @@ docker ps -a
 docker ps -a --filter 'label=training=ps-lab'
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-| Container | Trạng thái kỳ vọng | Có trong `docker ps`? | Có trong `docker ps -a`? |
+| Container | Expected state | In `docker ps`? | In `docker ps -a`? |
 | --- | --- | --- | --- |
-| `pslab-web-dev` | `running` | Có | Có |
-| `pslab-web-stage` | `running` | Có | Có |
-| `pslab-pending` | `created` | Không | Có |
-| `pslab-ok` | `exited` (0) | Không | Có |
-| `pslab-fail` | `exited` (7) | Không | Có |
+| `pslab-web-dev` | `running` | Yes | Yes |
+| `pslab-web-stage` | `running` | Yes | Yes |
+| `pslab-pending` | `created` | No | Yes |
+| `pslab-ok` | `exited` (0) | No | Yes |
+| `pslab-fail` | `exited` (7) | No | Yes |
 
-Thời gian và ID hiển thị sẽ khác nhau giữa các lần thực hành. Nếu web container đã tự thoát, kiểm tra `docker ps -a` và `docker logs pslab-web-dev` để xác định nguyên nhân. Nếu chạy lại bài, xóa những container `pslab-` cũ trước để tránh lỗi trùng tên.
+Displayed timestamps and IDs will vary across runs. If a web container exited on its own, inspect `docker ps -a` and `docker logs pslab-web-dev` to determine why. When repeating the lab, remove the old `pslab-` containers first to avoid name-conflict errors.
 
-## 4. Lọc theo tên và ID
+## 4. Filtering by Name and ID
 
-### Lọc theo tên
+### Filter by name
 
 ```bash
-# Tên chứa chuỗi pslab-web: có thể trả hai web container.
+# Name containing substring pslab-web: may return both web containers.
 docker ps --filter 'name=pslab-web'
 
-# Tìm tên chính xác trên Docker CLI hỗ trợ regex filter cho name.
+# Exact match using the regex filter supported by Docker CLI for name.
 docker ps -a --filter 'name=^/pslab-web-dev$'
 ```
 
-Ở bộ lọc `name`, Docker có thể khớp **một phần tên**; do đó `name=api` có thể trả về `shop-api-dev`, `shop-api-stage` và `legacy-api`. Khi cần một container duy nhất, nên dùng tên đầy đủ, mẫu khớp chính xác phù hợp hoặc kiểm tra kết quả trước khi thực hiện thao tác thay đổi trạng thái.
+With the `name` filter, Docker can perform **substring matching**; thus `name=api` may return `shop-api-dev`, `shop-api-stage`, and `legacy-api`. When targeting a single container, use its full name, an appropriate exact-match pattern, or verify the output before issuing state-changing commands.
 
-Lưu ý dấu `/` trong mẫu `^/pslab-web-dev$`: đây là cách khớp tên nội bộ của container theo dạng mà Docker filter cung cấp, **không phải** đường dẫn file hay thư mục trong container.
+Note the leading `/` in `^/pslab-web-dev$`: this matches the container's internal name format as exposed by the Docker filter, **not** a file or directory path inside the container.
 
-### Lọc theo ID
+### Filter by ID
 
 ```bash
-# Xem ID đầy đủ của container:
+# View full container ID:
 docker inspect --format '{{.Id}}' pslab-web-dev
 
-# Thay <id-prefix> bằng tiền tố ID có thật:
+# Replace <id-prefix> with an actual ID prefix:
 docker ps -a --filter 'id=<id-prefix>'
 ```
 
-Bộ lọc `id` giúp tìm đối tượng cụ thể khi hệ thống logging hoặc giám sát ghi lại ID. Nó không nhận diện một *service* xuyên suốt các lần triển khai mới, vì mỗi container được tạo lại có ID mới.
+The `id` filter helps locate a specific object when logging or monitoring records an ID. It does not track a *service* across fresh deployments, because every recreated container gets a new ID.
 
-### Lọc theo image tạo ra container
+### Filter by source image
 
 ```bash
 docker ps -a --filter 'ancestor=nginx:stable-alpine'
 ```
 
-`ancestor` tìm các container được tạo từ image được chỉ định **hoặc image có quan hệ hậu duệ phù hợp**. Đây là cách rà soát container cùng họ image mà không phải biết tên từng container. Cần phân biệt image reference của container với tag hiện đang tồn tại trong local image store: tag có thể bị cập nhật, nên để truy vết bản phát hành chính xác, hãy kiểm tra image ID/digest qua `docker inspect` hoặc hệ thống quản lý bản phát hành.
+`ancestor` finds containers created from the specified image **or matching descendant images**. This lets you audit containers from the same image family without knowing each container's name. Distinguish a container's image reference from tags currently present in the local image store: tags can be reassigned, so for accurate release tracing, inspect the image ID/digest via `docker inspect` or your release management system.
 
-## 5. Lọc theo trạng thái, exit code và health check
+## 5. Filtering by Status, Exit Code, and Health Check
 
-### Container đang chạy hoặc đã kết thúc
+### Running or exited containers
 
 ```bash
-# Container đang chạy:
+# Running containers:
 docker ps --filter 'status=running'
 
-# Container đang ở trạng thái created:
+# Containers in created state:
 docker ps -a --filter 'status=created'
 
-# Mọi container đã kết thúc:
+# All exited containers:
 docker ps -a --filter 'status=exited'
 
-# Chỉ những container đã thoát với mã 7:
+# Only containers that exited with code 7:
 docker ps -a --filter 'exited=7'
 ```
 
-**`status=exited` và `exited=7` không tương đương.** Bộ lọc `status` chọn trạng thái tổng quát; bộ lọc `exited` chọn **exit code** của các container đã thoát. Trong phòng lab, `pslab-fail` phải xuất hiện ở truy vấn `exited=7`, còn `pslab-ok` có mã `0`.
+**`status=exited` and `exited=7` are not equivalent.** The `status` filter selects the overall lifecycle status; the `exited` filter selects the **exit code** of exited containers. In the lab, `pslab-fail` should appear for `exited=7`, whereas `pslab-ok` has code `0`.
 
-Nếu một container không xuất hiện trong `docker ps`, điều đầu tiên cần thử là **`docker ps -a`**. Việc biến mất khỏi danh sách mặc định không có nghĩa là container đã bị xóa.
+If a container does not show up in `docker ps`, the first thing to try is **`docker ps -a`**. Disappearing from the default list does not mean the container was deleted.
 
-### Lọc health check
+### Health check filtering
 
 ```bash
 docker ps --filter 'health=healthy'
 docker ps -a --filter 'health=unhealthy'
 ```
 
-Bộ lọc `health` chỉ hữu ích khi container có cấu hình `HEALTHCHECK` trong image hoặc qua tùy chọn khởi tạo. Trạng thái sức khỏe có thể là `starting`, `healthy`, `unhealthy` hoặc `none` tùy cấu hình. Hai web container ở phòng lab **không được đảm bảo** có health check; vì vậy truy vấn `health=healthy` có thể không trả container nào.
+The `health` filter is only useful when containers have a `HEALTHCHECK` configured in the image or via startup flags. Health status may be `starting`, `healthy`, `unhealthy`, or `none` depending on configuration. The two lab web containers are **not guaranteed** to have a health check; hence querying `health=healthy` may return no containers.
 
-Phân biệt:
+Distinguish:
 
-- `running`: tiến trình chính còn chạy.
-- `healthy`: các phép kiểm tra sức khỏe do cấu hình health check xác định đang đạt.
-- **Ứng dụng sẵn sàng cho nghiệp vụ**: còn cần đánh giá đúng endpoint, dependency và mục tiêu vận hành; health check đơn giản không thay thế giám sát hệ thống.
+- `running`: the main process is alive.
+- `healthy`: the probes defined by the health check configuration are passing.
+- **Application business readiness**: still requires evaluating proper endpoints, dependencies, and operational goals; a simple health check does not replace system monitoring.
 
-## 6. Lọc theo label để quản lý theo ứng dụng, môi trường
+## 6. Filtering by Label to Manage by Application and Environment
 
-Tên thường do con người đặt và có thể thay đổi; **label** là cách có cấu trúc hơn để gom container theo ứng dụng, môi trường hoặc nhóm phụ trách.
+Names are often chosen by humans and can change; **labels** provide a more structured way to group containers by application, environment, or owning team.
 
 ```bash
-# Có nhãn training bất kể giá trị:
+# Has the training label regardless of value:
 docker ps -a --filter 'label=training'
 
-# Chỉ container của phòng lab:
+# Only containers from the lab:
 docker ps -a --filter 'label=training=ps-lab'
 
-# Chỉ môi trường dev:
+# Only the dev environment:
 docker ps -a --filter 'label=env=dev'
 
-# Chỉ web container thuộc phòng lab đang chạy:
+# Only running web/lab containers:
 docker ps \
   --filter 'label=training=ps-lab' \
   --filter 'status=running'
 ```
 
-Trong lệnh cuối, hai **loại bộ lọc khác nhau** (`label` và `status`) được kết hợp để thu hẹp kết quả. Với nhiều giá trị của **cùng một loại filter**, Docker có quy tắc hợp nhất theo từng bộ lọc; nên kiểm tra kết quả thực tế thay vì giả định mọi cặp `--filter` luôn được giao theo cùng một phép logic. Ví dụ, nếu muốn `running` **hoặc** `exited`, có thể lặp bộ lọc trạng thái:
+In the last command, two **different filter keys** (`label` and `status`) are combined to narrow the results. With multiple values of the **same filter type**, Docker applies per-filter combination rules; verify actual results rather than assuming every `--filter` pair is always intersected with the exact same logical operator. For example, to match `running` **or** `exited`, you can repeat the status filter:
 
 ```bash
 docker ps -a --filter 'status=running' --filter 'status=exited'
 ```
 
-Label được gán qua `--label key=value` khi tạo container hoặc trong cấu hình của công cụ quản lý. Không đưa mật khẩu, token hoặc thông tin nhạy cảm vào label vì metadata có thể hiển thị thông qua API/CLI, log hoặc hệ thống quan sát.
+Labels are assigned via `--label key=value` at container creation or through management tool configuration. Do not put passwords, tokens, or sensitive information into labels, because metadata can be exposed through the API/CLI, logs, or observability tools.
 
-## 7. Một số bộ lọc khác hữu ích khi xử lý sự cố
+## 7. Other Useful Filters for Incident Troubleshooting
 
-| Bộ lọc | Ví dụ | Tác dụng |
+| Filter | Example | Effect |
 | --- | --- | --- |
-| `before` | `docker ps -a --filter 'before=pslab-web-stage'` | Container được **tạo trước** container tham chiếu |
-| `since` | `docker ps -a --filter 'since=pslab-web-dev'` | Container được **tạo sau** container tham chiếu |
-| `network` | `docker ps --filter 'network=bridge'` | Container gắn vào network được chỉ định |
-| `volume` | `docker ps -a --filter 'volume=my-data'` | Container có gắn volume hoặc mount tương ứng theo bộ lọc Docker |
-| `publish` | `docker ps --filter 'publish=80'` | Container publish cổng được chỉ định; có thể chỉ định giao thức khi cần |
-| `expose` | `docker ps --filter 'expose=80'` | Container expose cổng tương ứng |
+| `before` | `docker ps -a --filter 'before=pslab-web-stage'` | Containers **created before** the reference container |
+| `since` | `docker ps -a --filter 'since=pslab-web-dev'` | Containers **created after** the reference container |
+| `network` | `docker ps --filter 'network=bridge'` | Containers attached to the specified network |
+| `volume` | `docker ps -a --filter 'volume=my-data'` | Containers with a matching volume or mount per Docker's filter |
+| `publish` | `docker ps --filter 'publish=80'` | Containers publishing the specified port; protocol can be included if needed |
+| `expose` | `docker ps --filter 'expose=80'` | Containers exposing the matching port |
 
-Các filter `before` và `since` so sánh **thứ tự tạo container**, không phải thời điểm bắt đầu chạy gần nhất và cũng không phải so sánh ngày tùy ý. Chúng cần một container tham chiếu mà Docker daemon hiện biết đến.
+The `before` and `since` filters compare **container creation order**, not the most recent start time or arbitrary calendar dates. They require a reference container currently known to the Docker daemon.
 
-`publish` và `expose` khác nhau: ứng dụng có thể khai báo hoặc expose cổng bên trong container nhưng **chưa publish** ra host. Lệnh sau dùng để xem ánh xạ cổng thực tế của một container cụ thể:
+`publish` and `expose` differ: an application can declare or expose a port inside the container yet **not publish** it to the host. Use the following command to inspect the actual port mappings of a specific container:
 
 ```bash
 docker port pslab-web-dev
 ```
 
-Trong phòng lab, kết quả tương ứng cổng container `80/tcp` tới `127.0.0.1:18080` của host. Không nên suy ra ứng dụng thực sự phục vụ request chỉ từ việc có port mapping; kiểm tra thêm bằng HTTP request, log hoặc health check.
+In the lab, the output maps container port `80/tcp` to host `127.0.0.1:18080`. Do not conclude an application is actually serving requests merely from a port mapping; verify further with an HTTP request, logs, or health checks.
 
-## 8. Điều chỉnh cách hiển thị kết quả
+## 8. Customizing Output Formatting
 
-Ngoài lọc danh sách, `docker ps` hỗ trợ xuất kết quả ngắn gọn để đọc nhanh hoặc tích hợp vào script.
+Beyond filtering lists, `docker ps` supports concise output for quick reading or script integration.
 
-### Hiển thị ID, số lượng và toàn bộ thông tin
+### Displaying IDs, counts, and full details
 
 ```bash
-# ID container đang chạy (mỗi dòng một ID):
+# IDs of running containers (one ID per line):
 docker ps -q
 
-# ID của toàn bộ container, kể cả đã dừng:
+# IDs of all containers, including stopped ones:
 docker ps -aq
 
-# Không rút gọn ID hoặc các trường bị giới hạn độ dài:
+# Do not truncate IDs or length-limited fields:
 docker ps -a --no-trunc
 
-# Hiển thị kích thước writable layer và virtual size:
+# Show writable layer size and virtual size:
 docker ps -a --size
 
-# Hiển thị container tạo gần đây nhất, kể cả đã dừng:
+# Show the most recently created container, including stopped ones:
 docker ps -a --latest
 
-# Hiển thị tối đa 3 container tạo gần đây:
+# Show up to the 3 most recently created containers:
 docker ps -a --last 3
 ```
 
-**Đặc biệt lưu ý `-q`:** `docker ps -q` không trả ID của container đã dừng; muốn lấy tất cả cần `docker ps -aq`. Trong script vận hành, thiếu `-a` thường làm bỏ sót container lỗi hoặc container cần dọn dẹp.
+**Pay special attention to `-q`:** `docker ps -q` does not return IDs of stopped containers; to get all of them, use `docker ps -aq`. In operational scripts, forgetting `-a` frequently misses failed containers or containers needing cleanup.
 
-Giá trị `SIZE` trong `docker ps -s` phản ánh phần dữ liệu ghi có thể phát sinh trong layer của container, cùng thông tin kích thước ảo có liên quan đến image. Đây **không phải** tổng dung lượng volume, cũng không phải số liệu CPU/RAM đang dùng. Để quan sát tài nguyên đang chạy, dùng công cụ như `docker stats` hoặc hệ thống giám sát tương ứng.
+The `SIZE` value in `docker ps -s` reflects data written in the container's writable layer alongside virtual size related to the image. It is **not** total volume usage, nor is it live CPU/RAM consumption. To observe runtime resource usage, use tools like `docker stats` or a dedicated monitoring system.
 
-### Tự chọn cột bằng `--format`
+### Choosing columns with `--format`
 
-Docker CLI sử dụng **Go template** để định dạng:
+The Docker CLI uses **Go templates** for formatting:
 
 ```bash
 docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}'
@@ -327,37 +327,37 @@ docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}'
 docker ps --format 'table {{.ID}}\t{{.Names}}\t{{.Ports}}'
 ```
 
-Một số placeholder hữu ích: `{{.ID}}`, `{{.Names}}`, `{{.Image}}`, `{{.Command}}`, `{{.CreatedAt}}`, `{{.RunningFor}}`, `{{.State}}`, `{{.Status}}`, `{{.Ports}}`, `{{.Labels}}`, `{{.Networks}}`, `{{.Mounts}}`.
+Useful placeholders: `{{.ID}}`, `{{.Names}}`, `{{.Image}}`, `{{.Command}}`, `{{.CreatedAt}}`, `{{.RunningFor}}`, `{{.State}}`, `{{.Status}}`, `{{.Ports}}`, `{{.Labels}}`, `{{.Networks}}`, `{{.Mounts}}`.
 
-Để trích xuất nhãn cụ thể:
+To extract a specific label:
 
 ```bash
 docker ps -a --format 'table {{.Names}}\t{{.Label "env"}}\t{{.Status}}'
 ```
 
-Để xử lý bằng chương trình, có thể lấy JSON từng dòng:
+For programmatic processing, you can emit one JSON object per line:
 
 ```bash
 docker ps -a --format '{{json .}}'
 ```
 
-Mỗi dòng là một đối tượng JSON tương ứng **một container**, không phải mặc định một mảng JSON duy nhất. Nếu một script phải theo dõi nhiều môi trường, đừng phân tích cột bằng khoảng trắng cố định vì độ dài tên, image, port và status có thể khác nhau. Ưu tiên `--format` hoặc Docker Engine API.
+Each line is a JSON object representing **one container**, not a single JSON array by default. If a script monitors multiple environments, avoid parsing columns by fixed whitespace because name, image, port, and status lengths vary. Prefer `--format` or the Docker Engine API.
 
-## 9. Khi nào dùng `docker ps`, `docker inspect`, `docker logs`, `docker stats`?
+## 9. When to Use `docker ps`, `docker inspect`, `docker logs`, and `docker stats`
 
-`docker ps` là **bảng mục lục** để nhanh chóng tìm container; nó không phải nguồn thông tin chi tiết cho mọi sự cố.
+`docker ps` is a **table of contents** for quickly locating containers; it is not the source of detailed data for every issue.
 
-| Nhu cầu | Lệnh phù hợp | Vì sao |
+| Need | Suitable command | Why |
 | --- | --- | --- |
-| Liệt kê container đang hoạt động | `docker ps` | Thấy ID, tên, image, trạng thái, cổng |
-| Tìm container đã thoát | `docker ps -a --filter 'status=exited'` | `docker ps` mặc định không liệt kê container đã kết thúc |
-| Xác nhận ID, nhãn và cấu hình chính xác | `docker inspect CONTAINER` | Trả dữ liệu cấu hình và trạng thái chi tiết |
-| Xem ứng dụng đã ghi gì trước khi thoát | `docker logs CONTAINER` | Thu log stdout/stderr của container nếu driver và cấu hình hỗ trợ |
-| Xem CPU, RAM, mạng và I/O trong lúc chạy | `docker stats` | Quan sát tài nguyên runtime |
-| Xem ánh xạ cổng | `docker port CONTAINER` | Trả thông tin published port cho container |
-| Xem tiến trình | `docker top CONTAINER` | Kiểm tra tiến trình trong container |
+| List active containers | `docker ps` | Shows ID, name, image, status, ports |
+| Find exited containers | `docker ps -a --filter 'status=exited'` | Default `docker ps` omits exited containers |
+| Confirm exact ID, labels, and config | `docker inspect CONTAINER` | Returns detailed configuration and state data |
+| See what the app logged before exiting | `docker logs CONTAINER` | Retrieves container stdout/stderr if supported by driver and configuration |
+| View live CPU, RAM, network, and I/O | `docker stats` | Observes runtime resource usage |
+| Inspect port mappings | `docker port CONTAINER` | Returns published port information for the container |
+| View running processes | `docker top CONTAINER` | Inspects processes inside the container |
 
-Ví dụ chẩn đoán container `pslab-fail`:
+Example diagnosing `pslab-fail`:
 
 ```bash
 docker ps -a --filter 'name=pslab-fail'
@@ -365,46 +365,46 @@ docker logs pslab-fail
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' pslab-fail
 ```
 
-Kết quả dự kiến là `exited 7` (trạng thái và mã thoát). Lệnh `docker logs` cho thấy chuỗi `failed` mà chương trình đã ghi ra stderr. Trường hợp khác có thể không có log; cần dựa trên exit code, error field, restart count, events và môi trường chạy để phân tích thêm.
+The expected output is `exited 7` (status and exit code). `docker logs` reveals the `failed` string written to stderr by the program. Other cases may produce no logs; investigate further using exit code, error field, restart count, events, and runtime environment.
 
-## 10. `docker ps` trong môi trường Docker Compose
+## 10. `docker ps` in a Docker Compose Environment
 
-Compose tạo và quản lý các container thuộc **project/service**. Tên do Compose tạo thường dựa trên tên project, service và chỉ số bản sao, chẳng hạn `shop-api-1`; nhưng cấu hình `container_name`, phiên bản Compose hoặc quy tắc đặt tên có thể làm kết quả khác đi. Vì vậy, không nên viết công cụ giám sát phụ thuộc tuyệt đối vào một mẫu tên.
+Compose creates and manages containers belonging to a **project/service**. Names generated by Compose typically combine project name, service name, and replica index, such as `shop-api-1`; however, `container_name` settings, Compose versions, or naming conventions can produce different results. Therefore, monitoring tools should not rely rigidly on a single name pattern.
 
 ```bash
-# Trong thư mục dự án có compose.yaml:
+# Inside a project directory containing compose.yaml:
 docker compose ps
 docker compose ps --all
 
-# Quan sát toàn bộ container trong Docker daemon:
+# Inspect all containers in the Docker daemon:
 docker ps -a
 
-# Truy vấn theo nhãn do Compose quản lý; thay shop, api cho phù hợp:
+# Query by Compose-managed labels; adjust shop, api as appropriate:
 docker ps -a --filter 'label=com.docker.compose.project=shop'
 docker ps -a --filter 'label=com.docker.compose.service=api'
 ```
 
-`docker compose ps` tập trung vào các container của **Compose project**; `docker ps` nhìn trên toàn bộ Docker daemon/context hiện tại. Compose còn có các label như `com.docker.compose.project` và `com.docker.compose.service` để truy vấn ổn định hơn theo ý nghĩa triển khai.
+`docker compose ps` focuses on the containers of the **Compose project**; `docker ps` views the entire current Docker daemon/context. Compose also attaches labels such as `com.docker.compose.project` and `com.docker.compose.service` for more stable querying by deployment intent.
 
-Lệnh `docker compose up --force-recreate` hoặc quá trình cập nhật có thể xóa và tạo lại container. Tên trông giống trước nhưng **container ID thay đổi**; hệ thống giám sát cần gắn ID với thời gian/phiên triển khai, không xem ID là định danh bất biến của một service.
+Running `docker compose up --force-recreate` or an update process may delete and recreate containers. The name looks identical to before, yet the **container ID changes**; monitoring systems should associate IDs with deployment timestamps/sessions rather than treating an ID as an immutable service identifier.
 
-## 11. Những lỗi và hiểu nhầm phổ biến
+## 11. Common Mistakes and Misconceptions
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh và xử lý |
+| Symptom | Possible cause | Verification and resolution |
 | --- | --- | --- |
-| Không thấy container trong `docker ps` | Container đã `exited` hoặc chưa start | Thử `docker ps -a`, đọc `STATUS` |
-| `docker run --name ...` báo conflict | Tên đã thuộc về một container, dù container đó đã dừng | `docker ps -a --filter 'name=...'`; dùng lại/đổi tên/xóa đối tượng cũ có chủ đích |
-| Lệnh `docker ps` trên hai máy cho kết quả khác nhau | Khác Docker context, daemon, user permission hoặc host | `docker context show`, `docker info`; xác nhận daemon đích |
-| `name=api` trả quá nhiều dòng | Bộ lọc tên có thể khớp chuỗi con | Dùng mẫu khớp chính xác và xem lại kết quả |
-| Không thấy container exit code 7 | Dùng `docker ps` mà thiếu `-a`, hoặc lọc sai trường | `docker ps -a --filter 'exited=7'` |
-| Hai dòng cùng IMAGE nhưng ID khác nhau | Hai container riêng từ một image | Dựa vào `CONTAINER ID` và `NAMES` |
-| Container `Up` nhưng API không trả lời | Tiến trình còn sống nhưng ứng dụng, health hoặc network có vấn đề | `docker logs`, `docker port`, `docker inspect`, HTTP health check |
-| Đã cập nhật image tag nhưng container vẫn như cũ | Container vẫn là đối tượng đã tạo từ image cũ | Kiểm tra image ID/digest trong `docker inspect`; triển khai lại có kiểm soát |
-| Script thao tác nhầm container | Lọc tên rộng hoặc không kiểm tra danh sách | Dùng nhãn có quy ước, lọc nhiều điều kiện, xem trước kết quả |
+| Container missing from `docker ps` | Container has `exited` or never started | Try `docker ps -a`, read `STATUS` |
+| `docker run --name ...` reports conflict | Name already belongs to a container, even if stopped | `docker ps -a --filter 'name=...'`; intentionally reuse, rename, or remove the old object |
+| `docker ps` differs across two machines | Different Docker context, daemon, user permissions, or host | `docker context show`, `docker info`; verify target daemon |
+| `name=api` returns too many rows | Name filter matches substrings | Use an exact-match pattern and review results |
+| Container with exit code 7 not found | Ran `docker ps` without `-a`, or filtered wrong field | `docker ps -a --filter 'exited=7'` |
+| Two rows with same IMAGE but different IDs | Two separate containers from one image | Rely on `CONTAINER ID` and `NAMES` |
+| Container `Up` but API does not respond | Process is alive, but app, health, or network has an issue | `docker logs`, `docker port`, `docker inspect`, HTTP health check |
+| Updated image tag, yet container looks unchanged | Container is still the object created from the old image | Check image ID/digest in `docker inspect`; redeploy in a controlled way |
+| Script acts on wrong container | Overly broad name filter or failed to check output | Use standardized labels, multi-filter queries, and preview results |
 
-### Lưu ý về Docker context và quyền truy cập
+### Note on Docker Context and Permissions
 
-`docker ps` hiển thị các container được quản lý bởi **daemon mà Docker CLI đang kết nối**. Docker context có thể trỏ tới Docker Engine ở máy khác; Docker Desktop cũng có backend/context tùy cấu hình. Vì thế, kết quả rỗng không nhất thiết có nghĩa cả hạ tầng không có container.
+`docker ps` lists containers managed by the **daemon that the Docker CLI is currently connected to**. A Docker context can point to a Docker Engine on another machine; Docker Desktop also has configurable backends/contexts. Hence, an empty output does not necessarily mean the whole infrastructure has no containers.
 
 ```bash
 docker context show
@@ -412,20 +412,20 @@ docker context ls
 docker info --format '{{.Name}} {{.OSType}}'
 ```
 
-Quyền truy cập Docker Engine/API trên nhiều hệ thống có thể tương đương quyền kiểm soát mạnh đối với host. Không cấp quyền Docker daemon bừa bãi chỉ để đọc `docker ps`. Đồng thời, tên container và label có thể xuất hiện trong công cụ quan sát; không đặt dữ liệu nhạy cảm vào đó.
+Access to the Docker Engine/API on many systems grants powerful control over the host. Do not hand out Docker daemon access indiscriminately just to read `docker ps`. Likewise, container names and labels can show up in observability tools; do not store sensitive data in them.
 
-## 12. Quy trình thao tác an toàn với container thực tế
+## 12. Safe Workflow When Working with Production Containers
 
-Khi cần tìm một container trước khi restart, xem log hoặc xử lý sự cố, hãy thực hiện theo thứ tự:
+When locating a container before restarting, reading logs, or troubleshooting, proceed in order:
 
-1. **Xác nhận môi trường:** kiểm tra context/daemon, đặc biệt khi có local, staging và production.
-2. **Liệt kê đầy đủ:** dùng `docker ps -a` nếu chưa chắc container đang chạy hay đã dừng.
-3. **Thu hẹp có chủ đích:** lọc theo label, tên, trạng thái hoặc image. Xác nhận số dòng và thông tin trước khi tiếp tục.
-4. **Đối chiếu ID:** dùng `docker inspect` để đảm bảo container hiện tại đúng phiên triển khai bạn muốn thao tác.
-5. **Điều tra trước khi thay đổi:** xem `docker logs`, `docker inspect` và metric theo nhu cầu.
-6. **Chỉ tác động lên đối tượng đã xác nhận:** stop/start/restart/remove là các hành động riêng, cần hiểu hậu quả với phiên chạy, dữ liệu và kết nối.
+1. **Verify the environment:** check context/daemon, especially when local, staging, and production exist.
+2. **List completely:** use `docker ps -a` when unsure whether the container is running or stopped.
+3. **Narrow intentionally:** filter by label, name, state, or image. Confirm row count and details before proceeding.
+4. **Cross-check the ID:** use `docker inspect` to confirm the current container matches the deployment instance you intend to touch.
+5. **Investigate before changing:** review `docker logs`, `docker inspect`, and metrics as needed.
+6. **Act only on the verified target:** stop/start/restart/remove are distinct actions; understand their impact on running sessions, data, and connections.
 
-Ví dụ lọc đúng container đang chạy thuộc môi trường dev trong lab:
+Example filtering specifically for running dev containers in the lab:
 
 ```bash
 docker ps \
@@ -434,11 +434,11 @@ docker ps \
   --format 'table {{.ID}}\t{{.Names}}\t{{.Status}}'
 ```
 
-Nếu cần chặt hơn theo môi trường, sử dụng `label=env=dev` cùng `status=running` và kiểm tra nhãn `training` qua `docker inspect`. Không nên tự động xóa mọi ID nhận được từ một truy vấn mới thử lần đầu.
+To restrict further by environment, add `label=env=dev` alongside `status=running` and inspect the `training` label via `docker inspect`. Avoid automatically deleting every ID returned by a newly tested query.
 
-### Dọn dẹp sau thực hành
+### Post-lab cleanup
 
-Chỉ chạy lệnh sau nếu **chính bạn đã tạo** năm container phòng lab và không cần giữ chúng. `docker rm -f` dừng container đang chạy (nếu có) và **xóa đối tượng container**, bao gồm writable layer chưa được lưu riêng; volume được quản lý riêng không tự động bị xóa theo cùng một cách.
+Run the following only if **you created** the five lab containers and no longer need them. `docker rm -f` stops running containers (if any) and **removes the container objects**, including any unsaved writable layer; separately managed volumes are not automatically deleted in the same way.
 
 ```bash
 docker rm -f \
@@ -448,36 +448,36 @@ docker rm -f \
   pslab-ok \
   pslab-fail
 
-# Xác nhận không còn container thuộc nhãn phòng lab:
+# Confirm no lab-labeled containers remain:
 docker ps -a --filter 'label=training=ps-lab'
 ```
 
-Khi chạy bài lab trên PowerShell, dấu `\` dùng nối dòng trong các đoạn `bash` **không phải cú pháp nối dòng PowerShell**. Có thể viết mỗi lệnh trên một dòng, hoặc thay cú pháp nối dòng đúng với shell đang dùng.
+When running the lab in PowerShell, the `\` line-continuation character used in `bash` snippets is **not PowerShell's line-continuation syntax**. Write each command on a single line, or substitute the line-continuation syntax of your shell.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-**Câu 1.** Một container được đặt tên `shop-api`, dừng ở trạng thái `exited`. Lệnh `docker ps` không hiển thị nó. Container đã bị xóa chưa? Lệnh nào giúp xác định?
+**Question 1.** A container named `shop-api` stopped in the `exited` state. `docker ps` does not list it. Has the container been deleted? Which command determines this?
 
-**Câu 2.** Bạn restart một container. Tên và ID có thay đổi không? Nếu xóa rồi tạo container mới cùng tên thì sao?
+**Question 2.** You restart a container. Do its name and ID change? What if you remove it and create a new container with the same name?
 
-**Câu 3.** Có ba container gắn nhãn `team=payments`; chỉ một container đang chạy. Làm sao liệt kê cả ba? Làm sao chỉ lấy container đang chạy?
+**Question 3.** Three containers carry the label `team=payments`; only one is running. How do you list all three? How do you return only the running one?
 
-**Câu 4.** Phân biệt `docker ps -q` và `docker ps -aq`. Tại sao thiếu một ký tự có thể gây ra kết quả dọn dẹp hoặc báo cáo không đầy đủ?
+**Question 4.** Distinguish `docker ps -q` from `docker ps -aq`. Why can missing one character cause incomplete cleanup or reporting?
 
-**Câu 5.** Một container dùng image `nginx:stable-alpine` đang `Up 10 minutes` nhưng người dùng báo lỗi HTTP. Bạn kiểm tra tiếp bằng lệnh nào?
+**Question 5.** A container using `nginx:stable-alpine` shows `Up 10 minutes` yet users report HTTP errors. Which commands do you run next?
 
-**Câu 6.** Khi một ứng dụng Compose được tái tạo, vì sao bộ giám sát chỉ lưu container ID sẽ khó xác định service tương ứng? Có nhãn nào hỗ trợ?
+**Question 6.** When a Compose application is recreated, why does a monitor that only tracks container IDs lose track of the corresponding service? Which labels help?
 
-**Câu 7.** Chọn lệnh phù hợp để tìm tất cả container đã thoát với mã `7`, và lệnh để xem toàn bộ tên container cùng trạng thái theo định dạng tự chọn.
+**Question 7.** Pick the right command to find all containers that exited with code `7`, and a command to view all container names alongside their statuses in a custom format.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Chưa chắc bị xóa; `docker ps` mặc định tập trung container đang chạy. Dùng `docker ps -a` và lọc `name=shop-api`.
-2. Restart giữ ID và tên; xóa rồi tạo lại tạo **ID mới**, dù tái sử dụng cùng tên.
-3. `docker ps -a --filter 'label=team=payments'`; thêm `--filter 'status=running'` để chỉ xem đang chạy.
-4. `-q` chỉ xuất ID; `-aq` gồm container đã dừng. Thiếu `-a` làm bỏ sót đối tượng không hoạt động.
-5. Xem `docker logs`, `docker inspect`, `docker port`, kiểm tra health check, mạng và HTTP endpoint; `Up` không xác nhận ứng dụng khỏe.
-6. Container có thể bị xóa/tạo mới nên ID thay đổi. Dùng nhãn `com.docker.compose.project` và `com.docker.compose.service` để liên hệ service.
-7. `docker ps -a --filter 'exited=7'`; ví dụ `docker ps -a --format 'table {{.Names}}\t{{.Status}}'`.
+1. Not necessarily deleted; `docker ps` focuses on running containers by default. Use `docker ps -a` and filter `name=shop-api`.
+2. Restart preserves ID and name; removing and recreating produces a **new ID**, even if the same name is reused.
+3. `docker ps -a --filter 'label=team=payments'`; add `--filter 'status=running'` to show only running ones.
+4. `-q` prints IDs; `-aq` includes stopped containers. Missing `-a` omits inactive objects.
+5. Inspect `docker logs`, `docker inspect`, `docker port`, health checks, networking, and HTTP endpoints; `Up` does not confirm application health.
+6. Containers can be deleted/recreated so their IDs change. Use `com.docker.compose.project` and `com.docker.compose.service` labels to correlate services.
+7. `docker ps -a --filter 'exited=7'`; e.g., `docker ps -a --format 'table {{.Names}}\t{{.Status}}'`.
 
-**Điểm cần ghi nhớ:** tên giúp con người nhận diện; ID giúp theo dấu **một đối tượng container cụ thể**; label giúp quản lý **nhóm container**; `docker ps` cung cấp danh sách nhanh, còn `docker inspect` và các lệnh quan sát khác giúp xác minh sâu hơn. Luôn bắt đầu bằng việc kiểm tra đúng Docker daemon/context và dùng `-a` khi điều tra container đã dừng.
+**Key takeaways:** names help humans identify objects; IDs track **a specific container instance**; labels help manage **groups of containers**; `docker ps` provides quick listings, while `docker inspect` and other inspection commands verify deeper details. Always start by confirming the right Docker daemon/context and using `-a` when investigating stopped containers.

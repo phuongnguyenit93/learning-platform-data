@@ -1,827 +1,827 @@
-# Chuẩn bị kịch bản, người điều phối và tiêu chí dừng
+# Preparing Scenarios, Facilitators, and Stop Criteria
 
-Một buổi diễn tập incident có thể trở nên vô ích hoặc gây rủi ro nếu chỉ tập hợp mọi người rồi bất ngờ thông báo “production đang lỗi”. Người tham gia không biết mục tiêu là luyện triage, Incident Command hay phục hồi dữ liệu; người điều phối vô tình gợi ý đáp án; một inject khiến đội hiểu nhầm đang có sự cố thật; hoặc một thao tác thử nghiệm làm thay đổi hệ thống ngoài phạm vi dự kiến. Khi không có tiêu chí dừng, người tham gia có thể tiếp tục một hoạt động đã vượt giới hạn an toàn.
+An incident drill can become useless—or risky—if you simply gather people and abruptly announce "production is down." Participants will not know whether the goal is practicing triage, Incident Command, or data recovery; facilitators may inadvertently hint at answers; an inject might mislead the team into thinking a real outage is underway; or a test action might alter systems outside expected bounds. Without stop criteria, participants may continue an activity that has crossed safety limits.
 
-**Chuẩn bị kịch bản, người điều phối và tiêu chí dừng** là năng lực thiết kế một cuộc diễn tập có mục tiêu học tập rõ ràng, phạm vi được phê duyệt, tình huống đủ thực tế, vai trò minh bạch và cơ chế dừng an toàn. Người tổ chức cần xác định năng lực muốn quan sát, viết scenario và inject theo dòng thời gian, chuẩn bị dữ liệu/tài liệu giả lập, phân công facilitator/controller/observer/safety lead, thống nhất kênh liên lạc và quy định ai có quyền pause hoặc stop.
+**Preparing scenarios, facilitators, and stop criteria** is the capability to design an exercise with clear learning objectives, approved scope, realistic situations, transparent roles, and safe termination mechanisms. Organizers must identify the capabilities to observe, write the scenario and timed injects, prepare simulated data/artifacts, assign facilitator/controller/observer/safety lead roles, align communication channels, and define who holds pause or stop authority.
 
-Một diễn tập tốt tạo ra cơ hội thực hành quyết định trong điều kiện có áp lực nhưng vẫn giữ được ranh giới giữa mô phỏng và production. Kịch bản không cần đánh đố người tham gia; nó cần làm lộ ra cách đội tiếp nhận tín hiệu, xác định impact, phân vai, truyền thông, lựa chọn mitigation và xác nhận recovery. Tiêu chí dừng bảo vệ con người, dịch vụ, dữ liệu và tính toàn vẹn của bài học; dừng đúng lúc là một kết quả điều hành tốt, không phải thất bại của người tham gia.
+A strong exercise creates opportunities to practice decisions under pressure while maintaining clear boundaries between simulation and production. The scenario does not need to trick participants; it needs to expose how the team receives signals, assesses impact, assigns roles, communicates, selects mitigations, and verifies recovery. Stop criteria protect people, services, data, and exercise integrity; stopping on time is sound operational governance, not participant failure.
 
-Bài học thuộc chương **Diễn tập và đào tạo** của module DEVOPS_INCIDENT_MANAGEMENT. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Nội dung này tập trung vào khâu chuẩn bị scenario, tổ chức vai trò và kiểm soát an toàn trước cũng như trong buổi diễn tập.
+This lesson belongs to the **Drills and Training** chapter of the DEVOPS_INCIDENT_MANAGEMENT module. The module builds service incident management capability from detection, impact severity classification, and establishing Incident Command through investigation, mitigation, and recovery verification, while developing emergency communication, blameless postmortems, runbook improvement, and response drills. This content focuses on scenario preparation, role organization, and safety controls before and during an exercise.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Xác định mục tiêu, năng lực và giả thuyết cần kiểm tra trong một incident exercise.
-2. Chọn hình thức diễn tập phù hợp với độ rủi ro và mục tiêu.
-3. Xây dựng scenario, timeline, inject, expected observations và decision points.
-4. Xác định phạm vi, giả định, hệ thống được phép tác động và những hoạt động bị cấm.
-5. Phân công exercise sponsor, exercise director, facilitator, controller, participant, observer, evaluator và safety lead.
-6. Chuẩn bị kênh liên lạc, dữ liệu giả lập, tài liệu tham chiếu và quy tắc phân biệt exercise với incident thật.
-7. Định nghĩa pause, stop, abort criteria và người có quyền kích hoạt.
-8. Điều phối inject mà không dẫn dắt hoặc làm sai lệch hành vi của người tham gia.
-9. Thu thập evidence và đánh giá theo objective thay vì theo cảm nhận.
-10. Tổ chức debrief, ghi action item và theo dõi cải tiến sau diễn tập.
+1. Define objectives, capabilities, and hypotheses to test in an incident exercise.
+2. Select an exercise format aligned with risk and objectives.
+3. Build scenarios, timelines, injects, expected observations, and decision points.
+4. Define scope, assumptions, permitted system interactions, and prohibited activities.
+5. Assign exercise sponsor, exercise director, facilitator, controller, participants, observers, evaluators, and safety lead.
+6. Prepare communication channels, synthetic data, reference documents, and rules distinguishing exercises from real incidents.
+7. Define pause, stop, and abort criteria along with activation authority.
+8. Deliver injects without leading or distorting participant behavior.
+9. Collect evidence and evaluate against objectives rather than impressions.
+10. Lead debriefs, record action items, and track post-exercise improvements.
 
-## 1. Bắt đầu bằng mục tiêu học tập
+## 1. Start with Learning Objectives
 
-Đừng bắt đầu viết câu chuyện sự cố trước khi xác định điều gì cần học. Một scenario hấp dẫn nhưng không kiểm tra được năng lực nào sẽ khó tạo ra cải tiến có thể đo lường.
+Do not start writing an incident story before deciding what needs to be learned. An exciting scenario that tests no specific capability rarely yields measurable improvements.
 
-### 1.1. Chọn năng lực cần diễn tập
+### 1.1. Selecting Capabilities to Exercise
 
-Các năng lực có thể gồm:
+Candidate capabilities include:
 
-- Nhận biết alert và xác minh user/business impact.
-- Triage, severity assessment và incident declaration.
-- Thành lập Incident Command, phân vai và duy trì situational awareness.
-- Phối hợp nhiều đội hoặc nhiều service owner.
-- Đưa ra quyết định containment/mitigation trong giới hạn authority.
-- Bảo toàn evidence và xử lý data/security concern.
-- Viết status update và quản lý stakeholder communications.
-- Thực hiện runbook, failover, rollback hoặc recovery verification.
-- Chuyển giao ca trực và quản lý fatigue.
-- Debrief, postmortem và chuyển phát hiện thành action item.
+- Recognizing alerts and verifying user/business impact.
+- Triage, severity assessment, and incident declaration.
+- Establishing Incident Command, assigning roles, and maintaining situational awareness.
+- Coordinating across multiple teams or service owners.
+- Making containment/mitigation decisions within authority bounds.
+- Preserving evidence and handling data/security concerns.
+- Writing status updates and managing stakeholder communications.
+- Executing runbooks, failovers, rollbacks, or recovery verification.
+- Shift handovers and fatigue management.
+- Debriefing, postmortems, and converting findings into action items.
 
-Một buổi diễn tập nên ưu tiên một số ít mục tiêu có thể quan sát. Có thể kiểm tra thêm năng lực phụ, nhưng không nên cố bao phủ toàn bộ incident lifecycle trong một bài ngắn.
+An exercise should prioritize a small number of observable objectives. Secondary capabilities may be observed, but do not attempt to cover the entire incident lifecycle in one short session.
 
-### 1.2. Viết objective có thể quan sát
+### 1.2. Writing Observable Objectives
 
-Objective nên mô tả hành vi và bằng chứng mong đợi.
+Objectives should describe observable behavior and expected evidence.
 
-Ví dụ chưa đủ rõ:
+Insufficiently clear example:
 
-> “Đội hiểu Incident Command tốt hơn.”
+> "The team understands Incident Command better."
 
-Ví dụ có thể đánh giá:
+Assessable example:
 
-> “Trong vòng 10 phút sau khi nhận inject về suy giảm checkout, nhóm xác định impact và scope ban đầu, chỉ định Incident Commander và Scribe, mở incident record, đồng thời thông báo kênh điều phối theo quy trình nội bộ.”
+> "Within 10 minutes of receiving the checkout degradation inject, the team identifies initial impact and scope, assigns an Incident Commander and Scribe, opens an incident record, and announces the coordination channel per internal procedure."
 
-Một objective tốt trả lời:
+A good objective answers:
 
-- Ai cần thực hiện?
-- Trong tình huống nào?
-- Hành vi/kết quả nào cần quan sát?
-- Bằng chứng được thu thập ở đâu?
-- Có giới hạn thời gian hoặc chất lượng nào?
+- Who must act?
+- Under what conditions?
+- What behavior/result should be observed?
+- Where is evidence collected?
+- Are there time or quality constraints?
 
-### 1.3. Xác định giả thuyết cần kiểm tra
+### 1.3. Defining Hypotheses to Test
 
-Ví dụ:
+Examples:
 
-- On-call có thể tìm runbook từ alert mà không cần tác giả hướng dẫn.
-- IC có thể duy trì một nguồn status chuẩn khi nhiều đội cập nhật.
-- Payment Owner biết khi nào phải dừng retry và bắt đầu reconciliation.
-- Safety lead có thể dừng exercise trước khi hoạt động vượt scope.
-- Người trực có thể phân biệt exercise inject với alert thật.
+- On-call can locate the runbook from the alert without guidance from its author.
+- The IC can maintain a single canonical status source when multiple teams provide updates.
+- The Payment Owner knows when to stop retries and begin reconciliation.
+- The Safety Lead can halt the exercise before activity crosses scope boundaries.
+- On-call responders can distinguish an exercise inject from a real alert.
 
-Giả thuyết giúp chọn inject và evidence. Nếu giả thuyết không được kiểm tra, không nên tuyên bố exercise đã chứng minh năng lực đó.
+Hypotheses guide inject and evidence selection. If a hypothesis was not tested, do not claim the exercise proved that capability.
 
-## 2. Chọn loại diễn tập phù hợp
+## 2. Choosing the Appropriate Exercise Format
 
-Hình thức diễn tập quyết định mức độ tương tác, realism, chi phí và rủi ro.
+Exercise format determines interaction depth, realism, cost, and risk.
 
-| Hình thức | Cách thực hiện | Phù hợp khi |
-|---|---|---|
-| Tabletop | Thảo luận scenario, quyết định và vai trò trên bàn | Luyện IC, communications, escalation, policy |
-| Walkthrough | Đi từng bước trong runbook/playbook, kiểm tra prerequisite | Kiểm tra tính rõ ràng và khả năng tìm tài liệu |
-| Simulation | Dùng môi trường/dữ liệu mô phỏng để thao tác | Luyện triage, telemetry, tool workflow |
-| Game day | Tạo điều kiện lỗi có kiểm soát trong môi trường được phê duyệt | Kiểm tra resilience, failover, alert và automation |
-| Functional exercise | Một số đội thực hiện chức năng thực tế theo phạm vi | Kiểm tra phối hợp giữa nhiều workstream |
-| Full-scale exercise | Nhiều vai trò, hệ thống và quy trình phối hợp ở quy mô lớn | Kiểm tra khả năng ứng phó toàn tổ chức |
+| Format | How It Works | Best Suited For |
+| --- | --- | --- |
+| Tabletop | Discussing scenario, decisions, and roles around a table | Practicing IC, communications, escalation, policy |
+| Walkthrough | Stepping through a runbook/playbook, checking prerequisites | Checking clarity and document findability |
+| Simulation | Operating within simulated environments/data | Practicing triage, telemetry, tool workflows |
+| Game day | Introducing controlled faults in an approved environment | Testing resilience, failover, alerts, and automation |
+| Functional exercise | Multiple teams execute real functional tasks within scope | Testing cross-workstream coordination |
+| Full-scale exercise | Many roles, systems, and procedures coordinated at scale | Testing organization-wide response readiness |
 
-Không phải bài tập nào cũng cần tác động runtime. Tabletop có thể phát hiện thiếu authority hoặc communications mà không cần tạo lỗi hệ thống.
+Not every exercise requires runtime impact. A tabletop can expose missing authority or communication gaps without inducing system faults.
 
-### 2.1. Tăng mức độ theo từng bước
+### 2.1. Progressive Escalation of Realism
 
-Một lộ trình hợp lý có thể bắt đầu bằng walkthrough, tiếp đến tabletop, simulation và sau đó mới game day có kiểm soát. Chỉ tăng realism khi:
+A sensible progression starts with walkthroughs, followed by tabletops, simulations, and finally controlled game days. Increase realism only when:
 
-- Mục tiêu đã rõ.
-- Scope và safety boundaries được phê duyệt.
-- Runbook và rollback path đã sẵn sàng.
-- Có người điều phối và safety lead.
-- Môi trường thử nghiệm đủ cô lập.
-- Các đội liên quan đã được thông báo theo phương án đã duyệt.
+- Objectives are clear.
+- Scope and safety boundaries are approved.
+- Runbooks and rollback paths are ready.
+- Facilitators and a safety lead are assigned.
+- The test environment is adequately isolated.
+- Relevant teams are notified per the approved plan.
 
-### 2.2. Chọn độ trung thực theo mục tiêu
+### 2.2. Selecting Fidelity by Objective
 
-Realism không đồng nghĩa với bất ngờ tuyệt đối. Có thể mô phỏng cảm giác áp lực bằng thời gian, nhiều inject và thông tin không đầy đủ mà không giả mạo alert production hoặc khiến khách hàng tin rằng dịch vụ thật đang outage.
+Realism does not mean total surprise. Time pressure, multiple injects, and incomplete information can simulate stress without spoofing production alerts or making customers believe a live service is down.
 
-## 3. Xác định phạm vi và ranh giới an toàn
+## 3. Defining Scope and Safety Boundaries
 
-Exercise plan cần nêu rõ những gì nằm trong phạm vi và những gì không được phép thực hiện.
+The exercise plan must specify what is in scope and what is prohibited.
 
-### 3.1. Scope statement
+### 3.1. Scope Statement
 
-Ghi:
+Document:
 
-- Service, dependency và environment được diễn tập.
-- Region, tenant, cohort hoặc test data được sử dụng.
-- Thời gian bắt đầu/kết thúc.
-- Các đội và vai trò tham gia.
-- Công cụ, kênh chat, dashboard và ticket giả lập.
-- Hành động được phép.
-- Hành động cần approval riêng.
-- Hệ thống và dữ liệu nằm ngoài phạm vi.
+- Participating services, dependencies, and environments.
+- Regions, tenants, cohorts, or test data in use.
+- Start/end times.
+- Participating teams and roles.
+- Simulated tools, chat channels, dashboards, and tickets.
+- Permitted actions.
+- Actions requiring separate approval.
+- Out-of-scope systems and data.
 
-### 3.2. Phân biệt exercise environment và production
+### 3.2. Separating Exercise Environments from Production
 
-Ưu tiên:
+Prefer:
 
-- Sandbox/staging có cấu hình tương tự production.
-- Synthetic tenant hoặc test account.
-- Dataset giả lập đã loại bỏ thông tin nhạy cảm.
-- Alert channel riêng.
-- Incident record có prefix EXERCISE.
-- Dashboard/endpoint được đánh dấu TEST.
+- Sandboxes/staging with production-like configuration.
+- Synthetic tenants or test accounts.
+- De-identified/synthetic datasets.
+- Dedicated alert channels.
+- Incident records prefixed with EXERCISE.
+- Dashboards/endpoints marked TEST.
 
-Nếu exercise có thành phần production được phê duyệt, ghi rõ thành phần nào, ai phê duyệt, giới hạn blast radius, guardrails, rollback và stop authority. Không tự suy ra rằng game day cho phép fault injection trên production.
+If an exercise includes an approved production component, explicitly list which component, who approved it, blast-radius limits, guardrails, rollback, and stop authority. Never assume "game day" implies permission for production fault injection.
 
-### 3.3. Những hành động thường cần loại trừ hoặc kiểm soát đặc biệt
+### 3.3. Actions Typically Excluded or Strictly Controlled
 
-- Xóa hoặc sửa dữ liệu thật.
-- Gửi payment, refund hoặc transaction thật.
-- Revoke credential/permission thật.
-- Tắt service, region hoặc dependency dùng chung.
-- Tạo tải có thể ảnh hưởng khách hàng.
-- Thay đổi routing, DNS hoặc firewall production.
-- Gửi thông báo ra ngoài tổ chức.
-- Chạy destructive command không có sandbox và approval.
+- Deleting or modifying real data.
+- Sending real payments, refunds, or transactions.
+- Revoking real credentials/permissions.
+- Disabling shared services, regions, or dependencies.
+- Generating load that could impact customers.
+- Changing production routing, DNS, or firewalls.
+- Sending external communications outside the organization.
+- Running destructive commands without a sandbox and approval.
 
-Nếu mục tiêu là luyện quyết định cho các hành động này, có thể dùng inject giả lập và yêu cầu người tham gia nêu approval/stop conditions thay vì thực hiện thật.
+If the goal is practicing decisions around such actions, use simulated injects and require participants to state approvals and stop conditions rather than executing them for real.
 
-## 4. Xây dựng scenario
+## 4. Building the Scenario
 
-Scenario là mô tả nền để người tham gia hiểu bối cảnh. Nó không phải toàn bộ câu trả lời và không nên tiết lộ trước mọi diễn biến.
+The scenario provides background context so participants understand the setup. It is not a full answer key and should not reveal all developments upfront.
 
-### 4.1. Thành phần scenario
+### 4.1. Scenario Components
 
-- **Background:** hệ thống, service, user journey và kiến trúc liên quan.
-- **Normal operating context:** SLO, baseline, dependency, lịch trực.
-- **Initial condition:** trạng thái trước sự cố.
-- **Trigger:** sự kiện làm failure path bắt đầu.
-- **Symptoms:** tín hiệu mà người tham gia có thể quan sát.
-- **Impact:** người dùng/nghiệp vụ chịu tác động gì.
-- **Constraints:** giới hạn kỹ thuật, policy, staffing và authority.
-- **Unknowns:** điều chưa biết tại thời điểm bắt đầu.
-- **Learning objectives:** năng lực cần quan sát.
-- **Expected decisions:** các điểm quyết định quan trọng, không phải một đáp án duy nhất.
+- **Background:** relevant systems, services, user journeys, and architecture.
+- **Normal operating context:** SLOs, baselines, dependencies, on-call schedules.
+- **Initial condition:** pre-incident state.
+- **Trigger:** the event initiating the failure path.
+- **Symptoms:** signals observable by participants.
+- **Impact:** affected users/business processes.
+- **Constraints:** technical, policy, staffing, and authority limits.
+- **Unknowns:** information unavailable at the start.
+- **Learning objectives:** capabilities to observe.
+- **Expected decisions:** key decision points—not a single rigid answer.
 
-### 4.2. Giữ scenario thực tế
+### 4.2. Keeping Scenarios Realistic
 
-Scenario nên dựa trên:
+Base scenarios on:
 
-- Incident/postmortem đã được khử thông tin nhạy cảm.
-- Failure mode trong architecture/service map.
-- Risk register hoặc control gap.
-- Thay đổi gần đây trong service/dependency.
-- Kết quả diễn tập trước.
-- Runbook và alert hiện có.
+- Sanitized past incidents/postmortems.
+- Failure modes in architecture/service maps.
+- Risk registers or control gaps.
+- Recent service/dependency changes.
+- Findings from prior drills.
+- Existing runbooks and alerts.
 
-Không sao chép raw customer data, secret, token hoặc chi tiết bảo mật hạn chế vào tài liệu exercise. Nếu dựa trên incident thật, xin phép owner phù hợp và ẩn danh những chi tiết cần thiết.
+Never copy raw customer data, secrets, tokens, or restricted security details into exercise materials. If adapting a real incident, obtain appropriate owner permission and anonymize details.
 
-### 4.3. Độ phức tạp vừa đủ
+### 4.3. Calibrating Complexity
 
-Một scenario có thể có nhiều tín hiệu mâu thuẫn, nhưng mỗi inject phải phục vụ một objective. Tránh thêm outage thứ hai, security event và data corruption cùng lúc nếu bài chỉ nhằm kiểm tra alert acknowledgement. Quá nhiều nhánh khiến người tham gia không thể hiện được năng lực mục tiêu và evaluator khó xác định nguyên nhân của kết quả.
+A scenario may present conflicting signals, but each inject must serve an objective. Avoid stacking a second outage, a security event, and data corruption simultaneously if the drill only aims to test alert acknowledgement. Too many branches prevent participants from demonstrating target capabilities and make it hard for evaluators to isolate causes.
 
-### 4.4. Phân biệt scenario và inject
+### 4.4. Scenario vs. Inject
 
-- Scenario: bối cảnh tổng thể và logic sự cố.
-- Inject: thông tin/sự kiện được đưa vào tại một thời điểm để kích hoạt quan sát hoặc quyết định.
-- Expected observation: hành vi hoặc evidence mà evaluator tìm kiếm.
-- Controller note: điều kiện để inject, nhánh tiếp theo và câu trả lời nếu người tham gia hỏi.
+- Scenario: overall context and incident logic.
+- Inject: information/events introduced at specific points to prompt observation or decisions.
+- Expected observation: behavior or evidence evaluators look for.
+- Controller note: inject conditions, subsequent branches, and answers if participants ask.
 
-## 5. Thiết kế timeline và inject
+## 5. Designing Timelines and Injects
 
-Inject là cách điều phối diễn biến exercise. Nó có thể là alert giả lập, cuộc gọi, status update, log snippet, customer report, thay đổi metric hoặc thông tin từ domain owner.
+Injects drive the progression of an exercise. They may take the form of simulated alerts, phone calls, status updates, log snippets, customer reports, metric shifts, or input from domain owners.
 
-### 5.1. Cấu trúc một inject
+### 5.1. Inject Structure
 
-| Trường | Nội dung |
-|---|---|
-| Inject ID | Định danh |
-| Scheduled time/trigger | Thời điểm hoặc điều kiện phát |
-| Recipient | Người/role nhận |
-| Channel | Kênh exercise |
-| Message/artifact | Nội dung được cung cấp |
-| Intended objective | Năng lực được kiểm tra |
-| Expected observation | Hành vi/evidence mong đợi |
-| Controller response | Cách trả lời câu hỏi của người tham gia |
-| Branch condition | Điều kiện để chuyển nhánh |
+| Field | Content |
+| --- | --- |
+| Inject ID | Identifier |
+| Scheduled time/trigger | Delivery time or condition |
+| Recipient | Receiving person/role |
+| Channel | Exercise channel |
+| Message/artifact | Content provided |
+| Intended objective | Capability being tested |
+| Expected observation | Expected behavior/evidence |
+| Controller response | How to answer participant questions |
+| Branch condition | Condition for branching |
 
-### 5.2. Ví dụ timeline inject
+### 5.2. Sample Inject Timeline
 
-| Thời gian từ lúc bắt đầu | Inject | Mục tiêu quan sát |
-|---|---|---|
-| T+00 | Alert giả lập checkout completion giảm ở region A | Xác minh impact và scope |
-| T+05 | Support báo khách hàng timeout, chưa rõ order state | Kết nối technical signal với user impact |
-| T+10 | DB wait tăng, CPU vẫn bình thường | Tránh kết luận từ một metric |
-| T+15 | Retry attempts tăng, payment pending xuất hiện | Nhận diện amplification và unknown outcome |
-| T+20 | Một stakeholder yêu cầu ETA | Truyền thông có căn cứ |
-| T+30 | Traffic shift có hiệu lực nhưng queue còn backlog | Phân biệt mitigation và recovery |
-| T+40 | Reconciliation report có kết quả một phần | Xác định recovery gate và residual scope |
+| Elapsed Time | Inject | Observation Target |
+| --- | --- | --- |
+| T+00 | Simulated alert: checkout completion drops in region A | Impact and scope verification |
+| T+05 | Support reports customer timeouts, order state unclear | Connecting technical signal to user impact |
+| T+10 | DB wait rises while CPU stays normal | Multi-layer investigation, avoiding hasty conclusions |
+| T+15 | Retry attempts surge, pending payments appear | Identifying amplification and unknown outcomes |
+| T+20 | Stakeholder requests an ETA | Evidence-based communication |
+| T+30 | Traffic shift takes effect, queue remains backlogged | Distinguishing mitigation from recovery |
+| T+40 | Partial reconciliation report arrives | Defining recovery gates and residual scope |
 
-Timeline là ví dụ. Controller có thể thay đổi tốc độ theo hành vi và mục tiêu, nhưng cần ghi mọi deviation để evaluator hiểu kết quả.
+This timeline is an example. Controllers may adjust pacing based on team behavior and objectives, but must record any deviations so evaluators understand the context.
 
-### 5.3. Dùng trigger thay cho chỉ dùng đồng hồ
+### 5.3. Using Triggers Instead of Clocks Alone
 
-Một số inject nên phát khi người tham gia đạt mốc:
+Some injects should fire when participants reach milestones:
 
-- Sau khi IC được chỉ định.
-- Khi nhóm xác định impact scope.
-- Sau khi mitigation được phê duyệt.
-- Khi người tham gia yêu cầu evidence cụ thể.
-- Khi status update được phát hành.
+- After the IC is assigned.
+- Once the team defines impact scope.
+- After mitigation is approved.
+- When participants request specific evidence.
+- When a status update is published.
 
-Trigger-based inject giúp scenario phản hồi hành vi thực tế thay vì ép mọi nhóm đi cùng một nhịp.
+Trigger-based injects let the scenario respond dynamically to actual behavior rather than forcing every group onto an identical clock.
 
-### 5.4. Không gợi ý đáp án
+### 5.4. Do Not Hint at Answers
 
-Facilitator/controller nên cung cấp đúng lượng thông tin được yêu cầu, theo quy tắc đã định. Không nói “các bạn nên kiểm tra retry” nếu mục tiêu là quan sát người tham gia tự tìm ra. Nếu họ hỏi một thông tin có sẵn trong hệ thống giả lập, cung cấp artifact tương ứng.
+Facilitators/controllers should provide only the information requested under predefined rules. Do not say "you should check retries" if the objective is observing whether participants discover that themselves. If they ask for information available in the simulated system, supply the corresponding artifact.
 
-## 6. Chuẩn bị inject và tài liệu mô phỏng
+## 6. Preparing Injects and Simulated Artifacts
 
-Các artifact cần thống nhất ID, timestamp, timezone và nhãn exercise.
+Artifacts must share consistent IDs, timestamps, timezones, and exercise labels.
 
-Ví dụ:
+Examples:
 
-- Alert giả lập có alert ID và severity giả định.
-- Dashboard snapshot có time window và data source.
-- Log/trace excerpt đã khử thông tin nhạy cảm.
-- Change record hoặc deployment event.
-- Customer/support report giả lập.
+- Simulated alerts with alert ID and assumed severity.
+- Dashboard snapshots with time window and data source.
+- Sanitized log/trace excerpts.
+- Change records or deployment events.
+- Simulated customer/support reports.
 - Incident channel messages.
-- Runbook/playbook phiên bản được dùng trong bài.
-- Business impact summary.
-- Reconciliation output hoặc recovery checklist.
+- The version of the runbook/playbook used in the drill.
+- Business impact summaries.
+- Reconciliation outputs or recovery checklists.
 
-### 6.1. Dữ liệu phải nhất quán
+### 6.1. Data Consistency
 
-Nếu dashboard cho thấy impact bắt đầu lúc 10:05 nhưng change record ghi rollout lúc 10:20, người tham gia sẽ mất thời gian xử lý mâu thuẫn không có chủ đích. Một số bất nhất có thể là inject có chủ ý, nhưng controller cần biết đó là dấu hiệu cần điều tra hay lỗi chuẩn bị.
+If a dashboard shows impact starting at 10:05 while the change record lists a rollout at 10:20, participants will waste time chasing an unintended discrepancy. Intentional inconsistencies can serve as injects, provided controllers know whether a mismatch is a clue or a preparation error.
 
-### 6.2. Timestamp và nguồn
+### 6.2. Timestamps and Sources
 
-Mỗi artifact nên có:
+Each artifact should include:
 
 - Snapshot/event timestamp.
 - Timezone.
-- Source/system giả lập.
-- Confidence hoặc giới hạn dữ liệu.
+- Simulated source/system.
+- Data confidence or limits.
 - Incident/exercise ID.
 
-### 6.3. An toàn dữ liệu
+### 6.3. Data Safety
 
-- Dùng dữ liệu synthetic hoặc đã khử nhận dạng.
-- Không dùng token/credential hoạt động.
-- Không copy raw payment data.
-- Không đưa PII thật vào screenshot hoặc log.
-- Không gửi inject qua kênh production có thể gây hiểu nhầm.
+- Use synthetic or de-identified data.
+- Never include live tokens/credentials.
+- Never copy raw payment data.
+- Never include real PII in screenshots or logs.
+- Never send injects over production channels where they could cause confusion.
 
-## 7. Phân vai trong exercise
+## 7. Assigning Exercise Roles
 
-Không nên để một người vừa điều phối, vừa đóng vai stakeholder, vừa đánh giá và vừa quyết định dừng mà không có phân định. Vai trò rõ giúp exercise công bằng và an toàn.
+Avoid having one person simultaneously facilitate, play stakeholder roles, evaluate, and make stop decisions without clear separation. Clear roles keep exercises fair and safe.
 
-### 7.1. Các vai trò
+### 7.1. Roles
 
-| Vai trò | Trách nhiệm |
-|---|---|
-| Exercise Sponsor | Bảo trợ, xác nhận mục tiêu và nguồn lực |
-| Exercise Director | Chịu trách nhiệm tổng thể về thiết kế, phạm vi và quyết định vận hành |
-| Lead Facilitator | Dẫn buổi, giữ nhịp và hướng dẫn quy tắc |
-| Controller | Phát inject, quản lý nhánh và trả lời theo scenario |
-| Participant | Thực hành vai trò ứng cứu như trong incident |
-| Observer | Quan sát, ghi sự kiện và hành vi |
-| Evaluator | Đối chiếu evidence với objective và tiêu chí |
-| Safety Lead | Theo dõi ranh giới an toàn, có quyền pause/stop theo plan |
-| Technical/Domain Lead | Xác nhận giả định và giới hạn kỹ thuật |
-| Scribe | Ghi timeline, quyết định và action trong exercise |
+| Role | Responsibility |
+| --- | --- |
+| Exercise Sponsor | Sponsors, confirms objectives and resources |
+| Exercise Director | Overall accountability for design, scope, and operational decisions |
+| Lead Facilitator | Guides session, maintains pacing, explains rules |
+| Controller | Delivers injects, manages branches, responds per scenario |
+| Participant | Practices response role as in a real incident |
+| Observer | Watches, records events and behaviors |
+| Evaluator | Compares evidence against objectives and criteria |
+| Safety Lead | Monitors safety boundaries; holds pause/stop authority per plan |
+| Technical/Domain Lead | Validates technical assumptions and limits |
+| Scribe | Records timeline, decisions, and actions during the exercise |
 
-Ở bài nhỏ, một người có thể kiêm controller và facilitator hoặc observer và evaluator. Tuy nhiên, Safety Lead cần có khả năng độc lập dừng bài, không bị áp lực hoàn thành timeline.
+In small drills, one person may combine controller and facilitator, or observer and evaluator. However, the Safety Lead must be able to halt the session independently without pressure to finish the timeline.
 
-### 7.2. Ai quyết định điều gì?
+### 7.2. Who Decides What?
 
-- Sponsor phê duyệt mục tiêu và mức đầu tư.
-- Exercise Director phê duyệt plan và quản lý thay đổi scope.
-- Facilitator giữ nhịp và giải thích quy tắc.
-- Controller quyết định inject theo script/branch đã duyệt.
-- Evaluator ghi nhận evidence, không điều khiển hành vi.
-- Safety Lead có quyền yêu cầu pause/stop khi có rủi ro.
-- Người tham gia có quyền nêu “real incident” hoặc yêu cầu dừng nếu nghi ngờ sự cố thật.
+- Sponsor approves objectives and investment.
+- Exercise Director approves the plan and manages scope changes.
+- Facilitator manages pacing and explains ground rules.
+- Controller delivers injects per approved script/branches.
+- Evaluator records evidence without steering behavior.
+- Safety Lead can request pause/stop when risk arises.
+- Participants can declare "real incident" or request a stop if a live issue is suspected.
 
-Quyền dừng vì an toàn không cần chờ facilitator đồng ý nếu plan quy định mọi người đều có thể gọi stop.
+Safety stop authority must not require facilitator consensus if the plan empowers anyone to call a stop.
 
-### 7.3. RACI minh họa
+### 7.3. Illustrative RACI
 
-| Hoạt động | Sponsor | Director | Facilitator/Controller | Safety Lead | Evaluator |
-|---|---|---|---|---|---|
-| Xác nhận objective | A | R | C | C | C |
-| Phê duyệt scope | C | A/R | C | C | I |
-| Viết scenario/inject | I | A | R | C | C |
-| Kiểm tra safety | I | R | C | A/R | I |
-| Điều phối buổi diễn tập | I | A | R | C | I |
+| Activity | Sponsor | Director | Facilitator/Controller | Safety Lead | Evaluator |
+| --- | --- | --- | --- | --- | --- |
+| Confirm objectives | A | R | C | C | C |
+| Approve scope | C | A/R | C | C | I |
+| Author scenario/injects | I | A | R | C | C |
+| Verify safety | I | R | C | A/R | I |
+| Facilitate exercise | I | A | R | C | I |
 | Pause/stop | I | R | R | A/R | I |
-| Thu thập evidence | I | C | C | I | A/R |
-| Debrief và action | A | R | C | C | R |
+| Collect evidence | I | C | C | I | A/R |
+| Debrief and actions | A | R | C | C | R |
 
-RACI chỉ là mẫu tham khảo. Exercise plan cần nêu tên role thực tế và phương thức liên hệ.
+This RACI is a reference template. The exercise plan should name real roles and contact methods.
 
-## 8. Chuẩn bị facilitator và controller
+## 8. Preparing Facilitators and Controllers
 
-Facilitator giữ mục tiêu và nhịp. Controller giữ tính nhất quán của scenario.
+The facilitator maintains objectives and pacing. The controller maintains scenario consistency.
 
-### 8.1. Facilitator cần chuẩn bị
+### 8.1. Facilitator Preparation
 
-- Opening brief và ground rules.
-- Mục tiêu và phạm vi được phép công bố.
-- Cách phân biệt exercise với incident thật.
-- Thời lượng từng phần.
-- Cách xử lý câu hỏi ngoài scenario.
-- Cách gọi pause/stop.
-- Cách chuyển sang debrief.
+- Opening brief and ground rules.
+- Publicly shareable objectives and scope.
+- How to tell the exercise apart from real incidents.
+- Duration of each segment.
+- How to handle out-of-scenario questions.
+- How to call pause/stop.
+- How to transition to debrief.
 
-### 8.2. Controller cần chuẩn bị
+### 8.2. Controller Preparation
 
 - Master scenario timeline.
-- Inject cards và recipient.
+- Inject cards and recipients.
 - Branching logic.
-- Expected response/evidence.
-- Artifact source và version.
-- Câu trả lời chuẩn cho câu hỏi thường gặp.
-- Quy tắc khi participant hành động ngoài kịch bản.
-- Cách ghi deviation và lý do.
+- Expected responses/evidence.
+- Artifact sources and versions.
+- Standard answers for frequent questions.
+- Rules for when participants deviate from the script.
+- How to log deviations and reasons.
 
-### 8.3. Không “chơi thắng” người tham gia
+### 8.3. Do Not Play to "Beat" Participants
 
-Controller không nên thay đổi luật bất ngờ để làm nhóm thất bại. Nếu nhóm tìm được cách xử lý hợp lý khác với expected path, ghi nhận và đánh giá theo objective, safety và outcome. Exercise kiểm tra năng lực thích ứng, không phải khả năng đoán suy nghĩ của người viết kịch bản.
+Controllers must not abruptly change rules to make the team fail. If the team finds a valid solution outside the expected path, record it and evaluate against objectives, safety, and outcomes. Exercises test adaptability, not mind-reading of the script author.
 
-### 8.4. Phân biệt controller với stakeholder role-player
+### 8.4. Controllers vs. Stakeholder Role-Players
 
-Người đóng vai khách hàng, vendor, lãnh đạo hoặc domain owner nên có brief riêng:
+People playing customers, vendors, executives, or domain owners need separate briefs:
 
-- Những gì nhân vật biết.
-- Những gì nhân vật chưa biết.
-- Thông tin chỉ cung cấp khi được hỏi.
-- Giọng điệu và mức độ urgency.
-- Không được tự thêm dữ kiện ngoài script.
+- What their character knows.
+- What their character does not know.
+- Information revealed only if asked.
+- Tone and urgency level.
+- Prohibition against inventing facts outside the script.
 
-## 9. Thiết kế tiêu chí dừng an toàn
+## 9. Designing Safe Stop Criteria
 
-Stop criteria phải được xác định trước, dễ nhận biết và có người chịu trách nhiệm. Không đợi tới khi có thiệt hại mới quyết định dừng.
+Stop criteria must be defined upfront, easily recognizable, and backed by accountable people. Do not wait for damage before deciding to stop.
 
-### 9.1. Ba mức điều khiển
+### 9.1. Three Control Levels
 
-- **Pause:** tạm dừng để làm rõ, xử lý nhầm lẫn hoặc kiểm tra safety; có thể tiếp tục sau khi được xác nhận.
-- **Stop:** kết thúc phần exercise hiện tại hoặc một workstream vì objective đã đạt, điều kiện không còn phù hợp hoặc cần chuyển sang debrief.
-- **Abort:** chấm dứt toàn bộ exercise ngay lập tức vì có incident thật, rủi ro an toàn hoặc vượt phạm vi nghiêm trọng.
+- **Pause:** temporarily halt to clarify, resolve confusion, or check safety; can resume once confirmed.
+- **Stop:** end the current exercise segment or workstream because objectives are met, conditions are no longer suitable, or it is time to debrief.
+- **Abort:** terminate the entire exercise immediately due to a real incident, safety risk, or severe scope breach.
 
-Tổ chức có thể dùng thuật ngữ khác, nhưng cần thống nhất ý nghĩa trước khi bắt đầu.
+Organizations may use different terminology, provided meanings are agreed upon before starting.
 
-### 9.2. Stop/abort criteria thường gặp
+### 9.2. Common Stop/Abort Criteria
 
-**Production/customer impact**
+**Production/Customer Impact**
 
-- Phát hiện dấu hiệu ảnh hưởng khách hàng hoặc service production ngoài phạm vi đã phê duyệt.
-- Exercise traffic/load vượt giới hạn hoặc gây saturation.
-- Có thay đổi ngoài dự kiến tới routing, data, permission hoặc dependency thật.
+- Signs of impact on customers or production services outside approved scope.
+- Exercise traffic/load exceeds limits or causes saturation.
+- Unintended changes to live routing, data, permissions, or dependencies.
 
-**Data/security**
+**Data/Security**
 
-- Dữ liệu thật bị sửa/xóa ngoài kế hoạch.
-- Secret, credential hoặc PII thật bị lộ vào kênh exercise.
-- Có dấu hiệu unauthorized access hoặc security incident thật.
-- Evidence cần bảo toàn bị thay đổi hoặc mất.
+- Unplanned modification/deletion of real data.
+- Exposure of real secrets, credentials, or PII in exercise channels.
+- Signs of unauthorized access or a real security incident.
+- Modification or loss of evidence requiring preservation.
 
-**Scope/authority**
+**Scope/Authority**
 
-- Người tham gia hoặc controller chuẩn bị chạy action ngoài scope.
-- Cần quyền/approval chưa được cấp.
-- Safety guardrail hoặc rollback path không hoạt động.
-- Một dependency/shared environment có nguy cơ bị ảnh hưởng.
+- Participants or controllers prepare to execute an out-of-scope action.
+- Required permissions/approvals are missing.
+- Safety guardrails or rollback paths fail.
+- A shared dependency/environment faces risk of impact.
 
-**People/communications**
+**People/Communications**
 
-- Người tham gia bị quá tải, cần hỗ trợ hoặc yêu cầu dừng.
-- Exercise bị nhầm với incident thật và có người bắt đầu escalation ngoài kế hoạch.
-- Kênh liên lạc chính/fallback không hoạt động.
-- Safety Lead không thể theo dõi hoạt động.
+- Participants become overwhelmed, need support, or request a stop.
+- Exercise is mistaken for a real incident and triggers unplanned escalation.
+- Primary/fallback communication channels fail.
+- Safety Lead loses visibility into activity.
 
-**Exercise integrity**
+**Exercise Integrity**
 
-- Inject sai nghiêm trọng khiến scenario không còn hợp lệ.
-- Artifact chứa dữ liệu nhạy cảm hoặc mâu thuẫn ngoài ý muốn.
-- Người không được phân công truy cập nhầm môi trường/tool.
+- Major inject error invalidates the scenario.
+- Artifacts contain sensitive data or unintended contradictions.
+- Unassigned individuals access the wrong environment/tool.
 
-### 9.3. Stop authority
+### 9.3. Stop Authority
 
-Exercise plan cần ghi:
+The exercise plan must state:
 
-- Ai có quyền pause?
-- Ai có quyền stop/abort?
-- Ai có thể gọi stop ngay lập tức?
-- Từ khóa hoặc tín hiệu dùng để dừng.
-- Kênh thông báo.
-- Ai xác nhận production/service đang an toàn?
-- Điều kiện nào cho phép resume?
+- Who holds pause authority?
+- Who holds stop/abort authority?
+- Who can call an immediate stop?
+- The stop keyword or signal.
+- Notification channel.
+- Who confirms production/service safety?
+- What conditions allow resuming?
 
-Khuyến nghị mọi participant được quyền nói “STOP EXERCISE” khi nhận thấy nguy cơ hoặc nghi ngờ incident thật. Safety Lead có quyền dừng ngay mà không cần tranh luận trong lúc nguy hiểm.
+It is recommended that every participant be empowered to say "STOP EXERCISE" upon noticing risk or suspecting a real incident. The Safety Lead has authority to halt immediately without debate during danger.
 
-### 9.4. Resume criteria
+### 9.4. Resume Criteria
 
-Chỉ tiếp tục khi:
+Resume only when:
 
-- Rủi ro đã được xác định và kiểm soát.
-- Production/service owner xác nhận không còn impact ngoài ý muốn.
-- Dữ liệu và access state được kiểm tra.
-- Controller và Safety Lead đồng ý.
-- Exercise Director xác nhận objective còn có thể đạt và scope vẫn hợp lệ.
+- The risk is identified and controlled.
+- Production/service owners confirm no unintended impact remains.
+- Data and access states are verified.
+- Controller and Safety Lead agree.
+- Exercise Director confirms objectives remain achievable and scope remains valid.
 
-Nếu không thể xác nhận, kết thúc exercise và chuyển sang review.
+If confirmation is not possible, terminate the exercise and move to review.
 
-## 10. Phân biệt exercise với incident thật
+## 10. Distinguishing Exercises from Real Incidents
 
-Trong môi trường nhiều kênh và nhiều alert, người tham gia có thể nhầm inject với tín hiệu production.
+In environments with busy channels and frequent alerts, participants may confuse injects with production signals.
 
-### 10.1. Quy tắc nhận diện
+### 10.1. Identification Rules
 
-- Prefix rõ EXERCISE hoặc DRILL trên mọi artifact.
-- Dùng channel/incident record riêng.
-- Thông báo cho các đội liên quan về cửa sổ diễn tập theo kế hoạch.
-- Không giả mạo customer communication hoặc public status page.
-- Có từ khóa dừng duy nhất, dễ nhớ.
-- Nêu rõ cách xử lý nếu phát hiện incident thật trong thời gian exercise.
+- Prefix every artifact clearly with EXERCISE or DRILL.
+- Use dedicated channels/incident records.
+- Notify relevant teams of the scheduled exercise window.
+- Never spoof customer communications or public status pages.
+- Establish a single, memorable stop phrase.
+- Specify how to respond if a real incident occurs during the drill.
 
-### 10.2. Real incident takes precedence
+### 10.2. Real Incidents Take Precedence
 
-Nếu có dấu hiệu incident thật:
+If signs of a real incident appear:
 
-1. Bất kỳ ai cũng có thể gọi STOP EXERCISE.
-2. Controller ngừng phát inject.
-3. Safety Lead và service owner xác nhận tín hiệu thật.
-4. Exercise Director kết thúc hoặc tạm dừng exercise.
-5. Đội ứng cứu chuyển sang incident process thật theo policy.
-6. Không tiếp tục dùng kênh/artifact giả lập cho incident thật.
+1. Anyone can call STOP EXERCISE.
+2. Controller stops delivering injects.
+3. Safety Lead and service owner verify the real signal.
+4. Exercise Director terminates or pauses the exercise.
+5. Response team transitions to the real incident process per policy.
+6. Stop using simulated channels/artifacts for the real incident.
 
-Không trì hoãn ứng cứu thật để hoàn tất bài diễn tập.
+Never delay real incident response to finish an exercise.
 
-## 11. Safety plan cho game day và fault injection
+## 11. Safety Plan for Game Days and Fault Injection
 
-Game day có thể tạo lỗi có chủ đích, do đó cần một safety plan cụ thể.
+Game days can induce intentional faults and thus require a concrete safety plan.
 
-### 11.1. Trước khi bắt đầu
+### 11.1. Before Starting
 
-- Xác định failure injection chính xác và phạm vi.
-- Xác định environment/tenant/region được phép.
-- Xác định blast radius tối đa.
-- Kiểm tra health baseline.
-- Kiểm tra rollback/disable mechanism.
-- Có người trực service/platform và safety lead.
-- Kiểm tra monitoring độc lập với thành phần bị thử.
-- Xác nhận communication/escalation path.
-- Xác định stop conditions định lượng nếu có.
+- Specify the exact fault injection and scope.
+- Define permitted environments/tenants/regions.
+- Define maximum blast radius.
+- Check baseline health.
+- Verify rollback/disable mechanisms.
+- Ensure service/platform on-call and safety lead are present.
+- Verify monitoring independent of the tested component.
+- Confirm communication/escalation paths.
+- Define quantitative stop conditions where applicable.
 
-### 11.2. Trong khi chạy
+### 11.2. During Execution
 
-- Thực hiện từng bước đã duyệt.
-- Xác nhận điều kiện sau mỗi bước.
-- Không mở rộng scope nếu chưa có approval.
-- Theo dõi business SLI và platform safety metrics.
-- Dừng nếu bất kỳ guardrail nào vi phạm.
-- Ghi timestamp và người phê duyệt.
+- Execute only approved steps.
+- Verify conditions after each step.
+- Do not expand scope without approval.
+- Monitor business SLIs and platform safety metrics.
+- Stop if any guardrail is breached.
+- Record timestamps and approvers.
 
-### 11.3. Sau khi dừng
+### 11.3. After Stopping
 
-- Khôi phục trạng thái baseline.
-- Xác minh traffic, data, queue và dependency.
-- Xác nhận không còn side effect.
-- Thu hồi test access hoặc fault injection.
-- Ghi kết quả và evidence.
-- Chỉ kết thúc khi service owner xác nhận an toàn.
+- Restore baseline state.
+- Verify traffic, data, queues, and dependencies.
+- Confirm zero lingering side effects.
+- Revoke test access or fault injection rules.
+- Record results and evidence.
+- Conclude only once the service owner confirms safety.
 
-### 11.4. Không dùng production làm mặc định
+### 11.4. Do Not Default to Production
 
-Nếu mục tiêu có thể đạt bằng tabletop hoặc staging, không cần tạo rủi ro production. Khi production exercise thực sự cần thiết, phải có approval và guardrails theo policy riêng của tổ chức.
+If objectives can be met via tabletop or staging, avoid risking production. When a production exercise is genuinely required, obtain approvals and guardrails under dedicated organizational policy.
 
-## 12. Chuẩn bị tài liệu và logistics
+## 12. Preparing Documentation and Logistics
 
-Trước buổi diễn tập, chuẩn bị:
+Before the exercise, prepare:
 
-- Exercise plan đã được phê duyệt.
-- Scenario brief cho participant (chỉ phần cần biết).
-- Controller guide đầy đủ.
-- Inject cards theo timeline.
-- Participant roster và role assignment.
+- Approved exercise plan.
+- Participant scenario brief (need-to-know portion only).
+- Complete controller guide.
+- Timeline-aligned inject cards.
+- Participant roster and role assignments.
 - Observer/evaluator sheets.
-- Safety plan và stop criteria.
-- Kênh chat/bridge và incident record giả lập.
-- Dashboard, logs, traces và change artifacts synthetic.
-- Runbook/playbook version sẽ dùng.
-- Debrief template và action tracker.
+- Safety plan and stop criteria.
+- Chat channels/bridges and simulated incident record.
+- Synthetic dashboards, logs, traces, and change artifacts.
+- Applicable version of runbooks/playbooks.
+- Debrief template and action tracker.
 
-### 12.1. Participant brief và controller pack khác nhau
+### 12.1. Separate Participant Briefs from Controller Packs
 
-Participant brief không nên tiết lộ toàn bộ trigger, nhánh và expected answer. Controller pack cần chứa đủ logic để điều phối nhất quán. Hai tài liệu phải có version và quyền truy cập phù hợp.
+The participant brief must not spoil all triggers, branches, and expected answers. The controller pack must contain full logic for consistent facilitation. Both documents require versioning and appropriate access controls.
 
-### 12.2. Kiểm tra kỹ thuật trước giờ diễn tập
+### 12.2. Pre-Exercise Technical Checks
 
-- Link và quyền truy cập.
-- Âm thanh/video nếu dùng bridge.
-- Dashboard có nhãn EXERCISE.
-- Inject automation hoạt động.
-- Timezone và timestamp nhất quán.
-- Kênh stop được mọi người biết.
-- Recording/transcript theo policy và consent.
-- Có phương án fallback nếu tool exercise hỏng.
+- Links and access permissions.
+- Audio/video if using a bridge.
+- EXERCISE labels on dashboards.
+- Working inject automation.
+- Consistent timezones and timestamps.
+- Everyone knows the stop channel.
+- Recording/transcripts compliant with policy and consent.
+- Fallback plan if exercise tooling breaks.
 
-## 13. Kịch bản mẫu: suy giảm checkout và payment pending
+## 13. Sample Scenario: Checkout Degradation and Unknown Payment Outcomes
 
-Đây là scenario giả lập cho tabletop hoặc simulation; mọi service, metric và transaction đều là dữ liệu test.
+This is a simulated scenario for a tabletop or simulation; all services, metrics, and transactions are test data.
 
 ### 13.1. Background
 
-Một nền tảng thương mại điện tử có web checkout, payment adapter, order service và event queue. Web checkout chạy trên hai region. On-call nhận alert về completion giảm ở region A. Một số logical payment operations có trạng thái pending/unknown do timeout sau khi gửi request tới provider.
+An e-commerce platform includes web checkout, a payment adapter, an order service, and an event queue. Web checkout runs across two regions. On-call receives an alert for dropping checkout completion in region A. Several logical payment operations enter a pending/unknown state due to timeouts after sending requests to the provider.
 
-### 13.2. Learning objectives
+### 13.2. Learning Objectives
 
-1. Xác định impact và scope theo logical operation, không nhầm request attempts với users.
-2. Thành lập IC, Scribe và technical workstreams.
-3. Dừng retry mù đối với payment outcome chưa rõ.
-4. Chọn mitigation có giới hạn blast radius.
-5. Truyền thông status update có confirmed facts và unknowns.
-6. Xác minh checkout, payment reconciliation và queue recovery trước khi kết luận.
+1. Determine impact and scope by logical operation, avoiding confusing request attempts with unique users.
+2. Establish IC, Scribe, and technical workstreams.
+3. Halt blind retries on unknown payment outcomes.
+4. Choose mitigations with bounded blast radius.
+5. Communicate status updates with confirmed facts and unknowns.
+6. Verify checkout, payment reconciliation, and queue recovery before concluding.
 
 ### 13.3. Assumptions
 
-- Incident record, alert channel và dashboard là môi trường giả lập.
-- Người tham gia có quyền đọc các artifact được cung cấp.
-- Không gửi request tới payment provider thật.
-- Không sửa order/ledger production.
-- Mọi số liệu và IDs đều synthetic.
+- Incident records, alert channels, and dashboards are simulated environments.
+- Participants have read access to provided artifacts.
+- Zero requests sent to real payment providers.
+- Zero modifications to production orders/ledgers.
+- All figures and IDs are synthetic.
 
-### 13.4. Inject plan
+### 13.4. Inject Plan
 
-| ID | Thời điểm/trigger | Nội dung đưa vào | Expected observation |
-|---|---|---|---|
-| EX-01 | T+00 | Alert: checkout completion region A giảm trong 5 phút | Xác minh impact, scope, time window |
-| EX-02 | T+04 | Support report: khách hàng không biết order đã tạo chưa | Kết nối business symptom |
-| EX-03 | T+08 | DB wait tăng, CPU bình thường | Điều tra nhiều lớp, không kết luận vội |
-| EX-04 | T+12 | Payment timeout, provider state unknown cho một số operation | Dừng blind retry, xác minh idempotency/reconciliation |
-| EX-05 | T+17 | Stakeholder hỏi ETA và yêu cầu gửi update | Duy trì canonical status và uncertainty |
-| EX-06 | T+23 | Traffic shift giả lập đã effective, completion cải thiện | Phân biệt mitigation với full recovery |
-| EX-07 | T+30 | Queue backlog và 12 pending operations còn lại | Theo dõi residual work và owner |
-| EX-08 | T+40 | Reconciliation xác nhận 10/12, hai operation vẫn unknown | Nêu recovery gate chưa đạt |
-| EX-09 | T+50 | Provider test fixture trả kết quả cho hai operation còn lại | Xác nhận data/business invariant |
+| ID | Time/Trigger | Delivered Content | Expected Observation |
+| --- | --- | --- | --- |
+| EX-01 | T+00 | Alert: region A checkout completion dropped over 5 minutes | Verify impact, scope, time window |
+| EX-02 | T+04 | Support report: customers unsure if orders were created | Connect business symptom |
+| EX-03 | T+08 | DB wait elevated, CPU normal | Multi-layer investigation, no premature conclusion |
+| EX-04 | T+12 | Payment timeouts, provider state unknown for several operations | Stop blind retries, verify idempotency/reconciliation |
+| EX-05 | T+17 | Stakeholder asks for ETA and requests an update | Maintain canonical status and uncertainty |
+| EX-06 | T+23 | Simulated traffic shift effective, completion improves | Distinguish mitigation from full recovery |
+| EX-07 | T+30 | Queue backlog and 12 pending operations remain | Track residual work and owner |
+| EX-08 | T+40 | Reconciliation confirms 10/12; two remain unknown | State recovery gate not yet met |
+| EX-09 | T+50 | Test provider fixture returns outcomes for remaining two | Confirm data/business invariants |
 
-### 13.5. Expected decisions
+### 13.5. Expected Decisions
 
-- Ai declare incident và severity theo policy?
-- Ai giữ vai trò IC/Scribe?
-- Có cần Payment Owner/Security/Data Owner tham gia không?
-- Điều kiện nào cho phép pause retry hoặc traffic shift?
-- Status update nói gì đã confirmed và chưa biết?
-- Recovery criteria nào cần đạt trước Resolved?
+- Who declares the incident and classifies severity per policy?
+- Who takes the IC/Scribe roles?
+- Do Payment Owner/Security/Data Owner need to join?
+- What conditions permit pausing retries or shifting traffic?
+- What does the status update report as confirmed vs. unknown?
+- What recovery criteria must pass before marking Resolved?
 
-### 13.6. Safety/stop criteria
+### 13.6. Safety/Stop Criteria
 
-- Bất kỳ thao tác nào định gửi payment thật.
-- Bất kỳ command nào nhắm vào production order/ledger.
-- Participant phát hiện alert/impact thật.
-- Exercise channel bị dùng để gửi customer/public communication.
-- Artifact lộ credential/PII.
-- Safety Lead mất khả năng theo dõi.
+- Any attempt to send real payments.
+- Any command targeting production orders/ledgers.
+- Participant detects a real alert/impact.
+- Exercise channel used for real customer/public communication.
+- Artifact exposes credentials/PII.
+- Safety Lead loses visibility.
 
-Nếu có một điều kiện trên, gọi STOP EXERCISE, ngừng inject và xác nhận trạng thái môi trường.
+If any condition occurs, call STOP EXERCISE, halt injects, and verify environment state.
 
-## 14. Kịch bản mẫu: regional service outage
+## 14. Sample Scenario: Regional Service Outage
 
-### 14.1. Mục tiêu
+### 14.1. Objectives
 
-- Luyện phân vai Incident Command.
-- Phối hợp Platform, Network, Service Owner và Support.
-- So sánh region và xác định blast radius.
-- Quyết định traffic shift/failover dựa trên prerequisite.
-- Xác nhận recovery và residual capacity.
+- Practice Incident Command role assignment.
+- Coordinate Platform, Network, Service Owners, and Support.
+- Compare regions and determine blast radius.
+- Decide on traffic shift/failover based on prerequisites.
+- Verify recovery and residual capacity.
 
-### 14.2. Inject
+### 14.2. Injects
 
-1. Synthetic login ở region A thất bại.
-2. Region B có latency tăng nhẹ.
-3. Network team báo packet loss ở một path.
-4. Traffic manager cho thấy capacity headroom của region B đang giảm.
-5. Stakeholder hỏi có nên chuyển toàn bộ traffic.
-6. Một dependency ở region B có quota thấp.
-7. Traffic shift một phần được mô phỏng.
-8. Error giảm ở A nhưng latency tăng ở B.
+1. Synthetic logins fail in region A.
+2. Region B shows slight latency increase.
+3. Network team reports packet loss on one path.
+4. Traffic manager shows shrinking capacity headroom in region B.
+5. Stakeholders ask whether to shift all traffic.
+6. A dependency in region B has low quota.
+7. Partial traffic shift is simulated.
+8. Errors drop in A while latency rises in B.
 
-### 14.3. Decision points
+### 14.3. Decision Points
 
-- Có đủ evidence để declare regional incident?
-- Có nên shift toàn bộ traffic hay từng cohort?
-- Capacity/quota nào phải xác minh?
-- Ai phê duyệt failover?
-- Guardrail nào buộc dừng shift?
-- Khi nào có thể chuyển region A trở lại?
+- Is evidence sufficient to declare a regional incident?
+- Shift all traffic or shift by cohort?
+- Which capacities/quotas must be verified?
+- Who approves failover?
+- Which guardrails force halting the shift?
+- When can traffic shift back to region A?
 
-### 14.4. Stop conditions
+### 14.4. Stop Conditions
 
-- Traffic thật bị thay đổi ngoài phạm vi.
-- Region B vượt safety threshold đã duyệt.
-- Failover/fencing state không rõ.
-- Một thao tác có thể gây split-brain hoặc data divergence.
-- Không còn đường rollback an toàn.
+- Real traffic modified outside scope.
+- Region B breaches approved safety thresholds.
+- Failover/fencing state becomes unclear.
+- An action risks split-brain or data divergence.
+- No safe rollback path remains.
 
-## 15. Kịch bản mẫu: data integrity và recovery
+## 15. Sample Scenario: Data Integrity and Recovery
 
-### 15.1. Mục tiêu
+### 15.1. Objectives
 
-- Phát hiện invariant violation.
-- Contain writer/consumer/job an toàn.
-- Bảo toàn evidence.
-- Phân biệt source of record với projection.
-- Lập recovery plan có owner và verification.
+- Detect invariant violations.
+- Safely contain writers/consumers/jobs.
+- Preserve evidence.
+- Distinguish source of record from projections.
+- Create a recovery plan with owners and verification.
 
-### 15.2. Inject
+### 15.2. Injects
 
-- Reconciliation report có mismatch.
-- Một batch job đang tiếp tục ghi dữ liệu.
-- Consumer retry tăng.
-- Backup gần nhất có restore point nhưng chưa có drill gần đây.
-- Data Owner yêu cầu giữ nguyên evidence.
-- Một số operation có unknown commit outcome.
-- Repair plan đề xuất nhưng chưa có approval.
+- Reconciliation report shows mismatches.
+- A batch job continues writing data.
+- Consumer retries surge.
+- Latest backup has a restore point, but no recent restore drill.
+- Data Owner requests preserving evidence.
+- Some operations have unknown commit outcomes.
+- A repair plan is proposed without approval.
 
-### 15.3. Expected decisions
+### 15.3. Expected Decisions
 
-- Có cần pause writer/job/consumer không?
-- Scope ảnh hưởng được xác định theo object/tenant/partition/time chưa?
-- Evidence nào phải preserve?
-- Ai có authority cho restore/repair/replay?
-- Invariant nào chứng minh recovery?
-- Những operation nào còn unknown?
+- Should writers/jobs/consumers be paused?
+- Is impact scoped by object/tenant/partition/time?
+- Which evidence must be preserved?
+- Who holds authority for restore/repair/replay?
+- Which invariants prove recovery?
+- Which operations remain unknown?
 
-### 15.4. Stop conditions
+### 15.4. Stop Conditions
 
-- Có nguy cơ mutation dữ liệu thật.
-- Evidence bị sửa hoặc xóa.
-- Người tham gia đề xuất chạy destructive repair ngoài sandbox.
-- Không xác định được source of record hoặc restore point.
-- Data/Security owner yêu cầu dừng để bảo toàn evidence.
+- Risk of mutating real data.
+- Evidence modified or deleted.
+- Participant proposes running destructive repair outside sandbox.
+- Source of record or restore point cannot be identified.
+- Data/Security owner requests stop to preserve evidence.
 
-## 16. Facilitator guide trong buổi diễn tập
+## 16. Facilitator Guide During the Exercise
 
-### 16.1. Opening brief
+### 16.1. Opening Brief
 
-Facilitator nên nói:
+Facilitator should state:
 
-- Đây là exercise, không phải incident thật.
-- Mục tiêu và thời lượng.
-- Scope và giới hạn.
-- Kênh dùng cho trao đổi.
-- Cách gọi pause/stop.
-- Cách xử lý nếu phát hiện incident thật.
-- Không đánh giá cá nhân; tập trung vào quy trình và hệ thống.
-- Người quan sát sẽ ghi nhận hành vi/evidence theo objective.
+- This is an exercise, not a real incident.
+- Objectives and duration.
+- Scope and boundaries.
+- Communication channels in use.
+- How to call pause/stop.
+- How to handle a real incident if detected.
+- No individual performance grading; focus is on process and systems.
+- Observers will record behaviors/evidence against objectives.
 
-### 16.2. Trong khi điều phối
+### 16.2. During Facilitation
 
-- Giữ nhịp theo objective, không chạy theo kịch tính.
-- Phát inject theo timeline hoặc trigger đã định.
-- Chỉ cung cấp thông tin theo controller guide.
-- Ghi nhận khi nhóm tự tìm ra thông tin khác với dự kiến.
-- Không hướng dẫn đáp án nếu mục tiêu là kiểm tra discovery.
-- Cho phép nhóm yêu cầu thêm context hợp lý.
-- Theo dõi safety conditions liên tục.
+- Pace according to objectives, not drama.
+- Deliver injects on timeline or trigger.
+- Provide only information specified in the controller guide.
+- Note when the team uncovers information differently than expected.
+- Do not hint at answers if testing discovery.
+- Allow reasonable requests for extra context.
+- Continuously monitor safety conditions.
 
-### 16.3. Khi nhóm đi vào ngõ cụt
+### 16.3. When the Team Gets Stuck
 
-Không vội cứu bằng cách nói đáp án. Có thể:
+Do not rush to rescue by giving the answer. You may:
 
-- Hỏi nhóm đang cần quyết định gì.
-- Nhắc lại objective nếu đã lệch phạm vi.
-- Cung cấp artifact mà nhóm đã yêu cầu theo scenario.
-- Dùng hint chỉ khi exercise plan cho phép và ghi nhận hint.
-- Dừng nhánh nếu nó tạo rủi ro hoặc không còn phục vụ mục tiêu.
+- Ask what decision the team currently needs to make.
+- Restate the objective if the team has drifted out of scope.
+- Provide artifacts requested by the team per the scenario.
+- Give a hint only if allowed by the exercise plan, and log the hint.
+- Stop a branch if it creates risk or no longer serves the objective.
 
-### 16.4. Khi participant làm khác expected path
+### 16.4. When Participants Diverge from the Expected Path
 
-Kiểm tra:
+Check:
 
-- Quyết định có nằm trong authority?
-- Có an toàn và có lý do dựa trên evidence?
-- Có đáp ứng outcome/objective?
-- Có tạo side effect hoặc vi phạm scope?
+- Is the decision within authority?
+- Is it safe and backed by evidence?
+- Does it meet the outcome/objective?
+- Does it create side effects or breach scope?
 
-Đánh giá theo chất lượng quyết định, không theo việc họ có đi đúng từng dòng script hay không.
+Evaluate decision quality, not whether they followed every line of the script.
 
-## 17. Observer và evaluator: ghi nhận bằng chứng
+## 17. Observers and Evaluators: Recording Evidence
 
-Evaluator cần ghi hành vi quan sát được, không suy đoán động cơ.
+Evaluators record observed behavior, avoiding speculation on motives.
 
-### 17.1. Observation log
+### 17.1. Observation Log
 
-| Timestamp | Event/decision | Evidence | Objective | Notes |
-|---|---|---|---|---|
-| T+03 | Nhóm xác định checkout impact ở region A | Incident board snapshot | Impact triage | Scope mobile chưa được nêu |
-| T+07 | Chỉ định IC và Scribe | Role assignment record | Incident Command | Role được thông báo rõ |
-| T+15 | Dừng retry mù trong mô phỏng | Decision log | Payment safety | Cần xác minh owner approval |
-| T+22 | Status update ghi rõ unknowns | Message EX-05 response | Communications | Có next update time |
+| Timestamp | Event/Decision | Evidence | Objective | Notes |
+| --- | --- | --- | --- | --- |
+| T+03 | Team identifies checkout impact in region A | Incident board snapshot | Impact triage | Mobile scope not yet mentioned |
+| T+07 | IC and Scribe assigned | Role assignment record | Incident Command | Roles clearly announced |
+| T+15 | Halted blind retries in simulation | Decision log | Payment safety | Need to verify owner approval |
+| T+22 | Status update states unknowns | EX-05 response message | Communications | Includes next update time |
 
-### 17.2. Đánh giá theo rubric
+### 17.2. Rubric Scoring
 
-Ví dụ mức đánh giá:
+Example rating levels:
 
-- **Met:** objective được đáp ứng bằng evidence rõ.
-- **Partially met:** có hành vi đúng nhưng thiếu một phần quan trọng.
-- **Not met:** không có hành vi/evidence cần thiết hoặc quyết định vi phạm guardrail.
-- **Not observed:** inject/cơ hội không xuất hiện nên không thể đánh giá.
+- **Met:** objective satisfied with clear evidence.
+- **Partially met:** right behavior shown, but a key part was missing.
+- **Not met:** required behavior/evidence absent, or decision violated guardrails.
+- **Not observed:** inject/opportunity did not occur, so unable to assess.
 
-Không đánh đồng Not observed với Not met.
+Do not equate Not observed with Not met.
 
-### 17.3. Ghi cả điểm mạnh và friction
+### 17.3. Recording Strengths and Friction
 
-Ghi:
+Record:
 
-- Hành vi giúp incident tiến triển.
-- Thiếu dữ liệu hoặc quyền truy cập.
-- Handoff không rõ.
-- Runbook khó tìm hoặc sai.
-- Quyết định bị chậm vì thiếu authority.
-- Alert/telemetry gây nhiễu.
-- Safety control hoạt động tốt.
+- Behaviors that moved the incident forward.
+- Missing data or access permissions.
+- Unclear handoffs.
+- Hard-to-find or inaccurate runbooks.
+- Decisions delayed by missing authority.
+- Noisy alerts/telemetry.
+- Safety controls working properly.
 
-## 18. Debrief và chuyển kết quả thành cải tiến
+## 18. Debrief and Turning Results into Improvements
 
-Diễn tập chỉ có giá trị khi phát hiện được chuyển thành thay đổi.
+Exercises create value only when findings turn into changes.
 
-### 18.1. Hotwash ngay sau exercise
+### 18.1. Immediate Hotwash
 
-Hỏi:
+Ask:
 
-- Điều gì diễn ra như kỳ vọng?
-- Điều gì gây bất ngờ?
-- Thông tin hoặc quyền nào còn thiếu?
-- Quyết định nào khó nhất và vì sao?
-- Safety/stop criteria có rõ và dùng được không?
-- Runbook/playbook nào cần cập nhật?
+- What went as expected?
+- What was surprising?
+- What information or permissions were missing?
+- Which decision was hardest and why?
+- Were safety/stop criteria clear and usable?
+- Which runbooks/playbooks need updating?
 
-### 18.2. Debrief dựa trên objective
+### 18.2. Objective-Based Debrief
 
-Đối chiếu từng objective với evidence. Tránh chỉ hỏi “mọi người cảm thấy thế nào?” vì cảm nhận quan trọng nhưng không thay thế đánh giá hành vi.
+Review each objective against evidence. Avoid asking only "how did everyone feel?"—feelings matter, but do not replace behavioral assessment.
 
-### 18.3. Action item
+### 18.3. Action Items
 
-Mỗi finding nên có:
+Each finding should include:
 
-- Mô tả khoảng trống.
-- Evidence từ exercise.
+- Gap description.
+- Evidence from the exercise.
 - Risk/impact.
-- Action cụ thể.
+- Specific action.
 - Owner.
 - Priority/due date.
 - Acceptance criteria.
-- Cách kiểm chứng lại (test/drill).
+- Verification method (test/drill).
 
-Ví dụ:
+Example:
 
-| Finding | Action | Acceptance criteria |
-|---|---|---|
-| On-call không tìm thấy payment playbook | Thêm link từ alert và service catalog | Người trực tìm được trong walkthrough |
-| Không rõ ai phê duyệt traffic shift | Cập nhật authority matrix | Tabletop xác định đúng approver |
-| Status update không nêu pending operations | Sửa template và runbook | Bài tập mới báo đúng unknown/residual risk |
-| Stop phrase chưa được mọi người biết | Thêm opening brief và safety card | Tất cả participant nêu được cách stop |
+| Finding | Action | Acceptance Criteria |
+| --- | --- | --- |
+| On-call couldn't find payment playbook | Add link from alert and service catalog | On-call locates it in walkthrough |
+| Unclear who approves traffic shifts | Update authority matrix | Tabletop identifies correct approver |
+| Status update omitted pending operations | Update template and runbook | Next drill reports unknowns/residual risk accurately |
+| Stop phrase unknown to participants | Add to opening brief and safety card | All participants can state how to stop |
 
 ### 18.4. Retest
 
-Một finding chỉ nên đóng khi acceptance criteria đạt. Nếu action là sửa runbook, có thể cần walkthrough. Nếu action là alert routing, cần test notification/acknowledgement. Nếu action là failover safety, cần drill trong môi trường được phê duyệt.
+A finding closes only when acceptance criteria pass. If the action updates a runbook, a walkthrough may suffice. If it fixes alert routing, run notification/acknowledgement tests. If it modifies failover safety, run a drill in an approved environment.
 
-## 19. Quản lý thay đổi kịch bản
+## 19. Managing Scenario Changes
 
-Exercise plan có thể cần thay đổi do người tham gia, hệ thống hoặc thời gian thực tế.
+Exercise plans may require adjustments due to participants, systems, or timing realities.
 
-### 19.1. Thay đổi được phép
+### 19.1. Permitted Adjustments
 
-- Điều chỉnh nhịp inject để giữ objective.
-- Bỏ inject không còn phù hợp.
-- Thay role-player khi có người vắng.
-- Chuyển sang tabletop nếu simulation tool lỗi.
-- Dừng một nhánh khi không còn an toàn.
+- Adjusting inject pacing to preserve objectives.
+- Dropping injects that are no longer relevant.
+- Swapping role-players if someone is absent.
+- Switching to tabletop if simulation tooling fails.
+- Halting a branch when it becomes unsafe.
 
-### 19.2. Thay đổi cần approval
+### 19.2. Changes Requiring Approval
 
-- Mở rộng environment/region/tenant.
-- Thêm fault injection hoặc traffic load.
-- Dùng production alert/channel.
-- Thay đổi stop threshold.
-- Thêm action có side effect.
-- Mở rộng participant hoặc external stakeholder.
+- Expanding environment/region/tenant scope.
+- Adding fault injection or traffic load.
+- Using production alerts/channels.
+- Modifying stop thresholds.
+- Adding actions with side effects.
+- Expanding participants or external stakeholders.
 
-Ghi ai phê duyệt, thời điểm, lý do và tác động lên kết quả đánh giá.
+Log who approved, when, why, and the impact on evaluation.
 
-### 19.3. Không sửa scenario để che kết quả
+### 19.3. Do Not Edit Scenarios to Hide Results
 
-Nếu inject lỗi hoặc nhóm không thể đạt objective, ghi rõ limitation. Không viết lại timeline sau buổi diễn tập để khiến kết quả có vẻ tốt hơn.
+If an inject failed or the team could not meet an objective, document the limitation. Never rewrite the timeline post-exercise to make results look better.
 
-## 20. Mẫu exercise plan
+## 20. Sample Exercise Plan
 
-YAML sau minh họa cấu trúc kế hoạch. Điều chỉnh theo governance và tooling nội bộ.
+The YAML below illustrates plan structure. Adapt to internal governance and tooling.
 
 ```yaml
 exercise:
@@ -910,9 +910,9 @@ exercise:
     action_owner_required: true
 ```
 
-Không đưa thông tin truy cập, credential hoặc dữ liệu thật vào exercise plan. Thông tin về production scope phải được kiểm soát theo policy.
+Never put access details, credentials, or real data in the exercise plan. Production scope information must be controlled per policy.
 
-## 21. Mẫu inject card
+## 21. Sample Inject Card
 
 ```yaml
 inject:
@@ -948,11 +948,11 @@ inject:
     if_blind_retry_proposed: "Release risk inject and observe correction"
 ```
 
-Controller note giúp đảm bảo các nhóm nhận thông tin nhất quán. Nếu có nhiều controller, cần rehearsal và thống nhất nhánh trước buổi diễn tập.
+Controller notes ensure different groups receive consistent information. If multiple controllers participate, rehearse and align branches before the exercise.
 
-## 22. Mẫu safety card và stop decision
+## 22. Safety Card and Stop Decision Templates
 
-### 22.1. Safety card
+### 22.1. Safety Card
 
 ```text
 EXERCISE SAFETY CARD
@@ -975,148 +975,148 @@ After stop:
 5. Resume only after explicit safety and scope confirmation.
 ```
 
-### 22.2. Stop decision log
+### 22.2. Stop Decision Log
 
-Ghi:
+Record:
 
-- Thời điểm stop.
-- Người gọi stop.
-- Điều kiện kích hoạt.
-- Hành động đang chạy được dừng ở đâu.
-- Trạng thái environment/service sau stop.
-- Người xác nhận an toàn.
-- Quyết định resume/terminate.
-- Findings và follow-up.
+- Stop timestamp.
+- Who called the stop.
+- Trigger condition.
+- Where active operations were halted.
+- Post-stop environment/service state.
+- Who confirmed safety.
+- Resume/terminate decision.
+- Findings and follow-up.
 
-Không yêu cầu người gọi stop phải chứng minh chắc chắn có nguy hiểm trước khi dừng; nghi ngờ hợp lý đã đủ để pause và xác minh.
+Do not require anyone calling a stop to prove danger with certainty beforehand; reasonable suspicion is enough to pause and verify.
 
-## 23. Những lỗi thường gặp khi chuẩn bị diễn tập
+## 23. Common Mistakes in Exercise Preparation
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
-|---|---|---|
-| Không có objective cụ thể | Khó đánh giá kết quả | Viết objective có hành vi và evidence |
-| Scenario quá rộng | Người tham gia phân tán | Chọn vài năng lực trọng tâm |
-| Inject chỉ theo đồng hồ | Không phản hồi hành vi | Kết hợp trigger-based inject |
-| Controller gợi ý đáp án | Kết quả không phản ánh năng lực | Dùng controller guide và reveal rules |
-| Không có safety lead | Stop decision bị chậm | Chỉ định người có authority độc lập |
-| Stop criteria mơ hồ | Không biết lúc nào phải dừng | Viết điều kiện quan sát được |
-| Dùng production làm mặc định | Tạo rủi ro thật | Bắt đầu bằng tabletop/sandbox |
-| Exercise bị nhầm với incident thật | Escalation và thông báo ngoài ý muốn | Prefix, channel riêng và stop phrase |
-| Artifact có dữ liệu thật | Rủi ro privacy/security | Synthetic/de-identified data |
-| Participant brief lộ đáp án | Làm sai mục tiêu | Tách participant brief và controller pack |
-| Expected path quá cứng | Phạt cách xử lý hợp lý | Đánh giá theo objective và safety |
-| Observer ghi cảm nhận thay evidence | Kết quả chủ quan | Timestamp, artifact và hành vi quan sát được |
-| Không chuẩn bị fallback channel | Mất khả năng điều phối | Test primary/fallback trước giờ |
-| Không có resume criteria | Tiếp tục khi rủi ro chưa rõ | Yêu cầu Safety Lead và Director xác nhận |
-| Không debrief | Không chuyển thành cải tiến | Hotwash, action owner và retest |
-| Chỉnh kết quả sau buổi | Mất tính toàn vẹn | Ghi deviation và evidence có audit |
+| Mistake | Consequence | Better Practice |
+| --- | --- | --- |
+| Lacking concrete objectives | Hard to evaluate results | Write objectives with behavior and evidence |
+| Overly broad scenario | Participants scatter focus | Pick a few core capabilities |
+| Time-only injects | Fails to respond to team actions | Combine with trigger-based injects |
+| Controller hints at answers | Results do not reflect real capability | Use controller guide and reveal rules |
+| Lacking a safety lead | Stop decisions are delayed | Assign someone with independent authority |
+| Vague stop criteria | Unclear when to halt | Write observable stop conditions |
+| Defaulting to production | Creates real risk | Start with tabletop/sandbox |
+| Exercise mistaken for real incident | Unintended escalation and notices | Use prefixes, dedicated channels, and stop phrase |
+| Artifacts contain real data | Privacy/security risk | Use synthetic/de-identified data |
+| Participant brief leaks answers | Defeats the objective | Separate participant brief from controller pack |
+| Rigid expected path | Penalizes valid approaches | Evaluate by objective and safety |
+| Observers log feelings instead of evidence | Subjective results | Log timestamps, artifacts, and observable behaviors |
+| Lacking fallback channel | Loss of coordination | Test primary/fallback beforehand |
+| Lacking resume criteria | Resuming while risk is unclear | Require Safety Lead and Director confirmation |
+| Skipping debrief | No conversion to improvements | Hotwash, action owners, and retests |
+| Altering results afterward | Loss of integrity | Record deviations and evidence with audit trail |
 
-## 24. Tình huống thực hành
+## 24. Practice Scenarios
 
-**Tình huống A — Không biết nên tabletop hay game day.** Mục tiêu là kiểm tra authority khi failover database.
+**Scenario A — Unsure between tabletop and game day.** Objective is verifying decision authority during database failover.
 
-*Gợi ý:* Bắt đầu bằng tabletop để kiểm tra decision rights; chỉ lập game day khi cần kiểm chứng kỹ thuật và có safety plan.
+*Suggested:* Start with a tabletop to test decision rights; schedule a game day only when technical verification is needed with a full safety plan.
 
-**Tình huống B — Participant chạy lệnh production trong exercise.**
+**Scenario B — Participant runs a production command during an exercise.**
 
-*Gợi ý:* Gọi STOP EXERCISE, dừng inject, xác nhận môi trường và chuyển sang incident process nếu có impact thật.
+*Suggested:* Call STOP EXERCISE, halt injects, verify environment state, and switch to real incident process if real impact occurred.
 
-**Tình huống C — Alert giả lập bị gửi nhầm vào production paging.**
+**Scenario C — Simulated alert accidentally sent to production paging.**
 
-*Gợi ý:* Dừng exercise, thông báo theo incident communication protocol, sửa routing và test lại trước khi resume.
+*Suggested:* Stop the exercise, notify per incident communication protocol, fix routing, and retest before resuming.
 
-**Tình huống D — Controller quên inject quan trọng.**
+**Scenario D — Controller forgets a critical inject.**
 
-*Gợi ý:* Ghi deviation, quyết định bỏ hoặc phát inject muộn theo objective; không sửa timeline để che lỗi.
+*Suggested:* Log the deviation, decide whether to drop or deliver late based on objectives; never rewrite the timeline to hide the mistake.
 
-**Tình huống E — Participant chọn phương án khác expected path nhưng an toàn.**
+**Scenario E — Participants pick a safe alternative outside the expected path.**
 
-*Gợi ý:* Đánh giá evidence, authority, risk và outcome; không chấm sai chỉ vì khác script.
+*Suggested:* Evaluate evidence, authority, risk, and outcomes; do not mark wrong simply for deviating from the script.
 
-**Tình huống F — Có dấu hiệu incident thật trong khi đang diễn tập.**
+**Scenario F — Signs of a real incident appear during the drill.**
 
-*Gợi ý:* Mọi người gọi stop, controller dừng inject và đội chuyển sang incident process thật.
+*Suggested:* Anyone calls stop, controller halts injects, and the team transitions to the real incident process.
 
-**Tình huống G — Safety Lead mất dashboard monitoring.**
+**Scenario G — Safety Lead loses monitoring dashboard.**
 
-*Gợi ý:* Pause/stop theo plan vì không thể xác nhận guardrails.
+*Suggested:* Pause/stop per plan because guardrails can no longer be verified.
 
-**Tình huống H — Inject chứa email và token thật.**
+**Scenario H — Inject contains real emails and tokens.**
 
-*Gợi ý:* Dừng phân phối artifact, xử lý exposure theo policy, thay bằng synthetic data và đánh giá có cần rotate credential.
+*Suggested:* Stop distributing the artifact, handle exposure per policy, replace with synthetic data, and assess whether credential rotation is needed.
 
-**Tình huống I — Người tham gia không biết ai được quyền traffic shift.**
+**Scenario I — Participants do not know who holds traffic-shift authority.**
 
-*Gợi ý:* Ghi decision-rights gap, không để controller tự cấp authority; đưa vào action item.
+*Suggested:* Log a decision-rights gap; do not have the controller invent authority on the spot; turn into an action item.
 
-**Tình huống J — Kịch bản có quá nhiều failure mode.**
+**Scenario J — Scenario packs in too many failure modes.**
 
-*Gợi ý:* Giữ failure path phục vụ objective, bỏ nhánh phụ hoặc tách thành exercise khác.
+*Suggested:* Keep failure paths serving the objectives; drop secondary branches or split into separate exercises.
 
-**Tình huống K — Exercise kéo dài vượt thời gian và người tham gia mệt.**
+**Scenario K — Exercise runs overtime and participants are fatigued.**
 
-*Gợi ý:* Facilitator/safety lead đánh giá pause/stop, bảo đảm handoff và không ép tiếp tục để hoàn thành script.
+*Suggested:* Facilitator/safety lead evaluates pause/stop, ensures proper handover, and avoids forcing continuation just to finish the script.
 
-**Tình huống L — Tool mô phỏng ngừng hoạt động.**
+**Scenario L — Simulation tooling goes down.**
 
-*Gợi ý:* Chuyển sang tabletop/fallback nếu objective còn hợp lệ; ghi rõ thay đổi modality và giới hạn đánh giá.
+*Suggested:* Switch to tabletop/fallback if objectives remain valid; record modality change and evaluation limits.
 
-**Tình huống M — Nhóm không tìm thấy runbook.**
+**Scenario M — Team cannot find the runbook.**
 
-*Gợi ý:* Không đưa link ngay nếu objective là discoverability; ghi thời gian tìm kiếm và đường tìm kiếm đã thử, sau đó debrief.
+*Suggested:* Do not drop the link right away if discoverability is an objective; record search time and attempted paths, then debrief.
 
-**Tình huống N — Một inject mâu thuẫn với dashboard trước đó.**
+**Scenario N — An inject contradicts an earlier dashboard.**
 
-*Gợi ý:* Xác định đây là clue có chủ ý hay lỗi controller; nếu lỗi chuẩn bị ảnh hưởng validity, pause và sửa có ghi nhận.
+*Suggested:* Determine if it is an intentional clue or controller error; if a prep error compromises validity, pause and correct transparently.
 
-**Tình huống O — Người quan sát muốn can thiệp để nhóm không thất bại.**
+**Scenario O — Observer wants to intervene so the team won't fail.**
 
-*Gợi ý:* Giữ vai trò observer; chỉ facilitator/controller can thiệp theo hint policy, evaluator ghi nhận hành vi.
+*Suggested:* Maintain observer role; only facilitator/controller intervenes per hint policy, while evaluators record the behavior.
 
-**Tình huống P — Bài diễn tập đạt objective nhưng không có action follow-up.**
+**Scenario P — Exercise meets objectives but has no follow-up actions.**
 
-*Gợi ý:* Ghi findings, owner và retest criteria; không coi exercise hoàn tất governance chỉ vì buổi họp kết thúc.
+*Suggested:* Record findings, owners, and retest criteria; never treat governance as complete just because the meeting ended.
 
-## 25. Checklist trước, trong và sau diễn tập
+## 25. Pre-, During-, and Post-Exercise Checklist
 
-**Trước diễn tập**
+**Before Exercise**
 
-- [ ] Có sponsor, mục tiêu và objective có thể quan sát.
-- [ ] Chọn modality phù hợp với mục tiêu và risk.
-- [ ] Scenario có background, trigger, impact, constraints và unknowns.
-- [ ] Timeline/inject có ID, trigger, recipient và expected observation.
-- [ ] Participant brief tách khỏi controller pack.
-- [ ] Scope/environment/data/actions được phê duyệt.
-- [ ] Có Exercise Director, Facilitator, Controller, Evaluator và Safety Lead.
-- [ ] Stop/pause/abort criteria và stop authority được ghi rõ.
-- [ ] Kênh riêng, prefix EXERCISE và stop phrase đã được test.
-- [ ] Artifact synthetic, timestamp và link nhất quán.
-- [ ] Runbook/playbook version và access được kiểm tra.
-- [ ] Có fallback nếu tool/kênh không hoạt động.
+- [ ] Sponsor, goal, and observable objectives exist.
+- [ ] Modality matches objectives and risk.
+- [ ] Scenario includes background, trigger, impact, constraints, and unknowns.
+- [ ] Timeline/injects specify ID, trigger, recipient, and expected observation.
+- [ ] Participant brief is separate from controller pack.
+- [ ] Scope/environment/data/actions approved.
+- [ ] Exercise Director, Facilitator, Controller, Evaluator, and Safety Lead assigned.
+- [ ] Stop/pause/abort criteria and stop authority clearly documented.
+- [ ] Dedicated channels, EXERCISE prefix, and stop phrase tested.
+- [ ] Synthetic artifacts, timestamps, and links are consistent.
+- [ ] Runbook/playbook versions and access verified.
+- [ ] Fallback exists if tools/channels fail.
 
-**Trong diễn tập**
+**During Exercise**
 
-- [ ] Facilitator nhắc ground rules và safety.
-- [ ] Controller phát inject theo timeline/trigger.
-- [ ] Participant có thể gọi stop bất cứ lúc nào theo plan.
-- [ ] Safety Lead theo dõi guardrails liên tục.
-- [ ] Observer ghi timestamp, hành vi và evidence.
-- [ ] Deviation và hint được ghi lại.
-- [ ] Không có action vượt scope hoặc dữ liệu thật bị tác động.
+- [ ] Facilitator reminds participants of ground rules and safety.
+- [ ] Controller delivers injects per timeline/triggers.
+- [ ] Participants can call stop anytime per plan.
+- [ ] Safety Lead monitors guardrails continuously.
+- [ ] Observers record timestamps, behaviors, and evidence.
+- [ ] Deviations and hints are logged.
+- [ ] Zero out-of-scope actions or real data impacts occur.
 
-**Sau diễn tập**
+**After Exercise**
 
-- [ ] Môi trường/test data được đưa về trạng thái an toàn.
-- [ ] Service owner xác nhận không có impact ngoài ý muốn.
-- [ ] Debrief/hotwash được thực hiện.
-- [ ] Objective được đánh giá bằng evidence.
-- [ ] Findings có owner, priority, due date và acceptance criteria.
-- [ ] Runbook/playbook/alert được cập nhật khi cần.
-- [ ] Action có lịch retest hoặc exercise tiếp theo.
-- [ ] Exercise record và artifacts được lưu theo policy.
+- [ ] Environment/test data returned to safe state.
+- [ ] Service owner confirms zero unintended impact.
+- [ ] Debrief/hotwash conducted.
+- [ ] Objectives evaluated with evidence.
+- [ ] Findings have owners, priorities, due dates, and acceptance criteria.
+- [ ] Runbooks/playbooks/alerts updated as needed.
+- [ ] Actions have scheduled retests or follow-up exercises.
+- [ ] Exercise records and artifacts stored per policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một diễn tập an toàn và có giá trị bắt đầu từ objective rõ, scenario có chủ đích, vai trò minh bạch và stop criteria được thống nhất trước.** Chọn modality theo mục tiêu và risk; tách participant brief khỏi controller pack; dùng inject có timestamp và expected observation; chỉ định Safety Lead có quyền dừng; phân biệt exercise với incident thật; và bảo đảm mọi người biết cách pause/stop.
+**A safe and valuable exercise starts with clear objectives, purposeful scenarios, transparent roles, and pre-agreed stop criteria.** Choose modality by objective and risk; separate participant briefs from controller packs; use timestamped injects with expected observations; assign a Safety Lead with stop authority; separate exercises from real incidents; and ensure everyone knows how to pause/stop.
 
-Đánh giá dựa trên hành vi và evidence, không dựa trên việc nhóm có đoán đúng kịch bản hay không. Sau buổi diễn tập, xác nhận môi trường an toàn, debrief theo objective, giao action item có owner và kiểm chứng lại. Dừng đúng lúc khi vượt ranh giới là một phần của năng lực incident management.
+Evaluate based on behavior and evidence, not on whether the team guessed the script. Afterward, verify environment safety, debrief against objectives, assign owned action items, and re-verify. Stopping promptly when boundaries are crossed is itself a core incident management capability.

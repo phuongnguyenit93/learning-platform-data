@@ -1,41 +1,41 @@
-# Kiểm thử cùng artifact trên các nền tảng được tuyên bố hỗ trợ
+# Testing the Same Artifact Across All Declared Supported Platforms
 
-Một ứng dụng container có thể được phát hành cho nhiều nền tảng như linux/amd64, linux/arm64 hoặc các biến thể OS/architecture khác. Để bảo đảm mỗi nền tảng thực sự chạy được, pipeline cần kiểm thử artifact đã phát hành trên các môi trường tương ứng, thay vì chỉ kiểm tra build thành công. Việc build được một binary cho kiến trúc đích không chứng minh binary đó chạy đúng trên host thật; chạy qua emulator cũng không thay thế hoàn toàn kiểm thử native.
+A container application may be released for multiple platforms such as linux/amd64, linux/arm64, or other OS/architecture variants. To ensure every platform truly runs, pipelines must test the released artifact in matching environments rather than checking only that the build succeeded. Building a binary for a target architecture does not prove that binary runs properly on real hosts; running under an emulator does not fully replace native testing either.
 
-Với image đa nền tảng, một release thường được tham chiếu bằng digest của OCI image index. Index trỏ tới các manifest con theo platform. Khi pull cùng một index digest trên amd64 và arm64, runtime chọn manifest phù hợp; vì vậy hai host dùng cùng release digest nhưng nhận image config và layer khác nhau theo kiến trúc. Pipeline cần kiểm thử từng biến thể được công bố, ghi lại index digest, child manifest digest, platform thực tế, kết quả test và host/runtime đã chạy test.
+With multi-platform images, a release is typically referenced by the OCI image index digest. The index points to child manifests per platform. When pulling the same index digest on amd64 and arm64, the runtime selects the matching manifest; thus two hosts use the exact same release digest yet receive different image configs and layers by architecture. Pipelines should test every published variant, recording the index digest, child manifest digest, actual platform, test results, and test host/runtime.
 
-Trong chương **Tính tương thích giữa kiến trúc CPU và hệ điều hành**, người học tìm hiểu cách xác định nền tảng hỗ trợ và kiểm chứng artifact trên từng nền tảng đó. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành đóng gói và chạy image, quản lý network, storage, tài nguyên, bảo mật và vòng đời triển khai.
+In the **CPU Architecture and Operating System Compatibility** chapter, learners explore how to define supported platforms and verify artifacts on each of them. This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice packaging and running images, managing networking, storage, resources, security, and deployment lifecycles.
 
-## 1. Mục tiêu của kiểm thử đa nền tảng
+## 1. Purpose of Multi-Platform Testing
 
-Một image có thể build thành công nhưng vẫn lỗi khi chạy trên một nền tảng cụ thể. Nguyên nhân có thể đến từ:
+An image can build cleanly yet fail when executed on a specific platform. Causes may include:
 
-- Binary được build sai kiến trúc CPU.
-- Image thiếu manifest cho một platform đã tuyên bố hỗ trợ.
-- Runtime image không có dynamic loader hoặc shared library tương thích.
-- Khác biệt glibc/musl, ABI, syscall hoặc kernel feature.
-- Dependency native chỉ có artifact cho một số kiến trúc.
-- Ứng dụng giả định byte order, instruction set hoặc hành vi CPU cụ thể.
-- Khác biệt filesystem, network stack, cgroup hoặc runtime configuration của host.
-- Image Windows không tương thích phiên bản Windows host/container base.
+- Binaries compiled for the wrong CPU architecture.
+- Image lacking a manifest for a declared supported platform.
+- Runtime image missing a compatible dynamic loader or shared library.
+- Differences in glibc/musl, ABI, syscalls, or kernel features.
+- Native dependencies shipping artifacts only for certain architectures.
+- Applications assuming specific byte order, instruction sets, or CPU behavior.
+- Differences in host filesystem, network stack, cgroup, or runtime configuration.
+- Windows images incompatible with the Windows host/container base version.
 
-Mục tiêu kiểm thử là xác nhận artifact được phát hành có thể được pull, khởi chạy, vận hành và đáp ứng yêu cầu trên từng nền tảng đã công bố. Kết quả phải gắn với digest cụ thể để khi phát hành hoặc rollback có thể biết chính xác biến thể nào đã được kiểm chứng.
+Testing aims to verify that the published artifact can be pulled, started, operated, and meet requirements on every declared platform. Results must be tied to exact digests so releases or rollbacks know precisely which variants were verified.
 
-### 1.1. Phân biệt build, emulation và native test
+### 1.1. Distinguishing Builds, Emulation, and Native Tests
 
-| Hoạt động | Điều chứng minh | Điều chưa chứng minh |
+| Activity | What It Proves | What It Does Not Prove |
 |---|---|---|
-| Cross-build | Toolchain tạo được output cho target platform | Output chạy đúng trên host thật |
-| Build native | Builder chạy trên kiến trúc đích và tạo artifact | Ứng dụng hoạt động đúng trong runtime production |
-| Test bằng QEMU/emulation | Một số hành vi có thể chạy trong môi trường mô phỏng | Hiệu năng, timing, kernel behavior và mọi instruction giống native |
-| Test trên native runner | Artifact chạy trên CPU/OS thật của platform | Không tự chứng minh mọi biến thể host/kernel đều tương thích |
-| Production canary | Artifact hoạt động trong một phần môi trường production | Không tự bao phủ mọi region, node type hoặc tải cực đại |
+| Cross-build | Toolchain can produce output for target platform | Output runs properly on real hosts |
+| Native build | Builder runs on target architecture and creates artifact | Application works properly in production runtime |
+| QEMU/emulation testing | Certain behaviors execute in a simulated environment | Performance, timing, kernel behavior, and all instructions match native |
+| Native runner testing | Artifact runs on real CPU/OS for that platform | Does not automatically prove every host/kernel variant is compatible |
+| Production canary | Artifact operates in a slice of production | Does not automatically cover every region, node type, or peak load |
 
-Nên kết hợp kiểm tra manifest, native test, integration test và test trên môi trường triển khai đại diện. QEMU hữu ích để mở rộng khả năng test nhưng cần ghi rõ kết quả là emulated.
+Combine manifest verification, native tests, integration tests, and representative deployment environment tests. QEMU is helpful for expanding test coverage, yet results must be explicitly labeled as emulated.
 
-### 1.2. “Cùng artifact” nghĩa là gì với image đa nền tảng?
+### 1.2. What Does "The Same Artifact" Mean for Multi-Platform Images?
 
-Với image chỉ dành cho một platform, digest manifest thường xác định một image manifest cụ thể. Với image đa nền tảng, digest của OCI image index xác định tập manifest theo platform:
+For a single-platform image, the manifest digest identifies one specific image manifest. For a multi-platform image, the OCI image index digest identifies the collection of platform-specific manifests:
 
 ~~~text
 registry.example.com/team/orders-api@sha256:INDEX_DIGEST
@@ -53,13 +53,13 @@ registry.example.com/team/orders-api@sha256:INDEX_DIGEST
        layers A                layers B
 ~~~
 
-Hai host pull cùng index digest nhưng chọn child manifest khác nhau. Đây vẫn là cùng một release đa nền tảng đã được phát hành, nhưng không phải cùng một bộ byte layer. Vì vậy, hồ sơ test cần ghi index digest và child manifest digest mà runtime đã chọn.
+Two hosts pull the same index digest yet select different child manifests. This still represents the exact same published multi-platform release, though not the exact same layer bytes. Therefore, test records should log both the index digest and the child manifest digest chosen by the runtime.
 
-Không rebuild image riêng trong từng job test nếu mục tiêu là kiểm tra cùng artifact. Build một lần, push, lấy digest, sau đó mọi test job pull đúng digest đó.
+Do not rebuild the image separately inside each test job if the goal is verifying the same artifact. Build once, push, capture the digest, and have every test job pull that exact digest.
 
-## 2. Khai báo ma trận nền tảng hỗ trợ
+## 2. Declaring the Supported Platform Matrix
 
-Trước khi build, xác định rõ platform mà sản phẩm cam kết hỗ trợ. Với Linux container, platform thường có dạng:
+Before building, clearly define which platforms the product commits to supporting. For Linux containers, platforms typically take the form:
 
 ~~~text
 linux/amd64
@@ -67,37 +67,37 @@ linux/arm64
 linux/arm/v7
 ~~~
 
-Một số image có thể khai báo variant hoặc các thuộc tính platform khác. Không suy luận hỗ trợ chỉ từ kiến trúc CPU của runner. Cần xác định cả OS, architecture, variant, libc, runtime và yêu cầu kernel nếu chúng ảnh hưởng ứng dụng.
+Some images declare variants or additional platform attributes. Do not infer support solely from runner CPU architecture. Determine OS, architecture, variant, libc, runtime, and kernel requirements whenever they affect the application.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Platform công bố | Runner kiểm thử | Runtime/host cần chú ý |
+| Declared Platform | Test Runner | Runtime/Host Notes |
 |---|---|---|
-| linux/amd64 | Linux x86_64 native runner | Kernel, container runtime, cgroup và libc của image |
-| linux/arm64 | Linux ARM64 native runner | ARM64 CPU, kernel và dependency native |
-| linux/arm/v7 | ARMv7 native device/runner | Variant CPU, ABI và dependency 32-bit |
-| windows/amd64 | Windows container host phù hợp | Windows build/version và process/isolation mode |
+| linux/amd64 | Linux x86_64 native runner | Kernel, container runtime, cgroup, and image libc |
+| linux/arm64 | Linux ARM64 native runner | ARM64 CPU, kernel, and native dependencies |
+| linux/arm/v7 | ARMv7 native device/runner | CPU variant, ABI, and 32-bit dependencies |
+| windows/amd64 | Matching Windows container host | Windows build/version and process/isolation mode |
 
-Đây là ví dụ; chỉ liệt kê platform mà đội phát triển có khả năng build, test và hỗ trợ vận hành. Nếu không có runner native cho một platform, ghi rõ giới hạn và loại bằng chứng hiện có.
+This is illustrative; list only platforms the engineering team can build, test, and operationally support. If a native runner is unavailable for a platform, explicitly note the limitation and the type of evidence available.
 
-### 2.1. Không tuyên bố platform chỉ vì Buildx chấp nhận flag
+### 2.1. Do Not Claim a Platform Merely Because Buildx Accepts the Flag
 
-Lệnh buildx với danh sách platform có thể tạo manifest đa nền tảng nếu builder và Dockerfile hỗ trợ. Việc lệnh hoàn tất không chứng minh mọi dependency native có sẵn hoặc ứng dụng chạy đúng.
+Running buildx with a list of platforms can generate a multi-platform manifest if the builder and Dockerfile permit it. Command completion does not prove all native dependencies exist or that the application runs properly.
 
-Kiểm tra:
+Check:
 
-- Base image có manifest cho từng platform không.
-- Package repository có package tương ứng không.
-- Compiler và linker tạo đúng target architecture không.
-- Binary và shared library trong image cuối có cùng ABI tương thích không.
-- Runtime host hỗ trợ syscall và kernel feature mà ứng dụng cần không.
-- Các extension/plugin được đóng gói có binary cho mọi target không.
+- Whether base images have manifests for each platform.
+- Whether package repositories carry matching packages.
+- Whether compilers and linkers target the right architecture.
+- Whether binaries and shared libraries in the final image share a compatible ABI.
+- Whether runtime hosts support syscalls and kernel features required by the app.
+- Whether bundled extensions/plugins include binaries for every target.
 
-Nếu một platform chưa có dependency hoặc chưa có native test, không nên quảng bá nó như một platform đã được xác minh đầy đủ.
+If a platform lacks dependencies or native testing, do not promote it as fully verified.
 
-## 3. Build một lần và phát hành image index
+## 3. Build Once and Publish the Image Index
 
-Dùng Buildx để build và push image đa nền tảng:
+Use Buildx to build and push multi-platform images:
 
 ~~~bash
 docker buildx build \
@@ -107,35 +107,35 @@ docker buildx build \
   .
 ~~~
 
-Sau khi push, lấy digest từ kết quả build hoặc truy vấn registry. Lưu digest đầy đủ của image index làm định danh release. Không dùng tag mutable trong các test job sau đó.
+After pushing, extract the digest from build output or query the registry. Save the full image index digest as the release identifier. Do not use mutable tags in subsequent test jobs.
 
-### 3.1. Xem các platform trong image
+### 3.1. Viewing Platforms Inside an Image
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/orders-api:1.4.2
 ~~~
 
-Lệnh hiển thị digest và các platform được công bố. Sau khi có digest, truy vấn trực tiếp:
+This displays the digest and published platforms. Once you have the digest, query it directly:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/orders-api@sha256:INDEX_DIGEST
 ~~~
 
-Kiểm tra danh sách manifest con, architecture, OS và variant. Nếu một platform bị thiếu, build/push release chưa đáp ứng ma trận hỗ trợ.
+Check the list of child manifests, architecture, OS, and variant. If a platform is missing, the build/push release fails the support matrix.
 
-### 3.2. Không test bằng tag có thể thay đổi
+### 3.2. Do Not Test Using Mutable Tags
 
-Tag 1.4.2 có thể bị ghi đè nếu registry policy cho phép. Test job cần nhận digest được pipeline build tạo ra:
+Tag 1.4.2 could be overwritten if registry policies allow it. Test jobs should receive the digest produced by the build pipeline:
 
 ~~~text
 IMAGE=registry.example.com/team/orders-api@sha256:INDEX_DIGEST
 ~~~
 
-Lưu giá trị này như output bất biến của build job hoặc release artifact. Test job không nên tự resolve tag lần nữa vì tag có thể đã đổi giữa build và test.
+Store this value as an immutable output of the build job or release artifact. Test jobs should not re-resolve tags because tags may change between build and test.
 
-### 3.3. Ghi metadata nguồn và build
+### 3.3. Recording Source and Build Metadata
 
-Gắn OCI labels như source revision và version giúp truy vết:
+Attaching OCI labels like source revision and version aids traceability:
 
 ~~~bash
 docker buildx build \
@@ -147,25 +147,25 @@ docker buildx build \
   .
 ~~~
 
-Labels là metadata tự khai báo, không thay thế provenance hoặc chữ ký. Lưu commit, pipeline run ID, builder version, base image digest, build parameters không nhạy cảm và output digest cùng nhau.
+Labels are self-declared metadata, not substitutes for provenance or signatures. Store commit, pipeline run ID, builder version, base image digest, non-sensitive build parameters, and output digest together.
 
-## 4. Kiểm tra manifest và image thực tế theo platform
+## 4. Inspecting Actual Manifests and Images per Platform
 
-Trên từng runner native, pull cùng index digest:
+On each native runner, pull the exact same index digest:
 
 ~~~bash
 docker pull --platform linux/amd64 registry.example.com/team/orders-api@sha256:INDEX_DIGEST
 ~~~
 
-Trên runner ARM64:
+On an ARM64 runner:
 
 ~~~bash
 docker pull --platform linux/arm64 registry.example.com/team/orders-api@sha256:INDEX_DIGEST
 ~~~
 
-Docker chọn manifest con phù hợp với platform được chỉ định, nếu index có entry tương ứng. Nếu manifest không tồn tại hoặc không tương thích, pull có thể thất bại.
+Docker selects the child manifest matching the specified platform if the index contains a corresponding entry. If the manifest is missing or incompatible, the pull can fail.
 
-### 4.1. Kiểm tra platform trên runner
+### 4.1. Checking Runner Platform
 
 ~~~bash
 docker info --format 'os={{.OSType}} arch={{.Architecture}}'
@@ -173,33 +173,33 @@ uname -s
 uname -m
 ~~~
 
-docker info mô tả daemon; uname mô tả kernel của môi trường đang chạy lệnh. Trong runner có containerized job hoặc remote Docker daemon, hai môi trường có thể không giống nhau. Cần ghi identity của Docker context/daemon và host runner.
+docker info describes the daemon; uname describes the kernel of the environment executing the command. On runners using containerized jobs or remote Docker daemons, these two environments can differ. Record both the Docker context/daemon identity and the host runner identity.
 
-### 4.2. Kiểm tra image config
+### 4.2. Checking Image Config
 
 ~~~bash
 docker image inspect --format 'id={{.Id}} os={{.Os}} arch={{.Architecture}} variant={{.Variant}} repo_digests={{json .RepoDigests}}' registry.example.com/team/orders-api@sha256:INDEX_DIGEST
 ~~~
 
-Output cho biết image ID/config digest và platform của image cục bộ được chọn. RepoDigests có thể chứa digest của manifest được pull hoặc tham chiếu registry tùy cách Docker lưu metadata và phiên bản. Giữ nguyên output, không suy ra index digest và child manifest digest là cùng một giá trị.
+Output reports the image ID/config digest and platform of the selected local image. RepoDigests may show the pulled manifest digest or registry reference depending on how Docker stores metadata and version. Keep raw output intact; do not assume index digest and child manifest digest are equal.
 
-### 4.3. Xác minh digest của child manifest
+### 4.3. Verifying Child Manifest Digests
 
-docker buildx imagetools inspect hiển thị digest của index và các manifest con. Có thể dùng công cụ OCI/registry phù hợp để truy vấn manifest cho đúng platform. Ghi:
+docker buildx imagetools inspect prints the index digest and child manifests. Compatible OCI/registry tools can also query manifests for exact platforms. Record:
 
-- Index digest dùng trong deployment.
-- Platform được yêu cầu trên runner.
-- Child manifest digest được chọn.
-- Image config digest/Image ID từ Docker Engine.
-- OS, architecture và variant thực tế.
+- Index digest used in deployment.
+- Requested platform on the runner.
+- Selected child manifest digest.
+- Image config digest/Image ID from Docker Engine.
+- Actual OS, architecture, and variant.
 
-Đây là chuỗi bằng chứng giúp nối release đa nền tảng với image mà host đã chạy.
+This forms an evidence chain linking the multi-platform release to the exact image each host executed.
 
-## 5. Test trên native runner
+## 5. Testing on Native Runners
 
-Native runner là máy có CPU architecture và OS thực tế của platform cần xác minh. Nếu sản phẩm tuyên bố hỗ trợ linux/arm64, ít nhất một job kiểm thử cần chạy trên Linux ARM64 native environment có container runtime tương thích.
+A native runner is a machine with the actual CPU architecture and OS of the platform being verified. If a product declares support for linux/arm64, at least one test job should run on a native Linux ARM64 environment with a compatible container runtime.
 
-Một matrix CI có thể gồm:
+A CI matrix might look like:
 
 ~~~yaml
 strategy:
@@ -212,19 +212,19 @@ strategy:
         runner: ubuntu-arm64
 ~~~
 
-Tên runner chỉ là ví dụ; thay bằng label runner thật của nền tảng CI. Không giả định ubuntu-latest có thể chạy native mọi kiến trúc.
+Runner names are illustrative; substitute your CI platform's real runner labels. Do not assume ubuntu-latest natively runs all architectures.
 
-### 5.1. Pull cùng digest trong từng job
+### 5.1. Pulling the Same Digest in Each Job
 
-Mỗi job nhận cùng biến IMAGE chứa index digest:
+Each job receives the same IMAGE variable containing the index digest:
 
 ~~~bash
 docker pull --platform "$TARGET_PLATFORM" "$IMAGE"
 ~~~
 
-Sau đó ghi lại image config digest, platform và manifest con. Không chạy docker build trong test job nếu cần bảo đảm mọi platform kiểm thử cùng một release artifact.
+Then log the image config digest, platform, and child manifest. Never run docker build inside test jobs when verifying that all platforms test the exact same release artifact.
 
-### 5.2. Chạy smoke test
+### 5.2. Running Smoke Tests
 
 ~~~bash
 docker run --rm \
@@ -233,20 +233,20 @@ docker run --rm \
   --version
 ~~~
 
-Ví dụ này giả định ứng dụng hỗ trợ đối số --version. Thay bằng lệnh kiểm tra thực tế của ứng dụng. Nếu image dùng ENTRYPOINT cố định và không hỗ trợ override theo cách trên, chạy container theo cấu hình mặc định và kiểm tra endpoint health.
+This example assumes the application accepts --version. Substitute an actual application check command. If the image uses a fixed ENTRYPOINT incompatible with overriding arguments this way, start the container with its default config and probe its health endpoint.
 
-### 5.3. Kiểm tra ứng dụng khởi động và dừng
+### 5.3. Verifying Startup and Shutdown
 
-Kiểm tra:
+Verify:
 
-- Container khởi động với user và command dự kiến.
-- Ứng dụng mở đúng port và bind đúng interface.
-- Health/readiness đạt yêu cầu trong thời gian giới hạn.
-- SIGTERM được xử lý và ứng dụng shutdown có kiểm soát.
-- Exit code phản ánh kết quả.
-- Không có restart loop hoặc lỗi loader/library.
+- Container starts with the expected user and command.
+- Application binds the right ports and interfaces.
+- Health/readiness checks pass within timeout limits.
+- SIGTERM is handled and the application shuts down cleanly.
+- Exit code reflects actual status.
+- No restart loops or loader/library errors occur.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --name platform-smoke "$IMAGE"
@@ -257,159 +257,159 @@ docker inspect -f '{{.State.ExitCode}}' platform-smoke
 docker rm platform-smoke
 ~~~
 
-Trong pipeline thực tế, đặt timeout và cleanup bằng trap hoặc cơ chế CI always() để container không tồn tại sau khi job thất bại. Lệnh trên là khung minh họa; cần cấu hình port, environment và volume phù hợp ứng dụng.
+In production pipelines, enforce timeouts and clean up using trap or CI always() blocks so containers are not left behind when jobs fail. The commands above are an illustrative scaffold; configure ports, environment variables, and volumes suited to your app.
 
-## 6. Kiểm thử chức năng và integration trên từng platform
+## 6. Functional and Integration Testing per Platform
 
-Smoke test chỉ chứng minh ứng dụng có thể khởi động và vượt qua một kiểm tra ngắn. Bộ test cho mỗi platform nên bao gồm:
+Smoke tests only confirm the app can start and pass a quick check. Each platform's test suite should cover:
 
-- Unit/integration test của ứng dụng trong container.
-- Kiểm tra kết nối database, cache, message broker và dịch vụ ngoài.
-- Kiểm tra TLS, CA certificate và DNS.
-- Đọc/ghi file vào filesystem và volume.
-- Kiểm tra permission, UID/GID và user không đặc quyền.
-- Kiểm tra network mode và port binding cần thiết.
-- Kiểm tra signal, child process và graceful shutdown.
-- Kiểm tra resource limits và hành vi khi thiếu CPU/memory.
-- Kiểm tra health/readiness và log.
-- Kiểm tra hành vi dưới tải đại diện nếu platform có đặc tính hiệu năng khác.
+- Application unit/integration tests inside the container.
+- Connectivity checks to databases, caches, message brokers, and external services.
+- TLS, CA certificates, and DNS checks.
+- File reads/writes to filesystems and volumes.
+- Permissions, UID/GID, and unprivileged user checks.
+- Network modes and required port bindings.
+- Signal handling, child processes, and graceful shutdown.
+- Resource limits and behavior under CPU/memory pressure.
+- Health/readiness probes and logging.
+- Behavior under representative load when platforms have differing performance characteristics.
 
-Test suite cần chạy trên image đã pull từ digest, không chạy trực tiếp binary trong workspace của runner rồi suy ra container image tương thích.
+The test suite must run against the image pulled by digest, not by executing binaries directly in the runner workspace and assuming the container image behaves identically.
 
-### 6.1. Test dependency native
+### 6.1. Testing Native Dependencies
 
-Các dependency như OpenSSL, database driver, image codec, compression library, browser engine hoặc extension C/C++ có thể khác theo platform. Kiểm tra:
+Dependencies such as OpenSSL, database drivers, image codecs, compression libraries, browser engines, or C/C++ extensions can vary across platforms. Check:
 
-- Package thực sự có trong image.
-- Dynamic loader và shared library được tìm thấy.
-- Plugin hoặc native extension được build đúng architecture.
-- Version và ABI tương thích.
-- Không có fallback âm thầm sang implementation không được hỗ trợ.
+- Packages actually exist inside the image.
+- Dynamic loaders and shared libraries resolve.
+- Plugins or native extensions are compiled for the right architecture.
+- Versions and ABIs are compatible.
+- No silent fallback to unsupported implementations occurs.
 
-### 6.2. Test filesystem và quyền
+### 6.2. Testing Filesystems and Permissions
 
-Filesystem behavior có thể khác theo host, storage driver và OS. Kiểm tra:
+Filesystem behavior can differ across hosts, storage drivers, and OSes. Verify:
 
-- Case sensitivity của path nếu ứng dụng phụ thuộc.
-- File permission, ownership và UID/GID.
-- Symlink và hard link theo nhu cầu.
-- Atomic rename và locking.
-- Read-only root filesystem nếu sản phẩm yêu cầu.
-- Volume và bind mount trên runtime đích.
+- Path case sensitivity if the app relies on it.
+- File permissions, ownership, and UID/GID.
+- Symlinks and hard links as needed.
+- Atomic renames and file locking.
+- Read-only root filesystems if required by product policy.
+- Volumes and bind mounts on the target runtime.
 
-Không chỉ test filesystem của image layer. Production thường mount volume hoặc bind mount và có thể thay đổi quyền/behavior.
+Do not test only image-layer filesystems. Production frequently attaches volumes or bind mounts that change permissions and semantics.
 
-### 6.3. Test network và TLS
+### 6.3. Testing Networking and TLS
 
-Kiểm tra DNS resolution, outbound connection, port binding, IPv4/IPv6 nếu được hỗ trợ, proxy environment, TLS handshake và CA bundle. Nếu platform có chính sách network hoặc kernel khác, chạy integration test trong môi trường đại diện.
+Check DNS resolution, outbound connections, port binding, IPv4/IPv6 if supported, proxy settings, TLS handshakes, and CA bundles. When platforms use different network policies or kernels, run integration tests in representative environments.
 
-Không đóng gói private key hoặc production secret vào test image. Dùng test credential có scope tối thiểu và được cấp từ secret manager của CI.
+Never bake private keys or production secrets into test images. Use least-privilege test credentials injected from CI secret managers.
 
-## 7. QEMU và emulation: dùng đúng mục đích
+## 7. QEMU and Emulation: Using Them Properly
 
-QEMU user-mode emulation và binfmt_misc có thể cho phép chạy executable khác architecture trên host. Buildx thường dùng emulation cho một số build stage khi builder không có native worker tương ứng.
+QEMU user-mode emulation and binfmt_misc allow executing cross-architecture executables on a host. Buildx often uses emulation for build stages when the builder lacks a matching native worker.
 
-Emulation hữu ích khi:
+Emulation is useful for:
 
-- Chạy smoke test nhanh cho target platform chưa có runner.
-- Kiểm tra binary có khởi động cơ bản hay không.
-- Thực hiện một số bước build cross-platform.
-- Mở rộng kiểm tra sớm trước khi native runner sẵn sàng.
+- Running quick smoke tests for target platforms lacking runners.
+- Checking basic binary startup.
+- Running specific cross-platform build steps.
+- Expanding early checks before native runners are ready.
 
-Nhưng emulation có giới hạn:
+However, emulation has limits:
 
-- Hiệu năng và timing khác native.
-- Một số syscall, instruction hoặc kernel interaction có thể không phản ánh host thật.
-- Test concurrency, memory pressure và I/O có thể cho kết quả khác.
-- Một số phần mềm phát hiện môi trường ảo hóa hoặc phụ thuộc instruction đặc thù.
-- QEMU không mô phỏng đầy đủ phiên bản kernel và driver của mọi host.
+- Performance and timing differ from native hardware.
+- Certain syscalls, instructions, or kernel interactions may not mirror real hosts.
+- Concurrency, memory pressure, and I/O tests can behave differently.
+- Some software detects virtualization or depends on specialized instructions.
+- QEMU does not fully simulate every host's kernel version and drivers.
 
-Vì vậy, đánh dấu rõ test là emulated hoặc native. Nếu sản phẩm tuyên bố hỗ trợ platform production quan trọng, phải có native evidence theo chính sách phát hành.
+Therefore, explicitly mark tests as emulated or native. If a product claims support for critical production platforms, require native evidence per release policy.
 
-### 7.1. Phân biệt target build và runtime host
+### 7.1. Distinguishing Target Builds from Runtime Hosts
 
-Lệnh build:
+Build command:
 
 ~~~bash
 docker buildx build --platform linux/arm64 -t orders-api:arm64 .
 ~~~
 
-chỉ yêu cầu tạo artifact target ARM64. Nếu builder đang chạy trên amd64, việc build có thể dùng cross-compiler hoặc QEMU cho build stage. Nó không chứng minh image đã chạy trên ARM64 host.
+only requests creating an ARM64 target artifact. If the builder runs on amd64, the build may use a cross-compiler or QEMU for build stages. It does not prove the image actually ran on an ARM64 host.
 
-### 7.2. Ghi nhận môi trường emulation
+### 7.2. Recording Emulation Environments
 
-Nếu dùng emulation, ghi:
+When emulation is used, record:
 
-- QEMU version hoặc image/tool version.
-- binfmt handler nếu liên quan.
+- QEMU version or image/tool version.
+- binfmt handler if relevant.
 - Host architecture.
 - Target platform.
-- BuildKit version và builder driver.
-- Test suite và phần nào bị giới hạn.
+- BuildKit version and builder driver.
+- Test suite executed and which portions are limited.
 
-Không gộp kết quả QEMU và native vào cùng một nhãn pass mà không phân biệt.
+Do not lump QEMU and native results under one undifferentiated pass label.
 
-## 8. Khác biệt OS và kernel
+## 8. OS and Kernel Differences
 
-OCI platform mô tả OS và architecture của image, nhưng container dùng kernel của host theo mô hình container runtime. Với Linux container, image filesystem không mang theo một kernel Linux riêng. Vì vậy, cùng image có thể chịu ảnh hưởng của kernel version, syscall, cgroup, security module và runtime configuration trên host.
+OCI platforms specify image OS and architecture, yet containers share the host kernel per container runtime design. For Linux containers, the image filesystem does not carry a separate Linux kernel. Thus, the same image can be affected by kernel versions, syscalls, cgroups, security modules, and host runtime settings.
 
-### 8.1. Linux kernel compatibility
+### 8.1. Linux Kernel Compatibility
 
-Kiểm tra các yêu cầu:
+Verify requirements:
 
-- Kernel version tối thiểu của ứng dụng hoặc runtime.
-- Syscall cần thiết và feature flags.
-- cgroup v1/v2 và controller được bật.
-- Namespaces, seccomp, AppArmor hoặc SELinux policy.
-- Filesystem/storage driver và mount options.
-- CPU features và instruction set.
+- Minimum kernel version required by the app or runtime.
+- Required syscalls and feature flags.
+- cgroup v1/v2 and enabled controllers.
+- Namespaces, seccomp, AppArmor, or SELinux policies.
+- Filesystem/storage drivers and mount options.
+- CPU features and instruction sets.
 
-Nếu ứng dụng cần một syscall hoặc kernel feature mới, image build thành công không bảo đảm host cũ có thể chạy.
+If an app requires a new syscall or kernel feature, a successful image build does not guarantee older hosts can run it.
 
-### 8.2. Windows containers
+### 8.2. Windows Containers
 
-Windows container có yêu cầu tương thích giữa image base version và Windows host. Process isolation và Hyper-V isolation có đặc điểm khác nhau; không nên áp dụng giả định Linux container rằng mọi host kernel tương thích với mọi image.
+Windows containers enforce compatibility rules between base image versions and Windows hosts. Process isolation and Hyper-V isolation have distinct traits; do not carry over the Linux assumption that any host kernel supports any image.
 
-Nếu tuyên bố hỗ trợ Windows containers:
+When claiming Windows container support:
 
-- Ghi Windows base image version/build.
-- Ghi host Windows version/build đã test.
-- Xác định process isolation hay Hyper-V isolation.
-- Kiểm tra runtime và container mode.
-- Test trên host Windows tương ứng với môi trường khách hàng.
+- Record the tested Windows base image version/build.
+- Record the tested host Windows version/build.
+- Specify process isolation vs. Hyper-V isolation.
+- Check runtime and container mode.
+- Test on Windows hosts matching customer/production environments.
 
-Không coi windows/amd64 là mô tả đủ chi tiết cho mọi compatibility requirement của Windows container.
+Do not treat windows/amd64 as sufficient detail for all Windows container compatibility requirements.
 
-## 9. Kiểm thử resource và hiệu năng theo platform
+## 9. Resource and Performance Testing per Platform
 
-Các platform có thể khác CPU frequency, core count, memory bandwidth, storage và network. Không so sánh số liệu hiệu năng giữa hai kiến trúc nếu chưa chuẩn hóa môi trường.
+Platforms can differ in CPU clock speeds, core counts, memory bandwidth, storage, and networking. Do not compare raw performance numbers across architectures without normalizing environments.
 
-Nên đo:
+Measure:
 
-- Thời gian khởi động và readiness.
-- CPU utilization và throttling.
-- Memory working set, peak memory và OOM behavior.
-- Throughput và latency p50/p95/p99.
-- Disk I/O, fsync và volume behavior.
-- Network throughput và connection handling.
-- Garbage collection hoặc runtime pause nếu ứng dụng có.
-- Hiệu quả khi chạy dưới resource limit production.
+- Startup and readiness duration.
+- CPU utilization and throttling.
+- Memory working set, peak memory, and OOM behavior.
+- Throughput and p50/p95/p99 latencies.
+- Disk I/O, fsync, and volume behavior.
+- Network throughput and connection handling.
+- Garbage collection or runtime pauses if applicable.
+- Behavior under production resource limits.
 
-Thiết lập baseline riêng cho mỗi platform. Mục tiêu tương thích có thể yêu cầu cùng kết quả chức năng nhưng ngưỡng hiệu năng khác nhau theo phần cứng.
+Establish separate baselines per platform. Compatibility targets may require identical functional correctness while hardware determines distinct performance thresholds.
 
-### 9.1. Kiểm tra CPU feature
+### 9.1. Checking CPU Features
 
-Một binary có thể được build với instruction set mới hơn khả năng của một số CPU trong cùng architecture family. Nếu build tối ưu cho host builder cụ thể, artifact có thể lỗi illegal instruction trên CPU cũ hơn.
+A binary may be compiled requiring newer instruction sets than some CPUs in that architecture family support. Optimizing builds for a specific builder host can cause illegal instruction failures on older CPUs.
 
-Build theo baseline CPU được hỗ trợ, hoặc phát hành các variant có yêu cầu CPU rõ ràng. Test trên ít nhất một CPU đại diện cho mức thấp nhất trong ma trận hỗ trợ.
+Compile targeting the supported baseline CPU, or publish variants with explicit CPU requirements. Test on at least one CPU representing the lowest baseline in your support matrix.
 
-### 9.2. Memory và cgroup
+### 9.2. Memory and cgroups
 
-Kiểm tra container dưới memory limit và CPU quota tương tự production. Kernel/cgroup version có thể ảnh hưởng cách runtime báo cáo và áp dụng resource. Kiểm tra cả memory limit, OOM event, CPU throttling và process count nếu ứng dụng nhạy với chúng.
+Test containers under memory limits and CPU quotas matching production. Kernel/cgroup versions affect how runtimes report and enforce resources. Verify memory limits, OOM events, CPU throttling, and process counts if your app is sensitive to them.
 
-## 10. CI matrix kiểm thử cùng digest
+## 10. CI Matrix Testing the Same Digest
 
-Một pipeline nên tách build job khỏi test matrix:
+A pipeline should decouple the build job from the test matrix:
 
 ~~~text
                  Build once
@@ -436,9 +436,9 @@ Một pipeline nên tách build job khỏi test matrix:
              Release/promotion gate
 ~~~
 
-### 10.1. Build job
+### 10.1. Build Job
 
-Build một lần:
+Build once:
 
 ~~~bash
 docker buildx build \
@@ -449,53 +449,53 @@ docker buildx build \
   .
 ~~~
 
-Lấy index digest từ metadata hoặc registry, kiểm tra manifest index và publish output IMAGE_REF cho các job test. File metadata có thể chứa thông tin build; bảo vệ theo policy.
+Extract the index digest from metadata or the registry, verify the manifest index, and publish the IMAGE_REF output to test jobs. Metadata files may contain build info; protect them per policy.
 
-### 10.2. Test job theo matrix
+### 10.2. Matrix Test Jobs
 
-Mỗi job:
+Each job:
 
-1. Chạy trên runner native được gán platform.
-2. Đọc cùng IMAGE_REF đã được build job phát hành.
-3. Pull với --platform cụ thể.
-4. Ghi child manifest digest, image ID và host identity.
-5. Chạy smoke, integration, security và resource tests.
-6. Lưu log/test report gắn với commit, run ID, index digest và platform.
-7. Trả kết quả pass/fail cùng bằng chứng.
+1. Runs on a native runner assigned to that platform.
+2. Reads the exact IMAGE_REF published by the build job.
+3. Pulls with the explicit --platform.
+4. Logs child manifest digest, image ID, and host identity.
+5. Runs smoke, integration, security, and resource tests.
+6. Stores logs/test reports linked to commit, run ID, index digest, and platform.
+7. Returns pass/fail status along with evidence.
 
-Không build lại trong test job. Nếu test job rebuild, nó đang kiểm thử artifact khác và không còn chứng minh release digest đã push.
+Never rebuild inside test jobs. If a test job rebuilds, it is testing a different artifact and no longer validates the pushed release digest.
 
-### 10.3. Aggregate và promotion gate
+### 10.3. Aggregation and Promotion Gate
 
-Release chỉ được promote khi tất cả platform bắt buộc đạt policy. Có thể định nghĩa:
+A release is promoted only when all required platforms pass policy. You can define:
 
-| Platform | Loại runner | Test bắt buộc | Kết quả |
+| Platform | Runner Type | Required Tests | Result |
 |---|---|---|---|
 | linux/amd64 | Native | Smoke, integration, security, resource | PASS/FAIL |
 | linux/arm64 | Native | Smoke, integration, security, resource | PASS/FAIL |
-| linux/arm/v7 | Native hoặc emulated theo policy | Smoke và test phù hợp | PASS/FAIL/WAIVED |
+| linux/arm/v7 | Native or emulated per policy | Smoke and suitable tests | PASS/FAIL/WAIVED |
 
-Không đánh dấu toàn bộ release PASS nếu một platform bắt buộc chưa có kết quả. Nếu có waiver, ghi người phê duyệt, phạm vi, lý do và thời hạn.
+Never mark an entire release PASS if a required platform lacks results. Any waiver must record approver, scope, justification, and expiration.
 
-## 11. Lưu bằng chứng kiểm thử
+## 11. Storing Test Evidence
 
-Một test result có thể tái kiểm chứng cần gắn với:
+Auditable test results should link to:
 
-- Release ID và source commit.
+- Release ID and source commit.
 - OCI index digest.
-- Platform được yêu cầu.
-- Child manifest digest được chọn.
+- Requested platform.
+- Selected child manifest digest.
 - Docker image ID/config digest.
-- Runner/host identity và architecture thực tế.
+- Runner/host identity and actual architecture.
 - OS/kernel version.
-- Docker Engine/containerd/BuildKit version khi liên quan.
+- Docker Engine/containerd/BuildKit versions when relevant.
 - QEMU/emulation status.
-- Test suite version và test command.
-- Thời gian bắt đầu/kết thúc.
-- Test report, log đã sanitize và exit status.
-- Kết quả scan, SBOM và policy gate.
+- Test suite version and test command.
+- Start/end timestamps.
+- Test report, sanitized logs, and exit status.
+- Scan results, SBOM, and policy gate outcomes.
 
-Ví dụ hồ sơ:
+Example record:
 
 ~~~yaml
 release: orders-api-1.4.2
@@ -520,85 +520,85 @@ platform_test:
     report: reports/arm64.xml
 ~~~
 
-Đây là cấu trúc minh họa; thay mọi giá trị mẫu bằng digest, runner và kết quả thật. Không ghi secret hoặc toàn bộ environment vào report.
+This structure is illustrative; replace all sample values with real digests, runners, and outcomes. Never write secrets or full environments into reports.
 
-### 11.1. Bảo toàn test report
+### 11.1. Preserving Test Reports
 
-Lưu report XML/JSON, log, exit code và metadata trong artifact store có retention. Tạo checksum cho report nếu cần bảo đảm toàn vẹn. Giữ mapping từ report tới job ID, commit và digest.
+Store XML/JSON reports, logs, exit codes, and metadata in an artifact store with retention policies. Compute checksums for reports if integrity verification is required. Maintain mappings from reports to job IDs, commits, and digests.
 
-### 11.2. Không chỉ lưu chữ PASS
+### 11.2. Never Store Only the Word PASS
 
-Một dòng PASS không đủ để tái kiểm chứng. Lưu test suite version, command, environment, platform, image digest và runner identity. Nếu test được chạy qua emulator, phải ghi rõ để người xem không nhầm với native.
+A bare PASS string is insufficient for auditing. Store test suite versions, commands, environments, platforms, image digests, and runner identities. If tests ran under an emulator, state so explicitly so readers do not mistake them for native runs.
 
-## 12. Bảo mật khi kiểm thử đa nền tảng
+## 12. Security in Multi-Platform Testing
 
-Test job có thể pull image private và truy cập dependency/service test. Hạn chế quyền:
+Test jobs may pull private images and reach test dependencies/services. Enforce least privilege:
 
-- Dùng registry credential chỉ có quyền pull trong test job.
-- Không cấp quyền push release image cho runner test nếu không cần.
-- Dùng secret test có scope nhỏ và thời hạn ngắn.
-- Không cache credential trong workspace hoặc cache package.
-- Sanitize log và report trước khi lưu.
-- Chạy image với user và security profile gần production.
-- Không bật privileged chỉ để làm test pass nếu workload không yêu cầu.
-- Cô lập test environment và dữ liệu giữa các platform job.
+- Use pull-only registry credentials inside test jobs.
+- Do not grant release-image push permissions to test runners unnecessarily.
+- Use narrowly scoped, short-lived test secrets.
+- Do not persist credentials inside workspaces or package caches.
+- Sanitize logs and reports before archiving.
+- Run images under users and security profiles resembling production.
+- Do not enable privileged mode merely to make tests pass when the workload does not require it.
+- Isolate test environments and data between platform jobs.
 
-Nếu runner native là máy vật lý dùng chung, dọn container, volume và file tạm sau job. Không để một job thay đổi môi trường làm ảnh hưởng job sau.
+If native runners are shared physical machines, clean up containers, volumes, and temp files after each job. Prevent one job from mutating host state and affecting subsequent jobs.
 
-## 13. Những lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Buildx build pass nhưng ARM64 runtime fail | Chưa test trên native ARM64 hoặc thiếu dependency | Pull cùng digest và test trên ARM64 runner |
-| Không tìm thấy manifest cho platform | Index thiếu entry hoặc sai platform string | Kiểm tra imagetools inspect và build target |
-| Test job chạy image mới hơn build job | Job pull tag mutable thay vì digest | Truyền digest bất biến giữa các job |
-| AMD64 pass nhưng ARM64 fail ở native library | Dependency không có variant hoặc ABI khác | Kiểm tra package, loader và shared library theo platform |
-| QEMU pass nhưng thiết bị thật fail | Emulation không phản ánh CPU/kernel/timing thật | Bổ sung native test trên platform hỗ trợ |
-| Image index digest giống nhưng image ID khác | Platform manifest/config khác nhau | Lưu index digest và child manifest/image ID riêng |
-| Container khởi động nhưng test API fail | Smoke test chưa kiểm tra dependency/behavior | Thêm integration và readiness tests |
-| Performance khác nhiều giữa platform | CPU, memory, I/O hoặc compiler target khác | Baseline riêng, chuẩn hóa runner và đo profiling |
-| Windows container không chạy trên host | Host/image version hoặc isolation mode không tương thích | Kiểm tra Windows build và container mode |
-| Clean runner không pull được image | Registry auth hoặc network dependency | Cấu hình pull-only credential và kiểm tra connectivity |
-| Test report không truy được artifact | Thiếu mapping digest/run ID/platform | Gắn metadata release vào mọi report |
+| Buildx build passes yet ARM64 runtime fails | Untested on native ARM64 or missing dependency | Pull exact digest and test on an ARM64 runner |
+| No manifest found for platform | Index missing entry or wrong platform string | Run imagetools inspect and fix build targets |
+| Test job runs newer image than build job | Job pulled mutable tag instead of digest | Pass immutable digest across jobs |
+| AMD64 passes while ARM64 fails on native library | Dependency lacks variant or ABI differs | Check packages, loader, and shared libraries per platform |
+| QEMU passes yet real device fails | Emulation differs from real CPU/kernel/timing | Add native tests on supported platforms |
+| Same index digest yet different image IDs | Platform manifests/configs differ | Record index digest alongside per-platform child manifest/image IDs |
+| Container starts yet API tests fail | Smoke test missed dependencies/behavior | Add integration and readiness tests |
+| Performance varies widely across platforms | CPU, memory, I/O, or compiler targets differ | Establish per-platform baselines, standardize runners, and profile |
+| Windows container fails on host | Incompatible host/image version or isolation mode | Check Windows build and container mode |
+| Clean runner cannot pull image | Registry auth or network connectivity issue | Configure pull-only credentials and verify connectivity |
+| Test report cannot trace back to artifact | Missing digest/run ID/platform mapping | Attach release metadata to every report |
 
-## 14. Quy trình kiểm thử artifact theo ma trận hỗ trợ
+## 14. Workflow for Testing Artifacts Across the Support Matrix
 
-1. Công bố ma trận OS, architecture, variant và runtime được hỗ trợ.
-2. Chọn native runner hoặc thiết bị đại diện cho từng platform.
-3. Build image đa nền tảng một lần và push lên registry.
-4. Lấy index digest và kiểm tra manifest list.
-5. Phát hành cùng digest cho mọi test job.
-6. Mỗi runner pull đúng platform từ index digest.
-7. Ghi child manifest digest, image ID và host identity.
-8. Chạy smoke test, startup/shutdown và health check.
-9. Chạy integration test với dependency và storage/network.
-10. Chạy security/resource test theo cấu hình production.
-11. Dùng QEMU chỉ cho phần test được chấp nhận là emulated.
-12. Tổng hợp report theo platform và áp dụng promotion gate.
-13. Lưu test evidence gắn với release digest.
-14. Chỉ promote release khi tất cả platform bắt buộc đạt policy hoặc có waiver được duyệt.
+1. Publish the supported matrix of OSes, architectures, variants, and runtimes.
+2. Assign native runners or representative devices for each platform.
+3. Build the multi-platform image once and push to the registry.
+4. Capture the index digest and inspect the manifest list.
+5. Pass that exact digest to all test jobs.
+6. Have each runner pull its matching platform from the index digest.
+7. Log child manifest digest, image ID, and host identity.
+8. Run smoke tests, startup/shutdown checks, and health probes.
+9. Run integration tests against dependencies and storage/networking.
+10. Run security/resource tests under production-like configs.
+11. Use QEMU only for test portions explicitly accepted as emulated.
+12. Aggregate per-platform reports and evaluate the promotion gate.
+13. Archive test evidence linked to the release digest.
+14. Promote the release only when all required platforms pass policy or hold approved waivers.
 
-## 15. Checklist trước khi tuyên bố hỗ trợ platform
+## 15. Pre-Declaration Platform Support Checklist
 
-- Platform được khai báo rõ OS, architecture và variant.
-- Base image và dependency có manifest/package tương ứng.
-- Binary, loader, libc và shared library tương thích.
-- Image index chứa đúng manifest cho từng platform công bố.
-- Test job pull cùng index digest đã phát hành.
-- Mỗi platform quan trọng có native runner hoặc waiver được ghi nhận.
-- Test không rebuild artifact riêng trong từng job.
-- Smoke, integration, filesystem, network, TLS và shutdown được kiểm tra.
-- Resource test dùng giới hạn gần production.
-- QEMU/emulation được phân biệt rõ với native test.
-- Child manifest digest và image ID được ghi cho từng platform.
-- Runner identity, OS/kernel và runtime version được lưu.
-- Test report gắn với source commit, release ID và digest.
-- Security scan/SBOM/provenance áp dụng cho đúng artifact.
-- Release gate không bỏ qua platform bắt buộc bị fail hoặc chưa test.
-- Có quy trình tái chạy test trên cùng digest để điều tra.
+- Platforms explicitly specify OS, architecture, and variant.
+- Base images and dependencies have matching manifests/packages.
+- Binaries, loaders, libc, and shared libraries are compatible.
+- Image index includes exact manifests for every declared platform.
+- Test jobs pull the exact published index digest.
+- Every critical platform has a native runner or documented waiver.
+- Tests do not rebuild artifacts independently in each job.
+- Smoke, integration, filesystem, networking, TLS, and shutdown are verified.
+- Resource tests apply limits near production values.
+- QEMU/emulation is clearly distinguished from native testing.
+- Child manifest digests and image IDs are recorded per platform.
+- Runner identity, OS/kernel, and runtime versions are preserved.
+- Test reports link to source commit, release ID, and digest.
+- Security scans/SBOMs/provenance apply to the exact artifacts.
+- Release gate never skips failed or untested required platforms.
+- Process exists to re-run tests on the same digest for investigations.
 
-## 16. Nguyên tắc kết luận
+## 16. Concluding Principles
 
-Kiểm thử đa nền tảng phải xác minh artifact đã phát hành trên từng platform được công bố. Hãy build và push một image index, lấy digest bất biến, rồi cho các native runner pull cùng digest với platform tương ứng. Mỗi host sẽ chọn manifest con và image config riêng; lưu index digest, child manifest digest, image ID, platform và runner identity để giữ bằng chứng rõ ràng.
+Multi-platform testing must verify published artifacts on every declared platform. Build and push one image index, capture the immutable digest, and have native runners pull that same digest for their respective platforms. Each host selects its own child manifest and image config; record the index digest, child manifest digest, image ID, platform, and runner identity to maintain clear evidence.
 
-Build thành công hoặc test qua QEMU chỉ cung cấp một phần bằng chứng. Cần native test cho các platform production quan trọng, kết hợp smoke, integration, filesystem, network, TLS, resource và shutdown tests. Tính đúng của release được xác nhận khi mọi platform bắt buộc đạt policy trên cùng release digest, có report gắn với môi trường thực tế và có thể tái kiểm chứng sau này.
+A successful build or QEMU test supplies only partial evidence. Native testing is required for critical production platforms, combining smoke, integration, filesystem, networking, TLS, resource, and shutdown checks. Release correctness is confirmed when all required platforms satisfy policy against the same release digest, backed by environment-linked reports that remain auditable later.

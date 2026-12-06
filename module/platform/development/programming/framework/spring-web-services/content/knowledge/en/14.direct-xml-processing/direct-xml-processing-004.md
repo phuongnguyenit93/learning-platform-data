@@ -1,31 +1,31 @@
-# XPathExpression, XPathOperations và truy xuất dữ liệu có namespace
+# XPathExpression, XPathOperations, and Namespace-Aware Data Extraction
 
-> **Chương:** Xử lý XML trực tiếp  
-> **Module:** SPRING_WEB_SERVICES — phát triển dịch vụ SOAP contract-first bằng Spring Web Services (Spring-WS), thiết kế XSD/WSDL, ánh xạ JAXB, xây dựng endpoint và SOAP client; đồng thời kiểm soát SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và khả năng tương thích giữa các hệ thống doanh nghiệp.
+> **Chapter:** Direct XML Processing  
+> **Module:** SPRING_WEB_SERVICES — building contract-first SOAP services with Spring Web Services (Spring-WS), designing XSD/WSDL, JAXB mapping, building endpoints and SOAP clients; while controlling SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability across enterprise systems.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Không phải SOAP endpoint nào cũng cần sinh một lớp JAXB đầy đủ cho từng request. Khi chỉ cần đọc một vài trường, khi hỗ trợ hợp đồng XML cũ nhiều phần tử mở rộng hoặc khi muốn trích xuất dữ liệu từ một tài liệu XML đã có, ta có thể dùng **XPath** để truy vấn trực tiếp cây XML.
+Not every SOAP endpoint needs a full generated JAXB class for each request. When you only need to read a few fields, support legacy XML contracts with many extension elements, or extract data from an existing XML document, you can use **XPath** to query the XML tree directly.
 
-Spring-WS cung cấp hai nhóm API trong package `org.springframework.xml.xpath`:
+Spring-WS provides two API families in the `org.springframework.xml.xpath` package:
 
-- **`XPathExpression`:** một biểu thức XPath được **biên dịch trước**, tạo bằng `XPathExpressionFactory` hoặc `XPathExpressionFactoryBean`, được đánh giá với một `org.w3c.dom.Node`.
-- **`XPathOperations`:** interface thực hiện XPath từ chuỗi expression tại thời điểm gọi, với tham số context là `javax.xml.transform.Source`; các implementation điển hình là `Jaxp13XPathTemplate` và `JaxenXPathTemplate`.
+- **`XPathExpression`:** a **pre-compiled** XPath expression created via `XPathExpressionFactory` or `XPathExpressionFactoryBean`, evaluated against an `org.w3c.dom.Node`.
+- **`XPathOperations`:** an interface evaluating an XPath string expression at call time against a `javax.xml.transform.Source` context; typical implementations are `Jaxp13XPathTemplate` and `JaxenXPathTemplate`.
 
-XPath giúp chọn phần tử chính xác, nhưng **không thay thế XSD validation, JAXB khi cần model lớn, hay kiểm tra quyền nghiệp vụ**. Bài học tập trung vào cách dùng đúng hai API và, quan trọng nhất, cách truy vấn **namespace URI + local name** chứ không dựa vào prefix XML xuất hiện trên wire.
+XPath selects elements accurately, yet **does not replace XSD validation, JAXB when a large model is needed, or business authorization checks**. This lesson focuses on using both APIs properly and, most importantly, querying by **namespace URI + local name** rather than relying on the XML prefix appearing on the wire.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Viết XPath 1.0 để lấy một phần tử, attribute, chuỗi, số, boolean hoặc nhiều node.
-2. Giải thích vì sao `//invoiceId` thường không trả kết quả khi XML dùng default namespace.
-3. Tạo map prefix → namespace URI và dùng cùng một XPath với các XML instance có prefix khác nhau.
-4. Phân biệt `XPathExpression.evaluateAsString(Node)` với `XPathOperations.evaluateAsString(String, Source)`.
-5. Viết `@Endpoint` đọc payload SOAP bằng DOM/XPath, xây response đúng XSD/WSDL.
-6. Kiểm thử lỗi namespace, thiếu field, duplicate nodes, XML bảo mật và hồi quy với SOAP client độc lập.
+1. Write XPath 1.0 expressions to extract an element, attribute, string, number, boolean, or multiple nodes.
+2. Explain why `//invoiceId` usually returns nothing when XML uses a default namespace.
+3. Build a prefix → namespace URI map and apply the same XPath to XML instances with different prefixes.
+4. Distinguish `XPathExpression.evaluateAsString(Node)` from `XPathOperations.evaluateAsString(String, Source)`.
+5. Write an `@Endpoint` reading a SOAP payload with DOM/XPath and building an XSD/WSDL-compliant response.
+6. Test namespace errors, missing fields, duplicate nodes, XML security, and regression checks with an independent SOAP client.
 
-## 2. Dữ liệu mẫu: một request SOAP có namespace
+## 2. Sample Data: A Namespaced SOAP Request
 
-Ví dụ dịch vụ hóa đơn nhận request có mã hóa đơn, người mua và các dòng sản phẩm. SOAP 1.1 Envelope:
+Example invoice service receiving a request with an invoice ID, customer, and line items. SOAP 1.1 Envelope:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -57,7 +57,7 @@ Ví dụ dịch vụ hóa đơn nhận request có mã hóa đơn, người mua 
 </soapenv:Envelope>
 ~~~
 
-Trong Spring-WS, `@RequestPayload Element` thường cung cấp trực tiếp element `inv:GetInvoiceRequest`. Từ đó, **node context** cho XPath là payload root chứ không nhất thiết là toàn bộ SOAP Envelope.
+In Spring-WS, `@RequestPayload Element` typically supplies the `inv:GetInvoiceRequest` element directly. Thus, the **context node** for XPath is the payload root rather than the entire SOAP Envelope.
 
 ~~~mermaid
 flowchart TD
@@ -74,17 +74,17 @@ flowchart TD
     J --> L["sku / quantity / unitPrice"]
 ~~~
 
-Với payload root `GetInvoiceRequest`, ta có thể chọn mã hóa đơn bằng biểu thức:
+With payload root `GetInvoiceRequest`, we can select the invoice ID with:
 
 ~~~xpath
 ./i:invoiceId
 ~~~
 
-Ở đây `i` là **prefix dành cho biểu thức XPath**, được ứng dụng gắn với namespace URI `urn:example:invoices:v1`. Nó **không bắt buộc** giống prefix `inv` trong XML request.
+Here `i` is an **XPath expression prefix** bound by the application to namespace URI `urn:example:invoices:v1`. It **does not have to match** the `inv` prefix in the incoming XML request.
 
-### 2.1. Một XSD tối thiểu cho ví dụ
+### 2.1. A Minimal XSD for the Example
 
-XSD giúp xác định chính xác kiểu, thứ tự và namespace mà hai phía SOAP đã ký kết:
+The XSD defines the exact types, order, and namespaces agreed between SOAP peers:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -142,61 +142,61 @@ XSD giúp xác định chính xác kiểu, thứ tự và namespace mà hai phí
 </xs:schema>
 ~~~
 
-Cặp element `GetInvoiceRequest` và `GetInvoiceResponse` thường được WSDL 1.1 document/literal tham chiếu qua `wsdl:part/@element`. `elementFormDefault="qualified"` khiến các **child elements** thuộc namespace `urn:example:invoices:v1`. Ngược lại, attribute `status` không có prefix vì attribute cục bộ mặc định là **unqualified** khi `attributeFormDefault` không đặt thành `qualified`.
+The `GetInvoiceRequest` and `GetInvoiceResponse` elements are typically referenced by WSDL 1.1 document/literal via `wsdl:part/@element`. `elementFormDefault="qualified"` places **child elements** in `urn:example:invoices:v1`. Conversely, attribute `status` has no prefix because local attributes default to **unqualified** unless `attributeFormDefault` is set to `qualified`.
 
-**Chú ý:** XSD này cho `status` một chuỗi tùy ý để tập trung vào XPath. Dịch vụ thật có thể hạn chế nó thành enum, `pattern` hoặc một type chuyên biệt; XPath không tự áp những ràng buộc đó.
+**Note:** This XSD leaves `status` as an arbitrary string to focus on XPath. A real service might constrain it via an enum, `pattern`, or dedicated simple type; XPath does not enforce those constraints automatically.
 
-## 3. XPath 1.0: cú pháp cần dùng đúng
+## 3. XPath 1.0: Syntax to Use Correctly
 
-Spring-XML hỗ trợ XPath thông qua JAXP/Jaxen. Với tính tương thích SOAP doanh nghiệp, nên bắt đầu từ **các biểu thức XPath 1.0 phổ biến** thay vì mặc định runtime có XPath 2.0/3.x.
+Spring-XML supports XPath via JAXP/Jaxen. For enterprise SOAP compatibility, start with **standard XPath 1.0 expressions** rather than assuming the runtime supports XPath 2.0/3.x.
 
-| Biểu thức từ payload root | Kết quả | Ghi chú |
+| Expression from Payload Root | Result | Notes |
 |---|---|---|
-| `./i:invoiceId` | Element `invoiceId` trực tiếp dưới root | `.` nghĩa là context hiện tại |
-| `string(./i:invoiceId)` | Chuỗi `INV-1001` | Trả dạng string |
-| `normalize-space(./i:invoiceId)` | Chuỗi đã loại whitespace thừa ở đầu/cuối, gộp chuỗi khoảng trắng | Không nên tự làm nếu whitespace có ý nghĩa nghiệp vụ |
-| `./i:customer/i:id` | Element `id` của customer | Đường dẫn cha–con |
-| `./i:lines/i:line` | Hai node `line` | Dùng hàm trả danh sách node |
-| `./i:lines/i:line[1]` | Dòng đầu của nhóm line | XPath predicate vị trí |
-| `./i:lines/i:line[@status='ACTIVE']` | Các dòng có attribute status ACTIVE | `@status` không namespace |
-| `./i:lines/i:line[@status='ACTIVE']/i:sku` | SKU của dòng ACTIVE | Chọn điều kiện trước khi lấy child |
-| `count(./i:lines/i:line)` | `2` | Kết quả số XPath là dạng double |
-| `boolean(./i:customer/i:id)` | `true` nếu tồn tại node | Không kiểm tra nội dung đúng schema |
-| `./i:lines/i:line[last()]/i:sku` | SKU dòng cuối | Predicate `last()` |
-| `.//i:sku` | SKU ở mọi độ sâu dưới context | Rộng hơn đường dẫn trực tiếp |
+| `./i:invoiceId` | Direct child `invoiceId` element under root | `.` means the current context |
+| `string(./i:invoiceId)` | String `INV-1001` | Returns as string |
+| `normalize-space(./i:invoiceId)` | String with leading/trailing whitespace stripped and runs collapsed | Do not apply automatically if whitespace is meaningful |
+| `./i:customer/i:id` | Customer's `id` element | Parent–child path |
+| `./i:lines/i:line` | Both `line` nodes | Used with node-list methods |
+| `./i:lines/i:line[1]` | First line item | Positional XPath predicate |
+| `./i:lines/i:line[@status='ACTIVE']` | Lines with `status="ACTIVE"` | `@status` has no namespace |
+| `./i:lines/i:line[@status='ACTIVE']/i:sku` | SKUs of ACTIVE lines | Filter before selecting child |
+| `count(./i:lines/i:line)` | `2` | Numeric XPath result is a `double` |
+| `boolean(./i:customer/i:id)` | `true` if node exists | Does not check schema content validity |
+| `./i:lines/i:line[last()]/i:sku` | SKU of the last line | `last()` predicate |
+| `.//i:sku` | `sku` at any depth under context | Broader than an explicit path |
 
-**Phân biệt `/`, `./` và `//`**:
+**Distinguishing `/`, `./`, and `//`**:
 
-- `/i:GetInvoiceRequest/...` là XPath tuyệt đối từ document root; phù hợp khi document đầy đủ là context hoặc engine xử lý context Node có owner document đúng.
-- `./i:invoiceId` đọc child trực tiếp **của node context**. Đây là lựa chọn dễ hiểu khi `@RequestPayload Element` đã cung cấp `GetInvoiceRequest`.
-- `.//i:invoiceId` tìm ở mọi mức bên dưới context. Nó có thể vô tình chọn một `invoiceId` lồng sâu khác trong tương lai khi schema tiến hóa.
-- `//i:invoiceId` có thể tìm rộng trên cây tài liệu, dễ che giấu lỗi cấu trúc. Đừng dùng như giải pháp “tạm” khi quên namespace.
+- `/i:GetInvoiceRequest/...` is an absolute XPath from the document root; works when the full document is the context or the engine resolves the context node's owner document appropriately.
+- `./i:invoiceId` reads direct children **of the context node**. This is clearest when `@RequestPayload Element` supplies `GetInvoiceRequest`.
+- `.//i:invoiceId` searches at any depth below the context. It may accidentally match another deeply nested `invoiceId` as the schema evolves.
+- `//i:invoiceId` searches broadly across the document tree, hiding structural errors. Never use it as a "quick workaround" for forgetting namespaces.
 
-### 3.1. XPath phân biệt element và attribute
+### 3.1. XPath Distinguishes Elements and Attributes
 
-Vì `status` là attribute **không namespace**, điều kiện đúng:
+Because `status` is an **unnamespaced** attribute, the right predicate is:
 
 ~~~xpath
 ./i:lines/i:line[@status='ACTIVE']
 ~~~
 
-Nếu dùng `@i:status`, XPath sẽ tìm attribute có namespace `urn:example:invoices:v1`, khác với attribute `status` không prefix trong mẫu.
+If you wrote `@i:status`, XPath would look for an attribute in `urn:example:invoices:v1`, which differs from the unprefixed `status` attribute in the sample.
 
-### 3.2. Hàm string, boolean, number có semantics riêng
+### 3.2. `string`, `boolean`, and `number` Functions Have Specific Semantics
 
-- `string(node-set)` trong XPath 1.0 thường lấy **string-value của node đầu tiên theo document order**; không tự xác nhận chỉ có đúng một node.
-- `boolean(node-set)` chỉ cho biết node-set rỗng hay không, không xác minh text field có khác rỗng hoặc đúng format.
-- `number(...)` tạo giá trị số kiểu XPath double; nếu lexical không chuyển được, có thể thành `NaN`. Đối với tiền/currency, **đừng dùng kết quả double để tính toán tài chính**.
-- `count(...)` trả một giá trị số, không phải danh sách node.
-- `normalize-space(...)` có thể hữu ích với field dạng mã, nhưng làm thay đổi whitespace; chỉ dùng nếu contract cho phép.
+- `string(node-set)` in XPath 1.0 returns the **string-value of the first node in document order**; it does not verify that exactly one node exists.
+- `boolean(node-set)` only tests whether the node-set is non-empty, not whether the text is non-empty or formatted validly.
+- `number(...)` produces an XPath `double`; if non-convertible, it yields `NaN`. For money/currency, **never use `double` results for financial calculations**.
+- `count(...)` returns a number, not a node list.
+- `normalize-space(...)` can be convenient for code-like fields, yet alters whitespace; use only if allowed by the contract.
 
-Trong kiểm tra nghiệp vụ, phải phân biệt “không tồn tại node”, “có một node với chuỗi rỗng”, “có nhiều node” và “node có giá trị không hợp lệ”. Một lệnh `evaluateAsString` đơn lẻ không bảo đảm các điều này.
+In business checks, distinguish "node absent", "single node with empty string", "multiple nodes", and "node with invalid value". A single `evaluateAsString` call does not enforce all of these.
 
-## 4. Namespace trong XPath: bẫy quan trọng nhất
+## 4. Namespaces in XPath: The Biggest Pitfall
 
-### 4.1. Prefix của XPath do ứng dụng định nghĩa
+### 4.1. XPath Prefixes Are Defined by the Application
 
-XML client có thể gửi cùng payload dưới ba dạng sau:
+An XML client can send the exact same payload in any of these three forms:
 
 ~~~xml
 <inv:GetInvoiceRequest xmlns:inv="urn:example:invoices:v1">
@@ -216,27 +216,27 @@ XML client có thể gửi cùng payload dưới ba dạng sau:
 </GetInvoiceRequest>
 ~~~
 
-Ba instance (đã lược các field khác của XSD để minh họa QName) đều có cùng root QName và child QName. Biểu thức `./i:invoiceId` sẽ tìm được field trong cả ba **nếu** namespace map của XPath đăng ký `i → urn:example:invoices:v1`.
+All three instances (with other XSD fields omitted to highlight QNames) share the exact same root QName and child QName. `./i:invoiceId` will find the field in all three **provided** the XPath namespace map binds `i → urn:example:invoices:v1`.
 
-**Không được phụ thuộc prefix `inv` của người gửi.** Prefix là bí danh, không thuộc danh tính của element. Điều cần so khớp là cặp `{namespaceURI}localName`.
+**Never depend on the sender's `inv` prefix.** Prefixes are aliases, not part of an element's identity. What matters is the `{namespaceURI}localName` pair.
 
-### 4.2. Default namespace của XML không tự áp dụng cho tên XPath
+### 4.2. XML Default Namespaces Do Not Apply to Unprefixed XPath Names
 
-Đây là điểm dễ nhầm:
+This is a common trap:
 
 ~~~xpath
 ./invoiceId
 ~~~
 
-Biểu thức trên tìm element tên `invoiceId` **không có namespace**, ngay cả khi XML dùng `xmlns="urn:example:invoices:v1"` cho các phần tử.
+That expression looks for an `invoiceId` element with **no namespace**, even when the XML declares `xmlns="urn:example:invoices:v1"`.
 
-Muốn tìm element có namespace, phải đăng ký prefix XPath và viết:
+To match a namespaced element, bind an XPath prefix and write:
 
 ~~~xpath
 ./i:invoiceId
 ~~~
 
-Namespace map là **dữ liệu cấu hình của XPath evaluator**, ví dụ:
+The namespace map is **configuration data for the XPath evaluator**, for example:
 
 ~~~java
 import java.util.Map;
@@ -247,11 +247,11 @@ private static final Map<String, String> XPATH_NAMESPACES =
         Map.of("i", NS);
 ~~~
 
-Dấu `i` có thể đổi thành `a`, `invoice` hoặc tên khác, miễn **biểu thức XPath và namespace map tương ứng**. `Map.of` tạo map không chỉnh sửa trong Java hiện đại, phù hợp với cấu hình cố định.
+You can rename `i` to `a`, `invoice`, or anything else as long as **the XPath expression and namespace map match**. `Map.of` creates an unmodifiable map in modern Java, ideal for static configuration.
 
-### 4.3. Nhiều namespace trong cùng một tài liệu
+### 4.3. Multiple Namespaces in the Same Document
 
-Trong SOAP, namespace của Envelope khác namespace payload:
+In SOAP, the Envelope namespace differs from the payload namespace:
 
 ~~~text
 SOAP 1.1 Envelope:
@@ -261,13 +261,13 @@ Business payload:
 urn:example:invoices:v1
 ~~~
 
-Nếu XPath context là **toàn bộ Envelope**, truy vấn tuyệt đối có thể là:
+If the XPath context is the **entire Envelope**, an absolute query could be:
 
 ~~~xpath
 /s:Envelope/s:Body/i:GetInvoiceRequest/i:invoiceId
 ~~~
 
-Phải đăng ký cả hai prefix:
+Both prefixes must be registered:
 
 ~~~java
 Map<String, String> namespaces = Map.of(
@@ -276,30 +276,30 @@ Map<String, String> namespaces = Map.of(
 );
 ~~~
 
-Nếu context là **`@RequestPayload Element`**, bạn đã ở root `GetInvoiceRequest` và nên dùng đường dẫn tương đối `./i:invoiceId`. Một biểu thức trên Envelope **không** hoạt động khi chỉ được cung cấp node payload; lỗi này liên quan **context node**, không nhất thiết do namespace sai.
+If the context is **`@RequestPayload Element`**, you are already on the `GetInvoiceRequest` root and should use relative path `./i:invoiceId`. An Envelope-level expression will **not** work when given only the payload node; that failure is a **context node** mismatch, not necessarily a wrong namespace.
 
-Khi có child element của namespace bên thứ ba, chẳng hạn `{urn:partner:common:v1}referenceId`, đăng ký prefix riêng `c` và dùng `c:referenceId`. XSD của service phải khai báo đúng cấu trúc/import/wildcard cho phần tử đó; XPath tìm được node không có nghĩa message hợp lệ với schema.
+When a child element belongs to a third-party namespace, such as `{urn:partner:common:v1}referenceId`, bind a dedicated prefix `c` and use `c:referenceId`. Your service's XSD must properly declare/import/wildcard that element; XPath finding a node does not mean the message is schema-valid.
 
-### 4.4. Có nên dùng local-name() thay namespace?
+### 4.4. Should You Use local-name() Instead of Namespaces?
 
-Biểu thức “chống cháy”:
+A "band-aid" expression like:
 
 ~~~xpath
 ./*[local-name()='invoiceId']
 ~~~
 
-có thể chọn cả các element thuộc namespace sai. Khi có nhiều namespace chứa cùng local name, nguy cơ đọc nhầm dữ liệu tăng. Nếu cần một XPath chung nhưng **phải kiểm tra cả QName**, có thể viết:
+can match elements in the wrong namespace. When multiple namespaces share a local name, the risk of reading the wrong data rises. If you need a generic XPath while **still checking the QName**, you could write:
 
 ~~~xpath
 ./*[local-name()='invoiceId'
     and namespace-uri()='urn:example:invoices:v1']
 ~~~
 
-Tuy nhiên, cách dùng prefix + namespace map rõ ràng, dễ đọc, dễ review hơn cho một contract đã biết. `local-name()`/`namespace-uri()` chỉ nên dùng ở những chỗ thật sự cần thao tác XML động và được kiểm thử kỹ.
+However, prefix + namespace map is clearer, easier to read, and easier to review for a known contract. Reserve `local-name()`/`namespace-uri()` for places genuinely needing dynamic XML inspection and test them thoroughly.
 
-## 5. `XPathExpression`: biên dịch XPath khi cấu hình đã biết
+## 5. `XPathExpression`: Compiling XPath When Expressions Are Known
 
-Spring-XML định nghĩa `org.springframework.xml.xpath.XPathExpression` là abstraction cho một biểu thức đã biên dịch. Tạo bằng `XPathExpressionFactory.createXPathExpression(...)`:
+Spring-XML defines `org.springframework.xml.xpath.XPathExpression` as an abstraction for a compiled expression. Build it via `XPathExpressionFactory.createXPathExpression(...)`:
 
 ~~~java
 import java.util.Map;
@@ -321,33 +321,33 @@ public final class InvoiceXPathReader {
 }
 ~~~
 
-**Quan trọng về API:** `XPathExpression` của Spring-XML **không phải** interface `javax.xml.xpath.XPathExpression` trong JDK, dù Spring có thể dùng JAXP bên dưới. Các method trên Spring `XPathExpression` nhận **`Node`**, không nhận trực tiếp `Source` hoặc chuỗi expression ở mỗi lượt gọi.
+**Important API note:** Spring-XML's `XPathExpression` **is not** the JDK's `javax.xml.xpath.XPathExpression` interface, even though Spring may use JAXP under the hood. Methods on Spring's `XPathExpression` take a **`Node`**, not a `Source` or expression string on each call.
 
-Ví dụ này tạo expression ngay trong method để thể hiện đầy đủ cách dùng và tránh chia sẻ cùng một evaluator giữa các request. Trong ứng dụng có lưu lượng lớn, có thể biên dịch/cấu hình trước và tái sử dụng theo **mô hình an toàn luồng mà implementation hỗ trợ**; không tự suy luận mọi `javax.xml.xpath.XPathExpression` ở bên dưới là thread-safe. Với resolver cụ thể của project, cần kiểm chứng concurrency hoặc dùng giải pháp tạo evaluator riêng theo lượt xử lý.
+This example creates the expression inside the method to show self-contained usage and avoid sharing a single evaluator across requests. In high-throughput applications, pre-compile/configure and reuse according to **thread-safety guarantees supported by the implementation**; never assume every underlying `javax.xml.xpath.XPathExpression` is thread-safe. Verify concurrency for your project's specific resolver or create per-invocation evaluators.
 
-### 5.1. Các phương thức cốt lõi
+### 5.1. Core Methods
 
-| Phương thức `XPathExpression` | Kiểu trả về | Dùng để làm gì |
+| `XPathExpression` Method | Return Type | Purpose |
 |---|---|---|
-| `evaluateAsString(Node)` | `String` | Giá trị text/chuỗi của kết quả |
-| `evaluateAsBoolean(Node)` | `boolean` | Kiểm tra điều kiện XPath |
-| `evaluateAsNumber(Node)` | `double` | Đánh giá biểu thức số |
-| `evaluateAsNode(Node)` | `Node` | Lấy một node được chọn |
-| `evaluateAsNodeList(Node)` | `List<Node>` | Lấy các node thỏa điều kiện |
-| `evaluateAsObject(Node, NodeMapper<T>)` | `T` | Ánh xạ một node sang một Java object |
-| `evaluate(Node, NodeMapper<T>)` | `List<T>` | Ánh xạ một danh sách nodes |
+| `evaluateAsString(Node)` | `String` | String value of the result |
+| `evaluateAsBoolean(Node)` | `boolean` | Evaluate XPath boolean condition |
+| `evaluateAsNumber(Node)` | `double` | Evaluate numeric expression |
+| `evaluateAsNode(Node)` | `Node` | Retrieve a single selected node |
+| `evaluateAsNodeList(Node)` | `List<Node>` | Retrieve all matching nodes |
+| `evaluateAsObject(Node, NodeMapper<T>)` | `T` | Map a single node to a Java object |
+| `evaluate(Node, NodeMapper<T>)` | `List<T>` | Map a list of nodes |
 
-Tên method dễ nhầm: `XPathExpression` dùng **`evaluateAsNumber`**, còn `XPathOperations` dùng **`evaluateAsDouble`**. Chúng không hoàn toàn có cùng API signature.
+Easily confused method names: `XPathExpression` uses **`evaluateAsNumber`**, whereas `XPathOperations` uses **`evaluateAsDouble`**. Their API signatures are not identical.
 
-### 5.2. Chọn đúng kiểu kết quả để tránh đọc nhầm
+### 5.2. Picking the Right Result Type to Avoid Misreads
 
-Một XPath chọn node, ví dụ:
+An XPath selecting a node, such as:
 
 ~~~xpath
 ./i:invoiceId
 ~~~
 
-Có thể đánh giá theo ba mục đích:
+can be evaluated for three different goals:
 
 ~~~java
 XPathExpression expr =
@@ -359,11 +359,11 @@ String value = expr.evaluateAsString(payload);
 List<Node> nodes = expr.evaluateAsNodeList(payload);
 ~~~
 
-- `evaluateAsNode` hữu ích để kiểm tra **không có node** (thường trả `null`) trước khi đọc text.
-- `evaluateAsString` dùng khi bạn chỉ cần scalar string, nhưng đừng lấy nó làm chứng minh rằng node tồn tại duy nhất.
-- `evaluateAsNodeList` phù hợp khi muốn yêu cầu **đúng một node** hoặc xử lý nhiều dòng.
+- `evaluateAsNode` helps detect a **missing node** (typically returning `null`) before reading text.
+- `evaluateAsString` is handy when you just want a scalar string, but never treat it as proof that exactly one node exists.
+- `evaluateAsNodeList` fits when enforcing **exactly one node** or iterating over multiple lines.
 
-Ví dụ ràng buộc chính xác một `invoiceId`:
+Example enforcing exactly one `invoiceId`:
 
 ~~~java
 XPathExpression idExpr =
@@ -382,11 +382,11 @@ if (invoiceId.isEmpty()) {
 }
 ~~~
 
-Đây là kiểm tra tại lớp ứng dụng; **không thay thế** validator XSD, nhưng minh họa cách xử lý tình huống XPath trả node-set không như mong đợi.
+This is an application-layer check; it **does not replace** an XSD validator, yet demonstrates how to handle unexpected XPath node-sets.
 
-### 5.3. Dùng NodeMapper để ánh xạ nhiều nodes
+### 5.3. Using NodeMapper to Map Multiple Nodes
 
-`NodeMapper<T>` của Spring-XML có phương thức `mapNode(Node node, int nodeNum)`. Nó khác cách viết lambda chỉ có một tham số:
+Spring-XML's `NodeMapper<T>` defines `mapNode(Node node, int nodeNum)`, which takes two parameters rather than a single-argument lambda:
 
 ~~~java
 import java.util.List;
@@ -414,24 +414,24 @@ List<String> activeSkus = lineExpr.evaluate(
         });
 ~~~
 
-Ví dụ bảo đảm XPath thứ hai được đánh giá từ **context node của từng `line`**, không phải từ root request. Với lưu lượng cao, có thể tổ chức biên dịch expression theo cấu hình của ứng dụng và chính sách thread-safety phù hợp, thay vì biên dịch `skuExpr` lặp lại trong callback. Bài học ưu tiên minh họa đúng **ngữ nghĩa context và chữ ký NodeMapper**.
+This ensures the second XPath evaluates relative to **each `line` context node**, not the request root. Under high traffic, pre-compile expressions per your application's thread-safety policy instead of compiling `skuExpr` repeatedly inside the callback. Here the priority is demonstrating **context semantics and the `NodeMapper` signature**.
 
-## 6. `XPathOperations`: linh hoạt với XPath truyền theo từng lần gọi
+## 6. `XPathOperations`: Flexibility with Per-Call XPath Strings
 
-`XPathOperations` là một interface khác trong Spring-XML:
+`XPathOperations` is another interface in Spring-XML:
 
 ~~~java
 org.springframework.xml.xpath.XPathOperations
 ~~~
 
-Các implementation thông thường:
+Common implementations:
 
-- `Jaxp13XPathTemplate` — dựa trên JAXP XPath trong Java, có trong JVM hiện đại.
-- `JaxenXPathTemplate` — dựa trên thư viện Jaxen khi được cấu hình và có dependency tương ứng.
+- `Jaxp13XPathTemplate` — backed by Java's JAXP XPath, built into modern JVMs.
+- `JaxenXPathTemplate` — backed by Jaxen when configured with the corresponding dependency.
 
-Lợi ích của `XPathOperations` là truyền XPath string vào lúc gọi, phù hợp trường hợp cần nhiều biểu thức hoặc yêu cầu truy vấn thay đổi có kiểm soát. Tài liệu API cũng lưu ý kiểu template không dùng biểu thức được biên dịch sẵn theo mô hình `XPathExpression`; với truy vấn cố định chạy rất nhiều lần, có thể cân nhắc biểu thức compiled và chiến lược tái sử dụng phù hợp.
+`XPathOperations` lets you pass the XPath string at call time, convenient when many expressions are needed or queries vary in a controlled way. API docs also note that templates do not use pre-compiled expressions like `XPathExpression`; for fixed hot-path queries, consider compiled expressions with appropriate reuse policies.
 
-### 6.1. Cấu hình Jaxp13XPathTemplate với namespace map
+### 6.1. Configuring Jaxp13XPathTemplate with a Namespace Map
 
 ~~~java
 import java.util.Map;
@@ -467,33 +467,33 @@ public class InvoiceOperationsReader {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `XPathOperations` nhận **`String expression` và `Source context`** ở mỗi lần gọi, không nhận trực tiếp `Node` như `XPathExpression`.
-- `setNamespaces(Map<String, String>)` được gọi trên implementation `Jaxp13XPathTemplate` trước khi bắt đầu sử dụng nó; không thay namespace map liên tục trong lúc nhiều request đang xử lý.
-- `DOMSource(payload)` là cầu nối từ DOM `Element` sang JAXP `Source`.
-- `lineCount` trả `double` theo semantics XPath 1.0; dù kết quả là số lượng nguyên, chữ ký API vẫn là double.
-- Một số `Source` như stream có thể chỉ đọc được một lần. Nếu cần chạy nhiều XPath, cân nhắc DOM đã được chuẩn bị an toàn hoặc tạo `Source` mới cho mỗi lượt.
+- `XPathOperations` takes **`String expression` and `Source context`** on each call, not a `Node` directly like `XPathExpression`.
+- `setNamespaces(Map<String, String>)` is called on `Jaxp13XPathTemplate` before use; never mutate the namespace map concurrently while requests are being served.
+- `DOMSource(payload)` bridges a DOM `Element` to a JAXP `Source`.
+- `lineCount` returns `double` per XPath 1.0 semantics; even for integer counts, the API return type is `double`.
+- Some `Source` types like streams can only be read once. To run multiple XPath expressions, use a safely prepared DOM or supply a fresh `Source` per pass.
 
-### 6.2. Danh sách phương thức của XPathOperations
+### 6.2. `XPathOperations` Method Summary
 
-| Phương thức | Kiểu trả về | So sánh với XPathExpression |
+| Method | Return Type | Comparison with `XPathExpression` |
 |---|---|---|
-| `evaluateAsString(String, Source)` | `String` | Expression là tham số thay vì compiled field |
-| `evaluateAsBoolean(String, Source)` | `boolean` | Đánh giá giá trị true/false |
-| `evaluateAsDouble(String, Source)` | `double` | Tương ứng ý nghĩa với `evaluateAsNumber(Node)` |
-| `evaluateAsNode(String, Source)` | `Node` | Chọn một node |
-| `evaluateAsNodeList(String, Source)` | `List<Node>` | Chọn nhiều nodes |
-| `evaluateAsObject(String, Source, NodeMapper<T>)` | `T` | Ánh xạ một node |
-| `evaluate(String, Source, NodeMapper<T>)` | `List<T>` | Ánh xạ một tập node |
-| `evaluate(String, Source, NodeCallbackHandler)` | `void` | Callback xử lý từng node |
+| `evaluateAsString(String, Source)` | `String` | Expression passed as parameter instead of compiled field |
+| `evaluateAsBoolean(String, Source)` | `boolean` | Evaluates true/false condition |
+| `evaluateAsDouble(String, Source)` | `double` | Semantic counterpart to `evaluateAsNumber(Node)` |
+| `evaluateAsNode(String, Source)` | `Node` | Selects a single node |
+| `evaluateAsNodeList(String, Source)` | `List<Node>` | Selects multiple nodes |
+| `evaluateAsObject(String, Source, NodeMapper<T>)` | `T` | Maps a single node |
+| `evaluate(String, Source, NodeMapper<T>)` | `List<T>` | Maps a list of nodes |
+| `evaluate(String, Source, NodeCallbackHandler)` | `void` | Callback handling each node |
 
-Các phiên bản có thể dùng annotation nullability khác nhau; hãy xác minh tài liệu API của dependency đang chạy, đặc biệt với trường hợp không chọn được node.
+Different versions may use different nullability annotations; check the API Javadoc of your actual dependency version, especially when no node matches.
 
-### 6.3. Truy vấn nhiều dòng bằng XPathOperations
+### 6.3. Querying Multiple Line Items with `XPathOperations`
 
 ~~~java
-XPathOperations xpath = /* bean đã cấu hình namespace i */;
+XPathOperations xpath = /* bean configured with namespace i */;
 
 List<Node> lineNodes = xpath.evaluateAsNodeList(
         "./i:lines/i:line",
@@ -503,13 +503,13 @@ List<String> activeSkus = xpath.evaluate(
         "./i:lines/i:line[@status='ACTIVE']",
         new DOMSource(payload),
         (node, nodeNum) -> {
-            // node hiện là <i:line>; có thể xử lý DOM tại đây.
-            // Với dữ liệu nghiệp vụ lớn, tách mapper thành class riêng.
+            // node is currently <i:line>; DOM can be inspected here.
+            // For rich business models, extract the mapper into its own class.
             return node.getTextContent().trim();
         });
 ~~~
 
-`lineNodes` là các `Node`; `activeSkus` trong ví dụ trên thực ra sẽ là **toàn bộ text kết hợp của line**, không phải chỉ field SKU. Muốn kết quả chỉ gồm SKU, hãy đổi XPath trực tiếp thành `./i:lines/i:line[@status='ACTIVE']/i:sku` rồi map text của từng SKU node:
+`lineNodes` holds `Node`s; `activeSkus` in the snippet above would actually return **all concatenated text of the line**, not just the SKU field. To return only SKUs, point the XPath directly to `./i:lines/i:line[@status='ACTIVE']/i:sku` and map each SKU node's text:
 
 ~~~java
 List<String> skus = xpath.evaluate(
@@ -518,27 +518,27 @@ List<String> skus = xpath.evaluate(
         (node, nodeNum) -> node.getTextContent().trim());
 ~~~
 
-Đây là ưu điểm của XPath: chọn đúng node mục tiêu thay vì lấy tất cả text con rồi tách chuỗi thủ công.
+This is a strength of XPath: targeting the exact node rather than pulling all descendant text and splitting strings manually.
 
-## 7. So sánh hai API và quy tắc chọn
+## 7. Comparing the Two APIs and Choosing Between Them
 
-| Tiêu chí | XPathExpression | XPathOperations |
+| Criterion | `XPathExpression` | `XPathOperations` |
 |---|---|---|
-| Cách xây | `XPathExpressionFactory.createXPathExpression(expression, namespaces)` | Chọn template `Jaxp13XPathTemplate`/`JaxenXPathTemplate` |
-| XPath nằm ở đâu? | Được biên dịch khi tạo object | Chuỗi truyền tại mỗi lời gọi |
+| Construction | `XPathExpressionFactory.createXPathExpression(expression, namespaces)` | Choose `Jaxp13XPathTemplate`/`JaxenXPathTemplate` |
+| Where is XPath stored? | Compiled when the object is created | String passed on each call |
 | Context | `org.w3c.dom.Node` | `javax.xml.transform.Source` |
-| Ví dụ scalar | `evaluateAsString(node)` | `evaluateAsString(xpath, source)` |
-| Ví dụ số | `evaluateAsNumber(node)` | `evaluateAsDouble(xpath, source)` |
-| Namespace | Map khi tạo expression | `setNamespaces(map)` trên template |
-| Linh hoạt | Thấp hơn, biểu thức cố định | Cao hơn, nhiều expression khác nhau |
-| Hiệu năng | Tránh parse/compile lại biểu thức; cần xem concurrency | Có overhead phân tích expression mỗi lượt tùy implementation |
-| Cách dùng tốt | Truy vấn lặp lại, cấu trúc cố định | Công cụ đọc XML, truy vấn linh hoạt có kiểm soát |
+| Scalar example | `evaluateAsString(node)` | `evaluateAsString(xpath, source)` |
+| Number example | `evaluateAsNumber(node)` | `evaluateAsDouble(xpath, source)` |
+| Namespaces | Map passed at compile time | `setNamespaces(map)` on template |
+| Flexibility | Lower; fixed expression | Higher; many different expressions |
+| Performance | Avoids re-parsing/compiling expressions; verify concurrency | May parse expression per call depending on implementation |
+| Best fit | Repeated queries, fixed structure | XML utilities, controlled flexible queries |
 
-**Lựa chọn thực tế:** không bắt buộc mọi endpoint đều dùng XPath. Nếu schema ổn định, request có nhiều field nghiệp vụ và cần validate/serialize nhiều phần tử, **JAXB từ XSD** thường dễ duy trì hơn. XPath phù hợp hơn khi chỉ đọc một nhóm field, cần xét attribute/nested nodes đặc thù hoặc cần phân tích một thông điệp XML đã có.
+**Practical choice:** Not every endpoint has to use XPath. When the schema is stable and requests carry many business fields needing full validation and serialization, **JAXB from XSD** is usually easier to maintain. XPath fits better when reading a small subset of fields, inspecting specific attributes/nested nodes, or analyzing an existing XML document.
 
-## 8. Namespace và XPath trong một @Endpoint Spring-WS
+## 8. Namespaces and XPath Inside a Spring-WS `@Endpoint`
 
-Dưới đây là endpoint đọc `GetInvoiceRequest` bằng `XPathOperations` và trả `GetInvoiceResponse` bằng DOM. Ví dụ này giữ contract-first: request/response phải khớp XSD ở mục 2.
+Below is an endpoint reading `GetInvoiceRequest` via `XPathOperations` and returning `GetInvoiceResponse` via DOM. It preserves contract-first semantics: request and response must match the XSD in Section 2.
 
 ~~~java
 package com.example.invoice.endpoint;
@@ -590,8 +590,8 @@ public class InvoiceEndpoint {
                     "invoiceId must not be blank");
         }
 
-        // Truy cập số lượng line bằng XPath, không dùng double để
-        // tính toán tiền hoặc precision cao.
+        // Counting line items via XPath; never use double for
+        // currency math or high-precision values.
         double count = xpath.evaluateAsDouble(
                 "count(./i:lines/i:line)",
                 new DOMSource(request));
@@ -620,19 +620,19 @@ public class InvoiceEndpoint {
 }
 ~~~
 
-Điểm chính:
+Key points:
 
-1. `@PayloadRoot(namespace, localPart)` chọn method bằng QName của **request root**, không chạy XPath để chọn method.
-2. `@RequestPayload Element` đã cung cấp DOM payload; XPath `./i:invoiceId` là đường dẫn **tương đối** đến child của payload.
-3. `XPathOperations` được cấu hình một map prefix riêng. `i` không cần giống prefix `inv` của SOAP client.
-4. `evaluateAsNodeList` được dùng để phát hiện thiếu/trùng trường; `count(...)` minh họa kết quả số.
-5. `@ResponsePayload Source` trả DOM payload có QName `{urn:example:invoices:v1}GetInvoiceResponse`. Spring-WS sẽ đóng gói nó trong SOAP Envelope.
-6. `setTextContent` tránh lỗi XML escaping khi giá trị chứa `&`, `<` hoặc ký tự đặc biệt.
-7. `DocumentBuilderFactory.newDocumentBuilder().newDocument()` **chỉ tạo tài liệu mới**, không parse XML từ nguồn chưa tin cậy ở đây. Parser đọc XML từ client cần được framework/hạ tầng cấu hình an toàn.
+1. `@PayloadRoot(namespace, localPart)` dispatches by the **request root QName**; it does not run XPath to pick the method.
+2. `@RequestPayload Element` already provides the DOM payload; `./i:invoiceId` is a **relative** path to a child of the payload.
+3. `XPathOperations` uses its own prefix map. `i` need not match the SOAP client's `inv` prefix.
+4. `evaluateAsNodeList` detects missing/duplicate fields; `count(...)` illustrates a numeric result.
+5. `@ResponsePayload Source` returns a DOM payload with QName `{urn:example:invoices:v1}GetInvoiceResponse`. Spring-WS wraps it in the SOAP Envelope.
+6. `setTextContent` avoids XML escaping bugs when values contain `&`, `<`, or special characters.
+7. `DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument()` **only creates a new document**, without parsing untrusted XML here. The parser reading client XML must be hardened by the framework/infrastructure.
 
-Đây là logic minh họa; trong production, acceptance phải dựa trên business service, quyền truy cập và validation thật. Không nên tính invoice total hoặc quyết định giao dịch chỉ bằng XPath `count(...)`. Đặc biệt, **endpoint này không tự chạy XSD validation** chỉ vì schema tồn tại trên classpath.
+This logic is illustrative; in production, acceptance must come from a real business service, authorization, and validation. Never compute invoice totals or make transaction decisions using XPath `count(...)` alone. Notably, **this endpoint does not run XSD validation automatically** merely because a schema sits on the classpath.
 
-### 8.1. Response SOAP mẫu
+### 8.1. Sample SOAP Response
 
 ~~~xml
 <soapenv:Envelope
@@ -647,11 +647,11 @@ public class InvoiceEndpoint {
 </soapenv:Envelope>
 ~~~
 
-Với SOAP client dùng JAXB/CXF, prefix XML có thể khác nhưng QName và thứ tự các child elements phải đúng XSD/WSDL. Nếu WSDL của đối tác dùng namespace khác hoặc root element tên khác, phải điều chỉnh **contract và annotation**, không chỉ sửa XPath.
+With JAXB/CXF SOAP clients, XML prefixes may vary, yet QNames and child element order must obey the XSD/WSDL. If a partner's WSDL uses a different namespace or root element name, update the **contract and annotations**, not just the XPath.
 
-## 9. Payload XPath khác với truy vấn cả SOAP Envelope/Header
+## 9. Payload XPath vs. Querying the Full SOAP Envelope/Header
 
-Trong Spring-WS, `@RequestPayload Element` đưa vào method **phần XML payload** của SOAP Body. Bạn không mặc nhiên nhận được toàn bộ SOAP Envelope:
+In Spring-WS, `@RequestPayload Element` passes **the XML payload** of the SOAP Body into the method. You do not automatically receive the full SOAP Envelope:
 
 ~~~text
 Envelope
@@ -664,29 +664,29 @@ Envelope
         └── i:lines
 ~~~
 
-Do đó:
+Therefore:
 
 ~~~xpath
 ./i:invoiceId
 ~~~
 
-hợp lý với context là payload element. Còn biểu thức:
+makes sense when the context is the payload element. By contrast, an expression like:
 
 ~~~xpath
 /s:Envelope/s:Header/m:correlationId
 ~~~
 
-**không thể** tự hoạt động khi bạn chỉ cung cấp `Element GetInvoiceRequest`. Muốn đọc SOAP Header, sử dụng API SOAP message/header hoặc annotation hỗ trợ phù hợp của Spring-WS và thiết lập namespace riêng; đừng mở rộng XPath root giả định đã chứa cả Header.
+**cannot** work when you only supply `Element GetInvoiceRequest`. To read SOAP Headers, use Spring-WS SOAP message/header APIs or supported annotations with their own namespace bindings; never write an XPath assuming the payload node contains the Envelope Header.
 
-### 9.1. Vì sao phân biệt này quan trọng?
+### 9.1. Why Does This Distinction Matter?
 
-- **Dispatch:** `@PayloadRoot` chọn method dựa trên QName của request payload root, không dựa vào một XPath tùy ý.
-- **Security:** WS-Security thường nằm trong SOAP Header. Header security cần được xử lý và xác minh bởi thành phần WS-Security đúng chuẩn, **không đọc vài field bằng XPath rồi coi đó là xác thực thành công**.
-- **Tracing:** một correlation ID trong Header khác dữ liệu nghiệp vụ trong Body; nó có thể bị spoof nếu ứng dụng chưa kiểm tra nguồn tin cậy.
-- **Contract:** WSDL/XSD định nghĩa payload và header theo binding, không phải mọi header đều xuất hiện trong XSD của request Body.
-- **Validation:** validate Body theo XSD không tự chứng minh SOAP Header hợp lệ hay chữ ký/MTOM attachment được xử lý đúng.
+- **Dispatch:** `@PayloadRoot` routes based on the request payload root QName, not an arbitrary XPath.
+- **Security:** WS-Security typically lives in the SOAP Header. Security headers must be processed and verified by a compliant WS-Security component—**never read a few fields with XPath and treat that as successful authentication**.
+- **Tracing:** a correlation ID in the Header differs from business data in the Body; it can be spoofed unless the source is verified.
+- **Contract:** WSDL/XSD defines payloads and headers per binding; not every header appears in the request Body XSD.
+- **Validation:** validating the Body against XSD does not prove the SOAP Header is valid or that signatures/MTOM attachments were handled correctly.
 
-Ví dụ một header:
+Example header:
 
 ~~~xml
 <soapenv:Header
@@ -696,41 +696,41 @@ Ví dụ một header:
 </soapenv:Header>
 ~~~
 
-Header này có QName `{urn:example:metadata:v1}correlationId`, khác với `invoiceId` thuộc namespace invoice. Nếu cần trích nó, hãy khai báo namespace map `meta → urn:example:metadata:v1` cho XPath context tương ứng **hoặc** dùng API header có sẵn; đừng tìm bằng `./i:invoiceId` trên payload.
+This header has QName `{urn:example:metadata:v1}correlationId`, distinct from `invoiceId` in the invoice namespace. To extract it, bind `meta → urn:example:metadata:v1` for the appropriate XPath context **or** use the built-in header API—do not query `./i:invoiceId` on the payload.
 
-## 10. Chọn Node, DOMSource, StreamSource và cách đọc XML
+## 10. Choosing Node, DOMSource, StreamSource, and XML Reading Strategies
 
-Spring-XML hỗ trợ hai phong cách:
+Spring-XML supports two styles:
 
-- `XPathExpression` làm việc với `org.w3c.dom.Node`, chẳng hạn `Document` hoặc `Element`.
-- `XPathOperations` làm việc với `javax.xml.transform.Source`, chẳng hạn `DOMSource`, `SAXSource` hoặc `StreamSource` tùy cách truyền và runtime.
+- `XPathExpression` operates on `org.w3c.dom.Node`, such as `Document` or `Element`.
+- `XPathOperations` operates on `javax.xml.transform.Source`, such as `DOMSource`, `SAXSource`, or `StreamSource` depending on what is passed and the runtime.
 
-### 10.1. Node và DOMSource
+### 10.1. Node and DOMSource
 
-Khi endpoint có `Element request`:
+When an endpoint receives `Element request`:
 
 ~~~java
-Element request = ...;           // Payload root do Spring-WS cung cấp.
-Node contextNode = request;      // Dùng với XPathExpression.
-Source source = new DOMSource(request); // Dùng với XPathOperations.
+Element request = ...;                  // Payload root supplied by Spring-WS.
+Node contextNode = request;             // Use with XPathExpression.
+Source source = new DOMSource(request); // Use with XPathOperations.
 ~~~
 
-Đường đi này tận dụng DOM đã tồn tại. Nếu Java method nhận `Source` thay vì `Element`, nên chọn `XPathOperations` hoặc một cách xử lý tương thích với `Source` đó; đừng giả định có thể cast mọi `Source` sang `DOMSource`.
+This reuses the already-parsed DOM. If a Java method accepts `Source` rather than `Element`, use `XPathOperations` or a handler compatible with `Source`; never assume every `Source` can be cast to `DOMSource`.
 
-### 10.2. StreamSource có thể tiêu thụ dữ liệu một lần
+### 10.2. StreamSource Can Be Consumed Once
 
-Một `StreamSource` tạo từ `InputStream` có thể bị tiêu thụ sau khi XPath template chuyển nó thành cây XML để truy vấn. Không nên gọi nhiều biểu thức khác nhau trên **cùng stream** nếu không có cách tạo lại source. Khi cần truy cập nhiều trường, có thể:
+A `StreamSource` backed by an `InputStream` may be exhausted once an XPath template converts it into a tree for querying. Do not run multiple expressions over the **same stream** without a way to recreate the source. When multiple fields must be read, you can:
 
-1. Chuyển **một lần** sang DOM bằng parser được cấu hình an toàn.
-2. Dùng `XPathExpression` trên DOM node ở nhiều câu truy vấn.
-3. Hoặc dùng `XPathOperations` với các `DOMSource` mới trỏ tới cùng DOM element.
-4. Đặt giới hạn dung lượng để tránh giữ tài liệu XML quá lớn trong heap.
+1. Convert **once** to DOM using a securely configured parser.
+2. Run `XPathExpression` over that DOM node for multiple queries.
+3. Or call `XPathOperations` with fresh `DOMSource` wrappers pointing to the same DOM element.
+4. Enforce size limits to avoid holding overly large XML documents on the heap.
 
-Trước khi tối ưu, cần đo mức độ tải thực: DOM phù hợp các payload nhỏ hoặc vừa cần truy vấn ngẫu nhiên; với XML/MTOM rất lớn, streaming XML (SAX/StAX) và xử lý cấu trúc từng phần có thể thích hợp hơn. XPath về cơ bản làm việc với mô hình cây, do đó phải tính đến chi phí xây/giữ cây của implementation.
+Before optimizing, measure real workloads: DOM suits small/medium payloads needing random queries; for huge XML/MTOM payloads, streaming XML (SAX/StAX) and piecewise processing may fit better. Because XPath fundamentally operates on a tree model, account for tree construction/retention costs in your implementation.
 
-### 10.3. Nếu tự parse XML, bật namespace awareness và hardening
+### 10.3. When Parsing XML Yourself, Enable Namespace Awareness and Hardening
 
-Khi Spring-WS đã parse request thành payload `Element`, không cần biến nó về chuỗi XML rồi parse lần thứ hai. Nhưng nếu ứng dụng nhận thêm XML ngoài SOAP hoặc viết unit test dùng DOM parser, cần đảm bảo:
+Once Spring-WS has parsed the request into a payload `Element`, there is no need to serialize it back to a string and parse it a second time. However, if the application parses non-SOAP XML or unit test fixtures with a DOM parser, ensure:
 
 ~~~java
 import java.io.InputStream;
@@ -744,8 +744,8 @@ DocumentBuilderFactory factory =
 factory.setNamespaceAware(true);
 factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
 
-// Feature dưới đây thường được hỗ trợ bởi Xerces;
-// nếu provider không hỗ trợ, cần fail closed và cấu hình khác.
+// Typically supported by Xerces;
+// if unsupported by the provider, fail closed and reconfigure.
 factory.setFeature(
     "http://apache.org/xml/features/disallow-doctype-decl",
     true);
@@ -753,26 +753,26 @@ factory.setFeature(
 factory.setXIncludeAware(false);
 factory.setExpandEntityReferences(false);
 
-// Có thể thêm ACCESS_EXTERNAL_DTD/SCHEMA theo provider và
-// cấu hình resource limits ở tầng parser/HTTP.
+// Also configure ACCESS_EXTERNAL_DTD/SCHEMA per provider and
+// enforce resource limits at the parser/HTTP layer.
 try (InputStream stream = trustedInputStream()) {
     Document document =
             factory.newDocumentBuilder().parse(stream);
 }
 ~~~
 
-`trustedInputStream()` là một phương thức giả định mà ứng dụng phải định nghĩa. Ví dụ tập trung vào cấu hình parser, không phải một chương trình chạy độc lập. **Không** nuốt lỗi khi provider không hỗ trợ tính năng bảo mật: phải thay cấu hình hoặc parser phù hợp trước khi xử lý XML chưa tin cậy. Trên stack thực, cần còn chặn external general/parameter entities, external DTD/schema access theo provider, giới hạn độ sâu, kích thước và tài nguyên.
+`trustedInputStream()` is a hypothetical method the application must define. This snippet focuses on parser configuration, not a standalone program. **Never** swallow exceptions when a provider lacks a security feature: fix the configuration or parser before handling untrusted XML. In a real stack, also block external general/parameter entities, restrict external DTD/schema access per provider, and cap depth, size, and resources.
 
-Hai bẫy đáng nhớ:
+Two pitfalls worth remembering:
 
-- Nếu quên `setNamespaceAware(true)` khi tự parse DOM, các XPath dùng prefix/namespace có thể không chọn đúng node.
-- Nếu dùng `DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument()` chỉ để tạo response DOM mới, nó không parse XML input nên rủi ro XXE ở chính lời gọi tạo document khác với parser đọc dữ liệu mạng.
+- If you forget `setNamespaceAware(true)` when parsing DOM manually, prefixed/namespaced XPath queries will fail to match nodes.
+- Calling `DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument()` solely to create a new response DOM parses no XML input, so XXE risks differ from parsers reading network data.
 
-## 11. XPath động và nguy cơ XPath injection
+## 11. Dynamic XPath and XPath Injection Risks
 
-Xây biểu thức bằng cách **nối chuỗi từ input người dùng** dễ tạo lỗ hổng tương tự injection trong các ngôn ngữ query khác.
+Building expressions by **concatenating user input** introduces injection risks analogous to other query languages.
 
-Ví dụ **không nên dùng**:
+**Avoid** code like:
 
 ~~~java
 String statusFromClient = ...; // Untrusted input.
@@ -780,11 +780,11 @@ String expression =
         "./i:lines/i:line[@status='" + statusFromClient + "']";
 ~~~
 
-Nếu input chứa dấu nháy, dấu `]` hoặc cú pháp XPath, query có thể bị đổi nghĩa, chọn nhiều node hơn dự kiến hoặc lỗi cú pháp. Đây là vấn đề **XPath injection**, không được giải quyết chỉ bằng việc truy vấn trên DOM thay vì database.
+If input contains quotes, `]`, or XPath syntax, the query's meaning can be altered, matching unintended nodes or causing syntax failures. This is **XPath injection**, and querying an in-memory DOM rather than a database does not prevent it.
 
-### 11.1. Chọn nodes cố định, so giá trị trong Java
+### 11.1. Use Fixed XPath to Select Nodes, Compare Values in Java
 
-Trong trường hợp cần filter một attribute đơn giản, giữ XPath cố định:
+When filtering a simple attribute, keep the XPath fixed:
 
 ~~~java
 XPathExpression lineExpr =
@@ -798,7 +798,7 @@ for (Node node : lineExpr.evaluateAsNodeList(payload)) {
         continue;
     }
 
-    // DOM API trả attribute không namespace.
+    // DOM API retrieves the unnamespaced attribute.
     String actual = line.getAttribute("status");
     if ("ACTIVE".equals(actual)) {
         matching.add(line);
@@ -806,29 +806,29 @@ for (Node node : lineExpr.evaluateAsNodeList(payload)) {
 }
 ~~~
 
-Từ `List<Node> matching`, bạn tiếp tục xử lý SKU/quantity theo XSD. Trong Java 17+, `instanceof ... line` là cú pháp pattern matching được hỗ trợ. Với JDK cũ, cast truyền thống có thể được dùng.
+From `List<Node> matching`, proceed to read SKU/quantity per the XSD. In Java 17+, `instanceof ... line` pattern matching is supported; on older JDKs, use an explicit cast.
 
-Nếu thực sự cần biểu thức XPath động, thiết kế **whitelist** các truy vấn đã được review hoặc API biến XPath được cung cấp và hỗ trợ rõ bởi implementation; tránh tự tạo một hệ thống escaping XPath string phức tạp từ dữ liệu chưa tin cậy. Đồng thời kiểm tra quyền truy cập ở tầng nghiệp vụ, không cho client điều khiển XPath áp dụng trên tài liệu nhạy cảm.
+If dynamic XPath is truly required, build a **whitelist** of reviewed queries or use an XPath variable API explicitly supported by your implementation; avoid inventing fragile string-escaping schemes for untrusted input. Also enforce business authorization so clients cannot drive arbitrary XPath queries against sensitive documents.
 
-### 11.2. Không nhầm logic XPath với authentication
+### 11.2. Do Not Confuse XPath Checks with Authentication
 
-Các biểu thức như:
+Expressions such as:
 
 ~~~xpath
 boolean(./i:customer/i:id)
 ~~~
 
-chỉ kiểm tra một node tồn tại. Nó **không chứng minh** người gọi có quyền xem hóa đơn của `customerId` đó. Cần xác thực thông qua transport/WS-Security theo policy, sau đó kiểm tra authorization trong service nghiệp vụ. Không sử dụng namespace URI, tên thẻ, SOAPAction hoặc header do caller tự cung cấp làm chứng cứ xác thực.
+only check that a node exists. They **do not prove** the caller is authorized to view invoices for that `customerId`. Authenticate at the transport/WS-Security layer per policy, then enforce authorization in the business service. Never treat caller-supplied namespace URIs, tag names, `SOAPAction`, or headers as authentication proof.
 
-## 12. Số, ngày giờ và dữ liệu phức tạp: giới hạn của XPath 1.0
+## 12. Numbers, Dates/Times, and Complex Data: XPath 1.0 Limits
 
-XPath 1.0 có scalar string, boolean, number và node-set. Nó không mang đầy đủ semantics của các loại dữ liệu XSD như `xs:decimal`, `xs:dateTime` hay `xs:base64Binary`.
+XPath 1.0 has scalar strings, booleans, numbers, and node-sets. It does not carry full XSD datatype semantics such as `xs:decimal`, `xs:dateTime`, or `xs:base64Binary`.
 
-### 12.1. Không dùng double cho tiền
+### 12.1. Never Use `double` for Currency
 
-Trong XSD, field `unitPrice` có type `xs:decimal`. Nếu XPath trả `double` từ `evaluateAsNumber` hoặc `evaluateAsDouble`, bạn có nguy cơ mất precision khi thực hiện phép tính tài chính.
+In the XSD, `unitPrice` has type `xs:decimal`. If XPath returns `double` from `evaluateAsNumber` or `evaluateAsDouble`, financial calculations risk precision loss.
 
-Cách tốt hơn: lấy chuỗi text của node, rồi chuyển sang `BigDecimal` theo contract:
+Better: read the node's text string and convert to `BigDecimal` per contract:
 
 ~~~java
 XPathExpression priceExpr =
@@ -839,95 +839,95 @@ String text = priceExpr.evaluateAsString(lineElement);
 java.math.BigDecimal price = new java.math.BigDecimal(text);
 ~~~
 
-`lineElement` là context `<i:line>`; giá trị `125000.50` được giữ chính xác theo chữ số decimal. Trước khi dùng, cần xác nhận node tồn tại, không trùng, đúng lexical form và schema constraints (precision, scale, min/max). `new BigDecimal(text)` từ chối một số chuỗi không phù hợp nhưng **không thay thế validator `xs:decimal`**, vì Java và XSD không có tập lexical/ràng buộc đồng nhất trong mọi trường hợp.
+`lineElement` is the `<i:line>` context; `125000.50` is preserved with exact decimal digits. Before using it, ensure the node exists, is unique, matches the lexical form, and satisfies schema constraints (precision, scale, min/max). `new BigDecimal(text)` rejects certain invalid strings yet **does not replace `xs:decimal` schema validation**, because Java and XSD do not share identical lexical/facet rules in all cases.
 
-### 12.2. Date/time cũng cần quy tắc rõ
+### 12.2. Date/Time Values Also Need Explicit Rules
 
-`xs:dateTime` có thể có hoặc không có timezone trong XSD 1.0. XPath `string(...)` trả text, nhưng không tự biến nó thành một instant có timezone xác định. Khi cần `Instant` hoặc `OffsetDateTime`, định nghĩa policy rõ về offset/UTC và dùng Java time/XMLGregorianCalendar hoặc JAXB adapter phù hợp.
+`xs:dateTime` in XSD 1.0 may include or omit a timezone. XPath `string(...)` returns raw text without turning it into a timezone-aware instant. When converting to `Instant` or `OffsetDateTime`, define an explicit policy for offsets/UTC and use `java.time`/`XMLGregorianCalendar` or a proper JAXB adapter.
 
-Không tự thêm `Z` hoặc lấy `ZoneId.systemDefault()` để xử lý timestamp thiếu thông tin nếu contract không có quy định.
+Never silently append `Z` or assume `ZoneId.systemDefault()` for timestamps missing timezone information unless the contract specifies it.
 
-### 12.3. Binary không thích hợp với XPath để xử lý nội dung lớn
+### 12.3. Binary Payloads Are Unsuited for Large Content Extraction via XPath
 
-Với `xs:base64Binary` và MTOM/XOP, XPath có thể dùng để xác định presence hoặc metadata, nhưng không nên đọc toàn bộ tài liệu binary hàng chục MiB qua `string(...)` rồi giữ trong heap. Dùng API attachment/MTOM và giới hạn dung lượng, kiểm tra nội dung, cleanup streams theo runtime tương thích.
+For `xs:base64Binary` and MTOM/XOP, XPath can check presence or metadata, but never read tens of MiB of binary content via `string(...)` into heap memory. Use attachment/MTOM APIs with size limits, content validation, and proper stream cleanup for your runtime.
 
-### 12.4. XSD validation là nhiệm vụ riêng
+### 12.4. XSD Validation Is a Separate Responsibility
 
-Ví dụ XPath có thể thấy `./i:customer/i:id` trả text đúng, nhưng request vẫn có thể vi phạm XSD vì:
+XPath `./i:customer/i:id` may return the right text, yet the request can still violate the XSD due to:
 
-- Thiếu `invoiceId` bắt buộc.
-- Sai thứ tự `xs:sequence`.
-- Có `quantity=0` dù XSD là `xs:positiveInteger`.
-- Có quá ít hoặc quá nhiều phần tử `line`.
-- Trường `unitPrice` không đúng lexical decimal hoặc facet.
+- Missing required `invoiceId`.
+- Wrong `xs:sequence` order.
+- `quantity=0` despite `xs:positiveInteger`.
+- Too few or too many `line` elements.
+- `unitPrice` failing decimal lexical rules or facets.
 
-Do đó, XPath giúp **trích xuất**, còn `PayloadValidatingInterceptor` hoặc cơ chế validation tương đương giúp kiểm tra **hợp đồng XML**; business validation kiểm tra **ý nghĩa và quyền**.
+Thus XPath handles **extraction**, `PayloadValidatingInterceptor` (or equivalent validation) enforces the **XML contract**, and business validation enforces **meaning and permissions**.
 
-## 13. Hiệu năng và vòng đời của XPath evaluator
+## 13. Performance and XPath Evaluator Lifecycle
 
-Một biểu thức XPath đúng về logic vẫn có thể trở thành điểm nghẽn nếu mỗi SOAP request lớn cần parse hoặc đi qua toàn bộ DOM nhiều lần.
+A logically correct XPath expression can still become a bottleneck if large SOAP requests are parsed or scanned repeatedly across the full DOM.
 
-### 13.1. Khi nào biên dịch trước đáng giá?
+### 13.1. When Is Pre-Compilation Worthwhile?
 
-- Biểu thức **cố định** và chạy lặp lại nhiều lần: `XPathExpressionFactory` phù hợp để tránh phân tích cú pháp XPath lặp lại.
-- Biểu thức **khác nhau** theo thao tác, nhưng đều thuộc danh sách đã review: `XPathOperations` linh hoạt hơn; cần đo overhead trong ứng dụng thực.
-- Payload có nhiều field: JAXB hoặc code xử lý DOM theo cấu trúc có thể dễ bảo trì hơn rất nhiều XPath rời rạc.
-- XML rất lớn: cân nhắc streaming qua SAX/StAX và quản lý memory; đừng chọn XPath chỉ để tránh viết một chút code.
+- **Fixed** expressions run repeatedly: `XPathExpressionFactory` avoids repeated XPath parsing.
+- **Varying** expressions across reviewed operations: `XPathOperations` is more flexible; measure overhead in the real app.
+- Payloads with many fields: JAXB or structured DOM traversal is often easier to maintain than dozens of scattered XPath expressions.
+- Very large XML: consider SAX/StAX streaming and memory limits; do not pick XPath solely to avoid writing a little code.
 
-### 13.2. Cảnh báo về thread safety
+### 13.2. Thread-Safety Warnings
 
-Spring SOAP server xử lý nhiều HTTP request đồng thời. Không phải mọi implementation XPath/evaluator bên dưới đều được bảo đảm thread-safe. Đặc biệt, `javax.xml.xpath.XPathExpression` của JAXP không nên mặc định dùng chung một instance qua nhiều threads mà không kiểm tra contract của implementation.
+A Spring SOAP server handles many concurrent HTTP requests. Not every underlying XPath/evaluator implementation is guaranteed thread-safe. In particular, JAXP's `javax.xml.xpath.XPathExpression` must not be shared across threads without checking the implementation's contract.
 
-Phương án thiết kế:
+Design options:
 
-1. Cấu hình **namespace map bất biến** và không thay trạng thái template lúc đã phục vụ request.
-2. Nếu dùng compiled expression chung, kiểm tra tài liệu và thử concurrent stress test với implementation thực, hoặc tạo evaluator riêng theo request/thread.
-3. Nếu chọn `XPathOperations` singleton, kiểm tra việc template và transformer factory được cấu hình trước khi chạy, không mutate trong request handler.
-4. Tránh lưu `Document` hoặc `Node` của request thành field singleton, vì có thể trộn dữ liệu giữa các phiên xử lý.
-5. Đặt timeout/giới hạn tài nguyên ở SOAP/HTTP layer thay vì hy vọng một XPath được tối ưu sẽ ngăn tấn công denial-of-service.
+1. Configure an **immutable namespace map** and never mutate template state once serving requests.
+2. If sharing compiled expressions, check implementation docs and run concurrent stress tests—or allocate evaluators per request/thread.
+3. If using a singleton `XPathOperations`, verify the template and factory are configured at startup and never mutated in request handlers.
+4. Avoid storing request `Document` or `Node` instances in singleton fields, which leaks/mixes data across sessions.
+5. Set timeouts and resource caps at the SOAP/HTTP layer instead of expecting an optimized XPath alone to prevent denial-of-service.
 
-**Không đưa ra kết luận hiệu năng chỉ bằng tên class.** Hãy đo trên XSD, kích thước payload và JVM/library thực tế; so compiled XPath, template động, JAXB và streaming theo workload. Trên các payload nhỏ, độ đơn giản và tính đúng của code thường quan trọng hơn một tối ưu chưa có số liệu.
+**Never draw performance conclusions from class names alone.** Benchmark with your real XSD, payload sizes, and JVM/libraries; compare compiled XPath, dynamic templates, JAXB, and streaming on realistic workloads. On small payloads, clarity and correctness usually matter more than unmeasured micro-optimizations.
 
-### 13.3. Truy vấn rộng làm tăng độ phức tạp
+### 13.3. Broad Queries Increase Complexity
 
-Biểu thức:
+An expression like:
 
 ~~~xpath
 .//i:sku
 ~~~
 
-có thể quét rất nhiều node và vô tình chọn field ở cấu trúc con được thêm trong phiên bản mới. Đường dẫn cụ thể:
+can scan many nodes and accidentally match fields in newly added substructures in future versions. A specific path:
 
 ~~~xpath
 ./i:lines/i:line/i:sku
 ~~~
 
-đơn giản hơn để review và có semantics rõ ràng theo XSD. Khi schema thay đổi, nên sửa XPath có chủ đích thay vì cố thiết kế một biểu thức quá rộng để “chịu mọi XML”.
+is easier to review and has clear XSD semantics. When the schema changes, update the XPath deliberately rather than writing overly broad queries to "tolerate any XML".
 
-## 14. SOAP Fault, interceptor và XML security trong xử lý XPath
+## 14. SOAP Faults, Interceptors, and XML Security in XPath Processing
 
-### 14.1. Phân biệt các dạng lỗi
+### 14.1. Classifying Error Types
 
-| Vấn đề | Tầng có thể phát hiện | Cách xử lý |
+| Issue | Likely Detection Layer | Handling |
 |---|---|---|
-| SOAP Envelope không well-formed | XML parser/message factory | Từ chối request theo SOAP/HTTP profile, không chạy XPath |
-| Payload root QName sai | `@PayloadRoot` mapping | Trả lỗi dispatch được kiểm soát |
-| XPath sai cú pháp | Compile `XPathExpression` hoặc lúc đánh giá template | Sửa cấu hình XPath; không biến lỗi kỹ thuật thành dữ liệu nghiệp vụ |
-| Prefix XPath chưa gắn namespace | Namespace resolver/XPath evaluator | Đăng ký map đúng và kiểm tra expression |
-| XPath không tìm thấy node | XPath evaluation | Phân biệt optional field với thiếu field bắt buộc |
-| XPath tìm nhiều nodes | XPath evaluation | Xử lý danh sách có chủ đích hoặc từ chối khi contract yêu cầu đúng một |
-| XML không thỏa XSD | Schema validator | SOAP Fault/validation error theo contract |
-| Dữ liệu hợp lệ nhưng thiếu quyền | Business authorization | Từ chối dù XPath đọc được field |
-| WS-Security signature sai | Security interceptor/policy | Từ chối trước khi thao tác nghiệp vụ |
-| Response XML không đúng QName/schema | Response generation/validation | Sửa server mapping/serialization |
+| Non-well-formed SOAP Envelope | XML parser/message factory | Reject per SOAP/HTTP profile without running XPath |
+| Wrong payload root QName | `@PayloadRoot` mapping | Return controlled dispatch error |
+| XPath syntax error | Compiling `XPathExpression` or evaluating template | Fix XPath config; never turn technical bugs into business results |
+| Unbound XPath prefix | Namespace resolver/XPath evaluator | Register proper namespace map and test expressions |
+| XPath finds no node | XPath evaluation | Distinguish optional fields from missing required fields |
+| XPath finds multiple nodes | XPath evaluation | Handle list intentionally or reject if contract requires one |
+| XML violates XSD | Schema validator | Contract SOAP Fault / validation error |
+| Valid data but unauthorized | Business authorization | Reject even if XPath extracted the field |
+| Invalid WS-Security signature | Security interceptor/policy | Reject before business execution |
+| Response XML violates QName/schema | Response generation/validation | Fix server mapping/serialization |
 
-Spring-WS có `EndpointExceptionResolver` và các SOAP fault resolver để ánh xạ lỗi của endpoint thành SOAP Fault. Tuy nhiên, **lỗi phát sinh ở parser, transport, security hoặc mapping** có thể đi qua các đường xử lý khác; không coi một resolver endpoint là nơi xử lý mọi exception trong toàn stack.
+Spring-WS offers `EndpointExceptionResolver` and SOAP fault resolvers to map endpoint exceptions into SOAP Faults. However, **errors in the parser, transport, security, or mapping layers** may follow different paths; do not assume one endpoint resolver catches every exception across the whole stack.
 
-Đối với một contract SOAP doanh nghiệp, hãy thiết kế fault code/reason/detail phù hợp và không tiết lộ stack trace, đường dẫn file, khóa ký hoặc nội dung bí mật. Thông tin chẩn đoán chi tiết chỉ nên ở hệ thống log bảo vệ truy cập, có redaction.
+For an enterprise SOAP contract, design clean fault codes/reasons/details without leaking stack traces, file paths, signing keys, or secrets. Detailed diagnostics belong in access-controlled logs with redaction.
 
-### 14.2. XSD validation không tự động chạy vì có XPath
+### 14.2. XSD Validation Does Not Run Automatically Just Because You Use XPath
 
-Một endpoint được annotate:
+An endpoint annotated with:
 
 ~~~java
 @PayloadRoot(
@@ -935,29 +935,29 @@ Một endpoint được annotate:
     localPart = "GetInvoiceRequest")
 ~~~
 
-có thể tìm thấy đúng handler chỉ vì root QName hợp lệ. Nếu bên trong `quantity` chứa `0`, XSD mẫu quy định `xs:positiveInteger` sẽ từ chối dữ liệu đó **khi validation được bật**. Nhưng không thể mặc định có validation chỉ vì một `XsdSchema` hoặc WSDL bean đã được công bố.
+can match the handler simply because the root QName is right. If `quantity` contains `0`, the sample XSD's `xs:positiveInteger` rejects it **when validation is enabled**. Never assume validation is active merely because an `XsdSchema` or WSDL bean is published.
 
-Spring-WS có `PayloadValidatingInterceptor`; nên cấu hình request/response validation với các schema đúng namespace và có test fault path. Nếu nhiều service dùng chung servlet, đừng vô tình gắn validator chỉ biết một namespace vào mọi endpoint rồi từ chối hợp đồng khác.
+Spring-WS provides `PayloadValidatingInterceptor`; configure request/response validation with the proper schemas and test fault paths. If multiple services share a servlet, avoid accidentally attaching a single-namespace validator globally to every endpoint and breaking other contracts.
 
-### 14.3. Bảo vệ đầu vào trước khi đánh giá XPath
+### 14.3. Hardening Inputs Before Evaluating XPath
 
-- Hạn chế HTTP body, XML depth, attribute count, số nodes và thời gian xử lý; xem việc dùng `.//` trên XML lớn như một chi phí cần đo.
-- Chặn external entities và DTD theo profile parser; không tự cho phép XPath/transformer tải URL hoặc tài nguyên ngoài.
-- Không chấp nhận XPath string từ đối tác như một “ngôn ngữ truy vấn mở” trên tài liệu nhạy cảm trừ khi có sandbox/allowlist và authorization rõ ràng.
-- Tránh logging toàn bộ SOAP Body hoặc SOAP Header chứa token, chữ ký, thông tin khách hàng và binary.
-- Với MTOM/XOP, dùng cơ chế đọc attachment an toàn; XPath không thay thế kiểm soát MIME parts và byte đã giải mã.
+- Limit HTTP body size, XML depth, attribute count, node count, and processing time; treat `.//` on large XML as a measurable cost.
+- Block external entities and DTDs per parser profile; never allow XPath/transformers to fetch external URLs or resources.
+- Never accept partner-supplied XPath strings as an "open query language" over sensitive documents unless sandboxed/allowlisted and strictly authorized.
+- Avoid logging full SOAP Bodies or Headers containing tokens, signatures, customer data, or binaries.
+- For MTOM/XOP, use safe attachment APIs; XPath does not replace MIME part validation and byte checks.
 
-### 14.4. WS-Security và chứng chỉ nằm ngoài QName/XPath
+### 14.4. WS-Security and Certificates Sit Outside QName/XPath
 
-WS-Security xử lý chữ ký, mã hóa, token và timestamp theo chính sách; TLS/HTTPS bảo vệ kênh truyền. Hai lớp này có thể đòi keystore, truststore, chứng chỉ, hostname verification, rotation, replay protection và WS-SecurityPolicy mà đối tác đã thống nhất.
+WS-Security handles signatures, encryption, tokens, and timestamps per policy; TLS/HTTPS protects the transport channel. Both layers involve keystores, truststores, certificates, hostname verification, rotation, replay protection, and agreed WS-SecurityPolicy.
 
-**XPath chọn đúng dữ liệu không chứng minh dữ liệu đó đáng tin hay đã được xác thực.** Một attacker vẫn có thể tạo SOAP Body có `invoiceId` đúng định dạng. Hệ thống chỉ nên truy cập hóa đơn sau khi hoàn thành security validation và business authorization.
+**Extracting valid data with XPath does not prove the data is trustworthy or authenticated.** An attacker can still craft a SOAP Body with a well-formed `invoiceId`. Access invoices only after completing security verification and business authorization.
 
-## 15. Kiểm thử XPath có namespace và kiểm thử SOAP thực tế
+## 15. Testing Namespace-Aware XPath and Real SOAP Calls
 
-### 15.1. Unit test XPath trên DOM
+### 15.1. Unit Testing XPath on DOM
 
-Ví dụ JUnit 5 dùng XML fixture tĩnh, không đọc dữ liệu từ mạng. Nó xác minh rằng một XPath với prefix `i` vẫn tìm được data khi client dùng prefix `x`:
+JUnit 5 example using a static XML fixture without network I/O. It verifies that an XPath using prefix `i` still extracts data when the client sends prefix `x`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -987,8 +987,8 @@ class InvoiceXPathTest {
                 DocumentBuilderFactory.newInstance();
         f.setNamespaceAware(true);
 
-        // XML fixture do test sở hữu; không mở rộng đoạn parser này
-        // để parse dữ liệu mạng nếu chưa cấu hình chống XXE/DTD.
+        // Test-owned XML fixture; do not reuse this parser setup
+        // for network data without XXE/DTD hardening.
         Document doc = f.newDocumentBuilder()
                 .parse(new InputSource(new StringReader(xml)));
 
@@ -1003,9 +1003,9 @@ class InvoiceXPathTest {
 }
 ~~~
 
-Vì test fixture cố ý chỉ giữ `invoiceId` để cô lập XPath, XML này **chưa đầy đủ theo XSD ở mục 2**. Unit test truy vấn XPath không thay thế test XSD validation trên request hoàn chỉnh.
+Because the fixture intentionally keeps only `invoiceId` to isolate XPath, this XML is **incomplete relative to the XSD in Section 2**. XPath unit tests do not replace XSD validation tests on complete requests.
 
-### 15.2. Test XPathOperations bằng StringSource
+### 15.2. Testing XPathOperations with StringSource
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1039,11 +1039,11 @@ class InvoiceXPathOperationsTest {
 }
 ~~~
 
-Đây là test riêng cho semantics context `Source` và default namespace. Cần dependency `spring-xml`/Spring-WS đúng version, JUnit 5 và project test configuration phù hợp.
+This specifically tests `Source` context semantics and default namespaces. It requires matching `spring-xml`/Spring-WS dependencies, JUnit 5, and project test setup.
 
-### 15.3. Test endpoint với MockWebServiceClient
+### 15.3. Testing Endpoints with MockWebServiceClient
 
-Khi `InvoiceEndpoint` và các bean Spring-WS đã được đăng ký, `MockWebServiceClient` có thể gửi SOAP **payload** vào application context:
+Once `InvoiceEndpoint` and Spring-WS beans are registered, `MockWebServiceClient` can dispatch SOAP **payloads** into the application context:
 
 ~~~java
 @SpringBootTest
@@ -1086,29 +1086,29 @@ class InvoiceEndpointTest {
 }
 ~~~
 
-Đoạn code minh họa này cần import JUnit, Spring Test, `org.springframework.ws.test.server.MockWebServiceClient`, `org.springframework.xml.transform.StringSource`, cùng static import `withPayload` từ `RequestCreators` và `payload` từ `ResponseMatchers`. Phải có `spring-ws-test` trong test dependencies. Nó giúp kiểm tra dispatch và response trong application context nhưng **không** xác minh HTTP servlet, Content-Type, reverse proxy, TLS hoặc interoperability với client độc lập.
+This illustrative snippet requires JUnit, Spring Test, `org.springframework.ws.test.server.MockWebServiceClient`, `org.springframework.xml.transform.StringSource`, plus static imports `withPayload` from `RequestCreators` and `payload` from `ResponseMatchers`. `spring-ws-test` must be in test dependencies. It tests dispatch and responses inside the application context, yet **does not** verify the HTTP servlet, `Content-Type`, reverse proxies, TLS, or interoperability with independent clients.
 
-### 15.4. Ma trận kiểm thử âm tính/biên
+### 15.4. Negative and Boundary Test Matrix
 
-| Input | Kết quả XPath mong đợi | Kết quả hợp đồng mong đợi |
+| Input | Expected XPath Result | Expected Contract Result |
 |---|---|---|
-| Prefix `inv` thay bằng `x`, URI không đổi | Vẫn chọn được `invoiceId` | Request vẫn có thể hợp lệ |
-| Dùng default namespace đúng | Vẫn chọn được với `i:invoiceId` | Request vẫn có thể hợp lệ |
-| Root URI đổi từ `v1` sang `v2` | `@PayloadRoot` v1 không match | Không được dispatch tới endpoint v1 |
-| Child `invoiceId` không namespace | `./i:invoiceId` không chọn được | Không hợp lệ với XSD mẫu |
-| Có hai `invoiceId` | Node list size = 2 | Không hợp lệ với XSD sequence |
-| Thiếu `invoiceId` | Node list rỗng | Không hợp lệ với XSD |
-| `quantity=0` | XPath vẫn có thể đọc text `0` | Không hợp lệ vì `xs:positiveInteger` |
-| `unitPrice=125000.50` | XPath đọc được string chính xác | Hợp lệ với `xs:decimal` |
-| Input XPath chứa nháy/cú pháp do user gửi | Không được nối vào query | Không có XPath injection |
-| SOAP Header thay đổi nhưng Body đúng | Payload XPath vẫn chọn đúng data | Bảo mật/header policy phải được xét riêng |
-| SOAPAction không khớp binding | Payload QName có thể vẫn đúng | Cần test mapping/contract theo stack thực |
+| Prefix `inv` changed to `x`, same URI | Still selects `invoiceId` | Request remains valid |
+| Valid default namespace used | Still selects via `i:invoiceId` | Request remains valid |
+| Root URI changed from `v1` to `v2` | v1 `@PayloadRoot` does not match | Must not dispatch to v1 endpoint |
+| Unnamespaced child `invoiceId` | `./i:invoiceId` selects nothing | Invalid per sample XSD |
+| Two `invoiceId` elements | Node list size = 2 | Invalid per XSD sequence |
+| Missing `invoiceId` | Empty node list | Invalid per XSD |
+| `quantity=0` | XPath still reads text `0` | Invalid due to `xs:positiveInteger` |
+| `unitPrice=125000.50` | XPath reads exact string | Valid per `xs:decimal` |
+| User-supplied input with quotes/XPath syntax | Never concatenated into query | No XPath injection |
+| SOAP Header changed while Body is valid | Payload XPath still reads right data | Security/header policy checked separately |
+| `SOAPAction` mismatches binding | Payload QName may still match | Test mapping/contract on real stack |
 
-Khi chạy integration test thực, quan sát SOAP response/fault hoàn chỉnh, kiểm tra rằng lỗi không gây side effect nghiệp vụ và dùng một client JAX-WS/CXF hoặc .NET được sinh từ WSDL để phát hiện khác biệt interoperable.
+In real integration tests, inspect the complete SOAP response/fault, confirm errors cause no business side effects, and run a WSDL-generated JAX-WS/CXF or .NET client to catch interoperability discrepancies.
 
-## 16. Bài tập tự luyện có đáp án
+## 16. Practice Exercises with Answers
 
-### Bài 1 — Default namespace và XPath không prefix
+### Exercise 1 — Default Namespace and Unprefixed XPath
 
 Input:
 
@@ -1118,124 +1118,124 @@ Input:
 </GetInvoiceRequest>
 ~~~
 
-Hai expression:
+Two expressions:
 
 ~~~xpath
 ./invoiceId
 ./i:invoiceId
 ~~~
 
-**Câu hỏi:** Expression nào tìm được node khi map có `i → urn:example:invoices:v1`?
+**Question:** Which expression matches the node when the map has `i → urn:example:invoices:v1`?
 
-**Đáp án:** `./i:invoiceId`. XPath không prefix chọn element không namespace, còn child `invoiceId` trong mẫu thuộc default namespace.
+**Answer:** `./i:invoiceId`. Unprefixed XPath matches unnamespaced elements, whereas the child `invoiceId` in the sample belongs to the default namespace.
 
-### Bài 2 — Cùng namespace nhưng prefix khác
+### Exercise 2 — Same Namespace with a Different Prefix
 
-Expression được biên dịch với `Map.of("i", "urn:example:invoices:v1")`. Client gửi `<p:invoiceId xmlns:p="urn:example:invoices:v1">INV-2002</p:invoiceId>`.
+The expression is compiled with `Map.of("i", "urn:example:invoices:v1")`. The client sends `<p:invoiceId xmlns:p="urn:example:invoices:v1">INV-2002</p:invoiceId>`.
 
-**Đáp án:** XPath `i:invoiceId` vẫn chọn đúng vì so namespace URI + local name. Không phải sửa expression theo prefix `p` của client.
+**Answer:** `i:invoiceId` still matches because comparison uses namespace URI + local name. You do not need to change the expression to match the client's `p` prefix.
 
-### Bài 3 — Context Node không phải SOAP Envelope
+### Exercise 3 — Context Node Is Not the SOAP Envelope
 
-Endpoint nhận `@RequestPayload Element request` và gọi:
+An endpoint receives `@RequestPayload Element request` and runs:
 
 ~~~xpath
 /s:Envelope/s:Body/i:GetInvoiceRequest/i:invoiceId
 ~~~
 
-Nó không chọn được gì dù request gửi đúng.
+It finds nothing even though the request is valid.
 
-**Đáp án:** Context đã là payload root; nên dùng `./i:invoiceId`. Muốn đọc cả Envelope/Header phải lấy SOAP message qua API phù hợp chứ không dùng payload Node rồi suy đoán nó chứa cả Envelope.
+**Answer:** The context is already the payload root; use `./i:invoiceId`. To read the Envelope/Header, access the SOAP message through the proper API instead of assuming the payload node contains the whole Envelope.
 
-### Bài 4 — Đúng một node hay lấy chuỗi đầu tiên?
+### Exercise 4 — Exactly One Node or First String?
 
-XPath `./i:invoiceId` có thể chọn hai element nếu XML bị lỗi schema. Method `evaluateAsString` trả một chuỗi. Có thể kết luận request hợp lệ không?
+XPath `./i:invoiceId` can match two elements if the XML violates the schema. `evaluateAsString` returns a single string. Can we conclude the request is valid?
 
-**Đáp án:** Không. Dùng `evaluateAsNodeList` rồi kiểm tra có đúng một node và bật XSD validation. `evaluateAsString` có thể lấy string-value của node đầu tiên trong tập.
+**Answer:** No. Use `evaluateAsNodeList`, verify there is exactly one node, and enable XSD validation. `evaluateAsString` simply returns the string-value of the first node in the set.
 
-### Bài 5 — Khác biệt method tên Number/Double
+### Exercise 5 — Number vs. Double Method Name Difference
 
-Một developer gọi `xpathOperations.evaluateAsNumber("./i:quantity", source)` và gặp lỗi compile. Phương thức đúng là gì?
+A developer calls `xpathOperations.evaluateAsNumber("./i:quantity", source)` and hits a compile error. What is the right method?
 
-**Đáp án:** `XPathOperations` dùng `evaluateAsDouble(String, Source)`; `XPathExpression` dùng `evaluateAsNumber(Node)`. Cả hai trả `double`, không nên dùng để biểu diễn số tiền chính xác.
+**Answer:** `XPathOperations` uses `evaluateAsDouble(String, Source)`; `XPathExpression` uses `evaluateAsNumber(Node)`. Both return `double`, and neither should be used for exact monetary amounts.
 
-### Bài 6 — XPath injection
+### Exercise 6 — XPath Injection
 
-Code nối `statusFromClient` vào XPath:
+Code concatenates `statusFromClient` into XPath:
 
 ~~~java
 String xpath = "./i:lines/i:line[@status='" + statusFromClient + "']";
 ~~~
 
-**Câu hỏi:** Rủi ro và phương án thay thế?
+**Question:** What is the risk and the alternative?
 
-**Đáp án:** Input có thể phá cú pháp hoặc thay điều kiện XPath. Chọn toàn bộ line bằng một expression **cố định**, rồi so attribute trong Java; nếu cần truy vấn động, dùng whitelist/truyền biến qua API được hỗ trợ một cách có kiểm soát.
+**Answer:** Input can break syntax or alter the XPath predicate. Select all lines using a **fixed** expression and compare attributes in Java; if dynamic queries are necessary, use a whitelist or a supported XPath variable API in a controlled way.
 
-### Bài 7 — Chọn JAXB hay XPath
+### Exercise 7 — Choosing JAXB vs. XPath
 
-Một request có 60 field, nhiều nested complex types, enumeration, optional/nillable và adapter dữ liệu ngày giờ. Có nên dùng 60 expression XPath?
+A request has 60 fields, multiple nested complex types, enumerations, optional/nillable elements, and date-time adapters. Should you write 60 XPath expressions?
 
-**Gợi ý:** Thường không. Với contract-first XSD ổn định, JAXB model sinh từ schema kết hợp XSD validation thường dễ bảo trì và kiểm thử hơn. XPath thích hợp khi chỉ cần vài field hoặc XML có cấu trúc riêng đặc thù.
+**Hint:** Usually no. With a stable contract-first XSD, a schema-generated JAXB model paired with XSD validation is normally easier to maintain and test. XPath shines when extracting just a few fields or handling irregular XML structures.
 
-### Bài 8 — Test bảo mật thực tế
+### Exercise 8 — Testing Real Security
 
-Endpoint đọc được `invoiceId` nhờ XPath và SOAP client nhận response thành công. Có đủ để chứng minh WS-Security và quyền truy cập đúng?
+An endpoint reads `invoiceId` with XPath and returns a successful SOAP response to the client. Is that enough to prove WS-Security and authorization work?
 
-**Đáp án:** Không. Phải test token/chữ ký/timestamp/chứng chỉ và business authorization, kể cả request từ caller không được phép. XPath chỉ xác định dữ liệu trong XML, không xác định độ tin cậy của caller.
+**Answer:** No. Test tokens/signatures/timestamps/certificates and business authorization, including requests from unauthorized callers. XPath only inspects XML data, not caller trustworthiness.
 
-## 17. Checklist áp dụng trong dự án SOAP contract-first
+## 17. Checklist for Contract-First SOAP Projects
 
-### Thiết kế XPath
+### XPath Design
 
-- [ ] Bắt đầu từ **global element** trong XSD/WSDL và xác định đúng node context của XPath.
-- [ ] Dùng prefix XPath được ánh xạ tới **namespace URI**, không phụ thuộc prefix xuất hiện trong SOAP XML.
-- [ ] Phân biệt element có namespace với attribute không namespace.
-- [ ] Ưu tiên đường dẫn cụ thể `./i:...`, tránh `//` rộng không có lý do rõ.
-- [ ] Không tự động dùng `local-name()` mà bỏ kiểm tra namespace URI.
-- [ ] Có quy tắc khi node rỗng, không tồn tại, bị lặp hoặc có dữ liệu không hợp lệ.
-- [ ] Giữ XPath cố định hoặc whitelist; không nối chuỗi từ input chưa tin cậy.
+- [ ] Start from the **global element** in XSD/WSDL and verify the exact XPath context node.
+- [ ] Use XPath prefixes mapped to **namespace URIs**, independent of prefixes appearing in SOAP XML.
+- [ ] Distinguish namespaced elements from unnamespaced attributes.
+- [ ] Prefer explicit paths `./i:...`, avoiding broad `//` without clear justification.
+- [ ] Never use `local-name()` blindly while dropping namespace URI checks.
+- [ ] Define behavior for empty, missing, duplicate, or invalid nodes.
+- [ ] Keep XPath expressions fixed or allowlisted; never concatenate untrusted input.
 
-### API và hiệu năng
+### API and Performance
 
-- [ ] `XPathExpression` đánh giá trên `Node`; `XPathOperations` đánh giá `String XPath + Source`.
-- [ ] Dùng đúng `evaluateAsNumber(Node)` so với `evaluateAsDouble(String, Source)`.
-- [ ] Dùng `NodeMapper.mapNode(Node, int)` hoặc callback khi cần xử lý nhiều nodes.
-- [ ] Namespace map được cấu hình ổn định, không mutate khi xử lý đồng thời.
-- [ ] Xác minh thread-safety của implementation trước khi chia sẻ compiled evaluator.
-- [ ] Không dùng `double` để tính số tiền hoặc biểu diễn decimal đòi hỏi chính xác.
-- [ ] Tránh parse/serialize XML nhiều lần và giới hạn tài nguyên với payload lớn.
+- [ ] `XPathExpression` evaluates on `Node`; `XPathOperations` evaluates `String XPath + Source`.
+- [ ] Use `evaluateAsNumber(Node)` vs. `evaluateAsDouble(String, Source)` accurately.
+- [ ] Use `NodeMapper.mapNode(Node, int)` or callbacks when mapping multiple nodes.
+- [ ] Keep namespace maps immutable and never mutate them during concurrent requests.
+- [ ] Verify implementation thread-safety before sharing compiled evaluators.
+- [ ] Never use `double` for monetary calculations or exact decimals.
+- [ ] Avoid repeated XML parse/serialize cycles and bound resources for large payloads.
 
-### Spring-WS, contract và bảo mật
+### Spring-WS, Contract, and Security
 
-- [ ] `@PayloadRoot` khớp QName của **request** root, độc lập tên Java method.
-- [ ] Spring context có `@Endpoint`, endpoint mapping, adapter và servlet đúng.
-- [ ] SOAP Body response được marshal đúng global element và XSD.
-- [ ] Có XSD validation riêng, không giả định XPath/JAXB tự kiểm tra mọi facet.
-- [ ] SOAP Fault xử lý lỗi parser, mapping, XPath, validation và nghiệp vụ có kiểm soát.
-- [ ] Parser, Transformer và XML infrastructure được cấu hình chống XXE/DTD/tải resource ngoài.
-- [ ] Đã giới hạn kích thước/độ sâu XML và attachments; không log dữ liệu nhạy cảm.
-- [ ] WS-Security, TLS, keystore/truststore, chứng chỉ và quyền nghiệp vụ được kiểm thử riêng.
-- [ ] Có unit tests cho namespace/default namespace và integration tests qua SOAP client độc lập.
-- [ ] Đánh giá tương thích khi đổi `targetNamespace`, element name, XSD structure hoặc SOAP binding.
+- [ ] `@PayloadRoot` matches the **request** root QName, independent of Java method names.
+- [ ] Spring context properly configures `@Endpoint`, endpoint mappings, adapters, and servlet.
+- [ ] Response SOAP Body marshals to the exact global element and XSD.
+- [ ] Configure dedicated XSD validation; never assume XPath/JAXB checks every facet automatically.
+- [ ] SOAP Faults handle parser, mapping, XPath, validation, and business errors cleanly.
+- [ ] Parsers, `Transformer`s, and XML infrastructure block XXE/DTD/external resource access.
+- [ ] Bound XML/attachment sizes and depth; avoid logging sensitive data.
+- [ ] Test WS-Security, TLS, keystores/truststores, certificates, and business permissions separately.
+- [ ] Write unit tests for prefixes/default namespaces and integration tests with an independent SOAP client.
+- [ ] Evaluate compatibility when changing `targetNamespace`, element names, XSD structure, or SOAP bindings.
 
-## 18. Tóm lược quyết định và nguồn tham khảo
+## 18. Decision Summary and References
 
-| Nếu bạn đang cần… | Công cụ nên cân nhắc |
+| If You Need… | Tool to Consider |
 |---|---|
-| Trích một vài node của XML có namespace | `XPathExpression` hoặc `XPathOperations` |
-| Truy vấn XPath cố định nhiều lần | `XPathExpressionFactory` + chính sách reuse/concurrency đúng |
-| Chạy nhiều XPath khác nhau trên `Source` | `Jaxp13XPathTemplate` triển khai `XPathOperations` |
-| Ánh xạ nhiều node thành đối tượng | `NodeMapper<T>` với `(Node, int)` |
-| Marshal/unmarshal DTO lớn theo XSD | JAXB/OXM với schema validation |
-| Xử lý XML/attachment rất lớn | SAX/StAX/streaming và giới hạn tài nguyên |
-| Kiểm chứng request hợp đồng | XSD validator, SOAP Fault và compatibility tests |
-| Xác thực/ủy quyền request | TLS/WS-Security và business authorization |
+| Extract a few nodes from namespaced XML | `XPathExpression` or `XPathOperations` |
+| Run fixed XPath queries repeatedly | `XPathExpressionFactory` + proper reuse/concurrency policy |
+| Run varied XPath queries on a `Source` | `Jaxp13XPathTemplate` implementing `XPathOperations` |
+| Map multiple nodes to objects | `NodeMapper<T>` with `(Node, int)` |
+| Marshal/unmarshal large XSD-based DTOs | JAXB/OXM with schema validation |
+| Process very large XML/attachments | SAX/StAX/streaming with resource limits |
+| Verify request contract compliance | XSD validator, SOAP Faults, and compatibility tests |
+| Authenticate/authorize requests | TLS/WS-Security and business authorization |
 
-Tài liệu API để đối chiếu với **đúng version Spring-WS đang sử dụng**:
+API docs to verify against the **exact Spring-WS version you use**:
 
-- [Spring-WS: XPathExpression](https://www.springframework.org/spring-ws/docs/4.1.2/api/org/springframework/xml/xpath/XPathExpression.html) — kiểu tham số `Node`, kết quả `String`/`Node`/`List<Node>`/`double`.
-- [Spring-WS: XPathOperations](https://www.springframework.org/spring-ws/docs/4.1.1/api/org/springframework/xml/xpath/XPathOperations.html) — `String expression`, `Source` và các phương thức đánh giá.
-- [Spring-WS: XPathExpressionFactory](https://www.springframework.org/spring-ws/docs/4.1.1/api/org/springframework/xml/xpath/XPathExpressionFactory.html) — tạo expression có namespace map.
-- [Spring-WS: Jaxp13XPathTemplate](https://docs.spring.io/spring-ws/docs/5.0.0-M1/api/org/springframework/xml/xpath/Jaxp13XPathTemplate.html) — implementation XPathOperations với JAXP, cấu hình namespaces. Trang này là API bản milestone; với dự án production cần tra JavaDoc của phiên bản dependency chính thức đang cài.
+- [Spring-WS: XPathExpression](https://www.springframework.org/spring-ws/docs/4.1.2/api/org/springframework/xml/xpath/XPathExpression.html) — `Node` parameter, returning `String`/`Node`/`List<Node>`/`double`.
+- [Spring-WS: XPathOperations](https://www.springframework.org/spring-ws/docs/4.1.1/api/org/springframework/xml/xpath/XPathOperations.html) — `String expression`, `Source`, and evaluation methods.
+- [Spring-WS: XPathExpressionFactory](https://www.springframework.org/spring-ws/docs/4.1.1/api/org/springframework/xml/xpath/XPathExpressionFactory.html) — creating expressions with a namespace map.
+- [Spring-WS: Jaxp13XPathTemplate](https://docs.spring.io/spring-ws/docs/5.0.0-M1/api/org/springframework/xml/xpath/Jaxp13XPathTemplate.html) — `XPathOperations` implementation using JAXP and namespace configuration. This page documents a milestone build; in production, consult the Javadoc of your installed release dependency.
 
-**Ghi nhớ:** XPath trong Spring Web Services hiệu quả nhất khi bạn xác định chính xác **node context** và **namespace URI** của từng element. `XPathExpression` dùng biểu thức đã biên dịch trên `Node`; `XPathOperations` dùng chuỗi XPath linh hoạt trên `Source`. Cả hai chỉ đảm nhiệm việc chọn dữ liệu XML: một SOAP service đáng tin cậy vẫn cần XSD/WSDL rõ ràng, validation, SOAP Fault, XML security, WS-Security và kiểm thử tương thích giữa các client.
+**Key takeaway:** XPath in Spring Web Services works best when you pinpoint the **context node** and **namespace URI** of every element. `XPathExpression` runs compiled expressions on `Node`; `XPathOperations` runs flexible XPath strings on `Source`. Both only select XML data: a reliable SOAP service still requires clear XSD/WSDL, validation, SOAP Faults, XML security, WS-Security, and cross-client compatibility testing.

@@ -1,112 +1,112 @@
-# Phân biệt độ bền của destination, subscription và chế độ persistent của thông điệp
+# Distinguishing Destination Durability, Subscription Durability, and Message Persistence
 
-> **Chương:** Queue và Topic  
-> **Phạm vi:** Apache ActiveMQ Classic, ActiveMQ Artemis và Java/JMS. Bài học đi sâu vào ba loại “độ bền” thường bị đánh đồng: sự tồn tại của đích nhận, trạng thái đăng ký nhận sự kiện và khả năng lưu giữ một message.
+> **Chapter:** Queues and Topics  
+> **Scope:** Apache ActiveMQ Classic, ActiveMQ Artemis, and Java/JMS. This lesson examines three kinds of "durability" that are often conflated: destination existence, event subscription state, and message persistence.
 
-Một hệ thống đơn hàng phát sự kiện `OrderCreated` đến topic `orders.events`. Producer gửi với `DeliveryMode.PERSISTENT`, nhưng dịch vụ Audit triển khai lại và bỏ lỡ sự kiện. Ở hệ thống khác, dịch vụ Audit có **durable subscription**, song message vẫn biến mất khi broker gặp sự cố. Hai tình huống này không mâu thuẫn: **persistent message**, **durable subscription** và **durable destination** điều khiển *ba lớp trạng thái khác nhau*.
+An order system publishes `OrderCreated` events to the topic `orders.events`. The producer sends with `DeliveryMode.PERSISTENT`, yet the Audit service redeploys and misses the event. In another system, Audit has a **durable subscription**, yet messages still disappear when the broker crashes. These two situations do not contradict each other: **persistent messages**, **durable subscriptions**, and **durable destinations** govern *three different layers of state*.
 
-Ba câu hỏi cần tách riêng:
+Three questions must be separated:
 
-1. **Destination tồn tại bao lâu?** Queue, topic hoặc queue binding của broker có tiếp tục tồn tại khi không có consumer và sau khi broker khởi động lại không?
-2. **Ai có quyền nhận message khi đang offline?** Với topic, broker có duy trì trạng thái của một **durable subscription** để dành các sự kiện đã phát trong thời gian consumer không kết nối không?
-3. **Bản thân message có được lưu bền không?** `PERSISTENT` yêu cầu provider bảo vệ message trước sự cố broker theo ngữ nghĩa JMS; `NON_PERSISTENT` ưu tiên cách phân phối nhẹ hơn, không có bảo đảm phục hồi tương đương.
+1. **How long does the destination exist?** Do the broker's queue, topic, or queue binding remain when no consumers are connected and after the broker restarts?
+2. **Who is entitled to receive messages while offline?** For a topic, does the broker maintain state for a **durable subscription** to hold events published while the consumer is disconnected?
+3. **Is the message itself stored persistently?** `PERSISTENT` instructs the provider to protect the message against broker failure under JMS semantics; `NON_PERSISTENT` favors lighter delivery without an equivalent recovery guarantee.
 
-Không thể suy ra đáp án cho câu hỏi thứ hai hoặc thứ ba chỉ bằng việc thấy một queue/topic có tên trong console.
+You cannot deduce the answer to the second or third question simply by seeing a queue/topic name in the console.
 
-## 1. Bản đồ ba lớp: topology, subscription và message
+## 1. Three-Layer Map: Topology, Subscription, and Message
 
 ```mermaid
 flowchart LR
     P["Producer"] -->|"Message<br/>PERSISTENT / NON_PERSISTENT"| B["ActiveMQ broker"]
-    B --> T["Destination<br/>queue hoặc topic/address"]
+    B --> T["Destination<br/>queue or topic/address"]
     T --> S["Subscription<br/>durable / non-durable"]
     S --> C["Consumer"]
-    D1["Trục 1:<br/>Destination tồn tại?"] -.-> T
-    D2["Trục 2:<br/>Giữ quyền nhận khi offline?"] -.-> S
-    D3["Trục 3:<br/>Message sống sót qua lỗi?"] -.-> B
+    D1["Axis 1:<br/>Does destination exist?"] -.-> T
+    D2["Axis 2:<br/>Retain receipt rights offline?"] -.-> S
+    D3["Axis 3:<br/>Does message survive failures?"] -.-> B
 ```
 
-| Trục | Đối tượng được giữ | Câu hỏi khi consumer offline | Câu hỏi khi broker restart |
+| Axis | What is retained | Question when consumer is offline | Question when broker restarts |
 |---|---|---|---|
-| **Destination/topology** | Định nghĩa đích, address, queue binding và cấu hình vòng đời. | Đích còn ở đó dù không có người đọc? | Đích được lưu bền hoặc tạo lại đúng cấu hình? |
-| **Subscription** | Danh tính, bộ lọc và backlog của một nhánh nhận **topic**. | Broker còn đại diện người nhận để định tuyến sự kiện mới? | Trạng thái subscription có được khôi phục? |
-| **Message delivery mode** | Nội dung message và metadata cần thiết để giao lại. | Message có được xếp vào backlog phù hợp? | Provider có trách nhiệm giữ message qua sự cố/restart theo ngữ nghĩa persistent? |
+| **Destination/topology** | Destination definition, address, queue binding, and lifecycle config. | Does the destination stay present with no readers? | Is the destination persisted or recreated with the right config? |
+| **Subscription** | Identity, filter, and backlog of one **topic** receive branch. | Does the broker still represent the receiver to route new events? | Is subscription state recovered? |
+| **Message delivery mode** | Message body and metadata needed for redelivery. | Is the message queued into the right backlog? | Is the provider responsible for keeping the message across crashes/restarts per persistent semantics? |
 
-**Cách đọc:** Một durable subscription không tự làm mọi message trở thành persistent. Một persistent message không tự tạo subscription cho người chưa từng đăng ký. Một durable queue không buộc các message `NON_PERSISTENT` trên queue phải được khôi phục sau sự cố.
+**How to read this:** A durable subscription does not automatically make all messages persistent. A persistent message does not automatically create a subscription for someone who never registered. A durable queue does not force `NON_PERSISTENT` messages on that queue to be recovered after a crash.
 
-Từ “durable” trong tài liệu broker đôi khi được dùng cho cả queue lẫn subscription. Khi trao đổi kỹ thuật, luôn nói rõ **durable queue**, **durable subscription** hay **persistent message**, thay vì chỉ nói “đã bật durable”.
+The word "durable" in broker documentation is sometimes applied to both queues and subscriptions. In technical discussions, always specify **durable queue**, **durable subscription**, or **persistent message**, rather than simply saying "durable is enabled".
 
-## 2. Độ bền của destination: giữ định nghĩa đích khác với giữ message
+## 2. Destination Durability: Keeping Definitions Differs from Keeping Messages
 
-Trong API **JMS**, `Queue` và `Topic` là các destination logic. JMS cung cấp thao tác tạo đối tượng đại diện như `Session.createQueue("orders.work")` hoặc `Session.createTopic("orders.events")`, nhưng **không có một thuộc tính JMS portable `destination.setDurable(true)`**. Broker quyết định vòng đời của đích thông qua cấu hình, quản trị, cơ chế tạo động và cơ chế dọn dẹp.
+In the **JMS** API, `Queue` and `Topic` are logical destinations. JMS lets you create handles such as `Session.createQueue("orders.work")` or `Session.createTopic("orders.events")`, but **there is no portable JMS property `destination.setDurable(true)`**. The broker governs destination lifecycles through configuration, administration, dynamic creation, and cleanup policies.
 
-Đặt hai tình huống cạnh nhau:
+Contrast two situations:
 
-- **Đích còn, message đã hết:** Broker sau restart vẫn thấy queue `orders.work`; backlog có thể rỗng vì message đã được acknowledge, hết TTL, bị purge hoặc trước đó chỉ được gửi ở chế độ `NON_PERSISTENT` rồi mất trong sự cố.
-- **Đích được tạo lại, message cũ mất:** Cấu hình tĩnh hoặc auto-create tái lập queue với **cùng tên**, nhưng điều đó không chứng minh dữ liệu từ instance trước được phục hồi.
+- **Destination remains, messages are gone:** After a restart, the broker still shows queue `orders.work`; its backlog may be empty because messages were acknowledged, expired via TTL, purged, or previously sent as `NON_PERSISTENT` and lost in the crash.
+- **Destination is recreated, old messages are gone:** Static config or auto-create recreates a queue with **the same name**, which does not prove data from the previous instance survived.
 
-### 2.1. ActiveMQ Classic: queue/topic và chính sách vòng đời
+### 2.1. ActiveMQ Classic: Queues/Topics and Lifecycle Policies
 
-Ở **ActiveMQ Classic**, broker có thể khai báo destination bằng cấu hình, tạo động khi producer/consumer sử dụng (tùy quyền/cấu hình) và dọn các destination không hoạt động bằng policy. Việc một `Queue` xuất hiện trong console **không phải một cam kết JMS rằng metadata của nó sẽ tồn tại mãi**.
+In **ActiveMQ Classic**, destinations can be declared in configuration, dynamically created on producer/consumer access (subject to permissions/config), and cleaned up when inactive via policies. Seeing a `Queue` in the console **is not a JMS guarantee that its metadata persists forever**.
 
-Classic thường dùng persistence adapter, chẳng hạn KahaDB, để lưu các **persistent messages** và trạng thái liên quan. Cần kiểm tra riêng:
+Classic typically uses a persistence adapter, such as KahaDB, to store **persistent messages** and related state. Check separately:
 
-1. Broker có bật khả năng lưu bền không (chẳng hạn thuộc tính `persistent` và cấu hình `persistenceAdapter`)?
-2. Đích là cấu hình tĩnh, tạo động hay bị chính sách xóa khi không hoạt động?
-3. Trên đích còn message chưa ack không? TTL, DLQ, quota hoặc thao tác quản trị có tác động không?
+1. Does the broker have persistence enabled (e.g., the `persistent` attribute and `persistenceAdapter` configuration)?
+2. Is the destination statically configured, auto-created, or subject to inactive-destination deletion policies?
+3. Are there unacknowledged messages on the destination? Do TTL, DLQ, quotas, or administrative actions apply?
 
-**Ví dụ:** Tạo `orders.work` từ Java bằng `session.createQueue("orders.work")`. Với Classic, lệnh này trước hết tạo **đối tượng đại diện destination ở client**; việc broker thực sự tạo/quản lý queue phụ thuộc khi có lệnh gửi/consume và policy của broker. Đừng hiểu đây là lệnh tạo một kho dữ liệu bền vững độc lập với cấu hình phía server.
+**Example:** Creating `orders.work` in Java with `session.createQueue("orders.work")`. In Classic, this first creates a **client-side destination handle**; actual broker queue creation/management happens upon send/consume subject to broker policy. Do not mistake this call for creating a durable datastore independent of server configuration.
 
-### 2.2. ActiveMQ Artemis: address, routing type và queue binding
+### 2.2. ActiveMQ Artemis: Addresses, Routing Types, and Queue Bindings
 
-Trong **ActiveMQ Artemis**, cần tách rõ:
+In **ActiveMQ Artemis**, clearly separate:
 
-- **Address:** Nơi producer gửi message; router xử lý theo **ANYCAST** hoặc **MULTICAST**.
-- **Queue binding:** Queue gắn với address, giữ các message đã được route tới nó và cung cấp cho consumer. Ở tầng core, queue có thuộc tính **durable**.
-- **Auto-create/auto-delete:** Chính sách cho phép tạo queue/address khi cần và xóa khi đáp ứng điều kiện. Đây là *vòng đời topology*, khác với delivery mode của mỗi message.
+- **Address:** Where producers send messages; the router applies **ANYCAST** or **MULTICAST**.
+- **Queue binding:** A queue attached to an address, holding routed messages for consumers. At the core layer, queues have a **durable** attribute.
+- **Auto-create/auto-delete:** Policies allowing addresses/queues to be created on demand and deleted when conditions are met. This is *topology lifecycle*, separate from each message's delivery mode.
 
-Đối với queue trong mô hình **ANYCAST**, nhiều consumer cùng đọc một queue thì cạnh tranh nhận message. Trong **MULTICAST**, các queue subscription khác nhau gắn với cùng address có thể nhận bản sao độc lập của mỗi event. Vì vậy độ bền của **queue subscription** trên Artemis ảnh hưởng trực tiếp đến khả năng giữ luồng nhận của một subscriber.
+For queues under **ANYCAST**, multiple consumers reading the same queue compete for messages. Under **MULTICAST**, different subscription queues bound to the same address receive independent copies of each event. Thus, the durability of a **subscription queue** in Artemis directly affects whether a subscriber's receive stream persists.
 
 ```mermaid
 flowchart LR
     P["JMS producer"] --> A["Artemis address: orders.events<br/>MULTICAST"]
     A --> Q1["Queue binding audit<br/>durable"]
     A --> Q2["Queue binding live-dashboard<br/>non-durable"]
-    Q1 --> C1["Audit consumer<br/>có thể offline"]
+    Q1 --> C1["Audit consumer<br/>can go offline"]
     Q2 --> C2["Dashboard consumer<br/>online"]
 ```
 
-Sơ đồ là mô hình logic, **không phải mặc định broker sẽ tự tạo đúng hai queue này**. Cần cấu hình và xác minh subscription/queue binding thực tế. Một queue được cấu hình durable mà mọi message đã bị ack thì vẫn rỗng; một queue có tên cố định vẫn có thể bị auto-delete theo policy nếu cấu hình cho phép.
+This diagram is a logical model; **the broker does not automatically create these exact two queues by default**. You must configure and verify actual subscriptions/queue bindings. A queue configured as durable can still be empty if all messages were ACKed; a statically named queue can still be auto-deleted if policies permit.
 
-| Tiêu chí | Classic | Artemis |
+| Criterion | Classic | Artemis |
 |---|---|---|
-| JMS destination | `Queue` / `Topic` với chính sách broker tương ứng. | JMS queue/topic được ánh xạ sang address/routing type/queue. |
-| “Độ bền của destination” | Chủ yếu kiểm tra khai báo, cơ chế tạo/xóa, persistence và dữ liệu còn pending; không suy ra từ JMS interface. | Có thể kiểm tra trực tiếp `durable` của core queue cùng với auto-create/auto-delete và binding. |
-| Queue tồn tại sau restart | Tùy cấu hình quản trị/topology và state được phục hồi. | Tùy durable binding, cấu hình tĩnh, chính sách tạo lại và trạng thái journal. |
-| Message cũ sống sót | Cần xét delivery mode + persistence + broker/store policy. | Cũng cần xét delivery mode + store; durable queue chỉ là một điều kiện liên quan. |
+| JMS destination | `Queue` / `Topic` with corresponding broker policies. | JMS queue/topic mapped to address/routing type/queue. |
+| "Destination durability" | Mostly checked via declarations, create/delete rules, persistence, and pending data; not inferred from JMS interfaces. | Core queue `durable` flag can be inspected directly alongside auto-create/auto-delete and bindings. |
+| Queue exists after restart | Depends on admin/topology config and recovered state. | Depends on durable binding, static config, auto-recreation policies, and journal state. |
+| Old messages survive | Requires checking delivery mode + persistence + broker/store policies. | Also requires checking delivery mode + store; durable queue is only one condition. |
 
-**Hệ quả:** Trên Artemis, **durable queue** là một thuộc tính của hạ tầng queue; ở JMS, **durable subscription** là cam kết đăng ký nhận topic. Chúng liên quan khi JMS topic được hiện thực bằng queue binding, nhưng không phải cùng một API hay cùng một loại bảo đảm.
+**Consequence:** In Artemis, **durable queue** is an infrastructure queue property; in JMS, **durable subscription** is a topic subscription registration contract. They relate when a JMS topic is backed by a queue binding, yet they are neither the same API nor the same guarantee.
 
-## 3. Độ bền của subscription: quyền nhận event khi consumer offline
+## 3. Subscription Durability: Right to Receive Events While Offline
 
-Đối với topic, publisher **không gửi đến danh sách consumer Java đang chạy**. Broker định tuyến dựa trên subscription thích hợp tại thời điểm phát. Hai hình thức chính:
+For topics, publishers **do not send to a list of running Java consumers**. The broker routes based on eligible subscriptions at publish time. Two main forms exist:
 
-### 3.1. Non-durable subscription
+### 3.1. Non-Durable Subscription
 
-Một consumer tạo bằng:
+A consumer created with:
 
 ```java
 Topic topic = session.createTopic("orders.events");
 MessageConsumer consumer = session.createConsumer(topic);
 ```
 
-đang sử dụng một topic subscription thông thường, thường là **non-durable** (không tính các extension đặc thù). Khi consumer đóng kết nối và subscription đó biến mất, sự kiện phát trong khoảng offline thường không có “hộp thư” riêng để giữ cho nó. Gửi `PERSISTENT` cũng **không thay đổi** nguyên tắc này.
+uses a standard topic subscription, normally **non-durable** (excluding special extensions). When the consumer closes and that subscription disappears, events published during the offline window usually have no dedicated "mailbox" holding them for it. Sending `PERSISTENT` does **not** change this rule.
 
-**Tình huống:** Notification Service chạy lúc 09:00, dừng lúc 09:05; `OrderCreated` xuất hiện 09:06; service khởi động lại 09:10. Nếu chỉ dùng non-durable subscription và không có một cơ chế lưu/đọc lại khác, service không thể trông đợi nhận sự kiện 09:06.
+**Scenario:** Notification Service runs at 09:00, stops at 09:05; `OrderCreated` arrives at 09:06; the service restarts at 09:10. With only a non-durable subscription and no separate store/replay mechanism, the service cannot expect to receive the 09:06 event.
 
-### 3.2. Durable subscription
+### 3.2. Durable Subscription
 
-Trong JMS API `javax.jms`, ứng dụng có thể dùng:
+In the `javax.jms` JMS API, an application can use:
 
 ```java
 Connection connection = factory.createConnection();
@@ -118,27 +118,27 @@ MessageConsumer subscriber =
     session.createDurableSubscriber(topic, "audit-v1");
 ```
 
-Với API JMS 1.1 không shared, danh tính subscription thường được xác định bằng cặp **`clientID` + `subscriptionName`**. Sau khi đăng ký, consumer có thể đóng nhưng broker vẫn duy trì một subscription durable và backlog của nó theo cấu hình. Khi khôi phục kết nối với **cùng danh tính**, ứng dụng tiếp tục tiêu thụ message phù hợp chưa được xác nhận.
+With the unshared JMS 1.1 API, subscription identity is typically determined by the pair **`clientID` + `subscriptionName`**. After registration, the consumer may close while the broker retains the durable subscription and its backlog per configuration. When reconnecting with **the same identity**, the application resumes consuming unacknowledged matching messages.
 
-Những ranh giới rất quan trọng:
+Critical boundaries:
 
-- **Phải tạo subscription trước khi event được phát.** Việc tạo durable subscription sau một event không biến topic thành kho lịch sử có thể đọc lùi từ đầu.
-- **Giữ nguyên định danh.** Đổi `clientID` hoặc `subscriptionName` tạo/nhắm tới danh tính khác; backlog cũ không tự chuyển sang.
-- **Durable không đồng nghĩa không hết hạn.** Message có TTL, bộ lọc, expiry, DLQ, quota và các chính sách quản trị khác.
-- **Đã acknowledge thì không còn pending ở subscription đó.** Durable không phải chế độ lưu trữ mọi event vĩnh viễn để đọc lại tùy ý.
-- **Hủy subscription là thao tác riêng.** `session.unsubscribe("audit-v1")` có thể xóa trạng thái/backlog của subscription khi đủ điều kiện; chỉ `consumer.close()` không có nghĩa hủy durable subscription.
+- **The subscription must be created before events are published.** Creating a durable subscription after an event does not turn a topic into a historical archive readable backward from the start.
+- **Keep the identity unchanged.** Changing `clientID` or `subscriptionName` creates/targets a different identity; old backlog does not migrate automatically.
+- **Durable does not mean non-expiring.** Messages still obey TTL, selectors, expiry, DLQs, quotas, and administrative policies.
+- **Once acknowledged, messages are no longer pending on that subscription.** Durable is not a mode that archives all events indefinitely for arbitrary replay.
+- **Unsubscribing is a separate operation.** `session.unsubscribe("audit-v1")` can delete the subscription's state/backlog when eligible; calling `consumer.close()` alone does not cancel a durable subscription.
 
-**Ví dụ nghiệp vụ:** Audit Service phải chịu được việc rolling deployment 10 phút. Tạo `audit-v1` trước thời điểm triển khai, giữ danh tính ổn định qua restart và có đủ dung lượng cho backlog. Việc này giải quyết **khoảng offline của consumer**; để chịu được **sự cố broker**, vẫn cần xét delivery mode và persistence.
+**Business example:** Audit Service must survive a 10-minute rolling deployment. Create `audit-v1` prior to deployment, keep identity stable across restarts, and ensure sufficient capacity for the backlog. This covers **consumer offline intervals**; to survive **broker crashes**, you must also verify delivery mode and persistence.
 
-### 3.3. Shared durable và số consumer
+### 3.3. Shared Durable and Consumer Count
 
-JMS 2.0/Jakarta Messaging và các client/broker hỗ trợ tương ứng có thể cung cấp **shared durable subscription**: nhiều consumer cùng chia một subscription, mỗi message thuộc subscription thường chỉ giao cho **một consumer thành công**, trừ redelivery. **Hai durable subscription khác danh tính** trên cùng topic lại là **hai nhánh nhận độc lập**, mỗi nhánh có backlog riêng.
+JMS 2.0/Jakarta Messaging and supporting clients/brokers can provide **shared durable subscriptions**: multiple consumers share one subscription, and each message in the subscription is normally delivered to **one consumer on success**, barring redeliveries. **Two durable subscriptions with different identities** on the same topic remain **two independent receive branches**, each with its own backlog.
 
-Không suy từ số consumer ra số bản sao event. Đặc biệt, **ActiveMQ Classic 5.x với API JMS 1.1** không nên được mặc định coi là hỗ trợ shared durable chỉ vì một thư viện Jakarta/JMS mới có method đó. Kiểm tra rõ client, broker và API trước khi thiết kế scale ngang.
+Do not infer event copy count from consumer count. In particular, **ActiveMQ Classic 5.x with JMS 1.1 APIs** must not be assumed to support shared durable merely because a newer Jakarta/JMS library compiles the method. Check the client, broker, and API explicitly before designing horizontal scaling.
 
-## 4. `PERSISTENT` và `NON_PERSISTENT`: thuộc tính của mỗi lần gửi
+## 4. `PERSISTENT` vs. `NON_PERSISTENT`: Per-Send Property
 
-JMS định nghĩa hai giá trị `DeliveryMode`:
+JMS defines two `DeliveryMode` values:
 
 ```java
 import javax.jms.DeliveryMode;
@@ -150,97 +150,97 @@ producer.setDeliveryMode(DeliveryMode.NON_PERSISTENT); // 1
 producer.send(nonPersistentMessage);
 ```
 
-Đây là thuộc tính của **message được gửi qua producer**, không phải thuộc tính durable của một queue/topic. `MessageProducer` có mặc định delivery mode **`PERSISTENT`** theo JMS, nhưng code production nên đặt tường minh khi lựa chọn có ý nghĩa nghiệp vụ.
+This is a property of **each message sent via the producer**, not a durability flag on a queue/topic. `MessageProducer` defaults to **`PERSISTENT`** in JMS, yet production code should set it explicitly when the choice carries business significance.
 
-| Nội dung | `PERSISTENT` | `NON_PERSISTENT` |
+| Aspect | `PERSISTENT` | `NON_PERSISTENT` |
 |---|---|---|
-| Mục đích | Yêu cầu provider tăng bảo đảm chống mất message khi broker lỗi. | Cho phép provider tối ưu bằng cách không bắt buộc bảo đảm phục hồi tương đương. |
-| Khi broker còn chạy | Có thể giao message cho consumer/queue/subscription phù hợp. | Cũng có thể giao, kể cả đến durable subscription còn backlog. |
-| Sau broker crash/restart | Mong đợi khôi phục message *chưa xử lý* khi broker có persistence, storage và cấu hình đúng. | **Không được dựa vào khả năng sống sót** qua broker failure; provider có thể mất message. |
-| Bản thân mode có giúp topic subscriber offline không? | **Không:** cần durable subscription đã tồn tại. | **Không:** cũng cần subscription phù hợp nếu muốn giữ trong lúc offline. |
-| Có bảo đảm exactly-once nghiệp vụ không? | Không. Ack, transaction, retry và idempotency vẫn cần thiết. | Không. |
-| Có bảo đảm giữ mãi không? | Không: TTL, expiry, DLQ, quota, purge và chính sách vẫn áp dụng. | Không. |
+| Purpose | Requests stronger provider guarantees against message loss on broker failure. | Allows the provider to optimize by not requiring equivalent recovery guarantees. |
+| While broker is running | Can deliver messages to eligible consumers/queues/subscriptions. | Can also deliver, including to durable subscriptions holding backlog. |
+| After broker crash/restart | Expects recovery of *unprocessed* messages when broker persistence, storage, and config are sound. | **Cannot rely on survival** across broker failures; provider may drop messages. |
+| Does the mode itself help offline topic subscribers? | **No:** requires an existing durable subscription. | **No:** also requires an appropriate subscription to retain while offline. |
+| Does it guarantee business exactly-once? | No. ACKs, transactions, retries, and idempotency are still required. | No. |
+| Does it guarantee infinite retention? | No: TTL, expiry, DLQs, quotas, purges, and policies still apply. | No. |
 
-**Điểm tinh tế:** JMS nói về cách provider xử lý việc gửi với delivery mode; độ bền cuối cùng còn phụ thuộc broker được cấu hình **persistence thực sự** (ví dụ Classic KahaDB/JDBC, Artemis journal), trạng thái storage, cấu hình HA và giới hạn hạ tầng. Một broker cố ý tắt persistence, lưu trữ lỗi hoặc bị administrator purge không thể được chữa bằng việc client gọi `PERSISTENT`.
+**Subtlety:** JMS specifies how the provider treats delivery modes; actual durability depends on the broker having **real persistence configured** (e.g., Classic KahaDB/JDBC, Artemis journal), storage health, HA config, and infrastructure limits. A broker with persistence disabled, failing disks, or admin purges cannot be fixed by the client passing `PERSISTENT`.
 
-### 4.1. Persistent không phải là “đã xử lý”
+### 4.1. Persistent Does Not Mean "Processed"
 
-Xét queue `payments.commands`:
+Consider queue `payments.commands`:
 
-1. Producer gửi message ở chế độ `PERSISTENT`.
-2. Broker lưu/route message theo chính sách.
-3. Consumer nhận và ghi kết quả thanh toán vào database.
-4. Consumer chết **trước** khi ack/commit.
-5. Broker có thể giao lại cùng message sau khi consumer khác kết nối.
+1. Producer sends a message with `PERSISTENT`.
+2. Broker persists/routes the message per policy.
+3. Consumer receives it and records payment results in the database.
+4. Consumer crashes **before** ACK/commit.
+5. Broker can redeliver the same message once another consumer connects.
 
-Message persistent giúp bảo vệ **đầu vào chưa hoàn tất** trước một số lỗi, nhưng không tạo bảo đảm exactly-once cho side effect bên ngoài JMS. Consumer thanh toán phải có khóa idempotency, ví dụ `paymentRequestId`, để không thu tiền hai lần.
+Persistent messages protect **incomplete inputs** across certain failures, but do not provide exactly-once guarantees for external side effects outside JMS. Payment consumers must use an idempotency key, such as `paymentRequestId`, to avoid charging twice.
 
-### 4.2. Ack và transaction là một trục khác
+### 4.2. ACK and Transactions Are Another Axis
 
-| Cơ chế | Trả lời câu hỏi |
+| Mechanism | Question answered |
 |---|---|
-| `DeliveryMode.PERSISTENT` | Broker/provider bảo vệ message *trước sự cố* ra sao? |
-| Durable subscription | Khi topic consumer offline, nhánh nhận này có còn được đại diện không? |
-| `CLIENT_ACKNOWLEDGE` | Khi nào phía nhận xác nhận những message đã tiêu thụ trong JMS session? |
-| Transacted session / `commit()` | Khi nào các thao tác JMS trong transaction được chấp nhận hoàn tất? |
-| Retry/redelivery/DLQ | Xử lý các lần giao thất bại và message gây lỗi như thế nào? |
+| `DeliveryMode.PERSISTENT` | How does the broker/provider protect messages *before failures*? |
+| Durable subscription | When a topic consumer is offline, is this receive branch still represented? |
+| `CLIENT_ACKNOWLEDGE` | When does the receiver acknowledge consumed messages in the JMS session? |
+| Transacted session / `commit()` | When are JMS operations inside the transaction accepted as complete? |
+| Retry/redelivery/DLQ | How are failed deliveries and poison messages handled? |
 
-Đặc biệt, `CLIENT_ACKNOWLEDGE` trong JMS có thể xác nhận **tất cả message đã được tiêu thụ trong cùng session** đến thời điểm gọi `acknowledge()`. Một message đã ack sẽ không còn nằm trong backlog pending chỉ vì trước đó nó được gửi persistent hoặc thuộc durable subscription.
+Specifically, `CLIENT_ACKNOWLEDGE` in JMS can acknowledge **all messages already consumed in the same session** up to the `acknowledge()` call. An acknowledged message leaves the pending backlog regardless of whether it was sent persistent or belonged to a durable subscription.
 
-## 5. Ma trận trạng thái: consumer offline và broker restart
+## 5. State Matrix: Consumer Offline vs. Broker Restart
 
-Giả sử message đã được broker chấp nhận, **chưa ack**, chưa hết hạn, chưa bị purge và không có chính sách đặc biệt. Cần phân biệt **consumer offline nhưng broker còn sống** với **broker gặp sự cố và khởi động lại**.
+Assume the message was accepted by the broker, is **unacknowledged**, has not expired, was not purged, and has no special policies. Distinguish **consumer offline while broker stays alive** from **broker crashes and restarts**.
 
-| Destination và subscriber | Delivery mode | Consumer offline, broker vẫn chạy | Broker lỗi/restart trước khi consume |
+| Destination and subscriber | Delivery mode | Consumer offline, broker running | Broker crashes/restarts before consume |
 |---|---|---|---|
-| Queue có trạng thái/binding phù hợp | `PERSISTENT` | Message thường nằm chờ trên queue. | Có thể phục hồi với persistence/store và cấu hình đúng; queue cũng phải tồn tại/được khôi phục. |
-| Queue có trạng thái/binding phù hợp | `NON_PERSISTENT` | Có thể nằm chờ trong memory hoặc cơ chế broker hiện hành. | **Không có bảo đảm JMS** message còn lại. |
-| Topic, **non-durable** subscription đã offline | `PERSISTENT` | Subscriber bỏ lỡ event phát trong thời gian không đăng ký. | Không có backlog riêng để phục hồi cho subscriber đó. |
-| Topic, **non-durable** subscription đã offline | `NON_PERSISTENT` | Cũng bỏ lỡ event. | Không có backlog riêng. |
-| Topic, **durable subscription đã tạo trước**, đang offline | `PERSISTENT` | Broker giữ message phù hợp trong backlog của subscription. | Mong đợi khôi phục khi metadata subscription, persistent store và cấu hình phù hợp. |
-| Topic, **durable subscription đã tạo trước**, đang offline | `NON_PERSISTENT` | Broker **có thể** giữ message cho subscriber khi còn hoạt động. | **Không được bảo đảm phục hồi** message sau broker failure. |
+| Queue with valid state/binding | `PERSISTENT` | Message normally waits on the queue. | Recoverable with proper persistence/store and config; the queue itself must also exist/recover. |
+| Queue with valid state/binding | `NON_PERSISTENT` | May wait in memory or active broker mechanism. | **No JMS guarantee** the message survives. |
+| Topic, **non-durable** subscription offline | `PERSISTENT` | Subscriber misses events published while unregistered. | No dedicated backlog to recover for that subscriber. |
+| Topic, **non-durable** subscription offline | `NON_PERSISTENT` | Also misses events. | No dedicated backlog. |
+| Topic, **pre-existing durable subscription**, offline | `PERSISTENT` | Broker retains matching messages in the subscription's backlog. | Expected to recover when subscription metadata, persistent store, and config are proper. |
+| Topic, **pre-existing durable subscription**, offline | `NON_PERSISTENT` | Broker **may** retain messages for the subscriber while running. | **Not guaranteed to recover** messages after broker failure. |
 
-Hai nhận xét quan trọng:
+Two important observations:
 
-- **Durable subscription + NON_PERSISTENT** không phải một kết hợp “bất hợp lệ”. Broker còn chạy vẫn có thể giữ và sau đó giao message. Tuy nhiên không thể dựa vào nó khi broker chết.
-- **Non-durable subscription + PERSISTENT** cũng hợp lệ: khi consumer đang online có thể nhận message, nhưng nếu subscription không hiện hữu lúc phát thì message persistent không tự phát lại cho consumer mới.
+- **Durable subscription + NON_PERSISTENT** is not an "invalid" combination. A running broker can still retain and later deliver the message. However, you cannot rely on it if the broker dies.
+- **Non-durable subscription + PERSISTENT** is also valid: online consumers receive messages, yet if the subscription was absent at publish time, persistent messages do not replay to a new consumer.
 
-Trong những bản broker cụ thể, restart **có kiểm soát** có thể cho kết quả khác crash đột ngột: một vài message `NON_PERSISTENT` vẫn xuất hiện sau restart nhờ hành vi triển khai, nhưng đó không phải hợp đồng bền vững để nghiệp vụ dựa vào. Đừng dùng một lần restart thành công để suy ra `NON_PERSISTENT` an toàn trước mọi lỗi.
+In specific broker versions, a **graceful restart** can behave differently from an abrupt crash: some `NON_PERSISTENT` messages may reappear after restart due to implementation details, yet that is not a durability contract applications can rely upon. Never conclude `NON_PERSISTENT` is safe across failures from one clean restart test.
 
-## 6. Những ví dụ phản trực giác cần nhớ
+## 6. Counterintuitive Cases Worth Remembering
 
-### Trường hợp A — Queue durable nhưng message không persistent
+### Case A — Durable Queue but Non-Persistent Messages
 
-Một queue Artemis có binding durable, producer gửi `NON_PERSISTENT`, không có consumer trong 5 phút. Trong thời gian broker còn sống, message có thể đợi consumer đến. Nếu broker crash, **binding queue có thể còn sau restart nhưng message đã mất**. Kiểm tra “queue vẫn tồn tại” không đủ để kết luận “job đã được bảo toàn”.
+An Artemis queue has a durable binding, the producer sends `NON_PERSISTENT`, and no consumer connects for 5 minutes. While the broker stays up, messages can wait for a consumer. If the broker crashes, **the queue binding may survive restart while the messages are lost**. Checking "the queue still exists" does not prove "the jobs were preserved".
 
-### Trường hợp B — Message persistent nhưng topic subscriber non-durable
+### Case B — Persistent Message but Non-Durable Topic Subscriber
 
-Publisher gửi `OrderCreated` ở chế độ `PERSISTENT` vào `orders.events` lúc 14:00. Dashboard subscriber khởi động lúc 14:01 và dùng `createConsumer(topic)`. Nó thường **không** nhận event 14:00: không có một nhánh subscription tồn tại lúc publish để giữ bản sao cho dashboard.
+A publisher sends `OrderCreated` as `PERSISTENT` to `orders.events` at 14:00. A dashboard subscriber starts at 14:01 using `createConsumer(topic)`. It will normally **not** receive the 14:00 event: no subscription branch existed at publish time to keep a copy for the dashboard.
 
-### Trường hợp C — Durable subscription nhưng publisher gửi non-persistent
+### Case C — Durable Subscription but Non-Persistent Publish
 
-Audit có durable subscription `audit-v1` được đăng ký từ sáng. Event `OrderCreated` ở chế độ `NON_PERSISTENT` đến trong lúc Audit offline. Broker còn chạy nên có thể giao event khi Audit trở lại. Nếu broker mất nguồn trước đó, **không có bảo đảm** event này được phục hồi.
+Audit has durable subscription `audit-v1` registered since morning. A `NON_PERSISTENT` `OrderCreated` event arrives while Audit is offline. Because the broker remains up, it can deliver the event when Audit returns. If the broker lost power beforehand, there is **no guarantee** this event recovers.
 
-### Trường hợp D — Đủ ba điều kiện nhưng message vẫn không nằm ở queue
+### Case D — All Three Conditions Met, Yet Message Is Gone from Queue
 
-Destination và subscription được khôi phục, message được gửi `PERSISTENT`, nhưng message có TTL 30 giây trong khi consumer offline 10 phút. Nó có thể hết hạn theo chính sách, chuyển đến expiry/DLQ hoặc bị loại; đừng chẩn đoán thành “persistence không hoạt động” trước khi xem `JMSExpiration` và chính sách broker.
+Destination and subscription recover and the message was sent `PERSISTENT`, yet it had a 30-second TTL while the consumer was offline for 10 minutes. It may expire per policy, move to expiry/DLQ, or be discarded; do not diagnose this as "persistence failed" before checking `JMSExpiration` and broker policies.
 
-### Trường hợp E — Đã ack xong, restart không làm message quay lại
+### Case E — Already ACKed, Restart Does Not Bring Messages Back
 
-Message persistent thuộc durable subscription được consumer nhận và **commit/ack hợp lệ** trước restart. Khi broker lên lại, không có lý do để giao lại message đã hoàn tất chỉ vì subscription vẫn bền. Độ bền không đồng nghĩa lưu lịch sử đã tiêu thụ.
+A persistent message in a durable subscription was received and **validly committed/ACKed** before restart. When the broker comes back up, there is no reason to redeliver a completed message merely because the subscription is durable. Durability does not mean archiving already-consumed history.
 
-## 7. Thực hành Java/JMS: kiểm chứng ba trục trên ActiveMQ Classic
+## 7. Hands-On Java/JMS: Verifying All Three Axes on ActiveMQ Classic
 
-Thí nghiệm dùng một **ActiveMQ Classic standalone** có OpenWire tại `tcp://127.0.0.1:61616`, persistence hoạt động, và Java client có quyền tạo/gửi/nhận trên hai destination dành riêng cho lab:
+This experiment uses a **standalone ActiveMQ Classic** broker with OpenWire at `tcp://127.0.0.1:61616`, persistence active, and a Java client permitted to create/send/receive on two dedicated lab destinations:
 
-- Queue `lab.durability.commands`: kiểm tra queue giữ message khi không có consumer; so sánh hai delivery mode.
-- Topic `lab.durability.events`: so sánh **durable audit subscription** và **non-durable live subscriber** nhận cùng loại sự kiện.
+- Queue `lab.durability.commands`: verifies queue message retention with no consumer; compares both delivery modes.
+- Topic `lab.durability.events`: compares a **durable audit subscription** and a **non-durable live subscriber** receiving the same event stream.
 
-Chương trình có năm chế độ chạy độc lập. Để phân biệt topic offline, **đăng ký durable subscription trước**, dừng tiến trình client, rồi mới publish event. Không cần để consumer Audit chạy liên tục.
+The program has five independent run modes. To verify topic offline retention, **register the durable subscription first**, stop the client process, and then publish events. There is no need to keep the Audit consumer running continuously.
 
-### 7.1. Maven dependency và API
+### 7.1. Maven Dependency and API
 
-Mã bên dưới dùng `javax.jms` với ActiveMQ Classic 5.x. Một `pom.xml` tối thiểu có thể dùng:
+The code below uses `javax.jms` with ActiveMQ Classic 5.x. A minimal `pom.xml` can be:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -282,9 +282,9 @@ Mã bên dưới dùng `javax.jms` với ActiveMQ Classic 5.x. Một `pom.xml` t
 </project>
 ```
 
-`5.18.4` là phiên bản minh họa để tái lập bài lab, không phải tuyên bố đây là phiên bản mới nhất hoặc bản nên dùng cho production. Đối với **Artemis** hoặc client dùng `jakarta.jms`, chọn đúng dependency và package tương thích, thay vì trộn `javax.jms` và `jakarta.jms` trong cùng chương trình.
+`5.18.4` is an illustrative version to reproduce the lab, not a claim that it is the latest or recommended production version. For **Artemis** or clients using `jakarta.jms`, choose the matching compatible dependency and packages rather than mixing `javax.jms` and `jakarta.jms` in the same program.
 
-Tạo file `src/main/java/lab/DurabilityAxisLab.java`:
+Create `src/main/java/lab/DurabilityAxisLab.java`:
 
 ```java
 package lab;
@@ -306,7 +306,7 @@ public final class DurabilityAxisLab {
     private static final String QUEUE = "lab.durability.commands";
     private static final String TOPIC = "lab.durability.events";
 
-    // Giữ ổn định cả hai giá trị qua các lần chạy.
+    // Keep both values stable across runs.
     private static final String CLIENT_ID = "lab-audit-client-006";
     private static final String SUB_NAME = "audit-v1";
 
@@ -316,7 +316,7 @@ public final class DurabilityAxisLab {
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
             throw new IllegalArgumentException(
-                "Chọn register-audit | publish | drain-queue "
+                "Choose register-audit | publish | drain-queue "
                 + "| drain-audit | listen-live");
         }
         switch (args[0]) {
@@ -336,7 +336,7 @@ public final class DurabilityAxisLab {
                 receive(true, false);
                 break;
             default:
-                throw new IllegalArgumentException("Chế độ không hợp lệ");
+                throw new IllegalArgumentException("Invalid mode");
         }
     }
 
@@ -350,7 +350,7 @@ public final class DurabilityAxisLab {
                 new ActiveMQConnectionFactory(url);
         Connection connection = factory.createConnection();
         if (durable) {
-            // Phải đặt trước khi createSession()/start().
+            // Must be set before createSession()/start().
             connection.setClientID(CLIENT_ID);
         }
         return connection;
@@ -369,7 +369,7 @@ public final class DurabilityAxisLab {
                 System.out.println(
                     "REGISTERED durable subscription: " + CLIENT_ID
                     + " / " + SUB_NAME);
-                // Không unsubscribe: broker tiếp tục giữ subscription.
+                // Do not unsubscribe: broker retains the subscription.
             } finally {
                 session.close();
             }
@@ -448,7 +448,7 @@ public final class DurabilityAxisLab {
                         + (topicDestination ? TOPIC : QUEUE)
                         + (durable ? " (durable)" : ""));
 
-                    // listen-live chờ publisher chạy ở terminal khác.
+                    // listen-live waits for publisher running in another terminal.
                     long firstTimeoutMs =
                             (topicDestination && !durable) ? 30000 : 3000;
                     for (int i = 0; i < 10; i++) {
@@ -468,7 +468,7 @@ public final class DurabilityAxisLab {
                                 + " | redelivered="
                                 + message.getJMSRedelivered());
 
-                        // Chỉ ack sau khi xử lý bản demo thành công.
+                        // ACK only after demo processing succeeds.
                         message.acknowledge();
                         System.out.println("ACKED");
                     }
@@ -485,27 +485,27 @@ public final class DurabilityAxisLab {
 }
 ```
 
-Ví dụ cố ý dùng **một consumer trong mỗi session** và gọi `acknowledge()` sau mỗi lần in thành công để dễ quan sát. Trong ứng dụng thật, một lời gọi `acknowledge()` ở `CLIENT_ACKNOWLEDGE` có thể xác nhận các message khác đã tiêu thụ trước đó trong cùng session.
+The example intentionally uses **one consumer per session** and calls `acknowledge()` after each successful print for clarity. In real applications, calling `acknowledge()` under `CLIENT_ACKNOWLEDGE` can acknowledge other messages previously consumed in the same session.
 
-### 7.2. Kịch bản 1: offline consumer, broker vẫn chạy
+### 7.2. Scenario 1: Offline Consumer, Broker Still Running
 
-Mở terminal tại thư mục dự án Maven. Các lệnh mẫu sau dùng dấu nháy kép cho các tùy chọn `-D` để dùng được trong PowerShell; trên Bash cũng dùng được.
+Open a terminal in the Maven project directory. The sample commands below quote `-D` options so they work in PowerShell as well as Bash.
 
-**Bước 1 — tạo danh tính durable trước khi gửi event:**
+**Step 1 — create durable identity before sending events:**
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.DurabilityAxisLab" "-Dexec.args=register-audit"
 ```
 
-Khi lệnh kết thúc, consumer Audit **đã offline** nhưng durable subscription `lab-audit-client-006 / audit-v1` vẫn được broker duy trì, nếu cấu hình và quyền broker cho phép.
+When the command exits, the Audit consumer is **offline**, yet durable subscription `lab-audit-client-006 / audit-v1` remains maintained by the broker if broker config and permissions allow.
 
-**Bước 2 — gửi hai mode vào queue và topic khi chưa có người nhận:**
+**Step 2 — send both modes to the queue and topic while no receivers are active:**
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.DurabilityAxisLab" "-Dexec.args=publish"
 ```
 
-Producer gửi **bốn message**:
+The producer sends **four messages**:
 
 | Destination | Message | Delivery mode |
 |---|---|---|
@@ -514,16 +514,16 @@ Producer gửi **bốn message**:
 | Topic `lab.durability.events` | `EVENT / PERSISTENT` | `PERSISTENT` |
 | Topic `lab.durability.events` | `EVENT / NON_PERSISTENT` | `NON_PERSISTENT` |
 
-**Bước 3 — nhận backlog queue và backlog durable subscription:**
+**Step 3 — drain the queue backlog and durable subscription backlog:**
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.DurabilityAxisLab" "-Dexec.args=drain-queue"
 mvn -q compile exec:java "-Dexec.mainClass=lab.DurabilityAxisLab" "-Dexec.args=drain-audit"
 ```
 
-Khi broker tiếp tục chạy bình thường, thường sẽ quan sát **hai message ở queue** và **hai bản sao topic của durable Audit**. `NON_PERSISTENT` có thể vẫn được giữ trong thời gian consumer offline nếu broker chưa lỗi; việc này **không** biến nó thành persistent. Một khi đã nhận/ack, các message này không còn pending để làm thí nghiệm restart; cần publish lô mới nếu muốn kiểm tra lại.
+While the broker continues running normally, you will typically observe **two messages on the queue** and **two topic copies for durable Audit**. `NON_PERSISTENT` may remain retained while the consumer is offline as long as the broker has not failed; this does **not** make it persistent. Once received/ACKed, those messages are no longer pending for a restart experiment; publish a fresh batch to test again.
 
-Kết quả mong đợi có dạng:
+Expected output looks like:
 
 ```text
 REGISTERED durable subscription: lab-audit-client-006 / audit-v1
@@ -541,187 +541,187 @@ RECEIVED NON_PERSISTENT | EVENT / NON_PERSISTENT | redelivered=false
 ACKED
 ```
 
-Thứ tự hoặc cờ `JMSRedelivered` có thể khác do broker/prefetch/retry, đặc biệt khi queue cũ còn message. Đây là **đầu ra minh họa**, không phải kết quả bắt buộc trong mọi môi trường.
+Order or the `JMSRedelivered` flag can vary due to broker/prefetch/retries, especially if stale messages remain on the queue. This is **illustrative output**, not mandatory across every environment.
 
-### 7.3. Kịch bản 2: non-durable listener đang online hoặc offline
+### 7.3. Scenario 2: Non-Durable Listener Online vs. Offline
 
-Để quan sát non-durable subscription, mở terminal A và chạy:
+To observe a non-durable subscription, open terminal A and run:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.DurabilityAxisLab" "-Dexec.args=listen-live"
 ```
 
-Trong khoảng chờ 30 giây của lần nhận đầu tiên, dùng terminal B gọi `publish`. Listener đang online có thể nhận hai event. Sau khi `listen-live` kết thúc, hãy publish thêm một lô khi không có instance `listen-live` đang chạy; sau đó mới chạy `listen-live` trở lại mà **không publish mới**. Subscriber mới thông thường không nhận các event đã phát khi nó offline, dù lô đó có event `PERSISTENT`.
+Within the 30-second first-receive window, use terminal B to run `publish`. The online listener can receive two events. After `listen-live` exits, publish another batch while no `listen-live` instance is running; then start `listen-live` again **without publishing anything new**. The new subscriber will normally not receive events published while it was offline, even though that batch contained a `PERSISTENT` event.
 
-**Cẩn thận khi quan sát:** Độc lập với dashboard, durable subscription `audit-v1` **vẫn có thể tích backlog** từ các lần `publish`. Nếu chạy `drain-audit` sau nhiều lô, bạn sẽ thấy các event khác với những gì non-durable listener thấy. Đây là hành vi cần kiểm chứng, không phải broker nhân bản message sai.
+**Observe carefully:** Independently of the dashboard, durable subscription `audit-v1` **can continue accumulating backlog** from those `publish` runs. If you run `drain-audit` after multiple batches, you will see events that the non-durable listener did not see. This is the exact behavior to verify, not a broker duplication bug.
 
-### 7.4. Kịch bản 3: broker restart và ý nghĩa của persistent
+### 7.4. Scenario 3: Broker Restart and the Meaning of Persistent
 
-Thực hiện trên broker **lab riêng** có persistence hoạt động và đủ dung lượng:
+Run on a **dedicated lab broker** with persistence active and sufficient disk space:
 
-1. Đảm bảo durable subscription `audit-v1` tồn tại trước khi phát sự kiện.
-2. Chạy `publish`, **chưa chạy** `drain-audit` hoặc `drain-queue`.
-3. Dừng broker bằng cách shutdown bình thường; chờ store đóng và khởi động lại **cùng broker/data directory**.
-4. Chạy `drain-queue` và `drain-audit`, đối chiếu delivery mode, thời gian và backlog.
-5. So sánh với trạng thái queue/subscription trong console/JMX khi có công cụ quan sát.
+1. Ensure durable subscription `audit-v1` exists before sending events.
+2. Run `publish`, **without** running `drain-audit` or `drain-queue` yet.
+3. Stop the broker via a clean shutdown; wait for the store to close and restart using **the same broker/data directory**.
+4. Run `drain-queue` and `drain-audit`, comparing delivery modes, timestamps, and backlogs.
+5. Compare with queue/subscription state in console/JMX if observability tools are available.
 
-Nếu persistence được cấu hình đúng và không có expiry hoặc purge, message `PERSISTENT` chưa ack phải được broker bảo vệ/khôi phục theo bảo đảm của provider. Với `NON_PERSISTENT`, **đừng khẳng định chắc còn hay chắc mất** sau restart: hành vi thực tế của một lần shutdown sạch không đại diện mọi loại failure. Không cố tình tắt nguồn hoặc `kill -9` broker đang phục vụ dữ liệu của hệ thống khác chỉ để tạo hiện tượng mất message.
+If persistence is configured properly and no expiry or purge occurred, unacknowledged `PERSISTENT` messages must be protected/recovered according to provider guarantees. For `NON_PERSISTENT`, **do not claim they definitely survive or definitely vanish** on restart: clean-shutdown behavior does not represent all failure modes. Do not deliberately cut power or `kill -9` a broker serving another system's data just to induce message loss.
 
-Một bài test restart thành công chỉ kiểm chứng đường đi trong **đúng điều kiện test**. Để đánh giá tính đáng tin cậy khi mất điện, đầy ổ, hỏng journal hoặc chuyển failover, phải có kiểm thử lỗi và yêu cầu vận hành riêng.
+One successful restart test only verifies the path under **those exact test conditions**. Evaluating reliability under power loss, full disks, journal corruption, or failover requires dedicated fault testing and operational validation.
 
-## 8. Chọn cấu hình theo yêu cầu nghiệp vụ
+## 8. Choosing Configuration by Business Requirement
 
-Không có một lựa chọn “bật durable ở mọi nơi” tự động mang lại độ tin cậy cao nhất. Mỗi cơ chế đi kèm chi phí lưu trữ, backlog, vận hành và mức độ phức tạp.
+There is no single "turn durable on everywhere" setting that automatically delivers maximum reliability. Every mechanism brings storage, backlog, operational, and complexity costs.
 
-| Yêu cầu | Destination/topology | Subscription | Delivery mode và xử lý |
+| Requirement | Destination/topology | Subscription | Delivery mode and handling |
 |---|---|---|---|
-| Hàng đợi thanh toán phải chịu được worker offline và broker restart | Queue/binding được quản lý, có trạng thái lưu bền phù hợp. | Không dùng topic subscription cho luồng queue thông thường. | `PERSISTENT`, ack/commit sau xử lý, idempotency theo `paymentRequestId`. |
-| Audit cần nhận mọi `OrderCreated` trong khoảng triển khai lại | Topic được route tới một nhánh Audit tồn tại trước lúc publish. | **Durable subscription** ổn định client ID/name, backlog đủ dung lượng. | `PERSISTENT`, persistence broker, xử lý trùng và quản lý TTL/retention. |
-| Dashboard realtime chỉ cần dữ liệu khi màn hình đang mở | Topic/address hoạt động khi có người xem. | **Non-durable subscription**. | Có thể dùng `NON_PERSISTENT` khi chấp nhận mất sample; quyết định theo SLA. |
-| Nhiều instance Audit xử lý song song nhưng mỗi event chỉ xử lý một lần theo nghiệp vụ | Một luồng backlog Audit. | **Shared durable subscription** nếu API/broker hỗ trợ, hoặc queue công việc do broker định tuyến có chủ đích. | `PERSISTENT`, idempotency, ack/transaction, retry/DLQ. |
-| Hai dịch vụ Billing và Search đều cần nhận cùng một event | Topic/multicast address route tới hai nhánh. | **Hai subscription độc lập**, mỗi service một danh tính. | `PERSISTENT` nếu mỗi service phải phục hồi sau lỗi; mỗi bên ack độc lập. |
-| Telemetry lưu nhanh, chấp nhận rơi một số mẫu khi broker lỗi | Queue/topic có vòng đời rõ ràng, quota phù hợp. | Theo nhu cầu hiện diện người đọc. | Có thể dùng `NON_PERSISTENT`, tránh backlog không giới hạn. |
+| Payment queue must survive offline workers and broker restarts | Managed queue/binding with proper persistent storage. | Do not use topic subscriptions for a normal queue flow. | `PERSISTENT`, ACK/commit after processing, idempotency on `paymentRequestId`. |
+| Audit must receive every `OrderCreated` across redeployments | Topic routed to an Audit branch existing prior to publish. | **Durable subscription** with stable client ID/name and sufficient backlog capacity. | `PERSISTENT`, broker persistence, deduplication, and TTL/retention management. |
+| Real-time dashboard needs data only while screen is open | Topic/address active while viewers are present. | **Non-durable subscription**. | `NON_PERSISTENT` acceptable if sample loss is tolerated; decide per SLA. |
+| Multiple Audit instances process in parallel, yet each event is handled once in business terms | One Audit backlog stream. | **Shared durable subscription** if supported by API/broker, or a broker-routed work queue. | `PERSISTENT`, idempotency, ACK/transaction, retry/DLQ. |
+| Both Billing and Search need the same event | Topic/multicast address routing to two branches. | **Two independent subscriptions**, one identity per service. | `PERSISTENT` if each service must recover from failure; each ACKs independently. |
+| High-speed telemetry tolerates dropping samples on broker failure | Queue/topic with clear lifecycle and appropriate quotas. | Based on reader presence needs. | `NON_PERSISTENT` acceptable, preventing unbounded backlog. |
 
-Từ bảng này có thể rút ra một quy tắc thiết kế: trước hết xác định **cần giữ quyền nhận cho ai**, sau đó xác định **mỗi message cần sống sót qua loại sự cố nào**. Khi đó mới chọn topology, subscription và delivery mode tương ứng.
+From this table follows a design rule: first determine **for whom receipt rights must be preserved**, then determine **which failure modes each message must survive**. Only then choose topology, subscription, and delivery mode.
 
-### 8.1. Bốn điều kiện thường cần cùng đúng để phục hồi sau lỗi
+### 8.1. Four Conditions Often Required Together for Failure Recovery
 
-Với một event topic phải tiếp tục được Audit nhận sau broker failure, cần xem như một chuỗi điều kiện:
+For a topic event to remain receivable by Audit after a broker failure, treat it as a chain of conditions:
 
-1. **Subscription được tạo trước lúc publish**, định danh ổn định và không bị unsubscribe.
-2. **Message được gửi với `PERSISTENT`**, đã được provider chấp nhận theo cơ chế gửi/transaction tương ứng.
-3. **Broker có cơ chế persistence vận hành đúng**, dữ liệu store và metadata subscription được khôi phục; Artemis có queue binding phù hợp.
-4. **Message chưa hết hạn/chưa ack/chưa bị purge hoặc xử lý bởi policy khác** tại thời điểm cần consume.
+1. **The subscription was created before publish**, with a stable identity and never unsubscribed.
+2. **The message was sent with `PERSISTENT`**, and accepted by the provider per the corresponding send/transaction semantics.
+3. **The broker has persistence operating properly**, recovering store data and subscription metadata; Artemis has the proper queue binding.
+4. **The message has not expired, been ACKed, purged, or handled by another policy** by the time consumption occurs.
 
-Nếu một điều kiện không đáp ứng, người vận hành không thể kết luận broker “làm mất message persistent” chỉ bằng việc Audit không thấy event.
+If any single condition is unmet, an operator cannot conclude the broker "lost persistent messages" simply because Audit did not see an event.
 
-### 8.2. Cần phân biệt tính bền vững với tính sẵn sàng
+### 8.2. Distinguishing Durability from Availability
 
-**Durability** hỏi về trạng thái có được lưu/khôi phục hay không; **availability** hỏi broker/client có thể hoạt động và trả lời đúng lúc hay không. Một broker lưu message persistent trên đĩa nhưng đang dừng vẫn có thể tạm thời **không sẵn sàng**. HA/failover, replication, network và client reconnect là những vấn đề liên quan nhưng không được giải quyết chỉ bằng `DeliveryMode.PERSISTENT`.
+**Durability** asks whether state is saved/recoverable; **availability** asks whether the broker/client can operate and respond on time. A broker storing persistent messages on disk while stopped is temporarily **unavailable**. HA/failover, replication, networking, and client reconnect are related concerns not solved by `DeliveryMode.PERSISTENT` alone.
 
-Đồng thời, **durability không phải exactly-once processing**: broker có thể giao lại persistent message khi ack bị mất. Người triển khai cần kết hợp transaction, khóa idempotency và quy trình giám sát DLQ phù hợp mức rủi ro nghiệp vụ.
+At the same time, **durability is not exactly-once processing**: the broker can redeliver persistent messages when ACKs are lost. Implementers must combine transactions, idempotency keys, and DLQ monitoring proportional to business risk.
 
-## 9. Theo dõi trạng thái thực trên Classic và Artemis
+## 9. Tracking Actual State on Classic and Artemis
 
-Khi điều tra một message cụ thể, hãy ghi nhận tối thiểu:
+When investigating a specific message, capture at minimum:
 
-| Đối tượng | Dữ liệu cần nhìn | Điều cần kết luận |
+| Subject | Data to inspect | Conclusion to draw |
 |---|---|---|
-| **Producer/message** | Destination, `JMSMessageID`, `JMSDeliveryMode`, `JMSExpiration`, send timestamp, transaction commit. | Message gửi vào đâu, đã được chấp nhận chưa, có TTL không? |
-| **Queue/destination** | Destination tồn tại, pending count, enqueue/dequeue, in-flight/delivering count. | Có backlog chưa xử lý hay chỉ còn message đang được consumer giữ? |
-| **Topic subscription** | Durable/non-durable, client ID/name, selector, active/inactive, pending count. | Có đúng nhánh nhận trước lúc event phát không? |
-| **Persistence** | Broker persistence enabled, store path, disk/journal state, lỗi flush/IO. | Message có điều kiện để khôi phục sau lỗi không? |
-| **Consumer** | Kết nối, ack/commit, số lần redelivery, log exception. | Message bị xử lý thành công, còn chờ ack hay bị giao lại? |
-| **Expiry/DLQ** | TTL, expiry/dead-letter policy, số message chuyển đích. | Message đã chuyển đi hoặc hết hạn thay vì bị mất ngẫu nhiên? |
+| **Producer/message** | Destination, `JMSMessageID`, `JMSDeliveryMode`, `JMSExpiration`, send timestamp, transaction commit. | Where was it sent, was it accepted, does it have a TTL? |
+| **Queue/destination** | Destination exists, pending count, enqueue/dequeue, in-flight/delivering count. | Is there unprocessed backlog or only messages currently held by consumers? |
+| **Topic subscription** | Durable/non-durable, client ID/name, selector, active/inactive, pending count. | Did the right receive branch exist before the event was published? |
+| **Persistence** | Broker persistence enabled, store path, disk/journal state, flush/IO errors. | Were conditions met to recover the message after failure? |
+| **Consumer** | Connection state, ACK/commit, redelivery count, exception logs. | Was the message processed successfully, awaiting ACK, or redelivered? |
+| **Expiry/DLQ** | TTL, expiry/dead-letter policy, count of redirected messages. | Was the message moved or expired rather than lost randomly? |
 
-**Classic:** Dùng console/JMX và log để quan sát queue/topic, durable subscriber đang hoạt động hoặc inactive, persistent store và các destination policy. Có thể phân biệt enqueue, dequeue, dispatch, pending theo các metric được cung cấp ở phiên bản đang chạy. Không dựa vào duy nhất “consumer count = 0”: một durable subscription **được tạo và đang inactive** vẫn có thể có backlog.
+**Classic:** Use console/JMX and logs to inspect queues/topics, active or inactive durable subscribers, the persistent store, and destination policies. Enqueue, dequeue, dispatch, and pending metrics are available per version. Never rely solely on "consumer count = 0": an **existing, inactive** durable subscription can still hold backlog.
 
-**Artemis:** Kiểm tra **address**, **routing type**, **queue binding**, thuộc tính **durable**, **auto-delete**, consumer count, message count và delivering count. Trên topic multicast, backlog của Audit thường nằm ở **queue subscription của Audit** chứ không phải một “queue chung của topic”. Hai queue trên một address có thể có số message pending khác nhau vì mỗi consumer group ack độc lập.
+**Artemis:** Inspect **address**, **routing type**, **queue binding**, **durable** flag, **auto-delete**, consumer count, message count, and delivering count. On a multicast topic, Audit's backlog lives in **Audit's subscription queue**, not in a single "shared topic queue". Two queues on the same address can have different pending counts because each consumer group ACKs independently.
 
-Một số UI hiển thị message “đang giao” tách khỏi “pending”. Không cộng/trừ metric tùy tiện khi chưa biết định nghĩa của broker version và cách prefetch/transaction ảnh hưởng số liệu.
+Some UIs show "delivering" messages separately from "pending". Do not add or subtract metrics blindly without knowing the broker version's exact definitions and how prefetch/transactions affect counts.
 
-### 9.1. Trình tự kiểm tra khi message biến mất sau restart
+### 9.1. Troubleshooting Sequence When Messages Disappear After Restart
 
 ```mermaid
 flowchart TD
-    A["Consumer không thấy message sau restart"] --> B{"Đúng destination / queue binding?"}
-    B -->|"Không"| B1["Kiểm tra address, routing, tên queue, config"]
-    B -->|"Có"| C{"Topic và consumer offline lúc publish?"}
-    C -->|"Có"| D{"Durable subscription đã tồn tại?"}
-    D -->|"Không"| D1["Không có backlog cho subscriber này"]
-    D -->|"Có"| E["Kiểm tra selector, identity, expiry"]
-    C -->|"Không / Queue"| E
-    E --> F{"Message đã ack hoặc hết TTL / bị DLQ / purge?"}
-    F -->|"Có"| F1["Giải thích theo vòng đời message"]
-    F -->|"Không"| G{"DeliveryMode là PERSISTENT?"}
-    G -->|"Không"| G1["Không có bảo đảm sống sót qua broker failure"]
-    G -->|"Có"| H["Kiểm tra persistence enabled, store, lỗi IO, transaction và HA"]
+    A["Consumer sees no messages after restart"] --> B{"Right destination / queue binding?"}
+    B -->|"No"| B1["Check address, routing, queue name, config"]
+    B -->|"Yes"| C{"Topic and consumer offline at publish?"}
+    C -->|"Yes"| D{"Did durable subscription already exist?"}
+    D -->|"No"| D1["No backlog existed for this subscriber"]
+    D -->|"Yes"| E["Check selector, identity, expiry"]
+    C -->|"No / Queue"| E
+    E --> F{"Message ACKed, TTL expired, DLQed, or purged?"}
+    F -->|"Yes"| F1["Explained by message lifecycle"]
+    F -->|"No"| G{"DeliveryMode is PERSISTENT?"}
+    G -->|"No"| G1["No survival guarantee across broker failure"]
+    G -->|"Yes"| H["Check persistence enabled, store, IO errors, transactions, and HA"]
 ```
 
-Đường đi chẩn đoán này cố tình **không bắt đầu bằng việc chỉnh cấu hình journal**. Cần loại trừ trường hợp không có subscription đúng, sai routing hoặc message đã hết vòng đời; đó thường là nguyên nhân của các kết luận sai về persistence.
+This troubleshooting flow intentionally **does not start by tweaking journal settings**. Rule out missing subscriptions, wrong routing, or normal message lifecycle termination first; those are far more often the true root cause behind mistaken persistence complaints.
 
-## 10. Những hiểu lầm hay gặp trong review thiết kế
+## 10. Common Misconceptions in Design Reviews
 
-### “Producer đặt `PERSISTENT` nên tất cả service sẽ nhận event sau khi reconnect.”
+### “The producer sets `PERSISTENT`, so every service will get the event after reconnecting.”
 
-**Sai.** Persistent bảo vệ **message được định tuyến đến nơi giữ thích hợp**; nó không tự tạo backlog cho subscriber mới hoặc non-durable subscriber đã offline. Muốn Audit nhận event khi offline, tạo durable subscription trước khi phát và duy trì danh tính của nó.
+**False.** Persistent protects **messages routed to an appropriate storage location**; it does not create backlog for new subscribers or offline non-durable subscribers. For Audit to receive events while offline, create a durable subscription before publishing and maintain its identity.
 
-### “Queue có cờ durable nên mọi message trong queue an toàn sau restart.”
+### “The queue has the durable flag, so every message in the queue is safe across restarts.”
 
-**Sai.** Durable queue/binding thuộc topology. Message `NON_PERSISTENT` không có cùng bảo đảm phục hồi; message `PERSISTENT` cũng có thể đã ack, hết hạn hoặc bị purge. Kiểm tra riêng delivery mode, broker persistence và vòng đời dữ liệu.
+**False.** A durable queue/binding belongs to topology. `NON_PERSISTENT` messages do not carry the same recovery guarantee; even `PERSISTENT` messages may already be ACKed, expired, or purged. Verify delivery mode, broker persistence, and data lifecycle independently.
 
-### “Durable topic subscriber phải giữ một consumer Java luôn online.”
+### “A durable topic subscriber must keep a Java consumer online at all times.”
 
-**Sai.** Mục đích của durable subscription là **duy trì trạng thái đăng ký khi consumer offline**. Client phải đăng ký từ trước; khi offline, backlog có thể được giữ theo điều kiện broker. Việc để consumer online liên tục thuộc mục tiêu availability/throughput, không phải điều kiện định nghĩa durable subscription.
+**False.** The purpose of a durable subscription is to **maintain registration state while the consumer is offline**. The client must register beforehand; while offline, backlog can be retained per broker rules. Keeping consumers online continuously serves availability/throughput goals, not the definition of durable subscriptions.
 
-### “Đặt TTL bằng 0 nghĩa là message vĩnh viễn.”
+### “Setting TTL to 0 means messages live forever.”
 
-**Sai.** TTL bằng 0 trong JMS thường là không có thời điểm hết hạn dựa trên TTL của producer; nó **không vô hiệu hóa** chính sách lưu trữ, quota, xóa thủ công, DLQ, lỗi store, hủy subscription hay acknowledgment.
+**False.** A TTL of 0 in JMS normally means no producer-specified expiration timestamp; it **does not disable** storage policies, quotas, manual deletion, DLQ, store failures, unsubscribing, or acknowledgment.
 
-### “Có hai consumer nên chắc chắn mỗi event được gửi hai lần.”
+### “There are two consumers, so every event is definitely delivered twice.”
 
-**Sai.** Hai consumer cùng queue thì cạnh tranh xử lý; hai consumer dùng cùng một **shared subscription** cũng chia một luồng; hai **subscription độc lập** trên topic mới có các bản sao riêng. Mối quan hệ giữa consumer và subscription quan trọng hơn số kết nối.
+**False.** Two consumers on the same queue compete; two consumers sharing a **shared subscription** also split one stream; only two **independent subscriptions** on a topic receive separate copies. The relationship between consumers and subscriptions matters more than connection count.
 
-### “Đã gọi `send()` là broker đã lưu message mãi mãi.”
+### “Calling `send()` means the broker saved the message forever.”
 
-**Sai.** Producer có thể đang ở trong một **JMS transaction chưa commit**; ngoài ra semantics của gửi bất đồng bộ, persistent storage và failover khác nhau theo provider/cấu hình. Kể cả khi gửi đã hoàn tất, TTL, ack và admin policy vẫn ảnh hưởng việc còn message.
+**False.** The producer might be inside an **uncommitted JMS transaction**; additionally, async sends, persistent storage, and failover semantics vary by provider/config. Even after send completes, TTL, ACKs, and admin policies still govern message retention.
 
-## 11. Chuỗi thời gian để phân tích một sự cố
+## 11. Timeline for Incident Analysis
 
-Giả sử Audit yêu cầu không bỏ lỡ event khi service offline và broker restart:
+Suppose Audit requires zero missed events across both consumer offline intervals and broker restarts:
 
-| Mốc | Sự kiện | Trạng thái nào có ý nghĩa? |
+| Timestamp | Event | What state matters? |
 |---|---|---|
-| 08:00 | Audit tạo durable subscription `audit-v1` trên topic. | Broker có danh tính subscription, có thể tạo queue binding tương ứng. |
-| 08:05 | Audit tắt tiến trình để triển khai phiên bản mới. | **Consumer offline**, nhưng subscription durable vẫn tồn tại. |
-| 08:07 | Order Service phát M1 `PERSISTENT`, M2 `NON_PERSISTENT`. | Cả hai có thể đi vào backlog của subscription khi broker còn sống. |
-| 08:08 | Broker gặp sự cố trước khi Audit nhận. | Chỉ M1 có kỳ vọng phục hồi theo bảo đảm persistent, với store/config đúng. |
-| 08:10 | Broker lên lại, Audit reconnect cùng client ID/name. | Kiểm tra subscription được khôi phục, backlog, TTL và message thực nhận. |
-| 08:11 | Audit xử lý M1, ghi database rồi chết trước ack. | M1 có thể **redeliver**; cần idempotency. |
-| 08:12 | Audit reconnect, xử lý/ack hợp lệ. | Message đã hoàn tất không còn pending; subscription tiếp tục tồn tại. |
+| 08:00 | Audit creates durable subscription `audit-v1` on the topic. | Broker records subscription identity and may create the corresponding queue binding. |
+| 08:05 | Audit stops its process to deploy a new version. | **Consumer offline**, yet durable subscription remains alive. |
+| 08:07 | Order Service publishes `M1` `PERSISTENT`, `M2` `NON_PERSISTENT`. | Both can enter the subscription's backlog while the broker is running. |
+| 08:08 | Broker crashes before Audit consumes. | Only `M1` is expected to recover per persistent guarantees, given sound store/config. |
+| 08:10 | Broker recovers, Audit reconnects with same client ID/name. | Inspect recovered subscription, backlog, TTL, and received messages. |
+| 08:11 | Audit processes `M1`, writes to DB, then crashes before ACK. | `M1` may **redeliver**; idempotency is required. |
+| 08:12 | Audit reconnects, processes/ACKs validly. | Completed message leaves pending state; subscription continues to exist. |
 
-**Điểm ra quyết định:**
+**Decision takeaways:**
 
-- Nếu event nghiệp vụ **không được phép mất**, chọn durable subscription + persistent delivery + persistence/HA phù hợp và cơ chế khắc phục khi consumer không xử lý được.
-- Nếu một service khác chỉ cần realtime, nó có thể dùng non-durable subscription và chấp nhận event phát trong khoảng offline không được giao lại.
-- Nếu retention cần **đọc lại sự kiện cũ đã ack theo offset**, JMS durable subscription thông thường không đáp ứng nhu cầu đó; cần thiết kế event store/streaming hoặc cơ chế replay riêng.
+- If business events **must never be lost**, choose durable subscriptions + persistent delivery + appropriate persistence/HA and recovery for unprocessable messages.
+- If another service needs only real-time data, it can use a non-durable subscription and accept that events sent while offline are not redelivered.
+- If retention requires **re-reading already-ACKed historical events by offset**, standard JMS durable subscriptions do not fit; design a dedicated event store/streaming layer or replay mechanism.
 
-## 12. Bài tập vận dụng
+## 12. Applied Exercises
 
-**Bài 1 — Phân loại ba thuộc tính**
+**Exercise 1 — Classifying Three Attributes**
 
-Một thiết kế ghi: “Queue trên Artemis được đặt durable; producer dùng `NON_PERSISTENT`; consumer nhận bằng `AUTO_ACKNOWLEDGE`.” Hãy xác định mỗi thuộc tính thuộc trục nào và điều gì xảy ra nếu broker lỗi trước khi consumer nhận.
+A design states: "The Artemis queue is set durable; the producer uses `NON_PERSISTENT`; the consumer receives with `AUTO_ACKNOWLEDGE`." Identify which axis each attribute belongs to and what happens if the broker fails before the consumer receives the message.
 
-**Đáp án gợi ý:** Durable queue thuộc **destination/topology**; `NON_PERSISTENT` thuộc **message delivery mode**; `AUTO_ACKNOWLEDGE` thuộc **xác nhận tiêu thụ**. Khi broker failure trước khi nhận, queue binding có thể được khôi phục, nhưng message `NON_PERSISTENT` không có bảo đảm phục hồi. Ack mode chưa có tác dụng vì consumer chưa nhận.
+**Suggested answer:** Durable queue belongs to **destination/topology**; `NON_PERSISTENT` belongs to **message delivery mode**; `AUTO_ACKNOWLEDGE` belongs to **consumption acknowledgment**. If the broker fails before receipt, the queue binding may recover, but `NON_PERSISTENT` messages have no recovery guarantee. The ACK mode has not taken effect yet because the consumer never received the message.
 
-**Bài 2 — Sự kiện đặt hàng bị bỏ lỡ**
+**Exercise 2 — Missed Order Events**
 
-Notification Service chỉ gọi `session.createConsumer(topic)` sau khi khởi động. Trong thời gian deployment 20 phút, producer đã gửi 500 event `PERSISTENT`. Sau restart service chỉ nhận event mới. Broker có làm sai JMS durability không?
+Notification Service only calls `session.createConsumer(topic)` after startup. During a 20-minute deployment, the producer sent 500 `PERSISTENT` events. After restart, the service only receives new events. Did the broker violate JMS durability?
 
-**Đáp án gợi ý:** Chưa có bằng chứng broker sai. Notification dùng **non-durable subscription** và không có nhánh nhận giữ backlog trong 20 phút; persistent messages không tự tạo subscription. Nếu yêu cầu nhận event trong thời gian offline, cần durable subscription được tạo trước khi dừng.
+**Suggested answer:** There is no evidence of a broker bug. Notification uses a **non-durable subscription** and had no receive branch holding backlog during those 20 minutes; persistent messages do not auto-create subscriptions. If events during downtime must be received, a durable subscription must be registered prior to stopping.
 
-**Bài 3 — Đổi client ID khi nâng cấp**
+**Exercise 3 — Changing Client ID During Upgrade**
 
-Audit đang dùng `clientID=orders-audit-v1` và `subscriptionName=audit`. Sau deployment, cấu hình mới dùng `clientID=orders-audit-v2` cùng tên subscription. Audit không nhận được backlog cũ. Giải thích.
+Audit was using `clientID=orders-audit-v1` and `subscriptionName=audit`. After deployment, the new configuration uses `clientID=orders-audit-v2` with the same subscription name. Audit does not receive the old backlog. Explain why.
 
-**Đáp án gợi ý:** Danh tính subscription đã thay đổi; broker xem cặp định danh mới là một luồng khác. Phải giữ ổn định ID/name khi muốn tiếp tục backlog; nếu thay đổi có chủ đích, cần kế hoạch chuyển giao và dọn trạng thái cũ, không mặc định broker chuyển backlog giữa hai danh tính.
+**Suggested answer:** Subscription identity changed; the broker treats the new identity pair as a different stream. Keep ID/name stable to resume the backlog; if changing intentionally, execute a cutover plan and clean up the old state rather than assuming the broker transfers backlogs across identities.
 
-**Bài 4 — Message persistent vẫn không còn sau restart**
+**Exercise 4 — Persistent Messages Gone After Restart**
 
-Broker đã bật persistence, message `PERSISTENT` đến durable subscription, nhưng consumer không còn nhận được sau hai giờ outage. Đề xuất ít nhất ba nguyên nhân khác ngoài lỗi đĩa.
+Broker persistence is enabled, `PERSISTENT` messages reached a durable subscription, yet the consumer finds none after a two-hour outage. Propose at least three causes other than disk failure.
 
-**Đáp án gợi ý:** (1) Message có TTL ngắn và đã hết hạn; (2) subscription bị `unsubscribe`, bị xóa hoặc được tạo lại với identity khác; (3) message đã được ack/commit trước khi outage; (4) selector/routing không đưa message vào nhánh này; (5) admin purge/expiry/DLQ policy tác động. Cần đối chiếu thông tin thực tế thay vì mặc định persistent sai.
+**Suggested answer:** (1) Messages had a short TTL and expired; (2) the subscription was `unsubscribe`d, deleted, or recreated under a different identity; (3) messages were already ACKed/committed before the outage; (4) selectors/routing excluded those messages from this branch; (5) admin purge/expiry/DLQ policies took effect. Check concrete evidence rather than assuming persistence failed.
 
-**Bài 5 — Shared durable trên nhiều instance**
+**Exercise 5 — Shared Durable Across Multiple Instances**
 
-Ba instance của Audit muốn mở rộng throughput nhưng chỉ ghi mỗi event một lần theo nghiệp vụ. Nếu tạo ba durable subscription riêng, mỗi instance khác identity, điều gì xảy ra?
+Three Audit instances want to scale throughput while recording each event once in business terms. If three separate durable subscriptions are created, each with a different identity, what happens?
 
-**Đáp án gợi ý:** Mỗi subscription có thể nhận một bản sao, dẫn tới **ba lần ghi** nếu không thiết kế kiểm soát trùng. Cần một luồng nhận chia tải (shared durable subscription khi broker/client hỗ trợ, hoặc queue do hệ thống định tuyến phù hợp), cộng với idempotency và ack/transaction.
+**Suggested answer:** Each subscription can receive a copy, resulting in **three writes** without duplicate controls. Use one shared receive stream (a shared durable subscription when supported by broker/client, or a properly routed queue), combined with idempotency and ACKs/transactions.
 
-## 13. Ghi nhớ
+## 13. Summary
 
-**Destination durability** mô tả vòng đời **đích/queue binding**; **subscription durability** mô tả sự tồn tại của **quyền nhận event khi topic consumer offline**; **message persistence** mô tả bảo đảm của broker/provider đối với **nội dung message trước sự cố**. Ba trục kết hợp với nhau nhưng không thay thế nhau.
+**Destination durability** describes the lifecycle of a **destination/queue binding**; **subscription durability** describes the persistence of **topic event-receipt rights while a consumer is offline**; **message persistence** describes the broker/provider's protection of **message content across failures**. The three axes work together but do not replace one another.
 
-Với ActiveMQ Classic, hãy xem cấu hình vòng đời queue/topic, persistence adapter và durable subscriber identity. Với ActiveMQ Artemis, hãy truy từ address/routing type đến **durable queue binding** và chính sách auto-create/auto-delete, rồi kiểm tra delivery mode. Trong cả hai, hãy xác minh **message đã được route tới đâu, đã ack/expire chưa và broker lưu bền bằng gì** trước khi kết luận một message thực sự bị mất.
+With ActiveMQ Classic, check queue/topic lifecycle policies, the persistence adapter, and durable subscriber identity. With ActiveMQ Artemis, trace from address/routing type to **durable queue bindings** and auto-create/auto-delete policies, then verify delivery mode. In both, verify **where messages were routed, whether they were ACKed/expired, and how the broker persists data** before concluding a message was genuinely lost.
 
-Đối với luồng nghiệp vụ cần phục hồi sau consumer offline **và** broker failure: tạo đúng destination/subscription **trước thời điểm phát**, gửi message `PERSISTENT`, bật persistence phù hợp, duy trì định danh ổn định và xử lý redelivery bằng idempotency. Đây là tổ hợp điều kiện để thiết kế đáng tin cậy, không phải một công tắc “durable” duy nhất.
+For business flows that must recover from both consumer downtime **and** broker failures: create the right destination/subscription **before publish time**, send `PERSISTENT` messages, enable proper persistence, keep identity stable, and handle redelivery with idempotency. Reliable design comes from this combination of conditions, not a single "durable" toggle.

@@ -1,38 +1,38 @@
-# Xác định Docker context và máy chủ đang nhận lệnh
+# Identifying the Active Docker Context and Target Host
 
-Khi làm việc với Docker, câu hỏi quan trọng không chỉ là **“Lệnh Docker có chạy được không?”** mà còn là **“Lệnh này sẽ tác động tới Docker Engine nào?”**. Trên cùng một máy tính có thể có Docker Engine cục bộ, Docker Desktop và một hoặc nhiều Docker Engine từ xa. Nếu chọn nhầm đích, lệnh tưởng như vô hại như `docker compose ps` có thể hiển thị nhầm stack; lệnh `docker compose down` có thể dừng ứng dụng ở một máy chủ khác.
+When working with Docker, the critical question is not only **“Can the Docker command run?”** but also **“Which Docker Engine will this command affect?”**. A single computer can have a local Docker Engine, Docker Desktop, and one or more remote Docker Engines. If you choose the wrong target, a seemingly harmless command like `docker compose ps` may display the wrong stack, while `docker compose down` could stop an application on another server.
 
-Trong chương **Cài đặt và môi trường** của module **DEVOPS_DOCKER_COMPOSE**, bài này hướng dẫn cách nhận diện **Docker context**, tìm endpoint mà Docker CLI/Compose đang dùng, xác minh máy chủ Docker Engine thực sự trả lời, và chuyển context một cách có kiểm soát. Đây là kỹ năng nền tảng để dựng stack Docker Compose nhiều service, network, volume, biến môi trường, healthcheck và kiểm thử tích hợp có thể tái tạo, cũng như chẩn đoán lỗi phụ thuộc, secrets và dữ liệu bền vững.
+In the **Installation and Environment** chapter of the **DEVOPS_DOCKER_COMPOSE** module, this lesson guides you through identifying the **Docker context**, finding the endpoint that Docker CLI/Compose is using, verifying which Docker Engine server is actually responding, and switching contexts in a controlled manner. This is a foundational skill for building multi-service Docker Compose stacks with networks, volumes, environment variables, healthchecks, and reproducible integration tests, as well as diagnosing dependency, secret, and persistent data issues.
 
-## 1. Docker context là gì?
+## 1. What Is a Docker Context?
 
-**Docker context** là một cấu hình được đặt tên, giúp Docker CLI biết cách kết nối tới một Docker endpoint và các thông tin kết nối liên quan. Với các lệnh Docker thông dụng, endpoint này trỏ tới Docker Engine daemon (`dockerd`) thông qua Unix socket, Windows named pipe, SSH hoặc TCP có bảo mật.
+A **Docker context** is a named configuration that tells the Docker CLI how to connect to a Docker endpoint along with related connection details. For standard Docker commands, this endpoint points to a Docker Engine daemon (`dockerd`) via a Unix socket, Windows named pipe, SSH, or secured TCP.
 
-Context không phải là container, image, Compose project hay “môi trường ứng dụng” theo nghĩa biến cấu hình của API. Nó là **cách chọn Docker daemon đích cho câu lệnh**.
+A context is not a container, image, Compose project, or “application environment” in the sense of API configuration variables. It is **the mechanism for selecting the target Docker daemon for a command**.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Examples |
 |---|---|---|
-| Docker **context** | CLI đang nhắm đến endpoint nào? | `default`, `desktop-linux`, `staging`. |
-| Docker **endpoint** | Kết nối daemon qua địa chỉ/cơ chế nào? | `unix:///var/run/docker.sock`, `ssh://deploy@stage.example.com`. |
-| Docker **Engine** | Daemon nào thực sự tạo/chạy container? | Engine trên laptop hoặc VM staging. |
-| Compose **project** | Những service, network và volume nào thuộc cùng ứng dụng? | `docker compose -p demo up -d`. |
-| Compose **service** | Kiểu container nào cần chạy trong project? | `api`, `db`, `redis`. |
+| Docker **context** | Which endpoint is the CLI targeting? | `default`, `desktop-linux`, `staging`. |
+| Docker **endpoint** | Over which address/transport does it connect to the daemon? | `unix:///var/run/docker.sock`, `ssh://deploy@stage.example.com`. |
+| Docker **Engine** | Which daemon actually creates/runs containers? | Engine on a laptop or staging VM. |
+| Compose **project** | Which services, networks, and volumes belong to the same application? | `docker compose -p demo up -d`. |
+| Compose **service** | What type of container runs in the project? | `api`, `db`, `redis`. |
 
-Ví dụ: cùng một tệp `compose.yaml`, nhưng khi chạy với context `local`, toàn bộ container/network/volume nằm ở Engine cục bộ; khi chạy với context `staging`, các tài nguyên được tạo trên Engine ở staging. Tên service và project có thể giống nhau ở hai Engine, nhưng hai nhóm tài nguyên tồn tại độc lập.
+For example, using the exact same `compose.yaml` file, running under context `local` places all containers/networks/volumes on the local Engine; running under context `staging` creates those resources on the staging Engine. Service and project names may be identical on both Engines, yet the two sets of resources exist independently.
 
-### Mối quan hệ giữa CLI, context và Engine
+### Relationship between CLI, context, and Engine
 
 ```mermaid
 flowchart TD
-    Dev["Người dùng / CI"]
+    Dev["User / CI"]
     Cmd["docker ... / docker compose ..."]
-    Sel["Chọn endpoint hiệu lực:<br/>--context, DOCKER_CONTEXT,<br/>DOCKER_HOST hoặc context mặc định"]
+    Sel["Select effective endpoint:<br/>--context, DOCKER_CONTEXT,<br/>DOCKER_HOST, or default context"]
     CLocal["Context local"]
     CRemote["Context staging"]
-    ELocal["Docker Engine cục bộ"]
-    ERemote["Docker Engine từ xa"]
-    ResourcesA["Containers / networks / volumes<br/>trên máy cục bộ"]
-    ResourcesB["Containers / networks / volumes<br/>trên máy staging"]
+    ELocal["Local Docker Engine"]
+    ERemote["Remote Docker Engine"]
+    ResourcesA["Containers / networks / volumes<br/>on local machine"]
+    ResourcesB["Containers / networks / volumes<br/>on staging host"]
 
     Dev --> Cmd --> Sel
     Sel --> CLocal
@@ -41,13 +41,13 @@ flowchart TD
     CRemote --> ERemote --> ResourcesB
 ```
 
-Đây là sơ đồ khái niệm, không có nghĩa một lệnh gửi tới cả hai Engine: **mỗi lần thực thi, CLI chọn một đích hiệu lực** (trừ khi một công cụ tự thực hiện thêm các kết nối ngoài phạm vi câu lệnh đó).
+This is a conceptual diagram and does not mean a single command goes to both Engines: **each execution selects one effective target** (unless an external tool explicitly initiates additional connections outside that command's scope).
 
-## 2. Vì sao chọn đúng context đặc biệt quan trọng với Docker Compose?
+## 2. Why Choosing the Right Context Matters Especially for Docker Compose
 
-Docker Compose V2 thường được gọi bằng `docker compose` và dùng kết nối tới Docker Engine mà Docker CLI lựa chọn. Compose đọc mô hình dịch vụ từ tệp YAML trên phía máy gọi lệnh, sau đó yêu cầu Engine đích tạo, khởi động, dừng hoặc xóa tài nguyên.
+Docker Compose V2 is typically invoked as `docker compose` and uses the connection to the Docker Engine chosen by the Docker CLI. Compose reads the service model from the YAML file on the calling machine, then instructs the target Engine to create, start, stop, or remove resources.
 
-Chẳng hạn:
+For instance:
 
 ```bash
 docker compose ps
@@ -55,26 +55,26 @@ docker compose up -d
 docker compose down
 ```
 
-Các lệnh này tác động đến **Engine được chọn hiện tại**. Trong đó:
+These commands act on the **currently selected Engine**. Specifically:
 
-- `ps` chỉ thấy container thuộc Compose project trên Engine đích; không thấy service mong đợi chưa chắc là service không tồn tại ở Engine khác.
-- `up -d` tạo hoặc cập nhật container, network và volume trên Engine đích.
-- `down` dừng/xóa container và network của project trên Engine đích; theo mặc định không xóa named volume, nhưng vẫn có thể gây gián đoạn service nếu dùng sai máy.
-- `down -v` còn xóa các volume do Compose quản lý cho project; chỉ nên chạy sau khi đã xác minh rõ đích và dữ liệu được phép xóa.
-- `ports` publish cổng trên **máy chủ Engine**, không mặc nhiên là máy tính đang gõ CLI, nhất là với Docker Engine từ xa.
-- Bind mount kiểu `./data:/var/lib/app` cần được hiểu theo khả năng và đường dẫn filesystem của runtime/daemon đích. Với Engine từ xa, đường dẫn bind mount không tự động biến thành dữ liệu trên laptop; Compose có thể từ chối mount tương đối hoặc gặp sai đường dẫn. Named volume thường phù hợp hơn khi muốn dữ liệu thuộc về Engine đích.
+- `ps` shows only containers belonging to the Compose project on the target Engine; not seeing an expected service does not necessarily mean the service is absent on another Engine.
+- `up -d` creates or updates containers, networks, and volumes on the target Engine.
+- `down` stops/removes project containers and networks on the target Engine; by default it does not delete named volumes, yet it can still disrupt a service if run against the wrong host.
+- `down -v` also removes Compose-managed volumes for the project; run this only after verifying the target and confirming data may be deleted.
+- `ports` publishes ports on the **Engine host**, not automatically on the machine running the CLI—especially with a remote Docker Engine.
+- Bind mounts like `./data:/var/lib/app` must be understood in terms of the target runtime/daemon's capabilities and filesystem paths. With a remote Engine, a relative bind mount path does not automatically turn into data on your laptop; Compose may reject relative paths or encounter missing directories. Named volumes are generally better suited when data belongs on the target Engine.
 
-Bởi vậy, trước khi thao tác với stack, cần trả lời **hai câu độc lập**: (1) CLI đã chọn context/endpoint nào? (2) daemon thực sự trả lời là máy nào?
+Therefore, before operating on a stack, answer **two independent questions**: (1) Which context/endpoint did the CLI select? (2) Which machine is the responding daemon actually running on?
 
-## 3. Kiểm tra context được cấu hình
+## 3. Checking Configured Contexts
 
-### 3.1. Liệt kê các context đã có
+### 3.1. List existing contexts
 
 ```bash
 docker context ls
 ```
 
-Đầu ra minh họa (tên và endpoint thực tế thay đổi theo máy):
+Illustrative output (actual names and endpoints vary by machine):
 
 ```text
 NAME            DESCRIPTION                 DOCKER ENDPOINT
@@ -83,153 +83,153 @@ desktop-linux * Docker Desktop              unix:///home/user/.docker/desktop/do
 staging         Staging via SSH             ssh://deploy@stage.example.com
 ```
 
-Ký hiệu `*` đánh dấu context hiện được CLI chọn/hiển thị. Ví dụ chỉ minh họa; trên Windows có thể thấy endpoint `npipe:////./pipe/docker_engine`, còn Docker Desktop có thể tạo context `desktop-linux`. Không nên dựa vào một tên context cố định vì tên và endpoint có thể thay đổi theo cách cài đặt hoặc phiên bản.
+The `*` symbol marks the context currently selected/displayed by the CLI. This example is illustrative; on Windows you may see `npipe:////./pipe/docker_engine`, and Docker Desktop may create a `desktop-linux` context. Do not rely on a hardcoded context name because names and endpoints vary by installation method and version.
 
-Lệnh tiếp theo in tên context hiện hành:
+The following command prints the active context name:
 
 ```bash
 docker context show
 ```
 
-Ví dụ kết quả:
+Example output:
 
 ```text
 desktop-linux
 ```
 
-**Lưu ý:** tên context được in ra hữu ích nhưng chưa đủ để khẳng định daemon thực sự nhận lệnh. Biến môi trường như `DOCKER_HOST`, `DOCKER_CONTEXT` hoặc tùy chọn toàn cục khi gọi Docker có thể thay đổi đích hiệu lực. Phần 4 và 5 hướng dẫn kiểm tra những lớp cấu hình đó.
+**Note:** the printed context name is helpful, yet not sufficient on its own to prove which daemon actually receives commands. Environment variables such as `DOCKER_HOST`, `DOCKER_CONTEXT`, or global Docker flags can alter the effective target. Sections 4 and 5 show how to inspect those layers.
 
-### 3.2. Xem endpoint trong context
+### 3.2. Inspect a context's endpoint
 
 ```bash
 docker context inspect staging
 ```
 
-Lệnh này có thể trả về JSON mô tả tên, endpoint, cấu hình TLS và vị trí dữ liệu kết nối. Để chỉ lấy Docker endpoint:
+This command can return JSON describing the name, endpoint, TLS configuration, and connection metadata location. To retrieve only the Docker endpoint:
 
 ```bash
 docker context inspect staging --format '{{.Endpoints.docker.Host}}'
 ```
 
-Ví dụ:
+Example:
 
 ```text
 ssh://deploy@stage.example.com
 ```
 
-Muốn xem context mặc định/đang chọn, có thể dùng `docker context inspect` mà không truyền tên; nếu lệnh được gọi bằng tùy chọn hoặc biến môi trường chỉ định context thì nên xác minh thêm đích thật bằng `docker info`.
+To inspect the default/active context, run `docker context inspect` without a name; if a command uses a flag or environment variable specifying a context, also confirm the real target with `docker info`.
 
-Các endpoint phổ biến:
+Common endpoints:
 
-| Ví dụ endpoint | Ý nghĩa |
+| Example endpoint | Meaning |
 |---|---|
-| `unix:///var/run/docker.sock` | Unix socket của daemon, thường trên Linux. |
-| `npipe:////./pipe/docker_engine` | Windows named pipe để truy cập Docker daemon theo cấu hình máy. |
-| `ssh://deploy@stage.example.com` | Kết nối Engine của máy remote thông qua SSH. |
-| `tcp://stage.example.com:2376` | TCP endpoint; cần thiết lập TLS/xác thực thích hợp. |
+| `unix:///var/run/docker.sock` | Daemon Unix socket, typical on Linux. |
+| `npipe:////./pipe/docker_engine` | Windows named pipe to access the Docker daemon per machine configuration. |
+| `ssh://deploy@stage.example.com` | Connects to a remote host's Engine over SSH. |
+| `tcp://stage.example.com:2376` | TCP endpoint; requires proper TLS/authentication setup. |
 
-**Tên context không tự chứng minh máy chủ đích là máy nào.** Ví dụ context `staging` hoàn toàn có thể đang trỏ nhầm tới production do cấu hình thủ công. Vì vậy, phải kiểm tra cả endpoint và thông tin do Engine trả về.
+**A context name does not prove which server it points to.** For example, a context named `staging` could easily be pointing to production due to manual configuration. Always inspect both the endpoint and the details returned by the Engine.
 
-## 4. Thứ tự lựa chọn endpoint: context, biến môi trường và tùy chọn lệnh
+## 4. Endpoint Selection Precedence: Context, Environment Variables, and Command Flags
 
-Docker cho phép lựa chọn đích kết nối theo nhiều cách:
+Docker supports selecting the connection target in several ways:
 
-| Cách chọn | Ví dụ | Phạm vi |
+| Selection method | Example | Scope |
 |---|---|---|
-| Context đã lưu | `docker context use staging` | Đặt lựa chọn mặc định cho các lệnh Docker tiếp theo dùng cùng thư mục cấu hình CLI. |
-| Biến `DOCKER_CONTEXT` | `DOCKER_CONTEXT=staging` | Chọn context theo môi trường của tiến trình; có ưu tiên hơn context mặc định đã lưu và `DOCKER_HOST`. |
-| Biến `DOCKER_HOST` | `DOCKER_HOST=ssh://deploy@stage.example.com` | Chỉ định daemon endpoint, có thể khiến lệnh không dùng endpoint của context đã lưu. |
-| Tùy chọn `--context` | `docker --context staging ps` | Chọn context trực tiếp cho **một lệnh**; ghi đè cấu hình qua các biến môi trường chọn endpoint. |
-| Tùy chọn `--host` / `-H` | `docker --host ssh://deploy@stage.example.com ps` | Chỉ định endpoint trực tiếp cho một lệnh. Không nên trộn với `--context` trong cùng lệnh. |
+| Saved context | `docker context use staging` | Sets the default choice for subsequent Docker commands using the same CLI config directory. |
+| `DOCKER_CONTEXT` variable | `DOCKER_CONTEXT=staging` | Selects the context via process environment; takes precedence over the saved default context and `DOCKER_HOST`. |
+| `DOCKER_HOST` variable | `DOCKER_HOST=ssh://deploy@stage.example.com` | Specifies a daemon endpoint, which can override the endpoint of the saved context. |
+| `--context` flag | `docker --context staging ps` | Selects the context directly for **one command**; overrides endpoint-selection environment variables. |
+| `--host` / `-H` flag | `docker --host ssh://deploy@stage.example.com ps` | Specifies the endpoint directly for one command. Avoid mixing with `--context` in the same command. |
 
-Khi chỉ dùng các cơ chế thông thường, có thể hiểu ngắn gọn:
+Under normal mechanisms, this can be summarized as:
 
-1. Nếu có `docker --context <tên> ...`, lệnh dùng context được chỉ rõ.
-2. Nếu không có tùy chọn chọn đích, `DOCKER_CONTEXT` sẽ chọn context khi được đặt.
-3. Nếu không có `DOCKER_CONTEXT`, `DOCKER_HOST` có thể chỉ định endpoint trực tiếp.
-4. Nếu không có các giá trị ghi đè đó, CLI dùng context đã chọn bằng `docker context use` hoặc mặc định thích hợp.
+1. If `docker --context <name> ...` is given, the command uses the explicitly named context.
+2. Without a target flag, `DOCKER_CONTEXT` selects the context when set.
+3. Without `DOCKER_CONTEXT`, `DOCKER_HOST` can specify the endpoint directly.
+4. Without those overrides, the CLI uses the context chosen via `docker context use` or the appropriate default.
 
-Tùy chọn `--host` là một cách chọn endpoint tường minh khác; để tránh nhập nhằng, hãy chọn **một** cơ chế tường minh trong mỗi câu lệnh. CLI và các plugin có thể có các tùy chọn riêng; khi chẩn đoán luôn ghi lại **chính câu lệnh đầy đủ** đang chạy.
+The `--host` flag is another explicit way to choose an endpoint; to avoid ambiguity, use **one** explicit mechanism per command. The CLI and plugins can have their own flags; when diagnosing issues, always record the **exact full command** executed.
 
-### 4.1. Kiểm tra biến môi trường hiện tại
+### 4.1. Check current environment variables
 
-Trên **Linux/macOS (Bash/Zsh)**:
+On **Linux/macOS (Bash/Zsh)**:
 
 ```bash
 printf 'DOCKER_CONTEXT=%s\n' "${DOCKER_CONTEXT:-<unset>}"
 printf 'DOCKER_HOST=%s\n' "${DOCKER_HOST:-<unset>}"
 ```
 
-Trên **Windows PowerShell**:
+On **Windows PowerShell**:
 
 ```powershell
 Write-Output "DOCKER_CONTEXT=$env:DOCKER_CONTEXT"
 Write-Output "DOCKER_HOST=$env:DOCKER_HOST"
 ```
 
-Giá trị rỗng nghĩa là biến chưa đặt hoặc đang rỗng; với PowerShell, nếu cần phân biệt hai trạng thái có thể xem `Get-ChildItem Env:DOCKER_*` và kiểm tra có biến tương ứng hay không. **Không cần in toàn bộ biến môi trường** khi chỉ muốn tìm endpoint, vì chúng có thể chứa thông tin nhạy cảm không liên quan.
+An empty value means the variable is unset or empty; in PowerShell, if you need to distinguish the two states, inspect `Get-ChildItem Env:DOCKER_*` to see whether the variable exists. **Do not dump all environment variables** when just looking for endpoints, as they may contain unrelated sensitive information.
 
-Ví dụ, một terminal đang có:
+For example, suppose a terminal has:
 
 ```text
 DOCKER_CONTEXT=
 DOCKER_HOST=ssh://deploy@stage.example.com
 ```
 
-Khi đó lệnh Docker không chỉ đơn giản dựa vào context mặc định trong cấu hình; endpoint do `DOCKER_HOST` cung cấp cần được tính đến. Nếu đồng thời đặt `DOCKER_CONTEXT=desktop-linux` thì biến `DOCKER_CONTEXT` có ưu tiên hơn `DOCKER_HOST`.
+Here, Docker commands do not simply rely on the saved default context; the endpoint provided by `DOCKER_HOST` must be accounted for. If `DOCKER_CONTEXT=desktop-linux` is also set at the same time, `DOCKER_CONTEXT` takes precedence over `DOCKER_HOST`.
 
-### 4.2. Kiểm tra đúng nơi lưu context
+### 4.2. Check the context storage location
 
-CLI thường lưu cấu hình trong thư mục `~/.docker` trên Linux/macOS hoặc thư mục cấu hình Docker của người dùng trên Windows. Biến `DOCKER_CONFIG` có thể đổi thư mục cấu hình được dùng. Do đó, **hai terminal, hai tài khoản hệ điều hành hoặc hai phiên CI có thể thấy danh sách context khác nhau** dù dùng cùng máy.
+The CLI typically stores configuration in `~/.docker` on Linux/macOS or the user's Docker config directory on Windows. The `DOCKER_CONFIG` variable can change which config directory is used. As a result, **two terminals, two OS accounts, or two CI sessions may see different context lists** on the same machine.
 
-Không nên tự sửa trực tiếp tệp cấu hình của Docker CLI chỉ để đổi endpoint. Hãy dùng các lệnh `docker context ...` và kiểm tra lại trạng thái sau thay đổi.
+Do not manually edit Docker CLI configuration files just to switch endpoints. Use `docker context ...` commands and re-verify the state afterward.
 
-## 5. Xác minh Docker Engine thật sự đang trả lời
+## 5. Verifying Which Docker Engine Is Actually Responding
 
-Đây là bước quan trọng nhất trước khi thao tác lên dữ liệu hoặc stack.
+This is the most critical step before modifying data or stacks.
 
-### 5.1. Kiểm tra client và server
+### 5.1. Check client and server
 
 ```bash
 docker version
 ```
 
-Thông thường kết quả có hai phần:
+Normally the output has two parts:
 
-- **Client:** phiên bản Docker CLI trên máy gọi lệnh.
-- **Server:** phiên bản Docker Engine mà CLI đang kết nối được.
+- **Client:** the Docker CLI version on the calling machine.
+- **Server:** the version of the Docker Engine the CLI connected to.
 
-Nếu chỉ có Client và phần Server báo lỗi kết nối, Docker CLI có thể đã được cài nhưng Engine chưa chạy, endpoint sai, SSH không truy cập được hoặc quyền vào socket không đủ.
+If only Client appears and Server reports a connection error, the Docker CLI may be installed while the Engine is stopped, the endpoint is wrong, SSH is unreachable, or socket permissions are insufficient.
 
-Một cách kiểm tra ngắn:
+A concise check:
 
 ```bash
 docker version --format 'Client={{.Client.Version}} | Server={{.Server.Version}}'
 ```
 
-Khi không kết nối được server, lệnh có thể báo lỗi thay vì hiển thị phiên bản server. Không coi việc có phiên bản **Client** là bằng chứng Engine đích đang hoạt động.
+When the server is unreachable, the command may error instead of printing a server version. Do not treat having a **Client** version as proof that the target Engine is running.
 
-### 5.2. Đọc thông tin mà server thực sự cung cấp
+### 5.2. Read what the server actually reports
 
 ```bash
 docker info
 ```
 
-Trong kết quả, phần thông tin **Server** có các trường như tên host, phiên bản Engine, hệ điều hành, số lượng container/image và cấu hình runtime. Có thể rút gọn:
+In the output, the **Server** section includes fields such as hostname, Engine version, operating system, container/image counts, and runtime configuration. You can summarize it:
 
 ```bash
 docker info --format 'ServerName={{.Name}} | ServerVersion={{.ServerVersion}} | OS={{.OperatingSystem}}'
 ```
 
-Ví dụ kết quả **giả định**:
+**Hypothetical** example output:
 
 ```text
 ServerName=stage-docker-01 | ServerVersion=27.x | OS=Ubuntu 24.04 LTS
 ```
 
-**Tên host do Engine tự báo chưa phải bằng chứng nhận dạng tuyệt đối**, vì tên máy có thể trùng hoặc thay đổi. Với máy chủ quan trọng, đối chiếu endpoint SSH/TLS, tên host, môi trường mạng và danh tính hạ tầng do đội vận hành cấp. Không phán đoán chỉ dựa vào chữ `staging` trong tên context.
+**The hostname reported by the Engine itself is not absolute proof of identity**, as hostnames can collide or change. For critical servers, cross-check the SSH/TLS endpoint, hostname, network environment, and infrastructure identity provided by the operations team. Never assume based solely on the word `staging` in a context name.
 
-### 5.3. Luồng kiểm tra tối thiểu trước khi chạy Compose
+### 5.3. Minimal verification flow before running Compose
 
 ```bash
 docker context ls
@@ -239,19 +239,19 @@ docker compose config --quiet
 docker compose ps
 ```
 
-Ý nghĩa từng bước:
+Meaning of each step:
 
-1. `context ls` và `context show` cho biết lựa chọn context CLI đang biểu diễn; mở `context inspect` khi cần biết endpoint.
-2. Kiểm tra `DOCKER_CONTEXT`, `DOCKER_HOST` và tùy chọn dòng lệnh nếu có nghi ngờ ghi đè.
-3. `docker info` xác minh **daemon thực tế trả lời**.
-4. `docker compose config --quiet` kiểm tra cấu hình Compose ở phía máy gọi; **không chứng minh server là máy nào**.
-5. `docker compose ps` quan sát tài nguyên Compose project trên **Engine hiệu lực**.
+1. `context ls` and `context show` show the CLI's context selection; run `context inspect` when you need the endpoint.
+2. Check `DOCKER_CONTEXT`, `DOCKER_HOST`, and command-line flags if overrides are suspected.
+3. `docker info` verifies the **actual daemon responding**.
+4. `docker compose config --quiet` validates the Compose configuration on the calling machine; **it does not prove which server is targeted**.
+5. `docker compose ps` inspects Compose project resources on the **effective Engine**.
 
-Mỗi khi thay terminal, chạy CI runner khác, đăng nhập người dùng khác hoặc chuyển Docker Desktop, nên lặp lại kiểm tra này.
+Whenever you switch terminals, use a different CI runner, log in as another user, or toggle Docker Desktop, repeat this check.
 
-## 6. Chọn context một cách có kiểm soát
+## 6. Selecting Contexts in a Controlled Manner
 
-Giả sử có context `staging`. Trước hết xem endpoint và xác minh Engine mà không thay đổi lựa chọn mặc định:
+Suppose a context `staging` exists. First inspect the endpoint and verify the Engine without changing your default selection:
 
 ```bash
 docker context inspect staging --format '{{.Endpoints.docker.Host}}'
@@ -259,17 +259,17 @@ docker --context staging info --format 'ServerName={{.Name}} | OS={{.OperatingSy
 docker --context staging ps
 ```
 
-Lưu ý cú pháp **tùy chọn toàn cục ở trước lệnh con**: `docker --context staging compose ps`. Cách viết này giúp thể hiện rõ đích ngay tại chỗ chạy Compose.
+Note the syntax of placing the **global flag before the subcommand**: `docker --context staging compose ps`. This makes the target explicit right where Compose is invoked.
 
-### 6.1. Chọn context chỉ cho một lệnh
+### 6.1. Select a context for a single command
 
 ```bash
 docker --context staging compose ps
 ```
 
-Cách này hữu ích trong script hoặc CI: mỗi thao tác có đích tường minh, người đọc câu lệnh không cần dựa vào context của terminal.
+This is useful in scripts or CI: each operation has an explicit target, and anyone reading the command does not need to rely on the terminal's active context.
 
-Nếu cần triển khai stack lên staging **sau khi đã xác minh endpoint và project**, ví dụ:
+If you need to deploy a stack to staging **after verifying the endpoint and project**, for example:
 
 ```bash
 docker --context staging compose -p demo-stack config --quiet
@@ -277,9 +277,9 @@ docker --context staging compose -p demo-stack up -d
 docker --context staging compose -p demo-stack ps
 ```
 
-`-p demo-stack` đặt project name; nó **không** chọn Docker Engine. Hai trục cần tách biệt: `--context` chọn Engine, còn `-p` chọn tên project trên Engine đó.
+`-p demo-stack` sets the project name; it does **not** select the Docker Engine. Keep the two axes distinct: `--context` selects the Engine, whereas `-p` selects the project name on that Engine.
 
-### 6.2. Đổi context mặc định cho các lệnh tiếp theo
+### 6.2. Switch the default context for subsequent commands
 
 ```bash
 docker context use staging
@@ -287,19 +287,19 @@ docker context show
 docker info --format 'ServerName={{.Name}}'
 ```
 
-Sau khi thao tác xong, chuyển về context trước đó đã ghi nhận bằng `docker context show`:
+After completing your work, switch back to the previous context recorded via `docker context show`:
 
 ```bash
 docker context use default
 ```
 
-Lệnh chuyển về `default` chỉ là **ví dụ** khi đó thực sự là context ban đầu. Nếu máy đang dùng Docker Desktop với `desktop-linux` hoặc một context khác, phải trả về **đúng tên context ban đầu**, không mặc định rằng `default` luôn tương ứng Engine mong muốn.
+Switching back to `default` is only an **example** when that was actually your original context. If your machine uses Docker Desktop with `desktop-linux` or another context, return to **your exact original context name**; do not assume `default` always points to the desired Engine.
 
-**Lưu ý về biến ghi đè:** `docker context use` thay đổi lựa chọn được lưu; nó không nhất thiết thay đổi endpoint hiệu lực của một shell đang đặt `DOCKER_CONTEXT` hoặc `DOCKER_HOST`. Sau mỗi lần chuyển, xác minh lại bằng `docker info` hoặc dùng `--context` tường minh.
+**Note on override variables:** `docker context use` changes the saved choice; it does not necessarily change the effective endpoint of a shell where `DOCKER_CONTEXT` or `DOCKER_HOST` is set. After every switch, re-verify with `docker info` or pass `--context` explicitly.
 
-### 6.3. Tạo context SSH cho Docker Engine từ xa
+### 6.3. Create an SSH context for a remote Docker Engine
 
-Đây là ví dụ quản trị, chỉ dùng với máy chủ mà bạn có quyền truy cập:
+This is an administrative example; use it only with servers you are authorized to access:
 
 ```bash
 docker context create staging --docker "host=ssh://deploy@stage.example.com"
@@ -307,15 +307,15 @@ docker context inspect staging --format '{{.Endpoints.docker.Host}}'
 docker --context staging info --format 'ServerName={{.Name}}'
 ```
 
-Cần có SSH tới máy chủ đó, Docker Engine đang chạy và tài khoản remote có quyền phù hợp đối với Docker daemon. SSH key/agent có thể được sử dụng theo cấu hình SSH hiện hành. Không nên cố giải quyết lỗi quyền bằng cách cấp quyền tùy tiện cho Docker socket: quyền điều khiển Docker daemon thường có mức ảnh hưởng rất cao trên host.
+This requires SSH access to the server, a running Docker Engine, and a remote account with appropriate permissions for the Docker daemon. SSH keys/agents can be used according to your existing SSH configuration. Never work around permission errors by loosely opening Docker socket permissions: control over the Docker daemon typically carries very high impact on the host.
 
-Đối với kết nối TCP trực tiếp, chỉ dùng cấu hình có xác thực và TLS phù hợp. Tránh mở Docker daemon qua TCP không mã hóa/không xác thực (ví dụ cổng 2375) trên mạng có thể bị truy cập ngoài ý muốn.
+For direct TCP connections, only use configurations with proper authentication and TLS. Avoid exposing the Docker daemon over unencrypted/unauthenticated TCP (such as port 2375) on networks exposed to unintended access.
 
-## 7. Tình huống thực tế với Docker Compose
+## 7. Real-World Scenarios with Docker Compose
 
-### Tình huống A: Cùng compose.yaml, kết quả khác nhau
+### Scenario A: Same `compose.yaml`, different results
 
-Một dự án có hai service:
+A project has two services:
 
 ```yaml
 services:
@@ -337,28 +337,28 @@ volumes:
   db_data:
 ```
 
-Với biến `DB_PASSWORD` được cung cấp từ nguồn cấu hình thích hợp, chạy:
+With `DB_PASSWORD` supplied from an appropriate configuration source, run:
 
 ```bash
 docker --context desktop-linux compose -p training-stack up -d
 docker --context desktop-linux compose -p training-stack ps
 ```
 
-Hai lệnh trên nhắm tới Engine cục bộ (giả sử context `desktop-linux` tồn tại và trỏ đúng máy). Nếu sau đó chạy:
+These two commands target the local Engine (assuming context `desktop-linux` exists and points to the local machine). If you then run:
 
 ```bash
 docker --context staging compose -p training-stack ps
 ```
 
-kết quả có thể rỗng dù stack đang chạy bình thường ở local. Lý do: `staging` trỏ tới **Engine khác**, còn `-p training-stack` chỉ là tên project trong Engine được chọn.
+the output may be empty even though the stack is running normally locally. Reason: `staging` points to a **different Engine**, while `-p training-stack` is only the project name on the selected Engine.
 
-Nếu người dùng vô tình chạy `docker --context staging compose -p training-stack up -d`, Compose có thể tạo một stack mới ở staging. Khi thay đổi context, phải kiểm tra cả **đích** và **project** trước những lệnh tạo/xóa.
+If a user accidentally runs `docker --context staging compose -p training-stack up -d`, Compose may spin up a new stack on staging. When switching contexts, verify both **target** and **project** before running create/delete commands.
 
-Với service PostgreSQL ở ví dụ, dữ liệu trong named volume `db_data` nằm trên Engine đã nhận lệnh; đây cũng là lý do không nên coi `docker compose down -v` là thao tác “dọn cache” vô hại.
+With the PostgreSQL service in this example, data in the named volume `db_data` resides on whichever Engine received the command; this is also why `docker compose down -v` should never be treated as a harmless “cache cleanup”.
 
-### Tình huống B: Truy cập localhost nhưng không thấy ứng dụng
+### Scenario B: Visiting `localhost` does not show the application
 
-Bạn dùng context trỏ tới `stage-docker-01` rồi khai báo:
+You use a context pointing to `stage-docker-01` and declare:
 
 ```yaml
 services:
@@ -368,13 +368,13 @@ services:
       - "8080:80"
 ```
 
-Sau `up -d`, truy cập `http://localhost:8080` trên laptop không thấy ứng dụng. Điều đó có thể hoàn toàn bình thường: `8080` được publish trên **host đang chạy Engine ở staging**, không phải laptop. Cần truy cập host staging bằng địa chỉ mạng phù hợp, hoặc sử dụng SSH tunnel/VPN/reverse proxy được cấp quyền; đồng thời kiểm tra firewall và binding IP của host.
+After `up -d`, visiting `http://localhost:8080` on your laptop shows nothing. That can be completely normal: `8080` is published on the **host running the staging Engine**, not on your laptop. You must reach the staging host via its appropriate network address, or use an authorized SSH tunnel/VPN/reverse proxy, while also checking firewalls and host IP bindings.
 
-Điều tương tự áp dụng với `127.0.0.1:8080:80`: cổng chỉ bind vào loopback **của host Engine đích**, không phải loopback của máy chạy CLI.
+The same applies to `127.0.0.1:8080:80`: the port binds only to the **target Engine host's** loopback interface, not the loopback interface of the CLI machine.
 
-### Tình huống C: Bind mount hoạt động local nhưng lỗi ở remote
+### Scenario C: Bind mount works locally but fails remotely
 
-Compose local có:
+Local Compose has:
 
 ```yaml
 services:
@@ -384,99 +384,99 @@ services:
       - ./site:/usr/share/nginx/html:ro
 ```
 
-Khi chuyển sang Docker Engine từ xa, thư mục `./site` trên máy developer không tự trở thành thư mục trên server. Tùy cấu hình và nền tảng, Compose có thể báo không hỗ trợ đường dẫn tương đối khi nhắm runtime từ xa hoặc daemon không tìm thấy đúng thư mục. Để triển khai có thể tái tạo, cân nhắc **đóng gói nội dung vào image**, hoặc chuẩn bị volume/dữ liệu trên host đích một cách tường minh.
+When switching to a remote Docker Engine, the `./site` folder on the developer's machine does not automatically exist on the server. Depending on configuration and platform, Compose may report that relative paths are unsupported for remote runtimes or the daemon may fail to find the directory. For reproducible deployments, consider **packaging the content into the image**, or explicitly preparing volumes/data on the target host.
 
-### Tình huống D: Terminal A chạy local, terminal B chạy staging
+### Scenario D: Terminal A runs local, Terminal B runs staging
 
-Terminal A đã đặt context `desktop-linux`; terminal B lại có `DOCKER_HOST=ssh://deploy@stage.example.com` do script cấu hình. Cả hai cùng chạy `docker compose ps` nhưng thấy kết quả khác nhau. Điều này không chứng tỏ Compose hoạt động bất thường: mỗi terminal có **một tập biến môi trường và endpoint hiệu lực riêng**.
+Terminal A has context `desktop-linux` selected; Terminal B has `DOCKER_HOST=ssh://deploy@stage.example.com` set by a setup script. Both run `docker compose ps` yet see different results. This does not mean Compose is malfunctioning: each terminal has **its own set of environment variables and effective endpoint**.
 
-Khi hỗ trợ sự cố, ghi nhận `docker context show`, giá trị `DOCKER_CONTEXT`/`DOCKER_HOST` và thông tin trả về từ `docker info` của **chính terminal đang gặp lỗi**.
+When troubleshooting, capture `docker context show`, `DOCKER_CONTEXT`/`DOCKER_HOST` values, and `docker info` output from **the exact terminal experiencing the issue**.
 
-## 8. Chẩn đoán các lỗi thường gặp
+## 8. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh / hướng xử lý |
+| Symptom | Possible causes | Verification / resolution |
 |---|---|---|
-| `Cannot connect to the Docker daemon` | Engine chưa chạy, endpoint sai, quyền socket thiếu, SSH/TLS lỗi. | `docker context inspect`; kiểm tra `DOCKER_HOST`/`DOCKER_CONTEXT`; `docker version` và `docker info` để thấy lỗi phía Server. |
-| `permission denied` tại `/var/run/docker.sock` | Người dùng không có quyền dùng Unix socket của Docker. | Kiểm tra quyền socket và chính sách cấp quyền Docker của hệ thống; tránh mở quyền bừa bãi. |
-| Docker Desktop đã chạy nhưng CLI không thấy Engine | Context chưa đúng, chế độ backend/Engine chưa sẵn sàng hoặc biến môi trường ghi đè. | `docker context ls`; `docker info`; kiểm tra trạng thái Docker Desktop và biến ghi đè. |
-| `docker compose ps` không thấy service mong đợi | Sai context, sai project name hoặc stack chưa chạy. | Xác minh `docker info`, `docker compose ls`, `docker compose -p <project> ps` trên đúng Engine. |
-| Remote qua SSH báo `Permission denied` / timeout | Sai user, khóa SSH, network hoặc tài khoản remote thiếu quyền Docker. | Kiểm tra truy cập SSH hợp lệ tới máy chủ và quyền Docker phía remote; xem endpoint của context. |
-| `docker compose up` thành công nhưng không truy cập được `localhost` | Container và cổng chạy trên host Engine từ xa. | Xem `docker info` và `docker compose ps`; kiểm tra IP/port trên **host đích**. |
-| Compose báo lỗi mount không tồn tại / không hỗ trợ đường dẫn | Bind mount trỏ tới filesystem không có trên host remote, hoặc path tương đối không phù hợp. | Kiểm tra đường dẫn ở host Engine; cân nhắc image hoặc volume. |
-| Xóa stack ở một nơi nhưng tài nguyên còn ở nơi khác | Đã chạy `down` ở context/project khác. | So sánh Engine qua `docker info` và project name; chỉ thao tác dọn dẹp khi đã xác minh. |
+| `Cannot connect to the Docker daemon` | Engine stopped, wrong endpoint, missing socket permissions, SSH/TLS failure. | `docker context inspect`; check `DOCKER_HOST`/`DOCKER_CONTEXT`; run `docker version` and `docker info` to view the Server-side error. |
+| `permission denied` at `/var/run/docker.sock` | User lacks permission for Docker's Unix socket. | Check socket permissions and system Docker access policy; avoid overly permissive changes. |
+| Docker Desktop is running but CLI cannot see Engine | Wrong context, backend/Engine not ready, or environment variable override. | `docker context ls`; `docker info`; check Docker Desktop status and override variables. |
+| `docker compose ps` does not show expected service | Wrong context, wrong project name, or stack is not running. | Verify `docker info`, `docker compose ls`, `docker compose -p <project> ps` on the right Engine. |
+| Remote over SSH reports `Permission denied` / timeout | Wrong user, SSH key, network issue, or remote account lacks Docker permissions. | Verify valid SSH access to the server and remote Docker permissions; inspect context endpoint. |
+| `docker compose up` succeeds but `localhost` is unreachable | Container and port run on the remote Engine host. | Inspect `docker info` and `docker compose ps`; check IP/port on the **target host**. |
+| Compose reports missing mount or unsupported path | Bind mount points to a path absent on the remote host, or relative path is unsupported. | Check paths on the Engine host; consider using an image or volume. |
+| Removed stack in one place but resources remain elsewhere | Ran `down` under a different context/project. | Compare Engines via `docker info` and project names; clean up only after verification. |
 
-### Quy trình khoanh vùng lỗi theo lớp
+### Layered troubleshooting workflow
 
 ```mermaid
 flowchart TD
-    Start["Lệnh Docker/Compose cho kết quả lạ"]
-    S1["Kiểm tra câu lệnh đầy đủ:<br/>--context, --host, -p"]
-    S2["Kiểm tra DOCKER_CONTEXT,<br/>DOCKER_HOST và context ls/show"]
-    S3["Kiểm tra endpoint bằng context inspect"]
-    S4{"docker info truy cập<br/>đúng Engine?"}
-    S5["Xử lý kết nối, quyền,<br/>Docker Desktop, SSH/TLS"]
-    S6["Xác minh Compose project:<br/>compose ls / compose ps"]
-    S7["Kiểm tra service logs,<br/>healthcheck, port, network, volume"]
+    Start["Docker/Compose command gives unexpected results"]
+    S1["Inspect full command:<br/>--context, --host, -p"]
+    S2["Check DOCKER_CONTEXT,<br/>DOCKER_HOST, and context ls/show"]
+    S3["Inspect endpoint via context inspect"]
+    S4{"Does docker info reach<br/>the right Engine?"}
+    S5["Fix connectivity, permissions,<br/>Docker Desktop, or SSH/TLS"]
+    S6["Verify Compose project:<br/>compose ls / compose ps"]
+    S7["Check service logs,<br/>healthcheck, ports, network, volume"]
 
     Start --> S1 --> S2 --> S3 --> S4
-    S4 -->|Không| S5
-    S4 -->|Có| S6 --> S7
+    S4 -->|No| S5
+    S4 -->|Yes| S6 --> S7
 ```
 
-Phân lớp này tránh được việc sửa `compose.yaml` khi nguyên nhân thực ra là đang kết nối sai Docker Engine.
+This layering avoids editing `compose.yaml` when the real cause is connecting to the wrong Docker Engine.
 
-## 9. Checklist trước khi thao tác với môi trường có dữ liệu
+## 9. Checklist Before Operating on Stateful Environments
 
-Trước các lệnh như `up`, `down`, `rm`, `volume rm` hoặc thao tác ảnh hưởng dữ liệu, hãy tự kiểm tra:
+Before running commands such as `up`, `down`, `rm`, `volume rm`, or data-modifying actions, check:
 
-1. **Endpoint:** `docker context inspect <context>` có chỉ đúng host/daemon mong muốn không?
-2. **Ghi đè:** `DOCKER_CONTEXT`, `DOCKER_HOST` hoặc `--host` có làm lệch đích thực tế không?
-3. **Server:** `docker info` xác nhận đúng máy chủ và Engine đang trả lời?
-4. **Compose project:** Thư mục/tệp Compose và `-p`/`COMPOSE_PROJECT_NAME` có khớp dự án dự kiến không?
-5. **Dữ liệu:** Volume nào cần giữ? Lệnh dự định chạy có xóa container/network/volume hay không?
-6. **Đường dẫn và cổng:** Bind mount và `ports` đang áp dụng cho **host Engine nào**?
-7. **Thông tin nhạy cảm:** Các biến môi trường và secrets được cấp đúng cách cho stack; không đưa mật khẩu vào lệnh chụp log, ảnh màn hình hoặc nội dung chia sẻ không cần thiết.
+1. **Endpoint:** Does `docker context inspect <context>` point to the expected host/daemon?
+2. **Overrides:** Do `DOCKER_CONTEXT`, `DOCKER_HOST`, or `--host` redirect the actual target?
+3. **Server:** Does `docker info` confirm the right host and Engine are responding?
+4. **Compose project:** Do the directory/Compose file and `-p`/`COMPOSE_PROJECT_NAME` match the intended project?
+5. **Data:** Which volumes must be preserved? Will the planned command delete containers/networks/volumes?
+6. **Paths and ports:** Which **Engine host** do bind mounts and `ports` apply to?
+7. **Sensitive information:** Are environment variables and secrets supplied properly to the stack without exposing passwords in captured commands, logs, screenshots, or unnecessary shared outputs?
 
-Đối với CI, nên dùng **context tường minh trên mỗi lệnh** hoặc cấu hình endpoint cố định ở job; xác minh host trước các bước triển khai/dọn dẹp. Điều này giảm phụ thuộc vào cấu hình đã lưu trên runner, đặc biệt với job dùng lại máy chạy.
+For CI, prefer an **explicit context per command** or a fixed endpoint configuration per job, and verify the host before deployment/cleanup steps. This reduces reliance on saved runner state, especially on reused runners.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-### Bài 1: Phân tích đích của câu lệnh
+### Exercise 1: Analyze the command target
 
-Một terminal có:
+A terminal has:
 
 ```text
-Context đã chọn bằng docker context use: default
+Context selected via docker context use: default
 DOCKER_HOST=ssh://deploy@stage.example.com
 DOCKER_CONTEXT=desktop-linux
 ```
 
-Hỏi:
+Questions:
 
-1. Nếu chạy `docker ps` mà không thêm tùy chọn, cơ chế nào quyết định đích?
-2. Nếu chạy `docker --context staging ps` thì đích nào được yêu cầu?
-3. Lệnh nào xác minh Docker Engine thực sự đang trả lời?
+1. If you run `docker ps` without extra flags, which mechanism determines the target?
+2. If you run `docker --context staging ps`, which target is requested?
+3. Which command verifies which Docker Engine is actually responding?
 
-**Đáp án:** (1) `DOCKER_CONTEXT=desktop-linux` được ưu tiên hơn `DOCKER_HOST` và context mặc định lưu. (2) Context `staging` được chọn tường minh cho lệnh. (3) `docker info` hoặc `docker --context staging info`, đối chiếu thông tin Server với endpoint đã xác minh.
+**Answers:** (1) `DOCKER_CONTEXT=desktop-linux` takes precedence over `DOCKER_HOST` and the saved default context. (2) Context `staging` is explicitly selected for that command. (3) `docker info` or `docker --context staging info`, cross-checking Server details against the verified endpoint.
 
-### Bài 2: Hai project trùng tên
+### Exercise 2: Two projects with the same name
 
-Bạn có cùng project `store-api` trên hai Engine khác nhau. Chạy:
+You have the same `store-api` project on two different Engines. Running:
 
 ```bash
 docker --context staging compose -p store-api ps
 ```
 
-không thấy container, trong khi truy cập API local vẫn được. Có thể kết luận Compose đã xóa project không?
+shows no containers, while the local API is still reachable. Can you conclude Compose deleted the project?
 
-**Đáp án:** Không. Đầu tiên kiểm tra stack local bằng `docker --context <context-local> compose -p store-api ps`, trong đó `<context-local>` là tên context local thực tế. Compose project name không giúp liệt kê tài nguyên ở Engine khác.
+**Answer:** No. First inspect the local stack with `docker --context <local-context> compose -p store-api ps`, where `<local-context>` is your actual local context name. A Compose project name does not list resources on another Engine.
 
-### Bài 3: Lựa chọn hành động an toàn
+### Exercise 3: Choosing a safe action
 
-Bạn dự định chạy `docker compose down -v` để dọn database thử nghiệm nhưng vừa dùng SSH vào một Docker Engine remote. Hãy nêu tối thiểu ba việc cần làm trước khi chạy.
+You plan to run `docker compose down -v` to clean up a test database, but you recently used SSH against a remote Docker Engine. Name at least three checks to perform before running it.
 
-**Đáp án gợi ý:** Xác định context/endpoint bằng `docker context inspect`; xác minh host bằng `docker info`; kiểm tra tên Compose project và volume cần xóa trên đúng Engine; bảo đảm dữ liệu có thể mất hoặc đã được sao lưu. Khi không chắc, không chạy lệnh xóa.
+**Suggested answer:** Identify the context/endpoint with `docker context inspect`; verify the host with `docker info`; check the Compose project name and volumes to be deleted on the right Engine; ensure the data is disposable or already backed up. When uncertain, do not run destructive commands.
 
 ---
 
-**Ghi nhớ:** `docker context ls/show` cho biết cấu hình lựa chọn; `docker context inspect` cho biết endpoint; `DOCKER_CONTEXT`, `DOCKER_HOST` và tùy chọn dòng lệnh có thể thay đổi đích; **`docker info` xác minh Docker Engine thực sự phản hồi**. Với Docker Compose, xác minh đúng Engine trước khi thao tác là bước quan trọng để triển khai stack tái tạo được và bảo vệ dữ liệu.
+**Remember:** `docker context ls/show` shows the selection configuration; `docker context inspect` reveals the endpoint; `DOCKER_CONTEXT`, `DOCKER_HOST`, and command flags can override the target; **`docker info` verifies which Docker Engine actually responds**. With Docker Compose, confirming the right Engine before acting is essential for reproducible stack deployments and protecting data.

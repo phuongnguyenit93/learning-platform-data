@@ -1,22 +1,22 @@
-# Một thực thể theo một định danh trong cùng Persistence Context
+# One Entity per Identifier Within the Same Persistence Context
 
-Một trong những bảo đảm quan trọng nhất của Hibernate ORM là: **trong cùng một persistence context, mỗi định danh entity được quản lý tương ứng với một đối tượng entity managed duy nhất**. Nếu tải cùng một cuốn sách nhiều lần bằng cùng `EntityManager`/`Session`, Hibernate không tạo thêm một bản sao managed độc lập cho cuốn sách đó. Những phần mã khác nhau nhận được cùng trạng thái entity đang được theo dõi.
+One of the most important guarantees of Hibernate ORM is: **within the same persistence context, each managed entity identifier corresponds to a single managed entity object**. If you load the same book multiple times using the same `EntityManager`/`Session`, Hibernate does not create an additional independent managed copy for that book. Different parts of your code receive the same tracked entity state.
 
-Đặc tính này thường được gọi là **identity guarantee** hoặc **identity map** của persistence context, đồng thời là nền tảng của **first-level cache**, dirty checking và việc quản lý quan hệ entity. Hiểu đúng phạm vi của nó giúp giải thích vì sao `find()` nhiều lần có thể trả cùng tham chiếu Java, vì sao `merge()` trả đối tượng khác đối tượng truyền vào, và vì sao hai transaction khác nhau vẫn có thể cập nhật xung đột một hàng database.
+This property is commonly called the **identity guarantee** or **identity map** of the persistence context, and it is also the foundation of the **first-level cache**, dirty checking, and entity relationship management. Understanding its scope properly helps explain why repeated `find()` calls can return the same Java reference, why `merge()` returns a different object from the one passed in, and why two different transactions can still make conflicting updates to the same database row.
 
-Bài này dùng Jakarta Persistence (`jakarta.persistence.*`) và Hibernate ORM 6.x. Thuật ngữ `EntityManager` của JPA và `Session` của Hibernate được nhắc song song khi cùng nói về persistence context thông thường; hai API có những khác biệt về phương thức, cách bootstrap và tích hợp transaction.
+This lesson uses Jakarta Persistence (`jakarta.persistence.*`) and Hibernate ORM 6.x. The terms JPA `EntityManager` and Hibernate `Session` are mentioned side by side when referring to a standard persistence context; the two APIs have differences in methods, bootstrapping, and transaction integration.
 
-## 1. Persistence Context là gì?
+## 1. What Is a Persistence Context?
 
-**Persistence context** là phạm vi Hibernate theo dõi tập hợp entity **managed**. Nó không chỉ chứa object được cache mà còn có các thông tin giúp ORM quản lý công việc:
+A **persistence context** is the scope within which Hibernate tracks a set of **managed** entities. It does not merely hold cached objects; it also maintains information that helps the ORM manage work:
 
-- **Định danh entity và identity map:** biết instance nào đại diện cho một entity identity.
-- **Trạng thái managed:** snapshot, thông tin định danh, version, trạng thái nạp và thay đổi chưa đồng bộ.
-- **Quan hệ và collection:** liên kết giữa các entity managed, trạng thái collection, khả năng lazy loading.
-- **Dirty checking và flush:** so sánh hoặc theo dõi thay đổi để quyết định DML cần gửi xuống database.
-- **Đơn vị công việc:** phối hợp đối tượng được tải, tạo mới, xóa và thao tác liên quan trong phạm vi session.
+- **Entity identity and identity map:** knows which instance represents an entity identity.
+- **Managed state:** snapshot, identifier information, version, loading state, and unsynchronized changes.
+- **Relationships and collections:** associations between managed entities, collection state, and lazy loading capability.
+- **Dirty checking and flush:** compares or tracks changes to decide which DML statements need to be sent to the database.
+- **Unit of work:** coordinates loaded, newly created, and removed objects as well as related operations within the session scope.
 
-Persistence context của `EntityManager` ứng với first-level cache của Hibernate `Session` thông thường. Tên gọi “cache” có thể gây nhầm lẫn: **nó là một cấu trúc quản lý danh tính và trạng thái**, không phải một bộ cache kết quả truy vấn dùng chung toàn hệ thống.
+The persistence context of an `EntityManager` corresponds to the first-level cache of a standard Hibernate `Session`. The term "cache" can be misleading: **it is an identity and state management structure**, not a system-wide shared query result cache.
 
 ~~~mermaid
 flowchart TD
@@ -37,23 +37,23 @@ flowchart TD
     PC2 <--> DB
 ~~~
 
-Cùng một hàng `books.id = 101` có thể tồn tại dưới dạng **A1** trong context A và **B1** trong context B. A1 và B1 là hai object Java khác nhau, nhưng mỗi context chỉ quản lý một entity instance cho identity đó.
+The same row `books.id = 101` can exist as **A1** in context A and **B1** in context B. A1 and B1 are two different Java objects, yet each context manages only one entity instance for that identity.
 
-### 1.1. “Một định danh” cần hiểu chính xác
+### 1.1. Understanding "One Identifier" Precisely
 
-Khóa của identity map là **định danh entity theo metadata ánh xạ**, không chỉ là giá trị số ID đứng riêng. Ở mức khái niệm, cần biết:
+The key of the identity map is the **entity identifier according to the mapping metadata**, not just a standalone numeric ID value. Conceptually, you need to know:
 
-1. **Kiểu/mapping entity**: một `Book` ID 101 và một `Customer` ID 101 là hai entity identity khác nhau.
-2. **Giá trị primary key**: đơn giản như `Long 101` hoặc khóa ghép `OrderLineId`.
-3. **Phạm vi tenant và mô hình persistence** nếu ứng dụng có multitenancy: cùng ID ở tenant khác có thể chỉ đến bản ghi khác; cần cấu hình và scope đúng.
+1. **Entity type/mapping**: a `Book` with ID 101 and a `Customer` with ID 101 are two different entity identities.
+2. **Primary key value**: simple like `Long 101` or a composite key like `OrderLineId`.
+3. **Tenant scope and persistence model** if the application uses multitenancy: the same ID in another tenant may point to a different record; proper configuration and scoping are required.
 
-Trong một hierarchy kế thừa, root/subclass cùng có chung identity của entity thực tế. Hibernate dùng metadata để đảm bảo không quản lý hai phiên bản entity mâu thuẫn của cùng một entity identity trong cùng context.
+Within an inheritance hierarchy, the root and subclasses share the identity of the actual entity. Hibernate uses metadata to ensure it does not manage two conflicting entity versions of the same entity identity within the same context.
 
-Điểm cốt lõi **không phải** “toàn ứng dụng chỉ có một object cho ID 101”, mà là **mỗi persistence context có một đại diện managed cho một entity identity**.
+The core point is **not** "there is only one object for ID 101 across the entire application", but rather **each persistence context has one managed representation for one entity identity**.
 
-## 2. Ví dụ entity để quan sát identity guarantee
+## 2. Example Entity to Observe the Identity Guarantee
 
-Giả sử bảng `books`:
+Suppose we have a `books` table:
 
 ~~~sql
 create table books (
@@ -66,7 +66,7 @@ insert into books (id, title, version)
 values (101, 'Hibernate Basics', 0);
 ~~~
 
-Entity tương ứng:
+Corresponding entity:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -89,7 +89,7 @@ public class Book {
     private long version;
 
     protected Book() {
-        // Constructor dành cho JPA.
+        // Constructor for JPA.
     }
 
     public Book(Long id, String title) {
@@ -118,9 +118,9 @@ public class Book {
 }
 ~~~
 
-Ví dụ dùng ID **được ứng dụng gán** để dễ quan sát. `@Version` được dùng về sau để phân biệt identity trong bộ nhớ với optimistic locking giữa các transaction. Cấu hình database và `EntityManagerFactory` được giả định đã có.
+The example uses an **application-assigned** ID for ease of observation. `@Version` is used later to distinguish in-memory identity from optimistic locking across transactions. Database configuration and `EntityManagerFactory` are assumed to be already set up.
 
-## 3. Gọi `find()` hai lần trong cùng context
+## 3. Calling `find()` Twice in the Same Context
 
 ~~~java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -131,7 +131,7 @@ try {
     Book first = em.find(Book.class, 101L);
     Book second = em.find(Book.class, 101L);
 
-    System.out.println(first == second); // true nếu entity tồn tại.
+    System.out.println(first == second); // true if the entity exists.
     System.out.println(em.contains(first)); // true
 
     em.getTransaction().commit();
@@ -145,9 +145,9 @@ try {
 }
 ~~~
 
-Khi cả hai lần `find()` dùng **cùng một `EntityManager` đang mở**, Hibernate quản lý một instance `Book` có identity `(Book, 101)`. Kết quả `first == second` là `true` (giả sử hàng tồn tại và không bị detach/clear giữa hai lời gọi).
+When both `find()` calls use **the same open `EntityManager`**, Hibernate manages a single `Book` instance with identity `(Book, 101)`. The result of `first == second` is `true` (assuming the row exists and has not been detached/cleared between the two calls).
 
-Một cách hình dung:
+One way to visualize this:
 
 ~~~text
 Persistence Context A
@@ -158,7 +158,7 @@ Persistence Context A
                   first     second
 ~~~
 
-Hai biến `first` và `second` **không phải hai bản sao**. Nếu thay đổi thuộc tính qua biến thứ nhất, biến thứ hai nhìn thấy trạng thái cùng object:
+The two variables `first` and `second` are **not two copies**. If you modify a property through the first variable, the second variable sees the state of the same object:
 
 ~~~java
 first.rename("Hibernate in Practice");
@@ -166,32 +166,32 @@ System.out.println(second.getTitle());
 // Hibernate in Practice
 ~~~
 
-Không cần gọi `merge(first)` vì `first` đã là entity managed. Trong transaction có thể ghi, Hibernate có thể flush thay đổi khi commit theo flush mode và cấu hình, kết hợp `@Version` để bảo vệ cập nhật cạnh tranh.
+There is no need to call `merge(first)` because `first` is already a managed entity. Inside a writable transaction, Hibernate can flush the change on commit according to the flush mode and configuration, combined with `@Version` to protect concurrent updates.
 
-### 3.1. Vì sao bảo đảm này quan trọng?
+### 3.1. Why Does This Guarantee Matter?
 
-Nếu ORM tạo hai bản sao managed khác nhau cho cùng hàng ID 101, mã xử lý có thể:
+If the ORM created two different managed copies for the same row ID 101, application code could:
 
-- Thay `title` trên bản sao thứ nhất.
-- Thay `title` theo giá trị khác trên bản sao thứ hai.
-- Không biết bản nào phản ánh trạng thái cuối cùng khi flush.
+- Change `title` on the first copy.
+- Change `title` to another value on the second copy.
+- Not know which copy reflects the final state at flush time.
 
-Identity map khiến Hibernate theo dõi **một đại diện** cho entity identity trong một đơn vị công việc; những tham chiếu tới entity đó cùng thấy thay đổi trong bộ nhớ. Điều này giúp dirty checking và mối quan hệ giữa các entity có ý nghĩa nhất quán.
+The identity map makes Hibernate track **one representation** for an entity identity within a unit of work; references to that entity all see the same in-memory changes. This makes dirty checking and relationships between entities semantically consistent.
 
-Bảo đảm identity **không đồng nghĩa** entity được khóa trước mọi transaction khác; nó chỉ nói về trạng thái trong một persistence context.
+The identity guarantee **does not mean** the entity is locked against all other transactions; it only describes state within one persistence context.
 
-## 4. First-level cache khác query cache và second-level cache
+## 4. First-Level Cache Differs from Query Cache and Second-Level Cache
 
-| Cơ chế | Phạm vi | Giữ gì? | Ý nghĩa của “cùng instance” |
+| Mechanism | Scope | What Does It Hold? | Meaning of "Same Instance" |
 | --- | --- | --- | --- |
-| **First-level cache/persistence context** | Một `Session`/`EntityManager` | Entity managed và trạng thái phục vụ unit of work | Có identity guarantee trong cùng context |
-| **Second-level cache (L2)** | Thường gắn với `SessionFactory` và cache region/provider | Dữ liệu/cache entry của entity, collection… theo cấu hình | Các session khác nhau vẫn dựng các **instance managed riêng** |
-| **Query cache** | Theo cấu hình Hibernate/cache provider | Thông tin kết quả query/cache keys, phối hợp với entity cache | Không có cam kết chia sẻ cùng object instance giữa session |
-| **Application cache** | Do ứng dụng định nghĩa | DTO/object tùy thiết kế | Không tự có semantics persistence context |
+| **First-level cache/persistence context** | One `Session`/`EntityManager` | Managed entities and state serving the unit of work | Has an identity guarantee within the same context |
+| **Second-level cache (L2)** | Typically tied to `SessionFactory` and a cache region/provider | Entity/collection data/cache entries as configured | Different sessions still construct **separate managed instances** |
+| **Query cache** | Per Hibernate/cache provider configuration | Query result info/cache keys, working with the entity cache | No guarantee of sharing the same object instance across sessions |
+| **Application cache** | Defined by the application | DTOs/objects depending on design | Does not inherently have persistence context semantics |
 
-**First-level cache tồn tại mặc định** với một Hibernate `Session` thông thường và không cần bật L2 cache. Hibernate có thể lấy dữ liệu entity từ L2 cache nếu cấu hình phù hợp, nhưng session A và session B vẫn có hai context khác nhau.
+The **first-level cache exists by default** with a standard Hibernate `Session` and does not require enabling the L2 cache. Hibernate can fetch entity data from the L2 cache if appropriately configured, but session A and session B still have two separate contexts.
 
-### 4.1. `find()` lặp lại khác query HQL lặp lại
+### 4.1. Repeated `find()` Differs from Repeated HQL Queries
 
 ~~~java
 Book book = em.find(Book.class, 101L);
@@ -203,86 +203,86 @@ Book fromQuery = em.createQuery(
     .setParameter("id", 101L)
     .getSingleResult();
 
-System.out.println(book == fromQuery); // true trong cùng context.
+System.out.println(book == fromQuery); // true in the same context.
 ~~~
 
-HQL có thể vẫn thực thi SQL để xác định **bản ghi nào khớp điều kiện**; first-level cache **không phải cache toàn bộ tập kết quả của mọi truy vấn**. Nhưng khi dòng kết quả đại diện cho identity đã managed, Hibernate trả về **đối tượng managed tương ứng**, chứ không tạo bản thứ hai.
+HQL may still execute SQL to determine **which records match the condition**; the first-level cache **is not a cache of the entire result set of every query**. However, when a result row represents an identity that is already managed, Hibernate returns the **corresponding managed object**, rather than creating a second copy.
 
-Đừng suy ra: “đã `find` một lần nên mọi HQL sau đó chắc chắn không phát SELECT”. Muốn tối ưu query, phải xem SQL thực tế và cân nhắc query cache/projection/query plan theo nhu cầu.
+Do not conclude: "since I called `find` once, every subsequent HQL query will definitely skip SELECT". To optimize queries, you must inspect the actual SQL and consider query cache/projections/query plans as needed.
 
-### 4.2. Nhiều dòng SQL không đồng nghĩa nhiều entity instance
+### 4.2. Multiple SQL Rows Do Not Mean Multiple Entity Instances
 
-Một truy vấn có join tới collection có thể tạo nhiều dòng SQL đại diện cho cùng root entity:
+A query joining a collection can produce multiple SQL rows representing the same root entity:
 
 ~~~sql
--- Ví dụ dạng SQL khái niệm:
+-- Conceptual SQL example:
 select b.id, b.title, c.id
 from books b
 left join book_chapters c on c.book_id = b.id;
 ~~~
 
-Một sách có ba chương có thể xuất hiện trong ba dòng result set. Hibernate cần gom các dòng liên quan vào object graph. **Identity map không cho phép ba managed Book instance khác nhau cùng identity trong một context**.
+One book with three chapters can appear in three result set rows. Hibernate needs to assemble the related rows into an object graph. **The identity map does not allow three different managed Book instances with the same identity in one context.**
 
-Số phần tử lặp trong **List kết quả truy vấn** phụ thuộc HQL, `distinct`, kiểu join và Hibernate version; Hibernate 6 có cơ chế loại trùng kết quả root trong các trường hợp fetch join. Không đánh đồng **số row JDBC**, **số phần tử result list** và **số entity instance managed**.
+The number of duplicate elements in the **query result List** depends on HQL, `distinct`, join type, and Hibernate version; Hibernate 6 has a mechanism to deduplicate root results in fetch join scenarios. Do not equate **JDBC row count**, **result list element count**, and **managed entity instance count**.
 
-## 5. `getReference()`, lazy proxy và identity
+## 5. `getReference()`, Lazy Proxies, and Identity
 
-`EntityManager.getReference(Book.class, 101L)` trả về một reference tới entity identity được yêu cầu. Hibernate thường có thể tạo proxy hoặc reference chưa cần truy vấn DB ngay, tùy mapping, proxy support và bytecode enhancement.
+`EntityManager.getReference(Book.class, 101L)` returns a reference to the requested entity identity. Hibernate can often create a proxy or reference without immediately querying the DB, depending on mapping, proxy support, and bytecode enhancement.
 
 ~~~java
 Book reference = em.getReference(Book.class, 101L);
 
-// Không nên xem getReference là bằng chứng hàng đã tồn tại.
+// getReference should not be treated as proof that the row exists.
 Book loaded = em.find(Book.class, 101L);
 
 System.out.println(loaded.getId());
 ~~~
 
-Với cùng context, Hibernate duy trì identity và biết reference nào đại diện cho entity đó. Tuy nhiên, **không nên phụ thuộc vào việc mọi thao tác với proxy luôn có cùng hình thức Java hoặc cùng kiểu runtime concrete**. Các lớp proxy có thể không trùng `entity.getClass()` với class thực, và thời điểm truy vấn được phát tùy cách khởi tạo.
+Within the same context, Hibernate maintains identity and knows which reference represents that entity. However, **you should not rely on every operation on a proxy always having the same Java form or the same concrete runtime type**. Proxy classes may not match the real class with `entity.getClass()`, and when the query is issued depends on how initialization occurs.
 
-Nếu gọi `getReference()` cho ID không tồn tại, lời gọi này **không bắt buộc kiểm tra tồn tại ngay**; lỗi có thể xuất hiện khi proxy cần được khởi tạo. Để kiểm tra bản ghi thực sự có tồn tại trong nghiệp vụ, dùng `find()`/query thích hợp và vẫn duy trì DB constraint nếu tạo association có FK.
+If `getReference()` is called for a nonexistent ID, this call **is not required to check existence immediately**; an error may surface when the proxy needs to be initialized. To verify that a record actually exists in business logic, use `find()`/an appropriate query and still maintain DB constraints when creating associations with FKs.
 
-### 5.1. Tại sao không nên dùng `new Book(101, ...)` làm “reference”?
+### 5.1. Why Should You Not Use `new Book(101, ...)` as a "Reference"?
 
 ~~~java
 Book managed = em.find(Book.class, 101L);
 Book another = new Book(101L, "Different title");
 ~~~
 
-`another` không tự trở thành managed chỉ vì nó có cùng ID. Đây là **đối tượng Java khác** ngoài persistence context. Một object mới được tạo không được xem là “đại diện thứ hai managed” khi Hibernate chưa hề nhận quản lý nó.
+`another` does not automatically become managed just because it has the same ID. It is a **different Java object** outside the persistence context. A newly created object is not considered a "second managed representation" when Hibernate has never taken management of it.
 
-Nếu muốn gán một reference mà không tải đầy đủ object, dùng API `getReference()` phù hợp. Nếu muốn cập nhật một managed entity, sửa object do `find()`/query trả về hoặc xử lý trạng thái detached bằng cơ chế rõ ràng.
+If you want to assign a reference without loading the full object, use the appropriate `getReference()` API. If you want to update a managed entity, modify the object returned by `find()`/a query or handle detached state through an explicit mechanism.
 
-## 6. `persist()` và xung đột entity có cùng identifier
+## 6. `persist()` and Entity Conflicts with the Same Identifier
 
-Giả sử context đang quản lý `Book` 101:
+Suppose the context is already managing `Book` 101:
 
 ~~~java
 Book managed = em.find(Book.class, 101L);
 
 Book duplicate = new Book(101L, "Other copy");
 
-// Không làm như sau để cập nhật cùng ID:
+// Do not do this to update the same ID:
 em.persist(duplicate);
 ~~~
 
-`persist()` có ý nghĩa chuyển một **entity mới** vào trạng thái managed để lưu, không phải “thay thế managed entity đang tồn tại có ID giống nhau”. Nếu persistence context đã chứa một instance khác cho entity identity tương ứng, Hibernate/JPA có thể báo lỗi như `EntityExistsException`, `NonUniqueObjectException` (trong những API/tình huống nhất định) hoặc một `PersistenceException` khi thực thi/flush.
+`persist()` is meant to transition a **new entity** into the managed state to save it, not to "replace an existing managed entity with the same ID". If the persistence context already contains another instance for the corresponding entity identity, Hibernate/JPA can throw an error such as `EntityExistsException`, `NonUniqueObjectException` (in certain APIs/situations), or a `PersistenceException` upon execution/flush.
 
-Loại exception và thời điểm báo lỗi tùy API, trạng thái entity, identifier strategy và thời điểm SQL được thực hiện. **Không dùng `persist()` để update một bản sao đã có ID.**
+The exception type and timing depend on the API, entity state, identifier strategy, and when SQL is executed. **Do not use `persist()` to update a copy that already has an ID.**
 
-### 6.1. Hai loại trùng lặp cần phân biệt
+### 6.1. Two Types of Duplication to Distinguish
 
-**Trùng instance trong một persistence context:** ứng dụng đưa hai object Java riêng cùng identity vào một context. Đây là xung đột identity ở tầng ORM; Hibernate không thể cùng quản lý cả hai.
+**Duplicate instances within one persistence context:** the application introduces two separate Java objects with the same identity into one context. This is an identity conflict at the ORM layer; Hibernate cannot manage both at the same time.
 
-**Trùng primary key ở database:** ứng dụng đưa một ID đã tồn tại trong DB vào một transaction khác, nhưng context chưa nạp hàng đó. Lỗi có thể chỉ xuất hiện ở `INSERT` khi DB từ chối PK duplicate. Không phải mọi lỗi PK duplicate đều có nguyên nhân từ identity map.
+**Duplicate primary key in the database:** the application introduces an ID that already exists in the DB in another transaction, but the context has not loaded that row. The error may only appear on `INSERT` when the DB rejects the duplicate PK. Not every duplicate PK error originates from the identity map.
 
-Tương tự, một `unique constraint` trên `email` có thể bị vi phạm bởi **hai entity có ID khác nhau**. Identity map theo **entity primary key**, không tự bảo đảm tính duy nhất của mọi business field.
+Similarly, a `unique constraint` on `email` can be violated by **two entities with different IDs**. The identity map keys by **entity primary key** and does not automatically guarantee uniqueness of every business field.
 
-## 7. `merge()` và hai object cùng ID: điểm dễ nhầm nhất
+## 7. `merge()` and Two Objects with the Same ID: The Most Confusing Point
 
-Một đối tượng được đọc trước đó có thể trở thành **detached** khi `EntityManager` đóng hoặc entity được detach. Nó vẫn có ID và dữ liệu Java, nhưng không còn được context cũ theo dõi.
+A previously read object can become **detached** when the `EntityManager` closes or the entity is detached. It still holds its ID and Java data, but it is no longer tracked by the old context.
 
-Ví dụ:
+Example:
 
 ~~~java
 Book detached;
@@ -294,12 +294,12 @@ try {
     firstEm.close();
 }
 
-// detached là object Java vẫn tồn tại,
-// nhưng không còn managed ở EntityManager đã đóng.
+// detached is a Java object that still exists,
+// but is no longer managed in the closed EntityManager.
 detached.rename("Edited outside session");
 ~~~
 
-Giả sử mở context mới:
+Suppose a new context is opened:
 
 ~~~java
 EntityManager secondEm = entityManagerFactory.createEntityManager();
@@ -308,7 +308,7 @@ try {
 
     Book managed = secondEm.merge(detached);
 
-    System.out.println(managed == detached); // false trong ví dụ này.
+    System.out.println(managed == detached); // false in this example.
 
     secondEm.getTransaction().commit();
 } catch (RuntimeException ex) {
@@ -321,39 +321,39 @@ try {
 }
 ~~~
 
-**`merge(detached)` trả về một instance managed** nhận trạng thái được copy theo quy tắc merge. Tham số `detached` **vẫn là detached**, không được chuyển nguyên object sang context mới. Nếu context mới đã có `Book` 101, merge có thể copy trạng thái vào managed instance hiện có và trả về chính instance đó.
+**`merge(detached)` returns a managed instance** that receives the copied state according to merge rules. The `detached` argument **remains detached**; the exact object is not moved into the new context. If the new context already has `Book` 101, merge can copy the state into the existing managed instance and return that same instance.
 
 ~~~text
-Ngoài Persistence Context B:
+Outside Persistence Context B:
   detachedBook (Book, ID 101)
         │
         │ merge (copy state)
         v
 Persistence Context B:
-  managedBook (Book, ID 101)  ← duy nhất ở B
+  managedBook (Book, ID 101)  ← unique in B
 ~~~
 
-Sự xuất hiện đồng thời của `detachedBook` và `managedBook` **không phá vỡ identity guarantee**: chỉ một trong chúng nằm trong context B với trạng thái managed.
+The simultaneous existence of `detachedBook` and `managedBook` **does not break the identity guarantee**: only one of them is inside context B in the managed state.
 
-### 7.1. Không tiếp tục thay đổi object detached sau `merge()` rồi mong tự flush
+### 7.1. Do Not Keep Modifying the Detached Object After `merge()` Expecting Auto-Flush
 
 ~~~java
 Book managed = em.merge(detachedBook);
 
-// Đúng: tiếp tục làm việc với managed trong transaction.
+// Correct: continue working with managed inside the transaction.
 managed.rename("Final title");
 
-// Không nên chỉ sửa detachedBook rồi kỳ vọng Hibernate theo dõi:
+// Do not modify only detachedBook and expect Hibernate to track it:
 detachedBook.rename("Untracked title");
 ~~~
 
-Hibernate theo dõi `managed`, không theo dõi `detachedBook`. Nếu muốn đồng bộ thay đổi tiếp theo của detached object, phải có thao tác có chủ đích và hiểu khả năng ghi đè trạng thái.
+Hibernate tracks `managed`, not `detachedBook`. If you want to synchronize subsequent changes on a detached object, you must perform an intentional operation and understand the possibility of overwriting state.
 
-### 7.2. `merge()` không phải giải pháp vô điều kiện cho payload API
+### 7.2. `merge()` Is Not an Unconditional Solution for API Payloads
 
-Giả sử client gửi một object detached được xây từ JSON chỉ chứa `id` và `title`, nhưng entity còn các trường khác mà client không gửi. `merge()` có thể copy trạng thái các trường được coi là có trong object, làm ghi đè dữ liệu không mong muốn.
+Suppose a client sends a detached object constructed from JSON containing only `id` and `title`, while the entity has other fields that the client did not send. `merge()` may copy the state of the fields considered present in the object, unintentionally overwriting existing data.
 
-Một cách thường an toàn hơn cho PATCH/update nghiệp vụ:
+A typically safer approach for business PATCH/updates:
 
 ~~~java
 Book managed = em.find(Book.class, request.bookId());
@@ -363,57 +363,57 @@ if (managed == null) {
 }
 
 managed.rename(request.title());
-// Chỉ thay đổi trường được phép trong transaction hiện tại.
+// Only modify allowed fields in the current transaction.
 ~~~
 
-`request` ở ví dụ là một DTO/command đã được validate và không phải managed entity. Khi nghiệp vụ cần kiểm soát concurrency, phải kết hợp version check và policy phù hợp. Identity map giúp duy nhất instance trong context, **không tự giải quyết việc client gửi trạng thái quá cũ**.
+`request` in this example is a validated DTO/command and not a managed entity. When business logic requires concurrency control, combine this with a version check and an appropriate policy. The identity map ensures a unique instance within the context; **it does not automatically solve clients sending stale state**.
 
-### 7.3. Merge nhiều bản sao detached trong một graph
+### 7.3. Merging Multiple Detached Copies in One Graph
 
-Nếu một object graph truyền vào `merge()` chứa **nhiều object khác nhau có cùng entity identity**, Hibernate có thể phát hiện các **entity copies**. Tùy cấu hình, Hibernate có thể từ chối hoặc có cách xử lý riêng (`hibernate.event.merge.entity_copy_observer`). Không nên bật chế độ cho phép tùy tiện để “chữa” dữ liệu graph trùng: nếu hai bản sao mang hai trạng thái khác nhau, việc chọn giá trị cuối có thể không dự đoán được theo nghiệp vụ.
+If an object graph passed to `merge()` contains **multiple different objects with the same entity identity**, Hibernate can detect **entity copies**. Depending on configuration, Hibernate may reject it or handle it specially (`hibernate.event.merge.entity_copy_observer`). You should not arbitrarily enable permissive modes to "fix" duplicate graph data: if two copies carry different states, choosing the final value can be unpredictable for business logic.
 
-Nên khử trùng lặp DTO/graph theo ID trước khi xây entity hoặc xử lý thay đổi trên một managed instance đã được tải.
+Deduplicate DTOs/graphs by ID before building entities, or apply changes on a single loaded managed instance.
 
-## 8. Entity lifecycle và ranh giới identity
+## 8. Entity Lifecycle and Identity Boundaries
 
-| Trạng thái / thao tác | Đối tượng có đang được context quản lý? | Tác động tới quy tắc identity |
+| State / Operation | Is the Object Managed by the Context? | Impact on the Identity Rule |
 | --- | --- | --- |
-| `new Book(...)` | **Transient/new**, chưa managed | Object cùng ID ở heap chưa phải xung đột managed |
-| `persist(newEntity)` | Entity được đưa vào managed theo quy tắc JPA | Context quản lý một đại diện theo identity; có thể báo lỗi nếu xung đột |
-| `find(Entity.class, id)` | Trả managed entity nếu tồn tại | Nếu đã có identity đó, sử dụng managed instance tương ứng |
-| `getReference(...)` | Trả reference gắn với context, có thể là proxy | Việc khởi tạo reference và kiểu runtime cần xem semantics Hibernate |
-| `detach(entity)` / `Session.evict(entity)` | Object không còn managed trong context đó | Có thể tải/attach một managed instance khác cùng ID sau đó |
-| `clear()` | Detach **toàn bộ** entity managed khỏi context | Identity map bị làm rỗng; các tham chiếu Java cũ vẫn tồn tại detached |
-| `close()` | Kết thúc `EntityManager`/`Session` | Không còn persistence context hoạt động; object bên ngoài trở thành detached |
-| `merge(detached)` | Trả về một managed instance, tham số không tự được quản lý | Bảo đảm chỉ có một đại diện managed trong context đích |
-| `remove(managed)` | Chuyển trạng thái entity sang removed trong vòng đời JPA | Có quy tắc quản lý/xóa riêng; không nên dùng remove để “đổi instance” |
-| `refresh(managed)` | Managed tiếp tục được theo dõi | Nạp lại trạng thái từ DB; không tạo bản sao mới thay cho managed object |
+| `new Book(...)` | **Transient/new**, not managed | Heap objects with the same ID are not yet a managed conflict |
+| `persist(newEntity)` | Entity enters managed state per JPA rules | Context manages one representation per identity; may error on conflict |
+| `find(Entity.class, id)` | Returns managed entity if it exists | If that identity already exists, uses the corresponding managed instance |
+| `getReference(...)` | Returns a reference tied to the context, possibly a proxy | Reference initialization and runtime type depend on Hibernate semantics |
+| `detach(entity)` / `Session.evict(entity)` | Object is no longer managed in that context | Another managed instance with the same ID can be loaded/attached afterward |
+| `clear()` | Detaches **all** managed entities from the context | Identity map is emptied; old Java references still exist detached |
+| `close()` | Ends the `EntityManager`/`Session` | No active persistence context remains; external objects become detached |
+| `merge(detached)` | Returns a managed instance; argument does not become managed itself | Ensures only one managed representation in the target context |
+| `remove(managed)` | Transitions entity state to removed in JPA lifecycle | Has its own management/deletion rules; do not use remove to "swap instances" |
+| `refresh(managed)` | Managed entity continues to be tracked | Reloads state from DB; does not create a new copy replacing the managed object |
 
-### 8.1. `clear()` tạo ranh giới identity mới ngay trong một EntityManager
+### 8.1. `clear()` Creates a New Identity Boundary Within One EntityManager
 
 ~~~java
 Book beforeClear = em.find(Book.class, 101L);
 
-em.clear(); // beforeClear bị detached.
+em.clear(); // beforeClear becomes detached.
 
 Book afterClear = em.find(Book.class, 101L);
 
-System.out.println(beforeClear == afterClear); // false, thường vậy.
+System.out.println(beforeClear == afterClear); // false, typically.
 System.out.println(em.contains(beforeClear));   // false
 System.out.println(em.contains(afterClear));    // true
 ~~~
 
-Đây không mâu thuẫn với quy tắc một managed instance cho một identity: **ở thời điểm `afterClear` managed, `beforeClear` đã detached**.
+This does not contradict the rule of one managed instance per identity: **at the time `afterClear` is managed, `beforeClear` is already detached**.
 
-Cảnh báo: `clear()` có thể loại bỏ thay đổi pending chưa flush. Nếu đã sửa entity và muốn lưu, cần flush/commit theo transaction phù hợp trước khi clear, hoặc chủ động bỏ thay đổi. Gọi `clear()` để “giải quyết xung đột identity” mà chưa hiểu dữ liệu sẽ mất là rủi ro.
+Warning: `clear()` can discard pending unflushed changes. If you have modified an entity and want to save it, flush/commit within an appropriate transaction before clearing, or intentionally discard the changes. Calling `clear()` to "resolve an identity conflict" without understanding what data will be lost is risky.
 
-### 8.2. Transaction commit không nhất thiết tự đóng Session
+### 8.2. Transaction Commit Does Not Necessarily Close the Session
 
-`EntityManager` dạng application-managed có thể tiếp tục mở sau `commit()`; persistence context không bắt buộc biến mất chỉ vì transaction kết thúc. Một extended persistence context còn có thể sống qua nhiều transaction theo cấu hình/phạm vi riêng.
+An application-managed `EntityManager` can remain open after `commit()`; the persistence context does not necessarily disappear just because a transaction ends. An extended persistence context can even live across multiple transactions depending on its configuration/scope.
 
-Trong mô hình Spring `@Transactional` thường dùng transaction-scoped persistence context, framework giải phóng context theo ranh giới thích hợp. Vì vậy nên nói chính xác **“trong cùng persistence context”**, thay vì mặc định “trong cùng transaction” hay “trong cùng HTTP request” trong mọi trường hợp.
+In the typical Spring `@Transactional` model using a transaction-scoped persistence context, the framework releases the context at the appropriate boundary. Therefore, it is more accurate to say **"within the same persistence context"**, rather than assuming "within the same transaction" or "within the same HTTP request" in every case.
 
-## 9. Cùng ID qua hai Persistence Context khác nhau
+## 9. Same ID Across Two Different Persistence Contexts
 
 ~~~java
 EntityManager emA = entityManagerFactory.createEntityManager();
@@ -423,7 +423,7 @@ try {
     Book bookA = emA.find(Book.class, 101L);
     Book bookB = emB.find(Book.class, 101L);
 
-    System.out.println(bookA == bookB); // false trong mô hình thông thường.
+    System.out.println(bookA == bookB); // false in the standard model.
     System.out.println(bookA.getId().equals(bookB.getId())); // true
 } finally {
     emA.close();
@@ -431,11 +431,11 @@ try {
 }
 ~~~
 
-Mỗi `EntityManager` có persistence context riêng, nên cùng một hàng DB được biểu diễn bằng **hai instance managed độc lập**. Việc so sánh ID giúp biết chúng tham chiếu cùng logical entity identity theo cùng persistence unit và tenant, nhưng không làm chúng trở thành cùng object Java.
+Each `EntityManager` has its own persistence context, so the same DB row is represented by **two independent managed instances**. Comparing IDs tells you they refer to the same logical entity identity within the corresponding persistence unit and tenant, but it does not make them the same Java object.
 
-Không truyền `bookA` vào `emB.persist(bookA)` để “đồng bộ” hai context. Nếu cần cập nhật ở B, tải và thay đổi instance managed của B hoặc dùng `merge()` với hiểu biết về copy state và version.
+Do not pass `bookA` to `emB.persist(bookA)` to "sync" two contexts. If you need to update in B, load and modify B's managed instance or use `merge()` with an understanding of state copying and versions.
 
-### 9.1. Hai persistence context, hai trạng thái có thể khác nhau
+### 9.1. Two Persistence Contexts, Two Potentially Different States
 
 ~~~text
 T0: DB Book#101 title = "Original", version = 0
@@ -443,16 +443,16 @@ T0: DB Book#101 title = "Original", version = 0
 Context A: Book#101 title = "Original"
 Context B: Book#101 title = "Original"
 
-A đổi title thành "From A" rồi commit.
+A changes title to "From A" and commits.
 
-Context B có thể vẫn giữ "Original".
+Context B may still hold "Original".
 ~~~
 
-Context B không tự động cập nhật khi A commit. First-level cache bảo đảm **identity trong B**, không phải luôn tươi mới với DB. Muốn đồng bộ phải dùng transaction scope phù hợp, `refresh()` hoặc một cách nạp lại có chủ đích.
+Context B does not automatically update when A commits. The first-level cache guarantees **identity within B**, not continuous freshness against the DB. To synchronize, use an appropriate transaction scope, `refresh()`, or an intentional reload.
 
-Nếu B cũng sửa cùng entity và commit, `@Version` có thể giúp phát hiện xung đột update thay vì ghi đè âm thầm.
+If B also modifies the same entity and commits, `@Version` can help detect update conflicts instead of silently overwriting.
 
-## 10. Identity map không phải cơ chế khóa concurrency
+## 10. The Identity Map Is Not a Concurrency Locking Mechanism
 
 ~~~mermaid
 sequenceDiagram
@@ -464,35 +464,35 @@ sequenceDiagram
     A->>A: rename("A")
     B->>B: rename("B")
     A->>DB: UPDATE ... version=1 WHERE version=0
-    DB-->>A: Thành công
+    DB-->>A: Success
     B->>DB: UPDATE ... version=1 WHERE version=0
-    DB-->>B: Không còn hàng khớp version=0
+    DB-->>B: No matching row with version=0
     B-->>B: Optimistic-lock conflict
 ~~~
 
-Mỗi context **đều** có đúng một managed instance của `Book#101`, nhưng hai transaction vẫn có thể xung đột. Đây là hai vấn đề khác nhau:
+Each context **does** have exactly one managed instance of `Book#101`, yet two transactions can still conflict. These are two separate issues:
 
-| Vấn đề | Phạm vi | Giải pháp phù hợp |
+| Issue | Scope | Appropriate Solution |
 | --- | --- | --- |
-| Trùng instance managed cho một identity | **Nội bộ một persistence context** | Identity map và lifecycle API của Hibernate |
-| Concurrent updates/lost update | **Giữa các transaction** | `@Version`, locking, isolation, conflict policy |
-| Stale managed entity | **Context tồn tại trong khi DB đổi** | Context ngắn, `refresh`/clear/reload có chủ đích |
-| Cùng ID ở hai tenant | **Phạm vi tenant và schema** | Thiết kế tenant key, scoping và constraint phù hợp |
-| Hai Java object có ID bằng nhau | **Bộ nhớ ứng dụng** | Định nghĩa `equals`/`hashCode` theo mục đích nghiệp vụ |
+| Duplicate managed instances for one identity | **Internal to one persistence context** | Hibernate's identity map and lifecycle APIs |
+| Concurrent updates/lost updates | **Across transactions** | `@Version`, locking, isolation, conflict policy |
+| Stale managed entity | **Context stays alive while DB changes** | Short contexts, intentional `refresh`/clear/reload |
+| Same ID in two tenants | **Tenant and schema scope** | Proper tenant key design, scoping, and constraints |
+| Two Java objects with equal IDs | **Application memory** | Define `equals`/`hashCode` per business purpose |
 
-Quy tắc identity của Hibernate không cho phép dùng `Session` đồng thời ở nhiều thread. `Session` và `EntityManager` thông thường **không thread-safe**. Một context cần một owner/đơn vị công việc có ranh giới rõ, ngay cả khi nó luôn quản lý một instance cho mỗi identity.
+Hibernate's identity rule does not permit using a `Session` concurrently across multiple threads. Standard `Session` and `EntityManager` instances are **not thread-safe**. One context needs one clearly bounded owner/unit of work, even though it always manages one instance per identity.
 
-## 11. `equals()`, `hashCode()` và phép so sánh `==`
+## 11. `equals()`, `hashCode()`, and the `==` Comparison
 
-Identity guarantee thường khiến người học lẫn lộn ba khái niệm:
+The identity guarantee often causes learners to confuse three concepts:
 
-1. **Java reference identity (`a == b`):** hai biến cùng trỏ tới một object Java.
-2. **Business/entity equality (`a.equals(b)`):** do phương thức `equals` định nghĩa; có thể dựa vào ID hoặc business key.
-3. **Persistence identity:** cùng entity mapping và primary key trong phạm vi persistence unit/tenant tương ứng, được Hibernate quản lý duy nhất trong một context.
+1. **Java reference identity (`a == b`):** two variables point to the same Java object.
+2. **Business/entity equality (`a.equals(b)`):** defined by the `equals` method; may be based on ID or business key.
+3. **Persistence identity:** same entity mapping and primary key within the corresponding persistence unit/tenant scope, uniquely managed by Hibernate within one context.
 
-**Hibernate không tự viết `equals`/`hashCode` cho entity của bạn.** Nếu entity không override, chúng thường thừa kế `Object.equals` và so sánh reference identity. Trong **một context**, điều này thường đủ khi so sánh cùng managed entity; giữa hai context, không đủ để diễn đạt “cùng hàng DB”.
+**Hibernate does not automatically write `equals`/`hashCode` for your entities.** If an entity does not override them, it typically inherits `Object.equals` and compares reference identity. Within **one context**, this is often sufficient when comparing the same managed entity; across two contexts, it is insufficient to express "same DB row".
 
-### 11.1. Ví dụ so sánh hai instance khác context
+### 11.1. Example Comparing Two Instances Across Contexts
 
 ~~~java
 Book bookA = emA.find(Book.class, 101L);
@@ -503,29 +503,29 @@ boolean sameIdentifier =
         bookA.getId().equals(bookB.getId()); // true
 ~~~
 
-Phép so sánh ID chỉ phù hợp sau khi ID đã được gán/biết. Nó **không có nghĩa** hai object đang cùng managed trong một context. Trong ứng dụng multitenant, phải xét thêm tenant và chính sách định danh nếu các tenant dùng không gian ID riêng.
+Comparing IDs is only appropriate once the ID is assigned/known. It **does not mean** both objects are managed in the same context. In multitenant applications, you must also consider tenant and identity policies if tenants use separate ID spaces.
 
-### 11.2. Nguy cơ khi `equals()`/`hashCode()` dùng ID được sinh
+### 11.2. Risks When `equals()`/`hashCode()` Use a Generated ID
 
-Nếu dùng `@GeneratedValue` và entity mới chưa có ID, hai object transient có thể đều có `id == null`. Nếu `equals` chỉ so sánh ID mà không xử lý null, chúng có thể bị coi là bằng nhau sai. Nếu `hashCode` thay đổi từ lúc ID null sang lúc DB sinh ID, object đang ở `HashSet`/`HashMap` có thể mất khả năng được tìm đúng bucket.
+If `@GeneratedValue` is used and a new entity does not yet have an ID, two transient objects may both have `id == null`. If `equals` only compares IDs without handling null, they might be falsely considered equal. If `hashCode` changes from when the ID is null to when the DB generates an ID, an object sitting in a `HashSet`/`HashMap` can lose the ability to be found in the right bucket.
 
-Vì vậy một chiến lược equals/hashCode cho entity cần xử lý:
+Therefore, an equals/hashCode strategy for entities needs to handle:
 
-- Entity mới chưa có ID.
-- ID được gán sau `persist`/flush.
-- Proxy runtime type và subclass trong inheritance.
-- So sánh giữa detached instance với managed instance.
-- Tính ổn định của hash code khi object nằm trong hashed collection.
+- New entities without an ID yet.
+- ID assigned after `persist`/flush.
+- Proxy runtime types and subclasses in inheritance.
+- Comparisons between detached and managed instances.
+- Hash code stability while the object is inside a hashed collection.
 
-Không có một triển khai equals/hashCode áp dụng tối ưu cho mọi entity. Khi domain có **business key bất biến và duy nhất**, có thể cân nhắc dùng nó với quy tắc đầy đủ; nếu dùng generated ID, phải thiết kế xử lý transient và proxy cẩn thận. Một cách khác là so sánh **ID tường minh tại lớp service** khi mục tiêu chỉ là kiểm tra tham chiếu hàng.
+There is no single equals/hashCode implementation optimal for every entity. When a domain has an **immutable and unique business key**, you can consider using it with full rules; if using a generated ID, design transient and proxy handling carefully. Another approach is comparing **IDs explicitly at the service layer** when the goal is only to check row references.
 
-### 11.3. `getClass()` và Hibernate proxies
+### 11.3. `getClass()` and Hibernate Proxies
 
-Một entity lazy proxy có thể là class proxy kế thừa entity class. Vì vậy code `a.getClass() == b.getClass()` không phải lúc nào phù hợp để so entity identity qua proxies. Nếu viết equals có phân biệt type, cần chọn cách lấy entity class phù hợp với phiên bản Hibernate và xem tác động của việc khởi tạo proxy. Đừng dùng `instanceof` hoặc `getClass()` máy móc khi hierarchy kế thừa có nhiều subclass và business rules phức tạp.
+A lazy entity proxy can be a proxy class subclassing the entity class. Therefore, `a.getClass() == b.getClass()` is not always suitable for comparing entity identity across proxies. If writing a type-aware `equals`, choose a way to obtain the entity class compatible with your Hibernate version and consider the impact of proxy initialization. Do not mechanically use `instanceof` or `getClass()` when an inheritance hierarchy has multiple subclasses and complex business rules.
 
-## 12. Quan hệ giữa các entity và identity map
+## 12. Relationships Between Entities and the Identity Map
 
-Giả sử có `Author` và nhiều `Book` cùng thuộc một tác giả:
+Suppose there is an `Author` and multiple `Book` entities belonging to the same author:
 
 ~~~java
 @Entity
@@ -546,21 +546,21 @@ class Book {
 }
 ~~~
 
-(Đây là **một mapping độc lập** chỉ dùng để minh họa association; không ghép nguyên văn với `Book` ở phần 2 mà không thống nhất các field.)
+(This is an **independent mapping** used solely to illustrate associations; do not combine it verbatim with `Book` from section 2 without unifying the fields.)
 
-Khi tải các cuốn sách có `author_id = 5` trong cùng context, Hibernate không cần tạo một managed `Author` mới cho mỗi cuốn. Chúng có thể tham chiếu cùng managed target hoặc reference/proxy tương ứng với identity `(Author, 5)`. Điều này làm object graph thống nhất hơn: khi thay đổi một managed `Author` trong context, các đường tham chiếu tới cùng entity phản ánh cùng trạng thái managed.
+When loading books with `author_id = 5` in the same context, Hibernate does not need to create a new managed `Author` for each book. They can reference the same managed target or reference/proxy corresponding to identity `(Author, 5)`. This makes the object graph more consistent: when changing a managed `Author` in the context, reference paths to the same entity reflect the same managed state.
 
-Đừng suy ra rằng mỗi lần truy cập `book.getAuthor()` chắc chắn không phát SQL: có thể cần tải target lần đầu hoặc khởi tạo proxy. Identity guarantee nói về **object được quản lý**, không cam kết mọi association đã được fetch.
+Do not infer that accessing `book.getAuthor()` will definitely avoid SQL: it may still need to load the target for the first time or initialize the proxy. The identity guarantee speaks to **managed objects**, not a promise that all associations are already fetched.
 
-### 12.1. Join result trùng hàng và thống nhất object graph
+### 12.1. Duplicate Join Rows and Object Graph Unification
 
-Với query `join fetch` từ `Author` sang nhiều `Book`, cùng một tác giả có thể xuất hiện trên nhiều dòng SQL. Hibernate cần tập hợp collection thành những managed child objects và giữ root author identity duy nhất trong context. Mỗi quan hệ nhất quán được xây trên identity map và collection state của ORM, không phải do kết quả SQL đã tự là một object graph.
+With a `join fetch` query from `Author` to multiple `Book`s, the same author can appear across multiple SQL rows. Hibernate needs to assemble the collection into managed child objects and keep the root author identity unique within the context. Consistent relationships are built on the ORM's identity map and collection state, not because SQL results are inherently an object graph.
 
-## 13. Khóa ghép, natural ID và ID theo tenant
+## 13. Composite Keys, Natural IDs, and Per-Tenant IDs
 
-### 13.1. Khóa ghép
+### 13.1. Composite Keys
 
-Không phải mọi entity dùng `Long id`. Ví dụ entity `OrderLine` có khóa ghép `(orderId, lineNumber)`:
+Not every entity uses `Long id`. For example, an `OrderLine` entity has a composite key `(orderId, lineNumber)`:
 
 ~~~java
 import java.io.Serializable;
@@ -602,35 +602,35 @@ public class OrderLine {
 }
 ~~~
 
-Đoạn này dùng các import `jakarta.persistence.Embeddable`, `Entity`, `EmbeddedId`, `Column`. Ở đây `OrderLine` có persistence identity theo **hai giá trị khóa**. Hai instance `OrderLineId` riêng biệt nhưng cùng `orderId` và `lineNumber` phải thể hiện cùng **giá trị khóa** theo equals/hashCode; Hibernate dùng mapping ID để định vị entity.
+This snippet uses imports `jakarta.persistence.Embeddable`, `Entity`, `EmbeddedId`, `Column`. Here `OrderLine` has a persistence identity based on **two key values**. Two distinct `OrderLineId` instances with the same `orderId` and `lineNumber` must represent the same **key value** via equals/hashCode; Hibernate uses the ID mapping to locate the entity.
 
-Quy tắc “một entity theo một định danh” vẫn áp dụng, nhưng **định danh là một tuple**, không phải một số đơn.
+The "one entity per identifier" rule still applies, but **the identifier is a tuple**, not a single number.
 
-### 13.2. Natural ID
+### 13.2. Natural IDs
 
-Giả sử `Book` còn có mã ISBN duy nhất. Hibernate hỗ trợ metadata natural ID như `@NaturalId`, nhưng natural ID **không tự thay thế primary key** của entity identity map. Nếu ISBN có thể đổi, Hibernate có cơ chế quản lý natural ID mutable theo cấu hình; còn identity managed căn bản vẫn dựa trên entity identifier.
+Suppose `Book` also has a unique ISBN code. Hibernate supports natural ID metadata like `@NaturalId`, but a natural ID **does not automatically replace the primary key** of the entity identity map. If ISBN can change, Hibernate has mechanisms to manage mutable natural IDs as configured; fundamental managed identity still relies on the entity identifier.
 
-Hai cuốn sách có ISBN trùng do dữ liệu lỗi nhưng ID khác nhau không tự trở thành cùng object. Cần unique constraint và quy tắc nghiệp vụ để ngăn trùng natural key.
+Two books with duplicate ISBNs due to bad data but different IDs do not automatically become the same object. Unique constraints and business rules are needed to prevent duplicate natural keys.
 
 ### 13.3. Multitenancy
 
-Nếu hai tenant cùng có book ID 101 nhưng đó là hai sách khác nhau, hệ thống phải định nghĩa cách tách dữ liệu và session theo tenant. Hibernate multitenancy có cơ chế chọn tenant ở session/factory/mapping tùy mô hình. Một context không phải nơi trộn tùy tiện entity của nhiều tenant; identity guarantee không làm biến mất nhu cầu đảm bảo **tenant isolation** bằng cấu hình và schema phù hợp.
+If two tenants both have book ID 101 representing two different books, the system must define how data and sessions are isolated per tenant. Hibernate multitenancy provides mechanisms to select the tenant at the session/factory/mapping level depending on the model. One context is not a place to arbitrarily mix entities from multiple tenants; the identity guarantee does not eliminate the need to enforce **tenant isolation** with proper configuration and schema.
 
-## 14. Persistence Context tồn tại bao lâu?
+## 14. How Long Does a Persistence Context Live?
 
-Phạm vi context quyết định **thời gian identity guarantee có hiệu lực** và chi phí giữ managed state.
+Context scope determines **how long the identity guarantee remains in effect** and the cost of holding managed state.
 
-| Mô hình | Đặc điểm | Tác động |
+| Model | Characteristics | Impact |
 | --- | --- | --- |
-| Session/transaction theo unit of work | Mở context cho một nghiệp vụ, flush/commit và kết thúc | Dễ hiểu, giảm stale state và memory growth |
-| Session theo HTTP request / Open Session in View | Context có thể sống đến lúc response hoàn tất | Lazy loading trong tầng view có thể phát SQL bất ngờ |
-| Extended persistence context | Context sống qua nhiều transaction theo workflow stateful | Identity kéo dài nhưng stale state/concurrency khó kiểm soát |
-| Batch processing theo chunk | Context và transaction quản lý một lượng entity có giới hạn | Giữ identity trong chunk, giảm áp lực bộ nhớ |
-| Một context duy nhất cho toàn ứng dụng | Session sống rất lâu, bị dùng nhiều request/luồng | **Không phù hợp**: stale state, memory, thread safety, resource leaks |
+| Session/transaction per unit of work | Open context for a business operation, flush/commit, and end | Easy to reason about, reduces stale state and memory growth |
+| Session per HTTP request / Open Session in View | Context may live until response completion | Lazy loading in the view layer can trigger unexpected SQL |
+| Extended persistence context | Context lives across multiple transactions in stateful workflows | Identity persists longer, but stale state/concurrency are harder to control |
+| Chunked batch processing | Context and transaction manage a bounded number of entities | Preserves identity within the chunk, reduces memory pressure |
+| Single context for the entire application | Very long-lived session used across many requests/threads | **Unsuitable**: stale state, memory growth, thread safety, resource leaks |
 
-Với web service dùng Spring Data JPA, một phương thức `@Transactional` thường đóng vai trò ranh giới để một EntityManager/persistence context tham gia transaction hiện hành. Không nên lưu một `Session` thực ở singleton rồi dùng cho tất cả request.
+In web services using Spring Data JPA, a `@Transactional` method typically serves as the boundary for an EntityManager/persistence context to participate in the current transaction. You should not store an actual `Session` in a singleton and reuse it for all requests.
 
-### 14.1. Spring `@PersistenceContext` và proxy
+### 14.1. Spring `@PersistenceContext` and Proxies
 
 ~~~java
 @Service
@@ -651,34 +651,34 @@ public class BookService {
 }
 ~~~
 
-Các import tương ứng: `jakarta.persistence.EntityManager`, `jakarta.persistence.PersistenceContext`, `org.springframework.stereotype.Service` và `org.springframework.transaction.annotation.Transactional`.
+Corresponding imports: `jakarta.persistence.EntityManager`, `jakarta.persistence.PersistenceContext`, `org.springframework.stereotype.Service`, and `org.springframework.transaction.annotation.Transactional`.
 
-Trong cách tích hợp Spring JPA thông thường, field được tiêm qua `@PersistenceContext` có thể là **shared EntityManager proxy** chuyển lời gọi tới EntityManager gắn với transaction hiện tại. Điều này **không** có nghĩa cùng một persistence context thật được chia sẻ giữa mọi request. Identity guarantee vẫn xét theo EntityManager/context thực được dùng để xử lý từng unit of work.
+In standard Spring JPA integration, the field injected via `@PersistenceContext` may be a **shared EntityManager proxy** forwarding calls to the EntityManager bound to the current transaction. This **does not** mean the same real persistence context is shared across all requests. The identity guarantee still applies to the actual EntityManager/context used to handle each unit of work.
 
-Nếu method `@Transactional` được gọi nội bộ trong cùng bean (self-invocation), proxy transaction có thể không intercept như kỳ vọng. Cần hiểu ranh giới AOP/transaction của framework, không dựa vào tên annotation như một bảo đảm tuyệt đối.
+If a `@Transactional` method is called internally within the same bean (self-invocation), the transaction proxy might not intercept it as expected. You must understand the framework's AOP/transaction boundaries rather than relying on the annotation name as an absolute guarantee.
 
-## 15. First-level cache và stale state
+## 15. First-Level Cache and Stale State
 
-Giả sử Context A tải `Book#101`, sau đó một transaction B dùng native SQL hoặc session khác đổi title. Nếu Context A gọi lại:
+Suppose Context A loads `Book#101`, and then transaction B uses native SQL or another session to change the title. If Context A calls again:
 
 ~~~java
 Book again = emA.find(Book.class, 101L);
 ~~~
 
-nó có thể nhận cùng managed object đang giữ state cũ, vì identity map đã có entity đó. **Không tự đọc lại DB chỉ vì `find` được gọi lần nữa.**
+it may receive the same managed object holding the old state, because the identity map already has that entity. **It does not automatically re-read the DB just because `find` is called again.**
 
-### 15.1. Chủ động `refresh()`
+### 15.1. Explicit `refresh()`
 
 ~~~java
 Book book = em.find(Book.class, 101L);
 
-// Khi thật sự cần đồng bộ từ DB:
+// When you truly need to sync from the DB:
 em.refresh(book);
 ~~~
 
-`refresh` yêu cầu tải lại trạng thái tương ứng theo ngữ nghĩa JPA/Hibernate, nhưng cần cân nhắc transaction, lock, cascading refresh và việc ghi đè các thay đổi chưa flush. Không gọi refresh mọi entity như một thói quen: nó tăng DB round trip và có thể làm mất trạng thái local cần xử lý.
+`refresh` requests reloading the corresponding state according to JPA/Hibernate semantics, but you must consider transactions, locks, cascading refresh, and overwriting unflushed changes. Do not call refresh on every entity out of habit: it adds DB round trips and can discard local state that needs processing.
 
-### 15.2. Bulk update và native SQL đi ngoài identity map
+### 15.2. Bulk Updates and Native SQL Bypass the Identity Map
 
 ~~~java
 em.createMutationQuery(
@@ -689,19 +689,19 @@ em.createMutationQuery(
     .executeUpdate();
 ~~~
 
-Bulk HQL DML đi trực tiếp xuống database theo semantics của bulk query. Một entity `Book#101` đã managed trong context có thể vẫn giữ title cũ. Native SQL và các đường ghi ngoài Hibernate cũng có thể gây stale state.
+Bulk HQL DML goes directly to the database according to bulk query semantics. A `Book#101` entity already managed in the context may still retain the old title. Native SQL and write paths outside Hibernate can also cause stale state.
 
-Khi phải dùng bulk operation, hãy quyết định ranh giới transaction, flush trước thao tác, sau đó `clear()` hoặc `refresh()` các entity liên quan theo trường hợp. Đừng tự động tiếp tục dựa vào managed object cũ sau bulk DML mà không hiểu trạng thái.
+When you must use a bulk operation, decide transaction boundaries, flush before the operation, and then `clear()` or `refresh()` affected entities as appropriate. Do not automatically continue relying on old managed objects after bulk DML without understanding their state.
 
-### 15.3. `flush()` không làm mới dữ liệu đã cache
+### 15.3. `flush()` Does Not Refresh Cached Data
 
-`flush()` đồng bộ thay đổi từ persistence context **xuống** DB trong transaction; nó không có nghĩa tải lại mọi row mới nhất **từ** DB. `clear()` detaches mọi entity và xóa trạng thái đang quản lý; `refresh()` tải lại entity cụ thể. Ba thao tác khác trách nhiệm.
+`flush()` synchronizes changes from the persistence context **down to** the DB within the transaction; it does not reload the latest rows **from** the DB. `clear()` detaches all entities and clears managed state; `refresh()` reloads a specific entity. These three operations have distinct responsibilities.
 
-## 16. Memory và vòng đời dài
+## 16. Memory and Long Lifecycles
 
-Identity map giữ managed entity khi context tồn tại. Nếu import 200.000 bản ghi trong một session thông thường, Hibernate có thể phải giữ nhiều entry, snapshot và action queue, dẫn đến bộ nhớ tăng đáng kể.
+The identity map retains managed entities while the context exists. If you import 200,000 records in a standard session, Hibernate may have to hold many entries, snapshots, and action queues, causing memory usage to grow significantly.
 
-Một kỹ thuật batch cơ bản:
+A basic batching technique:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -728,69 +728,69 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-`ImportRow`, `inputRows`, `toBook` và các Hibernate imports là thành phần minh họa. `flush/clear` định kỳ giúp giới hạn số entity managed nhưng **không tự chia một transaction thành nhiều transaction**: tất cả vẫn có thể rollback cùng nhau. Với công việc dài, chia thành nhiều chunk có transaction riêng nếu yêu cầu nghiệp vụ cho phép; mỗi chunk có identity map riêng.
+`ImportRow`, `inputRows`, `toBook`, and the Hibernate imports are illustrative components. Periodic `flush/clear` helps limit the number of managed entities, but **does not split one transaction into multiple transactions**: everything can still roll back together. For long jobs, split into multiple chunks with separate transactions if business requirements allow; each chunk has its own identity map.
 
-Trong Hibernate, `StatelessSession` cung cấp API không có persistence context/first-level cache theo semantics của `Session` thông thường; phù hợp một số workload batch nhưng có sự khác biệt về dirty checking, cascade và collection management. Không dùng `StatelessSession` khi ứng dụng cần dựa vào quy tắc “mỗi identity một managed entity trong persistence context”, vì nó không quản lý context theo cách đó.
+In Hibernate, `StatelessSession` provides an API without a persistence context/first-level cache in the sense of a standard `Session`; it suits certain batch workloads but differs in dirty checking, cascading, and collection management. Do not use `StatelessSession` when the application relies on the "one managed entity per identity in the persistence context" rule, as it does not manage a context that way.
 
-## 17. Các lỗi thường gặp liên quan entity identity
+## 17. Common Errors Related to Entity Identity
 
-| Dấu hiệu | Nguyên nhân có thể | Điều nên xem xét |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `find(Book.class, id)` trả cùng reference cũ | Identity map đang giữ managed Book | Context scope, refresh/clear/reload |
-| Truy vấn HQL lại vẫn chạy SQL | First-level cache không phải query result cache | SQL query, projection, query cache riêng |
-| `NonUniqueObjectException` / `EntityExistsException` | Hai object Java khác nhau đang được attach/persist với cùng identity | `persist`, Hibernate `update`/`saveOrUpdate` (nếu API/version hỗ trợ), ID assignment |
-| `merge()` không thay đổi object tham số thành managed | Merge copy state và trả managed result | Sử dụng biến trả về từ `merge` |
-| Cập nhật trên object detached không được flush | Entity đã detach/clear/close hoặc do context khác tải | `contains`, boundary transaction, merge/load-and-patch |
-| Sau `clear()`, tải lại được object khác | Managed trước đó đã bị detach | Ranh giới identity thay đổi hợp lệ |
-| Hai request tải cùng ID nhưng không cùng reference | Hai context độc lập | Identity guarantee chỉ trong từng context |
-| Entity stale sau native SQL/bulk update | Persistence context không tự đồng bộ với DML ngoài lifecycle | Flush/refresh/clear theo nhu cầu |
-| `equals/hashCode` gây mất phần tử trong `HashSet` | Hash code thay đổi khi generated ID từ null thành giá trị | Thiết kế equality cho transient/managed/detached |
-| Lỗi mất cập nhật dù context không trùng instance | Hai transaction cùng sửa hàng DB | `@Version`, locking, isolation |
-| Bộ nhớ tăng khi batch lâu | Persistence context giữ quá nhiều managed entity | Chunk, `flush/clear`, scope ngắn |
-| Proxy có class khác entity class | Hibernate tạo lazy proxy | Hành vi `getClass`, equals, lazy initialization |
+| `find(Book.class, id)` returns the same old reference | Identity map holds the managed Book | Context scope, refresh/clear/reload |
+| Repeated HQL query still executes SQL | First-level cache is not a query result cache | SQL query, projections, dedicated query cache |
+| `NonUniqueObjectException` / `EntityExistsException` | Two different Java objects are being attached/persisted with the same identity | `persist`, Hibernate `update`/`saveOrUpdate` (if API/version supports), ID assignment |
+| `merge()` does not change the argument object to managed | Merge copies state and returns a managed result | Use the return variable from `merge` |
+| Updates on a detached object are not flushed | Entity was detached/cleared/closed or loaded by another context | `contains`, transaction boundaries, merge/load-and-patch |
+| After `clear()`, reloading yields a different object | Previous managed instance was detached | Identity boundary changed validly |
+| Two requests load the same ID without the same reference | Two independent contexts | Identity guarantee is only per context |
+| Stale entity after native SQL/bulk update | Persistence context does not auto-sync with out-of-lifecycle DML | Flush/refresh/clear as needed |
+| `equals/hashCode` loses elements in `HashSet` | Hash code changes when generated ID goes from null to a value | Design equality for transient/managed/detached |
+| Lost update despite no duplicate instance in context | Two transactions concurrently modify the DB row | `@Version`, locking, isolation |
+| Memory grows during long batch | Persistence context holds too many managed entities | Chunking, `flush/clear`, short scope |
+| Proxy has a different class from entity class | Hibernate created a lazy proxy | `getClass` behavior, equals, lazy initialization |
 
-**Sau exception JDBC/ORM khi flush/commit**, rollback transaction và bỏ `Session`/`EntityManager` đã gặp lỗi. Không cố sửa vài object rồi tiếp tục sử dụng context lỗi như thể state và action queue vẫn an toàn.
+**After a JDBC/ORM exception during flush/commit**, roll back the transaction and discard the failed `Session`/`EntityManager`. Do not try to fix a few objects and keep using a broken context as if its state and action queue were still safe.
 
-## 18. Ba tình huống thiết kế thường gặp
+## 18. Three Common Design Scenarios
 
-### 18.1. Controller đọc lại cùng entity qua nhiều repository
+### 18.1. Controller Reading the Same Entity Across Multiple Repositories
 
-Một application service trong một transaction có thể gọi `BookRepository.findById(101)`, sau đó một method khác trong cùng persistence context lại tải `Book#101`. Cả hai thao tác có thể nhận cùng managed instance; nếu method đầu sửa title, method sau có thể thấy title đã sửa dù chưa flush SQL.
+An application service within one transaction might call `BookRepository.findById(101)`, and later another method in the same persistence context loads `Book#101` again. Both operations can receive the same managed instance; if the first method modifies the title, the second method can see the modified title even before SQL is flushed.
 
-Đây là hành vi hợp lý cho một unit of work. Nhưng nếu hai repository tự mở hai `EntityManager` khác nhau, identity guarantee **không nối qua hai context**. Thiết kế transaction boundary tại service để giữ ý nghĩa thống nhất.
+This is appropriate behavior for a unit of work. However, if two repositories independently open two different `EntityManager`s, the identity guarantee **does not bridge across two contexts**. Design transaction boundaries at the service layer to maintain consistent semantics.
 
-### 18.2. Một REST request gửi Book cùng ID ở hai vị trí JSON
+### 18.2. A REST Request Sending the Same Book ID in Two JSON Positions
 
-Giả sử payload chứa cùng ID 101 trong hai nested object nhưng title khác nhau. Việc deserialize JSON tạo hai Java objects **không có nghĩa cả hai sẽ trở thành managed**. Nếu merge cả graph, ứng dụng có thể gặp xung đột entity copies hoặc giá trị ghi đè.
+Suppose a payload contains the same ID 101 in two nested objects with different titles. Deserializing JSON creates two Java objects, **which does not mean both will become managed**. If you merge the entire graph, the application may run into entity copy conflicts or overwritten values.
 
-Tốt hơn: deserialize vào command DTO, kiểm tra ID xuất hiện trùng hay có dữ liệu mâu thuẫn, sau đó load **một managed Book#101** trong transaction và áp dụng thay đổi đã được nghiệp vụ chấp nhận.
+Better approach: deserialize into a command DTO, check whether duplicate IDs or conflicting data appear, then load **one managed Book#101** inside a transaction and apply the business-approved changes.
 
-### 18.3. Hai worker xử lý Book#101 song song
+### 18.3. Two Workers Processing Book#101 in Parallel
 
-Mỗi worker nên có session/transaction riêng. Chúng không chia sẻ cùng managed instance, dù cùng ID. Concurrency ở DB được xử lý bằng version, unique constraint, locking và retry có giới hạn. Không chuyển một `Session` hoặc entity mutable đang managed qua các thread như cách đồng bộ công việc.
+Each worker should have its own session/transaction. They do not share the same managed instance, even with the same ID. DB concurrency is handled via versions, unique constraints, locking, and bounded retries. Do not pass a `Session` or a mutable managed entity across threads as a way to synchronize work.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Bài 1.** Trong một `EntityManager` đang mở, gọi `find(Book.class, 101L)` hai lần, không `clear/detach`. Nếu hàng tồn tại, `a == b` là gì? Vì sao?
+**Exercise 1.** In an open `EntityManager`, call `find(Book.class, 101L)` twice without `clear/detach`. If the row exists, what is `a == b`? Why?
 
-**Bài 2.** Gọi `em.clear()`, rồi tải lại ID 101. Object trước đó còn tham gia dirty checking không?
+**Exercise 2.** Call `em.clear()`, then reload ID 101. Does the previous object still participate in dirty checking?
 
-**Bài 3.** Hai `EntityManager` cùng tải ID 101. Vì sao `a != b` vẫn không vi phạm quy tắc identity map? Hai transaction cùng rename thì cần thêm cơ chế nào?
+**Exercise 3.** Two `EntityManager`s both load ID 101. Why does `a != b` still not violate the identity map rule? If both transactions rename it, what additional mechanism is needed?
 
-**Bài 4.** `Book detached` được truyền vào `merge()`. Đối tượng nào được Hibernate quản lý tiếp theo: tham số hay giá trị trả về?
+**Exercise 4.** `Book detached` is passed into `merge()`. Which object does Hibernate manage next: the argument or the return value?
 
-**Bài 5.** Sau một truy vấn bulk update `Book#101`, EntityManager vẫn giữ managed Book với title cũ. Vì sao `find` lại có thể trả title cũ và thao tác nào phù hợp để tải lại?
+**Exercise 5.** After a bulk update query on `Book#101`, the EntityManager still holds a managed Book with the old title. Why can `find` return the old title, and what operation is appropriate to reload it?
 
-**Bài 6.** Một entity có natural key ISBN và primary key `id`. Nếu ISBN trùng mà `id` khác nhau, Hibernate identity map có coi chúng là một entity không?
+**Exercise 6.** An entity has a natural key ISBN and primary key `id`. If ISBN duplicates while `id` differs, does Hibernate's identity map treat them as one entity?
 
-**Bài 7.** Vì sao `equals()` dựa vào generated ID có thể phá vỡ `HashSet` nếu hash code thay đổi sau `persist`?
+**Exercise 7.** Why can `equals()` based on a generated ID break a `HashSet` if the hash code changes after `persist`?
 
-Gợi ý: (1) cùng managed instance, `true`; (2) object cũ detached, không tiếp tục dirty checking; (3) context riêng, cần optimistic/pessimistic locking hoặc policy concurrency; (4) giá trị trả về; (5) bulk DML không đồng bộ managed state, dùng `refresh/clear` có kiểm soát; (6) không, identity căn bản dựa vào entity identifier; (7) hashed collection cần hash code ổn định theo thời gian object nằm trong collection.
+Hints: (1) same managed instance, `true`; (2) old object is detached, no longer undergoes dirty checking; (3) separate contexts, requires optimistic/pessimistic locking or concurrency policy; (4) the return value; (5) bulk DML does not sync managed state, use controlled `refresh/clear`; (6) no, identity fundamentally relies on the entity identifier; (7) hashed collections require a stable hash code while the object resides in the collection.
 
-## 20. Ghi nhớ và tài liệu tham khảo
+## 20. Takeaways and References
 
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): các phần về persistence context, entity states, flushing, working with detached entities và caching.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): hợp đồng `EntityManager`, entity identity, `find`, `getReference`, `persist`, `merge`, `detach`, `clear`, `refresh` và transaction-scoped/extended persistence contexts.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): chọn user guide và migration guide cho đúng phiên bản Hibernate đang chạy.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): sections on persistence context, entity states, flushing, working with detached entities, and caching.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `EntityManager` contract, entity identity, `find`, `getReference`, `persist`, `merge`, `detach`, `clear`, `refresh`, and transaction-scoped/extended persistence contexts.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): choose the user guide and migration guide for the exact Hibernate version you are running.
 
-**Quy tắc cần nắm:** Hibernate quản lý **một đại diện managed cho một entity identity trong mỗi persistence context**. Nó cho phép nhiều đoạn mã trong cùng unit of work làm việc với trạng thái entity nhất quán và là nền tảng cho dirty checking. Khi context bị đóng hoặc entity bị detach, object Java vẫn tồn tại nhưng không còn managed; context khác có thể tạo một đại diện mới. Quy tắc này **không thay thế** optimistic locking giữa transaction, cũng không bảo đảm query nào cũng không phát SQL hay dữ liệu trong context tự cập nhật theo DB.
+**Rule to remember:** Hibernate manages **one managed representation per entity identity in each persistence context**. It enables different parts of code within the same unit of work to operate on consistent entity state and serves as the foundation for dirty checking. When the context closes or an entity is detached, the Java object still exists but is no longer managed; another context can create a new representation. This rule **does not replace** optimistic locking across transactions, nor does it guarantee that every query skips SQL or that data in the context automatically updates alongside the DB.

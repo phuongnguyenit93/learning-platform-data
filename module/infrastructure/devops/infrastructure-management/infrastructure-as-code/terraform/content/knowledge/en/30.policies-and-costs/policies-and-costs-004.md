@@ -1,26 +1,26 @@
-# Đặt vị trí kiểm tra chính sách trước khi phê duyệt apply
+# Placing Policy Checks Before Apply Approval
 
-Trong quy trình triển khai Terraform, policy check cần chạy sau khi pipeline có đủ thông tin về thay đổi dự kiến và trước khi người có thẩm quyền phê duyệt apply. Kiểm tra quá sớm chỉ nhìn thấy HCL và có thể bỏ sót tác động thực tế của resource; kiểm tra sau apply thì không còn khả năng ngăn một thay đổi vi phạm chính sách. Vì vậy, pipeline nên kết hợp kiểm tra cấu hình trước plan với kiểm tra plan sau plan, rồi mới mở approval gate.
+In a Terraform deployment workflow, policy checks must run after the pipeline has full visibility into the intended changes and before an authorized person approves the apply. Checking too early only sees HCL and can miss actual resource impact; checking after apply loses the ability to prevent a policy-violating change. Therefore, pipelines should combine pre-plan configuration checks with post-plan policy checks before opening the approval gate.
 
-Vị trí này tạo ra một cổng kiểm soát có thể giải thích: pipeline xác định cấu hình và môi trường, tạo saved plan, đánh giá các quy tắc bảo mật, vận hành và chi phí trên chính plan đó, công bố kết quả cho reviewer và chỉ cho phép apply khi mọi điều kiện bắt buộc đã đạt. Approval phải gắn với cùng commit, môi trường và plan artifact đã được kiểm tra.
+This placement creates an explainable control gate: the pipeline identifies the configuration and environment, creates a saved plan, evaluates security, operational, and cost rules against that exact plan, publishes the results to reviewers, and permits apply only when all mandatory conditions pass. Approvals must be bound to the same commit, environment, and plan artifact that were checked.
 
-## 1. Mục tiêu của policy check trong Terraform
+## 1. Purpose of Policy Checks in Terraform
 
-Policy là quy tắc tổ chức dùng để xác định thay đổi hạ tầng nào được phép, cần cảnh báo hoặc phải có phê duyệt bổ sung. Trong module Terraform, policy có thể áp dụng cho:
+Policies are organizational rules used to determine which infrastructure changes are permitted, warrant warnings, or require additional approval. In Terraform modules, policies can apply to:
 
-- Bảo mật: encryption, public access, ingress/egress, IAM privilege, secret handling.
-- Kiến trúc: region được phép, network boundary, loại resource, naming và tagging.
-- Vận hành: backup, logging, monitoring, retention, availability zone và disaster recovery.
-- Chi phí: loại instance, kích thước, số lượng resource, ngân sách hoặc mức tăng chi phí dự kiến.
-- Tuân thủ: vị trí dữ liệu, phân loại workload, yêu cầu audit và tiêu chuẩn nội bộ.
+- Security: encryption, public access, ingress/egress, IAM privileges, secret handling.
+- Architecture: approved regions, network boundaries, resource types, naming, and tagging.
+- Operations: backups, logging, monitoring, retention, availability zones, and disaster recovery.
+- Cost: instance types, sizes, resource counts, budgets, or estimated cost increases.
+- Compliance: data residency, workload classification, audit requirements, and internal standards.
 
-Policy check giúp biến các yêu cầu này thành kiểm tra có thể lặp lại trong mỗi pull request hoặc lần triển khai. Nhờ đó, reviewer không phải tự ghi nhớ mọi quy tắc và có thể tập trung vào bối cảnh, ngoại lệ và tác động kinh doanh.
+Policy checks turn these requirements into repeatable checks in every pull request or deployment. As a result, reviewers do not have to memorize every rule and can focus on context, exceptions, and business impact.
 
-Policy không thay thế Terraform validation, test, review plan hoặc kiểm soát quyền cloud. Mỗi lớp có mục tiêu riêng và cần được đặt đúng thời điểm trong pipeline.
+Policies do not replace Terraform validation, testing, plan review, or cloud permission controls. Each layer has its own purpose and must be placed at the right point in the pipeline.
 
-## 2. Đặt policy check ở đâu trong pipeline?
+## 2. Where Should Policy Checks Sit in the Pipeline?
 
-Một luồng khuyến nghị:
+A recommended flow:
 
 ~~~text
 Pull request / commit
@@ -54,103 +54,103 @@ Apply the exact approved saved plan
 Post-apply verification and audit
 ~~~
 
-Điểm quan trọng là có hai nhóm kiểm tra:
+The key point is that there are two check groups:
 
-1. **Pre-plan checks:** kiểm tra source/HCL trước khi tạo plan, ví dụ định dạng, cú pháp, module security scan, secret scan và quy ước cấu hình.
-2. **Post-plan policy checks:** kiểm tra thay đổi dự kiến sau khi Terraform đã tính plan, ví dụ resource nào sẽ bị tạo/xóa, thuộc tính trước/sau, mức tăng chi phí và phạm vi quyền.
+1. **Pre-plan checks:** check source/HCL before generating a plan, such as formatting, syntax, module security scans, secret scans, and configuration conventions.
+2. **Post-plan policy checks:** check intended changes after Terraform computes the plan, such as which resources will be created/deleted, before/after attributes, cost deltas, and permission scopes.
 
-Approval gate nên nằm sau các policy check bắt buộc. Reviewer cần nhìn thấy plan summary, policy result, cost estimate và các cảnh báo trước khi quyết định. Apply job chỉ chạy khi approval hợp lệ và artifact vẫn là plan đã được kiểm tra.
+The approval gate should sit after mandatory policy checks. Reviewers need to see the plan summary, policy results, cost estimate, and warnings before deciding. The apply job runs only when approval is valid and the artifact is still the checked plan.
 
-## 3. Vì sao cần cả pre-plan và post-plan checks?
+## 3. Why Are Both Pre-Plan and Post-Plan Checks Needed?
 
-Kiểm tra HCL trước plan có thể phát hiện cấu hình không an toàn ngay cả khi chưa có cloud credential. Tuy nhiên, HCL không luôn cho biết toàn bộ kết quả cuối cùng:
+Checking HCL before plan can detect insecure configurations even before cloud credentials are involved. However, HCL does not always reveal the full final outcome:
 
-- Giá trị có thể được tính từ biến, local, module output hoặc data source.
-- Một thuộc tính có thể được provider tính toán hoặc chỉ biết sau refresh.
-- Một thay đổi có thể dẫn tới replacement dù dòng HCL trông như một update nhỏ.
-- Một resource có thể bị xóa do không còn trong cấu hình.
-- Drift ngoài cloud có thể làm plan khác với điều reviewer mong đợi.
-- Provider và state có thể ảnh hưởng đến action mà Terraform đề xuất.
+- Values may be computed from variables, locals, module outputs, or data sources.
+- An attribute may be computed by the provider or known only after refresh.
+- A change may trigger replacement even when the HCL diff looks like a minor update.
+- A resource may be deleted because it is no longer in the configuration.
+- Cloud drift outside Terraform can make the plan differ from what reviewers expect.
+- Providers and state can influence the actions Terraform proposes.
 
-Ngược lại, plan-aware check có dữ liệu về hành động dự kiến nhưng không thay thế kiểm tra source. Ví dụ, secret hard-coded trong HCL hoặc module source đáng ngờ vẫn cần được phát hiện bằng scanner trước plan.
+Conversely, plan-aware checks have data about intended actions but do not replace source checks. For example, hard-coded secrets in HCL or suspicious module sources still need to be caught by scanners before plan.
 
-## 4. Pre-plan checks: kiểm tra cấu hình và repository
+## 4. Pre-Plan Checks: Inspecting Configuration and Repository
 
-Các kiểm tra trước plan thường gồm:
+Pre-plan checks typically include:
 
-| Kiểm tra | Ví dụ | Kết quả mong đợi |
+| Check | Example | Expected Outcome |
 |---|---|---|
-| Format | `terraform fmt -check -recursive` | HCL theo định dạng thống nhất |
-| Validate | `terraform validate` | Cấu hình hợp lệ theo provider/module đã init |
-| Lint | Quy tắc naming, deprecated arguments | Phát hiện lỗi và convention không đạt |
-| Secret scan | Quét token, private key, password | Không có secret bị commit |
-| Static security scan | Public storage, broad ingress, weak encryption | Phát hiện cấu hình rủi ro trong source |
-| Module/source review | Kiểm tra module source và version | Dependency có nguồn gốc và phiên bản rõ ràng |
-| Unit/mock tests | Kiểm tra input, output và module logic | Hành vi cơ bản đúng kỳ vọng |
+| Format | `terraform fmt -check -recursive` | HCL follows a uniform format |
+| Validate | `terraform validate` | Configuration is valid for initialized providers/modules |
+| Lint | Naming rules, deprecated arguments | Detects errors and convention violations |
+| Secret scan | Scan for tokens, private keys, passwords | No committed secrets |
+| Static security scan | Public storage, broad ingress, weak encryption | Detects risky configurations in source |
+| Module/source review | Inspect module sources and versions | Dependencies have clear origins and pinned versions |
+| Unit/mock tests | Test inputs, outputs, and module logic | Basic behavior meets expectations |
 
-Các bước này nên chạy sớm để phản hồi nhanh cho contributor. Job pull request không tin cậy chỉ nên có quyền tối thiểu và không nhận credential production.
+These steps should run early for fast feedback to contributors. Untrusted pull request jobs should have minimal privileges and never receive production credentials.
 
-## 5. Post-plan checks: kiểm tra hành động Terraform dự kiến
+## 5. Post-Plan Checks: Inspecting Intended Terraform Actions
 
-Sau khi tạo plan, pipeline có thể đánh giá:
+After generating a plan, the pipeline can evaluate:
 
-- Resource sẽ được thêm, thay đổi, thay thế hoặc xóa.
-- Thuộc tính bảo mật trước và sau thay đổi.
-- Public exposure của network, storage hoặc endpoint.
-- Quyền IAM mới được cấp và phạm vi privilege.
-- Thay đổi backup, encryption, logging hoặc retention.
-- Resource count, kích thước instance và cấu hình có tác động chi phí.
-- Thay đổi ngoài dự kiến do drift hoặc dependency.
+- Resources to be added, modified, replaced, or deleted.
+- Security attributes before and after the change.
+- Public exposure of networks, storage, or endpoints.
+- Newly granted IAM permissions and privilege scope.
+- Changes to backups, encryption, logging, or retention.
+- Resource counts, instance sizes, and configurations with cost impact.
+- Unexpected changes caused by drift or dependencies.
 
-Ví dụ, static scanner có thể thấy một resource storage được cấu hình private. Nhưng plan-aware policy cần kiểm tra thuộc tính sau cùng của resource sẽ apply, kể cả khi giá trị được tính qua biến hoặc module.
+For example, a static scanner might see a storage resource configured as private. However, a plan-aware policy needs to verify the final attribute of the resource being applied, even when values are computed through variables or modules.
 
-## 6. Tạo saved plan làm đầu vào cho policy
+## 6. Generating a Saved Plan as Policy Input
 
-Với workflow Terraform CLI, tạo plan file:
+In a Terraform CLI workflow, create a plan file:
 
 ~~~bash
 terraform plan -input=false -out=tfplan
 ~~~
 
-Sau đó xuất JSON để policy engine đọc:
+Then export JSON for the policy engine to read:
 
 ~~~bash
 terraform show -json tfplan > tfplan.json
 ~~~
 
-Policy engine cần đánh giá đúng plan artifact này. Không tạo một plan thứ hai riêng cho policy nếu giữa hai lần chạy có khả năng state, input, provider identity hoặc cấu hình thay đổi. Nếu plan phải được tạo lại, policy check và approval cũng phải chạy lại trên artifact mới.
+The policy engine must evaluate this exact plan artifact. Do not generate a second separate plan for policies if state, inputs, provider identity, or configuration could change between the two runs. If the plan must be regenerated, policy checks and approval must also re-run on the new artifact.
 
-JSON plan có thể chứa giá trị nhạy cảm và chi tiết nội bộ. Chỉ truyền file tới policy runner được bảo vệ, không in toàn bộ JSON ra log công khai và áp dụng retention phù hợp.
+JSON plans may contain sensitive values and internal details. Pass the file only to protected policy runners, do not print the full JSON to public logs, and apply appropriate retention.
 
-## 7. Các công cụ policy-as-code
+## 7. Policy-as-Code Tools
 
-Có thể dùng một hoặc nhiều công cụ tùy nền tảng:
+One or more tools can be used depending on the platform:
 
-| Công cụ | Vai trò thường gặp | Thời điểm tích hợp |
+| Tool | Common Role | Integration Timing |
 |---|---|---|
-| Sentinel | Policy-as-code trong hệ sinh thái HCP Terraform/Terraform Enterprise | Policy evaluation trong run sau plan và trước apply |
-| Open Policy Agent (OPA) | Engine đánh giá policy trên dữ liệu JSON | Sau khi xuất plan JSON hoặc qua integration của nền tảng |
-| Conftest | Chạy policy OPA/Rego trên JSON/YAML | Job policy trong CI sau plan |
-| Static security scanner | Phân tích HCL/module/source | Trước plan |
-| Cost estimation tool | Ước lượng chi phí từ plan hoặc resource configuration | Sau plan, trước approval |
+| Sentinel | Policy-as-code in the HCP Terraform/Terraform Enterprise ecosystem | Policy evaluation during a run after plan and before apply |
+| Open Policy Agent (OPA) | Policy evaluation engine on JSON data | After exporting plan JSON or via platform integration |
+| Conftest | Runs OPA/Rego policies on JSON/YAML | Policy job in CI after plan |
+| Static security scanner | Analyzes HCL/modules/source | Before plan |
+| Cost estimation tool | Estimates costs from plans or resource configurations | After plan, before approval |
 
-Tên stage và cách cấu hình cụ thể phụ thuộc CI platform, HCP Terraform/Terraform Enterprise, policy engine và phiên bản đang sử dụng. Điều cần giữ ổn định là policy bắt buộc phải có kết quả trước khi pipeline cho phép approval/apply.
+Exact stage names and configuration methods depend on the CI platform, HCP Terraform/Terraform Enterprise, policy engine, and version in use. What must stay constant is that mandatory policies produce a result before the pipeline permits approval/apply.
 
-## 8. Sentinel và policy evaluation trong HCP Terraform
+## 8. Sentinel and Policy Evaluation in HCP Terraform
 
-Trong HCP Terraform hoặc Terraform Enterprise, Sentinel có thể được tổ chức thành policy set và gắn với workspace/project phù hợp. Policy được đánh giá trong quá trình run sau khi có plan. Kết quả có thể phân loại theo mức độ thực thi như advisory, soft-mandatory hoặc hard-mandatory tùy cấu hình và phiên bản nền tảng.
+In HCP Terraform or Terraform Enterprise, Sentinel policies can be organized into policy sets and attached to appropriate workspaces/projects. Policies are evaluated during a run after the plan is generated. Results can be categorized by enforcement level such as advisory, soft-mandatory, or hard-mandatory depending on configuration and platform version.
 
-- **Advisory:** đưa ra cảnh báo và thông tin để reviewer cân nhắc; thường không chặn run.
-- **Soft-mandatory:** có thể cho phép override bởi người có quyền theo quy trình của tổ chức; cần ghi lại lý do.
-- **Hard-mandatory:** vi phạm sẽ chặn tiến trình apply và không được bỏ qua bằng approval thông thường.
+- **Advisory:** provides warnings and information for reviewers to consider; typically does not block the run.
+- **Soft-mandatory:** can allow overrides by authorized users under organizational procedures; the reason must be recorded.
+- **Hard-mandatory:** violations block the apply process and cannot be bypassed via normal approval.
 
-Chọn enforcement level dựa trên hậu quả của vi phạm. Ví dụ, thiếu một tag mô tả có thể là advisory; mở storage công khai hoặc cấp quyền quản trị rộng ngoài chính sách có thể là hard-mandatory.
+Choose the enforcement level based on the consequences of a violation. For example, missing a descriptive tag may be advisory; opening storage publicly or granting broad admin permissions outside policy may be hard-mandatory.
 
-Không nên dùng soft-mandatory như cách mặc định cho mọi quy tắc quan trọng. Override phải có quyền hạn rõ, lý do, người chịu trách nhiệm và audit trail.
+Do not use soft-mandatory as the default for every critical rule. Overrides must have clear authority, justification, an accountable person, and an audit trail.
 
-## 9. OPA và Conftest trong pipeline CLI
+## 9. OPA and Conftest in CLI Pipelines
 
-OPA cho phép mô tả policy bằng Rego và đánh giá JSON plan. Một pipeline CLI có thể có các bước:
+OPA lets you express policies in Rego and evaluate JSON plans. A CLI pipeline might include these steps:
 
 ~~~bash
 terraform plan -input=false -out=tfplan
@@ -158,181 +158,181 @@ terraform show -json tfplan > tfplan.json
 conftest test tfplan.json --policy policy/
 ~~~
 
-Lệnh Conftest ở ví dụ cần được điều chỉnh theo cấu trúc policy và phiên bản công cụ của repository. Policy runner phải đọc đúng JSON được xuất từ saved plan mà apply job sẽ sử dụng.
+The Conftest command in the example must be adapted to the repository's policy layout and tool version. The policy runner must read the exact JSON exported from the saved plan that the apply job will use.
 
-Ví dụ một policy có thể kiểm tra resource change không được phép có action destroy trong environment production. Policy cụ thể cần hiểu đúng cấu trúc resource_changes, địa chỉ resource, action list và giá trị unknown/null trong JSON plan; không nên viết quy tắc chỉ dựa vào một chuỗi text của plan summary.
+For example, a policy might check that resource changes do not include a destroy action in the production environment. The actual policy needs to properly understand the `resource_changes` structure, resource addresses, action lists, and unknown/null values in the JSON plan; do not write rules based merely on text strings from the plan summary.
 
-## 10. Ví dụ các quy tắc nên kiểm tra
+## 10. Examples of Rules to Check
 
-Một policy set thực tế thường chia theo chủ đề:
+A practical policy set is often divided by topic:
 
-| Nhóm policy | Điều kiện ví dụ | Enforcement gợi ý |
+| Policy Group | Example Condition | Suggested Enforcement |
 |---|---|---|
-| Region | Resource chỉ được tạo ở region được duyệt | Hard-mandatory |
-| Encryption | Storage/database phải bật encryption theo chuẩn | Hard-mandatory |
-| Public access | Không mở storage hoặc database public ngoài exception | Hard-mandatory |
-| Network ingress | Không cho phép ingress từ mọi địa chỉ vào port quản trị | Hard-mandatory |
-| IAM | Không cấp wildcard admin cho workload thông thường | Hard-mandatory |
-| Backup | Database quan trọng phải có backup/retention tối thiểu | Hard-mandatory |
-| Tags | Bắt buộc owner, environment, cost center | Soft-mandatory hoặc hard tùy quy định |
-| Instance size | Không dùng loại instance vượt danh sách cho phép | Soft/hard tùy environment |
-| Cost delta | Không vượt ngưỡng tăng chi phí đã quy định | Soft/hard theo ngân sách |
-| Naming | Tuân thủ convention của tổ chức | Advisory hoặc soft-mandatory |
+| Region | Resources may only be created in approved regions | Hard-mandatory |
+| Encryption | Storage/databases must enable standard encryption | Hard-mandatory |
+| Public access | Do not open storage or databases publicly without an exception | Hard-mandatory |
+| Network ingress | Do not allow ingress from all addresses to administrative ports | Hard-mandatory |
+| IAM | Do not grant wildcard admin permissions to regular workloads | Hard-mandatory |
+| Backup | Critical databases must have minimum backup/retention | Hard-mandatory |
+| Tags | Require owner, environment, cost center | Soft-mandatory or hard depending on rule |
+| Instance size | Do not use instance types outside the allowed list | Soft/hard depending on environment |
+| Cost delta | Do not exceed defined cost increase thresholds | Soft/hard per budget |
+| Naming | Comply with organizational naming conventions | Advisory or soft-mandatory |
 
-Quy tắc cần diễn đạt được điều kiện, phạm vi áp dụng và lý do. Tránh policy quá rộng khiến nhóm phải override thường xuyên hoặc policy quá mơ hồ khiến reviewer không biết cách sửa.
+Rules must clearly articulate the condition, applicable scope, and rationale. Avoid overly broad policies that force teams to override frequently, or vague policies that leave reviewers unsure how to fix violations.
 
-## 11. Đặt cost estimation cạnh policy check
+## 11. Placing Cost Estimation Alongside Policy Checks
 
-Cost estimation thường cần dữ liệu từ plan vì số lượng và loại resource sau thay đổi mới cho biết mức tăng chi phí dự kiến. Do đó, cost check phù hợp ở giai đoạn sau plan và trước approval, cùng với policy evaluation.
+Cost estimation typically requires data from the plan because the number and types of resources after the change reveal the expected cost increase. Consequently, cost checks fit right after plan and before approval, alongside policy evaluation.
 
-Một số điều kiện có thể đánh giá:
+Conditions that can be evaluated include:
 
-- Chi phí hàng tháng dự kiến của môi trường sau thay đổi.
-- Mức chênh lệch so với chi phí hiện tại hoặc baseline.
-- Resource mới có chi phí cao hoặc không thuộc danh mục cho phép.
-- Số lượng instance, database class, disk size hoặc data transfer.
-- Mức chi phí vượt ngưỡng theo environment, team hoặc cost center.
+- Estimated monthly cost of the environment after the change.
+- Delta compared to current cost or baseline.
+- New high-cost resources or resources outside the approved catalog.
+- Instance counts, database classes, disk sizes, or data transfer.
+- Cost levels exceeding thresholds by environment, team, or cost center.
 
-Cost estimate là dự báo dựa trên catalog, region, usage assumption và thông tin plan. Nó có thể không phản ánh đầy đủ discount, commitment, traffic thực tế, data transfer, autoscaling hoặc dịch vụ tính phí theo mức sử dụng. Không xem estimate là hóa đơn chính xác hoặc thay thế budget alert và cost monitoring sau deploy.
+A cost estimate is a forecast based on catalogs, regions, usage assumptions, and plan information. It may not fully reflect discounts, commitments, actual traffic, data transfer, autoscaling, or usage-metered services. Do not treat an estimate as an exact invoice or a replacement for post-deploy budget alerts and cost monitoring.
 
-## 12. Định nghĩa ngưỡng chi phí có ngữ cảnh
+## 12. Defining Context-Aware Cost Thresholds
 
-Không nên dùng một ngưỡng chi phí duy nhất cho mọi module và environment. Có thể phân loại:
+Do not use a single cost threshold across all modules and environments. You can categorize them:
 
-| Phạm vi | Ví dụ kiểm soát |
+| Scope | Control Example |
 |---|---|
-| Development | Giới hạn loại instance và số lượng resource |
-| Staging | Giới hạn tổng chi phí và thời gian tồn tại |
-| Production | Ngưỡng tăng chi phí cần service owner/finance review |
-| Shared platform | Ngân sách theo cost center hoặc team |
-| Data platform | Kiểm tra storage growth, retention và data transfer |
+| Development | Limit instance types and resource counts |
+| Staging | Limit total cost and lifetime |
+| Production | Cost increase threshold requiring service owner/finance review |
+| Shared platform | Budget by cost center or team |
+| Data platform | Check storage growth, retention, and data transfer |
 
-Ngưỡng cần có owner và thời hạn review. Khi workload tăng trưởng hợp lệ, thay đổi budget hoặc threshold phải được phê duyệt và version control cùng policy.
+Thresholds need an owner and a review period. When a workload grows legitimately, budget or threshold changes must be approved and version-controlled alongside policies.
 
-## 13. Thứ tự xử lý khi policy thất bại
+## 13. Handling Sequence When Policies Fail
 
-Nếu policy check bắt buộc thất bại, pipeline nên dừng trước approval/apply. Contributor cần nhận được:
+If a mandatory policy check fails, the pipeline should stop before approval/apply. Contributors should receive:
 
-1. Tên policy và rule vi phạm.
-2. Resource address hoặc nhóm resource liên quan.
-3. Giá trị/điều kiện gây vi phạm ở mức không lộ secret.
-4. Lý do rule tồn tại và mức độ nghiêm trọng.
-5. Hướng sửa cấu hình hoặc đường dẫn xin exception.
+1. The violated policy and rule name.
+2. The affected resource address or group of resources.
+3. The violating value/condition at a level that does not expose secrets.
+4. Why the rule exists and its severity.
+5. Guidance on fixing the configuration or how to request an exception.
 
-Sau khi sửa HCL hoặc input, tạo plan mới và chạy lại policy trên plan mới. Không chỉ chạy lại policy với JSON cũ nếu source hoặc state đã thay đổi.
+After fixing HCL or inputs, generate a new plan and re-run policies on the new plan. Do not just re-run policies against old JSON if the source or state has changed.
 
-## 14. Kết quả policy cần được công bố trước approval
+## 14. Policy Results Must Be Published Before Approval
 
-Approval request nên đưa ra đủ thông tin để reviewer đánh giá:
+An approval request should provide enough information for reviewers to evaluate:
 
-- Plan summary: create, update, delete và replacement.
-- Kết quả từng policy set, rule và enforcement level.
-- Các cảnh báo advisory và soft-mandatory.
-- Các vi phạm hard-mandatory đã chặn.
-- Cost estimate, cost delta và giả định tính toán.
-- Commit SHA, environment, workspace/backend và plan artifact ID.
-- Kết quả test, validation và security scan liên quan.
-- Exception đang hiệu lực, owner và thời điểm hết hạn.
+- Plan summary: create, update, delete, and replacement.
+- Results of each policy set, rule, and enforcement level.
+- Advisory and soft-mandatory warnings.
+- Blocking hard-mandatory violations.
+- Cost estimate, cost delta, and calculation assumptions.
+- Commit SHA, environment, workspace/backend, and plan artifact ID.
+- Related test, validation, and security scan results.
+- Active exceptions, owners, and expiration dates.
 
-Không yêu cầu reviewer mở log thô để tìm lỗi policy. Pipeline nên tạo report dễ đọc, liên kết tới chi tiết được bảo vệ và giữ bằng chứng cho audit.
+Do not force reviewers to dig through raw logs to find policy failures. Pipelines should generate readable reports, link to protected details, and preserve evidence for audits.
 
-## 15. Approval chỉ được mở khi policy gate đã đạt
+## 15. Approval Opens Only After the Policy Gate Passes
 
-Điều kiện để mở approval gate có thể gồm:
+Conditions to open the approval gate may include:
 
-- Static checks bắt buộc đã thành công.
-- Plan đã được tạo trong đúng environment.
-- Policy bắt buộc không có vi phạm.
-- Cost estimate đã được tạo và không vượt ngưỡng hoặc đã có exception hợp lệ.
-- Test và security scan bắt buộc đã đạt.
-- Plan artifact và metadata được lưu an toàn.
+- Mandatory static checks succeeded.
+- The plan was generated in the correct environment.
+- Mandatory policies have no violations.
+- Cost estimate was generated and is within threshold or has a valid exception.
+- Mandatory tests and security scans passed.
+- Plan artifact and metadata are securely stored.
 
-Nếu policy hard-mandatory thất bại, không cho phép người review bấm Approve để bỏ qua. Nếu tổ chức có quy trình emergency exception, nó cần là luồng riêng với quyền, lý do, thời hạn và audit record rõ ràng.
+If a hard-mandatory policy fails, do not allow reviewers to click Approve to bypass it. If the organization has an emergency exception process, it must be a separate flow with explicit permissions, justification, expiration, and audit records.
 
-## 16. Apply đúng plan đã được kiểm tra
+## 16. Applying the Exact Checked Plan
 
-Sau approval, apply job phải lấy đúng saved plan artifact đã được policy engine đánh giá:
+After approval, the apply job must retrieve the exact saved plan artifact evaluated by the policy engine:
 
 ~~~bash
 terraform apply -input=false tfplan
 ~~~
 
-Không chạy terraform apply không có plan file sau approval nếu mục tiêu là apply đúng kế hoạch đã review; lệnh đó có thể tạo plan mới. Nếu state đã thay đổi làm saved plan stale, dừng apply, tạo plan mới, chạy lại policy và yêu cầu approval mới.
+Do not run `terraform apply` without a plan file after approval if the goal is to apply the exact reviewed plan; doing so can generate a new plan. If state changed and made the saved plan stale, stop the apply, generate a new plan, re-run policies, and require new approval.
 
-Gắn artifact với commit SHA, environment, backend/workspace, Terraform version và checksum. Apply job cần xác minh các metadata này trước khi sử dụng. Không tái sử dụng plan artifact giữa development, staging và production.
+Bind the artifact to commit SHA, environment, backend/workspace, Terraform version, and checksum. The apply job should verify this metadata before using it. Do not reuse plan artifacts across development, staging, and production.
 
-## 17. Xử lý exception và override
+## 17. Handling Exceptions and Overrides
 
-Một số thay đổi có thể cần ngoại lệ tạm thời, ví dụ mở ingress trong thời gian migration hoặc tăng kích thước database để xử lý sự cố. Exception cần có:
+Some changes may require temporary exceptions—such as opening ingress during a migration or scaling up a database during an incident. An exception needs:
 
-- Policy/rule được xin ngoại lệ.
-- Resource và environment cụ thể.
-- Lý do nghiệp vụ và tác động nếu không thực hiện.
-- Biện pháp giảm thiểu rủi ro.
-- Người chịu trách nhiệm và người phê duyệt độc lập.
-- Thời điểm bắt đầu và hết hạn.
-- Bằng chứng khôi phục cấu hình sau khi exception hết hiệu lực.
+- The policy/rule requested for exemption.
+- Specific resource and environment.
+- Business justification and impact if not executed.
+- Risk mitigation measures.
+- Accountable person and independent approver.
+- Start time and expiration time.
+- Evidence that the configuration was restored after the exception expires.
 
-Không viết exception thành wildcard lâu dài hoặc tắt toàn bộ policy set để xử lý một resource. Hạn chế phạm vi và thời gian của ngoại lệ; hết hạn thì policy phải được áp dụng lại bình thường.
+Do not write long-lived wildcard exceptions or disable an entire policy set to handle a single resource. Limit exception scope and duration; upon expiration, the policy must resume normal enforcement.
 
-## 18. Policy test và quản lý phiên bản policy
+## 18. Policy Testing and Policy Version Management
 
-Policy cũng là code và cần được kiểm thử:
+Policies are code and need testing:
 
-- Unit test cho rule với dữ liệu plan hợp lệ và không hợp lệ.
-- Test trường hợp unknown, null, missing attribute và resource không thuộc phạm vi.
-- Test action list có create, update, delete và replacement.
-- Test exception hợp lệ, hết hạn và sai phạm vi.
-- Regression test trước khi nâng version policy engine hoặc provider.
-- Review độc lập khi thay đổi rule có thể làm pipeline chặn hàng loạt.
+- Unit tests for rules using valid and invalid plan data.
+- Tests for unknown, null, missing attributes, and out-of-scope resources.
+- Tests covering action lists with create, update, delete, and replacement.
+- Tests for valid, expired, and out-of-scope exceptions.
+- Regression tests before upgrading policy engine or provider versions.
+- Independent review when rule changes could cause pipelines to block broadly.
 
-Quản lý policy trong version control, gắn version hoặc commit với report và lưu kết quả policy theo từng pipeline run. Khi policy thay đổi sau lúc plan được tạo, cần đánh giá lại plan theo policy version hiện hành trước khi approval.
+Manage policies in version control, attach the policy version or commit to reports, and store policy results per pipeline run. When a policy changes after a plan was created, re-evaluate the plan against the current policy version before approval.
 
-## 19. Tránh false positive và policy quá chặt
+## 19. Avoiding False Positives and Overly Strict Policies
 
-Policy quá rộng hoặc không hiểu ngữ cảnh có thể chặn thay đổi hợp lệ. Ví dụ, một security group public có thể cần thiết cho load balancer công khai nhưng không được phép cho database; rule cần xét loại resource, port, protocol và vai trò của workload.
+Overly broad or context-unaware policies can block valid changes. For example, a public security group may be necessary for a public load balancer but disallowed for a database; rules need to consider resource type, port, protocol, and workload role.
 
-Để giảm false positive:
+To reduce false positives:
 
-- Phân biệt production và non-production.
-- Phân loại resource theo module, service hoặc data sensitivity.
-- Xử lý giá trị unknown theo hướng thận trọng nhưng có thông báo rõ.
-- Cho phép exception có phạm vi hẹp và thời hạn.
-- Đo tỷ lệ vi phạm và override để cải thiện rule.
-- Thử policy ở advisory mode trước khi chuyển sang mandatory khi phù hợp.
+- Distinguish production from non-production.
+- Classify resources by module, service, or data sensitivity.
+- Handle unknown values cautiously with clear messages.
+- Allow narrowly scoped, time-bound exceptions.
+- Track violation and override rates to refine rules.
+- Pilot policies in advisory mode before moving to mandatory where appropriate.
 
-Không hạ enforcement level chỉ vì policy gây phiền. Hãy xác định rule sai, dữ liệu plan thiếu hay exception chưa được thiết kế đúng.
+Do not lower the enforcement level simply because a policy is noisy. Determine whether the rule is flawed, plan data is missing, or exceptions are poorly designed.
 
-## 20. Xử lý giá trị unknown trong plan
+## 20. Handling Unknown Values in Plans
 
-Một số thuộc tính chỉ có giá trị sau apply, hoặc provider chỉ trả về sau khi resource được tạo. Policy engine cần phân biệt:
+Some attributes only get values after apply, or the provider returns them only after creating the resource. Policy engines must distinguish:
 
-- Giá trị đã biết và vi phạm.
-- Giá trị đã biết và đạt.
-- Giá trị unknown tại plan time.
-- Thuộc tính không có trong schema hoặc không áp dụng cho resource.
+- Values that are known and violating.
+- Values that are known and compliant.
+- Values that are unknown at plan time.
+- Attributes absent from the schema or inapplicable to the resource.
 
-Không coi unknown là giá trị an toàn. Với thuộc tính bảo mật quan trọng như encryption hoặc public access, có thể yêu cầu cấu hình khai báo tường minh hoặc chặn plan nếu không thể chứng minh điều kiện. Với thuộc tính ít rủi ro hơn, có thể đưa cảnh báo để reviewer đánh giá.
+Never treat unknown as a safe value. For critical security attributes such as encryption or public access, you may require explicit configuration or block the plan if compliance cannot be proven. For lower-risk attributes, you may surface a warning for reviewers to assess.
 
-Rule cần tránh mặc định rằng missing/null nghĩa là false hoặc resource không tồn tại. Hãy đọc schema JSON plan và xác định cách provider biểu diễn giá trị trước khi viết policy.
+Rules should avoid assuming that missing/null means false or that a resource does not exist. Read the plan JSON schema and check how the provider represents values before writing policies.
 
-## 21. Phân quyền và bảo vệ dữ liệu policy input
+## 21. Permissions and Protecting Policy Input Data
 
-Plan JSON, cost estimate và policy report có thể chứa resource address, account ID, network topology, input và thuộc tính nhạy cảm. Vì vậy:
+Plan JSON, cost estimates, and policy reports can contain resource addresses, account IDs, network topology, inputs, and sensitive attributes. Therefore:
 
-- Policy runner chỉ nhận artifact từ pipeline tin cậy.
-- Giới hạn quyền đọc plan artifact theo repository/environment.
-- Không in toàn bộ JSON plan vào console log.
-- Không cấp cloud apply credential cho policy runner nếu chỉ cần phân tích dữ liệu.
-- Dùng identity riêng cho plan, policy và apply khi nền tảng hỗ trợ.
-- Mã hóa artifact và đặt retention phù hợp.
-- Ghi audit về policy version, input artifact và kết quả đánh giá.
+- Policy runners only accept artifacts from trusted pipelines.
+- Restrict plan artifact read access by repository/environment.
+- Do not print the entire plan JSON to console logs.
+- Do not grant cloud apply credentials to policy runners if they only analyze data.
+- Use separate identities for plan, policy, and apply when the platform supports it.
+- Encrypt artifacts and set appropriate retention.
+- Record audits of policy version, input artifact, and evaluation results.
 
-Policy engine thường không cần quyền thay đổi cloud. Tách quyền này giúp giảm ảnh hưởng nếu policy job hoặc dependency của nó bị xâm phạm.
+Policy engines generally do not need permission to modify cloud resources. Separating this permission limits blast radius if the policy job or its dependencies are compromised.
 
-## 22. Ví dụ pipeline có policy gate
+## 22. Example Pipeline with a Policy Gate
 
-Ví dụ dưới đây mô tả luồng tổng quát; tên job và cú pháp cần điều chỉnh theo CI platform:
+The example below illustrates a general flow; job names and syntax must be adapted to the CI platform:
 
 ~~~yaml
 stages:
@@ -378,45 +378,45 @@ apply:
     - terraform apply -input=false tfplan
 ~~~
 
-Đây là pseudoconfiguration. Pipeline thực tế cần bảo đảm artifact từ job plan được truyền nguyên vẹn sang policy và apply; apply job phải phụ thuộc cả policy thành công lẫn approval. Artifact cần được liên kết với commit, environment và run ID, đồng thời bảo vệ vì có thể chứa secret.
+This is pseudoconfiguration. A real pipeline must guarantee that artifacts from the plan job are passed intact to policy and apply; the apply job must depend on both policy success and approval. Artifacts must be tied to commit, environment, and run ID, and protected because they may contain secrets.
 
-Nếu policy thất bại, job approve không được mở. Nếu plan artifact thay đổi, source thay đổi hoặc plan stale, phải tạo lại plan, chạy lại policy và xin approval mới.
+If policy fails, the approve job must not open. If the plan artifact changes, source changes, or the plan becomes stale, the plan must be regenerated, policies re-run, and a new approval obtained.
 
-## 23. Những lỗi thường gặp khi đặt policy check
+## 23. Common Mistakes When Placing Policy Checks
 
-| Dấu hiệu | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Policy chỉ chạy sau apply | Pipeline đặt gate quá muộn | Chuyển plan-aware check về trước approval/apply |
-| Policy đọc HCL nhưng bỏ sót replacement | Chỉ dùng static scan | Đánh giá saved plan/JSON plan |
-| Policy và apply dùng hai plan khác nhau | Tạo plan riêng cho policy và apply | Dùng chung artifact đã lưu |
-| Approval vẫn mở khi hard policy fail | Dependency giữa job không đúng | Bắt buộc policy job thành công trước approval |
-| Cost check không thấy chi phí thực tế | Estimate thiếu usage/discount/data transfer | Hiển thị giả định và dùng thêm cost monitoring |
-| Unknown bị coi là đạt | Rule xử lý thiếu/null không rõ | Xác định hành vi unknown theo mức rủi ro |
-| Override không có audit | Exception ngoài hệ thống | Bắt buộc owner, lý do, expiry và approval |
-| Policy runner có quyền apply cloud | Credential dùng chung giữa job | Tách identity và quyền tối thiểu |
-| Report làm lộ dữ liệu | Log toàn bộ plan JSON | Giới hạn artifact và lọc report |
+| Policy runs only after apply | Pipeline places the gate too late | Move plan-aware checks before approval/apply |
+| Policy reads HCL and misses replacement | Uses only static scans | Evaluate saved plan/JSON plan |
+| Policy and apply use two different plans | Generates separate plans for policy and apply | Share the same saved artifact |
+| Approval still opens when hard policy fails | Incorrect job dependencies | Require the policy job to succeed before approval |
+| Cost check misses actual costs | Estimate lacks usage/discounts/data transfer | Display assumptions and add cost monitoring |
+| Unknown treated as passing | Rule handles missing/null unclearly | Define unknown behavior based on risk |
+| Overrides lack audit | Exceptions managed out-of-band | Require owner, justification, expiry, and approval |
+| Policy runner holds cloud apply permissions | Shared credentials across jobs | Separate identities and use least privilege |
+| Report leaks data | Logs full plan JSON | Restrict artifacts and filter reports |
 
-## 24. Checklist review vị trí policy gate
+## 24. Policy Gate Placement Review Checklist
 
-Trước khi đưa pipeline vào sử dụng:
+Before putting a pipeline into use:
 
-- [ ] Static checks chạy trước plan.
-- [ ] Plan được tạo từ đúng commit và environment.
-- [ ] Policy-aware checks chạy sau plan.
-- [ ] Policy engine đọc đúng saved plan artifact dùng cho apply.
-- [ ] Cost estimate và threshold được đánh giá trước approval.
-- [ ] Hard-mandatory violation chặn approval/apply.
-- [ ] Advisory/soft-mandatory có owner và quy trình override.
-- [ ] Policy result và cost report hiển thị cho reviewer.
-- [ ] Unknown/null được xử lý theo mức rủi ro.
-- [ ] Apply job phụ thuộc policy pass và approval hợp lệ.
-- [ ] Plan stale hoặc thay đổi source làm mất hiệu lực approval.
-- [ ] Artifact, report và audit log được bảo vệ.
+- [ ] Static checks run before plan.
+- [ ] Plan is generated from the exact commit and environment.
+- [ ] Policy-aware checks run after plan.
+- [ ] Policy engine reads the exact saved plan artifact used for apply.
+- [ ] Cost estimate and thresholds are evaluated before approval.
+- [ ] Hard-mandatory violations block approval/apply.
+- [ ] Advisory/soft-mandatory have owners and an override process.
+- [ ] Policy results and cost reports are visible to reviewers.
+- [ ] Unknown/null are handled according to risk level.
+- [ ] Apply job depends on policy pass and valid approval.
+- [ ] Stale plans or source changes invalidate approval.
+- [ ] Artifacts, reports, and audit logs are protected.
 
-## 25. Thực hành tốt
+## 25. Best Practices
 
-Đặt kiểm tra cấu hình sớm để phản hồi nhanh, nhưng đặt policy dựa trên plan và cost estimation sau khi có saved plan, trước khi mở approval gate. Đánh giá cùng một artifact mà apply job sẽ sử dụng; nếu plan hoặc source thay đổi, chạy lại policy và xin approval mới.
+Run configuration checks early for fast feedback, but place plan-based policy checks and cost estimation after generating the saved plan and before opening the approval gate. Evaluate the exact same artifact that the apply job will use; if the plan or source changes, re-run policies and request new approval.
 
-Phân loại policy theo mức độ bắt buộc, giải thích rõ vi phạm, giới hạn quyền override và lưu audit record. Bảo vệ plan JSON và report, xử lý giá trị unknown có chủ đích, kiểm thử policy như code và dùng cost estimate cùng budget monitoring để quản lý chi phí.
+Classify policies by enforcement severity, explain violations clearly, restrict override permissions, and preserve audit records. Protect plan JSON and reports, handle unknown values intentionally, test policies as code, and combine cost estimates with budget monitoring to manage expenses.
 
-Khi policy gate nằm đúng vị trí, pipeline có thể ngăn thay đổi vi phạm trước khi triển khai, giúp reviewer đưa ra quyết định dựa trên bằng chứng và giữ apply gắn với kế hoạch đã được kiểm tra, phê duyệt.
+When the policy gate sits in the right place, the pipeline prevents violating changes before deployment, helps reviewers make evidence-based decisions, and keeps apply bound to a checked and approved plan.

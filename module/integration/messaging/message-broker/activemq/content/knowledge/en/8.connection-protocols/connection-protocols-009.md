@@ -1,22 +1,22 @@
-# Đối chiếu kiểu dữ liệu, header và xác nhận khi kết nối khác giao thức
+# Comparing Data Types, Headers, and Acknowledgments Across Protocols
 
-> **Chương:** Giao thức kết nối  
-> **Công nghệ:** Apache ActiveMQ Artemis; so sánh Core/JMS, AMQP 1.0, STOMP và MQTT trong hệ sinh thái ActiveMQ Classic/Artemis.  
-> **Trọng tâm:** Message vẫn đến đúng nơi **không có nghĩa** payload, header và cơ chế xác nhận còn nguyên ngữ nghĩa ban đầu.
+> **Chapter:** Connection Protocols  
+> **Technology:** Apache ActiveMQ Artemis; comparing Core/JMS, AMQP 1.0, STOMP, and MQTT across the ActiveMQ Classic/Artemis ecosystem.  
+> **Focus:** A message arriving at the right place **does not mean** its payload, headers, and acknowledgment mechanism preserve their original semantics.
 
-## 1. Mục tiêu và bài toán thực tế
+## 1. Objective and Real-World Problem
 
-Một dịch vụ Java dùng **Artemis JMS client** phát `OrderCreated`. Bên nhận có thể là ứng dụng Java dùng **AMQP 1.0**, một worker dùng **STOMP 1.2** hoặc một thiết bị dùng **MQTT**. Chúng có thể kết nối cùng broker Artemis, nhưng không nhất thiết dùng chung quy ước mã hóa body, tên header hay cách xác nhận message.
+A Java service uses the **Artemis JMS client** to publish `OrderCreated`. Consumers may be a Java app using **AMQP 1.0**, a worker using **STOMP 1.2**, or a device using **MQTT**. They can all connect to the same Artemis broker, yet they do not necessarily share body encoding conventions, header names, or message acknowledgment mechanics.
 
-Sau bài học, người học có thể:
+After this lesson, you can:
 
-1. Phân biệt **JMS/Jakarta Messaging là API** với **Core, AMQP, OpenWire, STOMP, MQTT là giao thức trao đổi trên kết nối**.
-2. Chỉ ra dữ liệu nào có thể trao đổi ổn định giữa các client và dữ liệu nào cần một **hợp đồng payload/header** riêng.
-3. So sánh acknowledgment/settlement ở JMS, AMQP, STOMP và MQTT mà không nhầm xác nhận vận chuyển với hoàn tất nghiệp vụ.
-4. Cấu hình các acceptor Artemis và một **anycast queue tường minh** để kiểm tra cùng một message qua các client khác giao thức.
-5. Thực hiện kịch bản **Java Core/JMS producer → AMQP/JMS consumer** và **Java Core/JMS producer → STOMP manual-ACK consumer**, kiểm tra kiểu dữ liệu, định danh và redelivery.
+1. Distinguish **JMS/Jakarta Messaging as an API** from **Core, AMQP, OpenWire, STOMP, and MQTT as wire connection protocols**.
+2. Identify which data exchanges reliably across clients and which requires a dedicated **payload/header contract**.
+3. Compare acknowledgment/settlement across JMS, AMQP, STOMP, and MQTT without confusing transport confirmation with business completion.
+4. Configure Artemis acceptors and an **explicit anycast queue** to inspect the exact same message across clients speaking different protocols.
+5. Execute **Java Core/JMS producer → AMQP/JMS consumer** and **Java Core/JMS producer → STOMP manual-ACK consumer** scenarios, verifying data types, identifiers, and redelivery.
 
-Giả sử đơn hàng `ORD-1042` cần được xử lý đúng một lần ở cấp nghiệp vụ. Producer tạo payload JSON và metadata để quan sát:
+Suppose order `ORD-1042` must be processed exactly once in business terms. The producer constructs a JSON payload and metadata for observation:
 
 ~~~json
 {
@@ -29,11 +29,11 @@ Giả sử đơn hàng `ORD-1042` cần được xử lý đúng một lần ở
 }
 ~~~
 
-Một consumer phải đọc được `eventId`, diễn giải đúng `amount`, xác nhận sau khi công việc hoàn thành, đồng thời xử lý được trường hợp broker giao lại message. Nếu một client coi `amount` là số nguyên còn client khác chỉ thấy chuỗi `"1500"`, selector hoặc phép so sánh có thể cho kết quả khác nhau.
+A consumer must read `eventId`, interpret `amount` accurately, acknowledge only after work finishes, and handle redelivery from the broker. If one client sees `amount` as an integer while another sees only the string `"1500"`, selectors or numeric comparisons can produce different results.
 
-## 2. Bốn lớp cần đối chiếu trước khi nối hai hệ thống
+## 2. Four Layers to Reconcile Before Connecting Two Systems
 
-Một message đi qua Artemis có thể được diễn giải qua bốn lớp:
+A message traversing Artemis can be understood across four layers:
 
 ~~~mermaid
 flowchart LR
@@ -45,42 +45,42 @@ flowchart LR
     B -->|MQTT| G[MQTT client]
 ~~~
 
-- **API ứng dụng:** `jakarta.jms.Message`, `TextMessage`, `BytesMessage`, `JMSContext.commit()`… là hợp đồng mà chương trình Java gọi.
-- **Wire protocol:** Core, AMQP 1.0, OpenWire, STOMP hoặc MQTT là dữ liệu mà client thực sự gửi qua kết nối TCP/TLS/WebSocket tùy hỗ trợ.
-- **Broker representation và routing:** Artemis tiếp nhận, lưu, chuyển đổi nếu cần, định tuyến vào address/queue. Việc dùng cùng tên destination chưa bảo đảm mọi client chọn cùng kiểu routing.
-- **Nghiệp vụ:** ứng dụng giải mã payload, kiểm tra schema, xử lý idempotent, rồi xác nhận theo cơ chế của client.
+- **Application API:** `jakarta.jms.Message`, `TextMessage`, `BytesMessage`, `JMSContext.commit()`… are the contract Java code invokes.
+- **Wire protocol:** Core, AMQP 1.0, OpenWire, STOMP, or MQTT is what clients actually transmit over TCP/TLS/WebSocket as supported.
+- **Broker representation and routing:** Artemis receives, stores, converts if needed, and routes to addresses/queues. Using identical destination names does not guarantee every client picks the same routing type.
+- **Business logic:** the application decodes the payload, validates the schema, processes idempotently, and confirms via the client's mechanism.
 
-**Không được đồng nhất “dùng JMS” với “dùng cùng giao thức”.** Artemis JMS client kết nối bằng Core; Apache Qpid JMS client có thể cung cấp **cùng giao diện Jakarta JMS** nhưng thực sự kết nối bằng **AMQP 1.0**. Hai bên cùng gọi `JMSContext.createConsumer()` không có nghĩa các frame giao thức, mapping header hay transaction xử lý giống nhau ở dưới lớp API.
+**Never equate "uses JMS" with "uses the same protocol."** The Artemis JMS client connects via Core; the Apache Qpid JMS client can expose the **exact same Jakarta JMS interface** while actually speaking **AMQP 1.0**. Both sides calling `JMSContext.createConsumer()` does not mean protocol frames, header mappings, or transaction handling behave identically below the API layer.
 
-### Ma trận định hướng
+### Orientation Matrix
 
-| Bên kết nối | Cách gọi từ ứng dụng | Payload thường thấy trên wire | Xác nhận ở cấp giao thức/client |
+| Connected Peer | Application Call Style | Typical Wire Payload | Protocol/Client-Level Confirmation |
 |---|---|---|---|
-| **Artemis Core client** | Artemis Core API hoặc Artemis JMS/Jakarta client | Artemis Core message | JMS ACK/commit hoặc Core consumer ACK |
-| **OpenWire client** | ActiveMQ Classic JMS client | OpenWire command/message | JMS ACK/transaction được client mã hóa theo OpenWire |
-| **AMQP 1.0 client** | AMQP native hoặc Qpid JMS | AMQP message với `header/properties/application-properties/body` | Delivery state/disposition và settlement; Qpid JMS ánh xạ thành ACK/commit |
-| **STOMP client** | Frame `SEND/SUBSCRIBE/MESSAGE/ACK/NACK` | Header dạng văn bản và body dạng bytes | `ack:auto`, `client` hoặc `client-individual`; `ACK/NACK` nếu manual |
-| **MQTT client** | MQTT publish/subscribe API | Topic + byte payload + metadata giao thức | QoS 0/1/2, các gói PUBACK/PUBREC/PUBREL/PUBCOMP theo mức QoS |
+| **Artemis Core client** | Artemis Core API or Artemis JMS/Jakarta client | Artemis Core message | JMS ACK/commit or Core consumer ACK |
+| **OpenWire client** | ActiveMQ Classic JMS client | OpenWire commands/messages | JMS ACK/transactions encoded by client via OpenWire |
+| **AMQP 1.0 client** | Native AMQP or Qpid JMS | AMQP message with `header/properties/application-properties/body` | Delivery state/disposition and settlement; Qpid JMS maps to ACK/commit |
+| **STOMP client** | `SEND/SUBSCRIBE/MESSAGE/ACK/NACK` frames | Text headers and byte body | `ack:auto`, `client`, or `client-individual`; `ACK/NACK` when manual |
+| **MQTT client** | MQTT publish/subscribe API | Topic + byte payload + protocol metadata | QoS 0/1/2, `PUBACK/PUBREC/PUBREL/PUBCOMP` packets per QoS level |
 
-Artemis có thể hỗ trợ nhiều giao thức, nhưng **giao thức được bật trên acceptor, phiên bản broker, thư viện client và chế độ destination** quyết định kịch bản nào hoạt động. Không suy luận rằng mọi header hoặc hành vi ACK có thể chuyển nguyên trạng qua tất cả các hàng của bảng.
+Artemis can support multiple protocols, yet **enabled acceptor protocols, broker version, client libraries, and destination mode** decide which scenarios work. Never assume every header or ACK behavior passes unchanged across all rows of this table.
 
-## 3. Payload: thứ dễ đọc nhất cũng dễ hiểu nhầm nhất
+## 3. Payloads: The Easiest Thing to Read, and the Easiest to Misinterpret
 
-### 3.1. Text, bytes, map và object không tương đương nhau
+### 3.1. Text, Bytes, Map, and Object Are Not Equivalent
 
-| Kiểu ở một JMS producer | Mục đích | Khi qua client khác giao thức |
+| Type on a JMS Producer | Purpose | When Read by a Different-Protocol Client |
 |---|---|---|
-| `TextMessage` | Chuỗi ký tự, thường chứa JSON/XML/text | Có thể hiện thành AMQP value hoặc representation có thông tin kiểu; STOMP/MQTT thấy body bytes và phải biết encoding. **Không mặc định giữ nguyên Java message class.** |
-| `BytesMessage` | Dữ liệu nhị phân | Phù hợp để chuyển payload bytes, nhưng bên nhận phải biết encoding, schema và kích thước. STOMP cần xử lý `content-length` nếu body có byte NUL. |
-| `MapMessage` | Tập key/value với các kiểu JMS hỗ trợ | AMQP có map/value riêng nhưng cách chuyển đổi và kiểu số có thể phụ thuộc provider. STOMP/MQTT không có một kiểu MapMessage tương đương theo giao thức. |
-| `ObjectMessage` | Đối tượng Java được serialize | **Không thích hợp làm hợp đồng xuyên giao thức**: phụ thuộc class, serializer, compatibility và rủi ro bảo mật deserialization. |
-| `StreamMessage` | Chuỗi giá trị tuần tự có kiểu | Không có cách biểu diễn tương đương tự nhiên trên mọi giao thức; cần chuyển thành schema payload cụ thể. |
+| `TextMessage` | Character string, often JSON/XML/text | May appear as an AMQP value or typed representation; STOMP/MQTT see raw body bytes and must know the encoding. **Java message class is not guaranteed to survive.** |
+| `BytesMessage` | Binary data | Suitable for byte payloads, though receivers must know encoding, schema, and length. STOMP needs `content-length` if bodies contain NUL bytes. |
+| `MapMessage` | Key/value pairs with JMS-supported types | AMQP has its own map/value types, though conversion and numeric types can be provider-dependent. STOMP/MQTT have no protocol-level `MapMessage` equivalent. |
+| `ObjectMessage` | Serialized Java object | **Unsuitable for cross-protocol contracts**: coupled to classes, serializers, compatibility, and deserialization security risks. |
+| `StreamMessage` | Sequential typed value stream | No natural cross-protocol representation; convert to an explicit payload schema instead. |
 
-Trường hợp message JMS dạng `TextMessage` được chuyển qua AMQP không đồng nghĩa lúc dùng một AMQP client thuần bạn sẽ luôn nhận một `amqp-value<string>` giống nhau. Mapping cụ thể do provider và phiên bản quyết định. Với Qpid JMS, provider có thể ánh xạ dữ liệu vào đối tượng JMS; một AMQP client thuần lại nhìn thấy cấu trúc AMQP khác. Khi tính portability, **kiểm tra bytes và nội dung đã giải mã**, không đoán từ tên class của producer.
+A `TextMessage` transferred over AMQP does not guarantee a pure AMQP client always sees the exact same `amqp-value<string>` representation. Exact mapping is decided by provider and version. With Qpid JMS, the provider maps data back into JMS objects; a native AMQP client inspects the underlying AMQP structure directly. For portability, **inspect actual bytes and decoded content** rather than guessing from the producer's Java class name.
 
-### 3.2. Hợp đồng khuyến nghị cho dữ liệu liên giao thức
+### 3.2. Recommended Contract for Cross-Protocol Data
 
-Với sự kiện nghiệp vụ, ưu tiên **payload JSON UTF-8 có schema** và chỉ dùng một tập nhỏ metadata ổn định:
+For business events, prefer a **schema-defined UTF-8 JSON payload** with only a small set of stable metadata:
 
 ~~~json
 {
@@ -94,106 +94,106 @@ Với sự kiện nghiệp vụ, ưu tiên **payload JSON UTF-8 có schema** và
 }
 ~~~
 
-Điều kiện để payload thực sự portable:
+Conditions for truly portable payloads:
 
-- Bên phát và bên nhận thống nhất **UTF-8**, schema và ý nghĩa đơn vị (ví dụ `amount` là đồng tiền nguyên, không nhầm đơn vị nhỏ nhất với giá trị thập phân).
-- `schemaVersion` giúp consumer từ chối hoặc xử lý phù hợp khi schema thay đổi; không dựa vào version của client JMS.
-- `eventId` nằm **trong payload** để làm khóa idempotency cho mọi protocol; nếu cũng đưa vào message property thì hai nơi phải đồng nhất.
-- Không chứa object Java serialize, class name hay thông tin đăng nhập trong body.
-- `content-type: application/json` là thông tin hữu ích **nếu client và broker truyền tải được**; vẫn phải kiểm tra payload đúng là JSON UTF-8 ở bên nhận.
-- Trường hợp payload lớn, cần kiểm thử giới hạn frame/message và chiến lược large-message/paging của từng giao thức. Một wire format có thể không giữ mọi metadata kiểu của wire format khác.
+- Producer and consumer agree on **UTF-8**, schema, and units (e.g., `amount` in whole currency units, not confusing minor units with decimals).
+- `schemaVersion` lets consumers reject or adapt cleanly when schemas evolve; do not rely on JMS client versions.
+- `eventId` lives **inside the payload** as the universal idempotency key across protocols; if also duplicated into a message property, both must match.
+- Never put Java-serialized objects, class names, or credentials in the body.
+- `content-type: application/json` is helpful **when client and broker preserve it**; receivers should still validate UTF-8 JSON directly.
+- For large payloads, test frame/message size limits and each protocol's large-message/paging strategy. One wire format may drop typed metadata preserved by another.
 
-### 3.3. “Số 1500” là bẫy mapping thường gặp
+### 3.3. "The Number 1500" Is a Classic Mapping Trap
 
-Ở Java JMS:
+In Java JMS:
 
 ~~~java
 message.setIntProperty("amount", 1500);        // Integer
 message.setStringProperty("currency", "VND"); // String
 ~~~
 
-Ở STOMP, **header có giá trị dạng chuỗi**. Một sender STOMP có thể gửi:
+In STOMP, **headers have string values**. A STOMP sender might emit:
 
 ~~~text
 amount:1500
 currency:VND
 ~~~
 
-Khi broker chuyển thông tin đó thành message properties, không được **mặc định** `amount` sẽ thành JMS `int`. JMS selector:
+When the broker converts those into message properties, do **not assume** `amount` becomes a JMS `int`. A JMS selector:
 
 ~~~sql
 amount >= 1000
 ~~~
 
-đòi hỏi toán hạng có kiểu phù hợp; nếu `amount` thực sự là chuỗi `"1500"` thì so sánh số **không tự nhiên có cùng ngữ nghĩa**. Tránh dựa vào cơ chế auto-conversion đặc thù broker để bảo đảm tương thích lâu dài.
+requires operands of matching types; if `amount` is actually the string `"1500"`, numeric comparison **does not automatically retain the same semantics**. Avoid relying on broker-specific auto-conversion for long-term compatibility.
 
-**Quy tắc:** Các trường dùng để lọc/routing cần quy định **kiểu property**, cách đưa vào protocol khác và test selector xuyên giao thức. Nếu có nhiều client không quản lý được kiểu header, hãy dựa trên **payload schema và consumer validation**, hoặc dùng thuộc tính chuỗi có ý nghĩa cố định, ví dụ `eventType = 'OrderCreated'`.
+**Rule:** Any field used for filtering/routing needs an explicit **property type**, cross-protocol serialization rule, and cross-protocol selector tests. If some clients cannot control header types, rely on **payload schema and consumer validation**, or use fixed-meaning string properties such as `eventType = 'OrderCreated'`.
 
-## 4. Header và identifier: những thứ trông giống nhau nhưng khác phạm vi
+## 4. Headers and Identifiers: Things That Look Alike Yet Have Different Scopes
 
-Message metadata chia thành:
+Message metadata falls into two groups:
 
-- **Application metadata:** `eventId`, `traceId`, `eventType`, `schemaVersion` do ứng dụng định nghĩa. Nên giữ khóa chính ổn định trong payload, rồi bổ sung property nếu cần selector.
-- **Provider/protocol metadata:** ID do broker sinh, priority, destination, TTL/expiration, delivery count, ACK token, packet identifier… có thể đổi dạng khi chuyển giao thức.
+- **Application metadata:** `eventId`, `traceId`, `eventType`, `schemaVersion` defined by the application. Keep primary keys stable inside the payload, adding properties only where selectors need them.
+- **Provider/protocol metadata:** broker-generated IDs, priority, destination, TTL/expiration, delivery count, ACK tokens, packet identifiers… which can change format when crossing protocols.
 
-### 4.1. Ma trận đối chiếu header
+### 4.1. Header Comparison Matrix
 
-| Ý nghĩa | JMS/Artemis Core (thông qua JMS API) | AMQP 1.0 | STOMP | MQTT |
+| Meaning | JMS/Artemis Core (via JMS API) | AMQP 1.0 | STOMP | MQTT |
 |---|---|---|---|---|
-| Định danh nghiệp vụ | `eventId` dưới dạng JMS property | `application-properties["eventId"]` nếu mapping phù hợp | Custom header `eventId` kiểu chuỗi | Trong payload; MQTT 5 có user properties nhưng không phải bản sao JMS property bảo đảm |
-| ID message do provider tạo | `JMSMessageID` | `properties.message-id` có thể có nhiều kiểu AMQP | `message-id` của MESSAGE frame | Packet Identifier (nếu QoS cần) có phạm vi trao đổi MQTT, **không phải eventId** |
-| Correlation | `JMSCorrelationID` | `properties.correlation-id`, có thể không phải chuỗi | Custom header, cách map phụ thuộc provider | MQTT 5 có `Correlation Data` dạng bytes; MQTT 3.1.1 không có trường tương đương |
-| Điểm trả lời | `JMSReplyTo` là Destination | `properties.reply-to`, định dạng địa chỉ AMQP | Thường phải định nghĩa header ứng dụng hoặc convention riêng | MQTT 5 `Response Topic`, không mặc định giống JMSReplyTo |
-| Độ ưu tiên | `JMSPriority` (0–9) | `header.priority` | Custom/provider-specific header nếu hỗ trợ | Không có header priority tương đương chuẩn |
-| Hạn sử dụng | `JMSExpiration` / TTL | `ttl` hoặc `absolute-expiry-time` | Header thời hạn phụ thuộc broker, không chuẩn hóa thành JMS TTL mọi nơi | MQTT 5 có Message Expiry Interval; MQTT 3.1.1 không |
-| Loại nội dung | JMS class + property ứng dụng nếu đặt | `content-type`, `body section` | `content-type` và `content-length` | Payload bytes; MQTT 5 có Content Type và Payload Format Indicator |
-| Lần giao lại | `JMSRedelivered`, `JMSXDeliveryCount` nếu được hỗ trợ | Delivery state/count theo AMQP mapping và broker | Có thể có redelivery metadata theo broker; không phải header portable chung | `DUP` báo retransmission theo giao thức; **không phải số lần xử lý nghiệp vụ** |
+| Business identifier | `eventId` as a JMS property | `application-properties["eventId"]` if mapped | String custom header `eventId` | In payload; MQTT 5 adds User Properties, not guaranteed 1:1 with JMS properties |
+| Provider-generated message ID | `JMSMessageID` | `properties.message-id`, may take several AMQP types | `message-id` of `MESSAGE` frame | Packet Identifier (for QoS flows), scoped to MQTT exchange—**not `eventId`** |
+| Correlation | `JMSCorrelationID` | `properties.correlation-id`, not necessarily a string | Custom header, mapping depends on provider | MQTT 5 has byte `Correlation Data`; MQTT 3.1.1 has no equivalent |
+| Reply address | `JMSReplyTo` as a `Destination` | `properties.reply-to`, AMQP address format | Usually requires app header or convention | MQTT 5 `Response Topic`, does not automatically equal `JMSReplyTo` |
+| Priority | `JMSPriority` (0–9) | `header.priority` | Custom/provider-specific header if supported | No standard priority header equivalent |
+| Expiration | `JMSExpiration` / TTL | `ttl` or `absolute-expiry-time` | Broker-dependent header; not universally normalized to JMS TTL | MQTT 5 Message Expiry Interval; none in MQTT 3.1.1 |
+| Content type | JMS class + optional app property | `content-type`, `body section` | `content-type` and `content-length` | Byte payload; MQTT 5 adds Content Type and Payload Format Indicator |
+| Redelivery | `JMSRedelivered`, `JMSXDeliveryCount` if supported | Delivery state/count per AMQP mapping and broker | Optional broker redelivery metadata; not portable across brokers | `DUP` signals protocol retransmission; **not business attempt count** |
 
-Các cột **không phải quy tắc chuyển đổi 1:1**. Ví dụ AMQP `message-id` có thể là UUID hoặc unsigned long, còn `JMSMessageID` thường được JMS provider biểu diễn thành chuỗi riêng. Khi đổi qua client/protocol, việc so sánh trực tiếp hai ID có thể thất bại dù chúng đại diện cùng một message logic.
+Columns are **not 1:1 conversion rules**. For example, AMQP `message-id` may be a UUID or unsigned long, while `JMSMessageID` is typically formatted as a provider-specific string. Across clients/protocols, comparing those two IDs directly can fail even for the exact same logical message.
 
-### 4.2. Không dùng provider message ID làm khóa chống trùng
+### 4.2. Never Use Provider Message IDs as Deduplication Keys
 
-Giả sử một message có:
+Suppose a message carries:
 
 ~~~text
-JMSMessageID = ID:brokerA-...   (do provider đặt)
-eventId      = evt-1042         (do ứng dụng đặt)
-traceId      = trace-801        (do ứng dụng đặt)
+JMSMessageID = ID:brokerA-...   (set by provider)
+eventId      = evt-1042         (set by application)
+traceId      = trace-801        (set by application)
 ~~~
 
-Sau khi bridge, replay hoặc chuyển giao thức, provider ID có thể khác hoặc không được thể hiện theo cùng cú pháp. Khóa idempotency nên dựa trên **`eventId` do domain cấp ổn định**, không phải `message-id`, `JMSMessageID` hay MQTT Packet Identifier.
+After bridging, replay, or protocol translation, provider IDs can change or format differently. Idempotency keys must rely on a **stable domain-issued `eventId`**, never `message-id`, `JMSMessageID`, or MQTT Packet Identifier.
 
-Tương tự, **`traceId` để theo dõi** và **`correlationId` cho request/reply** có thể có chức năng khác nhau. Nếu cần truy vết xuyên Core/AMQP/STOMP/MQTT, đưa `traceId` vào payload hoặc application metadata do các bên đã thỏa thuận, thay vì chỉ trông chờ `JMSCorrelationID` được mọi protocol tự tái tạo đúng.
+Likewise, **`traceId` for tracing** and **`correlationId` for request/reply** can serve different purposes. To trace across Core/AMQP/STOMP/MQTT, put `traceId` in the payload or an agreed application metadata field rather than expecting every protocol to reconstruct `JMSCorrelationID` identically.
 
-### 4.3. Header STOMP, MQTT phải kiểm tra theo phiên bản
+### 4.3. Check STOMP and MQTT Headers by Version
 
-- STOMP frame có cú pháp header dạng văn bản, giữa header và body là dòng trống, kết thúc frame bằng byte NUL; nếu có `content-length`, parser phải tuân theo độ dài để không nhầm byte NUL trong payload thành kết thúc.
-- STOMP 1.2 dùng giá trị ở **`ack` header của MESSAGE frame** làm token cho header `id` trong frame ACK/NACK. Đừng thay bằng `message-id` theo thói quen từ các phiên bản cũ.
-- MQTT 3.1.1 không có User Properties; MQTT 5 có thêm User Properties, Content Type, Correlation Data và Message Expiry, nhưng mức hỗ trợ cần kiểm tra ở **broker/client/phiên bản**. Không giả định broker Artemis tự ánh xạ mọi user property của MQTT 5 thành JMS property cùng tên.
-- Khi dùng OpenWire từ ActiveMQ Classic client tới Artemis, những kiểu đặc thù như `ObjectMessage` và thuộc tính của ActiveMQ Classic cần kiểm thử riêng; khả năng đọc một JMS property không đồng nghĩa mọi extension của Classic tồn tại trên AMQP, STOMP hay MQTT.
+- STOMP frames use text headers followed by a blank line, body, and NUL terminator; when `content-length` is present, parsers must read exact byte length so embedded NUL bytes do not prematurely end the frame.
+- STOMP 1.2 uses the **`ack` header from the `MESSAGE` frame** as the `id` token in `ACK`/`NACK` frames. Do not substitute `message-id` out of habit from older versions.
+- MQTT 3.1.1 lacks User Properties; MQTT 5 adds User Properties, Content Type, Correlation Data, and Message Expiry, though actual support must be checked per **broker/client/version**. Do not assume Artemis maps every MQTT 5 user property into an identically named JMS property automatically.
+- When using OpenWire from an ActiveMQ Classic client to Artemis, test Classic-specific constructs like `ObjectMessage` and Classic properties individually; reading a JMS property over OpenWire does not mean every Classic extension exists in AMQP, STOMP, or MQTT.
 
-## 5. ACK/settlement: khác nhau về thao tác, cùng một câu hỏi nghiệp vụ
+## 5. ACK/Settlement: Different Mechanics, Same Business Question
 
-**Acknowledgment của transport xác nhận việc giao/nhận message theo quy tắc của provider. Nó không có nghĩa đơn hàng đã giao, email đã gửi hoặc transaction DB đã commit.**
+**Transport acknowledgment confirms message transfer according to provider rules. It does not mean an order shipped, an email went out, or a DB transaction committed.**
 
-### 5.1. So sánh theo giao thức
+### 5.1. Protocol-by-Protocol Comparison
 
-| Cơ chế | Khi nào message có thể được xác nhận? | Cách biểu đạt | Điểm cần thận trọng |
+| Mechanism | When Can the Message Be Confirmed? | How It Is Expressed | Caution |
 |---|---|---|---|
-| JMS `AUTO_ACKNOWLEDGE` | Provider xác nhận theo semantics nhận đồng bộ hoặc callback thành công | JMS provider phát ACK qua Core/OpenWire/AMQP | Nếu code nhận rồi thực hiện side effect sau đó, message có thể đã được ACK trước khi nghiệp vụ hoàn tất |
-| JMS `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `message.acknowledge()` | ACK của JMS provider | Theo JMS, một lệnh acknowledge có thể xác nhận **mọi message đã nhận trong cùng session**; không mặc định ACK riêng một message |
-| JMS transacted session | Ứng dụng gọi `session.commit()` hoặc `context.commit()` | Commit JMS transaction | `rollback()` cho phép redelivery; **không nguyên tử với DB/HTTP bên ngoài** nếu chưa có cơ chế phối hợp |
-| AMQP 1.0 | Receiver đưa ra delivery outcome và settlement | `accepted`, `released`, `rejected`, `modified`… | `accepted` có ý nghĩa ở cấp delivery; mapping và settlement mode quyết định thời điểm broker ghi nhận |
-| STOMP `ack:auto` | Server/client xử lý theo cơ chế tự xác nhận của subscription | Không cần ACK frame riêng | Không dùng khi nghiệp vụ cần quyết định ACK sau khi commit |
-| STOMP `ack:client` | Client gửi ACK có thể xác nhận **tích lũy** các message đến vị trí đó trên subscription | `ACK` frame | Không nhầm với xác nhận riêng từng message |
-| STOMP `ack:client-individual` | Client gửi ACK cho đúng delivery token | `ACK` frame, STOMP 1.2 dùng `id=<ack token>` | Phù hợp demo manual ACK; cần xử lý NACK, disconnect, redelivery |
-| MQTT QoS 0 | Không có handshake bảo đảm nhận ở lớp MQTT | PUBLISH QoS 0 | Có thể mất trên đường truyền; không có PUBACK |
-| MQTT QoS 1 | Bên gửi/nhận hoàn thành bước giao theo handshake MQTT | PUBLISH/PUBACK | Có thể có retransmission/duplicate; PUBACK **không nói consumer khác đã xử lý DB** |
-| MQTT QoS 2 | Handshake bảo đảm exactly-once delivery theo phạm vi MQTT protocol exchange | PUBLISH/PUBREC/PUBREL/PUBCOMP | Không mở rộng thành exactly-once **đầu-cuối xuyên JMS/DB** |
+| JMS `AUTO_ACKNOWLEDGE` | Provider confirms per synchronous receive or listener callback return | JMS provider emits ACK over Core/OpenWire/AMQP | If code receives first and runs side effects asynchronously, message may already be ACKed prematurely |
+| JMS `CLIENT_ACKNOWLEDGE` | Application calls `message.acknowledge()` | JMS provider ACK | Per JMS spec, one `acknowledge()` can confirm **all messages received on that session**, not just one |
+| JMS transacted session | Application calls `session.commit()` or `context.commit()` | Commit JMS transaction | `rollback()` triggers redelivery; **not atomic with external DB/HTTP** without coordination |
+| AMQP 1.0 | Receiver supplies delivery outcome and settlement | `accepted`, `released`, `rejected`, `modified`… | `accepted` applies at delivery level; mapping and settlement mode decide when broker records it |
+| STOMP `ack:auto` | Server/client uses subscription auto-ack | No separate `ACK` frame needed | Unsuitable when business logic must commit before confirming |
+| STOMP `ack:client` | Client `ACK` can confirm **cumulatively** up to that message on the subscription | `ACK` frame | Do not mistake for per-message acknowledgment |
+| STOMP `ack:client-individual` | Client `ACK` confirms a specific delivery token | `ACK` frame; STOMP 1.2 uses `id=<ack token>` | Fits manual-ACK patterns; must handle NACK, disconnects, redelivery |
+| MQTT QoS 0 | No MQTT-layer delivery confirmation handshake | QoS 0 `PUBLISH` | Can be lost in transit; no `PUBACK` |
+| MQTT QoS 1 | Sender/receiver finish QoS 1 MQTT handshake | `PUBLISH`/`PUBACK` | Retransmissions/duplicates possible; `PUBACK` **does not mean another consumer updated DB** |
+| MQTT QoS 2 | Handshake guarantees protocol-level exactly-once delivery within MQTT exchange | `PUBLISH`/`PUBREC`/`PUBREL`/`PUBCOMP` | Does not extend to **end-to-end exactly-once across JMS/DB** |
 
-AMQP 1.0 còn phân biệt **delivery outcome** và **settlement**. Receiver có thể xử lý delivery ở các trạng thái chưa settled trước khi broker quyết định cuối cùng. Nếu dùng **Qpid JMS**, ứng dụng gọi `JMSContext.commit()` nhưng thư viện thực hiện thao tác AMQP dưới lớp API; nếu dùng AMQP native, ứng dụng phải quản lý disposition/settlement trực tiếp. Không tự áp dụng cách ACK của JMS vào một client AMQP native.
+AMQP 1.0 also separates **delivery outcome** from **settlement**. A receiver can keep deliveries unsettled while processing before finalizing settlement. With **Qpid JMS**, code calls `JMSContext.commit()` while the library manages AMQP operations underneath; with native AMQP, code manages disposition/settlement directly. Never apply JMS ACK assumptions blindly to a native AMQP client.
 
-### 5.2. Ba ranh giới gây duplicate
+### 5.2. Three Boundaries Where Duplicates Arise
 
 ~~~mermaid
 sequenceDiagram
@@ -201,51 +201,51 @@ sequenceDiagram
     participant B as Artemis queue
     participant C as STOMP/AMQP Consumer
     participant D as Business DB
-    P->>B: Gửi eventId=evt-1042
-    B-->>P: Send/commit thành công
-    B->>C: Giao message
-    C->>D: Ghi nghiệp vụ với eventId
-    D-->>C: DB commit thành công
-    Note over C: Tiến trình chết trước ACK/disposition
-    B->>C: Redelivery cho consumer phù hợp
-    C->>D: Kiểm tra eventId đã xử lý
-    D-->>C: Không làm lại side effect
+    P->>B: Send eventId=evt-1042
+    B-->>P: Send/commit succeeded
+    B->>C: Deliver message
+    C->>D: Write business state with eventId
+    D-->>C: DB commit succeeded
+    Note over C: Process dies before ACK/disposition
+    B->>C: Redeliver to eligible consumer
+    C->>D: Check eventId already processed
+    D-->>C: Skip repeating side effect
     C->>B: ACK/accepted/commit
 ~~~
 
-Có ba điểm có thể sai:
+Three failure points:
 
-1. Producer gửi đi nhưng không biết chắc broker đã nhận vì kết nối đứt đúng lúc xác nhận: ứng dụng có thể **gửi lại cùng eventId**.
-2. Broker đã giao message nhưng consumer mất kết nối trước ACK: broker có thể **giao lại** sau timeout/rollback.
-3. DB hoặc HTTP side effect thành công nhưng consumer chưa kịp ACK: nếu không idempotent, tác động có thể **lặp** khi redelivery.
+1. Producer sends and loses connection right during confirmation: unsure whether the broker received it, the app may **resend with the same `eventId`**.
+2. Broker delivered the message, yet consumer disconnects before ACKing: broker may **redeliver** after timeout/rollback.
+3. DB or HTTP side effect succeeded, yet consumer died before ACKing: without idempotency, redelivery **repeats** the side effect.
 
-Điều kiện an toàn thường dùng là **at-least-once delivery + idempotent handler**:
+The standard safety pattern is **at-least-once delivery + idempotent handler**:
 
 ~~~sql
 BEGIN;
 
--- Cần unique constraint trên (consumer_name, event_id).
+-- Requires a unique constraint on (consumer_name, event_id).
 INSERT INTO processed_messages (consumer_name, event_id)
 VALUES ('fulfillment', 'evt-1042');
 
--- Cập nhật dữ liệu nghiệp vụ trong cùng transaction DB.
+-- Update business state inside the same DB transaction.
 UPDATE orders SET state = 'READY_FOR_SHIPPING'
 WHERE order_id = 'ORD-1042' AND state = 'PAID';
 
 COMMIT;
 ~~~
 
-Trong code thật, phải xử lý lỗi vi phạm unique constraint như trường hợp “đã xử lý” và tránh phát lại side effect. Khi DB commit xong, consumer mới ACK. Đối với email/API bên ngoài, cần cơ chế idempotency của downstream hoặc outbox cho việc phát lệnh bên ngoài; ví dụ SQL trên **không biến HTTP thành một phần của DB transaction**.
+In real code, treat unique-constraint violations as "already processed" and skip repeating side effects. Once the DB transaction commits, the consumer ACKs. For external emails/APIs, pair downstream idempotency keys with an outbox for external dispatch; the SQL pattern above **does not pull HTTP calls into the DB transaction**.
 
-## 6. Cấu hình broker Artemis cho kịch bản liên giao thức
+## 6. Configuring the Artemis Broker for Cross-Protocol Testing
 
-Để kiểm chứng rõ ràng, dùng **một anycast queue** `interop.orders` được khai báo tường minh. Khi ấy cả producer JMS Core và consumer AMQP/STOMP sẽ truy cập cùng queue theo tên giống nhau. Tránh trộn queue/topic, auto-created subscriptions và routing multicast trong phép thử đầu tiên.
+To verify cleanly, use **one explicitly declared anycast queue** `interop.orders`. Both the JMS Core producer and AMQP/STOMP consumers then address the same queue by name. Avoid mixing queues/topics, auto-created subscriptions, and multicast routing in your first experiment.
 
-**Điều kiện:** một broker Artemis instance đã được tạo, có JDK phù hợp, user/password cho phép gửi và nhận ở `interop.orders`. Các đoạn XML dưới là **mảnh cấu hình đặt trong section có sẵn của `ARTEMIS_INSTANCE/etc/broker.xml`**; không thay toàn bộ file, không tạo thêm section trùng. Dừng broker và restart sau khi chỉnh trong lab.
+**Prerequisites:** an initialized Artemis broker instance, compatible JDK, and user/password with send and receive rights on `interop.orders`. The XML snippets below are **fragments placed inside existing sections of `ARTEMIS_INSTANCE/etc/broker.xml`**; do not replace the whole file or duplicate sections. Stop and restart the broker after editing in the lab.
 
-### 6.1. Acceptor theo giao thức
+### 6.1. Per-Protocol Acceptors
 
-Trong `<acceptors>` đã có, cấu hình hoặc điều chỉnh các acceptor:
+Inside existing `<acceptors>`, configure or adjust the acceptors:
 
 ~~~xml
 <acceptor name="lab-core">
@@ -262,16 +262,16 @@ Trong `<acceptors>` đã có, cấu hình hoặc điều chỉnh các acceptor:
 </acceptor>
 ~~~
 
-- `61616`: Artemis Core/JMS client trong lab.
-- `5672`: AMQP 1.0 client (ví dụ Qpid JMS).
+- `61616`: Artemis Core/JMS client in the lab.
+- `5672`: AMQP 1.0 client (e.g., Qpid JMS).
 - `61613`: STOMP client.
-- `1883`: MQTT client nếu bạn thực hành phần tùy chọn.
+- `1883`: MQTT client if running the optional MQTT exercise.
 
-Đây là **bốn cổng riêng** nhằm làm rõ protocol. Một số cấu hình Artemis sử dụng acceptor đa giao thức; không cần tạo bốn cổng nếu không có yêu cầu lab. Nếu instance đã dùng một cổng cho giao thức khác, sửa/thay cấu hình tương ứng để tránh `Address already in use`. Chỉ bind localhost để thử nghiệm; môi trường thật cần TLS, phân quyền và firewall. STOMP `login/passcode` qua TCP không mã hóa **không nên đưa qua mạng không tin cậy**.
+These are **four separate ports** to keep protocols unambiguous. Some Artemis setups use a multi-protocol acceptor; four ports are only needed for clarity in the lab. If your instance already binds one of these ports for another protocol, adjust accordingly to avoid `Address already in use`. Binding localhost is for local testing only; real environments require TLS, authorization, and firewalls. Never send plaintext STOMP `login/passcode` over untrusted networks.
 
-### 6.2. Address/queue dùng chung
+### 6.2. Shared Address/Queue
 
-Bên trong `<addresses>` hiện hữu:
+Inside existing `<addresses>`:
 
 ~~~xml
 <address name="interop.orders">
@@ -283,13 +283,13 @@ Bên trong `<addresses>` hiện hữu:
 </address>
 ~~~
 
-Queue này có **một backlog chung**. Mỗi message được consumer nhận/ACK thì không còn trong queue cho consumer khác. Muốn **mỗi loại dịch vụ đều nhận bản sao**, cần thiết kế multicast với queue/subscription độc lập; bài này dùng anycast chỉ để đo khác biệt kiểu dữ liệu, header và ACK trên cùng message.
+This queue holds **one shared backlog**. Once a consumer receives and ACKs a message, it is gone for other consumers. To deliver **a copy to every service type**, use multicast with separate queues/subscriptions; this lesson uses anycast solely to inspect data type, header, and ACK differences on the exact same message.
 
-Vì queue có tên trùng address và khai báo anycast rõ ràng, ví dụ Java và STOMP bên dưới đều dùng destination `interop.orders`. Tuy nhiên **prefix/mapping của STOMP hoặc AMQP có thể được cấu hình khác ở broker từng môi trường**; hãy đối chiếu console để chắc chắn cả hai đang trỏ tới **cùng queue vật lý**. Đừng kết luận chỉ từ việc tên destination giống nhau.
+Because the queue matches the address name and is explicitly anycast, both Java and STOMP examples below use destination `interop.orders`. However, **STOMP or AMQP prefixes/mappings may be configured differently in other broker environments**; verify in the console that both point to the **same physical queue**. Never assume so purely from matching destination strings.
 
-### 6.3. Quyền truy cập và retry
+### 6.3. Permissions and Retries
 
-Cấu hình user/role theo cơ chế bảo mật của instance. Với mục đích minh họa, trong section `<security-settings>` có thể cấp cho role lab:
+Configure users/roles per your instance's security setup. For illustration, inside `<security-settings>` you can grant the lab role:
 
 ~~~xml
 <security-setting match="interop.orders">
@@ -298,20 +298,20 @@ Cấu hình user/role theo cơ chế bảo mật của instance. Với mục đ�
 </security-setting>
 ~~~
 
-Role `interop-lab` phải tồn tại và được gán cho user của bạn. Nếu queue đã khai báo tường minh và không cần client tạo queue, thông thường không cấp quyền tạo/xóa queue chỉ để chạy lab. Khi cần test redelivery, cấu hình chính sách ở `<address-settings>` phù hợp, tránh vòng lặp retry nóng.
+Role `interop-lab` must exist and be assigned to your user. Because the queue is explicitly declared and clients do not create queues, you normally omit queue create/delete permissions in the lab. When testing redelivery, set reasonable retry policies under `<address-settings>` to avoid hot retry loops.
 
-Không đặt message type/selector theo cấu hình broker để “đoán” kiểu JSON; broker **không tự biết schema ứng dụng**. Thử nghiệm dưới đây sẽ kiểm tra representation thực tế ở từng client.
+Do not configure broker selectors or message-type hints expecting the broker to "parse" JSON schemas; the broker **has no knowledge of application schemas**. The experiments below inspect actual representations on each client.
 
-## 7. Thực hành A: Java Core/JMS producer gửi payload và metadata có kiểu
+## 7. Lab A: Java Core/JMS Producer Sending Typed Payload and Metadata
 
-### 7.1. Dependency
+### 7.1. Dependencies
 
-Ví dụ Java 17 dùng Jakarta Messaging (`jakarta.jms.*`) cùng Artemis Jakarta client tương thích broker. Trong `pom.xml` của project lab độc lập:
+Java 17 example using Jakarta Messaging (`jakarta.jms.*`) with a broker-compatible Artemis Jakarta client. In an isolated lab project `pom.xml`:
 
 ~~~xml
 <properties>
     <maven.compiler.release>17</maven.compiler.release>
-    <!-- Định nghĩa phiên bản Artemis client đã kiểm thử trong dự án. -->
+    <!-- Define the Artemis client version verified in your project. -->
     <artemis.version>2.57.0</artemis.version>
 </properties>
 <dependencies>
@@ -323,11 +323,11 @@ Ví dụ Java 17 dùng Jakarta Messaging (`jakarta.jms.*`) cùng Artemis Jakarta
 </dependencies>
 ~~~
 
-Phiên bản trên là **ví dụ cấu hình dependency**, cần kiểm tra với broker/JDK thực tế. Dự án dùng API `javax.jms.*` phải chọn client tương ứng; không trộn hai namespace.
+This version is an **example dependency coordinate**; align it with your broker/JDK. Projects using `javax.jms.*` must select matching `javax` client artifacts without mixing namespaces.
 
-### 7.2. Mã nguồn
+### 7.2. Source Code
 
-Lớp `CoreJmsPublisher` tạo message có **JSON body**, một property kiểu `int` và các property kiểu chuỗi. Nó cũng đặt `JMSCorrelationID` để so sánh xem client khác nhìn thấy gì.
+Class `CoreJmsPublisher` creates a message with a **JSON body**, an `int` property, and string properties. It also sets `JMSCorrelationID` to observe what other clients receive.
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -366,7 +366,7 @@ public final class CoreJmsPublisher {
             message.setStringProperty("eventType", "OrderCreated");
             message.setStringProperty("traceId", traceId);
             message.setStringProperty("payloadFormat", "application/json");
-            message.setIntProperty("amount", 1500); // Integer, không phải String.
+            message.setIntProperty("amount", 1500); // Integer, not String.
             message.setJMSCorrelationID(traceId);
 
             try {
@@ -389,24 +389,24 @@ public final class CoreJmsPublisher {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + name);
+            throw new IllegalStateException("Missing env var " + name);
         }
         return value;
     }
 }
 ~~~
 
-**Kết quả cần ghi:** `eventId` và `traceId` trong log producer; count queue tăng 1 khi chưa có consumer. Bởi vì producer dùng `SESSION_TRANSACTED`, message chỉ được coi là đã gửi hoàn tất sau `context.commit()` thành công. Nếu mạng đứt đúng lúc commit, kết quả có thể không xác định; khi retry phải **giữ cùng eventId cho cùng sự kiện**, không tự tạo eventId mới.
+**What to record:** `eventId` and `traceId` from producer logs; queue count increases by 1 with no consumers running. Because the producer uses `SESSION_TRANSACTED`, sending is only finalized once `context.commit()` succeeds. If the network drops right at commit, the outcome can be uncertain; on retry, **reuse the exact same `eventId` for the same event** instead of generating a new one.
 
-Trước mỗi lượt kiểm tra, hoặc dùng queue trống hoặc ghi lại `eventId` cụ thể để phân biệt message mới và cũ. **Không chạy nhiều consumer cùng lúc** khi đang so sánh một message: vì đây là anycast queue, consumer nào ACK trước thì message không còn cho consumer còn lại.
+Before each run, either start from an empty queue or note the specific `eventId` to tell new messages from old ones. **Never run multiple consumers concurrently** while comparing one message: since this is an anycast queue, whichever consumer ACKs first removes it for the others.
 
-## 8. Thực hành B: nhận cùng message bằng AMQP 1.0 qua Qpid JMS
+## 8. Lab B: Receiving the Same Message Over AMQP 1.0 via Qpid JMS
 
-Đây là phép thử rất hữu ích: **API Java vẫn là Jakarta JMS**, nhưng giao thức kết nối đã đổi từ **Artemis Core** sang **AMQP 1.0**.
+This is a revealing test: **the Java API stays Jakarta JMS**, while the wire protocol switches from **Artemis Core** to **AMQP 1.0**.
 
-### 8.1. Dependency và URL
+### 8.1. Dependency and URL
 
-Dùng provider Qpid JMS dòng **Jakarta-compatible** (kiểm tra phiên bản được chọn). Khai báo một dependency trong dự án nhận:
+Use a **Jakarta-compatible** Qpid JMS provider (verify your chosen version). Declare it in the receiver project:
 
 ~~~xml
 <dependency>
@@ -416,9 +416,9 @@ Dùng provider Qpid JMS dòng **Jakarta-compatible** (kiểm tra phiên bản đ
 </dependency>
 ~~~
 
-Định nghĩa `qpid.jms.version` bằng **bản Qpid JMS đã xác nhận dùng `jakarta.jms.*`**; các bản client cũ có thể dùng `javax.jms.*`. URL AMQP sử dụng cổng `5672`, không phải cổng Core `61616` trong bài lab.
+Set `qpid.jms.version` to a **Qpid JMS version confirmed to implement `jakarta.jms.*`**; older versions use `javax.jms.*`. The AMQP URL targets port `5672`, not the Core port `61616` used in the lab.
 
-### 8.2. Mã nhận bằng AMQP/JMS
+### 8.2. AMQP/JMS Receiver Code
 
 ~~~java
 import jakarta.jms.BytesMessage;
@@ -444,7 +444,7 @@ public final class AmqpJmsReceiver {
             Queue queue = context.createQueue("interop.orders");
             Message message = context.createConsumer(queue).receive(8000);
             if (message == null) {
-                System.out.println("Không có message trong 8 giây.");
+                System.out.println("No message within 8 seconds.");
                 return;
             }
 
@@ -478,10 +478,10 @@ public final class AmqpJmsReceiver {
                         new String(buffer, StandardCharsets.UTF_8));
                 } else {
                     System.out.println(
-                        "Kiểu JMS message khác, cần mapping theo provider.");
+                        "Other JMS message type; check provider mapping.");
                 }
 
-                // Trong ứng dụng thật: validate schema, xử lý idempotent.
+                // Real apps: validate schema, process idempotently.
                 context.commit();
                 System.out.println("AMQP/JMS transaction committed.");
             } catch (Exception error) {
@@ -494,26 +494,26 @@ public final class AmqpJmsReceiver {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + name);
+            throw new IllegalStateException("Missing env var " + name);
         }
         return value;
     }
 }
 ~~~
 
-**Điểm quan sát quan trọng:** `eventId` trong JSON và property ứng dụng phải cùng giá trị. Kiểm tra kiểu của `amount` bằng `getObjectProperty()` thay vì chỉ in giá trị. Lưu lại `JMSMessageID` và `JMSCorrelationID` bên nhận để đối chiếu, **không giả định chuỗi ID giống hệt producer**: provider có thể map field AMQP khác so với JMS Core.
+**Key observations:** `eventId` in the JSON body and the application property must match. Inspect `amount`'s runtime type via `getObjectProperty()` instead of just printing it. Record `JMSMessageID` and `JMSCorrelationID` on the receiver to compare, **without assuming identical string formatting to the producer**: providers can map AMQP fields differently from JMS Core.
 
-Code kiểm tra `TextMessage` và `BytesMessage` vì kiểu JMS nhận được phụ thuộc mapping của broker/provider. Đừng ngầm ép mọi message nhận qua AMQP thành `TextMessage`; ứng dụng production cần một hợp đồng content-type/body rõ ràng và xử lý mismatch có kiểm soát.
+The code handles both `TextMessage` and `BytesMessage` because the received JMS class depends on broker/provider mapping. Never blindly cast every AMQP-received message to `TextMessage`; production apps need an explicit content-type/body contract and controlled mismatch handling.
 
-**Về transaction:** `context.commit()` ở ứng dụng Qpid JMS đi qua AMQP provider. Một client AMQP native không có JMS transaction API sẽ phải tự quản lý delivery outcome, settlement hoặc AMQP transactions nếu giao thức/provider hỗ trợ. Hai ứng dụng không “dùng chung một transaction” chỉ vì cùng tiêu thụ một queue.
+**About transactions:** `context.commit()` in Qpid JMS goes through the AMQP provider. A native AMQP client lacking a JMS transaction API must manage delivery outcomes, settlement, or AMQP transactions directly if supported. Two applications do not "share one transaction" merely because they access the same queue.
 
-## 9. Thực hành C: STOMP 1.2 manual ACK trên cùng queue
+## 9. Lab C: STOMP 1.2 Manual ACK on the Same Queue
 
-Bài này dùng Java standard library mở kết nối TCP thô để thấy chính xác frame STOMP. Đây là **client tối giản cho payload UTF-8 không chứa byte NUL**, không phải STOMP parser đủ chức năng. Nếu dùng trong production, nên chọn thư viện STOMP quản lý chuẩn escaping, `content-length`, heartbeat và reconnect.
+This section opens a raw TCP socket with the Java standard library to inspect exact STOMP frames. It is a **minimal client for UTF-8 payloads without NUL bytes**, not a full STOMP parser. In production, use a compliant STOMP library handling escaping, `content-length`, heartbeats, and reconnects.
 
-### 9.1. Trao đổi frame trên wire
+### 9.1. Wire Frame Exchange
 
-Client gửi:
+Client sends:
 
 ~~~text
 CONNECT
@@ -525,7 +525,7 @@ passcode:<password>
 \0
 ~~~
 
-Sau khi nhận `CONNECTED`, client subscribe vào queue:
+After receiving `CONNECTED`, client subscribes to the queue:
 
 ~~~text
 SUBSCRIBE
@@ -536,7 +536,7 @@ ack:client-individual
 \0
 ~~~
 
-Broker gửi một frame tương tự:
+Broker delivers a frame like:
 
 ~~~text
 MESSAGE
@@ -549,7 +549,7 @@ eventId:evt-1042
 {"eventId":"evt-1042", "...":"..."}\0
 ~~~
 
-**Chú ý hai ID:** `message-id` là định danh message do server đưa ra trong MESSAGE frame; với **STOMP 1.2**, client phải dùng giá trị **`ack:...`** của MESSAGE frame cho `ACK id:...`:
+**Note the two IDs:** `message-id` is the server's message identifier in the `MESSAGE` frame; in **STOMP 1.2**, the client must pass the **`ack:...`** header value from `MESSAGE` into `ACK id:...`:
 
 ~~~text
 ACK
@@ -559,13 +559,13 @@ receipt:ack-1
 \0
 ~~~
 
-Broker có thể gửi `RECEIPT` ứng với `ack-1`; receipt xác nhận server đã xử lý frame ở cấp STOMP. Nó **không** chứng minh hiệu ứng nghiệp vụ bên ngoài broker đã commit.
+The broker can return a `RECEIPT` for `ack-1`; a receipt confirms the server processed the frame at the STOMP layer. It **does not** prove external business effects outside the broker have committed.
 
-Ký hiệu `\0` trong ví dụ là **một byte NUL thực tế (0x00)**, không phải hai ký tự backslash và số 0. Khi viết client, phải gửi byte này ở cuối frame.
+`\0` in these examples denotes an **actual NUL byte (`0x00`)**, not the two characters backslash and zero. Clients must write that byte at the end of each frame.
 
-### 9.2. Java STOMP client tối giản
+### 9.2. Minimal Java STOMP Client
 
-Chạy sau khi publish một message mới, lúc queue chưa có consumer nào khác:
+Run after publishing a new message while no other consumer is active on the queue:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -586,7 +586,7 @@ public final class StompManualAckReceiver {
             InputStream input = socket.getInputStream();
             OutputStream output = socket.getOutputStream();
 
-            // Demo chỉ dành cho credentials đơn giản không chứa CR/LF.
+            // Demo only: assumes simple credentials with no CR/LF.
             send(output,
                 "CONNECT\naccept-version:1.2\nhost:localhost"
                 + "\nlogin:" + user
@@ -595,7 +595,7 @@ public final class StompManualAckReceiver {
             String connected = readTextFrame(input);
             if (!connected.startsWith("CONNECTED\n")) {
                 throw new IllegalStateException(
-                    "STOMP CONNECT thất bại: " + connected);
+                    "STOMP CONNECT failed: " + connected);
             }
 
             send(output,
@@ -606,7 +606,7 @@ public final class StompManualAckReceiver {
             String frame = readTextFrame(input);
             if (!frame.startsWith("MESSAGE\n")) {
                 throw new IllegalStateException(
-                    "Kỳ vọng MESSAGE: " + frame);
+                    "Expected MESSAGE: " + frame);
             }
 
             String ackToken = header(frame, "ack");
@@ -617,12 +617,12 @@ public final class StompManualAckReceiver {
             System.out.println("eventId header=" + eventId);
             System.out.println("JSON body=" + body);
 
-            // Production: parse JSON, validate schema và đảm bảo
-            // idempotency trước khi gửi ACK.
+            // Production: parse JSON, validate schema, and ensure
+            // idempotency before sending ACK.
             if (ack) {
                 if (ackToken == null) {
                     throw new IllegalStateException(
-                        "STOMP 1.2 MESSAGE thiếu ack token.");
+                        "STOMP 1.2 MESSAGE missing ack token.");
                 }
                 send(output,
                     "ACK\nid:" + ackToken +
@@ -632,12 +632,12 @@ public final class StompManualAckReceiver {
                 if (!receipt.startsWith("RECEIPT\n")
                         || !receipt.contains("receipt-id:ack-1")) {
                     throw new IllegalStateException(
-                        "Không nhận ACK receipt: " + receipt);
+                        "Missing ACK receipt: " + receipt);
                 }
                 System.out.println("ACK receipt confirmed.");
             } else {
                 System.out.println(
-                    "Đóng kết nối trước ACK để thử redelivery.");
+                    "Closing connection before ACK to test redelivery.");
             }
         }
     }
@@ -672,53 +672,53 @@ public final class StompManualAckReceiver {
                 return out.toString(StandardCharsets.UTF_8)
                     .replace("\r\n", "\n");
             }
-            // Bỏ qua heartbeat LF/CR ở đầu frame.
+            // Skip leading LF/CR heartbeats before a frame.
             if (out.size() == 0 && (value == '\n' || value == '\r')) {
                 continue;
             }
             out.write(value);
         }
-        throw new EOFException("Kết nối đóng giữa chừng.");
+        throw new EOFException("Connection closed mid-frame.");
     }
 
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + name);
+            throw new IllegalStateException("Missing env var " + name);
         }
         return value;
     }
 }
 ~~~
 
-**Giới hạn chủ ý của mã:** `readTextFrame()` đọc tới NUL nên **chỉ an toàn trong demo payload text không chứa NUL**. STOMP chuẩn cho phép body nhị phân và hỗ trợ `content-length`; client thật phải đọc đúng số bytes, xử lý escaping header của STOMP 1.2, `ERROR`/`RECEIPT`, heartbeat và reconnect. Mã trên cũng không xử lý hết tình huống `CONNECTED`/`ERROR` có nhiều header/line endings và không mã hóa nội dung credentials; chỉ dùng trên localhost lab.
+**Intentional code limits:** `readTextFrame()` reads until NUL, so it is **safe only for text demos containing no NUL bytes**. Standard STOMP allows binary bodies and supports `content-length`; real clients must read exact byte counts and handle STOMP 1.2 header escaping, `ERROR`/`RECEIPT`, heartbeats, and reconnects. This code also omits full handling of varied `CONNECTED`/`ERROR` line endings and leaves credentials unencrypted; use only on a localhost lab.
 
-### 9.3. Kiểm chứng redelivery với STOMP
+### 9.3. Verifying Redelivery with STOMP
 
-1. Dọn queue lab và chạy `CoreJmsPublisher` một lần.
-2. Chạy `StompManualAckReceiver no-ack`. Chương trình nhận MESSAGE rồi đóng TCP **trước khi ACK**.
-3. Kiểm tra queue count/delivering và cấu hình redelivery; broker có thể giao lại message cho consumer mới sau khi phát hiện disconnect.
-4. Chạy `StompManualAckReceiver` (không đối số); so sánh **cùng eventId** với lần trước. Lần này chương trình gửi `ACK` và đợi `RECEIPT`, queue giảm sau khi xử lý thành công.
-5. Nếu message không được giao lại ngay, kiểm tra timeout, chính sách redelivery, số lần giao tối đa, DLQ và consumer khác; không đặt kỳ vọng cố định “đúng 1 giây” khi chưa cấu hình.
+1. Clear the lab queue and run `CoreJmsPublisher` once.
+2. Run `StompManualAckReceiver no-ack`. It receives `MESSAGE` and closes TCP **before ACKing**.
+3. Inspect queue count/delivering count and redelivery config; the broker can redeliver the message to a new consumer once it detects the disconnect.
+4. Run `StompManualAckReceiver` (with no arguments); compare the **same `eventId`** as before. This time it sends `ACK` and awaits `RECEIPT`, and the queue depth decreases after successful handling.
+5. If the message does not redeliver immediately, check timeouts, redelivery delay, max attempts, DLQ, and other consumers; do not expect an exact "1-second" redelivery unless configured.
 
-STOMP `NACK` có thể biểu đạt việc không chấp nhận delivery; Artemis xử lý theo cơ chế redelivery/poison message và cấu hình broker/client. Không suy rằng `NACK` luôn chuyển thẳng sang DLQ hoặc luôn có cùng ngữ nghĩa với `session.rollback()` của JMS.
+STOMP `NACK` can indicate delivery rejection; Artemis applies its redelivery/poison-message mechanisms per broker/client config. Do not assume `NACK` always moves messages straight to DLQ or behaves identically to JMS `session.rollback()`.
 
-## 10. MQTT: lý do không thể biến PUBACK thành JMS ACK
+## 10. MQTT: Why `PUBACK` Cannot Become a JMS `ACK`
 
-MQTT có mô hình **publish/subscribe theo topic** với payload là bytes và QoS cho từng trao đổi client-broker. Nó không có cùng mô hình queue transaction/acknowledgment API như JMS. Vì vậy trước khi nối MQTT với queue Artemis hoặc JMS consumer, cần tách hai vấn đề:
+MQTT uses a **topic-based publish/subscribe** model with byte payloads and per-hop client–broker QoS. It lacks JMS's queue transaction/acknowledgment API model. Therefore, before wiring MQTT to an Artemis queue or JMS consumer, separate two questions:
 
-1. **Routing/interoperability:** topic name MQTT sẽ được map tới address và subscription/queue như thế nào, theo phiên bản Artemis và cấu hình? Nhiều trường hợp MQTT dùng multicast/pub-sub semantics, không giống một JMS anycast queue.
-2. **Độ tin cậy:** mức QoS mà publisher chọn và mức QoS của subscriber **là hai chặng khác nhau**. QoS 2 ở chặng MQTT không bảo đảm một consumer JMS khác không xử lý side effect hai lần.
+1. **Routing/interoperability:** how will MQTT topic names map to Artemis addresses and subscriptions/queues under your Artemis version and config? Often MQTT uses multicast/pub-sub semantics rather than a JMS anycast queue.
+2. **Reliability:** the QoS chosen by a publisher and the QoS of a subscriber **are two separate hops**. QoS 2 on the MQTT hop does not guarantee a downstream JMS consumer never processes a side effect twice.
 
-### 10.1. Ba mức QoS qua ví dụ sensor
+### 10.1. Three QoS Levels via a Sensor Example
 
-| QoS | Bên phát biết gì ở cấp MQTT? | Điều vẫn chưa được bảo đảm |
+| QoS | What Does the Sender Know at the MQTT Layer? | What Remains Unguaranteed |
 |---|---|---|
-| **0** | Gửi PUBLISH, không có handshake ACK bảo đảm nhận | Không biết broker đã nhận hay chưa; mất message có thể xảy ra |
-| **1** | Nhận PUBACK khi exchange hoàn tất ở mức QoS 1 | Subscriber/worker downstream đã ghi DB hay chưa, duplicate ứng dụng |
-| **2** | Hoàn tất handshake QoS 2 cho exchange | Exactly-once **toàn chuỗi MQTT → Artemis → JMS → DB** |
+| **0** | Sent `PUBLISH`; no ACK handshake confirming receipt | Whether the broker received it; message loss can occur |
+| **1** | Received `PUBACK` completing the QoS 1 exchange | Whether downstream subscribers/workers wrote DB, or application duplicates |
+| **2** | Completed QoS 2 handshake for that exchange | End-to-end exactly-once **across MQTT → Artemis → JMS → DB** |
 
-Ví dụ một thiết bị gửi:
+Example device publish:
 
 ~~~text
 MQTT PUBLISH
@@ -727,34 +727,34 @@ payload bytes: {"deviceId":"s-7","celsius":28.4}
 qos: 1
 ~~~
 
-Broker có thể phản hồi PUBACK, trong khi consumer Java ở một queue khác chưa xử lý xong. Nếu consumer Java chết sau DB commit nhưng trước ACK của phía mình, message vẫn có thể bị giao lại trong chặng đó. Vì vậy phải dùng **eventId/readingId trong payload và idempotency ở nơi ghi DB**.
+The broker can return `PUBACK` before a Java consumer on a queue finishes processing. If the Java consumer dies after committing to the DB but before its own ACK, the broker can still redeliver on that hop. That is why you need **`eventId`/`readingId` inside the payload and idempotency at the DB writer**.
 
-### 10.2. Những metadata thường bị nhầm
+### 10.2. Commonly Confused Metadata
 
-- **MQTT Packet Identifier** chỉ phục vụ các exchange QoS nhất định, bị tái sử dụng theo thời gian và không phải định danh domain.
-- **MQTT DUP** chỉ là dấu hiệu retransmission theo giao thức, không phải cờ chắc chắn ứng dụng đã ghi DB trùng.
-- **MQTT retained message** là cơ chế lưu bản gần nhất cho topic theo MQTT, **không phải** durable JMS topic subscription hay event log có đầy đủ lịch sử.
-- **MQTT session persistence** và Artemis durable queue có quan hệ cần cấu hình/kiểm thử, nhưng không nên coi chúng là một thứ.
-- **MQTT 5 User Properties** là các cặp chuỗi có thể giúp đưa metadata, nhưng client MQTT 3.1.1 không có trường này; body phải tự chứa các trường cốt lõi nếu muốn tương thích rộng.
+- **MQTT Packet Identifier** serves only specific QoS exchanges, is reused over time, and is not a domain identifier.
+- **MQTT `DUP`** is only a protocol retransmission flag, not a reliable signal of whether the app already wrote to the DB.
+- **MQTT retained message** stores the latest snapshot for a topic per MQTT rules; it is **not** a durable JMS topic subscription or a complete historical event log.
+- **MQTT session persistence** and Artemis durable queues interact via config and require testing, but should not be treated as the same object.
+- **MQTT 5 User Properties** are string pairs that can carry metadata, yet MQTT 3.1.1 clients lack them; keep core fields inside the body for broad compatibility.
 
-Nếu cần thực hành MQTT qua `1883`, có thể dùng MQTT client bất kỳ được broker và cơ chế xác thực hỗ trợ để publish/subscribe vào một topic **riêng**, ví dụ `sensors/temp`, rồi quan sát QoS 0/1/2. Không dùng MQTT test đó để kết luận `interop.orders` anycast có mapping y hệt JMS; muốn làm việc ấy phải định nghĩa và kiểm chứng routing riêng.
+To practice MQTT over `1883`, use any MQTT client supported by your broker and auth setup to publish/subscribe to a **dedicated** topic such as `sensors/temp` and observe QoS 0/1/2. Do not extrapolate from that MQTT test that `interop.orders` anycast maps identically to JMS; doing so requires explicitly defining and testing routing.
 
-## 11. Quy trình kiểm chứng có thể lặp lại
+## 11. Repeatable Verification Procedure
 
-Mỗi kịch bản sau nên bắt đầu với queue `interop.orders` trống, không có consumer khác và broker đang chạy với bốn acceptor như phần 6.
+Each scenario below should begin with an empty `interop.orders` queue, no competing consumers, and the broker running the four acceptors from Section 6.
 
-| Ca | Producer → Consumer | Bước thực hiện | Kết quả cần ghi |
+| Case | Producer → Consumer | Steps | Results to Record |
 |---|---|---|---|
-| **A** | Core/JMS → AMQP/Qpid JMS | Chạy publisher, rồi `AmqpJmsReceiver` | Body JSON đúng; `eventId` ổn định; ghi kiểu property `amount`, ID/header phía AMQP và queue về 0 sau commit |
-| **B** | Core/JMS → STOMP 1.2 | Chạy publisher, rồi STOMP receiver mặc định | Frame MESSAGE có body JSON; ACK dùng token từ `ack` header; nhận RECEIPT; queue giảm |
-| **C** | Core/JMS → STOMP 1.2 (mất ACK) | Chạy publisher, `no-ack`, sau đó receiver mặc định | Cùng `eventId` có thể được giao lại theo policy; queue giảm sau ACK hợp lệ |
-| **D** | STOMP publisher → JMS/Core consumer | Dùng một client STOMP send payload JSON và header `amount:1500`, rồi JMS receive | Đối chiếu loại property thực tế; không mặc định selector số xử lý chuỗi |
-| **E** | MQTT → MQTT, nếu có client hỗ trợ | So sánh QoS 0 và 1/2 trên topic thử riêng | Kiểm tra handshake, duplicate khi reconnect; không suy ra JMS transaction |
-| **F** | AMQP/JMS producer → Core/JMS consumer | Đảo chiều ca A, giữ nguyên payload schema | Đối chiếu body, header, TTL/delivery mode nếu đặt; đánh dấu trường mapping khác |
+| **A** | Core/JMS → AMQP/Qpid JMS | Run publisher, then `AmqpJmsReceiver` | Valid JSON body; stable `eventId`; record `amount` property type, AMQP IDs/headers, and queue depth returning to 0 after commit |
+| **B** | Core/JMS → STOMP 1.2 | Run publisher, then default STOMP receiver | `MESSAGE` contains JSON body; ACK uses token from `ack` header; `RECEIPT` received; queue shrinks |
+| **C** | Core/JMS → STOMP 1.2 (dropped ACK) | Run publisher, `no-ack`, then default receiver | Same `eventId` redelivered per policy; queue shrinks after valid ACK |
+| **D** | STOMP publisher → JMS/Core consumer | Send JSON payload and `amount:1500` header from a STOMP client, then JMS receive | Check actual Java property type; do not assume numeric selectors handle strings |
+| **E** | MQTT → MQTT, if supported client available | Compare QoS 0 and 1/2 on a separate test topic | Observe handshake and duplicates on reconnect; do not infer JMS transactions |
+| **F** | AMQP/JMS producer → Core/JMS consumer | Reverse Case A while keeping the same payload schema | Compare body, headers, TTL/delivery mode if set; note mapped differences |
 
-### 11.1. Ca D: frame STOMP SEND để so kiểu dữ liệu
+### 11.1. Case D: STOMP `SEND` Frame to Compare Data Types
 
-Client STOMP gửi một frame dạng:
+STOMP client sends a frame such as:
 
 ~~~text
 SEND
@@ -767,7 +767,7 @@ amount:1500
 {"schemaVersion":1,"eventId":"evt-stomp-1","amount":1500}\0
 ~~~
 
-Đặt Java consumer nhận từ JMS queue `interop.orders`. Quan sát:
+Have a Java consumer receive from JMS queue `interop.orders`. Observe:
 
 ~~~java
 Message message = context.createConsumer(queue).receive(5000);
@@ -779,74 +779,74 @@ if (message != null) {
 }
 ~~~
 
-Giá trị header trên STOMP wire là một **chuỗi văn bản**. Nếu broker/provider giữ kiểu String, selector `amount >= 1000` không được coi là hoạt động như với `setIntProperty("amount", 1500)`. Nếu môi trường của bạn có extension chuyển kiểu, phải ghi rõ phiên bản/cấu hình và test riêng. Khi cần lọc chính xác, thống nhất metadata ngay từ đầu.
+Header values on the STOMP wire are **text strings**. If the broker/provider keeps them as `String`, a selector `amount >= 1000` must not be expected to behave identically to `setIntProperty("amount", 1500)`. If your environment uses a type-conversion extension, document exact version/config and test separately. For reliable filtering, standardize metadata types upfront.
 
-### 11.2. Cách ghi log đủ để so sánh
+### 11.2. Logging Enough Detail to Compare
 
-Ở cả producer và consumer, ghi:
+On both producer and consumer, log:
 
 ~~~text
 eventId / traceId / schemaVersion
 protocol + client library + version
 destination address + queue name + routing type
-payload byte length + charset + SHA-256 (nếu cần kiểm tra nguyên vẹn)
+payload byte length + charset + SHA-256 (if verifying integrity)
 application properties: name, value, runtime type
-provider message ID / correlation ID (chỉ để chẩn đoán)
-delivery/ack timestamp, redelivery count nếu có
+provider message ID / correlation ID (diagnostics only)
+delivery/ack timestamp, redelivery count if present
 business result + idempotency outcome
 ~~~
 
-Không ghi password, token hoặc toàn bộ payload chứa dữ liệu nhạy cảm vào log. **Đối chiếu payload hash và eventId** đáng tin cậy hơn việc chỉ so `JMSMessageID` với `message-id` của STOMP hay MQTT Packet Identifier.
+Never log passwords, tokens, or full payloads holding sensitive data. **Comparing payload hashes and `eventId`** is far more reliable than comparing `JMSMessageID` against STOMP `message-id` or MQTT Packet Identifier.
 
-### 11.3. Các bài test lỗi có ích hơn một lần happy path
+### 11.3. Failure Tests Teach More Than One Happy Path
 
-- **Sai charset:** STOMP/MQTT payload là bytes không hợp lệ UTF-8 → consumer phải reject/quarantine theo hợp đồng, không tiếp tục parse bừa.
-- **Sai kiểu metadata:** producer STOMP gửi `amount:1500` như chuỗi → JMS selector so số phải được test và có fallback rõ.
-- **Mất kết nối trước ACK:** consumer đã log/DB commit nhưng chưa ACK → cùng `eventId` xuất hiện lại; phải phát hiện duplicate.
-- **Mất kết nối sau ACK gửi nhưng trước receipt:** client có thể không biết chắc ACK đã được broker xử lý → không tự suy trạng thái từ timeout.
-- **TTL/expiration:** publisher đặt TTL ngắn, consumer offline lâu → message có thể expire; không nhầm với việc broker “bỏ message vì khác giao thức”.
-- **Unmatched routing:** AMQP/STOMP destination cùng tên nhưng queue không nhận → kiểm tra address, routing type, prefixes, auto-create và quyền.
-- **Nhiều consumer cùng queue:** message được một consumer ACK rồi không còn cho consumer thứ hai → đây là hành vi anycast, không phải mất dữ liệu.
+- **Wrong charset:** STOMP/MQTT payload contains invalid UTF-8 bytes → consumer must reject/quarantine per contract rather than parsing blindly.
+- **Wrong metadata type:** STOMP producer sends `amount:1500` as string → numeric JMS selectors must be tested with an explicit fallback.
+- **Disconnect before ACK:** consumer logs/commits DB yet disconnects before ACK → same `eventId` reappears; duplicate detection must trigger.
+- **Disconnect after sending ACK, before receipt:** client cannot know for sure whether the broker processed the ACK → do not infer status from timeout.
+- **TTL/expiration:** publisher sets short TTL, consumer stays offline long → message expires; do not mistake expiration for the broker "dropping messages across protocols."
+- **Unmatched routing:** AMQP/STOMP uses the same destination name yet the queue stays empty → check addresses, routing types, prefixes, auto-create, and permissions.
+- **Multiple consumers on one queue:** message ACKed by one consumer disappears for the second → that is normal anycast behavior, not data loss.
 
-## 12. Chẩn đoán lỗi theo lớp
+## 12. Layered Troubleshooting
 
-| Triệu chứng | Lớp cần kiểm tra | Câu hỏi cụ thể |
+| Symptom | Layer to Check | Specific Questions |
 |---|---|---|
-| Core/JMS kết nối được, AMQP không | **Acceptor/transport** | Cổng `5672` có listen? `protocols=AMQP`? TLS/credentials có khớp? |
-| STOMP CONNECTED nhưng không thấy MESSAGE | **Destination/routing** | `destination:interop.orders` map tới queue nào? Queue có backlog? Role có quyền consume? |
-| Cùng JSON nhưng JMS selector không khớp | **Metadata type** | Property `amount` là Integer hay String? Property có tồn tại hay chỉ nằm trong body? |
-| AMQP nhận được body nhưng class JMS khác | **Provider mapping** | Provider dùng TextMessage hay BytesMessage? Content-type và body section trên wire là gì? |
-| Provider message ID khác nhau | **Header mapping** | Đang so provider ID hay eventId? AMQP `message-id` có cùng kiểu dữ liệu không? |
-| STOMP ACK không xóa message | **STOMP 1.2 ACK** | Có dùng đúng MESSAGE `ack` token cho ACK `id` không? Có receive receipt/error? |
-| STOMP consumer nhận trùng | **Redelivery / business idempotency** | ACK đã gửi thành công chưa? Worker chết trước ACK? DLQ/retry policy ra sao? |
-| MQTT PUBACK rồi DB vẫn chưa cập nhật | **ACK scope** | PUBACK xác nhận chặng nào? JMS/DB consumer có hoàn tất và ACK chưa? |
-| Sau restart message không còn | **Durability/expiry** | Producer persistent? Broker persistence? TTL? Queue/subscription bền vững? |
-| Cấu hình cùng tên queue nhưng kết quả khác | **Routing** | Anycast/multicast, FQQN, auto-create/prefix có khác giữa client? |
+| Core/JMS connects, AMQP does not | **Acceptor/transport** | Is port `5672` listening? `protocols=AMQP`? Do TLS/credentials match? |
+| STOMP `CONNECTED` succeeds, no `MESSAGE` arrives | **Destination/routing** | Which queue does `destination:interop.orders` map to? Does queue have backlog? Does role have `consume`? |
+| Same JSON, yet JMS selector does not match | **Metadata type** | Is `amount` `Integer` or `String`? Is it a property or only inside the body? |
+| AMQP receives body, yet JMS class differs | **Provider mapping** | Did provider produce `TextMessage` or `BytesMessage`? What were wire content-type and body section? |
+| Provider message IDs differ | **Header mapping** | Are you comparing provider IDs or `eventId`? Does AMQP `message-id` share the same type? |
+| STOMP `ACK` does not remove message | **STOMP 1.2 ACK** | Did `ACK id` use the `MESSAGE` `ack` token? Did you get `RECEIPT`/`ERROR`? |
+| STOMP consumer receives duplicates | **Redelivery / business idempotency** | Did `ACK` succeed? Did worker die before `ACK`? What are DLQ/retry settings? |
+| MQTT `PUBACK` received, DB still unupdated | **ACK scope** | Which hop did `PUBACK` confirm? Did the JMS/DB consumer finish and ACK? |
+| Messages vanish after broker restart | **Durability/expiry** | Did producer mark persistent? Broker persistence on? TTL? Durable queue/subscription? |
+| Same queue name yields different results | **Routing** | Do anycast/multicast, FQQN, auto-create/prefixes differ across clients? |
 
-## 13. Quy tắc thiết kế để tránh lỗi liên giao thức
+## 13. Design Rules to Prevent Cross-Protocol Failures
 
-1. **Xác định contract ở cấp ứng dụng:** chọn JSON/Avro/Protobuf cùng schema, encoding, version và eventId; ghi rõ loại dữ liệu, đơn vị và timezone.
-2. **Tối thiểu hóa phụ thuộc vào provider header:** dùng `eventId` và `traceId` trong payload hoặc application metadata được kiểm chứng; không dùng ID/packet identifier của protocol làm khóa nghiệp vụ.
-3. **Test header thực sự đến đích:** đặc biệt là correlation ID, content-type, TTL, priority, delivery count và kiểu property dùng cho selector.
-4. **Chọn chế độ ACK theo điểm hoàn tất nghiệp vụ:** với JMS dùng transaction/ACK chủ động; với STOMP dùng manual ACK khi cần; với AMQP native kiểm soát disposition/settlement. MQTT QoS không thay thế bước ACK của consumer JMS khác.
-5. **Idempotency là bắt buộc khi có redelivery:** ghi nhận `(consumer, eventId)` với unique constraint và tạo side effect an toàn trước khi xác nhận message.
-6. **Cấu hình broker theo từng giao thức:** kiểm tra acceptor, TLS, authentication, mapping destination và routing. Khác protocol không tự tạo fan-out độc lập.
-7. **Quan sát bằng dữ liệu có thể đối chiếu:** payload hash, eventId, tên queue, loại header, ack/settlement timestamp, retry count và DLQ. Đừng chỉ xem số message đã dequeue.
-8. **Ghi rõ phạm vi hỗ trợ của phiên bản:** Artemis và ActiveMQ Classic hỗ trợ các protocol/extension ở mức khác nhau; với MQTT 5, AMQP native transaction, STOMP ACK hay OpenWire extensions, dùng tài liệu và integration test của **đúng broker/client/version**.
+1. **Define the contract at the application layer:** pick JSON/Avro/Protobuf with explicit schema, encoding, version, and `eventId`; document data types, units, and timezones.
+2. **Minimize reliance on provider headers:** keep `eventId` and `traceId` in payloads or verified application metadata; never use protocol IDs/packet identifiers as business keys.
+3. **Test which headers actually arrive:** especially correlation IDs, content-type, TTL, priority, delivery counts, and property types used in selectors.
+4. **Align ACK mode with business completion:** use transactions/manual ACKs in JMS; manual ACKs in STOMP when needed; explicit disposition/settlement in native AMQP. MQTT QoS never substitutes for another JMS consumer's ACK.
+5. **Idempotency is mandatory whenever redelivery exists:** record `(consumer, eventId)` with a unique constraint and execute safe side effects before acknowledging.
+6. **Configure the broker per protocol:** verify acceptors, TLS, authentication, destination mapping, and routing. Using different protocols does not automatically create independent fan-out.
+7. **Observe using comparable data:** payload hashes, `eventId`, queue names, header types, ack/settlement timestamps, retry counts, and DLQ—never rely on dequeue counters alone.
+8. **Document exact version support:** Artemis and ActiveMQ Classic support protocols and extensions to varying degrees; for MQTT 5, native AMQP transactions, STOMP ACKs, or OpenWire extensions, consult docs and integration tests for your **exact broker/client/version**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao Qpid JMS và Artemis JMS cùng nhập `jakarta.jms.*` nhưng vẫn có thể dùng hai wire protocol khác nhau?
-2. Khi JMS producer gửi `TextMessage` chứa JSON, STOMP receiver có thể mặc định coi `content-type:application/json` và lớp Java TextMessage sẽ được giữ nguyên không?
-3. Vì sao `amount >= 1000` có thể hoạt động với Core/JMS producer nhưng không hoạt động với STOMP sender gửi header `amount:1500`?
-4. Trong STOMP 1.2, ACK phải tham chiếu `ack` token hay `message-id` của MESSAGE frame?
-5. Khi MQTT publisher nhận PUBACK QoS 1, điều gì **đã được xác nhận** và điều gì **chưa được xác nhận** ở consumer Java/DB?
-6. Nếu consumer STOMP đã cập nhật DB nhưng crash trước khi ACK, hãy mô tả cách idempotency giúp xử lý redelivery.
-7. Một JMS queue `interop.orders` có một Core receiver và một AMQP receiver chạy đồng thời. Cả hai có đương nhiên nhận **cùng** mọi message không? Muốn fan-out nên dùng cấu trúc nào?
-8. Những metadata nào bạn sẽ đặt vào payload/schema thay vì chỉ dựa vào header của một giao thức cụ thể?
+1. Why can Qpid JMS and Artemis JMS both import `jakarta.jms.*` yet still speak two different wire protocols?
+2. When a JMS producer sends a `TextMessage` containing JSON, can a STOMP receiver assume `content-type:application/json` and the Java `TextMessage` class are preserved intact?
+3. Why might `amount >= 1000` work with a Core/JMS producer yet fail with a STOMP sender emitting header `amount:1500`?
+4. In STOMP 1.2, should `ACK` reference the `ack` token or the `message-id` of the `MESSAGE` frame?
+5. When an MQTT publisher receives a QoS 1 `PUBACK`, what **has been confirmed** and what **remains unconfirmed** on a downstream Java/DB consumer?
+6. If a STOMP consumer updated the DB and crashed before ACKing, explain how idempotency handles the redelivery.
+7. A JMS queue `interop.orders` has one Core receiver and one AMQP receiver running concurrently. Do both automatically receive **every** message? What structure enables fan-out?
+8. Which metadata would you place inside the payload/schema instead of relying solely on a specific protocol's headers?
 
-### Hướng dẫn đối chiếu với tài liệu chính thức
+### Guidance for Checking Official Documentation
 
-Để xác minh khả năng hỗ trợ theo phiên bản và cấu hình đang chạy, xem tài liệu của Apache ActiveMQ Artemis tại [Artemis documentation](https://artemis.apache.org/components/artemis/documentation/latest/) về *Protocols Interoperability*, *AMQP*, *STOMP*, *MQTT*, *Address Model*, *Message Redelivery* và *JMS/Core Mapping*. Với client Qpid JMS, xem [Apache Qpid JMS](https://qpid.apache.org/components/jms/). Với STOMP frame/ACK, xem [STOMP Protocol Specification 1.2](https://stomp.github.io/stomp-specification-1.2.html); với MQTT QoS/metadata, đối chiếu đúng MQTT 3.1.1 hoặc MQTT 5 của client và broker.
+To verify support in your running version and configuration, consult Apache ActiveMQ Artemis [Artemis documentation](https://artemis.apache.org/components/artemis/documentation/latest/) on *Protocols Interoperability*, *AMQP*, *STOMP*, *MQTT*, *Address Model*, *Message Redelivery*, and *JMS/Core Mapping*. For Qpid JMS clients, see [Apache Qpid JMS](https://qpid.apache.org/components/jms/). For STOMP frames/ACKs, see [STOMP Protocol Specification 1.2](https://stomp.github.io/stomp-specification-1.2.html); for MQTT QoS/metadata, check the exact MQTT 3.1.1 or MQTT 5 specification for your client and broker.
 
-**Kết luận:** Khi message đi qua nhiều giao thức, cần kiểm chứng **ba lớp độc lập**: *payload có giải mã cùng ý nghĩa không*, *header có giữ đúng tên và kiểu không*, *xác nhận có xảy ra sau khi nghiệp vụ hoàn tất không*. Artemis có thể giúp định tuyến message giữa Core, AMQP, STOMP và MQTT, nhưng không tự biến tất cả các API/message type/ACK thành một hợp đồng đồng nhất. Hãy dùng schema + eventId ổn định, cấu hình route rõ ràng, thử nghiệm provider mapping và idempotent consumer để hệ thống bất đồng bộ đáng tin cậy.
+**Conclusion:** When messages traverse multiple protocols, verify **three independent layers**: *does the payload decode with the same meaning*, *do headers keep their expected names and types*, and *does acknowledgment happen only after business work completes*. Artemis can route messages across Core, AMQP, STOMP, and MQTT, yet it does not turn all APIs, message types, and ACKs into one uniform contract. Use a stable schema + `eventId`, explicit routing, provider mapping tests, and idempotent consumers to keep asynchronous systems reliable.

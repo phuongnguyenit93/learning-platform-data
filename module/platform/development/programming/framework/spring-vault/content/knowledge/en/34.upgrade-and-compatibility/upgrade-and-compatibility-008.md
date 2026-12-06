@@ -1,72 +1,72 @@
-# ManagedSecret và lựa chọn quản lý xoay vòng theo phiên bản
+# ManagedSecret and Version-Based Rotation Management Choices
 
-## 1. Vấn đề thực tế và mục tiêu bài học
+## 1. Practical Problem and Learning Objectives
 
-Một ứng dụng Spring Boot thường lấy secret từ HashiCorp Vault qua `VaultTemplate` hoặc `VaultOperations`. Lấy được mật khẩu, token hay chứng thư tại thời điểm khởi động **chưa đủ**: secret có thể hết TTL, bị thu hồi hoặc được cấp lại khi ứng dụng vẫn đang chạy. Nếu ứng dụng tiếp tục dùng thông tin cũ, lỗi có thể chỉ xuất hiện ở lần tạo kết nối JDBC tiếp theo hoặc khi kết nối TLS mới được mở.
+A Spring Boot application typically fetches secrets from HashiCorp Vault via `VaultTemplate` or `VaultOperations`. Obtaining a password, token, or certificate at startup **is not enough**: a secret can exceed its TTL, be revoked, or be reissued while the app is still running. If the app keeps using stale credentials, failures may surface only on the next JDBC connection attempt or when a new TLS handshake occurs.
 
-Trong chương **Nâng cấp và tương thích** của module **SPRING_VAULT**, bài **ManagedSecret và lựa chọn quản lý xoay vòng theo phiên bản** trả lời ba câu hỏi:
+In the **Upgrade and Compatibility** chapter of the **SPRING_VAULT** module, **ManagedSecret and Version-Based Rotation Management Choices** answers three questions:
 
-1. `ManagedSecret` là gì, có mặt từ phiên bản nào, và khác `SecretLeaseContainer` thế nào?
-2. Với phiên bản Spring Vault/Spring Cloud Vault đang triển khai, nên quản lý **renewal** hay **rotation** bằng API nào?
-3. Làm sao bảo đảm khi secret đổi, **thành phần tiêu thụ secret** như HikariCP thật sự sử dụng credential mới, không chỉ cập nhật một biến trong bộ nhớ?
+1. What is `ManagedSecret`, which version introduced it, and how does it differ from `SecretLeaseContainer`?
+2. For the Spring Vault/Spring Cloud Vault version in use, which API should manage **renewal** or **rotation**?
+3. When a secret changes, how do you ensure the **secret consumer** such as HikariCP actually uses the new credential rather than merely updating an in-memory variable?
 
-**Mốc tương thích quan trọng:** Spring Vault **4.1** (phát hành tháng 6/2026) giới thiệu `ManagedSecret` và `ManagedCertificate` để đơn giản hóa quản lý secret động. Các nhánh Spring Vault trước đó đã có `SecretLeaseContainer` và `RequestedSecret` cho renew/rotate nhưng không thể mặc định dùng API `ManagedSecret` của 4.1 trong dự án 3.x/4.0.
+**Key compatibility milestone:** Spring Vault **4.1** (released June 2026) introduces `ManagedSecret` and `ManagedCertificate` to simplify dynamic secret management. Earlier Spring Vault lines already provided `SecretLeaseContainer` and `RequestedSecret` for renewal/rotation, yet 3.x/4.0 projects cannot assume the 4.1 `ManagedSecret` API exists.
 
-Bài trình bày ví dụ Java, bảng lựa chọn theo phiên bản, quy trình nâng cấp, lỗi thường gặp, kiểm thử tích hợp và vận hành theo policy/workload. Không có `SPECIAL_NOTE` bổ sung cho bài này.
+This lesson presents Java examples, version selection tables, an upgrade workflow, common pitfalls, integration tests, and policy/workload-based operations. There is no additional `SPECIAL_NOTE` for this lesson.
 
-## 2. Bốn khái niệm dễ bị nhầm lẫn
+## 2. Four Concepts Commonly Confused
 
-### 2.1. Đọc một lần, gia hạn lease và xoay vòng là ba hành động khác nhau
+### 2.1. Read Once, Renew Lease, and Rotate Secret Are Three Distinct Actions
 
-| Cách xử lý | Thao tác điển hình | Kết quả | Rủi ro khi áp dụng sai |
+| Approach | Typical Operation | Outcome | Risk When Misapplied |
 | --- | --- | --- | --- |
-| **Read once** | `vaultOperations.read("database/creds/orders-ro")` | Nhận credential và lease tại thời điểm đó | Không có cơ chế renew/replace khi hết hạn |
-| **Renew lease** | Gia hạn lease hiện có trước TTL | Có thể giữ credential hiện tại còn hiệu lực lâu hơn | Không được renew vô hạn; tùy quyền, max TTL và loại secret |
-| **Rotate secret** | Xin **credential mới** khi credential cũ hết hiệu lực/theo chính sách | Có generation credential mới, lease mới | Consumer phải nhận và áp dụng giá trị mới; có thể làm gián đoạn kết nối |
-| **Cập nhật config KV v2** | Ghi version mới của secret | KV `version` tăng | Không đồng nghĩa phát sinh lease hoặc sự kiện rotation tự động |
+| **Read once** | `vaultOperations.read("database/creds/orders-ro")` | Obtains credentials and lease at that point in time | No renewal or replacement when expired |
+| **Renew lease** | Extend an existing lease before TTL | Keeps the current credential valid longer | Cannot renew indefinitely; bounded by permissions, max TTL, and secret type |
+| **Rotate secret** | Request **new credentials** when old ones expire or per policy | Yields a new credential generation and new lease | Consumer must accept and apply new values; can disrupt connections |
+| **Update KV v2 config** | Write a new secret version | Increments KV `version` | Does not create a lease or emit automatic rotation events |
 
-**Renew** và **rotate** không phải cùng một thao tác. Trong trường hợp database dynamic secret có lease, bộ quản lý có thể **renew trước** rồi chỉ **rotate khi không thể tiếp tục giữ lease** theo chế độ đã chọn. Ở những secret không có lease, không được tự suy ra một quy trình gia hạn Vault tương ứng.
+**Renew** and **rotate** are not the same operation. For leased dynamic database secrets, the manager can **renew first** and only **rotate when the lease can no longer be kept** under the chosen mode. For non-leased secrets, do not assume an equivalent Vault renewal flow exists.
 
-### 2.2. Phân biệt bốn vòng đời
+### 2.2. Separating Four Lifecycles
 
 ~~~mermaid
 flowchart TD
     A[Workload identity: Kubernetes/JWT/AppRole] --> B[Vault auth token]
     B --> C[Vault Database secrets engine]
-    C --> D[DB credential có lease]
+    C --> D[Leased DB credential]
     D --> E[Spring Vault lease manager]
     E --> F[Consumer: JDBC connection pool]
-    G[KV v2 version] --> H[Cấu hình có version riêng]
-    I[PKI certificate validity] --> J[TLS certificate rotation riêng]
-    K[Transit key version] --> L[Quản lý khóa mật mã riêng]
+    G[KV v2 version] --> H[Versioned static config]
+    I[PKI certificate validity] --> J[Separate TLS certificate rotation]
+    K[Transit key version] --> L[Separate cryptographic key management]
 ~~~
 
-- **Vault authentication token** cho phép workload gọi Vault; token có TTL, policy và quy tắc renew/re-login riêng.
-- **Lease của dynamic secret** mô tả thời gian credential được Vault quản lý; lease có thể liên quan tới auth token đã cấp nó.
-- **Connection pool** giữ JDBC connections đã tạo. Nó không tự thay username/password chỉ vì Vault có lease mới.
-- **KV version, Transit key version và X.509 certificate validity** là các cơ chế khác, không phải lease database credential.
+- **Vault authentication token** lets the workload call Vault; it has its own TTL, policies, and renew/re-login rules.
+- **Dynamic secret lease** tracks how long Vault manages a credential; the lease may be tied to the auth token that created it.
+- **Connection pool** holds already-open JDBC connections. It does not automatically swap username/password just because Vault issued a new lease.
+- **KV version, Transit key version, and X.509 certificate validity** are distinct mechanisms, not database credential leases.
 
-Đặc biệt, khi token gốc hết hạn hoặc bị revoke, các lease phụ thuộc vào phiên đăng nhập đó có thể bị ảnh hưởng. Một thiết kế xoay vòng secret phải xét cả **session lifecycle** chứ không chỉ đồng hồ TTL của lease.
+Specifically, when the parent auth token expires or is revoked, leases issued under that session can be affected. A secret-rotation design must account for **session lifecycle**, not just the lease TTL clock.
 
-## 3. Kiến trúc của SecretLeaseContainer và ManagedSecret
+## 3. Architecture of SecretLeaseContainer and ManagedSecret
 
-### 3.1. SecretLeaseContainer là lớp điều phối nền tảng
+### 3.1. SecretLeaseContainer Is the Foundational Orchestrator
 
-`SecretLeaseContainer` là thành phần Spring Vault quản lý các `RequestedSecret`. Nó có thể:
+`SecretLeaseContainer` is the Spring Vault component that manages `RequestedSecret` instances. It can:
 
-- Đọc secret khi container bắt đầu.
-- Gia hạn lease trước ngưỡng hết hạn khi lease được phép renew.
-- Với chế độ rotating, cấp secret mới khi lease được coi là hết hiệu lực.
-- Phát các sự kiện, chẳng hạn `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent`, `AfterSecretLeaseRenewedEvent`, `SecretLeaseExpiredEvent` và `SecretLeaseErrorEvent`.
-- Tự thực hiện các công việc nền thông qua scheduler và lifecycle của Spring.
+- Read secrets when the container starts.
+- Renew leases before the expiry threshold when renewable.
+- In rotating mode, request new secrets once a lease is deemed expired.
+- Publish events such as `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent`, `AfterSecretLeaseRenewedEvent`, `SecretLeaseExpiredEvent`, and `SecretLeaseErrorEvent`.
+- Run background tasks via Spring's scheduler and lifecycle hooks.
 
-Nó không phải một JDBC driver và cũng không tự biết cách thay pool. Ứng dụng cần **listener** hoặc một abstraction cao hơn để đưa secret mới đến consumer.
+It is neither a JDBC driver nor aware of how to swap pools. Applications need **listeners** or a higher-level abstraction to deliver new secrets to consumers.
 
-### 3.2. ManagedSecret làm gì thêm trong Spring Vault 4.1+?
+### 3.2. What Does ManagedSecret Add in Spring Vault 4.1+?
 
-`ManagedSecret` thuộc package `org.springframework.vault.core.lease`, triển khai interface `SecretRegistrar`. Nó khai báo **secret path + cách tiếp nhận secret + xử lý lỗi**. Khi đăng ký với `SecretsRegistry`/container, `ManagedSecret` theo dõi sự kiện lease và gọi callback khi nhận secret ban đầu hoặc secret mới sau rotation.
+`ManagedSecret` resides in `org.springframework.vault.core.lease` and implements `SecretRegistrar`. It declares **secret path + secret handler + error handler**. Once registered with `SecretsRegistry`/the container, `ManagedSecret` listens to lease events and invokes callbacks on initial acquisition or post-rotation replacement.
 
-**Vai trò chính là giảm boilerplate listener**, không thay đổi semantics của Vault. Vẫn cần kiểm tra TTL, renewal, dữ liệu secret, policy, lỗi networking và cập nhật consumer.
+**Its main role is reducing listener boilerplate**, not changing Vault semantics. You must still verify TTLs, renewals, secret payloads, policies, network failures, and consumer updates.
 
 ~~~mermaid
 sequenceDiagram
@@ -77,66 +77,66 @@ sequenceDiagram
     participant V as Vault
     participant P as Pool Rotation Coordinator
 
-    Spring->>M: Tạo Bean ManagedSecret
-    Spring->>C: Đăng ký SecretRegistrar trước startup
+    Spring->>M: Create ManagedSecret bean
+    Spring->>C: Register SecretRegistrar before startup
     C->>V: GET database/creds/orders-ro
     V-->>C: username/password + lease
     C-->>M: Secret obtained event
-    M->>P: Callback với credential đầu tiên
-    Note over C,V: Renew lease nếu có thể
-    C->>V: Renew lease trước TTL
-    V-->>C: TTL mới
-    Note over C,P: Renew không đồng nghĩa có credential mới
-    C->>V: Request credential mới khi phải rotate
-    V-->>C: Credential generation mới
+    M->>P: Callback with initial credentials
+    Note over C,V: Renew lease if possible
+    C->>V: Renew lease before TTL
+    V-->>C: Updated TTL
+    Note over C,P: Renewal does not mean new credentials
+    C->>V: Request new credentials when rotation needed
+    V-->>C: New credential generation
     C-->>M: Rotation event
-    M->>P: Callback với credential mới
+    M->>P: Callback with new credentials
     P->>P: Stage, verify, switch, drain old pool
 ~~~
 
-### 3.3. ManagedSecret không phải scheduler tự động của mọi loại secret
+### 3.3. ManagedSecret Is Not an Automatic Scheduler for Every Secret Type
 
-Không nên mặc định `ManagedSecret` có thể tự:
+Never assume `ManagedSecret` can automatically:
 
-- Nhận thông báo push ngay lập tức khi một người sửa `secret/data/...` của KV v2.
-- Dùng được cho tất cả endpoint Transit/PKI; ví dụ xoay vòng Transit key không đồng nghĩa thay username/password.
-- Thay đổi các JDBC connections đã được tạo trước đó.
-- Gia hạn một lease đã bị thu hồi hoặc vượt qua max TTL.
-- Bảo đảm callback chạy trong thread xử lý HTTP request; callback có thể chạy trong lifecycle/scheduler thread.
-- Tự cân bằng transaction và drain traffic giữa các Pod.
+- Receive instant push notifications when someone edits `secret/data/...` in KV v2.
+- Work for all Transit/PKI endpoints; e.g., rotating a Transit key does not rotate a username/password.
+- Re-authenticate already open JDBC connections.
+- Renew a revoked lease or extend beyond max TTL.
+- Guarantee callbacks run on an HTTP request thread; callbacks run on lifecycle/scheduler threads.
+- Balance transactions or drain traffic across Pods.
 
-Những nhiệm vụ đó thuộc thiết kế của ứng dụng và loại secret cụ thể.
+Those responsibilities belong to your application design and the specific secret type.
 
-## 4. Ma trận lựa chọn theo phiên bản
+## 4. Version Selection Matrix
 
-Dưới đây là **ma trận quyết định**, không phải ma trận tương thích đầy đủ giữa các phiên bản Spring Boot, Spring Framework, Spring Cloud và JDK. Phiên bản thực tế phải được kiểm tra từ dependency tree/BOM/release notes của dự án.
+Below is a **decision matrix**, not an exhaustive compatibility matrix across all Spring Boot, Spring Framework, Spring Cloud, and JDK versions. Verify exact versions from your project's dependency tree, BOM, and release notes.
 
-| Spring Vault đang dùng | API có thể lựa chọn | Khuyến nghị |
+| Active Spring Vault Version | Available APIs | Recommendation |
 | --- | --- | --- |
-| **3.1.x / 3.2.x** | `SecretLeaseContainer`, `RequestedSecret`, listener sự kiện lease | Dùng renew/rotation qua container; **không import ManagedSecret 4.1** |
-| **4.0.x** | `SecretLeaseContainer` và API lifecycle của nhánh này | Giữ implementation theo API 4.0; chỉ thêm `ManagedSecret` nếu đã nâng lên nhánh hỗ trợ |
-| **4.1.x trở lên có API ManagedSecret** | `ManagedSecret.rotating(...)`, `ManagedSecret.from(...)`, `SecretRegistrar`, `SecretLeaseContainer` | Ưu tiên declarative callback cho use case đơn giản; dùng listener khi cần điều khiển chi tiết |
-| **Spring Cloud Vault auto-configuration** | Property sources và lease lifecycle do Cloud Vault cấu hình | Kiểm tra release train và bean thực tế; không tự giả định mọi registrar được auto-register trong mọi phiên bản |
-| **API thủ công dùng VaultOperations** | `VaultTemplate.read()`, gọi API lease có kiểm soát | Hợp lệ khi cần orchestration đặc biệt; phải sở hữu rõ vòng đời lease/token |
+| **3.1.x / 3.2.x** | `SecretLeaseContainer`, `RequestedSecret`, lease event listeners | Manage renew/rotation via container; **do not import 4.1 `ManagedSecret`** |
+| **4.0.x** | `SecretLeaseContainer` and 4.0 lifecycle APIs | Keep 4.0-compatible implementation; adopt `ManagedSecret` only after upgrading to a supporting line |
+| **4.1.x+ with ManagedSecret API** | `ManagedSecret.rotating(...)`, `ManagedSecret.from(...)`, `SecretRegistrar`, `SecretLeaseContainer` | Prefer declarative callbacks for simple cases; use listeners when fine-grained control is required |
+| **Spring Cloud Vault auto-configuration** | Cloud Vault-configured property sources and lease lifecycle | Check release train and active beans; never assume every registrar auto-registers across all versions |
+| **Manual `VaultOperations` API** | `VaultTemplate.read()`, explicit lease API calls | Valid for custom orchestration; you must explicitly own lease/token lifecycles |
 
-**Không đồng nhất Spring Vault 4.1 với Spring Cloud Vault 4.1:** đây là các dự án có lịch phát hành và cơ chế quản lý dependency khác nhau. Dùng BOM tương thích được tài liệu Spring Cloud xác nhận; tránh ép chỉ một thư viện lên version mới nếu framework hoặc Cloud Vault còn sử dụng API cũ.
+**Do not equate Spring Vault 4.1 with Spring Cloud Vault 4.1:** these are separate projects with distinct release schedules and dependency management. Use a compatible BOM verified by Spring Cloud docs; avoid forcing only one library up if the framework or Cloud Vault still expects older APIs.
 
-### 4.1. Chọn theo nhu cầu chứ không chỉ theo version
+### 4.1. Choose by Requirement, Not Version Alone
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Một dynamic database credential, có consumer callback đơn giản, đang dùng Spring Vault 4.1+ | `ManagedSecret.rotating` |
-| Cần chỉ renew lease và không tự xin secret mới khi hết hạn | `RequestedSecret.renewable` với container; trong 4.1+ có thể dùng `ManagedSecret.from` theo mode đã chọn |
-| Cần kiểm soát đầy đủ sự kiện, metadata lease, error và thứ tự revocation | `SecretLeaseContainer` + `LeaseListener`/`LeaseErrorListener` |
-| Spring Cloud Vault đã quản lý lease/PropertySource | Dùng một nguồn quản lý thống nhất; xác minh cách cập nhật consumer, tránh hai managers |
-| Chỉ đọc secret tĩnh tại startup, có quy trình rolling deployment khi đổi cấu hình | Read once + rollout có kiểm soát có thể đơn giản hơn |
-| PKI certificate rotation | Xét `CertificateContainer`/`ManagedCertificate` khi version hỗ trợ; không dùng ManagedSecret một cách máy móc |
+| Single dynamic database credential, simple consumer callback, on Spring Vault 4.1+ | `ManagedSecret.rotating` |
+| Renew lease only without automatically requesting a new secret on expiry | `RequestedSecret.renewable` with container; in 4.1+ can use `ManagedSecret.from` in that mode |
+| Full control over events, lease metadata, errors, and revocation ordering | `SecretLeaseContainer` + `LeaseListener`/`LeaseErrorListener` |
+| Spring Cloud Vault already manages lease/PropertySource | Keep one unified manager; verify consumer update wiring and avoid two managers |
+| Static secret read only at startup with rolling deploys on config change | Read once + controlled rollout may be simpler |
+| PKI certificate rotation | Consider `CertificateContainer`/`ManagedCertificate` where supported; do not force `ManagedSecret` |
 
-## 5. Ví dụ ManagedSecret trong Spring Vault 4.1+
+## 5. `ManagedSecret` Example in Spring Vault 4.1+
 
-### 5.1. Kiểu dữ liệu mong đợi từ Vault Database engine
+### 5.1. Expected Payload from Vault Database Engine
 
-Giả sử Database secrets engine đã cấu hình role `orders-readonly` và workload có policy `read` trên:
+Suppose the Database secrets engine defines role `orders-readonly` and the workload holds `read` policy on:
 
 ~~~hcl
 path "database/creds/orders-readonly" {
@@ -144,7 +144,7 @@ path "database/creds/orders-readonly" {
 }
 ~~~
 
-Vault có thể trả:
+Vault can return:
 
 ~~~json
 {
@@ -158,11 +158,11 @@ Vault có thể trả:
 }
 ~~~
 
-Đây là ví dụ đã ẩn credential. Một request `GET database/creds/orders-readonly` mới có thể **phát hành user và lease mới**, khác với đọc lại một mật khẩu tĩnh.
+Credentials are redacted here. A new `GET database/creds/orders-readonly` request can **provision a brand-new user and lease**, unlike re-reading a static password.
 
-### 5.2. Bean declarative đăng ký một managed secret
+### 5.2. Declarative Bean Registering a Managed Secret
 
-Ví dụ Java dùng trực tiếp API Spring Vault **4.1.x**:
+Java example directly using the Spring Vault **4.1.x** API:
 
 ~~~java
 package com.example.orders.vault;
@@ -193,8 +193,8 @@ public class DatabaseSecretConfiguration {
 }
 
 /**
- * Interface do ứng dụng triển khai; không thuộc Spring Vault.
- * Không log hoặc trả password ra API.
+ * Application-implemented interface; not part of Spring Vault.
+ * Never log or expose passwords in APIs.
  */
 interface PoolRotationCoordinator {
     void acceptNextCredentials(
@@ -204,22 +204,22 @@ interface PoolRotationCoordinator {
 }
 ~~~
 
-**Các điểm cần hiểu:**
+**Key points to understand:**
 
-1. `ManagedSecret.rotating(path, successConsumer, errorConsumer)` là API **4.1+**, không tương thích source với nhánh chưa cung cấp `ManagedSecret`.
-2. `UsernamePassword::from` chuyển secret accessor thành giá trị username/password có kiểm tra field bắt buộc.
-3. Callback được gọi khi nhận secret đầu tiên và khi **có secret mới sau rotation**; renewal lease thành công **không có nghĩa** callback phải chạy lại để nhận credential khác.
-4. `PoolRotationCoordinator` là thành phần **do ứng dụng viết**, ví dụ tạo Hikari pool mới và chuyển traffic sau khi đã kiểm tra sức khỏe.
-5. Error callback chỉ báo lỗi có thể quan sát được, không ghi nguyên exception/body chứa thông tin nhạy cảm vào log.
-6. Bean `ManagedSecret` cần được **đăng ký thực tế với `SecretsRegistry` trước khi container khởi động**; chỉ khai báo Bean không tự bảo đảm hoạt động trong mọi cấu hình Spring Boot.
+1. `ManagedSecret.rotating(path, successConsumer, errorConsumer)` is a **4.1+ API**, source-incompatible with lines lacking `ManagedSecret`.
+2. `UsernamePassword::from` converts the secret accessor into username/password values while validating required fields.
+3. The callback fires on initial acquisition and **when a new secret arrives on rotation**; a successful lease renewal **does not** re-invoke the callback for new credentials.
+4. `PoolRotationCoordinator` is **application code**—for instance, creating a new Hikari pool and switching traffic after health checks pass.
+5. The error callback reports observable failure state without logging raw exceptions or bodies containing sensitive details.
+6. A `ManagedSecret` bean must be **actually registered with `SecretsRegistry` before the container starts**; declaring a `@Bean` alone does not guarantee registration in every Spring Boot setup.
 
-Trong cấu hình kế thừa `AbstractVaultConfiguration` theo cơ chế Spring Vault 4.1, registrar bean có thể được phát hiện và đăng ký trước khi container start. Với ứng dụng Spring Boot dùng Spring Cloud Vault, cần kiểm tra auto-configuration và extension point của release train đang dùng, **không tự tạo thêm SecretLeaseContainer trong khi Cloud Vault đã quản lý cùng secret**.
+In configurations extending `AbstractVaultConfiguration` per Spring Vault 4.1, registrar beans can be discovered and registered before container startup. For Spring Boot apps using Spring Cloud Vault, verify your release train's auto-configuration and extension points, and **never spin up a second `SecretLeaseContainer` while Cloud Vault already manages the same secret**.
 
-### 5.3. Chọn mode renewable thay vì rotating
+### 5.3. Choosing `renewable` Mode Instead of `rotating`
 
-Không phải ứng dụng nào cũng muốn nhận một tài khoản mới sau khi lease hết hạn. Khi nghiệp vụ cần giữ nguyên account trong thời hạn được phép và **không tự phát hành account mới**, có thể chọn `RequestedSecret.renewable(path)`.
+Not every application wants a brand-new database account when a lease expires. When business logic requires keeping the same account within its allowed lifetime without **automatically issuing a new account**, use `RequestedSecret.renewable(path)`.
 
-Trong API 4.1+:
+In the 4.1+ API:
 
 ~~~java
 import org.springframework.vault.core.lease.ManagedSecret;
@@ -228,8 +228,8 @@ import org.springframework.vault.core.lease.domain.RequestedSecret;
 ManagedSecret managed = ManagedSecret.from(
         RequestedSecret.renewable("database/creds/orders-readonly"),
         secrets -> {
-            // Callback nhận secret ban đầu khi container lấy được.
-            // Ứng dụng tự định nghĩa cách sử dụng secret.
+            // Callback receives the initial secret when acquired by the container.
+            // Application defines how the secret is used.
             String username = secrets.getRequiredString("username");
             onInitialCredential(username);
         },
@@ -237,15 +237,15 @@ ManagedSecret managed = ManagedSecret.from(
 );
 ~~~
 
-`onInitialCredential` và `notifyLifecycleFailure` là helper giả định của ứng dụng; ví dụ chỉ minh họa factory `from`. Với `renewable`, manager renew lease khi được phép, nhưng **không tự xin secret mới sau khi lease hết hạn** theo chế độ rotating. Nếu hết max TTL, phải có chính sách phục hồi riêng.
+`onInitialCredential` and `notifyLifecycleFailure` are illustrative application helpers, not Spring Vault APIs. With `renewable`, the manager renews the lease when permitted, yet **does not automatically request a new secret upon expiry** like `rotating` mode. Once max TTL is reached, you must have an explicit recovery policy.
 
-**Không dùng chế độ renewable như lời hứa rằng lease sống mãi**: Vault quyết định renewability/TTL cuối cùng, và một token bị revoke hoặc session hết hạn có thể khiến lease không còn hợp lệ.
+**Never treat `renewable` mode as a promise that a lease lives forever**: Vault ultimately governs renewability and max TTL, and a revoked token or expired session can invalidate the lease.
 
-## 6. Với nhánh cũ: SecretLeaseContainer và listener trực tiếp
+## 6. On Older Lines: `SecretLeaseContainer` and Direct Listeners
 
-Nếu ứng dụng đang dùng Spring Vault **3.x hoặc 4.0**, nên giữ cơ chế đã được version đó hỗ trợ thay vì cố import `ManagedSecret`.
+If your app runs Spring Vault **3.x or 4.0**, stick to the mechanism supported by that version rather than trying to import `ManagedSecret`.
 
-Ví dụ Java (mẫu lifecycle ở mức container độc lập, dùng Vault test):
+Java example (standalone container-level lifecycle pattern for a test Vault):
 
 ~~~java
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
@@ -273,8 +273,8 @@ container.addLeaseListener(new LeaseListenerAdapter() {
             return;
         }
 
-        // SecretLeaseRotatedEvent là subclass của CreatedEvent,
-        // nên nhận được cả giá trị đầu tiên và giá trị sau rotate.
+        // SecretLeaseRotatedEvent subclasses CreatedEvent,
+        // so it receives both initial and rotated values.
         if (event instanceof SecretLeaseCreatedEvent created) {
             var fields = created.getSecrets();
             Object username = fields.get("username");
@@ -294,58 +294,58 @@ container.addLeaseListener(new LeaseListenerAdapter() {
 container.afterPropertiesSet();
 container.start();
 
-// Khi kết thúc lifecycle của fixture:
+// At fixture lifecycle end:
 // container.destroy(); scheduler.shutdown();
 ~~~
 
-Các hàm `signalInvalidSecretStructure` và `enqueuePoolRotation` là pseudo-helper của ứng dụng, không phải API Spring Vault. Đây là **mẫu Java 17+** vì sử dụng pattern matching cho `instanceof`. Đối với Java version thấp hơn, thay bằng ép kiểu truyền thống theo compiler target thực tế.
+`signalInvalidSecretStructure` and `enqueuePoolRotation` are application pseudo-helpers, not Spring Vault APIs. This example targets **Java 17+** for `instanceof` pattern matching; on older Java baselines, use traditional casts.
 
-**Thứ tự quan trọng:** đăng ký secret và listener **trước khi `start()`** để không bỏ lỡ sự kiện nhận secret đầu tiên. Trong Spring context, dùng lifecycle bean/auto-config do framework quản lý; không gọi `afterPropertiesSet()` và `start()` lần hai trên một container đã được auto-start.
+**Ordering matters:** register secrets and listeners **before calling `start()`** so you never miss the initial secret event. Inside a Spring context, let framework lifecycle/auto-configuration manage the bean rather than calling `afterPropertiesSet()` and `start()` a second time on an auto-started container.
 
-`SecretLeaseContainer.stop()` ngừng gia hạn và rotation nhưng không tương đương mọi trường hợp với `destroy()`, vốn thực hiện cleanup theo lifecycle container. Cần thử trong môi trường kiểm thử để biết các lease cũ có bị thu hồi đúng ý định, tránh gọi cleanup khiến connection pool vẫn phục vụ request bằng account đã bị revoke.
+`SecretLeaseContainer.stop()` stops renewals and rotation, which is not always equivalent to `destroy()`'s full container cleanup. Test in a lab whether old leases are revoked as intended, avoiding cleanup sequences that leave a connection pool serving traffic with a revoked account.
 
-### 6.1. Khi nào nên giữ listener thay vì nâng abstraction?
+### 6.1. When Should You Keep Listeners Instead of Upgrading the Abstraction?
 
-Giữ listener khi bạn cần:
+Keep listeners when you need:
 
-- Xử lý riêng sự kiện `AfterSecretLeaseRenewedEvent` với metrics và logic renewal.
-- Phân biệt `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseExpiredEvent` và lỗi.
-- Điều khiển thứ tự ngắt pool, revoke, rollback, notification và checkpoint của application.
-- Tương thích với nhánh Spring Vault cũ hoặc codebase có lifecycle đã được kiểm thử kỹ.
+- Custom handling of `AfterSecretLeaseRenewedEvent` for renewal metrics and logic.
+- Distinct handling of `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseExpiredEvent`, and errors.
+- Fine-grained control over pool drain ordering, revocation, rollback, notifications, and application checkpoints.
+- Compatibility with older Spring Vault lines or codebases whose lifecycle is already thoroughly tested.
 
-`ManagedSecret` không làm những yêu cầu chi tiết đó tự biến mất; nó chỉ giúp wiring callback đơn giản hơn khi use case cho phép.
+`ManagedSecret` does not eliminate those detailed requirements; it simply reduces callback wiring boilerplate when your use case fits.
 
-## 7. Vòng đời SecretLeaseContainer: renew, rotate và thông báo trễ
+## 7. SecretLeaseContainer Lifecycle: Renew, Rotate, and Late Notifications
 
-Cơ chế hoạt động được mô tả qua những bước sau:
+How it works step by step:
 
-1. Đăng ký `RequestedSecret` với đường dẫn và mode.
-2. Khi container chạy, Vault được yêu cầu cấp secret lần đầu; container nhận lease và secret.
-3. Container tính lịch renew theo TTL, ngưỡng expiry và scheduler.
-4. Nếu lease có thể renew, nó gửi yêu cầu gia hạn khi thích hợp.
-5. Nếu lease đã được coi là hết hiệu lực và secret ở chế độ rotating, container yêu cầu secret **mới** và phát sự kiện rotation.
-6. Nếu không thể liên lạc Vault, policy lỗi hoặc secret không tồn tại, container phát sự kiện/lỗi thích hợp để ứng dụng xử lý.
+1. Register `RequestedSecret` with a path and mode.
+2. When the container starts, it requests the initial secret from Vault and receives the lease and secret.
+3. The container schedules renewal based on TTL, expiry threshold, and scheduler settings.
+4. If the lease is renewable, it sends renewal requests when due.
+5. Once the lease is considered expired and the secret is in rotating mode, the container requests a **new** secret and emits a rotation event.
+6. If Vault is unreachable, policy fails, or the secret is missing, the container emits appropriate error/not-found events.
 
-**Vault không chủ động push một event đến container mỗi khi TTL kết thúc.** Container phải tự theo dõi và gọi Vault; vì vậy thời điểm phát sự kiện `SecretLeaseExpiredEvent` có thể **muộn hơn thời điểm lease thực sự hết hiệu lực**.
+**Vault does not push events to the container when TTL expires.** The container polls/tracks time and calls Vault, so `SecretLeaseExpiredEvent` may fire **after the lease has already expired on the server**.
 
-Spring Vault 4.1 reference mô tả ngưỡng expiry mặc định khoảng **1 phút** và minimum renewal khoảng **10 giây**; các giá trị này tùy phiên bản và cấu hình cụ thể. Với lease TTL cực ngắn trong integration test, cần chú ý ngưỡng expiry: một lease ngắn hơn ngưỡng có thể bị đánh giá gần hết hạn ngay sau lúc cấp. Đừng hardcode chính sách quay vòng từ con số mặc định nếu chưa xác minh Javadoc/config của version dự án.
+The Spring Vault 4.1 reference notes a default expiry threshold around **1 minute** and minimum renewal period around **10 seconds**; exact defaults depend on version and configuration. For ultra-short lease TTLs in integration tests, account for the expiry threshold: a lease shorter than the threshold may be treated as nearly expired immediately after issuance. Never hardcode rotation policies from default numbers without checking your project's Javadoc and config.
 
-### 7.1. Phân biệt sự kiện renew và rotate
+### 7.1. Distinguishing Renew and Rotate Events
 
-| Event/khái niệm | Ý nghĩa | Hành động điển hình |
+| Event / Concept | Meaning | Typical Action |
 | --- | --- | --- |
-| `SecretLeaseCreatedEvent` | Nhận secret và lease lần đầu | Khởi tạo consumer generation 1 |
-| `AfterSecretLeaseRenewedEvent` | Lease hiện có được renew | Cập nhật TTL metrics, **không tự đổi username/password** |
-| `SecretLeaseRotatedEvent` | Nhận secret mới sau rotation | Stage credential generation mới, chuyển consumer |
-| `SecretLeaseExpiredEvent` | Container phát hiện lease hết hiệu lực | Ngừng cấp kết nối mới bằng credential cũ; đối soát |
-| `SecretLeaseErrorEvent` | Có lỗi liên quan tới request/renew/revoke | Báo degraded, phân loại và retry có giới hạn |
-| `SecretNotFoundEvent` | Không tìm thấy secret tương ứng | Kiểm tra path/role/policy; không tự lộ secret |
+| `SecretLeaseCreatedEvent` | Initial secret and lease acquired | Initialize consumer generation 1 |
+| `AfterSecretLeaseRenewedEvent` | Existing lease renewed | Update TTL metrics; **do not expect new username/password** |
+| `SecretLeaseRotatedEvent` | New secret acquired on rotation | Stage new credential generation and switch consumer |
+| `SecretLeaseExpiredEvent` | Container detected lease expiration | Stop issuing new connections with old credentials; reconcile |
+| `SecretLeaseErrorEvent` | Request/renew/revoke error occurred | Report degraded state, classify, and retry boundedly |
+| `SecretNotFoundEvent` | Requested secret was not found | Check path/role/policy without exposing secret data |
 
-Một câu hỏi thiết kế cần trả lời là: **nếu lease thực tế đã hết hạn nhưng callback rotation chưa đến, ứng dụng sẽ làm gì?** Đừng giữ traffic bất chấp trạng thái credential. Có thể cần giới hạn thời hạn sử dụng thực tế, giữ số Pod đủ hoạt động hoặc áp dụng rolling restart có kiểm soát.
+A key design question: **if a lease has actually expired before the rotation callback arrives, what will the app do?** Never keep serving traffic blindly regardless of credential validity. Bound credential lifetimes, maintain healthy Pod counts, or use controlled rolling restarts.
 
-## 8. Áp dụng credential mới cho HikariCP: không chỉ setUsername
+## 8. Applying New Credentials to HikariCP: More Than `setUsername`
 
-Trong tài liệu Spring Vault có ví dụ callback:
+Spring Vault documentation includes callback snippets like:
 
 ~~~java
 ManagedSecret.rotating(
@@ -358,55 +358,55 @@ ManagedSecret.rotating(
 );
 ~~~
 
-Đây là **mẫu minh họa cách nhận và truyền credential**, **không phải cam kết tất cả JDBC connections sẽ được đổi account ngay lập tức**. Với HikariCP, connection đã mở có thể tiếp tục nằm trong pool và đang phục vụ transaction. Thay username/password ở cấu hình pool chủ yếu ảnh hưởng việc mở connection **mới**, không biến các connection cũ thành phiên xác thực mới. Cần cân nhắc concurrency, rollback và cách database thực thi revocation.
+This is **an illustration of receiving and passing credentials**, **not a guarantee that every JDBC connection switches accounts immediately**. In HikariCP, open connections stay in the pool and continue serving active transactions. Changing username/password on pool config mainly affects **new** connections, leaving existing connections authenticated as before. Consider concurrency, rollbacks, and how the database enforces revocation.
 
-### 8.1. Mô hình an toàn hơn: staging và chuyển pool
+### 8.1. Safer Pattern: Staging and Pool Switching
 
 ~~~mermaid
 flowchart TD
-    A[Pool A, credential lease A] --> B[Callback secret mới lease B]
-    B --> C[Tạo Pool B riêng]
-    C --> D[Kiểm tra JDBC TLS, health, quyền tối thiểu]
-    D --> E{Pool B hoạt động?}
-    E -- Không --> F[Báo degraded, không đánh dấu rotation hoàn tất]
-    E -- Có --> G[Định tuyến request mới sang Pool B]
-    G --> H[Drain in-flight transaction trên Pool A]
-    H --> I[Đóng Pool A]
-    I --> J[Revoke/cleanup lease A khi được phép]
+    A[Pool A, lease A credentials] --> B[Callback receives lease B secret]
+    B --> C[Build separate Pool B]
+    C --> D[Verify JDBC TLS, health, least privileges]
+    D --> E{Is Pool B healthy?}
+    E -- No --> F[Report degraded; do not mark rotation complete]
+    E -- Yes --> G[Route new requests to Pool B]
+    G --> H[Drain in-flight transactions on Pool A]
+    H --> I[Close Pool A]
+    I --> J[Revoke/clean up lease A when allowed]
 ~~~
 
-**Chú ý:** nếu mã chỉ biết `username`/`password` mà không biết lease cũ, nó không thể tự quyết định đúng thời điểm revoke. Việc quản lý lease cũ phải giao cho một owner rõ ràng (`SecretLeaseContainer` hoặc coordinator kết hợp với container), không để hai nơi cùng renew/revoke một lease.
+**Note:** if code only receives `username`/`password` without knowing the old lease ID, it cannot safely decide when to revoke the old lease. Lease revocation must stay with one explicit owner (`SecretLeaseContainer` or a coordinator integrated with it) so two components never renew/revoke the same lease concurrently.
 
-Một giao diện coordinator hữu ích:
+A clean coordinator interface:
 
 ~~~java
 public interface PoolRotationCoordinator {
 
-    // Có thể được gọi từ thread lifecycle của secret manager.
-    // Không log username/password và không làm block scheduler lâu.
+    // May be invoked from the secret manager's lifecycle thread.
+    // Never log username/password or block the scheduler for long.
     void acceptNextCredentials(String username, CharSequence password);
 
-    // Ghi metric/alert, không in raw HTTP response hoặc secret.
+    // Record metrics/alerts without printing raw HTTP responses or secrets.
     void onLeaseOrRotationError();
 }
 ~~~
 
-Implementation production có thể enqueue một yêu cầu rotation vào **bounded executor**, tạo pool mới trong worker riêng và chỉ switch khi `SELECT 1` + các kiểm tra quyền được xác nhận. Cần lưu ý không vô tình giữ `CharSequence` bí mật trong hàng đợi lâu hơn cần thiết; dọn dữ liệu khi có thể và giới hạn phạm vi truy cập.
+A production implementation can enqueue rotation onto a **bounded executor**, build the new pool on a dedicated worker, and switch only after `SELECT 1` and privilege checks succeed. Avoid keeping secret `CharSequence` values in queues longer than necessary; clear buffers where feasible and restrict visibility.
 
-### 8.2. Startup ordering và dependency
+### 8.2. Startup Ordering and Dependencies
 
-`ManagedSecret` cần container có vòng đời được khởi động, trong khi một `DataSource` có thể thử mở JDBC connection ngay tại `@PostConstruct` hoặc `InitializingBean.afterPropertiesSet()`. Nếu secret chưa được cấp, lỗi khởi tạo sẽ xảy ra trước callback.
+`ManagedSecret` requires a started lifecycle container, whereas a `DataSource` may attempt to open a JDBC connection during `@PostConstruct` or `InitializingBean.afterPropertiesSet()`. If the secret has not been acquired yet, startup fails before the callback runs.
 
-Hướng giải quyết:
+Solutions:
 
-- Bố trí dependency/lifecycle để consumer chỉ mở connection sau khi có credential hợp lệ.
-- Định nghĩa readiness probe dựa trên **pool generation đã xác minh**, không chỉ application context khởi động.
-- Nếu cần secret trước một bean khác, dùng chiến lược bootstrap được framework hỗ trợ; không tự hack thứ tự BeanPostProcessor hoặc tạo vòng phụ thuộc bean.
-- Trong môi trường nhiều Pod, dùng rolling deployment hoặc readiness gate để không mất toàn bộ khả năng phục vụ trong lúc rotation.
+- Wire dependencies/lifecycle so consumers open connections only after valid credentials arrive.
+- Base readiness probes on a **verified pool generation**, not merely application context startup.
+- When secrets are needed before another bean initializes, use framework-supported bootstrap mechanisms rather than hacking `BeanPostProcessor` ordering or introducing circular dependencies.
+- Across multi-Pod deployments, use rolling deployments or readiness gates so rotation never drops full service capacity.
 
-## 9. Spring Cloud Vault và PropertySource có tự cập nhật consumer không?
+## 9. Do Spring Cloud Vault and `PropertySource` Update Consumers Automatically?
 
-Spring Cloud Vault có thể tích hợp Vault thành nguồn property/config của Spring Boot và có các cơ chế lease lifecycle. Ví dụ minh họa:
+Spring Cloud Vault integrates Vault as a Spring Boot property/config source with lease lifecycle mechanisms. Illustrative config:
 
 ~~~yaml
 spring:
@@ -426,58 +426,58 @@ spring:
         password-property: spring.datasource.password
 ~~~
 
-**Cú pháp property và hành vi bootstrap phải đối chiếu với Spring Cloud Vault release train của dự án.** Đây là ví dụ khái niệm, không phải khẳng định một cấu hình duy nhất hoạt động trên mọi nhánh Spring Boot/Cloud.
+**Verify property syntax and bootstrap behavior against your project's Spring Cloud Vault release train.** This is a conceptual example, not a promise that one configuration works across every Spring Boot/Cloud version.
 
-Ngay cả khi `LeaseAwareVaultPropertySource` cập nhật property từ luồng nền, **một bean đã khởi tạo không tự động bị tạo lại** và HikariCP không mặc nhiên thay toàn bộ connections. Phải tách rõ:
+Even when `LeaseAwareVaultPropertySource` updates properties from a background thread, **already-instantiated beans are not automatically recreated** and HikariCP does not automatically replace all connections. Separate four questions clearly:
 
-- **Property trong Spring Environment có thay đổi?**
-- **Bean lấy property có được refresh/rebind?**
-- **JDBC connections mới có dùng credential mới?**
-- **Các connections cũ đã được drain hoặc thu hồi an toàn?**
+- **Did the property in Spring `Environment` change?**
+- **Were beans reading that property refreshed/rebound?**
+- **Do new JDBC connections use the new credentials?**
+- **Were old connections drained or revoked safely?**
 
-Không nên lắp thêm `ManagedSecret` và `SecretLeaseContainer` thủ công nếu Spring Cloud Vault đã sở hữu lease đó, trừ khi bạn cố ý thiết kế một ownership duy nhất và kiểm thử không có hai manager cạnh tranh.
+Do not bolt on manual `ManagedSecret` and `SecretLeaseContainer` beans if Spring Cloud Vault already owns that lease, unless you intentionally establish single ownership and verify two managers do not compete.
 
-## 10. Quy trình nâng cấp từ code listener sang ManagedSecret
+## 10. Upgrading from Listener Code to `ManagedSecret`
 
-Giả sử một hệ thống đang chạy Spring Vault 3.2, dùng `SecretLeaseContainer` và listener để đẩy credential mới vào pool. Muốn chuyển sang Spring Vault 4.1+, **không nên chỉ đổi import**. Cần thực hiện theo quy trình có kiểm soát.
+Suppose a system runs Spring Vault 3.2 using `SecretLeaseContainer` and listeners to push new credentials to a pool. Moving to Spring Vault 4.1+ **should not be a blind import swap**. Follow a controlled workflow.
 
-### 10.1. Bước 1 — Kiểm kê dependency và runtime
+### 10.1. Step 1 — Inventory Dependencies and Runtime
 
-Ghi lại:
+Record:
 
-- Version Java và Spring Boot.
-- Version Spring Framework, Spring Vault, Spring Cloud Vault và Spring Cloud release train/BOM.
-- HTTP client (JDK/Apache HttpClient), driver JDBC, HikariCP.
-- Vault server version, auth method, token TTL và Database secrets engine plugin.
-- Các API thực sự đang dùng: `SecretLeaseContainer`, `VaultOperations`, property sources, listeners, session manager.
-- Ownership hiện tại của renew, revoke, rotation, scheduler và pooling.
+- Java and Spring Boot versions.
+- Spring Framework, Spring Vault, Spring Cloud Vault, and Spring Cloud release train/BOM versions.
+- HTTP client (JDK/Apache HttpClient), JDBC driver, and HikariCP versions.
+- Vault server version, auth method, token TTL, and Database secrets engine plugin.
+- Actually used APIs: `SecretLeaseContainer`, `VaultOperations`, property sources, listeners, session manager.
+- Current ownership of renew, revoke, rotation, scheduler, and pooling.
 
-Một lệnh Maven để **xem** dependency trong môi trường dự án (không phải lệnh cần chạy tại bước viết nội dung):
+A Maven command to **inspect** dependencies in your project environment (not meant to run while reading):
 
 ~~~bash
 mvn dependency:tree \
   -Dincludes=org.springframework.vault:*,org.springframework.cloud:*
 ~~~
 
-Với Gradle có thể dùng `dependencies` hoặc `dependencyInsight` trong workflow của dự án. Không ép thủ công một version Spring Vault mà bỏ qua BOM.
+With Gradle, use `dependencies` or `dependencyInsight` in your project workflow. Never force a Spring Vault version manually while bypassing the BOM.
 
-### 10.2. Bước 2 — Xác định migration path
+### 10.2. Step 2 — Choose a Migration Path
 
-| Cấu hình ban đầu | Mục tiêu | Biện pháp |
+| Starting State | Goal | Action |
 | --- | --- | --- |
-| Listener renew/rotation phức tạp và ổn định | Giữ tính đúng đắn | Có thể tiếp tục `SecretLeaseContainer` sau nâng version, kiểm tra API |
-| Listener chỉ chuyển username/password tới một consumer | Giảm boilerplate | Đổi sang `ManagedSecret.rotating` nếu đang dùng 4.1+ |
-| Spring Cloud Vault đã sở hữu lease | Không tạo hai managers | Giữ auto-config, chỉ bổ sung wiring tiêu thụ secret theo extension point được hỗ trợ |
-| Cần nhiều event để audit lease | Đo lường độc lập | Giữ listener/metrics có kiểm soát, không đăng ký trùng secret |
-| Chỉ cần restart khi đổi credential | Đơn giản hóa vận hành | Rolling rollout có thể phù hợp hơn live pool rotation |
+| Complex, battle-tested renew/rotation listener | Preserve correctness | Keep `SecretLeaseContainer` after upgrading versions; verify APIs |
+| Listener merely forwards username/password to one consumer | Reduce boilerplate | Move to `ManagedSecret.rotating` on 4.1+ |
+| Spring Cloud Vault already owns the lease | Avoid dual managers | Keep auto-config and wire secret consumption via supported extension points |
+| Need detailed lease events for auditing | Independent instrumentation | Keep controlled listeners/metrics without double-registering secrets |
+| App can restart cleanly on credential change | Simplify operations | Rolling restarts may beat live pool rotation |
 
-### 10.3. Bước 3 — Tách consumer khỏi lease manager
+### 10.3. Step 3 — Separate Consumer from Lease Manager
 
-Không để callback vừa đọc Vault, vừa tạo pool, vừa gửi thông báo, vừa revoke lease trong một đoạn code dài. Tạo một boundary như `PoolRotationCoordinator`:
+Do not let one long callback read Vault, build pools, send alerts, and revoke leases all together. Introduce a boundary like `PoolRotationCoordinator`:
 
 ~~~text
 Old flow:
-SecretLeaseContainer -> LeaseListener -> sửa Hikari settings
+SecretLeaseContainer -> LeaseListener -> mutate Hikari settings
 
 New flow:
 ManagedSecret / SecretLeaseContainer
@@ -486,148 +486,148 @@ ManagedSecret / SecretLeaseContainer
        -> validate -> switch -> drain -> cleanup
 ~~~
 
-Khi cần rollback, chỉ đổi adapter kết nối vào coordinator, không viết lại toàn bộ pool lifecycle.
+If rollback is needed, swap only the adapter feeding the coordinator rather than rewriting pool lifecycle logic.
 
-### 10.4. Bước 4 — Không để hai manager cùng sở hữu lease
+### 10.4. Step 4 — Never Let Two Managers Own the Same Lease
 
-Mỗi `RequestedSecret` nên có một lifecycle owner rõ ràng. Khi chuyển qua `ManagedSecret`, gỡ đăng ký cũ hoặc cấu hình cùng registry đúng cách để tránh:
+Each `RequestedSecret` needs a single clear lifecycle owner. When migrating to `ManagedSecret`, remove legacy registrations or share the registry properly to avoid:
 
-- Hai lần gọi `database/creds/role` cấp hai account mới.
-- Hai scheduler renew/revoke cùng lease.
-- Callback chạy hai lần và pool tạo trùng.
-- Lỗi cleanup một nơi revoke credential đang được nơi khác sử dụng.
+- Calling `database/creds/role` twice and minting duplicate accounts.
+- Two schedulers renewing/revoking the same lease.
+- Callbacks firing twice and creating duplicate pools.
+- Cleanup in one manager revoking credentials actively used by the other.
 
-**Không dựa vào việc registry deduplicate cùng RequestedSecret để hợp thức hóa hai hệ thống lifecycle độc lập.** Hai container hoặc hai connection/session manager khác nhau vẫn có thể tạo credential và lease riêng.
+**Do not rely on registry deduplication of `RequestedSecret` to justify two independent lifecycle systems.** Two separate containers or managers will still create distinct credentials and leases.
 
-### 10.5. Bước 5 — Kiểm chứng trước khi rollout
+### 10.5. Step 5 — Verify Before Rollout
 
-Chạy unit test mapping, integration test trên Vault Database engine test, thử max TTL, token revoke, load/cập nhật pool, rolling deployment và lỗi Vault. Khi tất cả đạt, rollout một nhóm Pod nhỏ, quan sát credential counts và connection errors, rồi mới mở rộng.
+Run mapping unit tests, integration tests against a test Vault Database engine, max TTL tests, token revocation tests, pool load/update tests, rolling deployments, and Vault outage tests. Once all pass, roll out to a small Pod group, monitor credential counts and connection errors, and only then expand.
 
-## 11. Lựa chọn cho các loại secret khác
+## 11. Options for Other Secret Types
 
-### 11.1. KV v2: phiên bản dữ liệu không phải vòng đời lease
+### 11.1. KV v2: Data Versioning Is Not a Lease Lifecycle
 
-`secret/data/orders/config` có metadata `version`, hỗ trợ CAS để cập nhật cạnh tranh. **Thay đổi KV version không nhất thiết phát ra lease event đến ManagedSecret**. Nếu cần auto-refresh cấu hình, lựa chọn bao gồm:
+`secret/data/orders/config` carries `version` metadata supporting CAS for concurrent updates. **Changing a KV version does not automatically emit a lease event to `ManagedSecret`.** When dynamic config refresh is needed, options include:
 
-- Cơ chế property source có quản lý refresh được version đang dùng hỗ trợ.
-- Polling với caching/ETag hoặc version check phù hợp, có rate limit.
-- Trigger deployment/rolling restart khi config đổi.
-- Cơ chế phân phối sự kiện từ hệ thống quản lý cấu hình riêng.
+- Framework-managed refreshable property sources supported by your version.
+- Polling with caching/ETags or version checks with rate limits.
+- Triggering rolling restarts/deployments on config updates.
+- Dedicated configuration-distribution event mechanisms.
 
-Không đọc `database/creds/role` theo lịch mỗi khi HTTP request đến như một cách refresh chung: endpoint đó có thể **tạo một user mới mỗi lần**.
+Never call `database/creds/role` on every incoming HTTP request as a generic refresh trick: that endpoint can **mint a new database user each time**.
 
-### 11.2. Transit: xoay vòng khóa mật mã khác xoay vòng credential
+### 11.2. Transit: Cryptographic Key Rotation Differs from Credential Rotation
 
-Transit key rotation thay đổi **phiên bản khóa** tại Vault và ảnh hưởng ciphertext mới; có thể cần job rewrap ciphertext cũ. Nó không phải thao tác thay username/password ở ứng dụng và không có cùng lease semantics với database secrets. Do đó không dùng `ManagedSecret.rotating("transit/keys/...")` như một thay thế cho quản lý khóa Transit.
+Transit key rotation increments the **key version** inside Vault for new ciphertexts and may require a rewrap job for older ciphertexts. It does not rotate application usernames/passwords and does not share database lease semantics. Therefore, never use `ManagedSecret.rotating("transit/keys/...")` as a substitute for Transit key management.
 
-### 11.3. PKI: ManagedCertificate là abstraction khác
+### 11.3. PKI: `ManagedCertificate` Is a Distinct Abstraction
 
-Spring Vault 4.1 giới thiệu `ManagedCertificate` và `CertificateContainer` để hỗ trợ xoay vòng chứng thư. X.509 certificate có thời hạn `notAfter`, nhưng không phải lúc nào cũng mang một renewable lease. Certificate issuance/renewal thực tế có thể là **cấp lại chứng thư mới**, không phải gọi renew lease như database credentials.
+Spring Vault 4.1 introduces `ManagedCertificate` and `CertificateContainer` to support certificate rotation. An X.509 certificate has a `notAfter` timestamp, not always a renewable Vault lease. Certificate renewal typically means **issuing a fresh certificate** rather than renewing a database lease.
 
-Với TLS server, ngoài việc nhận certificate/key mới còn cần:
+For TLS servers, receiving a new certificate/key also requires:
 
-- Cập nhật `KeyStore`/SSL bundle theo cơ chế hỗ trợ.
-- Reload TLS context/listener theo framework thực tế.
-- Kiểm thử handshake mới dùng đúng certificate chain.
-- Xử lý key rotation, CA trust, CRL/OCSP, số sê-ri và thu hồi theo policy.
+- Updating the `KeyStore`/SSL bundle via a supported mechanism.
+- Reloading the framework's TLS context/listener.
+- Verifying new handshakes present the right certificate chain.
+- Handling key rotation, CA trust, CRL/OCSP, serial numbers, and revocation per policy.
 
-Không giả định một Bean `ManagedCertificate` đơn lẻ tự thay thế mọi socket TLS đang hoạt động.
+Never assume a single `ManagedCertificate` bean automatically reconfigures every active TLS socket.
 
-### 11.4. Response wrapping token và auth token
+### 11.4. Response Wrapping Tokens and Auth Tokens
 
-Wrapping token thường chỉ được dùng một lần để unwrap phản hồi; nó không phải secret có lease được rotate như account database. Vault authentication token có `SessionManager` và login/renew riêng; **đừng đăng ký auth token như database secret** rồi tạo hai cơ chế quản lý token song song.
+Wrapping tokens are typically single-use to unwrap a payload; they are not leased secrets rotated like database accounts. Vault authentication tokens have `SessionManager` and dedicated login/renewal; **never register an auth token as a database secret** and create two competing token managers.
 
-## 12. Lỗi thường gặp sau nâng cấp và cách chẩn đoán
+## 12. Common Post-Upgrade Pitfalls and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Cannot resolve symbol ManagedSecret` | Đang dùng Spring Vault trước 4.1 hoặc dependency tree không đúng | Kiểm tra version thực tế, BOM và imports |
-| Bean ManagedSecret được tạo nhưng không thấy callback | Không được đăng ký registry hoặc container chưa start | Kiểm tra lifecycle, `SecretRegistrar` và cấu hình Spring |
-| Callback đầu tiên đến quá muộn | Pool mở trong `@PostConstruct` trước khi secret được cấp | Sửa thứ tự bean, readiness và bootstrap |
-| Callback chạy nhưng JDBC login vẫn lỗi | Pool chưa switch hoặc connection mới vẫn dùng credential cũ | Kiểm tra Hikari generation, active/idle connections |
-| Rotation sinh rất nhiều user | Hai manager, TTL quá ngắn, retry quá nhiều hoặc nhiều Pod restart | Kiểm kê ownership và default TTL |
-| Renew thành công nhưng callback không gọi lại | Đây là **renew lease**, không phải secret mới | Quan sát event renew riêng, không coi là lỗi |
-| Lease hết trước khi thấy rotation event | Vault không push event; scheduler/callback trễ | Điều chỉnh threshold/TTL, cảnh báo và failover |
-| Sau upgrade auth/renew thất bại | Session manager, policy, max TTL hoặc behavior khác | Test lại authentication theo workload |
-| 403/404 khi đọc `database/creds` | Policy/mount/role sai, token không hợp lệ | Kiểm tra auth và đường dẫn, không bỏ TLS |
-| Timeout khi cấp credential | Vault có thể đã tạo user nhưng response mất | Đối soát audit/lease, không retry mù |
-| Rollback lỗi vì bean lifecycle trùng | Old container chưa tắt, auto-config khác | Chỉ để một owner, rollback theo kế hoạch |
+| `Cannot resolve symbol ManagedSecret` | Running Spring Vault older than 4.1 or wrong dependency tree | Check actual resolved version, BOM, and imports |
+| `ManagedSecret` bean exists but callback never runs | Not registered with registry or container never started | Check lifecycle, `SecretRegistrar`, and Spring configuration |
+| First callback arrives too late | Pool opens inside `@PostConstruct` before secret arrives | Fix bean ordering, readiness, and bootstrap timing |
+| Callback runs yet JDBC login still fails | Pool did not switch or new connections still use old credentials | Inspect Hikari generation and active/idle connections |
+| Rotation mints excessive users | Dual managers, overly short TTL, aggressive retries, or Pod restarts | Audit ownership and default TTLs |
+| Renewal succeeds without re-running callback | That is a **lease renewal**, not a new secret | Observe renew events separately; not a bug |
+| Lease expires before rotation event | Vault does not push events; scheduler/callback delayed | Tune threshold/TTL, alerts, and failover |
+| Auth/renew fails after upgrade | Session manager, policies, max TTL, or behavioral change | Re-test workload authentication |
+| 403/404 reading `database/creds` | Wrong policy/mount/role or invalid token | Check auth and paths; never disable TLS |
+| Timeout while issuing credentials | Vault may have created the user while response was lost | Reconcile via audit/leases; never retry blindly |
+| Rollback fails due to duplicate bean lifecycles | Legacy container still active or conflicting auto-config | Enforce single ownership and follow rollback plan |
 
-**Đừng xem mọi exception là yêu cầu quay vòng:** lỗi policy 403, mount sai 404, token hết hạn, timeout và credential thực sự hết TTL có phương án xử lý khác nhau. Với timeout sau khi gửi `database/creds/...`, Vault có thể đã cấp account; retry ngay có thể tạo thêm tài nguyên.
+**Never treat every exception as a trigger to rotate:** 403 policy failures, 404 wrong mounts, expired tokens, timeouts, and genuine TTL expiry each need different handling. On a timeout after sending `database/creds/...`, Vault may already have provisioned an account; immediate retries can leak extra users.
 
-## 13. Bảo mật và vận hành khi ManagedSecret chạy nền
+## 13. Security and Operations While `ManagedSecret` Runs in Background
 
-Một cơ chế tự động không thay thế các nguyên tắc bảo mật:
+Automation does not replace core security controls:
 
-1. **Workload identity:** Kubernetes, JWT hoặc AppRole theo vai trò; không dùng root token trong ứng dụng.
-2. **Policy ít quyền:** chỉ `read` trên role cần thiết; quyền renew/revoke theo thiết kế và endpoint thực tế.
-3. **TLS:** kiểm tra certificate chain/hostname khi Spring Vault gọi Vault và JDBC gọi database.
-4. **Không log secret:** không log `username/password`, token, `VaultResponse`, raw error body hoặc HTTP headers.
-5. **Một lifecycle owner:** xác định ai đăng nhập, ai renew token, ai renew/revoke lease, ai thay pool.
-6. **Bounded executors:** callback secret nên chuyển việc nặng sang worker có giới hạn, không block scheduler lâu.
-7. **Readiness:** chỉ báo ready khi credential generation đã qua health check.
-8. **Cleanup:** khi drain/stop Pod, dừng cấp kết nối mới, đóng pool và xử lý lease theo ownership.
-9. **Không hardcode version nhạy cảm:** kiểm tra ảnh hưởng của update Spring Vault lên API, HTTP client và auto-config.
-10. **Không in exception chứa secret:** error callback nên ghi mã loại lỗi, thao tác, timestamp và request correlation ID không nhạy cảm.
+1. **Workload identity:** Kubernetes, JWT, or AppRole scoped to the role; never use a root token in apps.
+2. **Least-privilege policy:** `read` only on required roles; grant renew/revoke per design and actual endpoints.
+3. **TLS:** verify certificate chains and hostnames when Spring Vault calls Vault and when JDBC connects to the database.
+4. **No secret logging:** never log `username/password`, tokens, `VaultResponse`, raw error bodies, or HTTP headers.
+5. **Single lifecycle owner:** clearly define who logs in, renews tokens, renews/revokes leases, and swaps pools.
+6. **Bounded executors:** offload heavy pool work from secret callbacks onto bounded workers without blocking schedulers.
+7. **Readiness:** report ready only after the active credential generation passes health checks.
+8. **Cleanup:** on Pod drain/shutdown, stop issuing connections, close pools, and clean up leases per ownership rules.
+9. **Never hardcode sensitive versions:** check how Spring Vault updates impact APIs, HTTP clients, and auto-configuration.
+10. **Never print secret-bearing exceptions:** error callbacks should log standardized error codes, operations, timestamps, and non-sensitive correlation IDs.
 
-Trong multi-Pod deployment, mỗi Pod có thể nhận credential riêng và lease riêng. Khi rollout đồng thời hàng trăm Pod, Vault Database plugin phải tạo và dọn lượng account lớn, ảnh hưởng database connection limits và Vault request throughput. Cần giới hạn startup concurrency và theo dõi số lease đang sống.
+In multi-Pod deployments, each Pod can hold its own credentials and leases. Rolling hundreds of Pods at once forces the Vault Database plugin to create and clean up many accounts concurrently, straining DB connection limits and Vault throughput. Cap startup concurrency and monitor active lease counts.
 
-## 14. Metrics và audit hỗ trợ quyết định rotation
+## 14. Metrics and Audit Signals to Guide Rotation Decisions
 
-| Metric/sự kiện gợi ý | Ý nghĩa |
+| Suggested Metric / Event | Meaning |
 | --- | --- |
-| `vault_managed_secret_initial_total` | Số lần nhận credential đầu tiên |
-| `vault_managed_secret_rotated_total` | Số lần nhận credential mới |
-| `vault_lease_renew_success_total` | Số lease renew thành công |
-| `vault_lease_renew_failure_total` | Renew thất bại, cần kiểm tra trước TTL |
-| `vault_managed_secret_errors_total` | Số lỗi request/callback theo loại đã chuẩn hóa |
-| `vault_lease_seconds_remaining` | TTL còn lại của lease đang dùng |
-| `jdbc_pool_generation_switch_total` | Số lần chuyển sang pool mới |
-| `jdbc_pool_rotation_failure_total` | Pool mới không khởi tạo/health check thành công |
-| `jdbc_pool_active_connections` | Số connection đang sử dụng |
-| `vault_reauth_failure_total` | Lỗi xác thực lại Vault sau token expiry/revoke |
+| `vault_managed_secret_initial_total` | Count of initial credential acquisitions |
+| `vault_managed_secret_rotated_total` | Count of new credentials received on rotation |
+| `vault_lease_renew_success_total` | Count of successful lease renewals |
+| `vault_lease_renew_failure_total` | Failed renewals requiring investigation before TTL |
+| `vault_managed_secret_errors_total` | Request/callback errors by standardized category |
+| `vault_lease_seconds_remaining` | Remaining TTL on active lease |
+| `jdbc_pool_generation_switch_total` | Count of switches to a new pool generation |
+| `jdbc_pool_rotation_failure_total` | New pool failed initialization or health check |
+| `jdbc_pool_active_connections` | Active connections in use |
+| `vault_reauth_failure_total` | Vault re-authentication failures after token expiry/revocation |
 
-Đây là **tên metric đề xuất phía ứng dụng**, không phải tên được Spring Vault xuất tự động. Để tránh cardinality cao và rò rỉ, không đưa token, username phát hành ngẫu nhiên, password, private key, certificate private material hoặc lease ID vào metric labels.
+These are **suggested application metric names**, not metrics emitted automatically by Spring Vault. To avoid high cardinality and leaks, never place tokens, generated usernames, passwords, private keys, certificate private material, or lease IDs into metric labels.
 
-Audit Vault có thể giúp đối chiếu các lệnh `database/creds`, renew/revoke và thời điểm lỗi. Nên ghi thêm sự kiện ứng dụng `STAGED`, `VERIFIED`, `SWITCHED`, `DRAINED` và `DEGRADED`, kèm correlation ID không nhạy cảm. Không dùng riêng log ứng dụng để khẳng định Vault đã thu hồi account nếu revoke request timeout; phải đối soát với backend.
+Vault audit logs help correlate `database/creds`, renew/revoke calls, and error timestamps. Also emit application events `STAGED`, `VERIFIED`, `SWITCHED`, `DRAINED`, and `DEGRADED` with non-sensitive correlation IDs. Never rely on app logs alone to assume Vault revoked an account if a revoke request timed out; verify against the backend.
 
-## 15. Kiểm thử tích hợp cho đường nâng cấp
+## 15. Integration Testing the Upgrade Path
 
-Một chiến lược nâng cấp đúng phải kiểm tra **hành vi** chứ không chỉ build thành công.
+A proper upgrade strategy tests **runtime behavior**, not just successful compilation.
 
-### 15.1. Test nền tảng
+### 15.1. Baseline Tests
 
-Dùng Vault và PostgreSQL test cô lập, role `orders-readonly` TTL ngắn có giới hạn, policy đọc role và một consumer JDBC test. Không dùng Vault production hoặc credential thật.
+Use isolated test Vault and PostgreSQL instances, a short-TTL `orders-readonly` role with bounded max TTL, a role-scoped read policy, and a test JDBC consumer. Never use production Vault or real credentials.
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| **Bean registration** | ManagedSecret 4.1+ thực sự được đăng ký và callback initial chạy đúng một lần cho một secret |
-| **Version fallback** | Nhánh Spring Vault cũ chạy qua SecretLeaseContainer, không tham chiếu ManagedSecret |
-| **Renew existing lease** | Renewal thành công, TTL mới được quan sát; không ghi nhận nhầm là credential rotation |
-| **Rotate credential** | Nhận username/password mới và tạo pool generation mới |
-| **Verify and switch** | Pool mới kết nối thành công trước khi traffic được chuyển |
-| **Drain old pool** | Transaction cũ hoàn tất hoặc timeout có kiểm soát; pool cũ được đóng |
-| **Revoke old lease** | Connection mới bằng credential cũ không còn được cho phép theo semantics plugin |
-| **Lease max TTL** | Không renew vô hạn; đến hạn phải theo chính sách rotate/recovery |
-| **Vault token revoke** | Session manager xử lý re-login nếu được phép, không coi renew lease cũ vẫn hợp lệ |
-| **403/404** | Phân loại lỗi auth/role/path, không retry vô hạn |
-| **Network timeout khi issue** | Không tạo vòng lặp cấp credential không giới hạn; có đối soát |
-| **Two managers** | Startup validation/cấu hình chặn đăng ký trùng ownership |
-| **Startup ordering** | Bean cần credential chỉ hoạt động sau callback/ready |
-| **Rolling deployment** | Nhiều Pod mới/cũ hoạt động không gián đoạn quá mức SLA |
+| **Bean registration** | 4.1+ `ManagedSecret` registers properly and initial callback runs once per secret |
+| **Version fallback** | Legacy Spring Vault branch runs via `SecretLeaseContainer` without referencing `ManagedSecret` |
+| **Renew existing lease** | Renewal succeeds and updated TTL is observed; not misreported as credential rotation |
+| **Rotate credential** | Receives new username/password and builds a new pool generation |
+| **Verify and switch** | New pool connects successfully before traffic switches |
+| **Drain old pool** | In-flight transactions finish or time out cleanly; old pool closes |
+| **Revoke old lease** | New connections with old credentials are rejected per plugin semantics |
+| **Lease max TTL** | Cannot renew forever; at max TTL follows rotate/recovery policy |
+| **Vault token revoke** | Session manager re-logins if allowed rather than treating old lease renewals as valid |
+| **403/404** | Classifies auth/role/path errors without infinite retries |
+| **Network timeout on issue** | No unbounded credential-minting loop; reconciles cleanly |
+| **Two managers** | Startup validation/config prevents duplicate ownership registration |
+| **Startup ordering** | Credential-dependent beans activate only after callback/readiness |
+| **Rolling deployment** | Mixed old/new Pods operate within SLA without excessive disruption |
 
-### 15.2. Ví dụ test callback của ManagedSecret
+### 15.2. Example `ManagedSecret` Callback Test
 
-Đối với **unit test** không cần Vault, có thể kiểm tra coordinator bằng một event/callback abstraction do ứng dụng xây dựng; không cần ép `ManagedSecret` chạy scheduler thật trong unit test.
+For **unit tests** without Vault, test your coordinator via an application-defined event/callback abstraction rather than forcing `ManagedSecret` to run a real scheduler inside unit tests.
 
-Ví dụ giả lập nghiệp vụ pool rotation (JUnit 5 + AssertJ, pseudocode với fixture):
+Illustrative pool-rotation test (JUnit 5 + AssertJ, pseudocode with test fixture):
 
 ~~~java
 @Test
 void acceptsNewCredentialOnlyAfterPoolHealthCheck() {
     coordinator.acceptNextCredentials("user-v2", "test-password-v2");
 
-    // fixture đợi bounded task hoàn tất
+    // fixture waits for bounded rotation task to finish
     fixture.awaitRotationCompleted();
 
     assertThat(fixture.activePoolGeneration()).isEqualTo(2);
@@ -647,60 +647,60 @@ void doesNotSwitchPoolIfNewCredentialsFail() {
 }
 ~~~
 
-`fixture` và các phương thức coordinator là **hạ tầng test do dự án triển khai**, không phải mã có thể chạy độc lập. Integration test thật phải khởi động context với `ManagedSecret` đã đăng ký, Vault Database engine và PostgreSQL để xác minh callback initial/rotation, SQL grants và lease behavior.
+`fixture` and coordinator methods represent **project-provided test scaffolding**, not standalone runnable code. Real integration tests must boot a context with a registered `ManagedSecret`, Vault Database engine, and PostgreSQL to verify initial/rotation callbacks, SQL grants, and lease behavior.
 
-### 15.3. Kiểm thử đúng version
+### 15.3. Version-Specific Testing
 
-Trong CI, có thể chạy hai nhóm bài test:
+In CI, you can run two test suites:
 
-- **Nhánh legacy:** build bằng dependency/BOM nhánh cũ, kiểm tra `SecretLeaseContainer` event listener và operation thực tế.
-- **Nhánh 4.1+:** build bằng BOM/phiên bản được hỗ trợ, kiểm tra `ManagedSecret` registration, callback, lifecycle và thứ tự startup.
+- **Legacy branch:** built with the older dependency/BOM, testing `SecretLeaseContainer` event listeners and live operations.
+- **4.1+ branch:** built with the supported BOM/version, testing `ManagedSecret` registration, callbacks, lifecycle, and startup ordering.
 
-Không cố gắng biên dịch cùng source sử dụng `ManagedSecret` trên một classpath 3.2. Có thể tách module adapter, profile hoặc branch nâng cấp, nhưng **mỗi build phải dùng một bộ dependency nhất quán**.
+Do not try to compile source referencing `ManagedSecret` against a 3.2 classpath. You can isolate adapter modules, profiles, or upgrade branches, provided **each build uses one consistent dependency set**.
 
-## 16. Bài thực hành: lựa chọn và nâng cấp quản lý credential
+## 16. Hands-On Exercise: Choosing and Upgrading Credential Management
 
-**Bối cảnh:** `orders-api` dùng Spring Vault đọc `database/creds/orders-readonly` cho PostgreSQL, mỗi Pod có HikariCP. Dự án đang dùng Spring Vault 3.2 với listener và cân nhắc nâng lên Spring Vault 4.1+.
+**Scenario:** `orders-api` uses Spring Vault to read `database/creds/orders-readonly` for PostgreSQL, with HikariCP on each Pod. The project currently runs Spring Vault 3.2 with listeners and is evaluating an upgrade to Spring Vault 4.1+.
 
-Hãy thực hiện trong môi trường test:
+Perform in a test environment:
 
-1. Kiểm kê Spring Boot/Cloud/Vault, Java, Hikari, auth method, Database plugin và Vault server version.
-2. Xác minh version đang dùng **chưa/có `ManagedSecret`**, lập bảng chọn legacy listener hay declarative API.
-3. Thiết lập Vault Database role test, TTL ngắn nhưng đủ cho scheduler, policy `read` đúng path, không dùng root token ở workload.
-4. Trong cấu hình 3.2, chạy `SecretLeaseContainer` với `requestRotatingSecret`, lắng nghe initial và rotated events.
-5. Trong cấu hình 4.1+, khai báo `ManagedSecret.rotating` và kiểm tra Bean thực sự được đăng ký registry trước startup.
-6. Tạo coordinator nhận credential mới, mở pool mới, kiểm tra JDBC login rồi chuyển traffic; không chỉ gọi `HikariDataSource.setPassword()`.
-7. Xác minh gia hạn lease **không** được nhầm với sự kiện credential mới; thử hết max TTL.
-8. Mô phỏng token revoke, Vault timeout khi cấp credential, 403 do policy, PostgreSQL downtime và lỗi health check của pool mới.
-9. Quan sát metrics số rotation, renew, lỗi, pool generation, leased connections; kiểm tra log không chứa token/password.
-10. Rollback adapter trên môi trường test, đảm bảo không còn hai lease managers và mọi lease/DB user test được cleanup.
+1. Inventory Spring Boot/Cloud/Vault, Java, Hikari, auth method, Database plugin, and Vault server versions.
+2. Confirm whether the active version **lacks/includes `ManagedSecret`**, and build a decision table for legacy listeners vs. declarative API.
+3. Configure a test Vault Database role with a short TTL sufficient for the scheduler, a least-privilege `read` policy on the path, and no root token in the workload.
+4. Under 3.2 configuration, run `SecretLeaseContainer` with `requestRotatingSecret`, listening to initial and rotated events.
+5. Under 4.1+ configuration, declare `ManagedSecret.rotating` and verify the bean registers with the registry before startup.
+6. Build a coordinator that receives new credentials, opens a new pool, verifies JDBC login, and then switches traffic rather than only calling `HikariDataSource.setPassword()`.
+7. Verify lease renewal is **not** confused with a new-credential event; test reaching max TTL.
+8. Simulate token revocation, Vault timeout during issuance, 403 policy denials, PostgreSQL downtime, and failed health checks on the new pool.
+9. Observe rotation, renewal, error, pool generation, and leased connection metrics; confirm logs contain no tokens or passwords.
+10. Roll back the adapter in test, ensuring no duplicate lease managers remain and all test leases/DB users are cleaned up.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. `ManagedSecret` được giới thiệu từ Spring Vault nhánh nào?
-2. Vì sao `ManagedSecret` không thay thế hoàn toàn `SecretLeaseContainer`?
-3. Khi `renew` thành công, có nhất thiết nhận username/password mới không?
-4. Khác biệt quan trọng giữa `RequestedSecret.renewable` và `RequestedSecret.rotating` là gì?
-5. Tại sao Bean ManagedSecret tồn tại chưa chứng minh callback sẽ chạy?
-6. Vì sao secret đã cập nhật trong Spring Environment vẫn có thể để JDBC connection dùng credential cũ?
-7. Cần làm gì trước khi thu hồi lease của connection pool cũ?
-8. Nếu Vault auth token bị revoke, điều gì có thể xảy ra với các lease liên quan?
-9. Tại sao không dùng `ManagedSecret` để mặc định quản lý KV version hoặc Transit key rotation?
-10. Những kịch bản nào phải có trong integration test trước khi nâng cấp production?
+1. Which Spring Vault line introduced `ManagedSecret`?
+2. Why does `ManagedSecret` not completely replace `SecretLeaseContainer`?
+3. When `renew` succeeds, do you necessarily receive a new username/password?
+4. What is the key difference between `RequestedSecret.renewable` and `RequestedSecret.rotating`?
+5. Why does a `ManagedSecret` bean existing not guarantee its callback will run?
+6. Why can an updated secret in Spring `Environment` still leave JDBC connections using old credentials?
+7. What must happen before revoking the lease of an old connection pool?
+8. If the Vault auth token is revoked, what can happen to associated leases?
+9. Why shouldn't `ManagedSecret` be used by default to manage KV versioning or Transit key rotation?
+10. Which scenarios must be included in integration tests before upgrading production?
 
-## 17. Kết luận
+## 17. Conclusion
 
-**ManagedSecret** là abstraction cấp cao được giới thiệu trong **Spring Vault 4.1** để khai báo một secret cần quản lý và callback nhận credential khi có lần cấp đầu tiên hoặc rotation. Nó xây dựng trên cơ chế `SecretLeaseContainer`/`RequestedSecret` và `SecretRegistrar`, giúp giảm code listener cho các use case phù hợp nhưng **không tự thay thế connection pool, không giải quyết mọi sự cố token/lease và không chuyển đổi mọi loại secret thành renewable lease**.
+**ManagedSecret** is a high-level abstraction introduced in **Spring Vault 4.1** to declare a managed secret along with callbacks for initial acquisition and rotation. Built atop `SecretLeaseContainer`/`RequestedSecret` and `SecretRegistrar`, it cuts listener boilerplate for fitting use cases, yet **does not replace connection pools, solve all token/lease failures on its own, or turn every secret type into a renewable lease**.
 
-**Lựa chọn theo phiên bản**: với Spring Vault **3.x/4.0**, tiếp tục dùng `SecretLeaseContainer` và event listeners; với **4.1+**, có thể dùng `ManagedSecret` khi registration, callback và lifecycle được hỗ trợ trong cấu hình ứng dụng thực. Dù dùng cách nào, ứng dụng Spring Boot vẫn cần authentication theo workload, policy tối thiểu, startup ordering, kiểm tra TTL, một owner cho mỗi lease, rotation an toàn ở consumer, metrics/audit và integration test trước rollout.
+**Version-based choice:** on Spring Vault **3.x/4.0**, stay with `SecretLeaseContainer` and event listeners; on **4.1+**, adopt `ManagedSecret` where registration, callbacks, and lifecycle are supported by your real application setup. Either way, Spring Boot applications still require workload authentication, least-privilege policies, proper startup ordering, TTL validation, single ownership per lease, safe consumer rotation, metrics/auditing, and integration tests before rollout.
 
-### Nguồn tham khảo để đối chiếu phiên bản
+### Reference Sources for Version Comparison
 
-- [Spring Vault 4.1 — Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): mô hình container, ManagedSecret và TTL tuning.
-- [Spring Vault 4.1 — ManagedSecret JavaDoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/ManagedSecret.html): factory `rotating`, `from` và `SecretRegistrar`.
-- [Spring Vault 4.1 — SecretLeaseContainer JavaDoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): renewal, rotation, registration và lifecycle.
-- [Spring Vault 3.2 — SecretLeaseContainer JavaDoc](https://docs.spring.io/spring-vault/reference/3.2/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): lựa chọn cho nhánh legacy.
-- [Spring Vault 4.1 Generally Available (10/06/2026)](https://spring.io/blog/2026/06/10/spring-vault-4-1-available/): mốc giới thiệu các API mới.
-- [Spring Cloud Vault documentation](https://docs.spring.io/spring-cloud-vault/reference/): xem compatibility và auto-configuration theo release train.
+- [Spring Vault 4.1 — Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): container model, `ManagedSecret`, and TTL tuning.
+- [Spring Vault 4.1 — ManagedSecret JavaDoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/ManagedSecret.html): `rotating`, `from` factories, and `SecretRegistrar`.
+- [Spring Vault 4.1 — SecretLeaseContainer JavaDoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): renewal, rotation, registration, and lifecycle.
+- [Spring Vault 3.2 — SecretLeaseContainer JavaDoc](https://docs.spring.io/spring-vault/reference/3.2/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): option for legacy lines.
+- [Spring Vault 4.1 Generally Available (2026-06-10)](https://spring.io/blog/2026/06/10/spring-vault-4-1-available/): milestone introducing the new APIs.
+- [Spring Cloud Vault Documentation](https://docs.spring.io/spring-cloud-vault/reference/): compatibility and auto-configuration per release train.
 
-Các đoạn mã được dùng cho mục đích học và thiết kế; trước khi đưa vào production cần xác minh compile, bean lifecycle và hợp đồng API với dependency đã khóa.
+Code snippets are provided for learning and design purposes; before promoting to production, verify compilation, bean lifecycles, and API contracts against pinned dependencies.

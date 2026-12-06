@@ -1,64 +1,64 @@
-# Chẩn đoán TLS, hostname, route condition và cấu hình controller
+# Troubleshooting TLS, Hostnames, Route Conditions, and Controller Configuration
 
-Trong Kubernetes, một ứng dụng có Pod `Running` và Service tồn tại vẫn có thể không truy cập được qua tên miền. Request từ Internet phải đi qua DNS, điểm nhận kết nối (load balancer hoặc địa chỉ của proxy), bắt tay TLS, quy tắc định tuyến theo hostname/path, Service và cuối cùng là endpoint của Pod. Một lỗi tại bất kỳ lớp nào đều có thể xuất hiện bên ngoài dưới dạng “không vào được website”.
+In Kubernetes, an application with a `Running` Pod and an existing Service can still be unreachable via its domain name. A request from the Internet must pass through DNS, the connection entry point (load balancer or proxy address), TLS handshake, hostname/path routing rules, the Service, and finally Pod endpoints. A failure at any layer can appear externally as "cannot reach the website".
 
-Bài này thuộc chương **Chẩn đoán hạ tầng** của học phần **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Mục tiêu là chẩn đoán sự cố thực tế trong cơ chế điều phối Kubernetes theo **trạng thái mong muốn**: khai báo tài nguyên là một bước, controller phải tiếp nhận và lập trình data plane, rồi lưu lượng thực sự phải đi được tới workload. Cách tiếp cận này áp dụng khi triển khai, cập nhật, giám sát và khắc phục sự cố cluster một cách an toàn.
+This lesson belongs to the **Infrastructure Troubleshooting** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. The objective is to diagnose real incidents within Kubernetes **desired-state** orchestration: declaring resources is one step, the controller must accept them and program the data plane, and actual traffic must reach the workload. This approach applies when deploying, updating, monitoring, and safely troubleshooting clusters.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt sự cố phân giải DNS, kết nối TCP, chứng chỉ TLS, hostname, route, controller và backend.
-- Đọc các `conditions` của Gateway API, kiểm tra quy tắc của Ingress và nhận diện `Admitted` trong OpenShift Route khi dùng nền tảng này.
-- Kiểm tra controller có quản lý đúng tài nguyên, đã đồng bộ cấu hình và có đường đi đến Service/Pod hay chưa.
-- Thực hiện quy trình khoanh vùng bằng `kubectl`, `curl`, `openssl` và các tín hiệu quan sát được, đồng thời tránh thay đổi cấu hình thiếu căn cứ.
+- Distinguish failures across DNS resolution, TCP connectivity, TLS certificates, hostnames, routes, controllers, and backends.
+- Read Gateway API `conditions`, inspect Ingress rules, and recognize `Admitted` in OpenShift Routes when using that platform.
+- Verify whether a controller manages the right resources, has synced configuration, and has a working path to the Service/Pods.
+- Execute an isolation workflow using `kubectl`, `curl`, `openssl`, and observable signals while avoiding unfounded configuration edits.
 
-## 1. Mô hình đường đi của request
+## 1. Request Path Model
 
 ```text
 Client / browser
     |
-    | DNS: app.example.com -> địa chỉ public
+    | DNS: app.example.com -> public address
     v
 Load balancer / IP / firewall
     |
-    | TCP 443 và TLS handshake (SNI = app.example.com)
+    | TCP 443 and TLS handshake (SNI = app.example.com)
     v
-Ingress hoặc Gateway data plane (proxy)
+Ingress or Gateway data plane (proxy)
     |
-    | HTTP Host / :authority, path, method, rule, filter
+    | HTTP Host / :authority, path, method, rules, filters
     v
-Service: cổng dịch vụ -> EndpointSlice
+Service: service port -> EndpointSlice
     |
-    | endpoint sẵn sàng, cổng đích, kết nối mạng
+    | ready endpoint, target port, network connectivity
     v
-Pod / container / ứng dụng
+Pod / container / application
 ```
 
-**Control plane** lưu các đối tượng như Ingress, Gateway, HTTPRoute, Service; **controller** theo dõi và chuyển chúng thành cấu hình thực tế của proxy hoặc hạ tầng mạng; **data plane** xử lý lưu lượng. Do đó `kubectl apply` thành công chỉ xác nhận API server đã nhận khai báo, **không xác nhận route đã được controller chấp nhận hoặc người dùng đã truy cập được**.
+The **control plane** stores objects such as Ingress, Gateway, HTTPRoute, and Service; the **controller** watches them and translates them into live proxy or network infrastructure configuration; the **data plane** handles traffic. Therefore, `kubectl apply` succeeding only confirms the API server accepted the declaration—it **does not confirm the route was accepted by the controller or that users can reach the service**.
 
-Khi TLS được kết thúc ở proxy, quá trình chọn chứng chỉ diễn ra trong lúc TLS handshake, trước khi proxy đọc HTTP request. **SNI** trong TLS và `Host`/`:authority` trong HTTP là hai dữ liệu khác nhau. Gửi riêng HTTP header `Host` không tự thay đổi SNI; đây là nguyên nhân phổ biến khiến kiểm thử hostname cho kết quả sai.
+When TLS terminates at the proxy, certificate selection happens during the TLS handshake, before the proxy reads the HTTP request. **SNI** in TLS and `Host`/`:authority` in HTTP are two separate pieces of data. Sending only an HTTP `Host` header does not change SNI; this is a common reason hostname tests give misleading results.
 
-Có thể phân loại vị trí lỗi theo thứ tự sau:
+Failure locations can be categorized in order:
 
-| Lớp | Câu hỏi cần xác minh | Bằng chứng điển hình |
+| Layer | Question to Verify | Typical Evidence |
 | --- | --- | --- |
-| DNS | Tên miền có trỏ tới địa chỉ dự kiến? | `nslookup`, `dig`, bản ghi A/AAAA/CNAME |
-| Network | Client kết nối được TCP 80/443 đến điểm vào? | `curl -v`, LB listener, firewall, security group |
-| TLS | Chứng chỉ có hợp lệ với SNI, thời hạn và chuỗi tin cậy? | `openssl s_client`, thông báo xác thực TLS |
-| Hostname/route | Có listener và rule phù hợp host, path, namespace? | Ingress/Gateway/HTTPRoute spec và status |
-| Controller | Controller có nhận đối tượng và lập trình proxy? | class, `conditions`, events, controller logs |
-| Backend | Service có đúng cổng, endpoint và Pod khỏe? | Service, EndpointSlice, readiness, Pod logs |
+| DNS | Does the domain point to the expected address? | `nslookup`, `dig`, A/AAAA/CNAME records |
+| Network | Can the client reach TCP 80/443 at the entry point? | `curl -v`, LB listeners, firewalls, security groups |
+| TLS | Is the certificate valid for SNI, validity period, and trust chain? | `openssl s_client`, TLS verification messages |
+| Hostname/route | Do listener and rules match host, path, and namespace? | Ingress/Gateway/HTTPRoute spec and status |
+| Controller | Did the controller accept the object and program the proxy? | class, `conditions`, events, controller logs |
+| Backend | Does the Service have the right port, endpoints, and healthy Pods? | Service, EndpointSlice, readiness, Pod logs |
 
-## 2. Xác định API và controller đang sử dụng
+## 2. Identify the API and Controller in Use
 
-Kubernetes có nhiều cách cung cấp lưu lượng HTTP(S); trước khi sửa cấu hình phải xác định **tài nguyên nào thực sự điều khiển dataplane**:
+Kubernetes supports multiple ways to serve HTTP(S) traffic; before editing configuration, determine **which resource actually controls the dataplane**:
 
-| Cơ chế | Tài nguyên chính | Cách chọn controller | Tín hiệu trạng thái cần chú ý |
+| Mechanism | Primary Resources | How Controller Is Selected | Key Status Signals |
 | --- | --- | --- | --- |
-| Ingress (`networking.k8s.io/v1`) | `Ingress`, `IngressClass` | `spec.ingressClassName` và `IngressClass.spec.controller` | `status.loadBalancer`, events, logs của controller; Ingress không có bộ `Accepted`/`ResolvedRefs` chuẩn như Gateway API |
+| Ingress (`networking.k8s.io/v1`) | `Ingress`, `IngressClass` | `spec.ingressClassName` and `IngressClass.spec.controller` | `status.loadBalancer`, events, controller logs; Ingress lacks standard `Accepted`/`ResolvedRefs` conditions like Gateway API |
 | Gateway API (`gateway.networking.k8s.io/v1`) | `GatewayClass`, `Gateway`, `HTTPRoute` | `Gateway.spec.gatewayClassName` → `GatewayClass.spec.controllerName` | `Gateway.status.conditions`, `listeners[].conditions`, `HTTPRoute.status.parents[].conditions` |
-| OpenShift Route (nếu dùng OpenShift) | `route.openshift.io/v1`, `Route` | Router/IngressController của OpenShift | `Route.status.ingress[].conditions` với kiểu `Admitted` |
+| OpenShift Route (if using OpenShift) | `route.openshift.io/v1`, `Route` | OpenShift Router/IngressController | `Route.status.ingress[].conditions` with type `Admitted` |
 
-Không suy rằng có đủ cả ba cơ chế trên trong mọi cluster. Gateway API còn cần CRD và controller triển khai tương thích; chỉ cài CRD không tạo ra proxy. Trong OpenShift, `Route` là tài nguyên riêng, không đồng nghĩa với `HTTPRoute` của Gateway API.
+Do not assume all three mechanisms exist in every cluster. Gateway API also requires CRDs and a compatible controller implementation; installing CRDs alone does not create a proxy. On OpenShift, `Route` is a distinct resource and is not synonymous with Gateway API's `HTTPRoute`.
 
 ```bash
 kubectl config current-context
@@ -69,33 +69,33 @@ kubectl get gateway -A
 kubectl get httproute -A
 ```
 
-Nếu lệnh `get gatewayclass`/`get httproute` trả về lỗi “the server doesn't have a resource type”, trước hết kiểm tra cluster có hỗ trợ và cài Gateway API hay không; không xem đây là lỗi của workload đang phục vụ bằng Ingress. Nếu không thấy `IngressClass`/`GatewayClass` được tham chiếu hoặc controller tương ứng không hoạt động, đối tượng có thể hợp lệ về mặt YAML nhưng không được reconcile.
+If `get gatewayclass`/`get httproute` returns "the server doesn't have a resource type", first check whether the cluster supports and has Gateway API installed; do not treat this as a fault in a workload served by Ingress. If the referenced `IngressClass`/`GatewayClass` is missing or its controller is down, the object may be valid YAML yet never reconciled.
 
-## 3. Chẩn đoán DNS và TLS theo từng lớp
+## 3. Troubleshooting DNS and TLS Layer by Layer
 
-### 3.1. Xác minh DNS và địa chỉ điểm vào
+### 3.1. Verify DNS and the entry-point address
 
-Giả sử client báo lỗi ở `https://app.example.com`:
+Suppose clients report errors at `https://app.example.com`:
 
 ```bash
 nslookup app.example.com
 curl -vI https://app.example.com/
 ```
 
-Đối chiếu địa chỉ DNS với địa chỉ thực mà controller/load balancer công bố, chẳng hạn `Ingress.status.loadBalancer.ingress` hoặc `Gateway.status.addresses` **nếu controller có cập nhật**. Không phải mọi cách cài đặt đều điền các trường này; giá trị trống cần đối chiếu thêm với Service loại `LoadBalancer`, cấu hình LB hoặc thông tin mạng thực tế.
+Compare the DNS address against the live address published by the controller/load balancer, such as `Ingress.status.loadBalancer.ingress` or `Gateway.status.addresses` **if the controller populates them**. Not every installation populates these fields; when empty, cross-check against a `LoadBalancer` Service, LB config, or real network details.
 
-Lưu ý bản ghi AAAA có thể đưa client qua IPv6 trong khi bạn chỉ thử IPv4. DNS cache và TTL cũng có thể làm các client nhận địa chỉ khác nhau sau khi đổi LB. Dùng `curl -4` hoặc `curl -6` để tách hai đường khi cần.
+Note that an AAAA record can send clients over IPv6 while you only test IPv4. DNS caching and TTLs can also cause clients to see different addresses after an LB change. Use `curl -4` or `curl -6` to isolate address families when needed.
 
-Để thử một IP cụ thể nhưng vẫn **giữ đúng SNI và HTTP Host**, sử dụng:
+To test a specific IP while **preserving the exact SNI and HTTP Host**, use:
 
 ```bash
 curl -v --resolve app.example.com:443:203.0.113.10 \
   https://app.example.com/health
 ```
 
-`203.0.113.10` là địa chỉ ví dụ dành cho tài liệu, phải thay bằng IP thực. `--resolve` chỉ thay kết quả phân giải tên ở phía `curl`, không chỉnh DNS thật. Nếu truy cập bằng `--resolve` thành công nhưng truy cập thông thường lỗi, tập trung vào DNS/đường mạng đến IP thay vì chỉnh route ngay.
+`203.0.113.10` is a documentation example IP and must be replaced with the real IP. `--resolve` overrides name resolution only inside `curl`, without modifying real DNS. If `--resolve` succeeds while normal access fails, focus on DNS or network paths to the IP rather than editing routes right away.
 
-### 3.2. Kiểm tra chứng chỉ theo SNI
+### 3.2. Check the certificate by SNI
 
 ```bash
 openssl s_client \
@@ -105,7 +105,7 @@ openssl s_client \
   -verify_return_error </dev/null
 ```
 
-Đọc chứng chỉ mà server thực sự trả về, thời hạn và SAN:
+Inspect the certificate actually returned by the server, its validity dates, and its SANs:
 
 ```bash
 openssl s_client -connect app.example.com:443 \
@@ -113,34 +113,34 @@ openssl s_client -connect app.example.com:443 \
   | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-- **Hostname mismatch:** SAN không chứa `app.example.com`, hoặc proxy chọn chứng chỉ mặc định vì SNI không khớp listener/cấu hình TLS. `CN` đơn lẻ không thay thế kiểm tra SAN theo thông lệ xác minh hostname hiện đại.
-- **Expired/not yet valid:** `notAfter` đã qua hoặc `notBefore` chưa tới; kiểm tra đồng hồ client/server và luồng gia hạn chứng chỉ.
-- **Unknown CA/incomplete chain:** client không tin CA hoặc server chưa gửi chuỗi intermediate cần thiết. Phải xác định vấn đề ở trust store, chain hay cơ chế phát hành chứng chỉ.
-- **Handshake failure:** phiên bản TLS/cipher, listener, chính sách TLS, thiết bị trung gian hoặc cấu hình passthrough/termination không tương thích. Đây chưa chắc là lỗi chứng chỉ.
-- **Sai nơi kết thúc TLS:** LB ngoài cluster có thể terminate TLS trước khi gửi HTTP vào controller; ở mô hình này chứng chỉ mà client nhìn thấy thuộc LB ngoài, không nhất thiết là Secret mà Ingress/Gateway tham chiếu.
+- **Hostname mismatch:** SANs do not include `app.example.com`, or the proxy served a default certificate because SNI did not match a listener/TLS config. A `CN` alone does not replace SAN verification in modern hostname checks.
+- **Expired/not yet valid:** `notAfter` has passed or `notBefore` is in the future; check client/server clocks and certificate renewal workflows.
+- **Unknown CA/incomplete chain:** the client does not trust the CA, or the server omitted an intermediate chain certificate. Determine whether the fault lies in the trust store, certificate chain, or certificate issuance.
+- **Handshake failure:** incompatible TLS versions/ciphers, listener, TLS policy, middlebox, or passthrough/termination mismatch. This is not necessarily a certificate error.
+- **Wrong TLS termination point:** an external LB may terminate TLS before forwarding HTTP to the controller; in that topology, the certificate clients see belongs to the external LB, not necessarily the Secret referenced by Ingress/Gateway.
 
-Có thể dùng `curl -vk ...` **chỉ để tách lỗi kiểm tra độ tin cậy chứng chỉ khỏi lỗi định tuyến**: cờ `-k` bỏ qua xác thực chứng chỉ, không phải cách sửa vận hành. Sau khi thử, kiểm tra lại bằng `curl -v` không có `-k`.
+You may use `curl -vk ...` **strictly to separate certificate trust verification errors from routing errors**: `-k` skips certificate validation and is never an operational fix. After testing, re-verify using `curl -v` without `-k`.
 
-Với TLS termination bằng Secret của Kubernetes, kiểm tra đúng namespace và loại Secret:
+For TLS termination using a Kubernetes Secret, verify the right namespace and Secret type:
 
 ```bash
 kubectl -n demo get secret app-tls -o jsonpath='{.type}{"\n"}'
 kubectl -n demo describe secret app-tls
 ```
 
-Secret TLS thường có `type: kubernetes.io/tls` và dữ liệu `tls.crt`/`tls.key`. Không đưa private key vào log, ticket, tài liệu công khai; tránh in toàn bộ giá trị Secret khi chẩn đoán. Với Ingress, Secret TLS được tham chiếu trong namespace của Ingress. Với Gateway, `certificateRefs` cũng mặc định tham chiếu tài nguyên cùng namespace; tham chiếu chéo namespace cần cơ chế cấp quyền phù hợp của Gateway API, thường là `ReferenceGrant`, và controller hỗ trợ.
+TLS Secrets typically have `type: kubernetes.io/tls` with `tls.crt` and `tls.key` entries. Never paste private keys into logs, tickets, or public documents; avoid printing entire Secret payloads during troubleshooting. With Ingress, TLS Secrets are referenced in the Ingress's own namespace. With Gateway, `certificateRefs` also defaults to same-namespace resources; cross-namespace references require the appropriate Gateway API grant mechanism—typically `ReferenceGrant`—plus controller support.
 
-### 3.3. Tách TLS, hostname và path
+### 3.3. Separate TLS, hostname, and path
 
-Một kết quả `curl` thành công TLS nhưng trả `404` chứng minh kết nối và bắt tay TLS đã đi xa hơn bước đầu; **không chứng minh backend ứng dụng đã nhận request**. `404` có thể đến từ rule mặc định ở proxy hoặc từ ứng dụng. So sánh body/headers và access logs ở proxy và Pod để phân biệt. Khi trả `502`/`503`, cần kiểm tra proxy đã chọn backend chưa, có endpoint sẵn sàng hay không, lỗi kết nối/timeout hoặc đáp ứng lỗi từ upstream.
+A `curl` test that passes TLS and returns `404` proves connectivity and the TLS handshake succeeded beyond initial setup; **it does not prove the backend application received the request**. A `404` can come from a proxy default rule or from the application itself. Compare response bodies/headers and access logs on the proxy and Pod to distinguish them. When receiving `502`/`503`, check whether the proxy selected a backend, whether ready endpoints exist, connection/timeout errors, or upstream error responses.
 
-## 4. Chẩn đoán hostname và route trong Gateway API
+## 4. Troubleshooting Hostnames and Routes in Gateway API
 
-Một `HTTPRoute` chỉ được áp dụng khi nhiều điều kiện cùng thỏa: `parentRefs` chỉ đúng Gateway/listener, loại route được listener cho phép, namespace được phép gắn, hostname của route **giao nhau** với hostname listener, các reference hợp lệ và controller lập trình data plane.
+An `HTTPRoute` takes effect only when all conditions are satisfied simultaneously: `parentRefs` targets the right Gateway/listener, the listener permits the route kind, the namespace is allowed to attach, the route's hostnames **intersect** the listener's hostname, references are valid, and the controller programs the data plane.
 
-Ví dụ cấu hình tối giản để đọc và thử nghiệm trong namespace `demo` (giả sử đã có Service `webapp` cổng **8080**, Secret TLS `app-tls`, GatewayClass phù hợp và DNS trỏ đúng điểm vào):
+Minimal example configuration to read and test in namespace `demo` (assuming Service `webapp` on port **8080**, TLS Secret `app-tls`, a valid GatewayClass, and DNS pointing to the entry point):
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -182,9 +182,9 @@ spec:
           port: 8080
 ```
 
-`replace-with-installed-class` là vị trí cần thay bằng tên GatewayClass **đang có controller quản lý**. Cổng `backendRefs.port` là **cổng của Service**, không phải giá trị bất kỳ được sao chép từ `containerPort`. Trong ví dụ, Gateway và HTTPRoute cùng namespace nên có thể gắn theo quy tắc mặc định của listener; khi tách namespace phải kiểm tra `allowedRoutes.namespaces`.
+`replace-with-installed-class` must be replaced with a GatewayClass name **actively managed by a controller**. `backendRefs.port` is the **Service port**, not an arbitrary value copied from `containerPort`. In this example, Gateway and HTTPRoute share a namespace so attachment works under default listener rules; when separating namespaces, verify `allowedRoutes.namespaces`.
 
-Kiểm tra spec và trạng thái hiện tại:
+Inspect the spec and live status:
 
 ```bash
 kubectl get gatewayclass
@@ -194,36 +194,36 @@ kubectl -n demo describe httproute web-route
 kubectl -n demo get events --sort-by=.lastTimestamp
 ```
 
-### 4.1. Cách đọc `conditions` đúng ngữ cảnh
+### 4.1. Reading `conditions` in context
 
-Không chỉ tìm một chữ `True` trong output. Với HTTPRoute, đọc **đúng mục của controller và parent** tại `status.parents[]`; với Gateway, đọc `status.conditions` và `status.listeners[]`:
+Do not just search for a `True` string in the output. For HTTPRoute, read **the entry matching the specific controller and parent** under `status.parents[]`; for Gateway, read `status.conditions` and `status.listeners[]`:
 
-| Nơi quan sát | Condition thường gặp | Ý nghĩa và giới hạn |
+| Where to Look | Common Condition | Meaning and Limitations |
 | --- | --- | --- |
-| `HTTPRoute.status.parents[].conditions` | `Accepted=True` | Controller chấp nhận route đối với parent tương ứng; chưa xác nhận request đi tới ứng dụng |
-| `HTTPRoute.status.parents[].conditions` | `ResolvedRefs=True` | Các tham chiếu của route được controller xử lý hợp lệ; chưa chứng minh Pod khỏe hoặc TLS hợp lệ với client |
-| `Gateway.status.conditions` | `Accepted=True` | Controller chấp nhận cấu hình Gateway theo GatewayClass |
-| `Gateway.status.conditions` | `Programmed=True` | Controller báo đã lập trình cấu hình Gateway vào data plane; vẫn cần kiểm tra lưu lượng thực tế |
-| `Gateway.status.listeners[].conditions` | `Accepted`, `ResolvedRefs`, `Programmed`, đôi khi `Conflicted` | Trạng thái từng listener: khả năng nhận cấu hình, tham chiếu TLS, xung đột và triển khai tùy controller/phiên bản |
+| `HTTPRoute.status.parents[].conditions` | `Accepted=True` | Controller accepted the route for that parent; does not verify requests reach the app |
+| `HTTPRoute.status.parents[].conditions` | `ResolvedRefs=True` | Route references resolved validly by the controller; does not prove Pods are healthy or TLS is valid to clients |
+| `Gateway.status.conditions` | `Accepted=True` | Controller accepted the Gateway configuration per GatewayClass |
+| `Gateway.status.conditions` | `Programmed=True` | Controller reports the Gateway config is programmed into the data plane; live traffic must still be tested |
+| `Gateway.status.listeners[].conditions` | `Accepted`, `ResolvedRefs`, `Programmed`, sometimes `Conflicted` | Per-listener state: config acceptance, TLS reference resolution, conflicts, and programming depending on controller/version |
 
-Không phải controller nào cũng thể hiện đầy đủ mọi condition ở mọi thời điểm. Đọc cả `status`, `reason`, `message`, `lastTransitionTime` và `observedGeneration` (khi có). So sánh `observedGeneration` với `metadata.generation`: nếu controller chưa quan sát thế hệ cấu hình mới thì một condition `True` cũ **chưa phản ánh thay đổi vừa áp dụng**.
+Not every controller emits every condition at all times. Read `status`, `reason`, `message`, `lastTransitionTime`, and `observedGeneration` (when present). Compare `observedGeneration` against `metadata.generation`: if the controller has not observed the latest generation yet, an old `True` condition **does not reflect your recent edit**.
 
-Ví dụ khi `HTTPRoute` có `Accepted=False`, tìm nguyên nhân ở parent/listener, giao nhau hostname, route kind và `allowedRoutes`. Khi `ResolvedRefs=False`, kiểm tra tên Service, namespace, port, loại reference và quyền tham chiếu chéo namespace. Khi `Gateway Programmed=False` hoặc condition lâu không được cập nhật, kiểm tra controller, GatewayClass, trạng thái proxy và các lỗi reconcile; một `Gateway.status.addresses` tồn tại riêng lẻ không bảo đảm listener đã nhận traffic.
+For example, when `HTTPRoute` shows `Accepted=False`, look for causes in parent/listener, hostname intersection, route kind, and `allowedRoutes`. When `ResolvedRefs=False`, check Service name, namespace, port, reference kind, and cross-namespace grants. When `Gateway Programmed=False` or conditions stop updating, check the controller, GatewayClass, proxy health, and reconciliation errors; an isolated `Gateway.status.addresses` entry does not guarantee listeners are receiving traffic.
 
-### 4.2. Các lỗi matching thường gặp
+### 4.2. Common matching errors
 
-- Gateway listener nhận `shop.example.com`, HTTPRoute khai báo `api.example.com`: không có hostname giao nhau để gắn vào listener đó.
-- `parentRefs.sectionName` chỉ đến listener tên `http` trong khi Gateway chỉ khai báo `https`: sai listener mục tiêu.
-- HTTPRoute ở namespace `team-a`, Gateway ở `edge`: route phải khai báo `parentRefs.namespace: edge` và listener phải cho namespace `team-a` gắn theo `allowedRoutes`; không được suy ra quyền từ việc hai đối tượng cùng cluster.
-- Route tham chiếu backend Service ở namespace khác: ngoài namespace được phép gắn Gateway, reference đến backend còn cần `ReferenceGrant` ở **namespace đích** theo quy tắc Gateway API.
-- `backendRefs.port: 8080` nhưng Service chỉ khai báo `port: 80`: controller không thể giải quyết đúng reference; dù Pod nghe cổng 8080, route phải tham chiếu `Service.port`.
-- Gateway có listener `HTTP` cổng 80 nhưng người dùng gọi HTTPS cổng 443: chưa có TLS listener để phục vụ kết nối đó.
+- Gateway listener expects `shop.example.com`, while HTTPRoute declares `api.example.com`: no hostname intersection to attach to that listener.
+- `parentRefs.sectionName` points to listener `http`, while Gateway declares only `https`: wrong target listener.
+- HTTPRoute is in namespace `team-a` and Gateway is in `edge`: route must declare `parentRefs.namespace: edge` and the listener must allow namespace `team-a` via `allowedRoutes`; do not assume permission just because both objects sit in the same cluster.
+- Route references a backend Service in another namespace: beyond listener attachment permission, cross-namespace backend references require a `ReferenceGrant` in the **target namespace** per Gateway API rules.
+- `backendRefs.port: 8080` while Service declares only `port: 80`: the controller cannot resolve the reference properly; even if Pods listen on 8080, the route must reference `Service.port`.
+- Gateway has an `HTTP` listener on port 80 while users connect over HTTPS port 443: no TLS listener exists to serve that connection.
 
-Nếu có nhiều HTTPRoute, hostname rộng/hẹp hoặc path chồng nhau, phải xem precedence và hành vi của controller theo Gateway API được triển khai, sau đó xác minh bằng request thật. Không suy đường đi chỉ từ tên resource.
+When multiple HTTPRoutes, broad/narrow hostnames, or overlapping paths exist, check precedence rules and controller behavior for your Gateway API implementation, then verify with live requests. Do not infer routing purely from resource names.
 
-## 5. Chẩn đoán Ingress và OpenShift Route
+## 5. Troubleshooting Ingress and OpenShift Route
 
-### 5.1. Với Ingress
+### 5.1. With Ingress
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -250,7 +250,7 @@ spec:
                   number: 8080
 ```
 
-Đọc Ingress và IngressClass được chỉ định:
+Read the Ingress and its specified IngressClass:
 
 ```bash
 kubectl get ingressclass -o yaml
@@ -258,11 +258,11 @@ kubectl -n demo describe ingress web-ingress
 kubectl -n demo get ingress web-ingress -o yaml
 ```
 
-Kiểm tra `spec.rules[].host`, đường dẫn và `pathType`, cổng Service, `spec.tls[].hosts`, `secretName`, cùng namespace của Ingress và Secret. `ingressClassName` phải trỏ đến class mà controller mong muốn theo dõi. Các annotation về rewrite, redirect HTTP→HTTPS, backend protocol, timeout hoặc TLS có thể **phụ thuộc vào từng controller**: chỉ kết luận sau khi đọc tài liệu và log đúng controller đã cài. Một số controller có ingress default class hoặc chính sách nhận Ingress không khai báo class; không mặc định rằng tất cả đều có hành vi giống nhau.
+Inspect `spec.rules[].host`, paths and `pathType`, Service port, `spec.tls[].hosts`, `secretName`, and confirm Ingress and Secret share the same namespace. `ingressClassName` must reference the class watched by the intended controller. Annotations for rewrites, HTTP→HTTPS redirects, backend protocols, timeouts, or TLS can be **controller-specific**: only draw conclusions after reading the docs and logs of your installed controller. Some controllers support a default IngressClass or accept Ingresses without a class; never assume all controllers behave identically.
 
-Ingress không có các route condition chuẩn như HTTPRoute; `ADDRESS` hiển thị trong `kubectl get ingress` cũng không nói rằng chứng chỉ, đường đi hay endpoint hoạt động. Lấy bằng chứng từ event, logs của controller và request thử nghiệm.
+Ingress lacks standardized route conditions like HTTPRoute; an `ADDRESS` shown in `kubectl get ingress` also does not prove certificates, paths, or endpoints work. Gather evidence from events, controller logs, and test requests.
 
-### 5.2. Với OpenShift Route, nếu cluster sử dụng
+### 5.2. With OpenShift Route, if used by the cluster
 
 ```bash
 oc -n demo get route
@@ -270,21 +270,21 @@ oc -n demo describe route web
 oc -n demo get route web -o yaml
 ```
 
-Trong `status.ingress[]`, condition `Admitted=True` cho biết router tương ứng đã nhận route. `Admitted=False` cần đọc `reason/message`, xem có xung đột hostname, chính sách router hoặc cấu hình IngressController. `Admitted=True` cũng **không thay thế** kiểm tra chứng chỉ và backend.
+Under `status.ingress[]`, `Admitted=True` indicates the corresponding router accepted the route. For `Admitted=False`, read `reason/message` and look for hostname collisions, router policies, or IngressController config issues. `Admitted=True` also **does not replace** certificate and backend checks.
 
-Đặc biệt, OpenShift Route có các cách xử lý TLS như `edge`, `reencrypt` và `passthrough`. `edge` kết thúc TLS tại router; `reencrypt` tạo kết nối TLS tiếp tới backend, nên cần kiểm tra xác thực phía backend; `passthrough` giữ TLS tới backend, vì vậy router không thể dựa vào HTTP path đã giải mã để định tuyến. Không áp dụng giả định “TLS kết thúc ở controller” cho mọi loại Route.
+Notably, OpenShift Routes support TLS termination modes such as `edge`, `reencrypt`, and `passthrough`. `edge` terminates TLS at the router; `reencrypt` opens a new TLS connection to the backend, requiring backend certificate verification checks; `passthrough` passes TLS untouched to the backend, so the router cannot route based on decrypted HTTP paths. Do not apply a "TLS terminates at the controller" assumption to every Route type.
 
-## 6. Controller không reconcile: kiểm tra ở đâu?
+## 6. Controller Not Reconciling: Where to Check?
 
-Controller là cầu nối giữa trạng thái mong muốn và cấu hình thật. Khi không có route hoặc chứng chỉ đúng trên proxy, đi từ **class → tiến trình controller → cấu hình listener/data plane**:
+The controller bridges desired state and live configuration. When routes or certificates are missing from the proxy, trace **class → controller process → listener/data plane configuration**:
 
-1. **Chọn đúng controller:** xem `IngressClass.spec.controller` hoặc `GatewayClass.spec.controllerName`, cùng trường class trong Ingress/Gateway.
-2. **Controller có chạy và có quyền?** kiểm tra Deployment/Pod của controller ở namespace được cài đặt, các cảnh báo RBAC và lỗi đọc Secret/Route/Gateway trong logs.
-3. **Cấu hình có được chấp nhận?** đọc `conditions`, events, log reconcile, lỗi cấu hình xung đột, port bị chiếm, TLS Secret không hợp lệ.
-4. **Proxy hoặc Service public có nhận lưu lượng?** kiểm tra LB Service, listener 443, địa chỉ public, target health check, firewall/network policy nếu phù hợp.
-5. **Đang xem đúng thế hệ và đúng cluster?** đối chiếu context/namespace, `metadata.generation` với `observedGeneration` và version cấu hình rollout.
+1. **Select the right controller:** check `IngressClass.spec.controller` or `GatewayClass.spec.controllerName`, along with the class field on Ingress/Gateway.
+2. **Is the controller running and authorized?** inspect controller Deployment/Pods in its installation namespace, RBAC warnings, and Secret/Route/Gateway read errors in logs.
+3. **Was the configuration accepted?** read `conditions`, events, reconciliation logs, conflicting config errors, occupied ports, or invalid TLS Secrets.
+4. **Is the proxy or public Service receiving traffic?** inspect the LB Service, port 443 listener, public address, target health checks, and firewalls/network policies as applicable.
+5. **Are you looking at the right generation and cluster?** verify context/namespace, `metadata.generation` vs. `observedGeneration`, and rollout config version.
 
-Lệnh quan sát cơ bản sau khi **đã xác định chính xác namespace và tên Deployment của controller**:
+Baseline inspection commands once you have **confirmed the controller's exact namespace and Deployment name**:
 
 ```bash
 kubectl -n <controller-namespace> get deploy,pods,svc
@@ -292,22 +292,22 @@ kubectl -n <controller-namespace> logs deploy/<controller-deployment> --since=15
 kubectl -n <controller-namespace> describe deploy <controller-deployment>
 ```
 
-Trong các lệnh trên, `<...>` là placeholder phải thay trước khi chạy. Không mặc định controller nằm trong `kube-system`, có tên `nginx` hoặc có cùng mô hình log với tất cả sản phẩm. Nếu controller có hơn một replica, cần so sánh log ở replica liên quan và trạng thái của proxy thực tế.
+In these commands, `<...>` are placeholders to replace before running. Do not assume the controller lives in `kube-system`, is named `nginx`, or logs identically across products. If the controller runs multiple replicas, compare logs from the relevant replica and inspect the live proxy state.
 
-**Các mẫu lỗi thường thấy:**
+**Common failure patterns:**
 
-| Triệu chứng | Nơi kiểm tra trước |
+| Symptom | Where to Check First |
 | --- | --- |
-| Không có condition mới, `observedGeneration` cũ | Controller không chạy, sai class, không thấy resource hoặc lỗi reconcile/RBAC |
-| `Gateway Accepted=False` | GatewayClass, cấu hình Gateway, chính sách hoặc khả năng hỗ trợ của controller |
-| Listener `ResolvedRefs=False` | Secret TLS hoặc tham chiếu không tồn tại/không được phép |
-| Route `Accepted=False` | Parent/listener, `allowedRoutes`, hostname, loại route |
-| Route `ResolvedRefs=False` | Service/port/backendRef, quyền cross-namespace, ReferenceGrant |
-| `Programmed=True` nhưng không truy cập được | DNS, LB, firewall, TLS, dataplane thực tế hoặc backend; condition không phải phép thử end-to-end |
+| No new conditions, stale `observedGeneration` | Controller not running, wrong class, resource not watched, or reconcile/RBAC error |
+| `Gateway Accepted=False` | GatewayClass, Gateway config, policy, or controller feature support |
+| Listener `ResolvedRefs=False` | TLS Secret or missing/disallowed reference |
+| Route `Accepted=False` | Parent/listener, `allowedRoutes`, hostname, route kind |
+| Route `ResolvedRefs=False` | Service/port/backendRef, cross-namespace permissions, ReferenceGrant |
+| `Programmed=True` yet unreachable | DNS, LB, firewalls, TLS, live dataplane, or backend; conditions are not end-to-end tests |
 
-## 7. Service và Pod: khi route đúng mà vẫn báo lỗi
+## 7. Service and Pod: When the Route Looks Right but Errors Persist
 
-Sau khi TLS, listener và route đã hợp lệ, xác minh mạng nội bộ:
+Once TLS, listener, and route are valid, verify internal networking:
 
 ```bash
 kubectl -n demo get svc webapp -o yaml
@@ -317,50 +317,50 @@ kubectl -n demo get pods -o wide
 kubectl -n demo describe svc webapp
 ```
 
-Đọc `Service.spec.ports[].port` (cổng route trỏ vào), `targetPort` (cổng chuyển vào Pod), selector và địa chỉ endpoint. EndpointSlice trống hoặc endpoint không sẵn sàng thường dẫn tới không có backend khỏe. Kiểm tra label selector có khớp Pod, readiness probe có đạt, ứng dụng có lắng nghe trên đúng địa chỉ/cổng, restart/CrashLoop, NetworkPolicy và kết nối pod-to-pod. Với Service không có selector, endpoint có thể được quản lý thủ công; phải xem cấu hình thực tế.
+Check `Service.spec.ports[].port` (the port the route targets), `targetPort` (the port forwarded to the Pod), selectors, and endpoint addresses. An empty EndpointSlice or unready endpoints usually result in no healthy backends. Verify label selectors match Pods, readiness probes pass, the application listens on the right address/port, and check restarts/CrashLoops, NetworkPolicies, and pod-to-pod connectivity. For Services without selectors, endpoints may be managed manually; inspect the live configuration.
 
-Khi cần xác nhận trực tiếp ứng dụng có đáp ứng qua Service mà không đi qua ingress, có thể mở port-forward trong phiên làm việc chẩn đoán:
+When you need to verify directly that the application responds through the Service without traversing ingress, you can open a diagnostic port-forward session:
 
 ```bash
-kubectl -n demo port-forward svc/webapp 18080:8080
-# Ở terminal khác:
+kubectl -n demo port-forward svc/webapp 18080:80
+# In another terminal:
 curl -v http://127.0.0.1:18080/health
 ```
 
-Kiểm thử này **bỏ qua** DNS public, TLS tại proxy và rule Ingress/Gateway. Nếu port-forward thành công nhưng public URL lỗi, tiếp tục xét các lớp trước Service. Ngược lại, port-forward lỗi chưa tự động khẳng định lỗi ở Gateway; hãy xem cổng Service, Pod và ứng dụng trước.
+This test **bypasses** public DNS, proxy TLS, and Ingress/Gateway rules. If port-forward succeeds while the public URL fails, focus on layers in front of the Service. Conversely, a failing port-forward does not automatically prove Gateway failure; inspect Service ports, Pods, and the application first.
 
-## 8. Bảng tra nhanh theo triệu chứng
+## 8. Quick Symptom Lookup Table
 
-| Hiện tượng phía client | Khả năng cao | Kiểm tra để khẳng định |
+| Client-Side Symptom | Likely Cause | Check to Confirm |
 | --- | --- | --- |
-| `NXDOMAIN`/không phân giải | Bản ghi DNS thiếu/sai, resolver khác nhau | `nslookup`, zone DNS, A/AAAA/CNAME |
-| TCP timeout hoặc connection refused | Sai địa chỉ, LB/listener, firewall, network path | `curl -v`, IP thực, LB target, cổng 443 |
-| Chứng chỉ cho miền khác | SNI hoặc TLS Secret/listener sai, LB dùng cert khác | `openssl -servername`, SAN, nơi TLS termination |
-| Chứng chỉ hết hạn/CA không tin | Gia hạn/chain/trust store | `notBefore/notAfter`, issuer, verify result |
-| TLS OK nhưng HTTP `404` | Không match host/path hoặc app tự trả `404` | Spec route, request URL, proxy/app access logs |
-| HTTP `421` | Có thể do bất nhất authority/SNI hoặc host routing theo proxy | SNI, `Host`, cấu hình proxy và logs |
-| HTTP `502`/`503` | Upstream kết nối lỗi, endpoint thiếu/không khỏe, timeout | Controller/proxy logs, Service, EndpointSlice, readiness |
-| Chỉ một số client lỗi | DNS cache, IPv4/IPv6, CA store hoặc cân bằng tải nhiều node | So sánh resolver, `curl -4/-6`, IP và cert từng điểm vào |
-| `HTTPRoute Accepted=False` | Parent/listener/hostname/namespace không phù hợp | `status.parents[]` `reason/message`, listener spec |
-| `HTTPRoute ResolvedRefs=False` | BackendRef/ReferenceGrant/service port lỗi | `backendRefs`, Service port, quyền reference |
+| `NXDOMAIN` / fails to resolve | Missing/wrong DNS record, different resolver | `nslookup`, DNS zone, A/AAAA/CNAME |
+| TCP timeout or connection refused | Wrong address, LB/listener, firewall, network path | `curl -v`, actual IP, LB targets, port 443 |
+| Certificate issued for wrong domain | Wrong SNI or TLS Secret/listener, LB using a different cert | `openssl -servername`, SANs, TLS termination point |
+| Certificate expired / untrusted CA | Renewal/chain/trust store issue | `notBefore/notAfter`, issuer, verification output |
+| TLS OK yet HTTP `404` | Host/path mismatch or app returns `404` itself | Route spec, request URL, proxy/app access logs |
+| HTTP `421` | Potential authority/SNI mismatch or proxy host routing rule | SNI, `Host`, proxy config and logs |
+| HTTP `502`/`503` | Upstream connection error, missing/unhealthy endpoints, timeout | Controller/proxy logs, Service, EndpointSlice, readiness |
+| Only some clients fail | DNS caching, IPv4/IPv6, CA store, or multi-node load balancing | Compare resolvers, `curl -4/-6`, IPs, and certs across entry points |
+| `HTTPRoute Accepted=False` | Invalid parent/listener/hostname/namespace | `status.parents[]` `reason/message`, listener spec |
+| `HTTPRoute ResolvedRefs=False` | Invalid backendRef/ReferenceGrant/service port | `backendRefs`, Service port, reference permissions |
 
-Mã HTTP là tín hiệu **định hướng**, không phải quy tắc xác định tuyệt đối nguồn lỗi: từng controller và ứng dụng có thể trả mã khác nhau. Luôn kết hợp status của Kubernetes với quan sát trên đường đi của request.
+HTTP status codes are **directional** signals, not absolute rules identifying the root cause: different controllers and applications return different codes. Always combine Kubernetes status with observations along the request path.
 
-## 9. Quy trình xử lý sự cố có thể lặp lại
+## 9. Repeatable Troubleshooting Workflow
 
-Áp dụng chuỗi bước sau cho một hostname và một thời điểm cụ thể. Ghi nhận context, namespace, URL, thời điểm, kết quả và request ID nếu hệ thống có cấp để đối chiếu log.
+Apply the following sequence for a specific hostname and timestamp. Record context, namespace, URL, time, outcome, and any request ID provided by the system for log correlation.
 
-1. **Tái hiện có kiểm soát:** chạy `curl -vI https://<hostname>/...`; ghi nhận DNS IP, lỗi TLS hay HTTP status; nếu là `HEAD` không được ứng dụng hỗ trợ, thử `GET`.
-2. **Tách DNS khỏi proxy:** thử `curl --resolve` với địa chỉ điểm vào được xác thực; so sánh kết quả và cân nhắc IPv4/IPv6.
-3. **Tách TLS khỏi HTTP:** kiểm tra SNI, chain, SAN, thời hạn và nơi termination bằng `openssl s_client`; không giữ `-k` trong phép thử cuối.
-4. **Đối chiếu khai báo:** xác định Ingress hay Gateway/HTTPRoute hoặc OpenShift Route; kiểm tra host, path, listener, TLS Secret, namespace và class.
-5. **Đọc phản hồi controller:** xem condition đúng parent/listener, `reason/message`, generation, events và logs để biết controller đã chấp nhận/cài cấu hình hay chưa.
-6. **Kiểm tra backend:** so khớp Service port, targetPort, endpoint readiness, Pod và network policy; dùng port-forward khi phù hợp để cô lập ứng dụng.
-7. **Thay đổi nhỏ và xác minh end-to-end:** sửa đúng nguồn cấu hình được quản lý, chờ reconcile, đọc lại condition/status, rồi thử lại cả TLS và HTTP từ đường client ban đầu.
+1. **Controlled reproduction:** run `curl -vI https://<hostname>/...`; record DNS IP, TLS error, or HTTP status; if `HEAD` is unsupported by the application, test with `GET`.
+2. **Isolate DNS from proxy:** test `curl --resolve` against a verified entry-point IP; compare results and consider IPv4/IPv6.
+3. **Isolate TLS from HTTP:** check SNI, chain, SANs, expiry, and termination point with `openssl s_client`; do not leave `-k` in final verification tests.
+4. **Cross-check declarations:** confirm Ingress vs. Gateway/HTTPRoute vs. OpenShift Route; inspect hosts, paths, listeners, TLS Secrets, namespaces, and classes.
+5. **Read controller feedback:** inspect conditions for the exact parent/listener, `reason/message`, generation, events, and logs to confirm controller acceptance/programming.
+6. **Check backend:** match Service port, targetPort, endpoint readiness, Pods, and network policies; use port-forward where appropriate to isolate the application.
+7. **Minimal edit and end-to-end verification:** fix the managed configuration source, wait for reconciliation, re-read conditions/status, and retest both TLS and HTTP along the original client path.
 
-### Tình huống mẫu A: Route được nhận nhưng không giải quyết backend
+### Sample Scenario A: Route accepted yet backend fails to resolve
 
-Giả sử người vận hành thấy `HTTPRoute.status.parents[]` có `Accepted=True`, `ResolvedRefs=False`. `reason/message` chỉ ra backend port không tìm thấy. Route khai báo:
+Suppose an operator observes `HTTPRoute.status.parents[]` showing `Accepted=True`, `ResolvedRefs=False`. `reason/message` states the backend port was not found. The route declares:
 
 ```yaml
 backendRefs:
@@ -368,7 +368,7 @@ backendRefs:
     port: 8080
 ```
 
-Nhưng `kubectl -n demo get svc webapp -o yaml` cho thấy:
+However, `kubectl -n demo get svc webapp -o yaml` shows:
 
 ```yaml
 spec:
@@ -377,20 +377,20 @@ spec:
       targetPort: 8080
 ```
 
-Ở đây `HTTPRoute.backendRefs.port` phải là **80** vì đó là cổng của Service; `targetPort: 8080` do Service đảm trách. Sửa `backendRefs.port: 80` trong manifest nguồn, áp dụng theo quy trình của hệ thống, rồi xem `ResolvedRefs` có chuyển thành `True` ở generation mới và request thực có thành công không. Không cần thay cổng container nếu ứng dụng đã nghe 8080.
+Here `HTTPRoute.backendRefs.port` must be **80** because that is the Service port; `targetPort: 8080` is handled by the Service. Change `backendRefs.port: 80` in the source manifest, apply via your system's workflow, and confirm `ResolvedRefs` turns `True` on the new generation and live requests succeed. No change to the container port is needed if the application already listens on 8080.
 
-### Tình huống mẫu B: TLS báo sai chứng chỉ dù route đã `Accepted=True`
+### Sample Scenario B: TLS reports wrong certificate even though route is `Accepted=True`
 
-Client gọi `https://app.example.com`, chứng chỉ trả về chỉ có SAN `old.example.com`. Kiểm tra `openssl s_client -servername app.example.com` xác nhận proxy đang đưa ra chứng chỉ sai. `Accepted=True` của HTTPRoute chỉ nói route đã được nhận, **không xác thực chứng chỉ client nhìn thấy**. Cần xác định TLS chấm dứt ở Gateway/Ingress hay LB phía trước, kiểm tra hostname listener, Secret được tham chiếu và cấu hình certificate mapping tại đúng điểm termination. Sau khi cấu hình đúng, kiểm lại cả `openssl -verify_hostname` và `curl` không có `-k`.
+Clients call `https://app.example.com`, and the returned certificate contains only SAN `old.example.com`. Running `openssl s_client -servername app.example.com` confirms the proxy is serving the wrong certificate. `HTTPRoute` `Accepted=True` only indicates the route was accepted—**it does not validate the certificate seen by clients**. Determine whether TLS terminates at the Gateway/Ingress or an upstream LB, then inspect listener hostnames, the referenced Secret, and certificate mapping at the actual termination point. Once corrected, re-verify using both `openssl -verify_hostname` and `curl` without `-k`.
 
-## 10. Nguyên tắc vận hành an toàn và tự luyện tập
+## 10. Safe Operational Principles and Self-Practice
 
-Ưu tiên `get`, `describe`, `logs`, kiểm thử request và đối chiếu trạng thái trước khi thay đổi. Với môi trường dùng GitOps, sửa manifest tại nguồn được quản lý và để controller đồng bộ; chỉnh trực tiếp tài nguyên có thể bị công cụ quản lý ghi đè. Giới hạn phạm vi thử nghiệm theo namespace/hostname, ghi nhận cấu hình trước khi sửa; tránh xóa/restart controller, vô hiệu hóa TLS verification hoặc mở `allowedRoutes` cho mọi namespace chỉ để “thử cho nhanh”. Cân nhắc rollback manifest nếu thay đổi tác động các hostname khác trên cùng listener.
+Prefer `get`, `describe`, `logs`, request checks, and state comparisons before making edits. In GitOps environments, update manifests in the managed source repository and let the controller reconcile; editing live cluster resources directly may be overwritten by sync tools. Scope tests by namespace/hostname and record baseline config before changing anything; avoid deleting/restarting controllers, disabling TLS verification, or opening `allowedRoutes` to all namespaces just to "test faster". Keep manifest rollback ready in case a change affects other hostnames sharing the listener.
 
-Tự kiểm tra bằng ba câu hỏi sau:
+Test yourself with these three questions:
 
-1. Vì sao `kubectl apply` thành công và `Gateway Programmed=True` vẫn chưa đủ kết luận website hoạt động? Hãy liệt kê ít nhất bốn lớp ngoài Gateway cần xác minh.
-2. Một `HTTPRoute` ở namespace `team-a` tham chiếu Gateway `edge/public` và Service `payments` ở `team-b`. Hai cơ chế cấp quyền nào có thể cần được kiểm tra, ở những phía nào?
-3. Kết quả `curl -H 'Host: app.example.com' https://203.0.113.10` có thể khác `curl --resolve app.example.com:443:203.0.113.10 https://app.example.com` vì sao?
+1. Why are a successful `kubectl apply` and `Gateway Programmed=True` still insufficient to conclude a website is working? List at least four layers outside the Gateway that must be verified.
+2. An `HTTPRoute` in namespace `team-a` references Gateway `edge/public` and Service `payments` in `team-b`. Which two authorization mechanisms may need inspection, and on which sides?
+3. Why can `curl -H 'Host: app.example.com' https://203.0.113.10` produce a different result from `curl --resolve app.example.com:443:203.0.113.10 https://app.example.com`?
 
-**Tiêu chí hoàn thành chẩn đoán:** xác nhận đường DNS đúng, kết nối và TLS hợp lệ với hostname, listener/route được controller áp dụng ở generation hiện tại, backend có endpoint khỏe, và request thực từ phía client nhận đúng phản hồi mong muốn. Đây là chuỗi bằng chứng cần thiết để đóng một sự cố hạ tầng Kubernetes, thay vì dừng ở việc một Pod đang `Running`.
+**Diagnosis completion criteria:** confirm DNS resolves correctly, connectivity and TLS validate against the hostname, listener/route are programmed by the controller at the current generation, the backend has healthy endpoints, and live client requests receive the expected response. This evidence chain is required to close a Kubernetes infrastructure incident rather than stopping at a `Running` Pod.

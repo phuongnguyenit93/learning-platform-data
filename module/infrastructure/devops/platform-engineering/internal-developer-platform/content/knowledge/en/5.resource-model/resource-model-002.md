@@ -1,129 +1,129 @@
-# Thiết kế định danh ổn định và quan hệ giữa các đối tượng nền tảng
+# Designing Stable Identifiers and Relationships Between Platform Entities
 
-Trong một **Internal Developer Platform (IDP)**, lập trình viên có thể tự tạo dịch vụ từ template, yêu cầu cơ sở dữ liệu qua self-service API, triển khai lên các môi trường theo golden path và tìm mọi thông tin liên quan trong service catalog. Các thao tác đó chỉ liên kết được với nhau khi nền tảng biết **đối tượng nào là đối tượng nào**, **mối quan hệ giữa chúng mang ý nghĩa gì** và **điều gì phải tiếp tục đúng sau khi tên, repository, cluster hoặc cấu hình thay đổi**.
+In an **Internal Developer Platform (IDP)**, developers can create services from templates, request databases via self-service APIs, deploy to environments along golden paths, and find everything related in a service catalog. Those operations can only stay connected when the platform knows **which entity is which**, **what the relationships between them mean**, and **what must remain true after names, repositories, clusters, or configurations change**.
 
-Bài học thuộc chương **Mô hình tài nguyên** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Trọng tâm là thiết kế **định danh ổn định** và **quan hệ có kiểu** giữa hệ thống, dịch vụ, thành phần phần mềm, tài nguyên và môi trường. Những quyết định này trực tiếp ảnh hưởng đến API, catalog, quy trình cấp phát, phân quyền, vận hành và cách đo trải nghiệm nhà phát triển. Đây là một thiết kế tham khảo cho IDP nội bộ, không phải định dạng bắt buộc của Backstage, Kubernetes hoặc một nhà cung cấp cloud.
+This lesson belongs to the **Resource Model** chapter of the **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** module. Its focus is designing **stable identifiers** and **typed relationships** across systems, services, software components, resources, and environments. These decisions directly affect APIs, the catalog, provisioning workflows, authorization, operations, and how developer experience is measured. This is a reference design for an internal IDP, not a mandatory format of Backstage, Kubernetes, or a specific cloud provider.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác nhau giữa **ID bất biến**, **tên hiển thị**, **slug**, **alias**, **revision** và **ID thể hiện**.
-2. Chọn phạm vi duy nhất, quy tắc cấp ID và cách tham chiếu để đối tượng không mất danh tính khi đổi tên hoặc chuyển nơi chạy.
-3. Thiết kế các quan hệ **thuộc về**, **hiện thực bởi**, **phụ thuộc**, **triển khai tại**, **liên kết tới** với hướng và bội số rõ ràng.
-4. Đề xuất ràng buộc chống tham chiếu sai, vòng lặp không hợp lệ, trùng lặp tài nguyên và kết nối chéo môi trường.
-5. Thiết kế API, cơ chế đồng bộ trạng thái và quy trình đổi tên/xóa an toàn dựa trên các định danh, quan hệ đó.
-6. Kiểm tra mô hình qua các tình huống cụ thể: tạo lại yêu cầu, chuyển repository, thay cluster, tách service và dừng tài nguyên.
+1. Explain the differences between an **immutable ID**, **display name**, **slug**, **alias**, **revision**, and **instance ID**.
+2. Choose uniqueness scopes, ID generation rules, and reference formats so entities do not lose identity when renamed or relocated.
+3. Design **belongsTo**, **implementedBy**, **dependsOn/requires**, **deployedIn/provisionedIn**, and **bindsTo** relationships with clear direction and cardinality.
+4. Propose constraints to prevent invalid references, disallowed cycles, duplicate resources, and cross-environment wiring.
+5. Design APIs, state synchronization mechanisms, and safe rename/deletion workflows built on those identifiers and relationships.
+6. Validate the model against concrete scenarios: retried requests, repository moves, cluster replacements, service splits, and resource retirement.
 
-## 2. Tại sao tên và vị trí không đủ để làm định danh?
+## 2. Why Are Names and Locations Not Enough as Identifiers?
 
-Xét một nền tảng có dịch vụ đặt chỗ **booking**:
+Consider a platform with a **booking** service:
 
-- Repository ban đầu là <code>rental-app/booking</code>, sau được chuyển thành <code>rental-platform/reservations</code>.
-- Tên hiển thị trên portal đổi từ “Booking API” thành “Reservations API”.
-- Workload staging chuyển từ cluster <code>dev-east-1</code> sang cluster <code>shared-staging</code>.
-- Cơ sở dữ liệu được nâng cấp và cấp phát lại với tên instance mới.
-- Nhiều pipeline, dashboard, cảnh báo và chính sách vẫn cần tìm đúng dịch vụ ấy.
+- The repository starts as <code>rental-app/booking</code>, and is later moved to <code>rental-platform/reservations</code>.
+- The portal display name changes from “Booking API” to “Reservations API”.
+- The staging workload moves from cluster <code>dev-east-1</code> to cluster <code>shared-staging</code>.
+- The database is upgraded and reprovisioned with a new instance name.
+- Multiple pipelines, dashboards, alerts, and policies still need to locate that exact same service.
 
-Nếu hệ thống dùng URL repository, tên hiển thị hoặc tên cluster làm khóa chính, mỗi thay đổi sẽ kéo theo cập nhật dây chuyền; một vài liên kết dễ bị bỏ sót. Tệ hơn, việc tạo một đối tượng mới có tên cũ có thể khiến tham chiếu lịch sử trỏ nhầm.
+If the system uses the repository URL, display name, or cluster name as the primary key, every change triggers cascading updates, and links are easily missed. Worse, creating a new entity with an old name can cause historical references to point to the wrong target.
 
-**Nguyên tắc thiết kế:** danh tính của đối tượng được quyết định bởi **đối tượng logic mà nền tảng quản lý**, không phải vị trí hiện tại hay nhãn mà con người nhìn thấy.
+**Design principle:** an entity's identity is determined by the **logical entity managed by the platform**, not its current location or human-facing label.
 
-Giả sử ID được cấp một lần:
+Suppose an ID is assigned once:
 
 ~~~text
-ID dịch vụ:         8e03b2d6-a452-4c5a-951b-b25a4b7e10af  (không đổi)
-Tên hiển thị cũ:   Booking API
-Tên hiển thị mới:  Reservations API
-Slug cũ:           booking
-Slug mới:          reservations
-Repository cũ:     rental-app/booking
-Repository mới:    rental-platform/reservations
+Service ID:        8e03b2d6-a452-4c5a-951b-b25a4b7e10af  (unchanged)
+Old display name:  Booking API
+New display name:  Reservations API
+Old slug:          booking
+New slug:          reservations
+Old repository:    rental-app/booking
+New repository:    rental-platform/reservations
 ~~~
 
-Các bản ghi quan hệ vẫn trỏ đến **ID dịch vụ không đổi**. Slug cũ có thể được giữ như alias để chuyển hướng hoặc xử lý tương thích. Như vậy việc đổi tên không làm phát sinh một dịch vụ mới về mặt nghiệp vụ.
+Relationship records continue pointing to the **unchanged service ID**. The old slug can be kept as an alias for redirects or compatibility handling. Thus, renaming does not create a brand-new service from a business standpoint.
 
-### 2.1. Bộ từ vựng định danh
+### 2.1. Identifier Vocabulary
 
-| Thuật ngữ | Ý nghĩa | Có nên đổi? | Ví dụ |
+| Term | Meaning | Should it change? | Example |
 | --- | --- | --- | --- |
-| **ID chuẩn/canonical ID** | Khóa định danh thực thể do nền tảng cấp | Thường không; không tái sử dụng | <code>8e03b2d6-...</code> |
-| **Slug** | Tên kỹ thuật ngắn, dễ đọc, dùng trong URL hoặc manifest | Có thể đổi theo quy trình | <code>booking</code> |
-| **Display name** | Nhãn hiển thị cho người dùng | Có thể đổi tự do hơn | “Booking API” |
-| **Namespace/tenant** | Phạm vi phân biệt và kiểm soát đối tượng | Phụ thuộc chiến lược chuyển quyền | <code>org-rental</code> |
-| **Qualified reference** | Tham chiếu có đủ phạm vi và loại đối tượng | Phụ thuộc trường nào cấu thành ref | <code>service:org-rental/booking</code> |
-| **Alias** | Tên tham chiếu trước đây được giữ để tra cứu | Thêm khi rename, rút theo chính sách | <code>booking → reservations</code> |
-| **Revision** | Phiên bản đặc tả, mã nguồn hoặc tạo tác | Thay đổi khi nội dung thay đổi | commit SHA, artifact digest |
-| **Instance ID** | Định danh một lần cấp phát/triển khai cụ thể | Giữ ổn định trong vòng đời instance | ID database instance trên staging |
+| **Canonical ID** | Platform-issued entity identifier key | Usually no; never reused | <code>8e03b2d6-...</code> |
+| **Slug** | Short, readable technical name used in URLs or manifests | Can change via workflow | <code>booking</code> |
+| **Display name** | Human-facing UI label | Can change more freely | “Booking API” |
+| **Namespace/tenant** | Isolation and governance scope for entities | Depends on ownership transfer strategy | <code>org-rental</code> |
+| **Qualified reference** | Reference containing full scope and entity kind | Depends on which fields form the ref | <code>service:org-rental/booking</code> |
+| **Alias** | Former reference name kept for lookup | Added on rename, retired per policy | <code>booking → reservations</code> |
+| **Revision** | Version of a specification, source code, or artifact | Changes when content changes | commit SHA, artifact digest |
+| **Instance ID** | Identifier of a specific provisioning/deployment instance | Kept stable across the instance lifecycle | staging database instance ID |
 
-Đừng nhầm **revision** với **identity**: một service có thể có hàng trăm phiên bản nhưng vẫn là một service. Ngược lại, cùng một image có thể được chạy trong nhiều deployment khác nhau, với danh tính và trạng thái vận hành khác nhau.
+Do not confuse **revision** with **identity**: a service may have hundreds of revisions while remaining the same service. Conversely, the same image can run across multiple deployments with different identities and operational states.
 
-## 3. Chọn phạm vi duy nhất và chiến lược tạo ID
+## 3. Choosing Uniqueness Scopes and ID Generation Strategies
 
-### 3.1. Một ID duy nhất phải duy nhất trong phạm vi nào?
+### 3.1. What Scope Must an ID Be Unique Within?
 
-Trong IDP, hãy định nghĩa rõ ba cấp:
+In an IDP, clearly define three levels:
 
-- **Tenant/organization**: biên quản trị, cách ly và phân quyền. Hai tenant có thể cùng có slug <code>booking</code>.
-- **Loại đối tượng (kind)**: <code>System</code>, <code>Service</code>, <code>Component</code>, <code>Resource</code>, <code>Environment</code>, cùng các loại thể hiện như <code>Deployment</code> hoặc <code>ResourceInstance</code>.
-- **ID của đối tượng**: chuỗi/UUID ổn định được cấp tại thời điểm đăng ký.
+- **Tenant/organization**: governance, isolation, and authorization boundary. Two tenants may both have the slug <code>booking</code>.
+- **Entity kind**: <code>System</code>, <code>Service</code>, <code>Component</code>, <code>Resource</code>, <code>Environment</code>, along with instance kinds such as <code>Deployment</code> or <code>ResourceInstance</code>.
+- **Entity ID**: a stable string/UUID assigned at registration time.
 
-Một thiết kế thường dùng: **ID chuẩn là UUID duy nhất toàn cục trong registry**, còn slug duy nhất theo cặp hoặc bộ khóa <code>(tenant, kind, scope, slug)</code>. <code>scope</code> có thể là system cha hoặc service cha, tùy loại đối tượng. Việc dùng UUID không thay thế kiểm tra quyền theo tenant; ID là cách nhận diện, không phải bằng chứng cho phép truy cập.
+A common design: **the canonical ID is a globally unique UUID within the registry**, while the slug is unique by tuple <code>(tenant, kind, scope, slug)</code>. <code>scope</code> can be a parent system or parent service depending on the entity kind. Using UUIDs does not replace tenant-level permission checks; an ID is a means of identification, not proof of authorization.
 
-Ví dụ:
+Examples:
 
-| Đối tượng | ID chuẩn (minh họa) | Khóa tra cứu dễ đọc |
+| Entity | Canonical ID (illustrative) | Human-readable lookup key |
 | --- | --- | --- |
-| System đặt chỗ | <code>71d6f5e0-589c-4d58-9283-61683922bb08</code> | <code>system:org-rental/rental-core</code> |
-| Service booking | <code>8e03b2d6-a452-4c5a-951b-b25a4b7e10af</code> | <code>service:org-rental/booking</code> |
+| Booking system | <code>71d6f5e0-589c-4d58-9283-61683922bb08</code> | <code>system:org-rental/rental-core</code> |
+| Booking service | <code>8e03b2d6-a452-4c5a-951b-b25a4b7e10af</code> | <code>service:org-rental/booking</code> |
 | Component booking-api | <code>f2470380-6416-4ff9-865a-a472b6e5a765</code> | <code>component:org-rental/booking-api</code> |
-| Resource logic booking-db | <code>bcbe4ce7-4106-4cff-96ae-f5932f11faf3</code> | <code>resource:org-rental/booking-db</code> |
+| Logical resource booking-db | <code>bcbe4ce7-4106-4cff-96ae-f5932f11faf3</code> | <code>resource:org-rental/booking-db</code> |
 | Environment staging | <code>9d7bdb19-9687-4de8-bbd4-847d9d4a806e</code> | <code>environment:org-rental/staging</code> |
 
-Các UUID trong bảng là dữ liệu giả định. Chúng thể hiện **sự tách biệt giữa khóa bất biến và tham chiếu dễ đọc**, không phải yêu cầu phải sử dụng chính xác định dạng này.
+The UUIDs in the table are hypothetical data. They illustrate the **separation between immutable keys and readable references**, not a requirement to use this exact format.
 
-### 3.2. UUID, ULID, ID tuần tự hay khóa tổng hợp?
+### 3.2. UUID, ULID, Sequential ID, or Composite Key?
 
-| Cách cấp ID | Điểm mạnh | Giới hạn cần cân nhắc |
+| ID generation approach | Strengths | Limitations to consider |
 | --- | --- | --- |
-| **UUID ngẫu nhiên (thường là UUIDv4)** | Ít phụ thuộc một bộ cấp ID trung tâm; khó trùng khi sinh đúng cách | Khó đọc, có chi phí lưu trữ/index |
-| **UUID có thành phần thời gian (ví dụ UUIDv7)** | Hỗ trợ sắp xếp tương đối theo thời gian tạo, thuận lợi hơn cho một số chỉ mục | Cần thư viện triển khai đúng tiêu chuẩn, không dùng ID thay cho thời gian nghiệp vụ |
-| **ULID** | Có thể sắp xếp theo thời gian, biểu diễn gọn dễ dùng | Cần cơ chế sinh hợp lệ; không mặc định đảm bảo tính tăng đơn điệu giữa mọi máy |
-| **Số tăng tuần tự** | Dễ đọc, tối ưu lưu trữ | Khó cấp độc lập trên nhiều vùng; có thể làm lộ số lượng đối tượng |
-| **Khóa tổng hợp từ tên** | Dễ hiểu khi xem manifest | Dễ đứt tham chiếu khi rename, chuyển system hoặc tenant |
+| **Random UUID (usually UUIDv4)** | Minimal dependency on a central ID allocator; low collision risk when generated properly | Hard to read, storage/index overhead |
+| **Time-ordered UUID (e.g., UUIDv7)** | Supports rough sorting by creation time, friendlier for certain indexes | Requires compliant library; do not use ID as business timestamp |
+| **ULID** | Time-sortable, compact readable representation | Requires valid generation; monotonicity not guaranteed across all machines by default |
+| **Sequential integer** | Easy to read, storage-efficient | Hard to allocate independently across regions; can leak entity counts |
+| **Name-based composite key** | Easy to understand when reading manifests | Fragile references on rename, system move, or tenant transfer |
 
-Với IDP có nhiều API, pipeline và bộ điều khiển bất đồng bộ, **ID mờ (opaque), bất biến, được tạo tại server** là lựa chọn mặc định hữu ích. UUIDv4, UUIDv7 hay một định dạng khác đều có thể chấp nhận nếu quy ước và công cụ hỗ trợ nhất quán.
+For an IDP with multiple APIs, pipelines, and asynchronous controllers, **an opaque, immutable, server-generated ID** is a useful default. UUIDv4, UUIDv7, or another format are all acceptable as long as conventions and tooling are consistent.
 
-Không nhúng các thuộc tính **có khả năng thay đổi** như tên team, repository, cloud region hay môi trường hiện tại vào ID chuẩn. Có thể dùng tiền tố để thuận tiện quan sát (ví dụ <code>svc_</code>), nhưng tiền tố chỉ giúp nhận biết loại, không thay thế trường <code>kind</code> và kiểm tra schema.
+Do not embed **mutable attributes** such as team name, repository, cloud region, or current environment into the canonical ID. Prefixes can be used for observability convenience (e.g., <code>svc_</code>), but prefixes only aid visual identification and do not replace the <code>kind</code> field or schema validation.
 
-### 3.3. Các bất biến nên bảo vệ
+### 3.3. Invariants to Protect
 
-Một **bất biến (invariant)** là điều kiện phải luôn đúng sau mọi thao tác hợp lệ.
+An **invariant** is a condition that must always hold true after every valid operation.
 
-1. **ID không đổi** trong toàn bộ vòng đời đối tượng; rename không tạo ID mới.
-2. **ID đã xóa không được cấp lại** cho đối tượng khác, kể cả sau khi dọn dữ liệu chi tiết.
-3. **Một ID trỏ đúng một loại đối tượng**; không thay <code>Service</code> thành <code>Environment</code> bằng cách sửa trường.
-4. **Các tên dễ đọc chỉ là khóa tra cứu thứ cấp**, có cơ chế phát hiện trùng và lưu lịch sử đổi tên.
-5. **Mỗi tham chiếu được phân giải tới thực thể cụ thể**, không tự đoán từ chuỗi trùng tên.
-6. **Ranh giới tenant và quyền truy cập** được kiểm tra trước khi trả kết quả hoặc tạo quan hệ.
-7. **Không coi ID là bí mật**; URL chứa ID không tự cấp quyền cho người truy cập.
+1. **IDs never change** over the entity's entire lifecycle; renaming does not create a new ID.
+2. **Deleted IDs are never reused** for other entities, even after detailed records are purged.
+3. **One ID points to exactly one entity kind**; do not turn a <code>Service</code> into an <code>Environment</code> by editing a field.
+4. **Human-readable names are secondary lookup keys only**, with collision detection and rename history tracking.
+5. **Every reference resolves to a specific entity**, never guessing among colliding strings.
+6. **Tenant boundaries and access permissions** are verified before returning results or creating relationships.
+7. **Do not treat IDs as secrets**; a URL containing an ID does not automatically grant access to callers.
 
-Đối với instance, ID gắn với **lần tồn tại**: nếu một database bị xóa và tạo lại, instance mới cần ID mới, dù dùng cùng slug và cùng resource logic. Điều này giúp nhật ký sự cố và dữ liệu kiểm toán không vô tình gộp hai lần cấp phát.
+For instances, IDs are tied to **an existence lifetime**: if a database is deleted and recreated, the new instance needs a new ID, even if it reuses the same slug and belongs to the same logical resource. This keeps incident logs and audit trails from accidentally conflating two separate provisioning events.
 
-## 4. Thiết kế reference để máy và người đều dùng được
+## 4. Designing References for Both Machines and Humans
 
-Một bản ghi catalog cần hai cách tham chiếu phục vụ hai ngữ cảnh:
+A catalog record needs two ways of referencing to serve two contexts:
 
-- **ID chuẩn** để lưu quan hệ, kiểm soát toàn vẹn và gọi API chính xác.
-- **Tên có phạm vi** để developer khai báo ý định trong template hoặc manifest, khi đối tượng liên quan chưa có UUID hoặc manifest cần dễ đọc.
+- **Canonical ID** for storing relationships, enforcing integrity, and making exact API calls.
+- **Scoped name** for developers declaring intent in templates or manifests, when related entities do not yet have UUIDs or manifests need readability.
 
-Ví dụ cấu hình mang tính minh họa:
+Illustrative configuration example:
 
 ~~~yaml
 apiVersion: idp.example/v1
 kind: Service
 metadata:
-  id: 8e03b2d6-a452-4c5a-951b-b25a4b7e10af # ID do registry cap
+  id: 8e03b2d6-a452-4c5a-951b-b25a4b7e10af # Registry-issued ID
   tenant: org-rental
   slug: booking
   displayName: Booking API
@@ -142,59 +142,59 @@ spec:
       id: bcbe4ce7-4106-4cff-96ae-f5932f11faf3
 ~~~
 
-Schema trên chỉ là **hợp đồng tham khảo**. Trong hệ thống thật, registry có thể cấp <code>metadata.id</code> khi tạo bản ghi; template ban đầu chỉ gửi <code>slug</code>, tenant và parent reference. Hệ thống sẽ phân giải sang ID trước khi ghi quan hệ. Không nên để mỗi developer tự đặt tùy ý ID của thực thể được hệ thống sở hữu.
+The schema above is a **reference contract only**. In a real system, the registry can assign <code>metadata.id</code> upon record creation; the initial template only submits <code>slug</code>, tenant, and parent reference. The system resolves them to IDs before persisting relationships. Developers should not arbitrarily assign IDs to system-owned entities.
 
-### 4.1. Quy trình phân giải tên có phạm vi
+### 4.1. Scoped Name Resolution Flow
 
-Giả sử self-service API nhận <code>service:org-rental/booking</code>. Việc phân giải nên tuần tự:
+Suppose the self-service API receives <code>service:org-rental/booking</code>. Resolution should proceed sequentially:
 
-1. Xác thực người gọi và tenant mà họ được phép truy cập.
-2. Phân tích kind, tenant, scope và slug theo grammar đã công bố.
-3. Tra cứu bản ghi đang hoạt động; nếu là alias thì tìm đích hợp lệ và có thể báo tên chuẩn hiện tại.
-4. Kiểm tra quyền đọc hoặc sử dụng đối tượng đích.
-5. Trả về ID chuẩn để lưu quan hệ; nếu không tìm thấy hoặc có xung đột thì trả lỗi rõ ràng.
+1. Authenticate the caller and verify the tenants they are authorized to access.
+2. Parse kind, tenant, scope, and slug according to the published grammar.
+3. Look up the active record; if it is an alias, locate the valid target and optionally report the current canonical name.
+4. Check read or usage permissions on the target entity.
+5. Return the canonical ID to persist the relationship; return a clear error if not found or ambiguous.
 
-Không nên tự động “lấy kết quả đầu tiên” khi tên trùng. API cần phản hồi phân biệt được **không tồn tại**, **không đủ quyền**, **tham chiếu mơ hồ** và **đã ngừng sử dụng**, tùy chính sách tránh lộ thông tin qua thông báo lỗi.
+Never automatically “pick the first match” when names collide. The API should distinguish **not found**, **insufficient permissions**, **ambiguous reference**, and **deprecated/retired**, in line with policies to avoid leaking sensitive information via error messages.
 
-### 4.2. Quan hệ với environment và instance
+### 4.2. Relationship to Environments and Instances
 
-Cần giữ riêng:
+Keep these distinct:
 
-- <code>Resource</code> logic: yêu cầu một loại năng lực hạ tầng, có ID ổn định ở cấp định nghĩa.
-- <code>ResourceInstance</code>: lần cấp phát cụ thể, mang ID khác, được gắn với environment và provider.
-- <code>Component</code>: định nghĩa đơn vị phần mềm.
-- <code>Deployment</code>: lần/bản triển khai thực tế của component trong một environment.
+- Logical <code>Resource</code>: requirement for an infrastructure capability, with a stable definition-level ID.
+- <code>ResourceInstance</code>: specific provisioning instance, carrying a different ID, tied to an environment and provider.
+- <code>Component</code>: definition of a software unit.
+- <code>Deployment</code>: actual running deployment of a component in an environment.
 
-Ví dụ, resource <code>booking-db</code> có thể có hai instance: một ở staging, một ở production. Hai instance này không nên được nhận diện duy nhất chỉ bằng chuỗi <code>booking-db</code>. Tương tự, thay image digest của deployment không làm thay đổi ID của component.
+For example, the <code>booking-db</code> resource can have two instances: one in staging, one in production. These two instances must not be uniquely identified solely by the string <code>booking-db</code>. Similarly, changing a deployment's image digest does not change the component's ID.
 
-## 5. Quan hệ có kiểu: cấu trúc của mô hình tài nguyên
+## 5. Typed Relationships: Structure of the Resource Model
 
-Một **quan hệ có kiểu (typed relationship)** là cạnh nối hai đối tượng, mang ý nghĩa rõ ràng:
+A **typed relationship** is a directed edge connecting two entities with explicit semantics:
 
 ~~~text
-nguồn (source) --[loại quan hệ]--> đích (target)
+source --[relationship type]--> target
 ~~~
 
-Mỗi loại cần công bố **kiểu nguồn**, **kiểu đích**, **hướng**, **bội số** (một hay nhiều), **quy tắc vòng đời**, **ranh giới tenant** và **quyền tạo/sửa**. Một trường chung như <code>relatedTo: [...]</code> chỉ đủ để làm liên kết hiển thị; nó không nói được quan hệ nào có tác động khi triển khai hoặc xóa.
+Each relationship type should declare **source kind**, **target kind**, **direction**, **cardinality** (one or many), **lifecycle rules**, **tenant boundary**, and **create/modify permissions**. A generic field like <code>relatedTo: [...]</code> is only sufficient for displaying links; it cannot tell which relationships have impact during deployment or deletion.
 
-### 5.1. Bộ quan hệ đề xuất
+### 5.1. Recommended Relationship Set
 
-| Quan hệ theo chiều nguồn → đích | Bội số thường dùng | Ý nghĩa và quy tắc |
+| Relationship (source → target) | Typical cardinality | Meaning and rules |
 | --- | --- | --- |
-| <code>Service → belongsTo → System</code> | Mỗi service có một system chính | Dùng để xác định phạm vi sở hữu; phụ thuộc ngoài system là quan hệ khác |
-| <code>Service → implementedBy → Component</code> | Một service có thể có nhiều component | Không suy ra “mỗi container là một service” |
-| <code>Service → dependsOn → Service</code> | Nhiều–nhiều | Mô tả phụ thuộc chức năng, có thể khác system |
-| <code>Service → requires → Resource</code> | Một–nhiều hoặc nhiều–nhiều | Diễn đạt nhu cầu hạ tầng logic; cần làm rõ tài nguyên dùng chung |
-| <code>ResourceInstance → instanceOf → Resource</code> | Nhiều instance về một resource logic | Lưu nguồn gốc yêu cầu cấp phát |
-| <code>ResourceInstance → provisionedIn → Environment</code> | Một instance thuộc phạm vi vận hành được quy ước | Với resource đa vùng hoặc dùng chung, mô hình phạm vi phức tạp hơn |
-| <code>Deployment → instanceOf → Component</code> | Nhiều deployment về một component | Phân biệt phần mềm logic với bản đang chạy |
-| <code>Deployment → deployedIn → Environment</code> | Một deployment thuộc một environment logic | Không suy ra cluster hay region từ tên environment |
-| <code>Deployment → bindsTo → ResourceInstance</code> | Nhiều–nhiều có kiểm soát | Đánh dấu instance thực tế mà workload dùng |
-| <code>Service → ownedBy → Team</code> | Một owner chính, có thể thêm vai trò hỗ trợ | Dùng trong phân quyền, vận hành và escalation |
+| <code>Service → belongsTo → System</code> | Each service has one primary system | Determines ownership scope; cross-system dependencies are separate edges |
+| <code>Service → implementedBy → Component</code> | One service may have multiple components | Do not infer “every container is a service” |
+| <code>Service → dependsOn → Service</code> | Many-to-many | Describes functional dependencies, may cross systems |
+| <code>Service → requires → Resource</code> | One-to-many or many-to-many | Expresses logical infrastructure needs; clarify shared resources |
+| <code>ResourceInstance → instanceOf → Resource</code> | Many instances to one logical resource | Records provisioning origin |
+| <code>ResourceInstance → provisionedIn → Environment</code> | An instance belongs to a designated operational scope | Multi-region or shared resources require more detailed scoping |
+| <code>Deployment → instanceOf → Component</code> | Many deployments to one component | Separates logical software from running instances |
+| <code>Deployment → deployedIn → Environment</code> | A deployment belongs to one logical environment | Do not infer cluster or region from the environment name |
+| <code>Deployment → bindsTo → ResourceInstance</code> | Controlled many-to-many | Marks the actual instance consumed by a workload |
+| <code>Service → ownedBy → Team</code> | One primary owner, optional supporting roles | Used for authorization, operations, and escalation |
 
-Các bội số trên là **chính sách thiết kế khởi đầu**, không phải chân lý của mọi tổ chức. Nếu một service thực sự thuộc nhiều nhóm sản phẩm, hãy mô hình hóa **system chính** và quan hệ **đóng góp/được sử dụng bởi** riêng; không dùng nhiều “owner chính” để né quyết định về trách nhiệm.
+These cardinalities are **initial design policies**, not universal truths for every organization. If a service genuinely spans multiple product groups, model a **primary system** and separate **contributes-to / consumed-by** relationships; do not use multiple “primary owners” to avoid accountability decisions.
 
-### 5.2. Ví dụ đồ thị đầy đủ
+### 5.2. Complete Graph Example
 
 ~~~mermaid
 flowchart TD
@@ -209,77 +209,77 @@ flowchart TD
   DEP -->|"bindsTo"| DBI
 ~~~
 
-Các nhãn <code>contains</code> và <code>hasDeployment</code> ở sơ đồ là **hướng xem đảo** của <code>belongsTo</code> và <code>instanceOf</code>. Trong lớp lưu trữ, có thể chọn một cạnh chuẩn rồi dựng quan hệ ngược khi truy vấn. Không nhất thiết ghi cả hai hướng vì dễ lệch dữ liệu.
+The <code>contains</code> and <code>hasDeployment</code> labels in the diagram represent **reverse view directions** of <code>belongsTo</code> and <code>instanceOf</code>. In the storage layer, you can choose one canonical edge and compute the inverse at query time. Storing both directions is unnecessary and risks data drift.
 
-### 5.3. Phân loại quan hệ để tránh nhầm ý nghĩa
+### 5.3. Categorizing Relationships to Prevent Semantic Confusion
 
-**Quan hệ cấu trúc (structural):** <code>belongsTo</code>, <code>implementedBy</code>, <code>instanceOf</code>. Chúng xác định thực thể ở cấp nào và thuộc phạm vi nào.
+**Structural relationships:** <code>belongsTo</code>, <code>implementedBy</code>, <code>instanceOf</code>. They establish what level an entity belongs to and its scope.
 
-**Quan hệ phụ thuộc (dependency):** <code>dependsOn</code>, <code>requires</code>. Chúng cho biết tác động khi một đối tượng chậm, lỗi hoặc ngừng cung cấp năng lực.
+**Dependency relationships:** <code>dependsOn</code>, <code>requires</code>. They indicate the blast radius when an entity degrades, fails, or stops providing its capability.
 
-**Quan hệ vận hành (runtime binding):** <code>deployedIn</code>, <code>provisionedIn</code>, <code>bindsTo</code>. Chúng cho biết những thể hiện đang chạy và kết nối nào đang được áp dụng.
+**Runtime binding relationships:** <code>deployedIn</code>, <code>provisionedIn</code>, <code>bindsTo</code>. They show which instances are running and which connections are currently applied.
 
-**Quan hệ quản trị (governance):** <code>ownedBy</code>, <code>operatedBy</code>, <code>approvedBy</code> nếu hệ thống cần. Chúng phục vụ trách nhiệm, phê duyệt và bảo vệ chính sách.
+**Governance relationships:** <code>ownedBy</code>, <code>operatedBy</code>, and <code>approvedBy</code> if needed. They support accountability, approvals, and policy enforcement.
 
-Việc phân loại giúp API biết quan hệ nào do developer khai báo, quan hệ nào do bộ điều khiển xác nhận từ trạng thái thực tế và quan hệ nào chỉ được nhóm quản trị thay đổi.
+Categorization lets the API distinguish which relationships are declared by developers, which are verified by controllers from actual state, and which may only be modified by governance teams.
 
-## 6. Thiết lập ràng buộc về bội số, phạm vi và chu trình
+## 6. Enforcing Cardinality, Scope, and Cycle Constraints
 
-### 6.1. Ràng buộc loại đối tượng
+### 6.1. Entity Type Constraints
 
-API phải từ chối cạnh sai loại, ví dụ:
+The API must reject edges with invalid entity kinds, for example:
 
-- <code>Deployment → belongsTo → System</code> nếu loại <code>belongsTo</code> chỉ dành cho service–system.
-- <code>Service → deployedIn → Environment</code> nếu mô hình yêu cầu ghi trạng thái deploy ở mức component/deployment.
-- <code>Component → bindsTo → Resource</code> nếu <code>bindsTo</code> phải trỏ tới resource **instance**, không phải resource logic.
+- <code>Deployment → belongsTo → System</code> if <code>belongsTo</code> is restricted to service–system.
+- <code>Service → deployedIn → Environment</code> if the model tracks deployment state at the component/deployment level.
+- <code>Component → bindsTo → Resource</code> if <code>bindsTo</code> must point to a resource **instance**, not a logical resource.
 
-Các quan hệ sai loại có thể trông vô hại trong catalog nhưng làm sai phân quyền, truy vấn tác động hoặc quy trình xóa.
+Mistyped relationships may look harmless in a catalog UI while silently breaking authorization, impact queries, or deletion workflows.
 
-### 6.2. Ràng buộc bội số
+### 6.2. Cardinality Constraints
 
-Đặt câu hỏi rõ ràng:
+Ask explicit questions:
 
-- Một service có **đúng một system chính** hay có thể không có trong giai đoạn nhập catalog?
-- Một component có thể hiện thực nhiều service không? Nếu có, chia sẻ kiểu thư viện hay workload?
-- Một deployment có thể thuộc hai environment logic không? Nếu không, API phải cấm.
-- Một resource instance dùng chung có thể được nhiều deployment sử dụng không? Nếu có, quy trình thu hồi phải kiểm tra tất cả binding.
+- Does a service have **exactly one primary system**, or can it be unassigned during catalog onboarding?
+- Can one component implement multiple services? If so, is it shared as a library or a workload?
+- Can one deployment belong to two logical environments? If not, the API must forbid it.
+- Can a shared resource instance be consumed by multiple deployments? If so, deprovisioning must check every binding.
 
-Tính **tùy chọn** và **bắt buộc** cũng phải gắn với trạng thái vòng đời. Chẳng hạn, service nháp có thể chưa gắn owner; nhưng trước khi cho deploy lên production, policy bắt buộc đã có owner hợp lệ.
+**Optional** vs. **required** constraints should also tie to lifecycle states. For instance, a draft service might lack an owner initially; however, before allowing a production deployment, policy must require a valid owner.
 
-### 6.3. Kiểm soát chu trình đúng chỗ
+### 6.3. Controlling Cycles in the Right Places
 
-Không áp dụng một quy tắc “mọi quan hệ phải tạo DAG” cho toàn bộ đồ thị:
+Do not apply a blanket “every relationship must form a DAG” rule across the entire graph:
 
-- **Quan hệ chứa/cha–con** thường không được có chu trình. Một system không thể là tổ tiên của chính nó trong một cây phân cấp được định nghĩa như vậy.
-- **Quan hệ phụ thuộc service–service** có thể có chu trình thực tế, chẳng hạn hai dịch vụ gọi nhau. Nền tảng nên **phát hiện và cảnh báo** vì nó làm tăng rủi ro khởi động, triển khai và sự cố; việc cấm hoàn toàn phụ thuộc chính sách kiến trúc.
-- **Quan hệ runtime** cần ngăn self-binding vô nghĩa, trỏ instance đã xóa hoặc nối nhầm environment.
+- **Containment / parent–child relationships** generally must not contain cycles. A system cannot be its own ancestor in a hierarchy defined that way.
+- **Service–service dependencies** can legitimately form cycles in reality, such as two services calling each other. The platform should **detect and warn** because cycles increase startup, deployment, and outage risks; banning them outright depends on architectural policy.
+- **Runtime relationships** must prevent nonsensical self-bindings, references to deleted instances, or mismatched environments.
 
-Nếu mô hình cho phép nhiều system nằm trong system khác, việc thêm cạnh cha–con phải kiểm tra chu trình trên **toàn bộ đồ thị liên quan**, không chỉ hai node vừa gửi.
+If the model allows nested systems, adding a parent–child edge must check for cycles across the **entire reachable subgraph**, not just the two submitted nodes.
 
-### 6.4. Kiểm soát kết nối chéo môi trường
+### 6.4. Preventing Cross-Environment Wiring
 
-Giả sử deployment <code>booking-api@staging</code> yêu cầu binding tới <code>booking-db@production</code>. Dù cả hai bản ghi có ID hợp lệ, đây có thể là hành vi bị cấm.
+Suppose deployment <code>booking-api@staging</code> requests a binding to <code>booking-db@production</code>. Even though both records have valid IDs, this may be prohibited.
 
-Ràng buộc mẫu:
+Sample constraint:
 
 ~~~text
-bindTo(deployment, resourceInstance) chỉ hợp lệ nếu:
-- deployment và resourceInstance tồn tại, caller có quyền sử dụng;
-- resourceInstance có đúng loại resource mà workload khai báo cần;
-- environment tương thích theo policy của tổ chức;
-- resourceInstance ở trạng thái cho phép sử dụng;
-- secret và quyền mạng được cấp qua cơ chế riêng;
-- không có ràng buộc quota/data-classification bị vi phạm.
+bindTo(deployment, resourceInstance) is valid only if:
+- deployment and resourceInstance exist, and the caller is authorized to use them;
+- resourceInstance matches the resource type declared by the workload;
+- environments are compatible under organizational policy;
+- resourceInstance is in a usable state;
+- secrets and network permissions are provisioned through dedicated mechanisms;
+- no quota or data-classification constraints are violated.
 ~~~
 
-Có thể có tài nguyên toàn tổ chức, như một dịch vụ identity dùng chung. Khi đó cần mô hình hóa **phạm vi chia sẻ được phép**, không âm thầm bỏ qua kiểm tra môi trường.
+Org-wide resources may exist, such as a shared identity service. In those cases, model **permitted sharing scopes** explicitly rather than silently bypassing environment checks.
 
-## 7. Ví dụ biểu diễn quan hệ trong manifest
+## 7. Example Representation of Relationships in Manifests
 
-Một cách thiết kế là dùng **bản ghi cạnh riêng** để dễ quản lý lịch sử, truy vấn ngược, xác định nguồn khai báo và trạng thái phân giải.
+One design approach uses **separate edge records** to simplify history tracking, reverse queries, declaration source attribution, and resolution status.
 
 ~~~yaml
-# Vi du schema tu thiet ke, khong phai CRD Kubernetes san co
+# Example custom schema, not a built-in Kubernetes CRD
 apiVersion: idp.example/v1
 kind: Relationship
 metadata:
@@ -296,7 +296,7 @@ spec:
   declaredBy: catalog-manifest
 ~~~
 
-Đối với quan hệ từ deployment tới resource instance, nên có thêm **nguồn xác nhận** và thông tin quan sát:
+For relationships from a deployment to a resource instance, include a **verification source** and observed information:
 
 ~~~yaml
 apiVersion: idp.example/v1
@@ -316,26 +316,26 @@ status:
   observedGeneration: 3
 ~~~
 
-Ở ví dụ này, <code>status</code> là **dữ liệu do bộ điều khiển cập nhật**, không phải chỉ thị do developer tự sửa thành “Ready”. Đối tượng <code>Relationship</code> cho các quan hệ logic và <code>ResourceBinding</code> cho quan hệ runtime có thể là hai cách lưu khác nhau; điều quan trọng là chúng dùng ID thống nhất và có quy tắc rõ ai được ghi.
+In this example, <code>status</code> is **controller-updated data**, not a directive for a developer to manually edit to “Ready”. Using <code>Relationship</code> for logical edges and <code>ResourceBinding</code> for runtime edges is one valid separation; what matters is consistent ID usage and clear write rules.
 
-### 7.1. ID của cạnh có cần riêng không?
+### 7.1. Do Edges Need Their Own IDs?
 
-Có hai lựa chọn hợp lệ:
+There are two valid choices:
 
-1. **Cạnh được nhận diện bởi bộ ba** <code>(fromId, type, toId)</code>. Phù hợp với quan hệ đơn giản, tránh trùng và không có vòng đời riêng.
-2. **Cạnh có ID riêng**. Phù hợp khi binding cần approval, trạng thái, audit, lịch sử hay nhiều cạnh cùng nguồn/đích nhưng khác mục đích.
+1. **Edges identified by the triple** <code>(fromId, type, toId)</code>. Suitable for simple relationships, preventing duplicates, and having no independent lifecycle.
+2. **Edges with their own ID**. Suitable when bindings need approvals, state, audits, history, or multiple edges between the same source/target for different purposes.
 
-Nếu dùng ID riêng, vẫn nên có unique constraint phù hợp (ví dụ <code>tenant + from + type + to + purpose</code>) để không tạo hàng loạt binding trùng khi API bị retry. Không nên cho phép tạo hai cạnh hoàn toàn tương đương chỉ vì chúng có UUID khác nhau.
+If using dedicated IDs, still enforce an appropriate unique constraint (e.g., <code>tenant + from + type + to + purpose</code>) to avoid creating duplicate bindings on API retries. Do not allow two functionally identical edges simply because they have different UUIDs.
 
-### 7.2. Liên kết không phải cùng nghĩa với điều khiển
+### 7.2. A Link Does Not Equal Control
 
-Một cạnh <code>Service → requires → Resource</code> mô tả **nhu cầu**. Nó không chứng minh tài nguyên đã được tạo.
+A <code>Service → requires → Resource</code> edge describes a **requirement**. It does not prove the resource has been created.
 
-Một cạnh <code>Deployment → bindsTo → ResourceInstance</code> có thể phản ánh **yêu cầu binding** hoặc **binding đã áp dụng**. API phải phân biệt hai trạng thái đó, hoặc dùng hai trường như <code>desired</code>/<code>observed</code>. Đừng dùng một quan hệ đơn giản để ngầm suy ra cấp quyền kết nối đã thành công.
+A <code>Deployment → bindsTo → ResourceInstance</code> edge may reflect either a **binding request** or an **applied binding**. The API must distinguish between those two states, or use fields such as <code>desired</code>/<code>observed</code>. Never treat a simple relationship edge as proof that connection permissions have been successfully provisioned.
 
-## 8. Lưu trong cơ sở dữ liệu: tính toàn vẹn trước tốc độ truy vấn
+## 8. Database Storage: Integrity Before Query Speed
 
-Với registry lưu trên cơ sở dữ liệu quan hệ, có thể bắt đầu từ hai bảng: **entity** và **relationship**. Ví dụ PostgreSQL giản lược:
+For a registry backed by a relational database, you can start with two tables: **entity** and **relationship**. Simplified PostgreSQL example:
 
 ~~~sql
 CREATE TABLE idp_entity (
@@ -363,24 +363,24 @@ CREATE TABLE idp_relation (
 );
 ~~~
 
-Đây là **phác thảo tối thiểu**, không phải migration production đầy đủ. Nó cho thấy hai ràng buộc có thể kiểm chứng:
+This is a **minimal sketch**, not a full production migration. It demonstrates two verifiable constraints:
 
-- Tham chiếu nguồn và đích phải tồn tại trong cùng tenant. Nếu tổ chức cho phép quan hệ giữa các tenant, cần mô hình quyền truy cập liên tenant riêng.
-- Một bộ cạnh giống hệt nhau không được ghi lặp. Các cạnh có vòng đời, thuộc tính hoặc mục đích khác có thể cần cấu trúc phức tạp hơn.
+- Both source and target references must exist within the same tenant. If an organization allows cross-tenant relationships, a dedicated cross-tenant authorization model is required.
+- Identical edge tuples cannot be inserted twice. Edges with lifecycles, attributes, or distinct purposes may need a richer structure.
 
-Những điều kiện khác **không được đoạn SQL này đảm bảo** và phải được bổ sung bằng constraint, transaction hoặc logic nghiệp vụ: loại nguồn/đích hợp lệ; bội số một-một hoặc một-nhiều; phát hiện chu trình; kiểm tra môi trường; kiểm soát quyền; lịch sử slug/alias; soft delete; và yêu cầu dùng chung tài nguyên.
+Other invariants **are not guaranteed by this SQL snippet** and must be enforced via constraints, transactions, or business logic: valid source/target kinds; one-to-one or one-to-many cardinalities; cycle detection; environment compatibility checks; access control; slug/alias history; soft deletes; and resource-sharing rules.
 
-Tùy lưu lượng, có thể thiết kế chỉ mục <code>(tenant_id, to_id, relation_type)</code> để truy vấn **đối tượng phụ thuộc vào X** nhanh, vì khóa chính đã thuận lợi cho chiều <code>from_id</code>. Khi hệ thống tăng quy mô, có thể xây projection đồ thị hoặc search index từ dữ liệu gốc; cần xử lý độ trễ đồng bộ và vẫn giữ nguồn chân lý cho mỗi trường.
+Depending on traffic, you can add an index on <code>(tenant_id, to_id, relation_type)</code> to speed up queries for **entities depending on X**, since the primary key already optimizes lookups by <code>from_id</code>. As the system scales, graph projections or search indexes can be built from the source data; sync lag must be handled while preserving the source of truth for each field.
 
-### 8.1. Lưu cả cạnh ngược có cần thiết không?
+### 8.1. Is Storing Reverse Edges Necessary?
 
-Thường không. Nếu <code>Service A → dependsOn → Service B</code>, hệ thống có thể truy vấn ngược để tìm các dịch vụ bị ảnh hưởng khi B gặp sự cố. Ghi thêm <code>B → dependedOnBy → A</code> thành một cạnh độc lập khiến hai phía có nguy cơ lệch khi cập nhật.
+Usually not. If <code>Service A → dependsOn → Service B</code>, the system can query in reverse to find services impacted when B fails. Writing an additional independent <code>B → dependedOnBy → A</code> edge risks the two sides drifting out of sync during updates.
 
-Cạnh đảo nên là **quy ước truy vấn** hoặc projection được sinh tự động. Nếu sản phẩm thực sự cần lưu cạnh theo hai chiều, việc cập nhật phải nguyên tử hoặc có cơ chế đối soát rõ ràng.
+Reverse edges should be a **query convention** or an automatically generated projection. If the product truly requires storing bidirectional edges, updates must be atomic or backed by clear reconciliation.
 
-## 9. API self-service: phân giải ID, tránh tạo trùng và bảo vệ thao tác
+## 9. Self-Service API: Resolving IDs, Preventing Duplicates, and Protecting Operations
 
-Định danh đúng phải đi xuyên suốt vòng đời API. Ví dụ luồng tạo service:
+Proper identity must flow throughout the API lifecycle. Example service creation flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -389,23 +389,23 @@ sequenceDiagram
   participant Registry as Entity Registry
   participant Policy as Policy Engine
   participant Worker as Platform Controller
-  Dev->>API: Tạo service booking + request key
-  API->>Policy: Kiểm tra tenant, owner, template
-  Policy-->>API: Cho phép
-  API->>Registry: Tạo entity và kiểm tra slug
-  Registry-->>API: serviceId ổn định
+  Dev->>API: Create service booking + request key
+  API->>Policy: Check tenant, owner, template
+  Policy-->>API: Allowed
+  API->>Registry: Create entity and check slug
+  Registry-->>API: Stable serviceId
   API-->>Dev: serviceId + operationId
-  API->>Worker: Yêu cầu provisioning theo serviceId
-  Worker-->>Registry: Ghi instance/binding và observed status
-  Dev->>API: Tra cứu trạng thái theo ID
-  API-->>Dev: Spec và tiến độ từ nguồn có thẩm quyền
+  API->>Worker: Request provisioning by serviceId
+  Worker-->>Registry: Record instance/binding and observed status
+  Dev->>API: Query status by ID
+  API-->>Dev: Spec and progress from authoritative source
 ~~~
 
-### 9.1. Tạo đối tượng phải idempotent
+### 9.1. Entity Creation Must Be Idempotent
 
-Khi mạng lỗi, người dùng hoặc CI có thể gửi lại cùng một yêu cầu. Nếu mỗi lần server cấp một ID mới, portal có thể xuất hiện hai service logic hoặc hai database được cấp phát.
+On network failures, users or CI pipelines may retry the same request. If the server issues a new ID on every attempt, the portal can end up with two logical services or two provisioned databases.
 
-Một hợp đồng API tham khảo:
+A reference API contract:
 
 ~~~http
 POST /api/v1/services
@@ -422,19 +422,19 @@ Content-Type: application/json
 }
 ~~~
 
-Server nên:
+The server should:
 
-1. Xác minh người gọi và quy tắc tạo service trong tenant.
-2. Ghi nhận idempotency key theo **ngữ cảnh người gọi/phạm vi phù hợp** và fingerprint của nội dung yêu cầu.
-3. Với cùng key và cùng nội dung, trả lại **cùng kết quả logic** hoặc cùng operation ID.
-4. Với cùng key nhưng nội dung khác, báo lỗi xung đột; không âm thầm tạo đối tượng thứ hai.
-5. Kiểm tra slug trùng bằng ràng buộc ở nguồn dữ liệu, không chỉ kiểm tra trước khi ghi.
+1. Verify the caller and service creation rules within the tenant.
+2. Record the idempotency key scoped by **appropriate caller context/scope** along with a fingerprint of the request payload.
+3. For the same key and same payload, return the **same logical result** or the same operation ID.
+4. For the same key with a different payload, return a conflict error; never silently create a second entity.
+5. Enforce slug uniqueness via data-store constraints, not just pre-write checks.
 
-ID/operation ID được trả về phải đủ để client tiếp tục theo dõi. Nếu công việc hạ tầng bất đồng bộ, phản hồi có thể là **202 Accepted** kèm operation ID; nếu chỉ tạo entity catalog đồng bộ, phản hồi thành công có thể là **201 Created**. Tránh hứa tài nguyên đã sẵn sàng ngay sau bước tiếp nhận.
+The returned ID/operation ID must be sufficient for clients to continue tracking. If infrastructure work is asynchronous, the response can be **202 Accepted** with an operation ID; if only creating a synchronous catalog entity, a successful response can be **201 Created**. Avoid promising that resources are ready immediately upon acceptance.
 
-### 9.2. Sửa và triển khai theo ID ổn định
+### 9.2. Updating and Deploying by Stable ID
 
-API ví dụ:
+Example API:
 
 ~~~http
 PATCH /api/v1/services/8e03b2d6-a452-4c5a-951b-b25a4b7e10af
@@ -447,218 +447,218 @@ Content-Type: application/json
 }
 ~~~
 
-Điều kiện <code>If-Match</code> minh họa **optimistic concurrency** để ngăn hai người cùng sửa làm mất cập nhật. Khi rename, server giữ ID và quản lý alias. URL chứa ID tránh phụ thuộc slug, còn URL thân thiện có thể chuyển hướng đến đường dẫn chuẩn.
+The <code>If-Match</code> condition illustrates **optimistic concurrency** to prevent two concurrent edits from overwriting each other. On rename, the server keeps the ID and manages aliases. ID-based URLs avoid slug coupling, while friendly URLs can redirect to the canonical path.
 
-Đối với deployment, API nhận **component ID**, **environment ID**, **artifact digest** và cấu hình triển khai. Nó không nên phỏng đoán “production là cluster có tên prod”. Bộ điều khiển phân giải environment sang hạ tầng đã được cấu hình và chính sách tương ứng.
+For deployments, the API accepts **component ID**, **environment ID**, **artifact digest**, and deployment configuration. It should not guess that “production is the cluster named prod”. The controller resolves the environment to its configured infrastructure and corresponding policies.
 
-### 9.3. Quyền truy cập bám vào quan hệ
+### 9.3. Access Control Anchored to Relationships
 
-Một chính sách khả thi: developer thuộc nhóm sở hữu service có thể yêu cầu deployment lên staging, nhưng production cần một vai trò bổ sung hoặc quy trình phê duyệt.
+A plausible policy: developers on the service's owning team can request deployments to staging, whereas production requires an additional role or approval workflow.
 
-Để đánh giá, platform phải giải được:
+To evaluate this, the platform must resolve:
 
 ~~~text
 User -> belongsTo Team
 Service -> ownedBy Team
-Component -> implementedBy (Service theo chiều đảo)
+Component -> implementedBy (Service in reverse)
 Deployment -> instanceOf Component
 Deployment -> deployedIn Environment
 Environment -> policyProfile
 ~~~
 
-Sự tồn tại của quan hệ **không tự động cấp quyền**. Chính sách phải kết hợp danh tính người gọi, vai trò, tenant, hành động, môi trường và thuộc tính đối tượng. Đặc biệt, caller biết ID của resource người khác không có nghĩa được quyền đọc secret hoặc tạo binding tới resource đó.
+The existence of a relationship **does not automatically grant permission**. Policies must evaluate caller identity, role, tenant, action, environment, and entity attributes. In particular, a caller knowing another resource's ID does not entitle them to read its secrets or create bindings to it.
 
-## 10. Rename, chuyển chủ sở hữu và thay hạ tầng mà vẫn giữ lịch sử
+## 10. Renaming, Transferring Ownership, and Changing Infrastructure While Preserving History
 
-### 10.1. Rename có kiểm soát
+### 10.1. Controlled Renames
 
-Giả sử <code>booking</code> đổi slug thành <code>reservations</code>:
+Suppose <code>booking</code> changes its slug to <code>reservations</code>:
 
-1. Người dùng yêu cầu rename trên ID dịch vụ.
-2. Registry kiểm tra quyền, slug mới và mọi tên/alias đã được giữ chỗ.
-3. Registry cập nhật slug nhưng giữ nguyên ID, các foreign key và quan hệ theo ID.
-4. Tên cũ có thể trở thành alias kèm thời điểm tạo, trạng thái sử dụng và chính sách hết hạn.
-5. Portal, API và công cụ tìm kiếm trả về tên chuẩn hiện tại; log có thể lưu tên tại thời điểm sự kiện để dễ đối chiếu.
+1. A user requests a rename on the service ID.
+2. The registry checks permissions, the new slug, and any reserved names/aliases.
+3. The registry updates the slug while keeping the ID, foreign keys, and ID-based relationships intact.
+4. The old name can become an alias with creation timestamp, usage status, and expiration policy.
+5. The portal, API, and search return the current canonical name; logs may retain the name at event time for traceability.
 
-**Rủi ro:** nếu dùng slug cũ cho đối tượng mới quá sớm, liên kết từ tài liệu hoặc script cũ sẽ trỏ nhầm. Vì vậy cần chính sách **không tái sử dụng alias** hoặc thời gian giữ chỗ phù hợp, và quy tắc rõ ràng về redirect.
+**Risk:** if an old slug is reused for a new entity too soon, links in old docs or scripts will point to the wrong target. Therefore, enforce a **no-alias-reuse** policy or an adequate reservation window, along with clear redirect rules.
 
-### 10.2. Chuyển team hoặc system
+### 10.2. Transferring Team or System
 
-Thay owner là cập nhật **quan hệ quản trị** trên cùng service ID. Thay system chính là thay **quan hệ cấu trúc** trên cùng service ID. Cả hai có thể cần phê duyệt và nhật ký để xác định trách nhiệm trước/sau.
+Changing the owner updates a **governance relationship** on the same service ID. Changing the primary system updates a **structural relationship** on the same service ID. Both may require approvals and audit logs to track before/after accountability.
 
-Không nên coi mỗi lần chuyển owner là một lần tạo service mới, vì điều đó làm đứt lịch sử triển khai, số liệu vận hành và dữ liệu chi phí. Trường hợp thật sự **tách một service thành hai năng lực riêng** mới cần tạo thêm ID logic cho service mới và biểu diễn quan hệ tiền nhiệm/chuyển tiếp nếu muốn truy vết.
+Do not treat an ownership transfer as creating a new service, as that severs deployment history, operational metrics, and cost records. Only when genuinely **splitting one service into two distinct capabilities** should you mint a new logical ID for the new service and optionally model predecessor/successor relationships for traceability.
 
-### 10.3. Thay cluster hoặc cấp lại resource instance
+### 10.3. Replacing Clusters or Reprovisioning Resource Instances
 
-Nếu môi trường staging chuyển cluster, **environment ID** vẫn giữ nguyên khi mục đích/chính sách của môi trường không đổi. Các deployment được chuyển nơi chạy sẽ có thông tin runtime và instance mới tùy mô hình, nhưng component ID vẫn giữ.
+If the staging environment moves clusters, the **environment ID** stays the same as long as the environment's purpose and policies remain unchanged. Relocated deployments receive new runtime details and instance records depending on the model, while the component ID remains intact.
 
-Nếu database được tạo lại từ backup sau khi instance cũ bị hủy:
+If a database is recreated from backup after the old instance is destroyed:
 
-- **Resource logic ID** có thể giữ nguyên vì nhu cầu nghiệp vụ không đổi.
-- **ResourceInstance ID** phải mới vì đây là một lần cấp phát khác.
-- Binding cần chuyển từ instance cũ sang instance mới qua workflow có kiểm soát.
-- Audit giữ được quan hệ lịch sử, thời điểm chuyển và tình trạng cả hai instance.
+- The **logical Resource ID** can remain unchanged because the business requirement is unchanged.
+- The **ResourceInstance ID** must be new because this is a separate provisioning event.
+- Bindings must transition from the old instance to the new instance through a controlled workflow.
+- Audit logs preserve the historical relationship, transition timestamp, and status of both instances.
 
-Điều này đặc biệt quan trọng khi điều tra sự cố hoặc đo MTTR, vì dashboard phải phân biệt “cùng dịch vụ” với “cùng database instance”.
+This is especially critical during incident investigations or MTTR calculations, where dashboards must distinguish “same service” from “same database instance”.
 
-## 11. Xóa an toàn và quản lý vòng đời
+## 11. Safe Deletion and Lifecycle Management
 
-Xóa đối tượng khỏi catalog có thể kéo theo tác động lớn hơn việc xóa một bản ghi. Hãy định nghĩa rõ từng hành động:
+Deleting an entity from the catalog can have far greater impact than removing a single row. Define each action clearly:
 
-- **Archive/retire**: đối tượng không nhận thao tác mới, nhưng giữ ID, quan hệ lịch sử và tài liệu cần thiết.
-- **Deprecate**: đối tượng còn hoạt động nhưng có thông báo chuyển đổi và ngày dự kiến ngừng hỗ trợ.
-- **Delete logical entity**: ngừng quản lý định nghĩa; phải kiểm tra phụ thuộc, binding và dữ liệu cần giữ.
-- **Deprovision runtime instance**: thao tác hủy tài nguyên thực tế; cần chính sách backup, retention và chấp thuận phù hợp.
+- **Archive/retire**: the entity accepts no new operations, while preserving its ID, historical relationships, and required documentation.
+- **Deprecate**: the entity remains active but includes a migration notice and planned end-of-support date.
+- **Delete logical entity**: stop managing the definition; must check dependencies, bindings, and data retention requirements.
+- **Deprovision runtime instance**: destroy the actual infrastructure resource; requires appropriate backup, retention, and approval policies.
 
-Một luồng xóa resource instance nên kiểm tra **reverse dependencies**:
+A resource instance deletion flow should check **reverse dependencies**:
 
 ~~~mermaid
 flowchart TD
-    REQ["Yêu cầu xóa database instance"] --> FETCH["Tra các binding trỏ tới instance"]
-    FETCH --> HAS{"Còn consumer hoạt động?"}
-    HAS -->|"Có"| BLOCK["Chặn hoặc yêu cầu migration các consumer"]
-    HAS -->|"Không"| POLICY["Kiểm tra retention, backup, quyền"]
-    POLICY --> OK{"Đủ điều kiện?"}
-    OK -->|"Không"| REJECT["Trả lý do và bước cần thực hiện"]
-    OK -->|"Có"| DELETE["Deprovision bất đồng bộ"]
-    DELETE --> AUDIT["Lưu tombstone, audit và trạng thái cuối"]
+    REQ["Request to delete database instance"] --> FETCH["Query bindings pointing to instance"]
+    FETCH --> HAS{"Active consumers remaining?"}
+    HAS -->|"Yes"| BLOCK["Block or require consumer migration"]
+    HAS -->|"No"| POLICY["Check retention, backup, permissions"]
+    POLICY --> OK{"Conditions met?"}
+    OK -->|"No"| REJECT["Return reason and required steps"]
+    OK -->|"Yes"| DELETE["Deprovision asynchronously"]
+    DELETE --> AUDIT["Record tombstone, audit, and final status"]
 ~~~
 
-Không nên áp dụng **cascade delete** vô điều kiện từ service xuống database: resource có thể dùng chung, chứa dữ liệu cần giữ hoặc phục vụ workload khác. Với một quan hệ phụ thuộc còn hoạt động, API phải yêu cầu giải quyết trước hoặc tạo kế hoạch chuyển đổi minh bạch.
+Never apply unconditional **cascade delete** from a service down to its database: resources may be shared, hold retained data, or serve other workloads. When active dependencies exist, the API must require resolving them first or produce an explicit migration plan.
 
-**Tombstone** là bản ghi tối thiểu đánh dấu ID đã từng tồn tại và hiện không còn hoạt động, giúp ngăn tái sử dụng, hỗ trợ audit và trả lỗi dễ hiểu cho tham chiếu cũ. Dữ liệu giữ bao lâu phải tuân thủ chính sách lưu trữ và quyền riêng tư của tổ chức; không đồng nghĩa giữ mọi trường dữ liệu vô thời hạn.
+A **tombstone** is a minimal record marking that an ID previously existed and is no longer active, preventing reuse, supporting audits, and returning clear errors for stale references. How long data is retained must comply with organizational retention and privacy policies; it does not mean keeping every detailed field forever.
 
-## 12. Đồng bộ dữ liệu giữa catalog và hệ thống thực tế
+## 12. Syncing Data Between the Catalog and Live Systems
 
-IDP thường tích hợp Git, CI/CD, Kubernetes, cloud, IAM, quan sát và quản trị chi phí. Mỗi hệ thống có ID riêng. Tạo một **bảng ánh xạ** giúp nối ID nội bộ với ID ngoài:
+IDPs typically integrate Git, CI/CD, Kubernetes, cloud providers, IAM, observability, and cost management. Each system has its own IDs. Maintaining a **mapping table** connects internal IDs to external IDs:
 
-| ID trong IDP | Hệ thống nguồn | ID bên ngoài | Ý nghĩa |
+| IDP ID | Source system | External ID | Meaning |
 | --- | --- | --- | --- |
-| <code>componentId</code> | Git provider | Repository ID + đường dẫn component | Tìm mã nguồn và pipeline |
-| <code>deploymentId</code> | Delivery controller | Workload UID/rollout ID | Nhận trạng thái triển khai |
-| <code>resourceInstanceId</code> | Cloud provider | Provider resource ID | Kiểm tra cấp phát và chi phí |
-| <code>environmentId</code> | Platform config | Cluster/namespace/account mapping | Chọn nơi chạy theo policy |
+| <code>componentId</code> | Git provider | Repository ID + component path | Locate source code and pipelines |
+| <code>deploymentId</code> | Delivery controller | Workload UID / rollout ID | Receive deployment status |
+| <code>resourceInstanceId</code> | Cloud provider | Provider resource ID | Verify provisioning and cost |
+| <code>environmentId</code> | Platform config | Cluster/namespace/account mapping | Select target infrastructure under policy |
 
-Những ánh xạ này có thể là quan hệ một-nhiều và thay đổi theo thời gian. Chẳng hạn, một environment có nhiều cluster; một component có nhiều pipeline; một deployment logic có nhiều replica hoặc rollout revision.
+These mappings can be one-to-many and evolve over time. For instance, one environment may span multiple clusters; one component may have multiple pipelines; one logical deployment may have multiple replicas or rollout revisions.
 
-### 12.1. Trạng thái mong muốn và trạng thái quan sát
+### 12.1. Desired State and Observed State
 
-Nên tách:
+Separate:
 
-- **Desired state**: khai báo được chấp nhận, ví dụ resource logic cần PostgreSQL, retention 14 ngày và environment staging.
-- **Observed state**: controller báo instance nào đã tồn tại, trong phạm vi nào, cấu hình nào đang có và đã sẵn sàng hay chưa.
-- **Condition**: lý do chưa đồng bộ, ví dụ <code>PendingQuota</code>, <code>Provisioning</code>, <code>Ready</code>, <code>Failed</code>.
+- **Desired state**: accepted declaration, e.g., a logical resource needing PostgreSQL, 14-day retention, and the staging environment.
+- **Observed state**: controller-reported facts on which instance exists, in which scope, with which configuration, and whether it is ready.
+- **Condition**: reasons why convergence is incomplete, such as <code>PendingQuota</code>, <code>Provisioning</code>, <code>Ready</code>, or <code>Failed</code>.
 
-Đừng lấy sự tồn tại của một cạnh trong catalog làm bằng chứng chắc chắn rằng một kết nối runtime đang hoạt động. Các hệ thống tích hợp có độ trễ; cần ghi **nguồn quan sát**, **thời gian kiểm tra**, **generation/revision** và dấu hiệu dữ liệu đã cũ.
+Do not treat the existence of an edge in the catalog as definitive proof that a runtime connection is working. Integrated systems have lag; record the **observation source**, **check timestamp**, **generation/revision**, and staleness indicators.
 
-### 12.2. Đồng bộ bất đồng bộ mà không làm đứt tham chiếu
+### 12.2. Asynchronous Sync Without Breaking References
 
-Một yêu cầu tự phục vụ có thể đi qua nhiều bước: registry lưu entity, workflow cấp hạ tầng nhận lệnh, provider trả instance ID, controller ghi binding, delivery triển khai workload. Nếu service bị mất mạng giữa các bước, hệ thống cần xử lý retry.
+A self-service request can span multiple steps: the registry saves the entity, an infrastructure workflow receives the job, the provider returns an instance ID, a controller writes the binding, and delivery deploys the workload. If a service loses connectivity mid-flight, the system must handle retries safely.
 
-Các biện pháp điển hình:
+Typical safeguards:
 
-1. **ID/operation ID được cấp một lần** và truyền xuyên suốt workflow.
-2. **Idempotency key** ngăn lặp yêu cầu tạo cùng thực thể logic.
-3. **Outbox hoặc cơ chế chuyển giao sự kiện tin cậy** hỗ trợ gửi tác vụ sau khi transaction lưu dữ liệu thành công.
-4. **Controller đối soát** desired với observed; chạy lại an toàn khi gặp lỗi tạm thời.
-5. **Phiên bản đối tượng/generation** giúp bỏ qua kết quả quan sát cũ hoặc không thuộc yêu cầu hiện tại.
-6. **Event có ID, timestamp và correlation ID** giúp nối audit, trạng thái và lịch sử thao tác.
+1. **ID/operation ID generated once** and propagated across the entire workflow.
+2. **Idempotency key** prevents duplicate creation of the same logical entity.
+3. **Outbox or reliable event delivery** ensures tasks are dispatched only after data transactions commit.
+4. **Reconciliation controllers** compare desired with observed state and retry safely on transient errors.
+5. **Entity version/generation** discards stale observations that do not belong to the current request.
+6. **Events with ID, timestamp, and correlation ID** link audits, state transitions, and operation history.
 
-Không nhất thiết triển khai hết cùng lúc. Tuy nhiên, mô hình ID và quan hệ nên đủ ổn định để bổ sung những cơ chế này mà không phải đổi toàn bộ tên đối tượng.
+Not everything must be built on day one. However, the ID and relationship model should be stable enough to add these mechanisms without renaming entities later.
 
-## 13. Kiểm tra chất lượng mô hình qua các truy vấn
+## 13. Validating Model Quality Through Queries
 
-Một thiết kế tốt phải trả lời được cả truy vấn xuôi lẫn ngược:
+A sound design must support both forward and reverse queries:
 
-| Câu hỏi thực tế | Truy vấn quan hệ cần hỗ trợ | Hành động mở ra |
+| Practical question | Relationship query required | Action enabled |
 | --- | --- | --- |
-| “Service này thuộc system nào?” | <code>Service → belongsTo → System</code> | Điều hướng catalog và xác định phạm vi |
-| “Những component nào tạo nên service?” | <code>Service → implementedBy → Component</code> | Tìm repository, build và pipeline |
-| “Nếu queue lỗi, service nào bị ảnh hưởng?” | Truy vấn ngược <code>requires</code> và các binding | Đánh giá tác động sự cố |
-| “Staging chạy revision nào?” | <code>Environment ← deployedIn ← Deployment → instanceOf → Component</code> | Theo dõi triển khai |
-| “Database này có thể xóa chưa?” | Truy vấn ngược <code>bindsTo</code> và owner/policy | Ngăn xóa gây gián đoạn |
-| “Đổi tên service có phá liên kết không?” | Quan hệ tham chiếu theo ID chuẩn | Rename an toàn |
-| “Ai được tự tạo tài nguyên trên production?” | Owner/Team + Environment policy + action | Phân quyền và phê duyệt |
+| “Which system does this service belong to?” | <code>Service → belongsTo → System</code> | Catalog navigation and scope identification |
+| “Which components make up this service?” | <code>Service → implementedBy → Component</code> | Locate repositories, builds, and pipelines |
+| “If this queue fails, which services are affected?” | Reverse query on <code>requires</code> and bindings | Incident impact assessment |
+| “Which revision is running in staging?” | <code>Environment ← deployedIn ← Deployment → instanceOf → Component</code> | Deployment tracking |
+| “Can this database be deleted yet?” | Reverse query on <code>bindsTo</code> plus owner/policy | Prevent disruptive deletions |
+| “Will renaming the service break links?” | Relationships reference canonical IDs | Safe renaming |
+| “Who can provision resources in production?” | Owner/Team + Environment policy + action | Authorization and approvals |
 
-Nếu catalog chỉ chứa trường mô tả rời rạc và không có ID/quan hệ chuẩn, câu trả lời có thể chỉ đúng tại một thời điểm, sau đó sai khi đổi tên hoặc di chuyển hạ tầng.
+If a catalog only contains loose descriptive fields without canonical IDs and typed relationships, answers may be accurate only at creation time and break once renames or infrastructure moves occur.
 
-### 13.1. Checklist kỹ thuật trước khi mở API cho developer
+### 13.1. Technical Checklist Before Exposing the API to Developers
 
-- [ ] ID chuẩn được cấp một lần, bất biến và không tái sử dụng.
-- [ ] Có ranh giới tenant/scope và quy tắc slug duy nhất.
-- [ ] Mỗi quan hệ có source/target kind, hướng, bội số và quyền ghi được công bố.
-- [ ] API phân giải ref dễ đọc thành ID và từ chối ref mơ hồ.
-- [ ] Có kiểm soát vòng lặp ở quan hệ cấu trúc, kiểm soát kết nối chéo môi trường ở runtime.
-- [ ] Có cơ chế ngăn request retry tạo trùng đối tượng.
-- [ ] Rename không đổi ID; tên cũ có chính sách alias.
-- [ ] Xóa kiểm tra mọi quan hệ ngược và retention.
-- [ ] Trạng thái thực tế có nguồn và thời điểm quan sát; không tự đánh dấu Ready.
-- [ ] Các truy vấn phục vụ vận hành, phân quyền và cost attribution hoạt động theo cả hai chiều.
+- [ ] Canonical IDs are issued once, immutable, and never reused.
+- [ ] Tenant/scope boundaries and slug uniqueness rules are enforced.
+- [ ] Every relationship declares source/target kinds, direction, cardinality, and write permissions.
+- [ ] The API resolves human-readable refs to IDs and rejects ambiguous refs.
+- [ ] Structural relationships prevent cycles, and runtime bindings prevent cross-environment wiring.
+- [ ] Mechanisms exist to prevent retried requests from creating duplicate entities.
+- [ ] Renames preserve IDs; old names follow an alias policy.
+- [ ] Deletions verify all reverse relationships and retention policies.
+- [ ] Actual state includes observation source and timestamp; users cannot self-mark Ready.
+- [ ] Queries for operations, authorization, and cost attribution work in both directions.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng tên hiển thị làm primary key | Đổi tên làm đứt pipeline, dashboard và link | ID bất biến; displayName là metadata |
-| Dùng URL repository làm service ID | Chuyển Git organization khiến service “biến mất” | Repository là một liên kết tới component |
-| Gộp resource logic và instance | Không phân biệt database staging, production hay lần cấp phát lại | ID riêng cho định nghĩa và thể hiện |
-| Giả định environment là namespace | Thay cluster hoặc trải nhiều region làm sai danh tính | Environment là đối tượng logic, có mapping tới hạ tầng |
-| Dùng cạnh <code>relatedTo</code> cho mọi quan hệ | Không thể đánh giá phụ thuộc, quyền hoặc tác động xóa | Quan hệ có kiểu và quy tắc cụ thể |
-| Lưu cả cạnh thuận và ngược do người dùng tự sửa | Hai chiều dễ lệch sau cập nhật | Một cạnh chuẩn, chiều ngược sinh khi truy vấn |
-| Cho phép caller tự đặt <code>Ready</code> | Trạng thái catalog lệch hạ tầng | Controller ghi observed state |
-| Không ràng buộc tenant cho foreign key | Có nguy cơ tham chiếu sai phạm vi | Kiểm tra tenant trong dữ liệu, API và policy |
-| Cấp ID mới mỗi khi yêu cầu được retry | Tạo service/database trùng | Idempotency key và unique constraint |
-| Xóa theo cascade mọi tài nguyên phụ thuộc | Có thể xóa resource dùng chung hoặc dữ liệu cần giữ | Kiểm tra reverse dependency, retention và approval |
-| Tái sử dụng slug cũ ngay sau rename | Script cũ có thể trỏ nhầm đối tượng khác | Alias, tombstone và chính sách giữ chỗ |
+| Using display name as primary key | Renaming breaks pipelines, dashboards, and links | Immutable IDs; displayName is metadata |
+| Using repository URL as service ID | Moving Git organizations makes the service “disappear” | Repository is a link on the component |
+| Merging logical resource and instance | Cannot distinguish staging, production, or reprovisioned databases | Separate IDs for definition and instance |
+| Assuming environment equals namespace | Changing clusters or spanning regions breaks identity | Environment is a logical entity mapped to infrastructure |
+| Using a generic <code>relatedTo</code> edge for everything | Cannot evaluate dependencies, permissions, or deletion impact | Typed relationships with explicit rules |
+| Storing user-editable forward and reverse edges | Both sides drift out of sync after updates | One canonical edge, reverse computed at query time |
+| Allowing callers to set <code>Ready</code> | Catalog state diverges from infrastructure | Controllers write observed state |
+| Omitting tenant constraints on foreign keys | Risk of cross-scope references | Enforce tenant checks in data, API, and policy |
+| Issuing a new ID on every retried request | Creates duplicate services or databases | Idempotency keys and unique constraints |
+| Cascade-deleting all dependent resources | Can wipe shared resources or retained data | Check reverse dependencies, retention, and approvals |
+| Reusing an old slug immediately after rename | Old scripts may target the wrong entity | Aliases, tombstones, and reservation policies |
 
-## 15. Thực hành: thiết kế registry cho chức năng đặt chỗ
+## 15. Practice: Designing a Registry for the Booking Capability
 
-**Tình huống:** nhóm phát triển quản lý một system tên <code>rental-core</code>. Service <code>booking</code> có hai component <code>booking-api</code> và <code>booking-worker</code>; cả hai dùng queue, riêng API dùng PostgreSQL. Nhóm muốn tự tạo database ở staging, triển khai API, sau đó đổi tên service thành <code>reservations</code>. Một tháng sau, môi trường staging được chuyển cluster, còn database production vẫn giữ nguyên.
+**Scenario:** a development group manages a system named <code>rental-core</code>. The <code>booking</code> service has two components, <code>booking-api</code> and <code>booking-worker</code>; both use a queue, while only the API uses PostgreSQL. The team wants to self-provision a staging database, deploy the API, and later rename the service to <code>reservations</code>. A month later, the staging environment is moved to a new cluster while the production database remains unchanged.
 
-### 15.1. Yêu cầu thực hiện
+### 15.1. Tasks
 
-1. Chọn **ID chuẩn** cho system, service, hai component, resource PostgreSQL, resource queue và environment staging. Nêu rõ slug và scope.
-2. Khai báo các cạnh có kiểu giữa system, service, component và resource logic. Cho biết bội số nào cần kiểm tra.
-3. Thêm một deployment của <code>booking-api</code> ở staging và một instance PostgreSQL staging. Nối các cạnh <code>instanceOf</code>, <code>deployedIn</code>, <code>provisionedIn</code>, <code>bindsTo</code>.
-4. Viết điều kiện kiểm tra để deployment staging **không được** dùng nhầm database production.
-5. Mô tả những ID/quan hệ được giữ nguyên khi rename service và chuyển staging sang cluster mới; những instance nào cần ID mới nếu phải cấp phát lại?
-6. Đưa ra cách xử lý nếu client gửi lặp yêu cầu tạo database do mất kết nối.
-7. Nêu các truy vấn ngược phải thực hiện trước khi một operator xóa queue dùng chung.
+1. Assign **canonical IDs** for the system, service, two components, PostgreSQL resource, queue resource, and staging environment. Specify slugs and scopes.
+2. Declare the typed edges across the system, service, components, and logical resources. Indicate which cardinalities must be enforced.
+3. Add a deployment of <code>booking-api</code> in staging and a staging PostgreSQL instance. Connect the <code>instanceOf</code>, <code>deployedIn</code>, <code>provisionedIn</code>, and <code>bindsTo</code> edges.
+4. Write validation conditions so a staging deployment **cannot** accidentally bind to the production database.
+5. Describe which IDs/relationships stay intact when renaming the service and moving staging to a new cluster; which instances need new IDs if reprovisioned?
+6. Explain how to handle a client retrying a database creation request after a dropped connection.
+7. List the reverse queries an operator must run before deleting a shared queue.
 
-### 15.2. Hướng giải tham khảo
+### 15.2. Reference Solution
 
-- **Danh tính logic:** cấp ID cho <code>rental-core</code>, <code>booking</code>, từng component, từng resource và <code>staging</code>. Dùng ID cho quan hệ nội bộ, giữ slug phục vụ manifest và tìm kiếm.
-- **Quan hệ cấu trúc:** <code>booking belongsTo rental-core</code>; <code>booking implementedBy booking-api</code> và <code>booking-worker</code>. Component thuộc service phải được xác định nhất quán theo quy ước quản lý.
-- **Phụ thuộc:** <code>booking requires booking-db</code> và <code>booking requires booking-queue</code>. Nếu chỉ API dùng database, có thể bổ sung quan hệ phụ thuộc ở cấp component; cần chọn một mô hình truy vấn rõ ràng thay vì ghi hai nơi không đồng bộ.
-- **Runtime:** deployment API staging có ID riêng và quan hệ tới component, environment; resource instance staging có ID khác resource logic, quan hệ tới resource và environment; binding nối hai instance phù hợp.
-- **Bảo vệ:** policy kiểm tra tenant, owner, resource type, environment, classification và quyền trước khi chấp nhận binding.
-- **Rename:** đổi slug <code>booking</code> thành <code>reservations</code> nhưng giữ service ID; giữ alias cũ và mọi quan hệ theo ID. Chuyển cluster cập nhật mapping/runtime của environment, không đổi environment ID khi phạm vi logic không đổi.
-- **Reprovision:** instance PostgreSQL mới có ID mới; resource logic <code>booking-db</code> giữ ID; binding cập nhật qua workflow an toàn và giữ lịch sử.
-- **Retry:** trả cùng operation ID hoặc đối tượng đã tạo với cùng idempotency key; không cấp database thứ hai.
-- **Xóa queue:** tìm tất cả deployment/service đang sử dụng, kiểm tra chính sách retention, owner và kế hoạch cắt chuyển trước khi deprovision.
+- **Logical identities:** issue IDs for <code>rental-core</code>, <code>booking</code>, each component, each resource, and <code>staging</code>. Use IDs for internal relationships while keeping slugs for manifests and search.
+- **Structural relationships:** <code>booking belongsTo rental-core</code>; <code>booking implementedBy booking-api</code> and <code>booking-worker</code>. Components belonging to a service must be tracked consistently under governance conventions.
+- **Dependencies:** <code>booking requires booking-db</code> and <code>booking requires booking-queue</code>. If only the API uses the database, component-level dependency edges can be added; choose one clear query model rather than maintaining two out-of-sync records.
+- **Runtime:** the staging API deployment has its own ID and edges to the component and environment; the staging resource instance has a distinct ID from the logical resource, with edges to the resource and environment; the binding links the two matching instances.
+- **Guardrails:** policy checks tenant, owner, resource type, environment, classification, and permissions before admitting a binding.
+- **Rename:** update slug <code>booking</code> to <code>reservations</code> while keeping the service ID; retain the old alias and all ID-based relationships. Moving clusters updates the environment's runtime/mapping without changing the environment ID as long as the logical scope stays the same.
+- **Reprovision:** the new PostgreSQL instance gets a new ID; logical resource <code>booking-db</code> keeps its ID; bindings transition from old to new via a safe workflow while preserving history.
+- **Retry:** return the same operation ID or created entity for the same idempotency key; never provision a second database.
+- **Deleting the queue:** locate all consuming deployments/services, check retention policies, owners, and cutover plans before deprovisioning.
 
-### 15.3. Câu hỏi tự kiểm tra
+### 15.3. Self-Check Questions
 
-**Câu 1.** Service đổi tên nhưng API vẫn trả cùng ID. Điều này giúp ích gì?  
-**Trả lời:** Quan hệ, audit, số liệu và tham chiếu không bị mất danh tính sau rename.
+**Question 1.** A service is renamed, yet the API still returns the same ID. How does this help?  
+**Answer:** Relationships, audits, metrics, and references retain identity across renames.
 
-**Câu 2.** Có thể dùng một ID cho resource logic và hai database instance dev/production không?  
-**Trả lời:** Không nên. Resource logic mô tả nhu cầu; mỗi instance cần ID riêng để phân biệt hạ tầng, trạng thái và lịch sử.
+**Question 2.** Can one ID be used for a logical resource and both dev/production database instances?  
+**Answer:** No. The logical resource describes the requirement; each instance needs its own ID to distinguish infrastructure, state, and history.
 
-**Câu 3.** Quan hệ <code>A dependsOn B</code> có đồng nghĩa B thuộc cùng system với A?  
-**Trả lời:** Không. Phụ thuộc và quan hệ sở hữu/thuộc về là hai khái niệm khác nhau.
+**Question 3.** Does <code>A dependsOn B</code> mean B belongs to the same system as A?  
+**Answer:** No. Dependency and ownership/membership are separate concepts.
 
-**Câu 4.** Vì sao biết resource instance ID không đủ để tạo binding?  
-**Trả lời:** Phải kiểm tra quyền, tenant, loại tài nguyên, môi trường, trạng thái và policy.
+**Question 4.** Why is knowing a resource instance ID insufficient to create a binding?  
+**Answer:** Permissions, tenant, resource type, environment, status, and policies must also be checked.
 
-**Câu 5.** Khi mất kết nối sau lệnh tạo service, điều gì giúp client retry an toàn?  
-**Trả lời:** Idempotency key gắn với nội dung yêu cầu, unique constraint và operation ID có thể truy vấn lại.
+**Question 5.** When a connection drops after a service creation call, what enables safe client retries?  
+**Answer:** An idempotency key bound to the request payload, unique constraints, and a queryable operation ID.
 
-**Câu 6.** Một service phụ thuộc hai service khác theo chu trình. Có bắt buộc từ chối lưu catalog không?  
-**Trả lời:** Không mặc định. Phải phân biệt loại quan hệ; cấu trúc sở hữu thường cấm chu trình, còn phụ thuộc vận hành cần cảnh báo và chính sách kiến trúc phù hợp.
+**Question 6.** A service depends on two other services in a cycle. Must the catalog reject saving it?  
+**Answer:** Not by default. Relationship types must be distinguished; ownership structures generally forbid cycles, whereas runtime dependencies require warnings and architectural policy checks.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Định danh ổn định** đảm bảo mỗi đối tượng IDP giữ đúng danh tính khi tên, repository, môi trường triển khai hoặc hạ tầng thay đổi. **Quan hệ có kiểu** biến catalog thành mô hình có thể truy vấn và kiểm tra: biết ai sở hữu dịch vụ, thành phần nào hiện thực năng lực, service cần tài nguyên gì, workload đang chạy ở đâu và instance nào thực sự được sử dụng.
+**Stable identifiers** ensure every IDP entity preserves its identity when names, repositories, deployment environments, or underlying infrastructure change. **Typed relationships** turn a catalog into a queryable, verifiable model: knowing who owns a service, which components implement a capability, which resources a service needs, where workloads run, and which instances are actually bound.
 
-Khi kết hợp ID bất biến, ref có phạm vi, ràng buộc bội số, kiểm tra quyền, idempotency, đồng bộ desired/observed và vòng đời xóa an toàn, platform có cơ sở để cung cấp **service catalog**, **template**, **self-service API** và **golden path** nhất quán. Developer không cần hiểu toàn bộ sơ đồ hạ tầng mới có thể tạo dịch vụ, xin tài nguyên và triển khai; đội platform vẫn giữ được chính sách bảo vệ, khả năng vận hành và dữ liệu đáng tin cậy để đo trải nghiệm nhà phát triển.
+Combining immutable IDs, scoped references, cardinality constraints, access checks, idempotency, desired/observed synchronization, and safe deletion lifecycles gives the platform a solid foundation for a consistent **service catalog**, **templates**, **self-service APIs**, and **golden paths**. Developers no longer need to understand the entire infrastructure topology just to create a service, request resources, and deploy; meanwhile, the platform team maintains protective guardrails, operability, and reliable data for measuring developer experience.

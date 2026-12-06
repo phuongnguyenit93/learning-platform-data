@@ -1,30 +1,30 @@
-# Từ HQL đến mô hình truy vấn ngữ nghĩa, kế hoạch truy vấn và SQL
+# From HQL to the Semantic Query Model, Query Plan, and SQL
 
-Trong kiến trúc Hibernate, câu HQL mà lập trình viên viết chỉ là **đầu vào ở mức mô hình đối tượng**. Hibernate phải hiểu câu truy vấn đó dựa trên các entity và ánh xạ ORM, chuyển nó sang một biểu diễn quan hệ phù hợp với cơ sở dữ liệu, tạo SQL theo dialect, truyền tham số qua JDBC và biến kết quả thành đối tượng Java hoặc dữ liệu vô hướng.
+In Hibernate's architecture, the HQL query a developer writes is only **object-model-level input**. Hibernate must interpret that query using entities and ORM mappings, translate it into a relational representation suitable for the database, generate dialect-specific SQL, bind parameters over JDBC, and turn results into Java objects or scalar data.
 
-Chuỗi biến đổi cơ bản trong Hibernate ORM 6.x/7.x là:
+The core transformation pipeline in Hibernate ORM 6.x/7.x is:
 
 ```mermaid
 flowchart TD
-    A["HQL / JPQL"] --> B["Phân tích cú pháp HQL"]
+    A["HQL / JPQL"] --> B["HQL Parsing"]
     B --> C["Semantic Query Model (SQM)"]
     C --> D["SQL Abstract Syntax Tree (SQL AST)"]
     D --> E["SQL AST Translator + Dialect"]
-    E --> F["SQL và JDBC parameter bindings"]
+    E --> F["SQL and JDBC parameter bindings"]
     F --> G["PreparedStatement / JDBC"]
-    G --> H["Cơ sở dữ liệu: optimizer và execution plan"]
+    G --> H["Database: optimizer and execution plan"]
     H --> I["ResultSet"]
     I --> J["Row processing / entity loading / DTO projection"]
-    J --> K["Kết quả Java"]
+    J --> K["Java Results"]
 ```
 
-Đây là các **tầng trách nhiệm** khác nhau. SQM diễn đạt *truy vấn có ý nghĩa gì* theo domain model; SQL AST mô tả *truy vấn đó cần những cấu trúc quan hệ nào*; SQL translator quyết định *cú pháp SQL cụ thể*; cuối cùng database optimizer quyết định *dùng chỉ mục, thứ tự join và thuật toán nào để thực thi*. Hiểu ranh giới này giúp giải thích tại sao cùng một HQL có thể sinh SQL khác nhau, tại sao `join fetch` thay đổi cách tải entity và tại sao SQL đúng cú pháp vẫn có thể chạy chậm.
+These are distinct **layers of responsibility**. SQM expresses *what the query means* in terms of the domain model; SQL AST describes *which relational structures the query needs*; the SQL translator chooses *concrete SQL syntax*; finally, the database optimizer decides *which indexes, join orders, and algorithms to run*. Understanding these boundaries explains why the same HQL can produce different SQL, why `join fetch` changes how entities are loaded, and why syntactically valid SQL can still run slowly.
 
-## 1. HQL là ngôn ngữ truy vấn trên domain model
+## 1. HQL Is a Query Language Over the Domain Model
 
-**Hibernate Query Language (HQL)** là ngôn ngữ truy vấn hướng đối tượng của Hibernate. JPQL (Jakarta Persistence Query Language) là tập chuẩn được Jakarta Persistence quy định; Hibernate hỗ trợ JPQL và mở rộng bằng nhiều tính năng HQL riêng. Khi ứng dụng dùng `Session.createSelectionQuery(...)` hoặc `EntityManager.createQuery(...)` với chuỗi HQL/JPQL, Hibernate không gửi nguyên chuỗi này cho cơ sở dữ liệu.
+**Hibernate Query Language (HQL)** is Hibernate's object-oriented query language. JPQL (Jakarta Persistence Query Language) is the standard subset specified by Jakarta Persistence; Hibernate supports JPQL and extends it with additional HQL features. When an application calls `Session.createSelectionQuery(...)` or `EntityManager.createQuery(...)` with an HQL/JPQL string, Hibernate does not forward that raw string directly to the database.
 
-Xét hai entity dùng xuyên suốt bài học:
+Consider two entities used throughout this lesson:
 
 ```java
 import jakarta.persistence.*;
@@ -46,7 +46,7 @@ public class Department {
     private List<Employee> employees = new ArrayList<>();
 
     protected Department() {}
-    // Constructor nghiệp vụ, getters/setters được lược bớt.
+    // Business constructors, getters/setters omitted.
 }
 
 @Entity
@@ -67,22 +67,22 @@ public class Employee {
     private Department department;
 
     protected Employee() {}
-    // Constructor nghiệp vụ, getters/setters được lược bớt.
+    // Business constructors, getters/setters omitted.
 }
 ```
 
-Giả sử chúng được ánh xạ tới hai bảng:
+Assume they map to two tables:
 
-| Mô hình Java/HQL | Mô hình quan hệ/SQL |
+| Java/HQL model | Relational/SQL model |
 |---|---|
-| Entity `Employee` | Bảng `employees` |
-| Entity `Department` | Bảng `departments` |
-| `e.department` | Cột khóa ngoại `employees.department_id` |
-| `d.name` | Cột `departments.name` |
-| `d.employees` | Liên kết một-nhiều qua khóa ngoại của `employees` |
-| `e.salary` | Cột `employees.salary` |
+| Entity `Employee` | Table `employees` |
+| Entity `Department` | Table `departments` |
+| `e.department` | Foreign key column `employees.department_id` |
+| `d.name` | Column `departments.name` |
+| `d.employees` | One-to-many association via `employees` foreign key |
+| `e.salary` | Column `employees.salary` |
 
-Một câu HQL hợp lệ:
+A valid HQL query:
 
 ```hql
 select e
@@ -93,9 +93,9 @@ where d.name = :departmentName
 order by e.salary desc
 ```
 
-Các tên `Employee`, `department`, `name` và `salary` trong HQL là **tên entity và thuộc tính Java đã ánh xạ**, không phải tên bảng/cột vật lý. Chẳng hạn `join e.department d` yêu cầu Hibernate hiểu mối liên kết `@ManyToOne` rồi tự suy ra điều kiện join bằng metadata ánh xạ. Điều kiện `:departmentName` và `:minimumSalary` là tham số truy vấn, được liên kết với giá trị khi thực thi.
+The names `Employee`, `department`, `name`, and `salary` in HQL are **mapped Java entity and property names**, not physical table/column names. For instance, `join e.department d` tells Hibernate to interpret the `@ManyToOne` association and infer the join condition from mapping metadata. `:departmentName` and `:minimumSalary` are query parameters bound to values at execution time.
 
-Có thể thực thi truy vấn bằng Hibernate `Session`:
+The query can be executed using Hibernate `Session`:
 
 ```java
 List<Employee> employees = session
@@ -112,43 +112,43 @@ List<Employee> employees = session
     .getResultList();
 ```
 
-Kết quả là `List<Employee>`. Hibernate chịu trách nhiệm tạo SQL và materialize dữ liệu trả về. `getResultList()` là thời điểm truy vấn được thực thi; việc tạo `Query` và gắn tham số chưa tự động đọc dữ liệu.
+The result is `List<Employee>`. Hibernate is responsible for generating SQL and materializing the returned data. `getResultList()` is when the query executes; creating the `Query` and binding parameters does not automatically read data.
 
-### Vì sao cần một tầng truy vấn ở mức đối tượng?
+### Why Is an Object-Level Query Layer Needed?
 
-Nếu Hibernate thay tên entity thành tên bảng bằng một phép thay chuỗi đơn giản, nó sẽ không xử lý đúng các trường hợp như:
+If Hibernate replaced entity names with table names via simple string substitution, it would fail to handle cases such as:
 
-- Một entity ánh xạ qua nhiều bảng, phân cấp kế thừa, hoặc khóa chính nhiều cột.
-- Một đường dẫn quan hệ `e.department.name` cần join trong SQL.
-- Truy vấn polymorphic trên entity cha có thể cần điều kiện discriminator hoặc nhiều bảng.
-- `join fetch` biểu thị yêu cầu nạp đồ thị đối tượng, không đơn thuần là join để lọc dữ liệu.
-- Bộ lọc ánh xạ, điều kiện cho tenant, quy tắc xóa mềm hoặc mapping bổ sung có thể ảnh hưởng SQL.
-- Dialect khác nhau có cú pháp phân trang, xử lý kiểu dữ liệu và hàm SQL khác nhau.
+- An entity mapped across multiple tables, inheritance hierarchies, or composite primary keys.
+- An association path `e.department.name` requiring a SQL join.
+- Polymorphic queries on a parent entity potentially needing discriminator conditions or multiple tables.
+- `join fetch` expressing an instruction to load an object graph, not merely a join to filter rows.
+- Mapping filters, tenant conditions, soft-delete rules, or extra mappings affecting SQL.
+- Different dialects having different pagination syntax, type handling, and SQL functions.
 
-Hibernate vì vậy phân tích câu truy vấn thành các cấu trúc có ý nghĩa, rồi mới chuyển chúng thành cấu trúc quan hệ.
+Hibernate therefore parses the query into meaningful structures first, and only then translates them into relational structures.
 
-## 2. Giai đoạn phân tích cú pháp: từ chuỗi HQL đến cây cú pháp
+## 2. Parsing Phase: From HQL String to Syntax Tree
 
-Bước đầu tiên là **parsing**: Hibernate phân tích các token như `select`, `from`, `join`, dấu chấm, phép toán, tên định danh và tham số để xác định chúng có tuân thủ ngữ pháp HQL hay không.
+The first step is **parsing**: Hibernate analyzes tokens such as `select`, `from`, `join`, dots, operators, identifiers, and parameters to verify whether they follow HQL grammar.
 
-Ví dụ:
+Example:
 
 ```hql
 select e from Employee e where e.salary >= :minimumSalary
 ```
 
-Parser nhận ra đây là một truy vấn `select`, có một root `Employee e` và một predicate so sánh. Nó xây dựng cấu trúc cú pháp phục vụ các bước tiếp theo. Trong Hibernate 6+, lớp parser HQL được sinh từ ngữ pháp ANTLR; tên lớp nội bộ như `HqlParser` hoặc `SemanticQueryBuilder` hữu ích khi đọc source code và stack trace nhưng không phải API ứng dụng cần phụ thuộc.
+The parser recognizes this as a `select` query with root `Employee e` and a comparison predicate. It builds a syntax structure for subsequent stages. In Hibernate 6+, the HQL parser is generated from an ANTLR grammar; internal class names like `HqlParser` or `SemanticQueryBuilder` are helpful when reading source code and stack traces, not application APIs to depend on.
 
-**Lỗi cú pháp** xuất hiện khi cấu trúc câu HQL không tuân thủ ngữ pháp:
+**Syntax errors** occur when the HQL query structure violates grammar rules:
 
 ```hql
 select from Employee e
 where e.salary >
 ```
 
-Câu này thiếu biểu thức cần thiết. Hibernate có thể báo lỗi trước khi gửi bất kỳ SQL nào.
+This statement lacks a required expression. Hibernate can report the error before sending any SQL.
 
-Tuy vậy, một câu **đúng ngữ pháp** vẫn có thể **sai về ngữ nghĩa**:
+However, a **syntactically valid** query can still be **semantically invalid**:
 
 ```hql
 select e
@@ -156,21 +156,21 @@ from Employee e
 where e.unknownField = :value
 ```
 
-Parser vẫn có thể nhận diện hình dạng câu truy vấn, nhưng `unknownField` không nằm trong ánh xạ của `Employee`. Đây là lỗi phải được phát hiện khi kiểm tra domain model.
+The parser can recognize the query shape, yet `unknownField` is not in `Employee`'s mapping. This is an error caught when validating against the domain model.
 
-## 3. Semantic Query Model (SQM): hiểu ý nghĩa của HQL
+## 3. Semantic Query Model (SQM): Understanding What HQL Means
 
-Sau parsing, Hibernate xây dựng **Semantic Query Model (SQM)**, một cây truy vấn có kiểu dữ liệu và gắn với metadata entity. SQM là một mô hình trung gian trung tâm của Hibernate hiện đại.
+After parsing, Hibernate constructs the **Semantic Query Model (SQM)**, a typed query tree bound to entity metadata. SQM is a central intermediate representation in modern Hibernate.
 
-Đối với ví dụ `select e from Employee e join e.department d ...`, SQM biểu diễn những khái niệm như:
+For `select e from Employee e join e.department d ...`, SQM represents concepts such as:
 
-- Đây là truy vấn `select`; phần `from` có root của entity `Employee`, alias `e`.
-- `join e.department d` là phép join qua một association đã ánh xạ tới `Department`.
-- `d.name` là một đường dẫn có kiểu `String`; `e.salary` có kiểu `BigDecimal`.
-- `:departmentName` được dùng trong ngữ cảnh so sánh với `String`; `:minimumSalary` ở ngữ cảnh so sánh với `BigDecimal`.
-- Phần `select` trả về entity `Employee`; `order by` sắp xếp theo thuộc tính `salary` giảm dần.
+- This is a `select` query; the `from` clause has root entity `Employee`, alias `e`.
+- `join e.department d` is a join across a mapped association to `Department`.
+- `d.name` is a path of type `String`; `e.salary` has type `BigDecimal`.
+- `:departmentName` appears in a `String` comparison context; `:minimumSalary` in a `BigDecimal` comparison context.
+- The `select` clause returns entity `Employee`; `order by` sorts descending by property `salary`.
 
-Một hình dung rút gọn (không phải kết quả `toString()` thực tế của Hibernate):
+A simplified mental picture (not Hibernate's actual `toString()` output):
 
 ```text
 SqmSelectStatement<Employee>
@@ -185,21 +185,21 @@ SqmSelectStatement<Employee>
 └── order by: e.salary DESC
 ```
 
-SQM trả lời câu hỏi: **“Người viết truy vấn đang yêu cầu điều gì trên mô hình Java?”**
+SQM answers the question: **“What is the query author asking for in terms of the Java model?”**
 
-### SQM lấy thông tin ngữ nghĩa từ đâu?
+### Where Does SQM Get Semantic Information?
 
-Hibernate sử dụng metadata được xây dựng lúc khởi tạo `SessionFactory`, bao gồm tên entity, kiểu thuộc tính, các association, khóa chính, cách ánh xạ thuộc tính xuống cột, chiến lược kế thừa và các quy tắc ánh xạ liên quan.
+Hibernate uses metadata built when `SessionFactory` starts up, including entity names, property types, associations, primary keys, column mappings, inheritance strategies, and related mapping rules.
 
-Nhờ metadata này, Hibernate có thể:
+Using this metadata, Hibernate can:
 
-1. **Phân giải tên và đường dẫn.** `Employee` phải là entity được biết đến; `e.department` phải là thuộc tính hợp lệ của entity đó.
-2. **Kiểm tra và suy luận kiểu.** Một phép so sánh phải có kiểu phù hợp; các tham số HQL có thể được suy luận kiểu từ ngữ cảnh.
-3. **Gắn ngữ nghĩa cho join.** Join qua một association khác với việc ghép hai bảng theo điều kiện viết tay.
-4. **Biểu diễn selection.** Kết quả có thể là entity, scalar, tuple, aggregate hoặc DTO projection.
-5. **Bảo toàn tính đa hình.** Truy vấn entity cha có thể bao gồm các entity con tùy theo mapping và câu HQL.
+1. **Resolve names and paths.** `Employee` must be a known entity; `e.department` must be a valid property on that entity.
+2. **Validate and infer types.** Comparisons must have compatible types; HQL parameter types can be inferred from context.
+3. **Give semantics to joins.** Joining over an association differs from joining two tables by a hand-written condition.
+4. **Represent selections.** Results can be entities, scalars, tuples, aggregates, or DTO projections.
+5. **Preserve polymorphism.** Querying a parent entity can include child entities depending on mapping and the HQL query.
 
-Chẳng hạn, với mapping ở trên:
+For instance, with the mapping above:
 
 ```hql
 select e
@@ -207,9 +207,9 @@ from Employee e
 where e.department.name = :name
 ```
 
-Biểu thức `e.department.name` là một phép điều hướng association. Hibernate có thể tạo **implicit join** khi chuyển sang SQL. Người viết HQL không bắt buộc phải tự diễn đạt điều kiện `e.department_id = d.id`.
+The expression `e.department.name` is an association navigation. Hibernate can generate an **implicit join** when translating to SQL. The HQL author does not have to manually write `e.department_id = d.id`.
 
-Ngược lại, biểu thức:
+Conversely, the expression:
 
 ```hql
 select e
@@ -217,31 +217,31 @@ from Employee e
 where e.department = :department
 ```
 
-so sánh **association tới entity**. Hibernate thường có thể chuyển điều kiện này thành so sánh khóa ngoại với định danh của `Department` mà không cần join bảng `departments`, vì chỉ cần biết khóa định danh của entity đích.
+compares **an association to an entity**. Hibernate can often translate this condition into a foreign-key comparison against `Department`'s identifier without joining the `departments` table, because only the target entity's identifier key is needed.
 
-> **Chú ý:** SQM không phải SQL AST và cũng không phải cây kế hoạch thực thi của database. SQM bám theo entity/thuộc tính; việc chọn cấu trúc bảng, join và SQL nằm ở các bước sau.
+> **Note:** SQM is neither the SQL AST nor the database execution plan tree. SQM stays close to entities/properties; choosing table structures, joins, and SQL happens in later stages.
 
-## 4. Chuyển SQM sang SQL AST: từ domain model sang mô hình quan hệ
+## 4. Translating SQM to SQL AST: From Domain Model to Relational Model
 
-Ở giai đoạn tiếp theo, Hibernate đi qua cây SQM và xây dựng **SQL Abstract Syntax Tree (SQL AST)**. Trong Hibernate 6+, thành phần nội bộ thường được nhắc tới là bộ chuyển đổi SQM-to-SQL-AST, chẳng hạn `BaseSqmToSqlAstConverter`.
+In the next stage, Hibernate walks the SQM tree and builds the **SQL Abstract Syntax Tree (SQL AST)**. In Hibernate 6+, the internal component often referenced is the SQM-to-SQL-AST converter, such as `BaseSqmToSqlAstConverter`.
 
-SQL AST biểu diễn truy vấn theo các khái niệm quan hệ: bảng, tham chiếu bảng, nhóm bảng, phép join, biểu thức cột, predicate, projection, grouping, ordering và các phần tử tham số JDBC. Đây là một cây cấu trúc SQL **trước khi** được render thành chuỗi SQL của một hệ quản trị cụ thể.
+SQL AST represents the query in relational concepts: tables, table references, table groups, joins, column expressions, predicates, projections, grouping, ordering, and JDBC parameter nodes. It is an SQL structural tree **before** being rendered into a specific DBMS's SQL string.
 
-Với truy vấn ban đầu, quá trình chuyển đổi cần xử lý ít nhất bốn việc:
+For our initial query, translation handles at least four tasks:
 
-**Một là ánh xạ từ entity sang bảng.** Root `Employee` dẫn đến bảng `employees`; join `e.department` dẫn đến bảng `departments`. Nếu entity dùng `JOINED` inheritance, secondary table hoặc composite key, phần ánh xạ này có thể phức tạp hơn.
+**First, mapping entities to tables.** Root `Employee` maps to table `employees`; join `e.department` maps to table `departments`. If an entity uses `JOINED` inheritance, secondary tables, or composite keys, this mapping becomes more involved.
 
-**Hai là tạo điều kiện join.** `@JoinColumn(name = "department_id")` cùng khóa chính của `Department` cung cấp quan hệ tương đương:
+**Second, generating join conditions.** `@JoinColumn(name = "department_id")` together with `Department`'s primary key yields a relational condition equivalent to:
 
 ```sql
 employees.department_id = departments.id
 ```
 
-**Ba là tạo các biểu thức cột.** `d.name` chuyển thành cột `departments.name`; `e.salary` chuyển thành `employees.salary`. Selection `e` phải bao gồm những cột cần thiết để dựng `Employee`, không chỉ riêng thuộc tính xuất hiện trong `where`.
+**Third, generating column expressions.** `d.name` becomes column `departments.name`; `e.salary` becomes `employees.salary`. Selection `e` must include all columns needed to hydrate `Employee`, not only properties appearing in `where`.
 
-**Bốn là xác định biểu diễn tham số SQL.** Các named parameter HQL như `:departmentName` thường trở thành placeholder JDBC `?` trong SQL, kèm thông tin kiểu và cách bind. Một tham số HQL có thể tương ứng với nhiều JDBC placeholder trong trường hợp tuple hoặc tham số danh sách.
+**Fourth, determining SQL parameter representation.** HQL named parameters like `:departmentName` generally become JDBC `?` placeholders in SQL, paired with type and binding metadata. One HQL parameter can correspond to multiple JDBC placeholders in the case of tuples or list parameters.
 
-Có thể hình dung SQL AST rút gọn:
+A simplified SQL AST visualization:
 
 ```text
 SelectStatement
@@ -258,23 +258,23 @@ SelectStatement
 └── result mapping: selected columns -> Employee
 ```
 
-Cây trên minh họa tư duy về các node; Hibernate có hệ thống lớp SQL AST nội bộ riêng, và hình dạng thực tế phụ thuộc mapping, cấu hình cũng như phiên bản.
+The tree above illustrates node concepts; Hibernate uses its own internal SQL AST class hierarchy, and the actual shape depends on mappings, configuration, and version.
 
-### HQL, SQM và SQL AST: phân biệt nhanh
+### HQL, SQM, and SQL AST: Quick Comparison
 
-| Đặc điểm | HQL | SQM | SQL AST |
+| Aspect | HQL | SQM | SQL AST |
 |---|---|---|---|
-| Dạng biểu diễn | Chuỗi ngôn ngữ truy vấn | Cây ngữ nghĩa hướng entity | Cây cấu trúc quan hệ |
-| Trừu tượng chính | `Employee`, `e.department` | Entity root, path, association, kiểu | Table group, column, join, predicate |
-| Hiểu tên bảng/cột vật lý? | Thường không cần | Dựa trên domain mapping | Có thể hiện thực hóa mapping quan hệ |
-| Gắn với database dialect? | Ít | Ít | Được translator diễn giải theo dialect |
-| Vai trò | Nói **muốn dữ liệu gì** | Xác thực và biểu diễn **ý nghĩa** | Chuẩn bị **cấu trúc SQL** |
+| Representation | Query language string | Entity-oriented semantic tree | Relational structure tree |
+| Primary abstractions | `Employee`, `e.department` | Entity roots, paths, associations, types | Table groups, columns, joins, predicates |
+| Knows physical table/column names? | Usually unnecessary | Based on domain mappings | Realizes relational mappings |
+| Tied to database dialect? | Minimal | Minimal | Interpreted by translator per dialect |
+| Role | States **what data is wanted** | Validates and represents **meaning** | Prepares **SQL structure** |
 
-## 5. SQL AST Translator, dialect và câu SQL cuối cùng
+## 5. SQL AST Translator, Dialect, and Final SQL
 
-Hibernate dùng **SQL AST Translator** để biến SQL AST thành chuỗi SQL cụ thể. `Dialect` cung cấp sự khác biệt giữa PostgreSQL, MySQL, SQL Server, Oracle và các hệ quản trị khác.
+Hibernate uses the **SQL AST Translator** to turn the SQL AST into a concrete SQL string. `Dialect` supplies differences among PostgreSQL, MySQL, SQL Server, Oracle, and other engines.
 
-Với một schema thông thường, SQL *minh họa* cho truy vấn ban đầu có thể là:
+With a typical schema, *illustrative* SQL for our initial query might be:
 
 ```sql
 select
@@ -290,15 +290,15 @@ where d.name = ?
 order by e.salary desc
 ```
 
-Đây là SQL diễn giải, **không phải cam kết Hibernate sẽ tạo chính xác chuỗi trên**. Alias, thứ tự cột, điều kiện bổ sung, cách sinh placeholder và số lượng join có thể thay đổi theo mapping, phiên bản Hibernate, dialect, filter và cấu hình.
+This is illustrative SQL, **not a guarantee that Hibernate emits this exact string**. Aliases, column order, extra conditions, placeholder style, and join counts can vary by mapping, Hibernate version, dialect, filters, and configuration.
 
-Tại sao dialect quan trọng? Cùng một yêu cầu giới hạn 10 dòng có thể được diễn đạt bằng `limit ?`, `fetch first ? rows only` hoặc hình thức khác tùy database, dialect và ngữ cảnh truy vấn. Hibernate cũng phải xử lý sự khác biệt về hàm SQL, kiểu dữ liệu, khóa, phân trang và một số cấu trúc truy vấn nâng cao.
+Why does dialect matter? The same request to limit to 10 rows may be rendered as `limit ?`, `fetch first ? rows only`, or another form depending on database, dialect, and query context. Hibernate must also handle differences in SQL functions, data types, locking, pagination, and advanced query constructs.
 
-`setMaxResults(10)` ở API Java biểu đạt mong muốn giới hạn kết quả. Việc giới hạn đó được đưa xuống SQL bằng cách nào do tầng dịch SQL quyết định; đặc biệt, một số dạng fetch collection khiến việc phân trang tại database không thể áp dụng theo cách thông thường.
+`setMaxResults(10)` in the Java API expresses intent to limit results. How that limit is pushed into SQL is decided by the SQL translation layer; in particular, certain collection fetches prevent database-level pagination from being applied in the usual way.
 
-### SQL được thực thi cùng parameter bindings
+### SQL Executes with Parameter Bindings
 
-Tham số `:departmentName` và `:minimumSalary` không nên được thay bằng cách nối chuỗi SQL thủ công. Hibernate/JDBC sử dụng tham số có kiểu:
+Parameters `:departmentName` and `:minimumSalary` should not be substituted by manual SQL string concatenation. Hibernate/JDBC uses typed parameters:
 
 ```text
 HQL:   d.name = :departmentName AND e.salary >= :minimumSalary
@@ -307,23 +307,23 @@ SQL:   d.name = ?                 AND e.salary >= ?
 Bind:  String "Engineering"       DECIMAL 25000000
 ```
 
-Hình thức này tách cấu trúc truy vấn và dữ liệu, giúp kiểm soát kiểu dữ liệu và giảm nguy cơ SQL injection. Khi có cấu trúc động như tên cột trong `order by`, hãy chọn từ các tên thuộc tính được cho phép thay vì ghép trực tiếp input người dùng vào HQL.
+This separates query structure from data, enforces type handling, and reduces SQL injection risk. When dynamic structures such as column names in `order by` are needed, choose from an allowlist of valid property names rather than concatenating user input directly into HQL.
 
-## 6. “Kế hoạch truy vấn” trong Hibernate có nghĩa là gì?
+## 6. What Does “Query Plan” Mean in Hibernate?
 
-Từ **query plan** dễ gây nhầm lẫn vì có ít nhất ba lớp khái niệm khác nhau:
+The term **query plan** is easily confused because there are at least three distinct layers:
 
-| Tầng | Mục đích | Ai quản lý? |
+| Layer | Purpose | Who manages it? |
 |---|---|---|
-| **Diễn giải/kế hoạch truy vấn Hibernate** | Lưu và tái dùng phần công việc phân tích, mô hình hóa hoặc chuẩn bị thực thi HQL/SQM khi phù hợp | Hibernate |
-| **SQL AST và kế hoạch thực thi JDBC** | Biểu diễn SQL, tham số, kết quả và công việc cần thiết để gọi JDBC | Hibernate |
-| **Execution plan của database** | Chọn index scan hay table scan, thuật toán join, thứ tự join, sort, aggregate, chi phí dự đoán | Database optimizer |
+| **Hibernate query interpretation/plan** | Caches and reuses parsing, modeling, or execution-preparation work for HQL/SQM when eligible | Hibernate |
+| **SQL AST and JDBC execution plan** | Represents SQL, parameters, results, and work required to invoke JDBC | Hibernate |
+| **Database execution plan** | Chooses index scan vs. table scan, join algorithms, join order, sorting, aggregation, estimated costs | Database optimizer |
 
-Các tên lớp có chứa `QueryPlan` hoặc `JdbcOperation` trong mã nguồn Hibernate chỉ nói tới các đối tượng quản lý truy vấn của **Hibernate**. Chúng **không** phải `EXPLAIN PLAN` của database.
+Class names containing `QueryPlan` or `JdbcOperation` in Hibernate source code refer only to **Hibernate's** query-management objects. They are **not** the database's `EXPLAIN PLAN`.
 
-### 6.1. Kế hoạch ở phía Hibernate
+### 6.1. Plans on the Hibernate Side
 
-Khi chạy một HQL nhiều lần với các giá trị tham số khác nhau:
+When running the same HQL repeatedly with different parameter values:
 
 ```java
 var query = session.createSelectionQuery("""
@@ -337,15 +337,15 @@ query.setParameter("min", new BigDecimal("30000000"));
 List<Employee> second = query.getResultList();
 ```
 
-Hibernate có thể tái sử dụng các thông tin đã phân tích hoặc chuẩn bị thay vì lặp toàn bộ quá trình từ đầu cho mọi lần chạy. Hibernate cung cấp cơ chế **query interpretation / query plan cache** để phục vụ việc này.
+Hibernate can reuse previously interpreted or prepared metadata instead of repeating the full pipeline from scratch every time. Hibernate provides a **query interpretation / query plan cache** for this purpose.
 
-Lưu ý phạm vi tái sử dụng phụ thuộc phiên bản, query shape, tham số, query options, fetch configuration, filter và những điều kiện khác. Ví dụ `where e.id in :ids` với tập giá trị dài ngắn khác nhau có thể cần số lượng placeholder khác nhau; số SQL/JDBC operation được tạo không nhất thiết giống nhau.
+Note that reuse scope depends on version, query shape, parameters, query options, fetch configuration, filters, and other conditions. For example, `where e.id in :ids` with lists of different lengths may need different numbers of placeholders; the generated SQL/JDBC operations are not necessarily identical.
 
-**Plan cache của Hibernate không chứa dữ liệu kết quả.** Nếu lệnh chạy hai lần, database nhìn chung vẫn được truy vấn hai lần, trừ khi có cơ chế cache dữ liệu phù hợp và được bật riêng.
+**Hibernate's plan cache does not store result data.** If the statement runs twice, the database is still queried twice unless a separate eligible data-caching mechanism is enabled.
 
-### 6.2. Kế hoạch ở phía database
+### 6.2. Plans on the Database Side
 
-Sau khi nhận SQL và các tham số, database tối ưu truy vấn dựa trên schema, index, statistics và các ước tính chi phí. Ví dụ với:
+Upon receiving SQL and parameters, the database optimizes the query based on schema, indexes, statistics, and cost estimates. For example, with:
 
 ```sql
 select e.id, e.name
@@ -354,25 +354,25 @@ where e.department_id = ?
 order by e.salary desc
 ```
 
-Database có thể cân nhắc quét toàn bảng và sort, quét index rồi đọc các dòng tương ứng, hoặc những chiến lược khác. Với một câu join, nó còn có thể chọn nested loop, hash join, merge join hoặc đổi thứ tự join khi phép biến đổi là hợp lệ.
+The database may consider a full table scan plus sort, an index scan followed by row lookups, or other strategies. For a join, it may pick nested loop, hash join, merge join, or reorder joins when transformations are valid.
 
-Đó mới là **execution plan** mà `EXPLAIN` hoặc `EXPLAIN ANALYZE` của database giúp quan sát. SQL được Hibernate sinh ra là **đầu vào** cho optimizer; Hibernate không kiểm soát trực tiếp từng bước thực thi của database.
+That is the **execution plan** observed via the database's `EXPLAIN` or `EXPLAIN ANALYZE`. The SQL generated by Hibernate is the **input** to the optimizer; Hibernate does not directly control individual database execution steps.
 
-Cần phân biệt `EXPLAIN` (ước tính, tùy hệ quản trị) và `EXPLAIN ANALYZE` (có thể **thực thi truy vấn thật** để ghi số liệu thực tế). Với truy vấn ghi dữ liệu, cần hiểu rõ hành vi của hệ quản trị và phạm vi transaction trước khi dùng chế độ phân tích có thực thi.
+Distinguish `EXPLAIN` (estimated, engine-dependent) from `EXPLAIN ANALYZE` (which may **actually execute the query** to collect runtime metrics). For write queries, thoroughly understand engine behavior and transaction scope before using an analyzing mode that executes statements.
 
-### 6.3. Ba loại cache không tương đương
+### 6.3. Three Non-Equivalent Types of Cache
 
-| Cache | Lưu gì? | Tác động |
+| Cache | What does it store? | Effect |
 |---|---|---|
-| Hibernate query plan/interpretation cache | Biểu diễn và công việc chuẩn bị truy vấn | Giảm chi phí phía Hibernate |
-| Database statement/plan cache | Kế hoạch SQL đã chuẩn bị, tùy cơ chế database/driver | Có thể giảm chi phí tối ưu SQL |
-| Hibernate query result cache (nếu bật và cấu hình) | Thông tin kết quả truy vấn để phục vụ lần đọc sau | Có thể giảm truy vấn dữ liệu trong điều kiện phù hợp |
+| Hibernate query plan/interpretation cache | Query representation and preparation work | Reduces Hibernate-side overhead |
+| Database statement/plan cache | Prepared SQL plans, depending on database/driver mechanisms | Can reduce SQL optimization cost |
+| Hibernate query result cache (if enabled and configured) | Query result info to serve subsequent reads | Can avoid data queries under suitable conditions |
 
-Ngoài ra còn có **first-level cache** (persistence context theo `Session`) và **second-level cache** (tùy cấu hình). Chúng chủ yếu liên quan đến identity và dữ liệu entity, không đồng nghĩa với việc cache một câu HQL hay một database execution plan.
+There are also the **first-level cache** (per-`Session` persistence context) and **second-level cache** (optional configuration). They relate primarily to entity identity and entity state, not caching an HQL translation or a database execution plan.
 
-## 7. Thực thi qua JDBC và dựng kết quả Java
+## 7. Execution via JDBC and Building Java Results
 
-Khi SQL và parameter bindings đã sẵn sàng, Hibernate thực thi qua JDBC, thông thường bằng `PreparedStatement`. Ở đường đi select, các thành phần nội bộ của Hibernate 6+ như `JdbcSelectExecutor`, `JdbcValues`, row reader/initializer và bộ quản lý persistence context phối hợp để xử lý `ResultSet`.
+Once SQL and parameter bindings are ready, Hibernate executes via JDBC, typically using `PreparedStatement`. On the select path, internal Hibernate 6+ components such as `JdbcSelectExecutor`, `JdbcValues`, row readers/initializers, and the persistence context manager collaborate to process the `ResultSet`.
 
 ```mermaid
 sequenceDiagram
@@ -380,23 +380,23 @@ sequenceDiagram
     participant H as Hibernate Session/Query
     participant DB as Database
     App->>H: getResultList()
-    H->>H: Chuẩn bị SQL và bind tham số
+    H->>H: Prepare SQL and bind parameters
     H->>DB: JDBC PreparedStatement.executeQuery()
-    DB->>DB: Tối ưu và thực thi execution plan
+    DB->>DB: Optimize and execute execution plan
     DB-->>H: ResultSet
-    H->>H: Đọc cột, tạo hoặc tìm entity, thiết lập association
+    H->>H: Read columns, construct or look up entities, wire associations
     H-->>App: List<Employee>
 ```
 
-Quá trình đọc `ResultSet` không đơn giản là gọi `new Employee()` cho từng dòng. Đối với entity result, Hibernate còn phải xét:
+Reading a `ResultSet` is not simply calling `new Employee()` per row. For entity results, Hibernate also accounts for:
 
-- **Identity:** định danh của entity là khóa logic để tìm thực thể đã được quản lý trong persistence context.
-- **Hydration và initialization:** đọc và chuyển giá trị JDBC sang kiểu Java; điền thuộc tính và association theo mapping.
-- **Persistence context:** nếu entity với cùng identity đã có trong `Session`, Hibernate giữ quy tắc một đối tượng được quản lý cho mỗi identity trong ngữ cảnh đó.
-- **Fetch strategy:** xác định association nào đã được nạp từ truy vấn, association nào có thể được nạp sau.
-- **Dirty checking:** với entity được quản lý, Hibernate duy trì thông tin cần thiết để phát hiện thay đổi khi flush, theo cơ chế và cấu hình thích hợp.
+- **Identity:** the entity identifier is the logical key to look up an already-managed instance in the persistence context.
+- **Hydration and initialization:** reading and converting JDBC values to Java types; populating attributes and associations per mappings.
+- **Persistence context:** if an entity with the same identity is already in the `Session`, Hibernate enforces one managed object per identity in that context.
+- **Fetch strategy:** determining which associations were loaded by the query and which may be loaded later.
+- **Dirty checking:** for managed entities, Hibernate maintains information needed to detect changes at flush, according to mechanism and configuration.
 
-Nếu `select` chỉ trả về scalar hoặc DTO, Hibernate không nhất thiết tạo entity được quản lý. Chẳng hạn:
+If `select` returns only scalars or DTOs, Hibernate does not necessarily create managed entities. For instance:
 
 ```hql
 select e.name, e.salary
@@ -404,11 +404,11 @@ from Employee e
 where e.department.name = :name
 ```
 
-Kết quả có thể được lấy dưới dạng `Object[]`/`Tuple` hoặc projection khác phù hợp với API truy vấn. Nó khác với `select e`, nơi Hibernate cần dựng `Employee` và quản lý identity.
+Results can be retrieved as `Object[]`/`Tuple` or another projection matching the query API. That differs from `select e`, where Hibernate must construct `Employee` and manage identity.
 
-### Projection vào DTO
+### DTO Projections
 
-Với record Java:
+With a Java record:
 
 ```java
 public record EmployeeSummary(
@@ -417,7 +417,7 @@ public record EmployeeSummary(
 ) {}
 ```
 
-Có thể truy vấn:
+You can query:
 
 ```java
 List<EmployeeSummary> result = session
@@ -430,13 +430,13 @@ List<EmployeeSummary> result = session
     .getResultList();
 ```
 
-Tên lớp trong biểu thức `new` phải là tên đầy đủ của lớp DTO thực tế trong dự án. Hibernate chọn các cột cần cho constructor và tạo record/DTO từ dữ liệu; các DTO này không tự động trở thành managed entity. Vì vậy DTO projection thường phù hợp khi chỉ cần hiển thị vài trường và không chỉnh sửa entity.
+The class name in the `new` expression must be the fully qualified name of the actual DTO class in the project. Hibernate selects the columns needed by the constructor and instantiates the record/DTO from the data; these DTOs do not automatically become managed entities. Thus DTO projections fit well when displaying specific fields without editing entities.
 
-## 8. Một HQL, nhiều cách tạo SQL: join và fetch
+## 8. One HQL, Multiple Ways to Generate SQL: Join and Fetch
 
-Hai câu sau trông gần giống nhau nhưng có **mục đích tải dữ liệu khác nhau**.
+The following two queries look similar yet have **different data-loading intents**.
 
-**Join để lọc:**
+**Join for filtering:**
 
 ```hql
 select e
@@ -445,9 +445,9 @@ join e.department d
 where d.name = :name
 ```
 
-Hibernate dùng `departments` để lọc những `Employee` khớp điều kiện. Association `e.department` có được khởi tạo cùng lúc hay không phụ thuộc mapping, trạng thái persistence context và các fetch options. Riêng `join` không đưa ra yêu cầu fetch association.
+Hibernate uses `departments` to filter matching `Employee` rows. Whether the `e.department` association is initialized at the same time depends on mappings, persistence context state, and fetch options. `join` alone does not request fetching the association.
 
-**Join fetch để tải association:**
+**Join fetch for loading the association:**
 
 ```hql
 select e
@@ -456,9 +456,9 @@ join fetch e.department d
 where d.name = :name
 ```
 
-`join fetch` là chỉ thị tải `department` trong cùng truy vấn cùng với `Employee`. SQL thường phải chọn thêm cột của bảng `departments` để dựng đối tượng `Department`, dù HQL vẫn `select e`.
+`join fetch` instructs Hibernate to load `department` in the same query alongside `Employee`. SQL must usually select columns from `departments` as well in order to construct `Department`, even though HQL still says `select e`.
 
-Ví dụ SQL minh họa cho câu thứ hai:
+Illustrative SQL for the second query:
 
 ```sql
 select
@@ -470,11 +470,11 @@ join departments d
 where d.name = ?
 ```
 
-Trong SQM, fetch join chứa **ngữ nghĩa fetch**. Khi chuyển thành SQL AST và xử lý `ResultSet`, Hibernate cần phối hợp cả việc chọn cột và khởi tạo association. Nếu chỉ xem SQL có join mà không xem HQL fetch mode, ta có thể hiểu nhầm lý do Hibernate nạp dữ liệu.
+In SQM, a fetch join carries **fetch semantics**. When translating to SQL AST and processing `ResultSet`, Hibernate coordinates both column selection and association initialization. Looking only at SQL containing a join without checking HQL fetch semantics can lead to misunderstanding why Hibernate loaded certain data.
 
-### Fetch collection có thể làm nở số dòng
+### Collection Fetching Can Multiply Row Counts
 
-Ví dụ:
+Example:
 
 ```hql
 select d
@@ -483,13 +483,13 @@ left join fetch d.employees
 where d.name = :name
 ```
 
-Một `Department` có 100 `Employee` có thể tạo tới 100 dòng SQL cho cùng một department. Hibernate 6+ có thể loại trùng entity gốc trong kết quả của truy vấn fetch join khi cần, nhưng **số dòng database trả về vẫn có thể tăng mạnh**.
+One `Department` with 100 `Employee` records can produce up to 100 SQL rows for that same department. Hibernate 6+ deduplicates root entities in fetch-join query results when needed, yet **the number of rows returned by the database can still grow dramatically**.
 
-Vì vậy, không nên xem `join fetch` cho collection là tối ưu vô điều kiện. Fetch cùng lúc nhiều collection hoặc collection lớn có thể dẫn tới bùng nổ dữ liệu join; với nhiều bag còn có các giới hạn riêng của Hibernate.
+Therefore, do not treat `join fetch` on collections as unconditionally optimal. Fetching multiple collections or large collections at once can trigger join row explosion; with multiple bags there are also specific Hibernate restrictions.
 
-### Phân trang kết hợp collection fetch
+### Pagination Combined with Collection Fetching
 
-Ví dụ cần thận trọng:
+An example requiring caution:
 
 ```java
 session.createSelectionQuery("""
@@ -502,32 +502,32 @@ session.createSelectionQuery("""
     .getResultList();
 ```
 
-Giới hạn 20 **dòng SQL** có thể cắt ngang collection của một department, khiến tập đối tượng không đầy đủ. Hibernate vì vậy có thể cảnh báo và áp dụng phân trang trong bộ nhớ khi collection fetch khiến phân trang SQL không an toàn. Điều này có thể rất tốn bộ nhớ và thời gian.
+Limiting to 20 **SQL rows** could cut across a department's collection, leaving objects incomplete. Hibernate may therefore log a warning and fall back to in-memory pagination when collection fetching makes SQL pagination unsafe. That can be very expensive in memory and CPU.
 
-Có thể cấu hình `hibernate.query.fail_on_pagination_over_collection_fetch=true` để yêu cầu truy vấn dạng này thất bại thay vì âm thầm phân trang trong bộ nhớ. Một cách thiết kế phổ biến là lấy **trang ID của entity gốc** bằng truy vấn riêng, rồi fetch dữ liệu cần thiết theo danh sách ID; lựa chọn thực tế cần xem kích thước collection và mục tiêu hiển thị.
+You can set `hibernate.query.fail_on_pagination_over_collection_fetch=true` to make such queries fail rather than silently paginating in memory. A common design pattern is fetching a **page of root entity IDs** in one query, then fetching the needed data for that ID list; the practical choice depends on collection size and display goals.
 
-## 9. Implicit join, N+1 và tác động thực tế lên pipeline
+## 9. Implicit Joins, N+1, and Real Impact on the Pipeline
 
-### 9.1. Implicit join không phải chuỗi thay thế văn bản
+### 9.1. Implicit Joins Are Not Text Substitution
 
-Hai câu HQL thường biểu đạt việc lọc tương tự:
+Two HQL queries often express similar filtering:
 
 ```hql
--- Điều hướng thuộc tính:
+-- Property navigation:
 select e from Employee e
 where e.department.name = :name
 ```
 
 ```hql
--- Join tường minh:
+-- Explicit join:
 select e from Employee e
 join e.department d
 where d.name = :name
 ```
 
-Hibernate có thể tạo join phù hợp cho đường dẫn `e.department.name` mà không cần người viết tự nêu điều kiện khóa ngoại. Các implicit join qua đường dẫn association thường mang ngữ nghĩa inner join; trong một số trường hợp chỉ cần ID, Hibernate có thể tối ưu bằng tham chiếu khóa ngoại. Nếu cần giữ cả bản ghi không có association, hãy suy nghĩ rõ về `left join` và điều kiện `where`.
+Hibernate can generate the appropriate join for `e.department.name` without the author writing foreign-key conditions manually. Implicit joins via association paths typically carry inner-join semantics; in some cases where only the ID is needed, Hibernate can optimize using the foreign-key column directly. If you need to keep rows lacking an association, think carefully about `left join` and `where` predicates.
 
-Ví dụ:
+Example:
 
 ```hql
 select e
@@ -536,11 +536,11 @@ left join e.department d
 where d.name = :name
 ```
 
-Dù `left join`, predicate `where d.name = :name` cũng loại những dòng không có department, vì `NULL = :name` không đúng theo logic SQL ba giá trị. Để thật sự giữ cả những dòng đó, biểu thức lọc phải được thiết kế phù hợp.
+Despite `left join`, the predicate `where d.name = :name` still eliminates rows with no department, because `NULL = :name` is not true under three-valued SQL logic. To genuinely preserve those rows, the filter predicate must be structured accordingly.
 
-### 9.2. Vì sao N+1 xảy ra ở sau bước truy vấn ban đầu?
+### 9.2. Why Does N+1 Happen After the Initial Query?
 
-Giả sử:
+Suppose:
 
 ```java
 List<Employee> employees = session.createSelectionQuery(
@@ -548,25 +548,25 @@ List<Employee> employees = session.createSelectionQuery(
 ).getResultList();
 
 for (Employee e : employees) {
-    // Giả sử có getter getDepartment() và getName().
+    // Assumes getDepartment() and getName() exist.
     System.out.println(e.getDepartment().getName());
 }
 ```
 
-HQL ban đầu chỉ truy vấn `Employee`. Nếu association `department` là lazy và chưa được tải, các lần truy cập sau đó có thể kích hoạt thêm truy vấn. Kết quả có thể là 1 truy vấn ban đầu cộng N truy vấn association, dù số truy vấn phụ thuộc entity dùng chung department, first-level cache, second-level cache và chiến lược batching.
+The initial HQL only queries `Employee`. If the `department` association is lazy and unloaded, subsequent accesses can trigger extra queries. The result can be 1 initial query plus N association queries, though the exact count depends on entities sharing departments, first-level cache, second-level cache, and batching strategy.
 
-Điểm cần hiểu: **N+1 không nhất thiết nằm trong một SQL sai**. Nó là hệ quả của *nhiều lần thực thi SQL* do quá trình truy cập object graph sau đó. Cách xử lý có thể gồm:
+Key takeaway: **N+1 does not necessarily show up inside one “bad SQL” statement.** It is a consequence of *multiple SQL executions* triggered by subsequent object graph traversal. Remedies include:
 
-- `join fetch` khi thực sự cần association trong cùng truy vấn và cardinality phù hợp.
-- Entity graph hoặc fetch profile thích hợp với use case.
-- Batch fetching (ví dụ cấu hình `hibernate.default_batch_fetch_size`) hay subselect fetching cho trường hợp phù hợp.
-- DTO projection khi màn hình chỉ cần một tập trường cụ thể.
+- `join fetch` when the association is genuinely needed in the same query and cardinality is appropriate.
+- Entity graphs or fetch profiles tailored to the use case.
+- Batch fetching (such as configuring `hibernate.default_batch_fetch_size`) or subselect fetching where appropriate.
+- DTO projections when the screen only needs specific fields.
 
-Cần quan sát số lượng câu SQL thực tế để chọn biện pháp đúng; chỉ xem HQL ban đầu sẽ không thấy toàn bộ vấn đề.
+Observe the actual number of SQL statements executed to choose the right fix; inspecting only the initial HQL misses the whole picture.
 
-## 10. HQL, Criteria API và native SQL đi vào pipeline thế nào?
+## 10. How HQL, Criteria API, and Native SQL Enter the Pipeline
 
-Hibernate có nhiều điểm đầu vào truy vấn; chúng không hoàn toàn đi theo cùng đường.
+Hibernate has multiple query entry points; they do not follow the exact same path.
 
 ```mermaid
 flowchart LR
@@ -580,9 +580,9 @@ flowchart LR
     NJ --> J
 ```
 
-**HQL/JPQL** đi qua parser rồi thành SQM. **Criteria API** là cách xây dựng truy vấn có cấu trúc bằng Java; trong Hibernate hiện đại, đường này cũng gắn với mô hình truy vấn ngữ nghĩa, nhưng không cần parse chuỗi HQL giống như khi tạo query từ text.
+**HQL/JPQL** passes through the parser into SQM. **Criteria API** is a structured way to build queries in Java; in modern Hibernate, this path also ties into the semantic query model, without needing to parse an HQL string as text-based queries do.
 
-Ví dụ Criteria:
+Criteria example:
 
 ```java
 CriteriaBuilder cb = session.getCriteriaBuilder();
@@ -598,9 +598,9 @@ cq.select(root)
 List<Employee> result = session.createQuery(cq).getResultList();
 ```
 
-`root.get("salary")` là đường dẫn thuộc tính của entity, không phải tên cột SQL. Khi dùng static metamodel, có thể tăng tính an toàn kiểu và hỗ trợ refactor so với dùng chuỗi tên thuộc tính.
+`root.get("salary")` is an entity property path, not an SQL column name. Using the static metamodel improves type safety and refactoring support compared to string property names.
 
-**Native SQL** lại là câu SQL do ứng dụng viết trực tiếp, ví dụ:
+**Native SQL** is an SQL statement written directly by the application, for example:
 
 ```java
 List<?> rows = session.createNativeQuery(
@@ -610,13 +610,13 @@ List<?> rows = session.createNativeQuery(
  .getResultList();
 ```
 
-Đường native query không cần biến HQL thành SQM rồi SQL AST theo cùng quy trình. Hibernate vẫn phải quản lý tham số, JDBC và mapping kết quả; SQL native thường phụ thuộc database hơn và đòi hỏi lập trình viên tự chịu trách nhiệm về bảng, cột và đặc thù cú pháp.
+The native query path skips turning HQL into SQM and then SQL AST via the same workflow. Hibernate still manages parameters, JDBC, and result mapping; native SQL is typically more database-dependent and puts responsibility for tables, columns, and dialect syntax on the developer.
 
-**Lưu ý phiên bản:** Các tên lớp nội bộ, cách dịch Criteria, query-plan caching và hỗ trợ cú pháp native có thể thay đổi giữa các phiên bản Hibernate. Sơ đồ này mô tả luồng kiến trúc khái niệm, không khẳng định mọi truy vấn phải đi qua chính xác các lớp giống nhau.
+**Version note:** Internal class names, Criteria translation details, query-plan caching, and native syntax support can change across Hibernate versions. This diagram illustrates conceptual architectural flow rather than asserting every query traverses identical classes.
 
-## 11. Các trường hợp cho thấy thông tin ngữ nghĩa ảnh hưởng SQL
+## 11. Cases Showing How Semantic Information Shapes SQL
 
-### 11.1. Truy vấn trả về entity khác truy vấn tổng hợp
+### 11.1. Entity Queries vs. Aggregate Queries
 
 ```hql
 select e
@@ -624,7 +624,7 @@ from Employee e
 where e.salary >= :min
 ```
 
-Hibernate cần các cột để dựng entity. Nhưng với:
+Hibernate needs the columns to construct entities. Yet for:
 
 ```hql
 select count(e)
@@ -632,7 +632,7 @@ from Employee e
 where e.salary >= :min
 ```
 
-SQL có thể rút gọn gần như:
+SQL can simplify roughly to:
 
 ```sql
 select count(e.id)
@@ -640,31 +640,31 @@ from employees e
 where e.salary >= ?
 ```
 
-Hibernate không cần tạo danh sách `Employee` để tính `count`. SQM cho biết selection là aggregate vô hướng và result mapping sẽ đọc một số thay vì hydrate entity. Cách diễn đạt `count(*)` hay `count(id)` thực tế do bản dịch SQL quyết định.
+Hibernate does not need to instantiate `Employee` objects to compute `count`. SQM indicates the selection is a scalar aggregate and result mapping reads a number rather than hydrating entities. Whether `count(*)` or `count(id)` is emitted is decided by SQL translation.
 
-### 11.2. Mỗi association có thể đòi hỏi cách join khác nhau
+### 11.2. Different Associations Require Different Join Handling
 
-Với `@ManyToOne` như `Employee.department`, một hàng employee thường liên hệ tối đa một department. Join fetch association này thường không làm tăng số dòng gốc khi FK trỏ hợp lệ tới một hàng.
+With `@ManyToOne` like `Employee.department`, one employee row normally relates to at most one department. Join-fetching this association typically does not multiply root rows when the FK points validly to one row.
 
-Ngược lại, với `@OneToMany` như `Department.employees`, join có thể nhân số dòng gốc theo số phần tử collection. Do đó cardinality của mapping ảnh hưởng trực tiếp đến hình dạng SQL, lượng dữ liệu đọc và cách Hibernate ghép kết quả.
+Conversely, with `@OneToMany` like `Department.employees`, joining can multiply root rows by collection element count. Mapping cardinality thus directly affects SQL shape, data volume read, and how Hibernate assembles results.
 
-### 11.3. Inheritance và polymorphic query
+### 11.3. Inheritance and Polymorphic Queries
 
-Ví dụ `Payment` là entity cha với các subclass `CardPayment` và `BankTransferPayment`. HQL:
+Suppose `Payment` is a parent entity with subclasses `CardPayment` and `BankTransferPayment`. The HQL:
 
 ```hql
 select p from Payment p where p.amount > :min
 ```
 
-có thể yêu cầu dữ liệu của các subtype theo chiến lược ánh xạ kế thừa:
+may require subtype data according to the inheritance mapping strategy:
 
-- `SINGLE_TABLE`: thường dùng một bảng với discriminator.
-- `JOINED`: có thể phải join nhiều bảng trong phân cấp.
-- `TABLE_PER_CLASS`: có thể cần truy vấn dạng union hoặc biểu diễn quan hệ tương đương.
+- `SINGLE_TABLE`: typically uses one table with a discriminator.
+- `JOINED`: may have to join multiple tables in the hierarchy.
+- `TABLE_PER_CLASS`: may need a union-style query or equivalent relational representation.
 
-Một câu HQL không thay đổi, nhưng SQL có thể khác đáng kể theo mapping. Điều này cho thấy SQM mang ngữ nghĩa đa hình, còn SQL AST hiện thực hóa chiến lược ánh xạ quan hệ.
+One HQL statement stays unchanged, while SQL can vary substantially by mapping. This demonstrates that SQM carries polymorphic semantics while SQL AST realizes the relational mapping strategy.
 
-### 11.4. Parameter list và shape của SQL
+### 11.4. Parameter Lists and SQL Shape
 
 HQL:
 
@@ -678,7 +678,7 @@ Java:
 query.setParameterList("employeeIds", List.of(10L, 20L, 30L));
 ```
 
-Một SQL minh họa có thể là:
+Illustrative SQL might be:
 
 ```sql
 select ...
@@ -686,15 +686,15 @@ from employees e
 where e.id in (?, ?, ?)
 ```
 
-Một tham số named list có thể mở rộng thành nhiều placeholder JDBC. Số placeholder và cách tối ưu phụ thuộc Hibernate, dialect, cấu hình padding và số phần tử thực tế. Đừng kết luận “cùng chuỗi HQL luôn sinh cùng chuỗi SQL”. Với danh sách rỗng, cần hiểu chính xác hành vi của phiên bản và thiết kế logic ứng dụng, nhất là khi điều kiện `IN`/`NOT IN` có ý nghĩa nghiệp vụ đặc biệt.
+A single named list parameter can expand into multiple JDBC placeholders. Placeholder count and padding optimizations depend on Hibernate, dialect, padding config, and actual list size. Never conclude “the same HQL string always produces the same SQL string.” For empty lists, verify exact version behavior and application logic, especially when `IN`/`NOT IN` conditions carry special business meaning.
 
-## 12. Quan sát từng tầng khi ứng dụng chạy
+## 12. Observing Each Layer at Runtime
 
-Nếu cần trả lời “Hibernate đã làm gì với HQL này?”, nên lần theo **một truy vấn cụ thể** từ HQL, SQL được phát ra, tham số, số lần chạy, tới kế hoạch thực thi database.
+To answer “What did Hibernate do with this HQL?”, trace **one concrete query** from HQL, emitted SQL, parameters, and execution count down to the database execution plan.
 
-### 12.1. Bật SQL logging
+### 12.1. Enabling SQL Logging
 
-Ví dụ cấu hình Logback:
+Example Logback configuration:
 
 ```xml
 <configuration>
@@ -706,13 +706,13 @@ Ví dụ cấu hình Logback:
 </configuration>
 ```
 
-Trong một cấu hình Logback hoàn chỉnh, cần định nghĩa appender `CONSOLE` tương ứng hoặc dùng appender sẵn có của ứng dụng. Đoạn trên minh họa **tên logger và mức log**. Với Hibernate ORM 6+, `org.hibernate.SQL` ghi SQL còn `org.hibernate.orm.jdbc.bind` cho phép quan sát giá trị bind ở mức TRACE. Phiên bản cũ có thể dùng logger bind khác.
+In a complete Logback setup, define the `CONSOLE` appender or use an existing application appender. The snippet illustrates **logger names and log levels**. With Hibernate ORM 6+, `org.hibernate.SQL` logs SQL while `org.hibernate.orm.jdbc.bind` lets you inspect bind values at TRACE level. Older versions may use a different bind logger.
 
-Không nên bật log tham số mức TRACE lâu dài ở production khi tham số có thể chứa dữ liệu nhạy cảm; dùng phạm vi và thời gian đủ để chẩn đoán.
+Do not leave TRACE parameter logging enabled long-term in production when parameters can hold sensitive data; restrict scope and duration to diagnosis needs.
 
-### 12.2. Dùng StatementInspector để thấy SQL ngay trước JDBC
+### 12.2. Using StatementInspector to See SQL Right Before JDBC
 
-Hibernate cung cấp SPI `StatementInspector` để quan sát SQL trước khi gửi xuống JDBC:
+Hibernate provides the `StatementInspector` SPI to observe SQL before it is sent to JDBC:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -726,18 +726,18 @@ public class QueryInspector implements StatementInspector {
 }
 ```
 
-Có thể đăng ký qua cấu hình `hibernate.session_factory.statement_inspector` hoặc các API bootstrap tương ứng. `inspect` nhận **SQL đã render**; nó không cung cấp một bản dump công khai của toàn bộ cây SQM hoặc SQL AST. Cần đặc biệt tránh sửa SQL một cách tùy tiện vì thứ tự, kiểu và số lượng bind parameter phải còn khớp.
+It can be registered via `hibernate.session_factory.statement_inspector` or corresponding bootstrap APIs. `inspect` receives the **rendered SQL**; it does not expose a public dump of the entire SQM or SQL AST tree. Carefully avoid modifying SQL arbitrarily because bind parameter order, types, and count must still match.
 
 ### 12.3. Hibernate Statistics
 
-Khi bật `hibernate.generate_statistics=true`, API `SessionFactory.getStatistics()` có thể cung cấp các bộ đếm về truy vấn, truy cập entity, collection và cache. Đây là cách có ích để phát hiện dấu hiệu N+1 hoặc số câu SQL vượt kỳ vọng. Số liệu thống kê của Hibernate và số liệu performance/IO của database bổ sung cho nhau; chúng đo các tầng khác nhau.
+When `hibernate.generate_statistics=true` is enabled, `SessionFactory.getStatistics()` provides counters for queries, entity accesses, collections, and caches. This is useful for spotting N+1 symptoms or unexpected SQL counts. Hibernate statistics and database performance/IO metrics complement each other; they measure different layers.
 
-### 12.4. Xem execution plan của database
+### 12.4. Inspecting the Database Execution Plan
 
-Lấy **SQL thật** từ log, thay bind bằng cách thức thử nghiệm phù hợp với DBMS, rồi dùng công cụ như:
+Take the **actual SQL** from logs, substitute bind values in a manner appropriate for your DBMS, and run tools like:
 
 ```sql
--- Ví dụ minh họa cú pháp PostgreSQL:
+-- Illustrative PostgreSQL syntax:
 EXPLAIN (ANALYZE, BUFFERS)
 select e.id, e.name, e.salary, e.department_id
 from employees e
@@ -747,35 +747,35 @@ where d.name = 'Engineering'
 order by e.salary desc;
 ```
 
-Hãy đối chiếu:
+Compare:
 
-- Số dòng database ước lượng với số dòng thực tế; nếu lệch lớn, statistics có thể không phản ánh phân bố dữ liệu.
-- Phương án quét bảng hay index, phép join được chọn và chi phí sort.
-- Số lượng dòng trung gian so với số object Java mong đợi, đặc biệt khi fetch collection.
-- Tổng thời gian ở database so với thời gian truyền dữ liệu, hydrate entity và logic ứng dụng.
+- Estimated rows vs. actual rows; large skews may mean statistics do not reflect data distribution.
+- Table scan vs. index scan, chosen join algorithm, and sort cost.
+- Intermediate row count vs. expected Java object count, especially with collection fetches.
+- Total database time vs. data transfer, entity hydration, and application logic time.
 
-Ví dụ, có thể cân nhắc chỉ mục trên `employees(department_id, salary)` khi workload thường lọc theo department và salary. Tuy nhiên hiệu quả thực tế phụ thuộc thứ tự điều kiện, dữ liệu, selectivity, kiểu join, cách sắp xếp và database. **Không thể kết luận index nào tốt chỉ từ HQL**; cần đo trên hệ quản trị và tập dữ liệu phù hợp.
+For instance, an index on `employees(department_id, salary)` might be considered when workloads commonly filter by department and salary. Actual effectiveness still depends on predicate order, data, selectivity, join type, sorting, and database engine. **You cannot conclude which index is best from HQL alone**; measure against the target DBMS and representative dataset.
 
-### 12.5. Đọc source Hibernate hoặc debug nội bộ
+### 12.5. Reading Hibernate Source or Debugging Internals
 
-Khi cần học sâu kiến trúc Hibernate 6+, các khái niệm/lớp đáng tìm trong đúng source version đang chạy gồm:
+When studying Hibernate 6+ architecture deeply, useful starting points in the matching source version include:
 
-| Khâu | Điểm định hướng trong source |
+| Stage | Source landmarks |
 |---|---|
 | HQL parsing | HQL grammar, `HqlParser` |
-| HQL → SQM | `SemanticQueryBuilder`, các node `org.hibernate.query.sqm.tree.*` |
-| SQM → SQL AST | `BaseSqmToSqlAstConverter` và các cấu trúc `org.hibernate.sql.ast.tree.*` |
+| HQL → SQM | `SemanticQueryBuilder`, `org.hibernate.query.sqm.tree.*` nodes |
+| SQM → SQL AST | `BaseSqmToSqlAstConverter` and `org.hibernate.sql.ast.tree.*` structures |
 | SQL AST → JDBC SQL | SQL AST translator, dialect, `JdbcOperation` |
-| Thực thi select và đọc hàng | `JdbcSelectExecutor`, các thành phần `JdbcValues`/row processing |
-| Cache diễn giải truy vấn | Query engine, query interpretation cache, query plan interfaces |
+| Select execution and row reading | `JdbcSelectExecutor`, `JdbcValues`/row processing components |
+| Query interpretation cache | Query engine, query interpretation cache, query plan interfaces |
 
-Đây là **API nội bộ/SPI**, không phải hợp đồng ổn định cho code nghiệp vụ. Tên class, phạm vi cache và điểm mở rộng có thể đổi giữa phiên bản nhỏ hoặc lớn. Để quan sát ứng dụng, SQL logging và database `EXPLAIN` thường là điểm bắt đầu trực tiếp hơn.
+These are **internal APIs/SPIs**, not stable contracts for business code. Class names, cache scope, and extension points can change across minor or major versions. For application observability, SQL logging and database `EXPLAIN` are usually more direct starting points.
 
-## 13. Một quy trình phân tích hiệu năng từ HQL đến database
+## 13. A Performance Analysis Workflow from HQL to Database
 
-Giả sử màn hình cần 20 nhân viên thuộc bộ phận Engineering, sắp theo lương giảm dần và hiện tên bộ phận.
+Suppose a screen needs the top 20 employees in Engineering, sorted by salary descending, displaying the department name.
 
-**Bước 1 — Diễn đạt đúng nhu cầu ở HQL.** Nếu muốn các entity `Employee` và thông tin `Department`:
+**Step 1 — Express the right intent in HQL.** If `Employee` entities and `Department` info are wanted:
 
 ```hql
 select e
@@ -785,9 +785,9 @@ where d.name = :name
 order by e.salary desc, e.id desc
 ```
 
-Join fetch to-one cho phép nạp thông tin bộ phận cùng lúc. Thêm `e.id` làm tie-breaker giúp thứ tự ổn định khi nhiều nhân viên trùng lương.
+Join-fetching the to-one association loads department info together. Adding `e.id` as a tie-breaker keeps ordering deterministic when multiple employees share the same salary.
 
-**Bước 2 — Dùng API phân trang.**
+**Step 2 — Use the pagination API.**
 
 ```java
 List<Employee> page = session.createSelectionQuery("""
@@ -802,15 +802,15 @@ List<Employee> page = session.createSelectionQuery("""
     .getResultList();
 ```
 
-Ở đây `department` là association to-one. Rủi ro phân trang in-memory do **fetch collection** không áp dụng theo cùng cách cho association này. SQL phân trang thật sự vẫn phải được quan sát trên môi trường chạy.
+Here `department` is a to-one association. In-memory pagination risks caused by **collection fetching** do not apply the same way to this association. Actual pagination SQL should still be verified in the running environment.
 
-**Bước 3 — Quan sát SQL.** Kiểm tra SQL có join đúng hai bảng, bind đúng tên bộ phận, sắp xếp theo hai cột và giới hạn số hàng theo dialect. Không dựa vào một chuỗi SQL dự đoán để khẳng định hành vi của Hibernate.
+**Step 3 — Observe the SQL.** Check that SQL joins the two tables properly, binds the department name, sorts by both columns, and limits row count according to the dialect. Do not rely on a guessed SQL string to assert Hibernate's behavior.
 
-**Bước 4 — Đo SQL và database plan.** Nếu SQL chỉ chạy một lần nhưng chậm, kiểm tra execution plan, index và số hàng phải xử lý. Nếu SQL nhanh mà phần Java chậm, quan sát số hàng trả về, hydration, object graph hoặc logic sau truy vấn.
+**Step 4 — Measure SQL and the database plan.** If SQL runs once yet is slow, inspect the execution plan, indexes, and processed row count. If SQL is fast while Java is slow, inspect returned row count, hydration, object graph, or post-query logic.
 
-**Bước 5 — Xác nhận số truy vấn khi truy cập association.** Nếu sau khi trả danh sách, giao diện truy cập `e.getDepartment().getName()` mà không sinh truy vấn thứ cấp, fetch strategy đang phục vụ nhu cầu này. Nếu còn các association khác bị truy cập theo từng phần tử, N+1 có thể nằm ở những đường dẫn khác.
+**Step 5 — Verify query count when accessing associations.** If after returning the list the UI accesses `e.getDepartment().getName()` without triggering secondary queries, the fetch strategy is serving that need. If other associations are accessed per item, N+1 may lie along those other paths.
 
-**Bước 6 — Chọn projection theo mục tiêu.** Nếu màn hình chỉ đọc tên nhân viên, lương và tên bộ phận, DTO projection có thể giảm số cột và tránh quản lý nhiều entity không cần thiết:
+**Step 6 — Choose projections matching the goal.** If the screen only reads employee name, salary, and department name, a DTO projection can reduce columns and avoid managing unnecessary entities:
 
 ```java
 public record EmployeeCard(String employeeName,
@@ -829,25 +829,25 @@ List<EmployeeCard> cards = session.createSelectionQuery("""
     .getResultList();
 ```
 
-Hai cách đều hợp lệ nhưng có semantics khác nhau: một cách lấy entity đã quản lý và fetch association; cách kia trả DTO chỉ đọc.
+Both approaches are valid with different semantics: one returns managed entities with a fetched association; the other returns read-only DTOs.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate understanding |
 |---|---|
-| “HQL là SQL có tên bảng viết bằng tên lớp.” | HQL chứa ngữ nghĩa entity, association, polymorphism và fetch; Hibernate không dịch bằng thay tên văn bản. |
-| “SQM chính là SQL AST.” | SQM nói về domain model; SQL AST nói về bảng, cột và cấu trúc SQL quan hệ. |
-| “Hibernate query plan là kế hoạch `EXPLAIN`.” | Hibernate plan/interpretation cache phục vụ chuẩn bị truy vấn; database optimizer tạo execution plan của SQL. |
-| “Có `join` thì association đã được fetch.” | Join thường chỉ phục vụ lọc/biểu diễn truy vấn; `join fetch` mới chỉ thị nạp association qua truy vấn. |
-| “Một HQL luôn cho ra một SQL giống hệt.” | SQL phụ thuộc dialect, mapping, query options, tham số, filters, fetch và phiên bản. |
-| “Plan cache sẽ trả lại kết quả lần trước.” | Plan cache và query result cache là hai khái niệm khác nhau. |
-| “SQL chạy một lần thì không thể bị N+1.” | N+1 có thể phát sinh sau lần truy vấn đầu khi mã Java truy cập lazy associations. |
-| “`distinct` chữa được chi phí join collection.” | Loại trùng kết quả không loại bỏ lượng dòng trung gian mà SQL có thể cần truyền và xử lý. |
-| “Tối ưu HQL là đủ để query nhanh.” | Cần xét SQL thật, execution plan, index, cardinality, số round trip và chi phí dựng object. |
+| “HQL is SQL with table names written as class names.” | HQL carries entity, association, polymorphism, and fetch semantics; Hibernate does not translate via text substitution. |
+| “SQM is the SQL AST.” | SQM is about the domain model; SQL AST is about tables, columns, and relational SQL structure. |
+| “A Hibernate query plan is an `EXPLAIN` plan.” | Hibernate's plan/interpretation cache serves query preparation; the database optimizer creates SQL execution plans. |
+| “A `join` means the association is fetched.” | Regular joins only serve filtering/query expression; `join fetch` instructs loading the association with the query. |
+| “One HQL always produces identical SQL.” | SQL depends on dialect, mapping, query options, parameters, filters, fetches, and version. |
+| “The plan cache returns previous query results.” | Plan cache and query result cache are two different concepts. |
+| “If SQL runs once, N+1 cannot happen.” | N+1 can occur after the first query when Java code traverses lazy associations. |
+| “`distinct` fixes collection join cost.” | Deduplicating results does not eliminate intermediate rows that SQL may still have to transfer and process. |
+| “Optimizing HQL alone is enough for fast queries.” | You must consider real SQL, execution plans, indexes, cardinality, round trips, and object hydration costs. |
 
-## 15. Ghi nhớ kiến trúc bằng một câu truy vấn
+## 15. Remembering the Architecture Through One Query
 
-Hãy trở lại:
+Return to:
 
 ```hql
 select e
@@ -858,13 +858,13 @@ where d.name = :departmentName
 order by e.salary desc
 ```
 
-- **HQL:** Lấy những `Employee` thuộc phòng ban có tên phù hợp và lương đạt ngưỡng, sắp theo lương giảm dần.
-- **Parser:** Xác nhận cú pháp của câu và dựng cấu trúc đầu vào.
-- **SQM:** Xác định `Employee`, `Department`, association `department`, các kiểu thuộc tính, predicate và kiểu kết quả; từ đây truy vấn có ý nghĩa trên domain model.
-- **SQL AST:** Chuyển nghĩa của entity và association thành bảng, cột, join, predicate, selection và thứ tự sắp xếp.
-- **SQL Translator/Dialect:** Render câu SQL hợp lệ cho hệ quản trị hiện tại cùng vị trí bind tham số.
-- **Hibernate query/JDBC plan:** Chuẩn bị công việc thực thi, binding và mapping kết quả; có thể tái sử dụng phần công việc đã chuẩn bị khi phù hợp.
-- **Database execution plan:** Database tự chọn chiến lược quét dữ liệu, join và sort để chạy SQL nhận được.
-- **Result processing:** Hibernate đọc JDBC `ResultSet`, dựng hoặc tìm `Employee` trong persistence context và trả kết quả Java.
+- **HQL:** Fetch `Employee` entities in the matching department meeting the salary threshold, sorted by descending salary.
+- **Parser:** Validates query syntax and builds the input structure.
+- **SQM:** Resolves `Employee`, `Department`, the `department` association, attribute types, predicates, and result type; from here the query has domain-model meaning.
+- **SQL AST:** Converts entity and association meaning into tables, columns, joins, predicates, selections, and ordering.
+- **SQL Translator/Dialect:** Renders valid SQL for the current DBMS along with parameter bind slots.
+- **Hibernate query/JDBC plan:** Prepares execution, binding, and result mapping work; can reuse prepared work when eligible.
+- **Database execution plan:** Database chooses scan, join, and sort strategies to run the received SQL.
+- **Result processing:** Hibernate reads the JDBC `ResultSet`, constructs or looks up `Employee` instances in the persistence context, and returns Java results.
 
-Mô hình tư duy bền vững là: **HQL mô tả ý định trên entity → SQM xác định ngữ nghĩa → SQL AST biểu diễn quan hệ → dialect sinh SQL → database quyết định cách chạy → Hibernate dựng kết quả Java.** Khi một truy vấn sai hoặc chậm, xác định nó vướng ở tầng nào trước khi thay đổi HQL, mapping, fetch strategy hay chỉ mục.
+The durable mental model is: **HQL states entity-level intent → SQM establishes semantics → SQL AST models relational structure → dialect emits SQL → database decides execution → Hibernate builds Java results.** When a query is wrong or slow, identify which layer has the issue before changing HQL, mappings, fetch strategies, or indexes.

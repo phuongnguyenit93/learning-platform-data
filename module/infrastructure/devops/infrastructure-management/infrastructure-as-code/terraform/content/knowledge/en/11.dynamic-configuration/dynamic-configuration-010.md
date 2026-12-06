@@ -1,21 +1,21 @@
-# Giữ cấu hình dễ đọc khi số lượng biến thể tài nguyên tăng
+# Keeping Configurations Readable as Resource Variants Grow
 
-**Chương: Nhân bản và cấu hình động**
+**Chapter: Replication and Dynamic Configuration**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi hệ thống phát triển, một cấu hình có thể cần nhiều subnet, security group, rule, instance hoặc module với những khác biệt nhỏ về tên, vùng, kích thước và chính sách. Sao chép từng block làm cấu hình dài, khó đồng bộ và dễ tạo sai lệch giữa các biến thể.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL, from providers, resources, and modules to the plan/apply workflow and dependency graph. As a system grows, a configuration may require many subnets, security groups, rules, instances, or modules with minor differences in names, zones, sizes, and policies. Copying individual blocks makes configurations verbose, hard to synchronize, and prone to drift across variants.
 
-Terraform cung cấp các biểu thức lặp và cấu trúc dữ liệu để mô tả nhiều biến thể từ một mẫu chung. Dùng **for_each** cho các resource hoặc module có danh tính riêng; dùng **dynamic block** khi cần tạo lặp lại các block lồng nhau bên trong một resource; dùng **locals** và **for expressions** để chuẩn hóa dữ liệu trước khi sử dụng. Chọn đúng cơ chế giúp cấu hình ngắn gọn nhưng vẫn cho thấy rõ mỗi tài nguyên được tạo ra từ dữ liệu nào.
+Terraform provides iteration expressions and data structures to describe multiple variants from a common template. Use **for_each** for resources or modules with distinct identities; use **dynamic blocks** when repeatedly generating nested blocks inside a resource; use **locals** and **for expressions** to normalize data before use. Choosing the right mechanism keeps configurations concise while still showing clearly which data drives each resource.
 
-## 1. Vì sao cấu hình cần được tổ chức động?
+## 1. Why Do Configurations Need Dynamic Organization?
 
-Giả sử một ứng dụng có ba subnet: public, private cho ứng dụng và private cho dữ liệu. Nếu mỗi subnet được khai báo bằng một resource block riêng, nhiều thuộc tính như VPC ID, tag chung và chính sách mã hóa có thể bị lặp lại. Khi thêm subnet thứ tư, người viết phải sao chép thêm block và nhớ cập nhật đúng từng thuộc tính.
+Suppose an application has three subnets: public, private for applications, and private for data. If each subnet is declared in a separate resource block, many attributes such as VPC ID, common tags, and encryption policies end up duplicated. When adding a fourth subnet, the author must copy another block and remember to update every attribute properly.
 
-Một cấu hình động tách hai phần:
+A dynamic configuration separates two parts:
 
-- **Mẫu tài nguyên:** mô tả những thuộc tính dùng chung cho các biến thể.
-- **Dữ liệu biến thể:** mô tả các giá trị khác nhau như CIDR, availability zone, tên và tag.
+- **Resource template:** describes attributes shared across variants.
+- **Variant data:** describes differing values such as CIDRs, availability zones, names, and tags.
 
-Ví dụ dữ liệu có thể được biểu diễn bằng map:
+For example, data can be represented as a map:
 
 ~~~hcl
 subnets = {
@@ -34,31 +34,31 @@ subnets = {
 }
 ~~~
 
-Mỗi phần tử có một khóa ổn định và một nhóm thuộc tính. Terraform có thể duyệt map này để tạo các subnet theo cùng một mẫu. Khi cần thêm biến thể, người vận hành bổ sung dữ liệu thay vì sao chép toàn bộ resource block.
+Each element has a stable key and a group of attributes. Terraform can iterate over this map to create subnets using the same template. When a variant needs to be added, operators add data rather than copying an entire resource block.
 
-Tổ chức động không có nghĩa mọi thứ đều phải đưa vào vòng lặp. Nếu hai tài nguyên khác nhau về hành vi, vòng đời hoặc yêu cầu bảo mật, việc khai báo riêng có thể dễ đọc và dễ review hơn.
+Dynamic organization does not mean everything must go inside a loop. If two resources differ significantly in behavior, lifecycle, or security requirements, declaring them separately may be easier to read and review.
 
-## 2. Chọn đúng mức lặp: resource, module hay nested block
+## 2. Choosing the Right Iteration Level: Resource, Module, or Nested Block
 
-Terraform có nhiều cơ chế lặp, nhưng mỗi cơ chế giải quyết một loại cấu trúc:
+Terraform offers multiple iteration mechanisms, each solving a different structural pattern:
 
-| Cơ chế | Dùng khi | Kết quả |
+| Mechanism | When to Use | Result |
 |---|---|---|
-| **for_each** trên resource | Có nhiều tài nguyên cùng loại, mỗi tài nguyên có khóa định danh | Một resource instance cho mỗi phần tử |
-| **for_each** trên module | Có nhiều bản triển khai cùng một module | Một module instance cho mỗi phần tử |
-| **dynamic block** | Một resource hoặc data source cần số lượng block con thay đổi | Nhiều nested block trong cùng một cấu hình |
-| **count** | Cần số lượng instance theo một số nguyên, thường là bật/tắt một thành phần | Các instance được đánh chỉ số từ 0 |
-| **for expression** | Cần biến đổi, lọc hoặc tạo map/list từ dữ liệu hiện có | Một giá trị mới để dùng trong cấu hình |
+| **for_each** on resource | Multiple resources of the same type, each with an identifying key | One resource instance per element |
+| **for_each** on module | Multiple deployments of the same module | One module instance per element |
+| **dynamic block** | One resource or data source needs a variable number of sub-blocks | Multiple nested blocks inside the same configuration |
+| **count** | Need an integer number of instances, often toggling one component on/off | Instances indexed starting at 0 |
+| **for expression** | Need to transform, filter, or build maps/lists from existing data | A new value to use in configuration |
 
-Ví dụ, nhiều subnet là nhiều tài nguyên độc lập nên phù hợp với resource-level **for_each**. Nhiều rule ingress nằm bên trong một security group nên phù hợp với **dynamic block**. Nhiều môi trường triển khai cùng một module có thể phù hợp với module-level **for_each**.
+For example, multiple subnets are independent resources and therefore suit resource-level **for_each**. Multiple ingress rules sit inside a single security group and therefore suit a **dynamic block**. Multiple environments deploying the same module can suit module-level **for_each**.
 
-Không dùng dynamic block để tạo các resource độc lập. Dynamic block chỉ sinh block lồng nhau theo schema của provider, không tạo địa chỉ resource riêng trong state.
+Do not use dynamic blocks to create independent resources. Dynamic blocks only generate nested blocks according to the provider schema and do not create separate resource addresses in state.
 
-## 3. Thiết kế dữ liệu đầu vào bằng map và object
+## 3. Designing Input Data with Maps and Objects
 
-Một cấu hình động dễ đọc thường bắt đầu từ kiểu dữ liệu rõ ràng. Map cung cấp khóa để định danh biến thể; object nhóm các thuộc tính của từng biến thể.
+A readable dynamic configuration usually starts with clear data types. Maps provide keys to identify variants; objects group the attributes of each variant.
 
-Ví dụ khai báo input variable cho subnet:
+Example input variable declaration for subnets:
 
 ~~~hcl
 variable "subnets" {
@@ -77,9 +77,9 @@ variable "common_tags" {
 }
 ~~~
 
-Kiểu dữ liệu này xác định rằng mỗi subnet phải có CIDR, availability zone và map tag. Terraform có thể kiểm tra cấu trúc input trước khi thực hiện thay đổi. Người đọc cũng biết ngay mỗi biến thể cần cung cấp những thông tin gì.
+This type definition enforces that every subnet must have a CIDR, availability zone, and tag map. Terraform can validate the input structure before applying changes. Readers also immediately see what information each variant must provide.
 
-Ví dụ giá trị đầu vào:
+Example input values:
 
 ~~~hcl
 subnets = {
@@ -107,13 +107,13 @@ common_tags = {
 }
 ~~~
 
-Khóa **public_a** và **private_app_a** là danh tính logic của từng subnet trong cấu hình. Các thuộc tính trong object mô tả sự khác biệt giữa chúng. Nên đặt khóa có ý nghĩa và ổn định thay vì dùng một vị trí danh sách có thể thay đổi khi thêm hoặc sắp xếp phần tử.
+The keys **public_a** and **private_app_a** are the logical identities of each subnet in the configuration. Attributes inside the object describe the differences between them. Choose meaningful, stable keys instead of list positions that can shift when elements are added or reordered.
 
-## 4. Dùng locals để chuẩn hóa dữ liệu
+## 4. Using locals to Normalize Data
 
-Locals cho phép đặt tên cho các giá trị tính toán và dùng lại trong nhiều resource. Khi input có nhiều biến thể, locals giúp tách phần chuẩn hóa dữ liệu khỏi phần khai báo tài nguyên.
+Locals allow naming computed values and reusing them across multiple resources. When inputs have many variants, locals help separate data normalization from resource declarations.
 
-Ví dụ gộp tag chung với tag riêng của từng subnet:
+Example merging common tags with each subnet's specific tags:
 
 ~~~hcl
 locals {
@@ -124,9 +124,9 @@ locals {
 }
 ~~~
 
-Biểu thức **for** duyệt từng cặp khóa và giá trị trong map. Hàm **merge** kết hợp tag chung với tag riêng; nếu cùng một khóa xuất hiện ở cả hai map, giá trị ở map đứng sau sẽ ghi đè giá trị trước. Trong ví dụ, tag riêng của subnet có độ ưu tiên cao hơn tag chung.
+The **for** expression iterates over each key-value pair in the map. The **merge** function combines common tags with specific tags; if the same key appears in both maps, the value in the later map overrides the earlier one. In this example, subnet-specific tags take precedence over common tags.
 
-Có thể dùng kết quả trong resource:
+You can use the result in a resource:
 
 ~~~hcl
 variable "vpc_id" {
@@ -143,13 +143,13 @@ resource "aws_subnet" "this" {
 }
 ~~~
 
-Ở đây, **each.key** là khóa subnet và **each.value** là object tương ứng. Locals giúp biểu thức tag chỉ được định nghĩa một lần, trong khi resource block tập trung vào thuộc tính của subnet.
+Here, **each.key** is the subnet key and **each.value** is the corresponding object. Locals allow the tag expression to be defined once, while the resource block focuses on subnet attributes.
 
-## 5. Tạo nhiều resource bằng for_each
+## 5. Creating Multiple Resources with for_each
 
-**for_each** nhận một map hoặc một set chuỗi. Terraform tạo một instance riêng cho mỗi phần tử và dùng khóa hoặc giá trị chuỗi làm một phần địa chỉ instance.
+**for_each** accepts a map or a set of strings. Terraform creates a separate instance for each element and uses the key or string value as part of the instance address.
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ~~~hcl
 variable "vpc_id" {
@@ -187,22 +187,22 @@ resource "aws_subnet" "this" {
 }
 ~~~
 
-Với input có hai khóa **public_a** và **private_app_a**, Terraform tạo các địa chỉ:
+With an input containing two keys **public_a** and **private_app_a**, Terraform creates the addresses:
 
 ~~~text
 aws_subnet.this["public_a"]
 aws_subnet.this["private_app_a"]
 ~~~
 
-Mỗi instance có state và vòng đời riêng. Thêm một khóa mới tạo thêm instance; thay đổi giá trị của một phần tử chỉ ảnh hưởng đến instance tương ứng nếu thuộc tính thay đổi không yêu cầu thay thế tài nguyên.
+Each instance has its own state and lifecycle. Adding a new key creates an additional instance; changing an element's value affects only the corresponding instance as long as the changed attribute does not require resource replacement.
 
-Resource-level for_each đặc biệt hữu ích khi mỗi biến thể có tên ổn định, có thể cần cập nhật hoặc xóa riêng và cần hiển thị rõ trong plan.
+Resource-level `for_each` is especially useful when each variant has a stable name, may need independent updates or deletions, and should be clearly visible in the plan.
 
-## 6. Lọc và biến đổi tập cấu hình trước khi lặp
+## 6. Filtering and Transforming Configuration Sets Before Iterating
 
-Không phải phần tử nào trong input cũng cần được triển khai ở mọi môi trường. Có thể dùng for expression với điều kiện để tạo map con chỉ gồm các phần tử được bật.
+Not every element in the input needs to be deployed in every environment. You can use a conditional `for` expression to build a sub-map containing only enabled elements.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "vpc_id" {
@@ -239,23 +239,23 @@ resource "aws_lb_target_group" "service" {
 }
 ~~~
 
-Điều kiện **if service.enabled** loại các dịch vụ không được bật khỏi map. Resource chỉ được tạo cho những khóa còn lại. Nếu một dịch vụ đang tồn tại bị chuyển từ enabled sang false, Terraform sẽ đề xuất xóa instance tương ứng. Vì vậy, thay đổi cờ enabled là một thay đổi vòng đời thực sự, cần được review trong plan.
+The **if service.enabled** condition excludes disabled services from the map. Resources are created only for the remaining keys. If an existing service is switched from enabled to false, Terraform proposes deleting the corresponding instance. Therefore, changing an enabled flag is a real lifecycle change that must be reviewed in the plan.
 
-Nên đặt tên locals theo ý nghĩa nghiệp vụ như **enabled_services**, **private_subnets** hoặc **replica_regions**. Tên tốt giúp người đọc hiểu tập dữ liệu đã được lọc như thế nào mà không phải phân tích cả biểu thức.
+Name locals after their business meaning, such as **enabled_services**, **private_subnets**, or **replica_regions**. Good names help readers understand how the dataset was filtered without having to parse the entire expression.
 
-## 7. Phân biệt count và for_each
+## 7. Distinguishing count and for_each
 
-Hai meta-argument đều có thể tạo nhiều instance, nhưng cách định danh và hành vi khi tập đầu vào thay đổi khác nhau.
+Both meta-arguments can create multiple instances, but their identification models and behavior when inputs change differ.
 
-| Tiêu chí | count | for_each |
+| Criterion | count | for_each |
 |---|---|---|
-| Đầu vào | Số nguyên không âm | Map hoặc set chuỗi |
-| Định danh instance | Chỉ số số học | Khóa map hoặc phần tử chuỗi |
-| Tham chiếu | resource.name[index] | resource.name[key] |
-| Phù hợp | Số lượng đơn giản hoặc bật/tắt | Các biến thể có tên và thuộc tính riêng |
-| Tác động khi chèn phần tử | Có thể làm dịch chuyển index | Khóa ổn định giữ nguyên địa chỉ các phần tử khác |
+| Input | Non-negative integer | Map or string set |
+| Instance identifier | Numeric index | Map key or string element |
+| Reference | resource.name[index] | resource.name[key] |
+| Suitable for | Simple counts or on/off toggles | Variants with distinct names and attributes |
+| Impact of inserting element | May shift indices | Stable keys preserve addresses of other elements |
 
-Ví dụ dùng count để bật hoặc tắt một resource tùy chọn:
+Example using `count` to enable or disable an optional resource:
 
 ~~~hcl
 variable "enable_dashboard" {
@@ -276,15 +276,15 @@ resource "aws_cloudwatch_dashboard" "application" {
 }
 ~~~
 
-Ở ví dụ này chỉ có không hoặc một dashboard, nên count đơn giản và dễ hiểu. Khi cần nhiều dashboard có tên, owner hoặc nội dung khác nhau, map cùng for_each sẽ thể hiện danh tính từng dashboard tốt hơn.
+In this example there are zero or one dashboards, so `count` is simple and clear. When multiple dashboards with different names, owners, or contents are needed, a map with `for_each` expresses each dashboard's identity better.
 
-Không nên dùng count cho một danh sách biến thể có thể thêm hoặc xóa ở giữa nếu thứ tự phần tử không mang ý nghĩa định danh. Terraform dùng index làm địa chỉ; việc sắp xếp lại danh sách có thể làm thay đổi ánh xạ giữa instance và dữ liệu.
+Do not use `count` for a list of variants where elements can be added or removed in the middle if element order does not represent identity. Terraform uses indices as addresses; reordering the list can alter the mapping between instances and data.
 
-## 8. Tạo nested block bằng dynamic
+## 8. Generating Nested Blocks with dynamic
 
-Một số resource có các block lồng nhau có thể lặp lại. Ví dụ security group có nhiều block ingress, load balancer có nhiều listener rule hoặc một cấu hình có nhiều nested setting theo schema provider.
+Some resources have repeatable nested blocks. For example, a security group has multiple ingress blocks, a load balancer has multiple listener rules, or a configuration has multiple nested settings per the provider schema.
 
-Dynamic block tạo các block lồng nhau dựa trên một tập dữ liệu. Cú pháp:
+A dynamic block generates nested blocks from a dataset. Syntax:
 
 ~~~hcl
 dynamic "<BLOCK_TYPE>" {
@@ -292,19 +292,19 @@ dynamic "<BLOCK_TYPE>" {
   iterator = <ITERATOR_NAME>
 
   content {
-    # Thuộc tính của nested block
+    # Nested block attributes
   }
 }
 ~~~
 
-Trong đó:
+Where:
 
-- **BLOCK_TYPE** là tên nested block mà schema của resource hoặc data source hỗ trợ.
-- **for_each** là danh sách, map hoặc tập giá trị dùng để sinh các block.
-- **iterator** đặt tên biến lặp để truy cập phần tử hiện tại; nếu bỏ qua, tên mặc định là tên dynamic block.
-- **content** mô tả nội dung của mỗi block được sinh ra.
+- **BLOCK_TYPE** is the nested block name supported by the resource or data source schema.
+- **for_each** is the list, map, or set of values used to generate blocks.
+- **iterator** names the loop variable to access the current element; if omitted, the default name is the dynamic block's name.
+- **content** describes the body of each generated block.
 
-Ví dụ security group với nhiều rule ingress:
+Example of a security group with multiple ingress rules:
 
 ~~~hcl
 variable "vpc_id" {
@@ -346,18 +346,18 @@ resource "aws_security_group" "this" {
 }
 ~~~
 
-Ở đây có hai mức lặp:
+There are two levels of iteration here:
 
-1. **for_each** trên resource tạo một security group cho mỗi khóa trong map.
-2. **dynamic ingress** tạo nhiều nested ingress block bên trong từng security group theo danh sách rule của nó.
+1. **for_each** on the resource creates one security group per key in the map.
+2. **dynamic ingress** creates multiple nested ingress blocks inside each security group from its rule list.
 
-Iterator **rule** giúp phân biệt phần tử rule hiện tại với **each** của resource bên ngoài. Cách đặt tên này đặc biệt hữu ích khi có lồng nhiều vòng lặp.
+The **rule** iterator distinguishes the current rule element from the outer resource's **each**. This naming approach is especially helpful when nesting multiple loops.
 
-Dynamic block chỉ hoạt động với nested block được provider công bố trong schema. Nó không tạo resource độc lập và không thể dùng để sinh meta-argument như lifecycle hoặc depends_on. Nếu một cấu trúc cần địa chỉ, vòng đời hoặc quyền quản lý riêng, hãy khai báo resource riêng thay vì gom vào dynamic block.
+Dynamic blocks work only with nested blocks published in the provider schema. They do not create standalone resources and cannot be used to generate meta-arguments such as `lifecycle` or `depends_on`. If a structure needs its own address, lifecycle, or management permissions, declare a standalone resource instead of bundling it into a dynamic block.
 
-## 9. Kết hợp for_each và dynamic trong một mô hình
+## 9. Combining for_each and dynamic in One Model
 
-Khi có nhiều nhóm tài nguyên, mỗi nhóm có nhiều cấu hình lồng nhau, có thể dùng map of objects làm mô hình dữ liệu chính. Ví dụ mỗi security group có một tập ingress rule:
+When you have multiple resource groups, each with multiple nested configurations, you can use a map of objects as the primary data model. For example, each security group has a set of ingress rules:
 
 ~~~hcl
 security_groups = {
@@ -395,13 +395,13 @@ security_groups = {
 }
 ~~~
 
-Resource-level for_each dùng các khóa **web** và **admin** để tạo hai security group. Dynamic block duyệt danh sách ingress riêng của từng nhóm. Thêm một rule vào web chỉ làm thay đổi nested configuration của web; không cần sao chép toàn bộ resource block.
+Resource-level `for_each` uses the keys **web** and **admin** to create two security groups. The dynamic block iterates over each group's own ingress list. Adding a rule to `web` changes only `web`'s nested configuration; there is no need to duplicate an entire resource block.
 
-Trong thực tế, cần thiết kế egress, nguồn truy cập và chính sách bảo mật phù hợp. Không dùng ví dụ CIDR minh họa như một allowlist production nếu chưa được phê duyệt.
+In practice, design appropriate egress, traffic sources, and security policies. Do not use illustrative example CIDRs as a production allowlist unless approved.
 
-## 10. Lặp qua module để chuẩn hóa nhiều thành phần
+## 10. Iterating Over Modules to Standardize Multiple Components
 
-Module cũng hỗ trợ **for_each**. Cách này phù hợp khi một nhóm dịch vụ có cùng cấu trúc nhưng cần triển khai nhiều lần với các input khác nhau.
+Modules also support **for_each**. This approach fits when a set of services shares the same structure but must be deployed multiple times with different inputs.
 
 ~~~hcl
 variable "services" {
@@ -423,22 +423,22 @@ module "service" {
 }
 ~~~
 
-Terraform tạo một module instance cho mỗi service key. Các resource bên trong module được nhân bản theo từng module instance và có địa chỉ state chứa khóa tương ứng. Vì vậy, khóa service cũng cần ổn định và có ý nghĩa.
+Terraform creates one module instance per service key. Resources inside the module are replicated per module instance and have state addresses containing the corresponding key. Therefore, service keys must also be stable and meaningful.
 
-Khi module được lặp, mỗi instance vẫn có thể dùng input khác nhau nhưng dùng cùng source code. Đây là cách giữ một mẫu triển khai nhất quán cho nhiều dịch vụ, đồng thời cho phép thay đổi số lượng dịch vụ bằng dữ liệu đầu vào.
+When a module is iterated, each instance can use different inputs while sharing the same source code. This maintains one consistent deployment pattern for multiple services while letting input data control the number of services.
 
-## 11. Giữ khóa for_each ổn định
+## 11. Keeping for_each Keys Stable
 
-Với for_each, khóa map hoặc phần tử set trở thành một phần địa chỉ của instance trong Terraform state. Ví dụ:
+With `for_each`, map keys or set elements become part of the instance address in Terraform state. For example:
 
 ~~~text
 aws_subnet.this["public_a"]
 aws_subnet.this["private_app_a"]
 ~~~
 
-Nếu đổi khóa **private_app_a** thành **application_private_a**, Terraform có thể xem địa chỉ cũ bị xóa và địa chỉ mới được tạo. Dù CIDR và các thuộc tính khác không đổi, thay đổi khóa vẫn ảnh hưởng đến danh tính state.
+If the key **private_app_a** is changed to **application_private_a**, Terraform may see the old address as deleted and the new address as created. Even though the CIDR and other attributes are unchanged, changing the key affects state identity.
 
-Với Terraform 1.1 trở lên, khi cần đổi khóa nhưng muốn giữ lại đối tượng hiện có, có thể dùng moved block để thông báo cho Terraform về việc chuyển địa chỉ:
+With Terraform 1.1 or later, when you need to rename a key while preserving the existing object, you can use a `moved` block to inform Terraform of the address change:
 
 ~~~hcl
 moved {
@@ -447,13 +447,13 @@ moved {
 }
 ~~~
 
-Mỗi lần đổi khóa cần được review cẩn thận. Moved block phải phản ánh đúng địa chỉ cũ và mới, đồng thời được giữ trong cấu hình đủ lâu để các workspace hoặc môi trường áp dụng thay đổi có thể xử lý việc di chuyển state.
+Every key change must be reviewed carefully. A `moved` block must reflect the exact old and new addresses, and remain in the configuration long enough for workspaces or environments applying the change to process the state move.
 
-Các khóa for_each phải xác định được trước khi Terraform thực hiện thao tác từ xa. Không dùng ID chỉ có sau khi tạo resource làm khóa nếu Terraform chưa thể biết map key ở giai đoạn plan. Cũng không dùng dữ liệu sensitive làm khóa, vì khóa xuất hiện trong địa chỉ resource và có thể được hiển thị trong plan hoặc state.
+`for_each` keys must be determinable before Terraform executes remote operations. Do not use an ID only available after resource creation as a key if Terraform cannot know the map key during the plan phase. Also do not use sensitive data as keys, because keys appear in resource addresses and can be displayed in plans or state.
 
-## 12. Điều kiện tùy chọn và xử lý dữ liệu thiếu
+## 12. Optional Conditions and Handling Missing Data
 
-Một số biến thể có thể không có thuộc tính tùy chọn hoặc không cần sinh nested block. Có thể biểu diễn danh sách rỗng để không tạo block nào:
+Some variants may omit an optional attribute or not need nested blocks generated. You can pass an empty list so zero blocks are created:
 
 ~~~hcl
 variable "vpc_id" {
@@ -487,15 +487,15 @@ resource "aws_security_group" "application" {
 }
 ~~~
 
-Khi danh sách rỗng, dynamic block không sinh ingress block nào. Cách này rõ ràng hơn việc tạo một rule giả chỉ để thỏa mãn cấu trúc lặp.
+When the list is empty, the dynamic block generates no ingress blocks. This is cleaner than creating a dummy rule just to satisfy an iteration construct.
 
-Nếu cần dùng một giá trị dự phòng, có thể chuẩn hóa bằng locals, conditional hoặc các hàm phù hợp. Không nên để nhiều biểu thức xử lý null lặp lại ở từng thuộc tính resource. Hãy quyết định chính sách khi thiếu dữ liệu tại một điểm và đặt tên cho kết quả đã chuẩn hóa.
+If a fallback value is needed, normalize it using locals, conditionals, or appropriate functions. Avoid repeating null-handling expressions across individual resource attributes. Decide the missing-data policy in one place and name the normalized result.
 
-## 13. Kiểm tra dữ liệu đầu vào trước khi nhân bản
+## 13. Validating Input Data Before Replicating
 
-Khi một input tạo ra nhiều tài nguyên, một lỗi dữ liệu có thể ảnh hưởng đến nhiều instance. Nên kiểm tra các điều kiện quan trọng ở biến đầu vào.
+When one input creates multiple resources, a single data error can impact multiple instances. Validate critical conditions on input variables.
 
-Ví dụ xác nhận cổng nằm trong miền hợp lệ:
+Example verifying ports fall within a valid range:
 
 ~~~hcl
 variable "service_ports" {
@@ -512,63 +512,63 @@ variable "service_ports" {
 }
 ~~~
 
-Có thể dùng validation để kiểm tra định dạng, miền giá trị hoặc các quy tắc nghiệp vụ có thể đánh giá từ input. Với quan hệ giữa nhiều thuộc tính, hãy dùng condition dễ đọc và error_message mô tả cách sửa.
+Validation can check formats, value ranges, or business rules evaluable from inputs. For relationships across multiple attributes, use readable conditions and error messages that describe how to fix them.
 
-Ngoài validation, cần kiểm tra:
+In addition to validation, check:
 
-- Các khóa map có duy nhất và ổn định không.
-- CIDR có hợp lệ và không chồng lấn theo yêu cầu mạng không.
-- Tag chung và tag riêng có quy tắc ưu tiên rõ ràng không.
-- Danh sách lặp có thể rỗng hay bắt buộc có phần tử.
-- Các giá trị dùng làm khóa đã biết tại plan chưa.
-- Việc bỏ một phần tử khỏi map có dẫn tới xóa tài nguyên ngoài ý muốn không.
+- Whether map keys are unique and stable.
+- Whether CIDRs are valid and non-overlapping per network requirements.
+- Whether common tags and specific tags have clear precedence rules.
+- Whether the iterated list can be empty or must have elements.
+- Whether values used as keys are already known at plan time.
+- Whether removing an element from a map will lead to unintended resource deletion.
 
-## 14. Giữ cấu hình dễ đọc và tránh trừu tượng hóa quá mức
+## 14. Keeping Configurations Readable and Avoiding Over-Abstraction
 
-Cấu hình động có ích khi các biến thể thực sự cùng một mẫu. Nếu một resource có nhiều ngoại lệ, điều kiện lồng nhau hoặc nhiều nhánh dynamic, người review có thể khó hiểu kết quả cuối cùng.
+Dynamic configuration helps when variants genuinely share one template. If a resource has many exceptions, nested conditionals, or multiple dynamic branches, reviewers may struggle to understand the final outcome.
 
-Một số nguyên tắc tổ chức:
+Some organizational principles:
 
-1. Dùng map of objects khi mỗi biến thể có tên và nhiều thuộc tính.
-2. Đặt tên khóa thể hiện vai trò, ví dụ **public_a**, **private_app_b** hoặc **worker_batch**.
-3. Dùng locals để chuẩn hóa hoặc lọc dữ liệu, không nhồi toàn bộ logic vào một thuộc tính.
-4. Tách module khi một nhóm tài nguyên có giao diện, vòng đời hoặc trách nhiệm riêng.
-5. Dùng dynamic block cho nested block lặp lại theo schema provider; giữ block tĩnh khi số lượng ít và cấu trúc rõ ràng hơn.
-6. Hạn chế conditional lồng nhau; nếu quy tắc có nhiều trường hợp, biểu diễn các trường hợp trong map dữ liệu hoặc locals có tên.
-7. Đọc plan để xác nhận mỗi khóa tạo ra đúng địa chỉ và đúng thuộc tính.
+1. Use a map of objects when each variant has a name and multiple attributes.
+2. Name keys after their role, such as **public_a**, **private_app_b**, or **worker_batch**.
+3. Use locals to normalize or filter data rather than stuffing all logic into a single attribute.
+4. Split modules when a group of resources has its own interface, lifecycle, or responsibility.
+5. Use dynamic blocks for repeatable nested blocks per provider schema; keep static blocks when there are few items and the structure is clearer.
+6. Limit nested conditionals; if a rule has many cases, represent the cases in a data map or named locals.
+7. Read the plan to confirm each key creates the intended address and attributes.
 
-Một cấu hình ngắn hơn không tự động dễ bảo trì hơn. Mục tiêu là làm cho quan hệ giữa dữ liệu đầu vào, instance và hành vi triển khai có thể hiểu được khi review.
+A shorter configuration is not automatically more maintainable. The goal is to make the relationship between input data, instances, and deployment behavior understandable during review.
 
-## 15. Các lỗi thường gặp và cách khắc phục
+## 15. Common Errors and Fixes
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Error | Cause | Fix |
 |---|---|---|
-| Dùng count cho danh sách có danh tính riêng | Index thay đổi khi thêm hoặc sắp xếp phần tử | Dùng map và for_each với khóa ổn định |
-| Khóa for_each chưa biết trong plan | Khóa phụ thuộc vào thuộc tính chỉ có sau apply | Dùng khóa đầu vào ổn định, đã biết trước |
-| Dùng dữ liệu sensitive làm khóa | Khóa xuất hiện trong địa chỉ instance | Dùng định danh không nhạy cảm |
-| Dynamic block không được chấp nhận | Tên block không có trong schema provider | Kiểm tra tài liệu resource và dùng đúng nested block |
-| Nhầm dynamic với resource for_each | Muốn tạo tài nguyên riêng bằng nested block | Dùng resource-level for_each |
-| Đổi khóa làm Terraform đề xuất destroy/create | Địa chỉ instance thay đổi | Giữ khóa ổn định hoặc khai báo moved block đúng |
-| Map thiếu thuộc tính bắt buộc | Kiểu object hoặc dữ liệu đầu vào không đầy đủ | Khai báo type và validation phù hợp |
-| Điều kiện lặp quá phức tạp | Trộn lọc, chuẩn hóa và tạo resource trong cùng biểu thức | Tách thành locals có tên rõ ràng |
-| Bỏ phần tử khỏi map mà không xem plan | Instance tương ứng sẽ bị loại khỏi cấu hình mong muốn | Review thao tác destroy trước khi apply |
-| Dùng dynamic cho cấu trúc không cần lặp | Trừu tượng hóa làm khó đọc | Giữ block tĩnh khi nó đơn giản hơn |
+| Using `count` for a list with distinct identities | Indices shift when elements are added or reordered | Use a map and `for_each` with stable keys |
+| `for_each` keys unknown during plan | Keys depend on attributes only available after apply | Use stable, pre-known input keys |
+| Using sensitive data as keys | Keys appear in instance addresses | Use non-sensitive identifiers |
+| Dynamic block rejected | Block name is not in the provider schema | Check resource documentation and use the right nested block |
+| Confusing `dynamic` with resource `for_each` | Trying to create separate resources via nested blocks | Use resource-level `for_each` |
+| Changing keys causes Terraform to propose destroy/create | Instance address changed | Keep keys stable or declare proper `moved` blocks |
+| Map missing required attribute | Incomplete object type or input data | Declare proper types and validation |
+| Overly complex loop conditions | Mixing filtering, normalization, and resource creation in one expression | Extract into clearly named locals |
+| Removing map element without checking plan | Corresponding instance is removed from desired configuration | Review destroy operations before applying |
+| Using `dynamic` for non-repeating structures | Over-abstraction hurts readability | Keep static blocks when simpler |
 
-## 16. Quy trình kiểm tra cấu hình động
+## 16. Verification Workflow for Dynamic Configurations
 
-Trước khi apply một thay đổi có nhiều biến thể:
+Before applying a change with multiple variants:
 
-1. Kiểm tra kiểu và cấu trúc input map/list/object.
-2. Xác nhận khóa for_each ổn định, không sensitive và biết được trong plan.
-3. Kiểm tra locals và for expressions có tạo đúng tập phần tử mong muốn.
-4. Xác nhận dynamic block sinh đúng nested block theo schema provider.
-5. Chạy **terraform fmt -check** và **terraform validate**.
-6. Chạy **terraform plan** với input của đúng môi trường.
-7. Review địa chỉ resource/module instance, đặc biệt khi thêm, xóa hoặc đổi khóa.
-8. Kiểm tra các thay đổi destroy, replacement và thay đổi chính sách bảo mật.
-9. Chỉ apply khi tập biến thể và tác động vòng đời đã được xác nhận.
+1. Check the type and structure of input maps/lists/objects.
+2. Confirm `for_each` keys are stable, non-sensitive, and known at plan time.
+3. Verify locals and `for` expressions produce the intended set of elements.
+4. Confirm dynamic blocks generate the right nested blocks per the provider schema.
+5. Run **terraform fmt -check** and **terraform validate**.
+6. Run **terraform plan** with the target environment's inputs.
+7. Review resource/module instance addresses, especially when adding, removing, or renaming keys.
+8. Inspect destroy, replacement, and security policy changes.
+9. Apply only once the variant set and lifecycle impacts are confirmed.
 
-Ví dụ lệnh:
+Example commands:
 
 ~~~bash
 terraform fmt -check
@@ -576,10 +576,10 @@ terraform validate
 terraform plan
 ~~~
 
-Plan là nơi kiểm tra kết quả sau khi Terraform mở rộng for_each và dynamic block. Hãy xem cả địa chỉ instance và thuộc tính cuối cùng, thay vì chỉ review phần input map.
+The plan is where you verify results after Terraform expands `for_each` and dynamic blocks. Review both instance addresses and final attributes rather than reviewing only the input map.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Khi số lượng biến thể tài nguyên tăng, map và object giúp mô tả dữ liệu có cấu trúc; locals và for expressions giúp chuẩn hóa hoặc lọc dữ liệu; for_each tạo các resource hoặc module instance có danh tính riêng; dynamic block tạo các nested block lặp lại theo schema provider.
+As the number of resource variants grows, maps and objects help describe structured data; locals and `for` expressions help normalize or filter data; `for_each` creates resource or module instances with distinct identities; dynamic blocks generate repeatable nested blocks per provider schema.
 
-Hãy chọn cơ chế lặp theo đúng cấp cấu hình, giữ khóa for_each ổn định, kiểm tra kiểu dữ liệu và review plan sau khi Terraform mở rộng cấu hình. Cấu trúc động có tên gọi rõ ràng và ranh giới module hợp lý giúp giảm sao chép, duy trì tính nhất quán và giữ thay đổi hạ tầng có thể kiểm soát khi hệ thống phát triển.
+Choose iteration mechanisms at the right configuration level, keep `for_each` keys stable, validate data types, and review plans after Terraform expands the configuration. Dynamic structures with clear naming and sound module boundaries reduce duplication, maintain consistency, and keep infrastructure changes controllable as systems scale.

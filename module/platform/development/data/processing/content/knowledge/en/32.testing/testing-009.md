@@ -1,113 +1,113 @@
-# Kiểm thử lỗi giữa ghi kết quả và xác nhận tiến độ
+# Testing Failures Between Output Writes and Progress Confirmation
 
-Trong một pipeline xử lý dữ liệu, hoàn thành phép biến đổi **chưa có nghĩa là dữ liệu đã được xử lý an toàn**. Sau khi chuẩn hóa, lọc, join hoặc tổng hợp, chương trình còn phải **ghi kết quả xuống nơi lưu trữ** và **xác nhận đã xử lý đến đâu** để lần chạy tiếp theo biết điểm bắt đầu. Nếu tiến trình dừng giữa hai thao tác đó, hệ thống có thể ghi trùng kết quả hoặc bỏ mất dữ liệu.
+In a data processing pipeline, finishing transformations **does not mean the data has been safely processed**. After normalizing, filtering, joining, or aggregating, the program still must **write results to storage** and **confirm how far it has processed** so the next run knows where to resume. If the process stops between those two steps, the system can write duplicate results or lose data.
 
-Bài học thuộc chương **Kiểm thử** của module **DATA_PROCESSING**. Ta sẽ kiểm thử cửa sổ lỗi này trong cả batch và streaming, từ vòng lặp Java Collections/Stream API đến consumer có offset, checkpoint hoặc hệ thống xử lý phân tán. Mục tiêu là chứng minh dữ liệu cuối cùng đúng sau khi lỗi và phục hồi, chứ không chỉ chứng minh một lần chạy không phát sinh exception.
+This lesson belongs to the **Testing** chapter of the **DATA_PROCESSING** module. We test this failure window across both batch and streaming, from Java Collections/Stream API loops to consumers with offsets, checkpoints, or distributed processing systems. The objective is proving final data stays accurate after failures and recovery, not merely proving a clean run raises no exceptions.
 
-## 1. Nhận diện hai thao tác độc lập
+## 1. Identifying the Two Independent Operations
 
-Xét consumer đọc các sự kiện đơn hàng và cập nhật tổng doanh thu:
+Consider a consumer reading order events and updating total revenue:
 
-1. Đọc sự kiện `order-42` ở offset `42`, số tiền `100`.
-2. Kiểm tra, chuẩn hóa và tính toán.
-3. **Ghi kết quả**: cập nhật tổng doanh thu trong database.
-4. **Xác nhận tiến độ**: ghi checkpoint hoặc commit offset để lần sau không đọc lại sự kiện.
+1. Read event `order-42` at offset `42`, amount `100`.
+2. Validate, normalize, and compute.
+3. **Write output**: update total revenue in the database.
+4. **Confirm progress**: write a checkpoint or commit an offset so the next run does not re-read the event.
 
-Trong ví dụ này, giả sử checkpoint riêng lưu **offset cuối cùng đã xử lý thành công**, ban đầu là `41`. Với một consumer Kafka, cần phân biệt: offset commit lên Kafka thường biểu thị **offset kế tiếp sẽ đọc**; sau khi xử lý offset `42`, giá trị commit tương ứng thường là `43`. Hai cách biểu diễn không được hoán đổi trong chương trình.
+In this example, suppose a dedicated checkpoint stores **the last successfully processed offset**, initially `41`. For a Kafka consumer, distinguish carefully: committing an offset to Kafka normally represents **the next offset to read**; after processing offset `42`, the committed value is typically `43`. Never conflate these two representations in code.
 
 ```mermaid
 sequenceDiagram
-    participant S as Nguồn sự kiện
+    participant S as Event source
     participant W as Worker
-    participant D as Kho kết quả
-    participant P as Kho tiến độ
-    S->>W: Sự kiện offset 42
+    participant D as Result store
+    participant P as Progress store
+    S->>W: Event offset 42
     W->>W: validate / transform / aggregate
-    W->>D: Ghi kết quả
-    D-->>W: Xác nhận ghi bền vững
-    Note over W,P: Điểm lỗi cần kiểm thử
-    W->>P: Xác nhận đã xử lý offset 42
-    P-->>W: Xác nhận tiến độ
+    W->>D: Write result
+    D-->>W: Confirm durable write
+    Note over W,P: Failure point to test
+    W->>P: Confirm offset 42 processed
+    P-->>W: Progress confirmed
 ```
 
-Nếu worker chết **sau khi database đã commit kết quả nhưng trước khi checkpoint được commit**, lần khởi động lại vẫn thấy checkpoint `41` và đọc lại offset `42`. Nếu phép ghi cộng dồn được thực hiện lần nữa, tổng doanh thu tăng `200` thay vì `100`.
+If the worker dies **after the database commits the result but before the checkpoint commits**, restarting still sees checkpoint `41` and re-reads offset `42`. If an additive write runs again, total revenue jumps to `200` instead of `100`.
 
-Đảo thứ tự cũng không tự giải quyết vấn đề: nếu **xác nhận offset trước khi ghi kết quả** rồi tiến trình chết, nguồn có thể coi sự kiện đã xử lý trong khi database chưa nhận được gì. Đây là lỗi **mất dữ liệu**.
+Reversing the order does not magically solve the problem: if you **confirm the offset before writing results** and the process crashes, the source considers the event done while the database received nothing. That causes **data loss**.
 
-Điều quan trọng là xác định **ranh giới bền vững (durability boundary)**: một lệnh `write()` trả về, một bản tin được đưa vào hàng đợi, một file được đóng, và một giao dịch database thật sự `COMMIT` thành công có thể mang các mức bảo đảm rất khác nhau. Kiểm thử phải đặt điểm lỗi ở ranh giới **kết quả đã thật sự bền vững** và **tiến độ chưa bền vững**.
+The key is pinpointing the **durability boundary**: a `write()` call returning, a message queued, a file closed, and a database transaction truly `COMMIT`ting can carry vastly different guarantees. Tests must inject faults right at the boundary where **the result is truly durable** while **progress is not yet durable**.
 
-## 2. Xác định hợp đồng xử lý trước khi kiểm thử
+## 2. Define the Processing Contract Before Testing
 
-Không phải mọi pipeline đều có cùng cam kết. Cần ghi rõ ít nhất bốn yếu tố:
+Not every pipeline shares the same guarantee. Explicitly document at least four factors:
 
-| Yếu tố | Câu hỏi thiết kế | Ví dụ |
+| Factor | Design Question | Example |
 |---|---|---|
-| Nguồn có phát lại được không? | Sau khi restart, có thể đọc lại bản ghi chưa xác nhận không? | Kafka partition, file input bất biến, batch có run ID |
-| Kết quả ghi như thế nào? | Là `INSERT`, `UPSERT` theo khóa, cộng dồn, ghi object hay gọi API? | Cộng doanh thu khác với ghi đè theo `eventId` |
-| Tiến độ được giữ ở đâu? | Offset, checkpoint, trạng thái batch, watermark hay số phiên? | Bảng `processing_progress`, Kafka offset commit |
-| Phạm vi tính đúng là gì? | Cần không mất, không trùng hiệu ứng, đúng thứ tự, hay atomic nhiều sink? | Mỗi đơn hàng chỉ cộng doanh thu một lần |
+| Is the source replayable? | After restart, can unconfirmed records be re-read? | Kafka partition, immutable input files, batch with run ID |
+| How are results written? | `INSERT`, keyed `UPSERT`, accumulation, object write, or API call? | Adding revenue differs from overwriting by `eventId` |
+| Where is progress kept? | Offset, checkpoint, batch status, watermark, or session ID? | `processing_progress` table, Kafka offset commit |
+| What is the correctness scope? | Zero loss, zero duplicate effects, ordering, or multi-sink atomicity? | Each order adds revenue only once |
 
-Các thuật ngữ cần phân biệt:
+Terms to distinguish:
 
-- **At-most-once:** có thể bỏ mất sự kiện nếu đã xác nhận trước khi hiệu ứng ghi thành công.
-- **At-least-once:** sự kiện chưa xác nhận sẽ được phát lại; **có thể xử lý và ghi nhiều lần**.
-- **Exactly-once effect:** dù một sự kiện được đọc/xử lý lại, **tác động nghiệp vụ quan sát được ở sink chỉ xuất hiện một lần** trong phạm vi đã xác định. Có thể đạt được bằng giao dịch chung hoặc idempotency/deduplication bền vững; không đồng nghĩa code chỉ chạy một lần.
+- **At-most-once:** events can be dropped if confirmed before write effects succeed.
+- **At-least-once:** unconfirmed events are replayed; **they can be processed and written multiple times**.
+- **Exactly-once effect:** even if an event is re-read/reprocessed, **observable business effects at the sink occur only once** within the defined scope. Achievable via shared transactions or durable idempotency/deduplication; does not mean code executes only once.
 
-Với pipeline có phép `filter`, một sự kiện bị loại có thể không sinh ra dòng kết quả nhưng **vẫn phải được ghi nhận là đã xử lý** theo chính sách checkpoint. Với `join` và tổng hợp theo cửa sổ, dữ liệu đang giữ trong state cũng tham gia vào hợp đồng: khôi phục offset mà không khôi phục state tương ứng có thể tạo kết quả sai.
+In pipelines with `filter`, an excluded event may emit no output row yet **still must be marked processed** per checkpoint policy. With `join` and windowed aggregations, buffered state also participates in the contract: restoring offsets without matching state yields wrong outputs.
 
-### Các bất biến (invariant) phải chứng minh
+### Invariants to Prove
 
-1. **Không mất kết quả:** mọi sự kiện hợp lệ đã được nguồn chấp nhận và thuộc phạm vi xử lý cuối cùng đều có hiệu ứng mong đợi, trừ khi được loại theo quy tắc đã công bố.
-2. **Không nhân đôi hiệu ứng:** phát lại cùng một sự kiện không làm tăng số bản ghi, số tiền hoặc số lần gọi tác vụ không idempotent.
-3. **Tiến độ không đi trước kết quả:** hệ thống không xác nhận một sự kiện khi hiệu ứng bắt buộc của nó chưa được lưu bền vững, trừ khi có giao thức giao dịch bảo đảm cả hai cùng commit.
-4. **Có khả năng phục hồi:** sau lỗi, worker có thể khởi động lại, đọc lại đúng phạm vi cần thiết và tiếp tục tiến lên.
-5. **State nhất quán:** checkpoint, trạng thái phép tổng hợp, watermark và kết quả đã phát tương ứng với cùng một điểm xử lý theo bảo đảm mà hệ thống công bố.
+1. **No lost results:** every valid event accepted by the source and in processing scope eventually produces its expected effect, unless excluded by published rules.
+2. **No duplicated effects:** replaying the same event does not inflate record counts, monetary amounts, or non-idempotent external calls.
+3. **Progress never leads results:** the system does not confirm an event before its required effects are durably persisted, unless an atomic transaction protocol commits both together.
+4. **Recoverable:** after failure, a worker restarts, re-reads the exact required range, and resumes forward progress.
+5. **Consistent state:** checkpoints, aggregation state, watermarks, and emitted outputs align to the same processing point per the system's published guarantees.
 
-## 3. Ma trận tiêm lỗi vào các thời điểm quyết định
+## 3. Fault-Injection Matrix at Critical Moments
 
-Hãy dùng một sự kiện có định danh ổn định `eventId=order-42`, offset `42`, giá trị `100`, checkpoint ban đầu `41` và tổng kết quả ban đầu `0`.
+Use an event with stable identity `eventId=order-42`, offset `42`, value `100`, initial checkpoint `41`, and initial result sum `0`.
 
-| Thời điểm worker gặp lỗi | Trạng thái bền vững khi lỗi | Hành vi khi chạy lại | Điều cần xác nhận |
+| When the Worker Fails | Durable State at Failure | Behavior on Restart | What to Assert |
 |---|---|---|---|
-| **Trước khi ghi** | Chưa có kết quả, tiến độ vẫn `41` | Đọc lại `42` và ghi kết quả | Tổng cuối `100`, tiến độ `42` |
-| **Đang ghi, chưa rõ commit** | Có thể đã commit hoặc rollback | Phải chấp nhận cả hai tình huống | Tổng cuối vẫn `100` |
-| **Sau commit kết quả, trước checkpoint** | Kết quả `100`, tiến độ `41` | Phát lại sự kiện `42` | Không cộng thành `200` |
-| **Đang checkpoint, mất phản hồi xác nhận** | Checkpoint có thể là `41` hoặc `42` | Tiếp tục hoặc phát lại | Không mất, không trùng hiệu ứng |
-| **Sau checkpoint bền vững** | Kết quả `100`, tiến độ `42` | Tiếp tục từ sự kiện sau | Không ghi lại `42` |
-| **Checkpoint trước khi ghi (thiết kế sai)** | Tiến độ `42`, kết quả `0` | Nguồn bỏ qua `42` | Bài kiểm thử phải phát hiện mất `100` |
+| **Before writing** | No result yet, progress still `41` | Re-reads `42` and writes result | Final sum `100`, progress `42` |
+| **Mid-write, commit unknown** | Either committed or rolled back | Must handle both outcomes safely | Final sum still `100` |
+| **After result commit, before checkpoint** | Result `100`, progress `41` | Replays event `42` | Must not add up to `200` |
+| **Mid-checkpoint, confirmation lost** | Checkpoint may be `41` or `42` | Continues or replays | Zero loss, zero duplicate effects |
+| **After durable checkpoint** | Result `100`, progress `42` | Continues from next event | Does not rewrite `42` |
+| **Checkpoint before write (flawed design)** | Progress `42`, result `0` | Source skips `42` | Test must catch lost `100` |
 
-Ma trận này kiểm tra **kết quả bền vững** và **tiến độ bền vững**, không dựa vào số lần hàm Java được gọi. Riêng tình huống mất phản hồi từ sink hoặc checkpoint là trạng thái **không xác định từ góc nhìn worker**: không thể chỉ dùng biến boolean `writeSucceeded` của tiến trình để suy ra điều gì thật sự đã được commit.
+This matrix inspects **durable results** and **durable progress**, never relying on how many times a Java method was invoked. In particular, lost response from a sink or checkpoint store leaves state **indeterminate from the worker's view**: you cannot rely on an in-process boolean `writeSucceeded` to infer what actually committed.
 
-## 4. Mô hình sửa lỗi: idempotency hoặc giao dịch
+## 4. Fix Patterns: Idempotency or Transactions
 
-### 4.1. Ghi idempotent theo định danh ổn định
+### 4.1. Idempotent Writes Using Stable Identifiers
 
-Nếu cùng một sự kiện được phát lại, sink cần nhận diện được đó là **cùng một tác động**. Một khóa như `(pipeline, partition, eventId)` hoặc khóa nghiệp vụ đã được xác định ổn định có thể dùng để chống ghi trùng. Khóa này phải **giữ nguyên sau retry, restart và rebalancing**, không được tạo UUID mới mỗi lần xử lý lại.
+If the same event replays, the sink must recognize it as **the same effect**. A key like `(pipeline, partition, eventId)` or a defined stable business key prevents duplicate writes. This key must **stay identical across retries, restarts, and rebalances**, never generated as a fresh UUID per attempt.
 
-Ví dụ:
+Examples:
 
-- Với output là một bản ghi trạng thái hiện tại, có thể `UPSERT` theo khóa bất biến và phiên bản, kèm quy tắc tránh ghi lùi phiên bản.
-- Với output là **cộng doanh thu**, `UPSERT total = total + amount` tự thân **không idempotent**. Cần bảng đánh dấu sự kiện đã áp dụng, và thao tác đánh dấu + cộng tổng phải nằm trong **cùng một giao dịch**.
-- Với ghi file/object, cần chiến lược tên output xác định, ghi tạm rồi công bố nguyên tử theo khả năng của storage, cùng manifest hoặc commit marker chống công bố trùng.
-- Với API bên ngoài, ưu tiên idempotency key được hệ thống nhận hỗ trợ; nếu API không hỗ trợ, phải xử lý riêng nguy cơ tác động hai lần.
+- When output is a current-state record, `UPSERT` by immutable key and version, with rules blocking version regression.
+- When output **adds revenue**, `UPSERT total = total + amount` is **not idempotent** by itself. You need a marker table of applied events, and marking + summing must run inside **the same transaction**.
+- For file/object writes, use deterministic output naming, write to staging then publish atomically as storage supports, plus manifests or commit markers preventing duplicate publication.
+- For external APIs, prefer idempotency keys supported by the receiver; if unsupported, handle dual-effect risk explicitly.
 
-**Không chỉ ghi bảng `processed_events` rồi cập nhật tổng ở giao dịch khác**: tiến trình có thể chết giữa hai lệnh và để lại trạng thái “đã xử lý” nhưng doanh thu chưa tăng.
+**Never insert into `processed_events` and update totals in two separate transactions**: the process can crash between statements, leaving state “processed” while revenue never increased.
 
-### 4.2. Ghi kết quả và checkpoint trong cùng giao dịch
+### 4.2. Writing Results and Checkpoints in the Same Transaction
 
-Nếu cả kết quả và tiến độ đều nằm trong **một database hỗ trợ giao dịch**, có thể commit chung chúng. Ví dụ minh họa bằng SQL kiểu PostgreSQL:
+If both results and progress live inside **one transactional database**, commit them together. PostgreSQL-style SQL illustration:
 
 ```sql
 BEGIN;
 
--- Khóa hàng tiến độ của đúng job + partition trong giao dịch.
+-- Lock the progress row for the exact job + partition in this transaction.
 SELECT last_offset
 FROM processing_progress
 WHERE job = :job AND partition_id = :partition
 FOR UPDATE;
 
--- Ứng dụng kiểm tra sự kiện chưa được xử lý và thứ tự hợp lệ.
--- Bảng applied_events có UNIQUE(job, event_id).
+-- Application verifies event is unprocessed and order is valid.
+-- Table applied_events has UNIQUE(job, event_id).
 WITH accepted AS (
     INSERT INTO applied_events (job, event_id)
     VALUES (:job, :event_id)
@@ -127,19 +127,19 @@ WHERE job = :job
   AND partition_id = :partition
   AND last_offset = :previous_offset;
 
--- Kiểm tra UPDATE ảnh hưởng đúng 1 hàng; nếu không thì ROLLBACK.
+-- Verify UPDATE affected exactly 1 row; otherwise ROLLBACK.
 COMMIT;
 ```
 
-Giả định: hàng tiến độ đã được khởi tạo; ứng dụng xử lý **có thứ tự trong mỗi partition**, giữ khóa giao dịch đến khi commit và kiểm tra điều kiện `:previous_offset`. Khi bản ghi đã được ghi nhận trong checkpoint, ứng dụng bỏ qua hoặc đối soát trước khi chạy SQL tương ứng. Không giả định offset của một hệ thống nguồn luôn liên tiếp nhau: có thể có khoảng trống giữa các bản ghi được phát cho consumer, vì vậy dùng checkpoint quan sát được thay cho phép trừ offset cứng.
+Assumptions: the progress row is initialized; the app processes **in order within each partition**, holds the transaction lock until commit, and checks `:previous_offset`. When a record is already recorded in the checkpoint, the app skips or reconciles before executing SQL. Do not assume source offsets are always strictly contiguous: gaps can occur between records delivered to consumers, so track observed checkpoints rather than hardcoding offset arithmetic.
 
-Nếu tiến trình chết **trước COMMIT**, cả thay đổi doanh thu lẫn checkpoint rollback. Nếu chết **sau COMMIT**, cả hai bền vững. Nếu broker bên ngoài chưa nhận được xác nhận offset, consumer có thể đọc lại nhưng bảng `applied_events` ngăn cộng trùng và tiến độ trong database cho biết sự kiện đã được áp dụng.
+If the process dies **before COMMIT**, both revenue changes and checkpoint roll back. If it dies **after COMMIT**, both are durable. If the external broker did not receive the offset ack, the consumer may re-read, yet `applied_events` blocks double-counting and the DB progress shows the event already applied.
 
-Giao dịch database **không tự làm cho commit offset ở broker bên ngoài trở thành một phần cùng giao dịch**. Việc đạt hiệu ứng đúng một lần phụ thuộc vào quy tắc phát lại, dedup bền vững và ranh giới sink. Khi có nhiều sink độc lập, có thể cần transactional outbox, idempotent downstream consumer hoặc giao thức điều phối phù hợp; một lệnh `COMMIT` của database không bao phủ mọi side effect bên ngoài.
+A database transaction **does not automatically pull external broker offset commits into the same transaction**. Achieving an exactly-once effect relies on replay rules, durable dedup, and sink boundaries. Across multiple independent sinks, you may need a transactional outbox, idempotent downstream consumers, or a coordination protocol; one DB `COMMIT` does not cover external side effects.
 
-## 5. Kiểm thử Java: mô phỏng crash và replay
+## 5. Java Tests: Simulating Crashes and Replays
 
-Ví dụ sau dùng **Java 17+ và JUnit 5**. Ta mô phỏng hai thành phần lưu bền vững riêng biệt: `FakeSink` chứa tổng doanh thu và tập ID đã áp dụng, `FakeProgress` chứa offset cuối cùng xác nhận. “Khởi động lại” được mô phỏng bằng cách chạy lại hàm xử lý với **cùng hai kho trạng thái**. Đây là unit test của hợp đồng replay; nó **không** chứng minh transaction hoặc độ bền của database thật.
+The following example uses **Java 17+ and JUnit 5**. We simulate two separate durable stores: `FakeSink` holding total revenue and applied IDs, and `FakeProgress` holding the last confirmed offset. “Restarting” is modeled by re-running the processor against **the exact same two stores**. This is a unit test of the replay contract; it **does not** prove real database transactions or durability.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -155,8 +155,8 @@ class WriteThenConfirmTest {
         final Set<String> appliedEventIds = new HashSet<>();
         long totalAmount = 0;
 
-        // Trong fake này, thao tác kiểm tra ID + cộng tổng là nguyên tử.
-        // Production phải dùng transaction/conditional write bền vững.
+        // In this fake, checking ID + summing is atomic.
+        // Production must use durable transactions/conditional writes.
         void applyOnce(Event event) {
             if (appliedEventIds.add(event.eventId())) {
                 totalAmount += event.amount();
@@ -182,7 +182,7 @@ class WriteThenConfirmTest {
             FakeSink sink,
             FakeProgress progress,
             CrashAt crashAt) {
-        // Replay của một sự kiện đã xác nhận thì bỏ qua.
+        // Skip replay of an already confirmed event.
         if (event.offset() <= progress.lastConfirmedOffset) {
             return;
         }
@@ -191,7 +191,7 @@ class WriteThenConfirmTest {
             throw new SimulatedCrash();
         }
 
-        sink.applyOnce(event); // Mô phỏng kết quả đã commit.
+        sink.applyOnce(event); // Simulate committed result.
 
         if (crashAt == CrashAt.AFTER_WRITE_BEFORE_CONFIRM) {
             throw new SimulatedCrash();
@@ -219,11 +219,11 @@ class WriteThenConfirmTest {
             assertThrows(SimulatedCrash.class,
                     () -> process(event, sink, progress, fault));
 
-            // Mô phỏng worker mới đọc lại sự kiện từ nguồn.
+            // Simulate a fresh worker re-reading the event from source.
             process(event, sink, progress, CrashAt.NONE);
 
             assertEquals(100, sink.totalAmount,
-                    "Doanh thu không được mất hoặc cộng trùng: " + fault);
+                    "Revenue must not be lost or double-counted: " + fault);
             assertEquals(Set.of("order-42"), sink.appliedEventIds);
             assertEquals(42, progress.lastConfirmedOffset);
         }
@@ -244,121 +244,121 @@ class WriteThenConfirmTest {
 }
 ```
 
-Các assertion quan trọng là **giá trị tổng** `100`, **tập ID đã áp dụng** chỉ chứa một ID và **offset đã xác nhận** là `42`. Nếu sửa `applyOnce` thành phép cộng vô điều kiện, test với điểm lỗi `AFTER_WRITE_BEFORE_CONFIRM` sẽ thất bại: sau replay tổng thành `200`. Nếu sửa logic thành xác nhận trước rồi mới ghi, điểm lỗi trước write sẽ làm test phát hiện mất kết quả khi chạy lại.
+Critical assertions check **the total value** `100`, **the applied ID set** containing only one ID, and **the confirmed offset** `42`. If `applyOnce` is changed to unconditional addition, the `AFTER_WRITE_BEFORE_CONFIRM` fault test fails because replay leaves total `200`. If the order changes to confirming before writing, the pre-write fault catches the lost revenue on rerun.
 
-Để dùng được mô hình trên ngoài đơn luồng, phải xác định thứ tự xử lý theo partition, tính nguyên tử của phép kiểm tra ID và cập nhật tổng, cách chống hai worker tranh nhau cùng ID, và cách xử lý offset đã xử lý nhưng chưa được ghi vào checkpoint. `HashSet`, `long` và biến trong bộ nhớ **không phải cơ chế bảo đảm bền vững trong production**.
+To extend this model beyond single-threaded tests, define per-partition ordering, atomicity of ID-check and total updates, locking against two workers racing on the same ID, and handling offsets processed before checkpoint persistence. In-memory `HashSet`, `long`, and variables **are not durability mechanisms in production**.
 
-## 6. Nâng cấp từ unit test lên integration test với lỗi thật
+## 6. Upgrading from Unit Tests to Integration Tests with Real Faults
 
-Một unit test bằng exception chỉ mô phỏng quyết định logic. Nó không tái hiện được việc tiến trình bị giết khi database đang commit, bộ đệm chưa flush, transaction timeout, network partition hoặc consumer group rebalancing. Integration test cần một **nguồn phát lại được**, **sink bền vững thật**, **kho checkpoint** và khả năng **khởi động tiến trình mới** sau khi gây lỗi.
+An exception-based unit test only simulates logical decisions. It does not reproduce a process killed mid-database-commit, unflushed buffers, transaction timeouts, network partitions, or consumer group rebalances. Integration tests require a **replayable source**, **real durable sink**, **checkpoint store**, and **spawning a fresh process** after fault injection.
 
-### Quy trình có thể lặp lại
+### Repeatable Workflow
 
-1. **Chuẩn bị dữ liệu:** phát một tập nhỏ có khóa cố định, chẳng hạn sự kiện `A=100`, `B=50`, `C=20`; lưu trước tổng mong đợi `170` và các `eventId` duy nhất.
-2. **Đặt điểm lỗi có điều khiển:** dùng fault hook chạy ngay sau khi sink xác nhận đã commit và ngay trước thao tác checkpoint. Dừng worker đúng một lần tại ranh giới đó; không dùng `Thread.sleep()` để đoán thời điểm.
-3. **Quan sát trạng thái trung gian:** xác nhận sink có kết quả `A` nhưng checkpoint chưa vượt sự kiện `A`. Nếu sink đang trong transaction, kiểm tra trạng thái commit thực tế.
-4. **Khởi động worker mới:** tạo process/consumer mới với bộ nhớ sạch, cùng thông tin nguồn, sink và checkpoint. Cho phép nguồn phát lại `A`.
-5. **Đợi đến điều kiện kết thúc xác định:** toàn bộ tập dữ liệu cần kiểm thử được xử lý và tiến độ đạt mốc kỳ vọng. Dùng polling có thời hạn và điều kiện rõ ràng; không dựa trên một khoảng ngủ tùy ý.
-6. **Đối soát cuối cùng:** kết quả chứa đúng các khóa hoặc tổng mong đợi; không có bản ghi nhân đôi, không có tác động phụ dư thừa, checkpoint hợp lệ; không có lỗi bị nuốt trong log.
-7. **Lặp ở các ranh giới khác:** trước write, sau write, lúc commit, sau checkpoint, khi mất phản hồi, trong retry và khi hai worker cùng thử xử lý.
+1. **Prepare data:** emit a small set with fixed keys, e.g., `A=100`, `B=50`, `C=20`; record expected sum `170` and unique `eventId`s upfront.
+2. **Plant a controlled fault point:** use a fault hook firing right after the sink confirms commit and right before checkpointing. Stop the worker once at that exact boundary; never use `Thread.sleep()` to guess timing.
+3. **Inspect intermediate state:** confirm the sink contains `A` while the checkpoint has not passed `A`. If the sink uses transactions, verify actual commit state.
+4. **Start a fresh worker:** launch a new process/consumer with clean memory sharing the same source, sink, and checkpoint. Let the source replay `A`.
+5. **Wait for a deterministic completion condition:** all test data is processed and progress reaches the target offset. Use bounded polling with explicit conditions rather than arbitrary sleeps.
+6. **Final reconciliation:** output has the exact expected keys/sums, zero duplicates, zero extra side effects, valid checkpoint, and no swallowed errors in logs.
+7. **Repeat at other boundaries:** before write, after write, mid-commit, after checkpoint, on lost ack, during retries, and with two workers racing.
 
-Sơ đồ kiểm thử:
+Test flow diagram:
 
 ```mermaid
 flowchart TD
-    A[Seed dữ liệu có eventId cố định] --> B[Chạy worker]
-    B --> C[Sink commit thành công]
-    C --> D[Tiêm lỗi trước checkpoint]
-    D --> E[Khởi động worker mới]
-    E --> F[Đọc lại từ offset cũ]
-    F --> G[Sink dedup hoặc giao dịch an toàn]
-    G --> H[Checkpoint tiến lên]
-    H --> I{Đối soát kết quả và tiến độ}
-    I -->|Đúng| J[Test pass]
-    I -->|Mất hoặc trùng| K[Test fail]
+    A[Seed data with fixed eventIds] --> B[Run worker]
+    B --> C[Sink commits successfully]
+    C --> D[Inject fault before checkpoint]
+    D --> E[Start new worker]
+    E --> F[Re-read from old offset]
+    F --> G[Idempotent sink or safe transaction]
+    G --> H[Checkpoint advances]
+    H --> I{Reconcile output and progress}
+    I -->|Match| J[Test pass]
+    I -->|Lost or duplicated| K[Test fail]
 ```
 
-Đối với broker có consumer group, cần kiểm tra thực sự rằng partition được gán lại và offset được đọc lại, thay vì test tình cờ dùng cache hoặc trạng thái trong bộ nhớ của worker cũ. Với database, query từ một kết nối khác sau commit để xác minh dữ liệu thật sự đã bền vững và hiển thị.
+For brokers with consumer groups, verify that partitions really reassign and offsets really re-read, rather than accidentally hitting the old worker's cache or memory. For databases, query from a separate connection post-commit to prove durability and visibility.
 
-### Kiểm thử trạng thái “commit thành công nhưng mất phản hồi”
+### Testing “Commit Succeeded Yet Response Lost”
 
-Khi ứng dụng gửi lệnh ghi và kết nối đứt trước khi nhận response, tồn tại **hai kết quả hợp lệ ở phía server**: giao dịch đã commit hoặc chưa commit. Test phải tạo/đối chiếu cả hai trường hợp, rồi cho retry cùng `eventId`.
+When an app sends a write and the connection drops before receiving the response, **two valid server-side outcomes** exist: the transaction committed or it did not. Tests must provoke/verify both branches and then retry with the same `eventId`.
 
-- Nếu commit **chưa** diễn ra, retry phải tạo hiệu ứng một lần.
-- Nếu commit **đã** diễn ra, retry phải nhận diện hiệu ứng cũ và không thực hiện lại.
+- If the commit **did not** occur, retry must apply the effect once.
+- If the commit **did** occur, retry must recognize the prior effect and skip re-applying it.
 
-Chỉ khẳng định “không retry nếu thấy timeout” sẽ làm mất dữ liệu ở nhánh chưa commit. Chỉ “retry rồi cộng tiếp” sẽ làm trùng ở nhánh đã commit.
+Asserting only “do not retry on timeout” loses data on the uncommitted branch. Blindly doing “retry and add again” duplicates data on the committed branch.
 
-## 7. Các tình huống nâng cao theo kiểu pipeline
+## 7. Advanced Scenarios by Pipeline Type
 
-| Kiểu pipeline | Lỗi cần tiêm | Kết quả kiểm thử phải bảo đảm |
+| Pipeline Type | Fault to Inject | What Tests Must Guarantee |
 |---|---|---|
-| **Batch đọc file** | Ghi xong bảng đích nhưng chưa đánh dấu batch hoàn tất | Chạy lại cùng `batchId` không sinh bản xuất trùng; có thể đối soát số dòng |
-| **Stream với offset** | Sink commit xong nhưng broker chưa nhận offset commit | Redelivery không tăng tổng hoặc chèn lại bản ghi |
-| **Stream xử lý theo cửa sổ** | Phát tổng cửa sổ rồi crash trước checkpoint state | Phục hồi không phát tổng hai lần vào sink hoặc dùng khóa kết quả idempotent |
-| **Join hai luồng** | Crash khi một phía state đã cập nhật, output chưa xác nhận | Khôi phục state/offset nhất quán; không bỏ hoặc nhân đôi kết quả join |
-| **Distributed partition** | Worker chết và partition được gán cho worker khác | Chỉ một trạng thái được công bố; tránh ghi cạnh tranh bằng quyền sở hữu/fencing |
-| **Nhiều sink** | Sink A commit, sink B lỗi | Recovery đưa hệ thống về trạng thái nhất quán theo hợp đồng hoặc ghi nhận tác vụ cần bù |
-| **Dead-letter queue** | Ghi bản ghi lỗi vào DLQ rồi chưa checkpoint | Không nhân đôi bản ghi lỗi ngoài chính sách; có ID để khử trùng lặp |
-| **Backpressure** | Sink chậm, bộ đệm đầy, worker restart | Không xác nhận dữ liệu còn nằm trong bộ đệm dễ mất; bộ nhớ không tăng vô hạn |
+| **File-reading batch** | Write target table then crash before marking batch done | Re-running the same `batchId` creates no duplicate exports; row counts reconcile |
+| **Offset-based stream** | Sink commits yet broker misses offset commit | Redelivery does not inflate totals or re-insert records |
+| **Windowed stream** | Emit window sum then crash before state checkpoint | Recovery does not emit the sum twice to sink or uses idempotent result keys |
+| **Two-stream join** | Crash when one side updated state, output unconfirmed | Restores consistent state/offsets; no dropped or doubled join rows |
+| **Distributed partitions** | Worker dies and partition reassigns to another worker | Only one state published; stale writers fenced via ownership/fencing tokens |
+| **Multiple sinks** | Sink A commits, Sink B fails | Recovery brings system to contract-consistent state or logs compensating tasks |
+| **Dead-letter queue** | Write bad record to DLQ then fail before checkpoint | No duplicate DLQ entries beyond policy; stable ID enables deduplication |
+| **Backpressure** | Slow sink, full buffers, worker restart | Never confirm data still sitting in volatile buffers; memory stays bounded |
 
-### Đặc biệt với aggregate, groupBy và join
+### Special Attention to Aggregate, GroupBy, and Join
 
-Kiểm thử “số hàng đầu ra không tăng” thường chưa đủ. Với `Collectors.groupingBy(...)` hoặc phép tổng hợp theo key, một sự kiện phát lại có thể **không tạo thêm hàng nào** nhưng vẫn làm giá trị bên trong hàng tăng sai. Vì vậy, phải assert **giá trị từng nhóm**, tổng số tiền, số phần tử đã tính và các bất biến chéo giữa nguồn và sink.
+Asserting “output row count did not grow” is often insufficient. With `Collectors.groupingBy(...)` or keyed aggregations, a replayed event may **create zero new rows** yet double the value inside an existing row. Therefore, assert **per-group values**, total amounts, item counts, and cross-checks between source and sink.
 
-Trong streaming có state và window, cần thêm các ca:
+In stateful/windowed streaming, add cases for:
 
-- Crash sau khi lưu state trong bộ nhớ nhưng trước snapshot/checkpoint bền vững.
-- Crash sau khi xuất kết quả cửa sổ nhưng trước khi offset/state tương ứng được checkpoint.
-- Sự kiện đến trễ làm sửa kết quả cửa sổ đã phát; output có version hoặc khóa để cập nhật thay vì cộng trùng.
-- Phân vùng xử lý lại sau rebalance; worker cũ tiếp tục ghi muộn cần bị từ chối qua fencing token hoặc cơ chế sở hữu an toàn.
+- Crash after updating in-memory state but before durable snapshot/checkpoint.
+- Crash after emitting window results but before checkpointing corresponding offsets/state.
+- Late event amending an already-emitted window; outputs carry versions or keys to update rather than double-adding.
+- Reprocessed partition after rebalance; zombie writes from the old worker rejected via fencing tokens or safe ownership checks.
 
-Nếu công cụ stream tuyên bố bảo đảm exactly-once ở state nội bộ, vẫn cần kiểm chứng **sink bên ngoài** có tham gia đúng giao thức commit hay có xử lý retry idempotent. Cam kết nội bộ không tự động bao phủ một HTTP API hoặc database khác.
+Even if a streaming engine claims internal state exactly-once, verify whether **external sinks** participate in the commit protocol or handle retries idempotently. Internal guarantees do not automatically cover external HTTP APIs or databases.
 
-## 8. Thiết kế phép đo và tiêu chí pass/fail
+## 8. Designing Metrics and PASS/FAIL Criteria
 
-Không dựa vào `log.info("processed")` để kết luận xử lý thành công. Log có thể được ghi trước khi commit, thiếu sau crash hoặc bị lặp sau retry. Nên kiểm tra trực tiếp trạng thái bền vững.
+Never rely on `log.info("processed")` to judge success. Logs can be written before commit, lost in a crash, or duplicated on retry. Inspect durable state directly.
 
-| Phép đo/khẳng định | Ví dụ đối với `A=100, B=50, C=20` | Lỗi phát hiện |
+| Metric / Assertion | Example for `A=100, B=50, C=20` | Bugs Caught |
 |---|---|---|
-| Số `eventId` có hiệu ứng độc nhất | `3` | Thiếu sự kiện hoặc ghi nhiều bản theo key |
-| Tổng giá trị nghiệp vụ | `170` | Double count dù số hàng không đổi |
-| Tập khóa kết quả | `{A,B,C}` | Bỏ mất hoặc gán nhầm sự kiện |
-| Tiến độ cuối cùng | Đã xác nhận hết tập đầu vào | Kẹt replay hoặc checkpoint đi trước |
-| Khả năng restart | Worker mới hoàn tất trong thời hạn định trước | Không hồi phục hoặc retry vô hạn |
-| Side effect bên ngoài | Mỗi tác vụ có cùng idempotency key chỉ tác động một lần | Gửi email/thanh toán/webhook trùng |
-| Tính nhất quán cửa sổ | Tổng từng window khớp dữ liệu và late-event policy | State/output không khớp checkpoint |
+| Unique `eventId` count with effect | `3` | Dropped events or multiple writes per key |
+| Total business amount | `170` | Double counting even when row counts stay flat |
+| Result key set | `{A,B,C}` | Missing or misassigned events |
+| Final progress | Confirmed through entire input set | Stuck replay or checkpoint running ahead |
+| Restart recovery | Fresh worker finishes within timeout | Unrecoverable crash or infinite retry loop |
+| External side effects | Each task sharing an idempotency key executes at most once | Duplicate emails/payments/webhooks |
+| Window consistency | Per-window sums match data and late-event policy | State/output out of sync with checkpoint |
 
-Khi kiểm thử ngẫu nhiên các điểm crash, nên lưu seed, ID, vị trí lỗi, loại checkpoint và trạng thái cuối để tái hiện được. Tách ba nhóm kết quả: **bài test pass**, **bài test fail do sai bất biến**, và **bài test không kết luận được** vì fault injection chưa đạt đúng ranh giới.
+When randomizing crash points, log the seed, IDs, fault location, checkpoint type, and final state for reproducibility. Separate outcomes into three buckets: **passed**, **failed due to invariant violation**, and **inconclusive** because fault injection missed the intended boundary.
 
-Một bài kiểm thử tốt sẽ **fail** khi ta cố tình thay sink idempotent bằng phép cộng không có dedup, hoặc đổi thứ tự thành xác nhận trước khi ghi. Đây là cách đánh giá rằng test thật sự phát hiện lỗi cần phòng tránh.
+A strong test **fails** if you intentionally swap the idempotent sink for an un-deduplicated addition, or move progress confirmation ahead of writing. That confirms the test genuinely catches the target bug.
 
-## 9. Các lỗi thiết kế kiểm thử thường gặp
+## 9. Common Test Design Mistakes
 
-**Chỉ assert hàm được gọi một lần.** Sau restart, việc xử lý lại là hoàn toàn có thể và đôi khi là hành vi mong đợi. Cần assert **hiệu ứng tại sink**, không phải số lần thực thi.
+**Asserting the function ran only once.** After restarts, reprocessing is completely expected and often required. Assert **effects at the sink**, not execution counts.
 
-**Chỉ dùng exception trong cùng JVM.** Exception giả lập hữu ích ở mức unit test, nhưng chưa xác minh dữ liệu bền vững khi process chết đột ngột. Phải bổ sung integration test có restart thật và trạng thái external được giữ nguyên.
+**Relying solely on in-JVM exceptions.** Simulated exceptions help at the unit level, yet fail to prove durability when a process dies abruptly. Add integration tests with real restarts and persisted external state.
 
-**Nhầm ghi vào buffer với commit.** Kafka producer, database driver hoặc object storage có thể nhận request bất đồng bộ. Điểm lỗi “sau write” chỉ có nghĩa khi đã biết điều kiện nào xác nhận dữ liệu bền vững.
+**Confusing buffer writes with commits.** Kafka producers, DB drivers, or object storage clients often accept writes asynchronously. “After write” only makes sense when you know what confirms durability.
 
-**Tạo lại ID khi replay.** Nếu `eventId` do worker sinh ngẫu nhiên cho từng lần thử, dedup sẽ coi retry là sự kiện mới. Cần ID từ nguồn hoặc khóa xác định ổn định theo bản ghi.
+**Regenerating IDs on replay.** If workers generate a fresh random `eventId` on every attempt, dedup treats retries as brand-new events. Use source-provided IDs or deterministic record keys.
 
-**Kiểm tra mỗi row count.** Aggregate có thể nhân đôi giá trị mà vẫn chỉ có một hàng theo key. Phải kiểm tra cả số lượng, giá trị và các ràng buộc dữ liệu.
+**Checking row counts only.** Aggregations can double values while keeping one row per key. Verify counts, values, and data constraints.
 
-**Nhầm offset đã đọc với offset đã xử lý.** Consumer có thể đọc trước nhiều bản ghi, xử lý song song và nhận kết quả không đúng thứ tự. Không được xác nhận quá một khoảng có bản ghi chưa hoàn tất.
+**Confusing read offset with processed offset.** Consumers can prefetch many records, process concurrently, and finish out of order. Never confirm past the earliest unfinished record.
 
-**Test bỏ qua sink phụ.** Nếu output chính và DLQ/audit/outbox cùng mang ý nghĩa nghiệp vụ, phải xác định side effect nào cần tính đúng một lần, side effect nào được phép phát lại, và cách truy hồi khi commit một phần.
+**Ignoring secondary sinks.** If primary outputs and DLQ/audit/outbox carry business weight, specify which side effects need exactly-once semantics, which permit redelivery, and how partial commits recover.
 
-**Xem crash thành công là test thành công.** Điều kiện cần là **khôi phục sau crash** với kết quả đúng. Một test chỉ kiểm tra worker bị giết đúng lúc mới kiểm thử được cơ chế tiêm lỗi, chưa kiểm thử được data correctness.
+**Treating a successful crash as a passing test.** The real requirement is **recovering after the crash** with accurate outputs. A test only proving the worker died at the right line verifies the fault injector, not data correctness.
 
-## 10. Bài tập áp dụng
+## 10. Hands-On Exercise
 
-Thiết kế pipeline nhận các sự kiện `(eventId, productId, quantity)`, lọc `quantity > 0`, nhóm theo `productId` rồi cập nhật bảng tổng số lượng. Source có thể phát lại bản ghi chưa xác nhận; sink và checkpoint nằm ở hai hệ thống khác nhau.
+Design a pipeline receiving `(eventId, productId, quantity)` events, filtering `quantity > 0`, grouping by `productId`, and updating a total-quantity table. The source can replay unconfirmed records; the sink and checkpoint reside in two separate systems.
 
-1. Tạo dữ liệu `E1=(A, X, 3)`, `E2=(B, X, 2)`, `E3=(C, Y, 4)`. Kết quả mong đợi là `X=5`, `Y=4`.
-2. Tiêm crash sau khi cộng `E2` vào kết quả nhưng trước khi xác nhận tiến độ. Cho chạy lại với cùng ID. Nếu tổng `X=7` thì tìm nguyên nhân và bổ sung dedup bền vững.
-3. Tiêm lỗi trước ghi và sau checkpoint; kiểm tra không mất bản ghi và worker tiếp tục từ đúng offset.
-4. Kiểm tra trường hợp sink commit nhưng phản hồi bị mất: retry có tạo thêm tác động không?
-5. Mở rộng thành cửa sổ 5 phút và hai partition: xác định checkpoint/state nào cần đồng bộ để không phát lại sai tổng.
+1. Create data `E1=(A, X, 3)`, `E2=(B, X, 2)`, `E3=(C, Y, 4)`. Expected outcome is `X=5`, `Y=4`.
+2. Inject a crash after adding `E2` to the result but before confirming progress. Re-run with the same IDs. If `X=7`, diagnose why and add durable deduplication.
+3. Inject faults before writing and after checkpointing; verify zero dropped records and resumption from the proper offset.
+4. Test the case where the sink commits yet the response is lost: does retrying create an extra effect?
+5. Extend to 5-minute windows and two partitions: identify which checkpoints/state must synchronize to prevent wrong sums on replay.
 
-**Tiêu chí hoàn thành:** sau mọi điểm lỗi đã liệt kê, kết quả cuối vẫn là `X=5`, `Y=4`; không mất sự kiện hợp lệ, không cộng trùng và tiến độ được xác nhận chỉ sau khi hiệu ứng cần thiết đã bền vững. Hãy mô tả rõ cơ chế đáp ứng điều đó (transaction chung, dedup idempotent, outbox hoặc sink có bảo đảm tương đương) và bổ sung ít nhất một kiểm thử cố tình làm sai để chứng minh bộ test có khả năng phát hiện lỗi.
+**Completion criteria:** across all listed failure points, final results stay `X=5`, `Y=4`; zero valid events are lost, zero double counts occur, and progress confirms only after required effects are durable. Document the mechanism ensuring this (shared transaction, idempotent dedup, outbox, or equivalent sink guarantees) and add at least one deliberately broken test variant proving the suite catches the bug.

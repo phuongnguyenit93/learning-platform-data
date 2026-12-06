@@ -1,42 +1,42 @@
-# Chỉnh sửa dữ liệu với bước xem lại và nhánh hủy trong Spring Web Flow
+# Data Editing with a Review Step and Cancellation Branch in Spring Web Flow
 
-Một chức năng **chỉnh sửa hồ sơ cá nhân** thường có ba nhu cầu tưởng chừng đơn giản: cho phép nhập thông tin mới, hiển thị bản xem lại trước khi lưu, và cho phép **hủy toàn bộ thay đổi chưa xác nhận**. Nếu cập nhật cơ sở dữ liệu ngay mỗi lần người dùng rời form, nút *Hủy* sẽ không còn đúng nghĩa. Nếu trải logic qua nhiều controller và session attribute tự quản, việc quay lại từ trang xem lại dễ làm mất dữ liệu hoặc vô tình ghi đè thay đổi của một phiên khác.
+A **user profile editing** feature typically has three deceptively simple requirements: allowing new information to be entered, displaying a review summary before saving, and allowing **all unconfirmed changes to be cancelled**. If you update the database every time the user leaves a form, the *Cancel* button loses its true meaning. If you scatter logic across multiple controllers and manually managed session attributes, navigating back from the review page can easily lose data or accidentally overwrite changes from another session.
 
-Trong **Spring Web Flow (SWF)**, có thể biểu diễn hành trình đó bằng các `view-state`, event và transition; giữ **bản nháp chỉnh sửa** trong `flowScope`; dùng `action-state` chỉ để ghi dữ liệu sau khi người dùng xác nhận; và dùng `end-state` riêng cho nhánh hoàn thành hoặc hủy. Đây là bài **Thực hành tổng hợp** kết hợp form binding, validation, quản lý scope/phiên, tích hợp Spring MVC, kiểm thử và phục hồi khi lỗi.
+In **Spring Web Flow (SWF)**, you can express that journey using `view-state`s, events, and transitions; keep the **edit draft** in `flowScope`; use an `action-state` exclusively to persist data after user confirmation; and define separate `end-state`s for completion and cancellation. This **Integrated Practice** exercise combines form binding, validation, scope/session management, Spring MVC integration, testing, and error recovery.
 
-Mục tiêu của bài là tạo một flow có hợp đồng rõ ràng:
+The goal of this exercise is to build a flow with a clear contract:
 
-- **Chỉnh sửa** chỉ thay đổi bản nháp thuộc flow, chưa cập nhật dữ liệu đã lưu.
-- **Xem lại** hiển thị chính những giá trị người dùng vừa nhập, không tự ghi dữ liệu.
-- **Quay lại** cho phép sửa tiếp mà không mất bản nháp.
-- **Hủy** từ màn hình nhập hoặc xem lại sẽ kết thúc flow mà không gọi hành động lưu.
-- **Xác nhận** mới gọi service để kiểm tra lại quyền, phiên bản dữ liệu và ghi giao dịch.
-- **Xung đột hoặc lỗi** được xử lý khác với kết quả hủy chủ động.
+- **Editing** only modifies the flow's draft, without updating persisted data.
+- **Reviewing** displays the exact values the user just entered, without automatically saving data.
+- **Going back** allows further edits without losing the draft.
+- **Cancelling** from either the edit or review screen ends the flow without invoking the save action.
+- **Confirming** invokes the service to re-verify permissions and data version, and then commits the transaction.
+- **Conflicts or errors** are handled distinctly from an intentional cancellation outcome.
 
-## 1. Phân tích yêu cầu và xác định ranh giới dữ liệu
+## 1. Requirements Analysis and Defining Data Boundaries
 
-Ta xây dựng chức năng sửa thông tin liên hệ của **người dùng đã đăng nhập**: họ tên (`fullName`) và số điện thoại (`phoneNumber`). Đây là ví dụ đào tạo; các trường và quy tắc kiểm tra cụ thể có thể điều chỉnh cho ứng dụng thật.
+We build a feature to edit the contact details of a **logged-in user**: full name (`fullName`) and phone number (`phoneNumber`). This is a training example; specific fields and validation rules can be adapted for a real application.
 
-| Trạng thái | Việc người dùng nhìn thấy | Có ghi dữ liệu vào database? |
+| State | What the User Sees | Is Data Written to the Database? |
 |---|---|---|
-| `editProfile` | Form với giá trị ban đầu hoặc bản nháp đã sửa | Không |
-| `reviewProfile` | Bản xem lại những giá trị sẽ được lưu | Không |
-| `saveProfile` | Action xác minh và lưu dữ liệu | **Có, nếu điều kiện hợp lệ** |
-| `conflictProfile` | Thông báo dữ liệu đã thay đổi ở nơi khác | Không ghi đè dữ liệu mới hơn |
-| `completed` | Thông báo cập nhật thành công | Bước lưu đã hoàn thành trước đó |
-| `cancelled` | Thông báo đã hủy | Không lưu bản nháp |
+| `editProfile` | Form with initial values or edited draft | No |
+| `reviewProfile` | Summary of values about to be saved | No |
+| `saveProfile` | Action that validates and saves data | **Yes, if conditions are valid** |
+| `conflictProfile` | Notice that data was modified elsewhere | Does not overwrite newer data |
+| `completed` | Update success message | Save step already completed |
+| `cancelled` | Cancellation notice | Draft is not saved |
 
-**Quy tắc quan trọng nhất:** một lần binding thành công không phải một lần persist. Bản nháp `ProfileDraft` ở `flowScope` phải độc lập với đối tượng entity đang được JPA quản lý. Nếu đưa thẳng managed entity vào flow rồi sửa field, một transaction có thể vô tình flush thay đổi vào DB trước khi người dùng bấm *Xác nhận*.
+**The most important rule:** a successful binding is not a persist operation. The `ProfileDraft` in `flowScope` must be independent of any JPA-managed entity. If you place a managed entity directly into the flow and modify its fields, a transaction could inadvertently flush changes to the DB before the user clicks *Confirm*.
 
-### 1.1. Sơ đồ hành trình
+### 1.1. Journey Diagram
 
 ~~~mermaid
 flowchart TD
-    A["GET /profileEdit: khởi chạy flow"] --> B["on-start: tải ProfileDraft"]
+    A["GET /profileEdit: start flow"] --> B["on-start: load ProfileDraft"]
     B --> C["editProfile (view-state)"]
     C -->|"review: binding/validation OK"| D["reviewProfile (view-state)"]
-    C -->|"validation lỗi"| C
-    C -->|"cancel; không binding"| X(["cancelled (end-state)"])
+    C -->|"validation error"| C
+    C -->|"cancel; skip binding"| X(["cancelled (end-state)"])
     D -->|"back"| C
     D -->|"cancel"| X
     D -->|"confirm"| E["saveProfile (action-state)"]
@@ -46,27 +46,27 @@ flowchart TD
     F -->|"cancel"| X
 ~~~
 
-Flow có thể được mở rộng với nhánh lỗi hạ tầng riêng, nhưng không nên biến mọi exception thành một event nghiệp vụ `invalid` hoặc `conflict`. Nếu hệ thống không biết giao dịch đã commit hay chưa, không tự động gọi lại action lưu.
+The flow can be extended with a dedicated infrastructure error branch, but you should not turn every exception into an `invalid` or `conflict` business event. If the system cannot tell whether a transaction committed, do not automatically re-invoke the save action.
 
-### 1.2. Bảng sự kiện
+### 1.2. Event Table
 
-| State hiện tại | Event | State đích | Điều kiện |
+| Current State | Event | Target State | Condition |
 |---|---|---|---|
-| `editProfile` | `review` | `reviewProfile` | Binding và validation hợp lệ |
-| `editProfile` | `cancel` | `cancelled` | Bỏ qua binding để có thể hủy form đang nhập dở |
-| `reviewProfile` | `back` | `editProfile` | Không thực hiện save |
-| `reviewProfile` | `cancel` | `cancelled` | Không thực hiện save |
-| `reviewProfile` | `confirm` | `saveProfile` | Chỉ phát event; quyền và dữ liệu vẫn phải được service kiểm tra |
-| `saveProfile` | `saved` | `completed` | Service đã commit thành công |
-| `saveProfile` | `invalid` | `editProfile` | Dữ liệu không hợp lệ ở bước kiểm tra cuối |
-| `saveProfile` | `conflict` | `conflictProfile` | Phiên bản dữ liệu trong database đã thay đổi |
-| `conflictProfile` | `cancel` | `cancelled` | Dừng bản nháp cũ, cho phép khởi chạy flow mới từ trang khác |
+| `editProfile` | `review` | `reviewProfile` | Binding and validation succeed |
+| `editProfile` | `cancel` | `cancelled` | Skips binding so partially entered forms can still cancel |
+| `reviewProfile` | `back` | `editProfile` | Does not perform save |
+| `reviewProfile` | `cancel` | `cancelled` | Does not perform save |
+| `reviewProfile` | `confirm` | `saveProfile` | Fires event only; service must still check permissions and data |
+| `saveProfile` | `saved` | `completed` | Service committed successfully |
+| `saveProfile` | `invalid` | `editProfile` | Data invalid at final check |
+| `saveProfile` | `conflict` | `conflictProfile` | Database record version has changed |
+| `conflictProfile` | `cancel` | `cancelled` | Discards stale draft, allowing a fresh flow to start elsewhere |
 
-Trong SWF, `review`, `back`, `cancel` và `confirm` là **event ID** do UI gửi. Trong khi đó `saved`, `invalid` và `conflict` là **outcome event** từ action. Hai nhóm đều có thể dùng thuộc tính `on` của transition, nhưng nguồn phát và ý nghĩa khác nhau.
+In SWF, `review`, `back`, `cancel`, and `confirm` are **event IDs** submitted by the UI. Meanwhile, `saved`, `invalid`, and `conflict` are **outcome events** returned by the action. Both groups can be referenced via a transition's `on` attribute, though their origin and meaning differ.
 
-## 2. Thiết kế model: bản nháp không phải entity đang được quản lý
+## 2. Model Design: Draft Independent of Managed Entities
 
-Tạo DTO chỉ chứa những dữ liệu cần thiết để chỉnh sửa và một phiên bản kiểm soát xung đột. Đoạn Java sau minh họa ý tưởng; các getter/setter là cần thiết để Spring Form binding hoạt động.
+Create a DTO containing only the fields needed for editing plus a version field for conflict detection. The Java snippet below illustrates the idea; getters/setters are required for Spring Form binding to work.
 
 ~~~java
 package com.example.profile;
@@ -79,7 +79,7 @@ public class ProfileDraft implements Serializable {
     private String fullName;
     private String phoneNumber;
 
-    // Server điền khi tải bản nháp; không cho client sửa bằng binding.
+    // Populated by the server when loading the draft; not client-bindable.
     private Long originalVersion;
 
     public ProfileDraft() {
@@ -111,21 +111,21 @@ public class ProfileDraft implements Serializable {
 }
 ~~~
 
-Ở đầu flow, service tạo `ProfileDraft` **bằng cách sao chép** những field cần thiết từ dữ liệu đã lưu của tài khoản đang đăng nhập. Giữ `originalVersion` như dữ liệu do server quản lý để kiểm tra optimistic locking. Không cần đưa `userId` vào form và không tin `ownerId` do client gửi.
+At the start of the flow, the service creates `ProfileDraft` **by copying** the necessary fields from the currently logged-in account's stored record. Keep `originalVersion` as server-managed data for optimistic locking checks. Do not put `userId` into the form and never trust a client-supplied `ownerId`.
 
-Ví dụ giả định có Spring beans:
+The example assumes these Spring beans exist:
 
-| Bean | Hợp đồng |
+| Bean | Contract |
 |---|---|
-| `profileDraftService` | `loadForCurrentUser()` đọc hồ sơ hiện tại và tạo `ProfileDraft` độc lập |
-| `profileSaveAction` | Java Action nhận `RequestContext`, gọi service lưu và trả một outcome rõ ràng |
-| `profileService` | `saveForCurrentUser(ProfileDraft)` xác thực chủ sở hữu, validation, version, transaction |
+| `profileDraftService` | `loadForCurrentUser()` reads the current profile and creates an independent `ProfileDraft` |
+| `profileSaveAction` | Java Action accepting `RequestContext`, calls the save service, and returns an explicit outcome |
+| `profileService` | `saveForCurrentUser(ProfileDraft)` verifies ownership, validation, version, and transaction |
 
-Nếu dùng JPA, tầng service có thể nạp entity mới trong transaction tại thời điểm `confirm`, đối chiếu version và cập nhật các field được phép; không nên giữ entity đang attach trong `flowScope` giữa nhiều HTTP request.
+When using JPA, the service layer can load a fresh entity inside the transaction at `confirm` time, compare versions, and update only allowed fields; avoid keeping an attached entity in `flowScope` across multiple HTTP requests.
 
-## 3. Khai báo flow XML đầy đủ
+## 3. Complete Flow XML Declaration
 
-Đặt định nghĩa flow ở đường dẫn mẫu `/WEB-INF/flows/profile-edit/profile-edit-flow.xml` và đăng ký flow ID `profileEdit`. Đây là ví dụ theo phong cách XML của Spring Web Flow 2; cần dùng phiên bản framework và thư viện web tương thích khi triển khai.
+Place the flow definition at the sample path `/WEB-INF/flows/profile-edit/profile-edit-flow.xml` and register flow ID `profileEdit`. This example uses Spring Web Flow 2 XML style; use compatible framework and web library versions when deploying.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -135,13 +135,13 @@ Nếu dùng JPA, tầng service có thể nạp entity mới trong transaction t
         http://www.springframework.org/schema/webflow
         http://www.springframework.org/schema/webflow/spring-webflow-2.0.xsd">
 
-    <!-- Khởi tạo bản nháp độc lập với entity đang được JPA quản lý. -->
+    <!-- Initialize a draft independent from JPA-managed entities. -->
     <on-start>
         <evaluate expression="profileDraftService.loadForCurrentUser()"
                   result="flowScope.profileDraft" />
     </on-start>
 
-    <!-- Người dùng sửa và chỉ bind hai field được phép thay đổi. -->
+    <!-- User edits and only binds the two allowed properties. -->
     <view-state id="editProfile"
                 view="profile/edit"
                 model="profileDraft">
@@ -156,7 +156,7 @@ Nếu dùng JPA, tầng service có thể nạp entity mới trong transaction t
                     bind="false" validate="false" />
     </view-state>
 
-    <!-- Chỉ hiển thị dữ liệu: không bind lại, không gọi service lưu. -->
+    <!-- Read-only display: no re-binding, no save service call. -->
     <view-state id="reviewProfile" view="profile/review">
         <transition on="back" to="editProfile"
                     bind="false" validate="false" />
@@ -166,7 +166,7 @@ Nếu dùng JPA, tầng service có thể nạp entity mới trong transaction t
                     bind="false" validate="false" />
     </view-state>
 
-    <!-- Chỉ state này được thực hiện thay đổi có hiệu lực lâu dài. -->
+    <!-- Only this state performs durable changes. -->
     <action-state id="saveProfile">
         <evaluate expression="profileSaveAction.execute(flowRequestContext)" />
         <transition on="saved" to="completed" />
@@ -184,109 +184,109 @@ Nếu dùng JPA, tầng service có thể nạp entity mới trong transaction t
 </flow>
 ~~~
 
-Các view ở đây có thể là JSP được resolve thành `/WEB-INF/views/profile/edit.jsp`, `review.jsp`, `conflict.jsp`, `completed.jsp` và `cancelled.jsp` nếu ứng dụng cấu hình `InternalResourceViewResolver` với prefix/suffix phù hợp. Cần có các bean `profileDraftService` và `profileSaveAction` trong context mà flow có thể resolve.
+These views can be JSPs resolved to `/WEB-INF/views/profile/edit.jsp`, `review.jsp`, `conflict.jsp`, `completed.jsp`, and `cancelled.jsp` if the application configures an `InternalResourceViewResolver` with the appropriate prefix/suffix. The beans `profileDraftService` and `profileSaveAction` must be available in the context so the flow can resolve them.
 
-### 3.1. Tại sao dùng `<on-start>` thay cho một entity lưu trong session?
+### 3.1. Why Use `<on-start>` Instead of an Entity Stored in Session?
 
-`<on-start>` chạy khi khởi tạo flow execution và đưa DTO vào `flowScope`. Giá trị này tồn tại qua hai `view-state` trong cùng flow session. Nó **không** tự trở thành dữ liệu đã lưu trong DB; chỉ action `saveProfile` mới chịu trách nhiệm ghi.
+`<on-start>` runs when the flow execution starts and places the DTO into `flowScope`. This value persists across both `view-state`s within the same flow session. It does **not** automatically become persisted database state; only the `saveProfile` action is responsible for writing.
 
-Đây cũng là lý do không nên nạp lại bản nháp từ database **mỗi lần vào `editProfile`**. Nếu người dùng quay lại từ trang review, việc tải mới có thể làm mất các thay đổi chưa lưu. Khi muốn bắt đầu hẳn một lượt sửa mới sau xung đột, nên khởi chạy flow execution mới hoặc có hành động reload được thiết kế riêng.
+This is also why you should not reload the draft from the database **every time `editProfile` is entered**. If the user goes back from the review page, reloading would wipe out their unsaved edits. When starting a completely fresh edit attempt after a conflict, start a new flow execution or provide an explicitly designed reload action.
 
-### 3.2. Tại sao có `<binder>`?
+### 3.2. Why Use `<binder>`?
 
-`<binder>` trong `view-state` giới hạn những thuộc tính được nhận từ request. Ở ví dụ này, chỉ `fullName` và `phoneNumber` được phép binding từ form. Trường `originalVersion` không nằm trong danh sách, do server quản lý.
+`<binder>` inside a `view-state` restricts which properties are accepted from the request. In this example, only `fullName` and `phoneNumber` can be bound from the form. The `originalVersion` field is omitted because it is server-managed.
 
-Giới hạn binding giúp giảm rủi ro **mass assignment**, nhưng vẫn phải có validation và kiểm tra nghiệp vụ trong service. Không nên xem việc không hiển thị field trong HTML là một biện pháp bảo mật: client có thể tự thêm field trong request.
+Restricting binding reduces **mass assignment** risk, though you must still perform validation and business checks in the service. Never treat omitting a field from HTML as a security control: a client can add extra fields to the HTTP request directly.
 
-### 3.3. Khi nào cần validator?
+### 3.3. When Is a Validator Needed?
 
-`validate="true"` yêu cầu thực hiện validation theo cơ chế của SWF, **không tự tạo ra mọi quy tắc kiểm tra**. Dự án cần cấu hình validator tương thích với model, ví dụ quy tắc:
+`validate="true"` triggers validation using SWF's mechanism, **it does not invent validation rules on its own**. The project must configure a validator compatible with the model, for example enforcing:
 
-- `fullName` không rỗng sau khi trim, tối đa 80 ký tự.
-- `phoneNumber` không quá độ dài quy định, chỉ chứa tập ký tự được chấp nhận.
-- Nếu dữ liệu thay đổi theo chính sách sản phẩm, service kiểm tra lại trước khi lưu.
+- `fullName` is non-empty after trimming and at most 80 characters.
+- `phoneNumber` does not exceed the maximum length and contains only accepted characters.
+- If rules depend on product policy, the service re-validates before saving.
 
-Có thể dùng validator của Spring hoặc Bean Validation phù hợp phiên bản/configuration. Với triển khai dùng bean `profileDraftValidator` và convention/hook validation của SWF, cần đối chiếu chữ ký phương thức/cách đăng ký validator chính xác của phiên bản. Không giả định chỉ khai báo `validate="true"` là dữ liệu đã an toàn.
+You can use a Spring validator or Bean Validation matching your version and configuration. For implementations using a `profileDraftValidator` bean and SWF's validation conventions/hooks, verify the exact method signatures and registration requirements for your version. Never assume `validate="true"` alone makes input safe.
 
-## 4. Trang nhập liệu: gửi event xem lại hoặc hủy
+## 4. Input Page: Sending the Review or Cancel Event
 
-Ví dụ JSP dùng Spring Form tags:
+JSP example using Spring Form tags:
 
 ~~~jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h2>Chỉnh sửa thông tin liên hệ</h2>
+<h2>Edit Contact Information</h2>
 
 <form:form method="post"
            action="${flowExecutionUrl}"
            modelAttribute="profileDraft">
 
-    <label for="fullName">Họ và tên</label>
+    <label for="fullName">Full Name</label>
     <form:input path="fullName" id="fullName" />
     <form:errors path="fullName" cssClass="error" />
 
-    <label for="phoneNumber">Số điện thoại</label>
+    <label for="phoneNumber">Phone Number</label>
     <form:input path="phoneNumber" id="phoneNumber" />
     <form:errors path="phoneNumber" cssClass="error" />
 
     <button type="submit" name="_eventId_review">
-        Xem lại
+        Review
     </button>
 
     <button type="submit" name="_eventId_cancel" formnovalidate>
-        Hủy
+        Cancel
     </button>
 </form:form>
 ~~~
 
-`${flowExecutionUrl}` là URL thực thi do SWF cung cấp cho view; URL này giúp request quay lại **đúng flow execution**. Không tự thay bằng đường dẫn cố định `/profileEdit` khi đang tiếp tục flow.
+`${flowExecutionUrl}` is the execution URL provided to the view by SWF; this URL ensures the request returns to **the exact flow execution**. Do not replace it with a static `/profileEdit` path while continuing a flow.
 
-Nút `_eventId_review` phát event `review`. SWF binding hai thuộc tính được cho phép vào `profileDraft` rồi chạy validation. Nếu dữ liệu không hợp lệ, giữ người dùng ở view nhập và hiển thị thông báo lỗi.
+The `_eventId_review` button emits the `review` event. SWF binds the two allowed properties onto `profileDraft` and runs validation. If the data is invalid, it keeps the user on the input view and displays error messages.
 
-Nút `_eventId_cancel` phát event `cancel`; transition khai báo `bind="false"` và `validate="false"` để người dùng có thể hủy ngay cả khi vừa xóa hết họ tên hoặc nhập giá trị chưa hợp lệ. `formnovalidate` chỉ giúp bỏ qua **HTML5 browser validation** ở phía client, không thay thế cấu hình server-side ở transition.
+The `_eventId_cancel` button emits the `cancel` event; its transition sets `bind="false"` and `validate="false"` so the user can cancel even if they just cleared their full name or entered invalid values. `formnovalidate` only bypasses **HTML5 browser validation** on the client; it does not replace server-side transition configuration.
 
-Nếu ứng dụng dùng Spring Security CSRF protection, phải thêm CSRF token hợp lệ vào POST theo cơ chế đang cấu hình; biểu mẫu trên tập trung minh họa SWF form binding/event.
+If your application uses Spring Security CSRF protection, include a valid CSRF token in POST requests per your configuration; the form above focuses on demonstrating SWF form binding and events.
 
-## 5. Trang xem lại: không cho phép cập nhật ngầm
+## 5. Review Page: Disallowing Implicit Updates
 
-Ở state `reviewProfile`, giao diện hiển thị giá trị đang nằm trong `flowScope.profileDraft`, tức bản nháp vừa được binding thành công. Ví dụ JSP dùng JSTL để escape dữ liệu khi render:
+In the `reviewProfile` state, the UI displays the values currently stored in `flowScope.profileDraft`, i.e., the draft that just passed binding. JSP example using JSTL to escape values during rendering:
 
 ~~~jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 
-<h2>Xem lại trước khi lưu</h2>
+<h2>Review Before Saving</h2>
 
-<p>Họ và tên: <c:out value="${profileDraft.fullName}" /></p>
-<p>Số điện thoại: <c:out value="${profileDraft.phoneNumber}" /></p>
+<p>Full Name: <c:out value="${profileDraft.fullName}" /></p>
+<p>Phone Number: <c:out value="${profileDraft.phoneNumber}" /></p>
 
 <form method="post" action="${flowExecutionUrl}">
-    <button type="submit" name="_eventId_back">Sửa tiếp</button>
-    <button type="submit" name="_eventId_confirm">Xác nhận lưu</button>
-    <button type="submit" name="_eventId_cancel">Hủy thay đổi</button>
+    <button type="submit" name="_eventId_back">Keep Editing</button>
+    <button type="submit" name="_eventId_confirm">Confirm Save</button>
+    <button type="submit" name="_eventId_cancel">Cancel Changes</button>
 </form>
 ~~~
 
-Trong JSP thực, `${profileDraft.fullName}` và `${profileDraft.phoneNumber}` là các EL expression đọc từ model `profileDraft`, còn `${flowExecutionUrl}` là URL execution do SWF render. `<c:out>` escape nội dung HTML nhằm giảm nguy cơ dữ liệu người dùng bị chèn thành mã khi hiển thị. Nếu dùng công nghệ view khác (Thymeleaf), phải dùng cách escaping tương ứng.
+In a real JSP, `${profileDraft.fullName}` and `${profileDraft.phoneNumber}` are EL expressions reading from `profileDraft`, and `${flowExecutionUrl}` is the execution URL rendered by SWF. `<c:out>` escapes HTML output to reduce the risk of user data executing as markup/script when rendered. If using another view technology (such as Thymeleaf), apply its corresponding escaping mechanism.
 
-Để trang review không tự làm thay đổi model khi người dùng bấm nút, cả ba transition đã đặt `bind="false"`. Điều này còn ngăn một client tự gửi trường `fullName` mới trực tiếp ở request `confirm` nhằm lách bước xem lại. Tuy nhiên, **service vẫn phải kiểm tra lại** dữ liệu và quyền khi xử lý xác nhận.
+To prevent the review page from mutating the model when the user clicks a button, all three transitions set `bind="false"`. This also stops a client from submitting a new `fullName` field directly inside the `confirm` request to bypass the review step. Nonetheless, **the service must still re-validate** data and permissions when handling confirmation.
 
-### 5.1. Bấm Quay lại không làm mất giá trị
+### 5.1. Clicking Back Preserves Values
 
-Khi `reviewProfile` phát event `back`, flow chuyển về `editProfile` với cùng `profileDraft` trong `flowScope`. Spring Form render những field từ model hiện tại; không cần copy dữ liệu giữa controller hoặc đọc lại từ database.
+When `reviewProfile` emits the `back` event, the flow transitions back to `editProfile` with the same `profileDraft` in `flowScope`. Spring Form renders the fields from the current model; there is no need to copy data between controllers or re-read from the database.
 
-Nếu muốn một nút *Khôi phục giá trị ban đầu*, đó là **một event và quy tắc riêng**, ví dụ dịch vụ tải lại dữ liệu trong một action có kiểm soát. Không đánh đồng nút *Quay lại* với *Khôi phục* hoặc *Hủy*.
+If you want a *Restore Original Values* button, that is **a separate event and rule**, such as a service action reloading data in a controlled manner. Do not conflate *Back* with *Restore* or *Cancel*.
 
-### 5.2. Bấm Hủy khác bấm Quay lại
+### 5.2. Cancel Differs from Back
 
-- **Quay lại (`back`):** giữ execution đang hoạt động, giữ bản nháp, cho phép chỉnh tiếp.
-- **Hủy (`cancel`):** đi tới `end-state cancelled`, kết thúc bản nháp của lượt chỉnh sửa này.
-- **Xác nhận (`confirm`):** đi tới action lưu; chỉ thành công khi service trả outcome xác định.
+- **Back (`back`):** keeps the execution active, retains the draft, and allows continued editing.
+- **Cancel (`cancel`):** transitions to `end-state cancelled`, discarding this edit session's draft.
+- **Confirm (`confirm`):** transitions to the save action; succeeds only when the service returns a definite outcome.
 
-Trang `cancelled` chỉ nên thông báo đã bỏ bản nháp chưa lưu. Nếu trước đó đã có thao tác nghiệp vụ ghi thành công trong một bước khác, kết thúc flow không có khả năng **rollback** thao tác đó. Chính vì vậy thiết kế này cố ý không có bất kỳ bước ghi dữ liệu nào trước `confirm`.
+The `cancelled` page should only report that the unsaved draft was discarded. If a business write had already committed in an earlier step, ending the flow cannot **roll back** that operation. That is why this design intentionally performs no data writes before `confirm`.
 
-## 6. Action lưu: kiểm tra quyền và xung đột trước khi commit
+## 6. Save Action: Checking Permissions and Conflicts Before Commit
 
-Ở bước cuối, action Java đọc `ProfileDraft` từ flow scope rồi gọi service. Service phải làm việc với **người dùng hiện đang được xác thực**, không suy quyền từ hidden field của form.
+At the final step, the Java action reads `ProfileDraft` from flow scope and calls the service. The service must operate on the **currently authenticated user**, never inferring authorization from a hidden form field.
 
 ~~~java
 package com.example.profile;
@@ -310,7 +310,7 @@ public final class ProfileSaveAction implements Action {
 
         if (draft == null) {
             context.getFlashScope().put(
-                "profileError", "Không tìm thấy bản nháp cần lưu.");
+                "profileError", "Draft to save was not found.");
             return new Event(this, "invalid");
         }
 
@@ -324,46 +324,46 @@ public final class ProfileSaveAction implements Action {
                 return new Event(this, "conflict");
             case INVALID:
                 context.getFlashScope().put(
-                    "profileError", "Dữ liệu không còn hợp lệ.");
+                    "profileError", "Data is no longer valid.");
                 return new Event(this, "invalid");
             default:
                 throw new IllegalStateException(
-                    "Kết quả lưu hồ sơ không được hỗ trợ.");
+                    "Unsupported profile save outcome.");
         }
     }
 }
 ~~~
 
-`ProfileService` và enum `ProfileSaveOutcome` (gồm `SAVED`, `CONFLICT` và `INVALID`) là thành phần do ứng dụng định nghĩa. Ví dụ minh họa cách **chuẩn hóa kết quả nghiệp vụ**, không mô tả toàn bộ lớp service/repository của hệ thống thực.
+`ProfileService` and the `ProfileSaveOutcome` enum (containing `SAVED`, `CONFLICT`, and `INVALID`) are application-defined components. The example illustrates how to **normalize business outcomes**, rather than depicting the full service/repository layers of a production system.
 
-Tầng service phải thực hiện tối thiểu:
+The service layer must perform at minimum:
 
-1. Lấy danh tính tài khoản hiện tại từ ngữ cảnh bảo mật đáng tin cậy.
-2. Kiểm tra người đó có quyền cập nhật hồ sơ mục tiêu.
-3. Validate lại `ProfileDraft` ở thời điểm lưu.
-4. Đọc dữ liệu đã lưu trong transaction và so sánh `originalVersion` với phiên bản hiện tại (hoặc cơ chế optimistic locking tương đương).
-5. Chỉ cập nhật `fullName`, `phoneNumber` và những field được phép; commit nhất quán.
-6. Trả outcome `SAVED` khi **đã biết** thao tác thành công; trả `CONFLICT` hoặc `INVALID` khi kết quả tương ứng được xác định chắc chắn.
+1. Obtain the current account identity from a trusted security context.
+2. Verify that the user has permission to update the target profile.
+3. Re-validate `ProfileDraft` at save time.
+4. Read the persisted record inside a transaction and compare `originalVersion` against the current version (or use an equivalent optimistic locking mechanism).
+5. Update only `fullName`, `phoneNumber`, and permitted fields; commit consistently.
+6. Return `SAVED` when the operation is **known** to have succeeded; return `CONFLICT` or `INVALID` when the corresponding condition is definitively established.
 
-Một lỗi hệ thống, timeout hoặc exception trong service **không tự biến thành** outcome `invalid` hay `conflict`. Cần cơ chế exception handling riêng; nếu chưa biết việc ghi đã hoàn tất hay chưa, không tự động gửi lại action lưu mà không có giải pháp idempotency hoặc xác minh trạng thái từ nguồn tin cậy.
+A system error, timeout, or service exception **does not automatically become** an `invalid` or `conflict` outcome. Dedicated exception handling is required; if it is unknown whether the write completed, never blindly retry the save action without idempotency or status verification from a trusted source.
 
-### 6.1. Optimistic locking giữ dữ liệu mới hơn không bị ghi đè
+### 6.1. Optimistic Locking Prevents Overwriting Newer Data
 
-Giả sử phiên bản ban đầu là `7`. Người dùng A mở flow và giữ `originalVersion=7`, sau đó người dùng B/cửa sổ khác sửa hồ sơ làm bản ghi lên phiên bản `8`. Khi A xác nhận, service cần phát hiện bản nháp từ phiên bản `7` đã cũ và trả `CONFLICT` thay vì ghi đè mất thay đổi mới.
+Suppose the initial version is `7`. User A opens the flow and holds `originalVersion=7`, then user B/another window updates the profile, advancing the record to version `8`. When A confirms, the service must detect that the draft based on version `7` is stale and return `CONFLICT` instead of overwriting newer changes.
 
-Màn hình `conflictProfile` giải thích rằng dữ liệu đã thay đổi và đề nghị người dùng kết thúc lượt sửa cũ, mở lại chức năng chỉnh sửa để tải dữ liệu mới. Không nên cho phép xác nhận lại vô hạn một bản nháp đã xung đột mà không có thao tác hòa giải hoặc reload rõ ràng.
+The `conflictProfile` screen explains that the data changed elsewhere and advises the user to end the stale edit session and reopen the edit feature to load fresh data. Never allow infinite blind re-confirmations of a conflicted draft without an explicit reconciliation or reload step.
 
-### 6.2. Hủy không phải rollback một transaction đã commit
+### 6.2. Cancelling Is Not Rolling Back a Committed Transaction
 
-Vì chưa gọi `profileService.saveForCurrentUser(...)`, nhánh `cancelled` chỉ kết thúc flow execution; **không cần một lệnh database rollback** để bỏ bản nháp nằm trong flow scope.
+Because `profileService.saveForCurrentUser(...)` was never called, the `cancelled` branch simply terminates the flow execution; **no database rollback command is needed** to discard a draft living in flow scope.
 
-Ngược lại, nếu thiết kế sai và ghi DB ngay ở `transition on="review"`, thì hành vi `cancel` sau đó sẽ không tự hoàn tác. Transaction thường chỉ bao quanh một thao tác server-side, không thể kéo dài an toàn xuyên qua nhiều lượt người dùng chờ ở trang review.
+Conversely, if poorly designed so the DB is updated on `transition on="review"`, a subsequent `cancel` will not automatically undo it. Transactions normally wrap a single server-side operation and cannot safely stay open while a user pauses on a review page.
 
-## 7. Đăng ký flow trong ứng dụng Spring MVC
+## 7. Registering the Flow in a Spring MVC Application
 
-Ứng dụng Spring MVC sử dụng `DispatcherServlet` tiếp nhận request. Khi tích hợp SWF, `FlowHandlerMapping` tìm flow phù hợp theo path, `FlowHandlerAdapter` chuyển yêu cầu đến `FlowExecutor` và engine quản lý state/transition/flow session.
+A Spring MVC application uses `DispatcherServlet` to receive requests. When integrating SWF, `FlowHandlerMapping` resolves the matching flow by path, `FlowHandlerAdapter` dispatches the request to `FlowExecutor`, and the engine manages states, transitions, and flow sessions.
 
-Ví dụ cấu hình XML rút gọn (nằm trong context MVC/Web Flow đã có namespace tương ứng):
+Abbreviated XML configuration example (placed inside an MVC/Web Flow context with the proper namespaces):
 
 ~~~xml
 <webflow:flow-registry id="flowRegistry"
@@ -383,9 +383,9 @@ Ví dụ cấu hình XML rút gọn (nằm trong context MVC/Web Flow đã có n
 </bean>
 ~~~
 
-Đoạn cấu hình là **phần trích**, giả định `flowBuilderServices`, view factory, `ViewResolver` và servlet mapping đã được khai báo. Đường dẫn trình duyệt minh họa `GET /profileEdit` chỉ đúng khi context path/servlet mapping/handler mapping tương ứng.
+This snippet is an **excerpt**, assuming `flowBuilderServices`, the view factory, `ViewResolver`, and servlet mappings are already declared. The illustrative browser path `GET /profileEdit` only matches when the context path, servlet mapping, and handler mapping align.
 
-Ví dụ một form POST tiếp tục:
+Example of a continuation POST form request:
 
 ~~~http
 POST /profileEdit?execution=e1s1 HTTP/1.1
@@ -394,79 +394,79 @@ Content-Type: application/x-www-form-urlencoded
 _eventId_review=&fullName=Nguyen+An&phoneNumber=0900000000
 ~~~
 
-`e1s1` là khóa execution ví dụ; phải dùng URL thật do SWF render thay vì dựng khóa cố định. Nút `review` có nhiệm vụ rời form sau binding/validation. Không cần viết một `@Controller` riêng cho từng state `editProfile` hay `reviewProfile`.
+`e1s1` is an example execution key; always use the actual URL rendered by SWF instead of constructing hardcoded keys. The `review` button transitions away from the form after binding and validation. There is no need to write separate `@Controller` methods for `editProfile` or `reviewProfile`.
 
-### 7.1. Bảo vệ request, state và service
+### 7.1. Protecting Requests, States, and Services
 
-Nếu chỉnh sửa hồ sơ chỉ dành cho người đã đăng nhập, Spring Security phải bảo vệ **cả GET khởi chạy và POST tiếp tục** của flow URL. Bật CSRF protection với form POST. Một người dùng có thể tự gửi `_eventId_confirm` hoặc thử URL execution cũ, nên không coi việc một nút bị ẩn trên UI là rào chắn quyền truy cập.
+If profile editing is restricted to authenticated users, Spring Security must protect **both the initial GET and continuation POST** requests of the flow URL. Enable CSRF protection for POST forms. A user can manually submit `_eventId_confirm` or probe an old execution URL, so never treat a hidden UI button as an access control barrier.
 
-Service luôn xác minh lại danh tính và quyền tại lúc ghi. Nếu người dùng đăng xuất hoặc thay tài khoản khi flow vẫn đang mở, thao tác xác nhận phải bị từ chối hoặc đi theo chính sách phục hồi an toàn.
+The service must always re-verify identity and permissions at write time. If the user logs out or switches accounts while the flow is still open, the confirm operation must be rejected or follow a safe recovery policy.
 
-## 8. Kiểm thử end-to-end theo từng nhánh
+## 8. End-to-End Branch Testing
 
-Có thể kết hợp công cụ kiểm thử flow của Spring Web Flow với `MockMvc`/tích hợp Servlet của Spring MVC. Cần giữ cookie/session và dùng **execution URL thực tế** giữa các request nếu kiểm thử HTTP.
+You can combine Spring Web Flow's flow testing tools with `MockMvc` or Spring MVC Servlet integration tests. Preserve cookies/session and pass the **actual execution URL** between requests when running HTTP tests.
 
-| Trường hợp | Thao tác thử | State hoặc kết quả kỳ vọng |
+| Case | Test Action | Expected State or Outcome |
 |---|---|---|
-| Khởi chạy | `GET /profileEdit` | `editProfile` có dữ liệu gốc từ server |
-| Nhập hợp lệ | Sửa họ tên, bấm `review` | `reviewProfile` hiển thị giá trị mới |
-| Nhập không hợp lệ | Họ tên rỗng, bấm `review` | Vẫn `editProfile`, hiển thị lỗi validation |
-| Quay lại | Từ `reviewProfile` bấm `back` | `editProfile` còn bản nháp đã nhập |
-| Sửa sau khi quay lại | Bấm `back`, đổi số điện thoại, `review` | Review hiển thị giá trị được sửa mới |
-| Hủy khi form lỗi | Nhập form sai, bấm `cancel` | `cancelled`; không gọi save |
-| Hủy từ review | Review rồi bấm `cancel` | `cancelled`; database giữ dữ liệu cũ |
-| Xác nhận thành công | Review rồi bấm `confirm` | `completed`; dữ liệu mới được persist đúng một lần |
-| Client giả mạo field | Gửi thêm `originalVersion` hoặc `isAdmin` | Không bind những field ngoài allowlist |
-| Gửi trực tiếp confirm tại edit | POST `_eventId_confirm` khi còn ở `editProfile` | Không thực hiện save qua transition không được khai báo |
-| Xung đột phiên bản | Bản ghi bị cập nhật trước `confirm` | `conflictProfile`; không ghi đè |
-| Dữ liệu mất hiệu lực | Service trả `INVALID` | Quay lại `editProfile` và có thông báo phù hợp |
-| Hai tab một execution | Sao chép URL execution rồi gửi event khác nhau | Xử lý snapshot/request cũ theo policy repository |
-| Hai execution cùng người dùng | Mở hai flow rồi sửa cùng hồ sơ | Service chống lost update bằng version |
-| Session hết hạn | POST bằng URL execution đã cũ | Có xử lý phục hồi; không tự gọi save |
-| Submit lặp | Gửi `confirm` hai lần | Không tạo hai thao tác ghi ngoài chủ đích |
+| Startup | `GET /profileEdit` | `editProfile` populated with original server data |
+| Valid input | Edit full name, click `review` | `reviewProfile` displays new value |
+| Invalid input | Empty full name, click `review` | Remains in `editProfile`, displays validation error |
+| Go back | From `reviewProfile`, click `back` | `editProfile` retains entered draft |
+| Edit after back | Click `back`, change phone number, `review` | Review displays newly edited value |
+| Cancel on invalid form | Enter invalid form, click `cancel` | `cancelled`; save not called |
+| Cancel from review | Review then click `cancel` | `cancelled`; database retains old data |
+| Confirm succeeds | Review then click `confirm` | `completed`; new data persisted exactly once |
+| Client spoofs fields | Submit extra `originalVersion` or `isAdmin` | Fields outside allowlist are not bound |
+| Send confirm directly from edit | POST `_eventId_confirm` while in `editProfile` | Save is not executed via undeclared transition |
+| Version conflict | Record updated prior to `confirm` | `conflictProfile`; no overwrite |
+| Invalidated data | Service returns `INVALID` | Returns to `editProfile` with appropriate message |
+| Two tabs sharing execution | Copy execution URL and send different events | Old snapshot/request handled per repository policy |
+| Two executions for same user | Open two flows editing the same profile | Service prevents lost updates via version check |
+| Session expired | POST using stale execution URL | Handled with recovery; save not triggered |
+| Duplicate submit | Send `confirm` twice | Does not perform two unintended writes |
 
-### 8.1. Test “Hủy không gọi save” là quan trọng nhất
+### 8.1. Testing "Cancel Does Not Call Save" Is Critical
 
-Dùng fake/mock `ProfileService` trong kiểm thử flow:
+Using a fake/mock `ProfileService` in a flow test:
 
-1. Khởi chạy flow; tạo bản nháp từ dữ liệu ban đầu.
-2. Gửi `review` với dữ liệu hợp lệ.
-3. Gửi `cancel` tại `reviewProfile`.
-4. Xác nhận state cuối là `cancelled`.
-5. Xác nhận `saveForCurrentUser(...)` **không hề được gọi** và dữ liệu gốc trong repository không đổi.
+1. Start the flow; initialize the draft from original data.
+2. Submit `review` with valid data.
+3. Submit `cancel` at `reviewProfile`.
+4. Assert the final state is `cancelled`.
+5. Assert `saveForCurrentUser(...)` **was never called** and original repository data is unchanged.
 
-Lặp lại với nút hủy trực tiếp ở `editProfile` sau khi form bị nhập sai: nhờ `bind="false"`, flow phải vẫn cho phép hủy mà không bị chặn bởi validator.
+Repeat with the cancel button directly from `editProfile` after invalid input is entered: thanks to `bind="false"`, the flow must still permit cancellation without being blocked by the validator.
 
-### 8.2. Test “Quay lại giữ dữ liệu” và “Xác nhận chỉ lưu một lần”
+### 8.2. Testing "Back Preserves Data" and "Confirm Saves Only Once"
 
-Ở đường thành công, so sánh giá trị của `ProfileDraft` sau `review` với dữ liệu được gửi lúc `confirm`; xác minh trang review không binding thêm field, action lưu được gọi tại đúng state và dữ liệu DB chỉ đổi sau khi xác nhận.
+On the happy path, compare `ProfileDraft` values after `review` with the data received at `confirm`; verify the review page binds no additional fields, the save action executes only in the target state, and database records change only after confirmation.
 
-Không chỉ test HTTP 200. Nếu dùng `MockMvcBuilders.standaloneSetup(...)` với controller thuần, kiểm thử đó **không tự tạo** `FlowHandlerMapping`/`FlowExecutor` để thực thi Web Flow. Với integration test, cần application context cấu hình SWF thật.
+Do not stop at testing HTTP 200. If you use `MockMvcBuilders.standaloneSetup(...)` with plain controllers, that test setup **does not initialize** `FlowHandlerMapping`/`FlowExecutor` to execute Web Flow. For integration tests, use an application context with real SWF configuration.
 
-## 9. Các lỗi tích hợp thường gặp
+## 9. Common Integration Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Bấm Hủy nhưng validator vẫn báo lỗi | Transition chưa bỏ binding/validation hoặc browser validation chặn | `bind="false"`, `validate="false"`, `formnovalidate` |
-| Quay lại bị mất dữ liệu | Model được tạo lại mỗi lần vào view hoặc chỉ ở request scope | Khởi tạo một lần và giữ trong `flowScope` |
-| Dữ liệu DB đổi trước khi xác nhận | Dùng managed entity trong flow hoặc gọi save lúc review | DTO tách biệt, chỉ commit ở `saveProfile` |
-| Review hiển thị dữ liệu cũ | Form binding sai model/field, validation thất bại | Kiểm tra `model`, `binder`, view resolver |
-| Gửi confirm làm sửa field mới | Review cho binding ngoài ý muốn | `bind="false"` trên transition review và service validate |
-| Cập nhật mất thay đổi từ tab khác | Không dùng version/concurrency control | Optimistic locking hoặc cơ chế hòa giải |
-| Flow lưu hai lần | Replay event, timeout không rõ trạng thái commit | Idempotency / version, không retry mù |
-| Xác nhận không được phân quyền đúng | Tin ID từ form hoặc chỉ chặn đường dẫn đầu | Bảo vệ URL và kiểm tra lại service |
-| 404 tại đường dẫn flow | Chưa đăng ký flow ID hoặc mapping servlet sai | Kiểm tra `FlowHandlerMapping`, registry và context path |
-| POST tiếp tục bị lỗi | Execution key cũ, session timeout, CSRF thiếu | Dùng `flowExecutionUrl`, token CSRF và phục hồi hợp lý |
-| Service ném exception nhưng không vào nhánh `invalid` | Exception không phải outcome event | Có error handling riêng, không giả định `else` |
+| Clicking Cancel still triggers validation errors | Transition doesn't skip binding/validation or browser validation blocks it | `bind="false"`, `validate="false"`, `formnovalidate` |
+| Going back loses entered data | Model recreated on every view entry or stored only in request scope | Initialize once and store in `flowScope` |
+| Database changes before confirm | Managed entity stored in flow or save called during review | Use detached DTO, commit only in `saveProfile` |
+| Review displays stale data | Wrong form model/field binding or validation failed | Check `model`, `binder`, view resolver |
+| Confirm mutates unexpected fields | Review permits unintended binding | `bind="false"` on review transitions and service validation |
+| Update overwrites changes from another tab | Missing version/concurrency control | Optimistic locking or reconciliation mechanism |
+| Flow saves twice | Replayed event or timeout with unknown commit status | Idempotency / versioning, no blind retries |
+| Confirm lacks proper authorization | Trusting form IDs or securing only the entry URL | Secure all URLs and re-check in service |
+| 404 on flow path | Flow ID not registered or wrong servlet mapping | Check `FlowHandlerMapping`, registry, and context path |
+| Continuation POST fails | Stale execution key, session timeout, missing CSRF | Use `flowExecutionUrl`, CSRF token, and proper recovery |
+| Service throws exception instead of entering `invalid` | Exceptions are not outcome events | Add dedicated error handling, do not assume fallback |
 
-## 10. Bài tập mở rộng và tiêu chí hoàn thành
+## 10. Extended Exercises and Completion Criteria
 
-Sau khi chạy được ví dụ chỉnh sửa hồ sơ, hãy bổ sung một trong các biến thể sau:
+Once you have the profile edit example running, try adding one of these variations:
 
-1. **Bước nhập nhiều màn hình:** tách `editProfile` thành `editPersonalInfo` và `editContactInfo`; cả hai dùng chung `flowScope.profileDraft`, từ review có thể quay về bước cần sửa.
-2. **Nhánh hủy có xác nhận:** thay `cancel` đi thẳng tới `cancelled` bằng một `view-state confirmCancel`; nút “Không hủy” quay lại màn hình trước, nút “Hủy thật” mới kết thúc, nhưng vẫn tuyệt đối không persist trước confirm save.
-3. **Cập nhật có kiểm toán:** sau commit thành công, service ghi audit log gồm người thực hiện, thời điểm và những trường được đổi (không log bí mật). Audit không được ghi ở event `review` hoặc `cancel`.
-4. **Phục hồi sau lỗi:** triển khai trang khi execution key hết hạn, trang báo conflict và hành động khởi động lượt sửa mới sau khi xác thực lại. Không tự gửi lại POST có tác động ghi.
-5. **Kiểm thử bảo mật:** gửi event `confirm` ở sai state, gửi thêm property không được phép, giả lập người dùng mất quyền giữa hai request, gửi lại xác nhận và kiểm tra service từ chối hoặc bảo vệ tính lặp an toàn.
+1. **Multi-screen input:** split `editProfile` into `editPersonalInfo` and `editContactInfo`; both share `flowScope.profileDraft`, and from review the user can jump back to the specific step to edit.
+2. **Confirmed cancellation branch:** replace `cancel` going straight to `cancelled` with a `view-state confirmCancel`; a "Keep Editing" button returns to the prior screen while "Confirm Cancel" terminates, still strictly never persisting before save confirmation.
+3. **Audited updates:** after a successful commit, the service writes an audit log recording actor, timestamp, and changed fields (no secrets). Audits must not be written on `review` or `cancel` events.
+4. **Error recovery:** implement an expired execution key page, a conflict page, and an action to start a fresh edit session after re-verification. Never auto-resubmit mutating POST requests.
+5. **Security testing:** send `confirm` in the wrong state, inject disallowed properties, simulate losing permissions between requests, replay confirmation, and verify the service rejects or safely handles duplicates.
 
-Bài được coi là hoàn thành khi có thể chứng minh bằng cả sơ đồ và kiểm thử rằng **bản nháp sống trong flowScope, review không ghi dữ liệu, Back giữ bản nháp, Cancel kết thúc mà không lưu, Confirm gọi duy nhất điểm ghi có kiểm tra quyền/validation/version và các lỗi quan trọng có đường xử lý riêng**. Đây chính là lợi ích của Spring Web Flow: hành trình nhiều bước được mô tả nhất quán bằng state, event và transition thay vì rải quy tắc điều hướng trong controller.
+The exercise is complete when you can prove through both diagrams and tests that **the draft lives in flowScope, review does not write data, Back preserves the draft, Cancel ends without saving, Confirm calls a single write point verifying permissions/validation/version, and major errors have dedicated handling paths**. That is the core strength of Spring Web Flow: a multi-step journey expressed consistently via states, events, and transitions rather than scattering navigation rules across controllers.

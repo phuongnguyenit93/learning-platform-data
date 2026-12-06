@@ -1,142 +1,142 @@
-# TTL của wrapping token và thời hạn của dữ liệu bên trong
+# Wrapping Token TTL vs. Inner Data Expiration
 
-## 1. Vì sao phải phân biệt hai thời hạn?
+## 1. Why Must We Distinguish the Two Lifetimes?
 
-Trong HashiCorp Vault, **response wrapping** tạo một **wrapping token dùng một lần** để chuyển giao phản hồi bí mật giữa hai thành phần mà không gửi trực tiếp nội dung bí mật qua kênh bàn giao. Phản hồi gốc được Vault lưu tạm trong **cubbyhole gắn với wrapping token**; bên nhận dùng token đó để gọi **unwrap** và nhận lại phản hồi.
+In HashiCorp Vault, **response wrapping** creates a **single-use wrapping token** to hand off a secret response between two components without sending the secret payload directly over the delivery channel. Vault temporarily stores the original response inside a **cubbyhole bound to the wrapping token**; the recipient uses that token to call **unwrap** and retrieve the response.
 
-Khi dùng **Spring Vault** qua **VaultTemplate/VaultOperations**, ứng dụng Java có thể thao tác với wrapping thông qua **VaultWrappingOperations**. Một lỗi thiết kế phổ biến là cho rằng **TTL 60 giây của wrapping token** cũng đồng thời là thời gian sống của **credential, Vault token hoặc dữ liệu** chứa trong phản hồi. Hai loại thời hạn này độc lập.
+When using **Spring Vault** via **VaultTemplate/VaultOperations**, a Java application interacts with wrapping through **VaultWrappingOperations**. A common design mistake is assuming that the **60-second TTL of the wrapping token** is also the lifetime of the **credential, Vault token, or data** inside the response. Those two lifetimes are independent.
 
-**Mục tiêu bài học:**
+**Lesson objectives:**
 
-- Hiểu TTL wrapping token quyết định khoảng thời gian **còn quyền mở lớp bọc**.
-- Phân biệt TTL này với **lease TTL** của dynamic secret, **token TTL** của token được bọc, thời hạn chứng thư PKI và thời hạn do ứng dụng tự đặt.
-- Phân tích trường hợp token còn sống nhưng dữ liệu bên trong đã hết hạn, hoặc dữ liệu vẫn còn hạn nhưng token bọc không mở được.
-- Dùng **opsForWrapping()**, **wrap**, **lookup**, **read/unwrap**, **rewrap** trong Java; đọc trạng thái bằng Vault CLI và xây dựng kiểm thử tích hợp.
-- Thiết kế thời gian bàn giao, ghi nhận lỗi và cấp lại bí mật mà không lộ token hoặc plaintext.
+- Understand that the wrapping token TTL governs how long **permission to open the wrapper remains**.
+- Distinguish this TTL from a dynamic secret's **lease TTL**, a wrapped token's **token TTL**, a PKI certificate's validity window, and application-defined expiration timestamps.
+- Analyze scenarios where the wrapping token is still alive while the inner data has expired, or where the inner data is still valid while the wrapping token can no longer be unwrapped.
+- Use **opsForWrapping()**, **wrap**, **lookup**, **read/unwrap**, and **rewrap** in Java; inspect status via the Vault CLI and build integration tests.
+- Design handoff timing, error handling, and secret re-issuance without leaking tokens or plaintext.
 
-Bối cảnh: dịch vụ **Bootstrap Sender** nhận thông tin ban đầu của một workload rồi bàn giao wrapping token cho **Bootstrap Receiver**. Receiver phải unwrap đủ nhanh, kiểm tra *thời hạn thực của dữ liệu* và chỉ dùng dữ liệu nếu vẫn hợp lệ.
+Context: a **Bootstrap Sender** service receives initial workload information and hands a wrapping token to a **Bootstrap Receiver**. The Receiver must unwrap promptly, verify the *actual lifetime of the data*, and use the data only if it is still valid.
 
-## 2. Response wrapping hoạt động như thế nào?
+## 2. How Does Response Wrapping Work?
 
 ~~~mermaid
 sequenceDiagram
     participant Sender as Sender (Java)
     participant Vault as HashiCorp Vault
     participant Receiver as Receiver (Java)
-    Sender->>Vault: Gọi API có X-Vault-Wrap-TTL: 60s
-    Vault->>Vault: Tạo phản hồi gốc
-    Vault->>Vault: Lưu phản hồi trong cubbyhole của wrapping token
+    Sender->>Vault: Call API with X-Vault-Wrap-TTL: 60s
+    Vault->>Vault: Create original response
+    Vault->>Vault: Store response in wrapping token's cubbyhole
     Vault-->>Sender: wrap_info {token, ttl, creation_time, creation_path}
-    Sender-->>Receiver: Bàn giao wrapping token an toàn
-    Receiver->>Vault: sys/wrapping/lookup (tùy chọn)
-    Vault-->>Receiver: Metadata; không lộ payload
+    Sender-->>Receiver: Securely hand off wrapping token
+    Receiver->>Vault: sys/wrapping/lookup (optional)
+    Vault-->>Receiver: Metadata; payload not exposed
     Receiver->>Vault: sys/wrapping/unwrap
-    Vault-->>Receiver: Phản hồi gốc (chỉ một lần)
-    Note over Receiver,Vault: Wrapping token hết hiệu lực sau unwrap
-    Receiver->>Receiver: Kiểm tra hạn thực của secret/lease/token
+    Vault-->>Receiver: Original response (once only)
+    Note over Receiver,Vault: Wrapping token is invalidated after unwrap
+    Receiver->>Receiver: Verify actual expiry of secret/lease/token
 ~~~
 
-Các khái niệm chính:
+Key concepts:
 
-1. **Wrapping token:** token ngẫu nhiên, ngắn hạn và chỉ dùng một lần để truy xuất *một phản hồi được bọc*. Đây là một dạng bearer token: ai giữ token hợp lệ có thể thực hiện unwrap trong phạm vi mà Vault cho phép.
-2. **Cubbyhole:** vùng lưu trữ riêng theo token ở Vault; wrapping sử dụng cubbyhole nội bộ để giữ phản hồi cho đến khi token bị dùng hoặc hết hiệu lực. Người dùng nên truy cập qua **sys/wrapping/unwrap**, không đọc trực tiếp **cubbyhole/response**.
-3. **wrap_info:** metadata của token bọc, gồm **token**, **ttl**, **creation_time**, **creation_path**; một số tình huống có thêm **wrapped_accessor** khi phản hồi gốc chứa token.
-4. **Payload bên trong:** có thể là một object JSON thường, dữ liệu KV, dynamic database credentials, một token đăng nhập Vault hoặc chứng thư PKI. Mỗi loại có quy tắc thời hạn khác nhau.
+1. **Wrapping token:** a random, short-lived, single-use token for retrieving *one wrapped response*. It acts as a bearer token: anyone holding a valid token can unwrap it within what Vault permits.
+2. **Cubbyhole:** per-token private storage in Vault; wrapping uses cubbyhole internally to hold the response until the token is consumed or expires. Callers should access it through **sys/wrapping/unwrap**, not by reading **cubbyhole/response** directly.
+3. **wrap_info:** wrapping token metadata, including **token**, **ttl**, **creation_time**, and **creation_path**; some cases also include **wrapped_accessor** when the original response contains a token.
+4. **Inner payload:** can be a plain JSON object, KV data, dynamic database credentials, a Vault login token, or a PKI certificate. Each kind has its own expiration rules.
 
-Với API HTTP, bên gửi yêu cầu response wrapping bằng header:
+With the HTTP API, the sender requests response wrapping via the header:
 
 ~~~http
 X-Vault-Wrap-TTL: 60s
 ~~~
 
-Vault CLI cung cấp lựa chọn **-wrap-ttl=60s**. TTL thực được kiểm soát thêm bởi các ràng buộc cấu hình và policy (nếu có), nên cần đọc **wrap_info** để xác nhận. Việc bật response wrapping cho một request không tự tạo TTL mới cho nội dung của phản hồi gốc.
+The Vault CLI provides the **-wrap-ttl=60s** option. The actual TTL is further governed by configuration and policy constraints (if any), so inspect **wrap_info** to confirm. Enabling response wrapping on a request does not assign a new TTL to the original response's contents.
 
-## 3. Hai đồng hồ độc lập
+## 3. Two Independent Clocks
 
-Đặt:
+Let:
 
-- **t0**: lúc Vault tạo wrapping token.
-- **W**: TTL của wrapping token, ví dụ 60 giây.
-- **t_secret**: lúc secret/token/chứng thư bên trong được cấp.
-- **S**: thời hạn ban đầu của dữ liệu bên trong, nếu loại dữ liệu đó có TTL.
-- **t_unwrap**: lúc receiver thực hiện unwrap.
+- **t0**: the time Vault creates the wrapping token.
+- **W**: the wrapping token's TTL, e.g., 60 seconds.
+- **t_secret**: the time the inner secret/token/certificate was issued.
+- **S**: the initial lifetime of the inner data, if that data type has a TTL.
+- **t_unwrap**: the time the receiver calls unwrap.
 
-Khi không có những thay đổi do thu hồi, gia hạn hoặc cấu hình đặc thù:
+Assuming no early revocation, renewal, or special overrides:
 
-**Hạn unwrap** xấp xỉ **t0 + W**. Nếu quá thời điểm này, wrapping token không còn cho phép lấy payload; nếu đã unwrap trước đó, token cũng không dùng lại được.
+The **unwrap deadline** is approximately **t0 + W**. Past this time, the wrapping token can no longer retrieve the payload; if unwrapped earlier, the token cannot be reused either.
 
-**Hạn sử dụng của payload** được xác định theo chính đối tượng bên trong. Với một dynamic secret có lease được cấp ở **t_secret**, hạn ban đầu xấp xỉ **t_secret + S**. Với X.509, đó là **notAfter**; với token Vault, là TTL và vòng đời token; với KV static, bản thân KV không nhất thiết có TTL để tự hết hạn.
+The **payload's expiration** is determined by the inner object itself. For a dynamic secret with a lease issued at **t_secret**, the initial deadline is approximately **t_secret + S**. For X.509, it is **notAfter**; for a Vault token, it is the token's TTL and lifecycle; for static KV, KV itself does not inherently have a TTL to expire automatically.
 
-Vì vậy, **unwrap thành công không chứng minh payload còn dùng được**. Ngược lại, wrapping token hết hạn không cho phép suy ra rằng mọi credential đã được tạo bên trong đều tự động bị thu hồi đúng lúc đó. Vòng đời của credential còn phụ thuộc lease, nguồn cấp, token cha và thao tác revoke.
+Therefore, **a successful unwrap does not prove the payload is still usable**. Conversely, an expired wrapping token does not imply that all credentials created inside were automatically revoked at that moment. A credential's lifecycle still depends on its lease, issuing backend, parent token, and revoke operations.
 
-### Bảng phân biệt
+### Comparison Table
 
-| Thành phần | Quy tắc hết hạn | Có bị reset khi unwrap? | Cần kiểm tra ở đâu? |
+| Component | Expiration rule | Reset on unwrap? | Where to inspect? |
 | --- | --- | --- | --- |
-| Wrapping token | TTL tạo khi wrap; hết hạn hoặc mất hiệu lực sau một lần unwrap/rewrap | **Không**; unwrap tiêu thụ token | **wrap_info**, **sys/wrapping/lookup** |
-| Vault token được bọc | TTL token kể từ khi tạo/renew, chịu ràng buộc max TTL và revoke | **Không** | **auth/token/lookup**, metadata token sau unwrap |
-| Dynamic secret (ví dụ DB credential) | Lease TTL, có thể renew/revoke tùy backend | **Không** | **lease_id**, **lease_duration**, lease lookup/renew và hệ thống đích |
-| PKI certificate | **notBefore/notAfter** trên chứng thư; cũng có thể bị revoke | **Không** | Kiểm tra X.509, CRL/OCSP nếu áp dụng |
-| KV static secret | Không tự hết hạn chỉ vì được bọc | Không có TTL mặc định gắn với việc wrap | Quy tắc rotate/xóa/version/TTL nghiệp vụ của ứng dụng |
-| TTL nghiệp vụ tự đặt | Ví dụ trường **expires_at** bên trong payload | **Không** | Kiểm tra chính trường thời điểm hết hạn của dữ liệu |
+| Wrapping token | TTL set at wrap time; expires or becomes invalid after one unwrap/rewrap | **No**; unwrap consumes the token | **wrap_info**, **sys/wrapping/lookup** |
+| Wrapped Vault token | Token TTL from creation/renewal, bounded by max TTL and revocation | **No** | **auth/token/lookup**, token metadata after unwrap |
+| Dynamic secret (e.g., DB credential) | Lease TTL, renewable/revocable depending on backend | **No** | **lease_id**, **lease_duration**, lease lookup/renew, and target system |
+| PKI certificate | **notBefore/notAfter** on the certificate; can also be revoked | **No** | X.509 validation, CRL/OCSP where applicable |
+| KV static secret | Does not expire automatically just from being wrapped | No default TTL tied to wrapping | Application rotation/deletion/versioning/business TTL rules |
+| Custom business TTL | E.g., an **expires_at** field inside the payload | **No** | Inspect the data's own expiration field |
 
-**Lưu ý:** **lease_duration** trong phản hồi dynamic secret mô tả thời hạn do Vault cấp ở thời điểm phát hành, không phải phép đo thời gian còn lại được Vault tự điều chỉnh mỗi khi chuyển giao bản JSON đã bọc. Nếu payload được unwrap muộn, đừng lấy toàn bộ **lease_duration** rồi tính lại từ **t_unwrap**.
+**Note:** **lease_duration** in a dynamic secret response describes the duration granted by Vault at issuance time, not a remaining-time counter that Vault recalculates whenever the wrapped JSON is passed around. If a payload is unwrapped late, do not take the full **lease_duration** and count forward from **t_unwrap**.
 
-## 4. Hai kịch bản đối lập với dòng thời gian
+## 4. Two Opposing Scenarios with Timelines
 
-### Kịch bản A — Wrapping token hết hạn trước dữ liệu
+### Scenario A — Wrapping Token Expires Before the Data
 
-Giả sử tại **14:00:00**, Vault phát hành credential có lease **15 phút**, đồng thời bọc phản hồi với wrapping TTL **60 giây**.
-
-~~~text
-14:00:00  Credential được cấp (hạn dự kiến 14:15:00)
-          Wrapping token được tạo, TTL = 60s
-14:00:40  Receiver unwrap thành công.
-          Credential còn xấp xỉ 14 phút 20 giây
-14:01:00  Hạn tối đa của wrapping token nếu chưa unwrap
-14:01:10  Nếu đến giờ này mới unwrap: wrapping token đã hết hạn
-14:15:00  Mốc hết hạn lease ban đầu (nếu không renew/revoke sớm)
-~~~
-
-Tại **14:01:10**, việc không unwrap được không đồng nghĩa credential đã bị xóa hoặc hết hạn tại nguồn. Cần xử lý như một lần bàn giao thất bại và đánh giá việc thu hồi/cấp lại theo quy trình của secrets engine, thay vì cố kéo dài token cũ.
-
-### Kịch bản B — Dữ liệu hết hạn trước wrapping token
-
-Giả sử tại **09:00:00**, Vault phát hành một credential chỉ có lease **30 giây**, nhưng phản hồi lại được bọc bởi wrapping token **5 phút**.
+Suppose at **14:00:00**, Vault issues a credential with a **15-minute** lease, while wrapping the response with a **60-second** wrapping TTL.
 
 ~~~text
-09:00:00  Credential được cấp, TTL = 30s
-          Wrapping token được tạo, TTL = 5m
-09:00:30  Credential đến hạn hết hiệu lực nếu không được renew
-09:01:00  Receiver có thể vẫn unwrap được
-          nhưng credential bên trong có thể đã hết hạn
-09:05:00  Wrapping token hết hạn nếu chưa được dùng
+14:00:00  Credential issued (expected expiry 14:15:00)
+          Wrapping token created, TTL = 60s
+14:00:40  Receiver unwraps successfully.
+          Credential has approximately 14 minutes 20 seconds left
+14:01:00  Maximum unwrap deadline if not yet unwrapped
+14:01:10  If unwrapped at this time: wrapping token has expired
+14:15:00  Initial lease expiration (if not renewed/revoked early)
 ~~~
 
-**Kết quả quan trọng:** **lookup/unwrap** xác nhận tình trạng *lớp bọc*, không xác nhận credential bên trong còn dùng được. Receiver phải kiểm tra thời hạn/lease hoặc trạng thái ở hệ thống đích trước khi sử dụng.
+At **14:01:10**, failing to unwrap does not mean the credential was deleted or expired at the source. Handle it as a failed delivery and evaluate revoking/reissuing per the secrets engine's workflow rather than trying to extend the old token.
 
-### Quy tắc thiết kế thời gian
+### Scenario B — Data Expires Before the Wrapping Token
 
-Nếu thời gian truyền token và khởi động receiver thường là **D**, có độ trễ dự phòng **M**, hãy chọn **W** đủ cho **D + M** nhưng càng ngắn càng hợp lý theo rủi ro bàn giao. Đồng thời bảo đảm secret bên trong có thời gian sống còn lại đủ để hoàn tất công việc sau khi unwrap.
+Suppose at **09:00:00**, Vault issues a credential with only a **30-second** lease, yet wraps the response in a **5-minute** wrapping token.
 
-Ví dụ: receiver thường khởi động trong **10 giây**, thêm dự phòng **20 giây**, có thể cân nhắc wrapping TTL **45–60 giây**, trong khi lease của credential phải đáp ứng nhu cầu thực tế (ví dụ 10–15 phút). Giá trị cụ thể phụ thuộc latency, cấu hình Vault và yêu cầu bảo mật; không có một TTL tối ưu cho mọi workload.
+~~~text
+09:00:00  Credential issued, TTL = 30s
+          Wrapping token created, TTL = 5m
+09:00:30  Credential reaches expiration if not renewed
+09:01:00  Receiver can still unwrap
+          but the inner credential may already be expired
+09:05:00  Wrapping token expires if unused
+~~~
 
-## 5. Thực hành Vault CLI để quan sát wrapping TTL
+**Key takeaway:** **lookup/unwrap** confirms the state of the *wrapper*, not that the inner credential is still valid. The receiver must verify expiration/lease status or validity against the target system before using it.
 
-Các lệnh dưới đây chỉ dùng **payload minh họa** và Vault test đã được cấu hình authentication cùng quyền thích hợp. Không dùng token root trong code Java và không đưa token thật vào lệnh ghi log hoặc pipeline được lưu lại.
+### Timing Design Rule
 
-### 5.1 Wrap một payload không có lease
+If token transit plus receiver startup typically takes **D** with a buffer margin **M**, choose **W** large enough for **D + M** yet as short as practical given handoff risk. At the same time, ensure the inner secret has enough remaining lifetime to finish its work after unwrapping.
 
-Gọi helper endpoint **sys/wrapping/wrap** với TTL **45 giây**:
+For example: if a receiver typically starts in **10 seconds** with a **20-second** buffer, you might consider a **45–60 second** wrapping TTL, while the credential's lease meets operational needs (e.g., 10–15 minutes). Concrete values depend on latency, Vault settings, and security requirements; there is no single optimal TTL for every workload.
+
+## 5. Vault CLI Practice to Observe Wrapping TTL
+
+The commands below use **illustrative payloads only** and a test Vault configured with proper authentication and permissions. Never use a root token in Java code and never put real tokens into logged commands or persisted pipelines.
+
+### 5.1 Wrap a Lease-Free Payload
+
+Call the helper endpoint **sys/wrapping/wrap** with a **45-second** TTL:
 
 ~~~bash
-# Bash + jq; các giá trị "demo" không phải bí mật thật.
+# Bash + jq; "demo" values are not real secrets.
 WRAPPED_JSON=$(vault write -format=json -wrap-ttl=45s \
   sys/wrapping/wrap \
   message_id="job-42" \
   expires_at="2026-11-25T15:00:00Z")
 
-# Chỉ xem metadata công khai, không in token.
+# Inspect public metadata only; do not print the token.
 printf '%s' "$WRAPPED_JSON" | jq '{
   has_wrapping_token: (.wrap_info.token != null),
   wrapping_ttl: .wrap_info.ttl,
@@ -144,27 +144,27 @@ printf '%s' "$WRAPPED_JSON" | jq '{
   creation_path: .wrap_info.creation_path
 }'
 
-# Chỉ giữ token trong biến cục bộ của phiên test.
+# Keep the token only in a local variable of the test session.
 WRAP_TOKEN=$(printf '%s' "$WRAPPED_JSON" | jq -r '.wrap_info.token')
 ~~~
 
-Kết quả biểu diễn:
+Representative output:
 
 ~~~json
 {
   "has_wrapping_token": true,
   "wrapping_ttl": 45,
-  "creation_time": "<thời điểm tạo token>",
+  "creation_time": "<token creation timestamp>",
   "creation_path": "sys/wrapping/wrap"
 }
 ~~~
 
-**expires_at** ở payload ở đây là **quy tắc nghiệp vụ tự đặt**, chỉ để minh họa vòng đời bên trong. Vault không tự đọc trường này để hết hạn wrapping token hoặc xóa payload. **WRAP_TOKEN** là bí mật bearer có khả năng mở payload, vì thế phải hạn chế phạm vi truyền và tránh hiển thị.
+**expires_at** in the payload here is a **custom business rule**, purely to illustrate the inner lifecycle. Vault does not read this field to expire the wrapping token or delete the payload. **WRAP_TOKEN** is a bearer secret capable of opening the payload, so restrict its transport scope and avoid displaying it.
 
-### 5.2 Lookup không tiêu thụ token
+### 5.2 Lookup Without Consuming the Token
 
 ~~~bash
-# Trên môi trường test; tuyệt đối không đưa wrapping token vào log.
+# In a test environment; never write the wrapping token to logs.
 vault write -format=json sys/wrapping/lookup \
   token="$WRAP_TOKEN" \
   | jq '.data | {
@@ -175,21 +175,21 @@ vault write -format=json sys/wrapping/lookup \
     }'
 ~~~
 
-Lookup cho phép kiểm tra token còn tồn tại và nguồn **creation_path** trước khi mở. Một giá trị metadata không có nghĩa payload còn hạn nghiệp vụ; cách diễn giải **ttl** và **creation_ttl** phụ thuộc dữ liệu lookup do phiên bản Vault trả về. Không sử dụng metadata client làm nguồn thay thế cho phép xác minh trực tiếp tại Vault.
+Lookup checks whether the token still exists and verifies its **creation_path** before opening. A metadata entry does not mean the payload is still valid for business use; how **ttl** and **creation_ttl** are formatted depends on the lookup payload returned by your Vault version. Never treat client-side metadata as a substitute for verifying directly against Vault.
 
-### 5.3 Unwrap một lần
+### 5.3 Unwrap Once
 
 ~~~bash
-# Chỉ thực hiện với payload demo, trước khi wrapping token hết hạn.
+# Run only with demo payloads, before the wrapping token expires.
 vault unwrap -format=json "$WRAP_TOKEN" \
   | jq '.data | keys'
 ~~~
 
-Lệnh chỉ in **tên trường** để tránh lộ giá trị. Sau lần unwrap thành công, cùng wrapping token không thể unwrap lần hai. Trong ứng dụng thực tế, đừng chạy lại unwrap đơn thuần vì một request timeout: request đầu tiên có thể đã tiêu thụ token, và điều đó cần được xác minh bằng audit/luồng xử lý lỗi.
+This command prints only **key names** to avoid exposing values. After a successful unwrap, the same wrapping token cannot be unwrapped a second time. In production code, never retry unwrap simply because of a request timeout: the first request may have already consumed the token, which must be verified through audits/error-handling flows.
 
-### 5.4 Wrap một dynamic secret thực tế
+### 5.4 Wrap an Actual Dynamic Secret
 
-Nếu Vault test đã cấu hình Database Secrets Engine và role **readonly**:
+If the test Vault has the Database Secrets Engine and a **readonly** role configured:
 
 ~~~bash
 vault read -format=json -wrap-ttl=60s database/creds/readonly \
@@ -200,31 +200,31 @@ vault read -format=json -wrap-ttl=60s database/creds/readonly \
     }'
 ~~~
 
-Request này **phát hành một dynamic credential thật trong Vault test**. Sau unwrap, phản hồi gốc có thể chứa **lease_id**, **lease_duration**, **renewable** và trường username/password. Phải tính thời gian còn lại từ vòng đời lease, không từ TTL bọc hoặc thời điểm mở bọc.
+This request **issues a real dynamic credential in the test Vault**. After unwrapping, the original response may contain **lease_id**, **lease_duration**, **renewable**, and username/password fields. Calculate remaining validity from the lease lifecycle, not from the wrapping TTL or the unwrap timestamp.
 
-## 6. Spring Vault: dùng VaultWrappingOperations
+## 6. Spring Vault: Using VaultWrappingOperations
 
-Với dependency **org.springframework.vault:spring-vault-core**, Spring Vault cung cấp:
+With the **org.springframework.vault:spring-vault-core** dependency, Spring Vault provides:
 
 ~~~java
 VaultWrappingOperations wrapping = vaultOperations.opsForWrapping();
 ~~~
 
-Trong đó **VaultOperations** thường được hiện thực bởi **VaultTemplate** và cấu hình với Vault endpoint, TLS, session/authentication phù hợp. Các phương thức chính:
+Here **VaultOperations** is typically implemented by **VaultTemplate** and configured with the Vault endpoint, TLS, and appropriate session/authentication. Key methods:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| **wrap(Object body, Duration ttl)** | Tạo response wrapping cho dữ liệu do ứng dụng gửi vào helper endpoint; trả **WrappedMetadata**. |
-| **lookup(VaultToken token)** | Kiểm tra metadata mà không mở payload; có thể trả **null** nếu token không còn hợp lệ. |
-| **read(VaultToken token)** | Unwrap và đọc phản hồi dưới dạng **VaultResponse**; đây là thao tác **tiêu thụ token**. |
-| **read(VaultToken token, Class<T> type)** | Unwrap và ánh xạ response có kiểu dữ liệu khi payload phù hợp. |
-| **rewrap(VaultToken token)** | Tạo wrapping token mới chứa cùng response, hủy hiệu lực token cũ; **không gia hạn secret bên trong**. |
+| **wrap(Object body, Duration ttl)** | Creates response wrapping for application-supplied data via the helper endpoint; returns **WrappedMetadata**. |
+| **lookup(VaultToken token)** | Checks metadata without opening the payload; may return **null** if the token is no longer valid. |
+| **read(VaultToken token)** | Unwraps and reads the response as a **VaultResponse**; this is a **token-consuming** operation. |
+| **read(VaultToken token, Class<T> type)** | Unwraps and maps the response to a typed payload when compatible. |
+| **rewrap(VaultToken token)** | Creates a new wrapping token holding the same response and invalidates the old token; **does not extend the inner secret**. |
 
-**Đừng dùng wrapping token như token đăng nhập ứng dụng lâu dài.** Wrapping token chỉ có nhiệm vụ bàn giao một phản hồi và nên được tiêu thụ ở nơi nhận.
+**Never use a wrapping token as a long-lived application login token.** A wrapping token's sole purpose is handing off one response and being consumed at the destination.
 
-### 6.1 Tạo wrapping token cho một payload minh họa
+### 6.1 Creating a Wrapping Token for an Illustrative Payload
 
-Ví dụ không chứa credential thật, để tập trung vào hai đồng hồ riêng biệt:
+This example contains no real credentials, focusing on the two separate clocks:
 
 ~~~java
 import java.time.Duration;
@@ -246,7 +246,7 @@ public class WrappedHandoffSender {
     }
 
     public WrappedMetadata wrapJob(String jobId) {
-        // Hạn nội dung: quy tắc NGHIỆP VỤ, không phải Vault lease.
+        // Payload expiry: BUSINESS rule, not a Vault lease.
         Instant payloadExpiresAt = Instant.now().plus(Duration.ofMinutes(10));
 
         Map<String, String> body = Map.of(
@@ -254,13 +254,13 @@ public class WrappedHandoffSender {
                 "expires_at", payloadExpiresAt.toString()
         );
 
-        // Hạn mở bọc: chỉ 45 giây, độc lập với expires_at.
+        // Unwrap deadline: only 45 seconds, independent of expires_at.
         return wrapping.wrap(body, Duration.ofSeconds(45));
     }
 }
 ~~~
 
-Ở bên gửi:
+On the sender side:
 
 ~~~java
 WrappedMetadata metadata = sender.wrapJob("job-42");
@@ -268,13 +268,13 @@ WrappedMetadata metadata = sender.wrapJob("job-42");
 // Metadata: metadata.getTtl(), metadata.getCreationTime(), metadata.getPath().
 VaultToken wrappingToken = metadata.getToken();
 
-// Bàn giao wrappingToken bằng kênh được bảo vệ, cho đúng receiver.
-// Không log, không đưa token vào URL, không lưu token vào Git.
+// Deliver wrappingToken over a protected channel to the exact receiver.
+// Never log it, put it in URLs, or commit it to Git.
 ~~~
 
-**WrappedMetadata.getTtl()** mô tả TTL wrapping token; không được dùng nó làm TTL của payload. Bên nhận không cần biết plaintext payload trước khi unwrap, chỉ cần một cơ chế vận chuyển token an toàn và chỉ cho một receiver được phép.
+**WrappedMetadata.getTtl()** describes the wrapping token's TTL; never use it as the payload's TTL. The recipient does not need to know the plaintext payload prior to unwrapping—only a secure transport mechanism delivering the token to the single authorized receiver.
 
-### 6.2 Bên nhận lookup, unwrap, rồi kiểm tra hạn bên trong
+### 6.2 Receiver Performs Lookup, Unwrap, Then Checks Inner Expiry
 
 ~~~java
 import java.time.Instant;
@@ -302,38 +302,38 @@ public class WrappedHandoffReceiver {
 
         if (metadata == null) {
             throw new IllegalStateException(
-                    "Wrapping token không còn hợp lệ hoặc đã được dùng");
+                    "Wrapping token is no longer valid or was already used");
         }
 
-        // Chỉ chấp nhận nguồn bọc mong đợi cho luồng demo.
+        // Accept only the expected wrapping source for the demo flow.
         if (!"sys/wrapping/wrap".equals(metadata.getPath())) {
             throw new IllegalStateException(
-                    "Wrapping token có nguồn không đúng");
+                    "Wrapping token has an unexpected origin");
         }
 
-        // read() thực hiện unwrap và làm token không thể dùng lại.
+        // read() unwraps and renders the token unusable again.
         VaultResponse response = wrapping.read(token);
 
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Không lấy được payload");
+            throw new IllegalStateException("Unable to retrieve payload");
         }
 
         Map<String, Object> data = response.getData();
         Object value = data.get("expires_at");
 
         if (!(value instanceof String)) {
-            throw new IllegalStateException("Thiếu expires_at hợp lệ");
+            throw new IllegalStateException("Missing valid expires_at");
         }
 
         Instant payloadExpiresAt;
         try {
             payloadExpiresAt = Instant.parse((String) value);
         } catch (DateTimeParseException ex) {
-            throw new IllegalStateException("expires_at sai định dạng", ex);
+            throw new IllegalStateException("Malformed expires_at", ex);
         }
 
         if (!Instant.now().isBefore(payloadExpiresAt)) {
-            throw new IllegalStateException("Payload đã hết hạn nghiệp vụ");
+            throw new IllegalStateException("Payload has exceeded business expiry");
         }
 
         return Map.copyOf(data);
@@ -341,19 +341,19 @@ public class WrappedHandoffReceiver {
 }
 ~~~
 
-Ví dụ dùng token ở receiver:
+Example usage on the receiver:
 
 ~~~java
-// Giá trị nhận qua kênh bàn giao an toàn; không hardcode trong mã nguồn.
+// Value received via a secure delivery channel; never hardcode in source.
 VaultToken token = VaultToken.of(wrappingTokenFromProtectedChannel);
 Map<String, Object> payload = receiver.receive(token);
 ~~~
 
-**Phân biệt rõ:** ví dụ Java này bọc **Map** với **expires_at** do ứng dụng quyết định. Nó **không tạo Vault lease** cho Map. Với một credential sinh từ Database Secrets Engine, receiver còn phải xử lý metadata lease do Vault phát hành và không được tự đặt lại thời hạn dựa trên lúc **receive()** chạy.
+**Clear distinction:** this Java example wraps a **Map** with an application-chosen **expires_at**. It **does not create a Vault lease** for that Map. With a credential generated by the Database Secrets Engine, the receiver must also handle Vault-issued lease metadata and must not reset the lifetime based on when **receive()** runs.
 
-**Race condition:** token có thể bị unwrap hoặc hết hạn *giữa lúc lookup và read*. Lookup là bước kiểm tra nhanh nguồn, không khóa token và không bảo đảm lời gọi unwrap tiếp theo thành công; phải xử lý trường hợp **read** trả **null** hoặc ném ngoại lệ.
+**Race condition:** a token can be unwrapped or expire *between lookup and read*. Lookup is a quick origin check—it does not lock the token and does not guarantee the subsequent unwrap call will succeed; handle the case where **read** returns **null** or throws an exception.
 
-### 6.3 Rewrap không phải renew payload
+### 6.3 Rewrap Does Not Renew the Payload
 
 ~~~java
 VaultWrappingOperations wrapping = vaultOperations.opsForWrapping();
@@ -361,59 +361,59 @@ VaultWrappingOperations wrapping = vaultOperations.opsForWrapping();
 WrappedMetadata refreshed = wrapping.rewrap(oldWrappingToken);
 VaultToken newWrappingToken = refreshed.getToken();
 
-// oldWrappingToken mất hiệu lực.
-// newWrappingToken có TTL bọc mới, nhưng payload không được cấp lại.
+// oldWrappingToken is now invalid.
+// newWrappingToken gets a fresh wrapping TTL, but the payload is not reissued.
 ~~~
 
-Rewrap cho phép **xoay wrapping token** và cấp lại thời gian mở bọc theo cơ chế wrapping; token cũ mất hiệu lực ngay. **Rewrap không cấp một token đăng nhập mới, không renew lease DB và không kéo dài notAfter của chứng thư PKI.**
+Rewrap **rotates the wrapping token** and grants a new unwrapping window per the wrapping mechanism; the old token is invalidated immediately. **Rewrap does not issue a new login token, does not renew a DB lease, and does not extend a PKI certificate's notAfter.**
 
-Nếu payload sắp hết hạn thật, giải pháp đúng thường là **renew lease/token khi được phép** hoặc **đề nghị secrets engine cấp một credential mới**, rồi thực hiện bàn giao mới. Không dùng rewrap nhiều lần để ngụy tạo việc credential vẫn còn hạn.
+If the payload itself is genuinely about to expire, the right fix is usually to **renew the lease/token where permitted** or **ask the secrets engine to issue a fresh credential**, then perform a new handoff. Do not repeatedly rewrap to fake the impression that a credential is still fresh.
 
-## 7. Các trường hợp dữ liệu bên trong cần xử lý riêng
+## 7. Inner Data Types Requiring Special Handling
 
-### 7.1 Vault token được bọc
+### 7.1 Wrapped Vault Token
 
-Ví dụ người điều phối tạo một token dành cho workload và yêu cầu wrapping TTL **60 giây**, còn token được tạo có TTL **10 phút**.
+Suppose an orchestrator creates a workload token and requests a **60-second** wrapping TTL, while the created token has a **10-minute** TTL.
 
-Sau khi unwrap thành công ở giây thứ 40, token bên trong không được cộng lại 10 phút; nó đã tiêu hao một phần TTL. Đọc thông tin token từ Vault để xác định còn sống, renewable hay không và có bị giới hạn bởi token cha. **Wrapped accessor** nếu có trong metadata hỗ trợ một số thao tác quản lý token mà không mở giá trị token, nhưng không thay thế kiểm tra trạng thái thực.
+After unwrapping at second 40, the inner token does not get 10 minutes added back; it has already burned part of its TTL. Read the token info from Vault to determine whether it is still alive, renewable, and constrained by a parent token. A **wrapped accessor**, if present in metadata, assists certain token-management actions without opening the token value, but does not replace checking actual token state.
 
-Spring Vault có các phương án xác thực như **CubbyholeAuthentication** cho bootstrap token qua response wrapping; lớp này phục vụ luồng xác thực và có vòng đời khác với bài toán wrap một **Map** bằng **VaultWrappingOperations**. Không tái sử dụng nhầm wrapping token làm session token chính của VaultTemplate.
+Spring Vault offers authentication options such as **CubbyholeAuthentication** for bootstrapping a token via response wrapping; that class serves the authentication flow and has a different lifecycle from wrapping a **Map** with **VaultWrappingOperations**. Do not mistakenly reuse a wrapping token as `VaultTemplate`'s primary session token.
 
-### 7.2 Dynamic database credential
+### 7.2 Dynamic Database Credential
 
-Dynamic secret có thể mang **lease_id**, **lease_duration** và **renewable**. Quyền dùng credential liên quan đến lease tại Vault và trạng thái của hệ thống DB, gồm cả khả năng bị revoke trước TTL.
+A dynamic secret can carry **lease_id**, **lease_duration**, and **renewable**. Permission to use the credential depends on the lease in Vault and the state of the target DB system, including possible revocation before TTL.
 
-Giả sử lease là 10 phút và receiver unwrap sau 2 phút: không tự coi credential còn trọn 10 phút. Kiểm tra lease, ghi nhận mốc phát hành và chỉ sử dụng nếu thời gian còn lại đạt ngưỡng an toàn. Nếu cho phép renew, điều phối renew/revoke theo đúng lease của secret, không phải wrapping token.
+Suppose the lease is 10 minutes and the receiver unwraps after 2 minutes: never assume the credential still has a full 10 minutes. Inspect the lease, record the issuance timestamp, and use it only if the remaining duration meets a safe threshold. If renewal is allowed, schedule renew/revoke against the secret's lease, not the wrapping token.
 
-### 7.3 Chứng thư PKI
+### 7.3 PKI Certificate
 
-Chứng thư được cấp với X.509 **notBefore/notAfter**. Unwrap muộn không thay đổi các mốc này. Sau khi unwrap, Java cần kiểm tra chứng thư còn hiệu lực và có đủ thời gian dự phòng để cài đặt TLS; nếu không, yêu cầu cấp chứng thư mới theo quy trình PKI. Đừng suy ra **notAfter** từ wrapping TTL.
+Certificates are issued with X.509 **notBefore/notAfter** timestamps. Late unwrapping does not shift these dates. After unwrapping, Java code should confirm the certificate is still valid with sufficient buffer to install into TLS; otherwise, request a fresh certificate through the PKI workflow. Never infer **notAfter** from the wrapping TTL.
 
-### 7.4 KV secret và dữ liệu tự định nghĩa
+### 7.4 KV Secrets and Custom Data
 
-KV thông thường lưu dữ liệu tĩnh; một chuỗi **ttl=10m** đặt trong bản ghi KV chỉ là dữ liệu nếu ứng dụng không có cơ chế thực thi tương ứng. Response wrapping **không tự xóa phiên bản KV khi wrapping token hết hạn**. Với expiration nghiệp vụ, dùng trường **expires_at** và logic kiểm tra ở nơi sử dụng, hoặc giải pháp lưu trữ có cơ chế hết hạn riêng.
+Standard KV stores static data; a string **ttl=10m** inside a KV entry is merely inert data unless your application enforces it. Response wrapping **does not automatically delete a KV version when the wrapping token expires**. For business-level expiration, use an **expires_at** field with enforcement at the consumer, or a storage mechanism with native expiration.
 
-## 8. Cảnh báo an toàn và xử lý lỗi
+## 8. Safety Warnings and Error Handling
 
-| Tình huống | Điều có thể xảy ra | Hành động nên làm |
+| Situation | What may happen | Recommended action |
 | --- | --- | --- |
-| Sender yêu cầu wrapping nhưng không nhận **wrap_info** | Wrapping không được áp dụng như mong đợi. | Dừng bàn giao, kiểm tra cấu hình/header/policy, không gửi plaintext thay thế theo đường không được duyệt. |
-| **lookup** trả null hoặc báo lỗi | Token đã hết hạn, đã dùng, bị revoke hoặc Vault không sẵn sàng. | Phân biệt lỗi kết nối với token không hợp lệ, đối chiếu audit; nếu nghi bị dùng trước, kích hoạt xử lý sự cố. |
-| **unwrap** thành công nhưng payload hết hạn | Wrapping TTL đủ dài nhưng inner TTL quá ngắn hoặc có revoke. | Không sử dụng payload; thực hiện cấp lại/renew theo đúng loại secret. |
-| Unwrap lần hai hoặc retry sau timeout | Token một lần đã bị tiêu thụ, có thể nhận lỗi token không hợp lệ. | Không retry mù; kiểm tra liệu kết quả lần đầu đã được nhận/ghi nhận, xử lý idempotency ở tầng nghiệp vụ. |
-| **rewrap** thành công | Token mới thay token cũ, payload giữ nguyên. | Hủy đường dẫn phân phối token cũ, kiểm tra inner TTL vẫn còn đủ. |
-| Nhầm wrapping token với auth token của workload | Token chỉ dùng một lần không thực hiện được các thao tác nghiệp vụ thông thường. | Unwrap để lấy đúng secret/token được bọc; dùng cơ chế đăng nhập Vault phù hợp. |
-| Rò rỉ wrapping token | Bên thứ ba có thể unwrap trước receiver hợp lệ. | Không log token, không đặt trong URL/query string, bảo vệ kênh bàn giao và dựa vào audit để điều tra. |
+| Sender requests wrapping but receives no **wrap_info** | Wrapping was not applied as expected. | Halt handoff, check config/headers/policies, never fall back to sending plaintext over an unapproved channel. |
+| **lookup** returns null or errors | Token expired, already used, revoked, or Vault unavailable. | Distinguish connectivity errors from invalid tokens and check audit logs; if early consumption is suspected, trigger incident handling. |
+| **unwrap** succeeds but payload is expired | Wrapping TTL was long enough, but inner TTL was too short or revoked. | Reject the payload; reissue/renew via the proper secret workflow. |
+| Second unwrap or retry after timeout | Single-use token was already consumed; may return invalid token error. | Do not retry blindly; check whether the first result was received/recorded and handle idempotency at the business layer. |
+| **rewrap** succeeds | New token replaces old token; payload remains unchanged. | Invalidate old token distribution paths; verify inner TTL is still sufficient. |
+| Confusing a wrapping token with a workload auth token | Single-use token cannot execute normal operational requests. | Unwrap to extract the wrapped secret/token; use the proper Vault login mechanism. |
+| Wrapping token leaks | A third party can unwrap before the legitimate receiver. | Never log tokens, never put them in URLs/query strings, protect delivery channels, and rely on audits to investigate. |
 
-**Chính sách quyền:** sender phải có quyền trên endpoint gốc mà nó gọi; ví dụ helper **sys/wrapping/wrap** yêu cầu capability phù hợp. API lookup/unwrap có thể dùng chính wrapping token theo quy tắc riêng của Vault; khi một service token khác gửi wrapping token dưới dạng tham số, chính sách của service token cũng phải cho phép thao tác cần thiết. Không cấp quyền hệ thống rộng cho workload chỉ để xử lý wrapping; tùy phương pháp đăng nhập và luồng Spring Vault mà xác minh quyền tối thiểu trên Vault test.
+**Permission policies:** the sender must hold permissions on the underlying endpoint it invokes; for example, the **sys/wrapping/wrap** helper requires matching capabilities. The lookup/unwrap APIs can use the wrapping token itself under Vault's rules; when another service token passes a wrapping token as a parameter, that service token's policy must also permit the operation. Do not grant broad system permissions to a workload merely to handle wrapping; verify least-privilege rights on a test Vault for your chosen login method and Spring Vault flow.
 
-Đối với HTTP **sys/wrapping/unwrap**, **không gửi cùng một wrapping token đồng thời trong header X-Vault-Token và trường token của body**, vì có thể làm Vault tiêu thụ token không đúng cách. Dùng API Spring Vault chuẩn hoặc một trong hai hình thức HTTP được tài liệu Vault mô tả.
+For HTTP **sys/wrapping/unwrap**, **never send the same wrapping token simultaneously in the X-Vault-Token header and the body's token field**, as Vault may consume the token improperly. Stick to the standard Spring Vault API or one of the two HTTP forms documented by Vault.
 
-Chỉ log các thông tin phục vụ chẩn đoán như **operation**, trạng thái unwrap, request/correlation ID, thời gian từ wrap đến unwrap và lỗi phân loại. Không log **wrapping token**, auth token, credential, nội dung **VaultResponse** hoặc lỗi có dữ liệu bí mật. Ghi nhận metric tỷ lệ unwrap thành công/thất bại, thời gian bàn giao và số payload đã hết hạn ngay sau unwrap; điều chỉnh TTL theo dữ liệu quan sát.
+Log only diagnostic fields such as **operation**, unwrap status, request/correlation ID, wrap-to-unwrap elapsed time, and categorized error codes. Never log **wrapping tokens**, auth tokens, credentials, **VaultResponse** payloads, or errors containing secret data. Emit metrics for unwrap success/failure rates, handoff latency, and payloads found already expired upon unwrap; tune TTLs based on observed data.
 
-## 9. Kiểm thử tích hợp: hai vòng đời thực sự
+## 9. Integration Testing: Two Real Lifecycles
 
-Chạy test với Vault test có cấu hình xác thực và quyền thao tác trên **sys/wrapping/wrap**, **lookup** và **unwrap**. Ví dụ JUnit 5 + AssertJ dưới đây dùng **payload demo không bí mật**, xác nhận wrapping có thể đọc đúng một lần:
+Run tests against a test Vault configured with authentication and permissions for **sys/wrapping/wrap**, **lookup**, and **unwrap**. The JUnit 5 + AssertJ example below uses a **non-secret demo payload**, verifying that wrapping can be read exactly once:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -458,34 +458,34 @@ class WrappingTtlIT {
                 .containsEntry("id", "job-test")
                 .containsEntry("expires_at", payloadExpiresAt);
 
-        // Sau unwrap, token đã tiêu thụ; không thử mở lại payload.
+        // After unwrap, token is consumed; do not attempt to reopen the payload.
         assertThat(wrapping.lookup(token)).isNull();
     }
 }
 ~~~
 
-**Giới hạn của test:** đây là test của helper wrapping với trường hạn nghiệp vụ; nó không kiểm thử lease thực của Database Secrets Engine. Kiểm thử tích hợp dynamic secret cần thêm role DB test, ghi nhận thời điểm cấp credential, unwrap sau một khoảng trễ có kiểm soát và xác minh lease/credential ở hệ thống đích. Tránh **Thread.sleep** dài hoặc tạo hàng loạt credential thật chỉ để chờ TTL hết hạn.
+**Test limitations:** this tests the wrapping helper with a custom business expiry field; it does not test a real Database Secrets Engine lease. Testing dynamic secret integration requires adding a test DB role, recording credential issuance time, unwrapping after a controlled delay, and verifying the lease/credential at the target system. Avoid long **Thread.sleep** calls or generating batches of real credentials just to wait for TTLs to expire.
 
-Có thể kiểm tra các kịch bản sau trong môi trường cách ly:
+You can test the following scenarios in an isolated environment:
 
-1. Wrapping TTL ngắn: chờ quá thời hạn rồi xác nhận **lookup/unwrap** không còn dùng được.
-2. Payload chứa **expires_at** đã qua: unwrap vẫn có thể thành công nếu wrapping token còn sống, nhưng logic nghiệp vụ từ chối payload.
-3. Unwrap đúng một lần rồi kiểm tra token đã mất hiệu lực; không log giá trị token khi assertion lỗi.
-4. Rewrap token trước khi hết hạn, xác minh token cũ mất hiệu lực và dữ liệu bên trong giữ nguyên **expires_at**.
-5. Dynamic credential có lease ngắn hơn wrapping TTL: unwrap vẫn có thể mở được phản hồi, sau đó xác minh credential đã mất hiệu lực hoặc không đạt ngưỡng thời gian sử dụng cần thiết.
+1. Short wrapping TTL: wait past the deadline and confirm **lookup/unwrap** no longer works.
+2. Payload with a past **expires_at**: unwrap still succeeds while the wrapping token is alive, yet business logic rejects the payload.
+3. Unwrap once and verify the token is invalidated; never log the token value on assertion failure.
+4. Rewrap a token before expiration, verify the old token becomes invalid, and verify the inner data retains the original **expires_at**.
+5. Dynamic credential with a lease shorter than the wrapping TTL: unwrap can still open the response, then verify the credential has expired or lacks the required remaining window.
 
-## 10. Checklist chọn TTL và vận hành
+## 10. TTL Selection and Operations Checklist
 
-- Đặt **wrapping TTL** dựa trên độ trễ bàn giao và thời gian bootstrap của receiver, giữ ngắn và có dự phòng hợp lý.
-- Kiểm tra **TTL của nội dung** theo đúng loại dữ liệu: Vault token, lease của dynamic secret, **notAfter** của chứng thư PKI hoặc **expires_at** do ứng dụng quản lý.
-- Chỉ unwrap khi receiver sẵn sàng dùng và xử lý payload; ưu tiên bảo vệ kết quả unwrap trong bộ nhớ, không log token hoặc nội dung bí mật.
-- Dùng **lookup** để kiểm tra nguồn và hiệu lực token trước khi unwrap, nhưng vẫn xử lý lỗi do thay đổi trạng thái giữa hai lời gọi.
-- Nếu wrapping token hết hạn, bị dùng trước hoặc payload đã hết hạn, phân loại nguyên nhân, quan sát audit và cấp lại đúng nguồn dữ liệu khi cần.
-- Nhớ rằng **rewrap chỉ gia hạn cơ hội mở bọc bằng một token mới**, không gia hạn secret, credential, token đăng nhập hay chứng thư nằm bên trong.
+- Set **wrapping TTL** based on handoff latency and receiver startup time, keeping it short with a sensible buffer.
+- Check the **inner content's TTL** according to its type: Vault token, dynamic secret lease, PKI certificate **notAfter**, or application-managed **expires_at**.
+- Unwrap only when the receiver is ready to consume and handle the payload; keep unwrapped results protected in memory and never log tokens or secret contents.
+- Use **lookup** to check token origin and validity before unwrapping, while still handling state changes between the two calls.
+- If a wrapping token expires, is consumed early, or holds an expired payload, classify the cause, inspect audit logs, and reissue from the proper data source when needed.
+- Remember that **rewrap only extends the opportunity to open the wrapper via a new token**—it does not renew the secret, credential, login token, or certificate inside.
 
-Điểm cần ghi nhớ khi tích hợp **SPRING_VAULT**: **wrapping token TTL trả lời câu hỏi “còn mở được gói bàn giao không?”; thời hạn của dữ liệu bên trong trả lời câu hỏi “mở ra rồi còn được phép sử dụng không?”**. Ứng dụng Java phải kiểm tra cả hai theo đúng trách nhiệm để tránh sử dụng credential đã hết hạn hoặc tiếp tục lưu hành token bọc quá lâu.
+Key takeaway for **SPRING_VAULT** integration: **the wrapping token TTL answers "can the delivery package still be opened?"; the inner data's expiration answers "once opened, is it still valid to use?"**. Java applications must check both according to their distinct responsibilities to avoid using expired credentials or keeping wrapping tokens circulating too long.
 
-### Tài liệu tham khảo
+### References
 
 - [HashiCorp Vault — Response Wrapping](https://developer.hashicorp.com/vault/docs/concepts/response-wrapping).
 - [HashiCorp Vault — Lease, Renew, and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease).

@@ -1,22 +1,22 @@
-# Ngăn lộ bí mật qua thuộc tính tự nhận diện và nhật ký lỗi
+# Preventing Secret Leaks Through Auto-Detected Properties and Error Logs
 
-Jackson có thể đưa dữ liệu ra JSON thông qua những property được tự phát hiện từ getter, is-getter, field hoặc annotation. Ngoài các property do ứng dụng khai báo, JSON còn có thể chứa metadata do Jackson thêm vào để nhận diện subtype hoặc object identity. Nếu những property này mang tên class nội bộ, database ID, token hoặc thông tin cấu trúc nhạy cảm, response có thể tiết lộ chi tiết mà API không định công bố.
+Jackson can emit data into JSON via properties discovered automatically from getters, is-getters, fields, or annotations. Beyond application-declared properties, JSON can also carry metadata added by Jackson to identify subtypes or object identities. If these properties expose internal class names, database IDs, tokens, or sensitive structural details, responses can disclose information the API never intended to publish.
 
-Lỗi deserialize cũng có thể làm lộ dữ liệu. Exception, stack trace, parser location, request logging hoặc APM có thể chứa tên field, giá trị đầu vào hay một phần payload. Gửi nguyên thông báo lỗi hoặc ghi toàn bộ request body vào log khiến dữ liệu nhạy cảm lan sang nơi có chính sách truy cập và thời hạn lưu giữ khác.
+Deserialization errors can also leak data. Exceptions, stack traces, parser locations, request logging, or APM tools can include field names, input values, or fragments of payloads. Returning raw error messages or logging entire request bodies spreads sensitive data into systems with different access controls and retention periods.
 
-Cần kiểm soát cả hai đường: **chỉ serialize những property được phép công bố** và **chỉ ghi log thông tin lỗi đã được chọn lọc**. Jackson annotation giúp điều chỉnh hành vi, nhưng DTO response có allowlist field và logging policy tập trung thường là lớp bảo vệ dễ kiểm soát nhất.
+Both paths must be governed: **serialize only properties explicitly permitted for publication** and **log only curated error details**. Jackson annotations help tune behavior, while response DTOs with field allowlists and a centralized logging policy provide the clearest line of defense.
 
-## 1. Property tự được Jackson phát hiện
+## 1. Properties Auto-Detected by Jackson
 
-Jackson Databind thường xây dựng property từ các thành phần của JavaBean:
+Jackson Databind typically constructs properties from JavaBean conventions:
 
-- Getter công khai như getEmail().
-- Boolean getter như isEnabled().
-- Field theo visibility được cấu hình.
-- Setter/constructor parameter ở chiều deserialize.
-- Property được khai báo tường minh bằng annotation như JsonProperty.
+- Public getters such as getEmail().
+- Boolean getters such as isEnabled().
+- Fields matching configured visibility.
+- Setters/constructor parameters on deserialization.
+- Properties explicitly declared via annotations like JsonProperty.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Account {
@@ -38,15 +38,15 @@ public class Account {
 }
 ~~~
 
-Dù passwordHash và resetToken là field private, các getter công khai khiến Jackson có thể nhận diện chúng như property có thể serialize.
+Even though passwordHash and resetToken are private fields, their public getters cause Jackson to recognize them as serializable properties.
 
-Nếu code trả thẳng entity:
+If code returns the entity directly:
 
 ~~~java
 return mapper.writeValueAsString(account);
 ~~~
 
-JSON có thể chứa cả những giá trị nội bộ:
+The resulting JSON can expose internal values:
 
 ~~~json
 {
@@ -56,13 +56,13 @@ JSON có thể chứa cả những giá trị nội bộ:
 }
 ~~~
 
-Đây là lỗi thiết kế response phổ biến: developer thêm getter để code nội bộ sử dụng, nhưng getter đó vô tình mở rộng JSON contract.
+This is a common response design flaw: a developer adds getters for internal code, and those getters accidentally widen the JSON contract.
 
-Không nên coi private là biện pháp bảo vệ dữ liệu khỏi serialization. Hãy xác định rõ property nào được phép xuất hiện trong từng response.
+Never rely on private field modifiers to protect data from serialization. Define explicitly which properties may appear in every response.
 
-## 2. Dùng DTO response với allowlist field
+## 2. Use Response DTOs with Field Allowlists
 
-Cách dễ kiểm soát nhất là tạo một kiểu response riêng chỉ chứa dữ liệu được phép công bố.
+The easiest approach to govern is creating a dedicated response type containing only data permitted for publication.
 
 ~~~java
 public record AccountResponse(
@@ -78,14 +78,14 @@ public record AccountResponse(
 }
 ~~~
 
-Serialize:
+Serialization:
 
 ~~~java
 AccountResponse response = AccountResponse.from(account);
 String json = mapper.writeValueAsString(response);
 ~~~
 
-JSON chỉ có:
+JSON contains only:
 
 ~~~json
 {
@@ -94,20 +94,20 @@ JSON chỉ có:
 }
 ~~~
 
-passwordHash, resetToken, internal database fields và các property mới được thêm vào entity không tự động xuất hiện trong response DTO.
+passwordHash, resetToken, internal database columns, and newly added entity fields never appear automatically in the response DTO.
 
-DTO allowlist đặc biệt hữu ích khi:
+Allowlisted DTOs are especially valuable when:
 
-- Entity chứa thông tin xác thực, token, dữ liệu thanh toán hoặc thông tin nội bộ.
-- Nhiều endpoint có quyền xem các tập field khác nhau.
-- Entity thay đổi thường xuyên nhưng API contract cần ổn định.
-- Cần audit rõ dữ liệu nào được gửi ra bên ngoài.
+- Entities hold credentials, tokens, payment details, or internal notes.
+- Different endpoints have permission to expose different field sets.
+- Entities evolve frequently while the API contract must remain stable.
+- Clear auditing is needed of what data leaves the system.
 
-Không dùng entity persistence làm response model chỉ vì Jackson có thể serialize nó thuận tiện.
+Do not use persistence entities as response models merely because Jackson can serialize them conveniently.
 
-## 3. Ẩn property bằng @JsonIgnore
+## 3. Hide Properties with @JsonIgnore
 
-Nếu một property tuyệt đối không được serialize và cũng không cần deserialize qua JSON, có thể dùng JsonIgnore:
+If a property must never be serialized and never deserialized via JSON, use JsonIgnore:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -122,15 +122,15 @@ public class Account {
 }
 ~~~
 
-Jackson bỏ qua property được đánh dấu trong quá trình data binding thông thường. Annotation có thể đặt trên field, getter hoặc property tùy cách Jackson hợp nhất các thành phần cùng tên.
+Jackson excludes the annotated property during standard data binding. The annotation can be placed on the field, getter, or property depending on how Jackson merges matching accessors.
 
-Hãy kiểm tra metadata thực tế nếu cùng một property có annotation ở nhiều nơi. Một annotation trên getter có thể ảnh hưởng property được hợp nhất từ field và setter.
+Verify the resulting metadata if the same property carries annotations in multiple places. An annotation on a getter can affect the property merged from a field and setter.
 
-JsonIgnore phù hợp với dữ liệu nội bộ không nên đi qua JSON. Nếu server cần nhận giá trị từ request nhưng không bao giờ trả lại giá trị đó, dùng access direction riêng ở phần tiếp theo.
+JsonIgnore fits internal data that should never cross JSON boundaries. If the server must accept a value in a request yet never return it in responses, use an explicit access direction as shown next.
 
-## 4. Dùng WRITE_ONLY cho bí mật chỉ nhận từ request
+## 4. Use WRITE_ONLY for Secrets Accepted Only in Requests
 
-Một số dữ liệu cần được nhận khi tạo hoặc cập nhật, nhưng không được phát ra khi serialize response. Ví dụ password mới hoặc secret do client cung cấp.
+Certain data must be accepted during creation or updates, yet never emitted when serializing responses—for example, a new password or client-supplied secret.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -159,22 +159,22 @@ public class ChangePasswordRequest {
 }
 ~~~
 
-WRITE_ONLY có nghĩa property được dùng ở chiều deserialize (đọc từ JSON vào Java) và không được phát ra ở chiều serialize.
+WRITE_ONLY means the property participates in deserialization (reading JSON into Java) and is omitted during serialization.
 
-Ngược lại, READ_ONLY dùng cho giá trị server trả về nhưng client không được gán qua input JSON:
+Conversely, READ_ONLY is for server-returned values that clients must not supply via input JSON:
 
 ~~~java
 @JsonProperty(access = JsonProperty.Access.READ_ONLY)
 private String accountStatus;
 ~~~
 
-Không nhầm WRITE_ONLY với JsonIgnore: JsonIgnore thường loại property khỏi cả hai chiều, còn access mode thể hiện rõ chiều nào được phép.
+Do not confuse WRITE_ONLY with JsonIgnore: JsonIgnore typically excludes the property in both directions, while access modes specify explicitly which direction is permitted.
 
-Dù dùng WRITE_ONLY, vẫn tránh log ChangePasswordRequest, gọi toString() trên object hoặc đưa request vào tracing. Annotation điều khiển JSON serialization, không tự che dữ liệu trong log, debugger, heap dump hay exception nghiệp vụ.
+Even when using WRITE_ONLY, still avoid logging ChangePasswordRequest, calling toString() on the object, or capturing the request in tracing. Annotations control JSON serialization; they do not mask data in logs, debuggers, heap dumps, or business exceptions.
 
-## 5. Giới hạn auto-detection bằng @JsonAutoDetect
+## 5. Restrict Auto-Detection with @JsonAutoDetect
 
-Với model đặc biệt nhạy cảm, có thể tắt tự phát hiện getter/field rồi chỉ công bố property có annotation rõ ràng.
+For particularly sensitive models, disable getter/field auto-detection and expose only explicitly annotated properties.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
@@ -211,11 +211,11 @@ public class AccountResponse {
 }
 ~~~
 
-Với cấu hình này, chỉ hai accessor được đánh dấu là property JSON. internalNote không được phát ra.
+With this configuration, only the two annotated accessors become JSON properties. internalNote is not emitted.
 
-Ví dụ minh họa cách khóa auto-detection ở một lớp. Nếu dùng cùng lớp để deserialize, cần khai báo creator và property metadata phù hợp; không nên tắt creator visibility rồi mong Jackson tự chọn constructor không có annotation.
+This example illustrates locking down auto-detection on a single class. If the same class is used for deserialization, declare suitable creator and property metadata; do not disable creator visibility and expect Jackson to pick an unannotated constructor automatically.
 
-Có thể cấu hình visibility ở cấp mapper, nhưng ảnh hưởng sẽ rộng hơn:
+Visibility can also be configured mapper-wide, though the impact is broader:
 
 ~~~java
 mapper.setVisibility(
@@ -224,11 +224,11 @@ mapper.setVisibility(
 );
 ~~~
 
-Sau đó, ứng dụng phải đánh dấu tường minh những property cần serialize/deserialize. Chỉ áp dụng chính sách global khi mapper được thiết kế cho kiểu contract đó; nếu mapper dùng chung cho thư viện hoặc DTO khác, cấu hình có thể làm hỏng data binding ngoài dự kiến.
+Afterward, the application must annotate every property to serialize/deserialize explicitly. Apply this global policy only when the mapper is dedicated to that contract style; if the mapper is shared with libraries or other DTOs, global visibility changes can unexpectedly break data binding.
 
-## 6. Tránh lộ bí mật qua type metadata
+## 6. Avoid Leaking Details Through Type Metadata
 
-Polymorphic serialization có thể thêm một property chứa type identifier. Ví dụ:
+Polymorphic serialization can insert a property containing a type identifier. Example:
 
 ~~~java
 @JsonTypeInfo(
@@ -239,7 +239,7 @@ Polymorphic serialization có thể thêm một property chứa type identifier.
 private Object payload;
 ~~~
 
-JSON có thể chứa:
+JSON may contain:
 
 ~~~json
 {
@@ -248,9 +248,9 @@ JSON có thể chứa:
 }
 ~~~
 
-Tên class đầy đủ có thể tiết lộ package, kiến trúc nội bộ, tên module hoặc công nghệ được dùng. Nếu type metadata được đưa ra API public, client còn có thể phụ thuộc vào implementation detail mà server muốn thay đổi.
+Fully qualified class names can disclose package structures, internal architecture, module names, or underlying technologies. If type metadata reaches public APIs, clients can also become coupled to implementation details the server wants to refactor.
 
-Với polymorphic contract, ưu tiên logical type name đã đăng ký rõ ràng:
+For polymorphic contracts, prefer explicitly registered logical type names:
 
 ~~~java
 @JsonTypeInfo(
@@ -275,23 +275,23 @@ JSON:
 }
 ~~~
 
-kind là discriminator thuộc hợp đồng API. Nó không tiết lộ tên class Java. Danh sách subtype vẫn phải là allowlist và type id từ input vẫn cần được xác thực.
+kind is a discriminator belonging to the API contract. It exposes no Java class names. The subtype list must still act as an allowlist, and input type IDs must still be validated.
 
-Không dùng Id.CLASS hoặc Id.MINIMAL_CLASS chỉ để tiện tự động nhận diện lớp. Ngoài nguy cơ mở rộng bề mặt polymorphic deserialization, chúng còn có thể làm lộ tên lớp trong output.
+Do not use Id.CLASS or Id.MINIMAL_CLASS merely for automatic class identification convenience. Besides widening the polymorphic deserialization surface, they leak class names in output.
 
-### 6.1. visible type id không phải cơ chế che dữ liệu
+### 6.1. visible Type IDs Are Not a Data-Hiding Mechanism
 
-Thuộc tính visible = true trong JsonTypeInfo quyết định type id có tiếp tục được chuyển cho deserializer như một property bình thường hay không. Nó không phải cờ ẩn metadata và cũng không phải cơ chế redaction.
+The visible = true attribute on JsonTypeInfo controls whether the type ID is also passed to the deserializer as a normal property. It is neither a flag to hide metadata nor a redaction feature.
 
-Nếu discriminator là thông tin public, dùng tên logic ổn định như kind. Nếu discriminator chứa tên class, package hoặc thông tin nội bộ, hãy thay đổi thiết kế type id thay vì cố che bằng visible = false.
+If a discriminator is public information, use a stable logical name such as kind. If a discriminator carries class names, packages, or internal details, fix the type ID design rather than trying to hide it with visible = false.
 
-### 6.2. Type id và unknown subtype
+### 6.2. Type IDs and Unknown Subtypes
 
-Nếu nhận type id không được đăng ký, hãy từ chối theo chính sách mapping. Không ghi toàn bộ payload hoặc type id không tin cậy vào log lỗi. Nếu cần chẩn đoán, log mã lỗi cố định, tên base type và request correlation ID; chỉ log giá trị discriminator sau khi đã xác định nó không chứa thông tin nhạy cảm.
+If an unregistered type ID arrives, reject it per mapping policy. Do not log the entire payload or untrusted type ID in error logs. When diagnostics are needed, log a fixed error code, base type name, and request correlation ID; log the discriminator value only after confirming it cannot contain sensitive data.
 
-## 7. Kiểm soát object identity metadata
+## 7. Control Object Identity Metadata
 
-Jackson cũng có thể thêm object identity property khi dùng JsonIdentityInfo.
+Jackson can also emit object identity properties when using JsonIdentityInfo.
 
 ~~~java
 @JsonIdentityInfo(
@@ -305,21 +305,21 @@ public class Department {
 }
 ~~~
 
-Metadata này giúp Jackson biểu diễn quan hệ tham chiếu và vòng lặp object graph. Nhưng nếu id là khóa database nội bộ, serialization có thể tiết lộ identifier mà API không định công bố.
+This metadata lets Jackson represent object references and cycles across object graphs. However, if id is an internal database key, serialization can disclose identifiers the API did not mean to expose.
 
-Cần phân biệt:
+Distinguish:
 
-- Object identity phục vụ việc tham chiếu object trong JSON.
-- Public resource identifier phục vụ hợp đồng API.
-- Database primary key phục vụ persistence nội bộ.
+- Object identity used for referencing objects inside JSON.
+- Public resource identifiers belonging to the API contract.
+- Database primary keys used for internal persistence.
 
-Nếu cần identity trong JSON public, cân nhắc dùng public opaque ID riêng thay cho database key. Hoặc chuyển entity sang DTO có identifier được phép công bố.
+If public JSON requires identity references, consider using a dedicated opaque public ID instead of a database key, or map entities to DTOs exposing only approved identifiers.
 
-Không bật identity annotation trên entity chỉ để tránh vòng lặp rồi bỏ qua ý nghĩa bảo mật của property ID được phát ra.
+Do not attach identity annotations directly onto entities merely to break cycles while overlooking the security implications of emitting that ID property.
 
-## 8. @JsonView và @JsonFilter không thay thế DTO allowlist
+## 8. @JsonView and @JsonFilter Do Not Replace DTO Allowlists
 
-JsonView cho phép chọn tập property theo view:
+JsonView selects property subsets by view:
 
 ~~~java
 public class Views {
@@ -336,7 +336,7 @@ public class User {
 }
 ~~~
 
-Serialize với view:
+Serializing with a view:
 
 ~~~java
 String json = mapper
@@ -344,37 +344,37 @@ String json = mapper
     .writeValueAsString(user);
 ~~~
 
-JsonFilter cũng có thể lọc property theo tên ở runtime thông qua FilterProvider.
+JsonFilter can also filter properties by name at runtime via FilterProvider.
 
-Các cơ chế này hữu ích khi nhiều response có tập field khác nhau, nhưng cấu hình sai có thể vô tình phát ra field nhạy cảm. Đặc biệt, hành vi property không được đánh dấu phụ thuộc cấu hình MapperFeature.DEFAULT_VIEW_INCLUSION.
+These mechanisms help when multiple responses expose different field sets, yet misconfiguration can accidentally emit sensitive fields. In particular, how unannotated properties behave depends on MapperFeature.DEFAULT_VIEW_INCLUSION.
 
-Nếu dùng view/filter để phân quyền dữ liệu, phải cấu hình rõ inclusion và kiểm thử từng endpoint. Không xem tên view như một authorization check; người gọi không được tự chọn view admin nếu chưa được server cấp quyền.
+When using views/filters to segregate data access, configure inclusion explicitly and test every endpoint. Never treat a view name as an authorization check; callers must never choose an admin view unless the server has authorized them.
 
-DTO riêng cho public/admin response thường dễ audit hơn một entity lớn có nhiều view.
+Dedicated DTOs for public versus admin responses are usually much easier to audit than a single large entity annotated with multiple views.
 
-## 9. Tránh lộ bí mật qua toString() và log object
+## 9. Avoid Secret Leaks Through toString() and Object Logging
 
-Annotation Jackson chỉ điều khiển quá trình chuyển object thành JSON. Nó không điều khiển cách Java tạo chuỗi bằng toString().
+Jackson annotations govern only object-to-JSON conversion. They do not govern how Java builds strings in toString().
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 log.debug("Incoming password request: {}", request);
 log.info("Account object: {}", account);
 ~~~
 
-Nếu Lombok @Data, record hoặc toString() được tạo từ IDE bao gồm field nhạy cảm, log có thể chứa password, token hoặc hash ngay cả khi Jackson đã dùng WRITE_ONLY.
+If Lombok @Data, records, or IDE-generated toString() methods include sensitive fields, logs can expose passwords, tokens, or hashes even when Jackson uses WRITE_ONLY.
 
-Không log trực tiếp:
+Never log directly:
 
-- DTO request chứa password, token hoặc API key.
-- Entity chứa password hash, reset token hoặc secret.
-- Map chứa header, cookie hoặc raw claim.
-- JsonNode đại diện toàn bộ request.
-- JsonParser/JsonLocation nếu formatter của ứng dụng in kèm source reference.
-- Exception object chưa được đánh giá nội dung.
+- Request DTOs containing passwords, tokens, or API keys.
+- Entities containing password hashes, reset tokens, or secrets.
+- Maps holding headers, cookies, or raw claims.
+- JsonNode instances representing entire requests.
+- JsonParser/JsonLocation objects if your application formatter prints source references.
+- Unaudited exception objects.
 
-Thay vào đó, tạo một log event allowlist:
+Instead, build an allowlisted log event:
 
 ~~~java
 log.info(
@@ -384,20 +384,20 @@ log.info(
 );
 ~~~
 
-Chỉ ghi những giá trị thực sự cần cho vận hành. Nếu cần log trạng thái, dùng event code và outcome đã chuẩn hóa.
+Record only values genuinely needed for operations. To log status, use normalized event codes and outcomes.
 
-## 10. Vì sao exception của Jackson có thể làm lộ dữ liệu?
+## 10. Why Can Jackson Exceptions Leak Data?
 
-Các exception trong Jackson cung cấp thông tin hữu ích để tìm lỗi:
+Jackson exceptions carry rich diagnostic details:
 
-- JsonParseException có thể cho biết lỗi cú pháp và vị trí parser.
-- JsonMappingException có thể chứa path tới property/index gây lỗi.
-- InvalidFormatException có thể chứa giá trị không chuyển đổi được và kiểu đích.
-- UnrecognizedPropertyException có thể chứa tên property không được nhận diện.
+- JsonParseException can report syntax errors and parser positions.
+- JsonMappingException can include the path to the failing property/index.
+- InvalidFormatException can include the unconvertible value and target type.
+- UnrecognizedPropertyException can include the unrecognized property name.
 
-Thông tin này hữu ích cho developer, nhưng không phải lúc nào cũng phù hợp để trả cho client hoặc ghi vào log có nhiều người truy cập.
+This information helps developers debug, yet is rarely safe to return to clients or log into widely accessible log stores.
 
-Ví dụ input:
+Example input:
 
 ~~~json
 {
@@ -406,22 +406,22 @@ Ví dụ input:
 }
 ~~~
 
-Một lỗi mapping có thể chỉ ra property age, kiểu đích và giá trị gây lỗi. Nếu ứng dụng ghi nguyên exception message hoặc toàn bộ request body, log có thể chứa cả password dù lỗi xảy ra ở field khác.
+A mapping error can mention the age property, target type, and offending value. If the application logs the raw exception message or full request body, logs can capture password even though the error happened on a different field.
 
-Hãy coi exception từ dữ liệu không tin cậy là dữ liệu có thể chứa thông tin nhạy cảm. Chọn thông tin an toàn cần ghi thay vì mặc định ghi toàn bộ.
+Treat exceptions raised on untrusted input as potentially containing sensitive data. Select safe fields to record rather than logging everything by default.
 
-## 11. Ghi log lỗi đã chọn lọc
+## 11. Selective Error Logging
 
-Với lỗi parse/mapping từ request, log tối thiểu thường gồm:
+For request parse/mapping errors, minimal safe logs typically include:
 
-- Correlation ID hoặc request ID do server tạo.
-- Mã lỗi nội bộ ổn định.
-- Loại exception (class simple name).
-- Line/column nếu có và nếu hữu ích.
-- Path đã được chọn lọc nếu path không chứa tên field nhạy cảm.
-- Endpoint hoặc message type ở dạng đã chuẩn hóa.
+- Server-generated correlation ID or request ID.
+- Stable internal error code.
+- Exception type (simple class name).
+- Line/column if available and useful.
+- Curated path if it contains no sensitive field names.
+- Normalized endpoint or message type.
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -445,13 +445,13 @@ try {
 }
 ~~~
 
-Ví dụ này không truyền ex làm đối số cuối cho logger nên không tự động in stack trace/message có thể chứa dữ liệu đầu vào. Exception được chuyển thành lỗi tổng quát ở tầng API; chi tiết kỹ thuật có thể được lưu qua một kênh nội bộ đã sanitize nếu thật sự cần.
+This example does not pass ex as the final argument to the logger, avoiding automatically printing stack traces or messages that might hold input data. The exception is translated into a generic API error; technical details can go to a sanitized internal channel if genuinely needed.
 
-### 11.1. Path reference cũng cần được xem xét
+### 11.1. Path References Also Require Review
 
-JsonMappingException.getPathReference() hữu ích để biết lỗi xảy ra tại đâu. Tuy nhiên, tên property có thể chứa dữ liệu do client kiểm soát hoặc có thể tiết lộ cấu trúc nội bộ.
+JsonMappingException.getPathReference() helps pinpoint where a failure occurred. However, property names can contain client-controlled text or reveal internal structure.
 
-Có thể chỉ log path sau khi lọc:
+Log paths only after filtering:
 
 ~~~java
 if (ex instanceof JsonMappingException mappingException) {
@@ -460,15 +460,15 @@ if (ex instanceof JsonMappingException mappingException) {
 }
 ~~~
 
-sanitizePath là logic của ứng dụng: chỉ giữ tên property trong allowlist hoặc thay tên nhạy cảm bằng nhãn như [REDACTED_FIELD]. Không giả định path luôn an toàn chỉ vì nó không chứa value.
+sanitizePath is application logic: retain only allowlisted property names or replace sensitive names with labels such as [REDACTED_FIELD]. Never assume a path is automatically safe just because it omits values.
 
-### 11.2. Không log raw parser source
+### 11.2. Never Log Raw Parser Sources
 
-JsonLocation cung cấp line/column và có thể cung cấp source reference. Source reference có thể là object nguồn hoặc thông tin mô tả nguồn tùy parser/factory.
+JsonLocation provides line/column numbers and may carry a source reference. Depending on the parser/factory, the source reference can be the input object or source description.
 
-Khi log vị trí, chỉ lấy các trường đã chọn như line và column. Tránh gọi toString() trên toàn bộ location hoặc log getSourceRef() nếu không chắc nó có thể chứa payload.
+When logging location, extract only chosen fields such as line and column. Avoid calling toString() on the full location or logging getSourceRef() unless you are certain it cannot hold the payload.
 
-Trong các phiên bản Jackson Core hỗ trợ StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION, có thể tắt việc đưa source reference vào location:
+In Jackson Core versions supporting StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION, you can disable embedding source references in locations:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -476,13 +476,13 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ~~~
 
-Tên feature và API cần đối chiếu với phiên bản Jackson Core đang dùng. Dù đã tắt feature này, ứng dụng vẫn phải tránh log raw body ở filter, interceptor hoặc thư viện observability.
+Verify feature names and APIs against your exact Jackson Core version. Even with this feature disabled, the application must still prevent filters, interceptors, or observability agents from logging raw bodies.
 
-## 12. Trả lỗi an toàn cho client
+## 12. Return Safe Errors to Clients
 
-Client thường chỉ cần biết request bị từ chối và cách sửa. Không cần biết class Java nội bộ, stack trace, package, file path, SQL hoặc raw input.
+Clients only need to know that a request was rejected and how to fix it. They do not need internal Java class names, stack traces, packages, file paths, SQL, or raw input echoes.
 
-Ví dụ response lỗi:
+Example error response:
 
 ~~~json
 {
@@ -492,7 +492,7 @@ Ví dụ response lỗi:
 }
 ~~~
 
-Không trả:
+Never return:
 
 ~~~json
 {
@@ -501,38 +501,38 @@ Không trả:
 }
 ~~~
 
-Thông báo lỗi public nên:
+Public error responses should:
 
-- Dùng mã lỗi ổn định.
-- Dùng câu mô tả tổng quát, không echo raw value.
-- Không gửi stack trace, class name nội bộ hoặc file path.
-- Có request ID để bộ phận hỗ trợ tra log nội bộ.
-- Không phân biệt quá chi tiết giữa các trạng thái xác thực nếu điều đó giúp dò tài khoản hoặc secret.
+- Use stable error codes.
+- Use generic descriptions without echoing raw values.
+- Omit stack traces, internal class names, or file paths.
+- Include a request ID so support can inspect internal logs.
+- Avoid distinguishing authentication states in overly fine detail that aids probing accounts or secrets.
 
-Chi tiết kỹ thuật nên ở log nội bộ đã sanitize, không nằm trong response body.
+Technical details belong in sanitized internal logs, never in response bodies.
 
-## 13. Không ghi toàn bộ request body ở middleware
+## 13. Do Not Log Full Request Bodies in Middleware
 
-Rò rỉ thường xảy ra trước cả Jackson. HTTP filter, reverse proxy, API gateway, tracing agent hoặc APM có thể ghi request/response body tự động.
+Leaks often happen before Jackson even runs. HTTP filters, reverse proxies, API gateways, tracing agents, or APMs can capture request/response bodies automatically.
 
-Kiểm tra các vị trí:
+Audit these locations:
 
-- Access log và request logging filter.
-- Interceptor của HTTP client/server.
+- Access logs and request logging filters.
+- HTTP client/server interceptors.
 - Framework debug logging.
-- APM agent và distributed tracing.
-- Message broker dead-letter queue và retry log.
-- Audit event và exception reporter.
+- APM agents and distributed tracing.
+- Message broker dead-letter queues and retry logs.
+- Audit events and exception reporters.
 
-Nếu cần quan sát request, ưu tiên metadata như content length, media type, request ID và endpoint. Nếu bắt buộc log body để điều tra, hãy tạo bản sao đã redacted theo schema, giới hạn kích thước, giới hạn quyền truy cập và thời gian lưu giữ.
+For request observability, prefer metadata like content length, media type, request ID, and endpoint. If logging a body is unavoidable for investigation, produce a schema-redacted copy, bound its size, and restrict access and retention.
 
-Không dựa vào regex đơn giản để redaction JSON tùy ý. Nested object, escaped string, duplicate key và tên field khác chữ hoa/thường có thể làm regex bỏ sót secret. Nếu cần lọc theo cấu trúc, parse thành tree rồi chỉ tạo log event từ allowlist field đã biết. Nếu payload không parse được, đừng log nguyên body làm fallback.
+Do not rely on simple regexes to redact arbitrary JSON. Nested objects, escaped strings, duplicate keys, and mixed-case field names can let secrets slip past regexes. When structural filtering is required, parse into a tree and construct the log event solely from an allowlist of known fields. If the payload fails to parse, never fall back to logging the raw body.
 
-## 14. Redaction theo allowlist và schema
+## 14. Redaction by Allowlist and Schema
 
-Một chiến lược tốt là chỉ ghi những field được phép, thay vì ghi tất cả rồi cố xóa secret.
+A strong strategy is logging only permitted fields, rather than logging everything and trying to scrub secrets afterward.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record SafeRequestLog(
@@ -558,15 +558,15 @@ Log:
 log.info("Request received: {}", safeRequestLog);
 ~~~
 
-Không đưa newPassword vào log DTO. Cách này giảm nguy cơ khi sau này request model được thêm field bí mật.
+Exclude newPassword from the log DTO. This reduces risk if secret fields are later added to the request model.
 
-Nếu phải redact JSON tree, định nghĩa chính xác các path nhạy cảm như /password, /accessToken, /refreshToken, /credentials/*. Khi schema thay đổi, test redaction phải được cập nhật. Không chỉ thay giá trị bằng "***" rồi ghi cả payload nếu những field khác vẫn chứa PII hoặc secret.
+If you must redact a JSON tree, define exact sensitive paths such as /password, /accessToken, /refreshToken, /credentials/*. Whenever the schema changes, update redaction tests accordingly. Replacing values with "***" is insufficient if remaining fields still carry PII or secrets.
 
-## 15. Giới hạn dữ liệu và độ sâu khi đọc input
+## 15. Bound Data Size and Depth When Reading Input
 
-Bảo mật không chỉ là che output. Một payload quá lớn hoặc quá sâu có thể làm tăng bộ nhớ, CPU và log volume.
+Security is not only masking output. Oversized or overly deep payloads can spike memory, CPU, and log volume.
 
-Với Jackson Core hỗ trợ StreamReadConstraints, đặt giới hạn phù hợp:
+On Jackson Core versions supporting StreamReadConstraints, configure suitable bounds:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -580,13 +580,13 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ~~~
 
-Các con số chỉ là ví dụ; chọn theo giới hạn request thực tế. Cần thêm giới hạn body ở HTTP server/gateway, timeout, số field/record và quota cho log.
+Numbers are illustrative only; pick bounds based on realistic requests. Add body limits at HTTP servers/gateways, timeouts, field/record caps, and log quotas.
 
-Khi constraint bị vi phạm, exception có thể chứa chi tiết vị trí hoặc giới hạn. Vẫn áp dụng chính sách log đã sanitize; không ghi nguyên body chỉ vì lỗi xảy ra trước khi DTO được tạo.
+When constraints are violated, exceptions can mention location or limit details. Still enforce sanitized logging; never dump the raw body merely because failure occurred before DTO construction.
 
-## 16. Kiểm thử không rò rỉ property nhạy cảm
+## 16. Testing That Sensitive Properties Do Not Leak
 
-Test serialization nên xác nhận field nhạy cảm không xuất hiện trong JSON output.
+Serialization tests should prove sensitive fields never appear in JSON output.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -621,7 +621,7 @@ class AccountSerializationTest {
 }
 ~~~
 
-Với polymorphic type metadata, kiểm tra output không chứa tên class/package nội bộ:
+For polymorphic type metadata, verify output contains no internal class/package names:
 
 ~~~java
 String json = mapper.writeValueAsString(paymentRequest);
@@ -630,39 +630,38 @@ assertFalse(json.contains("com.company.internal"));
 assertTrue(json.contains("\"kind\":\"card\""));
 ~~~
 
-Với log lỗi, dùng test logger/appender để xác nhận thông điệp ghi nhận không chứa password, token, raw payload hoặc source reference. Chỉ kiểm tra response body là chưa đủ vì middleware có thể vẫn ghi request body vào log.
+For error logs, use a test logger/appender to confirm logged messages contain no passwords, tokens, raw payloads, or source references. Checking only response bodies is insufficient because middleware may still dump request bodies into logs.
 
-## 17. Checklist bảo vệ bí mật trong Jackson pipeline
+## 17. Checklist for Protecting Secrets in a Jackson Pipeline
 
-Trước khi phát hành endpoint nhận hoặc trả JSON, hãy xác nhận:
+Before releasing an endpoint that accepts or returns JSON, confirm:
 
-1. Response dùng DTO allowlist hay đang serialize entity trực tiếp?
-2. Getter/field mới có thể tự xuất hiện trong JSON không?
-3. Password, token, hash, cookie, internal note có bị loại khỏi output không?
-4. WRITE_ONLY, READ_ONLY và JsonIgnore có được dùng đúng chiều không?
-5. Type metadata có tiết lộ class/package nội bộ không?
-6. Object identity có phát ra database ID không?
-7. View/filter có cấu hình mặc định an toàn và được test theo role không?
-8. Có log trực tiếp request DTO, entity, Map hoặc JsonNode không?
-9. Exception message, stack trace, path hoặc source reference có thể chứa input không?
-10. HTTP filter, gateway, APM và broker có đang log raw body/header không?
-11. Error response có echo raw value hoặc class name nội bộ không?
-12. Log redaction có test với nested JSON, escaped value và payload sai cú pháp không?
-13. Body size, nesting depth và token length đã có giới hạn chưa?
-14. Log có request ID, retention và access control phù hợp không?
+1. Do responses use allowlisted DTOs or serialize entities directly?
+2. Could new getters/fields appear in JSON automatically?
+3. Are passwords, tokens, hashes, cookies, and internal notes excluded from output?
+4. Are WRITE_ONLY, READ_ONLY, and JsonIgnore applied in the right directions?
+5. Does type metadata disclose internal class/package names?
+6. Does object identity emit internal database IDs?
+7. Are views/filters configured with safe defaults and tested per role?
+8. Are request DTOs, entities, Maps, or JsonNodes logged directly anywhere?
+9. Could exception messages, stack traces, paths, or source references leak input?
+10. Are HTTP filters, gateways, APMs, or brokers logging raw bodies/headers?
+11. Do error responses echo raw values or internal class names?
+12. Is log redaction tested against nested JSON, escaped values, and malformed payloads?
+13. Are body size, nesting depth, and token lengths bounded?
+14. Do logs carry request IDs alongside appropriate retention and access controls?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- Jackson có thể tự phát hiện public getter/is-getter và property được annotation; field private có public getter vẫn có thể bị serialize.
-- DTO response với allowlist field là cách rõ ràng để tránh vô tình đưa secret của entity ra ngoài.
-- JsonIgnore loại property khỏi data binding thông thường; JsonProperty(WRITE_ONLY) cho phép nhận input nhưng không phát property khi serialize.
-- JsonAutoDetect có thể giới hạn auto-detection; cấu hình visibility toàn mapper cần được áp dụng có chủ đích.
-- Tránh Id.CLASS/Id.MINIMAL_CLASS trong JSON public; dùng logical type ID đã đăng ký như kind.
-- JsonIdentityInfo có thể phát object ID; không để database key nội bộ trở thành public identity ngoài ý muốn.
-- JsonView và JsonFilter cần cấu hình, authorization và test rõ ràng; không tự thay thế DTO allowlist.
-- Annotation Jackson không che dữ liệu khỏi toString(), logger, APM, debugger hoặc heap dump.
-- Không log raw request body, DTO chứa secret, exception message chưa lọc hoặc JsonLocation source reference.
-- Log request ID, mã lỗi, loại exception và vị trí đã chọn lọc; trả client thông báo tổng quát cùng correlation ID.
-- Redaction theo schema/allowlist đáng tin cậy hơn regex chung cho JSON tùy ý.
-- Kiểm thử cả JSON response và log output để chứng minh secret không bị lộ ở bất kỳ đường nào.
-
+- Jackson automatically detects public getters/is-getters and annotated properties; private fields with public getters can still be serialized.
+- Allowlisted response DTOs are the clearest way to avoid accidentally exposing entity secrets.
+- JsonIgnore removes properties from standard data binding; JsonProperty(WRITE_ONLY) allows reading input while suppressing serialization.
+- JsonAutoDetect can restrict auto-detection; mapper-wide visibility settings must be applied deliberately.
+- Avoid Id.CLASS/Id.MINIMAL_CLASS in public JSON; use registered logical type IDs such as kind.
+- JsonIdentityInfo emits object IDs; do not let internal database keys become public identities unintentionally.
+- JsonView and JsonFilter need explicit configuration, authorization, and tests; they do not automatically replace DTO allowlists.
+- Jackson annotations do not hide data from toString(), loggers, APMs, debuggers, or heap dumps.
+- Never log raw request bodies, secret-bearing DTOs, unfiltered exception messages, or JsonLocation source references.
+- Log request IDs, error codes, exception types, and curated locations; return generic messages with correlation IDs to clients.
+- Schema/allowlist-based redaction is more reliable than generic regexes on arbitrary JSON.
+- Test both JSON responses and log outputs to verify secrets never leak along any path.

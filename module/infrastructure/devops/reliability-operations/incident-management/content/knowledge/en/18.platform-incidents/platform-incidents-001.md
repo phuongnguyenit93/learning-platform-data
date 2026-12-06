@@ -1,298 +1,298 @@
-# Ứng phó node, máy ảo hoặc vùng hạ tầng không hoạt động
+# Responding to Node, Virtual Machine, or Infrastructure Zone Outages
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt **sự cố node**, **máy ảo (virtual machine, VM)**, **máy chủ vật lý/hypervisor**, **Availability Zone (AZ)/vùng lỗi**, **region** và **control plane**, tránh suy diễn một triệu chứng thành mất toàn bộ hạ tầng.
-- Đánh giá tác động thực tế của sự cố hạ tầng bằng **SLI, hành trình người dùng, dữ liệu và khả năng dự phòng**, thay vì chỉ dựa vào trạng thái `NotReady` hoặc `unreachable`.
-- Tổ chức phản ứng theo **Incident Command**, phân vai người điều phối, kỹ thuật, dữ liệu, truyền thông và nhà cung cấp; biết khi nào chuyển cấp chuyên môn hoặc thẩm quyền.
-- Chẩn đoán có hệ thống sự khác biệt giữa **host chết**, **mạng bị phân đoạn**, **storage không truy cập được**, **kubelet/runtime lỗi**, **đường quản trị/API không khả dụng** và **zone outage**.
-- Chọn các bước giảm thiểu an toàn: hạn chế tác động, chuyển lưu lượng, khôi phục capacity, lập lịch lại workload, xử lý workload có trạng thái hoặc yêu cầu hỗ trợ từ cloud/platform provider.
-- Giải thích vì sao **quorum, fencing, topology placement, volume locality, DNS, load balancer và capacity/quota** có thể làm failover không thành công dù còn máy chủ khỏe.
-- Xác minh khôi phục bằng chỉ số dịch vụ, trạng thái giao dịch, dữ liệu, backlog và hoạt động sau failover; lập kế hoạch **failback có kiểm soát**.
-- Viết runbook, diễn tập failure-domain và tổng kết sự cố theo hướng **không đổ lỗi**, gắn hành động cải tiến với người phụ trách và bằng chứng kiểm chứng.
+- Distinguish between a **node incident**, **virtual machine (VM)**, **physical host/hypervisor**, **Availability Zone (AZ)/fault domain**, **region**, and **control plane**, avoiding jumping from a single symptom to assuming the entire infrastructure is lost.
+- Assess the actual impact of an infrastructure incident using **SLIs, user journeys, data, and redundancy capacity**, rather than relying solely on `NotReady` or `unreachable` states.
+- Organize incident response following **Incident Command**, assigning coordinator, technical, data, communications, and provider liaison roles; know when to perform functional or authority escalation.
+- Systematically diagnose the difference between a **dead host**, **network partition**, **inaccessible storage**, **kubelet/runtime failure**, **unavailable management/API path**, and **zone outage**.
+- Choose safe mitigation steps: limiting blast radius, shifting traffic, restoring capacity, rescheduling workloads, handling stateful workloads, or requesting support from the cloud/platform provider.
+- Explain why **quorum, fencing, topology placement, volume locality, DNS, load balancers, and capacity/quota** can cause failover to fail even when healthy hosts remain.
+- Verify recovery using service metrics, transaction status, data, backlog, and post-failover behavior; plan a **controlled failback**.
+- Write runbooks, conduct failure-domain drills, and run **blameless postmortems**, tying action items to owners and verification evidence.
 
-Bài thuộc chương **Sự cố nền tảng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Nội dung gắn chặt với mục tiêu quản lý sự cố từ **phát hiện, phân cấp tác động và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục**, cùng với **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập**. Một node hoặc AZ có thể là tầng kỹ thuật, nhưng **mục tiêu ứng phó vẫn là bảo vệ dịch vụ và dữ liệu người dùng**.
+This lesson belongs to the **Platform Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Its content aligns closely with incident management goals from **detection, impact triage, and Incident Command organization to investigation, mitigation, and recovery verification**, along with **emergency communications, blameless postmortems, runbook improvements, and drills**. A node or AZ may be a technical layer, but **the goal of response remains protecting the service and user data**.
 
-> **Nguyên tắc:** Không được đồng nhất “không nhìn thấy một máy” với “máy chắc chắn đã chết”. Trong các hệ thống phân tán, **mất liên lạc và máy thực sự ngừng chạy có thể nhìn giống nhau**. Quyết định khởi động lại, thay thế, gỡ volume hoặc chuyển vai trò writer phải dựa vào bằng chứng và cơ chế tránh **split-brain, ghi trùng hoặc mất dữ liệu**.
+> **Principle:** Do not equate "cannot see a machine" with "the machine is definitely dead." In distributed systems, **lost communication and an actually stopped machine can look identical**. Decisions to restart, replace, detach volumes, or transfer the writer role must be based on evidence and mechanisms that prevent **split-brain, duplicate writes, or data loss**.
 
-## 1. Mô hình failure domain: node, VM, zone và region
+## 1. Failure Domain Model: Node, VM, Zone, and Region
 
-**Failure domain** là tập thành phần có khả năng cùng hỏng do một nguyên nhân chung, ví dụ cùng host, rack, network segment, AZ hoặc region. Xác định đúng phạm vi giúp không thực hiện thao tác lớn hơn mức cần thiết.
+A **failure domain** is a set of components likely to fail together from a common cause, such as sharing a host, rack, network segment, AZ, or region. Identifying the right scope prevents taking actions larger than necessary.
 
-### 1.1. Các lớp thường gặp
+### 1.1. Common Layers
 
-| Lớp | Ví dụ thành phần | Sự cố điển hình | Phạm vi ảnh hưởng có thể có |
+| Layer | Example Components | Typical Incidents | Possible Blast Radius |
 | --- | --- | --- | --- |
-| **Process/container** | Payment worker, runtime, container | Crash, OOM, deadlock | Một pod/process; có thể lan nếu không có replica |
-| **Node/worker** | Kubernetes worker, bare-metal node | Host unreachable, kubelet ngừng hoạt động, kernel panic | Nhiều pod, volume hoặc daemon trên cùng node |
-| **VM/instance** | Cloud VM/guest OS | Instance stopped, host failure, guest filesystem read-only | Dịch vụ chạy trên VM và dependency gắn với nó |
-| **Hypervisor/host** | Host vật lý chứa VM | Lỗi nguồn, host maintenance thất bại | Nhiều VM chia sẻ host |
-| **Rack/network segment** | Switch, ToR, subnet, route | Packet loss hoặc mất kết nối tập thể | Nhiều node có thể vẫn chạy nhưng bị cô lập |
-| **Availability Zone / zone** | Nhóm hạ tầng có failure domain riêng trong region | Mất network, compute hoặc storage theo AZ | Nhiều node/VM và workload cùng zone |
-| **Region** | Tập nhiều zone trong khu vực cloud | Sự cố diện rộng hoặc một dịch vụ region-level | Nhiều AZ; có thể ảnh hưởng control plane chung |
-| **Control plane** | Kubernetes API/etcd, cloud management API | Không thao tác quản trị/scale được | Data plane có thể vẫn phục vụ; thay đổi/khôi phục bị hạn chế |
-| **Dependency dùng chung** | DNS, IAM, KMS, registry, load balancer, monitoring | Lỗi có triệu chứng giống mất nhiều node/AZ | Nhiều vùng và ứng dụng dù compute khỏe |
+| **Process/container** | Payment worker, runtime, container | Crash, OOM, deadlock | One pod/process; can spread if there are no replicas |
+| **Node/worker** | Kubernetes worker, bare-metal node | Host unreachable, kubelet stopped, kernel panic | Multiple pods, volumes, or daemons on the same node |
+| **VM/instance** | Cloud VM/guest OS | Instance stopped, host failure, guest filesystem read-only | Services running on the VM and dependencies attached to it |
+| **Hypervisor/host** | Physical host containing VMs | Power failure, failed host maintenance | Multiple VMs sharing the host |
+| **Rack/network segment** | Switch, ToR, subnet, route | Packet loss or collective connectivity loss | Multiple nodes may still be running but isolated |
+| **Availability Zone / zone** | Infrastructure group with a separate failure domain within a region | Loss of network, compute, or storage at the AZ level | Multiple nodes/VMs and workloads in the same zone |
+| **Region** | Group of multiple zones in a cloud area | Wide-area outage or failure of a region-level service | Multiple AZs; may affect shared control plane |
+| **Control plane** | Kubernetes API/etcd, cloud management API | Unable to perform management/scaling operations | Data plane may still serve; changes/recovery are constrained |
+| **Shared dependency** | DNS, IAM, KMS, registry, load balancer, monitoring | Failure with symptoms resembling multi-node/multi-AZ loss | Multiple zones and applications even when compute is healthy |
 
-Một **zone không nhất thiết tương đương một data center vật lý độc lập tuyệt đối**; định nghĩa và mức cách ly phụ thuộc nhà cung cấp. Không tự tuyên bố hệ thống đa AZ đồng nghĩa đa region hoặc đã có khả năng disaster recovery.
+A **zone does not necessarily equal a completely independent physical data center**; definitions and isolation levels depend on the provider. Do not automatically claim that a multi-AZ system equals multi-region or already has disaster recovery capability.
 
-### 1.2. Mất liên lạc khác mất năng lực phục vụ
+### 1.2. Loss of Communication Differs from Loss of Serving Capability
 
-Hãy tách ba nhận định:
+Separate three observations:
 
-1. **Control plane không quan sát được node:** `kubectl get nodes` hiển thị `NotReady` hoặc `Unknown`.
-2. **Ứng dụng không phục vụ được:** người dùng/health check không đi được đến endpoint trên node.
-3. **Máy hoặc workload thật sự ngừng chạy:** đã được xác minh bằng nguồn độc lập và cơ chế trạng thái phù hợp.
+1. **The control plane cannot observe the node:** `kubectl get nodes` shows `NotReady` or `Unknown`.
+2. **The application cannot serve traffic:** users/health checks cannot reach the endpoint on the node.
+3. **The machine or workload has actually stopped running:** verified by an independent source and appropriate state mechanisms.
 
-Ba nhận định **có thể đồng thời đúng nhưng không tương đương**. Khi một node mất kết nối với API server, process ứng dụng có thể vẫn chạy và tiếp tục ghi dữ liệu. Nếu vội tạo writer thứ hai mà không cách ly writer cũ, có thể dẫn tới split-brain.
+These three observations **can be true simultaneously but are not equivalent**. When a node loses connectivity to the API server, application processes may still be running and continuing to write data. Quickly spinning up a second writer without isolating the old writer can lead to split-brain.
 
-### 1.3. Sơ đồ phạm vi lỗi
+### 1.3. Failure Scope Diagram
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / SLI"] --> LB["DNS, API gateway / Load balancer"]
+    U["Users / SLI"] --> LB["DNS, API gateway / Load balancer"]
     LB --> A["AZ A: node, VM, workload"]
     LB --> B["AZ B: node, VM, workload"]
     LB --> C["AZ C: node, VM, workload"]
-    A --> D["Dịch vụ dữ liệu / quorum / volume"]
+    A --> D["Data service / quorum / volume"]
     B --> D
     C --> D
-    CP["Control plane / IAM / DNS dùng chung"] -. "Quản trị và phụ thuộc" .-> A
-    CP -. "Quản trị và phụ thuộc" .-> B
-    CP -. "Quản trị và phụ thuộc" .-> C
+    CP["Shared control plane / IAM / DNS"] -. "Control and dependencies" .-> A
+    CP -. "Control and dependencies" .-> B
+    CP -. "Control and dependencies" .-> C
 ~~~
 
-Sơ đồ khái niệm cho thấy ba AZ không tự động độc lập khi dùng một control plane, IAM, registry hay cấu hình DNS chung. Cần **bản đồ dependency thật của dịch vụ** trước khi thiết kế phản ứng.
+This conceptual diagram shows that three AZs are not automatically independent when they share a control plane, IAM, registry, or DNS configuration. An **actual service dependency map** is needed before designing a response.
 
-## 2. Tín hiệu phát hiện và điều phải xác minh
+## 2. Detection Signals and What Must Be Verified
 
-### 2.1. Nhóm tín hiệu
+### 2.1. Signal Groups
 
-| Nguồn | Tín hiệu | Giới hạn |
+| Source | Signals | Limitations |
 | --- | --- | --- |
-| **User-facing SLI** | Tỷ lệ lỗi, latency, giao dịch thành công, synthetic end-to-end | Xác nhận tác động, nhưng chưa chỉ ra node/AZ gây ra |
-| **Kubernetes** | Node `NotReady`, pod `Pending`, `Unknown`, readiness giảm, event volume attach | Control plane hoặc kubelet lỗi có thể làm trạng thái cũ/thiếu |
-| **Cloud instance/VM** | Status checks, power state, guest/host health, lỗi network interface | API quản trị có thể không cập nhật kịp hoặc đang outage |
-| **Network** | Packet loss, route/DNS resolution, health check theo zone | Một vantage point không đại diện mọi vùng |
-| **Load balancer** | Healthy targets, target failures, traffic theo zone/region | LB health check có thể khác hành trình người dùng |
-| **Storage** | Volume attach/mount error, read-only filesystem, I/O timeout | Compute khỏe chưa chắc data path khỏe |
-| **Cluster data** | Quorum membership, leader election, replication lag, write availability | Không được giả định có thể failover an toàn từ một trạng thái nhìn thấy |
-| **Provider status/support** | Thông báo ảnh hưởng hạ tầng, ticket, thông tin xử lý | Status page có thể công bố chậm hoặc thiếu phạm vi riêng của tenant |
-| **Thay đổi gần đây** | Deployment, OS patch, CNI update, route, firewall, autoscaling | Tương quan thời gian không tự chứng minh nguyên nhân |
+| **User-facing SLI** | Error rate, latency, successful transactions, end-to-end synthetics | Confirms impact, but does not identify which node/AZ caused it |
+| **Kubernetes** | Node `NotReady`, pod `Pending`, `Unknown`, readiness drop, volume attach events | Control plane or kubelet errors can make status stale/missing |
+| **Cloud instance/VM** | Status checks, power state, guest/host health, network interface errors | Management API may lag behind or be experiencing an outage |
+| **Network** | Packet loss, route/DNS resolution, per-zone health checks | One vantage point does not represent all zones |
+| **Load balancer** | Healthy targets, target failures, traffic by zone/region | LB health checks may differ from user journeys |
+| **Storage** | Volume attach/mount errors, read-only filesystem, I/O timeouts | Healthy compute does not guarantee a healthy data path |
+| **Cluster data** | Quorum membership, leader election, replication lag, write availability | Cannot assume safe failover from a single observed state |
+| **Provider status/support** | Infrastructure impact notices, tickets, remediation updates | Status pages may publish late or omit tenant-specific scope |
+| **Recent changes** | Deployment, OS patch, CNI update, route, firewall, autoscaling | Temporal correlation alone does not prove causation |
 
-**Tín hiệu đầu tiên là để hình thành giả thuyết**, không để kết luận nguyên nhân. Trong vài phút đầu cần đồng thời xem **tác động khách hàng** và **bằng chứng failure domain**.
+**Initial signals are for forming hypotheses**, not concluding root cause. Within the first few minutes, simultaneously inspect **customer impact** and **failure-domain evidence**.
 
-### 2.2. Một node `NotReady` có nghĩa gì?
+### 2.2. What Does a `NotReady` Node Mean?
 
-Trong Kubernetes, `Ready=False` thường chỉ node hoặc thành phần trên node báo điều kiện chưa đáp ứng; `Ready=Unknown` thường chỉ control plane không nhận được cập nhật trạng thái trong thời gian mong đợi. Đây là **trạng thái quan sát**, không chứng minh nguyên nhân duy nhất.
+In Kubernetes, `Ready=False` usually indicates that the node or a component on the node is reporting an unmet condition; `Ready=Unknown` usually indicates that the control plane has not received a status update within the expected time window. This is an **observed state**, not proof of a single root cause.
 
-Những nguyên nhân có thể gồm:
+Possible causes include:
 
-- Kubelet/container runtime ngừng hoạt động.
-- Node quá tải CPU/memory/disk, bị OOM hoặc pressure.
-- Lỗi CNI, route, firewall hoặc DNS; network partition.
-- Host/VM ngừng chạy, kernel/OS lỗi.
-- API server hoặc đường từ node tới API server bị gián đoạn.
-- Cloud provider integration không cập nhật trạng thái đúng.
-- Storage bị treo làm ứng dụng không sẵn sàng dù node còn trả lời.
+- Kubelet or container runtime stopped working.
+- Node is overloaded on CPU/memory/disk, hit OOM, or is under resource pressure.
+- CNI, route, firewall, or DNS error; network partition.
+- Host/VM stopped running, kernel/OS error.
+- API server or the path from the node to the API server is disrupted.
+- Cloud provider integration is not updating status properly.
+- Storage is hung, making applications unavailable even though the node still responds.
 
-Chỉ được tái tạo node khi đã đánh giá **workload đang chạy, volume, network partition, cluster quorum và độ an toàn của replacement**.
+Only recreate a node after assessing **running workloads, volumes, network partitions, cluster quorum, and replacement safety**.
 
-### 2.3. Xác minh độc lập
+### 2.3. Independent Verification
 
-Một giả thuyết “AZ B chết” nên được kiểm tra qua **nhiều nguồn không hoàn toàn cùng phụ thuộc**:
+A hypothesis that "AZ B is down" should be checked across **multiple sources that do not share the exact same dependencies**:
 
-- Có bao nhiêu node/VM ở AZ B bị ảnh hưởng và có node ở AZ A/C tương tự?
-- Synthetic check từ ngoài và trong từng zone cho kết quả gì?
-- Target của load balancer suy giảm theo AZ nào?
-- Network route, DNS, storage, IAM/KMS và control plane có đang dùng chung failure domain?
-- Application SLI theo region, endpoint, customer segment và luồng nghiệp vụ có bị ảnh hưởng không?
-- Provider có công bố ảnh hưởng, nhưng **service-level evidence** của đội có khớp không?
+- How many nodes/VMs in AZ B are affected, and are nodes in AZ A/C showing similar symptoms?
+- What do external and per-zone synthetic checks show?
+- In which AZ are load balancer targets degrading?
+- Do network routes, DNS, storage, IAM/KMS, and the control plane share a failure domain?
+- Are application SLIs affected by region, endpoint, customer segment, and business flow?
+- Has the provider announced an impact, and does the team's **service-level evidence** match?
 
-Nếu không có bằng chứng đủ chắc, ghi rõ **“chưa xác minh zone outage”** và giữ các phương án an toàn tương ứng với mức độ bất định.
+If strong enough evidence is lacking, explicitly record **"zone outage unverified"** and maintain safe options suited to the level of uncertainty.
 
-## 3. Phân cấp tác động trước khi chọn biện pháp
+## 3. Impact Triage Before Choosing Measures
 
-Một node mất nhưng mọi replica khỏe và không có nguy cơ dữ liệu có thể chỉ là việc vận hành. Một zone mất khiến nhiều khách hàng không giao dịch được có thể là Sev1 theo chính sách.
+Losing one node while all replicas are healthy and there is no data risk may just be an operational task. Losing a zone that prevents many customers from transacting may be a Sev1 under policy.
 
-### 3.1. Ma trận tác động minh họa
+### 3.1. Illustrative Impact Matrix
 
-| Trạng thái quan sát | Tác động cần đo | Phản ứng gợi ý |
+| Observed State | Impact to Measure | Suggested Response |
 | --- | --- | --- |
-| Một node worker unreachable, service vẫn khỏe | SLI, workload singleton, capacity dự phòng | Triage platform; ticket/incident theo policy và rủi ro |
-| Một VM duy nhất lưu service critical không đáp ứng | Hành trình khách hàng, RTO, khả năng khôi phục | Page owner và platform, đánh giá severity ngay |
-| Nhiều node một AZ mất, traffic có lỗi nhưng còn phục vụ | Tỷ lệ lỗi, latency, headroom, dữ liệu | Kích hoạt phối hợp incident và đánh giá chuyển tải |
-| AZ mất, hàng loạt dịch vụ production gián đoạn | Khách hàng, dịch vụ critical, dữ liệu, time-to-recover | Incident Command, phân vai workstream, truyền thông |
-| Control plane lỗi nhưng data plane khỏe | Có thể deploy/scale/repair không; nguy cơ nếu node khác hỏng | Đánh giá rủi ro vận hành, tránh kết luận user outage nếu chưa có |
-| Quorum dữ liệu mất hoặc có nguy cơ hai writer | Khả năng ghi, consistency, mất/trùng dữ liệu | Bảo vệ dữ liệu, gọi owner chuyên môn, chặn failover không an toàn |
-| Cùng lúc nhiều region hoặc dependency dùng chung lỗi | Business continuity, DR, RTO/RPO | Kích hoạt tuyến thẩm quyền và DR policy nếu đủ điều kiện |
+| One worker node unreachable, service remains healthy | SLIs, singleton workloads, redundancy capacity | Platform triage; ticket/incident per policy and risk |
+| Single VM hosting a critical service unresponsive | Customer journeys, RTO, recoverability | Page owner and platform, assess severity immediately |
+| Multiple nodes in one AZ lost, traffic has errors but still serves | Error rate, latency, headroom, data | Activate incident coordination and assess traffic shifting |
+| AZ lost, widespread production service disruption | Customers, critical services, data, time-to-recover | Incident Command, assign workstreams, communications |
+| Control plane impaired while data plane is healthy | Ability to deploy/scale/repair; risk if another node fails | Assess operational risk, avoid declaring user outage if none exists |
+| Data quorum lost or risk of two writers | Write capability, consistency, data loss/duplication | Protect data, engage SME owner, block unsafe failover |
+| Multiple regions or shared dependency failing simultaneously | Business continuity, DR, RTO/RPO | Activate authority escalation and DR policy if criteria met |
 
-Bảng là **mô hình học tập**, không thay thế severity matrix của doanh nghiệp. Nhãn Sev1/Sev2 phải dựa trên chính sách đã công bố, không chỉ số node bị mất.
+This table is a **learning model**, not a replacement for an organization's severity matrix. Sev1/Sev2 labels must be based on published policy, not merely node loss counts.
 
-### 3.2. Những câu hỏi quyết định mức ưu tiên
+### 3.2. Questions That Determine Priority
 
-- Hành trình người dùng nào không hoàn thành? Tỷ lệ và khu vực bao nhiêu?
-- Dữ liệu đang được **ghi đúng, ghi trùng, mất hoặc không thể xác minh**?
-- Có nguy cơ lan rộng do thiếu capacity, quota hoặc phụ thuộc không?
-- Cơ chế tự phục hồi có thực sự diễn ra hay chỉ được giả định?
-- Hệ thống đang cần **quyết định ngoài quyền vận hành**: mất dữ liệu chấp nhận được, chi phí failover, gián đoạn tính năng?
-- Nếu không hành động thêm trong khung đáp ứng, tác động sẽ tăng như thế nào?
+- Which user journeys are failing to complete? At what rate and in which regions?
+- Is data being **written correctly, duplicated, lost, or unverifiable**?
+- Is there a risk of cascading failure due to insufficient capacity, quota, or dependencies?
+- Is self-healing actually happening, or is it merely assumed?
+- Does the system require **decisions outside operational authority**: acceptable data loss, failover cost, feature degradation?
+- Without further action within the response window, how will impact escalate?
 
-## 4. Tổ chức Incident Command ngay khi vượt ngưỡng
+## 4. Organizing Incident Command Once Thresholds Are Crossed
 
-Khi ảnh hưởng lớn hoặc nhiều đội/phụ thuộc cùng tham gia, cần vai trò điều phối thay vì mỗi kỹ sư tự chạy một phương án.
+When impact is significant or multiple teams/dependencies are involved, a coordination role is needed rather than every engineer executing separate actions independently.
 
-### 4.1. Vai trò
+### 4.1. Roles
 
-| Vai trò | Công việc chính |
+| Role | Primary Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Khẳng định phạm vi/severity theo policy, phân việc, bảo đảm một nguồn sự thật, nhịp cập nhật |
-| **Technical lead (Platform/SRE)** | Kiến trúc ảnh hưởng, điều tra failure domain, lựa chọn giảm thiểu và rủi ro |
-| **Workload/service owner** | Xác minh tác động người dùng và kiểm tra chức năng, lỗi nghiệp vụ, rollback ứng dụng |
-| **Data/Storage SME** | Quorum, leader, replication, volume, an toàn dữ liệu và điều kiện failover |
-| **Network/LB SME** | Route, DNS, LB health, traffic shift và khả năng kết nối theo AZ |
-| **Cloud/provider liaison** | Ticket hỗ trợ, incident ID nhà cung cấp, bằng chứng và cập nhật |
-| **Communications lead** | Thông tin stakeholder/khách hàng dựa trên dữ kiện đã xác minh |
-| **Scribe** | Timeline, quyết định, hành động, owner, kết quả và việc mở |
-| **Approver/authority** | Quyết định rủi ro/chi phí/ưu tiên vượt thẩm quyền IC theo policy |
+| **Incident Commander (IC)** | Confirm scope/severity per policy, delegate tasks, maintain single source of truth, update cadence |
+| **Technical lead (Platform/SRE)** | Architecture of impact, failure-domain investigation, mitigation options and risks |
+| **Workload/service owner** | Verify user impact and functional checks, business errors, application rollback |
+| **Data/Storage SME** | Quorum, leader, replication, volumes, data safety, and failover preconditions |
+| **Network/LB SME** | Routes, DNS, LB health, traffic shifting, and per-AZ connectivity |
+| **Cloud/provider liaison** | Support tickets, provider incident ID, evidence, and updates |
+| **Communications lead** | Inform stakeholders/customers based on verified facts |
+| **Scribe** | Timeline, decisions, actions, owners, outcomes, and open items |
+| **Approver/authority** | Decisions on risk/cost/priority exceeding IC authority per policy |
 
-Một người có thể kiêm vai trò trong incident nhỏ. Với zone outage nhiều hệ thống, nên chia workstream để tránh technical lead vừa khắc phục vừa phải cập nhật tất cả bên liên quan.
+One person may wear multiple hats in smaller incidents. For a multi-system zone outage, split into workstreams so the technical lead is not simultaneously remediating and updating every stakeholder.
 
-### 4.2. Trật tự ưu tiên
+### 4.2. Order of Priorities
 
-1. **Bảo vệ dữ liệu và an toàn thay đổi**: tránh double writer, xóa volume hoặc rollback thiếu kiểm soát.
-2. **Giảm tác động người dùng** bằng đường ít rủi ro nhất đã kiểm chứng.
-3. **Giữ năng lực quan sát và giao tiếp**: dashboard, logs, kênh liên lạc dự phòng.
-4. **Khôi phục khả năng vận hành lâu dài**: capacity, autoscaling, quorum, storage, owner.
-5. **Xác minh hồi phục thật** trước khi đóng incident hoặc trả lưu lượng về zone.
-6. **Bảo đảm người trực không quá tải**, lên kế hoạch relief nếu sự cố kéo dài.
+1. **Protect data and change safety**: prevent double writers, volume deletion, or uncontrolled rollbacks.
+2. **Reduce user impact** via the lowest-risk verified path.
+3. **Preserve observability and communications**: dashboards, logs, backup communication channels.
+4. **Restore long-term operational capability**: capacity, autoscaling, quorum, storage, owners.
+5. **Verify genuine recovery** before closing the incident or returning traffic to the zone.
+6. **Prevent responder overload** and plan shift relief if the incident persists.
 
-### 4.3. Phân biệt escalation
+### 4.3. Distinguishing Escalation Types
 
-- **Notification/no-ACK escalation:** primary không nhận alert → backup/tuyến cuối.
-- **Functional escalation:** gọi người hiểu cloud network, storage, Kubernetes, database hoặc security.
-- **Management/authority escalation:** cần phê duyệt đánh đổi mất dữ liệu, chi phí, resource allocation hoặc thay đổi phạm vi hỗ trợ.
-- **Incident Command:** điều phối toàn sự cố, không tự biến IC thành người có mọi quyền kỹ thuật và kinh doanh.
+- **Notification/no-ACK escalation:** primary does not acknowledge alert → backup/last-resort escalation.
+- **Functional escalation:** bring in specialists in cloud networking, storage, Kubernetes, database, or security.
+- **Management/authority escalation:** required to approve trade-offs on data loss, cost, resource allocation, or support scope changes.
+- **Incident Command:** coordinates the overall incident; does not turn the IC into someone holding all technical and business authority.
 
-## 5. Quy trình ứng phó ban đầu: từ alert đến bản đồ tác động
+## 5. Initial Response Workflow: From Alert to Impact Map
 
-Các mốc trong bảng chỉ là **ví dụ tổ chức**, không phải SLA chung. Mức độ khẩn cấp phụ thuộc severity và tốc độ tác động.
+The phases in the table are **organizational examples**, not a universal SLA. Urgency depends on severity and rate of impact.
 
-| Pha | Mục tiêu | Đầu ra |
+| Phase | Goal | Output |
 | --- | --- | --- |
-| **Phát hiện và ACK** | Có người nhận trách nhiệm, phân biệt notification với triage | Alert/incident ID, responder, timestamp |
-| **Xác minh tác động** | Hiểu người dùng và dữ liệu đang chịu ảnh hưởng | SLI, journey, region, severity tạm |
-| **Khoanh failure domain** | Một node, nhóm VM, network, storage, zone hay dependency chung? | Bản đồ thành phần và giả thuyết, mức tin cậy |
-| **Kiểm tra safety** | Quorum, writer, volume, workload stateful, khả năng rollback | Danh sách hành động an toàn và cần phê duyệt |
-| **Đề xuất giảm thiểu** | Chuyển tải, phục hồi capacity, route lại hoặc cô lập lỗi | Phương án, rủi ro, người thực thi, guardrail |
-| **Thực thi có kiểm soát** | Một operator rõ cho mỗi thay đổi, theo dõi tác động | Change log và chỉ số trước/sau |
-| **Xác minh** | Chức năng, dữ liệu, backlog và độ ổn định | Bằng chứng mitigation/recovery |
-| **Hậu sự cố** | Failback có kế hoạch, ticket, RCA và runbook | Owner, lịch và điều kiện hoàn tất |
+| **Detection and ACK** | Assign accountable responder, distinguish notification from triage | Alert/incident ID, responder, timestamp |
+| **Impact verification** | Understand affected users and data | SLIs, journeys, regions, provisional severity |
+| **Failure-domain scoping** | Single node, VM group, network, storage, zone, or shared dependency? | Component map, hypotheses, confidence level |
+| **Safety check** | Quorum, writer, volumes, stateful workloads, rollback feasibility | List of safe actions and items needing approval |
+| **Mitigation proposal** | Shift load, restore capacity, reroute, or isolate fault | Plan, risks, executor, guardrails |
+| **Controlled execution** | One clear operator per change, monitor impact | Change log and before/after metrics |
+| **Verification** | Functionality, data, backlog, and stability | Mitigation/recovery evidence |
+| **Post-incident** | Planned failback, tickets, RCA, and runbooks | Owners, schedule, and completion criteria |
 
-### 5.1. Checklist 5 câu đầu tiên
+### 5.1. First-5-Questions Checklist
 
-1. **Dịch vụ nào đang lỗi và người dùng thấy gì?**
-2. **Failure domain nào được xác minh, bằng chứng từ đâu?**
-3. **Có thành phần stateful, quorum hoặc writer nguy hiểm không?**
-4. **Vùng còn lại có đủ capacity và quyền để nhận thêm tải không?**
-5. **Ai điều phối, ai thao tác, ai chịu trách nhiệm xác minh và cập nhật?**
+1. **Which services are failing and what are users experiencing?**
+2. **Which failure domain is verified, and from what evidence?**
+3. **Are there stateful components, quorum, or hazardous writers involved?**
+4. **Do surviving zones have sufficient capacity and permissions to absorb additional load?**
+5. **Who is coordinating, who is executing, and who owns verification and updates?**
 
-Nếu chưa trả lời được câu 2 hoặc 3, nên ưu tiên **quan sát và biện pháp giảm tác động không phá dữ liệu**, thay vì khởi động lại/xóa hàng loạt node.
+If questions 2 or 3 cannot be answered yet, prioritize **observation and non-destructive impact reduction** rather than mass node restarts/deletions.
 
-## 6. Runbook quan sát an toàn cho Kubernetes
+## 6. Read-Mostly Observation Runbook for Kubernetes
 
-Mục này minh họa các lệnh **chủ yếu chỉ đọc**. Cú pháp, khả năng truy cập và quyền cần được kiểm tra theo môi trường thực; không chạy trên cluster không được ủy quyền. Những lệnh được đánh dấu “chỉ đọc” không chủ động thay đổi workload, nhưng việc truy cập logs hay metadata vẫn phải tuân thủ bảo mật dữ liệu.
+This section illustrates **primarily read-only** commands. Syntax, access, and permissions must be verified against the actual environment; do not run on unauthorized clusters. Commands labeled "read-only" do not actively alter workloads, yet accessing logs or metadata must still comply with data security policies.
 
-### 6.1. Xem node, vị trí và tình trạng workload
+### 6.1. Inspecting Nodes, Placement, and Workload Status
 
 ~~~bash
-# Chọn đúng context/cluster trước khi kiểm tra.
+# Select the right context/cluster before inspecting.
 kubectl config current-context
 
-# Danh sách node, trạng thái và thông tin tổng quan.
+# List nodes, status, and summary info.
 kubectl get nodes -o wide
 
-# Nếu quyền cho phép, xem label zone của node.
+# If permissions allow, inspect node zone labels.
 kubectl get nodes -L topology.kubernetes.io/zone
 
-# Điều kiện node, taint, capacity, sự kiện liên quan.
+# Node conditions, taints, capacity, related events.
 kubectl describe node <node-name>
 
-# Pod trên một node bị nghi ngờ.
+# Pods on a suspected node.
 kubectl get pods -A -o wide --field-selector spec.nodeName=<node-name>
 
-# Workload không còn Ready hoặc Pending theo namespace.
+# Workloads not Ready or Pending across namespaces.
 kubectl get pods -A -o wide
 
-# Xem sự kiện, ưu tiên thời điểm và object liên quan.
+# View events, prioritizing timestamps and affected objects.
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ~~~
 
-**Chú ý:** `kubectl get pods -A` có thể rất nhiều dòng; cần lọc theo service/namespace/zone để xác định phạm vi. Sự kiện Kubernetes có thể bị giới hạn thời gian lưu, API server có thể lỗi; **không xem thiếu event là bằng chứng mọi thứ bình thường**.
+**Note:** `kubectl get pods -A` can produce a huge output; filter by service/namespace/zone to isolate scope. Kubernetes events may have short retention, and the API server may be impaired; **do not treat the absence of events as proof that everything is normal**.
 
-### 6.2. Kiểm tra scheduler, controller và volume
+### 6.2. Inspecting Scheduler, Controllers, and Volumes
 
 ~~~bash
-# Khả năng có replica sẵn sàng và vị trí phân bố.
+# Available replicas and placement distribution.
 kubectl get deployments,statefulsets,daemonsets -A -o wide
 
-# Xem lý do pod không được lập lịch / không Ready.
+# Inspect why a pod is unscheduled / not Ready.
 kubectl describe pod <pod-name> -n <namespace>
 
-# Kiểm tra PVC/PV và storage class theo quyền có sẵn.
+# Inspect PVC/PV and storage classes per available permissions.
 kubectl get pvc -A
 kubectl get pv
 kubectl get storageclass
 
-# Kiểm tra PDB, nếu có.
+# Inspect PDBs, if present.
 kubectl get pdb -A
 
-# Danh sách node/zone có tài nguyên (cần metrics API hoạt động).
+# List nodes/zones with resource usage (requires working metrics API).
 kubectl top nodes
 ~~~
 
-Đọc `kubectl top` thất bại có thể do **metrics-server/metrics API** không khả dụng, không chứng minh node không sử dụng tài nguyên. Khi control plane lỗi, cần nguồn quan sát độc lập: metrics từ agent, LB, synthetic check, cloud monitoring hoặc logs tập trung.
+A failing `kubectl top` may be due to **metrics-server/metrics API** unavailability and does not prove nodes have zero resource usage. When the control plane is impaired, independent observability sources are required: agent metrics, LBs, synthetic checks, cloud monitoring, or centralized logs.
 
-### 6.3. Diễn giải output đúng
+### 6.3. Interpreting Output Accurately
 
-| Tín hiệu | Khả năng cần kiểm tra | Không nên kết luận ngay |
+| Signal | Possibilities to Check | Do Not Immediately Conclude |
 | --- | --- | --- |
-| `Node NotReady/Unknown` | Kubelet, host, network, API server | “VM chắc chắn đã chết” |
-| `Pod Pending` sau node lỗi | Thiếu CPU/memory, topology/anti-affinity, PVC, quota | “Chỉ cần restart pod” |
-| `ContainerCreating` lâu | Image pull, CNI, volume attach/mount | “Ứng dụng crash” |
-| `CrashLoopBackOff` | Config, dependency, startup, lỗi ứng dụng | “Node cần xóa” |
-| `Pod Running` nhưng service 5xx | Readiness, dependency, LB route, ứng dụng | “Hệ thống đã khôi phục” |
-| `PVC Pending` hoặc mount lỗi | StorageClass/zone/volume topology, attach controller | “Có thể gắn vào node khác bất kỳ” |
-| PDB chưa đạt | Khả năng cho phép **voluntary eviction** | “PDB bảo vệ tuyệt đối khi node mất” |
-| Cluster API timeout | Control plane hoặc network tới API | “Mọi ứng dụng trên cluster đã chết” |
+| `Node NotReady/Unknown` | Kubelet, host, network, API server | "The VM is definitely dead" |
+| `Pod Pending` after node loss | Insufficient CPU/memory, topology/anti-affinity, PVC, quota | "Just restart the pod" |
+| Long `ContainerCreating` | Image pull, CNI, volume attach/mount | "The application crashed" |
+| `CrashLoopBackOff` | Config, dependency, startup, application error | "The node needs to be deleted" |
+| `Pod Running` but service 5xx | Readiness, dependency, LB route, application | "The system has recovered" |
+| `PVC Pending` or mount error | StorageClass/zone/volume topology, attach controller | "It can attach to any other node" |
+| PDB unmet | Eligibility for **voluntary eviction** | "PDB gives absolute protection on node loss" |
+| Cluster API timeout | Control plane or network path to API | "Every application in the cluster is dead" |
 
-### 6.4. Về PDB, taint và eviction
+### 6.4. About PDBs, Taints, and Eviction
 
-- **PodDisruptionBudget (PDB)** chủ yếu kiểm soát một số **gián đoạn chủ động (voluntary disruptions)** như thao tác eviction qua API; nó **không ngăn phần cứng node hỏng**.
-- Node controller có thể gắn taint khi node không sẵn sàng; việc di dời pod, thời gian chờ và hành vi có thể khác nhau theo **phiên bản Kubernetes, taint/toleration và cấu hình cluster**.
-- Không khẳng định mọi pod tự động chuyển sang node khác sau một thời hạn cố định. Với workload stateful, volume topology, node affinity, quota, scheduler hoặc cơ chế controller có thể ngăn việc thay thế.
-- **DaemonSet/static pod**, process bên ngoài Kubernetes và dịch vụ gắn host có vòng đời khác Deployment thông thường.
+- **PodDisruptionBudget (PDB)** mainly governs certain **voluntary disruptions** such as API-initiated evictions; it **does not prevent node hardware failures**.
+- The node controller may apply taints when a node becomes unavailable; pod eviction, wait times, and behavior can vary by **Kubernetes version, taints/tolerations, and cluster configuration**.
+- Do not assume every pod automatically moves to another node after a fixed timeout. For stateful workloads, volume topology, node affinity, quota, scheduler constraints, or controller behavior may prevent replacement.
+- **DaemonSets/static pods**, processes outside Kubernetes, and host-bound services have different lifecycles from standard Deployments.
 
-## 7. Chẩn đoán node bị mất hoặc không sẵn sàng
+## 7. Diagnosing Lost or Unavailable Nodes
 
-### 7.1. Tách “node hỏng” và “node không liên lạc được”
+### 7.1. Separating "Broken Node" from "Unreachable Node"
 
-Một node có thể không gửi heartbeat vì:
+A node may stop sending heartbeats due to:
 
-- OS/kernel crash, VM bị stop, host vật lý gặp lỗi.
-- Network interface, route, firewall, CNI hoặc network partition.
-- Kubelet/container runtime lỗi, disk full, memory pressure.
-- API server/control plane không nhận cập nhật dù ứng dụng vẫn phục vụ.
-- DNS hoặc chứng chỉ/xác thực node gặp vấn đề.
-- Chỗ lưu dữ liệu bị treo, gây lỗi dây chuyền ở kubelet và container runtime.
+- OS/kernel crash, stopped VM, physical host failure.
+- Network interface, route, firewall, CNI error, or network partition.
+- Kubelet/container runtime failure, full disk, memory pressure.
+- API server/control plane not receiving updates while the application still serves traffic.
+- DNS or node certificate/authentication issues.
+- Hung storage causing cascading failures in kubelet and the container runtime.
 
-**Bằng chứng nên ghép từ** trạng thái cloud VM, host OS, network telemetry, LB target, node condition, storage và SLI.
+**Evidence should be correlated across** cloud VM status, host OS, network telemetry, LB targets, node conditions, storage, and SLIs.
 
-### 7.2. Lệnh quan sát OS/VM (khi có quyền)
+### 7.2. OS/VM Observation Commands (When Authorized)
 
 ~~~bash
-# Quan sát từ hệ điều hành guest nếu kết nối được và có quyền.
+# Observe from the guest OS if reachable and authorized.
 date -Is
 uptime
 df -h
@@ -300,499 +300,499 @@ free -h
 ip -brief address
 ip route
 
-# Thông tin dịch vụ và log kubelet (nếu có systemd và kubelet).
+# Service status and kubelet logs (if systemd and kubelet are present).
 systemctl status kubelet --no-pager
 journalctl -u kubelet --since "30 minutes ago" --no-pager
 
-# Các lỗi kernel/I/O gần đây (có thể cần đặc quyền).
+# Recent kernel/I/O errors (may require elevated privileges).
 journalctl -k --since "30 minutes ago" --no-pager
 ~~~
 
-Lệnh là ví dụ cho Linux/systemd; hệ điều hành hoặc hạ tầng khác có cách kiểm tra tương đương. **Không SSH vào máy nghi bị cô lập để chạy lệnh thay đổi** khi chưa đánh giá quyền và nguy cơ split-brain. Nếu không thể truy cập, đừng thử đăng nhập vô hạn; sử dụng telemetry và cơ chế cứu hộ chính thức.
+These commands are examples for Linux/systemd; other operating systems or infrastructures have equivalent checks. **Do not SSH into a suspected isolated machine to run mutating commands** before evaluating permissions and split-brain risks. If inaccessible, do not retry logins indefinitely; use telemetry and official rescue mechanisms.
 
-### 7.3. Ma trận chọn cách tiếp tục
+### 7.3. Decision Matrix for Next Steps
 
-| Bằng chứng | Hướng điều tra tiếp | Biện pháp thường phù hợp khi đã được xác minh |
+| Evidence | Next Investigation Direction | Commonly Appropriate Action Once Verified |
 | --- | --- | --- |
-| Một node mất, các node khác khỏe, ứng dụng có replica | Node/VM health, workload placement | Cho cơ chế controller thay workload ở nơi đủ capacity, kiểm tra LB |
-| Nhiều node cùng subnet mất | Switch, route, firewall, DNS, security control | Gọi network/platform SME; tránh restart tất cả node |
-| Node khỏe nhưng pod không schedule | Resource, taint, affinity, quota, PVC | Bổ sung capacity hợp lệ hoặc sửa ràng buộc đã xác định |
-| Container chạy nhưng LB mark unhealthy | Readiness, port, network policy, app dependency | Sửa đường phục vụ và xác minh user journey |
-| Stateful pod mắc kẹt ở node/volume | Volume attach, fencing, leader/quorum, topology | Dùng runbook data-specific, không force-detach tùy tiện |
-| API server không hoạt động nhưng data plane còn phục vụ | Control-plane recovery, external monitoring | Giữ trạng thái đang phục vụ, hạn chế thay đổi, nâng cấp sự cố khi cần |
+| One node lost, other nodes healthy, app has replicas | Node/VM health, workload placement | Let controller mechanisms replace workloads where capacity suffices, check LB |
+| Multiple nodes in the same subnet lost | Switch, route, firewall, DNS, security controls | Engage network/platform SME; avoid restarting all nodes |
+| Node healthy but pod unscheduled | Resources, taints, affinity, quota, PVC | Add valid capacity or fix identified constraints |
+| Container running but LB marks unhealthy | Readiness, ports, network policy, app dependencies | Fix serving path and verify user journey |
+| Stateful pod stuck on node/volume | Volume attach, fencing, leader/quorum, topology | Use data-specific runbook; do not force-detach arbitrarily |
+| API server down while data plane still serves | Control-plane recovery, external monitoring | Preserve serving state, limit changes, escalate incident as needed |
 
-### 7.4. Những thao tác phải xem như thay đổi có rủi ro
+### 7.4. Operations That Must Be Treated as Risky Changes
 
-- `kubectl drain`, `kubectl delete node`, xóa pod StatefulSet.
-- Force-delete pod đang gắn volume có khả năng vẫn có writer chạy.
-- Reboot VM/node, thay image, terminate instance hoặc thay autoscaling group.
-- Force-detach/reattach volume, xóa PVC/PV hoặc sửa reclaim policy.
-- Đổi cluster membership, bầu leader thủ công, điều chỉnh quorum.
-- Cắt traffic hoặc đổi DNS trên diện rộng.
+- `kubectl drain`, `kubectl delete node`, deleting StatefulSet pods.
+- Force-deleting pods attached to volumes where a writer might still be running.
+- Rebooting VMs/nodes, replacing images, terminating instances, or modifying autoscaling groups.
+- Force-detaching/reattaching volumes, deleting PVCs/PVs, or altering reclaim policies.
+- Changing cluster membership, manual leader election, or adjusting quorum.
+- Cutting traffic or changing DNS broadly.
 
-Các thao tác này **không phải bước chẩn đoán mặc định**. Chỉ thực hiện sau khi xác minh failure mode, có runbook hoặc phê duyệt theo chính sách, một operator chịu trách nhiệm và khả năng quan sát/rollback thích hợp.
+These operations are **not default diagnostic steps**. Perform them only after verifying the failure mode, with a runbook or policy-compliant approval, an accountable operator, and appropriate observability/rollback capabilities.
 
-## 8. Ứng phó máy ảo và host hạ tầng không hoạt động
+## 8. Responding to Unavailable VMs and Host Infrastructure
 
-Sự cố VM có thể nằm ở **guest OS**, **host vật lý/hypervisor**, **boot disk**, **network interface**, **storage backend** hoặc **nền tảng quản trị**.
+A VM incident may lie in the **guest OS**, **physical host/hypervisor**, **boot disk**, **network interface**, **storage backend**, or **management platform**.
 
-### 8.1. Kiểm tra theo lớp
+### 8.1. Layer-by-Layer Inspection
 
-| Lớp | Câu hỏi | Nguồn bằng chứng |
+| Layer | Question | Evidence Source |
 | --- | --- | --- |
-| **Cloud/virtualization control plane** | Instance có được báo running/stopped? API có hoạt động? | Instance status, audit/change event |
-| **Host/system health** | Host bị lỗi hay đang maintenance? | Provider health, host telemetry, support case |
-| **Guest OS** | OS boot, kernel, system services và filesystem có bình thường? | Console/log/agent theo quyền |
-| **Network** | IP, route, security group/firewall, load balancer target có kết nối? | Network flow/health checks, packet loss |
-| **Storage** | Boot/data volume có attach, mount và I/O được? | Volume health, controller events, filesystem logs |
-| **Application** | Dịch vụ trên VM có nhận request và ghi dữ liệu đúng? | SLI, synthetic, logs, transaction test |
-| **Replication/cluster** | Có máy dự phòng thực sự và cơ chế failover an toàn? | Cluster membership, replication, leader/writer |
+| **Cloud/virtualization control plane** | Is the instance reported running/stopped? Is the API working? | Instance status, audit/change events |
+| **Host/system health** | Did the host fail or is it under maintenance? | Provider health, host telemetry, support case |
+| **Guest OS** | Are OS boot, kernel, system services, and filesystem normal? | Console/logs/agent per permissions |
+| **Network** | Are IP, routes, security groups/firewalls, and load balancer targets connected? | Network flows/health checks, packet loss |
+| **Storage** | Can boot/data volumes attach, mount, and perform I/O? | Volume health, controller events, filesystem logs |
+| **Application** | Is the service on the VM accepting requests and writing data correctly? | SLIs, synthetics, logs, transaction tests |
+| **Replication/cluster** | Are there real standby machines and a safe failover mechanism? | Cluster membership, replication, leader/writer |
 
-### 8.2. Khi nào thay VM có thể an toàn?
+### 8.2. When Can Replacing a VM Be Safe?
 
-Thay thế instance tương đối đơn giản **khi nó không mang trạng thái độc nhất**, có immutable image/config được quản lý, dữ liệu nằm ở hệ thống có replication phù hợp, và load balancer/scheduler biết rút target lỗi.
+Replacing an instance is relatively straightforward **when it holds no unique state**, uses managed immutable images/configs, stores data in a system with proper replication, and the load balancer/scheduler knows to drain failed targets.
 
-Ngược lại, với VM chứa:
+Conversely, for VMs containing:
 
-- Database primary hoặc filesystem có ghi.
-- Stateful service sử dụng IP/host identity cố định.
-- Local ephemeral data chưa replicate.
-- License hoặc secret gắn với machine identity.
-- Storage có yêu cầu single-writer.
+- A database primary or writable filesystem.
+- Stateful services using fixed IP/host identity.
+- Unreplicated local ephemeral data.
+- Licenses or secrets bound to machine identity.
+- Storage with single-writer requirements.
 
-Phải theo **runbook riêng cho trạng thái, membership, dữ liệu và fencing** trước khi tạo hoặc gắn VM thay thế. **Không kết luận snapshot backup sẽ bảo đảm khôi phục mọi giao dịch mới nhất**; cần xem RPO thực tế.
+Follow the **dedicated runbook for state, membership, data, and fencing** before creating or attaching a replacement VM. **Do not assume snapshot backups guarantee recovery of all latest transactions**; check actual RPO.
 
-### 8.3. Đường quản trị không dùng được không đồng nghĩa VM không phục vụ
+### 8.3. An Unavailable Management Path Does Not Mean VMs Are Not Serving
 
-Khi cloud API không trả lời nhưng LB vẫn chuyển request thành công:
+When cloud APIs stop responding while the LB still routes requests successfully:
 
-- Ưu tiên **giữ data plane ổn định**.
-- Tạm tránh lệnh thay đổi cần control plane cho đến khi xác minh.
-- Theo dõi headroom, replica và thời gian chịu rủi ro nếu một VM khác lỗi.
-- Gọi platform/provider liaison để cập nhật phạm vi management-plane outage.
-- Xác định phương án nếu phải khôi phục trong khi API không khả dụng; không giả định có thể autoscale.
+- Prioritize **keeping the data plane stable**.
+- Temporarily avoid mutating commands that rely on the control plane until verified.
+- Monitor headroom, replicas, and exposure window if another VM fails.
+- Engage platform/provider liaison for updates on management-plane outage scope.
+- Identify recovery options while APIs are unavailable; do not assume autoscaling works.
 
-Đây có thể là **incident về khả năng quản trị và resilience** dù người dùng chưa thấy lỗi.
+This can still be a **management and resilience incident** even when users see no errors yet.
 
-## 9. Khi một Availability Zone bị ảnh hưởng
+## 9. When an Availability Zone Is Impacted
 
-**AZ outage** có thể không hoàn toàn “đen”: compute vẫn hoạt động nhưng network, storage hoặc một dịch vụ quản lý theo zone bị lỗi. Vì vậy khái niệm “mất zone” cần gắn với **loại tài nguyên bị ảnh hưởng**.
+An **AZ outage** may not be completely "black": compute might still run while zone-level networking, storage, or a managed service fails. Thus the concept of "losing a zone" must specify **which resource types are affected**.
 
-### 9.1. Kiểm tra bản đồ triển khai
+### 9.1. Checking the Deployment Map
 
-| Thành phần | Câu hỏi quan trọng |
+| Component | Key Questions |
 | --- | --- |
-| **Workload replicas** | Pod/VM có thật sự phân tán qua AZ hay cùng dồn vào một AZ? |
-| **Load balancer/ingress** | Có target khỏe ở AZ còn lại; LB/DNS có khả năng điều hướng? |
-| **Auto scaling / scheduler** | Node group có mở rộng được ở AZ khác, quota còn đủ? |
-| **Capacity headroom** | Nếu mất một AZ, vùng còn lại có chịu tải thật không? |
-| **Persistent storage** | Volume có giới hạn zone, replication và attach constraints gì? |
-| **Database** | Quorum/leader/writer, location của replica và lag ra sao? |
-| **Identity/key management** | Phụ thuộc IAM/KMS hoặc endpoint dùng chung có hoạt động? |
-| **Service discovery/DNS** | Endpoint, TTL, cache và health probe có cập nhật đúng không? |
-| **Data residency** | Có giới hạn pháp lý/kỹ thuật khi chuyển xử lý sang nơi khác? |
-| **Provider support** | Có sự cố được xác nhận, ticket và mốc cập nhật không? |
+| **Workload replicas** | Are pods/VMs actually spread across AZs or concentrated in one AZ? |
+| **Load balancer/ingress** | Are there healthy targets in surviving AZs; can LB/DNS steer traffic? |
+| **Auto scaling / scheduler** | Can node groups scale in other AZs, and is quota sufficient? |
+| **Capacity headroom** | If one AZ is lost, can surviving zones actually carry the load? |
+| **Persistent storage** | What are the zone limits, replication, and attach constraints for volumes? |
+| **Database** | What is the quorum/leader/writer state, replica location, and replication lag? |
+| **Identity/key management** | Are IAM/KMS dependencies or shared endpoints functioning? |
+| **Service discovery/DNS** | Are endpoints, TTLs, caches, and health probes updating properly? |
+| **Data residency** | Are there legal/technical restrictions on shifting processing elsewhere? |
+| **Provider support** | Is there a confirmed incident, ticket, and update cadence? |
 
-### 9.2. Sơ đồ phản ứng theo phạm vi
+### 9.2. Scope-Based Response Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhiều node/VM trong một AZ lỗi"] --> B["Xác minh SLI + lỗi theo zone"]
-    B --> C{"Có bằng chứng lỗi shared dependency?"}
-    C -- "Có" --> D["Kiểm tra network, control plane, storage, IAM"]
-    C -- "Chưa rõ" --> E["Khoanh zone và tiếp tục xác minh độc lập"]
+    A["Multiple nodes/VMs in one AZ failing"] --> B["Verify SLIs + per-zone errors"]
+    B --> C{"Evidence of shared dependency failure?"}
+    C -- "Yes" --> D["Check network, control plane, storage, IAM"]
+    C -- "Unclear" --> E["Scope the zone and continue independent verification"]
     D --> E
-    E --> F{"Workload stateless hay stateful?"}
-    F -- "Stateless" --> G["Kiểm tra capacity, reschedule, LB traffic"]
-    F -- "Stateful" --> H["Kiểm tra quorum, fencing, volume, consistency"]
-    G --> I["Đề xuất mitigation và guardrail"]
+    E --> F{"Stateless or stateful workload?"}
+    F -- "Stateless" --> G["Check capacity, rescheduling, LB traffic"]
+    F -- "Stateful" --> H["Check quorum, fencing, volumes, consistency"]
+    G --> I["Propose mitigation and guardrails"]
     H --> I
-    I --> J["IC/owner duyệt phạm vi theo policy"]
-    J --> K["Thực thi theo workstream và theo dõi SLI"]
-    K --> L["Xác minh user journey, dữ liệu, backlog"]
-    L --> M["Giữ hoặc kết thúc mitigation; failback có kế hoạch"]
+    I --> J["IC/owner approves scope per policy"]
+    J --> K["Execute by workstream and monitor SLIs"]
+    K --> L["Verify user journeys, data, backlog"]
+    L --> M["Maintain or end mitigation; planned failback"]
 ~~~
 
-Không cần đợi nhà cung cấp công bố “AZ outage chính thức” mới được hành động nếu **tác động và bằng chứng đủ rõ**, nhưng cũng không tự coi mọi lỗi trong một AZ là nguyên nhân giống nhau.
+You do not need to wait for the provider to declare an "official AZ outage" to act if **impact and evidence are sufficiently clear**, yet do not automatically assume every error inside an AZ shares the same root cause.
 
-### 9.3. Một zone khác một region
+### 9.3. One Zone Differs from One Region
 
-Trong đa AZ cùng region:
+In multi-AZ within a single region:
 
-- Phân tán node có thể giúp chịu lỗi compute/zone.
-- Một số dịch vụ **control plane, IAM, DNS, API, registry hoặc networking** có thể vẫn dùng chung.
-- Chuyển workload sang AZ khác thường nằm **trong cùng region**, nhưng storage theo zone, quota và load balancer phải hỗ trợ.
-- Không suy ra tự động đạt mục tiêu **region-level disaster recovery (DR)**.
+- Spreading nodes can tolerate compute/zone faults.
+- Certain **control plane, IAM, DNS, API, registry, or networking** services may still be shared.
+- Shifting workloads to another AZ usually stays **within the same region**, provided zone-level storage, quota, and load balancers support it.
+- Do not infer automatic compliance with **region-level disaster recovery (DR)** objectives.
 
-Chuyển sang **region khác** có thêm câu hỏi về **RTO/RPO, replication, DNS, pháp lý, secret, cấu hình, traffic, capacity và quyền ra quyết định**. Đó là quyết định riêng theo DR policy, không nên làm như thao tác mặc định của một node outage.
+Failing over to **another region** introduces questions about **RTO/RPO, replication, DNS, legal/compliance, secrets, configuration, traffic, capacity, and decision authority**. That is a separate decision governed by DR policy, not a default action for a node outage.
 
-## 10. Stateless workload: phục hồi nhanh nhưng không chủ quan
+## 10. Stateless Workloads: Fast Recovery Without Complacency
 
-Workload **stateless** có thể thường được tái tạo ở node/AZ khác khi:
+**Stateless** workloads can typically be recreated on another node/AZ when:
 
-- Có đủ replica và được phân bố thực sự giữa failure domain.
-- Image/config/secret có sẵn và không phụ thuộc registry/SSO đang lỗi.
-- Scheduler có node đủ CPU/memory, đúng architecture, taint/toleration.
-- Readiness/health check phản ánh khả năng phục vụ thật.
-- Load balancer loại target lỗi và điều phối lưu lượng phù hợp.
-- Dữ liệu/session cần thiết đã được lưu ở hệ thống ngoài pod hoặc chấp nhận mất theo thiết kế.
+- Sufficient replicas exist and are truly distributed across failure domains.
+- Images/configs/secrets are available and not blocked by an impaired registry/SSO.
+- The scheduler has nodes with enough CPU/memory, matching architecture, and compatible taints/tolerations.
+- Readiness/health checks reflect genuine serving capability.
+- Load balancers remove failed targets and steer traffic appropriately.
+- Required session/state data is stored externally outside the pod or loss is acceptable by design.
 
-### 10.1. Pod không lên ở zone lành có thể do gì?
+### 10.1. Why Might Pods Fail to Start in a Healthy Zone?
 
-| Triệu chứng | Khả năng | Hướng xử lý |
+| Symptom | Possibility | Direction |
 | --- | --- | --- |
-| `Pending` vì thiếu CPU | Capacity còn lại không đủ | Kiểm tra autoscale/quota, scale node hợp lệ, điều tiết traffic |
-| `Pending` do affinity | Workload buộc vào node/zone cũ | Đánh giá ràng buộc và rủi ro trước khi sửa |
-| Không kéo được image | Registry hoặc DNS không khả dụng | Dùng phương án image/caching đã chuẩn bị; không tự bỏ xác thực |
-| Pod ready nhưng LB không route | Endpoint health, ingress, route, network policy | Kiểm tra chuỗi traffic và synthetic end-to-end |
-| Scale không tăng | Cloud API, quota, instance type hết capacity | Dùng nguồn capacity thay thế đã duyệt hoặc giảm tải |
-| Pod liên tục crash ở zone mới | Config/secret/dependency theo zone khác nhau | Xem logs, env, IAM, data path và health probe |
+| `Pending` due to insufficient CPU | Remaining capacity is insufficient | Check autoscale/quota, scale valid nodes, throttle/shed traffic |
+| `Pending` due to affinity | Workload is pinned to old node/zone | Evaluate constraints and risks before changing |
+| Unable to pull image | Registry or DNS is unavailable | Use prepared image/caching plan; do not bypass auth |
+| Pod ready but LB does not route | Endpoint health, ingress, routes, network policies | Inspect traffic chain and end-to-end synthetics |
+| Scale does not increase | Cloud API, quota, instance type out of capacity | Use approved alternative capacity or shed load |
+| Pod continuously crashes in new zone | Zone-specific config/secrets/dependencies differ | Check logs, env, IAM, data path, and health probes |
 
-### 10.2. Vì sao chỉ tăng replica là chưa đủ?
+### 10.2. Why Simply Increasing Replicas Is Not Enough
 
-Thêm replica trong **cùng một AZ** không tăng khả năng chịu lỗi AZ. Có thể dùng topology spread constraints, anti-affinity và chiến lược triển khai đa AZ, nhưng phải kiểm tra **kết quả scheduler thực tế**. Một rule “ưu tiên trải đều” có thể không bảo đảm số replica tối thiểu ở mỗi zone khi capacity hoặc ràng buộc khác xung đột.
+Adding replicas within the **same AZ** does not improve AZ fault tolerance. Topology spread constraints, anti-affinity, and multi-AZ deployment strategies can help, but **actual scheduler outcomes** must be verified. A "prefer to spread" rule may fail to guarantee minimum replicas per zone when capacity or other constraints conflict.
 
-**Không tăng replica vô hạn trong lúc zone mất** mà không xét CPU, kết nối database, cache, giới hạn downstream và quota: khi phục hồi front-end, dependency phía sau có thể trở thành nút nghẽn mới.
+**Do not increase replicas unboundedly during a zone loss** without checking CPU, database connections, caches, downstream limits, and quotas: restoring the front-end can turn backend dependencies into the next bottleneck.
 
-## 11. Stateful workload: quorum, fencing và độ an toàn dữ liệu
+## 11. Stateful Workloads: Quorum, Fencing, and Data Safety
 
-Đây là phần dễ gây tác động nghiêm trọng nhất. **Stateful** gồm database, queue, hệ thống lưu trữ, cluster consensus, leader/follower và workload gắn persistent volume.
+This is the area most prone to severe impact. **Stateful** systems include databases, queues, storage systems, consensus clusters, leader/follower setups, and workloads attached to persistent volumes.
 
-### 11.1. Quorum và placement
+### 11.1. Quorum and Placement
 
-Với một nhóm consensus đơn giản có **N voting members**, quorum đa số thường là:
+For a simple consensus group with **N voting members**, majority quorum is typically:
 
 ~~~text
 majority_quorum = floor(N / 2) + 1
 
-N = 3 -> cần 2 thành viên có thể trao đổi/đồng thuận
-N = 5 -> cần 3 thành viên có thể trao đổi/đồng thuận
+N = 3 -> requires 2 members able to communicate/reach consensus
+N = 5 -> requires 3 members able to communicate/reach consensus
 ~~~
 
-Đây là **khái niệm đa số**, không mô tả đầy đủ mọi database/storage protocol. Kiểm tra **thành viên voting thực, topology và cơ chế ứng dụng**.
+This is a **majority concept**, not a complete description of every database/storage protocol. Verify **actual voting members, topology, and product-specific behavior**.
 
-**Ví dụ A:** Ba voting members đặt mỗi AZ A, B, C một thành viên. Nếu B mất và A/C còn kết nối, A+C có thể giữ đa số (2/3). Tuy nhiên việc ứng dụng tiếp tục ghi còn phụ thuộc leader election, replication/data health và cơ chế failover của sản phẩm.
+**Example A:** Three voting members placed one each in AZ A, B, and C. If B is lost while A and C can communicate, A+C can retain majority (2/3). However, whether the application can continue writing still depends on leader election, replication/data health, and product failover mechanics.
 
-**Ví dụ B:** Ba voting members nhưng A có hai, B có một. Nếu AZ A mất, chỉ một thành viên ở B còn lại → không đủ 2/3. Hệ thống có “hai AZ” nhưng **không chịu được lỗi của AZ chứa đa số**.
+**Example B:** Three voting members, with two in A and one in B. If AZ A is lost, only one member in B remains → insufficient for 2/3. The system spans "two AZs" yet **cannot survive losing the AZ holding the majority**.
 
-**Ví dụ C:** Còn đủ pod nhưng mạng phân đoạn khiến các thành viên **không thể đồng thuận**. Trạng thái `Running` không đủ chứng minh khả năng ghi.
+**Example C:** Enough pods remain, but a network partition prevents members from **reaching consensus**. `Running` status alone does not prove write availability.
 
-### 11.2. Split-brain và fencing
+### 11.2. Split-Brain and Fencing
 
-**Split-brain** là tình huống hai phía của một cụm phân tán đều tin mình được quyền đóng vai trò chủ/ghi dữ liệu, làm phát sinh xung đột hoặc mất nhất quán. Tình huống nguy hiểm:
+**Split-brain** is a state where two sides of a distributed cluster both believe they hold authority to act as primary/writer, causing conflicts or inconsistency. Hazardous scenario:
 
-1. Node primary bị mất liên lạc với control plane nhưng vẫn chạy và ghi vào storage.
-2. Nhóm ứng phó coi node đã chết, force-delete pod hoặc force-detach volume.
-3. Một instance mới được dựng và cũng nhận vai trò writer.
-4. Hai đường ghi cạnh tranh hoặc dữ liệu bị phân kỳ.
+1. Primary node loses contact with the control plane yet keeps running and writing to storage.
+2. Responders assume the node is dead and force-delete the pod or force-detach the volume.
+3. A new instance is launched and also assumes the writer role.
+4. Two write paths compete, or data diverges.
 
-**Fencing** là cơ chế bảo đảm node/writer cũ **không còn khả năng ghi** trước khi cho writer mới hoạt động. Biện pháp phụ thuộc công nghệ: cơ chế consensus/lease chắc chắn, fencing ở tầng storage, power fencing, access token/epoch hoặc quy trình của sản phẩm. **Không tự dựng một thao tác fencing bằng cách đoán IP/SSH**.
+**Fencing** is a mechanism ensuring the old node/writer **can no longer write** before allowing a new writer to operate. Mechanisms depend on the technology: strict consensus/lease mechanisms, storage-layer fencing, power fencing, access tokens/epochs, or product procedures. **Do not improvise fencing by guessing IPs or SSHing blindly.**
 
-### 11.3. Volume locality và vùng dữ liệu
+### 11.3. Volume Locality and Data Zones
 
-Nhiều persistent volume có **ràng buộc AZ/topology**. Pod ở AZ khác có thể không mount được volume ở AZ lỗi, dù scheduler có node khỏe. Cần biết:
+Many persistent volumes carry **AZ/topology constraints**. A pod in another AZ may be unable to mount a volume from a failed AZ, even if healthy nodes exist. Know:
 
-- Loại storage và chính sách replica/backup/snapshot.
-- PV/PVC node affinity hoặc binding mode.
-- Volume có thể attach đồng thời hay chỉ một writer; giới hạn đa attach.
-- Có replica dữ liệu ở vùng khác hay cần restore.
-- RPO/RTO, độ trễ replication và tình trạng dữ liệu gần nhất.
-- Fencing và an toàn quyền ghi khi node cũ chưa được xác minh đã tắt.
+- Storage type and replica/backup/snapshot policies.
+- PV/PVC node affinity or binding mode.
+- Whether volumes allow concurrent attach or only single-writer; multi-attach limits.
+- Whether data replicas exist in another zone or require restoration.
+- RPO/RTO, replication lag, and latest data state.
+- Fencing and write-safety guarantees when the old node has not been confirmed powered off.
 
-**Snapshot là một điểm dữ liệu**, không đảm bảo tự động không mất transaction sau thời điểm snapshot. Restore cũng có thể làm mất cập nhật, nên quyết định dùng backup phải có người được ủy quyền đánh giá rủi ro và đối soát.
+**A snapshot is a point-in-time state**, not an automatic guarantee against losing transactions after the snapshot timestamp. Restoring can also overwrite updates, so backup decisions require an authorized owner to assess risk and reconcile data.
 
-### 11.4. Phương án thay đổi theo lớp stateful
+### 11.4. Mitigation Options Across Stateful Scenarios
 
-| Trường hợp | Ưu tiên an toàn | Không làm vội |
+| Scenario | Safety Priority | Do Not Rush |
 | --- | --- | --- |
-| Một replica follower chết, quorum còn | Xác minh replication, thay thành viên theo runbook | Force remove leader hoặc reset cluster |
-| Primary bị cô lập, leader mới đã được consensus chọn | Kiểm tra fencing/epoch và write path | Cho primary cũ quay lại làm writer không kiểm soát |
-| Mất quorum | Bảo vệ trạng thái, gọi owner database, quyết định recovery theo sản phẩm | Tự thay membership/quorum để “cho lên xanh” |
-| Stateful pod chờ PVC AZ cũ | Đánh giá storage replication/restore và topology | Force-detach volume khi writer cũ có thể còn chạy |
-| Queue còn backlog sau failover | Kiểm tra ack, idempotency, duplicate/lost messages | Coi `pod Ready` là dữ liệu đã phục hồi |
-| Database có lag lớn | Đánh giá RPO và trạng thái last committed | Promote replica chỉ vì nó đang phản hồi |
-| Control plane mất nhưng data plane còn ghi | Giữ đường ghi an toàn, giám sát độc lập | Tái tạo leader/cluster từ trạng thái thiếu thông tin |
+| One follower replica dies, quorum intact | Verify replication, replace member per runbook | Force-remove leader or reset cluster |
+| Primary isolated, new leader elected by consensus | Check fencing/epoch and write path | Allow old primary back as writer uncontrolled |
+| Quorum lost | Protect state, engage DB owner, follow product recovery procedure | Alter membership/quorum manually to "turn green" |
+| Stateful pod waiting on old AZ PVC | Assess storage replication/restore and topology | Force-detach volume while old writer may still run |
+| Queue retains backlog after failover | Check acks, idempotency, duplicate/lost messages | Treat `pod Ready` as recovered data |
+| Database has large lag | Assess RPO and last committed state | Promote replica just because it responds |
+| Control plane lost while data plane still writes | Keep write path safe, monitor independently | Recreate leader/cluster from incomplete information |
 
-## 12. Capacity và hạn mức: vùng lành có thật sự chịu nổi tải?
+## 12. Capacity and Quotas: Can Healthy Zones Really Handle the Load?
 
-Chuyển traffic khỏi AZ hỏng có thể giảm lỗi ngay, nhưng cũng có thể **dồn quá tải vào các vùng còn lại**. Cần tính trước khi chuyển toàn bộ.
+Shifting traffic away from a broken AZ can reduce errors immediately, yet can also **overload surviving zones**. Calculate before shifting everything.
 
-### 12.1. Bài tính capacity minh họa
+### 12.1. Illustrative Capacity Calculation
 
-Giả sử một dịch vụ stateless có ba AZ A, B, C. Mỗi AZ phục vụ ổn định tối đa **400 request/giây** ở mức latency chấp nhận; tải hiện tại khoảng **1.000 request/giây**.
+Suppose a stateless service spans three AZs: A, B, and C. Each AZ steadily serves up to **400 requests/second** at acceptable latency; current traffic is roughly **1,000 requests/second**.
 
 ~~~text
-Capacity trước outage = 3 × 400 = 1.200 req/s
-Tải hiện tại           = 1.000 req/s
+Pre-outage capacity = 3 × 400 = 1,200 req/s
+Current load        = 1,000 req/s
 
-Nếu AZ B mất:
-Capacity A + C         = 2 × 400 = 800 req/s
-Thiếu capacity         = 1.000 - 800 = 200 req/s
-Thiếu tương đối         = 200 / 1.000 = 20% của tải hiện tại
+If AZ B is lost:
+A + C capacity      = 2 × 400 = 800 req/s
+Capacity shortfall  = 1,000 - 800 = 200 req/s
+Relative shortfall  = 200 / 1,000 = 20% of current load
 ~~~
 
-Nếu cứ chuyển 1.000 req/s sang A+C mà không tăng capacity, throttling hoặc giảm tải, các AZ còn lại có thể suy giảm và incident lan rộng.
+Shifting all 1,000 req/s to A+C without adding capacity, throttling, or shedding load can degrade the surviving AZs and widen the incident.
 
-**Đây là ví dụ lý tưởng hóa.** Trong thực tế, capacity hiệu dụng chịu ảnh hưởng CPU, memory, connection pool, DB throughput, network bandwidth, storage IOPS, warm-up và autoscaling lag. Ngưỡng “400 req/s” phải dựa trên **test tải và chỉ số SLI**, không chỉ số vCPU.
+**This is an idealized example.** In practice, effective capacity is constrained by CPU, memory, connection pools, DB throughput, network bandwidth, storage IOPS, warm-up, and autoscaling lag. The "400 req/s" threshold must be grounded in **load testing and SLIs**, not vCPU counts alone.
 
-### 12.2. Các câu hỏi trước traffic shift
+### 12.2. Questions Before Shifting Traffic
 
-- Target ở AZ còn lại có **healthy theo ứng dụng**, không chỉ reachable?
-- Dư địa capacity khi cộng **traffic hiện tại + traffic chuyển** là bao nhiêu?
-- Autoscaler có quyền và quota để tạo node/VM; instance type còn capacity?
-- Database, cache, queue, LB và API limit phía sau có đáp ứng?
-- Có cơ chế **rate limit, backpressure, queueing hoặc ưu tiên luồng nghiệp vụ** được duyệt?
-- DNS/LB chuyển theo cách nào; TTL, session affinity và kết nối đang mở có ảnh hưởng?
-- Thao tác chuyển có **canary/progressive rollout** và điều kiện rollback?
-- Nếu vùng lành quá tải, có phương án degraded mode hoặc fail-safe chấp nhận được?
+- Are targets in surviving AZs **application-healthy**, not merely reachable?
+- What is the capacity headroom when combining **current traffic + shifted traffic**?
+- Does the autoscaler have permissions and quota to create nodes/VMs; does the instance type have capacity?
+- Can downstream databases, caches, queues, LBs, and API limits keep up?
+- Are approved **rate limiting, backpressure, queueing, or business-flow prioritization** mechanisms available?
+- How do DNS/LBs shift traffic; how are TTLs, session affinity, and open connections affected?
+- Does the shift have a **canary/progressive rollout** and rollback criteria?
+- If healthy zones overload, is there an acceptable degraded mode or fail-safe?
 
-### 12.3. Giới hạn cloud provider
+### 12.3. Cloud Provider Limits
 
-Khả năng tạo VM mới có thể bị chặn bởi:
+Ability to launch new VMs may be blocked by:
 
-- Quota tài khoản/region/instance family.
-- Hạn chế instance capacity tại AZ mục tiêu.
-- Lỗi API control plane, IAM, KMS hoặc image registry.
-- Thiếu IP/subnet allocation, network route, load balancer target slots.
-- Giới hạn scale của database và dịch vụ downstream.
-- Chi phí/rủi ro vượt thẩm quyền, cần approval đúng vai trò.
+- Account/region/instance-family quotas.
+- Instance capacity shortages in the target AZ.
+- Control plane API, IAM, KMS, or image registry outages.
+- Exhausted IP/subnet allocations, network routes, or load balancer target slots.
+- Scaling limits of downstream databases and services.
+- Cost/risk exceeding operational authority, requiring proper approval.
 
-**Không mặc định autoscaling sẽ cứu một AZ outage** chỉ vì cấu hình maximum replica cao. Phải diễn tập **mất AZ + tăng tải + giới hạn quota** và ghi năng lực còn lại.
+**Do not assume autoscaling will save an AZ outage** solely because max replicas are configured high. Practice **AZ loss + load surge + quota limits** and document remaining capacity.
 
-## 13. Lựa chọn chiến lược giảm thiểu theo failure domain
+## 13. Choosing Mitigation Strategies by Failure Domain
 
-### 13.1. Ma trận chiến lược
+### 13.1. Strategy Matrix
 
-| Tình trạng | Phương án khả dĩ | Điều kiện trước khi làm | Rủi ro chính |
+| Condition | Possible Options | Preconditions | Primary Risks |
 | --- | --- | --- | --- |
-| Node stateless chết, còn capacity | Controller tạo pod/VM thay, LB bỏ target lỗi | Đủ quota, topology, image, network | Áp lực lên vùng lành |
-| Một AZ lỗi, LB vẫn gửi traffic vào target lỗi | Cập nhật health/route hoặc điều phối traffic đã duyệt | Target healthy khác đủ capacity | Chuyển toàn tải làm cascade failure |
-| VM singleton nhưng có active-passive | Failover theo runbook của service | Fencing writer cũ, dữ liệu phù hợp RPO | Split-brain, data loss |
-| Node/VM không liên lạc do network partition | Kiểm tra network và đường quản trị độc lập | Biết được machine vẫn có thể chạy | Xóa/khởi động thêm instance khi writer cũ sống |
-| Stateful replica lỗi nhưng quorum còn | Khôi phục replica theo cơ chế cluster | Membership, replica health, storage đúng | Mất quorum do thao tác không đúng |
-| Mất quorum | Kích hoạt data recovery/authority process | Quy trình sản phẩm, đánh giá dữ liệu | Mất dữ liệu hoặc hai leader |
-| AZ mất và vùng còn lại thiếu capacity | Scale có kiểm soát, shed load, ưu tiên critical traffic | Quota, downstream, approval | Tăng lỗi do bão tải |
-| Provider zone ảnh hưởng nhưng API quản trị lỗi | Giữ data plane an toàn, dùng kênh support và fallback đã chuẩn bị | Có telemetry ngoài API chính | Thay đổi không thể hoàn tất |
-| Region-level outage được xác minh | DR/failover region theo policy | RTO/RPO, dữ liệu, DNS, chi phí, thẩm quyền | Data divergence và chuyển tải không chuẩn bị |
+| Stateless node dead, capacity available | Controller recreates pods/VMs, LB removes failed target | Sufficient quota, topology, images, network | Pressure on healthy zones |
+| One AZ impaired, LB still sends traffic to failed targets | Update health/routing or approved traffic shift | Other healthy targets have sufficient capacity | Shifting full load triggers cascade failure |
+| Singleton VM with active-passive setup | Failover per service runbook | Old writer fenced, data meets RPO | Split-brain, data loss |
+| Node/VM unreachable due to network partition | Check network and independent management paths | Know machine might still be running | Deleting/launching extra instances while old writer lives |
+| Stateful replica failed, quorum intact | Recover replica via cluster mechanisms | Membership, replica health, correct storage | Losing quorum from improper actions |
+| Quorum lost | Activate data recovery/authority process | Product procedure, data assessment | Data loss or two leaders |
+| AZ lost and surviving zones lack capacity | Controlled scaling, load shedding, prioritize critical traffic | Quota, downstream health, approvals | Increased errors from load storm |
+| Provider zone affected and management API down | Keep data plane safe, use support channel and prepared fallback | Telemetry outside main API | Changes fail to complete |
+| Verified region-level outage | Region DR/failover per policy | RTO/RPO, data, DNS, cost, authority | Data divergence and unprepared traffic shift |
 
-Không có một thao tác “restart rồi mọi thứ sẽ ổn” phù hợp cho tất cả tình huống. IC cần so sánh **thời gian giảm tác động, mức độ chắc chắn, độ đảo ngược và rủi ro dữ liệu**.
+There is no single "restart and everything will be fine" action for all situations. The IC must weigh **time to mitigate, confidence level, reversibility, and data risk**.
 
-### 13.2. Trình tự đề xuất quyết định
+### 13.2. Decision Sequence
 
 ~~~mermaid
 flowchart TD
-    A["Có node/VM/AZ báo lỗi"] --> B["Xác minh tác động người dùng và dữ liệu"]
-    B --> C{"Failure domain đã đủ rõ?"}
-    C -- "Chưa" --> D["Quan sát nhiều nguồn, tránh thao tác phá trạng thái"]
-    D --> E["Kiểm tra phương án ít rủi ro"]
-    C -- "Rồi" --> E
-    E --> F{"Có workload stateful hoặc writer/quorum?"}
-    F -- "Có" --> G["SME dữ liệu: fencing, quorum, volume, RPO"]
-    F -- "Không" --> H["Capacity, topology, LB, autoscaler"]
-    G --> I["Đề xuất mitigation + guardrail + quyền"]
+    A["Node/VM/AZ reported failing"] --> B["Verify user and data impact"]
+    B --> C{"Failure domain clear enough?"}
+    C -- "No" --> D["Observe multiple sources, avoid state-destroying actions"]
+    D --> E["Check lowest-risk options"]
+    C -- "Yes" --> E
+    E --> F{"Stateful workloads or writer/quorum involved?"}
+    F -- "Yes" --> G["Data SME: fencing, quorum, volumes, RPO"]
+    F -- "No" --> H["Capacity, topology, LB, autoscaler"]
+    G --> I["Propose mitigation + guardrails + permissions"]
     H --> I
-    I --> J["IC/đầu mối có thẩm quyền xác nhận theo policy"]
-    J --> K["Một operator thực thi mỗi change"]
-    K --> L["Đo SLI, dữ liệu, capacity và sự kiện mới"]
-    L --> M{"Đạt mục tiêu giảm tác động?"}
-    M -- "Chưa" --> N["Dừng/rollback an toàn hoặc đổi phương án"]
-    M -- "Có" --> O["Giám sát, xác minh khôi phục, lập failback"]
+    I --> J["IC/authorized lead confirms per policy"]
+    J --> K["One operator executes each change"]
+    K --> L["Measure SLIs, data, capacity, and new events"]
+    L --> M{"Impact reduction target met?"}
+    M -- "No" --> N["Stop/safely rollback or switch option"]
+    M -- "Yes" --> O["Monitor, verify recovery, plan failback"]
 ~~~
 
-### 13.3. Phương án giảm tải có kiểm soát
+### 13.3. Controlled Load Shedding Options
 
-Khi không thể phục hồi capacity đủ nhanh, có thể cân nhắc theo kiến trúc và quyền đã duyệt:
+When capacity cannot be restored quickly enough, consider options allowed by architecture and approval:
 
-- Tạm giảm/tắt tính năng **không cốt lõi** bằng feature flag.
-- Hạn chế request tốn tài nguyên; rate limit theo chính sách công bằng.
-- Queue công việc nền và xử lý dần khi headroom phục hồi.
-- Ưu tiên giao dịch quan trọng, tránh làm mất dữ liệu hoặc tạo trạng thái nửa hoàn thành.
-- Đặt backpressure để tránh bão retry lên database.
-- Giới hạn rollout/maintenance trong thời gian incident.
+- Temporarily degrade/disable **non-core features** via feature flags.
+- Restrict resource-heavy requests; apply fair rate limits.
+- Queue background work and drain gradually as headroom recovers.
+- Prioritize critical transactions without losing data or leaving half-completed states.
+- Apply backpressure to avoid retry storms hitting databases.
+- Freeze non-essential rollouts/maintenance during the incident.
 
-Đừng dùng load shedding nếu nó tạo **mất đơn hàng/không ghi nhận thanh toán** mà không có cơ chế idempotency và trạng thái rõ. Cần đánh giá tác động kinh doanh và truyền thông.
+Do not use load shedding if it causes **lost orders/unrecorded payments** without idempotency and clear state handling. Evaluate business impact and communications.
 
-## 14. Chống cascade failure và retry storm
+## 14. Preventing Cascade Failures and Retry Storms
 
-Sau khi một node/AZ chết, lưu lượng dồn sang phần còn lại có thể kéo theo:
+After a node/AZ fails, traffic concentrating on surviving capacity can trigger:
 
-- Connection pool quá tải; retry khiến tải thực gấp nhiều lần request người dùng.
-- Cache miss tăng khi pod mới cold start.
-- Queue lag tăng; worker chạy lại job gây trùng nghiệp vụ.
-- Circuit breaker không đúng trạng thái; timeout quá dài.
-- Autoscaler tăng pod nhưng database/volume không tăng theo.
-- DNS/LB route lỗi gây retry vòng qua các target không khỏe.
-- Nhiều đội đồng thời restart dịch vụ làm giảm capacity thêm.
+- Overloaded connection pools; retries multiply real load several times over user requests.
+- Increased cache misses as new pods cold start.
+- Growing queue lag; workers retrying jobs causing business duplicates.
+- Misconfigured circuit breakers; overly long timeouts.
+- Autoscaler adding pods while databases/volumes do not scale alongside.
+- DNS/LB routing errors causing retry loops through unhealthy targets.
+- Multiple teams restarting services simultaneously, reducing capacity further.
 
-### 14.1. Tín hiệu cần theo dõi khi giảm thiểu
+### 14.1. Signals to Watch During Mitigation
 
-| Tín hiệu | Khi xấu cần làm gì |
+| Signal | What to Do When Degrading |
 | --- | --- |
-| User success/latency SLI | Reassess severity, dừng/đảo phương án gây lỗi |
-| Request volume và retry rate | Xác minh retry amplification, cân nhắc backoff/jitter/idempotency |
-| DB connections/CPU/replication | Kiểm tra downstream saturation, không scale front-end vô hạn |
-| Queue length/age/dead-letter | Đánh giá dữ liệu/trễ nghiệp vụ, có owner đối soát |
-| LB healthy targets theo AZ | Phát hiện route còn vào target lỗi hoặc zone lành quá tải |
-| Node/VM headroom | Tính khả năng trụ nếu mất thêm một replica/AZ |
-| Error code/failure mode mới | Không gộp mọi lỗi vào incident cũ khi thiếu bằng chứng |
-| Alerting/paging health | Bảo đảm incident mới vẫn đến responder đủ khả năng |
+| User success/latency SLI | Reassess severity, stop/reverse harmful action |
+| Request volume and retry rate | Check retry amplification, consider backoff/jitter/idempotency |
+| DB connections/CPU/replication | Check downstream saturation, do not scale front-end unboundedly |
+| Queue length/age/dead-letter | Assess data/business delay, assign reconciliation owner |
+| LB healthy targets by AZ | Detect traffic still hitting broken targets or overloading healthy zones |
+| Node/VM headroom | Calculate survivability if another replica/AZ fails |
+| New error codes/failure modes | Do not merge everything into the old incident without evidence |
+| Alerting/paging health | Ensure new incidents still reach capable responders |
 
-### 14.2. Nguyên tắc idempotency
+### 14.2. Idempotency Principles
 
-Đặc biệt với thanh toán, các request retry sau zone outage có thể được gửi lại khi client hoặc queue **không chắc transaction trước đã thành công hay chưa**. Cần cơ chế:
+Especially for payments, retried requests after a zone outage may be re-sent when clients or queues **are unsure whether the prior transaction succeeded**. Require:
 
-- Idempotency key/transaction ID theo hợp đồng ứng dụng.
-- Truy vấn trạng thái nghiệp vụ trước khi chạy lại thao tác không idempotent.
-- Phân biệt “request timeout” với “giao dịch chưa bao giờ ghi”.
-- Đối soát giao dịch trong vùng sự cố và sau failover.
-- Có owner dữ liệu nghiệp vụ ký xác nhận điều kiện khôi phục.
+- Idempotency keys/transaction IDs per application contract.
+- Querying business transaction state before re-running non-idempotent operations.
+- Distinguishing "request timeout" from "transaction never recorded."
+- Reconciling transactions in the affected zone and post-failover.
+- Having the business data owner sign off on recovery criteria.
 
-**Khôi phục HTTP 200 không đủ chứng minh dữ liệu chính xác**.
+**Restoring HTTP 200 is not enough to prove data accuracy.**
 
-## 15. Kênh nhà cung cấp, escalations và truyền thông
+## 15. Provider Channels, Escalations, and Communications
 
-### 15.1. Khi nào gọi cloud/platform provider?
+### 15.1. When to Engage the Cloud/Platform Provider?
 
-- Có bằng chứng nhiều instance/AZ bị ảnh hưởng do host/network/storage của provider.
-- Cloud API, LB, block storage hoặc service quản lý không hoạt động.
-- Capacity/quota hoặc tính năng zone failover không hoạt động như tài liệu đã cam kết.
-- Cần xác minh phạm vi outage, thời điểm dự kiến cập nhật hoặc phương án hỗ trợ.
-- Cần điều tra tầng mà nhóm không có quyền nhìn vào như hypervisor hoặc backbone.
+- Evidence shows multiple instances/AZs impacted by provider host/network/storage issues.
+- Cloud APIs, LBs, block storage, or managed services are not working.
+- Capacity/quotas or zone failover features are not behaving as documented.
+- Need confirmation of outage scope, expected update schedule, or support guidance.
+- Need investigation into layers the team cannot inspect, such as hypervisor or backbone.
 
-Nhưng **không đợi nhà cung cấp phản hồi mới giảm tác động** nếu đội có biện pháp an toàn và đủ thẩm quyền.
+However, **do not wait for provider replies before reducing impact** if the team has safe measures and proper authority.
 
-### 15.2. Mẫu yêu cầu hỗ trợ kỹ thuật
+### 15.2. Technical Support Request Template
 
-> **[Platform incident – yêu cầu hỗ trợ]** Từ 02:11 ICT, nhiều VM tại AZ B của region giả định X đồng thời báo instance/guest/network health bất thường; ở AZ A/C chưa quan sát triệu chứng tương tự. Dịch vụ Payment API có tỷ lệ giao dịch thất bại tăng, hiện đang chạy theo phương án giảm tải an toàn. Nhờ provider xác minh **dịch vụ/tài nguyên nào bị ảnh hưởng, phạm vi, kênh cập nhật và hướng khuyến nghị**. Chúng tôi có danh sách resource ID được chia sẻ qua kênh bảo mật, timestamp và bằng chứng health check. Incident nội bộ: INC-EXAMPLE-201, IC: vai trò incident commander.
+> **[Platform incident – support request]** Since 02:11 ICT, multiple VMs in AZ B of hypothetical region X simultaneously reported abnormal instance/guest/network health; AZ A/C have not shown similar symptoms. The Payment API service is seeing elevated transaction failures and is currently operating under a safe load-shedding plan. Please verify **which services/resources are impacted, scope, update channel, and recommended actions**. We have the list of resource IDs shared via the secure channel, timestamps, and health check evidence. Internal incident: INC-EXAMPLE-201, IC: incident commander role.
 
-Không đưa token, khóa truy cập, dữ liệu khách hàng hoặc thông tin nội bộ nhạy cảm vào kênh support không được phép. Provider ticket **không tự thay thế** owner incident nội bộ.
+Never put tokens, access keys, customer data, or sensitive internal details into unauthorized support channels. A provider ticket **does not replace** an internal incident owner.
 
-### 15.3. Mẫu thông báo stakeholder
+### 15.3. Stakeholder Update Template
 
-> **[INC-EXAMPLE-201 | Sev1 theo chính sách giả định | 02:20 ICT]** Chúng tôi đang xử lý sự cố hạ tầng có bằng chứng ảnh hưởng nhiều node tại một vùng triển khai. Người dùng có thể gặp lỗi hoặc độ trễ khi thanh toán. Đội kỹ thuật đang chuyển tải trong giới hạn capacity và theo dõi tính nhất quán dữ liệu; chưa xác nhận nguyên nhân cuối cùng. Cập nhật tiếp theo theo lịch do IC công bố. Chúng tôi sẽ chỉ tuyên bố khôi phục khi giao dịch end-to-end và các chỉ số dữ liệu đạt tiêu chí.
+> **[INC-EXAMPLE-201 | Sev1 per hypothetical policy | 02:20 ICT]** We are responding to an infrastructure incident with evidence affecting multiple nodes in one deployment zone. Users may experience payment errors or elevated latency. Engineering is shifting load within capacity limits and monitoring data consistency; final root cause is not yet confirmed. Next update on the schedule announced by the IC. We will only declare recovery once end-to-end transactions and data metrics meet criteria.
 
-**Không đưa thời gian khôi phục ước tính chưa có bằng chứng** chỉ để giảm áp lực. Truyền thông phân biệt **điều đã quan sát**, **điều đang điều tra** và **hành động đang thực hiện**.
+**Do not give unsupported recovery time estimates (ETAs)** merely to relieve pressure. Communications must separate **what is observed**, **what is under investigation**, and **actions underway**.
 
-## 16. Case study: AZ B gián đoạn, Payment API suy giảm
+## 16. Case Study: AZ B Disruption, Payment API Degraded
 
-**Tình huống giả định để luyện tập:** Payment API production có workload stateless trải đều trên AZ A/B/C; database cluster dùng **ba voting members, mỗi AZ một thành viên**. Sự cố network/storage ảnh hưởng AZ B. Các vùng A/C còn hoạt động. Đội chưa biết ngay liệu node B đã ngừng hay chỉ bị cô lập.
+**Hypothetical training scenario:** Production Payment API runs stateless workloads spread evenly across AZ A/B/C; the database cluster uses **three voting members, one per AZ**. A network/storage incident affects AZ B. Zones A/C remain operational. The team does not initially know whether nodes in B have stopped or are merely isolated.
 
-### 16.1. Timeline giả định
+### 16.1. Hypothetical Timeline
 
-| Thời điểm ICT | Quan sát và hành động | Quyết định an toàn |
+| Time ICT | Observations and Actions | Safe Decisions |
 | --- | --- | --- |
-| **02:10** | Synthetic payment thất bại tăng; page primary | Responder ACK, xác minh SLI và incident |
-| **02:13** | Nhiều Kubernetes node AZ B `Unknown/NotReady`; một số target LB không khỏe | Chưa kết luận host B đã chết |
-| **02:15** | IC được kích hoạt vì tác động nhiều khách hàng; phân workstream | Platform, payment, DB, network, communication |
-| **02:18** | Cloud/network telemetry cho thấy lỗi tập trung AZ B; A/C phần lớn hoạt động | Khoanh failure domain với mức tin cậy tăng |
-| **02:21** | Nhóm DB xác nhận A và C còn 2/3 voting members, ghi dữ liệu vẫn được chấp nhận | Không force-promote writer; theo dõi quorum/replication |
-| **02:24** | LB còn chuyển một phần traffic vào target lỗi tại B | Đề xuất chuyển traffic có kiểm soát, theo health/capacity |
-| **02:27** | Platform xác minh A/C thiếu dư địa nếu nhận toàn bộ tải | Áp dụng scale/giảm tải có kiểm soát, không chuyển 100% mù quáng |
-| **02:33** | Traffic dịch chuyển dần, tỷ lệ lỗi giảm; queue retry tăng | Chưa tuyên bố khôi phục hoàn toàn |
-| **02:42** | Database read/write ổn; payment API cải thiện; còn một số pod `Pending` vì affinity | Phân việc sửa placement sau khi kiểm tra workload/volume |
-| **03:05** | Synthetic end-to-end và SLI đạt ngưỡng giảm thiểu giả định; backlog còn tồn | Ghi “mitigated”, giữ owner đối soát và theo dõi |
-| **04:15** | Provider báo AZ B đang phục hồi; chưa có đủ bằng chứng ổn định | Không vội failback hàng loạt |
-| **06:30** | Queue và giao dịch đối soát; các chỉ số đạt tiêu chí theo policy | IC có thể xem xét xác nhận recovery nếu đầy đủ |
-| **Ca kế tiếp** | Đánh giá khi nào đưa AZ B trở lại, kiểm tra capacity và dữ liệu | Failback theo change riêng có guardrail và owner |
+| **02:10** | Payment synthetic failures spike; primary paged | Responder ACKs, verifies SLI and incident |
+| **02:13** | Multiple AZ B Kubernetes nodes `Unknown/NotReady`; some LB targets unhealthy | Do not conclude B hosts are dead yet |
+| **02:15** | IC activated due to broad customer impact; workstreams assigned | Platform, payment, DB, network, communications |
+| **02:18** | Cloud/network telemetry shows errors concentrated in AZ B; A/C mostly operational | Scope failure domain with increasing confidence |
+| **02:21** | DB team confirms A and C retain 2/3 voting members; writes remain accepted | Do not force-promote writer; monitor quorum/replication |
+| **02:24** | LB still routing partial traffic to failing targets in B | Propose controlled traffic shift per health/capacity |
+| **02:27** | Platform verifies A/C lack headroom for full load | Apply controlled scaling/load shedding, do not shift 100% blindly |
+| **02:33** | Traffic shifts gradually, error rate drops; retry queue grows | Do not declare full recovery yet |
+| **02:42** | Database read/write stable; payment API improves; some pods `Pending` due to affinity | Assign placement review after checking workload/volumes |
+| **03:05** | End-to-end synthetics and SLIs meet hypothetical mitigation threshold; backlog remains | Mark "mitigated," retain reconciliation and monitoring owners |
+| **04:15** | Provider reports AZ B recovering; insufficient stability evidence yet | Do not rush bulk failback |
+| **06:30** | Queues and transactions reconciled; metrics meet policy criteria | IC may consider confirming recovery if complete |
+| **Next shift** | Evaluate when to bring AZ B back, check capacity and data | Failback as separate change with guardrails and owner |
 
-Các mốc/diễn biến là **ví dụ hư cấu**, không phải thời lượng RTO hay SLA của sản phẩm thật.
+Timestamps and milestones are **fictional examples**, not real product RTOs or SLAs.
 
-### 16.2. Các workstream
+### 16.2. Workstreams
 
-| Workstream | Owner | Việc cần hoàn thành |
+| Workstream | Owner | Tasks to Complete |
 | --- | --- | --- |
-| **Ứng dụng** | Payment technical lead | SLI, route, feature flag, end-to-end, latency |
-| **Platform/Kubernetes** | SRE/Platform | Node/AZ health, placement, capacity, autoscaling, image |
-| **Dữ liệu** | DB SME | Quorum/writer/replication, transaction correctness, backlog |
-| **Network/LB** | Network SME | LB target, route, DNS, packet loss theo AZ |
-| **Provider liaison** | Cloud/platform contact | Ticket, phạm vi, cập nhật về AZ B |
-| **Incident Command** | IC | Quyết định, timeline, mốc cập nhật, phân vai và rủi ro |
-| **Nghiệp vụ** | Payment/data owner | Đối soát giao dịch, lỗi trùng/mất, tiêu chí kết thúc |
+| **Application** | Payment technical lead | SLIs, routes, feature flags, end-to-end checks, latency |
+| **Platform/Kubernetes** | SRE/Platform | Node/AZ health, placement, capacity, autoscaling, images |
+| **Data** | DB SME | Quorum/writer/replication, transaction correctness, backlog |
+| **Network/LB** | Network SME | LB targets, routes, DNS, per-AZ packet loss |
+| **Provider liaison** | Cloud/platform contact | Tickets, scope, updates on AZ B |
+| **Incident Command** | IC | Decisions, timeline, update cadence, role assignment, and risks |
+| **Business** | Payment/data owner | Transaction reconciliation, duplicate/lost checks, closure criteria |
 
-### 16.3. Nhánh A: node B vẫn chạy và còn quyền ghi
+### 16.3. Branch A: Node B Still Running with Write Access
 
-Đây là trường hợp cần đặc biệt cẩn thận. Không force-detach volume, force-delete pod hoặc “tạo leader mới” nếu chưa xác minh **cơ chế fencing/lease/quorum**. Người phụ trách dữ liệu phải đánh giá đường ghi, membership và khả năng xung đột trước khi thay đổi cluster.
+This case requires extreme caution. Do not force-detach volumes, force-delete pods, or "elect a new leader" without verifying **fencing/lease/quorum mechanisms**. Data owners must evaluate write paths, membership, and conflict risk before altering the cluster.
 
-### 16.4. Nhánh B: A/C không đủ capacity
+### 16.4. Branch B: A/C Lack Capacity
 
-IC không được coi chuyển traffic toàn bộ sang A/C là phương án hiển nhiên. Kết hợp tăng capacity có kiểm soát, kiểm tra quota, hạn chế các chức năng không cốt lõi theo policy, ưu tiên luồng giao dịch cần thiết và theo dõi saturation. Nếu phải chấp nhận đánh đổi kinh doanh đáng kể, dùng management/authority escalation.
+The IC must not treat shifting all traffic to A/C as an automatic option. Combine controlled capacity scaling, quota checks, throttling non-core functions per policy, prioritizing essential transaction flows, and monitoring saturation. If significant business trade-offs are required, invoke management/authority escalation.
 
-### 16.5. Nhánh C: database mất quorum dù còn hai AZ
+### 16.5. Branch C: Database Loses Quorum Despite Two Surviving AZs
 
-Nếu hai thành viên voting cần thiết đều ở B hoặc mất liên lạc qua shared network, A/C có thể **không có quyền ghi hợp lệ**. Không suy luận “còn hai AZ là đủ”. Chuyển cấp DB SME và dùng quy trình recovery theo sản phẩm, rủi ro dữ liệu, RPO và quyền phê duyệt. Bảo vệ dữ liệu quan trọng hơn làm dashboard xanh bằng lệnh thay membership tùy tiện.
+If two required voting members resided in B or lost communication over a shared network, A/C may **lack valid write authority**. Do not assume "two AZs remaining is enough." Escalate to the DB SME and follow product recovery procedures based on data risk, RPO, and approval authority. Protecting data matters more than turning dashboards green with arbitrary membership commands.
 
-### 16.6. Nhánh D: AZ B trở lại nhưng state cũ
+### 16.6. Branch D: AZ B Returns with Stale State
 
-Khi B trở lại, pod, VM hoặc replica dữ liệu có thể mang **trạng thái cũ**. Cần kiểm tra cơ chế rejoin/resync, storage fencing, replica lag, data correctness và điều kiện phục vụ traffic trước khi bật lại. Một AZ “healthy” trên status page không chứng minh mọi workload đã an toàn.
+When B recovers, pods, VMs, or data replicas may carry **stale state**. Check rejoin/resync mechanisms, storage fencing, replica lag, data correctness, and traffic-serving preconditions before re-enabling. An AZ showing "healthy" on a status page does not prove all workloads are safe.
 
-## 17. Sổ quyết định, tài liệu runbook và bằng chứng
+## 17. Decision Log, Runbook Template, and Evidence
 
-### 17.1. Mẫu decision log
+### 17.1. Sample Decision Log
 
-| Thời điểm | Điều đã biết | Giả thuyết / độ tin cậy | Lựa chọn | Ai quyết định | Ai thực thi | Guardrail / kết quả |
+| Time | What Is Known | Hypothesis / Confidence | Choice | Decision Maker | Executor | Guardrails / Outcome |
 | --- | --- | --- | --- | --- | --- | --- |
-| 02:18 | AZ B nhiều node không phản hồi | Network/storage zone có vấn đề; chưa kết luận nguyên nhân | Khoanh failure domain | IC | Platform | Không thay stateful writer khi chưa xác minh |
-| 02:24 | LB route tới target lỗi | Health target chưa loại đủ | Traffic shift có giới hạn | IC/owner theo quyền | Network | A/C capacity và latency |
-| 02:33 | Error giảm, queue tăng | Retry backlog do outage | Giám sát, đối soát | Technical lead | Data team | Không đóng incident khi data còn mở |
+| 02:18 | Multiple AZ B nodes unresponsive | Zone network/storage issue; root cause unconfirmed | Scope failure domain | IC | Platform | Do not change stateful writer until verified |
+| 02:24 | LB routing to failing targets | Health targets not excluding fast enough | Limited traffic shift | IC/owner per authority | Network | Monitor A/C capacity and latency |
+| 02:33 | Errors drop, queue rises | Retry backlog from outage | Monitor, reconcile | Technical lead | Data team | Do not close incident while data work remains open |
 
-**Không xóa các giả thuyết sai khỏi timeline**; ghi chúng đã được loại bỏ bằng bằng chứng nào. Đây là nền tảng postmortem không đổ lỗi.
+**Do not erase wrong hypotheses from the timeline**; record which evidence disproved them. This is the foundation of a blameless postmortem.
 
-### 17.2. Mẫu runbook tự chứa
+### 17.2. Self-Contained Runbook Template
 
 ~~~markdown
 # Platform outage runbook — <service/cluster>
 
-## 1. Triệu chứng và phạm vi
+## 1. Symptoms and Scope
 - Alert/incident ID, snapshot timestamp:
-- User-facing SLI và mức tác động:
-- Cluster/region/AZ, node/VM/host liên quan:
-- Tín hiệu control plane vs data plane:
-- Điều đã xác minh và điều chưa biết:
+- User-facing SLIs and impact level:
+- Cluster/region/AZ, affected nodes/VMs/hosts:
+- Control plane vs data plane signals:
+- Confirmed facts and unknowns:
 
-## 2. Người và đường liên hệ
+## 2. People and Contacts
 - Primary, backup, IC, technical lead:
 - Storage/DB, Network, Cloud provider contacts:
 - Emergency communication fallback:
-- Người có thẩm quyền quyết định DR/data-loss risk:
+- Authorized approver for DR/data-loss risk:
 
-## 3. Quan sát an toàn
-- Dashboard/health checks:
+## 3. Safe Observation
+- Dashboards/health checks:
 - Kubernetes node/pod/PVC events:
-- Cloud instance, hypervisor, storage, network:
-- Topology placement, LB targets, quota, headroom:
+- Cloud instances, hypervisors, storage, network:
+- Topology placement, LB targets, quotas, headroom:
 - Data quorum, writer, replication, fencing:
 
-## 4. Phương án giảm thiểu
+## 4. Mitigation Options
 - Option A: stateless reschedule / node replacement
 - Option B: LB traffic shift / capacity adjustment
-- Option C: data-specific failover / restore theo runbook riêng
-- Trigger, approval, operator, giới hạn và rollback cho từng option:
+- Option C: data-specific failover / restore per dedicated runbook
+- Triggers, approvals, operators, limits, and rollback for each option:
 
-## 5. Truyền thông và điều phối
+## 5. Communications and Coordination
 - Current severity, IC, incident bridge:
-- Update cadence và communications owner:
-- Provider ticket và thời gian cập nhật:
-- Open work, risk owner, next review:
+- Update cadence and communications owner:
+- Provider ticket and update schedule:
+- Open work, risk owners, next review:
 
-## 6. Điều kiện phục hồi
-- User SLI / synthetic transaction:
+## 6. Recovery Criteria
+- User SLIs / synthetic transactions:
 - Database/queue correctness, backlog:
-- Replica/quorum/volume và capacity dự phòng:
-- Thời gian quan sát đủ theo chính sách:
-- Ai có quyền tuyên bố khôi phục:
+- Replicas/quorum/volumes and standby capacity:
+- Sufficient observation window per policy:
+- Who holds authority to declare recovery:
 
-## 7. Failback và sau sự cố
-- Điều kiện zone/node thực sự ổn định:
+## 7. Failback and Post-Incident
+- Criteria for zone/node genuine stability:
 - Rejoin/rebuild/resync, data verification:
 - Canary/progressive traffic return:
-- Người điều phối, thời điểm và rollback:
+- Coordinator, timing, and rollback:
 - Timeline, postmortem, runbook/alert improvements:
 ~~~
 
-### 17.3. Cấu hình chính sách giả lập
+### 17.3. Pseudo-Policy Configuration
 
 ~~~yaml
-# PSEUDO-POLICY — chỉ để học, không triển khai trực tiếp.
+# PSEUDO-POLICY — for learning only, do not deploy directly.
 service_id: payment-api-production
 platform: kubernetes-and-cloud-vms
 support: "24x7"
@@ -835,215 +835,215 @@ recovery:
   keep_open_work_owner: true
 ~~~
 
-Mẫu minh họa **không thay thế runbook riêng của Kubernetes, cloud provider, storage/database sản phẩm hoặc quy định phê duyệt thực tế**.
+This illustrative example **does not replace specific runbooks for Kubernetes, cloud providers, storage/database products, or actual approval regulations**.
 
-## 18. Khôi phục không chỉ là các node lại xanh
+## 18. Recovery Means More Than Nodes Turning Green
 
-Có ba mốc khác nhau:
+There are three distinct milestones:
 
-1. **Mitigation:** tác động khách hàng được giảm bằng cách thay route, tăng capacity hoặc phục hồi một phần chức năng.
-2. **Recovery:** dịch vụ đạt tiêu chí ổn định theo chính sách, bao gồm hành trình người dùng, dữ liệu và các rủi ro không thể bỏ qua.
-3. **Full restoration/failback:** trạng thái kiến trúc và redundancy trở về thiết kế bình thường, hoặc trạng thái mới được phê duyệt lâu dài.
+1. **Mitigation:** customer impact is reduced by rerouting, adding capacity, or restoring partial functionality.
+2. **Recovery:** the service meets stability criteria under policy, including user journeys, data, and non-ignorable risks.
+3. **Full restoration/failback:** architecture state and redundancy return to normal design, or a newly approved long-term state.
 
-### 18.1. Các tầng cần xác nhận
+### 18.1. Layers Requiring Confirmation
 
-| Tầng | Câu hỏi |
+| Layer | Questions |
 | --- | --- |
-| **Compute** | Node/VM/pod có đủ số lượng, đúng phiên bản, không liên tục crash? |
-| **Routing** | LB/DNS đã bỏ target hỏng, healthy targets đủ và route theo policy? |
-| **Capacity** | CPU/memory/network/storage/headroom còn đủ khi thêm một lỗi? |
-| **Application** | Synthetic và giao dịch end-to-end có thành công, latency/SLO đạt? |
-| **Data** | Quorum ổn, replication, write consistency, transaction ID, idempotency? |
-| **Backlog** | Queue/dead-letter/retry, job bị kẹt, đối soát đã có owner? |
-| **Security** | Quyền tạm, exception, token/cấu hình khẩn cấp đã được quản lý? |
-| **Operational readiness** | Monitoring, paging, runbook, kênh khẩn cấp và backup còn hoạt động? |
-| **Customer obligations** | Cập nhật đã gửi, phần ảnh hưởng và rủi ro tiếp diễn đã công bố đúng? |
+| **Compute** | Are nodes/VMs/pods at sufficient count, right versions, and not crashing repeatedly? |
+| **Routing** | Have LB/DNS removed failed targets, are healthy targets sufficient, and are routes per policy? |
+| **Capacity** | Do CPU/memory/network/storage/headroom suffice to survive one more failure? |
+| **Application** | Are synthetics and end-to-end transactions succeeding, meeting latency/SLOs? |
+| **Data** | Are quorum, replication, write consistency, transaction IDs, and idempotency intact? |
+| **Backlog** | Are queues/dead-letters/retries, stuck jobs, and reconciliation assigned to owners? |
+| **Security** | Have temporary permissions, exceptions, tokens/emergency configs been properly managed? |
+| **Operational readiness** | Are monitoring, paging, runbooks, emergency channels, and backups still working? |
+| **Customer obligations** | Have updates been sent, and affected scope/ongoing risks accurately disclosed? |
 
-### 18.2. Failback là thay đổi có rủi ro riêng
+### 18.2. Failback Is Its Own Risky Change
 
-Khi AZ B có lại capacity, **không cần trả traffic về ngay lập tức** nếu A/C đang phục vụ ổn và dữ liệu chưa xác minh. Failback cần:
+When AZ B regains capacity, **there is no need to return traffic immediately** if A/C are serving stably and data is unverified. Failback requires:
 
-1. Xác minh network, storage và cloud API ổn định trong thời gian phù hợp với chính sách.
-2. Kiểm tra node/VM image, config, patch, quyền và security.
-3. Đảm bảo stateful replica được resync/rejoin theo runbook, không có writer cũ xung đột.
-4. Kiểm tra readiness và test end-to-end trong zone.
-5. Chuyển traffic theo từng bước/canary có guardrail.
-6. Theo dõi SLI, error, latency, data, cache warm-up và saturation của tất cả zone.
-7. Giữ rollback/traffic shift ngược khả dụng và một operator rõ.
-8. Cập nhật incident/change timeline, công bố kết quả và việc còn mở.
+1. Verifying network, storage, and cloud API stability over a policy-compliant period.
+2. Checking node/VM images, configs, patches, permissions, and security.
+3. Ensuring stateful replicas resync/rejoin per runbook, with no conflicting old writer.
+4. Checking readiness and running end-to-end tests inside the zone.
+5. Shifting traffic gradually/via canary with guardrails.
+6. Monitoring SLIs, errors, latency, data, cache warm-up, and saturation across all zones.
+7. Keeping rollback/reverse traffic shifting ready with a clear operator.
+8. Updating the incident/change timeline, publishing results and open items.
 
-Nếu failback nguy hiểm hơn việc duy trì trạng thái tạm, có thể **tách failback sang change được kiểm soát sau incident**, với rủi ro/owner và thời hạn rõ.
+If failback carries more risk than maintaining the temporary state, **separate failback into a controlled post-incident change**, with clear risks, owner, and deadline.
 
-## 19. Kiểm thử và diễn tập node/VM/AZ failure
+## 19. Testing and Drilling Node/VM/AZ Failures
 
-**Không gây gián đoạn production để diễn tập nếu không có phê duyệt, giới hạn tác động và rollback rõ.** Ưu tiên tabletop, môi trường staging có topology tương đương, failure injection có kiểm soát và khả năng dừng.
+**Do not disrupt production for drills without explicit approval, blast-radius limits, and clear rollback.** Prioritize tabletop exercises, staging environments with matching topology, controlled failure injection, and stop controls.
 
-### 19.1. Ma trận kiểm thử
+### 19.1. Drill and Test Matrix
 
-| ID | Tình huống | Điều kiện đạt |
+| ID | Scenario | Pass Criteria |
 | --- | --- | --- |
-| **PI01** | Một node stateless mất, service vẫn khỏe | Replica thay hoặc route tránh target lỗi, SLI đạt |
-| **PI02** | Node `NotReady` do kubelet lỗi, VM vẫn chạy | Không vội coi máy đã chết; điều tra đúng tầng |
-| **PI03** | Network partition, primary DB cũ có thể vẫn ghi | Không tạo dual writer; fencing/consensus được kiểm chứng |
-| **PI04** | Một VM singleton mất | Recovery theo runbook trạng thái và RPO, không xóa volume |
-| **PI05** | Một AZ mất với workload stateless đa AZ | Capacity, LB và scheduler hoạt động; customer SLI được theo dõi |
-| **PI06** | AZ còn lại thiếu 20% capacity | Phát hiện headroom thiếu và xử lý tải theo policy |
-| **PI07** | Quota ngăn scale-out | Có phương án alternative capacity/giảm tải được duyệt |
-| **PI08** | Pod `Pending` do zone affinity | Xác định ràng buộc; không sửa blind |
-| **PI09** | Stateful PVC không mount ở zone mới | Volume topology được hiểu, không force-detach tùy tiện |
-| **PI10** | Một follower trong cluster 3 member mất | Quorum và write path còn đúng; recovery có kiểm soát |
-| **PI11** | Hai voting members cùng zone mất | Phát hiện mất quorum và không tự ép leader |
-| **PI12** | Control plane lỗi nhưng data plane khỏe | Không nhầm user outage; giám sát và phương án API outage |
-| **PI13** | DNS/IAM dùng chung lỗi gây nhiều AZ mất chức năng | Nhận diện shared dependency, không reboot hàng loạt |
-| **PI14** | LB health check xanh nhưng giao dịch lỗi | Synthetic end-to-end chặn tuyên bố recovery sai |
-| **PI15** | Retry storm khi chuyển traffic | Backoff/backpressure và downstream capacity được đánh giá |
-| **PI16** | Sev1 mới tới trong lúc AZ outage | Có người nhận alert riêng/backup, không bỏ sót |
-| **PI17** | IC/technical lead đổi ca giữa incident | Handover/read-back, quyết định và timeline liên tục |
-| **PI18** | Provider status page chưa cập nhật | Đội hành động theo dữ liệu chính mình, mức chắc chắn rõ |
-| **PI19** | Provider API không hoạt động lúc cần scale | Phương án đã chuẩn bị hoặc rủi ro được chuyển cấp |
-| **PI20** | Replica dữ liệu có lag lớn khi chuẩn bị promote | RPO và data correctness được xem xét trước quyết định |
-| **PI21** | AZ quay lại với replica cũ | Rejoin/resync/fencing được xác minh trước nhận traffic |
-| **PI22** | Volume bị force-detach trong kịch bản giả lập | Bài thử phát hiện rủi ro dual mount, ngăn thao tác thiếu guardrail |
-| **PI23** | Alerting/paging chính cũng nằm trong AZ lỗi | Kênh phát hiện và liên lạc độc lập có người ACK |
-| **PI24** | Dữ liệu giao dịch có nguy cơ trùng sau retry | Có idempotency/đối soát và owner dữ liệu |
-| **PI25** | Traffic shift đạt lỗi thấp nhưng vùng còn lại bão tài nguyên | Theo dõi và dừng/đảo phương án đúng guardrail |
-| **PI26** | Multi-zone placement khai báo nhưng thực tế pod dồn một AZ | Placement review phát hiện topology gap |
-| **PI27** | Maintenance đang chạy trong lúc AZ lỗi | IC điều phối freeze/rollback an toàn, không gây outage thứ cấp |
-| **PI28** | Region bị ảnh hưởng, cần DR qua region khác | Quyết định dựa RTO/RPO, dữ liệu, quyền và test DR riêng |
-| **PI29** | Incident kéo dài qua nhiều ca trực | Có responder/IC relief, backup còn nhận alert mới |
-| **PI30** | SLI phục hồi nhưng backlog/data chưa xong | Không đóng thiếu owner; phân biệt mitigation và recovery |
+| **PI01** | One stateless node lost, service remains healthy | Replicas replaced or routed around failed target, SLIs met |
+| **PI02** | Node `NotReady` due to kubelet failure, VM still running | Do not immediately assume dead host; investigate right layer |
+| **PI03** | Network partition, old DB primary may still write | No dual writer created; fencing/consensus verified |
+| **PI04** | Singleton VM lost | Recovery per state and RPO runbook, no volume deletion |
+| **PI05** | One AZ lost with multi-AZ stateless workload | Capacity, LB, and scheduler work; customer SLIs monitored |
+| **PI06** | Surviving AZs lack 20% capacity | Detect headroom gap and shed/manage load per policy |
+| **PI07** | Quota blocks scale-out | Approved alternative capacity/load-shedding plan exists |
+| **PI08** | Pod `Pending` due to zone affinity | Constraint identified; no blind edits |
+| **PI09** | Stateful PVC cannot mount in new zone | Volume topology understood, no arbitrary force-detach |
+| **PI10** | One follower in 3-member cluster lost | Quorum and write path remain valid; controlled recovery |
+| **PI11** | Two voting members in same zone lost | Quorum loss detected, leader not forced manually |
+| **PI12** | Control plane down while data plane healthy | Not mistaken for user outage; monitoring and API-outage plan |
+| **PI13** | Shared DNS/IAM failure breaks multiple AZs | Shared dependency identified, no mass reboots |
+| **PI14** | LB health check green while transactions fail | End-to-end synthetics block false recovery declaration |
+| **PI15** | Retry storm during traffic shift | Backoff/backpressure and downstream capacity evaluated |
+| **PI16** | New Sev1 arrives during AZ outage | Separate/backup responder receives alert, nothing missed |
+| **PI17** | IC/technical lead shift handover mid-incident | Handover/read-back, continuity of decisions and timeline |
+| **PI18** | Provider status page not yet updated | Team acts on its own data, certainty level explicitly stated |
+| **PI19** | Provider API unavailable when scaling needed | Prepared plan executed or risk escalated |
+| **PI20** | Data replica has large lag before promotion | RPO and data correctness reviewed prior to decision |
+| **PI21** | AZ returns with stale replica | Rejoin/resync/fencing verified before taking traffic |
+| **PI22** | Volume force-detached in simulated scenario | Test catches dual-mount risk, blocks unguarded action |
+| **PI23** | Primary alerting/paging also lives in failed AZ | Independent detection and communication channel receives ACK |
+| **PI24** | Transaction data risks duplication after retries | Idempotency/reconciliation and data owner involved |
+| **PI25** | Traffic shift achieves low errors but saturates surviving zones | Monitored and stopped/reversed per guardrails |
+| **PI26** | Multi-zone placement declared but pods pile in one AZ | Placement review catches topology gap |
+| **PI27** | Maintenance running when AZ fails | IC coordinates safe freeze/rollback without secondary outage |
+| **PI28** | Region impacted, requiring DR to another region | Decision based on RTO/RPO, data, authority, and separate DR tests |
+| **PI29** | Incident spans multiple shifts | Responder/IC relief present, backup still catches new alerts |
+| **PI30** | SLIs recover while backlog/data unfinished | Do not close without owner; distinguish mitigation and recovery |
 
-### 19.2. Bằng chứng cho một bài diễn tập
+### 19.2. Required Drill Evidence
 
-- Scenario ID, dịch vụ/môi trường, các thành phần và failure domain được giả lập.
-- Trạng thái **trước/sau**: node/VM, pod, LB, traffic, storage, quorum, SLI.
-- Timestamp với timezone, ai ACK và ai điều phối.
-- Giả thuyết, dữ kiện loại bỏ và mức độ chắc chắn.
-- Thao tác thử **nào được phép**, người thực hiện, guardrail và cơ chế dừng.
-- Kết quả quota/capacity, stateful placement, data và hành trình người dùng.
-- Kết quả PASS/FAIL/BLOCKED, lý do, ticket, owner và mốc thử lại.
-- Biện pháp bảo vệ không gây mất dữ liệu, không phát tán bí mật và không page nhầm người.
+- Scenario ID, service/environment, simulated components, and failure domain.
+- **Before/after** states: nodes/VMs, pods, LB, traffic, storage, quorum, SLIs.
+- Timestamps with timezone, who ACKed, and who coordinated.
+- Hypotheses, eliminated data, and confidence levels.
+- Which **test actions were allowed**, executor, guardrails, and stop mechanisms.
+- Results for quota/capacity, stateful placement, data, and user journeys.
+- PASS/FAIL/BLOCKED outcome, reason, ticket, owner, and retest date.
+- Safeguards preventing data loss, secret leakage, and paging the wrong people.
 
-## 20. Chỉ số đánh giá chất lượng ứng phó nền tảng
+## 20. Metrics for Evaluating Platform Incident Response Quality
 
-| Chỉ số | Mục đích | Lưu ý |
+| Metric | Purpose | Notes |
 | --- | --- | --- |
-| **Time to detect impact** | Từ lúc có tác động đến khi tín hiệu được phát hiện theo định nghĩa | Cần nguồn độc lập nếu monitoring trong zone lỗi |
-| **Time to qualified ACK/engage** | Đến khi người có khả năng triage thật nhận | Không gộp `sent` với ACK |
-| **Failure-domain identification time** | Đến khi khoanh phạm vi lỗi đủ để quyết định | Không thúc đẩy kết luận quá sớm |
-| **Time to mitigation** | Khi người dùng giảm lỗi/tác động theo tiêu chí | Khác thời điểm node chuyển Ready |
-| **Time to verified recovery** | Khi application, data, backlog và nguy cơ đạt ngưỡng | Không chỉ nhìn HTTP success |
-| **Unavailable qualified capacity** | Compute và responder khả dụng bị thiếu so với thiết kế | Dịch vụ có thể vẫn chạy nhưng redundancy giảm |
-| **Quorum/write unavailability** | Khoảng không thể ghi đúng hoặc thiếu quorum | Cần theo dõi rủi ro dữ liệu, không “fix” bằng dual writer |
-| **Misplaced replicas** | Replica không đúng failure-domain placement | Đánh giá topology thực tế |
-| **Recovery action rollback rate** | Thao tác giảm thiểu phải dừng/đảo | Xem nguyên nhân/guardrail, không dùng phán xét cá nhân |
-| **Repeated failure after failback** | Sự cố tái xuất khi trả tải | Kiểm tra health, warm-up và dữ liệu |
-| **Open-work ownership coverage** | Việc tồn có owner và hạn | Tránh quên hậu sự cố |
-| **Drill pass by failure mode** | Tỷ lệ thử đạt node/zone/data/communication | Báo rõ số mẫu, không tuyên bố “chịu mọi AZ outage” |
+| **Time to detect impact** | From impact onset to signal detection per definition | Needs independent source if monitoring sits in failed zone |
+| **Time to qualified ACK/engage** | Until a responder capable of real triage acknowledges | Do not equate `sent` with ACK |
+| **Failure-domain identification time** | Until fault scope is narrow enough for decisions | Do not force premature conclusions |
+| **Time to mitigation** | When user errors/impact drop per criteria | Differs from when a node turns Ready |
+| **Time to verified recovery** | When application, data, backlog, and risks meet thresholds | Look beyond HTTP success |
+| **Unavailable qualified capacity** | Missing compute and qualified responders versus design | Service may run but with reduced redundancy |
+| **Quorum/write unavailability** | Duration unable to write safely or lacking quorum | Track data risk; do not "fix" via dual writer |
+| **Misplaced replicas** | Replicas violating failure-domain placement | Assess actual topology |
+| **Recovery action rollback rate** | Mitigation actions requiring stop/reversal | Review causes/guardrails, never judge individuals |
+| **Repeated failure after failback** | Incident recurring upon traffic return | Check health, warm-up, and data |
+| **Open-work ownership coverage** | Remaining tasks have owners and deadlines | Avoid post-incident neglect |
+| **Drill pass by failure mode** | Pass rate across node/zone/data/comms tests | Report sample count; do not claim "survives every AZ outage" |
 
-**Không nên tối ưu một chỉ số đơn độc.** Khôi phục nhanh bằng cách bỏ qua quorum hoặc mất dữ liệu là kết quả thất bại. Đánh giá phải nhìn **tác động khách hàng, an toàn dữ liệu và năng lực chịu lỗi tiếp theo** cùng nhau.
+**Do not optimize a single metric in isolation.** Fast recovery achieved by bypassing quorum or losing data is a failed outcome. Evaluation must examine **customer impact, data safety, and survivability against the next failure** together.
 
-## 21. Bài thực hành: chọn phương án giảm thiểu an toàn
+## 21. Practice Exercise: Choosing a Safe Mitigation Plan
 
-### 21.1. Đề bài
+### 21.1. Prompt
 
-Một hệ thống Checkout API production ở AZ A/B/C nhận **1.000 req/s**; capacity ổn định đo được mỗi AZ là **400 req/s**. AZ B có nhiều VM/node không phản hồi từ 08:10 ICT. Các thông tin bổ sung:
+A production Checkout API across AZ A/B/C receives **1,000 req/s**; measured stable capacity per AZ is **400 req/s**. Multiple VMs/nodes in AZ B become unresponsive at 08:10 ICT. Additional facts:
 
-- LB vẫn định tuyến một phần request tới target ở B và tỷ lệ giao dịch thất bại tăng.
-- Một số node B hiện `NotReady`, nhưng chưa biết các VM có hoàn toàn tắt hay không.
-- Application stateless có thể tạo thêm replica ở A/C nếu quota và downstream cho phép.
-- Database gồm ba voting members, mỗi AZ một thành viên; A và C **đang nhìn thấy nhau**, B mất liên lạc.
-- Payment queue có yêu cầu retry; chưa hoàn tất đối soát giao dịch.
-- Cloud API đôi lúc timeout; đội chưa biết có đủ instance quota ở A/C không.
-- Đội có IC, Platform, Database, Payment owner và đầu mối provider.
+- LB still routes part of the traffic to targets in B, and failed transaction rates are rising.
+- Some nodes in B show `NotReady`, but it is unknown whether VMs are completely powered off.
+- The stateless application can add replicas in A/C if quota and downstream systems allow.
+- The database has three voting members, one per AZ; A and C **can see each other**, while B lost connectivity.
+- The payment queue has retry requests; transaction reconciliation is not complete.
+- Cloud APIs occasionally time out; the team does not yet know if instance quota suffices in A/C.
+- The team has an IC, Platform, Database, Payment owner, and provider liaison.
 
-### 21.2. Câu hỏi
+### 21.2. Questions
 
-1. Khi nhận alert đầu tiên, điều gì cần xác minh **trước khi gọi đó là AZ B outage**?
-2. Tính capacity còn lại nếu chỉ A/C phục vụ và phần thiếu so với 1.000 req/s.
-3. Nếu API cloud không tạo được VM mới, còn cách nào giảm tác động mà tránh cascade?
-4. Có thể kết luận dữ liệu chắc chắn an toàn chỉ vì A/C còn 2/3 voting members không?
-5. Vì sao không nên force-delete StatefulSet pod hoặc volume của B ngay?
-6. Khi nào nên chuyển cấp DB SME, network SME và provider?
-7. Ai có quyền quyết định phương án chấp nhận rủi ro mất dữ liệu hoặc tăng chi phí vượt hạn mức?
-8. Nếu HTTP 5xx giảm nhưng queue còn 3.000 retry, đã đủ đóng incident chưa?
-9. Khi B trở lại, những điều gì phải kiểm tra trước khi trả traffic?
-10. Viết mẫu handover nếu incident kéo dài qua giờ đổi ca.
+1. Upon receiving the first alert, what must be verified **before calling it an AZ B outage**?
+2. Calculate remaining capacity if only A/C serve traffic and the shortfall relative to 1,000 req/s.
+3. If cloud APIs cannot launch new VMs, how else can impact be reduced while avoiding cascades?
+4. Can we conclude data is definitely safe just because A/C retain 2/3 voting members?
+5. Why shouldn't StatefulSet pods or volumes in B be force-deleted immediately?
+6. When should DB SME, network SME, and the provider be escalated?
+7. Who has authority to approve accepting data-loss risks or exceeding cost quotas?
+8. If HTTP 5xx drops while 3,000 retries remain queued, is that enough to close the incident?
+9. When B returns, what must be verified before returning traffic?
+10. Write a handover template if the incident extends across a shift change.
 
-### 21.3. Gợi ý đáp án
+### 21.3. Suggested Answers
 
-**1.** Xác minh user-facing SLI, trạng thái VM/cloud API, LB target, mạng, storage, node condition và dịch vụ phụ thuộc. Có thể là network partition hoặc shared dependency; chưa khẳng định host đã chết.
+**1.** Verify user-facing SLIs, VM/cloud API status, LB targets, networking, storage, node conditions, and dependencies. It could be a network partition or shared dependency; do not yet assert hosts are dead.
 
-**2.** A+C có **800 req/s**, thiếu **200 req/s**, tương đương 20% tải hiện tại. Cần scale có kiểm soát hoặc giảm tải/ưu tiên traffic để không làm các AZ còn lại quá tải.
+**2.** A+C have **800 req/s**, leaving a shortfall of **200 req/s**, equivalent to 20% of current load. Perform controlled scaling or load shedding/traffic prioritization so surviving AZs do not overload.
 
-**3.** Đánh giá backpressure, rate limit, queue, degraded mode cho tính năng không cốt lõi, quản lý retry và giảm tải được phê duyệt. Bảo vệ correctness của thanh toán; không thả request rồi coi là thành công.
+**3.** Evaluate backpressure, rate limiting, queueing, degraded mode for non-core features, retry management, and approved load shedding. Protect payment correctness; never drop requests and mark them succeeded.
 
-**4.** Không. Quorum A+C là điều kiện cần cho một số hệ consensus, nhưng còn phải xác minh **writer, replication, last committed, dữ liệu thực, lease/fencing và tính nhất quán ứng dụng** theo sản phẩm.
+**4.** No. Quorum on A+C is a necessary condition for some consensus systems, yet **writer state, replication, last committed records, actual data, leases/fencing, and application consistency** must still be verified per product.
 
-**5.** Node B có thể vẫn chạy; thao tác cưỡng bức có thể gây **dual writer, lỗi attach volume hoặc dữ liệu phân kỳ**. Cần runbook sản phẩm và kiểm soát quyền ghi trước khi thay thế.
+**5.** Nodes in B may still be running; forced operations can cause **dual writers, volume attach errors, or data divergence**. Follow product runbooks and enforce write controls before replacing.
 
-**6.** Gọi DB SME ngay khi có nghi vấn quorum/writer/storage; Network khi LB/route/partition có dấu hiệu; provider khi tài nguyên/tầng quản trị không thể tự nhìn hoặc có bằng chứng ảnh hưởng AZ. Không cần chờ hết timer no-ACK khi cần chuyên môn.
+**6.** Engage the DB SME immediately upon any quorum/writer/storage concern; Network SME when LB/route/partition signs appear; provider when resources/management planes are outside local visibility or show AZ-wide evidence. Do not wait for no-ACK timers when expertise is needed.
 
-**7.** Người được ủy quyền theo **ma trận quyết định/thẩm quyền** của tổ chức, sau khi có đánh giá kỹ thuật từ IC/SME; không tự xem IC hoặc người thao tác có quyền chấp nhận mọi rủi ro.
+**7.** Authorized decision-makers per the organization's **decision/authority matrix**, informed by technical assessments from the IC/SMEs; never treat the IC or operator as holding blanket authority to accept any risk.
 
-**8.** Chưa đủ. Cần đánh giá request end-to-end, giao dịch trùng/mất, backlog/queue, thời gian quan sát, owner dữ liệu và nghĩa vụ khách hàng. Có thể ghi mitigated trước và xác minh recovery theo policy.
+**8.** Not enough. Assess end-to-end requests, duplicate/lost transactions, queue/backlog, observation window, data owner sign-off, and customer obligations. Mark mitigated first and verify recovery per policy.
 
-**9.** Kiểm tra compute/network/storage, replica resync/rejoin, fencing, capacity, health check, data consistency, canary/progressive traffic shift và rollback.
+**9.** Check compute/network/storage, replica resync/rejoin, fencing, capacity, health checks, data consistency, canary/progressive traffic shifting, and rollback.
 
-**10.** Ghi incident ID/severity, user impact, SLI, các AZ còn hoạt động, trạng thái traffic và capacity, quorum/volume, các thao tác đã làm, guardrail, vấn đề chưa rõ, người nhận IC/technical lead, mốc ACK, owner backlog và cập nhật kế tiếp.
+**10.** Record incident ID/severity, user impact, SLIs, active AZs, traffic and capacity status, quorum/volumes, actions taken, guardrails, unknowns, incoming IC/technical lead, ACK timestamp, backlog owner, and next update time.
 
-### 21.4. Tiêu chí đánh giá đạt
+### 21.4. Passing Criteria
 
-Bài làm đạt khi người học:
+Work passes when the learner:
 
-- Phân biệt **lỗi máy thật** và **mất quan sát/partition**, tránh xóa thay thế quá sớm.
-- Ưu tiên **tác động người dùng và an toàn dữ liệu**.
-- Tính đúng capacity và nhận diện cascade risk.
-- Hiểu nguyên tắc quorum/fencing và sự phụ thuộc storage topology.
-- Có IC, SME, ownership và quyết định có thẩm quyền.
-- Xác minh khôi phục **cả ứng dụng lẫn dữ liệu**, không chỉ node Ready.
-- Có kế hoạch failback/handover và bằng chứng test.
+- Distinguishes **actual machine failure** from **loss of visibility/partition**, avoiding premature deletion/replacement.
+- Prioritizes **user impact and data safety**.
+- Calculates capacity accurately and identifies cascade risk.
+- Understands quorum/fencing principles and storage topology dependencies.
+- Includes IC, SMEs, ownership, and authorized decisions.
+- Verifies recovery for **both application and data**, not merely node Ready state.
+- Provides failback/handover plans and test evidence.
 
-## 22. Checklist thao tác nhanh trong incident
+## 22. Quick Incident Operations Checklist
 
-### Phát hiện và khoanh phạm vi
+### Detection and Scoping
 
-- [ ] Alert/incident ID, thời điểm, severity và responder đã ACK.
-- [ ] User-facing SLI, synthetic, giao dịch và ảnh hưởng khách hàng được xác minh.
-- [ ] Có bản đồ dịch vụ, cluster, node/VM, AZ, dependency và nguồn bằng chứng.
-- [ ] Đã phân biệt node outage, network partition, storage, control plane và shared service.
-- [ ] Không đồng nhất `NotReady` hoặc API timeout với host đã tắt.
+- [ ] Alert/incident ID, timestamp, severity, and responder ACK recorded.
+- [ ] User-facing SLIs, synthetics, transactions, and customer impact verified.
+- [ ] Map of services, clusters, nodes/VMs, AZs, dependencies, and evidence sources exists.
+- [ ] Node outage, network partition, storage, control plane, and shared services separated.
+- [ ] `NotReady` or API timeouts not equated with powered-off hosts.
 
-### Quyết định an toàn
+### Safe Decisions
 
-- [ ] Đã xác định workload stateless/stateful, quorum, writer và dữ liệu có nguy cơ.
-- [ ] Trước force-replacement/reattach đã đánh giá fencing và quyền ghi.
-- [ ] Capacity, quota, LB, DNS, network và downstream ở AZ còn lại được kiểm tra.
-- [ ] Có phương án, người phê duyệt theo policy, operator, guardrail, rollback.
-- [ ] Không sửa nhiều thành phần cùng lúc khiến không thể xác định tác động.
-- [ ] Không dùng tài khoản chung, bí mật chưa được cấp phép hay lệnh phá dữ liệu để “khôi phục nhanh”.
+- [ ] Stateless/stateful workloads, quorum, writers, and at-risk data identified.
+- [ ] Before force-replacement/reattach, fencing and write authority evaluated.
+- [ ] Capacity, quota, LB, DNS, network, and downstream systems in surviving AZs checked.
+- [ ] Plan, policy-compliant approver, operator, guardrails, and rollback in place.
+- [ ] Multiple components not altered simultaneously in ways that obscure impact.
+- [ ] No shared accounts, unauthorized secrets, or data-destructive commands used for "quick recovery."
 
-### Điều phối và truyền thông
+### Coordination and Communications
 
-- [ ] IC, technical lead, service/data/network owner và provider liaison được phân vai.
-- [ ] Timeline ghi dữ kiện, giả thuyết, hành động, người thực hiện và kết quả.
-- [ ] No-ACK/functional/management escalation được dùng đúng mục đích.
-- [ ] Kênh communication và paging fallback còn khả dụng nếu zone ảnh hưởng hệ thống quản trị.
-- [ ] Có nhịp cập nhật, thông tin không phỏng đoán nguyên nhân/thời gian khôi phục.
-- [ ] Có relief và bàn giao có xác nhận nếu incident kéo dài qua ca.
+- [ ] IC, technical lead, service/data/network owners, and provider liaison assigned.
+- [ ] Timeline records facts, hypotheses, actions, executors, and outcomes.
+- [ ] No-ACK/functional/management escalations used for their intended purposes.
+- [ ] Fallback communication and paging channels remain usable if the zone affects management systems.
+- [ ] Update cadence set, communications avoid guessing root cause or ETA.
+- [ ] Shift relief and acknowledged handover planned if incident spans shifts.
 
-### Xác minh và phục hồi
+### Verification and Recovery
 
-- [ ] Load balancer không còn target lỗi; capacity vùng lành đủ và ổn định.
-- [ ] Synthetic/end-to-end và SLI đạt tiêu chí phục hồi, có thời gian quan sát.
-- [ ] Database/queue/replication/quorum và dữ liệu được xác minh.
-- [ ] Backlog, giao dịch trùng/mất, job tồn có owner và điều kiện đóng.
-- [ ] Failback là thay đổi có kế hoạch, canary và rollback riêng.
-- [ ] Mọi risk/ticket/điều chưa biết còn mở đều có người phụ trách và hạn.
-- [ ] Postmortem không đổ lỗi có hành động sửa topology, capacity, runbook, alert và diễn tập.
+- [ ] Load balancer has no failing targets; surviving zone capacity is sufficient and stable.
+- [ ] Synthetics/end-to-end checks and SLIs meet recovery criteria over an observation window.
+- [ ] Database/queue/replication/quorum and data verified.
+- [ ] Backlog, duplicate/lost transactions, and stuck jobs have owners and closure criteria.
+- [ ] Failback is a separate planned change with canary and rollback.
+- [ ] All open risks/tickets/unknowns have owners and deadlines.
+- [ ] Blameless postmortem produces actions fixing topology, capacity, runbooks, alerts, and drills.
 
-## Tổng kết
+## Summary
 
-Ứng phó node, VM hoặc AZ không hoạt động phải bắt đầu bằng **khoanh đúng failure domain và đo tác động dịch vụ**, không chỉ theo màu trạng thái hạ tầng. Một node `NotReady` có thể vẫn đang chạy; một AZ còn vài instance khỏe chưa chắc có đủ **capacity, mạng, storage hoặc quorum** để phục vụ người dùng. Những thao tác cưỡng bức lên node/volume và writer cần được kiểm soát đặc biệt để tránh split-brain và mất dữ liệu.
+Responding to an unavailable node, VM, or AZ must begin by **scoping the right failure domain and measuring service impact**, not merely following infrastructure status colors. A `NotReady` node may still be running; an AZ with a few healthy instances may still lack **capacity, networking, storage, or quorum** to serve users. Forced actions on nodes/volumes and writers require strict controls to prevent split-brain and data loss.
 
-Quy trình tin cậy là **phát hiện → ACK → phân cấp tác động → Incident Command → quan sát nhiều nguồn → kiểm tra dữ liệu và khả năng chịu tải → giảm thiểu có guardrail → xác minh end-to-end/data → failback có kế hoạch → postmortem không đổ lỗi**. Khi đội vận hành thực hành các kịch bản node, VM, zone, network partition và data recovery, sự cố nền tảng sẽ được xử lý theo bằng chứng, trách nhiệm rõ và khả năng khôi phục an toàn hơn.
+A reliable workflow is **detect → ACK → impact triage → Incident Command → multi-source observation → data and survivability checks → guarded mitigation → end-to-end/data verification → planned failback → blameless postmortem**. When operations teams practice node, VM, zone, network partition, and data recovery scenarios, platform incidents are resolved with clear evidence, accountability, and safer recovery.

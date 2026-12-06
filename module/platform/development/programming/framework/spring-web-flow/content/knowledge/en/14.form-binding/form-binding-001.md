@@ -1,20 +1,20 @@
-# Thuộc tính `model` của `view-state` và vòng đời postback trong Spring Web Flow
+# `view-state` `model` Attribute and the Postback Lifecycle in Spring Web Flow
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `id`, `view` và `model` trong một `view-state`; xác định đối tượng Java nào đang nhận dữ liệu biểu mẫu.
-- Giải thích từng bước từ lúc hiển thị form đến khi nhận HTTP postback, binding, chuyển kiểu, validation, xử lý event và transition.
-- Tạo một form nhiều bước giữ dữ liệu giữa các view bằng `flowScope` và trả lỗi về đúng màn hình khi nhập sai.
-- Điều khiển binding/validation theo sự kiện với `bind="false"`, `validate="false"`; giới hạn thuộc tính được sửa bằng `<binder>`.
-- Chẩn đoán các lỗi thường gặp: mất flow execution, model rỗng, nhập sai kiểu, chuyển state khi chưa hợp lệ, reset dữ liệu hoặc cho phép sửa thuộc tính không chủ ý.
+- Distinguish `id`, `view`, and `model` in a `view-state`, and identify which Java object receives form data.
+- Explain each step from rendering the form to receiving an HTTP postback, binding, type conversion, validation, event handling, and transition.
+- Build a multi-step form that preserves data across views using `flowScope` and returns errors to the right screen when input is invalid.
+- Control per-event binding/validation with `bind="false"` and `validate="false"`, and restrict editable properties using `<binder>`.
+- Diagnose common issues: lost flow execution, null/empty model, type mismatch on input, transitioning when invalid, reset data, or unintended property modification.
 
-**Ngữ cảnh:** Trong Spring Web Flow, một hành trình như đăng ký, đặt phòng hoặc checkout được biểu diễn bằng **state → event → transition**. Người dùng có thể gửi biểu mẫu qua nhiều HTTP request, nhưng Web Flow tiếp tục cùng một *flow execution*, quản lý trạng thái và quyết định bước tiếp theo. Vì vậy, xử lý postback khác với cách một controller Spring MVC độc lập tự nhận `@ModelAttribute` rồi tự chọn URL điều hướng.
+**Context:** In Spring Web Flow, a journey such as registration, booking, or checkout is modeled as **state → event → transition**. Users may submit forms across multiple HTTP requests, yet Web Flow continues the same *flow execution*, manages state, and decides the next step. Therefore, postback handling differs from how a standalone Spring MVC controller receives a `@ModelAttribute` and chooses a redirect/view URL on its own.
 
-## 2. `model` của `view-state` thực sự có ý nghĩa gì?
+## 2. What Does `view-state` `model` Actually Mean?
 
-`view-state` là trạng thái có giao diện để hiển thị và tạm dừng flow chờ người dùng gửi event. Xét ba thuộc tính:
+A `view-state` is a state with a UI that renders and pauses the flow while waiting for the user to signal an event. Consider these three attributes:
 
 ```xml
 <view-state id="enterDetails" view="enterDetails" model="registration">
@@ -22,84 +22,84 @@ Sau bài này, bạn có thể:
 </view-state>
 ```
 
-| Thành phần | Trả lời câu hỏi | Vai trò |
+| Component | Answers the question | Role |
 |---|---|---|
-| `id="enterDetails"` | Flow đang ở bước nào? | Tên state, dùng để định nghĩa transition và quy ước validation theo state. |
-| `view="enterDetails"` | Giao diện nào được render? | Tên view để công nghệ trình bày và `ViewResolver` tìm template. |
-| `model="registration"` | Postback sẽ ghi dữ liệu vào đâu? | Biểu thức trỏ đến **đối tượng model** dùng để bind dữ liệu và validate. |
+| `id="enterDetails"` | Which step is the flow currently on? | State name, used to define transitions and state-based validation conventions. |
+| `view="enterDetails"` | Which UI is rendered? | View name used by the presentation technology and `ViewResolver` to locate the template. |
+| `model="registration"` | Where will the postback write data? | Expression pointing to the **model object** used for data binding and validation. |
 
-`model` **không phải** tên file HTML và cũng không có tác dụng tự tạo đối tượng mới khi mỗi request đến. Đối tượng phải tồn tại trong scope mà flow có thể truy cập. Ví dụ, khai báo:
+`model` is **not** an HTML filename, nor does it automatically instantiate a new object on every incoming request. The object must already exist in a scope accessible to the flow. For example, declaring:
 
 ```xml
 <var name="registration" class="com.example.flow.RegistrationForm" />
 ```
 
-sẽ tạo biến `registration` trong `flowScope` khi flow bắt đầu. `model="registration"` sẽ tìm biến theo cơ chế phân giải scope; có thể viết rõ `model="flowScope.registration"` để thể hiện chủ đích. Model cũng có thể thuộc `viewScope` nếu dữ liệu chỉ phục vụ một màn hình.
+creates the `registration` variable in `flowScope` when the flow starts. `model="registration"` resolves the variable using the scope resolution mechanism; you can also write `model="flowScope.registration"` explicitly to make the intent clear. A model can also belong to `viewScope` if the data is only needed for a single screen.
 
-Khi một `view-state` có `model` và xảy ra view event cần xử lý form, Web Flow cung cấp quy trình mặc định: **lấy tham số request → gán vào thuộc tính model → chuyển kiểu → validate → xét transition**. Với lỗi binding hoặc validation, Web Flow giữ người dùng tại view hiện tại để sửa và hiển thị thông báo lỗi.
+When a `view-state` has a `model` and a view event requiring form processing occurs, Web Flow provides a default workflow: **read request parameters → bind to model properties → convert types → validate → evaluate transition**. When binding or validation errors occur, Web Flow keeps the user on the current view to fix them and displays error messages.
 
-> Cần phân biệt **flow model** với **MVC model**: đối tượng được biểu thức `model` tham chiếu là dữ liệu nghiệp vụ/form của flow; khi tích hợp Spring MVC, view có thể thấy đối tượng đó dưới tên thuộc tính tương ứng để render và nhận giá trị nhập. `model` trong XML là cấu hình hành vi của state, không phải một lần gọi `Model.addAttribute(...)` trong controller cho mỗi request.
+> Distinguish the **flow model** from the **MVC model**: the object referenced by the `model` expression is the flow's business/form data; when integrated with Spring MVC, the view can see that object under the corresponding attribute name to render and receive input values. `model` in XML configures state behavior—it is not a per-request `Model.addAttribute(...)` call inside a controller.
 
-## 3. Vòng đời từ request đầu tiên đến postback
+## 3. Lifecycle from Initial Request to Postback
 
-### 3.1. Luồng thực thi
+### 3.1. Execution Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Flow as Web Flow
     participant Model as registration (flowScope)
     participant View as enterDetails
-    User->>Browser: Mở /registration
-    Browser->>Flow: GET khởi chạy flow
-    Flow->>Model: Tạo biến, vào view-state
+    User->>Browser: Open /registration
+    Browser->>Flow: GET launch flow
+    Flow->>Model: Create variable, enter view-state
     Flow->>View: on-render, render form
     View-->>Browser: Form + flowExecutionUrl
-    User->>Browser: Điền form, chọn Tiếp tục
-    Browser->>Flow: POST _eventId_next + các field
-    Flow->>Model: Bind và chuyển kiểu dữ liệu
-    Flow->>Model: Validate theo state/event
-    alt Có lỗi binding hoặc validation
-        Flow->>View: Giữ state, chuẩn bị thông báo
-        View-->>Browser: Render lại form và lỗi
-    else Hợp lệ
-        Flow->>Flow: Chọn transition next → review
-        Flow-->>Browser: Chuyển đến view tiếp theo
+    User->>Browser: Fill form, click Continue
+    Browser->>Flow: POST _eventId_next + fields
+    Flow->>Model: Bind and convert data types
+    Flow->>Model: Validate by state/event
+    alt Binding or validation errors exist
+        Flow->>View: Stay in state, prepare messages
+        View-->>Browser: Re-render form and errors
+    else Valid
+        Flow->>Flow: Select transition next → review
+        Flow-->>Browser: Transition to next view
     end
 ```
 
-**Bước 1 — Khởi chạy và vào state.** Một request được `FlowHandlerAdapter`/Web Flow mapping nhận, flow được tạo và các biến `<var>` ở cấp flow được khởi tạo. Khi vào `enterDetails`, Web Flow cấp một `viewScope` cho state này. `on-entry` (nếu có) chạy khi vào state; `on-render` chạy trước lần render đầu và các lần render lại.
+**Step 1 — Launch and enter state.** A request is received by `FlowHandlerAdapter`/Web Flow mapping, the flow is created, and flow-level `<var>` variables are initialized. Upon entering `enterDetails`, Web Flow allocates a `viewScope` for this state. `on-entry` (if present) runs when entering the state; `on-render` runs before the initial render and before every re-render.
 
-**Bước 2 — Hiển thị form.** View lấy model hiện thời và biểu diễn các giá trị của nó. URL gửi form phải trỏ về **flow execution hiện hành** (ví dụ dùng biến `flowExecutionUrl` do Web Flow cung cấp). Thông tin execution cho phép server tiếp tục đúng flow, thay vì khởi tạo hành trình mới.
+**Step 2 — Render the form.** The view reads the current model and renders its values. The form submission URL must point to the **current flow execution** (for example, using the `flowExecutionUrl` variable provided by Web Flow). The execution key lets the server resume the exact flow rather than starting a new journey.
 
-**Bước 3 — Người dùng phát event.** Trên HTML view tích hợp Spring MVC, nút `name="_eventId_next"` được hiểu là event `next`. Một lựa chọn khác là trường ẩn `name="_eventId" value="next"` khi form chỉ có một event. Tên event phải tương ứng với `on="next"` trong transition.
+**Step 3 — User triggers an event.** In an HTML view integrated with Spring MVC, a button with `name="_eventId_next"` is interpreted as the `next` event. Another option is a hidden field `name="_eventId" value="next"` when the form has only one event. The event name must match `on="next"` in a transition.
 
-**Bước 4 — Tiếp tục flow và binding.** Web Flow khôi phục execution/state hiện tại, đọc tham số gửi lên, gán những trường được phép vào model, đồng thời chuyển chuỗi HTTP thành kiểu Java phù hợp (`String`, số, `LocalDate`, enum...). Binding lỗi — ví dụ gửi `"ngày mai"` cho `LocalDate` nhưng không có bộ chuyển đổi phù hợp — sẽ được ghi nhận để hiển thị thông báo.
+**Step 4 — Resume flow and bind.** Web Flow restores the current execution/state, reads submitted parameters, assigns allowed fields to the model, and converts HTTP strings into the target Java types (`String`, numbers, `LocalDate`, enum, etc.). Binding errors—such as submitting `"tomorrow"` for a `LocalDate` without a matching converter—are recorded so messages can be displayed.
 
-**Bước 5 — Validation.** Nếu binding phù hợp và transition không tắt validation, các quy tắc được cấu hình (Bean Validation hoặc validator theo quy ước Web Flow) được áp dụng. Lỗi validation ngăn người dùng đi tiếp qua transition yêu cầu dữ liệu hợp lệ.
+**Step 5 — Validation.** If binding applies and the transition does not disable validation, configured rules (Bean Validation or Web Flow convention validators) are applied. Validation errors prevent the user from advancing through a transition that requires valid data.
 
-**Bước 6 — Xử lý transition.** Khi dữ liệu hợp lệ, Web Flow chọn transition có `on` khớp event và điều kiện phù hợp, thực thi action của transition (nếu có), rồi chuyển state. Rời `enterDetails` sẽ kết thúc `viewScope` của state; `flowScope.registration` vẫn còn để bước `review` sử dụng.
+**Step 6 — Handle transition.** When data is valid, Web Flow selects the transition whose `on` matches the event and satisfies any conditions, executes transition actions (if any), and changes state. Leaving `enterDetails` destroys that state's `viewScope`; `flowScope.registration` remains available for the `review` step.
 
-**Bước 7 — Render trạng thái tiếp theo.** Trong cấu hình web thông thường, Web Flow dùng cơ chế redirect quanh lần hiển thị state (**Post/Redirect/Get**) để việc reload trang không lặp lại nguyên request POST. Đây là hành vi mặc định có thể chịu ảnh hưởng của cấu hình hiển thị/Ajax; không nên tự suy ra URL execution có giá trị cố định.
+**Step 7 — Render the next state.** In standard web setups, Web Flow uses a redirect around rendering the state (**Post/Redirect/Get**) so refreshing the page does not replay the POST request. This is default behavior that can be affected by rendering/Ajax configuration; you should not assume the execution URL stays constant.
 
-### 3.2. Khi người dùng nhập sai, điều gì vẫn được giữ lại?
+### 3.2. When the User Enters Invalid Input, What Is Preserved?
 
-Giả sử người dùng nhập email không hợp lệ:
+Suppose the user enters an invalid email:
 
-1. Field tương ứng được bind vào model nếu chuyển kiểu thành công.
-2. Validator ghi lỗi cho trường `email`.
-3. Transition `next → review` **không được thực hiện**; view hiện tại render lại với giá trị đã nhập và lỗi.
-4. Do chưa rời state, `viewScope` của state vẫn phục vụ các lần cập nhật trong cùng state; `flowScope.registration` tiếp tục thuộc flow hiện hành.
+1. The corresponding field is bound to the model if type conversion succeeds.
+2. The validator records an error for the `email` field.
+3. The transition `next → review` **is not executed**; the current view re-renders with the entered values and errors.
+4. Because the flow has not left the state, the state's `viewScope` continues serving updates within the same state, and `flowScope.registration` remains part of the active flow.
 
-Có thể có trường chuyển kiểu thất bại, nên không được giả định mọi giá trị gửi lên đã được gán thành công vào đối tượng Java. Dùng dữ liệu form và thông báo do cơ chế binding của view cung cấp để hiện lại input sai.
+Some fields may fail type conversion, so do not assume every submitted value has been successfully written to the Java object. Rely on form data and messages provided by the view's binding mechanism to redisplay invalid input.
 
-## 4. Ví dụ xuyên suốt: đăng ký lịch hẹn qua hai màn hình
+## 4. End-to-End Example: Two-Screen Appointment Registration
 
-Tình huống: khách nhập họ tên, email, ngày hẹn; chọn **Tiếp tục** để xem lại; **Quay lại** để sửa; **Hủy** để kết thúc. Ví dụ bên dưới tập trung vào điều hướng và binding; `completed` minh họa kết thúc flow, chưa ghi dữ liệu vào cơ sở dữ liệu.
+Scenario: the customer enters full name, email, and appointment date; selects **Continue** to review; **Back** to edit; **Cancel** to exit. The example below focuses on navigation and binding; `completed` illustrates ending the flow and does not yet persist data to a database.
 
-### 4.1. Đối tượng form trong Java
+### 4.1. Form Object in Java
 
 ```java
 package com.example.flow;
@@ -141,15 +141,15 @@ public class RegistrationForm implements Serializable {
 }
 ```
 
-Đây là một đối tượng form có constructor không tham số mặc định và các getter/setter phù hợp cho binding. `@DateTimeFormat` quy định định dạng ISO như `2027-01-15`. Các annotation Bean Validation là ràng buộc của model; để chúng thực sự được kiểm tra, flow phải có Bean Validation validator được cấu hình. Với Spring Web Flow 3.x, ví dụ sử dụng namespace `jakarta.validation`; dự án 2.x đời cũ có thể dùng namespace `javax.validation`, tùy phiên bản Spring/Jakarta.
+This is a form object with a default no-arg constructor and getters/setters suitable for binding. `@DateTimeFormat` specifies the ISO format such as `2027-01-15`. Bean Validation annotations define constraints on the model; for them to actually run, the flow must have a Bean Validation validator configured. With Spring Web Flow 3.x, the example uses the `jakarta.validation` namespace; older 2.x projects may use `javax.validation`, depending on the Spring/Jakarta version.
 
-### 4.2. Định nghĩa flow XML
+### 4.2. Flow XML Definition
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <flow xmlns="http://www.springframework.org/schema/webflow">
 
-    <!-- Tạo một đối tượng dùng xuyên suốt flow. -->
+    <!-- Create one object shared across the entire flow. -->
     <var name="registration" class="com.example.flow.RegistrationForm" />
 
     <view-state id="enterDetails" view="enterDetails" model="registration">
@@ -174,11 +174,11 @@ public class RegistrationForm implements Serializable {
 </flow>
 ```
 
-**Cách đọc:** `<var>` giúp dữ liệu biểu mẫu không biến mất khi đi từ `enterDetails` sang `review`. `<binder>` cho phép chỉ ba trường được cập nhật trong màn hình nhập. `next` sẽ bind và validate mặc định; `cancel` bỏ qua cả hai. Màn hình `review` chỉ hiển thị dữ liệu (không khai báo `model` để bind form ở đó). `confirm` kết thúc flow; ở ứng dụng thật, việc lưu bản ghi cần xử lý ở bước nghiệp vụ thích hợp, có kiểm tra quyền truy cập và bảo đảm tránh tạo trùng khi người dùng gửi lại.
+**How to read it:** `<var>` ensures form data does not disappear when moving from `enterDetails` to `review`. `<binder>` allows only three fields to be updated on the input screen. `next` binds and validates by default; `cancel` skips both. The `review` screen only displays data (it does not declare `model` to bind a form there). `confirm` ends the flow; in a real application, persisting the record should happen at the appropriate business step, with access control checks and protection against duplicate creation on resubmission.
 
-### 4.3. View nhập liệu: minh họa bằng Spring MVC JSP form tags
+### 4.3. Input View: Illustrated with Spring MVC JSP Form Tags
 
-Đoạn JSP sau giả định đã tích hợp Web Flow với Spring MVC, cấu hình view resolver đến đúng JSP, và có form model tên `registration`. Đây là phần thân view; cấu hình `FlowHandlerMapping`, `FlowHandlerAdapter` và CSRF phụ thuộc ứng dụng.
+The JSP snippet below assumes Web Flow is already integrated with Spring MVC, the view resolver points to the right JSP, and a form model named `registration` exists. This is the view body; configuring `FlowHandlerMapping`, `FlowHandlerAdapter`, and CSRF depends on the application.
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -187,7 +187,7 @@ public class RegistrationForm implements Serializable {
            action="${flowExecutionUrl}"
            modelAttribute="registration">
 
-    <label for="fullName">Họ tên</label>
+    <label for="fullName">Full Name</label>
     <form:input id="fullName" path="fullName" />
     <form:errors path="fullName" cssClass="error" />
 
@@ -195,68 +195,68 @@ public class RegistrationForm implements Serializable {
     <form:input id="email" path="email" />
     <form:errors path="email" cssClass="error" />
 
-    <label for="appointmentDate">Ngày hẹn (yyyy-MM-dd)</label>
+    <label for="appointmentDate">Appointment Date (yyyy-MM-dd)</label>
     <form:input id="appointmentDate" path="appointmentDate" />
     <form:errors path="appointmentDate" cssClass="error" />
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel" formnovalidate>Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel" formnovalidate>Cancel</button>
 </form:form>
 ```
 
-Các `path` phải trùng tên thuộc tính Java; chỉ cần một nút được gửi thì Web Flow nhận event tương ứng từ `_eventId_...`. `formnovalidate` chỉ ảnh hưởng validation ở trình duyệt; `bind="false"` trong XML mới là quyết định phía server để nút Hủy không bị chặn bởi dữ liệu nhập sai. Khi ứng dụng bật Spring Security CSRF, request POST cũng phải có token hợp lệ theo cấu hình bảo mật.
+Each `path` must match the Java property name; submitting either button causes Web Flow to receive the corresponding event from `_eventId_...`. `formnovalidate` only affects browser-side validation; `bind="false"` in XML is the server-side rule that keeps the Cancel button from being blocked by invalid input. When Spring Security CSRF is enabled, the POST request must also include a valid token according to the security configuration.
 
-Màn hình `review` có thể đọc `registration.fullName`, `registration.email` và `registration.appointmentDate` để hiển thị, rồi gửi event `back` hoặc `confirm` về flow execution URL. Vì `registration` nằm trong `flowScope`, các trường đã nhập không mất đi khi chuyển qua màn hình xác nhận.
+The `review` screen can read `registration.fullName`, `registration.email`, and `registration.appointmentDate` for display, and then submit the `back` or `confirm` event to the flow execution URL. Because `registration` lives in `flowScope`, the entered fields are retained when transitioning to the confirmation screen.
 
-## 5. Điều khiển postback theo từng event
+## 5. Controlling Postback Per Event
 
-Không phải mọi nút trên form đều cần cùng một chính sách. Đó là lý do `bind` và `validate` nằm ở **transition**.
+Not every button on a form needs the same policy. That is why `bind` and `validate` are placed on **transitions**.
 
 ```xml
 <view-state id="enterDetails" model="registration">
     <transition on="next" to="review" />
 
-    <!-- Không đọc/ghi các giá trị form vừa POST, không validate. -->
+    <!-- Do not read/write POSTed form values, and do not validate. -->
     <transition on="cancel" to="cancelled" bind="false" />
 
-    <!-- Chấp nhận giá trị đã điền dù chưa đủ hợp lệ để lưu nháp. -->
+    <!-- Accept entered values even if not yet valid enough to save a draft. -->
     <transition on="saveDraft" validate="false">
         <evaluate expression="draftService.saveDraft(registration)" />
     </transition>
 </view-state>
 ```
 
-`saveDraft` là ví dụ **riêng**: transition không có `to` nên có thể thực hiện action rồi render lại view hiện tại; muốn dùng thật, dịch vụ `draftService` phải được cấu hình và phải kiểm tra quyền/điều kiện lưu nháp. Không bật lưu nháp khi bài toán không cho phép lưu dữ liệu chưa hợp lệ.
+`saveDraft` is a **separate** example: a transition without `to` can execute an action and re-render the current view; to use it in production, `draftService` must be configured and must check permissions/conditions for saving a draft. Do not enable draft saving if the domain rules forbid storing unvalidated data.
 
-| Cấu hình transition | Có binding postback? | Có validation tự động? | Dùng khi |
+| Transition configuration | Postback binding? | Automatic validation? | When to use |
 |---|---|---|---|
-| `<transition on="next" to="review" />` | Có (mặc định) | Có (mặc định) | Tiếp tục sau khi nhập hợp lệ. |
-| `<transition on="cancel" to="cancelled" bind="false" />` | Không | Không | Hủy/thoát, không quan tâm form hiện tại. |
-| `<transition on="back" to="previous" validate="false" />` | Có | Không | Giữ phần vừa nhập khi quay lại hoặc lưu nháp. |
+| `<transition on="next" to="review" />` | Yes (default) | Yes (default) | Proceed after valid input. |
+| `<transition on="cancel" to="cancelled" bind="false" />` | No | No | Cancel/exit, ignoring current form input. |
+| `<transition on="back" to="previous" validate="false" />` | Yes | No | Preserve partial input when going back or saving a draft. |
 
-Hai nhầm lẫn cần tránh:
+Two common misconceptions to avoid:
 
-- `validate="false"` **không** tắt binding. Một request có trường được phép bind vẫn có thể thay đổi model, kể cả khi bạn bỏ qua kiểm tra ràng buộc.
-- `bind="false"` bỏ binding và validation cho **event đó**, nhưng không đảo ngược dữ liệu đã được lưu ở những postback trước. Đối với hành động kết thúc flow, cần xử lý nghiệp vụ theo mục đích thực tế.
+- `validate="false"` does **not** disable binding. A request with bindable fields can still mutate the model even when constraint validation is skipped.
+- `bind="false"` skips binding and validation for **that event**, but it does not roll back data saved by earlier postbacks. For actions that terminate the flow, handle business side effects according to actual requirements.
 
-## 6. Chuyển kiểu, giới hạn field và validation
+## 6. Type Conversion, Field Restrictions, and Validation
 
-### 6.1. Binding không đơn thuần là gán chuỗi
+### 6.1. Binding Is Not Just String Assignment
 
-Mọi tham số HTTP đều là dữ liệu do client cung cấp. Ví dụ:
+All HTTP parameters are client-supplied data. For example:
 
 ```text
-_eventId_next=Tiếp tục
+_eventId_next=Continue
 fullName=Nguyen Van A
 email=a@example.com
 appointmentDate=2027-01-15
 ```
 
-`_eventId_next` có nhiệm vụ phát event; `fullName`, `email`, `appointmentDate` là các giá trị dự kiến bind. Web Flow cần chuyển `"2027-01-15"` thành `LocalDate` trước khi gọi setter. Nếu client gửi `"ngay-mai"` mà không có formatter tương ứng, binding sinh lỗi `typeMismatch` và trạng thái hiện tại được render lại. Có thể dùng `@DateTimeFormat`, formatter/converter được đăng ký với `ConversionService`, hoặc `converter` cho một `<binding>` cụ thể.
+`_eventId_next` triggers the event; `fullName`, `email`, and `appointmentDate` are the values intended for binding. Web Flow must convert `"2027-01-15"` into a `LocalDate` before calling the setter. If the client sends `"tomorrow"` without a matching formatter, binding produces a `typeMismatch` error and the current state re-renders. You can use `@DateTimeFormat`, a formatter/converter registered with `ConversionService`, or `converter` on a specific `<binding>`.
 
-### 6.2. Tại sao nên khai báo `<binder>`?
+### 6.2. Why Declare `<binder>`?
 
-Theo hành vi mặc định của Web Flow, nếu không có phần tử `<binder>` thì các thuộc tính public có thể ghi của model có thể trở thành đối tượng binding. Điều này tạo rủi ro *mass assignment* khi một client cố tình gửi tham số ngoài form, chẳng hạn `approved=true` hoặc `role=ADMIN`. Chặn field ở giao diện không đủ vì người dùng có thể tự tạo HTTP request.
+By default in Web Flow, if no `<binder>` element is declared, writable public properties of the model can be targeted by binding. This creates a *mass assignment* risk if a client crafts parameters outside the form, such as `approved=true` or `role=ADMIN`. Hiding fields in the UI is not enough because users can construct arbitrary HTTP requests.
 
 ```xml
 <view-state id="enterDetails" model="registration">
@@ -269,11 +269,11 @@ Theo hành vi mặc định của Web Flow, nếu không có phần tử `<binde
 </view-state>
 ```
 
-Khi định nghĩa binder tường minh, chỉ các property được liệt kê được phép bind trong view-state đó. `required="true"` tạo lỗi nếu giá trị bắt buộc trống/không được cung cấp phù hợp; nó không thay thế mọi điều kiện nghiệp vụ hoặc các annotation như `@Email` và `@Future`. Một form chỉ nên chứa trường người dùng thực sự được phép sửa; các trường quyền hạn, trạng thái phê duyệt, giá tiền cuối cùng... cần được xác định phía server.
+When an explicit binder is defined, only the listed properties are allowed to bind in that view-state. `required="true"` creates an error if a required value is blank/not properly provided; it does not replace all business rules or annotations like `@Email` and `@Future`. A form should only include fields the user is actually allowed to edit; fields like roles, approval status, or final pricing must be determined server-side.
 
-### 6.3. Hai lớp validation thường gặp
+### 6.3. Two Common Validation Layers
 
-**Bean Validation:** đặt ràng buộc như `@NotBlank`, `@Email`, `@Future` trên model rồi bảo đảm có `LocalValidatorFactoryBean` (hoặc validator tương ứng) được nối với flow builder services. Với cấu hình Spring XML truyền thống, ví dụ:
+**Bean Validation:** place constraints such as `@NotBlank`, `@Email`, and `@Future` on the model and ensure a `LocalValidatorFactoryBean` (or equivalent validator) is wired into flow builder services. In traditional Spring XML configuration, for example:
 
 ```xml
 <webflow:flow-registry flow-builder-services="flowBuilderServices" />
@@ -285,9 +285,9 @@ Khi định nghĩa binder tường minh, chỉ các property được liệt kê
       class="org.springframework.validation.beanvalidation.LocalValidatorFactoryBean" />
 ```
 
-Phần này là **mảnh cấu hình** đặt trong file Spring bean có namespace `webflow` và `beans` phù hợp, không phải các tag nằm trong flow XML ở mục trước. Tùy ứng dụng/phiên bản, validator có thể đã được cấu hình qua Java config; cần kiểm tra tích hợp thực tế.
+This is a **configuration snippet** placed in a Spring bean file with the appropriate `webflow` and `beans` namespaces, not tags inside the flow XML shown earlier. Depending on the application/version, the validator may already be configured via Java config; check the actual integration.
 
-**Validation theo state:** Spring Web Flow còn có quy ước gọi phương thức theo state. Với state `enterDetails`, có thể tạo một bean `registrationValidator` và phương thức `validateEnterDetails(...)` để kiểm tra nghiệp vụ theo bước:
+**State-based validation:** Spring Web Flow also supports a state-based method convention. For the `enterDetails` state, you can create a `registrationValidator` bean with a `validateEnterDetails(...)` method to check step-specific business rules:
 
 ```java
 import java.time.DayOfWeek;
@@ -306,7 +306,7 @@ public class RegistrationValidator {
                 new MessageBuilder()
                     .error()
                     .source("appointmentDate")
-                    .defaultText("Không nhận lịch hẹn vào Chủ nhật.")
+                    .defaultText("Appointments are not accepted on Sunday.")
                     .build()
             );
         }
@@ -314,70 +314,70 @@ public class RegistrationValidator {
 }
 ```
 
-Tên bean và phương thức phải khớp quy ước phát hiện validator của Web Flow; chỉ đặt tên tùy ý rồi kỳ vọng được tự gọi sẽ không hoạt động. Các lỗi từ binding và validation có thể được trình bày bởi Spring form tags thông qua `<form:errors>`. Với nhiều bước cần bộ quy tắc khác nhau, Web Flow hỗ trợ `validation-hints`/Bean Validation groups cho từng state hoặc transition.
+The bean name and method name must follow Web Flow's validator discovery convention; naming them arbitrarily and expecting automatic invocation will not work. Errors from binding and validation can be displayed by Spring form tags via `<form:errors>`. When multiple steps require different rule sets, Web Flow supports `validation-hints`/Bean Validation groups per state or transition.
 
-**Thứ tự suy luận hữu ích khi có lỗi:** kiểm tra binding/conversion trước, kiểm tra validator đã được kích hoạt chưa, rồi kiểm tra transition có bật validation không. Nếu một field chưa chuyển được sang kiểu Java, các quy tắc nghiệp vụ phụ thuộc field đó cần xử lý an toàn giá trị `null`.
+**Useful debugging order when errors occur:** check binding/conversion first, check whether the validator is wired and enabled, and then check whether the transition enables validation. If a field failed to convert to its Java type, business rules depending on that field must handle `null` safely.
 
-## 7. Liên hệ giữa model và các scope
+## 7. Relationship Between Model and Scopes
 
-| Scope | Bắt đầu/kết thúc | Phù hợp với | Rủi ro khi dùng sai |
+| Scope | Starts/Ends | Best suited for | Risk when misused |
 |---|---|---|---|
-| `requestScope` | Trong request hiện tại | Dữ liệu phát sinh nhất thời. | Không tự tồn tại qua postback kế tiếp. |
-| `viewScope` | Khi vào một `view-state` / khi rời state | Dữ liệu tạm, lựa chọn Ajax, phân trang trong cùng màn hình. | Mất khi chuyển sang state khác. |
-| `flowScope` | Khi flow bắt đầu / khi kết thúc | Form nhiều bước, dữ liệu tổng hợp để review/confirm. | Giữ đối tượng quá lớn hoặc không serializable gây vấn đề lưu/khôi phục flow. |
-| `conversationScope` | Trong phạm vi conversation chứa các flow liên quan | Dữ liệu chia sẻ trong một conversation, kể cả subflow khi thích hợp. | Vòng đời rộng hơn nhu cầu của một form ngắn. |
+| `requestScope` | Within the current request | Ephemeral derived data. | Does not automatically survive to the next postback. |
+| `viewScope` | On entering a `view-state` / on leaving the state | Temporary UI state, Ajax selections, pagination within the same screen. | Lost when transitioning to another state. |
+| `flowScope` | When the flow starts / when it ends | Multi-step forms, aggregated data for review/confirm. | Storing overly large or non-serializable objects causes flow persistence/restoration issues. |
+| `conversationScope` | Within the conversation containing related flows | Data shared across a conversation, including subflows where appropriate. | Lifetime broader than needed for a short form. |
 
-Với `registration` ở ví dụ, `flowScope` là lựa chọn tự nhiên vì form phải còn ở màn hình review và khi quay lại sửa. `viewScope` chỉ phù hợp nếu đối tượng đó không cần đi theo state khác. Tại flow execution, dữ liệu thường cần được bảo toàn giữa nhiều HTTP request; với cơ chế lưu execution mặc định, nên dùng đối tượng có thể serialize và không đưa tài nguyên mở (connection, stream), dữ liệu nặng hoặc thông tin nhạy cảm không cần thiết vào flow.
+For `registration` in the example, `flowScope` is the natural choice because the form must persist on the review screen and when going back to edit. `viewScope` is only suitable if the object does not need to follow across states. In a flow execution, data often needs to be preserved across multiple HTTP requests; with default execution storage, use serializable objects and avoid storing open resources (connections, streams), heavy payloads, or unnecessary sensitive data in the flow.
 
-`on-render` có thể chạy **nhiều lần** trong cùng state, gồm sau lỗi validation. Không nên đặt thao tác như `registration = new RegistrationForm()` hoặc lệnh tạo đơn hàng vào `on-render`: mỗi lần render lại có thể xóa dữ liệu nhập hoặc tạo bản ghi trùng. Khởi tạo dữ liệu đúng vào lúc flow/state bắt đầu hoặc qua action có điều kiện rõ ràng.
+`on-render` can run **multiple times** within the same state, including after validation errors. Do not place operations like `registration = new RegistrationForm()` or order-creation calls in `on-render`: each re-render could wipe entered data or create duplicate records. Initialize data cleanly when the flow/state starts or via clearly guarded actions.
 
-## 8. Phân tích những trường hợp postback quan trọng
+## 8. Analyzing Key Postback Scenarios
 
-| Tình huống | Hành vi mong đợi | Điểm kiểm tra |
+| Scenario | Expected behavior | Checkpoint |
 |---|---|---|
-| Gửi `next` với tất cả field hợp lệ | Bind + validate thành công, chuyển sang `review`. | State tiếp theo thấy cùng `flowScope.registration`. |
-| Gửi `next` với email sai | Còn ở `enterDetails`, hiện lỗi email. | Validator được kích hoạt; lỗi hiển thị ở view. |
-| Gửi `next` với ngày không parse được | Binding lỗi, không chuyển state. | `@DateTimeFormat`/converter và thông báo `typeMismatch`. |
-| Gửi `cancel` dù form chứa giá trị không hợp lệ | Kết thúc qua `cancelled`. | `bind="false"` tránh bị binding/validation chặn. |
-| Gửi `next` kèm trường giả `approved=true` | Không cho field này tham gia binding. | Danh sách field trong `<binder>`. |
-| Từ `review` quay về `enterDetails` | Dữ liệu trước đó xuất hiện lại trên form. | Model dùng `flowScope`, không dùng requestScope. |
-| Refresh hoặc nút Back của browser | Tùy flow execution và history; không tự lưu lại nghiệp vụ. | Redirect, chính sách history, tính hợp lệ của execution key. |
-| Gửi postback với execution key cũ/hết hạn | Không nên giả định có thể resume bình thường. | Cấu hình flow execution repository và xử lý lỗi/khôi phục. |
+| Submit `next` with all valid fields | Bind + validate succeed, transition to `review`. | Next state sees the same `flowScope.registration`. |
+| Submit `next` with invalid email | Stay in `enterDetails`, display email error. | Validator is triggered; error is displayed in the view. |
+| Submit `next` with unparseable date | Binding fails, no state transition. | `@DateTimeFormat`/converter and `typeMismatch` message. |
+| Submit `cancel` even when form has invalid values | End via `cancelled`. | `bind="false"` avoids being blocked by binding/validation. |
+| Submit `next` with forged field `approved=true` | Prevent this field from participating in binding. | Allowed field list in `<binder>`. |
+| Go back from `review` to `enterDetails` | Previous data reappears in the form. | Model uses `flowScope`, not `requestScope`. |
+| Browser refresh or Back button | Depends on flow execution and history; does not automatically re-save business state. | Redirect, history policy, execution key validity. |
+| Postback with stale/expired execution key | Do not assume it can resume normally. | Flow execution repository configuration and error/recovery handling. |
 
-Nếu HTTP POST tới URL khác với `flowExecutionUrl` hoặc thiếu thông tin execution, handler có thể không tìm thấy flow đang chạy; khi đó binding cho view-state mong đợi sẽ không diễn ra. Với ứng dụng có nhiều tab, request cũ hoặc session hết hạn, cần kiểm thử cách ứng dụng báo lỗi và giúp người dùng khởi chạy lại hành trình một cách an toàn.
+If an HTTP POST targets a URL other than `flowExecutionUrl` or lacks execution information, the handler may fail to locate the running flow, and binding for the expected view-state will not occur. For applications with multiple tabs, stale requests, or expired sessions, test how the app reports errors and lets the user safely restart the journey.
 
-## 9. Cách kiểm thử một vòng postback
+## 9. How to Test a Postback Cycle
 
-Một bộ kiểm thử tích hợp có giá trị hơn việc chỉ kiểm tra DTO setter:
+An integration test suite is more valuable than only unit-testing DTO setters:
 
-1. **Bắt đầu flow:** gọi URL khởi chạy, kiểm tra response đến view nhập và có flow execution hợp lệ.
-2. **Dữ liệu đúng:** gửi POST vào execution URL với `_eventId_next` và ba field; kiểm tra state `review` và dữ liệu được giữ.
-3. **Lỗi cú pháp dữ liệu:** gửi ngày không parse được; kiểm tra vẫn ở `enterDetails` và có lỗi field.
-4. **Lỗi nghiệp vụ:** gửi ngày Chủ nhật hợp lệ về cú pháp; kiểm tra validator trả lỗi và không có transition sang `review`.
-5. **Hủy khi dữ liệu sai:** gửi `_eventId_cancel` cùng field sai; kiểm tra đi tới kết quả `cancelled`.
-6. **Bảo vệ model:** cố tình gửi property ngoài binder (chẳng hạn `approved` nếu DTO có setter); kiểm tra field ngoài danh sách không bị thay đổi.
-7. **Quay lại và tiếp tục:** từ `review` gửi event `back`, sửa dữ liệu và gửi lại `next`; kiểm tra nội dung cập nhật nhất quán.
-8. **Execution không hợp lệ:** thử session hết hạn hoặc execution key cũ; kiểm tra lỗi được xử lý theo chính sách ứng dụng, không tạo thao tác nghiệp vụ trùng.
+1. **Start the flow:** call the launch URL, verify the response renders the input view and contains a valid flow execution.
+2. **Valid data:** POST to the execution URL with `_eventId_next` and the three fields; verify the `review` state and preserved data.
+3. **Data syntax error:** submit an unparseable date; verify the flow stays in `enterDetails` with a field error.
+4. **Business rule error:** submit a syntactically valid Sunday date; verify the validator returns an error and no transition to `review` happens.
+5. **Cancel with invalid data:** submit `_eventId_cancel` along with invalid fields; verify it reaches the `cancelled` outcome.
+6. **Protect the model:** intentionally submit a property outside the binder (such as `approved` if the DTO has a setter); verify unlisted fields remain unchanged.
+7. **Go back and continue:** from `review`, send the `back` event, edit data, and resubmit `next`; verify updated values remain consistent.
+8. **Invalid execution:** test an expired session or stale execution key; verify errors are handled per application policy without creating duplicate business actions.
 
-Có thể thực hiện bằng bộ kiểm thử flow execution của Spring Web Flow hoặc bài test web tích hợp phù hợp với stack đang dùng. Với hành động cuối cùng tạo đơn hàng/lịch hẹn, thêm kiểm thử tính *idempotent* ở service hoặc cơ sở dữ liệu: Web Flow hỗ trợ điều hướng, nhưng không thay thế cơ chế chống thao tác ghi lặp.
+You can implement these using Spring Web Flow's flow execution test utilities or web integration tests appropriate to your stack. For the final action that creates an order/appointment, add *idempotency* tests at the service or database layer: Web Flow assists with navigation, but does not replace protection against duplicate writes.
 
-## 10. Những ngộ nhận cần tự kiểm tra
+## 10. Misconceptions to Check Yourself On
 
-- **“Có `model="registration"` thì Web Flow tự tạo model mỗi lần GET/POST.”** Không. Cần khởi tạo đối tượng trong scope phù hợp; `<var>` tạo flow variable lúc bắt đầu flow.
-- **“Postback cứ có tên field là setter sẽ được gọi.”** Chỉ đúng khi field được cho phép bind và chuyển đổi kiểu thành công. `<binder>` giúp giới hạn trường hợp này.
-- **“`validate="false"` giúp không nhận bất kỳ dữ liệu client nào.”** Sai: nó chỉ tắt validation của event; binding vẫn có thể cập nhật model.
-- **“Lỗi validation thì chuyển state rồi quay lại.”** Mặc định lỗi ngăn transition, view-state đang xử lý sẽ hiển thị lại thông báo.
-- **“Lưu model vào `viewScope` luôn phù hợp vì form chỉ nằm trên một trang.”** Chỉ khi dữ liệu không cần đi qua state khác; flow nhiều bước thường cần `flowScope`.
-- **“Cần gọi `bindAndValidate()` thủ công trên mọi submit.”** Với `view-state model="..."` theo cơ chế hiện đại, binding/validation được Web Flow điều phối tự động; `FormAction` là API/cách làm khác thường thấy trong ví dụ đời cũ, không nên trộn hai cơ chế một cách máy móc.
-- **“Cứ có annotation `@Email` là validation tự chạy trong mọi dự án.”** Cần Bean Validation provider và validator được tích hợp đúng với cấu hình flow.
+- **“Having `model="registration"` makes Web Flow automatically create the model on every GET/POST.”** No. You must initialize the object in the appropriate scope; `<var>` creates a flow variable when the flow starts.
+- **“On postback, as long as a field name exists, its setter will be called.”** Only if the field is allowed to bind and type conversion succeeds. `<binder>` helps restrict this.
+- **“`validate="false"` prevents accepting any client data.”** False: it only disables validation for that event; binding can still update the model.
+- **“Validation errors transition to another state and then come back.”** By default, errors block the transition, and the current view-state re-renders the messages.
+- **“Storing the model in `viewScope` is always right because the form is on one page.”** Only when data does not need to move to another state; multi-step flows usually require `flowScope`.
+- **“I need to call `bindAndValidate()` manually on every submit.”** With modern `view-state model="..."`, binding/validation is coordinated automatically by Web Flow; `FormAction` is a different API/approach seen in older examples, and the two mechanisms should not be mixed mechanically.
+- **“Simply adding `@Email` makes validation run automatically in every project.”** You need a Bean Validation provider and validator properly wired into the flow configuration.
 
-## 11. Bài tập tự thực hành
+## 11. Practice Exercise
 
-Hãy mở rộng ví dụ đặt lịch hẹn thành ba state: `enterContact` (họ tên, email), `chooseDate` (ngày hẹn) và `review`. Cùng một `RegistrationForm` tồn tại trong `flowScope`. Mỗi state khai báo một `<binder>` chỉ cho phép trường tương ứng. Thiết kế event `next`, `back`, `cancel`, trong đó quay lại giữ dữ liệu nhập nhưng không ép kiểm tra những field thuộc bước sau.
+Extend the appointment registration example to three states: `enterContact` (full name, email), `chooseDate` (appointment date), and `review`. The same `RegistrationForm` resides in `flowScope`. Each state declares a `<binder>` allowing only its corresponding fields. Design `next`, `back`, and `cancel` events where going back keeps entered data without forcing validation on fields belonging to a later step.
 
-Tự kiểm tra bằng ba yêu cầu cụ thể: (1) nhập email sai thì không sang bước kế; (2) ở `chooseDate` nhấn Quay lại khi ngày còn trống vẫn về `enterContact` mà không mất email; (3) client gửi thêm `role=ADMIN` ở bất kỳ postback nào cũng không làm thay đổi thuộc tính ngoài danh sách binder. Giải thích được kết quả từng request bằng chuỗi **event → binding → conversion → validation → transition → render** là bạn đã nắm đúng cơ chế.
+Verify with three specific checks: (1) entering an invalid email prevents moving to the next step; (2) on `chooseDate`, clicking Back while the date is still blank still returns to `enterContact` without losing the email; (3) submitting `role=ADMIN` on any postback never modifies properties outside the binder list. If you can explain each request's outcome using **event → binding → conversion → validation → transition → render**, you have mastered the mechanism.
 
-## 12. Tham khảo
+## 12. References
 
-- [Spring Web Flow 3.0.x Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — các mục *Binding to a Model*, *Suppressing Binding*, *Specifying Bindings Explicitly*, *Validating a Model*, *Suppressing Validation*.
-- [Spring Web Flow 3.0.x Reference Guide — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — mục *Signaling an Event from a View*, bao gồm `_eventId`, `_eventId_*` và `flowExecutionUrl`.
+- [Spring Web Flow 3.0.x Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — sections *Binding to a Model*, *Suppressing Binding*, *Specifying Bindings Explicitly*, *Validating a Model*, *Suppressing Validation*.
+- [Spring Web Flow 3.0.x Reference Guide — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — section *Signaling an Event from a View*, including `_eventId`, `_eventId_*`, and `flowExecutionUrl`.

@@ -1,45 +1,45 @@
-# Các backend xác thực ngoài như LDAP, OAuth 2.0 và điều kiện tích hợp
+# External Authentication Backends Such as LDAP, OAuth 2.0, and Integration Requirements
 
-> **Chương:** Bảo mật  
-> **Phạm vi:** RabbitMQ AMQP 0-9-1 với Java và Spring AMQP. Bài học giải thích cách tích hợp hệ thống danh tính ngoài (LDAP/Active Directory, OAuth 2.0/OIDC), phân tách authentication/authorization, ánh xạ quyền theo virtual host, exchange, queue và routing key, cấu hình TLS, luân chuyển credential, kiểm thử quyền, giám sát và xử lý sự cố.
+> **Chapter:** Security  
+> **Scope:** RabbitMQ AMQP 0-9-1 with Java and Spring AMQP. This lesson explains integrating external identity systems (LDAP/Active Directory, OAuth 2.0/OIDC), separating authentication and authorization, mapping permissions by virtual host, exchange, queue, and routing key, TLS setup, credential rotation, permission testing, monitoring, and troubleshooting.
 
-## 1. Vì sao RabbitMQ cần backend xác thực ngoài?
+## 1. Why Does RabbitMQ Need External Authentication Backends?
 
-Khi mới thử RabbitMQ, một ứng dụng thường kết nối bằng user/password lưu trong RabbitMQ nội bộ. Với vài service và môi trường lab, cách này dễ hiểu. Tuy nhiên khi một tổ chức có hàng trăm ứng dụng Java/Spring Boot, nhiều nhân viên vận hành và nhiều virtual host, việc tạo, phân quyền, thu hồi tất cả tài khoản ngay trên broker có những giới hạn:
+When starting with RabbitMQ, applications typically connect with usernames/passwords stored inside RabbitMQ itself. For a handful of services and labs, that is straightforward. However, once an organization runs hundreds of Java/Spring Boot apps, many operators, and multiple virtual hosts, creating, authorizing, and revoking every account directly on the broker has serious limitations:
 
-- Nhân viên rời tổ chức nhưng quyền trên broker chưa bị thu hồi.
-- Mỗi service được cấp một mật khẩu riêng nhưng không có quy trình rotation thống nhất.
-- Quản trị viên có nhiều tài khoản ở các hệ thống khác nhau, khó audit và quản lý quyền.
-- User service được cấp quyền quá rộng (`.*` cho configure/write/read) để tránh lỗi triển khai.
-- Mật khẩu xuất hiện trong file cấu hình, CI log hoặc ảnh chụp Management UI.
-- Khi thay đổi nhóm quyền, phải chỉnh nhiều môi trường broker thủ công.
+- Employees leave the organization while their broker access remains active.
+- Each service gets a password without a unified rotation workflow.
+- Administrators juggle separate accounts across systems, complicating audits and access reviews.
+- Service users receive overly broad permissions (`.*` for configure/write/read) just to avoid deployment errors.
+- Passwords surface in configuration files, CI logs, or Management UI screenshots.
+- Updating group permissions requires manually editing multiple broker environments.
 
-RabbitMQ cho phép ủy quyền cho **authentication/authorization backends** khác, bao gồm LDAP và OAuth 2.0. Mục tiêu là để broker dựa vào danh tính hoặc chứng thực do hệ thống tin cậy quản lý, đồng thời vẫn áp dụng mô hình quyền riêng của RabbitMQ.
+RabbitMQ can delegate to external **authentication/authorization backends**, including LDAP and OAuth 2.0. The goal is letting the broker rely on identities or credentials managed by trusted systems while still enforcing RabbitMQ's own authorization model.
 
-**Lưu ý:** dùng LDAP/OAuth 2.0 **không thay thế** TLS, phân quyền tối thiểu, publisher confirms, consumer acknowledgements hay idempotency. Đây là lớp kiểm soát ai được kết nối và được phép thao tác gì, không phải cam kết không mất hoặc không xử lý trùng message.
+**Note:** Using LDAP/OAuth 2.0 **does not replace** TLS, least-privilege permissions, publisher confirms, consumer acknowledgements, or idempotency. It controls who can connect and what operations they may perform—it does not guarantee zero message loss or no duplicate processing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **authentication (authN)**, **authorization (authZ)** và cơ chế SASL của AMQP.
-2. Mô tả cách RabbitMQ tích hợp LDAP/Active Directory qua plugin `rabbitmq_auth_backend_ldap`.
-3. Cấu hình kết nối LDAP bảo vệ bằng TLS và query phân quyền cho vhost/resource/topic.
-4. Giải thích cách OAuth 2.0/OIDC cấp access token, RabbitMQ kiểm tra JWT và ánh xạ scopes.
-5. Viết cấu hình Spring Boot/Java client dùng credential LDAP hoặc access token trên kênh AMQPS.
-6. Chọn chiến lược fallback, token renewal và caching mà không làm giảm bảo mật.
-7. Kiểm thử trường hợp được phép, bị từ chối, token hết hạn, IdP gián đoạn và sai phạm vi quyền.
-8. Xây dựng checklist rollout/audit cho cụm RabbitMQ nhiều node.
+1. Distinguish **authentication (authN)**, **authorization (authZ)**, and AMQP SASL mechanisms.
+2. Describe how RabbitMQ integrates LDAP/Active Directory via the `rabbitmq_auth_backend_ldap` plugin.
+3. Configure TLS-protected LDAP connections and authorization queries for vhosts/resources/topics.
+4. Explain how OAuth 2.0/OIDC issues access tokens and how RabbitMQ validates JWTs and maps scopes.
+5. Configure Spring Boot/Java clients using LDAP credentials or access tokens over AMQPS.
+6. Choose fallback, token-renewal, and caching strategies without weakening security.
+7. Test allowed actions, denied actions, expired tokens, IdP outages, and out-of-scope permissions.
+8. Build a rollout/audit checklist for multi-node RabbitMQ clusters.
 
-## 2. Authentication khác authorization thế nào?
+## 2. How Authentication Differs from Authorization
 
-Một kết nối AMQP thường trải qua nhiều bước kiểm tra:
+An AMQP connection typically passes through multiple verification steps:
 
-1. **Kết nối mạng/TLS:** client có thể truy cập listener RabbitMQ và xác minh broker.
-2. **Authentication:** broker quyết định danh tính có hợp lệ không (mật khẩu LDAP, token JWT, certificate...).
-3. **Virtual host access:** danh tính đó được quyền vào vhost yêu cầu không?
-4. **Resource authorization:** danh tính có quyền `configure`, `write`, `read` trên exchange/queue cụ thể không?
-5. **Topic authorization:** nếu áp dụng quyền routing key ở topic exchange, action có được phép với routing key đó không?
+1. **Network/TLS:** client reaches the RabbitMQ listener and verifies the broker.
+2. **Authentication:** broker validates identity (LDAP password, JWT token, certificate, etc.).
+3. **Virtual host access:** does that identity have permission to access the requested vhost?
+4. **Resource authorization:** does the identity hold `configure`, `write`, `read` on the target exchange/queue?
+5. **Topic authorization:** if routing-key checks apply on a topic exchange, is the action allowed for that routing key?
 
 ```mermaid
 flowchart TD
@@ -49,100 +49,100 @@ flowchart TD
     A -->|OAuth 2.0 JWT| I[(OIDC issuer + JWKS)]
     L --> B{AuthN success?}
     I --> B
-    B -->|Không| X[Reject AMQP connection]
-    B -->|Có| V{Vhost access}
-    V -->|Không| Y[Access refused]
-    V -->|Có| R{Resource and topic permissions}
-    R -->|Cho phép| O[Publish / Consume / Declare]
-    R -->|Từ chối| Z[Operation refused]
+    B -->|No| X[Reject AMQP connection]
+    B -->|Yes| V{Vhost access}
+    V -->|No| Y[Access refused]
+    V -->|Yes| R{Resource and topic permissions}
+    R -->|Allowed| O[Publish / Consume / Declare]
+    R -->|Denied| Z[Operation refused]
 ```
 
-| Khái niệm | Ví dụ | Sai lầm hay gặp |
+| Concept | Example | Common Mistake |
 | --- | --- | --- |
-| **AuthN** | LDAP bind thành công hoặc JWT có chữ ký hợp lệ | Nghĩ login thành công là có quyền mọi queue |
-| **AuthZ vhost** | User chỉ được vào vhost `orders` | Cho user truy cập `/` vì tiện |
-| **AuthZ resource** | Producer có `write` trên `orders.events`; consumer có `read` trên queue | Cấp cả ba quyền `.*` cho mọi service |
-| **AuthZ topic** | Producer chỉ publish key `orders.created` | Nghĩ resource permission đủ cho mọi routing key |
-| **Management tags** | `management`, `monitoring`, `policymaker`, `administrator` | Tặng admin tag cho service account |
-| **Transport TLS** | Mã hóa AMQP/LDAP và xác minh endpoint | Dùng OAuth token qua TCP không mã hóa |
+| **AuthN** | LDAP bind succeeds or JWT signature is valid | Assuming login success grants access to every queue |
+| **AuthZ vhost** | User can access only vhost `orders` | Granting `/` access for convenience |
+| **AuthZ resource** | Producer has `write` on `orders.events`; consumer has `read` on queue | Granting `.*` across all three permissions to every service |
+| **AuthZ topic** | Producer can publish only `orders.created` | Thinking resource permissions restrict routing keys |
+| **Management tags** | `management`, `monitoring`, `policymaker`, `administrator` | Giving admin tags to service accounts |
+| **Transport TLS** | Encrypts AMQP/LDAP traffic and verifies endpoints | Sending OAuth tokens over unencrypted TCP |
 
-**Phân biệt AMQP `PLAIN` và TLS:** `PLAIN` là cơ chế SASL truyền thông tin xác thực, **không** có nghĩa transport được mã hóa. Nếu chạy qua listener `amqp://` không có TLS, credential có nguy cơ bị lộ. Nên yêu cầu `amqps://` hoặc lớp bảo vệ mạng tương đương đã được đánh giá.
+**Distinguish AMQP `PLAIN` from TLS:** `PLAIN` is a SASL mechanism transmitting credentials—it does **not** encrypt the transport. Over an unencrypted `amqp://` listener, credentials risk exposure. Require `amqps://` or an evaluated equivalent network protection layer.
 
-## 3. Những backend thường gặp và điều kiện chọn
+## 3. Common Backends and Selection Criteria
 
-| Backend | Cách xác thực | Phân quyền | Khi phù hợp | Điều kiện cần |
+| Backend | Authentication | Authorization | Best Fit | Prerequisites |
 | --- | --- | --- | --- | --- |
-| `internal` | User/password trong RabbitMQ | Permission regex trong broker | Lab, hệ thống nhỏ, emergency account kiểm soát chặt | Quản lý mật khẩu/rotation |
-| `ldap` | LDAP bind/AD | LDAP query DSL hoặc kết hợp internal backend | Tổ chức có AD/OpenLDAP và nhóm quyền | Plugin LDAP, reachability, TLS, schema/groups |
-| `oauth2` | Access token, thường là JWT | RabbitMQ scopes/tags trong token | Workload identity, IdP/OIDC, thời hạn token ngắn | Plugin OAuth, issuer/JWKS, `aud`, `exp`, scopes |
-| `rabbit_auth_backend_http` | HTTP service xác thực/phân quyền | HTTP endpoints theo protocol plugin | Hệ thống danh tính tùy chỉnh cần chính sách riêng | Plugin HTTP, server API bảo vệ bằng TLS |
-| Certificate + `EXTERNAL` | Client TLS certificate | Backend/policy phù hợp | Hệ thống mTLS dùng client certificate | TLS listener, CA, client cert, backend tương thích |
+| `internal` | User/password in RabbitMQ | Broker permission regexes | Labs, small setups, tightly controlled break-glass accounts | Password management/rotation |
+| `ldap` | LDAP bind/AD | LDAP query DSL or combined with internal backend | Organizations using AD/OpenLDAP and group roles | LDAP plugin, reachability, TLS, schema/groups |
+| `oauth2` | Access token, typically JWT | RabbitMQ scopes/tags inside token | Workload identities, IdP/OIDC, short-lived tokens | OAuth plugin, issuer/JWKS, `aud`, `exp`, scopes |
+| `rabbit_auth_backend_http` | HTTP authn/authz service | HTTP endpoints per plugin protocol | Custom identity systems needing custom policy logic | HTTP plugin, TLS-secured API server |
+| Certificate + `EXTERNAL` | Client TLS certificate | Matching backend/policy | mTLS setups using client certificates | TLS listener, CA, client certs, compatible backend |
 
-LDAP và OAuth 2.0 là hai mẫu chính trong bài. HTTP backend hoặc cơ chế certificate không tự tương đương với LDAP/OAuth; khi chọn cần đánh giá khả năng vận hành và cách cấp quyền tương ứng.
+LDAP and OAuth 2.0 are the two primary patterns in this lesson. The HTTP backend and certificate auth are not interchangeable with LDAP/OAuth; evaluate operational fit and permission provisioning for each.
 
-### Quy tắc chọn nhanh
+### Quick Selection Guide
 
-- **Con người đăng nhập Management UI:** thường phù hợp SSO/OIDC, nhưng phải cấu hình management OAuth riêng và cấp tags tối thiểu.
-- **Ứng dụng Spring Boot có tài khoản dịch vụ ổn định:** LDAP service account có thể phù hợp nếu tổ chức đã có cơ chế quản lý mật khẩu.
-- **Ứng dụng cloud-native, token ngắn hạn, quyền theo workload:** OAuth 2.0 client credentials với JWT và scopes rõ thường phù hợp.
-- **Đường xử lý cực nhạy với IdP outage:** đánh giá caching, key discovery, token lifetime, khả năng refresh/reconnect và chiến lược degrade có kiểm soát.
-- **Cần phân quyền động theo nhóm:** LDAP group queries có thể dùng, nhưng phải kiểm thử hiệu năng và ngữ nghĩa thu hồi quyền.
+- **Humans logging into Management UI:** SSO/OIDC usually fits well, provided management OAuth is configured separately with minimal tags.
+- **Spring Boot apps with stable service accounts:** LDAP service accounts can fit when the organization already manages passwords centrally.
+- **Cloud-native apps with short-lived tokens and workload roles:** OAuth 2.0 client credentials with JWTs and explicit scopes usually fit well.
+- **Paths sensitive to IdP outages:** evaluate caching, key discovery, token lifetimes, refresh/reconnect behavior, and controlled degradation.
+- **Dynamic group-based permissions:** LDAP group queries work, yet require benchmarking latency and testing revocation semantics.
 
-## 4. Cấu trúc auth backend và plugin trên RabbitMQ
+## 4. Auth Backend and Plugin Structure in RabbitMQ
 
-RabbitMQ có plugin riêng cho LDAP và OAuth 2.0. Tên plugin không phải lúc nào cũng giống tên backend dùng trong `rabbitmq.conf`:
+RabbitMQ ships separate plugins for LDAP and OAuth 2.0. Plugin names do not always match backend names in `rabbitmq.conf`:
 
 ```bash
-# Chỉ thực hiện trên node thuộc cluster test hoặc môi trường được phê duyệt.
+# Run only on test cluster nodes or approved environments.
 rabbitmq-plugins enable rabbitmq_auth_backend_ldap
 rabbitmq-plugins enable rabbitmq_auth_backend_oauth2
 
-# Xem plugin hiện có trên node đang thao tác.
+# Inspect currently enabled plugins on the node.
 rabbitmq-plugins list --enabled
 ```
 
-Khi dùng cluster, **mọi node RabbitMQ mà client có thể kết nối phải có backend/plugin và cấu hình tương thích**. Nếu chỉ bật OAuth trên node A nhưng node B vẫn dùng internal backend, người dùng có thể login được ở A nhưng bị từ chối khi reconnect vào B.
+In a cluster, **every RabbitMQ node clients may connect to must share compatible backends/plugins and config**. If OAuth is enabled only on node A while node B still uses internal auth, users can log in on A yet fail when reconnecting to B.
 
-Cấu hình chọn backend:
+Selecting a backend:
 
 ```ini
-# rabbitmq.conf — chỉ LDAP
+# rabbitmq.conf — LDAP only
 auth_backends.1 = ldap
 
-# Hoặc chỉ OAuth 2.0
+# Or OAuth 2.0 only
 # auth_backends.1 = oauth2
 ```
 
-Một số cấu hình cho phép nhiều backend hoặc tách authN và authZ:
+Some setups chain multiple backends or split authN and authZ:
 
 ```ini
-# Ví dụ riêng, KHÔNG cộng vào cấu hình chỉ-LDAP ở trên.
+# Separate example; DO NOT combine with the LDAP-only snippet above.
 auth_backends.1.authn = ldap
 auth_backends.1.authz = internal
 
-# User LDAP muốn được cấp quyền bằng internal backend
-# phải có user/permissions tương ứng trong RabbitMQ internal DB.
+# An LDAP user authorized by the internal backend
+# must have a matching user/permissions in RabbitMQ's internal DB.
 ```
 
-Việc tách hai backend **không tự đồng bộ user/group/permissions**. Nếu dùng LDAP authN + internal authZ, phải bảo đảm danh tính user đã được provision đúng ở internal DB để tra quyền.
+Splitting two backends **does not auto-sync users/groups/permissions**. With LDAP authN + internal authZ, ensure user identities are provisioned in the internal DB for permission lookups.
 
-### Lưu ý về fallback
+### Note on Fallbacks
 
-RabbitMQ cho phép danh sách backend, ví dụ:
+RabbitMQ supports an ordered list of backends, e.g.:
 
 ```ini
 auth_backends.1 = ldap
 auth_backends.2 = internal
 ```
 
-Cấu hình này có thể fallback sang internal khi backend trước không xác thực được theo semantics của RabbitMQ. Nó **không phải thiết kế an toàn mặc định**: có thể vô tình để user local trùng tên hoặc tài khoản cũ vượt qua chính sách LDAP. Nếu cần break-glass account, hãy đưa nó vào thiết kế bảo mật đã review, giới hạn quyền, giám sát và test cả trường hợp LDAP từ chối/LDAP lỗi mạng. Không thêm fallback rộng chỉ để tránh mất kết nối khi IdP gián đoạn.
+Depending on RabbitMQ semantics, this can fall back to `internal` if the first backend cannot authenticate. It is **not a safe default**: local users with matching names or stale accounts could bypass LDAP policies. If a break-glass account is needed, design and review it explicitly, restrict its permissions, monitor it, and test both LDAP-deny and LDAP-network-failure cases. Never add broad fallbacks merely to mask IdP outages.
 
-## 5. LDAP: mô hình hoạt động
+## 5. LDAP: How It Works
 
-LDAP là giao thức truy vấn thư mục; Microsoft Active Directory là một triển khai danh tính thường gặp có thể tương tác qua LDAP. RabbitMQ LDAP plugin thường làm hai loại công việc:
+LDAP is a directory query protocol; Microsoft Active Directory is a common directory server reachable over LDAP. RabbitMQ's LDAP plugin performs two main jobs:
 
-1. **Authentication:** dịch username do AMQP client cung cấp thành Distinguished Name (DN) hoặc tra DN, sau đó bind vào LDAP bằng mật khẩu phù hợp.
-2. **Authorization:** thực hiện những truy vấn LDAP được cấu hình để quyết định user có quyền vào vhost, queue, exchange, topic và management tag hay không.
+1. **Authentication:** translates the AMQP username into a Distinguished Name (DN) or looks up the DN, then binds to LDAP with the supplied password.
+2. **Authorization:** runs configured LDAP queries to decide vhost, queue, exchange, topic, and management tag permissions.
 
 ```mermaid
 sequenceDiagram
@@ -160,27 +160,27 @@ sequenceDiagram
     L-->>R: Permission decision
 ```
 
-LDAP **không tự tạo RabbitMQ virtual host**. Vhost vẫn phải được provision trên broker. Thông tin nhóm trong LDAP chỉ có ý nghĩa với RabbitMQ khi được dịch thành **query phân quyền phù hợp**.
+LDAP **does not create RabbitMQ virtual hosts automatically**. Vhosts must still be provisioned on the broker. LDAP group memberships matter to RabbitMQ only when translated into **appropriate authorization queries**.
 
-### LDAP prerequisite checklist
+### LDAP Prerequisite Checklist
 
-- LDAP v3/AD endpoint có DNS hoạt động từ **mọi node** RabbitMQ.
-- Đã thống nhất username format: `uid`, `sAMAccountName` hay `userPrincipalName`.
-- Có DN lookup/base hoặc `user_dn_pattern` phù hợp schema.
-- Chứng thư CA tin cậy, hostname đúng và TLS handshake kiểm tra thành công.
-- LDAP service có quyền tìm user/group cần thiết; nếu dùng bind account, credential nằm trong secret manager.
-- Đã xác định nhóm reader/writer/admin cho từng vhost.
-- Đã thiết kế authorization queries **không giữ mặc định allow-all**.
-- Có giới hạn timeout, quan sát độ trễ, chính sách cache và kế hoạch LDAP outage.
+- LDAP v3/AD endpoints reachable over DNS from **all** RabbitMQ nodes.
+- Agreed username format: `uid`, `sAMAccountName`, or `userPrincipalName`.
+- DN lookup/base or `user_dn_pattern` matching directory schema.
+- Trusted CA cert, valid hostname, and verified TLS handshake.
+- LDAP service permissions to search required users/groups; if using a bind account, store credentials in a secret manager.
+- Defined reader/writer/admin groups per vhost.
+- Authorization queries designed **without leaving allow-all defaults**.
+- Bounded timeouts, latency monitoring, caching policy, and an LDAP outage plan.
 
-Đặc biệt, trên một số hệ điều hành tách Erlang OTP packages, LDAP plugin còn cần thư viện Erlang `eldap`. Nếu plugin báo thiếu phụ thuộc, phải kiểm tra gói Erlang tương ứng trước khi khắc phục cấu hình ứng dụng.
+Note: on OS distributions packaging Erlang OTP components separately, the LDAP plugin requires Erlang's `eldap` library. If the plugin reports missing dependencies, verify the Erlang package first before debugging app config.
 
-## 6. LDAP `rabbitmq.conf`: kết nối LDAPS an toàn
+## 6. LDAP `rabbitmq.conf`: Secure LDAPS Connection
 
-Ví dụ có hai máy chủ LDAP, cổng 636 (LDAPS), user DN dạng `uid=<username>`:
+Example with two LDAP servers on port 636 (LDAPS) and `uid=<username>` DNs:
 
 ```ini
-# RabbitMQ LDAP backend trên một node (triển khai nhất quán toàn cluster).
+# RabbitMQ LDAP backend on one node (deploy consistently cluster-wide).
 auth_backends.1 = ldap
 
 auth_ldap.servers.1 = ldap1.identity.example.net
@@ -188,69 +188,69 @@ auth_ldap.servers.2 = ldap2.identity.example.net
 auth_ldap.port = 636
 auth_ldap.use_ssl = true
 
-# Hãy cài đặt CA bundle/tin cậy chứng thư theo hạ tầng.
+# Configure trusted CA bundle according to infrastructure PKI.
 auth_ldap.ssl_options.cacertfile = /etc/rabbitmq/certs/ldap-ca.pem
 auth_ldap.ssl_options.verify = verify_peer
 
-# Chỉ phù hợp khi LDAP thực sự dùng schema uid theo cấu trúc này.
+# Valid only when LDAP actually follows this uid schema.
 auth_ldap.user_dn_pattern = uid=${username},ou=people,dc=example,dc=net
 
-# Tránh LDAP request treo vô hạn khi mạng/IdP gặp sự cố.
+# Prevent LDAP requests from hanging indefinitely on network/IdP issues.
 auth_ldap.timeout = 5000
 auth_ldap.log = false
 ```
 
-Các giá trị host, DN và CA chỉ là **placeholder môi trường lab**. Không copy DN pattern này nếu tổ chức dùng AD với `userPrincipalName` hoặc bind theo username không phải DN. Trong những trường hợp đó, dùng `dn_lookup_attribute` và `dn_lookup_base`/bind strategy phù hợp.
+These hosts, DNs, and CA paths are **lab placeholders**. Do not copy this DN pattern if your organization uses AD `userPrincipalName` or binds with non-DN usernames. In those setups, configure `dn_lookup_attribute` and `dn_lookup_base`/bind strategy appropriately.
 
-Với server yêu cầu StartTLS trên port LDAP, thay `use_ssl` bằng `auth_ldap.use_starttls=true` và cấu hình cổng/phương thức TLS thích hợp; **không bật `use_ssl` và `use_starttls` cùng lúc**.
+For servers requiring StartTLS on the standard LDAP port, replace `use_ssl` with `auth_ldap.use_starttls=true` and matching port/TLS options; **never enable both `use_ssl` and `use_starttls` simultaneously**.
 
-**Không tắt xác minh chứng thư** (`verify_none`) để sửa nhanh lỗi CA hoặc hostname. Cần cài trust chain/hostname đúng; LDAPS không có peer verification dễ bị tấn công trung gian.
+**Never disable certificate verification** (`verify_none`) as a quick fix for CA or hostname issues. Install proper trust chains and hostnames; LDAPS without peer verification is vulnerable to man-in-the-middle interception.
 
-### DN pattern hay DN lookup?
+### DN Pattern vs. DN Lookup
 
-| Cách | Ví dụ | Phù hợp |
+| Method | Example | Fit |
 | --- | --- | --- |
-| `user_dn_pattern` | `uid=${username},ou=people,dc=example,dc=net` | DN có cấu trúc cố định, username khớp uid |
-| `dn_lookup_attribute` + `dn_lookup_base` | Tìm theo `userPrincipalName` trong cây directory | AD/cây thư mục phức tạp, DN không dự đoán được |
-| `user_bind_pattern` | Template để LDAP bind khác DN lookup | Khi sơ đồ xác thực và tra cứu sử dụng các tên khác nhau |
+| `user_dn_pattern` | `uid=${username},ou=people,dc=example,dc=net` | Fixed DN structure where username equals `uid` |
+| `dn_lookup_attribute` + `dn_lookup_base` | Search by `userPrincipalName` across directory tree | AD/complex directory trees with non-predictable DNs |
+| `user_bind_pattern` | Template separating bind DN from lookup DN | Schemas where authentication and lookup use different names |
 
-Ví dụ lookup DN theo thuộc tính (minh họa, phải kiểm tra quyền bind và sơ đồ LDAP):
+Attribute-based DN lookup example (illustrative; verify bind rights and LDAP schema):
 
 ```ini
 auth_ldap.dn_lookup_attribute = userPrincipalName
 auth_ldap.dn_lookup_base = dc=example,dc=net
 
-# Nếu cần service account tra cứu trước bind:
+# If a service account is required for pre-bind lookup:
 # auth_ldap.dn_lookup_bind.user_dn = cn=ldap-lookup,ou=services,dc=example,dc=net
 # auth_ldap.dn_lookup_bind.password = <inject-from-secret-manager>
 ```
 
-Không lưu mật khẩu bind account trong Git. Cần đánh giá cách triển khai secret thành effective configuration trên node và quyền xem log/environment. Việc dùng lookup service account phải có quyền chỉ đọc tối thiểu.
+Never store bind-account passwords in Git. Review how secrets render into effective node configuration and who can read logs/environments. Lookup service accounts must hold strictly read-only minimal directory privileges.
 
-## 7. Cảnh báo quan trọng: LDAP authZ mặc định quá rộng
+## 7. Critical Warning: Default LDAP AuthZ Is Overly Permissive
 
-LDAP plugin có các query quyết định quyền RabbitMQ:
+The LDAP plugin uses queries to evaluate RabbitMQ permissions:
 
-| Query | Được kiểm tra khi | Giá trị mặc định cần chú ý |
+| Query | Checked When | Default Behavior to Watch |
 | --- | --- | --- |
-| `vhost_access_query` | User truy cập virtual host | Có thể cho phép mọi vhost |
-| `resource_access_query` | Thao tác trên exchange/queue | Có thể cho phép mọi resource |
-| `topic_access_query` | Quyền theo routing key trên topic exchange | Có thể cho phép mọi topic |
-| `tag_queries` | Management roles/tags | Không tự cấp administrator |
+| `vhost_access_query` | User accesses a virtual host | May permit all vhosts |
+| `resource_access_query` | Operations on exchanges/queues | May permit all resources |
+| `topic_access_query` | Routing key checks on topic exchanges | May permit all topics |
+| `tag_queries` | Management roles/tags | Does not grant `administrator` by default |
 
-**Kết luận:** Bật `auth_backends.1=ldap` và cấu hình LDAP bind thành công **không đủ để có least privilege**. Nếu chưa cấu hình authorization queries, nhiều thao tác có thể được phép rộng hơn mong muốn. Trước rollout, phải thiết lập các query phân quyền theo nhóm hoặc tách authN với backend authZ đã provision.
+**Takeaway:** Setting `auth_backends.1=ldap` and getting LDAP binds working **does not establish least privilege**. Without explicit authorization queries, many operations may default to wider access than intended. Before rollout, configure group-based authZ queries or pair authN with a pre-provisioned authZ backend.
 
-LDAP authorization queries được biểu diễn bằng **Erlang terms trong `advanced.config`**, không phải tùy tiện viết JSON/YAML ở `rabbitmq.conf`.
+LDAP authorization queries are written as **Erlang terms in `advanced.config`**, not arbitrary JSON/YAML inside `rabbitmq.conf`.
 
-## 8. LDAP `advanced.config`: phân quyền theo nhóm
+## 8. LDAP `advanced.config`: Group-Based Authorization
 
-Ví dụ lab định nghĩa quyền cơ bản cho vhost `orders`:
+Lab example defining basic permissions for vhost `orders`:
 
-- Chỉ user thuộc nhóm `rabbitmq-orders-users` được vào vhost `orders`.
-- Quyền `configure` mặc định từ chối.
-- Nhóm `rabbitmq-orders-publishers` có quyền `write`.
-- Nhóm `rabbitmq-orders-consumers` có quyền `read`.
-- Không ai được cấp admin/management tags chỉ vì có mặt trong nhóm LDAP chung.
+- Only members of `rabbitmq-orders-users` can enter vhost `orders`.
+- `configure` is denied by default.
+- `rabbitmq-orders-publishers` gets `write`.
+- `rabbitmq-orders-consumers` gets `read`.
+- Nobody receives admin/management tags solely from generic LDAP group membership.
 
 ```erlang
 [
@@ -288,13 +288,13 @@ Ví dụ lab định nghĩa quyền cơ bản cho vhost `orders`:
 ].
 ```
 
-Ví dụ nhấn mạnh **deny by default**, không phải policy dùng ngay cho mọi ứng dụng. `topic_access_query={constant,false}` sẽ chặn những thao tác liên quan topic authorization; nếu ứng dụng dùng topic exchange, phải viết query cho routing key phù hợp với vai trò. `configure=false` cũng khiến ứng dụng **không thể tạo queue/exchange/binding**; cần platform provision topology trước hoặc cấp quyền configure hạn chế cho service triển khai chuyên trách.
+This example emphasizes **deny by default**, rather than being a copy-paste template for all apps. `topic_access_query={constant,false}` blocks topic-authorization actions; if apps use topic exchanges, write role-appropriate routing-key queries. `configure=false` also prevents apps from creating queues/exchanges/bindings; either pre-provision topology via the platform or grant limited `configure` to a dedicated deployment service.
 
-Quan trọng hơn, `resource_access_query` trong ví dụ cấp quyền write/read theo **nhóm và vhost**, chưa giới hạn **từng tên exchange/queue**. Với production, thêm điều kiện `${resource}`, `${name}` hoặc pattern đã được duyệt để không cho producer ghi tất cả exchanges trong vhost. Phân quyền theo group ở LDAP **không tự bảo vệ routing key**.
+More importantly, `resource_access_query` above grants write/read by **group and vhost**, without narrowing **specific exchange/queue names**. In production, add `${resource}`, `${name}`, or approved pattern constraints so producers cannot write to every exchange in the vhost. LDAP group checks alone **do not protect routing keys**.
 
-### Phân quyền topic theo routing key
+### Topic Authorization by Routing Key
 
-LDAP cung cấp biến `${routing_key}` cho `topic_access_query` và query DSL có thể kiểm tra chuỗi/pattern. Ví dụ minh họa chỉ cho phép publishing theo pattern `orders.created`:
+LDAP exposes `${routing_key}` to `topic_access_query`, and the query DSL supports string/pattern matching. Illustrative example permitting publishing only for `orders.created`:
 
 ```erlang
 {topic_access_query,
@@ -305,29 +305,29 @@ LDAP cung cấp biến `${routing_key}` cho `topic_access_query` và query DSL c
  ]}}
 ```
 
-Mảnh code trên cần đặt vào đúng `advanced.config` và kết hợp điều kiện nhóm/vhost/resource ở trên. Không coi pattern routing key là bộ lọc duy nhất: tên exchange, vhost, quyền write/read của resource và các thao tác binding cũng cần được kiểm tra.
+Place this inside `advanced.config` combined with the group/vhost/resource conditions above. Never treat routing-key patterns as the sole filter: exchange names, vhosts, resource write/read, and binding operations must all be constrained.
 
-### Thay đổi nhóm có hiệu lực lúc nào?
+### When Do Group Changes Take Effect?
 
-LDAP query caching và trạng thái connection/channel có thể làm việc thu hồi quyền **không được nhìn thấy tức thì ở mọi nơi**. Phải hiểu cơ chế cache, timeout, phiên làm việc và khi nào RabbitMQ thực hiện authorization checks. Với tài khoản bị compromise, ngoài đổi group hãy xem xét đóng connection hiện có và thu hồi credential theo runbook; không chỉ chờ group sync.
+LDAP query caching and connection/channel state can prevent permission revocations from **taking effect instantaneously everywhere**. Understand your cache, timeouts, session lifecycles, and when RabbitMQ evaluates authorization checks. For compromised accounts, in addition to updating groups, close active connections and revoke credentials per runbook rather than waiting passively for group sync.
 
-## 9. LDAP query cache và khả dụng
+## 9. LDAP Query Caching and Availability
 
-Một hệ thống có nhiều consumer và hàng nghìn operations có thể gây tải lớn cho LDAP khi quyền được kiểm tra liên tục. Plugin `rabbitmq_auth_backend_cache` được RabbitMQ khuyến nghị dùng kết hợp khi thích hợp để giảm độ trễ và số request LDAP. Nhưng cache tạo trade-off:
+Systems with many consumers and thousands of operations can overload LDAP if permissions are queried continuously. RabbitMQ recommends pairing with `rabbitmq_auth_backend_cache` when suitable to cut latency and LDAP load. Caching introduces trade-offs:
 
-| Lựa chọn | Lợi ích | Rủi ro |
+| Option | Benefit | Risk |
 | --- | --- | --- |
-| Không cache hoặc TTL ngắn | Phát hiện đổi quyền tương đối nhanh | LDAP bị tải cao, latency tăng khi IdP chậm |
-| Cache lâu | Ít request LDAP, ổn định hơn | Quyền thu hồi có thể còn hiệu lực trong TTL |
-| Nhiều LDAP endpoints | Có đường kết nối dự phòng | Replica LDAP có thể chưa đồng bộ nhóm |
-| LDAP timeout hữu hạn | Tránh treo quá lâu | Sự cố LDAP có thể làm reject/timeout login |
-| Fallback nội bộ không kiểm soát | Một số tài khoản có thể login khi LDAP lỗi | Có nguy cơ bỏ qua chính sách danh tính tập trung |
+| No cache or short TTL | Detects permission changes relatively quickly | High LDAP load; latency spikes when IdP slows down |
+| Long cache | Fewer LDAP calls, steadier performance | Revoked permissions stay valid until TTL expires |
+| Multiple LDAP endpoints | Failover connectivity | Replicas may lag on group replication |
+| Bounded LDAP timeout | Prevents indefinite hangs | LDAP outages can fail/time out logins |
+| Uncontrolled internal fallback | Some accounts still log in during LDAP failures | Risk of bypassing centralized identity policy |
 
-Không đặt một TTL cache tùy tiện mà chưa có yêu cầu **maximum acceptable revocation delay**. Với quyền nhạy cảm, cần một cơ chế thu hồi chủ động/connection termination và thử nghiệm sự cố IdP.
+Never pick an arbitrary cache TTL without knowing your **maximum acceptable revocation delay**. For sensitive permissions, combine short TTLs with active connection termination and IdP outage testing.
 
-## 10. OAuth 2.0: RabbitMQ đóng vai trò resource server
+## 10. OAuth 2.0: RabbitMQ as a Resource Server
 
-Với OAuth 2.0, ứng dụng thường xin **access token** từ Identity Provider (IdP) hoặc Authorization Server. RabbitMQ kiểm tra token và chuyển scopes thành quyền AMQP; RabbitMQ **không phải** thành phần phát access token.
+With OAuth 2.0, applications obtain an **access token** from an Identity Provider (IdP) or Authorization Server. RabbitMQ validates the token and translates scopes into AMQP permissions; RabbitMQ **does not** issue access tokens.
 
 ```mermaid
 sequenceDiagram
@@ -337,84 +337,84 @@ sequenceDiagram
     S->>I: OAuth client credentials (TLS)
     I-->>S: Signed JWT access token
     S->>R: AMQPS / SASL PLAIN, password = access token
-    R->>I: OIDC discovery / JWKS (khi cần)
+    R->>I: OIDC discovery / JWKS (as needed)
     R->>R: Verify signature, issuer, aud, exp, scopes
     R-->>S: AMQP connection accepted / rejected
     S->>R: Publish / consume according to scopes
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Với **AMQP 0-9-1**, client thường truyền access token dưới dạng **password trong SASL PLAIN**; username field không phải nguồn danh tính mà RabbitMQ dùng để xác thực token.
-- Token phải hợp lệ về chữ ký và các claims theo cấu hình resource server; quyền không tự có chỉ vì token được IdP phát.
-- `scope`/roles của IdP phải tương thích với **ngữ pháp scope RabbitMQ**, hoặc được ánh xạ qua aliases/claims.
-- **ID token dùng đăng nhập người dùng không phải access token dành cho RabbitMQ**. Không gửi JWT bất kỳ với `aud` dành cho ứng dụng web khác.
-- Việc ứng dụng tự đọc JSON của JWT mà không xác thực chữ ký không chứng minh token hợp lệ; để RabbitMQ thực hiện validation và phía client xin token đúng từ IdP.
+- Over **AMQP 0-9-1**, clients normally pass the access token in the **SASL PLAIN password field**; the username field is not the identity source RabbitMQ validates in the token.
+- The token must pass signature and claim validation per resource server configuration; being issued by the IdP does not grant arbitrary access.
+- IdP `scope`/roles must align with **RabbitMQ scope grammar** or be mapped via aliases/claims.
+- **User login ID tokens are not RabbitMQ access tokens.** Never send an arbitrary JWT whose `aud` targets another web app.
+- Parsing JWT JSON client-side without signature verification proves nothing; let RabbitMQ validate tokens and request properly scoped tokens from the IdP.
 
-## 11. OAuth 2.0 prerequisites và `rabbitmq.conf`
+## 11. OAuth 2.0 Prerequisites and `rabbitmq.conf`
 
-Một cấu hình cơ bản dùng issuer OIDC có discovery endpoint và resource server ID `rabbitmq`:
+Basic configuration using an OIDC discovery issuer and resource server ID `rabbitmq`:
 
 ```ini
-# Tất cả RabbitMQ nodes chạy cùng plugin/backend config.
+# All RabbitMQ nodes run matching plugin/backend config.
 auth_backends.1 = oauth2
 
-# Audience của access token phải chứa resource_server_id tương ứng.
+# Access token audience must include matching resource_server_id.
 auth_oauth2.resource_server_id = rabbitmq
 
-# RabbitMQ dùng OIDC discovery để lấy JWKS/signing keys.
+# RabbitMQ uses OIDC discovery to fetch JWKS/signing keys.
 auth_oauth2.issuer = https://idp.example.net/realms/messaging
 
-# Nếu CA nội bộ, cung cấp CA được tin cậy:
+# If using an internal CA, provide the trusted CA:
 # auth_oauth2.https.cacertfile = /etc/rabbitmq/certs/idp-ca.pem
 
-# Không tắt audience validation hoặc expiration validation
-# chỉ để qua kiểm thử.
+# Never disable audience or expiration validation
+# just to pass tests.
 ```
 
-Trước khi bật:
+Prerequisites before enabling:
 
-1. Bật `rabbitmq_auth_backend_oauth2` trên các node.
-2. IdP hỗ trợ phát **JWT access token** có chữ ký theo algorithm được RabbitMQ hỗ trợ.
-3. RabbitMQ truy cập được issuer discovery/JWKS URL qua HTTPS và tin cậy CA.
-4. `iss` đúng issuer đã khai báo.
-5. `aud` có resource server ID `rabbitmq`; mặc định RabbitMQ kiểm tra audience.
-6. `exp` hợp lệ và token chưa hết hạn; hạn chế clock skew giữa broker và IdP.
-7. `scope` chứa quyền RabbitMQ đúng, không chỉ `openid profile email`.
-8. Có service identity và OAuth client phù hợp (ví dụ client credentials với workload).
-9. Có chiến lược refresh/reconnect token và giám sát JWKS/key rotation.
-10. Có test cho Management UI OAuth nếu muốn bật SSO cho người vận hành.
+1. Enable `rabbitmq_auth_backend_oauth2` on all nodes.
+2. IdP issues signed **JWT access tokens** using an algorithm supported by RabbitMQ.
+3. RabbitMQ can reach the issuer discovery/JWKS URL over HTTPS and trusts its CA.
+4. `iss` matches the configured issuer.
+5. `aud` includes resource server ID `rabbitmq`; RabbitMQ validates audience by default.
+6. `exp` is valid and unexpired; minimize clock skew between broker and IdP.
+7. `scope` contains valid RabbitMQ permissions, not merely `openid profile email`.
+8. Each workload has a proper service identity and OAuth client (e.g., `client_credentials`).
+9. Token refresh/reconnect strategy and JWKS/key rotation monitoring are in place.
+10. Management UI OAuth is tested separately if operator SSO is desired.
 
-**Không nên dùng `auth_oauth2.verify_aud=false` hay cho phép token không có expiry chỉ để giảm lỗi login.** Điều đó làm yếu mục tiêu dùng resource-scoped, short-lived tokens.
+**Never set `auth_oauth2.verify_aud=false` or accept tokens without expiry just to stop login errors.** Doing so defeats resource-scoped, short-lived tokens.
 
-Nếu IdP không hỗ trợ OIDC discovery, có thể cấu hình `auth_oauth2.jwks_uri` hoặc keys theo tài liệu đúng phiên bản; tránh dùng key `jwks_url` đã bị deprecated ở các dòng RabbitMQ mới.
+If the IdP lacks OIDC discovery, configure `auth_oauth2.jwks_uri` or static keys per your exact RabbitMQ version's docs; avoid `jwks_url`, which is deprecated in newer releases.
 
-## 12. OAuth scopes ánh xạ vào quyền RabbitMQ
+## 12. Mapping OAuth Scopes to RabbitMQ Permissions
 
-Với `auth_oauth2.resource_server_id=rabbitmq`, prefix scope mặc định là `rabbitmq.`. Ví dụ các quyền hợp lệ:
+With `auth_oauth2.resource_server_id=rabbitmq`, the default scope prefix is `rabbitmq.`. Valid examples:
 
-| Scope | Quyền được biểu diễn |
+| Scope | Permission Represented |
 | --- | --- |
-| `rabbitmq.write:orders/orders.events` | Write trên resource phù hợp trong vhost `orders` |
-| `rabbitmq.read:orders/orders.created.q` | Read trên queue `orders.created.q` |
-| `rabbitmq.configure:orders/orders.created.q` | Configure queue đó |
-| `rabbitmq.write:orders/orders.events/orders.created` | Topic write cho routing key cụ thể |
-| `rabbitmq.tag:management` | Management tag dành cho UI/API theo quyền liên quan |
-| `rabbitmq.tag:administrator` | Quyền quản trị cao, chỉ cấp khi thật sự cần |
+| `rabbitmq.write:orders/orders.events` | Write on matching resource in vhost `orders` |
+| `rabbitmq.read:orders/orders.created.q` | Read on queue `orders.created.q` |
+| `rabbitmq.configure:orders/orders.created.q` | Configure that queue |
+| `rabbitmq.write:orders/orders.events/orders.created` | Topic write for a specific routing key |
+| `rabbitmq.tag:management` | Management tag for UI/API according to tag rights |
+| `rabbitmq.tag:administrator` | High administrative privilege; grant only when genuinely needed |
 
-Ngữ pháp cơ bản:
+Core syntax:
 
 ```text
 <prefix><permission>:<vhost_pattern>/<resource_pattern>[/<routing_key_pattern>]
 
-Ví dụ:
+Examples:
 rabbitmq.write:orders/orders.events
 rabbitmq.read:orders/orders.created.q
 ```
 
-Các pattern ở đây là **wildcard patterns theo cơ chế mặc định** của OAuth backend RabbitMQ; không giả định mọi biểu thức regular expression dùng nguyên văn được. Nếu tên vhost/resource chứa dấu phân cách như `/` hoặc ký tự đặc biệt, phải encode/escape theo quy tắc scope của RabbitMQ và test riêng. Ví dụ sử dụng vhost `orders` để tránh nhầm slash path.
+These patterns use **wildcard matching by default** in RabbitMQ's OAuth backend; do not assume full regular expressions work verbatim. If vhost/resource names contain slashes `/` or special characters, encode/escape them per RabbitMQ scope rules and test explicitly. Examples here use vhost `orders` to avoid slash ambiguity.
 
-### Ví dụ JWT claims minh họa
+### Illustrative JWT Claims Example
 
 ```json
 {
@@ -428,22 +428,22 @@ Các pattern ở đây là **wildcard patterns theo cơ chế mặc định** c�
 }
 ```
 
-Đây là **payload JSON minh họa**, **không phải JWT hợp lệ có chữ ký**. Trong thực tế, JWT còn cần header/signature do IdP phát và token phải có thời gian thực theo `iat`/`exp`. Không copy object JSON rồi dùng như password.
+This is an **illustrative JSON payload**, **not a valid signed JWT**. In practice, a JWT requires headers and a signature issued by the IdP, plus real timestamps in `iat`/`exp`. Never paste a JSON object as a password.
 
-**Least privilege:** một service chỉ publish không cần `read` toàn queue, `configure:*/*` hoặc `tag:administrator`. Một consumer không tự cần quyền publish tới mọi exchange. Nếu Spring app có `RabbitAdmin` auto-declare topology, quyền configure có thể cần cho deployment; tốt hơn nên tách quyền provision topology khỏi quyền runtime nếu mô hình tổ chức cho phép.
+**Least privilege:** a publish-only service does not need queue `read`, `configure:*/*`, or `tag:administrator`. A consumer does not automatically need publish permissions to every exchange. If a Spring app uses `RabbitAdmin` to auto-declare topology, `configure` may be needed during deployment; separating topology provisioning from runtime identities is preferable where organizational structure allows.
 
-### Topic authorization có điểm riêng
+### Topic Authorization Nuance
 
-Khi gửi vào topic exchange với routing key `orders.created`, chỉ có write resource mà không có scope topic phù hợp có thể vẫn bị từ chối tùy cách RabbitMQ thực hiện topic authorization. Cần kiểm tra scope ở cả:
+When publishing to a topic exchange with routing key `orders.created`, holding resource write without a matching topic scope can still be rejected depending on how RabbitMQ evaluates topic authorization. Verify scopes across:
 
 - Vhost.
 - Exchange/queue resource.
-- Routing key (khi dùng topic permissions).
-- Các thao tác binding yêu cầu quyền read/write tương ứng.
+- Routing key (when topic permissions apply).
+- Binding operations requiring matching read/write permissions.
 
-## 13. IdP roles/scopes chưa chắc là RabbitMQ scopes
+## 13. IdP Roles/Scopes Are Not Automatically RabbitMQ Scopes
 
-Nhiều IdP trả roles theo cấu trúc riêng, ví dụ:
+Many IdPs emit roles in custom structures, for example:
 
 ```json
 {
@@ -454,47 +454,46 @@ Nhiều IdP trả roles theo cấu trúc riêng, ví dụ:
 }
 ```
 
-Token này có thể hợp lệ về chữ ký và audience nhưng **không mang scopes mà RabbitMQ nhận ra**. Cần cấu hình ở IdP để phát RabbitMQ scopes, hoặc ánh xạ roles qua `auth_oauth2.additional_scopes_key` và scope aliases phù hợp.
+Such a token can have a valid signature and audience yet **carry no scopes RabbitMQ recognizes**. Either configure the IdP to emit RabbitMQ scopes directly, or map roles via `auth_oauth2.additional_scopes_key` and explicit scope aliases.
 
-Ví dụ định nghĩa alias có chủ đích trong `rabbitmq.conf`:
+Example intentional alias mapping in `rabbitmq.conf`:
 
 ```ini
-# Chỉ áp dụng nếu token thực sự mang role "orders-publisher"
-# trong claim đã được cấu hình để RabbitMQ đọc.
+# Applies only if the token carries role "orders-publisher"
+# inside the claim RabbitMQ is configured to read.
 auth_oauth2.additional_scopes_key = realm_access.roles
 
-# Chỉ cấp quyền publish một exchange tại vhost orders.
+# Grants publish permission on a single exchange in vhost orders.
 auth_oauth2.scope_aliases.orders-publisher = rabbitmq.write:orders/orders.events
 ```
 
-Các key/cách ánh xạ roles có thể khác theo version RabbitMQ và cấu trúc JWT; phải thử bằng **token thực do IdP phát** và đối chiếu phiên bản đang chạy. Đừng alias một role rộng như `developer` thành `rabbitmq.configure:*/*` hoặc `tag:administrator` mà không có review bảo mật.
+Role-mapping keys and syntax vary across RabbitMQ versions and JWT shapes; test with **real IdP-issued tokens** against your exact broker version. Never alias a broad role like `developer` to `rabbitmq.configure:*/*` or `tag:administrator` without a security review.
 
-### Lưu ý giữa scopes và management tags
+### Note on Scopes vs. Management Tags
 
-`management`/`monitoring`/`administrator` là **tags** phục vụ Management UI/API, không mặc nhiên đồng nghĩa quyền đọc/ghi mọi queue theo mọi vhost. Cần cấu hình role/tag và quyền AMQP tương ứng một cách có chủ đích; không cấp admin tag chỉ để làm cho UI “hiện nhiều tab hơn”.
+`management`/`monitoring`/`administrator` are **tags** governing the Management UI/API, and do not imply read/write access on queues across every vhost. Configure roles/tags and AMQP permissions intentionally; never attach admin tags just to make "more UI tabs appear."
 
-## 14. OAuth 2.0 trên RabbitMQ Management UI
+## 14. OAuth 2.0 on the RabbitMQ Management UI
 
-Cấu hình OAuth backend cho AMQP **không tự tạo màn hình SSO hoạt động hoàn chỉnh**. Để trình duyệt đăng nhập Management UI bằng OAuth, cần thêm cấu hình của management plugin và IdP.
+Configuring the OAuth backend for AMQP **does not automatically produce a working Management UI SSO screen**. Browser login to the Management UI requires additional configuration for both the management plugin and the IdP.
 
 ```ini
-# rabbitmq.conf — chỉ khi có nhu cầu SSO cho Management UI.
+# rabbitmq.conf — only when Management UI SSO is desired.
 management.oauth_enabled = true
 
-# Theo hướng dẫn RabbitMQ, khi bật OAuth UI,
-# basic authentication của UI có thể bị vô hiệu mặc định.
-# Không mở lại basic login một cách vô tình.
+# Per RabbitMQ docs, enabling UI OAuth may disable
+# basic UI auth by default. Do not re-enable basic login casually.
 ```
 
-Tùy IdP, còn cần client ID, redirect URI, allowed origin/HTTPS URL và các thông số authorization flow của management plugin. Không đưa client secret của confidential client vào public browser bundle; dùng cơ chế OAuth được hỗ trợ bởi phiên bản Management UI.
+Depending on the IdP, you also need a client ID, redirect URI, allowed origins/HTTPS URL, and authorization flow settings for the management plugin. Never place a confidential client secret in public browser bundles; use the OAuth flow supported by your Management UI version.
 
-**Điểm an toàn:** SSO của Management UI và xác thực AMQP là hai đường dùng token có cách tương tác khác nhau. Spring service không cần flow tương tác trình duyệt; nó thường dùng **client credentials**. Người vận hành qua UI cần danh tính người dùng, authorization code flow, chống CSRF/redirect và đúng OAuth scopes/tags.
+**Security distinction:** Management UI SSO and AMQP service authentication are two distinct token flows. Spring services need no interactive browser flow; they normally use **client credentials**. Human operators using the UI need user identities, Authorization Code Flow, CSRF/redirect protections, and exact OAuth scopes/tags.
 
-Nếu bật cả UI OAuth và Basic Auth cho tương thích, hãy ghi rõ lý do và giới hạn ai được dùng Basic, theo chính sách bảo mật của tổ chức.
+If keeping both UI OAuth and Basic Auth for compatibility, document the rationale and restrict who may use Basic Auth per organizational security policy.
 
-## 15. Java client với OAuth access token
+## 15. Java Client with an OAuth Access Token
 
-Với AMQP 0-9-1, một kết nối sử dụng OAuth backend có thể đặt access token vào password field. Ví dụ Java RabbitMQ client, minh họa **một kết nối ngắn hạn** với token được lấy an toàn từ IdP trước đó:
+Over AMQP 0-9-1, connections using the OAuth backend pass the access token in the password field. Java RabbitMQ Client example illustrating a **short-lived connection** using a token fetched securely from the IdP:
 
 ```java
 package com.example.messaging.security;
@@ -514,11 +513,11 @@ public final class OAuthPublishExample {
         factory.setPort(5671);
         factory.setVirtualHost("orders");
 
-        // RabbitMQ OAuth backend xác thực bằng access token ở password.
+        // RabbitMQ OAuth backend authenticates using the access token as password.
         factory.setUsername("oauth-client");
         factory.setPassword(accessToken);
 
-        // TLS context dùng trust material của môi trường chạy.
+        // TLS context uses the runtime environment's trust material.
         factory.useSslProtocol(SSLContext.getDefault());
         factory.enableHostnameVerification();
 
@@ -529,7 +528,7 @@ public final class OAuthPublishExample {
             channel.basicPublish(
                     "orders.events",
                     "orders.created",
-                    true, // mandatory; cần xử lý basic.return nếu không route.
+                    true, // mandatory; handle basic.return if unroutable.
                     MessageProperties.PERSISTENT_TEXT_PLAIN,
                     "evt-101".getBytes(StandardCharsets.UTF_8));
 
@@ -539,18 +538,18 @@ public final class OAuthPublishExample {
 }
 ```
 
-Đoạn code **không tự xin token từ IdP**, không xử lý rotation/refresh, và chưa thu thập `basic.return` dù đã đặt mandatory. Nó minh họa kết nối bằng access token và TLS đúng hướng, **không phải producer production hoàn chỉnh**. Với hệ thống thật:
+This snippet **does not fetch tokens from the IdP**, handle token refresh, or collect `basic.return` despite setting `mandatory`. It demonstrates connecting with an access token and proper TLS, **not a complete production producer**. In real systems:
 
-- Dùng provider cấp token an toàn theo `client_credentials`/workload identity.
-- Cache token tới gần hết hạn, tránh mỗi message lại gọi token endpoint.
-- Không in token, đưa token vào URL, Java exception messages hay metrics labels.
-- Tổ chức **renewal/update-secret hoặc reconnect** trước khi token hết hạn.
-- Dùng publisher confirms, returns, idempotency/outbox tùy yêu cầu xử lý message.
-- Không gửi token qua AMQP plaintext hoặc bỏ xác minh broker certificate.
+- Use a secure token provider following `client_credentials`/workload identity.
+- Cache tokens until shortly before expiration rather than calling the token endpoint per message.
+- Never log tokens or include them in URLs, Java exception messages, or metric labels.
+- Implement **token renewal/`update-secret` or controlled reconnect** before expiry.
+- Use publisher confirms, returns, and idempotency/outbox according to delivery requirements.
+- Never send tokens over plaintext AMQP or disable broker certificate verification.
 
-### Spring Boot configuration khi dùng token ngắn hạn
+### Spring Boot Configuration with Short-Lived Tokens
 
-Với lab ngắn, có thể cấu hình `spring.rabbitmq.username` tùy ý và `password` là access token đã lấy trước startup:
+For a brief lab, you can supply an arbitrary `spring.rabbitmq.username` and set `password` to an access token obtained prior to startup:
 
 ```yaml
 spring:
@@ -565,11 +564,11 @@ spring:
       verify-hostname: true
 ```
 
-**Chỉ là ví dụ khởi động**, vì token có thể hết hạn khi connection còn sống và Spring Boot property tĩnh sẽ **không tự đi xin token mới**. Đối với ứng dụng sống hàng ngày, phải tích hợp OAuth credentials provider/token refresh của RabbitMQ Java client hoặc Spring connection factory tương ứng phiên bản, đồng thời kiểm tra interaction với connection recovery và caching.
+**Startup example only:** tokens expire while connections remain open, and static Spring Boot properties **will not fetch fresh tokens automatically**. For long-running production apps, integrate the RabbitMQ Java client's OAuth credentials provider/token refresh or Spring connection factory support for your version, verifying interaction with connection recovery and caching.
 
-## 16. Java/Spring AMQP với tài khoản LDAP
+## 16. Java/Spring AMQP with LDAP Accounts
 
-Khi RabbitMQ dùng backend LDAP, Spring AMQP client có thể tiếp tục gửi **username/password** thông thường, nhưng broker đưa việc xác thực sang LDAP. Đây là điểm tiện lợi: ứng dụng không phải tự gọi LDAP trước rồi chuyển một mã đặc biệt cho RabbitMQ.
+When RabbitMQ uses the LDAP backend, Spring AMQP clients keep sending standard **username/password** credentials while the broker delegates authentication to LDAP. Conveniently, the application never calls LDAP directly or exchanges custom tokens with RabbitMQ.
 
 ```yaml
 spring:
@@ -586,11 +585,11 @@ spring:
     publisher-returns: true
 ```
 
-Trên RabbitMQ, phải có đúng virtual host `orders` và nhóm LDAP tương ứng. Nếu cấu hình LDAP authN nhưng resource query không cấp quyền, Java client có thể **xác thực thành công nhưng bị `ACCESS_REFUSED` khi declare queue hoặc publish/consume**. Đây là lỗi phân quyền, không phải lỗi Java serializer.
+On RabbitMQ, vhost `orders` and the matching LDAP groups must exist. If LDAP authN succeeds yet resource queries grant no permissions, the Java client can **authenticate cleanly and still receive `ACCESS_REFUSED` when declaring queues or publishing/consuming**. That is an authorization failure, not a Java serializer bug.
 
-Nếu Spring Boot tự khai báo queue/exchange/binding bằng `RabbitAdmin`, service account cần quyền tương ứng ở thời điểm declare. Nên cân nhắc tách một provisioning identity có `configure` khỏi identity runtime chỉ có `write` hoặc `read`.
+If Spring Boot declares queues/exchanges/bindings via `RabbitAdmin`, the service account needs matching permissions at declaration time. Consider separating a provisioning identity with `configure` from runtime identities holding only `write` or `read`.
 
-### Hai đường TLS khác nhau
+### Two Distinct TLS Paths
 
 ```mermaid
 flowchart LR
@@ -599,20 +598,20 @@ flowchart LR
     R -->|HTTPS TLS| I[(OIDC Discovery / JWKS)]
 ```
 
-Client và RabbitMQ xác minh nhau theo chính sách AMQPS. **RabbitMQ** lại đóng vai TLS client khi kết nối LDAP hoặc JWKS endpoint. CA cho AMQPS và CA cho LDAPS/HTTPS có thể khác nhau. Nếu CA đúng ở ứng dụng nhưng RabbitMQ không tin cậy CA của LDAP/IdP, auth backend vẫn có thể thất bại.
+The client and RabbitMQ verify each other under AMQPS policy. **RabbitMQ** then acts as a TLS client when connecting to LDAP or JWKS endpoints. The CA for AMQPS and the CA for LDAPS/HTTPS may differ. If the Java app trusts RabbitMQ's CA yet RabbitMQ does not trust the LDAP/IdP CA, the auth backend will fail.
 
-## 17. Token expiration, refresh và key rotation
+## 17. Token Expiration, Refresh, and Key Rotation
 
-Access token có hạn sử dụng. Với **AMQP 0-9-1**, token hết hạn trên connection đang mở có thể khiến RabbitMQ **từ chối hoạt động tiếp theo sau khoảng thời gian nhất định**, thay vì bắt buộc đóng connection ngay lúc `exp`.
+Access tokens expire. Over **AMQP 0-9-1**, an expired token on an open connection can cause RabbitMQ to **reject subsequent operations after a grace/check interval**, rather than necessarily severing the connection at the exact instant of `exp`.
 
-Client có hai chiến lược tùy khả năng phiên bản:
+Clients have two strategies depending on version capabilities:
 
-1. Nếu RabbitMQ/AMQP Java client hỗ trợ **`update-secret`** theo phiên bản sử dụng, cập nhật access token trên connection hiện có trước expiry.
-2. Nếu client không hỗ trợ cập nhật secret, **đóng và kết nối lại bằng token mới**, phối hợp với consumer recovery, publisher confirms/outbox và redelivery.
+1. If your RabbitMQ/AMQP Java client version supports **`update-secret`**, push the refreshed access token onto the existing connection before expiration.
+2. If not supported, **close and reconnect with the fresh token**, coordinating with consumer recovery, publisher confirms/outbox, and redelivery.
 
-Không nên giả định `CachingConnectionFactory` tự phát hiện token mới từ environment variable rồi thay credential của **connection đang tồn tại**.
+Never assume `CachingConnectionFactory` automatically detects an updated environment variable and swaps credentials on **existing connections**.
 
-### Token lifecycle minh họa
+### Illustrative Token Lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -622,97 +621,97 @@ sequenceDiagram
     A->>I: Request access token for rabbitmq audience
     I-->>A: JWT exp = T
     A->>R: AMQPS authenticate with token
-    Note over A: Tới ngưỡng refresh (trước T)
+    Note over A: Reach refresh threshold (before T)
     A->>I: Request new token
     I-->>A: New JWT exp = T2
     A->>R: update-secret if supported / reconnect
     R-->>A: Connection/operation accepted
 ```
 
-Với JWT signing key rotation:
+For JWT signing key rotation:
 
-- IdP xuất bản keys mới qua JWKS, mỗi key thường có `kid`.
-- RabbitMQ phải truy xuất/nhận diện key mới theo cơ chế plugin và cache.
-- Giữ overlap giữa key cũ/mới phù hợp tới khi token ký bởi key cũ hết hạn.
-- Test trường hợp `kid` mới, JWKS endpoint chậm, key bị thu hồi và issuer certificate đổi.
-- Không vô hiệu chữ ký/audience verification để che lỗi rotation.
+- The IdP publishes new keys via JWKS, typically tagged with `kid`.
+- RabbitMQ must fetch/recognize new keys according to plugin and cache settings.
+- Maintain overlap between old and new keys until tokens signed by the old key expire.
+- Test new `kid` values, slow JWKS endpoints, revoked keys, and issuer certificate rotations.
+- Never disable signature or audience verification to mask rotation issues.
 
-**Phân biệt revocation:** token tự chứa (self-contained JWT) có thể tiếp tục hợp lệ tới khi hết hạn nếu broker chỉ xác minh offline và không có cơ chế thu hồi realtime. Khi cần thu hồi tức thì, cân nhắc token lifetime ngắn, connection termination và quy trình IdP/backend tương ứng; không hứa JWT đã phát sẽ biến mất ngay khi user bị disable.
+**Revocation distinction:** self-contained JWTs remain valid until expiration if the broker verifies offline without real-time introspection/revocation. When immediate revocation is required, combine short token lifetimes, connection termination, and IdP/backend procedures; never promise that disabling a user immediately invalidates already-issued JWTs.
 
-## 18. Điều kiện tích hợp vào cụm RabbitMQ nhiều node
+## 18. Integration Requirements for Multi-Node RabbitMQ Clusters
 
-Với cluster có nhiều node, mọi node phải được cấu hình nhất quán:
+In a multi-node cluster, every node must be configured consistently:
 
-| Thành phần | Điều cần đồng bộ/kiểm chứng |
+| Component | What to Synchronize / Verify |
 | --- | --- |
-| Plugin | LDAP/OAuth backend có trên tất cả node nhận client |
-| Auth backends | Thứ tự, cách split authN/authZ, fallback giống nhau |
-| LDAP endpoints | DNS, port, CA, DN lookup và group query |
+| Plugins | LDAP/OAuth backends enabled on all client-facing nodes |
+| Auth backends | Order, authN/authZ split, and fallback identical |
+| LDAP endpoints | DNS, ports, CAs, DN lookups, and group queries |
 | OAuth | Issuer/JWKS, resource server ID, scope prefix, algorithms |
-| TLS | Broker/server cert, CA phía broker tới LDAP/IdP, hostname verification |
-| Cluster config | Cấu hình node cần rollout/restart theo thay đổi |
-| Virtual hosts | Vhost phải tồn tại trước khi app kết nối |
-| Definitions/topology | Exchange/queue/binding đúng owner |
-| Client failover | Client kết nối lại node khác và vẫn xác thực được |
-| Observability | Thống kê lý do failed auth/authZ trên từng node |
+| TLS | Broker/server certs, broker-to-LDAP/IdP CAs, hostname verification |
+| Cluster config | Node configs rolled/restarted consistently with changes |
+| Virtual hosts | Vhosts exist before applications connect |
+| Definitions/topology | Exchanges/queues/bindings have clear owners |
+| Client failover | Clients reconnecting to another node still authenticate identically |
+| Observability | Failed auth/authZ reasons tracked per node |
 
-Một rollout an toàn thường:
+A safe rollout typically follows:
 
-1. Dựng broker test cùng version/plugin/IdP test.
-2. Cấu hình các query/scopes và kiểm thử quyền âm tính/dương tính.
-3. Đặt alert về auth failure, authZ denied và token/LDAP latency.
-4. Áp dụng đến staging, thử reconnect giữa các node.
-5. Chuẩn bị đường recovery với admin identity được quản lý chặt chẽ.
-6. Triển khai từng bước theo cơ chế cấu hình/restart hỗ trợ; không vô tình khóa toàn bộ cluster.
-7. Quan sát kết nối producer/consumer, publisher confirms, consumer ACK và dead-lettering.
-8. Audit diff và giữ rollback plan **không xóa quyền hoặc secret đang còn cần trước khi client chuyển đổi**.
+1. Stand up a test broker matching production version/plugins/test IdP.
+2. Configure queries/scopes and run both positive and negative permission tests.
+3. Add alerts for auth failures, authZ denials, and token/LDAP latency.
+4. Roll out to staging and test client failover across nodes.
+5. Keep a tightly controlled admin recovery path ready.
+6. Roll out incrementally per supported reload/restart procedure without locking out the whole cluster.
+7. Watch producer/consumer connections, publisher confirms, consumer ACKs, and dead-lettering.
+8. Audit configuration diffs and keep a rollback plan that **does not delete needed permissions or secrets before clients switch back**.
 
-## 19. Khi backend ngoài gặp sự cố
+## 19. When External Backends Fail
 
-### LDAP unreachable
+### LDAP Unreachable
 
-Nếu RabbitMQ không kết nối LDAP để bind/tra quyền, việc tạo connection hoặc authorization checks có thể timeout/failed theo cấu hình và cache. Các connection hiện có có thể có hành vi khác nhau tùy hoạt động và cache; không giả định tất cả sẽ luôn hoạt động hoặc luôn bị đóng ngay.
+If RabbitMQ cannot reach LDAP to bind or query permissions, new connections or authorization checks may time out or fail depending on configuration and caches. Existing connections may behave differently depending on active operations and caching; never assume all stay up or all drop immediately.
 
-Cần kiểm tra DNS, TLS, LDAP bind account, timeout, connection pool và nhóm quyền. Không tự bật internal fallback rộng chỉ để che lỗi LDAP; hãy kích hoạt runbook IdP outage đã được review.
+Check DNS, TLS, LDAP bind accounts, timeouts, connection pools, and group queries. Never enable broad internal fallbacks to mask LDAP errors; follow your reviewed IdP outage runbook.
 
-### OIDC discovery/JWKS không truy cập được
+### OIDC Discovery / JWKS Unreachable
 
-RabbitMQ có thể không lấy được signing keys cần thiết, đặc biệt với key mới. Kiểm tra CA, issuer URL, DNS, HTTP status, token `kid`/algorithm và chiến lược cache/rotation. Nếu key đã cache vẫn hợp lệ có thể có những hoạt động tiếp tục; không coi đó là bảo đảm IdP offline vô hạn.
+RabbitMQ may fail to retrieve required signing keys, especially after a key rotation. Verify CA trust, issuer URL, DNS, HTTP status, token `kid`/algorithm, and cache/rotation behavior. Cached keys may keep valid tokens working temporarily, yet never rely on that as indefinite offline resilience.
 
-### Token expired
+### Token Expired
 
-Client cần xin token mới, cập nhật secret hoặc reconnect. Chỉ tăng RabbitMQ heartbeat hoặc consumer prefetch không giải quyết `exp`. Nếu nhiều consumer reconnect đồng loạt khi IdP hồi phục, cần jitter/backoff và rate control để tránh “thundering herd”.
+The client must obtain a new token, call `update-secret`, or reconnect. Raising RabbitMQ heartbeats or consumer prefetch will never resolve `exp`. If many consumers reconnect simultaneously when the IdP recovers, apply jitter/backoff and rate limits to avoid a thundering herd.
 
-### Authorization denied sau login
+### Authorization Denied After Login
 
-Kiểm tra vhost tồn tại chưa; sau đó xem query/scopes cho `read/write/configure/topic` và các bindings/topic routing keys. Đừng sửa bằng cách cấp `configure:*/*` hoặc `administrator` tràn lan.
+Verify the target vhost exists; then inspect queries/scopes for `read/write/configure/topic` along with bindings and topic routing keys. Never work around denials by granting `configure:*/*` or `administrator` broadly.
 
-## 20. Ma trận kiểm thử bảo mật tích hợp
+## 20. Integrated Security Test Matrix
 
-Mọi test nên chạy trên **RabbitMQ và IdP/LDAP lab**, có vhost/queue riêng, không dùng credential sản xuất.
+Run all tests on **lab RabbitMQ and lab IdP/LDAP** instances with dedicated vhosts/queues—never with production credentials.
 
-| Test case | Điều kiện | Kết quả mong đợi |
+| Test Case | Condition | Expected Outcome |
 | --- | --- | --- |
-| LDAP đúng user/password/group | LDAPS tin cậy CA | AuthN thành công; thao tác trong phạm vi được phép |
-| LDAP sai mật khẩu | User hợp lệ, password sai | AuthN bị từ chối |
-| LDAP ngoài nhóm vhost | Đúng password, không thuộc nhóm | AuthN có thể thành công nhưng vhost bị từ chối |
-| LDAP chỉ reader | Đã cấp `read` cho queue | Consume được, publish/declare ngoài quyền bị từ chối |
-| LDAP thiếu configure | App auto-declare queue | `ACCESS_REFUSED`, không cho tạo resource |
-| LDAP CA/hostname sai | LDAP TLS peer verification bật | Kết nối LDAP thất bại; không downgrade âm thầm |
-| LDAP down | Endpoint timeout | Có lỗi xác thực đúng thời hạn và alert |
-| OAuth JWT đúng `iss/aud/exp/scope` | JWT ký bởi trusted key | Chỉ thao tác được trong scope |
-| OAuth sai `aud` | Token dành cho API khác | AuthN bị từ chối |
-| OAuth hết hạn | `exp` đã qua | Login/operation bị từ chối theo semantics token |
-| OAuth chữ ký sai / `kid` không hợp lệ | Key không tin cậy | Bị từ chối |
-| OAuth token đúng nhưng thiếu scope | No matching RabbitMQ permission | AuthZ từ chối resource/topic |
-| OAuth đổi key | JWKS có key mới | Token mới được xác thực sau key discovery |
-| OAuth không refresh | Connection token hết hạn | Operation fail theo giới hạn, client phải renew |
-| Multi-node reconnect | Client chuyển node A → B | Cùng chính sách authN/authZ trên cả hai |
-| Cố tình cấp admin tag cho publisher | Scope/policy over-privileged | Test security baseline phải FAIL |
+| LDAP valid user/password/group | LDAPS trusts CA | AuthN succeeds; permitted operations succeed |
+| LDAP wrong password | Valid user, wrong password | AuthN rejected |
+| LDAP missing vhost group | Right password, not in group | AuthN may succeed yet vhost access denied |
+| LDAP reader only | Granted queue `read` | Consume works; publish/declare outside scope denied |
+| LDAP missing configure | App auto-declares queue | `ACCESS_REFUSED`; resource creation blocked |
+| LDAP wrong CA/hostname | LDAP TLS peer verification on | LDAP connection fails; no silent downgrade |
+| LDAP down | Endpoint times out | Timely auth failure and alert fired |
+| OAuth JWT valid `iss/aud/exp/scope` | JWT signed by trusted key | Only in-scope operations succeed |
+| OAuth wrong `aud` | Token issued for different API | AuthN rejected |
+| OAuth expired | `exp` in the past | Login/operation rejected per token semantics |
+| OAuth bad signature / invalid `kid` | Untrusted signing key | Rejected |
+| OAuth valid token yet missing scope | No matching RabbitMQ permission | AuthZ denies resource/topic |
+| OAuth key rotation | JWKS publishes new key | New tokens accepted after key discovery |
+| OAuth no refresh | Connection token expires | Operations fail per limit; client must renew |
+| Multi-node reconnect | Client moves node A → B | Identical authN/authZ behavior on both |
+| Admin tag accidentally granted to publisher | Over-privileged scope/policy | Security baseline test MUST FAIL |
 
-### Integration test cơ bản bằng Spring AMQP
+### Basic Spring AMQP Integration Test
 
-Ví dụ service gửi message và chỉ hoạt động nếu credential có `write` trên exchange đã provision:
+Service publishing messages, succeeding only when credentials hold `write` on the pre-provisioned exchange:
 
 ```java
 package com.example.messaging.security;
@@ -737,7 +736,7 @@ public class SecurePublisher {
                     "orders.created",
                     eventId);
         } catch (AmqpException ex) {
-            // Không log mật khẩu/token, không tự fallback credentials.
+            // Never log passwords/tokens or silently fall back to other credentials.
             throw new IllegalStateException(
                     "Publish failed; inspect broker auth/permissions/route", ex);
         }
@@ -745,147 +744,147 @@ public class SecurePublisher {
 }
 ```
 
-Một test authorization đúng cần kiểm chứng cả **negative cases**: producer không được consume queue và consumer không được publish exchange ngoài quyền. Với AMQP, một số lỗi authorization có thể đóng channel/connection thay vì ném exception ngay tại nơi dự kiến; test phải chờ kết quả xác định theo lifecycle, không suy luận chỉ từ method return.
+A proper authorization test must verify **negative cases** too: producers cannot consume queues and consumers cannot publish to unauthorized exchanges. In AMQP, some authorization failures close the channel/connection rather than throwing synchronously where expected; wait deterministically on lifecycle signals instead of relying solely on method return.
 
-**Không thử security trên vhost production**; một `purgeQueue` hoặc `queueDelete` nhầm có thể gây mất message thật.
+**Never run security tests against a production vhost**; an accidental `purgeQueue` or `queueDelete` can destroy live messages.
 
-## 21. Giám sát, audit và cảnh báo
+## 21. Monitoring, Auditing, and Alerting
 
-Các số liệu nên quan sát:
+Signals worth observing:
 
-| Metric/log | Ý nghĩa |
+| Metric / Log | Meaning |
 | --- | --- |
-| AuthN failure count theo node/backend | Có password/token sai, IdP unreachable hoặc brute force? |
-| AuthZ denied theo vhost/resource/action | Có scope/group thiếu hay cố truy cập vượt quyền? |
-| LDAP bind/query latency | Directory đang chậm, cache hoạt động ra sao? |
-| LDAP connection pool saturation | Thiếu kết nối LDAP hoặc IdP bị tải |
-| OAuth JWKS/discovery failures | Broker không lấy được signing keys |
-| Token expiry/reconnect failures | Client refresh/reconnect có vấn đề |
-| AMQP channel/connection closures | AuthZ errors có gây churn không |
-| Management login failure / admin actions | Phát hiện truy cập không hợp lệ và thay đổi quyền |
-| Publisher returns/confirms và consumer ACK | Sau rollout auth, ứng dụng còn gửi/nhận ổn định? |
+| AuthN failure count by node/backend | Wrong passwords/tokens, IdP unreachable, or brute force? |
+| AuthZ denials by vhost/resource/action | Missing scopes/groups or unauthorized access attempts? |
+| LDAP bind/query latency | Directory slowing down; how effective is caching? |
+| LDAP connection pool saturation | Insufficient LDAP connections or overloaded IdP |
+| OAuth JWKS/discovery failures | Broker cannot fetch signing keys |
+| Token expiry/reconnect failures | Client refresh/reconnect bugs |
+| AMQP channel/connection closures | Are authZ errors causing connection churn? |
+| Management login failures / admin actions | Unauthorized access attempts and permission changes |
+| Publisher returns/confirms and consumer ACKs | Are apps sending/receiving cleanly after auth rollouts? |
 
-**Không ghi token hoặc password vào log**, kể cả debug log hoặc exception message. Tránh bật LDAP `network_unsafe` logging vì có thể ghi credential nhạy cảm; nếu tạm bật logging chẩn đoán trên lab, phải xem chính xác mức log và dọn artifact sau test. Với JWT, không đưa nguyên `Authorization`/`access_token` vào tracing baggage, message headers hoặc audit logs.
+**Never log tokens or passwords**, even in debug logs or exception messages. Avoid enabling LDAP `network_unsafe` logging, which can expose sensitive credentials; if temporarily enabled in a lab, audit exact log levels and scrub artifacts afterward. For JWTs, never place raw `Authorization`/`access_token` values in tracing baggage, message headers, or audit logs.
 
-### Cảnh báo ưu tiên
+### Priority Alerts
 
-- Tăng đột biến `ACCESS_REFUSED` sau deploy quyền mới.
-- Mất liên lạc IdP/LDAP hoặc TLS failure trên một số node.
-- JWKS key rotation dẫn tới token mới bị từ chối.
-- Token lifecycle làm publisher/consumer reconnect liên tục.
-- Service account được cấp `administrator`, `configure:*/*` hoặc vhost ngoài contract.
-- Management API xuất hiện hoạt động admin ngoài maintenance window.
+- Sudden spike in `ACCESS_REFUSED` following a permission rollout.
+- IdP/LDAP connectivity or TLS errors on a subset of nodes.
+- JWKS key rotation causing new tokens to fail validation.
+- Token lifecycle causing continuous publisher/consumer reconnects.
+- Any service account granted `administrator`, `configure:*/*`, or out-of-contract vhosts.
+- Management API admin actions outside approved maintenance windows.
 
-Một số metric cần tự instrument/export từ broker/ứng dụng; không giả định tên trong bảng là Prometheus metric chuẩn được cung cấp sẵn.
+Some metrics require custom instrumentation/export from the broker or applications; do not assume table labels above are built-in Prometheus metric names.
 
-## 22. Anti-pattern và cách xử lý
+## 22. Anti-Patterns and How to Fix Them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| Chỉ bật LDAP plugin rồi cho rằng phân quyền đã an toàn | Default query có thể cho phép quá rộng | Viết và test authZ queries |
-| Để `verify_none` với LDAPS | Dễ bị giả mạo LDAP endpoint | Tin cậy CA và verify hostname/peer |
-| Cấp user `configure/write/read=.*` cho mọi service | Vượt least privilege | Quyền riêng theo vhost/resource/action |
-| Dùng cùng username/password LDAP cho tất cả ứng dụng | Khó audit/rotate, tăng blast radius | Identity riêng từng workload |
-| Dùng `auth_backends.2=internal` làm fallback không kiểm soát | Có thể bypass chính sách tập trung | Review security và kiểm thử fallback |
-| Trộn authN LDAP với authZ internal mà không provision users | Login thành công nhưng quyền sai | Đồng bộ danh tính và permissions đúng scope |
-| Đưa JWT access token vào message payload/headers | Rò rỉ token qua broker/consumer/DLQ | Chỉ dùng token trên kênh xác thực |
-| Dùng ID token để login AMQP | Sai audience/semantics | Dùng access token dành cho RabbitMQ |
-| Bỏ kiểm tra `aud` để “fix” token | Token dành cho dịch vụ khác có thể được chấp nhận | Cấp token đúng resource server ID |
-| Bỏ `exp` hoặc dùng token rất dài | Khó thu hồi và tăng tác động khi lộ | Token ngắn hạn, refresh đúng |
-| Static password property chứa OAuth token mà không refresh | Mất quyền khi token hết hạn | Credentials provider/update-secret/reconnect |
-| Bật OAuth backend nhưng tưởng Management UI SSO tự hoạt động | Login browser không được cấu hình | Cấu hình management OAuth và IdP client |
-| Chỉ kiểm tra login, không test publish/consume | Thiếu scopes hoặc group authorization | Test từng quyền và negative cases |
-| Không cấp TLS CA cho broker → IdP | AuthN lỗi dù Java app tin CA | Kiểm tra cả hai đoạn TLS |
-| Cho phép user app tự declare topology tràn lan | Tăng khả năng thay đổi queue/binding | Provision bằng identity riêng |
-| Phụ thuộc vào default scope prefix | Token scope không khớp resource server ID | Kiểm tra prefix và token thực |
-| Rotate JWKS key không có overlap | Token đang dùng có thể bị từ chối | Kiểm tra `kid`, overlap và cache |
-| Không kiểm tra policy trên mọi node | Failover connection có kết quả khác | Rollout/check đồng nhất cluster |
+| Enabling LDAP plugin and assuming authorization is secure | Default queries may allow overly broad access | Write and test explicit authZ queries |
+| Setting `verify_none` on LDAPS | Vulnerable to spoofed LDAP endpoints | Trust proper CA and verify peer/hostname |
+| Granting `configure/write/read=.*` to all services | Violates least privilege | Narrow permissions by vhost/resource/action |
+| Sharing one LDAP username/password across all apps | Hard to audit/rotate; huge blast radius | Dedicated identity per workload |
+| Adding `auth_backends.2=internal` as an uncontrolled fallback | Can bypass centralized identity policies | Review security and test fallback behavior |
+| Mixing LDAP authN with internal authZ without provisioning users | Login succeeds yet permissions fail | Sync identities and exact scoped permissions |
+| Putting JWT access tokens inside message payloads/headers | Leaks tokens to brokers/consumers/DLQs | Use tokens strictly on the auth channel |
+| Using ID tokens for AMQP login | Wrong audience/semantics | Use access tokens scoped for RabbitMQ |
+| Disabling `aud` check to "fix" tokens | Tokens meant for other services may be accepted | Issue tokens with the right resource server ID |
+| Omitting `exp` or using very long-lived tokens | Hard to revoke; amplifies leak impact | Short-lived tokens with clean refresh |
+| Static password property holding an OAuth token without refresh | Access breaks when token expires | Use credentials provider / `update-secret` / reconnect |
+| Enabling OAuth backend expecting Management UI SSO automatically | Browser login remains unconfigured | Configure management OAuth and IdP client |
+| Testing only login without publish/consume | Missing scopes or group authZ unnoticed | Test every permission plus negative cases |
+| Omitting TLS CA for broker → IdP | AuthN fails even when Java app trusts CA | Verify both TLS segments |
+| Letting runtime apps freely auto-declare topology | Increases risk of altered queues/bindings | Provision via separate identity |
+| Relying blindly on default scope prefix | Token scopes mismatch resource server ID | Verify prefix against actual tokens |
+| Rotating JWKS keys without overlap | Active tokens get rejected | Verify `kid`, overlap window, and caches |
+| Checking policy on only one node | Failover connections behave inconsistently | Synchronize plugins/configs across cluster |
 
-## 23. Bài thực hành: LDAP và OAuth 2.0 với RabbitMQ
+## 23. Hands-On Lab: LDAP and OAuth 2.0 with RabbitMQ
 
-**Bối cảnh:** vhost `orders` có exchange `orders.events` và queue `orders.created.q`. Hai ứng dụng Spring Boot:
+**Scenario:** vhost `orders` has exchange `orders.events` and queue `orders.created.q`. Two Spring Boot apps:
 
-- `orders-producer` chỉ publish `orders.created`.
-- `orders-consumer` chỉ nhận từ queue và ACK sau khi xử lý thành công.
+- `orders-producer` publishes only `orders.created`.
+- `orders-consumer` reads only from the queue and ACKs after processing succeeds.
 
-### Phần A — Chuẩn bị topology và quyền
+### Part A — Prepare Topology and Permissions
 
-1. Dựng RabbitMQ test broker hoặc cluster lab riêng, bật Management để quan sát.
-2. Tạo vhost `orders`, exchange, queue, binding theo contract.
-3. Bật AMQPS, cấp CA cho client.
-4. Đặt user/service identity riêng cho producer và consumer.
-5. Kiểm tra không dùng `guest/guest` hay default unrestricted permissions trong production design.
+1. Stand up a test RabbitMQ broker or isolated lab cluster with Management enabled for inspection.
+2. Create vhost `orders`, exchange, queue, and binding per contract.
+3. Enable AMQPS and distribute the CA to clients.
+4. Assign separate user/service identities for producer and consumer.
+5. Verify neither `guest/guest` nor default unrestricted permissions appear in the production design.
 
-### Phần B — LDAP
+### Part B — LDAP
 
-1. Dựng OpenLDAP/AD lab với các user thuộc nhóm `rabbitmq-orders-users`, `rabbitmq-orders-publishers`, `rabbitmq-orders-consumers`.
-2. Bật plugin LDAP trên mọi node RabbitMQ thử nghiệm.
-3. Cấu hình LDAPS, trust CA, DN pattern/lookup, timeout.
-4. Viết `advanced.config` với vhost/resource/topic queries theo least privilege.
-5. Kết nối Spring Boot bằng LDAP credential qua AMQPS.
-6. Xác minh producer publish được; consumer consume được.
-7. Test publisher **không** consume được và consumer **không** được tự tạo exchange.
-8. Thu hồi user khỏi nhóm, xem ảnh hưởng cache/connection; xác định thời gian thu hồi hiệu lực.
+1. Set up a lab OpenLDAP/AD with users in `rabbitmq-orders-users`, `rabbitmq-orders-publishers`, and `rabbitmq-orders-consumers`.
+2. Enable the LDAP plugin on every test RabbitMQ node.
+3. Configure LDAPS, CA trust, DN pattern/lookup, and timeout.
+4. Write `advanced.config` with least-privilege vhost/resource/topic queries.
+5. Connect Spring Boot using LDAP credentials over AMQPS.
+6. Verify producer can publish and consumer can consume.
+7. Test that publisher **cannot** consume and consumer **cannot** self-declare exchanges.
+8. Remove a user from a group and observe caching/connection behavior; measure effective revocation time.
 
-### Phần C — OAuth 2.0
+### Part C — OAuth 2.0
 
-1. Dựng IdP/OIDC lab (ví dụ Keycloak) với issuer/JWKS HTTPS.
-2. Tạo OAuth client riêng cho producer/consumer; dùng client credentials hoặc workload identity được tổ chức cho phép.
-3. Cấp `aud=rabbitmq` và `scope` tương ứng (writer/reader tối thiểu).
-4. Bật plugin OAuth 2.0, cấu hình `resource_server_id`/`issuer` trên RabbitMQ.
-5. Lấy access token hợp lệ, kết nối AMQPS bằng SASL PLAIN với token trong password field.
-6. Test JWT sai audience, hết hạn, thiếu scope và chữ ký không hợp lệ.
-7. Giả lập token expiry, thực hiện refresh/update-secret hoặc reconnect đúng version.
-8. Đổi signing key tại IdP và xác minh JWKS rotation hoạt động không gián đoạn ngoài SLO cho phép.
+1. Set up a lab IdP/OIDC (e.g., Keycloak) with HTTPS issuer/JWKS.
+2. Create separate OAuth clients for producer and consumer using `client_credentials` or an approved workload identity.
+3. Grant `aud=rabbitmq` and minimal scopes (writer/reader only).
+4. Enable the OAuth 2.0 plugin and configure `resource_server_id`/`issuer` on RabbitMQ.
+5. Fetch a valid access token and connect over AMQPS via SASL PLAIN with the token in the password field.
+6. Test JWTs with wrong audience, expired `exp`, missing scope, and invalid signature.
+7. Simulate token expiry and perform refresh/`update-secret` or version-appropriate reconnect.
+8. Rotate the signing key on the IdP and confirm JWKS rotation works without violating SLOs.
 
-### Phần D — So sánh, vận hành và audit
+### Part D — Comparison, Operations, and Audit
 
-1. Ghi lại số lượng auth failures, authZ denials, token reconnect và LDAP latency.
-2. Chạy thử một node RabbitMQ mất kết nối tới LDAP/IdP; xác định hành vi login và rollback.
-3. Chạy thử reconnect client sang node RabbitMQ khác; xác minh policy nhất quán.
-4. Đánh giá blast radius nếu một credential hoặc token bị lộ.
-5. Viết báo cáo khuyến nghị: chọn LDAP hay OAuth 2.0 cho từng loại workload, lý do và các điều kiện bắt buộc.
+1. Record counts of auth failures, authZ denials, token reconnects, and LDAP latency.
+2. Simulate one RabbitMQ node losing connectivity to LDAP/IdP; observe login behavior and rollback.
+3. Test client failover to another RabbitMQ node; verify consistent policy enforcement.
+4. Assess the blast radius if a credential or token leaks.
+5. Write a recommendation report: when to choose LDAP vs. OAuth 2.0 per workload type, rationale, and mandatory prerequisites.
 
-### Tiêu chí đạt
+### Completion Criteria
 
-- Có minh chứng **authN** và **authZ** đều đúng, bao gồm negative tests.
-- Mọi kết nối có dữ liệu xác thực nhạy cảm đều được bảo vệ bằng TLS và xác minh certificate.
-- Quyền producer/consumer tách biệt và không có admin tag không cần thiết.
-- JWT được phát đúng issuer/audience/scope, có expiry và refresh/reconnect.
-- LDAP group queries từ chối ngoài phạm vi thay vì mặc định allow-all.
-- Mọi RabbitMQ node có plugin và cấu hình thống nhất.
-- Hệ thống xử lý lỗi IdP theo timeout/runbook, không tự mở fallback trái phép.
+- Evidence that both **authN** and **authZ** behave correctly, including negative tests.
+- All connections carrying sensitive credentials use TLS with certificate verification.
+- Producer/consumer permissions are separated with no unnecessary admin tags.
+- JWTs carry valid issuer/audience/scopes, bounded expiry, and working refresh/reconnect.
+- LDAP group queries deny out-of-scope access instead of defaulting to allow-all.
+- All RabbitMQ nodes share consistent plugins and configuration.
+- IdP failures follow bounded timeouts and runbooks without unauthorized fallbacks.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. LDAP backend và OAuth 2.0 backend khác nhau ở cách chứng minh danh tính thế nào?
-2. Vì sao xác thực thành công không đồng nghĩa quyền tạo queue?
-3. Ba loại quyền `configure`, `write`, `read` dùng để làm gì?
-4. Vì sao bật LDAP plugin mà không cấu hình authorization queries có thể không an toàn?
-5. `user_dn_pattern` khác `dn_lookup_attribute`/`dn_lookup_base` ở điểm nào?
-6. Vì sao LDAP `advanced.config` cần chứa query DSL Erlang?
-7. `in_group` hỗ trợ điều kiện phân quyền nào?
-8. Vì sao cần TLS xác thực cả client→RabbitMQ và RabbitMQ→LDAP/IdP?
-9. Khi IdP phát JWT có `aud=orders-api` nhưng RabbitMQ cần `aud=rabbitmq`, điều gì phải xảy ra?
-10. `scope=rabbitmq.write:orders/orders.events` khác `tag:administrator` ở đâu?
-11. Vì sao một JWT hợp lệ về chữ ký vẫn có thể bị từ chối vì thiếu scope?
-12. Static Spring property chứa access token có tự refresh token trên connection lâu dài không?
-13. AMQP 0-9-1 có thể làm gì khi token trên connection hết hạn?
-14. LDAP caching mang lại lợi ích và rủi ro thu hồi quyền nào?
-15. Vì sao fallback internal backend phải được review nghiêm ngặt?
-16. Management UI OAuth login và OAuth 2.0 cho AMQP service khác nhau thế nào?
-17. Khi đổi JWKS signing key, cần kiểm thử gì?
-18. Tại sao phải test negative cases ngoài happy-path publish/consume?
-19. Nếu Spring `RabbitAdmin` gặp `ACCESS_REFUSED`, nên kiểm tra gì trước khi cấp wildcard permissions?
-20. Có thể dùng OAuth 2.0 để thay thế publisher confirms, consumer acknowledgements và idempotency không?
+1. How do the LDAP backend and OAuth 2.0 backend differ in verifying identity?
+2. Why does successful authentication not imply permission to create queues?
+3. What are the three permissions `configure`, `write`, and `read` used for?
+4. Why can enabling the LDAP plugin without configuring authorization queries be insecure?
+5. How does `user_dn_pattern` differ from `dn_lookup_attribute`/`dn_lookup_base`?
+6. Why must LDAP `advanced.config` contain Erlang query DSL terms?
+7. Which authorization condition does `in_group` support?
+8. Why is TLS verification needed on both client→RabbitMQ and RabbitMQ→LDAP/IdP?
+9. When the IdP issues a JWT with `aud=orders-api` while RabbitMQ expects `aud=rabbitmq`, what must happen?
+10. How does `scope=rabbitmq.write:orders/orders.events` differ from `tag:administrator`?
+11. Why can a JWT with a valid signature still be rejected for missing scopes?
+12. Does a static Spring property holding an access token refresh the token on long-lived connections?
+13. What can happen in AMQP 0-9-1 when a connection's token expires?
+14. What benefit and what revocation risk does LDAP caching introduce?
+15. Why must an internal backend fallback undergo strict security review?
+16. How do Management UI OAuth login and OAuth 2.0 for AMQP services differ?
+17. When rotating a JWKS signing key, what must be tested?
+18. Why test negative cases beyond happy-path publish/consume?
+19. If Spring `RabbitAdmin` hits `ACCESS_REFUSED`, what should you check before granting wildcard permissions?
+20. Can OAuth 2.0 replace publisher confirms, consumer acknowledgements, and idempotency?
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-RabbitMQ hỗ trợ nhiều **authentication/authorization backends**, trong đó LDAP và OAuth 2.0 là hai lựa chọn phổ biến để tích hợp với hệ thống danh tính tổ chức. **LDAP** xác thực qua directory bind và phân quyền qua các LDAP queries (hoặc backend authZ kết hợp). **OAuth 2.0** xác thực access token do IdP phát, RabbitMQ kiểm tra chữ ký, issuer, audience, expiry và diễn dịch scopes thành quyền trên vhost/exchange/queue/topic.
+RabbitMQ supports multiple **authentication/authorization backends**, with LDAP and OAuth 2.0 being two common choices for integrating enterprise identity systems. **LDAP** authenticates via directory bind and authorizes via LDAP queries (or a combined authZ backend). **OAuth 2.0** authenticates IdP-issued access tokens, with RabbitMQ validating signatures, issuer, audience, expiry, and translating scopes into vhost/exchange/queue/topic permissions.
 
-Tích hợp an toàn đòi hỏi **plugin và cấu hình nhất quán trên mọi node**, TLS được kiểm chứng ở cả đường AMQP và đường tới LDAP/IdP, quyền tối thiểu, không giữ cấu hình allow-all mặc định, token renewal hoặc reconnect, audit và kiểm thử quyền bị từ chối. Việc bật backend thành công chỉ là khởi đầu; hệ thống tin cậy còn cần publisher confirms, consumer ACK, retry/DLQ và idempotency đúng với nghiệp vụ.
+Secure integration requires **consistent plugins and configuration across all nodes**, verified TLS on both AMQP and RabbitMQ-to-LDAP/IdP links, least-privilege permissions without allow-all defaults, token renewal or reconnect handling, auditing, and negative permission testing. Enabling a backend is only the beginning; reliable messaging still depends on publisher confirms, consumer ACKs, retries/DLQs, and business-level idempotency.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [RabbitMQ — LDAP Support](https://www.rabbitmq.com/docs/ldap)
 - [RabbitMQ — OAuth 2.0 Authentication Backend](https://www.rabbitmq.com/docs/oauth2)

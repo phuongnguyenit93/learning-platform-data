@@ -1,23 +1,23 @@
-# Kiểm tra marshalling, unmarshalling và ánh xạ lỗi về nghiệp vụ
+# Testing Marshalling, Unmarshalling, and Business Error Mapping
 
-Một SOAP client phải chuyển đúng dữ liệu Java thành XML theo XSD/WSDL, đọc response XML thành kiểu Java chính xác, sau đó phân loại Fault hoặc lỗi transport thành kết quả nghiệp vụ mà application hiểu được. Request có thể marshal thành công nhưng sai QName; response có thể well-formed nhưng không map được JAXB; partner có thể trả SOAP Fault; hoặc kết nối timeout sau khi giao dịch đã commit.
+A SOAP client must convert Java data into XML per the XSD/WSDL, read XML responses into accurate Java types, and then classify Faults or transport errors into business outcomes the application understands. A request can marshal successfully yet carry the wrong QName; a response can be well-formed yet fail JAXB mapping; a partner can return a SOAP Fault; or the connection can time out after a transaction has committed.
 
-Bài này thuộc chương **Kiểm thử máy khách** của module **SPRING_WEB_SERVICES**, tập trung kiểm tra marshalling, unmarshalling và ánh xạ lỗi theo contract-first. Ví dụ dùng generated JAXB types từ XSD và Spring-WS 4.x / Spring Framework 6 / Java 17+ làm baseline. Các kiểu `SubmitPaymentRequest` và `SubmitPaymentResponse` là đại diện cho generated types của project.
+This lesson belongs to the **Client Testing** chapter of the **SPRING_WEB_SERVICES** module, focusing on testing marshalling, unmarshalling, and contract-first error mapping. Examples use XSD-generated JAXB types and Spring-WS 4.x / Spring Framework 6 / Java 17+ as a baseline. Types such as `SubmitPaymentRequest` and `SubmitPaymentResponse` represent project-generated classes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-1. Phân biệt marshalling và unmarshalling.
-2. Cấu hình `Jaxb2Marshaller` làm cả `Marshaller` và `Unmarshaller`.
-3. Kiểm XML request có đúng QName, namespace, thứ tự và datatype.
-4. Kiểm response thành đúng JAXB object và domain result.
-5. Dùng `MockWebServiceServer` kiểm `WebServiceTemplate` mà không gọi HTTP thật.
-6. Dùng `RequestMatchers` và `ResponseCreators` phù hợp.
-7. Kiểm XSD validation, response sai schema và XML malformed.
-8. Phân biệt SOAP Fault, HTTP/transport error và binding error.
-9. Map Fault code/detail thành typed business exception.
-10. Kiểm retry, idempotency và bảo vệ dữ liệu nhạy cảm.
+1. Distinguish marshalling and unmarshalling.
+2. Configure `Jaxb2Marshaller` as both `Marshaller` and `Unmarshaller`.
+3. Verify request XML has the right QName, namespace, element sequence, and datatypes.
+4. Verify responses map into the right JAXB objects and domain results.
+5. Use `MockWebServiceServer` to test `WebServiceTemplate` without real HTTP calls.
+6. Use `RequestMatchers` and `ResponseCreators` appropriately.
+7. Test XSD validation, schema-invalid responses, and malformed XML.
+8. Distinguish SOAP Faults, HTTP/transport errors, and binding errors.
+9. Map Fault codes/details to typed business exceptions.
+10. Test retries, idempotency, and sensitive data protection.
 
-## 2. Luồng dữ liệu
+## 2. Data Flow
 
 ~~~mermaid
 flowchart TD
@@ -38,18 +38,18 @@ flowchart TD
     J -->|Invalid XML| P["Binding error"]
 ~~~
 
-| Ranh giới | Câu hỏi test |
+| Boundary | Test Question |
 |---|---|
-| Domain → JAXB | Amount/date/enum/optional field map đúng? |
-| JAXB → XML | QName/namespace/element/type khớp contract? |
-| XML → JAXB | Response deserialize đầy đủ? |
-| SOAP/HTTP → domain error | Fault/transport/malformed response phân loại đúng? |
+| Domain → JAXB | Are amounts/dates/enums/optional fields mapped correctly? |
+| JAXB → XML | Do QName/namespace/elements/types match the contract? |
+| XML → JAXB | Does the response deserialize completely? |
+| SOAP/HTTP → domain error | Are Faults/transport/malformed responses classified properly? |
 
-Mock toàn bộ `WebServiceTemplate` chỉ chứng minh client gọi method với object nào đó; không xác minh XML. `MockWebServiceServer` kiểm message do template gửi, còn HTTP integration test kiểm transport thật.
+Mocking `WebServiceTemplate` entirely only proves the client calls a method with some object; it does not verify XML. `MockWebServiceServer` tests the message sent by the template, whereas HTTP integration tests verify real transport.
 
-## 3. Marshalling và unmarshalling
+## 3. Marshalling and Unmarshalling
 
-**Marshalling** chuyển object thành XML:
+**Marshalling** converts objects to XML:
 
 ~~~text
 SubmitPaymentRequest
@@ -58,7 +58,7 @@ SubmitPaymentRequest
   -> SOAP Body
 ~~~
 
-**Unmarshalling** chuyển XML response thành object:
+**Unmarshalling** converts XML responses into objects:
 
 ~~~text
 SOAP Body
@@ -68,11 +68,11 @@ SOAP Body
   -> PaymentReceipt
 ~~~
 
-Hai chiều có thể lỗi độc lập. Round-trip JAXB trong cùng JVM không chứng minh hai SOAP stacks độc lập cùng hiểu contract.
+Both directions can fail independently. JAXB round-tripping in the same JVM does not prove that two independent SOAP stacks agree on the contract.
 
-## 4. Cấu hình Jaxb2Marshaller
+## 4. Configuring Jaxb2Marshaller
 
-Một `Jaxb2Marshaller` có thể làm cả marshalling và unmarshalling:
+One `Jaxb2Marshaller` can perform both marshalling and unmarshalling:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -90,9 +90,9 @@ public class SoapClientConfiguration {
 }
 ~~~
 
-`contextPath` trỏ tới package JAXB generated chứa `ObjectFactory` và classes từ XSD. Một lựa chọn khác là `setClassesToBeBound(...)` với danh sách types. Chọn một cách nhất quán và bảo đảm mọi root element/type cần thiết nằm trong context.
+`contextPath` points to the JAXB-generated package containing `ObjectFactory` and XSD classes. Another option is `setClassesToBeBound(...)` with a list of types. Pick one approach consistently and ensure all required root elements and types are in the context.
 
-### 4.1. Schema validation và XML hardening
+### 4.1. Schema Validation and XML Hardening
 
 ~~~java
 import org.springframework.core.io.ClassPathResource;
@@ -107,11 +107,11 @@ marshaller.setSupportDtd(false);
 marshaller.setProcessExternalEntities(false);
 ~~~
 
-Nếu schema dùng include/import, kiểm resource được resolve từ classpath. Không mở external schema/DTD access ngoài chính sách. Schema validation kiểm XML structure/type; nó không thay business validation hoặc authorization.
+If schemas use `include`/`import`, verify resources resolve from the classpath. Do not allow external schema/DTD access outside policy. Schema validation checks XML structure/types; it does not replace business validation or authorization.
 
-## 5. WebServiceTemplate và client façade
+## 5. WebServiceTemplate and Client Façade
 
-`WebServiceTemplate` là entry point cho SOAP request/response:
+`WebServiceTemplate` is the entry point for SOAP request/response calls:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -134,9 +134,9 @@ public class PaymentTemplateConfiguration {
 }
 ~~~
 
-Constructor nhận marshaller yêu cầu object implement cả `Marshaller` và `Unmarshaller`; `Jaxb2Marshaller` đáp ứng. Endpoint URI production lấy từ externalized config.
+The constructor taking a marshaller requires an object implementing both `Marshaller` and `Unmarshaller`; `Jaxb2Marshaller` satisfies this. Production endpoint URIs come from externalized configuration.
 
-Đặt façade hướng domain phía trên template:
+Place a domain-oriented façade on top of the template:
 
 ~~~java
 public interface PaymentPartnerClient {
@@ -145,11 +145,11 @@ public interface PaymentPartnerClient {
 }
 ~~~
 
-Facade map command sang JAXB request, gọi template, map response và chuyển Fault/transport/binding errors thành integration/business errors có semantics rõ.
+The façade maps commands to JAXB requests, invokes the template, maps responses, and translates Fault/transport/binding errors into integration/business errors with clear semantics.
 
 ## 6. MockWebServiceServer
 
-`MockWebServiceServer` thuộc `org.springframework.ws.test.client`. Nó gắn với `WebServiceTemplate`, xác minh request message theo expectations và dựng response message trả về template.
+`MockWebServiceServer` belongs to `org.springframework.ws.test.client`. It binds to `WebServiceTemplate`, verifies request messages against expectations, and builds response messages returned to the template.
 
 ~~~java
 import org.springframework.ws.test.client.MockWebServiceServer;
@@ -158,9 +158,9 @@ MockWebServiceServer mockServer =
     MockWebServiceServer.createServer(webServiceTemplate);
 ~~~
 
-Có thể tạo mock server từ `WebServiceTemplate`, `WebServiceGatewaySupport` hoặc `ApplicationContext`. Sau khi gọi client, luôn gọi `mockServer.verify()` để xác nhận expectations đã được đáp ứng. Đây là test message exchange in-process, không mở HTTP socket thật.
+You can create a mock server from `WebServiceTemplate`, `WebServiceGatewaySupport`, or `ApplicationContext`. After calling the client, always call `mockServer.verify()` to confirm expectations were met. This tests message exchange in-process without opening real HTTP sockets.
 
-### 6.1. Vòng đời test
+### 6.1. Test Lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -180,11 +180,11 @@ sequenceDiagram
     T->>M: verify()
 ~~~
 
-Mỗi test nên có mock server/expectations riêng; không chia sẻ mutable state giữa test methods chạy song song.
+Each test should have its own mock server/expectations; do not share mutable state across test methods running in parallel.
 
-## 7. Kiểm marshalling bằng payload matcher
+## 7. Testing Marshalling with the Payload Matcher
 
-`RequestMatchers.payload(Source)` so SOAP Body với XML mong đợi:
+`RequestMatchers.payload(Source)` compares the SOAP Body against expected XML:
 
 ~~~java
 import static org.springframework.ws.test.client.RequestMatchers.payload;
@@ -210,13 +210,13 @@ mockServer.expect(payload(new StringSource("""
         """)));
 ~~~
 
-Matcher này kiểm Body, không tự kiểm SOAP Header, SOAPAction, WS-Security hay TLS. Thêm matcher phù hợp khi các phần đó thuộc contract.
+This matcher verifies the Body, not SOAP Headers, `SOAPAction`, WS-Security, or TLS. Add appropriate matchers when those are part of the contract.
 
-QName gồm namespace URI và local name. Prefix chỉ là alias; prefix khác nhau không nhất thiết là lỗi nếu QName không đổi. Test nên kiểm values, decimal precision, date/time, enum lexical values, optional elements, xsi:nil và collection order/cardinality.
+A QName consists of a namespace URI and local name. A prefix is only an alias; different prefixes are not necessarily an error if the QName stays the same. Tests should check values, decimal precision, dates/times, enum lexical values, optional elements, `xsi:nil`, and collection ordering/cardinality.
 
-## 8. validPayload và RequestMatchers
+## 8. validPayload and RequestMatchers
 
-`RequestMatchers.validPayload(Resource...)` kiểm payload request theo XSD:
+`RequestMatchers.validPayload(Resource...)` validates the request payload against XSD:
 
 ~~~java
 import static org.springframework.ws.test.client.RequestMatchers.validPayload;
@@ -227,25 +227,25 @@ mockServer.expect(validPayload(
 ));
 ~~~
 
-Overload schema/resource cụ thể phụ thuộc test artifact version; kiểm Javadoc khi truyền nhiều schemas/imports.
+Exact schema/resource overloads depend on your test artifact version; check Javadoc when passing multiple schemas/imports.
 
-Các matcher chính:
+Key matchers:
 
-| Matcher | Mục đích |
+| Matcher | Purpose |
 |---|---|
-| `anything()` | Không ràng buộc request |
-| `payload(Source)` | So sánh Body |
-| `validPayload(Resource...)` | Validate Body với XSD |
-| `xpath(...)` | Kiểm XPath |
-| `soapHeader(QName)` | Kiểm Header tồn tại |
-| `soapEnvelope(Source)` | So sánh full Envelope |
-| `connectionTo(URI/String)` | Kiểm endpoint URI |
+| `anything()` | Imposes no request constraints |
+| `payload(Source)` | Compares Body |
+| `validPayload(Resource...)` | Validates Body against XSD |
+| `xpath(...)` | Evaluates XPath |
+| `soapHeader(QName)` | Checks Header presence |
+| `soapEnvelope(Source)` | Compares full Envelope |
+| `connectionTo(URI/String)` | Verifies endpoint URI |
 
-`soapHeader(QName)` kiểm Header theo QName; muốn kiểm value/attributes, dùng XPath hoặc custom matcher. Các matcher có thể ghép bằng `andExpect(...)`. Không dùng `anything()` cho happy path khi mục tiêu là kiểm XML.
+`soapHeader(QName)` checks Header presence by QName; to check values or attributes, use XPath or a custom matcher. Matchers can be chained with `andExpect(...)`. Avoid `anything()` on happy paths when the goal is verifying XML.
 
-## 9. Kiểm unmarshalling bằng response payload
+## 9. Testing Unmarshalling with Response Payloads
 
-`ResponseCreators.withPayload(Source)` tạo response payload để unmarshaller thật xử lý:
+`ResponseCreators.withPayload(Source)` builds a response payload for the real unmarshaller to process:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -272,26 +272,26 @@ void unmarshalsPartnerResponse() {
 }
 ~~~
 
-Domain types, mappers và fixtures là dependencies của test. Test hữu ích khi response đi qua `WebServiceTemplate` và `Jaxb2Marshaller` thực, sau đó assert domain fields.
+Domain types, mappers, and fixtures are test dependencies. This test is valuable because the response passes through the real `WebServiceTemplate` and `Jaxb2Marshaller`, followed by assertions on domain fields.
 
-### 9.1. Response edge cases
+### 9.1. Response Edge Cases
 
-| Response XML | Điều phải kiểm |
+| Response XML | What to Check |
 |---|---|
-| Decimal 250.00 | Precision/scale |
+| Decimal `250.00` | Precision/scale |
 | Optional element absent | Null/default semantics |
-| Empty element | Khác absent |
-| xsi:nil=true | Nullable theo schema |
-| Date 2026-11-27 | Không lệch timezone |
-| Timestamp có offset | Parse đúng policy |
-| Enum không biết | Reject/fallback rõ |
-| Root QName khác | Không map nhầm response |
+| Empty element | Distinct from absent |
+| `xsi:nil=true` | Nullable per schema |
+| Date `2026-11-27` | No timezone shift |
+| Timestamp with offset | Parsed per policy |
+| Unknown enum | Clear rejection/fallback |
+| Different root QName | Never mapped to wrong response |
 
-Không để default Java values biến field bắt buộc bị thiếu thành 0/false. Dùng schema validation khi ràng buộc nằm trong XSD.
+Do not let Java default values turn missing required fields into `0`/`false`. Use schema validation when constraints live in the XSD.
 
-## 10. Response sai schema hoặc malformed XML
+## 10. Schema-Invalid Responses or Malformed XML
 
-Ví dụ XML well-formed nhưng decimal không hợp lệ:
+Example of well-formed XML with an invalid decimal:
 
 ~~~xml
 <pay:SubmitPaymentResponse xmlns:pay="urn:example:payments:v1">
@@ -300,11 +300,11 @@ Ví dụ XML well-formed nhưng decimal không hợp lệ:
 </pay:SubmitPaymentResponse>
 ~~~
 
-Nếu schema validation được cấu hình, unmarshalling phải fail. Nếu không bật validation, JAXB chỉ enforce những ràng buộc từ binding; không mặc định mọi semantic rule XSD đều được kiểm. Malformed XML, unknown root QName, unsupported xsi:type hoặc schema import thiếu có thể gây binding/transform exception. Client không được trả domain success mặc định.
+If schema validation is configured, unmarshalling must fail. If validation is disabled, JAXB only enforces binding constraints; do not assume all XSD semantic rules are checked. Malformed XML, unknown root QNames, unsupported `xsi:type`, or missing schema imports can trigger binding/transform exceptions. The client must never return a default domain success.
 
-## 11. SOAP Fault và ResponseCreators
+## 11. SOAP Faults and ResponseCreators
 
-SOAP Fault là response message có cấu trúc riêng, không phải payload nghiệp vụ. `ResponseCreators` cung cấp creators cho MustUnderstand, Client/Sender, Server/Receiver, VersionMismatch; còn có `withError()` và `withException()` để mô phỏng lỗi response connection.
+A SOAP Fault is a structured response message, not a business payload. `ResponseCreators` provides creators for MustUnderstand, Client/Sender, Server/Receiver, and VersionMismatch; there are also `withError()` and `withException()` to simulate response connection failures.
 
 ~~~java
 import static org.springframework.ws.test.client.ResponseCreators.withClientOrSenderFault;
@@ -328,11 +328,11 @@ mockServer.expect(payload(expectedRequest))
     ));
 ~~~
 
-Các overload chi tiết phụ thuộc Spring-WS test release. Dùng đúng Fault version tương ứng SOAP binding của client.
+Specific overloads depend on your Spring-WS test release. Use the Fault version matching the client's SOAP binding.
 
-## 12. FaultMessageResolver và SoapFaultClientException
+## 12. FaultMessageResolver and SoapFaultClientException
 
-`WebServiceTemplate` xử lý SOAP Fault qua `FaultMessageResolver`. Default `SoapFaultMessageResolver` ném `SoapFaultClientException`. Client façade có thể map exception này:
+`WebServiceTemplate` handles SOAP Faults via `FaultMessageResolver`. The default `SoapFaultMessageResolver` throws `SoapFaultClientException`. A client façade can map this exception:
 
 ~~~java
 import org.springframework.ws.soap.client.SoapFaultClientException;
@@ -350,25 +350,25 @@ public PaymentReceipt submit(PaymentCommand command) {
 }
 ~~~
 
-Generated types, mappers và template đã được inject. Không catch mọi RuntimeException rồi quy thành business rejection; lỗi cấu hình/lập trình cần được nhận diện riêng.
+Generated types, mappers, and the template are injected. Never catch every `RuntimeException` and classify it as a business rejection; configuration/programming bugs must be surfaced separately.
 
-### Mapping theo code/detail
+### Mapping by Code/Detail
 
-| Remote Fault | Domain outcome |
+| Remote Fault | Domain Outcome |
 |---|---|
-| Sender + INVALID_ACCOUNT | InvalidPaymentAccountException |
-| Sender + LIMIT_EXCEEDED | PaymentLimitExceededException |
-| Sender + DUPLICATE_REQUEST | DuplicatePaymentRequestException |
-| Receiver | PartnerProcessing/UnavailableException |
-| MustUnderstand | PartnerProtocolException |
-| VersionMismatch | PartnerProtocolException |
-| Detail không biết | UnknownPartnerFaultException |
+| Sender + `INVALID_ACCOUNT` | `InvalidPaymentAccountException` |
+| Sender + `LIMIT_EXCEEDED` | `PaymentLimitExceededException` |
+| Sender + `DUPLICATE_REQUEST` | `DuplicatePaymentRequestException` |
+| Receiver | `PartnerProcessing`/`UnavailableException` |
+| MustUnderstand | `PartnerProtocolException` |
+| VersionMismatch | `PartnerProtocolException` |
+| Unknown detail | `UnknownPartnerFaultException` |
 
-Ưu tiên Fault code/subcode và structured Detail QName/schema. Fault reason có thể đổi theo ngôn ngữ/release; không parse arbitrary text như protocol ổn định. SOAP 1.1 có faultcode/faultstring/detail; SOAP 1.2 có Code/Reason/Detail và subcodes.
+Prefer Fault codes/subcodes and structured Detail QNames/schemas. Fault reasons can vary by language or release; never parse arbitrary reason text as a stable protocol. SOAP 1.1 has `faultcode`/`faultstring`/`detail`; SOAP 1.2 has `Code`/`Reason`/`Detail` and subcodes.
 
-## 13. Transport errors không phải SOAP Fault
+## 13. Transport Errors That Are Not SOAP Faults
 
-Server có thể không reachable, TLS handshake fail, proxy trả 502/503/504, timeout hoặc connection reset. Các lỗi này có thể xảy ra trước khi có SOAP Envelope.
+The server may be unreachable, TLS handshakes may fail, proxies may return 502/503/504, or timeouts and connection resets may occur. These errors can happen before any SOAP Envelope exists.
 
 ~~~java
 import static org.springframework.ws.test.client.ResponseCreators.withError;
@@ -381,45 +381,45 @@ mockServer.expect(payload(expectedRequest))
     .andRespond(withException(new IOException("read failed")));
 ~~~
 
-Kiểm overload/exception type theo Spring-WS test release. Transport failure phải map thành communication/integration error, không phải InvalidPaymentAccountException.
+Check overloads and exception types for your Spring-WS test release. Transport failures must map to communication/integration errors, not `InvalidPaymentAccountException`.
 
-## 14. Ma trận phân loại lỗi
+## 14. Error Classification Matrix
 
-| Nhóm | Ví dụ | Mapping |
+| Category | Example | Mapping |
 |---|---|---|
-| SOAP business Fault | Account invalid/limit exceeded | Typed business exception |
-| SOAP protocol Fault | VersionMismatch/MustUnderstand | PartnerProtocolException |
-| SOAP Receiver Fault | Remote processing failed | PartnerProcessingException |
-| HTTP/transport | Timeout/503/TLS error | PartnerCommunicationException |
-| XML binding | Wrong QName/type/schema | PartnerContractException |
-| Marshalling local | JAXB cannot serialize | LocalClientSerializationException |
-| Local validation | Amount âm | Domain validation trước network |
+| SOAP business Fault | Invalid account/limit exceeded | Typed business exception |
+| SOAP protocol Fault | VersionMismatch/MustUnderstand | `PartnerProtocolException` |
+| SOAP Receiver Fault | Remote processing failed | `PartnerProcessingException` |
+| HTTP/transport | Timeout/503/TLS error | `PartnerCommunicationException` |
+| XML binding | Wrong QName/type/schema | `PartnerContractException` |
+| Local marshalling | JAXB cannot serialize | `LocalClientSerializationException` |
+| Local validation | Negative amount | Domain validation before network |
 
-Sender Fault thường chỉ ra request sai; retry nguyên request không có ích. Receiver Fault cần policy theo code/partner. Transport timeout có thể để lại unknown outcome.
+Sender Faults usually indicate an invalid request; retrying the same request does not help. Receiver Faults need policies based on code and partner. Transport timeouts can leave outcomes uncertain.
 
-## 15. Idempotency và retry
+## 15. Idempotency and Retries
 
-Timeout sau SubmitPayment không chứng minh partner chưa nhận hoặc chưa commit. Retry mù có thể tạo payment trùng.
+A timeout after `SubmitPayment` does not prove the partner never received or committed it. Blind retries can produce duplicate payments.
 
-Dùng business `requestId` ổn định cho cùng ý định nghiệp vụ. Retry transport có thể mở connection mới, nhưng không tự tạo requestId mới. Contract partner cần định nghĩa duplicate request trả response cũ, Fault hay trạng thái query.
+Use a stable business `requestId` for the same business intent. Transport retries may open new connections, but must not generate a new `requestId`. The partner contract must define whether duplicate requests return the previous response, a Fault, or require a status query.
 
-Test connect timeout, timeout sau khi gửi request, partner commit rồi response mất, retry cùng requestId, DuplicateRequest Fault và status reconciliation. Không retry mọi SOAP Fault hoặc non-idempotent operation mặc định.
+Test connect timeouts, timeouts after sending the request, partner commit followed by lost response, retries with the same `requestId`, `DuplicateRequest` Faults, and status reconciliation. Never retry all SOAP Faults or non-idempotent operations by default.
 
-## 16. Marshalling failure xảy ra trước khi request gửi
+## 16. Marshalling Failures Occur Before Sending the Request
 
-Marshalling có thể fail do JAXB type không nằm trong context, root element wrapper thiếu, invalid XML character, unsupported object type hoặc adapter ném exception. Nếu fail trước transport, mock expectation không được tiêu thụ.
+Marshalling can fail because a JAXB type is missing from the context, a root element wrapper is missing, invalid XML characters are present, an unsupported object type is passed, or an adapter throws an exception. If it fails before transport, mock expectations are not consumed.
 
-Assert lỗi local serialization/contract được phân loại đúng, không có request ra partner, không tạo business result giả và không bị map nhầm thành remote rejection. Log operation/correlation ID, không dump payload nhạy cảm.
+Assert that local serialization/contract errors are classified properly, no request goes to the partner, no fake business result is returned, and local errors are not mis-mapped as remote rejections. Log operation/correlation IDs without dumping sensitive payloads.
 
-## 17. Unmarshalling/schema error không được biến thành success
+## 17. Unmarshalling/Schema Errors Must Never Become Success
 
-Response có thể parse well-formed nhưng không map được vì root QName lạ, datatype sai, enum mới, required sequence vi phạm hoặc schema import thiếu. Test theo validator/binding thật của production.
+A response may parse as well-formed XML yet fail mapping because of an unknown root QName, wrong datatype, new enum value, violated sequence, or missing schema import. Test using production's actual validator and binding.
 
-Assert error category rõ, không retry vô hạn response contract-invalid và không log toàn XML nhạy cảm. Nếu partner thêm enum mới, policy phải reject hoặc hỗ trợ unknown value một cách có chủ đích.
+Assert a clear error category, never retry contract-invalid responses indefinitely, and never log full sensitive XML. If the partner introduces a new enum value, policy must deliberately reject or handle unknown values.
 
-## 18. Custom RequestMatcher và ResponseCreator
+## 18. Custom RequestMatcher and ResponseCreator
 
-Khi matcher chuẩn không đủ, implement `RequestMatcher` để kiểm URI và WebServiceMessage:
+When standard matchers are insufficient, implement `RequestMatcher` to inspect the URI and `WebServiceMessage`:
 
 ~~~java
 import java.io.IOException;
@@ -438,23 +438,23 @@ public final class HttpsEndpointMatcher implements RequestMatcher {
 }
 ~~~
 
-Custom matcher nên kiểm requirement cụ thể. URI scheme trong mock test không chứng minh TLS handshake thật. Custom `ResponseCreator` tạo message qua `WebServiceMessageFactory`; dùng khi cần Fault detail/Header/attachment đặc biệt mà factory có sẵn không đủ.
+Custom matchers should verify specific requirements. Checking the URI scheme in a mock test does not prove a real TLS handshake. Custom `ResponseCreator`s build messages via `WebServiceMessageFactory`; use them when specialized Fault details, Headers, or attachments exceed built-in factories.
 
-## 19. Unit, mock và HTTP integration tests
+## 19. Unit, Mock, and HTTP Integration Tests
 
-| Layer | Công cụ | Mục đích |
+| Layer | Tool | Purpose |
 |---|---|---|
 | Mapper unit | JUnit | Domain ↔ JAXB |
-| Marshalling unit | JAXB/Jaxb2Marshaller | Binding/schema local |
-| Client integration | MockWebServiceServer | XML request/response/Fault |
+| Marshalling unit | JAXB/`Jaxb2Marshaller` | Local binding/schema |
+| Client integration | `MockWebServiceServer` | XML request/response/Fault |
 | HTTP integration | Embedded server/HTTP stub | Status, headers, framing |
 | TLS integration | HTTPS fixture | Truststore, hostname, mTLS |
 | Contract interop | Partner sandbox | WSDL/XSD/SOAP compatibility |
 | Resilience | Fault/timeout injection | Retry/idempotency/unknown outcome |
 
-MockWebServiceServer kiểm message exchange nhưng không mở socket; nó không chứng minh TLS, proxy, DNS, HTTP pooling hay partner interoperability. Dùng HTTP tests cho những tiêu chí đó.
+`MockWebServiceServer` tests message exchange without opening sockets; it does not prove TLS, proxies, DNS, HTTP pooling, or partner interoperability. Use HTTP tests for those criteria.
 
-## 20. Ví dụ test tích hợp client
+## 20. Client Integration Test Example
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -472,7 +472,7 @@ class PaymentPartnerClientTest {
 
     @BeforeEach
     void setUp() {
-        // Inject WebServiceTemplate thật có Jaxb2Marshaller.
+        // Inject real WebServiceTemplate configured with Jaxb2Marshaller.
         mockServer = MockWebServiceServer.createServer(webServiceTemplate);
         client = new DefaultPaymentPartnerClient(
             webServiceTemplate, endpointUri, requestMapper,
@@ -507,22 +507,22 @@ class PaymentPartnerClientTest {
 }
 ~~~
 
-Đây là skeleton: các dependencies, generated types và domain fixtures phải được inject/khởi tạo trong test context. Dùng template và marshaller thật, chỉ thay transport bằng MockWebServiceServer.
+This is a skeleton: dependencies, generated types, and domain fixtures must be injected/initialized in the test context. Use the real template and marshaller, replacing only the transport with `MockWebServiceServer`.
 
-## 21. Ma trận test cases
+## 21. Test Case Matrix
 
 | ID | Scenario | Expected |
 |---|---|---|
-| M01 | JAXB request hợp lệ | QName/values đúng |
-| M02 | Decimal/date/enum | Lexical/semantic values đúng |
-| M03 | Optional element absent | XML đúng contract |
-| M04 | SOAP Header/Action | Header đúng |
-| M05 | Request validate XSD | validPayload pass |
-| U01 | Response hợp lệ | Unmarshal/domain mapping đúng |
-| U02 | Optional/nil response | Nullable semantics đúng |
-| U03 | Enum/date/decimal | Mapping chính xác |
+| M01 | Valid JAXB request | Accurate QName/values |
+| M02 | Decimal/date/enum | Accurate lexical/semantic values |
+| M03 | Optional element absent | Contract-compliant XML |
+| M04 | SOAP Header/Action | Accurate headers |
+| M05 | XSD request validation | `validPayload` passes |
+| U01 | Valid response | Accurate unmarshalling/domain mapping |
+| U02 | Optional/nil response | Accurate nullable semantics |
+| U03 | Enum/date/decimal | Exact mapping |
 | U04 | Unknown root QName | Contract error |
-| U05 | Sai datatype/schema | Không business success |
+| U05 | Wrong datatype/schema | No business success |
 | F01 | Sender Fault invalid account | Typed business exception |
 | F02 | Sender Fault limit | Limit exception |
 | F03 | Receiver Fault | Partner processing error |
@@ -531,125 +531,125 @@ class PaymentPartnerClientTest {
 | T01 | Connection error | Communication error |
 | T02 | Read timeout | Unknown outcome |
 | T03 | TLS trust failure | Security/transport error |
-| R01 | Retry cùng requestId | Không duplicate |
-| R02 | DuplicateRequest Fault | Reconcile |
-| L01 | Local marshal fail | Không request gửi đi |
+| R01 | Retry with same `requestId` | No duplicates |
+| R02 | `DuplicateRequest` Fault | Reconcile |
+| L01 | Local marshal failure | No request sent |
 | L02 | Malformed response | Unmarshal/contract error |
-| O01 | Endpoint URI sai | Matcher fail |
-| S01 | Error logging | Không lộ PII/credentials |
+| O01 | Wrong endpoint URI | Matcher fails |
+| S01 | Error logging | No PII/credentials exposed |
 
 ## 22. Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Hướng kiểm |
+| Symptom | Cause | Check |
 |---|---|---|
 | Payload mismatch | JAXB annotations/namespace/wrapper | Generated QName/context |
-| Unknown JAXB element | Thiếu ObjectFactory/type | contextPath/classesToBeBound |
-| Marshal fail trước HTTP | Request graph/adapter/type | Root wrapper/schema |
-| Unmarshal fail | QName/type/order sai | Response fixture/XSD |
-| Decimal mất precision | Dùng double | BigDecimal |
-| Date lệch ngày | LocalDate đổi instant/timezone | XSD ↔ Java type |
-| Fault thành raw exception | Fault resolver/custom mapping | FaultMessageResolver |
-| Sender Fault retry vô hạn | Retry mọi exception | Fault category |
-| Timeout duplicate payment | Thiếu idempotency | requestId/reconciliation |
-| verify fail | Client không gọi template/URI lệch | Branch/default URI |
-| Mock pass, partner fail | Mock không kiểm TLS/HTTP | Wire/sandbox test |
-| Logs lộ XML | Raw payload logging | Metadata-only logging |
+| Unknown JAXB element | Missing `ObjectFactory`/type | `contextPath`/`classesToBeBound` |
+| Marshal fails before HTTP | Request graph/adapter/type | Root wrapper/schema |
+| Unmarshal fails | Wrong QName/type/order | Response fixture/XSD |
+| Decimal loses precision | Used `double` | `BigDecimal` |
+| Date shifts a day | `LocalDate` converted via instant/timezone | XSD ↔ Java type |
+| Fault becomes raw exception | Fault resolver/custom mapping | `FaultMessageResolver` |
+| Sender Fault retries infinitely | Retrying every exception | Fault category |
+| Timeout creates duplicate payment | Missing idempotency | `requestId`/reconciliation |
+| `verify` fails | Client didn't call template/URI mismatch | Branch/default URI |
+| Mock passes, partner fails | Mock doesn't check TLS/HTTP | Wire/sandbox test |
+| Logs expose XML | Raw payload logging | Metadata-only logging |
 
-## 23. Bài thực hành: client thanh toán contract-first
+## 23. Hands-On Exercise: Contract-First Payment Client
 
-**Bối cảnh:** partner cung cấp payments.wsdl và payments.xsd. JAXB classes sinh trong package `com.example.payments.ws`. Operation SubmitPayment nhận requestId/account/amount/currency và trả paymentId/status hoặc SOAP Fault detail.
+**Scenario:** A partner provides `payments.wsdl` and `payments.xsd`. JAXB classes are generated in package `com.example.payments.ws`. The `SubmitPayment` operation accepts `requestId`/`account`/`amount`/`currency` and returns `paymentId`/`status` or a SOAP Fault detail.
 
-### Nhiệm vụ
+### Tasks
 
-1. Cấu hình Jaxb2Marshaller context path và XSD schemas.
-2. Tạo WebServiceTemplate với endpoint URI externalized.
-3. Tạo PaymentPartnerClient nhận PaymentCommand và trả PaymentReceipt.
-4. Viết MockWebServiceServer test kiểm payload.
-5. Kiểm QName, decimal precision, date, optional fields và namespace.
-6. Dùng validPayload kiểm XSD.
-7. Test unmarshalling và domain response mapping.
-8. Test SOAP Header/Action bằng matcher.
-9. Tạo Sender Fault invalid account và map typed exception.
-10. Tạo Receiver Fault và map partner processing error.
-11. Test malformed response/unknown QName/schema failure.
-12. Test withError/withException theo API version.
-13. Kiểm local marshalling failure không gửi request.
-14. Test timeout và retry cùng requestId.
-15. Kiểm logs không chứa PII, credentials hoặc raw payload.
-16. Bổ sung HTTP/TLS test cho truststore và Content-Type.
+1. Configure `Jaxb2Marshaller` context path and XSD schemas.
+2. Create `WebServiceTemplate` with an externalized endpoint URI.
+3. Build `PaymentPartnerClient` accepting `PaymentCommand` and returning `PaymentReceipt`.
+4. Write a `MockWebServiceServer` test verifying payloads.
+5. Check QName, decimal precision, dates, optional fields, and namespaces.
+6. Use `validPayload` to verify against XSD.
+7. Test unmarshalling and domain response mapping.
+8. Test SOAP Headers/Action with matchers.
+9. Simulate a Sender Fault for invalid account and map it to a typed exception.
+10. Simulate a Receiver Fault and map it to a partner processing error.
+11. Test malformed responses/unknown QNames/schema failures.
+12. Test `withError`/`withException` per your API version.
+13. Verify local marshalling failures send no request.
+14. Test timeouts and retries with the same `requestId`.
+15. Verify logs contain no PII, credentials, or raw payloads.
+16. Add HTTP/TLS tests for truststores and `Content-Type`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Marshalling và unmarshalling khác nhau thế nào?
-2. Vì sao Jaxb2Marshaller dùng được hai chiều?
-3. Payload matcher khác schema validation ra sao?
-4. QName gồm phần nào?
-5. Prefix khác nhau có luôn là lỗi không?
-6. MockWebServiceServer thay phần nào của template?
-7. Vì sao gọi verify()?
-8. validPayload có kiểm Header không?
-9. soapHeader matcher kiểm được gì?
-10. SOAP Fault khác HTTP 503 ra sao?
-11. Default FaultMessageResolver ném exception nào?
-12. Vì sao không map mọi Receiver Fault thành retryable?
-13. Timeout sau payment có chứng minh chưa commit không?
-14. Vì sao malformed response không được tạo default success?
-15. Khi nào cần HTTP/TLS test ngoài mock?
-16. Vì sao không catch mọi RuntimeException thành InvalidPayment?
+1. How do marshalling and unmarshalling differ?
+2. Why can `Jaxb2Marshaller` be used in both directions?
+3. How does a payload matcher differ from schema validation?
+4. What parts make up a QName?
+5. Are different prefixes always an error?
+6. Which part of the template does `MockWebServiceServer` replace?
+7. Why call `verify()`?
+8. Does `validPayload` validate Headers?
+9. What does the `soapHeader` matcher verify?
+10. How does a SOAP Fault differ from HTTP 503?
+11. What exception does the default `FaultMessageResolver` throw?
+12. Why not map every Receiver Fault as retryable?
+13. Does a timeout after payment prove it wasn't committed?
+14. Why must malformed responses never return a default success?
+15. When are HTTP/TLS tests needed beyond mocks?
+16. Why shouldn't every `RuntimeException` be caught as `InvalidPayment`?
 
-### Đáp án tham khảo
+### Reference Answers
 
-| Câu | Trả lời |
+| Question | Answer |
 |---|---|
-| 1 | Object → XML là marshal; XML → object là unmarshal. |
-| 2 | Nó implement cả Marshaller và Unmarshaller. |
-| 3 | Payload matcher so XML; schema matcher validate XSD. |
-| 4 | Namespace URI và local name. |
-| 5 | Không nếu QName vẫn giống. |
-| 6 | Transport exchange được mock; template vẫn marshal/unmarshal. |
-| 7 | Xác nhận expectations đã đáp ứng. |
-| 8 | Không; validPayload kiểm Body. |
-| 9 | Presence theo QName; value chi tiết cần XPath/custom matcher. |
-| 10 | Fault là SOAP message-level; 503 là HTTP status. |
-| 11 | SoapFaultClientException trong default resolver path. |
-| 12 | Receiver Fault có thể permanent hoặc transient; cần code/policy. |
-| 13 | Không; partner có thể commit rồi mất response. |
-| 14 | Tạo false success và che contract violation. |
-| 15 | Khi cần kiểm TLS, HTTP headers/status, proxy hoặc wire framing. |
-| 16 | Che programming/config errors và sai domain semantics. |
+| 1 | Object → XML is marshalling; XML → object is unmarshalling. |
+| 2 | It implements both `Marshaller` and `Unmarshaller`. |
+| 3 | Payload matcher compares XML; schema matcher validates against XSD. |
+| 4 | Namespace URI and local name. |
+| 5 | No, if the QName remains identical. |
+| 6 | Transport exchange is mocked; the template still marshals and unmarshals. |
+| 7 | Confirms expectations were satisfied. |
+| 8 | No; `validPayload` validates the Body. |
+| 9 | Presence by QName; detailed values require XPath or a custom matcher. |
+| 10 | A Fault is SOAP message-level; 503 is an HTTP status. |
+| 11 | `SoapFaultClientException` on the default resolver path. |
+| 12 | A Receiver Fault can be permanent or transient; depends on code and policy. |
+| 13 | No; the partner may have committed before the response was lost. |
+| 14 | Creates false success and masks contract violations. |
+| 15 | When testing TLS, HTTP headers/statuses, proxies, or wire framing. |
+| 16 | Masks programming/config errors and breaks domain semantics. |
 
-## 24. Checklist production-quality
+## 24. Production-Quality Checklist
 
-- [ ] JAXB types được generate từ đúng XSD/WSDL version.
-- [ ] Jaxb2Marshaller context và schema resources đúng.
-- [ ] Parser không xử lý DTD/external entities ngoài policy.
-- [ ] Request tests kiểm QName, values, datatype và optional fields.
-- [ ] validPayload kiểm outbound XML theo XSD.
-- [ ] SOAP Header/Action được kiểm riêng.
-- [ ] Response fixtures có edge cases.
-- [ ] Unmarshal tests kiểm date/decimal/enum/nil/collections.
-- [ ] Invalid response không tạo domain success.
-- [ ] Sender/Receiver/Protocol Fault được phân loại riêng.
-- [ ] Fault mapping dựa code/detail, không parse reason text tùy tiện.
-- [ ] Transport/TLS errors có mapping riêng.
-- [ ] Retry policy không retry mọi Fault.
-- [ ] Payment retry dùng requestId/idempotency ổn định.
-- [ ] Local marshalling failure không gửi request.
-- [ ] MockWebServiceServer.verify() luôn được gọi.
-- [ ] Fixtures không reuse mutable streams/messages.
-- [ ] Logs không ghi raw SOAP, credentials, tokens hoặc PII.
-- [ ] HTTP/TLS/proxy behavior được test riêng.
-- [ ] Contract compatibility có fixtures/sandbox version hóa.
+- [ ] JAXB types are generated from the exact XSD/WSDL version.
+- [ ] `Jaxb2Marshaller` context and schema resources are accurate.
+- [ ] Parser disallows DTD/external entity processing outside policy.
+- [ ] Request tests check QName, values, datatypes, and optional fields.
+- [ ] `validPayload` validates outbound XML against XSD.
+- [ ] SOAP Headers/Action are verified separately.
+- [ ] Response fixtures include edge cases.
+- [ ] Unmarshal tests cover dates/decimals/enums/nil/collections.
+- [ ] Invalid responses never yield domain success.
+- [ ] Sender/Receiver/Protocol Faults are classified separately.
+- [ ] Fault mapping uses codes/details rather than arbitrary reason text parsing.
+- [ ] Transport/TLS errors have dedicated mappings.
+- [ ] Retry policy does not retry every Fault.
+- [ ] Payment retries preserve a stable `requestId`/idempotency key.
+- [ ] Local marshalling failures send no request.
+- [ ] `MockWebServiceServer.verify()` is always called.
+- [ ] Fixtures do not reuse mutable streams or messages.
+- [ ] Logs never record raw SOAP, credentials, tokens, or PII.
+- [ ] HTTP/TLS/proxy behavior is tested separately.
+- [ ] Contract compatibility has versioned fixtures/sandboxes.
 
-## 25. Tổng kết
+## 25. Summary
 
-Kiểm thử SOAP client cần xác minh **cả hai chiều chuyển đổi dữ liệu** và cách hệ thống phản ứng với lỗi. `Jaxb2Marshaller` biến generated JAXB request thành XML và response XML thành object; `MockWebServiceServer` kiểm message thực sự do `WebServiceTemplate` tạo bằng payload/schema/XPath/Header/Envelope matchers, rồi dựng response hoặc Fault để test client. Gọi `verify()` để chắc expectations đã được thực hiện.
+SOAP client testing must verify **both directions of data conversion** and how the system reacts to failures. `Jaxb2Marshaller` converts generated JAXB requests to XML and response XML back to objects; `MockWebServiceServer` inspects the actual message built by `WebServiceTemplate` using payload/schema/XPath/Header/Envelope matchers, then supplies responses or Faults to test the client. Call `verify()` to ensure expectations ran.
 
-Phân loại lỗi theo tầng: **marshalling error** xảy ra tại client trước transport; **unmarshalling/schema error** xảy ra khi response không khớp binding; **SOAP Fault** là message-level response của partner; **transport error** thuộc HTTP/TLS/connection. Map chúng thành domain exceptions/results có semantics rõ, dựa Fault code/detail theo contract và có fallback cho lỗi chưa biết. Đừng biến mọi exception thành business rejection hoặc retry mọi Fault.
+Classify errors by layer: **marshalling errors** happen locally before transport; **unmarshalling/schema errors** occur when responses mismatch bindings; **SOAP Faults** are partner message-level responses; **transport errors** belong to HTTP/TLS/connections. Map them into domain exceptions/results with clear semantics based on contract Fault codes/details and with safe fallbacks for unknown errors. Never turn every exception into a business rejection or retry every Fault.
 
-Với operation có side effect, timeout có thể để lại **unknown outcome**. Dùng requestId/idempotency và reconciliation để tránh giao dịch trùng. Kết hợp mapper unit tests, `MockWebServiceServer`, XML/XSD assertions, SOAP Fault/transport tests và HTTP/TLS integration tests giúp client giữ đúng contract-first mapping và cung cấp lỗi nghiệp vụ đáng tin cậy.
+For side-effecting operations, timeouts can leave an **unknown outcome**. Use `requestId`/idempotency and reconciliation to avoid duplicate transactions. Combining mapper unit tests, `MockWebServiceServer`, XML/XSD assertions, SOAP Fault/transport tests, and HTTP/TLS integration tests keeps your client faithful to contract-first mappings and provides reliable business error handling.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Services Reference Documentation — Client-side API and Testing](https://docs.spring.io/spring-ws/docs/4.0.x/reference/html/#client)
 - [Spring Web Services Reference Documentation — Client-side Testing](https://docs.spring.io/spring-ws/docs/4.0.x/reference/html/#client-testing)

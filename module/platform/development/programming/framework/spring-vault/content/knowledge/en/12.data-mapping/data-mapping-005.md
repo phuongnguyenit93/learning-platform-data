@@ -1,30 +1,30 @@
-# Kiểu dữ liệu chung và generic khi đọc phản hồi
+# Generic Types and Generics When Reading Responses
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring Vault**, cùng một API đọc dữ liệu từ HashiCorp Vault có thể được sử dụng để lấy cấu hình kết nối, token của dịch vụ, danh sách máy chủ hoặc các thông tin nghiệp vụ khác. Spring Vault cung cấp các kiểu phản hồi tổng quát (*generic*) như `VaultResponseSupport<T>` và các phương thức nhận `Class<T>` để ánh xạ dữ liệu JSON vào kiểu Java được chỉ định.
+In **Spring Vault**, the same data-reading API for HashiCorp Vault can be used to fetch connection settings, service tokens, server lists, or other business data. Spring Vault provides generic response types such as `VaultResponseSupport<T>` and methods accepting `Class<T>` to map JSON payloads into a specified Java type.
 
-Tuy nhiên, Java generic có giới hạn quan trọng: **thông tin tham số kiểu có thể bị xóa ở runtime (*type erasure*)**. Việc khai báo `List<Route>` trong mã nguồn không tự bảo đảm dữ liệu đến từ Vault thực sự là danh sách `Route`. Vì vậy, người viết ứng dụng cần hiểu mối liên hệ giữa phản hồi Vault, kiểu generic và cơ chế chuyển đổi JSON.
+However, Java generics have an important limitation: **type argument information can be erased at runtime (*type erasure*)**. Declaring `List<Route>` in source code does not by itself guarantee that data arriving from Vault is actually a list of `Route` objects. Application developers therefore need to understand the relationship between Vault responses, generic types, and JSON conversion mechanisms.
 
-Bài thuộc chương **Ánh xạ dữ liệu** của module **SPRING_VAULT**. Sau khi học, bạn có thể:
+This lesson belongs to the **Data Mapping** chapter of the **SPRING_VAULT** module. After completing it, you will be able to:
 
-1. Phân biệt `VaultResponse`, `VaultResponseSupport<T>`, `T` và `Class<T>` khi gọi API Spring Vault.
-2. Viết hàm đọc KV generic có kiểm tra phản hồi, và biết giới hạn bảo đảm của kiểu trả về.
-3. Hiểu vì sao `Class<List<MyDto>>` không tạo được trực tiếp và tránh ép kiểu generic thiếu an toàn.
-4. Ánh xạ collection, nested object và `Map<String, List<T>>` bằng DTO có thuộc tính generic hoặc công cụ Jackson thích hợp.
-5. Kiểm tra dữ liệu thiếu, kiểu JSON không phù hợp, số ngoài phạm vi và danh sách sai phần tử.
-6. Thiết kế ranh giới tích hợp và kiểm thử mà không để lộ secrets vào log hoặc thông báo lỗi.
+1. Distinguish `VaultResponse`, `VaultResponseSupport<T>`, `T`, and `Class<T>` when calling Spring Vault APIs.
+2. Write reusable generic KV read methods with response checks, and understand the guarantees and limits of the return type.
+3. Understand why `Class<List<MyDto>>` cannot be created directly and avoid unsafe generic casts.
+4. Map collections, nested objects, and `Map<String, List<T>>` using DTOs with generic properties or appropriate Jackson utilities.
+5. Check for missing data, incompatible JSON types, out-of-range numbers, and invalid list elements.
+6. Design integration boundaries and tests without exposing secrets in logs or error messages.
 
-> **Phạm vi:** Các ví dụ giả định ứng dụng Java đã có `VaultOperations`/`VaultTemplate` được cấu hình để kết nối Vault và xác thực theo workload phù hợp với policy. Nội dung tập trung vào kiểu dữ liệu và generic khi đọc phản hồi. Xác thực, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi, quan sát và kiểm thử tích hợp vẫn là các chủ đề liên quan trong hệ sinh thái Spring Vault, nhưng không được giải quyết chỉ bằng cách đổi kiểu generic.
+> **Scope:** The examples assume the Java application already has a configured `VaultOperations`/`VaultTemplate` connected to Vault and authenticating appropriately for its workload and policy. Content focuses on data types and generics when reading responses. Authentication, token/lease lifecycle, Transit encryption, PKI, error handling, observability, and integration testing remain related topics in the Spring Vault ecosystem, but are not solved merely by changing generic types.
 
-## 1. Từ JSON của Vault đến kiểu dữ liệu Java
+## 1. From Vault JSON to Java Data Types
 
-Giả sử ứng dụng cần đọc secret tại path logic `services/reporting` trong KV v2 mount `secret`. Dữ liệu nghiệp vụ có cấu trúc:
+Suppose the application needs to read a secret at the logical path `services/reporting` in a KV v2 mount named `secret`. Its business payload has the following structure:
 
 ```json
 {
   "username": "reporting-user",
-  "password": "<gia-tri-bi-mat>",
+  "password": "<secret-value>",
   "port": 5432,
   "enabled": true,
   "allowedRegions": ["ap-southeast-1", "eu-west-1"],
@@ -35,7 +35,7 @@ Giả sử ứng dụng cần đọc secret tại path logic `services/reporting
 }
 ```
 
-Nếu đọc theo kiểu chưa định hình schema, các giá trị này thường xuất hiện dưới `Map<String, Object>`:
+When read without a predefined schema, these values typically appear inside `Map<String, Object>`:
 
 ```text
 Vault KV v2 (JSON)
@@ -53,7 +53,7 @@ Map<String, Object>
   └── limits         → Map<?, ?>
 ```
 
-Ở kiểu `Map<String, Object>`, Java chỉ biết giá trị có kiểu biên dịch là `Object`. Chương trình cần kiểm tra từng value trước khi dùng. Một DTO có kiểu giúp phần còn lại của ứng dụng làm việc với các trường rõ ràng hơn:
+With `Map<String, Object>`, Java only knows the compile-time value type is `Object`. Your program must check each value before using it. A typed DTO gives the rest of the application clearer field contracts:
 
 ```text
 Vault KV v2 (JSON)
@@ -71,30 +71,30 @@ ReportingSecret
   └── limits: QueryLimits
 ```
 
-**Điểm cốt lõi:** generic tăng độ rõ ràng của *hợp đồng kiểu trong Java*. Nó không chứng minh dữ liệu JSON đầy đủ, không thay thế validation và cũng không tự quản lý quyền, token hay lease của Vault.
+**Core point:** generics strengthen the clarity of the *Java type contract*. They do not prove JSON data is complete, do not replace validation, and do not automatically manage Vault permissions, tokens, or leases.
 
-### 1.1. Những dạng JSON thường thấy
+### 1.1. Common JSON Shapes
 
-| JSON | Kiểu Java chưa định kiểu thường gặp | Kiểu DTO có thể chọn |
+| JSON | Typical Untyped Java Type | Candidate DTO Type |
 |---|---|---|
 | `"reporting-user"` | `String` | `String` |
-| `5432` | `Number`, thường là `Integer`/`Long` tùy converter | `Integer` hoặc kiểu số phù hợp |
+| `5432` | `Number`, typically `Integer`/`Long` depending on converter | `Integer` or an appropriate numeric type |
 | `true` | `Boolean` | `Boolean` |
 | `["a", "b"]` | `List<?>` | `List<String>` |
-| `{"dailyQueries":1500}` | `Map<?, ?>` | `QueryLimits` hoặc `Map<String, Integer>` |
-| `[{"id":"a"},{"id":"b"}]` | `List<?>` gồm các `Map` | `List<Route>` |
-| `null` | `null` | Kiểu tham chiếu nullable hoặc cấu trúc xử lý thiếu dữ liệu |
+| `{"dailyQueries":1500}` | `Map<?, ?>` | `QueryLimits` or `Map<String, Integer>` |
+| `[{"id":"a"},{"id":"b"}]` | `List<?>` of `Map` objects | `List<Route>` |
+| `null` | `null` | Nullable reference type or a structure handling missing data |
 
-Không dựa vào việc dữ liệu là `Integer` chỉ vì JSON có giá trị `5432`; cấu hình converter có thể tạo kiểu số khác. Với những số cần độ chính xác cao, phải xác định cơ chế deserialize phù hợp từ đầu.
+Do not assume a value is an `Integer` just because the JSON shows `5432`; converter configuration may produce another numeric type. For numbers requiring exact precision, define the deserialization mechanism properly from the start.
 
-## 2. `VaultResponse` và `VaultResponseSupport<T>`
+## 2. `VaultResponse` and `VaultResponseSupport<T>`
 
-Spring Vault có các kiểu phản hồi trong package `org.springframework.vault.support`:
+Spring Vault provides response types in the `org.springframework.vault.support` package:
 
 ```java
-// Mô tả quan hệ kiểu, không phải mã cần khai báo lại trong ứng dụng.
+// Describes the type relationship; not code to redeclare in your application.
 class VaultResponseSupport<T> {
-    T getData(); // Minh họa kiểu trả về.
+    T getData(); // Illustrates the return type.
 }
 
 class VaultResponse
@@ -102,38 +102,38 @@ class VaultResponse
 }
 ```
 
-`VaultResponseSupport<T>` là lớp phản hồi có phần dữ liệu mang kiểu `T`. `VaultResponse` là trường hợp chuyên biệt với `T = Map<String, Object>`.
+`VaultResponseSupport<T>` is the response class whose data payload has type `T`. `VaultResponse` is the specialized case where `T = Map<String, Object>`.
 
-| Biểu thức Java | Kiểu tại thời điểm biên dịch | Ý nghĩa |
+| Java Expression | Compile-Time Type | Meaning |
 |---|---|---|
-| `VaultResponse response` | `VaultResponse` | Phản hồi có dữ liệu dạng Map |
-| `response.getData()` | `Map<String, Object>` | Phần dữ liệu nghiệp vụ chưa map thành DTO |
-| `VaultResponseSupport<ReportingSecret> typed` | `VaultResponseSupport<ReportingSecret>` | Phản hồi có dữ liệu kiểu `ReportingSecret` |
-| `typed.getData()` | `ReportingSecret` | Đối tượng DTO do converter tạo ra |
-| `VaultResponseSupport<List<Route>>` | Thể hiện một kiểu generic hợp lệ trong Java | Chưa đủ để kết luận API đọc KV hiện tại nhận được thông tin kiểu `List<Route>` |
+| `VaultResponse response` | `VaultResponse` | Response with Map-based data |
+| `response.getData()` | `Map<String, Object>` | Unmapped business data payload |
+| `VaultResponseSupport<ReportingSecret> typed` | `VaultResponseSupport<ReportingSecret>` | Response whose data type is `ReportingSecret` |
+| `typed.getData()` | `ReportingSecret` | DTO instance created by the converter |
+| `VaultResponseSupport<List<Route>>` | Represents a valid generic type in Java | Not enough on its own to conclude the current KV read API receives `List<Route>` type info |
 
-`VaultResponseSupport<T>` còn cung cấp các thông tin bao ngoài phản hồi theo endpoint, chẳng hạn request ID và thông tin lease. Dữ liệu bên trong `T` chỉ nên biểu diễn những thuộc tính nghiệp vụ cần dùng. Đừng đưa `lease_id` hoặc trường xác thực vào DTO bí mật chỉ vì chúng có thể xuất hiện trong phản hồi thô.
+`VaultResponseSupport<T>` also carries response envelope fields depending on the endpoint, such as request ID and lease information. Data inside `T` should represent only the business properties your application needs. Do not add `lease_id` or authentication fields to a secret DTO merely because they appear in raw responses.
 
-### 2.1. Trường hợp không có dữ liệu
+### 2.1. When Data Is Absent
 
-Với API KV, khi secret không tồn tại, lời gọi đọc có thể trả về `null`. Ngoài ra, một phản hồi tồn tại nhưng `getData()` vẫn có thể là `null`. Cả hai cần được xử lý:
+With the KV API, if a secret does not exist, a read call may return `null`. In addition, a response object may exist while `getData()` is still `null`. Handle both:
 
 ```java
 VaultResponseSupport<ReportingSecret> response =
         kv.get("services/reporting", ReportingSecret.class);
 
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Thiếu reporting secret bắt buộc");
+    throw new IllegalStateException("Missing required reporting secret");
 }
 
 ReportingSecret secret = response.getRequiredData();
 ```
 
-`getRequiredData()` yêu cầu phần `data` của **một phản hồi đã tồn tại** không được `null`; nó không bảo vệ lời gọi trên biến `response == null`. Bất kể đọc kiểu `Map` hay DTO, các giá trị bên trong vẫn phải được xác thực theo hợp đồng nghiệp vụ.
+`getRequiredData()` requires the `data` payload of **an existing response** to be non-`null`; it does not guard calls when `response == null`. Regardless of whether you read into a `Map` or a DTO, the inner values must still be validated against your business contract.
 
-## 3. `Class<T>` dùng để ánh xạ DTO qua API KV
+## 3. Using `Class<T>` to Map a DTO via the KV API
 
-Với dữ liệu KV ổn định, Spring Vault hỗ trợ đọc có kiểu qua `VaultKeyValueOperations.get(String path, Class<T> responseType)`. Ở mức sử dụng:
+For stable KV data, Spring Vault supports typed reads via `VaultKeyValueOperations.get(String path, Class<T> responseType)`. At the call site:
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -148,9 +148,9 @@ VaultResponseSupport<ReportingSecret> response =
         kv.get("services/reporting", ReportingSecret.class);
 ```
 
-`vaultOperations` là biến kiểu `VaultOperations` đã được tiêm vào thành phần ứng dụng. `ReportingSecret.class` là một **`Class<ReportingSecret>`**: một đối tượng mô tả kiểu Java cụ thể tại runtime, để bộ chuyển đổi biết cần tạo DTO nào.
+`vaultOperations` is a `VaultOperations` instance injected into the application component. `ReportingSecret.class` is a **`Class<ReportingSecret>`**: a runtime token describing the concrete Java type so the converter knows which DTO to instantiate.
 
-DTO JavaBean minh họa:
+Illustrative JavaBean DTO:
 
 ```java
 import java.util.List;
@@ -242,13 +242,13 @@ public class ReportingSecret {
 }
 ```
 
-Đây là DTO có **kiểu gốc cụ thể** `ReportingSecret.class`, nhưng bên trong vẫn có `List<String>` và object lồng nhau. Khi bộ chuyển đổi JSON nhận diện property generic, nó có thể sử dụng thông tin kiểu khai báo trên các trường của DTO để ánh xạ phần tử. Khả năng cụ thể phụ thuộc client/converter và phiên bản thư viện, nên cần kiểm thử tích hợp.
+This DTO has a **concrete root type** `ReportingSecret.class`, yet still contains `List<String>` and a nested object internally. When the JSON converter inspects generic properties, it can use the type metadata declared on the DTO's fields to map elements. Exact capabilities depend on the client/converter and library versions, so verify with integration tests.
 
-**Không tự động log DTO:** JavaBean trên không tự sinh `toString()` in secret. Nếu dự án dùng Lombok hoặc record để tự sinh `toString()`, phải ngăn các trường như `password` xuất hiện trong log.
+**Do not auto-log the DTO:** the JavaBean above does not auto-generate a `toString()` that prints secrets. If your project uses Lombok or Java `record`s that auto-generate `toString()`, prevent fields like `password` from appearing in logs.
 
-## 4. Viết hàm đọc KV generic dùng lại được
+## 4. Writing a Reusable Generic KV Reader
 
-Một adapter có thể dùng chung thao tác đọc với nhiều DTO:
+An adapter can share read logic across multiple DTOs:
 
 ```java
 import java.util.Objects;
@@ -274,9 +274,9 @@ public final class TypedKvReader {
         VaultResponseSupport<T> response = kv.get(path, type);
 
         if (response == null || response.getData() == null) {
-            // Không đưa dữ liệu secret vào thông báo lỗi.
+            // Do not include secret data in error messages.
             throw new IllegalStateException(
-                    "Không tìm thấy secret hoặc payload bắt buộc");
+                    "Secret or required payload not found");
         }
 
         return response.getRequiredData();
@@ -284,7 +284,7 @@ public final class TypedKvReader {
 }
 ```
 
-Cách gọi:
+Usage:
 
 ```java
 TypedKvReader reader = new TypedKvReader(vaultOperations);
@@ -296,32 +296,32 @@ DatabaseSecret database =
         reader.readRequired("services/database", DatabaseSecret.class);
 ```
 
-`DatabaseSecret` là DTO khác do ứng dụng định nghĩa, dùng để minh họa việc tái sử dụng hàm. `ReportingSecret` và `DatabaseSecret` không cần chung một lớp cha chỉ để đọc từ Vault; tham số generic `T` cho phép phương thức nhận `Class<T>` tương ứng.
+`DatabaseSecret` is another application-defined DTO used to demonstrate reuse. `ReportingSecret` and `DatabaseSecret` do not need a shared superclass just to be read from Vault; the generic type parameter `T` allows the method to accept any matching `Class<T>`.
 
-Phân tích chữ ký:
+Signature breakdown:
 
 ```java
 public <T> T readRequired(String path, Class<T> type)
 ```
 
-- `<T>` đứng trước kiểu trả về khai báo một **tham số kiểu cấp phương thức**.
-- `Class<T> type` truyền thông tin kiểu vào runtime (ví dụ `ReportingSecret.class`).
-- `T` ở vị trí kiểu trả về giúp compiler biết kết quả là kiểu DTO đó.
-- `VaultResponseSupport<T>` giữ tương quan kiểu giữa `Class<T>` và `getData()`.
-- Giá trị trả về **chưa được validation**; bộ chuyển đổi có thể tạo DTO với trường null, số ngoài giới hạn hoặc cấu trúc không hợp lệ về nghiệp vụ.
+- `<T>` before the return type declares a **method-level type parameter**.
+- `Class<T> type` passes runtime type information (e.g., `ReportingSecret.class`).
+- `T` in the return position tells the compiler the result has that DTO type.
+- `VaultResponseSupport<T>` preserves the type link between `Class<T>` and `getData()`.
+- The returned value is **not yet validated**; the converter may produce a DTO with null fields, out-of-range numbers, or invalid business structure.
 
-Nếu viết:
+If someone writes:
 
 ```java
 Object value = reader.readRequired(
         "services/reporting", ReportingSecret.class);
 ```
 
-mã vẫn chạy nhưng phía gọi đã làm mất ưu điểm của kiểu `ReportingSecret`. Ngược lại, không thể tùy tiện gán kết quả trả về của `Class<ReportingSecret>` sang `DatabaseSecret` mà không vấp lỗi kiểu biên dịch.
+the code compiles, but the caller discards the benefits of the `ReportingSecret` type. Conversely, you cannot accidentally assign the result of `Class<ReportingSecret>` to `DatabaseSecret` without a compile-time type error.
 
-### 4.1. Generic utility có validation theo từng DTO
+### 4.1. Generic Utility with Per-DTO Validation
 
-Để không cho dữ liệu chưa hợp lệ thoát khỏi adapter, có thể bổ sung validator:
+To keep invalid data from escaping the adapter, you can accept a validator:
 
 ```java
 import java.util.Objects;
@@ -339,7 +339,7 @@ public <T> T readChecked(
 }
 ```
 
-Đặt phương thức này **trong cùng class `TypedKvReader`**, nơi đã có `readRequired`. Ví dụ:
+Place this method **inside the same `TypedKvReader` class** where `readRequired` lives. Example:
 
 ```java
 ReportingSecret reporting = reader.readChecked(
@@ -349,32 +349,32 @@ ReportingSecret reporting = reader.readChecked(
             if (secret.getUsername() == null
                     || secret.getUsername().isBlank()) {
                 throw new IllegalArgumentException(
-                        "username bắt buộc");
+                        "username is required");
             }
             if (secret.getPassword() == null
                     || secret.getPassword().isBlank()) {
                 throw new IllegalArgumentException(
-                        "password bắt buộc");
+                        "password is required");
             }
         });
 ```
 
-Validator ở ví dụ trên kiểm tra hai trường thiết yếu để minh họa API. Ứng dụng thực tế còn cần kiểm tra port trong `1..65535`, vùng hợp lệ, giới hạn truy vấn và các ràng buộc khác. Generic helper nên **dùng lại cơ chế đọc**, còn mỗi schema cần một validator cụ thể.
+The validator above checks two essential fields to illustrate the API. Production applications should also validate port bounds `1..65535`, allowed regions, query limits, and other constraints. Generic helpers should **reuse the reading mechanism**, while each schema needs a dedicated validator.
 
-### 4.2. Nên trả cả `VaultResponseSupport<T>` hay chỉ `T`?
+### 4.2. Should the Adapter Return `VaultResponseSupport<T>` or Just `T`?
 
-| Kiểu trả về của adapter | Khi phù hợp | Lưu ý |
+| Adapter Return Type | When Suitable | Notes |
 |---|---|---|
-| `T` | Tầng nghiệp vụ chỉ cần dữ liệu đã đọc và kiểm tra | Che chi tiết phản hồi Vault khỏi service |
-| `VaultResponseSupport<T>` | Adapter còn cần quan sát request ID, lease hoặc metadata phản hồi | Tầng gọi phải hiểu semantics của phản hồi |
-| Một kiểu ứng dụng như `SecretReadResult<T>` | Cần trả thêm metadata **đã chọn lọc** theo hợp đồng nội bộ | Không đưa token/auth payload hoặc dữ liệu nhạy cảm tùy tiện |
-| `Optional<T>` | Sự vắng mặt của secret là một khả năng hợp lệ được định nghĩa rõ | Không chuyển lỗi 403/mạng/deserialize thành `Optional.empty()` |
+| `T` | Business layer only needs read and validated data | Hides Vault response details from services |
+| `VaultResponseSupport<T>` | Caller also needs request ID, lease info, or response metadata | Caller must understand Vault response semantics |
+| Application-specific wrapper like `SecretReadResult<T>` | Need to return **curated** metadata under an internal contract | Never include tokens, auth payloads, or arbitrary sensitive data |
+| `Optional<T>` | Absence of a secret is a well-defined valid outcome | Never convert 403/network/deserialization errors into `Optional.empty()` |
 
-Việc dùng `T` ở public API giúp phần nghiệp vụ không phụ thuộc `VaultResponseSupport`. Với dynamic secrets có lease, adapter hoặc thành phần quản lý lifecycle cần phối hợp đúng cơ chế của Spring Vault; không tự giả định mọi KV secret đều có lease có thể gia hạn.
+Returning `T` in public APIs keeps business code decoupled from `VaultResponseSupport`. For leased dynamic secrets, the adapter or lifecycle manager must integrate with Spring Vault's lease mechanisms; never assume every KV secret has a renewable lease.
 
-## 5. Giới hạn quan trọng của Java generic: type erasure
+## 5. Key Limitation of Java Generics: Type Erasure
 
-Trong Java, sau biên dịch, phần lớn thông tin tham số kiểu của **đối tượng generic tại runtime** bị xóa. Ví dụ, cả hai biến dưới đây thường có cùng kiểu raw `java.util.List` ở runtime:
+In Java, after compilation, most type argument information on **generic objects at runtime** is erased. For example, both variables below have the exact same raw runtime class `java.util.List`:
 
 ```java
 List<String> regions = List.of("ap-southeast-1");
@@ -383,24 +383,24 @@ List<Integer> ports = List.of(8080);
 System.out.println(regions.getClass() == ports.getClass()); // true
 ```
 
-Vì vậy, Java không có cú pháp class literal như sau:
+Consequently, Java has no class literal syntax like:
 
 ```java
-// KHÔNG HỢP LỆ: Java không hỗ trợ class literal có tham số kiểu.
+// INVALID: Java does not support class literals with type arguments.
 // Class<List<Route>> routeListType = List<Route>.class;
 ```
 
-`List.class` là class literal cho kiểu raw `List`; nó không lưu đầy đủ `Route`:
+`List.class` is the class literal for the raw `List` type; it does not carry the `Route` element type:
 
 ```java
 Class<List> rawListType = List.class;
 ```
 
-Điều này quan trọng khi API nhận **`Class<T>`**, chẳng hạn `kv.get(path, Class<T>)`. Nếu schema đích là `List<Route>` hoặc `Map<String, List<Route>>`, không thể chỉ đưa `List.class` hoặc `Map.class` và kỳ vọng dữ liệu tự trở thành collection có kiểu phần tử `Route`.
+This matters when an API takes **`Class<T>`**, such as `kv.get(path, Class<T>)`. If the target schema is `List<Route>` or `Map<String, List<Route>>`, you cannot simply pass `List.class` or `Map.class` and expect the result to become a collection typed with `Route` elements.
 
-### 5.1. Phép ép kiểu thiếu an toàn
+### 5.1. Unsafe Casts
 
-Ví dụ một secret chứa `routes` là array JSON:
+Suppose a secret contains `routes` as a JSON array:
 
 ```json
 {
@@ -411,7 +411,7 @@ Ví dụ một secret chứa `routes` là array JSON:
 }
 ```
 
-Cách sau có thể biên dịch với warning nhưng không kiểm tra từng phần tử:
+The following compiles with a suppressed warning, yet never validates each element:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -419,37 +419,37 @@ List<Map<String, Object>> routes =
         (List<Map<String, Object>>) data.get("routes");
 ```
 
-`@SuppressWarnings("unchecked")` chỉ ẩn cảnh báo của compiler; nó không tạo kiểm tra runtime cho kiểu `Map<String, Object>` của từng phần tử. Nếu array chứa chuỗi, Boolean hoặc null, lỗi có thể xuất hiện muộn khi ứng dụng lấy field.
+`@SuppressWarnings("unchecked")` only silences the compiler warning; it generates no runtime check verifying each element is `Map<String, Object>`. If the array contains a string, Boolean, or null, failure happens later when business code reads fields.
 
-Cách xác minh tối thiểu:
+Minimum runtime verification:
 
 ```java
 Object routesValue = data.get("routes");
 
 if (!(routesValue instanceof List<?> routes)) {
     throw new IllegalArgumentException(
-            "routes phải là JSON array");
+            "routes must be a JSON array");
 }
 
 for (int i = 0; i < routes.size(); i++) {
     Object route = routes.get(i);
     if (!(route instanceof Map<?, ?> routeObject)) {
         throw new IllegalArgumentException(
-                "routes[" + i + "] phải là JSON object");
+                "routes[" + i + "] must be a JSON object");
     }
     Object id = routeObject.get("id");
     if (!(id instanceof String routeId) || routeId.isBlank()) {
         throw new IllegalArgumentException(
-                "routes[" + i + "].id phải là chuỗi không rỗng");
+                "routes[" + i + "].id must be a non-empty string");
     }
 }
 ```
 
-Kiểm tra kiểu **từng cấp** bằng `List<?>` và `Map<?, ?>` là hợp lý ở ranh giới dữ liệu động. Không dùng `instanceof List<Route>`: Java không cho phép kiểm tra kiểu generic tham số hóa như vậy do type erasure.
+Checking types **level by level** with `List<?>` and `Map<?, ?>` is appropriate at dynamic data boundaries. Do not write `instanceof List<Route>`: Java forbids parameterized generic `instanceof` checks because of type erasure.
 
-## 6. Collection generic bên trong DTO có kiểu cụ thể
+## 6. Generic Collections Inside a Concrete DTO
 
-Giải pháp thường đơn giản nhất là đặt collection bên trong một DTO có class cụ thể. Thay vì cố đọc toàn bộ `List<Route>` như kiểu dữ liệu gốc của phản hồi, hãy mô tả secret là object với field `routes`:
+Often the simplest solution is placing collections inside a concrete DTO class. Instead of trying to read a bare `List<Route>` as the response root type, model the secret as an object with a `routes` field:
 
 ```java
 import java.util.List;
@@ -506,7 +506,7 @@ public class RoutingSecret {
 }
 ```
 
-JSON tương ứng:
+Corresponding JSON:
 
 ```json
 {
@@ -521,7 +521,7 @@ JSON tương ứng:
 }
 ```
 
-Đọc thông qua kiểu gốc:
+Reading through the root class:
 
 ```java
 RoutingSecret routing =
@@ -531,11 +531,11 @@ List<RoutingSecret.Route> routes = routing.getRoutes();
 Map<String, Integer> quotas = routing.getQuotas();
 ```
 
-Bởi `RoutingSecret.class` là kiểu cụ thể, bộ chuyển đổi có thể nhìn thấy khai báo `List<Route>` và `Map<String, Integer>` trong **metadata của các property** để ánh xạ từng phần tử. Dữ liệu vẫn cần validation:
+Because `RoutingSecret.class` is a concrete type, the converter can inspect `List<Route>` and `Map<String, Integer>` from the **property type metadata** to map each element. The data still requires validation:
 
 ```java
 if (routes == null || routes.isEmpty()) {
-    throw new IllegalStateException("routes không được rỗng");
+    throw new IllegalStateException("routes must not be empty");
 }
 
 int totalWeight = 0;
@@ -548,39 +548,39 @@ for (int i = 0; i < routes.size(); i++) {
             || route.getWeight() < 0
             || route.getWeight() > 100) {
         throw new IllegalStateException(
-                "routes[" + i + "] không hợp lệ");
+                "routes[" + i + "] is invalid");
     }
     totalWeight += route.getWeight();
 }
 
 if (totalWeight != 100) {
     throw new IllegalStateException(
-            "Tổng trọng số routes phải bằng 100");
+            "Total route weight must equal 100");
 }
 ```
 
-Với `quotas`, hãy kiểm tra `null`, từng giá trị nằm trong khoảng hợp lệ và giới hạn kích thước map. **Đọc vào một property generic không có nghĩa tất cả ràng buộc nghiệp vụ được xác thực.**
+For `quotas`, check for `null`, validate that every value lies within allowed bounds, and enforce map size limits. **Reading into a generic property does not mean business constraints are automatically enforced.**
 
-### 6.1. Vì sao `Map<String, Integer>` vẫn cần thận trọng?
+### 6.1. Why `Map<String, Integer>` Still Requires Care
 
-Một DTO có field `Map<String, Integer>` mang hợp đồng mạnh hơn `Map<String, Object>`. Tuy vậy:
+A DTO with a `Map<String, Integer>` field carries a stronger contract than `Map<String, Object>`. Still:
 
-- JSON number có thể không phù hợp `Integer` (số thập phân, số rất lớn hoặc biểu diễn chuỗi).
-- Converter có thể cho phép một số phép ép kiểu, chẳng hạn chuỗi `"100"` thành số, nếu cấu hình cho phép.
-- Một key quan trọng có thể không có trong map.
-- Map có thể trống hoặc chứa giá trị `null`.
+- A JSON number might not fit `Integer` (decimals, very large numbers, or string representations).
+- The converter might coerce values—such as turning `"100"` into a number—depending on settings.
+- A required key might be absent from the map.
+- The map might be empty or contain `null` values.
 
-Ứng dụng nên thiết kế rõ **coercion policy**: chấp nhận dữ liệu có thể chuyển kiểu hay yêu cầu JSON phải có kiểu đúng ngay từ đầu.
+Applications should define a clear **coercion policy**: either permit convertible representations intentionally or require strict JSON types from the start.
 
-## 7. Khi cần generic lồng nhau ngoài DTO: `TypeReference` và `JavaType`
+## 7. When Nested Generics Are Needed Outside a DTO: `TypeReference` and `JavaType`
 
-Có trường hợp adapter nhận `Map<String, Object>` rồi muốn chuyển **một field** thành `List<Route>` hoặc `Map<String, List<Route>>`. Với bộ chuyển đổi Jackson 2.x, `TypeReference<T>` hoặc `JavaType` có thể cung cấp mô tả kiểu generic đầy đủ cho thao tác chuyển đổi cục bộ.
+Sometimes an adapter receives `Map<String, Object>` and needs to convert **a single field** into `List<Route>` or `Map<String, List<Route>>`. With a Jackson 2.x converter, `TypeReference<T>` or `JavaType` supplies full generic type metadata for local conversion.
 
-> **Giới hạn API:** `VaultKeyValueOperations.get(path, Class<T>)` nhận `Class<T>`. Không thể tự thay tham số này bằng `TypeReference<T>` hoặc `ParameterizedTypeReference<T>` nếu overload như vậy không được API cung cấp. `TypeReference` trong ví dụ sau dành cho **ObjectMapper** sau khi đã đọc dữ liệu; đó không phải chữ ký phương thức đọc KV của Spring Vault.
+> **API Boundary:** `VaultKeyValueOperations.get(path, Class<T>)` accepts `Class<T>`. You cannot replace that parameter with `TypeReference<T>` or `ParameterizedTypeReference<T>` if no such overload is provided by the API. `TypeReference` in the following examples is used on an **`ObjectMapper`** after data is read; it is not a Spring Vault KV read method signature.
 
-### 7.1. Chuyển một array JSON thành `List<Route>`
+### 7.1. Converting a JSON Array into `List<Route>`
 
-Giả sử adapter đã nhận đúng phần dữ liệu nghiệp vụ:
+Suppose the adapter has already extracted the business data payload:
 
 ```java
 import java.util.Map;
@@ -588,14 +588,14 @@ import org.springframework.vault.support.VaultResponse;
 
 VaultResponse response = kv.get("services/routing");
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Thiếu routing secret");
+    throw new IllegalStateException("Missing routing secret");
 }
 
 Map<String, Object> data = response.getRequiredData();
 Object routesValue = data.get("routes");
 ```
 
-Chuyển đổi cục bộ bằng Jackson 2.x:
+Local conversion using Jackson 2.x:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -603,7 +603,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 
 if (!(routesValue instanceof List<?>)) {
-    throw new IllegalArgumentException("routes phải là array");
+    throw new IllegalArgumentException("routes must be an array");
 }
 
 ObjectMapper mapper = new ObjectMapper();
@@ -614,15 +614,15 @@ try {
             routesValue,
             new TypeReference<List<RoutingSecret.Route>>() {});
 } catch (IllegalArgumentException conversionError) {
-    // Không đưa payload thô hoặc nội dung exception chứa giá trị bí mật vào log.
+    // Do not log raw payloads or exception messages containing secret values.
     throw new IllegalStateException(
-            "routes không phù hợp với schema Route");
+            "routes does not match Route schema");
 }
 ```
 
-`new TypeReference<List<RoutingSecret.Route>>() {}` tạo một đối tượng lớp con ẩn danh; Jackson đọc generic type mà lớp con khai báo để biết kiểu phần tử. Không viết `new TypeReference<List<T>>() {}` trong một phương thức generic rồi giả định nó biết `T` là class nào tại runtime: tham số kiểu của phương thức vẫn bị type erasure. Trong trường hợp như vậy, phải truyền thêm kiểu cụ thể hoặc tạo `JavaType` từ thông tin runtime.
+`new TypeReference<List<RoutingSecret.Route>>() {}` creates an anonymous subclass instance; Jackson inspects the generic superclass declaration to recover the element type. Never write `new TypeReference<List<T>>() {}` inside a generic method assuming it knows what `T` is at runtime: the method's type parameter is still erased. In such cases, pass the concrete `Class` or build a `JavaType` from runtime information.
 
-Một lựa chọn tương đương bằng `JavaType`:
+An equivalent option using `JavaType`:
 
 ```java
 import com.fasterxml.jackson.databind.JavaType;
@@ -635,13 +635,13 @@ List<RoutingSecret.Route> routesWithJavaType =
         mapper.convertValue(routesValue, routeListType);
 ```
 
-`JavaType` hữu ích khi kiểu phần tử được chọn động lúc chạy (ví dụ tham số `Class<E> elementType`), vì có thể dựng mô tả collection từ `Class` thực tế.
+`JavaType` is helpful when the element type is chosen dynamically at runtime (such as a `Class<E> elementType` parameter), because you can construct the collection descriptor from the actual `Class`.
 
-**Quan trọng:** ví dụ tự tạo `new ObjectMapper()` để minh họa một phép convert thuần Java. Đối với dự án thật, nên sử dụng mapper được cấu hình rõ theo schema, naming strategy và các module cần thiết. Đừng mặc định một `ObjectMapper` có sẵn trong ứng dụng giống với mapper mà Spring Vault dùng khi giải mã HTTP. Các cách chuyển đổi có thể chấp nhận coercion hoặc bỏ qua field tùy cấu hình; hãy kiểm thử.
+**Important:** the snippet creates `new ObjectMapper()` to illustrate pure-Java conversion. In real projects, use a mapper configured consistently for your schema, naming strategy, and required modules. Do not assume an application `ObjectMapper` bean matches the mapper Spring Vault uses when decoding HTTP responses. Conversion rules may permit coercion or ignore fields depending on settings; verify with tests.
 
-### 7.2. Generic nhiều cấp: `Map<String, List<Route>>`
+### 7.2. Multi-Level Generics: `Map<String, List<Route>>`
 
-Giả sử secret lưu bảng routes theo nhóm:
+Suppose a secret stores routing tables grouped by region:
 
 ```json
 {
@@ -656,14 +656,14 @@ Giả sử secret lưu bảng routes theo nhóm:
 }
 ```
 
-Sau khi đọc `Map<String, Object> data` chứa trường `routesByRegion`:
+After reading `Map<String, Object> data` containing `routesByRegion`:
 
 ```java
 Object rawRegions = data.get("routesByRegion");
 
 if (!(rawRegions instanceof Map<?, ?>)) {
     throw new IllegalArgumentException(
-            "routesByRegion phải là object");
+            "routesByRegion must be an object");
 }
 
 Map<String, List<RoutingSecret.Route>> routesByRegion =
@@ -673,21 +673,21 @@ Map<String, List<RoutingSecret.Route>> routesByRegion =
                         Map<String, List<RoutingSecret.Route>>>() {});
 ```
 
-`TypeReference` giữ được cấu trúc kiểu ở **nhiều cấp**. Sau bước chuyển đổi, vẫn cần kiểm tra tên region, collection rỗng, từng route và tổng trọng số. Ví dụ trên cần nằm trong adapter có xử lý lỗi chuyển đổi cẩn thận; không chuyển thông báo lỗi chứa payload hoặc giá trị bí mật ra giao diện công khai.
+`TypeReference` preserves **multi-level** type structure. After conversion, still validate region names, non-empty collections, every route, and total weights. Keep this logic inside an adapter that handles conversion errors carefully; never expose error messages containing payloads or secret values on public interfaces.
 
-### 7.3. Khi nào không cần `TypeReference`?
+### 7.3. When Is `TypeReference` Unnecessary?
 
-Nếu bạn chỉ cần `List<Route>` làm field của `RoutingSecret`, DTO ở mục 6 thường là cách đơn giản nhất. TypeReference hữu ích khi:
+If you only need `List<Route>` as a field on `RoutingSecret`, the DTO approach in Section 6 is usually simplest. `TypeReference` is useful when:
 
-- Adapter nhận dữ liệu động từ một endpoint cần kiểm tra hoặc chuyển từng phần.
-- Cần chuyển một trường có generic nhiều cấp, không muốn định nghĩa thêm wrapper DTO.
-- Kiểu phần tử được cung cấp tại runtime và muốn tạo `JavaType` tương ứng.
+- An adapter receives dynamic data from an endpoint and needs to inspect or convert individual parts.
+- You need to convert a field with multi-level generics without defining an extra wrapper DTO.
+- The element type is supplied at runtime and you want to construct a matching `JavaType`.
 
-Không nên dùng TypeReference chỉ để né việc mô tả một schema ổn định bằng DTO hoặc bỏ qua validation. 
+Do not use `TypeReference` merely to avoid modeling a stable schema as a DTO or to skip validation.
 
-## 8. Xây hàm chuyển collection generic an toàn
+## 8. Building a Safe Generic Collection Converter
 
-Một hàm chuyển `List<E>` có thể nhận thêm `Class<E>` để bảo toàn kiểu phần tử ở runtime, thay vì tự ép kiểu unchecked:
+A `List<E>` converter can accept `Class<E>` to preserve the element type at runtime instead of using an unchecked cast:
 
 ```java
 import com.fasterxml.jackson.databind.JavaType;
@@ -710,7 +710,7 @@ public final class JsonListMapper {
         Objects.requireNonNull(elementType);
         if (!(value instanceof List<?>)) {
             throw new IllegalArgumentException(
-                    "Giá trị phải là JSON array");
+                    "Value must be a JSON array");
         }
 
         JavaType listType = mapper.getTypeFactory()
@@ -720,13 +720,13 @@ public final class JsonListMapper {
             return mapper.convertValue(value, listType);
         } catch (IllegalArgumentException conversionError) {
             throw new IllegalArgumentException(
-                    "Không thể ánh xạ các phần tử của array");
+                    "Unable to map array elements");
         }
     }
 }
 ```
 
-Cách gọi:
+Usage:
 
 ```java
 JsonListMapper listMapper = new JsonListMapper(mapper);
@@ -736,61 +736,61 @@ List<RoutingSecret.Route> routes =
                 data.get("routes"), RoutingSecret.Route.class);
 ```
 
-Hàm đã nhận được `Class<E>` thật, nên xây dựng được `JavaType` cho `List<E>`. Dù vậy, kết quả vẫn chỉ thỏa **cấu trúc mà bộ chuyển đổi chấp nhận**; còn cần kiểm tra các quy tắc nghiệp vụ như `weight` thuộc khoảng `0..100` hay `id` không rỗng.
+The method receives a real `Class<E>`, so it can construct a `JavaType` for `List<E>`. Even so, the result only satisfies **structures accepted by the converter**; you still need to check business rules such as `weight` within `0..100` and non-blank `id`.
 
-Nếu một phần tử JSON là `null` và mapper cho phép, danh sách kết quả vẫn có thể chứa null. `List<E>` không có nghĩa mọi phần tử đều khác null. Muốn danh sách bất biến và không chứa null, có thể kiểm tra từng phần tử rồi tạo `List.copyOf(...)`; phương thức này từ chối null thay vì xử lý im lặng.
+If a JSON array element is `null` and the mapper permits it, the resulting list can still contain nulls. `List<E>` does not guarantee every element is non-null. To guarantee an immutable, null-free list, check each element and build `List.copyOf(...)`, which rejects nulls explicitly rather than handling them silently.
 
-## 9. Generic wildcard: đọc dữ liệu chưa tin cậy trước khi chuyển thành kiểu cụ thể
+## 9. Generic Wildcards: Inspecting Untrusted Data Before Converting to Concrete Types
 
-Khi dữ liệu đến từ JSON chưa rõ schema, hai dạng wildcard hữu ích là `List<?>` và `Map<?, ?>`. Chúng cho phép kiểm tra cấu trúc ở runtime mà không giả định kiểu phần tử:
+When data comes from JSON with an uncertain schema, two helpful wildcard types are `List<?>` and `Map<?, ?>`. They let you validate structure at runtime without assuming element types:
 
 ```java
 Object value = data.get("allowedRegions");
 
 if (!(value instanceof List<?> rawRegions)) {
     throw new IllegalArgumentException(
-            "allowedRegions phải là array");
+            "allowedRegions must be an array");
 }
 
 for (Object element : rawRegions) {
     if (!(element instanceof String name) || name.isBlank()) {
         throw new IllegalArgumentException(
-                "allowedRegions chứa phần tử sai kiểu");
+                "allowedRegions contains an element of the wrong type");
     }
 }
 ```
 
-So sánh:
+Comparison:
 
-| Kiểu Java | Ý nghĩa | Độ an toàn khi đọc dữ liệu động |
+| Java Type | Meaning | Safety When Reading Dynamic Data |
 |---|---|---|
-| `Object` | Giá trị bất kỳ | Phải kiểm tra trước mọi thao tác cụ thể |
-| `List<?>` | Biết là List, chưa biết kiểu phần tử | Hữu ích để lặp và kiểm tra từng phần tử |
-| `Map<?, ?>` | Biết là Map, chưa biết kiểu khóa/giá trị | Hữu ích để kiểm tra key/value |
-| `List<String>` | Danh sách chuỗi ở mức khai báo | Có thể tin sau khi converter/validator xác minh; raw cast không đủ |
-| `Map<String, Object>` | Key chuỗi, value bất kỳ theo hợp đồng Java | Cần kiểm tra kiểu từng value |
-| `List<? extends Number>` | Phần tử có kiểu là một subtype của Number theo khai báo | Không dùng để tự xác thực một List lấy từ JSON bằng ép kiểu raw |
+| `Object` | Arbitrary value | Must check before any specific operation |
+| `List<?>` | Known to be a List; element type unknown | Useful for iterating and checking each element |
+| `Map<?, ?>` | Known to be a Map; key/value types unknown | Useful for validating keys and values |
+| `List<String>` | Declared list of strings | Trustworthy after converter/validator checks; raw casts are insufficient |
+| `Map<String, Object>` | String keys, arbitrary values in Java | Each value must still be type-checked |
+| `List<? extends Number>` | Elements declared as some subtype of Number | Do not use to self-validate a JSON List via a raw cast |
 
-**Không cần dùng wildcard phức tạp cho mọi API đọc KV.** Với secret có schema cố định, DTO có field cụ thể và validator thường đơn giản hơn.
+**There is no need to use complex wildcards for every KV read.** For secrets with a fixed schema, a DTO with concrete fields and a validator is usually simpler.
 
-## 10. Định nghĩa generic type là chưa đủ: xác thực schema và miền giá trị
+## 10. Defining a Generic Type Is Not Enough: Validating Schema and Value Domains
 
-Khi dùng `Class<T>` hoặc `TypeReference<T>`, việc chuyển đổi có thể báo lỗi, hoặc có thể tạo đối tượng chứa giá trị chưa hợp lệ. Một số tình huống:
+When using `Class<T>` or `TypeReference<T>`, conversion may fail, or it may produce an object containing invalid business values. Typical cases:
 
-| Input JSON | DTO/Generic được khai báo | Nguy cơ | Điều cần kiểm tra |
+| JSON Input | Declared DTO/Generic | Risk | What to Validate |
 |---|---|---|---|
-| Không có `password` | `String password` | Thuộc tính `null` | Field bắt buộc |
-| `"port": "5432"` | `Integer port` | Mapper có thể ép chuỗi thành số | Coercion policy; kiểu JSON thực tế |
-| `"port": 70000` | `Integer port` | Đúng kiểu, sai cổng TCP | Phạm vi `1..65535` |
-| `"allowedRegions": []` | `List<String>` | List hợp kiểu, thiếu vùng cần thiết | Không rỗng nếu nghiệp vụ yêu cầu |
-| `"allowedRegions": [null]` | `List<String>` | Phần tử null | Duyệt và kiểm tra |
-| `"routes": [{"weight": 120}]` | `List<Route>` | Cấu trúc DTO đúng, trọng số sai | Quy tắc `0..100` và tổng |
-| `"dailyQueries": 2.5` | `Integer dailyQueries` | Có thể bị từ chối hoặc ép kiểu tùy mapper | Không chấp nhận mất phần thập phân ngoài ý muốn |
-| `"retry": {"maxAttempts": "abc"}` | DTO nested với `Integer` | Chuyển đổi thất bại | Lỗi mapping phải rõ loại, không lộ secret |
+| Missing `password` | `String password` | Property is `null` | Required field |
+| `"port": "5432"` | `Integer port` | Mapper may coerce string to number | Coercion policy; actual JSON type |
+| `"port": 70000` | `Integer port` | Valid type, invalid TCP port | Range `1..65535` |
+| `"allowedRegions": []` | `List<String>` | Correctly typed list, missing required regions | Non-empty if required by business rules |
+| `"allowedRegions": [null]` | `List<String>` | Null element | Iterate and validate |
+| `"routes": [{"weight": 120}]` | `List<Route>` | Valid DTO shape, invalid weight | Range `0..100` and total |
+| `"dailyQueries": 2.5` | `Integer dailyQueries` | May be rejected or truncated depending on mapper | Disallow unintended fractional truncation |
+| `"retry": {"maxAttempts": "abc"}` | Nested DTO with `Integer` | Conversion fails | Mapping error must be clear without leaking secrets |
 
-### 10.1. Đọc number không định kiểu
+### 10.1. Reading Untyped Numbers
 
-Nếu cần chuyển một `Number` từ `Map` chưa định kiểu sang số nguyên, **đừng** chỉ gọi `intValue()`. Cách đó có thể làm mất phần thập phân hoặc tràn phạm vi. Một helper kiểm tra chặt:
+When converting a `Number` from an untyped `Map` to an integer, **do not** simply call `intValue()`. That can truncate fractional digits or overflow. A strict helper:
 
 ```java
 import java.math.BigDecimal;
@@ -800,37 +800,37 @@ static int requireInt(Map<String, Object> data, String key) {
     Object value = data.get(key);
     if (!(value instanceof Number number)) {
         throw new IllegalArgumentException(
-                key + " phải là JSON number");
+                key + " must be a JSON number");
     }
 
     try {
         return new BigDecimal(number.toString()).intValueExact();
     } catch (NumberFormatException | ArithmeticException conversionError) {
         throw new IllegalArgumentException(
-                key + " phải là số nguyên thuộc phạm vi int");
+                key + " must be an integer within int range");
     }
 }
 ```
 
-Đây là kiểm tra **giá trị Java sau deserialize**; nếu converter đã làm mất độ chính xác của number trước khi tạo `Number`, chuyển sang `BigDecimal` sau đó không khôi phục được dữ liệu nguồn. Với số tiền hay thông tin cần đúng từng chữ số, phải thiết kế mapping và kiểu số phù hợp ngay từ đầu.
+This checks the **post-deserialization Java value**; if the converter already lost numeric precision before constructing `Number`, converting to `BigDecimal` afterward cannot recover the original JSON digits. For monetary amounts or values requiring digit-level accuracy, design appropriate mapping and numeric types from the start.
 
-### 10.2. Phân biệt thiếu key và key chứa JSON null
+### 10.2. Distinguishing Missing Keys from JSON Nulls
 
-Với `Map`:
+With a `Map`:
 
 ```java
 if (!data.containsKey("optionalNote")) {
-    // Key vắng mặt.
+    // Key is absent.
 } else if (data.get("optionalNote") == null) {
-    // Key có mặt nhưng chứa JSON null.
+    // Key is present and holds JSON null.
 }
 ```
 
-Đối với DTO JavaBean, cả hai trường hợp thường thành giá trị property `null`. Nếu hợp đồng cần phân biệt sự vắng mặt và null (ví dụ PATCH có ý nghĩa “xóa field”), phải thiết kế cơ chế biểu diễn riêng hoặc kiểm tra bằng Map ở ranh giới.
+In a JavaBean DTO, both cases typically produce a `null` property value. If your contract needs to distinguish absence from explicit null (for example, PATCH semantics meaning "clear field"), design a dedicated representation or inspect via `Map` at the boundary.
 
-## 11. Ranh giới API: generic hỗ trợ kiến trúc sạch
+## 11. API Boundaries: How Generics Support Clean Architecture
 
-Một mô hình thường dùng cho Spring Vault:
+A common pattern for Spring Vault:
 
 ```text
              Workload identity + Vault policy
@@ -855,9 +855,9 @@ Một mô hình thường dùng cho Spring Vault:
                   Business service / client
 ```
 
-Phương thức generic giúp **giảm lặp mã đọc và kiểm tra phản hồi**. Mỗi adapter chuyên môn vẫn cần chịu trách nhiệm về schema, quy ước tên, validate và cách xử lý không tìm thấy secret.
+Generic methods **reduce boilerplate for reading and response checking**. Each domain-specific adapter remains responsible for schema, naming conventions, validation, and missing-secret handling.
 
-Ví dụ:
+Example:
 
 ```java
 public final class ReportingConfigProvider {
@@ -878,7 +878,7 @@ public final class ReportingConfigProvider {
 }
 ```
 
-Đặt validation trong một lớp có thể kiểm thử riêng:
+Place validation in an independently testable class:
 
 ```java
 public final class ReportingSecretValidator {
@@ -888,65 +888,65 @@ public final class ReportingSecretValidator {
 
     public static void validate(ReportingSecret secret) {
         if (secret == null) {
-            throw new IllegalStateException("Thiếu reporting secret");
+            throw new IllegalStateException("Missing reporting secret");
         }
         if (secret.getUsername() == null
                 || secret.getUsername().isBlank()) {
             throw new IllegalStateException(
-                    "Reporting username không hợp lệ");
+                    "Invalid reporting username");
         }
         if (secret.getPassword() == null
                 || secret.getPassword().isBlank()) {
             throw new IllegalStateException(
-                    "Reporting password không hợp lệ");
+                    "Invalid reporting password");
         }
         if (secret.getPort() == null
                 || secret.getPort() < 1
                 || secret.getPort() > 65535) {
             throw new IllegalStateException(
-                    "Reporting port không hợp lệ");
+                    "Invalid reporting port");
         }
     }
 }
 ```
 
-Validator này bao phủ ba trường bắt buộc để minh họa. Trong mã sản xuất, nên xác thực thêm vùng và giới hạn truy vấn; sau đó chuyển sang một đối tượng cấu hình bất biến nếu các lớp nghiệp vụ cần hợp đồng ổn định. DTO chỉ là phương tiện ánh xạ, không phải nơi lưu thông tin xác thực vô thời hạn.
+This validator covers three required fields for illustration. In production code, also validate regions and query limits, then convert into an immutable configuration object if business layers need a stable contract. A DTO is only a mapping vehicle, not a permanent credential store.
 
-**Không biến helper generic thành một kho xử lý mọi engine.** KV, dynamic database credentials, Transit và PKI có các hợp đồng phản hồi khác nhau. Một `Class<T>` phù hợp với DTO dữ liệu nghiệp vụ KV không có nghĩa mọi endpoint đều trả payload cùng cấu trúc. Nếu dùng secrets có lease, cần cơ chế quản lý lease/token tương ứng, thay vì suy luận lifecycle từ generic type.
+**Do not turn a generic helper into a catch-all wrapper for every secrets engine.** KV, dynamic database credentials, Transit, and PKI have distinct response contracts. A `Class<T>` suited to KV business DTOs does not mean every endpoint returns payloads with the same structure. For leased secrets, apply appropriate lease/token management rather than inferring lifecycle from generic types.
 
-## 12. Xử lý lỗi khi đọc generic
+## 12. Error Handling During Generic Reads
 
-Lỗi nên được phân loại theo bước xảy ra:
+Errors should be categorized by the stage where they occur:
 
-1. **Truy cập Vault:** network, TLS, workload authentication, Vault policy hoặc lỗi server. Đây là vấn đề kết nối/quyền, không phải Java generic.
-2. **Không có dữ liệu:** kết quả `get(...)` hoặc `getData()` là `null`, cần quyết định secret có bắt buộc không.
-3. **Chuyển đổi JSON thất bại:** trường sai kiểu, tên field không khớp hoặc generic collection không thể ánh xạ.
-4. **Validation nghiệp vụ thất bại:** DTO đã được tạo nhưng thiếu trường, giá trị nằm ngoài giới hạn, list rỗng hoặc thiếu điều kiện liên trường.
+1. **Vault access:** network, TLS, workload authentication, Vault policy, or server errors. These are connectivity/authorization issues, not Java generics issues.
+2. **Missing data:** `get(...)` or `getData()` returns `null`; decide whether the secret is required.
+3. **JSON conversion failure:** mismatched field type, mismatched field name, or unmappable generic collection.
+4. **Business validation failure:** DTO was created, but fields are missing, out of bounds, collections are empty, or cross-field rules fail.
 
-Không gom tất cả lỗi thành `null` hoặc tạo DTO rỗng:
+Never collapse all errors into `null` or an empty DTO:
 
 ```java
-// Không áp dụng cách xử lý này:
+// Do not use this approach:
 // catch (Exception ignored) {
 //     return null;
 // }
 ```
 
-Đặc biệt, lỗi 403 do Vault policy không đồng nghĩa secret không tồn tại. Một generic reader nên để tầng gọi nhận biết lỗi truy cập riêng với lỗi dữ liệu; trong ứng dụng thực tế có thể chuẩn hóa bằng các loại exception theo miền nghiệp vụ, nhưng phải giữ được khả năng chẩn đoán mà không tiết lộ payload.
+In particular, a 403 error from Vault policy does not mean the secret does not exist. A generic reader should let callers distinguish access failures from missing-data failures; in real applications, translate them into domain-appropriate exceptions while preserving diagnostic context without leaking payloads.
 
-### 12.1. An toàn thông tin khi chẩn đoán
+### 12.1. Information Safety During Diagnostics
 
-- Không log `VaultResponse`, `VaultResponseSupport<T>`, DTO, `Map` hoặc `List` nếu có thể chứa mật khẩu, API key, token hay khóa riêng.
-- Cẩn thận với `record.toString()`, Lombok `@Data` và các phương thức serialize tự động: chúng có thể hiển thị toàn bộ thuộc tính.
-- Chỉ ghi tên trường, loại lỗi, kết quả thao tác và request ID của Vault khi chính sách giám sát cho phép; không gửi nội dung secret vào metric label, log, trace hay thông báo HTTP.
-- Exception từ JSON converter có thể chứa đường dẫn hoặc trích đoạn giá trị lỗi. Kiểm soát nơi ghi stack trace; ví dụ trên dùng thông báo khái quát để tránh lan truyền payload.
-- Nếu secret được rotate, một DTO được giữ trong bộ nhớ có thể trở nên lỗi thời. Generic reader không tự làm mới cache hoặc gia hạn token/lease.
+- Never log `VaultResponse`, `VaultResponseSupport<T>`, DTOs, `Map`s, or `List`s that could contain passwords, API keys, tokens, or private keys.
+- Watch out for `record.toString()`, Lombok `@Data`, and automatic serializers: they can expose every field.
+- Log only field names, error categories, operation outcomes, and Vault request IDs when monitoring policy permits; never send secret contents into metric labels, logs, traces, or HTTP responses.
+- Exceptions from JSON converters may include paths or snippets of bad values. Control where stack traces are written; the examples above use generalized messages to prevent payload propagation.
+- If a secret rotates, a DTO retained in memory becomes stale. A generic reader does not refresh caches or renew tokens/leases automatically.
 
-## 13. Kiểm thử generic reader và schema
+## 13. Testing Generic Readers and Schemas
 
-### 13.1. Unit test cho DTO/validation
+### 13.1. Unit Tests for DTOs and Validation
 
-Không cần Vault thật để kiểm tra các quy tắc miền giá trị. Các test dưới đây gọi trực tiếp `ReportingSecretValidator.validate(...)` đã định nghĩa trong mục 11, giúp kiểm tra cả trường hợp thành công lẫn thất bại:
+No live Vault instance is needed to verify domain rules. The tests below invoke `ReportingSecretValidator.validate(...)` defined in Section 11 directly, covering both valid and invalid cases:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -989,9 +989,9 @@ class ReportingSecretValidationTest {
 }
 ```
 
-Các ca này kiểm thử hành vi của validator thay vì lặp lại cùng biểu thức điều kiện trong test. Ví dụ chỉ dùng dữ liệu giả, không chứa secret production.
+These cases test validator behavior without duplicating the same conditional expressions inside the test. The examples use dummy data only, with no production secrets.
 
-### 13.2. Unit test chuyển generic collection với Jackson
+### 13.2. Unit Test for Converting Generic Collections with Jackson
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1023,40 +1023,40 @@ class RouteTypeReferenceTest {
 }
 ```
 
-Test này xác nhận Jackson có đủ kiểu phần tử từ `TypeReference`. Nó **không** khẳng định Spring Vault đang dùng chính `ObjectMapper` đó.
+This test confirms Jackson receives sufficient element type info from `TypeReference`. It does **not** verify that Spring Vault is using that exact `ObjectMapper`.
 
-### 13.3. Kiểm thử tích hợp với Vault
+### 13.3. Integration Testing with Vault
 
-Trong môi trường thử nghiệm có mount KV v2 và workload identity/policy giới hạn, hãy kiểm tra:
+In a test environment with a KV v2 mount and scoped workload identity/policy, verify:
 
-| Ca | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| `kv.get(path, ReportingSecret.class)` với các trường đúng | DTO có String, Integer, Boolean, List và nested object đúng |
-| `kv.get(path, RoutingSecret.class)` với list các route | Các phần tử có kiểu Route và dữ liệu đúng |
-| Thiếu `password` | Validation từ chối hoặc cơ chế mapping bắt buộc được cấu hình báo lỗi |
-| List `routes` có một phần tử sai kiểu | Converter hoặc validator báo lỗi; không bị bỏ qua |
-| Port ngoài phạm vi hoặc JSON number lớn | Validation/mapping từ chối mà không tràn số âm thầm |
-| JSON number được lưu dưới dạng chuỗi | Kết quả theo quy tắc coercion đã xác định, có kiểm thử rõ |
-| Path không tồn tại | Adapter xử lý phản hồi rỗng theo hợp đồng |
-| Token/workload không có quyền đọc | Trả lỗi truy cập, không coi là list/DTO rỗng |
-| KV v2 đọc trực tiếp bằng `vaultOperations.read(...)` | Thấy lớp bao `data`/`metadata`, khác với API KV mức cao |
+| `kv.get(path, ReportingSecret.class)` with valid fields | DTO contains accurate String, Integer, Boolean, List, and nested object values |
+| `kv.get(path, RoutingSecret.class)` with a list of routes | Elements have type `Route` and valid data |
+| Missing `password` | Validation rejects or strict required-field mapping raises an error |
+| `routes` list has one mistyped element | Converter or validator fails; never silently skipped |
+| Out-of-range port or large JSON number | Validation/mapping rejects without silent numeric overflow |
+| JSON number stored as a string | Outcome matches the defined coercion policy and is explicitly tested |
+| Nonexistent path | Adapter handles empty response per contract |
+| Token/workload lacks read permission | Returns an access error; never treated as an empty list/DTO |
+| Direct KV v2 read via `vaultOperations.read(...)` | Shows the `data`/`metadata` wrapper, distinct from the high-level KV API |
 
-Thực hiện kiểm thử với secret giả, không ghi credentials sản xuất vào fixture hoặc báo cáo CI. Nếu dùng JSON mapper được cấu hình riêng (đổi naming strategy hoặc strict coercion), cần kiểm thử **đúng client và mapper thực sự được Spring Vault sử dụng**.
+Run tests with dummy secrets, and never store production credentials in fixtures or CI reports. When using a custom-configured JSON mapper (custom naming strategy or strict coercion), test with the **exact client and mapper actually used by Spring Vault**.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1 — Viết reader generic
+### Exercise 1 — Writing a Generic Reader
 
-Tạo DTO `MailSecret` với `smtpHost`, `smtpPort` và `password`. Viết `TypedKvReader.readRequired(path, Class<T>)` đọc KV v2 từ mount thử nghiệm. Dùng cùng reader để đọc `MailSecret` và `ReportingSecret`. Kiểm tra:
+Create a `MailSecret` DTO with `smtpHost`, `smtpPort`, and `password`. Implement `TypedKvReader.readRequired(path, Class<T>)` reading KV v2 from a test mount. Use the same reader to load both `MailSecret` and `ReportingSecret`. Verify:
 
-1. `Class<T>` được truyền cho converter là kiểu nào?
-2. Vì sao compiler biết kết quả của hai lời gọi là hai DTO khác nhau?
-3. Reader có nên tự validate tất cả thuộc tính riêng của từng DTO không?
-4. Điều gì xảy ra nếu Vault từ chối đọc path?
+1. Which `Class<T>` instance is passed to the converter in each call?
+2. Why does the compiler know the two calls return two different DTO types?
+3. Should the reader itself validate every DTO-specific property?
+4. What happens if Vault denies access to the path?
 
-### Bài tập 2 — Tránh ép kiểu generic
+### Exercise 2 — Avoiding Generic Casts
 
-Secret chứa:
+A secret contains:
 
 ```json
 {
@@ -1067,11 +1067,11 @@ Secret chứa:
 }
 ```
 
-Tạo `TargetsSecret` với `List<Target> targets`, trong đó `Target` có `host` và `port`. Đọc bằng `kv.get("services/targets", TargetsSecret.class)`, sau đó kiểm tra port trong `1..65535`. Giải thích vì sao `List<Target>.class` không tồn tại và vì sao không nên ép `data.get("targets")` trực tiếp thành `List<Target>`.
+Create `TargetsSecret` with `List<Target> targets`, where `Target` has `host` and `port`. Read it with `kv.get("services/targets", TargetsSecret.class)`, then validate `port` is within `1..65535`. Explain why `List<Target>.class` does not exist and why you should not cast `data.get("targets")` directly to `List<Target>`.
 
-### Bài tập 3 — Generic lồng nhau
+### Exercise 3 — Nested Generics
 
-Một adapter có cấu trúc:
+An adapter expects the structure:
 
 ```json
 {
@@ -1082,29 +1082,29 @@ Một adapter có cấu trúc:
 }
 ```
 
-Hãy viết kiểu `Map<String, List<Target>>` và đề xuất hai cách ánh xạ: (a) một DTO chứa field generic đầy đủ, (b) đọc field từ `Map` rồi chuyển bằng Jackson `TypeReference<Map<String, List<Target>>>`. Nêu validation cần có và giải thích vì sao không thể truyền `Map<String, List<Target>>.class`.
+Write the type `Map<String, List<Target>>` and propose two mapping approaches: (a) a DTO containing the fully parameterized generic field, and (b) reading the field from a `Map` and converting with Jackson `TypeReference<Map<String, List<Target>>>`. Specify required validations and explain why you cannot pass `Map<String, List<Target>>.class`.
 
-### Bài tập 4 — Phân loại lỗi
+### Exercise 4 — Error Classification
 
-Một request đọc secret thất bại. Hãy xác định cách xử lý khi (a) response `null`, (b) JSON có trường `timeoutSeconds` là object, (c) workload bị 403, (d) token hợp lệ nhưng secret được rotate, client vẫn đang giữ bản cũ. Trường hợp nào cần sửa generic/mapping, trường hợp nào thuộc xác thực, policy hoặc vòng đời secrets?
+A secret read request fails. Determine how to handle (a) `null` response, (b) JSON with `timeoutSeconds` set to an object, (c) workload receiving 403, (d) valid token, but the secret rotated while the client still holds the old value. Which cases require fixing generics/mapping, and which belong to authentication, policy, or secret lifecycle?
 
-**Định hướng:** (a) dữ liệu không tồn tại; (b) lỗi schema/mapping; (c) quyền Vault; (d) chiến lược cập nhật dữ liệu và lifecycle. Không dùng một `catch (Exception)` chung để trả cấu hình mặc định cho cả bốn tình huống.
+**Guidance:** (a) missing data; (b) schema/mapping error; (c) Vault permissions; (d) data refresh and lifecycle strategy. Never use a single `catch (Exception)` to return default configuration for all four scenarios.
 
-## 15. Những điều cần ghi nhớ
+## 15. Key Takeaways
 
-- `VaultResponseSupport<T>` biểu diễn phần `data` có kiểu `T` trong phản hồi Vault; `VaultResponse` là biến thể `T = Map<String, Object>`.
-- `Class<T>` cung cấp kiểu cụ thể cho API đọc KV như `get(path, Dto.class)`. Nó hữu ích để viết reader generic nhưng không biểu diễn trực tiếp `List<Route>` hay generic nhiều cấp.
-- Java generic có **type erasure**; ép kiểu unchecked không xác minh các phần tử bên trong collection. Kiểm tra `List<?>`, `Map<?, ?>` hoặc dùng converter có type token phù hợp.
-- Khi schema ổn định, đặt `List<Route>`/`Map<String, Integer>` bên trong một DTO gốc cụ thể là cách đơn giản và dễ kiểm thử.
-- `TypeReference` và `JavaType` của Jackson dùng để bảo toàn thông tin generic **trong chuyển đổi JSON cục bộ**; không mặc định rằng phương thức KV `get(path, Class<T>)` nhận các tham số đó.
-- Dù mapping có kiểu thành công, vẫn phải validate null, trường thiếu, số ngoài phạm vi, kiểu JSON và ràng buộc liên trường.
-- Đọc generic không thay thế Vault policy, workload authentication, quản lý token/lease, rotation, Transit hay PKI; tuyệt đối không log DTO hoặc payload chứa secrets.
+- `VaultResponseSupport<T>` represents a Vault response with a `data` payload of type `T`; `VaultResponse` is the `T = Map<String, Object>` variant.
+- `Class<T>` provides a concrete runtime type to KV read APIs such as `get(path, Dto.class)`. It is useful for writing generic readers, but cannot directly express `List<Route>` or multi-level generics.
+- Java generics undergo **type erasure**; unchecked casts do not validate elements inside collections. Check `List<?>`, `Map<?, ?>`, or use a converter with a proper type token.
+- When schemas are stable, placing `List<Route>`/`Map<String, Integer>` inside a concrete root DTO is simple and easy to test.
+- Jackson's `TypeReference` and `JavaType` preserve generic type info **during local JSON conversion**; do not assume KV's `get(path, Class<T>)` accepts those parameters.
+- Even when typed mapping succeeds, still validate nulls, missing fields, out-of-range numbers, JSON types, and cross-field constraints.
+- Generic reading does not replace Vault policies, workload authentication, token/lease management, rotation, Transit, or PKI; never log DTOs or payloads containing secrets.
 
-## Tài liệu đối chiếu
+## References
 
-- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): phản hồi có dữ liệu generic và các accessor.
-- [Spring Vault — `VaultResponse` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponse.html): kiểu phản hồi dùng `Map<String, Object>`.
-- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): phương thức đọc KV với `Class<T>`.
-- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): khác biệt KV v1/KV v2 và API dữ liệu có phiên bản.
-- [Jackson Databind — `TypeReference` và `JavaType`](https://github.com/FasterXML/jackson-databind): chuyển đổi collection và generic nhiều cấp.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): cấu trúc JSON của secret và metadata phiên bản.
+- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): response with generic data payload and accessors.
+- [Spring Vault — `VaultResponse` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponse.html): response type using `Map<String, Object>`.
+- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): KV read methods accepting `Class<T>`.
+- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): differences between KV v1/KV v2 and versioned data APIs.
+- [Jackson Databind — `TypeReference` and `JavaType`](https://github.com/FasterXML/jackson-databind): converting collections and multi-level generics.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): secret JSON structure and version metadata.

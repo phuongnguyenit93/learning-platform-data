@@ -1,82 +1,82 @@
-# Khác biệt giữa broker độc lập và broker nhúng trong ứng dụng
+# Differences Between a Standalone Broker and an Embedded Broker in an Application
 
-> **Chương:** Kiến trúc broker  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache ActiveMQ Artemis trong hệ thống Java giao tiếp bất đồng bộ bằng queue, topic và JMS/Jakarta Messaging.
+> **Chapter:** Broker Architecture  
+> **Scope:** Apache ActiveMQ Classic and Apache ActiveMQ Artemis in Java systems communicating asynchronously with queues, topics, and JMS/Jakarta Messaging.
 
-## 1. Hai mô hình triển khai cùng một vai trò broker
+## 1. Two Deployment Models for the Same Broker Role
 
-Một **message broker** nhận thông điệp từ producer, lưu trữ/định tuyến theo queue hoặc topic, rồi phân phối cho consumer. ActiveMQ Classic và ActiveMQ Artemis đều có thể hoạt động như một dịch vụ riêng hoặc được khởi tạo từ chính chương trình Java.
+A **message broker** receives messages from producers, stores/routes them via queues or topics, and dispatches them to consumers. Both ActiveMQ Classic and ActiveMQ Artemis can run as a separate service or be started directly from within a Java program.
 
-Điểm phân biệt cốt lõi là **broker chạy ở đâu và do ai quản lý vòng đời**:
+The core distinction is **where the broker runs and who manages its lifecycle**:
 
-- **Broker độc lập (standalone/external broker):** chạy bằng **tiến trình/JVM riêng** — trên máy chủ, VM, container hoặc nền tảng orchestration. Ứng dụng kết nối đến endpoint của broker qua giao thức mạng được hỗ trợ. Broker có thể sống lâu hơn một lần triển khai hoặc một lần khởi động lại ứng dụng.
-- **Broker nhúng (embedded/in-process broker):** chạy **trong cùng JVM** với ứng dụng; ứng dụng tạo, cấu hình, khởi động và dừng broker thông qua API hoặc cơ chế tích hợp framework. Broker chia sẻ tài nguyên và ranh giới lỗi của tiến trình ứng dụng.
+- **Standalone/external broker:** runs in its **own process/JVM**—on a server, VM, container, or orchestration platform. Applications connect to the broker endpoint over a supported network protocol. The broker can outlive individual deployments or application restarts.
+- **Embedded/in-process broker:** runs **in the same JVM** as the application; the application creates, configures, starts, and stops the broker via APIs or framework integration. The broker shares the application process's resources and failure domain.
 
-Ví dụ: dịch vụ `OrderService` đẩy `OrderCreated` vào queue `orders.created`; dịch vụ `BillingService` tiêu thụ message để phát hành hóa đơn. Nếu hai dịch vụ là hai tiến trình độc lập, chúng thường kết nối đến **một broker chung**. Nếu mỗi dịch vụ tự tạo broker nhúng riêng, chúng có **hai queue độc lập**, dù cùng đặt tên `orders.created`.
+Example: `OrderService` pushes `OrderCreated` to queue `orders.created`; `BillingService` consumes the message to issue an invoice. If the two services are separate processes, they typically connect to **one shared broker**. If each service embeds its own broker, they have **two independent queues**, even if both are named `orders.created`.
 
-### Sơ đồ so sánh
+### Comparison Diagram
 
 ```mermaid
 flowchart TB
-    subgraph E["Broker nhúng — một JVM"]
+    subgraph E["Embedded broker — single JVM"]
         direction LR
-        EA["OrderService"] <-->|"in-VM hoặc TCP nội bộ"| EB["Embedded ActiveMQ"]
+        EA["OrderService"] <-->|"in-VM or local TCP"| EB["Embedded ActiveMQ"]
     end
-    subgraph S["Broker độc lập — các tiến trình riêng"]
+    subgraph S["Standalone broker — separate processes"]
         direction LR
-        SA["OrderService JVM"] -->|"TCP / giao thức broker"| SB["ActiveMQ Broker JVM"]
-        SC["BillingService JVM"] <-->|"TCP / giao thức broker"| SB
+        SA["OrderService JVM"] -->|"TCP / broker protocol"| SB["ActiveMQ Broker JVM"]
+        SC["BillingService JVM"] <-->|"TCP / broker protocol"| SB
     end
 ```
 
-**Độc lập không có nghĩa là ở máy vật lý khác:** broker vẫn là standalone nếu chạy ở một container hoặc JVM riêng trên cùng host với ứng dụng. **Nhúng không có nghĩa chỉ chạy trong bộ nhớ:** embedded broker vẫn có thể bật persistence, journal và kết nối TCP. Hai khái niệm này mô tả **ranh giới triển khai**, không trực tiếp mô tả độ bền của dữ liệu.
+**Standalone does not mean on a different physical machine:** a broker is still standalone if it runs in a separate container or JVM on the same host as the application. **Embedded does not mean memory-only:** an embedded broker can still enable persistence, a journal, and TCP connections. These two concepts describe **deployment boundaries**, not data durability directly.
 
-## 2. So sánh kiến trúc và vận hành
+## 2. Architectural and Operational Comparison
 
-| Tiêu chí | Broker độc lập | Broker nhúng |
+| Criterion | Standalone broker | Embedded broker |
 | --- | --- | --- |
-| **Tiến trình** | Có JVM/process riêng | Chung JVM với ứng dụng |
-| **Vòng đời** | Được start/stop/upgrade độc lập | Thường start/stop cùng ứng dụng |
-| **Ranh giới lỗi** | Ứng dụng crash không trực tiếp làm broker crash | Ứng dụng hoặc JVM crash thì broker nhúng cũng dừng |
-| **Tài nguyên** | Heap, GC, thread, CPU và giới hạn riêng | Cạnh tranh tài nguyên với logic nghiệp vụ |
-| **Kết nối** | Thường dùng TCP và giao thức broker hỗ trợ | Có thể dùng in-VM; cũng có thể mở TCP |
-| **Dùng chung** | Nhiều ứng dụng kết nối cùng broker/cluster | Mặc định mỗi JVM có broker và destination riêng |
-| **Mở rộng ứng dụng** | Có thể scale app mà giữ broker chung | Thêm replica app có thể tạo thêm broker độc lập |
-| **Persistence** | Có thể dùng journal/disk/replication | Cũng có thể dùng journal/disk nếu cấu hình |
-| **Độ sẵn sàng cao (HA)** | Dễ tổ chức một tầng broker riêng, nhưng **phải cấu hình HA** | Phụ thuộc vòng đời app; HA phức tạp khi app scale |
-| **Triển khai/cập nhật** | Cần quản lý service, cấu hình và endpoint riêng | Gói broker vào ứng dụng, ít thành phần chạy riêng |
-| **Bảo mật** | Cần kiểm soát listener, TLS, auth và quyền JMS qua mạng | In-VM hạn chế bề mặt mạng; mở TCP vẫn cần bảo mật |
-| **Quan sát/vận hành** | Có thể đo queue, consumer, DLQ, journal tập trung | Broker metrics và log trộn trong tiến trình app |
-| **Độ trễ** | Có chi phí kết nối mạng | In-VM có thể giảm chi phí network, nhưng cạnh tranh CPU/GC |
-| **Tình huống điển hình** | Nhiều service, tải production, broker được quản trị tập trung | Test, demo, công cụ desktop hoặc ứng dụng độc lập một JVM |
+| **Process** | Separate JVM/process | Shares JVM with the application |
+| **Lifecycle** | Started/stopped/upgraded independently | Usually starts/stops with the application |
+| **Failure boundary** | Application crash does not directly crash the broker | Application or JVM crash also stops the embedded broker |
+| **Resources** | Dedicated heap, GC, threads, CPU, and limits | Competes for resources with business logic |
+| **Connectivity** | Typically uses TCP and supported broker protocols | Can use in-VM; can also expose TCP |
+| **Sharing** | Multiple applications connect to the same broker/cluster | By default, each JVM has its own broker and destinations |
+| **Application scaling** | Apps can scale while keeping a shared broker | Adding app replicas can create separate brokers |
+| **Persistence** | Can use journal/disk/replication | Can also use journal/disk if configured |
+| **High availability (HA)** | Easier to organize a dedicated broker tier, though **HA must still be configured** | Tied to app lifecycle; HA is complex as app scales |
+| **Deployment/upgrades** | Requires managing a separate service, config, and endpoint | Packaged inside the app; fewer separate running services |
+| **Security** | Must secure listeners, TLS, auth, and JMS permissions over the network | In-VM narrows network surface; exposing TCP still requires security |
+| **Observability/operations** | Centralized measurement of queues, consumers, DLQs, journals | Broker metrics and logs mixed inside app process |
+| **Latency** | Incurs network connection overhead | In-VM can cut network cost, though it competes for CPU/GC |
+| **Typical use cases** | Multiple services, production workloads, centrally managed broker | Tests, demos, desktop tools, or single-JVM standalone apps |
 
-**Không có mô hình nào tự đảm bảo “không mất message”.** Với cả hai, độ bền còn phụ thuộc delivery mode, thời điểm acknowledgment/commit, journal, disk, cấu hình đồng bộ dữ liệu, replication/failover và xử lý message trùng lặp.
+**Neither model automatically guarantees “zero message loss.”** For both, durability depends on delivery mode, acknowledgment/commit timing, journal, disk, data sync settings, replication/failover, and duplicate handling.
 
-### Ba nhầm lẫn cần tránh
+### Three Misconceptions to Avoid
 
-1. **Embedded ≠ in-memory.** `persistent=false` là lựa chọn cấu hình, không phải đặc tính bắt buộc của broker nhúng.
-2. **Standalone ≠ highly available.** Một broker riêng lẻ vẫn là điểm lỗi đơn (single point of failure) nếu không có kế hoạch khôi phục hoặc HA.
-3. **Cùng tên queue ≠ cùng queue.** `orders.created` trong broker A và `orders.created` trong broker B là hai đích độc lập nếu không cấu hình liên kết/cluster/federation tương ứng.
+1. **Embedded ≠ in-memory.** `persistent=false` is a configuration choice, not an inherent property of an embedded broker.
+2. **Standalone ≠ highly available.** A single standalone broker is still a single point of failure without a recovery or HA plan.
+3. **Same queue name ≠ same queue.** `orders.created` on broker A and `orders.created` on broker B are two independent destinations unless linking/clustering/federation is configured.
 
-## 3. Khi queue, topic và routing đi qua hai mô hình
+## 3. How Queues, Topics, and Routing Behave Across Both Models
 
-### 3.1. Một broker chung: nhiều service cùng truy cập một destination
+### 3.1. One Shared Broker: Multiple Services Accessing One Destination
 
-Giả sử có ba replica `OrderWorker` cùng đọc queue `orders.created` ở **một broker độc lập**:
+Suppose three `OrderWorker` replicas read queue `orders.created` on **one standalone broker**:
 
 ```mermaid
 flowchart LR
-    P["Order API"] --> Q[("Broker chung\nQueue: orders.created")]
+    P["Order API"] --> Q[("Shared broker\nQueue: orders.created")]
     Q --> W1["Worker #1"]
     Q --> W2["Worker #2"]
     Q --> W3["Worker #3"]
 ```
 
-Queue có mô hình competing consumers: mỗi message được giao cho **một consumer tại một thời điểm** theo chính sách dispatch. Nếu xử lý thất bại trước khi commit/ack thành công, message có thể được gửi lại, nên handler phải idempotent. Scale worker không tự tạo thêm queue độc lập vì các worker vẫn trỏ về cùng broker/destination.
+Queues follow the competing consumers model: each message is delivered to **one consumer at a time** per dispatch policy. If processing fails before commit/ack succeeds, the message can be redelivered, so handlers must be idempotent. Scaling workers does not create extra independent queues because workers still point to the same broker/destination.
 
-Với **topic**, broker phát message đến các subscription theo chính sách publish/subscribe. Durable subscription, backlog và routing cần được hiểu trong phạm vi broker/cluster đang cấu hình.
+For **topics**, the broker delivers messages to subscriptions per publish/subscribe policies. Durable subscriptions, backlogs, and routing must be understood within the configured broker/cluster scope.
 
-### 3.2. Mỗi replica tự nhúng broker: destination bị chia tách
+### 3.2. Each Replica Embeds a Broker: Destinations Split Apart
 
 ```mermaid
 flowchart TB
@@ -87,20 +87,20 @@ flowchart TB
     B --> QB[("Broker B\norders.created")]
 ```
 
-Nếu không có federation/cluster/network connector được thiết lập rõ ràng:
+Without explicitly configured federation/clustering/network connectors:
 
-- Producer gắn với replica A gửi vào broker A; consumer chỉ kết nối broker B **không nhìn thấy** message đó.
-- Message backlog, DLQ, durable subscription và metric queue của hai broker khác nhau.
-- Rolling restart hoặc autoscaling khiến số broker và nơi đặt message biến động theo số replica.
-- Việc hai broker cùng sử dụng tên queue **không tạo ra một hàng đợi dùng chung**.
+- A producer attached to replica A sends to broker A; a consumer connected only to broker B **cannot see** that message.
+- Message backlogs, DLQs, durable subscriptions, and queue metrics differ between the two brokers.
+- Rolling restarts or autoscaling cause the number of brokers and message placement to fluctuate with replica count.
+- Having two brokers use the same queue name **does not create one shared queue**.
 
-ActiveMQ Classic hỗ trợ những cơ chế kết nối mạng giữa broker (network of brokers), còn Artemis hỗ trợ clustering/federation theo tính năng và phiên bản. Nhưng đây là **cấu hình hệ thống phân tán bổ sung**, không phát sinh chỉ vì gọi hàm khởi tạo embedded broker. Bài này tập trung vào lựa chọn mô hình triển khai, không đi sâu thuật toán routing của các topology đó.
+ActiveMQ Classic supports inter-broker networking (network of brokers), and Artemis supports clustering/federation depending on features and versions. However, this is **additional distributed-system configuration**, not something that happens automatically by instantiating an embedded broker. This lesson focuses on choosing the deployment model rather than deep routing algorithms for those topologies.
 
-## 4. Ví dụ thực hành với ActiveMQ Classic
+## 4. Practical Examples With ActiveMQ Classic
 
-Để minh họa vòng đời, ví dụ sử dụng **ActiveMQ Classic 5.x** và JMS truyền thống. Version trong POM là ví dụ cho một dòng 5.x; khi dùng dự án thật, hãy đồng bộ phiên bản broker/client qua dependency management và kiểm tra JDK được hỗ trợ.
+To illustrate the lifecycle, the examples use **ActiveMQ Classic 5.x** and traditional JMS. The POM version is an example for a 5.x line; in real projects, align broker/client versions via dependency management and check supported JDKs.
 
-### 4.1. Nhúng broker vào chính JVM
+### 4.1. Embedding a Broker Inside the Same JVM
 
 Maven dependencies:
 
@@ -119,7 +119,7 @@ Maven dependencies:
 </dependencies>
 ```
 
-Ví dụ Java khởi tạo broker bằng `BrokerService`, rồi producer và consumer cùng kết nối qua transport **`vm://`** trong một JVM:
+Java example starting a broker with `BrokerService`, then having a producer and consumer connect over the **`vm://`** transport inside one JVM:
 
 ```java
 import javax.jms.Connection;
@@ -137,11 +137,11 @@ public class EmbeddedClassicDemo {
     public static void main(String[] args) throws Exception {
         BrokerService broker = new BrokerService();
         broker.setBrokerName("orders-local");
-        broker.setPersistent(false); // Chỉ dùng dữ liệu tạm trong demo
-        broker.setUseJmx(false);     // Giảm thành phần quản trị trong demo
+        broker.setPersistent(false); // Temporary in-memory data for demo only
+        broker.setUseJmx(false);     // Minimize management overhead in demo
 
         broker.start();
-        broker.waitUntilStarted();   // Đảm bảo broker sẵn sàng trước client
+        broker.waitUntilStarted();   // Ensure broker is ready before client
 
         try {
             ActiveMQConnectionFactory factory =
@@ -178,18 +178,18 @@ public class EmbeddedClassicDemo {
 }
 ```
 
-Điểm cần quan sát:
+Key observations:
 
-- `broker.start()` và `broker.stop()` nằm **trong vòng đời của ứng dụng**, không cần chạy service ActiveMQ riêng.
-- URL `vm://orders-local?create=false` dùng Classic **VM transport** để kết nối tới broker đã khởi tạo trong **cùng JVM**; `create=false` tránh việc client tự tạo broker khác nếu đặt sai tên.
-- `broker.setPersistent(false)` cố ý làm demo đơn giản: backlog trong broker này **không bền vững qua restart**. Trong hệ thống thực tế, có thể bật persistence và cấu hình storage riêng, song điều đó không tách broker khỏi tiến trình ứng dụng.
-- `Session.AUTO_ACKNOWLEDGE` làm ví dụ ngắn gọn; ứng dụng production cần cân nhắc transaction, acknowledgment, redelivery và DLQ theo yêu cầu độ tin cậy.
+- `broker.start()` and `broker.stop()` live **inside the application lifecycle**, needing no separate ActiveMQ service.
+- URL `vm://orders-local?create=false` uses Classic **VM transport** to connect to the broker started in the **same JVM**; `create=false` prevents the client from auto-creating another broker on a typo.
+- `broker.setPersistent(false)` intentionally keeps the demo simple: the backlog in this broker **does not survive restarts**. In real systems, persistence and separate storage can be enabled, though that still does not separate the broker from the app process.
+- `Session.AUTO_ACKNOWLEDGE` keeps the example brief; production apps should evaluate transactions, acknowledgments, redelivery, and DLQs based on reliability needs.
 
-**Quan trọng:** đoạn demo là API Classic 5.x và client `javax.jms`. Không ghép client Jakarta chuyển tiếp `activemq-client-jakarta` của Classic 5.x với embedded broker Classic 5.x trong cùng JVM; client đó được thiết kế cho remote broker. Khi chuyển sang Classic 6.x, phải kiểm tra lại namespace JMS và artifact theo phiên bản, không sao chép nguyên POM minh họa.
+**Important:** this demo uses Classic 5.x APIs and the `javax.jms` client. Do not pair Classic 5.x's transitional Jakarta client `activemq-client-jakarta` with an embedded Classic 5.x broker in the same JVM; that client is intended for remote brokers. When moving to Classic 6.x, re-verify JMS namespaces and artifacts by version rather than copying the illustrative POM as-is.
 
-### 4.2. Cùng ứng dụng, nhưng broker chạy độc lập
+### 4.2. Same Application, With a Standalone Broker
 
-Với mô hình external, broker Classic được khởi động/quản lý bởi một tiến trình riêng, chẳng hạn dịch vụ ActiveMQ đã cài trong hạ tầng. Ứng dụng **không tạo `BrokerService`** nữa, mà chỉ tạo kết nối tới endpoint được cấu hình:
+In the external model, the Classic broker is started/managed by a separate process, such as an ActiveMQ service deployed in infrastructure. The application **no longer creates `BrokerService`**; it simply connects to the configured endpoint:
 
 ```java
 import javax.jms.Connection;
@@ -209,7 +209,7 @@ public class ExternalClassicConnection {
         try {
             connection.start();
             System.out.println("Connected to external broker");
-            // Khởi tạo JMS session/producer/consumer tại đây.
+            // Create JMS sessions/producers/consumers here.
         } finally {
             connection.close();
         }
@@ -217,23 +217,23 @@ public class ExternalClassicConnection {
 }
 ```
 
-Ví dụ cấu hình bên ngoài ứng dụng:
+Example external configuration:
 
 ```text
 BROKER_URL=tcp://broker.internal:61616
 ```
 
-Khác biệt kiến trúc nằm ở chỗ ứng dụng chỉ giữ **client connection**. Nếu `OrderService` restart hoặc redeploy, broker có thể tiếp tục chạy, giữ queue và xử lý message từ các ứng dụng khác. Nhưng khả năng giữ message sau sự cố broker vẫn phụ thuộc persistence/HA đã cấu hình; ứng dụng cũng phải có chiến lược reconnect, timeout và readiness.
+The architectural difference is that the application only holds a **client connection**. If `OrderService` restarts or redeploys, the broker can keep running, retain queues, and serve other apps. However, retaining messages across broker failures still depends on configured persistence/HA, and the application must still handle reconnection, timeouts, and readiness.
 
-Địa chỉ `broker.internal:61616` chỉ là placeholder minh họa. Trong triển khai thật, cần cấu hình host, listener, giao thức, xác thực, TLS, ACL và network policy theo môi trường.
+`broker.internal:61616` is purely an illustrative placeholder. Real deployments must configure hosts, listeners, protocols, authentication, TLS, ACLs, and network policies per environment.
 
-## 5. ActiveMQ Artemis: hai cách triển khai tương tự
+## 5. ActiveMQ Artemis: Two Similar Deployment Options
 
-Artemis cũng hỗ trợ broker trong một Java process hoặc broker chạy riêng. Điều thay đổi chủ yếu là **API khởi tạo server và cấu hình acceptor**, không phải khái niệm ranh giới tiến trình.
+Artemis likewise supports running inside a Java process or as a separate broker service. What changes primarily is the **server startup API and acceptor configuration**, not the concept of process boundaries.
 
-### 5.1. Nhúng Artemis bằng `EmbeddedActiveMQ`
+### 5.1. Embedding Artemis With `EmbeddedActiveMQ`
 
-Ví dụ sau minh họa **server embedded** của Artemis với cấu hình tạm thời. Cần dependency phù hợp cho module `artemis-server` và client Artemis đồng bộ phiên bản; từ Artemis 2.50.0, Maven groupId chính là `org.apache.artemis`.
+The following illustrates an **embedded server** in Artemis with temporary settings. You need compatible dependencies for `artemis-server` and the Artemis client aligned by version; starting with Artemis 2.50.0, the primary Maven groupId is `org.apache.artemis`.
 
 ```java
 import org.apache.activemq.artemis.core.config.Configuration;
@@ -243,8 +243,8 @@ import org.apache.activemq.artemis.core.server.embedded.EmbeddedActiveMQ;
 public class EmbeddedArtemisDemo {
     public static void main(String[] args) throws Exception {
         Configuration config = new ConfigurationImpl();
-        config.setPersistenceEnabled(false); // Chỉ dùng cho demo/test
-        config.setSecurityEnabled(false);    // Không dùng để mở broker ra mạng
+        config.setPersistenceEnabled(false); // For demo/test only
+        config.setSecurityEnabled(false);    // Never use when exposing over network
         config.addAcceptorConfiguration("in-vm", "vm://0");
 
         EmbeddedActiveMQ server = new EmbeddedActiveMQ();
@@ -252,9 +252,9 @@ public class EmbeddedArtemisDemo {
         server.start();
 
         try {
-            // Code trong cùng JVM có thể dùng client Artemis
-            // với transport in-VM tương thích, ví dụ "vm://0".
-            // Chạy producer/consumer tại đây.
+            // Code in the same JVM can use an Artemis client
+            // with a compatible in-VM transport, e.g. "vm://0".
+            // Run producer/consumer here.
             System.out.println("Embedded Artemis started");
         } finally {
             server.stop();
@@ -263,48 +263,48 @@ public class EmbeddedArtemisDemo {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `EmbeddedActiveMQ` quản lý broker **trong process Java hiện tại**.
-- `vm://0` là địa chỉ **in-VM transport** của Artemis cho ví dụ một broker nội bộ; không phải địa chỉ TCP cho dịch vụ khác JVM.
-- `setPersistenceEnabled(false)` và `setSecurityEnabled(false)` chỉ giúp demo ngắn. Với embedded broker mở TCP hoặc xử lý dữ liệu quan trọng, phải cấu hình persistence, user/role và bảo vệ listener đúng yêu cầu.
-- Nếu cần kết nối từ tiến trình khác, embedded Artemis vẫn **có thể** cấu hình TCP acceptor; điều này không biến nó thành standalone, vì broker vẫn chết cùng JVM ứng dụng.
+- `EmbeddedActiveMQ` manages the broker **inside the current Java process**.
+- `vm://0` is Artemis's **in-VM transport** address for an internal broker example; it is not a TCP endpoint for another JVM.
+- `setPersistenceEnabled(false)` and `setSecurityEnabled(false)` only keep the demo brief. When an embedded broker exposes TCP or handles critical data, configure persistence, users/roles, and listener protection properly.
+- If other processes need to connect, embedded Artemis **can** configure a TCP acceptor; this does not turn it into a standalone broker, because the broker still dies with the application JVM.
 
-Module `artemis-server` chứa phần broker. Module client, chẳng hạn `artemis-jms-client` hoặc `artemis-jakarta-client`, phục vụ bên **producer/consumer**; chọn loại client theo thế hệ JMS của ứng dụng. Không nên nhầm client library với một dịch vụ broker độc lập.
+The `artemis-server` module provides the broker. Client modules such as `artemis-jms-client` or `artemis-jakarta-client` serve the **producer/consumer** side; pick the client matching your application's JMS generation. Never confuse a client library with a standalone broker service.
 
-### 5.2. Chạy Artemis thành service riêng
+### 5.2. Running Artemis as a Separate Service
 
-Đường triển khai phổ biến là tạo **broker instance**, quản lý instance bằng process/container/service manager, rồi cho client kết nối đến một TCP acceptor thích hợp. Ví dụ hai thành phần có thể nằm trong hai container:
+The standard deployment path creates a **broker instance**, manages it via a process/container/service manager, and points clients to an appropriate TCP acceptor. For example, the two components can run in separate containers:
 
 ```text
 orders-app (Java)
   |
   | tcp://artemis-broker:61616
   v
-artemis-broker (JVM riêng)
+artemis-broker (separate JVM)
   |-- address/queue/topic routing
   |-- journal / paging / DLQ settings
   |-- security settings
   |-- monitoring / metrics
 ```
 
-Ứng dụng chỉ cần provider client, broker URL và credential/quyền phù hợp. Broker độc lập cần dữ liệu trên volume bền vững nếu muốn giữ journal qua việc thay container; chỉ dựa vào filesystem tạm của container sẽ không đáp ứng yêu cầu khôi phục.
+The application only needs the provider client, broker URL, and valid credentials/permissions. A standalone broker needs durable volume storage to preserve its journal across container replacements; relying on ephemeral container storage will not satisfy recovery requirements.
 
-Việc cấu hình queue, address, routing type (`anycast` cho competing consumers, `multicast` cho publish/subscribe theo mô hình Artemis), persistence, paging và DLQ thuộc về cấu hình của **broker instance**, tách khỏi quá trình build và deploy service Java.
+Configuring queues, addresses, routing types (`anycast` for competing consumers, `multicast` for publish/subscribe in Artemis's model), persistence, paging, and DLQs belongs to the **broker instance** configuration, separate from building and deploying the Java service.
 
-## 6. Vòng đời và ranh giới lỗi: điểm quyết định khi đưa vào production
+## 6. Lifecycle and Failure Boundaries: Decision Points for Production
 
-### 6.1. Startup và shutdown
+### 6.1. Startup and Shutdown
 
-| Giai đoạn | Embedded | Standalone |
+| Phase | Embedded | Standalone |
 | --- | --- | --- |
-| **Khởi động** | Khởi động broker, đợi sẵn sàng, rồi mở producer/consumer | Broker được vận hành riêng; app kết nối/retry khi broker sẵn sàng |
-| **Readiness** | App không nên báo ready nếu broker nhúng hoặc listener chưa sẵn sàng | App kiểm tra kết nối; broker có health check riêng |
-| **Shutdown** | Ngừng nhận việc mới, drain/commit hoặc rollback, đóng client, rồi stop broker | App drain/đóng client; broker không nhất thiết dừng |
-| **Nâng cấp** | Thay app thường kéo theo restart broker | Có thể deploy app và upgrade broker theo lịch riêng |
-| **Crash** | Crash JVM đồng thời mất app + broker | App crash không trực tiếp tắt broker, nhưng kết nối bị ngắt |
+| **Startup** | Start broker, wait until ready, then open producer/consumer | Broker is operated separately; app connects/retries when broker is ready |
+| **Readiness** | App should not report ready while embedded broker or listeners are unready | App checks connectivity; broker has its own health check |
+| **Shutdown** | Stop accepting new work, drain/commit or roll back, close clients, then stop broker | App drains/closes clients; broker does not need to stop |
+| **Upgrades** | Updating the app typically restarts the broker | App deployments and broker upgrades can follow separate schedules |
+| **Crash** | JVM crash loses both app and broker | App crash does not shut down broker directly, though connections drop |
 
-Với embedded, thứ tự khởi động là phần của ứng dụng:
+For embedded brokers, startup order is part of the application:
 
 ```text
 Start JVM
@@ -322,142 +322,142 @@ Shutdown:
   -> Exit JVM
 ```
 
-Nếu xử lý message chưa commit khi JVM bị kill, message có thể được giao lại **nếu trạng thái và dữ liệu còn tồn tại sau khi broker khôi phục**; với broker chỉ dùng memory và process chết, không thể giả định message vẫn còn. Đây là lý do cần phân biệt *acknowledgment/transaction* với *durability*.
+If message processing has not committed when the JVM is killed, the message can be redelivered **if state and data remain after broker recovery**; for an in-memory-only broker whose process died, you cannot assume messages survive. This is why *acknowledgment/transactions* must be distinguished from *durability*.
 
-### 6.2. Cùng JVM nghĩa là cùng failure domain
+### 6.2. Same JVM Means Same Failure Domain
 
-Ví dụ ứng dụng tạo bộ nhớ quá lớn, bị `OutOfMemoryError` hoặc JVM bị hệ điều hành kill. Với embedded, broker cũng biến mất cùng tiến trình: các service khác đang kết nối có thể mất điểm nhận message, mọi queue trong memory biến mất và journal chỉ tồn tại nếu đã cấu hình bền vững trên storage giữ lại qua restart.
+Suppose the application allocates too much memory, hits `OutOfMemoryError`, or gets killed by the OS. With an embedded broker, the broker disappears with the process: other connected services can lose their messaging endpoint, all in-memory queues vanish, and the journal only survives if durably configured on persistent storage across restarts.
 
-Với standalone, lỗi đó chỉ làm ứng dụng client bị ngắt. Broker vẫn chạy, có thể giữ backlog cho ứng dụng khác xử lý. Tuy vậy, backlog tăng quá giới hạn disk/memory vẫn là rủi ro: cần policy paging/flow control, quota và giám sát.
+With standalone, that failure merely disconnects the client app. The broker keeps running and holding backlogs for other apps. Still, unbounded backlog growth remains a disk/memory risk: paging/flow-control policies, quotas, and monitoring are required.
 
-### 6.3. Persistence không phụ thuộc vào vị trí broker
+### 6.3. Persistence Does Not Depend on Broker Placement
 
-Cần phân biệt hai biến độc lập:
+Distinguish two independent variables:
 
-| Kiểu triển khai | Persistence tắt | Persistence bật |
+| Deployment style | Persistence disabled | Persistence enabled |
 | --- | --- | --- |
-| Embedded | Nhanh cho test, dữ liệu queue có thể mất khi JVM dừng | Có thể có journal trên disk, nhưng cùng vòng đời JVM |
-| Standalone | Dùng cho môi trường tạm nếu chấp nhận mất dữ liệu | Có journal bền vững, cần storage và backup phù hợp |
+| Embedded | Fast for tests; queue data may be lost when JVM stops | Can have an on-disk journal, but shares JVM lifecycle |
+| Standalone | Used for ephemeral environments if data loss is acceptable | Has durable journal; needs proper storage and backups |
 
-Một persistent message chỉ được bảo toàn theo bảo đảm cụ thể của broker/journal/configuration. Không nên tuyên bố “gửi PERSISTENT là an toàn tuyệt đối”; cần xét transaction commit, fsync, replication, filesystem, disk failure và chính sách failover.
+A persistent message is only preserved according to the specific guarantees of the broker/journal/configuration. Do not claim “sending PERSISTENT is 100% safe”; evaluate transaction commits, fsync, replication, filesystem, disk failures, and failover policies.
 
-## 7. Scale ứng dụng, HA và khi nào cần broker riêng
+## 7. Application Scaling, HA, and When a Dedicated Broker Is Needed
 
-### Trường hợp A — bài test tích hợp hoặc demo trên máy phát triển
+### Case A — Integration Tests or Local Developer Demos
 
-Một test dùng broker embedded tạo queue, gửi message, assert kết quả, rồi dừng broker. Mô hình này nhanh, ít phụ thuộc hạ tầng và dễ tạo dữ liệu kiểm thử tạm.
+A test uses an embedded broker to create a queue, send messages, assert outcomes, and stop the broker. This is fast, has low infrastructure overhead, and makes temporary test data easy to manage.
 
-Nhược điểm: test in-VM không tái hiện toàn bộ TCP disconnect, TLS, authentication, network partition, failover, disk latency hay broker cluster. Hệ thống production dùng standalone nên có thêm **integration test với broker thật ở process/container riêng**.
+Drawback: in-VM tests do not exercise full TCP disconnects, TLS, authentication, network partitions, failover, disk latency, or broker clusters. Production systems using standalone brokers should also run **integration tests against a real broker in a separate process/container**.
 
-### Trường hợp B — ứng dụng đơn lẻ chạy offline
+### Case B — Single Offline Application
 
-Một công cụ desktop hay Java service chạy duy nhất một instance có thể dùng embedded broker để xử lý công việc nội bộ mà không cần quản trị service ActiveMQ riêng.
+A desktop tool or single-instance Java service may use an embedded broker for internal work without managing a separate ActiveMQ service.
 
-Cần cân nhắc vòng đời restart, backup journal, giới hạn disk và việc triển khai nhiều instance sau này. Nếu có hệ thống khác phải kết nối xuyên mạng, cấu hình nhúng bắt đầu mang trách nhiệm vận hành của một broker chia sẻ.
+Consider restart lifecycles, journal backups, disk limits, and potential future multi-instance deployments. If external systems ever connect over the network, the embedded setup takes on the operational duties of a shared broker.
 
-### Trường hợp C — nhiều microservice hoặc scale theo replica
+### Case C — Multiple Microservices or Multi-Replica Scaling
 
-Ví dụ có `Order API`, `Payment Worker`, `Email Worker`, mỗi service có nhiều replica và cùng dùng queue/topic của đơn hàng. Broker độc lập thường hợp lý hơn vì:
+Suppose you have `Order API`, `Payment Worker`, and `Email Worker`, each with multiple replicas sharing order queues/topics. A standalone broker is usually preferable because:
 
-- Không gắn số broker với số replica ứng dụng.
-- Mọi service có endpoint và không gian destination rõ ràng.
-- Dễ phân quyền theo producer/consumer và giám sát backlog/DLQ chung.
-- Có thể mở rộng năng lực broker và ứng dụng theo nhu cầu riêng.
+- Broker count is decoupled from application replica count.
+- Every service gets a clear endpoint and destination namespace.
+- Producer/consumer permissions and shared backlog/DLQ monitoring are easier to manage.
+- Broker and application capacity can scale independently.
 
-**Broker độc lập vẫn phải được thiết kế HA nếu yêu cầu sẵn sàng cao.** Một container broker đơn lẻ vẫn có thể chết vì host failure. Classic và Artemis có cơ chế cluster/replication/failover với đặc điểm khác nhau; lựa chọn topology phải dựa trên phiên bản và yêu cầu RPO/RTO. Đặt hai broker cạnh nhau mà không cấu hình liên kết và dữ liệu đồng bộ chưa tạo thành cluster an toàn.
+**A standalone broker must still be designed for HA if high availability is required.** A single broker container can still go down on host failure. Classic and Artemis provide clustering/replication/failover mechanisms with different characteristics; choose a topology based on version and RPO/RTO needs. Placing two brokers side by side without linking and data synchronization does not create a safe cluster.
 
-## 8. Bảo mật, tài nguyên và quan sát
+## 8. Security, Resources, and Observability
 
-### 8.1. Bảo mật
+### 8.1. Security
 
-**Broker standalone** thường mở network listener. Cần xác thực client, phân quyền gửi/nhận theo queue hoặc address, TLS khi đi qua mạng không tin cậy, giới hạn network ingress, quản lý secret và audit. Không nên public cổng message broker trực tiếp lên Internet chỉ vì test kết nối thành công.
+**Standalone brokers** normally expose network listeners. Require client authentication, per-queue or per-address send/receive authorization, TLS over untrusted networks, ingress restrictions, secret management, and auditing. Never expose message broker ports directly to the public Internet just because a connectivity test worked.
 
-**Broker embedded** chỉ dùng in-VM có ít bề mặt mạng hơn, nhưng mọi code chạy cùng JVM có quyền tác động đến broker theo cơ chế nội bộ. Nếu nhúng broker nhưng mở TCP listener, vẫn phải cấu hình các biện pháp network/auth/TLS tương tự standalone. Không sao chép `setSecurityEnabled(false)` từ demo sang môi trường thật.
+An **embedded broker** using in-VM only has a smaller network surface, yet any code running in the same JVM can interact with the broker internally. If an embedded broker opens a TCP listener, you must apply the same network/auth/TLS controls as standalone. Never copy `setSecurityEnabled(false)` from demos into production.
 
-### 8.2. CPU, heap và disk
+### 8.2. CPU, Heap, and Disk
 
-- **Embedded:** heap và GC của broker có thể cạnh tranh với request handlers, scheduler hoặc batch job của ứng dụng; đột biến message backlog có thể ảnh hưởng trực tiếp latency nghiệp vụ.
-- **Standalone:** broker có JVM/heap, thread pool, storage quota và chính sách restart riêng, nhưng vẫn cần capacity planning. Nếu cùng host, broker và app vẫn cạnh tranh CPU, RAM và disk ở mức hệ điều hành.
-- **Cả hai:** monitor queue depth, tuổi message, số consumer, tốc độ enqueue/dequeue, redelivery, DLQ, journal/disk usage, paging, thread/heap/GC và connection failures.
+- **Embedded:** broker heap and GC can compete with application request handlers, schedulers, or batch jobs; backlog spikes can directly degrade business latency.
+- **Standalone:** the broker has its own JVM/heap, thread pools, storage quotas, and restart policies, though capacity planning is still needed. If co-located on the same host, broker and app still compete for OS-level CPU, RAM, and disk.
+- **Both:** monitor queue depth, message age, consumer count, enqueue/dequeue rates, redeliveries, DLQs, journal/disk usage, paging, threads/heap/GC, and connection failures.
 
-Trong production, việc phân tách process thường giúp điều tra lỗi và điều chỉnh cấu hình hiệu quả hơn. Nhưng không nên coi kết quả latency hay throughput là hiển nhiên; cần benchmark dưới **workload, persistence và message size thực tế**.
+In production, process isolation typically makes root-cause analysis and tuning more effective. However, never take latency or throughput numbers for granted; benchmark under **realistic workloads, persistence, and message sizes**.
 
-### 8.3. Quản trị và cấu hình
+### 8.3. Governance and Configuration
 
-Với standalone, file cấu hình broker, secret, TLS cert, retention policy và journal thường thuộc tầng hạ tầng; application deploy chỉ cần endpoint và credentials. Với embedded, cấu hình broker đi cùng application artifact hoặc application configuration; mỗi bản deploy cần đảm bảo cấu hình tương ứng.
+With standalone, broker config files, secrets, TLS certs, retention policies, and journals normally belong to the infrastructure tier; application deployments only need endpoints and credentials. With embedded, broker configuration ships with the application artifact or application config, so every deploy must preserve valid broker settings.
 
-Nếu ứng dụng dùng embedded broker như shared infrastructure cho các service khác, thao tác redeploy **ứng dụng chủ** có thể thành sự cố messaging toàn hệ thống. Ranh giới vận hành vì thế nên được quyết định trước, không chỉ dựa trên việc API có hỗ trợ embedded hay không.
+If an app uses an embedded broker as shared infrastructure for other services, redeploying the **host application** becomes a system-wide messaging outage. Operational boundaries should therefore be decided upfront, not merely because the API supports embedding.
 
-## 9. Cách ra quyết định cho một hệ thống mới
+## 9. How to Decide for a New System
 
-Dùng các câu hỏi sau theo thứ tự:
+Work through these questions in order:
 
-1. **Có nhiều ứng dụng hoặc replica cần chia sẻ queue/topic không?** Nếu có, ưu tiên broker độc lập hoặc một topology broker được quản trị rõ ràng.
-2. **Message phải tồn tại khi ứng dụng restart không?** Nếu có, cấu hình persistence bền vững là bắt buộc; tách broker riêng thường dễ quản lý vòng đời và storage hơn.
-3. **Có cần HA, thay phiên bản ứng dụng không gián đoạn hoặc kiểm soát backlog tập trung không?** Broker riêng thuận lợi để tổ chức các khả năng đó, nhưng vẫn phải thiết kế/kiểm thử HA.
-4. **Đây chỉ là unit/integration test, demo hoặc một JVM chạy nội bộ không chia sẻ message?** Embedded có thể giảm công vận hành.
-5. **Có mở TCP listener cho dịch vụ khác không?** Nếu có, embedded cũng cần đầy đủ auth, TLS, giới hạn truy cập, metrics và kế hoạch shutdown, vì nó đang gánh vai trò hạ tầng.
+1. **Do multiple applications or replicas need to share queues/topics?** If yes, prefer a standalone broker or a clearly managed broker topology.
+2. **Must messages survive application restarts?** If yes, durable persistence is mandatory; separating the broker usually makes lifecycle and storage management cleaner.
+3. **Do you need HA, zero-downtime app rollouts, or centralized backlog control?** A dedicated broker makes organizing these capabilities easier, though HA still requires design and testing.
+4. **Is this solely for unit/integration tests, demos, or a single internal JVM with no shared messaging?** Embedded can cut operational overhead.
+5. **Are you opening a TCP listener for other services?** If yes, embedded still needs full auth, TLS, access controls, metrics, and shutdown planning because it is acting as shared infrastructure.
 
-| Bối cảnh | Lựa chọn khởi đầu nên cân nhắc | Lý do chính |
+| Context | Initial option to consider | Primary reason |
 | --- | --- | --- |
-| Test Java có vòng đời vài giây/phút | Embedded, persistence tắt nếu test không cần dữ liệu bền | Setup/dọn dẹp nhanh |
-| Công cụ Java offline một instance | Embedded, cân nhắc storage nếu cần giữ queue | Đóng gói đơn giản |
-| Nhiều service trao đổi queue/topic | Standalone | Endpoint chung và vận hành độc lập |
-| Service scale từ 1 lên nhiều replica | Standalone | Tránh tạo broker/queue tách biệt ở mỗi replica |
-| Workload có yêu cầu HA, backup, ACL và giám sát chặt | Standalone với cấu hình HA thích hợp | Tách failure domain và kiểm soát vận hành |
-| Embedded hiện có nhưng nhiều service ngoài đang phụ thuộc | Xem xét tách ra standalone | Application restart không nên kéo theo downtime broker dùng chung |
+| Java tests lasting seconds/minutes | Embedded, persistence off if durable data is unneeded | Fast setup and teardown |
+| Single-instance offline Java tool | Embedded, consider storage if queues must persist | Simple packaging |
+| Multiple services exchanging queues/topics | Standalone | Shared endpoint and independent operations |
+| Service scaling from 1 to multiple replicas | Standalone | Avoid creating isolated brokers/queues per replica |
+| Workloads needing HA, backups, ACLs, and strict monitoring | Standalone with appropriate HA setup | Isolate failure domains and control operations |
+| Existing embedded broker depended on by external services | Consider extracting to standalone | App restarts should not cause shared broker downtime |
 
-Không phải mọi embedded broker đều phải chuyển sang standalone. Nếu broker chỉ phục vụ xử lý nội bộ không cần chia sẻ và vòng đời gắn liền ứng dụng là chủ ý, embedded vẫn là một lựa chọn hợp lệ.
+Not every embedded broker must migrate to standalone. If a broker serves strictly unshared internal processing and tying its lifecycle to the app is intentional, embedded remains a valid choice.
 
-## 10. Bài thực hành so sánh trực tiếp
+## 10. Direct Comparison Lab
 
-**Mục tiêu:** quan sát sự khác biệt về vòng đời, không chỉ đo số mili giây gửi message.
+**Goal:** observe lifecycle differences, not just measure milliseconds per message.
 
-**Phần 1 — Embedded Classic**
+**Part 1 — Embedded Classic**
 
-1. Chạy `EmbeddedClassicDemo` ở mục 4.1; xác nhận nhận `ORDER-1001`.
-2. Bật log lifecycle; quan sát broker start và stop cùng tiến trình Java.
-3. Giữ `setPersistent(false)`; thử tạo backlog rồi dừng JVM, khởi động lại và kiểm tra dữ liệu còn không. Chỉ làm trong môi trường test.
-4. Đặt sai tên broker trong `vm://...?create=false`; quan sát lỗi kết nối để hiểu transport trong JVM.
+1. Run `EmbeddedClassicDemo` from Section 4.1; confirm receipt of `ORDER-1001`.
+2. Enable lifecycle logging; observe the broker starting and stopping with the Java process.
+3. Keep `setPersistent(false)`; create a backlog, stop the JVM, restart, and check whether data remains. Run only in a test environment.
+4. Misspell the broker name in `vm://...?create=false`; observe the connection error to understand in-JVM transport.
 
-**Phần 2 — Broker độc lập**
+**Part 2 — Standalone Broker**
 
-1. Chạy một broker Classic trong process/container riêng với TCP listener được phép sử dụng.
-2. Thiết lập `BROKER_URL` để chạy `ExternalClassicConnection`; ứng dụng chỉ kết nối.
-3. Dừng/restart Java client, kiểm tra broker vẫn hoạt động và giữ session/destination theo cấu hình.
-4. Dừng/restart broker, quan sát timeout/reconnect của client. Thử lại với producer/consumer có retry phù hợp và kiểm tra acknowledgment.
+1. Run a Classic broker in a separate process/container with an authorized TCP listener.
+2. Set `BROKER_URL` to run `ExternalClassicConnection`; the app only connects.
+3. Stop/restart the Java client and verify the broker keeps running and maintains sessions/destinations per configuration.
+4. Stop/restart the broker and observe client timeouts/reconnects. Retry with a producer/consumer configured for appropriate retries and verify acknowledgments.
 
-**Phần 3 — Bẫy khi scale**
+**Part 3 — Scaling Trap**
 
-1. Giả lập hai tiến trình app, mỗi tiến trình nhúng một broker khác nhau.
-2. Tạo queue trùng tên ở cả hai; gửi message vào A và chỉ cho consumer của B nghe.
-3. Xác nhận B không tự nhận message từ A; giải thích sự khác biệt giữa **tên destination** và **broker chứa destination**.
-4. Chuyển cả producer và consumer sang cùng broker độc lập, quan sát message có thể lưu chuyển qua ranh giới process.
+1. Simulate two app processes, each embedding a separate broker.
+2. Create identically named queues in both; send messages to A and listen only on B's consumer.
+3. Confirm B does not automatically receive messages from A; explain the difference between **destination name** and **the broker hosting that destination**.
+4. Switch both producer and consumer to the same standalone broker and observe messages flowing across process boundaries.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Broker embedded có thể bật persistence không? **Có**; persistence là cấu hình riêng.
-- Hai app replica cùng nhúng broker và cùng đặt queue `orders.created` có đang chia sẻ một queue không? **Không**, trừ khi có topology liên kết/cluster được cấu hình.
-- Broker standalone có tự động HA không? **Không**; cần topology, storage và failover được thiết kế.
-- Khi app nhúng broker bị kill, broker còn tồn tại ở process khác không? **Không**, vì cùng JVM.
-- Khi dùng transport in-VM, có thể kết nối trực tiếp từ JVM khác qua `vm://` không? **Không**; muốn kết nối từ process khác phải dùng listener và giao thức mạng phù hợp.
-- Nên đặt DLQ policy, bảo mật và monitor ở đâu? **Tại broker thực sự xử lý message**, dù là standalone hay embedded.
+- Can an embedded broker enable persistence? **Yes**; persistence is a separate configuration setting.
+- Are two app replicas each embedding a broker with queue `orders.created` sharing one queue? **No**, unless a linking/cluster topology is configured.
+- Is a standalone broker automatically HA? **No**; it requires designed topology, storage, and failover.
+- When an app embedding a broker is killed, does the broker survive in another process? **No**, because they share the same JVM.
+- With in-VM transport, can another JVM connect directly via `vm://`? **No**; cross-process connections require an appropriate network listener and protocol.
+- Where should DLQ policies, security, and monitoring be configured? **On the broker actually handling the messages**, whether standalone or embedded.
 
-## 11. Checklist thiết kế trước khi chọn mô hình
+## 11. Design Checklist Before Choosing a Model
 
-- [ ] Xác định rõ broker là tài nguyên của **một JVM** hay dịch vụ **dùng chung**.
-- [ ] Liệt kê producer, consumer, số replica và queue/topic phải chia sẻ.
-- [ ] Quyết định có cho phép broker dừng cùng deployment ứng dụng hay không.
-- [ ] Xác định persistence, vị trí journal/volume, chính sách backup/khôi phục và độ bền mong muốn.
-- [ ] Xác định behavior reconnect, ack/transaction, redelivery và DLQ.
-- [ ] Tính giới hạn CPU, heap, GC, disk, queue depth và cách lấy metrics.
-- [ ] Cấu hình auth/authorization/TLS nếu broker có endpoint truy cập qua mạng.
-- [ ] Nếu cần HA, thiết kế failover/replication cụ thể và diễn tập sự cố.
-- [ ] Kiểm thử process restart, shutdown khi có message đang xử lý và scale nhiều replica.
+- [ ] Clearly define whether the broker is a **single-JVM** resource or a **shared** service.
+- [ ] List producers, consumers, replica counts, and shared queues/topics.
+- [ ] Decide whether the broker is allowed to stop during application deployments.
+- [ ] Define persistence, journal/volume location, backup/restore policies, and target durability.
+- [ ] Define reconnect, ack/transaction, redelivery, and DLQ behavior.
+- [ ] Size CPU, heap, GC, disk, queue depth limits, and metric collection.
+- [ ] Configure authentication/authorization/TLS whenever the broker exposes a network endpoint.
+- [ ] If HA is needed, design explicit failover/replication and run failure drills.
+- [ ] Test process restarts, shutdowns with in-flight messages, and multi-replica scaling.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache ActiveMQ Classic — tài liệu cấu hình broker](https://activemq.apache.org/components/classic/documentation/broker-configuration-uri).
+- [Apache ActiveMQ Classic — Broker Configuration URI](https://activemq.apache.org/components/classic/documentation/broker-configuration-uri).
 - [Apache ActiveMQ Classic — VM Transport Reference](https://activemq.apache.org/components/classic/documentation/vm-transport-reference).
 - [Apache ActiveMQ Artemis — Embedding Apache ActiveMQ Artemis](https://artemis.apache.org/components/artemis/documentation/latest/embedding-activemq.html).
 - [Apache ActiveMQ Artemis — Configuring the Broker](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html).

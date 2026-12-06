@@ -1,10 +1,10 @@
-# Retry, redirect và giữ an toàn thông tin xác thực
+# Retries, Redirects, and Keeping Credentials Safe
 
-> **Module:** `INTEGRATION_API_REST` — chương **Client Java**. Bài học thiết kế client REST bằng Java 17+ và Spring theo resource, URI, HTTP method/status cùng hợp đồng rõ ràng. Trọng tâm: **retry có giới hạn, redirect có kiểm soát và không làm rò `Authorization`, cookie hoặc token**. Tình huống xuyên suốt là client gọi API đơn hàng và tải báo cáo từ một service khác.
+> **Module:** `INTEGRATION_API_REST` — **Java Clients** chapter. This lesson covers designing REST clients in Java 17+ and Spring following resources, URIs, and HTTP methods/statuses with explicit contracts. Focus: **bounded retries, controlled redirects, and preventing leaks of `Authorization`, cookies, or tokens**. The running scenario is a client calling an orders API and downloading reports from another service.
 
-## 1. Ba thao tác tưởng nhỏ nhưng có thể làm sai nghiệp vụ
+## 1. Three seemingly minor behaviors that can break business logic
 
-Giả sử ứng dụng gọi:
+Suppose an application calls:
 
 ~~~http
 POST /v1/payments HTTP/1.1
@@ -17,21 +17,21 @@ Accept: application/json
 {"orderId":"ord_42","amount":"250000","currency":"VND"}
 ~~~
 
-Server đã ghi nhận khoản thanh toán nhưng **response bị mất**. Nếu client tự động gửi lại như một lệnh mới, có thể tạo khoản thanh toán thứ hai. Ngược lại, nếu client luôn ngừng sau timeout, người dùng không biết kết quả thực tế.
+The server records the payment yet **the response is lost**. If the client automatically resends it as a fresh command, it can create a second charge. Conversely, if the client always gives up on timeout, the user does not know the real outcome.
 
-Khi `GET /v1/invoices/inv_42/content` trả `302 Location: https://files.example-cdn.test/inv_42.pdf`, việc gửi **Bearer token của `api.example.test`** sang CDN có thể lộ credential. Redirect không giới hạn còn có thể chạm địa chỉ nội bộ.
+When `GET /v1/invoices/inv_42/content` returns `302 Location: https://files.example-cdn.test/inv_42.pdf`, forwarding **`api.example.test`'s Bearer token** to the CDN can leak credentials. Unbounded redirects can also reach internal addresses.
 
-Hai tình huống này chỉ ra ba nguyên tắc:
+These two scenarios highlight three principles:
 
-1. **Retry không được thay đổi kết quả nghiệp vụ** của một thao tác.
-2. **Redirect thay đổi đích đến và có thể thay đổi method/body**; phải đọc status và chính sách trước khi follow.
-3. **Credential gắn với origin/audience/quyền cụ thể**, không phải một header được sao chép qua mọi hop.
+1. **Retries must never alter the business outcome** of an operation.
+2. **Redirects change the destination and may change method/body**; inspect status and policy before following.
+3. **Credentials belong to a specific origin/audience/permission set**, not a header blindly copied across every hop.
 
-**Mục tiêu:** phân loại retry, dùng `Idempotency-Key`/`Retry-After`, chặn redirect nguy hiểm và kiểm thử bằng Java `HttpClient`/Spring.
+**Objectives:** classify retries, use `Idempotency-Key`/`Retry-After`, block dangerous redirects, and test with Java `HttpClient`/Spring.
 
-## 2. Retry nghĩa là gì trong hợp đồng HTTP?
+## 2. What does retry mean in an HTTP contract?
 
-Timeout có thể xảy ra **trước commit hoặc sau commit nhưng response mất**; `IOException` không cho client biết chắc kết quả.
+Timeouts can happen **before commit or after commit when the response is lost**; `IOException` does not tell the client the outcome for certain.
 
 ~~~mermaid
 sequenceDiagram
@@ -41,59 +41,59 @@ sequenceDiagram
     C->>S: POST /payments (Idempotency-Key: K)
     S->>DB: Commit payment P
     DB-->>S: OK
-    Note over S,C: Response 201 bị mất
-    C->>S: POST /payments (cùng key K và body)
-    S->>S: Tra kết quả K đã hoàn tất
-    S-->>C: Trả lại kết quả đã ghi nhận, không tạo P thứ hai
+    Note over S,C: Response 201 lost
+    C->>S: POST /payments (same key K and body)
+    S->>S: Look up completed result for K
+    S-->>C: Return recorded result, do not create second P
 ~~~
 
-### 2.1. Safe, idempotent và replay không phải một
+### 2.1. Safe, idempotent, and replayable are not the same
 
-| HTTP method | Ngữ nghĩa cơ bản | Gợi ý retry |
+| HTTP method | Core semantics | Retry guidance |
 |---|---|---|
-| `GET`, `HEAD` | Safe theo định nghĩa HTTP, không yêu cầu thay đổi state | Có thể retry khi lỗi **tạm thời**, có hạn mức |
-| `PUT` | Idempotent khi request cùng target/representation giữ nguyên | Thường có thể retry, nhưng xét `If-Match`, side effect phụ và body |
-| `DELETE` | Idempotent theo **tác động dự kiến** | Retry có thể nhận `404` sau lần xóa đầu; contract quyết định cách hiểu |
-| `POST` | Không mặc nhiên idempotent | Chỉ retry an toàn nếu API cung cấp key/dedup hoặc thao tác có bảo đảm riêng |
-| `PATCH` | Không mặc nhiên idempotent | Cần biết ngữ nghĩa patch, precondition hoặc dedup rõ ràng |
+| `GET`, `HEAD` | Safe by HTTP definition, requests no state change | May retry on **transient** failures within limits |
+| `PUT` | Idempotent when repeating the same target/representation | Usually retryable, though consider `If-Match`, secondary side effects, and body |
+| `DELETE` | Idempotent in **intended effect** | Retries may receive `404` after first deletion; contract governs interpretation |
+| `POST` | Not idempotent by default | Retry safely only if API supplies keys/dedup or explicit guarantees |
+| `PATCH` | Not idempotent by default | Requires clear patch semantics, preconditions, or explicit deduplication |
 
-**Idempotent không đồng nghĩa response giống nhau:** DELETE có thể trả `204` rồi `404`; PUT với `If-Match` có thể trả `412` sau lần commit đầu. Xác định **tác động nghiệp vụ** cần chống nhân đôi, không chỉ số lần gửi HTTP.
+**Idempotent does not mean identical responses:** DELETE can return `204` then `404`; PUT with `If-Match` can return `412` after the first commit. Identify the **business effect** to guard against duplication, not merely the number of HTTP transmissions.
 
-### 2.2. `Idempotency-Key` phải được server thực thi
+### 2.2. `Idempotency-Key` must be enforced by the server
 
-Với thao tác ghi không idempotent như tạo payment, dùng key duy nhất cho **một ý định nghiệp vụ**, giữ nguyên key trên mọi attempt của cùng thao tác. Server phải lưu key với **scope** (tenant, principal/API client, route hoặc operation), fingerprint của request, trạng thái xử lý và kết quả. Khi key bị dùng lại với payload **khác**, trả lỗi xác định, thường `409 Conflict` theo hợp đồng; không tạo thao tác mới.
+For non-idempotent writes like creating a payment, use a unique key per **single business intent** and keep the exact same key across every attempt of that operation. The server must store the key with its **scope** (tenant, principal/API client, route, or operation), request fingerprint, processing state, and outcome. When a key is reused with a **different** payload, return a deterministic error—typically `409 Conflict` per contract—without creating a new operation.
 
-Chỉ có header `Idempotency-Key` không đủ nếu server chưa hỗ trợ; công bố TTL/replay/in-progress. **Không đổi key sau timeout của cùng ý định**.
+Simply sending an `Idempotency-Key` header does nothing if the server ignores it; publish TTL/replay/in-progress rules. **Never swap keys after a timeout for the same intent.**
 
-### 2.3. Phân biệt retry request với đối soát kết quả
+### 2.3. Distinguishing request retry from outcome reconciliation
 
-Sau timeout của POST, ưu tiên một trong hai:
+After a POST timeout, prefer one of two paths:
 
-1. Retry **cùng key** khi server bảo đảm idempotency.
-2. Query trạng thái qua `GET /payments/{id}` hoặc một operation monitor (`202 Accepted` + `Location`) nếu đã có ID/correlation.
-3. Nếu không có cơ chế nào, đưa thao tác vào trạng thái **chưa xác định** và đối soát; không tự phát lại payment như một lệnh độc lập.
+1. Retry with the **same key** when the server guarantees idempotency.
+2. Query status via `GET /payments/{id}` or an operation monitor (`202 Accepted` + `Location`) if an ID/correlation exists.
+3. If neither mechanism exists, mark the operation **indeterminate** and reconcile; never re-issue the payment as an independent command.
 
-Exactly-once effect cần cơ chế phía server/DB; client retry đơn thuần không bảo đảm.
+Exactly-once effects require server/DB mechanisms; client retries alone cannot guarantee it.
 
-## 3. Khi nào nên và không nên retry?
+## 3. When to retry and when not to
 
-| Kết quả / exception | Có nên retry? | Điều kiện |
+| Outcome / exception | Retry? | Condition |
 |---|---|---|
-| `200/201/204` thành công | Không | Kiểm tra contract rồi kết thúc |
-| `202 Accepted` | Không gửi lại POST ngay | Theo dõi operation qua `Location`/monitor |
-| `408 Request Timeout` | Có thể | Request có thể replay an toàn |
-| `429 Too Many Requests` | Có thể | Tôn trọng `Retry-After` và giới hạn chung |
-| `500` | Tùy | Chỉ retry khi biết lỗi tạm thời và operation an toàn |
-| `502/503/504` | Thường có thể | Backoff, không vượt deadline/quota |
-| `401 Unauthorized` | Không retry vô hạn | Có thể refresh token **một lần** nếu flow cho phép |
-| `403 Forbidden` | Không | Thiếu quyền thường không tự hết sau một retry |
-| `400/404/409/412/422` | Không retry mù | Cần sửa request, trạng thái hoặc giải quyết conflict |
-| Timeout/network reset/EOF | Có thể, nhưng outcome mơ hồ | Chỉ replay body/operation an toàn |
-| Lỗi TLS certificate, hostname hoặc auth policy | **Không** | Sửa cấu hình/tin cậy, không tắt TLS validation |
+| `200/201/204` success | No | Validate contract and finish |
+| `202 Accepted` | Do not immediately resend POST | Poll operation via `Location`/monitor |
+| `408 Request Timeout` | Possible | Request can be replayed safely |
+| `429 Too Many Requests` | Possible | Respect `Retry-After` and overall limits |
+| `500` | Depends | Retry only if transient and operation is safe |
+| `502/503/504` | Usually possible | Backoff, stay within deadline/quota |
+| `401 Unauthorized` | Do not retry infinitely | May refresh token **once** if flow permits |
+| `403 Forbidden` | No | Missing permissions rarely resolve on retry |
+| `400/404/409/412/422` | Do not retry blindly | Fix request, state, or resolve conflict |
+| Timeout/network reset/EOF | Possible, though outcome ambiguous | Replay only safe bodies/operations |
+| TLS certificate, hostname, or auth policy errors | **No** | Fix config/trust; never disable TLS validation |
 
-`404` có thể tạm thời trong eventual-consistency workflow **nếu contract nói vậy**; `409` đôi khi nghĩa là operation chưa sẵn sàng. Không mặc định retry chúng ngoài hợp đồng.
+`404` can be transient in eventual-consistency workflows **if the contract explicitly states so**; `409` sometimes means an operation is still in progress. Never retry them by default outside the contract.
 
-### 3.1. `Retry-After` và backoff
+### 3.1. `Retry-After` and backoff
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -103,40 +103,40 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Too Many Requests","status":429}
 ~~~
 
-`Retry-After` có thể là **số giây không âm** hoặc **HTTP-date**. Đó là hướng dẫn thời điểm sớm nhất nên thử lại, không phải mệnh lệnh phải thử. Client vẫn cần tổng deadline, attempt limit và quyền hủy. Khi server không gửi header hoặc giá trị lỗi, dùng **exponential backoff có jitter**:
+`Retry-After` can be a **non-negative integer of seconds** or an **HTTP-date**. It indicates the earliest time to retry, not an obligation to retry. Clients still need an overall deadline, attempt cap, and cancellation. When absent or malformed, apply **exponential backoff with jitter**:
 
 ~~~text
 base = 200 ms, cap = 2 s
-max backoff mỗi lần: 200 ms -> 400 ms -> 800 ms -> 1600 ms
-full jitter: random trong [0, max backoff]
-attempt tối đa: 4 (1 lần ban đầu + 3 retry)
+max backoff per step: 200 ms -> 400 ms -> 800 ms -> 1600 ms
+full jitter: random in [0, max backoff]
+max attempts: 4 (1 initial + 3 retries)
 ~~~
 
-Jitter tránh clients retry đồng loạt. Có `Retry-After` hợp lệ thì **không thử sớm hơn**; nếu vượt deadline, kết thúc.
+Jitter prevents clients from retrying in lockstep. With a valid `Retry-After`, **never retry earlier**; if waiting exceeds the deadline, abort.
 
-### 3.2. Timeout phải có nhiều tầng
+### 3.2. Timeouts must be multi-layered
 
-Đặt connect timeout, timeout **mỗi attempt**, deadline **toàn operation**, max attempts/redirects. Kiểm soát cả DNS, TLS, queue và body read; reactive client phải đợi phi chặn, không `Thread.sleep` trên event loop.
+Set connect timeout, **per-attempt** timeout, **overall operation** deadline, and max attempts/redirects. Account for DNS, TLS, queuing, and body reads; reactive clients must wait non-blockingly—never use `Thread.sleep` on the event loop.
 
-### 3.3. Body phải replay được
+### 3.3. Bodies must be replayable
 
-`BodyPublishers.ofString(...)`/`ofByteArray(...)` thường replay được; `InputStream` một lần, file đã đổi hoặc streaming multipart **không** replay an toàn. Mỗi attempt cần nguồn byte ổn định; file lớn nên dùng resumable upload.
+`BodyPublishers.ofString(...)`/`ofByteArray(...)` are normally replayable; a one-shot `InputStream`, modified file, or streaming multipart is **not** safely replayable. Each attempt needs a stable byte source; large files should use resumable uploads.
 
-## 4. Redirect: đọc mã trạng thái trước khi theo `Location`
+## 4. Redirects: inspect status codes before following `Location`
 
-`Location` là URI được server cung cấp, **không mặc nhiên đáng tin cậy như URI gốc**. Client phải phân biệt tạo resource và chuyển hướng:
+`Location` is a server-supplied URI and is **not implicitly as trustworthy as the original URI**. Clients must separate resource creation from redirection:
 
-| Status | Ý nghĩa khi redirect | Lưu ý |
+| Status | Redirect meaning | Note |
 |---|---|---|
-| `301 Moved Permanently` | URI đã chuyển lâu dài | Một số client đổi POST thành GET theo thực tiễn; không dựa vào replay body |
-| `302 Found` | Chuyển tạm thời | Tương tự, lịch sử client có thể đổi POST thành GET |
-| `303 See Other` | Đi đến URI khác bằng **GET** (trừ HEAD) | Hữu ích sau POST để xem kết quả |
-| `307 Temporary Redirect` | Chuyển tạm thời, **giữ method và body** | Chỉ follow khi có thể replay body |
-| `308 Permanent Redirect` | Chuyển lâu dài, **giữ method và body** | Cần chính sách lưu/cập nhật đích |
+| `301 Moved Permanently` | URI moved permanently | Some clients switch POST to GET historically; do not rely on body replay |
+| `302 Found` | Temporary redirect | Similarly, historical clients may switch POST to GET |
+| `303 See Other` | Fetch another URI via **GET** (except HEAD) | Useful after POST to view results |
+| `307 Temporary Redirect` | Temporary redirect, **preserves method and body** | Follow only if body can be replayed |
+| `308 Permanent Redirect` | Permanent redirect, **preserves method and body** | Requires policy for storing/updating target |
 
-`201 Location` chỉ resource mới; `202 Location` có thể chỉ monitor. Cả hai **không phải redirect**.
+`201 Location` points to a new resource; `202 Location` may point to a monitor. Neither **is a redirect**.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -144,28 +144,28 @@ Location: /v1/payments/pay_42
 Cache-Control: no-store
 ~~~
 
-`303` gợi ý **GET /v1/payments/pay_42**, không POST lại body; `307/308` giữ POST nên cần xét đích và khả năng replay.
+`303` indicates **GET /v1/payments/pay_42**, not re-POSTing the body; `307/308` preserve POST and require checking target and replayability.
 
-### 4.1. Same-origin khác same-site
+### 4.1. Same-origin differs from same-site
 
-**Origin** là scheme, host, port hiệu lực; CDN subdomain hoặc HTTP cùng host vẫn là **khác origin**. Không forward `Authorization`, `Cookie`, `Proxy-Authorization` hoặc API key theo mặc định.
+**Origin** is effective scheme, host, and port; a CDN subdomain or plain HTTP on the same host is a **different origin**. Never forward `Authorization`, `Cookie`, `Proxy-Authorization`, or API keys by default.
 
-Các chính sách an toàn:
+Safety policies:
 
-- Giới hạn **số lần redirect**, phát hiện vòng lặp và validate `Location`.
-- **Không cho HTTPS → HTTP** nếu chứa dữ liệu/token nhạy cảm.
-- Với authenticated API call, chỉ follow **cùng origin** nếu route và audience vẫn phù hợp; cross-origin phải được phép riêng theo contract.
-- Nếu response trỏ tới **signed download URL** trên object storage, tạo **request mới không chứa bearer token API**, chỉ gửi những header được ký/được phép.
-- Chặn redirect tới địa chỉ nội bộ, link-local, loopback, metadata service hoặc target ngoài allowlist nếu endpoint lấy URI từ input bên ngoài; kiểm tra cả DNS resolution và redirect hops.
-- Không log đầy đủ `Location` chứa query signature, token hoặc thông tin cá nhân.
+- Limit **redirect hops**, detect loops, and validate `Location`.
+- **Disallow HTTPS → HTTP** downgrades when carrying sensitive data/tokens.
+- For authenticated API calls, follow only **same-origin** when route and audience still match; cross-origin redirects must be explicitly permitted by contract.
+- If a response points to a **signed download URL** on object storage, issue a **fresh request without the API bearer token**, sending only signed/allowed headers.
+- Block redirects to internal, link-local, loopback, metadata service addresses, or targets outside the allowlist when URIs come from external input; check both DNS resolution and redirect hops.
+- Never log full `Location` values containing query signatures, tokens, or personal data.
 
-**Không dựa vào mặc định của thư viện để chứng minh credential không bị forward.** Chọn chính sách rõ ràng, kiểm thử bằng mock server ở hai origin và nâng cấp thư viện có regression tests.
+**Do not rely on library defaults to prove credentials won't be forwarded.** Define an explicit policy, verify it with a two-origin mock server test, and keep regression tests when upgrading libraries.
 
-## 5. Java 17 `HttpClient`: chủ động kiểm soát redirect
+## 5. Java 17 `HttpClient`: explicitly controlling redirects
 
-`java.net.http.HttpClient` hỗ trợ `Redirect.NEVER/NORMAL/ALWAYS`. Với Bearer token, ví dụ này **tắt auto-follow**, chỉ GET tới cùng HTTPS origin.
+`java.net.http.HttpClient` supports `Redirect.NEVER/NORMAL/ALWAYS`. With Bearer tokens, this example **disables auto-follow** and allows GET only to the same HTTPS origin.
 
-### 5.1. Kiểm tra URI trước từng hop
+### 5.1. Validating the URI before each hop
 
 ~~~java
 import java.io.IOException;
@@ -195,7 +195,7 @@ final class RedirectPolicy {
     }
 
     void verify(URI target) {
-        // Authenticated API GETs chỉ đến một HTTPS origin đã cấu hình.
+        // Authenticated API GETs only go to one configured HTTPS origin.
         if (!"https".equalsIgnoreCase(target.getScheme())
                 || target.getHost() == null
                 || target.getRawUserInfo() != null
@@ -214,11 +214,11 @@ final class RedirectPolicy {
 }
 ~~~
 
-Chính sách chặn chuyển token tới host, scheme hoặc port khác; URI tương đối được resolve theo đích hiện tại. Allowlist đa origin cần **token đúng audience** cho từng origin.
+This policy blocks sending tokens to a different host, scheme, or port; relative URIs resolve against the current target. Multi-origin allowlists require **audience-matched tokens** per origin.
 
-`trustedOrigin` phải từ config tin cậy. Với URL tùy ý phải thêm DNS/IP/redirect SSRF protection; host-string check chưa đủ. Cần thêm allowlist path khi quyền gắn với route.
+`trustedOrigin` must come from trusted config. Arbitrary URLs additionally require DNS/IP/redirect SSRF protection; host-string checks alone are insufficient. Add path allowlists when permissions bind to routes.
 
-### 5.2. GET có redirect có giới hạn, không phát tán Bearer
+### 5.2. Bounded redirect GET without leaking Bearer
 
 ~~~java
 import java.io.InputStream;
@@ -291,17 +291,17 @@ final class OrderApiClient {
 }
 ~~~
 
-Mỗi hop được kiểm trước khi gắn Bearer; giới hạn 3 hop và phát hiện vòng lặp. Ví dụ chỉ đọc **JSON nhỏ ≤1 MiB**. Production cần kiểm `Content-Type`, tổng deadline và read-idle cancellation; timeout request không thay mọi giới hạn đọc `InputStream`.
+Each hop is verified before attaching Bearer; hops are capped at 3 with loop detection. This reads only **small JSON ≤1 MiB**. Production code needs `Content-Type` checks, an overall deadline, and read-idle cancellation; request timeout alone does not cover all `InputStream` read bounds.
 
-Với POST/PUT/PATCH cần policy riêng cho 303/307/308, nguồn body replay và 301/302; không follow HTML login URL khi chờ JSON.
+For POST/PUT/PATCH, define explicit policies for 303/307/308, replayable body sources, and 301/302; never follow an HTML login redirect when expecting JSON.
 
-### 5.3. Signed URL là một request khác
+### 5.3. Signed URLs are a separate request
 
-Sau khi xác thực URI ký có HTTPS/allowlist/TTL, tạo **request GET mới không có Authorization Bearer của API**, ví dụ `HttpRequest.newBuilder(signedUri).GET().build()`. Signed URL là **bearer capability**, không log query signature và không tắt TLS/hostname verification.
+After validating that a signed URI satisfies HTTPS/allowlist/TTL rules, build a **new GET request without the API Authorization Bearer header**, e.g., `HttpRequest.newBuilder(signedUri).GET().build()`. A signed URL is a **bearer capability**—never log query signatures or disable TLS/hostname verification.
 
-## 6. Java: retry có deadline, backoff và `Retry-After`
+## 6. Java: retries with deadline, backoff, and `Retry-After`
 
-Ví dụ sau dùng client **đồng bộ**, phù hợp service Java chạy trên thread thông thường. Retry chỉ áp dụng cho **GET idempotent** và một số lỗi tạm thời; không dùng `Thread.sleep` trong event-loop WebFlux. Để ngắn gọn, đoạn code nhận `URI` đã qua `RedirectPolicy.verify` và **không tự follow 3xx**.
+This example uses a **synchronous** client suitable for Java services running on regular threads. Retries apply only to **idempotent GETs** and selected transient failures; never call `Thread.sleep` on a WebFlux event loop. For brevity, the code expects a `URI` already checked by `RedirectPolicy.verify` and **does not auto-follow 3xx**.
 
 ~~~java
 import java.io.IOException;
@@ -342,8 +342,8 @@ final class GetRetryPolicy {
                 .GET().build();
 
             try {
-                // Chỉ minh họa response JSON nhỏ; xem mục 5 để giới hạn
-                // bytes và đóng InputStream cho payload lớn.
+                // Illustrative for small JSON responses only; see section 5
+                // to cap bytes and close InputStream for larger payloads.
                 HttpResponse<String> res = client.send(
                     req, HttpResponse.BodyHandlers.ofString());
                 if (attempt == MAX_ATTEMPTS
@@ -382,7 +382,7 @@ final class GetRetryPolicy {
                         Instant.now(), when);
                     return d.isNegative() ? Duration.ZERO : d;
                 } catch (DateTimeParseException invalidDate) {
-                    // Header không hợp lệ: fallback vào jitter.
+                    // Malformed header: fall back to jitter.
                 }
             }
         }
@@ -409,13 +409,13 @@ final class GetRetryPolicy {
 }
 ~~~
 
-**Không đưa mẫu vào production nguyên xi:** kiểm tra `uri` bằng allowlist/trusted origin **trước** khi gọi; giới hạn kích thước response (`BodyHandlers.ofInputStream()` + counted read), đo tổng deadline cả lúc đọc body, phân loại lỗi mạng. Ví dụ chỉ bắt `HttpTimeoutException`/`ConnectException`, không retry mọi `IOException` (đặc biệt TLS/certificate errors). Với `Retry-After` lớn hơn deadline, phải kết thúc; cách giới hạn phép parse đến một ngày ở trên chỉ bảo đảm **không retry sớm hơn trong deadline 20 giây**, không phải chính sách hạ thời gian chờ của server.
+**Do not copy this snippet verbatim into production:** validate `uri` against an allowlist/trusted origin **before** calling; bound response size (`BodyHandlers.ofInputStream()` + counted read); include body reading inside the total deadline; and classify network failures. Here only `HttpTimeoutException`/`ConnectException` are caught, never retrying arbitrary `IOException` (especially TLS/certificate errors). When `Retry-After` exceeds the deadline, abort; clamping the parsed value at one day above merely ensures **not retrying sooner inside the 20-second deadline**, rather than lowering the server's requested wait time.
 
-## 7. Tích hợp Spring: policy phải nằm ở HTTP-client boundary
+## 7. Spring integration: policies belong at the HTTP-client boundary
 
-Spring Framework 6.1+ có `RestClient` đồng bộ và `WebClient` reactive; cả hai vẫn cần retry/redirect/credential policy rõ ràng.
+Spring Framework 6.1+ provides synchronous `RestClient` and reactive `WebClient`; both still need explicit retry/redirect/credential policies.
 
-### 7.1. `RestClient` với Java HttpClient không tự redirect
+### 7.1. `RestClient` with Java HttpClient disabling auto-redirects
 
 ~~~java
 import java.net.http.HttpClient;
@@ -433,14 +433,14 @@ RestClient rest = RestClient.builder()
     .baseUrl("https://api.example.test")
     .build();
 
-// Dùng URI và token lấy từ trusted configuration/provider.
-// Xử lý 3xx thủ công theo redirect policy, không cài interceptor
-// gắn token cho mọi URI tùy ý.
+// Use URIs and tokens from trusted configuration/providers.
+// Handle 3xx manually per redirect policy; never register an
+// interceptor attaching tokens to arbitrary URIs.
 ~~~
 
-`RestClient.retrieve()` thường ném exception với 4xx/5xx; dùng `exchange(...)` khi cần kiểm status, `Retry-After` hoặc `Location`. Spring Retry/Resilience4j cần predicate theo method, idempotency và deadline; không retry mọi `RestClientException`.
+`RestClient.retrieve()` throws exceptions on 4xx/5xx by default; use `exchange(...)` when inspecting status, `Retry-After`, or `Location`. Spring Retry/Resilience4j predicates must check method, idempotency, and deadline; never retry every `RestClientException`.
 
-### 7.2. `WebClient`: retry không chặn event loop
+### 7.2. `WebClient`: retrying without blocking the event loop
 
 ~~~java
 import java.time.Duration;
@@ -454,7 +454,7 @@ reactor.netty.http.client.HttpClient netty =
 WebClient web = WebClient.builder()
     .baseUrl("https://api.example.test")
     .clientConnector(new ReactorClientHttpConnector(netty))
-    // Token chỉ gắn vào URI/origin đã qua allowlist.
+    // Attach tokens only for allowlisted URIs/origins.
     .build();
 
 Mono<OrderView> result = web.get()
@@ -468,34 +468,34 @@ Mono<OrderView> result = web.get()
         .jitter(0.5));
 ~~~
 
-`MyClientErrors.isRetryableRead` là predicate ứng dụng: chỉ lỗi mạng tạm thời hoặc 408/429/502/503/504; không 401/403. Skeleton cần `Mono`/`OrderView` và token-scoping config. `Retry.backoff` không tự xử lý `Retry-After`; không `Thread.sleep`/`block()` trên event loop, không retry streaming POST không replay được.
+`MyClientErrors.isRetryableRead` is an application predicate matching only transient network errors or 408/429/502/503/504—never 401/403. The skeleton requires `Mono`/`OrderView` and token-scoping config. `Retry.backoff` does not handle `Retry-After` automatically; never use `Thread.sleep`/`block()` on the event loop, and never retry non-replayable streaming POSTs.
 
-## 8. Credential, cookie và refresh token: giữ đúng phạm vi
+## 8. Credentials, cookies, and refresh tokens: stay within scope
 
-| Thông tin | Phạm vi cần kiểm soát | Điều không nên làm |
+| Information | Scope to control | What not to do |
 |---|---|---|
-| `Authorization: Bearer ...` | Audience, HTTPS origin, API scope, thời hạn | Copy sang CDN/đối tác khi có 302 |
-| `Cookie` | Domain/path, Secure, SameSite và session chính sách | Tự lấy Cookie header rồi forward mọi redirect |
-| `Proxy-Authorization` | Proxy đích đã cấu hình | Gửi như header origin-server cho host khác |
-| API key / custom auth header | Service/tenant cụ thể | Đặt trong URI query hoặc log raw header |
-| Signed URL | Một object/method/TTL do signer quy định | Dùng như public URL, log chữ ký |
-| Refresh token | Kênh auth service và storage bảo vệ | Đưa vào resource server request hoặc URL |
+| `Authorization: Bearer ...` | Audience, HTTPS origin, API scope, expiration | Copy to CDN/partners on 302 |
+| `Cookie` | Domain/path, Secure, SameSite, and session policy | Forward Cookie headers across arbitrary redirects |
+| `Proxy-Authorization` | Configured target proxy | Send as an origin-server header to another host |
+| API key / custom auth header | Specific service/tenant | Place in URI query or log raw header |
+| Signed URL | Single object/method/TTL set by signer | Treat as public URL or log signature |
+| Refresh token | Auth service channel and protected storage | Send to resource servers or put in URLs |
 
-Với 401 và OAuth2 refresh flow hợp lệ, **refresh tối đa một lần**, giữ audience; dùng single-flight/token cache chống “refresh storm”. Refresh thất bại thì dừng, không retry 401 vô hạn.
+On `401` with a valid OAuth2 refresh flow, **refresh at most once**, preserving audience; use single-flight/token caching to prevent a "refresh storm". If refresh fails, stop—never retry `401` indefinitely.
 
-Luôn xác minh TLS/hostname; không dùng `trust-all`. Proxy auth tách khỏi API Bearer; log theo route template, redact `Authorization`/`Cookie`/`Set-Cookie` và signed URL.
+Always verify TLS/hostnames; never use `trust-all`. Separate proxy auth from API Bearer; log using route templates and redact `Authorization`/`Cookie`/`Set-Cookie` and signed URLs.
 
-## 9. Retry cũng là bảo vệ hạ tầng
+## 9. Retrying is also infrastructure protection
 
-Retry hàng loạt có thể khuếch đại sự cố; cần:
+Mass retries can amplify outages; enforce:
 
-- Deadline/attempt/redirect limit và **retry budget**; backoff+jitter, `Retry-After` và concurrency cap.
-- Circuit breaker/bulkhead, cancellation propagation, không retry che lỗi capacity.
-- Metric attempts, status class, delay, redirect blocked, latency; không log credential.
+- Deadline/attempt/redirect limits and a **retry budget**; backoff+jitter, `Retry-After`, and concurrency caps.
+- Circuit breakers/bulkheads, cancellation propagation, and never masking capacity failures with retries.
+- Metrics for attempts, status classes, delays, blocked redirects, and latency; never log credentials.
 
-## 10. OpenAPI và hợp đồng server để client retry đúng
+## 10. OpenAPI and server contracts for safe client retries
 
-Client không thể tự đoán một POST có được retry an toàn hay không. Hợp đồng API cần nêu **Idempotency-Key**, scope/dedup TTL, mã lỗi, `Retry-After` và resource trạng thái khi xử lý nền.
+A client cannot guess whether a POST is safe to retry. The API contract must specify **`Idempotency-Key`**, scope/dedup TTL, error codes, `Retry-After`, and status resources for background processing.
 
 ~~~yaml
 openapi: 3.1.0
@@ -509,7 +509,7 @@ paths:
           in: header
           required: true
           schema: {type: string, minLength: 1, maxLength: 128}
-          description: Cùng ý định thanh toán dùng cùng key và body.
+          description: Same payment intent uses the same key and body.
       requestBody:
         required: true
         content:
@@ -517,19 +517,19 @@ paths:
             schema: {type: object}
       responses:
         '201':
-          description: Thanh toán đã tạo; replay cùng key không nhân đôi
+          description: Payment created; replay with same key does not duplicate
           headers:
             Location: {schema: {type: string, format: uri-reference}}
         '202':
-          description: Đang xử lý; theo dõi operation
+          description: Processing; poll operation
         '409':
-          description: Cùng key nhưng payload khác / conflict
+          description: Same key with different payload / conflict
         '429':
-          description: Vượt rate limit
+          description: Rate limit exceeded
           headers:
             Retry-After: {schema: {type: string}}
         '503':
-          description: Dependency tạm thời không khả dụng
+          description: Dependency temporarily unavailable
           headers:
             Retry-After: {schema: {type: string}}
 components:
@@ -537,14 +537,14 @@ components:
     bearerAuth: {type: http, scheme: bearer}
 ~~~
 
-`Retry-After` có thể là số giây hoặc HTTP-date nên schema string chỉ là mô tả giản lược; tài liệu phải nói cách parse/giới hạn. Cần chỉ ra khi cùng key đang **IN_PROGRESS** thì client poll hoặc retry theo cách nào. Không suy đoán từ `Location` của **201/202** rằng đây là redirect.
+`Retry-After` may be seconds or an HTTP-date, so `type: string` is a simplified description; documentation must explain parsing and bounds. Clarify how clients should poll or retry when the same key is **`IN_PROGRESS`**. Never assume `Location` on **201/202** is a redirect.
 
-## 11. Kiểm thử retry, redirect và credential ở HTTP boundary
+## 11. Testing retries, redirects, and credentials at the HTTP boundary
 
-Unit test `RedirectPolicy` dễ viết, nhưng để chứng minh token không bị lộ phải dùng **hai mock HTTP servers/origins** và quan sát header request thực:
+Unit tests for `RedirectPolicy` are easy to write, yet proving tokens never leak requires **two mock HTTP servers/origins** and inspecting actual request headers:
 
 ~~~java
-// JUnit 5, dùng RedirectPolicy ở mục 5.
+// JUnit 5, using RedirectPolicy from section 5.
 @Test
 void rejectsCrossOriginAndHttpsDowngrade() {
     URI origin = URI.create("https://api.example.test/");
@@ -558,47 +558,47 @@ void rejectsCrossOriginAndHttpsDowngrade() {
 }
 ~~~
 
-Ma trận test của client:
+Client test matrix:
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| GET trả `503` hai lần, sau đó `200` | Đúng ba attempts, backoff và body cuối |
-| `429 Retry-After: 3`, deadline còn 1 giây | Không retry sớm, báo hết ngân sách |
-| `Retry-After` là HTTP-date hoặc sai cú pháp | Parse được hoặc fallback jitter có kiểm soát |
-| POST payment đã commit nhưng response mất | Retry **cùng key/body** hoặc đối soát; một payment logic |
-| POST không có idempotency mà timeout | Không phát lại tự động |
-| `301/302` sau POST | Không âm thầm đổi method trong client ghi an toàn |
-| `303` sau POST | GET resource mới theo policy, không POST body lại |
-| `307/308` với body không replay được | Từ chối follow hoặc yêu cầu nguồn replay |
-| `302` sang CDN/host ngoài allowlist | Không forward Bearer/cookie/API key |
-| Redirect vòng hoặc hơn giới hạn hop | Kết thúc rõ ràng, không loop |
-| HTTPS → HTTP hoặc localhost/link-local | Bị chặn theo threat model |
-| `401` rồi refresh thành công | Tối đa một refresh, đúng audience |
-| `403` hoặc TLS certificate lỗi | Không retry/không bỏ TLS verification |
-| Response JSON quá lớn hoặc sai Content-Type | Từ chối parse an toàn; không buffer vô hạn |
+| GET returns `503` twice, then `200` | Exactly three attempts, backoff, and final body |
+| `429 Retry-After: 3`, 1 second left on deadline | Does not retry early, reports budget exceeded |
+| `Retry-After` is HTTP-date or invalid syntax | Parses cleanly or falls back to controlled jitter |
+| Payment POST commits yet response lost | Retries **same key/body** or reconciles; one logical payment |
+| POST without idempotency times out | Does not auto-replay |
+| `301/302` after POST | Safe write client does not silently switch methods |
+| `303` after POST | GETs new resource per policy, does not re-POST body |
+| `307/308` with non-replayable body | Refuses follow or requires replayable source |
+| `302` to CDN/host outside allowlist | Does not forward Bearer/cookie/API key |
+| Redirect loop or hop limit exceeded | Terminates cleanly without looping |
+| HTTPS → HTTP or localhost/link-local | Blocked per threat model |
+| `401` then refresh succeeds | At most one refresh, matching audience |
+| `403` or TLS certificate error | Does not retry / never skips TLS verification |
+| Oversized JSON response or wrong Content-Type | Refuses parse safely; no unbounded buffering |
 
-Với WireMock/MockWebServer, cấu hình server A trả `302 Location: <origin-B>`, server B ghi lại headers. Xác nhận **không có request tới B** khi policy chỉ cho same-origin; ở luồng signed URL được phép, xác nhận B **không nhận `Authorization` hay `Cookie` từ A**. Test clock/sleeper có thể tiêm vào retry policy để kiểm thời gian mà không chờ thật; tránh test ngẫu nhiên jitter bằng giá trị mili-giây chính xác.
+With WireMock/MockWebServer, configure server A to return `302 Location: <origin-B>` and have server B record headers. Verify **zero requests hit B** under a same-origin-only policy; for permitted signed URL flows, verify B **receives neither `Authorization` nor `Cookie` from A**. Inject test clocks/sleepers into retry policies to test timing without real waits; avoid brittle exact-millisecond assertions on random jitter.
 
-## 12. Bài tập: thanh toán và tải hóa đơn từ Java
+## 12. Exercise: payments and invoice downloads from Java
 
-**Bối cảnh:** Một service Java/Spring gọi `POST /v1/payments`, nhận `201 Location` hoặc `202`. Sau đó GET hóa đơn có thể trả `303` đến resource xem kết quả hoặc redirect đến signed object-storage URL. API gateway đôi khi trả 429/503, client chạy nhiều instance và dùng OAuth2 Bearer token.
+**Context:** A Java/Spring service calls `POST /v1/payments`, receiving `201 Location` or `202`. Later, GET invoice may return `303` to a result resource or redirect to a signed object-storage URL. The API gateway occasionally returns 429/503; the client runs across multiple instances using OAuth2 Bearer tokens.
 
-Hãy thiết kế:
+Design:
 
-1. Chính sách retry theo method/status: GET, PUT có `If-Match`, POST payment, timeout không biết kết quả.
-2. Cách tạo/giữ `Idempotency-Key` qua restart và retry; server lưu fingerprint, TTL và kết quả thế nào.
-3. Thuật toán backoff có jitter, `Retry-After` dạng giây/ngày HTTP, tổng deadline và max attempts.
-4. Java `HttpClient` để `Redirect.NEVER`, kiểm origin/scheme/port, xử lý 303 so với 307/308 và loop.
-5. Cách tải signed PDF trên host khác mà **không gửi Bearer token API**, không log query signature.
-6. Cách refresh access token sau 401 mà không refresh storm; cách xử lý 403 và TLS error.
-7. Ít nhất mười test HTTP gồm commit trước timeout, 429, 503, cross-origin credential leak, malformed Location, SSRF, vòng redirect và body không replay.
+1. Retry policies by method/status: GET, PUT with `If-Match`, payment POST, and timeout with unknown outcome.
+2. How to generate/persist `Idempotency-Key` across restarts and retries; how the server stores fingerprint, TTL, and outcome.
+3. Backoff algorithm with jitter, seconds/HTTP-date `Retry-After`, overall deadline, and max attempts.
+4. Java `HttpClient` with `Redirect.NEVER`, verifying origin/scheme/port, handling 303 vs. 307/308 and loops.
+5. How to download signed PDFs on another host **without sending the API Bearer token**, and without logging query signatures.
+6. How to refresh access tokens after 401 without a refresh storm; handling 403 and TLS errors.
+7. At least ten HTTP tests covering commit-before-timeout, 429, 503, cross-origin credential leaks, malformed Location, SSRF, redirect loops, and non-replayable bodies.
 
-**Gợi ý:** payment POST cần **server-side idempotency**, không chỉ retry ở client; `202` thì poll monitor. Redirect 303 có nghĩa GET, còn 307/308 giữ body/method. Chỉ phát Bearer ở origin/audience đúng; signed URL là capability riêng. Đánh giá client theo **tác động nghiệp vụ, request headers đến từng origin và tổng thời gian**, không chỉ status trả về cuối cùng.
+**Hints:** Payment POST requires **server-side idempotency**, not just client retries; `202` polls the monitor. Redirect 303 means GET, while 307/308 preserve body/method. Emit Bearer only to the right origin/audience; signed URLs are separate capabilities. Evaluate the client by **business effects, request headers sent to each origin, and total duration**, not solely the final returned status.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-Retry chỉ an toàn khi **operation replay được**, có giới hạn attempt/deadline và phân loại lỗi. Với POST ghi dữ liệu, dùng `Idempotency-Key` có thực thi phía server hoặc đối soát kết quả, không đánh đồng timeout với rollback.
+Retries are safe only when **operations are replayable**, bounded by attempts/deadlines, and guided by error classification. For mutating POSTs, use server-enforced `Idempotency-Key` or reconcile outcomes—never equate timeouts with rollbacks.
 
-Redirect không chỉ thay URL: `303` chuyển sang GET, `307/308` giữ method/body, và **bất kỳ hop mới nào cũng là một quyết định bảo mật**. Với Java `HttpClient` hoặc Spring, đặt chính sách redirect/token rõ ràng, bảo vệ TLS, giới hạn tài nguyên và kiểm thử qua hai origin để không vô tình tiết lộ credential.
+Redirects change more than the URL: `303` switches to GET, `307/308` preserve method/body, and **every new hop is a security decision**. In Java `HttpClient` or Spring, enforce explicit redirect/token policies, protect TLS, bound resources, and test across two origins so credentials are never leaked accidentally.
 
-**Thành công của request gửi đi** không luôn đồng nghĩa server trả dữ liệu đúng schema. Sau 2xx, xác minh `Content-Type`, parse/validate DTO và domain invariant; không retry mù khi JSON có kiểu sai. Đối với 401, có thể refresh token **một lần** bên ngoài retry loop và phát lại request an toàn; với 403 không refresh vòng lặp.
+**A successful request transmission** does not always guarantee the server returned schema-valid data. After 2xx, verify `Content-Type`, parse/validate DTOs and domain invariants; never retry blindly when JSON has mistyped fields. On 401, refresh the token **once** outside the retry loop and replay safely; on 403, never refresh in a loop.

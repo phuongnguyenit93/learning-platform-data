@@ -1,52 +1,52 @@
-# Ghi tạm và công bố sau khi kiểm tra hoàn tất
+# Staging and Publishing After Completeness Verification
 
-Một hệ thống phân tích doanh thu xử lý 12 lượt nhận thanh toán từ hai partition nguồn. Bước chuẩn hóa và tổng hợp đã hoàn thành gần hết, nhưng dữ liệu tham chiếu của **một khách hàng** vẫn chưa sẵn sàng. Một worker khác đã ghi xong 5 trên 6 nhóm kết quả. Nếu dashboard đọc trực tiếp các bảng đang được ghi, người dùng có thể thấy **tổng tiền thiếu**, số nhóm không nhất quán, hoặc một bản báo cáo trong đó một số nhóm là phiên bản mới còn những nhóm khác vẫn thuộc phiên bản cũ.
+A revenue analytics system processes 12 payment deliveries from two source partitions. Normalization and aggregation are nearly complete, yet reference data for **one customer** is still unavailable. Another worker has finished writing 5 of 6 result groups. If the dashboard reads the tables currently being written directly, users may see **missing revenue totals**, inconsistent group counts, or a report where some groups reflect the new version while others still reflect the old version.
 
-Giải pháp trọng tâm của bài **“Ghi tạm và công bố sau khi kiểm tra hoàn tất”** là **tách quá trình tạo dữ liệu khỏi hành động làm cho dữ liệu trở thành phiên bản chính thức**:
+The core solution of **"Staging and Publishing After Completeness Verification"** is to **separate data generation from the act of making data the official version**:
 
-1. **Ghi tạm (stage)** kết quả vào khu vực riêng có `runId`, `attemptId` và phạm vi nguồn cụ thể.
-2. **Kiểm tra hoàn tất và đúng**: đủ partition/offset, không còn bản bắt buộc đang `PENDING`, qua validation, đối soát số lượng, tiền, khóa nhóm và phiên bản tham chiếu.
-3. **Công bố (publish)** một phiên bản đã kiểm chứng bằng thao tác chuyển **con trỏ phiên bản/manifest** có điều kiện, để độc giả chỉ nhìn thấy phiên bản hoàn chỉnh.
-4. **Dọn vùng tạm** theo thời hạn an toàn sau khi phiên bản không còn được tham chiếu; lỗi giữa chừng không được làm mất phiên bản đang phục vụ.
+1. **Stage** results in an isolated area carrying `runId`, `attemptId`, and a specific source scope.
+2. **Verify completeness and correctness**: all partitions/offsets covered, no required records left `PENDING`, passing validation, and reconciling counts, amounts, group keys, and reference versions.
+3. **Publish** a verified version via a conditional **version/manifest pointer** swap so readers see only complete versions.
+4. **Clean up staging** after a safe retention period once the version is no longer referenced; mid-flight failures must never lose the currently serving version.
 
-Chủ đề nằm trong chương **Công bố đầu ra** của module **DATA_PROCESSING**: thiết kế pipeline qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp với **Java Collections và Stream API**; phân biệt **batch, streaming và xử lý phân tán**, đồng thời xử lý state, cửa sổ thời gian, điều tiết tải, retry, checkpoint và đối soát.
+This topic sits in the **Output Publication** chapter of **DATA_PROCESSING**: designing pipelines across normalization, filtering, transformation, grouping, joining, and aggregation with **Java Collections and the Stream API**; distinguishing **batch, streaming, and distributed processing**, while handling state, time windows, backpressure, retries, checkpoints, and reconciliation.
 
-**Nguyên tắc:** `STAGED`, `VALIDATED`, `PUBLISHED` là những trạng thái khác nhau. **Ghi xong một file hoặc một batch không đồng nghĩa kết quả đã đủ và được phép xuất hiện trên dashboard.**
+**Principle:** `STAGED`, `VALIDATED`, and `PUBLISHED` are distinct states. **Finishing writing a file or batch does not mean the result is complete and allowed to appear on the dashboard.**
 
-## 1. Vì sao ghi thẳng vào đầu ra chính thức dễ gây sai?
+## 1. Why Writing Directly to Official Outputs Causes Bugs
 
-Giả sử báo cáo hiện hành `v1` đã hoàn chỉnh với tổng 900 VND; hệ thống đang tính `v2` với tổng kỳ vọng 1.200 VND, chia làm ba nhóm:
+Suppose the current published report `v1` is complete with total 900 VND; the system is computing `v2` with expected total 1,200 VND across three groups:
 
-| Nhóm | v1 đã công bố | v2 dự kiến | Tình trạng v2 |
+| Group | Published v1 | Expected v2 | v2 Status |
 | --- | ---: | ---: | --- |
-| T1/VIP | 300 | 500 | Đã tính |
-| T1/NEW | 400 | 250 | Đang xử lý |
-| T2/TRIAL | 200 | 450 | Chưa nhận đủ reference |
-| **Tổng** | **900** | **1.200** | **Chưa hoàn tất** |
+| T1/VIP | 300 | 500 | Computed |
+| T1/NEW | 400 | 250 | Processing |
+| T2/TRIAL | 200 | 450 | Waiting on reference data |
+| **Total** | **900** | **1,200** | **Incomplete** |
 
-Nếu writer **ghi đè tại chỗ** từng nhóm và reader truy vấn giữa quá trình, nó có thể thấy:
+If the writer **overwrites in place** group by group and a reader queries mid-process, it may observe:
 
 ```text
 T1/VIP = 500  (v2)
 T1/NEW = 400  (v1)
 T2/TRIAL = 200 (v1)
-TỔNG = 1100   (bản lai, không phải v1 hay v2)
+TOTAL = 1100   (hybrid snapshot, neither v1 nor v2)
 ```
 
-Một số hệ lưu trữ có **transaction và snapshot isolation** có thể tránh việc này nếu toàn bộ cập nhật nằm trong đúng một transaction. Nhưng khi output trải trên nhiều file, partition, bảng, object hoặc hệ thống đích, **không được mặc định** từng lệnh `write` tự tạo một snapshot đa đối tượng nguyên tử.
+Some storage engines with **transactions and snapshot isolation** can prevent this if all updates fit inside a single transaction. However, when outputs span multiple files, partitions, tables, objects, or target systems, **never assume** individual `write` calls form an atomic multi-object snapshot.
 
-### 1.1. Bốn loại “hoàn tất” khác nhau
+### 1.1. Four Distinct Kinds of "Done"
 
-| Mốc | Ý nghĩa | Có thể công bố không? |
+| Milestone | Meaning | Ready to Publish? |
 | --- | --- | --- |
-| **Đã tạo output** | Worker viết ra các row/file tạm | Chưa |
-| **Đã ghi bền vững** | Blob/bảng staging đã được lưu và có thể đọc lại | Chưa đủ |
-| **Đã kiểm chứng snapshot** | Đủ phạm vi, đúng contract, không còn blocker | Có thể đề xuất publish |
-| **Đã công bố thành công** | Reader resolve được manifest/con trỏ chính thức mới | Có, theo phạm vi giao dịch thực tế |
+| **Output created** | Worker wrote temporary rows/files | No |
+| **Durably written** | Staging blob/table is persisted and readable | Not sufficient |
+| **Snapshot verified** | Full scope covered, contract met, no blockers remain | Eligible to propose publish |
+| **Successfully published** | Readers resolve the new official manifest/pointer | Yes, within the actual transaction scope |
 
-Độ bền (*durability*), tính nguyên tử (*atomicity*) và tính đầy đủ (*completeness*) **không phải một thuộc tính**. Một file staging có thể bền mà vẫn thiếu partition; một con trỏ publish có thể atomic nhưng lại trỏ tới dữ liệu sai nếu không kiểm tra; một dashboard có thể đọc snapshot nhất quán nhưng snapshot đó dựa trên **cutoff nguồn chưa đủ**.
+*Durability*, *atomicity*, and *completeness* **are not the same property**. A staging file can be durable yet miss a partition; a publish pointer can be atomic yet point to wrong data if unchecked; a dashboard can read a consistent snapshot built from an **incomplete source cutoff**.
 
-### 1.2. Mô hình staging → validation → publication
+### 1.2. The Staging -> Validation -> Publication Model
 
 ```mermaid
 flowchart TD
@@ -54,31 +54,31 @@ flowchart TD
     P --> W["Staging output v2 / attempt"]
     W --> M["Manifest + lineage + checksums"]
     M --> G{"Publication gate"}
-    G -->|"Thiếu offset / pending / diff / conflict"| B["BLOCKED: giữ v1 phục vụ"]
+    G -->|"Missing offsets / pending / diff / conflict"| B["BLOCKED: keep v1 serving"]
     G -->|"PASS"| V["VALIDATED v2"]
     V --> C{"CAS / transaction publish pointer"}
-    C -->|"Thành công"| L["currentVersion = v2"]
-    C -->|"Stale owner/version"| R["REJECTED / kiểm tra lại"]
-    L --> Q["Reader lấy snapshot v2 nhất quán"]
-    B --> F["Retry / sửa reference / rebuild staging"]
+    C -->|"Success"| L["currentVersion = v2"]
+    C -->|"Stale owner/version"| R["REJECTED / re-check"]
+    L --> Q["Reader gets consistent v2 snapshot"]
+    B --> F["Retry / fix reference / rebuild staging"]
     F --> W
 ```
 
-**Reader không được tự quét thư mục staging và chọn file mới nhất.** Nó phải đi từ **nguồn sự thật về phiên bản đã publish** đến đúng manifest và dữ liệu được manifest đó mô tả.
+**Readers must not scan the staging directory and pick the newest file.** They must follow the **source of truth for published versions** to the exact manifest and the data that manifest describes.
 
-## 2. Thiết kế hợp đồng công bố (publication contract)
+## 2. Designing the Publication Contract
 
-Trước khi code, xác định rõ **đơn vị công bố**:
+Before writing code, define the **publication unit**:
 
-- Toàn bộ bảng doanh thu một ngày?
-- Một nhóm `(businessDay,tenantId,segment)`?
-- Một cửa sổ `[windowStart,windowEnd)` đã final?
-- Một snapshot gồm nhiều partition nguồn với cùng vector offset?
-- Một bộ gồm cả bảng chi tiết và bảng aggregate mà dashboard phải thấy cùng phiên bản?
+- An entire daily revenue table?
+- A group `(businessDay,tenantId,segment)`?
+- A finalized `[windowStart,windowEnd)` window?
+- A snapshot spanning multiple source partitions at the same offset vector?
+- A bundle containing both detail and aggregate tables that dashboards must see at the same version?
 
-Không có câu trả lời duy nhất. Nếu dashboard cần **một tổng toàn quốc khớp các nhóm**, công bố độc lập từng partition có thể tạo ảnh lai. Nếu mỗi tenant độc lập và hợp đồng cho phép độ mới khác nhau, có thể có **con trỏ publish riêng theo tenant**, nhưng các phép so liên tenant phải biết cách chốt snapshot đồng nhất.
+There is no single answer. If the dashboard needs a **national total matching its breakdown groups**, publishing partitions independently can produce hybrid snapshots. If each tenant is independent and the contract allows differing freshness, you can use **per-tenant publish pointers**, though cross-tenant comparisons must know how to pin a unified snapshot.
 
-### 2.1. Phân biệt bốn định danh
+### 2.1. Distinguishing Four Identifiers
 
 ```text
 sourceSnapshot   = payments-2026-11-29-cutoff-A
@@ -87,18 +87,18 @@ attemptId        = attempt-002
 outputVersion    = revenue-2026-11-29-v2
 ```
 
-| Định danh | Ý nghĩa | Có ổn định khi retry? |
+| Identifier | Meaning | Stable Across Retries? |
 | --- | --- | --- |
-| `sourceSnapshot` / vector offsets | Chính xác phạm vi dữ liệu đầu vào | **Có**, nếu retry cùng scope |
-| `runId` / computation specification | Phiên tính với bộ quy tắc xác định | Thường có, cần ghi rule/config |
-| `attemptId` | Một lần chạy cụ thể có thể lỗi giữa chừng | **Không**, retry là attempt khác |
-| `outputVersion` | Phiên bản kết quả logic muốn công bố | **Có**, nếu tái tính cùng snapshot/rules |
+| `sourceSnapshot` / offset vector | Exact scope of input data | **Yes**, when retrying same scope |
+| `runId` / computation specification | Computation run with defined rules | Usually yes; record rules/config |
+| `attemptId` | Specific execution attempt that may fail mid-way | **No**, retries get new attempts |
+| `outputVersion` | Logical result version intended for publication | **Yes**, if recomputing same snapshot/rules |
 
-**Không đặt tên output version chỉ theo thời điểm máy** nếu dữ liệu có thể được chạy lại hoặc correction. Dùng một identity theo snapshot/rule và một con trỏ publish có version, cho phép kiểm tra kết quả cùng logical version có khớp hay không.
+**Do not name output versions solely by machine timestamp** if data can be rerun or corrected. Use a snapshot/rule-derived identity and a versioned publish pointer so you can verify whether results for the same logical version match.
 
-### 2.2. Manifest nên ghi gì?
+### 2.2. What Should a Manifest Record?
 
-Một manifest có thể chứa:
+A manifest can contain:
 
 ```yaml
 outputVersion: revenue-2026-11-29-v2
@@ -123,102 +123,102 @@ pending: 0
 groupCount: 6
 contributionCount: 9
 amountVnd: "930"
-outputSha256: <digest của dữ liệu canonical>
+outputSha256: <digest of canonical data>
 ```
 
-Đây là **ví dụ cấu trúc manifest trong bài học**, không phải thay đổi metadata YAML của lesson và không khẳng định đã tồn tại trong repository. Những trường có giá trị khác nhau theo workload có thể mở rộng: `windowConfig`, `allowedLateness`, `partitionerVersion`, `codeVersion`, `sourceChecksum`, `sinkTransactionId` hoặc `outputFiles` kèm checksum/size.
+This is an **illustrative manifest structure for the lesson**, not a change to lesson YAML metadata and not claiming it already exists in the repository. Workload-specific fields can expand to `windowConfig`, `allowedLateness`, `partitionerVersion`, `codeVersion`, `sourceChecksum`, `sinkTransactionId`, or `outputFiles` with checksums/sizes.
 
-Điều quan trọng không phải có thật nhiều metadata, mà là đủ để trả lời:
+What matters is not having mountains of metadata, but enough to answer:
 
-1. **Dữ liệu đến từ đâu và đã bao phủ phần nào?**
-2. **Được tính theo rule và reference nào?**
-3. **Kết quả đã kiểm tra các bất biến gì?**
-4. **Các object/file nào thuộc cùng snapshot?**
-5. **Ai đã công bố, tại version/epoch nào, và reader phải lấy gì?**
+1. **Where did the data come from and what scope did it cover?**
+2. **Which rules and reference data computed it?**
+3. **Which invariants were verified on the result?**
+4. **Which objects/files belong to this snapshot?**
+5. **Who published it, at which version/epoch, and what must readers fetch?**
 
-### 2.3. Con trỏ phiên bản và tính bất biến
+### 2.3. Version Pointers and Immutability
 
-Một mô hình tốt cho snapshot:
+A good snapshot layout:
 
 ```text
 /staging/run-42/attempt-2/...
 /snapshots/revenue-v1/{manifest,part-*.parquet}
 /snapshots/revenue-v2/{manifest,part-*.parquet}
 
-published/current → revenue-v1   (trước publish)
-published/current → revenue-v2   (sau publish)
+published/current → revenue-v1   (before publish)
+published/current → revenue-v2   (after publish)
 ```
 
-Writer có thể tạo `revenue-v2` mà **không sửa `v1`**. Khi publish, chỉ thay **con trỏ current** bằng thao tác có điều kiện. Reader lấy `current` **một lần** và dùng cùng manifest phiên bản đó trong toàn bộ lần đọc. Không để mỗi truy vấn con tự resolve `current` một lần nếu yêu cầu snapshot nhất quán xuyên truy vấn.
+Writers can build `revenue-v2` **without mutating `v1`**. At publish time, swap only the **current pointer** via a conditional operation. Readers fetch `current` **once** and use that exact manifest version throughout the read. Never let each sub-query resolve `current` separately when cross-query snapshot consistency is required.
 
-Nếu giao diện đọc dữ liệu từ nhiều nguồn không chia sẻ transaction/snapshot protocol, một con trỏ riêng chỉ bảo đảm **một phần** nhất quán. Cần phối hợp snapshot token/version xuyên các truy vấn, hoặc chấp nhận nhất quán yếu hơn theo hợp đồng.
+If the UI reads from multiple sources that do not share a transaction/snapshot protocol, a single pointer guarantees only **partial** consistency. Coordinate a `snapshotToken/version` across queries, or explicitly accept weaker consistency per contract.
 
-## 3. Ghi tạm: tạo kết quả mà người dùng chưa nhìn thấy
+## 3. Staging: Building Results Invisible to Users
 
-Staging có thể là:
+Staging can be:
 
-- Bảng SQL `revenue_stage` với khóa `(runId,attemptId,GroupKey)`;
-- Object prefix `s3://.../staging/run-.../attempt-.../`, hoặc blob storage tương đương;
-- Một tập file tạm `*.tmp` trong cùng filesystem;
-- Một tập upsert vào **table version chưa được trỏ bởi published snapshot**;
-- Một changelog delta được giữ ở trạng thái `PREPARED` trước khi có commit.
+- An SQL table `revenue_stage` keyed by `(runId,attemptId,GroupKey)`;
+- An object prefix `s3://.../staging/run-.../attempt-.../`, or equivalent blob storage;
+- Temporary `*.tmp` files on the same filesystem;
+- Upserts into a **table version not yet referenced by the published snapshot**;
+- Changelog deltas held in `PREPARED` state prior to commit.
 
-Chọn nơi staging theo dữ liệu và khả năng rollback. Điều kiện tối thiểu là **reader chính thức không nhìn thấy dữ liệu staging**, và việc retry không trộn nhầm attempt đang lỗi với attempt đã được kiểm chứng.
+Pick staging storage based on data volume and rollback needs. The minimum requirement is that **official readers cannot see staged data**, and retries never mix failing attempts with verified attempts.
 
-### 3.1. Đừng viết đè vào đường dẫn của phiên bản đã publish
+### 3.1. Do Not Overwrite Published Paths In Place
 
-Không an toàn:
+Unsafe:
 
 ```text
 current/revenue.csv
-  -> mở và truncate
-  -> ghi nửa số dòng
+  -> open and truncate
+  -> write half the rows
   -> crash
 ```
 
-Reader có thể thấy file bị cắt hoặc dữ liệu nửa chừng. Tốt hơn:
+Readers may see a truncated file or partial rows. Better:
 
 ```text
-staging/attempt-2/revenue.csv.tmp  (ghi xong, kiểm tra)
+staging/attempt-2/revenue.csv.tmp  (write completely, verify)
 snapshots/revenue-v2/revenue.csv   (immutable)
-published/current                 (thay atomically nếu hỗ trợ)
+published/current                  (swap atomically if supported)
 ```
 
-Việc **rename** một file đơn lẻ có thể atomic khi filesystem và hệ điều hành hỗ trợ, nhưng **không suy ra atomicity cho một thư mục chứa nhiều file**, càng không suy ra durability sau mất điện nếu thiếu quy trình flush/fsync cần thiết. Với object store, không mặc định có atomic rename. Khi publish nhiều object, ưu tiên **manifest đã xác thực + con trỏ metadata có CAS/transaction**.
+**Renaming** a single file can be atomic when supported by the filesystem and OS, but **never infer atomicity for a directory of multiple files**, nor durability across power loss without proper flush/fsync. On object stores, never assume atomic rename. When publishing multiple objects, prefer a **verified manifest + CAS/transactional metadata pointer**.
 
-### 3.2. Kiểm soát việc ghi trùng trong staging
+### 3.2. Controlling Duplicate Writes in Staging
 
-Nếu một partition-task ghi partial `(count=3,sum=200)`, bị timeout rồi chạy lại, có thể xuất hiện:
+If a partition task writes partial `(count=3,sum=200)`, times out, and retries, you may see:
 
 ```text
 attempt-1 / partition-p0 / group-G → partial 3 / 200
 attempt-2 / partition-p0 / group-G → partial 3 / 200
 ```
 
-**Không được merge cả hai partial** chỉ vì chúng có mặt trong staging. Hợp đồng nên chọn một **logical partial ID** `(sourceSnapshot,partition,offsetRange,metricVersion,groupKey)` và chỉ một **committed attempt**. Các attempt còn lại là `ABORTED` hoặc không được đưa vào manifest chính thức.
+**Never merge both partials** just because both sit in staging. The contract should identify one **logical partial ID** `(sourceSnapshot,partition,offsetRange,metricVersion,groupKey)` and pick exactly one **committed attempt**. Other attempts are `ABORTED` or excluded from the official manifest.
 
-Một lần chạy lại có thể tạo checksum khác khi kết quả không được canonical hóa (ví dụ thứ tự dòng khác); việc so checksum cần chuẩn hóa **order, locale, timezone, numeric scale/format, encoding** và manifest scope trước.
+A rerun can yield a different checksum if output is not canonicalized (e.g., different row order); checksum comparisons must first normalize **ordering, locale, timezone, numeric scale/format, encoding**, and manifest scope.
 
-### 3.3. Bảo vệ staging khỏi tăng vô hạn
+### 3.3. Guarding Staging Against Unbounded Growth
 
-Staging không đồng nghĩa giữ mọi thứ mãi mãi:
+Staging does not mean keeping everything forever:
 
-- Giới hạn số phiên bản chưa publish và số attempts;
-- Hạn mức dung lượng (bytes) và số file/partitions;
-- Retention cho audit, quarantine, pending và output staged;
-- Cảnh báo thời gian tồn tại của stage chưa hoàn tất;
-- Dọn **chỉ những object chắc chắn không còn được reader hay recovery tham chiếu**;
-- Không xóa `v1` ngay khi vừa publish `v2` nếu còn reader đã pin snapshot `v1`.
+- Cap unpublished versions and attempt counts;
+- Set quotas on storage bytes and file/partition counts;
+- Define retention for audit, quarantine, pending, and staged outputs;
+- Alert on age of incomplete stages;
+- Clean up **only objects guaranteed no longer referenced by readers or recovery**;
+- Do not delete `v1` right after publishing `v2` if readers still pin snapshot `v1`.
 
-Nếu thiếu không gian staging, phải **backpressure** nguồn/worker hoặc dùng spill/durable storage khác, không tự xóa kết quả đang phục vụ để lấy chỗ.
+When staging space runs low, apply **backpressure** to sources/workers or use durable spill storage—never delete active serving results to free space.
 
-## 4. “Kiểm tra hoàn tất” phải kiểm cả phạm vi nguồn và kết quả
+## 4. "Completeness Verification" Must Check Both Source Scope and Results
 
-Một output có thể đúng phép cộng trên **những event đã xử lý**, nhưng vẫn thiếu một partition hoặc một event đang pending. Publication gate phải trả lời cả **đủ chưa** lẫn **đúng chưa**.
+An output can have accurate arithmetic over **processed events**, yet still miss a partition or leave an event pending. The publication gate must answer both **is it complete?** and **is it correct?**.
 
-### 4.1. Kiểm tra bao phủ nguồn (*coverage*)
+### 4.1. Verifying Source Coverage
 
-Giả sử nguồn được chốt tại vector nextOffset:
+Suppose the source is pinned at a nextOffset vector:
 
 ```text
 p0: [0,6)  => 6 source deliveries
@@ -227,68 +227,68 @@ p1: [0,6)  => 6 source deliveries
 expectedSourceDeliveries = 12
 ```
 
-Không chỉ kiểm tra `maxOffset=5` của cả job. Phải xác định:
+Do not check only `maxOffset=5` across the job. Verify:
 
-- Có đủ **mọi partition** trong scope?
-- Mỗi partition có đầy đủ và không trùng **mọi offset trong khoảng**?
-- Có gap 3,4 bị bỏ qua nhưng max vẫn là 5 không?
-- Có record thuộc partition ngoài scope bị nhập nhầm?
-- Output và manifest có cùng source snapshot, schema/rule/reference version?
+- Are **all partitions** in scope present?
+- Does each partition contain **every offset in range** without duplicates?
+- Were offsets 3 and 4 skipped while max is still 5?
+- Did records from an out-of-scope partition sneak in?
+- Do output and manifest share the same source snapshot and schema/rule/reference versions?
 
-Đây là bài toán nguồn hữu hạn đã chốt. Trong streaming, cutoff là **vector offset/epoch/checkpoint** hoặc điều kiện hoàn tất theo window, không nhất thiết là “hết topic”.
+This applies to pinned finite sources. In streaming, the cutoff is an **offset/epoch/checkpoint vector** or window completion condition, not necessarily "end of topic".
 
-### 4.2. Kiểm tra phân loại mọi delivery
+### 4.2. Verifying Classification of Every Delivery
 
-Với ví dụ không tạo nhiều output trên một input, mỗi delivery có một decision cuối hoặc pending:
+In examples where one input does not spawn multiple outputs, every delivery gets one final or pending decision:
 
 ```text
 receivedDeliveries
   = included + excluded + duplicate + rejected + pending + blocked
 ```
 
-Nếu còn `pending>0`, không gọi `FINAL_COMPLETE` đối với một snapshot bắt buộc đủ event. Nếu đã chuyển pending sang durable queue và công bố `PRELIMINARY` theo hợp đồng, cần **ghi rõ tính chưa đầy đủ**, mốc và cơ chế correction sau đó. Không được đổi nhãn `PENDING` thành `REJECTED` chỉ vì hết retry budget.
+If `pending>0`, do not mark `FINAL_COMPLETE` for a snapshot requiring all events. If pending items move to a durable queue and a `PRELIMINARY` snapshot is published per contract, **explicitly flag incompleteness**, cutoff, and subsequent correction mechanisms. Never relabel `PENDING` as `REJECTED` just because the retry budget ran out.
 
-### 4.3. Kiểm tra count/sum và group keys
+### 4.3. Verifying Counts/Sums and Group Keys
 
-Khi mỗi sự kiện PAID duy nhất góp một lần vào đúng một nhóm:
+When each unique PAID event contributes once to exactly one group:
 
 ```text
 sum(group.count) = includedPaid
-sum(group.sum) = sum(amount của included unique logical events)
+sum(group.sum) = sum(amount of included unique logical events)
 ```
 
-Đồng thời phải đối chiếu:
+Also reconcile:
 
-- **Hợp `GroupKey`** giữa output và nguồn tham chiếu; phát hiện nhóm thiếu/thừa;
-- Count và BigDecimal sum theo **từng nhóm**, không chỉ tổng toàn cục;
-- Bản ghi duplicate và bị loại có **reason** và dấu vết;
-- Customer/reference snapshot là **một phiên bản nhất quán**;
-- Ngày nghiệp vụ tính từ **event time và timezone công bố**, không phải khi worker xử lý;
-- Kiểm tra join cardinality; một fact ghép 3 dimension rows có thể làm tổng **nhân ba** dù output đã ghi đủ.
+- **Union of `GroupKey`** between output and reference expectations; detect missing/extra groups;
+- Counts and `BigDecimal` sums **per group**, not just the global total;
+- Duplicates and excluded records have **reason codes** and audit trails;
+- Customer/reference snapshot is a **single consistent version**;
+- Business day derives from **event time and contract timezone**, not worker processing time;
+- Check join cardinality; one fact matching 3 dimension rows can **triple** totals even when all outputs wrote cleanly.
 
-Nếu output có **sliding window chồng lấn**, `sum(group.count)` bằng số **window memberships hợp lệ**, không tự bằng số event duy nhất. Nếu có correction/retraction, phải kiểm tra **đóng góp ròng của phiên bản cuối**, không chỉ tổng số delta đã nhận.
+If outputs use **overlapping sliding windows**, `sum(group.count)` equals the count of **valid window memberships**, not automatically unique events. With corrections/retractions, check the **net contribution of the final version**, not merely the sum of received deltas.
 
-### 4.4. Kiểm tra cấu trúc và integrity
+### 4.4. Verifying Structure and Integrity
 
-Tùy định dạng dữ liệu:
+Depending on data format:
 
-| Kiểm tra | Phát hiện |
+| Check | What It Catches |
 | --- | --- |
-| File/partition count, byte length | Thiếu object hoặc file rỗng bất thường |
-| Schema/column order, nullability, precision | Output đọc sai schema hoặc mất phần thập phân |
-| SHA-256/CRC với canonical output | Tráo/tamper hoặc dữ liệu khác manifest |
-| Unique output key `(version,GroupKey)` | Hai row cùng khóa do retry merge sai |
-| Row-count, min/max, amount sum | Thiếu/thừa đóng góp |
-| Source coverage manifest | Thiếu offset/partition/part |
-| Rule/ref/timezone version | Trộn hai bản định nghĩa |
-| Pending, retry, quarantine status | Chưa có quyết định cuối |
-| Snapshot readability | Object đã ghi có đọc được bằng quyền của consumer? |
+| File/partition count, byte length | Missing objects or unexpectedly empty files |
+| Schema/column order, nullability, precision | Schema mismatch or lost decimal precision |
+| SHA-256/CRC on canonical output | Tampering or data mismatch against manifest |
+| Unique output key `(version,GroupKey)` | Two rows with same key from bad retry merge |
+| Row-count, min/max, amount sum | Missing/extra contributions |
+| Source coverage manifest | Missing offsets/partitions/parts |
+| Rule/ref/timezone versions | Mixing two definitions |
+| Pending, retry, quarantine status | Unresolved decisions |
+| Snapshot readability | Can consumer credentials actually read written objects? |
 
-**Checksum chỉ chứng minh dữ liệu khớp nội dung đã hash**, không tự chứng minh số tiền đúng hoặc không thiếu event nguồn. Một output sai nhưng được hash nhất quán vẫn có checksum đúng.
+**Checksums prove data matches the hashed bytes**, not that monetary amounts are right or no source events were missed. Wrong output hashed consistently still passes its checksum.
 
-### 4.5. Gate là điều kiện nghiệp vụ, không phải chỉ `filesExist()`
+### 4.5. A Gate Is a Business Condition, Not Just `filesExist()`
 
-Một gate tổng quát:
+A general gate:
 
 ```text
 ready =
@@ -305,43 +305,43 @@ ready =
     AND publishOwnershipStillValid
 ```
 
-Một số điều kiện phụ thuộc workload, nhưng **không được bỏ điều kiện chỉ vì chạy chậm**. Cần phân biệt `VALIDATION_FAILED` với `WAITING_FOR_REFERENCE`: một lỗi dữ liệu không sửa được bằng retry khác một phụ thuộc chưa có dữ liệu.
+Specific conditions vary by workload, but **never drop conditions just because a job runs slowly**. Distinguish `VALIDATION_FAILED` from `WAITING_FOR_REFERENCE`: a data defect unfixable by retries differs from an unready dependency.
 
-## 5. Công bố phiên bản bằng một hành động có điều kiện
+## 5. Publishing a Version via a Conditional Operation
 
-Tạo xong `v2` không có nghĩa được tự đặt `current=v2`. Publisher cần chống hai trường hợp:
+Building `v2` does not grant permission to blindly set `current=v2`. Publishers must defend against two cases:
 
-- **Hai writer cùng công bố:** writer A và B cùng đọc `current=v1`, A publish `v2`; B publish `v3` dựa trên snapshot nguồn cũ. Nếu B ghi đè mù, dashboard có thể **lùi phiên bản hoặc bỏ correction**.
-- **Retry sau timeout:** A đã publish thành công nhưng không nhận được phản hồi; A gọi publish lại. Một hành động có hiệu ứng đã hoàn thành cần **được nhận diện idempotent**, không tạo lịch sử mâu thuẫn.
+- **Two concurrent writers publishing:** writers A and B both read `current=v1`; A publishes `v2`; B publishes `v3` based on an older source snapshot. If B overwrites blindly, the dashboard can **regress versions or drop corrections**.
+- **Retry after timeout:** A published successfully but lost the response; A retries publish. An already-applied action must be **recognized idempotently** without creating conflicting history.
 
-### 5.1. Compare-and-swap (CAS)
+### 5.1. Compare-and-Swap (CAS)
 
-Trong hệ hỗ trợ phiên bản metadata hoặc transaction:
+In a system supporting versioned metadata or transactions:
 
 ```text
 current = v1
-candidate = v2, manifest đã VALIDATED
+candidate = v2, manifest is VALIDATED
 
 CAS(current, expected=v1, next=v2)
 
-Nếu true:
+If true:
     PUBLISHED v2
-Nếu false:
+If false:
     STALE_EXPECTED_VERSION / CONCURRENT_PUBLISH
-    đọc lại current và đánh giá có cần rebuild
+    re-read current and evaluate whether to rebuild
 ```
 
-**Không mặc định CAS tồn tại chỉ vì có API ghi một file/object.** Một số object store cung cấp conditional write theo ETag/generation; database có thể dùng transaction với compare-version; metadata service có thể hỗ trợ CAS. Cần xem API, tính nhất quán khi đọc con trỏ, và cách phối hợp với danh sách object được manifest tham chiếu.
+**Do not assume CAS exists just because a file/object write API exists.** Some object stores offer conditional writes via ETag/generation; databases use version-checked transactions; metadata services may expose CAS. Check the API, pointer read consistency, and coordination with manifest-referenced objects.
 
-### 5.2. Hợp đồng idempotency khi gọi publish lặp
+### 5.2. Idempotency Contract for Repeated Publish Calls
 
-Nếu `current.version==candidate.version` và **manifest, checksums, phạm vi nguồn, rule và các output object giống nhau**, publisher có thể trả `ALREADY_PUBLISHED`. Nếu cùng `outputVersion` nhưng checksum hoặc source scope khác, phải báo `VERSION_CONTENT_CONFLICT`, không âm thầm ghi đè.
+If `current.version==candidate.version` and **manifest, checksums, source scope, rules, and output objects match**, the publisher can return `ALREADY_PUBLISHED`. If `outputVersion` matches yet checksums or source scope differ, fail with `VERSION_CONTENT_CONFLICT`—never overwrite silently.
 
-`attemptId` được phép khác giữa hai lần thử; `outputVersion` và nội dung logic phải ổn định nếu retry **cùng computation**. Nếu bổ sung một reference snapshot khác khiến output thay đổi, cần định nghĩa rõ liệu đây là **attempt chưa từng publish** của cùng phiên bản, hay **một phiên bản output mới**; không được sửa một phiên bản **đã publish bất biến**.
+`attemptId` may differ between two tries; `outputVersion` and logical content must stay stable when retrying the **same computation**. If a newer reference snapshot changes output, specify clearly whether that is an **unpublished attempt** of the same version or **a new output version**; never mutate an **immutable published version**.
 
-### 5.3. Reader cần pin một snapshot
+### 5.3. Readers Must Pin One Snapshot
 
-Thao tác an toàn về mặt logic:
+Logically safe read flow:
 
 ```text
 reader:
@@ -352,59 +352,59 @@ reader:
     render/aggregate within this pinned version
 ```
 
-Nếu reader phải truy vấn nhiều service, truyền `snapshotToken/outputVersion` giữa các truy vấn hoặc yêu cầu backend thống nhất snapshot. Nếu một truy vấn đọc trước publish và truy vấn khác đọc sau publish mà không pin version, giao diện có thể hiển thị **hai phiên bản trộn** dù từng service làm đúng.
+If a reader queries multiple services, pass `snapshotToken/outputVersion` across calls or have backends align on the snapshot. If one query reads before publish and another reads after publish without pinning, the UI can display **two mixed versions** even if each service behaved correctly.
 
-### 5.4. Trình tự công bố và tính bền vững
+### 5.4. Publication Sequence and Durability
 
-Một trình tự tổng quát:
+A general sequence:
 
 ```text
-1. Tính và ghi các output parts vào staging.
-2. Xác nhận từng part đã được lưu đủ bền và có thể đọc.
-3. Kiểm tra schema, coverage, counters, checksum, source lineage.
-4. Tạo manifest immutable cho outputVersion.
-5. Đảm bảo toàn bộ object tham chiếu bởi manifest đã sẵn sàng.
-6. CAS/transaction chuyển published/current đến manifest mới.
-7. Phản hồi PUBLISHED khi nguồn sự thật về con trỏ xác nhận commit.
-8. Chỉ sau đó cập nhật trạng thái thông báo/metrics và xử lý GC.
+1. Compute and write output parts to staging.
+2. Confirm each part is durably stored and readable.
+3. Verify schema, coverage, counters, checksums, source lineage.
+4. Create immutable manifest for outputVersion.
+5. Ensure all manifest-referenced objects are ready.
+6. CAS/transaction switches published/current to the new manifest.
+7. Report PUBLISHED once the pointer's source of truth confirms commit.
+8. Only then update notifications/metrics and schedule GC.
 ```
 
-Không thể thay thế cả chuỗi bằng một lệnh `rename` khi output trải nhiều hệ. Nếu con trỏ publish đã thành công nhưng response bị mất, kiểm tra lại con trỏ và **manifest identity** trước khi retry; không tự tạo một phiên bản mới chỉ vì request timeout.
+You cannot replace this chain with a single `rename` when outputs span multiple systems. If the publish pointer succeeded but the response was lost, re-read the pointer and **manifest identity** before retrying; never mint a new version just due to a request timeout.
 
-## 6. Dataset ví dụ: 12 delivery, 2 partition, một customer đến muộn
+## 6. Example Dataset: 12 Deliveries, 2 Partitions, One Late Customer
 
-Ta có một tập nguồn đã chốt gồm `p0=[0,6)` và `p1=[0,6)`. Mỗi event mang `(tenantId,eventId,customerId,status,amountVnd,eventTime)`. Quy tắc chuẩn hóa:
+We have a pinned source set covering `p0=[0,6)` and `p1=[0,6)`. Each event carries `(tenantId,eventId,customerId,status,amountVnd,eventTime)`. Normalization rules:
 
-- `status` đưa về `PAID` hoặc `CANCELLED`;
-- `amountVnd` là chuỗi số nguyên **không âm**, dùng `BigDecimal` để không có sai số dấu phẩy động;
-- `eventTime` phải là timestamp ISO-8601 có offset; ngày nghiệp vụ tính theo `Asia/Ho_Chi_Minh`;
-- Business event key là `(tenantId,eventId)`; delivery trùng nội dung đã chuẩn hóa không cộng thêm;
-- Join dimension theo `(tenantId,customerId)`, phân khúc thuộc **một snapshot tham chiếu có version**;
-- Mỗi logical event `PAID` hợp lệ đóng góp **đúng một lần** vào `(businessDay,tenantId,segment)`;
-- `CANCELLED` hợp lệ nhưng `EXCLUDED` khỏi chỉ số doanh thu; record sai amount `REJECTED` và có audit.
+- `status` normalizes to `PAID` or `CANCELLED`;
+- `amountVnd` is a **non-negative** integer string, parsed with `BigDecimal` to avoid floating-point error;
+- `eventTime` must be an ISO-8601 timestamp with offset; business day is computed in `Asia/Ho_Chi_Minh`;
+- Business event key is `(tenantId,eventId)`; duplicate deliveries with identical normalized content do not add again;
+- Dimension join by `(tenantId,customerId)`, segment taken from **one versioned reference snapshot**;
+- Each valid `PAID` logical event contributes **exactly once** to `(businessDay,tenantId,segment)`;
+- `CANCELLED` is valid yet `EXCLUDED` from revenue metrics; invalid-amount records are `REJECTED` with audit.
 
-| SourceRef | Event key | Customer | Status | Amount (VND) | Diễn giải |
+| SourceRef | Event key | Customer | Status | Amount (VND) | Interpretation |
 | --- | --- | --- | --- | ---: | --- |
-| p0#0 | T1/E1 | C1 | PAID | 100 | T1/VIP, 29/11 |
-| p0#1 | T1/E2 | C2 | PAID | 200 | T1/NEW, 29/11 |
-| p0#2 | T1/E3 | C1 | CANCELLED | 900 | Hợp lệ, loại khỏi metric |
-| p0#3 | T1/E4 | C1 | PAID | 50 | T1/VIP, 29/11 |
-| p0#4 | T1/E5 | C2 | PAID | 75 | T1/NEW, **28/11** |
-| **p0#5** | **T1/E6** | **C99** | **PAID** | **60** | **R1 chưa có reference C99 → PENDING** |
-| p1#0 | T2/E7 | C1 | PAID | 300 | T2/TRIAL, 29/11 |
-| p1#1 | T2/E8 | C1 | PAID | 80 | T2/TRIAL, 29/11 |
-| p1#2 | T2/E9 | C2 | PAID | 40 | T2/NEW, **28/11** |
+| p0#0 | T1/E1 | C1 | PAID | 100 | T1/VIP, Nov 29 |
+| p0#1 | T1/E2 | C2 | PAID | 200 | T1/NEW, Nov 29 |
+| p0#2 | T1/E3 | C1 | CANCELLED | 900 | Valid, excluded from metric |
+| p0#3 | T1/E4 | C1 | PAID | 50 | T1/VIP, Nov 29 |
+| p0#4 | T1/E5 | C2 | PAID | 75 | T1/NEW, **Nov 28** |
+| **p0#5** | **T1/E6** | **C99** | **PAID** | **60** | **R1 lacks C99 reference → PENDING** |
+| p1#0 | T2/E7 | C1 | PAID | 300 | T2/TRIAL, Nov 29 |
+| p1#1 | T2/E8 | C1 | PAID | 80 | T2/TRIAL, Nov 29 |
+| p1#2 | T2/E9 | C2 | PAID | 40 | T2/NEW, **Nov 28** |
 | p1#3 | T2/E10 | C1 | PAID | -10 | `REJECTED/INVALID_AMOUNT` |
-| p1#4 | T1/E2 | C2 | ` paid ` | 200 | Duplicate `T1/E2`, cùng `Instant` |
-| p1#5 | T2/E12 | C2 | PAID | 25 | T2/NEW, 29/11 |
+| p1#4 | T1/E2 | C2 | ` paid ` | 200 | Duplicate `T1/E2`, same `Instant` |
+| p1#5 | T2/E12 | C2 | PAID | 25 | T2/NEW, Nov 29 |
 
-Snapshot reference **R1** chứa `T1/C1=VIP`, `T1/C2=NEW`, `T2/C1=TRIAL`, `T2/C2=NEW` nhưng **chưa xác nhận hoàn tất** và chưa có C99. Vì thế bản `p0#5` không được gọi là `UNKNOWN_CUSTOMER` vĩnh viễn, mà là **PENDING**.
+Reference snapshot **R1** holds `T1/C1=VIP`, `T1/C2=NEW`, `T2/C1=TRIAL`, `T2/C2=NEW` but is **not yet finalized** and lacks C99. Hence `p0#5` is not permanently `UNKNOWN_CUSTOMER`, but **PENDING**.
 
-Snapshot reference **R2** đã chốt, bổ sung `T1/C99=VIP`. Stage được tính lại từ **cùng source snapshot** và R2 sẽ không còn pending.
+Reference snapshot **R2** is finalized, adding `T1/C99=VIP`. Re-staging against the **same source snapshot** with R2 eliminates pending records.
 
-### 6.1. Hai lần staging có kết quả khác nhau
+### 6.1. Two Staging Attempts Yield Different Results
 
-| Metric | Stage R1 — chưa được công bố | Stage R2 — đủ điều kiện |
+| Metric | Stage R1 — Blocked from Publication | Stage R2 — Eligible |
 | --- | ---: | ---: |
 | Source deliveries | 12 | 12 |
 | INCLUDED PAID | 8 | 9 |
@@ -412,13 +412,13 @@ Snapshot reference **R2** đã chốt, bổ sung `T1/C99=VIP`. Stage được t�
 | DUPLICATE | 1 | 1 |
 | REJECTED | 1 | 1 |
 | PENDING | **1** | **0** |
-| Số nhóm không rỗng | 6 | 6 |
-| Tổng PAID đã tính | **870 VND** | **930 VND** |
+| Non-empty groups | 6 | 6 |
+| Computed PAID total | **870 VND** | **930 VND** |
 | Publication gate | **BLOCKED** | **PASS** |
 
-**Cả R1 và R2 đều có thể cho số liệu tự nhất quán trên những event đã tính**, nhưng R1 vẫn **không đủ nguồn tham chiếu** cho một event. `sum(group.count)=8` ở R1 không chứng minh đã xử lý đủ 9 logical PAID hợp lệ trong snapshot đầy đủ.
+**Both R1 and R2 can be internally consistent over the events they computed**, yet R1 still **lacks reference coverage** for one event. `sum(group.count)=8` in R1 does not prove all 9 valid logical PAID events in the full snapshot were processed.
 
-### 6.2. Kết quả cuối theo nhóm với R2
+### 6.2. Final Per-Group Results with R2
 
 | GroupKey `(businessDay,tenant,segment)` | Count | Sum (VND) |
 | --- | ---: | ---: |
@@ -428,28 +428,28 @@ Snapshot reference **R2** đã chốt, bổ sung `T1/C99=VIP`. Stage được t�
 | 2026-11-29 / T1 / VIP | 3 | 210 |
 | 2026-11-29 / T2 / NEW | 1 | 25 |
 | 2026-11-29 / T2 / TRIAL | 2 | 380 |
-| **Tổng** | **9** | **930** |
+| **Total** | **9** | **930** |
 
-Tổng từ R2: `75+40+200+210+25+380=930` VND. R1 có nhóm T1/VIP ngày 29 bằng `150` VND; chỉ sau khi xử lý E6 60 VND, nhóm mới thành `210`. Trong cả hai stage, **hai delivery của E2 chỉ được tính một lần**.
+Total from R2: `75+40+200+210+25+380=930` VND. R1 had Nov 29 T1/VIP at `150` VND; only after processing E6 (60 VND) does the group reach `210`. In both stages, **the two deliveries of E2 are counted only once**.
 
-**Điểm cần học:** nếu publish R1 vì “đã ghi đủ 6 nhóm”, dashboard sẽ thấy 870 VND và có thể coi đó là doanh thu cuối. Nếu giữ `v1` cho đến khi R2 đủ điều kiện, độc giả không bao giờ thấy bản **R1 chưa hoàn tất như bản chính thức**.
+**Lesson point:** if R1 were published just because "all 6 groups were written", the dashboard would display 870 VND and potentially treat it as final revenue. Retaining `v1` until R2 passes ensures readers never see **incomplete R1 as an official version**.
 
-## 7. Java 17: staging, publication gate và con trỏ phiên bản nguyên tử trong RAM
+## 7. Java 17: Staging, Publication Gate, and In-RAM Atomic Version Pointer
 
-Chương trình tự chứa sau mô phỏng **hai lần staging** trên cùng snapshot 12 delivery:
+The following self-contained program simulates **two staging attempts** over the same 12-delivery snapshot:
 
-1. `attempt-1` dùng reference `R1` chưa hoàn chỉnh → tính được **8 PAID / 870 VND**, còn **1 PENDING**. Gate **chặn công bố**, reader vẫn nhìn thấy `v1`.
-2. `attempt-2` dùng reference `R2` đã hoàn chỉnh → tính được **9 PAID / 930 VND**, không pending. Gate kiểm tra coverage, audit, group count/sum và SHA-256 trên dạng biểu diễn canonical.
-3. Publisher dùng `AtomicReference.compareAndSet` làm **mô hình con trỏ công bố nguyên tử trong cùng JVM** từ `v1` sang `v2`.
-4. Gọi publish cùng `v2` một lần nữa → `ALREADY_PUBLISHED`, không ghi dữ liệu lần hai.
-5. Một writer có `expectedCurrentVersion=v1` cố publish `v3` sau khi `v2` đã thành current → `STALE_EXPECTED_VERSION`.
-6. Reader đã lấy `v1` trước publish vẫn giữ bản `v1`; reader mới lấy `v2` nguyên vẹn, không nhìn thấy các map đang tính dở.
+1. `attempt-1` uses incomplete reference `R1` -> computes **8 PAID / 870 VND**, leaving **1 PENDING**. The gate **blocks publication**, and readers continue seeing `v1`.
+2. `attempt-2` uses complete reference `R2` -> computes **9 PAID / 930 VND**, zero pending. The gate checks coverage, audit, per-group counts/sums, and SHA-256 over canonical representation.
+3. The publisher uses `AtomicReference.compareAndSet` as an **in-JVM atomic publication pointer model** from `v1` to `v2`.
+4. Calling publish again with the same `v2` -> `ALREADY_PUBLISHED`, writing no duplicate data.
+5. A writer with `expectedCurrentVersion=v1` attempting to publish `v3` after `v2` became current -> `STALE_EXPECTED_VERSION`.
+6. A reader that fetched `v1` before publish keeps `v1`; new readers fetch intact `v2`, never seeing maps mid-computation.
 
-**Ranh giới trung thực:** đây là **mô hình trong RAM**, không phải database transaction, object-store CAS hay durable publish qua crash. Khi thực hành Java 17, mục tiêu là hiểu **hợp đồng dữ liệu và chuyển trạng thái**. Trong production, thay `AtomicReference` bằng metadata store/transaction hỗ trợ CAS và thay map staging bằng durable data parts có manifest.
+**Honest boundary:** this is an **in-RAM model**, not a database transaction, object-store CAS, or crash-durable publish. When practicing Java 17, the goal is understanding **data contracts and state transitions**. In production, replace `AtomicReference` with a CAS-capable metadata store/transaction and staging maps with durable manifested data parts.
 
-### 7.1. Chương trình độc lập
+### 7.1. Standalone Program
 
-Lưu thành `StagedPublicationDemo.java`:
+Save as `StagedPublicationDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -616,8 +616,8 @@ public class StagedPublicationDemo {
             event.key().tenant(), segment);
     }
 
-    // Scope ở ví dụ bắt đầu từ 0 trong từng partition.
-    // Bản ghi nằm ngoài scope hoặc thiếu/gap đều làm staging fail.
+    // Scope in this example starts at 0 in each partition.
+    // Out-of-scope records or missing offsets/gaps fail staging.
     static List<Raw> orderedAndCovered(
             List<Raw> source, Map<String, Integer> expectedNext) {
         List<Raw> ordered = source.stream()
@@ -659,8 +659,8 @@ public class StagedPublicationDemo {
             .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
-    // Canonical SHA-256 cho lineage và output groups của ví dụ.
-    // Không thay thế source checksum / file checksums trong production.
+    // Canonical SHA-256 for example lineage and output groups.
+    // Does not replace source checksums / file checksums in production.
     static String fingerprint(
             String source, Map<String, Integer> nextOffsets,
             String refVersion, String ruleVersion,
@@ -693,7 +693,7 @@ public class StagedPublicationDemo {
         }
     }
 
-    // Stage từ đầu trên cùng snapshot; không ghi current pointer.
+    // Stage from scratch over the same snapshot; does not mutate current pointer.
     static Stage buildStage(
             List<Raw> source, Map<String, Integer> expectedNext,
             ReferenceSnapshot ref, String outputVersion,
@@ -777,8 +777,8 @@ public class StagedPublicationDemo {
             groups, manifest);
     }
 
-    // Publication gate đối soát chính bản stage; trong hệ thật
-    // thêm durable audit, file-readability và nguồn đối chiếu độc lập.
+    // Publication gate reconciles the stage itself; in real systems
+    // also verify durable audit, file readability, and independent reconciliation.
     static void verifyReady(
             Stage stage, Map<String, Integer> expectedNext) {
         Manifest m = stage.manifest();
@@ -868,8 +868,8 @@ public class StagedPublicationDemo {
             verifyReady(stage, requiredOffsets);
             Snapshot old = current.get();
 
-            // Retry sau khi CAS đã thành công:
-            // version và logical content phải thực sự giống nhau.
+            // Retry after CAS succeeded:
+            // version and logical content must match exactly.
             if (old.version().equals(stage.outputVersion())) {
                 if (!old.groups().equals(stage.groups())
                         || !old.manifest().equals(stage.manifest())) {
@@ -925,7 +925,7 @@ public class StagedPublicationDemo {
                 "2026-11-28T23:59:00+07:00"),
             raw("p1", 3, "T2", "E10", "C1", "PAID", "-10",
                 "2026-11-29T10:10:00+07:00"),
-            // Cùng logical T1/E2, cùng Instant dù offset khác.
+            // Same logical T1/E2, same Instant despite different offset.
             raw("p1", 4, "T1", "E2", "C2", " paid ", "200",
                 "2026-11-29T03:02:00Z"),
             raw("p1", 5, "T2", "E12", "C2", "PAID", "25",
@@ -971,7 +971,7 @@ public class StagedPublicationDemo {
         Map<String, Integer> required =
             Map.of("p0", 6, "p1", 6);
 
-        // v1 rỗng chỉ là snapshot bootstrap của mô phỏng.
+        // Empty v1 is only the simulation bootstrap snapshot.
         PublishedCatalog catalog = new PublishedCatalog(
             new Snapshot("v1", Map.of(), null), required);
         Snapshot readerPinnedV1 = catalog.readPinned();
@@ -1043,7 +1043,7 @@ public class StagedPublicationDemo {
         }
         System.out.println("REPLAY=" + replay);
 
-        // Writer cũ cố công bố v3 dựa trên current=v1 đã lỗi thời.
+        // Stale writer attempts to publish v3 based on outdated current=v1.
         Manifest v2Manifest = ready.manifest();
         Manifest staleManifest = new Manifest(
             "v3", v2Manifest.sourceSnapshot(),
@@ -1104,9 +1104,9 @@ public class StagedPublicationDemo {
 }
 ```
 
-### 7.2. Biên dịch và kết quả dự kiến
+### 7.2. Compilation and Expected Output
 
-Thực hành với Java 17:
+Practice with Java 17:
 
 ```text
 javac StagedPublicationDemo.java
@@ -1132,41 +1132,41 @@ MANIFEST_SHA256_VALID=true
 RECONCILIATION=PASS
 ```
 
-### 7.3. Vì sao ví dụ có thể so sánh chính xác?
+### 7.3. Why Can the Example Compare Accurately?
 
-- `orderedAndCovered` kiểm các offset `[0,6)` riêng ở `p0` và `p1`. Nếu thiếu `p1#2`, không thể “vô tình” có 11 row nhưng vẫn publish với cutoff 6/6.
-- `normalize` chuẩn hóa thời gian về `Instant` và trạng thái về enum string; vì thế hai biểu diễn của E2 được nhận là duplicate theo **business event key + payload đã chuẩn hóa**.
-- `buildStage` tạo `Decision` cho **từng delivery** và tính `Stats` bất biến bằng `Map.merge`, không dùng `double` cho VND.
-- `verifyReady` đối chiếu **quyết định, nhóm, count/sum, source scope, rule version và checksum**. Nó từ chối R1 dù mọi nhóm hiện có đều có thể cộng chính xác.
-- `PublishedCatalog.publish` chỉ chuyển con trỏ sau gate; `AtomicReference.compareAndSet` cho thấy **đúng một chuyển đổi nguyên tử trong cùng JVM**.
-- `Stage`, `Snapshot` và `Manifest` giữ collection copy bất biến; reader đã pin `v1` không bị thay đổi khi `v2` publish.
-- `ALREADY_PUBLISHED` được trả khi cùng version và logical content; writer có expected version lỗi thời bị từ chối.
+- `orderedAndCovered` checks offsets `[0,6)` separately in `p0` and `p1`. If `p1#2` is missing, you cannot "accidentally" have 11 rows yet publish under a 6/6 cutoff.
+- `normalize` normalizes timestamps to `Instant` and statuses to enum strings; thus the two representations of E2 are recognized as duplicates by **business event key + normalized payload**.
+- `buildStage` records a `Decision` for **every delivery** and computes immutable `Stats` via `Map.merge`, avoiding `double` for VND.
+- `verifyReady` reconciles **decisions, groups, counts/sums, source scope, rule version, and checksum**. It rejects R1 even though all present groups sum properly.
+- `PublishedCatalog.publish` switches the pointer only after the gate; `AtomicReference.compareAndSet` demonstrates **exactly one atomic switch within one JVM**.
+- `Stage`, `Snapshot`, and `Manifest` hold immutable collection copies; a reader pinning `v1` is unaffected when `v2` publishes.
+- `ALREADY_PUBLISHED` is returned for matching version and logical content; a writer with a stale expected version is rejected.
 
-### 7.4. Điều mã chưa chứng minh
+### 7.4. What the Code Has Not Yet Proven
 
-1. **Không có durable staging hoặc database:** `HashMap`, `List`, `AtomicReference` là RAM. Một crash thật làm mất tất cả trạng thái demo; `AtomicReference` không thay thế CAS bền vững.
-2. **Không có transaction đa hệ:** source offsets, output và published pointer nằm trong một chương trình; trong thực tế phải phối hợp transaction/idempotency/checkpoint.
-3. **Audit và rejected chưa được ghi bền:** ví dụ có một record REJECTED; publication gate production phải xác nhận quarantine/audit tương ứng đã commit.
-4. **Checksum là output-derived:** fingerprint giúp phát hiện khác biệt/tamper trong bản canonical đã tạo, **không là source checksum độc lập** và không thể tự chứng minh toàn bộ dữ liệu nguồn đúng.
-5. **Reference được dựng trong RAM:** R1 và R2 chỉ minh họa hai mức hoàn chỉnh. Production cần metadata/snapshot hiệu lực và khả năng xác minh bản tham chiếu đã được chốt.
-6. **Không thử tranh chấp thread thật:** `compareAndSet` có ý nghĩa atomic trong JVM, nhưng demo chạy các publisher tuần tự. Cần load test/concurrency test và cơ chế fencing khi triển khai metadata store thật.
-7. **Chỉ có một loại output snapshot:** chưa mô phỏng snapshot chứa nhiều bảng/tenants, sliding windows, correction/retraction hoặc phần ghi chi tiết; những hệ đó cần thêm hợp đồng publish phù hợp.
-8. **Không kiểm tra quyền đọc của downstream:** một bản dữ liệu staging có thể kiểm checksum được ở worker nhưng không đọc được với credential của reader. Production cần kiểm tra khả năng truy cập, schema và visibility.
+1. **No durable staging or database:** `HashMap`, `List`, and `AtomicReference` live in RAM. A real crash wipes all demo state; `AtomicReference` does not replace durable CAS.
+2. **No cross-system transactions:** source offsets, output, and published pointer reside in one program; production must coordinate transactions/idempotency/checkpoints.
+3. **Audit and rejected rows are not durably stored:** the example has one REJECTED record; a production publication gate must verify corresponding quarantine/audit writes committed.
+4. **Checksum is output-derived:** the fingerprint detects diffs/tampering in the generated canonical output, **is not an independent source checksum**, and cannot prove all source inputs were right.
+5. **References are built in RAM:** R1 and R2 merely illustrate two completeness levels. Production needs effective metadata/snapshots and proof the reference was pinned.
+6. **No real thread contention tested:** `compareAndSet` is atomic inside the JVM, yet the demo runs publishers sequentially. Load/concurrency tests and fencing are needed on real metadata stores.
+7. **Only one output snapshot type:** does not model multi-table/multi-tenant snapshots, sliding windows, corrections/retractions, or detail writes; those require matching publish contracts.
+8. **No downstream read-permission checks:** a staged dataset may pass worker checksums yet be unreadable under reader credentials. Production must verify accessibility, schema, and visibility.
 
-## 8. Chọn phương án publish theo loại kho dữ liệu
+## 8. Choosing a Publish Mechanism by Data Store Type
 
-Chủ đề không phụ thuộc một nhà cung cấp cụ thể. Cần xét **đơn vị atomically visible** mà hệ lưu trữ thực sự hỗ trợ.
+The concept does not depend on a single vendor. Evaluate the **atomically visible unit** actually supported by your storage engine.
 
-### 8.1. SQL database có transaction
+### 8.1. Transactional SQL Database
 
-Với một bảng aggregate có thể cập nhật trong **một transaction**, có thể dùng:
+For an aggregate table updatable in **one transaction**, you can use:
 
 ```sql
--- Pseudocode khái niệm: các bảng, isolation và khóa phụ thuộc DBMS.
+-- Conceptual pseudocode: tables, isolation, and locking depend on DBMS.
 BEGIN;
 
--- Giai đoạn này chạy sau khi staging đã được kiểm tra.
--- Chèn một output version bất biến.
+-- Runs after staging has been verified.
+-- Insert an immutable output version.
 INSERT INTO revenue_snapshot (
     output_version, business_day, tenant_id,
     segment, event_count, amount_vnd
@@ -1176,23 +1176,23 @@ SELECT :new_version, business_day, tenant_id,
 FROM revenue_stage
 WHERE run_id = :run_id AND attempt_id = :winning_attempt;
 
--- Chỉ đổi con trỏ khi phiên bản hiện hành đúng như mong đợi.
+-- Flip pointer only if current version matches expected.
 UPDATE published_report
 SET current_version = :new_version
 WHERE report_id = :report_id
   AND current_version = :expected_version;
 
--- Bắt buộc kiểm row count = 1; nếu 0 thì ROLLBACK.
+-- Must check row count = 1; if 0, ROLLBACK.
 COMMIT;
 ```
 
-**Điều kiện an toàn** là DBMS cung cấp transaction/isolation phù hợp, write vào các bảng đúng transactional boundary, uniqueness/version constraints, và application kiểm tra **số row được update**. Nếu cập nhật con trỏ trên một database nhưng dữ liệu trên object store khác, **transaction SQL không làm object store trở thành một phần của transaction**.
+**Safety conditions** are that the DBMS provides proper transactions/isolation, writes to tables within the same transactional boundary, enforces uniqueness/version constraints, and the application checks **updated row count**. If the pointer updates in one database while data sits in a separate object store, **the SQL transaction does not bring the object store inside that transaction**.
 
-Nếu muốn publish atomically nhiều bảng, có thể tạo `output_version` giống nhau cho tất cả và chỉ thay metadata pointer trong giao dịch. Reader lấy phiên bản đã publish rồi truy vấn mọi bảng với cùng `output_version`. Cần dọn phiên bản cũ sau khi chắc không còn reader sử dụng.
+To publish multiple tables atomically, generate the same `output_version` across all of them and flip only the metadata pointer in the transaction. Readers fetch the published version and query all tables with that same `output_version`. Clean up old versions only after ensuring no readers still use them.
 
-### 8.2. Object storage hoặc data lake
+### 8.2. Object Storage or Data Lake
 
-Một pattern thường gặp:
+A common pattern:
 
 ```text
 staging/run-17/attempt-3/part-0000.parquet
@@ -1207,31 +1207,31 @@ metadata/current -> report-v2
 
 Publisher:
 
-1. Ghi toàn bộ parts dưới đường dẫn **không bị reader chính thức quét**.
-2. Xác minh ETag/checksum/size/schema của từng part, bảo đảm tính sẵn sàng đọc.
-3. Tạo manifest trỏ tới **đúng danh sách parts đã xác thực**.
-4. Đảm bảo manifest đã sẵn sàng, rồi chuyển con trỏ metadata bằng **conditional update/transaction** nếu backend hỗ trợ.
-5. Reader đọc con trỏ, lấy manifest và chỉ đọc parts được manifest liệt kê.
+1. Write all parts under a path **not scanned by official readers**.
+2. Verify ETag/checksum/size/schema for every part, ensuring readability.
+3. Build a manifest pointing to **the exact list of verified parts**.
+4. Ensure the manifest is ready, then switch the metadata pointer using a **conditional update/transaction** if supported by the backend.
+5. Readers read the pointer, fetch the manifest, and read only parts listed in the manifest.
 
-**Không mặc định object store có atomic rename của thư mục.** Copy nhiều file rồi cập nhật một file `current.txt` không có CAS có thể bị hai writer ghi đè. Một số table formats/data lake engines đã cung cấp giao thức snapshot/commit; khi dùng chúng, tuân thủ transaction protocol thay vì tự viết cơ chế publish sơ sài bên ngoài.
+**Never assume object stores have atomic directory renames.** Copying many files and then overwriting a `current.txt` without CAS lets two writers overwrite each other. Some table formats/data lake engines already provide snapshot/commit protocols; when using them, follow their transaction protocol rather than inventing a fragile external publish script.
 
-### 8.3. File đơn trên filesystem
+### 8.3. Single File on a Filesystem
 
-Với **một file** chứa toàn bộ báo cáo (không cần đổi nhiều file/bảng):
+When **one file** holds the whole report (no multi-file/multi-table swap needed):
 
 ```text
 write report.tmp
-flush + sync theo yêu cầu durability
+flush + sync per durability requirements
 validate report.tmp
 atomic move report.tmp -> report-current.csv
-sync directory/metadata khi filesystem/OS yêu cầu
+sync directory/metadata when filesystem/OS requires
 ```
 
-`Files.move(..., ATOMIC_MOVE, ...)` trong Java là **yêu cầu** atomic move. Nếu filesystem không hỗ trợ, API có thể ném `AtomicMoveNotSupportedException`. Việc thay file có sẵn cùng với `REPLACE_EXISTING` còn phụ thuộc provider và semantics cụ thể; không tự suy ra “đổi mọi thứ atomically”. Cũng không suy ra độ bền sau mất điện chỉ từ thành công của `move`. Với nhiều file, dùng snapshot directory + manifest/pointer versioned.
+`Files.move(..., ATOMIC_MOVE, ...)` in Java is a **request** for an atomic move. If the filesystem does not support it, the API throws `AtomicMoveNotSupportedException`. Replacing an existing file with `REPLACE_EXISTING` also depends on provider and specific semantics; do not infer "everything swapped atomically". Nor infer durability across power loss solely from `move` returning cleanly. For multiple files, use versioned snapshot directories + manifests/pointers.
 
-### 8.4. Event streaming và output upsert
+### 8.4. Event Streaming and Upsert Outputs
 
-Nếu output là **luồng cập nhật liên tục**:
+When output is a **continuous stream of updates**:
 
 ```text
 window G at revision 1: count=2,sum=100
@@ -1239,20 +1239,20 @@ window G at revision 2: count=3,sum=150
 window G at revision 3: count=2,sum=130
 ```
 
-Không thể coi ba bản trên là ba khoản cộng độc lập. Output contract có thể dùng:
+You cannot treat these three messages as three independent additions. The output contract can use:
 
-- **Versioned upsert** theo `(windowKey,revision)`, nơi reader dùng revision mới nhất đã được công bố.
-- **Retract/add delta** với một changelog transaction/idempotency logic đủ để đọc đúng.
-- **Periodic immutable snapshots** (ví dụ mỗi 5 phút) và con trỏ đến snapshot cuối đã hoàn tất.
-- **Final-only window output** khi watermark/allowed lateness và chính sách kết thúc cho phép.
+- **Versioned upsert** by `(windowKey,revision)`, where readers take the latest published revision.
+- **Retract/add deltas** with changelog transaction/idempotency logic strong enough for accurate reads.
+- **Periodic immutable snapshots** (e.g., every 5 minutes) with a pointer to the latest completed snapshot.
+- **Final-only window output** when watermarks, allowed lateness, and closing policies allow.
 
-Nếu watermark chưa chốt, kết quả có thể phải là `PRELIMINARY`. Nếu lateness/correction xảy ra sau khi đã công bố `FINAL`, phải định nghĩa **phiên bản điều chỉnh hoặc backfill**; không sửa lặng lẽ một snapshot immutable mà không tăng output version.
+If watermarks have not settled, results may need to be labeled `PRELIMINARY`. If lateness/corrections occur after `FINAL` has been published, define an **amended version or backfill**; never silently mutate an immutable snapshot without advancing the output version.
 
-## 9. Bốn cửa sổ lỗi quanh publication
+## 9. Four Failure Windows Around Publication
 
-Một quy trình publish tốt phải suy luận được điều gì xảy ra **ngay trước và sau mỗi mốc**, không chỉ trong happy path.
+A sound publish flow must reason about what happens **right before and right after every milestone**, not just on the happy path.
 
-### 9.1. Crash khi đang ghi staging
+### 9.1. Crash While Writing Staging
 
 ```text
 staging attempt-1:
@@ -1262,22 +1262,22 @@ staging attempt-1:
 published/current = v1
 ```
 
-Hành vi mong muốn:
+Expected behavior:
 
-- Reader vẫn thấy `v1`;
-- `attempt-1` không có manifest `VALIDATED` và không thể được publish;
-- Scheduler retry với attempt mới, hoặc tiếp tục theo giao thức partial checkpoint;
-- Dọn phần tạm lỗi sau khi không còn task giữ quyền truy cập.
+- Readers still see `v1`;
+- `attempt-1` has no `VALIDATED` manifest and cannot be published;
+- Scheduler retries with a new attempt, or resumes per partial checkpoint protocol;
+- Failed temp files are cleaned up once no task holds access.
 
-Không được lấy `part-0000` từ attempt mới và `part-0001` từ attempt cũ mà không xác minh chúng thuộc **cùng snapshot/rule/reference scope** và cùng kế hoạch commit.
+Never pick `part-0000` from a new attempt and `part-0001` from an old attempt without verifying both belong to the **same snapshot/rule/reference scope** and commit plan.
 
-### 9.2. Crash sau ghi đủ staging, trước validation
+### 9.2. Crash After Full Staging, Before Validation
 
-Staging có thể hoàn chỉnh nhưng chưa có bằng chứng validation. Lần chạy tiếp theo có thể **đọc lại staging rồi kiểm tra**, hoặc rebuild từ nguồn. Nó không được tự chuyển `current` chỉ vì đủ file và timestamps trông mới.
+Staging may be complete yet lack validation evidence. The next run can **re-read staging and validate**, or rebuild from the source. It must never switch `current` simply because all files exist and timestamps look fresh.
 
-Nếu tất cả parts đã tồn tại nhưng **một object có checksum sai**, stage vẫn fail. Nếu source manifest yêu cầu `p1[0,6)` mà stage chỉ có `p1[0,5)`, stage cũng fail dù tổng cộng ra đúng con số mong đợi trong một vài trường hợp.
+If all parts exist yet **one object has a bad checksum**, staging still fails. If the source manifest requires `p1[0,6)` while staging has only `p1[0,5)`, staging also fails even if totals happen to look right in some edge case.
 
-### 9.3. Crash sau validation, trước CAS
+### 9.3. Crash After Validation, Before CAS
 
 ```text
 staging v2 = VALIDATED
@@ -1285,32 +1285,32 @@ published/current = v1
 process CRASH
 ```
 
-Điều này **không làm reader thấy output chưa hoàn chỉnh**. Lần chạy sau có thể retry publish v2 nếu con trỏ vẫn là `v1` và dữ liệu v2 vẫn còn. Nếu đã có writer khác publish `v3`, phải đọc lại current và **không ghi đè v3 bằng v2**.
+This **does not expose incomplete output to readers**. The next run can retry publishing v2 if the pointer is still `v1` and v2 data remains intact. If another writer already published `v3`, re-read current and **do not overwrite v3 with v2**.
 
-### 9.4. Timeout sau CAS thành công
+### 9.4. Timeout After Successful CAS
 
 ```text
-publisher CAS v1 -> v2: SUCCESS tại metadata store
-response tới publisher: LOST
-publisher nhìn thấy TIMEOUT
+publisher CAS v1 -> v2: SUCCESS at metadata store
+response to publisher: LOST
+publisher sees TIMEOUT
 ```
 
-Không được kết luận “v2 chưa publish” chỉ vì client timeout. Hãy đọc lại con trỏ/commit token với semantics nhất quán của metadata store:
+Never conclude "v2 was not published" solely from a client timeout. Re-read the pointer/commit token under the metadata store's consistency semantics:
 
-- Nếu current đã là v2 với **đúng manifest/content**, trả `ALREADY_PUBLISHED`;
-- Nếu current còn v1 và CAS thật sự chưa commit, retry theo điều kiện version;
-- Nếu current là v3, quyết định rằng v2 đã được supersede hay tranh chấp, không ghi đè mù;
-- Nếu không thể xác minh status vì metadata service còn lỗi, giữ `UNKNOWN_COMMIT` và điều tra, không đẩy trực tiếp hàng loạt update không idempotent.
+- If current is already v2 with the **matching manifest/content**, return `ALREADY_PUBLISHED`;
+- If current is still v1 and CAS truly did not commit, retry conditionally on version;
+- If current is v3, conclude v2 was superseded or contested—never overwrite blindly;
+- If status cannot be verified because the metadata service is still unhealthy, hold `UNKNOWN_COMMIT` and investigate instead of firing a wave of non-idempotent updates.
 
-### 9.5. Reader đã giữ phiên bản cũ trong lúc publish
+### 9.5. Reader Already Holding an Old Version During Publish
 
-Một reader đọc `current=v1` ngay trước khi publisher chuyển sang v2. Điều đúng là reader **hoàn tất trên v1** nếu snapshot v1 còn được giữ và dữ liệu immutable; reader khác có thể đọc v2. Hệ thống không bắt buộc mọi người dùng đổi phiên bản đúng cùng một nanosecond, nhưng không được cho một reader ghép **nửa v1 nửa v2** khi hợp đồng yêu cầu snapshot consistency.
+A reader reads `current=v1` right before the publisher switches to v2. Correct behavior is for the reader to **finish on v1** while snapshot v1 is retained and data is immutable; other readers can read v2. Systems do not have to switch all users at the exact same nanosecond, but no reader may stitch **half v1 and half v2** when the contract requires snapshot consistency.
 
-## 10. Retry, exactly-once effect và dọn dữ liệu cũ
+## 10. Retries, Exactly-Once Effects, and Cleaning Up Old Data
 
-### 10.1. “Ghi tạm lại” không đồng nghĩa “cộng lại”
+### 10.1. "Re-Staging" Does Not Mean "Re-Adding"
 
-Ví dụ partial của một nhóm:
+Example partial for one group:
 
 ```text
 sourceSnapshot=payments-cutoff-A
@@ -1320,25 +1320,25 @@ group=(2026-11-29,T1,VIP)
 partial=(count=2,sum=150)
 ```
 
-Nếu lần thử ghi partial timeout rồi chạy lại:
+If writing the partial times out and retries:
 
-- Với staging **upsert theo logical partial key**, attempt mới có thể thay thế attempt trước theo transaction/version phù hợp.
-- Với append-only staging, manifest phải chọn **một committed attempt**, không cộng cả hai.
-- Nếu bản sửa correction tạo partial mới, phải **đánh phiên bản khác** hoặc phát hiệu ứng rút/cộng theo hợp đồng.
+- With staging **upserted by logical partial key**, the new attempt can replace the prior attempt via an appropriate transaction/version.
+- With append-only staging, the manifest must pick **one committed attempt**, never summing both.
+- If a correction produces a new partial, **assign a new version** or emit retract/add effects per contract.
 
-**Chỉ nhãn `PUBLISHED` không đủ tạo exactly-once end-to-end.** Source có thể phát lại, state có thể bị khôi phục từ checkpoint cũ và sink có thể đã áp một delta trước crash. Phải bảo đảm **business effect identity và source–state–sink commit** ở các ranh giới liên quan.
+**A `PUBLISHED` label alone does not create end-to-end exactly-once.** Sources can replay, state can restore from an older checkpoint, and sinks may have applied a delta before crashing. You must guarantee **business effect identity and source–state–sink commits** at the relevant boundaries.
 
-### 10.2. Atomic visibility và completeness có thể tách rời
+### 10.2. Atomic Visibility and Completeness Can Diverge
 
-Một pipeline dùng transaction tuyệt đối đúng có thể publish **một snapshot thiếu E6** nếu không kiểm pending. Ngược lại, một pipeline đối soát đầy đủ 930 VND có thể để người dùng đọc **bản lai** trong lúc ghi nhiều bảng nếu không có atomic visibility.
+A pipeline using flawless transactions can still publish **a snapshot missing E6** if it skips pending checks. Conversely, a pipeline reconciling the full 930 VND can let users read a **hybrid snapshot** while writing multiple tables if it lacks atomic visibility.
 
-Do đó cần **cả hai**:
+Therefore you need **both**:
 
 ```text
 validatedCompleteness AND atomicPublication
 ```
 
-Nếu hệ yêu cầu khôi phục qua crash:
+If the system requires crash recovery:
 
 ```text
 validatedCompleteness
@@ -1347,26 +1347,26 @@ validatedCompleteness
   AND coordinatedProgress
 ```
 
-### 10.3. Garbage collection không được phá reader
+### 10.3. Garbage Collection Must Not Break Readers
 
-Sau khi publish v2, có thể muốn xóa v1 và staging cũ. Nhưng reader đang dùng v1 có thể vẫn đang quét file v1; một retry v2 cũng có thể cần tham chiếu phần staging chưa dọn.
+After publishing v2, you may want to delete v1 and old staging. However, readers on v1 may still be scanning v1 files; a v2 retry may also still reference uncleaned staging parts.
 
-Quy tắc GC:
+GC rules:
 
-- Giữ ít nhất số phiên bản theo retention/rollback SLA;
-- Ghi nhận hoặc ước lượng **reader leases/snapshot pin** trước khi xóa;
-- Chỉ xóa **unreferenced objects** sau grace period và khi không có recovery cần dùng;
-- Nếu v2 fail QA sau công bố và cần rollback, v1 phải còn tồn tại và metadata rollback phải có version/epoch thích hợp;
-- Xóa failed attempts không làm mất audit/quarantine/manifest bắt buộc;
-- Không dựa chỉ vào file mtime để kết luận object không được sử dụng.
+- Retain at least the versions required by the retention/rollback SLA;
+- Track or estimate **reader leases/snapshot pins** before deleting;
+- Delete **unreferenced objects only** after a grace period and when no recovery needs them;
+- If v2 fails QA post-publish and needs rollback, v1 must still exist and rollback metadata must carry proper versions/epochs;
+- Deleting failed attempts must not wipe required audit/quarantine/manifests;
+- Never rely solely on file `mtime` to decide an object is unused.
 
-Trên object store có lifecycle policies, cấu hình retention phải tương thích với **snapshot history, long-running reads, backfill và checkpoint**, không chỉ với tuổi của prefix staging.
+On object stores with lifecycle policies, align retention with **snapshot history, long-running reads, backfills, and checkpoints**—not just staging-prefix age.
 
-## 11. Batch, streaming và xử lý phân tán: “hoàn tất” có nghĩa khác nhau
+## 11. Batch, Streaming, and Distributed Processing: "Complete" Means Different Things
 
-### 11.1. Batch hữu hạn
+### 11.1. Finite Batch
 
-Batch có source snapshot hoặc tập file đầu vào được chốt:
+Batch has a pinned source snapshot or input file set:
 
 ```text
 INPUT snapshot S
@@ -1378,146 +1378,146 @@ INPUT snapshot S
   -> publish outputVersion V
 ```
 
-Đối với batch, gate có thể đợi **mọi chunk** hoàn thành. Nếu một chunk thất bại không sửa được, hợp đồng phải quyết định **BLOCKED**, **REJECTED với audit**, hoặc một output `PARTIAL` được gắn nhãn khác; không biến `FAILED_CHUNK` thành “xử lý xong” chỉ vì muốn đạt deadline.
+For batch, the gate can wait for **all chunks** to finish. If a chunk fails unrecoverably, the contract must choose `BLOCKED`, `REJECTED` with audit, or a separately labeled `PARTIAL` output—never turn `FAILED_CHUNK` into "done" just to hit a deadline.
 
-Với file lớn vượt RAM, chunk có thể được stream, external sort, spill và merge từng phần. Publication không đòi giữ toàn bộ dữ liệu trong Java `List` như ví dụ, nhưng đòi có **manifest đầy đủ của tất cả parts đã commit**.
+For files larger than RAM, chunks can be streamed, externally sorted, spilled, and merged incrementally. Publication does not require holding everything in a Java `List` as in the demo, yet it does require a **complete manifest of all committed parts**.
 
-### 11.2. Streaming liên tục
+### 11.2. Continuous Streaming
 
-Stream không có một “lúc nguồn hết dữ liệu” duy nhất. Vì vậy **đơn vị publish** thường là:
+Streams have no single "end of source" moment. Thus the **publication unit** is usually:
 
-- Một snapshot tại vector offset/checkpoint;
-- Một micro-batch có phạm vi nguồn rõ;
-- Một event-time window với watermark và allowed lateness;
-- Một materialized view version tại mốc commit;
-- Một tenant/group cụ thể với tiêu chí completeness công bố.
+- A snapshot at an offset/checkpoint vector;
+- A micro-batch with a well-defined source range;
+- An event-time window governed by watermark and allowed lateness;
+- A materialized view version at a commit point;
+- A specific tenant/group meeting published completeness criteria.
 
 ```text
 current v10: offsets p0=500,p1=800
 candidate v11: offsets p0=620,p1=920
 
-Gate kiểm source coverage [500,620), [800,920)
-và state/output lineage tương ứng.
+Gate verifies source coverage [500,620), [800,920)
+and corresponding state/output lineage.
 ```
 
-Nếu một partition đang chậm và chưa đạt cutoff, không được dùng offset lớn nhất của partition khác thay thế. Nếu event time window có watermark chưa tiến đủ do partition idle hoặc backlog, **điều kiện chốt cửa sổ** chưa đạt, dù batch processor đã hoàn tất.
+If one partition lags behind the cutoff, never substitute another partition's higher offset. If an event-time window's watermark has not advanced far enough due to an idle or backlogged partition, the **window closing condition** is not met even if a batch processor finished.
 
-Khi output window được sửa do event muộn, cần versioned upsert/retraction và cơ chế công bố correction:
+When window outputs change due to late events, use versioned upserts/retractions and a correction publication mechanism:
 
 ```text
 window v1: PRELIMINARY sum=870
-window v2: FINAL theo watermark sum=930
-window v3: CORRECTED sau backfill sum=950
+window v2: FINAL per watermark sum=930
+window v3: CORRECTED after backfill sum=950
 ```
 
-Các số chỉ minh họa trạng thái khác nhau. Không tự hứa một `FINAL` không bao giờ đổi nếu hợp đồng cho phép late correction; phải định nghĩa **version và cách người đọc nhận biết**.
+These numbers illustrate distinct states. Never promise a `FINAL` that never changes if the contract permits late corrections; define **versions and how readers recognize them**.
 
-### 11.3. Phân tán qua nhiều worker
+### 11.3. Distributed Across Multiple Workers
 
-Một job có 10 worker, mỗi worker tạo nhiều files/partitions. Publisher không thể chỉ hỏi “worker 1..10 có thoát process không?”:
+A job has 10 workers, each producing multiple files/partitions. The publisher cannot merely ask "did workers 1..10 exit cleanly?":
 
-- Worker hoàn tất xử lý nhưng partial **chưa commit**;
-- Có hai attempts cùng partition và một attempt đã bị hủy;
-- Worker báo DONE nhưng còn event **PENDING** chờ dimension;
-- Một partition source bị bỏ qua do owner rebalance;
-- Checkpoint/source progress chưa nhất quán với sink;
-- Manifest đang trỏ đến file bị xóa hoặc quyền đọc chưa được cấp.
+- A worker finished computing, yet its partial **has not committed**;
+- Two attempts ran for the same partition and one was aborted;
+- A worker reports DONE while events remain **PENDING** on dimension data;
+- A source partition was skipped during an owner rebalance;
+- Checkpoint/source progress is out of sync with the sink;
+- The manifest points to a deleted file or lacks read permissions.
 
-Cần có **coordinator/catalog** dựa trên trạng thái task attempts được commit và source coverage, không chỉ `Future.isDone()` hay exit code của worker. Sau rescale, dùng `partitionerVersion`, owner epochs/fencing và source offset vector để quyết định kết quả thuộc cùng một run.
+You need a **coordinator/catalog** tracking committed task attempts and source coverage—never just `Future.isDone()` or worker exit codes. After a rescale, use `partitionerVersion`, owner epochs/fencing, and source offset vectors to verify outputs belong to the same run.
 
-### 11.4. Tối ưu partial aggregation nhưng vẫn phải chốt đúng
+### 11.4. Optimizing Partial Aggregation While Preserving Correct Finalization
 
-Giả sử một triệu sự kiện PAID được phân 100 partitions, mỗi partition xuất partial `(GroupKey,count,sum)`:
+Suppose one million PAID events span 100 partitions, each emitting partial `(GroupKey,count,sum)`:
 
 ```text
 partition p0 -> (T1/VIP,count=200,sum=10000)
 partition p1 -> (T1/VIP,count=150,sum=8000)
 ...
-merge cuối -> (T1/VIP,count=350,sum=18000) cho hai partial trên
+final merge -> (T1/VIP,count=350,sum=18000) for these two partials
 ```
 
-Tính kết hợp của `count/sum` cho phép merge không phụ thuộc thứ tự, nếu **mỗi logical partial xuất hiện đúng một lần**. Nhưng cần biết **đã nhận đủ 100 partitions** và mọi source offset trong scope, không chỉ cộng những partial đến trước.
+Associativity of `count/sum` permits order-independent merging if **each logical partial appears exactly once**. You still need proof that **all 100 partitions** and all in-scope source offsets arrived, rather than summing whichever partials showed up first.
 
-Với `average` giữ `(sum,count)`; với distinct đừng cộng local distinct count; với state có correction rút giá trị cũ, phải giữ đủ identity để phát delta hoặc rebuild snapshot. Giảm shuffle **không loại bỏ publication gate**.
+For `average`, track `(sum,count)`; for distinct counts, never sum local distinct counts; for stateful corrections retracting old values, keep enough identity to emit deltas or rebuild snapshots. Reducing shuffle **does not eliminate the publication gate**.
 
-## 12. Backpressure, retry và việc giữ stage đang bị chặn
+## 12. Backpressure, Retries, and Holding Blocked Stages
 
-Một stage bị chặn vì thiếu dữ liệu tham chiếu **không được biến thành lý do giữ vô hạn futures, buffers và hàng triệu records trong heap**. Khi tốc độ nguồn nhanh hơn tốc độ tạo snapshot hợp lệ, backlog phải được quản lý:
+A stage blocked on missing reference data **must not become an excuse to buffer unbounded futures, buffers, and millions of records in heap**. When source arrival outpaces valid snapshot production, manage the backlog:
 
 ```text
-sourceOfferedRate = 12.000 event/s
-validatedPublishRateEquivalent = 8.000 event/s
+sourceOfferedRate = 12,000 events/s
+validatedPublishRateEquivalent = 8,000 events/s
 
-backlogGrowth ≈ 4.000 event/s
-after 60 seconds ≈ 240.000 event chưa công bố
+backlogGrowth ≈ 4,000 events/s
+after 60 seconds ≈ 240,000 unpublished events
 ```
 
-Đây là **khối lượng công việc end-to-end chưa được công bố**, không nhất thiết cùng nằm trong một queue. Nếu dùng broker/durable log, backlog có thể lưu ở nguồn; nếu dùng storage staging, phải dự phòng dung lượng và thời hạn retention. Chỉ tăng `-Xmx`, thread count hoặc số staged files **không tăng năng lực sink**.
+This is **end-to-end unpublished work**, not necessarily sitting inside a single queue. With a broker/durable log, backlog can stay at the source; with staging storage, provision disk capacity and retention windows. Simply bumping `-Xmx`, thread counts, or staged file counts **does not increase sink capacity**.
 
-### 12.1. Phân biệt hai đường retry
+### 12.1. Separating Retry Paths
 
-| Đường retry | Ví dụ | Chính sách |
+| Retry Path | Example | Policy |
 | --- | --- | --- |
-| **Retry tính toán/staging** | Worker crash khi tạo part thứ 3 | Attempt mới, cùng source snapshot/rule, chỉ chọn committed partial |
-| **Retry phụ thuộc dữ liệu** | Dimension C99 chưa đến | PENDING, chờ reference snapshot/version phù hợp |
-| **Retry validation** | Storage trả lỗi đọc một part | Backoff theo lỗi hạ tầng; checksum fail thực thì rebuild part |
-| **Retry publish CAS** | Metadata timeout sau khi v2 đã được commit | Đọc current, kiểm same manifest rồi trả ALREADY_PUBLISHED |
-| **Tranh chấp phiên bản** | v3 đã publish khi writer cũ muốn v2 | Không retry ghi đè mù; đọc lại và reconcile |
-| **Retry downstream notification** | Gửi email “v2 published” thất bại | Outbox/idempotency; không tự publish lại dữ liệu |
+| **Compute/staging retry** | Worker crashes building part 3 | New attempt, same source snapshot/rules, pick only one committed partial |
+| **Data-dependency retry** | Dimension C99 not yet arrived | PENDING, wait for appropriate reference snapshot/version |
+| **Validation retry** | Storage read hiccup on one part | Backoff on infra error; real checksum fail rebuilds part |
+| **Publish CAS retry** | Metadata timeout after v2 committed | Read current, verify matching manifest, return ALREADY_PUBLISHED |
+| **Version contention** | v3 published while stale writer tries v2 | Do not blindly overwrite; re-read and reconcile |
+| **Downstream notification retry** | Sending "v2 published" email fails | Outbox/idempotency; do not republish dataset |
 
-Một stage thiếu offset vì source chưa cấp tới cutoff là **WAITING_FOR_SOURCE**, không phải `checksum invalid`. Một stage có amount âm đã bị cách ly bền có thể vẫn được công bố theo chính sách `REJECTED` được ghi rõ; một stage có `PENDING` có thể bị chặn hoặc phát bản `PRELIMINARY` theo hợp đồng. **Không dùng một quy tắc “retry mọi Exception”** cho cả ba tình huống.
+A stage missing offsets because the source has not reached the cutoff is `WAITING_FOR_SOURCE`, not `checksum invalid`. A stage with negative amounts durably quarantined may still publish under an explicit `REJECTED` policy; a stage with `PENDING` may block or emit `PRELIMINARY` per contract. **Never apply a single "retry every Exception" rule** across all three situations.
 
-### 12.2. Chặn nguồn khi không còn khả năng stage
+### 12.2. Throttling the Source When Staging Capacity Runs Out
 
-Hạn mức nên theo dõi:
+Quotas to monitor:
 
 - `maxStagedVersions`, `maxStagedBytes`;
 - `maxConcurrentRuns`, `maxAttemptsPerPartition`;
 - `maxUncommittedPartialBytes`, `maxPendingReferences`;
-- `maxInFlightWriteRequests` và `maxQueuedTaskBytes`;
-- `oldestUnpublishedAge` và `sourceRetentionRemaining`;
+- `maxInFlightWriteRequests` and `maxQueuedTaskBytes`;
+- `oldestUnpublishedAge` and `sourceRetentionRemaining`;
 - `publishCASConflictRate`, `pendingWindowCount`.
 
-Nếu vượt hạn mức, cần giảm poll/admission, giữ event ở broker/durable inbox hoặc từ chối có retry theo hợp đồng. **Không trả ACK “đã công bố” cho dữ liệu mới chỉ nằm trong staging**, và không đánh dấu source progress như đã phục vụ nếu còn thiếu hiệu ứng bắt buộc.
+When quotas are exceeded, reduce polling/admission, hold events in the broker/durable inbox, or reject with retry per contract. **Never return a "published" ACK for data sitting only in staging**, and never advance source progress as served while mandatory effects are missing.
 
-### 12.3. Stage có thể bị hủy mà không mất dữ liệu gốc
+### 12.3. A Stage Can Be Aborted Without Losing Original Data
 
-Nếu một run có lỗi quy tắc nghiêm trọng:
+If a run hits a severe rule error:
 
 ```text
 STAGED run-A -> VALIDATION_FAILED
-run-A -> ABORTED (không publish)
-current vẫn v1
-fix ruleVersion -> run-B từ cùng source snapshot
+run-A -> ABORTED (not published)
+current remains v1
+fix ruleVersion -> run-B from same source snapshot
 run-B -> VALIDATED -> PUBLISHED v2
 ```
 
-Điều kiện để làm được là **nguồn vẫn còn có thể replay và source scope được chốt**, hoặc staging/raw snapshot được lưu đủ bền. Không được dọn cả nguồn gốc trước khi bản hợp lệ được công bố nếu quy định nghiệp vụ yêu cầu khả năng tái tính.
+This requires that **the source remains replayable and the source scope is pinned**, or raw/staging snapshots are durably retained. Never purge source data before a valid version publishes if business rules demand recomputation.
 
-## 13. Quan sát tiến độ và tách metric “đã tính” khỏi “đã công bố”
+## 13. Observing Progress and Separating "Computed" from "Published" Metrics
 
-Không nên gọi `processed_records_total` là “tổng giao dịch đã phục vụ” khi snapshot chưa publish.
+Never call `processed_records_total` "total transactions served" before the snapshot publishes.
 
-| Metric | Ý nghĩa | Khi nào cần cảnh báo? |
+| Metric | Meaning | When to Alert? |
 | --- | --- | --- |
-| `staging_runs_by_status` | Số run STAGED/VALIDATED/BLOCKED/ABORTED | BLOCKED tăng hoặc không được dọn |
-| `staged_bytes/part_count` | Tài nguyên lưu tạm | Sắp chạm quota/disk |
-| `stage_oldest_age` | Stage lâu nhất chưa xử lý xong | Pending lâu hơn SLA |
-| `source_coverage_missing_offsets` | Thiếu source positions trong cutoff | Không được publish FINAL |
-| `source_partition_completion_ratio` | Phần trăm partition đã được chốt đúng scope | Nhiều partition còn thiếu |
-| `pending_reference_count` | Bản chờ join/reference | Có thể thiếu doanh thu |
-| `rejected_durable_count` | Bản lỗi đã được cách ly bền | Audit failure làm gate sai |
-| `group_count_sum_diff` | Sai khác theo từng GroupKey | Lỗi nhân partial/join/rounding |
-| `manifest_checksum_failures` | Staging không khớp manifest | Corruption hoặc noncanonical format |
-| `validated_to_published_lag` | Đã pass QA nhưng chưa CAS xong | Metadata service chậm/tranh chấp |
-| `publish_attempts/conflicts` | Retry và CAS stale | Nhiều concurrent writers |
-| `published_version` | Version hiện tại độc giả có thể thấy | Không tăng lâu dù source đã tiến |
-| `published_source_cutoff` | Offset vector của snapshot chính thức | Độ trễ công bố so với nguồn |
-| `reader_snapshot_age` | Reader đang giữ phiên bản cũ bao lâu | GC quá sớm hoặc UI stale |
-| `orphan_staging_bytes` | Part không còn attempt/manifest tham chiếu | Dọn rác an toàn |
-| `rollback_count` | Bao nhiêu lần phải quay lại version cũ | Cần điều tra contract/QA |
+| `staging_runs_by_status` | Runs in STAGED/VALIDATED/BLOCKED/ABORTED | BLOCKED rising or uncleaned |
+| `staged_bytes/part_count` | Staging resource usage | Approaching quota/disk |
+| `stage_oldest_age` | Oldest unresolved stage | Pending longer than SLA |
+| `source_coverage_missing_offsets` | Missing source positions within cutoff | Must not publish FINAL |
+| `source_partition_completion_ratio` | Percentage of partitions finalized in scope | Multiple partitions missing |
+| `pending_reference_count` | Records waiting on join/reference | Potential missing revenue |
+| `rejected_durable_count` | Error records durably quarantined | Audit failure invalidates gate |
+| `group_count_sum_diff` | Discrepancies per GroupKey | Partial multiplication, join fanout, or rounding bug |
+| `manifest_checksum_failures` | Staging disagrees with manifest | Corruption or non-canonical format |
+| `validated_to_published_lag` | Passed QA but CAS not yet finished | Metadata service slow/contended |
+| `publish_attempts/conflicts` | Retries and stale CAS | Multiple concurrent writers |
+| `published_version` | Current version visible to readers | Stagnant despite advancing source |
+| `published_source_cutoff` | Offset vector of the official snapshot | Publication lag relative to source |
+| `reader_snapshot_age` | How long readers hold older versions | Overly aggressive GC or stale UI |
+| `orphan_staging_bytes` | Parts unreferenced by any attempt/manifest | Safe garbage collection |
+| `rollback_count` | How often we reverted to an older version | Investigate contract/QA |
 
-### 13.1. Phân biệt ba độ trễ
+### 13.1. Distinguishing Three Latencies
 
 ```text
 eventTime  -> source ingestion
@@ -1526,191 +1526,167 @@ validated stage -> published pointer
 published pointer -> reader observed
 ```
 
-Một pipeline có thể xử lý rất nhanh nhưng bị chặn nhiều giờ vì reference chậm. Ngược lại, đã publish v2 nhưng client cache vẫn cho thấy v1. Đo **end-to-end freshness** và vị trí tắc nghẽn thay vì chỉ nhìn `CPU%` hoặc tốc độ parse.
+A pipeline can compute very quickly yet stall for hours waiting on a slow reference feed. Conversely, v2 may already be published while client caches still show v1. Measure **end-to-end freshness** and pinpoint bottlenecks rather than staring only at `CPU%` or parse speed.
 
-### 13.2. Dashboard nên hiển thị rõ version và completeness
+### 13.2. Dashboards Should Clearly Display Version and Completeness
 
-Đối với một bảng số liệu quan trọng, giao diện hoặc API có thể cung cấp:
+For critical reporting tables, APIs or UIs can surface:
 
 ```text
 reportVersion = revenue-v2
 sourceCutoff = {p0:6,p1:6}
 referenceSnapshot = R2
 ruleVersion = revenue-v1
-publishedAt = timestamp đã xác nhận bởi catalog
+publishedAt = catalog-confirmed timestamp
 completeness = FINAL_AT_CUTOFF
 amountVnd = 930
 pending = 0
 ```
 
-**FINAL_AT_CUTOFF không có nghĩa “đã có mọi giao dịch trên đời”**. Nó chỉ có nghĩa kết quả hoàn tất theo **phạm vi nguồn, rule, reference và chính sách lateness/correction đã công bố**. Nếu cần backfill sau cutoff, phải phát một phiên bản mới hoặc một correction có lineage.
+**FINAL_AT_CUTOFF does not mean "every transaction in history has arrived"**. It means results are complete for the **published source scope, rules, reference snapshot, and lateness/correction policy**. Backfills past the cutoff require emitting a new version or a lineage-tracked correction.
 
-## 14. Ma trận tiêm lỗi để kiểm chứng publication
+## 14. Fault Injection Matrix to Verify Publication
 
-| Kịch bản | Kết quả mong đợi | Điều cần kiểm |
+| Scenario | Expected Outcome | What to Verify |
 | --- | --- | --- |
-| Stage mới chỉ ghi 2/3 parts | Không publish | Reader vẫn thấy v1 |
-| Part checksum không khớp | Validation failed | Không đưa part lỗi vào manifest |
-| Thiếu `p1#2` nhưng max offset vẫn là 5 | Coverage failed | Không đánh dấu source scope hoàn tất |
-| Một event đang PENDING reference | Gate blocked | Không công bố FINAL |
-| Quarantine của record lỗi chưa commit | Gate blocked/pending | Không chốt decision REJECTED như hoàn tất |
-| Hai delivery trùng logical event | Chỉ một contribution | Dedup trong scope, unique effect key |
-| Join dimension một–nhiều ngoài hợp đồng | Cardinality violation | Không nhân doanh thu |
-| Group count đúng nhưng sum sai | Validation failed | So count và sum từng GroupKey |
-| Tổng toàn cục khớp nhưng hai nhóm lệch bù nhau | Validation failed | So union GroupKey, count/sum |
-| Crash giữa ghi staging | v1 tiếp tục phục vụ | Stage mới không có manifest validated |
-| Crash sau validate trước CAS | Có thể retry CAS v2 | Không có output partial |
-| Timeout sau CAS success | Retry trả ALREADY_PUBLISHED | Same manifest, không tạo v3 giả |
-| Hai publisher cùng dựa trên v1 | Chỉ một CAS thắng | Writer thua nhận conflict/stale |
-| Same outputVersion, khác checksum | VERSION_CONTENT_CONFLICT | Không ghi đè snapshot bất biến |
-| Reader pin v1 ngay trước publish v2 | Reader kết thúc toàn v1 | Không mất object v1 trong lúc đọc |
-| Sink staging hết dung lượng | Backpressure/retry có kiểm soát | Không mất source, không OOM |
-| Publish version mới nhưng quyền đọc thiếu | Gate fail hoặc rollback theo policy | Reader có thể đọc mọi parts |
-| Worker rescale trong lúc stage | Chọn winning attempts theo epoch | Không merge partial bị fence |
-| Event đến muộn sau window publish | Phiên bản correction/upsert | Event time và window membership đúng |
-| GC dọn staging/v1 | Không xóa phiên bản còn reader pin | Snapshot retention/lease đúng |
-| Đổi ruleVersion rồi rebuild cùng source | Version output/manifest mới | Không trộn hai định nghĩa metric |
+| Stage wrote only 2/3 parts | Do not publish | Readers still see v1 |
+| Part checksum mismatch | Validation failed | Corrupted part excluded from manifest |
+| Missing `p1#2` while max offset is still 5 | Coverage failed | Source scope not marked complete |
+| One event PENDING reference | Gate blocked | FINAL not published |
+| Quarantine for error record uncommitted | Gate blocked/pending | REJECTED decision not finalized |
+| Two duplicate deliveries of logical event | Single contribution | Scope-level dedup, unique effect key |
+| Unintended one-to-many dimension join | Cardinality violation | Revenue not multiplied |
+| Group count right yet sum wrong | Validation failed | Compare both count and sum per GroupKey |
+| Global sum matches yet two groups offset each other | Validation failed | Compare GroupKey union, count/sum |
+| Crash mid-staging write | v1 continues serving | New stage has no validated manifest |
+| Crash after validate before CAS | Can retry CAS v2 | No partial output exposed |
+| Timeout after CAS success | Retry returns ALREADY_PUBLISHED | Same manifest, no bogus v3 |
+| Two publishers both based on v1 | Only one CAS wins | Losing writer sees conflict/stale |
+| Same outputVersion, different checksum | VERSION_CONTENT_CONFLICT | Immutable snapshot not overwritten |
+| Reader pins v1 right before v2 publish | Reader finishes all of v1 | No v1 objects deleted mid-read |
+| Staging sink out of disk space | Controlled backpressure/retry | No source loss, no OOM |
+| New version published without read ACLs | Gate fails or rolls back per policy | Readers can read all parts |
+| Worker rescales during staging | Winning attempts chosen by epoch | Fenced partials not merged |
+| Late event arrives after window publish | Correction/upsert version | Event time and window membership right |
+| GC cleans staging/v1 | Does not delete reader-pinned versions | Snapshot retention/leases intact |
+| RuleVersion changed and rebuilt on same source | New output/manifest version | Clear lineage, no silent overwrite |
 
-### 14.1. Kiểm tra cụ thể trên Java demo
+## 15. Common Pitfalls
 
-Làm các thay đổi sau khi thực hành, mỗi lần **khôi phục mã gốc** trước khi chạy biến thể mới:
-
-1. Bỏ `p1#2` khỏi `List<Raw>` nhưng vẫn giữ `expectedNext={"p0":6,"p1":6}`. `orderedAndCovered` phải từ chối vì gap hoặc thiếu coverage.
-2. Không thêm C99 vào R2, để `complete=false`. Cả hai lần stage đều không được publish.
-3. Đặt C99 vào R2 nhưng sửa segment thành `NEW`. Tổng toàn cục vẫn có thể là 930 VND, nhưng **GroupKey và checksum/manifest phải thay đổi**. Đây là một computation khác, không được sửa ngầm v2 đã publish.
-4. Thêm một delivery E2 trùng logical event vào snapshot và điều chỉnh cutoff tương ứng. Nếu dedup đúng, tổng vẫn 930 VND, còn `duplicateCount` tăng.
-5. Dùng `attemptId` khác nhưng cùng version/data cho một retry sau publish. Kết quả phải là `ALREADY_PUBLISHED`, không phải thêm dòng doanh thu.
-6. Thử writer cũ công bố v3 với `expectedCurrentVersion=v1` sau khi v2 đã thành current. Phải bị từ chối và con trỏ không đổi.
-
-### 14.2. Không dựa vào test happy path để tuyên bố atomic
-
-Một thử nghiệm chỉ chứng minh “đủ 12 record và sum 930” **không cho biết** reader có thể thấy bản nửa vời khi writer crash hay không. Cần thử:
-
-- Pause writer ở từng mốc giữa staging, validation, CAS;
-- Đọc đồng thời nhiều truy vấn và kiểm cùng snapshot token;
-- Tắt worker giữa CAS và nhận response;
-- Thử concurrent publishers, retry/out-of-order delivery;
-- Mô phỏng GC trong khi reader cũ chưa giải phóng snapshot;
-- Khôi phục sau mất nguồn tham chiếu hoặc metadata store không khả dụng.
-
-**Một snapshot immutable + CAS pointer** là mô hình tốt, nhưng guarantee thật phụ thuộc khả năng atomically và durably cập nhật pointer của hệ thống đích, cùng tính nhất quán khi đọc manifest/parts.
-
-## 15. Các sai lầm thường gặp
-
-| Sai lầm | Hệ quả | Cách sửa |
+| Pitfall | Risk | Fix |
 | --- | --- | --- |
-| Ghi trực tiếp đè file/bảng current | Reader thấy dữ liệu nửa chừng | Staging + immutable output version + atomic pointer |
-| Coi stage DONE là đã publish | Dashboard thấy partial | State STAGED/VALIDATED/PUBLISHED riêng |
-| Chỉ kiểm đủ file, không kiểm offset | Một source partition có thể thiếu | Manifest source coverage theo partition |
-| Chỉ so sum toàn cục | Hai nhóm sai bù trừ | So union GroupKey, count/sum |
-| Pending reference vẫn publish FINAL | Thiếu event hợp lệ | Block hoặc publish PRELIMINARY có hợp đồng |
-| Đếm mọi REJECTED như đã hoàn tất dù audit fail | Mất dấu vết bản lỗi | Durable quarantine trước gate |
-| Bỏ qua version tham chiếu | Cùng event được phân nhóm khác nhau | Pin reference snapshot/version |
-| Cộng partial từ hai attempts | Double count | Logical partial ID + winning commit |
-| Dùng ETag/checksum như bằng chứng nghiệp vụ | Hash của dữ liệu sai vẫn hợp lệ | Kết hợp coverage/metric/checksum |
-| Đổi tên nhiều file và coi cả bộ atomic | Reader có thể thấy file cũ/mới lẫn | Manifest + pointer có giao thức |
-| Dùng CAS JVM như durable CAS | Crash mất con trỏ RAM | Metadata store transaction/conditional write |
-| CAS không kiểm expected version | Writer cũ đè phiên bản mới | Compare-version/fencing |
-| Timeout publish liền tạo version khác | Lịch sử publish mâu thuẫn | Đọc lại current và manifest identity |
-| Reader resolve `current` ở mỗi subquery | Giao diện trộn nhiều snapshot | Pin snapshot token từ đầu |
-| Xóa v1 ngay sau khi v2 publish | Reader đang đọc v1 bị lỗi | Retention/snapshot lease |
-| Dùng processing time thay event time khi retry | Event vào sai window | Giữ event time, allowed lateness |
-| Chỉ tăng thread khi sink publish chậm | Backlog/staging càng tăng | Backpressure và đo bottleneck |
-| Bỏ thông tin PRELIMINARY/FINAL/CORRECTED | Người dùng tưởng snapshot vĩnh viễn | Versioned status/correction |
+| Overwriting current file/table in place | Readers observe half-written data | Staging + immutable output version + atomic pointer |
+| Treating stage DONE as published | Dashboards see partials | Separate STAGED/VALIDATED/PUBLISHED states |
+| Checking file count without checking offsets | A source partition may have gaps | Partition-level source coverage manifest |
+| Checking global sum only | Two offsetting group errors | Compare GroupKey union, per-group counts/sums |
+| Publishing FINAL despite pending references | Missing valid events | Block or publish contract-labeled PRELIMINARY |
+| Treating REJECTED as done even if audit fails | Lost audit trail for errors | Durable quarantine before gate |
+| Ignoring reference versions | Same event grouped differently | Pin reference snapshot/version |
+| Merging partials from two attempts | Double counting | Logical partial ID + winning commit |
+| Using ETag/checksum as business proof | Hash of wrong data is still valid | Combine coverage, metrics, and checksums |
+| Renaming multiple files and calling the set atomic | Readers may see mixed old/new files | Manifest + protocol-enforced pointer |
+| Treating JVM CAS as durable CAS | Crash loses RAM pointer | Metadata store transaction/conditional write |
+| CAS without expected version check | Stale writer overwrites newer version | Compare-version / fencing |
+| Creating a new version immediately on publish timeout | Conflicting publish history | Re-read current and manifest identity |
+| Readers resolving `current` per subquery | UI mixes multiple snapshots | Pin snapshot token upfront |
+| Deleting v1 immediately after v2 publishes | Active v1 readers crash | Retention/snapshot leases |
+| Using processing time instead of event time on replay | Events land in wrong windows | Preserve event time and allowed lateness |
+| Adding threads when publish sink is slow | Backlog/staging grows faster | Backpressure and bottleneck measurement |
+| Omitting PRELIMINARY/FINAL/CORRECTED labels | Users assume snapshot is permanent | Versioned status/correction metadata |
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercises
 
-**Bài 1 — Vì sao phải staging?** Snapshot doanh thu hiện tại `v1` có các nhóm T1/VIP=300, T1/NEW=400, T2/TRIAL=200. Snapshot `v2` dự kiến là 500, 250 và 450. Writer vừa cập nhật T1/VIP thì reader đọc kết quả. Reader có thể thấy tổng bao nhiêu và vì sao tổng đó không thuộc snapshot hoàn chỉnh nào? Đề xuất giải pháp phù hợp.
+**Exercise 1 — Why stage?** Current revenue snapshot `v1` has T1/VIP=300, T1/NEW=400, T2/TRIAL=200. Expected `v2` is 500, 250, and 450. Right after the writer updates T1/VIP, a reader queries. What total might the reader see, and why does that total belong to no complete snapshot? Propose an appropriate fix.
 
-**Bài 2 — Khác nhau giữa ghi bền và công bố.** Một file `staging/report-v2.parquet` đã được ghi bền và có SHA-256 đúng. Có thể ngay lập tức đổi con trỏ `current` sang v2 không? Cần những bằng chứng nào khác nếu báo cáo được tính từ hai partition?
+**Exercise 2 — Durability vs. publication.** A file `staging/report-v2.parquet` is durably written with a valid SHA-256. Can you immediately switch `current` to v2? What other evidence is needed if the report aggregates two partitions?
 
-**Bài 3 — Source coverage.** Manifest yêu cầu p0 offsets `[0,6)` và p1 `[0,6)`. Staging nhận đủ p0, nhưng ở p1 có các offset 0,1,3,4,5 (thiếu 2). `maxOffset` vẫn bằng 5. Có thể công bố không? Hãy nêu phương pháp phát hiện gap.
+**Exercise 3 — Source coverage.** The manifest requires p0 offsets `[0,6)` and p1 `[0,6)`. Staging received all of p0, but p1 has offsets 0, 1, 3, 4, 5 (missing 2). `maxOffset` is still 5. Can it publish? State how to detect the gap.
 
-**Bài 4 — Đối soát bản còn pending.** Dựa trên Java demo, R1 có bao nhiêu INCLUDED, EXCLUDED, DUPLICATE, REJECTED, PENDING và tổng tiền? Tại sao sáu nhóm đều có mặt mà stage vẫn bị chặn?
+**Exercise 4 — Reconciling pending records.** Based on the Java demo, how many INCLUDED, EXCLUDED, DUPLICATE, REJECTED, PENDING records and what total does R1 have? Why is the stage blocked even though all six groups are present?
 
-**Bài 5 — Bổ sung reference.** Sau khi có customer T1/C99=VIP trong R2, nhóm nào thay đổi, count và sum của nhóm đó thay đổi thế nào? Tổng báo cáo tăng bao nhiêu? Vì sao phải giữ nguyên source snapshot khi so R1 và R2?
+**Exercise 5 — Reference arrival.** Once customer T1/C99=VIP arrives in R2, which group changes, and how do its count and sum change? How much does the report total increase? Why must the source snapshot remain identical when comparing R1 and R2?
 
-**Bài 6 — Commit pointer nguyên tử.** Hai publisher A và B cùng đọc `current=v1`; A đề xuất `v2`, B đề xuất `v3`. Nếu A CAS thành công, B phải nhận trạng thái gì khi dùng `expected=v1`? Vì sao không cho B ghi đè mù?
+**Exercise 6 — Atomic pointer commit.** Publishers A and B both read `current=v1`; A proposes `v2`, B proposes `v3`. If A's CAS succeeds, what status must B receive when passing `expected=v1`? Why must B not overwrite blindly?
 
-**Bài 7 — Timeout sau publish.** Publisher đã CAS v1→v2 thành công nhưng mất phản hồi. Khi retry, current là v2 và manifest v2 khớp candidate. Kết quả đúng là gì? Nếu cùng tên v2 nhưng checksum khác thì sao?
+**Exercise 7 — Timeout after publish.** Publisher succeeded in CAS v1 -> v2 yet lost the response. On retry, current is v2 and the v2 manifest matches the candidate. What is the right outcome? What if the name is v2 yet the checksum differs?
 
-**Bài 8 — Reader pin snapshot.** Reader A lấy con trỏ v1 trước publish; reader B lấy v2 sau publish. Có cần buộc A đổi sang v2 ngay không? Những điều kiện nào giúp A đọc tiếp toàn v1 an toàn?
+**Exercise 8 — Reader snapshot pinning.** Reader A fetches pointer v1 before publish; reader B fetches v2 after publish. Must A be forced to switch to v2 immediately? What conditions let A safely finish reading all of v1?
 
-**Bài 9 — Partial retry.** Partition p0 tạo partial nhóm G `(count=3,sum=200)` trong attempt-1; request timeout, attempt-2 tạo cùng partial. Nếu merge cả hai, count/sum sai ra sao? Cần khóa và commit status nào?
+**Exercise 9 — Partial retry.** Partition p0 builds partial group G `(count=3,sum=200)` in attempt-1; the request times out, and attempt-2 builds the same partial. If both are merged, how wrong are count/sum? What keys and commit status are required?
 
-**Bài 10 — SQL publication.** Một bảng snapshot mới được insert trong transaction, rồi câu lệnh `UPDATE published_report ... WHERE current_version=:expected` trả về 0 row. Transaction nên làm gì? Điều gì cần xác minh trước khi thử lại?
+**Exercise 10 — SQL publication.** A new snapshot table is inserted in a transaction, then `UPDATE published_report ... WHERE current_version=:expected` affects 0 rows. What should the transaction do? What must be verified before retrying?
 
-**Bài 11 — Object store.** Một report gồm 100 file Parquet. Vì sao rename lần lượt 100 file không đủ bảo đảm reader nhìn thấy một snapshot nguyên tử? Hãy mô tả cách dùng immutable parts, manifest và conditional update pointer.
+**Exercise 11 — Object store.** A report consists of 100 Parquet files. Why is renaming 100 files sequentially insufficient to give readers an atomic snapshot? Describe using immutable parts, manifests, and conditional pointer updates.
 
-**Bài 12 — File đơn.** Java `Files.move(source,target,ATOMIC_MOVE)` ném `AtomicMoveNotSupportedException`. Có thể âm thầm thực hiện copy rồi xóa và tuyên bố “atomic publish” không? Ngoài atomic visibility còn cần yếu tố nào để chống mất dữ liệu sau crash?
+**Exercise 12 — Single file.** Java `Files.move(source,target,ATOMIC_MOVE)` throws `AtomicMoveNotSupportedException`. Can you quietly copy-then-delete and claim "atomic publish"? Besides atomic visibility, what else prevents data loss after crashes?
 
-**Bài 13 — Window chồng lấn.** Sự kiện lúc 10:07 thuộc sliding windows 10 phút trượt 5 phút. Nó đến sau khi một window đã phát preliminary. Event thuộc những window nào theo event time? Làm sao công bố correction mà không cộng nhầm vào cả các window khác?
+**Exercise 13 — Overlapping windows.** An event at 10:07 belongs to 10-minute sliding windows sliding every 5 minutes. It arrives after one window already emitted preliminary results. Which windows does the event belong to by event time? How do you publish corrections without misadding to other windows?
 
-**Bài 14 — Crash injection.** Hãy lựa chọn ít nhất năm điểm crash quanh staging/validation/CAS/reader. Với mỗi điểm, mô tả phiên bản reader phải thấy và cách retry/khôi phục an toàn.
+**Exercise 14 — Crash injection.** Choose at least five crash points around staging/validation/CAS/readers. For each point, describe which version readers must see and how to safely retry/recover.
 
-**Bài 15 — Quarantine.** Một event có `amount=-10` được parser quyết định REJECTED, nhưng ghi audit/quarantine trả 503. Có được coi event đã xử lý hoàn tất và công bố snapshot FINAL không? Điều gì phải được giữ và retry?
+**Exercise 15 — Quarantine.** An event with `amount=-10` is marked REJECTED by the parser, but writing to audit/quarantine returns 503. May the event be considered done and the FINAL snapshot published? What must be retained and retried?
 
-**Bài 16 — Backpressure.** Nguồn phát 12.000 event/s trong khi hệ chỉ có thể tạo/công bố kết quả tương đương 8.000 event/s. Sau 60 giây backlog tăng xấp xỉ bao nhiêu? Nó bắt buộc phải nằm trong một queue RAM không? Đề xuất ba giới hạn tài nguyên.
+**Exercise 16 — Backpressure.** Source emits 12,000 events/s while the system can produce/publish equivalent results at only 8,000 events/s. Roughly how much does the backlog grow after 60 seconds? Must it sit in a RAM queue? Propose three resource bounds.
 
-**Bài 17 — Garbage collection.** Sau khi publish v2, có một dashboard vẫn pin v1 trong 30 phút. Nếu xóa ngay toàn bộ file v1, lỗi nào có thể xảy ra? Thiết kế retention/lease thế nào?
+**Exercise 17 — Garbage collection.** After publishing v2, a dashboard still pins v1 for 30 minutes. If all v1 files are deleted immediately, what errors can happen? How do you design retention/leases?
 
-**Bài 18 — Đổi bộ quy tắc.** Cùng source snapshot, ruleVersion v1 tính doanh thu theo PAID, ruleVersion v2 đổi công thức phí. Có nên dùng lại outputVersion v2 đã publish và ghi đè manifest không? Nên xác định version/lineage thế nào?
+**Exercise 18 — Changing rule sets.** On the same source snapshot, ruleVersion v1 computes revenue on PAID, while ruleVersion v2 changes the fee formula. Should you reuse already-published outputVersion v2 and overwrite its manifest? How should version/lineage be structured?
 
-**Bài 19 — Phân biệt COMPLETE và FINAL.** Một job streaming xử lý đủ offsets đã chốt nhưng watermark chưa đủ để đóng cửa sổ 10:00–10:10, trong khi có khả năng event-time late data. Có thể nói “tính toán tới offset đã hoàn tất” không? Có nên gọi window là FINAL chưa? Vì sao?
+**Exercise 19 — Distinguishing COMPLETE and FINAL.** A streaming job finishes all pinned offsets, yet the watermark has not reached the closing point for window 10:00–10:10 while event-time late data may still arrive. Can you say "computation up to the offsets is complete"? Should the window be called FINAL yet? Why?
 
-**Bài 20 — Full reconciliation.** Sau khi ref R2 đầy đủ, tổng theo nhóm đúng là 930 VND, nhưng một pipeline thử nghiệm tạo hai nhóm lệch +100/-100 so với bản chuẩn. Vì sao kiểm tổng 930 vẫn PASS giả? Hãy viết bất biến kiểm từng nhóm và những metadata cần cùng cutoff.
+**Exercise 20 — Full reconciliation.** Once ref R2 is complete, total across groups equals 930 VND, yet an experimental pipeline has two groups off by +100/-100 relative to baseline. Why does checking the 930 sum falsely PASS? Write the per-group invariant and the metadata required alongside the cutoff.
 
-### 16.1. Gợi ý tự đối chiếu
+### 16.1. Self-Check Hints
 
-1. Reader có thể thấy `500+400+200=1.100` VND, không bằng v1=900 hay v2=1.200; dùng immutable snapshot và publish pointer sau validation.
-2. **Chưa đủ**: còn phải xác nhận source coverage p0/p1, mọi pending, rule/reference, count/sum, uniqueness, checksum tất cả parts và khả năng đọc.
-3. **Không**; phải kiểm tập offset hoặc nextOffset liên tục từng partition, không chỉ `maxOffset`.
-4. R1 có `8 INCLUDED, 1 EXCLUDED, 1 DUPLICATE, 1 REJECTED, 1 PENDING`, tổng **870 VND**; thiếu C99 nên chưa đầy đủ.
-5. Nhóm `2026-11-29/T1/VIP` từ `count=2,sum=150` thành `count=3,sum=210`, tăng **60 VND**; cùng scope nguồn mới so được effect của reference.
-6. B phải nhận `STALE_EXPECTED_VERSION` hoặc conflict tương đương, rồi đọc lại current. Ghi đè mù có thể lùi/bỏ output được công bố trước.
-7. `ALREADY_PUBLISHED` nếu cùng version và content; nếu checksum/content khác thì `VERSION_CONTENT_CONFLICT`, không ghi đè.
-8. A có thể hoàn tất toàn v1; giữ file v1 immutable, reader snapshot pin/lease và metadata nhất quán đến khi A đọc xong.
-9. Nếu tính hai lần thành `count=6,sum=400` thay vì `3,200`; chỉ một committed attempt trên logical partial ID được đưa vào manifest.
-10. **ROLLBACK** hoặc không commit giao dịch theo protocol; đọc lại current, xác định stale/timeout/ownership trước retry.
-11. Rename từng file để lại các trạng thái trung gian; dùng 100 immutable parts đã verify, một manifest liệt kê đủ, sau đó chỉ CAS pointer.
-12. **Không** thể tuyên bố atomic; cần fail/giải pháp khác, và kiểm tra flush/fsync/transaction durability theo filesystem/provider.
-13. Các cửa sổ `[10:00,10:10)` và `[10:05,10:15)`; dùng event-time membership và versioned correction/upsert/retraction.
-14. Reader chỉ thấy snapshot đã publish cuối cùng; trước CAS là v1, sau CAS thành công là v2; timeout sau CAS cần tra lại current/manifest, reader pin v1 phải được bảo vệ.
-15. **Không**; quyết định chưa được lưu bền, phải retry/quarantine hoặc giữ raw/source uncommitted; không coi lỗi storage là lỗi dữ liệu.
-16. Backlog tăng khoảng **240.000 event**; có thể ở broker/durable inbox thay vì RAM; giới hạn bytes, in-flight runs, attempts và staging retention.
-17. Reader A có thể lỗi file-not-found/không đủ parts; giữ version theo leases/grace period, rollback SLA và chỉ GC unreferenced data.
-18. Không sửa immutable published v2; dùng computation/output version mới gắn `ruleVersion` và scope, công bố qua CAS có đối soát.
-19. Có thể nói source offset snapshot hoàn tất, **không tự coi window FINAL** nếu watermark/lateness chưa đạt; hai tiêu chí riêng.
-20. So **union GroupKey**, `count` và `BigDecimal sum` từng nhóm; chốt source snapshot/offset vector, reference snapshot, schema/rule, timezone/window config, output version.
+1. Readers can see `500+400+200=1,100` VND, matching neither v1=900 nor v2=1,200; use immutable snapshots and publish pointers after validation.
+2. **Not sufficient**: must also verify p0/p1 source coverage, zero pending, rules/reference, count/sum, uniqueness, checksums of all parts, and readability.
+3. **No**; verify exact offset sets or contiguous nextOffsets per partition, not merely `maxOffset`.
+4. R1 has `8 INCLUDED, 1 EXCLUDED, 1 DUPLICATE, 1 REJECTED, 1 PENDING`, total **870 VND**; missing C99 leaves it incomplete.
+5. Group `2026-11-29/T1/VIP` goes from `count=2,sum=150` to `count=3,sum=210`, up **60 VND**; keeping the source snapshot constant isolates the reference's effect.
+6. B must get `STALE_EXPECTED_VERSION` or equivalent conflict, then re-read current. Blind overwrite can revert or discard previously published output.
+7. `ALREADY_PUBLISHED` if version and content match; if checksum/content differs, `VERSION_CONTENT_CONFLICT` without overwriting.
+8. A can finish all of v1; keep v1 files immutable, reader snapshot pins/leases, and consistent metadata until A finishes.
+9. Merging both gives `count=6,sum=400` instead of `3,200`; include only one committed attempt per logical partial ID in the manifest.
+10. **ROLLBACK** or abort the transaction per protocol; re-read current, determine stale/timeout/ownership before retrying.
+11. File-by-file renames expose intermediate states; use 100 verified immutable parts, one complete manifest, and CAS only the pointer.
+12. **Cannot** claim atomicity; must fail or use another mechanism, and verify flush/fsync/transaction durability per filesystem/provider.
+13. Windows `[10:00,10:10)` and `[10:05,10:15)`; use event-time membership and versioned corrections/upserts/retractions.
+14. Readers see only the last published snapshot; before CAS is v1, after CAS succeeds is v2; post-CAS timeouts re-query current/manifest; readers pinning v1 must be protected.
+15. **No**; the decision is not durably saved—retry quarantine or keep raw/source uncommitted; never mistake storage failures for data errors.
+16. Backlog grows by roughly **240,000 events**; it can live in a broker/durable inbox rather than RAM; bound bytes, in-flight runs, attempts, and staging retention.
+17. Reader A can hit file-not-found/missing parts; retain versions per leases/grace periods, rollback SLAs, and GC only unreferenced data.
+18. Never mutate immutable published v2; mint a new computation/output version bound to `ruleVersion` and scope, published via reconciled CAS.
+19. You can say the source offset snapshot is complete, **not that the window is FINAL** if watermark/lateness has not passed; those are two separate criteria.
+20. Compare **GroupKey union**, `count`, and `BigDecimal sum` per group; pin source snapshot/offset vector, reference snapshot, schema/rules, timezone/window config, and output version.
 
-## 17. Checklist trước khi bật publication pipeline
+## 17. Pre-Launch Checklist for Publication Pipelines
 
-| Câu hỏi | Yêu cầu trước khi vận hành |
+| Question | Pre-Production Requirement |
 | --- | --- |
-| **Đơn vị output** | Rõ snapshot/day/tenant/window và thứ gì phải nhất quán cùng nhau |
-| **Source scope** | Source snapshot/offset vector, quy tắc coverage và không có gap |
-| **Business identity** | Dedup/revision/correction theo khóa ổn định |
-| **Quy tắc xử lý** | Schema, timezone, grouping, rounding và ruleVersion đã chốt |
-| **Reference** | Join snapshot/version đã chốt; không coi 503 là unknown key |
-| **Kết quả lỗi** | REJECTED có durable audit; PENDING không bị bỏ âm thầm |
-| **Staging** | Không được reader chính thức quét; attempt/version riêng, size bounded |
-| **Partial tasks** | Chỉ một committed attempt của mỗi logical partial |
-| **Validation** | Per-group count/sum, scope coverage, checksum và khả năng đọc |
-| **Publication** | CAS/transaction/fencing ở metadata store đúng khả năng |
-| **Idempotency** | Retry publish cùng version/content không tạo phiên bản giả |
-| **Reader** | Pin một snapshot/version cho toàn bộ truy vấn cần nhất quán |
-| **Khôi phục** | Có cách xử lý crash trước/sau CAS, timeout không rõ commit |
-| **Streaming/window** | Watermark, lateness, preliminary/final/corrected được định nghĩa |
-| **Backpressure** | Giới hạn staging bytes, in-flight, attempts, pending age |
-| **Retention/GC** | Không xóa version còn reader, rollback hoặc backfill cần |
-| **Giám sát** | Published version, source cutoff, unpublished lag, validation errors |
-| **Test** | Failure injection, concurrent publishers, replay, rebuild golden dataset |
+| **Output unit** | Clear snapshot/day/tenant/window and what must be consistent together |
+| **Source scope** | Source snapshot/offset vector, coverage rules, and zero gaps |
+| **Business identity** | Dedup/revisions/corrections by stable key |
+| **Processing rules** | Schema, timezone, grouping, rounding, and ruleVersion pinned |
+| **Reference** | Join snapshot/version pinned; never treat 503 as unknown key |
+| **Error handling** | REJECTED has durable audit; PENDING is never silently dropped |
+| **Staging** | Never scanned by official readers; attempt/version isolated, size bounded |
+| **Partial tasks** | Only one committed attempt per logical partial |
+| **Validation** | Per-group count/sum, scope coverage, checksums, and readability |
+| **Publication** | CAS/transaction/fencing in a capable metadata store |
+| **Idempotency** | Retrying publish with same version/content creates no phantom version |
+| **Readers** | Pin one snapshot/version across all queries needing consistency |
+| **Recovery** | Defined handling for crashes pre/post-CAS and ambiguous commit timeouts |
+| **Streaming/windows** | Watermarks, lateness, preliminary/final/corrected explicitly defined |
+| **Backpressure** | Bounds on staging bytes, in-flight items, attempts, pending age |
+| **Retention/GC** | Never delete versions needed by readers, rollbacks, or backfills |
+| **Monitoring** | Published version, source cutoff, unpublished lag, validation errors |
+| **Testing** | Failure injection, concurrent publishers, replays, golden dataset rebuilds |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Staging là nơi tạo và kiểm tra kết quả, publication là mốc làm cho kết quả có thể được đọc như phiên bản chính thức.** Đừng cho dashboard đọc trực tiếp những phần đang được ghi.
-- **Kiểm tra hoàn tất cần cả coverage và correctness:** đủ partition/offset, không bỏ qua PENDING, rule/reference nhất quán, audit lỗi đủ bền, count/sum từng nhóm đúng, manifest/checksum khớp. Có đủ file hoặc đúng một tổng tiền là chưa đủ.
-- **Công bố nguyên tử bằng versioned pointer/transaction có điều kiện** giúp reader chỉ thấy snapshot cũ hoặc mới, không thấy bản lai. CAS trong một JVM chỉ là minh họa; trong sản xuất cần metadata store và giao thức bền vững tương ứng.
-- **Retry, timeout và concurrent writers** phải có identity ổn định, winning attempt, CAS/fencing và idempotency. Stage đã VALIDATED có thể retry publish; không cho writer cũ ghi đè bản mới.
-- Trong **batch, streaming và hệ phân tán**, khái niệm hoàn tất phụ thuộc source cutoff, state, event-time windows và chính sách correction. Reader phải pin version; staging và snapshots cũ được dọn **chỉ sau khi không còn được tham chiếu an toàn**.
-- **Bài toán kết thúc không phải “đã viết bao nhiêu row?” mà là “phiên bản nào đã được xác nhận đủ, đúng, bền và đang được độc giả sử dụng?”** Một pipeline tốt luôn phân biệt `STAGED`, `VALIDATED`, `PUBLISHED`, `PRELIMINARY` và `CORRECTED`.
+- **Staging is where results are built and checked; publication is the boundary making results readable as the official version.** Never let dashboards read parts mid-write.
+- **Completeness verification requires both coverage and correctness:** complete partitions/offsets, zero skipped PENDING, consistent rules/references, durable error audits, accurate per-group counts/sums, matching manifests/checksums. File counts or a single grand total alone are not enough.
+- **Atomic publication via versioned pointers/conditional transactions** ensures readers see either the old or the new snapshot, never a hybrid. Single-JVM CAS is only an illustration; production needs a durable metadata store and matching protocol.
+- **Retries, timeouts, and concurrent writers** require stable identities, winning attempts, CAS/fencing, and idempotency. A `VALIDATED` stage can safely retry publishing; stale writers must never overwrite newer versions.
+- Across **batch, streaming, and distributed systems**, completeness depends on source cutoffs, state, event-time windows, and correction policies. Readers must pin versions; old staging and snapshots are cleaned up **only after they are safely unreferenced**.
+- **The closing question is not "how many rows were written?" but "which version has been proven complete, accurate, durable, and is actively serving readers?"** Good pipelines always distinguish `STAGED`, `VALIDATED`, `PUBLISHED`, `PRELIMINARY`, and `CORRECTED`.

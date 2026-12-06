@@ -1,54 +1,54 @@
-# Cấu hình Bean Validation và LocalValidatorFactoryBean
+# Configuring Bean Validation and LocalValidatorFactoryBean
 
-## 1. Bài toán: kiểm tra dữ liệu ở mỗi bước của flow
+## 1. Problem: validating data at every step of the flow
 
-Trong **Spring Web Flow**, một hành trình đăng ký có thể gồm các bước nhập thông tin liên hệ, xem lại và xác nhận. Mỗi bước là một `view-state`; khi người dùng gửi form, Web Flow **binding dữ liệu vào model**, kiểm tra tính hợp lệ rồi mới thực hiện `transition` sang state kế tiếp. Nếu dữ liệu không hợp lệ, flow có thể ở lại màn hình hiện tại và hiển thị lỗi để người dùng sửa.
+In **Spring Web Flow**, a registration journey may include steps for entering contact information, reviewing, and confirming. Each step is a `view-state`; when the user submits a form, Web Flow **binds data into the model**, checks validity, and only then executes a `transition` to the next state. If the data is invalid, the flow can stay on the current screen and display errors for the user to fix.
 
-**Bean Validation** cho phép đặt quy tắc kiểm tra ngay trên thuộc tính của model qua annotation như `@NotBlank`, `@Size`, `@Email` và `@AssertTrue`. **`LocalValidatorFactoryBean`** là cầu nối của Spring: khởi tạo một Bean Validation provider (ví dụ Hibernate Validator) và cung cấp cả API `jakarta.validation.Validator` lẫn `org.springframework.validation.Validator`. Spring Web Flow nhận validator kiểu Spring thông qua `FlowBuilderServices`.
+**Bean Validation** lets you place validation rules directly on model properties via annotations such as `@NotBlank`, `@Size`, `@Email`, and `@AssertTrue`. **`LocalValidatorFactoryBean`** is Spring's bridge: it initializes a Bean Validation provider (for example, Hibernate Validator) and exposes both `jakarta.validation.Validator` and `org.springframework.validation.Validator`. Spring Web Flow accepts a Spring-style validator through `FlowBuilderServices`.
 
-Điểm cần nhớ trong chương **Kiểm tra dữ liệu**: cấu hình validator cho Spring MVC controller bằng `@Valid` chưa có nghĩa mọi `view-state` trong Web Flow chắc chắn dùng đúng bean đó. Để quy tắc áp dụng cho flow, hãy gắn validator vào **`FlowBuilderServices` mà `FlowDefinitionRegistry` thực sự sử dụng**.
+A key point in the **Data Validation** chapter: configuring a validator for a Spring MVC controller with `@Valid` does not guarantee every `view-state` in Web Flow will use that same bean. To apply rules to flows, attach the validator to the **`FlowBuilderServices` actually used by `FlowDefinitionRegistry`**.
 
 ```mermaid
 flowchart TD
-    U["Người dùng gửi form tại view-state"] --> B["Binding request → flow model"]
+    U["User submits form at view-state"] --> B["Bind request → flow model"]
     B --> V["FlowBuilderServices / Validator"]
-    V --> C{"Có lỗi binding / validation?"}
-    C -->|Có| E["MessageContext lưu lỗi"]
-    E --> R["Render lại view-state"]
-    C -->|Không| T["Thực hiện transition"]
-    T --> N["View-state tiếp theo / end-state"]
+    V --> C{"Binding / validation errors?"}
+    C -->|Yes| E["MessageContext stores errors"]
+    E --> R["Re-render view-state"]
+    C -->|No| T["Execute transition"]
+    T --> N["Next view-state / end-state"]
 ```
 
-Bài sử dụng **Spring Web Flow 3.x kết hợp Spring Framework 6.x, Jakarta Validation và Servlet Jakarta** làm ví dụ. Nếu dự án sử dụng Spring Web Flow 2.x cùng Spring Framework 5.x, annotation thường thuộc `javax.validation.*`; cần dùng đúng bộ thư viện tương thích thay vì trộn `javax` và `jakarta`.
+This guide uses **Spring Web Flow 3.x with Spring Framework 6.x, Jakarta Validation, and Jakarta Servlet** as the example. If your project uses Spring Web Flow 2.x with Spring Framework 5.x, annotations typically belong to `javax.validation.*`; use a compatible set of libraries rather than mixing `javax` and `jakarta`.
 
-## 2. Các thành phần tham gia validation
+## 2. Components involved in validation
 
-| Thành phần | Trách nhiệm | Phạm vi sử dụng |
+| Component | Responsibility | Scope of use |
 | --- | --- | --- |
-| `jakarta.validation.*` | Annotation constraint và hợp đồng kiểm tra model | Định nghĩa quy tắc trên Java bean |
-| Hibernate Validator hoặc provider khác | Thực thi các constraint của Bean Validation | Runtime classpath |
-| `LocalValidatorFactoryBean` | Khởi tạo provider và chuyển `ConstraintViolation` sang lỗi của Spring | Bean trong ApplicationContext |
-| `FlowBuilderServices` | Cung cấp `org.springframework.validation.Validator` khi xây dựng flow definition | Hạ tầng Spring Web Flow |
-| `FlowDefinitionRegistry` | Nạp flow với builder services đã cấu hình | Lúc đăng ký định nghĩa flow |
-| `view-state model="..."` | Chỉ rõ đối tượng form được binding và validation sau sự kiện | Từng bước của flow |
-| `validation-hints` | Chọn nhóm constraint được áp dụng theo state hoặc transition | Quy trình nhiều bước |
-| `MessageContext` | Chứa thông báo lỗi binding/validation của flow | Render kết quả cho người dùng |
+| `jakarta.validation.*` | Constraint annotations and model validation contract | Defining rules on Java beans |
+| Hibernate Validator or another provider | Executes Bean Validation constraints | Runtime classpath |
+| `LocalValidatorFactoryBean` | Initializes the provider and adapts `ConstraintViolation` to Spring errors | Bean in ApplicationContext |
+| `FlowBuilderServices` | Supplies `org.springframework.validation.Validator` when building flow definitions | Spring Web Flow infrastructure |
+| `FlowDefinitionRegistry` | Loads flows with the configured builder services | When registering flow definitions |
+| `view-state model="..."` | Specifies the form object bound and validated after an event | Individual flow steps |
+| `validation-hints` | Selects which constraint groups apply per state or transition | Multi-step processes |
+| `MessageContext` | Holds flow binding/validation error messages | Rendering results to the user |
 
-Trong quá trình binding, lỗi chuyển đổi kiểu cũng có thể xuất hiện trước khi provider kiểm tra annotation. Ví dụ, chuỗi `abc` không chuyển được thành số nguyên sẽ gây lỗi binding; thêm `@Min(18)` không thay thế được bước chuyển đổi kiểu.
+During binding, type conversion errors can also occur before the provider checks annotations. For example, the string `abc` failing to convert into an integer causes a binding error; adding `@Min(18)` does not replace the type conversion step.
 
-## 3. Chuẩn bị dependency cho Bean Validation
+## 3. Preparing dependencies for Bean Validation
 
-Để `LocalValidatorFactoryBean` hoạt động, ứng dụng cần **Bean Validation API** và **ít nhất một provider** tương thích. Với ứng dụng Spring Boot 3.x, starter validation thông dụng là:
+For `LocalValidatorFactoryBean` to work, the application needs the **Bean Validation API** and **at least one compatible provider**. For a Spring Boot 3.x application, the common validation starter is:
 
 ```kotlin
-// build.gradle.kts — ví dụ cho Spring Boot 3.x.
+// build.gradle.kts — example for Spring Boot 3.x.
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.webflow:spring-webflow")
 }
 ```
 
-Với một ứng dụng Spring MVC không dùng starter, cần khai báo `jakarta.validation:jakarta.validation-api` và provider tương thích, chẳng hạn `org.hibernate.validator:hibernate-validator`, với phiên bản được quản lý bởi BOM hoặc hệ thống dependency của dự án. Ví dụ bên dưới chỉ minh họa cấu trúc, không cố định phiên bản:
+For a Spring MVC application without starters, declare `jakarta.validation:jakarta.validation-api` and a compatible provider such as `org.hibernate.validator:hibernate-validator`, with versions managed by your project's BOM or dependency management. The snippet below only illustrates structure and does not pin versions:
 
 ```kotlin
 dependencies {
@@ -57,16 +57,16 @@ dependencies {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `jakarta.validation-api` chỉ định nghĩa API; nếu **không có provider**, quá trình khởi tạo validator có thể thất bại.
-- Dòng Spring Framework 5.x thường dùng `javax.validation`; Spring Framework 6.x dùng `jakarta.validation`. Annotation, provider và Web Flow phải cùng hệ sinh thái tương thích.
-- Nếu không có BOM/plugin quản lý version thì ví dụ Gradle ở trên cần khai báo version cụ thể trước khi build.
-- `LocalValidatorFactoryBean` của Spring có thể sử dụng `MessageSource` và `ConstraintValidatorFactory` để quốc tế hóa thông báo và hỗ trợ inject dependency vào custom constraint validator.
+- `jakarta.validation-api` only defines the API; if **no provider** is present, validator initialization can fail.
+- Spring Framework 5.x typically uses `javax.validation`; Spring Framework 6.x uses `jakarta.validation`. Annotations, provider, and Web Flow must come from the same compatible ecosystem.
+- Without a BOM or version-managing plugin, the Gradle snippet above requires explicit versions before building.
+- Spring's `LocalValidatorFactoryBean` can use `MessageSource` and `ConstraintValidatorFactory` to internationalize messages and support dependency injection into custom constraint validators.
 
-## 4. Tạo LocalValidatorFactoryBean bằng Java configuration
+## 4. Creating LocalValidatorFactoryBean via Java configuration
 
-Bean tối thiểu:
+Minimal bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -83,26 +83,26 @@ public class ValidationConfig {
 }
 ```
 
-Khi Spring khởi tạo bean, `LocalValidatorFactoryBean` tìm Bean Validation provider trên classpath, xây dựng `ValidatorFactory` và sẵn sàng kiểm tra các constraint. Bản thân `new LocalValidatorFactoryBean()` **chưa tự gắn** bean này vào registry của Spring Web Flow.
+When Spring initializes the bean, `LocalValidatorFactoryBean` locates the Bean Validation provider on the classpath, builds a `ValidatorFactory`, and becomes ready to validate constraints. Creating `new LocalValidatorFactoryBean()` alone **does not automatically attach** this bean to the Spring Web Flow registry.
 
-Lý do có thể truyền nó vào Web Flow là `LocalValidatorFactoryBean` triển khai cả hai hợp đồng:
+It can be passed into Web Flow because `LocalValidatorFactoryBean` implements both contracts:
 
 ```text
 jakarta.validation.Validator
-    └── API Bean Validation: validate(model, groups...)
+    └── Bean Validation API: validate(model, groups...)
 
 org.springframework.validation.Validator
-    └── API Spring: supports(type), validate(model, Errors)
+    └── Spring API: supports(type), validate(model, Errors)
 
 LocalValidatorFactoryBean
-    └── adapter nối hai API trên
+    └── adapter bridging the two APIs above
 ```
 
-`FlowBuilderServicesBuilder.setValidator(...)` nhận `org.springframework.validation.Validator`, vì vậy bean `LocalValidatorFactoryBean` sử dụng được trực tiếp. Không nên nhầm `jakarta.validation.Validator` và `org.springframework.validation.Validator` chỉ vì chúng có cùng tên đơn giản.
+`FlowBuilderServicesBuilder.setValidator(...)` accepts `org.springframework.validation.Validator`, so the `LocalValidatorFactoryBean` bean works directly. Do not confuse `jakarta.validation.Validator` with `org.springframework.validation.Validator` just because they share the same simple name.
 
-### 4.1. Gắn bean vào FlowBuilderServices và FlowDefinitionRegistry
+### 4.1. Wiring the bean into FlowBuilderServices and FlowDefinitionRegistry
 
-Giả sử ứng dụng Spring MVC đã cấu hình `DispatcherServlet` và dùng JSP. Lớp Java config sau minh họa toàn bộ wiring quan trọng để theo dõi luồng validation. Có thể thay `InternalResourceViewResolver` bằng resolver thực tế của ứng dụng.
+Assume the Spring MVC application configures `DispatcherServlet` and uses JSP. The Java config class below illustrates all key wiring to trace the validation flow. You can replace `InternalResourceViewResolver` with your application's actual view resolver.
 
 ```java
 package com.example.config;
@@ -153,7 +153,7 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
             MvcViewFactoryCreator mvcViewFactoryCreator) {
         return getFlowBuilderServicesBuilder()
                 .setViewFactoryCreator(mvcViewFactoryCreator)
-                .setValidator(validator) // Kết nối Bean Validation với Web Flow.
+                .setValidator(validator) // Connect Bean Validation to Web Flow.
                 .build();
     }
 
@@ -189,23 +189,23 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
 }
 ```
 
-**Hai điểm nối bắt buộc của ví dụ:**
+**Two mandatory connection points in the example:**
 
 ```java
-// Validator thực sự được giao cho FlowBuilderServices.
+// The validator is actually handed to FlowBuilderServices.
 .setValidator(validator)
 
-// Registry phải dùng FlowBuilderServices vừa cấu hình.
+// The registry must use the FlowBuilderServices just configured.
 getFlowDefinitionRegistryBuilder(flowBuilderServices)
 ```
 
-Nếu tạo bean `webFlowValidator` nhưng gọi `getFlowDefinitionRegistryBuilder()` không truyền services, bạn có thể vô tình sử dụng cấu hình validation khác với bean đã tạo. Một số phiên bản builder tự bật Bean Validation mặc định khi provider hiện diện; **truyền bean tường minh** giúp chủ động về message source, custom validator và cách cấu hình trong dự án.
+If you create a `webFlowValidator` bean yet call `getFlowDefinitionRegistryBuilder()` without passing services, you may accidentally use a different validation configuration than the bean you created. Some builder versions enable default Bean Validation automatically when a provider is present; **passing the bean explicitly** gives you full control over the message source, custom validators, and project configuration.
 
-Các bean `FlowHandlerMapping` và `FlowHandlerAdapter` phải nằm trong context mà `DispatcherServlet` xử lý URL flow nhìn thấy được. Nếu ứng dụng đã có bean `LocalValidatorFactoryBean` dùng chung cho MVC, có thể inject và tái sử dụng bean đó thay vì đăng ký bản trùng; lúc có nhiều bean `Validator` nên dùng `@Qualifier` hoặc cấu hình tên rõ ràng.
+The `FlowHandlerMapping` and `FlowHandlerAdapter` beans must reside in a context visible to the `DispatcherServlet` handling flow URLs. If the application already has a shared `LocalValidatorFactoryBean` for MVC, you can inject and reuse it instead of registering a duplicate; when multiple `Validator` beans exist, use `@Qualifier` or clear naming.
 
-### 4.2. Cấu hình XML tương đương
+### 4.2. Equivalent XML configuration
 
-Nếu dự án dùng XML config, hợp đồng cơ bản tương đương:
+If the project uses XML config, the core contract is equivalent:
 
 ```xml
 <bean id="webFlowValidator"
@@ -221,16 +221,16 @@ Nếu dự án dùng XML config, hợp đồng cơ bản tương đương:
 </webflow:flow-registry>
 ```
 
-Đây là **trích đoạn** phải đặt trong file Spring beans XML có khai báo namespace `webflow` và schema phù hợp; chưa bao gồm `flow-executor`, handler mapping/adapter và cấu hình view. Ý nghĩa chính là liên kết `validator → flow-builder-services → flow-registry`.
+This is a **snippet** that must be placed inside a Spring beans XML file with the `webflow` namespace and appropriate schema declared; it does not include `flow-executor`, handler mapping/adapter, or view configuration. The main takeaway is the chain `validator → flow-builder-services → flow-registry`.
 
-## 5. Model form sử dụng annotation Bean Validation
+## 5. Form model using Bean Validation annotations
 
-Ví dụ flow đăng ký gồm hai bước:
+Two-step registration flow example:
 
-1. **`contact`:** nhập họ tên và email; chỉ kiểm tra các constraint thuộc nhóm `ContactStep`.
-2. **`review`:** xác nhận điều khoản; ở lần hoàn tất cần kiểm tra lại cả nhóm `ContactStep` và `ReviewStep`.
+1. **`contact`:** enter full name and email; validate only constraints in the `ContactStep` group.
+2. **`review`:** accept terms; upon completion, validate both `ContactStep` and `ReviewStep`.
 
-Model `RegistrationForm` dùng hai interface rỗng để đánh dấu validation group:
+The `RegistrationForm` model uses two marker interfaces to denote validation groups:
 
 ```java
 package com.example.flow;
@@ -246,19 +246,19 @@ public class RegistrationForm {
     public interface ReviewStep {}
 
     @NotBlank(groups = ContactStep.class,
-              message = "Họ tên không được để trống")
+              message = "Full name must not be blank")
     @Size(min = 2, max = 80, groups = ContactStep.class,
-          message = "Họ tên phải có từ 2 đến 80 ký tự")
+          message = "Full name must be between 2 and 80 characters")
     private String fullName;
 
     @NotBlank(groups = ContactStep.class,
-              message = "Email không được để trống")
+              message = "Email must not be blank")
     @Email(groups = ContactStep.class,
-           message = "Email chưa đúng định dạng")
+           message = "Email format is invalid")
     private String email;
 
     @AssertTrue(groups = ReviewStep.class,
-                message = "Bạn cần đồng ý với điều khoản")
+                message = "You must agree to the terms")
     private boolean acceptedTerms;
 
     public String getFullName() {
@@ -287,14 +287,14 @@ public class RegistrationForm {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@NotBlank` kiểm tra chuỗi không phải `null`, rỗng hoặc chỉ gồm khoảng trắng. `@Size` giới hạn độ dài; `@Email` kiểm tra định dạng email theo provider.
-- `@AssertTrue` áp dụng lên boolean `acceptedTerms`; mặc định `false` khi người dùng chưa xác nhận.
-- Tham số `groups` cho phép **chọn tập constraint theo bước**, thay vì ngay ở bước nhập email đã bắt người dùng đồng ý điều khoản của bước xác nhận.
-- Nếu một constraint **không khai báo `groups`**, nó thuộc nhóm `Default`. Khi chỉ yêu cầu group `ContactStep`, các constraint thuộc `Default` không tự động được chạy như một phần của `ContactStep`. Cần phân nhóm và kiểm thử có chủ đích.
+- `@NotBlank` checks that the string is not `null`, empty, or whitespace-only. `@Size` limits length; `@Email` checks email format per the provider.
+- `@AssertTrue` applies to the boolean `acceptedTerms`; it defaults to `false` before the user confirms.
+- The `groups` parameter lets you **select constraint sets per step**, instead of forcing the user to agree to confirmation-step terms during the email entry step.
+- If a constraint **does not declare `groups`**, it belongs to the `Default` group. When requesting only the `ContactStep` group, constraints in `Default` do not automatically run as part of `ContactStep`. Group and test intentionally.
 
-## 6. Kết nối model với view-state và validation-hints
+## 6. Connecting the model to view-state and validation-hints
 
 **`/WEB-INF/flows/signup/signup-flow.xml`**:
 
@@ -329,44 +329,44 @@ Giải thích:
 </flow>
 ```
 
-**Cách hoạt động:**
+**How it works:**
 
-1. `<var>` tạo model `registration` trong phạm vi flow; các state cùng thao tác trên đối tượng đó.
-2. `model="registration"` kích hoạt binding và validation trong lifecycle của `view-state` khi có postback/event phù hợp.
-3. `validation-hints="'ContactStep'"` là **biểu thức trả về một chuỗi** chứa tên group; `BeanValidationHintResolver` mặc định của Web Flow phân giải tên thành inner interface `RegistrationForm.ContactStep`.
-4. Khi người dùng gửi event `next`, dữ liệu được binding; nếu họ tên/email sai, thông báo lỗi được giữ trong `MessageContext` và state `contact` được render lại.
-5. Ở `review`, event `finish` kiểm tra cả hai group để đảm bảo dữ liệu liên hệ vẫn hợp lệ và điều khoản đã được đồng ý trước khi sang `completed`.
-6. Event `back` dùng `validate="false"` để có thể quay lại bước nhập mà không cần xác nhận điều khoản. **Binding vẫn có thể xảy ra** với `validate="false"`; nếu muốn tắt cả binding trên một transition, dùng `bind="false"`.
+1. `<var>` creates the `registration` model in flow scope; all states operate on that same instance.
+2. `model="registration"` enables binding and validation in the `view-state` lifecycle upon an appropriate postback/event.
+3. `validation-hints="'ContactStep'"` is **an expression returning a string** containing the group name; Web Flow's default `BeanValidationHintResolver` resolves it to the inner interface `RegistrationForm.ContactStep`.
+4. When the user sends the `next` event, data is bound; if full name/email is invalid, error messages are kept in `MessageContext` and the `contact` state re-renders.
+5. In `review`, the `finish` event validates both groups to verify contact details remain valid and terms were accepted before moving to `completed`.
+6. The `back` event uses `validate="false"` so the user can return to the input step without accepting terms. **Binding can still occur** with `validate="false"`; if you want to turn off binding as well on a transition, use `bind="false"`.
 
 ```mermaid
 stateDiagram-v2
     [*] --> contact
-    contact --> contact: next / validation lỗi
-    contact --> review: next / ContactStep hợp lệ
+    contact --> contact: next / validation error
+    contact --> review: next / ContactStep valid
     contact --> cancelled: cancel / bind=false
     review --> contact: back / validate=false
-    review --> review: finish / validation lỗi
-    review --> completed: finish / ContactStep + ReviewStep hợp lệ
+    review --> review: finish / validation error
+    review --> completed: finish / ContactStep + ReviewStep valid
     cancelled --> [*]
     completed --> [*]
 ```
 
-Thuộc tính `validation-hints` cũng có thể gắn ở transition theo nhu cầu. Cú pháp minh họa sử dụng chuỗi nằm trong biểu thức SpEL; viết `validation-hints="ContactStep"` không tương đương với `validation-hints="'ContactStep'"` nếu parser hiểu nội dung không có dấu nháy là biểu thức truy cập biến. Nếu ứng dụng sử dụng nhóm ở package ngoài, có thể ghi tên class đầy đủ và điều chỉnh `ValidationHintResolver` khi cần.
+The `validation-hints` attribute can also be placed on a transition as needed. The example syntax uses a string inside a SpEL expression; writing `validation-hints="ContactStep"` is not equivalent to `validation-hints="'ContactStep'"` if the parser interprets an unquoted token as a variable-access expression. If your application uses groups in an external package, you can specify the fully qualified class name and adjust `ValidationHintResolver` as needed.
 
-## 7. Hiển thị lỗi trong JSP
+## 7. Displaying errors in JSP
 
-Với `MvcViewFactoryCreator` và Spring MVC JSP form tags, view có thể hiển thị lỗi ở field tương ứng. Đặt file dưới `/WEB-INF/views/signup/contact.jsp`:
+With `MvcViewFactoryCreator` and Spring MVC JSP form tags, the view can display errors next to the corresponding fields. Place the file at `/WEB-INF/views/signup/contact.jsp`:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h1>Đăng ký - thông tin liên hệ</h1>
+<h1>Sign up - contact information</h1>
 
 <form:form modelAttribute="registration"
            method="post"
            action="${flowExecutionUrl}">
 
-    <label for="fullName">Họ tên</label>
+    <label for="fullName">Full name</label>
     <form:input path="fullName" id="fullName"/>
     <form:errors path="fullName" cssClass="field-error"/>
 
@@ -374,60 +374,60 @@ Với `MvcViewFactoryCreator` và Spring MVC JSP form tags, view có thể hiể
     <form:input path="email" id="email"/>
     <form:errors path="email" cssClass="field-error"/>
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form:form>
 ```
 
-Ở `/WEB-INF/views/signup/review.jsp`, ví dụ:
+At `/WEB-INF/views/signup/review.jsp`, for example:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h1>Xác nhận đăng ký</h1>
-<p>Kiểm tra thông tin trước khi hoàn tất.</p>
+<h1>Confirm registration</h1>
+<p>Review your details before finishing.</p>
 
 <form:form modelAttribute="registration"
            method="post"
            action="${flowExecutionUrl}">
     <label>
         <form:checkbox path="acceptedTerms"/>
-        Tôi đồng ý với điều khoản
+        I agree to the terms
     </label>
     <form:errors path="acceptedTerms" cssClass="field-error"/>
     <form:errors path="*" element="div" cssClass="form-error"/>
 
-    <button type="submit" name="_eventId_back">Quay lại</button>
-    <button type="submit" name="_eventId_finish">Hoàn tất</button>
+    <button type="submit" name="_eventId_back">Back</button>
+    <button type="submit" name="_eventId_finish">Finish</button>
 </form:form>
 ```
 
-`flowExecutionUrl` là URL tiếp tục **lần chạy flow hiện tại**; `_eventId_next` và `_eventId_finish` khớp tên event ở XML. Spring form tags được tích hợp qua `MvcViewFactoryCreator` để đọc model và hiển thị binding/validation errors tương ứng. Khi dùng Thymeleaf, JSF hoặc view engine khác, cơ chế hiển thị lỗi sẽ khác.
+`flowExecutionUrl` is the URL to resume **the current flow execution**; `_eventId_next` and `_eventId_finish` match the event names in XML. Spring form tags integrate via `MvcViewFactoryCreator` to read the model and render binding/validation errors accordingly. With Thymeleaf, JSF, or another view engine, the error-rendering mechanism will differ.
 
-Đoạn JSP tập trung vào validation; nếu dùng Spring Security, form POST phải bổ sung CSRF token theo cấu hình của ứng dụng. Trang hoàn tất `/WEB-INF/views/signup/completed.jsp` cần được tạo tương ứng nếu flow định nghĩa view `signup/completed`.
+The JSP snippets focus on validation; if Spring Security is used, POST forms must include a CSRF token per your application's configuration. The completion page `/WEB-INF/views/signup/completed.jsp` must be created accordingly if the flow defines the `signup/completed` view.
 
-## 8. Phân biệt validation trong MVC controller và trong Web Flow
+## 8. Differences between validation in MVC controllers and in Web Flow
 
-| Tình huống | Điểm kích hoạt validation | Nhận kết quả |
+| Scenario | Validation trigger point | Result handling |
 | --- | --- | --- |
-| Spring MVC `@Controller` với `@Valid @ModelAttribute` | MVC argument binding và cơ chế validation của MVC | Thường là `BindingResult`/`Errors` của controller hoặc exception tương ứng |
-| Spring Web Flow `view-state model="registration"` | Postback của view-state và event/transition | Lỗi đi vào cơ chế message/binding của Web Flow, view-state thường được render lại |
-| Gọi `jakarta.validation.Validator.validate(...)` trong service/test | Lời gọi API thủ công | Tập `ConstraintViolation<?>` |
-| Custom validator theo quy ước tên của Web Flow | Validation sau binding ở state thích hợp | Có thể thêm lỗi qua `ValidationContext`/`MessageContext` |
+| Spring MVC `@Controller` with `@Valid @ModelAttribute` | MVC argument binding and MVC validation mechanism | Usually controller `BindingResult`/`Errors` or corresponding exception |
+| Spring Web Flow `view-state model="registration"` | `view-state` postback and event/transition | Errors enter Web Flow's message/binding mechanism; `view-state` typically re-renders |
+| Calling `jakarta.validation.Validator.validate(...)` in a service/test | Manual API call | Set of `ConstraintViolation<?>` |
+| Custom validator following Web Flow naming convention | Post-binding validation in the appropriate state | Can add errors via `ValidationContext`/`MessageContext` |
 
-Bean Validation theo annotation và **validation theo convention của Web Flow có thể cùng hoạt động**. Chẳng hạn, một class hoặc bean validator chứa phương thức `validateContact(...)` để kiểm tra quy tắc nghiệp vụ theo state. Nếu hai cơ chế cùng báo một lỗi, người dùng có thể thấy thông báo trùng nhau; vì vậy hãy phân chia rõ trách nhiệm.
+Annotation-based Bean Validation and **Web Flow convention-based validation can work together**. For instance, a model or validator bean can include a `validateContact(...)` method for state-specific business rules. If both mechanisms report the same error, the user may see duplicate messages; separate their responsibilities clearly.
 
-Về nguyên tắc:
+As a rule of thumb:
 
-- Annotation Bean Validation thích hợp cho kiểm tra **tính hợp lệ của dữ liệu**: bắt buộc nhập, độ dài, định dạng, giới hạn số.
-- Validator nghiệp vụ thích hợp cho kiểm tra liên quan nhiều thuộc tính hoặc chính sách mà annotation đơn giản chưa thể biểu đạt.
-- Service nghiệp vụ chịu trách nhiệm kiểm tra các điều kiện cuối cùng tại thời điểm thay đổi dữ liệu: quyền truy cập, chống cập nhật trùng, tính nhất quán database và giao dịch. Bean Validation **không thay thế** kiểm soát bảo mật hay tính toàn vẹn của hệ thống.
+- Bean Validation annotations fit **data validity checks**: required fields, length, format, numeric bounds.
+- Business validators fit checks spanning multiple properties or policies that simple annotations cannot express.
+- Business services are responsible for final checks at the moment data changes: access control, duplicate-update prevention, database consistency, and transactions. Bean Validation **does not replace** security or system integrity controls.
 
-## 9. Cấu hình thông báo lỗi và khả năng mở rộng
+## 9. Error message configuration and extensibility
 
-### 9.1. MessageSource và nội dung theo ngôn ngữ
+### 9.1. MessageSource and localized text
 
-Trong ví dụ `RegistrationForm`, thông báo được khai báo trực tiếp bằng tiếng Việt để dễ quan sát. Ứng dụng đa ngôn ngữ thường dùng message key:
+In the `RegistrationForm` example, messages were written inline for readability. Multilingual applications typically use message keys:
 
 ```java
 @NotBlank(groups = ContactStep.class,
@@ -435,84 +435,84 @@ Trong ví dụ `RegistrationForm`, thông báo được khai báo trực tiếp 
 private String fullName;
 ```
 
-Định nghĩa `registration.fullName.required` trong message bundle phù hợp. Nếu muốn `LocalValidatorFactoryBean` đọc thông báo từ Spring `MessageSource`, có thể cấu hình `setValidationMessageSource(messageSource)` trên bean validator và kiểm tra cơ chế interpolation của provider. Phần này thuộc cấu hình i18n, độc lập với việc có hay không có transition.
+Define `registration.fullName.required` in the appropriate message bundle. If you want `LocalValidatorFactoryBean` to read messages from Spring's `MessageSource`, configure `setValidationMessageSource(messageSource)` on the validator bean and verify the provider's interpolation behavior. This belongs to i18n configuration and is independent of transitions.
 
-### 9.2. Validation group theo bước
+### 9.2. Per-step validation groups
 
-Một số lỗi thường gặp với group:
+Common mistakes with groups:
 
-- Constraint chỉ thuộc `Default` nhưng flow gọi riêng `ContactStep`, nên constraint không chạy.
-- `validation-hints` ghi sai tên inner interface hoặc parser không nhận đúng biểu thức.
-- Ở bước cuối chỉ kiểm tra `ReviewStep` mà quên kiểm tra lại `ContactStep`, trong khi dữ liệu model có thể đã thay đổi.
-- Đặt quá nhiều `@NotNull` mặc định trên model khiến bước đầu bị chặn bởi các field chỉ xuất hiện ở bước sau.
+- A constraint belongs only to `Default`, yet the flow requests `ContactStep` specifically, so the constraint never runs.
+- `validation-hints` misspells the inner interface name or the parser misinterprets the expression.
+- The final step validates only `ReviewStep` and forgets to revalidate `ContactStep`, even though model data may have changed.
+- Placing too many default `@NotNull` constraints on the model blocks the first step due to fields that only appear on later steps.
 
-Cần thiết kế group theo hành trình và luôn kiểm tra cả những event cho phép quay lại, hủy hoặc bỏ qua bước. Với `validate="false"`, validation bị tắt cho transition đó; với `bind="false"`, giá trị form mới sẽ không được binding cho transition.
+Design groups around the user journey and always test events that go back, cancel, or skip steps. With `validate="false"`, validation is disabled for that transition; with `bind="false"`, new form values are not bound for that transition.
 
-### 9.3. Validator tùy chỉnh có phụ thuộc Spring
+### 9.3. Custom validators with Spring dependencies
 
-Khi annotation `@Constraint` sử dụng `ConstraintValidator` riêng và validator đó cần gọi service Spring, `LocalValidatorFactoryBean` mặc định hỗ trợ `SpringConstraintValidatorFactory` để tạo validator có khả năng inject dependency trong ApplicationContext. Không nên để validation mở transaction ghi dữ liệu hoặc gọi API chậm trên mọi lần postback; các kiểm tra phụ thuộc hệ thống bên ngoài cần thiết kế thời điểm phù hợp.
+When a `@Constraint` annotation uses a custom `ConstraintValidator` that needs to call a Spring service, `LocalValidatorFactoryBean` uses `SpringConstraintValidatorFactory` by default so validators can receive dependency injection from the ApplicationContext. Avoid opening write transactions or making slow API calls on every postback during validation; external system checks should be scheduled at the proper step.
 
-## 10. Kiểm thử theo từng tầng
+## 10. Layered testing
 
-Các bài kiểm thử nên phân biệt **Bean Validation hoạt động** và **Web Flow có gọi đúng validator**:
+Tests should separate **Bean Validation working** from **Web Flow invoking the right validator**:
 
-| Lớp kiểm thử | Đầu vào | Kỳ vọng |
+| Test layer | Input | Expectation |
 | --- | --- | --- |
-| Provider đơn lẻ | `fullName=""`, group `ContactStep` | Có violation ở `fullName` |
-| Provider đơn lẻ | Email sai định dạng, group `ContactStep` | Có violation ở `email` |
-| Provider đơn lẻ | `acceptedTerms=false`, group `ReviewStep` | Có violation ở `acceptedTerms` |
-| Flow ở `contact` | Event `next`, thiếu họ tên | Giữ state `contact`, xuất lỗi field |
-| Flow ở `contact` | Event `next`, họ tên và email hợp lệ | Chuyển đến `review` |
-| Flow ở `review` | Event `finish`, chưa đồng ý | Giữ `review` và hiển thị thông báo |
-| Flow ở `review` | Event `back`, chưa đồng ý | Quay về `contact` do `validate="false"` |
-| Flow hoàn chỉnh | Event `finish`, dữ liệu tất cả group hợp lệ | Chuyển đến `completed` |
-| Context khởi động | Provider/API không tương thích | Cần phát hiện lỗi khởi tạo validator, không coi là test thành công |
+| Standalone provider | `fullName=""`, group `ContactStep` | Violation on `fullName` |
+| Standalone provider | Malformed email, group `ContactStep` | Violation on `email` |
+| Standalone provider | `acceptedTerms=false`, group `ReviewStep` | Violation on `acceptedTerms` |
+| Flow at `contact` | `next` event, missing full name | Remains at `contact`, field error present |
+| Flow at `contact` | `next` event, valid full name and email | Transitions to `review` |
+| Flow at `review` | `finish` event, terms unchecked | Remains at `review` and shows message |
+| Flow at `review` | `back` event, terms unchecked | Returns to `contact` due to `validate="false"` |
+| Complete flow | `finish` event, all groups valid | Transitions to `completed` |
+| Context startup | Incompatible provider/API | Validator initialization failure must be caught, not masked as a pass |
 
-Có thể kiểm tra API Bean Validation độc lập trong một test Spring:
+You can test the Bean Validation API independently in a Spring test:
 
 ```java
-// Giả định test đã inject bean webFlowValidator vào biến validator.
+// Assumes the test injected the webFlowValidator bean into the validator variable.
 RegistrationForm form = new RegistrationForm();
 form.setFullName("");
-form.setEmail("khong-phai-email");
+form.setEmail("not-an-email");
 
 var violations = validator.validate(
         form, RegistrationForm.ContactStep.class);
 
-// Kiểm tra violations chứa các thuộc tính fullName và email.
-// Sau đó kiểm thử tích hợp việc flow đứng lại ở state contact.
+// Assert violations contain fullName and email properties.
+// Then integration-test that the flow stays on the contact state.
 ```
 
-Lời gọi `validate(form, groups...)` ở đây sử dụng API Bean Validation mà `LocalValidatorFactoryBean` triển khai; nó **không chứng minh** registry đã nhận đúng bean. Cần thêm kiểm thử tích hợp: mở URL flow, giữ cookie phiên/execution key, submit form, theo dõi state và lỗi hiển thị. Với `FlowExecutionTests` của Web Flow, có thể mô phỏng event/binding theo cơ chế test của framework; khi cần xác nhận wiring với `DispatcherServlet`, kiểm thử HTTP thực tế vẫn cần thiết.
+Calling `validate(form, groups...)` here exercises the Bean Validation API implemented by `LocalValidatorFactoryBean`; it **does not prove** the registry received the right bean. Add integration tests: open the flow URL, preserve session cookies/execution key, submit the form, and inspect the state and rendered errors. With Web Flow's `FlowExecutionTests`, you can simulate events/binding via framework test support; when verifying wiring with `DispatcherServlet`, real HTTP tests remain necessary.
 
-## 11. Xử lý sự cố thường gặp
+## 11. Troubleshooting common issues
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Khởi động lỗi `NoProviderFoundException` | Chỉ có Bean Validation API, thiếu provider | Bổ sung provider tương thích và kiểm tra dependency tree |
-| `ClassNotFoundException` liên quan `javax.validation` hoặc `jakarta.validation` | Trộn các dòng Spring/Servlet/Bean Validation không tương thích | Đối chiếu version Spring Web Flow, Spring Framework và provider |
-| Annotation không được kiểm tra khi bấm `next` | Registry không sử dụng builder services có validator hoặc thiếu `model` | Kiểm tra `setValidator(...)`, `getFlowDefinitionRegistryBuilder(flowBuilderServices)` và `model="registration"` |
-| Lỗi chỉ xảy ra ở một số bước | Group không đúng, `validation-hints` sai hoặc transition tắt validation | Kiểm tra tên group, biểu thức hint, `validate` và `bind` |
-| Lỗi đã xuất hiện nhưng không thấy trên giao diện | View không hiển thị message/field error | Kiểm tra view factory, Spring form tags và error rendering |
-| Validation báo trùng thông báo | Bean Validation và custom `validate...` cùng kiểm tra một quy tắc | Xem các cơ chế validation đang được gọi |
-| Nhấn `back` vẫn bị chặn | Transition đang validation theo group bắt buộc | Xem `validate="false"` hoặc chính sách binding phù hợp |
-| Form không chuyển bước dù annotation hợp lệ | Lỗi binding kiểu dữ liệu hoặc action/transition nghiệp vụ | Xem `MessageContext`, converter, event và action |
-| MVC controller dùng `@Valid` bình thường nhưng flow bỏ qua | Validator đã cấu hình cho MVC nhưng chưa nối với Web Flow | Truyền cùng `LocalValidatorFactoryBean` vào `FlowBuilderServices` |
-| Lỗi validation không còn sau refresh/Back | Execution/session đã kết thúc hoặc view/history không còn | Kiểm tra khóa execution và thiết kế luồng phục hồi |
+| Startup fails with `NoProviderFoundException` | Only Bean Validation API present, missing provider | Add a compatible provider and inspect dependency tree |
+| `ClassNotFoundException` involving `javax.validation` or `jakarta.validation` | Mixing incompatible Spring/Servlet/Bean Validation lines | Match Spring Web Flow, Spring Framework, and provider versions |
+| Annotations not checked when clicking `next` | Registry not using builder services with validator, or missing `model` | Check `setValidator(...)`, `getFlowDefinitionRegistryBuilder(flowBuilderServices)`, and `model="registration"` |
+| Errors only occur on some steps | Wrong group, bad `validation-hints`, or transition disabled validation | Check group name, hint expression, `validate`, and `bind` |
+| Errors recorded but not visible in the UI | View does not render message/field errors | Check view factory, Spring form tags, and error rendering |
+| Validation reports duplicate messages | Bean Validation and custom `validate...` check the same rule | Review which validation mechanisms are being invoked |
+| Clicking `back` is still blocked | Transition is validating a required group | Check `validate="false"` or appropriate binding policy |
+| Form does not advance despite valid annotations | Data-type binding error or business action/transition | Inspect `MessageContext`, converters, events, and actions |
+| MVC controller `@Valid` works normally but flow ignores it | Validator configured for MVC but not wired into Web Flow | Pass the same `LocalValidatorFactoryBean` into `FlowBuilderServices` |
+| Validation errors vanish after refresh/Back | Execution/session ended or view/history unavailable | Check execution keys and recovery flow design |
 
-Khi chẩn đoán, hãy kiểm tra theo thứ tự **classpath/provider → bean validator → flowBuilderServices → flowRegistry → model/view-state → group/transition → view hiển thị lỗi**. Việc kiểm tra theo đường đi của dữ liệu giúp tách lỗi hạ tầng khỏi lỗi constraint hoặc giao diện.
+When diagnosing, check in order: **classpath/provider → validator bean → flowBuilderServices → flowRegistry → model/view-state → group/transition → error rendering in view**. Tracing along the data path separates infrastructure issues from constraint or UI issues.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercise
 
-Thiết kế flow `checkout` gồm ba màn hình: `contact`, `address` và `confirm`. Tạo các group `ContactStep`, `AddressStep` và `ConfirmStep` trên một model chung; ở `confirm` kiểm tra lại toàn bộ dữ liệu đã nhập. Sử dụng `LocalValidatorFactoryBean` và cấu hình `FlowBuilderServices.setValidator(...)` để các form được kiểm tra sau binding.
+Design a `checkout` flow with three screens: `contact`, `address`, and `confirm`. Create `ContactStep`, `AddressStep`, and `ConfirmStep` groups on a shared model; in `confirm`, revalidate all entered data. Use `LocalValidatorFactoryBean` and configure `FlowBuilderServices.setValidator(...)` so forms are validated after binding.
 
-Tạo ít nhất ba trường hợp sai: email không hợp lệ, mã bưu chính rỗng và điều khoản chưa được xác nhận. Sau đó thử event quay lại không validation, event hủy không binding, và event hoàn tất chỉ thành công khi mọi group hợp lệ. Với mỗi lỗi, yêu cầu màn hình giữ đúng state và hiển thị thông báo sát trường dữ liệu liên quan.
+Create at least three invalid cases: invalid email, blank postal code, and unaccepted terms. Then test a back event without validation, a cancel event without binding, and a finish event that succeeds only when all groups are valid. For each error, ensure the screen stays in the right state and shows the message next to the relevant field.
 
-**Kết quả mong đợi:** quy tắc nằm trên model, Web Flow chọn group theo state, validator được gọi đúng sau binding và transition chỉ thực hiện khi dữ liệu cần thiết hợp lệ. Quy trình vẫn đảm bảo quyền truy cập, tính nhất quán dữ liệu và xử lý session/exception ở các tầng thích hợp.
+**Expected outcome:** rules live on the model, Web Flow selects groups per state, the validator runs right after binding, and transitions execute only when required data is valid. The workflow still enforces access permissions, data consistency, and session/exception handling at the appropriate layers.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0 – Validating a Model](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html#validating-a-model): kết nối Bean Validation, `validation-hints`, validation theo convention và tắt validation trên transition.
-- [Spring Web Flow 3.0.1 – FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html): phương thức `setValidator(Validator)`, `setViewFactoryCreator(...)` và `build()`.
-- [Spring Framework – Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): `LocalValidatorFactoryBean`, `ConstraintValidator`, Spring Validator và Bean Validation provider.
-- [Spring MVC – Validation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/validation.html): cấu hình validator ở controller và mối quan hệ với `@Valid`/`@Validated`.
+- [Spring Web Flow 3.0 – Validating a Model](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html#validating-a-model): integrating Bean Validation, `validation-hints`, validation by convention, and disabling validation on transitions.
+- [Spring Web Flow 3.0.1 – FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html): `setValidator(Validator)`, `setViewFactoryCreator(...)`, and `build()` methods.
+- [Spring Framework – Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): `LocalValidatorFactoryBean`, `ConstraintValidator`, Spring Validator, and Bean Validation providers.
+- [Spring MVC – Validation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/validation.html): configuring controller validators and relationship with `@Valid`/`@Validated`.

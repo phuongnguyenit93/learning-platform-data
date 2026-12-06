@@ -1,19 +1,19 @@
-# Duyệt trường của đối tượng và phần tử của mảng
+# Iterating Object Fields and Array Elements
 
-Khi JSON có cấu trúc thay đổi hoặc ứng dụng chỉ cần lấy một vài trường mà chưa muốn tạo DTO cho toàn bộ payload, Jackson cung cấp **Tree Model** với kiểu `JsonNode`. Sau khi đọc JSON thành cây node, chương trình có thể kiểm tra một node là object hay array, duyệt tên trường và giá trị của object, hoặc duyệt lần lượt các phần tử của array.
+When JSON has a variable structure or an application only needs to extract a few fields without creating DTOs for the entire payload, Jackson provides the **Tree Model** with the `JsonNode` type. After reading JSON into a node tree, the program can check whether a node is an object or an array, iterate through the field names and values of an object, or iterate sequentially through array elements.
 
-Hai thao tác cần nhớ là:
+The two key operations to remember are:
 
-- Với **JSON object**, dùng `fields()` để duyệt từng cặp tên trường và node giá trị; dùng `fieldNames()` nếu chỉ cần tên trường.
-- Với **JSON array**, dùng `elements()` để duyệt các node phần tử theo thứ tự.
+- For a **JSON object**, use `fields()` to iterate over each pair of field name and value node; use `fieldNames()` if only field names are needed.
+- For a **JSON array**, use `elements()` to iterate over the element nodes in order.
 
-Khi dữ liệu lồng nhau, hãy kiểm tra kiểu node trước khi duyệt tiếp. Điều này giúp code xử lý được object chứa array, array chứa object và các cấu trúc JSON nhiều tầng mà không phải giả định mọi node đều có cùng kiểu.
+When data is nested, check the node type before iterating further. This allows code to handle objects containing arrays, arrays containing objects, and multi-level JSON structures without assuming every node has the same type.
 
-## 1. Đọc JSON thành JsonNode
+## 1. Reading JSON into JsonNode
 
-`JsonNode` là kiểu node cơ sở trong Jackson Databind Tree Model. Một JSON object thường được biểu diễn bằng `ObjectNode`, array bằng `ArrayNode`, còn các giá trị đơn giản như string, number, boolean và null được biểu diễn bằng những node tương ứng.
+`JsonNode` is the base node type in Jackson Databind's Tree Model. A JSON object is typically represented by `ObjectNode`, an array by `ArrayNode`, and simple values like string, number, boolean, and null are represented by their corresponding value nodes.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -29,7 +29,7 @@ Ví dụ payload:
 }
 ```
 
-Đọc JSON thành cây:
+Reading JSON into a tree:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -39,47 +39,47 @@ ObjectMapper mapper = new ObjectMapper();
 JsonNode root = mapper.readTree(json);
 ```
 
-`readTree()` phân tích cấu trúc JSON và trả về node gốc. Với ví dụ trên, `root` là object node. Bạn có thể bắt đầu duyệt trường của object hoặc truy cập các node con.
+`readTree()` parses the JSON structure and returns the root node. In the example above, `root` is an object node. You can start iterating over the object's fields or accessing child nodes.
 
-## 2. Phân biệt object và array trước khi duyệt
+## 2. Distinguishing objects and arrays before iterating
 
-Một `JsonNode` có thể đại diện cho nhiều loại JSON. Trước khi dùng thao tác phù hợp, hãy kiểm tra loại node:
+A `JsonNode` can represent many JSON types. Before using a specific operation, check the node type:
 
 ```java
 if (root.isObject()) {
-    System.out.println("Đây là JSON object");
+    System.out.println("This is a JSON object");
 } else if (root.isArray()) {
-    System.out.println("Đây là JSON array");
+    System.out.println("This is a JSON array");
 } else if (root.isNull()) {
-    System.out.println("Đây là JSON null");
+    System.out.println("This is JSON null");
 } else if (root.isValueNode()) {
-    System.out.println("Đây là giá trị đơn");
+    System.out.println("This is a scalar value");
 }
 ```
 
-Các kiểm tra thường dùng gồm:
+Common checks include:
 
-| Phương thức | Kiểm tra |
+| Method | Checks |
 | --- | --- |
-| `isObject()` | Node là JSON object |
-| `isArray()` | Node là JSON array |
-| `isTextual()` | Node là string |
-| `isNumber()` | Node là number |
-| `isBoolean()` | Node là boolean |
-| `isNull()` | Node là JSON null |
-| `isMissingNode()` | Node đại diện cho giá trị không tìm thấy, thường do `path()` trả về |
-| `isValueNode()` | Node là một giá trị đơn thay vì container |
+| `isObject()` | Node is a JSON object |
+| `isArray()` | Node is a JSON array |
+| `isTextual()` | Node is a string |
+| `isNumber()` | Node is a number |
+| `isBoolean()` | Node is a boolean |
+| `isNull()` | Node is JSON null |
+| `isMissingNode()` | Node represents a value not found, usually returned by `path()` |
+| `isValueNode()` | Node is a scalar value rather than a container |
 
-Không nên gọi `fields()` trên một node bất kỳ mà chưa xác định node đó có phải object hay không. Tương tự, `elements()` chỉ có ý nghĩa khi node là array hoặc container phù hợp.
+Do not call `fields()` on an arbitrary node without verifying that the node is an object. Similarly, `elements()` only makes sense when the node is an array or an appropriate container.
 
-## 3. Duyệt từng trường của JSON object bằng fields()
+## 3. Iterating over each field of a JSON object with fields()
 
-`fields()` trả về `Iterator<Map.Entry<String, JsonNode>>`. Mỗi entry chứa:
+`fields()` returns an `Iterator<Map.Entry<String, JsonNode>>`. Each entry contains:
 
-- `getKey()`: tên trường trong JSON.
-- `getValue()`: node biểu diễn giá trị của trường.
+- `getKey()`: the field name in JSON.
+- `getValue()`: the node representing the field's value.
 
-Ví dụ:
+For example:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -96,7 +96,7 @@ while (fields.hasNext()) {
 }
 ```
 
-Với object đơn giản:
+With a simple object:
 
 ```json
 {
@@ -106,9 +106,9 @@ Với object đơn giản:
 }
 ```
 
-Vòng lặp lần lượt nhận được các cặp tên/value tương ứng với `name`, `age` và `active`. `fieldValue` vẫn là `JsonNode`, vì vậy bạn có thể kiểm tra kiểu trước khi lấy giá trị Java.
+The loop receives name/value pairs corresponding to `name`, `age`, and `active` in sequence. `fieldValue` is still a `JsonNode`, so you can check its type before extracting the Java value.
 
-### 3.1. Lấy kiểu giá trị của từng field
+### 3.1. Getting the value type of each field
 
 ```java
 Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
@@ -119,26 +119,26 @@ while (fields.hasNext()) {
     JsonNode value = field.getValue();
 
     if (value.isTextual()) {
-        System.out.println(name + " là chuỗi: " + value.textValue());
+        System.out.println(name + " is string: " + value.textValue());
     } else if (value.isNumber()) {
-        System.out.println(name + " là số: " + value.numberValue());
+        System.out.println(name + " is number: " + value.numberValue());
     } else if (value.isBoolean()) {
-        System.out.println(name + " là boolean: " + value.booleanValue());
+        System.out.println(name + " is boolean: " + value.booleanValue());
     } else if (value.isNull()) {
-        System.out.println(name + " là null");
+        System.out.println(name + " is null");
     } else if (value.isObject()) {
-        System.out.println(name + " là object lồng nhau");
+        System.out.println(name + " is nested object");
     } else if (value.isArray()) {
-        System.out.println(name + " là array");
+        System.out.println(name + " is array");
     }
 }
 ```
 
-Cách kiểm tra theo kiểu giúp tránh gọi `asInt()` hoặc `asText()` một cách tùy tiện khi dữ liệu có thể mang kiểu khác.
+Checking by type helps avoid calling `asInt()` or `asText()` arbitrarily when the data might have a different type.
 
-## 4. Chỉ duyệt tên trường bằng fieldNames()
+## 4. Iterating only over field names with fieldNames()
 
-Nếu chỉ cần tên các thuộc tính mà không cần giá trị, dùng `fieldNames()`:
+If you only need property names without values, use `fieldNames()`:
 
 ```java
 Iterator<String> names = root.fieldNames();
@@ -149,7 +149,7 @@ while (names.hasNext()) {
 }
 ```
 
-Với object:
+With the object:
 
 ```json
 {
@@ -159,15 +159,15 @@ Với object:
 }
 ```
 
-kết quả duyệt là các tên `id`, `status` và `total`. Dùng `fieldNames()` khi cần kiểm tra schema động, ghi nhận những trường đang có hoặc xác định xem một tên trường có xuất hiện trong object hay không.
+the iteration yields the names `id`, `status`, and `total`. Use `fieldNames()` when you need to inspect a dynamic schema, record which fields are present, or check whether a field name appears in the object.
 
-Nếu cần cả tên và giá trị, `fields()` phù hợp hơn vì không phải tra cứu lại từng node bằng tên.
+If both names and values are needed, `fields()` is more suitable because you do not have to look up each node again by name.
 
-## 5. Duyệt các phần tử của JSON array bằng elements()
+## 5. Iterating over elements of a JSON array with elements()
 
-JSON array là một danh sách có thứ tự. `elements()` trả về `Iterator<JsonNode>` để đọc từng phần tử theo thứ tự trong mảng.
+A JSON array is an ordered list. `elements()` returns an `Iterator<JsonNode>` to read each element in array order.
 
-Ví dụ:
+For example:
 
 ```json
 [
@@ -192,7 +192,7 @@ if (tags != null && tags.isArray()) {
 }
 ```
 
-Với array object, mỗi phần tử vẫn là một `JsonNode`:
+With an array of objects, each element is still a `JsonNode`:
 
 ```json
 [
@@ -201,7 +201,7 @@ Với array object, mỗi phần tử vẫn là một `JsonNode`:
 ]
 ```
 
-Ta có thể duyệt array rồi lấy từng trường của object:
+You can iterate over the array and then extract each field from the object:
 
 ```java
 JsonNode items = root.path("items");
@@ -216,13 +216,13 @@ if (items.isArray()) {
 }
 ```
 
-`JsonNode` triển khai cơ chế iterable cho các phần tử của container, nên enhanced for loop là cách viết gọn. Nếu muốn dùng iterator tường minh, hãy dùng `items.elements()`.
+`JsonNode` implements Iterable over container elements, so an enhanced for loop is a concise way to write it. If you want an explicit iterator, use `items.elements()`.
 
-## 6. Duyệt object lồng nhau và array lồng nhau
+## 6. Iterating over nested objects and nested arrays
 
-Payload thực tế thường kết hợp object và array. Hãy kiểm tra kiểu node ở mỗi tầng trước khi đi sâu.
+Real-world payloads often combine objects and arrays. Check the node type at each level before going deeper.
 
-Với JSON đơn hàng ở đầu bài:
+With the order JSON from the beginning of the article:
 
 ```java
 JsonNode customer = root.path("customer");
@@ -246,38 +246,38 @@ if (items.isArray()) {
 }
 ```
 
-Trong đoạn code này:
+In this code snippet:
 
-1. `root.path("customer")` lấy object customer.
-2. `fields()` duyệt từng cặp tên/value bên trong customer.
-3. `root.path("items")` lấy array items.
-4. Vòng lặp đi qua từng phần tử của array.
-5. `item.path(...)` lấy thuộc tính trong từng object item.
+1. `root.path("customer")` retrieves the customer object.
+2. `fields()` iterates over each name/value pair inside customer.
+3. `root.path("items")` retrieves the items array.
+4. The loop walks through each element of the array.
+5. `item.path(...)` retrieves properties inside each item object.
 
-Không nên giả định mọi phần tử trong array đều là object nếu hợp đồng JSON không bảo đảm điều đó. Nếu dữ liệu có thể chứa kiểu hỗn hợp, hãy kiểm tra `isObject()`, `isArray()` hoặc `isValueNode()` trước khi xử lý.
+Do not assume every element in an array is an object unless the JSON contract guarantees it. If data may contain mixed types, check `isObject()`, `isArray()`, or `isValueNode()` before processing.
 
-## 7. get(), path() và xử lý trường không tồn tại
+## 7. get(), path(), and handling non-existent fields
 
-Khi lấy một trường theo tên, `JsonNode` có hai phương thức thường dùng:
+When retrieving a field by name, `JsonNode` has two common methods:
 
-- `get("name")` trả về node nếu trường tồn tại; trả `null` nếu không có trường đó.
-- `path("name")` trả về node tương ứng nếu tồn tại; nếu thiếu, trả `MissingNode` thay vì Java null.
+- `get("name")` returns the node if the field exists; returns `null` if the field does not exist.
+- `path("name")` returns the corresponding node if it exists; if missing, returns `MissingNode` instead of Java null.
 
-Ví dụ:
+For example:
 
 ```java
 JsonNode emailWithGet = root.get("email");
 if (emailWithGet == null) {
-    System.out.println("Không có trường email");
+    System.out.println("Field email does not exist");
 }
 
 JsonNode emailWithPath = root.path("email");
 if (emailWithPath.isMissingNode()) {
-    System.out.println("Không có trường email");
+    System.out.println("Field email does not exist");
 }
 ```
 
-`path()` thuận tiện khi truy cập nhiều tầng vì có thể nối tiếp mà không phải kiểm tra null ở từng bước:
+`path()` is convenient when accessing multiple levels because calls can be chained without checking for null at each step:
 
 ```java
 String city = root.path("customer")
@@ -286,7 +286,7 @@ String city = root.path("customer")
         .asText("Unknown");
 ```
 
-Nếu `customer`, `address` hoặc `city` không tồn tại, `path()` trả về `MissingNode` cho phần thiếu. Tuy nhiên, cần phân biệt trường bị thiếu với trường hiện diện có giá trị JSON null:
+If `customer`, `address`, or `city` does not exist, `path()` returns `MissingNode` for the missing part. However, you must distinguish a missing field from a field present with a JSON null value:
 
 ```json
 {
@@ -294,19 +294,19 @@ Nếu `customer`, `address` hoặc `city` không tồn tại, `path()` trả v�
 }
 ```
 
-Với JSON này, `get("email")` trả về `NullNode`, không phải Java null. `path("email").isNull()` trả true; `path("missing").isMissingNode()` trả true.
+With this JSON, `get("email")` returns `NullNode`, not Java null. `path("email").isNull()` returns true; `path("missing").isMissingNode()` returns true.
 
-| Trạng thái | `get("x")` | `path("x")` |
+| State | `get("x")` | `path("x")` |
 | --- | --- | --- |
-| Trường không tồn tại | Java `null` | `MissingNode` |
-| Trường tồn tại với JSON null | `NullNode` | `NullNode` |
-| Trường có giá trị | Node tương ứng | Node tương ứng |
+| Field does not exist | Java `null` | `MissingNode` |
+| Field exists with JSON null | `NullNode` | `NullNode` |
+| Field has a value | Corresponding node | Corresponding node |
 
-Sự khác biệt này quan trọng khi API cần phân biệt “không gửi trường” với “gửi null”.
+This difference matters when an API needs to distinguish "field not sent" from "null sent".
 
-## 8. Lấy phần tử array theo index
+## 8. Getting array elements by index
 
-Array có thứ tự, vì vậy có thể truy cập trực tiếp bằng index:
+Arrays are ordered, so they can be accessed directly by index:
 
 ```java
 JsonNode items = root.path("items");
@@ -317,26 +317,26 @@ if (items.isArray() && items.size() > 0) {
 }
 ```
 
-Hoặc dùng `path(index)` nếu muốn tránh Java null khi index không tồn tại:
+Or use `path(index)` if you want to avoid Java null when the index does not exist:
 
 ```java
 JsonNode firstItem = items.path(0);
 if (firstItem.isMissingNode()) {
-    System.out.println("Array không có phần tử đầu tiên");
+    System.out.println("Array has no first element");
 }
 ```
 
-Index bắt đầu từ 0. `size()` trả số phần tử trong array hoặc số field của object. Với array lớn, duyệt bằng iterator/enhanced for loop thường tự nhiên hơn việc gọi `get(i)` nhiều lần nếu không cần index.
+Indices start at 0. `size()` returns the number of elements in an array or the number of fields in an object. For large arrays, iterating with an iterator/enhanced for loop is usually more natural than calling `get(i)` repeatedly if the index is not needed.
 
-## 9. Duyệt đệ quy mọi node trong cây JSON
+## 9. Recursively traversing every node in a JSON tree
 
-Khi cấu trúc JSON không biết trước độ sâu, có thể viết hàm đệ quy. Quy tắc cơ bản:
+When the JSON nesting depth is unknown in advance, you can write a recursive function. Basic rules:
 
-- Nếu node là object, duyệt `fields()` rồi gọi lại hàm với từng value.
-- Nếu node là array, duyệt `elements()` rồi gọi lại hàm với từng phần tử.
-- Nếu node là value node hoặc null, xử lý giá trị và dừng nhánh đó.
+- If the node is an object, iterate over `fields()` and call the function recursively on each value.
+- If the node is an array, iterate over `elements()` and call the function recursively on each element.
+- If the node is a value node or null, process the value and stop that branch.
 
-Ví dụ in toàn bộ đường dẫn và giá trị:
+Example printing all paths and values:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -375,7 +375,7 @@ public class JsonTreePrinter {
 }
 ```
 
-Với JSON đơn hàng, kết quả có thể có các đường dẫn như:
+With the order JSON, the output can have paths such as:
 
 ```text
 id = ORD-1001
@@ -387,11 +387,11 @@ items[1].sku = PN-02
 items[1].quantity = 5
 ```
 
-Đệ quy giúp xử lý cấu trúc tùy ý. Tuy nhiên, nếu JSON có độ sâu rất lớn, đệ quy có thể làm tăng độ sâu call stack. Với dữ liệu không tin cậy, nên giới hạn độ sâu JSON và cân nhắc duyệt bằng stack tường minh.
+Recursion helps handle arbitrary structures. However, if JSON has very deep nesting, recursion can increase call stack depth. For untrusted data, limit JSON depth and consider explicit stack-based traversal.
 
-## 10. Dùng forEach khi chỉ cần xử lý nhanh
+## 10. Using forEach for quick processing
 
-`JsonNode` cung cấp `forEach` để duyệt các phần tử con của container. Với array:
+`JsonNode` provides `forEach` to iterate over child elements of a container. With an array:
 
 ```java
 JsonNode tags = root.path("tags");
@@ -400,25 +400,25 @@ if (tags.isArray()) {
 }
 ```
 
-Với object, `fields()` vẫn thường phù hợp hơn nếu cần tên trường. `forEach` trên object duyệt các giá trị con mà không cung cấp trực tiếp tên field trong callback. Nếu cần tên và value, hãy dùng `fields()`.
+With an object, `fields()` is still usually more suitable if field names are needed. `forEach` on an object iterates over child values without directly providing field names in the callback. If both name and value are needed, use `fields()`.
 
-## 11. Chuyển node thành kiểu Java khi đọc giá trị
+## 11. Converting nodes to Java types when reading values
 
-Sau khi lấy node, có thể dùng các phương thức chuyển đổi:
+After obtaining a node, you can use conversion methods:
 
-| Phương thức | Kiểu kết quả |
+| Method | Result type |
 | --- | --- |
-| `textValue()` | String nếu node là textual; không cố chuyển mọi kiểu thành chuỗi |
-| `asText()` | Dạng chuỗi của node; với container thường không phải JSON đầy đủ |
-| `intValue()` / `asInt()` | Số nguyên |
-| `longValue()` / `asLong()` | Số nguyên dài |
-| `decimalValue()` | `BigDecimal` cho node số phù hợp |
+| `textValue()` | String if node is textual; does not attempt to convert all types to string |
+| `asText()` | String form of the node; for containers usually not full JSON |
+| `intValue()` / `asInt()` | Integer |
+| `longValue()` / `asLong()` | Long integer |
+| `decimalValue()` | `BigDecimal` for an appropriate numeric node |
 | `booleanValue()` / `asBoolean()` | Boolean |
-| `numberValue()` | Giá trị thuộc nhóm `Number` |
+| `numberValue()` | Value belonging to the `Number` family |
 
-Các phương thức `asXxx()` có thể trả giá trị mặc định khi node không phù hợp hoặc không chuyển được, tùy overload. Nếu cần phát hiện dữ liệu sai kiểu, hãy kiểm tra `isTextual()`, `isNumber()`, `isBoolean()` trước khi gọi phương thức lấy giá trị.
+The `asXxx()` methods may return default values when a node is incompatible or unconvertible, depending on the overload. If you need to detect wrong-type data, check `isTextual()`, `isNumber()`, or `isBoolean()` before calling the value-extraction method.
 
-Ví dụ kiểm tra số:
+Example checking a number:
 
 ```java
 JsonNode quantityNode = item.get("quantity");
@@ -426,28 +426,28 @@ JsonNode quantityNode = item.get("quantity");
 if (quantityNode != null && quantityNode.isIntegralNumber()) {
     int quantity = quantityNode.intValue();
 } else {
-    throw new IllegalArgumentException("quantity phải là số nguyên");
+    throw new IllegalArgumentException("quantity must be an integer");
 }
 ```
 
-Nếu số có thể vượt phạm vi `int`, hãy kiểm tra kiểu và giới hạn phù hợp, rồi dùng `longValue()`, `bigIntegerValue()` hoặc `decimalValue()` tùy hợp đồng.
+If the number can exceed the `int` range, check the appropriate type and bounds, then use `longValue()`, `bigIntegerValue()`, or `decimalValue()` depending on the contract.
 
-## 12. Truy cập nhanh bằng JsonPointer
+## 12. Quick access with JsonPointer
 
-Khi đã biết đường dẫn đến một node, `JsonPointer` cho phép truy cập bằng biểu thức JSON Pointer:
+When you already know the path to a node, `JsonPointer` allows access using a JSON Pointer expression:
 
 ```java
 JsonNode city = root.at("/customer/address/city");
 JsonNode firstSku = root.at("/items/0/sku");
 ```
 
-`at()` trả về `MissingNode` nếu đường dẫn không tồn tại. JSON Pointer thuận tiện khi cần lấy một giá trị ở đường dẫn đã biết; nó không thay thế việc duyệt `fields()` hoặc `elements()` khi cần xử lý toàn bộ object/array.
+`at()` returns `MissingNode` if the path does not exist. JSON Pointer is convenient when extracting a value at a known path; it does not replace iterating with `fields()` or `elements()` when processing an entire object or array.
 
-Tên field có ký tự `/` hoặc `~` phải được escape theo quy tắc JSON Pointer (`~1` cho `/`, `~0` cho `~`). Vì vậy, nếu tự tạo pointer từ tên field động, hãy escape đúng quy tắc.
+Field names containing `/` or `~` must be escaped according to JSON Pointer rules (`~1` for `/`, `~0` for `~`). Therefore, if you build pointers from dynamic field names, escape them properly.
 
-## 13. Thực hành: tổng hợp số lượng từ array object
+## 13. Practice: aggregating quantities from an array of objects
 
-Giả sử JSON:
+Suppose JSON:
 
 ```json
 {
@@ -460,25 +460,25 @@ Giả sử JSON:
 }
 ```
 
-Ta muốn duyệt từng item và tính tổng số lượng:
+We want to iterate through each item and calculate the total quantity:
 
 ```java
 JsonNode items = root.path("items");
 
 if (!items.isArray()) {
-    throw new IllegalArgumentException("items phải là JSON array");
+    throw new IllegalArgumentException("items must be a JSON array");
 }
 
 int totalQuantity = 0;
 
 for (JsonNode item : items) {
     if (!item.isObject()) {
-        throw new IllegalArgumentException("Mỗi item phải là JSON object");
+        throw new IllegalArgumentException("Each item must be a JSON object");
     }
 
     JsonNode quantityNode = item.get("quantity");
     if (quantityNode == null || !quantityNode.isIntegralNumber()) {
-        throw new IllegalArgumentException("quantity phải là số nguyên");
+        throw new IllegalArgumentException("quantity must be an integer");
     }
 
     totalQuantity = Math.addExact(totalQuantity, quantityNode.intValue());
@@ -487,56 +487,56 @@ for (JsonNode item : items) {
 System.out.println(totalQuantity); // 8
 ```
 
-Ví dụ này thể hiện cách kết hợp kiểm tra container, duyệt array, truy cập field và xác nhận kiểu dữ liệu. `Math.addExact()` giúp phát hiện overflow của `int` thay vì âm thầm tràn số.
+This example demonstrates combining container checks, array iteration, field access, and data type verification. `Math.addExact()` helps detect `int` overflow rather than silently overflowing.
 
-## 14. Những lỗi thường gặp khi duyệt cây JSON
+## 14. Common pitfalls when traversing a JSON tree
 
-### 14.1. Gọi fields() trên array
+### 14.1. Calling fields() on an array
 
-`fields()` dành cho object. Nếu node hiện tại là array, hãy dùng `elements()` hoặc enhanced for loop.
+`fields()` is for objects. If the current node is an array, use `elements()` or an enhanced for loop.
 
-### 14.2. Gọi elements() nhưng quên kiểm tra node
+### 14.2. Calling elements() without checking the node
 
-Trường lấy từ JSON có thể không tồn tại, là null hoặc có kiểu khác với mong đợi. Hãy kiểm tra node trước khi duyệt.
+A field retrieved from JSON might not exist, might be null, or might have a different type than expected. Check the node before iterating.
 
-### 14.3. Nhầm MissingNode với NullNode
+### 14.3. Confusing MissingNode with NullNode
 
-Trường thiếu và trường có giá trị JSON null là hai trạng thái khác nhau. `path()` giúp tránh null reference nhưng trả `MissingNode` khi không tìm thấy; `isNull()` và `isMissingNode()` trả lời hai câu hỏi riêng.
+A missing field and a field with a JSON null value are two different states. `path()` avoids null references but returns `MissingNode` when not found; `isNull()` and `isMissingNode()` answer two separate questions.
 
-### 14.4. Dùng asText() cho object hoặc array
+### 14.4. Using asText() on an object or array
 
-`asText()` không phải cách serialize một node container thành JSON. Nếu cần JSON text của node, dùng `ObjectMapper.writeValueAsString(node)` hoặc `node.toString()` theo mục đích phù hợp.
+`asText()` is not a way to serialize a container node to JSON. If you need the JSON text of a node, use `ObjectMapper.writeValueAsString(node)` or `node.toString()` depending on your purpose.
 
-### 14.5. Giả định thứ tự field của object có ý nghĩa nghiệp vụ
+### 14.5. Assuming object field order has business meaning
 
-Array có thứ tự phần tử. JSON object về mặt dữ liệu là tập hợp các cặp tên/value; không nên dựa vào thứ tự field để quyết định nghiệp vụ. Hãy truy cập theo tên field.
+Arrays have element order. A JSON object as data is a collection of name/value pairs; you should not rely on field order to drive business logic. Access by field name.
 
-### 14.6. Giữ toàn bộ cây cho payload quá lớn
+### 14.6. Holding the entire tree for overly large payloads
 
-Tree Model giữ cấu trúc node trong bộ nhớ. Nếu payload rất lớn và chỉ cần xử lý tuần tự, cân nhắc Jackson Streaming API (`JsonParser`) để đọc token mà không phải tạo toàn bộ cây.
+The Tree Model holds the node structure in memory. If a payload is very large and only needs sequential processing, consider Jackson's Streaming API (`JsonParser`) to read tokens without creating the whole tree.
 
-## 15. Chọn Tree Model hay Streaming API?
+## 15. Choosing Tree Model or Streaming API?
 
-| Nhu cầu | Cách tiếp cận phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| JSON nhỏ hoặc vừa, cần truy cập nhiều lần vào các node | Tree Model với `JsonNode` |
-| Cấu trúc chưa cố định, cần duyệt field và array linh hoạt | Tree Model |
-| Chỉ lấy một số trường đã biết từ payload lớn | Streaming parser có thể tiết kiệm bộ nhớ |
-| Xử lý hàng triệu phần tử tuần tự | Streaming API thường phù hợp hơn |
-| Cần ánh xạ payload ổn định vào DTO | Object binding với `ObjectMapper` |
+| Small or medium JSON requiring multiple accesses to nodes | Tree Model with `JsonNode` |
+| Unfixed structure requiring flexible field and array traversal | Tree Model |
+| Extracting only a few known fields from a large payload | Streaming parser can save memory |
+| Processing millions of elements sequentially | Streaming API is usually more appropriate |
+| Mapping a stable payload into a DTO | Object binding with `ObjectMapper` |
 
-Tree Model tạo trải nghiệm thao tác gần với cấu trúc JSON: object là node có tên trường, array là dãy node có thứ tự. Streaming API xử lý từng token và phù hợp với luồng lớn. Hãy chọn dựa trên kích thước dữ liệu, cách truy cập và lượng bộ nhớ có thể sử dụng.
+The Tree Model provides an experience close to the JSON structure: objects are nodes with named fields, arrays are ordered sequences of nodes. The Streaming API processes token by token and suits large streams. Choose based on data size, access pattern, and available memory.
 
-## 16. Ghi nhớ
+## 16. Summary
 
-- Dùng `readTree()` để đọc JSON thành `JsonNode`.
-- Dùng `isObject()` và `isArray()` để xác định loại container trước khi duyệt.
-- Dùng `fields()` để duyệt cặp tên trường và node giá trị của object.
-- Dùng `fieldNames()` nếu chỉ cần tên trường.
-- Dùng `elements()` hoặc enhanced for loop để duyệt phần tử array theo thứ tự.
-- Dùng `get()` khi chấp nhận kiểm tra Java null; dùng `path()` khi muốn nhận `MissingNode` thay vì Java null.
-- Phân biệt `MissingNode` với `NullNode`; trường thiếu khác với trường có JSON null.
-- Với cấu trúc lồng nhau, kiểm tra kiểu node ở mỗi tầng hoặc viết hàm đệ quy.
-- Nếu payload lớn và cần xử lý tuần tự, cân nhắc Streaming API thay vì giữ toàn bộ Tree Model.
+- Use `readTree()` to read JSON into a `JsonNode`.
+- Use `isObject()` and `isArray()` to determine the container type before iterating.
+- Use `fields()` to iterate over field name and value node pairs of an object.
+- Use `fieldNames()` if only field names are needed.
+- Use `elements()` or an enhanced for loop to iterate over array elements in order.
+- Use `get()` when checking Java null is acceptable; use `path()` when you want `MissingNode` instead of Java null.
+- Distinguish `MissingNode` from `NullNode`; a missing field differs from a field with JSON null.
+- For nested structures, check node types at each level or write a recursive function.
+- If a payload is large and needs sequential processing, consider the Streaming API instead of holding the full Tree Model.
 
-Khi làm việc với JSON động, hãy coi mỗi node là một giá trị có kiểu và kiểm tra trước khi duyệt. Object cần duyệt theo tên trường bằng `fields()`, array cần duyệt theo thứ tự bằng `elements()`. Kết hợp hai thao tác này cùng `path()`, `isObject()` và `isArray()` sẽ giúp xử lý an toàn các cấu trúc JSON lồng nhau.
+When working with dynamic JSON, treat every node as a typed value and check it before iterating. Objects should be traversed by field name using `fields()`, and arrays should be traversed in order using `elements()`. Combining these two operations with `path()`, `isObject()`, and `isArray()` lets you safely handle nested JSON structures.

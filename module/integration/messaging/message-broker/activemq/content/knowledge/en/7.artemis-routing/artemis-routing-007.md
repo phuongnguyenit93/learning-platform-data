@@ -1,31 +1,31 @@
-# Tự tạo và tự xóa address, queue theo chính sách
+# Policy-based auto-create and auto-delete for addresses and queues
 
-> **Chương:** Định tuyến Artemis  
-> **Trọng tâm:** cấu hình **address-settings** trong Apache ActiveMQ Artemis để kiểm soát thời điểm broker tự tạo (auto-create), tự thu hồi (auto-delete) **address** và **queue**; áp dụng cho JMS queue/topic, môi trường phát triển và triển khai production có quản trị.
+> **Chapter:** Artemis Routing  
+> **Focus:** **address-settings** configuration in Apache ActiveMQ Artemis to control when the broker auto-creates and auto-deletes **addresses** and **queues**; applicable to JMS queues/topics, development environments, and governed production deployments.
 
-Một queue xuất hiện ngay sau lần gửi đầu tiên là hành vi tiện lợi khi thử nghiệm. Cùng hành vi đó có thể thành lỗi nghiêm trọng trong production: chỉ một ký tự sai trong tên destination cũng đủ tạo ra hàng đợi không có consumer; hoặc một chính sách dọn tự động quá rộng có thể xóa luồng nhận cần giữ message khi ứng dụng tạm dừng. Artemis cho phép lựa chọn khác nhau **theo mẫu tên address**, nhờ đó một broker có thể vừa hỗ trợ namespace động trong sandbox, vừa yêu cầu khai báo trước các destination nghiệp vụ quan trọng.
+Having a queue appear right after the first send is convenient during experimentation. That same behavior can become a serious production incident: a single typo in a destination name is enough to create an unconsumed queue; or an overly broad auto-cleanup policy can delete a receiving stream needed to hold messages while an application is temporarily paused. Artemis lets you configure different choices **by address name pattern**, allowing one broker to support dynamic namespaces in a sandbox while requiring pre-declaration for critical business destinations.
 
-Bài học này đi thẳng vào **cơ chế, điều kiện, cấu hình và phép thử** để tránh hai sai lầm: hiểu auto-create như thao tác tạo một đối tượng Java, và hiểu auto-delete như một tác vụ “xóa queue ngay khi consumer ngắt kết nối”.
+This lesson goes straight into **mechanisms, conditions, configuration, and tests** to avoid two misconceptions: treating auto-create like instantiating a Java object, and treating auto-delete like a job that "deletes a queue the instant a consumer disconnects".
 
-## 1. Mục tiêu và đối tượng mà chính sách tác động
+## 1. Goals and the targets affected by policy
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích độc lập các cờ **auto-create-addresses**, **auto-create-queues**, **auto-delete-addresses**, **auto-delete-queues** và quan hệ giữa chúng.
-2. Viết **address-settings** cho hai namespace: một vùng động để thử nghiệm và một vùng production phải provision sẵn.
-3. Xác định điều kiện thu hồi queue theo **consumer count, message count, delay**, đồng thời kiểm tra các message đang xử lý hoặc đã lên lịch.
-4. Phân biệt queue tự tạo bởi broker, queue được khai báo tĩnh, queue do công cụ quản trị tạo và queue của JMS subscription.
-5. Thực hành Java/JMS kích hoạt hành vi auto-create, quan sát vòng đời đối tượng rồi kiểm chứng auto-delete trên broker.
-6. Chẩn đoán queue “không chịu biến mất”, queue “bất ngờ biến mất” và producer “gửi thành công nhưng không có consumer”.
+1. Independently explain the flags **auto-create-addresses**, **auto-create-queues**, **auto-delete-addresses**, **auto-delete-queues**, and how they relate.
+2. Write **address-settings** for two namespaces: one dynamic area for experimentation and one production area requiring pre-provisioning.
+3. Determine queue reclamation conditions based on **consumer count, message count, and delay**, while also checking in-flight or scheduled messages.
+4. Distinguish broker auto-created queues, statically declared queues, admin-created queues, and JMS subscription queues.
+5. Run Java/JMS hands-on labs triggering auto-create, observe object lifecycles, and verify auto-delete on the broker.
+6. Diagnose queues that "refuse to disappear", queues that "unexpectedly vanish", and producers that "send successfully yet have no consumer".
 
-### 1.1. Phân biệt address và queue trước khi bật chính sách
+### 1.1. Distinguish addresses and queues before enabling policies
 
-Trong Artemis:
+In Artemis:
 
-- **Address** là đích nhận message và gắn với một hoặc nhiều routing type.
-- **Queue** gắn vào address, giữ message để consumer tiêu thụ.
-- **ANYCAST** thường dùng để phân phối message đến một queue phù hợp; các consumer trên cùng queue cạnh tranh nhận.
-- **MULTICAST** thường dùng để phân phối bản sao đến từng queue/subscription phù hợp.
+- **Address** is the message reception target associated with one or more routing types.
+- **Queue** attaches to an address and holds messages for consumers to consume.
+- **ANYCAST** typically distributes each message to one matching queue; consumers on the same queue compete to receive.
+- **MULTICAST** typically distributes copies to each matching queue/subscription.
 
 ~~~text
 Address: lab.auto.invoice.commands.v1     [ANYCAST]
@@ -37,63 +37,63 @@ Address: orders.lifecycle.events.v1        [MULTICAST]
     └── Queue: notification-subscription
 ~~~
 
-Hai cặp “address tồn tại / queue tồn tại” và “address có thể được xóa / queue có thể được xóa” **không tương đương nhau**. Một address có thể còn tồn tại dù chưa có queue nào; ngược lại, queue không thể tồn tại độc lập với address liên kết của nó. Trong JMS, đối tượng **Queue** hay **Topic** được tạo trong mã Java chỉ là tham chiếu logic; việc tạo thành tài nguyên trên server xảy ra theo cách broker xử lý thao tác gửi, nhận hoặc đăng ký subscription và cấu hình hiệu lực.
+The pairs "address exists / queue exists" and "address can be deleted / queue can be deleted" **are not equivalent**. An address can exist even with zero queues; conversely, a queue cannot exist independently of its associated address. In JMS, creating a **Queue** or **Topic** object in Java code only creates a logical handle; creating server-side resources happens according to how the broker handles sends, receives, or subscription registrations under effective settings.
 
-## 2. Các nhóm cấu hình auto-create và auto-delete
+## 2. Auto-create and auto-delete configuration groups
 
-Trong Artemis, các thuộc tính này thường được khai báo dưới **address-settings** trong cấu hình broker. Mỗi **address-setting** có thuộc tính **match** để chỉ phạm vi áp dụng.
+In Artemis, these properties are typically declared under **address-settings** in broker config. Each **address-setting** carries a **match** attribute specifying its scope.
 
-| Thuộc tính | Tác động chính | Câu hỏi vận hành |
+| Attribute | Primary effect | Operational question |
 |---|---|---|
-| **auto-create-addresses** | Cho phép Artemis tự tạo address chưa tồn tại khi một thao tác yêu cầu và điều kiện liên quan phù hợp | Gửi tới một tên address mới có được chấp nhận không? |
-| **auto-create-queues** | Cho phép tự tạo queue cần thiết khi broker xử lý thao tác phù hợp | Nếu address có rồi nhưng queue chưa có, broker có tự bổ sung queue không? |
-| **auto-delete-queues** | Bật cơ chế xét thu hồi những queue thuộc diện tự xóa theo chính sách | Khi queue không còn consumer và đáp ứng điều kiện, nó có được dọn không? |
-| **auto-delete-addresses** | Bật cơ chế xét thu hồi những address thuộc diện tự xóa, khi không còn queue phụ thuộc theo điều kiện | Sau khi queue cuối cùng biến mất, address có được thu hồi không? |
-| **auto-delete-queues-delay** | Thời gian trì hoãn xét xóa queue sau khi thỏa điều kiện | Có tránh dọn ngay khi consumer chỉ restart ngắn không? |
-| **auto-delete-queues-message-count** | Ngưỡng số message để queue đủ điều kiện xét xóa | Queue vẫn còn backlog có được giữ lại không? |
-| **auto-delete-addresses-delay** | Thời gian trì hoãn xét xóa address đủ điều kiện | Có đủ khoảng đệm trước khi xóa address trống không? |
+| **auto-create-addresses** | Allows Artemis to auto-create a non-existent address when an operation requires it and related conditions allow | Is sending to a new address name accepted? |
+| **auto-create-queues** | Allows auto-creating a needed queue when the broker handles an eligible operation | If the address exists but the queue does not, does the broker auto-add the queue? |
+| **auto-delete-queues** | Enables evaluating eligible queues for reclamation per policy | When a queue has no consumers and meets conditions, is it cleaned up? |
+| **auto-delete-addresses** | Enables evaluating eligible addresses for reclamation once no dependent queues remain per conditions | After the last queue vanishes, is the address reclaimed? |
+| **auto-delete-queues-delay** | Delay before evaluating queue deletion after conditions are met | Does it avoid deleting immediately during brief consumer restarts? |
+| **auto-delete-queues-message-count** | Message count threshold for a queue to qualify for deletion evaluation | Is a queue that still holds backlog preserved? |
+| **auto-delete-addresses-delay** | Delay before evaluating eligible empty address deletion | Is there enough buffer before removing an empty address? |
 
-**Điểm cốt lõi:** tên cấu hình **auto-delete** không hứa xóa tất cả queue đang trống. Broker còn xét **nguồn gốc và thuộc tính của tài nguyên** (chẳng hạn auto-created hay được tạo có chủ đích), điều kiện đếm, delay và cơ chế quản trị của phiên bản Artemis đang chạy.
+**Core point:** the name **auto-delete** does not promise deleting every empty queue. The broker also checks **resource origin and attributes** (e.g., whether auto-created or intentionally provisioned), count conditions, delays, and the management rules of the running Artemis version.
 
-Một số phiên bản Artemis còn có thuộc tính **auto-delete-created-queues**, nhằm điều khiển cách tự xóa queue được tạo thông qua những con đường khác với auto-create. Không coi queue tạo bằng management API, khai báo tĩnh và queue sinh từ JMS subscription có cùng vòng đời chỉ vì chúng cùng có tên. Khi dùng thuộc tính mở rộng, phải đối chiếu đúng phiên bản broker và kiểm tra loại queue được đánh dấu trong management view.
+Some Artemis versions also provide **auto-delete-created-queues**, controlling auto-deletion of queues created through paths other than auto-create. Do not assume queues created via management API, static declaration, and JMS subscriptions share the same lifecycle merely because they share naming styles. When using extended attributes, verify against your exact broker version and inspect queue metadata in the management view.
 
-### 2.1. Hai cờ tạo có thể đưa đến bốn tổ hợp khác nhau
+### 2.1. Two creation flags produce four distinct combinations
 
-| Auto-create address | Auto-create queue | Kỳ vọng khi gặp destination chưa provision |
+| Auto-create address | Auto-create queue | Expectation upon encountering an unprovisioned destination |
 |---|---|---|
-| Tắt | Tắt | Đòi hỏi address/queue đã tồn tại; phù hợp kiểm soát production |
-| Bật | Bật | Có thể tự bổ sung cả address và queue theo protocol/routing được cấu hình |
-| Bật | Tắt | Có thể tạo address nhưng **không tự bảo đảm** có queue nhận message |
-| Tắt | Bật | Có thể tạo queue cần thiết **trên address đã tồn tại**, nhưng không tự tạo address mới |
+| Off | Off | Requires address/queue to pre-exist; suits production governance |
+| On | On | Can auto-provision both address and queue per configured protocol/routing |
+| On | Off | May create the address yet **does not guarantee** a queue exists to receive messages |
+| Off | On | Can create needed queues **on an existing address**, without creating new addresses |
 
-Các câu mô tả là **khả năng theo chính sách**, không phải lời cam kết mọi thao tác sẽ cho kết quả giống nhau. Một lệnh gửi JMS Queue, một kết nối AMQP hoặc một lệnh tạo consumer Core API có thể kích hoạt đường tạo đích khác nhau. **Routing type** và quyền truy cập cũng quyết định thành công hay thất bại. Muốn xác minh, phải đọc **cả address, queue và binding thực tế** sau thao tác.
+These descriptions represent **policy capabilities**, not guarantees that every operation yields identical results. A JMS Queue send, an AMQP link, or a Core API consumer creation may trigger different destination creation paths. **Routing type** and permissions also decide success or failure. To verify, inspect **actual addresses, queues, and bindings** after the operation.
 
-### 2.2. Mẫu tên address và thứ tự lựa chọn chính sách
+### 2.2. Address name patterns and policy selection order
 
-Artemis thường dùng dấu chấm để phân đoạn tên, với wildcard:
+Artemis typically uses dots to separate segments, with wildcards:
 
-- **\***: một đoạn.
-- **#**: không hoặc nhiều đoạn, theo cú pháp wildcard cấu hình của Artemis.
+- **\***: one segment.
+- **#**: zero or more segments, per Artemis wildcard config syntax.
 
-Ví dụ **match="lab.auto.#"** dùng cho namespace bắt đầu bởi **lab.auto**; **match="payments.#"** dùng cho các address thuộc miền payments. Ký tự wildcard trong **match** chỉ dùng để chọn chính sách; không có nghĩa broker phải tạo một address tên nguyên văn “lab.auto.#”.
+For example, **match="lab.auto.#"** targets namespaces starting with **lab.auto**; **match="payments.#"** targets addresses in the payments domain. Wildcards in **match** only select policy scope; they do not mean the broker creates an address literally named "lab.auto.#".
 
-Khi có các policy chồng lấn, Artemis chọn address-setting có mức khớp phù hợp theo thuật toán wildcard của phiên bản. Cách an toàn là **đọc lại policy hiệu lực với tên cụ thể** và tránh cấu hình phụ thuộc vào những giả định về độ ưu tiên khó quan sát.
+When policies overlap, Artemis picks the matching address-setting using its version's wildcard algorithm. The safe practice is to **read back effective policies for concrete names** and avoid relying on hard-to-observe precedence assumptions.
 
-## 3. Cấu hình mẫu: sandbox tạo động, production phải tạo trước
+## 3. Sample config: dynamic sandbox, pre-provisioned production
 
-Giả sử một nhóm cần:
+Suppose a team needs:
 
-- **lab.auto.***: tự tạo destination thử nghiệm, tự dọn sau khi không còn message và consumer.
-- **payments.***: queue thanh toán có owner, được khai báo trước, không tự tạo/xóa.
-- Một instance Artemis dành cho thực hành, có quyền và persistence phù hợp.
+- **lab.auto.***: auto-create test destinations, auto-clean once no messages or consumers remain.
+- **payments.***: owned payment queues, pre-declared, no auto-create or auto-delete.
+- A dedicated Artemis instance for hands-on practice with appropriate permissions and persistence.
 
-### 3.1. Fragment address-settings
+### 3.1. address-settings fragment
 
-Đặt các phần tử sau trong phần **address-settings** của cấu hình **broker.xml** Artemis:
+Place the following elements inside the **address-settings** section of Artemis **broker.xml**:
 
 ~~~xml
 <address-settings>
-    <!-- Namespace động cho sandbox, không dùng cho dữ liệu nghiệp vụ thật -->
+    <!-- Dynamic namespace for sandbox, never for real business data -->
     <address-setting match="lab.auto.#">
         <auto-create-addresses>true</auto-create-addresses>
         <auto-create-queues>true</auto-create-queues>
@@ -109,7 +109,7 @@ Giả sử một nhóm cần:
         <auto-delete-addresses-delay>120000</auto-delete-addresses-delay>
     </address-setting>
 
-    <!-- Namespace nghiệp vụ yêu cầu provisioning có kiểm soát -->
+    <!-- Business namespace requiring controlled provisioning -->
     <address-setting match="payments.#">
         <auto-create-addresses>false</auto-create-addresses>
         <auto-create-queues>false</auto-create-queues>
@@ -119,15 +119,15 @@ Giả sử một nhóm cần:
 </address-settings>
 ~~~
 
-Đây là **mảnh cấu hình** để lồng vào cấu trúc **broker.xml** của một phiên bản Artemis tương thích, không phải toàn bộ file broker. Hai giá trị **60000** và **120000** trong phần delay được biểu diễn bằng **mili giây**. Lịch quét và thời điểm thực thi của broker khiến thao tác xóa không nhất thiết xảy ra đúng tại mili giây thứ 60.000 hoặc 120.000.
+This is a **config fragment** to embed in a compatible Artemis **broker.xml**, not a full broker file. Both **60000** and **120000** delay values are in **milliseconds**. Broker scan schedules and execution timing mean deletion does not necessarily occur at millisecond 60,000 or 120,000 sharp.
 
-**auto-delete-queues-message-count=0** dùng để yêu cầu queue phải đạt ngưỡng **không còn message** khi được xét thu hồi. Khi kiểm chứng, phải xem thêm các message đang **delivering/in-flight**, scheduled delivery và thông tin queue của phiên bản đang dùng. Đừng dựa vào một counter tổng quát nếu chưa hiểu broker có tính message đang giao trong counter đó hay không.
+**auto-delete-queues-message-count=0** requires the queue to reach **zero messages** before qualifying for deletion. When verifying, also check **delivering/in-flight** messages, scheduled deliveries, and queue metrics for your version. Do not rely on a single aggregate counter without knowing whether delivering messages are included.
 
-**default-address-routing-type / default-queue-routing-type=ANYCAST** hỗ trợ việc tạo tự động có định hướng khi thao tác không chỉ rõ routing type. Dù vậy, cách JMS Topic, AMQP hoặc Core client chỉ định destination vẫn ảnh hưởng routing; không dùng một namespace auto-create ANYCAST mặc định để phát sự kiện cần **MULTICAST** mà không cấu hình và thử riêng.
+**default-address-routing-type / default-queue-routing-type=ANYCAST** guides auto-creation when an operation omits routing type. Even so, how JMS Topic, AMQP, or Core clients specify destinations still affects routing; do not use an ANYCAST-default auto-create namespace to broadcast events needing **MULTICAST** without separate config and testing.
 
-### 3.2. Khai báo trước queue production
+### 3.2. Pre-declaring production queues
 
-Tương ứng với **payments.#**, khai báo đích vật lý:
+Matching **payments.#**, declare the physical destination:
 
 ~~~xml
 <addresses>
@@ -140,28 +140,28 @@ Tương ứng với **payments.#**, khai báo đích vật lý:
 </addresses>
 ~~~
 
-Đến đây có **hai điều kiện độc lập**:
+Now there are **two independent conditions**:
 
-1. Chính sách không cho ứng dụng tự tạo/xóa các đích payments.
-2. Queue và address **payments.charge.commands.v1** đã được quản trị viên/provisioner khai báo.
+1. Policy forbids applications from auto-creating/auto-deleting payments destinations.
+2. Address and queue **payments.charge.commands.v1** have been declared by an admin/provisioner.
 
-Nếu thiếu điều kiện 2, chỉ tắt auto-create không tạo ra một queue có thể dùng được. Nếu thiếu điều kiện 1, một producer gõ sai thành **payments.charges.commands.v1** có thể khiến broker tạo một đích mới, tùy quyền người dùng và protocol.
+Without condition 2, simply disabling auto-create does not produce a usable queue. Without condition 1, a producer typo like **payments.charges.commands.v1** can cause the broker to create a new destination, depending on user permissions and protocol.
 
-### 3.3. Bảo mật vẫn là lớp kiểm soát riêng
+### 3.3. Security remains a separate control layer
 
-Các cờ auto-create/auto-delete **không thay thế ACL**. Một ứng dụng gửi được vào namespace không có nghĩa nó nên có toàn quyền tạo hay xóa queue.
+Auto-create/auto-delete flags **do not replace ACLs**. An application allowed to send to a namespace should not automatically have full permission to create or delete queues.
 
-Khi thiết kế quyền Artemis, kiểm tra nhóm permission thích hợp với bản đang dùng, chẳng hạn:
+When designing Artemis permissions, check the appropriate permission set for your version, such as:
 
-- **send**, **consume** cho producer/consumer;
-- **createAddress** và quyền tạo queue như **createDurableQueue**, **createNonDurableQueue** khi cho phép tự tạo/đăng ký;
-- các quyền **deleteDurableQueue**, **deleteNonDurableQueue**, **deleteAddress**, **manage** dành cho tác vụ cần chúng, giới hạn theo vai trò.
+- **send**, **consume** for producers/consumers;
+- **createAddress** and queue creation rights like **createDurableQueue**, **createNonDurableQueue** where dynamic creation/subscription is allowed;
+- **deleteDurableQueue**, **deleteNonDurableQueue**, **deleteAddress**, **manage** restricted to roles that genuinely require them.
 
-Không cấp quyền manage cho producer chỉ để “khắc phục lỗi queue không tồn tại”. Với namespace động, nên tách tài khoản sandbox có quota và giới hạn tài nguyên; với production, dùng provisioning account độc lập với tài khoản ứng dụng runtime.
+Never grant `manage` permission to a producer just to "fix a queue-not-found error". For dynamic namespaces, isolate a sandbox account with quotas and resource limits; for production, separate provisioning accounts from runtime application accounts.
 
-## 4. Chính xác lúc nào tài nguyên tự xuất hiện?
+## 4. When exactly do resources auto-appear?
 
-Khả năng tạo tự động không nhất thiết được kích hoạt khi code Java gọi phương thức tạo đối tượng Destination.
+Auto-creation is not necessarily triggered when Java code calls a method creating a Destination object.
 
 ~~~mermaid
 sequenceDiagram
@@ -170,133 +170,133 @@ sequenceDiagram
     participant A as Address Registry
     participant Q as Queue Registry
     P->>P: createQueue("lab.auto.demo.commands.v1")
-    Note over P: Tạo handle Destination phía client
+    Note over P: Creates client-side Destination handle
     P->>B: send(message)
-    B->>B: Kiểm tra protocol, quyền, policy, routing
-    alt Được tạo tự động theo cấu hình
-        B->>A: Tạo address nếu chưa tồn tại
-        B->>Q: Tạo/bind queue nếu cần và được phép
+    B->>B: Checks protocol, permissions, policy, routing
+    alt Allowed to auto-create per config
+        B->>A: Create address if missing
+        B->>Q: Create/bind queue if needed and permitted
         B->>Q: Enqueue message
-        B-->>P: Kết quả send/commit
-    else Không thỏa policy hoặc quyền
-        B-->>P: Lỗi hoặc kết quả đặc thù của thao tác/protocol
+        B-->>P: send/commit result
+    else Blocked by policy or permissions
+        B-->>P: Error or protocol/operation-specific outcome
     end
 ~~~
 
-**Thời điểm tạo thực sự** phụ thuộc đường đi: producer send, consumer attach, JMS durable subscription, Core API/AMQP hoặc management operation. Sơ đồ minh họa tuyến gửi JMS Queue thường gặp, không quy định mọi implementation thực hiện đúng từng lời gọi như một transaction riêng.
+**Exact creation time** depends on the path: producer send, consumer attach, JMS durable subscription, Core API/AMQP, or management operations. The diagram illustrates a common JMS Queue send path, without dictating that every implementation executes each step as a separate transaction.
 
-### 4.1. Tình huống A: address và queue đều chưa có
+### 4.1. Scenario A: neither address nor queue exists yet
 
-Trong namespace **lab.auto.#**:
+Inside namespace **lab.auto.#**:
 
-1. Ứng dụng gửi persistent message đến **lab.auto.demo.commands.v1**.
-2. Nếu client, routing và ACL cho phép, broker có thể tạo address ANYCAST và queue tương ứng.
-3. Message vào queue; nếu chưa có consumer, message vẫn đang chờ.
-4. Đọc console quản trị để xác nhận **tên address, tên queue, routing type, durability và trạng thái auto-created**.
+1. The application sends a persistent message to **lab.auto.demo.commands.v1**.
+2. If client, routing, and ACLs allow, the broker can create an ANYCAST address and matching queue.
+3. The message enters the queue; with no consumer yet, it waits there.
+4. Check the management console to confirm **address name, queue name, routing type, durability, and auto-created flag**.
 
-Điểm dễ nhầm: **send thành công** không chứng minh consumer đã tồn tại. Cần kiểm tra queue binding và số message thực tế.
+Common misconception: **send succeeding** does not prove a consumer exists. Verify queue bindings and actual message counts.
 
-### 4.2. Tình huống B: address có sẵn nhưng thiếu queue
+### 4.2. Scenario B: address exists, queue is missing
 
-Nếu **auto-create-addresses=false**, **auto-create-queues=true** và address đã tồn tại, một thao tác có khả năng kích hoạt tạo queue vẫn có thể tạo queue cần thiết theo policy. Nếu address chưa tồn tại thì không có cơ sở để giả định thao tác tự hoàn thành.
+If **auto-create-addresses=false**, **auto-create-queues=true**, and the address already exists, an operation capable of triggering queue creation can still create the needed queue per policy. If the address does not exist, there is no basis to assume the operation succeeds automatically.
 
-Đây là lý do phải quan sát **độc lập** cả address và queue, thay vì chỉ nhìn danh sách destination JMS trên dashboard.
+This is why you must inspect **both address and queue independently**, instead of only checking a JMS destination list on a dashboard.
 
-### 4.3. Tình huống C: tên đúng nhưng routing type sai
+### 4.3. Scenario C: right name, wrong routing type
 
-Một address được tạo như **ANYCAST** không tự biến thành publish/subscribe theo kiểu **MULTICAST** chỉ vì ứng dụng xem tên đó là “events”. Nếu producer và consumer dùng protocol hoặc routing hint khác nhau, message có thể đi vào queue ngoài dự kiến hoặc không đến consumer.
+An address created as **ANYCAST** does not automatically turn into publish/subscribe **MULTICAST** just because the application calls it "events". If producers and consumers use different protocols or routing hints, messages can land in an unintended queue or miss consumers.
 
-Quy tắc kiểm soát:
+Control rules:
 
-- Dành namespace và policy riêng cho command queue và event topic.
-- Với message quan trọng, **pre-provision routing type** và subscription queue rõ ràng.
-- Thử cả đường producer và consumer, đọc queue binding sau khi gửi.
-- Không mặc định tên có hậu tố **events** tự khiến Artemis chọn MULTICAST.
+- Dedicate separate namespaces and policies for command queues and event topics.
+- For important messages, **pre-provision routing types** and subscription queues explicitly.
+- Test both producer and consumer paths, inspecting queue bindings after sending.
+- Do not assume an **events** suffix automatically causes Artemis to choose MULTICAST.
 
-## 5. Chính xác lúc nào một queue được tự xóa?
+## 5. When exactly is a queue auto-deleted?
 
-**Tự tạo** và **tự xóa** là hai quyết định tách biệt. Một queue được tạo tự động có thể tồn tại lâu nếu còn consumer hoặc message; một queue được khai báo thủ công có thể không thuộc phạm vi tự xóa dù các cờ trong address-settings đang bật.
+**Auto-create** and **auto-delete** are two separate decisions. An auto-created queue can persist indefinitely while consumers or messages remain; a manually declared queue may be exempt from auto-deletion even when flags in address-settings are enabled.
 
-Có thể hình dung quá trình kiểm tra như sau:
+You can picture the evaluation flow as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Queue tồn tại"] --> B{"Queue thuộc diện được auto-delete?"}
-    B -->|Không| K["Giữ queue"]
-    B -->|Có| C{"Còn consumer / chưa thỏa điều kiện?"}
-    C -->|Có| K
-    C -->|Không| D{"Message count đáp ứng ngưỡng?"}
-    D -->|Không| K
-    D -->|Có| E["Chờ delay / vòng quét của broker"]
-    E --> F{"Kiểm tra lại điều kiện"}
-    F -->|Không còn thỏa| K
-    F -->|Vẫn thỏa| G["Auto-delete queue"]
-    G --> H{"Address thuộc diện auto-delete và không còn queue?"}
-    H -->|Không| I["Giữ address"]
-    H -->|Có| J["Chờ address delay rồi xét thu hồi"]
+    A["Queue exists"] --> B{"Is queue eligible for auto-delete?"}
+    B -->|No| K["Keep queue"]
+    B -->|Yes| C{"Any consumers / conditions unmet?"}
+    C -->|Yes| K
+    C -->|No| D{"Message count meets threshold?"}
+    D -->|No| K
+    D -->|Yes| E["Wait delay / broker scan cycle"]
+    E --> F{"Re-check conditions"}
+    F -->|No longer met| K
+    F -->|Still met| G["Auto-delete queue"]
+    G --> H{"Address eligible for auto-delete and zero queues left?"}
+    H -->|No| I["Keep address"]
+    H -->|Yes| J["Wait address delay then evaluate deletion"]
 ~~~
 
-Sơ đồ là mô hình giải thích điều kiện, **không phải mô tả thuật toán nội bộ đầy đủ**. Những điều kiện cụ thể còn phụ thuộc đặc tính queue, phương thức tạo queue và phiên bản broker.
+This diagram models condition logic, **not a complete internal algorithm**. Exact conditions also depend on queue attributes, how the queue was created, and broker version.
 
-### 5.1. Queue có message nhưng không có consumer
+### 5.1. Queue has messages but zero consumers
 
-Ví dụ queue **lab.auto.demo.commands.v1** đang chứa 40 message; tất cả consumer tắt. Với chính sách **auto-delete-queues-message-count=0**, queue **chưa đủ điều kiện thu hồi vì còn backlog**.
+Suppose queue **lab.auto.demo.commands.v1** holds 40 messages; all consumers shut down. With policy **auto-delete-queues-message-count=0**, the queue **is not eligible for deletion because backlog remains**.
 
-Đây là một kiểm tra quan trọng khi consumer phải offline vài phút. Cờ auto-delete bật không đồng nghĩa queue bị xóa ngay khi một worker bị restart.
+This is an essential check when consumers go offline for a few minutes. Having auto-delete enabled does not mean a queue gets wiped immediately when a worker restarts.
 
-### 5.2. Queue không có message nhưng còn consumer
+### 5.2. Queue has zero messages but still has consumers
 
-Một consumer vẫn gắn với queue, dù không xử lý message. Queue thường chưa đủ điều kiện auto-delete nếu điều kiện thu hồi yêu cầu không còn consumer. Đừng lẫn **queue trống** với **queue không còn người đăng ký**.
+A consumer remains attached to the queue, even if idle. The queue normally does not qualify for auto-delete when deletion requires zero consumers. Do not confuse an **empty queue** with a **queue with no subscribers**.
 
-### 5.3. Queue vừa hết message và consumer vừa đóng
+### 5.3. Queue just emptied and consumer just closed
 
-Khi message count đạt ngưỡng và consumer count về 0, broker có thể bắt đầu xét/đợi khoảng **auto-delete-queues-delay**. Nếu worker mới kết nối lại, hoặc message mới xuất hiện trước lúc dọn, điều kiện có thể thay đổi và queue tiếp tục tồn tại.
+Once message count hits the threshold and consumer count reaches 0, the broker may begin evaluating/waiting for **auto-delete-queues-delay**. If a new worker reconnects, or a new message arrives before cleanup runs, conditions change and the queue remains.
 
-Thực tế phải kiểm chứng bằng management view: số consumer, message count, trạng thái auto-created, thời điểm tạo và queue binding. Không dùng một lệnh gửi/nhận chạy quá nhanh làm bằng chứng rằng auto-delete “không hoạt động”.
+Verify using the management view: consumer count, message count, auto-created status, creation timestamp, and queue binding. Do not run a quick send/receive test and conclude auto-delete "doesn't work".
 
-### 5.4. Queue được tạo thủ công hoặc thuộc JMS durable subscription
+### 5.4. Manually created queues or JMS durable subscriptions
 
-Phải phân biệt ít nhất các trường hợp sau:
+Distinguish at least these cases:
 
-| Nguồn gốc | Diễn giải vòng đời |
+| Origin | Lifecycle interpretation |
 |---|---|
-| **Queue tự tạo** do auto-create | Thường là đối tượng được policy auto-delete xét thu hồi khi đủ điều kiện |
-| **Queue khai báo tĩnh trong broker.xml** | Có chủ đích vận hành lâu dài; không mặc nhiên bị xóa chỉ vì tắt consumer |
-| **Queue tạo bằng công cụ quản trị / Core API** | Có thể chịu cờ hoặc thuộc tính auto-delete riêng; cần kiểm tra **auto-delete-created-queues** và metadata của queue |
-| **JMS non-durable topic subscription** | Đích nhận gắn với vòng đời subscription/consumer; broker có thể dọn theo cơ chế của subscription |
-| **JMS durable topic subscription** | Phải tồn tại qua thời gian subscriber offline theo hợp đồng; không được suy luận sẽ bị xóa như non-durable subscription |
+| **Auto-created queue** via auto-create | Normally targeted by auto-delete policy when conditions are met |
+| **Queue statically declared in broker.xml** | Intended for long-lived operations; not automatically deleted merely when consumers stop |
+| **Queue created via admin tool / Core API** | May carry specific auto-delete flags or attributes; check **auto-delete-created-queues** and queue metadata |
+| **JMS non-durable topic subscription** | Receiving destination tied to subscription/consumer lifecycle; broker may clean it up per subscription rules |
+| **JMS durable topic subscription** | Must persist across subscriber offline periods per contract; do not assume it gets deleted like a non-durable subscription |
 
-Với **durable subscription**, thao tác **unsubscribe** của JMS khác hoàn toàn với **close consumer**. Closing chỉ ngừng nhận; unsubscribe hủy danh tính subscription khi đủ điều kiện, có thể làm mất backlog của subscriber. Không dùng auto-delete để thay thế quy trình quản lý và thu hồi subscription bền vững.
+For **durable subscriptions**, JMS **unsubscribe** differs completely from **closing a consumer**. Closing only stops receiving; unsubscribe cancels the subscription identity when eligible, which can discard the subscriber's backlog. Do not use auto-delete as a substitute for deliberate durable subscription lifecycle management.
 
-### 5.5. Address có thể ở lại sau khi queue bị xóa
+### 5.5. Addresses can remain after a queue is deleted
 
-**auto-delete-addresses** thường xét những address thuộc diện tạo động khi **không còn queue** phụ thuộc, sau delay được cấu hình. Address có queue tĩnh hoặc subscription khác **không trống** chỉ vì một queue vừa bị xóa.
+**auto-delete-addresses** normally evaluates dynamically created addresses once **no dependent queues** remain, after the configured delay. An address with static queues or other subscriptions **is not empty** just because one queue was deleted.
 
-Khi điều tra “queue mất nhưng address vẫn còn”, hãy kiểm tra:
+When investigating "queue vanished yet address remained", check:
 
-- Address được tạo bằng auto-create hay provision thủ công?
-- Còn queue nào khác gắn với address?
-- Delay auto-delete-addresses đã tới hạn chưa?
-- Có thao tác producer/consumer nào khiến address/queue được tạo lại?
-- Có subscription động hoặc cơ chế protocol/cluster nào đang giữ binding?
+- Was the address auto-created or manually provisioned?
+- Are other queues still bound to the address?
+- Has `auto-delete-addresses-delay` elapsed?
+- Did any producer/consumer operation recreate the address/queue?
+- Is a dynamic subscription or protocol/cluster mechanism holding a binding?
 
-Đừng cưỡng bức xóa address để “dọn cho sạch” nếu còn subscription hoặc queue đang dùng.
+Do not force-delete an address to "tidy up" while active subscriptions or queues still use it.
 
-## 6. Bài lab Artemis: tạo động, nhận xong rồi tự thu hồi
+## 6. Artemis lab: auto-create, consume, then auto-reclaim
 
-### 6.1. Chuẩn bị
+### 6.1. Preparation
 
-Dùng **một Artemis broker dành riêng cho thử nghiệm** với cấu hình **lab.auto.#** ở mục 3 và persistence hoạt động. Chuẩn bị:
+Use **an Artemis broker dedicated to testing** with the **lab.auto.#** configuration from Section 3 and persistence active. Prepare:
 
-- JDK/Maven phù hợp với phiên bản **Artemis JMS client**.
-- Thư viện client **org.apache.activemq:artemis-jms-client** dùng API **javax.jms** tương thích với mã mẫu. Nếu dự án dùng Jakarta Messaging, chọn client Jakarta tương ứng và đổi toàn bộ import thành **jakarta.jms**.
-- Tài khoản lab được phép connect/send/consume và tạo đích trong **lab.auto.#**; không sử dụng tài khoản quản trị production.
-- Biến môi trường **MQ_URL**, **MQ_USER**, **MQ_PASSWORD**; ví dụ URL **tcp://localhost:61616** chỉ đúng khi broker đã mở acceptor tương ứng.
-- Console quản trị hoặc management API để tra cứu **addresses, queues, consumerCount, messageCount, routingType và autoCreated** nếu phiên bản cung cấp trường này.
+- JDK/Maven matching your **Artemis JMS client** version.
+- Client library **org.apache.activemq:artemis-jms-client** using the **javax.jms** API matching the sample code. If your project uses Jakarta Messaging, select the corresponding Jakarta client and change all imports to **jakarta.jms**.
+- A lab account permitted to connect/send/consume and create destinations under **lab.auto.#**; do not use production admin credentials.
+- Environment variables **MQ_URL**, **MQ_USER**, **MQ_PASSWORD**; URL **tcp://localhost:61616** only applies if the broker has that acceptor open.
+- Management console or management API to inspect **addresses, queues, consumerCount, messageCount, routingType, and autoCreated** if exposed by your version.
 
-**Không** tự động tạo thử namespace payments hoặc xóa bất kỳ queue ngoài sandbox.
+**Do not** test auto-creation in the payments namespace or delete any queue outside the sandbox.
 
-### 6.2. Mã Java producer/consumer dùng một queue định danh ổn định
+### 6.2. Java producer/consumer using a stable destination identifier
 
 ~~~java
 import java.util.UUID;
@@ -325,8 +325,8 @@ public final class AutoDestinationLab {
         try (JMSContext context = factory.createContext(
                  user, password, JMSContext.SESSION_TRANSACTED)) {
 
-            // Đây là một handle JMS; bản thân lời gọi không phải
-            // lệnh quản trị tạo queue vật lý trên server.
+            // This is a JMS handle; the call itself is not
+            // an admin command creating a physical server queue.
             Queue queue = context.createQueue(DEST);
 
             if ("send".equals(args[0])) {
@@ -351,8 +351,8 @@ public final class AutoDestinationLab {
 
                     System.out.println("RECEIVED: "
                         + msg.getStringProperty("eventId"));
-                    // Lab: giả lập xử lý thành công.
-                    // Thực tế phải commit nghiệp vụ idempotent trước JMS ack.
+                    // Lab: simulate successful processing.
+                    // In real apps, commit idempotent business work before JMS ack.
                     context.commit();
                     System.out.println("RECEIVE COMMITTED");
                 }
@@ -372,219 +372,219 @@ public final class AutoDestinationLab {
 }
 ~~~
 
-**Tương thích Java:** phương thức **String.isBlank()** yêu cầu Java 11 trở lên. Nếu chạy JDK 8 theo yêu cầu client cũ, thay bằng **value.trim().isEmpty()**. Một số bản client Artemis mới dùng Jakarta Messaging thay vì javax; chọn dependency phù hợp, không trộn namespace.
+**Java compatibility:** **String.isBlank()** requires Java 11 or later. If running JDK 8 for legacy clients, replace with **value.trim().isEmpty()**. Newer Artemis clients use Jakarta Messaging instead of javax; choose the matching dependency and never mix namespaces.
 
-Chương trình **không triển khai thao tác xóa**; quá trình xóa phải do broker thực hiện theo policy, có quan sát bằng công cụ quản trị.
+The program **implements no delete calls**; deletion must be performed by the broker per policy while observed via management tools.
 
-### 6.3. Kịch bản kiểm chứng từng bước
+### 6.3. Step-by-step verification scenario
 
-**Bước 1 — Trạng thái trước gửi.** Dùng console/management view kiểm tra chưa có address và queue **lab.auto.demo.commands.v1**. Nếu chúng đã tồn tại từ lần lab trước, hãy dùng một namespace thử riêng đã được phép hoặc thực hiện quy trình dọn trong sandbox; không kết luận “auto-create” từ tài nguyên đã tồn tại.
+**Step 1 — State before sending.** Use the console/management view to verify neither address nor queue **lab.auto.demo.commands.v1** exists yet. If they remain from a previous run, use an authorized fresh test namespace or perform sandbox cleanup; never claim "auto-create" for pre-existing resources.
 
-**Bước 2 — Gửi một message.** Chạy chương trình với argument **send**. Kiểm tra đã xuất hiện address và queue, cùng routing ANYCAST. Quan sát message count tăng khi không có consumer. Nếu client báo lỗi, kiểm tra **ACL, protocol, hiệu lực của match, auto-create flags và routing**.
+**Step 2 — Send one message.** Run the program with argument **send**. Verify the address and queue appear with ANYCAST routing. Observe message count increase with zero consumers. If the client errors, check **ACLs, protocol, effective match, auto-create flags, and routing**.
 
-**Bước 3 — Ngắt hết consumer, giữ backlog.** Chưa chạy **consume**. Đợi dài hơn thời gian **auto-delete-queues-delay** được cấu hình, rồi đọc lại trạng thái. Với message count lớn hơn ngưỡng 0, queue vẫn phải được giữ theo điều kiện policy của bài lab. Đây là kiểm tra cho tình huống consumer offline.
+**Step 3 — Keep consumers off, retain backlog.** Do not run **consume** yet. Wait longer than the configured **auto-delete-queues-delay**, then inspect state again. With message count above threshold 0, the queue must remain preserved per lab policy. This verifies the offline-consumer case.
 
-**Bước 4 — Nhận và commit.** Chạy **consume** một lần. Xác minh message được nhận và transaction JMS commit. Sau khi chương trình thoát, consumer count phải về 0; message count và các message đang giao cần đạt điều kiện phù hợp.
+**Step 4 — Receive and commit.** Run **consume** once. Verify the message is received and the JMS transaction commits. After the process exits, consumer count must return to 0; message count and delivering count must meet expected conditions.
 
-**Bước 5 — Quan sát dọn queue.** Đọc trạng thái định kỳ sau khoảng delay đã đặt. Khi broker đã xét đủ điều kiện, queue auto-created có thể bị xóa. Chỉ sau khi queue cuối cùng trên address biến mất, address auto-created mới có thể được xét xóa sau **auto-delete-addresses-delay**.
+**Step 5 — Observe queue cleanup.** Poll state periodically after the configured delay. Once the broker evaluates eligibility, the auto-created queue can be deleted. Only after the last queue on the address disappears can the auto-created address be evaluated for deletion after **auto-delete-addresses-delay**.
 
-**Bước 6 — Gửi trở lại.** Chạy **send** lần nữa sau khi đã xác nhận queue/address cũ biến mất. Nếu auto-create vẫn được phép và không có drift chính sách, broker sẽ tạo tài nguyên trở lại theo nhu cầu. Kiểm tra đây là lần tạo mới chứ không phải message được “khôi phục” từ queue cũ.
+**Step 6 — Send again.** Run **send** again after confirming the old queue/address vanished. Provided auto-create remains enabled with no policy drift, the broker recreates resources on demand. Verify this is a fresh creation rather than a message "restored" from the old queue.
 
-### 6.4. Bảng kết quả mong đợi
+### 6.4. Expected results table
 
-| Thời điểm | Queue | Message chờ | Consumer | Giải thích |
+| Time | Queue | Pending messages | Consumers | Explanation |
 |---|---|---|---|---|
-| Trước lab | Chưa có | Không | Không | Chưa từng có thao tác kích hoạt tạo |
-| Sau **send** | Có | 1 | 0 | Tài nguyên có thể được auto-create, message được enqueue |
-| Đợi khi chưa nhận | Có | 1 | 0 | Chưa đạt ngưỡng messageCount=0 |
-| Sau **consume + commit** | Có trước khi dọn | 0 | 0 | Bắt đầu đủ điều kiện xét xóa |
-| Sau delay và lần quét đủ điều kiện | Có thể không còn | 0 | 0 | Tùy lịch quét/phiên bản và nguồn gốc queue |
-| Sau address delay, nếu không còn queue | Có thể không còn address | — | — | Chỉ xóa address thuộc diện auto-delete |
+| Before lab | Absent | None | None | No creation-triggering operation occurred yet |
+| After **send** | Present | 1 | 0 | Resources can be auto-created, message enqueued |
+| Waiting before receive | Present | 1 | 0 | Threshold messageCount=0 not met |
+| After **consume + commit** | Present before cleanup | 0 | 0 | Now eligible for deletion evaluation |
+| After delay and eligible scan | May be gone | 0 | 0 | Depends on scan schedule, version, and queue origin |
+| After address delay, if no queues remain | Address may be gone | — | — | Only deletes addresses eligible for auto-delete |
 
-Nếu queue không bị xóa, **đó là một dữ kiện cần điều tra**, không phải lý do lập tức tăng quyền xóa thủ công. Hãy kiểm tra autoCreated, số message, consumer count, config hiệu lực, thời gian delay và phiên bản Artemis.
+If the queue is not deleted, **that is data to investigate**, not a reason to immediately escalate manual delete permissions. Check autoCreated, message count, consumer count, effective config, delay duration, and Artemis version.
 
-## 7. Lab đối chứng: tắt auto-create với destination production
+## 7. Control lab: disabling auto-create for production destinations
 
-Để chứng minh sự khác nhau giữa **handle JMS** và **tài nguyên broker**, hãy chạy một bài đối chứng trong môi trường test với namespace **payments.#**.
+To prove the difference between a **JMS handle** and a **broker resource**, run a control experiment in a test environment using namespace **payments.#**.
 
-1. Provision sẵn **payments.charge.commands.v1** bằng cấu hình ở mục 3.2.
-2. Dùng chương trình Java tương tự nhưng tham chiếu đúng tên đó: send/consume hoạt động khi ACL được cấp phù hợp.
-3. Trong sandbox, đổi tên thành **payments.charges.commands.v1**, một destination chưa được provision.
-4. Thử send, ghi lại lỗi/behavior của client và broker. **Không mặc định tất cả phiên bản đều trả cùng loại exception hoặc cùng thời điểm trả lỗi**.
-5. Kiểm tra management view: không được xuất hiện address/queue mới chỉ vì typo nếu chính sách và quyền đã khóa đúng.
-6. Bật lại tên hợp lệ, xác nhận luồng hoạt động, rồi hoàn nguyên mọi thay đổi test.
+1. Pre-provision **payments.charge.commands.v1** using the config from Section 3.2.
+2. Run the same Java program targeting that exact name: send/consume work when ACLs are properly granted.
+3. In the sandbox, change the name to **payments.charges.commands.v1**, an unprovisioned destination.
+4. Try sending and record the client/broker error or behavior. **Do not assume every version returns the exact same exception class or fails at the same moment**.
+5. Check the management view: no new address/queue should appear from the typo when policy and permissions are properly locked down.
+6. Switch back to the valid name, confirm normal flow works, and revert all test changes.
 
-Nếu test số 4 vẫn làm broker tạo tài nguyên mới, điều tra **address-setting nào thực sự match**, có policy wildcard chồng lấn không, và credential có cho phép thao tác tạo qua đường quản trị/protocol hay không.
+If test #4 still creates a new resource, investigate **which address-setting actually matched**, whether overlapping wildcard policies exist, and whether the credentials permit creation through management/protocol paths.
 
-### 7.1. Thử thêm hai trạng thái “nửa tự động”
+### 7.1. Testing two "half-automatic" states
 
-Tạo hai cấu hình test tách biệt, không áp dụng chồng lên production:
+Create two isolated test configs without overlapping production:
 
-- **Address được provision, queue chưa có**, bật **auto-create-queues**, tắt **auto-create-addresses**: xem thao tác JMS Queue hoặc Core consumer có tạo queue trên address cũ hay không.
-- **Address chưa có**, bật **auto-create-addresses**, tắt **auto-create-queues**: kiểm tra liệu address xuất hiện nhưng chưa có queue/binding để message tồn tại được hay không.
+- **Address provisioned, queue missing**, **auto-create-queues** on, **auto-create-addresses** off: observe whether JMS Queue or Core consumer operations create the queue on the existing address.
+- **Address missing**, **auto-create-addresses** on, **auto-create-queues** off: check whether the address appears without a bound queue for messages to persist in.
 
-Ghi lại **loại client, protocol, routing type, username, thao tác kích hoạt và kết quả thực**, vì một kết quả quan sát không đại diện mọi đường đi của broker.
+Record **client type, protocol, routing type, username, triggering operation, and actual outcome**, because one observation does not generalize across all broker paths.
 
-## 8. JMS Topic và durable subscription: chỗ dễ cấu hình sai nhất
+## 8. JMS Topics and durable subscriptions: the easiest place to misconfigure
 
-Auto-create và auto-delete nguy hiểm nhất khi kết hợp với **MULTICAST** và subscription động. Với topic, address phát sự kiện có thể tồn tại trước, còn **subscription queue** chỉ xuất hiện khi subscriber đăng ký.
+Auto-create and auto-delete are riskiest when combined with **MULTICAST** and dynamic subscriptions. With a topic, the event-publishing address may pre-exist, while **subscription queues** appear only when subscribers register.
 
 ~~~text
 Address: orders.lifecycle.events.v1     MULTICAST
-  ├── Queue của subscription inventory (durable)
-  ├── Queue của subscription notification (durable)
-  └── Queue tạm của subscriber báo cáo (non-durable)
+  ├── Inventory subscription queue (durable)
+  ├── Notification subscription queue (durable)
+  └── Reporting subscriber temporary queue (non-durable)
 ~~~
 
-### 8.1. Một consumer tắt không đồng nghĩa phải xóa subscription queue
+### 8.1. Closing a consumer does not mean deleting a subscription queue
 
-- **Non-durable subscriber** thường gắn với vòng đời consumer/connection; broker có thể thu hồi queue nhận của nó sau khi không còn sử dụng theo quy tắc provider.
-- **Durable subscriber** được tạo để giữ message khi consumer offline; việc đóng kết nối **không phải thao tác unsubscribe**.
-- **Shared durable subscription** cho nhiều consumer chia sẻ một subscription nếu JMS version/provider hỗ trợ; không suy ra rằng mỗi instance tạo một subscription bền vững mới.
-- Nếu tắt auto-create-queues cho topic address, việc một client muốn **tạo durable subscription mới** có thể bị ảnh hưởng. Cần provision hoặc cấp quyền tạo queue subscription đúng cách theo sản phẩm, API và version.
+- **Non-durable subscribers** typically tie to the consumer/connection lifecycle; the broker can reclaim their queue once unused per provider rules.
+- **Durable subscribers** exist specifically to retain messages while consumers are offline; closing a connection **is not an unsubscribe operation**.
+- **Shared durable subscriptions** let multiple consumers share one subscription when supported by the JMS version/provider; do not assume every instance creates a brand-new durable subscription.
+- Disabling auto-create-queues on a topic address can impact clients attempting to **create new durable subscriptions**. Pre-provision or grant subscription-queue creation rights appropriately for your product, API, and version.
 
-### 8.2. Thực hành nhận biết hai vòng đời
+### 8.2. Exercise to recognize both lifecycles
 
-1. Provision address MULTICAST **lab.events.v1** và cấu hình policy sandbox theo mục tiêu lab.
-2. Tạo một **non-durable** subscriber, publish message và đóng subscriber.
-3. Quan sát queue subscription được tạo/xóa theo cơ chế client và broker.
-4. Tạo một **durable** subscriber với **clientID** và **subscription name** ổn định; nhận một message, ngắt kết nối.
-5. Publish thêm message khi subscriber offline; kiểm tra backlog của durable subscription.
-6. Kết nối lại bằng **cùng danh tính** và đọc backlog.
-7. Chỉ dùng **unsubscribe** sau khi đã xác nhận không còn dữ liệu cần giữ trong môi trường lab.
+1. Provision MULTICAST address **lab.events.v1** and configure sandbox policies per lab goals.
+2. Create a **non-durable** subscriber, publish a message, and close the subscriber.
+3. Observe how the subscription queue is created and removed per client/broker mechanics.
+4. Create a **durable** subscriber with a stable **clientID** and **subscription name**; receive one message, then disconnect.
+5. Publish more messages while the subscriber is offline; inspect the durable subscription's backlog.
+6. Reconnect with **the same identity** and drain the backlog.
+7. Call **unsubscribe** only after confirming no data needs to be kept in the lab environment.
 
-**Tiêu chí đạt:** giải thích được vì sao policy auto-delete dành cho queue động không được dùng làm bằng chứng rằng durable subscription không còn tồn tại, cũng như vì sao đổi subscription name theo pod có thể tạo backlog bị bỏ quên.
+**Success criteria:** explain why an auto-delete policy for dynamic queues cannot be used as proof that a durable subscription no longer exists, and why changing subscription names per pod creates orphaned backlogs.
 
-## 9. Giải thích ba sự cố thường gặp
+## 9. Explaining three common incidents
 
-### 9.1. Queue tự tạo tràn lan vì tên sai
+### 9.1. Proliferating auto-created queues due to typos
 
-**Triệu chứng:** trên broker có **lab.auto.order.command.v1**, **lab.auto.orders.command.v1**, **lab.auto.order.commands.v1** dù ứng dụng chỉ có một luồng nghiệp vụ.
+**Symptom:** the broker shows **lab.auto.order.command.v1**, **lab.auto.orders.command.v1**, and **lab.auto.order.commands.v1** even though the application only has one business stream.
 
-**Nguyên nhân có thể:** auto-create được bật trong namespace rộng; producer có quyền tạo đích; tên destination là chuỗi tự do trong code/config; ứng dụng không kiểm tra catalog.
+**Likely causes:** auto-create enabled on a broad namespace; producers hold destination-creation permissions; destination names are free-form strings in code/config; app lacks catalog validation.
 
-**Cách xử lý:**
+**Remediation:**
 
-1. Tìm producer hoặc consumer nào tham chiếu từng tên, dừng việc tạo thêm lỗi.
-2. Xác định queue nào đang có backlog, message in-flight hoặc DLQ liên quan; tuyệt đối không xóa tất cả chỉ vì tên “lạ”.
-3. Chuẩn hóa tên bằng catalog/constant và validation trong CI.
-4. Với production, pre-provision và hạn chế auto-create; với sandbox, giới hạn namespace, quota và auto-delete đủ chặt.
-5. Dọn queue rác **sau khi** có quyết định xử lý mọi message tồn đọng.
+1. Trace which producer or consumer references each name and stop further invalid creations.
+2. Identify which queues hold backlog, in-flight messages, or related DLQs; never delete all queues merely because names look "strange".
+3. Standardize names via a shared catalog/constants and CI validation.
+4. In production, pre-provision and restrict auto-create; in sandbox, tightly scope namespaces, quotas, and auto-delete.
+5. Clean up stray queues **only after** deciding how to handle all remaining messages.
 
-### 9.2. Queue “không chịu tự xóa”
+### 9.2. Queue "refuses to auto-delete"
 
-**Triệu chứng:** đã đặt **auto-delete-queues=true**, consumer rời đi từ lâu, nhưng queue vẫn hiện.
+**Symptom:** **auto-delete-queues=true** is set and consumers left long ago, yet the queue still shows up.
 
-**Lộ trình kiểm tra:**
+**Diagnostic flow:**
 
 ~~~text
-Queue có đúng namespace / address-setting match không?
+Does the queue match the intended namespace / address-setting?
     ↓
-Có được đánh dấu auto-created hoặc thuộc diện auto-delete không?
+Is it marked auto-created or eligible for auto-delete?
     ↓
-Consumer count có thực sự bằng 0 không?
+Is consumer count truly 0?
     ↓
-Message count có đáp ứng auto-delete-queues-message-count không?
+Does message count satisfy auto-delete-queues-message-count?
     ↓
-Còn delivering / scheduled / redelivery hoặc subscription đặc biệt không?
+Are there delivering / scheduled / redelivery messages or special subscriptions?
     ↓
-Đã qua auto-delete-queues-delay và vòng quét chưa?
+Have auto-delete-queues-delay and the scan cycle elapsed?
     ↓
-Có client nào reconnect hoặc tự tạo lại queue không?
+Is any client reconnecting or auto-recreating the queue?
     ↓
-Nếu vẫn chưa rõ: kiểm tra broker log, management metadata và
-hành vi của đúng phiên bản Artemis.
+If still unclear: inspect broker logs, management metadata, and
+exact behavior of your Artemis version.
 ~~~
 
-Không nên khắc phục bằng cách đổi ngưỡng message count lên quá cao. Cho phép xóa queue còn backlog có thể phá hủy message nghiệp vụ; chỉ thực hiện trong một bài test cô lập có dữ liệu được phép bỏ.
+Do not "fix" this by raising the message count threshold high. Allowing queues with backlog to be deleted can destroy business messages; do that only in an isolated test with disposable data.
 
-### 9.3. Queue “bị mất” sau khi worker restart
+### 9.3. Queue "lost" after worker restart
 
-**Triệu chứng:** worker ngắt rồi chạy lại thì thấy queue không còn, hoặc producer phải đợi queue được tạo lại.
+**Symptom:** a worker stops and restarts only to find the queue gone, or the producer waits for queue recreation.
 
-Khả năng cần xác minh: queue thuộc diện auto-delete, đã hết message, consumer count về 0 và delay quá ngắn; hoặc queue bị quản trị viên xóa; hoặc app đang kết nối sang một broker/environment khác.
+Possibilities to verify: the queue was eligible for auto-delete, emptied out, hit zero consumers with too short a delay; or an admin deleted it; or the app connected to a different broker/environment.
 
-**Cải thiện:**
+**Improvements:**
 
-- Queue nghiệp vụ cần giữ bền vững: provision tĩnh, khóa auto-delete, cấu hình durable và storage.
-- Queue động phục vụ kết nối ngắn hạn: dùng delay hợp lý để tránh tạo/xóa liên tục khi rolling deploy.
-- Mọi loại queue: log tên đích, address, broker endpoint, queue ID khi có và nguyên nhân lifecycle.
-- Không xem **persistence** như cơ chế chống xóa queue theo policy: khi queue bị xóa hợp lệ, việc lưu bền vững của message trước đó không có nghĩa queue tự sống lại kèm backlog.
+- Critical business queues: statically provision, lock down auto-delete, configure durable and storage.
+- Short-lived dynamic queues: use a reasonable delay to avoid constant create/delete churn during rolling deployments.
+- All queues: log destination name, address, broker endpoint, queue ID where available, and lifecycle reason.
+- Do not treat **persistence** as protection against policy-based deletion: when a queue is validly deleted, messages having been persistent does not make the queue resurrect with its backlog.
 
-## 10. Quan sát và giới hạn tài nguyên đối với auto-create
+## 10. Observability and resource limits for auto-create
 
-Khi cho phép runtime tạo queue động, rủi ro không chỉ là số message; **số lượng address và queue** cũng ảnh hưởng metadata, memory, storage và khả năng vận hành.
+When allowing runtime dynamic queue creation, risk is not just message volume; **the count of addresses and queues** also impacts metadata, memory, storage, and operability.
 
-| Chỉ số / dấu hiệu | Mục tiêu |
+| Metric / signal | Purpose |
 |---|---|
-| Tổng số address/queue theo namespace | Phát hiện destination explosion |
-| Số queue auto-created nhưng không có owner | Tìm queue do typo hoặc ứng dụng bỏ quên |
-| Queue count, consumer count, message count | Kiểm tra điều kiện auto-delete |
-| Delivering/in-flight, scheduled, redelivery | Tránh kết luận queue trống khi còn công việc |
-| Tuổi message lớn nhất và backlog | Phát hiện queue không có consumer hữu ích |
-| Journal/paging/disk usage | Kiểm tra chi phí của destination/message |
-| Số lần tạo/xóa theo phút | Phát hiện churn do restart hoặc delay quá ngắn |
-| Auth/authorization failures | Phát hiện client cố tạo destination không được phép |
+| Total addresses/queues per namespace | Detect destination explosion |
+| Auto-created queues with no owner | Find typoed or abandoned queues |
+| Queue count, consumer count, message count | Check auto-delete preconditions |
+| Delivering/in-flight, scheduled, redelivery | Avoid assuming a queue is empty while work remains |
+| Oldest message age and backlog | Detect queues lacking healthy consumers |
+| Journal/paging/disk usage | Track destination/message footprint |
+| Creations/deletions per minute | Detect churn from restarts or overly short delays |
+| Auth/authorization failures | Catch clients trying to create unauthorized destinations |
 
-Trong production, hữu ích khi so sánh **destination catalog** với trạng thái broker thực tế, nhưng phải cho phép các queue nội bộ và subscription được provider tạo hợp lệ. Đừng xây công cụ xóa tự động mọi queue “không có trong catalog”.
+In production, comparing a **destination catalog** against live broker state is valuable, while allowing valid provider-created internal queues and subscriptions. Never build an automated reaper that blindly deletes any queue "missing from the catalog".
 
-**Cảnh báo khuyến nghị cho sandbox:** số queue mới vượt tốc độ dự kiến, message age tăng khi consumer count bằng 0, hoặc một producer tạo nhiều tên khác nhau trong cùng phút. Cảnh báo nên dựa trên baseline và quota riêng của môi trường.
+**Recommended sandbox alerts:** new queue creation rate exceeding baseline, message age rising while consumer count is 0, or a single producer spawning multiple distinct names within one minute. Base thresholds on each environment's baseline and quotas.
 
-## 11. Kế hoạch triển khai chính sách an toàn
+## 11. Safe policy rollout plan
 
-Không nên thay đồng loạt auto-create và auto-delete trên broker đang có backlog. Một quy trình triển khai có kiểm chứng:
+Never flip auto-create and auto-delete across a broker carrying live backlog all at once. A verified rollout procedure:
 
-1. **Kiểm kê:** xuất danh sách address, queue, routing type, auto-created flag, consumer count, message count và chủ sở hữu của namespace sắp thay đổi.
-2. **Phân loại:** queue nghiệp vụ bền vững, JMS durable subscription, non-durable subscription, temporary/dynamic queue và queue hệ thống (DLQ/expiry).
-3. **Thiết kế:** đặt policy riêng cho namespace động và namespace cần provision; tránh wildcard quá rộng ảnh hưởng destination hiện hữu.
-4. **Kiểm thử:** thực hiện lab send/consume, consumer offline, restart, message backlog, typo, tạo lại và subscriber durable.
-5. **Provision trước:** tạo thủ công những address/queue production mà app vẫn phải truy cập khi auto-create bị tắt.
-6. **Triển khai cấu hình:** sử dụng quy trình cập nhật cấu hình của phiên bản Artemis, xác minh cấu hình thực sự có hiệu lực; đừng giả định thay file trên đĩa là broker đã áp dụng.
-7. **Readback:** so khớp tên và policy hiệu lực; thử producer/consumer có credential quyền tối thiểu.
-8. **Theo dõi:** số destination mới, broker logs, backlog, DLQ, ứng dụng báo lỗi và khả năng reconnect.
-9. **Thu hồi có kiểm soát:** nếu cần xóa queue cũ, xác nhận ngừng nguồn gửi, pending/in-flight/scheduled/redo đã được xử lý trước khi gọi lệnh xóa rõ đích.
+1. **Inventory:** export addresses, queues, routing types, auto-created flags, consumer counts, message counts, and owners for the target namespace.
+2. **Classify:** durable business queues, JMS durable subscriptions, non-durable subscriptions, temporary/dynamic queues, and system queues (DLQ/expiry).
+3. **Design:** define separate policies for dynamic vs. pre-provisioned namespaces; avoid overly broad wildcards affecting existing destinations.
+4. **Test:** run send/consume, offline consumer, restart, backlog retention, typo, recreation, and durable subscriber labs.
+5. **Pre-provision:** manually create production addresses/queues that apps must access once auto-create is turned off.
+6. **Deploy config:** follow your Artemis version's config update workflow and verify policies took effect; never assume saving the file applied changes automatically.
+7. **Readback:** verify names and effective policies; test with least-privilege producer/consumer credentials.
+8. **Monitor:** track new destination counts, broker logs, backlogs, DLQ, app errors, and reconnect behavior.
+9. **Controlled retirement:** when removing legacy queues, confirm producers stopped and pending/in-flight/scheduled/redelivery items are handled before issuing explicit delete commands.
 
-### 11.1. Ma trận chọn chính sách theo loại workload
+### 11.1. Policy selection matrix by workload
 
-| Loại workload | Auto-create | Auto-delete | Lý do |
+| Workload type | Auto-create | Auto-delete | Rationale |
 |---|---|---|---|
-| **Queue thanh toán, đặt hàng, giao vận quan trọng** | Thường tắt; provision trước | Thường tắt | Backlog phải tồn tại khi consumer offline/restart |
-| **Queue công việc thử nghiệm sandbox** | Có thể bật trong prefix riêng | Có thể bật với messageCount=0 và delay | Đỡ công tạo đích nhưng tránh tích rác vô hạn |
-| **JMS durable subscription** | Thiết kế theo API/provision/ACL | Không suy từ policy queue động; quản lý unsubscribe | Cần giữ trạng thái offline |
-| **Non-durable topic subscriber** | Theo cơ chế subscription của client | Thường theo vòng đời subscription | Không phải nơi giữ backlog offline |
-| **Temporary reply queue** | Theo API temporary destination | Theo vòng đời connection/destination | Không dùng thay queue nghiệp vụ |
-| **DLQ hoặc expiry queue** | Ưu tiên tạo trước, có owner | Tránh tự xóa tùy tiện | Chứa dữ liệu lỗi cần điều tra, replay |
+| **Critical payment, order, fulfillment queues** | Usually off; pre-provision | Usually off | Backlog must survive consumer offline/restarts |
+| **Sandbox test work queues** | Can enable under dedicated prefix | Can enable with messageCount=0 and delay | Reduces setup friction while preventing unbounded clutter |
+| **JMS durable subscriptions** | Design per API/provisioning/ACL | Do not infer from dynamic queue policy; manage unsubscribe | Must retain state while offline |
+| **Non-durable topic subscribers** | Per client subscription mechanics | Normally tied to subscription lifecycle | Not meant to hold offline backlog |
+| **Temporary reply queues** | Per temporary destination API | Tied to connection/destination lifecycle | Never substitute for business queues |
+| **DLQ or expiry queues** | Pre-create with clear owner | Avoid arbitrary auto-deletion | Hold failed data needing investigation and replay |
 
-Bảng là **định hướng thiết kế**, không phải bộ default của mọi Artemis version.
+This table is a **design guide**, not the default settings of every Artemis version.
 
-## 12. Bài tập tình huống cuối bài
+## 12. Capstone scenario exercise
 
-Một hệ thống xử lý đơn hàng dùng Artemis. Developer bật toàn bộ auto-create/auto-delete theo wildcard rộng. Trong đêm, dịch vụ thanh toán tắt 15 phút để nâng cấp; một producer typo tên queue, một consumer xử lý lỗi lặp nhiều lần và hệ thống có durable subscription nhận sự kiện kho.
+An order-processing system runs on Artemis. Developers enabled auto-create/auto-delete globally via a broad wildcard. Overnight, the payment service shuts down 15 minutes for an upgrade; one producer typos a queue name, one consumer fails repeatedly, and the system has a durable subscription receiving inventory events.
 
-Hãy thiết kế các thay đổi sau:
+Design the following changes:
 
-- Tên queue thanh toán **payments.charge.commands.v1** được provision và không thể tự biến mất khi consumer ngắt kết nối.
-- Namespace **lab.auto.#** vẫn cho phép tạo động, nhưng sau khi queue thật sự trống và không có consumer sẽ dọn với delay phù hợp.
-- Typo **payments.charges.commands.v1** không tạo queue production mới.
-- DLQ và expiry queue được giữ có quản trị; policy auto-delete không vô tình thu hồi chúng.
-- Durable subscription kho không bị hủy chỉ vì pod restart, và không đổi danh tính khi deploy.
-- Có chỉ số để phân biệt **chưa route**, **đã enqueue**, **đang in-flight**, **đã ack**, **đã chuyển DLQ** và **đã xóa queue**.
+- Payment queue **payments.charge.commands.v1** is pre-provisioned and cannot disappear when consumers disconnect.
+- Namespace **lab.auto.#** still permits dynamic creation, yet cleans up with an appropriate delay once truly empty and unconsumed.
+- Typo **payments.charges.commands.v1** does not spawn a new production queue.
+- DLQ and expiry queues remain governed; auto-delete policies do not accidentally reclaim them.
+- The inventory durable subscription is not destroyed by pod restarts and does not change identity across deploys.
+- Metrics distinguish **unrouted**, **enqueued**, **in-flight**, **acked**, **moved to DLQ**, and **deleted queues**.
 
-**Bài nộp yêu cầu:**
+**Required deliverables:**
 
-1. Hai đoạn **address-settings** theo namespace và một đoạn khai báo **addresses** production.
-2. Bảng phân loại từng queue: nguồn gốc, owner, có đủ điều kiện auto-delete hay không, dữ liệu còn chờ.
-3. Kết quả lab trước/sau send, consume, hết delay và auto-create lại, kèm quan sát management.
-4. Giải thích vì sao **messageCount=0** và **consumerCount=0** chưa đủ để kết luận có thể xóa mọi queue.
-5. Kế hoạch rollout, rollback và giám sát để thay policy trên broker có dữ liệu thật.
+1. Two **address-settings** snippets by namespace and one production **addresses** declaration snippet.
+2. Queue classification table: origin, owner, auto-delete eligibility, and pending data status.
+3. Lab results before/after send, consume, delay expiration, and re-auto-create with management observations.
+4. Explanation of why **messageCount=0** and **consumerCount=0** alone are insufficient to justify deleting every queue.
+5. Rollout, rollback, and monitoring plan for changing policies on a broker holding live data.
 
-### Tự kiểm tra nhanh
+### Quick self-check
 
-- **Có thể bật auto-delete-addresses mà tắt auto-delete-queues không?** Có, các cờ độc lập. Nhưng address còn queue sẽ không tự mất chỉ vì auto-delete-addresses bật.
-- **Tắt auto-create-queues có khiến queue đã provision dừng nhận?** Không. Cờ chi phối việc tạo **queue mới**; queue tồn tại vẫn có thể nhận nếu routing/ACL và broker hoạt động đúng.
-- **AUTO_ACKNOWLEDGE có liên quan auto-delete-queues không?** Gián tiếp: ack làm message hoàn tất, có thể giúp message count đạt ngưỡng; không phải tín hiệu “xóa queue ngay”.
-- **Bật auto-delete-queues-message-count=0 thì message chưa ack có được bảo toàn tuyệt đối?** Không nên khẳng định tuyệt đối từ một thuộc tính; cần hiểu metric, loại queue, cấu hình, transaction và behavior của phiên bản.
-- **JMS createQueue có chắc tạo queue trong Artemis?** Không. Nó tạo handle ở client; việc có queue vật lý còn phụ thuộc thao tác, protocol, policy và quyền.
-- **Artemis có cấu hình giống hệt ActiveMQ Classic không?** Không. Những thuộc tính **address-settings** trong bài là của **Artemis**; Classic có mô hình quản trị destination khác và không thể sao chép các XML này.
+- **Can auto-delete-addresses be enabled while auto-delete-queues is disabled?** Yes, the flags are independent. However, an address that still has queues will not vanish merely because auto-delete-addresses is on.
+- **Does disabling auto-create-queues stop pre-provisioned queues from receiving?** No. The flag governs creating **new queues**; existing queues still receive if routing/ACLs and broker are healthy.
+- **Is AUTO_ACKNOWLEDGE related to auto-delete-queues?** Indirectly: acking completes messages so message count can reach the threshold; it is not an immediate "delete queue now" signal.
+- **With auto-delete-queues-message-count=0, are unacked messages guaranteed safe from deletion?** Never make absolute claims from a single attribute; understand metrics, queue types, settings, transactions, and version behavior.
+- **Does JMS createQueue guarantee creating a queue in Artemis?** No. It creates a client-side handle; physical queue existence depends on operations, protocol, policies, and permissions.
+- **Are Artemis configurations identical to ActiveMQ Classic?** No. The **address-settings** attributes here belong to **Artemis**; Classic uses a different destination management model and cannot copy this XML.
 
-**Kết luận:** Auto-create giúp broker tiếp nhận destination động thuận tiện; auto-delete giúp dọn **những tài nguyên đủ điều kiện**, nhưng cả hai chỉ an toàn khi được ràng buộc theo **namespace, nguồn gốc queue, trạng thái consumer/message, delay, routing type và quyền**. Với luồng JMS quan trọng, hãy provision address/queue trước, xác minh cấu hình thực tế và quản lý durable subscription có chủ đích. Mọi điều chỉnh dọn tự động đều cần bài thử chứng minh **message cần giữ không bị mất khi consumer tạm ngừng**.
+**Conclusion:** Auto-create helps brokers accept dynamic destinations conveniently; auto-delete helps clean up **eligible resources**, yet both are safe only when bounded by **namespace, queue origin, consumer/message state, delays, routing types, and permissions**. For critical JMS streams, pre-provision addresses/queues, verify actual effective settings, and manage durable subscriptions intentionally. Every auto-cleanup change needs a test proving **retained messages are not lost when consumers pause temporarily**.

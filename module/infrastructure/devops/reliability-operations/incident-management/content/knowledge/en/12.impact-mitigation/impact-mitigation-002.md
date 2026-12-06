@@ -1,304 +1,304 @@
-# Lựa chọn hành động dựa trên mức tác động và khả năng đảo ngược
+# Choosing Actions Based on Impact and Reversibility
 
-Trong quản lý sự cố dịch vụ (*Incident Management*), lựa chọn hành động ứng cứu là quyết định trong điều kiện thiếu thông tin, chịu áp lực thời gian và có nguy cơ làm tình hình xấu hơn. **Mức tác động** cho biết cần hành động khẩn đến đâu; **khả năng đảo ngược** cho biết nếu giả thuyết sai hoặc biện pháp thất bại, đội ứng trực có thể đưa hệ thống trở lại trạng thái an toàn đến mức nào. Cần xem xét hai yếu tố này cùng nhau, bên cạnh rủi ro dữ liệu, thời gian can thiệp và bằng chứng hiệu quả.
+In service incident management (*Incident Management*), choosing a response action is a decision made under incomplete information, time pressure, and the risk of making things worse. **Impact level** tells you how urgent action is; **reversibility** tells you how far the on-call team can return the system to a safe state if the hypothesis is wrong or the measure fails. These two factors must be evaluated together, alongside data risk, intervention time, and evidence of effectiveness.
 
-Đây là nội dung của chương **Giảm thiểu tác động** trong module `DEVOPS_INCIDENT_MANAGEMENT`. Nó kết nối việc phát hiện và phân cấp sự cố, tổ chức *Incident Command*, giảm thiểu và xác nhận khôi phục, truyền thông khẩn cấp, cập nhật runbook, postmortem không đổ lỗi và diễn tập ứng phó.
+This is part of the **Impact Mitigation** chapter in the `DEVOPS_INCIDENT_MANAGEMENT` module. It connects incident detection and severity classification, *Incident Command* orchestration, mitigation and recovery verification, crisis communication, runbook updates, blameless postmortems, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Ước lượng mức tác động hiện tại, xu hướng xấu đi và thiệt hại dự kiến nếu chưa can thiệp.
-2. Đánh giá một phương án có thật sự đảo ngược được hay chỉ có thể hoàn tác phần cấu hình trong khi tác động nghiệp vụ đã xảy ra.
-3. Dùng ma trận tác động × khả năng đảo ngược để sắp xếp ưu tiên, cùng những ngoại lệ cần xử lý khẩn cấp.
-4. Chuẩn bị điều kiện thực hiện, ngưỡng dừng, kế hoạch hoàn tác và bằng chứng xác minh sau hành động.
-5. Ghi nhận, giải thích và bàn giao quyết định cho các vai trò trong Incident Command.
+1. Estimate current impact, worsening trend, and expected harm if no intervention is taken.
+2. Assess whether an option is truly reversible or only reverts configuration while business impact has already occurred.
+3. Use an impact × reversibility matrix to prioritize actions, along with exceptions that require urgent handling.
+4. Prepare preconditions, stop thresholds, rollback plans, and post-action verification evidence.
+5. Record, explain, and hand off decisions across roles in Incident Command.
 
-## 1. Bắt đầu từ tác động lên người dùng và nghiệp vụ
+## 1. Start from User and Business Impact
 
-Một cảnh báo CPU, một pod restart hoặc biểu đồ lỗi tăng **chưa đủ** để xác định độ nghiêm trọng. Việc phân cấp sự cố phải dựa trên mức ảnh hưởng thực tế hoặc nguy cơ sắp xảy ra, theo thang **SEV/Priority được tổ chức định nghĩa**. Không có một ngưỡng SEV1, SEV2 chung áp dụng cho mọi dịch vụ.
+A CPU alert, a pod restart, or a rising error chart is **not enough** to determine severity. Incident classification must be based on actual impact or imminent risk, according to the **SEV/Priority scale defined by the organization**. There is no single universal SEV1 or SEV2 threshold for every service.
 
-Nên ghi nhận các chiều tác động sau:
+Record the following impact dimensions:
 
-| Chiều đánh giá | Câu hỏi | Dấu hiệu có thể quan sát |
+| Assessment Dimension | Question | Observable Signals |
 |---|---|---|
-| **Phạm vi** | Bao nhiêu người dùng, vùng, tenant hoặc dịch vụ bị ảnh hưởng? | Tỉ lệ phiên/giao dịch lỗi, phân bố theo vùng và khách hàng |
-| **Chức năng trọng yếu** | Người dùng có thực hiện được thao tác cốt lõi không? | Đăng nhập, đặt hàng, thanh toán, xuất dữ liệu, API chính |
-| **Mức độ tổn hại** | Gián đoạn, chậm trễ hay sai lệch dữ liệu/tính tiền/bảo mật? | Giao dịch trùng, dữ liệu thiếu, phân quyền sai, yêu cầu không hoàn tất |
-| **Độ kéo dài và xu hướng** | Tình trạng đang ổn định hay lan nhanh? | Error rate, p95/p99, tuổi backlog, tốc độ tiêu hao error budget |
-| **Khả năng chịu đựng** | Còn bao lâu trước khi vượt giới hạn an toàn? | Dung lượng hàng đợi, thời hạn giao dịch, dung lượng lưu trữ, khả năng chịu tải dự phòng |
-| **Phụ thuộc và lan truyền** | Lỗi có thể gây đổ vỡ dây chuyền? | DB cạn kết nối, retry storm, vùng dự phòng bị đẩy quá tải |
+| **Scope** | How many users, regions, tenants, or services are affected? | Failed session/transaction rate, distribution by region and customer |
+| **Critical functionality** | Can users complete core actions? | Login, ordering, payment, data export, primary APIs |
+| **Harm severity** | Is it outage, latency, or data/billing/security corruption? | Duplicate transactions, missing data, wrong permissions, incomplete requests |
+| **Duration and trend** | Is the situation stable or spreading rapidly? | Error rate, p95/p99, backlog age, error budget burn rate |
+| **Headroom / tolerance** | How much time remains before safety limits are breached? | Queue capacity, transaction deadlines, storage capacity, standby load capacity |
+| **Dependencies and propagation** | Can the error trigger a cascading failure? | DB connection exhaustion, retry storm, standby region pushed into overload |
 
-Đừng đồng nhất **mức tác động** với **số lượng người dùng**. Lỗi lộ dữ liệu của một nhóm rất nhỏ có thể nghiêm trọng hơn trễ gợi ý sản phẩm với nhiều người dùng. Cũng cần phân biệt **tác động đang xảy ra** và **rủi ro có thể xảy ra**: dữ liệu chưa mất nhưng một worker đang viết sai vào database là tình huống cần chặn thiệt hại rất sớm.
+Do not equate **impact level** with **user count**. A data-exposure bug affecting a very small group can be more severe than slow product recommendations for many users. Also distinguish **ongoing impact** from **potential risk**: data may not be lost yet, but a worker writing corrupted records to the database requires stopping the damage very early.
 
-### Mức tác động thay đổi theo thời gian
+### Impact Changes Over Time
 
-Giả sử 2% yêu cầu xử lý lỗi, nhưng chúng là yêu cầu thanh toán không thể thử lại an toàn. Dù tỉ lệ lỗi tổng thể thấp, thiệt hại có thể tích lũy nhanh. Ngược lại, dịch vụ gợi ý sản phẩm chậm hơn 200 ms trong thời gian ngắn có thể được theo dõi thêm nếu các hành trình mua hàng không bị ảnh hưởng đáng kể.
+Suppose 2% of requests fail, but they are payment requests that cannot be safely retried. Even though the overall error rate is low, damage can accumulate rapidly. Conversely, a product recommendation service running 200 ms slower briefly can be monitored further if purchase journeys are not materially affected.
 
-Khi dữ liệu chưa đầy đủ, Incident Commander (IC) có thể đánh dấu mức phân cấp là **tạm thời**, nêu giả định và thời điểm đánh giá lại. **Thiếu chắc chắn không có nghĩa là chờ bị động**: có thể ưu tiên thu thập bằng chứng hoặc hành động phòng vệ có nguy cơ thấp trong khi tiếp tục xác minh tác động.
+When data is incomplete, the Incident Commander (IC) can mark the severity level as **provisional**, state assumptions, and set a re-evaluation time. **Uncertainty does not mean waiting passively**: you can prioritize gathering evidence or taking low-risk defensive actions while continuing to verify impact.
 
-## 2. “Có thể rollback” chưa chắc “có thể đảo ngược”
+## 2. "Rollbackable" Does Not Necessarily Mean "Reversible"
 
-**Khả năng đảo ngược** (*reversibility*) là mức độ có thể khôi phục trạng thái kỹ thuật **và hậu quả nghiệp vụ** sau một hành động. Nó phụ thuộc vào điều kiện hệ thống thực tế, không nằm sẵn trong tên thao tác.
+**Reversibility** is the degree to which technical state **and business consequences** can be restored after an action. It depends on actual system conditions, not on the name of the operation.
 
-Đánh giá ít nhất năm khía cạnh:
+Evaluate at least five aspects:
 
-1. **Cấu hình/mã:** Có đưa lại flag, image, route hoặc cấu hình trước đó không? Phiên bản cũ có tương thích với schema và API hiện tại không?
-2. **Dữ liệu và trạng thái:** Thay đổi đã ghi, xóa, nhân đôi, chuyển đổi dữ liệu hay kích hoạt tác vụ ngoài hệ thống chưa? Có thể đối soát và bù trừ được không?
-3. **Tải và phụ thuộc:** Sau khi hoàn tác, lưu lượng có dồn trở lại gây lỗi lần nữa không? Hàng đợi, cache hoặc session có trạng thái khó quay lại không?
-4. **Thời gian và quyền thực hiện:** Bao lâu để hoàn tác và ai có quyền thao tác? Lệnh quay lui đã được diễn tập trong điều kiện tương tự chưa?
-5. **Khả năng xác minh:** Có biết hệ thống thực sự trở về trạng thái an toàn không, hay chỉ biết lệnh rollback trả mã thành công?
+1. **Config/code:** Can the previous flag, image, route, or config be restored? Is the old version compatible with the current schema and API?
+2. **Data and state:** Has the change written, deleted, duplicated, transformed data, or triggered external side effects? Can it be reconciled and compensated?
+3. **Load and dependencies:** After reverting, will traffic surge back and re-trigger the failure? Do queues, caches, or sessions hold hard-to-revert state?
+4. **Time and permissions:** How long does it take to revert and who has permission to act? Has the backout command been rehearsed under similar conditions?
+5. **Verifiability:** Can you tell the system actually returned to a safe state, or only that the rollback command exited with success?
 
-Để thực hành, có thể chia **khả năng đảo ngược** thành ba mức định tính:
+For practical use, **reversibility** can be grouped into three qualitative levels:
 
-| Mức | Đặc điểm | Ví dụ có điều kiện |
+| Level | Characteristics | Conditional Examples |
 |---|---|---|
-| **Cao** | Đường hoàn tác đã kiểm chứng, thời gian ngắn, ít hoặc không có trạng thái ngoại vi khó thu hồi | Tắt một tính năng chỉ đọc bằng feature flag, đổi cấu hình được lưu phiên bản |
-| **Trung bình** | Hoàn tác được phần chính nhưng cần kiểm tra tương thích, xử lý backlog hoặc đồng bộ phụ thuộc | Rollback deployment có schema tương thích, giảm concurrency và chờ hàng đợi tiêu bớt |
-| **Thấp** | Có thay đổi trạng thái khó phục hồi hoặc đường hoàn tác chưa kiểm chứng, tốn thời gian, có phụ thuộc bên ngoài | Migration xóa cột, xóa dữ liệu, ghi lại hàng loạt, chuyển tiền, failover có nguy cơ mất bản ghi |
+| **High** | Verified rollback path, short execution time, little or no hard-to-retract external state | Disabling a read-only feature via feature flag, changing versioned configuration |
+| **Medium** | Main part can be reverted, but requires compatibility checks, backlog handling, or dependency sync | Rolling back a schema-compatible deployment, reducing concurrency and waiting for queues to drain |
+| **Low** | Causes hard-to-recover state changes or has an unverified, slow backout path with external dependencies | Column-dropping migrations, data deletion, bulk rewrites, fund transfers, failover risking lost writes |
 
-Phân loại **theo tình huống cụ thể**. Rollback thường hữu ích, nhưng sau migration phá hủy schema hoặc sau khi phiên bản mới ghi dữ liệu theo định dạng không tương thích, rollback ứng dụng có thể làm dịch vụ lỗi nặng hơn. Một feature flag nhìn như dễ bật/tắt có thể vẫn khiến hàng nghìn giao dịch đã ghi theo logic mới cần đối soát.
+Classify **by specific context**. Rollback is often useful, but after a destructive schema migration or after a new version writes data in an incompatible format, rolling back the application can make the service fail worse. A seemingly easy-to-toggle feature flag can still leave thousands of transactions written under the new logic needing reconciliation.
 
-### Phân biệt khả năng đảo ngược với khả năng phục hồi
+### Distinguishing Reversibility from Recoverability
 
-- **Hoàn tác thao tác:** đưa cấu hình/phiên bản trở về giá trị trước đó.
-- **Phục hồi dịch vụ:** xác minh các chức năng trọng yếu trở lại mức chấp nhận được.
-- **Khôi phục dữ liệu/hậu quả nghiệp vụ:** đối soát, phục hồi từ bản sao hợp lệ hoặc xử lý bù các thay đổi đã xảy ra.
+- **Reverting the operation:** returning config/version to its prior value.
+- **Service recovery:** verifying core functions are back within acceptable bounds.
+- **Data/business recovery:** reconciling, restoring from valid backups, or compensating for changes that already occurred.
 
-Ba điều này **không tự động xảy ra cùng lúc**. Chẳng hạn khôi phục bản sao database có thể làm mất các ghi hợp lệ mới phát sinh. Do đó “có backup” không đủ để kết luận một thao tác phá hủy dữ liệu là an toàn.
+These three things **do not happen automatically at the same time**. For instance, restoring a database backup can lose valid writes that occurred afterward. Thus, "having a backup" is not enough to conclude a data-destructive operation is safe.
 
-## 3. Ma trận tác động × khả năng đảo ngược
+## 3. Impact × Reversibility Matrix
 
-Ma trận dưới đây là **công cụ hỗ trợ quyết định**, không thay thế quy định phân cấp, an toàn thông tin hay quyền phê duyệt của tổ chức. Để đơn giản hóa, “khả năng đảo ngược thấp” bao gồm các phương án chưa có bằng chứng hoàn tác tin cậy.
+The matrix below is a **decision-support tool**, not a replacement for organizational severity rules, information security policies, or approval authorities. For simplicity, "low or unclear reversibility" includes options lacking reliable backout evidence.
 
-| | **Đảo ngược cao** | **Đảo ngược thấp hoặc chưa rõ** |
+| | **High Reversibility** | **Low or Unclear Reversibility** |
 |---|---|---|
-| **Tác động cao / đang tăng** | **Ưu tiên xem xét triển khai nhanh:** rollback đã xác minh tương thích, tắt feature flag, giới hạn đường lỗi; có owner và ngưỡng dừng. | **Cần quyết định phối hợp rõ ràng:** ưu tiên cô lập và giảm phạm vi trước; cân nhắc biện pháp rủi ro cao khi thiệt hại do không hành động còn lớn hơn. |
-| **Tác động thấp / ổn định** | **Can thiệp có kiểm soát hoặc quan sát ngắn:** chọn thay đổi nhỏ, đo trước/sau, tránh làm tăng blast radius. | **Thường hoãn thay đổi rủi ro cao:** thu thập thêm bằng chứng, thử nghiệm trên phạm vi hẹp, lập kế hoạch phục hồi và escalations khi mức tác động thay đổi. |
+| **High / Rising Impact** | **Prioritize fast deployment review:** compatibility-verified rollback, feature flag off, limiting the error path; with an owner and stop thresholds. | **Requires clear coordinated decision:** prioritize isolating and narrowing scope first; consider high-risk measures when the harm of inaction is even greater. |
+| **Low / Stable Impact** | **Controlled intervention or short observation:** choose small changes, measure before/after, avoid expanding blast radius. | **Usually defer high-risk changes:** gather more evidence, test on a narrow scope, plan recovery and escalations if impact changes. |
 
-Đọc ma trận theo **hai câu hỏi liên tiếp**:
+Read the matrix using **two sequential questions**:
 
-1. **Nếu không làm gì trong thời gian cần để chuẩn bị và thực hiện, thiệt hại nào sẽ xảy ra?**
-2. **Nếu thực hiện và giả thuyết sai, thiệt hại nào có thể gây ra và mất bao lâu để khắc phục?**
+1. **If we do nothing during the time needed to prepare and execute, what harm will occur?**
+2. **If we execute and the hypothesis is wrong, what harm could it cause and how long will it take to recover?**
 
-Các nhãn “cao/thấp” phải gắn với dữ liệu, ví dụ phần trăm giao dịch lỗi, số người dùng, mức sai lệch dữ liệu, tốc độ backlog tăng, cùng thời gian và bằng chứng hoàn tác. Không gán ngưỡng phần trăm tùy tiện cho một mức SEV.
+Labels like "high/low" must be tied to data, such as percentage of failed transactions, user count, degree of data divergence, backlog growth rate, plus backout time and evidence. Do not assign arbitrary percentage thresholds to a SEV level.
 
-### Cách xử lý ngoại lệ quan trọng
+### Handling Important Exceptions
 
-Trong sự cố có nguy cơ **ghi sai dữ liệu, tính tiền trùng hoặc làm lộ thông tin**, một hành động gây gián đoạn lớn nhưng chặn ghi hoặc cô lập thành phần có thể là lựa chọn an toàn hơn tiếp tục phục vụ sai. Ví dụ đưa một API ghi vào chế độ từ chối có chủ đích sẽ giảm tính sẵn sàng, nhưng giúp ngăn thiệt hại khó sửa về sau. Quyết định này vẫn cần IC phối hợp với người có hiểu biết nghiệp vụ, dữ liệu và bảo mật, đồng thời truyền thông rõ chức năng tạm dừng.
+In incidents involving risk of **corrupted writes, double-charging, or data exposure**, a highly disruptive action that blocks writes or isolates a component can be safer than continuing to serve incorrect results. For example, putting a write API into intentional rejection mode lowers availability, but prevents hard-to-fix damage later. This decision still requires the IC to coordinate with business, data, and security owners while clearly communicating the paused functionality.
 
-Ma trận **không có nghĩa “tác động cao thì cứ hành động ngay bằng mọi giá”** hoặc “không bao giờ làm việc khó đảo ngược”. Nó buộc người quyết định so sánh thiệt hại của **hành động** với thiệt hại của **việc chờ**.
+The matrix **does not mean "high impact means act at any cost"** or "never do something hard to reverse." It forces decision-makers to compare the harm of **acting** against the harm of **waiting**.
 
-## 4. Quy trình ra quyết định khi sự cố đang diễn ra
+## 4. Decision Workflow During an Active Incident
 
 ```mermaid
 flowchart TD
-    A["Phát hiện sự cố, lập Incident Command"] --> B["Đo tác động hiện tại và tốc độ lan rộng"]
-    B --> C["Liệt kê phương án giảm thiểu khả thi"]
-    C --> D["Đánh giá khả năng đảo ngược và rủi ro dữ liệu"]
-    D --> E{"Có phương án an toàn đủ nhanh?"}
-    E -->|Có| F["Chọn owner, mốc đo, tiêu chí dừng và hoàn tác"]
-    E -->|Chưa| G["Cô lập phạm vi, thu thêm bằng chứng, escalation"]
+    A["Detect incident, establish Incident Command"] --> B["Measure current impact and spread rate"]
+    B --> C["List feasible mitigation options"]
+    C --> D["Assess reversibility and data risks"]
+    D --> E{"Is there a fast-enough safe option?"}
+    E -->|Yes| F["Assign owner, measurement checkpoints, stop and rollback criteria"]
+    E -->|Not yet| G["Isolate scope, gather more evidence, escalate"]
     G --> C
-    F --> H["Thực thi một thay đổi được điều phối"]
-    H --> I{"Tác động giảm và trạng thái an toàn?"}
-    I -->|Không| J["Dừng/hoàn tác nếu an toàn, đánh giá lại"]
+    F --> H["Execute one coordinated change"]
+    H --> I{"Has impact dropped and is state safe?"}
+    I -->|No| J["Stop/revert if safe, re-evaluate"]
     J --> C
-    I -->|Có| K["Theo dõi ổn định, kiểm tra dữ liệu và backlog"]
-    K --> L["Truyền thông, bàn giao rủi ro, điều tra và sửa lâu dài"]
+    I -->|Yes| K["Monitor stability, check data and backlog"]
+    K --> L["Communicate, hand off risks, investigate and fix permanently"]
 ```
 
-### Bước 1 — Nêu rõ mục tiêu tức thời
+### Step 1 — State the Immediate Objective Clearly
 
-Diễn đạt thành một kết quả có thể đo, chẳng hạn: “Giảm lỗi checkout trong vùng A và ngăn thanh toán bị gửi hai lần” hoặc “Chặn thao tác ghi có khả năng làm hỏng dữ liệu cho đến khi xác minh logic”. Mục tiêu tốt phản ánh **tác động người dùng và an toàn nghiệp vụ**.
+Express it as a measurable outcome, such as: "Reduce checkout errors in region A and prevent duplicate payments" or "Block writes that could corrupt data until logic is verified." A good objective reflects **user impact and business safety**.
 
-Đồng thời ước lượng **chi phí của việc chờ**: số giao dịch tiếp tục lỗi, dữ liệu có thể mất, hàng đợi tăng, các giới hạn có thể bị vượt. Nếu tình hình đang lan nhanh, thời gian để chờ một biện pháp “đẹp” có thể là rủi ro lớn nhất.
+At the same time, estimate the **cost of waiting**: number of transactions continuing to fail, potential data loss, queue growth, and limits about to be breached. If the situation is spreading fast, waiting for a "clean" solution may be the biggest risk.
 
-### Bước 2 — So sánh các phương án đủ điều kiện
+### Step 2 — Compare Qualifying Options
 
-Xếp ít nhất hai phương án và một phương án “chưa can thiệp, quan sát có giới hạn” nếu an toàn. Với từng phương án, ghi:
+Rank at least two options plus a "no intervention yet, bounded observation" option if safe. For each option, record:
 
-| Câu hỏi | Nội dung cần xác minh |
+| Question | What to Verify |
 |---|---|
-| Hiệu quả dự kiến | Giảm loại tác động nào? Có giúp người dùng hay chỉ làm metric trông tốt hơn? |
-| Thời gian có hiệu lực | Bao lâu để chuẩn bị, thực thi và thấy hiệu quả? |
-| Blast radius | Thay đổi toàn hệ thống hay giới hạn theo vùng, nhóm người dùng, instance hoặc tính năng? |
-| Khả năng đảo ngược | Đường quay lui đã thử chưa? Có rủi ro dữ liệu hoặc thao tác ngoài hệ thống? |
-| Phụ thuộc | Có làm quá tải DB, queue, nhà cung cấp hoặc vùng dự phòng? |
-| Bằng chứng kết quả | SLI, log/trace, giao dịch thử nghiệm, đối soát dữ liệu và thời gian theo dõi nào? |
-| Điều kiện dừng | Tín hiệu nào buộc dừng, hoàn tác hoặc chuyển sang phương án khác? |
+| Expected effect | What type of impact does it reduce? Does it help users or just make metrics look better? |
+| Time to effect | How long to prepare, execute, and observe results? |
+| Blast radius | System-wide change or scoped by region, user group, instance, or feature? |
+| Reversibility | Has the backout path been tested? Are there data risks or external side effects? |
+| Dependencies | Will it overload DB, queue, provider, or standby region? |
+| Outcome evidence | Which SLIs, logs/traces, test transactions, data reconciliation, and observation window? |
+| Stop conditions | What signals force stopping, reverting, or switching to another option? |
 
-Tổng thời gian để biết một phương án có hiệu quả có thể biểu diễn gần đúng là:
+Total time to know whether an option works can be roughly expressed as:
 
 \[
-T_{\text{đến bằng chứng}} =
-T_{\text{chuẩn bị}} +
-T_{\text{thực thi}} +
-T_{\text{quan sát}}
+T_{\text{to evidence}} =
+T_{\text{prepare}} +
+T_{\text{execute}} +
+T_{\text{observe}}
 \]
 
-Đây chỉ là **khung tư duy**, không phải công thức để tối ưu một con số một cách máy móc. Một thao tác mất hai phút nhưng không quan sát được trạng thái dữ liệu có thể kém an toàn hơn thao tác mất năm phút với bằng chứng khôi phục rõ ràng.
+This is only a **mental framework**, not a formula to mechanically optimize a single number. A two-minute action whose data state cannot be observed may be less safe than a five-minute action with clear recovery evidence.
 
-### Bước 3 — Chốt vai trò và ranh giới quyết định
+### Step 3 — Lock In Roles and Decision Boundaries
 
-Trong Incident Command, **IC** chịu trách nhiệm điều phối mục tiêu và lựa chọn phương án theo quyền hạn được giao; **technical lead/operations** phân tích tính khả thi, thực thi, đánh giá rollback và kiểm chứng; **communications lead** thông báo ảnh hưởng, biện pháp đang làm và mốc cập nhật. Cần huy động chuyên gia dữ liệu, bảo mật hoặc nghiệp vụ khi quyết định có khả năng gây hậu quả khó thu hồi.
+In Incident Command, the **IC** coordinates objectives and option selection within delegated authority; the **technical lead/operations** analyzes feasibility, executes, assesses rollback, and verifies; the **communications lead** announces impact, ongoing measures, and next update checkpoints. Bring in data, security, or business specialists when a decision risks hard-to-retract consequences.
 
-Với thao tác rủi ro cao, thực hiện cơ chế kiểm tra chéo hoặc phê duyệt khẩn cấp **theo quy trình của tổ chức**. Trong sự cố nghiêm trọng, mọi người vẫn phải biết ai có quyền ra quyết định cuối cùng. Không để nhiều người tự ý thực hiện những thay đổi xung đột vì mỗi người nhìn thấy một biểu đồ khác nhau.
+For high-risk operations, apply cross-checks or emergency approvals **according to organizational process**. Even in severe incidents, everyone must still know who holds final decision authority. Do not let multiple people independently make conflicting changes because each person is looking at a different chart.
 
-### Bước 4 — Chuẩn bị ngưỡng an toàn trước khi thao tác
+### Step 4 — Prepare Safety Thresholds Before Acting
 
-Trước khi nhấn triển khai hoặc chạy lệnh, cần biết:
+Before clicking deploy or running a command, know:
 
-- **Trạng thái gốc:** revision, cấu hình, feature flag, tuyến lưu lượng, phiên bản schema, thông số tài nguyên liên quan.
-- **Điều kiện đầu vào:** quyền truy cập phù hợp, tính tương thích, năng lực hệ thống dự phòng, độ trễ nhân bản, trạng thái hàng đợi.
-- **Ngưỡng dừng:** lỗi/độ trễ tăng, giao dịch sai, tài nguyên downstream quá ngưỡng, tín hiệu dữ liệu không nhất quán.
-- **Cách quay lui:** bước thực hiện, thứ tự phụ thuộc, thời gian cần thiết, người vận hành và cách xác minh.
-- **Nếu không thể quay lui:** phương án cô lập, ngăn phát sinh tác động tiếp và phục hồi an toàn; không giả vờ có rollback hoàn chỉnh.
+- **Baseline state:** revision, config, feature flags, traffic routes, schema version, relevant resource metrics.
+- **Entry preconditions:** appropriate access permissions, compatibility, standby capacity, replication lag, queue status.
+- **Stop thresholds:** rising errors/latency, corrupted transactions, downstream resources exceeding limits, inconsistent data signals.
+- **Backout procedure:** execution steps, dependency order, required time, operator, and verification method.
+- **If non-reversible:** isolation plan, preventing further impact, and safe recovery; do not pretend a complete rollback exists.
 
-Nếu có thể, **giới hạn phạm vi trước**: canary một phần lưu lượng, một tenant được chọn phù hợp, một vùng hoặc một tính năng ít ràng buộc. Phạm vi nhỏ chỉ có ích khi kịch bản thật vẫn được kiểm chứng; trong lỗi phụ thuộc chung, canary nhỏ có thể không phát hiện được nguy cơ khi tải toàn phần.
+If possible, **limit scope first**: canary a traffic slice, an appropriately chosen tenant, a region, or a loosely coupled feature. Small scope is only useful if the real scenario is still tested; for shared-dependency failures, a small canary may miss risks that appear under full load.
 
-### Bước 5 — Thực hiện, quan sát, quyết định lại
+### Step 5 — Execute, Observe, Re-decide
 
-Ghi mốc giờ, người thực hiện và thay đổi cụ thể. Theo dõi trước/sau trong cùng phạm vi; kiểm tra luồng người dùng quan trọng, mức tăng hàng đợi, tính toàn vẹn dữ liệu và hệ thống hạ nguồn. Nếu dấu hiệu xấu vượt ngưỡng dừng, **không cố giữ phương án để bảo vệ một quyết định ban đầu**. Dừng và hoàn tác khi an toàn, hoặc cô lập thêm nếu đảo ngược trực tiếp nguy hiểm.
+Record the timestamp, operator, and specific change. Monitor before/after across the same scope; check critical user flows, queue growth, data integrity, and downstream systems. If negative signals cross stop thresholds, **do not cling to an option just to defend an initial decision**. Stop and revert when safe, or isolate further if direct reversal is dangerous.
 
-Thời gian theo dõi ổn định tùy cơ chế lỗi: tác vụ mỗi giờ hoặc kết nối rò rỉ chậm cần quan sát lâu hơn một request thử đơn lẻ. Đánh dấu rõ **đã giảm tác động**, **đã khôi phục dịch vụ** và **đã sửa lỗi lâu dài** là các cột mốc khác nhau.
+The stability monitoring window depends on the failure mechanism: hourly jobs or slow connection leaks require longer observation than a single test request. Clearly mark **mitigated**, **service recovered**, and **permanent fix verified** as distinct milestones.
 
-## 5. Đọc đúng rủi ro của các hành động phổ biến
+## 5. Accurately Reading the Risks of Common Actions
 
-| Hành động | Điểm mạnh | Điều kiện để xem là dễ đảo ngược | Rủi ro dễ bị bỏ sót |
+| Action | Strengths | Conditions for High Reversibility | Easily Missed Risks |
 |---|---|---|---|
-| **Tắt feature flag** | Cô lập nhanh một chức năng | Flag có thể bật lại an toàn; không tạo trạng thái dữ liệu không tương thích | Dữ liệu ghi trước đó, cache hoặc client vẫn dùng luồng cũ, người dùng mất tính năng |
-| **Rollback deployment** | Trở lại mã nguồn từng ổn định | Schema/API tương thích và artefact cũ còn triển khai được | Dữ liệu phiên bản mới, migration, tiến trình đang chạy, worker xử lý cùng queue |
-| **Giới hạn lưu lượng / load shedding** | Bảo vệ thành phần quá tải | Có thể khôi phục lưu lượng từng bước, backlog được kiểm soát | Loại bỏ yêu cầu hợp lệ, retry từ client, dồn tải đột biến khi mở lại |
-| **Giảm concurrency / tạm dừng consumer** | Hạn chế tác động lan sang DB/hệ thống phụ | Hàng đợi có lưu giữ và giới hạn phù hợp, không làm mất tác vụ | Backlog già hóa, hết TTL, xử lý trùng khi khởi động lại |
-| **Failover vùng/nhà cung cấp** | Tránh thành phần đang lỗi | Dữ liệu, định tuyến, capacity và cơ chế failback đã được kiểm chứng | Replication lag, split-brain, session, idempotency, phí và trạng thái giao dịch |
-| **Restart tiến trình/pod** | Xóa trạng thái lỗi tạm thời, thao tác quen thuộc | Ứng dụng stateless hoặc có cơ chế checkpoint/khôi phục tin cậy | Mất state trong RAM, reset dấu vết điều tra, tăng tải khởi động, lặp lại lỗi |
-| **Tăng replica hoặc connection pool** | Tăng năng lực tức thời ở vài điểm nghẽn | Có thể scale down an toàn, hạ nguồn đủ capacity | Vượt giới hạn kết nối DB, khuếch đại retry, che rò rỉ tài nguyên |
-| **Chặn ghi/đưa luồng vào read-only** | Ngăn tăng thiệt hại khi nghi dữ liệu bị sai | Đã xác định luồng ghi liên quan, biết cách khôi phục và đối soát | Gián đoạn nghiệp vụ có chủ đích; tác vụ nền vẫn có thể ghi nếu bỏ sót |
-| **Khôi phục backup/đảo migration** | Có thể xử lý dữ liệu hỏng nặng | Đã thử quy trình restore, có điểm khôi phục phù hợp và chiến lược xử lý ghi mới | Mất ghi hợp lệ, đứt tham chiếu, thay đổi khó đảo ngược, ảnh hưởng lớn |
+| **Disable feature flag** | Quickly isolates a function | Flag can be safely re-enabled; creates no incompatible data state | Previously written data, stale caches/clients, users losing functionality |
+| **Rollback deployment** | Returns to previously stable code | Compatible schema/API and old artifact still deployable | New-version data, migrations, in-flight processes, workers sharing queues |
+| **Rate limiting / load shedding** | Protects overloaded components | Traffic can be restored gradually, backlog is controlled | Dropping legitimate requests, client retries, traffic spike when re-opened |
+| **Reduce concurrency / pause consumer** | Limits cascading impact to DB/downstream | Queue has adequate retention and bounds, no dropped tasks | Aging backlog, TTL expiration, duplicate processing on restart |
+| **Region/provider failover** | Avoids failing component | Data, routing, capacity, and failback path are verified | Replication lag, split-brain, sessions, idempotency, fees, transaction state |
+| **Restart process/pod** | Clears transient bad state, familiar operation | Stateless app or reliable checkpoint/recovery mechanism | Loss of in-RAM state, wiping investigation traces, startup spike, recurring failure |
+| **Increase replicas or connection pool** | Adds immediate capacity at some bottlenecks | Can scale down safely, downstream has headroom | Exceeding DB connection limits, amplifying retries, masking resource leaks |
+| **Block writes / switch to read-only** | Stops worsening damage when data corruption suspected | Relevant write paths identified, recovery and reconciliation known | Intentional business disruption; background jobs may still write if missed |
+| **Restore backup / reverse migration** | Can address severely corrupted data | Restore procedure tested, valid recovery point and new-write strategy | Losing valid recent writes, broken references, hard-to-reverse changes, wide impact |
 
-Ví dụ “restart pod là thay đổi nhỏ” chỉ đúng nếu pod đó không giữ trạng thái quý giá, không tạo hiệu ứng tải đột ngột và có đủ bản sao phục vụ. Hãy phân tích **môi trường** trước khi gắn nhãn rủi ro cho **lệnh**.
+For example, "restarting a pod is a small change" is only true if that pod holds no valuable state, causes no sudden load spike, and has enough serving replicas. Analyze the **environment** before labeling a **command** as low-risk.
 
-## 6. Tình huống thực hành 1: Sự cố phát hành mới, có đường rollback an toàn
+## 6. Practice Scenario 1: New Release Incident with a Safe Rollback Path
 
-**Bối cảnh giả định:** Sau lần triển khai lúc 14:00, tỉ lệ 5xx của API checkout tăng từ mức dưới 0,2% lên 12% ở một vùng; khoảng 30% yêu cầu thanh toán của vùng đang thất bại. Không có dấu hiệu ghi dữ liệu sai, nhưng hàng đợi xử lý chậm. Nhóm triển khai xác nhận phiên bản trước tương thích với database hiện tại và đã kiểm thử rollback.
+**Hypothetical context:** After a 14:00 deployment, checkout API 5xx rises from under 0.2% to 12% in one region; about 30% of payment requests in that region are failing. There are no signs of corrupted data writes, though processing queues are slowing down. The deployment team confirms the prior version is compatible with the current database and rollback has been tested.
 
-| Phương án | Tác dụng dự kiến | Đảo ngược / rủi ro | Quyết định |
+| Option | Expected Effect | Reversibility / Risk | Decision |
 |---|---|---|---|
-| Rollback phiên bản mới | Khôi phục luồng checkout bị lỗi | Tương đối cao vì tương thích đã xác nhận; vẫn phải kiểm tra giao dịch và backlog | **Ưu tiên** và theo dõi ngay sau thao tác |
-| Tăng instance checkout | Có thể tăng throughput | Có thể scale down, nhưng không xử lý bug logic, tăng áp lực lên DB | Không chọn làm biện pháp chính nếu không có bằng chứng nghẽn CPU |
-| Chờ tìm nguyên nhân chính xác | Giúp điều tra sâu | Thiệt hại giao dịch tiếp tục tích lũy | Điều tra song song nếu đủ nguồn lực; không trì hoãn rollback an toàn |
+| Roll back new version | Restores the failing checkout flow | Relatively high since compatibility is confirmed; still must check transactions and backlog | **Prioritize** and monitor immediately after action |
+| Scale up checkout instances | Could increase throughput | Can scale down, but does not fix logic bug and adds DB pressure | Do not pick as primary measure without evidence of CPU bottleneck |
+| Wait to find exact root cause | Aids deep investigation | Transaction losses continue accumulating | Investigate in parallel if resources allow; do not delay safe rollback |
 
-**Điều kiện dừng mẫu:** Nếu rollback làm xuất hiện lỗi dữ liệu mới hoặc tỉ lệ giao dịch thành công tiếp tục giảm, dừng mở rộng, đánh giá lại tình trạng tương thích và cân nhắc cô lập lưu lượng. Khi chỉ số phục hồi, đối soát giao dịch lỗi/chờ, quan sát độ ổn định rồi cập nhật trạng thái sự cố. Mọi số liệu trong ví dụ đều minh họa, không phải ngưỡng chuẩn.
+**Sample stop condition:** If rollback introduces new data errors or the successful transaction rate keeps dropping, halt expansion, re-evaluate compatibility, and consider isolating traffic. When metrics recover, reconcile failed/pending transactions, observe stability, then update incident status. All numbers in the example are illustrative, not standard thresholds.
 
-## 7. Tình huống thực hành 2: Nguy cơ ghi sai dữ liệu, tính đảo ngược thấp
+## 7. Practice Scenario 2: Risk of Corrupted Writes, Low Reversibility
 
-**Bối cảnh giả định:** Một thay đổi mới có khả năng gửi cùng yêu cầu thu tiền nhiều lần khi timeout. Chỉ 0,8% giao dịch có dấu hiệu bất thường, nhưng **mỗi giao dịch trùng có thể gây hậu quả nghiêm trọng**. Sửa trực tiếp dữ liệu và hoàn tiền là quy trình phức tạp; chức năng “retry thanh toán” có thể được tắt qua flag, còn hệ thống nhận tiền có hàng đợi và webhook đến từ bên ngoài.
+**Hypothetical context:** A new change may submit the same charge request multiple times on timeout. Only 0.8% of transactions show anomalies, yet **each duplicate transaction can have severe consequences**. Direct data repair and refunds are complex processes; the "payment retry" function can be disabled via flag, while the payment intake system has external queues and incoming webhooks.
 
-Lúc này không nên kết luận “tác động thấp” chỉ vì 0,8% là con số nhỏ. **Thiệt hại tiềm tàng và khả năng đảo ngược của giao dịch tài chính thấp** làm rủi ro đáng kể.
+Here, you must not conclude "low impact" just because 0.8% is a small number. **Potential harm and the low reversibility of financial transactions** make the risk significant.
 
-Thứ tự ứng cứu có thể là:
+A response sequence could be:
 
-1. IC huy động người hiểu thanh toán và đối soát; xác nhận nghi vấn bằng transaction ID, idempotency key, trạng thái phía nhà cung cấp.
-2. **Chặn nguồn phát sinh yêu cầu trùng** bằng flag hoặc kiểm soát an toàn khác đã xác minh. Nếu chưa thể bảo đảm, cân nhắc tạm dừng luồng tạo thanh toán với thông báo gián đoạn rõ ràng để ngăn thiệt hại tăng.
-3. Cô lập xử lý lại đối với các giao dịch có trạng thái chưa rõ; **không retry hàng loạt** trước khi xác minh cơ chế idempotency và trạng thái phía nhà cung cấp.
-4. Đối soát bên trong với phía nhà cung cấp, phân loại giao dịch sai, thực hiện bù trừ theo quy trình nghiệp vụ được phê duyệt.
-5. Chỉ bật lại luồng ghi sau khi bảo đảm kiểm soát an toàn và có tín hiệu theo dõi lỗi trùng.
+1. IC brings in payment and reconciliation experts; confirms the suspicion using transaction IDs, idempotency keys, and provider-side status.
+2. **Block the source of duplicate requests** using a flag or other verified safety control. If safety cannot be assured, consider pausing new payment intake with a clear outage notice to prevent escalating harm.
+3. Isolate retry handling for transactions in unknown states; **do not bulk-retry** before verifying idempotency mechanisms and provider status.
+4. Reconcile internal records against the provider, classify erroneous transactions, and execute compensation per approved business procedures.
+5. Re-enable write flows only after ensuring safety controls and duplicate-error monitoring are in place.
 
-Việc tạm dừng thanh toán có thể làm tăng lỗi hoặc giảm số giao dịch thành công trong ngắn hạn, nhưng đó có thể là **biện pháp giảm thiểu thiệt hại đúng đắn** khi tiếp tục vận hành có nguy cơ mất tiền và niềm tin của khách hàng.
+Pausing payments may increase errors or lower completed transactions in the short term, but it can be the **right harm-mitigation measure** when continuing operation risks losing money and customer trust.
 
-## 8. Tình huống thực hành 3: Gián đoạn nhẹ, phương án rủi ro cao
+## 8. Practice Scenario 3: Minor Degradation, High-Risk Option
 
-**Bối cảnh giả định:** Một trang báo cáo nội bộ tải chậm gấp hai lần trong 10 phút, không mất dữ liệu, số người bị ảnh hưởng hạn chế. Một đề xuất là chuyển toàn bộ cơ sở dữ liệu sang cluster dự phòng chưa diễn tập failover và chưa đo replication lag.
+**Hypothetical context:** An internal reporting page loads twice as slow for 10 minutes, with no data loss and a limited number of affected users. One proposal is to fail over the entire database to a standby cluster whose failover has not been rehearsed and whose replication lag has not been measured.
 
-Đây là ô **tác động thấp × khả năng đảo ngược thấp/chưa rõ**. Thao tác failover có thể làm hệ thống báo cáo và dịch vụ khác ngừng rộng hơn, thậm chí gây rủi ro nhất quán dữ liệu. Lựa chọn hợp lý hơn là thu hẹp điều tra (query chậm, job nền, tài nguyên), giảm tải tác vụ báo cáo nếu an toàn hoặc quan sát có giới hạn với mốc đánh giá lại. Nếu dấu hiệu trở nên nghiêm trọng hoặc có nguy cơ lan sang ghi giao dịch, phải **đánh giá lại mức tác động và ma trận ngay**.
+This falls into **low impact × low/unclear reversibility**. Failing over could bring down the reporting system and other services more broadly, or even create data consistency risks. A more reasonable choice is narrowing the investigation (slow queries, background jobs, resources), throttling reporting tasks if safe, or bounded observation with a re-evaluation checkpoint. If symptoms worsen or threaten transactional writes, **re-assess impact and the matrix immediately**.
 
-Tình huống này nhắc rằng “hành động mạnh” không đồng nghĩa “xử lý tốt”.
+This scenario is a reminder that "strong action" does not mean "good response."
 
-## 9. Mẫu ghi quyết định cho Incident Commander
+## 9. Decision Record Template for the Incident Commander
 
-Dưới đây là **bản ghi minh họa**, không phải cấu hình tự động thực thi. Các ngưỡng và vai trò cần điều chỉnh theo dịch vụ thực tế.
+Below is an **illustrative record**, not an automatically executable configuration. Thresholds and roles must be adapted to the actual service.
 
 ```yaml
 incident_id: INC-EXAMPLE-042
 service: checkout
 assessed_at: "2026-10-01T14:08:00+07:00"
-incident_commander: "IC ca trực"
+incident_commander: "On-duty IC"
 impact:
-  observed: "Khoảng 30% yêu cầu thanh toán ở vùng A thất bại"
-  trend: "Tăng sau khi triển khai; backlog đang tăng"
-  data_integrity: "Chưa thấy sai lệch; tiếp tục đối soát"
-  severity: "Theo thang phân cấp nội bộ, đang xác minh"
+  observed: "About 30% of payment requests in region A failing"
+  trend: "Rising after deployment; backlog growing"
+  data_integrity: "No divergence seen yet; continuing reconciliation"
+  severity: "Per internal severity scale, verifying"
 chosen_action:
   type: "rollback_deployment"
-  scope: "Checkout vùng A"
-  rationale: "Phiên bản trước đã kiểm thử và còn tương thích với schema"
-  reversibility: "Cao đối với mã; phải xác nhận trạng thái giao dịch"
+  scope: "Checkout region A"
+  rationale: "Prior version is tested and still schema-compatible"
+  reversibility: "High for code; must verify transaction states"
   owner: "On-call checkout"
-  recorded_previous_revision: "Revision trước triển khai"
-  expected_result: "Tỉ lệ lỗi giảm, giao dịch thành công phục hồi"
-  checkpoint: "Ngay sau rollout và tại mốc quan sát đã thống nhất"
+  recorded_previous_revision: "Pre-deployment revision"
+  expected_result: "Error rate drops, successful transactions recover"
+  checkpoint: "Immediately post-rollout and at agreed observation mark"
   stop_conditions:
-    - "Xuất hiện giao dịch trùng hoặc thiếu"
-    - "Tỉ lệ lỗi hoặc độ trễ tăng thêm"
-  backout_plan: "Dừng mở rộng, đánh giá trạng thái; thực hiện phương án đã kiểm thử"
+    - "Duplicate or missing transactions appear"
+    - "Error rate or latency increases further"
+  backout_plan: "Halt expansion, assess state; execute tested fallback plan"
 alternatives_considered:
-  - "Tăng replica: chưa có bằng chứng nghẽn tài nguyên"
-  - "Theo dõi thêm: tổn thất giao dịch tiếp tục tăng"
+  - "Add replicas: no evidence of resource bottleneck"
+  - "Monitor longer: transaction losses continue increasing"
 verification:
-  - "So sánh 5xx, p95 và tỉ lệ thanh toán thành công"
-  - "Đối soát giao dịch tồn và khả năng xử lý hàng đợi"
+  - "Compare 5xx, p95, and payment success rate"
+  - "Reconcile pending transactions and queue processing capacity"
 communications:
   owner: "Communications lead"
-  update_at: "Theo mốc do IC thống nhất"
-follow_up: "Điều tra bản phát hành, cập nhật runbook và kiểm thử"
+  update_at: "At checkpoint agreed by IC"
+follow_up: "Investigate release, update runbook and tests"
 ```
 
-Giá trị quan trọng của bản ghi là **truy vết được vì sao đã chọn phương án**, các giả định lúc đó, người quyết định, cách giám sát và rủi ro tồn dư. Sau sự cố, đây là đầu vào cho postmortem không đổ lỗi; tránh suy diễn rằng quyết định sai chỉ vì sau này có thêm thông tin.
+The key value of this record is **traceability of why the option was chosen**, the assumptions held at the time, the decision-maker, how it was monitored, and residual risks. After the incident, it feeds into the blameless postmortem; avoid judging a decision as wrong solely because more information became available later.
 
-## 10. Giao tiếp và xác nhận khôi phục sau hành động
+## 10. Communicating and Confirming Recovery After Action
 
-Trong thông báo tình trạng, tránh viết “đã sửa lỗi” khi mới chỉ hoàn thành một thao tác. Một thông điệp ngắn nên trả lời:
+In status updates, avoid writing "fixed the bug" when only a single operation has finished. A concise message should answer:
 
-- **Ảnh hưởng đang xảy ra:** chức năng, đối tượng, vùng, và thời điểm bắt đầu nếu đã biết.
-- **Hành động đã chọn:** ví dụ cô lập đường ghi hoặc rollback phiên bản mới, cùng ảnh hưởng tạm thời có chủ đích.
-- **Bằng chứng hiện tại:** tỉ lệ thành công, độ trễ, backlog, kết quả đối soát; điều gì còn chưa được xác minh.
-- **Thời điểm cập nhật tiếp:** một mốc do IC chỉ định, kể cả khi chưa có thay đổi mới.
+- **Ongoing impact:** affected functions, audiences, regions, and start time if known.
+- **Chosen action:** e.g., isolating the write path or rolling back a new version, along with intentional temporary impact.
+- **Current evidence:** success rate, latency, backlog, reconciliation results; what remains unverified.
+- **Next update time:** a checkpoint designated by the IC, even if there is no new change.
 
-Ví dụ thông điệp nội bộ: “Checkout vùng A đang có lỗi tăng sau triển khai. Đội ứng trực đã rollback phiên bản mới; tỉ lệ 5xx có dấu hiệu giảm nhưng đang kiểm tra giao dịch tồn và dữ liệu đối soát. Trạng thái hiện tại: đã thực hiện giảm thiểu, **chưa xác nhận khôi phục hoàn toàn**. Bản cập nhật tiếp theo theo mốc IC đã thông báo.”
+Example internal message: "Checkout region A is seeing elevated errors after deployment. On-call has rolled back the new version; 5xx shows signs of dropping, but we are verifying pending transactions and data reconciliation. Current status: mitigation applied, **full recovery not yet confirmed**. Next update at the IC-announced checkpoint."
 
-Chỉ xác nhận khôi phục khi có bằng chứng từ **trải nghiệm người dùng + chỉ số hệ thống + tính đúng đắn dữ liệu + độ ổn định qua thời gian thích hợp**. Với thao tác giới hạn tải hoặc chặn ghi, cần nói rõ dịch vụ vẫn đang suy giảm chức năng. Các hành động dài hạn như sửa nguyên nhân, cải thiện cảnh báo, chuẩn hóa runbook và diễn tập được bàn giao thành công việc có owner và tiêu chí nghiệm thu.
+Confirm recovery only with evidence from **user experience + system metrics + data correctness + stability over an appropriate window**. For load-limiting or write-blocking actions, clearly state the service remains functionally degraded. Long-term actions such as fixing root causes, improving alerts, standardizing runbooks, and drills are handed off as tracked work with owners and acceptance criteria.
 
-## 11. Những ngộ nhận dễ dẫn đến quyết định sai
+## 11. Misconceptions That Easily Lead to Wrong Decisions
 
-| Ngộ nhận | Hệ quả | Cách kiểm tra |
+| Misconception | Consequence | How to Check |
 |---|---|---|
-| “SEV cao thì phải thực hiện thay đổi lớn nhất.” | Thao tác khó đảo ngược có thể mở rộng sự cố. | So sánh thiệt hại nếu chờ với rủi ro từng hành động; ưu tiên cô lập an toàn khi phù hợp. |
-| “Rollback một lệnh là chắc chắn an toàn.” | Dữ liệu, schema và hợp đồng API có thể đã đổi. | Xác nhận tính tương thích, đường quay lui và tác động nghiệp vụ. |
-| “Chỉ 1% khách hàng gặp lỗi nên không nghiêm trọng.” | 1% có thể là sai lệch tài chính hoặc lộ dữ liệu. | Đánh giá mức nghiêm trọng của hậu quả, không chỉ tỉ lệ. |
-| “Canary 5% thành công thì 100% sẽ an toàn.” | Lỗi chỉ xuất hiện khi tải toàn phần hoặc khi chung tài nguyên. | Đo ngưỡng tải, phụ thuộc, theo dõi khi tăng dần và có tiêu chí dừng. |
-| “Không thay đổi gì là không rủi ro.” | Thiệt hại có thể tích lũy và lỗi lan rộng. | Tính chi phí trì hoãn; chỉ quan sát có giới hạn và mốc xem xét lại. |
-| “Tắt cảnh báo là đã giảm tác động.” | Chỉ làm mất khả năng quan sát. | Đo trực tiếp kết quả người dùng và độ chính xác nghiệp vụ. |
-| “Hành động được chấp thuận nên không cần ghi nhật ký.” | Mất thông tin bàn giao và khó học từ sự cố. | Ghi giả định, người quyết định, trạng thái và kết quả đo được. |
+| "High SEV means taking the biggest action." | Hard-to-reverse actions can expand the incident. | Compare harm of waiting vs. risk of each action; prioritize safe isolation when appropriate. |
+| "A single-command rollback is definitely safe." | Data, schema, and API contracts may have changed. | Confirm compatibility, backout path, and business impact. |
+| "Only 1% of customers hit errors so it's not serious." | That 1% could be financial discrepancies or data leaks. | Evaluate consequence severity, not just percentage. |
+| "5% canary succeeded so 100% will be safe." | Bugs may only trigger under full load or shared resources. | Measure load thresholds, dependencies, monitor during ramp-up, and set stop criteria. |
+| "Changing nothing carries zero risk." | Losses may accumulate and errors may spread. | Calculate cost of delay; observe only with bounds and re-evaluation checkpoints. |
+| "Silencing alerts means impact is reduced." | Only removes observability. | Directly measure user outcomes and business accuracy. |
+| "The action was approved so no log is needed." | Loses handoff context and makes learning from the incident hard. | Record assumptions, decision-maker, state, and measured outcomes. |
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercises
 
-**Bài tập A — Chọn phương án ít rủi ro.** Sau một triển khai, API tìm kiếm lỗi 20% yêu cầu. Có một feature flag đã kiểm thử để tắt bộ lọc nâng cao; tác dụng phụ là khách hàng mất bộ lọc đó, kết quả tìm kiếm cơ bản vẫn dùng được. Đề xuất khác là rollback toàn bộ cụm ứng dụng, trong khi schema vừa được thay đổi và chưa có bằng chứng tương thích.
+**Exercise A — Choosing the lower-risk option.** After a deployment, the search API fails on 20% of requests. A tested feature flag exists to disable advanced filters; the side effect is customers lose those filters while basic search still works. Another proposal is rolling back the entire application cluster, even though the schema just changed and compatibility has not been proven.
 
-**Gợi ý:** Tác động lên tìm kiếm cần giảm sớm. Phương án feature flag có phạm vi thay đổi nhỏ hơn và đường quay lui đã được kiểm chứng; ưu tiên nó nếu bảo đảm không tác động tới tính đúng đắn của dữ liệu. Rollback toàn cụm có mức đảo ngược chưa rõ, cần xác minh tương thích trước.
+**Hint:** Search impact needs to be reduced quickly. The feature flag option has a smaller change scope and a verified backout path; prioritize it if data correctness is unaffected. Cluster-wide rollback has unclear reversibility and needs compatibility verification first.
 
-**Bài tập B — Đừng để chỉ số đánh lừa.** Một dịch vụ tính phí có tỉ lệ 5xx thấp nhưng có dấu hiệu tạo hóa đơn trùng. Đội có thể tạm dừng tạo hóa đơn trong 15 phút để kiểm tra, hoặc tiếp tục phục vụ bình thường vì dashboard đang xanh.
+**Exercise B — Do not be fooled by metrics.** A billing service has a low 5xx rate but shows signs of generating duplicate invoices. The team can pause invoice creation for 15 minutes to inspect, or continue normal operation because the dashboard is green.
 
-**Gợi ý:** Hậu quả nghiệp vụ có thể khó đảo ngược. Cần xác minh nhanh và cân nhắc chặn đường ghi gây sai lệch; chấp nhận suy giảm chức năng có chủ đích nếu phù hợp. Xác nhận ảnh hưởng với nhóm nghiệp vụ, đối soát trước khi bật lại. “Dashboard xanh” không đủ làm bằng chứng an toàn.
+**Hint:** Business consequences may be hard to reverse. Verify quickly and consider blocking the corrupting write path; accept intentional functional degradation if appropriate. Confirm impact with business teams and reconcile before re-enabling. A "green dashboard" is not sufficient proof of safety.
 
-**Bài tập C — Khi nào mở lại lưu lượng?** Đội đã rate limit để bảo vệ DB, lỗi giảm nhưng backlog tăng và hệ thống hạ nguồn gần giới hạn kết nối.
+**Exercise C — When to reopen traffic?** The team applied rate limits to protect the DB; errors dropped, but backlog grew and downstream is near connection limits.
 
-**Gợi ý:** Không mở ngay 100% chỉ vì tỉ lệ lỗi giảm. Đặt ngưỡng an toàn DB và backlog, tăng dần lưu lượng, giám sát retry và thời gian tiêu backlog, giữ đường hoàn tác. Nếu không thể xả backlog an toàn, cần kế hoạch xử lý bổ sung và thông báo trạng thái dịch vụ suy giảm.
+**Hint:** Do not reopen to 100% immediately just because error rate fell. Set safe DB and backlog thresholds, ramp traffic gradually, monitor retries and backlog drain time, and keep a backout path. If backlog cannot drain safely, establish a supplementary handling plan and communicate degraded service status.
 
-## Ghi nhớ
+## Takeaways
 
-- **Mức tác động** quyết định tính khẩn cấp, dựa trên người dùng, chức năng, dữ liệu và nguy cơ lan rộng.
-- **Khả năng đảo ngược** phải xét cả cấu hình, trạng thái dữ liệu, phụ thuộc, thời gian phục hồi và bằng chứng kiểm chứng.
-- **Tác động cao + dễ đảo ngược:** thường ưu tiên can thiệp nhanh có guardrail. **Tác động thấp + khó đảo ngược:** thường thu thêm bằng chứng và thu hẹp phạm vi trước.
-- **Ngoại lệ an toàn:** chặn một chức năng gây hại có thể làm giảm tính sẵn sàng nhưng ngăn thiệt hại dữ liệu hoặc tài chính lớn hơn.
-- **Mỗi quyết định ứng cứu:** ghi mục tiêu, lý do, owner, ngưỡng dừng, phương án xử lý thất bại và cách xác minh.
+- **Impact level** determines urgency, based on users, functionality, data, and spread risk.
+- **Reversibility** must consider configuration, data state, dependencies, recovery time, and verification evidence.
+- **High impact + easily reversible:** usually prioritize rapid intervention with guardrails. **Low impact + hard to reverse:** usually gather more evidence and narrow scope first.
+- **Safety exception:** blocking a harmful function may lower availability but prevent far larger data or financial losses.
+- **Every response decision:** record goal, rationale, owner, stop thresholds, failure handling plan, and verification method.
 
-Năng lực quan trọng của Incident Command không phải là chọn biện pháp “mạnh nhất”, mà là **giảm thiệt hại thực tế sớm nhất có thể trong ranh giới an toàn được hiểu và theo dõi rõ ràng**. Sau khi ổn định, cần xác minh khôi phục, truyền thông về rủi ro còn lại và đưa bài học vào postmortem, runbook và diễn tập.
+The core skill of Incident Command is not picking the "strongest" measure, but **reducing real harm as early as possible within clearly understood and monitored safety boundaries**. After stabilization, verify recovery, communicate remaining risks, and feed lessons into postmortems, runbooks, and drills.

@@ -1,12 +1,12 @@
-# Chuyển kiểu, kiểm tra dữ liệu và thông báo trên form JSF
+# Type Conversion, Validation, and Messages on JSF Forms
 
-Trong chương **Tích hợp JSF**, một view-state của Spring Web Flow có thể hiển thị một trang JavaServer Faces (JSF) để người dùng nhập dữ liệu, kiểm tra và phát event chuyển sang bước tiếp theo. Trên trang đó, JSF chịu trách nhiệm chuyển đổi giá trị từ chuỗi request sang kiểu Java, chạy validator và hiển thị thông báo lỗi. Spring Web Flow tiếp nhận kết quả điều hướng khi JSF hoàn tất vòng đời xử lý request.
+In the **JSF Integration** chapter, a Spring Web Flow `view-state` can display a JavaServer Faces (JSF) page where users enter data, validate it, and emit an event to move to the next step. On that page, JSF converts request strings to Java types, runs validators, and displays error messages. Spring Web Flow handles navigation once JSF completes its request-processing lifecycle.
 
-Bài học này trình bày cách phối hợp các cơ chế converter, validator và message của JSF với state, event và transition của **SPRING_WEB_FLOW**. Ta sẽ xây dựng một form đặt chỗ có ngày tháng và số khách, phân biệt lỗi chuyển đổi với lỗi validation, hiển thị lỗi đúng trường, xử lý nút Hủy và kiểm thử hành vi khi form không hợp lệ.
+This lesson shows how to combine JSF's converters, validators, and messaging mechanisms with states, events, and transitions in **SPRING_WEB_FLOW**. We will build a reservation form with dates and guest counts, distinguish conversion errors from validation errors, display field-specific messages, handle the Cancel button, and test invalid-form behavior.
 
-## 1. Vai trò của JSF trong một view-state
+## 1. The role of JSF inside a view-state
 
-Spring Web Flow quản lý hành trình nhiều bước. JSF quản lý các thành phần giao diện và vòng đời xử lý form. Khi tích hợp Spring Faces, một view-state có thể sử dụng một trang JSF làm view:
+Spring Web Flow manages the multi-step journey. JSF manages UI components and the form-processing lifecycle. With Spring Faces integration, a `view-state` can use a JSF page as its view:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -29,87 +29,87 @@ Spring Web Flow quản lý hành trình nhiều bước. JSF quản lý các th�
 </flow>
 ~~~
 
-Trong ví dụ, biến flow có tên booking được đưa vào flow scope. Với cấu hình Spring Faces phù hợp, JSF Expression Language có thể truy cập biến đó bằng biểu thức #{booking}. Trang bookingForm.xhtml hiển thị form và phát event submit hoặc cancel. Flow definition quyết định event đó dẫn đến state nào.
+In this example, the flow variable `booking` is placed in flow scope. With proper Spring Faces configuration, JSF Expression Language accesses it via `#{booking}`. `bookingForm.xhtml` renders the form and emits `submit` or `cancel`. The flow definition decides which state those events lead to.
 
-Các thành phần có trách nhiệm riêng:
+Each piece has its own responsibility:
 
-- **JSF component tree** giữ trạng thái thành phần giao diện, giá trị người dùng gửi và trạng thái hợp lệ của từng input.
-- **Converter** chuyển chuỗi request thành kiểu Java và chuyển giá trị Java thành chuỗi hiển thị.
-- **Validator** kiểm tra giá trị đã chuyển đổi theo quy tắc dữ liệu.
-- **FacesMessage** ghi nhận thông báo gắn với một thành phần hoặc thông báo chung.
-- **Spring Web Flow** tiếp tục hành trình khi JSF hoàn tất xử lý và phát ra event điều hướng phù hợp.
+- **JSF component tree** holds UI component state, submitted user values, and per-input validity state.
+- **Converter** turns request strings into Java types and Java values back into display strings.
+- **Validator** checks converted values against data rules.
+- **FacesMessage** records component-specific or global messages.
+- **Spring Web Flow** continues the journey once JSF finishes processing and emits an appropriate navigation event.
 
-Tích hợp JSF cần được cấu hình theo phiên bản Spring Web Flow và JSF đang dùng. Các ví dụ bên dưới minh họa phần view và vòng đời JSF; namespace XML và package Jakarta/Javax cần khớp với runtime của ứng dụng.
+JSF integration must be configured for your exact Spring Web Flow and JSF versions. The examples below illustrate the view and JSF lifecycle; XML namespaces and Jakarta/Javax packages must match your application runtime.
 
-## 2. Vòng đời JSF quyết định khi nào flow được chuyển state
+## 2. The JSF lifecycle decides when the flow transitions
 
-Một request submit form JSF đi qua các pha chính của JSF lifecycle:
+A JSF form submit request passes through the main phases of the JSF lifecycle:
 
-1. **Restore View**: khôi phục component tree của trang.
-2. **Apply Request Values**: đọc các giá trị request và gán submitted value cho component.
-3. **Process Validations**: chạy converter và validator.
-4. **Update Model Values**: nếu dữ liệu hợp lệ, cập nhật giá trị vào model bean.
-5. **Invoke Application**: gọi action của nút hoặc lệnh được người dùng kích hoạt.
-6. **Render Response**: render trang phản hồi.
+1. **Restore View**: restores the page's component tree.
+2. **Apply Request Values**: reads request parameters and sets submitted values on components.
+3. **Process Validations**: runs converters and validators.
+4. **Update Model Values**: if data is valid, updates values on model beans.
+5. **Invoke Application**: invokes the action of the triggered button or command.
+6. **Render Response**: renders the response page.
 
-Converter và validator chạy trước khi model được cập nhật. Nếu một trường không chuyển đổi được hoặc validation thất bại, JSF đánh dấu component không hợp lệ, thêm FacesMessage và chuyển đến pha render response. Model không được cập nhật đầy đủ và action điều hướng thông thường không được gọi.
+Converters and validators run before the model is updated. If a field fails to convert or validate, JSF marks the component invalid, adds a `FacesMessage`, and jumps to Render Response. The model is not fully updated and normal navigation actions are not called.
 
-Điều này có ý nghĩa trực tiếp với Spring Web Flow: khi JSF validation thất bại, event submit thường chưa được phát đến flow executor. Vì vậy transition từ bookingForm sang reviewBooking không được thực hiện. Người dùng ở lại trang form và có thể sửa dữ liệu dựa trên thông báo lỗi.
+This directly impacts Spring Web Flow: when JSF validation fails, the `submit` event is normally never sent to the flow executor. Consequently, the transition from `bookingForm` to `reviewBooking` does not run. The user stays on the form page and can fix inputs using the error messages.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gửi form JSF"] --> B["Restore View / Apply Request Values"]
-    B --> C["Converter: chuỗi sang kiểu Java"]
-    C --> D{"Chuyển đổi thành công?"}
-    D -->|"Không"| E["Ghi FacesMessage"]
-    D -->|"Có"| F["Validator kiểm tra giá trị"]
-    F --> G{"Validation hợp lệ?"}
-    G -->|"Không"| E
-    G -->|"Có"| H["Update Model Values"]
-    H --> I["Invoke Application: gọi action"]
-    I --> J["Spring Faces phát flow event"]
-    J --> K["Spring Web Flow chọn transition"]
-    E --> L["Render Response: hiển thị lỗi trên form"]
+    A["User submits JSF form"] --> B["Restore View / Apply Request Values"]
+    B --> C["Converter: string to Java type"]
+    C --> D{"Conversion succeeded?"}
+    D -->|"No"| E["Record FacesMessage"]
+    D -->|"Yes"| F["Validator checks value"]
+    F --> G{"Validation passed?"}
+    G -->|"No"| E
+    G -->|"Yes"| H["Update Model Values"]
+    H --> I["Invoke Application: run action"]
+    I --> J["Spring Faces fires flow event"]
+    J --> K["Spring Web Flow picks transition"]
+    E --> L["Render Response: show errors on form"]
 ~~~
 
-Không nên xem việc khai báo transition trong flow XML là đủ để form luôn chuyển state. Event chỉ được xử lý khi request vượt qua các pha JSF cần thiết. Khi validation không thành công, việc ở lại form là hành vi bình thường và thường là điều người dùng mong muốn.
+Do not assume that declaring a transition in flow XML guarantees the form always changes state. Events are processed only after the request clears the required JSF phases. Staying on the form on validation failure is normal and usually what users expect.
 
-## 3. Phân biệt conversion và validation
+## 3. Distinguishing conversion from validation
 
-Hai loại lỗi thường xuất hiện cạnh nhau nhưng mang ý nghĩa khác nhau.
+These two error types often appear side by side yet mean different things.
 
-**Conversion** trả lời câu hỏi: giá trị người dùng gửi có thể chuyển thành kiểu Java mà thuộc tính yêu cầu hay không?
+**Conversion** answers the question: can the user's submitted string be turned into the Java type required by the property?
 
-Ví dụ:
+Examples:
 
-- Chuỗi 3 có thể chuyển thành Integer.
-- Chuỗi abc không thể chuyển thành Integer.
-- Chuỗi 25/11/2026 có thể chuyển thành Date nếu converter dùng đúng pattern.
-- Chuỗi 2026-99-99 không phải ngày hợp lệ.
+- `"3"` can convert to `Integer`.
+- `"abc"` cannot convert to `Integer`.
+- `"25/11/2026"` can convert to `Date` if the converter uses the matching pattern.
+- `"2026-99-99"` is not a valid date.
 
-**Validation** trả lời câu hỏi: giá trị đã chuyển đổi có thỏa quy tắc của ứng dụng hay không?
+**Validation** answers the question: does the converted value satisfy the application's rules?
 
-Ví dụ:
+Examples:
 
-- Số khách là 0 có thể chuyển thành Integer, nhưng không thỏa quy tắc phải có ít nhất một khách.
-- Ngày kết thúc có thể chuyển thành Date, nhưng không được trước ngày bắt đầu.
-- Tên khách có thể là chuỗi hợp lệ về kiểu, nhưng không được để trống.
+- Guest count `0` converts to `Integer`, yet violates the rule requiring at least one guest.
+- End date converts to `Date`, yet must not precede start date.
+- Guest name is already a valid string type, yet must not be blank.
 
-| Giá trị người dùng nhập | Conversion | Validation | Kết quả |
+| User input | Conversion | Validation | Result |
 |---|---|---|---|
-| 3 khách | Thành công thành Integer | Hợp lệ nếu giới hạn cho phép | Có thể cập nhật model |
-| 0 khách | Thành công thành Integer | Không hợp lệ nếu tối thiểu là 1 | Hiển thị lỗi validation |
-| abc khách | Không chuyển thành Integer | Validator không nhận được giá trị số mới hợp lệ | Hiển thị lỗi conversion |
-| 25/11/2026 | Thành công nếu pattern phù hợp | Kiểm tra quy tắc ngày | Có thể hợp lệ |
-| 40/19/2026 | Chuyển đổi ngày thất bại | Không đến bước kiểm tra ngày nghiệp vụ | Hiển thị lỗi conversion |
+| `3` guests | Succeeds as `Integer` | Valid if within allowed range | Model can be updated |
+| `0` guests | Succeeds as `Integer` | Invalid if minimum is 1 | Validation error displayed |
+| `abc` guests | Fails to convert to `Integer` | Validator receives no new valid number | Conversion error displayed |
+| `25/11/2026` | Succeeds with matching pattern | Checked against date rules | May be valid |
+| `40/19/2026` | Date conversion fails | Never reaches business date checks | Conversion error displayed |
 
-Khi xử lý lỗi, hãy xác định lỗi nằm ở converter hay validator. Không nên cố sửa lỗi định dạng bằng cách nới lỏng quy tắc nghiệp vụ; cũng không nên dùng validator để xử lý một chuỗi vốn không thể chuyển thành kiểu dữ liệu đích.
+When debugging errors, check whether the failure is in the converter or validator. Never relax business rules to fix a formatting issue, and never use a validator to parse a string that cannot even convert to the target type.
 
-## 4. Dùng converter có sẵn của JSF
+## 4. Using built-in JSF converters
 
-JSF cung cấp các converter phổ biến cho số và ngày tháng. Có thể khai báo trực tiếp trong XHTML.
+JSF provides standard converters for numbers and dates that can be declared directly in XHTML.
 
-Ví dụ form đặt chỗ:
+Reservation form example:
 
 ~~~xml
 <!DOCTYPE html>
@@ -117,7 +117,7 @@ Ví dụ form đặt chỗ:
       xmlns:h="jakarta.faces.html"
       xmlns:f="jakarta.faces.core">
 <h:head>
-    <title>Thông tin đặt chỗ</title>
+    <title>Reservation Information</title>
 </h:head>
 <h:body>
     <h:form id="bookingForm">
@@ -129,42 +129,42 @@ Ví dụ form đặt chỗ:
         <h:panelGrid columns="3">
 
             <h:outputLabel for="customerName"
-                           value="Tên khách hàng" />
+                           value="Customer name" />
             <h:inputText id="customerName"
                          value="#{booking.customerName}"
                          required="true"
-                         requiredMessage="Vui lòng nhập tên khách hàng."
+                         requiredMessage="Please enter the customer name."
                          maxlength="120" />
             <h:message for="customerName" />
 
             <h:outputLabel for="startDate"
-                           value="Ngày bắt đầu" />
+                           value="Start date" />
             <h:inputText id="startDate"
                          value="#{booking.startDate}"
                          required="true"
-                         requiredMessage="Vui lòng nhập ngày bắt đầu."
-                         converterMessage="Ngày bắt đầu phải theo định dạng ngày/tháng/năm.">
+                         requiredMessage="Please enter the start date."
+                         converterMessage="Start date must follow dd/MM/yyyy format.">
                 <f:convertDateTime pattern="dd/MM/yyyy" />
             </h:inputText>
             <h:message for="startDate" />
 
             <h:outputLabel for="endDate"
-                           value="Ngày kết thúc" />
+                           value="End date" />
             <h:inputText id="endDate"
                          value="#{booking.endDate}"
-                         converterMessage="Ngày kết thúc không đúng định dạng.">
+                         converterMessage="End date format is invalid.">
                 <f:convertDateTime pattern="dd/MM/yyyy" />
             </h:inputText>
             <h:message for="endDate" />
 
             <h:outputLabel for="guests"
-                           value="Số khách" />
+                           value="Guests" />
             <h:inputText id="guests"
                          value="#{booking.guests}"
                          required="true"
-                         requiredMessage="Vui lòng nhập số khách."
-                         converterMessage="Số khách phải là số nguyên."
-                         validatorMessage="Số khách phải từ 1 đến 8.">
+                         requiredMessage="Please enter the number of guests."
+                         converterMessage="Guests must be an integer."
+                         validatorMessage="Guests must be between 1 and 8.">
                 <f:convertNumber integerOnly="true"
                                  groupingUsed="false" />
                 <f:validateLongRange minimum="1" maximum="8" />
@@ -174,11 +174,11 @@ Ví dụ form đặt chỗ:
         </h:panelGrid>
 
         <h:commandButton id="submit"
-                         value="Kiểm tra và tiếp tục"
+                         value="Validate and Continue"
                          action="submit" />
 
         <h:commandButton id="cancel"
-                         value="Hủy"
+                         value="Cancel"
                          action="cancel"
                          immediate="true" />
 
@@ -187,21 +187,21 @@ Ví dụ form đặt chỗ:
 </html>
 ~~~
 
-Ví dụ dùng namespace Jakarta Faces hiện đại. Với ứng dụng JSF cũ, thay namespace bằng URI phù hợp với phiên bản, chẳng hạn http://xmlns.jcp.org/jsf/html và http://xmlns.jcp.org/jsf/core.
+This example uses modern Jakarta Faces namespaces. For legacy JSF apps, use URIs matching your version, such as `http://xmlns.jcp.org/jsf/html` and `http://xmlns.jcp.org/jsf/core`.
 
-Các converter được dùng:
+Converters used:
 
-- f:convertDateTime chuyển chuỗi ngày theo pattern dd/MM/yyyy thành kiểu ngày của model.
-- f:convertNumber chuyển chuỗi số thành kiểu số tương ứng với thuộc tính.
-- f:validateLongRange kiểm tra số khách nằm trong khoảng từ 1 đến 8.
+- `f:convertDateTime` converts date strings matching `dd/MM/yyyy` into the model's date type.
+- `f:convertNumber` converts numeric strings into the property's numeric type.
+- `f:validateLongRange` checks that guests is between 1 and 8.
 
-Các thuộc tính required, converterMessage và validatorMessage cho phép tùy chỉnh thông báo ngay tại component. h:message hiển thị lỗi của một trường; h:messages hiển thị danh sách thông báo chung hoặc tất cả thông báo tùy cấu hình.
+Attributes `required`, `converterMessage`, and `validatorMessage` let you customize messages right on the component. `h:message` shows errors for one field; `h:messages` shows global messages or all messages depending on configuration.
 
-Kiểu Java của các thuộc tính phải tương thích với converter. Ví dụ startDate và endDate có thể dùng java.util.Date; guests có thể dùng Integer. Nếu model dùng LocalDate hoặc kiểu miền riêng, cần converter tương thích với kiểu đó hoặc converter tùy chỉnh.
+Java property types must be compatible with their converters. For instance, `startDate` and `endDate` can use `java.util.Date`; `guests` can use `Integer`. If the model uses `LocalDate` or a custom domain type, use a converter compatible with that type or write a custom converter.
 
-## 5. Giới hạn độ dài và khoảng giá trị bằng validator có sẵn
+## 5. Constraining lengths and ranges with built-in validators
 
-JSF cung cấp các validator tiêu chuẩn cho những quy tắc đơn giản:
+JSF includes standard validators for simple rules:
 
 ~~~xml
 <h:inputText id="customerName"
@@ -217,25 +217,25 @@ JSF cung cấp các validator tiêu chuẩn cho những quy tắc đơn giản:
 </h:inputText>
 ~~~
 
-Một số validator thường dùng:
+Common validators:
 
-| Tag | Mục đích |
+| Tag | Purpose |
 |---|---|
-| f:validateLength | Giới hạn độ dài chuỗi |
-| f:validateLongRange | Giới hạn giá trị số nguyên theo khoảng |
-| f:validateDoubleRange | Giới hạn giá trị số thực theo khoảng |
-| f:validateRegex | Kiểm tra chuỗi theo biểu thức chính quy ở các phiên bản JSF hỗ trợ |
-| f:validateBean | Kích hoạt kiểm tra constraint Bean Validation theo cấu hình |
+| `f:validateLength` | Constrains string length |
+| `f:validateLongRange` | Constrains integer values to a range |
+| `f:validateDoubleRange` | Constrains floating-point values to a range |
+| `f:validateRegex` | Matches strings against a regular expression in supporting JSF versions |
+| `f:validateBean` | Triggers Bean Validation constraints as configured |
 
-required kiểm tra component có giá trị bắt buộc hay không. validateLength kiểm tra độ dài. validateLongRange kiểm tra khoảng số. Hãy chọn validator đúng ý nghĩa dữ liệu thay vì dùng một regex phức tạp cho mọi quy tắc.
+`required` checks whether the component has a non-empty value. `validateLength` checks length. `validateLongRange` checks numeric bounds. Choose the validator matching the data semantics rather than writing a complex regex for every rule.
 
-Nếu trường số cần chấp nhận giá trị thập phân, converter phải tạo kiểu số tương ứng và validator cũng phải dùng khoảng phù hợp. Không dùng Integer cho giá trị tiền hoặc tỷ lệ có phần thập phân.
+If a numeric field accepts decimals, the converter must produce an appropriate decimal type and the validator must use a matching range. Do not use `Integer` for monetary amounts or fractional rates.
 
-## 6. Tạo custom Converter khi kiểu dữ liệu có quy tắc riêng
+## 6. Creating a custom Converter for domain-specific types
 
-Converter tùy chỉnh phù hợp khi dữ liệu cần cách biểu diễn hoặc phân tích không có sẵn trong converter tiêu chuẩn. Ví dụ, mã phòng có dạng R-102 và cần chuyển thành đối tượng RoomCode.
+A custom converter fits types whose formatting or parsing rules are not handled by standard converters. For example, a room code looks like `R-102` and must convert to a `RoomCode` object.
 
-Với JSF hỗ trợ Converter generic:
+With JSF supporting generic `Converter`:
 
 ~~~java
 import jakarta.faces.component.UIComponent;
@@ -263,8 +263,8 @@ public class RoomCodeConverter implements Converter<RoomCode> {
         } catch (IllegalArgumentException ex) {
             FacesMessage message = new FacesMessage(
                 FacesMessage.SEVERITY_ERROR,
-                "Mã phòng không hợp lệ.",
-                "Nhập mã theo dạng R-102."
+                "Invalid room code.",
+                "Enter a code in the format R-102."
             );
             throw new ConverterException(message);
         }
@@ -281,18 +281,18 @@ public class RoomCodeConverter implements Converter<RoomCode> {
 }
 ~~~
 
-Hai phương thức có nhiệm vụ ngược nhau:
+The two methods are inverses of each other:
 
-- getAsObject nhận chuỗi từ request và tạo đối tượng Java.
-- getAsString chuyển đối tượng Java thành chuỗi để hiển thị trong component.
+- `getAsObject` takes a request string and builds a Java object.
+- `getAsString` turns a Java object into a string for component rendering.
 
-Converter không nên truy cập repository hoặc thực hiện nghiệp vụ phức tạp. Nếu việc chuyển đổi cần tra cứu dữ liệu, hãy cân nhắc dùng một mã định danh đơn giản rồi để service kiểm tra bản ghi sau khi form hợp lệ. Điều này giúp converter có thể tái sử dụng và tránh truy vấn bất ngờ trong JSF lifecycle.
+A converter should not query repositories or run complex business logic. If conversion would require data lookups, prefer parsing a simple identifier and letting a service validate the record after the form is valid. This keeps converters reusable and prevents unexpected queries inside the JSF lifecycle.
 
-Với phiên bản JSF cũ dùng Converter không generic, chữ ký phương thức có thể khác về kiểu tham số và kiểu trả về. Package cũng thay đổi giữa javax.faces và jakarta.faces. Hãy viết đúng API của phiên bản triển khai.
+In older JSF versions with non-generic `Converter`, method parameter and return types differ. Packages also differ between `javax.faces` and `jakarta.faces`. Write against the exact API of your deployment version.
 
-## 7. Tạo custom Validator cho quy tắc riêng của một trường
+## 7. Creating a custom Validator for single-field rules
 
-Khi quy tắc không thể biểu diễn bằng validator có sẵn, có thể tạo Validator tùy chỉnh. Ví dụ số khách phải thuộc khoảng 1 đến 8 và chỉ được phép áp dụng cho một loại đặt chỗ cụ thể.
+When a rule cannot be expressed with built-in validators, create a custom `Validator`. For example, guest count must be between 1 and 8 for a particular reservation rule.
 
 ~~~java
 import jakarta.faces.application.FacesMessage;
@@ -318,8 +318,8 @@ public class GuestCountValidator implements Validator<Integer> {
         if (value < 1 || value > 8) {
             FacesMessage message = new FacesMessage(
                 FacesMessage.SEVERITY_ERROR,
-                "Số khách không hợp lệ.",
-                "Một đặt chỗ phải có từ 1 đến 8 khách."
+                "Invalid guest count.",
+                "A reservation must have between 1 and 8 guests."
             );
             throw new ValidatorException(message);
         }
@@ -327,7 +327,7 @@ public class GuestCountValidator implements Validator<Integer> {
 }
 ~~~
 
-Gắn validator vào component:
+Attach the validator to the component:
 
 ~~~xml
 <h:inputText id="guests"
@@ -338,15 +338,15 @@ Gắn validator vào component:
 <h:message for="guests" />
 ~~~
 
-Khi validator phát hiện lỗi, nó ném ValidatorException chứa FacesMessage. JSF gắn thông báo vào component và không tiếp tục cập nhật model như một request hợp lệ.
+When the validator detects an error, it throws a `ValidatorException` wrapping a `FacesMessage`. JSF attaches the message to the component and stops before updating the model as a valid request.
 
-Validator cấp component nên tập trung vào giá trị của trường đó. Không nên nhồi kiểm tra nhiều trường hoặc truy cập database vào một validator nhỏ. Quy tắc cần nhiều dữ liệu thường phù hợp hơn với Bean Validation cấp class hoặc service nghiệp vụ.
+Component-level validators should focus on that single field's value. Do not cram cross-field checks or database queries into a small field validator. Multi-value rules fit better in class-level Bean Validation or business services.
 
-## 8. Kiểm tra quan hệ giữa nhiều trường
+## 8. Validating relationships across multiple fields
 
-Một số quy tắc cần so sánh nhiều thuộc tính, ví dụ ngày kết thúc không được trước ngày bắt đầu. Validator gắn vào riêng trường endDate không phải lúc nào cũng có đầy đủ ngữ cảnh của toàn bộ model, đặc biệt khi thứ tự component hoặc quá trình cập nhật model thay đổi.
+Some rules compare multiple properties, such as end date must not precede start date. A validator attached solely to `endDate` does not always have clean access to the entire model, especially when component ordering or model update timing varies.
 
-Có thể dùng Bean Validation với constraint cấp class. Ví dụ annotation tùy chỉnh:
+You can use Bean Validation with a class-level constraint. Example custom annotation:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -360,13 +360,13 @@ import jakarta.validation.Payload;
 @Retention(RetentionPolicy.RUNTIME)
 @Constraint(validatedBy = BookingDateRangeValidator.class)
 public @interface ValidBookingDateRange {
-    String message() default "Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.";
+    String message() default "End date must be on or after start date.";
     Class<?>[] groups() default {};
     Class<? extends Payload>[] payload() default {};
 }
 ~~~
 
-Validator cấp class:
+Class-level validator:
 
 ~~~java
 import jakarta.validation.ConstraintValidator;
@@ -391,7 +391,7 @@ public class BookingDateRangeValidator
 }
 ~~~
 
-Gắn constraint lên model:
+Apply the constraint to the model:
 
 ~~~java
 import java.util.Date;
@@ -401,22 +401,22 @@ public class BookingForm {
     private Date startDate;
     private Date endDate;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Khi JSF tích hợp Bean Validation và chạy validate bean, constraint cấp class có thể kiểm tra mối quan hệ giữa hai trường. Hãy kiểm tra cấu hình Bean Validation provider và cách JSF kích hoạt validation trong ứng dụng. Với lỗi cấp class, thông báo thường là global message; nếu muốn hiển thị ngay cạnh một trường, có thể tùy chỉnh ConstraintValidatorContext để gắn property path phù hợp.
+When JSF integrates Bean Validation and validates the bean, class-level constraints can verify relationships between fields. Check your Bean Validation provider setup and how JSF triggers bean validation in the application. For class-level errors, messages are normally global; to attach one next to a specific field, customize `ConstraintValidatorContext` with a property node path.
 
-Không nên dùng kiểm tra ở giao diện làm lớp bảo vệ duy nhất. Service vẫn cần kiểm tra lại ngày tháng và các quy tắc nghiệp vụ trước khi lưu hoặc xác nhận đặt chỗ.
+Never rely on UI checks as the sole safeguard. Services must still re-validate dates and business rules before saving or confirming a reservation.
 
-## 9. Hiển thị FacesMessage đúng vị trí
+## 9. Displaying FacesMessage in the right place
 
-JSF lưu thông báo trong FacesContext của request hiện tại. Có thể hiển thị thông báo theo hai cách chính:
+JSF stores messages in the active request's `FacesContext`. Messages can be rendered in two main ways:
 
-- h:message với thuộc tính for trỏ đến client ID của một input, dùng cho lỗi cụ thể của trường.
-- h:messages hiển thị nhiều thông báo trong form hoặc các thông báo chung.
+- `h:message` with `for` pointing to an input's client ID for field-specific errors.
+- `h:messages` displaying multiple form messages or global messages.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <h:form id="bookingForm">
@@ -429,40 +429,40 @@ Ví dụ:
     <h:inputText id="email"
                  value="#{booking.email}"
                  required="true"
-                 requiredMessage="Vui lòng nhập email."
-                 validatorMessage="Email không đúng định dạng.">
+                 requiredMessage="Please enter an email."
+                 validatorMessage="Invalid email format.">
         <f:validateRegex pattern="^[^@\s]+@[^@\s]+\.[^@\s]+$" />
     </h:inputText>
     <h:message for="email" styleClass="field-error" />
 </h:form>
 ~~~
 
-Thông báo gắn với email sẽ xuất hiện cạnh input tương ứng. Thông báo không gắn với component cụ thể có thể được hiển thị trong h:messages globalOnly=true.
+Messages tied to `email` appear next to that input. Messages not tied to a specific component appear in `h:messages globalOnly="true"`.
 
-Không nên chỉ hiển thị lỗi bằng màu sắc hoặc biểu tượng. Hãy dùng văn bản dễ hiểu, đặt gần trường liên quan và bảo đảm người dùng có thể nhận biết lỗi bằng công nghệ hỗ trợ. Nếu có nhiều lỗi, phần tổng hợp ở đầu form giúp người dùng thấy còn những vấn đề nào cần sửa.
+Never communicate errors solely through color or icons. Use clear text placed near the relevant field and ensure assistive technologies can read it. When multiple errors occur, a summary at the top of the form helps users see everything that needs attention.
 
-### Tạo thông báo từ code
+### Creating messages from code
 
-Khi một action hoặc listener cần thêm thông báo cho người dùng, có thể dùng FacesContext:
+When an action or listener needs to add a user message, use `FacesContext`:
 
 ~~~java
 FacesContext.getCurrentInstance().addMessage(
     null,
     new FacesMessage(
         FacesMessage.SEVERITY_INFO,
-        "Đã lưu bản nháp.",
+        "Draft saved.",
         null
     )
 );
 ~~~
 
-Tham số đầu tiên là client ID. Giá trị null tạo thông báo chung; nếu muốn gắn với một component, truyền client ID tương ứng. Các mức severity thường gồm INFO, WARN, ERROR và FATAL.
+The first parameter is the client ID. `null` creates a global message; to target a component, pass its client ID. Severity levels include `INFO`, `WARN`, `ERROR`, and `FATAL`.
 
-FacesMessage thuộc request JSF hiện tại. Nếu ứng dụng redirect sang request mới, không nên giả định message sẽ tự tồn tại. Với thông báo sau redirect, hãy dùng cơ chế flash phù hợp của JSF hoặc MVC tùy điểm đích; nếu chỉ chuyển state và render view tiếp theo trong cùng flow execution, hãy xác định rõ cách tích hợp giữ message của ứng dụng.
+`FacesMessage` lives in the current JSF request. If the application redirects to a new request, do not assume messages survive automatically. For post-redirect notices, use JSF or MVC flash mechanisms depending on the target; if transitioning to another view within the same flow execution, check how your integration preserves messages.
 
-## 10. Kết hợp Bean Validation với form JSF
+## 10. Combining Bean Validation with JSF forms
 
-Bean Validation giúp đặt quy tắc gần model và tái sử dụng chúng ngoài JSF. Ví dụ:
+Bean Validation keeps rules close to the model so they can be reused outside JSF. Example:
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -473,25 +473,25 @@ import jakarta.validation.constraints.Size;
 
 public class BookingForm {
 
-    @NotBlank(message = "Vui lòng nhập tên khách hàng.")
-    @Size(max = 120, message = "Tên không được dài quá 120 ký tự.")
+    @NotBlank(message = "Please enter the customer name.")
+    @Size(max = 120, message = "Name cannot exceed 120 characters.")
     private String customerName;
 
-    @NotNull(message = "Vui lòng nhập số khách.")
-    @Min(value = 1, message = "Số khách tối thiểu là 1.")
-    @Max(value = 8, message = "Số khách tối đa là 8.")
+    @NotNull(message = "Please enter the number of guests.")
+    @Min(value = 1, message = "Minimum number of guests is 1.")
+    @Max(value = 8, message = "Maximum number of guests is 8.")
     private Integer guests;
 
     private Date startDate;
     private Date endDate;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Nếu Bean Validation provider được cài đặt và tích hợp với JSF, các constraint có thể được chạy trong pha Process Validations. Có thể dùng f:validateBean để điều khiển validation bean ở phạm vi component hoặc form theo phiên bản JSF.
+When a Bean Validation provider is installed and integrated with JSF, constraints run during Process Validations. You can use `f:validateBean` to control bean validation per component or form depending on the JSF version.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <h:form id="bookingForm">
@@ -506,13 +506,13 @@ Ví dụ:
 </h:form>
 ~~~
 
-Hãy tránh khai báo cùng một quy tắc ở quá nhiều nơi nếu không có lý do. Nếu vừa dùng f:validateLongRange vừa dùng @Min/@Max với thông báo khác nhau, người dùng có thể thấy thông báo trùng. Chọn nơi chịu trách nhiệm cho mỗi quy tắc và kiểm thử thứ tự thực thi.
+Avoid declaring the exact same rule in too many places without reason. Using both `f:validateLongRange` and `@Min`/`@Max` with different messages can show duplicate errors to users. Pick one authoritative place for each rule and test execution order.
 
-Bean Validation phù hợp với quy tắc dữ liệu của model. Những quy tắc cần tra cứu trạng thái hệ thống, kiểm tra quyền hoặc xác nhận giao dịch vẫn phải nằm ở service nghiệp vụ.
+Bean Validation fits model-level data constraints. Rules that query system state, check permissions, or confirm transactions still belong in business services.
 
-## 11. Vì sao lỗi validation ngăn transition của Spring Web Flow?
+## 11. Why do validation errors block Spring Web Flow transitions?
 
-Giả sử view-state có transition:
+Suppose a `view-state` defines a transition:
 
 ~~~xml
 <view-state id="bookingForm" view="bookingForm.xhtml">
@@ -520,31 +520,31 @@ Giả sử view-state có transition:
 </view-state>
 ~~~
 
-Nút JSF phát action outcome submit:
+The JSF button emits action outcome `submit`:
 
 ~~~xml
-<h:commandButton value="Tiếp tục" action="submit" />
+<h:commandButton value="Continue" action="submit" />
 ~~~
 
-Trong môi trường Spring Faces đã tích hợp điều hướng flow, action outcome được ánh xạ thành flow event. Nhưng JSF chỉ gọi action khi các bước xử lý cần thiết hoàn tất. Nếu converter hoặc validator thất bại, JSF chuyển đến Render Response và hiển thị lại form. Event submit không được phát, nên transition không chạy.
+In a Spring Faces setup with flow navigation wired, action outcomes map to flow events. However, JSF invokes the action only when prior lifecycle phases succeed. If a converter or validator fails, JSF jumps to Render Response and re-renders the form. The `submit` event never fires, so the transition does not run.
 
-Điều này tránh việc flow chuyển sang reviewBooking khi model chưa nhận đủ dữ liệu hợp lệ. Người dùng vẫn ở bookingForm, các thông báo được hiển thị và có thể sửa lại.
+This prevents the flow from entering `reviewBooking` before the model holds valid data. The user stays on `bookingForm`, sees the messages, and can correct inputs.
 
-Không nên gọi flow executor thủ công từ validator để ép chuyển state. Validator có trách nhiệm kiểm tra dữ liệu và báo lỗi; navigation nên diễn ra thông qua action/event của JSF và cơ chế tích hợp Spring Faces.
+Do not invoke the flow executor manually from inside a validator to force a state transition. Validators are responsible for checking data and reporting errors; navigation should happen through JSF actions/events and Spring Faces integration.
 
-## 12. Xử lý nút Hủy khi form đang có lỗi
+## 12. Handling the Cancel button when the form has errors
 
-Một vấn đề thường gặp: người dùng nhập ngày không hợp lệ rồi bấm Hủy. Nếu nút Hủy cũng đi qua validation đầy đủ, lỗi ngày tháng có thể ngăn action cancel được gọi. Người dùng bị giữ lại ở form dù muốn rời khỏi nó.
+A common issue: the user types an invalid date and then clicks Cancel. If the Cancel button undergoes full validation, the invalid date can block the `cancel` action from running. The user gets trapped on the form despite trying to leave.
 
-Có thể dùng immediate=true trên command component Hủy để xử lý action sớm trong JSF lifecycle:
+Set `immediate="true"` on the Cancel command component so its action processes early in the JSF lifecycle:
 
 ~~~xml
-<h:commandButton value="Hủy"
+<h:commandButton value="Cancel"
                  action="cancel"
                  immediate="true" />
 ~~~
 
-Trong flow definition, transition Hủy chỉ cần khai báo event và state đích:
+In the flow definition, the cancel transition only needs to declare the event and target state:
 
 ~~~xml
 <view-state id="bookingForm" view="bookingForm.xhtml">
@@ -554,42 +554,42 @@ Trong flow definition, transition Hủy chỉ cần khai báo event và state đ
 </view-state>
 ~~~
 
-Trong JSF view, cơ chế chính để nút Hủy không bị converter/validator thông thường chặn là immediate trên command component. Cần phân biệt hai lớp:
+In JSF views, the primary way to prevent normal converters/validators from blocking Cancel is `immediate` on the command component. Distinguish the two layers:
 
-- immediate trên JSF command component đưa action event vào pha sớm của JSF lifecycle, trước khi các input chạy validation thông thường và cập nhật model.
-- bind và validate trên transition của Spring Web Flow điều khiển binder/validator riêng của Web Flow trong những view technology sử dụng cơ chế đó. Chúng không tắt converter hoặc validator của component JSF.
+- `immediate` on a JSF command component moves the action event to an early JSF lifecycle phase, before inputs run normal validation and model updates.
+- `bind` and `validate` on a Spring Web Flow transition control Web Flow's own binder/validator in view technologies that use that mechanism. They do not turn off JSF component converters or validators.
 
-Không nên xem immediate=true và validate=false là hai thuộc tính thay thế nhau. Với một view JSF, chỉ đặt validate=false trên transition của Web Flow không tắt JSF validation. Ngược lại, immediate=true có thể khiến model không được cập nhật từ các trường form vừa sửa. Đây thường là điều đúng với Hủy, nhưng không phù hợp nếu nút cần giữ các thay đổi mới nhất.
+Do not treat `immediate="true"` and `validate="false"` as interchangeable. On a JSF view, setting `validate="false"` on a Web Flow transition alone does not disable JSF validation. Conversely, `immediate="true"` skips updating the model from newly edited form fields. That is usually right for Cancel, yet inappropriate if a button must preserve recent edits.
 
-Hãy kiểm thử nút Hủy với một form có lỗi conversion và một form có lỗi validation để chắc chắn event cancel vẫn được phát và dữ liệu chưa xác nhận không bị lưu ngoài ý muốn.
+Test the Cancel button on both a form with a conversion error and a form with a validation error to confirm the `cancel` event still fires and unconfirmed edits are not persisted accidentally.
 
-## 13. Thông báo sau khi chuyển state hoặc redirect
+## 13. Messages after state transitions or redirects
 
-Có ba tình huống khác nhau:
+There are three distinct situations:
 
-1. **Ở lại cùng view vì validation lỗi**: FacesMessage được render trong response JSF hiện tại.
-2. **Chuyển sang view-state khác trong flow**: dữ liệu và message cần được xử lý theo cơ chế tích hợp JSF/Spring Faces và vòng đời view của flow. Không mặc định mọi FacesMessage sẽ tồn tại sau mọi lần điều hướng.
-3. **Root flow kết thúc và redirect sang trang MVC hoặc JSF độc lập**: message trong FacesContext của request trước không tự động chuyển sang request mới.
+1. **Staying on the same view due to validation errors**: `FacesMessage` renders in the current JSF response.
+2. **Moving to another `view-state` inside the flow**: data and messages must follow the JSF/Spring Faces integration and flow view lifecycle. Do not assume every `FacesMessage` survives every navigation step.
+3. **Root flow ends and redirects to a standalone MVC or JSF page**: messages in the previous request's `FacesContext` do not automatically carry over to the new request.
 
-Nếu đích là một trang JSF và muốn dùng cơ chế flash của JSF, có thể lưu thông báo trước redirect:
+If the destination is a JSF page and you want to use JSF's flash mechanism, store the notice before redirecting:
 
 ~~~java
 FacesContext context = FacesContext.getCurrentInstance();
 
 context.getExternalContext()
        .getFlash()
-       .put("notice", "Đặt chỗ đã được xác nhận.");
+       .put("notice", "Reservation confirmed.");
 ~~~
 
-Trang JSF đích có thể đọc flash scope theo cách mà phiên bản JSF hỗ trợ. Nếu đích là Spring MVC, hãy dùng MVC FlashMap. Còn nếu dữ liệu cần tồn tại xuyên nhiều state của flow, dùng scope phù hợp của Spring Web Flow hoặc lưu kết quả nghiệp vụ bền vững.
+The target JSF page can read flash scope as supported by the JSF version. If the target is Spring MVC, use MVC `FlashMap`. If data needs to survive across multiple flow states, use the appropriate Spring Web Flow scope or persist business results durably.
 
-Đừng nhầm JSF Flash, Spring Web Flow flash scope và Spring MVC FlashMap. Chúng có API và vòng đời khác nhau, dù cùng phục vụ một số tình huống dữ liệu tạm thời.
+Do not confuse JSF Flash, Spring Web Flow flash scope, and Spring MVC `FlashMap`. They have distinct APIs and lifecycles even though all serve short-lived data needs.
 
-## 14. Bản địa hóa thông báo và trải nghiệm sửa lỗi
+## 14. Localizing messages and improving error recovery
 
-Thông báo nên được viết theo ngôn ngữ của người dùng và giải thích cách sửa. Tránh chỉ hiển thị các câu chung chung như “Conversion Error” hoặc “Validation Error”.
+Messages should be written in the user's language and explain how to fix the issue. Avoid generic phrases like "Conversion Error" or "Validation Error".
 
-Có thể dùng message bundle trong cấu hình JSF để quản lý thông báo theo locale:
+Use a message bundle in JSF configuration to manage locale-specific messages:
 
 ~~~xml
 <application>
@@ -597,93 +597,93 @@ Có thể dùng message bundle trong cấu hình JSF để quản lý thông bá
 </application>
 ~~~
 
-Trong file resource bundle, đặt thông báo theo các key JSF hoặc key ứng dụng. Tên key mặc định cho converter và validator có thể khác giữa namespace javax và jakarta cũng như phiên bản JSF; hãy kiểm tra runtime đang dùng. Với lỗi riêng của ứng dụng, có thể đặt key cho annotation Bean Validation hoặc custom validator.
+In the resource bundle file, define messages under standard JSF keys or application keys. Default converter/validator keys can differ between `javax` and `jakarta` namespaces and across JSF versions; verify against your running runtime. For application-specific rules, configure keys on Bean Validation annotations or custom validators.
 
-Một thông báo hữu ích nên nêu:
+A helpful error message should state:
 
-- Trường nào cần sửa.
-- Giá trị nào được chấp nhận.
-- Định dạng mong đợi, nếu có.
-- Giới hạn cụ thể, nếu là khoảng số hoặc độ dài.
+- Which field needs fixing.
+- What values are accepted.
+- Expected format, if applicable.
+- Concrete bounds, if checking numeric ranges or lengths.
 
-Ví dụ, “Ngày bắt đầu phải theo định dạng dd/MM/yyyy” dễ hành động hơn “Ngày không hợp lệ”. Với lỗi số khách, “Số khách phải từ 1 đến 8” tốt hơn “Giá trị ngoài phạm vi”.
+For example, "Start date must follow dd/MM/yyyy format" is far more actionable than "Invalid date." For guest counts, "Guests must be between 1 and 8" beats "Value out of range."
 
-## 15. Kiểm thử converter, validator và điều hướng flow
+## 15. Testing converters, validators, and flow navigation
 
-Nên kiểm thử từng lớp riêng và kiểm thử tích hợp toàn bộ vòng đời.
+Test each layer individually as well as the integrated lifecycle end to end.
 
-| Nhóm kiểm thử | Trường hợp | Kết quả mong đợi |
+| Test group | Case | Expected outcome |
 |---|---|---|
-| Converter số | Nhập số nguyên hợp lệ | Tạo đúng giá trị Integer |
-| Converter số | Nhập chữ vào trường số | Có conversion message, model không nhận giá trị sai |
-| Converter ngày | Nhập ngày đúng pattern | Chuyển thành Date đúng ngày |
-| Converter ngày | Nhập ngày sai định dạng | Hiển thị lỗi conversion cạnh trường |
-| Validator khoảng số | Nhập 0 hoặc 9 khách | Có validation message |
-| Validator độ dài | Tên vượt giới hạn | Form không được chấp nhận |
-| Validator nhiều trường | Ngày kết thúc trước ngày bắt đầu | Có thông báo phù hợp cho lỗi quan hệ ngày |
-| JSF action | Form hợp lệ và bấm Submit | Action phát event và flow đến reviewBooking |
-| JSF action | Form không hợp lệ và bấm Submit | Action không chạy; flow ở bookingForm |
-| Nút Hủy | Form có lỗi và bấm Cancel | Event cancel được xử lý theo cấu hình |
-| Message rendering | Lỗi theo trường và lỗi chung | h:message/h:messages hiển thị đúng nơi |
-| Redirect | Flow kết thúc và chuyển sang request mới | Thông báo được truyền bằng flash phù hợp nếu cần |
+| Number converter | Enter valid integer | Produces matching `Integer` value |
+| Number converter | Enter letters in numeric field | Conversion message shown; model does not receive invalid value |
+| Date converter | Enter date matching pattern | Converts to expected `Date` |
+| Date converter | Enter malformed date | Conversion error shown next to field |
+| Range validator | Enter `0` or `9` guests | Validation message shown |
+| Length validator | Name exceeds max length | Form is rejected |
+| Multi-field validator | End date before start date | Appropriate message shown for date-order error |
+| JSF action | Valid form + click Submit | Action emits event and flow moves to `reviewBooking` |
+| JSF action | Invalid form + click Submit | Action does not run; flow stays on `bookingForm` |
+| Cancel button | Form has errors + click Cancel | `cancel` event handled per config |
+| Message rendering | Field and global errors | `h:message`/`h:messages` render in expected places |
+| Redirect | Flow ends and redirects to new request | Notice transferred via appropriate flash mechanism if needed |
 
-Một bài kiểm thử end-to-end có thể thực hiện:
+An end-to-end test scenario can execute:
 
-1. Khởi chạy flow booking và mở trang JSF bookingForm.
-2. Gửi chuỗi không phải số vào trường guests.
-3. Xác nhận JSF hiển thị lỗi conversion và flow không chuyển state.
-4. Nhập số khách bằng 0 rồi submit.
-5. Xác nhận converter thành công nhưng validator từ chối.
-6. Nhập số khách hợp lệ và ngày đúng định dạng.
-7. Gửi form và xác nhận action phát event submit.
-8. Xác nhận flow chuyển đến reviewBooking.
-9. Quay lại form, nhập một giá trị sai và bấm Hủy.
-10. Xác nhận event cancel vẫn hoạt động theo thiết kế và dữ liệu chưa xác nhận không được áp dụng.
+1. Launch the `booking` flow and open the `bookingForm` JSF page.
+2. Submit a non-numeric string in `guests`.
+3. Verify JSF displays a conversion error and the flow does not change state.
+4. Enter `0` guests and submit.
+5. Verify conversion succeeds while the validator rejects it.
+6. Enter valid guest count and properly formatted dates.
+7. Submit the form and verify the action emits `submit`.
+8. Verify the flow transitions to `reviewBooking`.
+9. Go back to the form, enter an invalid value, and click Cancel.
+10. Verify `cancel` still succeeds as designed and unconfirmed edits are not applied.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng validator để xử lý chuỗi sai kiểu | Conversion đã thất bại trước khi validator nhận giá trị đúng kiểu | Tạo hoặc cấu hình converter phù hợp |
-| Chỉ dùng converter mà không validate | Giá trị chuyển đổi được nhưng có thể vi phạm quy tắc nghiệp vụ | Thêm validator phù hợp |
-| Hiển thị tất cả lỗi ở một nơi | Người dùng khó biết trường nào cần sửa | Dùng h:message theo component và h:messages cho lỗi chung |
-| Cho rằng flow transition luôn chạy khi bấm nút | JSF validation có thể chặn action trước navigation | Kiểm tra lifecycle và event mapping |
-| Dùng immediate cho mọi nút | Bỏ qua các bước cần thiết và model không được cập nhật như mong muốn | Chỉ dùng cho hành động như Hủy khi cần |
-| Dùng FacesMessage rồi redirect mà không lưu flash | Thông báo biến mất ở request mới | Dùng JSF Flash hoặc MVC FlashMap theo loại view đích |
-| Dồn kiểm tra quyền vào validator | Quy tắc bảo mật bị gắn với giao diện và có thể bị bỏ qua ở đường gọi khác | Kiểm tra quyền trong service |
-| Không kiểm tra lại ở tầng nghiệp vụ | Request khác có thể bỏ qua JSF | Service xác thực dữ liệu trước thao tác quan trọng |
-| Trộn javax và jakarta API | Không biên dịch hoặc lỗi class loading | Đồng bộ package với phiên bản JSF/Spring |
+| Using a validator to parse malformed strings | Conversion already failed before the validator receives typed data | Create or configure the right converter |
+| Using only a converter without validating | Value converts yet violates business rules | Add the appropriate validator |
+| Displaying all errors in one place | Users struggle to see which field needs fixing | Use per-component `h:message` and `h:messages` for global errors |
+| Assuming flow transitions always run on click | JSF validation can block the action before navigation | Check lifecycle and event mapping |
+| Using `immediate` on every button | Skips required steps and leaves model un-updated | Reserve for actions like Cancel when needed |
+| Using `FacesMessage` then redirecting without flash | Message vanishes on the next request | Use JSF Flash or MVC `FlashMap` based on target view |
+| Putting authorization checks inside validators | Security rules couple to UI and can be bypassed on other paths | Enforce authorization in services |
+| Skipping server-side business re-validation | Crafted requests can bypass JSF | Re-validate in services before critical operations |
+| Mixing `javax` and `jakarta` APIs | Compile failures or classloading errors | Align packages with JSF/Spring versions |
 
-## 17. Thực hành: hoàn thiện form JSF đặt chỗ
+## 17. Practice: completing the JSF reservation form
 
-Hãy xây dựng form đặt chỗ có các trường tên khách, ngày bắt đầu, ngày kết thúc và số khách.
+Build a reservation form with customer name, start date, end date, and guest count.
 
-1. Khai báo biến booking trong flow scope và hiển thị form bằng view-state bookingForm.
-2. Tạo input JSF cho từng thuộc tính của model.
-3. Dùng f:convertDateTime cho ngày và f:convertNumber cho số khách.
-4. Dùng required, f:validateLength và f:validateLongRange cho các quy tắc cơ bản.
-5. Tạo custom validator nếu có quy tắc riêng cho một trường.
-6. Tạo constraint cấp class hoặc service check cho quan hệ ngày bắt đầu/ngày kết thúc.
-7. Hiển thị lỗi theo trường bằng h:message và lỗi chung bằng h:messages.
-8. Cấu hình nút Submit phát event submit để đi đến reviewBooking.
-9. Cấu hình nút Hủy với immediate khi cần bỏ qua validation của JSF; không dựa vào bind/validate của Web Flow để tắt lifecycle JSF.
-10. Thử dữ liệu sai kiểu, dữ liệu đúng kiểu nhưng không hợp lệ và dữ liệu hợp lệ.
-11. Xác nhận JSF chỉ cập nhật model và phát event điều hướng khi các bước cần thiết thành công.
-12. Kiểm thử service xác nhận để bảo đảm dữ liệu vẫn được kiểm tra ở tầng nghiệp vụ.
+1. Declare the `booking` variable in flow scope and display the form via `view-state` `bookingForm`.
+2. Create JSF inputs for each model property.
+3. Use `f:convertDateTime` for dates and `f:convertNumber` for guest count.
+4. Use `required`, `f:validateLength`, and `f:validateLongRange` for basic rules.
+5. Create a custom validator for a single-field custom rule.
+6. Create a class-level constraint or service check for start-date/end-date ordering.
+7. Show field errors with `h:message` and global errors with `h:messages`.
+8. Configure the Submit button to emit `submit` leading to `reviewBooking`.
+9. Configure the Cancel button with `immediate` when JSF validation must be bypassed; do not rely on Web Flow's `bind`/`validate` to disable JSF's lifecycle.
+10. Test malformed input, well-typed yet invalid input, and valid input.
+11. Confirm JSF updates the model and emits navigation events only when required steps succeed.
+12. Test the confirmation service to verify business-layer checks still run.
 
-Sau khi thực hành, hãy tự trả lời:
+After practicing, answer for yourself:
 
-- Converter và validator chạy ở những pha nào của JSF lifecycle?
-- Vì sao lỗi conversion hoặc validation ngăn action submit được gọi?
-- Khi nào dùng f:convertDateTime và khi nào cần custom Converter?
-- Vì sao lỗi quan hệ giữa hai trường thường phù hợp với class-level validation?
-- h:message khác h:messages như thế nào?
-- immediate=true trên command component ảnh hưởng gì đến nút Hủy?
-- Vì sao service vẫn cần kiểm tra dữ liệu sau khi JSF đã validation thành công?
-- FacesMessage có tự tồn tại sau redirect không?
+- In which JSF lifecycle phases do converters and validators run?
+- Why do conversion or validation errors stop the submit action from running?
+- When should you use `f:convertDateTime` versus a custom `Converter`?
+- Why do cross-field rules usually belong in class-level validation?
+- How does `h:message` differ from `h:messages`?
+- What effect does `immediate="true"` on a command component have on the Cancel button?
+- Why must services still validate data after JSF validation succeeds?
+- Do `FacesMessage` instances automatically survive a redirect?
 
-## 18. Ghi nhớ
+## 18. Summary
 
-Trong form JSF, converter chuyển chuỗi request thành kiểu Java; validator kiểm tra giá trị đã chuyển đổi; FacesMessage cung cấp phản hồi cho người dùng. JSF thực hiện các bước này trước khi cập nhật model và gọi action. Nếu conversion hoặc validation thất bại, form được render lại cùng thông báo và event chuyển state của Spring Web Flow thường không được phát.
+In a JSF form, converters turn request strings into Java types; validators check converted values; `FacesMessage` provides user feedback. JSF executes these steps before updating the model and invoking actions. When conversion or validation fails, the form re-renders with messages and Spring Web Flow state-transition events usually do not fire.
 
-Hãy dùng converter và validator có sẵn cho quy tắc đơn giản, tạo custom component converter/validator khi cần và dùng Bean Validation cho quy tắc trên model. Gắn lỗi cạnh trường bằng h:message, tổng hợp lỗi bằng h:messages và xử lý riêng nút Hủy nếu cần bỏ qua validation. Cuối cùng, luôn giữ kiểm tra nghiệp vụ và phân quyền ở service. Cách phối hợp này giúp tích hợp JSF với **SPRING_WEB_FLOW** có vòng đời rõ ràng, thông báo dễ hiểu và điều hướng chỉ diễn ra khi dữ liệu đạt điều kiện.
+Use built-in converters and validators for simple rules, build custom component converters/validators when needed, and use Bean Validation for model constraints. Place field errors next to inputs with `h:message`, summarize global errors with `h:messages`, and handle the Cancel button separately if validation should be bypassed. Finally, always keep business checks and authorization in services. Coordinating these pieces gives JSF integration in **SPRING_WEB_FLOW** a clear lifecycle, understandable feedback, and navigation that triggers only when data meets every requirement.

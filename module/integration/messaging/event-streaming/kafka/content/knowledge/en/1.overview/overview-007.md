@@ -1,38 +1,38 @@
-# Phân biệt Kafka với RabbitMQ, cơ sở dữ liệu và công cụ xử lý luồng
+# Distinguishing Kafka from RabbitMQ, Databases, and Stream Processing Engines
 
-Kafka thường được đặt cạnh RabbitMQ, cơ sở dữ liệu hoặc Apache Flink vì các hệ thống này đều có thể xuất hiện trong một kiến trúc xử lý sự kiện. Tuy nhiên, chúng giải quyết những phần việc khác nhau. Kafka là nền tảng event streaming để ghi, lưu giữ, phân phối và phát lại luồng sự kiện. RabbitMQ là message broker mạnh về định tuyến và phân phối message đến hàng đợi. Cơ sở dữ liệu quản lý trạng thái có cấu trúc và truy vấn dữ liệu. Công cụ xử lý luồng biến đổi, kết hợp và tổng hợp dữ liệu đang di chuyển.
+Kafka is often placed alongside RabbitMQ, databases, or Apache Flink because all of these systems can appear in an event-processing architecture. However, they solve different parts of the problem. Kafka is an event streaming platform for writing, retaining, distributing, and replaying event streams. RabbitMQ is a message broker strong at routing and delivering messages to queues. Databases manage structured state and data queries. Stream processing engines transform, join, and aggregate data in motion.
 
-Trong module Kafka, mục tiêu không phải là chọn một công nghệ thắng trong mọi tình huống. Người thiết kế cần nhận diện yêu cầu chính: lưu lịch sử sự kiện và cho nhiều hệ thống đọc lại, phân phối công việc, quản lý trạng thái giao dịch, hay tính toán trên luồng dữ liệu. Có thể kết hợp các công nghệ này trong cùng một hệ thống.
+In the Kafka module, the goal is not to pick one technology that wins in every situation. Designers need to recognize the primary requirement: storing event history and letting multiple systems replay it, distributing work, managing transactional state, or computing over data streams. These technologies can be combined within the same system.
 
-## 1. Bốn vai trò cần phân biệt
+## 1. Four Roles to Distinguish
 
-### Apache Kafka: event streaming platform
+### Apache Kafka: Event Streaming Platform
 
-Kafka lưu sự kiện trong các topic được chia thành partition. Mỗi partition là một log có thứ tự: producer append record, còn consumer đọc record theo offset. Dữ liệu được giữ theo chính sách retention hoặc compaction, độc lập với việc từng consumer đã đọc đến đâu. Vì vậy, một consumer group mới có thể đọc lại dữ liệu còn được giữ; nhiều consumer group cũng có thể đọc cùng một luồng sự kiện với tiến độ riêng.
+Kafka stores events in topics split into partitions. Each partition is an ordered log: producers append records, while consumers read records by offset. Data is kept according to retention or compaction policies, independent of how far individual consumers have read. Therefore, a new consumer group can re-read retained data; multiple consumer groups can also read the same event stream with their own progress.
 
-Kafka phù hợp khi hệ thống cần thông lượng lớn, nhiều nhóm tiêu thụ độc lập, lưu lịch sử sự kiện trong một khoảng thời gian và có khả năng replay để xây dựng lại dữ liệu dẫn xuất. Replication giúp bảo vệ partition trước lỗi broker; partition cho phép mở rộng lưu trữ và xử lý song song. Thứ tự được bảo đảm trong phạm vi một partition, không phải thứ tự toàn cục giữa tất cả partition của topic.
+Kafka fits when a system needs high throughput, multiple independent consuming groups, event history retention for a period of time, and replay capability to rebuild derived data. Replication protects partitions against broker failures; partitions enable scaling storage and parallel processing. Ordering is guaranteed within a single partition, not globally across all partitions of a topic.
 
-### RabbitMQ: message broker và queue
+### RabbitMQ: Message Broker and Queue
 
-RabbitMQ nhận message từ producer, định tuyến message qua exchange đến một hoặc nhiều queue dựa trên loại exchange và binding. Consumer nhận message từ queue và thường gửi acknowledgement sau khi xử lý. Với queue truyền thống, message đã được acknowledge sẽ được loại khỏi queue. Cơ chế prefetch, acknowledgement, retry, dead-letter exchange và routing key hỗ trợ các mô hình phân phối công việc.
+RabbitMQ receives messages from producers and routes them through exchanges to one or more queues based on exchange type and bindings. Consumers receive messages from queues and usually send an acknowledgement after processing. With traditional queues, acknowledged messages are removed from the queue. Prefetch, acknowledgements, retries, dead-letter exchanges, and routing keys support work distribution patterns.
 
-RabbitMQ thường phù hợp với lệnh hoặc công việc cần giao cho worker, định tuyến linh hoạt theo routing key, xử lý từng message với acknowledgement và kiểm soát số message đang giao cho consumer. RabbitMQ cũng có các kiểu queue và tính năng bổ sung, trong đó có stream, nhưng mô hình queue/exchange là cách tiếp cận phổ biến khi thiết kế message broker.
+RabbitMQ usually fits commands or jobs dispatched to workers, flexible routing by routing key, per-message processing with acknowledgement, and controlling how many in-flight messages are delivered to a consumer. RabbitMQ also offers additional queue types and features, including streams, but the queue/exchange model is the most common approach when designing with a message broker.
 
-### Cơ sở dữ liệu: quản lý trạng thái và truy vấn
+### Databases: Managing State and Queries
 
-Cơ sở dữ liệu lưu trạng thái hiện tại theo mô hình dữ liệu, cung cấp truy vấn, chỉ mục, ràng buộc và giao dịch. Ví dụ, bảng `orders` trả lời đơn hàng hiện tại đang ở trạng thái nào; Kafka có thể lưu các sự kiện `OrderCreated`, `PaymentAuthorized` và `OrderShipped` mô tả những thay đổi đã xảy ra.
+A database stores current state according to a data model and provides queries, indexes, constraints, and transactions. For example, an `orders` table answers what state an order is currently in; Kafka can store the `OrderCreated`, `PaymentAuthorized`, and `OrderShipped` events describing the changes that occurred.
 
-Database thường là nơi ứng dụng đọc và cập nhật trạng thái nghiệp vụ có tính nhất quán. Kafka có thể lưu luồng thay đổi và phân phối chúng đến các hệ thống khác, nhưng không thay thế một database có chỉ mục và ngôn ngữ truy vấn phù hợp cho nghiệp vụ. Một topic compacted có thể giữ giá trị mới nhất theo key, nhưng điều đó không biến Kafka thành cơ sở dữ liệu truy vấn tổng quát.
+A database is usually where an application reads and updates business state consistently. Kafka can store change streams and distribute them to other systems, yet it does not replace a database with indexes and a query language suited to business operations. A compacted topic can retain the latest value per key, but that does not turn Kafka into a general-purpose query database.
 
-### Công cụ xử lý luồng: tính toán trên dữ liệu đang đến
+### Stream Processing Engines: Computing Over Incoming Data
 
-Công cụ xử lý luồng tiêu thụ sự kiện, thực hiện biến đổi như lọc, chuẩn hóa, join, aggregation, windowing và phát kết quả sang topic hoặc hệ thống đích. Apache Kafka tự đảm nhiệm lưu trữ và phân phối luồng; các thư viện hoặc engine xử lý đảm nhiệm tính toán.
+Stream processing engines consume events, perform transformations such as filtering, normalization, joins, aggregations, and windowing, and emit results to topics or target systems. Apache Kafka itself handles stream storage and distribution; processing libraries or engines handle computation.
 
-Ví dụ, Kafka Streams là thư viện xử lý luồng có thể chạy bên trong ứng dụng Java; Apache Flink là engine xử lý phân tán có quản lý state, event time và checkpoint; Spark Structured Streaming cung cấp API xử lý luồng dựa trên mô hình DataFrame/SQL. Những công cụ này có thể đọc từ Kafka và ghi kết quả trở lại Kafka.
+For example, Kafka Streams is a stream processing library that can run inside Java applications; Apache Flink is a distributed processing engine with state management, event time, and checkpoints; Spark Structured Streaming provides a stream processing API based on DataFrame/SQL. These tools can read from Kafka and write results back to Kafka.
 
-## 2. Mô hình Kafka khác queue truyền thống ở đâu?
+## 2. How Does the Kafka Model Differ from Traditional Queues?
 
-Điểm khác biệt quan trọng nhất là cách consumer tiến triển qua dữ liệu. Trong Kafka, record nằm ở vị trí offset trong partition. Consumer group lưu tiến độ đọc bằng committed offset; broker tiếp tục giữ record theo retention policy, không xóa record chỉ vì một consumer group đã đọc hoặc commit offset. Consumer có thể reset offset và đọc lại nếu record vẫn còn.
+The most important difference is how consumers advance through data. In Kafka, records reside at offset positions within a partition. Consumer groups store reading progress via committed offsets; brokers continue retaining records according to the retention policy, without deleting records merely because a consumer group has read or committed an offset. Consumers can reset offsets and re-read if records remain retained.
 
 ```mermaid
 flowchart LR
@@ -45,45 +45,45 @@ flowchart LR
     G3 --> O3["Offset C"]
 ```
 
-Mỗi consumer group có tiến độ riêng. Trong một group, Kafka phân công partition cho các member để xử lý song song; thông thường một partition chỉ được gán cho tối đa một member tại một thời điểm trong group. Nếu topic có sáu partition, group có thể dùng tối đa sáu consumer member hoạt động song song trên topic đó; thêm member vượt quá số partition sẽ không tự tạo thêm partition hay tăng mức song song của topic.
+Each consumer group has its own progress. Within a group, Kafka assigns partitions to members for parallel processing; normally a partition is assigned to at most one member at a time in the group. If a topic has six partitions, a group can use at most six active consumer members in parallel on that topic; adding members beyond the partition count does not automatically create more partitions or increase topic parallelism.
 
-Trong mô hình queue truyền thống của RabbitMQ, nhiều consumer cùng nhận message từ một queue. Khi một consumer acknowledge, message được xem là đã xử lý và được loại khỏi queue. Nếu consumer chết trước acknowledgement, broker có thể đưa message trở lại để phân phối lại. Vì vậy acknowledgement gắn với từng delivery, trong khi Kafka commit offset thường biểu thị vị trí đọc đã hoàn tất trong partition.
+In RabbitMQ's traditional queue model, multiple consumers receive messages from a single queue. When a consumer acknowledges, the message is considered processed and removed from the queue. If a consumer crashes before acknowledging, the broker can requeue the message for redelivery. Thus acknowledgement is tied to each delivery, whereas Kafka offset commits generally represent completed reading progress within a partition.
 
-Khác biệt này ảnh hưởng đến cách triển khai retry và xử lý lỗi. Với RabbitMQ, có thể dùng nack/requeue, dead-letter exchange và TTL để định tuyến lại message. Với Kafka, ứng dụng thường quản lý retry topic, retry theo thời gian, dead-letter topic hoặc dừng/không commit offset để xử lý lại. Cần thiết kế cẩn thận để một record lỗi không làm chặn cả partition quá lâu.
+This difference affects how retries and error handling are implemented. With RabbitMQ, you can use nack/requeue, dead-letter exchanges, and TTL to reroute messages. With Kafka, applications typically manage retry topics, delayed retries, dead-letter topics, or pausing/not committing offsets to reprocess. Careful design is needed so a failing record does not block an entire partition for too long.
 
-## 3. Kafka và RabbitMQ: so sánh theo nhu cầu
+## 3. Kafka vs. RabbitMQ: Comparison by Need
 
-| Tiêu chí | Apache Kafka | RabbitMQ (mô hình queue phổ biến) |
+| Criterion | Apache Kafka | RabbitMQ (common queue model) |
 | --- | --- | --- |
-| Mô hình dữ liệu | Log theo partition, record có offset. | Exchange định tuyến message đến queue. |
-| Tiến độ consumer | Consumer group quản lý offset đọc. | Consumer acknowledgement cho từng delivery. |
-| Sau khi xử lý | Record vẫn được giữ đến khi hết retention hoặc được xử lý theo compaction. | Message đã acknowledge thường được loại khỏi queue. |
-| Đọc lại | Có thể reset offset để replay dữ liệu còn retention. | Thường cần giữ, sao chép hoặc publish lại message; queue thông thường không phải lịch sử replay dài hạn. |
-| Phân phối cho nhiều ứng dụng | Mỗi consumer group có thể đọc độc lập cùng topic. | Exchange có thể định tuyến bản sao đến nhiều queue. |
-| Định tuyến | Chủ yếu chọn topic và partition, thường dựa trên key. | Exchange type, routing key, binding và header hỗ trợ định tuyến linh hoạt. |
-| Thứ tự | Có thứ tự trong từng partition. | Queue giữ thứ tự theo cơ chế queue, nhưng nhiều consumer, redelivery hoặc requeue có thể làm thứ tự quan sát thay đổi. |
-| Mở rộng song song | Số partition quyết định mức song song tối đa trong một consumer group cho topic đó. | Có thể tăng consumer; mức song song phụ thuộc queue, broker và cách phân phối. |
-| Kiểm soát tải | Consumer chủ động fetch và theo dõi lag. | Broker push delivery, có thể giới hạn bằng prefetch và acknowledgement. |
-| Trường hợp điển hình | Event backbone, telemetry, audit stream, tích hợp nhiều hệ thống, replay. | Task queue, lệnh, workflow cần routing và acknowledgement theo message. |
+| Data model | Partitioned log; records have offsets. | Exchanges route messages to queues. |
+| Consumer progress | Consumer groups manage read offsets. | Consumer acknowledgements per delivery. |
+| After processing | Records remain until retention expires or compaction removes them. | Acknowledged messages are usually removed from the queue. |
+| Re-reading | Can reset offsets to replay retained data. | Usually requires keeping, copying, or republishing messages; standard queues are not long-term replay histories. |
+| Distributing to multiple applications | Each consumer group can read the same topic independently. | Exchanges can route copies to multiple queues. |
+| Routing | Primarily selecting topic and partition, typically by key. | Exchange types, routing keys, bindings, and headers support flexible routing. |
+| Ordering | Ordered within each partition. | Queues preserve order per queue mechanics, though multiple consumers, redeliveries, or requeues can alter observed order. |
+| Parallel scaling | Partition count sets maximum parallelism within a consumer group for that topic. | Can add consumers; parallelism depends on queues, brokers, and dispatch rules. |
+| Load control | Consumers actively fetch and monitor lag. | Broker pushes deliveries, throttled via prefetch and acknowledgements. |
+| Typical use cases | Event backbone, telemetry, audit streams, multi-system integration, replay. | Task queues, commands, workflows needing per-message routing and acknowledgement. |
 
-Không nên kết luận Kafka luôn nhanh hơn hoặc RabbitMQ luôn có độ trễ thấp hơn. Kết quả thực tế phụ thuộc kích thước message, số queue/partition, durability, replication, xác nhận ghi, routing, topology mạng và cách consumer xử lý. Hãy benchmark bằng tải gần với production nếu hiệu năng là tiêu chí quyết định.
+You should not conclude that Kafka is always faster or RabbitMQ always has lower latency. Actual results depend on message size, queue/partition count, durability, replication, write acknowledgements, routing, network topology, and consumer processing behavior. Benchmark with production-like loads if performance is a deciding factor.
 
-### Ví dụ chọn giữa Kafka và RabbitMQ
+### Example: Choosing Between Kafka and RabbitMQ
 
-Giả sử dịch vụ thương mại điện tử nhận đơn hàng. Sự kiện `OrderCreated` cần được gửi đến hệ thống phân tích, dịch vụ gửi email, hệ thống tồn kho và dịch vụ chống gian lận. Các nhóm này cần đọc độc lập, có thể triển khai ở thời điểm khác nhau và có thể cần replay khi xây dựng lại dữ liệu. Kafka phù hợp để làm event backbone: mỗi hệ thống là một consumer group riêng.
+Suppose an e-commerce service receives an order. The `OrderCreated` event needs to be sent to the analytics system, email service, inventory system, and fraud detection service. These teams need to read independently, may deploy at different times, and may need to replay when rebuilding data. Kafka fits as the event backbone: each system is a separate consumer group.
 
-Ngược lại, nếu một dịch vụ cần giao từng tác vụ gửi email cho các worker, giới hạn số tác vụ đang xử lý, retry khi worker lỗi và chuyển tác vụ lỗi sang dead-letter queue, RabbitMQ có thể là lựa chọn tự nhiên hơn. Nếu yêu cầu còn bao gồm lịch sử sự kiện lâu dài và nhiều consumer độc lập, Kafka cũng có thể đảm nhiệm, nhưng nhóm phát triển phải thiết kế retry, idempotency và quản lý offset phù hợp.
+Conversely, if a service needs to dispatch individual email-sending tasks to workers, limit in-flight tasks, retry when a worker fails, and route failed tasks to a dead-letter queue, RabbitMQ may be the more natural choice. If requirements also include long-term event history and multiple independent consumers, Kafka can handle it too, but the development team must design appropriate retries, idempotency, and offset management.
 
-## 4. Kafka và cơ sở dữ liệu: bổ trợ cho nhau
+## 4. Kafka and Databases: Complementing Each Other
 
-Kafka và database lưu dữ liệu với mục tiêu khác nhau:
+Kafka and databases store data for different purposes:
 
-- Database tối ưu cho đọc/ghi trạng thái theo key, truy vấn có điều kiện, join dữ liệu, index, constraint và transaction.
-- Kafka tối ưu cho append và phân phối luồng sự kiện có thứ tự trong partition, nhiều consumer độc lập và replay trong thời gian retention.
+- Databases optimize for key-based state reads/writes, conditional queries, data joins, indexes, constraints, and transactions.
+- Kafka optimizes for appending and distributing partition-ordered event streams, multiple independent consumers, and replay within retention.
 
-Ví dụ, dịch vụ Order cập nhật bản ghi đơn hàng trong PostgreSQL. Các hệ thống khác cần nhận sự kiện về thay đổi đơn hàng. Nếu ứng dụng ghi database rồi publish Kafka bằng hai thao tác độc lập, có thể xảy ra lỗi dual-write: database commit thành công nhưng publish thất bại, hoặc publish thành công nhưng transaction database rollback.
+For example, the Order service updates order records in PostgreSQL. Other systems need events about order changes. If the application writes to the database and publishes to Kafka as two independent operations, dual-write errors can occur: the database commits while publish fails, or publish succeeds while the database transaction rolls back.
 
-Một cách xử lý phổ biến là transactional outbox. Ứng dụng ghi thay đổi nghiệp vụ và một bản ghi outbox trong cùng transaction database. Một tiến trình relay hoặc CDC connector đọc outbox rồi publish sự kiện sang Kafka. Khi đó, việc cập nhật trạng thái nghiệp vụ và ghi nhận ý định phát sự kiện được ràng buộc trong cùng transaction; consumer vẫn cần idempotent vì thông điệp có thể được phát lại.
+A common way to handle this is the transactional outbox. The application writes business changes and an outbox record within the same database transaction. A relay process or CDC connector reads the outbox and publishes events to Kafka. Thus updating business state and recording the intent to emit an event are bound in the same transaction; consumers still need idempotency because messages can be re-emitted.
 
 ```mermaid
 flowchart LR
@@ -96,85 +96,85 @@ flowchart LR
     K --> N["Notification consumer"]
 ```
 
-Database cũng có thể được cập nhật từ Kafka. Ví dụ, một consumer đọc `OrderCreated` và cập nhật read model phục vụ truy vấn. Đây là mô hình materialized view hoặc CQRS: luồng sự kiện phân phối thay đổi, còn database/read store phục vụ truy vấn theo nhu cầu của ứng dụng. Read model có thể trễ hơn nguồn phát sự kiện trong một khoảng thời gian, nên API cần xác định rõ yêu cầu nhất quán.
+Databases can also be updated from Kafka. For example, a consumer reads `OrderCreated` and updates a read model serving queries. This is the materialized view or CQRS pattern: the event stream distributes changes, while the database/read store serves queries tailored to application needs. The read model may lag behind the event source for a period of time, so APIs need clear consistency requirements.
 
-Không nên dùng Kafka làm nơi thay thế database chỉ vì Kafka có thể lưu dữ liệu bền vững. Kafka không cung cấp truy vấn tùy ý trên toàn bộ sự kiện như SQL database; việc tìm record thường dựa vào partition, offset, key và các hệ thống xử lý/index bên ngoài. Ngược lại, không nên dùng database polling cho mọi luồng sự kiện tần suất cao nếu event streaming giải quyết tốt hơn yêu cầu phân phối và replay.
+Do not use Kafka to replace a database simply because Kafka can store data durably. Kafka does not provide arbitrary ad-hoc querying across all events like an SQL database; locating records typically relies on partitions, offsets, keys, and external processing/indexing systems. Conversely, do not use database polling for every high-frequency event stream if event streaming solves distribution and replay requirements better.
 
-## 5. Kafka và công cụ xử lý luồng: lưu trữ khác với tính toán
+## 5. Kafka and Stream Processing Engines: Storage vs. Computation
 
-Kafka broker nhận, lưu, replication và phục vụ record. Nó không tự thực hiện các phép tính nghiệp vụ phức tạp như join hai luồng theo event time, tổng hợp doanh thu theo cửa sổ 5 phút hay phát hiện chuỗi sự kiện bất thường. Các phép tính này thuộc về ứng dụng hoặc engine xử lý luồng.
+Kafka brokers receive, store, replicate, and serve records. They do not execute complex business computations such as joining two streams by event time, aggregating revenue in 5-minute windows, or detecting anomalous event sequences. Those computations belong to applications or stream processing engines.
 
-| Công nghệ | Vai trò chính | Khi thường cân nhắc |
+| Technology | Primary Role | When Commonly Considered |
 | --- | --- | --- |
-| Kafka broker | Lưu trữ và phân phối event log. | Cần event backbone bền vững, nhiều consumer và replay. |
-| Kafka Streams | Thư viện Java xử lý stream/table, stateful processing và topology; chạy cùng ứng dụng. | Đội Java muốn xây dựng dịch vụ xử lý gắn chặt với Kafka, triển khai như ứng dụng thông thường. |
-| Apache Flink | Engine xử lý phân tán, hỗ trợ state lớn, event time, window, checkpoint và xử lý luồng phức tạp. | Cần xử lý stateful phức tạp, độ trễ thấp, nhiều nguồn/đích hoặc kiểm soát event time. |
-| Spark Structured Streaming | API xử lý stream bằng DataFrame/SQL trong hệ sinh thái Spark; mặc định thường chạy theo micro-batch. | Muốn kết hợp xử lý luồng với hệ sinh thái Spark, SQL, batch và phân tích dữ liệu. |
+| Kafka broker | Stores and distributes event logs. | Need a durable event backbone, multiple consumers, and replay. |
+| Kafka Streams | Java library for stream/table processing, stateful processing, and topologies; runs with the application. | Java teams wanting to build processing services tightly integrated with Kafka, deployed like standard apps. |
+| Apache Flink | Distributed processing engine supporting large state, event time, windows, checkpoints, and complex stream processing. | Need complex stateful processing, low latency, multiple sources/sinks, or event-time control. |
+| Spark Structured Streaming | Stream processing API via DataFrame/SQL in the Spark ecosystem; typically runs in micro-batch mode by default. | Want to combine stream processing with the Spark ecosystem, SQL, batch, and data analytics. |
 
-Kafka Streams không phải một broker khác. Đây là thư viện nhúng trong ứng dụng, thường đọc từ Kafka và ghi kết quả về Kafka. Nó có thể quản lý state store cục bộ và changelog topic để phục hồi state. Flink và Spark là các engine xử lý riêng, có runtime và cách quản lý tài nguyên của chúng; Kafka thường đóng vai trò nguồn hoặc đích dữ liệu.
+Kafka Streams is not another broker. It is a library embedded in an application, typically reading from Kafka and writing results back to Kafka. It can manage local state stores and changelog topics to recover state. Flink and Spark are separate processing engines with their own runtimes and resource management; Kafka typically acts as a data source or sink.
 
-Ví dụ, hệ thống giám sát giao dịch nhận `PaymentAuthorized` và `PaymentFailed`. Kafka lưu các sự kiện để nhiều hệ thống tiêu thụ. Một ứng dụng Kafka Streams có thể nhóm theo tài khoản và tính tổng giao dịch trong cửa sổ thời gian. Nếu cần join nhiều luồng với event time, xử lý state lớn và kiểm soát checkpoint trên cụm tính toán phân tán, có thể cân nhắc Flink. Nếu dữ liệu cần đi qua pipeline phân tích dựa trên Spark SQL và các tác vụ batch hiện hữu, Structured Streaming có thể phù hợp.
+For example, a transaction monitoring system receives `PaymentAuthorized` and `PaymentFailed`. Kafka stores the events for multiple systems to consume. A Kafka Streams application can group by account and sum transactions over time windows. If you need to join multiple streams with event time, handle large state, and manage checkpoints across a distributed compute cluster, Flink can be considered. If data must flow through an analytics pipeline built on Spark SQL and existing batch jobs, Structured Streaming may fit.
 
-Kafka Connect cũng cần được phân biệt với công cụ xử lý luồng. Connect dùng connector để đưa dữ liệu vào Kafka (source) hoặc đẩy dữ liệu ra hệ thống khác (sink), ví dụ từ database, object storage hoặc search engine. Connect chủ yếu giải quyết tích hợp và di chuyển dữ liệu; nó không thay thế một engine dùng để thực hiện join, window hay thuật toán xử lý nghiệp vụ.
+Kafka Connect should also be distinguished from stream processing engines. Connect uses connectors to bring data into Kafka (source) or push data out to other systems (sink), such as from databases, object storage, or search engines. Connect primarily solves integration and data movement; it does not replace an engine used for joins, windows, or business processing algorithms.
 
-## 6. Bảng chọn công nghệ theo bài toán
+## 6. Technology Selection Table by Problem
 
-| Nhu cầu chính | Lựa chọn nên xem xét trước | Lý do |
+| Primary Need | Option to Consider First | Reason |
 | --- | --- | --- |
-| Phân phối tác vụ cho worker, ack từng message, routing linh hoạt, retry/DLQ tích hợp | RabbitMQ | Queue/exchange và cơ chế delivery phù hợp với work dispatch. |
-| Lưu luồng sự kiện dùng chung cho nhiều hệ thống, consumer độc lập, replay | Kafka | Topic/partition, retention và consumer group hỗ trợ event streaming. |
-| Lưu trạng thái đơn hàng, truy vấn theo khách hàng, transaction nghiệp vụ | Database | Mô hình bảng/document, index, transaction và truy vấn phù hợp. |
-| Tổng hợp, join, window và enrichment trên dữ liệu liên tục | Kafka Streams, Flink hoặc Spark Structured Streaming | Đây là nhóm công cụ tính toán trên stream. |
-| Đồng bộ dữ liệu từ database hoặc ứng dụng SaaS vào Kafka | Kafka Connect hoặc CDC phù hợp | Connector và cơ chế tích hợp giảm phần code kết nối tự viết. |
-| Phân phối sự kiện đến nhiều dịch vụ và đồng thời duy trì trạng thái truy vấn | Database + outbox/CDC + Kafka + consumer/read model | Mỗi thành phần đảm nhiệm một vai trò rõ ràng. |
+| Dispatching tasks to workers, per-message ack, flexible routing, built-in retry/DLQ | RabbitMQ | Queue/exchange and delivery mechanics suit work dispatch. |
+| Retaining shared event streams for multiple systems, independent consumers, replay | Kafka | Topics/partitions, retention, and consumer groups support event streaming. |
+| Storing order state, querying by customer, business transactions | Database | Table/document models, indexes, transactions, and queries fit well. |
+| Aggregations, joins, windows, and enrichment over continuous data | Kafka Streams, Flink, or Spark Structured Streaming | This is the category of stream computation tools. |
+| Syncing data from databases or SaaS apps into Kafka | Kafka Connect or appropriate CDC | Connectors and integration mechanisms reduce custom glue code. |
+| Distributing events to multiple services while maintaining queryable state | Database + outbox/CDC + Kafka + consumer/read model | Each component fulfills a clear role. |
 
-Đây là điểm xuất phát để đánh giá, không phải quy tắc cứng. Hãy xét thêm quy mô dữ liệu, yêu cầu latency, thời gian lưu, khả năng replay, routing, thứ tự, mức chịu lỗi, kỹ năng vận hành và chi phí cụm.
+This is a starting point for evaluation, not a rigid rule. Also weigh data scale, latency requirements, retention duration, replayability, routing, ordering, fault tolerance, operational skills, and cluster cost.
 
-## 7. Một kiến trúc kết hợp điển hình
+## 7. A Typical Hybrid Architecture
 
-Trong hệ thống đặt hàng, database lưu trạng thái đơn hàng chuẩn. Outbox/CDC chuyển thay đổi sang Kafka. Kafka phân phối sự kiện đến các consumer group độc lập: tồn kho, thanh toán, thông báo và phân tích. Một dịch vụ xử lý luồng có thể tổng hợp dữ liệu theo thời gian rồi ghi kết quả vào topic khác hoặc database phục vụ dashboard. Một hàng đợi RabbitMQ có thể được dùng riêng cho tác vụ nội bộ cần routing và acknowledgement theo từng delivery.
+In an ordering system, the database stores authoritative order state. Outbox/CDC streams changes to Kafka. Kafka distributes events to independent consumer groups: inventory, payments, notifications, and analytics. A stream processing service can aggregate data over time and write results to another topic or a database serving dashboards. A RabbitMQ queue can be used separately for internal tasks requiring routing and per-delivery acknowledgement.
 
 ```mermaid
 flowchart TB
-    U["API / Order service"] --> DB["Database: trạng thái đơn hàng"]
+    U["API / Order service"] --> DB["Database: order state"]
     DB --> CDC["Outbox / CDC"]
     CDC --> K["Kafka: event topics"]
     K --> INV["Inventory consumer"]
     K --> PAY["Payment consumer"]
     K --> NOTI["Notification consumer"]
     K --> PROC["Kafka Streams / Flink / Spark"]
-    PROC --> OUT["Topic kết quả / read model"]
+    PROC --> OUT["Output topic / read model"]
     OUT --> DASH["Dashboard / query database"]
-    U -. "Tác vụ cần queue routing" .-> R["RabbitMQ"]
+    U -. "Tasks needing queue routing" .-> R["RabbitMQ"]
     R --> W["Worker pool"]
 ```
 
-Trong kiến trúc này, cần quy định rõ ai là nguồn dữ liệu chuẩn cho từng loại trạng thái, schema của event, khóa partition, chính sách retention, cách retry và hành vi khi consumer xử lý trùng. Ví dụ, `orderId` thường là key hợp lý nếu cần các sự kiện của cùng đơn hàng được đưa vào cùng partition để giữ thứ tự tương đối. Nếu key phân tán kém, một số partition có thể nóng và giới hạn thông lượng.
+In this architecture, clearly specify who owns the authoritative source for each state type, event schemas, partition keys, retention policies, retry methods, and duplicate-handling behavior. For example, `orderId` is usually a sensible key if events for the same order must go to the same partition to maintain relative order. If keys have poor distribution, certain partitions can become hot and limit throughput.
 
-Đừng giả định việc dùng Kafka đồng nghĩa toàn hệ thống có exactly-once. Kafka hỗ trợ idempotent producer và transaction cho một số luồng đọc/ghi Kafka; nhưng khi side effect đi ra database, email hoặc API ngoài Kafka, ứng dụng vẫn phải phối hợp transaction, idempotency key, outbox hoặc cơ chế deduplication ở đích để kiểm soát tác động lặp.
+Do not assume using Kafka means the whole system has exactly-once semantics. Kafka supports idempotent producers and transactions for certain Kafka read/write flows; however, when side effects leave to databases, emails, or external APIs, the application must still coordinate transactions, idempotency keys, outboxes, or target-side deduplication to control repeated effects.
 
-## 8. Các câu hỏi nên trả lời trước khi chọn
+## 8. Questions to Answer Before Choosing
 
-Trước khi chọn Kafka, RabbitMQ, database hay stream processor, hãy làm rõ:
+Before choosing Kafka, RabbitMQ, a database, or a stream processor, clarify:
 
-1. Dữ liệu là sự kiện đã xảy ra, lệnh cần thực thi, hay trạng thái hiện tại cần truy vấn?
-2. Có bao nhiêu hệ thống tiêu thụ độc lập? Chúng có cần đọc lại dữ liệu cũ không?
-3. Cần giữ dữ liệu bao lâu? Khi consumer ngừng hoạt động, dữ liệu cần được giữ lại đến khi nào?
-4. Thứ tự cần bảo đảm trên toàn hệ thống, theo một thực thể như `orderId`, hay không cần thứ tự?
-5. Retry, acknowledgement, dead-letter và xử lý trùng cần hành vi nào?
-6. Có phép tính stateful, join, window hoặc event-time phức tạp không?
-7. Hệ thống nào là nguồn dữ liệu chuẩn và transaction nghiệp vụ nằm ở đâu?
-8. Đội ngũ có thể vận hành, giám sát và khôi phục những thành phần nào?
+1. Is the data an event that occurred, a command to execute, or current state to query?
+2. How many independent consuming systems are there? Do they need to re-read historical data?
+3. How long must data be retained? When a consumer goes down, how long must data remain available?
+4. Must ordering be guaranteed system-wide, per entity like `orderId`, or is ordering unnecessary?
+5. What behavior is required for retries, acknowledgements, dead-lettering, and duplicate handling?
+6. Are complex stateful computations, joins, windows, or event-time operations needed?
+7. Which system is the authoritative source of data, and where do business transactions reside?
+8. Which components can the team operate, monitor, and recover?
 
-Những câu trả lời này quan trọng hơn việc so sánh một chỉ số benchmark đơn lẻ. Một giải pháp có throughput cao nhưng không đáp ứng yêu cầu replay, routing hoặc transaction vẫn là lựa chọn sai.
+These answers matter more than comparing a single benchmark metric. A solution with high throughput that fails to meet replay, routing, or transaction requirements is still the wrong choice.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- Kafka là nền tảng event streaming: record được lưu trong partition log, consumer group theo dõi offset và có thể replay khi dữ liệu còn retention.
-- RabbitMQ là message broker: exchange và binding định tuyến message đến queue; acknowledgement, prefetch và dead-letter hỗ trợ phân phối công việc.
-- Database quản lý trạng thái và truy vấn; Kafka phân phối lịch sử thay đổi. Outbox/CDC giúp đồng bộ database với event stream an toàn hơn.
-- Kafka broker lưu và phân phối sự kiện; Kafka Streams, Flink và Spark Structured Streaming thực hiện tính toán trên stream.
-- Kafka Connect tập trung vào tích hợp nguồn và đích dữ liệu; Connect không thay thế engine xử lý stream.
-- Các công nghệ có thể kết hợp. Hãy chọn theo semantics của dữ liệu, cách consumer xử lý, yêu cầu replay, thứ tự, transaction và năng lực vận hành.
+- Kafka is an event streaming platform: records are stored in partition logs, consumer groups track offsets, and replay is possible while data remains within retention.
+- RabbitMQ is a message broker: exchanges and bindings route messages to queues; acknowledgements, prefetch, and dead-lettering support work distribution.
+- Databases manage state and queries; Kafka distributes change history. Outbox/CDC helps synchronize databases with event streams more safely.
+- Kafka brokers store and distribute events; Kafka Streams, Flink, and Spark Structured Streaming execute computations on streams.
+- Kafka Connect focuses on integrating data sources and sinks; Connect does not replace a stream processing engine.
+- Technologies can be combined. Choose based on data semantics, consumer behavior, replay needs, ordering, transactions, and operational capability.
 
-Khi thiết kế một hệ thống event-driven, hãy bắt đầu bằng việc xác định sự kiện nào được phát, ai sở hữu trạng thái chuẩn và consumer cần hành vi gì. Từ đó mới quyết định phần nào cần queue, phần nào cần event log, phần nào cần database và phần nào cần stream processor.
+When designing an event-driven system, start by identifying which events are emitted, who owns authoritative state, and what behavior consumers require. Only then decide which parts need a queue, an event log, a database, and a stream processor.

@@ -1,66 +1,66 @@
-# Dùng Cursor để duyệt kết quả và đóng tài nguyên đúng lúc
+# Using Cursor to Traverse Results and Closing Resources Promptly
 
-`Cursor<T>` của MyBatis cho phép duyệt kết quả theo iterator mà không cần tạo một `List<T>` chứa toàn bộ kết quả ngay từ đầu. Nó phù hợp với các tác vụ đọc lớn như xuất dữ liệu hoặc xử lý tuần tự, nhưng giữ các tài nguyên JDBC trong suốt quá trình duyệt.
+MyBatis's `Cursor<T>` allows traversing results via an iterator without building a `List<T>` containing the entire result set upfront. It fits large read tasks such as data exports or sequential processing, while holding JDBC resources open for the duration of traversal.
 
-Vấn đề quan trọng không chỉ là đổi kiểu trả về của mapper. Cursor phải được tiêu thụ khi `SqlSession`, kết nối và giao dịch còn hợp lệ; sau đó phải được đóng cả khi đọc hết, dừng sớm hoặc xử lý lỗi. Hành vi lấy dữ liệu theo lô còn phụ thuộc JDBC driver và cấu hình fetch.
+The critical concern is not merely changing the mapper's return type. The cursor must be consumed while the `SqlSession`, connection, and transaction remain valid; afterward it must be closed whether traversal finishes, stops early, or encounters an error. Batch fetching behavior also depends on the JDBC driver and fetch configuration.
 
-## 1. Cursor khác List ở đâu?
+## 1. How does Cursor differ from List?
 
-| Đặc điểm | List<T> | Cursor<T> |
+| Characteristic | List<T> | Cursor<T> |
 |---|---|---|
-| Thời điểm xây toàn bộ danh sách | Thường trước khi mapper trả kết quả | Ánh xạ trong quá trình duyệt |
-| Truy cập ngẫu nhiên | Có thể theo index | Không phải mục tiêu sử dụng |
-| Duyệt nhiều lần | Có thể nếu danh sách còn tồn tại | Không nên; cursor chỉ có một iterator để tiêu thụ |
-| Phụ thuộc tài nguyên JDBC sau khi trả về | Kết quả thông thường đã vật chất hóa | Có, trong thời gian duyệt |
-| Nghĩa vụ đóng | Không có thao tác close của danh sách | Phải đóng cursor và đúng phạm vi session/giao dịch |
-| Bộ nhớ | Tăng theo toàn bộ kết quả được giữ | Có thể thấp hơn nếu driver lấy theo lô và ứng dụng không tích lũy |
+| When the full list is built | Usually before the mapper returns | Mapped during traversal |
+| Random access | Possible by index | Not an intended use case |
+| Multiple iterations | Possible as long as the list exists | Do not do this; a cursor provides a single iterator for consumption |
+| Dependency on JDBC resources after return | Results are normally already materialized | Yes, throughout traversal |
+| Closing obligation | No close operation on a list | Must close the cursor within proper session/transaction scope |
+| Memory | Grows with all retained results | Can stay lower if driver fetches in batches and application does not accumulate |
 
-Cursor không phải `java.util.stream.Stream` và không phải token phân trang của API. Nó là đối tượng đang gắn với việc đọc một tập kết quả trong tiến trình hiện tại.
+A Cursor is neither a `java.util.stream.Stream` nor an API pagination token. It is an object bound to reading a result set within the current process.
 
 ```text
-Mapper trả Cursor
+Mapper returns Cursor
       |
       v
-Iterator lấy phần tử tiếp theo
+Iterator fetches next element
       |
       v
-Đọc/ánh xạ dữ liệu từ ResultSet
+Read/map data from ResultSet
       |
       v
-Ứng dụng xử lý và bỏ tham chiếu khi không còn cần
+Application processes and drops reference when no longer needed
 ```
 
-Lệnh SQL có thể đã được chuẩn bị và thực thi lúc mapper được gọi. Tính lười ở đây không có nghĩa cơ sở dữ liệu chỉ bắt đầu làm việc khi lần đầu gọi `next`, cũng không bảo đảm driver chưa nạp dữ liệu trước vào bộ đệm.
+The SQL statement may already be prepared and executed when the mapper is called. Laziness here does not mean the database only starts working upon the first `next` call, nor does it guarantee the driver has not buffered data ahead.
 
-## 2. Quan hệ tài nguyên cần giữ
+## 2. Resource hierarchy to preserve
 
 ```text
-Giao dịch hoặc phạm vi SqlSession
+Transaction or SqlSession scope
   |
-  +-- Kết nối JDBC
+  +-- JDBC Connection
         |
         +-- Statement
               |
               +-- ResultSet
                     |
-                    +-- Cursor/iterator đọc kết quả
+                    +-- Cursor/iterator reading results
 ```
 
-Đóng cursor chủ yếu kết thúc phần tài nguyên kết quả mà nó quản lý. Việc trả kết nối về pool còn phụ thuộc session và giao dịch. Vì vậy, không nên hiểu `cursor.close()` là thay thế cho việc kết thúc toàn bộ session hoặc giao dịch.
+Closing the cursor primarily ends the result-reading resources it manages. Returning the connection to the pool also depends on the session and transaction. Therefore, do not treat `cursor.close()` as a substitute for completing the entire session or transaction.
 
-Ngược lại, session kết thúc trước thường khiến cursor không còn dùng được, ngay cả khi biến cursor vẫn tồn tại trong Java.
+Conversely, ending the session first typically renders the cursor unusable, even if the cursor variable still exists in Java.
 
-Ba đường kết thúc đều cần được xử lý:
+All three exit paths must be handled:
 
-- Đọc hết kết quả.
-- Dừng giữa chừng theo nghiệp vụ.
-- Có ngoại lệ trong lúc đọc hoặc xử lý một hàng.
+- Reading through all results.
+- Stopping early per business logic.
+- Exceptions during reading or processing a row.
 
-`try-with-resources` giúp thực hiện việc đóng theo phạm vi cho cả ba trường hợp.
+`try-with-resources` enforces scoped closing across all three cases.
 
-## 3. Mapper và result mapping đơn giản
+## 3. Mapper and simple result mapping
 
-Ví dụ dùng bảng đơn hàng có các cột `id`, `tenant_id`, `status`, `total_amount`. DTO chỉ giữ các trường cần xuất để giảm chi phí đối tượng.
+Example using an orders table with columns `id`, `tenant_id`, `status`, `total_amount`. The DTO retains only the fields needed for export to minimize object overhead.
 
 ```java
 package example.orders;
@@ -129,18 +129,18 @@ Mapper XML:
 </mapper>
 ```
 
-Các lựa chọn cần hiểu:
+Options to understand:
 
-- `FORWARD_ONLY` phù hợp luồng duyệt tiến, không yêu cầu cuộn ngược result set.
-- `fetchSize=500` là gợi ý fetch cho driver, không phải giới hạn tổng số hàng trả về.
-- `useCache=false` thể hiện truy vấn này không nhằm tái sử dụng danh sách qua cấp hai; đường `queryCursor` không đọc/ghi cache kết quả như truy vấn thông thường trả `List`.
-- `ORDER BY` tạo thứ tự ổn định phù hợp với tác vụ; nó vẫn cần chỉ mục/kế hoạch thực thi hợp lý.
+- `FORWARD_ONLY` suits forward-only traversal without requiring backward scrolling on the result set.
+- `fetchSize=500` is a fetch hint to the driver, not a limit on total returned rows.
+- `useCache=false` signals this query is not intended to reuse lists via second-level cache; the `queryCursor` path does not read/write the result cache like regular queries returning `List`.
+- `ORDER BY` provides a stable order suited to the task; it still needs appropriate indexes and execution plans.
 
-Cursor không tự sửa một truy vấn join chậm, thiếu chỉ mục hoặc trả quá nhiều cột không cần thiết.
+Cursor does not automatically fix a slow join query, missing index, or selecting unnecessary columns.
 
-## 4. MyBatis thuần: đóng Cursor trước SqlSession
+## 4. Plain MyBatis: close Cursor before SqlSession
 
-Với factory MyBatis thuần được cấu hình giao dịch JDBC, có thể mở session và cursor trong cùng một phạm vi:
+With a plain MyBatis factory configured for JDBC transactions, session and cursor can be opened in the same scope:
 
 ```java
 public long exportPaidOrders(
@@ -167,17 +167,17 @@ public long exportPaidOrders(
 }
 ```
 
-Các import cần có gồm `Writer`, `IOException`, `Cursor`, `SqlSession` và `SqlSessionFactory`. Ví dụ giả định `total_amount` không null. Vì chỉ ghi hai giá trị số, ví dụ không trình bày quy tắc escape CSV cho các cột văn bản.
+Required imports include `Writer`, `IOException`, `Cursor`, `SqlSession`, and `SqlSessionFactory`. The example assumes `total_amount` is non-null. Because only two numeric values are written, the example omits CSV escaping rules for text columns.
 
-Tài nguyên được đóng theo thứ tự ngược khai báo: cursor trước, session sau. Nếu `writer.write` ném `IOException`, khối vẫn đóng cursor và session.
+Resources are closed in reverse declaration order: cursor first, session second. If `writer.write` throws `IOException`, the block still closes both cursor and session.
 
-`openSession(false)` thể hiện session không auto-commit trong mô hình MyBatis/JDBC thuần. Cấu hình giao dịch thực tế của factory vẫn phải được kiểm tra; không mang cách mở session thủ công này vào một luồng Spring rồi mặc định nó tham gia giao dịch do Spring quản lý.
+`openSession(false)` indicates a non-auto-commit session in the plain MyBatis/JDBC model. The factory's actual transaction configuration must still be checked; do not drop this manual `openSession` pattern into a Spring flow and assume it participates in a Spring-managed transaction.
 
-Phương thức nhận `Writer` do caller cung cấp nên không tự đóng nó trong ví dụ. Caller sở hữu việc flush/close writer theo ngữ cảnh file hoặc response. Quyền sở hữu tài nguyên cần rõ ràng ở cả phía dữ liệu vào lẫn nơi xuất dữ liệu.
+The method receives a `Writer` supplied by the caller and therefore does not close it in the example. The caller owns flushing/closing the writer according to its file or response context. Resource ownership must be clear on both the input data side and the output destination side.
 
-## 5. Không trả Cursor sau khi session đã đóng
+## 5. Do not return a Cursor after the session has closed
 
-Ví dụ sai về vòng đời:
+Incorrect lifecycle example:
 
 ```java
 public Cursor<OrderExportRow> loadCursor(SqlSessionFactory factory, long tenantId) {
@@ -188,17 +188,17 @@ public Cursor<OrderExportRow> loadCursor(SqlSessionFactory factory, long tenantI
 }
 ```
 
-Phương thức trả đối tượng cursor nhưng `try-with-resources` đã đóng session trước khi caller duyệt. Biến Java vẫn có, tài nguyên phía dưới đã kết thúc.
+The method returns the cursor object, yet `try-with-resources` has already closed the session before the caller iterates. The Java reference still exists while the underlying resources have ended.
 
-Không sửa bằng cách bỏ `close()` rồi trả cursor mà không có hợp đồng sở hữu session. Cách đó đổi lỗi dùng tài nguyên đã đóng thành nguy cơ rò kết nối.
+Do not "fix" this by removing `close()` and returning the cursor without a session ownership contract. That trades a closed-resource error for a connection leak risk.
 
-Một hợp đồng đơn giản hơn là để phương thức mở tài nguyên cũng thực hiện toàn bộ quá trình duyệt, hoặc truyền callback xử lý hàng bên trong phạm vi đó.
+A simpler contract is having the method that opens the resource perform the entire traversal as well, or passing a row-processing callback inside that scope.
 
-## 6. Spring: tiêu thụ Cursor bên trong giao dịch
+## 6. Spring: consume Cursor inside a transaction
 
-Với MyBatis-Spring, mapper thường sử dụng `SqlSessionTemplate`. Nếu không có giao dịch bao phủ quá trình duyệt, session của lời gọi mapper có thể đã kết thúc sau khi mapper trả về; cursor không còn tài nguyên để tiếp tục đọc.
+With MyBatis-Spring, mappers typically use `SqlSessionTemplate`. Without a transaction covering the traversal, the mapper call's session may end right after the mapper returns; the cursor no longer has resources to continue reading.
 
-Cách thông thường là đặt cả mở và duyệt cursor trong một service có giao dịch:
+The standard pattern is placing both opening and traversing the cursor inside a transactional service method:
 
 ```java
 package example.orders;
@@ -238,15 +238,15 @@ public class OrderExportService {
 }
 ```
 
-Service phải là bean Spring, được gọi qua proxy giao dịch phù hợp, và transaction manager phải quản lý datasource mà mapper dùng. Lời gọi nội bộ trong cùng đối tượng không tự đi qua proxy theo cơ chế proxy mặc định.
+The service must be a Spring bean invoked through an appropriate transaction proxy, and the transaction manager must manage the datasource used by the mapper. Self-invocations within the same object do not automatically pass through the proxy under standard proxy mechanics.
 
-Không gọi `commit`, `rollback` hoặc `close` thủ công trên `SqlSessionTemplate`. Trong ví dụ, code chỉ đóng cursor do nó mở; session và giao dịch do Spring quản lý.
+Do not manually call `commit`, `rollback`, or `close` on `SqlSessionTemplate`. In the example, the code only closes the cursor it opened; Spring manages the session and transaction.
 
-`IOException` là checked exception. Với phương thức chỉ đọc, quy tắc rollback không làm hoàn nguyên các byte đã ghi ra ngoài. Nếu bổ sung các lệnh ghi cơ sở dữ liệu vào cùng phương thức, cần thiết kế lại ranh giới và quy tắc rollback thay vì mặc định mọi ngoại lệ đều có cùng hành vi.
+`IOException` is a checked exception. For a read-only method, rollback rules do not revert bytes already written externally. If database writes are added to the same method, redesign boundaries and rollback rules rather than assuming all exceptions behave identically.
 
-### 6.1. Annotation trên phương thức trả Cursor vẫn chưa đủ
+### 6.1. Annotating a method that returns a Cursor is still not enough
 
-Ví dụ sau vẫn có vấn đề:
+The following example remains problematic:
 
 ```java
 @Transactional(readOnly = true)
@@ -255,15 +255,15 @@ public Cursor<OrderExportRow> openCursor(long tenantId) {
 }
 ```
 
-Giao dịch của phương thức có thể kết thúc ngay khi trả cursor. Nếu caller duyệt sau đó mà không có giao dịch ngoài phù hợp còn hoạt động, tài nguyên đã không còn trong phạm vi cần thiết.
+The method's transaction can end immediately upon returning the cursor. If the caller iterates afterward without an active enclosing transaction, resources are no longer within the required scope.
 
-Ranh giới giao dịch phải bao cả quá trình tiêu thụ, không chỉ lời gọi tạo cursor.
+The transaction boundary must cover the entire consumption process, not merely the call creating the cursor.
 
-## 7. Callback bất đồng bộ và response streaming
+## 7. Asynchronous callbacks and response streaming
 
-Một controller có thể tạo callback xuất dữ liệu, còn framework thực thi callback sau khi phương thức controller đã trả về. Đặt `@Transactional` quanh việc tạo callback không bảo đảm giao dịch còn tồn tại khi cursor được duyệt.
+A controller may return an export callback that the framework executes after the controller method returns. Placing `@Transactional` around callback creation does not guarantee the transaction stays alive when the cursor is traversed.
 
-Với `StreamingResponseBody` của Spring MVC, ý tưởng đúng là gọi service transactional từ bên trong callback:
+With Spring MVC's `StreamingResponseBody`, the right idea is invoking a transactional service from inside the callback:
 
 ```java
 return outputStream -> {
@@ -275,35 +275,35 @@ return outputStream -> {
 };
 ```
 
-Đoạn này minh họa phần callback; `tenantId` phải được xác định/kiểm tra theo ngữ cảnh truy cập của ứng dụng. Service được tiêm là bean Spring, và lời gọi transactional diễn ra ở luồng thực sự đọc dữ liệu.
+This snippet illustrates the callback portion; `tenantId` must be resolved and validated against the application's access context. The injected service is a Spring bean, and the transactional call happens on the thread actually reading the data.
 
-Không mở cursor ở luồng request rồi chuyển nó sang một tác vụ khác để duyệt. Cursor, session và giao dịch JDBC theo luồng không phải một gói tài nguyên có thể chuyển tùy ý giữa các thread.
+Do not open a cursor on the request thread and hand it off to another task for traversal. Cursor, session, and thread-bound JDBC transactions are not a resource bundle you can freely pass across threads.
 
-Nếu client ngắt kết nối, thao tác ghi có thể lỗi. Khối `try-with-resources` trong service phải bảo đảm cursor được đóng; kết thúc phạm vi giao dịch tiếp tục giải phóng session/kết nối theo hạ tầng Spring.
+If the client disconnects, writing may fail. The `try-with-resources` block in the service must guarantee cursor closure; exiting the transaction scope continues releasing the session and connection via Spring infrastructure.
 
-Việc client đã nhận một phần tệp không thể được rollback bằng giao dịch JDBC. Nếu cần kết quả xuất hoàn chỉnh trước khi cung cấp, có thể cần mô hình job tạo file trước rồi cho tải, thay vì truyền trực tiếp toàn bộ qua một request dài.
+Bytes already received by the client cannot be rolled back by a JDBC transaction. If a complete export artifact is required before delivery, a background job that generates the file before download may be needed instead of streaming directly over one long request.
 
-## 8. fetchSize và điều kiện của driver
+## 8. fetchSize and driver conditions
 
-Cursor giảm việc MyBatis xây một danh sách lớn, nhưng driver có thể vẫn nạp nhiều hoặc toàn bộ kết quả nếu không đáp ứng điều kiện fetch phù hợp.
+Cursor avoids having MyBatis build a large list, yet the driver can still load many or all results if appropriate fetch conditions are not met.
 
-Với PostgreSQL JDBC, cơ chế fetch theo lô thường cần fetch size dương và kết nối không ở auto-commit, cùng các điều kiện result set phù hợp. `fetchSize=500` đơn lẻ không nên được xem là bằng chứng rằng 500 là số hàng tối đa trong bộ nhớ của toàn bộ đường xử lý.
+With PostgreSQL JDBC, batched cursor fetching typically requires a positive fetch size, a connection not in auto-commit mode, and suitable result set conditions. A bare `fetchSize=500` should not be taken as proof that 500 is the maximum number of rows in memory across the entire pipeline.
 
-Các driver khác có cơ chế và tùy chọn riêng. Khi dùng MySQL hoặc một hệ quản trị khác, cần xác minh chế độ đọc theo cursor/streaming mà phiên bản driver đang dùng hỗ trợ, thay vì sao chép nguyên cấu hình của PostgreSQL.
+Other drivers have their own mechanisms and options. When using MySQL or another DBMS, verify the cursor/streaming modes supported by the exact driver version in use instead of copying PostgreSQL settings verbatim.
 
-Cách kiểm tra thực tế gồm:
+Practical verification steps include:
 
-- Dùng tập kết quả đủ lớn để quan sát khác biệt.
-- Theo dõi heap và cách nó thay đổi trong quá trình đọc.
-- Quan sát số lượt fetch hoặc hoạt động JDBC phù hợp với driver.
-- Kiểm tra auto-commit và ranh giới giao dịch thực tế.
-- Đo tác động của giá trị fetch size khác nhau lên độ trễ và bộ nhớ.
+- Using a result set large enough to observe differences.
+- Monitoring heap and how it changes during reads.
+- Observing fetch round trips or JDBC activity appropriate to the driver.
+- Checking actual auto-commit state and transaction boundaries.
+- Measuring the impact of different fetch size values on latency and memory.
 
-Fetch size nhỏ có thể tăng số lượt trao đổi; fetch size lớn có thể tăng bộ đệm. Không có một giá trị tối ưu chung cho mọi kích thước hàng và độ trễ mạng.
+Small fetch sizes can increase round trips; large fetch sizes can increase buffering. There is no universal optimal value for every row size and network latency.
 
-## 9. Cursor chỉ được tiêu thụ một lần
+## 9. A Cursor can only be consumed once
 
-Cursor phục vụ một iterator. Không thiết kế code như sau:
+A cursor backs a single iterator. Do not write code like this:
 
 ```java
 for (OrderExportRow row : cursor) {
@@ -311,17 +311,17 @@ for (OrderExportRow row : cursor) {
 }
 
 for (OrderExportRow row : cursor) {
-    write(row); // Không phải danh sách có thể duyệt lại từ đầu.
+    write(row); // Not a list that can be re-iterated from the start.
 }
 ```
 
-Nếu cần kiểm tra rồi ghi từng hàng, làm trong cùng vòng lặp. Nếu cần hai lượt toàn bộ dữ liệu, phải thiết kế truy vấn lại hoặc một nơi lưu trung gian có dung lượng phù hợp.
+If each row needs validation before writing, do both in the same loop. If two full passes over the data are required, re-query or use an intermediate store with bounded capacity.
 
-Không dùng `parallelStream` để biến cursor thành xử lý đồng thời trực tiếp. Việc đọc JDBC cần giữ đúng vòng đời và thứ tự; nếu muốn pipeline song song, cần một tầng đệm có giới hạn và thiết kế rõ ai sở hữu việc đọc, xử lý lỗi và đóng tài nguyên.
+Do not use `parallelStream` to turn a cursor directly into concurrent processing. JDBC reads must respect lifecycle and order; if a parallel pipeline is desired, introduce a bounded buffer layer and explicitly design ownership of reading, error handling, and resource closure.
 
-## 10. Dừng sớm và trạng thái Cursor
+## 10. Early exit and Cursor state
 
-Ví dụ dừng sau một số hàng:
+Example stopping after a set number of rows:
 
 ```java
 try (Cursor<OrderExportRow> cursor = mapper.scanPaidOrders(tenantId)) {
@@ -336,25 +336,25 @@ try (Cursor<OrderExportRow> cursor = mapper.scanPaidOrders(tenantId)) {
 }
 ```
 
-`break` chỉ kết thúc vòng lặp; khối `try-with-resources` sau đó đóng cursor. Không cần đọc nốt hàng triệu hàng chỉ để tài nguyên được giải phóng.
+`break` only exits the loop; the `try-with-resources` block then closes the cursor. There is no need to drain millions of remaining rows just to release resources.
 
-Một số phương thức trạng thái:
+Key status methods:
 
-| Phương thức | Ý nghĩa cần hiểu |
+| Method | Meaning to understand |
 |---|---|
-| `isOpen()` | Cursor đang ở trạng thái mở để duyệt; có thể chưa true ngay lúc mới được tạo trước khi bắt đầu lấy dữ liệu |
-| `isConsumed()` | Kết quả đã được tiêu thụ hết theo quá trình đọc |
-| `getCurrentIndex()` | Chỉ số phần tử đã đọc hiện tại; với trường hợp không có offset, trước khi đọc là -1 |
+| `isOpen()` | Cursor is in open state for traversal; may not be true immediately upon creation before reading starts |
+| `isConsumed()` | Results have been completely consumed during reading |
+| `getCurrentIndex()` | Index of the currently read element; without an offset, before reading it is -1 |
 
-Đóng sớm không đồng nghĩa đã tiêu thụ hết. `isConsumed()` có thể vẫn false sau khi chủ động dừng giữa chừng.
+Closing early does not mean fully consumed. `isConsumed()` can remain false after intentionally stopping midway.
 
-Không dùng `isOpen()` làm điều kiện duy nhất để quyết định có bắt đầu vòng lặp không. Một cursor mới có thể chưa chuyển sang trạng thái mở dù hoàn toàn hợp lệ để duyệt.
+Do not use `isOpen()` as the sole condition for deciding whether to enter the loop. A newly created cursor may not have transitioned to the open state yet even though it is completely valid to iterate.
 
-## 11. ResultMap có collection cần thứ tự kết quả phù hợp
+## 11. ResultMaps with collections require matching result ordering
 
-Đọc một DTO phẳng thường dễ kiểm soát hơn đọc đồ thị cha-con lớn. Nếu `resultMap` có collection từ kết quả join, MyBatis cần biết khi nào một đối tượng cha đã nhận đủ các hàng con.
+Reading a flat DTO is usually easier to control than reading a large parent-child graph. When a `resultMap` contains a collection from a join result, MyBatis needs to know when a parent object has received all its child rows.
 
-Theo hợp đồng sử dụng cursor cho kiểu ánh xạ này, cần sắp xếp các hàng theo khóa định danh của result map và khai báo `resultOrdered=true` phù hợp:
+Under the cursor contract for this type of mapping, rows must be sorted by the result map's identity keys with `resultOrdered=true` declared appropriately:
 
 ```xml
 <select id="scanOrdersWithLines"
@@ -371,30 +371,30 @@ Theo hợp đồng sử dụng cursor cho kiểu ánh xạ này, cần sắp x�
 </select>
 ```
 
-`orderWithLines` phải khai báo định danh cha/con và mapping tương ứng. `resultOrdered=true` là lời khẳng định rằng dữ liệu đã được sắp xếp để các hàng của một nhóm xuất hiện liền nhau; nó không tự chèn `ORDER BY` vào SQL.
+`orderWithLines` must declare parent/child identifiers and corresponding mappings. `resultOrdered=true` is an assertion that the data is already ordered so rows of each group appear contiguously; it does not inject `ORDER BY` into SQL.
 
-Nếu các hàng cùng cha bị xen kẽ, không thể dựa vào cờ này để tự sửa thứ tự. Đồng thời, một đơn hàng có số lượng dòng hàng cực lớn vẫn có thể tạo một đồ thị đối tượng lớn dù chỉ trả từng đơn qua cursor.
+If rows of the same parent are interleaved, this flag cannot fix the ordering automatically. Likewise, a single order with an enormous number of line items can still build a large object graph even when streaming one order at a time via a cursor.
 
-Nếu mục tiêu là xuất dữ liệu theo dòng, DTO phẳng cho từng hàng có thể phù hợp hơn việc dựng toàn bộ collection.
+If the goal is row-by-row export, a flat DTO per row is often more suitable than assembling full collections.
 
-## 12. Tránh N+1 và truy vấn lồng khi đang duyệt
+## 12. Avoid N+1 and nested queries during traversal
 
-Một mapper cursor đọc nhiều đơn hàng nhưng mỗi hàng lại kích hoạt truy vấn lấy khách hàng hoặc dòng hàng có thể tạo N+1. Các truy vấn lồng cũng có thể tương tác với cache và tài nguyên của cùng session.
+A cursor mapper reading many orders where each row triggers a query for customer or line items can create N+1 queries. Nested queries can also interact with caches and resources of the same session.
 
-Một số driver không cho phép tự do mở thao tác khác trên cùng kết nối khi result set đang được đọc. Vì vậy, không mặc định có thể vừa duyệt cursor vừa gọi mọi mapper ghi/đọc khác trên cùng connection mà không ảnh hưởng.
+Some drivers do not permit freely executing other operations on the same connection while a result set is being read. Therefore, do not assume you can traverse a cursor while invoking arbitrary read/write mappers on the same connection without side effects.
 
-Nên xem xét:
+Consider:
 
-- Join hoặc DTO chứa đủ trường cần dùng.
-- Batch lookup có giới hạn và thiết kế tài nguyên rõ ràng.
-- Tách đọc theo trang/lô nếu cần vừa đọc vừa ghi phức tạp.
-- Tránh lazy loading làm phát sinh SQL khi đối tượng đã thoát khỏi phạm vi session.
+- Joins or DTOs containing all needed fields.
+- Bounded batch lookups with explicit resource design.
+- Splitting into page/batch reads when complex concurrent reads and writes are required.
+- Avoiding lazy loading that triggers SQL after objects have left the session scope.
 
-Bản thân đường cursor không giữ danh sách kết quả thông thường trong cache truy vấn, nhưng các truy vấn lồng phát sinh vẫn có cơ chế và chi phí riêng. Không dùng một khẳng định “đã dùng Cursor thì không có cache/N+1” để bỏ qua việc đo SQL.
+While the cursor path itself does not hold regular result lists in the query cache, spawned nested queries still carry their own cache mechanics and costs. Do not use "we used Cursor" as a blanket claim to skip measuring SQL.
 
-## 13. Bộ nhớ vẫn có thể tăng nếu ứng dụng tích lũy
+## 13. Memory can still grow if the application accumulates rows
 
-Ví dụ làm mất lợi ích chính:
+Example that defeats the main benefit:
 
 ```java
 List<OrderExportRow> allRows = new ArrayList<>();
@@ -403,64 +403,64 @@ for (OrderExportRow row : cursor) {
 }
 ```
 
-Cursor không thể giải phóng những đối tượng mà ứng dụng vẫn giữ. Tương tự, một hàng đợi không giới hạn, bộ đệm response lớn hoặc một bộ tổng hợp giữ mọi dữ liệu vẫn có thể làm heap tăng theo số hàng.
+A cursor cannot release objects that the application keeps referencing. Likewise, an unbounded queue, large response buffer, or aggregator storing all data can still cause heap growth proportional to row count.
 
-Thiết kế xử lý nên có lượng dữ liệu đang giữ được giới hạn: ghi từng hàng, tổng hợp với trạng thái nhỏ hoặc dùng lô có giới hạn. Với cột lớn như văn bản dài hoặc dữ liệu nhị phân, chỉ chọn khi tác vụ thực sự cần.
+Design processing with bounded retained data: stream row by row, aggregate with small state, or use bounded batches. For large columns like long text or binary data, select them only when the task actually needs them.
 
-## 14. Chi phí giữ kết nối và giao dịch lâu
+## 14. Cost of holding connections and transactions long-term
 
-Một cursor duyệt chậm thường giữ kết nối trong suốt thời gian đó. Nếu xuất dữ liệu tới client chậm, thời gian giữ kết nối có thể dài hơn rất nhiều so với thời gian cơ sở dữ liệu tìm ra kết quả.
+A slowly traversed cursor typically holds a connection open throughout that duration. If exporting to a slow client, connection hold time can far exceed the time the database spent finding the results.
 
-Cần theo dõi:
+Monitor:
 
-- Thời gian kết nối được giữ và số kết nối đang hoạt động.
-- Thời lượng giao dịch đọc và ảnh hưởng lên cơ sở dữ liệu.
-- Timeout ở statement, mạng và tầng ứng dụng.
-- Lượng dữ liệu đang chờ ghi ra phía nhận.
-- Hành vi khi job bị hủy hoặc client ngắt kết nối.
+- Connection hold duration and active connection count.
+- Read transaction duration and its impact on the database.
+- Timeouts at statement, network, and application layers.
+- Amount of data buffered waiting to be written downstream.
+- Behavior when a job is canceled or the client disconnects.
 
-Không tăng pool vô hạn để bù cho mọi request xuất dữ liệu giữ một connection lâu. Có thể cần giới hạn số job đồng thời, chuyển sang job nền hoặc đọc theo các trang khóa khi yêu cầu nhất quán cho phép.
+Do not grow the pool indefinitely to compensate for every export request holding a connection for a long time. Consider limiting concurrency, moving to background jobs, or reading via keyset pages when consistency requirements permit.
 
-Cursor không tự tạo snapshot xuyên mọi điều kiện; dữ liệu nhìn thấy phụ thuộc câu SQL và mức cô lập/giao dịch của cơ sở dữ liệu.
+Cursor does not automatically create a snapshot under all conditions; visible data depends on the SQL query and the database's isolation/transaction behavior.
 
-## 15. Phân biệt Cursor của MyBatis với cursor phân trang
+## 15. Distinguishing MyBatis Cursor from pagination cursors
 
-| Khái niệm | Cursor<T> của MyBatis | Cursor token của keyset pagination |
+| Concept | MyBatis Cursor<T> | Keyset pagination cursor token |
 |---|---|---|
-| Tồn tại ở đâu? | Đối tượng Java gắn với tài nguyên đang mở | Giá trị được truyền giữa các lần gọi |
-| Giữ kết nối khi chờ lần tiếp theo? | Có trong quá trình duyệt | Thường không giữ kết nối giữa các request |
-| Có thể gửi cho client để dùng sau? | Không | Có, theo hợp đồng API |
-| Khôi phục sau khi tiến trình dừng? | Không bằng chính đối tượng này | Có thể dùng khóa/checkpoint phù hợp |
+| Where does it live? | Java object bound to open resources | Value passed between calls |
+| Holds connection while waiting for next call? | Yes, during traversal | Typically does not hold a connection across requests |
+| Can it be sent to a client for later use? | No | Yes, per API contract |
+| Resumable after process restart? | Not via this object itself | Possible with suitable keys/checkpoints |
 
-Nếu cần tác vụ có thể tiếp tục sau sự cố, `getCurrentIndex()` không tự trở thành một checkpoint SQL ổn định. Cần lưu khóa nghiệp vụ hoặc điểm tiếp tục phù hợp và xử lý khả năng trùng/lặp theo thiết kế.
+If a task must resume after failures, `getCurrentIndex()` does not automatically serve as a stable SQL checkpoint. Persist appropriate business keys or resumption points and handle potential duplicates per design.
 
-Không tự retry toàn bộ luồng xuất đang gửi dở mà không xét các hàng hoặc byte đã được nơi nhận xử lý.
+Do not blindly retry an entire partial export stream without accounting for rows or bytes already processed by the receiver.
 
-## 16. Kiểm thử vòng đời và giải phóng tài nguyên
+## 16. Testing lifecycle and resource release
 
-Một kiểm thử có ý nghĩa cần dùng driver/cơ sở dữ liệu đại diện và đủ dữ liệu để phát hiện vấn đề. Mock `Cursor` không xác nhận fetch size hoặc việc trả kết nối về pool.
+A meaningful test requires a representative driver/database and enough data to expose issues. Mocking `Cursor` does not verify fetch size or returning connections to the pool.
 
-Các tình huống nên kiểm tra:
+Scenarios to test:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Duyệt hết | Đúng số hàng/thứ tự, tài nguyên được kết thúc |
-| Không có hàng | Kết thúc sạch, không lỗi do giả định có phần tử |
-| Dừng sớm bằng break | Cursor đóng và session/giao dịch kết thúc đúng |
-| Consumer ném ngoại lệ | Tài nguyên vẫn được giải phóng |
-| Writer ném IOException | Không giữ cursor/kết nối sau khi phạm vi kết thúc |
-| Cursor thoát khỏi session | Test thể hiện đây là hợp đồng sai cần tránh |
-| Gọi service qua proxy Spring | Giao dịch bao phủ cả quá trình duyệt |
-| Callback xuất dữ liệu | Giao dịch mở ở luồng thực thi callback, không chỉ ở lúc tạo callback |
-| Tập kết quả lớn | Heap không tăng theo toàn bộ số hàng nếu pipeline không tích lũy |
-| ResultMap có collection | Đúng nhóm cha/con và dữ liệu được sắp xếp phù hợp |
+| Full traversal | Correct row count/order; resources properly closed |
+| Zero rows | Clean exit without errors assuming at least one element |
+| Early exit via break | Cursor closes and session/transaction complete cleanly |
+| Consumer throws exception | Resources are still released |
+| Writer throws IOException | Cursor/connection not retained after scope exits |
+| Cursor escaping session | Test demonstrates this is an invalid contract to avoid |
+| Service called via Spring proxy | Transaction covers entire traversal |
+| Export callback | Transaction opens on the thread executing the callback, not just callback creation |
+| Large result set | Heap does not grow with total row count if pipeline does not accumulate |
+| ResultMap with collection | Correct parent/child grouping with suitably ordered data |
 
-Khi quan sát pool, cần đo sau khi toàn bộ phạm vi giao dịch đã kết thúc. Cursor đóng nhưng phương thức transactional vẫn đang chạy thì kết nối có thể vẫn thuộc giao dịch; điều đó không tự chứng minh rò rỉ.
+When observing the pool, measure after the entire transaction scope completes. While the cursor may have closed, if the transactional method is still running, the connection may still belong to the transaction; that alone does not prove a leak.
 
-Nếu kiểm thử nằm trong một giao dịch test kéo dài, nó có thể che việc service thực tế không giữ đúng ranh giới. Thiết kế test theo luồng gọi runtime và kiểm tra cả đường lỗi, không chỉ vòng lặp thành công.
+If tests run inside a long-lived test transaction, it can mask the fact that the real service lacks proper boundaries. Design tests matching runtime call flows and test error paths, not just happy-path loops.
 
-## 17. Nguyên tắc sử dụng
+## 17. Usage principles
 
-Mở và tiêu thụ cursor trong cùng phạm vi session/giao dịch, đóng bằng `try-with-resources` và không chuyển đối tượng đó sang nơi không còn giữ tài nguyên hợp lệ. Xác minh chế độ fetch của driver thay vì chỉ nhìn giá trị `fetchSize` trong XML.
+Open and consume a cursor within the same session/transaction scope, close it with `try-with-resources`, and do not pass it out to code lacking valid resources. Verify the driver's actual fetch mode rather than relying solely on `fetchSize` in XML.
 
-Giữ DTO và pipeline xử lý gọn, theo dõi thời gian giữ kết nối và chọn cách đọc theo lô khác nếu cần checkpoint hoặc tránh giao dịch dài. Khi quyền sở hữu tài nguyên được thể hiện rõ, Cursor giúp xử lý kết quả lớn mà không buộc MyBatis tạo một danh sách toàn bộ dữ liệu trong bộ nhớ.
+Keep DTOs and processing pipelines lean, monitor connection hold times, and choose batch-reading alternatives when checkpoints or avoiding long transactions are needed. When resource ownership is explicit, Cursor enables handling large results without forcing MyBatis to materialize an entire list in memory.

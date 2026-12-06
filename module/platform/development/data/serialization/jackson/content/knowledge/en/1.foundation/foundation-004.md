@@ -1,19 +1,19 @@
-# Phân biệt Jackson và cơ chế tuần tự hóa đối tượng của Java
+# Distinguishing Jackson and Java's Object Serialization Mechanism
 
-Trong Java, từ *serialization* thường được dùng cho hai việc có liên quan nhưng khác nhau:
+In Java, the word *serialization* is commonly used for two related yet distinct things:
 
-- **Jackson** là thư viện giúp chuyển dữ liệu giữa đối tượng Java và các định dạng dữ liệu như JSON.
-- **Java Object Serialization** là cơ chế có sẵn trong JDK để ghi và khôi phục đồ thị đối tượng Java thông qua luồng nhị phân.
+- **Jackson** is a library that helps convert data between Java objects and data formats such as JSON.
+- **Java Object Serialization** is a mechanism built into the JDK to write and restore Java object graphs via a binary stream.
 
-Cả hai đều có thể biến trạng thái của một đối tượng thành dữ liệu để lưu trữ hoặc truyền đi, nhưng chúng tạo ra định dạng khác nhau, phục vụ mục đích khác nhau và có quy tắc tương thích khác nhau. Hiểu rõ ranh giới này giúp chọn đúng công cụ khi xây dựng REST API, lưu dữ liệu, trao đổi thông tin giữa các dịch vụ hoặc xử lý dữ liệu trong bộ nhớ.
+Both can turn an object's state into data for storage or transmission, but they produce different formats, serve different purposes, and follow different compatibility rules. Understanding this boundary helps you choose the right tool when building REST APIs, persisting data, exchanging information between services, or processing in-memory data.
 
-## 1. Serialization và deserialization là gì?
+## 1. What Are Serialization and Deserialization?
 
-**Serialization (tuần tự hóa)** là quá trình chuyển dữ liệu trong bộ nhớ thành một biểu diễn có thể ghi vào file, gửi qua mạng hoặc lưu trữ ở nơi khác.
+**Serialization** is the process of converting in-memory data into a representation that can be written to a file, sent over a network, or stored elsewhere.
 
-**Deserialization (giải tuần tự hóa)** là quá trình đọc biểu diễn đó và khôi phục dữ liệu thành cấu trúc mà chương trình có thể sử dụng.
+**Deserialization** is the process of reading that representation and restoring the data into structures the program can use.
 
-Ví dụ, một đối tượng có trạng thái:
+For example, an object with state:
 
 ```text
 User
@@ -21,7 +21,7 @@ User
  └── name = "An"
 ```
 
-Có thể được chuyển thành JSON:
+Can be converted into JSON:
 
 ```json
 {
@@ -30,25 +30,25 @@ Có thể được chuyển thành JSON:
 }
 ```
 
-Hoặc được ghi thành một luồng nhị phân theo định dạng Java Object Serialization. Hai kết quả này không thể thay thế trực tiếp cho nhau: JSON là dữ liệu có cấu trúc theo quy ước JSON, còn luồng của Java Serialization chứa thông tin phục vụ việc khôi phục đồ thị đối tượng Java.
+Or written as a binary stream in the Java Object Serialization format. These two outputs are not directly interchangeable: JSON is structured data following JSON conventions, whereas a Java Serialization stream contains information intended to reconstruct a Java object graph.
 
-Vì vậy, khi nghe nói một lớp "có thể serialize", cần xác định người nói đang đề cập đến cách chuyển đổi nào.
+Therefore, when you hear that a class is "serializable," you need to clarify which conversion mechanism the speaker means.
 
-## 2. Jackson là gì?
+## 2. What Is Jackson?
 
-Jackson là một bộ thư viện Java để đọc và ghi dữ liệu. Trường hợp phổ biến nhất là ánh xạ giữa đối tượng Java và JSON.
+Jackson is a suite of Java libraries for reading and writing data. The most common case is mapping between Java objects and JSON.
 
-Các thành phần thường gặp gồm:
+Common components include:
 
-- **Jackson Core** cung cấp API đọc và ghi JSON theo luồng, làm việc với từng token.
-- **Jackson Databind** cung cấp data binding giữa JSON và đối tượng Java, đồng thời hỗ trợ mô hình cây dữ liệu như `JsonNode`.
-- **Jackson Annotations** cung cấp annotation để điều khiển tên thuộc tính, trường bị bỏ qua, định dạng và những quy tắc ánh xạ khác.
+- **Jackson Core** provides streaming JSON read and write APIs, working token by token.
+- **Jackson Databind** provides data binding between JSON and Java objects, as well as a tree data model such as `JsonNode`.
+- **Jackson Annotations** provides annotations to control property names, ignored fields, formatting, and other mapping rules.
 
-Ứng dụng thường dùng `ObjectMapper` từ `jackson-databind` để thực hiện các thao tác ở mức cao.
+Applications typically use `ObjectMapper` from `jackson-databind` to perform high-level operations.
 
-### 2.1. Chuyển đối tượng Java thành JSON
+### 2.1. Converting a Java object to JSON
 
-Xét lớp `User`:
+Consider the `User` class:
 
 ```java
 public class User {
@@ -81,7 +81,7 @@ public class User {
 }
 ```
 
-Có thể chuyển một đối tượng thành chuỗi JSON như sau:
+An object can be converted into a JSON string as follows:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -100,19 +100,19 @@ public class JacksonExample {
 }
 ```
 
-Kết quả JSON có dạng:
+The JSON output looks like:
 
 ```json
 {"id":42,"name":"An"}
 ```
 
-Jackson đọc các thuộc tính mà nó nhận diện được theo quy tắc truy cập và cấu hình hiện hành. Trong ví dụ này, các getter cho phép Jackson nhận diện `id` và `name`.
+Jackson reads the properties it recognizes according to access rules and current configuration. In this example, the getters allow Jackson to recognize `id` and `name`.
 
-Điểm cần nhớ: lớp `User` **không cần triển khai `Serializable`** để Jackson ghi nó thành JSON.
+Key point to remember: the `User` class **does not need to implement `Serializable`** for Jackson to write it as JSON.
 
-### 2.2. Chuyển JSON thành đối tượng Java
+### 2.2. Converting JSON to a Java object
 
-Chiều ngược lại được gọi là deserialization:
+The reverse direction is called deserialization:
 
 ```java
 String json = """
@@ -128,9 +128,9 @@ User user = mapper.readValue(json, User.class);
 System.out.println(user.getName());
 ```
 
-Jackson phân tích JSON, tìm cách ánh xạ các thuộc tính vào lớp đích và tạo ra đối tượng `User`. Với JavaBean đơn giản như ví dụ trên, constructor không tham số cùng setter là một cách tạo đối tượng phổ biến. Jackson cũng hỗ trợ record, constructor có tham số và nhiều kiểu tạo đối tượng khác khi cấu hình hoặc metadata phù hợp.
+Jackson parses the JSON, looks for ways to map the properties into the target class, and creates a `User` object. For a simple JavaBean like the example above, a no-argument constructor combined with setters is a common way to instantiate the object. Jackson also supports records, parameterized constructors, and many other instantiation styles when appropriately configured or annotated.
 
-Khi kiểu đích là kiểu generic, cần cung cấp thông tin kiểu đầy đủ vì `List.class` tự nó không cho biết kiểu phần tử:
+When the target type is generic, you must supply complete type information because `List.class` by itself does not indicate the element type:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -141,9 +141,9 @@ List<User> users = mapper.readValue(
 );
 ```
 
-### 2.3. Điều khiển JSON bằng annotation
+### 2.3. Controlling JSON with annotations
 
-Jackson cho phép định nghĩa cách một thuộc tính xuất hiện trong JSON mà không phải đổi tên thuộc tính Java.
+Jackson lets you define how a property appears in JSON without changing the Java property name.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -158,33 +158,33 @@ public class Account {
     @JsonIgnore
     private String password;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `@JsonProperty("display_name")` ánh xạ thuộc tính Java `displayName` với khóa JSON `display_name`.
-- `@JsonIgnore` yêu cầu Jackson bỏ qua thuộc tính `password` trong quá trình data binding theo annotation này.
+- `@JsonProperty("display_name")` maps the Java property `displayName` to the JSON key `display_name`.
+- `@JsonIgnore` instructs Jackson to skip the `password` property during data binding according to this annotation.
 
-Jackson còn có các annotation và cấu hình để xử lý giá trị null, định dạng ngày giờ, tên thuộc tính, kiểu đa hình và nhiều trường hợp khác. Quy tắc cuối cùng phụ thuộc vào annotation, module và cấu hình của `ObjectMapper`.
+Jackson also provides annotations and configuration for handling null values, date/time formats, property names, polymorphic types, and many other cases. Final behavior depends on annotations, modules, and `ObjectMapper` configuration.
 
-Jackson mặc định thường được dùng với JSON, nhưng hệ sinh thái Jackson còn có module cho một số định dạng dữ liệu khác. Do đó, Jackson là thư viện xử lý dữ liệu và ánh xạ đối tượng; nó không đồng nghĩa với riêng một lời gọi chuyển object thành chuỗi JSON.
+By default, Jackson is most often used with JSON, though the Jackson ecosystem also includes modules for several other data formats. Thus, Jackson is a data-processing and object-mapping library; it is not synonymous with a single call that turns an object into a JSON string.
 
-## 3. Java Object Serialization là gì?
+## 3. What Is Java Object Serialization?
 
-Java Object Serialization là cơ chế tuần tự hóa đối tượng được tích hợp trong JDK, chủ yếu nằm trong package `java.io`.
+Java Object Serialization is an object serialization mechanism built into the JDK, primarily residing in the `java.io` package.
 
-Hai lớp thường dùng là:
+Two commonly used classes are:
 
-- `ObjectOutputStream`: ghi đối tượng vào một `OutputStream`.
-- `ObjectInputStream`: đọc đối tượng từ một `InputStream`.
+- `ObjectOutputStream`: writes objects to an `OutputStream`.
+- `ObjectInputStream`: reads objects from an `InputStream`.
 
-Để một lớp tham gia cơ chế mặc định, lớp đó triển khai interface đánh dấu `java.io.Serializable`.
+To participate in the default mechanism, a class implements the marker interface `java.io.Serializable`.
 
-### 3.1. Ghi đối tượng thành luồng nhị phân
+### 3.1. Writing an object to a binary stream
 
-Ví dụ lớp `User` triển khai `Serializable`:
+Example `User` class implementing `Serializable`:
 
 ```java
 import java.io.Serializable;
@@ -210,7 +210,7 @@ public class User implements Serializable {
 }
 ```
 
-Ghi đối tượng vào file:
+Writing the object to a file:
 
 ```java
 import java.io.FileOutputStream;
@@ -229,11 +229,11 @@ public class WriteObjectExample {
 }
 ```
 
-`ObjectOutputStream` ghi một biểu diễn nhị phân có cấu trúc của đối tượng và các đối tượng liên quan. File `user.bin` không phải file JSON và không được thiết kế để con người đọc trực tiếp.
+`ObjectOutputStream` writes a structured binary representation of the object and its related objects. The `user.bin` file is not a JSON file and is not designed to be human-readable directly.
 
-### 3.2. Đọc và khôi phục đối tượng
+### 3.2. Reading and restoring an object
 
-Đọc lại file đã ghi:
+Reading back the written file:
 
 ```java
 import java.io.FileInputStream;
@@ -255,15 +255,15 @@ public class ReadObjectExample {
 }
 ```
 
-`readObject()` trả về kiểu `Object`, vì vậy chương trình thường phải ép kiểu về lớp mong muốn. Lớp tương ứng cần có trên classpath và phải tương thích với thông tin lớp được ghi trong stream.
+`readObject()` returns `Object`, so the program typically has to cast it to the desired class. The corresponding class must be on the classpath and must be compatible with the class metadata recorded in the stream.
 
-### 3.3. Những quy tắc quan trọng của Java Serialization
+### 3.3. Important Rules of Java Serialization
 
-**Interface `Serializable` là interface đánh dấu.** Nó không khai báo phương thức mà lớp phải tự cài đặt. Việc triển khai interface này cho biết đối tượng được phép tham gia cơ chế tuần tự hóa mặc định.
+**`Serializable` is a marker interface.** It declares no methods for the class to implement. Implementing this interface indicates that instances are permitted to participate in the default serialization mechanism.
 
-**Đồ thị đối tượng phải có thể tuần tự hóa.** Nếu một đối tượng chứa tham chiếu đến đối tượng khác, đối tượng được tham chiếu cũng phải có khả năng tuần tự hóa, trừ khi trường đó được loại khỏi quá trình mặc định hoặc được xử lý bằng cơ chế tùy chỉnh. Nếu gặp một đối tượng không thể tuần tự hóa, thao tác có thể thất bại với `NotSerializableException`.
+**The object graph must be serializable.** If an object holds a reference to another object, the referenced object must also be serializable, unless that field is excluded from the default process or handled via custom serialization. If an unserializable object is encountered, the operation may fail with `NotSerializableException`.
 
-**Trường `static` không thuộc trạng thái riêng của từng instance.** Các trường instance không bị đánh dấu `transient` là phần dữ liệu mặc định được xem xét khi ghi đối tượng. Trường `transient` được bỏ qua bởi cơ chế tuần tự hóa mặc định:
+**`static` fields do not belong to individual instance state.** Instance fields not marked `transient` are the default data considered when writing an object. `transient` fields are skipped by default serialization:
 
 ```java
 public class SessionData implements Serializable {
@@ -274,38 +274,38 @@ public class SessionData implements Serializable {
 }
 ```
 
-Sau khi khôi phục theo cơ chế mặc định, `temporaryToken` không được khôi phục từ stream; nó nhận giá trị mặc định của kiểu dữ liệu nếu không có xử lý bổ sung.
+After default restoration, `temporaryToken` is not restored from the stream; it receives the default value for its type if no additional handling is provided.
 
-**`serialVersionUID` hỗ trợ kiểm tra tương thích phiên bản.** Đây là mã phiên bản của lớp trong cơ chế serialization. Nếu không khai báo rõ, Java có thể tính một giá trị dựa trên cấu trúc lớp. Khi cấu trúc thay đổi, giá trị được tính có thể thay đổi và việc đọc stream cũ có thể thất bại với `InvalidClassException`. Khai báo `serialVersionUID` tường minh giúp kiểm soát mã phiên bản, nhưng không tự động bảo đảm mọi thay đổi cấu trúc đều tương thích.
+**`serialVersionUID` supports version compatibility checks.** It is the class version identifier in the serialization mechanism. If not explicitly declared, Java may compute a value based on class structure. When the structure changes, the computed value may change and reading older streams can fail with `InvalidClassException`. Declaring `serialVersionUID` explicitly helps control the version identifier, though it does not automatically guarantee that every structural change is compatible.
 
-**Có thể tùy chỉnh quá trình ghi và đọc.** Một lớp có thể định nghĩa các phương thức đặc biệt như `writeObject` và `readObject` để kiểm soát cách trạng thái được ghi hoặc khôi phục. `Externalizable` là một cơ chế khác, trong đó lớp tự chịu trách nhiệm triển khai `writeExternal` và `readExternal`.
+**Writing and reading can be customized.** A class can define special methods such as `writeObject` and `readObject` to control how state is written or restored. `Externalizable` is another mechanism in which the class takes responsibility for implementing `writeExternal` and `readExternal`.
 
-Một điểm nâng cao cần biết: khi khôi phục đối tượng Serializable, constructor của chính các lớp Serializable không được gọi theo cách tạo đối tượng thông thường; constructor không tham số của lớp cha đầu tiên không triển khai Serializable được gọi. Vì vậy, không nên dựa vào constructor của lớp Serializable để thiết lập các bất biến quan trọng mà không hiểu rõ quy trình khôi phục.
+An advanced point to know: when restoring a `Serializable` object, the constructors of the `Serializable` classes themselves are not invoked as in normal object creation; the no-argument constructor of the first non-Serializable superclass is called. Therefore, you should not rely on a `Serializable` class's constructor to establish critical invariants without understanding the restoration lifecycle.
 
-## 4. So sánh trực tiếp
+## 4. Direct Comparison
 
-| Tiêu chí | Jackson (ví dụ data binding JSON) | Java Object Serialization |
+| Criterion | Jackson (e.g., JSON data binding) | Java Object Serialization |
 |---|---|---|
-| Bản chất | Thư viện Java bên ngoài JDK | Cơ chế có sẵn trong JDK |
-| Biểu diễn phổ biến | JSON dạng văn bản; có thể mở rộng sang định dạng khác qua module | Luồng nhị phân theo định dạng Java Serialization |
-| API thường dùng | `ObjectMapper`, `JsonNode`, `JsonParser`, `JsonGenerator` | `ObjectOutputStream`, `ObjectInputStream` |
-| Điều kiện của lớp | Không bắt buộc triển khai `Serializable`; cần cấu hình/thuộc tính mà Jackson có thể ánh xạ | Lớp thường triển khai `Serializable`; các đối tượng trong đồ thị cũng phải đáp ứng quy tắc |
-| Khả năng đọc bằng công cụ khác | JSON có thể được đọc bởi nhiều ngôn ngữ và hệ thống | Gắn chặt với hệ sinh thái Java và định dạng riêng |
-| Cấu trúc dữ liệu | Ánh xạ thuộc tính thành object, array, string, number, boolean hoặc null | Ghi đồ thị đối tượng và thông tin lớp cần thiết để khôi phục |
-| Tham chiếu dùng chung và vòng tham chiếu | Không tự động giữ nguyên identity của object graph theo cách Java Serialization làm; cần cấu hình hoặc annotation phù hợp khi có vòng tham chiếu | Có cơ chế tham chiếu trong stream để giữ quan hệ dùng chung và vòng tham chiếu |
-| Thay đổi mô hình | Quản lý theo hợp đồng dữ liệu JSON, annotation và cấu hình tương thích | Phụ thuộc quy tắc tương thích lớp và `serialVersionUID` |
-| Trường cần bỏ qua | Điều khiển bằng annotation hoặc cấu hình Jackson | `transient` và các hook tùy chỉnh |
-| Mục đích thường gặp | REST API, trao đổi dữ liệu, cấu hình, file JSON | Một số luồng trao đổi nội bộ Java hoặc trường hợp tương thích hệ thống cũ |
+| Nature | External Java library outside the JDK | Built-in mechanism in the JDK |
+| Common representation | Text JSON; extensible to other formats via modules | Binary stream in Java Serialization format |
+| Commonly used APIs | `ObjectMapper`, `JsonNode`, `JsonParser`, `JsonGenerator` | `ObjectOutputStream`, `ObjectInputStream` |
+| Class requirements | Does not require `Serializable`; needs configuration/properties Jackson can map | Class typically implements `Serializable`; objects in the graph must also comply |
+| Readability by other tools | JSON can be read by many languages and systems | Tightly tied to the Java ecosystem and proprietary format |
+| Data structure | Maps properties to object, array, string, number, boolean, or null | Records the object graph and class metadata needed to restore it |
+| Shared references and cyclic references | Does not automatically preserve object-graph identity the way Java Serialization does; requires appropriate configuration or annotations for cycles | Has stream reference tracking to preserve shared relationships and cycles |
+| Model evolution | Managed via JSON data contracts, annotations, and compatibility configuration | Depends on class compatibility rules and `serialVersionUID` |
+| Ignored fields | Controlled via Jackson annotations or configuration | `transient` and custom hooks |
+| Common purposes | REST APIs, data exchange, configuration, JSON files | Certain internal Java-to-Java flows or legacy compatibility scenarios |
 
-Bảng trên so sánh Jackson khi dùng data binding với JSON, là tình huống phổ biến nhất. Jackson còn có streaming API và các module định dạng khác; không phải mọi cách sử dụng Jackson đều phải tạo một chuỗi JSON hoàn chỉnh trong bộ nhớ.
+The table above compares Jackson using JSON data binding, which is the most common scenario. Jackson also provides a streaming API and other format modules; not every use of Jackson constructs a complete JSON string in memory.
 
-## 5. Khác biệt về cấu trúc và khả năng tương thích
+## 5. Differences in Structure and Compatibility
 
-### 5.1. JSON mô tả dữ liệu; Java Serialization mô tả đồ thị đối tượng
+### 5.1. JSON describes data; Java Serialization describes an object graph
 
-JSON biểu diễn dữ liệu bằng các kiểu cơ bản như object, array, string, number, boolean và null. Một JSON object có các khóa và giá trị. Hệ thống nhận dữ liệu có thể ánh xạ nó vào một DTO khác với lớp Java ban đầu, miễn là hai bên thống nhất hợp đồng dữ liệu.
+JSON represents data using basic types such as object, array, string, number, boolean, and null. A JSON object has keys and values. The receiving system can map it into a DTO different from the original Java class, provided both sides agree on the data contract.
 
-Ví dụ, một dịch vụ Java có thể trả về:
+For example, a Java service might return:
 
 ```json
 {
@@ -314,15 +314,15 @@ Ví dụ, một dịch vụ Java có thể trả về:
 }
 ```
 
-Một ứng dụng viết bằng JavaScript, Python hoặc ngôn ngữ khác vẫn có thể đọc dữ liệu này mà không cần biết lớp Java gốc.
+An application written in JavaScript, Python, or another language can still read this data without knowing the original Java class.
 
-Java Serialization ghi thông tin để Java khôi phục các instance và quan hệ tham chiếu của chúng. Nó phù hợp với mô hình đối tượng Java cụ thể hơn là một hợp đồng dữ liệu độc lập ngôn ngữ. Ứng dụng khác ngôn ngữ không thể mặc nhiên đọc luồng này như JSON.
+Java Serialization records information so Java can restore instances and their reference relationships. It fits a specific Java object model rather than a language-independent data contract. Applications in other languages cannot natively read this stream like JSON.
 
-### 5.2. Thay đổi lớp ảnh hưởng theo cách khác nhau
+### 5.2. Class changes affect each differently
 
-Giả sử ứng dụng thêm thuộc tính `email` vào `User`.
+Suppose the application adds an `email` property to `User`.
 
-Với Jackson, JSON mới có thể chứa thêm khóa:
+With Jackson, the new JSON can include an additional key:
 
 ```json
 {
@@ -332,15 +332,15 @@ Với Jackson, JSON mới có thể chứa thêm khóa:
 }
 ```
 
-Cách ứng dụng cũ xử lý khóa mới phụ thuộc cấu hình mapper. Có thể cấu hình bỏ qua thuộc tính không biết, dùng `@JsonIgnoreProperties(ignoreUnknown = true)`, hoặc chủ động xử lý để phát hiện hợp đồng dữ liệu sai. Khi thiết kế API, cần quy định rõ cách xử lý trường được thêm, trường bị bỏ và giá trị null.
+How the older application handles the new key depends on mapper configuration. It can be configured to ignore unknown properties, use `@JsonIgnoreProperties(ignoreUnknown = true)`, or actively fail to detect contract mismatches. When designing APIs, clearly specify how added fields, removed fields, and null values are handled.
 
-Với Java Serialization, việc đọc stream cũ phụ thuộc quy tắc tương thích của lớp Serializable và `serialVersionUID`. Nếu mã phiên bản không khớp, Java có thể từ chối khôi phục. Nếu mã phiên bản được giữ nguyên, điều đó cũng không có nghĩa mọi thay đổi đều an toàn: ứng dụng vẫn phải kiểm tra ý nghĩa của các trường mới, trường bị bỏ và trạng thái mặc định sau khi khôi phục.
+With Java Serialization, reading an older stream depends on `Serializable` class compatibility rules and `serialVersionUID`. If the version identifier mismatches, Java can refuse restoration. Even if the version identifier is kept identical, not every change is automatically safe: the application still has to check the meaning of new fields, removed fields, and default states after restoration.
 
-Do đó, JSON thường thuận lợi hơn khi cần tiến hóa hợp đồng dữ liệu giữa các dịch vụ độc lập. Java Serialization đòi hỏi kiểm soát chặt phiên bản lớp ở hai phía.
+Consequently, JSON is usually more favorable when evolving data contracts between independent services. Java Serialization demands tight control over class versions on both sides.
 
-### 5.3. Đồ thị đối tượng và vòng tham chiếu
+### 5.3. Object graphs and circular references
 
-Giả sử hai đối tượng cùng trỏ đến một đối tượng địa chỉ:
+Suppose two objects point to the same address object:
 
 ```text
 userA ──┐
@@ -348,66 +348,65 @@ userA ──┐
 userB ──┘
 ```
 
-Java Serialization có cơ chế tham chiếu trong stream để khôi phục quan hệ dùng chung này, đồng thời có thể biểu diễn vòng tham chiếu trong đồ thị đối tượng.
+Java Serialization includes a stream reference mechanism to restore this shared relationship and can represent circular references within an object graph.
 
-JSON cơ bản chỉ mô tả cây dữ liệu. Khi Jackson đi theo các thuộc tính của object, một quan hệ vòng có thể khiến quá trình ghi lặp vô hạn hoặc phát sinh lỗi. Nếu mô hình cần biểu diễn quan hệ tham chiếu, có thể thiết kế DTO theo hướng tránh vòng lặp, hoặc dùng các tính năng như `@JsonIdentityInfo`, `@JsonManagedReference` và `@JsonBackReference` tùy cấu trúc. Cần kiểm tra JSON đầu ra để chắc chắn nó phản ánh đúng hợp đồng mà bên nhận hiểu được.
+JSON fundamentally only describes a data tree. When Jackson traverses object properties, a circular relationship can cause writing to loop indefinitely or raise an error. If the model needs to represent referential relationships, you can design DTOs to avoid cycles, or use features such as `@JsonIdentityInfo`, `@JsonManagedReference`, and `@JsonBackReference` depending on the structure. Inspect the output JSON to ensure it matches the contract understood by the receiver.
 
-## 6. Bảo mật khi deserialization
+## 6. Security During Deserialization
 
-Deserialization là ranh giới đầu vào quan trọng: dữ liệu được đọc có thể ảnh hưởng đến đối tượng và hành vi của chương trình.
+Deserialization is an important input boundary: read data can affect objects and program behavior.
 
 ### 6.1. Java Object Serialization
 
-Không nên dùng `ObjectInputStream` để đọc dữ liệu không đáng tin cậy. Việc khôi phục một đồ thị đối tượng có thể kích hoạt hành vi trong các lớp liên quan; trong một số cấu hình và classpath, dữ liệu được chế tạo có thể dẫn đến lỗ hổng nghiêm trọng.
+You should not use `ObjectInputStream` to read untrusted data. Restoring an object graph can trigger behavior in involved classes; under certain configurations and classpaths, crafted data can lead to severe vulnerabilities.
 
-Nếu hệ thống bắt buộc phải dùng Java Serialization, cần giới hạn nguồn dữ liệu và cấu hình bộ lọc lớp/đồ thị bằng `ObjectInputFilter` (cơ chế lọc được bổ sung từ Java 9). Bộ lọc cần giới hạn loại lớp được phép, độ sâu đồ thị, số tham chiếu và kích thước dữ liệu theo nhu cầu thực tế.
+If a system must use Java Serialization, restrict data sources and configure class/graph filtering using `ObjectInputFilter` (the filtering mechanism introduced in Java 9). The filter should limit permitted classes, graph depth, reference counts, and data sizes according to actual needs.
 
 ### 6.2. Jackson
 
-JSON dễ quan sát và thường phù hợp hơn cho giao tiếp giữa dịch vụ, nhưng không có nghĩa mọi JSON đều an toàn. Ứng dụng vẫn cần:
+JSON is easier to inspect and generally better suited for inter-service communication, but that does not mean all JSON is safe. Applications still need to:
 
-- Cập nhật Jackson lên phiên bản đã được vá lỗi bảo mật.
-- Kiểm tra và xác thực dữ liệu đầu vào theo quy tắc nghiệp vụ.
-- Tránh bật polymorphic default typing một cách rộng rãi cho dữ liệu không đáng tin cậy.
-- Nếu cần hỗ trợ kiểu đa hình, giới hạn subtype được phép bằng cấu hình allowlist phù hợp.
-- Đặt giới hạn hợp lý cho kích thước payload, độ sâu và tài nguyên xử lý.
+- Keep Jackson updated to versions with security patches.
+- Validate and verify input data against business rules.
+- Avoid broadly enabling polymorphic default typing for untrusted data.
+- If polymorphic types are needed, restrict allowed subtypes with an appropriate allowlist configuration.
+- Set reasonable limits on payload size, depth, and processing resources.
 
-Không nên xem annotation hoặc việc dùng DTO là biện pháp thay thế hoàn toàn cho xác thực đầu vào và kiểm soát bảo mật.
+Annotations or using DTOs should not be viewed as a complete substitute for input validation and security controls.
 
-## 7. Khi nào nên chọn công cụ nào?
+## 7. When to Choose Which Tool?
 
-**Chọn Jackson trong các trường hợp phổ biến sau:**
+**Choose Jackson in these common cases:**
 
-- Xây dựng REST API và cần trao đổi request/response bằng JSON.
-- Đọc hoặc ghi file cấu hình, dữ liệu xuất/nhập hoặc thông điệp giữa các dịch vụ.
-- Muốn hợp đồng dữ liệu có thể được tiêu thụ bởi nhiều ngôn ngữ.
-- Muốn kiểm soát tên trường, định dạng, trường tùy chọn và phiên bản schema theo nhu cầu ứng dụng.
+- Building REST APIs that need to exchange requests/responses in JSON.
+- Reading or writing configuration files, import/export data, or messages between services.
+- Wanting a data contract consumable by multiple languages.
+- Wanting control over field names, formatting, optional fields, and schema versioning tailored to application needs.
 
-**Chỉ cân nhắc Java Object Serialization khi có lý do cụ thể:**
+**Consider Java Object Serialization only when there is a specific reason:**
 
-- Hệ thống hiện hữu đã dùng định dạng này và cần duy trì khả năng tương thích.
-- Hai phía đều là ứng dụng Java và kiểm soát được phiên bản lớp, classpath cũng như nguồn dữ liệu.
-- Có yêu cầu nội bộ cụ thể về việc khôi phục đồ thị đối tượng Java và đã đánh giá rủi ro vận hành, bảo mật.
+- An existing system already uses this format and compatibility must be maintained.
+- Both sides are Java applications and you control class versions, the classpath, and the data source.
+- There is a specific internal requirement to restore Java object graphs and operational and security risks have been evaluated.
 
-Đối với lưu trữ lâu dài hoặc giao tiếp giữa các hệ thống độc lập, không nên mặc định chọn Java Object Serialization chỉ vì nó có sẵn trong JDK. Một định dạng dữ liệu có hợp đồng rõ ràng như JSON thường dễ kiểm tra, tích hợp và tiến hóa hơn. Nếu cần hiệu quả hoặc kích thước nhỏ, có thể đánh giá thêm các định dạng nhị phân có schema như Protocol Buffers, Avro hoặc CBOR theo yêu cầu của hệ thống.
+For long-term storage or communication between independent systems, do not default to Java Object Serialization merely because it is built into the JDK. A data format with an explicit contract like JSON is usually easier to inspect, integrate, and evolve. If efficiency or compact size is needed, evaluate schema-based binary formats such as Protocol Buffers, Avro, or CBOR according to system requirements.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-**"Dùng Jackson thì lớp phải implements Serializable."** Sai. Jackson ánh xạ thuộc tính của đối tượng theo quy tắc của nó; interface `Serializable` không phải điều kiện để `ObjectMapper` chuyển POJO thành JSON.
+**"Using Jackson requires classes to implement Serializable."** False. Jackson maps object properties according to its own rules; the `Serializable` interface is not a prerequisite for `ObjectMapper` to convert a POJO to JSON.
 
-**"JSON là Java Serialization ở dạng dễ đọc."** Sai. JSON và Java Object Serialization là hai định dạng có cấu trúc và quy tắc khôi phục khác nhau. Không thể lấy file được ghi bởi `ObjectOutputStream` rồi đưa trực tiếp vào `ObjectMapper.readValue()`.
+**"JSON is just human-readable Java Serialization."** False. JSON and Java Object Serialization are two formats with different structures and restoration rules. You cannot take a file written by `ObjectOutputStream` and pass it directly into `ObjectMapper.readValue()`.
 
-**"Serializable có nghĩa là có thể lưu đối tượng an toàn ở mọi nơi."** Sai. Interface này chỉ tham gia cơ chế tuần tự hóa của Java. Nó không bảo đảm tương thích phiên bản, an toàn khi đọc dữ liệu không tin cậy hay phù hợp cho lưu trữ lâu dài.
+**"Serializable means an object can be safely stored anywhere."** False. This interface merely opts into Java's serialization mechanism. It does not guarantee version compatibility, safety when reading untrusted data, or suitability for long-term persistence.
 
-**"Jackson chỉ làm việc với JSON."** Chưa đầy đủ. JSON là trường hợp phổ biến, nhưng Jackson có kiến trúc streaming/data binding và các module cho những định dạng khác.
+**"Jackson only works with JSON."** Incomplete. JSON is the common case, but Jackson has a streaming/data-binding architecture and modules for other formats.
 
-**"Hai cơ chế đều serialize object nên hiệu năng và kết quả giống nhau."** Sai. Chúng tạo biểu diễn khác nhau, có chi phí xử lý, kích thước dữ liệu, khả năng nén, khả năng tương thích và mục tiêu sử dụng khác nhau. Muốn so sánh hiệu năng cần benchmark trên dữ liệu, cấu hình và workload thực tế.
+**"Both mechanisms serialize objects, so performance and output are the same."** False. They produce different representations and have different processing overhead, data sizes, compressibility, compatibility, and use cases. To compare performance, benchmark on real data, configuration, and workload.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **Jackson** là thư viện ánh xạ dữ liệu; thường chuyển Java object thành JSON và ngược lại.
-- **Java Object Serialization** là cơ chế trong JDK để ghi và khôi phục đồ thị đối tượng Java qua luồng nhị phân.
-- Jackson không yêu cầu `Serializable`; Java Object Serialization mặc định yêu cầu các đối tượng trong đồ thị đáp ứng quy tắc Serializable.
-- JSON phù hợp hơn cho hợp đồng dữ liệu và tích hợp đa ngôn ngữ; Java Serialization gắn chặt với lớp Java và cần quản lý tương thích phiên bản.
-- Cả hai đều cần kiểm soát dữ liệu đầu vào. Đặc biệt, không deserialize Java object stream từ nguồn không đáng tin cậy.
-
+- **Jackson** is a data-mapping library; it commonly converts Java objects to JSON and vice versa.
+- **Java Object Serialization** is a JDK mechanism for writing and restoring Java object graphs via binary streams.
+- Jackson does not require `Serializable`; Java Object Serialization by default requires objects in the graph to satisfy Serializable rules.
+- JSON is better suited for data contracts and multi-language integration; Java Serialization is tightly tied to Java classes and requires managing version compatibility.
+- Both require controlling input data. In particular, never deserialize Java object streams from untrusted sources.

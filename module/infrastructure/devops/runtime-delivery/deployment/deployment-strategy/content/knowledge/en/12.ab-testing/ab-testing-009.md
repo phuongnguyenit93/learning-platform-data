@@ -1,287 +1,287 @@
-# Kết thúc thử nghiệm, lưu quyết định và dọn cấu hình thử nghiệm
+# Concluding Experiments, Recording Decisions, and Cleaning Up Experiment Configurations
 
-> **Phạm vi bài học:** Kết thúc một thử nghiệm A/B trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn xác định thời điểm dừng, khóa dữ liệu phân tích, kiểm tra chất lượng mẫu, đưa ra quyết định có thể truy vết, triển khai hoặc loại bỏ biến thể và dọn cấu hình thử nghiệm an toàn. Trọng tâm là bảo toàn bằng chứng và trạng thái vận hành sau khi thử nghiệm kết thúc.
+> **Lesson scope:** Concluding an A/B test in the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module. This lesson guides determining when to stop, locking analysis datasets, verifying sample quality, recording traceable decisions, rolling out or retiring variants, and safely cleaning up experiment configurations. The emphasis is preserving evidence and maintaining operational stability after the experiment concludes.
 
-## 1. Vì sao kết thúc thử nghiệm cần một quy trình riêng?
+## 1. Why Does Concluding an Experiment Need a Dedicated Process?
 
-Một thử nghiệm A/B không kết thúc chỉ vì dashboard hiển thị một biến thể có tỷ lệ chuyển đổi cao hơn hoặc vì nhóm đã tắt cờ phân phối. Khi dừng thử nghiệm, nhóm cần biết:
+An A/B test does not end merely because a dashboard shows one variant with higher conversion or because a team turned off a rollout flag. When stopping an experiment, the team needs to know:
 
-- Thử nghiệm đã thu đủ dữ liệu theo thiết kế hay chưa?
-- Phân nhóm và sự kiện exposure có hợp lệ không?
-- Có sample ratio mismatch (SRM), dữ liệu trễ hoặc lỗi đo lường không?
-- Guardrail có bị vi phạm trong thời gian thử nghiệm không?
-- Kết quả có đủ độ tin cậy để ra quyết định hay chỉ là tín hiệu ban đầu?
-- Biến thể nào được chọn, trong phạm vi nào và ai phê duyệt?
-- Người dùng đang ở biến thể nào sau khi dừng phân nhóm?
-- Cấu hình flag, routing, cohort và dashboard nào cần giữ, chuyển đổi hoặc xóa?
-- Dữ liệu, mã phân tích và quyết định nào phải lưu để kiểm toán hoặc tái lập?
+- Has the experiment collected enough data according to design?
+- Are grouping and exposure events valid?
+- Are there sample ratio mismatches (SRM), late data, or measurement errors?
+- Were any guardrails breached during the experiment?
+- Are the results reliable enough for a decision, or merely early noise?
+- Which variant was chosen, for what scope, and who approved it?
+- Which variant do users receive after grouping stops?
+- Which flags, routing rules, cohorts, and dashboards must be kept, converted, or deleted?
+- Which data, analysis code, and decisions must be archived for audit or reproducibility?
 
-Kết thúc thiếu kiểm soát có thể dẫn đến các lỗi ngược nhau: dừng quá sớm vì nhìn thấy kết quả thuận lợi, giữ thử nghiệm chạy mãi sau khi đã đủ dữ liệu, xóa cấu hình trước khi lưu bằng chứng, hoặc để một nhóm người dùng tiếp tục nhận biến thể thử nghiệm ngoài dự kiến.
+Uncontrolled endings cause opposite mistakes: stopping early upon seeing favorable numbers, leaving experiments running forever after gathering enough data, deleting configs before saving evidence, or leaving a slice of users unexpectedly stuck on an experimental variant.
 
-Quy trình kết thúc nên tách thành các giai đoạn:
+The conclusion workflow should be split into phases:
 
-1. **Stop assignment:** ngừng đưa người dùng mới vào thử nghiệm hoặc ngừng thay đổi phân nhóm.
-2. **Close exposure:** xác định thời điểm kết thúc exposure và xử lý người dùng đang ở giữa workflow.
-3. **Data finalization:** chờ dữ liệu trễ, đối soát event và khóa tập dữ liệu phân tích.
-4. **Decision:** đánh giá primary metric, guardrail, uncertainty và phạm vi áp dụng.
-5. **Release decision:** promote, iterate, rollback hoặc stop theo quyết định đã duyệt.
-6. **Cleanup:** dọn flag, targeting, route và tài nguyên thử nghiệm theo kế hoạch.
-7. **Archive:** lưu dữ liệu, cấu hình, code phân tích, quyết định và bài học.
+1. **Stop assignment:** stop admitting new users or altering existing assignments.
+2. **Close exposure:** define when exposure ends and handle users mid-workflow.
+3. **Data finalization:** wait for late events, reconcile data, and lock the analysis dataset.
+4. **Decision:** evaluate primary metric, guardrails, uncertainty, and applicability scope.
+5. **Release decision:** promote, iterate, roll back, or stop per approved decision.
+6. **Cleanup:** remove flags, targeting, routes, and temporary resources per plan.
+7. **Archive:** store data, configs, analysis code, decisions, and lessons learned.
 
-Không nên gộp tất cả thành một thao tác “tắt experiment”. Ngừng phân nhóm, ngừng tính năng, chuyển traffic và xóa cấu hình có thể diễn ra ở các thời điểm khác nhau.
+Do not collapse everything into a single "turn off experiment" action. Stopping grouping, turning off a feature, shifting traffic, and deleting configs can occur at different times.
 
-## 2. Phân biệt các mốc kết thúc
+## 2. Distinguishing Conclusion Milestones
 
-Một thử nghiệm có nhiều mốc thời gian. Ghi rõ từng mốc giúp nhóm biết dữ liệu nào được tính và người dùng nào còn chịu ảnh hưởng.
+An experiment has multiple milestones. Documenting each milestone clarifies which data is counted and which users remain affected.
 
-| Mốc | Ý nghĩa | Bằng chứng cần lưu |
+| Milestone | Meaning | Evidence to preserve |
 | --- | --- | --- |
-| **Assignment closed** | Không còn cấp assignment mới cho experiment | Thời điểm, rule và trạng thái phân phối |
-| **Exposure ended** | Kết thúc khoảng thời gian người dùng có thể tiếp xúc với treatment | Exposure event cuối, cohort và version |
-| **Observation ended** | Kết thúc cửa sổ đo outcome theo thiết kế | Observation window và quy tắc late event |
-| **Data locked** | Tập dữ liệu cuối đã được đối soát và đóng băng cho phân tích | Snapshot/version, query và checksum nếu có |
-| **Decision recorded** | Quyết định cuối được phê duyệt và lưu | Kết quả, owner, rationale, ngày quyết định |
-| **Rollout completed** | Biến thể được chọn đã được phát hành theo kế hoạch production | Release ID, version và SLI sau rollout |
-| **Cleanup completed** | Cấu hình thử nghiệm không còn điều khiển runtime ngoài dự kiến | Danh sách flag/config/route đã xử lý |
-| **Archived** | Hồ sơ thử nghiệm được lưu theo chính sách | Experiment record và vị trí lưu trữ |
+| **Assignment closed** | No new assignments issued for the experiment | Timestamp, rules, and distribution state |
+| **Exposure ended** | End of window when users can encounter treatment | Final exposure event, cohort, and version |
+| **Observation ended** | End of outcome measurement window per design | Observation window and late-event rules |
+| **Data locked** | Final dataset reconciled and frozen for analysis | Snapshot/version, queries, and checksums if available |
+| **Decision recorded** | Final decision approved and archived | Results, owner, rationale, decision date |
+| **Rollout completed** | Chosen variant shipped per production rollout plan | Release ID, version, and post-rollout SLIs |
+| **Cleanup completed** | Experiment config no longer controls runtime unexpectedly | List of handled flags/configs/routes |
+| **Archived** | Experiment record retained per policy | Experiment record and storage location |
 
-Ví dụ, assignment đóng lúc 10:00 ngày thứ Hai nhưng người dùng đã nhận treatment trước đó vẫn có thể tạo đơn hàng vào thứ Ba. Nếu outcome được định nghĩa là “mua hàng trong 7 ngày sau exposure”, dữ liệu quan sát phải tiếp tục đến hết cửa sổ đó và cộng thêm thời gian trễ của event pipeline. Không thể khóa dữ liệu ngay lúc ngừng assignment.
+For example, assignment closes at 10:00 Monday, yet users who received treatment earlier can still place orders on Tuesday. If the outcome is defined as "purchase within 7 days after exposure," observation must continue until that window closes plus pipeline latency allowance. You cannot lock data the moment assignment stops.
 
-Cũng cần phân biệt việc ngừng thử nghiệm với việc tắt tính năng. Một biến thể được chọn có thể cần tiếp tục chạy cho tất cả người dùng; một thử nghiệm thất bại có thể cần tắt treatment ngay; còn một thử nghiệm đã dừng assignment nhưng vẫn cần quan sát outcome thì flag phân tích có thể được giữ ở chế độ chỉ đọc.
+Also distinguish stopping the experiment from disabling the feature. A winning variant may need to remain running for all users; a failed experiment may require shutting off treatment immediately; an experiment whose assignment stopped while outcomes still accrue may keep analytics flags in read-only mode.
 
-## 3. Xác định trước điều kiện dừng
+## 3. Pre-Defining Stopping Conditions
 
-Điều kiện dừng phải được xác định trong experiment plan trước khi xem kết quả. Nếu thay đổi tiêu chí sau khi biết biến thể nào đang dẫn đầu, kết luận có nguy cơ thiên lệch.
+Stopping conditions must be specified in the experiment plan before viewing results. Changing criteria after seeing which variant leads introduces bias into conclusions.
 
-### 3.1. Dừng theo thời hạn và cỡ mẫu
+### 3.1. Stopping by Horizon and Sample Size
 
-Với thiết kế fixed-horizon, nhóm cần xác định:
+For fixed-horizon designs, define:
 
-- Primary metric và cách tính.
-- Baseline rate hoặc baseline mean.
-- Minimum detectable effect (MDE) có ý nghĩa thực tế.
-- Mức ý nghĩa thống kê và statistical power đã chọn.
-- Cỡ mẫu mục tiêu cho mỗi nhánh.
-- Thời lượng tối thiểu để bao phủ chu kỳ ngày/tuần.
-- Observation window và thời gian chờ event trễ.
-- Quy tắc loại dữ liệu và xử lý người dùng không có exposure.
+- Primary metric and calculation formula.
+- Baseline rate or baseline mean.
+- Practically meaningful Minimum Detectable Effect (MDE).
+- Chosen statistical significance level and statistical power.
+- Target sample size per arm.
+- Minimum duration to cover daily/weekly cycles.
+- Observation window and late-event waiting period.
+- Data exclusion rules and handling of unexposed users.
 
-Khi đạt cỡ mẫu mục tiêu, vẫn cần kiểm tra chất lượng dữ liệu và guardrail trước khi kết luận. Khi hết thời hạn nhưng chưa đạt cỡ mẫu, kết quả có thể là inconclusive; không nên tự hạ yêu cầu sau khi đã nhìn thấy kết quả.
+Upon reaching target sample size, still verify data quality and guardrails before concluding. If the deadline arrives before reaching sample size, the result may be inconclusive; never lower requirements after inspecting results.
 
-### 3.2. Dừng theo safety rule
+### 3.2. Stopping by Safety Rules
 
-Có những tình huống cần dừng ngay, không chờ đủ mẫu hoặc hết thời hạn:
+Some situations require immediate stopping without waiting for full sample size or horizon:
 
-- Tỷ lệ lỗi thanh toán hoặc giao dịch sai vượt ngưỡng nghiêm trọng.
-- Sự cố bảo mật hoặc quyền truy cập sai.
-- Tỷ lệ crash, 5xx hoặc latency vi phạm SLO.
-- Dữ liệu bị mất, ghi trùng hoặc sai lệch nghiêm trọng.
-- Treatment gây tải bất thường lên database hoặc dependency.
-- Có SRM hoặc lỗi assignment cho thấy kết quả không đáng tin cậy.
-- Hệ thống không còn đo được exposure/outcome đúng cách.
+- Payment failure rates or corrupted transactions exceeding critical thresholds.
+- Security incidents or improper access permissions.
+- Crash, 5xx, or latency rates violating SLOs.
+- Severe data loss, duplicate writes, or corruption.
+- Treatment causing abnormal load on databases or dependencies.
+- SRM or assignment bugs showing results are untrustworthy.
+- Inability to measure exposure/outcomes accurately.
 
-Safety stop cần có owner và hành động cụ thể. Ví dụ: dừng assignment, tắt flag treatment, đưa traffic về stable, giữ dữ liệu và mở incident. Một safety stop không tự động có nghĩa biến thể còn lại là “người thắng”; có thể chỉ có nghĩa thử nghiệm không thể tiếp tục an toàn.
+Safety stops need an owner and concrete actions: stop assignment, disable treatment flag, route traffic to stable, preserve data, and open an incident. A safety stop does not automatically make the other variant the "winner"; it may simply mean the experiment could not continue safely.
 
-### 3.3. Dừng theo sequential design
+### 3.3. Stopping by Sequential Design
 
-Một số thử nghiệm được thiết kế để xem dữ liệu nhiều lần và dừng sớm theo quy tắc sequential testing hoặc alpha spending. Khi đó phải dùng đúng phương pháp và ngưỡng đã định trước.
+Some experiments are designed to inspect data repeatedly and stop early using sequential testing or alpha-spending rules. In those cases, strictly follow the pre-defined method and thresholds.
 
-Không áp dụng quy tắc fixed-horizon rồi liên tục kiểm tra p-value mỗi giờ và dừng ngay khi p nhỏ hơn 0,05. Việc peeking tùy ý làm tăng xác suất false positive. Nếu tổ chức cần quyết định linh hoạt theo dữ liệu liên tục, phải chọn phương pháp sequential phù hợp và ghi rõ trước khi bắt đầu.
+Never apply a fixed-horizon design and then peek at p-values hourly to stop as soon as p < 0.05. Arbitrary peeking inflates false-positive probability. If the organization needs flexible continuous decision-making, adopt an appropriate sequential method and document it upfront.
 
-### 3.4. Kết quả không có ý nghĩa thống kê không đồng nghĩa hai biến thể giống nhau
+### 3.4. Non-Significant Results Do Not Mean Variants Are Identical
 
-Nếu không phát hiện khác biệt, có thể do hiệu ứng thật nhỏ, mẫu chưa đủ, metric nhiễu hoặc khoảng tin cậy còn rộng. Chỉ kết luận tương đương/non-inferior khi thử nghiệm được thiết kế cho mục tiêu đó, có biên tương đương hoặc non-inferiority margin được xác định trước.
+Failing to detect a difference may stem from a small true effect, insufficient samples, noisy metrics, or wide confidence intervals. Conclude equivalence/non-inferiority only when the experiment was explicitly designed for that goal with a pre-defined equivalence or non-inferiority margin.
 
-## 4. Checklist trước khi đóng assignment
+## 4. Checklist Before Closing Assignment
 
-Trước khi ngừng cấp assignment mới, cần xác nhận:
+Before halting new assignments, verify:
 
-- Experiment ID, owner, hypothesis và thời điểm bắt đầu/kết thúc đúng.
-- Primary metric, secondary metric và guardrail không bị thay đổi tùy tiện.
-- Cỡ mẫu và observation window đã đạt hoặc có lý do dừng sớm được ghi nhận.
-- Phân nhóm ổn định theo đơn vị randomization đã chọn.
-- Exposure được ghi nhận đúng thời điểm người dùng thực sự nhìn thấy/nhận hành vi treatment.
-- SRM và các lỗi instrumentation đã được kiểm tra.
-- Có kế hoạch xử lý người dùng đang ở giữa workflow.
-- Có người chịu trách nhiệm quyết định và người thực hiện cleanup.
-- Có kế hoạch giữ cấu hình, log, query và snapshot phục vụ phân tích.
+- Experiment ID, owner, hypothesis, and start/end timestamps are accurate.
+- Primary metric, secondary metrics, and guardrails were not changed arbitrarily.
+- Sample size and observation window are met, or an early stop reason is recorded.
+- Grouping remained stable on the chosen randomization unit.
+- Exposure was recorded when users actually saw/received treatment behavior.
+- SRM and instrumentation bugs were checked.
+- A plan exists for users currently mid-workflow.
+- Decision approver and cleanup executor are identified.
+- Plans exist to preserve configs, logs, queries, and snapshots for analysis.
 
-### Bảng Go / No-Go để đóng assignment
+### Go / No-Go Gate for Closing Assignment
 
-| Gate | Điều kiện PASS | Nếu chưa đạt |
+| Gate | PASS condition | If not met |
 | --- | --- | --- |
-| Thiết kế | Hypothesis, metric và stopping rule được ghi rõ | HOLD hoặc kết thúc với kết quả inconclusive |
-| Sample | Đạt cỡ mẫu/thời hạn đã định hoặc có safety stop | Không tự suy ra winner |
-| Assignment | SRM và tỷ lệ phân nhóm được kiểm tra | Điều tra instrumentation |
-| Exposure | Exposure event và cohort hợp lệ | Sửa pipeline hoặc đánh dấu giới hạn |
-| Guardrail | Không có vi phạm nghiêm trọng chưa xử lý | Dừng treatment/incident |
-| Data pipeline | Event trễ, duplicate và missing được đánh giá | Chưa khóa dataset |
-| Ownership | Owner quyết định và người thực hiện được xác định | Escalate trước khi đóng |
+| Design | Hypothesis, metrics, and stopping rules clearly documented | HOLD or end as inconclusive |
+| Sample | Planned sample size/duration met or safety stop triggered | Do not infer a winner |
+| Assignment | SRM and allocation ratios verified | Investigate instrumentation |
+| Exposure | Exposure events and cohorts are valid | Fix pipeline or note limitations |
+| Guardrails | No unresolved severe breaches | Stop treatment / handle incident |
+| Data pipeline | Late, duplicate, and missing events assessed | Do not lock dataset yet |
+| Ownership | Decision owner and executor confirmed | Escalate before closing |
 
-## 5. Ngừng phân nhóm mà không làm sai lệch outcome
+## 5. Stopping Grouping Without Biasing Outcomes
 
-### 5.1. Ngừng cấp assignment mới
+### 5.1. Stopping New Assignments
 
-Khi đóng assignment, hệ thống cần ngừng đưa người dùng mới vào experiment. Có thể:
+When closing assignment, stop admitting new users into the experiment. You can:
 
-- Đặt experiment state thành completed/closed trong nền tảng experiment.
-- Tắt rule targeting hoặc allocation cho cohort mới.
-- Giữ nguyên assignment đã cấp trong thời gian observation nếu thiết kế yêu cầu.
-- Ghi lại assignment version và timestamp đóng.
+- Set experiment state to completed/closed in the experiment platform.
+- Disable targeting rules or allocation for new cohorts.
+- Preserve existing assignments during the observation window if required by design.
+- Record the assignment version and close timestamp.
 
-Không xóa assignment history. Đây là dữ liệu cần để phân tích theo intention-to-treat (ITT), kiểm tra SRM và tái lập quyết định.
+Never delete assignment history. It is required for intention-to-treat (ITT) analysis, SRM checks, and decision reproducibility.
 
-### 5.2. Xử lý người dùng đã được phân nhóm
+### 5.2. Handling Already-Assigned Users
 
-Nếu một người dùng đã được gán vào treatment, cần xác định chính sách sau khi assignment đóng:
+If a user was already assigned to treatment, define post-close behavior:
 
-- **Sticky assignment:** người dùng tiếp tục thấy cùng biến thể đến hết workflow.
-- **Stop exposure:** treatment bị tắt ngay; các outcome đã xảy ra vẫn được ghi nhận.
-- **Complete in-flight flow:** cho phép người dùng hoàn tất checkout/form/transaction đang thực hiện rồi mới chuyển hành vi.
-- **Global kill switch:** tắt ngay khi có rủi ro an toàn, kể cả người dùng đang ở giữa workflow.
+- **Sticky assignment:** users keep seeing the same variant through the end of the workflow.
+- **Stop exposure:** treatment turns off immediately; outcomes already occurred remain logged.
+- **Complete in-flight flow:** allow users to finish an active checkout/form/transaction before switching behavior.
+- **Global kill switch:** shut off immediately upon safety risk, even for users mid-workflow.
 
-Không thay đổi tùy tiện assignment của một người từ treatment sang control giữa thử nghiệm. Việc này có thể gây contamination và làm phân tích khó diễn giải. Nếu buộc phải tắt treatment vì safety, ghi rõ thời điểm, cohort bị ảnh hưởng và phân tích theo exposure thực tế cùng ITT theo thiết kế.
+Never arbitrarily flip a user's assignment from treatment to control mid-experiment. Doing so creates contamination and complicates analysis. If treatment must be shut off for safety, record the timestamp and affected cohort, and analyze both actual exposure and ITT per design.
 
-### 5.3. Giữ nguyên đơn vị phân nhóm
+### 5.3. Keeping the Grouping Unit Consistent
 
-Nếu randomization unit là user, không chuyển sang session khi kết thúc. Nếu unit là tenant, không bật một tenant vào treatment rồi tắt giữa các phiên mà không ghi nhận. Assignment history cần giữ:
+If the randomization unit is user, do not switch to session upon closing. If the unit is tenant, do not toggle a tenant on and off across sessions without recording it. Assignment history should retain:
 
 - Experiment ID.
-- Randomization unit và stable subject ID.
+- Randomization unit and stable subject ID.
 - Variant/arm.
 - Assignment timestamp.
 - Allocation/config version.
-- Exposure timestamp và event.
-- Cohort/strata nếu có.
-- Các thay đổi hoặc override khẩn cấp.
+- Exposure timestamp and event.
+- Cohort/strata if applicable.
+- Any emergency changes or overrides.
 
-## 6. Chờ dữ liệu trễ và khóa dataset
+## 6. Waiting for Late Data and Locking the Dataset
 
-### 6.1. Late-arriving events
+### 6.1. Late-Arriving Events
 
-Event có thể đến muộn do mobile offline, queue backlog, retry, batch import hoặc xử lý downstream. Nếu khóa dataset ngay khi assignment đóng, các outcome hợp lệ có thể bị thiếu.
+Events can arrive late due to offline mobile usage, queue backlogs, retries, batch imports, or downstream processing. Locking the dataset the instant assignment closes can drop valid outcomes.
 
-Cần xác định:
+Specify:
 
-- Event-time và ingestion-time.
+- Event-time vs. ingestion-time.
 - Maximum expected lateness.
-- Watermark hoặc điều kiện pipeline hoàn tất.
-- Quy tắc deduplicate.
-- Cách xử lý event đến sau khi dataset đã khóa.
-- Có cho phép mở lại phân tích nếu phát hiện lỗi dữ liệu nghiêm trọng không.
+- Watermark or pipeline completion criteria.
+- Deduplication rules.
+- Handling of events arriving after dataset lock.
+- Whether re-opening analysis is allowed if severe data bugs are found.
 
-Ví dụ, outcome mua hàng được tính trong 7 ngày sau exposure và event pipeline có thể trễ thêm 24 giờ. Nếu exposure cuối cùng xảy ra vào ngày 30, dataset chỉ nên được khóa sau khi observation window và late-arrival allowance đã kết thúc theo chính sách.
+For example, purchase outcomes are counted within 7 days after exposure and the event pipeline can lag up to 24 hours. If the final exposure occurs on day 30, lock the dataset only after both the observation window and late-arrival allowance have elapsed per policy.
 
-### 6.2. Đối soát chất lượng dữ liệu
+### 6.2. Data Quality Reconciliation
 
-Trước khi khóa dataset, kiểm tra:
+Before locking the dataset, verify:
 
-- Số assignment theo variant so với allocation dự kiến.
+- Assignment counts per variant against expected allocation.
 - Sample Ratio Mismatch (SRM).
-- Số exposure event và tỷ lệ assignment-to-exposure.
-- Missing/duplicate event theo user, session hoặc transaction.
-- Tỷ lệ event không ghép được với assignment.
-- Event timestamp bất thường hoặc nằm ngoài observation window.
-- Dữ liệu bị loại và lý do loại.
-- Số lượng người dùng/tenant duy nhất và phân bố cohort.
-- Mức độ hoàn tất của ETL/stream processing.
-- Metric denominator và attribution window.
+- Exposure event counts and assignment-to-exposure conversion rate.
+- Missing/duplicate events by user, session, or transaction.
+- Rate of events failing to join with assignments.
+- Anomalous event timestamps or events outside the observation window.
+- Excluded records and exclusion rationales.
+- Unique user/tenant counts and cohort distributions.
+- Completion status of ETL/stream processing jobs.
+- Metric denominators and attribution windows.
 
-SRM là tín hiệu cảnh báo mạnh về lỗi randomization, logging, eligibility hoặc pipeline. Không nên tiếp tục diễn giải hiệu ứng nhân quả như bình thường khi SRM chưa được giải thích.
+SRM is a strong warning sign of bugs in randomization, logging, eligibility, or pipelines. Never interpret causal effects normally while SRM remains unexplained.
 
-### 6.3. Đóng băng định nghĩa metric
+### 6.3. Freezing Metric Definitions
 
-Lưu phiên bản SQL/query, event schema, metric definition, denominator, attribution window, exclusion rule và timezone. Nếu định nghĩa metric thay đổi sau khi xem kết quả, phải ghi rõ lý do, phiên bản cũ/mới và có cần tính lại toàn bộ hay không.
+Save the exact SQL/query versions, event schemas, metric definitions, denominators, attribution windows, exclusion rules, and timezones. If a metric definition changes after inspecting results, record the rationale, old/new versions, and whether everything must be recomputed.
 
-### 6.4. Tạo snapshot phân tích
+### 6.4. Creating an Analysis Snapshot
 
-Dataset cuối nên có định danh bất biến hoặc version rõ ràng. Có thể lưu:
+The final dataset should have an immutable identifier or explicit version. Store:
 
-- Snapshot ID hoặc partition range.
-- Thời điểm tạo và watermark.
-- Row count theo variant.
+- Snapshot ID or partition range.
+- Creation timestamp and watermark.
+- Row counts per variant.
 - Schema version.
 - Query/code commit.
-- Checksums hoặc metadata kiểm tra toàn vẹn nếu hệ thống hỗ trợ.
-- Các bảng nguồn và thời điểm cập nhật cuối.
+- Checksums or integrity metadata if supported.
+- Source tables and last update timestamps.
 
-Không nhất thiết sao chép toàn bộ dữ liệu cá nhân vào hồ sơ experiment. Ưu tiên lưu aggregate, metadata, query và reference đến kho dữ liệu có kiểm soát quyền truy cập.
+You do not necessarily need to copy raw personal data into the experiment record. Prefer storing aggregates, metadata, queries, and references to access-controlled data warehouses.
 
-## 7. Phân tích cuối cùng trước khi quyết định
+## 7. Final Analysis Before Decision
 
-### 7.1. Phân tích theo kế hoạch ban đầu
+### 7.1. Analyzing Per Original Plan
 
-Báo cáo cuối cần trả lời:
+The final report should answer:
 
-1. Hypothesis ban đầu là gì?
-2. Primary metric có cải thiện theo hướng dự kiến không?
-3. Effect size và confidence interval là bao nhiêu?
-4. Guardrail có bị suy giảm không?
-5. Kết quả có khác nhau giữa các segment đã định trước không?
-6. Có SRM, missing exposure, data quality issue hoặc contamination không?
-7. Kết quả có đủ ý nghĩa thực tế để triển khai không?
+1. What was the original hypothesis?
+2. Did the primary metric improve in the expected direction?
+3. What are the effect size and confidence interval?
+4. Did any guardrails degrade?
+5. Did results differ across pre-registered segments?
+6. Were there SRM, missing exposures, data quality issues, or contamination?
+7. Is the result practically significant enough to ship?
 
-Không chỉ báo p-value. Cần báo effect size, confidence interval, sample size và metric baseline để người ra quyết định hiểu mức độ tác động.
+Never report only p-values. Report effect size, confidence intervals, sample sizes, and metric baselines so decision-makers understand impact magnitude.
 
-### 7.2. Intention-to-treat và exposure analysis
+### 7.2. Intention-to-Treat and Exposure Analysis
 
-Phân tích ITT giữ người dùng theo assignment ban đầu, kể cả khi họ không thực sự nhìn thấy treatment, tùy định nghĩa thiết kế. Phân tích theo exposure thực tế có thể trả lời câu hỏi khác nhưng dễ bị selection bias nếu người tiếp xúc khác có hệ thống với người không tiếp xúc.
+ITT analysis keeps users in their initial assignments even if they never saw treatment, depending on design definitions. Actual-exposure analysis answers a different question and risks selection bias if exposed users differ systematically from unexposed users.
 
-Báo cáo cần nêu rõ phân tích nào là primary, phân tích nào là diagnostic. Không chọn phương pháp có kết quả đẹp hơn sau khi đã xem dữ liệu.
+The report must state which analysis is primary and which is diagnostic. Never swap to whichever method yields better-looking numbers after viewing data.
 
-### 7.3. Segment analysis
+### 7.3. Segment Analysis
 
-Segment có thể hữu ích để phát hiện tác động khác nhau theo nền tảng, khu vực, loại khách hàng hoặc thiết bị. Tuy nhiên:
+Segments help uncover varying impacts across platforms, regions, customer tiers, or devices. However:
 
-- Chỉ ưu tiên segment đã định trước trong hypothesis/analysis plan.
-- Báo sample size và uncertainty cho từng segment.
-- Điều chỉnh multiple comparisons hoặc ghi rõ exploratory.
-- Không triển khai riêng cho một segment chỉ vì một phân tích hậu nghiệm tình cờ có p-value nhỏ.
-- Kiểm tra treatment có ảnh hưởng gián tiếp đến nhóm control hay không.
+- Prioritize segments pre-registered in the hypothesis/analysis plan.
+- Report sample sizes and uncertainty for every segment.
+- Adjust for multiple comparisons or label as exploratory.
+- Never ship exclusively to one segment simply because a post-hoc slice yielded a small p-value.
+- Check whether treatment indirectly affected the control group.
 
-### 7.4. Kết luận không chỉ là “A thắng” hoặc “B thắng”
+### 7.4. Conclusions Are More Than "A Wins" or "B Wins"
 
-Một kết luận có thể thuộc các nhóm:
+Conclusions can fall into several categories:
 
-| Kết quả | Ý nghĩa | Hành động gợi ý |
+| Outcome | Meaning | Suggested action |
 | --- | --- | --- |
-| **Positive** | Có cải thiện đáng tin cậy và đạt mức ý nghĩa thực tế, guardrail ổn | Cân nhắc promote theo rollout plan |
-| **Negative** | Treatment gây suy giảm hoặc vi phạm guardrail | Stop treatment, xem xét rollback/repair |
-| **No clear effect** | Không đủ bằng chứng cho khác biệt có ý nghĩa | Giữ control hoặc thiết kế thử nghiệm mới |
-| **Inconclusive** | Thiếu mẫu, dữ liệu lỗi hoặc thời gian chưa đủ | Không tuyên bố winner; điều tra hoặc chạy lại |
-| **Heterogeneous** | Hiệu ứng khác nhau theo segment đã định trước | Đánh giá rollout theo segment nếu có cơ sở |
-| **Safety stop** | Dừng vì rủi ro, không phải kết luận thống kê | Xử lý incident và ghi giới hạn phân tích |
+| **Positive** | Reliable, practically meaningful lift with healthy guardrails | Consider promoting per rollout plan |
+| **Negative** | Treatment causes degradation or breaches guardrails | Stop treatment, consider rollback/repair |
+| **No clear effect** | Insufficient evidence of a meaningful difference | Keep control or design a new experiment |
+| **Inconclusive** | Insufficient samples, corrupted data, or too short a run | Do not declare a winner; investigate or rerun |
+| **Heterogeneous** | Effects differ across pre-registered segments | Evaluate segment-specific rollout if justified |
+| **Safety stop** | Stopped for risk, not a statistical verdict | Handle incident and note analysis limitations |
 
-Một thử nghiệm không tìm được winner vẫn có giá trị nếu nó giúp loại bỏ giả thuyết sai, phát hiện lỗi đo lường hoặc xác định giới hạn an toàn.
+An experiment without a winner still adds value if it rules out a false hypothesis, exposes instrumentation bugs, or establishes safety limits.
 
-## 8. Ghi quyết định để người khác có thể kiểm tra
+## 8. Recording Decisions for Auditability
 
-Quyết định cần được lưu thành một record chính thức, không chỉ nằm trong chat, dashboard hoặc lời nói trong cuộc họp.
+Decisions must be stored in a formal record rather than buried in chat messages, dashboards, or meeting notes.
 
-### 8.1. Nội dung decision record
+### 8.1. Decision Record Contents
 
-Một decision record nên có:
+A decision record should include:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Experiment ID | Mã định danh duy nhất |
-| Owner / approver | Người sở hữu và người phê duyệt |
-| Hypothesis | Giả thuyết đã đăng ký |
+| Experiment ID | Unique identifier |
+| Owner / approver | Owner and final approver |
+| Hypothesis | Pre-registered hypothesis |
 | Dates | Start, assignment close, exposure end, data lock, decision |
-| Randomization | Unit, allocation, stratification và eligibility |
-| Variants | Control/treatment và cấu hình chính |
-| Metrics | Primary, secondary, guardrail, denominator và window |
-| Sample | Assignment, exposure, analyzed units theo arm |
-| Quality checks | SRM, missing/duplicate, late data, contamination |
-| Results | Effect size, interval, p-value nếu phù hợp, practical impact |
-| Safety | Guardrail, incident và stop rule |
-| Decision | Promote, iterate, stop, inconclusive hoặc rollback |
-| Rationale | Lý do, trade-off và giới hạn |
-| Rollout plan | Cohort, tỷ lệ, thời gian và rollback trigger |
-| Cleanup | Flag/config/route cần xử lý và deadline |
-| Artifacts | Snapshot, query, code commit, dashboard và report |
+| Randomization | Unit, allocation, stratification, and eligibility |
+| Variants | Control/treatment and main configurations |
+| Metrics | Primary, secondary, guardrails, denominators, and windows |
+| Sample | Assigned, exposed, and analyzed units per arm |
+| Quality checks | SRM, missing/duplicate events, late data, contamination |
+| Results | Effect size, intervals, p-value if relevant, practical impact |
+| Safety | Guardrails, incidents, and stop rules |
+| Decision | Promote, iterate, stop, inconclusive, or rollback |
+| Rationale | Reasoning, trade-offs, and limitations |
+| Rollout plan | Cohorts, percentages, schedule, and rollback triggers |
+| Cleanup | Flags/configs/routes to clean up and deadline |
+| Artifacts | Snapshot, queries, code commits, dashboards, and reports |
 
-### 8.2. Ví dụ decision record
+### 8.2. Decision Record Example
 
 ~~~yaml
 experiment:
@@ -320,26 +320,26 @@ experiment:
     dueDate: "2026-12-15"
 ~~~
 
-Đây là ví dụ cấu trúc tự định nghĩa, không phải schema chuẩn của một experiment platform. Trong thực tế cần bổ sung dataset snapshot, analysis commit, effect size, confidence interval, sample count và approval record. Không ghi dữ liệu cá nhân hoặc secret vào YAML.
+This is a custom illustrative structure, not a standard schema of any specific experiment platform. In practice, add dataset snapshots, analysis commits, effect sizes, confidence intervals, sample counts, and approval records. Never put personal data or secrets into YAML.
 
-### 8.3. Lưu cả quyết định không promote
+### 8.3. Record Non-Promoted Decisions Too
 
-Nếu kết quả inconclusive hoặc negative, vẫn phải lưu:
+If an outcome is inconclusive or negative, still record:
 
-- Vì sao không promote.
-- Có vấn đề instrumentation hoặc sample không?
-- Có cần chạy lại với hypothesis/MDE khác không?
-- Có cần sửa sản phẩm hoặc dependency trước khi thử lại không?
-- Những điều kiện nào không nên lặp lại?
-- Cấu hình và flag đã được dọn ra sao?
+- Why it was not promoted.
+- Whether instrumentation or sample issues occurred.
+- Whether to rerun with a revised hypothesis/MDE.
+- Whether product or dependency fixes are needed before retrying.
+- Which conditions should not be repeated.
+- How configurations and flags were cleaned up.
 
-Việc chỉ lưu các thử nghiệm thành công tạo thiên lệch khi tổ chức đánh giá hiệu quả chương trình experimentation.
+Archiving only winning experiments creates survivorship bias when evaluating the organization's experimentation program.
 
-## 9. Thực hiện quyết định: promote, iterate, stop hoặc rollback
+## 9. Executing the Decision: Promote, Iterate, Stop, or Rollback
 
 ### 9.1. Promote
 
-Nếu treatment đạt tiêu chí, không nhất thiết bật 100% ngay lập tức. Có thể triển khai theo các nấc:
+If treatment meets criteria, do not necessarily turn it on at 100% immediately. Roll out in stages:
 
 ~~~text
 Experiment complete
@@ -369,131 +369,131 @@ Post-release soak
 Cleanup experiment configuration
 ~~~
 
-A/B test cho biết kết quả trong điều kiện thử nghiệm; rollout production vẫn cần health check, SLO, capacity, data compatibility và rollback plan. Không dùng kết quả thống kê thay thế kiểm tra vận hành.
+A/B tests describe outcomes under experimental conditions; production rollouts still require health checks, SLOs, capacity checks, data compatibility, and a rollback plan. Never treat statistical results as a substitute for operational validation.
 
 ### 9.2. Iterate
 
-Nếu kết quả chưa rõ hoặc chỉ một phần giả thuyết được xác nhận, nhóm có thể thiết kế thử nghiệm mới. Cần tạo experiment ID mới hoặc version mới, ghi lại thay đổi hypothesis/metric/variant và tránh kéo dài thử nghiệm cũ bằng cách thay đổi mục tiêu sau khi xem kết quả.
+If results are unclear or only part of the hypothesis held, design a new experiment. Create a new experiment ID or version, document updated hypotheses/metrics/variants, and avoid extending the old experiment by shifting goals after seeing results.
 
 ### 9.3. Stop
 
-Nếu treatment không có lợi ích thực tế hoặc làm xấu guardrail, giữ control hoặc quay về hành vi ổn định. Dừng assignment và tắt treatment theo runbook; kiểm tra dữ liệu đã phát sinh trước khi dọn flag.
+If treatment delivers no practical benefit or degrades guardrails, keep control or return to stable behavior. Stop assignment and disable treatment per runbook; check generated data before cleaning up flags.
 
 ### 9.4. Rollback
 
-Nếu treatment gây lỗi kỹ thuật hoặc nghiệp vụ, dừng ngay theo safety policy. Tùy nguyên nhân có thể:
+If treatment causes technical or business failures, stop immediately per safety policy. Depending on root cause:
 
-- Tắt feature flag.
-- Chuyển traffic về stable.
-- Rollback artifact.
-- Dừng worker/consumer.
-- Chạy data repair hoặc compensation.
+- Turn off the feature flag.
+- Route traffic back to stable.
+- Roll back the artifact.
+- Stop workers/consumers.
+- Run data repair or compensation.
 
-Không coi việc experiment status chuyển thành completed là bằng chứng phiên bản production đã được rollback hoặc rollout xong.
+Never treat marking an experiment status as `completed` as proof that production has been rolled back or rolled out.
 
-## 10. Dọn cấu hình thử nghiệm mà không phá vận hành
+## 10. Cleaning Up Experiment Configurations Without Breaking Operations
 
-Cleanup là một giai đoạn có kiểm soát. Mục tiêu là loại bỏ rule thử nghiệm đã hết hạn nhưng giữ lại những gì cần cho vận hành, phân tích, audit và phục hồi.
+Cleanup is a controlled phase. The goal is removing expired experiment rules while preserving everything needed for operations, analysis, audits, and recovery.
 
-### 10.1. Phân loại tài nguyên trước khi dọn
+### 10.1. Classifying Resources Before Cleanup
 
-| Thành phần | Hành động khi kết thúc | Điều cần giữ |
+| Component | Action upon conclusion | What to preserve |
 | --- | --- | --- |
-| Assignment rule | Đóng hoặc archive, ngừng cấp assignment mới | Assignment history và allocation version |
-| Experiment flag | Chuyển thành cấu hình sản phẩm cuối hoặc xóa sau rollout | Audit log, owner và decision record |
-| Targeting/cohort | Xóa rule tạm sau khi không còn phụ thuộc | Định nghĩa cohort và sample metadata |
-| Traffic routing | Đưa về route production chuẩn | Route history và release record |
-| Experiment SDK key | Thu hồi nếu chỉ dùng cho thử nghiệm và không còn consumer | Secret rotation/audit record |
-| Dashboard tạm | Archive hoặc chuyển thành dashboard vận hành | Snapshot, query và link báo cáo |
-| Analysis job | Dừng lịch chạy và xóa compute tạm | Code, query và output cuối |
-| Event instrumentation | Giữ event dùng chung; gỡ event chỉ phục vụ thử nghiệm khi an toàn | Schema/version và data lineage |
-| Test data | Xóa theo retention/privacy policy | Aggregate hoặc artifact cần thiết |
-| Temporary namespace | Xóa sau khi kiểm tra dependency | Manifest và kết quả lab nếu cần |
+| Assignment rule | Close or archive; stop new assignments | Assignment history and allocation version |
+| Experiment flag | Convert to final product config or remove post-rollout | Audit logs, owner, and decision record |
+| Targeting/cohort | Remove temporary rules once unreferenced | Cohort definitions and sample metadata |
+| Traffic routing | Restore standard production routes | Route history and release records |
+| Experiment SDK key | Revoke if experiment-only and unused by consumers | Secret rotation/audit record |
+| Temporary dashboard | Archive or convert to operational dashboard | Snapshots, queries, and report links |
+| Analysis job | Unschedule and delete temporary compute | Code, queries, and final outputs |
+| Event instrumentation | Keep shared events; remove experiment-only events safely | Schema/version and data lineage |
+| Test data | Purge per retention/privacy policy | Needed aggregates or artifacts |
+| Temporary namespace | Delete after checking dependencies | Manifests and lab results if needed |
 
-Không xóa event hoặc bảng assignment ngay khi dừng thử nghiệm. Các dữ liệu đó có thể cần cho audit, phân tích lại, điều tra incident hoặc kiểm tra kết luận sau này.
+Never delete event logs or assignment tables the moment an experiment stops. They may be needed for audits, re-analysis, incident investigation, or verifying conclusions later.
 
-### 10.2. Chuyển treatment thành cấu hình mặc định
+### 10.2. Promoting Treatment to Default Configuration
 
-Nếu treatment được chọn, có hai cách thường gặp:
+If treatment is selected, two common patterns apply:
 
-- **Remove flag:** cập nhật code để hành vi treatment trở thành mặc định, sau đó xóa nhánh control và flag sau khi rollout ổn định.
-- **Keep operational flag:** giữ lại flag nếu nó là kill switch có giá trị vận hành lâu dài, đổi tên/owner nếu cần và đưa vào quy trình review định kỳ.
+- **Remove flag:** update code so treatment becomes the default behavior, then remove the control branch and flag after rollout stabilizes.
+- **Keep operational flag:** retain the flag if it serves as a long-term operational kill switch, update its name/owner if needed, and place it under periodic review.
 
-Không giữ mọi release flag mãi mãi. Flag tạm thời làm tăng số nhánh code, tổ hợp test và nguy cơ hành vi không nhất quán. Nhưng cũng không xóa một kill switch đang có giá trị vận hành chỉ vì experiment đã kết thúc.
+Do not keep every release flag forever. Temporary flags multiply code branches, test combinations, and inconsistent behavior risks. Equally, never delete an active operational kill switch merely because the experiment ended.
 
-### 10.3. Cleanup theo thứ tự
+### 10.3. Ordered Cleanup Sequence
 
-Một thứ tự an toàn:
+A safe sequence:
 
-1. Lưu decision record, dataset snapshot, query và dashboard.
-2. Đóng assignment và targeting.
-3. Xác nhận người dùng đang ở trạng thái cuối theo chính sách.
-4. Promote/rollback treatment theo release plan.
-5. Giữ hoặc chuyển flag thành kill switch/production config nếu cần.
-6. Gỡ allocation rule, cohort tạm và traffic routing thử nghiệm.
-7. Dừng job/worker/analysis tạm.
-8. Gỡ code nhánh thử nghiệm khi không còn dependency và đã qua thời hạn rollback.
-9. Thu hồi secret/credential riêng cho thử nghiệm.
-10. Xóa tài nguyên tạm sau khi owner xác nhận.
-11. Kiểm tra không còn reference, dashboard alert hoặc automation trỏ tới cấu hình đã xóa.
+1. Archive decision record, dataset snapshot, queries, and dashboards.
+2. Close assignment and targeting.
+3. Confirm active users are in their final state per policy.
+4. Promote/roll back treatment per release plan.
+5. Keep or convert the flag into an operational kill switch/production config if needed.
+6. Remove temporary allocation rules, cohorts, and test traffic routes.
+7. Stop temporary jobs/workers/analysis tasks.
+8. Remove experimental code branches once unreferenced and past the rollback window.
+9. Revoke experiment-specific secrets/credentials.
+10. Delete temporary resources after owner confirmation.
+11. Verify no stale references, alerts, or automation point to deleted configs.
 
-Không dọn flag trước khi rollout kết quả hoàn tất nếu ứng dụng production vẫn phụ thuộc vào flag đó. Không xóa cấu hình routing trước khi xác nhận traffic đã về trạng thái chuẩn.
+Never clean up a flag before rollout completes if production apps still read that flag. Never delete routing configs before confirming traffic has returned to standard paths.
 
-### 10.4. Kiểm tra tham chiếu còn sót
+### 10.4. Checking for Lingering References
 
-Tìm kiếm trong code/config để phát hiện:
+Search code and configs to catch:
 
-- Flag key còn được gọi nhưng đã xóa ở control plane.
-- Experiment ID còn được gửi trong event.
-- Cohort rule còn áp dụng cho người dùng mới.
-- Dashboard/alert vẫn truy vấn metric thử nghiệm.
-- CronJob hoặc pipeline vẫn chạy analysis cũ.
-- Service account hoặc secret chỉ dùng cho experiment.
-- Route hoặc header thử nghiệm còn được gateway xử lý.
+- Flag keys still queried after deletion from the control plane.
+- Experiment IDs still emitted in events.
+- Cohort rules still matching new users.
+- Dashboards/alerts still querying retired experiment metrics.
+- CronJobs or pipelines still running old analysis jobs.
+- Experiment-only service accounts or secrets.
+- Test routes or headers still handled by gateways.
 
-Sau khi loại bỏ, chạy kiểm thử và quan sát log để phát hiện lỗi “flag not found”, default sai hoặc nhánh code không còn được kiểm soát.
+After removal, run tests and inspect logs for "flag not found" errors, wrong defaults, or uncontrolled code branches.
 
-Cleanup cần có owner, deadline và bằng chứng hoàn tất. Nếu bước dọn bị retry do pipeline timeout, thao tác lặp lại không được xóa nhầm cấu hình production hoặc làm mất hồ sơ đã archive. Thiết kế cleanup theo hướng idempotent: kiểm tra trạng thái hiện tại trước khi thay đổi, giới hạn đúng Experiment ID và ghi audit cho từng thao tác. Data repair/compensation cũng cần idempotency key hoặc transaction reference để chạy lại không tạo điều chỉnh trùng.
+Cleanup needs an owner, deadline, and completion proof. If a cleanup step retries after a pipeline timeout, repeated execution must never delete production configs or wipe archived records. Make cleanup idempotent: verify current state before mutating, scope strictly to the Experiment ID, and audit every action. Data repair/compensation also requires idempotency keys or transaction references so retries never create duplicate adjustments.
 
-## 11. Giữ hồ sơ và khả năng tái lập
+## 11. Preserving Records and Reproducibility
 
-Một quyết định tốt phải có thể giải thích lại sau nhiều tháng. Người đọc cần biết dữ liệu, code và phương pháp nào tạo ra kết luận.
+A sound decision should remain explainable months later. Readers must be able to trace which data, code, and methodology produced the conclusion.
 
-### 11.1. Những gì cần lưu
+### 11.1. What to Preserve
 
-- Experiment charter/hypothesis và analysis plan đã đăng ký.
-- Experiment ID, owner, approver và timeline.
-- Randomization unit, allocation, eligibility và assignment history reference.
-- Exposure definition và instrumentation version.
-- Metric definitions, SQL/query, denominator và attribution window.
-- Dataset snapshot hoặc table partitions cùng watermark.
-- Code commit/container version của pipeline phân tích.
-- SRM, data quality và guardrail report.
-- Kết quả theo variant, effect size, confidence interval và sample count.
-- Quyết định, lý do, giới hạn và approval.
-- Rollout/rollback record.
-- Cleanup checklist và bằng chứng hoàn tất.
+- Experiment charter/hypothesis and pre-registered analysis plan.
+- Experiment ID, owner, approver, and timeline.
+- Randomization unit, allocation, eligibility, and assignment history reference.
+- Exposure definition and instrumentation version.
+- Metric definitions, SQL/queries, denominators, and attribution windows.
+- Dataset snapshot or table partitions with watermarks.
+- Code commit/container version of the analysis pipeline.
+- SRM, data quality, and guardrail reports.
+- Per-variant results, effect size, confidence intervals, and sample counts.
+- Decision, rationale, limitations, and approvals.
+- Rollout/rollback records.
+- Cleanup checklist and completion evidence.
 
-### 11.2. Quyền truy cập và retention
+### 11.2. Access Control and Retention
 
-Hồ sơ thử nghiệm có thể chứa dữ liệu người dùng hoặc thông tin nhạy cảm. Áp dụng:
+Experiment records may contain user data or sensitive information. Apply:
 
-- Least privilege cho raw assignment/exposure data.
-- Mask hoặc aggregate dữ liệu trong report.
-- Retention theo chính sách dữ liệu.
-- Audit log cho truy cập và thay đổi.
-- Không lưu token, secret hoặc raw payment data trong decision record.
-- Giữ link tới hệ thống dữ liệu có kiểm soát thay vì sao chép tùy tiện.
+- Least privilege for raw assignment/exposure data.
+- Masking or aggregation in reports.
+- Retention per data policies.
+- Audit logs for access and modifications.
+- Never store tokens, secrets, or raw payment data in decision records.
+- Link to access-controlled data systems instead of copying arbitrarily.
 
-### 11.3. Tái phân tích mà không viết lại lịch sử
+### 11.3. Re-Analyzing Without Rewriting History
 
-Nếu phát hiện lỗi SQL hoặc event schema sau khi decision đã ghi, không ghi đè kết quả cũ mà không để lại dấu vết. Tạo phiên bản phân tích mới, ghi lý do, thay đổi, kết quả mới và người phê duyệt. Giữ liên kết giữa decision ban đầu và decision được cập nhật.
+If a SQL bug or event schema flaw is found after a decision is recorded, never overwrite the old result silently. Create a new analysis version documenting the reason, changes, updated results, and approver. Keep links between the original and updated decisions.
 
-## 12. Ví dụ vận hành trên Kubernetes và feature flags
+## 12. Operational Example on Kubernetes and Feature Flags
 
-### 12.1. ConfigMap cho lab
+### 12.1. ConfigMap for Lab
 
-Ví dụ cấu hình một flag thử nghiệm:
+Example experiment flag configuration:
 
 ~~~yaml
 apiVersion: v1
@@ -511,19 +511,19 @@ data:
         selectedVariant: control
 ~~~
 
-Đây là schema ứng dụng tự định nghĩa cho lab. Kubernetes ConfigMap không tự hiểu các trường experiment; ứng dụng hoặc controller phải đọc và áp dụng chúng.
+This is a custom application schema for the lab. A Kubernetes ConfigMap does not interpret experiment fields natively; the application or controller must read and enforce them.
 
-### 12.2. Đóng assignment và tắt treatment
+### 12.2. Closing Assignment and Disabling Treatment
 
-Có thể cập nhật cấu hình lab:
+Update the lab config:
 
 ~~~bash
 kubectl -n demo-ab patch configmap checkout-experiment --type merge -p '{"data":{"flags.yaml":"experiments:\n  checkout-new-pricing:\n    state: completed\n    assignmentEnabled: false\n    treatmentEnabled: false\n    selectedVariant: control\n"}}'
 ~~~
 
-Sau khi cập nhật, xác minh ứng dụng đã reload file hoặc rollout Pod nếu cấu hình được đọc qua biến môi trường. Không giả định ConfigMap patch đã làm mọi process đổi hành vi tức thì.
+After updating, verify the application reloaded the file or roll out Pods if config is injected via environment variables. Never assume patching a ConfigMap updates every running process instantaneously.
 
-### 12.3. Kiểm tra trạng thái sau khi đóng
+### 12.3. Checking Status After Closing
 
 ~~~bash
 kubectl -n demo-ab get configmap checkout-experiment -o yaml
@@ -531,162 +531,162 @@ kubectl -n demo-ab get pods -l app=checkout -o wide
 kubectl -n demo-ab get events --sort-by=.lastTimestamp
 ~~~
 
-Kiểm tra log/config revision của từng instance, metric exposure và request thực tế. Nếu flag provider bên ngoài Kubernetes, phải kiểm tra trạng thái tại control plane và runtime SDK.
+Check each instance's config revision/logs, exposure metrics, and live requests. If using an external flag provider outside Kubernetes, verify state in both the control plane and runtime SDKs.
 
-### 12.4. Rollout treatment đã chọn
+### 12.4. Rolling Out the Selected Treatment
 
-Nếu treatment được chọn và cần trở thành hành vi mặc định, có thể triển khai artifact đã loại bỏ nhánh thử nghiệm sau khi code review và test:
+If treatment is chosen and becomes default behavior, deploy an artifact with the experiment branch removed after code review and testing:
 
 ~~~bash
 kubectl -n production set image deployment/checkout checkout=registry.example.com/checkout:v3
 kubectl -n production rollout status deployment/checkout --timeout=300s
 ~~~
 
-Lệnh minh họa cập nhật image, không phải quy trình đầy đủ cho mọi môi trường. Cần dùng manifest/GitOps pipeline của tổ chức, kiểm tra image digest, readiness, SLI, data compatibility và rollback trước khi kết thúc release.
+This command illustrates an image update, not a complete production workflow for every environment. Follow your organization's manifest/GitOps pipeline and verify image digests, readiness, SLIs, data compatibility, and rollback before concluding the release.
 
-## 13. Mẫu checklist kết thúc thử nghiệm
+## 13. Experiment Conclusion Checklist Template
 
-### Trước khi đóng assignment
+### Before Closing Assignment
 
-- [ ] Đã đạt stopping rule hoặc ghi rõ lý do safety stop/inconclusive.
-- [ ] Đã xác nhận primary metric, guardrail và analysis plan.
-- [ ] Đã kiểm tra SRM và data quality.
-- [ ] Đã ghi sample size, exposure coverage và observation window.
-- [ ] Đã xác định người dùng đang ở giữa workflow.
-- [ ] Đã xác định ai phê duyệt decision và ai thực hiện cleanup.
+- [ ] Stopping rules met, or safety stop/inconclusive reason recorded.
+- [ ] Primary metric, guardrails, and analysis plan confirmed.
+- [ ] SRM and data quality checked.
+- [ ] Sample size, exposure coverage, and observation window recorded.
+- [ ] Handling for in-flight users defined.
+- [ ] Decision approver and cleanup executor confirmed.
 
-### Trước khi khóa dữ liệu
+### Before Locking Data
 
-- [ ] Đã chờ hết attribution/observation window.
-- [ ] Late event đã qua watermark hoặc được xử lý theo policy.
-- [ ] Duplicate/missing event đã được kiểm tra.
-- [ ] Assignment và exposure được ghép đúng.
-- [ ] Query, metric definition và schema version đã lưu.
-- [ ] Dataset snapshot/version đã tạo.
-- [ ] Có ghi rõ exclusion rule và giới hạn dữ liệu.
+- [ ] Attribution/observation window completed.
+- [ ] Late events passed watermark or handled per policy.
+- [ ] Duplicate/missing events checked.
+- [ ] Assignment and exposure properly joined.
+- [ ] Queries, metric definitions, and schema versions saved.
+- [ ] Dataset snapshot/version created.
+- [ ] Exclusion rules and data limitations documented.
 
-### Trước khi ghi quyết định
+### Before Recording Decision
 
-- [ ] Có effect size và uncertainty, không chỉ p-value.
-- [ ] Có kết quả guardrail và safety.
-- [ ] Có đánh giá practical significance.
-- [ ] Segment analysis được phân loại confirmatory/exploratory.
-- [ ] Có kết luận positive/negative/no clear effect/inconclusive.
-- [ ] Có owner, approver, rationale và rollout plan.
+- [ ] Effect size and uncertainty included, not just p-value.
+- [ ] Guardrail and safety results included.
+- [ ] Practical significance evaluated.
+- [ ] Segment analyses classified as confirmatory or exploratory.
+- [ ] Outcome classified as positive/negative/no clear effect/inconclusive.
+- [ ] Owner, approver, rationale, and rollout plan documented.
 
-### Trước khi cleanup
+### Before Cleanup
 
-- [ ] Assignment rule đã đóng.
-- [ ] Treatment đã được promote, tắt hoặc rollback theo quyết định.
-- [ ] User in-flight đã được xử lý.
-- [ ] Flag cần giữ lâu dài đã có owner và mục đích.
-- [ ] Flag tạm/cohort/route/job đã có kế hoạch xóa.
-- [ ] Dashboard, query và dữ liệu cần audit đã archive.
-- [ ] Secret, namespace, worker và tài nguyên tạm đã được rà soát.
-- [ ] Không còn reference tới cấu hình đã xóa.
-- [ ] Có xác nhận sau cleanup từ service owner.
+- [ ] Assignment rules closed.
+- [ ] Treatment promoted, disabled, or rolled back per decision.
+- [ ] In-flight users handled.
+- [ ] Long-term retained flags have an owner and purpose.
+- [ ] Deletion plan exists for temporary flags/cohorts/routes/jobs.
+- [ ] Dashboards, queries, and audit data archived.
+- [ ] Secrets, namespaces, workers, and temporary resources reviewed.
+- [ ] No lingering references to deleted configs.
+- [ ] Post-cleanup confirmation obtained from service owner.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Dừng khi dashboard vừa hiện p-value thuận lợi | Tăng false positive do peeking | Dùng stopping rule fixed-horizon hoặc sequential đã định trước |
-| Đóng assignment và khóa dữ liệu cùng lúc | Bỏ sót outcome đến trễ | Tách assignment close, observation end và data lock |
-| Xóa assignment history | Không thể tái lập ITT/SRM hoặc audit | Archive reference và giữ theo retention |
-| Đổi metric sau khi xem kết quả | Kết luận thiên lệch | Version hóa analysis plan và ghi mọi thay đổi |
-| Coi không significant là hai biến thể tương đương | Kết luận vượt quá bằng chứng | Dùng equivalence/non-inferiority design nếu cần |
-| Chỉ lưu winner | Mất tri thức từ thử nghiệm negative/inconclusive | Lưu mọi decision record |
-| Promote 100% ngay khi A/B kết thúc | Bỏ qua rủi ro vận hành ngoài thử nghiệm | Rollout theo nấc với SLO và rollback |
-| Tắt flag trước khi xử lý workflow đang chạy | Người dùng có thể bị gián đoạn hoặc dữ liệu dở dang | Xác định in-flight policy và safety override |
-| Xóa flag được production dùng làm kill switch | Mất khả năng tắt hành vi khẩn cấp | Phân loại release flag và operational flag |
-| Xóa event/schema quá sớm | Pipeline và báo cáo lịch sử bị hỏng | Giữ instrumentation và data lineage theo retention |
-| Dọn cấu hình trước khi archive | Mất thông tin phân nhóm và tái lập | Archive trước, cleanup sau |
-| Không xác minh propagation | Một số instance vẫn chạy treatment | Kiểm tra config revision/ack và runtime metrics |
+| Stopping when dashboard shows a favorable p-value | Inflated false positives from peeking | Use pre-defined fixed-horizon or sequential stopping rules |
+| Closing assignment and locking data simultaneously | Misses late-arriving outcomes | Separate assignment close, observation end, and data lock |
+| Deleting assignment history | Cannot reproduce ITT/SRM or audits | Archive references and retain per policy |
+| Changing metrics after viewing results | Biased conclusions | Version analysis plans and log every change |
+| Treating non-significance as equivalence | Conclusions exceed evidence | Use equivalence/non-inferiority design if needed |
+| Archiving only winners | Loses knowledge from negative/inconclusive tests | Archive every decision record |
+| Promoting 100% the instant A/B finishes | Ignores operational risks outside the experiment | Roll out in stages with SLOs and rollback |
+| Disabling flags before handling active workflows | Users disrupted or incomplete data | Define in-flight policy and safety overrides |
+| Deleting a flag used as a production kill switch | Loses emergency shutoff capability | Separate release flags from operational flags |
+| Deleting events/schemas too early | Breaks pipelines and historical reports | Retain instrumentation and lineage per retention policy |
+| Cleaning up configs before archiving | Loses grouping info and reproducibility | Archive first, clean up afterward |
+| Not verifying propagation | Some instances keep serving treatment | Verify config revisions/acks and runtime metrics |
 
-## 15. Bài thực hành: kết thúc một thử nghiệm A/B
+## 15. Practice: Concluding an A/B Test
 
-### Mục tiêu
+### Objectives
 
-- Đóng assignment mà vẫn bảo toàn exposure/outcome.
-- Chờ late events và khóa dataset.
-- Kiểm tra SRM, metric và guardrail.
-- Ghi decision record có thể tái lập.
-- Promote hoặc stop treatment.
-- Dọn flag/cohort/config mà không xóa dữ liệu cần lưu.
+- Close assignment while preserving exposure/outcomes.
+- Wait for late events and lock the dataset.
+- Check SRM, metrics, and guardrails.
+- Write a reproducible decision record.
+- Promote or stop treatment.
+- Clean up flags/cohorts/configs without deleting data that must be retained.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Namespace thử nghiệm demo-ab hoặc môi trường sandbox tương đương.
-- Experiment ID có control và treatment.
-- Assignment/exposure event và bảng outcome giả lập.
-- Dashboard hoặc notebook phân tích.
-- Feature flag provider hoặc ConfigMap giả lập.
-- Dataset chứa event đến trễ và một số event duplicate.
-- Không sử dụng dữ liệu cá nhân thật trong lab.
+- `demo-ab` experiment namespace or equivalent sandbox.
+- Experiment ID with control and treatment.
+- Simulated assignment/exposure events and outcome table.
+- Dashboard or analysis notebook.
+- Feature flag provider or mock ConfigMap.
+- Dataset containing late-arriving events and some duplicate events.
+- No real personal data in the lab.
 
-### Thực hành A — Đóng assignment
+### Practice A — Closing Assignment
 
-1. Ghi lại allocation và assignment count hiện tại.
-2. Đặt experiment state thành closed và ngừng cấp assignment mới.
-3. Giữ assignment của người dùng đã tham gia theo chính sách sticky assignment.
-4. Ghi thời điểm assignment close và exposure cuối.
-5. Xác nhận người dùng mới không còn được thêm vào experiment.
+1. Record current allocation and assignment counts.
+2. Set experiment state to closed and stop issuing new assignments.
+3. Preserve existing users' assignments under sticky assignment policy.
+4. Record assignment close timestamp and last exposure.
+5. Verify new users are no longer added to the experiment.
 
-### Thực hành B — Finalize dữ liệu
+### Practice B — Finalizing Data
 
-1. Chờ observation window kết thúc.
-2. Nạp late event theo watermark.
-3. Deduplicate theo event ID/transaction ID.
-4. Ghép assignment với exposure và outcome.
-5. Kiểm tra SRM, missing exposure, duplicate và metric denominator.
-6. Tạo snapshot dataset cuối và lưu query/code version.
-7. Đánh dấu dataset locked.
+1. Wait for observation window to finish.
+2. Ingest late events up to the watermark.
+3. Deduplicate by event ID/transaction ID.
+4. Join assignments with exposures and outcomes.
+5. Check SRM, missing exposures, duplicates, and metric denominators.
+6. Create final dataset snapshot and save query/code versions.
+7. Mark the dataset locked.
 
-### Thực hành C — Ra quyết định
+### Practice C — Making the Decision
 
-1. Tính primary metric theo analysis plan.
-2. Báo effect size, confidence interval và sample count.
-3. Kiểm tra guardrail và safety incident.
-4. Phân biệt kết quả confirmatory với segment exploration.
-5. Chọn promote, iterate, stop hoặc inconclusive.
-6. Ghi owner, approver, rationale và rollout plan.
+1. Compute primary metric per analysis plan.
+2. Report effect size, confidence interval, and sample counts.
+3. Check guardrails and safety incidents.
+4. Separate confirmatory results from exploratory segments.
+5. Choose promote, iterate, stop, or inconclusive.
+6. Record owner, approver, rationale, and rollout plan.
 
-### Thực hành D — Cleanup
+### Practice D — Cleanup
 
-1. Tắt assignment và treatment theo decision.
-2. Nếu promote, triển khai hành vi được chọn qua rollout có health check.
-3. Nếu stop, đưa người dùng về control và xác minh runtime.
-4. Giữ operational kill switch nếu còn giá trị.
-5. Archive decision record, snapshot, dashboard và query.
-6. Gỡ cohort, allocation rule, analysis job và tài nguyên tạm.
-7. Kiểm tra code/config không còn tham chiếu flag đã xóa.
+1. Turn off assignment and treatment per decision.
+2. If promoting, deploy the chosen behavior via health-checked rollout.
+3. If stopping, return users to control and verify runtime state.
+4. Retain operational kill switches if still valuable.
+5. Archive decision record, snapshot, dashboards, and queries.
+6. Remove temporary cohorts, allocation rules, analysis jobs, and resources.
+7. Verify code/configs contain no references to deleted flags.
 
-### Nhật ký lab
+### Lab Log
 
-| Mốc | Assignment | Exposure | Dataset | Decision | Config |
+| Milestone | Assignment | Exposure | Dataset | Decision | Config |
 | --- | --- | --- | --- | --- | --- |
-| Baseline | 50/50 | Bắt đầu | Đang thu thập | Chưa có | ON |
-| Close | Không cấp mới | Theo dõi in-flight | Chưa khóa | Chờ dữ liệu | Assignment OFF |
-| Finalize | Đóng | Kết thúc | Watermark đạt | Phân tích | Read-only |
-| Decision | Đóng | Đã ghi nhận | Snapshot locked | Promote/Stop/Iterate | Theo quyết định |
-| Rollout | Không đổi assignment | Không còn thử nghiệm | Đã archive | Đang triển khai | Treatment mặc định hoặc OFF |
-| Cleanup | Đóng | Lưu lịch sử | Giữ theo retention | Đã phê duyệt | Rule tạm được dọn |
+| Baseline | 50/50 | Started | Collecting | None | ON |
+| Close | No new issues | Monitor in-flight | Unlocked | Awaiting data | Assignment OFF |
+| Finalize | Closed | Ended | Watermark reached | Analyzing | Read-only |
+| Decision | Closed | Recorded | Snapshot locked | Promote/Stop/Iterate | Per decision |
+| Rollout | Unchanged | No longer testing | Archived | Deploying | Treatment default or OFF |
+| Cleanup | Closed | History saved | Kept per retention | Approved | Temporary rules cleaned |
 
-## 16. Tự kiểm tra kiến thức
+## 16. Self-Check Questions
 
-1. Vì sao assignment close không đồng nghĩa data lock?
-2. Nếu outcome có attribution window 7 ngày, người dùng exposure cuối cùng hôm nay thì khi nào mới đủ điều kiện khóa dữ liệu?
-3. Vì sao không nên xóa assignment history sau khi experiment kết thúc?
-4. Khi nào một safety stop không thể được xem là kết luận treatment thua?
-5. Vì sao không được tự thay stopping rule sau khi xem p-value?
-6. Nếu không có khác biệt có ý nghĩa thống kê, có thể kết luận hai biến thể tương đương không?
-7. Cần lưu những thông tin nào để người khác tái lập decision?
-8. Vì sao treatment được promote vẫn cần rollout production có guardrail?
-9. Khi nào nên giữ một flag sau khi thử nghiệm kết thúc?
-10. Trước khi xóa cohort, route và analysis job, cần xác nhận những gì?
+1. Why does assignment close not mean data lock?
+2. If an outcome has a 7-day attribution window and the last user was exposed today, when is the dataset eligible to lock?
+3. Why should assignment history not be deleted after an experiment ends?
+4. When can a safety stop not be treated as proof that treatment lost?
+5. Why must stopping rules not be changed after viewing p-values?
+6. If there is no statistically significant difference, can you conclude the two variants are equivalent?
+7. What information must be preserved so others can reproduce a decision?
+8. Why does a promoted treatment still need a guarded production rollout?
+9. When should a flag be kept after an experiment ends?
+10. Before deleting cohorts, routes, and analysis jobs, what must be verified?
 
-**Gợi ý đối chiếu:** (1) assignment dừng cấp người dùng mới nhưng outcome và event trễ vẫn có thể đến; (2) sau 7 ngày cộng late-arrival allowance/watermark theo pipeline; (3) cần cho ITT, SRM, audit và tái phân tích; (4) safety stop chỉ chứng minh có rủi ro cần dừng, không nhất thiết có đủ bằng chứng thống kê về hiệu quả; (5) làm tăng bias và false positive; (6) không, cần thiết kế equivalence/non-inferiority và biên được định trước; (7) hypothesis, allocation, unit, metric, query, snapshot, sample, result, guardrail, decision và approval; (8) A/B không kiểm tra mọi rủi ro capacity, startup, dependency và production rollout; (9) khi flag là operational kill switch hoặc cấu hình vận hành cần thiết; (10) archive, xử lý in-flight user, kiểm tra dependency/reference, quyết định cuối và retention.
+**Reference answers:** (1) assignment stops admitting new users, yet outcomes and late events can still arrive; (2) after 7 days plus the pipeline's late-arrival allowance/watermark; (3) needed for ITT, SRM, audits, and re-analysis; (4) a safety stop only proves a risk required halting, not necessarily sufficient statistical evidence about efficacy; (5) increases bias and false positives; (6) no, equivalence/non-inferiority designs and pre-defined margins are required; (7) hypothesis, allocation, unit, metrics, queries, snapshot, samples, results, guardrails, decision, and approvals; (8) A/B tests do not test all capacity, startup, dependency, and production rollout risks; (9) when the flag serves as an operational kill switch or necessary runtime setting; (10) archival, in-flight user handling, dependency/reference checks, final decision, and retention compliance.
 
 ---
 
-**Nguyên tắc vận hành:** kết thúc thử nghiệm là một quy trình có bằng chứng: đóng assignment đúng thời điểm, chờ và khóa dữ liệu có kiểm soát, ghi quyết định cùng giới hạn của kết quả, triển khai quyết định qua release gate riêng rồi mới dọn cấu hình tạm. Giữ lại những dữ liệu và cơ chế cần cho audit, vận hành và phục hồi; chỉ xóa những thành phần đã được xác nhận không còn phụ thuộc.
+**Operational principle:** concluding an experiment is an evidence-backed workflow: close assignment on time, wait for and lock data under control, record decisions alongside result limitations, execute decisions through a separate release gate, and only then clean up temporary configs. Preserve data and mechanisms needed for audits, operations, and recovery; delete only components confirmed to have no remaining dependencies.

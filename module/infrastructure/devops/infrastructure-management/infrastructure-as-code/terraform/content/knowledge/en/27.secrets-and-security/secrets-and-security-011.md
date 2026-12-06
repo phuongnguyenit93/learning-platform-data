@@ -1,48 +1,48 @@
-# Quản lý dữ liệu tạm thời theo khả năng hỗ trợ của Terraform và provider
+# Managing Ephemeral Data Based on Terraform and Provider Support
 
-## 1. Dữ liệu tạm thời trong Terraform là gì?
+## 1. What Is Ephemeral Data in Terraform?
 
-Trong một quy trình triển khai, Terraform đôi khi cần sử dụng giá trị nhạy cảm trong thời gian ngắn: token để truy cập API, mật khẩu khởi tạo database, credential động từ secret manager hoặc thông tin kết nối được cấp theo phiên. Những giá trị này cần được sử dụng trong lúc plan/apply nhưng không nên tồn tại lâu trong state hoặc saved plan nếu không cần thiết.
+In a deployment workflow, Terraform sometimes needs sensitive values briefly: a token to access an API, an initial database password, dynamic credentials from a secret manager, or session-issued connection details. These values are needed during plan/apply but should not persist long-term in state or saved plans unnecessarily.
 
-Terraform có các cơ chế để hạn chế việc lưu giá trị tạm thời, gồm ephemeral values, ephemeral resources và write-only arguments. Các cơ chế này có yêu cầu phiên bản Terraform và hỗ trợ tương ứng từ provider. Không thể chỉ thêm `sensitive = true` hoặc đổi tên biến thành `temporary_password` rồi mặc định dữ liệu sẽ không được lưu.
+Terraform provides mechanisms to avoid persisting temporary values, including ephemeral values, ephemeral resources, and write-only arguments. These features have Terraform version requirements and require corresponding provider support. You cannot simply add `sensitive = true` or rename a variable `temporary_password` and assume data will not be stored.
 
-Khi thiết kế, cần trả lời ba câu hỏi:
+When designing, answer three questions:
 
-- Giá trị cần được che khỏi đầu ra hay cần tránh lưu trong state/plan?
-- Terraform CLI phiên bản nào hỗ trợ cơ chế cần dùng?
-- Provider/resource cụ thể có hỗ trợ ephemeral resource hoặc write-only argument không?
+- Does the value need to be masked in output, or kept out of state/plans?
+- Which Terraform CLI version supports the required mechanism?
+- Does the specific provider/resource support ephemeral resources or write-only arguments?
 
-## 2. Phân biệt sensitive và ephemeral
+## 2. Distinguishing `sensitive` and `ephemeral`
 
-Hai thuộc tính này giải quyết hai vấn đề khác nhau:
+These two attributes solve different problems:
 
-| Cơ chế | Mục đích | Có lưu giá trị vào state/plan không? |
+| Mechanism | Purpose | Persisted in State/Plans? |
 | --- | --- | --- |
-| `sensitive = true` | Che giá trị trong một số đầu ra CLI và giao diện Terraform | Có thể vẫn được lưu |
-| `ephemeral = true` trên input variable/output phù hợp | Đánh dấu giá trị không được ghi vào state hoặc saved plan | Không lưu giá trị ephemeral trong state/plan |
-| Ephemeral resource | Lấy hoặc tạo dữ liệu có vòng đời tạm thời qua provider | Giá trị kết quả không được lưu như resource state thông thường |
-| Write-only resource argument | Gửi giá trị vào provider/resource mà không đọc lại hoặc lưu giá trị đó trong state/plan | Provider/Terraform không lưu giá trị argument đó |
+| `sensitive = true` | Mask values in certain CLI outputs and Terraform interfaces | May still be persisted |
+| `ephemeral = true` on eligible input variables/outputs | Mark values not to be written into state or saved plans | Ephemeral values are not persisted in state/plans |
+| Ephemeral resource | Fetch or generate temporary data through a provider | Resulting values are not stored like regular resource state |
+| Write-only resource argument | Send a value to a provider/resource without reading it back or storing it in state/plans | Provider/Terraform does not store that argument's value |
 
-`Sensitive` chủ yếu là kiểm soát hiển thị. `Ephemeral` kiểm soát việc lưu trữ trong state và plan ở những ngữ cảnh được Terraform cho phép. Một giá trị có thể cần cả hai: tránh hiển thị và tránh persistence.
+`Sensitive` primarily controls display. `Ephemeral` controls persistence in state and plans within Terraform-permitted contexts. A value may need both: avoiding display and avoiding persistence.
 
-Ví dụ, một biến mật khẩu có `sensitive = true` vẫn có thể được ghi vào state nếu truyền vào một thuộc tính resource thông thường. Đánh dấu thêm `ephemeral = true` không làm cho mọi cách sử dụng trở nên hợp lệ; giá trị ephemeral chỉ được dùng trong các ngữ cảnh ephemeral được Terraform hỗ trợ.
+For example, a password variable with `sensitive = true` can still be written to state if passed into a regular resource attribute. Adding `ephemeral = true` does not make every usage valid; ephemeral values can only be used in ephemeral contexts supported by Terraform.
 
-## 3. Các mốc phiên bản cần biết
+## 3. Version Milestones to Know
 
-Các tính năng quản lý giá trị tạm thời được bổ sung theo từng phiên bản Terraform:
+Temporary-value features were introduced across specific Terraform releases:
 
-| Tính năng | Phiên bản Terraform tối thiểu | Điều kiện bổ sung |
+| Feature | Minimum Terraform Version | Additional Requirements |
 | --- | --- | --- |
-| Ephemeral input variables, ephemeral outputs và ephemeral resources | Terraform 1.10.0 | Cấu hình phải dùng giá trị trong ngữ cảnh ephemeral hợp lệ; provider cần có ephemeral resource nếu dùng loại này |
-| Write-only resource arguments | Terraform 1.11.0 | Provider/resource phải khai báo argument write-only và tài liệu hóa cách cập nhật |
+| Ephemeral input variables, ephemeral outputs, and ephemeral resources | Terraform 1.10.0 | Configuration must use values in valid ephemeral contexts; provider must define the ephemeral resource if used |
+| Write-only resource arguments | Terraform 1.11.0 | Provider/resource must declare the write-only argument and document how updates work |
 
-Đây là yêu cầu tối thiểu của Terraform CLI, không phải cam kết rằng mọi provider hoặc resource đều hỗ trợ tính năng. Provider có thể bổ sung hỗ trợ ở phiên bản riêng, vì vậy cần kiểm tra schema và tài liệu của đúng provider version mà root module đang khóa.
+These are minimum Terraform CLI requirements, not a guarantee that every provider or resource supports the feature. Providers add support in their own releases, so inspect the schema and documentation for the exact provider version locked by your root module.
 
-Nếu module dùng `ephemeral` hoặc write-only argument, `required_version` và provider version constraint phải phản ánh đúng phiên bản tối thiểu. CI cần chạy bằng toolchain tương thích, không chỉ máy phát triển của tác giả.
+If a module uses `ephemeral` or write-only arguments, `required_version` and provider version constraints must reflect the minimum versions accurately. CI must run a compatible toolchain, not just the author's local machine.
 
-## 4. Ephemeral input variable
+## 4. Ephemeral Input Variables
 
-Từ Terraform 1.10.0, input variable có thể được khai báo `ephemeral = true` để Terraform không ghi giá trị của biến vào state hoặc saved plan:
+Starting in Terraform 1.10.0, an input variable can be declared `ephemeral = true` so Terraform does not write its value into state or saved plans:
 
 ```hcl
 terraform {
@@ -50,32 +50,32 @@ terraform {
 }
 
 variable "vault_token" {
-  description = "Token ngắn hạn dùng để xác thực với Vault"
+  description = "Short-lived token used to authenticate with Vault"
   type        = string
   sensitive   = true
   ephemeral   = true
 }
 
 variable "vault_address" {
-  description = "Địa chỉ Vault của môi trường hiện tại"
+  description = "Vault address for the current environment"
   type        = string
 }
 ```
 
-Giá trị token cần được cấp từ secret manager hoặc workload identity của runner. Không đặt giá trị mặc định chứa token và không commit file tfvars có secret.
+Token values should be supplied from a secret manager or the runner's workload identity. Do not set a default containing a token and do not commit tfvars files with secrets.
 
-Ephemeral input variable phù hợp khi Terraform chỉ cần dùng giá trị trong một ngữ cảnh không lưu trữ, chẳng hạn cấu hình provider hoặc truyền vào ephemeral resource. Nếu dùng nó trong thuộc tính resource thông thường có lưu state, Terraform sẽ từ chối vì giá trị ephemeral không được phép đi vào vị trí lưu trữ lâu dài.
+Ephemeral input variables fit cases where Terraform only needs a value in a non-persistent context, such as configuring a provider or passing to an ephemeral resource. If used in a regular state-persisted resource attribute, Terraform rejects it because ephemeral values are prohibited from entering long-term storage locations.
 
-## 5. Dùng ephemeral variable trong provider configuration
+## 5. Using Ephemeral Variables in Provider Configuration
 
-Một ngữ cảnh được hỗ trợ cho ephemeral value là provider configuration. Ví dụ tổng quát:
+One supported context for ephemeral values is provider configuration. General example:
 
 ```hcl
 variable "service_token" {
   type        = string
   sensitive   = true
   ephemeral   = true
-  description = "Credential ngắn hạn do CI cấp"
+  description = "Short-lived credential supplied by CI"
 }
 
 provider "example" {
@@ -84,15 +84,15 @@ provider "example" {
 }
 ```
 
-`example` là provider minh họa; thuộc tính `endpoint` và `token` phải được thay bằng schema thật của provider đang dùng. Provider cần tiếp nhận credential theo cách không ghi giá trị vào state hoặc log riêng.
+`example` is an illustrative provider; `endpoint` and `token` must match the actual schema of the provider in use. The provider must accept credentials without writing values to state or separate logs.
 
-Việc dùng ephemeral variable không tự tạo credential ngắn hạn. Hệ thống CI hoặc workload identity phải cấp token có thời hạn, scope tối thiểu và cơ chế thu hồi phù hợp. Terraform chỉ nhận giá trị để cấu hình provider trong lần chạy.
+Using an ephemeral variable does not create short-lived credentials by itself. The CI system or workload identity must supply a token with a bounded lifetime, least privilege, and revocation mechanism. Terraform merely consumes the value to configure the provider for that run.
 
-## 6. Ephemeral resources
+## 6. Ephemeral Resources
 
-Ephemeral resource là một loại block riêng, được khai báo bằng từ khóa `ephemeral` thay vì `resource` hoặc `data`. Nó cho phép provider lấy hoặc tạo một giá trị tạm thời để dùng trong lần chạy Terraform mà không lưu kết quả như resource state thông thường.
+An ephemeral resource is a distinct block type declared with the `ephemeral` keyword instead of `resource` or `data`. It lets a provider fetch or generate temporary data for use during a Terraform run without saving the result as regular resource state.
 
-Ví dụ minh họa với ephemeral password generator:
+Illustrative example with an ephemeral password generator:
 
 ```hcl
 ephemeral "random_password" "database" {
@@ -101,17 +101,17 @@ ephemeral "random_password" "database" {
 }
 ```
 
-Provider `random` phải có phiên bản hỗ trợ ephemeral resource `random_password`; không phải mọi phiên bản provider đều có schema này. Kiểm tra Registry và lock file trước khi dùng ví dụ trong dự án.
+The `random` provider must be at a version supporting the `random_password` ephemeral resource; not every provider version includes this schema. Check the Registry and lock file before using this example in a project.
 
-Giá trị có thể được tham chiếu trong một ngữ cảnh chấp nhận ephemeral value, ví dụ write-only argument của resource. Không được đưa kết quả ephemeral vào output thông thường hoặc thuộc tính resource sẽ lưu lại giá trị trong state.
+The value can be referenced in contexts that accept ephemeral values, such as a resource's write-only argument. Ephemeral results must not be placed into regular outputs or resource attributes that persist values in state.
 
-Ephemeral resource có thể lấy credential động từ một hệ thống bên ngoài hoặc tạo dữ liệu ngắn hạn. Cách cấp, gia hạn và thu hồi giá trị phụ thuộc vào provider. Không mặc định mọi ephemeral resource đều tự thu hồi secret ở hệ thống nguồn; đọc tài liệu provider về lease, TTL, renew và revoke.
+Ephemeral resources can retrieve dynamic credentials from external systems or generate short-lived data. Issuance, renewal, and revocation depend on the provider. Never assume every ephemeral resource automatically revokes secrets at the source system; check provider documentation for lease, TTL, renew, and revoke behavior.
 
-## 7. Write-only resource arguments
+## 7. Write-Only Resource Arguments
 
-Write-only argument cho phép Terraform gửi một giá trị vào resource/provider mà không lưu lại giá trị đó trong state hoặc saved plan. Tính năng này được Terraform hỗ trợ từ 1.11.0, nhưng provider phải khai báo argument tương ứng.
+Write-only arguments let Terraform send a value to a resource/provider without saving that value into state or saved plans. Terraform supports this starting in 1.11.0, provided the provider declares the corresponding argument.
 
-Ví dụ cấu trúc tổng quát:
+General structural example:
 
 ```hcl
 variable "database_password" {
@@ -121,26 +121,26 @@ variable "database_password" {
 }
 
 variable "database_password_revision" {
-  description = "Tăng khi cần cập nhật mật khẩu write-only"
+  description = "Increment when the write-only password must be updated"
   type        = number
 }
 
 resource "example_database" "main" {
   username = var.database_username
 
-  # Các thuộc tính này chỉ tồn tại nếu provider/resource hỗ trợ.
+  # These attributes exist only if supported by the provider/resource.
   password_wo         = var.database_password
   password_wo_version = var.database_password_revision
 }
 ```
 
-`example_database`, `password_wo` và `password_wo_version` là tên minh họa cho một schema provider có write-only password và trường version trigger. Chúng không phải thuộc tính chung được Terraform tự thêm vào mọi resource. Hãy dùng đúng tên argument, kiểu dữ liệu và semantics trong tài liệu provider thực tế.
+`example_database`, `password_wo`, and `password_wo_version` are illustrative names for a provider schema offering a write-only password and version trigger field. They are not universal attributes automatically added by Terraform to every resource. Use the exact argument names, data types, and semantics documented by the actual provider.
 
-Vì Terraform không lưu giá trị cũ của write-only argument, nó không thể so sánh hai mật khẩu để tự nhận biết giá trị đã đổi. Một số provider cung cấp trường version/revision riêng để người dùng tăng khi muốn gửi giá trị mới. Cơ chế trigger cụ thể phụ thuộc schema của resource.
+Because Terraform does not store the prior write-only argument value, it cannot diff two passwords to detect changes automatically. Some providers expose a dedicated version/revision field users increment when sending a new value. Exact trigger mechanics depend on the resource schema.
 
-## 8. Kết hợp ephemeral resource với write-only argument
+## 8. Combining Ephemeral Resources with Write-Only Arguments
 
-Một mẫu thiết kế thường gặp là tạo hoặc lấy secret tạm thời rồi gửi thẳng vào write-only argument:
+A common pattern generates or fetches a temporary secret and passes it straight into a write-only argument:
 
 ```hcl
 ephemeral "random_password" "database" {
@@ -155,28 +155,28 @@ resource "example_database" "main" {
 }
 ```
 
-Ví dụ này chỉ hoạt động khi:
+This example works only when:
 
-- Terraform CLI đáp ứng yêu cầu của ephemeral resource và write-only argument.
-- Provider random có ephemeral resource `random_password`.
-- Provider database có write-only argument tương ứng.
-- Các giá trị ephemeral chỉ đi vào ngữ cảnh được hỗ trợ.
-- Quy trình cập nhật revision phù hợp với cách provider xử lý mật khẩu.
+- Terraform CLI meets the version requirements for ephemeral resources and write-only arguments.
+- The `random` provider implements the `random_password` ephemeral resource.
+- The database provider implements the corresponding write-only argument.
+- Ephemeral values flow solely into supported contexts.
+- Revision update procedures align with how the provider handles passwords.
 
-Giá trị password không được ghi như một thuộc tính state thông thường. Tuy nhiên, database vẫn lưu hoặc xử lý thông tin xác thực theo cơ chế nội bộ của dịch vụ. Terraform không thể kiểm soát nơi hệ thống đích lưu secret sau khi nhận.
+The password value is not written as a standard state attribute. However, the database itself still stores or processes credentials according to the target service's internal mechanisms. Terraform cannot control where the target system stores a secret after receiving it.
 
-## 9. Ngữ cảnh được phép sử dụng ephemeral values
+## 9. Contexts Where Ephemeral Values Are Permitted
 
-Terraform giới hạn nơi giá trị ephemeral có thể xuất hiện để tránh vô tình lưu chúng. Các ngữ cảnh thường được hỗ trợ gồm:
+Terraform restricts where ephemeral values can appear to prevent accidental persistence. Commonly supported contexts include:
 
-- Provider configuration.
-- Input của ephemeral resource.
+- Provider configurations.
+- Inputs to ephemeral resources.
 - Write-only resource arguments.
-- Connection/provisioner context phù hợp.
-- Ephemeral output của child module.
-- Các biểu thức/giá trị khác vẫn giữ tính ephemeral và được dùng trong ngữ cảnh hợp lệ.
+- Appropriate connection/provisioner contexts.
+- Child module ephemeral outputs.
+- Other expressions/values that remain ephemeral and are consumed in valid contexts.
 
-Ví dụ truyền ephemeral value vào connection context:
+Example passing an ephemeral value into a connection context:
 
 ```hcl
 variable "ssh_private_key" {
@@ -186,7 +186,7 @@ variable "ssh_private_key" {
 }
 
 resource "example_instance" "app" {
-  # Resource arguments thông thường không nhận secret ephemeral.
+  # Regular resource arguments do not accept ephemeral secrets.
   image_id = var.image_id
 
   connection {
@@ -198,129 +198,129 @@ resource "example_instance" "app" {
 }
 ```
 
-Ví dụ minh họa cú pháp connection trong trường hợp resource/provider hỗ trợ provisioner connection. Không phải resource nào cũng có provisioner hoặc connection block.
+This example illustrates connection syntax where a resource/provider supports provisioner connections. Not every resource supports provisioner or connection blocks.
 
-Không đưa giá trị ephemeral vào `tags`, tên resource, output root module hoặc thuộc tính thông thường chỉ để tiện sử dụng. Nếu Terraform cần lưu một giá trị để lập kế hoạch cho lần sau, giá trị đó không phù hợp làm ephemeral.
+Never put ephemeral values into `tags`, resource names, root module outputs, or standard attributes just for convenience. If Terraform must persist a value to plan future runs, that value is unsuitable as ephemeral.
 
-## 10. Ephemeral output trong child module
+## 10. Ephemeral Outputs in Child Modules
 
-Một child module có thể xuất giá trị ephemeral cho module cha bằng output được đánh dấu `ephemeral = true`:
+A child module can export an ephemeral value to its parent module using an output marked `ephemeral = true`:
 
 ```hcl
 output "generated_token" {
-  description = "Token tạm thời để module cha sử dụng trong ngữ cảnh ephemeral"
+  description = "Temporary token for the parent module to use in an ephemeral context"
   value       = ephemeral.example_token.session.value
   sensitive   = true
   ephemeral   = true
 }
 ```
 
-Đầu ra ephemeral không được ghi vào state như output thông thường. Root module không thể xuất một ephemeral value thành output bền vững để người dùng đọc sau khi apply; giá trị chỉ được truyền tiếp trong các ngữ cảnh Terraform cho phép.
+Ephemeral outputs are not recorded in state like regular outputs. A root module cannot export an ephemeral value as a persistent output for users to read after apply; values are only forwarded within Terraform-permitted contexts.
 
-Nếu một module con cần trả về ID hoặc metadata không nhạy cảm, hãy dùng output thông thường. Chỉ đánh dấu ephemeral cho dữ liệu thật sự có vòng đời tạm thời và cần tránh lưu trong state/plan.
+If a child module needs to return non-sensitive IDs or metadata, use a standard output. Mark outputs `ephemeral` only for data that genuinely has a temporary lifecycle and must avoid state/plan persistence.
 
-## 11. Ephemeral values không thay thế secret manager
+## 11. Ephemeral Values Do Not Replace Secret Managers
 
-Ephemeral giúp tránh persistence trong state và saved plan, nhưng không phải hệ thống quản lý secret. Nó không cung cấp đầy đủ:
+Ephemeral features prevent persistence in state and saved plans, yet are not a secrets management system. They do not provide:
 
-- Kho lưu trữ bí mật có mã hóa và phân quyền.
-- Quy trình rotation, revocation và audit tập trung.
-- Quản lý lease/TTL ở hệ thống cấp secret.
-- Xác thực workload hoặc ràng buộc danh tính CI.
-- Kiểm soát việc provider, runner hoặc ứng dụng đích ghi log.
+- Encrypted, access-controlled secret storage.
+- Centralized rotation, revocation, and audit workflows.
+- Lease/TTL management at the secret-issuing system.
+- Workload authentication or CI identity binding.
+- Controls over whether providers, runners, or target apps write logs.
 
-Một kiến trúc phù hợp thường để CI/workload identity xác thực với secret manager, nhận credential ngắn hạn, đưa vào Terraform như ephemeral input hoặc để provider lấy trực tiếp. Nếu ứng dụng có thể lấy secret lúc runtime, thường nên cấp quyền workload identity cho ứng dụng thay vì để Terraform đọc rồi truyền mật khẩu.
+A sound architecture typically lets CI/workload identities authenticate to a secret manager, receive short-lived credentials, feed them into Terraform as ephemeral inputs, or let the provider fetch them directly. If an application can retrieve secrets at runtime, it is usually better to grant the application a workload identity instead of having Terraform read and forward passwords.
 
-## 12. Dữ liệu ephemeral vẫn có thể xuất hiện ở nơi khác
+## 12. Ephemeral Data Can Still Appear Elsewhere
 
-Không được hiểu “không lưu trong state/plan” là “không thể bị lộ”. Trong lúc chạy, giá trị có thể tồn tại trong bộ nhớ tiến trình, biến môi trường, request gửi tới provider/API hoặc hệ thống đích.
+Never equate "not persisted in state/plans" with "impossible to leak." During execution, values can exist in process memory, environment variables, requests sent to providers/APIs, or target systems.
 
-Các vị trí vẫn cần bảo vệ:
+Locations that still need protection:
 
-- CI environment và runner process.
-- Shell history, command line và debug trace.
-- Provider diagnostics, HTTP request/response và crash log.
-- Secret manager audit log và cloud audit log.
-- Provisioner output hoặc ứng dụng nhận credential.
-- Log của dịch vụ đích và hệ thống giám sát.
+- CI environment and runner processes.
+- Shell history, command lines, and debug traces.
+- Provider diagnostics, HTTP requests/responses, and crash logs.
+- Secret manager audit logs and cloud audit logs.
+- Provisioner outputs or applications receiving credentials.
+- Target service logs and monitoring systems.
 
-Ephemeral không xóa dấu vết mà hệ thống bên ngoài đã ghi lại. Vì vậy, vẫn cần hạn chế quyền, tắt shell tracing khi xử lý secret, không in biến môi trường và dùng credential có TTL ngắn.
+Ephemeral does not erase traces recorded by external systems. Therefore, continue restricting permissions, disabling shell tracing around secrets, avoiding printing environment variables, and using short-TTL credentials.
 
-## 13. Saved plan và quy trình plan/apply tách biệt
+## 13. Saved Plans and Split Plan/Apply Workflows
 
-Ephemeral value không được lưu trong saved plan. Khi dùng saved plan, cần bảo đảm giá trị tạm thời có sẵn tại giai đoạn thực thi cần nó, thông qua cùng secret manager hoặc workload identity đã được phê duyệt.
+Ephemeral values are not stored in saved plans. When using saved plans, ensure temporary values remain available at the execution stage that needs them, through the same approved secret manager or workload identity.
 
-Ví dụ luồng:
+Example flow:
 
 ```text
 CI plan job
-  -> nhận workload identity
-  -> lấy ephemeral credential
+  -> obtain workload identity
+  -> fetch ephemeral credential
   -> terraform plan -out=tfplan
-  -> lưu plan trong artifact store được bảo vệ
+  -> store plan in protected artifact store
 
 CI apply job
-  -> approval môi trường
-  -> nhận workload identity mới
-  -> lấy credential hợp lệ cho apply
+  -> environment approval
+  -> obtain new workload identity
+  -> fetch valid credential for apply
   -> terraform apply tfplan
 ```
 
-Không chuyển secret bằng cách đính kèm nó vào plan artifact. Nếu plan và apply chạy ở hai runner khác nhau, cấu hình để cả hai job nhận giá trị từ nguồn tin cậy với quyền phù hợp. Một số ephemeral resource có thể được đánh giá lại ở giai đoạn apply; kiểm tra semantics provider để biết giá trị có thể thay đổi giữa các lần chạy hay không.
+Never transfer secrets by attaching them to plan artifacts. If plan and apply run on separate runners, configure both jobs to fetch values from trusted sources with appropriate permissions. Some ephemeral resources may be re-evaluated at apply time; check provider semantics to see whether values can change between runs.
 
-Plan artifact vẫn có thể chứa nhiều dữ liệu nhạy cảm khác ngoài ephemeral value. Hãy bảo vệ saved plan như dữ liệu nhạy cảm, dù mục tiêu của ephemeral là không ghi chính giá trị đó vào plan.
+Plan artifacts can still contain many other sensitive values besides ephemeral values. Protect saved plans as sensitive data, even though ephemeral features aim to keep those specific values out of the plan.
 
-## 14. Provider support là điều kiện bắt buộc
+## 14. Provider Support Is Mandatory
 
-Terraform CLI có thể hiểu cú pháp ephemeral, nhưng provider quyết định resource/argument nào có hỗ trợ. Trước khi thiết kế, kiểm tra:
+Terraform CLI understands ephemeral syntax, while providers determine which resources/arguments support it. Before designing, verify:
 
-1. Provider source address và phiên bản đang dùng.
-2. Resource có được cung cấp dưới dạng `ephemeral` block hay không.
-3. Resource thông thường có write-only argument nào và tên chính xác là gì.
-4. Argument có yêu cầu trường version/revision để phát hiện cập nhật không.
-5. Provider có mô tả lease, TTL, renew, revoke hoặc cleanup không.
-6. Giá trị có xuất hiện trong diagnostic, log hoặc response ngoài Terraform không.
-7. Tính năng có hoạt động với phiên bản Terraform CLI trong `required_version` không.
+1. Provider source address and version in use.
+2. Whether the resource is exposed as an `ephemeral` block.
+3. Which write-only arguments exist on regular resources and their exact names.
+4. Whether the argument requires a version/revision field to detect updates.
+5. Whether the provider documents leases, TTLs, renewals, revocations, or cleanup.
+6. Whether values appear in diagnostics, logs, or responses outside Terraform.
+7. Whether the features work with the Terraform CLI version in `required_version`.
 
-Không thể chuyển một resource thường thành ephemeral chỉ bằng cách đổi từ khóa `resource` thành `ephemeral`. Provider phải đăng ký loại ephemeral resource và triển khai hành vi tương ứng.
+You cannot convert a regular resource to ephemeral simply by changing the `resource` keyword to `ephemeral`. The provider must register the ephemeral resource type and implement its behavior.
 
-Tương tự, không thể tự đặt hậu tố `_wo` vào một argument bất kỳ để biến nó thành write-only. Tên và semantics do provider định nghĩa.
+Likewise, you cannot invent a `_wo` suffix on an arbitrary argument to make it write-only. Names and semantics are defined by the provider.
 
-## 15. Khi provider chưa hỗ trợ ephemeral hoặc write-only
+## 15. When Providers Do Not Yet Support Ephemeral or Write-Only
 
-Nếu provider/resource chưa có hỗ trợ cần thiết, không giả vờ rằng `sensitive = true` mang lại cùng mức bảo vệ. Có thể cân nhắc:
+If a provider/resource lacks the required support, do not pretend `sensitive = true` gives equivalent protection. Consider:
 
-- Để ứng dụng hoặc workload tự lấy secret từ secret manager lúc runtime.
-- Dùng workload identity thay cho mật khẩu dài hạn.
-- Chọn provider/resource version có hỗ trợ chính thức sau khi kiểm thử nâng cấp.
-- Thiết kế luồng triển khai không cần Terraform đọc giá trị bí mật.
-- Hạn chế phạm vi state/backend và quyền người có thể đọc state.
-- Rotate secret sau khi dùng nếu hệ thống hỗ trợ và rủi ro yêu cầu.
+- Letting applications or workloads fetch secrets from a secret manager at runtime.
+- Using workload identities instead of long-lived passwords.
+- Upgrading to provider/resource versions with official support after testing.
+- Designing deployment flows that avoid Terraform reading secret values.
+- Restricting state/backend scope and who can read state.
+- Rotating secrets after use if supported by the system and warranted by risk.
 
-Nếu buộc phải dùng thuộc tính thông thường khiến giá trị được lưu trong state, hãy ghi nhận rõ rủi ro, giới hạn quyền state, mã hóa backend, bảo vệ backup/plan và đặt rotation policy. Không tuyên bố dữ liệu “ephemeral” nếu nó vẫn được lưu bền vững.
+If you must use a regular attribute that writes the value to state, explicitly document the risk, restrict state permissions, encrypt the backend, protect backups/plans, and enforce a rotation policy. Never claim data is "ephemeral" if it is still persisted.
 
-## 16. Kiểm tra state và plan sau khi thiết kế
+## 16. Testing State and Plans After Design
 
-Không chỉ dựa vào HCL để khẳng định secret không được lưu. Cần kiểm tra bằng môi trường thử nghiệm và phiên bản Terraform/provider thực tế:
+Do not rely solely on reading HCL to conclude a secret is not stored. Verify in a test environment with actual Terraform/provider versions:
 
-- Tạo test fixture bằng credential giả, không dùng secret production.
-- Chạy plan và apply trong sandbox với state riêng.
-- Kiểm tra output hiển thị và saved plan theo quy trình bảo mật.
-- Kiểm tra state bằng công cụ có quyền hạn chế; tránh in nội dung nhạy cảm ra log.
-- Xác minh write-only argument không xuất hiện dưới dạng giá trị lưu trong state/plan.
-- Kiểm tra log provider, CI và hệ thống đích để tìm đường rò rỉ khác.
-- Kiểm tra hành vi khi plan/apply chạy ở hai runner riêng.
-- Xác nhận secret hết hạn hoặc bị thu hồi theo TTL/lease nếu có.
+- Build test fixtures using dummy credentials—never production secrets.
+- Run plan and apply in a sandbox with isolated state.
+- Inspect display output and saved plans under security controls.
+- Inspect state using access-restricted tools; avoid printing sensitive contents to logs.
+- Confirm write-only arguments do not appear as stored values in state/plans.
+- Check provider, CI, and target system logs for other leak paths.
+- Test behavior when plan and apply run on two separate runners.
+- Confirm secrets expire or revoke per TTL/lease when applicable.
 
-Việc kiểm tra state/plan cũng có thể tạo thêm bản sao nhạy cảm. Hãy dùng secret giả và chỉ trích xuất phần cần thiết; không đẩy toàn bộ state hoặc plan JSON vào artifact công khai.
+Inspecting state/plans can also create sensitive copies. Use dummy secrets, extract only what is needed, and never push full state or plan JSON to public artifacts.
 
-## 17. Rotation và cập nhật write-only value
+## 17. Rotation and Updating Write-Only Values
 
-Vì write-only value không được lưu để Terraform so sánh, provider có thể cần một input revision/version riêng để biết khi nào cần gửi lại secret. Ví dụ:
+Because write-only values are not stored for Terraform to compare, a provider may require a separate revision/version input to know when to resend a secret. Example:
 
 ```hcl
 variable "password_revision" {
-  description = "Tăng số này khi cần gửi mật khẩu mới"
+  description = "Increment this number when a new password must be sent"
   type        = number
 }
 
@@ -330,53 +330,53 @@ resource "example_database" "main" {
 }
 ```
 
-Tên argument chỉ mang tính minh họa và phụ thuộc provider. Với resource thực tế, đọc tài liệu để biết provider so sánh revision như thế nào và liệu việc tăng version có buộc cập nhật resource hay không.
+Argument names are illustrative and provider-dependent. For real resources, read the documentation to see how the provider compares revisions and whether incrementing the version triggers a resource update.
 
-Quy trình rotation nên có:
+A rotation workflow should include:
 
-1. Secret manager cấp giá trị mới.
-2. Pipeline nhận giá trị bằng identity ngắn hạn.
-3. Revision/version được tăng theo cơ chế provider.
-4. Plan được review để xác nhận resource update dự kiến.
-5. Apply gửi giá trị mới qua write-only argument.
-6. Ứng dụng được xác minh có thể dùng credential mới.
-7. Credential cũ bị revoke sau khi chuyển đổi hoàn tất.
+1. Secret manager issues a new value.
+2. Pipeline fetches the value using a short-lived identity.
+3. Revision/version is incremented per provider mechanics.
+4. Plan is reviewed to confirm the expected resource update.
+5. Apply sends the new value via the write-only argument.
+6. Application is verified to work with the new credential.
+7. Old credential is revoked after cutover completes.
 
-Không dựa vào việc Terraform không lưu giá trị để kết luận rotation đã thành công. Cần kiểm tra ứng dụng và hệ thống đích sau khi thay đổi.
+Do not assume rotation succeeded merely because Terraform does not store the value. Verify the application and target system after the change.
 
-## 18. Các lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dùng `sensitive = true` | Secret có thể vẫn nằm trong state/plan | Dùng ephemeral/write-only khi Terraform và provider hỗ trợ |
-| Dùng ephemeral variable trong thuộc tính thông thường | Terraform từ chối vì giá trị sẽ bị lưu | Chuyển sang provider config, ephemeral resource hoặc write-only argument phù hợp |
-| Đổi `resource` thành `ephemeral` mà provider không hỗ trợ | Cấu hình không hợp lệ | Kiểm tra provider schema và version |
-| Tự đặt tên argument `_wo` | Provider không nhận schema đó | Dùng chính xác write-only argument được tài liệu hóa |
-| Nghĩ ephemeral tự rotate/revoke secret | Credential có thể còn hiệu lực ở hệ thống nguồn | Kiểm tra lease/TTL và thiết kế rotation/revoke riêng |
-| Dùng ephemeral value rồi xuất thành output bền vững | Không phù hợp ngữ cảnh và có thể bị Terraform từ chối | Truyền tiếp qua ephemeral output hoặc ngữ cảnh ephemeral hợp lệ |
-| Plan/apply tách runner nhưng không cấp lại secret | Apply thiếu giá trị cần thiết | Lấy lại giá trị từ secret manager/workload identity ở apply job |
-| Không kiểm tra provider version | CLI hỗ trợ nhưng resource/argument chưa có | Pin và kiểm thử provider version hỗ trợ |
-| Cho rằng ephemeral loại bỏ mọi log | Secret vẫn có thể xuất hiện trong runner/provider/API log | Bảo vệ toàn bộ đường đi và không in giá trị |
+| Using only `sensitive = true` | Secrets can still reside in state/plans | Use ephemeral/write-only when supported by Terraform and provider |
+| Using an ephemeral variable in a regular attribute | Terraform rejects it because the value would be stored | Switch to provider config, ephemeral resource, or supported write-only argument |
+| Changing `resource` to `ephemeral` without provider support | Invalid configuration | Verify provider schema and version |
+| Inventing `_wo` argument names | Provider does not recognize that schema | Use exact documented write-only arguments |
+| Assuming ephemeral auto-rotates/revokes secrets | Credentials may stay valid at the source system | Check lease/TTL and design separate rotation/revocation |
+| Exporting an ephemeral value as a persistent output | Invalid context and rejected by Terraform | Pass via ephemeral output or valid ephemeral contexts |
+| Splitting plan/apply runners without re-supplying secrets | Apply lacks required values | Re-fetch values from secret manager/workload identity in the apply job |
+| Not checking provider version | CLI supports it, but resource/argument lacks support | Pin and test a supporting provider version |
+| Assuming ephemeral eliminates all logs | Secrets can still appear in runner/provider/API logs | Protect the entire path and never print values |
 
-## 19. Checklist trước khi sử dụng dữ liệu tạm thời
+## 19. Checklist Before Using Ephemeral Data
 
-- [ ] Đã phân biệt nhu cầu che hiển thị với nhu cầu không lưu state/plan.
-- [ ] Terraform CLI đáp ứng phiên bản tối thiểu: 1.10 cho ephemeral, 1.11 cho write-only arguments.
-- [ ] Provider version hỗ trợ đúng ephemeral resource/write-only argument cần dùng.
-- [ ] `required_version` và `required_providers` phản ánh đúng yêu cầu.
-- [ ] Ephemeral value chỉ được dùng trong ngữ cảnh Terraform cho phép.
-- [ ] Không truyền ephemeral value vào thuộc tính resource thông thường có persistence.
-- [ ] Không hardcode secret hoặc đặt secret trong tfvars được commit.
-- [ ] Credential được cấp từ secret manager hoặc workload identity.
-- [ ] Plan/apply runner đều nhận được giá trị cần thiết qua kênh an toàn.
-- [ ] State, saved plan, backup, log và artifact vẫn được bảo vệ.
-- [ ] Provider lease/TTL/revoke và write-only revision đã được hiểu rõ.
-- [ ] Đã thử nghiệm với secret giả trong sandbox.
-- [ ] Đã kiểm tra state, plan, provider log và CI log mà không phát tán dữ liệu nhạy cảm.
-- [ ] Có quy trình rotation, revoke và xác minh ứng dụng sau cập nhật.
+- [ ] Distinguished display masking from keeping data out of state/plans.
+- [ ] Terraform CLI meets minimum versions: 1.10 for ephemeral, 1.11 for write-only arguments.
+- [ ] Provider version supports the exact ephemeral resource/write-only argument needed.
+- [ ] `required_version` and `required_providers` accurately reflect requirements.
+- [ ] Ephemeral values are used only in Terraform-permitted contexts.
+- [ ] Ephemeral values are never passed into persistent resource attributes.
+- [ ] No hardcoded secrets or secrets in committed tfvars.
+- [ ] Credentials supplied from a secret manager or workload identity.
+- [ ] Both plan and apply runners receive required values via secure channels.
+- [ ] State, saved plans, backups, logs, and artifacts remain protected.
+- [ ] Provider lease/TTL/revoke behavior and write-only revisions clearly understood.
+- [ ] Tested with dummy secrets in a sandbox.
+- [ ] Inspected state, plans, provider logs, and CI logs without exposing sensitive data.
+- [ ] Rotation, revocation, and post-update application verification procedures exist.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Terraform hỗ trợ quản lý dữ liệu tạm thời thông qua ephemeral input variables, ephemeral outputs, ephemeral resources từ phiên bản 1.10.0 và write-only resource arguments từ phiên bản 1.11.0. Các tính năng này giúp tránh ghi một số giá trị nhạy cảm vào state hoặc saved plan, nhưng chỉ hoạt động khi dùng đúng ngữ cảnh và provider/resource có hỗ trợ tương ứng.
+Terraform supports managing temporary data through ephemeral input variables, ephemeral outputs, and ephemeral resources starting in version 1.10.0, and write-only resource arguments starting in version 1.11.0. These features prevent writing certain sensitive values into state or saved plans, but work only in valid contexts with corresponding provider/resource support.
 
-`Sensitive` chỉ che hiển thị; `ephemeral` hạn chế persistence; write-only argument cho phép gửi giá trị mà không lưu lại giá trị đó trong state/plan. Hãy kiểm tra phiên bản Terraform và provider, thiết kế cách cấp credential ngắn hạn, bảo vệ runner/log/artifact và xác minh hành vi bằng test sandbox. Nếu provider chưa hỗ trợ, chọn kiến trúc runtime secret hoặc ghi nhận rõ rủi ro lưu state thay vì giả định dữ liệu đã được bảo vệ. Quản lý dữ liệu tạm thời đúng cách cần phối hợp semantics của Terraform, schema provider và vòng đời secret ở hệ thống đích.
+`Sensitive` only masks display; `ephemeral` restricts persistence; write-only arguments send values without storing them back in state/plans. Verify Terraform and provider versions, design short-lived credential issuance, protect runners/logs/artifacts, and confirm behavior in sandbox tests. When providers lack support, choose a runtime secret architecture or explicitly document state storage risks instead of assuming data is protected. Proper ephemeral data management aligns Terraform semantics, provider schemas, and secret lifecycles on the target system.

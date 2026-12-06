@@ -1,69 +1,69 @@
-# Quản lý repository Secret và mẫu thông tin xác thực
+# Managing Repository Secrets and Credential Templates
 
-Argo CD cần đọc nguồn triển khai bằng danh tính của hệ thống, độc lập với tài khoản Git trên máy lập trình viên. Với repository riêng tư, thông tin kết nối được quản lý qua Kubernetes Secret và các cơ chế cấu hình tương ứng của Argo CD.
+Argo CD needs to read deployment sources using a system identity, independent of Git accounts on developer machines. For private repositories, connection details are managed through Kubernetes Secrets and Argo CD's corresponding configuration mechanisms.
 
-Hai loại Secret thường gặp là `repository` cho một nguồn cụ thể và `repo-creds` cho một mẫu credential áp dụng theo URL prefix. Hiểu đúng sự khác nhau giúp tránh lặp credential, dùng nhầm token hoặc xoay vòng mà không biết những ứng dụng nào bị ảnh hưởng.
+The two common Secret types are `repository` for a specific source and `repo-creds` for a credential template applied by URL prefix. Understanding the difference clearly avoids duplicating credentials, using the wrong token, or rotating a credential without knowing which applications are affected.
 
-Bài học thuộc chương **Nguồn triển khai**. Sau bài học, bạn có thể:
+This lesson belongs to the **Deployment Sources** chapter. After this lesson, you can:
 
-- Khai báo repository Secret và credential template.
-- Giải thích cách chọn credential có hiệu lực.
-- Phân biệt xác thực Git, tin cậy TLS/SSH và quyền AppProject.
-- Lưu và cấp bí mật qua nguồn quản lý phù hợp.
-- Kiểm tra kết nối mà không in nội dung credential.
-- Xoay vòng, thu hồi và chẩn đoán lỗi theo đúng lớp.
+- Declare repository Secrets and credential templates.
+- Explain how the effective credential is selected.
+- Distinguish Git authentication, TLS/SSH trust, and AppProject permissions.
+- Store and provision secrets through an appropriate authoritative source.
+- Test connections without printing credential contents.
+- Rotate, revoke, and diagnose errors at the right layer.
 
-## 1. Bốn thông tin cần được tách riêng
+## 1. Four Pieces of Information That Must Be Separated
 
-| Thành phần | Trả lời câu hỏi |
+| Component | Answers the question |
 |---|---|
-| Repository URL và loại nguồn | Argo CD cần kết nối tới đâu và bằng công cụ nào? |
-| Credential | Argo CD xác thực với nguồn bằng danh tính nào? |
-| Tin cậy máy chủ | Argo CD kiểm chứng đúng Git/registry server bằng cách nào? |
-| Policy của project và RBAC | Nguồn có được sử dụng và ai được quản lý kết nối không? |
+| Repository URL and source type | Where does Argo CD need to connect and with which tool? |
+| Credential | With which identity does Argo CD authenticate to the source? |
+| Server trust | How does Argo CD verify the right Git/registry server? |
+| Project policy and RBAC | Is the source allowed to be used and who can manage connections? |
 
-Một token đúng không sửa được CA không được tin cậy. Một repository kết nối thành công vẫn có thể không được AppProject cho phép. Một máy cá nhân clone được không chứng minh repository server có cùng credential hoặc đường mạng.
+A valid token cannot fix an untrusted CA. A repository that connects successfully may still be disallowed by an AppProject. A personal machine able to clone does not prove the repository server has the same credentials or network path.
 
-### Đường đi khái niệm
+### Conceptual Path
 
 ~~~mermaid
 flowchart LR
     App["Application: repoURL"]
-    Config["Cấu hình repository"]
-    Own{"Có credential riêng?"}
-    Template["Chọn repo-creds phù hợp"]
-    Auth["Credential có hiệu lực"]
-    Trust["TLS CA hoặc SSH known hosts"]
-    Source["Git hoặc nguồn triển khai"]
+    Config["Repository configuration"]
+    Own{"Has own credential?"}
+    Template["Select matching repo-creds"]
+    Auth["Effective credential"]
+    Trust["TLS CA or SSH known hosts"]
+    Source["Git or deployment source"]
     App --> Config
     Config --> Own
-    Own -->|"có"| Auth
-    Own -->|"không"| Template
+    Own -->|"yes"| Auth
+    Own -->|"no"| Template
     Template --> Auth
     Auth --> Source
     Trust --> Source
 ~~~
 
-Sơ đồ giản lược cách xác định đầu vào kết nối. Các dependency, nguồn nhiều phần và cơ chế danh tính bên ngoài cần được đánh giá theo cấu hình thực tế.
+A simplified diagram of how connection inputs are resolved. Dependencies, multi-part sources, and external identity mechanisms must be evaluated based on actual configuration.
 
-## 2. Repository Secret và repo-creds khác nhau thế nào?
+## 2. How Do Repository Secrets and repo-creds Differ?
 
-| Thuộc tính | Repository Secret | Credential template |
+| Attribute | Repository Secret | Credential template |
 |---|---|---|
-| Label loại Secret | `repository` | `repo-creds` |
-| Mục đích | Khai báo một repository cụ thể | Tái sử dụng credential cho URL có prefix phù hợp |
-| Trường URL | URL của repository | URL prefix |
-| Credential riêng | Có thể chứa hoặc không | Chứa credential dùng chung theo phạm vi đã chọn |
-| Ảnh hưởng khi đổi credential | Thường một cấu hình nguồn cụ thể | Có thể nhiều repository cùng kế thừa |
-| Phạm vi project | Có cơ chế repository scoped theo project | Không nên suy ra scope chỉ từ tên Secret hoặc prefix |
+| Secret type label | `repository` | `repo-creds` |
+| Purpose | Declare a specific repository | Reuse credentials for URLs with a matching prefix |
+| URL field | Repository URL | URL prefix |
+| Own credential | May contain one or omit it | Holds shared credentials for the selected scope |
+| Impact when changing credential | Usually one specific source configuration | Potentially multiple inheriting repositories |
+| Project scope | Has a project-scoped repository mechanism | Should not infer scope solely from Secret name or prefix |
 
-Tên Kubernetes Secret có thể do nhóm đặt. Label và các trường dữ liệu cần đúng cơ chế Argo CD, không phải chỉ đặt tên có chữ “repo”.
+Kubernetes Secret names can be chosen by the team. Labels and data fields must follow Argo CD's mechanism, rather than merely putting “repo” in the name.
 
-Các Secret cấu hình repository được đặt ở namespace quản trị Argo CD mà instance sử dụng, thường là `argocd`. Không đặt chúng vào namespace workload rồi giả định instance tự tìm được.
+Repository configuration Secrets are placed in the Argo CD administration namespace used by the instance, usually `argocd`. Do not place them in a workload namespace and assume the instance will find them automatically.
 
-## 3. Khai báo một repository có credential riêng
+## 3. Declaring a Repository with Its Own Credential
 
-Ví dụ HTTPS:
+HTTPS example:
 
 ~~~yaml
 apiVersion: v1
@@ -81,30 +81,30 @@ stringData:
   password: REPLACE_WITH_READ_ONLY_TOKEN
 ~~~
 
-Địa chỉ, username và token đều là minh họa. Placeholder không dùng được để kết nối; credential thật phải được cấp bằng cơ chế quản lý secret phù hợp, không commit bản rõ của ví dụ đã điền token.
+Address, username, and token are all illustrative. Placeholders cannot be used to connect; real credentials must be provisioned via an appropriate secret management mechanism without committing plaintext versions filled with real tokens.
 
-### Ý nghĩa từng phần
+### Meaning of Each Part
 
-- `metadata.namespace` là nơi Argo CD đọc cấu hình quản trị.
-- Label `argocd.argoproj.io/secret-type: repository` xác định loại cấu hình.
-- `type: Opaque` là loại Kubernetes Secret.
-- `stringData.type: git` là loại repository mà Argo CD sử dụng.
-- `url` là clone URL, không phải trang xem một file trên giao diện Git.
-- `username/password` là các trường credential HTTPS theo cơ chế nguồn.
+- `metadata.namespace` is where Argo CD reads administrative configuration.
+- Label `argocd.argoproj.io/secret-type: repository` identifies the configuration type.
+- `type: Opaque` is the Kubernetes Secret type.
+- `stringData.type: git` is the repository type used by Argo CD.
+- `url` is the clone URL, not a page viewing a single file in the Git UI.
+- `username/password` are the HTTPS credential fields according to the source mechanism.
 
-Hai trường có tên type nằm ở hai tầng khác nhau, không nên bỏ một trường chỉ vì nghĩ chúng trùng nghĩa.
+The two fields named `type` belong to two different layers; do not omit one thinking they mean the same thing.
 
-Tài liệu declarative setup mô tả repository được biểu diễn bằng Secret, label nhận diện và các trường theo cơ chế xác thực. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
+The declarative setup documentation describes repositories represented as Secrets, identifying labels, and fields per authentication mechanism. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
 
-### Token trong trường password
+### Token in the Password Field
 
-Với nhiều Git provider, HTTPS token được dùng trong trường password. Giá trị username và scope token cần theo hướng dẫn provider; không mặc định một chuỗi tùy ý luôn được mọi dịch vụ chấp nhận.
+With many Git providers, an HTTPS token is used in the `password` field. The username value and token scope should follow provider guidance; do not assume an arbitrary string is always accepted by every service.
 
-Quyền thường cần cho luồng đối soát là đọc nguồn. Bot tạo commit hoặc công cụ cập nhật image có nhu cầu ghi riêng và nên có phạm vi credential tương ứng.
+The permission typically required for reconciliation is source read access. Commit bots or image-updating tools have separate write needs and should have corresponding credential scopes.
 
-## 4. Repository không chứa credential để kế thừa template
+## 4. A Repository Without Credentials to Inherit a Template
 
-Một repository có thể chỉ khai báo:
+A repository can declare only:
 
 ~~~yaml
 apiVersion: v1
@@ -120,7 +120,7 @@ stringData:
   url: https://git.example.com/teams/orders/runtime-config.git
 ~~~
 
-Credential dùng chung nằm ở Secret khác:
+The shared credential resides in another Secret:
 
 ~~~yaml
 apiVersion: v1
@@ -138,28 +138,28 @@ stringData:
   password: REPLACE_WITH_TEAM_READ_TOKEN
 ~~~
 
-Prefix hẹp thể hiện ý định dùng credential cho một phạm vi nguồn cụ thể. Cần kiểm tra URL thật cùng quy tắc match của phiên bản đang dùng.
+A narrow prefix expresses the intent to use the credential for a specific source scope. Check the real URLs alongside the matching rules of the version in use.
 
-Template không phải một bản manifest được chép vào từng repository Secret. Khi xác định credential, Argo CD có thể dùng mẫu phù hợp theo điều kiện của cơ chế này.
+A template is not a manifest copied into each repository Secret. When resolving credentials, Argo CD can use a matching template under this mechanism's conditions.
 
-### Không thêm username cho “đẹp”
+### Do Not Add a Username Just to Look Complete
 
-Nếu một repository được định để kế thừa template, đừng để lại các trường credential riêng ngoài ý định. Ngay cả credential sai hoặc phần credential sót lại cũng có thể khiến hệ thống không dùng template như người quản trị mong đợi.
+If a repository is intended to inherit a template, do not leave unintended per-repository credential fields behind. Even a wrong credential or leftover credential field can prevent the system from using the template as the administrator expects.
 
-Đọc sự hiện diện của các trường bằng công cụ quản trị được phép, không cần in giá trị token để xác minh vấn đề.
+Verify the presence of fields using authorized administrative tools; there is no need to print token values to confirm the issue.
 
-## 5. Quy tắc chọn template
+## 5. Template Selection Rules
 
-Theo tài liệu:
+According to the documentation:
 
-1. Repository không có credential riêng, hoặc chưa có cấu hình riêng tương ứng, mới đủ điều kiện dùng template.
-2. URL template phải match như prefix của URL repository.
-3. Khi nhiều prefix phù hợp, prefix dài nhất được ưu tiên.
-4. Không dùng thứ tự khai báo để quyết định mẫu nào thắng. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/)
+1. Only a repository without its own credential, or without corresponding repository-specific configuration, is eligible to use a template.
+2. The template URL must match as a prefix of the repository URL.
+3. When multiple prefixes match, the longest prefix takes precedence.
+4. Declaration order is not used to decide which template wins. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/)
 
-### Ví dụ phạm vi
+### Scope Example
 
-Giả sử có các mẫu:
+Suppose you have these templates:
 
 ~~~text
 A: https://git.example.com/
@@ -167,43 +167,43 @@ B: https://git.example.com/teams/orders/
 C: https://git.example.com/teams/orders/runtime-config
 ~~~
 
-Với repository:
+For the repository:
 
 ~~~text
 https://git.example.com/teams/orders/runtime-config.git
 ~~~
 
-Nếu đủ điều kiện kế thừa và các prefix được hệ thống nhận diện tương ứng, mẫu C là mẫu cụ thể nhất. Nếu repository có credential riêng, không thể kết luận template C sẽ thay credential đó chỉ vì prefix khớp.
+If eligible to inherit and the prefixes are recognized accordingly by the system, template C is the most specific. If the repository has its own credential, you cannot conclude template C will replace that credential just because the prefix matches.
 
-### Bảng tình huống
+### Scenario Table
 
-| Tình huống | Điều cần kỳ vọng |
+| Scenario | What to expect |
 |---|---|
-| Không có credential riêng, một prefix phù hợp | Mẫu đó có thể được dùng |
-| Không có credential riêng, nhiều prefix phù hợp | Mẫu phù hợp dài nhất thắng |
-| Có credential riêng đúng | Sử dụng đường credential riêng |
-| Có credential riêng sai, template đúng | Không nên kỳ vọng tự fallback sang template |
-| URL không match prefix | Không kế thừa mẫu theo giả định đó |
-| HTTPS repository nhưng chỉ có mẫu SSH không phù hợp | Cần cấu hình đúng cơ chế/URL |
-| Nhiều template cùng ý định chồng lấn | Cần chuẩn hóa để tránh mơ hồ vận hành |
+| No own credential, one matching prefix | That template can be used |
+| No own credential, multiple matching prefixes | Longest matching prefix wins |
+| Valid own credential | Uses the repository-specific credential path |
+| Invalid own credential, valid template | Do not expect automatic fallback to the template |
+| URL does not match prefix | Does not inherit the template under that assumption |
+| HTTPS repository but only an unmatched SSH template | Must configure the matching mechanism/URL |
+| Multiple overlapping templates with the same intent | Standardize to avoid operational ambiguity |
 
-### Prefix không phải một policy Git hoàn chỉnh
+### A Prefix Is Not a Complete Git Policy
 
-Nó không thay quyền repository tại Git provider hoặc allowlist của AppProject. Chọn prefix cũng không cấp quyền mà token thực tế không có.
+It does not replace repository permissions at the Git provider or the AppProject allowlist. Choosing a prefix also does not grant permissions that the actual token does not hold.
 
-Cần xét URL gần giống, scheme, host, đường dẫn và cách chuẩn hóa của phiên bản thật. Đừng dùng việc “trông giống cùng tổ chức” làm bằng chứng rằng chỉ đúng tập repository dự kiến sẽ nhận credential.
+Examine lookalike URLs, scheme, host, path, and the normalization behavior of the actual version. Do not use “looks like the same organization” as proof that only the intended set of repositories will receive the credential.
 
-## 6. Chọn cơ chế xác thực phù hợp
+## 6. Choosing an Appropriate Authentication Mechanism
 
-### HTTPS token hoặc tài khoản kỹ thuật
+### HTTPS Token or Service Account
 
-Phù hợp khi Git provider hỗ trợ token có scope đọc nguồn cần thiết. Ghi rõ chủ sở hữu, hạn dùng, tập repository được phép và quy trình thay thế.
+Appropriate when the Git provider supports tokens scoped to read the needed sources. Document owner, expiration, allowed repository set, and replacement procedure.
 
-Tránh dùng credential cá nhân dài hạn làm dependency không có người tiếp quản.
+Avoid using long-lived personal credentials as an unowned dependency.
 
-### SSH key
+### SSH Key
 
-Ví dụ cấu trúc:
+Structural example:
 
 ~~~yaml
 apiVersion: v1
@@ -221,47 +221,47 @@ stringData:
     REPLACE_WITH_VALID_SSH_PRIVATE_KEY
 ~~~
 
-Đây chỉ là cấu trúc. Khóa thật phải đúng định dạng và được Git provider cấp quyền tương ứng.
+This is structural only. A real key must be properly formatted and granted corresponding permissions by the Git provider.
 
-SSH private key xác thực client. SSH host key xác thực server là phần riêng, cần được cấu hình tin cậy.
+The SSH private key authenticates the client. The SSH host key authenticates the server and is a separate part that must be configured for trust.
 
-Với cổng SSH không mặc định, dùng URL thể hiện cổng theo cú pháp phù hợp thay vì nhầm số sau dấu hai chấm trong dạng SCP là cổng.
+For non-default SSH ports, use a URL expressing the port with the appropriate syntax instead of mistaking the part after a colon in SCP format for a port.
 
-### TLS client certificate
+### TLS Client Certificate
 
-Một số nguồn HTTPS yêu cầu mTLS. Khi đó credential có thể dùng certificate và private key của client ở các trường được hỗ trợ.
+Some HTTPS sources require mTLS. In that case, credentials can use the client certificate and private key in the supported fields.
 
-Không nhầm certificate client với CA dùng để kiểm tra certificate server. Hai nhiệm vụ khác nhau.
+Do not confuse a client certificate with the CA used to verify the server certificate. They serve two different duties.
 
-### GitHub App hoặc workload identity
+### GitHub App or Workload Identity
 
-Một số môi trường có thể dùng GitHub App, service principal hoặc workload identity theo provider và khả năng phiên bản. Đây là lựa chọn có vòng đời, scope và dependency runtime riêng.
+Some environments can use a GitHub App, service principal, or workload identity depending on provider and version capabilities. These choices have their own lifecycle, scope, and runtime dependencies.
 
-Không chuyển một cấu hình token sang workload identity chỉ bằng đổi label Secret. Cần chuẩn bị trust, quyền provider và danh tính của thành phần Argo CD.
+You cannot convert a token configuration to workload identity simply by changing a Secret label. You must prepare trust, provider permissions, and the identity of the Argo CD component.
 
-## 7. Tin cậy TLS/SSH tách khỏi credential
+## 7. Separating TLS/SSH Trust from Credentials
 
-| Vấn đề | Thành phần cần xem |
+| Issue | Component to inspect |
 |---|---|
-| Git từ chối username/token | Credential và scope |
-| Certificate server không được tin cậy | CA/trust store phù hợp |
-| SSH host key chưa biết hoặc thay đổi | known_hosts và xác minh host |
-| Endpoint không tới được | DNS, mạng, proxy, firewall |
-| Certificate client sai | Cặp client cert/key và quyền phía server |
+| Git rejects username/token | Credential and scope |
+| Server certificate is untrusted | Appropriate CA/trust store |
+| SSH host key unknown or changed | known_hosts and host verification |
+| Endpoint unreachable | DNS, network, proxy, firewall |
+| Wrong client certificate | Client cert/key pair and server-side permissions |
 
-Argo CD có cấu hình như `argocd-tls-certs-cm` cho TLS trust repository và `argocd-ssh-known-hosts-cm` cho SSH host keys trong mô hình quản trị tương ứng.
+Argo CD has configurations such as `argocd-tls-certs-cm` for repository TLS trust and `argocd-ssh-known-hosts-cm` for SSH host keys in the corresponding management model.
 
-Khi CA hoặc host key thay đổi, xác nhận dữ liệu mới qua nguồn có thẩm quyền rồi cập nhật. Không dùng token mới để chữa lỗi certificate, cũng không tắt kiểm tra server để che credential sai.
+When a CA or host key changes, verify the new data through an authoritative source before updating. Do not use a new token to fix a certificate error, and do not disable server verification to mask bad credentials.
 
-### Chuẩn hóa URL
+### URL Normalization
 
-Giữ một cách biểu diễn URL nhất quán giữa Application, cấu hình repository, template và AppProject.
+Keep a consistent URL representation across Application, repository configuration, templates, and AppProject.
 
-Một số provider yêu cầu hậu tố `.git` và có thể trả redirect nếu thiếu. Argo CD có quy tắc xử lý URL cần được đối chiếu với provider, thay vì suy ra từ việc trình duyệt tự chuyển trang thành công.
+Some providers require the `.git` suffix and may return a redirect if it is missing. Argo CD has URL handling rules that should be checked against the provider, rather than inferred from a browser following a redirect successfully.
 
-## 8. Repository scoped theo project
+## 8. Project-Scoped Repositories
 
-Một repository Secret có thể dùng trường project để biểu đạt scope:
+A repository Secret can use the `project` field to express scope:
 
 ~~~yaml
 stringData:
@@ -270,93 +270,93 @@ stringData:
   project: orders
 ~~~
 
-Đây là trích đoạn cho repository đã được quản lý, không phải Secret đầy đủ.
+This is a snippet for an already managed repository, not a complete Secret.
 
-Cần phân biệt:
+Distinguish these roles:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| `repository Secret.project` | Phạm vi project của cấu hình kết nối theo cơ chế hỗ trợ |
-| `AppProject.sourceRepos` | Policy về nguồn mà ứng dụng được dùng |
-| Argo CD RBAC repositories | Ai được tạo/sửa/xóa cấu hình repository |
-| Quyền Git provider | Credential thực sự đọc được repository nào |
+| `repository Secret.project` | Project scope of the connection config per the supported mechanism |
+| `AppProject.sourceRepos` | Policy on which sources applications are allowed to use |
+| Argo CD RBAC repositories | Who can create/edit/delete repository configurations |
+| Git provider permissions | Which repositories the credential can actually read |
 
-Project-scoped repository phục vụ mô hình tự phục vụ có kiểm soát. Các trường hợp ApplicationSet với project được template hóa có điều kiện riêng; cần đọc tài liệu của tính năng trước khi áp dụng cơ chế scoped. [Project-scoped Repositories and Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters)
+Project-scoped repositories support controlled self-service models. ApplicationSet cases with templated projects have specific conditions; read the feature documentation before applying the scoped mechanism. [Project-scoped Repositories and Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters)
 
-Không suy ra repo-creds có cùng scope chỉ vì tên Secret chứa tên project. Tên đối tượng không tự tạo giới hạn quyền.
+Do not assume `repo-creds` carries the same scope merely because the Secret name includes a project name. Object names do not automatically create permission boundaries.
 
-## 9. Quản lý bí mật qua đúng nguồn có thẩm quyền
+## 9. Managing Secrets via the Right Authoritative Source
 
-### stringData và data đều là dữ liệu nhạy cảm
+### Both stringData and data Are Sensitive Data
 
-`stringData` thuận tiện để biểu diễn giá trị chưa base64 trong manifest đầu vào. `data` biểu diễn giá trị base64. Base64 không phải mã hóa bảo mật.
+`stringData` is convenient for representing unencoded values in input manifests. `data` represents base64-encoded values. Base64 is not secure encryption.
 
-Kubernetes Secret cần được bảo vệ bằng quyền truy cập và cấu hình lưu trữ phù hợp. Đưa token base64 vào Git không giải quyết việc lộ credential. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
+Kubernetes Secrets must be protected via appropriate access controls and storage configuration. Putting a base64 token into Git does not solve credential exposure. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
 
-### Các mô hình có thể dùng
+### Viable Models
 
-- Hệ thống quản lý secret cấp giá trị vào Secret đích.
-- Manifest được mã hóa bằng cơ chế tổ chức đã chọn, kèm quản lý khóa.
-- Quy trình bootstrap quản trị cấp Secret rồi chuyển giao vòng đời rõ ràng.
-- Danh tính workload hoặc provider phù hợp thay một số loại secret tĩnh.
+- A secret management system provisions values into the target Secret.
+- Manifests are encrypted with an organization-chosen mechanism, along with key management.
+- An administrative bootstrap procedure provisions the Secret and hands off a clear lifecycle.
+- Workload or provider identities replace certain types of static secrets where appropriate.
 
-Nếu dùng controller tạo Secret, phải bảo đảm đối tượng đầu ra có namespace, label và các key Argo CD yêu cầu.
+If a controller creates the Secret, ensure the output object has the namespace, labels, and keys required by Argo CD.
 
-### Không đặt secretKeyRef tùy ý vào stringData
+### Do Not Put Arbitrary secretKeyRef Objects into stringData
 
-Các key như password trong repository Secret cần có giá trị đúng định dạng mà Argo CD đọc. Không có nghĩa bạn có thể thay bằng một object `secretKeyRef` trong `stringData.password`.
+Keys such as `password` in a repository Secret must contain values in the format Argo CD reads. You cannot replace it with a `secretKeyRef` object inside `stringData.password`.
 
-Muốn tham chiếu kho bí mật, dùng controller/công cụ có nhiệm vụ lấy giá trị rồi tạo Secret đúng schema. Tương tự, chuỗi `${TOKEN}` trong YAML không tự được Argo CD thay bằng biến môi trường chỉ vì nó trông giống placeholder.
+To reference a secret store, use a controller/tool tasked with fetching the value and generating a Secret in the right schema. Similarly, a string like `${TOKEN}` in YAML is not automatically substituted with an environment variable by Argo CD just because it looks like a placeholder.
 
-### Tránh hai công cụ cùng ghi
+### Avoid Two Tools Writing to the Same Secret
 
-Nếu Secret được external secret controller, Helm hoặc GitOps quản lý, sửa trực tiếp giá trị live có thể bị trả lại nguồn cũ.
+If the Secret is managed by an external secrets controller, Helm, or GitOps, directly editing the live value may be reverted to the old source.
 
-Trước khi xoay vòng, xác định:
+Before rotating, identify:
 
-1. Nơi lưu giá trị có thẩm quyền.
-2. Cơ chế đồng bộ vào Kubernetes.
-3. Thời gian cập nhật dự kiến.
-4. Ai được sửa và ai được đọc.
-5. Cách khôi phục khi cấp giá trị mới lỗi.
+1. Where the authoritative value is stored.
+2. The mechanism syncing it into Kubernetes.
+3. Expected update timing.
+4. Who can edit and who can read.
+5. How to recover if provisioning the new value fails.
 
-## 10. Bootstrap và vòng phụ thuộc
+## 10. Bootstrap and Circular Dependencies
 
-Một repository riêng tư không thể tự cung cấp credential đầu tiên cho Argo CD nếu chính việc đọc repository đã cần credential đó.
+A private repository cannot supply the first credential to Argo CD if reading that very repository already requires that credential.
 
-Cần một đường bootstrap được thiết kế, ví dụ:
+A designed bootstrap path is required, for example:
 
 ~~~mermaid
 flowchart TD
-    Initial["Cài Argo CD và cơ chế secret"]
-    Provider["Cấp danh tính đọc Git"]
-    Secret["Tạo repository Secret hoặc repo-creds"]
-    Read["Argo CD đọc repository quản trị"]
-    Manage["Đối soát cấu hình lâu dài"]
+    Initial["Install Argo CD and secret mechanism"]
+    Provider["Provision Git read identity"]
+    Secret["Create repository Secret or repo-creds"]
+    Read["Argo CD reads management repository"]
+    Manage["Reconcile long-term configuration"]
     Initial --> Provider
     Provider --> Secret
     Secret --> Read
     Read --> Manage
 ~~~
 
-Ghi lại phần nào ngoài vòng GitOps lúc đầu và phần nào sẽ được quản lý lâu dài sau đó.
+Document what remains outside the GitOps loop initially and what will be managed long-term afterward.
 
-Cũng cần giữ đường khôi phục nếu credential Git hết hạn: ai có quyền cập nhật nguồn bí mật khi Argo CD đang không đọc được repository.
+Also keep a recovery path if the Git credential expires: who has permission to update the secret source when Argo CD cannot read the repository.
 
-Không cần đặt private key giải mã hoặc token vào cùng repository chỉ để phá vòng phụ thuộc. Hệ thống danh tính và secret phải có đường cấp phù hợp.
+You do not need to put decryption private keys or tokens in the same repository just to break the circular dependency. The identity and secrets systems must have a proper provisioning path.
 
-## 11. Kiểm tra mà không in credential
+## 11. Inspecting Without Printing Credentials
 
-### Inventory qua CLI
+### CLI Inventory
 
 ~~~powershell
 argocd repo list
 argocd repocreds list
 ~~~
 
-Các lệnh giúp xem cấu hình nguồn và các prefix đã khai báo theo quyền được cấp. Không dùng output làm bằng chứng đủ cho mọi path, revision hoặc dependency.
+These commands let you view configured sources and declared prefixes according to granted permissions. Do not treat the output as sufficient proof for every path, revision, or dependency.
 
-### Inventory Kubernetes chỉ đọc metadata
+### Metadata-Only Kubernetes Inventory
 
 ~~~powershell
 kubectl --namespace argocd get secret -l argocd.argoproj.io/secret-type=repository
@@ -364,147 +364,147 @@ kubectl --namespace argocd get secret -l argocd.argoproj.io/secret-type=reposito
 kubectl --namespace argocd get secret -l argocd.argoproj.io/secret-type=repo-creds
 ~~~
 
-Không cần xuất `-o yaml` của mọi Secret vào terminal, ticket hoặc log để kiểm tra label và sự tồn tại.
+There is no need to export `-o yaml` of every Secret into terminals, tickets, or logs just to check labels and existence.
 
-### Làm mới kiểm tra kết nối có chủ đích
+### Intentional Connection Refresh
 
 ~~~powershell
 argocd repo get https://git.example.com/teams/orders/runtime-config.git --refresh hard
 ~~~
 
-Với repository scoped, thêm project tương ứng khi cần:
+For a scoped repository, add the corresponding project when needed:
 
 ~~~powershell
 argocd repo get https://git.example.com/teams/orders/runtime-config.git --project orders --refresh hard
 ~~~
 
-Lệnh hỗ trợ refresh trạng thái kết nối để tránh chỉ nhìn kết quả cache cũ. [argocd repo get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_repo_get/)
+The command supports refreshing connection status to avoid looking only at stale cached results. [argocd repo get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_repo_get/)
 
-### Kiểm tra ứng dụng liên quan
+### Checking Related Applications
 
 ~~~powershell
 argocd app get orders-dev --show-operation
 ~~~
 
-Đọc source và conditions. Khi cần làm mới/render, thực hiện theo quy trình môi trường và nhớ auto-sync vẫn có thể hoạt động theo policy nếu đầu vào tạo ra diff.
+Read the source and conditions. When needing to refresh/render, follow your environment's procedure and remember that auto-sync can still act per policy if inputs produce a diff.
 
-Kết nối thành công chưa đủ để kết luận chart dependency, submodule hoặc revision cụ thể đều hợp lệ. Kiểm tra đúng đường mà Application sử dụng.
+A successful connection is not enough to conclude that chart dependencies, submodules, or a specific revision are all valid. Check the exact path the Application uses.
 
-## 12. Xoay vòng credential có phạm vi kiểm soát
+## 12. Rotating Credentials Within a Controlled Scope
 
-### Bước 1: Kiểm kê ảnh hưởng
+### Step 1: Inventory Impact
 
-Với repository Secret riêng, tìm Application dùng nguồn đó. Với template, xác định mọi repository có thể kế thừa và những mẫu cụ thể hơn đang chồng lấn.
+For an individual repository Secret, find Applications using that source. For a template, identify every repository that could inherit it as well as any overlapping more-specific templates.
 
-Ghi cả người sở hữu và môi trường bị ảnh hưởng. Đừng chỉ tìm một Application đầu tiên rồi kết luận không có dependency khác.
+Record both the owners and affected environments. Do not stop after finding the first Application and conclude there are no other dependencies.
 
-### Bước 2: Cấp credential thay thế
+### Step 2: Issue a Replacement Credential
 
-Credential mới cần có scope phù hợp, ngày hết hạn và chủ sở hữu. Nếu provider cho phép giai đoạn chồng lấn, có thể giữ credential cũ đủ lâu để xác minh đường mới theo kế hoạch.
+The new credential needs an appropriate scope, expiration date, and owner. If the provider allows an overlap period, you can keep the old credential long enough to verify the new path as planned.
 
-Nếu provider không hỗ trợ chồng lấn, chuẩn bị trình tự chuyển đổi và thời gian ảnh hưởng tương ứng.
+If the provider does not support overlap, prepare the cutover sequence and corresponding impact window.
 
-### Bước 3: Cập nhật nguồn bí mật
+### Step 3: Update the Secret Source
 
-Cập nhật secret manager, manifest mã hóa hoặc cơ chế có thẩm quyền. Chờ Secret đầu ra có phiên bản mới theo cơ chế đồng bộ.
+Update the secret manager, encrypted manifest, or authoritative mechanism. Wait for the output Secret to get the new version per the sync mechanism.
 
-Không tạo một repository Secret mới trùng URL hoặc một template cùng prefix chỉ để thử mà chưa biết quy tắc chọn trong hệ thống.
+Do not create a new repository Secret with a duplicate URL or a template with the same prefix just to test without knowing the system's selection rules.
 
-### Bước 4: Kiểm tra kết nối mới
+### Step 4: Verify the New Connection
 
-Làm mới kiểm tra từ Argo CD, rồi xác minh các Application đại diện và nguồn phụ thuộc cần thiết.
+Refresh the check from Argo CD, then verify representative Applications and required dependent sources.
 
-Cache manifest cũ có thể khiến một ứng dụng vẫn hiển thị bình thường dù credential mới sai. Cần có bằng chứng đường truy cập mới thực sự hoạt động.
+Stale manifest caches can make an application still appear normal even though the new credential is wrong. You need evidence that the new access path actually works.
 
-### Bước 5: Thu hồi credential cũ ở provider
+### Step 5: Revoke the Old Credential at the Provider
 
-Xóa Secret cũ khỏi Kubernetes không tự thu hồi token hoặc SSH key đã được cấp tại Git provider. Phải khép lại cả hiệu lực phía nguồn.
+Deleting an old Secret from Kubernetes does not automatically revoke a token or SSH key issued at the Git provider. You must also terminate validity at the source side.
 
-### Bước 6: Dọn và ghi nhận
+### Step 6: Clean Up and Document
 
-Loại bỏ bản sao tạm không cần, cập nhật hạn dùng/người sở hữu và xác minh lần đọc tiếp theo vẫn thành công. Không lưu token mới vào biên bản xoay vòng.
+Remove unnecessary temporary copies, update expiration/owner, and verify the next read still succeeds. Do not store the new token in the rotation record.
 
-## 13. Chẩn đoán theo triệu chứng
+## 13. Diagnosing by Symptom
 
-| Triệu chứng | Điều cần kiểm tra trước |
+| Symptom | What to check first |
 |---|---|
-| Authentication required/401/403 | Credential có hiệu lực, scope, thời hạn và yêu cầu provider |
-| Token đã cập nhật template nhưng vẫn lỗi | Repository có credential riêng đang chặn kế thừa không |
-| Hai repository gần giống dùng credential khác nhau | Prefix cụ thể hơn hoặc dạng URL khác |
-| Repository không xuất hiện | Namespace, label, nguồn quản lý hoặc quyền người xem |
-| Certificate signed by unknown authority | Trust CA của repository |
-| SSH host key verification failed | known_hosts và xác minh host |
-| Permission denied publickey | URL SSH, key, quyền deploy key và định dạng |
-| Timeout/DNS/proxy error | Đường mạng từ Argo CD, không chỉ laptop |
-| Kết nối repo tốt nhưng Application render lỗi | Path, revision, chart/base/submodule hoặc tool |
-| Secret live đổi rồi bị trả lại | Có controller/Helm/GitOps khác đang ghi |
-| Project từ chối nguồn | AppProject/scoped repository/RBAC liên quan |
-| Workload ImagePullBackOff | Credential kéo image của node, không mặc định là Git credential |
+| Authentication required/401/403 | Credential validity, scope, expiration, and provider requirements |
+| Template token updated but still failing | Does the repository have its own credential blocking inheritance? |
+| Two lookalike repositories use different credentials | More specific prefix or different URL form |
+| Repository does not appear | Namespace, label, authoritative source, or viewer permissions |
+| Certificate signed by unknown authority | Repository CA trust |
+| SSH host key verification failed | known_hosts and host verification |
+| Permission denied publickey | SSH URL, key, deploy key permissions, and format |
+| Timeout/DNS/proxy error | Network path from Argo CD, not just a laptop |
+| Repo connection good but Application render fails | Path, revision, chart/base/submodule, or tool |
+| Live Secret changed then reverted | Another controller/Helm/GitOps is writing to it |
+| Project rejects source | Relevant AppProject/scoped repository/RBAC |
+| Workload ImagePullBackOff | Node's image pull credential, not automatically the Git credential |
 
-Thông báo provider có thể cố tình không phân biệt repository không tồn tại và repository không có quyền. Cần dùng quyền quản trị phù hợp để xác nhận, không thử credential hàng loạt.
+Provider messages may intentionally not distinguish between a nonexistent repository and a repository without permissions. Use appropriate admin access to confirm instead of trying credentials in bulk.
 
-### Trình tự điều tra ngắn
+### Short Investigation Sequence
 
-1. Ghi URL thật Application dùng.
-2. Xác định repository có cấu hình credential riêng không.
-3. Nếu không, liệt kê prefix phù hợp và mẫu cụ thể nhất.
-4. Kiểm tra nguồn cấp giá trị và thời hạn ở provider.
-5. Tách lỗi xác thực khỏi trust TLS/SSH.
-6. Kiểm tra mạng từ thành phần Argo CD liên quan.
-7. Làm mới kiểm tra kết nối.
-8. Xác nhận revision/path/dependency mà Application dùng.
+1. Record the real URL the Application uses.
+2. Determine whether the repository has its own credential configuration.
+3. If not, list matching prefixes and the most specific template.
+4. Check the value source and expiration at the provider.
+5. Separate authentication errors from TLS/SSH trust.
+6. Check networking from the relevant Argo CD component.
+7. Refresh the connection check.
+8. Confirm the revision/path/dependencies used by the Application.
 
-Không cần in token vào log để đi qua những bước này.
+There is no need to print tokens to logs to walk through these steps.
 
-## 14. Ranh giới với Secret của workload
+## 14. Boundary with Workload Secrets
 
-Repository Secret giúp Argo CD đọc nguồn triển khai. Nó khác:
+A repository Secret helps Argo CD read deployment sources. It is different from:
 
-- imagePullSecret để Kubernetes kéo image.
-- Secret database mà ứng dụng sử dụng.
-- Credential Argo CD API cho người dùng hoặc automation.
-- Credential quản lý cluster đích.
+- `imagePullSecret` for Kubernetes to pull images.
+- Database Secrets used by the application.
+- Argo CD API credentials for users or automation.
+- Credentials for managing target clusters.
 
-Một số môi trường cung cấp secret tại cluster đích để workload hoặc controller chuyên trách tiêu thụ. Tài liệu Argo CD phân biệt cách đó với chèn secret trong bước sinh manifest, vì chúng có phạm vi dữ liệu và rủi ro cache khác nhau. [Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/)
+Some environments supply secrets on the target cluster to be consumed by workloads or specialized controllers. Argo CD documentation distinguishes that from injecting secrets during manifest generation, as they carry different data scopes and caching risks. [Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/)
 
-Đừng chép Git token vào Pod ứng dụng chỉ vì cả hai đều dùng đối tượng Secret. Chỉ cấp credential cho thành phần cần đúng quyền đó.
+Do not copy a Git token into an application Pod merely because both use Secret objects. Grant credentials only to the component that needs that exact permission.
 
-## 15. Thực hành quản lý một nguồn riêng tư
+## 15. Practice: Managing a Private Source
 
-Dùng repository dev và credential đọc có thể thu hồi, theo quyền được giao.
+Use a dev repository and a revocable read credential within your assigned permissions.
 
-1. Ghi URL, loại nguồn, project và Application liên quan.
-2. Chọn credential riêng hoặc template và giải thích lý do.
-3. Chọn prefix đủ hẹp nếu dùng template.
-4. Chuẩn bị trust TLS/SSH.
-5. Cấp Secret qua cơ chế được quản lý.
-6. Kiểm tra label, namespace và việc cấu hình được nhận diện.
-7. Làm mới kết nối từ Argo CD.
-8. Xác minh đọc được revision/path cần thiết.
-9. Diễn tập xoay vòng bằng credential thử nghiệm.
-10. Thu hồi credential cũ và ghi bằng chứng không chứa bí mật.
+1. Record URL, source type, project, and related Applications.
+2. Choose an own credential or template and explain why.
+3. Choose a sufficiently narrow prefix if using a template.
+4. Prepare TLS/SSH trust.
+5. Provision the Secret through a managed mechanism.
+6. Verify labels, namespace, and that the configuration is recognized.
+7. Refresh the connection from Argo CD.
+8. Verify reading the required revision/path.
+9. Rehearse a rotation using a test credential.
+10. Revoke the old credential and record secret-free evidence.
 
-Mẫu bàn giao:
+Handover template:
 
 ~~~text
 Repository URL:
-Loại nguồn:
-Project nếu scoped:
-Application/môi trường liên quan:
+Source type:
+Project if scoped:
+Related Application/environment:
 
-Credential riêng hay template:
-Tên Secret đầu ra:
-URL prefix nếu có:
-Nguồn cấp bí mật:
-Chủ sở hữu:
-Scope tại provider:
-Hạn dùng và lịch xoay vòng:
+Own credential or template:
+Output Secret name:
+URL prefix if any:
+Secret provisioning source:
+Owner:
+Scope at provider:
+Expiration and rotation schedule:
 
-Trust TLS/SSH:
-Kết quả kiểm tra kết nối:
-Revision/path đã kiểm tra:
-Định danh credential đã thu hồi:
-Đường khôi phục:
+TLS/SSH trust:
+Connection check result:
+Checked revision/path:
+Revoked credential identifier:
+Recovery path:
 ~~~
 
-Bài thực hành hoàn tất khi nhóm giải thích được credential nào được chọn cho mỗi URL, ai quản lý giá trị và cách thay thế/thu hồi mà không để nguồn phân phối phụ thuộc vào một bí mật không rõ chủ sở hữu.
+The exercise is complete when the team can explain which credential is selected for each URL, who manages the value, and how to replace/revoke it without leaving delivery sources dependent on a secret with no clear owner.

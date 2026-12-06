@@ -1,30 +1,30 @@
-# Bảo vệ dữ liệu nhạy cảm trong payload, headers và bản ghi lỗi
+# Protecting Sensitive Data in Payloads, Headers, and Error Records
 
-Kafka lưu và phân phối record theo topic-partition. Một record không chỉ có value; nó còn có key, headers, timestamp và metadata được bổ sung trong quá trình retry, deserialize hoặc chuyển sang Dead Letter Topic (DLT). Dữ liệu nhạy cảm có thể xuất hiện ở bất kỳ vị trí nào: email trong JSON payload, access token trong header, số điện thoại trong Kafka key, hoặc thông tin cá nhân bị lộ trong exception message và stack trace.
+Kafka stores and distributes records by topic-partition. A record has more than just a value; it also carries a key, headers, timestamps, and metadata added during retries, deserialization, or routing to a Dead Letter Topic (DLT). Sensitive data can appear in any of those places: an email inside a JSON payload, an access token in a header, a phone number in a Kafka key, or personal information leaked inside exception messages and stack traces.
 
-Muốn bảo vệ dữ liệu trong Kafka, cần kiểm soát toàn bộ vòng đời của record: dữ liệu nào được phép phát đi, trường nào cần tokenization hoặc mã hóa, ai được đọc topic, header nào được giữ khi retry, DLT được lưu bao lâu và log nào được phép ghi payload. TLS, SASL và ACL bảo vệ kết nối và quyền truy cập; chúng không tự che một trường nhạy cảm khỏi mọi consumer đã có quyền đọc topic.
+Protecting data in Kafka requires governing the entire record lifecycle: which data may be emitted, which fields need tokenization or encryption, who may read topics, which headers survive retries, how long DLTs are retained, and which logs may record payloads. TLS, SASL, and ACLs protect connections and access rights; they do not hide an individual sensitive field from consumers already permitted to read the topic.
 
-Bài này xây dựng một luồng đơn hàng có email khách hàng nhạy cảm, hướng dẫn giảm dữ liệu, mã hóa trường bằng AES-GCM, bảo vệ Kafka headers, cấu hình TLS/SASL và ACL, xử lý ErrorHandlingDeserializer, làm sạch DLT headers, giới hạn log và vận hành retention. Ví dụ dùng Java/Spring Kafka; các nguyên tắc áp dụng tương tự cho Kafka Producer, Consumer, Connect và Streams.
+This lesson builds an order flow containing sensitive customer emails, walking through data minimization, field-level encryption with AES-GCM, protecting Kafka headers, configuring TLS/SASL and ACLs, handling `ErrorHandlingDeserializer`, sanitizing DLT headers, restricting logs, and managing retention. Examples use Java/Spring Kafka; the same principles apply across Kafka Producers, Consumers, Connect, and Streams.
 
-## 1. Xác định dữ liệu cần bảo vệ
+## 1. Identify Data Requiring Protection
 
-Trước khi chọn thuật toán hoặc cấu hình broker, hãy lập danh mục dữ liệu. Không phải mọi trường đều có cùng mức độ nhạy cảm hoặc cùng yêu cầu truy cập.
+Before selecting algorithms or broker settings, build a data inventory. Not every field shares the same sensitivity or access requirements.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý gợi ý |
+| Data category | Examples | Recommended handling |
 |---|---|---|
-| Định danh công khai | eventType, schemaVersion | Có thể để dạng rõ nếu không tiết lộ nội bộ |
-| Định danh nghiệp vụ | orderId, customerId | Dùng ID nội bộ hoặc token ổn định; tránh dùng email/số điện thoại làm key |
-| Dữ liệu cá nhân | Họ tên, email, số điện thoại, địa chỉ | Chỉ gửi nếu consumer thực sự cần; tokenization hoặc mã hóa trường |
-| Dữ liệu tài chính | Tài khoản, thông tin thanh toán, số thẻ | Không đưa dữ liệu thẻ nhạy cảm vào event nếu không cần; token từ payment provider hoặc mã hóa đầu cuối |
-| Bí mật xác thực | Password, API key, bearer token, cookie, private key | Không đưa vào payload, key, header, exception hoặc log |
-| Metadata vận hành | Trace ID, tenant ID, source topic, partition, offset | Dùng giá trị không chứa PII; giới hạn quyền đọc metadata |
-| Dữ liệu lỗi | Raw bytes, exception message, stack trace | Xem như dữ liệu có độ nhạy cao; giới hạn truy cập và retention |
+| Public identifiers | `eventType`, `schemaVersion` | Can stay plaintext if it reveals no internal secrets |
+| Business identifiers | `orderId`, `customerId` | Use internal IDs or stable tokens; avoid email/phone as keys |
+| Personal data | Full name, email, phone number, address | Emit only if consumers genuinely need it; tokenize or field-encrypt |
+| Financial data | Accounts, payment details, card numbers | Omit sensitive card data from events if unnecessary; use payment-provider tokens or end-to-end encryption |
+| Authentication secrets | Passwords, API keys, bearer tokens, cookies, private keys | Never put into payloads, keys, headers, exceptions, or logs |
+| Operational metadata | Trace ID, tenant ID, source topic, partition, offset | Use values free of PII; restrict metadata read permissions |
+| Error data | Raw bytes, exception messages, stack traces | Treat as high-sensitivity data; restrict access and retention |
 
-Một trường có thể không phải bí mật nhưng vẫn cho phép liên kết danh tính. Ví dụ orderId kết hợp timestamp và tenantId có thể nhận diện một khách hàng trong hệ thống nhỏ. Hãy đánh giá cả dữ liệu đơn lẻ và khả năng kết hợp nhiều trường.
+A field that is not secret on its own may still enable identity correlation. For instance, `orderId` combined with timestamp and `tenantId` can pinpoint a customer in smaller systems. Evaluate both individual fields and combinations of fields.
 
-## 2. Threat model: dữ liệu đi qua những đâu?
+## 2. Threat Model: Where Does Data Flow?
 
-Record có thể được sao chép ở nhiều lớp:
+Records can be copied across multiple layers:
 
 ~~~mermaid
 flowchart TD
@@ -39,23 +39,23 @@ flowchart TD
     G --> H
 ~~~
 
-Hãy kiểm tra ít nhất các điểm sau:
+Inspect at least these points:
 
-- Producer log payload trước khi gửi.
-- Kafka key có chứa email, phone hoặc mã định danh trực tiếp.
-- Header có Authorization, cookie, token hoặc dữ liệu cá nhân.
-- Broker log, request log, JMX và audit log.
-- Consumer log toàn bộ ConsumerRecord hoặc exception.
-- Retry topic và DLT sao chép payload/header gốc.
-- Connector, mirror, stream processor, backup và data lake tạo thêm bản sao.
+- Producers logging payloads before sending.
+- Kafka keys containing emails, phone numbers, or direct identifiers.
+- Headers carrying `Authorization`, cookies, tokens, or personal data.
+- Broker logs, request logs, JMX, and audit logs.
+- Consumers logging full `ConsumerRecord` instances or exceptions.
+- Retry topics and DLTs copying original payloads/headers.
+- Connectors, mirrors, stream processors, backups, and data lakes creating extra copies.
 
-Mã hóa TLS chỉ bảo vệ đường truyền giữa client và broker. Broker vẫn nhận được plaintext sau khi giải mã TLS. Kafka không tự mã hóa log segment, index và snapshot trên đĩa; dữ liệu ở disk cần filesystem/block encryption hoặc message-level encryption. Nếu broker operator cũng nằm ngoài trust boundary, cần mã hóa payload ở producer trước khi gửi và giải mã trong consumer được cấp quyền. [Apache Kafka Security Model](https://kafka.apache.org/44/security/security-model/)
+TLS encryption only protects transit between clients and brokers. Brokers still receive plaintext after TLS termination. Kafka does not automatically encrypt log segments, indexes, and snapshots on disk; disk data requires filesystem/block encryption or message-level encryption. If broker operators are also outside your trust boundary, encrypt payloads in the producer before sending and decrypt only in authorized consumers. [Apache Kafka Security Model](https://kafka.apache.org/44/security/security-model/)
 
-## 3. Data minimization: không phát dữ liệu không cần thiết
+## 3. Data Minimization: Do Not Emit Unnecessary Data
 
-Cách bảo vệ hiệu quả nhất thường là không đưa dữ liệu nhạy cảm vào event. Event nên chứa dữ liệu đủ để consumer thực hiện nhiệm vụ, không nên là bản sao đầy đủ của database row.
+Often the strongest protection is keeping sensitive data out of events altogether. Events should contain only what consumers need to do their job, not full copies of database rows.
 
-Ví dụ không nên phát:
+Example of what NOT to emit:
 
 ~~~json
 {
@@ -76,7 +76,7 @@ Ví dụ không nên phát:
 }
 ~~~
 
-Event tối giản hơn:
+More minimal event:
 
 ~~~json
 {
@@ -91,51 +91,51 @@ Event tối giản hơn:
 }
 ~~~
 
-Consumer cần hiển thị email có thể gọi customer service bằng customerRef sau khi được xác thực và phân quyền. Consumer chỉ cần tổng hợp doanh thu không cần nhận email, phone hay địa chỉ.
+A consumer that needs to display an email can call the customer service using `customerRef` after authentication and authorization. A consumer that only aggregates revenue never needs email, phone, or address.
 
-Nguyên tắc thiết kế:
+Design principles:
 
-1. Mỗi event chỉ chứa trường mà downstream cần để hoàn thành nhiệm vụ.
-2. Không đưa password, API key, bearer token, cookie hoặc private key vào event.
-3. Dùng ID ngẫu nhiên hoặc token thay cho email/số điện thoại làm Kafka key.
-4. Tách event nghiệp vụ khỏi dữ liệu hồ sơ khách hàng.
-5. Đặt schema owner và data owner cho từng trường nhạy cảm.
-6. Có quy trình thay đổi schema khi một trường được phân loại nhạy cảm hơn.
+1. Each event carries only fields downstream needs to complete its task.
+2. Never put passwords, API keys, bearer tokens, cookies, or private keys into events.
+3. Use random IDs or tokens instead of emails/phone numbers as Kafka keys.
+4. Separate business events from customer profile data.
+5. Assign a schema owner and data owner to each sensitive field.
+6. Maintain a schema change process when a field is reclassified to higher sensitivity.
 
-## 4. Tokenization, hashing và encryption
+## 4. Tokenization, Hashing, and Encryption
 
-Ba kỹ thuật này giải quyết các bài toán khác nhau:
+These techniques solve different problems:
 
-| Kỹ thuật | Kết quả | Có thể khôi phục? | Lưu ý |
+| Technique | Result | Recoverable? | Notes |
 |---|---|---|---|
-| Tokenization | Thay giá trị bằng token ngẫu nhiên có mapping ở hệ thống riêng | Có, qua token vault/service được bảo vệ | Phù hợp khi cần liên kết nhưng không muốn phát PII |
-| Hash | Tạo digest một chiều | Không trực tiếp | Email/phone có không gian giá trị nhỏ; hash không khóa có thể bị dò từ điển |
-| HMAC | Tạo digest có khóa bí mật | Không trực tiếp | Dùng để so khớp ổn định mà không công khai dữ liệu gốc; phải bảo vệ và xoay HMAC key |
-| Encryption | Biến plaintext thành ciphertext bằng khóa | Có, khi có khóa phù hợp | Cần quản lý key, nonce, quyền giải mã và rotation |
+| Tokenization | Replaces value with a random token mapped in a separate system | Yes, via a protected token vault/service | Suited when linking is needed without emitting PII |
+| Hash | Produces a one-way digest | Not directly | Emails/phones have small value spaces; unkeyed hashes are vulnerable to dictionary lookup |
+| HMAC | Produces a keyed digest with a secret key | Not directly | Used for stable matching without exposing raw data; must protect and rotate the HMAC key |
+| Encryption | Transforms plaintext into ciphertext with a key | Yes, given the right key | Requires key management, nonces, decryption access control, and rotation |
 
-Không dùng SHA-256 thuần để “ẩn” email hoặc số điện thoại. Kẻ tấn công có thể tạo danh sách email/phone phổ biến, hash rồi đối chiếu. Nếu cần giá trị so khớp ổn định, dùng HMAC với key nằm ngoài Kafka và giới hạn service được phép tính HMAC.
+Never use plain SHA-256 to "hide" emails or phone numbers. Attackers can hash lists of common emails/phones and match them. When deterministic matching is required, use HMAC with a key stored outside Kafka and limit which services may compute the HMAC.
 
-Tokenization không phải encryption. Token vault cần ACL, audit, rate limit và chính sách mapping riêng. Nếu nhiều consumer chỉ cần cùng một customer reference, hãy cấp token ổn định theo phạm vi tenant hoặc use case để giảm khả năng liên kết chéo.
+Tokenization is not encryption. A token vault requires its own ACLs, audits, rate limits, and mapping policies. If multiple consumers only need a consistent customer reference, issue tokens scoped per tenant or use case to reduce cross-domain linkability.
 
-## 5. Mã hóa trường nhạy cảm trong payload
+## 5. Encrypting Sensitive Fields in Payloads
 
-Kafka không cung cấp mã hóa từng field ở tầng broker. Ứng dụng có thể mã hóa trường nhạy cảm trước khi gọi producer send. Các trường cần filter, routing hoặc aggregate có thể giữ dạng rõ nếu đã được phân loại an toàn; trường PII được lưu dưới dạng ciphertext.
+Kafka does not provide field-level encryption at the broker tier. Applications can encrypt sensitive fields before calling `producer.send()`. Fields needed for filtering, routing, or aggregation can stay plaintext if classified safe; PII fields are stored as ciphertext.
 
-Một envelope mã hóa thường chứa:
+An encryption envelope typically contains:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| algorithm | Phiên bản thuật toán, ví dụ AES-256-GCM |
-| keyId | ID tham chiếu tới key trong KMS |
-| nonce | Nonce ngẫu nhiên duy nhất cho lần mã hóa |
-| ciphertext | Dữ liệu đã mã hóa, gồm authentication tag |
-| encryptionVersion | Phiên bản format để hỗ trợ rotation/migration |
+| `algorithm` | Algorithm version, e.g., `AES-256-GCM` |
+| `keyId` | Reference ID to the key in KMS |
+| `nonce` | Unique random nonce for this encryption operation |
+| `ciphertext` | Encrypted data, including authentication tag |
+| `encryptionVersion` | Format version to support rotation/migration |
 
-Không đặt raw encryption key hoặc data-encryption key (DEK) vào Kafka record. Chỉ lưu keyId và wrapped DEK nếu dùng envelope encryption; KMS/key vault giữ key-encryption key và kiểm soát quyền unwrap.
+Never store raw encryption keys or data-encryption keys (DEKs) inside Kafka records. Store only `keyId` and, if using envelope encryption, the wrapped DEK; the KMS/key vault holds the key-encryption key and controls unwrap permissions.
 
-### 5.1. AES-GCM trong Java
+### 5.1. AES-GCM in Java
 
-Ví dụ sau dùng SecretKey được cấp từ KMS hoặc secret manager. Không tự sinh key cố định trong source code và không ghi key ra log.
+The example below uses a `SecretKey` supplied by a KMS or secret manager. Never hardcode static keys in source code or log keys.
 
 ~~~java
 package com.example.orders.crypto;
@@ -212,11 +212,11 @@ public final class FieldEncryptor {
 }
 ~~~
 
-AES-GCM cung cấp confidentiality và integrity. Nếu nonce, ciphertext hoặc AAD bị sửa, decrypt sẽ thất bại khi xác thực tag. Với mỗi key, nonce phải không bị tái sử dụng; dùng SecureRandom và thiết kế key rotation phù hợp với volume. AAD ràng buộc ciphertext với eventId/fieldName nhưng không được xem là bí mật.
+AES-GCM provides confidentiality and integrity. If the nonce, ciphertext, or AAD is modified, decryption fails tag verification. Under any given key, nonces must never be reused; use `SecureRandom` and plan key rotation aligned with volume. AAD binds the ciphertext to `eventId`/`fieldName` without itself being secret.
 
-Trong ví dụ, tên thuật toán AES-256-GCM giả định dataKey có độ dài 256 bit. Kiểm tra key size khi nhận key từ KMS; không tự cắt hoặc pad key để ép đủ độ dài. Với AES-GCM, nonce 96 bit là lựa chọn khuyến nghị phổ biến và không được tái sử dụng với cùng key. Ở hệ thống có volume rất lớn, cần thiết kế nonce/key rotation theo giới hạn số lần mã hóa của GCM.
+In the example, algorithm label `AES-256-GCM` assumes `dataKey` is 256 bits long. Validate key length when receiving keys from KMS; never truncate or pad keys to force length. With AES-GCM, a 96-bit nonce is the standard recommendation and must never repeat under the same key. At very high volumes, plan nonce/key rotation within GCM invocation limits.
 
-Ví dụ record:
+Example record:
 
 ~~~java
 public record OrderPlacedEvent(
@@ -230,49 +230,49 @@ public record OrderPlacedEvent(
 }
 ~~~
 
-Consumer xử lý tổng hợp có thể đọc orderId, amount và currency mà không cần giải mã customerEmail. Chỉ service được phép gửi thông báo mới nhận quyền lấy DEK từ KMS và giải mã trường email.
+An aggregation consumer can read `orderId`, `amount`, and `currency` without decrypting `customerEmail`. Only the notification service receives KMS permission to retrieve the DEK and decrypt the email field.
 
-### 5.2. Envelope encryption và quản lý khóa
+### 5.2. Envelope Encryption and Key Management
 
-Trong production, thường không dùng một master key trực tiếp cho mọi record. Một mô hình phổ biến:
+In production, a single master key is generally not used directly across every record. A common pattern:
 
-1. KMS tạo hoặc cấp DEK cho tenant/dataset/rotation window.
-2. Producer dùng DEK mã hóa field bằng AES-GCM.
-3. KMS wrap DEK bằng key-encryption key (KEK).
-4. Record lưu keyId, wrapped DEK, nonce và ciphertext.
-5. Consumer được cấp quyền gọi KMS unwrap DEK theo policy.
-6. DEK được cache trong memory trong thời gian ngắn nếu policy cho phép; không ghi ra log hoặc disk tùy tiện.
-7. Khi rotation, phát hành keyId mới và duy trì khả năng giải mã record cũ trong retention window.
+1. KMS generates or issues a DEK per tenant/dataset/rotation window.
+2. The producer uses the DEK to encrypt fields with AES-GCM.
+3. KMS wraps the DEK with a key-encryption key (KEK).
+4. The record stores `keyId`, the wrapped DEK, nonce, and ciphertext.
+5. Authorized consumers call KMS to unwrap the DEK per policy.
+6. DEKs may be cached briefly in memory if policy allows; never write them casually to logs or disk.
+7. Upon rotation, issue a new `keyId` while keeping decryption capability for older records across the retention window.
 
-Phải xác định rõ ai có quyền encrypt, decrypt, rotate, disable và destroy key. Nếu hủy key quá sớm, dữ liệu còn trong Kafka, retry topic, DLT hoặc backup có thể không giải mã được nữa. Nếu giữ key vô thời hạn, dữ liệu đã hết retention vẫn có thể phục hồi từ bản sao cũ.
+Define clearly who can encrypt, decrypt, rotate, disable, and destroy keys. Destroying a key too early renders records still sitting in Kafka, retry topics, DLTs, or backups undecryptable. Retaining a key indefinitely lets data past retention remain recoverable from old copies.
 
-## 6. Encryption at rest và encryption in transit
+## 6. Encryption at Rest vs. Encryption in Transit
 
-Hai lớp này có mục tiêu khác nhau:
+These two layers serve different goals:
 
-| Lớp | Bảo vệ điều gì? | Không bảo vệ điều gì? |
+| Layer | What does it protect? | What does it NOT protect? |
 |---|---|---|
-| TLS | Dữ liệu trên kết nối client-broker và broker-broker | Broker đã giải mã, disk, backup, consumer được cấp quyền |
-| Filesystem/block encryption | Disk, volume hoặc thiết bị lưu trữ bị lấy cắp | Người có quyền đăng nhập broker và đọc file |
-| Message-level encryption | Payload/field được mã hóa trước khi gửi Kafka | Metadata/header không được mã hóa, trừ khi ứng dụng mã hóa chúng |
-| ACL | Ai được đọc/ghi topic, group và resource | Không giới hạn theo từng field bên trong một record |
+| TLS | Data on client-broker and broker-broker connections | Plaintext already decoded on brokers, disks, backups, authorized consumers |
+| Filesystem/block encryption | Stolen disks, volumes, or storage media | Users authorized to log into the broker and read files |
+| Message-level encryption | Payloads/fields encrypted before sending to Kafka | Unencrypted metadata/headers unless encrypted by the app |
+| ACLs | Who can read/write topics, groups, and resources | Does not restrict individual fields inside a record |
 
-Apache Kafka không mã hóa log segment, index hoặc snapshot trên đĩa. Nếu yêu cầu bảo vệ disk, bật encryption ở filesystem/block device và cả backup/volume snapshot. Nếu cần ngăn broker operator đọc plaintext, producer phải mã hóa message trước khi send; điều này cũng làm Kafka Streams/Connect không thể xử lý trực tiếp field ciphertext nếu không có quyền giải mã. [Kafka Security Model – Encryption at Rest](https://kafka.apache.org/44/security/security-model/)
+Apache Kafka does not encrypt log segments, indexes, or snapshots on disk. When disk protection is required, enable encryption at the filesystem/block device layer as well as for backups/volume snapshots. If broker operators must be prevented from reading plaintext, producers must encrypt messages before sending; this also prevents Kafka Streams/Connect from inspecting ciphertext fields without decryption access. [Kafka Security Model – Encryption at Rest](https://kafka.apache.org/44/security/security-model/)
 
-## 7. TLS, SASL và xác thực client
+## 7. TLS, SASL, and Client Authentication
 
-Kafka listener có bốn protocol phổ biến:
+Kafka listeners commonly use four protocols:
 
 | Protocol | Authentication | Encryption |
 |---|---|---|
-| PLAINTEXT | Không | Không |
-| SSL | Có thể dùng mutual TLS | TLS |
-| SASL_PLAINTEXT | SASL | Không |
-| SASL_SSL | SASL, có thể kết hợp mTLS | TLS |
+| `PLAINTEXT` | No | No |
+| `SSL` | Can use mutual TLS | TLS |
+| `SASL_PLAINTEXT` | SASL | No |
+| `SASL_SSL` | SASL, optionally combined with mTLS | TLS |
 
-Production nên dùng TLS cho mọi kết nối không nằm trong một trust boundary cô lập. Có thể dùng SASL/SCRAM hoặc OAuth/OIDC theo hệ thống identity; mTLS hữu ích cho broker-to-broker và controller-to-broker. Không dùng SASL/PLAIN trên SASL_PLAINTEXT vì username/password không được mã hóa trên đường truyền.
+Production should use TLS for all connections outside an isolated trust boundary. You can use SASL/SCRAM or OAuth/OIDC per your identity infrastructure; mTLS is useful for broker-to-broker and controller-to-broker traffic. Never use `SASL/PLAIN` over `SASL_PLAINTEXT`, as usernames/passwords travel unencrypted.
 
-Ví dụ client properties với SASL_SSL và SCRAM:
+Example client properties with `SASL_SSL` and SCRAM:
 
 ~~~properties
 bootstrap.servers=kafka-1.example.internal:9093,kafka-2.example.internal:9093
@@ -284,26 +284,26 @@ ssl.truststore.password=INJECT_FROM_SECRET_PROVIDER
 ssl.endpoint.identification.algorithm=https
 ~~~
 
-Đây là mẫu cấu hình, không phải thông tin đăng nhập dùng thật. Inject secret bằng secret manager, ConfigProvider hoặc cơ chế secret injection của nền tảng. Không commit password vào Git, Docker image, Helm values công khai, log hoặc exception.
+This is a configuration template, not real credentials. Inject secrets via a secret manager, `ConfigProvider`, or platform secret injection. Never commit passwords into Git, Docker images, public Helm values, logs, or exceptions.
 
-TLS cần được cấu hình riêng cho từng listener. Kết nối controller và inter-broker nên nằm trên listener nội bộ; không expose controller listener cho client. advertised.listeners cũng là một phần của network boundary vì client sẽ kết nối tới địa chỉ broker được quảng bá sau metadata fetch.
+TLS must be configured individually per listener. Controller and inter-broker connections belong on internal listeners; never expose the controller listener to clients. `advertised.listeners` is also part of the network boundary because clients connect to broker addresses advertised after metadata fetch.
 
-## 8. Authorization bằng ACL và nguyên tắc least privilege
+## 8. Authorization with ACLs and Least Privilege
 
-Authentication xác định principal; authorization quyết định principal đó được làm gì. KRaft có StandardAuthorizer. ACL có thể áp dụng cho Topic, Group, Cluster, TransactionalId và resource khác.
+Authentication establishes the principal; authorization determines what that principal may do. KRaft provides `StandardAuthorizer`. ACLs apply to `Topic`, `Group`, `Cluster`, `TransactionalId`, and other resources.
 
-Ví dụ phân quyền:
+Example permissions:
 
-| Principal | Resource | Quyền tối thiểu theo use case |
+| Principal | Resource | Minimal permissions by use case |
 |---|---|---|
-| orders-producer | orders.events | WRITE, DESCRIBE |
-| orders-consumer | orders.events | READ, DESCRIBE |
-| orders-consumer | group orders-service | READ |
-| orders-recovery | orders.events-dlt | READ |
-| orders-recoverer | orders.events-dlt | WRITE, DESCRIBE |
-| kafka-admin | Cluster và resource quản trị | Chỉ cấp cho operator được ủy quyền |
+| `orders-producer` | `orders.events` | `WRITE`, `DESCRIBE` |
+| `orders-consumer` | `orders.events` | `READ`, `DESCRIBE` |
+| `orders-consumer` | group `orders-service` | `READ` |
+| `orders-recovery` | `orders.events-dlt` | `READ` |
+| `orders-recoverer` | `orders.events-dlt` | `WRITE`, `DESCRIBE` |
+| `kafka-admin` | Cluster and admin resources | Granted only to authorized operators |
 
-Ví dụ tạo ACL cho producer:
+Example creating producer ACLs:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server kafka-1.example.internal:9093 \
@@ -313,7 +313,7 @@ kafka-acls.sh --bootstrap-server kafka-1.example.internal:9093 \
   --topic orders.events
 ~~~
 
-Ví dụ tạo ACL cho consumer:
+Example creating consumer ACLs:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server kafka-1.example.internal:9093 \
@@ -328,23 +328,23 @@ kafka-acls.sh --bootstrap-server kafka-1.example.internal:9093 \
   --operation Read --group orders-service
 ~~~
 
-ACL kiểm soát quyền ở cấp topic/group. Một consumer có READ trên orders.events thường có thể đọc toàn bộ payload và headers của record trong topic đó. Nếu một nhóm consumer chỉ được phép xem amount nhưng không được xem email, hãy mã hóa email ở producer hoặc tách dữ liệu sang topic/service riêng; ACL không phải field-level security.
+ACLs control access at the topic/group level. A consumer with `READ` on `orders.events` can generally read the entire payload and headers of records in that topic. If one consumer group should see `amount` but not `email`, encrypt `email` at the producer or separate data into distinct topics/services; ACLs are not field-level security.
 
-Không dùng super.users cho service account thông thường. Tránh cấp wildcard READ trên toàn cluster và tránh bật allow.everyone.if.no.acl.found=true như trạng thái vận hành lâu dài. Authentication mà không có authorizer không tạo ra ranh giới quyền đọc dữ liệu giữa các principal. [Apache Kafka Security Model – Authorization](https://kafka.apache.org/44/security/security-model/)
+Do not place ordinary service accounts in `super.users`. Avoid granting cluster-wide wildcard `READ` and avoid leaving `allow.everyone.if.no.acl.found=true` as a permanent operational state. Authentication without an authorizer establishes no data-access boundary between principals. [Apache Kafka Security Model – Authorization](https://kafka.apache.org/44/security/security-model/)
 
-## 9. Bảo vệ Kafka headers
+## 9. Protecting Kafka Headers
 
-Headers thường bị xem là metadata vô hại, nhưng chúng có thể chứa:
+Headers are often treated as harmless metadata, yet they can carry:
 
-- Authorization bearer token, API key hoặc session cookie.
-- Email, số điện thoại, tên khách hàng.
-- Tenant ID có thể liên kết với một khách hàng cụ thể.
-- SQL query, URL có query parameter, exception detail.
-- Class name hoặc package nội bộ được serializer tự động thêm.
+- `Authorization` bearer tokens, API keys, or session cookies.
+- Emails, phone numbers, customer names.
+- Tenant IDs linkable to specific customers.
+- SQL queries, URLs with query parameters, exception details.
+- Internal class or package names added automatically by serializers.
 
-Không dùng header để vận chuyển secret. Header vẫn là một phần của Kafka record và có thể được đọc bởi consumer có quyền READ. TLS không che header khỏi broker hoặc consumer được cấp quyền.
+Never use headers to transport secrets. Headers remain part of the Kafka record and are readable by any consumer with `READ` access. TLS does not hide headers from brokers or authorized consumers.
 
-Ví dụ header không nên phát:
+Example of headers you should NOT emit:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -364,7 +364,7 @@ void addUnsafeHeaders(
 }
 ~~~
 
-Thay bằng metadata tối thiểu:
+Replace with minimal metadata:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -382,19 +382,19 @@ void addSafeHeaders(
 }
 ~~~
 
-Correlation ID và trace ID nên là giá trị ngẫu nhiên, không nhúng email/phone hoặc thông tin nhận diện. Nếu tenant ID nhạy cảm, dùng tenant token hoặc mã hóa header theo quy ước có thể quản lý.
+Correlation IDs and trace IDs should be random values, never embedding emails/phones or identifying data. If a tenant ID is sensitive, use a tenant token or encrypt the header under a governed convention.
 
-Spring Kafka JsonSerializer có thể thêm type information vào headers theo mặc định. Nếu class/package name tiết lộ cấu trúc nội bộ, tắt type headers và dùng schema/version mapping ổn định:
+Spring Kafka `JsonSerializer` can add type information into headers by default. If class/package names expose internal structure, disable type headers and use stable schema/version mappings:
 
 ~~~properties
 spring.kafka.producer.properties.spring.json.add.type.headers=false
 ~~~
 
-Không dựa vào việc deserializer xóa type header ở consumer để coi dữ liệu đó đã được bảo vệ; header vẫn được lưu trong Kafka và có thể được consumer khác đọc.
+Do not rely on consumers stripping type headers during deserialization to consider that data protected; the header is already persisted in Kafka and readable by other consumers.
 
-## 10. Không để payload xuất hiện trong application logs
+## 10. Keep Payloads Out of Application Logs
 
-Các pattern dễ làm lộ dữ liệu:
+Patterns that easily leak data:
 
 ~~~java
 log.info("Received record: {}", record);
@@ -402,7 +402,7 @@ log.error("Failed to process payload={}", event, exception);
 log.debug("Headers: {}", record.headers());
 ~~~
 
-Không log toàn bộ record, payload hoặc headers ở production. Thay bằng metadata đã được duyệt:
+Never log entire records, payloads, or headers in production. Substitute approved metadata:
 
 ~~~java
 log.info(
@@ -413,7 +413,7 @@ log.info(
         record.offset());
 ~~~
 
-Khi log lỗi, ghi failure code và exception class; chỉ ghi message sau khi đã kiểm tra không chứa dữ liệu đầu vào hoặc secret:
+When logging failures, record a failure code and exception class; include messages only after ensuring they contain no input data or secrets:
 
 ~~~java
 log.warn(
@@ -423,15 +423,15 @@ log.warn(
         exception.getClass().getSimpleName());
 ~~~
 
-Không ghi stack trace đầy đủ vào một hệ thống log có quyền truy cập rộng nếu exception có thể chứa payload, SQL, URL, token hoặc thông tin cá nhân. Nếu cần forensic detail, ghi vào kho log hạn chế quyền, có retention ngắn và audit truy cập.
+Do not write full stack traces into broadly accessible logging systems if exceptions can contain payloads, SQL, URLs, tokens, or personal data. When forensic detail is needed, send it to a restricted-access log store with short retention and access auditing.
 
-## 11. ErrorHandlingDeserializer và dữ liệu lỗi
+## 11. `ErrorHandlingDeserializer` and Error Data
 
-Deserialization xảy ra trước khi listener nhận record. Nếu deserializer ném exception, listener không có object để xử lý. Spring Kafka cung cấp ErrorHandlingDeserializer để bắt lỗi deserialize và đưa thông tin lỗi cùng raw bytes vào header của record lỗi.
+Deserialization happens before the listener receives the record. If the deserializer throws an exception, the listener has no object to handle. Spring Kafka provides `ErrorHandlingDeserializer` to catch deserialization errors and place error details along with raw bytes into headers of the failed record.
 
-Điều này giúp error handler xử lý record malformed, nhưng raw bytes có thể chứa toàn bộ payload nhạy cảm ban đầu. Không log các header này và không gửi chúng sang DLT có quyền truy cập rộng.
+This lets error handlers process malformed records, but those raw bytes can contain the entire original sensitive payload. Never log those headers and never forward them to a broadly accessible DLT.
 
-Ví dụ cấu hình Spring Boot:
+Example Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -450,34 +450,34 @@ spring:
         spring.json.add.type.headers: false
 ~~~
 
-Trusted packages nên giới hạn đúng package cần thiết; không dùng wildcard chỉ để né lỗi deserialize. ErrorHandlingDeserializer có thể lưu raw bytes trong DeserializationException header. Khi DeadLetterPublishingRecoverer làm việc với ErrorHandlingDeserializer, framework có thể khôi phục raw key/value ban đầu để publish DLT. Vì vậy, DLT vẫn có thể chứa payload lỗi nguyên bản dù listener chưa từng deserialize thành object. [Spring Kafka – Serialization and Deserialization](https://docs.spring.io/spring-kafka/docs/3.3.x/reference/kafka/serdes.html)
+`trusted.packages` should be restricted to exact required packages; never use wildcards just to avoid deserialization errors. `ErrorHandlingDeserializer` can store raw bytes inside `DeserializationException` headers. When `DeadLetterPublishingRecoverer` works with `ErrorHandlingDeserializer`, the framework can restore the original raw key/value to publish to the DLT. Therefore, the DLT can still hold the original malformed payload even though the listener never deserialized it into an object. [Spring Kafka – Serialization and Deserialization](https://docs.spring.io/spring-kafka/docs/3.3.x/reference/kafka/serdes.html)
 
-DLT producer phải serialize được cả object đã deserialize và raw byte[] của record lỗi deserialize. Có thể dùng DelegatingByTypeSerializer hoặc nhiều KafkaTemplate cho từng kiểu dữ liệu. Nếu template chỉ có JsonSerializer cho OrderEvent, đừng giả định nó tự xử lý đúng raw byte[] từ ErrorHandlingDeserializer.
+The DLT producer must be able to serialize both deserialized objects and raw `byte[]` from deserialization errors. You can use `DelegatingByTypeSerializer` or separate `KafkaTemplate` beans per type. If a template only has `JsonSerializer` for `OrderEvent`, do not assume it handles raw `byte[]` from `ErrorHandlingDeserializer` cleanly.
 
-## 12. DLT có thể nhạy cảm hơn topic gốc
+## 12. DLTs Can Be More Sensitive Than Source Topics
 
-DeadLetterPublishingRecoverer mặc định gửi record tới topic có hậu tố -dlt và cùng partition với record gốc. DLT vì thế cần ít nhất số partition bằng topic gốc khi dùng resolver mặc định.
+`DeadLetterPublishingRecoverer` defaults to sending records to a topic suffixed with `-dlt` on the same partition as the original record. Consequently, the DLT needs at least as many partitions as the source topic when using the default resolver.
 
-Spring Kafka giữ các headers gốc và bổ sung thông tin như:
+Spring Kafka preserves original headers and adds diagnostic headers such as:
 
-| DLT header | Rủi ro dữ liệu |
+| DLT header | Data risk |
 |---|---|
-| DLT_EXCEPTION_FQCN | Tiết lộ class/package nội bộ |
-| DLT_EXCEPTION_CAUSE_FQCN | Tiết lộ cấu trúc lỗi nội bộ |
-| DLT_EXCEPTION_MESSAGE | Có thể chứa dữ liệu đầu vào, SQL, URL hoặc secret |
-| DLT_EXCEPTION_STACKTRACE | Có thể chứa payload, query, token và đường dẫn nội bộ |
-| DLT_ORIGINAL_TOPIC | Tiết lộ tên luồng nghiệp vụ |
-| DLT_ORIGINAL_PARTITION/OFFSET | Metadata để truy vết record |
-| DLT_ORIGINAL_TIMESTAMP | Thời điểm phát sinh |
-| DLT_ORIGINAL_CONSUMER_GROUP | Tiết lộ tên ứng dụng/consumer group |
+| `DLT_EXCEPTION_FQCN` | Exposes internal class/package names |
+| `DLT_EXCEPTION_CAUSE_FQCN` | Exposes internal error hierarchy |
+| `DLT_EXCEPTION_MESSAGE` | May contain input data, SQL, URLs, or secrets |
+| `DLT_EXCEPTION_STACKTRACE` | May contain payloads, queries, tokens, and internal paths |
+| `DLT_ORIGINAL_TOPIC` | Exposes business stream names |
+| `DLT_ORIGINAL_PARTITION`/`OFFSET` | Metadata for tracing records |
+| `DLT_ORIGINAL_TIMESTAMP` | Origination timestamp |
+| `DLT_ORIGINAL_CONSUMER_GROUP` | Exposes application/consumer group names |
 
-Nếu record đã có Authorization hoặc customer-email header, DLT mặc định có thể giữ lại các header đó. Retry và replay nhiều lần còn có thể làm header history tăng kích thước; stack trace lặp có thể khiến record vượt giới hạn kích thước. DLT không phải vùng lưu trữ ít nhạy cảm hơn; nó thường là nơi chứa payload lỗi và chi tiết kỹ thuật nhất. [Spring Kafka – Handling Exceptions](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html)
+If the record originally carried `Authorization` or `customer-email` headers, the default DLT preserves them. Multiple retries and replays can also grow header history; repeated stack traces can push records over size limits. A DLT is not a less sensitive storage tier; it often holds the most sensitive payloads and technical details. [Spring Kafka – Handling Exceptions](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html)
 
-## 13. Làm sạch DLT headers bằng allowlist
+## 13. Sanitizing DLT Headers with an Allowlist
 
-Nếu chỉ thêm một header function, Spring Kafka chỉ thêm header; nó không loại bỏ header gốc. Khi cần xóa hoặc thay đổi header đã được copy, subclass DeadLetterPublishingRecoverer và override createProducerRecord().
+Adding a header function in Spring Kafka only appends headers; it does not remove original headers. When you need to strip or modify copied headers, subclass `DeadLetterPublishingRecoverer` and override `createProducerRecord()`.
 
-Ví dụ dưới đây chỉ giữ event ID, trace context, content type và metadata nguồn cần cho điều tra. Header exception message/stack trace và header gốc không nằm trong allowlist sẽ bị loại:
+The example below keeps only the event ID, trace context, content type, and source metadata needed for investigation. Exception message/stack trace headers and non-allowlisted original headers are removed:
 
 ~~~java
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -529,7 +529,7 @@ public final class SanitizingDeadLetterRecoverer
 }
 ~~~
 
-Đăng ký recoverer với container error handler:
+Register the recoverer with the container error handler:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -557,60 +557,60 @@ public class KafkaErrorHandlingConfiguration {
 }
 ~~~
 
-Khi dùng Spring Boot, khai báo CommonErrorHandler/DefaultErrorHandler bean để Boot gắn vào listener container factory được auto-configure; nếu tự tạo factory, gọi setCommonErrorHandler() trên factory đó. DLT template cần serializer tương thích với cả payload thông thường và raw byte[] nếu ứng dụng xử lý deserialization failure.
+In Spring Boot, declaring a `CommonErrorHandler`/`DefaultErrorHandler` bean lets Boot attach it to the auto-configured listener container factory; if you define your own factory, call `setCommonErrorHandler()` on it. The DLT template needs serializers compatible with both regular payloads and raw `byte[]` if handling deserialization failures.
 
-Allowlist phải được điều chỉnh theo nhu cầu điều tra thực tế. Đừng thêm header chỉ vì nó tiện; mỗi header cần có owner, mục đích và mức độ nhạy cảm. Ví dụ này chỉ lọc headers, không mã hóa hay che payload/key. Nếu raw value trong DLT chứa PII, cần bảo vệ payload ở producer hoặc đưa DLT vào vùng cách ly có ACL, mã hóa disk, retention ngắn và quy trình truy cập riêng.
+Tailor the allowlist to real investigative needs. Never add a header merely for convenience; each header needs an owner, purpose, and sensitivity classification. This example only filters headers; it does not encrypt or mask payloads/keys. If raw DLT values contain PII, protect payloads at the producer or isolate the DLT with ACLs, disk encryption, short retention, and dedicated access procedures.
 
-Nếu cần giữ thông tin lỗi, tạo failureCode có danh sách giá trị cố định như INVALID_SCHEMA, CUSTOMER_LOOKUP_TIMEOUT hoặc PAYMENT_DECLINED. Tránh lưu exception.getMessage() trực tiếp; exception message có thể bao gồm input người dùng.
+If failure details are needed, create a fixed set of `failureCode` values such as `INVALID_SCHEMA`, `CUSTOMER_LOOKUP_TIMEOUT`, or `PAYMENT_DECLINED`. Avoid storing `exception.getMessage()` directly; exception messages can include user input.
 
-## 14. Retry topics cũng cần chính sách dữ liệu
+## 14. Retry Topics Also Require Data Policies
 
-Retry topic giữ record để thử lại sau. Nó thường giữ nguyên key/value và một phần header của record gốc. Vì vậy retry topic cần cùng mức phân loại dữ liệu và bảo vệ như topic nguồn:
+Retry topics hold records for deferred retry. They typically keep the original record's key/value and a subset of headers. Consequently, retry topics need the same data classification and protection as source topics:
 
-- Cùng yêu cầu TLS, ACL và encryption at rest.
-- Retention đủ dài cho retry window nhưng không dài hơn yêu cầu nghiệp vụ.
-- Không dùng consumer group rộng để đọc retry topic.
-- Không log raw payload khi kiểm tra retry backlog.
-- Giới hạn ai được replay hoặc copy record từ retry topic.
-- Kiểm soát headers được giữ qua mỗi lần retry.
+- Same TLS, ACL, and encryption-at-rest requirements.
+- Retention long enough for the retry window, never longer than business requirements.
+- No broad consumer groups allowed to read retry topics.
+- Never log raw payloads when inspecting retry backlogs.
+- Restrict who can replay or copy records from retry topics.
+- Control which headers survive each retry hop.
 
-Khi dùng Spring Kafka non-blocking retry, hãy kiểm tra header history và stack trace header. DeadLetterPublishingRecoverer có các cơ chế appendOriginalHeaders và stripPreviousExceptionHeaders; cấu hình phù hợp giúp tránh header phình to khi record được chuyển qua nhiều retry topic.
+When using Spring Kafka non-blocking retries, monitor header history and stack trace headers. `DeadLetterPublishingRecoverer` offers options such as `appendOriginalHeaders` and `stripPreviousExceptionHeaders`; configuring them appropriately keeps headers from bloating as records traverse multiple retry topics.
 
-## 15. Retention, compaction và xóa dữ liệu
+## 15. Retention, Compaction, and Data Deletion
 
-Kafka retention không phải secure erase tức thời. Một record hết hạn có thể còn tồn tại trong segment chưa được xóa vật lý, replica, snapshot, backup, tiered storage, retry topic hoặc DLT.
+Kafka retention is not instant secure erasure. An expired record can remain in segments not yet physically deleted, replicas, snapshots, backups, tiered storage, retry topics, or DLTs.
 
-Khi thiết kế retention:
+When designing retention:
 
-1. Xác định thời gian cần xử lý, retry, replay và điều tra.
-2. Đặt retention riêng cho topic chính, retry, DLT và quarantine.
-3. Kiểm kê bản sao ở Connect sink, data lake, mirror cluster và backup.
-4. Có quy trình xử lý yêu cầu xóa/ẩn danh dữ liệu ở các hệ thống downstream.
-5. Xác định thời gian giữ key mã hóa; việc hủy key có thể làm ciphertext không thể giải mã nhưng không tự xóa record.
-6. Kiểm tra compacted topic: tombstone và compaction không bảo đảm xóa ngay mọi bản sao trên disk/backup.
+1. Determine durations needed for processing, retries, replay, and investigation.
+2. Set distinct retentions for main, retry, DLT, and quarantine topics.
+3. Inventory copies in Connect sinks, data lakes, mirror clusters, and backups.
+4. Establish workflows to process deletion/anonymization requests in downstream systems.
+5. Define encryption key retention; destroying a key makes ciphertext undecryptable without deleting the record bytes.
+6. Check compacted topics: tombstones and compaction do not guarantee immediate deletion of every copy on disk/backups.
 
-Không dùng log compaction hoặc tombstone như một cam kết xóa dữ liệu cá nhân tức thời. Nếu nghiệp vụ có yêu cầu xóa, cần thiết kế data ownership và deletion workflow xuyên suốt các hệ thống.
+Never treat log compaction or tombstones as a guarantee of immediate personal-data erasure. If the business has erasure requirements, design data ownership and deletion workflows spanning every system.
 
-## 16. Bảo vệ log, audit và quyền truy cập vận hành
+## 16. Securing Logs, Audits, and Operational Access
 
-Kafka authorizer có thể log quyết định ACL. Audit log nên được chuyển tới hệ thống lưu trữ bền vững, append-only và có quyền truy cập hạn chế. Request log chi tiết có thể hữu ích cho forensic nhưng rất verbose và có thể làm lộ metadata; chỉ bật khi cần và có retention rõ.
+Kafka authorizers can log ACL decisions. Audit logs should ship to durable, append-only storage with restricted access. Detailed request logs can help forensics, yet they are verbose and can expose metadata; enable only when needed with explicit retention.
 
-Phân tách quyền:
+Separation of duties:
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate permissions |
 |---|---|
-| Application producer | Ghi đúng topic được giao |
-| Application consumer | Đọc đúng topic và group |
-| DLT operator | Đọc DLT, không nhất thiết đọc topic gốc |
-| Security operator | Quản lý ACL, certificate và key policy |
-| Platform operator | Quản trị broker/cluster theo quy trình break-glass |
-| Auditor | Đọc audit metadata đã kiểm soát, không mặc định đọc payload |
+| Application producer | Write only to assigned topics |
+| Application consumer | Read only assigned topics and groups |
+| DLT operator | Read DLT, not necessarily source topics |
+| Security operator | Manage ACLs, certificates, and key policies |
+| Platform operator | Administer brokers/clusters via break-glass procedures |
+| Auditor | Read controlled audit metadata, not payloads by default |
 
-JMX, Admin API và broker/controller listener là các bề mặt riêng. Bảo vệ producer/consumer traffic không tự bảo vệ JMX hoặc công cụ quản trị. Không expose JMX không xác thực ra mạng người dùng.
+JMX, Admin APIs, and broker/controller listeners are distinct surfaces. Securing producer/consumer traffic does not automatically secure JMX or admin tools. Never expose unauthenticated JMX to user networks.
 
-## 17. Cấu hình producer và consumer trong Spring Boot
+## 17. Producer and Consumer Configuration in Spring Boot
 
-Ví dụ producer gửi JSON, dùng TLS/SASL qua externalized configuration và tắt type headers:
+Example producer sending JSON, using TLS/SASL via externalized config, and disabling type headers:
 
 ~~~yaml
 spring:
@@ -627,15 +627,15 @@ spring:
       ssl.endpoint.identification.algorithm: https
 ~~~
 
-Thông tin JAAS và truststore password được inject từ secret provider/environment theo deployment platform. Không commit giá trị bí mật trong application.yml. Nếu dùng ConfigProvider, giới hạn allowed paths chỉ tới thư mục secret được phép đọc.
+JAAS credentials and truststore passwords are injected from a secret provider/environment per your deployment platform. Never commit secret values in `application.yml`. When using a `ConfigProvider`, restrict allowed paths strictly to approved secret directories.
 
-Consumer có thể dùng ErrorHandlingDeserializer như phần trước. Producer/consumer có quyền khác nhau; không dùng chung service principal có cả quyền đọc mọi topic và ghi mọi topic nếu không cần.
+Consumers can use `ErrorHandlingDeserializer` as shown earlier. Producers and consumers have different permissions; do not share a single service principal allowed to read and write every topic unless necessary.
 
-## 18. Lab: phát event an toàn và xử lý DLT
+## 18. Lab: Safely Emitting Events and Handling DLTs
 
-Mục tiêu: tạo event chỉ chứa customerRef, mã hóa email ở producer, chỉ dùng header allowlist và chuyển record lỗi sang DLT đã làm sạch header.
+Goal: produce an event containing only `customerRef`, encrypt email at the producer, enforce a header allowlist, and route failed records to a header-sanitized DLT.
 
-### Bước 1: thiết kế payload
+### Step 1: Design the Payload
 
 ~~~json
 {
@@ -655,83 +655,83 @@ Mục tiêu: tạo event chỉ chứa customerRef, mã hóa email ở producer, 
 }
 ~~~
 
-Email ở đây là ciphertext; producer chỉ giữ customerRef để routing và tra cứu. Không gửi password, API token hoặc dữ liệu thẻ.
+Email here is ciphertext; the producer keeps only `customerRef` for routing and lookup. Omit passwords, API tokens, and card data.
 
-### Bước 2: kiểm tra headers
+### Step 2: Check Headers
 
-Chỉ phát event-id, traceparent, content-type và schema-version. Thử thêm header Authorization trong môi trường lab rồi xác nhận sanitizing recoverer loại nó khỏi DLT.
+Emit only `event-id`, `traceparent`, `content-type`, and `schema-version`. Test adding an `Authorization` header in the lab and verify the sanitizing recoverer strips it from the DLT.
 
-### Bước 3: cấu hình broker/client security
+### Step 3: Configure Broker/Client Security
 
-Bật listener SASL_SSL, cấu hình SCRAM credential và truststore. Cấp ACL producer chỉ WRITE topic đầu vào; consumer chỉ READ topic và group cần thiết. Xác minh principal không đọc được DLT nếu không có quyền.
+Enable a `SASL_SSL` listener, configure SCRAM credentials and truststores. Grant producer ACLs only to `WRITE` the input topic; consumer ACLs only to `READ` required topics and groups. Confirm the principal cannot read the DLT without explicit permission.
 
-### Bước 4: gây lỗi listener
+### Step 4: Trigger a Listener Failure
 
-Cho listener ném exception có chứa một chuỗi giả lập như email hoặc token. Kiểm tra DLT chỉ giữ failure code/metadata cho phép; stack trace và exception message không xuất hiện trong headers của DLT.
+Have the listener throw an exception containing a simulated string like an email or token. Inspect the DLT to confirm only allowed failure codes/metadata remain; stack traces and exception messages must not appear in DLT headers.
 
-### Bước 5: kiểm tra deserialization failure
+### Step 5: Test Deserialization Failures
 
-Gửi JSON malformed. Xác nhận ErrorHandlingDeserializer đưa lỗi ra error handling path. Kiểm tra DLT payload/raw bytes và xác nhận chỉ role quarantine được đọc. Không in raw bytes ra console hoặc test report.
+Send malformed JSON. Confirm `ErrorHandlingDeserializer` routes the failure to the error handling path. Inspect DLT payload/raw bytes and verify only the quarantine role can read it. Never print raw bytes to the console or test reports.
 
-### Bước 6: kiểm tra log và retention
+### Step 6: Inspect Logs and Retention
 
-Tìm trong application logs, broker logs, DLT, retry topics và test output để chắc chắn không có email/token plaintext. Kiểm tra retention và quy trình xóa dữ liệu ở topic chính, retry, DLT và sink.
+Search application logs, broker logs, DLTs, retry topics, and test outputs to confirm no plaintext emails/tokens appear. Verify retention and deletion procedures across main, retry, DLT, and sink targets.
 
 ## 19. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| DLT chứa Authorization hoặc email header | Recoverer giữ toàn bộ original headers | Dùng allowlist bằng subclass createProducerRecord |
-| DLT có stack trace dài | Default recoverer thêm exception stacktrace header | Loại stacktrace header hoặc tạo failureCode an toàn |
-| DLT có payload malformed nguyên bản | ErrorHandlingDeserializer giữ raw bytes để recovery | Xem DLT là dữ liệu nhạy cảm; giới hạn ACL/retention và không log raw bytes |
-| Broker disk đọc được plaintext | Kafka không mã hóa log segment at rest | Bật filesystem/block encryption hoặc message-level encryption |
-| Consumer đọc được field không thuộc nhiệm vụ | ACL chỉ giới hạn topic, không giới hạn field | Tokenize/encrypt field hoặc tách topic theo audience |
-| TLS đã bật nhưng dữ liệu vẫn lộ ở broker | TLS kết thúc tại broker | Dùng message-level encryption nếu broker operator nằm ngoài trust boundary |
-| JSON type header tiết lộ class name | JsonSerializer thêm type info header | Tắt add.type.headers hoặc dùng token/schema mapping |
-| Log có PII trong exception | Exception message/stack trace chứa input | Ghi failure code, sanitize log và hạn chế forensic log |
-| Secret xuất hiện trong Git/config | Credential hard-code trong properties | Dùng secret manager/ConfigProvider và rotate credential |
-| Record vẫn tồn tại sau retention | Replica, segment deletion, backup, DLT hoặc sink còn bản sao | Kiểm kê toàn bộ data lifecycle và deletion workflow |
+| DLT contains `Authorization` or email headers | Recoverer preserves all original headers | Enforce an allowlist by overriding `createProducerRecord` |
+| DLT carries huge stack traces | Default recoverer appends exception stacktrace headers | Strip stacktrace headers or emit safe `failureCode` values |
+| DLT holds raw malformed payloads | `ErrorHandlingDeserializer` retains raw bytes for recovery | Treat DLT as sensitive data; restrict ACLs/retention and never log raw bytes |
+| Plaintext readable on broker disk | Kafka does not encrypt log segments at rest | Enable filesystem/block encryption or message-level encryption |
+| Consumer reads fields outside its role | ACLs govern topics, not fields | Tokenize/encrypt fields or split topics by audience |
+| TLS enabled yet brokers still see data | TLS terminates at the broker | Use message-level encryption if broker operators sit outside the trust boundary |
+| JSON type header exposes class names | `JsonSerializer` adds type info headers | Disable `add.type.headers` or use token/schema mappings |
+| Logs expose PII in exceptions | Exception messages/stack traces include inputs | Log failure codes, sanitize logs, and restrict forensic logs |
+| Secrets appear in Git/configs | Credentials hardcoded in properties | Use a secret manager/`ConfigProvider` and rotate credentials |
+| Records persist past retention | Replicas, segment deletion, backups, DLTs, or sinks still hold copies | Inventory full data lifecycle and deletion workflows |
 
-## 20. Checklist bảo vệ dữ liệu
+## 20. Data Protection Checklist
 
-- Có data classification cho payload, key, headers, DLT và logs.
-- Producer chỉ phát các trường consumer thực sự cần.
-- Không đưa password, API key, bearer token, cookie hoặc private key vào record.
-- Không dùng PII trực tiếp làm Kafka key, trace ID hoặc correlation ID.
-- Tokenization/HMAC/encryption được chọn đúng mục đích.
-- AES-GCM dùng nonce duy nhất và key được quản lý ngoài Kafka.
-- TLS bảo vệ mọi listener phù hợp; controller listener không public.
-- Authentication và authorization được cấu hình riêng.
-- ACL theo least privilege cho topic, group và DLT.
-- Headers dùng allowlist; không chứa secret hoặc PII.
-- Spring JsonSerializer type headers được kiểm soát.
-- ErrorHandlingDeserializer raw bytes được xem là payload nhạy cảm.
-- DLT không giữ exception message/stacktrace hoặc header nhạy cảm nếu không cần.
-- Retry topics và DLT có ACL, encryption, retention và monitoring riêng.
-- Application logs không ghi payload, key, headers hoặc exception detail nhạy cảm.
-- Backup, snapshots, Connect sinks, Streams state và mirror clusters nằm trong data inventory.
-- Có audit cho đọc DLT, giải mã, truy cập KMS và thay đổi ACL.
-- Có quy trình retention/deletion và key rotation được kiểm thử.
+- Classify data across payloads, keys, headers, DLTs, and logs.
+- Producers emit only fields consumers genuinely need.
+- Never put passwords, API keys, bearer tokens, cookies, or private keys into records.
+- Never use raw PII as Kafka keys, trace IDs, or correlation IDs.
+- Select tokenization/HMAC/encryption appropriately for each purpose.
+- Use unique nonces with AES-GCM and manage keys outside Kafka.
+- Secure all relevant listeners with TLS; keep controller listeners non-public.
+- Configure authentication and authorization separately.
+- Enforce least-privilege ACLs on topics, groups, and DLTs.
+- Enforce header allowlists; exclude secrets and PII.
+- Control Spring `JsonSerializer` type headers.
+- Treat `ErrorHandlingDeserializer` raw bytes as sensitive payloads.
+- Strip exception messages/stack traces and sensitive headers from DLTs unless needed.
+- Give retry topics and DLTs dedicated ACLs, encryption, retention, and monitoring.
+- Keep payloads, keys, headers, and sensitive exception details out of application logs.
+- Include backups, snapshots, Connect sinks, Streams state, and mirror clusters in the data inventory.
+- Audit DLT reads, decryptions, KMS access, and ACL changes.
+- Maintain tested retention/deletion and key rotation workflows.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-| Lớp bảo vệ | Vai trò |
+| Protection layer | Role |
 |---|---|
-| Data minimization | Không phát dữ liệu không cần |
-| Tokenization | Thay PII bằng reference được quản lý |
-| HMAC | So khớp ổn định mà không phát plaintext |
-| Field-level encryption | Bảo vệ trường nhạy cảm ngay cả khi broker lưu record |
-| TLS | Bảo vệ dữ liệu trên đường truyền |
-| Filesystem encryption | Bảo vệ disk/volume/backup |
-| ACL | Giới hạn principal đọc/ghi resource |
-| Header allowlist | Ngăn metadata/secret bị sao chép sang retry và DLT |
-| DLT sanitization | Giảm rò rỉ exception, stack trace và raw headers |
-| Log redaction | Ngăn payload và secret xuất hiện trong log |
-| Retention/deletion | Quản lý thời gian tồn tại của mọi bản sao dữ liệu |
+| Data minimization | Never emit unneeded data |
+| Tokenization | Replaces PII with managed references |
+| HMAC | Deterministic matching without emitting plaintext |
+| Field-level encryption | Protects sensitive fields even where brokers store records |
+| TLS | Protects data in transit |
+| Filesystem encryption | Protects disks/volumes/backups |
+| ACLs | Restricts which principals read/write resources |
+| Header allowlist | Prevents metadata/secrets from copying into retries and DLTs |
+| DLT sanitization | Prevents leakage via exceptions, stack traces, and raw headers |
+| Log redaction | Keeps payloads and secrets out of logs |
+| Retention/deletion | Governs lifespan across all data copies |
 
-Bảo vệ dữ liệu nhạy cảm trong Kafka là trách nhiệm của toàn bộ pipeline. Hãy giảm dữ liệu ngay từ producer, mã hóa trường cần bảo vệ, dùng TLS và ACL để kiểm soát truy cập, lọc headers, làm sạch DLT và không ghi payload vào log. Đặc biệt, luôn xem retry topic, raw deserialization bytes và bản ghi lỗi là dữ liệu có cùng mức độ nhạy cảm với record gốc.
+Protecting sensitive data in Kafka is a pipeline-wide responsibility. Minimize data right at the producer, encrypt fields needing protection, use TLS and ACLs to control access, filter headers, sanitize DLTs, and keep payloads out of logs. Above all, always treat retry topics, raw deserialization bytes, and error records as carrying the exact same sensitivity as the original records.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - Apache Kafka – [Security Model](https://kafka.apache.org/44/security/security-model/)
 - Apache Kafka – [Encryption and Authentication using SSL](https://kafka.apache.org/44/security/encryption-and-authentication-using-ssl/)

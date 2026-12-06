@@ -1,23 +1,23 @@
-# Tài nguyên có namespace và tài nguyên ở phạm vi toàn cụm
+# Namespaced Resources and Cluster-Scoped Resources
 
-Một cluster Kubernetes có thể phục vụ nhiều ứng dụng, nhiều môi trường và nhiều đội triển khai. Để các đội có thể sử dụng những tên tài nguyên như `web`, `settings` hoặc `backend` mà không liên tục xung đột với nhau, Kubernetes cung cấp **namespace**: một phạm vi đặt tên logic cho một số loại tài nguyên. Tuy vậy, **không phải mọi tài nguyên Kubernetes đều thuộc namespace**. Các đối tượng đại diện cho hạ tầng chung như `Node`, `PersistentVolume` và bản thân đối tượng `Namespace` tồn tại ở **phạm vi toàn cụm** (*cluster-scoped*).
+A Kubernetes cluster can serve multiple applications, multiple environments, and multiple deployment teams. To allow teams to use resource names such as `web`, `settings`, or `backend` without constantly colliding with one another, Kubernetes provides **namespaces**: a logical naming scope for certain resource types. However, **not every Kubernetes resource belongs to a namespace**. Objects representing shared infrastructure such as `Node`, `PersistentVolume`, and the `Namespace` object itself exist at **cluster scope** (*cluster-scoped*).
 
-Trong chương **Namespace và metadata** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, phân biệt hai loại phạm vi là kỹ năng cần thiết để triển khai, cập nhật, giám sát và xử lý sự cố các workload từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling. Nếu hiểu nhầm phạm vi, bạn có thể tìm mãi không thấy Pod vừa tạo, cấp quyền rộng hơn cần thiết, tham chiếu sai Secret hoặc nghĩ hai Service cùng tên là cùng một đối tượng.
+In the **Namespace and Metadata** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, distinguishing between these two scopes is an essential skill for deploying, updating, monitoring, and troubleshooting workloads from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. If you misunderstand scope, you may spend time searching for a Pod you just created, grant broader permissions than necessary, reference the wrong Secret, or think two Services with the same name are the same object.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tài nguyên **namespaced** và **cluster-scoped**, nhận diện một số ví dụ phổ biến.
-- Xác định phạm vi từ API server bằng `kubectl api-resources` thay vì đoán theo tên Kind.
-- Giải thích vai trò của `metadata.name`, `metadata.namespace`, labels và các cách chọn namespace khi dùng `kubectl`.
-- Triển khai cùng một manifest Deployment/Service vào hai namespace, kiểm tra định danh và cách phân giải tên Service.
-- Phân biệt namespace với các cơ chế phân quyền, hạn mức tài nguyên, cách ly mạng và cô lập bảo mật.
-- Tìm nguyên nhân khi một resource “biến mất”, lệnh báo `NotFound`/`Forbidden` hoặc workload bị chặn bởi quota.
+- Distinguish between **namespaced** and **cluster-scoped** resources and recognize several common examples.
+- Determine scope from the API server using `kubectl api-resources` instead of guessing by Kind name.
+- Explain the role of `metadata.name`, `metadata.namespace`, labels, and the ways to select a namespace when using `kubectl`.
+- Deploy the same Deployment/Service manifest into two namespaces, and inspect identity and Service name resolution.
+- Distinguish namespaces from authorization, resource quota, network isolation, and security isolation mechanisms.
+- Identify the root cause when a resource "disappears", a command reports `NotFound`/`Forbidden`, or a workload is blocked by quota.
 
-## 1. Namespace là gì và giải quyết vấn đề nào?
+## 1. What Is a Namespace and What Problem Does It Solve?
 
-**Namespace** là một đối tượng Kubernetes dùng để chia **phạm vi đặt tên** cho các tài nguyên có namespace trong cùng một cluster. Đối với tài nguyên namespaced, hai đối tượng có thể cùng `kind` và cùng `metadata.name` nếu nằm ở **hai namespace khác nhau**.
+A **Namespace** is a Kubernetes object used to divide the **naming scope** for namespaced resources within the same cluster. For namespaced resources, two objects can share the same `kind` and `metadata.name` if they reside in **two different namespaces**.
 
-Ví dụ, hai đội có thể triển khai:
+For example, two teams can deploy:
 
 ```text
 Cluster
@@ -31,94 +31,94 @@ Cluster
     └── ConfigMap: settings
 ```
 
-`team-a/web` và `team-b/web` có thể biểu thị **hai Deployment khác nhau**, mặc dù cùng tên `web`. Tên `web` không được yêu cầu là duy nhất trên toàn cluster đối với Kind Deployment; nó chỉ phải duy nhất trong **namespace tương ứng**. Đồng thời, một Deployment và một Service vẫn có thể cùng tên `web` trong chính namespace đó vì chúng là **hai loại resource khác nhau**.
+`team-a/web` and `team-b/web` can represent **two different Deployments**, even though both are named `web`. The name `web` is not required to be unique across the entire cluster for Kind Deployment; it only needs to be unique within its **respective namespace**. At the same time, a Deployment and a Service can still share the name `web` within that same namespace because they are **two different resource types**.
 
-Namespace thường được dùng để:
+Namespaces are commonly used to:
 
-1. **Tách phạm vi quản trị theo đội, sản phẩm hoặc môi trường**: ví dụ `team-a`, `team-b`, `staging`. Cách chia hợp lý phụ thuộc tổ chức.
-2. **Giảm xung đột tên tài nguyên** khi nhiều workload cùng tồn tại trong một cluster.
-3. **Khoanh vùng chính sách và quyền** cho các resource có namespace, thông qua RBAC `Role`/`RoleBinding`, `ResourceQuota`, `LimitRange` và `NetworkPolicy` khi các cơ chế tương ứng được cấu hình.
-4. **Hỗ trợ quan sát và vận hành**: dùng namespace trong câu lệnh `kubectl`, dashboard, alert, phân bổ chi phí và quy trình triển khai.
+1. **Separate administrative scope by team, product, or environment**: for example, `team-a`, `team-b`, `staging`. The appropriate division depends on the organization.
+2. **Reduce resource name collisions** when multiple workloads coexist in a single cluster.
+3. **Scope policies and permissions** for namespaced resources through RBAC `Role`/`RoleBinding`, `ResourceQuota`, `LimitRange`, and `NetworkPolicy` when the corresponding mechanisms are configured.
+4. **Support observability and operations**: using namespaces in `kubectl` commands, dashboards, alerts, cost allocation, and deployment workflows.
 
-**Giới hạn quan trọng:** namespace là ranh giới logic của Kubernetes API; nó **không mặc định là máy riêng, mạng riêng, cụm riêng hay ranh giới bảo mật tuyệt đối**. Các Pod ở nhiều namespace vẫn có thể được đặt trên cùng node; kết nối giữa chúng có thể được phép nếu không có chính sách mạng ngăn chặn.
+**Important limitation:** a namespace is a logical boundary of the Kubernetes API; it is **not by default a separate machine, separate network, separate cluster, or absolute security boundary**. Pods in different namespaces can still be scheduled onto the same node; connectivity between them may be allowed if no network policy blocks it.
 
-## 2. Hai phạm vi tài nguyên: namespaced và cluster-scoped
+## 2. Two Resource Scopes: Namespaced and Cluster-Scoped
 
-### 2.1. Tài nguyên namespaced
+### 2.1. Namespaced Resources
 
-**Namespaced resource** tồn tại trong một namespace cụ thể. Khi làm việc với nó, cần xét cả `kind`, `metadata.name` và `metadata.namespace`.
+A **namespaced resource** exists within a specific namespace. When working with it, you must consider `kind`, `metadata.name`, and `metadata.namespace`.
 
-| Nhóm công việc | Kind namespaced thường gặp | Ví dụ sử dụng |
+| Category | Common Namespaced Kinds | Example Usage |
 | --- | --- | --- |
-| Chạy workload | `Pod`, `Deployment`, `ReplicaSet`, `StatefulSet`, `DaemonSet`, `Job`, `CronJob` | Triển khai ứng dụng, bản sao và tác vụ |
-| Mạng ứng dụng | `Service`, `Ingress`, `NetworkPolicy`, `EndpointSlice` | Tìm Pod, công bố truy cập và chính sách kết nối |
-| Cấu hình/định danh | `ConfigMap`, `Secret`, `ServiceAccount` | Cấu hình runtime, credential và danh tính Pod |
-| Lưu trữ | `PersistentVolumeClaim` (PVC) | Yêu cầu volume cho workload trong namespace |
-| Autoscaling và quota | `HorizontalPodAutoscaler`, `ResourceQuota`, `LimitRange` | Tăng giảm Pod và đặt giới hạn sử dụng |
-| Phân quyền | `Role`, `RoleBinding` | Kiểm soát quyền đối với tài nguyên trong namespace |
+| Running workloads | `Pod`, `Deployment`, `ReplicaSet`, `StatefulSet`, `DaemonSet`, `Job`, `CronJob` | Deploying applications, replicas, and jobs |
+| Application networking | `Service`, `Ingress`, `NetworkPolicy`, `EndpointSlice` | Finding Pods, exposing access, and connection policies |
+| Configuration/identity | `ConfigMap`, `Secret`, `ServiceAccount` | Runtime config, credentials, and Pod identity |
+| Storage | `PersistentVolumeClaim` (PVC) | Requesting volumes for workloads in the namespace |
+| Autoscaling and quotas | `HorizontalPodAutoscaler`, `ResourceQuota`, `LimitRange` | Scaling Pods and setting usage limits |
+| Authorization | `Role`, `RoleBinding` | Controlling permissions for resources in the namespace |
 
-Ví dụ, một `Secret` tên `db-password` trong namespace `team-a` **không phải** là Secret cùng tên ở `team-b`. Pod thường tham chiếu Secret/ConfigMap phục vụ cấu hình và image pull **trong namespace của chính Pod**, theo quy tắc của những API tham chiếu tương ứng.
+For example, a `Secret` named `db-password` in namespace `team-a` is **not** the Secret with the same name in `team-b`. Pods typically reference Secrets/ConfigMaps for configuration and image pulls **within the Pod's own namespace**, according to the rules of those respective API references.
 
-### 2.2. Tài nguyên cluster-scoped
+### 2.2. Cluster-Scoped Resources
 
-**Cluster-scoped resource** không thuộc namespace nào. Danh tính đối tượng thường gồm **loại tài nguyên và tên ở phạm vi cluster**; không gắn `metadata.namespace` khi khai báo.
+A **cluster-scoped resource** does not belong to any namespace. Object identity generally consists of the **resource type and name at cluster scope**; `metadata.namespace` is not attached when declaring it.
 
-| Kind cluster-scoped thường gặp | Ý nghĩa |
+| Common Cluster-Scoped Kinds | Meaning |
 | --- | --- |
-| `Namespace` | Chính đối tượng đại diện cho một namespace; namespace không nằm trong một namespace khác |
-| `Node` | Worker/control-plane node được API quản lý ở phạm vi cluster |
-| `PersistentVolume` (PV) | Tài nguyên volume được công bố cấp cluster, có thể được claim bởi PVC tương thích |
-| `StorageClass` | Mô tả lớp cung cấp lưu trữ và các chính sách cấp phát |
-| `ClusterRole`, `ClusterRoleBinding` | Định nghĩa/cấp quyền ở cấp cluster hoặc làm cơ sở để cấp quyền phạm vi hẹp |
-| `CustomResourceDefinition` (CRD) | Đăng ký kiểu tài nguyên mở rộng và phạm vi cho loại đó |
-| `MutatingWebhookConfiguration`, `ValidatingWebhookConfiguration` | Đăng ký admission webhook áp dụng theo cấu hình |
-| `PriorityClass` | Lớp ưu tiên scheduling ở phạm vi cluster |
+| `Namespace` | The object itself representing a namespace; a namespace does not reside inside another namespace |
+| `Node` | Worker/control-plane node managed by the API at cluster scope |
+| `PersistentVolume` (PV) | Volume resource advertised at cluster scope, which can be claimed by a compatible PVC |
+| `StorageClass` | Describes a storage provisioner class and provisioning policies |
+| `ClusterRole`, `ClusterRoleBinding` | Defines/grants permissions at cluster scope or serves as a basis for narrowly scoped bindings |
+| `CustomResourceDefinition` (CRD) | Registers an extended resource type and the scope for that type |
+| `MutatingWebhookConfiguration`, `ValidatingWebhookConfiguration` | Registers admission webhooks applied according to configuration |
+| `PriorityClass` | Scheduling priority class at cluster scope |
 
-Một **CRD** là cluster-scoped, nhưng **các custom resource (CR) do CRD tạo ra có thể namespaced hoặc cluster-scoped**, tùy `spec.scope` của CRD. Vì vậy, không nên kết luận phạm vi của một Kind lạ chỉ dựa vào tên hoặc vì nó do operator tạo ra.
+A **CRD** is cluster-scoped, but **the custom resources (CRs) created from a CRD can be either namespaced or cluster-scoped**, depending on the CRD's `spec.scope`. Therefore, you should not conclude the scope of an unfamiliar Kind based solely on its name or because it was created by an operator.
 
-### 2.3. Những cặp dễ nhầm
+### 2.3. Commonly Confused Pairs
 
-| Đối tượng A | Phạm vi A | Đối tượng B | Phạm vi B | Cách hiểu đúng |
+| Object A | Scope of A | Object B | Scope of B | Correct Understanding |
 | --- | --- | --- | --- | --- |
-| `Namespace` | Cluster | `Deployment` | Namespace | Namespace quản lý phạm vi tên của Deployment; bản thân Namespace không có namespace cha |
-| `Node` | Cluster | `Pod` | Namespace | Pod thuộc namespace nhưng được scheduler đặt lên node chung của cluster |
-| `PersistentVolume` | Cluster | `PersistentVolumeClaim` | Namespace | PVC namespaced có thể bind vào PV cluster-scoped tương thích |
-| `StorageClass` | Cluster | `PersistentVolumeClaim` | Namespace | PVC chọn StorageClass, không làm StorageClass chuyển vào namespace |
-| `ClusterRole` | Cluster | `RoleBinding` | Namespace | RoleBinding có thể tham chiếu ClusterRole nhưng giới hạn hiệu lực quyền namespaced vào namespace của binding |
-| `ClusterRoleBinding` | Cluster | `RoleBinding` | Namespace | Hai loại binding có phạm vi cấp quyền khác nhau |
+| `Namespace` | Cluster | `Deployment` | Namespace | Namespace manages the naming scope of the Deployment; Namespace itself has no parent namespace |
+| `Node` | Cluster | `Pod` | Namespace | A Pod belongs to a namespace but is placed by the scheduler onto a shared cluster node |
+| `PersistentVolume` | Cluster | `PersistentVolumeClaim` | Namespace | A namespaced PVC can bind to a compatible cluster-scoped PV |
+| `StorageClass` | Cluster | `PersistentVolumeClaim` | Namespace | A PVC selects a StorageClass; this does not move the StorageClass into the namespace |
+| `ClusterRole` | Cluster | `RoleBinding` | Namespace | A RoleBinding can reference a ClusterRole, but restricts the effect of namespaced permissions to the binding's namespace |
+| `ClusterRoleBinding` | Cluster | `RoleBinding` | Namespace | The two binding types have different permission grant scopes |
 
-**Không phải cluster-scoped nghĩa là “mọi người đều truy cập được”**: quyền vẫn do xác thực, phân quyền RBAC và chính sách cluster quyết định. Ngược lại, tài nguyên namespaced không mặc nhiên bị cô lập khỏi truy cập từ namespace khác.
+**Cluster-scoped does not mean "accessible to everyone"**: access is still determined by authentication, RBAC authorization, and cluster policies. Conversely, namespaced resources are not automatically isolated from access from other namespaces.
 
-## 3. Cách xác định phạm vi từ chính API server
+## 3. How to Determine Scope Directly from the API Server
 
-Không nên dựa hoàn toàn vào bảng ghi nhớ vì các bản Kubernetes và CRD có thể khác nhau. API discovery cho phép hỏi **cluster đang kết nối**.
+You should not rely entirely on memorized tables because Kubernetes versions and CRDs can vary. API discovery lets you query **the cluster you are connected to**.
 
-Trước tiên, xác nhận context:
+First, verify your context:
 
 ```bash
 kubectl config current-context
 kubectl cluster-info
 ```
 
-Liệt kê tài nguyên có namespace:
+List namespaced resources:
 
 ```bash
 kubectl api-resources --namespaced=true
 ```
 
-Liệt kê tài nguyên ở phạm vi toàn cụm:
+List cluster-scoped resources:
 
 ```bash
 kubectl api-resources --namespaced=false
 ```
 
-Hiển thị thông tin đầy đủ hơn:
+Display more detailed information:
 
 ```bash
 kubectl api-resources -o wide
 ```
 
-Đầu ra của `kubectl api-resources` thường có các cột:
+The output of `kubectl api-resources` typically includes these columns:
 
 ```text
 NAME           SHORTNAMES   APIVERSION   NAMESPACED   KIND
@@ -128,34 +128,34 @@ namespaces     ns           v1           false        Namespace
 nodes          no           v1           false        Node
 ```
 
-Đây là **dữ liệu minh họa**; kết quả thực tế phụ thuộc cluster. **Cột `NAMESPACED`** là câu trả lời trực tiếp: `true` nghĩa là đối tượng có namespace, `false` nghĩa là đối tượng cấp cluster. Các cột `APIVERSION` và `KIND` cũng giúp chọn đúng manifest.
+This is **illustrative data**; actual results depend on the cluster. **The `NAMESPACED` column** is the direct answer: `true` means the object is namespaced, and `false` means the object is cluster-scoped. The `APIVERSION` and `KIND` columns also help you write manifests accurately.
 
-Một số lệnh để kiểm tra resource quen thuộc:
+Some commands to inspect familiar resources:
 
 ```bash
-# Tìm tên resource và scope của API group apps
+# Find resource names and scopes in the apps API group
 kubectl api-resources --api-group=apps
 
-# Liệt kê đối tượng cấp cluster
+# List cluster-scoped objects
 kubectl get namespaces
 kubectl get nodes
 kubectl get storageclasses
 
-# Liệt kê workload namespaced ở namespace hiện tại
+# List namespaced workloads in the current namespace
 kubectl get deployments
 kubectl get pods
 
-# Xem Pods của mọi namespace nếu RBAC cho phép
+# View Pods across all namespaces if RBAC allows
 kubectl get pods --all-namespaces
 ```
 
-`--all-namespaces` (viết tắt `-A`) dùng để liệt kê một loại **namespaced resource** trên toàn cluster. Quyền `list` trong một namespace chưa chắc cho phép `list` qua tất cả namespace. **`kubectl get all -A` không có nghĩa là lấy mọi loại tài nguyên Kubernetes**: `all` chỉ là một category của một số loại resource; để khám phá toàn bộ resource, sử dụng `kubectl api-resources`.
+`--all-namespaces` (abbreviated `-A`) is used to list a **namespaced resource** type across the entire cluster. Having `list` permission in one namespace does not necessarily grant permission to `list` across all namespaces. **`kubectl get all -A` does not mean retrieving every Kubernetes resource type**: `all` is only a category covering a subset of resource types; to discover all resources, use `kubectl api-resources`.
 
-Nếu truy vấn discovery hoặc `get` báo `Forbidden`, đó có thể là lỗi quyền RBAC chứ không phải resource không tồn tại. Khi không kết nối được API server, kiểm tra context/kubeconfig và mạng trước khi suy luận về scope.
+If a discovery query or `get` returns `Forbidden`, that may be an RBAC permission error rather than the resource not existing. When unable to connect to the API server, check your context/kubeconfig and network before reasoning about scope.
 
-## 4. `metadata.namespace`, tên tài nguyên và cách chọn namespace
+## 4. `metadata.namespace`, Resource Names, and Selecting a Namespace
 
-Manifest của một Deployment namespaced có thể khai báo:
+A namespaced Deployment manifest can declare:
 
 ```yaml
 apiVersion: apps/v1
@@ -178,16 +178,16 @@ spec:
           image: nginx:stable-alpine
 ```
 
-Trong ví dụ:
+In this example:
 
-- `metadata.name: web` là tên **Deployment**.
-- `metadata.namespace: team-a` xác định phạm vi tồn tại của Deployment; namespace đó phải tồn tại trước.
-- `metadata.labels` (nếu khai báo) là nhãn hỗ trợ chọn, tìm, phân nhóm và chính sách; **không quyết định scope**. Hai resource có nhãn giống nhau ở hai namespace vẫn là hai đối tượng khác nhau.
-- `spec.template.metadata.labels` là nhãn của **Pod được tạo**, có vai trò trong selector của Deployment/Service; nó không thay thế `metadata.namespace` của Deployment.
+- `metadata.name: web` is the **Deployment** name.
+- `metadata.namespace: team-a` specifies the namespace in which the Deployment exists; that namespace must exist beforehand.
+- `metadata.labels` (if declared) are labels supporting selection, lookup, grouping, and policies; **they do not determine scope**. Two resources with identical labels in two namespaces are still two separate objects.
+- `spec.template.metadata.labels` are the labels of the **created Pods**, which play a role in Deployment/Service selectors; they do not replace `metadata.namespace` on the Deployment.
 
-### 4.1. Ba cách xác định namespace khi dùng `kubectl`
+### 4.1. Three Ways to Specify Namespace When Using `kubectl`
 
-**Cách 1 — Namespace viết trong manifest:**
+**Method 1 — Namespace written in the manifest:**
 
 ```yaml
 metadata:
@@ -195,32 +195,32 @@ metadata:
   namespace: team-a
 ```
 
-**Cách 2 — Tham số lệnh, khi manifest không khai báo namespace:**
+**Method 2 — Command-line flag, when the manifest does not declare a namespace:**
 
 ```bash
 kubectl -n team-a get pods
 kubectl -n team-a apply -f web.yaml
 ```
 
-**Cách 3 — Namespace mặc định trong kubeconfig context:**
+**Method 3 — Default namespace in the kubeconfig context:**
 
 ```bash
-# Xem namespace của context đang chọn; có thể rỗng nếu chưa cấu hình
+# View the namespace of the active context; may be empty if not configured
 kubectl config view --minify -o jsonpath='{..namespace}'
 
-# Thay namespace mặc định của CURRENT context trong kubeconfig cục bộ
+# Change the default namespace of the CURRENT context in the local kubeconfig
 kubectl config set-context --current --namespace=team-a
 ```
 
-Nếu context không có namespace, các lệnh đối với tài nguyên namespaced thường dùng `default` khi bạn không chỉ rõ `-n`. Tham số `-n` giúp chọn namespace cho thao tác hiện tại. Khi manifest đã khai báo namespace cụ thể, **không nên dùng `-n` mâu thuẫn** với giá trị đó; tùy lệnh, API có thể từ chối hoặc client thực hiện hành vi không như mong đợi. Để tránh nhầm, trong CI/CD nên chọn một cách thống nhất và kiểm tra context trước khi áp dụng.
+If the context has no namespace set, commands targeting namespaced resources typically use `default` when you do not explicitly specify `-n`. The `-n` flag selects the namespace for the current operation. When a manifest already declares a specific namespace, **do not pass a conflicting `-n` flag**; depending on the command, the API may reject it or the client may behave unexpectedly. To avoid mistakes, in CI/CD you should pick one consistent approach and verify the context before applying.
 
-Lệnh `kubectl config set-context --current --namespace=team-a` thay đổi cấu hình **kubeconfig trên máy đang dùng**; nó không di chuyển tài nguyên nào giữa namespace và không tạo namespace. Nếu đang dùng chung kubeconfig nhiều công việc, cân nhắc truyền `-n` để giảm nhầm lẫn.
+The command `kubectl config set-context --current --namespace=team-a` modifies the **kubeconfig on your local machine**; it does not move any resources between namespaces and does not create a namespace. If you share a kubeconfig across multiple tasks, consider passing `-n` explicitly to reduce confusion.
 
-### 4.2. Scope của đối tượng khác scope của container bên trong
+### 4.2. Object Scope Differs from Inner Container Placement
 
-Trong manifest Deployment, `spec.template` là **Pod template**. Pod được ReplicaSet tạo ra sẽ nằm trong **cùng namespace** với Deployment. Kubernetes không dùng một Deployment namespaced để tự tạo Pod ở namespace khác.
+In a Deployment manifest, `spec.template` is the **Pod template**. Pods created by the ReplicaSet will reside in the **same namespace** as the Deployment. Kubernetes does not use a namespaced Deployment to automatically create Pods in another namespace.
 
-Một Pod được scheduler đưa lên Node không vì vậy “chuyển” sang cluster scope. Node có thể đồng thời chạy Pod từ nhiều namespace, ví dụ:
+A Pod placed onto a Node by the scheduler does not thereby "move" to cluster scope. A Node can simultaneously run Pods from multiple namespaces, for example:
 
 ```text
 Node worker-1 (cluster-scoped)
@@ -229,22 +229,22 @@ Node worker-1 (cluster-scoped)
 └── Pod kube-system/coredns-...
 ```
 
-Không thể “đổi namespace” một Deployment/Pod đã tồn tại bằng cách sửa `metadata.namespace` tại chỗ. Thông thường phải tạo đối tượng tương ứng trong namespace mới, kiểm tra dependencies (Secret, ConfigMap, PVC, ServiceAccount, quyền) và quản lý chuyển lưu lượng/trạng thái; cần cân nhắc di chuyển dữ liệu.
+You cannot "change the namespace" of an existing Deployment/Pod by editing `metadata.namespace` in place. Typically, you must create the corresponding object in the new namespace, verify dependencies (Secrets, ConfigMaps, PVCs, ServiceAccounts, permissions), and manage traffic/state cutover; data migration must also be considered.
 
-## 5. Namespace mặc định và namespace hệ thống
+## 5. Default and System Namespaces
 
-Một cluster Kubernetes thường có sẵn các namespace:
+A Kubernetes cluster typically comes with built-in namespaces:
 
-| Namespace | Mục đích điển hình | Lưu ý |
+| Namespace | Typical Purpose | Notes |
 | --- | --- | --- |
-| `default` | Namespace dùng khi chưa chỉ định namespace khác | Không phải vùng cô lập đặc biệt hoặc mặc định an toàn cho mọi team |
-| `kube-system` | Chứa thành phần hệ thống Kubernetes và add-on | Không nên dùng làm nơi triển khai ứng dụng thực hành |
-| `kube-public` | Chứa resource có thể được cấu hình để nhiều người, kể cả người chưa xác thực trong một số tình huống, đọc | Không nên đặt Secret hoặc dữ liệu nhạy cảm dựa vào tên namespace |
-| `kube-node-lease` | Chứa đối tượng Lease phục vụ heartbeat/trạng thái node | Phục vụ cơ chế nội bộ; không dùng cho workload thông thường |
+| `default` | Namespace used when no other namespace is specified | Not a special isolation zone or inherently safe default for all teams |
+| `kube-system` | Contains Kubernetes system components and add-ons | Should not be used as a place to deploy practice applications |
+| `kube-public` | Contains resources that can be configured to be readable by many users, including unauthenticated users in some scenarios | Do not place Secrets or sensitive data based on the namespace name |
+| `kube-node-lease` | Contains Lease objects for node heartbeats/status | Serves internal mechanisms; not for regular workloads |
 
-Các namespace hệ thống có thể bổ sung hoặc thay đổi tùy bản phân phối và nhà cung cấp. Nên tạo **namespace thực hành riêng** để dễ quan sát và dọn dẹp, thay vì áp dụng bài tập vào `default` hoặc `kube-system`.
+System namespaces may be added or vary depending on the distribution and provider. You should create **dedicated practice namespaces** for easy observation and cleanup, rather than applying exercises into `default` or `kube-system`.
 
-Namespace có thể mang nhãn/annotation:
+A Namespace can carry labels/annotations:
 
 ```yaml
 apiVersion: v1
@@ -258,13 +258,13 @@ metadata:
     description: "Namespace for Kubernetes learning exercises"
 ```
 
-Nhãn có thể được các policy hoặc công cụ quản trị dùng để chọn namespace; annotation thường dành cho metadata không dùng làm selector. Nhãn **tự nó không kích hoạt quyền RBAC, quota, hạn chế mạng hoặc cơ chế cách ly**: cần controller/chính sách thực sự sử dụng nhãn đó.
+Labels can be used by policies or management tools to select namespaces; annotations are generally for metadata not used as selectors. Labels **do not by themselves activate RBAC permissions, quotas, network restrictions, or isolation mechanisms**: there must be a controller/policy that actually consumes those labels.
 
-## 6. Thực hành: cùng tên Deployment và Service ở hai namespace
+## 6. Hands-On: Same Deployment and Service Name in Two Namespaces
 
-Mục tiêu là quan sát rằng **cùng manifest và cùng tên** có thể tạo ra hai nhóm workload độc lập về định danh API. Ví dụ yêu cầu cluster thử nghiệm có `kubectl` hoạt động, quyền tạo namespace/Deployment/Service/Pod và worker node kéo được image công khai. Nếu không có quyền tạo namespace, thay các lệnh tạo bằng hai namespace thử nghiệm do quản trị viên cấp.
+The goal is to observe that the **same manifest and same name** can create two workloads with independent API identities. This example requires a test cluster with working `kubectl`, permission to create namespaces/Deployments/Services/Pods, and worker nodes able to pull public images. If you lack permission to create namespaces, replace the creation commands with two test namespaces provided by your administrator.
 
-### 6.1. Tạo hai namespace thử nghiệm
+### 6.1. Create Two Test Namespaces
 
 ```bash
 kubectl config current-context
@@ -274,11 +274,11 @@ kubectl create namespace demo-green
 kubectl get namespaces demo-blue demo-green
 ```
 
-Không chạy `create` nếu namespace cùng tên đã tồn tại và chứa workload của người khác. Chọn tên riêng phù hợp cluster của bạn và nhất quán thay tên trong toàn bộ ví dụ nếu cần.
+Do not run `create` if a namespace with the same name already exists and contains someone else's workloads. Choose unique names appropriate for your cluster and replace the names consistently throughout the example if needed.
 
-### 6.2. Một manifest dùng cho cả hai namespace
+### 6.2. One Manifest Used for Both Namespaces
 
-Tạo file `web-lab.yaml` **không khai báo `metadata.namespace`**:
+Create `web-lab.yaml` **without declaring `metadata.namespace`**:
 
 ```yaml
 apiVersion: apps/v1
@@ -332,21 +332,21 @@ spec:
       targetPort: http
 ```
 
-Triển khai:
+Deploy:
 
 ```bash
-# Kiểm tra manifest với API server trước khi lưu
+# Validate the manifest against the API server before persisting
 kubectl -n demo-blue apply --dry-run=server -f web-lab.yaml
 kubectl -n demo-green apply --dry-run=server -f web-lab.yaml
 
-# Tạo cùng Kind và tên trong hai namespace
+# Create the same Kind and name in two namespaces
 kubectl -n demo-blue apply -f web-lab.yaml
 kubectl -n demo-green apply -f web-lab.yaml
 ```
 
-**Vì sao không xung đột?** Cả hai lần apply tạo `Deployment/demo-web` và `Service/demo-web`, nhưng mỗi đối tượng thuộc namespace riêng. Đây là hai workload khác nhau, không phải một Deployment được chia sẻ cho cả hai namespace.
+**Why is there no conflict?** Both applies create `Deployment/demo-web` and `Service/demo-web`, but each object belongs to its own namespace. These are two distinct workloads, not a single Deployment shared across both namespaces.
 
-### 6.3. Quan sát trạng thái và metadata
+### 6.3. Observe Status and Metadata
 
 ```bash
 kubectl -n demo-blue rollout status deployment/demo-web --timeout=120s
@@ -355,25 +355,25 @@ kubectl -n demo-green rollout status deployment/demo-web --timeout=120s
 kubectl -n demo-blue get deployments,services,pods -o wide
 kubectl -n demo-green get deployments,services,pods -o wide
 
-# Xem namespace ngay trong kết quả, nếu danh tính có quyền list tất cả
+# View the namespace directly in output, if your identity has list-all permissions
 kubectl get deployments -A
 kubectl get pods -A
 
-# Xem metadata.namespace của một đối tượng cụ thể
+# View metadata.namespace of a specific object
 kubectl -n demo-blue get deployment demo-web \
   -o jsonpath='{.metadata.namespace}{" / "}{.metadata.name}{"\n"}'
 ```
 
-Kết quả mong đợi sau khi rollout thành công:
+Expected state after a successful rollout:
 
-| Namespace | Kind | Tên | Ý nghĩa |
+| Namespace | Kind | Name | Meaning |
 | --- | --- | --- | --- |
-| `demo-blue` | Deployment | `demo-web` | Quản lý một Pod trong `demo-blue` |
-| `demo-blue` | Service | `demo-web` | Tìm Pod có label `app: demo-web` trong `demo-blue` |
-| `demo-green` | Deployment | `demo-web` | Quản lý một Pod khác trong `demo-green` |
-| `demo-green` | Service | `demo-web` | Tìm Pod có label phù hợp trong `demo-green` |
+| `demo-blue` | Deployment | `demo-web` | Manages one Pod in `demo-blue` |
+| `demo-blue` | Service | `demo-web` | Selects Pods with label `app: demo-web` in `demo-blue` |
+| `demo-green` | Deployment | `demo-web` | Manages a different Pod in `demo-green` |
+| `demo-green` | Service | `demo-web` | Selects matching Pods in `demo-green` |
 
-Đối chiếu thêm endpoint của hai Service:
+Also compare the endpoints of the two Services:
 
 ```bash
 kubectl -n demo-blue get endpointslices \
@@ -382,54 +382,54 @@ kubectl -n demo-green get endpointslices \
   -l kubernetes.io/service-name=demo-web
 ```
 
-Hai Service có cùng selector `app: demo-web` **không gộp Pod của hai namespace**. Selector của Service thông thường tìm Pod **trong chính namespace của Service**. Địa chỉ ClusterIP và backend EndpointSlice riêng giúp bạn thấy sự khác biệt.
+Two Services with the same selector `app: demo-web` **do not merge Pods from both namespaces**. A standard Service selector finds Pods **within the Service's own namespace**. Separate ClusterIP addresses and backend EndpointSlices let you observe the difference.
 
-### 6.4. Tên DNS của Service ở hai namespace
+### 6.4. Service DNS Names in Two Namespaces
 
-Trong cluster dùng miền mặc định `cluster.local`, hai Service có tên DNS đầy đủ khác nhau:
+In a cluster using the default `cluster.local` domain, the two Services have different fully qualified DNS names:
 
 ```text
 demo-web.demo-blue.svc.cluster.local
 demo-web.demo-green.svc.cluster.local
 ```
 
-Pod trong namespace `demo-blue` thường có thể dùng tên ngắn `demo-web` để gọi Service cùng namespace. Từ `demo-green`, muốn gọi Service của `demo-blue` nên dùng tên đủ phần namespace như `demo-web.demo-blue` hoặc tên miền đầy đủ. **Miền DNS của cluster có thể khác `cluster.local`**, cần kiểm tra cấu hình cụm nếu tên đầy đủ không phân giải.
+A Pod in namespace `demo-blue` can usually use the short name `demo-web` to call the Service in the same namespace. From `demo-green`, to call the Service in `demo-blue`, you should use a name that includes the namespace such as `demo-web.demo-blue` or the full domain name. **A cluster's DNS domain can differ from `cluster.local`**, so check your cluster configuration if the full name does not resolve.
 
-Các namespace **không tự chặn traffic chéo nhau**. Nếu NetworkPolicy, service mesh, firewall hoặc cơ chế khác không giới hạn, một Pod ở `demo-green` vẫn có thể kết nối đến Service trong `demo-blue` qua tên DNS thích hợp. Việc truy cập thành công còn phụ thuộc port, NetworkPolicy, CNI và trạng thái ứng dụng.
+Namespaces **do not automatically block cross-namespace traffic**. Unless a NetworkPolicy, service mesh, firewall, or other mechanism restricts it, a Pod in `demo-green` can still connect to a Service in `demo-blue` via the appropriate DNS name. Successful access still depends on ports, NetworkPolicy, CNI, and application state.
 
-### 6.5. Dọn dẹp trong phạm vi bài tập
+### 6.5. Cleanup Within Exercise Scope
 
-Xóa **đúng các đối tượng** đã tạo trước:
+Delete **only the created objects** first:
 
 ```bash
 kubectl -n demo-blue delete -f web-lab.yaml
 kubectl -n demo-green delete -f web-lab.yaml
 ```
 
-Chỉ xóa namespace nếu **chính bạn vừa tạo riêng cho bài này**, đã xác minh không chứa tài nguyên khác hoặc dữ liệu cần giữ:
+Only delete the namespaces if **you created them specifically for this exercise** and have verified they contain no other resources or data that must be kept:
 
 ```bash
 kubectl delete namespace demo-blue demo-green
 ```
 
-Xóa namespace có thể kéo theo xóa nhiều đối tượng namespaced, nên không thực hiện theo thói quen trên cluster dùng chung.
+Deleting a namespace can cascade-delete many namespaced objects, so do not run it out of habit on a shared cluster.
 
-## 7. Namespace không đồng nghĩa với cô lập bảo mật
+## 7. Namespaces Are Not Security Isolation
 
-Namespace giúp phân chia phạm vi, nhưng **quyền, network và tài nguyên** là các lớp chính sách riêng phải cấu hình phù hợp.
+Namespaces help divide scope, but **permissions, networking, and resources** are separate policy layers that must be configured appropriately.
 
-| Mục tiêu | Cơ chế Kubernetes liên quan | Điều không tự xảy ra khi tạo Namespace |
+| Goal | Related Kubernetes Mechanism | What Does Not Happen Automatically When Creating a Namespace |
 | --- | --- | --- |
-| Phân quyền truy cập API | `Role`, `RoleBinding`, `ClusterRole`, `ClusterRoleBinding` | Người dùng không tự bị giới hạn chỉ đọc namespace của mình |
-| Giới hạn số Pod/CPU/RAM khai báo | `ResourceQuota`, `LimitRange` | Không tự có quota hoặc default requests/limits |
-| Hạn chế kết nối đến/đi từ Pod | `NetworkPolicy` và CNI hỗ trợ enforcement | Không tự chặn kết nối xuyên namespace |
-| Quy định bảo mật Pod | Pod Security Admission, policy admission phù hợp | Không tự cấm container đặc quyền hoặc hostPath |
-| Tách tài nguyên máy tính | Node pool, taints/tolerations, affinity, quota và scheduling | Pod của hai namespace không tự được đặt trên các node khác nhau |
-| Quản lý dữ liệu riêng | Secret/PVC/RBAC/storage backend/backup và chính sách hạ tầng | Không tự mã hóa, sao lưu hoặc cô lập volume vật lý |
+| Authorize API access | `Role`, `RoleBinding`, `ClusterRole`, `ClusterRoleBinding` | Users are not automatically restricted to reading only their own namespace |
+| Limit declared Pod/CPU/RAM counts | `ResourceQuota`, `LimitRange` | No automatic quotas or default requests/limits |
+| Restrict traffic to/from Pods | `NetworkPolicy` and a CNI supporting enforcement | Cross-namespace traffic is not automatically blocked |
+| Enforce Pod security standards | Pod Security Admission, appropriate admission policies | Privileged containers or hostPath are not automatically forbidden |
+| Separate compute resources | Node pools, taints/tolerations, affinity, quotas, and scheduling | Pods from two namespaces are not automatically placed on different nodes |
+| Isolate data management | Secret/PVC/RBAC/storage backend/backups and infra policies | Physical volumes are not automatically encrypted, backed up, or isolated |
 
-### 7.1. RBAC: quyền theo namespace và quyền toàn cụm
+### 7.1. RBAC: Namespaced Permissions vs. Cluster-Wide Permissions
 
-Giả sử đội A chỉ được xem Deployment trong `demo-blue`:
+Suppose team A should only be able to view Deployments in `demo-blue`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -457,9 +457,9 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Ví dụ này chỉ minh họa chính sách: cần tạo `ServiceAccount/viewer` trong `demo-blue` riêng nếu muốn áp dụng binding. `RoleBinding` giới hạn hiệu lực của Role vào **namespace chứa binding**. Để tái sử dụng bộ quy tắc quyền, RoleBinding có thể tham chiếu **ClusterRole**; khi đó các quyền cho namespaced resource vẫn được cấp **trong namespace của RoleBinding**. Ngược lại, **ClusterRoleBinding** thường cấp các quyền mà ClusterRole mô tả ở phạm vi toàn cluster, tùy resource/verb.
+This example only illustrates the policy: you must separately create `ServiceAccount/viewer` in `demo-blue` if you want to apply the binding. A `RoleBinding` restricts the effect of a Role to the **namespace containing the binding**. To reuse a rule set, a RoleBinding can reference a **ClusterRole**; in that case, permissions for namespaced resources are still granted **only within the RoleBinding's namespace**. Conversely, a **ClusterRoleBinding** generally grants the permissions described by a ClusterRole across the entire cluster, depending on resources/verbs.
 
-Kiểm tra quyền của danh tính hiện tại:
+Check the permissions of the current identity:
 
 ```bash
 kubectl auth can-i get deployments -n demo-blue
@@ -467,11 +467,11 @@ kubectl auth can-i list pods -n demo-green
 kubectl auth can-i get nodes
 ```
 
-Lệnh `kubectl auth can-i` kiểm tra quyền **Kubernetes API**, không xác nhận quyền truy cập registry, cơ sở dữ liệu hay kết nối mạng giữa Pod.
+`kubectl auth can-i` checks **Kubernetes API** permissions; it does not verify registry access, database credentials, or Pod-to-Pod network connectivity.
 
-### 7.2. Quota và LimitRange trong namespace
+### 7.2. Quotas and LimitRange in a Namespace
 
-`ResourceQuota` có thể đặt ngưỡng tổng số Pod hoặc tổng tài nguyên yêu cầu trong namespace. Ví dụ **minh họa, không áp dụng lên namespace dùng chung nếu chưa đánh giá workload**:
+`ResourceQuota` can cap the total number of Pods or total requested resources in a namespace. This example is **illustrative; do not apply it to a shared namespace without evaluating workloads**:
 
 ```yaml
 apiVersion: v1
@@ -486,9 +486,9 @@ spec:
     requests.memory: 2Gi
 ```
 
-`LimitRange` có thể áp dụng default/min/max cho tài nguyên container/Pod/PVC theo loại được hỗ trợ. Các cơ chế này **không tạo thêm CPU/RAM thực tế**: scheduler vẫn phải tìm node có tài nguyên phù hợp. Khi quota bị vượt, API có thể từ chối tạo Pod và Deployment không đạt số replica mong muốn.
+`LimitRange` can apply defaults/min/max values for container/Pod/PVC resources according to supported types. These mechanisms **do not create additional physical CPU/RAM**: the scheduler still has to find a node with sufficient capacity. When a quota is exceeded, the API may reject Pod creation and a Deployment will not reach its desired replica count.
 
-Quan sát:
+Observe:
 
 ```bash
 kubectl -n demo-blue get resourcequota
@@ -496,11 +496,11 @@ kubectl -n demo-blue describe resourcequota
 kubectl -n demo-blue get limitrange
 ```
 
-### 7.3. NetworkPolicy phải được cấu hình và thực thi
+### 7.3. NetworkPolicy Must Be Configured and Enforced
 
-`NetworkPolicy` là một resource **namespaced**. Chính sách có `podSelector` để chọn Pod **trong namespace của NetworkPolicy**; `namespaceSelector` có thể được dùng trong rule để chọn nguồn hoặc đích ở namespace khác. Việc enforcement phụ thuộc CNI/network plugin của cluster có hỗ trợ NetworkPolicy hay không.
+`NetworkPolicy` is a **namespaced** resource. A policy has a `podSelector` to select Pods **within the NetworkPolicy's namespace**; `namespaceSelector` can be used in rules to select sources or destinations in other namespaces. Actual enforcement depends on whether the cluster's CNI/network plugin supports NetworkPolicy.
 
-Ví dụ **chỉ để đọc**, chính sách sau nếu được áp dụng sẽ chọn tất cả Pod trong namespace `demo-blue` và không cho phép ingress nào tới các Pod đó (trừ các trường hợp ngoại lệ do dataplane/implementation áp dụng):
+As a **read-only example**, if applied, the following policy selects all Pods in namespace `demo-blue` and allows no ingress traffic to those Pods (subject to exceptions applied by the dataplane/implementation):
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -514,19 +514,19 @@ spec:
     - Ingress
 ```
 
-Không áp dụng chính sách “deny all” vào workload thật nếu chưa đánh giá luồng truy cập; có thể làm gián đoạn dịch vụ. Chính sách trên tập trung vào **ingress**, không tự đặt **egress default-deny**. NetworkPolicy không thay thế RBAC, TLS hoặc kiểm soát người dùng ứng dụng.
+Do not apply a "deny all" policy to real workloads without evaluating traffic flows; it can disrupt services. The policy above focuses on **ingress** and does not automatically set **egress default-deny**. NetworkPolicy does not replace RBAC, TLS, or application-level user access control.
 
-## 8. Các quan hệ xuyên namespace cần hiểu đúng
+## 8. Cross-Namespace Relationships to Understand Correctly
 
-### 8.1. Secret, ConfigMap và ServiceAccount
+### 8.1. Secret, ConfigMap, and ServiceAccount
 
-Pod trong `demo-blue` không thể dùng một tham chiếu Secret thông thường như `secretKeyRef` để truy cập trực tiếp Secret cùng tên ở `demo-green`. Tương tự, `imagePullSecrets` và phần lớn tham chiếu cấu hình Pod được phân giải trong **namespace của Pod**. Nếu cần sử dụng credential tại nhiều namespace, hãy triển khai cơ chế đồng bộ cấp phát Secret được quản lý, giới hạn quyền và xoay vòng thay vì giả định Secret có phạm vi toàn cluster.
+A Pod in `demo-blue` cannot use a standard Secret reference like `secretKeyRef` to directly access a Secret with the same name in `demo-green`. Similarly, `imagePullSecrets` and most Pod configuration references are resolved within the **Pod's namespace**. If credentials must be used across multiple namespaces, implement a managed Secret distribution/sync mechanism with scoped permissions and rotation rather than assuming Secrets are cluster-scoped.
 
-ServiceAccount cũng là namespaced. Khi tạo một Pod trong `demo-blue`, `serviceAccountName` tham chiếu ServiceAccount thuộc `demo-blue`; RoleBinding có thể tham chiếu một subject ServiceAccount của namespace khác nếu chính sách cấp quyền được định nghĩa rõ, nhưng bản thân ServiceAccount không “di chuyển” theo binding.
+ServiceAccounts are also namespaced. When creating a Pod in `demo-blue`, `serviceAccountName` references a ServiceAccount belonging to `demo-blue`; a RoleBinding can reference a ServiceAccount subject from another namespace if the permission policy is explicitly defined, but the ServiceAccount itself does not "move" with the binding.
 
-### 8.2. Storage: PVC theo namespace, PV theo cluster
+### 8.2. Storage: Namespaced PVC, Cluster-Scoped PV
 
-`PersistentVolumeClaim` (PVC) được tạo trong namespace của workload; `PersistentVolume` (PV) là tài nguyên cluster-scoped. Một PVC được bind vào một PV tương thích, theo StorageClass, access mode, capacity và topology. Một PV đã bind thường không thể đồng thời bind tùy ý cho các PVC độc lập ở hai namespace.
+A `PersistentVolumeClaim` (PVC) is created in the workload's namespace; a `PersistentVolume` (PV) is a cluster-scoped resource. A PVC binds to a compatible PV based on StorageClass, access mode, capacity, and topology. An already-bound PV generally cannot be arbitrarily bound at the same time to independent PVCs in two namespaces.
 
 ```mermaid
 flowchart LR
@@ -540,57 +540,57 @@ flowchart LR
        SC["StorageClass fast"]
     end
     C -->|"bind"| PV
-    C -. "chọn lớp lưu trữ" .-> SC
+    C -. "selects storage class" .-> SC
 ```
 
-Nếu xóa namespace và PVC, việc **giữ hay xóa dữ liệu vật lý** còn tùy vào `persistentVolumeReclaimPolicy` và nhà cung cấp lưu trữ. Không coi việc xóa namespace là thao tác dọn dẹp dữ liệu an toàn hoặc có thể đảo ngược. Với dữ liệu quan trọng, cần backup và thử restore trước mọi thay đổi liên quan.
+If you delete a namespace and its PVC, whether **physical data is retained or deleted** depends on `persistentVolumeReclaimPolicy` and the storage provider. Do not treat deleting a namespace as a safe or reversible data-cleanup operation. For critical data, take backups and test restores before making related changes.
 
-### 8.3. Cluster resources được workload namespaced dùng chung
+### 8.3. Cluster Resources Shared by Namespaced Workloads
 
-Pod của bất kỳ namespace nào có thể được scheduler xem xét để chạy trên node phù hợp, trừ khi có ràng buộc hoặc chính sách ngăn cản. Pod có thể tham chiếu StorageClass, PriorityClass và các cơ chế toàn cluster mà API cho phép. Vì vậy, phân chia namespace không tự chia node theo team, không bảo đảm chống tác động “noisy neighbor” và không bảo đảm một namespace được dành sẵn dung lượng node.
+Pods from any namespace can be considered by the scheduler to run on any suitable node, unless constraints or policies prevent it. Pods can reference StorageClass, PriorityClass, and other cluster-wide mechanisms permitted by the API. Therefore, dividing into namespaces does not automatically partition nodes by team, guarantee protection against "noisy neighbor" effects, or reserve node capacity for a namespace.
 
-### 8.4. Service discovery và truy cập xuyên namespace
+### 8.4. Service Discovery and Cross-Namespace Access
 
-Service là namespaced. Từ một Pod ở namespace khác, dùng **tên có kèm namespace** để phân giải chính xác Service:
+Services are namespaced. From a Pod in another namespace, use a **namespace-qualified name** to accurately resolve the Service:
 
 ```text
 http://demo-web.demo-blue:80/
 http://demo-web.demo-blue.svc.cluster.local:80/
 ```
 
-Ví dụ này giả định tên DNS cluster domain là `cluster.local`. Việc phân giải DNS chỉ tìm ra endpoint logic, không tự cho phép truy cập khi network policy, firewall, proxy, service mesh hoặc ứng dụng có kiểm soát khác.
+This example assumes the cluster DNS domain is `cluster.local`. DNS resolution only locates the logical endpoint; it does not automatically permit access when network policies, firewalls, proxies, service meshes, or applications enforce other controls.
 
-## 9. Những lỗi thường gặp khi nhầm scope
+## 9. Common Errors When Confusing Scope
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xác minh |
+| Symptom | Cause to Check | How to Verify |
 | --- | --- | --- |
-| `kubectl get pod web` báo `NotFound` dù Pod tồn tại | Đang ở sai namespace, hoặc `web` không phải tên Pod thực tế | `kubectl get pods -n <namespace>`, hoặc `-A` nếu có quyền |
-| `kubectl apply -f ...` tạo tài nguyên vào `default` | Thiếu `metadata.namespace` và context không đặt namespace khác | Kiểm tra namespace trong manifest, context và `-n` |
-| API báo namespace không tồn tại | Namespace chưa tạo hoặc gõ sai tên | `kubectl get namespaces` và kiểm tra tên chính xác |
-| YAML Node/PV chứa `metadata.namespace` | Đã hiểu nhầm resource cấp cluster là namespaced | `kubectl api-resources --namespaced=false`, sửa manifest |
-| `Forbidden` khi `get -A` | Có quyền đọc từng namespace nhưng không có quyền list trên toàn cluster | `kubectl auth can-i list pods -A`; hỏi phạm vi quyền phù hợp |
-| Deployment không tạo đủ Pod, Events báo `exceeded quota` | ResourceQuota trong namespace bị vượt | `kubectl -n <namespace> describe resourcequota`, Events/describe ReplicaSet |
-| Pod không tìm thấy Secret/ConfigMap | Secret/ConfigMap ở namespace khác hoặc tên tham chiếu sai | `kubectl get secret/configmap -n <namespace>`, kiểm tra Pod spec |
-| Service tồn tại nhưng không có backend | Selector không khớp nhãn Pod cùng namespace hoặc Pod chưa Ready | `kubectl get pods --show-labels -n ...` và `get endpointslices -n ...` |
-| Pod giữa hai namespace vẫn kết nối được | Chưa có NetworkPolicy phù hợp hoặc CNI không thực thi | Kiểm tra policy, phạm vi selector và tính năng network plugin |
-| Namespace bị kẹt `Terminating` | Có finalizer/tài nguyên còn chờ cleanup hoặc controller phụ thuộc chưa xong | `kubectl describe namespace`, API conditions/finalizers, log controller |
+| `kubectl get pod web` reports `NotFound` even though the Pod exists | In the wrong namespace, or `web` is not the actual Pod name | `kubectl get pods -n <namespace>`, or `-A` if permitted |
+| `kubectl apply -f ...` creates resources in `default` | Missing `metadata.namespace` and the context has no other namespace set | Check namespace in manifest, context, and `-n` |
+| API reports namespace does not exist | Namespace not yet created or misspelled | `kubectl get namespaces` and verify exact spelling |
+| Node/PV YAML contains `metadata.namespace` | Mistakenly treated a cluster-scoped resource as namespaced | `kubectl api-resources --namespaced=false`, fix the manifest |
+| `Forbidden` when running `get -A` | Have read permission per namespace but lack cluster-wide list permission | `kubectl auth can-i list pods -A`; check appropriate permission scope |
+| Deployment does not create enough Pods; Events report `exceeded quota` | ResourceQuota in the namespace has been exceeded | `kubectl -n <namespace> describe resourcequota`, Events/describe ReplicaSet |
+| Pod cannot find Secret/ConfigMap | Secret/ConfigMap is in another namespace or reference name is wrong | `kubectl get secret/configmap -n <namespace>`, check Pod spec |
+| Service exists but has no backends | Selector does not match Pod labels in the same namespace, or Pod is not Ready | `kubectl get pods --show-labels -n ...` and `get endpointslices -n ...` |
+| Pods in two namespaces can still connect | Missing appropriate NetworkPolicy or CNI does not enforce it | Check policy, selector scope, and network plugin capabilities |
+| Namespace stuck in `Terminating` | Finalizer/resources waiting for cleanup or dependent controller not finished | `kubectl describe namespace`, API conditions/finalizers, controller logs |
 
-**Lệnh điều tra theo thứ tự:**
+**Investigation commands in order:**
 
 ```bash
-# 1. Đúng cluster và namespace?
+# 1. Right cluster and namespace?
 kubectl config current-context
 kubectl config view --minify -o jsonpath='{..namespace}'
 kubectl get namespaces
 
-# 2. Resource này có namespace không?
+# 2. Is this resource namespaced?
 kubectl api-resources --namespaced=true
 
-# 3. Resource nằm ở đâu? Cần quyền list phù hợp
+# 3. Where is the resource located? Requires appropriate list permissions
 kubectl get deployments -A
 kubectl -n demo-blue get deployment demo-web -o yaml
 
-# 4. Có bị quota/policy hoặc selector ảnh hưởng?
+# 4. Affected by quota/policy or selector?
 kubectl -n demo-blue get resourcequota,limitrange
 kubectl -n demo-blue get networkpolicy
 kubectl -n demo-blue get pods --show-labels
@@ -598,19 +598,19 @@ kubectl -n demo-blue get endpointslices \
   -l kubernetes.io/service-name=demo-web
 ```
 
-Trong thực tế, “không tìm thấy” có thể do tên Pod được sinh bởi ReplicaSet, sai namespace, Kind sai, resource đã bị thay thế hoặc chưa có quyền xem. Hãy đọc rõ lỗi `NotFound`, `Forbidden` hay lỗi truy cập API để xác định nhóm nguyên nhân trước.
+In practice, "not found" can result from a ReplicaSet-generated Pod name, wrong namespace, wrong Kind, a replaced resource, or lack of view permissions. Read the exact `NotFound`, `Forbidden`, or API access error carefully to identify the cause category first.
 
-### 9.1. Xóa namespace là thao tác có phạm vi rộng
+### 9.1. Deleting a Namespace Is a Broad Operation
 
-`kubectl delete namespace <name>` yêu cầu xóa đối tượng Namespace và thường kích hoạt quá trình xóa các tài nguyên namespaced bên trong qua cơ chế controller/garbage collection. Trạng thái `Terminating` có thể kéo dài nếu finalizer hoặc API extension không hoạt động. **Không xóa cưỡng bức finalizer để “dọn nhanh”** nếu chưa hiểu ảnh hưởng, vì có thể để lại tài nguyên bên ngoài cluster hoặc dữ liệu không được thu hồi đúng cách.
+`kubectl delete namespace <name>` requests deletion of the Namespace object and typically triggers deletion of the namespaced resources inside it via controllers/garbage collection. The `Terminating` state can persist if finalizers or API extensions are not functioning. **Do not force-remove finalizers for a "quick cleanup"** without understanding the impact, as this can leave external resources orphaned or prevent data from being reclaimed properly.
 
-Tài nguyên **cluster-scoped** như Node, StorageClass, CRD không bị xóa chỉ vì một namespace bị xóa. Dữ liệu thực tế liên quan PV hoặc dịch vụ cloud vẫn phụ thuộc quy tắc reclaim và thành phần tích hợp của cluster. Hãy điều tra và có kế hoạch phục hồi trước khi xử lý namespace mắc kẹt.
+**Cluster-scoped** resources such as Nodes, StorageClasses, and CRDs are not deleted simply because a namespace is deleted. Actual data associated with PVs or cloud services still depends on reclaim rules and cluster integrations. Investigate and prepare a recovery plan before handling a stuck namespace.
 
-## 10. Thiết kế namespace cho môi trường làm việc thực tế
+## 10. Designing Namespaces for Real-World Environments
 
-Không có một mô hình đặt namespace áp dụng cho mọi tổ chức. Có thể đặt theo **đội**, **ứng dụng**, **môi trường** hoặc kết hợp chúng, miễn là ranh giới quyền và vận hành rõ ràng.
+There is no single namespace naming model for every organization. You can organize by **team**, **application**, **environment**, or a combination of them, as long as ownership and operational boundaries are clear.
 
-Ví dụ:
+Example:
 
 ```text
 app-catalog-dev
@@ -620,30 +620,30 @@ team-payments-dev
 team-payments-prod
 ```
 
-Khi thiết kế, cần giải đáp:
+When designing, answer these questions:
 
-1. **Ai sở hữu namespace và workload?** Dùng tên nhất quán, labels/annotations và quy trình tạo/xóa.
-2. **Ai được làm gì?** Dùng Role/RoleBinding theo nhu cầu; cấp ClusterRoleBinding chỉ khi thực sự cần quyền rộng.
-3. **Quota bao nhiêu?** Tính dựa vào requests/limits, tải cực đại và sức chứa node; thêm LimitRange nếu phù hợp.
-4. **Traffic nào được phép?** Thiết kế NetworkPolicy theo luồng dịch vụ, cân nhắc DNS và lối ra cần thiết.
-5. **Credential/dữ liệu thuộc ai?** Thiết kế quyền Secret, ServiceAccount, PVC, backup và quy trình xoay vòng riêng.
-6. **Mức độ cô lập cần đến đâu?** Với môi trường nhiều tenant không tin cậy nhau hoặc yêu cầu pháp lý/kiểm soát cao, có thể cần **cluster hoặc node pool riêng** và các biện pháp bổ sung ngoài namespace.
-7. **Làm thế nào đo lường và khắc phục sự cố?** Chuẩn hóa logs/metrics theo namespace, owner và workload; có runbook cho quota, scheduling, networking, image pull và rollout.
+1. **Who owns the namespace and workloads?** Use consistent names, labels/annotations, and creation/deletion workflows.
+2. **Who can do what?** Use Role/RoleBinding as needed; grant ClusterRoleBinding only when broad permissions are genuinely required.
+3. **How much quota?** Calculate based on requests/limits, peak load, and node capacity; add LimitRange if appropriate.
+4. **What traffic is allowed?** Design NetworkPolicy according to service flows, accounting for DNS and required egress.
+5. **Who owns credentials/data?** Design separate Secret permissions, ServiceAccounts, PVCs, backups, and rotation procedures.
+6. **How much isolation is needed?** For untrusted multi-tenant environments or strict regulatory/compliance requirements, **separate clusters or node pools** and additional controls beyond namespaces may be required.
+7. **How will you measure and troubleshoot?** Standardize logs/metrics by namespace, owner, and workload; maintain runbooks for quotas, scheduling, networking, image pulls, and rollouts.
 
-Namespace là một lớp tổ chức rất hữu ích khi đi cùng chính sách và quan sát phù hợp. Thiết kế tốt giúp ứng dụng nhiều đội cùng vận hành an toàn trên cluster mà không nhầm lẫn tài nguyên hoặc quyền.
+Namespaces are a very useful organizational layer when paired with proper policies and observability. Good design helps multi-team applications operate safely on a cluster without confusing resources or permissions.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Vì sao `Namespace` là cluster-scoped trong khi `Deployment` là namespaced? Hai Deployment cùng tên có thể đồng thời tồn tại trong hai namespace không?
-2. Lệnh nào cho biết một Kind bất kỳ có phải namespaced không, kể cả khi Kind đó do CRD định nghĩa?
-3. Một Pod thuộc `team-a` được scheduler đặt lên `worker-2`. Node này có thuộc namespace `team-a` không?
-4. Vì sao `kubectl get pods` và `kubectl get pods -A` có thể cho số lượng kết quả khác nhau? Khi nào `-A` bị từ chối?
-5. `RoleBinding` trong `team-a` tham chiếu một ClusterRole có quy tắc `get/list pods`. Quyền đọc Pod được cấp trong phạm vi nào?
-6. Nếu Service ở `team-a` có selector `app: web`, nó có chọn Pod `app: web` trong `team-b` không? Từ `team-b` gọi Service `web` của `team-a` qua DNS như thế nào?
-7. Vì sao namespace mới tạo không tự bảo vệ Pod khỏi các kết nối từ namespace khác?
-8. Khi xóa namespace chứa một PVC đã bind PV, có chắc cả PV và dữ liệu vật lý bị xóa cùng lúc không?
-9. Một Deployment muốn chạy ba Pod nhưng namespace đã chạm `ResourceQuota`. Sự cố xuất hiện ở lớp nào và kiểm tra bằng lệnh gì?
+1. Why is `Namespace` cluster-scoped while `Deployment` is namespaced? Can two Deployments with the same name coexist in two namespaces?
+2. Which command tells you whether any given Kind is namespaced, even when that Kind is defined by a CRD?
+3. A Pod belonging to `team-a` is placed by the scheduler onto `worker-2`. Does this Node belong to namespace `team-a`?
+4. Why can `kubectl get pods` and `kubectl get pods -A` return different counts? When is `-A` denied?
+5. A `RoleBinding` in `team-a` references a ClusterRole with `get/list pods` rules. In what scope are Pod read permissions granted?
+6. If a Service in `team-a` has selector `app: web`, does it select a Pod with `app: web` in `team-b`? How do you call the `web` Service in `team-a` via DNS from `team-b`?
+7. Why does a newly created namespace not automatically protect Pods from connections originating in other namespaces?
+8. When deleting a namespace containing a PVC bound to a PV, are both the PV and physical data guaranteed to be deleted at the same time?
+9. A Deployment wants to run three Pods, but the namespace has hit `ResourceQuota`. At which layer does the failure occur, and what command inspects it?
 
-**Gợi ý đáp án:** (1) Namespace đại diện một phạm vi đặt tên trên toàn cluster; Deployment được định danh trong namespace, nên có thể trùng tên ở namespace khác. (2) `kubectl api-resources --namespaced=true/false`. (3) Không; Node thuộc cluster, Pod thuộc namespace. (4) Lệnh đầu xem namespace đang chọn, `-A` xem nhiều namespace và cần quyền tương ứng. (5) Trong namespace của RoleBinding đối với namespaced resource. (6) Không; Service thông thường chỉ chọn Pod cùng namespace; dùng `web.team-a` hoặc FQDN phù hợp. (7) Cần NetworkPolicy/CNI và các chính sách bảo mật khác. (8) Không; phải xét reclaim policy, controller và storage backend. (9) API admission/quota có thể từ chối tạo Pod; xem Events, `kubectl describe resourcequota -n ...` và ReplicaSet.
+**Answer hints:** (1) A Namespace represents a cluster-wide naming scope; Deployments are identified within a namespace, so duplicate names are allowed across different namespaces. (2) `kubectl api-resources --namespaced=true/false`. (3) No; Nodes are cluster-scoped, Pods are namespaced. (4) The first queries the currently selected namespace; `-A` queries across namespaces and requires corresponding permissions. (5) Within the RoleBinding's namespace for namespaced resources. (6) No; standard Services only select Pods in the same namespace; use `web.team-a` or the appropriate FQDN. (7) NetworkPolicy/CNI and other security policies are required. (8) No; you must account for reclaim policy, controllers, and the storage backend. (9) API admission/quota may reject Pod creation; check Events, `kubectl describe resourcequota -n ...`, and the ReplicaSet.
 
-**Ghi nhớ:** **Tài nguyên namespaced = Kind + namespace + tên; tài nguyên cluster-scoped = Kind + tên trong cluster.** Trước khi triển khai hoặc gỡ lỗi, hãy hỏi API server về phạm vi, kiểm tra context và namespace, rồi xác minh các lớp **RBAC → quota → scheduling → networking → readiness** tương ứng. Namespace làm rõ **nơi tài nguyên tồn tại**, còn khả năng vận hành an toàn cần được bảo đảm bằng chính sách và kiểm thử thực tế.
+**Key takeaway:** **Namespaced resource = Kind + namespace + name; cluster-scoped resource = Kind + name in the cluster.** Before deploying or debugging, query the API server for scope, verify your context and namespace, and then validate the **RBAC → quota → scheduling → networking → readiness** layers accordingly. Namespaces clarify **where resources live**, while safe operations must be ensured through policies and actual testing.

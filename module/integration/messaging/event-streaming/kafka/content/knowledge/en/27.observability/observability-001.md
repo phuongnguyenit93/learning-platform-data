@@ -1,14 +1,14 @@
-# Thiết kế SLI, SLO theo luồng sự kiện và mục tiêu nghiệp vụ
+# Designing SLIs and SLOs by Event Flow and Business Objectives
 
-Một hệ thống Kafka có thể có broker khỏe, producer gửi record thành công và consumer lag thấp nhưng người dùng vẫn không nhận được kết quả đúng hạn. Ví dụ, API tạo đơn hàng đã nhận ACK từ Kafka nhưng dịch vụ thanh toán chưa xử lý event, hoặc notification bị kẹt ở một partition. Vì vậy, quan sát hệ thống event streaming cần bắt đầu từ hành trình nghiệp vụ và đo xem event có đến đúng nơi, đúng thời điểm, được xử lý thành công hay không.
+A Kafka system can have healthy brokers, producers successfully sending records, and low consumer lag, yet users still do not receive results on time. For example, the order creation API has already received an ACK from Kafka, but the payment service has not processed the event yet, or notifications are stuck on a partition. Therefore, observability for an event streaming system must start from the business journey and measure whether events arrive at the right place, at the right time, and are processed successfully.
 
-**SLI (Service Level Indicator)** là chỉ số đo chất lượng dịch vụ; **SLO (Service Level Objective)** là mục tiêu đặt cho SLI trong một cửa sổ thời gian; **SLA (Service Level Agreement)** là cam kết với khách hàng, có thể kèm điều khoản và hệ quả khi vi phạm. SLO vận hành thường là công cụ quản trị độ tin cậy nội bộ, không tự động trở thành SLA.
+**SLI (Service Level Indicator)** is a metric that measures service quality; **SLO (Service Level Objective)** is the target set for an SLI over a time window; **SLA (Service Level Agreement)** is a commitment to customers, which may include terms and consequences when violated. Operational SLOs are usually internal reliability management tools and do not automatically become SLAs.
 
-## 1. Bắt đầu từ hành trình nghiệp vụ
+## 1. Start from the Business Journey
 
-Không nên đặt SLO chỉ theo số liệu hạ tầng như CPU broker, request latency hoặc consumer lag. Những metric đó giải thích hệ thống đang hoạt động ra sao, nhưng cần nối chúng với kết quả nghiệp vụ.
+Do not set SLOs based solely on infrastructure metrics such as broker CPU, request latency, or consumer lag. Those metrics explain how the system is operating, but they need to be connected to business outcomes.
 
-Ví dụ hành trình đặt hàng:
+Example order placement journey:
 
 ~~~mermaid
 flowchart LR
@@ -20,258 +20,258 @@ flowchart LR
     F --> G["Customer sees confirmation"]
 ~~~
 
-Các câu hỏi nghiệp vụ cần trả lời:
+Business questions to answer:
 
-- Bao nhiêu phần trăm đơn hàng hợp lệ được xử lý hoàn tất?
-- Từ lúc chấp nhận đơn đến lúc trạng thái thanh toán được cập nhật mất bao lâu?
-- Bao nhiêu event bị thất lạc, xử lý trùng hoặc đưa vào DLQ?
-- Khi downstream ngừng hoạt động, backlog có được xử lý lại trong thời gian cam kết không?
-- Một khách hàng hoặc tenant có bị ảnh hưởng riêng do partition nóng không?
+- What percentage of valid orders are processed to completion?
+- How long does it take from order acceptance until the payment status is updated?
+- How many events are lost, processed redundantly, or sent to the DLQ?
+- When downstream stops working, is the backlog reprocessed within the committed time?
+- Is a single customer or tenant individually affected due to a hot partition?
 
-Hãy lập bản đồ producer, topic, consumer group, stateful processor, sink và hệ thống đích cho từng luồng nghiệp vụ quan trọng. Xác định điểm bắt đầu và điểm kết thúc có ý nghĩa với người dùng trước khi chọn metric.
+Map the producer, topic, consumer group, stateful processor, sink, and target system for each critical business flow. Identify a start point and an end point that are meaningful to the user before selecting metrics.
 
-## 2. Phân biệt SLI, SLO và SLA
+## 2. Distinguishing SLI, SLO, and SLA
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| SLI | Giá trị đo được, có công thức và nguồn dữ liệu rõ ràng | 99,95% đơn hàng được thanh toán hoặc chuyển trạng thái cuối trong 2 phút |
-| SLO | Mục tiêu cho SLI trong một cửa sổ thời gian | SLI trên đạt ít nhất 99,9% trong mỗi 30 ngày |
-| SLA | Cam kết chính thức với khách hàng/đối tác | Nếu availability dưới mức cam kết, áp dụng service credit theo hợp đồng |
+| SLI | Measurable value with a clear formula and data source | 99.95% of orders are paid or reach a final state within 2 minutes |
+| SLO | Target for an SLI within a time window | The above SLI achieves at least 99.9% in every 30-day window |
+| SLA | Formal commitment to customers/partners | If availability falls below the committed level, apply service credits per the contract |
 
-Một SLI tốt phải có:
+A good SLI must have:
 
-1. **Đối tượng đo:** request, event, transaction, tenant hoặc luồng nghiệp vụ.
-2. **Điều kiện đạt:** định nghĩa rõ thành công, đúng hạn và hợp lệ.
-3. **Tử số/mẫu số:** cách tính tỷ lệ không mơ hồ.
-4. **Nguồn dữ liệu:** metric, event timestamp, trace, audit log hoặc bảng đối soát.
-5. **Phạm vi và cửa sổ:** topic, consumer group, tenant, region và khoảng thời gian.
+1. **Measurement subject:** request, event, transaction, tenant, or business flow.
+2. **Pass condition:** clear definition of success, on time, and valid.
+3. **Numerator/denominator:** unambiguous ratio calculation.
+4. **Data source:** metric, event timestamp, trace, audit log, or reconciliation table.
+5. **Scope and window:** topic, consumer group, tenant, region, and time period.
 
-Không dùng từ “available” hoặc “processed successfully” nếu chưa định nghĩa thế nào là một lần thành công. Producer nhận acks=all là một tín hiệu về durability ở Kafka theo cấu hình replication/ISR, không đồng nghĩa downstream đã hoàn thành nghiệp vụ.
+Do not use terms like "available" or "processed successfully" without defining what counts as a success. A producer receiving `acks=all` is a durability signal in Kafka according to the replication/ISR configuration; it does not mean downstream has completed the business logic.
 
-## 3. Các nhóm SLI quan trọng cho event streaming
+## 3. Key SLI Categories for Event Streaming
 
-Một bộ SLI thường gồm nhiều chiều. Không cần biến mọi metric thành SLO; chỉ chọn những chỉ số đại diện trực tiếp cho trải nghiệm hoặc rủi ro nghiệp vụ.
+An SLI suite usually covers multiple dimensions. You do not need to turn every metric into an SLO; select only the indicators that directly represent user experience or business risk.
 
-| Nhóm SLI | Câu hỏi cần trả lời | Ví dụ chỉ số |
+| SLI Category | Question to Answer | Example Indicators |
 |---|---|---|
-| Availability | Producer/consumer có thể thực hiện chức năng cần thiết không? | Tỷ lệ request publish thành công; tỷ lệ consumer task hoạt động |
-| Freshness / latency | Event đến đích có kịp thời không? | Thời gian từ event accepted đến business completion |
-| Processing success | Event hợp lệ có được xử lý đúng không? | Tỷ lệ event kết thúc ở trạng thái thành công |
-| Durability / completeness | Event có bị mất hoặc bỏ sót không? | Tỷ lệ event đầu vào có kết quả cuối; số event chưa đối soát |
-| Throughput / capacity | Hệ thống có xử lý đủ tải không? | Event/s, byte/s và khả năng xử lý backlog |
-| Ordering / correctness | Trạng thái có đúng thứ tự và đúng quy tắc không? | Số vi phạm sequence/version theo aggregate |
-| Recovery | Sau sự cố, backlog được xử lý lại trong bao lâu? | Thời gian drain backlog sau khi dependency phục hồi |
+| Availability | Can the producer/consumer perform its required function? | Successful publish request ratio; ratio of active consumer tasks |
+| Freshness / latency | Do events reach the destination on time? | Time from event accepted to business completion |
+| Processing success | Are valid events processed properly? | Ratio of events ending in a success state |
+| Durability / completeness | Are events lost or omitted? | Ratio of input events with a final outcome; number of unreconciled events |
+| Throughput / capacity | Can the system handle sufficient load? | Events/s, bytes/s, and backlog processing capacity |
+| Ordering / correctness | Are states in the right order and compliant with business rules? | Number of sequence/version violations per aggregate |
+| Recovery | After an incident, how quickly is the backlog reprocessed? | Backlog drain time after dependency recovery |
 
-CPU, heap, disk usage, network, under-replicated partitions, request latency và broker health thường là **diagnostic metrics**. Chúng rất cần để tìm nguyên nhân, nhưng không nên thay thế SLI nghiệp vụ nếu người dùng không trực tiếp cảm nhận chúng.
+CPU, heap, disk usage, network, under-replicated partitions, request latency, and broker health are usually **diagnostic metrics**. They are essential for finding root causes, but should not replace business SLIs if users do not directly perceive them.
 
-## 4. Thiết kế SLI availability
+## 4. Designing Availability SLIs
 
-Availability của một API publish event có thể đo bằng tỷ lệ request hợp lệ được chấp nhận thành công:
+Availability of an event publish API can be measured by the ratio of valid requests accepted successfully:
 
 \[
 SLI_{publish} =
-\frac{\text{Số publish request hợp lệ thành công}}
-{\text{Tổng publish request hợp lệ}}
+\frac{\text{Number of valid publish requests succeeded}}
+{\text{Total valid publish requests}}
 \times 100\%
 \]
 
-Định nghĩa “thành công” phải bao gồm điều kiện producer nhận kết quả phù hợp với contract, ví dụ broker ACK theo acks đã chọn. Loại trừ request sai schema hoặc bị từ chối do lỗi validation chỉ khi contract nói rõ chúng không thuộc tập request hợp lệ; không loại bỏ lỗi hệ thống bằng cách gắn nhãn chúng thành invalid.
+The definition of "succeeded" must include the condition that the producer receives a result matching the contract, such as a broker ACK per the selected `acks` setting. Exclude malformed-schema requests or validation rejections only when the contract explicitly states they do not belong to the valid request set; do not exclude system errors by labeling them as invalid.
 
-Chọn rõ đơn vị đếm là một lần gọi API hay một yêu cầu nghiệp vụ logic. Nếu client retry cùng một yêu cầu do timeout, request-level SLI có thể đếm từng lần thử, còn event-level SLI nên đếm một lần theo idempotency key/event ID. Ghi rõ lựa chọn này để retry không vô tình làm phình mẫu số hoặc tạo nhiều event success cho cùng một nghiệp vụ.
+Clearly choose the counting unit as either an API call or a logical business request. If a client retries the same request due to a timeout, a request-level SLI may count each attempt, whereas an event-level SLI should count once per idempotency key/event ID. Document this choice explicitly so retries do not accidentally inflate the denominator or create multiple success events for the same business operation.
 
-Đối với consumer, có thể đo tỷ lệ event đủ điều kiện được xử lý thành công:
+For consumers, you can measure the ratio of eligible events processed successfully:
 
 \[
 SLI_{processing} =
-\frac{\text{Event hợp lệ đạt trạng thái terminal success}}
-{\text{Tổng event hợp lệ đã đến hạn xử lý}}
+\frac{\text{Valid events reaching terminal success state}}
+{\text{Total valid events due for processing}}
 \times 100\%
 \]
 
-Không dùng số record consumer poll thành công làm mẫu số nếu record có thể được poll nhiều lần do retry/rebalance. Hãy đếm theo event ID hoặc business transaction ID, đồng thời định nghĩa trạng thái terminal success, retrying, rejected và quarantined.
+Do not use the number of records successfully polled by the consumer as the denominator if records can be polled multiple times due to retries/rebalances. Count by event ID or business transaction ID, while defining terminal success, retrying, rejected, and quarantined states.
 
-### Availability theo từng chặng
+### Stage-by-Stage Availability
 
-Một hành trình gồm nhiều service có thể có SLI riêng:
+A journey spanning multiple services can have separate SLIs:
 
 - Producer API accepted.
-- Record được ghi bền vững vào Kafka theo durability policy.
-- Consumer hoàn tất xử lý.
-- Kết quả được ghi vào database hoặc hệ thống đích.
-- Người dùng nhận được kết quả cuối.
+- Record durably written to Kafka according to the durability policy.
+- Consumer completes processing.
+- Result is written to the database or target system.
+- User receives the final outcome.
 
-Đo riêng từng chặng giúp xác định nơi xảy ra lỗi. Một SLO end-to-end nên được đo thêm ở điểm cuối nghiệp vụ để không bỏ sót lỗi giữa các chặng.
+Measuring each stage separately helps pinpoint where errors occur. An end-to-end SLO should also be measured at the business endpoint so errors between stages are not missed.
 
-## 5. Thiết kế SLI latency và freshness
+## 5. Designing Latency and Freshness SLIs
 
-Đối với event streaming, độ trễ quan trọng thường là thời gian từ lúc event được chấp nhận đến lúc kết quả nghiệp vụ sẵn sàng. Gọi:
+For event streaming, the important latency is usually the time from when an event is accepted until the business outcome is ready. Let:
 
-- t0: thời điểm ứng dụng chấp nhận nghiệp vụ hoặc tạo event theo contract.
-- t1: thời điểm producer nhận ACK từ Kafka.
-- t2: thời điểm consumer bắt đầu xử lý.
-- t3: thời điểm side effect ở hệ thống đích được commit.
-- t4: thời điểm người dùng/đối tác có thể quan sát kết quả.
+- t0: time the application accepts the business request or creates the event per the contract.
+- t1: time the producer receives the ACK from Kafka.
+- t2: time the consumer starts processing.
+- t3: time the side effect in the target system is committed.
+- t4: time the user/partner can observe the result.
 
-Các khoảng đo:
+Measurement intervals:
 
-| Khoảng | Ý nghĩa |
+| Interval | Meaning |
 |---|---|
 | t1 - t0 | Publish latency |
-| t2 - t1 | Queueing/consumption delay gần đúng |
+| t2 - t1 | Approximate queueing/consumption delay |
 | t3 - t2 | Processing duration |
 | t4 - t0 | End-to-end business latency |
 
-CreateTime, LogAppendTime và timestamp do ứng dụng ghi có semantics khác nhau. Nếu dùng event timestamp để đo freshness, phải xác định nguồn đồng hồ, timezone, độ lệch clock và thời điểm chính xác mà timestamp đại diện. Đồng hồ producer và consumer lệch nhau có thể làm phép trừ timestamp sai hoặc âm.
+`CreateTime`, `LogAppendTime`, and application-recorded timestamps have different semantics. When using event timestamps to measure freshness, you must identify the clock source, timezone, clock skew, and exact moment the timestamp represents. Clock skew between producer and consumer can make timestamp subtraction inaccurate or negative.
 
-### SLI latency theo ngưỡng
+### Threshold-Based Latency SLIs
 
-Thay vì chỉ dùng average latency, hãy đặt ngưỡng nghiệp vụ:
+Instead of relying only on average latency, set a business threshold:
 
 \[
 SLI_{latency} =
-\frac{\text{Event hoàn tất trong ngưỡng } T}
-{\text{Tổng event đủ điều kiện}}
+\frac{\text{Events completed within threshold } T}
+{\text{Total eligible events}}
 \times 100\%
 \]
 
-Ví dụ: 99% đơn hàng được cập nhật trạng thái thanh toán trong 120 giây. Chỉ số này đo trực tiếp tỷ lệ event đúng hạn; p95/p99 latency vẫn hữu ích để chẩn đoán tail latency.
+For example: 99% of orders have their payment status updated within 120 seconds. This metric directly measures the ratio of on-time events; p95/p99 latency remains useful for diagnosing tail latency.
 
-Đo cả histogram/percentile và tỷ lệ đáp ứng threshold. Average có thể che giấu một nhóm nhỏ event bị trễ hàng chục phút, trong khi người dùng của nhóm đó chịu ảnh hưởng lớn.
+Measure both histograms/percentiles and threshold compliance ratio. An average can hide a small group of events delayed by tens of minutes while users in that group are heavily impacted.
 
-### Freshness khác consumer lag
+### Freshness Differs from Consumer Lag
 
-Consumer lag thường biểu diễn khoảng cách offset giữa log end và vị trí consumer đã xử lý/commit, hoặc một phép quy đổi thành số record. Nó không trực tiếp cho biết event cũ nhất đang chờ bao lâu:
+Consumer lag typically represents the offset distance between the log end and the position the consumer has processed/committed, or an equivalent record-count conversion. It does not directly tell you how long the oldest event has been waiting:
 
-- 10.000 record lag có thể chỉ mất vài giây nếu throughput cao.
-- 100 record lag có thể đã chờ nhiều giờ nếu partition không có consumer hoạt động.
-- Một partition có thể lag nghiêm trọng trong khi tổng lag toàn group vẫn thấp.
-- Offset lag không phản ánh processing duration hoặc thời điểm kết quả đến hệ thống đích.
+- A lag of 10,000 records might only take a few seconds if throughput is high.
+- A lag of 100 records might have been waiting for hours if a partition has no active consumer.
+- One partition can lag severely while total group lag remains low.
+- Offset lag does not reflect processing duration or when the result reaches the target system.
 
-Vì vậy, kết hợp consumer lag với record age/freshness, processing latency và end-to-end latency.
+Therefore, combine consumer lag with record age/freshness, processing latency, and end-to-end latency.
 
-## 6. Thiết kế SLI completeness, durability và correctness
+## 6. Designing Completeness, Durability, and Correctness SLIs
 
-Đối với event quan trọng như payment, inventory hoặc ledger, chỉ đo availability và latency là chưa đủ. Hệ thống cần biết event có được xử lý đầy đủ và đúng semantics không.
+For critical events such as payment, inventory, or ledger, measuring only availability and latency is not enough. The system needs to know whether events are processed completely and with the right semantics.
 
 ### Completeness
 
-Định nghĩa tập event đã được chấp nhận và tập event đã đạt terminal state:
+Define the set of accepted events and the set of events that have reached a terminal state:
 
 \[
 Completeness =
-\frac{\text{Event đã đạt terminal state hợp lệ}}
-{\text{Event đầu vào đã đến hạn xử lý}}
+\frac{\text{Events reaching a valid terminal state}}
+{\text{Input events due for processing}}
 \times 100\%
 \]
 
-Terminal state có thể gồm success và một số trạng thái business reject hợp lệ. Không tính một event bị mất hoặc nằm trong DLQ chưa được xử lý là thành công chỉ để tăng tỷ lệ completeness.
+Terminal states can include success and certain valid business-reject states. Do not count a lost event or an unprocessed event sitting in a DLQ as a success just to raise the completeness ratio.
 
-Chỉ đưa event vào mẫu số khi đã qua deadline xử lý đã quy định. Event mới đến nhưng vẫn còn trong thời hạn xử lý phải ở trạng thái pending, không được tính là failure quá sớm.
+Only include an event in the denominator after the specified processing deadline has passed. Newly arrived events that are still within their processing window must remain pending and not be counted as failures prematurely.
 
 ### Durability
 
-Durability phụ thuộc replication factor, min.insync.replicas, producer acks, ISR health và cấu hình broker. Ví dụ acks=all yêu cầu leader chờ các replica hiện đang trong ISR xác nhận theo protocol; mức bảo vệ thực tế còn phụ thuộc min.insync.replicas và trạng thái ISR. Nó không chứng minh record đã được consumer xử lý.
+Durability depends on replication factor, `min.insync.replicas`, producer `acks`, ISR health, and broker configuration. For example, `acks=all` requires the leader to wait for replicas currently in the ISR to acknowledge per the protocol; actual protection still depends on `min.insync.replicas` and ISR state. It does not prove that the record has been processed by consumers.
 
-Đo durability qua:
+Measure durability via:
 
-- Tỷ lệ publish request được ACK theo durability policy.
-- Số lần NotEnoughReplicas/NotEnoughReplicasAfterAppend.
-- Under-replicated partitions và offline partitions.
-- Đối soát event ID giữa nguồn nghiệp vụ và topic/đích.
+- Ratio of publish requests ACKed according to the durability policy.
+- Count of `NotEnoughReplicas`/`NotEnoughReplicasAfterAppend` errors.
+- Under-replicated partitions and offline partitions.
+- Event ID reconciliation between the business source and the topic/target.
 
-Không suy ra “không mất event” chỉ từ việc broker không báo lỗi. Với event tài chính, nên có reconciliation độc lập theo business ID hoặc sequence.
+Do not infer "zero event loss" solely from the broker reporting no errors. For financial events, maintain independent reconciliation by business ID or sequence.
 
-### Correctness và ordering
+### Correctness and Ordering
 
-Correctness thường cần kiểm tra ở tầng domain:
+Correctness often needs domain-level verification:
 
-- Tổng tiền, số dư hoặc tồn kho sau xử lý có khớp invariant không?
-- Event version có tăng tuần tự theo aggregate không?
-- Có transition không hợp lệ như PAID trước CREATED không?
-- Có duplicate event ID hoặc xử lý side effect lặp không?
+- Do post-processing totals, balances, or inventory match invariants?
+- Do event versions increment sequentially per aggregate?
+- Are there invalid transitions such as `PAID` before `CREATED`?
+- Are there duplicate event IDs or repeated side effects?
 
-Kafka đảm bảo thứ tự log trong một partition, không đảm bảo thứ tự nghiệp vụ xuyên nhiều partition hoặc thứ tự side effect của ứng dụng xử lý song song. Nếu nghiệp vụ yêu cầu ordering theo entity, dùng key ổn định, kiểm tra sequence/version và thiết kế consumer không hoàn tất sai thứ tự.
+Kafka guarantees log ordering within a single partition, not business ordering across multiple partitions or side-effect ordering in parallel-processing applications. If the business requires entity-level ordering, use a stable key, verify sequence/version, and design consumers not to complete out of order.
 
-## 7. Chọn SLO phù hợp với mức độ quan trọng của luồng
+## 7. Choosing SLOs Appropriate to Flow Criticality
 
-Không phải mọi topic cần cùng SLO. Phân loại theo tác động khi event trễ hoặc mất:
+Not every topic needs the same SLO. Classify by the impact when events are delayed or lost:
 
-| Tier | Ví dụ | Mục tiêu cần ưu tiên |
+| Tier | Examples | Priority Objectives |
 |---|---|---|
-| Critical | Payment, ledger, inventory reservation | Completeness, correctness, durability, bounded latency và recovery |
-| High | Order status, shipment, customer notification trigger | End-to-end freshness, success rate và backlog recovery |
-| Standard | Search indexing, analytics enrichment | Eventual freshness, throughput và chi phí vận hành |
-| Batch / best effort | Telemetry phụ, báo cáo không realtime | Hoàn tất trong batch window và khả năng replay |
+| Critical | Payment, ledger, inventory reservation | Completeness, correctness, durability, bounded latency, and recovery |
+| High | Order status, shipment, customer notification trigger | End-to-end freshness, success rate, and backlog recovery |
+| Standard | Search indexing, analytics enrichment | Eventual freshness, throughput, and operational cost |
+| Batch / best effort | Secondary telemetry, non-realtime reporting | Completion within batch window and replayability |
 
-Đặt mục tiêu dựa trên nhu cầu người dùng và khả năng kỹ thuật đã đo được. Không chọn 99,999% chỉ vì con số trông tốt; mục tiêu quá cao có thể tạo chi phí lớn mà không cải thiện trải nghiệm tương ứng.
+Set targets based on user needs and measured technical capability. Do not pick 99.999% just because the number looks good; overly high targets can incur heavy cost without corresponding UX improvement.
 
-## 8. Ví dụ SLI/SLO cho luồng Order-to-Payment
+## 8. Example SLIs/SLOs for an Order-to-Payment Flow
 
-Giả sử contract nghiệp vụ là: đơn hàng hợp lệ được chấp nhận, event được publish vào Kafka, payment service xử lý và cập nhật trạng thái trong hệ thống order.
+Suppose the business contract is: valid orders are accepted, events are published to Kafka, and the payment service processes and updates status in the order system.
 
-Một bộ mục tiêu minh họa:
+An illustrative set of targets:
 
-| SLI | Cách tính | SLO ví dụ / 30 ngày |
+| SLI | Calculation | Example SLO / 30 days |
 |---|---|---|
-| Publish availability | Publish request hợp lệ nhận ACK / tổng request hợp lệ | ≥ 99,95% |
-| Payment completion | Order hợp lệ đạt terminal payment state / order đến hạn xử lý | ≥ 99,9% |
-| End-to-end freshness | Order có trạng thái thanh toán trong 120 giây / order đủ điều kiện | ≥ 99% |
-| Data correctness | Event có state transition hợp lệ / event đã xử lý | ≥ 99,99% |
-| Backlog recovery | Backlog sau sự cố được drain trong thời gian mục tiêu | ≤ 20 phút với backlog và tải đã định nghĩa |
+| Publish availability | Valid publish requests receiving ACK / total valid requests | ≥ 99.95% |
+| Payment completion | Valid orders reaching terminal payment state / orders due for processing | ≥ 99.9% |
+| End-to-end freshness | Orders with payment status within 120 seconds / eligible orders | ≥ 99% |
+| Data correctness | Events with valid state transition / processed events | ≥ 99.99% |
+| Backlog recovery | Post-incident backlog drained within target time | ≤ 20 minutes under defined backlog and load |
 
-Các con số trên là ví dụ để minh họa cách viết SLO, không phải mặc định cho mọi hệ thống. Trước khi áp dụng, đo baseline, thống nhất business deadline, xác định giờ cao điểm, tải cực đại và khả năng downstream.
+These numbers are examples illustrating how to write SLOs, not defaults for every system. Before applying them, measure baselines, agree on business deadlines, and identify peak hours, peak load, and downstream capacity.
 
-Một SLO latency phải quy định event nào nằm trong mẫu số. Ví dụ event bị hủy hợp lệ trước khi cần payment có thể được loại khỏi payment completion; event timeout do hệ thống payment unavailable phải được tính là chưa đạt. Quy tắc loại trừ phải được ghi rõ và có thể audit.
+A latency SLO must specify which events belong in the denominator. For example, events legitimately canceled before payment is needed may be excluded from payment completion; events timing out because the payment system is unavailable must be counted as missed. Exclusion rules must be explicitly documented and auditable.
 
-## 9. Error budget và quyết định vận hành
+## 9. Error Budgets and Operational Decisions
 
-Error budget là phần lỗi/không đạt mục tiêu cho phép trong cửa sổ SLO:
+An error budget is the allowed amount of failure/missed target within an SLO window:
 
 \[
 ErrorBudget = 1 - SLO
 \]
 
-Nếu SLO availability là 99,9% trong 30 ngày, error budget là 0,1% số request hợp lệ trong cửa sổ đó.
+If the availability SLO is 99.9% over 30 days, the error budget is 0.1% of valid requests in that window.
 
-Với 1.000.000 request hợp lệ trong kỳ:
+With 1,000,000 valid requests in the period:
 
 \[
-AllowedFailures = 1.000.000 \times 0,001 = 1.000
+AllowedFailures = 1,000,000 \times 0.001 = 1,000
 \]
 
-Error budget giúp nhóm cân bằng tốc độ phát hành và độ tin cậy:
+Error budgets help teams balance release velocity and reliability:
 
-- Budget còn nhiều: có thể tiếp tục phát hành theo quy trình kiểm soát.
-- Budget tiêu nhanh: giảm rủi ro thay đổi, ưu tiên reliability work.
-- Budget cạn: áp dụng release freeze hoặc chỉ cho phép thay đổi phục hồi, tùy policy đã thống nhất.
+- Plenty of budget remaining: releases can continue under controlled processes.
+- Budget burning fast: reduce change risk, prioritize reliability work.
+- Budget exhausted: apply a release freeze or allow only recovery changes, per agreed policy.
 
-Error budget phải gắn với SLI/SLO có dữ liệu đáng tin cậy. Nếu metric mất dữ liệu hoặc instrumentation lỗi, không nên mặc định mọi request đều thành công.
+Error budgets must be tied to SLIs/SLOs backed by reliable data. If metrics drop data or instrumentation fails, do not assume every request succeeded.
 
-## 10. Cửa sổ SLO và cảnh báo burn rate
+## 10. SLO Windows and Burn-Rate Alerting
 
-Có thể dùng rolling window 30 ngày để báo cáo SLO. Cảnh báo vận hành nên phát hiện tốc độ tiêu error budget, không chỉ một ngưỡng metric cố định.
+A 30-day rolling window can be used for SLO reporting. Operational alerting should detect how fast the error budget is being consumed, not just a fixed metric threshold.
 
-Burn rate được hiểu là tốc độ tiêu budget so với tốc độ cho phép:
+Burn rate is the budget consumption speed relative to the allowed rate:
 
 \[
 BurnRate =
-\frac{\text{Tỷ lệ lỗi quan sát trong cửa sổ}}
-{\text{Tỷ lệ lỗi cho phép theo SLO}}
+\frac{\text{Observed error rate in window}}
+{\text{Allowed error rate per SLO}}
 \]
 
-Ví dụ SLO 99,9% có error allowance 0,1%. Nếu trong một cửa sổ ngắn tỷ lệ lỗi là 1%, burn rate bằng 10 lần tốc độ cho phép.
+For example, a 99.9% SLO has a 0.1% error allowance. If in a short window the error rate is 1%, the burn rate equals 10 times the allowed rate.
 
-Thực tế thường kết hợp cửa sổ dài và ngắn:
+In practice, long and short windows are combined:
 
-- Cửa sổ ngắn phát hiện sự cố đang gây ảnh hưởng mạnh.
-- Cửa sổ dài tránh cảnh báo do một spike rất ngắn nhưng không đáng kể.
-- Alert nghiêm trọng khi cả hai cửa sổ đều cho thấy budget đang bị tiêu nhanh.
+- Short window detects incidents currently causing heavy impact.
+- Long window avoids alerting on a very brief, insignificant spike.
+- Alert critically when both windows indicate the budget is burning quickly.
 
-Không chỉ alert khi consumer lag vượt một số record cố định. Chọn ngưỡng theo tốc độ tạo event, deadline nghiệp vụ, thời gian phục hồi và tier của topic.
+Do not alert only when consumer lag exceeds a fixed record count. Choose thresholds based on event generation rate, business deadlines, recovery time, and topic tier.
 
-## 11. Instrumentation: đo event xuyên suốt pipeline
+## 11. Instrumentation: Measuring Events Across the Pipeline
 
-Để đo end-to-end, cần correlation ID hoặc event ID xuyên suốt các service. Một event envelope có thể mang:
+To measure end-to-end, you need a correlation ID or event ID across services. An event envelope can carry:
 
 ~~~json
 {
@@ -289,13 +289,13 @@ Không chỉ alert khi consumer lag vượt một số record cố định. Ch�
 }
 ~~~
 
-Event ID giúp deduplicate và đối soát. Correlation ID nối các event thuộc cùng hành trình. Aggregate version hỗ trợ kiểm tra ordering/state transition. occurredAt là thời điểm nghiệp vụ xảy ra; nên lưu riêng timestamp publish, broker append và processing completion nếu cần đo từng chặng.
+Event ID supports deduplication and reconciliation. Correlation ID links events belonging to the same journey. Aggregate version supports checking ordering/state transitions. `occurredAt` is when the business event occurred; store publish, broker append, and processing completion timestamps separately if per-stage measurement is needed.
 
-Không đưa customer email, token hoặc dữ liệu nhạy cảm vào metric label. Payload có thể chứa PII; trace/log cần masking, access control và retention phù hợp.
+Do not put customer email, tokens, or sensitive data into metric labels. Payloads may contain PII; traces/logs need appropriate masking, access control, and retention.
 
-### Ví dụ metric instrumentation
+### Example Metric Instrumentation
 
-Tên metric dưới đây là ví dụ do ứng dụng định nghĩa, không phải metric built-in của Kafka:
+The metric names below are application-defined examples, not built-in Kafka metrics:
 
 ~~~text
 event_publish_total{topic,result}
@@ -309,146 +309,146 @@ event_duplicate_total{consumer_group,event_type}
 event_business_completion_total{flow,result}
 ~~~
 
-Dùng counter cho số lượng tích lũy, histogram cho latency, gauge cho trạng thái hiện tại như oldest unprocessed age hoặc in-flight count. Với histogram, chọn bucket quanh các deadline nghiệp vụ (ví dụ 1s, 5s, 30s, 120s) để tính tỷ lệ đạt threshold chính xác hơn.
+Use counters for cumulative counts, histograms for latencies, and gauges for current state such as oldest unprocessed age or in-flight count. For histograms, choose buckets around business deadlines (e.g., 1s, 5s, 30s, 120s) to calculate threshold compliance ratios more accurately.
 
-Tránh label có cardinality cao như event ID, order ID, customer ID, offset hoặc exception message. Những giá trị đó phù hợp hơn trong trace/log có sampling và retention phù hợp. Label nên giới hạn ở topic/group/service/region/result hoặc tier có số lượng hữu hạn.
+Avoid high-cardinality labels such as event ID, order ID, customer ID, offset, or exception message. Those values belong in traces/logs with proper sampling and retention. Labels should be limited to finite sets like topic/group/service/region/result or tier.
 
-Nếu cần phân tích theo tenant, ưu tiên nhóm tenant theo tier hoặc dùng allowlist có giới hạn. Không gắn mọi tenant ID vào metric label vì số series có thể tăng theo số khách hàng và làm chính hệ thống monitoring quá tải.
+If per-tenant analysis is required, prefer grouping tenants by tier or using a bounded allowlist. Do not attach every tenant ID as a metric label, as series count can grow with customer count and overload the monitoring system itself.
 
-## 12. Kafka metrics giúp giải thích SLI
+## 12. Kafka Metrics That Explain SLIs
 
-Kafka broker/client metrics là tín hiệu chẩn đoán để tìm nguyên nhân SLO bị ảnh hưởng.
+Kafka broker/client metrics are diagnostic signals to find the cause when an SLO is impacted.
 
-| Thành phần | Metric/nhóm metric cần theo dõi | Liên hệ tới SLO |
+| Component | Metrics / Metric Groups to Track | Relation to SLO |
 |---|---|---|
-| Producer | record send rate, request latency, record error rate, retry rate, buffer availability | Publish availability và latency |
-| Broker | request handler idle, request queue, network processor idle, request latency, disk I/O | Khả năng phục vụ publish/fetch |
-| Replication | under-replicated partitions, ISR shrink/expand, offline partitions, produce errors | Durability và availability |
-| Consumer | records consumed rate, fetch latency, commit latency, lag theo partition | Freshness và processing capacity |
-| Kafka Streams | process latency, punctuate latency, task/thread state, restore rate, rebalance | End-to-end processing và recovery |
-| Kafka Connect | connector/task state, source/sink record rate, task errors, sink lag, DLQ rate | Freshness và completeness của integration |
+| Producer | record send rate, request latency, record error rate, retry rate, buffer availability | Publish availability and latency |
+| Broker | request handler idle, request queue, network processor idle, request latency, disk I/O | Capacity to serve publish/fetch |
+| Replication | under-replicated partitions, ISR shrink/expand, offline partitions, produce errors | Durability and availability |
+| Consumer | records consumed rate, fetch latency, commit latency, per-partition lag | Freshness and processing capacity |
+| Kafka Streams | process latency, punctuate latency, task/thread state, restore rate, rebalance | End-to-end processing and recovery |
+| Kafka Connect | connector/task state, source/sink record rate, task errors, sink lag, DLQ rate | Integration freshness and completeness |
 
-Tên metric chính xác phụ thuộc Kafka version, client, JMX reporter và framework. Kiểm tra metric catalog của phiên bản triển khai; không copy dashboard từ release khác mà không xác nhận metric có tồn tại và giữ cùng semantics.
+Exact metric names depend on the Kafka version, client, JMX reporter, and framework. Check the metric catalog of the deployed version; do not copy dashboards from another release without confirming the metrics exist and keep the same semantics.
 
-Consumer lag cần được phân tách theo partition và group. Tổng lag có thể che giấu một partition nóng hoặc một task bị treo. Với topic quan trọng, theo dõi oldest record age và max lag theo partition cùng với p95/p99 processing latency.
+Consumer lag must be broken down by partition and group. Total lag can hide a hot partition or a stalled task. For critical topics, track oldest record age and max lag per partition alongside p95/p99 processing latency.
 
-## 13. Dashboard theo câu hỏi vận hành
+## 13. Question-Driven Dashboards
 
-Một dashboard tốt nên trả lời câu hỏi, không chỉ liệt kê hàng chục metric:
+A good dashboard should answer questions, not merely list dozens of metrics:
 
-| Dashboard | Câu hỏi | Nội dung chính |
+| Dashboard | Question | Core Content |
 |---|---|---|
-| Business SLO | Người dùng có đang nhận kết quả đúng hạn không? | Success ratio, end-to-end latency, completeness, error budget |
-| Pipeline health | Event đang tắc ở chặng nào? | Publish rate, consumer lag, oldest age, processing rate, DLQ |
-| Kafka cluster | Broker/replication có giới hạn throughput không? | Request latency, ISR, disk, network, controller/metadata health |
-| Consumer capacity | Consumer có xử lý kịp tải không? | Per-partition lag, process latency, rebalance, task/thread utilization |
-| Data quality | Event có đúng contract không? | Schema errors, invalid transitions, duplicate, missing event |
+| Business SLO | Are users receiving results on time? | Success ratio, end-to-end latency, completeness, error budget |
+| Pipeline health | At which stage are events getting stuck? | Publish rate, consumer lag, oldest age, processing rate, DLQ |
+| Kafka cluster | Are brokers/replication limiting throughput? | Request latency, ISR, disk, network, controller/metadata health |
+| Consumer capacity | Are consumers keeping up with load? | Per-partition lag, process latency, rebalance, task/thread utilization |
+| Data quality | Do events comply with the contract? | Schema errors, invalid transitions, duplicates, missing events |
 
-Luôn hiển thị cửa sổ thời gian, đơn vị, aggregation và phân vùng dữ liệu. Không so sánh latency trung bình với p99 hoặc offset lag của hai consumer group có workload khác nhau.
+Always display the time window, unit, aggregation, and data partitioning. Do not compare average latency with p99 or offset lag across two consumer groups with different workloads.
 
-## 14. Alerting và runbook
+## 14. Alerting and Runbooks
 
-Alert nên dựa trên ảnh hưởng SLO hoặc nguy cơ ảnh hưởng sắp tới:
+Alerts should be based on SLO impact or imminent risk of impact:
 
-- End-to-end success ratio giảm và burn rate cao.
-- Tỷ lệ event vượt deadline tăng.
-- Oldest unprocessed age tiến gần business deadline.
-- Một partition lag tăng liên tục trong khi các partition khác bình thường.
-- DLQ tăng đột biến hoặc poison record lặp lại.
-- Under-replicated/offline partitions ảnh hưởng durability.
-- Consumer group/Streams application rebalance liên tục hoặc task FAILED.
-- Connector FAILED hoặc sink lag vượt khả năng recovery.
+- End-to-end success ratio drops and burn rate is high.
+- Ratio of events exceeding deadline increases.
+- Oldest unprocessed age approaches the business deadline.
+- One partition's lag grows continuously while other partitions remain normal.
+- DLQ spikes or poison records repeat.
+- Under-replicated/offline partitions impact durability.
+- Consumer group/Streams application rebalances repeatedly or tasks enter `FAILED`.
+- Connector is `FAILED` or sink lag exceeds recovery capacity.
 
-Mỗi alert cần có owner, severity, dashboard liên quan, runbook và điều kiện đóng. Alert chỉ dựa trên CPU 80% có thể gây nhiễu nếu chưa có tác động tới SLI; ngược lại, business freshness có thể đã vi phạm dù CPU thấp.
+Each alert needs an owner, severity, linked dashboard, runbook, and closing criteria. An alert based solely on 80% CPU can be noisy if SLIs are unaffected; conversely, business freshness may already be violated even when CPU is low.
 
-### Ví dụ runbook khi freshness giảm
+### Example Runbook When Freshness Drops
 
-1. Xác định flow, topic, consumer group và tenant bị ảnh hưởng.
-2. Kiểm tra oldest record age, lag theo partition và tốc độ publish/consume.
-3. Xác định bottleneck: broker, consumer processing, external database/API hay rebalance.
-4. Kiểm tra DLQ, retry rate, exception và schema errors.
-5. Nếu downstream chậm, áp dụng rate limit/backpressure để tránh làm hệ thống đích quá tải.
-6. Khôi phục consumer/task hoặc dependency theo runbook; không reset offset tùy tiện.
-7. Theo dõi backlog drain và xác nhận event đã đạt terminal state.
-8. Đối soát event ID/business ID để xác nhận completeness và duplicate.
-9. Ghi nhận thời gian ảnh hưởng và cập nhật error budget.
+1. Identify the affected flow, topic, consumer group, and tenant.
+2. Check oldest record age, per-partition lag, and publish/consume rates.
+3. Identify the bottleneck: broker, consumer processing, external database/API, or rebalance.
+4. Check DLQ, retry rate, exceptions, and schema errors.
+5. If downstream is slow, apply rate limiting/backpressure to avoid overloading the target system.
+6. Recover the consumer/task or dependency per the runbook; do not reset offsets arbitrarily.
+7. Monitor backlog draining and confirm events reach terminal states.
+8. Reconcile event IDs/business IDs to confirm completeness and duplicates.
+9. Record the impact duration and update the error budget.
 
-Không tăng consumer vô hạn khi database đích đã bão hòa. Tăng concurrency có thể làm sự cố downstream nặng hơn và kéo dài thời gian phục hồi.
+Do not scale consumers indefinitely when the target database is already saturated. Increasing concurrency can worsen the downstream outage and prolong recovery time.
 
-## 15. Đặt mục tiêu backlog recovery
+## 15. Setting Backlog Recovery Targets
 
-Backlog recovery là một SLI/SLO quan trọng khi downstream outage xảy ra. Giả sử:
+Backlog recovery is an important SLI/SLO when a downstream outage occurs. Suppose:
 
-- Tốc độ event mới: λ event/giây.
-- Tốc độ xử lý ổn định sau phục hồi: μ event/giây.
-- Backlog tại thời điểm phục hồi: B event.
+- New event arrival rate: λ events/second.
+- Steady processing rate after recovery: μ events/second.
+- Backlog at recovery time: B events.
 
-Nếu μ > λ, thời gian drain backlog xấp xỉ:
+If μ > λ, the backlog drain time is approximately:
 
 \[
 T_{drain} \approx \frac{B}{\mu - \lambda}
 \]
 
-Ví dụ backlog 120.000 event, hệ thống tiếp tục nhận 200 event/s và sau phục hồi xử lý được 1.000 event/s:
+For example, with a backlog of 120,000 events, the system continues receiving 200 events/s, and after recovery processes 1,000 events/s:
 
 \[
-T_{drain} \approx \frac{120.000}{1.000 - 200} = 150\text{ giây}
+T_{drain} \approx \frac{120,000}{1,000 - 200} = 150\text{ seconds}
 \]
 
-Đây là ước lượng lý tưởng; thực tế cần tính partition skew, retry, batch size, rate limit, processing time variance và capacity downstream. Nếu μ ≤ λ, backlog không thể giảm trong điều kiện hiện tại; cần tăng capacity, giảm ingress hoặc áp dụng backpressure.
+This is an ideal estimate; in practice, account for partition skew, retries, batch size, rate limits, processing time variance, and downstream capacity. If μ ≤ λ, the backlog cannot shrink under current conditions; you must increase capacity, reduce ingress, or apply backpressure.
 
-Đặt recovery SLO theo tier và kích thước backlog cụ thể, ví dụ “sau outage tối đa 10 phút, oldest unprocessed age trở lại dưới 60 giây với backlog không quá 100.000 event và ingress không vượt 500 event/s”. Không ghi recovery objective thiếu điều kiện tải.
+Set recovery SLOs by tier and specific backlog size, for example: "after an outage of at most 10 minutes, oldest unprocessed age returns below 60 seconds with backlog no greater than 100,000 events and ingress not exceeding 500 events/s." Do not state a recovery objective without load conditions.
 
-## 16. Ownership và review SLO
+## 16. SLO Ownership and Review
 
-Mỗi SLO cần một owner chịu trách nhiệm:
+Every SLO needs an accountable owner:
 
-- Product/business owner xác nhận deadline và tác động người dùng.
-- Service owner định nghĩa SLI, instrumentation và runbook.
-- Platform/Kafka owner cung cấp metric broker, replication, capacity và reliability.
-- Data owner xác nhận completeness, schema và correctness.
-- On-call owner phản ứng khi burn rate/alert vượt ngưỡng.
+- Product/business owner confirms deadlines and user impact.
+- Service owner defines SLIs, instrumentation, and runbooks.
+- Platform/Kafka owner provides broker, replication, capacity, and reliability metrics.
+- Data owner validates completeness, schema, and correctness.
+- On-call owner responds when burn rates/alerts cross thresholds.
 
-Review SLO theo chu kỳ và sau thay đổi lớn:
+Review SLOs periodically and after major changes:
 
-1. Kiểm tra SLI có phản ánh trải nghiệm thật không.
-2. Xem baseline, error budget và sự cố trong kỳ.
-3. Đánh giá false positive/false negative của instrumentation.
-4. Kiểm tra workload, retention, partition count và downstream capacity thay đổi.
-5. Điều chỉnh target hoặc architecture dựa trên dữ liệu, không chỉ dựa vào mong muốn.
+1. Check whether SLIs reflect actual user experience.
+2. Review baselines, error budgets, and incidents in the period.
+3. Evaluate instrumentation false positives/false negatives.
+4. Check changes in workload, retention, partition count, and downstream capacity.
+5. Adjust targets or architecture based on data, not merely wishful thinking.
 
-SLO cần ổn định đủ lâu để so sánh xu hướng; không thay đổi ngưỡng giữa sự cố chỉ để biến trạng thái đỏ thành xanh. Nếu business contract thay đổi, ghi version và ngày hiệu lực của SLO mới.
+SLOs must remain stable long enough to compare trends; do not change thresholds mid-incident just to turn red status green. If the business contract changes, record the version and effective date of the new SLO.
 
-## 17. Những hiểu nhầm thường gặp
+## 17. Common Misconceptions
 
-- **“Broker khỏe nghĩa là event pipeline khỏe.”** Consumer, connector, database đích hoặc logic nghiệp vụ vẫn có thể lỗi.
-- **“Producer nhận ACK nghĩa là nghiệp vụ hoàn tất.”** ACK chỉ xác nhận điều kiện publish theo cấu hình; downstream có thể chưa xử lý.
-- **“Consumer lag thấp nghĩa là event mới.”** Lag theo offset không phản ánh tuổi record hoặc end-to-end freshness.
-- **“Average latency đủ để làm SLO.”** Tail latency và tỷ lệ vượt deadline có thể bị che khuất.
-- **“99,9% availability là SLA.”** SLO nội bộ và SLA hợp đồng có mục đích, phạm vi và hệ quả khác nhau.
-- **“Tăng consumer luôn giảm lag.”** Downstream bottleneck, partition skew hoặc rebalance có thể làm throughput không tăng.
-- **“DLQ là event đã xử lý xong.”** DLQ là trạng thái cần theo dõi và có quy trình replay/quarantine.
-- **“Một SLO áp dụng cho mọi topic.”** Critical payment và analytics batch có mức độ quan trọng khác nhau.
-- **“CPU/disk là SLI nghiệp vụ.”** Đây thường là diagnostic metrics; cần liên hệ chúng với success, freshness hoặc completeness.
-- **“Không có alert nghĩa là không có lỗi.”** Thiếu instrumentation hoặc event bị mất trước khi metric ghi nhận có thể tạo khoảng trống quan sát.
+- **"Healthy brokers mean a healthy event pipeline."** Consumers, connectors, target databases, or business logic can still fail.
+- **"Producer receiving ACK means the business operation is complete."** ACK only confirms publish conditions per configuration; downstream may not have processed it yet.
+- **"Low consumer lag means events are fresh."** Offset lag does not reflect record age or end-to-end freshness.
+- **"Average latency is enough for an SLO."** Tail latency and deadline-breach ratios can be hidden.
+- **"99.9% availability is an SLA."** Internal SLOs and contractual SLAs have different purposes, scopes, and consequences.
+- **"Adding consumers always reduces lag."** Downstream bottlenecks, partition skew, or rebalances can prevent throughput from increasing.
+- **"DLQ means the event is finished processing."** DLQ is a state that requires monitoring and a replay/quarantine workflow.
+- **"One SLO applies to every topic."** Critical payments and batch analytics have different criticality levels.
+- **"CPU/disk are business SLIs."** These are typically diagnostic metrics; they need to be linked to success, freshness, or completeness.
+- **"No alerts means no errors."** Missing instrumentation or events lost before metrics are recorded can create observability blind spots.
 
-## 18. Checklist thiết kế SLI/SLO production
+## 18. Production SLI/SLO Design Checklist
 
-- [ ] Vẽ hành trình nghiệp vụ từ producer đến điểm kết quả người dùng/đối tác quan sát được.
-- [ ] Xác định event ID, correlation ID, aggregate key/version và timestamp semantics.
-- [ ] Phân loại topic/flow theo tier và tác động nghiệp vụ.
-- [ ] Định nghĩa SLI với tử số, mẫu số, điều kiện hợp lệ và trạng thái terminal.
-- [ ] Đo cả publish ACK và end-to-end business completion.
-- [ ] Có freshness/latency threshold và histogram cho tail latency.
-- [ ] Kết hợp consumer lag với oldest record age và processing latency theo partition.
-- [ ] Có completeness/reconciliation cho event quan trọng.
-- [ ] Đặt durability policy qua acks, replication factor, min.insync.replicas và theo dõi ISR.
-- [ ] Định nghĩa SLO window, target, exclusions và error budget.
-- [ ] Có burn-rate alert với cửa sổ ngắn/dài và owner/runbook.
-- [ ] Instrumentation có cardinality giới hạn; không dùng ID duy nhất làm metric label.
-- [ ] Dashboard nối business SLI với producer, broker, consumer, Streams/Connect và downstream metrics.
-- [ ] Có backlog recovery objective kèm điều kiện tải và kích thước backlog.
-- [ ] Đã kiểm thử mất broker, consumer, downstream outage, retry storm, poison record và partition skew.
-- [ ] Có owner và lịch review SLO; thay đổi target phải có version/effective date.
+- [ ] Map the business journey from producer to the point where users/partners observe the outcome.
+- [ ] Define event ID, correlation ID, aggregate key/version, and timestamp semantics.
+- [ ] Classify topics/flows by tier and business impact.
+- [ ] Define SLIs with numerator, denominator, validity conditions, and terminal states.
+- [ ] Measure both publish ACK and end-to-end business completion.
+- [ ] Have freshness/latency thresholds and histograms for tail latency.
+- [ ] Combine consumer lag with oldest record age and per-partition processing latency.
+- [ ] Have completeness/reconciliation for critical events.
+- [ ] Set durability policy via `acks`, replication factor, `min.insync.replicas`, and monitor ISR.
+- [ ] Define SLO window, target, exclusions, and error budget.
+- [ ] Have burn-rate alerts with short/long windows plus owner/runbook.
+- [ ] Keep instrumentation cardinality bounded; do not use unique IDs as metric labels.
+- [ ] Connect business SLIs on dashboards to producer, broker, consumer, Streams/Connect, and downstream metrics.
+- [ ] Have a backlog recovery objective with load conditions and backlog size.
+- [ ] Test broker loss, consumer loss, downstream outage, retry storm, poison records, and partition skew.
+- [ ] Have an owner and SLO review schedule; target changes must include version/effective date.
 
-Thiết kế SLI/SLO cho Kafka cần đo kết quả của luồng nghiệp vụ, không dừng ở sức khỏe broker. Kết hợp publish availability, end-to-end freshness, processing success, completeness, correctness và backlog recovery; dùng consumer lag, ISR, request latency và task state để giải thích nguyên nhân. Khi mọi chỉ số có định nghĩa, nguồn dữ liệu, owner và runbook rõ ràng, SLO trở thành công cụ quyết định ưu tiên reliability thay vì chỉ là con số trên dashboard.
+Designing SLIs/SLOs for Kafka requires measuring the outcomes of business flows, not stopping at broker health. Combine publish availability, end-to-end freshness, processing success, completeness, correctness, and backlog recovery; use consumer lag, ISR, request latency, and task state to explain root causes. When every indicator has a clear definition, data source, owner, and runbook, SLOs become a tool for prioritizing reliability rather than just numbers on a dashboard.

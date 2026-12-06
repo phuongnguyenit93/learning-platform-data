@@ -1,45 +1,45 @@
-# Chạy ứng dụng bằng người dùng không phải root trong image
+# Running Applications as a Non-Root User in an Image
 
-Trong chương **Bảo mật runtime và giảm quyền của container**, một nguyên tắc quan trọng là chạy tiến trình ứng dụng bằng tài khoản không có quyền root bên trong container. Nhiều image mặc định chạy bằng root nếu Dockerfile không khai báo người dùng khác. Khi ứng dụng bị khai thác, quyền của tiến trình bị xâm nhập sẽ ảnh hưởng trực tiếp tới phạm vi thiệt hại mà kẻ tấn công có thể gây ra.
+In the **Container Runtime Security and Privilege Reduction** chapter, a core principle is running application processes under an account without root privileges inside the container. Many images default to running as root if the Dockerfile does not declare another user. When an application is exploited, the privileges of the compromised process directly affect the scope of damage an attacker can cause.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, container cung cấp cơ chế đóng gói và cô lập tiến trình, nhưng container không tự động biến mọi tiến trình thành người dùng ít quyền. Người xây dựng image phải tạo tài khoản ứng dụng, cấp quyền đúng cho các thư mục cần ghi và khai báo người dùng mặc định bằng chỉ thị USER. Khi triển khai, cần kiểm tra thêm UID/GID, bind mount, volume, capability và cấu hình runtime để bảo đảm tiến trình thực sự chạy với quyền mong muốn.
+In **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, containers provide mechanisms for packaging and isolating processes, but a container does not automatically turn every process into a low-privilege user. Image authors must create an application account, set proper permissions on writable directories, and declare the default user with the `USER` directive. At deployment time, you must also inspect UID/GID settings, bind mounts, volumes, capabilities, and runtime configurations to ensure the process actually runs with the intended privileges.
 
-## 1. Vì sao không nên chạy ứng dụng bằng root?
+## 1. Why Should Applications Not Run as Root?
 
-Trong Linux, root là người dùng có UID 0. Root có quyền quản trị rất rộng trong phạm vi mà kernel và các cơ chế cô lập cho phép. Nếu tiến trình ứng dụng chạy bằng root và bị khai thác, kẻ tấn công có thể có nhiều khả năng hơn để:
+In Linux, root is the user with UID 0. Root has very broad administrative privileges within the bounds allowed by the kernel and isolation mechanisms. If an application process runs as root and is exploited, an attacker may have greater ability to:
 
-- Sửa hoặc xóa file mà tiến trình root có quyền truy cập.
-- Thay đổi file cấu hình và dữ liệu của ứng dụng.
-- Tạo tiến trình hoặc thay đổi trạng thái runtime.
-- Truy cập tài nguyên được mount vào container nếu quyền cho phép.
-- Khai thác các capability còn được cấp cho tiến trình.
-- Tận dụng lỗ hổng kernel hoặc cấu hình container yếu để tìm cách vượt ranh giới cô lập.
+- Modify or delete files that a root process has permission to access.
+- Alter application configuration files and data.
+- Spawn processes or change runtime state.
+- Access resources mounted into the container if permissions allow.
+- Abuse capabilities still granted to the process.
+- Exploit kernel vulnerabilities or weak container configurations to attempt breaking out of isolation boundaries.
 
-Chạy bằng UID/GID riêng cho ứng dụng giúp giảm quyền truy cập filesystem và giảm phạm vi thao tác của tiến trình khi bị xâm nhập. Đây là một lớp phòng thủ theo nguyên tắc **least privilege**: mỗi tiến trình chỉ có những quyền cần thiết để hoàn thành công việc.
+Running under a dedicated UID/GID for the application reduces filesystem access privileges and limits what a process can do when compromised. This is a defense layer following the principle of **least privilege**: each process has only the permissions required to perform its job.
 
-### 1.1. Container root không đồng nghĩa host root trong mọi cấu hình
+### 1.1. Container Root Is Not Host Root in All Configurations
 
-Trong cấu hình Docker thông thường, UID 0 bên trong container thường được ánh xạ tới root của host theo cách phụ thuộc runtime và user namespace. Các cơ chế như user namespace remapping hoặc rootless Docker có thể ánh xạ UID container sang UID không đặc quyền trên host.
+In a standard Docker configuration, UID 0 inside a container is typically mapped to host root in a manner depending on the runtime and user namespaces. Mechanisms such as user namespace remapping or rootless Docker can map container UIDs to unprivileged UIDs on the host.
 
-Tuy vậy, không nên dựa vào điều này để chạy ứng dụng bằng root. Một tiến trình root trong container vẫn có quyền rất lớn bên trong namespace, có thể sửa các file root-owned, truy cập tài nguyên được cấp và sử dụng capability được giữ lại. Nếu container có mount nhạy cảm hoặc capability rộng, hậu quả có thể nghiêm trọng hơn.
+However, you should not rely on this as a reason to run applications as root. A root process inside a container still holds extensive privileges within its namespace, can modify root-owned files, access granted resources, and use retained capabilities. If the container has sensitive mounts or broad capabilities, the consequences can be more severe.
 
-Chạy ứng dụng bằng người dùng không phải root làm giảm quyền ngay từ trong container và bổ sung một lớp bảo vệ độc lập với cách daemon ánh xạ UID.
+Running applications as a non-root user reduces privileges directly inside the container and adds a layer of protection independent of how the daemon maps UIDs.
 
-### 1.2. Non-root container và rootless Docker là hai khái niệm khác nhau
+### 1.2. Non-Root Containers and Rootless Docker Are Different Concepts
 
-Hai khái niệm thường bị nhầm:
+Two concepts are frequently confused:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Non-root process trong container | Tiến trình ứng dụng có UID khác 0 bên trong container |
-| Rootless Docker | Docker daemon và container chạy dưới tài khoản không đặc quyền của host, không cần daemon root thông thường |
-| User namespace remapping | UID/GID trong container được ánh xạ sang dải UID/GID khác trên host |
+| Non-root process in a container | The application process has a non-zero UID inside the container |
+| Rootless Docker | The Docker daemon and containers run under an unprivileged host account, without requiring a traditional root daemon |
+| User namespace remapping | UIDs/GIDs inside the container are mapped to a different UID/GID range on the host |
 
-Có thể chạy tiến trình non-root trên Docker daemon thông thường. Cũng có thể chạy container root bên trong rootless Docker; UID 0 đó vẫn bị giới hạn bởi danh tính không đặc quyền của daemon trên host. Các cơ chế này có thể kết hợp nhưng giải quyết những lớp rủi ro khác nhau.
+You can run a non-root process on a standard Docker daemon. You can also run a root container inside rootless Docker; that UID 0 is still bounded by the daemon's unprivileged identity on the host. These mechanisms can be combined, but they address different layers of risk.
 
-## 2. Dockerfile mặc định chạy bằng người dùng nào?
+## 2. Which User Does a Dockerfile Run as by Default?
 
-Nếu Dockerfile không khai báo USER, container thường chạy bằng root theo mặc định của image nền. Ví dụ:
+If a Dockerfile does not declare `USER`, the container usually runs as root according to the base image's default. For example:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -49,29 +49,29 @@ COPY app.sh /app/app.sh
 CMD ["sh", "/app/app.sh"]
 ~~~
 
-Nếu image alpine không được cấu hình USER khác, tiến trình khởi chạy sẽ chạy bằng root. Có thể kiểm tra:
+If the `alpine` image is not configured with a different `USER`, the startup process will run as root. You can verify this:
 
 ~~~bash
 docker run --rm example/app:1.0 id
 ~~~
 
-Kết quả thường có dạng:
+The output typically looks like:
 
 ~~~text
 uid=0(root) gid=0(root)
 ~~~
 
-Để đặt người dùng mặc định, dùng chỉ thị USER:
+To set the default user, use the `USER` directive:
 
 ~~~dockerfile
 USER 10001:10001
 ~~~
 
-Từ chỉ thị này trở đi, các chỉ thị runtime như CMD và ENTRYPOINT được thực thi bằng UID 10001 và GID 10001, trừ khi cấu hình lúc tạo container ghi đè người dùng.
+From this directive onward, runtime instructions such as `CMD` and `ENTRYPOINT` execute as UID 10001 and GID 10001, unless container creation settings override the user.
 
-### 2.1. USER ảnh hưởng giai đoạn nào?
+### 2.1. Which Stages Does USER Affect?
 
-USER trong Dockerfile đặt user và group mặc định cho các lệnh build tiếp theo cùng cấu hình runtime của image. Cần chú ý thứ tự:
+`USER` in a Dockerfile sets the default user and group for subsequent build commands as well as the image's runtime configuration. Pay attention to the ordering:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -86,19 +86,19 @@ USER app
 CMD ["sh", "/app/app.sh"]
 ~~~
 
-RUN xuất hiện trước USER vẫn chạy với user hiện tại của build stage, thường là root. Sau USER app, các lệnh RUN tiếp theo cũng chạy bằng app. Vì vậy, các thao tác cài package hệ thống, tạo user và thiết lập quyền cần được thực hiện trước khi chuyển sang user ứng dụng, hoặc dùng cơ chế phù hợp nếu build cần quyền cao hơn.
+`RUN` instructions appearing before `USER` still execute under the build stage's current user, usually root. After `USER app`, subsequent `RUN` commands also run as `app`. Therefore, installing system packages, creating users, and setting permissions should be done before switching to the application user, or handled via appropriate mechanisms if the build needs elevated privileges.
 
-Một Dockerfile rõ ràng thường thực hiện các bước chuẩn bị filesystem bằng root, chuyển quyền sở hữu cho tài khoản ứng dụng, rồi đặt USER gần cuối stage runtime.
+A clear Dockerfile typically performs filesystem preparation steps as root, transfers ownership to the application account, and sets `USER` near the end of the runtime stage.
 
-## 3. Tạo user và group dành riêng cho ứng dụng
+## 3. Creating a Dedicated User and Group for the Application
 
-Không nên dùng tài khoản chung như root hoặc tài khoản có quyền quản trị rộng cho nhiều workload. Tạo một user và group riêng cho ứng dụng giúp xác định rõ quyền sở hữu file và giới hạn truy cập.
+You should not use shared accounts like root or accounts with broad administrative privileges across multiple workloads. Creating a dedicated user and group for the application clarifies file ownership and limits access.
 
-Có thể dùng UID/GID cố định, ví dụ 10001, để quyền sở hữu dễ dự đoán giữa các lần build. UID/GID cần được chọn sao cho không xung đột với tài khoản đã có trong image và phù hợp chính sách của môi trường triển khai.
+You can use a fixed UID/GID, such as `10001`, so ownership remains predictable across builds. The UID/GID should be chosen so it does not conflict with existing accounts in the image and aligns with deployment environment policies.
 
-### 3.1. Debian hoặc Ubuntu base image
+### 3.1. Debian or Ubuntu Base Images
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -122,20 +122,20 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- groupadd tạo group app có GID 10001.
-- useradd tạo user app có UID 10001 và group chính app.
-- --no-create-home tránh tạo home directory không cần thiết.
-- /usr/sbin/nologin hạn chế việc dùng tài khoản này để đăng nhập shell theo cơ chế hệ thống.
-- install -d tạo thư mục và đặt owner/group ngay khi tạo.
-- USER 10001:10001 đặt danh tính mặc định khi container chạy.
+- `groupadd` creates the `app` group with GID 10001.
+- `useradd` creates the `app` user with UID 10001 and primary group `app`.
+- `--no-create-home` avoids creating an unnecessary home directory.
+- `/usr/sbin/nologin` restricts using this account for system shell logins.
+- `install -d` creates directories and sets owner/group at creation time.
+- `USER 10001:10001` sets the default identity when the container runs.
 
-Tên shell nologin và đường dẫn có thể khác giữa các distro. Với image tối giản hoặc distroless, có thể không có shell hay file passwd đầy đủ; khi đó cần chọn cách tạo user phù hợp với base image.
+The `nologin` shell name and path may vary across distributions. For minimal or distroless images, a shell or full passwd file may not exist; in such cases, choose a user creation method compatible with the base image.
 
-### 3.2. Alpine base image
+### 3.2. Alpine Base Images
 
-Alpine sử dụng các tiện ích quản lý tài khoản khác:
+Alpine uses different account management utilities:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -153,26 +153,26 @@ USER 10001:10001
 CMD ["/bin/sh", "/app/app.sh"]
 ~~~
 
-Các tùy chọn -S, -D, -H và -G của adduser/addgroup có semantics theo Alpine BusyBox. Không sao chép nguyên lệnh useradd từ Debian sang Alpine hoặc ngược lại.
+The `-S`, `-D`, `-H`, and `-G` options of `adduser`/`addgroup` follow Alpine BusyBox semantics. Do not copy `useradd` commands verbatim from Debian to Alpine or vice versa.
 
-### 3.3. Chọn UID/GID cố định hay theo môi trường?
+### 3.3. Fixed UID/GID or Environment-Assigned?
 
-UID/GID cố định giúp:
+A fixed UID/GID helps ensure:
 
-- File trong volume có owner nhất quán.
-- Quyền truy cập bind mount dễ thiết lập trước.
-- Quy trình backup/restore dễ giữ metadata.
-- Các image build lặp lại có danh tính ứng dụng ổn định.
+- Files in volumes have consistent owners.
+- Bind mount permissions are easy to set up beforehand.
+- Backup/restore workflows preserve metadata easily.
+- Reproducible image builds have a stable application identity.
 
-Một số nền tảng có thể cấp UID động hoặc yêu cầu image chạy với arbitrary UID. Khi đó, image không nên phụ thuộc vào tên user cụ thể hoặc giả định UID luôn bằng 10001. Thiết kế cần dựa vào quyền group, thư mục ghi được hoặc cơ chế permission của nền tảng.
+Some platforms assign dynamic UIDs or require images to run with an arbitrary UID. In that case, the image must not depend on a specific username or assume the UID is always `10001`. The design must rely on group permissions, writable directories, or platform permission mechanisms.
 
-Không chọn UID 0 để giải quyết xung đột quyền file. Hãy điều chỉnh ownership, group hoặc mount permission đúng với mô hình triển khai.
+Do not choose UID 0 to work around file permission conflicts. Adjust ownership, group, or mount permissions to match the deployment model.
 
-## 4. Cấp quyền filesystem trước khi chuyển sang USER
+## 4. Granting Filesystem Permissions Before Switching to USER
 
-Một nguyên nhân phổ biến khiến ứng dụng không chạy được sau khi chuyển sang non-root là thư mục cần ghi vẫn thuộc root và không cho user ứng dụng ghi.
+A common reason an application fails to run after switching to non-root is that directories requiring writes are still owned by root and do not permit writes by the application user.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -186,11 +186,11 @@ USER app
 CMD ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Nếu ứng dụng cần tạo file trong /app, nhưng thư mục được tạo bởi root và không có quyền ghi cho app, ứng dụng có thể gặp Permission denied.
+If the application needs to create files in `/app`, but the directory was created by root without write permissions for `app`, the application may fail with `Permission denied`.
 
-### 4.1. Chỉ cấp quyền ghi cho đường dẫn thực sự cần thiết
+### 4.1. Grant Write Permissions Only to Required Paths
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -207,58 +207,58 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Thư mục /app, /var/lib/app, /var/log/app và /tmp/app thuộc user ứng dụng. Các thư mục hệ thống khác vẫn có thể giữ quyền root-owned và chỉ đọc.
+The `/app`, `/var/lib/app`, `/var/log/app`, and `/tmp/app` directories belong to the application user. Other system directories can remain root-owned and read-only.
 
-Không dùng chmod -R 777 /app để khắc phục lỗi permission. Quyền 777 cho mọi user có thể đọc, ghi và thực thi tùy loại file, làm tăng khả năng sửa file hoặc chèn nội dung ngoài ý muốn.
+Do not use `chmod -R 777 /app` to fix permission errors. Mode `777` allows any user to read, write, and execute depending on file type, increasing the risk of unintended file modification or content injection.
 
-### 4.2. Dùng COPY --chown
+### 4.2. Using COPY --chown
 
-Docker hỗ trợ đặt owner/group khi sao chép file vào image:
+Docker supports setting owner/group when copying files into an image:
 
 ~~~dockerfile
 COPY --chown=10001:10001 app.jar /app/app.jar
 COPY --chown=10001:10001 config/ /app/config/
 ~~~
 
-Có thể dùng tên user/group nếu chúng tồn tại trong image tại thời điểm COPY được thực hiện:
+You can use user/group names if they already exist in the image when `COPY` is executed:
 
 ~~~dockerfile
 COPY --chown=app:app app.jar /app/app.jar
 ~~~
 
-Dùng UID/GID số giúp giảm phụ thuộc vào file /etc/passwd và /etc/group trong một số image tối giản. Nếu dùng tên, builder cần phân giải được tên user/group trong stage đích.
+Using numeric UID/GID reduces dependency on `/etc/passwd` and `/etc/group` in certain minimal images. If names are used, the builder must be able to resolve the user/group names in the target stage.
 
-COPY --chown tránh phải chạy một lệnh chown riêng sau khi copy, đồng thời giúp Dockerfile thể hiện rõ ownership mong muốn.
+`COPY --chown` avoids running a separate `chown` command after copying, while making the intended ownership explicit in the Dockerfile.
 
-### 4.3. Không cấp quyền ghi toàn bộ filesystem
+### 4.3. Do Not Make the Entire Filesystem Writable
 
-Ứng dụng thường chỉ cần ghi vào một số đường dẫn:
+Applications usually only need write access to a few paths:
 
-| Đường dẫn | Quyền thường phù hợp |
+| Path | Typically Appropriate Permissions |
 |---|---|
-| Binary hoặc JAR ứng dụng | Chỉ đọc và thực thi nếu cần |
-| File cấu hình đóng gói | Chỉ đọc |
-| Thư mục dữ liệu ứng dụng | Đọc/ghi cho user ứng dụng |
-| Thư mục log | Đọc/ghi nếu ứng dụng ghi file log tại đây |
-| Thư mục cache hoặc temp | Đọc/ghi với giới hạn phù hợp |
-| Thư mục hệ thống | Không cho ứng dụng ghi nếu không cần |
+| Application binary or JAR | Read-only, and execute if needed |
+| Packaged configuration files | Read-only |
+| Application data directory | Read/write for the application user |
+| Log directory | Read/write if the application writes log files here |
+| Cache or temp directory | Read/write with appropriate limits |
+| System directories | Not writable by the application unless necessary |
 
-Tách dữ liệu runtime khỏi binary giúp image dễ chuyển sang read-only root filesystem và giảm nguy cơ ứng dụng tự sửa mã hoặc cấu hình trong lúc chạy.
+Separating runtime data from binaries makes it easier to switch the image to a read-only root filesystem and reduces the risk of an application modifying its own code or configuration at runtime.
 
-## 5. Đặt USER đúng vị trí trong Dockerfile
+## 5. Placing USER in the Right Spot in a Dockerfile
 
-Một Dockerfile thực tế thường có thứ tự:
+A practical Dockerfile typically follows this order:
 
-1. Chọn base image.
-2. Cài dependency cần thiết.
-3. Tạo group và user ứng dụng.
-4. Tạo các thư mục runtime.
-5. Copy artifact và cấu hình với ownership phù hợp.
-6. Đặt quyền file cần thiết.
-7. Khai báo USER.
-8. Khai báo ENTRYPOINT hoặc CMD.
+1. Select the base image.
+2. Install necessary dependencies.
+3. Create the application group and user.
+4. Create runtime directories.
+5. Copy artifacts and configurations with appropriate ownership.
+6. Set necessary file permissions.
+7. Declare `USER`.
+8. Declare `ENTRYPOINT` or `CMD`.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -278,51 +278,51 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-USER được đặt sau các bước cần quyền quản trị. Sau đó tiến trình Java mặc định chạy bằng UID/GID 10001.
+`USER` is placed after steps requiring administrative privileges. Afterward, the Java process runs by default under UID/GID 10001.
 
-EXPOSE chỉ mô tả cổng ứng dụng dự kiến lắng nghe. Nó không thay đổi quyền user và cũng không publish cổng ra host.
+`EXPOSE` only documents the port the application is expected to listen on. It does not alter user privileges and does not publish ports to the host.
 
-### 5.1. USER theo tên hoặc UID/GID
+### 5.1. USER by Name or UID/GID
 
-Có thể khai báo:
+You can declare:
 
 ~~~dockerfile
 USER app
 ~~~
 
-hoặc:
+or:
 
 ~~~dockerfile
 USER 10001:10001
 ~~~
 
-Dùng tên giúp Dockerfile dễ đọc nhưng phụ thuộc user/group có trong image. Dùng UID/GID số phù hợp với image tối giản và môi trường arbitrary UID, nhưng ứng dụng có thể cần thông tin user trong /etc/passwd để xác định home directory hoặc hiển thị tên.
+Using a name makes the Dockerfile easier to read, but depends on the user/group existing in the image. Using numeric UID/GID suits minimal images and arbitrary UID environments, though an application may still need a user entry in `/etc/passwd` to determine its home directory or display a username.
 
-Nếu ứng dụng gọi getpwuid, đọc HOME hoặc cần resolve tên user, hãy bảo đảm image cung cấp account entry phù hợp. Chỉ có UID trong kernel credential không đồng nghĩa mọi thư viện trong user space đều tìm thấy tên user.
+If the application calls `getpwuid`, reads `HOME`, or needs to resolve the username, ensure the image provides an appropriate account entry. Merely having a UID in kernel credentials does not mean every user-space library will find a username.
 
-### 5.2. USER có thể chỉ định group
+### 5.2. USER Can Specify a Group
 
-Cú pháp:
+The syntax:
 
 ~~~dockerfile
 USER 10001:10001
 ~~~
 
-đặt cả UID và primary GID. Nếu chỉ khai báo UID:
+sets both the UID and primary GID. If only a UID is declared:
 
 ~~~dockerfile
 USER 10001
 ~~~
 
-group mặc định có thể phụ thuộc user database của image. Để hành vi rõ ràng và dễ kiểm soát quyền file, nên chỉ định cả UID và GID khi thiết kế image cần ownership xác định.
+the default group may depend on the image's user database. For clear behavior and predictable file permission control, specify both UID and GID when designing images that require deterministic ownership.
 
-Supplementary groups có thể được thiết lập ở runtime hoặc thông qua cơ chế phù hợp của nền tảng. Đừng giả định một group bổ sung trong /etc/group luôn được áp dụng như mong đợi nếu runtime thay đổi user/group của tiến trình.
+Supplementary groups can be configured at runtime or via platform-appropriate mechanisms. Do not assume an extra group in `/etc/group` is always applied as expected if the runtime alters the process user/group.
 
-## 6. Multi-stage build vẫn cần USER ở runtime stage
+## 6. Multi-Stage Builds Still Need USER in the Runtime Stage
 
-Trong multi-stage build, stage build có thể cần compiler, package manager và quyền cao hơn để cài dependency. Stage runtime nên chỉ chứa artifact cần chạy và user ít quyền.
+In a multi-stage build, the build stage may need compilers, package managers, and higher privileges to install dependencies. The runtime stage should contain only the artifacts needed to run and a low-privilege user.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -346,19 +346,19 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Stage build có thể chạy bằng root để cài công cụ build. Điều quan trọng là stage runtime đặt USER non-root và chỉ nhận artifact cần thiết. Không nên giả định USER được khai báo trong stage build tự động áp dụng cho stage runtime mới; mỗi FROM bắt đầu một stage mới với cấu hình riêng.
+The build stage can run as root to install build tools. The important point is that the runtime stage sets a non-root `USER` and receives only the needed artifacts. Do not assume a `USER` declared in the build stage automatically applies to a new runtime stage; every `FROM` starts a new stage with its own configuration.
 
-### 6.1. Chỉ đưa artifact cần thiết sang runtime
+### 6.1. Copy Only Necessary Artifacts to Runtime
 
-Multi-stage build giúp tránh mang compiler, package manager, source code và credential build sang image runtime. Kết hợp với non-root user, image runtime có ít công cụ và ít quyền hơn, giảm bề mặt tấn công.
+Multi-stage builds prevent carrying compilers, package managers, source code, and build credentials into the runtime image. Combined with a non-root user, the runtime image has fewer tools and fewer privileges, reducing the attack surface.
 
-Nếu cần file cấu hình, certificate hoặc thư viện runtime, hãy copy rõ ràng từ stage phù hợp và đặt quyền sở hữu đúng. Không copy toàn bộ thư mục build nếu trong đó có cache, token hoặc file không cần thiết.
+If configuration files, certificates, or runtime libraries are needed, explicitly copy them from the appropriate stage and set proper ownership. Do not copy the entire build directory if it contains caches, tokens, or unnecessary files.
 
-## 7. Chạy non-root với bind mount và volume
+## 7. Running Non-Root with Bind Mounts and Volumes
 
-Quyền file trong container được kiểm tra dựa trên UID/GID và mode/ACL của file. Khi mount dữ liệu từ host vào container, UID/GID của file nguồn có thể không khớp với user ứng dụng.
+File permissions in a container are checked based on the file's UID/GID and mode/ACL. When mounting data from the host into a container, the source file's UID/GID may not match the application user.
 
-Ví dụ container chạy UID 10001:
+Example container running as UID 10001:
 
 ~~~bash
 docker run --rm \
@@ -367,25 +367,25 @@ docker run --rm \
   example/app:1.0
 ~~~
 
-Nếu /srv/app-data trên host thuộc root và chỉ cho root ghi, tiến trình UID 10001 trong container sẽ không ghi được. Docker không tự động đổi owner của bind mount thành user trong image.
+If `/srv/app-data` on the host is owned by root and writable only by root, the UID 10001 process inside the container cannot write to it. Docker does not automatically change the owner of a bind mount to the user inside the image.
 
-### 7.1. Chuẩn bị quyền trên host
+### 7.1. Preparing Permissions on the Host
 
-Trên Linux host, người quản trị có thể tạo thư mục và đặt owner phù hợp:
+On a Linux host, an administrator can create the directory and set the appropriate owner:
 
 ~~~bash
 sudo install -d -o 10001 -g 10001 /srv/app-data
 ~~~
 
-Hoặc dùng group và quyền ACL theo chính sách của host. Không nên chmod 777 thư mục dữ liệu chỉ để container chạy được.
+Or use groups and ACLs according to host policy. Do not `chmod 777` a data directory just to get the container running.
 
-Với Docker Desktop trên Windows hoặc macOS, bind mount đi qua lớp chia sẻ filesystem của Docker Desktop. Quyền POSIX và ánh xạ UID/GID có thể khác Linux host trực tiếp. Hãy kiểm tra hành vi trên nền tảng thật và chọn cách cấp quyền tương thích.
+With Docker Desktop on Windows or macOS, bind mounts pass through Docker Desktop's filesystem-sharing layer. POSIX permissions and UID/GID mappings can differ from a direct Linux host. Verify behavior on the actual platform and choose a compatible permission approach.
 
-### 7.2. Named volume và ownership ban đầu
+### 7.2. Named Volumes and Initial Ownership
 
-Named volume do Docker quản lý. Khi một volume rỗng được gắn vào thư mục đã có nội dung trong image, Docker thường khởi tạo volume bằng cách copy nội dung có sẵn tại mount point, trừ khi tắt hành vi copy. Metadata quyền sở hữu của dữ liệu khởi tạo có thể ảnh hưởng tới khả năng ghi của user non-root.
+Named volumes are managed by Docker. When an empty volume is mounted onto a directory that already has contents inside the image, Docker typically initializes the volume by copying the existing contents at the mount point, unless copying is disabled. The ownership metadata of initialized data can affect whether a non-root user can write.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker volume create app-data
@@ -395,31 +395,31 @@ docker run --rm \
   example/app:1.0
 ~~~
 
-Nếu volume được tạo trước đó và chứa file thuộc UID/GID khác, user ứng dụng có thể không ghi được. Cần có quy trình khởi tạo quyền volume rõ ràng, chạy một bước init có kiểm soát hoặc dùng group permission phù hợp.
+If the volume was created earlier and contains files owned by a different UID/GID, the application user may not be able to write to it. You need an explicit volume permission initialization process, a controlled init step, or appropriate group permissions.
 
-### 7.3. Không dựa vào entrypoint chạy root để chown mỗi lần
+### 7.3. Do Not Rely on a Root Entrypoint Running chown Every Time
 
-Một số image chạy entrypoint bằng root, chown toàn bộ data directory rồi hạ quyền xuống user ứng dụng. Cách này có thể cần thiết trong một số trường hợp, nhưng có nhược điểm:
+Some images run their entrypoint as root, `chown` the entire data directory, and then drop privileges to the application user. While this may be necessary in some cases, it has drawbacks:
 
-- Tiến trình khởi đầu vẫn có quyền root.
-- Chown đệ quy trên volume lớn làm startup chậm.
-- Có thể không hoạt động trong rootless hoặc user namespace.
-- Có thể thất bại trên filesystem không cho đổi owner.
-- Làm tăng độ phức tạp của entrypoint.
+- The initial process still holds root privileges.
+- Recursive `chown` on large volumes slows down startup.
+- It may not work in rootless mode or user namespaces.
+- It can fail on filesystems that do not allow ownership changes.
+- It increases entrypoint complexity.
 
-Ưu tiên chuẩn bị ownership ở build hoặc ở bước provisioning volume. Chỉ dùng init process có quyền cao khi thật sự cần, giới hạn phạm vi thao tác và hạ quyền trước khi chạy ứng dụng chính.
+Prefer preparing ownership during the build or in a volume provisioning step. Use a high-privilege init process only when truly required, limit the scope of operations, and drop privileges before starting the main application.
 
-## 8. Ghi dữ liệu vào các thư mục runtime
+## 8. Writing Data to Runtime Directories
 
-Ứng dụng non-root cần một danh sách rõ ràng các đường dẫn ghi:
+A non-root application needs a clear list of writable paths:
 
 - Data directory.
 - Cache directory.
 - Temporary directory.
-- Runtime socket hoặc PID directory nếu ứng dụng cần.
-- Log directory nếu không ghi stdout/stderr.
+- Runtime socket or PID directory if needed by the application.
+- Log directory if not logging to stdout/stderr.
 
-Có thể dùng biến môi trường để chỉ định đường dẫn:
+Environment variables can specify paths:
 
 ~~~dockerfile
 ENV APP_DATA_DIR=/var/lib/app
@@ -430,32 +430,32 @@ RUN install -d -o 10001 -g 10001 /var/lib/app /tmp/app
 USER 10001:10001
 ~~~
 
-Ứng dụng nên ghi dữ liệu vào các thư mục được cấp quyền thay vì cố ghi vào /, /usr, /etc hoặc thư mục binary.
+Applications should write data into permitted directories rather than attempting to write to `/`, `/usr`, `/etc`, or binary directories.
 
-### 8.1. Dùng stdout và stderr cho log
+### 8.1. Use stdout and stderr for Logs
 
-Trong container, cách phổ biến là ghi log ra stdout/stderr để runtime thu thập. Điều này tránh cần cấp quyền ghi vào file log trong image và giúp tách log khỏi filesystem của container.
+In containers, the standard pattern is writing logs to stdout/stderr for the runtime to collect. This avoids needing write permissions to log files inside the image and decouples logs from the container's filesystem.
 
-Nếu ứng dụng bắt buộc ghi log file, mount riêng thư mục log và cấp quyền tối thiểu. Không cần cho user ứng dụng ghi toàn bộ /var/log nếu chỉ cần một thư mục con.
+If the application must write log files, mount a dedicated log directory and grant minimal permissions. There is no need to grant the application user write access to all of `/var/log` if it only needs one subdirectory.
 
-### 8.2. Temporary directory
+### 8.2. Temporary Directory
 
-Nhiều runtime mặc định dùng /tmp. Nếu root filesystem được đặt read-only, /tmp cũng có thể không ghi được trừ khi có tmpfs hoặc mount ghi riêng.
+Many runtimes default to `/tmp`. If the root filesystem is set to read-only, `/tmp` may also be unwritable unless a tmpfs or dedicated writable mount is provided.
 
-Có thể tạo thư mục tạm riêng và cấp quyền:
+You can create a dedicated temporary directory and grant permissions:
 
 ~~~dockerfile
 RUN install -d -o 10001 -g 10001 /tmp/app
 ENV TMPDIR=/tmp/app
 ~~~
 
-Nếu môi trường hỗ trợ, mount tmpfs vào đường dẫn temp để dữ liệu tạm có vòng đời ngắn. Cần tính dung lượng tmpfs vào memory budget và hiểu dữ liệu sẽ mất khi container dừng.
+If supported by the environment, mount a `tmpfs` onto the temp path for short-lived temporary data. Account for the tmpfs size in the memory budget and understand that data is lost when the container stops.
 
-## 9. Kết hợp non-root với read-only root filesystem
+## 9. Combining Non-Root with a Read-Only Root Filesystem
 
-Chạy non-root là một lớp bảo vệ. Có thể giảm quyền ghi thêm bằng cách đặt root filesystem ở chế độ chỉ đọc khi runtime hỗ trợ.
+Running non-root is one layer of protection. You can further reduce write privileges by setting the root filesystem to read-only when supported by the runtime.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -466,31 +466,31 @@ docker run --rm \
   example/app:1.0
 ~~~
 
-Container chỉ có thể ghi vào những mount được cấu hình cho phép. Ứng dụng phải được thiết kế để không ghi vào các đường dẫn khác trong root filesystem.
+The container can only write to mounts configured to allow writes. The application must be designed not to write to other paths in the root filesystem.
 
-### 9.1. Kiểm tra mọi đường dẫn ghi trước khi bật read-only
+### 9.1. Audit All Write Paths Before Enabling Read-Only
 
-Một số ứng dụng ghi:
+Some applications write to:
 
-- File PID trong /run.
-- Cache trong /var/cache.
-- File tạm trong /tmp.
-- Log file trong /var/log.
-- File runtime trong thư mục làm việc.
+- PID files in `/run`.
+- Caches in `/var/cache`.
+- Temporary files in `/tmp`.
+- Log files in `/var/log`.
+- Runtime files in the working directory.
 
-Trước khi bật read-only, hãy xác định các đường dẫn này và tạo mount ghi riêng. Không giải quyết bằng cách bỏ read-only toàn bộ nếu chỉ một thư mục cần ghi.
+Before enabling read-only mode, identify these paths and create dedicated writable mounts. Do not disable read-only entirely if only one directory needs write access.
 
-### 9.2. Read-only không thay thế non-root
+### 9.2. Read-Only Does Not Replace Non-Root
 
-Một tiến trình root trong container read-only vẫn có quyền root đối với những mount được ghi và những thao tác khác mà capability cho phép. Ngược lại, non-root vẫn có thể sửa file trong thư mục được cấp quyền ghi.
+A root process inside a read-only container still has root privileges over writable mounts and other operations permitted by its capabilities. Conversely, a non-root process can still modify files in directories granted write permissions.
 
-Kết hợp non-root, read-only root filesystem, capability tối thiểu và mount có quyền rõ ràng tạo lớp phòng thủ tốt hơn.
+Combining non-root, a read-only root filesystem, minimal capabilities, and explicitly permissioned mounts creates stronger defense in depth.
 
-## 10. Chạy ứng dụng trên cổng không đặc quyền
+## 10. Running Applications on Unprivileged Ports
 
-Trên Linux, bind vào cổng thấp hơn 1024 thường cần capability phù hợp, thường là CAP_NET_BIND_SERVICE. Một ứng dụng non-root có thể gặp lỗi khi cố lắng nghe cổng 80 hoặc 443 trong container.
+On Linux, binding to ports below 1024 typically requires an appropriate capability, usually `CAP_NET_BIND_SERVICE`. A non-root application may encounter an error when trying to listen on port 80 or 443 inside the container.
 
-Giải pháp thường đơn giản là cho ứng dụng lắng nghe cổng cao hơn, ví dụ 8080, rồi publish port host theo nhu cầu:
+A usually simpler solution is to have the application listen on a higher port, such as `8080`, and publish the host port as needed:
 
 ~~~bash
 docker run -d \
@@ -499,7 +499,7 @@ docker run -d \
   example/web:1.0
 ~~~
 
-Nếu host cần nhận cổng 80, có thể ánh xạ host 80 tới container 8080:
+If the host needs to receive traffic on port 80, map host port 80 to container port 8080:
 
 ~~~bash
 docker run -d \
@@ -508,21 +508,21 @@ docker run -d \
   example/web:1.0
 ~~~
 
-Tiến trình trong container vẫn chỉ bind 8080. Docker xử lý ánh xạ port ở lớp mạng.
+The process inside the container still binds only to 8080. Docker handles port mapping at the network layer.
 
-Một lựa chọn khác là cấp riêng CAP_NET_BIND_SERVICE nếu ứng dụng thực sự phải bind cổng thấp trong container. Không nên cấp toàn bộ quyền root hoặc toàn bộ capability chỉ để giải quyết một cổng.
+Another option is granting specifically `CAP_NET_BIND_SERVICE` if the application truly must bind a low port inside the container. Do not grant full root privileges or all capabilities just to solve a single port binding.
 
-## 11. Entrypoint và script phải tương thích non-root
+## 11. Entrypoints and Scripts Must Be Non-Root Compatible
 
-Một image có thể khai báo USER non-root nhưng entrypoint lại giả định chạy bằng root. Ví dụ script gọi apt-get, sửa /etc, chown hoặc ghi vào thư mục hệ thống sẽ thất bại.
+An image might declare a non-root `USER`, yet its entrypoint assumes it runs as root. For example, a script calling `apt-get`, editing `/etc`, running `chown`, or writing to system directories will fail.
 
-### 11.1. Không cài package lúc container khởi động
+### 11.1. Do Not Install Packages at Container Startup
 
-Cài package nên được thực hiện trong quá trình build image. Runtime container nên chứa sẵn dependency cần thiết. Việc cài package khi khởi động vừa cần quyền cao vừa làm thời gian startup khó dự đoán.
+Package installation should be performed during the image build process. The runtime container should already contain the required dependencies. Installing packages at startup both requires elevated privileges and makes startup times unpredictable.
 
-### 11.2. Dùng exec form để tiến trình nhận signal
+### 11.2. Use exec Form So the Process Receives Signals
 
-Ví dụ entrypoint:
+Example entrypoint:
 
 ~~~sh
 #!/bin/sh
@@ -532,9 +532,9 @@ echo "Starting application"
 exec java -jar /app/app.jar
 ~~~
 
-Lệnh exec thay shell bằng tiến trình Java, giúp tiến trình chính nhận signal như SIGTERM trực tiếp hơn. Nếu script chạy command mà không dùng exec, shell có thể tiếp tục làm PID 1 và signal handling cần được thiết kế cẩn thận.
+The `exec` command replaces the shell with the Java process, allowing the main process to receive signals like `SIGTERM` directly. If the script runs a command without `exec`, the shell may remain as PID 1 and signal handling must be carefully designed.
 
-Script cần có quyền thực thi và quyền đọc phù hợp:
+The script needs appropriate execute and read permissions:
 
 ~~~dockerfile
 COPY --chmod=0555 entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -542,15 +542,15 @@ USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 ~~~
 
-COPY --chmod được hỗ trợ trong các phiên bản Dockerfile frontend phù hợp. Nếu phiên bản không hỗ trợ, đặt mode trong build stage bằng chmod trước khi chuyển sang user non-root.
+`COPY --chmod` is supported in compatible Dockerfile frontend versions. If the version does not support it, set the mode during the build stage with `chmod` before switching to the non-root user.
 
-### 11.3. Tránh sudo và su trong container
+### 11.3. Avoid sudo and su in Containers
 
-Không nên cài sudo chỉ để tiến trình ứng dụng có thể tự nâng quyền. Nếu entrypoint cần thực hiện một bước init có quyền cao, hãy thiết kế rõ bước đó, giới hạn thao tác và hạ quyền trước khi chạy ứng dụng. Image runtime đơn giản nhất là image mà tiến trình chính ngay từ đầu chạy non-root và không cần nâng quyền.
+Do not install `sudo` just so the application process can elevate its own privileges. If the entrypoint must perform a privileged init step, design that step explicitly, limit its actions, and drop privileges before running the application. The simplest runtime image is one where the main process starts as non-root from the beginning and never needs privilege elevation.
 
-## 12. Override user ở runtime
+## 12. Overriding the User at Runtime
 
-USER trong Dockerfile là mặc định của image, nhưng người tạo container có thể override.
+`USER` in the Dockerfile is the image default, but whoever creates the container can override it.
 
 Docker CLI:
 
@@ -570,47 +570,47 @@ services:
     user: "10001:10001"
 ~~~
 
-Runtime override hữu ích khi môi trường có yêu cầu UID/GID riêng. Tuy nhiên, nếu user override khác UID/GID được chuẩn bị trong image, ứng dụng có thể không đọc được file hoặc ghi được volume.
+Runtime overrides are useful when an environment has specific UID/GID requirements. However, if the overridden user differs from the UID/GID prepared inside the image, the application might fail to read files or write to volumes.
 
-### 12.1. Kiểm tra user hiệu lực
+### 12.1. Inspecting the Effective User
 
-Có thể kiểm tra cấu hình user trong image:
+You can inspect the user configured in the image:
 
 ~~~bash
 docker image inspect --format '{{.Config.User}}' example/app:1.0
 ~~~
 
-Kiểm tra cấu hình user của container:
+Inspect the user configured on the container:
 
 ~~~bash
 docker inspect --format '{{.Config.User}}' api
 ~~~
 
-Và kiểm tra danh tính thực tế của tiến trình:
+And inspect the actual process identity:
 
 ~~~bash
 docker exec api id
 ~~~
 
-Nếu container không có lệnh id hoặc shell, có thể kiểm tra /proc/1/status hoặc dùng công cụ chẩn đoán tương thích. Cần phân biệt user cấu hình ở image/container với danh tính thực tế sau khi entrypoint hoặc ứng dụng tự đổi UID.
+If the container lacks `id` or a shell, check `/proc/1/status` or use a compatible diagnostic tool. Distinguish between the user configured on the image/container and the actual identity after the entrypoint or application changes its own UID.
 
-### 12.2. Không mặc định runtime override luôn an toàn
+### 12.2. Do Not Assume Runtime Overrides Are Always Safe
 
-Một nền tảng có thể cho phép người vận hành override user. Nếu deployment manifest vô tình đặt user về 0, cấu hình runtime sẽ ghi đè ý định non-root của image. Nên kiểm tra policy và deployment configuration để ngăn việc chạy root ngoài chủ đích.
+A platform may allow operators to override the user. If a deployment manifest accidentally sets the user to `0`, the runtime configuration overrides the image's non-root intent. Check policies and deployment configurations to prevent unintended root execution.
 
-## 13. UID/GID, supplementary groups và quyền volume
+## 13. UID/GID, Supplementary Groups, and Volume Permissions
 
-Linux kiểm tra quyền file chủ yếu dựa trên UID, GID, supplementary groups và mode/ACL của file. Tên user chỉ là nhãn được tra cứu từ user database; kernel làm việc với ID số.
+Linux checks file permissions primarily based on UID, GID, supplementary groups, and file mode/ACLs. Usernames are merely labels looked up from the user database; the kernel operates on numeric IDs.
 
-Ví dụ file trên host:
+Example file on the host:
 
 ~~~text
 -rw-r----- 1 10001 20001 4096 app.db
 ~~~
 
-Tiến trình có UID 10001 có thể đọc/ghi theo quyền owner. Một tiến trình có UID khác nhưng thuộc group 20001 có thể đọc theo quyền group, nhưng không ghi vì group chỉ có quyền r--.
+A process with UID 10001 can read/write via owner permissions. A process with a different UID belonging to group 20001 can read via group permissions, but cannot write because the group only has `r--`.
 
-Nếu container cần đọc dữ liệu qua group, có thể bổ sung group runtime theo cơ chế hỗ trợ:
+If the container needs to read data via a group, you can add a supplementary group at runtime through supported mechanisms:
 
 ~~~bash
 docker run --rm \
@@ -619,38 +619,38 @@ docker run --rm \
   example/app:1.0
 ~~~
 
-Điều này chỉ hữu ích nếu filesystem mount và nền tảng thực sự áp dụng group ID tương ứng. Với NFS, CIFS, Docker Desktop hoặc user namespace remapping, quyền có thể có thêm quy tắc ánh xạ.
+This is only effective if the mounted filesystem and platform actually honor the corresponding group ID. With NFS, CIFS, Docker Desktop, or user namespace remapping, permissions may involve additional mapping rules.
 
 ### 13.1. Umask
 
-Umask quyết định những bit permission bị loại bỏ khi ứng dụng tạo file hoặc thư mục mới. Ví dụ umask 0027 thường tạo file với quyền tối đa 0640 và thư mục với quyền tối đa 0750 nếu ứng dụng dùng mode 0666 và 0777 tương ứng.
+`umask` determines which permission bits are masked out when an application creates new files or directories. For example, `umask 0027` typically creates files with at most `0640` permissions and directories with at most `0750` if the application requests mode `0666` and `0777` respectively.
 
-Có thể thiết lập trong entrypoint:
+It can be set in the entrypoint:
 
 ~~~sh
 umask 027
 exec /app/server
 ~~~
 
-Không nên dùng umask 000 để làm mọi file dễ truy cập. Chọn umask dựa trên nhóm tiến trình cần chia sẻ dữ liệu.
+Do not use `umask 000` to make all files broadly accessible. Choose a `umask` based on the group of processes that need to share data.
 
-### 13.2. Chạy với arbitrary UID
+### 13.2. Running with an Arbitrary UID
 
-Một số nền tảng cấp UID không cố định khi chạy container. Image có thể được thiết kế để:
+Some platforms assign a non-fixed UID when running containers. Images can be designed so that:
 
-- Các file ứng dụng chỉ đọc được bởi mọi user cần chạy.
-- Thư mục dữ liệu có group phù hợp và quyền group-write có kiểm soát.
-- Ứng dụng không phụ thuộc vào tên user hoặc home directory cố định.
-- Entrypoint không yêu cầu UID cụ thể.
-- Runtime cấp supplementary group hoặc volume permission theo chính sách nền tảng.
+- Application files are readable by all users expected to run them.
+- Data directories have an appropriate group and controlled group-write permissions.
+- The application does not depend on a specific username or fixed home directory.
+- The entrypoint does not require a specific UID.
+- The runtime grants supplementary groups or volume permissions according to platform policy.
 
-Không giải quyết arbitrary UID bằng cách chmod -R 777 toàn bộ image. Hãy giới hạn quyền theo group và chỉ trên thư mục cần ghi.
+Do not solve arbitrary UID support by running `chmod -R 777` across the entire image. Restrict permissions by group and only on directories that need write access.
 
-## 14. Non-root trong Kubernetes
+## 14. Non-Root in Kubernetes
 
-Khi image được chạy trong Kubernetes, securityContext có thể chỉ định UID/GID runtime và kiểm soát root filesystem.
+When an image runs in Kubernetes, `securityContext` can specify the runtime UID/GID and control the root filesystem.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -680,41 +680,41 @@ spec:
       emptyDir: {}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- runAsNonRoot yêu cầu container chạy bằng user không phải root.
-- runAsUser và runAsGroup đặt UID/GID tiến trình.
-- fsGroup có thể làm cho volume được cấp quyền group phù hợp theo loại volume và driver.
-- allowPrivilegeEscalation: false ngăn tiến trình nâng quyền qua một số cơ chế.
-- readOnlyRootFilesystem làm root filesystem chỉ đọc.
-- capabilities drop ALL loại bỏ các Linux capability được cấp mặc định trong phạm vi cấu hình này.
+- `runAsNonRoot` requires the container to run as a non-root user.
+- `runAsUser` and `runAsGroup` set the process UID/GID.
+- `fsGroup` can cause volumes to receive appropriate group permissions depending on the volume type and driver.
+- `allowPrivilegeEscalation: false` prevents the process from gaining privileges through certain mechanisms.
+- `readOnlyRootFilesystem` makes the root filesystem read-only.
+- `capabilities.drop: [ALL]` drops default-granted Linux capabilities within this configuration scope.
 
-Kubernetes có thể từ chối khởi chạy container nếu runAsNonRoot được đặt nhưng image có user là root hoặc không thể xác định an toàn danh tính non-root. Nên khai báo UID rõ ràng và xác minh image.
+Kubernetes may refuse to start the container if `runAsNonRoot` is set while the image specifies root or cannot safely determine a non-root identity. Declare the UID explicitly and verify the image.
 
-### 14.1. fsGroup không áp dụng giống nhau cho mọi volume
+### 14.1. fsGroup Does Not Apply Identically to Every Volume
 
-Tác động của fsGroup phụ thuộc loại volume và CSI driver. Một số volume được kubelet điều chỉnh quyền sở hữu; một số driver hỗ trợ fsGroup delegation; một số loại storage không cho đổi owner. Không giả định fsGroup luôn chown toàn bộ dữ liệu volume ngay khi Pod khởi động.
+The effect of `fsGroup` depends on the volume type and CSI driver. Some volumes have ownership adjusted by kubelet; some drivers support `fsGroup` delegation; some storage types do not allow changing ownership. Do not assume `fsGroup` always `chown`s all volume data immediately when a Pod starts.
 
-Kiểm tra tài liệu của storage driver và quyền thực tế trong container. Với volume lớn, thay đổi ownership đệ quy có thể làm startup chậm.
+Check the storage driver's documentation and verify actual permissions inside the container. For large volumes, recursive ownership changes can slow down startup.
 
-## 15. Kết hợp non-root với các biện pháp giảm quyền khác
+## 15. Combining Non-Root with Other Privilege-Reduction Measures
 
-Non-root là nền tảng, nhưng không thay thế các biện pháp bảo mật runtime khác.
+Non-root is foundational, but does not replace other runtime security measures.
 
-Có thể kết hợp:
+You can combine:
 
-- Drop Linux capabilities không cần thiết.
-- Tắt privilege escalation.
-- Dùng read-only root filesystem.
-- Mount dữ liệu chỉ đọc khi có thể.
-- Dùng tmpfs cho dữ liệu tạm phù hợp.
-- Bật seccomp profile phù hợp.
-- Dùng AppArmor hoặc SELinux theo môi trường.
-- Giới hạn memory, CPU và PIDs.
-- Không mount Docker socket vào ứng dụng nếu không cần.
-- Giới hạn network và secret mà service được truy cập.
+- Dropping unnecessary Linux capabilities.
+- Disabling privilege escalation.
+- Using a read-only root filesystem.
+- Mounting data read-only when possible.
+- Using `tmpfs` for appropriate temporary data.
+- Enabling an appropriate seccomp profile.
+- Using AppArmor or SELinux according to the environment.
+- Limiting memory, CPU, and PIDs.
+- Not mounting the Docker socket into applications unless needed.
+- Restricting the networks and secrets a service can access.
 
-Ví dụ Docker CLI:
+Docker CLI example:
 
 ~~~bash
 docker run -d \
@@ -729,102 +729,102 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Cấu hình này cần được thử nghiệm với ứng dụng. Nếu ứng dụng cần capability, đường dẫn ghi hoặc syscall cụ thể, hãy cấp đúng quyền cần thiết thay vì bỏ toàn bộ cơ chế bảo vệ.
+This configuration must be tested with the application. If the application needs a specific capability, write path, or syscall, grant only what is required instead of stripping all protections.
 
-## 16. Xác minh image thực sự chạy non-root
+## 16. Verifying an Image Actually Runs as Non-Root
 
-Không nên chỉ đọc Dockerfile rồi kết luận image an toàn. Cần kiểm tra image đã build, container được tạo và tiến trình đang chạy.
+Do not just read a Dockerfile and conclude the image is secure. Inspect the built image, the created container, and the running process.
 
-### 16.1. Kiểm tra cấu hình image
+### 16.1. Inspecting Image Configuration
 
 ~~~bash
 docker image inspect --format '{{.Config.User}}' example/app:1.0
 ~~~
 
-Nếu output rỗng, image không khai báo user mặc định; Docker thường dùng root. Nếu output là UID/GID hoặc tên user, đó là user được cấu hình trong image.
+If the output is empty, the image does not declare a default user; Docker typically defaults to root. If the output is a UID/GID or username, that is the user configured in the image.
 
-### 16.2. Kiểm tra container
+### 16.2. Inspecting the Container
 
 ~~~bash
 docker inspect --format '{{.Config.User}}' app
 docker exec app id
 ~~~
 
-Config.User cho biết user cấu hình cho container. id cho biết danh tính của tiến trình exec mới trong container. Nếu entrypoint đổi UID cho tiến trình chính, cần kiểm tra PID 1 thay vì chỉ dựa vào tiến trình exec.
+`Config.User` shows the user configured for the container. `id` shows the identity of a newly exec'd process in the container. If the entrypoint changes the UID of the main process, check PID 1 instead of relying solely on an exec'd process.
 
-### 16.3. Kiểm tra PID 1
+### 16.3. Inspecting PID 1
 
-Trên Linux container có procfs:
+On a Linux container with procfs:
 
 ~~~bash
 docker exec app sh -c 'grep -E "^(Uid|Gid):" /proc/1/status'
 ~~~
 
-Các trường Uid và Gid thể hiện real, effective, saved và filesystem ID của tiến trình PID 1. Với tiến trình chính, effective UID khác 0 là bằng chứng quan trọng rằng ứng dụng đang chạy non-root.
+The `Uid` and `Gid` fields show the real, effective, saved, and filesystem IDs of PID 1. For the main process, a non-zero effective UID is important evidence that the application is running as non-root.
 
-Nếu image không có shell hoặc grep, có thể dùng một công cụ quan sát phù hợp hoặc kiểm tra từ host theo PID và namespace. Không cần thêm shell vào image production chỉ để debug.
+If the image lacks a shell or `grep`, use an appropriate observation tool or inspect from the host by PID and namespace. Do not add a shell to a production image just for debugging.
 
-### 16.4. Kiểm tra quyền ghi
+### 16.4. Checking Write Permissions
 
-Chạy một phép thử trong thư mục dữ liệu mà ứng dụng cần sử dụng:
+Run a write test in a data directory the application needs to use:
 
 ~~~bash
 docker exec app sh -c 'touch /var/lib/app/permission-test'
 ~~~
 
-Nếu thành công, user hiện tại có quyền ghi tại đường dẫn đó. Nếu thất bại, kiểm tra mount, owner, group, mode, ACL và UID/GID mapping. Sau khi thử, xóa file kiểm tra nếu không còn cần.
+If it succeeds, the current user has write permission at that path. If it fails, check mounts, owner, group, mode, ACLs, and UID/GID mappings. Remove the test file afterward if no longer needed.
 
-Không chỉ kiểm tra /tmp rồi kết luận toàn bộ ứng dụng có đủ quyền. Hãy kiểm tra đúng các thư mục runtime mà ứng dụng thực sự cần.
+Do not only test `/tmp` and conclude the entire application has sufficient permissions. Test the actual runtime directories the application needs.
 
-## 17. Các lỗi thường gặp khi chuyển ứng dụng sang non-root
+## 17. Common Errors When Migrating Applications to Non-Root
 
-**Ứng dụng không khởi động sau khi thêm USER.** Có thể binary, JAR, script hoặc thư mục làm việc không đọc được. Kiểm tra owner và mode của file.
+**Application fails to start after adding USER.** The binary, JAR, script, or working directory may not be readable. Check file owner and mode.
 
-**Permission denied khi ghi dữ liệu.** Thư mục vẫn thuộc root hoặc volume/bind mount có UID/GID không khớp. Cấp quyền đúng cho đường dẫn cần ghi.
+**Permission denied when writing data.** The directory is still owned by root, or a volume/bind mount has mismatched UID/GID. Grant proper permissions to the writable path.
 
-**Không bind được cổng 80.** Tiến trình non-root không có capability bind cổng thấp. Dùng cổng nội bộ cao hơn như 8080 và publish host port phù hợp, hoặc cấp capability tối thiểu nếu thật sự cần.
+**Cannot bind port 80.** A non-root process lacks the capability to bind low ports. Use a higher internal port like 8080 and publish the appropriate host port, or grant the minimal capability if truly required.
 
-**Entrypoint gọi package manager hoặc chown.** Script đang giả định chạy bằng root. Đưa thao tác cài đặt vào build stage và chuẩn bị quyền trước khi chuyển USER.
+**Entrypoint invokes a package manager or chown.** The script assumes it is running as root. Move installation steps into the build stage and prepare permissions before switching `USER`.
 
-**Không tìm thấy HOME hoặc tên user.** Image có thể chỉ có UID số hoặc không có passwd entry. Tạo account entry phù hợp hoặc cấu hình HOME rõ ràng nếu ứng dụng cần.
+**Cannot find HOME or username.** The image may only have a numeric UID or lack a passwd entry. Create an appropriate account entry or configure `HOME` explicitly if needed by the application.
 
-**Volume hoạt động trên máy phát triển nhưng lỗi ở production.** UID/GID, NFS, CSI driver, user namespace hoặc filesystem host khác nhau. Kiểm tra quyền trên môi trường triển khai thật.
+**Volume works on dev machines but fails in production.** UID/GID, NFS, CSI driver, user namespaces, or host filesystems differ. Check permissions in the actual deployment environment.
 
-**Container chạy root dù image khai báo non-root.** Runtime hoặc orchestrator có thể override user. Kiểm tra Docker Compose user, docker run --user và Kubernetes securityContext.
+**Container runs as root even though the image declares non-root.** The runtime or orchestrator may be overriding the user. Check Docker Compose `user`, `docker run --user`, and Kubernetes `securityContext`.
 
-**Read-only root filesystem làm ứng dụng lỗi.** Ứng dụng đang ghi vào /tmp, /run hoặc thư mục hệ thống. Mount writable riêng cho đường dẫn cần thiết.
+**Read-only root filesystem breaks the application.** The application is writing to `/tmp`, `/run`, or system directories. Provide dedicated writable mounts for required paths.
 
-**Không nhận signal khi dừng.** Entrypoint shell không dùng exec hoặc tiến trình chính không xử lý signal. Dùng exec form và kiểm tra shutdown behavior.
+**Does not receive signals on stop.** The shell entrypoint does not use `exec`, or the main process does not handle signals. Use exec form and verify shutdown behavior.
 
-**Chmod 777 để sửa lỗi quyền.** Quyền quá rộng làm tăng phạm vi ghi. Dùng UID/GID, group, ACL và mode tối thiểu.
+**Using chmod 777 to fix permission errors.** Overly broad permissions expand the write surface. Use minimal UID/GID, groups, ACLs, and modes.
 
-## 18. Quy trình chuyển một image sang non-root
+## 18. Workflow for Converting an Image to Non-Root
 
-Khi harden một image hiện có, thực hiện theo trình tự:
+When hardening an existing image, follow these steps in order:
 
-1. Xác định tiến trình chính, entrypoint và mọi script khởi tạo.
-2. Liệt kê các file và thư mục ứng dụng cần đọc hoặc ghi.
-3. Tạo user/group riêng với UID/GID phù hợp.
-4. Cấp ownership và mode tối thiểu cho thư mục runtime.
-5. Dùng COPY --chown cho artifact và file cần thuộc user ứng dụng.
-6. Đặt USER trước ENTRYPOINT/CMD của runtime stage.
-7. Điều chỉnh cổng ứng dụng để không cần quyền bind cổng thấp nếu có thể.
-8. Kiểm tra bind mount, named volume và UID/GID trên host.
-9. Loại bỏ các thao tác root không cần thiết khỏi entrypoint.
-10. Thử nghiệm với read-only root filesystem và capability tối thiểu.
-11. Build image mới và kiểm tra Config.User.
-12. Chạy container, xác minh effective UID/GID của PID 1.
-13. Kiểm tra chức năng đọc/ghi, health check, signal và shutdown.
-14. Kiểm tra runtime/orchestrator không override user về root.
-15. Ghi nhận UID/GID, đường dẫn ghi và yêu cầu volume trong tài liệu triển khai.
+1. Identify the main process, entrypoint, and all initialization scripts.
+2. List all files and directories the application needs to read or write.
+3. Create a dedicated user/group with an appropriate UID/GID.
+4. Grant minimal ownership and mode on runtime directories.
+5. Use `COPY --chown` for artifacts and files that should belong to the application user.
+6. Set `USER` before `ENTRYPOINT`/`CMD` in the runtime stage.
+7. Adjust the application port so low-port binding privileges are not required if possible.
+8. Check bind mounts, named volumes, and UID/GID on the host.
+9. Remove unnecessary root operations from the entrypoint.
+10. Test with a read-only root filesystem and minimal capabilities.
+11. Build the new image and check `Config.User`.
+12. Run the container and verify the effective UID/GID of PID 1.
+13. Test read/write functionality, health checks, signals, and shutdown.
+14. Verify the runtime/orchestrator does not override the user back to root.
+15. Document the UID/GID, write paths, and volume requirements in deployment documentation.
 
-Nên chuyển từng workload và thử nghiệm trong môi trường kiểm thử trước khi áp dụng đồng loạt. Những lỗi permission thường xuất hiện ở đường dẫn ít được chú ý như cache, upload, temp hoặc thư mục runtime.
+Migrate workloads one at a time and test in a staging environment before rolling out broadly. Permission errors often appear in overlooked paths such as caches, uploads, temp, or runtime directories.
 
-## 19. Bài thực hành: tạo image chạy bằng user riêng
+## 19. Lab: Creating an Image That Runs as a Dedicated User
 
-Bài thực hành tạo một image Alpine đơn giản, tạo tài khoản app và xác minh tiến trình chạy với UID không phải 0. Cần có Docker Engine hoặc Docker Desktop.
+This lab creates a simple Alpine image, creates an `app` account, and verifies the process runs with a non-zero UID. Docker Engine or Docker Desktop is required.
 
-### 19.1. Tạo Dockerfile
+### 19.1. Create the Dockerfile
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -843,7 +843,7 @@ USER 10001:10001
 CMD ["/bin/sh", "/app/app.sh"]
 ~~~
 
-### 19.2. Tạo script ứng dụng
+### 19.2. Create the Application Script
 
 ~~~sh
 #!/bin/sh
@@ -859,21 +859,21 @@ cat /var/lib/app/started-at.txt
 exec sleep 3600
 ~~~
 
-### 19.3. Build image
+### 19.3. Build the Image
 
 ~~~bash
 docker build -t nonroot-lab:1.0 .
 ~~~
 
-### 19.4. Kiểm tra user mặc định
+### 19.4. Check the Default User
 
 ~~~bash
 docker image inspect --format '{{.Config.User}}' nonroot-lab:1.0
 ~~~
 
-Kết quả mong đợi là UID/GID 10001:10001 hoặc danh tính tương ứng theo image.
+The expected output is UID/GID `10001:10001` or the corresponding identity configured in the image.
 
-### 19.5. Chạy container và xác minh PID 1
+### 19.5. Run the Container and Verify PID 1
 
 ~~~bash
 docker run -d --name nonroot-lab nonroot-lab:1.0
@@ -882,47 +882,47 @@ docker exec nonroot-lab id
 docker exec nonroot-lab sh -c 'grep -E "^(Uid|Gid):" /proc/1/status'
 ~~~
 
-Kết quả phải cho thấy tiến trình ứng dụng có UID hiệu lực khác 0. File started-at.txt phải được tạo trong /var/lib/app.
+The output must show that the application process has a non-zero effective UID. The `started-at.txt` file must be created in `/var/lib/app`.
 
-### 19.6. Thử ghi vào đường dẫn không được cấp quyền
+### 19.6. Attempt to Write to an Unpermitted Path
 
 ~~~bash
 docker exec nonroot-lab sh -c 'touch /root/should-fail'
 ~~~
 
-Lệnh dự kiến thất bại vì user ứng dụng không có quyền ghi vào /root. Đây là hành vi mong muốn của least privilege.
+This command is expected to fail because the application user lacks write permission to `/root`. This is the desired least-privilege behavior.
 
-### 19.7. Dọn container
+### 19.7. Clean Up the Container
 
 ~~~bash
 docker rm -f nonroot-lab
 ~~~
 
-Image lab có thể được giữ lại để tiếp tục thử nghiệm hoặc xóa theo chính sách dọn dẹp môi trường.
+The lab image can be kept for further experiments or removed according to environment cleanup policies.
 
-## 20. Checklist chạy ứng dụng non-root
+## 20. Checklist for Running Non-Root Applications
 
-- [ ] Dockerfile runtime khai báo USER khác UID 0.
-- [ ] User/group có UID/GID phù hợp với môi trường.
-- [ ] Không dùng root chỉ để tránh xử lý permission.
-- [ ] Binary, JAR, script và file cấu hình đọc được bởi user ứng dụng.
-- [ ] Chỉ thư mục runtime cần thiết được cấp quyền ghi.
-- [ ] COPY --chown hoặc cơ chế ownership tương đương được dùng phù hợp.
-- [ ] Entrypoint không yêu cầu package manager, sudo hoặc chown runtime không cần thiết.
-- [ ] Tiến trình bind vào cổng không đặc quyền nếu có thể.
-- [ ] Bind mount và named volume có UID/GID, group và mode phù hợp.
-- [ ] Không dùng chmod 777 để khắc phục lỗi permission.
-- [ ] HOME, passwd entry và supplementary group được xử lý nếu ứng dụng cần.
-- [ ] Đã kiểm tra arbitrary UID nếu nền tảng yêu cầu.
-- [ ] Có thể bật read-only root filesystem và mount riêng các đường dẫn ghi.
-- [ ] Capability không cần thiết đã được loại bỏ.
-- [ ] Runtime hoặc orchestrator không override user về root.
-- [ ] Đã xác minh effective UID/GID của PID 1.
-- [ ] Đã kiểm tra đọc/ghi, health check, signal và shutdown.
-- [ ] Không có secret hoặc dữ liệu nhạy cảm bị ghi vào image layer.
+- [ ] Runtime Dockerfile declares a `USER` other than UID 0.
+- [ ] User/group have UID/GID appropriate for the environment.
+- [ ] Root is not used simply to avoid handling permissions.
+- [ ] Binaries, JARs, scripts, and config files are readable by the application user.
+- [ ] Only required runtime directories are granted write permissions.
+- [ ] `COPY --chown` or an equivalent ownership mechanism is used properly.
+- [ ] Entrypoint does not require a package manager, `sudo`, or unnecessary runtime `chown`.
+- [ ] Process binds to an unprivileged port if possible.
+- [ ] Bind mounts and named volumes have appropriate UID/GID, group, and mode.
+- [ ] `chmod 777` is not used to work around permission errors.
+- [ ] `HOME`, passwd entry, and supplementary groups are handled if needed by the application.
+- [ ] Arbitrary UID support has been tested if required by the platform.
+- [ ] Read-only root filesystem can be enabled with dedicated mounts for write paths.
+- [ ] Unnecessary capabilities have been dropped.
+- [ ] Runtime or orchestrator does not override user back to root.
+- [ ] Effective UID/GID of PID 1 has been verified.
+- [ ] Read/write operations, health checks, signals, and shutdown have been tested.
+- [ ] No secrets or sensitive data are written into image layers.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Chạy ứng dụng bằng người dùng không phải root giúp giới hạn quyền của tiến trình ngay từ bên trong container. Dockerfile cần tạo user/group riêng, chuẩn bị ownership cho binary và các thư mục runtime, sau đó khai báo USER ở stage chạy ứng dụng. Với multi-stage build, phải đặt USER trong runtime stage; user ở stage build không tự động áp dụng sang stage mới.
+Running applications as a non-root user restricts process privileges directly inside the container. The Dockerfile must create a dedicated user/group, prepare ownership for binaries and runtime directories, and then declare `USER` in the application runtime stage. For multi-stage builds, `USER` must be set in the runtime stage; a user in the build stage does not automatically carry over to a new stage.
 
-Khi triển khai, cần kiểm tra UID/GID của bind mount và volume, quyền của thư mục ghi, cổng ứng dụng, entrypoint và cấu hình runtime có thể override user. Kết hợp non-root với read-only root filesystem, capability tối thiểu, mount có quyền rõ ràng và xác minh effective UID/GID giúp giảm phạm vi ảnh hưởng khi ứng dụng gặp lỗ hổng. Image chỉ thực sự chạy non-root khi tiến trình chính có danh tính khác UID 0 và vẫn hoạt động với tập quyền tối thiểu cần thiết.
+At deployment time, check UID/GID on bind mounts and volumes, writable directory permissions, application ports, entrypoints, and runtime configurations that might override the user. Combining non-root execution with a read-only root filesystem, minimal capabilities, properly permissioned mounts, and verification of effective UID/GID reduces the blast radius when an application suffers a vulnerability. An image truly runs as non-root only when the main process has a non-zero UID identity and still operates with the minimal set of privileges required.

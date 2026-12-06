@@ -1,26 +1,26 @@
-# Liên kết commit mã nguồn, image digest và commit cấu hình
+# Linking Source Commits, Image Digests, and Configuration Commits
 
-Khi có sự cố, biết tên tag hoặc thời điểm deploy thường chưa đủ để trả lời ứng dụng đang chạy được build từ đâu. Cần nối được commit mã nguồn, image digest đã xuất bản và commit cấu hình mà Argo CD thực sự đồng bộ. Sau đó mới đối chiếu với workload đang chạy trên cluster.
+During an incident, knowing an image tag or deployment timestamp is usually not enough to answer where the running application was built from. You need to link the source code commit, the published image digest, and the configuration commit that Argo CD actually synced—and only then reconcile that against the workload running on the cluster.
 
-Trong module **DEVOPS_ARGO_CD**, Git là nguồn desired state và Argo CD đối soát với Kubernetes. Commit source tạo artifact; commit GitOps chọn artifact cùng cấu hình môi trường; sync operation áp dụng desired state. Ba định danh này có liên hệ nhưng không phải cùng một giá trị và không được dùng thay cho nhau.
+In the **DEVOPS_ARGO_CD** module, Git is the source of desired state and Argo CD reconciles it with Kubernetes. The source commit produces an artifact; the GitOps commit selects that artifact alongside environment configuration; the sync operation applies that desired state. These three identifiers are related, but they are not the same value and must never be used interchangeably.
 
-Bài học thiết kế hồ sơ truy vết và một lab nhỏ dùng image HTTP, Helm chart và annotation trên workload. Tên repo, registry, URL, ID và placeholder là minh họa; cần thay bằng dữ liệu thật trước khi thực hành. Không đưa credential vào metadata hoặc hồ sơ release.
+This lesson designs a traceability record and a small lab using an HTTP image, a Helm chart, and workload annotations. Repository names, registries, URLs, IDs, and placeholders are illustrative and must be replaced with real data before running the lab. Never put credentials into metadata or release records.
 
-## 1. Ba định danh trả lời ba câu hỏi khác nhau
+## 1. Three Identifiers Answering Three Different Questions
 
-| Định danh | Câu hỏi | Ví dụ thông tin đi kèm |
+| Identifier | Question | Example Accompanying Metadata |
 |---|---|---|
-| Source commit | Mã nguồn nào được dùng để build? | Repo URL, full SHA, workflow/run ID |
-| Image digest | Nội dung artifact nào được chọn? | Image repository, manifest/index digest, platform |
-| Config commit | Desired state môi trường nào được áp dụng? | Repo GitOps, SHA, source path, PR/approval |
+| Source commit | Which source code was used to build? | Repo URL, full SHA, workflow/run ID |
+| Image digest | Which artifact contents were selected? | Image repository, manifest/index digest, platform |
+| Config commit | Which environment desired state was applied? | GitOps repo, SHA, source path, PR/approval |
 
-Một source SHA ngắn giúp hiển thị nhưng full SHA và repo URL phù hợp hơn để đối chiếu lâu dài. Một digest không kèm registry/repository cũng có thể thiếu ngữ cảnh để truy xuất artifact trong môi trường đang dùng.
+A short source SHA helps display readability, while the full SHA and repo URL are better suited for durable reconciliation. A digest without its registry/repository can also lack the context needed to retrieve the artifact in the active environment.
 
-Không coi tag `git-abc123` là bằng chứng image thật sự được build từ abc123. Tag do người hoặc công cụ gán và có thể bị cập nhật theo policy registry. Digest xác định nội dung artifact, nhưng bản thân digest cũng không nói source nào tạo ra nó nếu thiếu bằng chứng build.
+Never treat a tag like `git-abc123` as proof that the image was genuinely built from `abc123`. Tags are assigned by people or tools and can be overwritten depending on registry policy. A digest identifies artifact content, yet a digest alone does not say which source produced it without build evidence.
 
-Commit GitOps có thể chỉ đổi replica, endpoint hoặc annotation và giữ nguyên image digest. Ngược lại, cùng image có thể được dùng ở nhiều commit cấu hình và nhiều môi trường. Cần lưu quan hệ đầy đủ thay vì cố tìm một SHA “đại diện cho tất cả”.
+A GitOps commit might change only replicas, endpoints, or annotations while keeping the same image digest. Conversely, the same image can be referenced across multiple configuration commits and multiple environments. Store the full relationship instead of searching for one SHA to "represent everything."
 
-## 2. Mô hình quan hệ có thể là một-nhiều
+## 2. The Relationship Model Can Be One-to-Many
 
 ```mermaid
 flowchart LR
@@ -32,18 +32,18 @@ flowchart LR
     D1 --> C2[Config commit staging]
     D1 --> C3[Config commit prod]
     C3 --> O[Argo CD operation]
-    O --> P[Pod và image runtime thực tế]
+    O --> P[Pod and actual runtime image]
 ```
 
-Build lại cùng source có thể cho digest khác do base image, dependency, build tool hoặc input sinh thêm. Nếu quy trình yêu cầu build tái lập, phải kiểm chứng điều đó; source SHA giống nhau chưa tự chứng minh hai artifact giống nhau.
+Rebuilding the same source can produce different digests due to base images, dependencies, build tools, or generated inputs. If your process requires reproducible builds, verify that explicitly; identical source SHAs do not automatically prove two artifacts are identical.
 
-Promote cùng artifact qua nhiều môi trường nghĩa là giữ digest đã chọn, còn config commit có thể khác vì cấu hình môi trường khác. Không build lại riêng cho production rồi xem đó là artifact staging chỉ vì source SHA giống.
+Promoting the same artifact across environments means keeping the selected digest, while config commits may differ because environment configs differ. Never rebuild separately for production and treat it as the staging artifact merely because the source SHA matches.
 
-Một Application có thể dùng nhiều source. Khi đó hồ sơ cấu hình phải có từng source/revision/path hoặc chart version liên quan, không ép mọi thứ vào một config SHA không tồn tại. Lab cuối bài cố ý dùng một source Git cho chart và values để dễ quan sát resolved revision.
+An Application can use multiple sources. In that case, the configuration record must include each relevant source/revision/path or chart version rather than forcing everything into a single nonexistent config SHA. The lab at the end of this lesson intentionally uses one Git source for both chart and values to make resolved revisions easy to observe.
 
-## 3. Hồ sơ build và hồ sơ triển khai có thời điểm khác nhau
+## 3. Build Records and Deployment Records Have Different Timelines
 
-Hồ sơ build có thể được tạo ngay khi image được xuất bản:
+A build record can be created as soon as an image is published:
 
 ```yaml
 schemaVersion: 1
@@ -55,18 +55,18 @@ build:
   runUrl: https://ci.example.com/runs/0042
 artifact:
   repository: registry.example.com/commerce/trace-probe
-  digest: '<SHA256_DIGEST_THUC>'
+  digest: '<ACTUAL_SHA256_DIGEST>'
   platform: linux/amd64
 ```
 
-Hồ sơ triển khai bổ sung dữ liệu chỉ biết sau promotion/merge:
+A deployment record adds fields known only after promotion and merge:
 
 ```yaml
 releaseId: rel-trace-probe-0042
-artifactReference: registry.example.com/commerce/trace-probe@sha256:<DIGEST_THUC>
+artifactReference: registry.example.com/commerce/trace-probe@sha256:<ACTUAL_DIGEST>
 configuration:
   repository: https://git.example.com/platform/trace-config.git
-  revision: '<CONFIG_SHA_SAU_MERGE>'
+  revision: '<POST_MERGE_CONFIG_SHA>'
   path: chart
   pullRequest: https://git.example.com/platform/trace-config/pulls/42
 target:
@@ -76,17 +76,17 @@ target:
   namespace: trace-lab
 ```
 
-Hai YAML trên là schema hồ sơ minh họa, không phải Kubernetes resource. Không apply trực tiếp và không coi placeholder là dữ liệu hợp lệ.
+These two YAML blocks are illustrative record schemas, not Kubernetes resources. Do not apply them directly or treat placeholders as valid data.
 
-Build job chưa biết chắc commit merge cuối của repo GitOps, nên không cần đoán config SHA khi tạo image. Một job/observer sau merge có thể nối config SHA thực với hồ sơ build đã có. Nơi lưu có thể là hệ thống release/CI hoặc kho artifact được quản lý, miễn có identity, retention và khả năng truy vấn phù hợp.
+The build job does not yet know the final merge commit of the GitOps repo, so it does not need to guess a config SHA when building the image. A post-merge job or observer can link the real config SHA to the existing build record. Storage can be a release/CI system or a managed artifact store, provided it has proper identity, retention, and queryability.
 
-Không dùng một field do tác giả tự sửa để thay bằng chứng review hoặc provenance. Hồ sơ nên tham chiếu PR, kết quả test và hệ thống phát hành dữ liệu để người kiểm tra xác định mức tin cậy.
+Do not use an author-editable field in place of review or provenance evidence. Records should reference PRs, test results, and the issuing system so auditors can determine trust levels.
 
-## 4. Đưa thông tin source vào image một cách nhất quán
+## 4. Embedding Source Information into Images Consistently
 
-OCI định nghĩa các key như `org.opencontainers.image.source` cho URL source và `org.opencontainers.image.revision` cho revision của phần mềm đóng gói. Có thể dùng những key này trong metadata image theo công cụ build đang dùng. Xem [OCI annotation keys](https://github.com/opencontainers/image-spec/blob/main/annotations.md).
+OCI defines keys such as `org.opencontainers.image.source` for the source URL and `org.opencontainers.image.revision` for the packaged software revision. You can populate these keys in image metadata using your build tool. See [OCI annotation keys](https://github.com/opencontainers/image-spec/blob/main/annotations.md).
 
-Dockerfile lab dùng image config labels để lưu thông tin tương ứng:
+The lab Dockerfile uses image config labels to store this information:
 
 ```dockerfile
 FROM busybox:1.37.0
@@ -101,15 +101,15 @@ EXPOSE 8080
 CMD ["httpd", "-f", "-p", "8080", "-h", "/www"]
 ```
 
-`index.html` chứa chuỗi `trace-probe`. Base version trong lab là ví dụ; môi trường thật nên chọn/pin base phù hợp chính sách. Thông tin source được ghi vào image và endpoint đọc nội bộ để hỗ trợ đối chiếu, không chứa secret.
+`index.html` contains the string `trace-probe`. The lab base version is an example; real environments should select/pin base images per policy. Source info is written into the image and an internal read endpoint to aid reconciliation, containing no secrets.
 
-Phân biệt image config labels với annotation của image manifest/index hoặc descriptor. Chúng có thể dùng key cùng quy ước nhưng nằm ở lớp dữ liệu khác; cần dùng công cụ đọc đúng lớp. Không thấy một label trong output manifest thô chưa đủ kết luận image không có metadata tương ứng trong config.
+Distinguish image config labels from annotations on image manifests/indexes or descriptors. They may follow the same key convention while residing in different metadata layers; use tools that inspect the right layer. Failing to see a label in raw manifest output is not enough to conclude the image lacks corresponding metadata in its config.
 
-Label revision là lời khai do pipeline/build đặt. Nếu người build có thể ghi source SHA bất kỳ, label đó không tự chứng minh tính đúng đắn. Nó giúp truy vấn nhanh, còn độ tin cậy cao hơn cần nguồn build đáng tin và bằng chứng có thể xác minh.
+A revision label is a claim written by the pipeline/build. If a builder can pass any arbitrary source SHA, that label alone does not prove accuracy. It enables fast lookups, while higher assurance requires trusted builders and verifiable provenance.
 
-## 5. Build một artifact, lấy đúng digest và phát hành bản ghi
+## 5. Building One Artifact, Capturing the Exact Digest, and Emitting a Record
 
-Giả định runner Linux có Git, Docker Buildx và jq, đã được cấp quyền push image repository lab. Source được checkout ở revision CI đã chọn và working tree sạch trước build.
+Assume a Linux runner with Git, Docker Buildx, and `jq`, authorized to push to the lab image repository. Source is checked out at the CI-selected revision with a clean working tree before building.
 
 ```bash
 set -euo pipefail
@@ -145,15 +145,15 @@ jq -n \
   > build-record.json
 ```
 
-`containerimage.digest` là trường digest artifact từ metadata Buildx, khác `containerimage.config.digest`. Dùng đúng loại digest cho reference triển khai; không lấy nhầm config digest vì cùng bắt đầu bằng sha256. Tham khảo [Buildx metadata file](https://docs.docker.com/reference/cli/docker/buildx/build/#metadata-file).
+`containerimage.digest` is the artifact digest field from Buildx metadata, distinct from `containerimage.config.digest`. Use the right digest type for deployment references; do not grab the config digest by mistake just because both start with `sha256`. See [Buildx metadata file](https://docs.docker.com/reference/cli/docker/buildx/build/#metadata-file).
 
-Test, scan hoặc xác minh theo chính sách phải gắn với image reference đã chọn trước khi promotion. Nếu dùng job khác, truyền image reference và bản ghi qua output/artifact được quản lý, không dựa vào một biến shell ở runner cũ.
+Tests, scans, or policy checks must bind to the selected image reference prior to promotion. If using separate jobs, pass the image reference and record via managed outputs/artifacts rather than relying on shell variables on an old runner.
 
-Giá trị repo/run ID phải từ cấu hình CI đáng tin và có định dạng phù hợp; không đưa credential vào URL hoặc build arg. `git status` sạch cũng không chứng minh toàn bộ dependency tái lập: build còn có base image và input ngoài source cần được ghi nhận theo yêu cầu.
+Repo and run ID values must come from trusted CI settings with proper format checks; never inject credentials into URLs or build args. A clean `git status` also does not prove full dependency reproducibility: builds also rely on base images and external inputs that should be recorded as required.
 
-## 6. Đối chiếu metadata image và provenance
+## 6. Reconciling Image Metadata and Provenance
 
-Đọc metadata image theo digest vừa publish:
+Read metadata from the newly published digest:
 
 ```bash
 docker pull "$IMAGE_REFERENCE"
@@ -163,28 +163,28 @@ docker image inspect "$IMAGE_REFERENCE" \
   --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 ```
 
-Kết quả revision phải khớp full source SHA trong hồ sơ build. Với multi-platform image, tool có thể đọc config của platform được pull; cần biết đang đối chiếu platform nào.
+The revision output must match the full source SHA in the build record. For multi-platform images, tools may inspect the config of whichever platform was pulled; know which platform you are verifying.
 
-Provenance mô tả cách và nơi artifact được build. Docker Build có cơ chế provenance attestations; hệ thống khác cũng có cơ chế gắn attestation với subject artifact. Việc tạo file JSON metadata hoặc một label chưa tương đương xác minh provenance. Xem [Docker provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/).
+Provenance describes how and where an artifact was built. Docker Build offers provenance attestations; other systems also attach attestations to artifact subjects. Producing a JSON metadata file or a label is not equivalent to provenance verification. See [Docker provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/).
 
-Nếu dùng GitHub artifact attestations, xác minh phải kiểm tra đúng artifact và nguồn build/repository được tin cậy theo policy. Một ví dụ dạng lệnh, chỉ áp dụng khi hệ thống đã phát hành attestation tương ứng:
+If using GitHub artifact attestations, verification must validate the exact artifact and trusted build source/repository per policy. An illustrative command, applicable only when the system has issued corresponding attestations:
 
 ```bash
 gh attestation verify "oci://$IMAGE_REFERENCE" -R ORGANIZATION/REPOSITORY
 ```
 
-Thay repository và cơ chế xác thực phù hợp. Tham khảo [Using artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations). Không lấy một lệnh verify báo thành công theo policy quá rộng làm bằng chứng artifact đến từ mọi workflow mà tổ chức mong muốn; phải chọn các ràng buộc identity/issuer/source phù hợp.
+Substitute the appropriate repository and verification mechanism. See [Using artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations). Never treat a passing verify command under an overly permissive policy as proof that the artifact came from the exact workflow your organization expects; constrain identity, issuer, and source predicates appropriately.
 
-Digest xác định nội dung, metadata hỗ trợ tìm kiếm, provenance được xác minh cung cấp bằng chứng nguồn gốc theo miền tin cậy. Cả ba có vai trò khác nhau; cũng không tự chứng minh artifact đã được triển khai hay ứng dụng đang phục vụ tốt.
+Digest identifies content, metadata aids lookup, and verified provenance supplies origin evidence within a trust domain. Each plays a distinct role—and none proves on its own that the artifact is deployed or serving traffic properly.
 
-## 7. Commit cấu hình chọn image và cấu hình môi trường
+## 7. Config Commits Selecting Image and Environment Config
 
-Repo GitOps nên ghi reference bất biến và dữ liệu liên kết cần thiết. Ví dụ values:
+The GitOps repo should record the immutable reference and necessary linking metadata. Example values:
 
 ```yaml
 image:
   repository: registry.example.com/commerce/trace-probe
-  digest: sha256:<DIGEST_64_KY_TU_HEX_THUC>
+  digest: sha256:<ACTUAL_64_CHAR_HEX_DIGEST>
 trace:
   releaseId: rel-trace-probe-0042
   sourceRepository: https://git.example.com/commerce/trace-probe.git
@@ -193,15 +193,15 @@ trace:
   configRevision: supplied-at-render-time
 ```
 
-Thay placeholder bằng dữ liệu thật; digest và source revision được đưa vào PR từ job artifact đã kiểm chứng. Check CI của repo GitOps cần đối chiếu image reference với build record, kiểm tra output render và phạm vi môi trường trước merge.
+Replace placeholders with real data; digest and source revision are supplied to the PR from verified job artifacts. CI checks on the GitOps repo should cross-check the image reference against the build record, validate rendered output, and verify environment scope before merge.
 
-Không yêu cầu file trong commit phải chứa SHA của chính commit đó. Nếu thêm field configRevision bằng SHA rồi commit lại, commit mới lại có SHA khác; đó là vòng tự tham chiếu không có ích cho luồng thông thường.
+Do not require a file inside a commit to contain that commit's own SHA. Adding a `configRevision` SHA and committing again produces a new commit with a different SHA—a useless self-referential loop for standard workflows.
 
-Có hai cách tách việc này: lưu config SHA thật vào hồ sơ triển khai sau merge, hoặc đưa resolved revision vào metadata ở bước render bởi công cụ hỗ trợ. Lab dùng cả nguồn quan sát Argo CD và biến build environment để minh họa, đồng thời giữ config SHA ngoài image đã build trước đó.
+There are two clean ways to separate this: record the real config SHA in a post-merge deployment record, or inject the resolved revision into metadata at render time via tool support. The lab uses both Argo CD observation and build environment variables to illustrate this while keeping the config SHA out of the pre-built image.
 
-## 8. Lab Helm chart mang liên kết xuống workload
+## 8. Lab Helm Chart Carrying Trace Links Down to Workloads
 
-Repo cấu hình lab:
+Lab configuration repo:
 
 ```text
 trace-config/
@@ -214,7 +214,7 @@ trace-config/
     └── application.yaml
 ```
 
-Lưu values ở phần 7 thành `chart/values.yaml`, thay digest/source SHA/URL bằng dữ liệu thực từ build record. `chart/Chart.yaml`:
+Save the values from section 7 as `chart/values.yaml`, substituting real digest, source SHA, and URL from the build record. `chart/Chart.yaml`:
 
 ```yaml
 apiVersion: v2
@@ -278,15 +278,15 @@ spec:
               memory: 64Mi
 ```
 
-Dùng annotation cho SHA, image reference hoặc URL dài thay vì cố đưa mọi giá trị vào label. Đây là metadata truy vết tự thiết kế dưới prefix minh họa; thay bằng prefix tổ chức. Nó không chuyển Kubernetes ownership hoặc cấp quyền thao tác.
+Use annotations for SHAs, image references, or long URLs rather than cramming everything into labels. These are custom traceability annotations under an illustrative prefix; replace with your organization's prefix. They do not transfer Kubernetes ownership or grant operational rights.
 
-Đưa config revision vào Pod template làm mỗi thay đổi giá trị đó có thể tạo rollout, kể cả khi image không đổi. Lab chọn cách này để truy vết Pod rõ ràng. Nếu không muốn một thay đổi audit-only gây rollout, chỉ ghi ở cấp Deployment/hồ sơ quan sát và ghi nhận giới hạn truy vết Pod tương ứng.
+Putting the config revision in the Pod template causes every change to that value to trigger a rollout, even when the image is unchanged. The lab chooses this for clear Pod-level traceability. If you do not want audit-only changes triggering rollouts, write it only at the Deployment level or in observation records and document the corresponding Pod-level traceability trade-off.
 
-Source revision annotation cũng là dữ liệu được khai báo từ values. Cần đối chiếu với image/build record, không tin annotation chỉ vì nó đã xuất hiện trên Pod.
+The source revision annotation is also declared via values. Reconcile it against the image/build record rather than trusting an annotation solely because it appears on a Pod.
 
-## 9. Đưa resolved config revision vào lúc render
+## 9. Injecting the Resolved Config Revision at Render Time
 
-Argo CD cung cấp build environment, trong đó `ARGOCD_APP_REVISION` là revision đã resolve của source đang được render. Helm parameters có thể được thay thế từ build environment theo cơ chế Argo CD. Lab single-source dùng nó để tránh ghi SHA tự tham chiếu vào Git. Xem [Build Environment](https://argo-cd.readthedocs.io/en/stable/user-guide/build-environment/) và [Helm Build Environment](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#build-environment).
+Argo CD provides a build environment in which `ARGOCD_APP_REVISION` holds the resolved revision of the source being rendered. Helm parameters can substitute from the build environment via Argo CD mechanisms. This single-source lab uses it to avoid self-referential SHAs in Git. See [Build Environment](https://argo-cd.readthedocs.io/en/stable/user-guide/build-environment/) and [Helm Build Environment](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#build-environment).
 
 Project `argocd/project.yaml`:
 
@@ -336,25 +336,25 @@ spec:
     namespace: trace-lab
 ```
 
-Thay URL bằng repo thật. Application CR vẫn chứa chuỗi biến theo cơ chế render; manifest Deployment phải chứa resolved SHA thực, không chứa `$ARGOCD_APP_REVISION` hoặc `supplied-at-render-time`. Kiểm tra output Argo CD thay vì chỉ đọc field Application.
+Substitute your real repository URL. The Application CR keeps the variable expression per the render mechanism; the rendered Deployment manifest must contain the actual resolved SHA, never `$ARGOCD_APP_REVISION` or `supplied-at-render-time`. Inspect Argo CD's rendered output rather than reading only the Application field.
 
-Không hiểu biến này là source SHA của repo ứng dụng đã build image. Trong ví dụ, source Application là repo `trace-config`, nên nó biểu diễn commit cấu hình. Source SHA ứng dụng vẫn lấy từ build record/values và image metadata.
+Do not mistake this variable for the source SHA of the application repository that built the image. Here, the Application source is the `trace-config` repo, so it represents the configuration commit. The application source SHA still comes from the build record/values and image metadata.
 
-Khi source là Helm repository, target revision/chart version và resolved revision có ngữ nghĩa khác Git SHA. Với multiple sources, lưu từng source/revision và kiểm tra biến trong ngữ cảnh bản cài; không dùng một biến duy nhất để thay mọi định danh của cả release.
+When the source is a Helm repository, target revision / chart version and resolved revision have different semantics than a Git SHA. With multiple sources, store each source/revision and verify variable behavior in your installation context; never force one variable to stand in for every identifier in the release.
 
-## 10. Thực hành từ artifact tới commit cấu hình
+## 10. Practicing from Artifact to Configuration Commit
 
-Chuẩn bị cluster lab, Argo CD namespace `argocd`, namespace workload `trace-lab`, repo credential và quyền pull image. Context `management` là cluster dùng thử local của ví dụ. Nếu dùng registry riêng, chuẩn bị pull credential đích theo cơ chế riêng, không đưa token push CI vào values.
+Prepare the lab cluster, Argo CD namespace `argocd`, workload namespace `trace-lab`, repo credentials, and image pull access. Context `management` is the local test cluster in this example. If using a private registry, configure target pull credentials separately rather than putting CI push tokens in values.
 
-Trình tự đầu vào:
+Input sequence:
 
-1. Commit source ứng dụng, build và publish image; lưu source SHA S1, digest D1 và run ID.
-2. Đối chiếu metadata image/provenance theo policy; hoàn tất test cần thiết cho D1.
-3. Tạo PR repo `trace-config` ghi D1 và S1 vào values; kiểm tra output render và phạm vi đích.
-4. Merge PR, ghi config SHA thực C1; khi Application theo main, xác định SHA thực mà Argo CD nhận.
-5. Tạo project/Application bằng nguồn khai báo theo quyền bootstrap của lab.
+1. Commit application source, build, and publish the image; record source SHA S1, digest D1, and run ID.
+2. Reconcile image metadata/provenance per policy; complete required tests for D1.
+3. Open a PR in `trace-config` recording D1 and S1 in values; inspect rendered output and target scope.
+4. Merge the PR and note the actual config SHA C1; since the Application tracks `main`, check the exact SHA Argo CD receives.
+5. Create the Project/Application declaratively according to lab bootstrap permissions.
 
-Render local trong repo config cần cung cấp config revision tương ứng nếu muốn mô phỏng trường đó:
+Local rendering in the config repo must supply a config revision to simulate that field:
 
 ```bash
 CONFIG_REVISION=$(git rev-parse HEAD)
@@ -362,7 +362,7 @@ helm template trace-probe-dev ./chart --namespace trace-lab \
   --set-string "trace.configRevision=$CONFIG_REVISION"
 ```
 
-Lệnh Helm local không tự biết biến build environment của Argo CD. Kiểm tra image reference, source SHA và config SHA trong output. Sau đó bootstrap/sync lab:
+Local Helm commands do not know Argo CD's build environment variables. Verify the image reference, source SHA, and config SHA in the output. Then bootstrap and sync the lab:
 
 ```bash
 kubectl --context management create namespace trace-lab
@@ -375,22 +375,22 @@ argocd app sync trace-probe-dev
 argocd app wait trace-probe-dev --sync --health --timeout 180
 ```
 
-Nếu namespace đã có, xác nhận đúng phạm vi rồi bỏ qua bước tạo. Application baseline sync thủ công để người học đọc manifest trước thao tác. Không sync khi còn placeholder hoặc có image/source/config metadata không khớp.
+If the namespace already exists, verify scope and skip creation. The baseline Application uses manual sync so learners inspect manifests before applying. Do not sync while placeholders remain or if image/source/config metadata mismatches.
 
-C1 trong hồ sơ có thể cần cập nhật thành merge/config revision thực tế sau các commit bootstrap khác. Hãy dùng bằng chứng resolved revision của Application, không mặc định SHA được ghi trước đó luôn là SHA cuối của branch đang theo dõi.
+C1 in your record may need updating to the actual post-bootstrap merge/config revision if additional bootstrap commits followed. Rely on the Application's resolved revision evidence rather than assuming a previously noted SHA is still the tip of the tracked branch.
 
-## 11. Đối chiếu Application, Deployment và từng Pod
+## 11. Reconciling Application, Deployment, and Individual Pods
 
-Đọc các revision của Application single-source lab:
+Read the revisions of the single-source lab Application:
 
 ```bash
 kubectl --context management -n argocd get application trace-probe-dev \
   -o jsonpath='{.spec.source.targetRevision}{"\n"}{.status.sync.revision}{"\n"}{.status.operationState.syncResult.revision}{"\n"}{.status.operationState.phase}'
 ```
 
-`targetRevision: main` là ref mong muốn, không phải SHA resolved. Status và operation gần nhất cần được đọc cùng thời điểm; một operation Succeeded cũ không chứng minh config mới đã xuống cluster.
+`targetRevision: main` is the desired ref, not a resolved SHA. Status and latest operation must be read together in time; an older Succeeded operation does not prove the newer config reached the cluster.
 
-Đọc desired/live image và metadata workload:
+Read desired/live image and workload metadata:
 
 ```bash
 kubectl --context management -n trace-lab rollout status deployment/trace-probe --timeout=180s
@@ -399,29 +399,29 @@ kubectl --context management -n trace-lab get deployment trace-probe \
 kubectl --context management -n trace-lab get pods -l app=trace-probe -o wide
 ```
 
-Với từng Pod cần xác nhận, đọc object hoặc các field đã chọn: UID, owner, annotation source/config revision, image trong spec, imageID trong container status và readiness. Trong rollout có thể tồn tại Pod cũ và mới; không lấy một Pod bất kỳ làm đại diện cho toàn bộ ứng dụng.
+For each Pod being verified, inspect the object or selected fields: UID, owner, source/config revision annotations, image in spec, `imageID` in container status, and readiness. During a rollout both old and new Pods can exist; never pick one arbitrary Pod to represent the entire application.
 
-| Cặp cần đối chiếu | Kỳ vọng |
+| Pair to Reconcile | Expectation |
 |---|---|
-| Build record source S1 ↔ image metadata/provenance | Cùng source theo bằng chứng đã xác minh |
-| Build record digest D1 ↔ values/render image reference | Desired state chọn đúng artifact |
-| Argo CD resolved config C1 ↔ annotation render | Có cùng revision cấu hình của source lab |
-| Operation result ↔ trạng thái Deployment/Pod | Lần sync đúng revision và rollout đã hoàn tất theo điều kiện |
-| Pod thực ↔ artifact được chọn | Image/platform tương ứng, không chỉ tên tag giống |
+| Build record source S1 ↔ image metadata/provenance | Same source per verified evidence |
+| Build record digest D1 ↔ values/rendered image reference | Desired state selects the exact artifact |
+| Argo CD resolved config C1 ↔ rendered annotation | Matches the config revision of the lab source |
+| Operation result ↔ Deployment/Pod state | Sync ran at right revision and rollout finished per criteria |
+| Live Pod ↔ selected artifact | Matching image/platform, not merely matching tag name |
 
-Container runtime có thể báo imageID của manifest/config theo cách khác reference index đa nền tảng. Không so sánh hai chuỗi khác lớp rồi kết luận sai artifact. Giữ cả requested reference và runtime imageID, dùng registry metadata/công cụ phù hợp để resolve platform khi cần.
+Container runtimes may report `imageID` for a manifest/config differently from a multi-platform index reference. Do not compare two strings from different layers and conclude the artifact is wrong. Keep both the requested reference and runtime `imageID`, using registry metadata or appropriate tools to resolve platforms when needed.
 
-Nếu muốn đối chiếu dữ liệu trong image lab, chọn một Pod cụ thể và ghi UID trước khi port-forward:
+To inspect data baked into the lab image, pick a specific Pod and note its UID before port-forwarding:
 
 ```bash
 kubectl --context management -n trace-lab port-forward pod/POD_NAME 8080:8080
 ```
 
-Trong terminal khác, đọc `http://127.0.0.1:8080/source-revision.txt`; kỳ vọng S1. Thay POD_NAME bằng Pod đã chọn, không coi endpoint qua một Pod đang rollout là bằng chứng mọi replica đã cùng phiên bản. Dữ liệu endpoint vẫn là một thông tin do image build ghi vào, cần đọc cùng digest và bằng chứng nguồn gốc.
+In another terminal, read `http://127.0.0.1:8080/source-revision.txt`; expect S1. Replace `POD_NAME` with the chosen Pod, and do not treat one Pod's endpoint during a rollout as proof that all replicas match. Endpoint data is also written at image build time and must be evaluated alongside the digest and provenance evidence.
 
-## 12. Tạo bản ghi quan sát sau triển khai
+## 12. Creating a Post-Deployment Observation Record
 
-Một observer có quyền đọc có thể bổ sung hồ sơ sau merge/sync mà không sửa commit đã tạo ra cấu hình. Ví dụ:
+An observer with read permissions can append a post-merge/sync record without modifying the commit that defined the config. Example:
 
 ```yaml
 schemaVersion: 1
@@ -435,73 +435,73 @@ configuration:
 observation:
   argocdInstance: management-primary
   application: trace-probe-dev
-  operationStartedAt: '<THOI_DIEM_OPERATION_THUC>'
+  operationStartedAt: '<ACTUAL_OPERATION_TIMESTAMP>'
   operationPhase: Succeeded
-  observedAt: '<THOI_DIEM_QUAN_SAT_THUC>'
+  observedAt: '<ACTUAL_OBSERVATION_TIMESTAMP>'
   clusterId: c001
   namespace: trace-lab
   rolloutComplete: true
   podUids:
-    - '<POD_UID_THUC>'
+    - '<ACTUAL_POD_UID>'
 ```
 
-Đây là bản ghi kết quả minh họa, không phải field do người vận hành tự gán rồi xem là bằng chứng. Dữ liệu phải được lấy từ hệ thống thực có kiểm soát quyền; lưu thời điểm vì trạng thái có thể đổi sau đó.
+This is an illustrative result record, not fields manually filled in by an operator and treated as proof. Data must come from live access-controlled systems; include timestamps because state can change afterward.
 
-Observer không cần quyền sửa project, sync mọi Application hoặc push registry chỉ để thu thập kết quả. Nếu job build cũng báo cáo deployment, tách trạng thái rõ và không kết thúc “deployed” ngay ở lúc push image hoặc merge PR.
+An observer does not need permission to edit projects, sync all Applications, or push to registries just to collect results. If a build job also reports deployment status, keep states separate and never end with "deployed" right after pushing an image or merging a PR.
 
-Nếu lưu bản ghi vào một repo audit, commit của bản ghi audit là một định danh khác C1. Không quay lại sửa configRevision trong commit C1 chỉ để chứa SHA audit mới; giữ quan hệ tham chiếu giữa các hồ sơ.
+If storing records in an audit repository, the audit record's commit is a distinct identifier from C1. Never go back and modify `configRevision` in commit C1 just to include the new audit SHA; maintain reference links between records instead.
 
-Retention cần giữ đủ build report, artifact/provenance, PR/config history và quan sát để trả lời sự cố trong khoảng thời gian tổ chức yêu cầu. Một digest vẫn còn trong Git không giúp pull image nếu registry đã dọn artifact đó.
+Retention policies must preserve build reports, artifacts/provenance, PR/config history, and observations long enough to answer incident investigations over the required window. A digest still sitting in Git will not pull an image if the registry already garbage-collected that artifact.
 
-## 13. Các phép thử giúp phát hiện liên kết sai
+## 13. Tests That Catch Broken Links
 
-Không chỉ diễn tập trường hợp dữ liệu đều đúng. Có thể kiểm tra trên lab:
+Do not rehearse only the happy path. Test these in the lab:
 
-| Tình huống | Điều cần phát hiện |
+| Scenario | What to Catch |
 |---|---|
-| Values ghi source S2 nhưng image vẫn là D1 build từ S1 | Metadata khai báo không khớp build/image evidence |
-| Cùng source S1 build lại thành D2 | Không coi source giống là artifact giống |
-| Config C2 chỉ đổi replica, vẫn dùng D1 | Source/image không cần thay chỉ vì config SHA mới |
-| Application pin C1 trong khi PR đã merge C2 | Desired/live vẫn dùng config cũ dù branch có thay đổi |
-| Pod cũ còn trong rollout | Không gộp kết quả một Pod thành kết quả mọi replica |
-| Tag trỏ image mới nhưng Git dùng D1 | Digest vẫn chọn artifact cũ; tag không quyết định deployment này |
-| Annotation configRevision còn nguyên biến | Cơ chế render/substitution chưa có hiệu lực |
-| Approval gắn digest khác digest deploy | Chuỗi promotion và bằng chứng bị đứt |
+| Values list source S2 while image is still D1 built from S1 | Declared metadata mismatches build/image evidence |
+| Same source S1 rebuilt into D2 | Never assume identical source means identical artifact |
+| Config C2 changes only replicas, keeps D1 | Source/image need not change just because config SHA changed |
+| Application pinned to C1 while PR merged C2 | Desired/live still use old config even though branch moved |
+| Old Pod still present during rollout | Do not generalize one Pod's result to all replicas |
+| Tag points to new image while Git uses D1 | Digest still selects old artifact; tag does not govern deployment |
+| `configRevision` annotation still holds literal variable | Render/substitution mechanism failed to take effect |
+| Approval cites a different digest than deployed digest | Promotion and evidence chain is broken |
 
-Với phép thử metadata sai, cổng kiểm tra phải chặn trước merge/promotion theo policy đã chọn. Không sửa annotation live để làm dữ liệu nhìn có vẻ khớp; phải xác định giá trị thật và sửa nguồn sai.
+For mismatched metadata tests, validation gates must block before merge/promotion per policy. Never edit live annotations to make data look consistent; locate the true value and fix the wrong source.
 
-Khi dùng image updater, multiple sources hoặc override Helm/Kustomize, kiểm tra manifest cuối. Một values file có D1 nhưng parameter ưu tiên cao hơn chọn D2 vẫn làm kết quả deploy khác hồ sơ. Bằng chứng cần đi tới effective render, không dừng ở file mà người review vừa mở.
+When using image updaters, multiple sources, or Helm/Kustomize overrides, inspect the final manifest. A values file listing D1 overridden by a higher-precedence parameter choosing D2 still deploys something different from the values file. Evidence must extend to the effective render, not stop at the file a reviewer opened.
 
-Với config revision trong Pod template, phép thử đổi replica có thể đồng thời đổi annotation C2 và tạo rollout. Đây là hành vi có chủ đích của lab; thiết kế thực tế cần quyết định mức truy vết Pod mong muốn và chi phí rollout trước khi chọn cách gắn metadata.
+With `configRevision` in the Pod template, changing replicas may simultaneously change the C2 annotation and trigger a rollout. That is intentional in this lab; real designs must weigh desired Pod-level traceability against rollout cost before choosing where to attach metadata.
 
-## 14. Dùng chuỗi liên kết khi điều tra hoặc quay lui
+## 14. Using the Traceability Chain for Investigation or Rollback
 
-Khi lỗi xuất hiện, bắt đầu từ workload thực: Application/cluster/namespace, Pod UID và thời điểm. Từ đó đi ngược:
+When an error surfaces, start from the live workload: Application/cluster/namespace, Pod UID, and timestamp. Work backward:
 
 ```text
 Pod/runtime image → image reference/digest → build record/source commit
-                 → config revision/PR → approval và lần sync
+                 → config revision/PR → approval and sync operation
 ```
 
-Cũng cần đi xuôi để xác định phạm vi ảnh hưởng: digest D1 đang được config nào chọn, Application nào dùng các config đó và những cluster/namespace nào đã rollout. Một image xấu có thể xuất hiện ở nhiều môi trường; một config xấu có thể chỉ ảnh hưởng một môi trường dù image vẫn tốt.
+Also trace forward to determine blast radius: which configs select digest D1, which Applications use those configs, and which clusters/namespaces rolled it out. A bad image can appear in many environments; a bad config might affect only one environment even with a good image.
 
-Khi quay lui lâu dài, thay desired reference ở repo GitOps về artifact/config đã được kiểm chứng hoặc sửa tiến theo quyết định. Giữ rõ source commit cũ, digest cũ và config commit phục hồi mới. Commit revert là commit mới, không nhất thiết có cùng SHA với config tốt trước đó.
+For durable rollback, update the desired reference in the GitOps repo to a verified artifact/config or roll forward deliberately. Keep clear records of the old source commit, old digest, and new recovery config commit. A revert commit is a brand-new commit and will not share the SHA of the prior good config.
 
-Không rebuild source cũ rồi mặc định gọi artifact mới là D1. Nếu muốn dùng artifact cũ, cần đúng digest còn được lưu, vẫn truy xuất được và vẫn phù hợp với dữ liệu/phụ thuộc hiện tại. Với dữ liệu đã migration, liên kết source-image-config giúp điều tra nhưng không tự phục hồi database.
+Do not rebuild old source and automatically call the new artifact D1. To reuse the old artifact, you need the exact retained digest, still pullable and still compatible with current data and dependencies. For migrated databases, source-image-config links aid investigation but do not automatically roll back database state.
 
-Nếu bằng chứng provenance/metadata có xung đột, ghi rõ phần đã xác minh và phần còn nghi vấn. Đừng chọn một field tiện nhìn trên UI rồi thay toàn bộ hồ sơ để khớp field đó.
+If provenance/metadata evidence conflicts, document what is verified versus what remains suspect. Never pick one convenient UI field and rewrite the rest of the record to match it.
 
-## 15. Tiêu chí hoàn tất và duy trì khả năng truy vết
+## 15. Completion Criteria and Maintaining Traceability
 
-Một chuỗi liên kết đạt yêu cầu khi có thể trả lời bằng bằng chứng:
+A traceability chain meets requirements when you can answer with evidence:
 
-- Repo/full source SHA nào đi vào build và workflow/run nào tạo artifact.
-- Image repository/digest nào được xuất bản và kiểm chứng.
-- PR/config SHA nào chọn artifact cùng cấu hình môi trường nào.
-- Application thực đã resolve và sync revision nào, vào đích nào.
-- Deployment/Pod quan sát tại thời điểm nào, với image/platform và trạng thái rollout nào.
-- Metadata nào chỉ là khai báo, bằng chứng nào đã được xác minh theo miền tin cậy.
+- Which repo/full source SHA entered the build and which workflow/run produced the artifact.
+- Which image repository/digest was published and verified.
+- Which PR/config SHA selected the artifact alongside which environment config.
+- Which revision the live Application resolved and synced, to which destination.
+- When Deployment/Pods were observed, with which image/platform and rollout state.
+- Which metadata is merely declared versus verified within a trust domain.
 
-Lab hoàn tất khi S1 được lưu trong image/build record, D1 được ghi đúng vào config, C1 resolved được đưa vào manifest mà không tự tham chiếu Git, workload chạy image mong đợi và hồ sơ quan sát nối lại đủ ba định danh. Thêm một phép thử sai metadata hoặc đổi config không đổi image để chứng minh công cụ/qui trình không chỉ hoạt động với trường hợp thuận lợi.
+The lab is complete when S1 is stored in the image/build record, D1 is properly written to config, resolved C1 appears in manifests without self-referencing Git, the workload runs the expected image, and the observation record ties all three identifiers together. Add at least one mismatched-metadata or config-only change test to prove the workflow does not pass only on the happy path.
 
-Sau thay builder, registry, công cụ render, mô hình nhiều source hoặc cách quản lý Application, lặp lại đối chiếu. Khả năng truy vết chỉ có giá trị khi định danh được lấy từ đúng lớp, quan hệ giữa chúng được giữ nhất quán và dữ liệu vẫn có thể truy xuất lúc cần điều tra hoặc phục hồi.
+After changing builders, registries, rendering tools, multi-source setups, or Application management models, repeat this reconciliation. Traceability has value only when identifiers come from the right layers, relationships stay consistent, and records remain retrievable when needed for investigation or recovery.

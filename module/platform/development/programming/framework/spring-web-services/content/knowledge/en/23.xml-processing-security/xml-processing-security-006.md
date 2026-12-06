@@ -1,81 +1,81 @@
-# Dùng schema tin cậy, phân giải cục bộ và kiểm soát tài nguyên hợp đồng
+# Using Trusted Schemas, Local Resolution, and Contract Resource Controls
 
-Một dịch vụ SOAP **contract-first** cần XSD/WSDL để các bên trao đổi XML có cấu trúc rõ ràng. Nhưng việc một SOAP request chứa `xsi:schemaLocation` hoặc một WSDL có `xs:import` **không cho phép** bên gửi tự chỉ định server sẽ tải schema, DTD hay tài liệu tham chiếu từ mạng. Khi XML parser hoặc schema compiler tự truy cập URL không kiểm soát, hệ thống có thể đối mặt với **XXE**, **SSRF**, rò dữ liệu, phụ thuộc mạng ngoài, thay đổi hợp đồng ngoài ý muốn và cạn tài nguyên.
+A **contract-first** SOAP service relies on XSD/WSDL so parties exchange clearly structured XML. However, a SOAP request carrying `xsi:schemaLocation` or a WSDL containing `xs:import` **never grants** a sender authority to tell the server to fetch schemas, DTDs, or referenced documents over the network. When an XML parser or schema compiler accesses uncontrolled URLs, the system faces **XXE**, **SSRF**, data leakage, external network dependencies, unintended contract changes, and resource exhaustion.
 
-Trong module **SPRING_WEB_SERVICES**, ứng dụng xây dựng SOAP service theo hướng contract-first: thiết kế XSD/WSDL, sinh JAXB, xây dựng `@Endpoint` và `WebServiceTemplate`, dùng SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ cùng kiểm thử tương thích. Bài này thuộc chương **Bảo vệ xử lý XML**, tập trung vào ba nguyên tắc đi liền nhau:
+In module **SPRING_WEB_SERVICES**, applications build contract-first SOAP services: designing XSD/WSDL, generating JAXB bindings, building `@Endpoint` and `WebServiceTemplate`, and handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing. This lesson belongs to the **XML Processing Security** chapter and focuses on three tightly coupled principles:
 
-1. **Dùng schema tin cậy:** schema phải đến từ phiên bản contract do ứng dụng quản lý, được phê duyệt và không bị điều khiển bởi dữ liệu đầu vào.
-2. **Phân giải cục bộ:** `xs:include`, `xs:import`, `wsdl:import` và các tài nguyên tham chiếu khác phải theo allowlist/catalog, không tùy ý tải HTTP/file/UNC URL.
-3. **Kiểm soát tài nguyên hợp đồng:** xác thực XML không chỉ là kiểm có đúng cấu trúc; còn phải giới hạn bytes, số node, độ sâu, entity expansion, schema compilation, thời gian xử lý, bộ nhớ, MIME attachments và mức đồng thời.
+1. **Use trusted schemas:** schemas must come from application-managed, approved contract versions and never be controlled by input data.
+2. **Resolve locally:** `xs:include`, `xs:import`, `wsdl:import`, and other references must go through an allowlist/catalog, never fetching arbitrary HTTP/file/UNC URLs.
+3. **Control contract resources:** XML validation is not just structural checking; it also requires bounding bytes, node counts, depth, entity expansion, schema compilation, processing time, memory, MIME attachments, and concurrency.
 
-> **Nguyên tắc cốt lõi:** chỉ dùng XSD/WSDL được phát hành, cố định phiên bản và resolve từ nguồn tin cậy; chặn external resource access mặc định; áp giới hạn tài nguyên trước/trong khi parse; xem XSD validation, XML parser hardening và WS-Security là **những lớp khác nhau**, không thay thế nhau.
+> **Core principle:** use only released, version-pinned XSDs/WSDLs resolved from trusted sources; block external resource access by default; enforce resource limits before/during parsing; and treat XSD validation, XML parser hardening, and WS-Security as **distinct layers**, never substitutes for one another.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **schema được quản lý**, **schemaLocation hint từ bên gửi** và **WSDL được công bố**.
-- Giải thích mối quan hệ giữa `targetNamespace`, `xs:include`, `xs:import`, `schemaLocation` và `QName` khi phân giải schema.
-- Thiết kế **catalog/allowlist tài nguyên nội bộ** và một `LSResourceResolver` để chỉ phục vụ XSD đã được phê duyệt.
-- Dùng JAXP `SchemaFactory`, `Schema`, `Validator` cùng `XMLConstants.FEATURE_SECURE_PROCESSING` và `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA`.
-- Cấu hình parser XML (DOM, SAX, StAX) theo nguyên tắc **từ chối DTD/entity external** và xử lý khác biệt hỗ trợ giữa các provider.
-- Tích hợp schema validation vào Spring-WS qua `PayloadValidatingInterceptor`, `Jaxb2Marshaller` và kiểm thử client.
-- Nhận biết **XXE**, **SSRF**, **billion laughs/entity expansion**, XML quá sâu, schema quá phức tạp, regex facet tốn CPU và MIME/MTOM quá lớn.
-- Phân loại lỗi XML parsing, schema resolution, contract violation, SOAP Fault, HTTP/transport và WS-Security.
-- Thiết kế kiểm thử âm/dương để chứng minh **không tải tài nguyên ngoài**, không dùng schema do client cung cấp và không để request quá lớn làm nghẽn dịch vụ.
+- Distinguish **managed schemas**, **sender-supplied `schemaLocation` hints**, and **published WSDLs**.
+- Explain the relationships among `targetNamespace`, `xs:include`, `xs:import`, `schemaLocation`, and `QName` during schema resolution.
+- Design a **local resource catalog/allowlist** and an `LSResourceResolver` that serves only approved XSDs.
+- Use JAXP `SchemaFactory`, `Schema`, and `Validator` with `XMLConstants.FEATURE_SECURE_PROCESSING` and `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA`.
+- Configure XML parsers (DOM, SAX, StAX) to **reject DTDs/external entities** and handle support differences across providers.
+- Integrate schema validation into Spring-WS via `PayloadValidatingInterceptor`, `Jaxb2Marshaller`, and client tests.
+- Recognize **XXE**, **SSRF**, **billion laughs/entity expansion**, deeply nested XML, overly complex schemas, CPU-heavy regex facets, and oversized MIME/MTOM payloads.
+- Classify errors across XML parsing, schema resolution, contract violations, SOAP Faults, HTTP/transport, and WS-Security.
+- Design positive/negative tests proving **zero external resource fetches**, zero reliance on client-supplied schemas, and resilience against oversized requests.
 
-## 2. Ranh giới tin cậy trong xử lý XML
+## 2. Trust Boundaries in XML Processing
 
-Một XML request đi từ hệ thống đối tác qua Internet hoặc mạng nội bộ vẫn phải được coi là **dữ liệu không tin cậy**, kể cả khi HTTP connection dùng HTTPS hoặc mTLS. TLS bảo vệ kênh và có thể xác minh danh tính đối tác; nó **không đảm bảo** mọi giá trị XML đúng hợp đồng hoặc an toàn cho parser.
+An XML request arriving from a partner over the internet or an internal network must still be treated as **untrusted data**, even when the HTTP connection uses HTTPS or mTLS. TLS protects the transport channel and can authenticate the partner; it **does not guarantee** every XML value matches the contract or is safe for the parser.
 
 ```mermaid
 flowchart TD
-    A["SOAP request từ mạng / đối tác"] --> B["HTTP body size + timeout"]
-    B --> C["XML/MIME parser đã harden"]
+    A["SOAP request from network / partner"] --> B["HTTP body size + timeout"]
+    B --> C["Hardened XML/MIME parser"]
     C --> D["SOAP Envelope + QName dispatch"]
-    D --> E["XSD đã phê duyệt từ classpath / catalog"]
+    D --> E["Approved XSD from classpath / catalog"]
     E --> F["XSD validation / JAXB OXM"]
     F --> G["WS-Security + authentication / authorization"]
     G --> H["Business logic"]
-    A -. "xsi:schemaLocation / DOCTYPE / URL" .-> X["Không tự fetch URI do input kiểm soát"]
+    A -. "xsi:schemaLocation / DOCTYPE / URL" .-> X["Never auto-fetch input-controlled URIs"]
     E --> Y["Local-only resolver + schema allowlist"]
 ```
 
-Sơ đồ là **mô hình trách nhiệm**, không khẳng định thứ tự thực thi interceptor cho mọi cấu hình Spring-WS. Một số security checks có thể chạy trước validation; HTTP/TLS có thể chặn trước parser; endpoint mapping có thể thất bại trước `PayloadValidatingInterceptor`. Nhưng ở bất kỳ thứ tự nào, **không dùng nội dung chưa được kiểm soát để quyết định nguồn schema tin cậy**.
+This diagram is a **responsibility model**, not a fixed interceptor execution order for every Spring-WS configuration. Some security checks may run before validation; HTTP/TLS may reject before the parser; endpoint mapping may fail before `PayloadValidatingInterceptor`. Regardless of order, **never use uncontrolled input to choose the trusted schema source**.
 
-### 2.1. Bốn loại nội dung thường bị nhầm
+### 2.1. Four Content Categories Commonly Confused
 
-| Đầu vào/tài nguyên | Ai kiểm soát? | Chính sách |
+| Input / Resource | Who Controls It? | Policy |
 |---|---|---|
-| SOAP request XML và `xsi:schemaLocation` | Caller/đối tác | **Không tin**; chỉ dùng dữ liệu, không dùng làm chỉ thị tải schema |
-| XSD/WSDL được đóng gói trong ứng dụng | Nhóm phát hành contract | **Nguồn tin cậy**, có version/hash/QA và quyền thay đổi |
-| XSD/WSDL import từ dependency đã xác minh | Build/release pipeline | Cho phép theo danh sách cố định và provenance rõ |
-| URL, file path, catalog entry động từ request | Có thể bị attacker điều khiển | **Không được** cung cấp cho parser/compiler theo đường mặc định |
+| SOAP request XML and `xsi:schemaLocation` | Caller/partner | **Do not trust**; treat as data only, never as a directive to fetch schemas |
+| Bundled XSD/WSDL in the application | Contract release team | **Trusted source**, versioned/hashed/QA-checked with change control |
+| XSD/WSDL imports from verified dependencies | Build/release pipeline | Permitted via fixed list and clear provenance |
+| Dynamic URLs, file paths, or catalog entries from requests | Potentially attacker-controlled | **Must not** be fed to parsers/compilers via default paths |
 
-Ngay cả một schema XSD **hợp lệ** cũng có thể không phải schema đáng tin: nó có thể mở rộng điều kiện validation, nhập thêm các type hoặc tiêu tốn CPU lớn. Giá trị “đã parse được” khác “đã được phê duyệt”.
+Even a syntactically **valid** XSD schema may not be trustworthy: it could loosen validation rules, import extra types, or consume excessive CPU. "Parseable" differs from "approved".
 
-## 3. Cần chống những loại tấn công nào?
+## 3. Which Attack Classes Must Be Defended Against?
 
-| Mối đe dọa | Điểm bị khai thác | Hậu quả |
+| Threat | Exploited Point | Consequence |
 |---|---|---|
-| XXE (XML External Entity) | DTD/entity external trong XML parser | Đọc file, gọi HTTP, rò thông tin hoặc lỗi parsing |
-| SSRF | Parser/compiler tải schema, DTD, external resource | Kết nối tới host nội bộ, metadata endpoint hoặc Internet |
-| Schema poisoning | Chọn XSD từ `xsi:schemaLocation` không tin cậy | Validator kiểm theo contract sai/giả |
-| Supply-chain schema drift | Tải schema từ URL thay đổi theo thời gian | Build/runtime cùng version nhưng hợp đồng khác |
-| Entity expansion bomb | Internal/external entities và mở rộng lặp | CPU/heap tăng mạnh, từ chối dịch vụ |
-| XML quá sâu/nhiều phần tử | DOM/SAX/StAX/validator | Stack, CPU, bộ nhớ, parser limits |
-| XSD quá phức tạp | Schema compilation, model groups, recursion | CPU/heap và thời gian khởi tạo |
-| Regex facet tốn CPU | `xs:pattern`/schema validator | Validation latency bất thường |
-| Tài nguyên phụ trợ quá lớn | `xs:import`, `xs:include`, WSDL import | Tăng network/đĩa/memory và độ trễ |
-| MTOM/multipart lớn | MIME decoder, attachment streams | Cạn connection, heap/đĩa, bùng nổ file tạm |
-| Error-message leakage | SOAP Fault/log raw parser error | Lộ đường dẫn nội bộ, raw XML, PII |
-| Signature wrapping/mismatch | WS-Security + parser/QName assumptions | Xử lý nhầm element không được ký |
+| XXE (XML External Entity) | External DTD/entities in XML parser | File read, HTTP calls, data leakage, or parse errors |
+| SSRF | Parser/compiler fetching schemas, DTDs, external resources | Connections to internal hosts, metadata endpoints, or internet |
+| Schema poisoning | Picking XSD from untrusted `xsi:schemaLocation` | Validator checks against wrong/fake contract |
+| Supply-chain schema drift | Fetching schemas from URLs that change over time | Same build/runtime version behaves with altered contract |
+| Entity expansion bomb | Internal/external entities with repeated expansion | Sharp CPU/heap spikes, denial of service |
+| Deep/wide XML | DOM/SAX/StAX/validator | Stack, CPU, memory, parser limits |
+| Overly complex XSD | Schema compilation, model groups, recursion | High startup CPU/heap and init time |
+| CPU-heavy regex facets | `xs:pattern`/schema validator | Abnormal validation latency |
+| Oversized auxiliary resources | `xs:import`, `xs:include`, WSDL imports | Increased network/disk/memory usage and latency |
+| Large MTOM/multipart | MIME decoder, attachment streams | Connection/heap/disk exhaustion, temp file explosion |
+| Error-message leakage | SOAP Faults/logs with raw parser errors | Exposing internal paths, raw XML, PII |
+| Signature wrapping/mismatch | WS-Security + parser/QName assumptions | Processing an unsigned element by mistake |
 
-Không có một cờ cấu hình duy nhất ngăn được tất cả. **ACCESS_EXTERNAL_SCHEMA** xử lý một nhóm external access; **FEATURE_SECURE_PROCESSING** áp một số giới hạn/provider policy; **size/depth/concurrency** phải được kiểm riêng tại gateway và parser; **WS-Security** phục vụ xác thực/toàn vẹn.
+No single configuration flag prevents all of these. **`ACCESS_EXTERNAL_SCHEMA`** covers one class of external access; **`FEATURE_SECURE_PROCESSING`** applies provider limits/policies; **size/depth/concurrency** must be enforced separately at gateway and parser layers; and **WS-Security** handles authentication and integrity.
 
-## 4. Contract mẫu: hai XSD có namespace riêng
+## 4. Sample Contract: Two XSDs with Separate Namespaces
 
-Xét dịch vụ SOAP nhận lệnh thanh toán đã xác thực. Nó dùng một XSD nghiệp vụ và một XSD kiểu chung:
+Consider a SOAP service accepting authenticated payment orders. It uses one business XSD and one shared-types XSD:
 
 ```text
 xsd/
@@ -83,19 +83,19 @@ xsd/
   common-types-v1.xsd
 ```
 
-Namespace nghiệp vụ:
+Business namespace:
 
 ```text
 urn:example:orders:v1
 ```
 
-Namespace chung:
+Common namespace:
 
 ```text
 urn:example:common:v1
 ```
 
-### 4.1. `common-types-v1.xsd` (được phát hành cùng ứng dụng)
+### 4.1. `common-types-v1.xsd` (Shipped with the Application)
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -121,7 +121,7 @@ urn:example:common:v1
 </xs:schema>
 ```
 
-### 4.2. `orders-v1.xsd` tham chiếu kiểu ở namespace khác
+### 4.2. `orders-v1.xsd` Referencing Types from Another Namespace
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -162,9 +162,9 @@ urn:example:common:v1
 </xs:schema>
 ```
 
-Đây là hai **XSD minh họa hoàn chỉnh** cho các kiểu và phần tử dùng trong bài. `xs:import` cần vì `MoneyType` và `RequestIdType` thuộc namespace **khác** namespace của order. `schemaLocation="common-types-v1.xsd"` là vị trí tham chiếu được ghi trong **XSD tin cậy do ứng dụng quản lý**, nhưng parser **vẫn không nên tự mở bất kỳ relative/HTTP path** từ vị trí đó mà không có resolver/allowlist.
+These are two **complete illustrative XSDs** for the types and elements used in this lesson. `xs:import` is needed because `MoneyType` and `RequestIdType` belong to a **different** namespace than orders. `schemaLocation="common-types-v1.xsd"` is a reference inside an **application-managed trusted XSD**, yet the parser **should still never blindly open relative or HTTP paths** without a resolver/allowlist.
 
-### 4.3. SOAP request đúng contract
+### 4.3. Contract-Compliant SOAP Request
 
 ```xml
 <ord:SubmitOrderRequest
@@ -175,30 +175,30 @@ urn:example:common:v1
 </ord:SubmitOrderRequest>
 ```
 
-**Điểm dễ nhầm:** `requestId` có *type* `com:RequestIdType` nhưng **element** `requestId` vẫn thuộc namespace `urn:example:orders:v1` do `elementFormDefault="qualified"` trong `orders-v1.xsd`. Type namespace **không tự làm child element chuyển namespace**.
+**Common mistake:** `requestId` has *type* `com:RequestIdType`, yet the **element** `requestId` still belongs to namespace `urn:example:orders:v1` because `elementFormDefault="qualified"` is set in `orders-v1.xsd`. A type's namespace **does not move child elements into that namespace**.
 
-Một XML dùng `com:requestId` sẽ sai so với schema, trừ khi hợp đồng khai báo element ấy bằng QName tương ứng.
+XML using `com:requestId` fails schema validation unless the contract declares that element with that QName.
 
-## 5. `xs:include` và `xs:import`: semantics khác nhau
+## 5. `xs:include` vs `xs:import`: Different Semantics
 
-| Cơ chế | Namespace quan hệ | Vai trò | Rủi ro nếu resolve tùy tiện |
+| Mechanism | Namespace Relationship | Role | Risk If Resolved Permissively |
 |---|---|---|---|
-| `xs:include` | Cùng target namespace hoặc chameleon include không targetNamespace | Gộp thêm schema components | Dẫn tới file ngoài phạm vi, schema version drift |
-| `xs:import` | Khác target namespace | Tham chiếu components của namespace khác | Tải schema ngoài, thay type hoặc giới hạn đã duyệt |
-| `xs:redefine` | Cơ chế XSD 1.0 thay đổi definitions theo quy tắc riêng | Tùy biến components | Rất khó kiểm soát tương thích/độ phức tạp |
-| `xs:override` | Cơ chế XSD 1.1 nếu provider hỗ trợ | Thay components theo quy tắc 1.1 | Không mặc định JAXP/XMLSchema 1.0 hỗ trợ |
+| `xs:include` | Same target namespace or chameleon include without `targetNamespace` | Merges additional schema components | Can lead to out-of-scope files, schema version drift |
+| `xs:import` | Different target namespace | References components from another namespace | Fetches external schemas, alters approved types or constraints |
+| `xs:redefine` | XSD 1.0 mechanism altering definitions under specific rules | Customizes components | Very hard to control compatibility and complexity |
+| `xs:override` | XSD 1.1 mechanism if supported by provider | Replaces components per 1.1 rules | Not enabled by default in JAXP/XMLSchema 1.0 |
 
-**Đừng xử lý `xs:include` bằng cách tin mọi `schemaLocation`**. Cùng namespace vẫn có thể dẫn đến đường dẫn như `../../other-contract.xsd` hoặc URL từ bên ngoài khi file XSD bị thay đổi trái phép.
+**Never handle `xs:include` by trusting arbitrary `schemaLocation` values.** Even within the same namespace, an unauthorized XSD edit could point to `../../other-contract.xsd` or an external URL.
 
-### 5.1. Namespace URI không đồng nghĩa URL bắt buộc fetch
+### 5.1. A Namespace URI Is Not a Required Fetch URL
 
-`urn:example:common:v1` là namespace name, không phải địa chỉ tải XSD. Trong XML Namespace, URI dùng để định danh QName. Kể cả namespace trông giống `https://schemas.example.org/common/v1`, nó **không đòi parser gửi HTTP GET** tới URI đó.
+`urn:example:common:v1` is a namespace name, not a download address for an XSD. In XML Namespaces, URIs identify QNames. Even when a namespace looks like `https://schemas.example.org/common/v1`, it **does not ask the parser to send an HTTP GET** to that URI.
 
-XSD `schemaLocation` mới là một hint về nơi lưu schema document; với ứng dụng production, ta có thể **thay hint bằng catalog mapping cục bộ** và hoàn toàn không gọi mạng.
+XSD `schemaLocation` is the hint indicating where the schema document lives; in production, you can **replace hints with local catalog mappings** and make zero network calls.
 
-### 5.2. Kiểm consistency khi catalog import
+### 5.2. Verify Consistency When Cataloging Imports
 
-Một import:
+An import:
 
 ```xml
 <xs:import
@@ -206,11 +206,11 @@ Một import:
     schemaLocation="common-types-v1.xsd"/>
 ```
 
-chỉ được ánh xạ tới schema cục bộ có `targetNamespace="urn:example:common:v1"`. Nếu operator nhầm trỏ tới `common-types-v2.xsd` có targetNamespace khác, compiler phải báo lỗi; không được lặng lẽ nạp “bản nào gần giống”.
+must map only to a local schema whose `targetNamespace="urn:example:common:v1"`. If an operator accidentally points it to `common-types-v2.xsd` with another `targetNamespace`, the compiler must fail rather than silently loading a "close match".
 
-## 6. `xsi:schemaLocation` trong XML từ client chỉ là hint
+## 6. `xsi:schemaLocation` in Client XML Is Only a Hint
 
-SOAP payload có thể tự thêm:
+A SOAP payload may include:
 
 ```xml
 <ord:SubmitOrderRequest
@@ -224,37 +224,37 @@ SOAP payload có thể tự thêm:
 </ord:SubmitOrderRequest>
 ```
 
-`xsi:schemaLocation` chứa cặp **namespace URI + location hint**. Nó **không chứng minh schema ở URL là chính thống** và không cấp quyền tải schema từ URL đó.
+`xsi:schemaLocation` holds **namespace URI + location hint** pairs. It **does not prove the schema at that URL is authoritative**, nor grant permission to fetch schemas from it.
 
-Trong client/server contract-first:
+In contract-first clients/servers:
 
-1. Xác định contract version từ endpoint/binding/QName đã phê duyệt.
-2. Lấy `Schema` đã compile từ **classpath/resource catalog tin cậy**.
-3. Áp schema này cho payload nhận được.
-4. Không dùng `SchemaFactory.newSchema()` không có nguồn schema cụ thể rồi tùy ý dựa vào hint của input.
-5. Không lấy URL từ `xsi:schemaLocation`, `xsi:noNamespaceSchemaLocation` hoặc HTTP header do client gửi để chọn schema runtime.
-6. Nếu XML chứa hint, có thể **bỏ qua** hoặc từ chối theo policy; **đừng fetch**.
+1. Determine the contract version from the approved endpoint/binding/QName.
+2. Obtain the compiled `Schema` from a **trusted classpath/resource catalog**.
+3. Validate the incoming payload against that schema.
+4. Never call `SchemaFactory.newSchema()` with no explicit schema and rely on input hints.
+5. Never take URLs from `xsi:schemaLocation`, `xsi:noNamespaceSchemaLocation`, or client HTTP headers to pick runtime schemas.
+6. If XML includes a hint, **ignore** or reject it per policy; **never fetch it**.
 
-**Cần phân biệt:** `xsi:type` và `xsi:nil` cũng ở XML Schema Instance namespace nhưng có ngữ nghĩa dữ liệu riêng, không phải nguồn tải XSD. Schema validation vẫn cần kiểm kiểu thực/element nillable theo contract.
+**Distinguish clearly:** `xsi:type` and `xsi:nil` also live in the XML Schema Instance namespace, yet carry data semantics rather than XSD download locations. Schema validation still checks runtime types and nillable elements per contract.
 
-## 7. “Schema tin cậy” trong quy trình phát hành nghĩa là gì?
+## 7. What Does "Trusted Schema" Mean in the Release Process?
 
-Một file `orders-v1.xsd` trong classpath không tự an toàn chỉ vì nó nằm trong JAR. Cần một vòng đời quản lý contract:
+A file `orders-v1.xsd` on the classpath is not automatically safe merely because it sits in a JAR. You need a contract management lifecycle:
 
-- **Nguồn mã có kiểm soát:** XSD/WSDL đi qua review, test và quy trình đổi phiên bản.
-- **Pin version:** schema của `v1` không bị thay đổi âm thầm bởi cập nhật dependency hoặc nội dung host ngoài.
-- **Build reproducibility:** đóng gói bản schema đã duyệt vào artifact hoặc resource store chỉ đọc, không fetch từ Internet mỗi lần khởi động.
-- **Integrity/provenance:** có thể ghi checksum/hash hoặc ký release để phát hiện thay đổi bất thường.
-- **Namespace compatibility:** mapping QName và import graph khớp contract; test clients cũ với server mới.
-- **Least privilege:** tài khoản runtime không có quyền ghi đè schema, không cần Internet egress cho schema validation.
-- **Audit:** lưu dấu ai đổi contract, vì sao, khi nào và đã chạy interoperability tests nào.
-- **Schema complexity review:** các `pattern`, type recursion, `maxOccurs` và extension points có được xem xét về chi phí validation.
+- **Controlled source:** XSDs/WSDLs pass code review, testing, and versioning.
+- **Version pinning:** the `v1` schema cannot silently change due to dependency bumps or external host edits.
+- **Build reproducibility:** package approved schemas into the artifact or a read-only store instead of fetching from the internet on startup.
+- **Integrity/provenance:** record checksums/hashes or sign releases to detect unexpected tampering.
+- **Namespace compatibility:** QName mappings and import graphs match the contract; test old clients against new servers.
+- **Least privilege:** runtime accounts cannot overwrite schemas and need no outbound internet access for schema validation.
+- **Audit trail:** record who changed contracts, why, when, and which interoperability tests ran.
+- **Schema complexity review:** audit `pattern`s, type recursion, `maxOccurs`, and extension points for validation cost.
 
-Cần nhớ **schema tin cậy** nghĩa là *nguồn được quản lý và nội dung đã thẩm định*, không có nghĩa validator được phép bỏ mọi giới hạn tài nguyên vì “XSD là của mình”. Một schema hợp lệ nhưng có cấu trúc quá phức tạp vẫn có thể dẫn đến vấn đề hiệu năng dưới dữ liệu độc hại.
+Remember that **"trusted schema"** means *controlled source and reviewed content*, not that the validator can drop resource limits because "the XSD is ours". A valid yet overly complex schema can still cause performance issues under adversarial inputs.
 
-## 8. JAXP: chặn external access ngay ở `SchemaFactory`
+## 8. JAXP: Blocking External Access Right at `SchemaFactory`
 
-JAXP cung cấp các control cho schema compilation và validation. Với Java hiện đại, cấu hình mặc định nên từ chối external DTD/XSD access:
+JAXP provides controls for schema compilation and validation. In modern Java, default setups should reject external DTD/XSD access:
 
 ```java
 import javax.xml.XMLConstants;
@@ -289,22 +289,22 @@ public final class SecureSchemaFactories {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `FEATURE_SECURE_PROCESSING`: kích hoạt các biện pháp xử lý an toàn/giới hạn của JAXP provider. **Không** coi nó là toàn bộ chính sách XXE/DoS.
-- `ACCESS_EXTERNAL_DTD=""`: không cho các external access protocol đối với DTD theo phạm vi property.
-- `ACCESS_EXTERNAL_SCHEMA=""`: không cho các external access protocol đối với schema references theo phạm vi property.
-- Chuỗi rỗng **khác** `"all"`: `"all"` cho phép truy cập rộng và không phù hợp với tài nguyên không tin cậy.
-- Nếu provider không hỗ trợ feature/property được yêu cầu, mã cấu hình nên **fail closed** thay vì bắt exception rồi tiếp tục với parser không được harden.
+- `FEATURE_SECURE_PROCESSING`: enables safe-processing guards and limits in the JAXP provider. Do **not** treat it as the entire XXE/DoS policy.
+- `ACCESS_EXTERNAL_DTD=""`: forbids external access protocols for DTDs within the property's scope.
+- `ACCESS_EXTERNAL_SCHEMA=""`: forbids external access protocols for schema references within the property's scope.
+- Empty string **differs** from `"all"`: `"all"` permits broad access and is inappropriate for untrusted inputs.
+- If the provider does not support a required feature/property, configuration code must **fail closed** rather than catching and continuing with an unhardened processor.
 
-Các property là **biện pháp kiểm soát của JAXP provider**, không kiểm soát network access của một `LSResourceResolver` do ứng dụng tự viết. Nếu custom resolver chủ động dùng `new URL(systemId).openStream()`, bản thân resolver đã tạo một đường SSRF mới. **Resolver phải enforce allowlist trước khi truy cập tài nguyên.**
+These properties are **controls inside the JAXP provider**, not controls over network calls made by an application-written `LSResourceResolver`. If a custom resolver explicitly runs `new URL(systemId).openStream()`, the resolver itself opens a new SSRF vector. **Resolvers must enforce an allowlist before accessing any resource.**
 
-### Không compile schema do caller đưa
+### Never Compile Caller-Supplied Schemas
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
-// KHÔNG LÀM với requestXml do đối tác gửi:
+// DO NOT DO THIS with partner-sent requestXml:
 String untrustedUrl = readSchemaLocationFromRequest(requestXml);
 
 Schema schema = SchemaFactory
@@ -312,26 +312,26 @@ Schema schema = SchemaFactory
     .newSchema(new java.net.URL(untrustedUrl));
 ```
 
-Đoạn này minh họa hành vi **không an toàn**, không phải một cách triển khai khuyến nghị. Nó cho phép untrusted XML điều khiển kết nối mạng và quyết định validator kiểm theo schema nào.
+This demonstrates **unsafe** behavior, not a recommended pattern. It lets untrusted XML initiate outbound network connections and choose which schema the validator enforces.
 
-## 9. Local-only catalog bằng `LSResourceResolver`
+## 9. Local-Only Catalog Using `LSResourceResolver`
 
-Với XSD có `xs:import`, chúng ta vẫn cần resolve một số tài nguyên hợp lệ. Một `LSResourceResolver` được dùng bởi `SchemaFactory` có thể ánh xạ **cặp namespace + systemId đã được duyệt** tới bytes trong classpath, thay vì mở bất kỳ URL nào.
+For XSDs with `xs:import`, we still need to resolve approved local resources. An `LSResourceResolver` used by `SchemaFactory` can map **approved namespace + `systemId` pairs** to classpath bytes instead of opening URLs.
 
-Bảng allowlist cho ví dụ:
+Example allowlist table:
 
-| Namespace được yêu cầu | `systemId` được chấp nhận | Nguồn được phép |
+| Requested Namespace | Accepted `systemId` | Permitted Source |
 |---|---|---|
 | `urn:example:common:v1` | `common-types-v1.xsd` | `/xsd/common-types-v1.xsd` |
-| Giá trị khác | Bất kỳ | **Từ chối** |
-| `urn:example:common:v1` | `https://.../common.xsd` | **Từ chối** |
-| `urn:example:common:v1` | `../../common.xsd` | **Từ chối** |
+| Any other value | Any | **Reject** |
+| `urn:example:common:v1` | `https://.../common.xsd` | **Reject** |
+| `urn:example:common:v1` | `../../common.xsd` | **Reject** |
 
-Không xây đường dẫn classpath bằng phép nối `"/xsd/" + systemId` trên input tùy ý. Nếu cần một tập import lớn hơn, dùng **catalog tĩnh do hệ thống quản lý** với đầy đủ mapping; không mở thư mục bất kỳ theo dấu `../`.
+Never build classpath paths by concatenating `"/xsd/" + systemId` from arbitrary input. For larger import sets, use an **application-managed static catalog** with complete mappings; never traverse directories with `../`.
 
-### 9.1. Mẫu resolver cho đúng một import
+### 9.1. Resolver Pattern for a Single Approved Import
 
-Ví dụ dưới đây dùng `DOMImplementationLS` để tạo `LSInput` có bytes từ classpath. Đây là code minh họa đầy đủ **lõi cấu hình**, với các điều kiện fail-closed và giới hạn kích thước:
+The example below uses `DOMImplementationLS` to build an `LSInput` backed by classpath bytes. This illustrates the **core configuration**, including fail-closed checks and size caps:
 
 ```java
 package org.example.orders.xml;
@@ -359,7 +359,7 @@ public final class LocalOrderSchema {
     private static final String COMMON_LOCATION =
         "common-types-v1.xsd";
 
-    // Giới hạn riêng cho XSD nhập từ catalog.
+    // Dedicated size limit for catalog-imported XSDs.
     private static final int MAX_IMPORTED_XSD_BYTES =
         256 * 1024;
 
@@ -397,7 +397,7 @@ public final class LocalOrderSchema {
         LSResourceResolver resolver =
             (type, namespaceURI, publicId, systemId, baseURI) -> {
 
-            // Chỉ XSD import đã biết mới được giải quyết.
+            // Only the known XSD import may be resolved.
             if (!COMMON_NS.equals(namespaceURI)
                     || !COMMON_LOCATION.equals(systemId)) {
                 throw new IllegalArgumentException(
@@ -472,41 +472,41 @@ public final class LocalOrderSchema {
 }
 ```
 
-**Giả định:** sử dụng Java 17+, JAXP provider hỗ trợ `DOMImplementationLS` và các resource được đóng gói trong classpath như sơ đồ mục 4. `LSResourceResolver` nhận các tham số tùy compiler/provider; cần integration test để xác nhận `namespaceURI` và `systemId` phù hợp với cấu hình/định dạng import của XSD thực tế.
+**Assumptions:** Java 17+, a JAXP provider supporting `DOMImplementationLS`, and resources packaged on the classpath as in Section 4. Exact arguments passed to `LSResourceResolver` depend on the compiler/provider; integration-test `namespaceURI` and `systemId` against your real XSD imports.
 
-### 9.2. Điểm cần hiểu trong ví dụ
+### 9.2. Key Takeaways from the Example
 
-1. **Schema compilation được thực hiện từ root XSD cục bộ**; không tải HTTP.
-2. `ACCESS_EXTERNAL_SCHEMA=""` chặn đường external mặc định của provider.
-3. Resolver **từ chối** mọi `namespaceURI`/`systemId` ngoài cặp duy nhất cho phép.
-4. Resolver **không dùng `systemId` để tạo file path**, tránh path traversal.
-5. `LSInput` chứa bytes đã được đọc từ một resource cố định, không dùng HTTP URL.
-6. `readNBytes(maxBytes + 1)` giúp phát hiện file vượt ngưỡng; nó không cần đọc vô hạn.
-7. `StreamSource.setSystemId("urn:local:...")` cung cấp base URI nhận diện nguồn; nó không cấp quyền tải `urn:` từ ngoài.
-8. Nếu thiếu resource hoặc provider không hỗ trợ phần cần thiết, compilation **thất bại**, không mở rộng quyền truy cập.
-9. Code được gọi **lúc khởi động hoặc khi nâng cấp contract**, không nên compile lại schema cho từng request.
+1. **Schema compilation runs from the local root XSD**; zero HTTP fetches occur.
+2. `ACCESS_EXTERNAL_SCHEMA=""` blocks provider default external lookups.
+3. The resolver **rejects** every `namespaceURI`/`systemId` outside the single allowed pair.
+4. The resolver **never uses `systemId` to build a file path**, preventing path traversal.
+5. `LSInput` wraps bytes read from a fixed resource, never an HTTP URL.
+6. `readNBytes(maxBytes + 1)` detects oversized files without unbounded reading.
+7. `StreamSource.setSystemId("urn:local:...")` supplies an identifying base URI without authorizing external `urn:` fetches.
+8. If a resource is missing or the provider lacks support, compilation **fails** rather than widening access.
+9. Compile **at startup or contract upgrade**, never per request.
 
-**Quan trọng:** ví dụ resolver chỉ chấp nhận **một import**. Nếu XSD có thêm include/import hợp lệ, cần mở rộng **catalog theo danh sách kiểm soát**, thay vì sửa thành `return null` cho tất cả unknown rồi để resolver mặc định tự tìm đường. Với `ACCESS_EXTERNAL_SCHEMA=""`, các external URL vẫn bị chặn theo provider, nhưng việc từ chối ngay trong resolver giúp phát hiện policy violation rõ ràng hơn.
+**Important:** this example resolver allows **only one import**. If your XSD has additional valid includes/imports, expand a **controlled catalog list** rather than changing unknown cases to `return null` and letting default resolution search. Even though `ACCESS_EXTERNAL_SCHEMA=""` blocks external URLs at the provider, rejecting directly inside the resolver surfaces policy violations cleanly.
 
-### 9.3. Thứ gì vẫn cần kiểm ngoài resolver?
+### 9.3. What Else Still Needs Checking Outside the Resolver?
 
-- Mã ứng dụng có thể tự mở URL trước khi gọi `newSchema`. External access property không chặn code tự viết.
-- XSD root resource cũng cần size/integrity check nếu được nạp từ nguồn có thể thay đổi.
-- WSDL imports có resolver/loader khác XSD imports.
-- JAXB/OXM, XSLT transformer, SAX/DOM/StAX parser có thể dùng các provider/setting riêng.
-- MIME/MTOM parser dùng mô hình attachment khác, không bị chi phối hoàn toàn bởi `LSResourceResolver`.
-- `ACCESS_EXTERNAL_SCHEMA` không thay thế network egress policy ở container/kubernetes/firewall.
+- Application code might open URLs directly before calling `newSchema`. External access properties do not stop explicit application HTTP calls.
+- The root XSD resource itself needs size/integrity checks if loaded from any mutable location.
+- WSDL imports use different resolvers/loaders than XSD imports.
+- JAXB/OXM, XSLT transformers, and SAX/DOM/StAX parsers may use separate providers/settings.
+- MIME/MTOM parsers handle attachments differently and are not fully governed by `LSResourceResolver`.
+- `ACCESS_EXTERNAL_SCHEMA` does not replace network egress policies at container/Kubernetes/firewall layers.
 
-## 10. Lưu ý riêng cho `xs:include` cùng namespace
+## 10. Special Notes for Same-Namespace `xs:include`
 
-Trong nhiều schema thực, root `orders-v1.xsd` có thể chứa:
+In many real schemas, root `orders-v1.xsd` may contain:
 
 ```xml
 <xs:include
     schemaLocation="order-items-v1.xsd"/>
 ```
 
-`xs:include` không dùng cặp namespace khác như `xs:import`; tham số `namespaceURI` mà resolver nhận có thể khác tùy trường hợp/provider. Vì vậy không copy nguyên điều kiện:
+`xs:include` does not specify a foreign namespace pair like `xs:import`; the `namespaceURI` argument passed to the resolver can vary by case and provider. Therefore, do not blindly copy:
 
 ```java
 if (!COMMON_NS.equals(namespaceURI)) {
@@ -514,39 +514,39 @@ if (!COMMON_NS.equals(namespaceURI)) {
 }
 ```
 
-để xử lý **mọi** `xs:include` — nó có thể từ chối chính các include hợp lệ.
+to handle **all** `xs:include`s—it may reject valid includes.
 
-Thiết kế đúng:
+Proper design:
 
-- Có **entry catalog riêng** cho `order-items-v1.xsd`.
-- Kiểm namespace của schema đích đúng quy tắc include/chameleon include.
-- Kiểm `systemId` hoặc canonical catalog key **đúng chuỗi đã phát hành**.
-- Giới hạn số level import/include và bytes của từng tài nguyên.
-- Không normalize input path bằng cách “đi lên thư mục” từ một schema do client gửi.
-- Nếu một include không nằm trong catalog, **fail closed** và báo lỗi triển khai contract.
+- Maintain a **dedicated catalog entry** for `order-items-v1.xsd`.
+- Verify the target schema's namespace conforms to include/chameleon-include rules.
+- Match `systemId` or the canonical catalog key **against the exact released string**.
+- Bound import/include nesting depth and byte size per resource.
+- Never normalize input paths via directory traversal from client-supplied schemas.
+- If an include is absent from the catalog, **fail closed** and flag a contract deployment error.
 
-Một catalog dùng chung có thể là XML Catalog chuẩn được nhiều XML libraries hỗ trợ; nhưng điểm quan trọng không phải định dạng catalog, mà là **danh sách tài nguyên được phê duyệt và tính nhất quán của giải pháp resolve**.
+A shared catalog can use standard XML Catalog formats supported by many XML libraries; what matters most is **the approved resource list and deterministic resolution**, not the file format.
 
-## 11. Không dùng `EntityResolver` thay cho `LSResourceResolver`
+## 11. Do Not Use `EntityResolver` Instead of `LSResourceResolver`
 
-Trong Java XML ecosystem có nhiều resolver:
+The Java XML ecosystem has several resolver interfaces:
 
-| API | Thường phục vụ | Lưu ý |
+| API | Primary Purpose | Notes |
 |---|---|---|
-| `org.xml.sax.EntityResolver` | SAX parser resolve external entities/DTD | Không phải API đầy đủ để resolve XSD imports trong `SchemaFactory` |
-| `org.w3c.dom.ls.LSResourceResolver` | `SchemaFactory`/schema loader resolve schema resources | Dùng cho XSD catalog khi được provider hỗ trợ |
-| `javax.xml.transform.URIResolver` | XSLT `xsl:include`/`xsl:import`, `document()` | Không tự áp lên SAX DTD hoặc XSD imports |
-| XML Catalog API | Mapping URI/public/system IDs theo quy tắc catalog | Cần cấu hình riêng cho từng parser/compiler |
-| Spring `Resource`/`ResourceResolver` | Đọc resource classpath/file/URL theo Spring API | Không tự buộc `SchemaFactory` sử dụng catalog |
-| HTTP/WSDL resolver | `wsdl:import` và dependency của WSDL loader | Cần chính sách riêng cho WSDL |
+| `org.xml.sax.EntityResolver` | SAX parser resolving external entities/DTDs | Not a complete API for resolving XSD imports in `SchemaFactory` |
+| `org.w3c.dom.ls.LSResourceResolver` | `SchemaFactory`/schema loaders resolving schema resources | Used for XSD catalogs when supported by provider |
+| `javax.xml.transform.URIResolver` | XSLT `xsl:include`/`xsl:import`, `document()` | Does not automatically govern SAX DTDs or XSD imports |
+| XML Catalog API | Mapping URI/public/system IDs via catalog rules | Must be wired separately to each parser/compiler |
+| Spring `Resource`/`ResourceResolver` | Reading classpath/file/URL resources via Spring APIs | Does not automatically force `SchemaFactory` to use a catalog |
+| HTTP/WSDL resolvers | `wsdl:import` and WSDL loader dependencies | Requires dedicated WSDL policy |
 
-Một ứng dụng chỉ khóa `EntityResolver` nhưng vẫn để `SchemaFactory` tải `schemaLocation` ngoài có thể còn SSRF. Ngược lại, `LSResourceResolver` an toàn cũng không chặn parser SAX riêng đọc DTD từ request nếu parser đó chưa được harden.
+An application locking down only `EntityResolver` while leaving `SchemaFactory` free to fetch external `schemaLocation`s still risks SSRF. Conversely, a safe `LSResourceResolver` does not stop an unhardened SAX parser from reading DTDs in requests.
 
-**Quy tắc triển khai:** xác định **mọi API có thể truy cập external resource**, gắn policy tương ứng cho từng API, rồi test thực sự không có network/file access ngoài allowlist.
+**Implementation rule:** inventory **every API capable of external resource access**, enforce policy on each, and verify zero network/file access outside the allowlist.
 
-## 12. Parser hardening: DOM, SAX và StAX khác nhau
+## 12. Parser Hardening: DOM, SAX, and StAX Differ
 
-Một SOAP message có thể đi qua nhiều lớp xử lý XML: SAAJ/message factory, JAXB, DOM/SAX/StAX, XSLT, security engine hoặc custom interceptor. Không được mặc định cấu hình một `SchemaFactory` sẽ lan sang mọi parser.
+A SOAP message can cross multiple XML layers: SAAJ/message factory, JAXB, DOM/SAX/StAX, XSLT, security engines, or custom interceptors. Never assume configuring one `SchemaFactory` propagates to all parsers.
 
 ### 12.1. DOM `DocumentBuilderFactory`
 
@@ -590,9 +590,9 @@ public static DocumentBuilderFactory hardenedDomFactory()
 }
 ```
 
-Đây là một **cấu hình nghiêm ngặt cho input không tin cậy** trong môi trường JAXP phù hợp. Một số URI feature có nguồn gốc từ Xerces và có thể không được mọi parser provider hỗ trợ. Khi một thuộc tính bảo mật bắt buộc không được hỗ trợ, **fail closed**, ghi diagnostics ở startup và lựa chọn provider phù hợp — không im lặng bỏ qua exception để tiếp tục đọc XML không tin cậy.
+This is a **strict configuration for untrusted input** in a supporting JAXP environment. Several feature URIs originate from Xerces and may not work across every parser provider. Whenever a mandatory security setting is unsupported, **fail closed**, log startup diagnostics, and pick a compliant provider—never swallow exceptions and parse untrusted XML anyway.
 
-Tạo `DocumentBuilder` mới theo luồng xử lý; không dùng chung một instance builder mutable giữa các threads. Nếu ứng dụng không cần DOM tree đầy đủ, cân nhắc streaming để giảm heap, nhưng streaming **không thay** giới hạn XML.
+Create a fresh `DocumentBuilder` per execution flow; never share mutable builder instances across threads. When a full DOM tree is unnecessary, consider streaming to cut heap usage, remembering streaming **does not replace** XML limits.
 
 ### 12.2. SAX `SAXParserFactory`
 
@@ -629,7 +629,7 @@ public static SAXParserFactory hardenedSaxFactory()
 }
 ```
 
-Với SAX parser, có thể thêm `EntityResolver` **chặn** external entities theo policy. Nhưng `EntityResolver` không thay `LSResourceResolver` của schema compiler và không phải bộ giới hạn số element/depth.
+With SAX parsers, attach an `EntityResolver` that **rejects** external entities per policy. Still, `EntityResolver` does not replace `LSResourceResolver` on the schema compiler and does not cap element count or depth.
 
 ### 12.3. StAX `XMLInputFactory`
 
@@ -654,27 +654,27 @@ public static XMLInputFactory hardenedStaxFactory() {
 }
 ```
 
-Ở đây phải kiểm provider chấp nhận cả hai property và behavior thực; nếu provider không hỗ trợ mà parser cần đọc XML không tin cậy, **không tiếp tục như đã an toàn**. Với StAX, nhiều XML resources chỉ được xử lý khi code thật sự duyệt event/cursor — phải giới hạn số events, độ sâu và kích thước value trong vòng lặp.
+Verify the provider honors both properties and test actual behavior; if unsupported for untrusted XML, **do not proceed as if secure**. In StAX, many XML structures are processed lazily as code advances the cursor—bound event count, depth, and value sizes inside the loop.
 
-### 12.4. Không có một cấu hình phủ hết SOAP stack
+### 12.4. No Single Setting Covers the Whole SOAP Stack
 
-| Lớp | Cần kiểm |
+| Layer | What to Verify |
 |---|---|
-| `MessageFactory` (SAAJ/Axiom/transport) | Cách parser đọc SOAP Envelope/attachments và support DTD/external access |
-| `Jaxb2Marshaller` | JAXB provider, unmarshaller schema, adapter/resource access |
-| `PayloadValidatingInterceptor` | XSD nguồn, schema imports, response validation |
+| `MessageFactory` (SAAJ/Axiom/transport) | How the parser reads SOAP Envelopes/attachments and enforces DTD/external access |
+| `Jaxb2Marshaller` | JAXB provider, unmarshaller schema, adapters/resource access |
+| `PayloadValidatingInterceptor` | XSD source, schema imports, response validation |
 | Custom `@Endpoint` DOM/SAX/StAX | Parser hardening, input size/depth limits |
 | XSLT/Transformer | `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_STYLESHEET`, `URIResolver` |
-| WSS4J/XML Signature | Parser và signed element selection, signature policy |
-| MTOM/MIME decoder | Body/part counts/size, Content-ID consistency, stream lifecycle |
+| WSS4J/XML Signature | Parser and signed element selection, signature policy |
+| MTOM/MIME decoder | Body/part counts/sizes, `Content-ID` consistency, stream lifecycle |
 
-Dùng `XMLConstants.FEATURE_SECURE_PROCESSING` cũng cho `TransformerFactory` khi phù hợp, kèm `ACCESS_EXTERNAL_DTD=""` và `ACCESS_EXTERNAL_STYLESHEET=""`. Nếu XSLT được tải từ input không tin cậy hoặc dùng `document()`/`xsl:include`, cần policy/`URIResolver` riêng, không tự tin rằng schema catalog đã khóa mọi network access.
+Also enable `XMLConstants.FEATURE_SECURE_PROCESSING` on `TransformerFactory` where used, along with `ACCESS_EXTERNAL_DTD=""` and `ACCESS_EXTERNAL_STYLESHEET=""`. If XSLT loads untrusted inputs or uses `document()`/`xsl:include`, enforce a dedicated policy/`URIResolver` instead of assuming the schema catalog locked all network access.
 
-## 13. Xác thực request bằng `Schema` đã compile và SAX parser an toàn
+## 13. Validating Requests with a Compiled `Schema` and Safe SAX Parser
 
-Một `Schema` được compile từ XSD tin cậy có thể được dùng lại cho nhiều request. Đối với mỗi payload, tạo `Validator` mới và một SAX parser riêng để tránh đọc DTD hoặc entities từ XML.
+A `Schema` compiled from a trusted XSD can be reused across requests. For each payload, create a new `Validator` and a hardened SAX parser to avoid reading DTDs or entities from XML.
 
-Ví dụ:
+Example:
 
 ```java
 package org.example.orders.xml;
@@ -741,19 +741,19 @@ public final class SafeOrderPayloadValidator {
 }
 ```
 
-**Giả định:** Java/JAXP provider hỗ trợ các feature/property ở trên; `approvedSchema` đã được compile từ classpath/catalog đúng theo mục 8–10. Đây là đoạn code lõi validation, **chưa tự triển khai input byte/depth/time limits** — chúng cần được áp tại HTTP/gateway/stream wrapping và parser event handler theo policy.
+**Assumptions:** Java/JAXP provider supports the features/properties above; `approvedSchema` was compiled from classpath/catalog per Sections 8–10. This is core validation logic and **does not enforce input byte/depth/time limits itself**—apply those at HTTP/gateway/stream-wrapping and parser event handlers per policy.
 
-### Các điểm an toàn cần nắm
+### Key Safety Points to Grasp
 
-- `newValidator()` gọi **mỗi request** vì `Validator` không được thiết kế để chia sẻ mutable state đồng thời.
-- `Schema` có thể dùng lại giữa các threads khi được compile xong và không mutate.
-- `SAXSource` cho phép truyền `XMLReader` đã harden thay vì để implementation chọn parser mặc định không được kiểm.
-- `XMLConstants.ACCESS_EXTERNAL_*` tại `Validator` là defense-in-depth; không thay cấu hình parser.
-- Việc caller sở hữu `InputStream` không đổi; code gọi phải đóng stream của mình đúng lifecycle.
-- Không validate một `StreamSource` đã bị parser khác tiêu thụ rồi hy vọng có thể đọc lại.
-- Nếu cần kiểm nhiều XSD versions, chọn `Schema` theo **contract version đáng tin** chứ không theo `xsi:schemaLocation` của XML.
+- Call `newValidator()` **per request** because `Validator` is not designed for concurrent shared mutable state.
+- `Schema` can be shared across threads once compiled and unmutated.
+- `SAXSource` lets you pass a hardened `XMLReader` rather than letting the implementation pick an unchecked default parser.
+- `XMLConstants.ACCESS_EXTERNAL_*` on `Validator` is defense-in-depth, not a replacement for parser configuration.
+- `InputStream` ownership stays with the caller, which must close its stream per lifecycle rules.
+- Never validate a `StreamSource` already consumed by another parser expecting it to be re-readable.
+- When supporting multiple XSD versions, pick `Schema` by **trusted contract version**, never from the XML's `xsi:schemaLocation`.
 
-### 13.1. Vì sao `Validator.validate(new StreamSource(...))` chưa phải toàn bộ lời giải?
+### 13.1. Why `Validator.validate(new StreamSource(...))` Is Not the Whole Answer
 
 ```java
 Validator validator = approvedSchema.newValidator();
@@ -762,21 +762,21 @@ validator.validate(
 );
 ```
 
-Đoạn trên có thể hoạt động và `ACCESS_EXTERNAL_*` của validator vẫn cần áp, nhưng parser được chọn cho `StreamSource` có thể do implementation quản lý. Nếu yêu cầu cụ thể là **từ chối mọi DOCTYPE và external entity** với hành vi nhất quán, cung cấp **SAXSource với XMLReader đã cấu hình** (hoặc parser factory được kiểm tương đương) giúp làm rõ ranh giới.
+This may work and `ACCESS_EXTERNAL_*` on the validator still applies, yet the underlying parser used for `StreamSource` is chosen by the implementation. When policy requires **rejecting all DOCTYPEs and external entities** consistently, passing a **`SAXSource` with an explicitly configured `XMLReader`** (or an equivalently verified parser factory) establishes a clear boundary.
 
-Dù vậy, không đưa SAXSource qua một lượt parser rồi lại đọc `InputStream` từ đầu trừ khi có khả năng replay đáng tin; **streaming source có thể chỉ đọc một lần**.
+Even then, do not pass a `SAXSource` through one parse and try re-reading the `InputStream` from the start unless reliable replay exists; **streaming sources may be readable only once**.
 
-## 14. Cache `Schema` nhưng không tái sử dụng `Validator` mutable
+## 14. Cache `Schema`, Never Reuse Mutable `Validator` Instances
 
-**Compile XSD** có thể tốn CPU, nhất là khi root schema có nhiều import/include, complex types và pattern. Nếu chạy `SchemaFactory.newSchema(...)` cho **mỗi SOAP request**, ứng dụng tự tạo điểm nghẽn và tăng bề mặt tấn công DoS, dù schema lấy từ classpath an toàn.
+**Compiling XSDs** can be CPU-intensive, especially when the root schema has many imports/includes, complex types, and patterns. Calling `SchemaFactory.newSchema(...)` on **every SOAP request** creates a bottleneck and widens DoS exposure even with safe classpath schemas.
 
-Mô hình nên dùng:
+Recommended pattern:
 
 ```mermaid
 flowchart LR
     A["Application startup"] --> B["Local catalog + allowlist"]
     B --> C["SchemaFactory + secure properties"]
-    C --> D["Compile Schema v1 một lần"]
+    C --> D["Compile Schema v1 once"]
     D --> E["Shared immutable Schema"]
     E --> F["Request A: newValidator()"]
     E --> G["Request B: newValidator()"]
@@ -786,7 +786,7 @@ flowchart LR
     H --> K["Validate payload C"]
 ```
 
-Ví dụ Spring Bean:
+Spring Bean example:
 
 ```java
 import javax.xml.validation.Schema;
@@ -801,7 +801,7 @@ public class SchemaConfiguration {
     public Schema approvedOrderSchema()
             throws Exception {
 
-        // Đọc schema từ catalog cục bộ và compile lúc startup.
+        // Load schema from local catalog and compile at startup.
         return LocalOrderSchema.compile();
     }
 
@@ -816,19 +816,19 @@ public class SchemaConfiguration {
 }
 ```
 
-Lợi ích:
+Benefits:
 
-- Fail-fast khi XSD root/import không đóng gói hoặc bị sửa sai.
-- Một request từ mạng không thể kích hoạt `SchemaFactory` tải XSD mới.
-- Validation diễn ra với contract version đã xác định.
-- Có thể gắn metrics cho thời gian validation mà không tính trùng chi phí compile.
-- Không dùng chung `Validator`, `DocumentBuilder`, `XMLReader` hoặc `Transformer` mutable giữa các threads.
+- Fails fast if root/imported XSDs are missing or tampered with.
+- Network requests cannot trigger `SchemaFactory` to fetch new XSDs.
+- Validation runs against a deterministic contract version.
+- Validation latency metrics exclude redundant compilation overhead.
+- Mutable `Validator`, `DocumentBuilder`, `XMLReader`, or `Transformer` instances are never shared across threads.
 
-Nếu cần nhiều contract versions, quản lý map `version/namespace → Schema` **cố định theo release**; không dùng một concurrent map không giới hạn với key là URL do caller cung cấp. Version discovery có thể dựa vào route, SOAP Body QName hoặc binding đã phê duyệt, nhưng phải áp whitelist trước khi chọn schema.
+For multiple contract versions, maintain a **release-fixed** `version/namespace → Schema` map; never use an unbounded concurrent map keyed by caller-supplied URLs. Version discovery can rely on routes, SOAP Body QNames, or approved bindings, always checked against an allowlist before picking a schema.
 
-## 15. Kiểm soát tài nguyên: giới hạn ở lớp nào?
+## 15. Controlling Resources: Which Layer Enforces Which Limit?
 
-Không một parser flag nào thay được quy định **độ lớn và chi phí của request**. Một XML well-formed, không DTD, hợp lệ theo XSD vẫn có thể chứa số lượng phần tử hoặc text rất lớn nếu contract cho phép.
+No parser flag alone replaces **bounding request size and cost**. Well-formed, DTD-free, XSD-valid XML can still carry massive element counts or text if permitted by the contract.
 
 ```mermaid
 flowchart TD
@@ -841,20 +841,20 @@ flowchart TD
     G --> H["Storage / database / outbound calls"]
 ```
 
-| Lớp | Giới hạn khuyến nghị theo policy | Không thay thế được |
+| Layer | Policy-Recommended Limits | What It Does Not Replace |
 |---|---|---|
-| Reverse proxy/gateway | Request bytes, read timeout, concurrent requests, rate limit | Kiểm XSD QName hoặc field values |
-| Servlet/transport | Content-Length/body actual bytes, request deadlines, thread limits | MIME part count hoặc XML depth |
-| MIME/MTOM | Tổng part count, từng part size, total bytes, header length, Content-ID | SOAP Body XML structure |
-| DOM/SAX/StAX | DTD/external access off, depth, number of elements, attribute count, text length | Business authorization |
-| Schema compiler | XSD nguồn tin cậy, import allowlist, max schema bytes, compile once | Input XML size/resource limits |
-| XSD Validator | `minOccurs/maxOccurs`, pattern, enum, decimal facets, QName | Quyền người gọi, file malware |
-| WS-Security | Signature/signed parts, timestamp, replay, algorithm policy | XML contract validation hoặc input size |
-| Service/business | Tenant quota, idempotency, transaction limits, storage budget | DTD blocking/XXE |
+| Reverse proxy/gateway | Request bytes, read timeouts, concurrent requests, rate limits | Checking XSD QNames or field values |
+| Servlet/transport | `Content-Length`/actual body bytes, request deadlines, thread limits | MIME part counts or XML depth |
+| MIME/MTOM | Total part count, per-part size, total bytes, header length, `Content-ID` | SOAP Body XML structure |
+| DOM/SAX/StAX | DTD/external access off, depth, element count, attribute count, text length | Business authorization |
+| Schema compiler | Trusted XSD sources, import allowlist, max schema bytes, compile once | Input XML size/resource limits |
+| XSD Validator | `minOccurs/maxOccurs`, patterns, enums, decimal facets, QNames | Caller permissions, file malware checks |
+| WS-Security | Signatures/signed parts, timestamps, replay, algorithm policy | XML contract validation or input sizing |
+| Service/business | Tenant quotas, idempotency, transaction limits, storage budgets | DTD blocking / XXE prevention |
 
-### 15.1. Tại sao XSD `maxOccurs="unbounded"` cần cân nhắc?
+### 15.1. Why XSD `maxOccurs="unbounded"` Deserves Scrutiny
 
-Một contract:
+A contract:
 
 ```xml
 <xs:element name="line"
@@ -863,38 +863,38 @@ Một contract:
             maxOccurs="unbounded"/>
 ```
 
-có thể hợp lệ về XSD khi request chứa rất nhiều `line`. Nhưng nếu endpoint tạo Java List hàng triệu phần tử rồi tính giá hoặc ghi DB, chi phí có thể vượt ngân sách xử lý. Đừng chỉ thêm memory cho JVM; cần:
+remains XSD-valid when a request carries huge numbers of `line` elements. Yet if the endpoint constructs a Java `List` of millions of entries to price or persist, processing exceeds budgets. Do not just throw more JVM memory at it:
 
-- Cân nhắc giới hạn `maxOccurs` trong thiết kế contract nếu nghiệp vụ có mức tối đa thật.
-- Đặt giới hạn bytes/nodes/lines ở ứng dụng/ingress độc lập với XSD.
-- Dùng batching/pagination hoặc file processing workflow cho dữ liệu lớn thay vì một SOAP message khổng lồ.
-- Giới hạn concurrent requests nặng để không giữ toàn bộ servlet thread/connection pool.
-- Không nhận thêm phần tử lạ bằng `xs:any processContents="skip"` khi chưa có extension policy.
+- Constrain `maxOccurs` in contract design whenever business has a real upper bound.
+- Enforce byte/node/line limits at ingress/application independently of XSD.
+- Use batching, pagination, or file-processing workflows for bulk data instead of one giant SOAP message.
+- Bound concurrent heavy requests so servlet threads and connection pools stay healthy.
+- Reject arbitrary extensions via `xs:any processContents="skip"` unless governed by an explicit extension policy.
 
-### 15.2. Giới hạn chiều sâu và số lượng node
+### 15.2. Bounding Depth and Node Counts
 
-Một XML không DTD vẫn có thể lồng hàng nghìn phần tử:
+DTD-free XML can still nest thousands of elements:
 
 ```xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
-    <!-- ví dụ ý tưởng: nhiều mức lồng không có trong XSD -->
+    <!-- conceptual example: deep nesting absent from XSD -->
     <ord:a><ord:b><ord:c>...</ord:c></ord:b></ord:a>
 </ord:SubmitOrderRequest>
 ```
 
-Ví dụ chỉ để thấy rủi ro, **không phải request hợp lệ** cho schema ở mục 4. Parser có thể tiêu tốn tài nguyên **trước khi** validator từ chối vì content model không đúng. Vì vậy giới hạn depth/nodes nên được đặt **trong quá trình parse**, không chỉ sau khi DOM tree đã được dựng đầy đủ.
+This illustrates the risk; it is **not a valid request** for Section 4's schema. The parser can burn resources **before** the validator rejects the content model. Therefore, enforce depth/node limits **during parsing**, not only after building a full DOM tree.
 
-Đối với parser tùy biến SAX/StAX, có thể đếm depth trên `startElement/endElement` hoặc `START_ELEMENT/END_ELEMENT` và từ chối khi vượt ngưỡng. Với message factory Spring-WS, cấu hình thực tế phụ thuộc provider; gateway size limit và security parsers phải được kiểm đồng thời.
+In custom SAX/StAX parsers, track depth on `startElement/endElement` or `START_ELEMENT/END_ELEMENT` and abort when thresholds are exceeded. On Spring-WS message factories, configuration depends on the provider; enforce gateway size caps and parser hardening together.
 
-## 16. Khác biệt giữa XSD constraints và resource budgets
+## 16. Differences Between XSD Constraints and Resource Budgets
 
-Có ít nhất ba cấp giới hạn:
+There are at least three limit tiers:
 
-1. **Semantic constraint:** XSD mô tả dữ liệu nghiệp vụ hợp lệ, ví dụ `amount > 0`, `requestId` pattern.
-2. **Operational budget:** server chỉ xử lý tối đa một lượng byte/node/depth/time nhất định, bất kể XSD có cho phép nhiều hơn hay không.
-3. **Security policy:** đầu vào phải không dùng external entities, không vượt parser limits, không truy cập schema ngoài và phải qua authentication/signature policy.
+1. **Semantic constraints:** XSD describes valid business data, such as `amount > 0` or `requestId` format.
+2. **Operational budgets:** the server processes at most fixed bytes, nodes, depth, and time regardless of whether XSD permits more.
+3. **Security policy:** inputs must avoid external entities, stay within parser bounds, never trigger external schema fetches, and satisfy authentication/signature rules.
 
-Ví dụ schema cho `description xs:string` có thể không giới hạn độ dài. Một client gửi chuỗi 80 MiB không cần DTD cũng có thể gây OOM nếu JAXB tạo Java String. Khi thực sự cần giới hạn văn bản, hãy kết hợp:
+For instance, a schema typing `description` as `xs:string` may omit length limits. A client sending an 80 MiB string without any DTD can trigger OOM when JAXB allocates a Java `String`. When text must be bounded, combine:
 
 ```xml
 <xs:simpleType name="ShortDescriptionType">
@@ -904,26 +904,26 @@ Ví dụ schema cho `description xs:string` có thể không giới hạn độ 
 </xs:simpleType>
 ```
 
-với **HTTP request body limit** và parser event text limits.
+with **HTTP request body limits** and parser event text limits.
 
-### Regex pattern và phép chuẩn hóa
+### Regex Patterns and Normalization
 
-Một `xs:pattern` có thể làm validation tốn CPU khi được thiết kế phức tạp. Đối với dữ liệu nhập dài:
+Complex `xs:pattern` facets can make validation CPU-expensive. For long text fields:
 
-- Giữ pattern đơn giản, ưu tiên datatype/facets chuẩn khi có thể.
-- Áp max length trước khi chạy kiểm tra nặng, kể cả khi có schema maxLength.
-- Kiểm behavior trên JAXB/provider/schema engine thực tế bằng stress tests.
-- Không sao chép regex Java đầy đủ vào XSD mà không xét ngôn ngữ pattern khác nhau.
-- Không để bên gửi tự thêm pattern hoặc XSD version mới.
-- Khi thấy CPU tăng, kiểm schema compilation/validation metrics thay vì suy đoán lỗi network.
+- Keep patterns simple, preferring built-in datatypes/facets where possible.
+- Enforce max length before heavy checks, even alongside schema `maxLength`.
+- Stress-test behavior on your actual JAXB/provider/schema engine.
+- Never copy full Java regexes into XSD without accounting for XML Schema regex syntax differences.
+- Never allow senders to supply custom patterns or new XSD versions.
+- When CPU spikes, inspect schema compilation/validation metrics rather than assuming network issues.
 
-**Một hợp đồng được phê duyệt về nghiệp vụ vẫn cần được review hiệu năng** nếu nó thay đổi pattern, recursion, wildcards hay số phần tử lặp.
+**A business-approved contract still needs performance review** when patterns, recursion, wildcards, or repeating elements change.
 
-## 17. DTD, entity expansion và cách nhận biết xử lý không an toàn
+## 17. DTDs, Entity Expansion, and Recognizing Unsafe Processing
 
-Một XML document có thể khai báo `DOCTYPE` và internal/external entities. Một vài use case XML cổ điển cho phép DTD, nhưng **SOAP business payload thông thường không cần DTD từ caller**. Chính sách đơn giản, dễ kiểm nhất thường là từ chối DOCTYPE khi xử lý XML không tin cậy.
+An XML document can declare `DOCTYPE` and internal/external entities. A few legacy XML use cases require DTDs, yet **typical SOAP business payloads need no caller-supplied DTD**. The simplest, most verifiable policy is rejecting DOCTYPE on untrusted XML.
 
-Ví dụ input **dùng để thử parser có từ chối DTD hay không**, không dùng với dịch vụ thực:
+Example input **used to test whether a parser rejects DTDs**, never sent to real services:
 
 ```xml
 <?xml version="1.0"?>
@@ -933,30 +933,30 @@ Ví dụ input **dùng để thử parser có từ chối DTD hay không**, khô
 <note>&demo;</note>
 ```
 
-Khi parser hardening đúng như mục 12–13, request này cần bị từ chối ở bước phân tích XML theo policy, **dù DTD chỉ dùng internal entity vô hại**. Đây là lựa chọn kiểm soát nhất quán: nếu DTD không có vai trò trong contract SOAP, không cần mở ngoại lệ khó giám sát.
+With parser hardening per Sections 12–13, this request must be rejected at XML parsing per policy, **even though the DTD uses only a benign internal entity**. This enforces consistent control: if DTDs play no role in the SOAP contract, leave no hard-to-audit exceptions open.
 
-Với **external entity**, attacker có thể khiến parser cố truy cập file hoặc HTTP URI; với **entity expansion lặp**, nhiều entity nội bộ có thể làm số ký tự sau mở rộng tăng rất mạnh. Không nhất thiết phải chạy một “bomb payload” cực lớn trong CI: test một DTD nhỏ để xác nhận DOCTYPE bị từ chối, và dùng stress tests có giới hạn riêng cho budget.
+With **external entities**, attackers can make parsers attempt file reads or HTTP URIs; with **repeated entity expansion**, internal entities can dramatically inflate character counts. You do not need a giant "bomb payload" in CI: test a small DTD to confirm DOCTYPE rejection, and run bounded stress tests for budgets.
 
-### Vì sao `setExpandEntityReferences(false)` không đủ?
+### Why `setExpandEntityReferences(false)` Is Not Enough
 
-Trong DOM `DocumentBuilderFactory`, cờ này liên quan cách DOM biểu diễn entity references; nó **không thay thế** từ chối DOCTYPE, vô hiệu external entity resolution và giới hạn tài nguyên. Chính sách nên kết hợp nhiều control có kiểm thử provider.
+In DOM `DocumentBuilderFactory`, this flag controls how DOM represents entity references; it **does not replace** rejecting DOCTYPE, disabling external entity resolution, and bounding resources. Combine multiple controls verified against the actual provider.
 
-### Khi hệ thống thật sự phải đọc DTD?
+### When a System Truly Must Read DTDs
 
-Nếu một chuẩn legacy **bắt buộc DTD**, cần tách đường xử lý và rủi ro riêng:
+If a legacy standard **requires DTDs**, isolate its path and risks:
 
-- DTD được phép phải nằm trong catalog **cục bộ** và không chứa URL không phê duyệt.
-- Parser giới hạn entity expansion/bytes/time.
-- Resource resolver chỉ phục vụ ID được allowlist.
-- Không nhận DTD tùy ý do caller chỉ định.
-- Test cụ thể XXE/SSRF cùng các giới hạn đã thống nhất.
-- Nếu không thỏa điều kiện, từ chối/tách service thay vì tắt toàn bộ parser security.
+- Approved DTDs must reside in a **local** catalog containing zero unapproved URLs.
+- Parsers enforce entity expansion, byte, and time limits.
+- Resource resolvers serve only allowlisted IDs.
+- Never accept arbitrary caller-chosen DTDs.
+- Explicitly test XXE/SSRF alongside agreed limits.
+- If conditions cannot be met, reject or isolate the service rather than disabling parser security globally.
 
-Đây là ngoại lệ có kiểm soát, không phải lý do để bỏ qua hardening mặc định của SOAP stack.
+This is a controlled exception, not an excuse to drop default SOAP stack hardening.
 
-## 18. Ứng dụng vào Spring-WS: `PayloadValidatingInterceptor`
+## 18. Applying to Spring-WS: `PayloadValidatingInterceptor`
 
-Spring Web Services cung cấp `PayloadValidatingInterceptor` để kiểm SOAP Body payload theo XSD. Cấu hình skeleton:
+Spring Web Services provides `PayloadValidatingInterceptor` to validate SOAP Body payloads against XSDs. Skeleton configuration:
 
 ```java
 import java.util.List;
@@ -994,7 +994,7 @@ public class SoapPayloadValidationConfiguration
 }
 ```
 
-Có thể khai báo `XsdSchema` bằng resource cục bộ:
+You can declare `XsdSchema` from a local resource:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1015,31 +1015,31 @@ public class OrdersXsdResourceConfiguration {
 }
 ```
 
-**Cảnh báo rất quan trọng:** ví dụ `SimpleXsdSchema` ở trên minh họa **nguồn XSD từ classpath**, **không chứng minh** mọi transitive `xs:import` đã được resolve theo allowlist. Với schema có import như mục 4, phải kiểm cách Spring-XML/Spring-WS version thực tế compile/import XSD. Nếu cấu hình đó không hỗ trợ local catalog policy tương ứng, hãy:
+**Critical warning:** this `SimpleXsdSchema` example shows **loading the XSD from the classpath**; **it does not prove** transitive `xs:import` statements are resolved through an allowlist. For schemas with imports like Section 4, verify how your exact Spring-XML/Spring-WS version compiles/imports XSDs. If that configuration does not enforce your local catalog policy:
 
-- Dùng **schema compilation/catalog được kiểm soát** ở lớp xác thực độc lập, hoặc
-- Cung cấp một XSD tập hợp/chỉ tham chiếu resource cục bộ được phê duyệt theo khả năng Spring-XML hỗ trợ, hoặc
-- Tùy biến thành phần validation/schema resolution với giải pháp đã được test.
+- Use **controlled schema compilation/catalogs** in an independent validation layer, or
+- Supply a consolidated XSD / local-only references supported by Spring-XML, or
+- Customize the validation/schema resolution component with a tested solution.
 
-**Không** chỉ cấu hình `ClassPathResource` rồi mặc định mọi import được khóa; ví dụ `LSResourceResolver` của mục 9 **không tự động gắn** vào mọi bean `SimpleXsdSchema` do Spring tạo.
+**Never** configure `ClassPathResource` and assume all imports are locked down; for example, the `LSResourceResolver` from Section 9 **is not automatically attached** to Spring-created `SimpleXsdSchema` beans.
 
-### 18.1. Giới hạn của PayloadValidatingInterceptor
+### 18.1. Limitations of `PayloadValidatingInterceptor`
 
-- Tập trung vào **SOAP Body payload**, không tự validate mọi SOAP Header/custom MIME part.
-- Có thể chỉ chạy **sau khi endpoint mapping thành công**; root QName sai có thể đi đường lỗi khác.
-- XSD validation không kiểm token, chữ ký hay tenant authorization.
-- Validation response hữu ích để bắt server-generated XML sai contract nhưng tăng chi phí.
-- Không xử lý mọi malformed XML trước message factory.
-- Không áp kích thước HTTP request, XML depth/element limits hoặc attachment part limits thay gateway/parser.
-- Không bảo đảm SOAP Fault detail mặc định giống schema lỗi nghiệp vụ do bạn công bố.
+- Focuses on the **SOAP Body payload**; does not automatically validate all SOAP Headers or custom MIME parts.
+- May run **only after endpoint mapping succeeds**; wrong root QNames may take another error path.
+- XSD validation does not verify tokens, signatures, or tenant authorization.
+- Response validation helps catch server-generated contract errors at added cost.
+- Does not intercept malformed XML ahead of the message factory.
+- Does not enforce HTTP request size, XML depth/element limits, or attachment part limits in place of gateways/parsers.
+- Does not guarantee default SOAP Fault details match your published business fault schema.
 
-### 18.2. Kiểm interceptor được kích hoạt thật
+### 18.2. Verify the Interceptor Actually Executes
 
-Một request có root QName đúng nhưng child không đúng namespace hoặc `amount=ABC` phải bị từ chối khi validation được bật. Nếu request sai vẫn vào business service, có thể interceptor không được đăng ký, schema nguồn khác hoặc mapping/validation order không đúng. **Không dùng việc WSDL được publish thành công làm bằng chứng runtime payload validation đã bật.**
+A request with a valid root QName but wrong child namespace or `amount=ABC` must be rejected when validation is enabled. If invalid requests still reach the business service, the interceptor may be unregistered, pointing to a different schema, or ordered incorrectly against mapping/validation. **Never use successful WSDL publication as proof runtime payload validation is active.**
 
-## 19. `Jaxb2Marshaller` và schema validation trên máy khách/server
+## 19. `Jaxb2Marshaller` and Schema Validation on Client/Server
 
-Spring OXM `Jaxb2Marshaller` ánh xạ XML ↔ JAXB. Nó có thể áp schema validation cho marshal/unmarshal khi được cấu hình:
+Spring OXM `Jaxb2Marshaller` maps XML ↔ JAXB and can validate during marshalling/unmarshalling when configured:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1069,40 +1069,40 @@ public class OrderOxmConfiguration {
 }
 ```
 
-Những điểm cần kiểm:
+Check these details:
 
-- `@XmlRootElement`/`JAXBElement<T>` đúng QName, namespace và XSD v1.
-- Generated code phù hợp stack `jakarta.xml.bind` (Boot 3/Spring-WS 4) hoặc `javax.xml.bind` của thế hệ cũ.
-- `setSchema(...)` không có nghĩa JAXB tự harden mọi parser/cấp hạn resources bên dưới.
-- `@XmlElement(required=true)` không thay schema validation: Java object vẫn có thể chứa null/giá trị ngoài facet.
-- Nếu schema có import/include, **chính sách phân giải vẫn cần được áp** trên path mà JAXB provider thực sự dùng.
-- Chỉ compile schema/version đã phê duyệt, không dựa vào `xsi:schemaLocation` do đối tác gửi.
+- `@XmlRootElement`/`JAXBElement<T>` match QNames, namespaces, and XSD v1.
+- Generated code matches `jakarta.xml.bind` (Boot 3/Spring-WS 4) or legacy `javax.xml.bind`.
+- `setSchema(...)` does not mean JAXB hardens all underlying parsers or bounds resources.
+- `@XmlElement(required=true)` does not replace runtime schema validation: Java objects can still hold nulls or out-of-facet values.
+- If schemas use imports/includes, **enforce resolution policy** on the path actually used by the JAXB provider.
+- Compile only approved schemas/versions, never relying on partner-sent `xsi:schemaLocation`.
 
-### 19.1. Có nên validate hai lần?
+### 19.1. Should You Validate Twice?
 
-Cấu hình `PayloadValidatingInterceptor` **và** `Jaxb2Marshaller` cùng validate request có thể bắt lỗi ở nhiều điểm nhưng cũng tăng chi phí parse/validate và tạo các lỗi bọc khác nhau. Chọn rõ mục tiêu:
+Enabling validation on both `PayloadValidatingInterceptor` **and** `Jaxb2Marshaller` catches errors at multiple points but adds parse/validate overhead and produces different wrapper exceptions. Pick goals deliberately:
 
-| Chỗ validate | Lợi ích | Giới hạn |
+| Where to Validate | Benefit | Limitation |
 |---|---|---|
-| Interceptor server | Chặn payload sai XSD sớm theo chain | Có thể không chạy khi không map endpoint |
-| OXM unmarshaller | Xác thực ở biên XML ↔ JAXB | Cần kiểm schema resource/import, cost và provider |
-| OXM marshaller | Bắt response/request do app tạo sai XSD | Không thay business validation |
-| Client inbound | Không tin hoàn toàn response của đối tác | Cần SOAP Fault/transport/security handling riêng |
-| JAXP độc lập | Test contract và security policy cụ thể | Không tự tạo SOAP Fault trên server |
-| WSDL/codegen CI | Phát hiện hợp đồng không sinh/bind được | Không chứng minh runtime đã validate |
+| Server interceptor | Rejects XSD-invalid payloads early in chain | May not run if endpoint mapping fails |
+| OXM unmarshaller | Validates right at XML ↔ JAXB boundary | Requires checking schema resources/imports, cost, and provider |
+| OXM marshaller | Catches XSD-invalid XML generated by app | Does not replace business validation |
+| Client inbound | Avoids blindly trusting partner responses | Needs separate SOAP Fault/transport/security handling |
+| Standalone JAXP | Tests specific contracts and security policies | Does not automatically emit server SOAP Faults |
+| WSDL/codegen CI | Catches uncompilable/unbindable contracts | Does not prove runtime validation runs |
 
-Một production service có thể chọn một vị trí validation chính và các test bổ sung ở CI. **Không bỏ validation chỉ vì các lớp Java đã biên dịch.**
+A production service may choose one primary validation point plus CI tests. **Never skip validation just because Java classes compiled.**
 
-## 20. WSDL publication và resolver cũng là một bề mặt tin cậy
+## 20. WSDL Publication and Resolvers Are Also a Trust Surface
 
-Server SOAP contract-first thường công bố WSDL qua `?wsdl` hoặc endpoint riêng. WSDL có thể nhúng XSD trong `wsdl:types` hoặc tham chiếu `wsdl:import`, `xs:import`. Các đường URL đó có hai chức năng khác nhau:
+Contract-first SOAP servers commonly publish WSDLs via `?wsdl` or a dedicated endpoint. WSDLs can embed XSDs inside `wsdl:types` or reference `wsdl:import`/`xs:import`. Those URLs serve two distinct functions:
 
-1. **Công bố contract cho client**: external clients tải tài liệu theo URL được server cung cấp.
-2. **Runtime schema validation**: server chọn một `Schema` đáng tin để kiểm SOAP payload.
+1. **Publishing the contract to clients:** external clients download documents from server-served URLs.
+2. **Runtime schema validation:** the server selects a trusted `Schema` to validate SOAP payloads.
 
-Hai hành vi **không bắt buộc dùng chung resolver**, và URL công bố cho client **không nên** biến thành URL mà server tự fetch mỗi request.
+These two flows **do not have to share a resolver**, and URLs published to clients **should never** become URLs the server fetches per request.
 
-Ví dụ WSDL snippet:
+WSDL snippet example:
 
 ```xml
 <wsdl:types
@@ -1116,41 +1116,41 @@ Ví dụ WSDL snippet:
 </wsdl:types>
 ```
 
-Đây là fragment minh họa WSDL, chưa đủ `wsdl:definitions`/`portType`/`binding`/`service`. Đối tác có thể tải `orders-v1.xsd` theo URL công bố. Nhưng **server runtime** vẫn nên compile XSD bản local từ ứng dụng. Không lấy một `schemaLocation` trong WSDL do request cung cấp rồi đưa tới XML schema loader.
+This is an illustrative WSDL fragment, omitting `wsdl:definitions`/`portType`/`binding`/`service`. Partners can fetch `orders-v1.xsd` from the published URL. Yet **the server runtime** should still compile its local XSD bundled in the application. Never extract a `schemaLocation` from a request and pass it to the XML schema loader.
 
-### 20.1. Tránh schema version bị phụ thuộc vào network
+### 20.1. Avoid Network-Dependent Schema Versions
 
-Nếu deployment A tải `https://schemas.example.org/orders-v1.xsd` lúc khởi động còn deployment B tải một bản đã đổi bất ngờ, cả hai có thể nhận khác nhau cùng SOAP QName. Đó là **schema drift** nguy hiểm.
+If deployment A downloads `https://schemas.example.org/orders-v1.xsd` at startup while deployment B downloads an unexpectedly edited copy, both can interpret the same SOAP QName differently. That is dangerous **schema drift**.
 
-Thay bằng:
+Instead use:
 
-- Contract artifact bất biến theo version và checksum.
-- Resource nội bộ đi kèm ứng dụng hoặc repository chỉ đọc, xác minh integrity khi deploy.
-- Document publication độc lập với runtime validation compilation.
-- Cache/XSD catalog được versioning; không invalidate bằng HTTP cache headers tùy ý từ bên ngoài.
-- Interoperability tests cho schema published và schema runtime phải nhất quán.
+- Immutable contract artifacts with version and checksum.
+- Local resources bundled with the application or read-only repositories verified at deploy time.
+- Document publication decoupled from runtime validation compilation.
+- Versioned XSD caches/catalogs never invalidated by arbitrary external HTTP cache headers.
+- Interoperability tests ensuring published and runtime schemas stay consistent.
 
-### 20.2. Chỉ tải WSDL từ nguồn đã phê duyệt ở build tools
+### 20.2. Fetch WSDLs Only from Approved Sources in Build Tools
 
-Tools sinh JAXB/client từ WSDL/XSD có thể tự resolve `wsdl:import` hoặc `xs:import` từ Internet. Ngay cả khi **runtime** đã an toàn, **build pipeline** vẫn cần catalog/integrity pin và giới hạn network access. Build agent có quyền truy cập secrets/artifacts; không để một WSDL từ nguồn không tin điều khiển download tùy ý.
+Tools generating JAXB/clients from WSDL/XSD can automatically resolve `wsdl:import` or `xs:import` over the internet. Even when **runtime** is hardened, the **build pipeline** still needs catalog/integrity pinning and network restrictions. Build agents hold credentials and artifacts; never let an untrusted WSDL drive arbitrary downloads.
 
-## 21. Schema trust liên hệ với WS-Security/XML Signature thế nào?
+## 21. How Does Schema Trust Relate to WS-Security and XML Signature?
 
-**Schema validation** trả lời: “XML này có phù hợp XSD contract không?” **WS-Security Signature** trả lời: “Những node/bytes nào được ký và chữ ký có hợp lệ theo key/trust policy không?” Hai câu hỏi khác nhau.
+**Schema validation** answers: "Does this XML conform to the XSD contract?" **WS-Security Signature** answers: "Which nodes/bytes were signed, and is the signature valid under key/trust policy?" Those are two different questions.
 
-Một SOAP message có thể:
+A SOAP message can be:
 
-- Hợp lệ theo XSD nhưng **chữ ký giả/missing**.
-- Có chữ ký hợp lệ trên một header nhưng SOAP Body chứa dữ liệu **không được ký**.
-- Ký một body hợp lệ nhưng caller **không có quyền** đặt hàng cho tenant được khai báo.
-- Có namespace/prefix bất thường khiến custom parser chọn nhầm element khác với element được WSS4J xác minh.
-- Có XML comments, ID attributes, duplicate references hoặc cấu trúc “wrapping” được xử lý khác nhau nếu các library không chia sẻ cùng mô hình XML.
+- XSD-valid yet carry a **forged or missing signature**.
+- Validly signed on one header while the SOAP Body carries **unsigned** data.
+- Signed over a valid Body while the caller **lacks authorization** to place orders for the claimed tenant.
+- Crafted with unusual namespaces/prefixes causing custom parsers to pick a different element than the one WSS4J verified.
+- Structured with XML comments, ID attributes, duplicate references, or "wrapping" nodes handled differently if libraries disagree on the XML model.
 
-### 21.1. Không kiểm chữ ký trên một node rồi xử lý node khác
+### 21.1. Never Verify a Signature on One Node and Process Another
 
-Khi dùng WS-Security, cần đảm bảo **phần tử business thực sự được endpoint xử lý** là phần tử đã được xác minh/toàn vẹn theo policy. Không tự XPath bằng cách chỉ tìm local name `SubmitOrderRequest` bỏ qua namespace và vùng được ký.
+When using WS-Security, ensure the **business element actually processed by the endpoint** is the exact element verified under policy. Never run custom XPath matching only local name `SubmitOrderRequest` while ignoring namespaces and signed regions.
 
-Sơ đồ nguy cơ:
+Risk diagram:
 
 ```text
 Signature verification:
@@ -1161,36 +1161,36 @@ Result:
     business code trusts data that signature did not cover
 ```
 
-Biện pháp:
+Defenses:
 
-- Sử dụng WSS4J/Spring-WS Security với cấu hình signed parts, XPath/QName/ID handling đúng policy.
-- Không tự viết XML Signature verification giản lược.
-- Chặn/kiểm cấu trúc SOAP Header/Body bất thường theo SOAP model/XSD.
-- Không biến mọi `xsi:type` hoặc element substitution thành loại business object tùy ý nếu binding/security policy không chấp nhận.
-- Cấu hình schema validation và signature verification như hai lớp bổ sung.
-- Test cả request giả mạo/hỏng chữ ký và namespace variations hợp lệ.
+- Use WSS4J/Spring-WS Security with policy-aligned signed parts, XPath/QName, and ID handling.
+- Never hand-roll simplified XML Signature verification.
+- Block/validate anomalous SOAP Header/Body structures per SOAP model and XSD.
+- Never allow arbitrary `xsi:type` or element substitution to instantiate unintended business objects outside binding/security policy.
+- Layer schema validation and signature verification as complementary checks.
+- Test both forged/corrupted signatures and valid namespace variations.
 
-**Không khẳng định** chạy validator trước hoặc sau WSS4J luôn an toàn trong mọi stack; hãy kiểm thứ tự thực tế, khả năng decrypt/verify và semantics của các node được xử lý.
+**Never claim** running the validator before or after WSS4J is universally safe across every stack; verify actual order, decryption/verification flow, and node semantics.
 
-## 22. SOAP Fault và lỗi phân giải schema phải được tách biệt
+## 22. Keep SOAP Faults and Schema Resolution Errors Separate
 
-Nếu hệ thống trả Fault khi schema validation thất bại, phải phân loại theo loại sự cố:
+When returning Faults on schema validation failures, classify by failure origin:
 
-| Loại lỗi | Tầng phát sinh | Có nên trả chi tiết nội bộ? |
+| Error Type | Origin Layer | Return Internal Details? |
 |---|---|---|
-| Request XML malformed/DTD bị từ chối | Parser/message factory | **Không**, chỉ thông báo yêu cầu không hợp lệ |
-| Client root QName sai | SOAP endpoint mapping/contract | **Không** lộ cấu hình routing nội bộ |
-| `amount` sai datatype/sequence | XSD validation | Trả field/code an toàn nếu contract cho phép |
-| XSD resource trong classpath bị thiếu | Startup/schema compilation | **Lỗi cấu hình server**, không phải lỗi client |
-| XSD import bị resolver chặn | Schema compiler/catalog | Nếu import thuộc XSD của server: **lỗi triển khai**, không đổ cho client |
-| WSDL remote do build tool tải hỏng | Build/integration setup | Báo lỗi build/config, không tạo SOAP business Fault |
-| WS-Security signature invalid | Security interceptor | Security Fault/rejection theo policy, không log token |
-| HTTP request vượt size limit | Proxy/transport | Có thể HTTP 413 mà chưa có SOAP Fault |
-| Database timeout sau validation | Business/server | SOAP Server/Receiver hoặc transport theo binding |
+| Malformed XML / rejected DTD | Parser / message factory | **No**, return only generic invalid-request message |
+| Wrong client root QName | SOAP endpoint mapping / contract | **No**, do not leak internal routing config |
+| `amount` invalid datatype/sequence | XSD validation | Return safe field/code if permitted by contract |
+| Missing classpath XSD resource | Startup / schema compilation | **Server config error**, not a client fault |
+| XSD import blocked by resolver | Schema compiler / catalog | If part of server's own XSD: **deployment error**, do not blame client |
+| Remote WSDL fetched by build tool fails | Build / integration setup | Fail build/config, do not emit SOAP business Fault |
+| Invalid WS-Security signature | Security interceptor | Security Fault/rejection per policy; never log tokens |
+| HTTP request exceeds size limit | Proxy / transport | Often HTTP 413 with no SOAP Fault |
+| Database timeout after validation | Business / server | SOAP Server/Receiver or transport per binding |
 
-### 22.1. Một SOAP Fault an toàn cho lỗi dữ liệu
+### 22.1. A Safe SOAP Fault for Data Errors
 
-Ví dụ SOAP 1.1 của một contract có lỗi `InvalidOrderFault` đã được định nghĩa **riêng** trong XSD/WSDL:
+SOAP 1.1 example for a contract defining a **dedicated** `InvalidOrderFault` in XSD/WSDL:
 
 ```xml
 <soap:Envelope
@@ -1211,49 +1211,49 @@ Ví dụ SOAP 1.1 của một contract có lỗi `InvalidOrderFault` đã đư�
 </soap:Envelope>
 ```
 
-`InvalidOrderFault` **không có trong hai XSD ví dụ mục 4**; đây là SOAP Fault shape tùy biến để nêu nguyên tắc. Muốn áp dụng thật, hãy khai báo global element `err:InvalidOrderFault` trong schema faults, nối `wsdl:fault` và triển khai resolver/interceptor tạo đúng detail.
+`InvalidOrderFault` **is not defined in Section 4's two example XSDs**; it illustrates a custom SOAP Fault shape. To use it in practice, declare a global `err:InvalidOrderFault` element in a fault schema, wire `wsdl:fault`, and implement a resolver/interceptor producing that detail.
 
-**Không trả raw `SAXParseException`** với filesystem path, schema catalog location, expected internal element names nhạy cảm hoặc đoạn XML chứa thông tin khách hàng. Cũng không dùng `ex.getMessage()` làm `faultstring` một cách vô điều kiện.
+**Never return raw `SAXParseException` messages** exposing filesystem paths, schema catalog locations, sensitive internal element names, or XML snippets with customer data. Never blindly copy `ex.getMessage()` into `faultstring`.
 
-### 22.2. SOAP Fault không bao phủ mọi đường thất bại
+### 22.2. SOAP Faults Do Not Cover Every Failure Path
 
-Một request bị gateway chặn vì 100 MiB, TLS handshake fail hoặc SOAP Envelope bị parse lỗi trước mapping có thể **không** tạo SOAP Fault từ endpoint. Vì vậy phải đo **transport errors**, **parser rejects**, **schema validation faults**, **security rejects**, **business faults** ở các tầng phù hợp.
+A 100 MiB request blocked at the gateway, a failed TLS handshake, or a SOAP Envelope rejected by the parser before mapping may **never** produce an endpoint SOAP Fault. Measure **transport errors**, **parser rejects**, **schema validation faults**, **security rejects**, and **business faults** at their proper layers.
 
-## 23. Kiểm thử an toàn: chứng minh không có external fetch
+## 23. Security Testing: Prove Zero External Fetches
 
-Test an toàn không thể chỉ assert “payload sai thì ném exception”. Cần kiểm rằng **không có network/file resolution ngoài ý muốn** ngay cả khi XML chứa hint hoặc DTD.
+Security tests cannot simply assert "invalid payload throws an exception". They must verify **zero unintended network or file resolution** even when XML supplies hints or DTDs.
 
-### 23.1. Bộ kiểm thử XSD/JAXP cốt lõi
+### 23.1. Core XSD/JAXP Test Suite
 
-| ID | Đầu vào/điều kiện | Kỳ vọng |
+| ID | Input / Condition | Expectation |
 |---|---|---|
-| P01 | Root XSD và common import từ classpath | Compile thành `Schema` thành công |
-| P02 | XML request đúng QName/sequence/amount | XSD validation pass |
-| P03 | Prefix đổi, URI giữ nguyên | Validation vẫn pass |
-| P04 | Hai threads tạo `Validator` riêng từ cùng `Schema` | Không lẫn state, kết quả đúng |
-| P05 | `xsi:schemaLocation` tới URL không tin nhưng schema fixed | Không fetch; XML vẫn validate theo schema tin cậy nếu các giá trị hợp lệ |
-| N01 | Import `schemaLocation="http://..."` ngoài catalog | Compile bị từ chối |
-| N02 | Import có `../` | Resolver từ chối, không path traversal |
-| N03 | Namespace import đúng nhưng systemId không allowlist | Resolver từ chối |
-| N04 | SystemId đúng nhưng namespace khác | Resolver từ chối |
-| N05 | Resource được allowlist nhưng không đóng gói | Fail-fast tại startup |
-| N06 | XSD resource vượt size budget | Compile bị từ chối |
-| N07 | XML có DOCTYPE/internal entity | Parser từ chối |
-| N08 | XML có external entity | Parser từ chối, không mở file/network |
-| N09 | XML quá lớn | Bị chặn ở body/stream size limit |
-| N10 | XML quá sâu/nhiều nodes | Bị chặn trong parser budget |
-| N11 | XML `amount=ABC` | Datatype validation fail |
-| N12 | XML `amount=-1` | MoneyType `minInclusive=0` fail |
-| N13 | XML dùng child sai namespace | XSD validation fail |
-| N14 | XML thiếu `orderId` hoặc đảo sequence | XSD validation fail |
-| N15 | JAXB trả object dù schema validation không bật | Test nhắc rằng unmarshal success không bằng XSD-valid |
-| N16 | Parser provider không hỗ trợ security feature bắt buộc | Startup fail closed, không silent fallback |
+| P01 | Root XSD and common import from classpath | Compiles to `Schema` cleanly |
+| P02 | XML request with right QName/sequence/amount | XSD validation passes |
+| P03 | Prefix changed, namespace URI unchanged | Validation still passes |
+| P04 | Two threads create separate `Validator`s from same `Schema` | Zero state bleed, accurate results |
+| P05 | `xsi:schemaLocation` points to untrusted URL while schema is fixed | No fetch; validates against trusted schema when values are valid |
+| N01 | Import `schemaLocation="http://..."` outside catalog | Compilation rejected |
+| N02 | Import containing `../` | Resolver rejects, zero path traversal |
+| N03 | Valid import namespace yet non-allowlisted `systemId` | Resolver rejects |
+| N04 | Valid `systemId` yet wrong namespace | Resolver rejects |
+| N05 | Allowlisted resource missing from bundle | Fails fast at startup |
+| N06 | XSD resource exceeds size budget | Compilation rejected |
+| N07 | XML contains DOCTYPE/internal entity | Parser rejects |
+| N08 | XML contains external entity | Parser rejects, zero file/network access |
+| N09 | Oversized XML | Blocked at body/stream size limit |
+| N10 | Deeply nested / high-node-count XML | Blocked within parser budget |
+| N11 | XML `amount=ABC` | Datatype validation fails |
+| N12 | XML `amount=-1` | `MoneyType` `minInclusive=0` fails |
+| N13 | XML uses child with wrong namespace | XSD validation fails |
+| N14 | XML missing `orderId` or out-of-order sequence | XSD validation fails |
+| N15 | JAXB returns object when schema validation is off | Test reminds that unmarshal success ≠ XSD-valid |
+| N16 | Parser provider lacks required security feature | Startup fails closed, zero silent fallback |
 
-Trong các test trên, **N01–N06** liên quan **schema compilation/deployment**, còn **N07–N15** liên quan **XML request runtime**. Không trộn hai loại rồi trả SOAP Client Fault cho mọi trường hợp.
+Among these, **N01–N06** test **schema compilation/deployment**, while **N07–N15** test **XML request runtime**. Never conflate them or return SOAP Client Faults for server config errors.
 
-### 23.2. Kiểm thử resolver với input độc hại mà không tạo request mạng thật
+### 23.2. Testing Resolvers with Malicious Input Without Real Network Traffic
 
-Một unit test có thể gọi trực tiếp `LSResourceResolver.resolveResource(...)` với:
+A unit test can invoke `LSResourceResolver.resolveResource(...)` directly with:
 
 ```text
 namespaceURI = urn:example:common:v1
@@ -1273,13 +1273,13 @@ systemId     = common-types-v1.xsd
 expected     = reject
 ```
 
-Nếu code hiện thực resolver ẩn lambda bên trong `compile()`, nên tách một helper có thể unit test hoặc kiểm qua XSD test fixture. Không cần cho test **thực sự gọi external URL** để chứng minh allowlist sẽ từ chối nó.
+If the resolver implementation hides inside a lambda in `compile()`, extract a unit-testable helper or test via XSD fixtures. A test does not need to **actually call an external URL** to prove the allowlist rejects it.
 
-### 23.3. Kiểm thử fail-closed
+### 23.3. Testing Fail-Closed Behavior
 
-Không chỉ test trường hợp “an toàn thì pass”; cố tình cấu hình parser provider không nhận một security property bắt buộc trong môi trường test cô lập và assert ứng dụng **không phục vụ XML untrusted** với cấu hình đó.
+Do not test only the "safe setup passes" case; deliberately test with a parser provider missing a mandatory security property in an isolated test environment and assert the application **refuses to serve untrusted XML** under that setup.
 
-**Không viết**:
+**Never write**:
 
 ```java
 try {
@@ -1287,17 +1287,17 @@ try {
         XMLConstants.ACCESS_EXTERNAL_SCHEMA, ""
     );
 } catch (Exception ignored) {
-    // Tiếp tục như không có chuyện gì.
+    // Continue as if nothing happened.
 }
 ```
 
-Đây là **phản mẫu**. Nó biến lỗi cấu hình bảo mật thành hành vi có thể bị bỏ qua và khiến production khác test dù code giống nhau.
+That is an **anti-pattern**. It turns a security configuration failure into silently ignored behavior and causes production to diverge from tests under identical code.
 
-## 24. Kiểm thử Spring-WS endpoint và SOAP client
+## 24. Testing Spring-WS Endpoints and SOAP Clients
 
-### 24.1. Test server với `MockWebServiceClient`
+### 24.1. Server Testing with `MockWebServiceClient`
 
-`MockWebServiceClient` gửi payload vào Spring-WS application context. Nó giúp xác minh `PayloadValidatingInterceptor` đã được đăng ký và endpoint không bị gọi khi payload sai schema.
+`MockWebServiceClient` dispatches payloads into the Spring-WS application context. It verifies `PayloadValidatingInterceptor` is registered and endpoints are not called on schema-invalid payloads.
 
 ```java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -1321,187 +1321,187 @@ client.sendRequest(withPayload(validPayload))
       .andExpect(noFault());
 ```
 
-Đây là **test fragment**, cần Spring test context, endpoint, JAXB adapter, XSD bean và business service tương ứng. `noFault()` không thay kiểm response QName/XSD, vì test có thể pass nhưng server tạo response sai contract nếu chưa assert content.
+This is a **test fragment**, requiring a Spring test context, endpoint, JAXB adapter, XSD bean, and business service. `noFault()` does not replace checking response QName/XSD—a test can pass even if the server emits a contract-invalid response unless content is asserted.
 
-Đối với ca âm, dùng payload có root đúng nhưng `amount=ABC`, sau đó assert Fault theo hành vi validator đã cấu hình **và** assert business service không nhận request ấy. Nếu root namespace sai đến mức không có endpoint, interceptor validation gắn theo endpoint có thể không chạy; đây là test của **endpoint mapping**, không nhất thiết cùng loại Fault.
+For negative cases, send a payload with the valid root yet `amount=ABC`, assert the configured validator Fault **and** assert the business service never received the request. If the root namespace is wrong enough that no endpoint matches, endpoint-scoped validation interceptors may not run; that tests **endpoint mapping**, not necessarily the same Fault.
 
-### 24.2. Test client với `MockWebServiceServer`
+### 24.2. Client Testing with `MockWebServiceServer`
 
-`MockWebServiceServer` kiểm client `WebServiceTemplate`: response XML đúng thì JAXB unmarshal được, response sai QName/sequence thì client policy phải từ chối. Tuy nhiên mock message được buffer in-memory thường không xác nhận:
+`MockWebServiceServer` tests `WebServiceTemplate` clients: valid response XML unmarshals via JAXB, while wrong QName/sequence responses are rejected by client policy. However, in-memory buffered mock messages do not verify:
 
 - TLS/HTTP transport hardening.
-- Không có external network/file access ở parser thực tế.
-- MIME/MTOM resource limits trên wire.
-- Behavior khi socket/response stream bị cắt.
-- Gateway timeout, HTTP 401/403/413 và proxy error HTML.
+- Zero external network/file access in the real parser.
+- MIME/MTOM resource limits on the wire.
+- Behavior when sockets/response streams truncate mid-flight.
+- Gateway timeouts, HTTP 401/403/413, and proxy HTML error pages.
 
-Vì vậy, **mock tests bổ sung nhưng không thay HTTP/TLS integration tests** với message factory và XML parser thực được dùng trong production.
+Therefore, **mock tests complement but do not replace HTTP/TLS integration tests** running the real production message factory and XML parser.
 
-## 25. Integration test cho giới hạn tài nguyên
+## 25. Integration Testing Resource Limits
 
-Tạo một SOAP test server có thể trả request/response với kích thước và cấu trúc khác nhau **trong môi trường cô lập**, dùng dữ liệu synthetic, không dùng credential hay file production.
+Create a SOAP test server returning requests/responses of varying sizes and structures **in an isolated environment**, using synthetic data and zero production credentials or files.
 
-| ID | Tình huống | Assertion |
+| ID | Scenario | Assertion |
 |---|---|---|
-| I01 | XML nhỏ đúng contract | Response đúng, không network fetch schema |
-| I02 | Gửi XML có DTD nhỏ | Reject theo parser policy |
-| I03 | XML gần ngưỡng max request bytes | Accept/reject theo đúng ngưỡng đã công bố |
-| I04 | XML vượt max request bytes | Reject trước khi giữ quá nhiều heap/CPU |
-| I05 | XML lồng sâu quá mức | Reject trong parser, không stack overflow |
-| I06 | Nhiều phần tử lặp | Quota/`maxOccurs` áp dụng đúng |
-| I07 | Nhiều request nặng chạy đồng thời | Backpressure/rate limit, không cạn thread vô hạn |
-| I08 | Request `xsi:schemaLocation` chỉ tới URL ngoài | Không gọi URL, dùng schema v1 đóng gói |
-| I09 | WSDL import được công bố theo catalog | Client codegen từ artifact đã pin xử lý được |
-| I10 | XSD local import bị thiếu khi startup | Service fail startup/fail deployment đúng |
-| I11 | SOAP 1.1 HTTP 500 chứa Fault | Client phân loại SOAP Fault đúng |
-| I12 | HTTP 413 từ gateway với body HTML | Không cố unmarshal thành SOAP response |
-| I13 | WS-Security Signature invalid | Reject, không thực thi business |
-| I14 | MTOM attachment vượt budget | Reject có cleanup temp/stream |
-| I15 | Parse/validate exception | Connection lease và tài nguyên parser được release |
-| I16 | Response server sinh sai XSD | Contract test phát hiện lỗi phía server |
-| I17 | Schema version v2 được thêm có chủ đích | V1 còn hoạt động hoặc báo version mismatch theo policy |
-| I18 | Load test với 99th percentile latency | Validation budget phù hợp SLO, không nghẽn schema compilation |
+| I01 | Small contract-valid XML | Correct response, zero network schema fetches |
+| I02 | Small XML with DTD | Rejected per parser policy |
+| I03 | XML near max request bytes | Accepted/rejected cleanly at published threshold |
+| I04 | XML exceeding max request bytes | Rejected before consuming excess heap/CPU |
+| I05 | Overly deep nested XML | Rejected in parser without stack overflow |
+| I06 | Many repeating elements | Quotas/`maxOccurs` enforced properly |
+| I07 | Heavy concurrent requests | Backpressure/rate limits hold, threads not exhausted |
+| I08 | Request `xsi:schemaLocation` pointing to external URL | URL not called; validates with bundled v1 schema |
+| I09 | Published WSDL imports from catalog | Client codegen from pinned artifacts works |
+| I10 | Local XSD import missing at startup | Service fails startup/deployment cleanly |
+| I11 | SOAP 1.1 HTTP 500 carrying Fault | Client classifies SOAP Fault accurately |
+| I12 | HTTP 413 from gateway with HTML body | Does not attempt to unmarshal as SOAP response |
+| I13 | Invalid WS-Security Signature | Rejected, business logic never executes |
+| I14 | MTOM attachment exceeds budget | Rejected with temp/stream cleanup |
+| I15 | Parse/validate exception | Connection leases and parser resources released |
+| I16 | Server generates XSD-invalid response | Contract test catches server bug |
+| I17 | Schema v2 intentionally added | v1 keeps working or reports version mismatch per policy |
+| I18 | Load test measuring 99th percentile latency | Validation fits SLO without schema-compile bottlenecks |
 
-**Không chạy các stress cases vô hạn** trong CI; dùng payload nhỏ nhưng vượt ngưỡng test và giới hạn CPU/memory/time của job. Mục tiêu là chứng minh policy, không thử phá hủy môi trường chia sẻ.
+**Never run unbounded stress cases** in CI; use compact payloads just past test thresholds and bound job CPU/memory/time. The goal is proving policy enforcement, not crashing shared environments.
 
-## 26. Chẩn đoán lỗi namespace, schema import và parser
+## 26. Diagnosing Namespace, Schema Import, and Parser Errors
 
-| Triệu chứng | Khả năng | Cách xác minh |
+| Symptom | Likely Cause | How to Verify |
 |---|---|---|
-| `src-resolve` / không tìm type import | XSD import chưa resolve, sai namespace hoặc catalog key | Kiểm targetNamespace/import và allowlist |
-| `schema_reference.4` hoặc lỗi tải XSD | Resource không được phép/thiếu, external access bị chặn | Kiểm classpath/catalog, không mở `http` tùy tiện |
-| Request đúng root nhưng thiếu child | XSD `xs:sequence/minOccurs` vi phạm | Kiểm XML payload QName và content model |
-| SOAP response khác schema sau deploy | Runtime schema version khác WSDL published | Kiểm hash/version contract artifacts |
-| “DOCTYPE is disallowed” | Parser hardening đang từ chối DTD | Đúng policy nếu SOAP không cần DTD |
-| “External entity access denied” | XXE/DTD/resource policy từ chối | Kiểm request security, không nới cờ |
-| Client gửi `xsi:schemaLocation` tới Internet | Client hint không đáng tin | Bỏ qua; kiểm không có network fetch |
-| CPU cao lúc startup | XSD import graph/phức tạp hoặc compile lặp | Compile một lần, review schema complexity |
-| CPU cao khi request lớn | XML nodes, pattern hoặc JAXB allocations | Metrics parse/validate, giới hạn size/depth |
-| XML malformed fail trước interceptor | Message factory/parser chặn trước endpoint | Quan sát parser/transport layer an toàn |
-| MTOM large file gây OOM | Binary trong `byte[]`/DOM/log, thiếu part size limit | Streaming/storage và MIME limits |
-| SOAP Fault lộ đường dẫn XSD | Raw parser exception được đưa ra client | Mã Fault ổn định, sanitize error |
-| Lỗi chỉ khi nhiều threads | Chia sẻ `Validator`/parser mutable | `Schema` shared, `Validator` per request |
-| Lỗi sau đổi JVM/JAXB provider | Feature/property support/behavior khác | Fail-closed config tests trên runtime thật |
+| `src-resolve` / imported type not found | Unresolved XSD import, wrong namespace, or wrong catalog key | Check `targetNamespace`/import and allowlist |
+| `schema_reference.4` or XSD load error | Disallowed/missing resource, external access blocked | Check classpath/catalog; never enable `http` blindly |
+| Valid root yet missing child error | XSD `xs:sequence/minOccurs` violated | Check XML payload QNames and content model |
+| SOAP response diverges from schema after deploy | Runtime schema version differs from published WSDL | Compare contract artifact hashes/versions |
+| "DOCTYPE is disallowed" | Parser hardening rejecting DTD | Expected policy if SOAP needs no DTD |
+| "External entity access denied" | XXE/DTD/resource policy rejected | Inspect request security; do not weaken flags |
+| Client sends `xsi:schemaLocation` to internet | Untrusted client hint | Ignore; verify zero network fetches |
+| High CPU at startup | Complex XSD import graph or repeated compilation | Compile once; audit schema complexity |
+| High CPU on large requests | XML nodes, patterns, or JAXB allocations | Measure parse/validate metrics; enforce size/depth caps |
+| Malformed XML fails before interceptor | Message factory/parser rejects ahead of endpoint | Observe safely at parser/transport layer |
+| Large MTOM causes OOM | Binary buffered in `byte[]`/DOM/logs, missing part limits | Enforce streaming/storage and MIME limits |
+| SOAP Fault exposes XSD paths | Raw parser exception returned to client | Use stable Fault codes and sanitize errors |
+| Fails only under multi-threading | Shared mutable `Validator`/parser | Share `Schema`, create `Validator` per request |
+| Fails after JVM/JAXB provider change | Different feature/property support or behavior | Run fail-closed config tests on real runtime |
 
-### Quy trình debug theo tầng
+### Layered Debugging Workflow
 
-1. Xác minh HTTP request đã qua TLS/authentication và body-size gate chưa.
-2. Kiểm SOAP Envelope version; nếu malformed/DOCTYPE bị từ chối, không vội sửa endpoint.
-3. So expanded QName của Body root với `@PayloadRoot`/WSDL element.
-4. Xác định schema **runtime đã compile** là version nào, hash/artifact nào.
-5. Kiểm `xs:import`/`xs:include` và catalog mapping theo namespace/systemId.
-6. Không dùng URL trong `xsi:schemaLocation` để “sửa” validation.
-7. Kiểm parser hardening trên đường đi thực: SAAJ/DOM/SAX/StAX/JAXB/validator.
-8. Kiểm input budgets bytes/depth/nodes/attachments/concurrency.
-9. Kiểm WS-Security signed parts và authentication/authorization, không suy từ XSD-valid.
-10. Phân loại Fault/error và kiểm response/log không chứa path hoặc raw payload.
-11. Tái hiện bằng test tối thiểu một lỗi mỗi lần.
-12. Thêm regression test trước khi thay đổi schema catalog hoặc timeout limits.
+1. Verify whether the HTTP request passed TLS/authentication and body-size gates.
+2. Check SOAP Envelope version; if malformed/DOCTYPE was rejected, do not jump to editing endpoints.
+3. Compare expanded QName of the Body root against `@PayloadRoot`/WSDL elements.
+4. Confirm which **runtime compiled schema** version/hash/artifact is active.
+5. Inspect `xs:import`/`xs:include` and catalog mappings by namespace/`systemId`.
+6. Never use `xsi:schemaLocation` URLs to "fix" validation.
+7. Verify parser hardening along the real execution path: SAAJ/DOM/SAX/StAX/JAXB/validator.
+8. Verify input budgets: bytes/depth/nodes/attachments/concurrency.
+9. Verify WS-Security signed parts and authentication/authorization rather than inferring them from XSD validity.
+10. Classify Faults/errors and verify responses/logs contain no paths or raw payloads.
+11. Reproduce with a minimal test isolating one fault at a time.
+12. Add regression tests before changing schema catalogs or timeout limits.
 
-## 27. Bài thực hành: xây dựng pipeline xác thực XML đáng tin
+## 27. Practice Exercise: Building a Trusted XML Validation Pipeline
 
-**Bối cảnh:** công ty cung cấp SOAP operation `SubmitOrder`. Payload phải tuân hai XSD ở mục 4. Có hai đối tác, một dùng generated JAXB client, một tự tạo SOAP XML. Hệ thống chạy sau một gateway, yêu cầu mTLS và WS-Security Signature cho nghiệp vụ quan trọng. Nhóm phát hiện `orders-v1.xsd` có `xs:import`, client có thể gửi `xsi:schemaLocation` khác nhau và thỉnh thoảng application server tăng CPU bất thường khi nhận XML lớn.
+**Scenario:** A company exposes a SOAP operation `SubmitOrder`. Payloads must conform to the two XSDs in Section 4. Two partners integrate—one using a generated JAXB client, another hand-crafting SOAP XML. The system sits behind a gateway requiring mTLS and WS-Security Signatures for critical operations. The team discovers `orders-v1.xsd` uses `xs:import`, clients send varying `xsi:schemaLocation` values, and large XML occasionally spikes application server CPU.
 
-### 27.1. Nhiệm vụ
+### 27.1. Tasks
 
-1. Đóng gói `orders-v1.xsd` và `common-types-v1.xsd` vào classpath theo version.
-2. Định nghĩa namespace + exact systemId allowlist cho import.
-3. Compile `Schema` ở startup với `FEATURE_SECURE_PROCESSING` và empty `ACCESS_EXTERNAL_DTD/SCHEMA`.
-4. Cài `LSResourceResolver` chỉ đọc classpath resource đúng allowlist.
-5. Làm test cho request có `xsi:schemaLocation` trỏ URL ngoài và assert **không có fetch**.
-6. Cấu hình parser đọc SOAP Body không hỗ trợ DTD/external entity access.
-7. Giới hạn HTTP body, MIME parts, XML depth/nodes và thời gian xử lý.
-8. Dùng `PayloadValidatingInterceptor` hoặc OXM validation phù hợp; xác nhận chính import/catalog path thực tế.
-9. Dùng cùng logical XSD v1 cho validation request/response theo contract.
-10. Thêm test JAXB với `JAXBElement`, namespace prefix khác, wrong QName và bad datatype.
-11. Cấu hình TLS/mTLS và WS-Security signed parts/authorization, tách khỏi schema validation.
-12. Thiết kế business Fault `INVALID_ORDER_XML` an toàn, không lộ schema path.
-13. Test malformed XML/DOCTYPE được chặn trước endpoint và không gọi business service.
-14. Test thiếu import resource gây **startup failure**, không chuyển thành “lỗi client”.
-15. Đo P95/P99 validation latency và pool/thread utilization dưới tải có giới hạn.
-16. Đưa vào CI các negative tests N01–N16 và HTTP integration I01–I18, ưu tiên những đường thực sự được deploy.
+1. Bundle `orders-v1.xsd` and `common-types-v1.xsd` on the classpath with versioning.
+2. Define a namespace + exact `systemId` allowlist for imports.
+3. Compile `Schema` at startup with `FEATURE_SECURE_PROCESSING` and empty `ACCESS_EXTERNAL_DTD/SCHEMA`.
+4. Install an `LSResourceResolver` reading only classpath resources matching the allowlist.
+5. Test a request containing `xsi:schemaLocation` pointing to an external URL and assert **zero fetches**.
+6. Configure the parser reading SOAP Bodies to disallow DTDs/external entity access.
+7. Cap HTTP body size, MIME parts, XML depth/nodes, and processing time.
+8. Configure `PayloadValidatingInterceptor` or OXM validation, verifying the actual import/catalog path.
+9. Enforce the same logical v1 XSD for request/response validation per contract.
+10. Add JAXB tests covering `JAXBElement`, altered namespace prefixes, wrong QNames, and bad datatypes.
+11. Configure TLS/mTLS and WS-Security signed parts/authorization independently of schema validation.
+12. Design a safe `INVALID_ORDER_XML` business Fault without leaking schema paths.
+13. Test malformed XML/DOCTYPE is blocked before the endpoint with zero business service calls.
+14. Test missing import resources cause **startup failure** rather than turning into "client errors".
+15. Measure P95/P99 validation latency and pool/thread utilization under bounded load.
+16. Wire negative tests N01–N16 and HTTP integration I01–I18 into CI, prioritizing deployed paths.
 
-### 27.2. Câu hỏi tự kiểm tra
+### 27.2. Self-Check Questions
 
-1. `xsi:schemaLocation` do client gửi có phải nguồn tin cậy để server tải XSD không?
-2. `xs:import` và `xs:include` giống nhau về target namespace không?
-3. Vì sao một URL trông như namespace không có nghĩa parser phải fetch nó?
-4. Nếu `SchemaFactory` đã khóa `ACCESS_EXTERNAL_SCHEMA=""`, custom resolver được phép tự gọi `new URL(systemId).openStream()` không?
-5. `FEATURE_SECURE_PROCESSING` có thay thế giới hạn HTTP body và MIME parts không?
-6. Vì sao `Schema` có thể cache nhưng `Validator` nên tạo mới mỗi request?
-7. `@XmlElement(required=true)` có bảo đảm JAXB không bao giờ tạo Java object thiếu field không?
-8. Nếu request XML có DOCTYPE nhưng không tham chiếu file/network, production SOAP parser có nên chấp nhận không?
-9. Nếu `orders-v1.xsd` thiếu `common-types-v1.xsd` do lỗi deploy, nên trả SOAP Client Fault cho tất cả request hay fail startup?
-10. Một SOAP message XSD-valid có tự đạt WS-Security Signature và authorization không?
-11. Nếu XSD cho phép `maxOccurs=unbounded`, server có được mặc định xử lý vô hạn elements không?
-12. Nếu raw HTTP body là MTOM multipart, có thể đưa toàn bộ bytes vào DOM XML parser không?
-13. Nếu SOAP Body đã được validate nhưng SOAP Header chứa credential giả, request đã an toàn chưa?
-14. Tại sao test `MockWebServiceClient` chưa đủ chứng minh HTTP body-size limit?
-15. Nếu một parser provider không hỗ trợ tính năng chặn external DTD cần thiết, có nên catch-and-ignore lỗi cấu hình?
+1. Is a client-sent `xsi:schemaLocation` a trusted source for the server to download XSDs?
+2. Do `xs:import` and `xs:include` behave identically regarding target namespaces?
+3. Why doesn't a URL-shaped namespace force the parser to fetch it?
+4. If `SchemaFactory` sets `ACCESS_EXTERNAL_SCHEMA=""`, can a custom resolver still call `new URL(systemId).openStream()`?
+5. Does `FEATURE_SECURE_PROCESSING` replace HTTP body and MIME part limits?
+6. Why can `Schema` be cached while `Validator` should be instantiated per request?
+7. Does `@XmlElement(required=true)` guarantee JAXB never produces a Java object with missing fields?
+8. If request XML has a DOCTYPE referencing neither files nor network, should a production SOAP parser accept it?
+9. If `orders-v1.xsd` lacks `common-types-v1.xsd` due to a deployment bug, should all requests receive a SOAP Client Fault or should startup fail?
+10. Does an XSD-valid SOAP message automatically satisfy WS-Security Signature and authorization checks?
+11. If an XSD permits `maxOccurs=unbounded`, should the server process infinite elements by default?
+12. If a raw HTTP body is MTOM multipart, can you feed all raw bytes straight into a DOM XML parser?
+13. If the SOAP Body passes validation yet the SOAP Header contains a spoofed credential, is the request safe?
+14. Why are `MockWebServiceClient` tests insufficient to prove HTTP body-size limits?
+15. If a parser provider does not support a required external-DTD blocking feature, should configuration errors be caught and ignored?
 
-### 27.3. Đáp án và giải thích
+### 27.3. Answers and Explanations
 
-| Câu | Trả lời |
+| Question | Answer |
 |---|---|
-| 1 | **Không.** Chỉ dùng schema tin cậy do server quản lý. |
-| 2 | **Không.** Include chủ yếu cùng namespace/chameleon; import dùng cho namespace khác. |
-| 3 | Namespace URI định danh QName, không phải chỉ thị tải tài nguyên. |
-| 4 | **Không.** Resolver tự gọi network sẽ tạo đường SSRF ngoài chính sách. |
-| 5 | **Không.** Secure-processing không thay input/resource budgets. |
-| 6 | `Schema` là compiled representation có thể dùng lại; `Validator` có mutable state/per-call. |
-| 7 | **Không.** Binding annotation không thay schema validation runtime. |
-| 8 | Nếu policy SOAP không dùng DTD, nên **từ chối DOCTYPE** nhất quán. |
-| 9 | **Fail-fast** như lỗi cấu hình/release contract, không đổ cho client. |
-| 10 | Không; XSD, identity, signature và authorization khác nhau. |
-| 11 | Không; operational limits độc lập với XSD occurrence. |
-| 12 | Không; phải decode MIME/MTOM/XOP rồi xử lý logical SOAP XML. |
-| 13 | Chưa; cần xử lý security/authorization ở tầng phù hợp. |
-| 14 | Mock không đo HTTP/proxy/MIME behavior trên wire thật. |
-| 15 | Không; **fail closed** và dùng provider phù hợp. |
+| 1 | **No.** Use only server-managed trusted schemas. |
+| 2 | **No.** Include targets same/chameleon namespaces; import targets different namespaces. |
+| 3 | Namespace URIs identify QNames, not resource fetch instructions. |
+| 4 | **No.** A resolver opening network connections introduces an SSRF path outside EAP policy. |
+| 5 | **No.** Secure processing does not replace input/resource budgets. |
+| 6 | `Schema` is a reusable compiled representation; `Validator` holds mutable per-call state. |
+| 7 | **No.** Binding annotations do not replace runtime schema validation. |
+| 8 | When SOAP policy needs no DTDs, consistently **reject DOCTYPE**. |
+| 9 | **Fail fast** as a config/release contract error; never blame clients. |
+| 10 | No; XSD, identity, signature, and authorization are distinct concerns. |
+| 11 | No; operational limits are independent of XSD occurrence bounds. |
+| 12 | No; decode MIME/MTOM/XOP first and then process the logical SOAP XML. |
+| 13 | No; security and authorization must be enforced at their proper layers. |
+| 14 | Mocks do not exercise wire-level HTTP/proxy/MIME behavior. |
+| 15 | No; **fail closed** and switch to a compliant provider. |
 
-### 27.4. Thử thách nâng cao
+### 27.4. Advanced Challenge
 
-Giả sử dự án phát hành `orders-v2.xsd` có thêm namespace `urn:example:shipping:v1`. Hãy thiết kế **catalog v2**:
+Suppose the project releases `orders-v2.xsd` adding namespace `urn:example:shipping:v1`. Design **catalog v2**:
 
-- Pin chính xác root, imported schema và hash của mỗi tài nguyên.
-- Thêm allowlist entry cho shipping namespace và exact resource ID.
-- Bảo đảm request v1 vẫn dùng catalog v1 thay vì vô tình dùng type v2.
-- Test import cycles/unknown resources bị từ chối có kiểm soát.
-- Test client cũ và server mới, gồm SOAP Fault detail và WSDL published imports.
-- Thử cập nhật một `schemaLocation` sang external URL trong test fixture và xác nhận không có egress.
-- Đo thời gian compile schema v2 và validation latency so với v1.
-- Bảo đảm rollback deploy khôi phục đúng contract artifact.
+- Pin exact root, imported schemas, and hashes for every resource.
+- Add an allowlist entry for the shipping namespace and exact resource ID.
+- Ensure v1 requests still validate under catalog v1 without accidentally accepting v2 types.
+- Test import cycles and unknown resources fail cleanly.
+- Test old clients against the new server, including SOAP Fault details and WSDL published imports.
+- Update one `schemaLocation` to an external URL in a test fixture and verify zero egress occurs.
+- Benchmark v2 schema compilation time and validation latency against v1.
+- Verify deployment rollback cleanly restores the prior contract artifact.
 
-## 28. Checklist triển khai production
+## 28. Production Deployment Checklist
 
-- [ ] XSD/WSDL được pin version, review và đóng gói từ nguồn tin cậy.
-- [ ] Các `xs:include`/`xs:import`/`wsdl:import` đều có resolver/catalog policy.
-- [ ] Runtime không dùng `xsi:schemaLocation` của request làm nguồn XSD.
-- [ ] `SchemaFactory` bật secure processing và empty external DTD/schema access.
-- [ ] Custom `LSResourceResolver` không tự truy cập URL/path từ caller; chỉ allowlist exact IDs.
-- [ ] Unknown schema import bị từ chối, không fallback im lặng sang network.
-- [ ] Parser SAAJ/DOM/SAX/StAX và JAXB/OXM được kiểm khả năng chặn DTD/entity external.
-- [ ] Nếu feature/property bảo mật bắt buộc không hỗ trợ, startup fail closed.
-- [ ] `Schema` compile một lần theo version, `Validator` dùng riêng từng request.
-- [ ] Root QName/child namespace, sequence, datatype facets và occurrence có contract tests.
-- [ ] HTTP request size, XML depth/nodes/text length, MIME part size/count có giới hạn.
-- [ ] Timeouts, concurrency limits, rate limiting và backpressure đã được kiểm thử.
-- [ ] Không compile XSD hoặc tải WSDL remote theo mỗi request.
-- [ ] WSDL public và schema runtime cùng một version/hợp đồng có kiểm hash/integrity.
-- [ ] WS-Security signed parts, Timestamp, replay, TLS/mTLS và authorization được cấu hình riêng.
-- [ ] Client-side response cũng có validation/security policy, không tin payload vì HTTP 200.
-- [ ] SOAP Fault/log không đưa raw XML, token, stack trace, filesystem path.
-- [ ] MTOM/MIME attachments có giới hạn và streaming/storage cleanup.
-- [ ] Có negative tests cho `DOCTYPE`, external schema URL, unknown import, oversize, invalid QName.
-- [ ] Có HTTP/TLS integration test với message factory/validator thực.
-- [ ] Build/codegen pipeline sử dụng schema artifact/cached catalog tin cậy.
-- [ ] Có metrics parser rejects, schema failures, CPU/heap, latency P95/P99 và HTTP 413.
-- [ ] Có phương án upgrade/rollback XSD version và test client cũ/server mới.
+- [ ] XSD/WSDL files are version-pinned, reviewed, and packaged from trusted sources.
+- [ ] All `xs:include`/`xs:import`/`wsdl:import` entries are governed by a resolver/catalog policy.
+- [ ] Runtime never uses request `xsi:schemaLocation` as an XSD source.
+- [ ] `SchemaFactory` enables secure processing and sets empty external DTD/schema access.
+- [ ] Custom `LSResourceResolver` never opens caller-supplied URLs/paths; allowlists exact IDs only.
+- [ ] Unknown schema imports are rejected without silent network fallback.
+- [ ] SAAJ/DOM/SAX/StAX parsers and JAXB/OXM are verified to block DTDs/external entities.
+- [ ] Startup fails closed whenever mandatory security features/properties are unsupported.
+- [ ] `Schema` is compiled once per version; fresh `Validator` instances are created per request.
+- [ ] Root QName/child namespaces, sequence, datatype facets, and occurrences have contract tests.
+- [ ] HTTP request size, XML depth/nodes/text lengths, and MIME part sizes/counts are bounded.
+- [ ] Timeouts, concurrency limits, rate limiting, and backpressure are tested.
+- [ ] Never compile XSDs or fetch remote WSDLs per request.
+- [ ] Public WSDL and runtime schemas match the same version/contract with hash/integrity verification.
+- [ ] WS-Security signed parts, Timestamps, replay, TLS/mTLS, and authorization are configured separately.
+- [ ] Client-side responses also enforce validation/security policies rather than trusting HTTP 200.
+- [ ] SOAP Faults/logs exclude raw XML, tokens, stack traces, and filesystem paths.
+- [ ] MTOM/MIME attachments enforce size limits and streaming/storage cleanup.
+- [ ] Negative tests cover `DOCTYPE`, external schema URLs, unknown imports, oversize payloads, and bad QNames.
+- [ ] HTTP/TLS integration tests run against the real message factory and validator.
+- [ ] Build/codegen pipelines use trusted schema artifacts and cached catalogs.
+- [ ] Metrics track parser rejects, schema failures, CPU/heap, P95/P99 latency, and HTTP 413.
+- [ ] Upgrade/rollback procedures exist for XSD versions with old-client/new-server tests.
 
-## 29. Tổng kết
+## 29. Summary
 
-Một hệ thống SOAP **contract-first** chỉ đáng tin khi **hợp đồng dùng để kiểm tra cũng đáng tin**. XSD/WSDL phải được phát hành và cố định phiên bản; `xs:import`/`xs:include` được ánh xạ từ **catalog cục bộ có allowlist**; URL trong `xsi:schemaLocation` của đối tác **không bao giờ trở thành nguồn schema authority**. Với Java/JAXP, kết hợp `FEATURE_SECURE_PROCESSING`, `ACCESS_EXTERNAL_DTD/SCHEMA=""`, `LSResourceResolver` từ chối external resources, parser DOM/SAX/StAX đã harden, `Schema` dùng lại và `Validator` tạo mới theo request.
+A **contract-first** SOAP system is only as trustworthy as **the contract used to validate it**. XSDs/WSDLs must be released and version-pinned; `xs:import`/`xs:include` must resolve from a **local allowlisted catalog**; and partner-supplied `xsi:schemaLocation` URLs **must never become schema authority**. In Java/JAXP, combine `FEATURE_SECURE_PROCESSING`, `ACCESS_EXTERNAL_DTD/SCHEMA=""`, an `LSResourceResolver` rejecting external resources, hardened DOM/SAX/StAX parsers, cached `Schema` instances, and per-request `Validator`s.
 
-Chừng đó vẫn chưa đủ nếu không kiểm **giới hạn tài nguyên**. XML không có DTD vẫn có thể quá lớn/quá sâu; XSD hợp lệ vẫn có thể cho phép collection `unbounded`; MTOM có thể mang file khổng lồ; SOAP Fault/validator logs có thể lộ nội bộ. Do đó phải đặt ngân sách bytes/depth/nodes/time/concurrency từ gateway tới parser, schema validator, JAXB và storage, đồng thời xác thực TLS/WS-Security, phân quyền nghiệp vụ và kiểm thử âm/dương qua network thật.
+That alone is insufficient without **resource controls**. DTD-free XML can still be huge or deeply nested; valid XSDs can still permit `unbounded` collections; MTOM can carry massive files; and SOAP Faults or validator logs can leak internals. Therefore enforce byte/depth/node/time/concurrency budgets from gateway through parsers, schema validators, JAXB, and storage, while independently enforcing TLS/WS-Security, business authorization, and positive/negative tests over real networks.
 
-Khi **schema trust, local resolution và resource budgets** được triển khai cùng nhau, dịch vụ Spring Web Services có thể kiểm XML đúng hợp đồng, tránh truy cập tài nguyên ngoài ý muốn, chống từ chối dịch vụ và duy trì tương thích ổn định giữa các hệ thống doanh nghiệp.
+When **schema trust, local resolution, and resource budgets** work together, a Spring Web Services application validates XML accurately against its contract, prevents unintended external resource access, resists denial of service, and preserves stable interoperability across enterprise systems.

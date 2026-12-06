@@ -1,44 +1,44 @@
-# Tắt validation cho sự kiện bằng validate=false
+# Disabling Validation for an Event with validate=false
 
-> **Chương:** Kiểm tra dữ liệu  
+> **Chapter:** Data Validation  
 > **Module:** SPRING_WEB_FLOW
 
-Trong module **SPRING_WEB_FLOW**, bạn học cách mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; tổ chức form binding, validation, scope và phiên; tích hợp Spring Web Flow với Spring MVC; đồng thời kiểm thử và phục hồi luồng khi có lỗi. Ở chương **Kiểm tra dữ liệu**, bài này tập trung vào một tình huống thường gặp: người dùng đang nhập form nhưng muốn rời màn hình bằng một thao tác như Hủy hoặc Quay lại, dù các trường hiện tại chưa hợp lệ.
+In the **SPRING_WEB_FLOW** module, you learn how to model multi-step web journeys with states, events, transitions, and subflows; organize form binding, validation, scopes, and sessions; integrate Spring Web Flow with Spring MVC; and test and recover flows on errors. In the **Data Validation** chapter, this lesson focuses on a common scenario: a user is filling out a form and wants to leave the screen via an action like Cancel or Back, even though the current fields are invalid.
 
-Spring Web Flow cho phép cấu hình **validate="false"** trên một transition của view-state để không chạy bước validation gắn với transition đó. Nhờ vậy, ứng dụng có thể cho phép một event điều hướng như cancel đi qua mà không yêu cầu form phải hợp lệ. Việc tắt validation cần gắn đúng event và đúng mục đích; các thao tác lưu hoặc xác nhận nghiệp vụ vẫn cần kiểm tra dữ liệu ở nơi phù hợp.
+Spring Web Flow lets you configure **validate="false"** on a `view-state` transition to skip the validation step associated with that transition. This allows a navigation event such as `cancel` to proceed without requiring the form to be valid. Disabling validation must be tied to the right event and intent; operations that save or confirm business data must still validate data at the proper place.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích validate của transition trong view-state có tác dụng gì.
-- Cấu hình validate="false" cho một event cụ thể như cancel hoặc back.
-- Phân biệt event được bỏ qua validation với toàn bộ quá trình binding và kiểm tra nghiệp vụ.
-- Thiết kế riêng nhánh lưu dữ liệu và nhánh rời form.
-- Kiểm thử cả trường hợp dữ liệu hợp lệ, không hợp lệ và thao tác hủy.
-- Tránh dùng validate="false" để che lỗi hoặc bỏ qua các bất biến nghiệp vụ.
+- Explain what `validate` on a `view-state` transition does.
+- Configure `validate="false"` for a specific event such as `cancel` or `back`.
+- Distinguish skipping validation for an event from the overall binding and business-check processes.
+- Design separate branches for saving data and leaving the form.
+- Test valid data, invalid data, and cancellation scenarios.
+- Avoid using `validate="false"` to hide errors or bypass business invariants.
 
-## 1. Vì sao cần tắt validation cho một event?
+## 1. Why disable validation for an event?
 
-Hãy hình dung người dùng mở màn hình chỉnh sửa đặt chỗ. Họ thay đổi ngày, xóa nội dung một trường bắt buộc rồi nhận ra muốn hủy thao tác. Khi bấm Hủy, ứng dụng cần quay lại màn hình trước hoặc bỏ phần chỉnh sửa đang thực hiện.
+Imagine a user opens a booking edit screen. They change a date, clear a required field, and then realize they want to cancel. When they click Cancel, the application needs to return to the previous screen or discard the edits in progress.
 
-Nếu event Hủy cũng kích hoạt validation như event Lưu, người dùng có thể bị giữ lại trên form vì trường bắt buộc đang trống. Đây là trải nghiệm không hợp lý: thao tác hủy không cần dữ liệu mới phải đạt quy tắc để được thực hiện.
+If the Cancel event triggers validation just like the Save event, the user gets stuck on the form because the required field is empty. That makes for a poor experience: cancelling does not need newly entered data to satisfy validation rules to execute.
 
-Ta cần phân biệt mục đích của từng event:
+We must distinguish the intent of each event:
 
-| Event | Mục đích | Có cần validation của form? |
+| Event | Intent | Does the form need validation? |
 |---|---|---|
-| **save** | Lưu thay đổi | Có, vì dữ liệu cần hợp lệ trước khi lưu. |
-| **continue** | Sang bước kế tiếp | Thường có, nếu bước kế tiếp phụ thuộc dữ liệu vừa nhập. |
-| **cancel** | Bỏ thay đổi và rời form | Thường không cần validation của form. |
-| **back** | Quay về bước trước | Tùy nghiệp vụ; có thể không cần validation nếu chỉ rời màn hình. |
-| **preview** | Xem trước dữ liệu | Phụ thuộc việc bản xem trước có chấp nhận dữ liệu chưa hoàn chỉnh hay không. |
+| **save** | Save changes | Yes, because data must be valid before saving. |
+| **continue** | Move to the next step | Usually yes, if the next step depends on the entered data. |
+| **cancel** | Discard changes and leave form | Usually no form validation is needed. |
+| **back** | Return to the previous step | Depends on business rules; validation may be unnecessary when simply leaving the screen. |
+| **preview** | Preview data | Depends on whether previews allow incomplete data. |
 
-Validation là bước kiểm tra dữ liệu theo quy tắc được cấu hình cho view-state hoặc model. Nó phù hợp với event cần dùng dữ liệu đó để tiếp tục nghiệp vụ. Một event chỉ có nhiệm vụ rời màn hình có thể được thiết kế để bỏ qua bước validation này.
+Validation checks data against rules configured for the `view-state` or model. It fits events that use that data to continue the business workflow. An event whose sole purpose is leaving the screen can be designed to skip this validation step.
 
-## 2. Cấu hình validate="false" trên transition
+## 2. Configuring validate="false" on a transition
 
-Thuộc tính **validate** được đặt trực tiếp trên transition của view-state. Ví dụ:
+The **validate** attribute is placed directly on a `view-state` transition. Example:
 
 ~~~xml
 <view-state id="editBooking" model="booking">
@@ -47,68 +47,68 @@ Thuộc tính **validate** được đặt trực tiếp trên transition của 
 </view-state>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Khi nhận event **save**, flow đi theo transition mặc định có validation của view-state. Nếu dữ liệu không hợp lệ, flow giữ người dùng ở màn hình chỉnh sửa và hiển thị lỗi.
-- Khi nhận event **cancel**, transition có **validate="false"**, nên bước validation gắn với transition này được bỏ qua và flow đi đến **bookingDetails**.
+- When receiving **save**, the flow takes the default transition with `view-state` validation. If data is invalid, the flow keeps the user on the edit screen and shows errors.
+- When receiving **cancel**, the transition has **validate="false"**, so validation for this transition is skipped and the flow moves to **bookingDetails**.
 
-Thuộc tính này thuộc về transition. Không đặt nó trên nút HTML, không đặt trên action-state và cũng không phải một cờ toàn cục để tắt validation cho toàn bộ flow.
+This attribute belongs to a transition. Do not put it on HTML buttons, do not put it on an `action-state`, and do not treat it as a global flag turning off validation for the entire flow.
 
-Nếu không khai báo validate, transition sử dụng hành vi validation mặc định của view-state và cấu hình liên quan. Trong ví dụ trên, ta chỉ ghi rõ ngoại lệ cho event cancel; event save tiếp tục theo quy tắc validation thông thường.
+If `validate` is omitted, the transition uses the default validation behavior of the `view-state` and related configuration. In the snippet above, we only specify an exception for `cancel`; `save` continues following normal validation rules.
 
-### Form gửi event tương ứng
+### Form sending the corresponding event
 
-View cần gửi đúng event id đã khai báo trong flow:
+The view must send the exact event ID declared in the flow:
 
 ~~~html
 <form method="post">
-    <label for="date">Ngày đặt</label>
+    <label for="date">Booking date</label>
     <input id="date" name="date" type="date"/>
 
-    <label for="guestCount">Số khách</label>
+    <label for="guestCount">Guest count</label>
     <input id="guestCount" name="guestCount" type="number"/>
 
     <button type="submit" name="_eventId_save" value="save">
-        Lưu
+        Save
     </button>
 
     <button type="submit" name="_eventId_cancel" value="cancel">
-        Hủy
+        Cancel
     </button>
 </form>
 ~~~
 
-Ví dụ HTML được rút gọn để minh họa hai event. Trong ứng dụng thật, form phải gửi đến URL của flow execution hiện tại và các trường phải được binding theo cấu hình view-state. Điều quan trọng là event id được gửi từ nút phải khớp với giá trị **on** trong flow definition.
+The HTML snippet is simplified to illustrate the two events. In a real application, the form submits to the current flow execution URL and fields bind per the `view-state` setup. What matters is that the event ID sent by the button matches the **on** value in the flow definition.
 
-Nếu nút Hủy vô tình gửi event save, transition có validation vẫn được chọn. Khi điều tra, hãy kiểm tra payload của request trong Developer Tools để xác nhận event thực tế.
+If the Cancel button accidentally sends `save`, the validated transition is selected instead. When troubleshooting, inspect the request payload in Developer Tools to verify the actual event sent.
 
-## 3. validate="false" ảnh hưởng đến điều gì?
+## 3. What does validate="false" affect?
 
-Cần hiểu đúng phạm vi của thuộc tính này để tránh kỳ vọng sai.
+Understand the exact scope of this attribute to avoid wrong assumptions.
 
-**validate="false" yêu cầu Spring Web Flow bỏ qua bước validation gắn với transition đó.** Nó không có nghĩa mọi xử lý dữ liệu trong request đều bị vô hiệu hóa.
+**validate="false" instructs Spring Web Flow to skip the validation step tied to that transition.** It does not disable all data processing during the request.
 
-| Cơ chế | validate="false" có tự động tắt không? | Giải thích |
+| Mechanism | Automatically disabled by validate="false"? | Explanation |
 |---|---|---|
-| Validation của view-state/transition | Có, đối với transition được đánh dấu | Đây là tác dụng chính của thuộc tính. |
-| Gửi form và xử lý request | Không | Trình duyệt vẫn gửi request để phát event. |
-| Form binding / chuyển đổi kiểu | Không nên giả định là bị tắt | Việc binding phụ thuộc binder và vòng đời xử lý view; cần kiểm tra riêng nếu dữ liệu có lỗi chuyển kiểu. |
-| Validation trong service nghiệp vụ | Không | Service vẫn thực hiện các kiểm tra mà code gọi đến. |
-| Kiểm tra quyền truy cập | Không | Authorization vẫn phải được thực hiện ở phía máy chủ. |
-| Ràng buộc cơ sở dữ liệu | Không | Constraint và transaction vẫn hoạt động theo cấu hình lưu dữ liệu. |
+| Validation of `view-state`/transition | Yes, for the marked transition | This is the primary effect of the attribute. |
+| Form submission and request handling | No | The browser still submits a request to trigger the event. |
+| Form binding / type conversion | Do not assume it is disabled | Binding depends on the binder and view lifecycle; check separately if inputs have type conversion errors. |
+| Validation in business services | No | Services still run any checks called by code. |
+| Access permission checks | No | Authorization must still execute on the server. |
+| Database constraints | No | Constraints and transactions still apply per persistence configuration. |
 
-Ví dụ, người dùng nhập chữ vào trường số rồi bấm Hủy. validate="false" bỏ qua validation của transition Hủy, nhưng không nên dựa vào đó để kết luận mọi lỗi chuyển đổi dữ liệu trong quá trình binding đều biến mất. Hành vi binding cụ thể còn phụ thuộc cách view-state và binder xử lý request.
+For example, suppose the user enters text in a numeric field and clicks Cancel. `validate="false"` skips validation on the Cancel transition, but you should not assume all type-conversion errors during binding vanish. Exact binding behavior depends on how the `view-state` and binder handle the request.
 
-Tương tự, nếu action của transition Hủy gọi service xóa dữ liệu, các kiểm tra quyền và quy tắc nghiệp vụ trong service vẫn cần được thực hiện. validate="false" không phải cơ chế bảo mật hoặc cơ chế cho phép bỏ qua các bất biến dữ liệu.
+Similarly, if an action on the Cancel transition invokes a delete service, permission checks and business rules inside that service must still run. `validate="false"` is neither a security mechanism nor a way to bypass data invariants.
 
-## 4. Tách nhánh Lưu và Hủy trong cùng một view-state
+## 4. Separating Save and Cancel branches in the same view-state
 
-Một thiết kế tốt thường phân biệt rõ hai ý định:
+A sound design clearly separates two intents:
 
-- Lưu: dữ liệu cần hợp lệ, sau đó mới gọi logic ghi dữ liệu.
-- Hủy: rời form hoặc khôi phục trạng thái trước đó, không yêu cầu dữ liệu đang nhập phải hợp lệ.
+- Save: data must be valid before invoking persistence logic.
+- Cancel: leave the form or restore prior state without requiring current inputs to be valid.
 
-Ví dụ flow:
+Example flow:
 
 ~~~xml
 <view-state id="editProfile" model="profile">
@@ -123,23 +123,23 @@ Ví dụ flow:
 </action-state>
 ~~~
 
-Luồng xử lý:
+Execution flow:
 
-1. Người dùng mở view-state **editProfile**.
-2. Người dùng chỉnh sửa các trường.
-3. Nếu bấm **save**, view-state thực hiện validation theo cấu hình. Khi hợp lệ, flow đi đến action-state **saveProfile**.
-4. Action gọi service lưu dữ liệu và trả về kết quả.
-5. Nếu bấm **cancel**, transition được đánh dấu validate="false" cho phép flow rời form mà không chạy validation của transition này.
+1. The user opens `view-state` **editProfile**.
+2. The user edits fields.
+3. If they click **save**, the `view-state` runs configured validation. When valid, the flow transitions to `action-state` **saveProfile**.
+4. The action calls the service to save data and returns an outcome.
+5. If they click **cancel**, the transition marked `validate="false"` lets the flow leave the form without running validation for that transition.
 
-Ví dụ trên mô tả cấu trúc điều khiển. Cách quản lý đối tượng profile, transaction và phục hồi dữ liệu khi hủy cần được triển khai theo ứng dụng. Đặc biệt, nếu form đang sửa trực tiếp một đối tượng dùng chung trong flow scope, thao tác Hủy có thể không tự khôi phục giá trị cũ. Muốn hủy thật sự, hãy dùng bản sao form/model hoặc cơ chế lưu trạng thái ban đầu để bỏ các thay đổi chưa lưu.
+This example illustrates the control structure. Managing the `profile` object, transactions, and restoring data on cancel must be implemented per application requirements. In particular, if the form directly mutates an object shared in flow scope, Cancel might not automatically restore old values. To cancel cleanly, use a form/model copy or restore initial state to discard unsaved edits.
 
-### Hủy không đồng nghĩa với xóa dữ liệu đã lưu
+### Cancelling does not mean deleting saved data
 
-Một event cancel thường có nghĩa là bỏ phần thay đổi chưa lưu trong lần chỉnh sửa. Nó không nên gọi cùng action ghi dữ liệu như event save. Nếu nghiệp vụ cần xóa một bản ghi đã tồn tại, hãy mô hình hóa một event và một thao tác xóa riêng, có xác nhận và kiểm tra quyền thích hợp.
+A `cancel` event usually means discarding unsaved edits from the current session. It should never call the same persistence action as `save`. If business logic needs to delete an existing record, model a separate event and delete action with proper confirmation and authorization checks.
 
-## 5. Dùng validate="false" cho back hoặc close
+## 5. Using validate="false" for back or close
 
-Một số flow nhiều bước cho phép người dùng quay lại bước trước ngay cả khi form hiện tại chưa hoàn chỉnh. Ví dụ, người dùng đang nhập địa chỉ giao hàng nhưng muốn quay lại chọn phương thức vận chuyển.
+Some multi-step flows allow returning to a previous step even when the current form is incomplete. For example, a user entering a shipping address wants to go back to change the delivery method.
 
 ~~~xml
 <view-state id="enterAddress" model="addressForm">
@@ -148,18 +148,18 @@ Một số flow nhiều bước cho phép người dùng quay lại bước trư
 </view-state>
 ~~~
 
-Event back được miễn validation của transition vì mục đích là điều hướng. Tuy nhiên, quyết định có giữ lại dữ liệu người dùng đã nhập hay không phải được thiết kế riêng.
+The `back` event is exempted from transition validation because its goal is navigation. However, whether to retain already-entered data must be decided explicitly.
 
-Có hai hành vi thường gặp:
+Two common behaviors exist:
 
-- **Giữ bản nháp:** lưu dữ liệu tạm để người dùng quay lại form và tiếp tục.
-- **Bỏ thay đổi:** phục hồi dữ liệu từ bản gốc hoặc tạo form mới khi người dùng quay lại.
+- **Keep draft:** retain temporary inputs so the user can return to the form and continue.
+- **Discard changes:** restore data from the original record or create a fresh form when returning.
 
-Không để việc chọn validate="false" quyết định ngầm hành vi dữ liệu. Hãy xác định rõ vòng đời model, scope và điểm ghi dữ liệu.
+Do not let `validate="false"` implicitly dictate data lifecycle behavior. Explicitly define model lifecycle, scope, and write boundaries.
 
-## 6. Tránh tắt validation cho event cần dữ liệu hợp lệ
+## 6. Avoid disabling validation for events needing valid data
 
-Không nên đặt validate="false" cho mọi transition chỉ để người dùng ít gặp thông báo lỗi. Ví dụ sau có thể nguy hiểm:
+Do not put `validate="false"` on every transition just so users see fewer error messages. The following example can be dangerous:
 
 ~~~xml
 <view-state id="editPayment" model="paymentForm">
@@ -167,33 +167,33 @@ Không nên đặt validate="false" cho mọi transition chỉ để người d�
 </view-state>
 ~~~
 
-Nếu action chargePayment dựa vào các trường đã nhập mà không tự xác thực lại, dữ liệu thiếu hoặc sai định dạng có thể đi vào quy trình thanh toán. Validation của view-state là một lớp bảo vệ hữu ích; bỏ qua nó đòi hỏi một thiết kế kiểm tra thay thế rõ ràng.
+If the `chargePayment` action relies on entered fields without validating them itself, missing or malformed data can enter the payment pipeline. `view-state` validation is a valuable safeguard; bypassing it requires an explicit alternative validation design.
 
-Với event thực hiện nghiệp vụ, hãy giữ validation hoặc chủ động gọi validator tương ứng trước khi thực hiện hành động. Các quy tắc quan trọng cần được bảo vệ ở tầng service, vì client có thể gửi request không theo đúng đường đi giao diện dự kiến.
+For events performing business operations, keep validation enabled or explicitly invoke the matching validator before executing the action. Critical rules must be protected in the service layer, because clients can send requests outside the expected UI flow.
 
-Một cách phân loại hữu ích:
+A useful categorization:
 
-| Nhóm event | Ví dụ | Cách thiết kế |
+| Event group | Examples | Design approach |
 |---|---|---|
-| Điều hướng rời form | cancel, close, back | Có thể dùng validate="false" nếu không cần dữ liệu form. |
-| Gửi dữ liệu để xử lý | save, submit, confirm | Giữ validation và kiểm tra nghiệp vụ. |
-| Quyết định dựa trên dữ liệu chưa hoàn chỉnh | preview, calculateDraft | Xác định rõ trường nào bắt buộc; có thể dùng validator riêng hoặc nhánh xử lý bản nháp. |
-| Hành động nhạy cảm | pay, approve, delete | Kiểm tra dữ liệu, quyền và điều kiện nghiệp vụ ở phía máy chủ. |
+| Leaving the form | `cancel`, `close`, `back` | Can use `validate="false"` if form data is not needed. |
+| Submitting data for processing | `save`, `submit`, `confirm` | Keep validation and business checks enabled. |
+| Decisions on incomplete data | `preview`, `calculateDraft` | Define which fields are required; consider dedicated validators or draft branches. |
+| Sensitive actions | `pay`, `approve`, `delete` | Enforce data validity, permissions, and business conditions on the server. |
 
-## 7. Xử lý dữ liệu và phục hồi khi người dùng hủy
+## 7. Handling data and recovery when the user cancels
 
-Một tình huống khó thường gặp là dữ liệu form đã được binding vào model trước khi flow thực hiện transition. Nếu người dùng bấm Hủy, dữ liệu chưa lưu có thể vẫn nằm trong đối tượng mà flow đang giữ.
+A common pitfall is that form data is already bound into the model before the flow executes a transition. If the user clicks Cancel, unsaved data may remain inside the object held by the flow.
 
-Giả sử flow scope chứa đối tượng Booking:
+Suppose flow scope holds a `Booking` object:
 
 ~~~java
 Booking booking =
     (Booking) context.getFlowScope().get("booking");
 ~~~
 
-Nếu view binding trực tiếp vào booking, các giá trị người dùng nhập có thể thay đổi đối tượng này trong quá trình xử lý form. Khi cancel, chỉ chuyển về state trước không đảm bảo các giá trị cũ tự khôi phục.
+If the view binds directly to `booking`, user-entered values can mutate this object during form processing. On cancel, merely transitioning back to an earlier state does not restore previous values.
 
-Một thiết kế an toàn hơn là dùng một đối tượng form riêng:
+A safer design uses a dedicated form object:
 
 ~~~java
 Booking original =
@@ -205,9 +205,9 @@ context.getFlowScope().put("originalBooking", original);
 context.getFlowScope().put("bookingForm", form);
 ~~~
 
-Khi lưu, service nhận form, xác thực lại dữ liệu và cập nhật bản ghi theo transaction. Khi hủy, flow có thể bỏ bookingForm hoặc tạo lại form từ originalBooking. Không ghi đè bản ghi nghiệp vụ chỉ vì người dùng đã thay đổi trường trên giao diện.
+On save, the service receives the form, revalidates data, and updates the record in a transaction. On cancel, the flow can drop `bookingForm` or recreate it from `originalBooking`. Never overwrite a business record solely because a user edited fields in the UI.
 
-Ví dụ xử lý hủy trong action:
+Example cancellation handling inside an action:
 
 ~~~java
 public Event cancelEdit(RequestContext context) throws Exception {
@@ -216,67 +216,67 @@ public Event cancelEdit(RequestContext context) throws Exception {
 }
 ~~~
 
-Đây là minh họa cho việc loại bỏ bản nháp khỏi scope. API cụ thể và nơi đặt action phụ thuộc flow definition của ứng dụng. Nếu form nằm trong view scope hoặc conversation scope, hãy xử lý đúng scope chứa dữ liệu.
+This illustrates removing a draft from scope. Exact APIs and where actions live depend on your application's flow definition. If the form lives in view scope or conversation scope, clean up the scope holding the data.
 
-## 8. Kiểm thử transition có validate="false"
+## 8. Testing transitions with validate="false"
 
-Cần kiểm thử hành vi của từng event, không chỉ kiểm tra XML có thuộc tính validate="false".
+Test each event's behavior—do not merely check that XML contains `validate="false"`.
 
-| Kịch bản | Thao tác | Kết quả mong đợi |
+| Scenario | Action | Expected result |
 |---|---|---|
-| Lưu với dữ liệu hợp lệ | Nhập đủ trường rồi bấm Lưu | Validation đạt; flow đến action lưu dữ liệu. |
-| Lưu với dữ liệu không hợp lệ | Bỏ trống trường bắt buộc rồi bấm Lưu | Flow ở lại form và hiển thị lỗi. |
-| Hủy với dữ liệu không hợp lệ | Bỏ trống trường bắt buộc rồi bấm Hủy | Transition cancel được thực hiện mà không chạy validation của transition đó. |
-| Quay lại với dữ liệu chưa hoàn chỉnh | Bấm Back | Flow quay về state trước theo thiết kế. |
-| Hủy sau khi đã thay đổi form | Thay đổi dữ liệu rồi bấm Hủy | Bản ghi đã lưu không bị cập nhật ngoài ý muốn; bản nháp được giữ hoặc bỏ đúng yêu cầu. |
-| Request gửi event sai | Form gửi event không khớp transition | Flow không đi theo nhánh cancel dự kiến; cần kiểm tra tên event và request payload. |
-| Người dùng không có quyền | Gửi event cancel hoặc save bằng tài khoản không có quyền | Kiểm tra quyền vẫn được thực hiện ở phía máy chủ. |
+| Save with valid data | Fill all fields and click Save | Validation passes; flow moves to save action. |
+| Save with invalid data | Leave a required field blank and click Save | Flow stays on form and displays errors. |
+| Cancel with invalid data | Leave a required field blank and click Cancel | Cancel transition executes without running validation for that transition. |
+| Back with incomplete data | Click Back | Flow returns to previous state per design. |
+| Cancel after editing form | Edit fields then click Cancel | Saved record is not unintentionally updated; draft is kept or discarded as required. |
+| Request sends wrong event | Form sends event not matching transition | Flow does not follow expected cancel branch; inspect event name and request payload. |
+| Unauthorized user | Send cancel or save from an unauthorized account | Permission checks still execute on the server. |
 
-### Kiểm tra trên trình duyệt
+### Checking in the browser
 
-Mở Developer Tools và chọn tab Network. Với mỗi thao tác, xác minh:
+Open Developer Tools and select the Network tab. For each action, verify:
 
-1. Request gửi đến URL flow execution hiện tại.
-2. Payload có event id đúng, ví dụ **_eventId_cancel** hoặc **_eventId_save**.
-3. Response và trang sau thao tác phù hợp với transition mong đợi.
-4. Khi Hủy, không có action lưu dữ liệu được gọi ngoài ý muốn.
-5. Khi Lưu, lỗi validation được hiển thị nếu dữ liệu không hợp lệ.
+1. The request targets the current flow execution URL.
+2. The payload contains the expected event ID, such as **_eventId_cancel** or **_eventId_save**.
+3. The response and resulting page match the intended transition.
+4. On Cancel, no unintended save action runs.
+5. On Save, validation errors display when data is invalid.
 
-Nếu Hủy vẫn bị chặn, kiểm tra transition có đúng event id và thuộc đúng view-state hay không. Nếu Hủy đi được nhưng dữ liệu vẫn thay đổi, kiểm tra binding, model và scope. Nếu Lưu đi qua dù dữ liệu sai, kiểm tra validate mặc định, validator được cấu hình và việc action/service có thực hiện kiểm tra nghiệp vụ hay không.
+If Cancel is still blocked, verify the transition has the right event ID and belongs to the right `view-state`. If Cancel succeeds yet data still mutates, inspect binding, the model, and scopes. If Save proceeds despite invalid data, inspect default validation, configured validators, and whether the action/service checks business rules.
 
-### Kiểm thử tích hợp flow
+### Flow integration testing
 
-Dùng test fixture của phiên bản Spring Web Flow trong dự án để khởi chạy flow, gửi event và kiểm tra state kết quả. Một test hữu ích nên xác nhận cả việc validator có được gọi hay không và state đích sau event.
+Use the Spring Web Flow test fixtures for your project version to start the flow, send events, and inspect the resulting state. A thorough test should verify both whether the validator ran and the target state after the event.
 
-Không chỉ assert rằng cancel đi đến state kế tiếp. Hãy đặt dữ liệu không hợp lệ có thể kích hoạt validator, gửi cancel và xác nhận flow vẫn rời view-state. Sau đó gửi save với cùng dữ liệu để xác nhận validation vẫn ngăn việc chuyển tiếp.
+Do not assert only that `cancel` reaches the next state. Populate invalid data that would trigger the validator, send `cancel`, and assert the flow still leaves the `view-state`. Then send `save` with the same invalid data to confirm validation still blocks moving forward.
 
-## 9. Lỗi thường gặp
+## 9. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Hủy vẫn hiển thị lỗi validation | Event gửi lên không phải event có validate="false" | Kiểm tra tên event trong form và thuộc tính on của transition. |
-| Đã thêm validate="false" nhưng không có tác dụng | Thuộc tính đặt sai transition hoặc sai view-state | Đặt thuộc tính trên đúng transition nhận event cần bỏ validation. |
-| Lưu không còn kiểm tra dữ liệu | validate="false" bị áp dụng nhầm vào transition save | Bật validation lại cho event lưu và kiểm tra validator. |
-| Hủy xong dữ liệu vẫn bị thay đổi | Form binding đã cập nhật model dùng chung | Dùng form object riêng hoặc khôi phục snapshot khi hủy. |
-| Hủy vẫn gặp lỗi chuyển kiểu | Binding/conversion có thể xảy ra độc lập với validation | Kiểm tra binder, kiểu dữ liệu và cách xử lý request của view-state. |
-| Service vẫn lưu dữ liệu khi hủy | Hai event cùng gọi logic ghi hoặc action bị gọi nhầm | Tách nhánh cancel khỏi action save và kiểm tra log. |
-| Người dùng có thể bỏ qua quy tắc nghiệp vụ | Chỉ dựa vào validation của view | Kiểm tra bất biến và quyền trong service phía máy chủ. |
+| Cancel still shows validation errors | Submitted event is not the one with `validate="false"` | Check event name in form and transition `on` attribute. |
+| Added `validate="false"` with no effect | Attribute placed on wrong transition or wrong `view-state` | Place attribute on the exact transition handling the exempted event. |
+| Save no longer validates data | `validate="false"` accidentally applied to save transition | Re-enable validation for save and check validator. |
+| Data still changed after Cancel | Form binding updated shared model | Use a dedicated form object or restore a snapshot on cancel. |
+| Cancel still hits conversion errors | Binding/conversion can run independently of validation | Check binder, data types, and `view-state` request handling. |
+| Service still saves on Cancel | Both events call write logic or wrong action invoked | Separate cancel branch from save action and inspect logs. |
+| Users can bypass business rules | Relying solely on view validation | Enforce invariants and permissions in server-side services. |
 
-Khi điều tra, lần theo thứ tự: event thực tế, transition được chọn, validation của view-state, binding của model và action/service được gọi. Cách này giúp xác định chính xác phần xử lý gây ra hành vi sai.
+When investigating, trace in order: actual event submitted, selected transition, `view-state` validation, model binding, and invoked action/service. This pinpoints which processing stage caused the wrong behavior.
 
-## 10. Checklist thiết kế
+## 10. Design checklist
 
-- [ ] Chỉ đặt validate="false" trên transition thực sự cần bỏ validation.
-- [ ] Event id trong view khớp với thuộc tính on của transition.
-- [ ] Event save/submit/confirm vẫn được validation phù hợp.
-- [ ] Event cancel/back chỉ điều hướng và không gọi nhầm action ghi dữ liệu.
-- [ ] Đã phân biệt validation với form binding và chuyển đổi kiểu.
-- [ ] Đã xác định dữ liệu bản nháp được giữ hay bỏ khi rời form.
-- [ ] Service vẫn kiểm tra dữ liệu, quyền và bất biến nghiệp vụ.
-- [ ] Đã kiểm thử cancel với dữ liệu không hợp lệ.
-- [ ] Đã kiểm thử save với dữ liệu không hợp lệ để xác nhận validation vẫn hoạt động.
-- [ ] Đã kiểm tra request, response, state và tác động dữ liệu trên trình duyệt hoặc test tích hợp.
+- [ ] Place `validate="false"` only on transitions that genuinely need to skip validation.
+- [ ] Event IDs in views match `on` attributes on transitions.
+- [ ] `save`/`submit`/`confirm` events remain appropriately validated.
+- [ ] `cancel`/`back` events only navigate and never invoke write actions by mistake.
+- [ ] Validation is clearly distinguished from form binding and type conversion.
+- [ ] Draft retention or discard behavior when leaving the form is explicitly defined.
+- [ ] Services still validate data, permissions, and business invariants.
+- [ ] Tested `cancel` with invalid data.
+- [ ] Tested `save` with invalid data to confirm validation still works.
+- [ ] Verified requests, responses, states, and data effects in a browser or integration test.
 
-## Kết luận
+## Conclusion
 
-**validate="false"** cho phép một transition của view-state bỏ qua bước validation gắn với transition đó. Đây là lựa chọn phù hợp cho event điều hướng như cancel hoặc back khi dữ liệu form chưa hoàn chỉnh. Hãy giới hạn nó ở đúng event, giữ validation cho thao tác cần dữ liệu hợp lệ, xử lý riêng bản nháp khi hủy và luôn thực hiện kiểm tra nghiệp vụ cùng phân quyền ở phía máy chủ.
+**validate="false"** lets a `view-state` transition skip the validation step tied to that transition. It is the right choice for navigation events such as `cancel` or `back` when form data is incomplete. Scope it to the right events, keep validation on actions requiring valid data, manage drafts explicitly on cancel, and always enforce business checks and authorization on the server.

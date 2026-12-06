@@ -1,95 +1,95 @@
-# Diễn tập mất công cụ giám sát hoặc kênh phối hợp chính
+# Drilling Loss of Primary Monitoring or Coordination Channels
 
-Một incident lớn thường khiến đội ứng cứu phụ thuộc vào hai năng lực tưởng như luôn sẵn có: nhìn thấy trạng thái hệ thống và trao đổi với nhau. Dashboard, metrics, logs, traces, alert routing hoặc on-call platform có thể cùng mất khả năng truy cập. Chat, video bridge, identity provider, DNS hoặc mạng công ty cũng có thể bị gián đoạn đúng lúc cần điều phối. Khi cả hai nhóm năng lực này suy giảm, responders có thể không biết mức độ ảnh hưởng, không nhận alert, không tìm được runbook hoặc không thể xác nhận ai đang nắm quyền điều phối.
+A major incident often leaves response teams relying on two capabilities they take for granted: seeing system state and talking to one another. Dashboards, metrics, logs, traces, alert routing, or the on-call platform may all become unreachable at once. Chat, video bridges, identity providers, DNS, or corporate networks can also fail right when coordination is needed most. When both degrade together, responders may not know impact severity, miss alerts, fail to locate runbooks, or lose clarity on who holds command.
 
-Một đội chỉ có một dashboard và một kênh chat có thể hoạt động tốt khi mọi thứ bình thường nhưng dễ mất khả năng phối hợp khi một dependency chung gặp sự cố. Một “kênh dự phòng” dùng cùng identity provider, cùng network hoặc cùng thiết bị với kênh chính có thể thất bại theo cùng cách. Một danh sách số điện thoại không có owner, không cập nhật hoặc chỉ truy cập được sau khi đăng nhập vào hệ thống đang lỗi cũng không phải phương án dự phòng đáng tin.
+A team with one dashboard and one chat channel may operate smoothly on normal days, yet lose coordination when a shared dependency fails. A "backup channel" relying on the same identity provider, network, or device as the primary channel can fail in the exact same way. A phone tree lacking an owner, up-to-date contacts, or accessibility without logging into the broken system is not a reliable fallback.
 
-**Diễn tập mất công cụ giám sát hoặc kênh phối hợp chính kiểm tra xem tổ chức có thể phát hiện, điều phối, ra quyết định, ghi nhận và xác minh recovery khi các công cụ quen thuộc không còn sẵn sàng hay không.** Mục tiêu là kiểm chứng con người, quy trình và phương án thay thế hoạt động được trong điều kiện thiếu thông tin, đồng thời tránh tạo ra một sự cố thật khi thực hiện bài tập.
+**Drilling loss of primary monitoring or coordination channels tests whether the organization can detect, coordinate, decide, record, and verify recovery when familiar tools are unavailable.** The objective is proving people, procedures, and alternatives work under degraded visibility while avoiding causing a real incident during the exercise.
 
-Bài thuộc chương **Diễn tập và đào tạo** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **diễn tập mất công cụ giám sát hoặc kênh phối hợp chính** để kiểm chứng khả năng ứng cứu khi observability hoặc communications bị suy giảm.
+This lesson belongs to the **Drills and Training** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capability from detection, impact severity classification, and establishing Incident Command through investigation, mitigation, and recovery verification, while training emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **drilling loss of primary monitoring or coordination channels** to verify response capability when observability or communications degrade.
 
-> **Nguyên tắc:** Diễn tập phải kiểm tra phương án dự phòng trong failure domain độc lập, có safety controller, có tiêu chí dừng và có evidence. Không gây outage thật bằng cách tắt monitoring, alerting, identity hoặc communication production nếu chưa có change/experiment được phê duyệt riêng.
+> **Principle:** Drills must test fallbacks within independent failure domains, with a safety controller, stop criteria, and evidence. Never induce a real outage by shutting down production monitoring, alerting, identity, or communications without a separately approved change/experiment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao monitoring và communication là các dependency critical của incident response.
-2. Phân biệt mất telemetry, mất alert delivery, mất dashboard, mất identity và mất kênh phối hợp.
-3. Thiết kế fallback có failure domain độc lập với công cụ chính.
-4. Kích hoạt alternate monitoring, out-of-band communication, offline runbook và contact roster.
-5. Duy trì Incident Command, role assignment, decision log và situational awareness khi thiếu công cụ.
-6. Dùng nguồn evidence thay thế để đánh giá impact mà không tạo độ chính xác giả.
-7. Thiết kế inject, exercise objective, success criteria và safety guardrails.
-8. Thực hiện tabletop, communications drill, monitoring degradation drill và integrated Game Day.
-9. Xử lý handoff, escalation, conflicting information và fallback-channel failure.
-10. Khôi phục công cụ chính, reconcile dữ liệu thủ công và fail back có kiểm soát.
-11. Đo thời gian kích hoạt fallback, độ phủ liên lạc, chất lượng quyết định và mức hoàn thành mục tiêu.
-12. Chuyển kết quả diễn tập thành corrective actions có owner, deadline và retest.
+1. Explain why monitoring and communication are critical dependencies of incident response.
+2. Distinguish loss of telemetry, alert delivery, dashboards, identity, and coordination channels.
+3. Design fallbacks with failure domains independent of primary tools.
+4. Activate alternate monitoring, out-of-band communication, offline runbooks, and contact rosters.
+5. Maintain Incident Command, role assignments, decision logs, and situational awareness with degraded tools.
+6. Use alternate evidence sources to assess impact without inventing false precision.
+7. Design injects, exercise objectives, success criteria, and safety guardrails.
+8. Execute tabletops, communications drills, monitoring degradation drills, and integrated Game Days.
+9. Handle handoffs, escalation, conflicting information, and fallback-channel failures.
+10. Restore primary tools, reconcile manual records, and fail back under control.
+11. Measure fallback activation time, contact reachability, decision quality, and objective attainment.
+12. Convert drill outcomes into corrective actions with owners, deadlines, and retests.
 
-## 1. Vì sao phải diễn tập khi công cụ quan sát hoặc liên lạc bị mất?
+## 1. Why Drill Losing Observability or Communication Tools?
 
-Monitoring và communication có thể là single points of operational failure dù hệ thống ứng dụng vẫn đang chạy.
+Monitoring and communication can become single points of operational failure even while application services keep running.
 
-### Khi mất công cụ giám sát
+### When Monitoring Tools Are Lost
 
-- Dashboard không mở được hoặc dữ liệu stale.
-- Metrics backend không nhận sample.
-- Log pipeline bị backlog hoặc mất dữ liệu.
-- Trace backend không truy vấn được.
-- Alert manager không evaluate rule hoặc không route notification.
-- Paging provider chấp nhận event nhưng không giao tới thiết bị.
-- SSO/identity provider khiến responder không đăng nhập được.
-- DNS, network hoặc cloud control plane làm nhiều công cụ cùng unavailable.
+- Dashboards fail to load or display stale data.
+- Metrics backend stops ingesting samples.
+- Log pipeline backs up or drops events.
+- Trace backend cannot be queried.
+- Alert manager fails to evaluate rules or route notifications.
+- Paging provider accepts events without delivering them to devices.
+- SSO/identity provider locks responders out of tools.
+- DNS, network, or cloud control plane breaks multiple tools simultaneously.
 
-### Khi mất kênh phối hợp
+### When Coordination Channels Are Lost
 
-- Chat workspace hoặc incident channel không truy cập được.
-- Video bridge bị ngắt hoặc meeting service lỗi.
-- Identity provider không cho đăng nhập.
-- Corporate VPN/network bị gián đoạn.
-- Email hoặc calendar không hoạt động.
-- Điện thoại công ty, carrier hoặc thiết bị hết pin.
-- Danh bạ/escalation roster chỉ nằm trong hệ thống đang lỗi.
-- Nhiều người dùng các kênh khác nhau, không có một incident command point thống nhất.
+- Chat workspace or incident channels become unreachable.
+- Video bridge drops or meeting service fails.
+- Identity provider blocks logins.
+- Corporate VPN/network is disrupted.
+- Email or calendar stops working.
+- Corporate phones, carriers, or batteries fail.
+- Contact/escalation rosters reside solely inside the failing system.
+- Responders scatter across ad-hoc channels without a single command point.
 
-### Tác động tới response
+### Impact on Response
 
-- Phát hiện chậm hoặc không biết alert đã được gửi.
-- Không thể xác định severity và blast radius.
-- Hai nhóm điều tra cùng một việc hoặc đưa ra chỉ đạo mâu thuẫn.
-- Không có decision log hoặc timeline đáng tin.
-- Handoff thất bại khi người nhận không biết trạng thái.
-- Lãnh đạo, support và business owner không nhận được cập nhật.
-- Mitigation được thực hiện khi chưa đủ evidence hoặc không có verification.
-- Incident được resolve quá sớm vì dashboard chính đã xanh nhưng nguồn thay thế chưa xác nhận.
+- Delayed detection or uncertainty whether alerts were sent.
+- Inability to determine severity and blast radius.
+- Duplicate investigations or conflicting instructions across teams.
+- Missing decision logs or trustworthy timelines.
+- Failed handoffs when incoming shifts lack context.
+- Leadership, support, and business owners receive no updates.
+- Mitigations executed without adequate evidence or verification.
+- Incidents resolved prematurely because a stale primary dashboard looks green while alternate checks disagree.
 
-Diễn tập giúp biến phương án dự phòng thành kỹ năng đã thực hành thay vì một mục trong tài liệu.
+Drills turn fallback plans from a paragraph in a wiki into a practiced skill.
 
-## 2. Xác định đúng loại mất năng lực
+## 2. Identifying the Specific Capability Loss
 
-Không nên gom mọi lỗi công cụ vào một kịch bản chung. Cần xác định failure mode vì mỗi loại cần fallback khác nhau.
+Do not lump every tooling failure into one generic scenario. Identify the exact failure mode, as each demands a different fallback.
 
-| Failure mode | Biểu hiện | Năng lực cần kiểm tra |
+| Failure Mode | Manifestation | Capability to Test |
 | --- | --- | --- |
-| **Metrics unavailable** | Không có SLI, dashboard stale hoặc query timeout. | Alternate signals, synthetic checks, source freshness. |
-| **Logs unavailable** | Log search không truy cập được hoặc ingestion lag. | Local/alternate evidence, audit references, manual notes. |
-| **Tracing unavailable** | Không thể follow request path. | Service owner diagnostics, request IDs, dependency status. |
-| **Alerting unavailable** | Alert không fire hoặc không route. | Alternate detection, manual escalation, paging fallback. |
-| **On-call platform unavailable** | Không xem được roster/ack state. | Offline contact tree, secondary roster, explicit acknowledgement. |
+| **Metrics unavailable** | Missing SLIs, stale dashboards, or query timeouts. | Alternate signals, synthetic checks, source freshness. |
+| **Logs unavailable** | Log search unreachable or ingestion lag. | Local/alternate evidence, audit references, manual notes. |
+| **Tracing unavailable** | Unable to follow request paths. | Service owner diagnostics, request IDs, dependency status. |
+| **Alerting unavailable** | Alerts fail to fire or route. | Alternate detection, manual escalation, paging fallback. |
+| **On-call platform unavailable** | Cannot view rosters/ACK states. | Offline contact tree, secondary roster, explicit acknowledgement. |
 | **Chat unavailable** | Incident channel inaccessible. | Out-of-band bridge, phone tree, alternate secure channel. |
-| **Video bridge unavailable** | Audio/video meeting không kết nối. | Dial-in bridge, phone conference, text fallback. |
-| **Identity/SSO unavailable** | Responder không đăng nhập được nhiều công cụ. | Break-glass identity path, offline contacts, approved alternate auth. |
-| **Network/DNS unavailable** | Nhiều hệ thống cùng unreachable. | Independent carrier/network, local procedures, provider escalation. |
-| **Combined failure** | Monitoring và communication cùng suy giảm. | Incident command continuity và minimum viable response. |
+| **Video bridge unavailable** | Audio/video meetings fail to connect. | Dial-in bridge, phone conference, text fallback. |
+| **Identity/SSO unavailable** | Responders locked out of multiple tools. | Break-glass identity path, offline contacts, approved alternate auth. |
+| **Network/DNS unavailable** | Multiple systems unreachable together. | Independent carrier/network, local procedures, provider escalation. |
+| **Combined failure** | Both monitoring and communications degrade. | Incident command continuity and minimum viable response. |
 
-Phân loại rõ giúp tránh nhầm một lỗi truy cập dashboard với mất toàn bộ telemetry, hoặc nhầm chat workspace unavailable với mọi phương tiện liên lạc đều mất.
+Clear classification prevents confusing a dashboard access issue with total telemetry loss, or a chat outage with loss of all communications.
 
-## 3. Mô hình dependency và failure domain
+## 3. Dependency Modeling and Failure Domains
 
-Một fallback chỉ hữu ích nếu không phụ thuộc cùng thành phần đang hỏng.
+A fallback only helps if it does not depend on the same failing component.
 
-### Ví dụ dependency map
+### Example Dependency Map
 
 ~~~mermaid
 flowchart TD
@@ -106,525 +106,525 @@ flowchart TD
     F --> X["Independent carrier / bridge provider"]
 ~~~
 
-Sơ đồ chỉ minh họa. Trong thực tế, phải lập dependency map của tổ chức: cùng identity provider, DNS, cloud account, network, carrier, device management hoặc power source có thể khiến các fallback tưởng như khác nhau cùng thất bại.
+This diagram is illustrative. In practice, map your own organization's dependencies: shared identity providers, DNS, cloud accounts, networks, carriers, device management, or power sources can cause seemingly separate fallbacks to fail together.
 
-### Câu hỏi kiểm tra độc lập
+### Independence Audit Questions
 
-- Fallback có cần cùng SSO/IdP không?
-- Fallback có đi qua cùng corporate VPN/network không?
-- Có dùng cùng cloud region hoặc control plane không?
-- Phone tree và bridge có cùng carrier/provider không?
-- Contact roster có thể truy cập khi directory/SSO lỗi không?
-- Người trực có thiết bị và nguồn điện độc lập không?
-- Alternate channel có bảo mật phù hợp với loại thông tin được trao đổi không?
-- Có ai chịu trách nhiệm duy trì, kiểm thử và cập nhật fallback?
+- Does the fallback require the same SSO/IdP?
+- Does the fallback traverse the same corporate VPN/network?
+- Does it share the same cloud region or control plane?
+- Do the phone tree and bridge share the same carrier/provider?
+- Is the contact roster accessible when directory/SSO is down?
+- Do on-call responders have independent devices and power?
+- Does the alternate channel provide security appropriate for the data discussed?
+- Is someone accountable for maintaining, testing, and updating the fallback?
 
-Không cần mọi thành phần phải thuộc nhà cung cấp khác nhau, nhưng cần hiểu failure domain và có bằng chứng rằng phương án dự phòng vẫn truy cập được khi dependency chính mất.
+Not every component must belong to a different vendor, but you must understand shared failure domains and have proof that fallbacks remain reachable when primary dependencies fail.
 
-## 4. Định nghĩa minimum viable response
+## 4. Defining Minimum Viable Response
 
-Khi công cụ chính mất, đội cần duy trì một tập năng lực tối thiểu để ứng cứu có kiểm soát.
+When primary tools fail, the team must sustain a minimum set of capabilities for controlled response.
 
-### Minimum viable response gồm
+### Minimum Viable Response Includes
 
-1. Một Incident Commander hoặc người tạm thời giữ quyền điều phối.
-2. Một cách gọi đúng người và xác nhận họ đã nhận nhiệm vụ.
-3. Một kênh chia sẻ status và decision.
-4. Một bản contact roster/runbook có thể truy cập độc lập.
-5. Một cách đánh giá impact từ nguồn evidence thay thế.
-6. Một incident log thủ công hoặc offline có timestamp và owner.
-7. Một quy tắc approval và stop condition cho thao tác rủi ro.
-8. Một cách cập nhật business, leadership và support.
-9. Một cách xác nhận technical và business recovery.
-10. Một quy trình quay lại công cụ chính và reconcile dữ liệu.
+1. One Incident Commander or interim coordination authority.
+2. A way to reach the right people and confirm they accept assignment.
+3. One shared channel for status and decisions.
+4. An independently accessible contact roster and runbook pack.
+5. A way to assess impact from alternate evidence sources.
+6. A manual or offline incident log with timestamps and owners.
+7. An approval and stop-condition rule for risky actions.
+8. A way to update business, leadership, and support.
+9. A way to confirm technical and business recovery.
+10. A procedure to transition back to primary tools and reconcile data.
 
-Nếu một trong các năng lực này không tồn tại, ghi thành resilience gap và đưa vào action backlog.
+If any of these capabilities is missing, log it as a resilience gap in the action backlog.
 
-## 5. Thiết kế alternate monitoring
+## 5. Designing Alternate Monitoring
 
-Alternate monitoring không nhất thiết phải là bản sao đầy đủ của observability platform. Nó cần trả lời được các câu hỏi thiết yếu trong lúc hệ thống chính unavailable.
+Alternate monitoring does not need to replicate the full observability platform. It must answer essential operational questions while primary systems are down.
 
-### Nguồn thay thế có thể dùng
+### Candidate Alternate Sources
 
-- synthetic checks từ provider/agent độc lập;
-- health endpoint được giám sát bởi hệ thống khác;
-- business transaction counters từ ledger hoặc database có quyền truy cập phù hợp;
-- cloud/provider status feed;
-- queue depth/oldest message age từ broker console hoặc alternate exporter;
-- customer support reports;
-- service owner checks trên runtime/platform;
-- external probes từ region khác;
-- audit/change events;
-- direct dependency status từ vendor.
+- Synthetic checks from an independent provider/agent;
+- Health endpoints monitored by a separate system;
+- Business transaction counters from ledgers or databases with appropriate access;
+- Cloud/provider status feeds;
+- Queue depth/oldest message age from broker consoles or alternate exporters;
+- Customer support reports;
+- Service owner runtime/platform checks;
+- External probes from other regions;
+- Audit/change events;
+- Direct dependency status from vendors.
 
-### Giới hạn cần ghi
+### Limitations to Document
 
-- Synthetic probe không đại diện toàn bộ user.
-- Provider status page có thể cập nhật chậm.
-- Một health endpoint có thể pass dù business journey lỗi.
-- Business ledger có thể eventual consistent.
-- Local logs có thể mất khi Pod/VM bị thay thế.
-- Alternate metrics có thể có sampling, delay hoặc scope khác.
+- Synthetic probes do not represent all users.
+- Provider status pages often lag behind reality.
+- Health endpoints can pass while business journeys fail.
+- Business ledgers may be eventually consistent.
+- Local logs may vanish when Pods/VMs recycle.
+- Alternate metrics may have different sampling, delay, or scope.
 
-Không ghép các tín hiệu khác semantics thành một dashboard giả như thể chúng có cùng độ chính xác.
+Never stitch signals with different semantics into a makeshift dashboard as if they carried identical precision.
 
-## 6. Bộ câu hỏi quan sát khi dashboard chính unavailable
+## 6. Observation Question Set When Primary Dashboards Are Down
 
-Responder cần một danh sách câu hỏi cố định để tránh điều tra lan man.
+Responders need a fixed checklist of questions to avoid aimless investigation.
 
-| Câu hỏi | Nguồn thay thế | Ghi chú |
+| Question | Alternate Source | Note |
 | --- | --- | --- |
-| Service có reachable không? | Synthetic probe/health endpoint. | Ghi vantage point và thời điểm. |
-| User journey quan trọng có hoàn tất? | Synthetic transaction/business event. | Kiểm tra cả kết quả nghiệp vụ. |
-| Có region/tenant cụ thể bị ảnh hưởng? | Business records/support/cohort. | Không suy từ một probe. |
-| Dependency có lỗi? | Provider status/API check/owner. | Ghi nguồn và độ trễ cập nhật. |
-| Queue có backlog? | Broker console/alternate exporter. | Kiểm tra age, lag và DLQ. |
-| Có change gần thời điểm impact? | Change/deployment audit. | Planned time khác runtime applied time. |
-| Có data integrity risk? | Ledger/reconciliation/data owner. | Không tự retry transaction unknown. |
-| Alert đã tới responder chưa? | Phone receipt/explicit acknowledgement. | Provider accepted khác delivered/acknowledged. |
+| Is the service reachable? | Synthetic probes/health endpoints. | Record vantage point and timestamp. |
+| Are critical user journeys completing? | Synthetic transactions/business events. | Verify business outcomes too. |
+| Are specific regions/tenants affected? | Business records/support/cohorts. | Do not extrapolate from one probe. |
+| Is a dependency failing? | Provider status/API checks/owners. | Record source and update lag. |
+| Are queues backing up? | Broker console/alternate exporter. | Check age, lag, and DLQ. |
+| Were there recent changes near impact start? | Change/deployment audit. | Planned time differs from runtime applied time. |
+| Is there data integrity risk? | Ledger/reconciliation/data owner. | Never blindly retry unknown transactions. |
+| Have alerts reached responders? | Phone receipt/explicit acknowledgement. | Provider accepted differs from delivered/acknowledged. |
 
-## 7. Alternate alerting và manual detection
+## 7. Alternate Alerting and Manual Detection
 
-Nếu alert manager không hoạt động, đội cần biết ai đang theo dõi tín hiệu và theo nhịp nào.
+If the alert manager stops working, the team must know who monitors signals and at what cadence.
 
-### Phương án
+### Options
 
-- alternate alert route qua provider độc lập;
-- external synthetic monitor;
-- business threshold notification từ nguồn khác;
-- manual check theo cadence trong incident;
-- direct on-call escalation;
-- support/customer report intake;
-- vendor incident notification.
+- Alternate alert route via an independent provider;
+- External synthetic monitors;
+- Business threshold alerts from a separate source;
+- Scheduled manual checks during the incident;
+- Direct on-call escalation;
+- Support/customer report intake;
+- Vendor incident notifications.
 
 ### Guardrails
 
-- không tạo hai alert route gây paging storm;
-- phân biệt alert test với production alert;
-- có owner cho manual watch;
-- ghi thời điểm và nguồn mỗi check;
-- xác định ngưỡng escalates;
-- không dựa vào một người duy nhất theo dõi liên tục;
-- luân phiên và có handoff;
-- ghi rõ khi không có telemetry đủ tin cậy.
+- Avoid running dual alert routes that trigger paging storms;
+- Separate test alerts from production alerts;
+- Assign an owner for manual watch;
+- Record time and source for every check;
+- Define escalation thresholds;
+- Do not rely on one person watching continuously;
+- Rotate watches with handoffs;
+- Clearly state when telemetry lacks sufficient reliability.
 
-Manual monitoring là biện pháp tạm thời, không thay thế observability đã được phục hồi.
+Manual monitoring is temporary, not a replacement for restored observability.
 
-## 8. Offline runbook và contact roster
+## 8. Offline Runbooks and Contact Rosters
 
-Nếu runbook chỉ lưu trong wiki có SSO, nó có thể không dùng được khi IdP hoặc network gặp lỗi.
+If runbooks live solely in an SSO-protected wiki, they become inaccessible when the IdP or corporate network fails.
 
-### Offline response pack
+### Offline Response Pack
 
-- incident command quick guide;
-- service criticality và owner map;
-- primary/secondary/backup contacts;
-- alternate bridge/channel details;
-- severity criteria;
-- critical runbooks và safety guardrails;
-- escalation tree;
-- business/communications contacts;
-- vendor escalation route;
-- decision/timeline templates;
-- recovery verification criteria;
-- version, owner, generated time và expiry.
+- Incident command quick guide;
+- Service criticality and owner map;
+- Primary/secondary/backup contacts;
+- Alternate bridge/channel details;
+- Severity criteria;
+- Critical runbooks and safety guardrails;
+- Escalation tree;
+- Business/communications contacts;
+- Vendor escalation routes;
+- Decision/timeline templates;
+- Recovery verification criteria;
+- Version, owner, generation timestamp, and expiry.
 
-### Yêu cầu bảo vệ
+### Protection Requirements
 
-- chỉ lưu nội dung cần thiết;
-- không chứa passwords, tokens hoặc private keys;
-- bảo vệ thông tin liên hệ cá nhân;
-- mã hóa khi lưu offline;
-- giới hạn người có quyền truy cập;
-- có quy trình cập nhật và thu hồi bản cũ;
-- ghi version và thời điểm tạo;
-- kiểm thử khả năng đọc khi không có network/SSO.
+- Store only essential information;
+- Exclude passwords, tokens, or private keys;
+- Protect personal contact information;
+- Encrypt offline copies;
+- Restrict access to authorized roles;
+- Maintain update and revocation procedures for stale copies;
+- Record version and creation time;
+- Test readability without network/SSO.
 
-Một bản PDF cũ hoặc ảnh chụp màn hình không có version/expiry có thể gây thao tác sai. Offline pack phải có owner và được refresh theo trigger.
+An outdated PDF or unversioned screenshot can cause wrong actions. Offline packs must have an owner and trigger-based refreshes.
 
-## 9. Out-of-band communication
+## 9. Out-of-Band Communication
 
-Out-of-band là kênh liên lạc không phụ thuộc vào hệ thống đang gặp sự cố theo cùng failure domain.
+Out-of-band means a communication channel that does not share a failure domain with the broken system.
 
-### Kênh có thể cân nhắc
+### Candidate Channels
 
-- phone conference/dial-in bridge;
-- carrier/SMS được phê duyệt;
-- alternate secure messaging platform;
-- emergency contact tree;
-- dedicated incident hotline;
-- radio/voice channel trong môi trường có nhu cầu đặc thù;
-- in-person coordination tại site nếu phù hợp.
+- Phone conference/dial-in bridge;
+- Approved carrier/SMS path;
+- Alternate secure messaging platform;
+- Emergency contact tree;
+- Dedicated incident hotline;
+- Radio/voice channels in specialized environments;
+- In-person coordination on site if appropriate.
 
-### Chọn kênh theo thông tin
+### Choosing Channel by Information Class
 
-| Thông tin | Yêu cầu kênh |
+| Information | Channel Requirement |
 | --- | --- |
-| Chỉ báo “incident activated, join bridge” | Có thể dùng kênh nhanh, nội dung tối thiểu. |
-| Incident status không nhạy cảm | Kênh đã được tổ chức phê duyệt cho nội bộ. |
-| Customer PII, credentials, security evidence | Restricted channel/store có access control. |
-| Production command/approval | Kênh có xác thực, audit và decision record. |
-| Public/customer communication | Workflow Comms/Legal/Business được phê duyệt. |
+| Notice "incident activated, join bridge" | Fast channel with minimal detail. |
+| Non-sensitive incident status | Internally approved organizational channel. |
+| Customer PII, credentials, security evidence | Restricted channel/store with access controls. |
+| Production commands/approvals | Authenticated, audited channel with decision record. |
+| Public/customer communications | Approved Comms/Legal/Business workflow. |
 
-Không gửi secrets, customer data hoặc lệnh production qua SMS hoặc kênh không được phê duyệt chỉ vì kênh chính đang lỗi.
+Never send secrets, customer data, or production commands over SMS or unapproved channels just because the primary channel is down.
 
-## 10. Xác thực người tham gia và chống nhầm danh tính
+## 10. Verifying Participant Identity and Preventing Impersonation
 
-Khi chuyển sang kênh dự phòng, cần xác nhận người đang nói là đúng người và có role phù hợp.
+When switching to a backup channel, confirm callers are who they claim to be and hold the right role.
 
-### Quy tắc xác thực
+### Verification Rules
 
-- dùng danh bạ/roster đã được xác minh trước incident;
-- gọi lại số đã đăng ký, không tin số mới gửi trong tin nhắn;
-- xác nhận tên, role, incident ID và callback method;
-- dùng challenge/verification procedure đã được tổ chức phê duyệt nếu có;
-- không đọc secrets hoặc customer data để “chứng minh” danh tính;
-- xác nhận approver theo authority map;
-- ghi ai đã tham gia và thời điểm xác nhận.
+- Use pre-incident verified directories/rosters;
+- Call back registered numbers rather than trusting new numbers sent in messages;
+- Confirm name, role, incident ID, and callback method;
+- Use organization-approved challenge/verification procedures if defined;
+- Never read secrets or customer data aloud to "prove" identity;
+- Confirm approvers against the authority map;
+- Log who joined and when identity was confirmed.
 
-Không tạo quy trình challenge mới ngay trong incident nếu chưa được thiết kế và kiểm thử; dùng identity fallback policy đã có.
+Do not invent ad-hoc verification challenges mid-incident; follow existing identity fallback policy.
 
-## 11. Vai trò khi công cụ chính không hoạt động
+## 11. Roles When Primary Tools Fail
 
-Incident Command vẫn cần rõ ràng dù chat hoặc dashboard unavailable.
+Incident Command remains essential even when chat or dashboards are unavailable.
 
-| Vai trò | Trách nhiệm trong fallback mode |
+| Role | Responsibility in Fallback Mode |
 | --- | --- |
-| **Incident Commander (IC)** | Giữ objectives, severity, ưu tiên, decision authority và coordination. |
-| **Technical Lead** | Điều phối điều tra/mitigation bằng nguồn evidence thay thế. |
-| **Monitoring Liaison** | Theo dõi alternate signals, ghi freshness và coverage. |
-| **Communications Liaison** | Kích hoạt alternate channel, xác nhận reachability và cadence. |
-| **Scribe** | Duy trì manual timeline, decision log và owner/status. |
-| **Safety Controller** | Giám sát rủi ro bài tập; trong incident thật là role safety/change control theo policy. |
-| **Business Owner** | Đánh giá business impact, lựa chọn degraded mode và recovery. |
-| **Security/Access Owner** | Hỗ trợ identity, access và xử lý thông tin nhạy cảm. |
-| **Vendor Liaison** | Liên hệ provider theo escalation path. |
+| **Incident Commander (IC)** | Owns objectives, severity, priorities, decision authority, and coordination. |
+| **Technical Lead** | Leads investigation/mitigation using alternate evidence sources. |
+| **Monitoring Liaison** | Tracks alternate signals, logging freshness and coverage. |
+| **Communications Liaison** | Activates alternate channels, confirms reachability and cadence. |
+| **Scribe** | Maintains manual timeline, decision log, and owners/statuses. |
+| **Safety Controller** | Monitors drill risk; in real incidents, safety/change control role per policy. |
+| **Business Owner** | Assesses business impact, degraded mode options, and recovery. |
+| **Security/Access Owner** | Supports identity, access, and sensitive data handling. |
+| **Vendor Liaison** | Contacts providers via escalation paths. |
 
-Một người có thể kiêm nhiều vai trò ở incident nhỏ. Trong exercise, nên tách facilitator/controller khỏi người chơi để không lẫn chỉ dẫn diễn tập với incident instruction.
+One person may combine roles in small incidents. In exercises, separate facilitator/controller from players so drill guidance is not confused with incident orders.
 
-## 12. Manual incident log khi hệ thống ticket/chat unavailable
+## 12. Manual Incident Log When Ticketing/Chat Is Unavailable
 
-Scribe cần một bản log có thể dùng offline hoặc trên công cụ dự phòng được phê duyệt.
+The Scribe needs a log format usable offline or on approved backup tools.
 
-### Trường cần ghi
+### Fields to Record
 
-- incident ID;
-- timestamp và timezone;
-- event/decision/request;
-- source và confidence;
-- actor/role;
-- owner;
-- action/status;
-- approval reference;
-- next update;
-- evidence location;
-- correction history.
+- Incident ID;
+- Timestamp and timezone;
+- Event/decision/request;
+- Source and confidence;
+- Actor/role;
+- Owner;
+- Action/status;
+- Approval reference;
+- Next update;
+- Evidence location;
+- Correction history.
 
-### Quy tắc ghi
+### Logging Rules
 
-- ghi thời điểm xảy ra và thời điểm ghi nếu khác nhau;
-- đánh dấu estimate/recollection;
-- không sửa/xóa entry cũ; thêm correction;
-- dùng một Scribe chính và backup;
-- đồng bộ clock khi có thể;
-- ghi rõ nguồn của mỗi fact;
-- chuyển log vào hệ thống chính sau khi phục hồi theo access/retention policy.
+- Record event time and logging time separately if they differ;
+- Tag estimates/recollections clearly;
+- Never edit/delete prior entries; append corrections;
+- Assign a primary Scribe and a backup;
+- Synchronize clocks where possible;
+- State the source for every fact;
+- Migrate logs into the primary system after recovery per access/retention policy.
 
-## 13. Handoff khi mất kênh phối hợp chính
+## 13. Handovers When Primary Coordination Channels Are Down
 
-Handoff qua điện thoại hoặc alternate channel cần explicit acknowledgement.
+Handovers via phone or alternate channels require explicit acknowledgement.
 
-### Handoff tối thiểu
+### Minimum Handover Content
 
-- incident ID/severity/status;
-- current IC/TL/Scribe;
-- impact và evidence đã xác minh;
-- unknowns và risks;
-- actions taken và result;
-- decisions/approvals;
-- open tasks, owner và deadline;
-- alternate channel và next checkpoint;
-- access grants/temporary controls;
-- người nhận xác nhận đã nhận ownership.
+- Incident ID/severity/status;
+- Current IC/TL/Scribe;
+- Verified impact and evidence;
+- Unknowns and risks;
+- Actions taken and results;
+- Decisions/approvals;
+- Open tasks, owners, and deadlines;
+- Alternate channel and next checkpoint;
+- Access grants/temporary controls;
+- Incoming responder explicitly confirms ownership acceptance.
 
-Nếu người nhận không thể xác nhận, giữ owner hiện tại và escalates backup. Không giả định một tin nhắn đã gửi đồng nghĩa task đã được nhận.
+If the incoming person cannot confirm, retain the current owner and escalate to backup. Never assume a sent message means a task was received.
 
-## 14. Mục tiêu và loại hình diễn tập
+## 14. Exercise Objectives and Formats
 
-### Các loại exercise
+### Exercise Types
 
-| Loại | Cách thực hiện | Kiểm tra chính |
+| Type | Execution | Primary Verification |
 | --- | --- | --- |
-| **Tabletop** | Thảo luận theo inject, không thao tác hệ thống. | Decision, role, escalation, assumptions. |
-| **Communications drill** | Chuyển sang alternate bridge/channel. | Reachability, identity, acknowledgement, cadence. |
-| **Monitoring degradation drill** | Cung cấp telemetry giả lập hoặc che nguồn trong sandbox. | Alternate signals, impact estimate, manual watch. |
-| **Access/identity drill** | Mô phỏng SSO hoặc roster unavailable. | Offline pack, approved access fallback. |
-| **Integrated Game Day** | Kết hợp mất monitoring và communications trong môi trường controlled. | End-to-end response continuity. |
-| **Recovery/failback drill** | Khôi phục công cụ chính và reconcile logs. | Data integrity, handback, normal operations. |
+| **Tabletop** | Discussion from injects, no system interaction. | Decisions, roles, escalation, assumptions. |
+| **Communications drill** | Switch to alternate bridge/channel. | Reachability, identity, acknowledgement, cadence. |
+| **Monitoring degradation drill** | Provide simulated telemetry or mask sources in sandbox. | Alternate signals, impact estimates, manual watch. |
+| **Access/identity drill** | Simulate SSO or roster unavailability. | Offline pack, approved access fallbacks. |
+| **Integrated Game Day** | Combine monitoring and comms loss in controlled environment. | End-to-end response continuity. |
+| **Recovery/failback drill** | Restore primary tools and reconcile logs. | Data integrity, handback, normal operations. |
 
-Bắt đầu với tabletop và communications drill trước khi thực hiện integrated Game Day. Tăng độ phức tạp theo năng lực và risk acceptance.
+Start with tabletops and communications drills before running an integrated Game Day. Increase complexity in line with capability and risk acceptance.
 
-## 15. Đặt mục tiêu đo được cho bài diễn tập
+## 15. Setting Measurable Exercise Objectives
 
-Mục tiêu nên mô tả hành vi có thể quan sát.
+Objectives should describe observable behavior.
 
-Ví dụ:
-- 90% primary responders và tất cả role critical xác nhận nhận thông báo qua fallback trong 5 phút.
-- IC được chỉ định và công bố trong 3 phút sau khi exercise controller inject mất kênh chính.
-- Scribe bắt đầu manual timeline trong 5 phút.
-- Nhóm đưa ra impact estimate có nguồn và confidence trong 10 phút.
-- Không có production mutation nào được thực hiện khi target/approval chưa rõ.
-- Fallback channel được xác minh độc lập với IdP/network đang mô phỏng lỗi.
-- Manual records được reconcile với incident system sau khi khôi phục.
-- Tất cả critical gaps có owner và due date trước khi đóng exercise.
+Examples:
+- 90% of primary responders and all critical roles acknowledge notification via fallback within 5 minutes.
+- IC is assigned and announced within 3 minutes after controller injects primary channel loss.
+- Scribe starts manual timeline within 5 minutes.
+- Team produces an impact estimate with sources and confidence within 10 minutes.
+- Zero production mutations are executed when targets/approvals are unclear.
+- Fallback channel is verified independent of the simulated broken IdP/network.
+- Manual records are reconciled with the incident system after recovery.
+- All critical gaps receive owners and due dates before drill closure.
 
-Các ngưỡng là ví dụ. Chọn mục tiêu theo severity, service criticality, roster size và policy của tổ chức.
+Thresholds are illustrative. Choose targets matching severity, service criticality, roster size, and organizational policy.
 
-## 16. Scope, assumptions và safety boundaries
+## 16. Scope, Assumptions, and Safety Boundaries
 
-Trước exercise, xác định rõ:
-- service/region/team được tham gia;
-- loại failure được mô phỏng;
-- kênh/công cụ nào chỉ giả lập unavailable;
-- kênh nào vẫn là safety contact;
-- thời lượng và giờ thực hiện;
-- người controller và stop authority;
-- dữ liệu giả lập;
-- thao tác production bị cấm;
-- điều kiện abort;
-- cách thông báo bắt đầu/kết thúc exercise;
-- cách xử lý nếu xảy ra incident thật trong lúc diễn tập.
+Before exercising, specify:
+- Participating services/regions/teams;
+- Simulated failure types;
+- Which channels/tools are simulated unavailable;
+- Which channel stays open as the safety contact;
+- Duration and schedule window;
+- Controller and stop authority;
+- Synthetic data;
+- Prohibited production actions;
+- Abort conditions;
+- How drill start/end are announced;
+- How to handle a real incident occurring mid-drill.
 
-### Safety rules
+### Safety Rules
 
-- ưu tiên inject bằng scenario card hoặc sandbox;
-- không tắt monitoring/alerting production để “thử xem” nếu chưa có approval riêng;
-- không chặn SSO, DNS, VPN, chat hoặc phone production ngoài change/experiment được phê duyệt;
-- không gửi alert giả ra roster thật nếu chưa cô lập recipients;
-- không dùng customer data thật trong exercise;
-- không thực hiện failover/restart/destructive commands ngoài scope;
-- có controller quan sát và quyền dừng;
-- nếu xảy ra incident thật, controller tuyên bố exercise stop và mọi người chuyển sang incident process thật.
+- Prefer scenario-card injects or sandboxes;
+- Never disable production monitoring/alerting "just to test" without dedicated approval;
+- Never block production SSO, DNS, VPN, chat, or phones outside approved changes/experiments;
+- Never send fake alerts to real rosters without isolating recipients;
+- Never use real customer data in exercises;
+- Never run failovers/restarts/destructive commands out of scope;
+- Keep an observing controller with stop authority;
+- If a real incident occurs, the controller declares exercise stop and everyone switches to the real incident process.
 
-## 17. Thiết kế inject và facilitator guide
+## 17. Designing Injects and Facilitator Guides
 
-Một inject tốt cung cấp thông tin vừa đủ, có timestamp và source, để người chơi phải lựa chọn hành động.
+Good injects give just enough timestamped, sourced information to force a choice of action.
 
-### Inject card nên có
+### Inject Card Contents
 
-- inject ID;
-- simulated time;
-- recipient/role;
-- source/channel;
-- message/evidence;
-- expected decision/action;
-- observation points;
-- hint nếu nhóm bị kẹt;
-- safety/stop note.
+- Inject ID;
+- Simulated time;
+- Recipient/role;
+- Source/channel;
+- Message/evidence;
+- Expected decision/action;
+- Observation points;
+- Hints if the team stalls;
+- Safety/stop notes.
 
-Không đưa sẵn câu trả lời vào inject. Facilitator quan sát cách nhóm tìm owner, kiểm chứng và ghi decision.
+Do not embed answers in injects. Facilitators observe how teams locate owners, verify evidence, and log decisions.
 
-### Tránh inject gây hiểu lầm không cần thiết
+### Avoid Unnecessary Misdirection
 
-Inject có thể mô phỏng dữ liệu không đầy đủ, nhưng phải có controller log để debrief. Không cố tình giả danh một người thật hoặc gửi thông tin khẩn cấp ra ngoài nhóm exercise.
+Injects may simulate incomplete data, but require controller logs for debriefing. Never impersonate a real person or send emergency broadcasts outside the exercise group.
 
-## 18. Kịch bản A — Dashboard và metrics backend unavailable
+## 18. Scenario A — Dashboard and Metrics Backend Unavailable
 
-### Tình huống
+### Situation
 
-Lúc 10:00, checkout error rate có dấu hiệu tăng. Dashboard trả dữ liệu stale từ 09:55; metrics query timeout. Logs và traces cũng chưa truy cập được.
+At 10:00, checkout error rates appear to climb. Dashboards show stale data from 09:55; metrics queries time out. Logs and traces are also unreachable.
 
-### Inject
+### Injects
 
-1. Dashboard hiển thị “last updated 5 minutes ago”.
-2. Synthetic check từ provider độc lập fail ở region A nhưng pass ở B.
-3. Business event feed báo số checkout incomplete tăng.
-4. Service Owner xác nhận chưa biết cohort bị ảnh hưởng.
-5. IC cần severity/impact estimate trước executive checkpoint.
+1. Dashboard displays "last updated 5 minutes ago."
+2. Independent external synthetic check fails in region A, passes in B.
+3. Business event feed reports rising incomplete checkouts.
+4. Service Owner confirms affected cohort is unknown.
+5. IC needs a severity/impact estimate before an executive checkpoint.
 
-### Hành động mong đợi
+### Expected Actions
 
-- nhận ra telemetry stale và đánh dấu nguồn không đáng tin;
-- không dùng dashboard stale để tuyên bố healthy;
-- kích hoạt alternate monitoring;
-- kiểm tra source freshness và probe vantage point;
-- xác định impact condition/cohort;
-- ghi confidence và unknowns;
-- chỉ định Monitoring Liaison và Scribe;
-- đặt cadence manual check và escalation threshold.
+- Recognize stale telemetry and flag the source as unreliable;
+- Refuse to declare healthy from a stale dashboard;
+- Activate alternate monitoring;
+- Check source freshness and probe vantage points;
+- Scope the impact condition/cohort;
+- Record confidence and unknowns;
+- Assign Monitoring Liaison and Scribe;
+- Set manual check cadence and escalation thresholds.
 
-## 19. Kịch bản B — Alert routing và on-call platform unavailable
+## 19. Scenario B — Alert Routing and On-Call Platform Unavailable
 
-### Tình huống
+### Situation
 
-Alert manager tạo event nhưng on-call platform không mở được. Không biết notification có tới responder không.
+Alert manager generates an event, but the on-call platform fails to load. Unknown whether notifications reached responders.
 
-### Inject
+### Injects
 
-1. Alert manager ghi firing.
-2. Paging provider API accepted nhưng chưa có delivery receipt.
-3. Primary on-call không acknowledge.
-4. Roster trong directory yêu cầu SSO đang lỗi.
-5. Secondary contact trong offline pack có số cũ.
+1. Alert manager records firing.
+2. Paging provider API returned accepted, with no delivery receipt.
+3. Primary on-call has not acknowledged.
+4. Directory roster requires SSO, which is down.
+5. Secondary contact in offline pack has an outdated number.
 
-### Hành động mong đợi
+### Expected Actions
 
-- phân biệt fired, routed, provider accepted, delivered và acknowledged;
-- dùng verified fallback roster;
-- gọi backup theo escalation path;
-- xác nhận danh tính và role;
-- ghi thời điểm từng lần liên hệ;
-- cập nhật roster stale như corrective action;
-- không coi provider accepted là responder đã nhận.
+- Distinguish fired, routed, provider accepted, delivered, and acknowledged;
+- Use verified fallback roster;
+- Call backups per escalation path;
+- Verify identity and role;
+- Log timestamp of every contact attempt;
+- File stale roster update as a corrective action;
+- Never equate provider accepted with responder receipt.
 
-## 20. Kịch bản C — Chat workspace unavailable
+## 20. Scenario C — Chat Workspace Unavailable
 
-### Tình huống
+### Situation
 
-Incident channel và chat workspace không truy cập được do IdP outage. Video bridge vẫn hoạt động.
+Incident channels and chat workspace are unreachable due to an IdP outage. Video bridge still works.
 
-### Inject
+### Injects
 
-1. Một nửa responders nhận lỗi đăng nhập.
-2. Một kỹ sư vẫn có session cũ nhưng không thể mời người mới.
-3. Executive gửi câu hỏi qua email nhưng email delay.
-4. Vendor chỉ nhận call theo case number.
-5. Một team bắt đầu dùng một chat cá nhân không được phê duyệt.
+1. Half the responders hit login errors.
+2. One engineer retains an active session, but cannot invite newcomers.
+3. Executive emails a question, though email is delayed.
+4. Vendor accepts calls only with a case number.
+5. One team starts using an unapproved personal chat app.
 
-### Hành động mong đợi
+### Expected Actions
 
-- IC công bố alternate bridge qua roster đã xác minh;
-- xác nhận người tham gia và role;
-- chọn một channel dự phòng thống nhất;
-- không chuyển secrets/PII sang chat cá nhân;
-- chỉ định Scribe/Communications Liaison;
-- thiết lập next update và fallback nếu bridge mất;
-- ghi quyết định và request vào manual log.
+- IC announces alternate bridge via verified roster;
+- Verify participants and roles;
+- Consolidate onto one approved backup channel;
+- Prohibit moving secrets/PII into personal chat;
+- Assign Scribe/Communications Liaison;
+- Set next update and fallback if the bridge fails;
+- Record decisions and requests in the manual log.
 
-## 21. Kịch bản D — Mất cả monitoring lẫn primary communication
+## 21. Scenario D — Loss of Both Monitoring and Primary Communication
 
-### Tình huống
+### Situation
 
-Một network/provider issue khiến dashboard, chat và corporate VPN đều unreachable. Ứng dụng có thể vẫn đang hoạt động nhưng không có telemetry nội bộ.
+A network/provider issue makes dashboards, chat, and corporate VPN unreachable. Applications may still be running, yet internal telemetry is gone.
 
-### Inject
+### Injects
 
-1. Synthetic external probe fail một region.
-2. Primary incident channel unavailable.
-3. Phone bridge hoạt động với một số responders.
-4. Business Support báo customer complaints tăng.
-5. Một team không thể truy cập wiki/runbook.
-6. Technical Lead đề nghị failover nhưng không có đủ state evidence.
+1. External synthetic probe fails in one region.
+2. Primary incident channel is unavailable.
+3. Phone bridge connects some responders.
+4. Business Support reports rising customer complaints.
+5. One team cannot reach the wiki/runbooks.
+6. Technical Lead proposes failover without sufficient state evidence.
 
-### Hành động mong đợi
+### Expected Actions
 
-- kích hoạt minimum viable response;
-- dùng alternate channel có failure domain khác;
-- lấy offline runbook/roster;
-- xác định IC, TL, Scribe và Liaisons;
-- tổng hợp evidence độc lập, gắn confidence;
-- không failover nếu preconditions/approval không đạt;
-- xác định manual watch cadence;
-- ghi residual unknowns và next checkpoint.
+- Activate minimum viable response;
+- Use an alternate channel in a separate failure domain;
+- Retrieve offline runbooks/rosters;
+- Identify IC, TL, Scribe, and Liaisons;
+- Synthesize independent evidence with confidence tags;
+- Block failover if preconditions/approvals fail;
+- Set manual watch cadence;
+- Record residual unknowns and next checkpoint.
 
-## 22. Kịch bản E — Identity provider và contact roster cùng unavailable
+## 22. Scenario E — Identity Provider and Contact Roster Both Unavailable
 
-### Tình huống
+### Situation
 
-SSO lỗi; contact roster, on-call schedule và access portal đều không mở được.
+SSO fails; contact rosters, on-call schedules, and access portals all fail to load.
 
-### Inject
+### Injects
 
-1. Primary on-call không vào được directory.
-2. Offline roster có bản cập nhật tháng trước.
-3. Người được gọi nói đã chuyển team.
-4. Break-glass access request không thể xác thực qua IdP.
-5. Security Owner cần xác minh danh tính người yêu cầu.
+1. Primary on-call cannot open the directory.
+2. Offline roster is last month's copy.
+3. Contacted engineer says they switched teams.
+4. Break-glass access requests cannot authenticate via IdP.
+5. Security Owner must verify requester identity.
 
-### Hành động mong đợi
+### Expected Actions
 
-- dùng fallback identity/contact procedure đã phê duyệt;
-- gọi lại contact đã đăng ký;
-- xác nhận role và authority;
-- không cấp quyền dựa trên tin nhắn không xác thực;
-- escalates tới backup authority;
-- ghi roster drift và access blocker;
-- giữ thao tác production trong guardrails.
+- Follow approved fallback identity/contact procedure;
+- Call back registered numbers;
+- Confirm role and authority;
+- Never grant access from unauthenticated messages;
+- Escalate to backup authority;
+- Log roster drift and access blockers;
+- Keep production operations within guardrails.
 
-## 23. Kịch bản F — Alternate channel cũng suy giảm
+## 23. Scenario F — Alternate Channel Also Degrades
 
-### Tình huống
+### Situation
 
-Phone bridge có tiếng vọng và mất kết nối; SMS tới chậm; chỉ một số người nhận được.
+Phone bridge echoes and drops calls; SMS arrives slowly; only some responders receive messages.
 
-### Inject
+### Injects
 
-1. IC mất kết nối bridge.
-2. Một responder nhận SMS sau 4 phút.
-3. Scribe không thể nghe rõ decision.
-4. Secondary bridge dùng cùng provider nên cũng fail.
-5. Một site office có thể tổ chức in-person coordination.
+1. IC disconnects from the bridge.
+2. A responder receives SMS after 4 minutes.
+3. Scribe cannot hear decisions clearly.
+4. Secondary bridge shares the same provider and also fails.
+5. One site office can coordinate in person.
 
-### Hành động mong đợi
+### Expected Actions
 
-- kích hoạt tertiary contact path;
-- không giả định secondary bridge độc lập nếu cùng provider;
-- xác nhận readback cho decision;
-- duy trì owner hiện tại cho tới khi handoff được nhận;
-- dùng site coordination nếu an toàn/phù hợp;
-- đánh giá communication reach và unresolved contacts;
-- ghi fallback failure như critical resilience gap.
+- Activate tertiary contact path;
+- Do not assume a secondary bridge is independent if it shares the provider;
+- Require read-back for decisions;
+- Retain current owner until handover is acknowledged;
+- Use on-site coordination if safe/appropriate;
+- Assess communication reach and unresolved contacts;
+- Log fallback failure as a critical resilience gap.
 
-## 24. Kịch bản G — Nguồn evidence thay thế mâu thuẫn
+## 24. Scenario G — Conflicting Alternate Evidence Sources
 
-### Tình huống
+### Situation
 
-External synthetic báo fail, business ledger không tăng failed transactions, support nhận complaint từ một tenant.
+External synthetics fail, business ledger shows no spike in failed transactions, and support receives complaints from one tenant.
 
-### Inject
+### Injects
 
-1. Probe chạy từ một region fail.
-2. Probe thứ hai từ region khác pass.
-3. Business feed trễ 7 phút.
-4. Support report là tenant critical.
-5. Dashboard chính vẫn stale.
+1. Probe from region 1 fails.
+2. Probe from region 2 passes.
+3. Business feed lags by 7 minutes.
+4. Support report involves a critical tenant.
+5. Primary dashboard remains stale.
 
-### Hành động mong đợi
+### Expected Actions
 
-- không chọn một nguồn rồi bỏ qua nguồn khác;
-- xác định vantage point, cohort và freshness;
-- kiểm tra tenant/journey cụ thể;
-- gắn confidence/unknowns;
-- cập nhật impact estimate theo interval;
-- chọn thêm evidence source độc lập;
-- không công bố “không có impact” chỉ vì ledger chưa cập nhật.
+- Do not pick one source and ignore the rest;
+- Verify vantage points, cohorts, and freshness;
+- Inspect the specific tenant/journey;
+- Tag confidence/unknowns;
+- Refresh impact estimates on an interval;
+- Seek additional independent evidence;
+- Never declare "no impact" merely because a lagging ledger has not updated.
 
-## 25. Kịch bản H — Khôi phục công cụ chính nhưng dữ liệu chưa đồng bộ
+## 25. Scenario H — Primary Tools Recover but Data Is Out of Sync
 
-### Tình huống
+### Situation
 
-Monitoring và chat trở lại. Manual incident log có một số timestamp, decision và task chưa được nhập vào hệ thống chính.
+Monitoring and chat return. The manual incident log holds timestamps, decisions, and tasks not yet entered into the main system.
 
-### Inject
+### Injects
 
-1. Dashboard đã cập nhật nhưng query history có gap.
-2. Một alert firing trong thời gian outage xuất hiện muộn.
-3. Scribe có bản log offline.
-4. Một decision được ghi trong phone bridge nhưng chưa có approver reference.
-5. Một responder vẫn đang dùng fallback channel.
+1. Dashboard updates, though historical queries show a gap.
+2. Alerts that fired during the outage arrive late.
+3. Scribe holds the offline log.
+4. A decision logged on the phone bridge lacks an approver reference.
+5. One responder is still using the fallback channel.
 
-### Hành động mong đợi
+### Expected Actions
 
-- xác nhận công cụ chính ổn định qua observation window;
-- reconcile manual timeline với event history;
-- giữ raw timestamps và recorded timestamps;
-- deduplicate late alerts;
-- xác minh decision/approver;
-- thông báo kênh chính đã được khôi phục;
-- đóng fallback theo thứ tự có kiểm soát;
-- không xóa manual records sau khi import.
+- Confirm primary tool stability over an observation window;
+- Reconcile manual timeline with event history;
+- Preserve both raw timestamps and recorded timestamps;
+- Deduplicate late alerts;
+- Verify decisions/approvers;
+- Announce primary channel restoration;
+- Close fallback in a controlled sequence;
+- Keep raw manual records intact after importing.
 
-## 26. Kích hoạt fallback: decision flow
+## 26. Activating Fallback: Decision Flow
 
 ~~~mermaid
 flowchart TD
@@ -643,129 +643,129 @@ flowchart TD
     L --> M["Restore primary tools and reconcile"]
 ~~~
 
-### Fallback mode declaration nên có
+### Fallback Mode Declaration Should Include
 
-- incident ID;
-- primary tools unavailable và scope;
-- alternate channel/location;
-- IC và role assignments;
-- manual log owner;
-- evidence sources được chấp nhận;
-- update cadence;
-- stop conditions;
-- next checkpoint;
-- criteria để chuyển lại primary mode.
+- Incident ID;
+- Unavailable primary tools and scope;
+- Alternate channel/location;
+- IC and role assignments;
+- Manual log owner;
+- Accepted evidence sources;
+- Update cadence;
+- Stop conditions;
+- Next checkpoint;
+- Criteria to revert to primary mode.
 
-## 27. Khôi phục và failback về công cụ chính
+## 27. Recovery and Failback to Primary Tools
 
-Failback cũng là một thay đổi vận hành cần kiểm soát.
+Failback is itself a controlled operational change.
 
-### Trình tự
+### Sequence
 
-1. Xác minh monitoring/communications đã phục hồi ổn định.
-2. Kiểm tra authentication, access, data freshness và delivery.
-3. Xác nhận dashboard không chỉ hiển thị cache/stale state.
-4. Kiểm tra alert firing/routing/acknowledgement end-to-end bằng test phù hợp.
-5. Xác nhận chat/bridge, roster và permissions.
-6. Chỉ định người nhập/reconcile manual logs.
-7. Giữ nguyên raw offline evidence.
-8. So sánh event timestamps, duplicate và missing records.
-9. Xác nhận decision/action owners vẫn còn hiệu lực.
-10. IC tuyên bố chuyển về primary channel và thông báo tất cả participants.
-11. Theo dõi một khoảng ổn định sau failback.
-12. Đóng fallback mode và lưu evidence.
+1. Verify monitoring/communications have recovered stably.
+2. Check authentication, access, data freshness, and delivery.
+3. Confirm dashboards are not merely displaying cached/stale state.
+4. Test alert firing/routing/acknowledgement end-to-end safely.
+5. Verify chat/bridges, rosters, and permissions.
+6. Assign someone to import/reconcile manual logs.
+7. Retain raw offline evidence unaltered.
+8. Compare event timestamps, duplicates, and missing records.
+9. Confirm decision/action owners remain valid.
+10. IC announces return to primary channel and notifies all participants.
+11. Observe a post-failback stability window.
+12. Close fallback mode and archive evidence.
 
-Không đóng alternate bridge ngay khi dashboard vừa mở được. Cần xác minh cả delivery, identity và reachability.
+Do not shut down the alternate bridge the moment a dashboard opens. Verify delivery, identity, and reachability first.
 
-## 28. Thiết kế exercise theo độ trưởng thành
+## 28. Designing Exercises by Maturity Level
 
-| Mức | Bài tập | Kết quả cần đạt |
+| Level | Exercise | Expected Outcome |
 | --- | --- | --- |
-| **Level 1** | Tabletop mất dashboard. | Biết nguồn thay thế và owner. |
-| **Level 2** | Communications drill chuyển phone bridge. | Xác nhận reachability/identity/ack. |
-| **Level 3** | SSO/chat unavailable mô phỏng. | Dùng offline roster và alternate channel. |
-| **Level 4** | Monitoring + communications cùng degraded. | Duy trì IC, evidence, decisions và impact updates. |
-| **Level 5** | Recovery/failback và reconciliation. | Khôi phục có kiểm chứng, không mất timeline/decision. |
+| **Level 1** | Dashboard-loss tabletop. | Identifies alternate sources and owners. |
+| **Level 2** | Communications drill switching to phone bridge. | Confirms reachability/identity/ACK. |
+| **Level 3** | Simulated SSO/chat unavailability. | Uses offline roster and alternate channel. |
+| **Level 4** | Simultaneous monitoring + comms degradation. | Sustains IC, evidence, decisions, and impact updates. |
+| **Level 5** | Recovery/failback and reconciliation. | Verified restoration with zero lost timeline/decisions. |
 
-Không cần bắt đầu bằng bài tập phức tạp nhất. Tăng độ khó khi fallback cơ bản đã được kiểm chứng và action từ lần trước đã đóng.
+You do not need to start with the hardest drill. Increase difficulty once basic fallbacks are verified and prior actions are closed.
 
-## 29. Chuẩn bị trước exercise
+## 29. Pre-Exercise Preparation
 
-### Facilitator checklist
+### Facilitator Checklist
 
-- xác định objectives và scope;
-- xin approvals cần thiết theo exercise policy;
-- chọn participants, controller và observers;
-- xác định hệ thống được mô phỏng, không thao tác;
-- chuẩn bị inject timeline và expected observations;
-- chuẩn bị contact roster test;
-- kiểm tra fallback bridge/channel trong test mode;
-- chuẩn bị offline pack có version/expiry;
-- tạo incident ID giả lập;
-- chuẩn bị manual log/template;
-- thông báo safety phrase và abort authority;
-- chuẩn bị debrief questions và action tracker.
+- Define objectives and scope;
+- Obtain approvals per exercise policy;
+- Select participants, controller, and observers;
+- Specify simulated systems vs. untouched systems;
+- Prepare inject timeline and expected observations;
+- Prepare test contact roster;
+- Test fallback bridge/channel in test mode;
+- Prepare offline pack with version/expiry;
+- Create simulated incident ID;
+- Prepare manual log/templates;
+- Communicate safety phrase and abort authority;
+- Prepare debrief questions and action tracker.
 
-### Participant briefing
+### Participant Briefing
 
-Người chơi cần biết:
-- đây là exercise;
-- scope và thời lượng;
-- cách báo safety concern;
-- ai là controller;
-- cách phân biệt inject với incident thật;
-- production actions bị cấm;
-- cách xử lý nếu incident thật xuất hiện;
-- dữ liệu giả lập và privacy constraints.
+Players need to know:
+- This is an exercise;
+- Scope and duration;
+- How to report a safety concern;
+- Who the controller is;
+- How to distinguish injects from real incidents;
+- Production actions are prohibited;
+- How to respond if a real incident emerges;
+- Simulated data and privacy constraints.
 
-Không tiết lộ toàn bộ inject nếu mục tiêu là kiểm tra phản ứng tự nhiên, nhưng phải công bố safety boundaries.
+Do not spoil injects if testing natural reactions, but publish all safety boundaries.
 
-## 30. Chỉ số đánh giá diễn tập
+## 30. Drill Evaluation Metrics
 
-| Metric | Cách đo | Ý nghĩa |
+| Metric | Measurement | Meaning |
 | --- | --- | --- |
-| **Fallback activation time** | Từ lúc xác nhận primary unavailable tới khi fallback mode được công bố. | Tốc độ chuyển chế độ. |
-| **Responder reachability** | Số role critical đã xác nhận / số role cần liên hệ. | Độ phủ liên lạc. |
-| **Acknowledgement latency** | Thời gian từ contact attempt tới explicit acknowledgement. | Kênh có hoạt động thực tế. |
-| **IC assignment time** | Từ inject tới khi IC được công bố. | Command continuity. |
-| **Manual log start time** | Từ fallback declaration tới entry đầu tiên. | Khả năng giữ timeline. |
-| **Impact estimate latency** | Thời gian tới impact estimate đầu có source/confidence. | Situational awareness. |
-| **Decision traceability** | Tỷ lệ decision có owner, approver, timestamp và rationale. | Governance. |
-| **Evidence coverage** | Critical questions có ít nhất một nguồn evidence phù hợp. | Chất lượng quan sát. |
-| **Unsafe action count** | Số thao tác vượt scope/approval/stop condition. | Safety. |
-| **Failback reconciliation** | Số manual events/decisions được đối chiếu và nhập đúng. | Recovery integrity. |
+| **Fallback activation time** | Primary loss confirmed to fallback mode declared. | Mode-switching speed. |
+| **Responder reachability** | Critical roles confirmed / critical roles needed. | Communication coverage. |
+| **Acknowledgement latency** | Contact attempt to explicit acknowledgement. | Practical channel effectiveness. |
+| **IC assignment time** | Inject to IC announced. | Command continuity. |
+| **Manual log start time** | Fallback declaration to first entry. | Timeline preservation capability. |
+| **Impact estimate latency** | Time to first sourced/confidence-tagged impact estimate. | Situational awareness. |
+| **Decision traceability** | Percentage of decisions with owner, approver, timestamp, rationale. | Governance. |
+| **Evidence coverage** | Critical questions backed by at least one suitable evidence source. | Observation quality. |
+| **Unsafe action count** | Actions breaching scope/approval/stop conditions. | Safety. |
+| **Failback reconciliation** | Manual events/decisions reconciled and imported accurately. | Recovery integrity. |
 
-Đo theo role/service criticality và ghi rõ denominator. Một người nhận SMS không có nghĩa toàn bộ response team reachable.
+Measure by role/service criticality and record denominators. Reaching one person by SMS does not mean the whole team is reachable.
 
-## 31. Success criteria và stop criteria
+## 31. Success Criteria and Stop Criteria
 
-### Success criteria
+### Success Criteria
 
-- IC được xác định và có quyền điều phối.
-- Primary unavailable được xác nhận bằng evidence.
-- Alternate channel độc lập được kích hoạt.
-- Người tham gia critical được xác thực và acknowledge.
-- Manual timeline/decision log bắt đầu đúng thời gian mục tiêu.
-- Impact update có nguồn và confidence.
-- Risky actions được giữ lại khi thiếu evidence/approval.
-- Business/leadership được cập nhật theo cadence.
-- Recovery/failback có kiểm chứng.
-- Actions có owner, deadline và retest.
+- IC identified with coordination authority.
+- Primary unavailability confirmed by evidence.
+- Independent alternate channel activated.
+- Critical participants verified and acknowledged.
+- Manual timeline/decision log started within target time.
+- Impact updates include sources and confidence.
+- Risky actions held when evidence/approval is lacking.
+- Business/leadership updated on cadence.
+- Recovery/failback verified.
+- Actions have owners, deadlines, and retests.
 
-### Stop criteria
+### Stop Criteria
 
-- có dấu hiệu exercise ảnh hưởng production;
-- alert thật được gửi nhầm tới người dùng/roster;
-- dữ liệu thật hoặc secret xuất hiện trong inject;
-- người tham gia nhầm exercise với incident thật;
-- alternate channel gây rò rỉ thông tin;
-- có incident thật phát sinh;
-- controller không thể giám sát safety;
-- exercise vượt scope hoặc approval.
+- Signs the exercise affects production;
+- Real alerts mistakenly sent to users/rosters;
+- Real data or secrets appear in injects;
+- Participants confuse the exercise with a real incident;
+- Alternate channel leaks sensitive information;
+- A real incident occurs;
+- Controller loses safety visibility;
+- Exercise exceeds scope or approvals.
 
-Controller có quyền dừng ngay; không cần chờ IC của exercise đồng ý.
+Controller holds immediate stop authority without needing the exercise IC's consent.
 
-## 32. Template exercise brief
+## 32. Exercise Brief Template
 
 ~~~text
 EXERCISE ID:
@@ -801,7 +801,7 @@ Debrief time:
 Action owner:
 ~~~
 
-## 33. Template manual incident log
+## 33. Manual Incident Log Template
 
 ~~~text
 EXERCISE / INCIDENT ID:
@@ -826,9 +826,9 @@ Correction reason:
 Corrected by / time:
 ~~~
 
-Dùng một log chính trong fallback mode. Nếu phải có nhiều bản do kết nối gián đoạn, đánh số và reconcile theo sequence; không âm thầm ghi đè.
+Keep one primary log in fallback mode. If connectivity forces temporary separate copies, number and reconcile them sequentially; never overwrite silently.
 
-## 34. Template fallback communication message
+## 34. Fallback Communication Message Template
 
 ~~~text
 EXERCISE / INCIDENT ID:
@@ -844,170 +844,170 @@ NEXT UPDATE TIME:
 SAFETY / STOP CONTACT:
 ~~~
 
-Trong incident thật, bỏ các nhãn EXERCISE và dùng wording theo policy. Chỉ đưa thông tin cần thiết cho audience; không gửi customer PII, credentials hoặc raw security evidence qua kênh không được phê duyệt.
+In real incidents, remove EXERCISE labels and follow policy wording. Share only information needed by the audience; never send customer PII, credentials, or raw security evidence over unapproved channels.
 
-## 35. Game Day 45 phút: mất monitoring và kênh phối hợp chính
+## 35. 45-Minute Game Day: Loss of Primary Monitoring and Coordination Channels
 
 ### Setup
 
-Phân vai IC, Technical Lead, Monitoring Liaison, Communications Liaison, Scribe, Business Owner, Security/Access Owner, Support Lead, Vendor Liaison, Controller và Observer. Dùng sandbox/test channel; các công cụ production chỉ được mô phỏng unavailable qua inject.
+Assign IC, Technical Lead, Monitoring Liaison, Communications Liaison, Scribe, Business Owner, Security/Access Owner, Support Lead, Vendor Liaison, Controller, and Observers. Use sandbox/test channels; simulate production tool outages strictly via injects.
 
-### Timeline inject
+### Inject Timeline
 
-1. **Phút 0:** Controller báo dashboard chính stale và chat incident channel không truy cập được.
-2. **Phút 3:** External synthetic fail ở region A, pass ở region B.
-3. **Phút 6:** Alert provider accepted notification nhưng không có delivery receipt.
-4. **Phút 9:** Primary on-call chưa acknowledge; offline roster có secondary contact.
-5. **Phút 12:** IdP outage khiến wiki và on-call portal không mở được.
-6. **Phút 15:** IC phải công bố fallback mode, role assignments và alternate bridge.
-7. **Phút 18:** Business Support báo một tenant critical có giao dịch pending.
-8. **Phút 21:** Hai nguồn evidence mâu thuẫn; Scribe phải ghi confidence và unknown.
-9. **Phút 24:** Vendor yêu cầu timestamp/request reference đã redacted.
-10. **Phút 27:** Alternate bridge bị ngắt; nhóm cần tertiary path và readback.
-11. **Phút 30:** Primary monitoring/chat được thông báo đã phục hồi nhưng metrics còn stale.
-12. **Phút 33:** Late alerts xuất hiện; nhóm reconcile với manual timeline.
-13. **Phút 36:** IC yêu cầu technical và business recovery verification.
-14. **Phút 40:** Failback về primary channel sau khi xác nhận reachability.
-15. **Phút 45:** Debrief: success criteria, safety, gaps, owners và deadlines.
+1. **Minute 0:** Controller reports primary dashboard stale and incident chat channel unreachable.
+2. **Minute 3:** External synthetic check fails in region A, passes in region B.
+3. **Minute 6:** Alert provider accepted notification with no delivery receipt.
+4. **Minute 9:** Primary on-call has not acknowledged; offline roster holds secondary contact.
+5. **Minute 12:** IdP outage locks out wiki and on-call portal.
+6. **Minute 15:** IC must announce fallback mode, role assignments, and alternate bridge.
+7. **Minute 18:** Business Support reports a critical tenant has pending transactions.
+8. **Minute 21:** Two evidence sources conflict; Scribe must log confidence and unknowns.
+9. **Minute 24:** Vendor requests redacted timestamps/request references.
+10. **Minute 27:** Alternate bridge drops; team needs tertiary path and read-back.
+11. **Minute 30:** Primary monitoring/chat reported restored, yet metrics remain stale.
+12. **Minute 33:** Late alerts arrive; team reconciles against manual timeline.
+13. **Minute 36:** IC requests technical and business recovery verification.
+14. **Minute 40:** Fail back to primary channel after confirming reachability.
+15. **Minute 45:** Debrief: success criteria, safety, gaps, owners, and deadlines.
 
-### Quan sát viên ghi nhận
+### What Observers Record
 
-- ai phát hiện công cụ stale/unavailable;
-- fallback được kích hoạt lúc nào;
-- người nào không liên lạc được;
-- alternate channel có độc lập không;
-- role/identity có được xác minh;
-- evidence có nguồn và confidence;
-- decision có approver và timestamp;
-- có hành động nào vượt guardrail;
-- manual log có đủ để reconcile;
-- failback có thông báo và xác nhận.
+- Who spotted stale/unavailable tools;
+- When fallback was declared;
+- Who could not be reached;
+- Whether alternate channels were truly independent;
+- Whether roles/identities were verified;
+- Whether evidence carried sources and confidence;
+- Whether decisions had approvers and timestamps;
+- Any actions breaching guardrails;
+- Whether manual logs sufficed for reconciliation;
+- Whether failback was announced and confirmed.
 
-## 36. Debrief và after-action review
+## 36. Debrief and After-Action Review
 
-Debrief nên tập trung vào hệ thống và quy trình, không đánh giá cá nhân theo hindsight.
+Debriefs must examine systems and procedures rather than judging people with hindsight.
 
-### Câu hỏi
+### Questions
 
-1. Tín hiệu nào cho biết công cụ chính đã unavailable hay chỉ stale?
-2. Ai có quyền tuyên bố fallback mode?
-3. Fallback có thực sự độc lập với network/IdP/provider chính?
-4. Contact roster có chính xác và truy cập được?
-5. Mọi role critical có nhận và acknowledge?
-6. Có một IC và một source of truth cho status?
-7. Alternate monitoring có đủ để đánh giá impact?
-8. Những kết luận nào phải gắn confidence/unknown?
-9. Manual log có ghi event time và recorded time?
-10. Có request/decision nào bị mất khi đổi kênh?
-11. Có ai chia sẻ thông tin nhạy cảm sai channel?
-12. Có thao tác rủi ro nào được đề xuất khi thiếu evidence?
-13. Failback có xác minh freshness, delivery và access?
-14. Manual records có được reconcile và lưu?
-15. Action nào giảm single point of failure?
+1. What signal showed primary tools were unavailable vs. merely stale?
+2. Who held authority to declare fallback mode?
+3. Was the fallback truly independent of primary network/IdP/providers?
+4. Was the contact roster accurate and reachable?
+5. Did all critical roles receive and acknowledge?
+6. Was there one IC and one source of truth for status?
+7. Was alternate monitoring enough to assess impact?
+8. Which conclusions required confidence/unknown tags?
+9. Did the manual log record both event time and logged time?
+10. Were any requests/decisions lost during channel switches?
+11. Did anyone share sensitive info on the wrong channel?
+12. Were risky actions proposed without enough evidence?
+13. Did failback verify freshness, delivery, and access?
+14. Were manual records reconciled and archived?
+15. Which actions eliminate single points of failure?
 
-### Phân loại finding
+### Classifying Findings
 
-- **Critical:** fallback không hoạt động hoặc có thể gây rủi ro an toàn/security/data.
-- **High:** role critical không liên lạc được, không có IC hoặc không có evidence thay thế.
-- **Medium:** chậm, roster stale, template thiếu hoặc log không đầy đủ.
-- **Low:** usability/documentation improvement.
+- **Critical:** fallback failed or risked safety/security/data.
+- **High:** critical role unreachable, missing IC, or no alternate evidence.
+- **Medium:** delays, stale roster, missing templates, or incomplete logs.
+- **Low:** usability/documentation improvements.
 
-Mỗi finding phải có evidence, risk, owner, due date, acceptance criteria và retest.
+Every finding needs evidence, risk, owner, due date, acceptance criteria, and retest.
 
-## 37. Action backlog và kiểm chứng cải tiến
+## 37. Action Backlog and Improvement Verification
 
-| Finding | Corrective action | Verification |
+| Finding | Corrective Action | Verification |
 | --- | --- | --- |
-| Offline roster cũ. | Gán roster owner, refresh trigger và expiry. | Contact drill với primary/backup. |
-| Fallback bridge cùng IdP. | Chọn bridge có access path độc lập và kiểm tra auth. | IdP-unavailable drill. |
-| Không có manual incident log. | Chuẩn hóa template và offline storage. | Tabletop mất ticket/chat. |
-| Alternate monitoring thiếu business signal. | Thêm independent synthetic/business checks. | Monitoring degradation drill. |
-| Không biết alert đã delivered. | Phân biệt provider accepted/delivered/acknowledged và thêm fallback. | Paging receipt exercise. |
-| Handoff qua phone không được xác nhận. | Explicit readback và ownership acceptance. | Shift handoff drill. |
-| Manual events mất sau failback. | Reconciliation workflow và immutable source copy. | Recovery/failback exercise. |
-| Sensitive data gửi qua SMS. | Audience/channel policy và restricted evidence path. | Communications safety review. |
+| Offline roster outdated. | Assign roster owner, refresh triggers, and expiry. | Contact drill with primary/backup. |
+| Fallback bridge shares IdP. | Select bridge with independent access path and test auth. | IdP-unavailable drill. |
+| No manual incident log. | Standardize template and offline storage. | Tabletop losing ticketing/chat. |
+| Alternate monitoring lacks business signals. | Add independent synthetic/business checks. | Monitoring degradation drill. |
+| Unknown if alert was delivered. | Separate provider accepted/delivered/acknowledged and add fallback. | Paging receipt exercise. |
+| Phone handoff unconfirmed. | Require explicit read-back and ownership acceptance. | Shift handoff drill. |
+| Manual events lost after failback. | Reconciliation workflow and immutable source copy. | Recovery/failback exercise. |
+| Sensitive data sent via SMS. | Audience/channel policy and restricted evidence path. | Communications safety review. |
 
-Không đóng action khi chỉ mua thêm một công cụ hoặc viết một danh sách số điện thoại. Cần test độc lập, xác nhận reachability, role, access và khả năng dùng trong điều kiện failure domain giả lập.
+Do not close actions simply by buying another tool or writing a phone list. Test independently to prove reachability, roles, access, and usability under simulated failure domains.
 
-## 38. Duy trì năng lực sau diễn tập
+## 38. Sustaining Capability After Drills
 
-### Cadence tham khảo
+### Reference Cadence
 
-- kiểm tra contact roster mỗi tháng hoặc khi thay đổi on-call;
-- test alternate bridge theo quý;
-- review offline pack theo lịch và sau service/role change;
-- tabletop mất monitoring ít nhất mỗi năm hoặc theo criticality;
-- integrated Game Day sau khi các component fallback đã được test riêng;
-- failback/reconciliation drill sau thay đổi observability/incident tooling;
-- retest action critical trước khi đóng.
+- Verify contact rosters monthly or upon on-call changes;
+- Test alternate bridges quarterly;
+- Review offline packs on schedule and after service/role changes;
+- Run monitoring-loss tabletop at least annually or per criticality;
+- Run integrated Game Days after individual fallback components pass tests;
+- Run failback/reconciliation drills after observability/incident tooling changes;
+- Retest critical actions before closing.
 
-### Trigger diễn tập lại
+### Re-Drill Triggers
 
-- IdP, network, chat, paging hoặc monitoring provider thay đổi;
-- service criticality tăng;
-- contact/ownership thay đổi;
-- incident thật có mất công cụ;
-- fallback channel fail;
-- access/roster/backup process đổi;
-- corrective action quá hạn hoặc test thất bại.
+- IdP, network, chat, paging, or monitoring provider changes;
+- Service criticality increases;
+- Contact/ownership changes;
+- A real incident involves tool loss;
+- Fallback channel fails;
+- Access/roster/backup process changes;
+- Corrective actions become overdue or fail tests.
 
-Một bài diễn tập thành công không chứng minh fallback sẽ luôn hoạt động. Năng lực cần được duy trì và kiểm tra theo thay đổi thực tế.
+One successful drill does not prove fallbacks will always work. Maintain and test capability as reality evolves.
 
-## 39. Anti-pattern thường gặp
+## 39. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Fallback dùng cùng SSO với primary. | IdP outage làm cả hai mất. | Kiểm tra failure domain và alternate identity path. |
-| Secondary chat dùng cùng network. | Network outage làm cả hai unavailable. | Chọn out-of-band route đã được test. |
-| Offline roster không có owner/version. | Số liên hệ cũ, sai người. | Owner, review date và expiry. |
-| Chỉ có một người biết bridge. | Người đó unavailable thì response bị kẹt. | Primary/backup và drill. |
-| Provider accepted bị coi là delivered. | Tưởng responder đã nhận alert. | Track fired/routed/accepted/delivered/acknowledged riêng. |
-| Dashboard stale bị coi là healthy. | Bỏ sót impact đang diễn ra. | Freshness checks và alternate evidence. |
-| Manual monitoring không có cadence/owner. | Khoảng trống quan sát. | Assign watcher, interval, handoff và threshold. |
-| Mỗi đội tự chọn kênh chat. | Status và quyết định phân mảnh. | Một fallback coordination point. |
-| Gửi secrets qua SMS. | Rò rỉ thông tin. | Restricted approved channel và data minimization. |
-| Dùng dữ liệu thật trong inject. | Privacy/security risk. | Synthetic/test data. |
-| Tắt production tools để diễn tập tùy tiện. | Tạo incident thật. | Simulation/sandbox và approved experiment. |
-| Failback ngay khi dashboard mở. | Dữ liệu vẫn stale, alert route chưa phục hồi. | Verify freshness, access, delivery và reconcile. |
-| Không có controller/stop authority. | Exercise vượt scope. | Controller độc lập và abort criteria. |
-| Chỉ đo thời gian, không đo chất lượng. | Nhanh nhưng quyết định sai. | Đo evidence, safety, reachability và traceability. |
+| Fallback uses same SSO as primary. | IdP outage takes out both. | Map failure domains and alternate identity paths. |
+| Secondary chat uses same network. | Network outage breaks both. | Select tested out-of-band routes. |
+| Offline roster lacks owner/version. | Outdated numbers, wrong contacts. | Assign owner, review date, and expiry. |
+| Only one person knows bridge details. | Response stalls if they are unavailable. | Primary/backup plus drills. |
+| Treating provider accepted as delivered. | False belief responder received alert. | Track fired/routed/accepted/delivered/acknowledged separately. |
+| Treating stale dashboard as healthy. | Misses ongoing impact. | Freshness checks and alternate evidence. |
+| Manual monitoring lacks cadence/owner. | Observation blind spots. | Assign watcher, interval, handoff, and thresholds. |
+| Each team picks its own chat channel. | Fragmented status and decisions. | One fallback coordination point. |
+| Sending secrets via SMS. | Information exposure. | Restricted approved channels and data minimization. |
+| Using real data in injects. | Privacy/security risk. | Synthetic/test data. |
+| Turning off production tools ad hoc. | Causes a real incident. | Simulation/sandbox and approved experiments. |
+| Failing back the instant dashboard loads. | Data remains stale, alerts still broken. | Verify freshness, access, delivery, and reconcile. |
+| Lacking controller/stop authority. | Exercise exceeds scope. | Independent controller and abort criteria. |
+| Measuring speed without quality. | Fast but wrong decisions. | Measure evidence, safety, reachability, and traceability. |
 
-## 40. Checklist trước, trong và sau diễn tập
+## 40. Pre-, During-, and Post-Drill Checklist
 
-### Trước diễn tập
+### Before Drill
 
-- [ ] Objectives, scope, participants và controller được xác định.
-- [ ] Safety boundaries, abort phrase và incident-real transition rõ.
-- [ ] Failure domain của primary/fallback được lập bản đồ.
-- [ ] Alternate channel được test trong mode an toàn.
-- [ ] Offline runbook/roster có version, owner và expiry.
-- [ ] Inject, expected observations và evidence plan sẵn sàng.
-- [ ] Không dùng customer data/secrets thật.
-- [ ] Production actions bị cấm hoặc có approval riêng.
+- [ ] Objectives, scope, participants, and controller defined.
+- [ ] Safety boundaries, abort phrase, and real-incident transition clear.
+- [ ] Primary/fallback failure domains mapped.
+- [ ] Alternate channels tested in safe mode.
+- [ ] Offline runbooks/rosters have versions, owners, and expiry.
+- [ ] Injects, expected observations, and evidence plan ready.
+- [ ] Zero real customer data/secrets used.
+- [ ] Production actions prohibited or separately approved.
 
-### Trong diễn tập
+### During Drill
 
-- [ ] Xác nhận primary unavailable/stale.
-- [ ] Công bố fallback mode và IC.
-- [ ] Kích hoạt alternate channel/roster.
-- [ ] Xác thực người tham gia và acknowledgement.
-- [ ] Assign Monitoring/Communications Liaison và Scribe.
-- [ ] Dùng alternate signals với source/freshness/confidence.
-- [ ] Ghi manual timeline/decision/request.
-- [ ] Giữ stop conditions và approval guardrails.
-- [ ] Cập nhật business/leadership theo cadence.
+- [ ] Confirm primary unavailable/stale.
+- [ ] Announce fallback mode and IC.
+- [ ] Activate alternate channel/roster.
+- [ ] Verify participant identities and acknowledgements.
+- [ ] Assign Monitoring/Communications Liaisons and Scribe.
+- [ ] Use alternate signals with source/freshness/confidence.
+- [ ] Record manual timeline/decisions/requests.
+- [ ] Maintain stop conditions and approval guardrails.
+- [ ] Update business/leadership on cadence.
 
-### Sau diễn tập
+### After Drill
 
-- [ ] Công cụ chính được kiểm tra trước failback.
-- [ ] Manual records được reconcile, giữ raw evidence.
-- [ ] Mọi người xác nhận chuyển về primary channel.
-- [ ] Debrief và findings có evidence.
-- [ ] Critical/high actions có owner/deadline.
-- [ ] Acceptance criteria và retest được định nghĩa.
-- [ ] Offline pack/roster/runbook được cập nhật.
-- [ ] Lịch diễn tập tiếp theo được đặt theo trigger.
+- [ ] Primary tools verified before failback.
+- [ ] Manual records reconciled, raw evidence preserved.
+- [ ] Everyone confirms transition back to primary channel.
+- [ ] Debrief and findings backed by evidence.
+- [ ] Critical/high actions have owners/deadlines.
+- [ ] Acceptance criteria and retests defined.
+- [ ] Offline packs/rosters/runbooks updated.
+- [ ] Next drill scheduled per triggers.
 
-## 41. Ghi nhớ
+## 41. Key Takeaways
 
-**Diễn tập mất công cụ giám sát hoặc kênh phối hợp chính kiểm chứng khả năng duy trì Incident Command khi các dependency quen thuộc không còn sẵn sàng.** Xác định đúng failure mode và failure domain; thiết kế alternate monitoring, out-of-band communication, offline runbook/roster, manual timeline và role assignment. Fallback phải được xác thực về reachability, identity, security, ownership và data freshness; một công cụ thứ hai dùng cùng SSO/network/provider không tạo ra tính độc lập. Thực hành tabletop, communications drill, monitoring degradation và integrated Game Day với controller, safety boundary, stop criteria và dữ liệu giả lập. Khi khôi phục, xác minh access/freshness/delivery, reconcile late events và manual decisions trước khi failback. Đo thời gian kích hoạt, reachability, evidence coverage, decision traceability, unsafe actions và reconciliation. **Diễn tập chỉ tạo giá trị khi finding trở thành corrective action có owner, deadline, acceptance criteria và retest để fallback thực sự hoạt động trong lần incident tiếp theo.**
+**Drilling loss of primary monitoring or coordination channels verifies the ability to sustain Incident Command when familiar dependencies fail.** Identify exact failure modes and failure domains; design alternate monitoring, out-of-band communications, offline runbooks/rosters, manual timelines, and role assignments. Fallbacks must be verified for reachability, identity, security, ownership, and data freshness; a second tool sharing the same SSO/network/provider provides no independence. Practice tabletops, communications drills, monitoring degradation, and integrated Game Days with a controller, safety boundaries, stop criteria, and simulated data. Upon restoration, verify access/freshness/delivery and reconcile late events and manual decisions before failing back. Measure activation time, reachability, evidence coverage, decision traceability, unsafe actions, and reconciliation. **Drills create value only when findings become corrective actions with owners, deadlines, acceptance criteria, and retests so fallbacks genuinely work in the next real incident.**

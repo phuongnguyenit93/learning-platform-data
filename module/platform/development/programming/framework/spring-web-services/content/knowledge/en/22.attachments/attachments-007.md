@@ -1,33 +1,33 @@
-# Cấu hình message factory hỗ trợ tệp đính kèm theo phiên bản
+# Configuring Attachment-Capable Message Factories by Version
 
-## 1. Tại sao chọn message factory là quyết định quan trọng khi SOAP có tệp đính kèm?
+## 1. Why Is Choosing a Message Factory Critical When SOAP Carries Attachments?
 
-Trong module **SPRING_WEB_SERVICES**, một dịch vụ SOAP theo hướng **contract-first** sử dụng **XSD/WSDL** để thống nhất thông điệp, **JAXB/OXM** để ánh xạ XML thành đối tượng Java, `@Endpoint` và `WebServiceTemplate` để xử lý và gọi dịch vụ, còn các interceptor xử lý **SOAP Fault, XML security, WS-Security, chứng chỉ và kiểm thử tương thích**. Khi thông điệp mang một tệp PDF, hình ảnh, tài liệu scan hoặc chứng từ nhị phân lớn, chỉ biết cách marshal XML không còn đủ.
+In the **SPRING_WEB_SERVICES** module, a **contract-first** SOAP service uses **XSD/WSDL** to define messages, **JAXB/OXM** to map XML to Java objects, `@Endpoint` and `WebServiceTemplate` to handle and invoke services, and interceptors for **SOAP Faults, XML security, WS-Security, certificates, and interoperability testing**. When messages carry a PDF file, image, scanned document, or large binary artifact, knowing only how to marshal XML is no longer enough.
 
-Spring Web Services dùng **`WebServiceMessageFactory`** để tạo và đọc SOAP message. Factory quyết định kiểu triển khai `SoapMessage`, cách parse/serialize Envelope và khả năng xử lý **MIME attachments**. Hai lựa chọn phổ biến là:
+Spring Web Services uses **`WebServiceMessageFactory`** to create and read SOAP messages. The factory determines the `SoapMessage` implementation, how the Envelope is parsed/serialized, and how **MIME attachments** are handled. Two common options are:
 
-- **`SaajSoapMessageFactory`**: sử dụng API **SOAP with Attachments (SAAJ)**, dễ phù hợp với các tích hợp SOAP thông thường; SAAJ dựa nhiều trên mô hình DOM nên cần đánh giá bộ nhớ với thông điệp lớn.
-- **`AxiomSoapMessageFactory`**: dựa trên **AXIOM/StAX**, có các tùy chọn **payload caching**, **attachment caching**, ngưỡng lưu tệp lớn xuống đĩa. Nó có thể phù hợp với khối lượng dữ liệu lớn, nhưng một số chế độ streaming **không tương thích** với mapping/interceptor cần đọc payload nhiều lần.
+- **`SaajSoapMessageFactory`**: built on the **SOAP with Attachments API for Java (SAAJ)**, well suited for standard SOAP integrations; SAAJ relies heavily on a DOM model, so memory usage must be evaluated for large messages.
+- **`AxiomSoapMessageFactory`**: built on **AXIOM/StAX**, offering **payload caching**, **attachment caching**, and disk-spooling thresholds for large files. It can fit large payloads well, though certain streaming modes are **incompatible** with mappings/interceptors that read the payload multiple times.
 
-Điểm mấu chốt: **cả hai có thể hỗ trợ tệp đính kèm** khi dependency, SOAP version và cấu hình phù hợp. Không nên đánh đồng “có tệp đính kèm” với “bắt buộc dùng AXIOM” hoặc “cứ đổi factory là tự có MTOM”.
+Key takeaway: **both can support attachments** when dependencies, SOAP version, and configuration align. Never equate "has attachments" with "must use AXIOM" or "swapping the factory automatically enables MTOM".
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài thuộc chương **Tệp đính kèm**, bạn sẽ:
+After this lesson in the **Attachments** chapter, you will be able to:
 
-1. Phân biệt **SwA/MIME attachment**, **MTOM/XOP** và `xs:base64Binary` nội tuyến.
-2. Hiểu `WebServiceMessageFactory`, `SoapMessageFactory`, `MimeMessage`, `Attachment` và vai trò của JAXB `Jaxb2Marshaller`.
-3. Chọn và cấu hình **SAAJ** hoặc **AXIOM** theo **Spring-WS generation**, **SOAP 1.1/1.2** và nhu cầu bộ nhớ.
-4. Giải thích chính xác ý nghĩa `setAttachmentCaching`, `setAttachmentCacheThreshold`, `setPayloadCaching` và điểm xung đột với `@PayloadRoot`.
-5. Viết client/server Spring-WS gửi, nhận và kiểm tra tệp đính kèm qua `MimeMessage`/`MessageContext`.
-6. Thiết kế JAXB MTOM từ XSD, không để binary data vô tình trở thành chuỗi base64 khổng lồ.
-7. Kiểm thử MIME headers, `Content-ID`, lỗi thiếu tệp, attachment lớn, WS-Security, chứng chỉ, SOAP Fault và khả năng tương thích với đối tác.
+1. Distinguish **SwA/MIME attachments**, **MTOM/XOP**, and inline `xs:base64Binary`.
+2. Understand `WebServiceMessageFactory`, `SoapMessageFactory`, `MimeMessage`, `Attachment`, and the role of JAXB `Jaxb2Marshaller`.
+3. Select and configure **SAAJ** or **AXIOM** according to **Spring-WS generation**, **SOAP 1.1/1.2**, and memory requirements.
+4. Explain accurately what `setAttachmentCaching`, `setAttachmentCacheThreshold`, and `setPayloadCaching` do, and where they conflict with `@PayloadRoot`.
+5. Build Spring-WS clients and servers that send, receive, and validate attachments via `MimeMessage`/`MessageContext`.
+6. Design JAXB MTOM mappings from XSD without accidentally letting binary data inflate into giant base64 strings.
+7. Test MIME headers, `Content-ID`s, missing-file errors, large attachments, WS-Security, certificates, SOAP Faults, and partner interoperability.
 
-> **Nguyên tắc:** Message factory và JAXB marshaller là **hai quyết định khác nhau**. Factory tạo/đọc SOAP Envelope cùng MIME parts; JAXB ánh xạ payload XML và có thể phối hợp MTOM theo hợp đồng. Cần cấu hình và kiểm thử **cả hai**.
+> **Principle:** Message factory and JAXB marshaller are **two separate decisions**. The factory creates/reads the SOAP Envelope and MIME parts; JAXB maps XML payloads and coordinates MTOM per contract. You must configure and test **both**.
 
-## 2. Tệp đính kèm nằm ở đâu trong một SOAP message?
+## 2. Where Do Attachments Live Inside a SOAP Message?
 
-Một SOAP request thông thường có **HTTP headers** và một **SOAP Envelope**. Với tệp nhị phân, HTTP entity có thể trở thành **MIME multipart package**, trong đó root part là SOAP/XML và một hoặc nhiều part khác chứa nhị phân.
+A typical SOAP request contains **HTTP headers** and a **SOAP Envelope**. With binary files, the HTTP entity becomes a **MIME multipart package**, where the root part holds SOAP/XML and one or more additional parts hold binary data.
 
 ```mermaid
 flowchart TD
@@ -36,76 +36,76 @@ flowchart TD
     B --> D["MIME attachment: PDF/image"]
     B --> E["MIME attachment: optional metadata"]
     C --> F["SOAP Header: WS-Security / Addressing"]
-    C --> G["SOAP Body: XML theo XSD"]
+    C --> G["SOAP Body: XML per XSD"]
     G --> H["Reference / XOP include / business metadata"]
-    H -. "Liên kết theo Content-ID/policy" .-> D
+    H -. "Linked via Content-ID/policy" .-> D
     G --> I["Spring-WS endpoint + application service"]
     D --> I
 ```
 
-Hình trên là **sơ đồ khái niệm**, không phải khẳng định mọi attachment đều có một `xop:Include` trong SOAP Body. Cách tham chiếu attachment phụ thuộc **SwA hay MTOM/XOP** và contract đã công bố.
+The diagram above is **conceptual**, not a claim that every attachment has an `xop:Include` in the SOAP Body. How attachments are referenced depends on **SwA vs. MTOM/XOP** and the published contract.
 
-### 2.1. Vai trò của các API Spring-WS
+### 2.1. Roles of Spring-WS APIs
 
-| API | Vai trò chính |
+| API | Primary role |
 | --- | --- |
-| `WebServiceMessageFactory` | Tạo message mới hoặc đọc message từ `InputStream`; không phải service nghiệp vụ. |
-| `SoapMessageFactory` | Factory SOAP với thuộc tính `soapVersion`; các implementation gồm SAAJ và AXIOM. |
-| `SoapMessage` | Đại diện SOAP Envelope, Header, Body, Fault, SOAPAction; cũng là `MimeMessage`. |
-| `MimeMessage` | Truy cập/tạo attachments qua `addAttachment(...)`, `getAttachment(...)`, `getAttachments()`; hỗ trợ thông tin XOP package. |
-| `Attachment` | Truy cập `contentId`, `contentType`, `size`, `InputStream` hoặc `DataHandler` của một MIME part. |
-| `Jaxb2Marshaller` | Marshal/unmarshal XML payload; `mtomEnabled` hỗ trợ tối ưu binary field theo điều kiện binding. |
-| `WebServiceTemplate` | Tạo request bằng factory, gọi HTTP sender, xử lý SOAP response/Fault. |
-| `MessageContext` | Cho endpoint/interceptor truy cập SOAP request và response đang xử lý. |
+| `WebServiceMessageFactory` | Creates new messages or reads messages from an `InputStream`; not a business service. |
+| `SoapMessageFactory` | SOAP factory with `soapVersion` property; implementations include SAAJ and AXIOM. |
+| `SoapMessage` | Represents SOAP Envelope, Header, Body, Fault, and SOAPAction; also implements `MimeMessage`. |
+| `MimeMessage` | Accesses/adds attachments via `addAttachment(...)`, `getAttachment(...)`, `getAttachments()`; exposes XOP package helpers. |
+| `Attachment` | Accesses `contentId`, `contentType`, `size`, `InputStream`, or `DataHandler` of a MIME part. |
+| `Jaxb2Marshaller` | Marshals/unmarshals XML payloads; `mtomEnabled` enables optimizing binary fields when binding conditions permit. |
+| `WebServiceTemplate` | Creates requests via the factory, invokes the HTTP sender, and processes SOAP responses/Faults. |
+| `MessageContext` | Exposes the in-flight SOAP request and response to endpoints and interceptors. |
 
-Các tên API được dùng theo thế hệ **Spring Web Services 4.1.x / Spring Framework 6+** với các kiểu Jakarta tương ứng; ở phiên bản cũ cần kiểm tra dependency/package tương thích.
+API names follow the **Spring Web Services 4.1.x / Spring Framework 6+** generation with corresponding Jakarta types; on older branches, verify compatible dependencies and packages.
 
-### 2.2. Content-Type của MIME package không giống Content-Type của từng part
+### 2.2. Package `Content-Type` Differs from Individual Part `Content-Type`
 
-Một HTTP request SOAP 1.1 **không có attachment** thường dùng:
+A SOAP 1.1 HTTP request **without attachments** typically uses:
 
 ```http
 Content-Type: text/xml; charset=utf-8
 SOAPAction: "https://example.com/documents/UploadDocument"
 ```
 
-Khi có MIME parts, top-level `Content-Type` có thể là:
+When MIME parts are present, the top-level `Content-Type` looks like:
 
 ```http
 Content-Type: multipart/related; boundary="----soap-boundary-01"; type="text/xml"; start="<soap-root@example.org>"
 ```
 
-Mỗi MIME part sẽ có `Content-Type` riêng (ví dụ `text/xml` hoặc `application/pdf`) cùng `Content-ID`. Không được dùng HTTP `Content-Type: application/pdf` cho **cả** SOAP request chỉ vì Body có một attachment PDF.
+Each MIME part carries its own `Content-Type` (for example `text/xml` or `application/pdf`) along with a `Content-ID`. Never set HTTP `Content-Type: application/pdf` on the **entire** SOAP request just because it carries a PDF attachment.
 
-Tương tự, với **MTOM/XOP**, top-level thường là `multipart/related` với `type="application/xop+xml"`, còn SOAP binding thật được thể hiện qua `start-info` và root part parameters.
+Similarly, with **MTOM/XOP**, the top-level media type is `multipart/related` with `type="application/xop+xml"`, while the actual SOAP binding appears in `start-info` and root part parameters.
 
-## 3. Phân biệt inline base64, SOAP with Attachments và MTOM/XOP
+## 3. Distinguishing Inline Base64, SOAP with Attachments, and MTOM/XOP
 
-Trước khi chọn factory, cần biết **dạng payload mà XSD/WSDL và đối tác yêu cầu**.
+Before selecting a factory, identify the **payload format required by the XSD/WSDL and partners**.
 
-### 3.1. Inline base64Binary: dễ dùng nhưng phình XML
+### 3.1. Inline base64Binary: Easy to Use, Bloats XML
 
-Ví dụ XSD:
+Example XSD:
 
 ```xml
 <xs:element name="documentData" type="xs:base64Binary"/>
 ```
 
-XML sau khi marshal có thể chứa:
+Marshalled XML contains:
 
 ```xml
 <doc:documentData>JVBERi0xLjQKJcfs...</doc:documentData>
 ```
 
-Base64 làm tăng kích thước dữ liệu nhị phân **xấp xỉ một phần ba** trước khi xét XML, headers, compression và các buffer trung gian. Một `byte[]` JAXB lớn cũng có thể gây áp lực heap vì ứng dụng giữ toàn bộ nội dung và marshaller tạo representation khác.
+Base64 inflates binary data size by **roughly one-third** before XML tags, headers, compression, and intermediate buffers. A large JAXB `byte[]` also puts pressure on the heap because the app holds the whole payload while the marshaller allocates another representation.
 
-**Phù hợp:** binary nhỏ, contract/stack chỉ hỗ trợ inline base64, chi phí tài nguyên đã được đo. **Không phù hợp mặc định:** PDF hàng trăm MB với nhiều request đồng thời.
+**Suitable when:** binaries are small, the contract/stack only supports inline base64, and resource costs have been measured. **Unsuitable by default:** multi-hundred-MB PDFs under concurrent load.
 
-### 3.2. SwA: các MIME parts là attachments của SOAP message
+### 3.2. SwA: MIME Parts as Attachments on the SOAP Message
 
-**SOAP with Attachments (SwA)** đặt SOAP Envelope trong một MIME part và gửi những phần khác như attachment. Spring-WS hỗ trợ thao tác thông qua `MimeMessage`.
+**SOAP with Attachments (SwA)** places the SOAP Envelope in one MIME part and sends other parts as attachments. Spring-WS exposes these via `MimeMessage`.
 
-Với SwA, một application có thể tự định nghĩa Body metadata, ví dụ:
+With SwA, an application may declare Body metadata such as:
 
 ```xml
 <doc:UploadDocumentRequest
@@ -115,15 +115,15 @@ Với SwA, một application có thể tự định nghĩa Body metadata, ví d�
 </doc:UploadDocumentRequest>
 ```
 
-**Ràng buộc ở đây do hợp đồng ứng dụng định nghĩa:** chỉ có text `cid:...` trong XML **không tự liên kết** với `MimeMessage.getAttachment(...)`; server phải đối chiếu nó với `Content-ID` thực tế, kiểm tra sự tồn tại và quyền truy cập. WSDL/XSD cần thể hiện quy tắc này nếu muốn client của nhiều công nghệ tương tác ổn định.
+**Linking is enforced by the application contract:** merely placing `cid:...` text in XML **does not automatically wire** `MimeMessage.getAttachment(...)`; the server must match it against actual `Content-ID`s, check existence, and verify permissions. WSDL/XSD must document this convention if multi-stack clients are expected to interoperate reliably.
 
-Một số hệ thống dùng **WS-I Attachments Profile/swaRef** để mô tả tham chiếu attachment; cách làm cụ thể phụ thuộc WSDL binding và toolchain. Không coi mọi client sinh từ WSDL bất kỳ đều tự hiểu SwA.
+Some systems use **WS-I Attachments Profile/swaRef** to describe attachment references; exact behavior depends on the WSDL binding and toolchain. Do not assume every client generated from an arbitrary WSDL understands SwA automatically.
 
-### 3.3. MTOM/XOP: tối ưu phần tử kiểu binary trong XML Infoset
+### 3.3. MTOM/XOP: Optimizing Binary Elements in the XML Infoset
 
-**MTOM (Message Transmission Optimization Mechanism)** kết hợp với **XOP (XML-binary Optimized Packaging)** để cho phép một phần dữ liệu `xs:base64Binary` được truyền dưới dạng MIME part nhưng vẫn giữ ý nghĩa XML Infoset của phần tử theo schema.
+**MTOM (Message Transmission Optimization Mechanism)** combined with **XOP (XML-binary Optimized Packaging)** transmits `xs:base64Binary` data as a MIME part while preserving the element's XML Infoset semantics per schema.
 
-Ví dụ XML trong root MIME part ở dạng XOP:
+Example XML inside the root MIME part in XOP form:
 
 ```xml
 <doc:UploadDocumentRequest
@@ -136,79 +136,79 @@ Ví dụ XML trong root MIME part ở dạng XOP:
 </doc:UploadDocumentRequest>
 ```
 
-Khi truyền MTOM, `xop:Include` tham chiếu MIME part chứa binary; **XSD nghiệp vụ vẫn mô tả `doc:content` như binary data**, không đơn giản khai `xop:Include` làm element thông thường trong XSD contract. Máy nhận MTOM-aware dựng lại giá trị logic theo Infoset/stack.
+During MTOM transmission, `xop:Include` references the binary MIME part; **the business XSD still describes `doc:content` as binary data**, rather than declaring `xop:Include` as an ordinary element in the XSD contract. An MTOM-aware receiver reconstructs the logical value per Infoset/stack rules.
 
-**MTOM không phải SwA tùy ý:** SwA có thể chứa MIME parts độc lập với một phần tử `base64Binary`, còn MTOM ràng buộc tối ưu nội dung nhị phân của XML element. Hai hệ thống “đều hỗ trợ attachment” nhưng khác mô hình vẫn có thể **không tương thích**.
+**MTOM is not arbitrary SwA:** SwA carries MIME parts independent of any `base64Binary` element, whereas MTOM optimizes the binary content of an XML element. Two systems that "both support attachments" using different models are still **incompatible**.
 
-### 3.4. Bảng quyết định nhanh
+### 3.4. Quick Decision Table
 
-| Tiêu chí | Inline base64 | SwA / MIME attachments | MTOM/XOP |
+| Criterion | Inline base64 | SwA / MIME attachments | MTOM/XOP |
 | --- | --- | --- | --- |
-| XML Body chứa binary | Base64 text. | Thường chứa metadata/reference theo contract, file ở part riêng. | Binary logic theo XSD, wire XML có thể chứa `xop:Include`. |
-| HTTP top-level MIME | SOAP media type bình thường. | `multipart/related`. | `multipart/related` với XOP media type/parameters. |
-| JAXB integration | Dễ bind `byte[]` nhưng tốn heap. | Thường tự thao tác `MimeMessage`, hoặc binding/tooling hỗ trợ SwA. | `Jaxb2Marshaller.setMtomEnabled(true)` cùng binary binding hợp lệ. |
-| Điều kiện client | Hiểu XML/XSD và base64. | Hiểu MIME attachment và cách Body tham chiếu. | Hiểu MTOM/XOP và phải thống nhất policy. |
-| Kích thước phù hợp | Nhỏ/vừa; phải benchmark. | Có thể cho file lớn tùy factory/storage. | Có thể tối ưu binary lớn, tùy stack và buffering. |
-| Rủi ro | Base64 phình dữ liệu, giữ `byte[]` lớn. | MIME CID mismatch, orphan attachment, file lifecycle. | MTOM mismatch, XOP namespace/MIME parameters, chữ ký. |
+| XML Body carries binary | Base64 text. | Usually holds metadata/references per contract; file in separate part. | Logical binary per XSD; wire XML may use `xop:Include`. |
+| Top-level HTTP MIME | Standard SOAP media type. | `multipart/related`. | `multipart/related` with XOP media type/parameters. |
+| JAXB integration | Easy `byte[]` binding, high heap cost. | Typically manual `MimeMessage`, or tooling/bindings supporting SwA. | `Jaxb2Marshaller.setMtomEnabled(true)` with valid binary binding. |
+| Client prerequisites | Understands XML/XSD and base64. | Understands MIME attachments and Body references. | Understands MTOM/XOP and aligned policies. |
+| Suitable sizes | Small/medium; benchmark first. | Supports large files depending on factory/storage. | Optimizes large binaries, depending on stack and buffering. |
+| Risks | Base64 bloat, large `byte[]` retention. | MIME CID mismatches, orphan attachments, file lifecycles. | MTOM mismatches, XOP namespaces/MIME parameters, signatures. |
 
-**Bắt đầu từ contract.** Đừng bật MTOM trên server mà chưa thống nhất WSDL/XSD, generated client, SOAP version và chính sách bảo mật với đối tác.
+**Start from the contract.** Never enable MTOM on the server without aligning WSDL/XSD, generated clients, SOAP version, and security policies with partners.
 
-## 4. Chọn message factory theo phiên bản: có ba “phiên bản” cần tách
+## 4. Choosing a Message Factory by Version: Three "Versions" to Separate
 
-Trong tiêu đề bài, **“theo phiên bản”** cần hiểu rõ **ba trục độc lập**:
+In the lesson title, **"by version"** covers **three independent axes**:
 
-1. **Phiên bản Spring Web Services / Spring / Jakarta API**, quyết định dependency, package class và implementation khả dụng.
-2. **Phiên bản SOAP 1.1 hay SOAP 1.2**, quyết định Envelope namespace, Content-Type/action binding và Fault format.
-3. **Phiên bản hợp đồng XSD/WSDL của đối tác**, quyết định binary element/MTOM/SwA, namespace và khả năng client đã sinh code.
+1. **Spring Web Services / Spring / Jakarta API version**, dictating dependencies, package names, and available implementations.
+2. **SOAP 1.1 vs. SOAP 1.2**, dictating Envelope namespaces, `Content-Type`/action bindings, and Fault formats.
+3. **Partner XSD/WSDL contract version**, dictating binary elements/MTOM/SwA, namespaces, and existing generated clients.
 
-Không thể suy “Spring-WS 4.x nghĩa là SOAP 1.2” hoặc “dùng Jakarta nghĩa là MTOM tự được bật”. Những phiên bản này phải được cấu hình, kiểm tra và version hóa riêng.
+Never infer "Spring-WS 4.x means SOAP 1.2" or "using Jakarta means MTOM is on automatically". Each axis must be configured, verified, and versioned independently.
 
-### 4.1. Theo Spring-WS generation và Java API
+### 4.1. By Spring-WS Generation and Java API
 
-| Ngữ cảnh triển khai | SOAP factory cần xem xét | Package ecosystem cần đồng bộ |
+| Deployment context | SOAP factories to evaluate | Package ecosystem to align |
 | --- | --- | --- |
-| Spring-WS thế hệ cũ (thường 2.x/3.x) | `SaajSoapMessageFactory` hoặc `AxiomSoapMessageFactory` theo dependencies thực tế. | Thường `javax.xml.soap`, `javax.activation`, `javax.xml.bind`; xác minh version chính xác. |
-| Spring-WS 4.x (Spring Framework 6+, Jakarta) | `SaajSoapMessageFactory`; `AxiomSoapMessageFactory` khi artifact/dependencies AXIOM khả dụng. | `jakarta.xml.soap`, `jakarta.activation`, `jakarta.xml.bind` và implementation tương thích. |
-| Ứng dụng Spring Boot auto-config | Kiểm tra factory bean đang được container/`WebServiceTemplate` sử dụng. | Không tạo factory thứ hai ngoài ý muốn hoặc phụ thuộc auto-config mà chưa kiểm tra. |
+| Legacy Spring-WS (typically 2.x/3.x) | `SaajSoapMessageFactory` or `AxiomSoapMessageFactory` per actual dependencies. | Usually `javax.xml.soap`, `javax.activation`, `javax.xml.bind`; verify exact versions. |
+| Spring-WS 4.x (Spring Framework 6+, Jakarta) | `SaajSoapMessageFactory`; `AxiomSoapMessageFactory` when AXIOM artifacts/dependencies are available. | `jakarta.xml.soap`, `jakarta.activation`, `jakarta.xml.bind`, and matching implementations. |
+| Spring Boot auto-configured apps | Inspect the exact factory bean wired into the container/`WebServiceTemplate`. | Avoid accidentally registering a second factory or relying blindly on auto-config. |
 
-**Quan trọng:** AxiomSoapMessageFactory vẫn có Javadoc và support trong nhánh Spring-WS 4.1.x; không nên ghi nhớ máy móc rằng “đã bị xóa ở 4.x”. Ngược lại, **có class trong một phiên bản không có nghĩa project đã tải đủ AXIOM dependencies** hoặc hỗ trợ mọi hành vi streaming qua SOAP security/interceptors.
+**Important:** `AxiomSoapMessageFactory` still has Javadoc and support in the Spring-WS 4.1.x branch; do not memorize a false rule that it was "removed in 4.x". Conversely, **a class existing in a release does not mean your project pulls all AXIOM dependencies** or supports every streaming mode alongside WS-Security interceptors.
 
-**Không trộn** mã sinh JAXB dùng `javax.xml.bind` và runtime chỉ hỗ trợ `jakarta.xml.bind`. Việc nâng Boot/Spring-WS có thể cần regenerate JAXB và rà lại SAAJ/Activation provider; không phải chỉ đổi một import.
+**Never mix** JAXB classes generated for `javax.xml.bind` with a runtime supporting only `jakarta.xml.bind`. Upgrading Boot/Spring-WS often requires regenerating JAXB classes and auditing SAAJ/Activation providers—not just changing one import.
 
-### 4.2. Theo SOAP version
+### 4.2. By SOAP Version
 
-| Thuộc tính | SOAP 1.1 | SOAP 1.2 |
+| Property | SOAP 1.1 | SOAP 1.2 |
 | --- | --- | --- |
 | Factory `soapVersion` | `SoapVersion.SOAP_11` | `SoapVersion.SOAP_12` |
 | Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| HTTP media type không multipart | `text/xml` | `application/soap+xml` |
-| Action theo HTTP binding thông dụng | Header `SOAPAction` | `action` parameter của `application/soap+xml` khi có. |
+| Non-multipart HTTP media type | `text/xml` | `application/soap+xml` |
+| Standard HTTP binding action | `SOAPAction` header | `action` parameter on `application/soap+xml` when present. |
 | SOAP Fault | `faultcode`/`faultstring`/`detail` | `Code`/`Reason`/`Detail` |
-| Tệp đính kèm | SwA hoặc MTOM theo contract. | SwA/MTOM theo contract với MIME binding tương ứng. |
+| Attachments | SwA or MTOM per contract. | SwA/MTOM per contract with matching MIME bindings. |
 
-**Đổi SOAP 1.1 sang SOAP 1.2 không chỉ là đổi factory property**: WSDL binding, Content-Type/MIME root part, Fault, HTTP sender, WS-Security policy và client phải tương thích với phiên bản mới.
+**Switching SOAP 1.1 to SOAP 1.2 is not just changing a factory setter**: WSDL bindings, `Content-Type`/MIME root parts, Faults, HTTP senders, WS-Security policies, and clients must all align with the new version.
 
-### 4.3. Theo contract version
+### 4.3. By Contract Version
 
-Ví dụ XSD v1 dùng:
+For example, XSD v1 declares:
 
 ```xml
 <xs:element name="content" type="xs:base64Binary"/>
 ```
 
-Việc chuyển từ inline base64 sang MTOM **có thể giữ nguyên XML Infoset logic** nếu client hỗ trợ MTOM và WSDL/policy đồng thuận. Nhưng đối tác cũ chỉ hiểu inline base64 có thể không giải mã được MIME/XOP package. Với SwA, thay đổi Body reference từ string thành `cid:...` cũng có thể là **thay đổi hợp đồng thực sự**.
+Moving from inline base64 to MTOM **can preserve the logical XML Infoset** if clients support MTOM and WSDL/policies agree. However, legacy partners expecting inline base64 will fail to decode MIME/XOP packages. With SwA, changing a Body reference from a plain string to `cid:...` can also be a **breaking contract change**.
 
-Vì vậy cần test cả **producer mới ↔ consumer cũ chưa regenerate**, không chỉ test hai phía đều nâng cấp cùng lúc.
+Always test **new producer ↔ un-regenerated old consumer**, not just both sides upgraded together.
 
-## 5. SaajSoapMessageFactory: lựa chọn cơ bản có MIME attachments
+## 5. SaajSoapMessageFactory: Baseline Choice with MIME Attachments
 
-### 5.1. SAAJ dùng DOM nhưng không có nghĩa “không hỗ trợ file”
+### 5.1. SAAJ Uses DOM, Which Does Not Mean "No File Support"
 
-`SaajSoapMessageFactory` sử dụng Jakarta/Javax **SOAP with Attachments API for Java**; sản phẩm là `SaajSoapMessage`, vốn hỗ trợ `MimeMessage`. Nó có thể `addAttachment`, `getAttachment` và làm việc với multipart SOAP messages. Với SOAP services quy mô nhỏ/vừa hoặc hệ thống có sẵn SAAJ, đây thường là cách triển khai dễ tích hợp.
+`SaajSoapMessageFactory` uses Jakarta/Javax **SOAP with Attachments API for Java**, producing `SaajSoapMessage` which implements `MimeMessage`. It supports `addAttachment`, `getAttachment`, and multipart SOAP messages. For small/medium SOAP services or stacks already using SAAJ, it is usually the easiest option to integrate.
 
-**Giới hạn hiệu năng:** SAAJ dựa vào DOM cho SOAP message, nên có chi phí bộ nhớ với Envelope/Body lớn. Attachment cũng có thể được giữ hoặc materialize tùy provider và cách sử dụng, vì vậy đừng kết luận file lớn chắc chắn được stream ra đĩa chỉ vì factory tên SAAJ.
+**Performance limitation:** SAAJ builds on DOM for the SOAP message, incurring memory cost on large Envelopes/Bodies. Attachments may also be retained or materialized depending on provider and usage—never assume large files stream straight to disk simply because the factory is named SAAJ.
 
-### 5.2. Cấu hình SOAP 1.1 server với bean messageFactory
+### 5.2. Configuring a SOAP 1.1 Server with the `messageFactory` Bean
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -229,11 +229,11 @@ public class SaajMessageFactoryConfig {
 }
 ```
 
-Đây là cấu hình **minh họa cho server có Spring-WS infrastructure**, giả định `@EnableWs`, `MessageDispatcherServlet`, endpoint mapping và XSD/WSDL đã được cấu hình riêng. Tên bean `messageFactory` quan trọng đối với cách `MessageDispatcherServlet` tìm factory trong các cấu hình truyền thống; nếu ứng dụng dùng Spring Boot auto-configuration hoặc servlet context khác, phải kiểm tra bean **thực sự được chọn**.
+This illustrates a **server configuration with Spring-WS infrastructure**, assuming `@EnableWs`, `MessageDispatcherServlet`, endpoint mappings, and XSD/WSDL are configured separately. The bean name `messageFactory` matters for how `MessageDispatcherServlet` discovers the factory in traditional setups; in Spring Boot auto-configured apps or custom servlet contexts, verify which bean is **actually wired**.
 
-**Chỉ đăng ký một lựa chọn factory phục vụ một dispatcher khi không có chiến lược định tuyến riêng.** Không thêm cả bean SAAJ và AXIOM cùng tên rồi mong Spring tự quyết định theo kích thước file gửi tới.
+**Register only one factory per dispatcher unless you implement an explicit routing strategy.** Never register both SAAJ and AXIOM beans with the same name expecting Spring to pick dynamically based on incoming file size.
 
-### 5.3. SOAP 1.2 với SAAJ
+### 5.3. SOAP 1.2 with SAAJ
 
 ```java
 @Bean("messageFactory")
@@ -245,45 +245,45 @@ public SaajSoapMessageFactory soap12MessageFactory() {
 }
 ```
 
-**Đây là một phương án thay thế** cấu hình SOAP 1.1 ở trên, không phải bean thứ hai trùng tên trong cùng context. Nó chỉ chạy khi provider SAAJ hỗ trợ SOAP 1.2 và hạ tầng WSDL/transport/security đi cùng.
+**This is an alternative** to the SOAP 1.1 config above, not a second bean with the same name in the same context. It works only when the SAAJ provider supports SOAP 1.2 alongside matching WSDL, transport, and security settings.
 
-Nếu dùng constructor truyền một `jakarta.xml.soap.MessageFactory` đã tạo sẵn vào `SaajSoapMessageFactory`, cấu hình SOAP version có thể **phụ thuộc vào chính MessageFactory được inject**, và setter `setSoapVersion(...)` không nhất thiết còn tác dụng. Hãy đối chiếu Javadoc đúng phiên bản và test Envelope/MIME thực tế.
+If you pass a pre-created `jakarta.xml.soap.MessageFactory` into `SaajSoapMessageFactory`'s constructor, the SOAP version may **depend on the injected `MessageFactory`**, and `setSoapVersion(...)` might no longer take effect. Check the Javadoc for your exact version and test the emitted Envelope/MIME output.
 
-### 5.4. Dependency và runtime generation
+### 5.4. Dependencies and Runtime Generation
 
-Với thế hệ Jakarta (Spring-WS 4.x), bạn cần dependency tương thích cho **Jakarta XML SOAP API + SAAJ implementation**, **Jakarta Activation API + provider** nếu dùng attachments/DataHandler, và JAXB API/runtime khi sử dụng OXM. Cách khai báo cụ thể do **Spring Boot dependency management / BOM / build tool** của dự án kiểm soát.
+In the Jakarta generation (Spring-WS 4.x), you need compatible dependencies for **Jakarta XML SOAP API + SAAJ implementation**, **Jakarta Activation API + provider** when using attachments/`DataHandler`, and JAXB API/runtime when using OXM. Exact coordinates are governed by your project's **Spring Boot dependency management / BOM / build tool**.
 
-Không tạo một ma trận version số giả định từ tên package; trong project thật hãy xác minh:
+Do not guess version numbers from package names; in a real project, verify:
 
-- Classpath có `SaajSoapMessageFactory` và `jakarta.xml.soap.MessageFactory` implementation phù hợp không?
-- `Jaxb2Marshaller` có runtime Jakarta JAXB provider không?
-- `jakarta.activation.DataHandler` có provider hỗ trợ MIME dữ liệu không?
-- SOAP message factory có tạo được SOAP 1.1/1.2 message và gửi/nhận attachment thành công không?
-- Nếu nâng từ javax sang Jakarta, generated XJC classes và code dùng SAAJ `AttachmentPart` có được chuyển đồng bộ không?
+- Does the classpath include `SaajSoapMessageFactory` and a compatible `jakarta.xml.soap.MessageFactory` implementation?
+- Does `Jaxb2Marshaller` have a Jakarta JAXB runtime provider?
+- Does `jakarta.activation.DataHandler` have a MIME data handler provider?
+- Can the SOAP message factory create SOAP 1.1/1.2 messages and send/receive attachments?
+- When upgrading from `javax` to Jakarta, were XJC-generated classes and SAAJ `AttachmentPart` code migrated consistently?
 
-**Một lỗi class-loading `ClassNotFoundException`/`NoClassDefFoundError` ở SOAP factory thường là vấn đề dependency generation**, không nên “sửa” bằng cách đổi XSD.
+**`ClassNotFoundException`/`NoClassDefFoundError` on the SOAP factory is a dependency-generation issue**, never something to "fix" by altering the XSD.
 
-## 6. AxiomSoapMessageFactory: attachment caching và streaming phải cấu hình riêng
+## 6. AxiomSoapMessageFactory: Attachment Caching and Streaming Must Be Configured Separately
 
-AXIOM dùng **AXis Object Model**, có nền tảng **StAX**. Spring-WS cung cấp `AxiomSoapMessageFactory` để tạo SOAP message. Khi nhận/gửi tài liệu nhị phân lớn, AXIOM có các cấu hình hữu ích để giảm áp lực bộ nhớ, đặc biệt khả năng **cache attachment lớn trên đĩa**.
+AXIOM stands for **AXis Object Model**, built on **StAX**. Spring-WS provides `AxiomSoapMessageFactory` to create SOAP messages. When handling large binary documents, AXIOM offers helpful memory-saving options, notably **caching large attachments to disk**.
 
-### 6.1. Bốn thuộc tính không được nhầm lẫn
+### 6.1. Four Properties That Must Not Be Confused
 
-| Thuộc tính | Giá trị mặc định theo Javadoc 4.1.x | Ảnh hưởng |
+| Property | Default per 4.1.x Javadoc | Effect |
 | --- | --- | --- |
-| `payloadCaching` | `true` | Cho phép payload SOAP Body được đọc lại khi mapping/interceptor cần; `false` có thể tối ưu đọc một lần nhưng làm nhiều thành phần Spring-WS không dùng được. |
-| `attachmentCaching` | `false` | Khi `true`, AXIOM có thể cache **attachment lớn** xuống đĩa thay vì giữ trong memory, theo ngưỡng. |
-| `attachmentCacheThreshold` | `4096` byte | Ngưỡng nhận diện attachment đủ lớn để cache xuống đĩa khi attachment caching bật. |
-| `attachmentCacheDir` | Thư mục tạm hệ điều hành | Vị trí tệp cache; cần tồn tại, có thể ghi và được bảo vệ về quyền/dung lượng. |
+| `payloadCaching` | `true` | Allows the SOAP Body payload to be re-read by mappings/interceptors; `false` enables single-pass streaming but breaks many Spring-WS components. |
+| `attachmentCaching` | `false` | When `true`, AXIOM can cache **large attachments** to disk instead of keeping them in memory, above the threshold. |
+| `attachmentCacheThreshold` | `4096` bytes | Size threshold above which an attachment is cached to disk when attachment caching is enabled. |
+| `attachmentCacheDir` | OS temp directory | Directory for cached files; must exist, be writable, and be protected for permissions/space. |
 
-**Hai cơ chế độc lập:**
+**Two independent mechanisms:**
 
-- `payloadCaching`: liên quan **SOAP Body payload XML**, tác động mapping/interceptor/validator.
-- `attachmentCaching`: liên quan **MIME attachment content** và vị trí giữ dữ liệu nhị phân.
+- `payloadCaching`: governs **SOAP Body XML**, affecting mappings, interceptors, and validators.
+- `attachmentCaching`: governs **MIME attachment content** and where binary data is buffered.
 
-Đặt `attachmentCaching=true` **không đòi** `payloadCaching=false`. Với dịch vụ chủ yếu dùng `@PayloadRoot`, thường nên **giữ `payloadCaching=true`** trừ khi đã thiết kế lại toàn bộ endpoint mapping và interceptor.
+Setting `attachmentCaching=true` **does not require** `payloadCaching=false`. For services relying on `@PayloadRoot`, keep **`payloadCaching=true`** unless you have redesigned all endpoint mappings and interceptors.
 
-### 6.2. Java configuration cho AXIOM và thư mục cache
+### 6.2. Java Configuration for AXIOM and the Cache Directory
 
 ```java
 import java.io.File;
@@ -303,100 +303,100 @@ public class AxiomMessageFactoryConfig {
         File directory = new File(cachePath);
         if (!directory.isDirectory() || !directory.canWrite()) {
             throw new IllegalStateException(
-                "Thư mục lưu attachment cache không sẵn sàng");
+                "Attachment cache directory is not ready");
         }
 
         AxiomSoapMessageFactory factory =
             new AxiomSoapMessageFactory();
         factory.setSoapVersion(SoapVersion.SOAP_11);
 
-        // Tệp lớn hơn ngưỡng có thể được cache xuống disk.
+        // Files larger than the threshold can be cached to disk.
         factory.setAttachmentCaching(true);
         factory.setAttachmentCacheDir(directory);
         factory.setAttachmentCacheThreshold(256 * 1024);
 
-        // Quan trọng khi dùng @PayloadRoot/validator/log interceptor.
+        // Essential when using @PayloadRoot, validators, or logging interceptors.
         factory.setPayloadCaching(true);
 
-        // Không cho phép đọc external entities từ XML không tin cậy.
+        // Disallow reading external entities from untrusted XML.
         factory.setSupportingExternalEntities(false);
         return factory;
     }
 }
 ```
 
-Đây là **cấu hình thay thế cho SAAJ** ở mục 5, **không đăng ký hai bean cùng tên**. Giá trị `256 * 1024` (256 KiB) chỉ minh họa, **không phải ngưỡng tối ưu cho mọi dự án**. Hãy chọn theo heap, disk throughput, concurrency, kích thước trung bình và lớn nhất của file, chi phí bảo mật, tải thực tế.
+This **replaces the SAAJ config** in section 5—never register two beans with the same name. `256 * 1024` (256 KiB) is illustrative, **not a universal optimum**. Tune based on heap, disk throughput, concurrency, average/max file sizes, security overhead, and real load.
 
-Đối với môi trường Windows/containers, property `soap.attachments.cache-dir` phải được cấu hình bằng đường dẫn thực có quyền ghi và đủ dung lượng; ví dụ này cố ý **không hard-code** `/tmp` hoặc một ổ đĩa cố định.
+On Windows or containers, configure `soap.attachments.cache-dir` to a real writable path with sufficient disk quota; this example intentionally **avoids hardcoding** `/tmp` or a fixed drive letter.
 
-### 6.3. Sai lầm thường gặp: tắt payloadCaching để “streaming mọi thứ”
+### 6.3. Common Mistake: Disabling `payloadCaching` to "Stream Everything"
 
 ```java
-// KHÔNG sử dụng cấu hình này với @PayloadRoot/validator như mặc định.
+// DO NOT use this setting by default with @PayloadRoot or validators.
 factory.setPayloadCaching(false);
 ```
 
-Theo tài liệu Spring-WS của `AxiomSoapMessageFactory`, khi `payloadCaching=false`, SOAP Body được đọc trực tiếp theo stream và **chỉ có thể tiêu thụ một lần**. Những thành phần như:
+Per Spring-WS documentation for `AxiomSoapMessageFactory`, when `payloadCaching=false`, the SOAP Body is read directly as a stream and **can be consumed only once**. Components such as:
 
 - `PayloadRootAnnotationMethodEndpointMapping`;
 - `PayloadValidatingInterceptor`;
 - `PayloadLoggingInterceptor`;
-- Các interceptor/mapping tự viết dùng `getPayloadSource()` để đọc trước;
+- Custom interceptors/mappings calling `getPayloadSource()` upfront;
 
-đều có thể cần đọc XML payload. **Chúng không tương thích với cơ chế đọc một lần theo cách sử dụng thông thường**. Nếu metadata QName đã bị consume ở bước mapping, endpoint có thể không còn dữ liệu để unmarshalling.
+all read the XML payload. **They are incompatible with single-pass streaming under normal usage.** If the QName is consumed during mapping, the endpoint may find nothing left to unmarshal.
 
-Spring-WS gợi ý với chế độ này dùng endpoint mapping **không tiêu thụ Body**, chẳng hạn `SoapActionAnnotationMethodEndpointMapping`, nhưng:
+In this mode, Spring-WS recommends mappings **that do not consume the Body**, such as `SoapActionAnnotationMethodEndpointMapping`, provided that:
 
-1. Cần xác minh SOAP action của contract/WSDL và endpoint được chọn đúng.
-2. Không dùng SOAPAction như bằng chứng xác thực/authorization.
-3. Nếu cần XSD validation, phải thiết kế pipeline khác, không đơn thuần bỏ qua validation để chạy stream.
-4. Security/XML Signature và logging có thể vẫn cần materialize payload.
-5. Test phải chứng minh dữ liệu được đọc **đúng một lần** mà vẫn đáp ứng quy tắc nghiệp vụ.
+1. The contract/WSDL SOAPAction is verified and routes to the right endpoint.
+2. `SOAPAction` is never treated as proof of authentication or authorization.
+3. If XSD validation is needed, you design an alternative pipeline rather than silently skipping validation just to stream.
+4. Security/XML Signature and logging may still force materializing the payload.
+5. Tests prove data is read **strictly once** while still enforcing all business rules.
 
-**Chốt ý:** cần giảm heap do file lớn thì **thử attachment caching trước**; đừng mặc định tắt `payloadCaching`. Hai vấn đề này khác nhau.
+**Bottom line:** to cut heap bloat from large files, **enable attachment caching first**; do not blindly disable `payloadCaching`. They solve different problems.
 
-### 6.4. Quản lý disk cache là trách nhiệm vận hành
+### 6.4. Disk Cache Management Is an Operational Responsibility
 
-Khi attachment được spool/cache xuống disk:
+When attachments spool/cache to disk:
 
-- Thư mục phải **không public**, hạn chế quyền đọc/ghi theo process account.
-- Không để dữ liệu nhạy cảm nằm trên shared volume không kiểm soát; cân nhắc encryption at rest theo chính sách.
-- Giới hạn **disk quota, inode count, tổng byte, số request đồng thời** và dung lượng tối đa cho mỗi file.
-- Kiểm soát vòng đời cleanup khi kết thúc request, lỗi parser/WS-Security, timeout, hủy kết nối hoặc restart.
-- Test thử thư mục đầy, không có quyền ghi, quota hết hoặc volume tạm bị mất.
-- Không tin tên file do client cung cấp để tạo đường dẫn cache; chỉ dùng ID/path server kiểm soát.
-- Quan sát disk I/O, thời gian parse, heap, GC, latency, orphan temporary files và tác động tới container/node.
+- The directory must be **non-public**, with read/write permissions restricted to the process account.
+- Never place sensitive payloads on unmonitored shared volumes; apply encryption at rest per policy.
+- Enforce **disk quotas, inode limits, total bytes, concurrent requests**, and per-file size caps.
+- Manage cleanup lifecycles on request completion, parser/WS-Security errors, timeouts, client disconnects, and restarts.
+- Test disk-full conditions, missing write permissions, exhausted quotas, and lost temp volumes.
+- Never use client-supplied filenames in cache paths; use server-controlled IDs/paths only.
+- Monitor disk I/O, parse times, heap, GC, latency, orphaned temp files, and container/node impact.
 
-**Attachment caching không phải cơ chế lưu file nghiệp vụ.** Một bản scan đã được chấp nhận cần được ghi bằng storage service có policy xác minh/retention/idempotency riêng. Tệp cache trung gian có thể bị xóa khi SOAP message kết thúc; không giữ path cache làm bản ghi business.
+**Attachment caching is not business file storage.** Accepted documents must be persisted via a storage service with its own validation, retention, and idempotency policies. Intermediate cache files can be deleted once the SOAP message finishes—never store cache paths as business records.
 
-### 6.5. Hiểu giới hạn “streaming end-to-end”
+### 6.5. Understanding the Limits of "End-to-End Streaming"
 
-Ngay cả AXIOM/StAX không tự bảo đảm bộ nhớ ổn định nếu:
+Even AXIOM/StAX cannot guarantee flat memory if:
 
-- SOAP security xử lý **XML Signature/canonicalization** qua DOM;
-- XSD validator/interceptor cần đọc Body nhiều lần;
-- Application service đọc attachment vào `byte[]` hoặc `ByteArrayOutputStream`;
-- API logging in toàn bộ SOAP/MIME package thành `String`;
-- JAXB bind dữ liệu XML dài thành `List`;
-- Reverse proxy buffer request/response trước khi chuyển đi;
-- HTTP client cần retry và phải lưu lại message không thể đọc lại;
-- Bộ tạo response xuất một tài liệu lớn rồi gặp lỗi sau khi HTTP stream đã commit.
+- SOAP security runs **XML Signature/canonicalization** over DOM;
+- An XSD validator/interceptor reads the Body multiple times;
+- The application service reads attachments into `byte[]` or `ByteArrayOutputStream`;
+- A logging API converts the entire SOAP/MIME package into a `String`;
+- JAXB binds huge XML lists into a `List`;
+- A reverse proxy buffers requests/responses before forwarding;
+- An HTTP client retries and buffers non-repeatable messages;
+- Response generation emits a huge document and fails after the HTTP stream has committed.
 
-Vì vậy “Axiom + `payloadCaching=false`” không phải công thức mặc định. **Benchmark với đúng SOAP stack, WS-Security policy, proxy, message factory, marshaller và concurrency**.
+Thus "Axiom + `payloadCaching=false`" is not a magic silver bullet. **Benchmark with your exact SOAP stack, WS-Security policy, proxies, message factory, marshaller, and concurrency.**
 
-## 7. Đặt message factory ở đúng nơi: server khác client
+## 7. Placing the Message Factory in the Right Context: Server vs. Client
 
-### 7.1. Luồng server
+### 7.1. Server Flow
 
-Ở server, `MessageDispatcherServlet` lấy message factory trong Spring context tương ứng để:
+On the server, `MessageDispatcherServlet` retrieves the message factory from its Spring context to:
 
-1. Đọc SOAP request từ HTTP transport.
-2. Giải mã MIME package/attachments thành `SoapMessage` hỗ trợ `MimeMessage`.
-3. Chạy SOAP security/interceptors và endpoint mappings.
-4. Gọi endpoint xử lý Body và attachment.
-5. Tạo SOAP response/Fault cùng MIME parts tương ứng nếu có.
+1. Read SOAP requests from HTTP transport.
+2. Decode MIME packages/attachments into a `MimeMessage`-capable `SoapMessage`.
+3. Run SOAP security/interceptors and endpoint mappings.
+4. Invoke the endpoint handling Body and attachments.
+5. Build SOAP responses/Faults along with MIME parts if any.
 
-Ví dụ server infrastructure:
+Example server infrastructure:
 
 ```java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -421,13 +421,13 @@ public class DocumentSoapServerConfig {
 }
 ```
 
-Kết hợp lớp trên với **một** cấu hình `@Bean("messageFactory")` tương ứng SAAJ/AXIOM, `@Endpoint`, XSD/WSDL và security interceptor. Đó là hai đoạn code của một application Spring Boot dùng servlet transport, không phải WSDL/endpoint đầy đủ.
+Pair this with **one** SAAJ or AXIOM `@Bean("messageFactory")`, `@Endpoint`, XSD/WSDL, and security interceptors. These are two pieces of a Spring Boot servlet-transport app, not a complete WSDL/endpoint setup.
 
-Một ứng dụng có nhiều servlet hoặc Spring contexts cần xem **factory nào nằm trong context nào**. Đặt một bean có tên `messageFactory` ở context khác không chứng minh servlet nhận được nó. Tốt nhất kiểm tra bean thực và phát một request MIME attachment qua HTTP.
+In applications with multiple servlets or Spring contexts, check **which factory lives in which context**. Defining a `messageFactory` bean in a different context does not guarantee the servlet picks it up. Inspect the active runtime bean and send a MIME attachment request over HTTP to confirm.
 
-### 7.2. Luồng client
+### 7.2. Client Flow
 
-Ở client, `WebServiceTemplate` có thể được tạo với factory đã chọn:
+On the client, `WebServiceTemplate` accepts the chosen factory:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -461,13 +461,13 @@ public class DocumentSoapClientConfig {
 }
 ```
 
-Đoạn này **giả định** có bean `soap11ClientFactory` đã được đăng ký. Nếu server cũng có `messageFactory`, qualifier giúp tránh inject nhầm bean server vào template client.
+This snippet **assumes** a `soap11ClientFactory` bean is registered. If the server also defines `messageFactory`, `@Qualifier` prevents accidentally injecting the server bean into the client template.
 
-**Client và server không bắt buộc dùng cùng một implementation factory.** Một SAAJ client có thể gọi AXIOM server qua SOAP/MIME contract đúng; Spring-WS và Java implementation ở hai phía là chi tiết nội bộ. Thứ cần thống nhất là **SOAP version, WSDL/XSD, MIME/MTOM, WS-Security và truyền tải**.
+**Client and server do not need the same factory implementation.** An SAAJ client can call an AXIOM server cleanly over a shared SOAP/MIME contract; Spring-WS and Java implementations on each side are internal details. What must match are **SOAP version, WSDL/XSD, MIME/MTOM, WS-Security, and transport**.
 
-### 7.3. Có thể cấu hình SOAP 1.1 và SOAP 1.2 cùng lúc không?
+### 7.3. Can SOAP 1.1 and SOAP 1.2 Be Configured Simultaneously?
 
-Có thể có **hai WebServiceTemplate riêng** trên client, mỗi template dùng factory tương ứng:
+On the client, you can define **two separate `WebServiceTemplate`s**, each wired to its matching factory:
 
 ```text
 WebServiceTemplate SOAP 1.1
@@ -479,21 +479,21 @@ WebServiceTemplate SOAP 1.2
   → WSDL/HTTP SOAP 1.2 binding
 ```
 
-Ở server, một `SaajSoapMessageFactory` với `setSoapVersion(SOAP_11)` **không tự hỗ trợ đồng thời mọi SOAP versions**. Nếu muốn công bố cả hai, phải thiết kế đường nhận factory/servlet hoặc cấu hình stack hỗ trợ cụ thể và kiểm thử từng binding, Header, Fault và MTOM. Đừng đặt `setSoapVersion(SOAP_12)` rồi kỳ vọng client SOAP 1.1 tiếp tục gọi như cũ.
+On the server, a single `SaajSoapMessageFactory` configured with `setSoapVersion(SOAP_11)` **does not automatically accept all SOAP versions**. To expose both, design distinct factory/servlet paths or stack configurations and test every binding, Header, Fault, and MTOM case. Never set `setSoapVersion(SOAP_12)` and expect SOAP 1.1 clients to keep working unchanged.
 
-### 7.4. Không tự set multipart Content-Type theo tên factory
+### 7.4. Never Hardcode Multipart `Content-Type` Outside the Factory
 
-Factory phải phối hợp serializer và HTTP sender để tạo MIME boundary, root part `Content-ID`, Content-Type/Content-Transfer-Encoding và body bytes đúng. Application code không nên tự gắn:
+The factory coordinates with the serializer and HTTP sender to emit matching MIME boundaries, root part `Content-ID`, `Content-Type`/`Content-Transfer-Encoding`, and body bytes. Application code must never manually set:
 
 ```http
 Content-Type: multipart/related; boundary="hard-coded"
 ```
 
-nếu SOAP message factory đang tạo package với một boundary khác. Hãy dùng **Spring-WS `MimeMessage`/MTOM API**, để stack chịu trách nhiệm MIME serialization rồi kiểm tra headers thực tế ở wire-level tests.
+when the SOAP message factory serializes with a different boundary. Use **Spring-WS `MimeMessage`/MTOM APIs**, let the stack serialize MIME, and verify actual headers in wire-level tests.
 
-## 8. Gửi tệp đính kèm SwA bằng WebServiceTemplate
+## 8. Sending SwA Attachments with `WebServiceTemplate`
 
-Giả sử dịch vụ `UploadDocument` có một request JAXB chỉ chứa metadata:
+Suppose the `UploadDocument` service has a JAXB request holding metadata only:
 
 ```xml
 <doc:UploadDocumentRequest
@@ -503,9 +503,9 @@ Giả sử dịch vụ `UploadDocument` có một request JAXB chỉ chứa meta
 </doc:UploadDocumentRequest>
 ```
 
-Trong XSD, `attachmentCid` có thể khai báo `xs:anyURI` hoặc một kiểu string được giới hạn theo chính sách, nhưng phải mô tả rõ **đây là tham chiếu CID của MIME attachment** và server sẽ kiểm tra sự tồn tại/trùng khớp. Nếu hai đối tác hỗ trợ WS-I swaRef, có thể xem xét kiểu binding đã được profile tiêu chuẩn hóa thay vì quy ước riêng.
+In the XSD, `attachmentCid` can use `xs:anyURI` or a policy-constrained string, explicitly documented as **a MIME attachment CID reference** checked by the server for existence and uniqueness. If both partners support WS-I `swaRef`, consider that standardized profile binding instead of a custom convention.
 
-### 8.1. Client dùng WebServiceMessageCallback để gắn MIME part
+### 8.1. Client Using `WebServiceMessageCallback` to Attach a MIME Part
 
 ```java
 import java.nio.file.Path;
@@ -548,20 +548,20 @@ public final class DocumentSoapClient {
 }
 ```
 
-Ví dụ này minh họa **SwA/manual MIME attachment**, không phải JAXB MTOM. Những điều kiện cần được đặt rõ:
+This example demonstrates **SwA/manual MIME attachments**, not JAXB MTOM. Key preconditions:
 
-- `UploadDocumentRequest`/`UploadDocumentResponse` là các lớp giả định sinh từ XSD, `WebServiceTemplate` đã có factory SOAP + marshaller/unmarshaller phù hợp.
-- `SoapMessage` là `MimeMessage`, có `addAttachment(contentId, InputStreamSource, contentType)`.
-- `FileSystemResource` có khả năng cấp một `InputStream` mới khi được yêu cầu; tài liệu Spring-WS lưu ý **`InputStreamSource.getInputStream()` có thể được gọi nhiều lần**. Không truyền một nguồn chỉ đọc được một lần nếu factory/sender còn cần đọc lại.
-- `filePath` phải trỏ đến tệp **được ứng dụng cho phép sử dụng**, tồn tại trong suốt quá trình marshalling/gửi; không nhận đường dẫn file tùy ý của người dùng rồi mở trực tiếp.
-- `cid` thực tế phải **duy nhất và khớp reference** trong SOAP Body; ví dụ dùng ID cố định để dễ đọc, không phải quy tắc cho production.
-- Khi sử dụng SOAP 1.2, action/binding phải theo SOAP 1.2; `soap.setSoapAction(...)` là API khái niệm, cần test actual MIME/HTTP action do factory tạo.
+- `UploadDocumentRequest`/`UploadDocumentResponse` are assumed generated from XSD, and `WebServiceTemplate` has a matching SOAP factory and marshaller/unmarshaller.
+- `SoapMessage` is a `MimeMessage`, exposing `addAttachment(contentId, InputStreamSource, contentType)`.
+- `FileSystemResource` opens a fresh `InputStream` on demand; Spring-WS docs note **`InputStreamSource.getInputStream()` may be called multiple times**. Never pass a single-use stream source if the factory/sender might re-read.
+- `filePath` must point to an **application-authorized file** that stays alive throughout marshalling and sending—never accept arbitrary user paths and open them directly.
+- Actual `cid` values must be **unique and match the reference** in the SOAP Body; a fixed ID is used here only for readability, not production.
+- Under SOAP 1.2, actions/bindings follow SOAP 1.2; `soap.setSoapAction(...)` is conceptual and should be tested against the actual MIME/HTTP action emitted by the factory.
 
-**Không tự ghép multipart body bằng chuỗi**. Spring-WS và HTTP sender sẽ quản lý MIME boundaries, content transfer encoding, `Content-ID` của các parts và HTTP entity headers tương ứng.
+**Never build multipart bodies via string concatenation.** Spring-WS and the HTTP sender handle MIME boundaries, content transfer encodings, `Content-ID`s, and HTTP entity headers.
 
-### 8.2. Vì sao không dùng ByteArrayResource cho mọi file?
+### 8.2. Why Not Use `ByteArrayResource` for Every File?
 
-`ByteArrayResource` đơn giản với một test chứa vài byte:
+`ByteArrayResource` is convenient for small tests with a few bytes:
 
 ```java
 byte[] testPdfHeader = "%PDF-1.7\n".getBytes(
@@ -572,13 +572,13 @@ soap.addAttachment(
     "application/pdf");
 ```
 
-Nhưng `ByteArrayResource` giữ **toàn bộ dữ liệu trong heap**. Với tệp lớn và nhiều request đồng thời, điều này có thể triệt tiêu lợi ích tối ưu của AXIOM/disk cache. Trong production, ưu tiên nguồn dữ liệu có vòng đời rõ như file/resource stream có thể đọc lại, kèm giới hạn byte, I/O và permission thích hợp.
+However, `ByteArrayResource` holds **all bytes on the heap**. With large files and concurrent requests, that negates the memory savings of AXIOM disk caching. In production, prefer repeatable file/resource streams with explicit lifecycles, byte limits, I/O caps, and strict permissions.
 
-Đoạn `"%PDF-1.7\n"` chỉ là **một header test giả**, không phải một PDF hoàn chỉnh. Đừng dùng nó để khẳng định khả năng xử lý một chứng từ PDF thật.
+`"%PDF-1.7\n"` is only a **synthetic test header**, not a complete PDF. Never treat it as proof of real PDF processing.
 
-### 8.3. Chọn Content-ID: tham chiếu phải đối chiếu được
+### 8.3. Choosing `Content-ID`: References Must Resolve Cleanly
 
-Trong một MIME message, `Content-ID` là định danh MIME part. Khi tham chiếu bằng URI, ứng dụng có thể dùng `cid:report-001@example.org`. Nhưng cần phân biệt cách biểu diễn:
+In a MIME message, `Content-ID` identifies a MIME part. When referencing it by URI, the app writes `cid:report-001@example.org`. Keep these three representations clear:
 
 ```text
 MIME header:  Content-ID: <report-001@example.org>
@@ -586,15 +586,15 @@ SOAP Body:    cid:report-001@example.org
 Java API:     getAttachment("report-001@example.org")
 ```
 
-API có thể chuẩn hóa/loại dấu ngoặc nhọn hoặc prefix theo provider; **phải kiểm tra trên chính SAAJ/AXIOM runtime được dùng**. Không lấy dấu `<...>` của raw MIME header rồi thêm mù quáng vào `getAttachment(...)`. Mỗi request phải kiểm tra **reference duy nhất, format hợp lệ và không trỏ nhầm part**.
+APIs may normalize/strip angle brackets or prefixes depending on the provider; **test on your exact SAAJ/AXIOM runtime**. Never copy `<...>` from raw MIME headers blindly into `getAttachment(...)`. Every request must verify **unique references, valid syntax, and accurate part matching**.
 
-Đối với nhiều attachments, có thể duyệt `getAttachments()`, kiểm tra duplicate CID và đối chiếu với danh sách reference trong Body thay vì tin file đầu tiên trả về. Không coi phần tử XML `attachmentCid` hợp XSD là bằng chứng MIME part tồn tại.
+With multiple attachments, iterate `getAttachments()`, check for duplicate CIDs, and cross-check against Body references instead of blindly taking the first part. Never treat an XSD-valid `attachmentCid` XML element as proof the MIME part exists.
 
-## 9. Đọc attachment ở @Endpoint bằng MessageContext
+## 9. Reading Attachments in `@Endpoint` via `MessageContext`
 
-Spring-WS hỗ trợ `MessageContext` làm tham số cho endpoint method thông qua `MessageContextMethodArgumentResolver`. Đây là cách thuận tiện để lấy **SOAP request đầy đủ**, không chỉ JAXB object từ Body.
+Spring-WS injects `MessageContext` into endpoint methods via `MessageContextMethodArgumentResolver`. This provides access to the **full SOAP request**, beyond the JAXB Body object.
 
-### 9.1. Endpoint xác minh Body reference và MIME part
+### 9.1. Endpoint Verifying Body Reference and MIME Part
 
 ```java
 import java.io.IOException;
@@ -627,33 +627,33 @@ public final class DocumentUploadEndpoint {
 
         String uri = request.getAttachmentCid();
         if (uri == null || !uri.startsWith("cid:")) {
-            throw new InvalidDocumentFault("Thiếu attachment CID");
+            throw new InvalidDocumentFault("Missing attachment CID");
         }
         String contentId = uri.substring(4);
         if (!contentId.matches(
                 "[A-Za-z0-9._-]{1,80}@[A-Za-z0-9.-]{1,100}")) {
-            throw new InvalidDocumentFault("CID không hợp lệ");
+            throw new InvalidDocumentFault("Invalid CID");
         }
 
         if (!(context.getRequest() instanceof MimeMessage requestMime)) {
             throw new InvalidDocumentFault(
-                "SOAP message không hỗ trợ MIME");
+                "SOAP message does not support MIME");
         }
 
         Attachment attachment = requestMime.getAttachment(contentId);
         if (attachment == null) {
             throw new InvalidDocumentFault(
-                "Không tìm thấy phần tệp được tham chiếu");
+                "Referenced attachment not found");
         }
 
-        long declaredSize = attachment.getSize(); // Có thể là -1.
+        long declaredSize = attachment.getSize(); // May be -1.
         if (declaredSize > MAX_BYTES) {
-            throw new InvalidDocumentFault("Tệp vượt giới hạn");
+            throw new InvalidDocumentFault("File exceeds limit");
         }
 
         try (InputStream input = attachment.getInputStream()) {
-            // Application service kiểm tra principal/permissions, MIME,
-            // số byte thực, signature/malware policy và idempotency.
+            // Application service checks principal/permissions, MIME,
+            // actual byte count, signature/malware policies, and idempotency.
             String receiptId = documentStore.savePdfBounded(
                 request.getDocumentId(), input, MAX_BYTES);
 
@@ -666,57 +666,57 @@ public final class DocumentUploadEndpoint {
 }
 ```
 
-Đây là **mã minh họa các thành phần của endpoint**, không phải một project có thể compile ngay:
+This **illustrates endpoint structure**, not a standalone compilable project:
 
-- `UploadDocumentRequest`/`UploadDocumentResponse` là types của XSD/JAXB đã sinh và `DocumentStoreService`/`InvalidDocumentFault` là interfaces/classes do ứng dụng triển khai.
-- `DocumentStoreService.savePdfBounded` **phải đọc và giới hạn số byte thực nhận**, không dựa vào `getSize()` vì giá trị có thể là `-1` (không biết) hoặc metadata chưa đáng tin.
-- `Attachment.getInputStream()` phải được đóng sau khi xử lý; API công bố trách nhiệm đóng stream thuộc caller.
-- Kiểm tra `Content-Type` của attachment là cần nhưng **chưa đủ** để khẳng định tệp thật là PDF. Có thể kiểm tra magic bytes/parse an toàn, virus scanning và policy loại tệp.
-- Authentication/authorization phải dựa vào danh tính **đã xác thực**, không dựa vào `documentId` hoặc metadata do client tự khai.
-- Không đổ toàn bộ stream vào `byte[]` chỉ để kiểm tra; thực hiện bounded streaming/staging và xử lý atomically theo yêu cầu.
+- `UploadDocumentRequest`/`UploadDocumentResponse` are generated XSD/JAXB types, and `DocumentStoreService`/`InvalidDocumentFault` are application-defined types.
+- `DocumentStoreService.savePdfBounded` **must count and cap actual received bytes**, never trusting `getSize()` alone since it can return `-1` (unknown) or spoofed metadata.
+- `Attachment.getInputStream()` must be closed afterward; the API specifies the caller owns closing the stream.
+- Checking attachment `Content-Type` is necessary yet **insufficient** to prove a file is a genuine PDF. Check magic bytes/safe parsing, virus scanning, and file-type policies.
+- Authentication and authorization must rely on the **verified caller identity**, not client-supplied `documentId` or metadata.
+- Never drain the entire stream into `byte[]` just to inspect it; use bounded streaming/staging and atomic state transitions.
 
-**Rất quan trọng:** mã trên chỉ kiểm tra **một** CID tham chiếu. Nếu hợp đồng yêu cầu **chính xác một attachment**, hãy kiểm tra `getAttachments()` để từ chối các MIME part thừa. Đối với nhiều file, phải bảo đảm mọi reference có part tương ứng và không có orphan/duplicate attachments theo policy.
+**Crucial note:** this code only checks **one** referenced CID. If the contract mandates **strictly one attachment**, iterate `getAttachments()` to reject extra MIME parts. For multi-file requests, confirm every reference matches a part with no orphaned or duplicate attachments per policy.
 
-### 9.2. Vì sao @RequestPayload không tự chứa file MIME?
+### 9.2. Why Doesn't `@RequestPayload` Contain the MIME File Automatically?
 
-`@RequestPayload UploadDocumentRequest` chỉ yêu cầu Spring-WS unmarshalling **SOAP Body payload** theo adapter. Một MIME attachment không tự biến thành field Java của một request JAXB SwA chỉ vì nó được gửi trong cùng HTTP entity. Ở SwA/manual attachments, endpoint cần `MessageContext` hoặc tầng SOAP attachment tương đương để đọc part ngoài Body.
+`@RequestPayload UploadDocumentRequest` instructs Spring-WS to unmarshal the **SOAP Body payload** via an adapter. A MIME attachment does not automatically populate a Java field on an SwA JAXB request merely by arriving in the same HTTP entity. In SwA/manual attachments, the endpoint uses `MessageContext` or an attachment-layer helper to read non-Body parts.
 
-Với **MTOM**, ranh giới khác: binary field của JAXB object có thể được ánh xạ theo XSD/MTOM binding mà không cần endpoint tự gọi `getAttachment`, nếu marshaller/adapter/provider hỗ trợ đúng. Hai phong cách không được đánh đồng.
+With **MTOM**, the boundary differs: binary fields on JAXB objects can map automatically via XSD/MTOM bindings without calling `getAttachment` manually, provided marshaller, adapter, and provider support it. Never conflate the two styles.
 
-### 9.3. Tạo response có MIME attachment
+### 9.3. Creating a Response with a MIME Attachment
 
-Một endpoint cần trả về biên nhận XML **kèm file** cũng có thể truy cập response message:
+An endpoint returning an XML receipt **plus a file** can also access the response message:
 
 ```java
-// Trong endpoint đã có MessageContext context:
+// Inside an endpoint with MessageContext context:
 MimeMessage responseMime = (MimeMessage) context.getResponse();
 responseMime.addAttachment(
     "receipt-001@example.org",
     new org.springframework.core.io.FileSystemResource(receiptFile),
     "application/pdf"
 );
-// Trả về JAXB response có reference CID tương ứng
-// (khi handler/adapter sau đó marshal @ResponsePayload).
+// Return the JAXB response holding the matching CID reference
+// (the adapter subsequently marshals @ResponsePayload).
 ```
 
-Mã trên là một **fragment**, phụ thuộc `receiptFile`, response JAXB và hỗ trợ của endpoint adapter, không phải method hoàn chỉnh. Ghi file vào response phải thực hiện **trước khi HTTP response commit**, bảo đảm nguồn còn mở/đọc lại được trong vòng đời serialize. Nếu ký hoặc mã hóa SOAP response theo WS-Security policy, phải kiểm tra MIME attachments có được bảo vệ theo đúng attachment profile hay không.
+This is a **fragment**, relying on `receiptFile`, response JAXB types, and endpoint adapter support—not a full method. Attaching to the response must happen **before the HTTP response commits**, with the source staying open/repeatable through serialization. If signing or encrypting the SOAP response under WS-Security, verify that MIME attachments are protected per the attachment profile.
 
-### 9.4. Kiểm thử vòng đời attachment
+### 9.4. Testing Attachment Lifecycles
 
-Sau khi xử lý tệp:
+After handling the file:
 
-- Đóng input stream/temporary output một cách an toàn kể cả khi parser/storage ném exception.
-- Không ghi file vào đường dẫn ghép từ tên file client; có thể tạo server-side generated ID.
-- Quản trị transaction và idempotency: nếu file đã lưu nhưng response bị timeout, retry phải không tạo bản sao ngoài ý muốn.
-- Không tự xóa file nguồn trước khi HTTP sender đọc xong.
-- Bảo đảm dữ liệu staging bị dọn khi lỗi XML/schema, Fault hoặc WS-Security.
-- Tách **temporary cache của message factory** với **business storage** có retention/ACL.
+- Close input streams and temp outputs safely even when parsers or storage throw exceptions.
+- Never write files to paths built from client filenames; generate server-side IDs.
+- Manage transactions and idempotency: if the file saved before a response timeout, retries must not create unwanted duplicates.
+- Never delete outbound source files before the HTTP sender finishes reading them.
+- Ensure staging files are cleaned up on XML/schema errors, Faults, or WS-Security failures.
+- Keep **message factory temp caches** separate from **business storage** with distinct retention/ACL policies.
 
-## 10. JAXB/MTOM: bật ở marshaller khác với bật ở factory
+## 10. JAXB/MTOM: Enabling on the Marshaller vs. on the Factory
 
-Một lỗi triển khai dễ gặp: developer đã tạo `SaajSoapMessageFactory` hoặc `AxiomSoapMessageFactory` rồi nghĩ MTOM được sử dụng tự động. **Factory hỗ trợ MIME chỉ là một điều kiện.** Để một field `xs:base64Binary` được truyền tối ưu dưới dạng XOP/MIME attachment, còn cần JAXB binding, marshaller, SOAP message/provider và đối tác đồng thuận MTOM.
+A common mistake: configuring `SaajSoapMessageFactory` or `AxiomSoapMessageFactory` and assuming MTOM engages automatically. **A MIME-capable factory is only one prerequisite.** For `xs:base64Binary` fields to travel as XOP/MIME attachments, JAXB bindings, marshaller, SOAP message/provider, and partner support must all align.
 
-### 10.1. XSD mẫu cho binary field
+### 10.1. Sample XSD for a Binary Field
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -739,11 +739,11 @@ Một lỗi triển khai dễ gặp: developer đã tạo `SaajSoapMessageFactor
 </xs:schema>
 ```
 
-`xmime:expectedContentTypes` giúp mô tả loại nội dung mong đợi trong XML Schema/MTOM binding; cách XJC sinh field có thể là `DataHandler` hoặc kiểu binary tương ứng, **phụ thuộc generator, binding customization và runtime**. XSD không tự cấu hình factory/HTTP sender hoặc áp dụng antivirus scanning.
+`xmime:expectedContentTypes` documents expected media types in XML Schema/MTOM bindings; XJC may generate `DataHandler` or another binary type **depending on generator, binding customizations, and runtime**. The XSD does not configure factories, HTTP senders, or antivirus scanning.
 
-Đây là **một hợp đồng thay thế** trường `attachmentCid` của SwA ở mục 8–9; không dùng đồng thời cả hai kiểu request rồi giả định cùng một payload shape.
+This is an **alternative contract** replacing the SwA `attachmentCid` field from sections 8–9; never mix both styles expecting the same payload shape.
 
-### 10.2. Cấu hình Jaxb2Marshaller bật MTOM
+### 10.2. Configuring `Jaxb2Marshaller` with MTOM Enabled
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -763,17 +763,17 @@ public class DocumentMtomBindingConfig {
 }
 ```
 
-Ở đây:
+Here:
 
-- Package `com.example.documents.mtom.v1` là package JAXB/XJC giả định từ XSD MTOM.
-- `setMtomEnabled(true)` bật hỗ trợ MTOM trong **bean marshaller đó**; không đặt SOAP version.
-- SOAP factory vẫn phải hỗ trợ `MimeMessage`/XOP và HTTP sender serialize MIME đúng.
-- Client/server đều phải **được kiểm tra** là dùng chính bean marshaller MTOM; không phải mọi annotation-based JAXB method adapter mặc định đều tự dùng một bean `Jaxb2Marshaller` bạn mới khai báo.
-- Một số giá trị nhỏ có thể vẫn được gửi inline base64 hoặc được provider tối ưu khác nhau; **đừng test MTOM chỉ bằng assert “không có base64 text”** nếu threshold/serialization policy chưa được quy định.
+- `com.example.documents.mtom.v1` is the assumed JAXB/XJC package generated from the MTOM XSD.
+- `setMtomEnabled(true)` enables MTOM on **that marshaller bean**; it does not set the SOAP version.
+- The SOAP factory must still support `MimeMessage`/XOP, and the HTTP sender must serialize MIME accurately.
+- **Verify** both client and server actually use this MTOM marshaller bean—annotation-based JAXB endpoint adapters do not always pick up a newly declared `Jaxb2Marshaller` bean automatically.
+- Small values may still be sent as inline base64 or handled differently by providers; **never test MTOM solely by asserting "no base64 text"** unless thresholds and serialization policies are locked down.
 
-### 10.3. JAXB field kiểu DataHandler
+### 10.3. JAXB `DataHandler` Field
 
-Với JAXB Jakarta trên Java hiện đại, một mô hình JAXB minh họa có thể có:
+With Jakarta JAXB on modern Java, an illustrative JAXB model looks like:
 
 ```java
 import jakarta.activation.DataHandler;
@@ -799,57 +799,57 @@ public class UploadDocumentRequest {
     @XmlMimeType("application/pdf")
     private DataHandler content;
 
-    // Getters/setters minh họa bị lược bỏ.
+    // Illustrative getters/setters omitted.
 }
 ```
 
-Đây là **class minh họa hình dạng binding**, không phải lời khuyên sửa file generated trực tiếp. Trong dự án **contract-first**, hãy dùng XJC/binding customization để sinh đúng type và annotation theo XSD, sau đó quản trị source generated bằng build. Với Spring-WS/JAXB 2.x cũ, `DataHandler`/`XmlMimeType` ở `javax.activation`/`javax.xml.bind.annotation` thay vì Jakarta.
+This **illustrates binding structure**, not advice to hand-edit generated files. In **contract-first** projects, use XJC/binding customizations to generate types and annotations from XSD and manage generated sources via your build. On legacy Spring-WS/JAXB 2.x, `DataHandler`/`XmlMimeType` live in `javax.activation`/`javax.xml.bind.annotation` instead of Jakarta.
 
-### 10.4. Đặt DataHandler từ nguồn file
+### 10.4. Setting `DataHandler` from a File Source
 
 ```java
 import jakarta.activation.DataHandler;
 import jakarta.activation.FileDataSource;
 
-// Trong client đã tạo object hợp đồng:
+// Inside a client after building the contract object:
 UploadDocumentRequest request = new UploadDocumentRequest();
 request.setDocumentId("DOC-2026-001");
 request.setContent(new DataHandler(
     new FileDataSource(pdfFile)));
 
-// WebServiceTemplate dùng mtomDocumentMarshaller
-// và message factory hỗ trợ MIME/XOP đã cấu hình.
+// WebServiceTemplate uses the configured mtomDocumentMarshaller
+// and MIME/XOP-capable message factory.
 Object response = webServiceTemplate.marshalSendAndReceive(
     "https://api.example.com/ws", request);
 ```
 
-Giả định `pdfFile` là `java.io.File` do ứng dụng kiểm soát và lớp JAXB có getter/setter tương ứng. Nguồn file phải tồn tại đến khi message được marshal/gửi xong. Nếu cần gửi qua WSDL SOAP 1.1 action, thêm `SoapActionCallback` phù hợp; không tự đặt MIME boundary.
+This assumes `pdfFile` is an application-controlled `java.io.File` and the JAXB class exposes matching getters/setters. The file must exist until marshalling and sending finish. For WSDL SOAP 1.1 actions, pass an appropriate `SoapActionCallback`; never set MIME boundaries manually.
 
-Nếu JAXB giữ `byte[]` lớn và runtime copy dữ liệu nhiều lần, bật MTOM **không đồng nghĩa** tự động biến nguồn đó thành streaming ít bộ nhớ. Cân nhắc `DataHandler`/`DataSource` được cung cấp hợp lệ và đo tổng heap/CPU theo implementation.
+If JAXB holds a huge `byte[]` and the runtime copies it multiple times, enabling MTOM **does not automatically turn it into low-memory streaming**. Consider properly backed `DataHandler`/`DataSource` instances and measure total heap/CPU for your implementation.
 
-### 10.5. MTOM và SOAP message factory phải khớp
+### 10.5. MTOM and SOAP Message Factory Must Align
 
-Đường đi đúng cần tất cả các điều kiện:
+The proper pipeline requires every link:
 
 ```mermaid
 flowchart LR
     A["XSD xs:base64Binary + xmime policy"] --> B["XJC/JAXB binding"]
     B --> C["Jaxb2Marshaller mtomEnabled"]
     C --> D["Saaj/Axiom SoapMessageFactory"]
-    D --> E["MIME/XOP package qua HTTP"]
+    D --> E["MIME/XOP package over HTTP"]
     E --> F["MTOM-aware SOAP consumer"]
-    F --> G["Binary value đúng, validate/authorize"]
+    F --> G["Accurate binary value, validate/authorize"]
 ```
 
-Nếu một mắt xích chưa phù hợp, kết quả có thể trở thành inline base64, MIME package không được đối tác hiểu, mất attachment hoặc lỗi JAXB. Đặc biệt, **chữ ký WS-Security trên MTOM/XOP** yêu cầu thống nhất cơ chế bảo vệ XML Infoset/attachments; đừng cho rằng mỗi MIME part đã được ký chỉ vì SOAP Body có `Signature`.
+If any link is misconfigured, the payload may revert to inline base64, produce MIME unreadable to partners, drop attachments, or fail JAXB binding. In particular, **WS-Security signatures over MTOM/XOP** require agreeing on XML Infoset/attachment protection—never assume every MIME part is signed simply because the SOAP Body carries a `Signature`.
 
-## 11. MIME wire format: kiểm tra những gì trên HTTP?
+## 11. MIME Wire Format: What to Inspect on HTTP?
 
-Một SOAP client có thể xử lý thành công với một test mock chỉ dựa vào JAXB object nhưng lại gửi **MIME headers sai** trên network. Với attachments, cần kiểm tra **top-level Content-Type**, từng MIME part, `Content-ID`, `Content-Transfer-Encoding`, boundary và tính nhất quán giữa reference trong Body với part ngoài Body.
+A SOAP client may pass an object-level mock test yet emit **broken MIME headers** on the network. With attachments, inspect **top-level `Content-Type`**, individual MIME parts, `Content-ID`, `Content-Transfer-Encoding`, boundaries, and consistency between Body references and external parts.
 
-### 11.1. Khung MIME package cho MTOM SOAP 1.2
+### 11.1. MIME Package Layout for SOAP 1.2 MTOM
 
-Ví dụ dưới đây là **wire-format minh họa** (không phải HTTP request hoàn chỉnh theo byte, không dùng làm multipart parser production):
+The example below is an **illustrative wire-format sketch** (not a byte-accurate HTTP request, and never a template for a DIY production multipart parser):
 
 ```http
 POST /ws HTTP/1.1
@@ -884,86 +884,86 @@ Content-ID: <binary-001@example.org>
 --mime-boundary-01--
 ```
 
-**Điểm cần kiểm tra:**
+**Checks to perform:**
 
-1. Top-level media type **`multipart/related`**, có boundary và thông tin root part.
-2. Root part biểu diễn **SOAP/XOP** đúng binding SOAP version.
-3. `xop:Include/@href` trỏ đúng `Content-ID` của binary MIME part.
-4. Binary part có `Content-Type` phù hợp với contract, bytes đúng và không bị chuyển thành chuỗi text.
-5. Dấu đóng boundary, CRLF/framing và MIME headers do serializer tạo; không tự ghép chuỗi Java như ví dụ.
-6. Trên HTTP, `Content-Length`/chunking do transport quản lý; ví dụ lược bỏ vì chỉ minh họa định dạng.
+1. Top-level media type is **`multipart/related`**, with boundary and root part parameters.
+2. The root part represents **SOAP/XOP** matching the SOAP version binding.
+3. `xop:Include/@href` points to the exact `Content-ID` of the binary MIME part.
+4. The binary part has the contract `Content-Type`, exact bytes, and was not converted to text.
+5. Closing boundaries, CRLF/framing, and MIME headers are generated by the serializer—never build strings manually as shown here.
+6. On HTTP, `Content-Length`/chunking are managed by transport (omitted here for clarity).
 
-Với **SOAP 1.1 + MTOM**, MIME parameters và root part phải phản ánh SOAP 1.1 binding (`text/xml`) thay vì `application/soap+xml` của ví dụ SOAP 1.2. Không chỉ đổi namespace Envelope mà giữ nguyên media type/action MIME.
+With **SOAP 1.1 + MTOM**, MIME parameters and the root part must reflect SOAP 1.1 (`text/xml`) rather than SOAP 1.2's `application/soap+xml`. Never swap only the Envelope namespace while keeping mismatched MIME media types or actions.
 
-### 11.2. MIME package của SwA khác MTOM ở liên kết với XML
+### 11.2. SwA MIME Packages Differ from MTOM in XML Linking
 
-Một SwA request có thể có root part `text/xml` chứa metadata và attachment `application/pdf`. **Không bắt buộc có `xop:Include`**. Nếu Body chỉ chứa `<attachmentCid>cid:binary-001@example.org</attachmentCid>`, server cần thực hiện bước đối chiếu CID theo contract.
+An SwA request may carry a `text/xml` root part containing metadata and an `application/pdf` attachment. **`xop:Include` is not required.** When the Body contains `<attachmentCid>cid:binary-001@example.org</attachmentCid>`, the server performs CID resolution per contract.
 
-Nếu WSDL biểu diễn SwA qua `mime:multipartRelated`, `mime:part` và `mime:content`, client codegen cần hiểu đúng WSDL MIME extension. Nếu một phía kỳ vọng MTOM/XOP còn phía kia gửi SwA reference thông thường, dù cả hai MIME packages có file PDF, mapping vào JAXB object có thể khác nhau.
+If the WSDL describes SwA using `mime:multipartRelated`, `mime:part`, and `mime:content`, client codegen must support WSDL MIME extensions. If one side expects MTOM/XOP while the other sends an SwA reference, both MIME packages carry a PDF yet bind into JAXB completely differently.
 
-### 11.3. Content-Type của MIME part là input không đáng tin
+### 11.3. MIME Part `Content-Type` Is Untrusted Input
 
-`Content-Type: application/pdf` do client gửi **không chứng minh** bytes thật là PDF. Một tệp cố ý độc hại có thể dùng đuôi `.pdf` hoặc `application/pdf` nhưng chứa nội dung khác. Nên:
+Sender-supplied `Content-Type: application/pdf` **does not prove** actual bytes are a PDF. A malicious file can use a `.pdf` extension or `application/pdf` header while carrying arbitrary payloads. Enforce:
 
-- Allowlist content types theo operation và client policy;
-- Kiểm tra magic bytes/file structure bằng parser an toàn, không chỉ đuôi;
-- Giới hạn kích thước cả **toàn request lẫn từng MIME part**;
-- Virus/malware scanning, nội dung nhúng, macro/scripts hoặc archive policy theo môi trường;
-- Lưu bằng tên/ID do server tạo, không ghép path từ `Content-Disposition filename`;
-- Không cho phép path traversal/symlink/overwriting;
-- Tách staging/quarantine khỏi vùng file phục vụ công khai.
+- Content-type allowlists per operation and client policy;
+- Magic-byte and structural inspection via safe parsers, not just extensions;
+- Size limits on **both the total request and each MIME part**;
+- Virus/malware scanning and rules against embedded scripts, macros, or dangerous archives per environment;
+- Server-generated storage names/IDs rather than building paths from `Content-Disposition filename`;
+- Protection against path traversal, symlinks, and overwrites;
+- Separation between staging/quarantine and publicly served storage.
 
-WSDL/XSD validation của SOAP Body **không tự kiểm tra tất cả bytes của MIME attachment**. Chúng phải được kiểm tra ở media/file application layer và security policy tương ứng.
+WSDL/XSD validation of the SOAP Body **does not inspect MIME attachment bytes**. Enforce media/file checks at the application and security policy layers.
 
-## 12. Bảo mật SOAP attachments và WS-Security
+## 12. Securing SOAP Attachments and WS-Security
 
-### 12.1. Tấn công và biện pháp tương ứng
+### 12.1. Threats and Mandatory Controls
 
-| Rủi ro | Cách có thể xảy ra | Kiểm soát bắt buộc |
+| Threat | How it occurs | Mandatory control |
 | --- | --- | --- |
-| **Attachment quá lớn** | Một request upload file vượt heap/disk. | Quota HTTP/part, bounded stream, concurrency, timeout, disk monitoring. |
-| **Nhiều MIME parts** | Mỗi part nhỏ nhưng tổng cộng rất lớn. | Giới hạn tổng bytes, số part, số header và kích thước metadata. |
-| **Duplicate Content-ID** | Hai parts cùng CID, Body trỏ không xác định. | Kiểm tra unique CID và chính sách reject duplicates. |
-| **Missing/orphan part** | Body tham chiếu part không tồn tại hoặc có part không tham chiếu. | Đối chiếu 1–1 theo contract, loại bỏ/từ chối phần không hợp lệ. |
-| **Content-Type giả** | File nguy hiểm giả là PDF. | Content sniffing/file parser an toàn, malware scanning, allowlist. |
-| **Path traversal** | Filename trong MIME chứa `../` hoặc đường dẫn tuyệt đối. | Dùng server-generated filename, không nối raw client filename. |
-| **XXE từ XML nhúng** | Attachment chứa XML/SVG/Office XML có external entity. | Harden mọi parser chuyên xử lý tệp, không chỉ SOAP parser. |
-| **ZIP/decompression bomb** | File nén mở rộng rất lớn sau giải nén. | Giới hạn tổng bytes sau giải nén, depth, số entry, ratio và timeout. |
-| **Dữ liệu tạm rò rỉ** | AXIOM cache giữ file bí mật trong temp directory. | ACL, disk encryption, cleanup, retention, quota và incident policy. |
-| **Chữ ký không bảo vệ attachment** | Chỉ SOAP Body XML được ký, bytes file bị thay đổi. | Thỏa thuận WS-Security attachment protection, verify thực tế bytes/part. |
-| **Replay request** | Một file upload/operation được gửi lại. | Idempotency key, authenticated principal, dedup, timestamps và business rules. |
-| **Rò thông tin qua Fault/log** | Log raw MIME hoặc filename/token của client. | Redaction, trace ID, giới hạn log; Fault công khai không chứa raw file content. |
+| **Oversized attachment** | Request uploads a file exhausting heap/disk. | HTTP/part quotas, bounded streaming, concurrency caps, timeouts, disk monitoring. |
+| **Too many MIME parts** | Many small parts add up to huge load. | Cap total bytes, part count, header count, and metadata size. |
+| **Duplicate Content-ID** | Two parts share a CID, making Body lookup ambiguous. | Enforce unique CIDs and reject duplicates per policy. |
+| **Missing/orphan part** | Body points to nonexistent part or extra unreferenced parts arrive. | Enforce 1-to-1 contract matching; reject invalid/extra parts. |
+| **Spoofed Content-Type** | Dangerous file claims to be PDF. | Content sniffing/safe file parsers, malware scanning, allowlists. |
+| **Path traversal** | MIME filename contains `../` or absolute paths. | Server-generated filenames; never append raw client filenames. |
+| **XXE via embedded XML** | Attachment holds XML/SVG/Office XML with external entities. | Harden every file parser, not just the SOAP parser. |
+| **ZIP/decompression bomb** | Small compressed upload expands enormously. | Cap decompressed bytes, depth, entry count, expansion ratio, and timeout. |
+| **Temp data leakage** | AXIOM cache leaves secrets in temp directory. | Strict ACLs, disk encryption, cleanup, retention, quotas, incident policy. |
+| **Signature omits attachments** | Only SOAP Body XML is signed; file bytes are altered. | Agree on WS-Security attachment protection; verify actual bytes/parts. |
+| **Request replay** | An upload operation is replayed. | Idempotency keys, authenticated principals, dedup, timestamps, business rules. |
+| **Data leak via Faults/logs** | Logging raw MIME or client tokens/filenames. | Redaction, trace IDs, log caps; public Faults never expose raw file content. |
 
-### 12.2. SOAP message signature không mặc nhiên bảo vệ mọi MIME part
+### 12.2. SOAP Message Signatures Do Not Automatically Cover Every MIME Part
 
-Một SOAP message có `wsse:Security` và XML Signature không tự chứng minh attachment bytes đã nằm trong **phạm vi chữ ký**. Phải xác định:
+Seeing `wsse:Security` and an XML Signature does not prove attachment bytes lie inside the **signed scope**. Verify:
 
-- Các tham chiếu chữ ký bảo vệ **Body element nào** và những attachment(s) nào;
-- Có dùng WS-Security **SOAP Message Security / SwA attachment profile** hoặc cơ chế bảo vệ MTOM/XOP được đối tác hỗ trợ hay không;
-- Người nhận có xác minh đúng bytes phần MIME mà application sau đó dùng hay không;
-- Có thể xảy ra thay thế MIME part, trùng CID hoặc signature wrapping không;
-- Khi có encryption, decryption diễn ra ở đâu và staging file bảo vệ thế nào;
-- Certificate chain, truststore, algorithm policy và timestamp/replay detection phù hợp không.
+- Which **Body elements** and which attachments are covered by signature references;
+- Whether WS-Security **SOAP Message Security / SwA attachment profile** or a partner-supported MTOM/XOP protection profile is active;
+- Whether the receiver verifies the exact MIME part bytes later consumed by the application;
+- Whether MIME part substitution, duplicate CIDs, or signature wrapping is possible;
+- Where decryption happens and how staging files are protected when encryption is used;
+- Whether certificate chains, truststores, algorithm policies, and timestamp/replay checks are aligned.
 
-**Không chỉ nhìn thấy `Signature` element rồi coi file đã an toàn.** Cần kiểm thử sửa **một byte trong attachment** có bị phát hiện theo policy đã thỏa thuận. Với SOAP Fault hoặc upload thất bại trước xác thực, không đưa dữ liệu file bí mật vào detail chỉ để giúp debug.
+**Never look at a `Signature` element and assume the file is protected.** Test altering **one byte in the attachment** and confirm rejection per policy. For SOAP Faults or pre-auth upload failures, never dump confidential file bytes into Fault details for debugging.
 
-### 12.3. TLS/mTLS và transport security
+### 12.3. TLS/mTLS and Transport Security
 
-HTTP attachment bytes cần được bảo vệ khi truyền qua Internet:
+HTTP attachment bytes must be protected in transit:
 
-- HTTPS với certificate chain/hostname verification đúng.
-- mTLS nếu đối tác yêu cầu xác thực danh tính bằng client certificate.
-- Nếu reverse proxy terminate TLS, bảo vệ kênh backend và tin `Forwarded` headers chỉ từ proxy được cấu hình.
-- Kiểm tra quota/size ở gateway **và** backend; gateway có thể trả `413` hoặc `415` trước khi SOAP stack nhận.
-- Không dùng `TrustManager` chấp nhận mọi certificate hoặc tắt hostname verification để chữa test TLS.
+- HTTPS with proper certificate chain and hostname verification.
+- mTLS when partners require client-certificate identity verification.
+- When a reverse proxy terminates TLS, protect backend hops and trust `Forwarded` headers only from configured proxies.
+- Enforce quotas/size caps at both the gateway **and** backend; gateways may return `413` or `415` before the SOAP stack runs.
+- Never install a trust-all `TrustManager` or disable hostname verification to fix TLS tests.
 
-TLS bảo vệ **kênh truyền**, không thay thế authorization trên `documentId`, XML Signature/WS-Security hoặc malware scanning của file đã nhận.
+TLS secures the **transport channel**, not `documentId` authorization, XML Signatures/WS-Security, or malware scanning on received files.
 
-### 12.4. MIME parser và XML parser phải được harden độc lập
+### 12.4. MIME Parsers and XML Parsers Must Be Hardened Independently
 
-Một SOAP message multipart đi qua nhiều parser: HTTP, MIME, XML/Envelope, XSD, đôi khi parser PDF/ZIP/XML riêng cho attachment. Một parser được harden không tự bảo vệ các parser khác.
+A multipart SOAP message passes through multiple parsers: HTTP, MIME, XML/Envelope, XSD, and sometimes PDF/ZIP/XML file parsers. Hardening one does not protect the others.
 
-Đặt giới hạn ở từng lớp:
+Enforce limits at every layer:
 
 ```text
 Gateway:
@@ -988,75 +988,75 @@ Business:
   authorization, dedup/idempotency, retention, audit
 ```
 
-Đây là một **sơ đồ trách nhiệm**, không cố định thứ tự vật lý tuyệt đối khi message được mã hóa hoặc interceptor cần xác minh trước một số bước. Quan trọng là **không bỏ qua lớp nào chỉ vì đã bật attachmentCaching hoặc MTOM**.
+This is a **responsibility stack**, not a rigid physical ordering when messages are encrypted or interceptors validate early. The key is **never skipping a layer just because `attachmentCaching` or MTOM is enabled**.
 
-## 13. SOAP Fault và HTTP errors khi attachment có vấn đề
+## 13. SOAP Faults and HTTP Errors When Attachments Fail
 
-### 13.1. Phân biệt lỗi trước và sau khi vào endpoint
+### 13.1. Distinguishing Pre-Endpoint vs. Post-Endpoint Failures
 
-| Trường hợp | Tầng thường phát hiện | Hướng xử lý cần kiểm tra |
+| Scenario | Typical detection layer | Handling to verify |
 | --- | --- | --- |
-| HTTP entity lớn hơn gateway limit | HTTP gateway/servlet | Có thể trả `413` không có SOAP Fault; endpoint không chạy. |
-| Top-level `Content-Type` không phải binding MIME được hỗ trợ | HTTP/SOAP message receiver | Có thể trả `415` hoặc lỗi protocol; không cố JAXB-unmarshal. |
-| Multipart thiếu boundary hoặc MIME malformed | MIME parser/message factory | Có thể lỗi trước endpoint mapping; Fault không luôn tạo được. |
-| SOAP Envelope 1.2 đi vào factory chỉ hỗ trợ 1.1 | SOAP parser/protocol | Version mismatch/lỗi binding, không tự đổi factory theo filename. |
-| Body CID thiếu part tương ứng | Endpoint/application validation | Business Fault `INVALID_ATTACHMENT_REFERENCE` theo schema/policy nếu công bố. |
-| Tệp có content type không được chấp nhận | Attachment validation | Fault phía Sender/Client hoặc lỗi nghiệp vụ đã công bố. |
-| Tệp vượt `MAX_BYTES` khi stream thực | Application/storage | Dừng đọc an toàn, rollback/staging cleanup, Fault theo policy. |
-| WS-Security signature của part bị thay đổi | Security processing | Security Fault phù hợp, không gọi business handler. |
-| Disk cache/volume lưu trữ đầy | Message factory/storage | Lỗi hệ thống; có thể không tạo được Fault nếu transport đã thất bại. |
-| Backend đã lưu file nhưng response mất | Connection/transport | Client không biết trạng thái; dùng receipt/idempotency/status lookup. |
+| HTTP entity exceeds gateway limit | HTTP gateway/servlet | May return `413` with no SOAP Fault; endpoint never runs. |
+| Top-level `Content-Type` unsupported by binding | HTTP/SOAP message receiver | May return `415` or protocol error; skip JAXB unmarshalling. |
+| Missing multipart boundary or malformed MIME | MIME parser/message factory | Fails before endpoint mapping; Fault not always possible. |
+| SOAP 1.2 Envelope sent to 1.1-only factory | SOAP parser/protocol | Version mismatch/binding error; never switch factory by filename. |
+| Body CID has no matching part | Endpoint/application validation | Contract Fault `INVALID_ATTACHMENT_REFERENCE` if published. |
+| Disallowed attachment content type | Attachment validation | Sender/Client Fault or published business error. |
+| File exceeds `MAX_BYTES` during real streaming | Application/storage | Abort read safely, clean up staging, Fault per policy. |
+| WS-Security signature of part tampered | Security layer | Security Fault; never invoke business handler. |
+| Disk cache / storage volume full | Message factory/storage | System failure; Fault impossible if transport already failed. |
+| Backend saved file but response dropped | Connection/transport | Client state indeterminate; use receipts/idempotency/status query. |
 
-**Không ép mọi lỗi thành một SOAP Fault có HTTP 500:** những lỗi ở TLS/gateway/MIME parser có thể xảy ra khi chưa có SOAP message hợp lệ. Phân loại đúng giúp client quyết định sửa request, kiểm tra hợp đồng, retry có giới hạn hay liên hệ vận hành.
+**Do not force every failure into an HTTP 500 SOAP Fault:** TLS, gateway, and MIME parser failures happen before a valid SOAP message exists. Proper classification lets clients decide whether to fix the request, verify the contract, run bounded retries, or escalate to ops.
 
-### 13.2. Typed Fault detail cho lỗi attachment
+### 13.2. Typed Fault Detail for Attachment Errors
 
-Một schema lỗi doanh nghiệp có thể công bố global element `DocumentFaultDetail`:
+An enterprise fault schema may publish a global `DocumentFaultDetail` element:
 
 ```xml
 <docerr:DocumentFaultDetail
     xmlns:docerr="https://example.com/documents/fault/v1">
     <docerr:code>ATTACHMENT_NOT_FOUND</docerr:code>
-    <docerr:message>Tệp đính kèm không hợp lệ</docerr:message>
+    <docerr:message>Invalid attachment</docerr:message>
     <docerr:correlationId>req-20261127-aaa</docerr:correlationId>
 </docerr:DocumentFaultDetail>
 ```
 
-Đây là **phần tử nghiệp vụ để đặt trong SOAP Fault detail**, không phải một SOAP Envelope/Fault hoàn chỉnh. Nếu sử dụng, phải có **XSD/WSDL fault message** công bố mã lỗi hợp lệ, giới hạn các trường và `SoapFaultMappingExceptionResolver`/resolver khác sinh ra dữ liệu đúng schema.
+This is a **business element for inside a SOAP Fault detail**, not a complete SOAP Envelope/Fault. When used, publish an **XSD/WSDL fault message** defining valid error codes and field constraints, and ensure `SoapFaultMappingExceptionResolver` or another resolver emits schema-valid details.
 
-Không đưa raw `Content-ID`, filename bí mật, nội dung file, đường dẫn cache, SQL hoặc exception stack trace vào public Fault. `correlationId` nên do server tạo/chuẩn hóa để hỗ trợ tra cứu log.
+Never put raw `Content-ID`s, secret filenames, file contents, cache paths, SQL, or stack traces into public Faults. `correlationId` should be server-generated/normalized for log lookup.
 
-### 13.3. Side effects và retry của upload
+### 13.3. Upload Side Effects and Retries
 
-SOAP `UploadDocument` thường là **HTTP POST có side effects**. Nếu server đã ghi thành công file nhưng response bị mất, client có thể retry và tạo thêm một bản ghi trùng. Vì vậy cần thiết kế:
+SOAP `UploadDocument` is typically an **HTTP POST with side effects**. If the server writes the file yet the response is lost, a client retry risks creating duplicate records. Design:
 
-- `documentId`/idempotency key hoặc checksum gắn với principal và operation;
-- Quy tắc duplicate (trả cùng receipt, từ chối hoặc versioning có chủ đích);
-- Transaction/staging để tránh file được lưu nhưng metadata DB chưa commit;
-- API/operation `GetUploadStatus` khi cần xác minh trạng thái;
-- Giới hạn retry, backoff và cleanup;
-- Cách phân biệt tệp cần upload lại và tệp đã lưu đúng checksum.
+- A `documentId`/idempotency key or checksum bound to principal and operation;
+- Explicit duplicate rules (return same receipt, reject, or intentional versioning);
+- Transactions/staging preventing saved blobs without committed DB metadata;
+- A `GetUploadStatus` operation to verify uncertain outcomes;
+- Retry caps, backoff, and cleanup;
+- A clear way to distinguish a file needing re-upload vs. already persisted with matching checksum.
 
-`Retry-After` HTTP hay `retryable=true` trong typed Fault **không phải giấy phép gửi lại vô điều kiện**. Các hành vi này phải nằm trong contract và được test với timeout ở nhiều vị trí khác nhau.
+HTTP `Retry-After` or `retryable=true` in a typed Fault **is not a license for unbounded retries**. Define these behaviors in the contract and test timeouts at multiple points.
 
-## 14. Kiểm thử message factory và attachments
+## 14. Testing Message Factories and Attachments
 
-Một test JAXB chỉ thấy Java object không chứng minh HTTP request đã được tạo thành **MIME multipart** với đúng attachment. Ngược lại, một test MIME chỉ thấy `application/pdf` không chứng minh Body hợp XSD hay file đã được kiểm soát bảo mật. Cần nhiều cấp độ test.
+A JAXB test inspecting Java objects does not prove the HTTP request emitted **MIME multipart** with the right attachment. Conversely, a MIME test seeing `application/pdf` does not prove the Body passes XSD or the file passed security checks. Multiple test tiers are necessary.
 
-### 14.1. Ma trận test theo thành phần
+### 14.1. Component Test Matrix
 
-| Cấp độ | Kiểm tra điều gì? | Không chứng minh được |
+| Level | What it verifies | What it cannot prove |
 | --- | --- | --- |
-| **XSD/JAXB unit** | `documentId`/`content` hoặc `attachmentCid`, QName, enum, required fields, binary binding. | MIME headers, `Content-ID`, HTTP/WS-Security thực tế. |
-| **Message factory unit** | `SaajSoapMessage`/`AxiomSoapMessage` tạo attachment, MIME APIs hoạt động. | Proxy/TLS, HTTP Content-Type và on-wire serializer qua sender. |
-| **MockWebServiceClient server** | Endpoint mapping, `MessageContext`, lấy attachment, application validation, SOAP Fault. | HTTP framing/boundary/ngưỡng gateway hoặc certificate. |
-| **MockWebServiceServer client** | `WebServiceTemplate` tạo `MimeMessage`, callback gắn part và CID đúng. | Actual HTTP bytes, proxy/compression, transport. |
-| **HTTP E2E** | `multipart/related`, root part, XOP/SwA CID, MIME boundaries, SOAP versions, status/Fault. | Một số nguy cơ tải cực lớn nếu chỉ test payload nhỏ. |
-| **Load/security** | Heap/GC/disk quota/cleanup, WS-Security, TLS/mTLS, file validation, concurrency. | Không tự kiểm tra compatibility client cũ nếu không có fixtures. |
+| **XSD/JAXB unit** | `documentId`/`content` or `attachmentCid`, QNames, enums, required fields, binary bindings. | MIME headers, `Content-ID`s, real HTTP/WS-Security. |
+| **Message factory unit** | `SaajSoapMessage`/`AxiomSoapMessage` adds attachments and MIME APIs work. | Proxies/TLS, HTTP `Content-Type`, and wire serialization via sender. |
+| **`MockWebServiceClient` server** | Endpoint mapping, `MessageContext`, reading attachments, app validation, SOAP Faults. | HTTP framing/boundaries, gateway limits, or certificates. |
+| **`MockWebServiceServer` client** | `WebServiceTemplate` builds `MimeMessage` and callback attaches parts/CIDs properly. | Actual HTTP bytes, proxies/compression, transport. |
+| **HTTP E2E** | `multipart/related`, root part, XOP/SwA CIDs, MIME boundaries, SOAP versions, status/Faults. | Extreme load risks if tested only with tiny payloads. |
+| **Load/security** | Heap/GC/disk quotas/cleanup, WS-Security, TLS/mTLS, file checks, concurrency. | Legacy client compatibility without legacy fixtures. |
 
-### 14.2. Test phía client: MockWebServiceServer kiểm tra attachment
+### 14.2. Client-Side Test: `MockWebServiceServer` Inspecting Attachments
 
-Ví dụ trong một JUnit test đã có bean `WebServiceTemplate template`, JAXB request và `FileSystemResource` hợp lệ:
+Example inside a JUnit test with wired `WebServiceTemplate template`, JAXB request, and valid `FileSystemResource`:
 
 ```java
 import java.io.InputStream;
@@ -1078,10 +1078,10 @@ server.expect((uri, message) -> {
     assertInstanceOf(MimeMessage.class, message);
     MimeMessage mime = (MimeMessage) message;
     Attachment filePart = mime.getAttachment(cid);
-    assertNotNull(filePart, "Thiếu attachment CID");
+    assertNotNull(filePart, "Missing attachment CID");
     assertEquals("application/pdf", filePart.getContentType());
     try (InputStream data = filePart.getInputStream()) {
-        assertTrue(data.read() >= 0, "Attachment rỗng bất ngờ");
+        assertTrue(data.read() >= 0, "Unexpectedly empty attachment");
     }
 }).andRespond(withPayload(new StringSource("""
     <doc:UploadDocumentResponse
@@ -1107,11 +1107,11 @@ template.marshalSendAndReceive(
 server.verify();
 ```
 
-**Đây là thân test minh họa**, không phải một class đầy đủ: `pdfPath` là `Path` được tạo bởi test fixture PDF hợp lệ, `template` đã có marshaller/JAXB binding; cặp request/response có XML global elements tương ứng. `MockWebServiceServer` test **logical MIME API** của message trong Spring-WS, không thay kiểm thử raw HTTP `Content-Type` hay MIME boundary. Với file type và size policy, cần test thêm ngoài `assertTrue(data.read() >= 0)`; phép thử trên chỉ chứng minh phần dữ liệu không rỗng.
+**This is an illustrative test body**, not a complete class: `pdfPath` is a `Path` to a valid PDF test fixture, `template` has marshaller/JAXB bindings configured, and the request/response pair maps to global XML elements. `MockWebServiceServer` verifies Spring-WS's **logical MIME API** on the message, not raw HTTP `Content-Type` or MIME boundaries. Add tests beyond `assertTrue(data.read() >= 0)` for file type and size policies; that check only proves the stream is non-empty.
 
-### 14.3. Test phía server: tạo request có MIME part cho MockWebServiceClient
+### 14.3. Server-Side Test: Building a Request with MIME Parts for `MockWebServiceClient`
 
-`MockWebServiceClient` nhận một `RequestCreator`; có thể tạo SOAP payload và thêm attachment **trước khi dispatcher chạy**:
+`MockWebServiceClient` accepts a `RequestCreator` where you can build the SOAP payload and add an attachment **before the dispatcher runs**:
 
 ```java
 import org.springframework.core.io.ByteArrayResource;
@@ -1144,196 +1144,196 @@ client.sendRequest(messageFactory -> {
 }).andExpect(noFault());
 ```
 
-Đây cũng là **thân test minh họa**, cần Spring test context và mock application storage nhận fixture phù hợp. Năm bytes `{37, 80, 68, 70, 45}` là text đầu `%PDF-`, **không phải PDF hợp lệ hoàn chỉnh**; nếu service thật kiểm tra file structure, test phải dùng một PDF fixture hợp lệ hoặc mock chính xác lớp lưu trữ/kiểm tra. `noFault()` chỉ phù hợp nếu mọi điều kiện nghiệp vụ/test fixture tạo phản hồi thành công.
+This is also an **illustrative test body**, requiring a Spring test context and mock application storage suited to the fixture. The five bytes `{37, 80, 68, 70, 45}` represent `%PDF-`, **not a complete valid PDF**; if your real service validates PDF structure, supply a valid PDF fixture or mock the storage/validation boundary appropriately. `noFault()` applies only when all test conditions yield success.
 
-Nên có các test âm tính riêng:
+Add dedicated negative tests:
 
-- Body tham chiếu CID không tồn tại → bị từ chối, không lưu file.
-- Hai MIME parts trùng CID → không đọc nhầm file.
-- Attachment có MIME type không được phép → bị từ chối.
-- `Attachment.getSize() == -1` → vẫn phải giới hạn byte khi đọc thực.
-- File rỗng, file quá lớn, file bị cắt giữa stream → cleanup/staging an toàn.
-- Request không có MIME message nhưng Body ghi `cid:...` → không xử lý như success.
-- `@PayloadRoot` và `PayloadValidatingInterceptor` vẫn hoạt động sau khi đổi factory sang AXIOM.
+- Body references a missing CID → rejected, no file saved.
+- Two MIME parts share a duplicate CID → never reads the wrong file.
+- Attachment has a disallowed MIME type → rejected.
+- `Attachment.getSize() == -1` → byte limits still enforced while reading.
+- Empty file, oversized file, truncated stream → safe staging/cleanup.
+- Request lacks MIME support while Body carries `cid:...` → never treated as success.
+- `@PayloadRoot` and `PayloadValidatingInterceptor` still work after switching the factory to AXIOM.
 
-### 14.4. Không xem @PayloadRoot test là wire-level attachment test
+### 14.4. Do Not Mistake `@PayloadRoot` Tests for Wire-Level Attachment Tests
 
-Hai test ở trên chủ yếu xác nhận **Spring-WS dispatcher/message API**. Chúng không nhất thiết tạo một HTTP `multipart/related` byte stream đầy đủ, không xác minh proxy, TLS hoặc MIME parser thực tế đọc network bytes. Để kiểm thử đúng integration contract, phải có HTTP E2E với client/receiver thật.
+The two tests above verify the **Spring-WS dispatcher and message API**. They do not necessarily produce a full HTTP `multipart/related` byte stream or exercise proxies, TLS, or network MIME parsers. Verify integration contracts with real HTTP E2E client/receiver tests.
 
-### 14.5. Kiểm thử trên HTTP thực
+### 14.5. Testing Over Real HTTP
 
-Một wire test cần ghi lại an toàn:
+A wire test should safely record:
 
 ```text
 Request:
   HTTP method: POST
-  SOAP version: 1.1 hoặc 1.2
+  SOAP version: 1.1 or 1.2
   Content-Type: multipart/related (+ type, boundary, start, start-info)
-  Root part: SOAP/XOP XML đúng binding
+  Root part: SOAP/XOP XML matching binding
   Binary part: Content-Type, Content-ID, Content-Transfer-Encoding
   SOAP Body: QName + cid reference/XOP include
-  Request bytes: tổng, mỗi MIME part, checksum của file
+  Request bytes: total, per MIME part, file checksum
 
 Response:
   HTTP status + Content-Type
-  SOAP Envelope version, Body, Fault/Detail khi có
-  Binary response parts nếu contract yêu cầu
-  Kết quả business: receiptId, checksum, idempotency
+  SOAP Envelope version, Body, Fault/Detail if present
+  Binary response parts if required by contract
+  Business outcome: receiptId, checksum, idempotency
 
 Runtime:
-  factory thực tế, peak heap/GC, disk cache, temp cleanup
+  actual factory, peak heap/GC, disk cache, temp cleanup
   TLS/mTLS, WS-Security validation, gateway limits
 ```
 
-Nếu dùng network capture để debug, không lưu raw file của khách hàng hoặc WS-Security Header vào log công khai. Có thể dùng tệp test vô hại với ID/bytes giả, hash và kích thước để đối chiếu.
+When capturing traffic for debugging, never persist real customer files or WS-Security Headers into public logs. Use harmless synthetic test fixtures with known IDs, bytes, hashes, and sizes.
 
-## 15. Ma trận tương thích theo phiên bản và công nghệ
+## 15. Version and Technology Compatibility Matrix
 
-### 15.1. Đổi factory không phải đổi hợp đồng XML
+### 15.1. Changing the Factory Does Not Change the XML Contract
 
-Một nguyên tắc thiết kế tốt: **wire contract ở WSDL/XSD/MIME policy không phụ thuộc tên Java factory**. Nếu server chuyển SAAJ → AXIOM nhưng vẫn công bố cùng SOAP version và attachment contract, client cũ **có thể** tiếp tục hoạt động. Tuy nhiên cần test thật vì serializer/provider có thể khác về MIME boundary, Content-ID formatting, inline vs optimized binary, SOAPAction/Content-Type và Fault.
+Good design principle: **wire contracts in WSDL/XSD/MIME policies do not depend on Java factory class names**. If the server switches SAAJ → AXIOM while preserving SOAP version and attachment contract, legacy clients **can** continue working. Still, test thoroughly because serializers/providers may differ in MIME boundaries, Content-ID formatting, inline vs. optimized binaries, `SOAPAction`/`Content-Type`, and Faults.
 
-| Server factory/binding | Client | Điều kiện để PASS |
+| Server factory/binding | Client | Condition to PASS |
 | --- | --- | --- |
-| SAAJ SOAP 1.1 + SwA | SAAJ client SOAP 1.1 + SwA | Body CID/attachment, SOAPAction, MIME root/parts khớp. |
-| AXIOM SOAP 1.1 + SwA | **Client SAAJ cũ** | Client nhận đúng MIME parts, CID, XML response và Fault. |
-| SAAJ SOAP 1.1 + MTOM | Java/.NET MTOM client | XOP package, JAXB binary binding và WSDL/WS-Security policy tương thích. |
-| AXIOM SOAP 1.2 + MTOM | SOAP 1.2 MTOM client | Envelope/action/Content-Type, XOP, attachments và SOAP Fault 1.2 đúng. |
-| Server SOAP 1.2 | Client chỉ hỗ trợ SOAP 1.1 | Không mặc định tương thích; cần binding/endpoint tương ứng. |
-| Server MTOM mới | Client cũ chỉ hiểu inline base64 | Có thể thất bại với MIME package; đánh giá hỗ trợ fallback/versioning. |
-| Server SwA CID contract | Client kỳ vọng `xs:base64Binary` nội tuyến | Không mặc định tương thích dù đều “có file”. |
-| Server Spring-WS 4.x Jakarta | Client .NET SOAP 1.1/1.2 | Java package khác không trực tiếp ảnh hưởng wire XML, nhưng MIME/SOAP policy vẫn phải test. |
+| SAAJ SOAP 1.1 + SwA | SAAJ client SOAP 1.1 + SwA | Body CID/attachment, SOAPAction, MIME root/parts match. |
+| AXIOM SOAP 1.1 + SwA | **Legacy SAAJ client** | Client reads MIME parts, CIDs, XML responses, and Faults cleanly. |
+| SAAJ SOAP 1.1 + MTOM | Java/.NET MTOM client | XOP package, JAXB binary bindings, and WSDL/WS-Security policies align. |
+| AXIOM SOAP 1.2 + MTOM | SOAP 1.2 MTOM client | Envelope/action/`Content-Type`, XOP, attachments, and SOAP 1.2 Faults match. |
+| SOAP 1.2 server | SOAP 1.1-only client | Not compatible by default; requires matching binding/endpoint. |
+| New MTOM server | Old inline-base64-only client | May fail on MIME packages; evaluate fallback/versioning. |
+| SwA CID contract server | Client expecting inline `xs:base64Binary` | Incompatible despite both "sending files". |
+| Spring-WS 4.x Jakarta server | .NET SOAP 1.1/1.2 client | Java packages don't affect wire XML directly, yet MIME/SOAP policies must be tested. |
 
-### 15.2. Migration từ javax sang jakarta
+### 15.2. Migrating from `javax` to `jakarta`
 
-Trong một đợt nâng Spring Framework/Spring-WS lên thế hệ Jakarta, kiểm tra:
+During a Spring Framework/Spring-WS upgrade to Jakarta, audit:
 
-1. `javax.xml.soap.*` → `jakarta.xml.soap.*` ở SAAJ API khi relevant.
-2. `javax.activation.*` → `jakarta.activation.*` ở `DataHandler`/`DataSource`.
-3. `javax.xml.bind.*` → `jakarta.xml.bind.*` ở JAXB/XJC classes.
-4. SAAJ/Activation/JAXB implementation providers và versions tương thích runtime.
-5. Plugin XJC/Binding customization có sinh annotation đúng thế hệ không.
-6. Bean `messageFactory` của servlet và factory trong `WebServiceTemplate` có thực sự được sử dụng không.
-7. SOAP 1.1/1.2, MTOM/SwA interoperability với đối tác legacy **chưa nâng cấp**.
+1. `javax.xml.soap.*` → `jakarta.xml.soap.*` in SAAJ APIs where applicable.
+2. `javax.activation.*` → `jakarta.activation.*` for `DataHandler`/`DataSource`.
+3. `javax.xml.bind.*` → `jakarta.xml.bind.*` in JAXB/XJC classes.
+4. Compatible runtime SAAJ/Activation/JAXB providers and versions.
+5. XJC plugins/binding customizations emitting annotations for the right generation.
+6. Whether the servlet's `messageFactory` bean and `WebServiceTemplate` factory are actually wired.
+7. SOAP 1.1/1.2 and MTOM/SwA interoperability with **un-upgraded** legacy partners.
 
-**Java `javax.xml.transform.*`, `javax.xml.namespace.QName` và `javax.xml.datatype.*` vẫn là Java XML APIs chuẩn** ở JDK hiện đại; không thay bừa mọi import có tiền tố `javax` thành `jakarta`.
+**Java's `javax.xml.transform.*`, `javax.xml.namespace.QName`, and `javax.xml.datatype.*` remain standard Java XML APIs** on modern JDKs; never blindly rename every `javax` import to `jakarta`.
 
-### 15.3. Migration SAAJ sang AXIOM
+### 15.3. Migrating from SAAJ to AXIOM
 
-Một kế hoạch chuyển đổi an toàn:
+A controlled migration plan:
 
 ```mermaid
 flowchart TD
-    A["Baseline với SAAJ hiện tại"] --> B["Khoá XSD/WSDL + SOAP/MIME fixtures"]
-    B --> C["Thêm AXIOM dependencies và factory thay thế"]
-    C --> D["Giữ payloadCaching=true"]
-    D --> E["Bật attachmentCaching và cacheDir có quota"]
-    E --> F["Chạy server/client mock + HTTP E2E"]
+    A["Baseline with current SAAJ"] --> B["Lock XSD/WSDL + SOAP/MIME fixtures"]
+    B --> C["Add AXIOM dependencies and swap factory"]
+    C --> D["Keep payloadCaching=true"]
+    D --> E["Enable attachmentCaching and quota-capped cacheDir"]
+    E --> F["Run server/client mocks + HTTP E2E"]
     F --> G["Test TLS/WS-Security/MTOM + malformed MIME"]
     G --> H["Load test heap/disk/latency/concurrency"]
-    H --> I{"PASS compatibility và vận hành?"}
-    I -->|Có| J["Canary/rollout có metrics và rollback"]
-    I -->|Không| K["Giữ SAAJ hoặc điều chỉnh thiết kế"]
+    H --> I{"Passes compatibility and ops?"}
+    I -->|Yes| J["Canary/rollout with metrics and rollback"]
+    I -->|No| K["Keep SAAJ or adjust design"]
 ```
 
-**Đặc biệt:** Không gộp ba thay đổi **“SAAJ → AXIOM”, “SOAP 1.1 → 1.2” và “SwA → MTOM”** vào cùng một bước nếu có thể tách, vì sẽ khó xác định nguyên nhân khi client cũ hỏng. Thay từng trục, giữ XML fixtures và đo riêng.
+**Crucially:** never bundle **"SAAJ → AXIOM", "SOAP 1.1 → 1.2", and "SwA → MTOM"** into a single step when separable—otherwise diagnosing broken legacy clients becomes guesswork. Change one axis at a time, lock XML fixtures, and measure separately.
 
-### 15.4. SAAJ hay AXIOM cho trường hợp nào?
+### 15.4. SAAJ or AXIOM: Which Fits Which Case?
 
-| Tình huống | Khuyến nghị ban đầu | Điều cần chứng minh |
+| Scenario | Initial recommendation | What to prove |
 | --- | --- | --- |
-| SOAP nhỏ, ít file, hệ thống legacy SAAJ ổn định | **Giữ SAAJ** nếu đạt mục tiêu. | Attachment, MIME, performance/security đều đạt. |
-| Có file PDF vừa, tải thấp | **SAAJ hoặc AXIOM** tùy stack hiện hữu. | Không cần đổi factory khi chưa có bottleneck. |
-| Upload lớn, nhiều request đồng thời, heap/GC khó chịu | **Thử AXIOM attachmentCaching** và resource limits. | Heap peak giảm, disk quota/cleanup ổn, security/mapping không vỡ. |
-| Endpoint dùng `@PayloadRoot` + `PayloadValidatingInterceptor` | Cả hai factory có thể phù hợp; **AXIOM giữ payloadCaching=true**. | Root mapping/validation vẫn hoạt động chính xác. |
-| Yêu cầu streaming Body một lần | Cân nhắc AXIOM với pipeline riêng. | Không dùng mappings/interceptors consume Body hoặc có thiết kế thay thế hợp lệ. |
-| Client bắt buộc MTOM | Cả hai có thể hỗ trợ với JAXB/MTOM provider phù hợp. | XOP wire format và client interoperability được chứng minh. |
-| File cực lớn, business cần transaction dài | Xem thêm batch/async upload hoặc object storage link qua contract mới. | Throughput, retry/idempotency, quota và security được giải quyết. |
+| Small SOAP, few files, stable legacy SAAJ | **Keep SAAJ** if goals are met. | Attachments, MIME, performance, and security all pass. |
+| Medium PDFs, low traffic | **SAAJ or AXIOM** per existing stack. | No need to swap factories without a measured bottleneck. |
+| Large uploads, high concurrency, heap/GC pain | **Try AXIOM `attachmentCaching`** with resource caps. | Peak heap drops, disk quota/cleanup hold, security/mapping intact. |
+| Endpoints using `@PayloadRoot` + `PayloadValidatingInterceptor` | Either works; **AXIOM keeps `payloadCaching=true`**. | Root mapping and validation continue working accurately. |
+| Strict single-pass Body streaming needed | Evaluate AXIOM with custom pipeline. | No Body-consuming mappings/interceptors, or valid alternative design. |
+| Client mandates MTOM | Either can support with matching JAXB/MTOM provider. | XOP wire format and client interop verified. |
+| Massive files, long business transactions | Evaluate async/chunked uploads or object storage links via a new contract. | Throughput, retry/idempotency, quotas, and security resolved. |
 
-**Không có ngưỡng kiểu “file trên 10 MB bắt buộc AXIOM” áp dụng cho mọi máy.** Phải đo payload thật, số request đồng thời, heap, disk, GC, latency và ảnh hưởng của WS-Security.
+**There is no universal rule like "files over 10 MB require AXIOM".** Measure real payloads, concurrent requests, heap, disk, GC, latency, and WS-Security impact.
 
-## 16. Chẩn đoán lỗi cấu hình factory và attachment
+## 16. Troubleshooting Factory and Attachment Configuration
 
-### 16.1. Bảng sự cố thường gặp
+### 16.1. Common Incident Table
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Investigation step |
 | --- | --- | --- |
-| `NoClassDefFoundError: jakarta/xml/soap/...` | Thiếu Jakarta SAAJ implementation/API hoặc trộn javax/jakarta. | Dependency generation, runtime classpath, provider. |
-| `NoClassDefFoundError: jakarta/activation/DataHandler` | Thiếu Activation dependency tương thích. | Jakarta Activation API/provider, JAXB runtime. |
-| `NoSuchMethodError` ở JAXB/SAAJ | JAR versions xung đột. | Khóa BOM/dependency tree phù hợp, không copy jars cũ vào classpath. |
-| Bean `messageFactory` không được chọn | Auto-config/servlet Spring context/bean name không phù hợp. | Kiểm tra factory runtime của `MessageDispatcherServlet` và `WebServiceTemplate`. |
-| Chuyển sang AXIOM rồi `@PayloadRoot` không hoạt động | `setPayloadCaching(false)` hoặc interceptor đã consume Body. | Giữ `true`/đổi pipeline có chủ đích; test mapping + validation. |
-| Attachment trả `null` khi `getAttachment(cid)` | CID sai, raw angle brackets, MIME part thiếu hoặc khác reference. | So QName metadata, `cid:` URI và `Content-ID` của part thực. |
-| Request có PDF nhưng JAXB field `content` là null | Client gửi SwA thay vì MTOM hoặc JAXB/binding sai. | XSD `base64Binary`, `xmime`, `setMtomEnabled`, wire XOP. |
-| Response vẫn chứa base64 text sau bật MTOM | Marshaller không được sử dụng, binding/provider chọn inline hoặc binary nhỏ. | Kiểm tra JAXB type/`DataHandler`, factory, actual MIME package, runtime options. |
-| `415 Unsupported Media Type` với attachment | MIME top-level `Content-Type`/SOAP binding sai. | Inspect `multipart/related`, `type`/`start-info`/boundary, SOAP 1.1/1.2. |
-| MIME parser báo boundary lỗi | Multipart tự ghép không đồng nhất boundary/body hoặc bytes bị sửa. | Để factory serialize, kiểm tra proxy/HTTP sender. |
-| Tệp tải về bị hỏng | Base64/Content-Transfer-Encoding, newline/transcoding hoặc stream bị đóng sớm. | Checksum original/received, Content-ID, bytes, lifecycle. |
-| SAAJ heap tăng mạnh khi request lớn | DOM và provider buffering; code đọc file thành `byte[]`. | Heap profile, concurrency, file size; xem AXIOM/batch alternatives. |
-| AXIOM disk temp tăng không dừng | Cache dir cleanup/lifecycle, request lỗi giữa chừng, quota chưa có. | Disk quota, temp files, test Fault/timeout/cancel và provider behavior. |
-| AXIOM báo không ghi được cache dir | Thư mục không tồn tại/ACL/volume đầy. | Kiểm tra init, process user, disk quota và container mount. |
-| PDF được lưu nhưng response HTTP timeout | Server có thể đã commit storage trước khi gửi receipt. | Idempotency/receipt lookup, correlation ID, không retry mù. |
-| XSD validation báo lỗi `xop:Include` | Validator đang nhìn raw XOP package thay vì XML Infoset/binding phù hợp hoặc schema sai. | Kiểm tra MTOM-aware unmarshalling/validation pipeline. |
-| SOAP security signature không hợp lệ khi có MTOM | Attachment signing/canonicalization/policy không tương thích. | Xác định signed references, WS-Security attachment profile. |
-| File upload bị gateway chặn nhưng endpoint không log | `413`/`415`/TLS/auth xảy ra trước dispatcher. | Gateway/HTTP logs, request quotas và MIME. |
-| SOAP Fault không có business detail | Lỗi ở transport/parser/security trước endpoint. | Chẩn đoán tầng trước, không ép mọi lỗi vào một resolver. |
-| Client Java và .NET nhận file khác nhau | WSDL/MIME binding interoperability, CID normalization, inline vs MTOM. | Gửi cùng fixture, so on-wire bytes/checksum và SOAP versions. |
+| `NoClassDefFoundError: jakarta/xml/soap/...` | Missing Jakarta SAAJ API/impl or mixed `javax`/Jakarta. | Check dependency generation, runtime classpath, providers. |
+| `NoClassDefFoundError: jakarta/activation/DataHandler` | Missing compatible Activation dependency. | Check Jakarta Activation API/provider and JAXB runtime. |
+| `NoSuchMethodError` in JAXB/SAAJ | Conflicting JAR versions. | Lock BOM/dependency tree cleanly; never drop old JARs into classpath. |
+| `messageFactory` bean ignored | Wrong auto-config/servlet Spring context or bean name. | Inspect runtime factory in `MessageDispatcherServlet` and `WebServiceTemplate`. |
+| `@PayloadRoot` breaks after switching to AXIOM | `setPayloadCaching(false)` or an interceptor consumed Body. | Keep `true` or redesign pipeline deliberately; test mapping + validation. |
+| `getAttachment(cid)` returns `null` | Wrong CID, raw angle brackets, missing part, or mismatched reference. | Compare QName metadata, `cid:` URI, and actual part `Content-ID`. |
+| PDF sent yet JAXB `content` field is null | Client sent SwA instead of MTOM, or wrong JAXB/binding. | Check XSD `base64Binary`, `xmime`, `setMtomEnabled`, wire XOP. |
+| Response still inline base64 with MTOM on | Wrong marshaller wired, provider inlined, or small payload. | Inspect JAXB type/`DataHandler`, factory, actual MIME package, runtime options. |
+| `415 Unsupported Media Type` with attachments | Wrong MIME top-level `Content-Type` or SOAP binding. | Inspect `multipart/related`, `type`/`start-info`/boundary, SOAP 1.1/1.2. |
+| MIME parser reports broken boundary | Hand-built multipart mismatched boundary/body or altered bytes. | Let the factory serialize; inspect proxies and HTTP senders. |
+| Downloaded file corrupted | Base64/`Content-Transfer-Encoding`, newline/transcoding, or early-closed stream. | Compare source/received checksums, Content-IDs, bytes, lifecycle. |
+| SAAJ heap spikes on large requests | DOM and provider buffering, or app loading files into `byte[]`. | Profile heap, concurrency, file sizes; evaluate AXIOM/batching. |
+| AXIOM temp disk grows unboundedly | Cache cleanup/lifecycle gaps, mid-flight failures, missing quotas. | Enforce disk quotas, inspect temp files, test Fault/timeout/cancel behavior. |
+| AXIOM fails writing cache dir | Missing dir, ACLs, or full volume. | Verify init checks, process user, disk quota, container mounts. |
+| PDF saved yet HTTP response timed out | Server committed storage before sending receipt. | Use idempotency/receipt lookup and correlation IDs; never retry blindly. |
+| XSD validation flags `xop:Include` | Validator sees raw XOP package instead of logical Infoset/binding. | Verify MTOM-aware unmarshalling/validation pipeline. |
+| SOAP security signature invalid with MTOM | Attachment signing/canonicalization/policy mismatch. | Check signed references and WS-Security attachment profiles. |
+| Gateway blocks upload with no endpoint log | `413`/`415`/TLS/auth failed before dispatcher. | Check gateway/HTTP logs, request quotas, and MIME headers. |
+| SOAP Fault lacks business detail | Error occurred in transport/parser/security prior to endpoint. | Diagnose earlier layers instead of forcing one Fault resolver. |
+| Java and .NET clients receive different files | WSDL/MIME binding interop, CID normalization, inline vs. MTOM. | Send identical fixtures; compare wire bytes/checksums and SOAP versions. |
 
-### 16.2. Quy trình điều tra nhanh
+### 16.2. Quick Investigation Workflow
 
 ```mermaid
 flowchart TD
-    A["Attachment upload/download lỗi"] --> B{"HTTPS/HTTP request đến đúng /ws?"}
-    B -->|Không| C["Kiểm tra URL, TLS/mTLS, proxy, auth, 404/413/415"]
-    B -->|Có| D{"SOAP version và MIME top-level hợp đồng đúng?"}
-    D -->|Không| E["Kiểm tra factory, Content-Type, boundary, XOP/SwA"]
-    D -->|Có| F{"Factory đọc được SOAP + attachments?"}
-    F -->|Không| G["Dependency Jakarta/SAAJ/AXIOM, MIME parser/cache dir"]
-    F -->|Có| H{"@PayloadRoot, validator, WS-Security đúng?"}
-    H -->|Không| I["payloadCaching, QName, XML Signature, interceptors"]
-    H -->|Có| J{"Body reference CID/MTOM binding khớp?"}
-    J -->|Không| K["getAttachment, xop:Include, Content-ID"]
-    J -->|Có| L{"File bytes/type/size/storage hợp lệ?"}
-    L -->|Không| M["Bounded stream, malware scan, quota, disk/temp"]
-    L -->|Có| N["Kiểm tra receipt/response/Fault, retry, client compatibility"]
+    A["Attachment upload/download fails"] --> B{"Did HTTPS/HTTP request reach /ws?"}
+    B -->|No| C["Check URL, TLS/mTLS, proxy, auth, 404/413/415"]
+    B -->|Yes| D{"Do SOAP version and top-level MIME match contract?"}
+    D -->|No| E["Check factory, Content-Type, boundary, XOP/SwA"]
+    D -->|Yes| F{"Can factory parse SOAP + attachments?"}
+    F -->|No| G["Jakarta/SAAJ/AXIOM deps, MIME parser/cache dir"]
+    F -->|Yes| H{"Do @PayloadRoot, validator, WS-Security pass?"}
+    H -->|No| I["payloadCaching, QName, XML Signature, interceptors"]
+    H -->|Yes| J{"Do Body CID reference/MTOM binding match?"}
+    J -->|No| K["getAttachment, xop:Include, Content-ID"]
+    J -->|Yes| L{"Are file bytes/type/size/storage valid?"}
+    L -->|No| M["Bounded stream, malware scan, quota, disk/temp"]
+    L -->|Yes| N["Verify receipt/response/Fault, retries, client compatibility"]
 ```
 
-Ưu tiên theo thứ tự **transport → SOAP/MIME parsing → mapping/security → attachment binding → business/storage**. Không sửa `@PayloadRoot` hay schema business chỉ để che một `Content-Type` sai.
+Follow the order **transport → SOAP/MIME parsing → mapping/security → attachment binding → business/storage**. Never tweak `@PayloadRoot` or business schemas just to mask a wrong `Content-Type`.
 
-## 17. Benchmark và giám sát production
+## 17. Benchmarking and Production Monitoring
 
-### 17.1. Không chỉ đo kích thước file
+### 17.1. Do Not Measure File Size Alone
 
-Hai hệ thống cùng nhận PDF 20 MB có thể tiêu thụ tài nguyên rất khác nhau theo:
+Two systems receiving the same 20 MB PDF consume vastly different resources depending on:
 
-- Số request đồng thời và kích thước SOAP Envelope;
-- Có dùng JAXB `byte[]`/base64 inline hay `DataHandler`/file streaming;
-- SAAJ DOM, AXIOM payload caching/attachment caching;
-- Kiểm tra virus, PDF parser, encryption, WS-Security signature;
-- HTTP client/proxy buffering và compression;
-- Disk throughput của cache/storage, RAM, garbage collector;
-- Retrying cùng một file sau timeout.
+- Concurrent request volume and SOAP Envelope size;
+- JAXB `byte[]`/inline base64 vs. `DataHandler`/file streaming;
+- SAAJ DOM vs. AXIOM payload/attachment caching;
+- Virus scanning, PDF parsing, encryption, and WS-Security signatures;
+- HTTP client/proxy buffering and compression;
+- Cache/storage disk throughput, RAM, and garbage collection;
+- Retrying the same file after timeouts.
 
-Một benchmark công bằng phải giữ nguyên **XSD/WSDL, SOAP version, MIME/MTOM contract, nội dung file, security/validation** và nghiệp vụ khi so SAAJ với AXIOM. Không chọn bản AXIOM bỏ qua schema validation rồi tuyên bố nó nhanh hơn server SAAJ đã validate đầy đủ.
+A fair benchmark holds **XSD/WSDL, SOAP version, MIME/MTOM contract, file contents, security/validation**, and business logic constant when comparing SAAJ against AXIOM. Never benchmark an AXIOM setup with schema validation turned off and claim it outperforms a fully validating SAAJ server.
 
-### 17.2. Ma trận benchmark
+### 17.2. Benchmark Matrix
 
-| Trường hợp | Dữ liệu | Điều cần đo |
+| Case | Payload | What to measure |
 | --- | --- | --- |
-| Không attachment | SOAP request/response nhỏ | Baseline của từng factory: overhead không tải file. |
-| Attachment nhỏ | Tệp vài KiB | MIME overhead, serializer, latency. |
-| Gần ngưỡng AXIOM cache | Tệp nhỏ hơn/bằng/lớn hơn threshold | Khi nào disk cache hoạt động; heap/disk thay đổi. |
-| Attachment thường gặp | File đúng distribution production | Throughput, p95/p99, CPU, heap peak, disk I/O. |
-| Tệp tối đa được phép | File sát hard limit | Từ chối/nhận an toàn, không hết tài nguyên. |
-| Nhiều request đồng thời | Tải theo kế hoạch | GC pauses, pool/thread saturation, inode/volume pressure. |
-| WS-Security bật đầy đủ | Cùng file và policy chữ ký | Attachment có được bảo vệ? Chi phí XML Signature/encryption. |
-| Request bị hủy/timeout | Đang ghi cache/storage | Dọn temp file, rollback/staging và idempotency. |
-| Malformed MIME / thiếu CID | Tệp fixture sai cấu trúc | Fault/error đúng tầng, không side effects. |
-| Client cũ chưa nâng cấp | WSDL/XSD & JAXB client cũ | MIME compatibility, SOAP Fault và kết quả nghiệp vụ. |
+| No attachment | Small SOAP request/response | Per-factory baseline: overhead without file traffic. |
+| Small attachment | A few KiB | MIME overhead, serializer cost, latency. |
+| Around AXIOM cache threshold | Below/at/above threshold | When disk cache activates; heap/disk trade-off. |
+| Typical attachment | Production size distribution | Throughput, p95/p99, CPU, peak heap, disk I/O. |
+| Maximum allowed file | File right at hard limit | Safe accept/reject without exhausting resources. |
+| High concurrency | Planned load profile | GC pauses, pool/thread saturation, inode/volume pressure. |
+| Full WS-Security | Same file and signing policy | Is attachment protected? XML Signature/encryption overhead. |
+| Cancelled/timed-out requests | Mid-cache/storage write | Temp cleanup, staging rollback, and idempotency. |
+| Malformed MIME / missing CID | Broken structural fixtures | Error/Fault at the proper layer with zero side effects. |
+| Un-upgraded legacy client | Legacy WSDL/XSD & JAXB client | MIME compatibility, SOAP Faults, and business outcomes. |
 
-### 17.3. Metrics và logs nên có
+### 17.3. Recommended Metrics and Logs
 
-Ví dụ metrics phù hợp:
+Suitable metric examples:
 
 ```text
 soap_attachment_requests_total{operation, outcome}
@@ -1347,68 +1347,68 @@ soap_attachment_content_type_rejections_total
 soap_fault_total{public_code}
 ```
 
-Đây là **tên metric đề xuất**, không phải bộ chỉ số Spring-WS tự cung cấp. Không dùng `documentId`, `Content-ID`, filename, correlation ID hay raw SOAPAction làm metric label vì có thể gây cardinality bùng nổ và rò thông tin.
+These are **suggested metric names**, not built-in Spring-WS metrics. Never put `documentId`, `Content-ID`, filename, correlation ID, or raw `SOAPAction` into metric labels, as that causes cardinality explosions and leaks sensitive data.
 
-Logs thường chỉ nên chứa **operation, public error code, correlation ID, bytes count, MIME category đã chuẩn hóa, latency và outcome**. Chỉ lưu raw MIME/attachment cho môi trường kiểm thử chuyên biệt đã redaction và cấp quyền nghiêm ngặt; không ghi file của khách hàng vào logs production.
+Logs should typically record **operation, public error code, correlation ID, byte count, normalized MIME category, latency, and outcome**. Capture raw MIME/attachments only in dedicated, redacted, strictly authorized test environments—never write customer files into production logs.
 
-### 17.4. Quản trị temporary volume
+### 17.4. Managing Temporary Volumes
 
-Với container/Kubernetes/cloud VM:
+On containers/Kubernetes/cloud VMs:
 
-1. Xác định temp path thực tế được AXIOM sử dụng.
-2. Cấp quyền truy cập tối thiểu và giới hạn dung lượng cho workload.
-3. Theo dõi `DiskPressure`/filesystem quotas, inode, và lỗi I/O.
-4. Cân nhắc cấu hình cleanup khi process bị kill thay vì chỉ tin happy-path.
-5. Không dùng business data store lâu dài làm cache directory không có policy.
-6. Nếu temp volume được mã hóa hoặc có security controls riêng, kiểm tra hiệu năng.
-7. Test rolling restart/cancel request với file đang upload, bảo đảm không để lại tệp nhạy cảm vô hạn.
+1. Identify the exact temp path used by AXIOM.
+2. Grant least-privilege permissions and enforce storage quotas for the workload.
+3. Monitor `DiskPressure`, filesystem quotas, inodes, and I/O errors.
+4. Plan cleanup even on process kills rather than relying solely on happy-path deletion.
+5. Never use long-lived business data stores as unmanaged cache directories.
+6. Benchmark I/O performance if temp volumes are encrypted or protected by security agents.
+7. Test rolling restarts and cancelled uploads to ensure sensitive temp files aren't left behind indefinitely.
 
-**Tối ưu bộ nhớ có thể chuyển áp lực sang đĩa.** Nếu chỉ so heap trước/sau mà không đo I/O, quota và cleanup, kết luận “AXIOM tốt hơn” có thể bỏ sót rủi ro vận hành mới.
+**Optimizing memory can shift pressure onto disk.** Comparing heap before/after without measuring I/O, quotas, and cleanup risks overlooking new operational failure modes when concluding "AXIOM is better".
 
-## 18. Case study: từ SAAJ sang AXIOM để tiếp nhận PDF lớn
+## 18. Case Study: Moving from SAAJ to AXIOM for Large PDFs
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Một cổng tích hợp doanh nghiệp dùng **Spring-WS SOAP 1.1**, XSD/WSDL version v1 và `@PayloadRoot` để nhận PDF chứng từ. Trong thời gian cao điểm, có hàng chục request đồng thời và một số PDF lớn hơn nhiều so với bình thường. Server dùng `SaajSoapMessageFactory` cùng JAXB request và SwA attachments.
+An enterprise integration gateway uses **Spring-WS SOAP 1.1**, XSD/WSDL v1, and `@PayloadRoot` to ingest PDF documents. During peak hours, dozens of concurrent requests arrive, with some PDFs much larger than average. The server uses `SaajSoapMessageFactory` with JAXB requests and SwA attachments.
 
-Vấn đề đo được: **heap peak/GC cao khi upload**, nhưng không muốn làm thay đổi WSDL/XSD hoặc bắt đối tác .NET thay client.
+Measured problem: **high peak heap and GC pauses during uploads**, yet the team cannot change WSDL/XSD or force .NET partners to alter clients.
 
-### 18.2. Cách tiếp cận sai
+### 18.2. The Wrong Approach
 
-Một developer thay factory thành AXIOM và viết:
+A developer swaps the factory to AXIOM and writes:
 
 ```java
 factory.setPayloadCaching(false);
 factory.setAttachmentCaching(false);
 ```
 
-Họ kỳ vọng stream nhanh hơn, nhưng `@PayloadRoot` và `PayloadValidatingInterceptor` cần đọc Body. Ngoài ra, `attachmentCaching=false` lại không bật cơ chế disk cache cho file lớn. Kết quả có thể là endpoint mapping/validator không hoạt động như cũ, còn file vẫn gây áp lực tài nguyên.
+They expect faster streaming, yet `@PayloadRoot` and `PayloadValidatingInterceptor` require reading the Body, and `attachmentCaching=false` never enables disk caching for large files. Endpoint mapping/validation breaks while large files still stress memory.
 
-### 18.3. Thiết kế lại có kiểm soát
+### 18.3. Controlled Redesign
 
-Giải pháp thử nghiệm:
+Experimental solution:
 
-1. **Giữ contract v1**: SOAP 1.1, `UploadDocumentRequest`, `attachmentCid`, WSDL SOAPAction, typed Fault.
-2. **Giữ `payloadCaching=true`** để bảo toàn `@PayloadRoot` và validator.
-3. **Bật `attachmentCaching=true`**, chọn threshold theo benchmark và cache directory có quota.
-4. Chuyển application service từ `byte[]` lớn sang bounded `InputStream`/staging nếu đang giữ toàn bộ file trong heap.
-5. Test đúng **MIME CID**, Content-Type, checksum, size/part count, WS-Security và authorization.
-6. Test lỗi thiếu attachment, tệp lớn, disk full, mất kết nối, rollback/cleanup.
-7. Chạy đối tác Java/.NET cũ với WSDL v1 **chưa regenerate**.
-8. So sánh p95 latency, heap, GC, disk I/O, throughput và error rate.
-9. Triển khai canary và có cách quay về SAAJ nếu interoperability/storage gặp lỗi.
+1. **Keep contract v1**: SOAP 1.1, `UploadDocumentRequest`, `attachmentCid`, WSDL `SOAPAction`, typed Faults.
+2. **Keep `payloadCaching=true`** to preserve `@PayloadRoot` and validators.
+3. **Enable `attachmentCaching=true`**, pick a benchmarked threshold, and configure a quota-limited cache directory.
+4. Refactor application services from huge `byte[]` to bounded `InputStream`/staging if loading entire files into heap.
+5. Verify **MIME CIDs**, `Content-Type`, checksums, size/part limits, WS-Security, and authorization.
+6. Test missing attachments, oversized files, disk-full scenarios, disconnects, and rollback/cleanup.
+7. Run un-regenerated legacy Java/.NET clients against WSDL v1.
+8. Compare p95 latency, heap, GC, disk I/O, throughput, and error rates.
+9. Roll out via canary with a rollback plan to SAAJ if interop or storage issues arise.
 
-**Không có khẳng định AXIOM sẽ luôn nhanh hơn:** nếu app vẫn giữ `byte[]` hoặc phần lớn tải nhỏ, hiệu năng có thể không cải thiện, thậm chí tăng chi phí disk. Quyết định phải dựa trên số đo.
+**Never assume AXIOM is always faster:** if the app still materializes `byte[]` or most payloads are small, performance may stay flat or even regress on disk I/O. Base decisions on measurements.
 
-### 18.4. Khi nào cần thay hợp đồng thay vì chỉ đổi factory?
+### 18.4. When Must You Change the Contract Instead of Just the Factory?
 
-Nếu một yêu cầu cho phép upload hàng trăm MB hoặc hàng GB, vượt khả năng SOAP/gateway và cần xử lý bất đồng bộ, cân nhắc một **contract mới**:
+If requirements allow uploads of hundreds of MB or multiple GB—exceeding SOAP/gateway capabilities and demanding async processing—consider a **new contract**:
 
 ```text
 BeginUpload(documentId, metadata)
     → uploadToken / allowedSize / expiry
 
-UploadBinary(...) hoặc kênh object storage có xác thực
+UploadBinary(...) or authenticated object-storage channel
     → uploadedBytes / checksum
 
 CompleteUpload(documentId, checksum)
@@ -1418,166 +1418,166 @@ GetUploadStatus(receiptId)
     → PENDING / ACCEPTED / REJECTED
 ```
 
-Đây là **mô hình thiết kế tham khảo**, không phải chức năng Spring-WS tự có. Tách binary transfer khỏi SOAP chỉ hợp lý khi security, authorization, signed URLs, expiry, idempotency và đối tác có thể hỗ trợ. Vì thay đổi contract, cần giữ endpoint v1 theo kế hoạch migration; không âm thầm đổi đường truyền nhị phân.
+This is a **reference design pattern**, not a built-in Spring-WS feature. Moving binary transfers out of SOAP makes sense only when security, authorization, signed URLs, expiry, idempotency, and partners support it. Because it changes the contract, keep endpoint v1 per a migration plan—never silently alter the binary transport.
 
-## 19. Những ngộ nhận thường gặp
+## 19. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Chỉ AXIOM mới hỗ trợ SOAP attachments.” | Cả SAAJ và AXIOM đều có `MimeMessage` attachments nếu runtime/dependencies phù hợp. |
-| “Bật AxiomSoapMessageFactory tự bật MTOM.” | Cần XSD/JAXB MTOM binding, marshaller, provider và consumer tương thích. |
-| “Đổi JAXB sang DataHandler thì Content-Type tự thành multipart/related.” | Phải có MTOM/attachment-aware marshalling và SOAP factory/transport phù hợp. |
-| “Tắt `payloadCaching` là bước tối ưu mặc định.” | Nó khiến payload chỉ đọc một lần, không tương thích với nhiều mappings/interceptors phổ biến. |
-| “`attachmentCaching=true` và `payloadCaching=false` luôn đi cùng nhau.” | Chúng xử lý **hai nội dung khác nhau**: MIME binary part và XML Body. |
-| “SAAJ dùng DOM nghĩa là không thể có MIME file.” | SAAJ có API attachments; vấn đề là kiểm soát hiệu năng/heap. |
-| “AXIOM tự đảm bảo streaming đầu cuối ít bộ nhớ.” | JAXB, WS-Security, proxy, storage và logging có thể vẫn buffer. |
-| “Bản Spring-WS 4.x không còn AXIOM.” | Javadoc nhánh 4.1.x có `AxiomSoapMessageFactory`; phải xác minh artifact/dependencies của build cụ thể. |
-| “SOAP 1.2 là phiên bản Spring-WS 4.2.” | SOAP version và framework release là hai trục khác nhau. |
-| “SAAJ/AXIOM của server và client phải giống nhau.” | Chỉ cần wire contract/binding tương thích; implementation có thể khác. |
-| “Có Content-ID trong Body là attachment tồn tại.” | Phải kiểm tra MIME part thực và đối chiếu CID. |
-| “File có Content-Type application/pdf là PDF an toàn.” | MIME type do sender khai, cần kiểm tra actual bytes/file policy. |
-| “`getSize()` luôn cho kích thước thật.” | Có thể trả `-1`; bắt buộc bounded reading và limits ở HTTP/app. |
-| “Bật MTOM giảm mọi loại SOAP XML.” | MTOM tối ưu binary field, không giải quyết tự động danh sách XML lớn. |
-| “SOAP Body đã ký nghĩa là PDF attachment cũng được ký.” | Cần kiểm tra phạm vi WS-Security signature/attachment protection. |
-| “MockWebServiceClient đã kiểm tra MIME boundary HTTP.” | Nó kiểm tra Spring-WS dispatcher, cần HTTP E2E để nhìn wire bytes. |
-| “Có multipart là mọi client đều hiểu.” | Phải phân biệt SwA, MTOM/XOP, MIME binding và SOAP versions. |
-| “Tệp cache của AXIOM là nơi lưu tài liệu lâu dài.” | Cache tạm và business storage có vòng đời, quyền và retention khác nhau. |
-| “Cứ HTTP timeout thì retry upload an toàn.” | Server có thể đã lưu file; cần idempotency/status/receipt contract. |
-| “Đổi từ javax sang jakarta là thay tên import duy nhất.” | Phải nâng API, implementation providers, JAXB classes, SAAJ và Activation đồng bộ. |
+| "Only AXIOM supports SOAP attachments." | Both SAAJ and AXIOM support `MimeMessage` attachments with compatible runtime dependencies. |
+| "Configuring `AxiomSoapMessageFactory` turns on MTOM." | Also requires XSD/JAXB MTOM bindings, marshaller, provider, and compatible consumer. |
+| "Changing JAXB to `DataHandler` switches `Content-Type` to `multipart/related`." | Requires MTOM/attachment-aware marshalling plus a compatible SOAP factory and transport. |
+| "Turning off `payloadCaching` is a default optimization." | It makes the payload single-read, breaking common mappings and interceptors. |
+| "`attachmentCaching=true` and `payloadCaching=false` always go together." | They govern **two separate things**: MIME binary parts vs. XML Body. |
+| "SAAJ uses DOM, so it cannot handle MIME files." | SAAJ exposes full attachment APIs; the trade-off is heap/performance management. |
+| "AXIOM guarantees low-memory end-to-end streaming." | JAXB, WS-Security, proxies, storage, and logging can still buffer. |
+| "Spring-WS 4.x removed AXIOM." | 4.1.x Javadoc includes `AxiomSoapMessageFactory`; verify artifacts/dependencies for your build. |
+| "SOAP 1.2 is Spring-WS 4.2." | SOAP version and framework release are completely independent axes. |
+| "Server and client must use the same SAAJ/AXIOM factory." | Only wire contracts/bindings must match; implementations can differ. |
+| "Having a Content-ID in the Body means the attachment exists." | Always inspect actual MIME parts and match CIDs. |
+| "A file with `Content-Type: application/pdf` is a safe PDF." | MIME type is sender-declared; inspect actual bytes and enforce file policies. |
+| "`getSize()` always returns the true size." | It can return `-1`; bounded stream reading and HTTP/app caps are mandatory. |
+| "Enabling MTOM shrinks every large SOAP XML." | MTOM optimizes binary fields, not giant XML element lists. |
+| "Signed SOAP Body means the PDF attachment is signed." | Check WS-Security signature scope and attachment protection profiles. |
+| "`MockWebServiceClient` verifies HTTP MIME boundaries." | It tests the Spring-WS dispatcher; HTTP E2E tests are needed for wire bytes. |
+| "If it's multipart, every client understands it." | Distinguish SwA, MTOM/XOP, MIME bindings, and SOAP versions. |
+| "AXIOM's disk cache is durable document storage." | Temp cache and business storage have separate lifecycles, ACLs, and retention. |
+| "On HTTP timeout, retrying upload is always safe." | The server may have persisted the file; use idempotency/status/receipt contracts. |
+| "Upgrading `javax` to `jakarta` is just renaming imports." | APIs, runtime providers, generated JAXB classes, SAAJ, and Activation must all align. |
 
-## 20. Checklist cấu hình message factory có attachments
+## 20. Checklist for Attachment-Capable Message Factories
 
-### Hợp đồng và phiên bản
+### Contracts and Versions
 
-- [ ] XSD/WSDL **contract-first** mô tả binary field/attachment reference và operation liên quan rõ ràng.
-- [ ] Đã chọn đúng **SwA, MTOM/XOP hay inline base64**, không dùng những tên này thay thế cho nhau.
-- [ ] Đã xác nhận **SOAP 1.1 hoặc SOAP 1.2** và MIME/HTTP binding phù hợp.
-- [ ] WSDL/WS-Security policy và client đối tác có công bố/hiểu attachment behavior không?
-- [ ] Có kế hoạch versioning và test với **client cũ chưa regenerate**.
+- [ ] **Contract-first** XSD/WSDL clearly specifies binary fields/attachment references and operations.
+- [ ] Explicitly chose **SwA, MTOM/XOP, or inline base64** without conflating terms.
+- [ ] Confirmed **SOAP 1.1 or SOAP 1.2** and matching MIME/HTTP bindings.
+- [ ] WSDL/WS-Security policies and partner clients agree on attachment behavior.
+- [ ] Versioning plan and tests cover **un-regenerated legacy clients**.
 
-### Message factory và JAXB
+### Message Factory and JAXB
 
-- [ ] Bean `messageFactory` server được `MessageDispatcherServlet` thực sự sử dụng, không chỉ khai báo tồn tại.
-- [ ] `WebServiceTemplate` client sử dụng **factory đúng** và marshaller tương thích.
-- [ ] SAAJ provider/Jakarta XML SOAP + Activation implementation/runtime có đủ.
-- [ ] Nếu dùng AXIOM, artifact/dependencies đúng phiên bản Spring-WS/Jakarta đã khóa.
-- [ ] `soapVersion` của factory khớp WSDL, Envelope và HTTP Content-Type/action.
-- [ ] Nếu có `@PayloadRoot`/`PayloadValidatingInterceptor`, AXIOM **giữ `payloadCaching=true`** hoặc đã thiết kế pipeline khác được kiểm chứng.
-- [ ] Khi dùng AXIOM attachment caching, đã bật `attachmentCaching` và chọn ngưỡng qua benchmark.
-- [ ] `attachmentCacheDir` tồn tại, có quyền tối thiểu, quota, monitoring và cleanup.
-- [ ] JAXB `Jaxb2Marshaller.setMtomEnabled(true)` được bật trên **marshaller thực sự dùng** cho MTOM, không chỉ một bean không được wire.
-- [ ] Generated classes dùng cùng thế hệ `javax` hoặc `jakarta` với runtime; XML APIs chuẩn JDK không bị đổi package bừa.
+- [ ] Server `messageFactory` bean is genuinely wired into `MessageDispatcherServlet`, not just declared.
+- [ ] Client `WebServiceTemplate` uses the **right factory** and compatible marshaller.
+- [ ] SAAJ provider / Jakarta XML SOAP + Activation runtime implementations are present.
+- [ ] If using AXIOM, exact Spring-WS/Jakarta artifacts and dependencies are locked.
+- [ ] Factory `soapVersion` matches WSDL, Envelope, and HTTP `Content-Type`/action.
+- [ ] If using `@PayloadRoot`/`PayloadValidatingInterceptor`, AXIOM **keeps `payloadCaching=true`** or uses a verified alternative pipeline.
+- [ ] When using AXIOM attachment caching, `attachmentCaching` is enabled with a benchmarked threshold.
+- [ ] `attachmentCacheDir` exists with least-privilege permissions, quotas, monitoring, and cleanup.
+- [ ] `Jaxb2Marshaller.setMtomEnabled(true)` is set on the **exact marshaller wired** for MTOM, not an unused bean.
+- [ ] Generated classes match the runtime's `javax` or `jakarta` generation; standard JDK XML APIs remain untouched.
 
-### MIME và file handling
+### MIME and File Handling
 
-- [ ] HTTP `Content-Type` là `multipart/related` khi có MIME parts, parameters phù hợp SwA/MTOM.
-- [ ] Root MIME part và SOAP Envelope đúng version; `Content-ID`/boundary/`start` hợp lệ.
-- [ ] Mọi `cid:...` trong Body/`xop:Include` có attachment tương ứng; không duplicate/orphan parts ngoài policy.
-- [ ] `Attachment.getContentType()` được kiểm tra cùng **actual file content**, không tin MIME type từ client.
-- [ ] Ứng dụng giới hạn **byte thực đọc**, kể cả khi `getSize()=-1`.
-- [ ] Stream được đóng, file tạm được dọn ngay cả khi exception/timeout/security failure.
-- [ ] Không đọc toàn bộ file thành `byte[]` nếu cần bảo đảm memory usage với file lớn.
-- [ ] Không lấy file path từ `Content-Disposition filename` hoặc dữ liệu user chưa chuẩn hóa.
-- [ ] Business storage, cache và quarantine có policy riêng về retention, ACL, checksum và dedup.
+- [ ] HTTP `Content-Type` is `multipart/related` when MIME parts are present, with SwA/MTOM-aligned parameters.
+- [ ] Root MIME part and SOAP Envelope match SOAP version; `Content-ID`/boundary/`start` are valid.
+- [ ] Every `cid:...` in Body/`xop:Include` maps to a matching attachment with no disallowed duplicate/orphan parts.
+- [ ] `Attachment.getContentType()` is checked alongside **actual file content**, never trusting client MIME types blindly.
+- [ ] Application caps **actual bytes read**, even when `getSize() == -1`.
+- [ ] Streams close and temp files are cleaned up even on exceptions, timeouts, or security errors.
+- [ ] Large files are never read wholly into `byte[]` when memory must stay bounded.
+- [ ] File paths are never built from `Content-Disposition filename` or unsanitized user data.
+- [ ] Business storage, caches, and quarantine enforce distinct retention, ACLs, checksums, and dedup.
 
-### Security, fault, compatibility và vận hành
+### Security, Faults, Compatibility, and Operations
 
-- [ ] HTTPS/TLS/mTLS và certificate trust/hostname verification được kiểm thử; không bypass.
-- [ ] WS-Security signature/encryption bao phủ **attachment data** theo policy khi yêu cầu.
-- [ ] Authentication/authorization của principal được kiểm tra riêng với XSD, MIME và file type.
-- [ ] XML parser và parser nội dung attachment (PDF/ZIP/XML) được harden chống XXE/zip bombs.
-- [ ] Lỗi thiếu part, duplicate CID, file quá lớn, type sai, storage full có phản hồi an toàn và không side effect sai.
-- [ ] SOAP Fault khác HTTP/proxy failure được client phân loại, không tự retry mù.
-- [ ] Có `MockWebServiceClient`/`MockWebServiceServer` tests **và** HTTP MIME wire tests.
-- [ ] Có test SOAP 1.1/1.2, SwA/MTOM, SAAJ/AXIOM, file nhỏ/lớn và client Java/.NET khi cần.
-- [ ] Benchmark peak heap/GC, disk cache, p95/p99 latency, throughput và concurrency.
-- [ ] Có metrics, log đã redaction và kế hoạch rollback nếu nâng factory làm hỏng tương thích.
+- [ ] HTTPS/TLS/mTLS and certificate trust/hostname verification are tested and never bypassed.
+- [ ] WS-Security signatures/encryption cover **attachment data** per policy when required.
+- [ ] Principal authentication/authorization is enforced independently of XSD, MIME, and file types.
+- [ ] XML parsers and attachment content parsers (PDF/ZIP/XML) are hardened against XXE and zip bombs.
+- [ ] Missing parts, duplicate CIDs, oversized files, wrong types, and full storage return safe errors with no unintended side effects.
+- [ ] Clients distinguish SOAP Faults from HTTP/proxy failures and avoid blind retries.
+- [ ] Both `MockWebServiceClient`/`MockWebServiceServer` tests **and** HTTP MIME wire tests exist.
+- [ ] Tests cover SOAP 1.1/1.2, SwA/MTOM, SAAJ/AXIOM, small/large files, and Java/.NET clients where relevant.
+- [ ] Benchmarks cover peak heap/GC, disk cache, p95/p99 latency, throughput, and concurrency.
+- [ ] Metrics, redacted logs, and rollback plans exist in case a factory upgrade breaks compatibility.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. `WebServiceMessageFactory` khác `Jaxb2Marshaller` ở những trách nhiệm nào?
-2. Vì sao `SaajSoapMessageFactory` có thể gửi MIME attachments dù dựa nhiều vào DOM?
-3. `AxiomSoapMessageFactory` sử dụng nền tảng XML nào và lợi ích/cái giá tiềm năng khi có file lớn?
-4. Ba trục “phiên bản” — Spring-WS, SOAP và WSDL/XSD — khác nhau thế nào?
-5. Vì sao Spring-WS 4.x/Jakarta không tự đồng nghĩa SOAP 1.2 hoặc MTOM?
-6. Inline `xs:base64Binary`, SwA và MTOM/XOP khác nhau ở cấu trúc Body và MIME parts ra sao?
-7. `xop:Include` có nên được khai báo như một element thay thế trực tiếp cho `xs:base64Binary` trong XSD nghiệp vụ không? Vì sao?
-8. `attachmentCaching` và `payloadCaching` của AXIOM ảnh hưởng đến nội dung nào?
-9. Điều gì có thể xảy ra khi AXIOM đặt `payloadCaching=false` nhưng ứng dụng vẫn dùng `@PayloadRoot` và `PayloadValidatingInterceptor`?
-10. Nếu muốn cache attachments lớn xuống đĩa, phải quan tâm những thuộc tính và nguồn lực vận hành nào?
-11. Vì sao `FileSystemResource` thường phù hợp hơn `ByteArrayResource` cho file lớn?
-12. Tại sao `InputStreamSource.getInputStream()` cần có khả năng cung cấp stream mới trong một số đường xử lý?
-13. `SoapMessage.addAttachment(...)` và JAXB `@XmlMimeType`/`setMtomEnabled` đại diện cho hai cách tiếp cận nào?
-14. Khi Body chứa `cid:report-001@example.org`, vì sao vẫn phải gọi `getAttachment` và kiểm tra duplicate CID?
-15. `Attachment.getSize() == -1` có ý nghĩa gì đối với kiểm soát kích thước?
-16. Vì sao chỉ dựa vào `Content-Type: application/pdf` của MIME part là chưa đủ để cho phép lưu file?
-17. Tệp AXIOM cache trên đĩa có thể được dùng như business file storage lâu dài không?
-18. Nếu SOAP Body được ký, có chắc MIME attachment cũng đã được bảo vệ bởi WS-Security không?
-19. Tại sao test `MockWebServiceClient` không thể thay thế wire-level HTTP/MIME test?
-20. Khi nâng Spring-WS 3.x → 4.x, những package API và runtime providers nào phải rà soát?
-21. Vì sao thay SAAJ bằng AXIOM nên được test độc lập với việc nâng SOAP 1.1 → 1.2?
-22. Nếu server đã lưu thành công PDF nhưng response bị mất, client cần làm gì trước khi retry?
+1. How do the responsibilities of `WebServiceMessageFactory` differ from `Jaxb2Marshaller`?
+2. Why can `SaajSoapMessageFactory` send MIME attachments despite relying on DOM?
+3. Which XML foundation does `AxiomSoapMessageFactory` use, and what are its potential benefits and trade-offs for large files?
+4. How do the three "version" axes—Spring-WS, SOAP, and WSDL/XSD—differ?
+5. Why doesn't Spring-WS 4.x/Jakarta automatically imply SOAP 1.2 or MTOM?
+6. How do inline `xs:base64Binary`, SwA, and MTOM/XOP differ in Body structure and MIME parts?
+7. Should `xop:Include` be declared as an element directly replacing `xs:base64Binary` in a business XSD? Why or why not?
+8. What content do AXIOM's `attachmentCaching` and `payloadCaching` affect?
+9. What happens if AXIOM sets `payloadCaching=false` while the app still uses `@PayloadRoot` and `PayloadValidatingInterceptor`?
+10. When caching large attachments to disk, which properties and operational concerns must you manage?
+11. Why is `FileSystemResource` generally preferable to `ByteArrayResource` for large files?
+12. Why must `InputStreamSource.getInputStream()` be able to open a fresh stream in certain pipelines?
+13. What two distinct approaches do `SoapMessage.addAttachment(...)` and JAXB `@XmlMimeType`/`setMtomEnabled` represent?
+14. When the Body contains `cid:report-001@example.org`, why must you still call `getAttachment` and check for duplicate CIDs?
+15. What does `Attachment.getSize() == -1` imply for size enforcement?
+16. Why is checking `Content-Type: application/pdf` on a MIME part insufficient before saving a file?
+17. Can AXIOM disk cache files serve as long-term business document storage?
+18. If a SOAP Body is signed, are MIME attachments automatically protected by WS-Security?
+19. Why can't `MockWebServiceClient` tests replace wire-level HTTP/MIME tests?
+20. When upgrading Spring-WS 3.x → 4.x, which API packages and runtime providers must be audited?
+21. Why should swapping SAAJ for AXIOM be tested independently of upgrading SOAP 1.1 → 1.2?
+22. If the server persisted a PDF successfully yet the response dropped, what must the client do before retrying?
 
-## 22. Bài tập thực hành
+## 22. Practice Exercise
 
-**Bối cảnh:** Một doanh nghiệp muốn tiếp nhận chứng từ giao hàng dạng PDF qua Spring-WS. Client Java nội bộ và client .NET của đối tác đang dùng SOAP 1.1; trung bình file khoảng vài MB, một số file lớn hơn đáng kể và có nhiều request đồng thời.
+**Scenario:** An enterprise needs to ingest PDF delivery documents via Spring-WS. Internal Java clients and partner .NET clients use SOAP 1.1; average files are a few MB, with occasional much larger files under concurrent traffic.
 
-### Phần A — Lựa chọn contract
+### Part A — Choosing the Contract
 
-1. Thiết kế XSD/WSDL version v1 cho `UploadDocument` với `documentId`, MIME attachment reference hoặc binary `xs:base64Binary` theo một trong hai mô hình **SwA/MTOM**.
-2. Lập bảng so sánh SwA với MTOM/XOP về wire format, binding, JAXB, client interoperability và bảo mật.
-3. Xác định `max file bytes`, số MIME parts tối đa, danh sách loại tệp, checksum, idempotency và typed Fault codes.
-4. Giải thích vì sao **không đổi SOAP version** cùng lúc chỉ để bật attachment caching.
+1. Design XSD/WSDL v1 for `UploadDocument` with `documentId` and either a MIME attachment reference or `xs:base64Binary` following **SwA or MTOM**.
+2. Build a comparison table of SwA vs. MTOM/XOP covering wire format, bindings, JAXB, client interoperability, and security.
+3. Define `max file bytes`, max MIME part count, allowed file types, checksums, idempotency, and typed Fault codes.
+4. Explain why you should **not change SOAP version** simultaneously just to enable attachment caching.
 
-### Phần B — SAAJ baseline
+### Part B — SAAJ Baseline
 
-5. Cấu hình một bean `SaajSoapMessageFactory` SOAP 1.1 cho servlet `/ws/*`.
-6. Cấu hình `WebServiceTemplate` + `Jaxb2Marshaller` client.
-7. Nếu chọn SwA, dùng callback `addAttachment` và endpoint `MessageContext`; nếu chọn MTOM, dùng `xs:base64Binary`/JAXB binding + `setMtomEnabled(true)`.
-8. Kiểm thử `Content-ID`/MIME parts và checksum file trả về; ghi heap, CPU, throughput, p95 latency.
+5. Configure a SOAP 1.1 `SaajSoapMessageFactory` bean for servlet `/ws/*`.
+6. Configure a client `WebServiceTemplate` + `Jaxb2Marshaller`.
+7. If using SwA, wire `addAttachment` callbacks and endpoint `MessageContext`; if using MTOM, wire `xs:base64Binary`/JAXB bindings + `setMtomEnabled(true)`.
+8. Test `Content-ID`/MIME parts and returned file checksums; record heap, CPU, throughput, and p95 latency.
 
-### Phần C — AXIOM prototype
+### Part C — AXIOM Prototype
 
-9. Thay bean factory server bằng `AxiomSoapMessageFactory` nhưng **giữ SOAP 1.1 và WSDL/XSD v1**.
-10. Bật `attachmentCaching=true`, chọn cache directory với quota và thử threshold khác nhau; giữ `payloadCaching=true`.
-11. Chạy lại `@PayloadRoot`/XSD validation/WS-Security tests để bảo đảm factory mới không làm lệch pipeline.
-12. Benchmark file dưới/ngay trên/vượt threshold, nhiều request đồng thời, disk full và hủy request.
-13. Thử tắt `payloadCaching` **chỉ trong test isolation** để quan sát các mapping/interceptor phụ thuộc Body; ghi lại nguyên nhân không nên dùng chế độ này với cấu hình hiện tại.
+9. Swap the server factory bean to `AxiomSoapMessageFactory` while **keeping SOAP 1.1 and WSDL/XSD v1**.
+10. Enable `attachmentCaching=true`, configure a quota-managed cache directory, test thresholds, and keep `payloadCaching=true`.
+11. Re-run `@PayloadRoot`/XSD validation/WS-Security tests to confirm the new factory preserves the pipeline.
+12. Benchmark files below/at/above the threshold, concurrent loads, disk-full failures, and cancelled requests.
+13. Temporarily disable `payloadCaching` **in isolated tests only** to observe Body-consuming mappings/interceptors fail; document why that mode is unsuitable here.
 
-### Phần D — Negative, security và compatibility
+### Part D — Negative, Security, and Compatibility
 
-14. Gửi request thiếu part, hai parts trùng CID, MIME type sai, file quá lớn, reference sai và malformed multipart.
-15. Kiểm tra không có side effect khi authorization thất bại, file độc hại hoặc XML signature sai.
-16. Kiểm tra WS-Security attachment protection theo policy, TLS/mTLS/chứng chỉ và cleanup của temp files.
-17. Dùng client Java/.NET đã sinh từ **WSDL v1 cũ**, không regenerate, để thử server AXIOM mới.
-18. Tạo báo cáo quyết định gồm factory cuối cùng, bộ nhớ/đĩa trước-sau, performance/security gaps, Fault outcomes, migration/rollback plan.
+14. Send requests with missing parts, duplicate CIDs, wrong MIME types, oversized files, invalid references, and malformed multiparts.
+15. Verify zero side effects when authorization fails, malware appears, or XML Signatures fail.
+16. Verify WS-Security attachment protection per policy, TLS/mTLS/certificates, and temp-file cleanup.
+17. Exercise the new AXIOM server using **un-regenerated** Java/.NET clients built from **old WSDL v1**.
+18. Produce a decision report covering final factory choice, memory/disk before-and-after, performance/security gaps, Fault outcomes, and migration/rollback plans.
 
-**Tiêu chí hoàn thành:** request có attachment được nhận đúng qua SOAP/MIME contract; Body QName/validation hoạt động; file được kiểm tra và lưu an toàn; memory/disk không vượt quota; SOAP Fault/HTTP error được phân loại; client cũ vẫn tương thích; lựa chọn SAAJ/AXIOM được chứng minh bằng **dữ liệu đo thực tế**, không dựa vào tên implementation.
+**Completion criteria:** attachment requests succeed per SOAP/MIME contract; Body QName/validation works; files are inspected and stored safely; memory/disk stay within quotas; SOAP Faults and HTTP errors are cleanly separated; legacy clients stay compatible; and choosing SAAJ vs. AXIOM is backed by **empirical measurements**, not implementation hype.
 
-## 23. Tài liệu API tham khảo
+## 23. API References
 
-Khi áp dụng với một dự án thật, đối chiếu Javadoc **cùng phiên bản Spring-WS đang dùng**, nhất là setter, constructor và Jakarta dependencies:
+When applying to a real project, cross-check Javadoc for **your exact Spring-WS version**, especially setters, constructors, and Jakarta dependencies:
 
-- [Spring-WS Reference 4.1.x — Web Service Messages / Message Factories](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — phân biệt SAAJ và AXIOM, SOAP versions, giới hạn payload caching.
-- [SoapMessageFactory API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapMessageFactory.html) — factory tạo/đọc SOAP messages và `soapVersion`.
-- [SaajSoapMessageFactory API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/saaj/SaajSoapMessageFactory.html) — SAAJ implementation, SOAP version, constructor/message properties.
-- [AxiomSoapMessageFactory API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/axiom/AxiomSoapMessageFactory.html) — `payloadCaching`, `attachmentCaching`, cache dir/threshold và lưu ý endpoint mappings.
-- [MimeMessage API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/mime/MimeMessage.html) — thêm/tìm/duyệt MIME attachments và XOP package.
-- [Attachment API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/mime/Attachment.html) — `getContentId`, `getContentType`, `getSize`, `getInputStream` và đóng stream.
-- [MessageContextMethodArgumentResolver API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/adapter/method/MessageContextMethodArgumentResolver.html) — endpoint method nhận `MessageContext`.
-- [Spring Integration WS MTOM support](https://docs.spring.io/spring-integration/reference/ws.html) — cách thao tác `MimeMessage` và MTOM qua gateway/framework integration.
-- [MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html) — kiểm thử server dispatcher và endpoint.
-- [MockWebServiceServer API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/client/MockWebServiceServer.html) — kiểm thử SOAP client bằng mock server.
+- [Spring-WS Reference 4.1.x — Web Service Messages / Message Factories](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — SAAJ vs. AXIOM, SOAP versions, payload caching caveats.
+- [SoapMessageFactory API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapMessageFactory.html) — factory creating/reading SOAP messages and `soapVersion`.
+- [SaajSoapMessageFactory API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/saaj/SaajSoapMessageFactory.html) — SAAJ implementation, SOAP version, constructors/properties.
+- [AxiomSoapMessageFactory API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/axiom/AxiomSoapMessageFactory.html) — `payloadCaching`, `attachmentCaching`, cache dir/threshold, and endpoint mapping notes.
+- [MimeMessage API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/mime/MimeMessage.html) — adding/finding/iterating MIME attachments and XOP packages.
+- [Attachment API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/mime/Attachment.html) — `getContentId`, `getContentType`, `getSize`, `getInputStream`, and closing streams.
+- [MessageContextMethodArgumentResolver API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/adapter/method/MessageContextMethodArgumentResolver.html) — receiving `MessageContext` in endpoint methods.
+- [Spring Integration WS MTOM support](https://docs.spring.io/spring-integration/reference/ws.html) — interacting with `MimeMessage` and MTOM via integration gateways.
+- [MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html) — testing server dispatchers and endpoints.
+- [MockWebServiceServer API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/client/MockWebServiceServer.html) — testing SOAP clients with a mock server.
 
-Các liên kết này là **tài liệu tra cứu**, không khẳng định dự án nhất định đang sử dụng Spring-WS 4.1.x. Khi nâng cấp/hạ phiên bản, cần xem đúng Javadoc, Spring/SOAP/JAXB/Activation providers và chạy integration tests trên chính runtime.
+These links are **reference material**, not an assertion that every project uses Spring-WS 4.1.x. When upgrading or downgrading, check your exact Javadoc, Spring/SOAP/JAXB/Activation providers, and run integration tests on the target runtime.
 
-## 24. Tổng kết
+## 24. Summary
 
-Để **cấu hình message factory hỗ trợ tệp đính kèm theo phiên bản**, hãy bắt đầu bằng **hợp đồng SOAP/MIME** đã thống nhất, sau đó chọn factory và binding phù hợp:
+To **configure attachment-capable message factories by version**, start with the agreed **SOAP/MIME contract**, then select the matching factory and bindings:
 
-- **SAAJ**: hỗ trợ MIME attachments trực tiếp, thường là lựa chọn cơ bản cho tích hợp SOAP thông thường; lưu ý DOM/heap với thông điệp lớn.
-- **AXIOM**: có cơ chế attachment caching xuống disk; phù hợp để thử khi bộ nhớ/GC là bottleneck, nhưng phải quản trị cache/quota và **giữ `payloadCaching=true`** nếu dùng `@PayloadRoot` hoặc interceptor cần đọc Body.
-- **SwA**: app quản lý MIME attachment và reference CID theo contract; **MTOM/XOP**: tối ưu một giá trị binary logic của XML thông qua JAXB/MTOM-aware SOAP stack; inline base64 là lựa chọn khác với chi phí riêng.
-- **SOAP 1.1/1.2**, **Spring-WS javax/Jakarta generation** và **XSD/WSDL version** là **ba trục phiên bản độc lập**, không được thay đồng loạt mà không có test interoperability.
+- **SAAJ**: supports MIME attachments out of the box and is typically the baseline choice for standard SOAP integrations; watch DOM/heap usage on large payloads.
+- **AXIOM**: supports disk-backed attachment caching; worth testing when memory/GC is a measured bottleneck, while managing cache quotas and **keeping `payloadCaching=true`** whenever `@PayloadRoot` or Body-reading interceptors are used.
+- **SwA**: application manages MIME attachments and CID references per contract; **MTOM/XOP**: optimizes logical XML binary values via JAXB/MTOM-aware SOAP stacks; inline base64 remains an option with its own costs.
+- **SOAP 1.1/1.2**, **Spring-WS `javax`/Jakarta generation**, and **XSD/WSDL version** are **three independent version axes**—never change them all at once without interoperability tests.
 
-**Ghi nhớ:** message factory không thể một mình bảo đảm binary streaming, MTOM, an toàn tệp hoặc tương thích đối tác. Một dịch vụ **Spring Web Services contract-first** ổn định phải phối hợp factory, JAXB/OXM, MIME/XOP serialization, SOAP endpoint, XML security/WS-Security/chứng chỉ, SOAP Fault, storage quotas, retry/idempotency và **kiểm thử HTTP thực với client cũ**. Chọn cách đơn giản nhất đáp ứng hợp đồng và tải đo được; chỉ tối ưu khi đã xác định đúng nút thắt.
+**Remember:** a message factory alone cannot guarantee binary streaming, MTOM, file safety, or partner interoperability. A resilient **contract-first Spring Web Services** service coordinates the factory, JAXB/OXM, MIME/XOP serialization, SOAP endpoints, XML security/WS-Security/certificates, SOAP Faults, storage quotas, retry/idempotency, and **real HTTP testing with legacy clients**. Pick the simplest approach meeting your contract and measured load, and optimize only after identifying the real bottleneck.

@@ -1,59 +1,59 @@
-# Kiểm thử redelivery, DLQ, TTL và lịch giao thông điệp
+# Testing Redelivery, DLQ, TTL, and Scheduled Message Delivery
 
-> **Chương:** Kiểm thử  
-> **Phạm vi:** ActiveMQ Classic và Artemis qua Java/JMS; kiểm tra giao nhận thất bại, dead-letter queue, hết hạn và scheduled delivery. Ví dụ dùng Jakarta Messaging khi client hỗ trợ; ứng dụng dùng `javax.jms` phải chọn dependency/import tương thích.  
-> **Mục tiêu:** Xây được test lặp lại để chứng minh message được giao lại sau rollback, đi vào DLQ sau số lần thất bại hữu hạn, hết hạn theo TTL và chỉ được dispatch sau thời điểm hẹn; phân biệt policy phía client Classic với policy phía broker Artemis; kiểm chứng redrive mà không nhân đôi side effect.
+> **Chapter:** Testing  
+> **Scope:** ActiveMQ Classic and Artemis via Java/JMS; testing failed delivery, dead-letter queues, expiration, and scheduled delivery. Examples use Jakarta Messaging where supported by clients; applications using `javax.jms` must choose compatible dependencies/imports.  
+> **Goal:** Build repeatable tests proving that messages are redelivered after rollback, routed to the DLQ after a finite number of failures, expire per TTL, and are dispatched only after the scheduled time; distinguish Classic client-side policies from Artemis broker-side policies; and verify redrive without duplicating side effects.
 
-## 1. Bốn cơ chế có thời điểm và ý nghĩa khác nhau
+## 1. Four Mechanisms with Different Timing and Meanings
 
-Một message có thể được gửi thành công nhưng consumer lỗi, được gửi lại sau rollback, bị chuyển sang DLQ, hết hạn trước khi consumer nhận, hoặc được giữ tới một thời điểm tương lai. Đây là **những trạng thái riêng**; kiểm thử phải tạo đúng điều kiện kích hoạt từng trạng thái.
+A message can be sent successfully yet fail in the consumer, be redelivered after rollback, be moved to a DLQ, expire before a consumer receives it, or be held until a future timestamp. These are **distinct states**; tests must establish the exact conditions that trigger each one.
 
-| Cơ chế | Điều kiện bắt đầu | Ai quyết định? | Kết quả |
+| Mechanism | Trigger condition | Who decides? | Outcome |
 |---|---|---|---|
-| **Redelivery** | Consumer không hoàn tất delivery: rollback/recover hoặc transaction thất bại | JMS transaction/acknowledgment và provider policy | Message có thể được giao lại sau delay |
-| **DLQ** | Delivery thất bại vượt ngưỡng hoặc poison message bị từ chối | Broker/provider và client policy tùy sản phẩm | Message được route tới destination dành cho điều tra |
-| **TTL / expiration** | Thời gian sống của message đã hết | Producer đặt TTL; broker kiểm tra expiration | Message không còn được dispatch bình thường; có thể đi tới expiry destination |
-| **Scheduled delivery** | Thời điểm giao trong tương lai chưa tới | Producer đặt lịch; broker scheduler | Message vẫn chờ, chỉ đủ điều kiện dispatch từ thời điểm đã hẹn |
+| **Redelivery** | Consumer fails to complete delivery: rollback/recover or failed transaction | JMS transaction/acknowledgment and provider policy | Message may be delivered again after a delay |
+| **DLQ** | Delivery failures exceed threshold or poison message is rejected | Broker/provider and client policy depending on product | Message is routed to a destination reserved for investigation |
+| **TTL / expiration** | Message time-to-live has elapsed | Producer sets TTL; broker checks expiration | Message is no longer eligible for normal dispatch; may go to an expiry destination |
+| **Scheduled delivery** | Future delivery time has not yet arrived | Producer schedules; broker scheduler | Message waits and becomes eligible for dispatch only at or after the scheduled time |
 
-**Redelivery không phải scheduled delivery:** redelivery là lần giao lại sau một lần xử lý thất bại; scheduled delivery là lần giao đầu tiên được trì hoãn có chủ đích. **TTL không phải redelivery limit:** TTL giới hạn tuổi message theo thời gian, còn delivery attempts giới hạn số lần xử lý thất bại.
+**Redelivery is not scheduled delivery:** redelivery is a retry after a failed processing attempt; scheduled delivery is an intentionally delayed initial delivery. **TTL is not a redelivery limit:** TTL bounds message age by wall-clock time, whereas delivery attempts bound the number of failed processing attempts.
 
 ```mermaid
 flowchart TD
-    S["Producer gửi message"] --> T{"Có scheduled time?"}
-    T -->|"Có"| W["Broker giữ tới thời điểm hẹn"]
-    T -->|"Không"| D["Message đủ điều kiện dispatch"]
+    S["Producer sends message"] --> T{"Has scheduled time?"}
+    T -->|"Yes"| W["Broker holds until scheduled time"]
+    T -->|"No"| D["Message eligible for dispatch"]
     W --> D
-    D --> C["Consumer nhận"]
-    C --> P{"Xử lý + JMS commit thành công?"}
-    P -->|"Có"| ACK["Hoàn tất delivery"]
-    P -->|"Không: rollback"| R{"Còn attempt và chưa hết hạn?"}
-    R -->|"Có"| WAIT["Redelivery delay / retry"]
+    D --> C["Consumer receives"]
+    C --> P{"Processing + JMS commit succeed?"}
+    P -->|"Yes"| ACK["Complete delivery"]
+    P -->|"No: rollback"| R{"Attempts left and not expired?"}
+    R -->|"Yes"| WAIT["Redelivery delay / retry"]
     WAIT --> D
-    R -->|"Không"| DLQ["Dead-letter destination"]
-    D --> EXP{"TTL đã hết trước dispatch?"}
-    EXP -->|"Có"| X["Expiry handling / loại bỏ"]
+    R -->|"No"| DLQ["Dead-letter destination"]
+    D --> EXP{"TTL expired before dispatch?"}
+    EXP -->|"Yes"| X["Expiry handling / discard"]
 ```
 
-Sơ đồ là mô hình kiểm thử khái niệm; mỗi broker có chi tiết nội bộ khác nhau. Message hết hạn có thể được chuyển tới **expiry address/queue** nếu đã cấu hình, trong khi message poison vượt số lần giao có thể vào **DLQ**. Không gộp hai loại queue này.
+This diagram is a conceptual testing model; internal details vary by broker. Expired messages can be routed to an **expiry address/queue** if configured, whereas poison messages exceeding delivery attempts go to a **DLQ**. Do not conflate these two queue types.
 
-## 2. Chuẩn bị test fixture có thể tái lập
+## 2. Preparing a Reproducible Test Fixture
 
-Dùng broker test riêng và queue đã provision. Mỗi lượt test nên có destination hoặc `eventId` riêng để message tồn từ lượt chạy trước không làm sai kết quả.
+Use a dedicated test broker and pre-provisioned queues. Each test run should use its own destination or `eventId` so leftover messages from prior runs do not skew results.
 
-Một bộ fixture nên ghi nhận:
+A fixture should record:
 
-- Broker và client version, protocol, namespace JMS (`jakarta.jms` hay `javax.jms`).
-- Destination nguồn, DLQ, expiry destination và routing type (Queue/Anycast).
-- Delivery mode, transaction mode và redelivery policy đang hiệu lực.
-- `eventId`, `JMSMessageID`, `JMSCorrelationID`, `JMSRedelivered`, `JMSXDeliveryCount` nếu provider hỗ trợ.
-- Thời điểm gửi, thời điểm dự kiến giao, TTL, số lần nhận, lần rollback/commit.
-- Số message ở source queue, DLQ và expiry queue trước/sau test.
+- Broker and client versions, protocol, and JMS namespace (`jakarta.jms` or `javax.jms`).
+- Source destination, DLQ, expiry destination, and routing type (Queue/Anycast).
+- Delivery mode, transaction mode, and active redelivery policy.
+- `eventId`, `JMSMessageID`, `JMSCorrelationID`, `JMSRedelivered`, and `JMSXDeliveryCount` if supported by the provider.
+- Send timestamp, expected delivery timestamp, TTL, receive counts, and rollback/commit timestamps.
+- Message counts on the source queue, DLQ, and expiry queue before/after the test.
 
-**Không tái sử dụng cùng queue test mà không dọn trạng thái.** Message DLQ từ test trước có thể khiến lần sau tưởng broker vừa dead-letter message mới.
+**Never reuse the same test queue without cleaning state.** DLQ messages from an earlier test can make the next run falsely assume the broker just dead-lettered the new message.
 
-### 2.1. Dùng transaction để tạo lỗi có chủ đích
+### 2.1. Using Transactions to Induce Intentional Failures
 
-Với consumer transacted, gọi `Session.rollback()` sau khi nhận message sẽ tạo điều kiện redelivery. Nếu listener chỉ ghi log exception rồi return bình thường, container có thể commit và message không được giao lại.
+With a transacted consumer, calling `Session.rollback()` after receiving a message triggers redelivery eligibility. If a listener merely logs an exception and returns normally, the container may commit and the message will not be redelivered.
 
 ```java
 import jakarta.jms.Connection;
@@ -85,7 +85,7 @@ public final class RedeliveryProbe {
                         "first: redelivered=" + first.getJMSRedelivered()
                         + ", deliveryCount=" + deliveryCount(first));
 
-                    session.rollback(); // Giả lập lỗi xử lý.
+                    session.rollback(); // Simulate processing failure.
 
                     Message second = consumer.receive(10_000L);
                     if (second == null) {
@@ -100,7 +100,7 @@ public final class RedeliveryProbe {
                         "second: redelivered=" + second.getJMSRedelivered()
                         + ", deliveryCount=" + deliveryCount(second));
 
-                    session.commit(); // Giả lập lần xử lý sau thành công.
+                    session.commit(); // Simulate subsequent attempt succeeding.
                 } finally {
                     consumer.close();
                 }
@@ -118,50 +118,50 @@ public final class RedeliveryProbe {
 }
 ```
 
-Đây là probe đồng bộ, không phải test đầy đủ cho mọi broker. `JMSRedelivered` là cờ JMS cho biết message đã được giao trước đó; `JMSXDeliveryCount` phụ thuộc provider/version và có thể không có. Không làm test fail chỉ vì một extension property không được hỗ trợ.
+This is a synchronous probe, not a complete test for every broker. `JMSRedelivered` is the JMS flag indicating the message was previously delivered; `JMSXDeliveryCount` depends on provider/version and may be absent. Do not fail a test merely because an extension property is unsupported.
 
-### 2.2. Chọn transaction owner duy nhất
+### 2.2. Choosing a Single Transaction Owner
 
-- Với `Session.SESSION_TRANSACTED`, test chủ động `commit()` hoặc `rollback()` trên Session.
-- Với Spring `@JmsListener`, để listener container quản lý transaction; không gọi `Session.commit()` thủ công bên trong callback.
-- Với JTA/XA, transaction manager điều phối global transaction; test phải kiểm tra đúng transaction manager và recovery log.
-- Không trộn `CLIENT_ACKNOWLEDGE` với một local transaction đang được container quản lý.
+- With `Session.SESSION_TRANSACTED`, the test explicitly calls `commit()` or `rollback()` on the Session.
+- With Spring `@JmsListener`, let the listener container manage the transaction; never call `Session.commit()` manually inside the callback.
+- With JTA/XA, the transaction manager coordinates the global transaction; tests must inspect that transaction manager and recovery log.
+- Do not mix `CLIENT_ACKNOWLEDGE` with a container-managed local transaction.
 
-## 3. Redelivery: đo cả số lần thử lẫn khoảng chờ
+## 3. Redelivery: Measuring Both Attempt Count and Wait Interval
 
-Một test redelivery tối thiểu cần chứng minh ba điều:
+A minimal redelivery test must prove three things:
 
-1. Lần đầu consumer nhận message.
-2. Consumer rollback hoặc xử lý lỗi làm transaction không commit.
-3. Broker/client giao lại message, sau đó một lần xử lý có thể commit thành công.
+1. The consumer receives the message on the first delivery.
+2. The consumer rolls back or processing fails so the transaction does not commit.
+3. The broker/client redelivers the message, and a later attempt can commit successfully.
 
-Chỉ thấy listener log exception không đủ. Cần quan sát `JMSRedelivered`, delivery count nếu có, queue state và transaction outcome.
+Seeing a listener log an exception is not enough. You must observe `JMSRedelivered`, delivery count if available, queue state, and transaction outcome.
 
-### 3.1. Delay và backoff
+### 3.1. Delay and Backoff
 
-Một retry policy thường có:
+A retry policy typically includes:
 
-- **Initial delay:** khoảng chờ trước lần giao lại đầu tiên.
-- **Redelivery delay:** khoảng chờ cơ sở giữa các lần.
-- **Multiplier:** hệ số tăng delay theo số lần thất bại.
-- **Maximum delay:** giới hạn trên để retry không tăng vô hạn.
-- **Maximum attempts:** ngưỡng trước khi dead-letter hoặc poison acknowledgment.
+- **Initial delay:** wait interval before the first redelivery.
+- **Redelivery delay:** base wait interval between attempts.
+- **Multiplier:** factor increasing delay as failures accumulate.
+- **Maximum delay:** upper cap so retries do not grow unbounded.
+- **Maximum attempts:** threshold before dead-lettering or poison acknowledgment.
 
-Mô hình backoff minh họa:
+Illustrative backoff model:
 
 \[
 d_n = \min(d_{\max}, d_0 \times m^{n-1})
 \]
 
-Trong đó `d0` là delay cơ sở, `m` là multiplier, `n` là số thứ tự redelivery. Broker có thể áp jitter hoặc semantics đếm khác; **đo thời điểm thực tế** thay vì khẳng định công thức chính xác từng millisecond.
+Where `d0` is the base delay, `m` is the multiplier, and `n` is the redelivery index. Brokers may apply jitter or different counting semantics; **measure actual timestamps** instead of asserting millisecond-exact formulas.
 
-### 3.2. Đừng dùng `Thread.sleep()` trong listener để tạo retry
+### 3.2. Do Not Use `Thread.sleep()` Inside a Listener to Simulate Retry
 
-`Thread.sleep()` giữ worker thread và có thể giữ Session/consumer lâu hơn. Nó không thay thế broker redelivery delay, cũng không rollback transaction. Để thử delay, cấu hình policy provider/broker và đo thời gian từ lần rollback tới lần nhận tiếp theo.
+`Thread.sleep()` blocks the worker thread and holds the Session/consumer open longer. It is neither a substitute for broker redelivery delay nor does it roll back the transaction. To test delay, configure the provider/broker policy and measure elapsed time from rollback to the next receive.
 
-## 4. ActiveMQ Classic: redelivery policy nằm ở client
+## 4. ActiveMQ Classic: Redelivery Policy Lives on the Client
 
-Trong ActiveMQ Classic, `RedeliveryPolicy` thường được cấu hình ở **client connection factory**. Khi transacted Session rollback, client/provider áp policy redelivery; sau khi vượt giới hạn, client có thể gửi **Poison ACK** để broker dead-letter message.
+In ActiveMQ Classic, `RedeliveryPolicy` is typically configured on the **client connection factory**. When a transacted Session rolls back, the client/provider applies the redelivery policy; once the limit is exceeded, the client can send a **Poison ACK** so the broker dead-letters the message.
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -179,16 +179,16 @@ policy.setMaximumRedeliveryDelay(30_000L);
 policy.setMaximumRedeliveries(4);
 ```
 
-Cấu hình minh họa delay tăng dần và giới hạn số lần redelivery. `maximumRedeliveries` là số lần **giao lại** sau lần giao đầu theo semantics Classic; khi kiểm thử, ghi rõ tổng callback đã quan sát và đối chiếu broker/client version. Đừng tự suy ra tổng attempts chỉ từ tên tham số.
+This configuration illustrates exponential delay growth and a redelivery cap. `maximumRedeliveries` is the number of **redeliveries** after the initial delivery under Classic semantics; when testing, record total observed callbacks and cross-check against your broker/client version. Never infer total attempts solely from the parameter name.
 
-**Lưu ý tương thích:** đoạn code dùng API Classic client. Ứng dụng Spring Boot 3/Jakarta phải chọn Classic client hỗ trợ namespace `jakarta.jms`; client legacy `javax.jms` không thể trộn trực tiếp với `jakarta.jms.ConnectionFactory`.
+**Compatibility note:** this snippet uses the Classic client API. Spring Boot 3/Jakarta applications must choose a Classic client supporting the `jakarta.jms` namespace; legacy `javax.jms` clients cannot be mixed directly with `jakarta.jms.ConnectionFactory`.
 
-### 4.1. Classic DLQ: shared hay individual destination?
+### 4.1. Classic DLQ: Shared or Individual Destination?
 
-Classic thường dùng shared dead-letter destination `ActiveMQ.DLQ` nếu không cấu hình chiến lược riêng. Để tách DLQ theo queue gốc, có thể cấu hình individual strategy:
+Classic defaults to a shared dead-letter destination `ActiveMQ.DLQ` unless configured otherwise. To separate DLQs by source queue, configure an individual strategy:
 
 ```xml
-<!-- Fragment trong activemq.xml của ActiveMQ Classic -->
+<!-- Fragment inside activemq.xml for ActiveMQ Classic -->
 <destinationPolicy>
   <policyMap>
     <policyEntries>
@@ -205,15 +205,15 @@ Classic thường dùng shared dead-letter destination `ActiveMQ.DLQ` nếu khô
 </destinationPolicy>
 ```
 
-Với queue `orders.retry.test`, DLQ tương ứng có tên theo prefix, ví dụ `DLQ.orders.retry.test`. `processExpired="false"` làm rõ expired messages không được xử lý như poison messages trong DLQ strategy này. Nếu muốn expired messages đi DLQ, đó là quyết định riêng và phải kiểm tra tác động vận hành.
+For queue `orders.retry.test`, the corresponding DLQ uses the prefix, e.g., `DLQ.orders.retry.test`. `processExpired="false"` explicitly keeps expired messages out of this poison-message DLQ strategy. Sending expired messages to the DLQ is a separate decision whose operational impact must be tested.
 
-- **Shared DLQ:** dễ tập trung giám sát, nhưng cần metadata để biết queue gốc.
-- **Individual DLQ:** dễ phân quyền và redrive theo queue gốc, nhưng số destination tăng.
-- **Expired messages:** không mặc định là failed-delivery poison messages; thiết kế đường expiry riêng hoặc bật xử lý expired có chủ đích.
+- **Shared DLQ:** easier centralized monitoring, but requires metadata to identify the origin queue.
+- **Individual DLQ:** easier per-queue authorization and redrive, at the cost of more destinations.
+- **Expired messages:** are not by default failed-delivery poison messages; design a dedicated expiry path or enable expired handling deliberately.
 
-### 4.2. Classic scheduler phải được bật
+### 4.2. Classic Scheduler Must Be Enabled
 
-Trong cấu hình root `<broker>` của `activemq.xml`, bật scheduler:
+In the root `<broker>` element of `activemq.xml`, enable the scheduler:
 
 ```xml
 <broker brokerName="classic-test"
@@ -223,11 +223,11 @@ Trong cấu hình root `<broker>` của `activemq.xml`, bật scheduler:
 </broker>
 ```
 
-Không đặt `schedulerSupport` vào `policyEntry`; đây là thuộc tính của broker. Scheduler lưu trạng thái lịch theo persistence store của Classic, nên test persistent/restart nếu workload phụ thuộc lịch giao.
+Do not place `schedulerSupport` inside `policyEntry`; it is a broker-level attribute. Classic's scheduler stores schedule state in its persistence store, so test persistence/restarts if workloads rely on scheduled delivery.
 
-### 4.3. Classic scheduled message
+### 4.3. Classic Scheduled Messages
 
-Classic dùng các property trong `org.apache.activemq.ScheduledMessage`. Ví dụ trì hoãn một message 5 giây:
+Classic uses properties defined in `org.apache.activemq.ScheduledMessage`. Example delaying a message by 5 seconds:
 
 ```java
 import org.apache.activemq.ScheduledMessage;
@@ -242,11 +242,11 @@ message.setLongProperty(
 producer.send(message);
 ```
 
-`AMQ_SCHEDULED_DELAY` là extension riêng của Classic, không phải header JMS chuẩn. Classic còn hỗ trợ các thuộc tính scheduler khác như period/repeat/cron; chỉ dùng khi đã kiểm tra phiên bản, broker scheduler và semantics của từng thuộc tính.
+`AMQ_SCHEDULED_DELAY` is a Classic-specific extension, not a standard JMS header. Classic also supports other scheduler properties such as period/repeat/cron; use them only after verifying the broker version, scheduler configuration, and each property's exact semantics.
 
-## 5. Artemis: redelivery và DLQ được cấu hình tại broker
+## 5. Artemis: Redelivery and DLQ Are Configured at the Broker
 
-Artemis áp dụng policy theo address settings. Ví dụ fragment trong `<core>` của `broker.xml`:
+Artemis applies policies via address settings. Example fragment inside `<core>` of `broker.xml`:
 
 ```xml
 <address-settings>
@@ -282,28 +282,28 @@ Artemis áp dụng policy theo address settings. Ví dụ fragment trong `<core>
 </addresses>
 ```
 
-Các fragment thuộc `broker.xml` hiện có; ghép vào đúng phần tử, không tạo các khối `<address-settings>` hoặc `<addresses>` trùng lặp.
+These fragments belong in the existing `broker.xml`; merge them into the proper elements without creating duplicate `<address-settings>` or `<addresses>` blocks.
 
-- `redelivery-delay`: delay cơ sở trước khi giao lại.
-- `redelivery-delay-multiplier`: tăng delay theo số lần thất bại.
-- `max-redelivery-delay`: chặn delay ở mức tối đa.
-- `max-delivery-attempts`: giới hạn delivery attempts trước khi xử lý dead-letter; dùng giá trị tường minh, không dựa vào default.
-- `dead-letter-address`: address nhận message vượt ngưỡng.
-- `expiry-address`: address nhận message đã hết hạn.
-- `expiry-delay`: default expiration cho message không có expiration riêng; không dùng nó để thay TTL producer khi message đã có expiration.
+- `redelivery-delay`: base delay before redelivery.
+- `redelivery-delay-multiplier`: scales delay across failure attempts.
+- `max-redelivery-delay`: caps delay at an upper bound.
+- `max-delivery-attempts`: limit on delivery attempts before dead-letter handling; set an explicit value rather than relying on defaults.
+- `dead-letter-address`: address receiving messages exceeding the threshold.
+- `expiry-address`: address receiving expired messages.
+- `expiry-delay`: default expiration for messages lacking their own expiration; do not use it to override producer TTL when a message already sets expiration.
 
-`match="orders.#"` là wildcard của **address settings**; khác với `<cluster-connection><address>...</address>` của Artemis cluster connection. Kiểm tra chính xác address thực tế để chắc policy áp vào queue test.
+`match="orders.#"` is an **address-settings** wildcard, distinct from `<cluster-connection><address>...</address>` in Artemis cluster connections. Verify the exact address name to ensure the policy matches your test queue.
 
-### 5.1. Phân biệt DLQ và expiry queue ở Artemis
+### 5.1. Distinguishing DLQ and Expiry Queue in Artemis
 
-- Message rollback vượt số lần delivery đi tới `dead-letter-address`.
-- Message hết `JMSExpiration` được xử lý theo expiry policy; nếu có `expiry-address`, broker có thể route tới expiry destination.
-- Hai destination có thể được giám sát, phân quyền và retention riêng.
-- Nếu không provision expiry/DLQ queue và auto-create bị tắt, cấu hình address phải phù hợp với cách broker xử lý destination đó; không giả định message tự tạo queue luôn thành công.
+- Messages rolled back beyond max delivery attempts go to `dead-letter-address`.
+- Messages exceeding `JMSExpiration` follow the expiry policy; if `expiry-address` is configured, the broker can route them to the expiry destination.
+- The two destinations can have separate monitoring, permissions, and retention.
+- If expiry/DLQ queues are not pre-provisioned and auto-create is disabled, address configuration must match how the broker handles those destinations; never assume auto-creating queues always succeeds.
 
-### 5.2. Artemis scheduled delivery
+### 5.2. Artemis Scheduled Delivery
 
-Artemis dùng property provider-specific `_AMQ_SCHED_DELIVERY` chứa **thời điểm tuyệt đối theo epoch milliseconds**:
+Artemis uses the provider-specific property `_AMQ_SCHED_DELIVERY` holding an **absolute timestamp in epoch milliseconds**:
 
 ```java
 long dueAt = System.currentTimeMillis() + 5_000L;
@@ -317,13 +317,13 @@ message.setLongProperty("_AMQ_SCHED_DELIVERY", dueAt);
 producer.send(message);
 ```
 
-Property `_AMQ_SCHED_DELIVERY` không phải JMS standard. Vì giá trị là thời điểm tuyệt đối, đồng hồ producer và broker cần được đồng bộ; sai lệch clock làm lịch đến sớm hoặc muộn. Dùng NTP/chrony hoặc cơ chế đồng bộ thời gian của nền tảng và kiểm tra bằng timestamp quan sát.
+`_AMQ_SCHED_DELIVERY` is not a JMS standard header. Because the value is an absolute timestamp, producer and broker clocks must be synchronized; clock skew causes scheduled messages to arrive early or late. Use NTP/chrony or platform time synchronization and verify using observed timestamps.
 
-**Không dùng `AMQ_SCHEDULED_DELAY` của Classic cho Artemis**; hai provider có extension và semantics khác nhau.
+**Do not use Classic's `AMQ_SCHEDULED_DELAY` with Artemis**; the two providers have different extensions and semantics.
 
-## 6. TTL: message hết hạn dựa trên thời gian gửi
+## 6. TTL: Messages Expire Based on Send Time
 
-JMS producer nhận TTL theo **milliseconds**. Ví dụ gửi persistent message với TTL 10 giây:
+The JMS producer API accepts TTL in **milliseconds**. Example sending a persistent message with a 10-second TTL:
 
 ```java
 import jakarta.jms.DeliveryMode;
@@ -339,69 +339,69 @@ producer.send(
 );
 ```
 
-Provider tính `JMSExpiration` theo thời điểm gửi và TTL. Ứng dụng đọc `getJMSExpiration()`; không tự đặt header này bằng `setJMSExpiration()` vì đây là header do provider quản lý.
+The provider calculates `JMSExpiration` from the send time and TTL. Applications read `getJMSExpiration()`; never set this header directly with `setJMSExpiration()` because it is provider-managed.
 
-- TTL bằng `0` nghĩa là **không hết hạn** theo JMS producer API.
-- TTL dương tính bằng milliseconds.
-- Khi đã hết hạn, message không còn đủ điều kiện dispatch bình thường.
-- Thời điểm broker quét/di chuyển message có thể không đúng chính xác millisecond expiration.
-- Expiry handling phụ thuộc broker config; kiểm tra expiry queue và metrics, không chỉ chờ consumer `receive()` trả về `null`.
+- A TTL of `0` means **does not expire** under the JMS producer API.
+- Positive TTL values are measured in milliseconds.
+- Once expired, a message is no longer eligible for normal dispatch.
+- The exact instant the broker scans/moves expired messages may not align to the exact expiration millisecond.
+- Expiry handling depends on broker config; check the expiry queue and metrics rather than merely waiting for consumer `receive()` to return `null`.
 
-### 6.1. TTL khác `expiry-delay`
+### 6.1. TTL Differs from `expiry-delay`
 
-- **Producer TTL:** thời gian sống của message cụ thể, có thể khác nhau theo từng message.
-- **Artemis `expiry-delay`:** thời gian hết hạn mặc định broker áp cho message không có expiration được chỉ định.
-- **Classic:** dead-letter strategy có option `processExpired`; đây không phải một expiry address tương đương Artemis.
-- **Scheduled delivery:** đặt thời điểm đủ điều kiện giao, không tự kéo dài TTL.
+- **Producer TTL:** lifetime of a specific message, which can vary per message.
+- **Artemis `expiry-delay`:** broker default expiration applied to messages that lack an explicit expiration.
+- **Classic:** dead-letter strategy has a `processExpired` option; that is not an Artemis-equivalent expiry address.
+- **Scheduled delivery:** sets when a message becomes eligible for delivery, without automatically extending TTL.
 
-Ví dụ message được schedule sau 30 giây nhưng TTL chỉ 10 giây: message có thể hết hạn **trước khi tới giờ dispatch**. Đây là test quan trọng để phát hiện nhầm giữa scheduled delay và time-to-live.
+For instance, if a message is scheduled 30 seconds in the future with a 10-second TTL, it can expire **before its dispatch time arrives**. This is an important test to catch confusion between scheduled delay and time-to-live.
 
-### 6.2. TTL cho từng message thay vì thay đổi producer dùng chung
+### 6.2. Per-Message TTL Instead of Mutating a Shared Producer
 
-Có thể gọi overload `send(message, deliveryMode, priority, timeToLive)` cho từng message. `producer.setTimeToLive(...)` đặt TTL mặc định cho các lần send qua producer đó; producer có thể được cache/reuse nên cần tránh thay đổi TTL mutable giữa các threads.
+You can invoke the `send(message, deliveryMode, priority, timeToLive)` overload per message. `producer.setTimeToLive(...)` sets the default TTL for sends on that producer; because producers may be cached/reused, avoid mutating shared producer TTL across threads.
 
-Với nhiều luồng nghiệp vụ, tạo send options theo từng message hoặc dùng overload per-send để tránh TTL của message A ảnh hưởng message B.
+For concurrent business flows, build send options per message or use the per-send overload so message A's TTL never leaks onto message B.
 
-## 7. Scheduled delivery: hẹn giao, không phải hẹn xử lý lại
+## 7. Scheduled Delivery: Scheduling Initial Delivery, Not Retries
 
-Scheduled delivery hữu ích cho:
+Scheduled delivery is useful for:
 
-- Gửi nhắc thanh toán sau một khoảng thời gian.
-- Hẹn retry theo lịch nghiệp vụ đã xác định.
-- Giữ message đến thời điểm mở cửa hoặc maintenance window.
-- Delay message theo workflow có deadline.
+- Sending payment reminders after a delay.
+- Scheduling retries at a defined business interval.
+- Holding messages until business hours or after a maintenance window.
+- Delaying workflow messages with deadlines.
 
-Không dùng scheduler như cơ chế duy nhất cho retry lỗi transient. Retry sau rollback nên sử dụng redelivery policy vì broker cần biết delivery hiện tại chưa hoàn tất. Nếu listener đã commit rồi ứng dụng gửi một message mới có delay, đó là **một message nghiệp vụ mới**, không phải redelivery của message cũ.
+Do not use the scheduler as your sole mechanism for transient-error retries. Retries after rollback should use redelivery policies so the broker tracks that the current delivery is unfinished. If a listener commits and the application sends a brand-new delayed message, that is **a new business message**, not a redelivery of the old one.
 
-### 7.1. Classic và Artemis có representation khác nhau
+### 7.1. Classic and Artemis Have Different Representations
 
-| Broker | Bật/cấu hình | Đặt lịch |
+| Broker | Enable/configure | Scheduling mechanism |
 |---|---|---|
-| ActiveMQ Classic | `schedulerSupport="true"` ở broker | `ScheduledMessage.AMQ_SCHEDULED_DELAY` (delay milliseconds) |
-| Artemis | Scheduler có sẵn theo broker/version; kiểm tra persistence và address | `_AMQ_SCHED_DELIVERY` (absolute epoch milliseconds) |
+| ActiveMQ Classic | `schedulerSupport="true"` on broker | `ScheduledMessage.AMQ_SCHEDULED_DELAY` (delay in milliseconds) |
+| Artemis | Built-in scheduler per broker/version; check persistence and address | `_AMQ_SCHED_DELIVERY` (absolute epoch milliseconds) |
 
-Dù cả hai đều dùng JMS message properties, các property trên là **provider extension**, không portable giữa hai broker. Nếu ứng dụng cần portability, bọc scheduling trong adapter riêng theo provider hoặc quản lý thời điểm giao bằng application scheduler/outbox.
+Even though both use JMS message properties, those properties are **provider extensions**, not portable across the two brokers. If the application requires portability, wrap scheduling in a provider-specific adapter or manage release times via an application scheduler/outbox.
 
-### 7.2. Thời gian hẹn và đồng hồ
+### 7.2. Scheduled Time and Clocks
 
-Artemis `_AMQ_SCHED_DELIVERY` là epoch milliseconds. Nếu máy producer nhanh hơn broker 2 phút, message có thể được coi là tới hạn sớm hơn dự kiến. Ghi `scheduledAt`, `dueAt`, `publishedAt` và `receivedAt` trong log để chẩn đoán clock skew.
+Artemis `_AMQ_SCHED_DELIVERY` uses epoch milliseconds. If the producer host's clock is 2 minutes ahead of the broker, messages may be considered due earlier than intended. Log `scheduledAt`, `dueAt`, `publishedAt`, and `receivedAt` to diagnose clock skew.
 
-Không dùng `Thread.sleep()` trong test để khẳng định chính xác lịch giao; dùng deadline, poll và tolerance. Với môi trường CI chậm, đặt khoảng delay đủ lớn để phân biệt trước/sau thời điểm hẹn.
+Do not use `Thread.sleep()` in tests to assert exact delivery timing; use deadlines, polling, and tolerances. In slow CI environments, choose delays large enough to distinguish before/after the due time clearly.
 
-## 8. Test redelivery với số lần thử hữu hạn
+## 8. Testing Redelivery with Finite Attempts
 
-Một bài test đầy đủ phải kiểm tra:
+A complete test must verify:
 
-1. Message được nhận lần đầu.
-2. Consumer rollback liên tiếp theo số lần được thiết kế.
-3. Message không bị mất trong thời gian chờ retry.
-4. Sau ngưỡng, message đi tới DLQ.
-5. Message trong DLQ giữ được business metadata cần thiết.
-6. Redrive sau khi sửa lỗi không gây side effect trùng.
+1. The message is received on the first delivery.
+2. The consumer rolls back consecutively for the designed number of attempts.
+3. The message is not lost while waiting between retries.
+4. Once the threshold is crossed, the message moves to the DLQ.
+5. The DLQ message preserves required business metadata.
+6. Redriving after fixing the fault does not cause duplicate side effects.
 
-### 8.1. Kiểm tra DLQ sau khi vượt ngưỡng
+### 8.1. Inspecting the DLQ After Exceeding the Threshold
 
-Probe dưới đây mô tả cách quan sát DLQ; số lần rollback cần khớp cấu hình Classic client hoặc Artemis broker đang test:
+The probe below shows how to inspect the DLQ; the number of rollbacks must match the Classic client or Artemis broker configuration under test:
 
 ```java
 import jakarta.jms.Connection;
@@ -451,31 +451,31 @@ public final class DlqProbe {
 }
 ```
 
-Classic individual DLQ trong ví dụ phần 4 sẽ dùng tên `DLQ.orders.retry.test`; Artemis ví dụ phần 5 dùng queue `DLQ`. Không hard-code một DLQ name dùng chung cho hai broker.
+Classic individual DLQ in Section 4 uses a name like `DLQ.orders.retry.test`; the Artemis example in Section 5 uses the queue `DLQ`. Never hard-code a single DLQ name across both brokers.
 
-### 8.2. Delivery count không phải contract nghiệp vụ
+### 8.2. Delivery Count Is Not a Business Contract
 
-`JMSRedelivered` là cờ hữu ích; `JMSXDeliveryCount` có thể cung cấp số lần giao theo provider. Nhưng:
+`JMSRedelivered` is a helpful flag; `JMSXDeliveryCount` can expose delivery counts per provider. However:
 
-- Một message có thể được gửi lại thủ công thành một message mới, làm provider ID/delivery count thay đổi.
-- Một transaction rollback có thể làm lần nhận tiếp theo tăng delivery count.
-- DLQ redrive có thể tạo delivery lineage mới.
-- Broker/client version có thể khác cách cập nhật extension properties.
+- A message can be manually re-sent as a new message, changing provider ID/delivery count.
+- A transaction rollback can increment the delivery count on the next receive.
+- DLQ redrive can start a new delivery lineage.
+- Broker/client versions may update extension properties differently.
 
-Business retry budget nếu cần phải được ghi rõ vào metadata/audit của ứng dụng; không chỉ dựa vào `JMSXDeliveryCount`.
+Any required business retry budget must be recorded explicitly in application metadata/audit logs rather than relying solely on `JMSXDeliveryCount`.
 
-## 9. Redrive từ DLQ mà không ack mất message
+## 9. Redriving from the DLQ Without Losing Messages on ACK
 
-Redrive là thao tác có rủi ro: operator lấy message khỏi DLQ và gửi lại destination gốc sau khi sửa nguyên nhân. Cách an toàn hơn trong **cùng broker, cùng JMS transacted Session** là:
+Redrive is a risky operation: an operator takes messages out of the DLQ and sends them back to the original destination after fixing the root cause. A safer pattern within the **same broker and same JMS transacted Session** is:
 
-1. Receive message từ DLQ.
-2. Tạo message mới cho destination gốc.
-3. Copy **allowlist** các application properties cần thiết.
-4. Giữ `eventId` để consumer dedupe, tạo `redriveId` và tăng `redriveAttempt`.
-5. Send message mới.
-6. Commit transaction để việc consume DLQ và send lại được hoàn tất cùng nhau.
+1. Receive the message from the DLQ.
+2. Construct a new message for the original destination.
+3. Copy an **allowlist** of required application properties.
+4. Preserve `eventId` so the consumer deduplicates, generate a `redriveId`, and increment `redriveAttempt`.
+5. Send the new message.
+6. Commit the transaction so consuming from the DLQ and re-sending complete together.
 
-Ví dụ với `TextMessage` và destination gốc đã được operator xác nhận:
+Example using `TextMessage` and an operator-verified original destination:
 
 ```java
 import jakarta.jms.Connection;
@@ -528,8 +528,8 @@ public final class DlqRedriver {
                         "redriveId", UUID.randomUUID().toString());
                     replay.setIntProperty("redriveAttempt", 1);
 
-                    // Không copy JMSMessageID/JMSExpiration:
-                    // provider cấp message ID mới, TTL phải được quyết định lại.
+                    // Do not copy JMSMessageID/JMSExpiration:
+                    // provider assigns a new message ID, TTL must be re-evaluated.
                     producer.send(replay);
                     session.commit();
                 } catch (Exception failure) {
@@ -551,24 +551,24 @@ public final class DlqRedriver {
 }
 ```
 
-Trong một JMS local transaction cùng broker, receive từ DLQ và send tới queue đích có thể commit/rollback cùng nhau. Nếu send thất bại trước commit, rollback giữ message DLQ; nếu commit response mất, outcome có thể chưa rõ nên consumer đích vẫn cần idempotency theo `eventId`.
+Within a single local JMS transaction on the same broker, receiving from the DLQ and sending to the target queue can commit/roll back together. If the send fails before commit, rollback keeps the DLQ message intact; if the commit response is lost, the outcome can be uncertain, so the target consumer still needs idempotency via `eventId`.
 
-**Giới hạn:** ví dụ chỉ xử lý `TextMessage`, dùng destination do operator cung cấp và đặt lại TTL theo chính sách mặc định. Với `BytesMessage`, `MapMessage`, `ObjectMessage` hoặc provider-specific message, cần converter/allowlist tương ứng. Không copy mù mọi property, đặc biệt property nội bộ về scheduling, delivery, routing hoặc expiration.
+**Limitations:** this example handles `TextMessage` only, relies on an operator-supplied destination, and resets TTL to default policy. For `BytesMessage`, `MapMessage`, `ObjectMessage`, or provider-specific messages, implement corresponding converters/allowlists. Never blindly copy all properties, especially internal scheduling, delivery, routing, or expiration properties.
 
-### 9.1. Redrive phải có phê duyệt và giới hạn
+### 9.1. Redrive Must Require Approval and Rate Limits
 
-Không tự động re-drive toàn bộ DLQ mỗi vài giây: poison message có thể quay lại source queue rồi lập tức vào DLQ, tạo vòng lặp. Một runbook nên yêu cầu:
+Do not blindly auto-redrive the entire DLQ every few seconds: poison messages will bounce back into the source queue and return straight to the DLQ, creating a tight loop. A runbook should require:
 
-- Nguyên nhân gốc đã được khắc phục.
-- Destination gốc và schema/version đã xác minh.
-- Giới hạn batch và rate.
-- `redriveId`, operator, thời điểm và lý do được audit.
-- `eventId` giữ nguyên để chống duplicate side effects.
-- Message tiếp tục thất bại được giữ lại hoặc route sang quarantine, không loop vô hạn.
+- Root cause confirmed fixed.
+- Original destination and schema/version verified.
+- Batch size and rate limits enforced.
+- `redriveId`, operator, timestamp, and reason audited.
+- `eventId` preserved to prevent duplicate side effects.
+- Messages that continue failing are held or routed to quarantine rather than looping indefinitely.
 
-## 10. Kiểm thử TTL và expiry
+## 10. Testing TTL and Expiry
 
-### 10.1. Gửi message có TTL ngắn
+### 10.1. Sending a Short-TTL Message
 
 ```java
 jakarta.jms.TextMessage expiring =
@@ -584,31 +584,31 @@ producer.send(
 );
 ```
 
-Để consumer **chưa chạy** tới khi TTL hết. Sau đó:
+Leave the consumer **stopped** until the TTL elapses. Then:
 
-- Source queue không được dispatch message đã hết hạn.
-- Nếu Artemis `expiry-address` được cấu hình, kiểm tra message ở expiry queue.
-- Với Classic, kiểm tra policy `processExpired` đã chọn; nếu false, expired message có thể bị loại bỏ thay vì đưa vào DLQ.
-- Ghi nhận `JMSExpiration` trước/sau nếu message API cho phép đọc; không sửa trực tiếp header đó.
+- The source queue must not dispatch the expired message.
+- If Artemis `expiry-address` is configured, inspect the message in the expiry queue.
+- With Classic, check the configured `processExpired` policy; if false, expired messages may be discarded rather than routed to the DLQ.
+- Record `JMSExpiration` before/after if the message API exposes it; never modify that header directly.
 
-### 10.2. Đo TTL bằng deadline thay vì exact sleep
+### 10.2. Measuring TTL by Deadline Instead of Exact Sleep
 
-CI có thể pause hoặc scheduler broker có chu kỳ quét. Không assert message biến mất chính xác tại `2_000 ms`. Cách kiểm thử:
+CI can pause, and broker expiry scanners run on periodic intervals. Never assert that a message disappears at exactly `2_000 ms`. Testing procedure:
 
-1. Ghi `sentAtNanos`/wall-clock và TTL đã gửi.
-2. Đợi qua expiration deadline với tolerance đủ lớn.
-3. Poll source/expiry destination trong một thời hạn hữu hạn.
-4. Assert message không được dispatch từ source.
-5. Assert expiry route nếu policy yêu cầu.
-6. Nếu không xuất hiện ở expiry queue, kiểm tra broker expiry scan, address settings, queue auto-create và log trước khi kết luận mất message.
+1. Record `sentAtNanos`/wall-clock time and the sent TTL.
+2. Wait past the expiration deadline with generous tolerance.
+3. Poll the source/expiry destinations within a bounded window.
+4. Assert the message is not dispatched from the source.
+5. Assert expiry routing if policy requires it.
+6. If it does not appear in the expiry queue, inspect broker expiry scan intervals, address settings, queue auto-create, and logs before assuming message loss.
 
-### 10.3. Scheduled message có thể hết hạn trước khi tới giờ
+### 10.3. Scheduled Messages Can Expire Before Due Time
 
-Ví dụ gửi message hẹn 5 giây nhưng TTL 2 giây. Expected: message hết hạn trước thời điểm scheduled delivery; consumer không nhận message bình thường. Đây là phép thử phân biệt **thời gian sống** và **thời điểm đủ điều kiện giao**.
+For example, send a message scheduled 5 seconds ahead with a 2-second TTL. Expected: the message expires before the scheduled delivery time arrives; the consumer receives no normal delivery. This test cleanly separates **message lifetime** from **dispatch eligibility time**.
 
-## 11. Kiểm thử scheduled delivery
+## 11. Testing Scheduled Delivery
 
-### 11.1. Artemis: thời điểm epoch milliseconds
+### 11.1. Artemis: Epoch Milliseconds Timestamp
 
 ```java
 long delayMs = 3_000L;
@@ -622,9 +622,9 @@ scheduled.setLongProperty("_AMQ_SCHED_DELIVERY", dueAt);
 producer.send(scheduled);
 ```
 
-Consumer có thể được start trước lúc send; `receive(500)` phải timeout trước due time nếu timing đủ rộng, rồi `receive(...)` sau due time mới nhận được message. Đo timestamp receive và so với dueAt theo tolerance.
+The consumer can start before the send; `receive(500)` must time out before due time if the timing window is wide enough, and `receive(...)` after due time receives the message. Measure the receive timestamp and compare against `dueAt` within tolerance.
 
-### 11.2. Classic: delay tương đối
+### 11.2. Classic: Relative Delay
 
 ```java
 import org.apache.activemq.ScheduledMessage;
@@ -638,95 +638,95 @@ scheduled.setLongProperty(
 producer.send(scheduled);
 ```
 
-Broker Classic phải bật `schedulerSupport="true"`. Đây là property extension của Classic; test không nên gửi property này tới Artemis và mong nó có cùng ý nghĩa.
+The Classic broker must enable `schedulerSupport="true"`. This is a Classic extension property; tests must not send it to Artemis expecting the same meaning.
 
-### 11.3. Điều kiện PASS cho lịch giao
+### 11.3. Pass Criteria for Scheduled Delivery
 
-- Message không xuất hiện trước thời điểm hẹn, trong phạm vi tolerance đã định.
-- Message được nhận sau thời điểm hẹn khi consumer và broker hoạt động.
-- `eventId` và application properties cần thiết vẫn còn.
-- TTL không hết trước due time.
-- Sau broker restart, kết quả phù hợp persistence/scheduler semantics của phiên bản và cấu hình đã chọn.
+- The message does not appear before the scheduled time, within defined tolerance.
+- The message is received after the scheduled time while consumer and broker are running.
+- `eventId` and required application properties remain intact.
+- TTL does not expire before the due time.
+- Across a broker restart, behavior matches the persistence/scheduler semantics of the chosen version and configuration.
 
-Không yêu cầu đúng millisecond; đo độ trễ thực tế và đặt SLA cho scheduled dispatch.
+Do not demand exact millisecond precision; measure actual latency and set realistic SLAs for scheduled dispatch.
 
-## 12. Test matrix: broker/provider phải có expected result riêng
+## 12. Test Matrix: Each Broker/Provider Needs Separate Expected Results
 
-| Test | Kích hoạt | Classic | Artemis | Bằng chứng |
+| Test | Trigger | Classic | Artemis | Evidence |
 |---|---|---|---|---|
-| Redelivery | Transacted Session rollback | Client `RedeliveryPolicy` | Broker `address-settings` | `JMSRedelivered`, delivery count nếu có |
-| Retry delay | Rollback liên tiếp | Initial/fixed/exponential client delay | `redelivery-delay` + multiplier/cap | Timestamp các lần receive |
-| Exhausted attempts | Vượt ngưỡng redelivery | Poison ACK từ client rồi broker DLQ strategy | `max-delivery-attempts` và `dead-letter-address` | Message trong DLQ đúng `eventId` |
-| Expiration | TTL hết | Expired-message/DLQ policy đã chọn | `expiry-address` nếu cấu hình | Source queue và expiry queue |
-| Scheduled | Delay/due time | `schedulerSupport` + `AMQ_SCHEDULED_DELAY` | `_AMQ_SCHED_DELIVERY` | Không nhận trước due time |
-| Schedule + TTL | TTL nhỏ hơn schedule delay | Expired trước dispatch | Expired trước dispatch | Không có normal delivery |
-| Redrive | Receive DLQ + send source | Cùng transacted Session/broker | Cùng transacted Session/broker | Atomic commit, giữ `eventId` |
-| Restart | Broker restart khi scheduled/pending | Theo persistence/scheduler store | Theo persistence/scheduled state | Event inventory sau recovery |
+| Redelivery | Transacted Session rollback | Client `RedeliveryPolicy` | Broker `address-settings` | `JMSRedelivered`, delivery count if available |
+| Retry delay | Consecutive rollbacks | Initial/fixed/exponential client delay | `redelivery-delay` + multiplier/cap | Timestamps of each receive |
+| Exhausted attempts | Exceed redelivery threshold | Client Poison ACK then broker DLQ strategy | `max-delivery-attempts` and `dead-letter-address` | Message in DLQ with exact `eventId` |
+| Expiration | TTL elapses | Configured expired-message/DLQ policy | `expiry-address` if configured | Source queue and expiry queue |
+| Scheduled | Delay/due time | `schedulerSupport` + `AMQ_SCHEDULED_DELAY` | `_AMQ_SCHED_DELIVERY` | Not received before due time |
+| Schedule + TTL | TTL smaller than schedule delay | Expires before dispatch | Expires before dispatch | No normal delivery |
+| Redrive | Receive DLQ + send source | Same transacted Session/broker | Same transacted Session/broker | Atomic commit, `eventId` preserved |
+| Restart | Broker restarts with scheduled/pending | Per persistence/scheduler store | Per persistence/scheduled state | Event inventory after recovery |
 
-### 12.1. Ma trận kết quả chi tiết
+### 12.1. Detailed Result Matrix
 
-| Case | Queue nguồn | DLQ | Expiry queue | Delivery count | Event ID | Kết quả |
+| Case | Source queue | DLQ | Expiry queue | Delivery count | Event ID | Result |
 |---|---:|---:|---:|---:|---|---|
-| Rollback rồi commit | | | | | `evt-redeliver-1` | |
-| Vượt retry limit | | | | | `evt-poison-1` | |
-| TTL hết, expiry enabled | | | | | `evt-ttl-1` | |
-| TTL hết, expiry disabled | | | | | `evt-ttl-2` | |
-| Scheduled chưa tới giờ | | | | | `evt-sched-1` | |
-| Scheduled sau due time | | | | | `evt-sched-1` | |
+| Rollback then commit | | | | | `evt-redeliver-1` | |
+| Retry limit exceeded | | | | | `evt-poison-1` | |
+| TTL expired, expiry enabled | | | | | `evt-ttl-1` | |
+| TTL expired, expiry disabled | | | | | `evt-ttl-2` | |
+| Scheduled before due time | | | | | `evt-sched-1` | |
+| Scheduled after due time | | | | | `evt-sched-1` | |
 | Schedule > TTL | | | | | `evt-sched-ttl-1` | |
 | DLQ redrive | | | | | `evt-redrive-1` | |
 
-Khi so sánh Classic và Artemis, chạy **cùng kịch bản nghiệp vụ** nhưng dùng provider-specific configuration; không cố làm hai broker có cùng internal delivery count hoặc đúng cùng thời điểm retry.
+When comparing Classic and Artemis, run the **same business scenario** using provider-specific configurations; never force both brokers to match identical internal delivery counts or exact retry timings.
 
-## 13. Các lỗi test dễ dẫn tới kết luận sai
+## 13. Testing Pitfalls That Lead to False Conclusions
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Rollback nhưng không thấy redelivery | Session không transacted, exception bị nuốt, auto-ack đã hoàn tất | Kiểm tra transaction owner và ack mode |
-| Message vào DLQ ngay sau một lần nhận | Policy attempts nhỏ, client Poison ACK hoặc message bị reject khác | Đọc broker/client logs và count semantics |
-| Retry delay không đúng giá trị cấu hình | Đang đọc nhầm Classic client policy với Artemis broker policy; backoff/jitter | Xác định provider, đo timestamp thực |
-| Classic có redelivery nhưng không vào DLQ | DLQ strategy không áp dụng queue hoặc client không gửi Poison ACK theo policy | Kiểm tra destination policy và client factory |
-| Artemis rollback vô hạn | `max-delivery-attempts` không áp đúng address hoặc DLQ address thiếu | Kiểm tra `match`, address và queue provision |
-| Expired message xuất hiện trong DLQ | Classic `processExpired=true` hoặc policy khác | Tách expected expired handling khỏi poison handling |
-| TTL test đôi lúc pass/fail ngẫu nhiên | Assert exact millisecond, broker expiry scan chưa chạy | Dùng deadline/poll và tolerance |
-| Scheduled message đến ngay | Classic scheduler chưa bật/extension sai hoặc due time quá khứ | Kiểm tra broker scheduler và property |
-| Artemis schedule sai vài phút | Producer/broker clock skew hoặc epoch unit sai | Đồng bộ clock, dùng milliseconds |
-| Scheduled message không xuất hiện | Queue/consumer không tồn tại, scheduler state/persistence, property sai | Kiểm tra broker log và destination |
-| DLQ redrive tạo duplicate | Event ID mới hoặc consume/send không cùng transaction | Giữ eventId, transacted Session và DB unique key |
-| Redrive message mất sau lỗi | DLQ ack trước khi send/commit thành công | Consume + send trong một local JMS transaction |
-| `JMSXDeliveryCount` thiếu | Provider/version không cung cấp extension | Dùng `JMSRedelivered`, logs và broker metrics |
-| Consumer nhận message sau TTL | Message được nhận trước expiration; clock/timing test sai | So sánh expiration timestamp với receive time |
-| DLQ chứa nhiều queue trộn lẫn | Shared DLQ strategy | Lưu original destination hoặc dùng individual DLQ |
-| Test bị ảnh hưởng bởi message cũ | Queue không được cô lập/cleanup | Unique destination/eventId và kiểm tra depth trước test |
+| Rollback shows no redelivery | Non-transacted session, swallowed exception, or auto-ack already finished | Inspect transaction owner and ack mode |
+| Message enters DLQ after one receive | Small attempts policy, client Poison ACK, or other rejection | Read broker/client logs and count semantics |
+| Retry delay differs from configured value | Confusing Classic client policy with Artemis broker policy; backoff/jitter | Identify provider, measure actual timestamps |
+| Classic redelivers but skips DLQ | DLQ strategy does not match queue or client did not send Poison ACK per policy | Check destination policy and client factory |
+| Artemis rolls back endlessly | `max-delivery-attempts` does not match address or DLQ address missing | Check `match`, address, and queue provisioning |
+| Expired messages appear in DLQ | Classic `processExpired=true` or another policy | Separate expected expiry handling from poison handling |
+| TTL test passes/fails flakily | Asserting exact millisecond, broker expiry scan hasn't run yet | Use deadline/polling and tolerance |
+| Scheduled message arrives immediately | Classic scheduler disabled/wrong extension or due time in the past | Check broker scheduler and property |
+| Artemis schedule off by minutes | Producer/broker clock skew or wrong epoch unit | Sync clocks, use milliseconds |
+| Scheduled message never appears | Missing queue/consumer, scheduler state/persistence, wrong property | Check broker logs and destination |
+| DLQ redrive creates duplicates | New event ID or consume/send not in the same transaction | Keep `eventId`, transacted Session, and DB unique key |
+| Redrive loses messages on failure | DLQ ACKed before send/commit succeeded | Consume + send in one local JMS transaction |
+| `JMSXDeliveryCount` missing | Provider/version does not supply extension | Use `JMSRedelivered`, logs, and broker metrics |
+| Consumer receives message after TTL | Received before expiration; wrong test clock/timing | Compare expiration timestamp with receive time |
+| DLQ mixes multiple queues together | Shared DLQ strategy | Store original destination or use individual DLQs |
+| Test affected by old messages | Queue not isolated/cleaned | Unique destination/`eventId` and check depth before test |
 
-## 14. Checklist vận hành và nguồn tham khảo
+## 14. Operational Checklist and References
 
 ### Checklist
 
-- [ ] Consumer test dùng transaction/ack mode có chủ đích; rollback thực sự được thực thi.
-- [ ] Phân biệt delivery lần đầu và redelivery qua `JMSRedelivered`, delivery count nếu có, logs.
-- [ ] Classic `RedeliveryPolicy` được cấu hình trên đúng client factory; Artemis `address-settings` trên đúng broker address.
-- [ ] Delay, multiplier, maximum delay và maximum attempts có giá trị tường minh.
-- [ ] Poison message vượt ngưỡng được route tới DLQ đã provision và giám sát.
-- [ ] Expired messages có policy riêng: expiry address, discard hoặc Classic `processExpired` theo quyết định.
-- [ ] TTL được đặt bằng JMS send API theo milliseconds; không sửa `JMSExpiration` trực tiếp.
-- [ ] Scheduled delivery dùng đúng provider extension và scheduler config.
-- [ ] Schedule time lớn hơn TTL được test để xác nhận expiration xảy ra trước dispatch.
-- [ ] Timing tests dùng deadline/poll/tolerance, không phụ thuộc một `Thread.sleep()` chính xác.
-- [ ] DLQ redrive có audit, batch/rate limit, allowlist properties và giữ `eventId`.
-- [ ] Receive từ DLQ và send lại source nằm trong cùng JMS transaction nếu cùng broker hỗ trợ.
-- [ ] Consumer idempotent để chịu được duplicate/unknown commit outcome.
-- [ ] Test restart/persistence cho scheduled và pending messages khi workload yêu cầu.
-- [ ] Metrics phân biệt retry, DLQ, expiry, scheduled backlog, oldest message age.
-- [ ] Classic và Artemis test theo cấu hình/provider version riêng; không trộn extensions.
+- [ ] Consumer tests use intentional transaction/ack modes; rollbacks actually execute.
+- [ ] First deliveries and redeliveries are distinguished via `JMSRedelivered`, delivery counts if available, and logs.
+- [ ] Classic `RedeliveryPolicy` is configured on the right client factory; Artemis `address-settings` on the right broker address.
+- [ ] Delay, multiplier, maximum delay, and maximum attempts have explicit values.
+- [ ] Poison messages exceeding thresholds are routed to a provisioned, monitored DLQ.
+- [ ] Expired messages have an explicit policy: expiry address, discard, or Classic `processExpired` as decided.
+- [ ] TTL is set via the JMS send API in milliseconds; never edit `JMSExpiration` directly.
+- [ ] Scheduled delivery uses the right provider extension and scheduler config.
+- [ ] Schedule time > TTL is tested to verify expiration occurs before dispatch.
+- [ ] Timing tests use deadlines/polling/tolerances rather than relying on an exact `Thread.sleep()`.
+- [ ] DLQ redrives enforce auditing, batch/rate limits, property allowlists, and preserve `eventId`.
+- [ ] Receiving from the DLQ and re-sending to the source happen in the same JMS transaction when supported on the same broker.
+- [ ] Consumers are idempotent to tolerate duplicates/unknown commit outcomes.
+- [ ] Restart/persistence tests cover scheduled and pending messages when workloads require it.
+- [ ] Metrics separate retries, DLQ, expiry, scheduled backlog, and oldest message age.
+- [ ] Classic and Artemis are tested under separate configs/provider versions; never mix extensions.
 
-### Tài liệu tham khảo
+### References
 
 1. [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): `RedeliveryPolicy`, Poison ACK, shared/individual dead-letter strategies.
-2. [ActiveMQ Classic — Scheduler](https://activemq.apache.org/components/classic/documentation/delay-and-schedule-message-delivery): `schedulerSupport` và `AMQ_SCHEDULED_DELAY`/scheduled properties.
-3. [ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery delay, max attempts và dead-letter address.
-4. [ActiveMQ Artemis — Message Expiry](https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html): expiry address, expiry delay và expired-message handling.
-5. [ActiveMQ Artemis — Scheduled Messages](https://artemis.apache.org/components/artemis/documentation/latest/scheduled-messages.html): `_AMQ_SCHED_DELIVERY` và scheduled dispatch.
-6. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): delivery mode, time-to-live, expiration header, transacted Session, acknowledgment và JMS headers.
+2. [ActiveMQ Classic — Scheduler](https://activemq.apache.org/components/classic/documentation/delay-and-schedule-message-delivery): `schedulerSupport` and `AMQ_SCHEDULED_DELAY`/scheduled properties.
+3. [ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery delay, max attempts, and dead-letter addresses.
+4. [ActiveMQ Artemis — Message Expiry](https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html): expiry addresses, expiry delay, and expired-message handling.
+5. [ActiveMQ Artemis — Scheduled Messages](https://artemis.apache.org/components/artemis/documentation/latest/scheduled-messages.html): `_AMQ_SCHED_DELIVERY` and scheduled dispatch.
+6. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): delivery modes, time-to-live, expiration headers, transacted Sessions, acknowledgment, and JMS headers.
 
-> **Ghi nhớ:** rollback tạo điều kiện **redelivery**; vượt retry policy mới dẫn tới **DLQ**; TTL hết tạo **expiration**; scheduled property đặt **thời điểm dispatch**. Classic thường điều khiển redelivery bằng client `RedeliveryPolicy` và Poison ACK, còn Artemis áp `address-settings` ở broker. Muốn test đáng tin phải tách các đồng hồ này, dùng transacted Session, destination riêng, đo timestamp với tolerance, và giữ `eventId` ổn định khi retry/redrive để business consumer không tạo side effect trùng.
+> **Takeaway:** Rollback makes a message eligible for **redelivery**; exhausting retry policies leads to the **DLQ**; TTL elapsing triggers **expiration**; scheduled properties set the **dispatch time**. Classic typically drives redelivery via client `RedeliveryPolicy` and Poison ACK, whereas Artemis applies `address-settings` on the broker. Reliable tests separate these clocks, use transacted Sessions and dedicated destinations, measure timestamps with tolerance, and preserve a stable `eventId` across retries/redrives so business consumers never produce duplicate side effects.

@@ -1,18 +1,18 @@
-# Khóa ánh xạ, giá trị ánh xạ và tập hợp đối tượng nhúng
+# Map Keys, Map Values, and Collections of Embedded Objects
 
-Trong Hibernate/JPA, dữ liệu thuộc về một entity không phải lúc nào cũng là một field đơn giản hoặc một quan hệ đến entity khác. Ứng dụng có thể cần lưu **bảng ánh xạ `Map<K, V>`**, ví dụ các tùy chọn cấu hình theo tên khóa, hoặc **tập hợp những giá trị nhúng `@Embeddable`**, ví dụ danh sách địa chỉ giao hàng của một khách hàng.
+In Hibernate/JPA, data belonging to an entity is not always a simple field or a relationship to another entity. An application may need to store a **lookup map `Map<K, V>`**, such as configuration preferences by key name, or a **collection of `@Embeddable` embedded values**, such as a customer's list of shipping addresses.
 
-Có ba điều cần hiểu rõ:
+There are three key concepts to understand clearly:
 
-1. **Khóa ánh xạ (map key)** xác định phần tử theo khóa trong Java `Map`. Nó có thể được lưu ở một cột riêng, lấy từ thuộc tính của entity làm value hoặc được biểu diễn bằng nhiều cột nếu khóa là object nhúng.
-2. **Giá trị ánh xạ (map value)** là dữ liệu nằm ở mỗi entry của `Map`. Value có thể là kiểu cơ bản, `@Embeddable` hoặc entity tùy thiết kế.
-3. **Tập hợp đối tượng nhúng** dùng `@ElementCollection` và `@Embeddable` để lưu nhiều value object phụ thuộc vào chủ sở hữu, thường trong một bảng phụ không có vòng đời entity độc lập.
+1. **Map key** identifies an element by key inside a Java `Map`. It can be stored in a dedicated column, derived from an attribute of an entity used as the value, or represented across multiple columns if the key is an embedded object.
+2. **Map value** is the data held in each `Map` entry. Depending on design, the value can be a basic type, an `@Embeddable`, or an entity.
+3. **Collection of embedded objects** uses `@ElementCollection` and `@Embeddable` to store multiple value objects dependent on an owner, typically in an auxiliary table without an independent entity lifecycle.
 
-Bài học trình bày sơ đồ lưu trữ, các annotation JPA, ví dụ Java/SQL, truy vấn, vòng đời dữ liệu, hiệu năng và cách chọn mô hình thích hợp.
+This lesson presents storage diagrams, JPA annotations, Java/SQL examples, queries, data lifecycle, performance, and how to choose the appropriate model.
 
-## 1. Bắt đầu từ mô hình Java và mô hình quan hệ
+## 1. Starting from the Java model and relational model
 
-Giả sử người dùng có các tùy chọn hiển thị:
+Suppose a user has display preferences:
 
 ~~~java
 Map<String, String> preferences = Map.of(
@@ -22,7 +22,7 @@ Map<String, String> preferences = Map.of(
 );
 ~~~
 
-Trong bộ nhớ, dữ liệu gồm các cặp `key -> value`. Database quan hệ không có cột chung mặc định cho một `Map` có số entry thay đổi; cách ánh xạ thường gặp là thêm bảng phụ.
+In memory, the data consists of `key -> value` pairs. A relational database has no default generic column for a `Map` with a variable number of entries; the typical mapping adds an auxiliary table.
 
 | account_id | setting_key | setting_value |
 | ---: | --- | --- |
@@ -31,14 +31,14 @@ Trong bộ nhớ, dữ liệu gồm các cặp `key -> value`. Database quan h�
 | 10 | pageSize | 20 |
 | 11 | theme | light |
 
-Với thiết kế này:
+With this design:
 
-- `account_id` là **khóa ngoại chỉ về entity chủ**.
-- `setting_key` lưu **Map key**.
-- `setting_value` lưu **Map value**.
-- Cặp `(account_id, setting_key)` nên là duy nhất để cùng một chủ sở hữu không có hai hàng cho cùng khóa.
+- `account_id` is the **foreign key pointing to the owning entity**.
+- `setting_key` stores the **Map key**.
+- `setting_value` stores the **Map value**.
+- The `(account_id, setting_key)` pair should be unique so the same owner cannot have two rows for the same key.
 
-Đối với `List<Address>`, bảng phụ thường có các cột của từng đối tượng `Address` cùng khóa ngoại chỉ về chủ sở hữu; nếu cần lưu thứ tự List, có thể có thêm cột vị trí.
+For `List<Address>`, the auxiliary table typically holds the columns of each `Address` object along with a foreign key pointing to the owner; if list order must be saved, an extra position column can be included.
 
 ~~~mermaid
 erDiagram
@@ -66,27 +66,27 @@ erDiagram
     }
 ~~~
 
-Cách thể hiện này nhấn mạnh rằng **bảng phụ có thể chỉ chứa value object thuộc một entity**, không nhất thiết tương ứng với lớp `@Entity` riêng.
+This representation emphasizes that **an auxiliary table can simply hold value objects belonging to an entity**, without necessarily corresponding to a separate `@Entity` class.
 
-## 2. Phân biệt @ElementCollection, @Embeddable và các quan hệ entity
+## 2. Distinguishing `@ElementCollection`, `@Embeddable`, and entity relationships
 
-Trước khi viết mapping, xác định loại dữ liệu muốn lưu.
+Before writing mappings, identify the kind of data to be stored.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `@Entity` | Đối tượng có danh tính persistent và vòng đời riêng | `Customer`, `Product`, `OrderLine` |
-| `@Embeddable` | Kiểu giá trị được nhúng vào entity hoặc collection; không có identity entity độc lập | `PostalAddress`, `Money`, `Coordinates` |
-| `@Embedded` | Một thuộc tính đơn có kiểu embeddable, thường lưu cùng hàng với entity chủ | `Customer.billingAddress` |
-| `@ElementCollection` | Collection của các giá trị cơ bản hoặc embeddable | `Set<String>`, `List<PostalAddress>`, `Map<String, String>` |
-| `@OneToMany` / `@ManyToMany` | Quan hệ giữa các entity có identity | `Order.lines`, `Project.members` |
+| `@Entity` | Object with persistent identity and its own lifecycle | `Customer`, `Product`, `OrderLine` |
+| `@Embeddable` | Value type embedded into an entity or collection; no independent entity identity | `PostalAddress`, `Money`, `Coordinates` |
+| `@Embedded` | Single attribute of an embeddable type, usually stored in the same row as the owning entity | `Customer.billingAddress` |
+| `@ElementCollection` | Collection of basic or embeddable values | `Set<String>`, `List<PostalAddress>`, `Map<String, String>` |
+| `@OneToMany` / `@ManyToMany` | Relationship between entities with identity | `Order.lines`, `Project.members` |
 
-Một `@Embeddable` **không tự trở thành entity** vì có nhiều field. Nó không có `@Id` riêng theo mô hình entity. Nếu một địa chỉ cần được chia sẻ bởi nhiều khách hàng, cần được tìm bằng ID và có vòng đời độc lập, ánh xạ địa chỉ thành entity sẽ phù hợp hơn.
+An `@Embeddable` **does not automatically become an entity** just by having multiple fields. It has no separate `@Id` under the entity model. If an address needs to be shared by multiple customers, looked up by ID, and given an independent lifecycle, mapping the address as an entity is more appropriate.
 
-`@ElementCollection` cho biết các phần tử phụ thuộc vào chủ sở hữu: Hibernate quản lý lưu/xóa chúng trong ngữ cảnh của collection thuộc entity chủ. Những phần tử này không được truy xuất độc lập bằng `EntityManager.find(Address.class, id)` như entity có khóa chính.
+`@ElementCollection` indicates that elements depend on their owner: Hibernate manages saving and deleting them in the context of the owning entity's collection. These elements are not retrieved independently via `EntityManager.find(Address.class, id)` like entities with primary keys.
 
-## 3. Ánh xạ Map<String, String> với @ElementCollection
+## 3. Mapping `Map<String, String>` with `@ElementCollection`
 
-Đây là trường hợp đơn giản nhất: map key và map value đều là kiểu cơ bản.
+This is the simplest case: both the map key and map value are basic types.
 
 ~~~java
 import jakarta.persistence.CollectionTable;
@@ -152,21 +152,21 @@ public class UserAccount {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `@ElementCollection`: collection chứa các **basic values** (`String`); không tạo entity cho mỗi entry.
-- `@CollectionTable`: các entry nằm trong bảng `account_preferences`.
-- `@JoinColumn(name = "account_id")`: cột tham chiếu `user_accounts.id`.
-- `@MapKeyColumn(name = "setting_key")`: **khóa của Map** được lưu ở cột `setting_key`.
-- `@Column(name = "setting_value")`: **giá trị của Map** được lưu ở cột `setting_value`.
-- `FetchType.LAZY`: ưu tiên nạp collection khi cần, dù việc trì hoãn thực tế tùy provider.
-- `LinkedHashMap`: tạo một Map có thứ tự duyệt theo insertion order trong Java; **không tự bảo đảm thứ tự hàng sau khi load từ database**.
+- `@ElementCollection`: the collection holds **basic values** (`String`); no entity is created per entry.
+- `@CollectionTable`: entries reside in the `account_preferences` table.
+- `@JoinColumn(name = "account_id")`: column referencing `user_accounts.id`.
+- `@MapKeyColumn(name = "setting_key")`: **Map key** is stored in the `setting_key` column.
+- `@Column(name = "setting_value")`: **Map value** is stored in the `setting_value` column.
+- `FetchType.LAZY`: prefers loading the collection on demand, though actual deferral depends on the provider.
+- `LinkedHashMap`: creates a Map preserving insertion order in Java; **does not guarantee row order after loading from the database**.
 
-Cần tránh nhầm `@Column` với `@MapKeyColumn`. Chúng không chỉ tới cùng một cột.
+Avoid confusing `@Column` with `@MapKeyColumn`. They do not point to the same column.
 
-### 3.1. DDL minh họa
+### 3.1. Illustrative DDL
 
-Một schema có thể được tạo bởi migration:
+A schema created by a migration:
 
 ~~~sql
 CREATE TABLE user_accounts (
@@ -185,11 +185,11 @@ CREATE TABLE account_preferences (
 );
 ~~~
 
-DDL trên minh họa một thiết kế PostgreSQL hoặc hệ quản trị tương thích với cú pháp identity đó. Hibernate không nhất thiết tự tạo đúng các constraint/tên cột/độ dài như ví dụ nếu thiếu annotation hoặc cấu hình DDL thích hợp. Khi dự án quản lý schema bằng Flyway/Liquibase, hãy giữ entity mapping và migration nhất quán.
+The DDL above illustrates a PostgreSQL design or a DBMS compatible with that identity syntax. Hibernate does not necessarily generate these exact constraints, column names, or lengths without matching annotations or DDL settings. When a project manages schemas with Flyway/Liquibase, keep entity mappings and migrations consistent.
 
-### 3.2. Lưu và đọc Map
+### 3.2. Saving and reading the Map
 
-Giả sử `EntityManager em` đang ở trong một transaction hợp lệ:
+Assuming `EntityManager em` is inside a valid transaction:
 
 ~~~java
 UserAccount account = new UserAccount("minh");
@@ -206,7 +206,7 @@ UserAccount loaded = em.find(UserAccount.class, id);
 System.out.println(loaded.getPreferences().get("theme")); // dark
 ~~~
 
-Hibernate nạp các entry và xây dựng `Map<String, String>`. Khi entity đã managed, thay đổi Map có thể được ORM ghi lại khi flush:
+Hibernate loads the entries and populates `Map<String, String>`. When the entity is managed, Map changes can be written back by the ORM on flush:
 
 ~~~java
 loaded.putPreference("theme", "light");
@@ -214,15 +214,15 @@ loaded.removePreference("language");
 em.flush();
 ~~~
 
-Hibernate có thể phát sinh `INSERT`, `UPDATE` hoặc `DELETE` cho các hàng collection tùy loại collection, tình trạng snapshot và chiến lược persister. Không nên giả định mọi thay đổi chỉ tạo đúng một SQL statement; cần quan sát SQL thực tế với dữ liệu đại diện.
+Hibernate may emit `INSERT`, `UPDATE`, or `DELETE` for collection rows depending on collection type, snapshot state, and persister strategy. Do not assume every change emits a single SQL statement; observe actual SQL with representative data.
 
-## 4. Khóa Map: @MapKeyColumn khác @MapKey
+## 4. Map keys: `@MapKeyColumn` vs. `@MapKey`
 
-Hai annotation này giống tên nhưng giải quyết bài toán khác nhau.
+These two annotations have similar names yet solve different problems.
 
-### 4.1. @MapKeyColumn — khóa được lưu trong cột riêng
+### 4.1. `@MapKeyColumn` — key stored in its own column
 
-Ở `Map<String, String>` phía trên:
+In `Map<String, String>` above:
 
 ~~~java
 @ElementCollection
@@ -235,19 +235,19 @@ Hai annotation này giống tên nhưng giải quyết bài toán khác nhau.
 private Map<String, String> preferences;
 ~~~
 
-**Map key có cột riêng** `setting_key` trên bảng collection. Nó không lấy từ một thuộc tính khác trong value `String`.
+The **Map key has its own column** `setting_key` on the collection table. It is not extracted from an attribute inside the `String` value.
 
-`@MapKeyColumn` thường dùng cho map key kiểu cơ bản khi khóa cần một cột trong collection table hoặc bảng quan hệ thích hợp.
+`@MapKeyColumn` is typically used for basic map keys when the key requires a column in the collection table or appropriate relationship table.
 
-### 4.2. @MapKey — khóa suy ra từ thuộc tính của entity value
+### 4.2. `@MapKey` — key derived from an attribute of the entity value
 
-Giả sử một đơn hàng có nhiều dòng hàng, và code muốn truy cập dòng hàng theo mã sản phẩm:
+Suppose an order has many line items, and code wants to access lines by product code:
 
 ~~~java
 Map<String, OrderLine> linesByProductCode;
 ~~~
 
-Nếu mỗi `OrderLine` là entity và có field persistent `productCode`, có thể dùng `@MapKey(name = "productCode")`.
+If each `OrderLine` is an entity with a persistent field `productCode`, you can use `@MapKey(name = "productCode")`.
 
 ~~~java
 @Entity
@@ -272,7 +272,7 @@ public class PurchaseOrder {
     public void addLine(OrderLine line) {
         String key = line.getProductCode();
         if (linesByProductCode.containsKey(key)) {
-            throw new IllegalArgumentException("Mã sản phẩm trùng");
+            throw new IllegalArgumentException("Duplicate product code");
         }
         line.assignOrder(this);
         linesByProductCode.put(key, line);
@@ -280,7 +280,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Entity value:
+Value entity:
 
 ~~~java
 @Entity
@@ -318,25 +318,25 @@ public class OrderLine {
 }
 ~~~
 
-Các import của JPA được lược bớt để tập trung vào mapping. Khi Hibernate tải `PurchaseOrder.linesByProductCode`, nó dùng thuộc tính `productCode` của `OrderLine` làm khóa Map.
+JPA imports are omitted to focus on mapping. When Hibernate loads `PurchaseOrder.linesByProductCode`, it uses `OrderLine`'s `productCode` attribute as the Map key.
 
-**Điểm phân biệt:** `@MapKey(name = "productCode")` không cần thêm cột “map_key” riêng; cột `product_code` vốn thuộc entity `OrderLine` vừa giữ giá trị thuộc tính vừa cung cấp khóa cho Map. Trái lại, `@MapKeyColumn` tạo mapping cho cột khóa map riêng trong bảng liên quan.
+**Key distinction:** `@MapKey(name = "productCode")` needs no extra "map_key" column; the `product_code` column already belonging to `OrderLine` holds both the attribute value and supplies the Map key. Conversely, `@MapKeyColumn` creates a mapping for a separate map-key column in the associated table.
 
-### 4.3. Vấn đề đồng bộ khi khóa lấy từ thuộc tính của value
+### 4.3. Synchronization issues when the key comes from a value attribute
 
-Nếu bạn thay đổi `line.productCode` sau khi Map đã được xây, key đang có trong Map Java có thể không tự đổi ngay. Ví dụ Map vẫn chứa key `"P-001"` trong khi entity line đã có `productCode = "P-002"`.
+If you change `line.productCode` after the Map has been populated, the key currently in the Java Map might not update immediately. For instance, the Map may still contain key `"P-001"` while the line entity now has `productCode = "P-002"`.
 
-Vì vậy nên thiết kế trường dùng làm khóa Map **ổn định** trong vòng đời association, hoặc có thao tác cập nhật vừa đổi thuộc tính, vừa gỡ key cũ và thêm key mới để duy trì nhất quán trong bộ nhớ. Đặt constraint/unique index ở database cho cặp `(order_id, product_code)` nếu nghiệp vụ yêu cầu duy nhất.
+Therefore, design the field used as the Map key to be **stable** over the association lifecycle, or perform an update operation that both updates the attribute and removes the old key / inserts the new key to preserve in-memory consistency. Place a database constraint/unique index on `(order_id, product_code)` if the business requires uniqueness.
 
-Không coi `@MapKey` là cơ chế tự đồng bộ lại mọi key Java tại thời điểm setter được gọi.
+Do not treat `@MapKey` as a mechanism that automatically re-keys every Java Map entry the moment a setter is called.
 
-## 5. Khóa Enum, ngày tháng và khóa là entity
+## 5. Enum keys, date keys, and entity keys
 
-Map key không nhất thiết là `String`.
+A Map key does not have to be a `String`.
 
-### 5.1. Map có khóa Enum
+### 5.1. Map with an Enum key
 
-Ví dụ lưu mức giá theo loại khách hàng:
+Example storing price tiers by customer tier:
 
 ~~~java
 public enum CustomerTier {
@@ -357,20 +357,20 @@ private Map<CustomerTier, BigDecimal> pricesByTier =
     new EnumMap<>(CustomerTier.class);
 ~~~
 
-`@MapKeyEnumerated(EnumType.STRING)` nói rằng **khóa enum** được lưu theo tên, như `GOLD`, thay vì ordinal. Giá trị của Map là `BigDecimal`, được lưu ở cột `price_amount`.
+`@MapKeyEnumerated(EnumType.STRING)` indicates that the **enum key** is stored by name, such as `GOLD`, rather than by ordinal. The Map value is `BigDecimal`, stored in `price_amount`.
 
-Vì thứ tự enum có thể thay đổi trong mã nguồn, cách lưu `EnumType.STRING` thường rõ và ít rủi ro hơn việc lưu ordinal, nhưng vẫn cần quản lý việc đổi tên hằng enum vì dữ liệu đã lưu có thể chứa tên cũ.
+Because enum declaration order can change in source code, `EnumType.STRING` is usually clearer and less risky than ordinals, though you still need to manage renaming enum constants since persisted data may contain old names.
 
-Chú ý phân biệt:
+Distinguish carefully:
 
-- `@MapKeyEnumerated`: tác động lên **khóa Map** kiểu enum.
-- `@Enumerated` trên một thuộc tính/giá trị enum: tác động lên giá trị enum được ánh xạ theo cách tương ứng.
+- `@MapKeyEnumerated`: applies to an enum **Map key**.
+- `@Enumerated` on an enum attribute/value: applies to the mapped enum value accordingly.
 
-### 5.2. Map key kiểu ngày tháng
+### 5.2. Date/time Map keys
 
-Với kiểu `java.util.Date` hoặc `Calendar` đời cũ, JPA có `@MapKeyTemporal` để khai báo độ chính xác `DATE`, `TIME` hoặc `TIMESTAMP` của khóa Map.
+For legacy `java.util.Date` or `Calendar` types, JPA provides `@MapKeyTemporal` to specify `DATE`, `TIME`, or `TIMESTAMP` precision for the Map key.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @ElementCollection
@@ -384,23 +384,23 @@ Ví dụ minh họa:
 private Map<Date, BigDecimal> totalsByDate = new HashMap<>();
 ~~~
 
-Với `java.time.LocalDate`, thường không cần `@MapKeyTemporal`; để Hibernate map theo hỗ trợ kiểu Java time tương ứng. Không trộn Date/Calendar và Java time mà không xét độ chính xác, múi giờ, cách so sánh key và kiểu SQL thực tế.
+With `java.time.LocalDate`, `@MapKeyTemporal` is generally unnecessary; let Hibernate map according to its Java time type support. Do not mix Date/Calendar and Java time without considering precision, time zones, key comparison, and actual SQL types.
 
-### 5.3. Khi Map key là entity
+### 5.3. When the Map key is an entity
 
-Một Map có thể sử dụng entity làm khóa, chẳng hạn `Map<Country, ShippingRate>` khi `Country` có identity độc lập. Trong các quan hệ entity phù hợp, `@MapKeyJoinColumn` có thể xác định cột khóa ngoại tham chiếu entity key.
+A Map can use an entity as its key, such as `Map<Country, ShippingRate>` when `Country` has an independent identity. In appropriate entity relationships, `@MapKeyJoinColumn` specifies the foreign key column referencing the key entity.
 
-Khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- `@MapKeyColumn` lưu **giá trị key cơ bản**.
-- `@MapKeyJoinColumn` mô tả **FK cho entity key** trong trường hợp mapping cho phép.
-- `@MapKey(name = "...")` lấy key từ **thuộc tính của entity value**.
+- `@MapKeyColumn` stores a **basic key value**.
+- `@MapKeyJoinColumn` describes the **FK for an entity key** where mapping allows.
+- `@MapKey(name = "...")` derives the key from an **attribute of the value entity**.
 
-Không nên tùy ý hoán đổi ba annotation này. Chọn dựa trên bản chất key là scalar, entity độc lập hay thuộc tính của value entity và trên loại quan hệ được ánh xạ.
+Do not swap these three annotations arbitrarily. Choose based on whether the key is a scalar, an independent entity, or an attribute of the value entity, and on the kind of relationship being mapped.
 
-## 6. Đối tượng nhúng @Embeddable là value object
+## 6. `@Embeddable` embedded objects as value objects
 
-Xét địa chỉ bưu chính. Một địa chỉ gồm đường, thành phố và mã bưu chính, nhưng trong nhiều hệ thống, địa chỉ không cần ID riêng hoặc service/repository riêng.
+Consider a postal address. An address consists of street, city, and postal code, yet in many systems an address needs no separate ID or dedicated service/repository.
 
 ~~~java
 import jakarta.persistence.Column;
@@ -456,33 +456,33 @@ public class PostalAddress {
 }
 ~~~
 
-`PostalAddress` không có `@Id`, vì nó là **value type**. Hai địa chỉ cùng street, city và postalCode có thể được coi là bằng nhau theo nghiệp vụ. Việc viết `equals()`/`hashCode()` đặc biệt có ích khi sử dụng trong `Set` hoặc làm khóa của `Map`.
+`PostalAddress` has no `@Id` because it is a **value type**. Two addresses with the same street, city, and postalCode can be considered equal by business rules. Implementing `equals()`/`hashCode()` is particularly useful when used in a `Set` or as a `Map` key.
 
-### 6.1. @Embedded cho một đối tượng
+### 6.1. `@Embedded` for a single object
 
-Nếu một khách hàng có đúng một địa chỉ thanh toán:
+If a customer has a single billing address:
 
 ~~~java
 @Embedded
 private PostalAddress billingAddress;
 ~~~
 
-Các field của `PostalAddress` thường được lưu cùng hàng với entity chủ, trong những cột tương ứng. `@Embedded` là lựa chọn cho **một giá trị nhúng**.
+The fields of `PostalAddress` are normally stored in the same row as the owning entity, in corresponding columns. `@Embedded` is the choice for **a single embedded value**.
 
-### 6.2. @ElementCollection cho nhiều đối tượng nhúng
+### 6.2. `@ElementCollection` for multiple embedded objects
 
-Nếu khách hàng có nhiều địa chỉ giao hàng, có thể dùng:
+If a customer has multiple shipping addresses, you can use:
 
 ~~~java
 @ElementCollection
 private List<PostalAddress> shippingAddresses;
 ~~~
 
-Lúc này giá trị của danh sách nằm trong **bảng collection phụ**. Để chủ động schema và thứ tự, nên cấu hình cụ thể hơn như phần tiếp theo.
+In this case, the list values reside in an **auxiliary collection table**. To control schema and ordering, configure it more specifically as shown next.
 
-## 7. Lưu List<PostalAddress> bằng @ElementCollection
+## 7. Persisting `List<PostalAddress>` with `@ElementCollection`
 
-Ví dụ entity `Customer` chứa danh sách địa chỉ giao hàng:
+Example `Customer` entity holding a list of shipping addresses:
 
 ~~~java
 import jakarta.persistence.AttributeOverride;
@@ -555,15 +555,15 @@ public class Customer {
 }
 ~~~
 
-Các annotation chính:
+Key annotations:
 
-- `@ElementCollection`: mỗi địa chỉ là **embeddable value**, thuộc `Customer`.
-- `@CollectionTable`: bảng phụ lưu các địa chỉ.
-- `@JoinColumn`: liên kết mỗi hàng tới `Customer`.
-- `@AttributeOverride`: đổi tên cột cho **field của embeddable** trong ngữ cảnh collection; class `PostalAddress` có thể tái sử dụng ở nơi khác.
-- `@OrderColumn`: Hibernate/JPA lưu **vị trí của từng phần tử List** thành một cột riêng, cho phép tái lập thứ tự khi đọc.
+- `@ElementCollection`: each address is an **embeddable value** belonging to `Customer`.
+- `@CollectionTable`: auxiliary table storing the addresses.
+- `@JoinColumn`: links each row to `Customer`.
+- `@AttributeOverride`: renames columns for **fields of the embeddable** within this collection context; the `PostalAddress` class can be reused elsewhere.
+- `@OrderColumn`: Hibernate/JPA stores **each List element's position** in a dedicated column, allowing order reconstruction on read.
 
-### 7.1. DDL minh họa
+### 7.1. Illustrative DDL
 
 ~~~sql
 CREATE TABLE customers (
@@ -584,26 +584,26 @@ CREATE TABLE customer_shipping_addresses (
 );
 ~~~
 
-Cột `address_position` là thông tin vị trí trong List. DDL thực tế của Hibernate/dialect có thể khác; tên ràng buộc và độ dài ở đây dành cho ví dụ migration.
+The `address_position` column holds the List index. Actual Hibernate/dialect DDL may vary; constraint names and lengths here are for migration illustration.
 
-### 7.2. @OrderColumn khác @OrderBy
+### 7.2. `@OrderColumn` vs. `@OrderBy`
 
-- `@OrderColumn` **lưu vị trí** của phần tử vào cột SQL riêng. Di chuyển phần tử từ vị trí 5 lên vị trí 1 có thể cần cập nhật nhiều vị trí.
-- `@OrderBy("city ASC")` yêu cầu **sắp xếp khi tải dữ liệu** theo thuộc tính persistent, không diễn tả thứ tự kéo/thả do người dùng quyết định.
-- Không có hai annotation này, chỉ khai báo `List` không phải cam kết thứ tự bền vững theo yêu cầu nghiệp vụ trên mọi mapping.
-- Nếu nghiệp vụ không cần thứ tự, `Set<PostalAddress>` có thể là lựa chọn hợp lý khi định nghĩa equality đúng.
+- `@OrderColumn` **stores the position** of elements in a separate SQL column. Moving an element from position 5 to position 1 may require updating multiple positions.
+- `@OrderBy("city ASC")` requests **sorting when loading data** by a persistent attribute, and does not express user-controlled drag-and-drop order.
+- Without either annotation, simply declaring `List` does not guarantee persistent business ordering across every mapping.
+- If the business does not require order, `Set<PostalAddress>` can be a good option when equality is properly defined.
 
-Khi dùng `Set` chứa value object khả biến, tránh sửa field tham gia `hashCode()` khi object đang nằm trong Set. Điều này có thể khiến tìm/xóa phần tử thất bại vì vị trí bucket không còn đúng.
+When using a `Set` containing mutable value objects, avoid modifying fields participating in `hashCode()` while the object is inside the Set. Doing so can cause lookups/removals to fail because the bucket location becomes stale.
 
-## 8. Map có giá trị là @Embeddable
+## 8. Maps with `@Embeddable` values
 
-Một yêu cầu phổ biến là mỗi khách hàng có nhiều địa chỉ, mỗi địa chỉ được gắn nhãn: `HOME`, `OFFICE`, `OTHER`. Trong Java:
+A common requirement is each customer having multiple addresses labeled `HOME`, `OFFICE`, `OTHER`. In Java:
 
 ~~~java
 Map<String, PostalAddress> addressesByLabel;
 ~~~
 
-Khóa Map là nhãn string; value là object nhúng. Ta có thể kết hợp `@MapKeyColumn` và `@ElementCollection`.
+The Map key is a string label; the value is an embedded object. We can combine `@MapKeyColumn` and `@ElementCollection`.
 
 ~~~java
 @Entity
@@ -649,11 +649,11 @@ public class Customer {
 }
 ~~~
 
-Điểm mới là `name = "value.street"` và các đường dẫn tương tự. Với `Map` mà value là embeddable, tiền tố **`value.`** xác định rằng thuộc tính cần override nằm **bên trong value của entry**, chứ không phải thuộc tính của entity `Customer`.
+The new detail is `name = "value.street"` and similar paths. For a `Map` whose value is an embeddable, the **`value.`** prefix specifies that the attribute being overridden lies **inside the entry's value**, rather than being an attribute of the `Customer` entity.
 
-Lưu ý đoạn mã này chỉ minh họa mapping trong một lớp `Customer`; nếu áp dụng cùng ví dụ `Customer` ở phần danh sách địa chỉ, hãy kết hợp các field trong **một entity**, không tạo hai class `Customer` trùng tên.
+Note that this snippet only illustrates mapping within a `Customer` class; if combining with the address-list `Customer` example above, place both fields in **one entity** rather than creating two `Customer` classes with the same name.
 
-Bảng phụ có thể có dạng:
+The auxiliary table can look like:
 
 | customer_id | address_label | street_name | city_name | zip_code |
 | ---: | --- | --- | --- | --- |
@@ -661,18 +661,18 @@ Bảng phụ có thể có dạng:
 | 7 | OFFICE | 40 Pasteur | HCMC | 700000 |
 | 8 | HOME | 15 Nguyen Hue | HCMC | 700000 |
 
-Ở đây:
+Here:
 
-- `customer_id` xác định **chủ sở hữu**.
-- `address_label` xác định **Map key**.
-- Ba cột địa chỉ biểu diễn **Map value** là `PostalAddress`.
-- Nếu yêu cầu mỗi nhãn duy nhất cho một khách hàng, có thể đặt unique constraint hoặc primary key trên `(customer_id, address_label)`.
+- `customer_id` identifies the **owner**.
+- `address_label` identifies the **Map key**.
+- The three address columns represent the `PostalAddress` **Map value**.
+- If each label must be unique per customer, place a unique constraint or primary key on `(customer_id, address_label)`.
 
-`@Column(name = "address_value")` là không phù hợp với một embeddable có nhiều field cần cột riêng; lúc này dùng `@AttributeOverride(s)` để chỉ định các cột bên trong value.
+`@Column(name = "address_value")` is unsuitable for an embeddable whose fields need separate columns; in this case, use `@AttributeOverride(s)` to specify the columns inside the value.
 
-## 9. Khóa Map là @Embeddable: dùng tiền tố key.
+## 9. Map keys as `@Embeddable`: using the `key.` prefix
 
-Không chỉ value, **key của Map cũng có thể là value object nhúng**. Ví dụ dùng địa bàn (mã quốc gia và mã vùng) làm khóa để truy cập giá vận chuyển.
+Not only values—**Map keys can also be embedded value objects**. For example, using a region (country code and region code) as a key to look up shipping rates.
 
 ~~~java
 @Embeddable
@@ -706,7 +706,7 @@ public class RegionKey {
 }
 ~~~
 
-Mapping collection:
+Collection mapping:
 
 ~~~java
 @ElementCollection
@@ -728,28 +728,28 @@ Mapping collection:
 private Map<RegionKey, BigDecimal> feeByRegion = new HashMap<>();
 ~~~
 
-Ở đây:
+Here:
 
-- `RegionKey` là **Map key kiểu embeddable** gồm hai field.
-- `@AttributeOverride(name = "key.countryCode", ...)` và `key.regionCode` chọn tên cột cho **thành phần khóa**.
-- `BigDecimal` là **basic value**, nên `@Column(name = "fee_amount")` chọn cột của value.
-- Không dùng một `@MapKeyColumn` đơn lẻ để ánh xạ toàn bộ `RegionKey` nếu nó cần nhiều cột.
+- `RegionKey` is an **embeddable Map key** with two fields.
+- `@AttributeOverride(name = "key.countryCode", ...)` and `key.regionCode` choose column names for the **key components**.
+- `BigDecimal` is a **basic value**, so `@Column(name = "fee_amount")` chooses the value column.
+- Do not use a single `@MapKeyColumn` to map the whole `RegionKey` when it requires multiple columns.
 
-Với Map có **cả key và value là embeddable**, cách override vẫn dùng các tiền tố `key.` và `value.` để chỉ đúng phần thuộc tính cần ánh xạ.
+For a Map where **both key and value are embeddables**, overrides continue to use the `key.` and `value.` prefixes to target the exact attribute to map.
 
-### 9.1. Equality của key quyết định tính đúng của Map
+### 9.1. Key equality determines Map correctness
 
-Một `HashMap<RegionKey, ...>` yêu cầu hai key bằng nhau theo nghiệp vụ phải có `equals()` và `hashCode()` tương ứng. Khi đã dùng làm key, tốt nhất tránh sửa những field tham gia tính hash. Nếu mutate object key sau khi đặt vào Map, ứng dụng có thể không tìm được entry dù giá trị vẫn có trong bộ nhớ.
+A `HashMap<RegionKey, ...>` requires two keys considered equal by business rules to have matching `equals()` and `hashCode()`. Once used as a key, it is best to avoid modifying fields involved in hash calculation. Mutating a key object after inserting it into a Map can prevent the application from finding the entry even though the value is still in memory.
 
-Đây là vấn đề của **Java Map** trước khi xét Hibernate. JPA không thể tự sửa một Map có hợp đồng `equals/hashCode` sai.
+This is a **Java Map** rule even before Hibernate enters the picture. JPA cannot fix a Map with a broken `equals/hashCode` contract.
 
-## 10. Truy vấn JPQL cho Map: KEY, VALUE và ENTRY
+## 10. JPQL queries for Maps: `KEY`, `VALUE`, and `ENTRY`
 
-Khi collection đã được ánh xạ, JPQL cung cấp các biểu thức dành cho Map để truy vấn **key** và **value**.
+Once a collection is mapped, JPQL provides Map expressions to query **keys** and **values**.
 
-Giả sử entity `UserAccount` có `preferences` từ phần 3.
+Assume `UserAccount` has `preferences` from Section 3.
 
-### 10.1. Tìm người dùng có preference theo key và value
+### 10.1. Finding users with a preference by key and value
 
 ~~~java
 List<UserAccount> users = em.createQuery("""
@@ -764,16 +764,16 @@ List<UserAccount> users = em.createQuery("""
     .getResultList();
 ~~~
 
-Trong JPQL:
+In JPQL:
 
-- `JOIN u.preferences p` tạo alias cho entry của Map.
-- `KEY(p)` là **khóa Map**.
-- `VALUE(p)` là **giá trị Map**.
-- `DISTINCT` giúp tránh entity trùng trong kết quả ở các trường hợp join tạo nhiều hàng phù hợp.
+- `JOIN u.preferences p` creates an alias for the Map entry.
+- `KEY(p)` is the **Map key**.
+- `VALUE(p)` is the **Map value**.
+- `DISTINCT` helps prevent duplicate entities in results when joins match multiple rows.
 
-JPQL vận hành trên tên entity và thuộc tính Java persistent, **không trực tiếp dùng tên bảng/cột** như `account_preferences` hay `setting_key`.
+JPQL operates on entity names and persistent Java attributes, **not directly on table/column names** like `account_preferences` or `setting_key`.
 
-### 10.2. Chỉ truy vấn key và value
+### 10.2. Querying only keys and values
 
 ~~~java
 List<Object[]> rows = em.createQuery("""
@@ -792,11 +792,11 @@ for (Object[] row : rows) {
 }
 ~~~
 
-JPA cũng có biểu thức `ENTRY(p)` trong ngữ cảnh lựa chọn entry của map theo hỗ trợ của JPQL/provider. Trong code dùng lâu dài, DTO projection hoặc kiểu kết quả rõ ràng thường dễ bảo trì hơn `Object[]` nếu logic phức tạp.
+JPA also has an `ENTRY(p)` expression for selecting map entries depending on JPQL/provider support. In long-lived codebases, DTO projections or strongly typed result types are usually easier to maintain than `Object[]` when logic grows complex.
 
-### 10.3. Truy vấn field của embeddable value
+### 10.3. Querying fields of an embeddable value
 
-Nếu Map value là `PostalAddress`, có thể truy vấn dựa trên thuộc tính persistent của value:
+If the Map value is `PostalAddress`, you can query based on persistent attributes of the value:
 
 ~~~java
 List<Customer> result = em.createQuery("""
@@ -811,11 +811,11 @@ List<Customer> result = em.createQuery("""
     .getResultList();
 ~~~
 
-Khả năng dùng cú pháp đường dẫn cụ thể và cú pháp `VALUE(alias)` phụ thuộc JPQL version và provider. Trong truy vấn thực tế có thể viết đường dẫn từ identification variable tương ứng, chẳng hạn `address.city`, theo cú pháp JPQL được hỗ trợ. Nên giữ truy vấn và mapping thống nhất với phiên bản JPA/Hibernate đang dùng.
+Support for specific path expressions and `VALUE(alias)` syntax depends on the JPQL version and provider. In actual queries, you can write paths from the corresponding identification variable, such as `address.city`, according to supported JPQL syntax. Keep queries and mappings aligned with the JPA/Hibernate version in use.
 
-### 10.4. Dùng SQL khi cần truy vấn đặc thù
+### 10.4. Using SQL when specialized queries are needed
 
-Vì Map được lưu trong bảng collection, SQL có thể join trực tiếp khi phục vụ báo cáo, bulk operation hoặc database-specific feature:
+Because Maps are stored in collection tables, SQL can join directly for reporting, bulk operations, or database-specific features:
 
 ~~~sql
 SELECT u.id, u.username
@@ -825,15 +825,15 @@ WHERE p.setting_key = 'theme'
   AND p.setting_value = 'dark';
 ~~~
 
-Sử dụng parameter binding trong JDBC/native query để tránh SQL injection khi giá trị đến từ người dùng.
+Use parameter binding in JDBC/native queries to avoid SQL injection when values come from user input.
 
-## 11. Vòng đời và cập nhật của element collection
+## 11. Lifecycle and updates of element collections
 
-### 11.1. Collection thuộc quyền sở hữu entity
+### 11.1. Collections owned by an entity
 
-`@ElementCollection` không phải danh sách các entity độc lập. Giá trị trong collection thường được persist khi owner được persist, và thay đổi collection được theo dõi khi owner ở trạng thái managed.
+`@ElementCollection` is not a list of independent entities. Values in the collection are typically persisted when the owner is persisted, and collection changes are tracked while the owner is managed.
 
-Ví dụ:
+Example:
 
 ~~~java
 Customer customer = em.find(Customer.class, customerId);
@@ -845,27 +845,27 @@ customer.addShippingAddress(new PostalAddress(
 em.flush();
 ~~~
 
-Hibernate sẽ xử lý thay đổi collection khi flush, dựa trên snapshot và loại collection. Không cần gọi `em.persist(address)` vì `PostalAddress` không phải entity.
+Hibernate processes collection changes on flush based on snapshots and collection type. There is no need to call `em.persist(address)` because `PostalAddress` is not an entity.
 
-Khi xóa owner, các hàng collection thuộc về owner được xử lý theo lifecycle của collection, nhưng chi tiết constraint/FK và thao tác SQL phụ thuộc mapping, cascade ở database và Hibernate.
+When the owner is deleted, collection rows belonging to the owner are handled according to collection lifecycle, though exact FK/constraint details and SQL operations depend on mapping, database cascades, and Hibernate.
 
-### 11.2. Collection removal không giống xóa entity riêng
+### 11.2. Collection removal is not like deleting a separate entity
 
-Xóa một địa chỉ nhúng khỏi `List<PostalAddress>` có nghĩa loại value khỏi collection của owner; không có thao tác `em.remove(address)` theo identity của address. Ngược lại, nếu địa chỉ là `@Entity` được chia sẻ hoặc tham chiếu độc lập, xóa khỏi collection không nhất thiết có nghĩa xóa record entity đó.
+Removing an embedded address from `List<PostalAddress>` removes the value from the owner's collection; there is no `em.remove(address)` by address identity. Conversely, if an address is a shared or independently referenced `@Entity`, removing it from a collection does not necessarily delete that entity record.
 
-Với `@OneToMany(orphanRemoval = true)`, việc xóa entity con khỏi quan hệ có semantics riêng. **Đừng dùng `@ElementCollection` chỉ để tránh suy nghĩ về entity lifecycle** khi thực tế đối tượng con cần identity hoặc quan hệ riêng.
+With `@OneToMany(orphanRemoval = true)`, removing a child entity from a relationship has specific semantics. **Do not use `@ElementCollection` merely to avoid thinking about entity lifecycles** when the child object actually needs its own identity or relationships.
 
-### 11.3. Dirty checking và chi phí update collection
+### 11.3. Dirty checking and collection update costs
 
-Với một `Map<String, String>`, thay đổi key hoặc value được phản ánh vào trạng thái collection khi entity managed. Hibernate có thể dùng các lệnh tương ứng cho row, nhưng hành vi SQL cụ thể phụ thuộc loại collection, mapping và khả năng xác định từng hàng.
+With a `Map<String, String>`, changing keys or values is reflected in the collection state while the entity is managed. Hibernate can emit corresponding row statements, though exact SQL behavior depends on collection type, mapping, and row identifiability.
 
-Với `List<Embeddable>` có `@OrderColumn`, việc chèn hoặc xóa ở giữa có thể khiến nhiều giá trị `address_position` phải đổi. Với một số collection giá trị, Hibernate có thể delete/insert lại nhiều hàng thay vì cập nhật đúng một row.
+With `List<Embeddable>` using `@OrderColumn`, inserting or deleting in the middle can cause many `address_position` values to shift. For some value collections, Hibernate may delete and reinsert multiple rows rather than updating a single row.
 
-Như vậy “không có entity riêng” giúp mô hình đơn giản hơn, nhưng không bảo đảm mọi thao tác đều sinh ra SQL ít nhất.
+Thus, "no separate entity" simplifies the model, yet does not guarantee every operation produces minimal SQL.
 
-### 11.4. Đồng bộ collection trong transaction
+### 11.4. Synchronizing collections in a transaction
 
-Một ví dụ service kiểu Spring:
+A Spring-style service example:
 
 ~~~java
 @Service
@@ -881,20 +881,20 @@ public class CustomerService {
     public void addAddress(long customerId, PostalAddress address) {
         Customer customer = repository.findById(customerId)
             .orElseThrow(() -> new IllegalArgumentException(
-                "Không tìm thấy khách hàng"));
+                "Customer not found"));
 
         customer.addShippingAddress(address);
     }
 }
 ~~~
 
-Trong transaction, customer là managed entity; Hibernate sẽ đồng bộ thay đổi collection khi flush/commit. `CustomerRepository` là Spring Data repository tương ứng với entity, không phải repository cho `PostalAddress`.
+Within the transaction, `customer` is a managed entity; Hibernate synchronizes collection changes on flush/commit. `CustomerRepository` is the Spring Data repository for the entity, not a repository for `PostalAddress`.
 
-Tùy cách thiết kế, không nên phơi bày trực tiếp một collection mutable cho code bất kỳ thay đổi không kiểm soát. Có thể dùng phương thức nghiệp vụ để kiểm tra số lượng, trùng lặp, phạm vi giá trị và bất biến.
+Depending on design, avoid exposing mutable collections directly for arbitrary modification by callers. Use business methods to validate counts, duplicates, value ranges, and immutability.
 
-## 12. Fetching và N+1 với collection
+## 12. Fetching and N+1 with collections
 
-`@ElementCollection` thường được định nghĩa `LAZY`, nhưng dữ liệu collection vẫn cần được đọc từ database khi được sử dụng. Ví dụ, sau khi lấy 100 tài khoản, nếu vòng lặp truy cập `getPreferences()` cho từng tài khoản, Hibernate có thể phải phát nhiều câu query bổ sung.
+`@ElementCollection` is typically defined as `LAZY`, yet collection data still has to be read from the database when accessed. For example, after loading 100 accounts, if a loop accesses `getPreferences()` for each account, Hibernate may issue many extra queries.
 
 ~~~java
 List<UserAccount> accounts = em.createQuery("""
@@ -908,28 +908,28 @@ for (UserAccount u : accounts) {
 }
 ~~~
 
-Đoạn này có thể tạo nhiều round-trip database tùy fetch strategy; đây là dạng vấn đề **N+1**.
+This snippet can cause many database round trips depending on fetch strategy; this is a form of the **N+1** problem.
 
-Các hướng xử lý khi thực sự cần collection:
+Approaches when the collection is actually needed:
 
-- Dùng truy vấn projection chỉ lấy các key/value cần hiển thị.
-- Dùng `JOIN FETCH` hoặc entity graph cho use case phù hợp, có tính tới số lượng phần tử.
-- Dùng batch fetching hoặc cơ chế Hibernate phù hợp để giảm query lặp.
-- Phân trang owner trước, rồi lấy collection cho số owner trong trang theo truy vấn khác nếu cần.
+- Use a projection query selecting only the keys/values to display.
+- Use `JOIN FETCH` or an entity graph for suitable use cases, accounting for element counts.
+- Use batch fetching or suitable Hibernate mechanisms to reduce repeated queries.
+- Paginate owners first, then fetch collections for the owners on that page in a follow-up query if needed.
 
-Cần tránh dùng fetch join collection cùng phân trang offset một cách tùy tiện: join nhiều hàng collection có thể làm số hàng SQL bị nhân lên, khiến phân trang không đúng kỳ vọng hoặc cần xử lý trong bộ nhớ.
+Avoid indiscriminately combining collection fetch joins with offset pagination: joining multiple collection rows can multiply SQL row counts, causing pagination to behave unexpectedly or fall back to in-memory processing.
 
 ### 12.1. LazyInitializationException
 
-Nếu service trả entity đã detach rồi controller/serializer truy cập một collection lazy chưa được nạp, Hibernate có thể ném `LazyInitializationException`.
+If a service returns a detached entity and a controller or serializer accesses an unloaded lazy collection, Hibernate can throw `LazyInitializationException`.
 
-Một cách thiết kế rõ ràng là: trong transaction, truy vấn đúng dữ liệu cần và chuyển thành DTO; sau đó API trả DTO cho client. Nếu cần collection, chủ động fetch trong transaction phù hợp thay vì phụ thuộc vào session còn mở khi render JSON.
+A clean design is: inside the transaction, query the exact needed data and map it to a DTO; then have the API return the DTO to the client. If the collection is needed, fetch it proactively within the appropriate transaction instead of relying on an open session during JSON rendering.
 
-## 13. Map key, unique constraint và thứ tự dữ liệu
+## 13. Map keys, unique constraints, and data order
 
-### 13.1. Map key là duy nhất trong phạm vi một Map
+### 13.1. Map keys are unique within a Map
 
-Java Map không thể có hai entry cùng key theo `equals()` của key. Vì thế schema nên phản ánh điều này:
+A Java Map cannot have two entries with the same key under the key's `equals()`. The schema should reflect this:
 
 ~~~sql
 ALTER TABLE account_preferences
@@ -937,41 +937,41 @@ ADD CONSTRAINT uq_account_setting
 UNIQUE (account_id, setting_key);
 ~~~
 
-Nếu bảng đã đặt `PRIMARY KEY (account_id, setting_key)` thì không cần thêm một unique constraint trùng nghĩa. Khi khóa Map có nhiều cột nhúng, constraint thường liên quan toàn bộ các cột key cùng owner ID.
+If the table already defines `PRIMARY KEY (account_id, setting_key)`, adding a redundant unique constraint is unnecessary. When a Map key spans multiple embedded columns, the constraint typically covers all key columns together with the owner ID.
 
-Nếu để database có hai hàng trùng key cho cùng owner, lúc Hibernate dựng Map không thể giữ hai entry độc lập như một `List`. Thiết kế dữ liệu cần ngăn trạng thái này.
+If the database is allowed to hold two rows with duplicate keys for the same owner, Hibernate cannot preserve two independent entries in a `Map` as it would in a `List`. Data design must prevent that state.
 
-### 13.2. Khóa null
+### 13.2. Null keys
 
-Theo semantics của một bảng Map quan hệ, nên xác định quy tắc khóa rõ ràng và thường **không cho phép null** đối với map key, đặc biệt khi key tham gia primary key. Java `HashMap` có thể cho phép một null key, nhưng database constraint và Hibernate mapping có thể không hỗ trợ trường hợp đó theo cách bạn mong đợi.
+Under relational Map table semantics, define explicit key rules and usually **disallow null** for map keys, especially when keys participate in the primary key. Java `HashMap` allows one null key, yet database constraints and Hibernate mappings may not support that case as you expect.
 
-Ví dụ dùng `Objects.requireNonNull(key)` trong phương thức nghiệp vụ như `putPreference` giúp phát hiện lỗi sớm.
+For example, calling `Objects.requireNonNull(key)` in business methods like `putPreference` catches invalid keys early.
 
-### 13.3. Thứ tự của Map
+### 13.3. Map ordering
 
-`HashMap` không bảo đảm thứ tự; `LinkedHashMap` giữ thứ tự duyệt trong một object Java, nhưng khi Hibernate tải lại từ database, kết quả SQL không được bảo đảm có thứ tự nếu mapping/query không yêu cầu.
+`HashMap` guarantees no order; `LinkedHashMap` preserves iteration order in a Java object, yet when Hibernate reloads from the database, SQL results are not guaranteed to be ordered unless mapping or queries request it.
 
-Nếu cần sắp xếp theo key hoặc value, hãy thiết kế truy vấn hoặc cơ chế ordering phù hợp. Hibernate có hỗ trợ các cơ chế ordering/sorting của collection, nhưng cần phân biệt **sắp xếp theo giá trị** với **thứ tự nhập được lưu thành vị trí**, vốn phù hợp hơn với List và `@OrderColumn`.
+If sorting by key or value is required, design an appropriate query or ordering mechanism. Hibernate supports collection ordering/sorting mechanisms, though you must distinguish **sorting by value** from **insertion order persisted as position**, which suits `List` and `@OrderColumn` better.
 
-## 14. Null, chuyển đổi dữ liệu và custom value types
+## 14. Nulls, data conversion, and custom value types
 
-### 14.1. Null value
+### 14.1. Null values
 
-Map key và value có thể có quy tắc null khác nhau. `@Column(nullable = false)` áp lên value basic; `@MapKeyColumn(nullable = false)` áp lên key basic. Chọn nullability theo nghiệp vụ và database.
+Map keys and values can have different nullability rules. `@Column(nullable = false)` applies to basic values; `@MapKeyColumn(nullable = false)` applies to basic keys. Choose nullability based on domain and database rules.
 
-Nếu logic cần diễn đạt “không có thiết lập này”, có thể xóa entry khỏi Map thay vì lưu value null, giúp tránh nhầm giữa **không có key** và **key có value null**.
+If logic needs to express "this setting is absent", remove the entry from the Map instead of storing a null value, avoiding confusion between **key absent** and **key present with null value**.
 
-### 14.2. Converter cho giá trị của Map
+### 14.2. Converters for Map values
 
-Khi value là kiểu domain đơn giản cần chuyển sang kiểu cơ bản, có thể dùng `AttributeConverter` phù hợp. Ví dụ object value là `CurrencyCode` nhưng lưu dưới dạng mã `String`.
+When a value is a simple domain type that maps to a basic type, an `AttributeConverter` can be used. For example, the value object is `CurrencyCode`, stored as a `String` code.
 
-Các annotation converter cho phần tử collection và map key/value có cách chỉ định attributeName khác nhau tùy trường hợp JPA; khi áp dụng cần xác nhận cú pháp cho loại mapping của bạn. Tránh chọn `@Convert` ngẫu nhiên mà không hiểu nó sẽ chuyển **key hay value**.
+Converter annotations for collection elements and map keys/values specify `attributeName` differently depending on the JPA case; verify the syntax for your mapping type when applying it. Avoid slapping `@Convert` on blindly without knowing whether it converts the **key or the value**.
 
-### 14.3. Các value object lồng nhau
+### 14.3. Nested value objects
 
-Một `@Embeddable` có thể chứa một embeddable khác, và annotation `@AttributeOverride` có thể sử dụng đường dẫn thuộc tính lồng nhau. Khi Map chứa embeddable, đường dẫn có thể bắt đầu bằng `key.` hoặc `value.` rồi đến tên thuộc tính con.
+An `@Embeddable` can contain another embeddable, and `@AttributeOverride` can use nested property paths. When a Map contains an embeddable, paths can start with `key.` or `value.` followed by the child property name.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 @AttributeOverride(
@@ -980,104 +980,104 @@ Ví dụ ý tưởng:
 )
 ~~~
 
-Điều này chỉ phù hợp nếu `value` có field embeddable `coordinates` chứa `latitude` và mapping tương ứng đã tồn tại.
+This only works if `value` has an embeddable field `coordinates` containing `latitude` and the corresponding mapping exists.
 
-Nếu cấu trúc lồng nhau quá phức tạp, nhiều cột bị lặp hoặc cần truy vấn/cập nhật độc lập, hãy cân nhắc lại mô hình quan hệ. Cũng cần lưu ý các ràng buộc JPA đối với collection bên trong embeddable đang được dùng làm phần tử của `@ElementCollection`; không nên thiết kế các lớp collection lồng nhau tùy ý rồi giả định provider sẽ tự map.
+If the nested structure becomes too complex, duplicates many columns, or requires independent querying/updating, reconsider the relational model. Also keep in mind JPA restrictions on collections inside embeddables used as `@ElementCollection` elements; do not nest collection layers arbitrarily expecting the provider to map them automatically.
 
-## 15. Khi nào dùng @ElementCollection, khi nào tạo entity con?
+## 15. When to use `@ElementCollection` vs. creating a child entity?
 
-Giả sử muốn lưu các địa chỉ, tag hoặc thuộc tính động của khách hàng.
+Suppose you want to store customer addresses, tags, or dynamic attributes.
 
-| Tiêu chí | `@ElementCollection` với value object | `@OneToMany` đến entity con |
+| Criterion | `@ElementCollection` with value objects | `@OneToMany` to child entity |
 | --- | --- | --- |
-| Có khóa chính/identity riêng? | Không cần | Có |
-| Truy xuất độc lập qua repository? | Không phù hợp | Phù hợp |
-| Value chỉ tồn tại cùng owner? | Thường có | Có thể có hoặc không |
-| Phần tử được chia sẻ giữa nhiều owner? | Không phải mô hình tự nhiên | Có thể qua quan hệ entity |
-| Cần khóa ngoại tham chiếu từng phần tử? | Không tự nhiên nếu phần tử không có ID | Thường phù hợp |
-| Thường xuyên cập nhật từng phần tử cụ thể? | Có thể tốn chi phí thay đổi collection | Dễ nhắm tới entity bằng ID |
-| Nhu cầu đơn giản và phụ thuộc owner? | Phù hợp | Có thể phức tạp không cần thiết |
-| Cần version/locking riêng từng phần tử? | Không có identity entity riêng | Có thể khai báo `@Version` cho entity con |
+| Own primary key / identity? | Not needed | Yes |
+| Independent retrieval via repository? | Unsuitable | Suitable |
+| Value exists only with owner? | Usually yes | May or may not |
+| Elements shared across multiple owners? | Not a natural model | Possible via entity relationships |
+| Foreign keys referencing individual elements? | Unnatural if elements lack IDs | Usually suitable |
+| Frequently updating specific individual elements? | Can incur high collection-update cost | Easy to target entity by ID |
+| Simple requirements dependent on owner? | Suitable | May add unnecessary complexity |
+| Separate version/locking per element? | No separate entity identity | Can declare `@Version` on child entity |
 
-**Ví dụ chọn `@ElementCollection`:** một sản phẩm lưu tập màu cơ bản; một khách hàng có danh sách địa chỉ giao hàng mang tính snapshot; cấu hình hiển thị gắn với một tài khoản.
+**Examples favoring `@ElementCollection`:** a product storing a set of basic colors; a customer having snapshot shipping addresses; display settings tied to an account.
 
-**Ví dụ chọn entity con:** địa chỉ giao hàng có ID được tham chiếu bởi nhiều đơn; tag có mô tả, người quản lý, quan hệ tới nhiều bài viết; dòng đơn hàng có trạng thái giao vận riêng và cần cập nhật độc lập.
+**Examples favoring a child entity:** shipping addresses with IDs referenced by multiple orders; tags with descriptions, owners, and links to many articles; order lines with their own delivery status requiring independent updates.
 
-Không nên chọn theo mỗi số lượng phần tử. Cần xét **identity, lifecycle, khả năng truy vấn, khóa ngoại, đồng thời cập nhật và chi phí SQL**.
+Do not decide solely by element count. Evaluate **identity, lifecycle, queryability, foreign keys, concurrent updates, and SQL costs**.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “`Map<K, V>` được lưu trong một cột mặc định.” | Với `@ElementCollection`, các entry thường nằm trong bảng collection có owner key, map key và value columns. |
-| “`@MapKey` và `@MapKeyColumn` giống nhau.” | `@MapKey` dùng thuộc tính của entity value làm key; `@MapKeyColumn` ánh xạ cột key riêng. |
-| “`@Column` trên Map chọn cột key.” | Với Map basic value, `@Column` thường chỉ cột value; key dùng `@MapKeyColumn`. |
-| “Một `@Embeddable` có ID như entity.” | Embeddable là value object, không có entity identity riêng. |
-| “`@Embedded` và `@ElementCollection` đều tạo bảng phụ.” | `@Embedded` đơn thường nằm cùng hàng owner; `@ElementCollection` thường dùng bảng collection. |
-| “`@ElementCollection` hỗ trợ mọi quan hệ/nested collection như entity.” | Có giới hạn mapping; cần chọn entity relationship khi phần tử có identity hoặc quan hệ riêng. |
-| “List có thứ tự bền vững chỉ vì dùng `ArrayList`.” | Thứ tự trong Java không thay thế `@OrderColumn`/quy tắc ordering ở database. |
-| “Đổi thuộc tính đang làm `@MapKey` tự đổi key Java.” | Key trong Map có thể bị cũ; nghiệp vụ cần giữ nhất quán. |
-| “Element collection luôn rẻ hơn entity collection.” | Có thể phát sinh nhiều SQL khi sửa List, reorder hoặc flush collection. |
-| “Key embeddable chỉ cần một `@MapKeyColumn`.” | Key embeddable có thể cần nhiều cột và `@AttributeOverride(name = "key....")`. |
-| “Value embeddable dùng một `@Column` là đủ.” | Mỗi field của value được ánh xạ cột; có thể override bằng `value.` prefix. |
-| “Lazy collection luôn dùng được sau khi transaction kết thúc.” | Nếu chưa initialize và session đóng, có thể gặp `LazyInitializationException`. |
+| "`Map<K, V>` is stored in one column by default." | With `@ElementCollection`, entries usually live in a collection table with owner key, map key, and value columns. |
+| "`@MapKey` and `@MapKeyColumn` are the same." | `@MapKey` uses an attribute of the entity value as the key; `@MapKeyColumn` maps a separate key column. |
+| "`@Column` on a Map chooses the key column." | For basic-value Maps, `@Column` usually targets the value column; the key uses `@MapKeyColumn`. |
+| "An `@Embeddable` has an ID like an entity." | An embeddable is a value object with no independent entity identity. |
+| "`@Embedded` and `@ElementCollection` both create auxiliary tables." | A single `@Embedded` usually resides in the owner's row; `@ElementCollection` typically uses a collection table. |
+| "`@ElementCollection` supports all relationships/nested collections like entities." | It has mapping limits; choose entity relationships when elements have independent identity or relationships. |
+| "A List has persistent order just because `ArrayList` is used." | In-memory Java ordering does not replace `@OrderColumn` or database ordering rules. |
+| "Changing the attribute used by `@MapKey` updates the Java key automatically." | The key in the Map can go stale; domain logic must maintain consistency. |
+| "Element collections are always cheaper than entity collections." | Modifying Lists, reordering, or flushing collections can emit lots of SQL. |
+| "An embeddable key only needs one `@MapKeyColumn`." | An embeddable key may need multiple columns and `@AttributeOverride(name = "key....")`. |
+| "An embeddable value only needs one `@Column`." | Each value field maps to a column; override with the `value.` prefix. |
+| "Lazy collections always work after the transaction ends." | If uninitialized and the session is closed, `LazyInitializationException` can occur. |
 
-## 17. Quy trình thiết kế một Map hoặc embedded collection
+## 17. Workflow for designing a Map or embedded collection
 
-Trước khi viết entity, hãy trả lời:
+Before writing the entity, answer:
 
-1. **Phần tử có identity riêng không?** Nếu có, xét mapping entity relationship thay vì element collection.
-2. **Với Map, khóa là gì?** Scalar, enum, embeddable nhiều cột, entity key hay thuộc tính của entity value?
-3. **Giá trị là gì?** Basic value, `@Embeddable` hay entity? Chọn `@Column`, `@AttributeOverrides` hoặc entity association tương ứng.
-4. **Bảng liên kết sẽ ra sao?** Tên bảng, khóa ngoại owner, cột key, các cột value và unique constraint.
-5. **Cần thứ tự không?** Nếu thứ tự do người dùng quyết định, xét `List` + `@OrderColumn`; nếu chỉ sắp xếp để hiển thị, xét ordering.
-6. **Có trường hợp key trùng/null không?** Thiết lập validation Java và constraint DB rõ ràng.
-7. **Phần tử có khả biến không?** Xác định `equals/hashCode` và cách cập nhật collection tránh stale state.
-8. **Sẽ truy vấn thế nào?** JPQL `KEY`/`VALUE`, projection, join, index trên key/value và khả năng N+1.
-9. **Collection lớn đến đâu?** Hàng nghìn phần tử luôn được đọc cùng owner có thể cần API truy cập riêng hoặc entity con.
-10. **Đã có dữ liệu chưa?** Thiết kế migration cho bảng collection và ràng buộc dữ liệu lịch sử.
+1. **Do elements have independent identity?** If yes, consider entity relationship mapping instead of an element collection.
+2. **For a Map, what is the key?** Scalar, enum, multi-column embeddable, entity key, or an attribute of the value entity?
+3. **What is the value?** Basic value, `@Embeddable`, or entity? Choose `@Column`, `@AttributeOverrides`, or the corresponding entity association.
+4. **What will the linking table look like?** Table name, owner foreign key, key column(s), value column(s), and unique constraints.
+5. **Is ordering needed?** If user-defined order, consider `List` + `@OrderColumn`; if display sorting only, consider ordering rules.
+6. **Can keys duplicate or be null?** Establish clear Java validation and DB constraints.
+7. **Are elements mutable?** Define `equals/hashCode` and collection update methods to prevent stale state.
+8. **How will it be queried?** JPQL `KEY`/`VALUE`, projections, joins, indexes on keys/values, and N+1 risk.
+9. **How large will the collection grow?** Thousands of elements always loaded with the owner may warrant a separate query API or child entity.
+10. **Is there existing data?** Plan migrations for collection tables and constraints on historical data.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài 1 — Map cơ bản
+### Exercise 1 — Basic Map
 
-Một entity `UserProfile` có `Map<String, String> properties`, ví dụ `"theme" -> "dark"`. Hãy viết các annotation để lưu ở bảng `user_properties` với cột owner `user_id`, key `property_name` và value `property_value`.
+A `UserProfile` entity has `Map<String, String> properties`, e.g., `"theme" -> "dark"`. Write the annotations to store it in `user_properties` with owner column `user_id`, key `property_name`, and value `property_value`.
 
-**Gợi ý:** `@ElementCollection`, `@CollectionTable(joinColumns = @JoinColumn(...))`, `@MapKeyColumn`, `@Column`.
+**Hint:** `@ElementCollection`, `@CollectionTable(joinColumns = @JoinColumn(...))`, `@MapKeyColumn`, `@Column`.
 
-### Bài 2 — Chọn MapKey hay MapKeyColumn
+### Exercise 2 — Choosing `@MapKey` vs. `@MapKeyColumn`
 
-Entity `Invoice` có `Map<String, InvoiceLine>`; mỗi `InvoiceLine` là entity và có thuộc tính persistent `lineCode`. Hãy chỉ ra khi nào chọn `@MapKey(name = "lineCode")`; nếu business cho phép đổi `lineCode` sau khi line đã nằm trong Map, cần duy trì nhất quán key Java thế nào?
+An `Invoice` entity has `Map<String, InvoiceLine>`; each `InvoiceLine` is an entity with a persistent attribute `lineCode`. Explain when to choose `@MapKey(name = "lineCode")`; if the business allows changing `lineCode` after a line is already in the Map, how should Java key consistency be maintained?
 
-**Gợi ý:** `@MapKey` lấy key từ thuộc tính value entity; cần cập nhật lại entry khi key thay đổi, đồng thời xét uniqueness ở DB.
+**Hint:** `@MapKey` derives the key from a field of the value entity; update the Map entry when the key changes, and enforce uniqueness in the DB.
 
-### Bài 3 — Map enum key
+### Exercise 3 — Enum-keyed Map
 
-Lưu mức phí theo `MembershipLevel` enum. Hãy dùng `@MapKeyEnumerated(EnumType.STRING)` và phân biệt annotation này với `@Enumerated` áp cho value enum.
+Store fee tiers by a `MembershipLevel` enum. Use `@MapKeyEnumerated(EnumType.STRING)` and distinguish this annotation from `@Enumerated` applied to an enum value.
 
-### Bài 4 — List địa chỉ nhúng
+### Exercise 4 — List of embedded addresses
 
-Entity `Customer` có `List<PostalAddress>`; mỗi địa chỉ gồm `street`, `city`, `postalCode`. Hãy chọn annotation để lưu nhiều địa chỉ trong bảng `customer_addresses` và bảo đảm giữ thứ tự sau khi reload.
+A `Customer` entity has `List<PostalAddress>`; each address has `street`, `city`, `postalCode`. Choose the annotations to store multiple addresses in `customer_addresses` while ensuring order is preserved after reload.
 
-**Gợi ý:** `@Embeddable`, `@ElementCollection`, `@CollectionTable`, `@OrderColumn` và `@AttributeOverride` khi cần tên cột khác.
+**Hint:** `@Embeddable`, `@ElementCollection`, `@CollectionTable`, `@OrderColumn`, and `@AttributeOverride` when different column names are needed.
 
-### Bài 5 — Map với embeddable value
+### Exercise 5 — Map with an embeddable value
 
-Một entity `Customer` chứa `Map<String, PostalAddress>` với key `HOME` hoặc `OFFICE`. Hãy ánh xạ cột key `address_label` và đổi tên cột `street` thành `street_name`. Vì sao dùng `name = "value.street"` trong `@AttributeOverride`?
+A `Customer` entity holds `Map<String, PostalAddress>` with keys `HOME` or `OFFICE`. Map the key column `address_label` and rename `street` to `street_name`. Why is `name = "value.street"` used in `@AttributeOverride`?
 
-### Bài 6 — Chọn thiết kế khi nhu cầu thay đổi
+### Exercise 6 — Evolving the design when requirements change
 
-Ban đầu, ứng dụng lưu các địa chỉ giao hàng như value object. Về sau mỗi địa chỉ cần ID riêng, liên kết với các đơn hàng, người xác minh, trạng thái phê duyệt và lịch sử cập nhật. Bạn sẽ giữ `@ElementCollection` hay chuyển sang `@Entity`? Hãy nêu tác động đến schema và repository.
+Initially, an application stores shipping addresses as value objects. Later, each address needs its own ID, links to orders, a verifier, approval status, and update history. Would you keep `@ElementCollection` or move to `@Entity`? State the impact on the schema and repositories.
 
-### Định hướng giải
+### Solution guidance
 
-- **Bài 1:** key/value cơ bản nằm trong bảng collection; bảo đảm uniqueness của cặp owner + key.
-- **Bài 2:** `@MapKey` phù hợp khi key là field persistent của value entity; phải tránh key trong Map bị cũ.
-- **Bài 3:** `@MapKeyEnumerated(EnumType.STRING)` biểu diễn key enum theo tên, thuận tiện so với ordinal.
-- **Bài 4:** `@ElementCollection` lưu địa chỉ ở bảng phụ; `@OrderColumn` lưu vị trí.
-- **Bài 5:** `@MapKeyColumn` dùng cho key string, còn `value.` chỉ thuộc tính của embeddable nằm trong value.
-- **Bài 6:** Khi phần tử có identity/lifecycle độc lập và quan hệ riêng, entity con thường phù hợp hơn.
+- **Exercise 1:** basic key/value live in the collection table; enforce uniqueness on owner + key.
+- **Exercise 2:** `@MapKey` fits when the key is a persistent field of the value entity; prevent stale keys in the Map.
+- **Exercise 3:** `@MapKeyEnumerated(EnumType.STRING)` persists enum keys by name, safer than ordinals.
+- **Exercise 4:** `@ElementCollection` stores addresses in an auxiliary table; `@OrderColumn` persists positions.
+- **Exercise 5:** `@MapKeyColumn` handles the string key, while `value.` targets attributes of the embeddable inside the value.
+- **Exercise 6:** once elements gain independent identity/lifecycle and separate relationships, a child entity is usually more appropriate.
 
 ---
 
-**Ghi nhớ:** Với `Map<K, V>`, cần xác định chính xác **key lấy từ đâu và value được biểu diễn ra sao**. `@MapKeyColumn` ánh xạ key vào cột riêng; `@MapKey` lấy key từ thuộc tính entity value; `@MapKeyEnumerated` và `@MapKeyJoinColumn` giải quyết những dạng key đặc biệt. Với value object và tập hợp đối tượng nhúng, `@Embeddable` kết hợp `@ElementCollection`, `@CollectionTable` và `@AttributeOverride` cho phép lưu nhiều giá trị mà không cần tạo entity độc lập cho từng phần tử.
+**Remember:** With `Map<K, V>`, determine accurately **where the key comes from and how the value is represented**. `@MapKeyColumn` maps keys to a dedicated column; `@MapKey` pulls keys from an attribute of the value entity; `@MapKeyEnumerated` and `@MapKeyJoinColumn` address specialized key forms. For value objects and collections of embedded objects, `@Embeddable` combined with `@ElementCollection`, `@CollectionTable`, and `@AttributeOverride` lets you store multiple values without creating a standalone entity for every element.

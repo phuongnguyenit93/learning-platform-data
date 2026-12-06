@@ -1,28 +1,28 @@
-# Giữ đúng phân tách dữ liệu theo tổ chức và quyền truy cập khi dùng bộ nhớ đệm Hibernate ORM
+# Preserving Organization Isolation and Access Control When Using Hibernate ORM Caching
 
-Trong ứng dụng nhiều khách hàng doanh nghiệp, mỗi tổ chức (*organization/tenant*) thường có dữ liệu độc lập, trong khi nhiều người dùng thuộc cùng tổ chức có các vai trò và quyền truy cập khác nhau. Khi chưa dùng cache, ứng dụng có thể dựa vào điều kiện `WHERE organization_id = ...` hoặc cơ chế multi-tenancy của Hibernate để giới hạn dữ liệu. Sau khi bật bộ nhớ đệm, một câu hỏi bảo mật mới xuất hiện:
+In multi-tenant enterprise applications, each organization (*tenant*) typically owns isolated data, while multiple users within the same organization hold different roles and access permissions. Without caching, an application may rely on `WHERE organization_id = ...` predicates or Hibernate's multi-tenancy support to restrict data. Once caching is enabled, a new security question emerges:
 
-**Có thể nào dữ liệu của tổ chức A được trả cho tổ chức B, hoặc một người dùng không có quyền được xem entity đã lưu trong cache từ lần truy cập hợp lệ trước đó?**
+**Could Organization A's data be returned to Organization B, or could an unauthorized user view an entity stored in the cache from an earlier authorized access?**
 
-Rủi ro có thật nếu ứng dụng tự xây cache key chỉ bằng ID, đặt cache ở tầng service mà quên phạm vi người dùng, tái sử dụng Session sai tenant, hoặc coi dữ liệu đã nằm trong Hibernate cache là đã được kiểm tra quyền. Tuy nhiên, cũng không nên kết luận rằng Hibernate second-level cache mặc định luôn trộn tenant: **khi dùng Hibernate multi-tenancy đúng cách, các cache key của Hibernate có cơ chế mang tenant identifier để phân tách identity giữa tenant**. Vấn đề thường nằm ở cách cấu hình/boundary và những tầng cache, truy vấn, quyền truy cập ngoài cơ chế ấy.
+This risk is very real if an application crafts cache keys solely by ID, places service-layer caches without user scoping, reuses Sessions across wrong tenants, or assumes data sitting in Hibernate's cache has already passed permission checks. However, you should not assume Hibernate's second-level cache always mixes tenants by default: **when Hibernate multi-tenancy is properly configured, Hibernate's cache keys incorporate the tenant identifier to isolate entity identities across tenants**. Trouble usually stems from configuration/boundary flaws and caches, queries, or authorization logic living outside that mechanism.
 
-Bài học giải thích:
+This lesson explains:
 
-- Sự khác nhau giữa **tenant isolation** và **authorization** (RBAC, ACL, ABAC).
-- Persistence context/first-level cache, second-level cache và query cache nhìn nhận identity như thế nào.
-- Hibernate multi-tenancy, `@TenantId`, tenant resolver và việc khóa tenant vào Session.
-- Thiết kế khóa cache cho DTO, quyền và kết quả truy vấn ngoài Hibernate.
-- Xử lý thay đổi role, membership, permission, soft delete và dữ liệu được revoke.
-- Query filter, native SQL, entity association, background jobs, asynchronous tasks.
-- Chiến lược cache invalidation, transaction, test chống cross-tenant leakage và vận hành an toàn.
+- The difference between **tenant isolation** and **authorization** (RBAC, ACL, ABAC).
+- How persistence context/first-level cache, second-level cache, and query cache view identity.
+- Hibernate multi-tenancy, `@TenantId`, tenant resolvers, and binding tenants to Sessions.
+- Designing cache keys for DTOs, permissions, and query results outside Hibernate.
+- Handling role, membership, permission, soft-delete, and revocation changes.
+- Query filters, native SQL, entity associations, background jobs, and asynchronous tasks.
+- Cache invalidation strategies, transactions, tests preventing cross-tenant leakage, and safe operations.
 
-Nguyên tắc xuyên suốt: **cache là cơ chế tăng tốc truy cập dữ liệu; nó không phải ranh giới cấp quyền. Quy tắc tổ chức và quyền truy cập phải được bảo đảm độc lập với việc cache hit hay miss.**
+Guiding principle: **caching is an acceleration mechanism for data access; it is never an authorization boundary. Organization and access-control rules must be enforced independently of whether a cache hits or misses.**
 
 ---
 
-## 1. Hai kiểu phân tách thường xuất hiện trong ứng dụng
+## 1. Two isolation dimensions common in applications
 
-Giả sử một SaaS quản lý tài liệu có các tổ chức:
+Suppose a document-management SaaS serves multiple organizations:
 
 ```text
 Rental SaaS
@@ -38,48 +38,48 @@ Rental SaaS
     +-- Document B-101
 ```
 
-Có hai câu hỏi riêng:
+There are two distinct questions:
 
-1. **Tenant isolation:** Một truy vấn của Organization A có nhìn thấy `Document B-101` không? Đáp án phải là không, ngay cả khi hai tài liệu dùng cùng một mã ID nội bộ trong hai database khác nhau.
-2. **Authorization:** Bob thuộc Organization A có xem được `Document A-102` không? Đáp án cũng phải là không nếu chỉ ADMIN được xem.
+1. **Tenant isolation:** Can a query for Organization A see `Document B-101`? The answer must be no—even if both documents share the same internal numeric ID across separate databases.
+2. **Authorization:** Can Bob in Organization A view `Document A-102`? The answer must also be no if only ADMINs may view it.
 
-Một ứng dụng có thể phân tách tenant rất tốt nhưng vẫn lộ tài liệu riêng tư giữa hai người dùng **cùng tenant**. Ngược lại, kiểm tra ACL từng document đúng nhưng quên giới hạn tenant ở repository cũng có thể làm lộ dữ liệu giữa các tổ chức.
+An application can enforce rock-solid tenant isolation yet still leak private documents between two users **within the same tenant**. Conversely, checking per-document ACLs properly while forgetting the tenant filter in a repository can leak data across organizations.
 
-### 1.1. Ba phạm vi nhận diện
+### 1.1. Three identity scopes
 
-| Phạm vi | Ví dụ | Điều cần bảo đảm |
+| Scope | Example | What must be guaranteed |
 |---|---|---|
-| **Tenant/organization** | `org-a`, `org-b` | Không đọc/ghi dữ liệu của tenant khác |
-| **Actor/principal** | User Alice, Bob | Danh tính đã được xác thực, gắn với tenant phù hợp |
-| **Resource permission** | Bob có `document:read` với A-101 | Quyết định cấp quyền phù hợp resource, action và ngữ cảnh |
+| **Tenant/organization** | `org-a`, `org-b` | Never read/write another tenant's data |
+| **Actor/principal** | User Alice, Bob | Authenticated identity, bound to valid tenant |
+| **Resource permission** | Bob has `document:read` on A-101 | Authorization decision matches resource, action, and context |
 
-Không gộp chúng vào một thuộc tính như `userId` duy nhất nếu domain cần quyền theo role/group/document hoặc nhiều organization memberships.
+Do not collapse all three into a single `userId` attribute if the domain ties permissions to roles/groups/documents or multiple organization memberships.
 
-### 1.2. Quyền có thể thay đổi nhanh hơn dữ liệu
+### 1.2. Permissions can change faster than data
 
-Một Document có thể giữ nội dung không đổi nhiều tháng, nhưng Bob bị thu hồi quyền xem ngay hôm nay. Cache nội dung có thời gian sống một giờ không có nghĩa Bob vẫn được xem trong một giờ nữa.
+A `Document` may keep its content unchanged for months, yet Bob's view permission gets revoked today. A one-hour content cache lifetime does not mean Bob may keep viewing it for another hour.
 
-**Dữ liệu được cache lâu và quyết định cấp quyền có thời hạn hiệu lực khác nhau**. Đây là điểm cần thiết kế rõ, đặc biệt khi cho phép chuyển tenant, đổi vai trò và revoke user.
+**Long-lived cached data and authorization decisions have different validity lifetimes.** Design this explicitly, especially when supporting tenant switching, role changes, and user revocation.
 
-## 2. Cache của Hibernate hoạt động ở những tầng nào?
+## 2. At which layers do Hibernate caches operate?
 
-Hibernate ORM có ít nhất hai loại cache liên quan trực tiếp:
+Hibernate ORM has at least three directly relevant caching layers:
 
-- **First-level cache (L1) / Persistence Context:** gắn với một `Session` hoặc `EntityManager`; giữ các managed entities, identity map và trạng thái phục vụ dirty checking.
-- **Second-level cache (L2):** tùy cấu hình, giữ trạng thái entity/collection giữa các Session/EntityManager trong cùng `SessionFactory`.
-- **Query cache:** tùy cấu hình, lưu kết quả những query được đánh dấu cacheable; phải phối hợp với cơ chế cập nhật timestamps/query spaces và L2 tùy dạng kết quả.
+- **First-level cache (L1) / Persistence Context:** bound to a single `Session` or `EntityManager`; keeps managed entities, the identity map, and dirty-checking state.
+- **Second-level cache (L2):** when configured, keeps entity/collection state across Sessions/EntityManagers within the same `SessionFactory`.
+- **Query cache:** when configured, stores results of queries marked cacheable; coordinates with update timestamps/query spaces and L2 depending on result shape.
 
-Ứng dụng còn có thể dùng:
+Applications may also use:
 
 - Spring Cache (`@Cacheable`).
-- Redis, Memcached hoặc in-process Caffeine.
-- Cache authorization của chính sách/quyền trong service.
-- HTTP response cache, CDN, reverse proxy.
-- Client-side cache hoặc offline storage.
+- Redis, Memcached, or in-process Caffeine.
+- Service-layer policy/permission caches.
+- HTTP response caches, CDNs, reverse proxies.
+- Client-side caches or offline storage.
 
-Các cache ngoài Hibernate **không tự nhận cơ chế tenant isolation của Hibernate**.
+Caches outside Hibernate **do not automatically inherit Hibernate's tenant isolation**.
 
-### 2.1. Sơ đồ đường truy cập
+### 2.1. Access path diagram
 
 ```text
 HTTP request
@@ -94,49 +94,49 @@ Authorization / policy decision
 Application service / repository
     |
     +--> Application cache (Redis / Spring Cache)
-    |       key do ứng dụng thiết kế
+    |       application-designed key
     |
     v
 Hibernate Session / EntityManager
     |
     +--> L1 Persistence Context
-    |       identity trong context hiện tại
+    |       identity in current context
     |
     +--> L2 entity / collection cache
-    |       provider key theo mapping / tenant
+    |       provider key per mapping / tenant
     |
-    +--> Query cache (nếu bật + cacheable)
+    +--> Query cache (if enabled + cacheable)
     |
     v
-SQL với tenant / permission restrictions
+SQL with tenant / permission restrictions
     |
     v
 Database
 ```
 
-Mỗi mũi tên là một chỗ cần xem xét: cache hit ở tầng trên có thể trả object mà **không chạy repository query** vốn từng kiểm tra tenant và permission.
+Every arrow is a place to inspect: a cache hit higher up can return an object **without running the repository query** that previously enforced tenant and permission predicates.
 
-## 3. First-level cache: identity của entity trong một Session
+## 3. First-level cache: entity identity inside a single Session
 
-Trong cùng `EntityManager`, Hibernate thường giữ một managed instance cho mỗi entity key:
+Within the same `EntityManager`, Hibernate generally retains one managed instance per entity key:
 
 ```java
 Document first = em.find(Document.class, documentId);
 Document second = em.find(Document.class, documentId);
 
-System.out.println(first == second); // Thông thường true.
+System.out.println(first == second); // Typically true.
 ```
 
-Kết quả `find` thứ hai có thể lấy từ L1, không tạo SQL SELECT mới. Điều này giúp tăng hiệu năng và bảo đảm identity consistency trong một persistence context.
+The second `find` can be served from L1 without issuing a new SQL SELECT. This improves performance and guarantees identity consistency within one persistence context.
 
-### 3.1. Vì sao L1 cần ranh giới tenant chặt?
+### 3.1. Why does L1 require strict tenant boundaries?
 
-Một Session được tạo trong ngữ cảnh tenant A **không nên được chuyển thành Session của tenant B giữa chừng**.
+A Session created under tenant A's context **must never be switched mid-flight to serve tenant B**.
 
-Ví dụ pattern sai về kiến trúc:
+Architecturally flawed pattern:
 
 ```java
-// Ý tưởng sai: một EntityManager dài hạn dùng cho mọi request.
+// Bad idea: one long-lived EntityManager shared across requests.
 EntityManager sharedEntityManager = factory.createEntityManager();
 
 handleRequestFromOrgA(sharedEntityManager);
@@ -144,74 +144,74 @@ setCurrentTenant("org-b");
 handleRequestFromOrgB(sharedEntityManager);
 ```
 
-Ngoài vấn đề thread-safety (EntityManager không được chia sẻ đồng thời giữa các request), identity map đã chứa entity của tenant A. Đổi biến tenant bên ngoài không làm những object đó tự biến mất hoặc biến thành entity của B.
+Aside from thread-safety violations (`EntityManager` cannot be shared concurrently across requests), the identity map already holds tenant A's entities. Flipping an external tenant variable does not erase those objects or turn them into B's entities.
 
-**Không đổi tenant identifier của một Session đang hoạt động để phục vụ người dùng khác.**
+**Never switch the tenant identifier of an active Session to serve a different user.**
 
-### 3.2. Cách tốt hơn
+### 3.2. Better practice
 
-- Xác định tenant từ authenticated request/context.
-- Tạo `EntityManager`/Session trong đúng phạm vi tenant.
-- Sử dụng theo một transaction/request có kiểm soát.
-- Đóng hoặc giải phóng context sau unit of work.
-- Không chia sẻ EntityManager instance giữa threads hoặc users.
+- Resolve the tenant from the authenticated request/context.
+- Open `EntityManager`/Session strictly scoped to that tenant.
+- Use it for one controlled transaction/request.
+- Close or release the context after the unit of work.
+- Never share `EntityManager` instances across threads or users.
 
-Ví dụ khái niệm:
+Conceptual model:
 
 ```text
 Request Alice, org-a -> Session A -> Persistence Context A
 Request Carol, org-b -> Session B -> Persistence Context B
 
-Không có:
-    Session global được tái sử dụng và đổi org liên tục.
+Never:
+    A global reused Session constantly switching orgs.
 ```
 
-### 3.3. Không nhầm L1 cache với dữ liệu authorization
+### 3.3. Do not confuse L1 cache with authorization state
 
-Ngay cả trong Session tenant A, managed `Document` có thể thuộc nhóm ADMIN_ONLY. Hibernate không biết Bob đang là VIEWER chỉ vì object đã nằm trong L1.
+Even within tenant A's Session, a managed `Document` might be `ADMIN_ONLY`. Hibernate does not know Bob is a `VIEWER` just because the object resides in L1.
 
-Service vẫn cần kiểm tra Bob có quyền đọc Document tương ứng trong **ngữ cảnh request hiện tại**.
+The service must still check whether Bob is authorized to read that `Document` in **the current request context**.
 
-## 4. Second-level cache: tenant là một phần của entity identity khi Hibernate multi-tenancy được cấu hình đúng
+## 4. Second-level cache: tenant is part of entity identity when Hibernate multi-tenancy is properly configured
 
-Hibernate L2 cache lưu state của entity theo những khóa do Hibernate/cache access strategy tạo. Trong cơ chế multi-tenancy của Hibernate, khóa cache thường bao gồm:
+Hibernate's L2 cache stores entity state under keys generated by Hibernate/cache access strategies. In Hibernate's multi-tenancy support, cache keys generally incorporate:
 
-- Entity type/entity name.
+- Entity type / entity name.
 - Entity identifier.
-- Tenant identifier được gắn vào Session.
-- Những thành phần nội bộ cần thiết của cache key theo version/region.
+- Tenant identifier bound to the Session.
+- Any internal cache key components required by version/region.
 
-Ví dụ khái niệm:
+Conceptual illustration:
 
 ```text
 Tenant org-a:
-    Document(id=101) -> "Nội dung của A"
+    Document(id=101) -> "Content of A"
 
 Tenant org-b:
-    Document(id=101) -> "Nội dung của B"
+    Document(id=101) -> "Content of B"
 
-Hibernate L2 cache keys (minh họa):
+Hibernate L2 cache keys (illustrative):
     (Document, 101, org-a) -> state A
     (Document, 101, org-b) -> state B
 ```
 
-Nếu cấu hình multi-tenancy và provider hoạt động đúng, hai entity cùng ID ở hai tenant vẫn là **hai cache entries khác nhau**.
+When multi-tenancy and the provider work properly, two entities sharing the same ID in two tenants remain **two distinct cache entries**.
 
-### 4.1. Không nên tự suy luận từ key ví dụ
+### 4.1. Do not rely on assumptions about key formats
 
-Cấu trúc key thực tế là chi tiết triển khai phụ thuộc Hibernate version, cache region/provider và cấu hình. Ứng dụng không nên tự đọc/ghi trực tiếp L2 cache theo các key tự chế như trên.
+Actual key structures are implementation details varying across Hibernate versions, cache regions/providers, and configurations. Applications should never directly read/write L2 cache entries using guessed custom keys like the illustration above.
 
-Điều cần đảm bảo về thiết kế là: **tenant identifier chính xác phải gắn vào mọi Session được sử dụng trong multi-tenant access**, và mọi custom cache nằm ngoài Hibernate phải có namespace tương ứng.
+What your design must enforce is: **every Session used for multi-tenant access receives the verified tenant identifier**, and every custom cache outside Hibernate uses matching tenant namespaces.
 
-### 4.2. Hibernate không thể bảo vệ tenant bị khai báo sai
+### 4.2. Hibernate cannot defend against a wrongly declared tenant
 
-Nếu request org-a vô tình được mở với tenant ID org-b, Hibernate sẽ vận hành theo tenant ID **được cung cấp cho Session**. Nó không có khả năng đoán ý định đúng từ user JWT nếu application resolver đưa sai ID.
+If an `org-a` request accidentally opens with tenant ID `org-b`, Hibernate operates under the tenant ID **supplied to the Session**. It cannot guess the user's true intent from a JWT if the application resolver supplies the wrong ID.
 
-Tương tự, nếu ứng dụng không bật cơ chế tenant-aware mapping, mà chỉ dùng một column `organizationId` bình thường rồi tự viết `where` ở mọi nơi, không thể mặc định cache key của entity L2 sẽ thêm organization ID vào identity.
+Likewise, if the app does not enable Hibernate's tenant-aware mapping and instead relies on an ordinary `organizationId` column with manual `WHERE` clauses, do not assume L2 entity cache keys automatically inject `organizationId` into identity.
 
-### 4.3. Key theo ID khi dùng shared table thủ công
+### 4.3. ID-based keys when using manual shared tables
 
-Một schema single-table:
+A single-table schema:
 
 ```sql
 CREATE TABLE documents (
@@ -221,36 +221,36 @@ CREATE TABLE documents (
 );
 ```
 
-Nếu ID là **primary key toàn cục**, cùng một ID không thể xuất hiện cho hai tổ chức trong bảng này. Khi ấy L2 entity state theo ID có thể đúng ở mức identity dữ liệu.
+If `id` is a **global primary key**, the same ID cannot exist for two organizations in this table. Then L2 entity state keyed by ID can be valid at the data-identity level.
 
-Nhưng **identity đúng không đồng nghĩa authorization đúng**: việc entity có `organizationId="org-b"` vẫn không nên được trả cho org-a nếu có code gọi `find(Document.class, id)` rồi bỏ qua kiểm tra scope.
+Yet **valid identity does not mean valid authorization**: an entity with `organizationId="org-b"` must still never be returned to `org-a` if code calls `find(Document.class, id)` without checking scope.
 
-Nếu ID chỉ unique **bên trong từng tenant**, cần schema/composite key/tenant-aware mapping tương ứng. Không tạo hai row trùng ID trong một bảng với PK chỉ gồm `id`.
+If IDs are only unique **per tenant**, use an appropriate schema/composite key/tenant-aware mapping. Never store duplicate IDs from different tenants in a table whose PK is only `id`.
 
-## 5. Những mô hình multi-tenancy thường gặp
+## 5. Common multi-tenancy architectures
 
-Có ba kiểu triển khai phổ biến về mặt kiến trúc:
+Three common architectural deployment models:
 
-| Mô hình | Lưu trữ | Đặc điểm |
+| Model | Storage | Characteristics |
 |---|---|---|
-| **Database per tenant** | Mỗi tenant một database | Cách ly vật lý mạnh, vận hành connection/migration phức tạp |
-| **Schema per tenant** | Cùng database, schema khác nhau | Cần chuyển schema/connection đúng tenant |
-| **Shared schema + tenant discriminator** | Nhiều tenant chung bảng, thêm `tenant_id` | Triển khai tập trung, cần lọc tenant nghiêm ngặt |
+| **Database per tenant** | One database per tenant | Strong physical isolation; complex connection/migration operations |
+| **Schema per tenant** | Shared database, distinct schemas | Must switch schema/connection per tenant |
+| **Shared schema + tenant discriminator** | Tenants share tables with a `tenant_id` column | Centralized deployment; requires strict tenant filtering |
 
-Hibernate hỗ trợ nhiều chiến lược qua các API multi-tenancy theo phiên bản. Với ứng dụng dùng Hibernate 6+, có thể dùng `@TenantId` cho một số mô hình discriminator-based multi-tenancy; database/schema separation có thể dùng `MultiTenantConnectionProvider` và tenant resolver.
+Hibernate supports multiple strategies through version-specific multi-tenancy APIs. In Hibernate 6+, `@TenantId` handles discriminator-based multi-tenancy; database/schema separation can use `MultiTenantConnectionProvider` and a tenant identifier resolver.
 
-### 5.1. Không tự áp nguyên cấu hình một chiến lược sang chiến lược khác
+### 5.1. Do not copy configurations across strategies unchanged
 
-- Database-per-tenant cần định tuyến connection tới database đúng.
-- Schema-per-tenant cần schema/current_schema đúng cho connection.
-- Shared-table discriminator cần predicate tenant đúng trong câu SQL và mapping.
-- Các tầng cache phải phù hợp cách Hibernate nhìn tenant identity.
+- Database-per-tenant requires routing connections to the right database.
+- Schema-per-tenant requires setting the right schema/`current_schema` on connections.
+- Shared-table discriminator requires proper tenant predicates in SQL and mappings.
+- All cache layers must match how Hibernate represents tenant identity.
 
-Đổi cấu hình multi-tenancy là một thay đổi kiến trúc persistence, cần integration tests trên đường đọc **và** ghi.
+Changing multi-tenancy strategies is a persistence architecture change requiring integration tests across both read **and** write paths.
 
-## 6. @TenantId: ví dụ tenant discriminator của Hibernate
+## 6. `@TenantId`: Hibernate's tenant discriminator example
 
-Trong những phiên bản Hibernate ORM hỗ trợ `org.hibernate.annotations.TenantId`, entity có thể khai báo thuộc tính tenant:
+In Hibernate ORM versions supporting `org.hibernate.annotations.TenantId`, an entity can declare its tenant attribute:
 
 ```java
 import jakarta.persistence.*;
@@ -290,26 +290,26 @@ public class Document {
 }
 ```
 
-Ở cơ chế này, Hibernate dùng tenant identifier gắn với Session để quản lý thuộc tính tenant và lọc truy vấn phù hợp theo mapping.
+Here, Hibernate uses the tenant identifier bound to the Session to manage the tenant field and filter queries per mapping rules.
 
-**`@TenantId` là tính năng Hibernate**, không phải annotation JPA portable. Cần kiểm tra đúng phiên bản Hibernate ORM, Jakarta Persistence và tài liệu mapping của nhánh ứng dụng đang dùng.
+**`@TenantId` is a Hibernate feature**, not a portable JPA annotation. Check your exact Hibernate ORM version, Jakarta Persistence version, and mapping documentation.
 
-### 6.1. Không nhận tenant ID từ một header tùy ý rồi tin ngay
+### 6.1. Never trust an arbitrary unverified header as the tenant ID
 
-Sai về trust boundary:
+Broken trust boundary:
 
 ```java
-// Không nên lấy header bất kỳ làm tenant đáng tin.
+// Never trust an unverified header directly as the tenant.
 String tenant = request.getHeader("X-Tenant-Id");
 ```
 
-Header có thể bị người dùng sửa. Tenant context phải đến từ identity đã được xác thực và **membership/tenant-selection đã được authorization**.
+Headers can be forged by clients. Tenant context must come from verified authentication identity and **authorized membership/tenant selection**.
 
-Nếu một user có thể là thành viên của nhiều tổ chức, client có thể yêu cầu một org cụ thể, nhưng server phải kiểm tra user đang là thành viên hợp lệ và có quyền vào org đó trước khi tạo Session.
+If a user belongs to multiple organizations, the client may request a specific org, yet the server must verify the user is an active member authorized to enter that org before opening a Session.
 
-### 6.2. Resolver ví dụ
+### 6.2. Example resolver
 
-Hibernate có `CurrentTenantIdentifierResolver` ở những phiên bản phù hợp:
+Hibernate provides `CurrentTenantIdentifierResolver` in supporting versions:
 
 ```java
 import org.hibernate.context.spi.CurrentTenantIdentifierResolver;
@@ -336,26 +336,26 @@ public final class AuthenticatedTenantResolver
 }
 ```
 
-`VerifiedTenantContext` là abstraction minh họa của ứng dụng; nó phải cung cấp tenant đã được xác minh từ authentication/authorization layer. Không nên dùng `ThreadLocal` toàn cục không cleanup như một giải pháp đầy đủ cho async/reactive execution.
+`VerifiedTenantContext` is an illustrative application abstraction; it must supply a tenant verified by the authentication/authorization layer. Do not rely on an uncleaned global `ThreadLocal` as a complete solution for async/reactive execution.
 
-Cách đăng ký resolver có thể qua Hibernate bootstrap/configuration, ví dụ property cấu hình tương ứng với `hibernate.tenant_identifier_resolver`; kiểm tra API và hệ thống DI của phiên bản thực tế.
+Registering the resolver happens via Hibernate bootstrap/configuration (such as `hibernate.tenant_identifier_resolver`); check exact APIs and DI integration for your version.
 
-### 6.3. Tenant ID phải ổn định trong vòng đời Session
+### 6.3. Tenant ID must stay stable for the Session's lifetime
 
-Nếu một user chuyển từ Organization A sang Organization B giữa một request, ứng dụng không nên tiếp tục dùng EntityManager cũ và chỉ sửa biến context.
+If a user switches from Organization A to Organization B mid-flow, never reuse the old `EntityManager` while just mutating a context variable.
 
-Một cách an toàn:
+Safer flow:
 
-1. Kết thúc unit of work của org A.
-2. Kiểm tra user được chọn org B.
-3. Mở một persistence context/transaction phù hợp với org B.
-4. Thực hiện query trong context mới.
+1. Finish org A's unit of work.
+2. Verify the user is permitted to select org B.
+3. Open a fresh persistence context/transaction bound to org B.
+4. Execute queries in the new context.
 
-Đối với connection pooling, không để schema/current tenant database context bị rò sang request kế tiếp do connection không được reset đúng.
+For connection pools, ensure database schema/tenant session variables never leak to subsequent requests due to missing connection cleanup.
 
-## 7. Nếu dùng organizationId bình thường thay vì multi-tenancy tự động
+## 7. Using an ordinary `organizationId` instead of automatic multi-tenancy
 
-Nhiều ứng dụng không dùng `@TenantId` mà tự ánh xạ:
+Many applications skip `@TenantId` and map an ordinary column:
 
 ```java
 @Entity
@@ -372,9 +372,9 @@ public class Document {
 }
 ```
 
-Trong mô hình này, Hibernate hiểu `organizationId` là một thuộc tính thông thường.
+In this setup, Hibernate treats `organizationId` as a regular attribute.
 
-Query an toàn cần scope rõ:
+Safe queries must explicitly scope:
 
 ```java
 public Optional<Document> findInOrganization(
@@ -394,32 +394,32 @@ public Optional<Document> findInOrganization(
 }
 ```
 
-Đây là ví dụ 0..1 theo primary key. `getResultStream().findFirst()` không thay thế unique constraint nếu query không thật sự bị khóa bởi PK.
+This illustrates a 0..1 lookup by primary key. `getResultStream().findFirst()` does not replace a unique constraint if the query is not actually constrained by PK.
 
-### 7.1. Cẩn thận với find(id)
+### 7.1. Watch out for `find(id)`
 
 ```java
 Document document = em.find(Document.class, documentId);
 ```
 
-Nếu Hibernate không được cấu hình để tự áp tenant restriction, `find` theo ID có thể tìm resource bất kể `organizationId`. Người dùng biết một ID của tenant khác có thể khai thác **Insecure Direct Object Reference (IDOR)** nếu service trả kết quả mà không kiểm tra.
+When Hibernate is not configured to enforce tenant restrictions automatically, `find` by ID retrieves the resource regardless of `organizationId`. Any user guessing another tenant's ID can exploit **Insecure Direct Object Reference (IDOR)** if the service returns it without verification.
 
-Vì vậy:
+Therefore:
 
-- Dùng query scoped `where id = :id and organizationId = :orgId`.
-- Hoặc dùng tenant-aware mapping/Session đã kiểm chứng.
-- Kết hợp authorization ở service khi resource có ACL riêng.
-- Không coi “ID khó đoán” là kiểm soát bảo mật.
+- Use scoped queries (`where id = :id and organizationId = :orgId`).
+- Or use verified tenant-aware mapping/Sessions.
+- Combine with service-layer authorization when resources have ACLs.
+- Never treat "hard-to-guess IDs" as security controls.
 
-### 7.2. Không giả định annotation filter tự áp mọi đường truy cập
+### 7.2. Do not assume annotation filters cover every access path
 
-`@Filter` hoặc `@SQLRestriction` có thể giúp hạn chế visibility theo mapping/Session trong các phiên bản Hibernate. Nhưng cần kiểm tra chúng có ảnh hưởng thế nào đến `find`, association, HQL mutation và native SQL.
+`@Filter` or `@SQLRestriction` can help restrict visibility per mapping/Session in Hibernate. However, verify how they affect `find`, associations, HQL mutations, and native SQL.
 
-**Không dùng một annotation như lời cam kết duy nhất rằng mọi query đường vòng đều tenant-safe.** Thiết kế security boundary và integration tests theo từng API thực tế.
+**Never treat a single annotation as a blanket guarantee that every indirect query path is tenant-safe.** Design security boundaries and integration tests per actual API path.
 
-## 8. Authorization khác tenant identity
+## 8. Authorization differs from tenant identity
 
-Giả sử Document#101 thuộc org A nhưng chỉ ADMIN được xem.
+Suppose `Document#101` belongs to org A, yet only ADMINs may read it.
 
 ```text
 Tenant check:
@@ -431,27 +431,27 @@ Permission check:
     resource = Document#101
     requiredRole = ADMIN
 
-Bob là VIEWER -> DENY
+Bob is VIEWER -> DENY
 ```
 
-Nếu `Document#101` đã được Hibernate L2 cache vì Alice vừa đọc, Bob đọc lại cùng entity trong org A có thể hit cache state rất nhanh. Điều này **không tự tạo permission check**.
+If `Document#101` entered Hibernate L2 cache when Alice read it, Bob reading the same entity in org A can hit cached state very fast. That **does not perform a permission check**.
 
-### 8.1. L2 cache lưu entity state, không lưu “quyết định được xem”
+### 8.1. L2 cache stores entity state, not "permission decisions"
 
-Hibernate cache không biết toàn bộ quy tắc IAM/RBAC/ABAC của ứng dụng:
+Hibernate caches have no knowledge of your application's full IAM/RBAC/ABAC rules:
 
-- Vai trò user hiện tại.
-- Nhóm/project membership.
-- Resource ACL được thay đổi.
-- Chính sách thời gian/địa điểm.
-- Quyền được ủy quyền tạm thời.
-- Data classification và policy mới.
+- Current user roles.
+- Group/project memberships.
+- Updated resource ACLs.
+- Time/location policies.
+- Temporary delegated permissions.
+- Data classification and revised policies.
 
-Vì vậy repository/service phải thực thi authorization **cho request hiện tại**, kể cả khi lấy được entity từ cache.
+Repositories/services must enforce authorization **for the current request**, even when entities come straight from cache.
 
-### 8.2. Kiểm tra tenant và quyền ở service
+### 8.2. Enforcing tenant and permission checks in services
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Transactional(readOnly = true)
@@ -478,20 +478,20 @@ public DocumentDto getDocument(
 }
 ```
 
-Các abstraction `AuthenticatedPrincipal`, `tenantAccess`, `documentPolicy` và DTO là thành phần ứng dụng, không phải API JPA có sẵn.
+Abstractions like `AuthenticatedPrincipal`, `tenantAccess`, `documentPolicy`, and DTOs are application components, not built-in JPA APIs.
 
-Ở đây có **hai bước riêng**:
+There are **two distinct steps** here:
 
-1. Scope resource vào tenant đã được phép.
-2. Kiểm tra quyền thao tác của actor đối với resource.
+1. Scope the resource to an authorized tenant.
+2. Check the actor's permission for that resource.
 
-Nếu hệ thống cố tình trả 404 thay vì 403 để giảm lộ sự tồn tại của resource, cần áp dụng chính sách đó nhất quán ở API layer; không bỏ qua authorization trong repository.
+If the system intentionally returns 404 instead of 403 to avoid disclosing resource existence, enforce that policy consistently at the API layer without skipping authorization in the repository.
 
-## 9. Cache key: dữ liệu của ai, quyền của ai?
+## 9. Cache keys: whose data, whose permissions?
 
-Ở cache do ứng dụng tự tạo, key thiếu scope là nguyên nhân phổ biến gây lộ dữ liệu.
+In application-managed caches, underscoped keys are a major source of data leaks.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Cacheable(cacheNames = "documentDetail", key = "#documentId")
@@ -500,37 +500,37 @@ public DocumentDto getDocument(Long documentId) {
 }
 ```
 
-Nếu `documentId` không duy nhất giữa tenants hoặc DTO được dựng theo quyền user, cache có thể trả dữ liệu sai:
+If `documentId` is not globally unique across tenants or the DTO is tailored to user permissions, caching returns the wrong data:
 
 ```text
 Cache key = 101
 
-Org A request -> cache Document A-101
-Org B request -> hit key 101 -> nhận A-101
+Org A request -> caches Document A-101
+Org B request -> hits key 101 -> receives A-101
 ```
 
-### 9.1. Chọn key theo phạm vi phụ thuộc của dữ liệu
+### 9.1. Pick keys matching data dependencies
 
-Với cached DTO phụ thuộc org và ID:
+For cached DTOs depending only on org and ID:
 
 ```text
 document:org-a:101
 document:org-b:101
 ```
 
-Với DTO đã được redacted/filtered theo actor:
+For DTOs redacted/filtered per actor:
 
 ```text
 document-view:org-a:user-bob:101:permission-v7
 ```
 
-Tuy nhiên, đưa user ID và permission version vào key là một lựa chọn, **không có nghĩa mọi hệ thống đều nên cache user-specific views**. Nếu quyền thay đổi nhanh, tốt hơn là cache dữ liệu không nhạy với quyền và kiểm tra authorization lại mỗi lần.
+Putting user ID and permission version into keys is one option, **though not every system should cache user-specific views**. When permissions change rapidly, it is often better to cache permission-agnostic data and re-evaluate authorization every time.
 
-### 9.2. Không lưu key chỉ bằng giá trị client gửi
+### 9.2. Never build keys solely from unverified client values
 
-Nếu key dùng `orgId` do client khai báo mà chưa xác minh, người dùng có thể yêu cầu key của org khác. Việc key có org prefix không ngăn truy cập trái phép nếu API trả cache entry trước khi xác thực membership.
+If a key embeds an `orgId` sent by the client without verification, callers can request another org's key. Having an org prefix in the key stops nothing if the API returns cached entries before verifying membership.
 
-Đúng hơn:
+Safer pipeline:
 
 ```text
 Authenticated request
@@ -551,41 +551,41 @@ Authorize resource/action appropriately
 Return permitted response
 ```
 
-## 10. Các mô hình cache key cần phân biệt
+## 10. Cache key patterns to distinguish
 
-| Dữ liệu cache | Scope tối thiểu cần xét | Vì sao |
+| Cached data | Minimum scope to consider | Why |
 |---|---|---|
-| Entity Hibernate L2 trong multi-tenancy chuẩn | Tenant-aware Hibernate entity identity | Hibernate quản lý key; không tự đặt chuỗi |
-| DTO chung trong một tổ chức | Verified org ID + resource ID + representation version | Tránh trùng key và thay đổi schema DTO |
-| Danh sách tài liệu của một org | Org ID + filter/sort/page + policy scope | Tránh lấy list từ org/điều kiện khác |
-| Dashboard theo user | Org ID + user ID + query params + permission state | Kết quả có thể phụ thuộc actor |
-| Permission decision | Actor ID + org ID + action + resource + policy version | Quyền có thể được revoke |
-| Role/membership | Org ID + user ID + membership version hoặc invalidation | Membership biến đổi |
-| Negative lookup (“không tìm thấy”) | Org ID + resource/lookup scope | Không dùng negative cache toàn cục cho ID trùng tenant |
-| HTTP response | Authenticated scope, private headers hoặc no-store | CDN/browser không biết RBAC nếu key thiếu |
-| Product catalog công khai | Có thể global nếu thực sự public, immutable/scope rõ | Không cần user key khi không chứa dữ liệu riêng tư |
+| Hibernate L2 entity under standard multi-tenancy | Tenant-aware Hibernate entity identity | Hibernate manages keys; do not craft raw strings |
+| Shared DTO within an organization | Verified org ID + resource ID + representation version | Avoids key collisions and DTO schema drift |
+| Organization document list | Org ID + filter/sort/page + policy scope | Avoids serving another org's or filter's list |
+| User-specific dashboard | Org ID + user ID + query params + permission state | Output can depend on actor |
+| Permission decision | Actor ID + org ID + action + resource + policy version | Permissions can be revoked |
+| Role/membership | Org ID + user ID + membership version or invalidation | Memberships change |
+| Negative lookup ("not found") | Org ID + resource/lookup scope | Never share global negative caches across tenant-local IDs |
+| HTTP response | Authenticated scope, private headers, or `no-store` | CDNs/browsers do not understand RBAC without proper keys |
+| Public product catalog | Can be global if truly public, immutable/clearly scoped | No user key needed when containing zero private data |
 
-Key cần bao gồm **mọi tham số thay đổi giá trị trả về**. Ví dụ list query có sort/filters/page; nếu cache chỉ dùng org ID, response ở trang 1 có thể bị trả ở trang 2.
+Keys must include **every parameter that alters the return value**. If a list query takes sort/filters/pagination and the cache keys only by org ID, page 1 can wrongly be returned for page 2.
 
-### 10.1. Không lưu bí mật trực tiếp trong key/log
+### 10.1. Never put secrets directly in keys or logs
 
-Không đưa access token, mật khẩu, raw session cookie, nhạy cảm PII vào key cache hoặc log. Nếu cần định danh actor, dùng internal ID ổn định và giới hạn visibility của cache infrastructure.
+Never place access tokens, passwords, raw session cookies, or sensitive PII in cache keys or logs. Use stable internal IDs for actor identification and restrict visibility of cache infrastructure.
 
-### 10.2. Namespace và version
+### 10.2. Namespacing and versioning
 
-Một key ứng dụng có thể theo cấu trúc:
+An application key might follow:
 
 ```text
 rental:v3:tenant:{tenantId}:document:{documentId}
 ```
 
-Version hữu ích khi đổi cấu trúc serialization, nhưng không thay thế tenant isolation hay invalidation permission.
+Versioning helps during serialization schema changes, without replacing tenant isolation or permission invalidation.
 
-## 11. Cache tại application service: thứ tự kiểm tra rất quan trọng
+## 11. Application service caching: check ordering is critical
 
-Một service có `@Cacheable` có thể bỏ qua thực thi body khi cache hit. Vì thế nếu kiểm tra authorization **bên trong method body được cache**, request sau có thể không chạy kiểm tra ấy.
+A `@Cacheable` service method skips executing its body on a cache hit. Therefore, placing authorization checks **inside the cached method body** means later requests skip that check.
 
-Ví dụ sai về ý tưởng:
+Conceptually flawed example:
 
 ```java
 @Cacheable(cacheNames = "documents", key = "#id")
@@ -595,11 +595,11 @@ public DocumentDto loadDocument(Long id) {
 }
 ```
 
-Một lần cache hit có thể trả DTO mà không gọi `policy.requireCanRead(...)` trong body nữa.
+A cache hit returns the DTO without executing `policy.requireCanRead(...)` again.
 
-### 11.1. Tách authorization khỏi method được cache
+### 11.1. Separate authorization from the cached method
 
-Một cấu trúc rõ:
+Cleaner structure:
 
 ```java
 public DocumentDto getForUser(
@@ -625,7 +625,7 @@ public DocumentDto getForUser(
 }
 ```
 
-Method cache chỉ chứa dữ liệu không phân biệt user:
+The cached method stores only user-agnostic data:
 
 ```java
 @Cacheable(
@@ -642,21 +642,21 @@ public DocumentDto load(
 }
 ```
 
-**Lưu ý:** Ví dụ chỉ an toàn nếu `DocumentDto` được phép chia sẻ cho mọi user **sau khi** policy check thành công và không chứa field khác nhau theo user/role. Nếu DTO có dữ liệu phải redaction, phải cache representation có scope phù hợp hoặc tạo authorized view sau cache.
+**Note:** This is safe only if `DocumentDto` may be shared among all users **after** policy verification passes and contains no user/role-specific fields. If fields require redaction, cache appropriately scoped representations or assemble authorized views after caching.
 
-### 11.2. Spring AOP và self-invocation
+### 11.2. Spring AOP and self-invocation
 
-Với Spring proxy-based caching, method trong cùng bean tự gọi method `@Cacheable` có thể không đi qua cache proxy. Điều này chủ yếu là correctness/performance issue; nhưng thiết kế security không được dựa vào việc “proxy có chạy hay không” để bảo đảm quyền.
+With Spring proxy-based caching, calling a `@Cacheable` method from within the same bean bypasses the cache proxy. While primarily a correctness/performance pitfall, security design must never rely on whether a proxy executed to enforce permissions.
 
-Kiểm soát authorization ở service boundary có thể kiểm thử độc lập với cache hit/miss.
+Enforce authorization at a service boundary testable independently of cache hits/misses.
 
-## 12. Query cache: query giống nhau chưa chắc có cùng quyền
+## 12. Query cache: identical queries do not guarantee identical permissions
 
-Hibernate query cache không đơn thuần là một map từ chuỗi HQL sang kết quả. Nó có key/metadata liên quan query, parameters, pagination, filter state, query spaces và tenant context tùy version.
+Hibernate's query cache is not a naive map from HQL string to result. It tracks query structure, parameters, pagination, filter state, query spaces, and tenant context depending on version.
 
-Trong multi-tenancy được cấu hình đúng, Hibernate cần tách kết quả query theo tenant identifier. Tuy nhiên, **đừng suy ra Hibernate hiểu các chính sách ACL tùy biến bên ngoài query**.
+Under properly configured multi-tenancy, Hibernate separates query results by tenant identifier. Still, **never assume Hibernate understands custom external ACL policies**.
 
-Ví dụ query:
+Query example:
 
 ```java
 List<Document> docs = em.createQuery("""
@@ -669,11 +669,11 @@ List<Document> docs = em.createQuery("""
     .getResultList();
 ```
 
-Nếu không có tenant-aware mapping hoặc predicate tenant rõ, query cache có thể cache một tập kết quả không đúng scope ngay từ lần đầu. Không có cache key nào sửa được một query thiếu điều kiện bảo mật.
+Without tenant-aware mapping or explicit tenant predicates, the query cache immediately caches an unscoped result set on first run. No cache key rescues a query missing security predicates.
 
-### 12.1. Cacheable query cần đúng predicate
+### 12.1. Cacheable queries need proper predicates
 
-Với shared-table manual scoping:
+With manual shared-table scoping:
 
 ```java
 List<Document> docs = em.createQuery("""
@@ -688,23 +688,23 @@ List<Document> docs = em.createQuery("""
     .getResultList();
 ```
 
-Trong ví dụ, `authorizedOrgId` phải đến từ tenant context đã được xác minh. Parameter organization tham gia semantics query và thường là thành phần query cache key do Hibernate quản lý.
+Here `authorizedOrgId` must come from a verified tenant context. The organization parameter shapes the query semantics and participates in Hibernate's query cache key.
 
-### 12.2. User permission không có trong query thì query cache không thể biết
+### 12.2. Query caches cannot know permissions missing from the query
 
-Nếu query chỉ lọc organization và status mà policy yêu cầu document-level ACL, query trả tất cả documents của org — dù Hibernate query cache hoạt động đúng.
+If a query filters only by organization and status while policy demands document-level ACLs, it returns every matching document in the org—even if Hibernate's query cache behaves properly.
 
-Để đảm bảo authorization:
+To uphold authorization:
 
-- Thêm ACL predicate vào query nếu thích hợp.
-- Hoặc lấy candidate IDs rồi kiểm tra chính sách cho user trước khi trả.
-- Hoặc tách cache dữ liệu khỏi policy evaluation như phần trước.
+- Include ACL predicates directly in the query where appropriate.
+- Or fetch candidate IDs and evaluate per-user policy before returning.
+- Or decouple data caching from policy evaluation as shown earlier.
 
-Đối với dữ liệu nhạy cảm, nên **tránh query cache user-specific** nếu không chứng minh được key, dependency và invalidation của permission state.
+For sensitive data, **avoid user-specific query caches** unless keys, dependencies, and permission-state invalidation are proven.
 
-### 12.3. Query cache và thay đổi quyền
+### 12.3. Query caches and permission changes
 
-Giả sử query cacheable lọc tài liệu theo join ACL:
+Suppose a cacheable query joins an ACL table:
 
 ```sql
 select d
@@ -714,23 +714,23 @@ where p.user.id = :userId
   and p.canRead = true
 ```
 
-Câu query phụ thuộc row permission. Khi permission đổi:
+The query depends on permission rows. When permissions change:
 
-- Nếu thay đổi qua Hibernate trong mapping/query spaces được theo dõi, cơ chế invalidation của Hibernate có thể làm query cache stale entry không còn hợp lệ.
-- Nếu ACL thay đổi bằng external SQL, Redis, IAM service hoặc provider khác, Hibernate query cache không nhất thiết nhận được thông báo.
-- Nếu policy phụ thuộc claim/token bên ngoài DB, query cache không tự hiểu claim đã bị revoke.
+- If modified through Hibernate within tracked mappings/query spaces, Hibernate invalidation marks the cached query stale.
+- If ACLs change via external SQL, Redis, IAM services, or external providers, Hibernate's query cache does not automatically receive notifications.
+- If policy depends on external claims/tokens, the query cache cannot tell when claims are revoked.
 
-Không nên giả định TTL hay Hibernate cache invalidation bao phủ mọi nguồn quyền truy cập.
+Never assume TTLs or Hibernate invalidation cover every source of authorization state.
 
-## 13. Query cache và L2 cache không tương đương
+## 13. Query cache and L2 cache are not equivalent
 
-Một query cache có thể lưu kết quả định danh/row data để phục vụ truy vấn, trong khi L2 entity cache có thể lưu entity state. Chi tiết phụ thuộc Hibernate version và query projection.
+A query cache stores identifier/row representations to serve queries, whereas L2 entity cache stores entity state. Details depend on Hibernate version and query projection.
 
-Ví dụ:
+Example:
 
 ```text
 Query cache:
-    "Danh sách document ACTIVE của org-a"
+    "ACTIVE documents list for org-a"
        -> [Document ID 101, 102, 103]
 
 L2 cache:
@@ -739,25 +739,25 @@ L2 cache:
     Document (org-a, 103) -> state
 ```
 
-Ngay cả khi query result được cache, entity có thể còn cần tải state từ L2 hoặc database. Cache query không có nghĩa mọi entity đều đã có trong L2.
+Even when a query result is cached, entities may still need state loaded from L2 or the database. Query caching does not imply entities are already in L2.
 
-### 13.1. Entity key đúng không sửa query sai
+### 13.1. Valid entity keys do not fix bad queries
 
-Nếu HQL query của org A sai và lấy IDs của org B, Hibernate L2 có thể trả entity state phù hợp với identity; điều đó không biến resource thành “được phép truy cập”.
+If org A's HQL query is buggy and selects org B's IDs, Hibernate L2 returns entity state for those identities; that does not make those resources authorized.
 
-**Scope phải được bảo đảm từ query/policy trước khi dữ liệu trở thành kết quả cho user.**
+**Scope must be guaranteed by queries/policies before data reaches users.**
 
-### 13.2. Query cache có thể không mang lợi ích với dữ liệu thay đổi nhiều
+### 13.2. Query caches may bring zero value on volatile data
 
-Nếu document list thay đổi liên tục, query cache invalidation thường xuyên có thể làm hit rate thấp và tốn thêm memory/metadata. Với list user-specific có ACL biến động, chi phí vận hành và rủi ro stale permissions có thể lớn hơn lợi ích.
+If document lists change constantly, frequent query cache invalidation yields low hit rates plus extra memory/metadata costs. For user-specific lists with shifting ACLs, operational overhead and stale-permission risk often outweigh gains.
 
-Hãy đo thực tế và chọn cache query có semantics ổn định.
+Measure empirically and cache only queries with stable semantics.
 
-## 14. Filter và Session state trong Hibernate
+## 14. Filters and Session state in Hibernate
 
-Hibernate có `@FilterDef`, `@Filter` và API `Session.enableFilter(...)` ở các phiên bản hỗ trợ.
+Hibernate provides `@FilterDef`, `@Filter`, and `Session.enableFilter(...)` in supporting versions.
 
-Ví dụ về ý tưởng:
+Conceptual example:
 
 ```java
 Session session = em.unwrap(Session.class);
@@ -766,32 +766,32 @@ session.enableFilter("visibleDocuments")
        .setParameter("organizationId", authorizedOrgId);
 ```
 
-Entity mapping phải định nghĩa filter tương ứng; cú pháp annotation và khai báo parameter type phụ thuộc phiên bản Hibernate nên cần xem tài liệu nhánh đang sử dụng.
+Entity mappings must define the filter; exact annotation syntax and parameter typing depend on Hibernate version, so verify documentation for your branch.
 
-### 14.1. Rủi ro khi bật filter muộn
+### 14.1. Risk of enabling filters too late
 
-Nếu entity đã được load vào L1 **trước khi bật filter**, việc bật filter không tự xóa object đã managed hoặc bảo đảm mọi direct identity lookup đều được lọc.
+If an entity was already loaded into L1 **before enabling the filter**, enabling it afterward does not remove already-managed objects or guarantee filtering on all direct identity lookups.
 
 ```text
 Session:
     load Document#9
     enableFilter(...)
-    find(Document#9)  -> có thể nhận object đã managed
+    find(Document#9)  -> may return already-managed object
 ```
 
-Vì vậy, không dùng việc bật/tắt filter trong một Session đang phục vụ nhiều identity contexts như một biện pháp chuyển tổ chức hoặc role an toàn.
+Therefore, never toggle filters inside a single Session serving multiple identity contexts as a shortcut for switching organizations or roles.
 
-### 14.2. Filter thay đổi không đồng nghĩa role authorization thay đổi
+### 14.2. Changing filters is not role authorization
 
-Một filter có thể giới hạn `organization_id` hoặc `deleted=false`. Nhưng quyền chi tiết theo actor/group có thể phải giải quyết ở service/repository và cache ngoài ORM.
+A filter can restrict `organization_id` or `deleted=false`. Granular actor/group permissions may still belong in services/repositories and external caches.
 
-Nếu filter parameter chứa user ID hoặc role ID, phải kiểm tra query cache key và invalidation khi membership đổi, không chỉ nhận định “Hibernate đã cache theo query”.
+If filter parameters carry user IDs or role IDs, verify query cache keys and invalidation when memberships change instead of assuming "Hibernate caches by query automatically".
 
-### 14.3. Native SQL thường là đường khác
+### 14.3. Native SQL takes a separate path
 
-Native SQL do ứng dụng viết hoặc chạy từ công cụ khác có thể không tự áp Hibernate entity filters và tenant predicates như HQL/Criteria.
+Native SQL written by the app or external tools does not automatically apply Hibernate entity filters and tenant predicates like HQL/Criteria.
 
-Ví dụ native SQL thiếu scope:
+Unscoped native SQL example:
 
 ```sql
 SELECT *
@@ -799,7 +799,7 @@ FROM documents
 WHERE id = :documentId;
 ```
 
-Với shared-table manual scoping, nên có predicate:
+With manual shared-table scoping, add the predicate explicitly:
 
 ```sql
 SELECT *
@@ -808,11 +808,11 @@ WHERE organization_id = :authorizedOrgId
   AND id = :documentId;
 ```
 
-Với database row-level security (RLS), còn cần bảo đảm session-level database security context được đặt/reset đúng trên pooled connections.
+With database row-level security (RLS), also ensure session-level DB security context is set and reset cleanly across pooled connections.
 
-## 15. Entity associations cũng phải được cách ly
+## 15. Entity associations must also be isolated
 
-Giả sử Document thuộc Organization và có nhiều Comments:
+Suppose `Document` belongs to `Organization` and has many `Comments`:
 
 ```java
 @Entity
@@ -828,18 +828,18 @@ public class Comment {
 }
 ```
 
-Một query trực tiếp Document có thể tenant-safe, nhưng association đến Comment có thể:
+A direct `Document` query may be tenant-safe, yet navigating to `Comment` could:
 
-- Trỏ nhầm entity khác tenant nếu schema cho phép.
-- Chứa bản ghi soft-deleted.
-- Chứa comment riêng tư chỉ tác giả/moderator được xem.
-- Được cache thành collection trước khi quyền thay đổi.
+- Point across tenants if the schema allows it.
+- Include soft-deleted records.
+- Include private comments visible only to authors/moderators.
+- Be cached as a collection before permissions changed.
 
-Không nên suy luận “đã qua một root Document có quyền” nghĩa **mọi field và child association** đều được phép hiển thị.
+Never assume "passing an authorized root `Document`" means **all fields and child associations** are safe to display.
 
-### 15.1. FK có tenant awareness
+### 15.1. Tenant-aware foreign keys
 
-Với shared table, một thiết kế database mạnh có thể dùng composite unique/FK kết hợp tenant:
+In shared tables, a strong database design uses composite unique/FK keys including tenant:
 
 ```sql
 CREATE TABLE documents (
@@ -860,48 +860,48 @@ CREATE TABLE comments (
 );
 ```
 
-Schema này minh họa ràng buộc rằng Comment của org A không thể tham chiếu Document của org B qua FK ghép đúng.
+This schema enforces that a `Comment` in org A cannot reference a `Document` in org B via composite FK.
 
-Mapping JPA của composite identity/FK cần được thiết kế tương ứng; không chỉ thêm schema rồi mong Hibernate tự map.
+JPA mappings for composite identities/FKs must match this structure; adding schema constraints alone does not make Hibernate map them automatically.
 
-### 15.2. Cache collections theo tenant
+### 15.2. Collection caching per tenant
 
-Hibernate collection cache có identity gắn với role/owner và tenant context trong cấu hình multi-tenancy phù hợp. Nhưng nếu một collection chứa dữ liệu được phân quyền theo **user cụ thể**, việc cache collection chung cho toàn tenant có thể không phản ánh ACL từng actor.
+Hibernate collection caches tie identity to role/owner and tenant context under properly configured multi-tenancy. However, if a collection contains items authorized **per individual user**, caching one shared collection for the whole tenant will not reflect individual ACLs.
 
-Cần phân biệt:
+Distinguish:
 
-- Collection entity association mang ý nghĩa dữ liệu domain.
-- Danh sách những phần tử mà user hiện tại **được phép xem**.
+- Entity association collections representing domain data.
+- Lists of elements the current user **is allowed to see**.
 
-Danh sách thứ hai là một **authorized view**, không nhất thiết trùng collection cache.
+The latter is an **authorized view**, not necessarily equivalent to the collection cache.
 
-### 15.3. Không serialize toàn bộ entity graph vào cache DTO chung
+### 15.3. Never serialize whole entity graphs into shared DTO caches
 
-Một DTO được map từ entity graph có thể chứa embedded permission, comments, private fields. Nếu cache theo org+ID rồi cho mọi user hit, có thể rò dữ liệu dù bản thân Document entity được quyền đọc.
+A DTO mapped from an entity graph might embed permissions, comments, or private fields. Caching it by org+ID and serving it to all org users leaks data even when the root `Document` entity is readable.
 
-Áp field-level/row-level redaction theo actor sau khi đã lấy dữ liệu chung, hoặc cache theo scope quyền rõ ràng với invalidation đáng tin.
+Apply field-level/row-level redaction per actor after retrieving shared data, or cache explicitly permission-scoped representations with reliable invalidation.
 
-## 16. RBAC, ACL và ABAC tác động tới cache thế nào?
+## 16. How do RBAC, ACL, and ABAC affect caching?
 
-### 16.1. RBAC — role-based access control
+### 16.1. RBAC — Role-Based Access Control
 
-Ví dụ:
+Example:
 
-- ADMIN xem mọi Document trong org.
-- EDITOR xem và sửa Document trong project được giao.
-- VIEWER chỉ xem tài liệu public-to-org.
+- ADMIN views all Documents in the org.
+- EDITOR views and edits Documents in assigned projects.
+- VIEWER views only public-to-org documents.
 
-Nếu cache view theo role, vẫn phải biết:
+If caching views by role, verify:
 
-- User hiện thuộc role nào?
-- Role có quyền phụ thuộc project/group không?
-- Policy có thay đổi từ lần cache trước không?
+- Which role does the user currently hold?
+- Do role rights also depend on project/group assignments?
+- Has the policy changed since the last cache write?
 
-Một key `orgId + roleName` có thể chưa đủ nếu hai VIEWER có project permissions khác nhau.
+A key like `orgId + roleName` is insufficient if two VIEWERs belong to different projects.
 
-### 16.2. ACL — Access Control List
+### 16.2. ACL — Access Control Lists
 
-Ví dụ Document có `document_permissions`:
+Suppose `Document` has `document_permissions`:
 
 ```text
 (document_id, user_id, permission)
@@ -910,28 +910,28 @@ Ví dụ Document có `document_permissions`:
 (101, Bob, READ)
 ```
 
-Cache document content theo org+document ID có thể phù hợp nếu authorization luôn được kiểm tra trước trả dữ liệu. Cache một danh sách “documents visible to Bob” cần invalidation khi ACL của Bob thay đổi.
+Caching document content by org+document ID works when authorization always runs before returning data. Caching a "documents visible to Bob" list requires invalidation whenever Bob's ACL changes.
 
-### 16.3. ABAC — Attribute-based Access Control
+### 16.3. ABAC — Attribute-Based Access Control
 
-Policy phụ thuộc attributes như:
+Policies depend on attributes such as:
 
 - Department.
 - Classification.
 - Project status.
 - Employee contract.
-- Địa điểm/thiết bị/thời gian.
+- Location/device/time.
 - Risk score.
 
-Có những attributes thay đổi thường xuyên. Cache permission decision với TTL dài có thể nguy hiểm hơn cache entity state. Một số policy đòi re-evaluate mỗi request hoặc phải dùng epoch/version có thể invalidated ngay.
+Many attributes change rapidly. Caching permission decisions with long TTLs is riskier than caching entity state. Certain policies must re-evaluate on every request or rely on an epoch/version that can be invalidated immediately.
 
-### 16.4. Đừng dùng role là tenant identifier
+### 16.4. Never use roles as tenant identifiers
 
-Tenant identifier giải quyết **phạm vi tổ chức**, role giải quyết **mức quyền trong tổ chức**. Không biến `tenantId = "admin"` hoặc tạo một tenant riêng cho mỗi role để thay thế authorization, trừ khi kiến trúc thật sự thiết kế isolation domain độc lập như thế.
+Tenant identifiers govern **organizational boundaries**; roles govern **privilege levels within an organization**. Never set `tenantId = "admin"` or create a separate tenant per role as a substitute for authorization, unless the architecture genuinely models isolated tenant domains that way.
 
-## 17. Cache quyết định cấp quyền: khi nào có thể dùng?
+## 17. Caching authorization decisions: when is it viable?
 
-Giả sử service kiểm tra:
+Suppose a service checks:
 
 ```java
 boolean allowed = policy.canRead(
@@ -941,9 +941,9 @@ boolean allowed = policy.canRead(
 );
 ```
 
-Nếu kiểm tra tốn thời gian, có thể cache quyết định. Nhưng đây là cache **nhạy cảm bảo mật**.
+If evaluation is expensive, decisions might be cached. Yet this is a **security-sensitive cache**.
 
-Một permission cache key minh họa:
+Illustrative permission cache key:
 
 ```text
 authz:
@@ -954,80 +954,80 @@ authz:
     policyVersion=42
 ```
 
-### 17.1. Bảo đảm đầy đủ dependencies
+### 17.1. Cover all dependencies
 
-Một permission decision có thể phụ thuộc:
+A permission decision can depend on:
 
 - User status (active/disabled).
 - Org membership.
 - Group memberships.
 - Assigned roles.
 - Document owner/classification.
-- Explicit allow/deny ACL.
-- Policy definition.
-- Risk/context request.
+- Explicit allow/deny ACLs.
+- Policy definitions.
+- Request risk/context.
 
-Nếu key hoặc invalidation không bao quát các dependencies quan trọng, cache có thể giữ quyết định “allow” sau khi quyền bị revoke.
+If keys or invalidation omit critical dependencies, the cache can retain an "allow" decision after access is revoked.
 
-### 17.2. TTL không bảo đảm revoke ngay
+### 17.2. TTL does not guarantee immediate revocation
 
-Giả sử TTL là 10 phút, admin thu hồi quyền lúc 09:00:
+Suppose TTL is 10 minutes and an admin revokes access at 09:00:
 
 ```text
-08:59 -> canRead(Bob, Doc) = true -> cache "allow"
+08:59 -> canRead(Bob, Doc) = true -> caches "allow"
 09:00 -> admin revokes permission in DB
-09:01 -> cached "allow" vẫn tồn tại nếu chưa invalidate
+09:01 -> cached "allow" persists unless invalidated
 ```
 
-Nếu policy yêu cầu revoke có hiệu lực tức thì hoặc gần tức thì, TTL 10 phút là không phù hợp.
+If policy demands immediate or near-immediate revocation, a 10-minute TTL is unacceptable.
 
-Lựa chọn:
+Options:
 
-- Invalidate chính xác theo principal/resource khi quyền đổi.
-- Tăng `permissionVersion`/security epoch và đưa vào key.
-- Cache với TTL rất ngắn cộng event invalidation, nếu mức trễ chấp nhận.
-- Không cache kết quả “allow” cho thao tác nhạy cảm, luôn kiểm tra source of truth.
-- Dùng centralized authorization service với contract staleness rõ.
+- Invalidate precisely by principal/resource whenever permissions change.
+- Bump a `permissionVersion`/security epoch embedded in the key.
+- Use a very short TTL combined with event invalidation, if brief lag is acceptable.
+- Never cache "allow" decisions for sensitive actions; always check the source of truth.
+- Use a centralized authorization service with an explicit staleness contract.
 
-### 17.3. Negative caching cũng cần xem xét
+### 17.3. Negative caching also needs care
 
-Cache “DENY” có thể khiến user vừa được cấp quyền vẫn không thể truy cập trong một thời gian. Đây chủ yếu là availability/UX issue, nhưng cũng ảnh hưởng correctness.
+Caching "DENY" can lock out a newly granted user temporarily. This is mainly an availability/UX issue, though it still affects correctness.
 
-Không thiết kế invalidation chỉ cho revoke mà quên grant, group join/leave và resource policy change.
+Never design invalidation solely for revocations while forgetting grants, group joins/leaves, and resource policy edits.
 
-## 18. Khi role hoặc membership thay đổi, cache nào cần bị ảnh hưởng?
+## 18. When roles or memberships change, which caches are affected?
 
-Giả sử Bob được đổi từ ADMIN thành VIEWER. Những lớp dữ liệu liên quan có thể bao gồm:
+Suppose Bob changes from ADMIN to VIEWER. Affected cached layers may include:
 
-| Dữ liệu đang cache | Có cần invalidate/đánh giá lại? | Lý do |
+| Cached data | Needs invalidation / re-evaluation? | Reason |
 |---|---|---|
-| Document entity L2 state không có field quyền theo user | Có thể giữ | Nội dung entity không đổi, nhưng authz phải đánh giá lại |
-| Permission decision `canEdit(Bob, Doc)` | Có | Role vừa đổi |
-| User dashboard DTO đã redacted theo role | Có | View theo quyền đã khác |
-| Query result “admin-only docs for Bob” | Có | Membership/role thay đổi |
-| Session/JWT chứa claim role cũ | Cần chiến lược token/version/revoke | Claim có thể stale ngoài Hibernate |
-| CDN response được cache private data | Phải bảo đảm không phục vụ lại sai actor | Có thể cần purge/no-store |
-| Redis list “documents Bob can read” | Có | Danh sách phụ thuộc ACL/role |
+| `Document` L2 entity state (no per-user permission fields) | Can remain | Entity content unchanged, though authz must re-evaluate |
+| Permission decision `canEdit(Bob, Doc)` | Yes | Role changed |
+| Role-redacted user dashboard DTO | Yes | Authorized view changed |
+| Query result "admin-only docs for Bob" | Yes | Membership/role changed |
+| Session/JWT holding old role claims | Needs token/version/revocation strategy | Claims can go stale outside Hibernate |
+| CDN caching private responses | Must prevent serving to wrong actor | May need purge / `no-store` |
+| Redis list "documents Bob can read" | Yes | List depends on ACL/role |
 
-Một thay đổi role **không nhất thiết làm Document entity state cũ trong L2 sai**, nhưng có thể làm một số **cached authorized views** sai ngay lập tức.
+A role change **does not necessarily make `Document` entity state in L2 wrong**, yet it immediately invalidates **cached authorized views**.
 
-### 18.1. Sửa đúng tầng
+### 18.1. Fix the right layer
 
-Nếu permission policy đổi, evict toàn bộ L2 `Document` chưa chắc giải quyết vấn đề: nếu Spring Cache đang giữ một response “Bob is admin”, response ấy vẫn có thể được trả.
+When permission policies change, evicting all L2 `Document` entries won't fix a Spring Cache still serving "Bob is admin".
 
-Ngược lại, clear quyền cache mà query repository thiếu tenant predicate vẫn không ngăn cross-tenant lookup.
+Conversely, clearing permission caches while repository queries omit tenant predicates won't prevent cross-tenant lookups.
 
-**Inval­i­da­tion phải nhắm vào đúng loại dữ liệu và dependency.**
+**Invalidation must target the right data types and dependencies.**
 
-## 19. Dữ liệu stale trong L1, L2 và permission cache
+## 19. Stale data across L1, L2, and permission caches
 
-Ba dạng stale cần phân biệt:
+Three kinds of staleness to separate:
 
-1. **Entity stale:** Nội dung document trong object/cache khác DB.
-2. **Query stale:** Danh sách document không còn phản ánh status/ACL mới.
-3. **Permission stale:** Quyết định “được xem” không còn đúng sau revoke.
+1. **Entity stale:** Document content in objects/caches differs from DB.
+2. **Query stale:** Document lists no longer reflect updated status/ACL.
+3. **Permission stale:** A "can view" decision remains valid after revocation.
 
-Ví dụ:
+Example:
 
 ```text
 T0: Doc content = "A"; Bob canRead = true
@@ -1037,50 +1037,50 @@ T3: Admin revokes Bob's access
 T4: Bob requests Doc
 ```
 
-Một thiết kế đúng ở T4 phải bảo đảm:
+A sound design at T4 guarantees:
 
-- Bob bị chặn bởi authorization mới, **bất kể content cache đang chứa "A" hay "B"**.
-- Nếu Alice truy cập, content version/freshness theo consistency contract ứng dụng.
-- Không dùng một cache invalidation duy nhất như câu trả lời cho cả hai vấn đề.
+- Bob is blocked by updated authorization, **regardless of whether content cache holds "A" or "B"**.
+- If Alice accesses it, content version/freshness follows the application consistency contract.
+- Never rely on a single cache invalidation call to solve both problems.
 
 ### 19.1. Read-after-write consistency
 
-Một service vừa cập nhật Document và đọc lại trong cùng transaction có thể thấy managed state mới trong L1, nhưng các request khác có thể thấy nội dung cũ từ cache nếu invalidation không nhất quán.
+A service updating a `Document` and reading it again inside the same transaction sees updated managed state in L1, while other requests may see older content from cache if invalidation lags.
 
-Hibernate hỗ trợ nhiều concurrency strategies cho L2 cache; cần chọn theo dữ liệu có được update không và isolation cần đạt. Dù cache coherence tốt, authorization vẫn là bài toán riêng.
+Hibernate supports several L2 concurrency strategies; pick based on whether data updates and needed isolation. Even with strong cache coherence, authorization remains a separate concern.
 
-### 19.2. Long-lived Session và permission revoke
+### 19.2. Long-lived Sessions and permission revocation
 
-Nếu Session mở rất lâu, object có thể đã được load trước khi quyền bị revoke. Service không nên hiểu “object đã trong Session” là được phép dùng vĩnh viễn.
+If a Session stays open too long, objects may have been loaded before permissions were revoked. Services must never treat "object is already in Session" as perpetual authorization.
 
-Đối với operation nhạy cảm, cần kiểm tra quyền hiện tại hoặc security epoch; cân nhắc giảm lifespan của Session. Hibernate Session không phải nơi lưu trữ quyền truy cập dài hạn.
+For sensitive operations, check current permissions or security epochs; shorten Session lifespans. Hibernate Sessions are not long-term permission stores.
 
-## 20. Cache concurrency strategies và giới hạn bảo mật
+## 20. Cache concurrency strategies and security boundaries
 
-Hibernate L2 cache có các concurrency strategies/tùy chọn mapping như:
+Hibernate L2 cache concurrency strategies/mapping options include:
 
 - `READ_ONLY`.
 - `NONSTRICT_READ_WRITE`.
 - `READ_WRITE`.
-- `TRANSACTIONAL` nếu cache provider hỗ trợ.
+- `TRANSACTIONAL` if supported by cache provider.
 
-Những strategy này chủ yếu liên quan **tính nhất quán dữ liệu entity/cache khi có update**, không phải authorization theo user.
+These strategies address **entity/cache data consistency on updates**, not per-user authorization.
 
-### 20.1. READ_ONLY không có nghĩa public
+### 20.1. `READ_ONLY` does not mean public
 
-Một Document ít thay đổi có thể dùng READ_ONLY cache nếu dữ liệu thực sự immutable theo mapping, nhưng vẫn có thể là ADMIN_ONLY. Không vì cache read-only mà cho mọi user đọc.
+A rarely modified `Document` can use `READ_ONLY` caching if truly immutable per mapping, while remaining `ADMIN_ONLY`. Never expose read-only cached data to unauthorized users.
 
-### 20.2. NONSTRICT_READ_WRITE có cửa sổ stale
+### 20.2. `NONSTRICT_READ_WRITE` has a stale window
 
-Dữ liệu có thể bị stale ngắn hạn theo contract concurrency strategy. Với dữ liệu công khai hoặc ít nhạy, điều này có thể chấp nhận. Với quyết định quyền truy cập, **đừng lấy strategy entity cache làm mô hình revoke**.
+Data can stay briefly stale per concurrency strategy contract. Acceptable for public or low-sensitivity data; for access decisions, **never treat entity cache strategies as revocation models**.
 
-### 20.3. TRANSACTIONAL phụ thuộc provider
+### 20.3. `TRANSACTIONAL` depends on the provider
 
-Một cache provider hỗ trợ transactional semantics không tự biết các giao dịch bên ngoài như IAM service, message bus, hay thay đổi JWT. Cần thiết kế consistency xuyên hệ thống riêng.
+A transaction-aware cache provider does not automatically know about external transactions in IAM services, message buses, or JWT changes. Design cross-system consistency separately.
 
-## 21. Soft delete và phân tách dữ liệu
+## 21. Soft deletes and data isolation
 
-Nhiều ứng dụng đánh dấu bản ghi bị xóa:
+Many applications mark deleted rows:
 
 ```java
 private Instant deletedAt;
@@ -1099,31 +1099,31 @@ List<Document> docs = em.createQuery("""
     .getResultList();
 ```
 
-Nếu một Document bị soft-delete, không chỉ entity state mà cả cached list/DTO/permission views có thể phải được invalidated.
+When a `Document` is soft-deleted, not only entity state but cached lists, DTOs, and permission views may require invalidation.
 
-### 21.1. Query cache cũ có thể giữ IDs của deleted items
+### 21.1. Stale query caches can retain deleted item IDs
 
-Hibernate query cache có cơ chế invalidation dựa trên tracked query spaces khi updates do Hibernate quản lý. Nhưng native SQL/external writers, customized cache hoặc application-level list cache có thể không được đồng bộ.
+Hibernate's query cache invalidates via tracked query spaces for Hibernate-managed updates. Yet native SQL/external writers, custom caches, or app-level list caches can fall out of sync.
 
-Không dùng cached document list mà bỏ qua check soft delete nếu đối tượng có thể đã bị xóa.
+Never skip soft-delete checks on cached document lists if items can be deleted.
 
-### 21.2. Direct ID lookup và soft delete
+### 21.2. Direct ID lookups and soft deletes
 
-Một code path dùng `em.find(Document.class, id)` trong manual soft-delete model có thể lấy entity có `deletedAt != null` nếu không có restriction đúng. Cache hit càng làm việc bỏ qua predicate dễ bị giấu khỏi SQL logs.
+A code path calling `em.find(Document.class, id)` under manual soft deletes can return an entity with `deletedAt != null` unless restricted properly. Cache hits make missing predicates even easier to overlook in SQL logs.
 
-Tầng service/repository phải thống nhất chính sách “deleted resources không thể truy cập” qua mọi path.
+Service/repository layers must enforce "deleted resources are inaccessible" uniformly across all paths.
 
-### 21.3. Hibernate @SoftDelete là tính năng theo version
+### 21.3. Hibernate `@SoftDelete` is version-dependent
 
-Hibernate hỗ trợ mapping soft delete chuyên biệt ở các phiên bản nhất định; các phiên bản cũ có thể dùng `@SQLDelete`, `@Where` hoặc `@Filter`.
+Hibernate supports dedicated soft-delete mappings in specific releases; older versions use `@SQLDelete`, `@Where`, or `@Filter`.
 
-Tính năng mapping có hỗ trợ query direct lookup, association, bulk HQL, L2 cache và native SQL thế nào cần kiểm thử theo đúng version. Không mặc định mọi loại mutation và cache đều tuân một cách hoàn hảo nếu không có test.
+Verify how your exact version handles direct lookups, associations, bulk HQL, L2 caches, and native SQL under soft-delete mappings. Never assume every mutation and cache honors it flawlessly without tests.
 
-## 22. Bulk HQL/Criteria DML và cache isolation
+## 22. Bulk HQL/Criteria DML and cache isolation
 
-Bulk DML có thể cập nhật nhiều rows mà không đi qua dirty checking từng entity.
+Bulk DML updates many rows without per-entity dirty checking.
 
-Ví dụ:
+Example:
 
 ```java
 int updated = em.createQuery("""
@@ -1136,19 +1136,19 @@ int updated = em.createQuery("""
     .executeUpdate();
 ```
 
-Cần nhớ:
+Remember:
 
-- Bulk DML không tự refresh các managed entities đang trong L1.
-- L2/query cache có cơ chế invalidation riêng khi Hibernate biết query spaces, tùy version/strategy.
-- `@Version` có thể không tăng tự động như entity lifecycle update.
-- Entity listeners/callbacks không chạy per-row.
-- Nếu mutation ảnh hưởng visibility, application caches/authorized views cần được invalidated tương ứng.
+- Bulk DML does not refresh managed entities sitting in L1.
+- L2/query caches use separate invalidation when Hibernate knows query spaces, depending on version/strategy.
+- `@Version` may not increment automatically like entity lifecycle updates.
+- Entity listeners/callbacks do not execute per row.
+- If mutations affect visibility, application caches/authorized views must invalidate accordingly.
 
-### 22.1. Đừng dựa vào SQL WHERE của SELECT để scope UPDATE/DELETE
+### 22.1. Do not rely on SELECT's WHERE clauses to scope UPDATE/DELETE
 
-Một query SELECT có tenant predicate không có nghĩa một bulk UPDATE viết riêng cũng có predicate ấy. Cần xác minh tenant restriction được Hibernate áp dụng đúng cho **bulk DML path**, hoặc đưa predicate tenant tường minh khi dùng manual scoping.
+Having a tenant predicate on SELECTs does not add it to a separate bulk UPDATE. Verify Hibernate applies tenant restrictions on **bulk DML paths**, or write the tenant predicate explicitly under manual scoping.
 
-Ví dụ dangerous HQL:
+Dangerous HQL example:
 
 ```sql
 update Document d
@@ -1156,69 +1156,69 @@ set d.status = 'ARCHIVED'
 where d.status = 'EXPIRED'
 ```
 
-Nếu không dùng tenant-aware Hibernate mechanism phù hợp và dữ liệu chung bảng, câu query này có thể ảnh hưởng nhiều tổ chức.
+Without an active tenant-aware Hibernate mechanism on shared tables, this statement affects multiple organizations.
 
-### 22.2. Clear không phải security invalidation
+### 22.2. `clear` is not security invalidation
 
-`em.clear()` xóa state managed trong một EntityManager, không xóa:
+`em.clear()` drops managed state in one `EntityManager`; it does not clear:
 
 - Redis/Spring Cache entries.
-- L2 cache ở mọi SessionFactory.
+- L2 caches across other `SessionFactory` instances.
 - Browser/CDN caches.
-- Permission decisions ngoài database.
+- External permission decisions.
 
-Mỗi tầng cần invalidation riêng dựa trên contract.
+Each layer requires its own contract-based invalidation.
 
-## 23. Native SQL, scheduled jobs và external writes
+## 23. Native SQL, scheduled jobs, and external writes
 
-Background jobs thường chạy mà không có HTTP request principal. Điều này làm tenant context resolution phức tạp hơn:
+Background jobs often run without an HTTP request principal, complicating tenant context resolution:
 
 ```text
 Job: archive all expired documents
 
-Question:
-    Chạy cho tenant nào?
-    Có quyền xử lý mọi tenant không?
-    Session/connection đang gắn tenant nào?
-    Cập nhật cache sau job thế nào?
+Questions:
+    Running for which tenant?
+    Authorized to touch all tenants?
+    Which tenant is bound to Session/connection?
+    How are caches updated afterward?
 ```
 
-### 23.1. Tránh fallback tenant mặc định không được kiểm soát
+### 23.1. Avoid uncontrolled default-tenant fallbacks
 
-Nếu resolver không tìm thấy tenant rồi trả “default” hoặc dùng tenant cuối cùng trong ThreadLocal, job có thể ghi dữ liệu sai tổ chức.
+If a resolver finds no tenant and defaults to `"default"` or reuses the last `ThreadLocal` tenant, the job can corrupt another organization's data.
 
-Với job tenant-scoped:
+For tenant-scoped jobs:
 
-- Truyền tenant ID như một tham số job được xác thực/ủy quyền.
-- Mở Session/transaction cho tenant đó.
-- Xử lý và đóng trước khi chuyển tenant.
-- Ghi metrics/audit gắn tenant.
-- Không reuse EntityManager cũ giữa tenants.
+- Pass tenant ID explicitly as a validated/authorized job parameter.
+- Open a Session/transaction for that specific tenant.
+- Process and close before moving to the next tenant.
+- Tag metrics/audit logs with the tenant.
+- Never reuse an old `EntityManager` across tenants.
 
-Với job cross-tenant do hệ thống quản trị, phải có **privileged execution mode** được thiết kế riêng và kiểm toán, không lách bằng cách tắt filter trong một Session người dùng.
+Cross-tenant admin jobs must use an explicitly designed and audited **privileged execution mode**, never by disabling filters inside a user Session.
 
 ### 23.2. Async propagation
 
-`ThreadLocal` từ web request không tự đi qua mọi `@Async`, executor hoặc reactive context. Tenant ID hoặc principal có thể bị mất, thừa hưởng sai từ thread pooled hoặc còn giá trị cũ.
+`ThreadLocal` from web requests does not automatically cross `@Async`, executors, or reactive contexts. Tenant IDs or principals can get lost, inherited wrongly from pooled threads, or retain stale values.
 
-Một API tốt nhận explicit verified tenant context hoặc dùng propagation được framework hỗ trợ và có cleanup rõ; tuyệt đối không dùng giá trị tenant còn sót từ request trước.
+Good APIs pass verified tenant contexts explicitly or use framework-managed context propagation with strict cleanup—never leftover values from earlier requests.
 
-### 23.3. JDBC direct writes
+### 23.3. Direct JDBC writes
 
-Nếu một job chạy JDBC UPDATE trực tiếp, Hibernate cache/permission cache có thể không nhận được sự kiện thay đổi.
+When a job runs direct JDBC UPDATEs, Hibernate caches and permission caches may miss the change event.
 
-Tùy yêu cầu, hãy:
+Depending on requirements:
 
-- Evict cache entries/regions tương ứng.
-- Cập nhật authorization version.
-- Phát domain/data change events sau commit qua outbox/CDC.
-- Hoặc cấm external writers thay đổi dữ liệu mà không đi qua đồng bộ cache được thiết kế.
+- Evict matching cache entries/regions.
+- Bump authorization versions.
+- Publish post-commit domain/data change events via outbox/CDC.
+- Or forbid external writers from bypassing designed cache synchronization.
 
-## 24. Database row-level security như tuyến phòng thủ bổ sung
+## 24. Database Row-Level Security as defense-in-depth
 
-Một số database (ví dụ PostgreSQL) hỗ trợ **Row-Level Security (RLS)**. Nó cho phép DB áp policy theo identity/tenant context cho queries.
+Some databases (e.g., PostgreSQL) support **Row-Level Security (RLS)**, enforcing row policies by identity/tenant context in SQL queries.
 
-Ví dụ ý tưởng PostgreSQL:
+Conceptual PostgreSQL example:
 
 ```sql
 CREATE POLICY document_tenant_policy
@@ -1231,58 +1231,58 @@ USING (
 );
 ```
 
-Đây là ví dụ khái niệm; triển khai production cần `ENABLE ROW LEVEL SECURITY`, xác định policy INSERT/UPDATE (WITH CHECK), roles/BYPASSRLS, owner behavior, câu lệnh `SET LOCAL`, connection lifecycle, error nếu context chưa có, và migration/testing thích hợp.
+This is conceptual; production setups need `ENABLE ROW LEVEL SECURITY`, INSERT/UPDATE policies (`WITH CHECK`), roles/`BYPASSRLS`, table-owner handling, `SET LOCAL` statements, connection lifecycle guards, fail-closed errors if context is unset, and thorough migration/testing.
 
-### 24.1. RLS không tự bảo vệ cache nằm trước database
+### 24.1. RLS does not protect caches sitting in front of the database
 
-Nếu application cache trả DTO trực tiếp mà không đánh DB, policy RLS không chạy trong request đó.
+If an application cache returns DTOs directly without hitting the DB, RLS policies never execute for that request.
 
-Vì vậy, **RLS giúp phòng thủ SQL path**, nhưng API/service/cache vẫn phải bảo đảm authorization và cache key phù hợp.
+Therefore, **RLS hardens SQL paths**, while APIs, services, and caches must still enforce authorization and proper cache keys.
 
-### 24.2. Pooled connections cần reset context
+### 24.2. Pooled connections must reset context
 
-Nếu connection được dùng cho org A rồi trả pool, request org B không được thừa hưởng `app.current_organization=org-a`.
+If a connection served org A and returns to the pool, org B's request must never inherit `app.current_organization=org-a`.
 
-Dùng transaction-local settings (`SET LOCAL`) hoặc một cơ chế đảm bảo reset/restore đúng trên mọi path, kể cả exception, theo hướng dẫn DB/provider. Kiểm thử trên pool thật thay vì chỉ chạy connection đơn lẻ.
+Use transaction-local settings (`SET LOCAL`) or mechanisms guaranteeing reset/restore on all paths including exceptions, per DB/provider guidance. Test against real connection pools, not standalone connections.
 
-## 25. Lựa chọn cache theo mức độ nhạy cảm
+## 25. Choosing caching based on sensitivity
 
-Không phải entity nào cũng nên cache theo cùng cách.
+Not every entity should be cached alike.
 
-| Loại dữ liệu | Chiến lược thường phù hợp |
+| Data type | Generally fitting strategy |
 |---|---|
-| Reference data public, immutable | Cache lâu, có namespace/version rõ |
-| Product catalog riêng org, ít đổi | Tenant-aware L2 hoặc DTO cache theo org |
-| Document nội bộ có ACL | Cache entity content nếu phù hợp; kiểm tra quyền mỗi request |
-| Authorized document list theo user | Tránh cache dài hoặc cần permission-version/invalidation |
-| User permission decision | Có thể không cache, hoặc TTL rất ngắn + revoke-driven invalidation |
-| Financial record nhạy cảm | Ưu tiên correctness/authorization, chỉ cache khi threat model rõ |
-| One-time token, secret, credential | Không lưu raw secret trong cache rộng; xác định nguyên tắc bảo mật riêng |
-| Audit/event log | Thường cần consistency và kiểm soát access; cân nhắc cache read-only theo scope |
+| Public, immutable reference data | Long-lived cache with clear namespace/version |
+| Per-org product catalog, low churn | Tenant-aware L2 or per-org DTO cache |
+| Internal documents with ACLs | Cache entity content if suitable; check permissions per request |
+| Per-user authorized document list | Avoid long caching or require permission-version/invalidation |
+| User permission decisions | Skip caching, or very short TTL + revoke-driven invalidation |
+| Sensitive financial records | Prioritize correctness/authorization; cache only with clear threat model |
+| One-time tokens, secrets, credentials | Never place raw secrets in general caches; enforce strict security policies |
+| Audit/event logs | Usually require consistency and strict access control; consider scoped read-only caching |
 
-### 25.1. Không phải cứ bật L2 là tăng tốc
+### 25.1. Enabling L2 does not always speed things up
 
-L2 hiệu quả khi cùng entity được đọc lặp lại giữa các Sessions và cơ chế invalidation đủ rẻ. Với dữ liệu liên tục thay đổi, L2 có thể tạo overhead và cache churn.
+L2 pays off when the same entity is re-read across Sessions and invalidation is cheap. For continuously mutating data, L2 creates overhead and churn.
 
-Với tenant data có số lượng rất lớn nhưng mỗi row chỉ đọc một lần, L2 có thể chiếm memory vô ích. Hãy đo hit rate theo tenant và entity region.
+For massive tenant datasets read once per row, L2 wastes RAM. Measure hit rates per tenant and entity region.
 
-### 25.2. Cache budget theo tổ chức
+### 25.2. Per-organization cache budgets
 
-Một tenant lớn có thể chiếm phần lớn cache, đẩy hot data của các tenant nhỏ ra. Đây là vấn đề **fairness và performance isolation**, khác với rò rỉ bảo mật, nhưng cũng quan trọng với SaaS.
+One huge tenant can dominate cache capacity, evicting smaller tenants' hot data. This is a **fairness and performance isolation** concern—distinct from security leaks, yet crucial for SaaS stability.
 
-Có thể cân nhắc:
+Consider:
 
-- Cache region/namespace theo loại dữ liệu.
-- TTL/size/eviction policy.
-- Quota/per-tenant budgeting trong custom cache.
-- Metrics cache hit/miss/eviction theo tenant (tránh high-cardinality labels quá lớn).
-- Giới hạn query cache user-specific có nhiều keys.
+- Regions/namespaces partitioned by data category.
+- TTL/size/eviction policies.
+- Quotas/per-tenant budgets in custom caches.
+- Cache hit/miss/eviction metrics per tenant (avoiding excessive high-cardinality labels).
+- Bounding user-specific query caches with large keyspaces.
 
-## 26. Hibernate CacheMode và query hints
+## 26. Hibernate `CacheMode` and query hints
 
-Hibernate có API/configuration liên quan cache usage như `CacheMode`, `@Cache`, `@Cacheable`, query cache hints và RegionFactory.
+Hibernate provides cache controls such as `CacheMode`, `@Cache`, `@Cacheable`, query cache hints, and `RegionFactory`.
 
-Ví dụ đánh dấu entity được cache ở L2 theo Hibernate:
+Example marking an entity for L2 caching in Hibernate:
 
 ```java
 import org.hibernate.annotations.Cache;
@@ -1298,7 +1298,7 @@ public class Document {
 }
 ```
 
-Ví dụ query hint cacheable:
+Example cacheable query hint:
 
 ```java
 List<Document> docs = em.createQuery("""
@@ -1310,21 +1310,21 @@ List<Document> docs = em.createQuery("""
     .getResultList();
 ```
 
-Các ví dụ đòi Hibernate cache provider/configuration phù hợp; tên hint/property có thể khác theo version.
+These examples require a compatible Hibernate cache provider/configuration; exact hint/property names can vary by version.
 
-### 26.1. CacheMode không thay authorization
+### 26.1. `CacheMode` does not replace authorization
 
-Việc bật `CacheMode.GET` hoặc tắt query cache không tự bảo vệ resource nếu repository thiếu org predicate và service thiếu policy.
+Setting `CacheMode.GET` or disabling query caching does not protect resources if repositories omit org predicates and services omit policy checks.
 
-### 26.2. Test cả cache enabled và disabled
+### 26.2. Test with caching both enabled and disabled
 
-Một lỗi bảo mật bị che khi cache disabled nhưng xuất hiện khi cache enabled thường nằm ở caching boundaries hoặc key scoping. Ngược lại, nếu test chỉ chạy cache hit mà không kiểm tra SQL path, có thể bỏ sót query thiếu tenant restriction.
+Security bugs hidden when caching is off yet surfacing when caching is on point to caching boundaries or key scoping. Conversely, testing only cache hits can miss SQL paths lacking tenant restrictions.
 
-## 27. Thiết kế repository an toàn cho manual org-scoping
+## 27. Designing safe repositories for manual org-scoping
 
-Với ứng dụng không dùng Hibernate tenant discriminator tự động, một repository pattern có thể chủ động đưa `organizationId` vào mọi query quan trọng.
+When not using automatic Hibernate tenant discriminators, repositories should explicitly require `organizationId` across all critical queries.
 
-Ví dụ:
+Example:
 
 ```java
 public interface DocumentReader {
@@ -1372,19 +1372,19 @@ public class JpaDocumentReader implements DocumentReader {
 }
 ```
 
-Ví dụ giả định `Document` có `organizationId` và `deletedAt`. `setMaxResults(2)` hữu ích để phát hiện cardinality nếu schema cho phép nhiều logical IDs; nếu `id` đã là PK toàn cục, có thể đơn giản hơn.
+This assumes `Document` has `organizationId` and `deletedAt`. `setMaxResults(2)` helps catch cardinality anomalies if the schema permits multiple logical IDs; if `id` is already a global PK, it can be simpler.
 
-### 27.1. Không để controller gọi EntityManager trực tiếp
+### 27.1. Do not let controllers call `EntityManager` directly
 
-Khi mỗi controller tự viết HQL, khả năng quên tenant predicate cao. Đóng gói scoped repository và authorization service giúp giảm bề mặt lỗi.
+When every controller writes ad-hoc HQL, forgetting a tenant predicate becomes likely. Encapsulating scoped repositories and authorization services shrinks the bug surface.
 
-### 27.2. Một repository scoped không thay resource policy
+### 27.2. Scoped repositories do not replace resource policies
 
-`findVisibleCandidate` chỉ tìm resource trong organization và không soft-deleted. Nó chưa nhất thiết kiểm tra document-level ACL. Service phải phân biệt “candidate in scope” và “authorized for action”.
+`findVisibleCandidate` only verifies the resource belongs to the organization and is not soft-deleted. It does not check document-level ACLs. Services must distinguish "candidate in scope" from "authorized for action".
 
-### 27.3. Repository phải có mutation methods scoped
+### 27.3. Repositories must also scope mutation methods
 
-Không chỉ SELECT:
+Not just SELECTs:
 
 ```java
 int changed = em.createQuery("""
@@ -1399,11 +1399,11 @@ int changed = em.createQuery("""
     .executeUpdate();
 ```
 
-Đối với UPDATE/DELETE, còn cần policy action WRITE/DELETE, versioning, callbacks và cache invalidation. Query có org predicate đúng chỉ giải quyết tenant scope, chưa đủ authorization.
+For UPDATE/DELETE, you still need WRITE/DELETE action policies, versioning, callbacks, and cache invalidation. An org predicate handles tenant scoping alone, not full authorization.
 
-## 28. Cache authorization ở đâu trong service?
+## 28. Where does authorization sit relative to caching in services?
 
-Một use case update document:
+A document update use case:
 
 ```java
 @Transactional
@@ -1431,32 +1431,32 @@ public void renameDocument(
 }
 ```
 
-Nếu dùng Hibernate dirty checking, update đi qua entity lifecycle và cache synchronization theo mapping. Nếu dùng bulk HQL/Criteria, phải thiết kế thêm optimistic locking, callback/audit và invalidation.
+With Hibernate dirty checking, updates flow through entity lifecycles and cache synchronization per mapping. With bulk HQL/Criteria, explicitly design optimistic locking, callbacks/auditing, and invalidation.
 
-### 28.1. Không kiểm tra quyền sau khi đã sửa object
+### 28.1. Never check permissions after mutating the object
 
-Nếu service đổi field rồi mới gọi policy, có thể xảy ra trường hợp exception bị bắt không đúng hoặc transaction tiếp tục commit thay đổi trái phép.
+If a service edits fields before running policy checks, poorly caught exceptions or transaction edge cases can commit unauthorized changes.
 
-Cấu trúc an toàn: xác minh membership và permission trước mutation, transaction rollback đúng nếu có lỗi, và kiểm tra concurrency/row-level invariant phù hợp.
+Safer pattern: verify membership and permissions prior to mutation, roll back transactions cleanly on errors, and enforce concurrency/row-level invariants.
 
-### 28.2. Quyền không được áp bằng cách sửa chính cached entity
+### 28.2. Never encode permissions by mutating the cached entity itself
 
-Đừng làm:
+Do not write:
 
 ```java
 Document doc = em.find(Document.class, id);
 
-// Sai: dùng field trên entity để ghi quyết định riêng cho user.
+// Wrong: using a field on the entity to store per-user decisions.
 doc.setCanEditForCurrentUser(policy.canEdit(user, doc));
 ```
 
-Nếu `canEditForCurrentUser` là property persistent, thao tác ấy có thể ghi dữ liệu của user hiện tại vào entity dùng chung, dẫn tới sai permission cho user khác.
+If `canEditForCurrentUser` is persistent, it could write the current user's privilege into a shared entity, granting wrong permissions to subsequent users.
 
-Permission flags nên nằm trong DTO/view model user-specific, không được lưu như thuộc tính chung của entity trừ khi domain thực sự mô hình hóa nó.
+Permission flags belong in user-specific DTOs/view models, never on shared entity attributes unless genuinely part of the domain model.
 
-## 29. DTO projection và cache: giới hạn dữ liệu trả về
+## 29. DTO projections and caching: limiting returned data
 
-Một query DTO:
+A DTO query:
 
 ```java
 public record DocumentSummary(
@@ -1466,7 +1466,7 @@ public record DocumentSummary(
 ) {}
 ```
 
-Có thể tạo:
+Might run:
 
 ```java
 List<DocumentSummary> summaries = em.createQuery("""
@@ -1480,105 +1480,105 @@ List<DocumentSummary> summaries = em.createQuery("""
     .getResultList();
 ```
 
-Nhưng nếu `classification = "CONFIDENTIAL"` yêu cầu ADMIN, DTO projection chưa tự loại row đó. Nếu `title` cũng nhạy cảm, một DTO cache chung tenant có thể lộ thông tin chỉ từ list view.
+Yet if `classification = "CONFIDENTIAL"` requires ADMIN, the DTO projection hasn't filtered out that row. If `title` itself is sensitive, caching tenant-wide DTO lists leaks information in list views.
 
-### 29.1. Hai mẫu thiết kế
+### 29.1. Two design patterns
 
-**Mẫu A — data-first, authorize-before-return:**
+**Pattern A — data-first, authorize-before-return:**
 
-1. Cache entity/DTO chung theo org+ID.
-2. Kiểm tra permission ở service.
-3. Map/redact fields theo actor.
-4. Trả user-specific response; không cache chung response ấy.
+1. Cache shared entities/DTOs by org+ID.
+2. Check permissions in the service.
+3. Map/redact fields per actor.
+4. Return user-specific responses without putting them in a shared cache.
 
-**Mẫu B — query policy-aware:**
+**Pattern B — policy-aware queries:**
 
-1. Truy vấn chỉ những document mà actor được phép đọc.
-2. Dùng ACL/role predicates và tenant restriction.
-3. Nếu cache kết quả, phải có key + invalidation theo actor/policy.
-4. Đảm bảo quyền cập nhật ở external IAM cũng được phản ánh.
+1. Query only documents the actor may read.
+2. Apply ACL/role predicates and tenant restrictions.
+3. If caching results, key + invalidate by actor/policy.
+4. Ensure external IAM updates also propagate.
 
-Mẫu nào phù hợp tùy tần suất ACL thay đổi, độ nhạy, số lượng document và query performance.
+Which pattern fits depends on ACL churn rate, sensitivity, document counts, and query cost.
 
-### 29.2. Không serialize JPA entity trực tiếp
+### 29.2. Never serialize JPA entities directly
 
-Trả entity nguyên vẹn qua REST JSON có thể:
+Returning raw entities over REST JSON risks:
 
-- Tải lazy associations ngoài ý định.
-- Gặp `LazyInitializationException`.
-- Rò field nội bộ mà DTO không định xuất.
-- Serialize user/tenant associations.
-- Truy vấn N+1 không kiểm soát.
+- Accidentally triggering lazy associations.
+- Hitting `LazyInitializationException`.
+- Exposing internal fields absent from API contracts.
+- Serializing user/tenant associations.
+- Uncontrolled N+1 queries.
 
-DTO theo API contract và chính sách field-level authorization là lựa chọn dễ bảo vệ hơn.
+API-contract DTOs paired with field-level authorization are much easier to safeguard.
 
-## 30. HTTP response cache và CDN
+## 30. HTTP response caches and CDNs
 
-Các tầng cache bên ngoài JVM không hiểu Hibernate tenant key.
+Cache layers outside the JVM do not understand Hibernate tenant keys.
 
-Ví dụ API:
+API example:
 
 ```http
 GET /api/documents/101
 Authorization: Bearer ...
 ```
 
-Nếu CDN/cache proxy lưu response dưới URL duy nhất `/api/documents/101` rồi trả cho user khác, dữ liệu có thể bị lộ dù Hibernate L2 tenant-safe.
+If a CDN or caching proxy caches the response under the bare URL `/api/documents/101` and serves it to another user, data leaks even when Hibernate L2 is completely tenant-safe.
 
-### 30.1. Đối với phản hồi riêng tư
+### 30.1. For private responses
 
-Thường cân nhắc:
+Consider headers like:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-Đây là lựa chọn bảo thủ cho thông tin nhạy cảm; kiểm tra semantics caching HTTP và policy ứng dụng. Nếu có nhu cầu cache client-side, có thể dùng `private` với quy định freshness phù hợp thay vì `no-store`, nhưng phải hiểu dữ liệu người dùng trên shared devices.
+This is a conservative choice for sensitive information; review HTTP caching semantics and application policy. Where client-side caching is needed, use `private` with appropriate freshness rules instead of `no-store`, keeping shared-device risks in mind.
 
-### 30.2. Không dựa vào Vary: Authorization một cách mù quáng
+### 30.2. Do not rely blindly on `Vary: Authorization`
 
-CDN/reverse proxy có behavior cache keys và header handling khác nhau. Một số cache không lưu authenticated responses mặc định, một số có thể được cấu hình override. Cần kiểm tra cấu hình thực tế, không suy luận toàn bộ authorization header luôn là một phần key.
+CDNs and reverse proxies differ in cache key construction and header handling. Some never cache authenticated responses by default, while others can be overridden. Verify actual proxy configuration instead of assuming the entire `Authorization` header always partitions cache keys.
 
-### 30.3. Browser/client cache sau logout
+### 30.3. Browser/client caches after logout
 
-Nếu dữ liệu nhạy cảm được cache phía client, logout hoặc chuyển org cần chính sách xóa state local, query caches của frontend và pagination results. Một backend tenant-safe vẫn có thể hiển thị dữ liệu org cũ trong UI nếu client state không được reset.
+If sensitive data is cached client-side, logging out or switching orgs must clear local state, frontend query caches, and paginated lists. A tenant-safe backend still exposes stale org data in the UI if client state is not reset.
 
-## 31. Chuyển organization trong cùng tài khoản
+## 31. Switching organizations within the same account
 
-Một user có thể là thành viên nhiều org và có UI chọn “Current organization”.
+A user belonging to multiple organizations may have a "Current organization" switcher.
 
-Khi chuyển từ org A sang org B:
+When switching from org A to org B:
 
-1. Server xác minh membership của org B.
-2. Tạo context/transaction mới gắn tenant B.
-3. Không tái sử dụng `EntityManager` chứa entities của A.
-4. Xóa hoặc phân namespace application/frontend caches theo org.
-5. Làm mới dữ liệu trang/list và permission state.
-6. Bảo đảm background requests đang chạy từ org A không ghi đè response của org B.
+1. Server verifies membership in org B.
+2. Opens a fresh context/transaction bound to tenant B.
+3. Never reuses an `EntityManager` holding A's entities.
+4. Clears or namespaces application/frontend caches by org.
+5. Refreshes page/list data and permission state.
+6. Prevents in-flight background requests from org A from overwriting org B's UI.
 
-### 31.1. Race condition ở frontend
+### 31.1. Frontend race conditions
 
-Ví dụ:
+Example:
 
 ```text
-T0: UI ở org A, gọi fetch /documents
-T1: user chuyển sang org B
-T2: UI gọi fetch /documents cho B
-T3: response A đến sau B
-T4: UI ghi response A vào danh sách hiện tại
+T0: UI on org A calls fetch /documents
+T1: user switches to org B
+T2: UI calls fetch /documents for B
+T3: response A arrives after B
+T4: UI overwrites current list with response A
 ```
 
-Đây không phải lỗi Hibernate, nhưng kết quả vẫn là **data isolation bị phá ở tầng hiển thị**.
+This is not a Hibernate bug, yet **data isolation still breaks at the presentation layer**.
 
-Client cần key theo org/actor và bỏ qua stale responses khi active org thay đổi, ví dụ hủy request hoặc so sánh request scope trước khi render.
+Clients must key state by org/actor and discard stale responses when active org changes—e.g., canceling requests or verifying request scope before rendering.
 
-### 31.2. Server không dùng mutable global currentOrg
+### 31.2. Never use a mutable global `currentOrg` on the server
 
-Một biến static hoặc singleton giữ current org cuối cùng sẽ gây race giữa requests/threads. Tenant context cần được scope theo request/transaction/async execution và validate chặt.
+A static field or singleton tracking the last active org causes cross-request/cross-thread races. Tenant context must be strictly scoped per request/transaction/async execution and tightly validated.
 
-## 32. Permission revocation qua message/event
+## 32. Permission revocation via messages/events
 
-Khi admin thu hồi quyền, nhiều hệ thống phát event:
+When an admin revokes access, many systems publish an event:
 
 ```text
 PermissionRevoked {
@@ -1590,56 +1590,56 @@ PermissionRevoked {
 }
 ```
 
-Các service/cache subscribers có thể:
+Service/cache subscribers can then:
 
-- Xóa permission decisions liên quan.
-- Tăng security epoch để bỏ cache keys cũ.
+- Evict matching permission decisions.
+- Increment a security epoch to obsolete old cache keys.
 - Purge user-specific document lists/DTOs.
-- Cập nhật local caches.
-- Giới hạn sử dụng old session/token theo policy.
+- Update local caches.
+- Limit reuse of old sessions/tokens per policy.
 
-### 32.1. Pub/sub không tự bảo đảm delivery
+### 32.1. Pub/sub does not guarantee delivery by itself
 
-Nếu message mất hoặc consumer down, cache có thể stale. Với yêu cầu revoke nghiêm ngặt, cần thiết kế:
+If messages drop or consumers go down, caches go stale. Strict revocation requirements call for:
 
-- Durable outbox/stream.
-- Retry và idempotency.
-- Version-based checks với source of truth.
-- TTL như cơ chế dự phòng, không phải bảo đảm duy nhất.
-- Fail-closed behavior khi không thể xác minh quyền cho thao tác nhạy cảm.
+- Durable outbox/streams.
+- Retries and idempotency.
+- Version-based checks against the source of truth.
+- TTLs as fallback safety nets, never sole guarantees.
+- Fail-closed behavior when permissions cannot be verified for sensitive operations.
 
-### 32.2. Invalidation phải xảy ra đúng lúc
+### 32.2. Invalidation must fire at the right moment
 
-Nếu cập nhật ACL trong transaction DB nhưng phát event **trước commit**, subscriber có thể invalidate cache rồi sau đó request khác lại cache quyền cũ trước khi commit.
+Updating ACLs in a DB transaction while publishing invalidation **before commit** lets a subscriber clear the cache right before another concurrent request reads and re-caches the old permission.
 
-Nếu transaction rollback, invalidation không gây leak trực tiếp nhưng có thể tạo hiệu ứng không cần thiết. Một thiết kế vững là ghi event/outbox trong transaction và phát sau commit khi dữ liệu đã bền vững.
+If the transaction rolls back, premature invalidation doesn't leak data directly yet causes needless churn. A solid pattern writes events/outbox records inside the DB transaction and publishes after commit once data is durable.
 
-## 33. Threat model: những đường rò dữ liệu thường gặp
+## 33. Threat model: common data leakage vectors
 
-| Rủi ro | Nguyên nhân | Biện pháp chính |
+| Risk | Cause | Primary mitigation |
 |---|---|---|
-| Cross-tenant cache hit | App cache key chỉ dùng entity ID | Key theo tenant đã xác minh |
-| Cross-tenant Session reuse | Session được dùng lại khi đổi org | Session/transaction riêng cho từng tenant |
-| Incorrect tenant resolver | Tin header chưa được xác thực | Resolve từ authenticated + authorized context |
-| Unauthorized same-tenant read | L2 hit rồi bỏ qua ACL | Check authorization mỗi request |
-| Stale allow after revoke | Permission cache TTL quá dài | Invalidate/version hoặc không cache allow |
-| Cached admin DTO cho viewer | DTO user-specific cache theo org | Tách cache data khỏi authorized view |
-| Unscoped find(id) | Manual tenant model không áp WHERE | Scoped repository/tenant-aware mapping |
-| Native SQL bypass | Thiếu org predicate/filter/RLS | Scope native queries + DB policy |
-| User-specific query cache stale | ACL thay đổi ngoài Hibernate | Invalidate, policy-version, cache strategy |
-| Soft-deleted row vẫn hiện | Cached list/lookup cũ | Visibility checks và invalidation |
-| Wrong org in async job | Tenant context không propagate/cleanup | Explicit verified tenant context |
-| Connection schema leak | Pool reuse connection chưa reset | Correct tenant connection provider/cleanup |
-| Foreign-key cross-tenant link | FK không gắn tenant | Composite tenant-aware FK |
-| Frontend shows previous org data | Client cache key/state không reset | Namespace theo org và chặn stale response |
-| CDN caches private response | Response cache key không phân principal | Private/no-store, CDN policy |
-| Cache keys reveal secrets | Raw token/PII trong key/log | Internal identifiers, masking, limited access |
+| Cross-tenant cache hit | App cache key uses only entity ID | Key by verified tenant |
+| Cross-tenant Session reuse | Session reused across org switch | Dedicated Session/transaction per tenant |
+| Faulty tenant resolver | Trusts unverified HTTP headers | Resolve from authenticated + authorized context |
+| Unauthorized same-tenant read | L2 hits then skips ACL | Enforce authorization on every request |
+| Stale allow after revoke | Permission cache TTL too long | Invalidate/version or skip caching allow |
+| Cached admin DTO served to viewer | User-specific DTO cached org-wide | Separate data caching from authorized views |
+| Unscoped `find(id)` | Manual tenant model omits `WHERE` | Scoped repositories / tenant-aware mappings |
+| Native SQL bypass | Missing org predicates/filters/RLS | Scope native queries + DB policies |
+| Stale user-specific query cache | ACLs edited outside Hibernate | Invalidation, policy versioning, cache strategy |
+| Soft-deleted row still appears | Stale cached lists/lookups | Visibility checks and invalidation |
+| Wrong org in async job | Tenant context lost or uncleaned | Explicit verified tenant context |
+| Connection schema leak | Pooled connection not reset | Proper tenant connection provider/cleanup |
+| Cross-tenant FK link | FK lacks tenant column | Composite tenant-aware FKs |
+| Frontend displays prior org data | Client cache/state unreset | Org-namespaced keys and stale-response guards |
+| CDN caches private responses | Response cache key omits principal | `private`/`no-store`, strict CDN policy |
+| Cache keys expose secrets | Raw tokens/PII in keys/logs | Internal identifiers, masking, restricted access |
 
-Security incident có thể đến từ **một trong nhiều tầng**, không chỉ “Hibernate cache”.
+Security incidents can arise from **any of these layers**, not solely "Hibernate cache".
 
-## 34. Kiểm thử cross-tenant với trùng identifier
+## 34. Testing cross-tenant access with colliding identifiers
 
-Một test quan trọng cho multi-tenancy database/schema-per-tenant là cho hai tenant có **cùng ID** nhưng dữ liệu khác:
+A vital test for database/schema-per-tenant multi-tenancy assigns two tenants **identical IDs** with distinct data:
 
 ```text
 Tenant org-a: Document#42 -> "Alpha"
@@ -1648,253 +1648,253 @@ Tenant org-b: Document#42 -> "Beta"
 
 Test:
 
-1. Mở Session tenant A.
-2. Load Document#42 để làm nóng L2 cache.
-3. Đóng Session A.
-4. Mở Session tenant B.
-5. Load Document#42.
-6. Xác nhận tên `Beta`, không phải `Alpha`.
-7. Đảo thứ tự (B trước A) và kiểm tra.
-8. Lặp lại khi cache enabled/disabled.
+1. Open Session for tenant A.
+2. Load `Document#42` to warm L2 cache.
+3. Close Session A.
+4. Open Session for tenant B.
+5. Load `Document#42`.
+6. Assert title is `Beta`, not `Alpha`.
+7. Reverse the order (B before A) and verify.
+8. Repeat with caching enabled and disabled.
 
-Với shared table ID là global PK, không thể có hai rows trùng ID trong cùng bảng. Trong trường hợp đó, test nên dùng hai IDs và xác nhận lookup trái tenant bị từ chối, kể cả khi L2 đã warm.
+In shared-table models where `id` is a global PK, two rows cannot share an ID in the same table. In that setup, test two distinct IDs and verify cross-tenant lookups fail even when L2 is warm.
 
-### 34.1. Dùng EntityManager/Session mới thật sự
+### 34.1. Always open genuinely fresh EntityManagers/Sessions
 
-Nếu test chỉ đổi biến tenant rồi dùng lại một EntityManager, nó đang kiểm thử một pattern sử dụng sai. Để kiểm tra tenant cache isolation, cần mỗi lần mở đúng Session/tenant context tương ứng.
+If a test mutates a tenant variable while reusing the same `EntityManager`, it is testing an invalid usage pattern. To test tenant cache isolation, open fresh Sessions properly bound to each tenant context.
 
-### 34.2. Warm cả query cache
+### 34.2. Warm the query cache too
 
-Chạy query cacheable ở org A rồi query tương tự ở org B, xác nhận B không nhận list IDs/DTOs của A. Test cả filter parameters, pagination, sort và cache invalidation khi data được cập nhật.
+Run cacheable queries in org A, then equivalent queries in org B, confirming B never receives A's ID lists or DTOs. Also test filter parameters, pagination, sorting, and invalidation upon updates.
 
-### 34.3. Dùng database production-like
+### 34.3. Use a production-like database
 
-Với schema switching, RLS, SQL dialect hoặc transaction isolation, H2/in-memory DB có thể không tái hiện được behavior production. Test quan trọng nên chạy trên DB engine/version gần thực tế, cùng cache provider/cấu hình nếu có thể.
+For schema switching, RLS, SQL dialects, or transaction isolation, H2/in-memory DBs often fail to reproduce production behavior. Run critical tests against a DB engine/version close to production alongside your actual cache provider/configuration where feasible.
 
-## 35. Kiểm thử quyền khi cache đã nóng
+## 35. Testing permissions when caches are warm
 
-Giả sử:
+Suppose:
 
-- Alice là ADMIN, Bob là VIEWER.
-- Document A-101 chỉ ADMIN được xem.
+- Alice is ADMIN; Bob is VIEWER.
+- `Document A-101` is `ADMIN_ONLY`.
 
 Test:
 
-1. Alice truy cập A-101 và làm nóng L2/cache DTO.
-2. Bob truy cập A-101.
-3. Kỳ vọng Bob bị từ chối, không nhận DTO.
-4. Alice truy cập lại, kết quả vẫn hợp lệ.
-5. Đổi Bob thành ADMIN, kiểm tra grant có hiệu lực.
-6. Thu hồi ADMIN của Bob, kiểm tra revoke có hiệu lực theo SLA.
-7. Test khi DB/cache hit/miss và event invalidation bị delay.
+1. Alice accesses A-101, warming L2/DTO caches.
+2. Bob accesses A-101.
+3. Expect Bob to be denied without receiving the DTO.
+4. Alice accesses again; result remains valid.
+5. Promote Bob to ADMIN; verify grant takes effect.
+6. Revoke Bob's ADMIN role; verify revocation takes effect within SLA.
+7. Test under DB/cache hits/misses and delayed invalidation events.
 
-**Đừng chỉ test Bob lúc cache lạnh.** Nhiều lỗi xuất hiện khi cache hit bỏ qua permission check trong method body.
+**Never test Bob only on a cold cache.** Many security bugs appear only when cache hits bypass permission checks inside method bodies.
 
-### 35.1. Test ACL trên cùng org
+### 35.1. Test ACLs within the same org
 
-Tenant isolation không đủ. Tạo hai users cùng org với quyền khác nhau trên một resource, vì đây là trường hợp Hibernate tenant cache key giống nhau nhưng authorization decision khác nhau.
+Tenant isolation alone is insufficient. Create two users in the same org with different permissions on one resource—because Hibernate's tenant cache key matches, making authorization bugs surface clearly.
 
-### 35.2. Test nhiều org memberships
+### 35.2. Test multiple org memberships
 
-User thuộc cả org A và B, role ở mỗi org khác nhau. Xác nhận:
+A user belongs to both org A and B with different roles in each. Verify:
 
-- Role của A không được dùng cho B.
-- Cache quyền phải chứa org scope.
-- Chuyển org tạo đúng query context.
-- Session A không được dùng để đọc B.
-- Client cache không render stale list của A sau chuyển B.
+- A's role never applies in B.
+- Permission cache keys include org scope.
+- Switching orgs establishes the proper query context.
+- Session A is never reused to read B.
+- Client caches never render A's stale list after switching to B.
 
 ### 35.3. Test concurrent access
 
-Hai requests song song với tenant A và B có thể phát hiện lỗi global variable/ThreadLocal cleanup mà test tuần tự không tìm ra.
+Two concurrent requests for tenant A and B catch global variable/`ThreadLocal` cleanup bugs missed by sequential tests.
 
-Thử cả async jobs và thread pool reuse, nhất là khi tenant resolver phụ thuộc request context.
+Also test async jobs and thread pool reuse, especially when tenant resolvers rely on request contexts.
 
-## 36. Kiểm thử mutation và permission cache invalidation
+## 36. Testing mutations and permission cache invalidation
 
-Một test workflow:
+A test workflow:
 
 ```text
-1. User Bob có quyền READ Doc#42.
-2. Gọi API -> cache allowed result.
-3. Admin revoke READ trong transaction.
+1. User Bob has READ permission on Doc#42.
+2. Call API -> caches allowed result.
+3. Admin revokes READ in a transaction.
 4. Commit.
-5. Đợi/chạy cơ chế invalidation đúng contract.
-6. Bob gọi API lần nữa.
-7. Phải DENY trong giới hạn thời gian bảo đảm.
+5. Wait for / run invalidation mechanism per contract.
+6. Bob calls API again.
+7. Must DENY within guaranteed time bound.
 ```
 
-Nếu business yêu cầu revoke ngay, test không được chấp nhận một khoảng cache stale không có SLA rõ.
+If business rules mandate immediate revocation, tests must not accept unbounded stale cache windows without clear SLAs.
 
-Tương tự cho:
+Test similarly for:
 
-- Grant quyền.
-- Disable user.
-- Xóa org membership.
-- Thay role.
-- Đổi classification của document.
-- Soft delete document.
-- Đổi owner của resource.
-- Update tenant mapping.
-- Bulk DML hoặc external IAM sync.
+- Granting permissions.
+- Disabling users.
+- Removing org memberships.
+- Changing roles.
+- Changing document classification.
+- Soft-deleting documents.
+- Transferring resource ownership.
+- Updating tenant mappings.
+- Bulk DML or external IAM sync.
 
-### 36.1. Test cache provider thực tế
+### 36.1. Test with the real cache provider
 
-Mocks thường không tái hiện:
+Mocks rarely reproduce:
 
-- Distributed cache TTL/eviction.
-- Race khi invalidation và read đồng thời.
-- Partition/network failure.
+- Distributed cache TTLs/evictions.
+- Races between concurrent invalidation and reads.
+- Partitions/network failures.
 - Cache key serialization.
-- Multiple instances cùng truy cập.
+- Multiple instances accessing concurrently.
 - Query-cache timestamps.
 
-Security-critical paths nên có một số integration tests chạy với cache provider/version thực tế.
+Security-critical paths deserve integration tests running against your real cache provider and version.
 
-## 37. Monitoring, logging và audit
+## 37. Monitoring, logging, and auditing
 
-Một hệ thống multi-tenant có cache cần quan sát các yếu tố:
+A cached multi-tenant system should monitor:
 
-- L2 cache hit/miss/evictions theo region.
-- Query cache hit/miss và invalidations.
-- Redis/Caffeine hit rate và memory.
+- L2 cache hits/misses/evictions by region.
+- Query cache hits/misses and invalidations.
+- Redis/Caffeine hit rates and memory.
 - Cache key cardinality.
 - Authorization allow/deny metrics.
 - Tenant resolver failures.
 - Suspicious cross-tenant access attempts.
 - Permission revocation propagation lag.
 - Stale permission cache incidents.
-- Data exposure alerts và audit trails.
+- Data exposure alerts and audit trails.
 
-### 37.1. Không đưa dữ liệu bí mật vào metrics labels
+### 37.1. Never put sensitive values into metric labels
 
-Tenant ID có thể có hàng triệu giá trị. Gắn tất cả tenant IDs vào Prometheus labels có thể gây high-cardinality metrics quá lớn và tiết lộ identifiers.
+Tenant IDs can number in the millions. Attaching every tenant ID to Prometheus labels triggers massive cardinality explosions and leaks identifiers.
 
-Thường nên đo tổng theo cache region, tier, class of tenant hoặc sampling có kiểm soát. Audit events có thể giữ tenant/resource IDs nhưng phải có access controls.
+Aggregate by cache region, tier, tenant class, or controlled sampling. Audit logs may capture tenant/resource IDs under strict access controls.
 
-### 37.2. Log authorization denial có kiểm soát
+### 37.2. Log authorization denials cleanly
 
-Để điều tra IDOR/cross-tenant access, có thể log correlation ID, actor ID, effective org ID, resource ID và action theo chính sách privacy, không in document content hoặc raw access token.
+To investigate IDOR/cross-tenant probes, log correlation ID, actor ID, effective org ID, resource ID, and action per privacy policy—never document contents or raw access tokens.
 
-### 37.3. Trace cache hit không được coi là quyền
+### 37.3. Cache hit traces do not imply authorization
 
-Log `CACHE_HIT document:42` có thể phục vụ performance debugging nhưng không chứng minh `AUTHZ_ALLOW`. Hai sự kiện cần được phân biệt trong observability.
+A `CACHE_HIT document:42` log assists performance debugging, yet never proves `AUTHZ_ALLOW`. Keep those two events distinct in observability.
 
-## 38. Quy trình thiết kế cache an toàn cho dữ liệu tổ chức
+## 38. Safe cache design checklist for organizational data
 
-Trước khi bật hoặc mở rộng cache, hãy trả lời:
+Before enabling or expanding caching, answer:
 
-1. Dữ liệu này là public, tenant-private hay user-private?
-2. Tenant identifier được xác minh từ nguồn nào?
-3. Organization membership được kiểm tra ở đâu?
-4. Session/EntityManager được tạo và kết thúc theo tenant nào?
-5. Có khả năng dùng lại Session qua nhiều tenants hoặc threads không?
-6. Đang dùng `@TenantId`/multi-tenancy thật hay chỉ field `organizationId` thủ công?
-7. L2 entity cache key có gắn tenant theo config hiện tại không?
-8. Có custom Redis/Spring Cache key thiếu org/user/query parameters không?
-9. Có một cache hit nào bỏ qua policy check trong method body không?
-10. Resource authorization là RBAC, ACL hay ABAC?
-11. Authorized DTO có bị cache như dữ liệu dùng chung không?
-12. Role/membership/ACL đổi thì cache nào cần invalidate?
-13. Revoke permission phải có hiệu lực trong bao lâu?
-14. Có fallback khi invalidation event mất không?
-15. Query cache có chứa user-dependent predicate và invalidation đúng không?
-16. Direct `find`/association/native SQL/bulk DML có đi qua tenant restrictions không?
-17. Có soft delete hoặc data classification ảnh hưởng visibility không?
-18. Có DB-level FK tenant-aware hoặc RLS làm defense-in-depth không?
-19. Background job và async tasks xác định tenant bằng cách nào?
-20. HTTP/CDN/frontend caches có thể phục vụ dữ liệu của org trước không?
-21. Test đã thử tenant A/B với same-ID, cache nóng, role revoke và concurrent requests chưa?
-22. Có monitoring/audit phát hiện violations và đo propagation lag không?
+1. Is this data public, tenant-private, or user-private?
+2. From which verified source is the tenant identifier resolved?
+3. Where is organization membership verified?
+4. Under which tenant are Sessions/EntityManagers opened and closed?
+5. Could a Session ever be reused across tenants or threads?
+6. Are you using real `@TenantId`/multi-tenancy or manual `organizationId` fields?
+7. Do L2 entity cache keys include tenant under current configuration?
+8. Do custom Redis/Spring Cache keys omit org, user, or query parameters?
+9. Could any cache hit skip policy checks inside a method body?
+10. Is resource authorization RBAC, ACL, or ABAC?
+11. Are authorized DTOs mistakenly cached as shared data?
+12. When roles/memberships/ACLs change, which caches must invalidate?
+13. How fast must permission revocation take effect?
+14. Is there a fallback if invalidation events drop?
+15. Do query caches carry user-dependent predicates and proper invalidation?
+16. Do direct `find`, associations, native SQL, and bulk DML enforce tenant restrictions?
+17. Do soft deletes or data classifications restrict visibility?
+18. Are tenant-aware FKs or DB RLS configured as defense-in-depth?
+19. How do background jobs and async tasks resolve tenant context?
+20. Could HTTP/CDN/frontend caches serve a prior org's data?
+21. Have tests covered tenant A/B same-ID collisions, warm caches, role revocation, and concurrent requests?
+22. Are monitoring/auditing active to detect violations and measure propagation lag?
 
-Nếu bất kỳ câu nào chưa được xác định, việc bật cache mới cho dữ liệu nhạy cảm có thể làm tăng bề mặt lỗi bảo mật.
+If any item remains unanswered, enabling new caching for sensitive data widens the security attack surface.
 
-## 39. Bài tập thực hành
+## 39. Practice exercises
 
-### Bài 1: Cache key theo ID
+### Exercise 1: Cache key by ID
 
 ```java
 @Cacheable(cacheNames = "doc", key = "#id")
 DocumentDto get(Long id);
 ```
 
-**Câu hỏi:** Tại sao key này có thể sai trong ứng dụng multi-tenant?
+**Question:** Why can this key be broken in a multi-tenant app?
 
-**Giải thích:** Nếu ID chỉ unique trong từng tenant, key trùng sẽ trả dữ liệu tenant khác. Ngay cả khi ID global unique, nếu DTO phụ thuộc permissions/user, key vẫn thiếu scope quyền. Dùng key từ effective authorized tenant và những dependency cần thiết, hoặc không cache authorized view.
+**Explanation:** If IDs are only unique per tenant, key collisions serve another tenant's data. Even if IDs are globally unique, if the DTO depends on user permissions, the key lacks permission scope. Key by verified effective tenant and required dependencies—or avoid caching authorized views.
 
-### Bài 2: Second-level cache có tenant ID
+### Exercise 2: Second-level cache with tenant ID
 
-Tenant A và B cùng có Document#42 trong database riêng. Hibernate multi-tenancy được cấu hình đúng, mỗi request dùng Session tenant tương ứng.
+Tenant A and B both have `Document#42` in separate databases. Hibernate multi-tenancy is properly configured, and each request uses its corresponding tenant Session.
 
-**Câu hỏi:** Có nên mặc định L2 entry của A ghi đè entry B?
+**Question:** Should you expect A's L2 entry to overwrite B's?
 
-**Giải thích:** Không. Hibernate multi-tenancy chuẩn có cơ chế tenant-aware cache identity. Tuy nhiên, cần integration test đúng version/cache provider và bảo đảm resolver luôn đưa đúng tenant. App-level caches không tự có bảo vệ này.
+**Explanation:** No. Standard Hibernate multi-tenancy builds tenant-aware cache identities. Still, verify with integration tests on your exact version/cache provider and ensure the resolver always supplies the right tenant. App-level caches do not inherit this protection automatically.
 
-### Bài 3: Bob bị revoke
+### Exercise 3: Bob gets revoked
 
-Alice đọc Document rồi cache entity L2. Bob từng có READ nhưng vừa bị thu hồi.
+Alice reads a `Document`, caching the L2 entity. Bob previously had READ access, which was just revoked.
 
-**Câu hỏi:** Xóa L2 Document cache có phải giải pháp đầy đủ?
+**Question:** Is clearing the `Document` L2 cache a complete fix?
 
-**Giải thích:** Không. Lỗi chính là decision cache hoặc authorization flow stale/bỏ qua check. Phải đánh giá lại quyền hoặc invalidate decision/authorized views đúng scope. Có thể không cần xóa entity state L2 nếu nội dung không đổi.
+**Explanation:** No. The core issue is a stale decision cache or an authorization flow skipping checks. You must re-evaluate permissions or invalidate scoped decisions/authorized views. You may not even need to clear entity L2 state if document content didn't change.
 
-### Bài 4: Tenant header
+### Exercise 4: Tenant header
 
-Client gửi `X-Tenant-Id: org-admin`. Backend gắn thẳng header này vào Hibernate Session.
+A client sends `X-Tenant-Id: org-admin`. The backend binds that header straight onto the Hibernate Session.
 
-**Câu hỏi:** Điều gì sai?
+**Question:** What is wrong?
 
-**Giải thích:** Header chưa được xác minh. User có thể chọn org khác. Server phải xác thực identity và kiểm tra membership/quyền chọn tenant trước khi tạo Session.
+**Explanation:** Unverified header. A user can forge another org. The server must authenticate identity and verify membership/authorization to access that tenant before opening a Session.
 
-### Bài 5: @Cacheable authorization inside
+### Exercise 5: `@Cacheable` authorization inside
 
-Một method `@Cacheable` kiểm tra ACL bên trong body rồi trả DTO.
+A `@Cacheable` method checks ACLs inside its body before returning a DTO.
 
-**Câu hỏi:** Cache hit có chạy lại ACL check không?
+**Question:** Will a cache hit re-run the ACL check?
 
-**Giải thích:** Thông thường không nếu cache proxy trả cached result mà bỏ qua body. Đặt authorization ở boundary luôn được thực thi trước cache lookup, hoặc thiết kế user-scoped cache/permission invalidation với policy rõ.
+**Explanation:** Normally no, because the cache proxy returns the cached result skipping the method body. Place authorization at a boundary always executed before cache lookup, or design explicitly policy-governed user-scoped caching and invalidation.
 
-### Bài 6: Query cache list theo quyền
+### Exercise 6: Query cache for permission-filtered list
 
-Một query Hibernate cacheable trả danh sách tài liệu được phép xem theo ACL trong DB. Sau đó ACL bị sửa qua JDBC tool ngoài Hibernate.
+A cacheable Hibernate query returns documents visible per DB ACLs. Later, ACLs are updated via an external JDBC tool outside Hibernate.
 
-**Câu hỏi:** Có chắc query cache được invalidate?
+**Question:** Is the query cache guaranteed to invalidate?
 
-**Giải thích:** Không. External writer có thể không được Hibernate theo dõi. Cần cơ chế invalidation/event hoặc tránh cache kết quả permission-sensitive.
+**Explanation:** No. External writers can bypass Hibernate tracking. You need explicit invalidation/events or to avoid caching permission-sensitive query results.
 
-### Bài 7: Background job
+### Exercise 7: Background job
 
-Job import chạy `@Async`, tenant được lưu trong ThreadLocal của HTTP request.
+An `@Async` import job reads the tenant from an HTTP request's `ThreadLocal`.
 
-**Câu hỏi:** Có chắc async worker nhận đúng tenant?
+**Question:** Will the async worker definitely get the right tenant?
 
-**Giải thích:** Không. Thread context có thể không được propagate, hoặc thread pooled còn giá trị cũ nếu cleanup sai. Truyền verified tenant context tường minh và đảm bảo lifecycle/cleanup.
+**Explanation:** No. Thread contexts may not propagate across threads, or pooled threads may retain stale values if cleanup failed. Pass verified tenant contexts explicitly and ensure proper lifecycle cleanup.
 
-### Bài 8: RLS và Redis
+### Exercise 8: RLS and Redis
 
-Database đã bật PostgreSQL RLS. API trả Document DTO trực tiếp từ Redis trước khi query database.
+PostgreSQL RLS is enabled on the database. The API returns `Document` DTOs straight from Redis before querying the DB.
 
-**Câu hỏi:** RLS có chạy và bảo vệ lần trả cached DTO này không?
+**Question:** Does RLS run and protect this cached DTO return?
 
-**Giải thích:** Không. Cache hit có thể bỏ qua database. API phải kiểm tra authorization và key scoping độc lập.
+**Explanation:** No. Cache hits bypass the database. APIs must enforce authorization and key scoping independently.
 
-## 40. Ghi nhớ
+## 40. Takeaways
 
-- **Tenant isolation và authorization là hai bài toán khác nhau.** Cách ly tổ chức đúng chưa đảm bảo từng user trong cùng tổ chức được xem đúng dữ liệu.
-- **Hibernate L1 cache** gắn với Session/EntityManager; không tái sử dụng Session giữa user/tenant hoặc threads, không đổi tenant giữa vòng đời Session.
-- **Hibernate L2 cache** có tenant-aware cache identity trong cấu hình multi-tenancy phù hợp; không nhầm với custom cache chỉ keyed bằng ID.
-- **Tenant resolver phải lấy tenant từ authenticated/authorized context**, không tin raw HTTP header hoặc global mutable variable.
-- **`@TenantId`** là tính năng Hibernate theo version; nếu chỉ có field `organizationId` thường, phải bảo đảm scoped queries/authorization thủ công hoặc cơ chế được kiểm chứng.
-- **Entity cache hit không có nghĩa actor được phép xem.** Always enforce resource/action policy at service boundary.
-- **App cache keys** phải thể hiện effective tenant và mọi dependency làm thay đổi result, bao gồm filter/sort/page và user/permission state nếu caching authorized views.
-- **`@Cacheable` có thể bỏ qua method body khi cache hit**, nên đừng đặt kiểm tra authorization duy nhất bên trong body được cache.
-- **Query cache** không tự biết IAM policies, external ACL changes hoặc application-level permission; caching ACL-dependent query đòi invalidation và versioning rõ.
-- **Cơ chế revoke** phải có SLA: TTL dài không phù hợp nếu quyền cần bị thu hồi tức thì. Dùng event/version/short TTL hoặc recheck source of truth theo threat model.
-- **L2/cache coherence và quyền truy cập là những lớp khác nhau.** Evict entity không tự làm permission decision đúng.
-- **Native SQL, bulk DML, filters, soft delete và background jobs** đều cần kiểm tra tenant scoping trên đúng execution path.
-- **FK kết hợp tenant và database RLS** có thể tăng defense-in-depth, nhưng RLS không bảo vệ cache ở tầng trên.
-- **HTTP/CDN/frontend caches** cũng phải theo org/user scope hoặc không cache private responses.
-- **Test cache nóng, same-ID cross-tenant, cùng org khác role, permission revoke, concurrent requests và async context** để phát hiện lỗi chỉ xuất hiện khi dùng cache.
-- **Monitoring** cần phân biệt cache hit/miss với authorization allow/deny, tránh ghi sensitive content vào logs/metrics.
+- **Tenant isolation and authorization are two separate problems.** Isolating organizations does not ensure users inside the same organization only see authorized items.
+- **Hibernate L1 cache** belongs to a Session/EntityManager; never reuse Sessions across users/tenants or threads, and never switch tenants mid-Session.
+- **Hibernate L2 cache** maintains tenant-aware cache identities under properly configured multi-tenancy; never confuse this with custom ID-only app caches.
+- **Tenant resolvers must pull tenants from authenticated/authorized contexts**, never raw HTTP headers or mutable global variables.
+- **`@TenantId`** is a version-dependent Hibernate feature; with plain `organizationId` fields, enforce scoped queries/authorization manually or via tested mechanisms.
+- **An entity cache hit does not mean the actor is authorized to view it.** Always enforce resource/action policies at the service boundary.
+- **Application cache keys** must include the effective tenant and every dependency altering results—including filters/sorts/pages and user/permission state if caching authorized views.
+- **`@Cacheable` can skip the method body on a hit**, so never place the sole authorization check inside a cached method body.
+- **Query caches** know nothing of IAM policies, external ACL edits, or app-level permissions; caching ACL-dependent queries demands explicit invalidation and versioning.
+- **Revocation mechanisms need SLAs:** long TTLs are unsuitable if permissions must revoke immediately. Use events/versioning/short TTLs or re-verify the source of truth per threat model.
+- **L2 cache coherence and access permissions are separate layers.** Evicting an entity does not fix wrong permission decisions.
+- **Native SQL, bulk DML, filters, soft deletes, and background jobs** must all enforce tenant scoping along their real execution paths.
+- **Tenant-aware composite FKs and DB RLS** add defense-in-depth, though RLS never protects caches sitting above the database.
+- **HTTP/CDN/frontend caches** must also respect org/user scope or skip caching private responses.
+- **Test warm caches, cross-tenant same-ID collisions, same-org role differences, permission revocations, concurrent requests, and async contexts** to catch bugs that surface only when caching is active.
+- **Monitoring** must separate cache hits/misses from authorization allow/deny events, without logging sensitive content.
 
-**Kết luận:** Bộ nhớ đệm có thể giúp Hibernate giảm SQL và tăng tốc ứng dụng multi-tenant, nhưng cũng mở thêm những đường trả dữ liệu không đi qua truy vấn SQL vốn đang thực thi phạm vi tenant/ACL. Thiết kế đúng cần bảo đảm **tenant context cố định, Hibernate cache identity phù hợp, custom cache keys được phân namespace, authorization được đánh giá độc lập với cache hit và các thay đổi quyền có chính sách invalidation rõ**. Khi mỗi tầng đều giữ đúng ranh giới trách nhiệm của nó, ứng dụng có thể tận dụng cache mà vẫn bảo vệ dữ liệu của từng tổ chức và người dùng.
+**Conclusion:** Caching helps Hibernate reduce SQL and speed up multi-tenant applications, yet it also opens paths returning data without executing SQL queries that previously enforced tenant and ACL scopes. Safe architecture guarantees **fixed tenant contexts, proper Hibernate cache identities, properly namespaced custom cache keys, authorization evaluated independently of cache hits, and clear invalidation policies for permission changes**. When every layer respects its boundary, the application enjoys caching speed while safeguarding every organization's and user's data.

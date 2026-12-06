@@ -1,38 +1,38 @@
-# Biểu diễn tài nguyên đơn, danh sách và metadata bằng cấu trúc phù hợp
+# Representing Single Resources, Collections, and Metadata with Appropriate Structures
 
-Một API có thể trả về cùng một loại dữ liệu ở nhiều ngữ cảnh: chi tiết một đơn hàng, danh sách đơn hàng và thông tin về cách danh sách đó được truy vấn. Nếu biểu diễn cả ba theo cùng một cấu trúc tùy tiện, bên tích hợp phải đoán đâu là dữ liệu nghiệp vụ, đâu là thông tin điều hướng và liệu một kết quả có phải là toàn bộ dữ liệu hay không.
+An API can return the same kind of data across multiple contexts: details of one order, a list of orders, and information about how that list was queried. If all three are represented with arbitrary structures, integrators are left guessing which part is business data, which is navigation info, and whether a result represents the complete dataset.
 
-Bài này tập trung vào việc **chọn hình dạng (shape) của JSON response theo ý nghĩa của tài nguyên**, định nghĩa schema để hai hệ thống hiểu giống nhau và giữ cấu trúc ổn định khi API phát triển. Ví dụ xuyên suốt là API đơn hàng phục vụ đồng bộ giữa hệ thống bán hàng và kế toán; các nguyên tắc cũng áp dụng cho khách hàng, sản phẩm, hóa đơn hoặc những tài nguyên khác.
+This lesson focuses on **choosing the shape of a JSON response according to the resource's meaning**, defining schemas so both systems share the same interpretation, and keeping structures stable as the API evolves. The running example is an Orders API synchronizing between sales and accounting systems; the same principles apply to customers, products, invoices, or other resources.
 
-## 1. Chọn cấu trúc từ ý nghĩa của kết quả
+## 1. Choose the Structure from the Meaning of the Result
 
-Trước khi quyết định tên trường, cần trả lời ba câu hỏi:
+Before choosing field names, answer three questions:
 
-1. Kết quả mô tả **một tài nguyên xác định** hay **một tập tài nguyên**?
-2. Phản hồi có cần thông tin về **phân trang, bộ lọc, thứ tự, tổng số phần tử hoặc đường dẫn trang tiếp theo** không?
-3. Thông tin đang biểu diễn thuộc **bản thân tài nguyên**, **tập kết quả**, hay **giao thức HTTP**?
+1. Does the result describe **a specific single resource** or **a collection of resources**?
+2. Does the response need information about **pagination, filters, ordering, total count, or next-page paths**?
+3. Does a piece of information belong to **the resource itself**, **the result set**, or **the HTTP protocol**?
 
-| Tình huống | Hình dạng thường phù hợp | Ý nghĩa |
+| Scenario | Usually appropriate shape | Meaning |
 | --- | --- | --- |
-| Xem một đơn hàng theo ID | JSON object | Một thực thể với các thuộc tính có tên |
-| Trả về nhiều đơn hàng, không cần thông tin bổ sung | JSON array, hoặc object chứa array theo quy ước API | Tập hợp có thể có 0, 1 hoặc nhiều phần tử |
-| Trả về danh sách có phân trang, bộ lọc, liên kết | Object bao gồm array dữ liệu và các object metadata | Phân biệt phần tử với thông tin về tập kết quả |
-| Trả về điều kiện truyền tải, cache, kiểu nội dung, truy vết yêu cầu | HTTP status và headers | Thông tin thuộc tầng giao thức |
+| View a single order by ID | JSON object | One entity with named properties |
+| Return multiple orders without extra metadata | JSON array, or object wrapping an array per API convention | A collection that can hold 0, 1, or more items |
+| Return a list with pagination, filters, links | Object containing data array and metadata objects | Separates items from information about the result set |
+| Return transfer conditions, caching, content type, request tracing | HTTP status and headers | Protocol-layer information |
 
-**Cardinality là một phần của hợp đồng**: endpoint trả về danh sách phải giữ kiểu danh sách kể cả khi có đúng một kết quả; endpoint trả về một tài nguyên giữ kiểu object. Không nên đổi kiểu động theo số bản ghi hiện có.
+**Cardinality is part of the contract**: an endpoint returning a list must keep the list type even when there is exactly one result; an endpoint returning a single resource keeps an object type. Never dynamically switch types based on current record count.
 
-Trong các ví dụ dưới đây, API thống nhất dùng object bao ngoài (envelope) với trường **"data"**: một object cho chi tiết đơn hàng, một array cho danh sách. Đây là **quy ước thiết kế minh họa**, không phải yêu cầu bắt buộc của HTTP hay JSON.
+In the examples below, the API consistently uses an outer wrapper object (envelope) with a **"data"** field: an object for order details and an array for lists. This is an **illustrative design convention**, not a mandatory rule of HTTP or JSON.
 
-## 2. Biểu diễn một tài nguyên bằng object có ý nghĩa rõ ràng
+## 2. Representing a Single Resource with a Clear Object
 
-Khi client gọi một URI xác định như:
+When a client calls a specific URI such as:
 
 ~~~http
 GET /v1/orders/ord_901 HTTP/1.1
 Accept: application/json
 ~~~
 
-API có thể trả về:
+The API can return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -56,22 +56,22 @@ ETag: "order-901-v3"
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **"data"** chứa biểu diễn của đúng một đơn hàng. Các trường **"id"**, **"status"**, **"customer_id"**, **"total"**, **"created_at"** đều mô tả tài nguyên.
-- **"total"** là object vì số tiền cần đi cùng đơn vị tiền tệ; **"amount"** trong ví dụ được hiểu là số nguyên theo đơn vị VND. Hợp đồng API cần quy định rõ đơn vị và quy tắc làm tròn.
-- **"links.self"** chỉ URI của tài nguyên; đây là thông tin điều hướng. Một API tối giản có thể bỏ trường này nếu URI đã rõ và client không cần liên kết.
-- **ETag** mô tả phiên bản biểu diễn phục vụ cache hoặc yêu cầu có điều kiện, vì vậy được đặt ở HTTP header.
+- **"data"** holds the representation of a single order. Fields **"id"**, **"status"**, **"customer_id"**, **"total"**, and **"created_at"** all describe the resource.
+- **"total"** is an object because an amount must accompany its currency; **"amount"** in this example is an integer in VND. The API contract must specify units and rounding rules.
+- **"links.self"** gives the resource's URI; this is navigation information. A minimal API can omit this field if the URI is already clear and clients do not need links.
+- **ETag** describes the representation version for caching or conditional requests, so it sits in an HTTP header.
 
-Object thích hợp vì thuộc tính có tên, loại dữ liệu và ngữ nghĩa riêng. Trả về array một phần tử như **[{"id": "ord_901", ...}]** sẽ khiến client phải xử lý tập hợp ngay cả khi endpoint cam kết một tài nguyên.
+An object fits because properties have names, types, and individual semantics. Returning a one-element array like **[{"id": "ord_901", ...}]** forces clients to handle collections even when the endpoint promises a single resource.
 
-Không cần nhúng toàn bộ khách hàng vào từng đơn hàng. Việc chỉ dùng **"customer_id"**, nhúng một object **"customer"**, hoặc cung cấp liên kết đến khách hàng phụ thuộc nhu cầu truy cập, khối lượng dữ liệu, quyền xem và vòng đời tài nguyên liên quan. Quan trọng là **không thay đổi tùy tiện giữa ID dạng string và object cho cùng một trường**.
+There is no need to embed the entire customer inside every order. Using only **"customer_id"**, embedding a **"customer"** object, or providing a link to the customer depends on access needs, data volume, viewing permissions, and related resource lifecycles. Crucially, **never arbitrarily alternate between a string ID and an object for the same field**.
 
-Nếu ID không tồn tại hoặc caller không được phép biết tài nguyên đó tồn tại, API có thể dùng **404 Not Found** theo chính sách công bố tài nguyên; không nên giả lập thành một đơn hàng rỗng hoặc array rỗng.
+If an ID does not exist or the caller is not permitted to know the resource exists, the API can use **404 Not Found** per its resource publication policy; never fabricate an empty order or empty array instead.
 
-## 3. Biểu diễn danh sách: array và object bao ngoài
+## 3. Representing Lists: Arrays and Wrapper Envelopes
 
-Một tập tài nguyên thường có thứ tự hiển thị hoặc thứ tự truy vấn, vì vậy **array** là cách tự nhiên để biểu diễn các phần tử:
+A collection of resources often has a display or query order, making an **array** the natural way to represent its items:
 
 ~~~json
 [
@@ -80,9 +80,9 @@ Một tập tài nguyên thường có thứ tự hiển thị hoặc thứ tự
 ]
 ~~~
 
-Array ở cấp cao nhất có ưu điểm là ngắn, dễ duyệt. Nó có thể phù hợp cho endpoint nhỏ, không phân trang và không có metadata. Tuy nhiên, nếu sau này cần trả thêm cursor, tổng số kết quả hay liên kết, việc chuyển cấp cao nhất từ array sang object sẽ là thay đổi hợp đồng có thể làm hỏng client cũ.
+A top-level array has the advantage of brevity and easy iteration. It can suit small endpoints without pagination or metadata. However, if you later need to return cursors, total counts, or links, changing the top level from an array to an object is a contract change that can break old clients.
 
-Với API tích hợp thường phải truy vấn dữ liệu theo đợt, một **envelope** rõ ràng có thể hữu ích:
+For integration APIs that frequently fetch data in batches, an explicit **envelope** can be helpful:
 
 ~~~http
 GET /v1/orders?status=paid&limit=2 HTTP/1.1
@@ -125,46 +125,46 @@ Content-Type: application/json
 }
 ~~~
 
-Client đọc từng phần tử ở **"data"**, kiểm tra **"meta.pagination.has_more"** hoặc **"links.next"**, rồi yêu cầu trang tiếp theo. Cursor ở đây chỉ là chuỗi minh họa; với hệ thống thực, client phải xem cursor như **giá trị opaque**, không giải mã hay tự suy diễn vị trí từ cấu trúc bên trong.
+The client reads items from **"data"**, inspects **"meta.pagination.has_more"** or **"links.next"**, and requests the next page. The cursor here is only an illustrative string; in real systems, clients must treat cursors as **opaque values**, never decoding or inferring positions from their internal structure.
 
-Các phần của response đảm nhiệm vai trò khác nhau:
+Different response sections handle different responsibilities:
 
-| Thành phần | Phạm vi | Quy tắc |
+| Component | Scope | Rule |
 | --- | --- | --- |
-| **data** | Các tài nguyên thuộc trang hiện tại | Luôn là array trong endpoint danh sách; từng phần tử tuân theo schema đơn hàng |
-| **meta.returned_count** | Trang hiện tại | Số phần tử thực tế trong **data**, có thể nhỏ hơn **limit** |
-| **meta.pagination.limit** | Trang hiện tại | Giới hạn số phần tử áp dụng cho yêu cầu |
-| **meta.pagination.has_more** | Điều hướng | Cho biết API dự kiến còn trang kế tiếp |
-| **meta.pagination.next_cursor** | Điều hướng | Token dùng cho lần truy vấn tiếp theo; **null** khi không có |
-| **links.self / links.next** | Điều hướng bằng URI | URI của truy vấn hiện tại và trang kế tiếp; giữ bộ lọc cần thiết |
+| **data** | Resources in the current page | Always an array in list endpoints; each item follows the order schema |
+| **meta.returned_count** | Current page | Actual count of items in **data**, may be smaller than **limit** |
+| **meta.pagination.limit** | Current page | Item limit applied to the request |
+| **meta.pagination.has_more** | Navigation | Indicates whether the API expects a subsequent page |
+| **meta.pagination.next_cursor** | Navigation | Token for the next query; **null** when none remains |
+| **links.self / links.next** | URI navigation | URIs for the current query and next page; preserve required filters |
 
-**"limit" không phải tổng số bản ghi**; **"returned_count" không phải tổng số bản ghi khớp điều kiện lọc**. Nếu cần cung cấp **"total_count"**, phải chỉ rõ đó là tổng số phần tử khớp bộ lọc tại thời điểm nào, có tính chính xác hay ước lượng, và chi phí truy vấn. Nhiều hệ thống lớn cố ý không trả tổng số vì việc đếm tốn kém hoặc dữ liệu liên tục thay đổi.
+**"limit" is not the total record count**; **"returned_count" is not the total records matching the filter**. If providing **"total_count"**, specify the point in time at which the matching count was evaluated, whether it is exact or estimated, and its query cost. Many large systems intentionally omit total counts because counting is expensive or data mutates continuously.
 
-Không phải collection nào cũng cần envelope. Quyết định dựa vào nhu cầu thật, nhưng **mỗi endpoint cần một hình dạng phản hồi được tài liệu hóa và duy trì nhất quán**.
+Not every collection needs an envelope. Base the decision on real needs, but **every endpoint needs one documented, consistently maintained response shape**.
 
-## 4. Phân biệt metadata của tài nguyên, tập kết quả và HTTP
+## 4. Distinguishing Resource Metadata, Result-Set Metadata, and HTTP Metadata
 
-Từ *metadata* thường được dùng chung cho những thông tin rất khác nhau. Đặt đúng nơi sẽ giúp client đọc hợp đồng chính xác:
+The word *metadata* is commonly used for very different kinds of information. Placing each in the right spot helps clients read the contract accurately:
 
-| Nhóm | Ví dụ | Nơi đặt khuyến nghị |
+| Group | Example | Recommended placement |
 | --- | --- | --- |
-| Thuộc tính nghiệp vụ của tài nguyên | **created_at**, **updated_at**, trạng thái đơn hàng, người tạo | Bên trong object tài nguyên ở **data** |
-| Thông tin về tập kết quả | **returned_count**, phân trang, giới hạn áp dụng, tổng số nếu có | **meta** của collection |
-| Liên kết điều hướng | URI tự thân, URI trang tiếp theo | **links** hoặc theo một chuẩn hypermedia đã chọn |
-| Thông tin giao thức | **Content-Type**, **ETag**, **Last-Modified**, **Cache-Control**, **Retry-After** | HTTP headers theo ngữ nghĩa từng header |
-| Thông tin theo dõi yêu cầu | Request ID, trace context | Header thống nhất như **X-Request-Id** theo quy ước riêng hoặc **traceparent** theo tiêu chuẩn |
+| Business attributes of the resource | **created_at**, **updated_at**, order status, creator | Inside the resource object under **data** |
+| Information about the result set | **returned_count**, pagination, applied limit, total count if any | Collection's **meta** |
+| Navigation links | Self URI, next-page URI | **links** or according to a chosen hypermedia standard |
+| Protocol information | **Content-Type**, **ETag**, **Last-Modified**, **Cache-Control**, **Retry-After** | HTTP headers per each header's semantics |
+| Request tracing information | Request ID, trace context | Consistent header such as **X-Request-Id** per custom convention or **traceparent** per standard |
 
-Ví dụ, **created_at** cho biết đơn hàng được tạo lúc nào nên là dữ liệu nghiệp vụ. **ETag** hỗ trợ kiểm tra tính mới của biểu diễn nên thuộc giao thức. **returned_count** chỉ mô tả *trang kết quả*, không phải bất kỳ đơn hàng nào.
+For instance, **created_at** indicates when an order was created, so it is business data. **ETag** supports representation freshness checks, so it belongs to the protocol layer. **returned_count** describes *the result page*, not any single order.
 
-Có thể đặt liên kết phân trang trong HTTP **Link** header theo RFC 8288, trong body, hoặc cả hai nếu có lý do rõ ràng. Nếu cùng một thông tin xuất hiện ở nhiều nơi, phải quy định nguồn sự thật và bảo đảm các giá trị không mâu thuẫn.
+Pagination links can also live in the HTTP **Link** header per RFC 8288, in the body, or in both if clearly justified. If the same piece of information appears in multiple places, define the source of truth and ensure values never contradict.
 
-Metadata không phải nơi lưu tùy ý những thứ không thuộc mô hình: thông tin bí mật, khóa truy cập, dữ liệu nội bộ khó bảo vệ hay toàn bộ truy vấn cơ sở dữ liệu đều không nên được đưa ra chỉ để tiện debug.
+Metadata is not a dumping ground for things outside the model: secrets, access keys, hard-to-protect internal data, or raw database queries should never be exposed merely for debugging convenience.
 
-## 5. Trường hợp biên cần ổn định ngay từ đầu
+## 5. Edge Cases That Must Be Stabilized Early
 
-### 5.1. Danh sách không có kết quả vẫn là danh sách
+### 5.1. An Empty List Is Still a List
 
-Khi bộ lọc hợp lệ nhưng không khớp đơn hàng nào:
+When filters are valid yet match no orders:
 
 ~~~http
 GET /v1/orders?status=cancelled&limit=2 HTTP/1.1
@@ -188,9 +188,9 @@ GET /v1/orders?status=cancelled&limit=2 HTTP/1.1
 }
 ~~~
 
-Trạng thái HTTP thông thường là **200 OK**. Array rỗng có nghĩa là *truy vấn hợp lệ, tập kết quả hiện không có phần tử*. Nó khác với **404** của endpoint tìm một ID cụ thể, và khác với **204 No Content** vì 204 không có response body để client đọc.
+The normal HTTP status is **200 OK**. An empty array means *the query was valid and the result set currently has zero elements*. It differs from **404** on a single-ID lookup endpoint, and differs from **204 No Content** because 204 carries no response body for the client to parse.
 
-### 5.2. Một phần tử trong danh sách không biến thành object đơn
+### 5.2. A Single Element in a List Must Not Turn into a Single Object
 
 ~~~json
 {
@@ -199,36 +199,36 @@ Trạng thái HTTP thông thường là **200 OK**. Array rỗng có nghĩa là 
 }
 ~~~
 
-Ví dụ rút gọn này minh họa nguyên tắc **data vẫn là array** khi danh sách có một phần tử. Với API dùng envelope ở phần trước, response thực tế vẫn cần tuân thủ đầy đủ các trường phân trang và liên kết đã cam kết trong schema.
+This abbreviated example illustrates the rule that **data remains an array** when the list has one element. In an API using the earlier envelope, real responses must still include all promised pagination and link fields per the schema.
 
-### 5.3. Thiếu trường và giá trị null không đồng nghĩa
+### 5.3. Missing Fields and Null Values Are Not Synonymous
 
-Với mỗi trường, hợp đồng phải phân biệt:
+For every field, the contract must distinguish:
 
-- **Không xuất hiện**: trường không được trả trong biểu diễn này hoặc là tùy chọn.
-- **null**: trường xuất hiện nhưng hiện không có giá trị theo ngữ nghĩa được định nghĩa.
-- **[]**: một collection hợp lệ và hiện không có phần tử.
-- **{}**: một object hợp lệ không có thuộc tính; không thay thế tùy tiện cho tài nguyên không tìm thấy.
+- **Omitted:** the field is not returned in this representation or is optional.
+- **null:** the field is present yet currently has no value under defined semantics.
+- **[]**: a valid collection that currently contains zero elements.
+- **{}**: a valid object with no properties; never arbitrarily substitute it for a missing resource.
 
-Chẳng hạn **"next_cursor": null** có thể được quy định là kết thúc phân trang; còn trường **"customer_id"** vắng mặt và **"customer_id": null** có thể mang ý nghĩa khác nhau trong một API cho phép khách vãng lai. Schema phải định nghĩa rõ trường nào bắt buộc và kiểu nào được phép là null.
+For instance, **"next_cursor": null** can be defined as the end of pagination, whereas omitting **"customer_id"** vs **"customer_id": null** can carry different meanings in an API supporting guest checkouts. The schema must define which fields are required and which types allow `null`.
 
-### 5.4. Trạng thái HTTP vẫn mang ngữ nghĩa riêng
+### 5.4. HTTP Status Codes Still Carry Their Own Semantics
 
-Một số quy tắc cần giữ khi lựa chọn body:
+Rules to maintain alongside body choices:
 
-| Tình huống | HTTP status thường dùng | Body |
+| Scenario | Common HTTP status | Body |
 | --- | --- | --- |
-| Đọc được tài nguyên đơn | 200 OK | Object tài nguyên hoặc envelope chứa object |
-| Đọc collection thành công, kể cả rỗng | 200 OK | Array hoặc envelope chứa array |
-| Tạo tài nguyên thành công đồng bộ | 201 Created | Có thể trả biểu diễn tài nguyên; **Location** thường chỉ URI mới |
-| Thành công nhưng không trả body | 204 No Content | Không có body |
-| Tài nguyên theo ID không tồn tại | 404 Not Found | Theo hợp đồng lỗi của API |
+| Read single resource | 200 OK | Resource object or envelope containing object |
+| Read collection successfully, even if empty | 200 OK | Array or envelope containing array |
+| Create resource synchronously | 201 Created | May return resource representation; **Location** usually points to new URI |
+| Success with no body returned | 204 No Content | No body |
+| Resource by ID does not exist | 404 Not Found | Per API error contract |
 
-Không nên chỉ nhìn vào JSON để đoán thành công hay thất bại: HTTP status và cấu trúc lỗi cũng thuộc hợp đồng giao tiếp.
+Never inspect only JSON to guess success or failure: HTTP status codes and error structures are also part of the communication contract.
 
-## 6. Dùng JSON Schema để khóa chặt ý nghĩa cấu trúc
+## 6. Using JSON Schema to Lock Structural Meaning
 
-Ví dụ response danh sách ở mục 3 có thể được mô tả bằng JSON Schema Draft 2020-12 dưới đây. Phần **$defs.order** định nghĩa biểu diễn đơn hàng và có thể tái sử dụng trong schema cho endpoint tài nguyên đơn.
+The list response example in Section 3 can be described using JSON Schema Draft 2020-12 below. **$defs.order** defines the order representation and can be reused in the single-resource endpoint schema.
 
 ~~~json
 {
@@ -289,82 +289,82 @@ Ví dụ response danh sách ở mục 3 có thể được mô tả bằng JSON
 }
 ~~~
 
-Schema trên xác định **kiểu và sự hiện diện** của các trường: **data** phải là array, **returned_count** là số nguyên không âm, **has_more** là boolean, và **next_cursor** có thể là string hoặc null. **format: date-time** dùng cách biểu diễn ngày giờ theo RFC 3339; hệ thống kiểm thử cần bật kiểm tra format nếu bộ xác thực schema không mặc định kiểm tra.
+This schema defines the **types and presence** of fields: **data** must be an array, **returned_count** a non-negative integer, **has_more** a boolean, and **next_cursor** either a string or null. **format: date-time** uses RFC 3339 date-time representation; test suites must enable format validation if the schema validator does not validate formats by default.
 
-Một số **ràng buộc quan hệ** chưa được biểu đạt trong schema này và cần được kiểm thử bằng logic nghiệp vụ:
+Several **relational invariants** are not expressed in this schema and must be verified by business logic tests:
 
-- **returned_count** phải bằng số phần tử trong **data**.
-- **returned_count** không vượt quá **limit** đã áp dụng, nếu hợp đồng quy định limit là kích thước trang tối đa.
-- Khi **has_more = false**, **next_cursor** và **links.next** phải là **null** theo quy ước ví dụ.
-- Khi **has_more = true**, API phải cung cấp cách lấy trang tiếp theo; ở đây cả cursor và liên kết tiếp theo đều phải có giá trị.
+- **returned_count** must equal the number of items in **data**.
+- **returned_count** does not exceed the applied **limit**, if the contract defines limit as maximum page size.
+- When **has_more = false**, **next_cursor** and **links.next** must be **null** under the example convention.
+- When **has_more = true**, the API must provide a way to fetch the next page; here both cursor and next link must be non-null.
 
-Schema cho endpoint **GET /v1/orders/{id}** sẽ định nghĩa **data** là object tham chiếu tới **order**, thay vì array. Trong dự án thật, các schema nên được công bố qua OpenAPI hoặc tài liệu hợp đồng tương đương để client, server và bộ kiểm thử cùng sử dụng. Khi phát triển schema, cần đánh giá tương thích trước khi thêm trường bắt buộc, đổi kiểu, đổi tên hoặc chuyển đổi hình dạng envelope.
+The schema for **GET /v1/orders/{id}** defines **data** as an object referencing **order**, rather than an array. In real projects, schemas should be published via OpenAPI or equivalent contract docs so clients, servers, and test suites share them. When evolving schemas, evaluate compatibility before adding required fields, changing types, renaming fields, or altering envelope shapes.
 
-## 7. Các lựa chọn thiết kế và hệ quả đối với hệ thống tích hợp
+## 7. Design Choices and Consequences for Integrating Systems
 
-| Lựa chọn | Khi phù hợp | Điều cần cân nhắc |
+| Choice | When suitable | Considerations |
 | --- | --- | --- |
-| Array cấp cao nhất | Kết quả ngắn, cấu trúc đơn giản, ít thay đổi | Khó bổ sung metadata cấp response mà không đổi hình dạng |
-| Object bao ngoài gồm **data**, **meta**, **links** | Danh sách cần phân trang, điều hướng, metadata | Có thêm một lớp lồng; cần quy ước tên trường nhất quán |
-| Array các object tài nguyên | Danh sách có thứ tự, cần duyệt, lọc hoặc phân trang | Cần xác định khóa nhận diện, thứ tự và cách lấy trang kế tiếp |
-| Object dạng bản đồ theo ID | Nhu cầu chính là tra cứu trực tiếp theo khóa | Khóa động khó mô tả một số ràng buộc schema, không thay thế được thứ tự danh sách |
-| Nhúng tài nguyên liên quan | Client thường cần dữ liệu liên quan ngay trong một request | Payload lớn hơn, vấn đề phân quyền và độ mới dữ liệu phức tạp hơn |
-| Trả ID hoặc liên kết đến tài nguyên liên quan | Giữ biểu diễn gọn, tách vòng đời tài nguyên | Client có thể cần thêm request hoặc cơ chế batch |
+| Top-level array | Short results, simple structure, rarely changes | Hard to add response-level metadata without changing shape |
+| Envelope object with **data**, **meta**, **links** | Lists needing pagination, navigation, metadata | Adds one nesting layer; requires consistent field naming |
+| Array of resource objects | Ordered lists needing iteration, filtering, or pagination | Must define identity keys, ordering, and next-page retrieval |
+| Object map keyed by ID | Primary need is direct lookup by key | Dynamic keys are harder to constrain in schemas; cannot replace list ordering |
+| Embed related resources | Clients routinely need related data in one request | Larger payloads, more complex authorization and freshness |
+| Return IDs or links to related resources | Keeps representations lean, separates resource lifecycles | Clients may need extra requests or batching mechanisms |
 
-Một vấn đề thường gặp là thiết kế các endpoint tương tự nhưng đặt tên khác nhau: nơi dùng **items**, nơi dùng **records**, nơi dùng **results**, dù tất cả đều biểu diễn danh sách. Những biến thể như vậy làm tăng số nhánh xử lý ở bên tích hợp. Hãy chọn quy ước theo phạm vi API và chỉ dùng ngoại lệ khi ngữ nghĩa thực sự khác.
+A common problem is designing similar endpoints with inconsistent names: one uses **items**, another **records**, another **results**, even though all represent lists. Such variations multiply branching logic in integrators. Standardize on one convention across the API and allow exceptions only when semantics genuinely differ.
 
-Với phân trang, cần công bố ít nhất:
+For pagination, publish at least:
 
-- Cách xác định thứ tự ổn định (ví dụ theo **created_at**, sau đó theo **id** để xử lý giá trị trùng).
-- Ý nghĩa của **limit**, giới hạn tối đa và hành vi khi client yêu cầu vượt giới hạn.
-- Cursor hoặc offset được dùng như thế nào, thời hạn hiệu lực nếu có, và cách kết thúc.
-- Bộ lọc và thứ tự có được giữ nguyên khi đi đến trang sau hay không.
-- Dữ liệu thay đổi trong lúc duyệt có thể gây lặp hoặc bỏ sót phần tử không; nếu cần một ảnh chụp nhất quán thì API phải cung cấp cơ chế phù hợp.
+- How stable ordering is defined (e.g., by **created_at**, then by **id** to break ties).
+- Meaning of **limit**, maximum allowed value, and behavior when clients request above the maximum.
+- How cursors or offsets work, expiration windows if any, and termination conditions.
+- Whether filters and sort order are preserved across subsequent pages.
+- Whether mutating data during traversal can cause duplicates or skipped items; if a consistent snapshot is needed, the API must provide an appropriate mechanism.
 
-Ví dụ, trong quá trình đồng bộ 30.000 đơn hàng, client **không được suy ra rằng một trang gồm 100 phần tử là toàn bộ kết quả**. Client nên đi theo **links.next** tới khi giá trị là null, ghi nhận ID đã xử lý theo nhu cầu đồng bộ và áp dụng chiến lược chống xử lý trùng nếu dữ liệu có thể thay đổi giữa các trang.
+For example, when syncing 30,000 orders, a client **must not assume a page of 100 items is the complete result**. The client should follow **links.next** until it is `null`, track processed IDs per sync requirements, and handle deduplication if data can shift between pages.
 
 ~~~js
 let nextUrl = "/v1/orders?status=paid&limit=100";
 
 while (nextUrl !== null) {
   const response = await fetch(nextUrl);
-  if (!response.ok) throw new Error("Không thể tải danh sách đơn hàng");
+  if (!response.ok) throw new Error("Unable to load orders list");
 
   const body = await response.json();
   for (const order of body.data) {
-    await syncOrder(order); // Hàm xử lý nghiệp vụ do client định nghĩa
+    await syncOrder(order); // Client-defined business handler
   }
 
   nextUrl = body.links.next;
 }
 ~~~
 
-Đoạn mã minh họa giả định **links.next** dùng URI cùng origin và API trả đúng hợp đồng đã định nghĩa; client thực tế cần xử lý xác thực, giới hạn tốc độ, timeout và retry theo chính sách tích hợp.
+This illustrative snippet assumes **links.next** uses a same-origin URI and the API honors its defined contract; production clients must also handle authentication, rate limits, timeouts, and retries per integration policy.
 
-## 8. Những lỗi biểu diễn cần tránh
+## 8. Representation Mistakes to Avoid
 
-| Cách biểu diễn dễ gây lỗi | Hậu quả | Cách sửa |
+| Error-prone representation | Consequence | Fix |
 | --- | --- | --- |
-| Endpoint chi tiết đôi khi trả object, đôi khi trả array | Client phải đoán kiểu theo dữ liệu | Cam kết một schema cho mỗi loại phản hồi |
-| Danh sách rỗng trả **null** hoặc **{}** | Mất ngữ nghĩa collection | Trả **[]** trong trường dữ liệu danh sách |
-| Đặt **total_count** bằng số phần tử của trang | Client nhầm số bản ghi khớp truy vấn | Dùng **returned_count** và chỉ trả tổng khi tính được, có định nghĩa rõ |
-| Đưa **has_more** vào từng phần tử đơn hàng | Metadata trang bị nhân bản, dễ mâu thuẫn | Đặt metadata của tập kết quả ở cấp collection |
-| Đổi số tiền từ integer sang string tùy đơn hàng | Client khó kiểm tra và tính toán chính xác | Định nghĩa kiểu, đơn vị, precision và quy ước nhất quán |
-| Trả **next_cursor** nhưng không xác định điều kiện kết thúc | Client dễ truy vấn mãi hoặc mất dữ liệu | Định nghĩa **has_more**, cursor null và liên kết trang sau rõ ràng |
-| Đưa **ETag** hoặc **Cache-Control** thành thuộc tính nghiệp vụ | Mơ hồ giữa nội dung và cơ chế HTTP | Dùng HTTP headers theo đúng chức năng |
+| Detail endpoint sometimes returns object, sometimes array | Clients must guess types from data | Commit to one schema per response kind |
+| Empty list returns **null** or **{}** | Loses collection semantics | Return **[]** in the list data field |
+| Setting **total_count** equal to current page size | Clients misread total matching records | Use **returned_count** and only return total when computable and well-defined |
+| Putting **has_more** inside each order element | Page metadata duplicated and error-prone | Place result-set metadata at the collection level |
+| Switching monetary amounts between integer and string across orders | Clients struggle to validate and compute accurately | Define consistent types, units, precision, and rules |
+| Returning **next_cursor** without defining stop condition | Clients loop forever or miss data | Explicitly define **has_more**, `null` cursor, and next link |
+| Making **ETag** or **Cache-Control** business properties | Blurs content and HTTP mechanisms | Use HTTP headers for their intended functions |
 
-## 9. Quy trình chọn cấu trúc cho một endpoint mới
+## 9. Workflow for Choosing a Structure for a New Endpoint
 
-1. **Xác định cardinality:** một tài nguyên, danh sách, hay kết quả tổng hợp?
-2. **Xác định object nghiệp vụ:** các thuộc tính nào thực sự thuộc tài nguyên, quan hệ nào biểu diễn bằng ID, liên kết hoặc object nhúng?
-3. **Xác định metadata cần thiết:** phân trang, tổng số, bộ lọc, liên kết; thông tin nào nên chuyển qua HTTP headers?
-4. **Chọn shape cố định:** trực tiếp hay envelope; tên trường thống nhất, không phụ thuộc số phần tử.
-5. **Mô tả bằng schema:** kiểu, trường bắt buộc, nullability, định dạng ngày giờ và đơn vị số.
-6. **Thử các trường hợp biên:** 0/1/n phần tử, không tìm thấy ID, trang cuối, cursor hết hạn, giá trị tùy chọn, lỗi và thay đổi dữ liệu giữa các trang.
-7. **Kiểm tra khả năng tiến hóa:** client cũ có tiếp tục xử lý được khi thêm metadata hoặc trường tùy chọn không?
+1. **Determine cardinality:** single resource, list, or aggregate result?
+2. **Define the business object:** which attributes belong to the resource, and which relations should use IDs, links, or embedded objects?
+3. **Identify needed metadata:** pagination, totals, filters, links; which info belongs in HTTP headers?
+4. **Pick a fixed shape:** direct or envelope; consistent field names regardless of element count.
+5. **Describe via schema:** types, required fields, nullability, date-time formats, and numeric units.
+6. **Test edge cases:** 0/1/n elements, ID not found, last page, expired cursor, optional values, errors, and data changes across pages.
+7. **Check evolution readiness:** can old clients keep processing if metadata or optional fields are added?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Question
 
-Một API cung cấp **GET /v1/products** để đồng bộ sản phẩm. Kết quả hiện tại trả về array ở cấp cao nhất, nhưng yêu cầu mới đòi hỏi phân trang bằng cursor và cho biết số bản ghi trả về trong từng trang. Bạn sẽ chọn giữ array cấp cao nhất và chuyển metadata vào headers, hay chuyển sang envelope có **data**, **meta**, **links**? Hãy nêu tác động tới client hiện hữu, cách mô tả schema mới và cách phân biệt một trang rỗng với sản phẩm không tồn tại theo ID.
+An API exposes **GET /v1/products** for product synchronization. Currently it returns a top-level array, but a new requirement asks for cursor pagination and the number of records returned per page. Would you keep the top-level array and move metadata into headers, or migrate to an envelope with **data**, **meta**, and **links**? State the impact on existing clients, how to define the new schema, and how to distinguish an empty page from a product ID not found.
 
-**Điểm cần ghi nhớ:** Hình dạng JSON là một phần của API contract. Object đại diện một tài nguyên, array đại diện tập phần tử, metadata mô tả phạm vi kết quả hoặc điều hướng, còn HTTP headers truyền thông tin giao thức. Cấu trúc rõ ràng và ổn định giúp các hệ thống tích hợp xử lý đúng dữ liệu mà không phải suy đoán từ từng response.
+**Key takeaway:** JSON shape is part of the API contract. Objects represent single resources, arrays represent item collections, metadata describes result-set scope or navigation, and HTTP headers convey protocol info. Clear and stable structures let integrating systems process data accurately without guessing from each response.

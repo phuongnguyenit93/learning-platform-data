@@ -1,8 +1,8 @@
-# Tránh gọi hệ thống ngoài trong lúc giữ giao dịch cơ sở dữ liệu
+# Avoiding External System Calls While Holding a Database Transaction
 
-Trong ứng dụng Java dùng JPA, một transaction cơ sở dữ liệu thường bao quanh các thao tác như tạo đơn hàng, cập nhật tồn kho, ghi thanh toán hoặc thay đổi trạng thái nghiệp vụ. Transaction giúp những thay đổi thuộc **cùng database transaction** được commit hoặc rollback theo nguyên tắc nhất quán. Nhưng nó không tự bảo đảm các thao tác bên ngoài database, chẳng hạn gọi HTTP API, gửi email, publish message hay yêu cầu một cổng thanh toán, sẽ thành công hoặc rollback cùng giao dịch.
+In Java applications using JPA, a database transaction usually wraps operations such as creating an order, updating inventory, recording payments, or changing business status. A transaction allows changes belonging to the **same database transaction** to commit or roll back consistently. However, it does not automatically ensure that operations outside the database—such as calling HTTP APIs, sending emails, publishing messages, or requesting a payment gateway—will succeed or roll back alongside the transaction.
 
-Một lỗi thiết kế phổ biến là viết:
+A common design mistake is writing:
 
 ```java
 @Transactional
@@ -13,15 +13,15 @@ public void placeOrder(CheckoutRequest request) {
 }
 ```
 
-Nếu `paymentGateway.charge(...)` chờ mạng trong vài giây, transaction database có thể vẫn mở trong suốt thời gian đó. Nếu email đã gửi nhưng transaction cuối cùng rollback, người nhận có thông báo về một đơn hàng không tồn tại. Nếu kết nối mạng timeout sau khi phía thanh toán **đã trừ tiền**, ứng dụng cũng không thể biết chắc kết quả chỉ qua exception.
+If `paymentGateway.charge(...)` waits on the network for several seconds, the database transaction can remain open throughout that entire duration. If the email is sent yet the transaction ultimately rolls back, the recipient receives a notification for a nonexistent order. If the network times out after the payment provider **already charged the card**, the application cannot know the outcome for sure from the exception alone.
 
-**Nguyên tắc chính:** Giữ giao dịch database **ngắn và tập trung vào những thay đổi database cần tính nguyên tử**. Không đặt lời gọi dịch vụ ngoài hoặc công việc có độ trễ không kiểm soát trong transaction đang giữ lock, snapshot, connection hay trạng thái JPA nếu không có lý do và cơ chế đặc biệt đủ mạnh.
+**Core principle:** Keep database transactions **short and focused on database changes needing atomicity**. Never place external service calls or work with uncontrolled latency inside a transaction holding locks, snapshots, connections, or JPA state unless there is an exceptionally strong reason and mechanism.
 
-Bài học thuộc chương **Giao dịch** trong module *Data Persistence Relational Access ORM JPA*, giải thích lý do, hậu quả, những thiết kế thay thế và cách triển khai bằng JPA/Spring, transactional outbox, xử lý idempotent và saga.
+This lesson belongs to the **Transactions** chapter in the *Data Persistence Relational Access ORM JPA* module, explaining the reasons, consequences, alternative designs, and implementations using JPA/Spring, transactional outbox, idempotent processing, and sagas.
 
-## 1. Xác định ranh giới: database transaction bảo vệ điều gì?
+## 1. Defining Boundaries: What Does a Database Transaction Protect?
 
-Một transaction database có thể nhóm những thay đổi như:
+A database transaction can group changes such as:
 
 ```sql
 BEGIN;
@@ -33,20 +33,20 @@ INSERT INTO payment_record (...);
 COMMIT;
 ```
 
-Nếu transaction rollback, các thay đổi dữ liệu thuộc transaction đó được hủy theo quy tắc DB. Trong JPA, `EntityManager` và persistence context điều phối những thao tác entity, còn transaction manager quyết định commit/rollback.
+If the transaction rolls back, data changes within that transaction are undone per DB rules. In JPA, `EntityManager` and the persistence context coordinate entity operations, while the transaction manager decides commit/rollback.
 
-Nhưng lệnh sau không phải một thao tác SQL của database:
+However, the following statement is not a database SQL operation:
 
 ```java
 paymentGateway.charge(cardToken, amount);
 ```
 
-Nó có thể gửi HTTP request tới một hệ thống bên ngoài. Hệ thống đó sở hữu database/transaction của riêng nó và **không tự tham gia vào database transaction JPA của ứng dụng**.
+It may send an HTTP request to an external system. That system owns its own database/transaction and **does not automatically participate in the application's JPA database transaction**.
 
-Sơ đồ ranh giới:
+Boundary diagram:
 
 ```text
-                  Ứng dụng Java
+                  Java Application
                         |
            +------------+------------+
            |                         |
@@ -54,61 +54,61 @@ Sơ đồ ranh giới:
     JPA EntityManager          Payment Gateway API
            |                         |
            v                         v
-    Database của ứng dụng       Database của nhà cung cấp
+    Application's DB           Provider's Database
            |                         |
-      BEGIN / COMMIT             Transaction riêng
-      hoặc ROLLBACK              + kết quả mạng riêng
+      BEGIN / COMMIT             Separate transaction
+       or ROLLBACK              + separate network result
 
-      Local DB rollback  -X->  Không tự hủy charge bên ngoài
+      Local DB rollback  -X->  Does not auto-cancel external charge
 ```
 
-Các lời gọi ngoài database thường gặp:
+Common external calls outside the database:
 
-- HTTP/gRPC tới cổng thanh toán, dịch vụ vận chuyển, tra cứu thuế hoặc hệ thống quản lý khách hàng.
-- Gửi email, SMS, push notification.
-- Publish message tới Kafka, RabbitMQ, SQS hoặc nền tảng tương tự.
-- Gửi file lên object storage, chuyển nội dung qua FTP/SFTP.
-- Gọi webhook tới đối tác.
-- Tương tác với một database khác không tham gia cùng cơ chế transaction đã được phối hợp đúng.
-- Thực thi công việc nặng như render PDF, tính báo cáo lớn, ký tài liệu qua dịch vụ ngoài.
+- HTTP/gRPC calls to payment gateways, shipping services, tax lookups, or CRM systems.
+- Sending emails, SMS, or push notifications.
+- Publishing messages to Kafka, RabbitMQ, SQS, or similar platforms.
+- Uploading files to object storage or transferring content over FTP/SFTP.
+- Calling webhooks to partners.
+- Interacting with another database not participating in a properly coordinated transaction mechanism.
+- Executing heavy work like PDF rendering, large report computation, or document signing via an external service.
 
-Điểm chung không phải “có sử dụng mạng” là luôn sai; vấn đề là **độ trễ, khả năng lỗi và tính nguyên tử không cùng ranh giới với transaction database hiện tại**.
+The common issue is not that "using the network is always wrong"; the issue is **latency, failure modes, and atomicity not sharing the same boundary as the current database transaction**.
 
-## 2. Vì sao gọi hệ thống ngoài khi giữ transaction là rủi ro?
+## 2. Why Is Calling External Systems While Holding a Transaction Risky?
 
-### 2.1. Transaction kéo dài không kiểm soát
+### 2.1. Uncontrolled Transaction Duration
 
-Một câu SQL nội bộ có thể hoàn tất trong vài mili giây, nhưng HTTP request đến hệ thống khác có thể:
+An internal SQL statement may complete in milliseconds, whereas an HTTP request to another system can:
 
-- Hoàn tất nhanh nếu mạng tốt.
-- Chậm do DNS, TLS handshake, proxy, queue hoặc upstream quá tải.
-- Timeout sau vài giây.
-- Bị retry theo chính sách client.
-- Treo lâu nếu không cấu hình timeout.
-- Hoàn tất ở phía đối tác nhưng phản hồi bị mất.
+- Finish fast if the network is healthy.
+- Slow down due to DNS, TLS handshakes, proxies, queues, or overloaded upstreams.
+- Time out after several seconds.
+- Be retried per client policy.
+- Hang indefinitely if timeouts are misconfigured.
+- Succeed on the partner's side yet lose the response.
 
-Khi cuộc gọi được đặt **bên trong** một phương thức `@Transactional`, transaction có thể kéo dài đến khi phương thức kết thúc và interceptor transaction thực hiện commit/rollback.
+When the call sits **inside** a `@Transactional` method, the transaction can stay open until the method exits and the transaction interceptor commits or rolls back.
 
 ```text
-Không nên:
+Avoid:
 
-  BEGIN ---- UPDATE inventory ---- HTTP call (4 giây) ---- COMMIT
-  |                                                            |
-  +---------------- transaction đang mở ----------------------+
+  BEGIN ---- UPDATE inventory ---- HTTP call (4 seconds) ---- COMMIT
+  |                                                             |
+  +---------------- transaction remains open -------------------+
 
-Nên hướng tới:
+Aim for:
 
   BEGIN ---- UPDATE inventory / INSERT outbox ---- COMMIT
   |                                                  |
-  +---------- transaction ngắn ----------------------+
+  +---------- short transaction ---------------------+
 
                                                        HTTP call
-                                                       ngoài transaction
+                                                       outside transaction
 ```
 
-### 2.2. Lock có thể bị giữ lâu hơn
+### 2.2. Locks Can Be Held Much Longer
 
-Nếu transaction trước đó đã cập nhật row tồn kho:
+If a prior statement in the transaction updated an inventory row:
 
 ```sql
 UPDATE inventory
@@ -116,53 +116,53 @@ SET available = available - 1
 WHERE product_id = 42;
 ```
 
-database có thể giữ lock liên quan cho tới commit/rollback. Nếu tiếp theo code chờ payment gateway, những transaction khác muốn cập nhật cùng row có thể phải chờ.
+the database may hold related locks until commit/rollback. If code then waits on the payment gateway, other transactions wanting to update the same row may have to wait.
 
-Hậu quả:
+Consequences:
 
-- Tăng thời gian chờ lock.
-- Tăng nguy cơ deadlock hoặc lock timeout.
-- Giảm throughput trên các row “nóng” như tồn kho sự kiện bán hàng.
-- Tăng latency của request không hề gọi payment gateway.
-- Có thể tạo vòng khuếch đại khi nhiều transaction bị chặn chờ nhau.
+- Increased lock wait times.
+- Increased risk of deadlocks or lock timeouts.
+- Reduced throughput on "hot" rows such as flash-sale inventory.
+- Increased latency for requests that do not even call the payment gateway.
+- Potential cascading amplification when many transactions block each other.
 
-Loại lock, thời gian nắm lock và chi tiết isolation phụ thuộc database và lệnh SQL, nên không khẳng định **mọi transaction đọc đều khóa mọi row**. Nhưng giữ transaction mở lâu sau DML làm tăng rủi ro tranh chấp.
+Lock types, lock durations, and isolation details depend on the database and SQL statements, so do not claim **every read transaction locks every row**. Still, holding transactions open long after DML increases contention risk.
 
-### 2.3. Connection pool bị áp lực
+### 2.3. Connection Pool Pressure
 
-Một transaction đang hoạt động thường liên quan đến tài nguyên transaction và có thể giữ JDBC connection trong một phần lớn thời gian của nó. Cơ chế acquisition/release phụ thuộc provider và transaction manager; không nên kết luận transaction luôn giữ đúng một connection từ đầu tới cuối. Dù vậy, long-running transaction có thể gia tăng thời gian tài nguyên bị chiếm dụng.
+An active transaction involves transaction resources and may hold a JDBC connection for much of its lifetime. Acquisition/release mechanics depend on the provider and transaction manager; do not assume a transaction always holds one exact connection from start to finish. Even so, long-running transactions increase resource occupancy duration.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Connection pool tối đa: 20
-Mỗi request:
-  SQL thao tác DB: 30 ms
-  HTTP đối tác:    3.000 ms
+Max connection pool: 20
+Per request:
+  DB SQL work:    30 ms
+  Partner HTTP:   3,000 ms
 
-Nếu giữ connection gần cả thời gian:
-  ~3.030 ms / request
+If holding connection almost the entire time:
+  ~3,030 ms / request
 
-Nếu transaction DB được rút ngắn:
+If DB transaction is shortened:
   ~30 ms DB / request
-  HTTP chạy ở bước ngoài transaction
+  HTTP runs outside the transaction
 ```
 
-Con số này chỉ là ví dụ để hiểu mức độ ảnh hưởng, không phải benchmark. Kết quả thực tế cần đo theo pool, isolation và connection handling của dự án.
+These numbers are only an example to illustrate impact, not a benchmark. Actual results depend on measuring your project's pool, isolation, and connection handling.
 
-### 2.4. Snapshot, undo/redo và tài nguyên DB kéo dài
+### 2.4. Prolonged Snapshots, Undo/Redo, and DB Resources
 
-Ngay cả khi không giữ row lock như một lệnh update, transaction dài có thể:
+Even without holding row locks like an update, a long transaction can:
 
-- Giữ transaction snapshot theo isolation.
-- Tăng áp lực phiên bản row/MVCC hoặc cleanup.
-- Kéo dài thời gian giữ tài nguyên và log transaction.
-- Làm tăng khoảng thời gian có thể bị conflict khi commit.
-- Khiến monitoring báo “long-running transaction”.
+- Hold transaction snapshots per isolation rules.
+- Increase MVCC row-version pressure or cleanup backlog.
+- Extend retention of transaction logs and resources.
+- Widen the conflict window at commit time.
+- Trigger "long-running transaction" alerts in monitoring.
 
-Tác động cụ thể phụ thuộc PostgreSQL, MySQL/InnoDB, Oracle, SQL Server hoặc DB khác. Không nên dùng một mô tả về row locking của hệ quản trị này làm quy luật cho mọi DB.
+Exact impacts depend on PostgreSQL, MySQL/InnoDB, Oracle, SQL Server, or other DBs. Never apply one DBMS's row-locking description as a universal rule for all DBs.
 
-### 2.5. Hệ thống ngoài không rollback theo database
+### 2.5. External Systems Do Not Roll Back with the Database
 
 ```java
 @Transactional
@@ -171,24 +171,24 @@ public void registerUser(RegisterRequest request) {
 
     emailClient.sendWelcomeMessage(request.email());
 
-    // Bước này có thể thất bại vì UNIQUE/FK/optimistic lock.
+    // This step might fail due to UNIQUE/FK/optimistic lock.
     auditRepository.save(new AuditRecord(...));
 }
 ```
 
-Nếu email đã gửi nhưng transaction rollback, người dùng nhận thông báo chào mừng dù user không được tạo thành công. Ngược lại, nếu gửi email thất bại, transaction DB có nên rollback không? Câu trả lời không được quyết định chỉ bởi một exception HTTP; đó là một quyết định nghiệp vụ cần thiết kế.
+If the email was sent yet the transaction rolls back, the user receives a welcome message even though the user was never created. Conversely, if sending the email fails, should the DB transaction roll back? The answer is not decided merely by an HTTP exception; it is a business decision requiring deliberate design.
 
-## 3. Ví dụ phản diện: checkout gọi payment gateway trong @Transactional
+## 3. Counterexample: Checkout Calling Payment Gateway Inside `@Transactional`
 
-Giả sử một ứng dụng bán hàng cần:
+Suppose an e-commerce app needs to:
 
-1. Kiểm tra giỏ hàng.
-2. Tạo đơn hàng.
-3. Giảm tồn kho hoặc giữ hàng.
-4. Yêu cầu thanh toán.
-5. Gửi xác nhận.
+1. Validate cart.
+2. Create order.
+3. Decrement or reserve stock.
+4. Request payment.
+5. Send confirmation.
 
-Code có vẻ ngắn gọn:
+Deceptively concise code:
 
 ```java
 @Service
@@ -215,7 +215,7 @@ public class CheckoutService {
 
         inventory.reserve(order.getItems());
 
-        // Anti-pattern: gọi HTTP khi DB transaction còn mở.
+        // Anti-pattern: HTTP call while DB transaction is open.
         PaymentResult result = paymentGateway.charge(
             request.paymentMethodToken(),
             order.getTotalAmount()
@@ -227,61 +227,61 @@ public class CheckoutService {
 }
 ```
 
-Ở đây `@Transactional` là annotation `org.springframework.transaction.annotation.Transactional`. Các repository là ví dụ Spring Data JPA và `PaymentGatewayClient` là abstraction cho HTTP/gRPC; đây không phải những API nằm trong JPA chuẩn.
+Here `@Transactional` is `org.springframework.transaction.annotation.Transactional`. Repositories are Spring Data JPA examples and `PaymentGatewayClient` is an HTTP/gRPC abstraction; these are not standard JPA APIs.
 
-### 3.1. Những kịch bản lỗi
+### 3.1. Failure Scenarios
 
-| Kịch bản | DB trong transaction | Payment gateway | Rủi ro |
+| Scenario | DB in Transaction | Payment Gateway | Risk |
 |---|---|---|---|
-| Gateway phản hồi sau 5 giây | Transaction chờ lâu | Có thể thành công | Lock/pool/latency tăng |
-| Gateway timeout trước khi xử lý | Transaction có thể rollback | Chưa charge | Có thể retry, nhưng cần xác định trạng thái |
-| Gateway charge thành công nhưng response mất | Ứng dụng thấy timeout | Đã trừ tiền | Retry không có idempotency có thể charge hai lần |
-| Gateway charge thành công, DB commit thất bại | DB rollback | Đã trừ tiền | Tiền và đơn hàng lệch |
-| Gateway trả declined | DB có thể rollback | Không charge | Cần quyết định có giữ record từ chối thanh toán không |
-| DB rollback vì optimistic lock | Dữ liệu không được commit | Charge có thể thành công | Không có rollback tự động từ gateway |
+| Gateway responds after 5s | Transaction waits long | May succeed | Lock/pool/latency spike |
+| Gateway times out before processing | Transaction may roll back | Not charged | Can retry, yet status must be verified |
+| Gateway charges yet response lost | App sees timeout | Already charged | Retry without idempotency double-charges |
+| Gateway charges, DB commit fails | DB rolls back | Already charged | Money and order out of sync |
+| Gateway returns declined | DB may roll back | Not charged | Decide whether to persist declined payment record |
+| DB rolls back on optimistic lock | Data not committed | Charge may succeed | No automatic rollback from gateway |
 
-**Đặc biệt quan trọng:** Timeout không chứng minh request chưa được phía đối tác thực thi. Nó chỉ chứng minh ứng dụng **chưa nhận được kết quả xác nhận trong thời gian chờ**.
+**Especially important:** A timeout does not prove the request was not executed on the partner side. It only proves the application **did not receive a confirmation response within the timeout window**.
 
-### 3.2. Transaction không biến HTTP thành atomic
+### 3.2. Transactions Do Not Make HTTP Atomic
 
-Một lời gọi payment bên trong `@Transactional` không phải hai-phase commit. Spring/JPA quản lý database transaction của ứng dụng, còn gateway là participant độc lập.
+A payment call inside `@Transactional` is not a two-phase commit. Spring/JPA manages the application's database transaction, while the gateway is an independent participant.
 
-Ngay cả khi DB transaction manager có JTA, một HTTP API thông thường không tự trở thành tài nguyên XA có thể phối hợp commit. Chỉ khi các thành phần được thiết kế và cấu hình rõ ràng cho distributed transaction tương thích mới có cơ chế phối hợp khác; điều này không phải mặc định và cũng có chi phí riêng.
+Even if the DB transaction manager uses JTA, a regular HTTP API does not automatically become an XA resource able to coordinate commit. Only when components are explicitly designed and configured for compatible distributed transactions does another coordination mechanism exist; this is neither default nor free of cost.
 
-## 4. Tách ranh giới: transaction ngắn, thao tác ngoài transaction
+## 4. Separating Boundaries: Short Transactions, Work Outside Transactions
 
-Hướng đơn giản nhất là tách:
+The simplest approach is splitting:
 
-1. Transaction A: ghi trạng thái ban đầu vào DB rồi commit.
-2. Gọi hệ thống ngoài **không giữ transaction A**.
-3. Transaction B: ghi kết quả nhận được vào DB rồi commit.
+1. Transaction A: write initial state to the DB and commit.
+2. Call external system **without holding Transaction A**.
+3. Transaction B: write received outcome to the DB and commit.
 
 ```text
 HTTP request
     |
     v
 [Transaction A]
-  - Tạo order PENDING
-  - Giữ hàng / ghi trạng thái phù hợp
+  - Create PENDING order
+  - Reserve stock / write appropriate state
   - Commit
     |
     v
 [Outside transaction]
-  - Gọi payment gateway
-  - Nhận success / failure / timeout
+  - Call payment gateway
+  - Receive success / failure / timeout
     |
     v
 [Transaction B]
-  - Cập nhật order PAYMENT_SUCCEEDED
-    hoặc PAYMENT_FAILED / PAYMENT_UNKNOWN
+  - Update order PAYMENT_SUCCEEDED
+    or PAYMENT_FAILED / PAYMENT_UNKNOWN
   - Commit
 ```
 
-Đây là nền tảng của mô hình **state machine** và **saga**. Nhưng tách transaction **không tự tạo tính nguyên tử giữa A, HTTP call và B**: cần trạng thái bền vững, cơ chế retry/compensation và idempotency.
+This is the foundation of **state machines** and **sagas**. Yet splitting transactions **does not automatically create atomicity across A, the HTTP call, and B**: you need durable state, retry/compensation mechanisms, and idempotency.
 
-### 4.1. Trạng thái nghiệp vụ tường minh
+### 4.1. Explicit Business States
 
-Ví dụ:
+Example:
 
 ```java
 public enum OrderStatus {
@@ -294,15 +294,15 @@ public enum OrderStatus {
 }
 ```
 
-Không nên chỉ có boolean `paid`, vì timeout tạo ra trạng thái **chưa biết kết quả**. Hệ thống cần phân biệt:
+Do not just have a boolean `paid`, because timeouts create an **unknown outcome** state. The system must distinguish:
 
-- Payment bị từ chối rõ ràng.
-- Payment thành công rõ ràng.
-- Không có phản hồi, cần đối soát.
-- Order bị hủy theo nghiệp vụ.
-- Một callback hoặc polling từ gateway đến muộn.
+- Payment clearly declined.
+- Payment clearly succeeded.
+- No response, needs reconciliation.
+- Order cancelled by business rules.
+- A delayed callback or polling response from the gateway.
 
-### 4.2. Ba lớp service: ví dụ Spring
+### 4.2. Three Service Layers: Spring Example
 
 ```java
 @Service
@@ -319,7 +319,7 @@ public class CheckoutOrchestrator {
         this.paymentGateway = paymentGateway;
     }
 
-    // Không mở transaction DB bao quanh toàn bộ phương thức.
+    // Do not open a DB transaction around the entire method.
     public Long checkout(CheckoutRequest request) {
         Long orderId =
             orderCommands.createPendingOrder(request);
@@ -340,7 +340,7 @@ public class CheckoutOrchestrator {
 }
 ```
 
-Và service chỉ thao tác DB:
+And the DB-only service:
 
 ```java
 @Service
@@ -383,33 +383,33 @@ public class OrderCommandService {
 }
 ```
 
-Các class `Order`, `CheckoutRequest`, `PaymentResult` và `PaymentGatewayClient` là abstraction minh họa, chưa phải một chương trình checkout đầy đủ. Code production còn cần idempotency, xác thực callback, trạng thái chuyển hợp lệ, reservation expiration và đối soát.
+`Order`, `CheckoutRequest`, `PaymentResult`, and `PaymentGatewayClient` are illustrative abstractions, not a full checkout program. Production code also needs idempotency, callback authentication, valid state transitions, reservation expiration, and reconciliation.
 
-### 4.3. Vì sao tách thành hai Spring beans?
+### 4.3. Why Split into Two Spring Beans?
 
-Trong mô hình Spring proxy-based transaction thông dụng, gọi một method `@Transactional` khác **trong cùng bean** có thể không đi qua transaction interceptor (*self-invocation*). Tách orchestrator và transactional service giúp ranh giới transaction được áp dụng rõ ràng hơn.
+In Spring's common proxy-based transaction model, calling another `@Transactional` method **within the same bean** may bypass the transaction interceptor (*self-invocation*). Separating the orchestrator and the transactional service makes transaction boundaries apply cleanly.
 
-Đừng chỉ chuyển HTTP call sang một private method rồi nghĩ transaction đã kết thúc:
+Do not merely move an HTTP call into a private method and think the transaction ended:
 
 ```java
 @Transactional
 public void checkout() {
     saveOrder();
-    callExternalPayment(); // Vẫn bên trong transaction!
+    callExternalPayment(); // Still inside the transaction!
 }
 ```
 
-Transaction gắn với ranh giới thực thi và interceptor, không phụ thuộc tên method `callExternalPayment`.
+Transactions bind to execution boundaries and interceptors, not to a method named `callExternalPayment`.
 
-### 4.4. Một hệ quả mới: lỗi giữa các bước
+### 4.4. A New Consequence: Failure Between Steps
 
-Nếu transaction A commit, nhưng tiến trình chết **trước khi gọi gateway**, order có thể mãi PENDING. Nếu gateway charge xong, tiến trình chết **trước transaction B**, order chưa phản ánh kết quả.
+If Transaction A commits yet the process dies **before calling the gateway**, the order can stay `PENDING` forever. If the gateway finishes charging yet the process dies **before Transaction B**, the order fails to reflect the outcome.
 
-Do đó mẫu ba bước chỉ là khung cơ bản. Với yêu cầu tin cậy cao, phải có một **nguồn công việc bền vững** để hệ thống tiếp tục được sau crash — ví dụ transactional outbox.
+Hence the three-step pattern is only a basic skeleton. For high reliability, there must be a **durable source of pending work** so the system can recover after a crash—such as a transactional outbox.
 
-## 5. Những trường hợp có thể gọi hệ thống ngoài trước transaction
+## 5. Cases Where External Systems Can Be Called Before the Transaction
 
-Không phải mọi HTTP call đều cần chạy sau DB transaction. Nếu bước ngoài chỉ dùng để lấy **dữ liệu tham khảo** trước khi ra quyết định, có thể gọi nó trước khi mở transaction:
+Not every HTTP call must run after a DB transaction. If an external step only fetches **reference data** prior to making a decision, it can run before opening the transaction:
 
 ```java
 public QuoteResponse quoteAndCreate(
@@ -425,26 +425,26 @@ public QuoteResponse quoteAndCreate(
 }
 ```
 
-`commandService.createWithQuote` mới mở transaction DB để ghi dữ liệu.
+`commandService.createWithQuote` then opens the DB transaction to write data.
 
-Ưu điểm:
+Benefits:
 
-- Không giữ DB transaction khi chờ response tax API.
-- Không đặt network latency dưới lock transaction.
-- Có thể dùng timeout, circuit breaker và cache riêng.
+- Does not hold a DB transaction while waiting for the tax API response.
+- Does not place network latency under transaction locks.
+- Can apply dedicated timeouts, circuit breakers, and caches.
 
-Nhưng cần hiểu giới hạn:
+Yet understand the limits:
 
-- Dữ liệu quote có thể thay đổi giữa lúc gọi API và lúc commit.
-- Tax quote có thời hạn hoặc phiên bản cần lưu lại theo quy tắc nghiệp vụ.
-- Nếu gọi ngoài có **side effect** (ví dụ trừ tiền), thực hiện trước DB transaction không còn đơn thuần là tra cứu, và DB commit thất bại có thể tạo trạng thái lệch.
-- Kiểm tra một invariant DB trước transaction có thể bị thay đổi bởi transaction khác; cần kiểm tra lại/khóa đúng trong transaction.
+- Quote data may change between the API call and commit.
+- Tax quotes may have expiration times or versions that must be saved per business rules.
+- If the external call has a **side effect** (such as charging money), running it before the DB transaction is no longer a mere lookup, and a DB commit failure creates divergent state.
+- A DB invariant checked before the transaction may be modified by another transaction; re-check or lock properly inside the transaction.
 
-**Gợi ý thiết kế:** Phân biệt các lời gọi ngoài **read-only, không thay đổi trạng thái** với các lời gọi **có side effect khó đảo ngược**. Chúng cần chiến lược khác nhau.
+**Design tip:** Distinguish external calls that are **read-only and side-effect-free** from calls with **hard-to-reverse side effects**. They require different strategies.
 
-## 6. Không gửi thông báo trước commit
+## 6. Do Not Send Notifications Before Commit
 
-Một ví dụ:
+An example:
 
 ```java
 @Transactional
@@ -452,13 +452,13 @@ public void register(String email) {
     User user = new User(email);
     entityManager.persist(user);
 
-    emailClient.sendWelcome(email); // Không nên.
+    emailClient.sendWelcome(email); // Avoid this.
 }
 ```
 
-Email được gửi trước khi transaction commit có thể khiến user nhận thông báo dù database rollback.
+An email sent before commit can notify the user even if the database rolls back.
 
-Một cải thiện có giới hạn là **sau commit**:
+A bounded improvement is **after commit**:
 
 ```java
 @Transactional
@@ -472,7 +472,7 @@ public void register(String email) {
 }
 ```
 
-Listener trong Spring:
+Listener in Spring:
 
 ```java
 @Component
@@ -493,86 +493,86 @@ public class WelcomeEmailListener {
 }
 ```
 
-Đoạn này minh họa `@TransactionalEventListener` của Spring, không phải API JPA chuẩn. Sau khi transaction commit, listener có thể bắt đầu công việc gửi email; transaction DB gốc không còn chờ email trong quá trình commit như khi đặt call trong body trước commit.
+This illustrates Spring's `@TransactionalEventListener`, not a standard JPA API. Once the transaction commits, the listener can start sending the email; the original DB transaction no longer waits on email during commit as it would when called mid-body before commit.
 
-### 6.1. AFTER_COMMIT giải quyết được gì?
+### 6.1. What Does AFTER_COMMIT Solve?
 
-- Không gửi email khi transaction gốc rollback.
-- Tách side effect khỏi phần DML trước commit.
-- Ranh giới “đã commit” rõ hơn so với `@PostPersist`.
+- Does not send email when the original transaction rolls back.
+- Separates side effects from pre-commit DML.
+- Clearer "committed" boundary than `@PostPersist`.
 
-### 6.2. AFTER_COMMIT chưa phải reliable messaging
+### 6.2. AFTER_COMMIT Is Not Yet Reliable Messaging
 
-Vẫn còn rủi ro:
+Risks remain:
 
-- Tiến trình có thể crash **sau commit nhưng trước khi callback chạy**.
-- Email server có thể thất bại khi nhận request.
-- Listener đồng bộ có thể giữ thread request lâu sau commit dù DB transaction đã kết thúc.
-- Nếu listener làm DB write, có thể cần **transaction mới**; không giả định các write đó tự commit an toàn trong tài nguyên giao dịch đã hoàn tất.
-- Nếu dùng `@Async`, job nằm trong memory queue của process cũng có thể mất khi process chết.
+- The process can crash **after commit yet before the callback runs**.
+- The email server can fail when receiving the request.
+- A synchronous listener can tie up the request thread long after commit even though the DB transaction ended.
+- If the listener writes to the DB, it may need a **new transaction**; do not assume those writes commit safely inside the already finished transaction resources.
+- If using `@Async`, jobs in the process's in-memory queue can still be lost if the process dies.
 
-Do đó `AFTER_COMMIT` là lựa chọn phù hợp hơn cho tác vụ **best-effort hoặc có hệ thống retry riêng**. Với notification, audit hoặc event cần **không thất lạc sau DB commit**, nên dùng transactional outbox.
+Therefore `AFTER_COMMIT` is better suited for **best-effort tasks or ones backed by separate retry systems**. For notifications, audits, or events that **must not be lost after DB commit**, use a transactional outbox.
 
-### 6.3. JPA @PostPersist không phải AFTER_COMMIT
+### 6.3. JPA @PostPersist Is Not AFTER_COMMIT
 
 ```java
 @PostPersist
 void afterPersist() {
-    // Chỉ là lifecycle callback, không bảo đảm commit.
+    // Only a lifecycle callback, does not guarantee commit.
 }
 ```
 
-`@PostPersist` có thể chạy trước commit, tùy ID generation và thời điểm INSERT/flush. Không dùng callback này làm bằng chứng dữ liệu đã được commit, cũng không phát ra external side effect không thể rollback từ đây.
+`@PostPersist` can run prior to commit, depending on ID generation and INSERT/flush timing. Never use this callback as proof data committed, nor emit un-rollbackable external side effects from it.
 
-## 7. Transactional outbox: ghi ý định gửi cùng transaction DB
+## 7. Transactional Outbox: Writing Send Intent in the Same DB Transaction
 
-Đây là một trong những mẫu quan trọng nhất khi cần:
+This is one of the most important patterns when needing to:
 
-- Commit dữ liệu nghiệp vụ.
-- Sau commit, phát event hoặc gọi hệ thống khác.
-- Không đánh mất “ý định phát event” nếu process crash giữa hai bước.
-- Cho phép retry khi broker/HTTP gateway tạm thời lỗi.
+- Commit business data.
+- After commit, emit events or call external systems.
+- Never lose the "intent to publish" if the process crashes between the two steps.
+- Allow retries when the broker/HTTP gateway fails temporarily.
 
-**Ý tưởng:** Trong **cùng database transaction**, ghi cả **dữ liệu nghiệp vụ** và một **outbox row** thể hiện công việc cần gửi. Một process khác (relay/worker) đọc outbox đã commit rồi thực hiện thao tác ngoài transaction đó.
+**Idea:** Within the **same database transaction**, write both the **business data** and an **outbox row** representing the work to send. Another process (relay/worker) reads committed outbox rows and performs the external work outside that transaction.
 
 ```text
             HTTP request
                  |
                  v
        +-----------------------+
-       | DB transaction ngắn  |
+       | Short DB transaction  |
        |-----------------------|
-       | INSERT order         |
-       | INSERT outbox_event  |
-       | COMMIT               |
+       | INSERT order          |
+       | INSERT outbox_event   |
+       | COMMIT                |
        +-----------------------+
                  |
                  v
-       Database chứa:
+       Database contains:
          Order PENDING
          Outbox event PENDING
                  |
-                 | Sau commit
+                 | After commit
                  v
        Outbox relay / worker
                  |
-                 | đọc event đã commit
-                 | kết thúc DB tx
+                 | reads committed event
+                 | closes DB tx
                  v
-       Publish message / gọi HTTP
+       Publish message / HTTP call
                  |
                  | ack / response
                  v
-       DB tx mới: mark PUBLISHED
+       New DB tx: mark PUBLISHED
                  |
                  v
-       Consumer hoặc service đích
-       xử lý idempotent
+       Consumer or target service
+       handles idempotently
 ```
 
-Ở đây **không có** đoạn code vừa giữ transaction cập nhật order vừa đợi broker trả ACK trong cùng transaction nghiệp vụ.
+Here there is **no** code holding an order-update transaction while waiting for a broker ACK inside the same business transaction.
 
-### 7.1. Schema outbox minh họa
+### 7.1. Illustrative Outbox Schema
 
 ```sql
 CREATE TABLE purchase_order (
@@ -601,11 +601,11 @@ CREATE INDEX ix_outbox_ready
 ON outbox_event(status, available_at, created_at);
 ```
 
-DDL mang tính định hướng; `TEXT`, timestamp, index và `SKIP LOCKED` tùy hệ quản trị. `event_id` giúp nhận diện một event duy nhất và dùng làm **idempotency/deduplication key**.
+DDL is directional; `TEXT`, timestamps, indexes, and `SKIP LOCKED` depend on the DBMS. `event_id` uniquely identifies an event and serves as an **idempotency/deduplication key**.
 
-Outbox lưu **payload đủ để relay thực hiện công việc**, không nên chỉ lưu reference tới một managed JPA entity hoặc proxy rồi mong worker ở process khác đọc lại object graph trong context cũ.
+The outbox stores **enough payload for the relay to perform the job**; do not merely store a reference to a managed JPA entity or proxy expecting a worker in another process to read the old context's object graph.
 
-### 7.2. JPA entity OutboxEvent
+### 7.2. JPA Entity OutboxEvent
 
 ```java
 package com.example.outbox;
@@ -681,9 +681,9 @@ public class OutboxEvent {
 }
 ```
 
-Đây là ví dụ tập trung vào thao tác tạo event. Phần relay cần thêm các phương thức cập nhật claim, retry, status và optimistic/concurrency checks; không nên cho relay thay đổi field trực tiếp mà không có chính sách chuyển trạng thái.
+This example focuses on event creation. The relay needs methods to update claims, retries, statuses, and optimistic/concurrency checks; do not let the relay mutate fields directly without state-transition policies.
 
-### 7.3. Ghi order và outbox trong cùng transaction
+### 7.3. Writing Order and Outbox in the Same Transaction
 
 ```java
 @Service
@@ -709,8 +709,8 @@ public class OrderCreationService {
 
         em.persist(order);
 
-        // Với IDENTITY hoặc ID strategy cụ thể, có thể
-        // cần đồng bộ/chuẩn bị ID theo yêu cầu mapping.
+        // With IDENTITY or specific ID strategies, may need to
+        // sync/prepare ID per mapping requirements.
         em.flush();
 
         PaymentRequestedPayload payload =
@@ -737,59 +737,59 @@ public class OrderCreationService {
 }
 ```
 
-`ObjectMapper`/`JsonProcessingException` thuộc Jackson, `@Service`/`@Transactional` thuộc Spring và các class `Order`/`PaymentRequestedPayload` là domain types minh họa. Nếu method khai báo checked exception, cần cấu hình **rollback policy** thích hợp trong Spring (ví dụ `rollbackFor`), hoặc chuyển payload serialization sang một bước xác thực trước khi mở transaction. Ví dụ trên giả định serialization hợp lệ; code production không nên để checked exception ngoài chính sách rollback mong muốn.
+`ObjectMapper`/`JsonProcessingException` belong to Jackson, `@Service`/`@Transactional` belong to Spring, and `Order`/`PaymentRequestedPayload` are illustrative domain types. If a method declares a checked exception, configure a matching **rollback policy** in Spring (e.g., `rollbackFor`), or move payload serialization to a validation step before opening the transaction. The example assumes valid serialization; production code should not leave checked exceptions outside the desired rollback policy.
 
-Trong transaction:
+Inside the transaction:
 
-- Nếu ghi order thất bại, outbox không commit.
-- Nếu ghi outbox thất bại, order cũng không commit.
-- Nếu cả hai thành công, order và event cùng được commit.
-- Payment gateway **chưa được gọi** ở transaction này.
+- If writing the order fails, the outbox does not commit.
+- If writing the outbox fails, the order also does not commit.
+- If both succeed, order and event commit together.
+- The payment gateway **is not called** in this transaction.
 
-Không nên chèn lời gọi broker hoặc gateway giữa `em.persist(order)` và `em.persist(outbox)`.
+Do not insert a broker or gateway call between `em.persist(order)` and `em.persist(outbox)`.
 
-### 7.4. Nguồn sự thật sau commit
+### 7.4. Source of Truth After Commit
 
-Sau commit, outbox row là **bằng chứng bền vững** rằng hệ thống cần tiếp tục gửi event.
+After commit, the outbox row is **durable proof** that the system must proceed with sending the event.
 
-Nếu tiến trình API crash ngay sau commit:
+If the API process crashes right after commit:
 
-- Row order vẫn tồn tại.
-- Row outbox vẫn tồn tại.
-- Relay chạy độc lập có thể tiếp tục gửi event.
+- The order row still exists.
+- The outbox row still exists.
+- An independently running relay can pick up and send the event.
 
-Nếu transaction rollback:
+If the transaction rolls back:
 
-- Cả order lẫn outbox event đều không được commit.
-- Relay sẽ không thấy event đã rollback.
+- Neither the order nor the outbox event is committed.
+- The relay will not see rolled-back events.
 
-Đây là lợi ích trọng tâm: **atomic DB write của business record và “ý định gửi”**. Nó không biến external message publication thành chính phần commit DB.
+This is the core benefit: **atomic DB write of the business record and the "intent to send."** It does not turn external message publishing itself into part of the DB commit.
 
-## 8. Relay: lấy công việc DB rồi gọi bên ngoài khi không giữ transaction
+## 8. Relay: Fetching DB Work Then Calling External Systems Without Holding a Transaction
 
-Một relay đúng cần tách ít nhất ba bước:
+A proper relay splits at least three steps:
 
-1. **Claim** công việc trong DB transaction ngắn.
-2. **Publish/call HTTP** ở ngoài DB transaction.
-3. **Mark success/failure** trong một DB transaction mới.
+1. **Claim** work in a short DB transaction.
+2. **Publish/call HTTP** outside any DB transaction.
+3. **Mark success/failure** in a new DB transaction.
 
 ```text
-Transaction A: claim event
+Transaction A: claim events
     BEGIN
-    SELECT/UPDATE một nhóm event PENDING
+    SELECT/UPDATE a batch of PENDING events
     status=CLAIMED, lease_until=...
     COMMIT
 
-Không có DB transaction đang mở:
-    broker.publish(event) hoặc httpClient.call(event)
+No DB transaction open:
+    broker.publish(event) or httpClient.call(event)
 
-Transaction B: cập nhật kết quả
+Transaction B: update outcome
     BEGIN
-    status=PUBLISHED hoặc retry schedule
+    status=PUBLISHED or schedule retry
     COMMIT
 ```
 
-Một worker không nên:
+A worker must not do:
 
 ```java
 @Transactional
@@ -797,21 +797,21 @@ public void publishPending() {
     List<OutboxEvent> events = selectPendingAndLockRows();
 
     for (OutboxEvent event : events) {
-        broker.publish(event); // Anti-pattern: gửi khi giữ DB lock!
+        broker.publish(event); // Anti-pattern: sending while holding DB locks!
         event.markPublished();
     }
 }
 ```
 
-Đoạn trên di chuyển vấn đề từ web request sang background job, nhưng vẫn giữ transaction mở khi chờ broker và làm tăng lock contention.
+That code merely moves the problem from the web request into a background job, still holding transactions open while waiting on the broker and increasing lock contention.
 
-### 8.1. Phác thảo thuật toán relay
+### 8.1. Relay Algorithm Outline
 
 ```java
 public void runBatch() {
     List<OutboxMessage> batch =
         outboxCommands.claimReadyBatch(50);
-        // claimReadyBatch chạy và commit một DB transaction ngắn.
+        // claimReadyBatch runs and commits a short DB transaction.
 
     for (OutboxMessage message : batch) {
         try {
@@ -825,7 +825,7 @@ public void runBatch() {
                 message.eventId(),
                 message.claimToken()
             );
-            // Transaction mới, không đợi mạng bên trong.
+            // New transaction, no network waiting inside.
         } catch (TransientBrokerException ex) {
             outboxCommands.scheduleRetry(
                 message.eventId(),
@@ -837,15 +837,15 @@ public void runBatch() {
 }
 ```
 
-`OutboxMessage` là DTO chứa payload đã đọc từ DB. `claimToken` nhận diện lượt claim để một worker bị hết lease không thể ghi đè kết quả của worker khác; `outboxCommands` phải có transactional methods do framework thực sự áp dụng.
+`OutboxMessage` is a DTO containing payload read from the DB. `claimToken` identifies the claim lease so an expired-lease worker cannot overwrite another worker's outcome; `outboxCommands` must have transactional methods actually applied by the framework.
 
-Tương tự như mọi code minh họa, `broker.publishAndWaitForAck` cần timeout hữu hạn. Nếu publish bị treo, nó vẫn ảnh hưởng worker thread, nhưng **không nên giữ DB transaction/lock trong lúc chờ**.
+As with all illustrative code, `broker.publishAndWaitForAck` requires a finite timeout. If publishing hangs, it still affects the worker thread, yet **must not hold DB transactions/locks while waiting**.
 
-### 8.2. Claim an toàn khi nhiều worker
+### 8.2. Claiming Safely with Multiple Workers
 
-Nếu hai worker cùng đọc các row `PENDING` mà không lock/claim atomic, cả hai có thể phát cùng event.
+If two workers both read `PENDING` rows without atomic locking/claiming, both may emit the same event.
 
-Một phương án database-specific là lock các row sẵn sàng và dùng `SKIP LOCKED`, rồi cập nhật lease trong transaction ngắn. Ví dụ dạng khái niệm cho PostgreSQL:
+A database-specific option is locking ready rows with `SKIP LOCKED`, then updating leases in a short transaction. Conceptual PostgreSQL example:
 
 ```sql
 BEGIN;
@@ -859,49 +859,49 @@ ORDER BY created_at, event_id
 FOR UPDATE SKIP LOCKED
 LIMIT 50;
 
--- Với các event vừa claim, UPDATE status='CLAIMED',
+-- For the claimed events, UPDATE status='CLAIMED',
 -- claimed_until=..., attempts=attempts+1, claim_token=...
--- trong cùng transaction trước COMMIT.
+-- inside the same transaction before COMMIT.
 
 COMMIT;
 ```
 
-Lưu ý:
+Notes:
 
-- `FOR UPDATE SKIP LOCKED` không phải SQL portable cho mọi database.
-- DDL mẫu cần bổ sung `claim_token` nếu dùng fencing token như trong pseudocode.
-- Lease cần hết hạn để worker khác có thể xử lý event bị bỏ dở.
-- Chuyển trạng thái phải atomic, tránh worker chậm đánh dấu thành công sau khi claim đã thuộc worker khác.
-- Relay cần backoff, giới hạn retry, dead-letter/quarantine và cảnh báo vận hành.
-- Nếu event cần thứ tự theo aggregate, polling nhiều worker có thể làm mất ordering; cần cơ chế sequence/partition theo aggregate.
+- `FOR UPDATE SKIP LOCKED` is not portable SQL across all databases.
+- Sample DDL needs a `claim_token` column if using fencing tokens as in the pseudocode.
+- Leases must expire so another worker can pick up abandoned events.
+- State transitions must be atomic, preventing a slow worker from marking success after the claim moved to another worker.
+- Relays need backoff, retry limits, dead-letter/quarantine queues, and operational alerts.
+- If events require per-aggregate ordering, multi-worker polling can break ordering; use per-aggregate sequencing/partitioning.
 
-Vì yêu cầu từng hệ thống khác nhau, có thể dùng CDC (change-data capture) để chuyển outbox row sang broker thay vì polling. Dù cách nào, nguyên tắc vẫn là **ghi event cùng transaction với business data**, còn network publication nằm ngoài transaction đó.
+Because system requirements vary, CDC (change-data capture) can be used instead of polling to forward outbox rows to a broker. Either way, the rule stays the same: **write events in the same transaction as business data**, while network publication happens outside that transaction.
 
-## 9. Outbox không bảo đảm exactly-once delivery
+## 9. Outbox Does Not Guarantee Exactly-Once Delivery
 
-Một tình huống quan trọng:
+An important scenario:
 
 ```text
-T1: Relay claim event E.
-T2: Relay publish E lên broker thành công.
-T3: Broker trả ACK.
-T4: Process relay crash trước khi mark E=PUBLISHED.
-T5: Lease hết hạn, worker khác claim E và publish lại.
+T1: Relay claims event E.
+T2: Relay publishes E to broker successfully.
+T3: Broker returns ACK.
+T4: Relay process crashes before marking E=PUBLISHED.
+T5: Lease expires, another worker claims E and republishes.
 ```
 
-Broker có thể nhận **hai bản sao của cùng event E**. Outbox giải quyết việc **không đánh mất ý định gửi**, nhưng không tự bảo đảm không bao giờ gửi trùng.
+The broker can receive **two copies of the same event E**. Outbox solves **not losing the intent to send**, yet does not guarantee duplicates will never be sent.
 
-Do đó, thiết kế thường nhắm tới:
+Therefore, designs typically aim for:
 
-- **At-least-once delivery** cho công việc có retry.
-- **Idempotent consumer** hoặc thao tác idempotent ở service đích.
-- **Event ID ổn định**, không tạo ID mới mỗi lần retry.
-- **Deduplication** và state machine để side effect chỉ được áp dụng một lần theo nghiệp vụ.
-- Quan sát và đối soát để phát hiện event quá hạn hoặc không thể xử lý.
+- **At-least-once delivery** for retryable work.
+- **Idempotent consumers** or idempotent operations at the target service.
+- **Stable Event IDs**, never generating a new ID per retry.
+- **Deduplication** and state machines so side effects apply once per business rules.
+- Monitoring and reconciliation to catch overdue or unprocessable events.
 
-### 9.1. Deduplicate consumer cập nhật database
+### 9.1. Deduplicating a Database-Updating Consumer
 
-Một consumer nhận event từ broker có thể dùng bảng:
+A consumer receiving events from a broker can use a table:
 
 ```sql
 CREATE TABLE processed_message (
@@ -912,22 +912,22 @@ CREATE TABLE processed_message (
 );
 ```
 
-Trong transaction của consumer:
+Inside the consumer's transaction:
 
 ```text
 BEGIN
   INSERT processed_message(consumer_name, event_id, ...)
-  Nếu PK conflict -> event đã xử lý -> bỏ qua
-  Nếu insert thành công -> cập nhật business DB
+  If PK conflict -> event already processed -> skip
+  If insert succeeds -> update business DB
 COMMIT
-ACK broker sau khi commit
+ACK broker after commit
 ```
 
-Cần để **ghi dedup marker và cập nhật business data trong cùng DB transaction**. Nếu marker commit nhưng business update không commit, hoặc ngược lại, consumer vẫn có thể sai. Với consumer chỉ gọi một external HTTP API, dedup DB đơn thuần chưa tạo atomicity với HTTP, nên cần idempotency key/đối soát tại hệ thống đích.
+Keep **writing the dedup marker and updating business data in the same DB transaction**. If the marker commits while the business update fails to commit, or vice versa, the consumer can still go wrong. For consumers that only call an external HTTP API, DB dedup alone does not create atomicity with HTTP, so idempotency keys/reconciliation at the target system are required.
 
-### 9.2. Idempotency key cho payment gateway
+### 9.2. Idempotency Key for Payment Gateways
 
-Giả sử mỗi đơn được phép tạo một payment attempt cụ thể với ID ổn định:
+Suppose each order is allowed to create a specific payment attempt with a stable ID:
 
 ```java
 String idempotencyKey = paymentAttempt.getId().toString();
@@ -939,30 +939,30 @@ paymentGateway.charge(
 );
 ```
 
-Nếu client timeout hoặc relay retry, vẫn dùng **cùng key** cho cùng attempt, theo contract của nhà cung cấp gateway. Không phát sinh random key mới trong mỗi lần retry, vì gateway có thể coi đó là yêu cầu thanh toán độc lập và trừ tiền lần nữa.
+If the client times out or the relay retries, keep using the **exact same key** for the same attempt per the gateway provider's contract. Never generate a new random key on each retry, as the gateway may treat it as an independent payment request and charge again.
 
-Cần kiểm tra tài liệu của gateway: phạm vi key, thời gian lưu key, tham số nào phải trùng, cách query status và ý nghĩa response timeout. Không giả định mọi nhà cung cấp đều thực hiện idempotency giống nhau.
+Check the gateway's documentation: key scope, retention window, which parameters must match, how to query status, and timeout semantics. Never assume every provider implements idempotency identically.
 
-### 9.3. Callback webhook có thể đến trùng hoặc sai thứ tự
+### 9.3. Webhook Callbacks Can Arrive Duplicated or Out of Order
 
-Gateway thường gửi webhook nhiều lần để bảo đảm delivery. Xử lý nên:
+Gateways often send webhooks multiple times to ensure delivery. Handling should:
 
-1. Xác minh chữ ký và nguồn gửi theo cơ chế của provider.
-2. Nhận diện event/payment ID ổn định.
-3. Deduplicate theo event ID.
-4. Đọc trạng thái business hiện tại trong transaction.
-5. Chỉ thực hiện những state transition hợp lệ.
-6. Cập nhật payment/order atomically trong DB.
-7. ACK webhook theo hợp đồng sau xử lý thích hợp.
-8. Có đường đối soát khi callback bị trễ/mất.
+1. Verify signatures and origin per provider mechanisms.
+2. Identify the stable event/payment ID.
+3. Deduplicate by event ID.
+4. Read current business state inside a transaction.
+5. Perform only valid state transitions.
+6. Update payment/order atomically in the DB.
+7. ACK the webhook per contract after proper processing.
+8. Have a reconciliation path when callbacks are delayed/lost.
 
-Một callback “payment succeeded” không nên chuyển đơn từ `REFUNDED` hoặc `CANCELLED` sang `PAID` chỉ vì nó tới muộn. State machine là lớp bảo vệ cần thiết.
+A "payment succeeded" callback must not move an order from `REFUNDED` or `CANCELLED` back to `PAID` merely because it arrived late. A state machine is a necessary safeguard.
 
-## 10. Saga và trạng thái chờ cho quy trình nhiều hệ thống
+## 10. Sagas and Waiting States for Multi-System Workflows
 
-Khi một nghiệp vụ liên quan nhiều hệ thống có transaction riêng, việc cố bao tất cả trong một `@Transactional` là không phù hợp. **Saga** chia quy trình thành nhiều bước có kết quả bền vững, mỗi bước có transaction cục bộ và có thể cần **compensating action** khi một bước sau thất bại.
+When a business process spans multiple systems with separate transactions, trying to wrap everything in one `@Transactional` does not work. A **Saga** breaks the flow into multiple steps with durable outcomes, each step having a local transaction and potentially a **compensating action** if a later step fails.
 
-Ví dụ đặt hàng:
+Order placement example:
 
 ```text
               Create order
@@ -987,38 +987,38 @@ Ví dụ đặt hàng:
                    Order=FAILED    Order=PAID
 ```
 
-Giữa các bước, không cần giữ một database transaction dài. Mỗi bước ghi trạng thái cục bộ rồi commit; công việc tiếp theo được điều phối bằng event/outbox, job hoặc orchestrator có state bền vững.
+Between steps, there is no need to hold one long database transaction. Each step persists local state and commits; subsequent work is coordinated via events/outbox, jobs, or a durably backed orchestrator.
 
-### 10.1. Compensation không phải rollback tuyệt đối
+### 10.1. Compensation Is Not Absolute Rollback
 
-Nếu đã gửi hàng, việc “hủy bước gửi hàng” có thể không thực hiện được hoàn toàn; compensation có thể phải tạo quy trình hoàn trả thay vì đảo ngược chính xác dữ liệu. Nếu gateway đã charge, compensation có thể là refund, nhưng refund có latency/phí/trạng thái thất bại riêng.
+If an item has already shipped, "cancelling the shipment" may not be completely doable; compensation may require creating a return workflow instead of cleanly reversing data. If a gateway already charged, compensation might be a refund, yet refunds have their own latency, fees, and failure states.
 
-Vì vậy saga không hứa tính nguyên tử ACID xuyên mọi hệ thống. Nó giúp đưa nghiệp vụ về **trạng thái cuối cùng hợp lệ và có thể phục hồi**, thông qua state transition, retry và compensation được định nghĩa rõ.
+Thus sagas do not promise ACID atomicity across all systems. They steer business operations toward a **valid and recoverable final state** through well-defined state transitions, retries, and compensation.
 
-### 10.2. Thiết kế reservation với thời hạn
+### 10.2. Designing Time-Bounded Reservations
 
-Nếu cần giữ một sản phẩm trong lúc chờ thanh toán:
+If needing to hold a product while awaiting payment:
 
-- Transaction ngắn tạo `InventoryReservation` và giảm available stock hoặc dùng constraint phù hợp.
-- Reservation có `expiresAt` và trạng thái `RESERVED`.
-- Payment được gọi ngoài transaction.
-- Khi paid, transaction mới chuyển reservation thành `CONFIRMED`.
-- Khi failed/timeout quá hạn, job giải phóng reservation bằng thao tác idempotent.
+- A short transaction creates an `InventoryReservation` and decreases available stock or uses a suitable constraint.
+- The reservation has `expiresAt` and status `RESERVED`.
+- Payment runs outside the transaction.
+- When paid, a new transaction transitions the reservation to `CONFIRMED`.
+- When failed/expired past deadline, a job releases the reservation via an idempotent operation.
 
-Đây là cách tránh giữ **row lock lâu bằng transaction mở** trong lúc người dùng hoặc gateway xử lý thanh toán.
+This avoids holding **long row locks via an open transaction** while users or gateways process payments.
 
-### 10.3. Không giữ transaction mở để chờ người dùng
+### 10.3. Do Not Hold Transactions Open Waiting on Users
 
-Các thao tác như người dùng nhập OTP, xác thực 3-D Secure, chọn shipping option hoặc chờ phê duyệt thủ công có thể mất vài phút hoặc giờ. Không giữ JPA transaction/EntityManager liên tục suốt một “business conversation” dài như vậy. Lưu trạng thái trung gian và mở transaction mới cho mỗi bước.
+Actions like users entering OTPs, 3-D Secure authentication, picking shipping options, or waiting for manual approval can take minutes or hours. Never keep a JPA transaction/EntityManager open across such a long "business conversation." Persist intermediate state and open a fresh transaction for each step.
 
-## 11. Phân biệt timeout, failure và unknown outcome
+## 11. Distinguishing Timeout, Failure, and Unknown Outcomes
 
-Một HTTP client timeout có ít nhất hai tình huống:
+An HTTP client timeout has at least two scenarios:
 
-- Request chưa tới server hoặc chưa được xử lý.
-- Request đã được server xử lý nhưng response không đến client.
+- The request never reached the server or was not processed.
+- The request was processed by the server yet the response never reached the client.
 
-Vì vậy một exception timeout nên thường được ánh xạ thành **UNKNOWN** thay vì mặc định FAILED cho operation có side effect.
+Therefore, a timeout exception should generally map to **UNKNOWN** rather than assuming FAILED for operations with side effects.
 
 ```text
                     paymentGateway.charge(...)
@@ -1026,7 +1026,7 @@ Vì vậy một exception timeout nên thường được ánh xạ thành **UNK
               +---------------+---------------+
               |               |               |
               v               v               v
-           Success          Declined          Timeout
+           Success          Declined       Timeout
               |               |               |
               v               v               v
             PAID        PAYMENT_FAILED     PAYMENT_UNKNOWN
@@ -1034,10 +1034,10 @@ Vì vậy một exception timeout nên thường được ánh xạ thành **UNK
                                                 v
                                           Query provider
                                           / webhook / retry
-                                          với cùng idempotency key
+                                          with same idempotency key
 ```
 
-Phải tránh vòng:
+Avoid loops like:
 
 ```java
 for (int attempt = 0; attempt < 5; attempt++) {
@@ -1045,36 +1045,36 @@ for (int attempt = 0; attempt < 5; attempt++) {
 }
 ```
 
-Nếu mỗi retry có ID mới, nhiều charge có thể được thực hiện. Thay bằng **một payment attempt ID ổn định**, kiểm tra chính sách retry của gateway và đối soát khi kết quả không rõ.
+If each retry gets a new ID, multiple charges can happen. Replace with **one stable payment attempt ID**, follow gateway retry policies, and reconcile when outcomes are unknown.
 
-### 11.1. Timeout có giới hạn là bắt buộc
+### 11.1. Bounded Timeouts Are Mandatory
 
-Ngay cả khi HTTP chạy ngoài DB transaction, request hoặc worker vẫn có thể bị treo nếu client không cấu hình timeout.
+Even when HTTP runs outside DB transactions, requests or workers can still hang if clients lack configured timeouts.
 
-Cần giới hạn phù hợp:
+Enforce proper limits:
 
 - Connection timeout.
 - Request/response/read timeout.
 - Overall deadline.
-- Retry count và exponential backoff/jitter.
-- Circuit breaker để tránh kéo hệ thống xuống khi upstream quá tải.
-- Bulkhead/concurrency limit cho mỗi downstream.
-- Idempotency khi retry.
+- Retry count and exponential backoff/jitter.
+- Circuit breakers to avoid cascading failures when upstreams overload.
+- Bulkhead/concurrency limits per downstream.
+- Idempotency on retries.
 
-Các kỹ thuật này **không thay thế** việc tách DB transaction, mà bổ sung cho khả năng phục hồi của kiến trúc.
+These techniques **do not replace** separating DB transactions; they complement architectural resilience.
 
-## 12. Gọi service ngoài để xác thực: dùng cache hoặc snapshot khi phù hợp
+## 12. Calling External Services for Validation: Use Caching or Snapshots When Appropriate
 
-Một số use case cần đọc dữ liệu của service khác, ví dụ quyền mua hàng, điểm tín dụng, giá vận chuyển hoặc mức thuế.
+Some use cases must read data from another service, such as purchasing eligibility, credit scores, shipping rates, or tax rates.
 
-Có thể cân nhắc:
+Options to consider:
 
-- Gọi API ngoài **trước** DB transaction nếu request chỉ đọc và có thể chấp nhận độ trễ dữ liệu.
-- Dùng snapshot/version của dữ liệu tham khảo để ghi lại điều kiện đã áp dụng.
-- Đồng bộ reference data vào database nội bộ theo event để tránh phụ thuộc mạng trên hot path.
-- Nếu invariant bắt buộc nhất quán tức thời giữa hai service, thiết kế lại ownership dữ liệu hoặc protocol thay vì chỉ tăng transaction timeout.
+- Call read-only external APIs **before** the DB transaction if acceptable data staleness permits.
+- Use snapshots/versions of reference data to record the exact terms applied.
+- Sync reference data into the internal database via events to avoid network dependencies on hot paths.
+- If invariants strictly require instantaneous consistency between two services, redesign data ownership or protocols instead of just raising transaction timeouts.
 
-Đừng làm:
+Do not do:
 
 ```java
 @Transactional
@@ -1082,16 +1082,16 @@ public void approve(Order order) {
     lockOrderRow(order.id());
 
     CreditScore score = creditApi.fetch(order.customerId());
-    // Giữ lock order trong khi gọi API ngoài.
+    // Holds order lock while calling external API.
     ...
 }
 ```
 
-Nếu điểm tín dụng là đầu vào tính toán, gọi nó trước khi lock hàng DB có thể giảm thời gian transaction. Nhưng nếu điều kiện dựa trên DB có thể bị thay đổi, cần xác thực hoặc áp dụng concurrency control **sau khi mở transaction**.
+If credit score is a calculation input, fetching it before locking the DB row shrinks transaction duration. Still, if DB-backed conditions can mutate concurrently, revalidate or apply concurrency control **after opening the transaction**.
 
-## 13. JPA flush không làm hệ thống ngoài trở thành transactional
+## 13. JPA Flush Does Not Make External Systems Transactional
 
-Một ngộ nhận thường gặp:
+A common misconception:
 
 ```java
 @Transactional
@@ -1103,22 +1103,22 @@ public void process() {
 }
 ```
 
-Người viết code nghĩ: “Đã flush thì DB đã ghi, gửi external sẽ an toàn”.
+The author thinks: "Once flushed, the DB wrote it, so sending externally is safe."
 
-Điều đó sai vì:
+That is wrong because:
 
-- `flush()` gửi SQL trong transaction, nhưng chưa commit.
-- Database vẫn có thể rollback.
-- External side effect không tự bị hủy khi rollback.
-- Flush có thể đồng bộ **nhiều pending entity**, không riêng order.
-- Query hoặc IDENTITY có thể khiến SQL chạy trước flush, nhưng vẫn chưa commit.
-- Lỗi có thể xuất hiện ở commit do deferred constraint, transaction conflict hoặc sự cố khác.
+- `flush()` sends SQL inside the transaction, without committing yet.
+- The database can still roll back.
+- External side effects are not undone on rollback.
+- Flush can synchronize **many pending entities**, not just `order`.
+- Queries or IDENTITY may emit SQL prior to flush, still uncommitted.
+- Errors can surface at commit due to deferred constraints, transaction conflicts, or other failures.
 
-Nếu external message phải chỉ tồn tại khi order commit, dùng **outbox** hoặc cơ chế after-commit phù hợp với yêu cầu reliability, không xem flush là “mini commit”.
+If an external message must only exist when the order commits, use an **outbox** or an after-commit mechanism matching reliability needs—never treat flush as a "mini-commit."
 
-## 14. Transaction propagation không phải cách che giấu lời gọi ngoài
+## 14. Transaction Propagation Is Not a Way to Hide External Calls
 
-Một số người cố khắc phục bằng cách thêm:
+Some try fixing this by adding:
 
 ```java
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -1127,34 +1127,34 @@ public void callExternal() {
 }
 ```
 
-Khi được gọi qua Spring proxy đúng cách, `NOT_SUPPORTED` có thể suspend transaction hiện tại trong phạm vi method. Nhưng điều này **không tự giải quyết nguyên tử hóa**:
+When called properly via a Spring proxy, `NOT_SUPPORTED` can suspend the current transaction for the duration of the method. Yet this **does not solve atomicity**:
 
-- Transaction gốc có thể vẫn giữ state/lock và tài nguyên liên quan khi bị suspend.
-- Sau external call, transaction gốc có thể resume rồi rollback.
-- External side effect đã xảy ra không được rollback cùng.
-- Self-invocation có thể làm propagation không được áp dụng.
-- Việc thiết kế unit-of-work vẫn chưa rõ ràng.
+- The original transaction can still hold related state/locks and resources while suspended.
+- After the external call, the original transaction can resume and still roll back.
+- External side effects that occurred will not roll back with it.
+- Self-invocation can prevent propagation from applying.
+- Unit-of-work design remains muddled.
 
-Tương tự, `REQUIRES_NEW` tạo một transaction độc lập cho database work, nhưng **không nên dùng để gọi HTTP bên trong một transaction DB mới**. Nó có thể làm tăng số connection cần mượn và tạo những commit độc lập khó phối hợp.
+Similarly, `REQUIRES_NEW` opens an independent transaction for database work, yet **must not be used to make HTTP calls inside a new DB transaction**. It can increase connection usage and create independent commits that are hard to coordinate.
 
-**Cách tốt hơn:** tổ chức ranh giới service/workflow rõ ràng để phần external I/O chạy **sau khi transaction DB ngắn đã hoàn tất**, hoặc dùng outbox/worker.
+**Better approach:** structure clear service/workflow boundaries so external I/O executes **after the short DB transaction finishes**, or use an outbox/worker.
 
-## 15. EntityManager và lazy loading sau khi tách transaction
+## 15. EntityManager and Lazy Loading After Separating Transactions
 
-Tách HTTP ra ngoài transaction có một hệ quả: các entity JPA đã được trả ra ngoài service có thể trở thành **detached** hoặc association còn `LAZY` không tải được.
+Moving HTTP outside transactions has a consequence: JPA entities returned outside the service can become **detached**, or `LAZY` associations may fail to load.
 
-Ví dụ:
+Example:
 
 ```java
 Order order = orderCommandService.createPendingOrder(...);
 
-// Sau transaction, có thể không đọc lazy association an toàn:
+// After transaction, lazy associations may not load safely:
 String customerEmail = order.getCustomer().getEmail();
 ```
 
-Không nên giải quyết bằng cách **giữ transaction mở chỉ để HTTP client có thể duyệt entity graph**.
+Do not solve this by **keeping the transaction open just so an HTTP client can walk the entity graph**.
 
-Thay vào đó, tạo **DTO bất biến** chứa dữ liệu cần cho external call trước khi transaction kết thúc:
+Instead, construct an **immutable DTO** holding the data needed for the external call before the transaction finishes:
 
 ```java
 public record PaymentRequestData(
@@ -1166,44 +1166,44 @@ public record PaymentRequestData(
 ) { }
 ```
 
-Transactional service trả DTO hoặc ghi payload vào outbox. Orchestrator/relay sử dụng DTO đó ngoài transaction, không cần giữ `EntityManager` hoặc lazy proxy mở.
+The transactional service returns the DTO or writes the payload to an outbox. The orchestrator/relay uses that DTO outside the transaction without keeping `EntityManager` or lazy proxies open.
 
-### 15.1. Không trả thẳng managed entity qua message broker
+### 15.1. Do Not Send Managed Entities Straight Over a Message Broker
 
-Message payload nên có schema/version, ID và các field đã lựa chọn; không serialize toàn bộ entity, vì:
+Message payloads should have explicit schemas/versions, IDs, and selected fields; never serialize whole entities because:
 
-- Lazy loading có thể phát thêm SQL.
-- Quan hệ hai chiều có thể lặp vô hạn khi serialize.
-- Payload chứa các field nội bộ không cần thiết.
-- Entity schema thay đổi làm contract message khó tương thích.
-- Context của producer không tồn tại ở consumer.
+- Lazy loading can trigger extra SQL.
+- Bidirectional relationships can infinitely recurse during serialization.
+- Payloads leak unnecessary internal fields.
+- Entity schema changes break message contract compatibility.
+- The producer's persistence context does not exist at the consumer.
 
-Outbox nên ghi dữ liệu đủ dùng cho consumer hoặc chỉ các ID có contract truy vấn rõ ràng, tùy độ ổn định và yêu cầu business.
+Outboxes should store either data sufficient for consumers or IDs backed by clear query contracts, depending on stability and business needs.
 
-## 16. Xử lý thứ tự event và trạng thái chuyển hợp lệ
+## 16. Handling Event Ordering and Valid State Transitions
 
-Outbox có thể gửi trùng hoặc không theo thứ tự tuyệt đối khi có nhiều workers, partitions và retry.
+Outboxes can deliver duplicates or arrive slightly out of order with multiple workers, partitions, and retries.
 
-Giả sử hai event cho cùng đơn:
+Suppose two events exist for the same order:
 
 ```text
 OrderCreated(orderId=100)
 OrderCancelled(orderId=100)
 ```
 
-Nếu consumer nhận Cancelled trước Created, việc áp dụng ngây thơ có thể khiến order trở lại trạng thái PENDING sau khi đã CANCELLED.
+If a consumer receives Cancelled before Created, naive handling might return the order to PENDING after it was already CANCELLED.
 
-Hướng xử lý:
+Solutions:
 
-- Đưa `aggregateId` vào event.
-- Nếu cần, có sequence/version theo từng aggregate.
-- Dùng partition/ordering key cùng aggregate trên broker hỗ trợ.
-- Consumer áp dụng state transition có kiểm tra version/current status.
-- Event có stable ID để dedup.
-- Cho phép retry/reconciliation khi event đến muộn.
-- Không giả định chỉ vì event được INSERT trước thì worker publish trước trong mọi trường hợp.
+- Include `aggregateId` in events.
+- If needed, include per-aggregate sequence/version numbers.
+- Use per-aggregate partition/ordering keys on supporting brokers.
+- Consumers apply state transitions while checking version/current status.
+- Events carry stable IDs for deduplication.
+- Allow retries/reconciliation when events arrive late.
+- Never assume that merely inserting event A before B guarantees workers publish A before B in every scenario.
 
-### 16.1. Ví dụ chuyển trạng thái có điều kiện
+### 16.1. Conditional State Transition Example
 
 ```java
 @Transactional
@@ -1212,13 +1212,13 @@ public void onPaymentSucceeded(PaymentSucceeded event) {
         .orElseThrow();
 
     if (order.isPaid()) {
-        return; // Xử lý lặp phù hợp.
+        return; // Appropriate duplicate handling.
     }
 
     if (!order.canTransitionToPaid()) {
-        // Ghi nhận conflict/đối soát thay vì ghi đè mù quáng.
+        // Record conflict/reconciliation instead of blindly overwriting.
         throw new IllegalStateException(
-            "Trạng thái đơn hàng không cho phép PAID"
+            "Order status does not allow PAID"
         );
     }
 
@@ -1226,40 +1226,40 @@ public void onPaymentSucceeded(PaymentSucceeded event) {
 }
 ```
 
-Đoạn này cần kết hợp dedup marker và constraint/version trong transaction để chống hai consumer cùng xử lý. `if (order.isPaid())` trong Java một mình không loại bỏ race condition.
+This snippet needs to be paired with dedup markers and DB constraints/versions inside the transaction to stop two consumers racing. `if (order.isPaid())` in Java alone does not eliminate race conditions.
 
-## 17. Quan sát trong production: đo cái gì?
+## 17. Observing in Production: What to Measure?
 
-Nếu nghi ngờ application giữ transaction quá lâu, cần có dữ liệu đo.
+If you suspect the application holds transactions too long, collect measurements.
 
-Một dashboard hữu ích gồm:
+A useful dashboard includes:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Thời gian transaction p50/p95/p99 | Phát hiện giao dịch dài |
-| Thời gian giữ JDBC connection | Biết áp lực resource pool |
-| Connection pool active/idle/pending | Phát hiện cạn pool |
-| DB lock wait/blocked transactions | Xác định contention |
-| Thời gian gọi từng downstream p95/p99 | Tìm nguyên nhân I/O chậm |
-| HTTP timeout/error rate | Phát hiện downstream bất ổn |
-| DB deadlock/lock timeout | Đánh giá ảnh hưởng transaction dài |
-| Outbox event backlog | Theo dõi công việc chưa phát |
-| Tuổi event PENDING lâu nhất | Phát hiện relay bị kẹt |
-| Outbox retry/failed/claimed-expired | Giám sát reliability |
-| Consumer dedup hit rate | Theo dõi message trùng |
-| Payment UNKNOWN lâu nhất | Phát hiện giao dịch cần đối soát |
-| Số order PENDING quá SLA | Phát hiện workflow không hoàn tất |
+| Transaction duration p50/p95/p99 | Spot long transactions |
+| JDBC connection hold duration | Understand pool pressure |
+| Connection pool active/idle/pending | Detect pool exhaustion |
+| DB lock waits / blocked transactions | Identify contention |
+| Per-downstream call duration p95/p99 | Locate slow I/O |
+| HTTP timeout/error rates | Detect unstable downstreams |
+| DB deadlocks / lock timeouts | Assess long-transaction impact |
+| Outbox event backlog | Track unpublished work |
+| Oldest PENDING event age | Spot stuck relays |
+| Outbox retry/failed/claimed-expired counts | Monitor reliability |
+| Consumer dedup hit rate | Track duplicate messages |
+| Oldest UNKNOWN payment age | Spot transactions needing reconciliation |
+| Count of PENDING orders past SLA | Detect stalled workflows |
 
-Một trace nên phân biệt các span:
+A trace should separate spans:
 
 ```text
 HTTP POST /checkout
   ├─ DB transaction: create pending order  25 ms
-  ├─ External payment call               1.200 ms
+  ├─ External payment call               1,200 ms
   └─ DB transaction: apply result          18 ms
 ```
 
-Với outbox:
+With outbox:
 
 ```text
 HTTP POST /checkout
@@ -1267,215 +1267,215 @@ HTTP POST /checkout
 
 Outbox relay
   ├─ DB transaction: claim                10 ms
-  ├─ Broker publish                      90 ms
+  ├─ Broker publish                       90 ms
   └─ DB transaction: mark published        8 ms
 ```
 
-Các con số minh họa. Cần dùng trace/log thực tế và bảo vệ dữ liệu nhạy cảm. **Không ghi thô payment token, thông tin thẻ, mật khẩu hoặc payload chứa bí mật** vào outbox/diagnostic logs.
+Numbers are illustrative. Use real traces/logs and protect sensitive data. **Never write raw payment tokens, card info, passwords, or secret-bearing payloads** into outboxes or diagnostic logs.
 
-## 18. Kiểm thử kịch bản lỗi thay vì chỉ happy path
+## 18. Testing Failure Scenarios Instead of Only Happy Paths
 
-Một thiết kế không gọi hệ thống ngoài khi giữ DB transaction cần được kiểm thử các **điểm crash và failure**.
+A design that avoids external calls while holding DB transactions must be tested for **crash and failure points**.
 
-### 18.1. Lỗi trước commit business transaction
+### 18.1. Failure Before Business Transaction Commit
 
-Thiết lập DB constraint khiến `createOrder` hoặc `insertOutbox` thất bại.
+Configure a DB constraint making `createOrder` or `insertOutbox` fail.
 
-**Kỳ vọng:** Không có order commit và không có outbox row commit. Relay không được gửi event đã rollback.
+**Expected:** Neither the order nor the outbox row commits. The relay must not publish a rolled-back event.
 
-### 18.2. Crash ngay sau commit
+### 18.2. Crash Immediately After Commit
 
-Giả lập process dừng ngay sau khi transaction chứa order + outbox đã commit nhưng trước lúc relay chạy.
+Simulate the process stopping right after the order + outbox transaction commits yet before the relay runs.
 
-**Kỳ vọng:** Sau khi worker khởi động lại, nó vẫn tìm được outbox event đã commit và có thể xử lý.
+**Expected:** When the worker restarts, it still finds the committed outbox event and processes it.
 
-### 18.3. Broker từ chối hoặc timeout
+### 18.3. Broker Rejects or Times Out
 
-Relay claim một event, rồi broker trả lỗi mạng.
+Relay claims an event, then the broker returns a network error.
 
-**Kỳ vọng:** Event không bị đánh dấu thành công giả, được retry với backoff/lease và cuối cùng có đường dead-letter/quarantine nếu vượt chính sách.
+**Expected:** The event is not falsely marked succeeded; it retries with backoff/lease and eventually routes to dead-letter/quarantine if policy limits are exceeded.
 
-### 18.4. Broker ACK rồi relay crash trước mark
+### 18.4. Broker ACKs Then Relay Crashes Before Marking
 
-**Kỳ vọng:** Event có thể được gửi lại; consumer dedup hoặc idempotency key ngăn side effect nghiệp vụ bị áp dụng hai lần.
+**Expected:** The event may be re-sent; consumer dedup or idempotency keys prevent business side effects from applying twice.
 
-### 18.5. Callback đến trùng
+### 18.5. Duplicate Callback Arrives
 
-Gateway gửi PaymentSucceeded cùng event ID hai lần.
+Gateway sends PaymentSucceeded with the same event ID twice.
 
-**Kỳ vọng:** Order chỉ được chuyển trạng thái theo quy tắc một lần, dedup marker/constraint được ghi atomically.
+**Expected:** The order transitions state once per rules, and the dedup marker/constraint is recorded atomically.
 
-### 18.6. Callback đến muộn
+### 18.6. Late Callback Arrives
 
-Order đã timeout và chuyển CANCELLED; PaymentSucceeded đến sau.
+Order timed out and moved to CANCELLED; PaymentSucceeded arrives later.
 
-**Kỳ vọng:** Không tự ghi đè trạng thái vô điều kiện. Quy trình đối soát/refund/compensation được áp dụng theo state machine.
+**Expected:** Do not blindly overwrite status. Follow reconciliation/refund/compensation workflows per state machine.
 
-### 18.7. Đồng thời tranh chấp tồn kho
+### 18.7. Concurrent Inventory Contention
 
-Hai giao dịch cùng cố giữ đơn vị hàng cuối cùng.
+Two transactions both try reserving the last unit of stock.
 
-**Kỳ vọng:** DB constraint, conditional update, version hoặc lock bảo vệ invariant ngay cả khi không giữ transaction trong lúc gọi gateway.
+**Expected:** DB constraints, conditional updates, versions, or locks protect the invariant even without holding transactions during gateway calls.
 
-### 18.8. Transaction timeout
+### 18.8. Transaction Timeout
 
-Giả lập downstream chậm và theo dõi transaction lifespan.
+Simulate slow downstream and trace transaction lifespan.
 
-**Kỳ vọng:** External call nằm ngoài business DB transaction. Nếu client vẫn xử lý synchronous, thời gian request có thể dài, nhưng DB transaction không chờ mạng theo cùng cách.
+**Expected:** External calls reside outside the business DB transaction. If the client still waits synchronously, total request latency may be long, yet DB transactions do not wait on the network in the same way.
 
-## 19. Một số phương án thiết kế và điểm đánh đổi
+## 19. Design Options and Trade-Offs
 
-| Giải pháp | Có giữ DB transaction trong lúc gọi ngoài? | Ưu điểm | Hạn chế |
+| Solution | Holds DB Tx During External Call? | Advantages | Limitations |
 |---|---|---|---|
-| Gọi HTTP ngay trong `@Transactional` | Có thể có | Code đơn giản | Lock/pool lâu; không atomic với HTTP |
-| Gọi read-only external API trước DB transaction | Không | Tách latency mạng khỏi DB | Dữ liệu tham khảo có thể stale; cần revalidate |
-| Commit transaction A, gọi HTTP, transaction B cập nhật | Không giữ transaction A | Dễ hiểu, phù hợp workflow nhỏ | Crash giữa bước cần recovery |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Không ở phần DB ghi trước commit | Không gửi nếu DB rollback | Callback in-memory có thể mất khi crash |
-| Transactional outbox + relay | Không ở business DB transaction | Intent gửi bền vững, retry được | Phức tạp hơn; at-least-once, cần dedup |
-| Saga/state machine | Mỗi bước một transaction ngắn | Xử lý nhiều hệ thống, compensation | Eventual consistency, nhiều trạng thái |
-| Distributed/XA transaction nếu mọi resource thực sự hỗ trợ | Phụ thuộc giao thức | Có thể phối hợp một số resource | Chi phí/khả năng hỗ trợ/availability; HTTP thường không XA |
+| Calling HTTP inside `@Transactional` | Potentially yes | Simple code | Long locks/pool hold; not atomic with HTTP |
+| Read-only external API before DB tx | No | Separates network latency from DB | Reference data may grow stale; needs revalidation |
+| Commit tx A, call HTTP, tx B updates | Does not hold tx A | Clear, suits small workflows | Crash between steps needs recovery |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Not during pre-commit DB writes | Does not send if DB rolls back | In-memory callback can be lost on crash |
+| Transactional outbox + relay | Not in business DB tx | Durable send intent, retryable | More complex; at-least-once, needs dedup |
+| Saga / state machine | Short tx per step | Handles multiple systems, compensation | Eventual consistency, more states |
+| Distributed/XA tx if all resources truly support it | Protocol-dependent | Can coordinate certain resources | Cost/support/availability limits; HTTP usually not XA |
 
-**Không có một lựa chọn duy nhất cho mọi use case.** Gửi email thông báo best-effort có thể chấp nhận after-commit; thanh toán và xuất kho đòi hỏi trạng thái bền vững, idempotency và đối soát; báo cáo chỉ đọc có thể cần gọi API ngoài trước transaction mà không cần outbox.
+**There is no single choice for every use case.** Best-effort email notifications may accept after-commit; payments and inventory fulfillment require durable states, idempotency, and reconciliation; read-only reports may call external APIs before a transaction without needing an outbox.
 
-## 20. Những lỗi tư duy và cách sửa
+## 20. Common Misconceptions and Fixes
 
-### 20.1. “@Transactional sẽ rollback cả HTTP call”
+### 20.1. "`@Transactional` will roll back the HTTP call too"
 
-**Sai.** DB transaction không tự điều phối rollback của dịch vụ HTTP ngoài. Cần protocol phân tán/compensation/idempotency phù hợp.
+**False.** A DB transaction does not coordinate rollback of external HTTP services. Use proper distributed protocols/compensation/idempotency.
 
-### 20.2. “Nếu HTTP chậm, chỉ cần tăng transaction timeout”
+### 20.2. "If HTTP is slow, just increase transaction timeout"
 
-**Không giải quyết gốc rễ.** Timeout lớn có thể làm giao dịch giữ resource lâu hơn. Tách external I/O và giữ transaction ngắn thường là giải pháp kiến trúc tốt hơn.
+**Does not fix the root cause.** Larger timeouts let transactions hold resources even longer. Separating external I/O and keeping transactions short is usually a better architectural fix.
 
-### 20.3. “Flush thành công là có thể thanh toán an toàn”
+### 20.3. "Flush succeeded, so paying now is safe"
 
-**Sai.** Flush chưa commit; commit vẫn có thể thất bại.
+**False.** Flush has not committed; commit can still fail.
 
-### 20.4. “Gọi hệ thống ngoài trong transaction để bảo đảm nguyên tử”
+### 20.4. "Calling external systems inside a transaction guarantees atomicity"
 
-**Sai với HTTP thông thường.** Transaction DB và external service không tự chia sẻ commit/rollback.
+**False for standard HTTP.** DB transactions and external services do not automatically share commit/rollback.
 
-### 20.5. “Chuyển HTTP call sang method @Async là xong”
+### 20.5. "Moving the HTTP call to an `@Async` method solves it"
 
-**Chưa đủ.** Nếu job chỉ nằm trong memory queue, crash có thể làm mất việc; async cũng có thể bắt đầu trước commit nếu scheduling diễn ra trong transaction. Cần after-commit đúng ranh giới hoặc outbox khi cần durability.
+**Insufficient.** If the job sits only in an in-memory queue, crashes lose work; async tasks can also start before commit if scheduled mid-transaction. Use proper after-commit boundaries or outbox when durability is required.
 
-### 20.6. “After-commit listener không bao giờ mất event”
+### 20.6. "After-commit listeners never lose events"
 
-**Sai.** Process có thể chết sau commit nhưng trước khi listener chạy. Outbox lưu intent bền vững hơn.
+**False.** Processes can die after commit yet before the listener runs. Outboxes persist send intent much more reliably.
 
-### 20.7. “Outbox bảo đảm exactly-once”
+### 20.7. "Outbox guarantees exactly-once"
 
-**Sai.** Relay crash sau publish nhưng trước mark có thể gây publish trùng. Consumer/idempotency phải xử lý.
+**False.** A relay crash after publishing yet before marking can cause duplicate publishes. Consumers/idempotency must handle duplicates.
 
-### 20.8. “Có event ID rồi thì khỏi cần DB dedup”
+### 20.8. "Having an event ID eliminates the need for DB dedup"
 
-**Sai.** Event ID giúp nhận diện, nhưng consumer phải lưu/kiểm tra nó đúng cách cùng business changes để ngăn xử lý lặp.
+**False.** An event ID enables identification, yet consumers must persist/check it properly alongside business changes to prevent duplicate processing.
 
-### 20.9. “Payment timeout nghĩa là chưa charge”
+### 20.9. "Payment timeout means not charged"
 
-**Sai.** Outcome có thể UNKNOWN. Cần query gateway/webhook/idempotent retry/đối soát.
+**False.** The outcome may be UNKNOWN. Query the gateway/webhooks/idempotent retry/reconcile.
 
-### 20.10. “Chỉ cần transaction A commit rồi gọi HTTP là đáng tin”
+### 20.10. "Just committing Transaction A and calling HTTP is reliable"
 
-**Chưa đủ khi yêu cầu không thất lạc.** Crash giữa commit và external call vẫn có thể làm mất công việc. Cần persistent job/outbox hoặc workflow recovery.
+**Insufficient when zero-loss is required.** Crashes between commit and the external call can still drop work. Persistent jobs/outboxes or workflow recovery are needed.
 
-### 20.11. “Giữ @Transactional nhưng NOT_SUPPORTED cho một helper giải quyết mọi vấn đề”
+### 20.11. "Keeping `@Transactional` with `NOT_SUPPORTED` on a helper solves everything"
 
-**Sai.** Suspend transaction không tự loại bỏ khả năng DB rollback sau external side effect, lock/resource cũng có thể còn bị giữ và self-invocation có thể không áp dụng proxy.
+**False.** Suspending a transaction does not prevent DB rollback after an external side effect, locks/resources may remain held, and self-invocation can bypass proxies.
 
-### 20.12. “Mọi DB transaction đều giữ tất cả row lock ngay khi begin”
+### 20.12. "Every DB transaction locks every row immediately at begin"
 
-**Sai.** Locking phụ thuộc SQL, isolation và database. Tuy nhiên transaction dài làm tăng thời gian nắm giữ các tài nguyên/lock đã có.
+**False.** Locking depends on SQL, isolation, and database. Still, long transactions extend how long held resources/locks remain occupied.
 
-### 20.13. “Dùng REQUIRES_NEW để gọi HTTP sẽ an toàn”
+### 20.13. "Using `REQUIRES_NEW` to call HTTP is safe"
 
-**Sai.** REQUIRES_NEW điều phối DB transaction mới; HTTP vẫn không trở thành atomic với DB, thậm chí có thể thêm áp lực connection.
+**False.** `REQUIRES_NEW` coordinates a new DB transaction; HTTP still does not become atomic with the DB and may add connection pressure.
 
-### 20.14. “Gửi message ngay sau entityManager.persist là đã chắc chắn row tồn tại”
+### 20.14. "Sending a message right after `entityManager.persist` guarantees the row exists"
 
-**Sai.** `persist` có thể chưa INSERT; transaction chưa commit. Message consumer có thể đọc không thấy order hoặc order sau đó rollback.
+**False.** `persist` might not have INSERTed yet; the transaction has not committed. Consumers may read before visibility or the order may later roll back.
 
-### 20.15. “Callback @PostPersist là tín hiệu sau commit”
+### 20.15. "`@PostPersist` callback is a post-commit signal"
 
-**Sai.** Đây là lifecycle callback, không phải transaction-committed event.
+**False.** It is a lifecycle callback, not a transaction-committed event.
 
-### 20.16. “Không cần transaction khi cập nhật kết quả webhook”
+### 20.16. "Updating webhook results does not need a transaction"
 
-**Sai.** Việc dedup, kiểm tra trạng thái và cập nhật order/payment cần atomic trong DB theo nghiệp vụ.
+**False.** Deduplicating, checking status, and updating order/payment must be atomic in the DB per business rules.
 
-### 20.17. “Retry HTTP với random key khác không sao”
+### 20.17. "Retrying HTTP with a new random key is harmless"
 
-**Sai với side effect như charge.** Có thể tạo nhiều yêu cầu thanh toán thực. Cần key ổn định cho cùng một logical operation.
+**False for side effects like charges.** It can trigger multiple real payment requests. Use a stable key for the same logical operation.
 
-### 20.18. “Outbox relay publish khi giữ SELECT FOR UPDATE lock là bình thường”
+### 20.18. "Outbox relay publishing while holding `SELECT FOR UPDATE` locks is fine"
 
-**Không nên.** Nó tái tạo long-running transaction trong worker. Claim và commit nhanh rồi publish ở ngoài transaction.
+**Avoid this.** It recreates long-running transactions inside the worker. Claim and commit fast, then publish outside the transaction.
 
-### 20.19. “Nếu dùng JPA entity cho payload thì worker có thể dùng luôn lazy association”
+### 20.19. "Using JPA entities as payloads lets workers use lazy associations"
 
-**Sai.** Worker/process khác không dùng persistence context cũ. Lưu DTO/schema payload rõ ràng.
+**False.** Workers/other processes have no access to the old persistence context. Store explicit DTO/schema payloads.
 
-### 20.20. “Giảm transaction duration là đủ để ngăn double booking”
+### 20.20. "Shortening transaction duration alone prevents double booking"
 
-**Chưa đủ.** Concurrency invariant vẫn phải được bảo vệ bằng version, constraint, conditional SQL hoặc lock trong transaction ngắn.
+**Insufficient.** Concurrency invariants must still be protected via versions, constraints, conditional SQL, or locks within the short transaction.
 
-### 20.21. “Sau khi commit trả HTTP 200 thì toàn bộ saga đã hoàn thành”
+### 20.21. "Returning HTTP 200 after commit means the whole saga finished"
 
-**Không nhất thiết.** Nếu bước payment/fulfillment chạy bất đồng bộ, API nên phản ánh trạng thái hiện tại và cung cấp cách theo dõi tiến trình; 202 Accepted hoặc status endpoint có thể phù hợp hơn tùy contract.
+**Not necessarily.** If payment/fulfillment runs asynchronously, the API should reflect current status and provide progress tracking; `202 Accepted` or a status endpoint may fit better depending on the contract.
 
-## 21. Quy trình thiết kế an toàn cho một thao tác JPA có external I/O
+## 21. Safe Design Process for a JPA Operation with External I/O
 
-Có thể đi theo các bước:
+You can follow these steps:
 
-1. **Liệt kê tất cả thao tác**: thao tác nào là database DML, thao tác nào gọi hệ thống khác, thao tác nào chỉ tính toán trong bộ nhớ?
-2. **Xác định invariants** phải nguyên tử trong một database: ví dụ tạo order và reservation, update balance nội bộ, ghi payment attempt.
-3. **Đặt transaction ngắn** xung quanh đúng các DML cần nguyên tử. Tránh delay, sleep, HTTP, email, file upload, chờ người dùng.
-4. **Phân loại external call**: chỉ đọc, best-effort notification, hay có side effect tài chính/khó đảo ngược.
-5. **Chọn workflow**: external read trước transaction; after-commit cho tác vụ chấp nhận best-effort; outbox/saga cho công việc phải tiếp tục sau crash.
-6. **Ghi trạng thái bền vững** cho những bước đang chờ, thất bại hoặc không rõ kết quả.
-7. **Định nghĩa retry/idempotency** với event ID, payment attempt ID hoặc operation key ổn định.
-8. **Đảm bảo race-condition safety** bằng constraint, optimistic/pessimistic locking hoặc conditional update trong transaction ngắn.
-9. **Thiết kế đối soát và compensation** khi external đã thành công nhưng bước DB sau thất bại.
-10. **Quan sát metrics**: transaction duration, pool, lock wait, outbox backlog, retries, unknown payments.
-11. **Thử các điểm crash** trước/sau commit, sau publish trước mark, callback trùng hoặc tới muộn.
-12. **Tài liệu hóa semantic của API**: trả đồng bộ khi nào, trạng thái PENDING/PAID/FAILED/UNKNOWN nghĩa gì và client phải kiểm tra lại bằng cách nào.
+1. **List all operations**: which are DB DML, which call external systems, and which are pure in-memory computation?
+2. **Identify invariants** that must be atomic in one database: e.g., creating order and reservation, updating internal balances, recording payment attempt.
+3. **Keep short transactions** tightly around only the DML needing atomicity. Avoid delays, sleeps, HTTP, emails, file uploads, and user waits.
+4. **Classify external calls**: read-only, best-effort notification, or financial/hard-to-reverse side effects.
+5. **Select workflow**: external reads before tx; after-commit for acceptable best-effort tasks; outbox/saga for work that must survive crashes.
+6. **Persist durable states** for pending, failed, or unknown outcomes.
+7. **Define retries/idempotency** with stable event IDs, payment attempt IDs, or operation keys.
+8. **Ensure race-condition safety** via constraints, optimistic/pessimistic locking, or conditional updates inside the short transaction.
+9. **Design reconciliation and compensation** when external succeeds yet a later DB step fails.
+10. **Monitor metrics**: transaction duration, pool usage, lock waits, outbox backlog, retries, unknown payments.
+11. **Test crash points**: before/after commit, after publish before mark, duplicate or late callbacks.
+12. **Document API semantics**: when responses are synchronous, what PENDING/PAID/FAILED/UNKNOWN mean, and how clients check status.
 
-Sơ đồ lựa chọn:
+Decision flowchart:
 
 ```text
-             Cần gọi hệ thống ngoài?
+             Need to call an external system?
                        |
                        v
-             Call chỉ đọc, không side effect?
+             Read-only call, no side effects?
                  /                    \
-                Có                    Không
+               Yes                     No
                 |                      |
                 v                      v
-      Có thể gọi trước tx?      Có thể mất công việc
-         /       \              sau commit không?
-        Có       Không             /         \
-         |         |              Có         Không
-         v         v               |           |
-      Gọi rồi     Tách hoặc         v           v
-      validate    snapshot       AFTER_COMMIT   Outbox + relay
-      khi mở tx   phù hợp         phù hợp        + idempotency
-                                                  |
-                                                  v
-                                          Nhiều bước/services?
-                                             /          \
-                                           Không        Có
-                                            |            |
-                                            v            v
-                                          Retry       Saga/state
-                                          + dedup     machine +
-                                                      compensation
+      Can call before tx?      Can work be lost
+         /       \              after commit?
+       Yes        No               /         \
+        |         |              Yes          No
+        v         v               |           |
+      Call,    Split or           v           v
+     validate  snapshot      AFTER_COMMIT  Outbox + relay
+     in tx     appropriately   fits        + idempotency
+                                              |
+                                              v
+                                      Multiple steps/services?
+                                         /          \
+                                        No          Yes
+                                        |            |
+                                        v            v
+                                      Retry       Saga / state
+                                      + dedup     machine +
+                                                  compensation
 ```
 
-Nếu một external side effect không thể đảo ngược, các phương án “gọi trước transaction” và “gọi sau transaction” đều phải tính đến crash/partial failure. Với nghiệp vụ tài chính, sử dụng provider idempotency, payment states, webhook verification và reconciliation là các thành phần thiết kế cốt lõi.
+If an external side effect is irreversible, both "call before transaction" and "call after transaction" approaches must account for crashes and partial failures. For financial domains, provider idempotency, payment states, webhook verification, and reconciliation are core design elements.
 
-## 22. Bài tập thực hành có gợi ý
+## 22. Guided Practice Exercises
 
-### Bài 1: Phát hiện transaction kéo dài
+### Exercise 1: Spotting a Long-Running Transaction
 
 ```java
 @Transactional
@@ -1485,11 +1485,11 @@ public void createOrder(CheckoutCommand command) {
 }
 ```
 
-**Câu hỏi:** Rủi ro là gì nếu shipping API chậm 5 giây?
+**Question:** What is the risk if the shipping API takes 5 seconds?
 
-**Gợi ý:** DB transaction vẫn mở trong lúc gọi ngoài; có thể giữ connection/lock/snapshot và làm tăng latency/contestion. Nếu chỉ là tính báo giá, cân nhắc gọi shipping API trước transaction rồi validate dữ liệu phù hợp khi ghi DB.
+**Hint:** The DB transaction stays open during the external call, potentially holding connections/locks/snapshots and increasing latency/contention. If only fetching a shipping quote, consider calling the shipping API before the transaction and validating relevant data when writing to the DB.
 
-### Bài 2: Flush và email
+### Exercise 2: Flush and Email
 
 ```java
 em.persist(user);
@@ -1497,43 +1497,43 @@ em.flush();
 mailClient.sendWelcome(user.getEmail());
 ```
 
-**Câu hỏi:** Vì sao cách này vẫn có thể gửi mail sai?
+**Question:** Why can this still send an erroneous email?
 
-**Gợi ý:** Flush không commit. Transaction có thể rollback sau khi mail đã gửi.
+**Hint:** Flush does not commit. The transaction can roll back after the email is already sent.
 
-### Bài 3: After-commit callback
+### Exercise 3: After-Commit Callback
 
-Một service publish event qua Spring `@TransactionalEventListener(AFTER_COMMIT)`.
+A service publishes events via Spring `@TransactionalEventListener(AFTER_COMMIT)`.
 
-**Câu hỏi:** Crash ngay sau commit nhưng trước listener sẽ gây gì?
+**Question:** What happens on a crash right after commit yet before the listener runs?
 
-**Gợi ý:** Sự kiện có thể không được phát; nếu yêu cầu durability, lưu outbox event cùng transaction.
+**Hint:** The event may never be published; if durability is required, save an outbox event in the same transaction.
 
-### Bài 4: Outbox atomicity
+### Exercise 4: Outbox Atomicity
 
-Transaction tạo Order và ghi OutboxEvent trong cùng database.
+A transaction creates Order and writes OutboxEvent in the same database.
 
-**Câu hỏi:** Nếu transaction rollback, relay nên thấy gì?
+**Question:** If the transaction rolls back, what should the relay see?
 
-**Gợi ý:** Không thấy order/outbox đã rollback. Hai row phải commit cùng nhau hoặc cùng không commit.
+**Hint:** It must see neither the rolled-back order nor outbox row. Both rows must commit together or neither commits.
 
-### Bài 5: Crash sau publish
+### Exercise 5: Crash After Publish
 
-Relay publish event rồi crash trước khi đánh dấu `PUBLISHED`.
+The relay publishes an event and crashes before marking `PUBLISHED`.
 
-**Câu hỏi:** Điều gì xảy ra khi retry?
+**Question:** What happens on retry?
 
-**Gợi ý:** Có thể publish trùng. Consumer cần dedup/idempotency theo stable event ID.
+**Hint:** It can publish a duplicate. Consumers need dedup/idempotency keyed by the stable event ID.
 
-### Bài 6: Timeout thanh toán
+### Exercise 6: Payment Timeout
 
-`paymentGateway.charge(...)` timeout.
+`paymentGateway.charge(...)` times out.
 
-**Câu hỏi:** Có nên tự động đánh dấu `PAYMENT_FAILED`?
+**Question:** Should you automatically mark `PAYMENT_FAILED`?
 
-**Gợi ý:** Không nhất thiết. Request có thể đã xử lý ở gateway. Dùng `PAYMENT_UNKNOWN`, query status/webhook, retry với cùng idempotency key theo contract gateway.
+**Hint:** Not necessarily. The request may already have been processed at the gateway. Use `PAYMENT_UNKNOWN`, query status/webhooks, and retry with the same idempotency key per gateway contract.
 
-### Bài 7: Retry sai
+### Exercise 7: Bad Retry
 
 ```java
 for (int attempt = 0; attempt < 3; attempt++) {
@@ -1544,90 +1544,90 @@ for (int attempt = 0; attempt < 3; attempt++) {
 }
 ```
 
-**Câu hỏi:** Rủi ro và cách sửa?
+**Question:** What is the risk and how to fix it?
 
-**Gợi ý:** Mỗi lần dùng key khác có thể bị coi là charge mới. Dùng key cố định cho một payment attempt và logic retry có điều kiện.
+**Hint:** Using a different key each time can be treated as a new charge. Use a fixed key for one payment attempt with conditional retry logic.
 
-### Bài 8: Tại sao không giữ SELECT FOR UPDATE khi publish?
+### Exercise 8: Why Not Hold `SELECT FOR UPDATE` While Publishing?
 
-Worker lock 100 outbox rows bằng SQL rồi gửi 100 HTTP requests trước COMMIT.
+A worker locks 100 outbox rows via SQL and sends 100 HTTP requests before COMMIT.
 
-**Gợi ý:** Transaction/lock tồn tại trong suốt network calls, gây contention như anti-pattern ban đầu. Claim ngắn với lease, commit, publish ngoài DB transaction rồi mark kết quả ở transaction mới.
+**Hint:** Transactions/locks remain open across network calls, causing contention just like the original anti-pattern. Claim briefly with a lease, commit, publish outside the DB transaction, then mark results in a new transaction.
 
-### Bài 9: Hai request cùng đặt hàng cuối
+### Exercise 9: Two Requests Ordering the Last Item
 
-Tồn kho còn 1. Hai request cùng đọc stock=1 trước khi mở transaction rồi cùng đặt hàng.
+Inventory has 1 left. Two requests both read stock=1 before opening a transaction and then place orders.
 
-**Câu hỏi:** Tách external call khỏi transaction đã đủ tránh oversell chưa?
+**Question:** Is separating external calls out of transactions enough to avoid overselling?
 
-**Gợi ý:** Chưa. Cần bảo vệ invariant bằng conditional update/locking/version/constraint trong transaction ngắn.
+**Hint:** No. Protect the invariant via conditional updates/locking/versions/constraints inside the short transaction.
 
-### Bài 10: Saga bị gián đoạn
+### Exercise 10: Interrupted Saga
 
-Payment đã thành công, cập nhật Order=PAID thất bại vì DB outage.
+Payment succeeded, yet updating Order=PAID fails due to a DB outage.
 
-**Câu hỏi:** Hệ thống khôi phục bằng cách nào?
+**Question:** How does the system recover?
 
-**Gợi ý:** Có payment attempt ID và trạng thái bền vững, webhook/đối soát, retry update idempotent; nếu không thể hoàn tất thì compensation theo chính sách.
+**Hint:** Maintain payment attempt IDs and durable state, webhooks/reconciliation, idempotent update retries; if completion is impossible, compensate per policy.
 
-### Bài 11: Lazy loading sau transaction
+### Exercise 11: Lazy Loading After Transaction
 
-Orchestrator nhận JPA Order đã detach rồi gọi `order.getCustomer().getEmail()` để gửi email.
+An orchestrator receives a detached JPA Order and calls `order.getCustomer().getEmail()` to send an email.
 
-**Câu hỏi:** Vì sao nguy hiểm và thay bằng gì?
+**Question:** Why is this risky and what replaces it?
 
-**Gợi ý:** LAZY association có thể không tải được, hoặc giữ EntityManager lâu để tránh lỗi gây vấn đề mới. Transactional service trả DTO/payload cần thiết trước khi kết thúc context.
+**Hint:** LAZY associations may fail to load, and holding EntityManager open to prevent errors creates new issues. The transactional service should return a DTO/payload containing needed data before ending the context.
 
-### Bài 12: @Transactional và self-invocation
+### Exercise 12: `@Transactional` and Self-Invocation
 
-Một `@Transactional` method được gọi từ một method khác cùng Spring bean mà không đi qua proxy.
+A `@Transactional` method is called from another method in the same Spring bean without going through a proxy.
 
-**Câu hỏi:** Có thể tạo transaction đúng như mong đợi không?
+**Question:** Can it create the transaction as expected?
 
-**Gợi ý:** Trong proxy-based Spring thông dụng, self-invocation không áp dụng interceptor. Tách transactional service hoặc dùng cơ chế transaction đúng của framework.
+**Hint:** In common proxy-based Spring, self-invocation does not apply the interceptor. Separate transactional services or use proper framework transaction boundaries.
 
-### Bài 13: Cần bảo đảm gửi thông báo
+### Exercise 13: Guaranteeing Notification Delivery
 
-Yêu cầu: “Sau khi đơn hàng commit, mọi đơn phải có một notification event được xử lý cuối cùng, kể cả khi app restart.”
+Requirement: "Once an order commits, every order must eventually have a notification event processed, even if the app restarts."
 
-**Câu hỏi:** Dùng AFTER_COMMIT callback đơn lẻ đủ không?
+**Question:** Is a standalone `AFTER_COMMIT` callback sufficient?
 
-**Gợi ý:** Không. Transactional outbox + relay/retry với dedup consumer giải quyết khoảng trống crash sau commit tốt hơn.
+**Hint:** No. Transactional outbox + relay/retries with consumer dedup handles post-commit crash gaps much better.
 
-### Bài 14: External read trước transaction
+### Exercise 14: External Read Before Transaction
 
-Service gọi tax API lấy quote, rồi mới tạo Invoice.
+A service calls a tax API for a quote, then creates an Invoice.
 
-**Câu hỏi:** Quote có thể stale không?
+**Question:** Can the quote become stale?
 
-**Gợi ý:** Có. Cần kiểm soát version/validity window và validate lại những invariant database cần nhất quán trong transaction.
+**Hint:** Yes. Control versions/validity windows and revalidate database invariants needing consistency inside the transaction.
 
-### Bài 15: Thông số vận hành
+### Exercise 15: Operational Metrics
 
-Outbox backlog ngày càng tăng, DB transaction p95 vẫn thấp.
+Outbox backlog keeps growing while DB transaction p95 stays low.
 
-**Câu hỏi:** Có thể là lỗi ở đâu?
+**Question:** Where might the bug be?
 
-**Gợi ý:** Relay hoặc broker/gateway chậm/lỗi, lease/retry không đúng, consumer không theo kịp. Quan sát tuổi event, attempts, publish latency, số worker và dead-letter.
+**Hint:** The relay or broker/gateway is slow/failing, lease/retry settings are wrong, or consumers cannot keep up. Inspect event age, attempts, publish latency, worker count, and dead-letter queues.
 
-## 23. Bảng ghi nhớ cuối cùng
+## 23. Final Reference Table
 
-| Khái niệm | Điều cần nhớ |
+| Concept | Key Point to Remember |
 |---|---|
-| Database transaction | Atomic commit/rollback trong phạm vi tài nguyên DB được điều phối |
-| External HTTP call | Không tự rollback theo database transaction |
-| Long-running transaction | Có thể tăng lock wait, pool pressure và conflict |
-| `EntityManager.flush()` | Đồng bộ SQL, **không commit** |
-| `@Transactional` | Ranh giới transaction của framework, không biến HTTP thành XA |
-| AFTER_COMMIT callback | Không chạy trước commit, nhưng không nhất thiết bền vững khi crash |
-| Transactional outbox | Ghi dữ liệu nghiệp vụ và ý định gửi cùng DB transaction |
-| Relay | Claim ngắn, gửi ngoài DB transaction, mark kết quả ở tx mới |
-| At-least-once delivery | Có thể trùng event, cần idempotency |
-| Idempotency key | Nhận diện một logical operation qua nhiều retry |
-| Saga/state machine | Điều phối nhiều transaction cục bộ và compensation |
-| Payment timeout | Có thể là UNKNOWN, không mặc định FAILED |
-| Optimistic locking/constraint | Bảo vệ invariant khi concurrent requests |
-| DTO/event payload | Không mang managed JPA entity/proxy sang process khác |
-| Observability | Đo transaction duration, lock, pool, backlog, retry và unknown outcomes |
+| Database transaction | Atomic commit/rollback within coordinated DB resources |
+| External HTTP call | Does not automatically roll back with a database transaction |
+| Long-running transaction | Can increase lock waits, pool pressure, and conflicts |
+| `EntityManager.flush()` | Synchronizes SQL, **does not commit** |
+| `@Transactional` | Framework transaction boundary; does not turn HTTP into XA |
+| AFTER_COMMIT callback | Does not run before commit, yet not necessarily crash-durable |
+| Transactional outbox | Writes business data and send intent in the same DB transaction |
+| Relay | Short claim, send outside DB tx, mark result in new tx |
+| At-least-once delivery | Duplicates possible; requires idempotency |
+| Idempotency key | Identifies one logical operation across retries |
+| Saga / state machine | Coordinates multiple local transactions and compensation |
+| Payment timeout | May be UNKNOWN, do not assume FAILED |
+| Optimistic locking / constraints | Protect invariants under concurrent requests |
+| DTO / event payload | Never ship managed JPA entities/proxies across processes |
+| Observability | Measure transaction duration, locks, pools, backlog, retries, and unknown outcomes |
 
-**Kết luận:** Khi một luồng JPA cần gọi hệ thống ngoài, hãy **giữ transaction database ngắn**, kết thúc phần thay đổi cần nguyên tử, rồi thực hiện network I/O ngoài transaction đó. Nhưng chỉ “chuyển HTTP ra ngoài `@Transactional`” chưa đủ với nghiệp vụ có side effect và yêu cầu không thất lạc: cần **trạng thái bền vững, retry, idempotency, đối soát và đôi khi compensation**. Với sự kiện cần được phát đáng tin cậy, **transactional outbox** giúp kết nối commit dữ liệu nghiệp vụ với công việc bên ngoài mà không giữ giao dịch DB mở trong lúc chờ mạng. Cách thiết kế này giảm tài nguyên bị giữ, hạn chế lỗi dây chuyền và làm trạng thái nghiệp vụ minh bạch hơn khi hệ thống phân tán gặp sự cố.
+**Conclusion:** When a JPA flow must call external systems, **keep the database transaction short**, finish the changes needing atomicity, and execute network I/O outside that transaction. However, merely "moving HTTP outside `@Transactional`" is insufficient for operations with side effects and zero-loss requirements: you need **durable states, retries, idempotency, reconciliation, and sometimes compensation**. For events that must be emitted reliably, **transactional outbox** bridges business data commits with external work without holding DB transactions open across network waits. This design cuts down resource contention, limits cascading failures, and keeps business state transparent when distributed systems encounter faults.

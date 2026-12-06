@@ -1,37 +1,37 @@
-# Lab so sánh tiến trình, namespace và dữ liệu giữa hai container cùng image
+# Lab Comparing Processes, Namespaces, and Data Between Two Containers Using the Same Image
 
-> **Chương:** Bài thực hành tổng hợp và đánh giá năng lực nền tảng
+> **Chapter:** Comprehensive Hands-On Labs and Fundamental Competency Assessment
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Lab này giúp quan sát trực tiếp điều gì được dùng chung và điều gì được cô lập khi hai container được tạo từ cùng một image.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; and practice building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. This lab enables direct observation of what is shared and what is isolated when two containers are created from the same image.
 
-Hai container cùng image có cùng filesystem nền ban đầu và cùng chương trình được đóng gói, nhưng mỗi container thường có process namespace, mount namespace, network namespace và writable layer riêng. Cả hai vẫn dùng chung Linux kernel của host. Nếu gắn cùng một named volume vào cả hai container, dữ liệu trong volume có thể được chia sẻ dù process và các namespace vẫn độc lập.
+Two containers created from the same image share the same initial base filesystem and the same packaged programs, but each container typically has its own process namespace, mount namespace, network namespace, and writable layer. Both still share the host's Linux kernel. If the same named volume is attached to both containers, data in the volume can be shared even though processes and namespaces remain independent.
 
-Bài thực hành tạo hai container từ cùng image Alpine, so sánh image ID, PID, hostname, namespace và filesystem; sau đó kiểm tra cách named volume thay đổi phạm vi chia sẻ dữ liệu. Các bước dùng Docker CLI và có thể chạy trên Linux, macOS hoặc Windows có Docker Desktop. Một số phép quan sát namespace ở host chỉ áp dụng trực tiếp khi Docker Engine chạy trên Linux host.
+This lab creates two containers from the same Alpine image, compares their image ID, PID, hostname, namespaces, and filesystem; and then examines how a named volume changes the scope of data sharing. The steps use the Docker CLI and can run on Linux, macOS, or Windows with Docker Desktop. Some host-level namespace observations apply directly only when Docker Engine runs on a Linux host.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau lab, người học có thể:
+After completing this lab, learners will be able to:
 
-- Tạo hai container độc lập từ cùng một image và xác minh chúng dùng cùng image ID.
-- Quan sát process list và PID namespace của từng container.
-- Phân biệt PID bên trong container với PID trên host.
-- So sánh các namespace như PID, mount, network, UTS và IPC.
-- Giải thích vì sao hai container dùng chung kernel nhưng có góc nhìn process và filesystem riêng.
-- Quan sát writable layer riêng của từng container.
-- Chứng minh file trong writable layer của container A không tự xuất hiện trong container B.
-- Gắn cùng một named volume vào hai container và xác minh dữ liệu được chia sẻ.
-- Dọn tài nguyên lab mà không xóa nhầm dữ liệu khác.
+- Create two independent containers from the same image and verify that they use the same image ID.
+- Observe each container's process list and PID namespace.
+- Distinguish PIDs inside a container from PIDs on the host.
+- Compare namespaces such as PID, mount, network, UTS, and IPC.
+- Explain why two containers share the kernel yet have separate views of processes and the filesystem.
+- Observe each container's separate writable layer.
+- Prove that a file in container A's writable layer does not automatically appear in container B.
+- Attach the same named volume to two containers and verify that data is shared.
+- Clean up lab resources without accidentally deleting other data.
 
-## 2. Mô hình cần hiểu trước khi thực hành
+## 2. Conceptual Model Before Starting the Lab
 
-Image là mẫu filesystem và metadata bất biến dùng để tạo container. Khi tạo container, runtime kết hợp các image layers với một writable layer riêng cho container. Container còn được cấu hình các namespace để tạo góc nhìn cô lập đối với process, network, hostname, mount và các tài nguyên liên quan.
+An image is an immutable filesystem and metadata template used to create containers. When creating a container, the runtime combines the image layers with a separate writable layer dedicated to that container. The container is also configured with namespaces to provide an isolated view of processes, networking, hostname, mounts, and related resources.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 flowchart TB
     subgraph HOST["Linux host"]
-      K["Linux kernel dùng chung"]
+      K["Shared Linux kernel"]
       subgraph A["Container A"]
         PA["Process tree A"]
         NA["PID / mount / net / UTS namespaces A"]
@@ -42,8 +42,8 @@ flowchart TB
         NB["PID / mount / net / UTS namespaces B"]
         WB["Writable layer B"]
       end
-      IMG["Các image layers dùng chung làm nền"]
-      VOL["Named volume dùng chung khi được mount"]
+      IMG["Shared read-only base image layers"]
+      VOL["Shared named volume when mounted"]
       K --- A
       K --- B
       IMG --> WA
@@ -53,46 +53,46 @@ flowchart TB
     end
 ```
 
-Sơ đồ cho thấy hai điểm quan trọng:
+The diagram highlights two key points:
 
-1. **Cùng image không có nghĩa cùng container.** Hai container có writable layer và process tree riêng, thường có namespace riêng.
-2. **Dữ liệu có thể được chia sẻ có chủ đích.** Khi cùng mount một volume hoặc bind mount, cả hai container có thể truy cập cùng vùng lưu trữ.
+1. **Same image does not mean same container.** Two containers have separate writable layers and process trees, and typically separate namespaces.
+2. **Data can be shared intentionally.** When both mount the same volume or bind mount, both containers can access the same storage area.
 
-Container không phải máy ảo có kernel riêng. Namespace tạo góc nhìn cô lập cho process; cgroups quản lý và giới hạn tài nguyên; filesystem của container được tạo từ image layers, writable layer và các mount được cấu hình.
+A container is not a virtual machine with its own kernel. Namespaces provide an isolated view for processes; cgroups manage and limit resources; and a container's filesystem is composed of image layers, its writable layer, and any configured mounts.
 
-## 3. Chuẩn bị môi trường lab
+## 3. Preparing the Lab Environment
 
-Yêu cầu:
+Requirements:
 
-- Docker Engine hoặc Docker Desktop đang hoạt động.
-- Có thể chạy lệnh Docker CLI.
-- Quyền tạo container và named volume.
-- Terminal Bash, PowerShell hoặc một terminal hỗ trợ lệnh Docker.
-- Không dùng tên container hoặc volume đang thuộc workload khác.
+- A running Docker Engine or Docker Desktop instance.
+- Ability to run Docker CLI commands.
+- Permissions to create containers and named volumes.
+- Bash, PowerShell, or a terminal that supports Docker commands.
+- Do not use container or volume names belonging to other workloads.
 
-Ví dụ dùng image Alpine:
+Example using the Alpine image:
 
 ```bash
 docker pull alpine:3.20
 docker image inspect --format '{{.Id}}' alpine:3.20
 ```
 
-Ghi lại image ID được trả về. Cả hai container trong lab phải dùng cùng image reference và cùng image ID tại thời điểm tạo.
+Record the returned image ID. Both containers in the lab must use the same image reference and the same image ID at creation time.
 
-Tag như alpine:3.20 có thể được cập nhật theo thời gian. Đối với lab tái lập hoặc môi trường cần kiểm soát chặt, ghi lại digest image đã dùng. Lab này ưu tiên lệnh ngắn, dễ quan sát; trong môi trường release nên pin digest theo chính sách dự án.
+A tag like `alpine:3.20` can be updated over time. For reproducible labs or tightly controlled environments, record the image digest used. This lab favors short, easy-to-observe commands; in release environments, pin digests according to project policy.
 
-Kiểm tra Docker daemon:
+Check the Docker daemon:
 
 ```bash
 docker version
 docker info
 ```
 
-Nếu Docker daemon không chạy, xử lý trạng thái Engine/Desktop trước khi tiếp tục. Không cần cài công cụ bổ sung vào image cho phần quan sát cơ bản vì Alpine có các lệnh BusyBox cần thiết.
+If the Docker daemon is not running, resolve the Engine/Desktop state before continuing. No additional tools need to be installed into the image for basic observation because Alpine includes the required BusyBox commands.
 
-## 4. Tạo hai container từ cùng một image
+## 4. Creating Two Containers from the Same Image
 
-Tạo hai container chạy nền, có hostname khác nhau để dễ nhận biết:
+Create two background containers with different hostnames for easy identification:
 
 ```bash
 docker run -d \
@@ -108,70 +108,70 @@ docker run -d \
   sh -c 'while true; do sleep 3600; done'
 ```
 
-Lệnh tạo hai container có:
+The commands create two containers with:
 
-- Image giống nhau: alpine:3.20.
-- Command khởi động giống nhau: shell lặp và gọi sleep.
-- Tên container khác nhau: ns-lab-a và ns-lab-b.
-- Hostname khác nhau: app-a và app-b.
-- Container ID và process tree khác nhau.
+- The same image: `alpine:3.20`.
+- The same startup command: a shell loop running `sleep`.
+- Different container names: `ns-lab-a` and `ns-lab-b`.
+- Different hostnames: `app-a` and `app-b`.
+- Different container IDs and process trees.
 
-Xác minh:
+Verify:
 
 ```bash
 docker ps --filter name=ns-lab
 docker inspect --format 'Name={{.Name}} ImageID={{.Image}} HostPID={{.State.Pid}} Hostname={{.Config.Hostname}}' ns-lab-a ns-lab-b
 ```
 
-Trường ImageID trong kết quả inspect phải giống nhau. Trường HostPID thường khác nhau vì mỗi container có process init riêng trên host. Hostname khác nhau vì đã được đặt riêng khi tạo container.
+The `ImageID` field in the `inspect` output must be identical. The `HostPID` field is usually different because each container has its own init process on the host. The hostnames differ because they were set individually when creating each container.
 
-Nếu hai container không cùng ImageID, kiểm tra tag đã được pull hoặc cập nhật giữa hai lần tạo hay chưa. Đối với bài lab, có thể dùng image ID đã ghi lại làm đầu vào tạo container để tránh tag thay đổi giữa các bước.
+If the two containers do not share the same `ImageID`, check whether the tag was pulled or updated between creations. For the lab, you can use the recorded image ID as the input when creating containers to avoid tag changes between steps.
 
-## 5. So sánh process bên trong hai container
+## 5. Comparing Processes Inside Both Containers
 
-Mở process list của container A:
+Open container A's process list:
 
 ```bash
 docker exec ns-lab-a ps
 ```
 
-Làm tương tự với container B:
+Do the same for container B:
 
 ```bash
 docker exec ns-lab-b ps
 ```
 
-Trong mỗi container, tiến trình khởi động chính thường có PID 1. Tuy nhiên, PID 1 của A và PID 1 của B là hai process khác nhau. Mỗi container có process tree riêng và nhìn thấy các PID trong PID namespace của chính nó.
+In each container, the main startup process typically has PID 1. However, PID 1 in A and PID 1 in B are two different processes. Each container has its own process tree and sees PIDs within its own PID namespace.
 
-Để quan sát rõ hơn, tạo thêm một process chỉ trong container A:
+To observe this more clearly, spawn an additional process only inside container A:
 
 ```bash
 docker exec -d ns-lab-a sleep 300
 ```
 
-Kiểm tra cả hai:
+Check both containers:
 
 ```bash
 docker exec ns-lab-a ps
 docker exec ns-lab-b ps
 ```
 
-Container A sẽ thấy process sleep mới. Container B không thấy process đó trong process list của nó. Cả hai container vẫn chạy cùng image; khác biệt đến từ process tree và PID namespace.
+Container A will show the new `sleep` process. Container B does not see that process in its process list. Both containers are still running the same image; the difference comes from their process trees and PID namespaces.
 
-Process chạy bằng docker exec cũng thuộc các namespace của container được chỉ định. Nó không tạo một container mới và không thay đổi image.
+Processes launched via `docker exec` also belong to the specified container's namespaces. It does not create a new container and does not modify the image.
 
-### 5.1. PID bên trong container và PID trên host
+### 5.1. PID Inside the Container vs. PID on the Host
 
-Linux host có góc nhìn PID namespace bên ngoài. PID của tiến trình init container trên host thường khác PID mà container nhìn thấy bên trong.
+The Linux host has an external view of PID namespaces. The host PID of a container's init process typically differs from the PID that the container sees internally.
 
-Lấy PID host:
+Get the host PIDs:
 
 ```bash
 docker inspect --format '{{.State.Pid}}' ns-lab-a
 docker inspect --format '{{.State.Pid}}' ns-lab-b
 ```
 
-Trên Linux host, có thể gán vào biến và xem process:
+On a Linux host, you can assign them to variables and inspect the processes:
 
 ```bash
 PID_A=$(docker inspect --format '{{.State.Pid}}' ns-lab-a)
@@ -180,65 +180,65 @@ PID_B=$(docker inspect --format '{{.State.Pid}}' ns-lab-b)
 ps -o pid,ppid,comm -p "$PID_A","$PID_B"
 ```
 
-PID trả về từ inspect là PID host của process init container trong môi trường Docker Engine. Trong container, process init thường thấy mình là PID 1. Trên host, process đó có PID riêng trong PID namespace của host.
+The PID returned by `inspect` is the host PID of the container's init process in a Docker Engine environment. Inside the container, the init process usually sees itself as PID 1. On the host, that process has its own PID in the host PID namespace.
 
-Có thể dùng docker top để xem process của container từ Docker daemon:
+You can use `docker top` to view a container's processes from the Docker daemon:
 
 ```bash
 docker top ns-lab-a
 docker top ns-lab-b
 ```
 
-Kết quả docker top thường hiển thị PID theo góc nhìn host của daemon. Các cột và định dạng có thể phụ thuộc hệ điều hành.
+`docker top` output generally displays PIDs from the daemon's host perspective. Columns and formatting may vary depending on the operating system.
 
-Trên Docker Desktop, daemon chạy trong Linux VM. PID lấy từ inspect thuộc môi trường Linux VM, không nhất thiết là PID có thể tra trực tiếp trong Windows host. Khi đó dùng docker exec, docker top và quan sát namespace bên trong container để so sánh.
+On Docker Desktop, the daemon runs inside a Linux VM. The PID obtained from `inspect` belongs to the Linux VM environment and is not necessarily a PID you can look up directly on the Windows host. In that case, use `docker exec`, `docker top`, and namespace observation inside the container to compare.
 
-## 6. Quan sát PID namespace
+## 6. Observing the PID Namespace
 
-Namespace là cơ chế của Linux kernel tạo góc nhìn cô lập cho một nhóm process. PID namespace kiểm soát PID mà process nhìn thấy và cách process được tổ chức trong cây process.
+Namespaces are a Linux kernel mechanism that creates an isolated view for a group of processes. The PID namespace controls which PIDs processes see and how processes are organized in the process tree.
 
-Chạy trong A:
+Run inside A:
 
 ```bash
 docker exec ns-lab-a sh -c 'readlink /proc/1/ns/pid; cat /proc/1/status | grep NSpid'
 ```
 
-Chạy trong B:
+Run inside B:
 
 ```bash
 docker exec ns-lab-b sh -c 'readlink /proc/1/ns/pid; cat /proc/1/status | grep NSpid'
 ```
 
-Đầu ra readlink thường có dạng:
+The `readlink` output typically looks like:
 
 ```text
 pid:[402653xxxx]
 ```
 
-Số inode namespace trong hai container thường khác nhau, biểu thị hai PID namespace riêng. Giá trị cụ thể phụ thuộc host và lần chạy, không nên so sánh với ví dụ cố định.
+The namespace inode numbers in the two containers are typically different, indicating two separate PID namespaces. Exact values depend on the host and run and should not be compared against a fixed example.
 
-NSpid trong /proc cung cấp thông tin PID qua các cấp namespace nếu kernel và vị trí procfs hiển thị trường này. Trên host, dòng này có thể thể hiện nhiều cấp PID; bên trong container, góc nhìn thường chỉ hiển thị PID thuộc namespace hiện tại.
+`NSpid` in `/proc` provides PID information across namespace levels if the kernel and procfs location expose this field. On the host, this line may show multiple PID levels; inside a container, the view typically displays only the PID in the current namespace.
 
-### 6.1. Vì sao PID 1 đặc biệt?
+### 6.1. Why Is PID 1 Special?
 
-Process đầu tiên trong PID namespace có vai trò init của namespace. Nó có trách nhiệm xử lý tín hiệu và thu gom process con đã kết thúc (reap zombie). Nếu ứng dụng chính không xử lý đúng vai trò này, container có thể để lại zombie process hoặc phản ứng không như mong muốn khi nhận SIGTERM.
+The first process in a PID namespace acts as the namespace's init process. It is responsible for handling signals and reaping terminated child processes (reaping zombies). If the main application does not handle this role properly, the container can accumulate zombie processes or react unexpectedly when receiving `SIGTERM`.
 
-Trong lab, command shell khởi động giữ container chạy. Ở ứng dụng thực tế, nên chọn entrypoint và init process phù hợp, đồng thời bảo đảm ứng dụng xử lý tín hiệu dừng đúng cách.
+In the lab, the startup shell command keeps the container running. In real applications, choose an appropriate entrypoint and init process, and ensure the application handles stop signals properly.
 
-### 6.2. PID namespace không tạo kernel riêng
+### 6.2. A PID Namespace Does Not Create a Separate Kernel
 
-Hai container có PID namespace khác nhau nhưng cùng dùng kernel Linux của host. Kernel quản lý tất cả process; namespace điều chỉnh cách từng process nhìn thấy PID và process tree.
+Two containers have different PID namespaces but still share the host's Linux kernel. The kernel manages all processes; namespaces adjust how each process sees PIDs and the process tree.
 
-Vì vậy:
+Therefore:
 
-- Host hoặc tiến trình có quyền phù hợp có thể quan sát process của nhiều container.
-- Container A không mặc định thấy process của B qua process list thông thường.
-- Container có thể chia sẻ PID namespace nếu được cấu hình rõ ràng.
-- Quyền truy cập /proc và capability vẫn ảnh hưởng khả năng quan sát process.
+- The host or a process with appropriate privileges can observe processes across multiple containers.
+- Container A does not by default see container B's processes through a normal process list.
+- Containers can share a PID namespace if explicitly configured.
+- `/proc` access permissions and capabilities still affect process visibility.
 
-## 7. So sánh các namespace khác
+## 7. Comparing Other Namespaces
 
-Ngoài PID namespace, Docker có thể tạo các namespace khác cho container. Kiểm tra từ trong A:
+Beyond the PID namespace, Docker can create other namespaces for a container. Check from inside A:
 
 ```bash
 docker exec ns-lab-a sh -c '
@@ -250,7 +250,7 @@ for ns in pid mnt net uts ipc cgroup; do
 done'
 ```
 
-Kiểm tra tương tự trong B:
+Check similarly inside B:
 
 ```bash
 docker exec ns-lab-b sh -c '
@@ -262,133 +262,133 @@ for ns in pid mnt net uts ipc cgroup; do
 done'
 ```
 
-Các loại namespace thường gặp:
+Common namespace types:
 
-| Namespace | Tài nguyên được cô lập | Điều quan sát trong lab |
+| Namespace | Isolated Resource | What Is Observed in the Lab |
 |---|---|---|
-| PID | Process ID và process tree | PID 1 và process list riêng |
-| Mount | Mount table và filesystem view | Namespace inode khác; root filesystem của container |
-| Network | Network interface, route, socket namespace | Namespace inode và cấu hình mạng khác |
-| UTS | Hostname và domain name | app-a so với app-b |
-| IPC | System V IPC và POSIX message queue namespace | Namespace inode khác |
-| Cgroup | Góc nhìn hierarchy cgroup | Namespace inode nếu kernel hỗ trợ |
-| User | UID/GID mapping và quyền user namespace | Phụ thuộc cấu hình daemon và userns-remap |
+| PID | Process IDs and process tree | Separate PID 1 and process list |
+| Mount | Mount table and filesystem view | Different namespace inode; container's own root filesystem |
+| Network | Network interfaces, routes, socket namespace | Different namespace inode and network configuration |
+| UTS | Hostname and domain name | `app-a` vs. `app-b` |
+| IPC | System V IPC and POSIX message queue namespace | Different namespace inode |
+| Cgroup | View of cgroup hierarchy | Namespace inode if supported by the kernel |
+| User | UID/GID mapping and user namespace privileges | Depends on daemon configuration and `userns-remap` |
 
-Không phải mọi Docker daemon đều bật user namespace riêng cho từng container. Nếu user namespace không được cấu hình, UID bên trong container có thể được ánh xạ trực tiếp theo cơ chế mặc định của daemon. Không suy luận user namespace riêng chỉ từ việc container có user khác nhau.
+Not every Docker daemon enables a separate user namespace for each container. If user namespaces are not configured, UIDs inside the container may be mapped directly according to the daemon's default behavior. Do not infer a separate user namespace solely from containers having different users.
 
-### 7.1. UTS namespace và hostname
+### 7.1. UTS Namespace and Hostname
 
-Đã tạo A với hostname app-a và B với app-b. Kiểm tra:
+A was created with hostname `app-a` and B with `app-b`. Check:
 
 ```bash
 docker exec ns-lab-a hostname
 docker exec ns-lab-b hostname
 ```
 
-Hostname khác nhau dù image giống nhau. UTS namespace cho phép container có hostname riêng mà không thay hostname của host hoặc container khác.
+The hostnames differ even though the image is identical. The UTS namespace allows a container to have its own hostname without changing the hostname of the host or other containers.
 
-Nếu cấu hình --uts=host, container có thể chia sẻ UTS namespace với host. Khi đó hành vi và khả năng thay hostname phụ thuộc quyền và cấu hình.
+If configured with `--uts=host`, a container can share the UTS namespace with the host. In that case, behavior and the ability to change the hostname depend on privileges and configuration.
 
-### 7.2. Network namespace
+### 7.2. Network Namespace
 
-Trong cấu hình bridge mặc định, mỗi container thường có network namespace riêng, với interface và địa chỉ IP riêng. Kiểm tra:
+In the default bridge configuration, each container typically has its own network namespace with its own interfaces and IP address. Check:
 
 ```bash
 docker inspect --format '{{range .NetworkSettings.Networks}}{{.NetworkID}} {{.IPAddress}}{{end}}' ns-lab-a
 docker inspect --format '{{range .NetworkSettings.Networks}}{{.NetworkID}} {{.IPAddress}}{{end}}' ns-lab-b
 ```
 
-Địa chỉ IP thường khác nhau khi hai container được nối vào cùng bridge network mặc định. Network namespace tách interface, route và socket table; Docker network kết nối các namespace qua bridge hoặc driver tương ứng.
+IP addresses are typically different when two containers are connected to the same default bridge network. The network namespace separates interfaces, routes, and socket tables; Docker networking connects these namespaces via a bridge or the corresponding driver.
 
-Có thể quan sát interface từ trong container:
+You can observe interfaces from inside a container:
 
 ```bash
 docker exec ns-lab-a cat /proc/net/dev
 docker exec ns-lab-b cat /proc/net/dev
 ```
 
-Nếu dùng --network host trên Linux hoặc --network container:<name>, góc nhìn network có thể được chia sẻ theo cấu hình. Đây là ngoại lệ cần hiểu khi so sánh namespace.
+If using `--network host` on Linux or `--network container:<name>`, the network view can be shared as configured. This is an exception to keep in mind when comparing namespaces.
 
-### 7.3. Mount namespace
+### 7.3. Mount Namespace
 
-Mount namespace cô lập mount table và cách process nhìn thấy filesystem mount. Mỗi container có root filesystem được dựng từ image layers, writable layer và các mount bổ sung.
+The mount namespace isolates the mount table and how processes see filesystem mounts. Each container has a root filesystem built from image layers, its writable layer, and additional mounts.
 
-Hai container cùng image có thể thấy nội dung nền giống nhau nhưng có mount namespace riêng. Khi mount volume hoặc bind mount, chỉ container được cấu hình mount mới có đường dẫn đó, trừ khi cùng volume được mount vào container khác.
+Two containers with the same image see the same base content yet have separate mount namespaces. When mounting a volume or bind mount, only the container configured with that mount has that path, unless the same volume is mounted into another container.
 
-### 7.4. IPC namespace
+### 7.4. IPC Namespace
 
-IPC namespace tách các đối tượng IPC như System V IPC và POSIX message queue trong phạm vi hỗ trợ của kernel. Namespace riêng giúp các ứng dụng không vô tình dùng chung một số đối tượng IPC.
+The IPC namespace separates IPC objects such as System V IPC and POSIX message queues within kernel support limits. Separate namespaces prevent applications from inadvertently sharing certain IPC objects.
 
-Docker có thể chia sẻ IPC namespace bằng cấu hình như --ipc=container:<name> hoặc dùng host IPC trong một số trường hợp. Khi đó ranh giới mặc định thay đổi.
+Docker can share an IPC namespace with settings such as `--ipc=container:<name>` or use host IPC in certain scenarios. In such cases, the default boundary changes.
 
-## 8. So sánh filesystem và writable layer
+## 8. Comparing the Filesystem and Writable Layer
 
-Hai container được tạo từ cùng image có cùng nội dung filesystem nền. Tuy nhiên, mỗi container có writable layer riêng để lưu thay đổi không nằm trong volume hoặc bind mount.
+Two containers created from the same image share the same base filesystem content. However, each container has its own writable layer to store changes that are not inside a volume or bind mount.
 
-Ghi file chỉ trong A:
+Write a file only in A:
 
 ```bash
 docker exec ns-lab-a sh -c 'echo "file created in A" > /tmp/marker-a.txt'
 ```
 
-Kiểm tra A:
+Check A:
 
 ```bash
 docker exec ns-lab-a cat /tmp/marker-a.txt
 ```
 
-Kiểm tra B:
+Check B:
 
 ```bash
 docker exec ns-lab-b sh -c 'if [ -f /tmp/marker-a.txt ]; then cat /tmp/marker-a.txt; else echo "marker-a.txt is absent"; fi'
 ```
 
-B không nhìn thấy file được ghi trong writable layer của A. Ghi một file riêng trong B:
+B does not see the file written in A's writable layer. Write a separate file in B:
 
 ```bash
 docker exec ns-lab-b sh -c 'echo "file created in B" > /tmp/marker-b.txt'
 docker exec ns-lab-b cat /tmp/marker-b.txt
 ```
 
-A không nhìn thấy file marker-b.txt của B:
+A does not see B's `marker-b.txt` file:
 
 ```bash
 docker exec ns-lab-a sh -c 'if [ -f /tmp/marker-b.txt ]; then cat /tmp/marker-b.txt; else echo "marker-b.txt is absent"; fi'
 ```
 
-Kết quả cho thấy writable layer được tách theo container. Cả hai vẫn có thể đọc file nền giống nhau, ví dụ:
+The results show that writable layers are isolated per container. Both can still read identical base files, for example:
 
 ```bash
 docker exec ns-lab-a cat /etc/alpine-release
 docker exec ns-lab-b cat /etc/alpine-release
 ```
 
-Nội dung file release giống nhau vì được cung cấp từ cùng image.
+The release file contents are identical because they are provided by the same image.
 
-### 8.1. Quan sát thay đổi bằng docker diff
+### 8.1. Observing Changes with `docker diff`
 
-Docker cung cấp lệnh diff để xem thay đổi trong writable layer của container:
+Docker provides the `diff` command to inspect changes in a container's writable layer:
 
 ```bash
 docker diff ns-lab-a
 docker diff ns-lab-b
 ```
 
-File marker-a.txt xuất hiện trong danh sách thay đổi của A; marker-b.txt xuất hiện trong danh sách thay đổi của B. Ký hiệu và danh sách cụ thể tùy trạng thái container.
+`marker-a.txt` appears in A's list of changes; `marker-b.txt` appears in B's list of changes. Exact markers and lists depend on container state.
 
-docker diff không phải công cụ so sánh toàn bộ dữ liệu đã mount từ volume hoặc bind mount. Nó tập trung vào thay đổi của container filesystem layer. Dữ liệu ghi vào volume không được xem là thay đổi của writable layer container.
+`docker diff` is not a tool for comparing all data mounted from volumes or bind mounts. It focuses on changes in the container's filesystem layer. Data written to a volume is not treated as a change in the container's writable layer.
 
-### 8.2. Dữ liệu trong writable layer có vòng đời ngắn
+### 8.2. Data in the Writable Layer Is Ephemeral
 
-Khi xóa container, writable layer của nó cũng bị loại bỏ. Tạo container mới từ cùng image không khôi phục file đã ghi vào writable layer của container cũ.
+When a container is removed, its writable layer is also discarded. Creating a new container from the same image does not restore files written to the old container's writable layer.
 
-Ví dụ, sau khi đã kiểm tra dữ liệu trong A:
+For example, after checking the data in A:
 
 ```bash
 docker rm -f ns-lab-a
 ```
 
-Tạo lại A từ cùng image:
+Recreate A from the same image:
 
 ```bash
 docker run -d \
@@ -398,25 +398,25 @@ docker run -d \
   sh -c 'while true; do sleep 3600; done'
 ```
 
-Kiểm tra file:
+Check the file:
 
 ```bash
 docker exec ns-lab-a sh -c 'if [ -f /tmp/marker-a.txt ]; then cat /tmp/marker-a.txt; else echo "marker-a.txt is absent after recreate"; fi'
 ```
 
-File không còn vì container mới có writable layer mới. Nếu dữ liệu cần tồn tại qua recreate, hãy lưu trong named volume hoặc hệ thống lưu trữ bền vững phù hợp.
+The file is gone because the new container has a new writable layer. If data needs to survive a recreate, store it in a named volume or an appropriate persistent storage system.
 
-## 9. Chia sẻ dữ liệu bằng named volume
+## 9. Sharing Data with a Named Volume
 
-Named volume là vùng lưu trữ do Docker quản lý, có vòng đời độc lập với writable layer của container. Khi hai container mount cùng một volume vào cùng hoặc các đường dẫn khác nhau, chúng có thể đọc/ghi cùng dữ liệu.
+A named volume is storage managed by Docker with a lifecycle independent of a container's writable layer. When two containers mount the same volume at the same or different paths, they can read and write the same data.
 
-Tạo volume cho lab:
+Create a volume for the lab:
 
 ```bash
 docker volume create ns-lab-shared
 ```
 
-Tạo hai container mới dùng cùng image và cùng volume:
+Create two new containers using the same image and the same volume:
 
 ```bash
 docker run -d \
@@ -434,91 +434,91 @@ docker run -d \
   sh -c 'while true; do sleep 3600; done'
 ```
 
-Ghi file từ A:
+Write a file from A:
 
 ```bash
 docker exec data-lab-a sh -c 'echo "shared data written by A" > /shared/message.txt'
 ```
 
-Đọc từ B:
+Read from B:
 
 ```bash
 docker exec data-lab-b cat /shared/message.txt
 ```
 
-B nhìn thấy nội dung do A ghi. Ghi thêm từ B:
+B sees the content written by A. Append from B:
 
 ```bash
 docker exec data-lab-b sh -c 'echo "second line written by B" >> /shared/message.txt'
 docker exec data-lab-a cat /shared/message.txt
 ```
 
-A cũng nhìn thấy nội dung mới. Hai container vẫn có PID namespace và writable layer riêng; chỉ vùng mount /shared đang tham chiếu cùng volume.
+A also sees the new content. Both containers still have separate PID namespaces and writable layers; only the `/shared` mount point references the same volume.
 
-### 9.1. Shared volume không phải shared process memory
+### 9.1. A Shared Volume Is Not Shared Process Memory
 
-Named volume chia sẻ dữ liệu filesystem. Nó không khiến hai container nhìn thấy process của nhau và cũng không tự chia sẻ heap memory hoặc biến trong process.
+A named volume shares filesystem data. It does not make two containers see each other's processes, nor does it automatically share heap memory or in-process variables.
 
-Các loại chia sẻ cần phân biệt:
+Types of sharing to distinguish:
 
-- **Chia sẻ image layers:** hai container dùng cùng nội dung nền bất biến.
-- **Chia sẻ volume:** hai container truy cập cùng vùng dữ liệu được mount.
-- **Chia sẻ PID namespace:** hai container có thể nhìn thấy process của nhau nếu được cấu hình chia sẻ PID namespace.
-- **Chia sẻ network namespace:** hai container dùng chung interface, IP, route và port namespace nếu được cấu hình.
-- **Chia sẻ IPC namespace:** hai container có thể truy cập chung một số đối tượng IPC trong namespace.
-- **Chia sẻ kernel:** mọi container trên cùng Docker host dùng kernel của host.
+- **Sharing image layers:** two containers use the same immutable base content.
+- **Sharing a volume:** two containers access the same mounted storage area.
+- **Sharing a PID namespace:** two containers can see each other's processes if configured to share the PID namespace.
+- **Sharing a network namespace:** two containers share interfaces, IPs, routes, and the port namespace if configured.
+- **Sharing an IPC namespace:** two containers can access certain shared IPC objects within the namespace.
+- **Sharing the kernel:** all containers on the same Docker host use the host's kernel.
 
-Không đồng nhất các khái niệm này. Một container có thể chia sẻ volume nhưng không chia sẻ PID; hoặc chia sẻ PID namespace mà vẫn có filesystem root riêng.
+Do not conflate these concepts. A container can share a volume without sharing PIDs, or share a PID namespace while still having a separate root filesystem.
 
-### 9.2. Đồng thời truy cập và tính nhất quán dữ liệu
+### 9.2. Concurrent Access and Data Consistency
 
-Khi hai process ghi cùng file trong volume, có thể xảy ra ghi đè, race condition hoặc dữ liệu không nhất quán. Docker mount volume không tự cung cấp khóa ứng dụng hay giao dịch dữ liệu.
+When two processes write to the same file in a volume, overwrites, race conditions, or inconsistent data can occur. Docker volume mounts do not automatically provide application locks or data transactions.
 
-Nếu nhiều container cùng truy cập dữ liệu:
+If multiple containers access data concurrently:
 
-- Thiết kế quy tắc owner và quyền ghi rõ ràng.
-- Dùng file lock hoặc cơ chế đồng bộ phù hợp khi cần.
-- Với database, dùng database engine và quy trình concurrency được hỗ trợ; không để nhiều process tùy tiện ghi trực tiếp vào file dữ liệu.
-- Kiểm tra UID/GID và permission trên volume.
-- Xác định chính sách backup, restore và retention.
+- Design clear ownership and write permission rules.
+- Use file locks or appropriate synchronization mechanisms when needed.
+- For databases, use a supported database engine and concurrency model; do not let multiple processes arbitrarily write directly to data files.
+- Check UID/GID and permissions on the volume.
+- Define backup, restore, and retention policies.
 
-## 10. So sánh mount và cấu hình container bằng inspect
+## 10. Comparing Mounts and Container Configuration with `inspect`
 
-Xem mount của từng container:
+Inspect each container's mounts:
 
 ```bash
 docker inspect --format '{{json .Mounts}}' data-lab-a
 docker inspect --format '{{json .Mounts}}' data-lab-b
 ```
 
-Cả hai kết quả phải thể hiện cùng volume name ns-lab-shared, dù container ID khác nhau.
+Both outputs should show the same volume name `ns-lab-shared`, even though the container IDs differ.
 
-Có thể kiểm tra volume:
+You can inspect the volume:
 
 ```bash
 docker volume inspect ns-lab-shared
 ```
 
-docker inspect giúp xác minh cấu hình mà Docker daemon đã áp dụng. Không chỉ dựa vào file Compose hoặc lệnh đã gõ; hãy kiểm tra trạng thái thực tế của container.
+`docker inspect` verifies the configuration actually applied by the Docker daemon. Do not rely solely on a Compose file or the commands you typed; check the actual state of the container.
 
-So sánh cấu hình container A/B:
+Compare container A/B configurations:
 
 ```bash
 docker inspect --format 'Name={{.Name}} Image={{.Image}} PID={{.State.Pid}} NetworkMode={{.HostConfig.NetworkMode}} IPCMode={{.HostConfig.IpcMode}}' ns-lab-a ns-lab-b
 ```
 
-Trường cấu hình cho biết image ID, PID init host và một số chế độ namespace/network được Docker áp dụng. Các trường có thể khác nhau tùy daemon và phiên bản.
+The configuration fields show the image ID, host init PID, and several namespace/network modes applied by Docker. Fields may vary depending on the daemon and version.
 
-## 11. Quan sát namespace từ Linux host
+## 11. Observing Namespaces from a Linux Host
 
-Phần này dành cho Docker Engine chạy trực tiếp trên Linux host. Lấy PID host của process init:
+This section applies to Docker Engine running directly on a Linux host. Get the host PID of the init process:
 
 ```bash
 PID_A=$(docker inspect --format '{{.State.Pid}}' ns-lab-a)
 PID_B=$(docker inspect --format '{{.State.Pid}}' ns-lab-b)
 ```
 
-So sánh namespace inode:
+Compare namespace inodes:
 
 ```bash
 for ns in pid mnt net uts ipc cgroup; do
@@ -529,28 +529,28 @@ for ns in pid mnt net uts ipc cgroup; do
 done
 ```
 
-Với cấu hình mặc định, PID, mount, network, UTS và IPC namespace thường khác nhau giữa hai container. Cgroup namespace có thể phụ thuộc kernel, daemon và cấu hình runtime. Không giả định tất cả namespace luôn riêng trong mọi cách chạy.
+Under default configuration, the PID, mount, network, UTS, and IPC namespaces typically differ between two containers. The cgroup namespace may depend on the kernel, daemon, and runtime configuration. Do not assume all namespaces are always separate in every execution mode.
 
-Có thể dùng lsns để xem danh sách namespace:
+You can use `lsns` to list namespaces:
 
 ```bash
 lsns -p "$PID_A"
 lsns -p "$PID_B"
 ```
 
-Dùng nsenter để chạy một lệnh trong namespace của container từ host:
+Use `nsenter` to run a command inside a container's namespaces from the host:
 
 ```bash
 sudo nsenter -t "$PID_A" -p -m -n -u -- ps
 ```
 
-nsenter yêu cầu quyền phù hợp và công cụ có trên host. Lệnh này chỉ nhằm quan sát trong lab; không thay đổi namespace hoặc cấu hình container. Trên Docker Desktop, các PID thuộc Linux VM nên không thể dùng trực tiếp từ Windows host như trên Linux Engine native.
+`nsenter` requires appropriate privileges and host tools. This command is only for observation in the lab; it does not modify the container's namespaces or configuration. On Docker Desktop, PIDs belong to the Linux VM and cannot be used directly from the Windows host as on a native Linux Engine.
 
-## 12. Thử nghiệm chia sẻ PID namespace có chủ đích
+## 12. Experimenting with Intentional PID Namespace Sharing
 
-Mặc định, hai container có PID namespace riêng. Docker cho phép tạo container dùng PID namespace của container khác bằng cấu hình --pid=container:<name>.
+By default, two containers have separate PID namespaces. Docker lets you create a container that uses another container's PID namespace via `--pid=container:<name>`.
 
-Ví dụ tạo container phụ chia sẻ PID namespace của B:
+For example, create a sidecar container sharing B's PID namespace:
 
 ```bash
 docker run -d \
@@ -560,151 +560,151 @@ docker run -d \
   sh -c 'while true; do sleep 3600; done'
 ```
 
-Kiểm tra process list của B và sidecar:
+Check the process lists of B and the sidecar:
 
 ```bash
 docker exec ns-lab-b ps
 docker exec pid-lab-sidecar ps
 ```
 
-Hai container có thể nhìn thấy process thuộc PID namespace chung. Process tree và PID view được chia sẻ theo namespace đó, nhưng filesystem root và writable layer vẫn không tự động trở thành một.
+Both containers can see processes belonging to the shared PID namespace. The process tree and PID view are shared across that namespace, while the root filesystem and writable layer do not automatically become one.
 
-Thí nghiệm này cho thấy namespace sharing là cấu hình có chủ đích. Nó không làm cho hai container trở thành một container; các ranh giới khác vẫn phụ thuộc cấu hình.
+This experiment shows that namespace sharing is an intentional configuration. It does not turn two containers into a single container; other boundaries still depend on configuration.
 
-Xóa sidecar sau khi thử:
+Remove the sidecar after testing:
 
 ```bash
 docker rm -f pid-lab-sidecar
 ```
 
-Không chia sẻ PID namespace chỉ để tiện debug nếu workload không cần. Process visibility có thể làm tăng mức độ tương tác giữa container và cần được đánh giá cùng quyền, capability và chính sách bảo mật.
+Do not share a PID namespace merely for debugging convenience if the workload does not require it. Process visibility can increase interaction between containers and must be evaluated alongside privileges, capabilities, and security policies.
 
-## 13. Bảng tổng hợp kết quả cần quan sát
+## 13. Summary Table of Observations
 
-Điền kết quả thực tế của môi trường vào bảng sau:
+Fill in the actual results from your environment in the table below:
 
-| Phép so sánh | Container A | Container B | Kết luận |
+| Comparison | Container A | Container B | Conclusion |
 |---|---|---|---|
-| Image ID | Ghi giá trị inspect | Ghi giá trị inspect | Phải giống nhau |
-| Container ID | ID riêng | ID riêng | Khác nhau |
-| PID init bên trong | Thường là 1 | Thường là 1 | Cùng số PID nhưng là process khác |
-| PID init trên host | PID host A | PID host B | Khác nhau |
-| Process list | Có process của A | Có process của B | Được cô lập theo PID namespace |
-| PID namespace inode | Giá trị A | Giá trị B | Khác trong cấu hình mặc định |
-| Hostname | app-a | app-b | Khác do UTS namespace/config |
-| Network namespace | Giá trị A | Giá trị B | Thường khác trong bridge mặc định |
-| File marker trong writable layer | File do A tạo | Không thấy file của A | Writable layer riêng |
-| File trong named volume chung | Đọc được | Đọc được | Dữ liệu được chia sẻ |
+| Image ID | Record `inspect` value | Record `inspect` value | Must be identical |
+| Container ID | Separate ID | Separate ID | Different |
+| Internal init PID | Usually 1 | Usually 1 | Same PID number, different process |
+| Host init PID | Host PID A | Host PID B | Different |
+| Process list | Contains A's processes | Contains B's processes | Isolated by PID namespace |
+| PID namespace inode | Value A | Value B | Different under default configuration |
+| Hostname | `app-a` | `app-b` | Different due to UTS namespace/config |
+| Network namespace | Value A | Value B | Usually different in default bridge |
+| Marker file in writable layer | File created by A | Cannot see A's file | Separate writable layers |
+| File in shared named volume | Readable | Readable | Data is shared |
 
-Một số giá trị cụ thể như inode namespace, PID host và địa chỉ IP thay đổi theo lần chạy. Mục tiêu là so sánh quan hệ giống/khác, không ghi nhớ con số từ ví dụ.
+Specific values such as namespace inodes, host PIDs, and IP addresses change across runs. The goal is to compare same/different relationships, not to memorize example numbers.
 
-## 14. Câu hỏi phân tích sau lab
+## 14. Post-Lab Analysis Questions
 
-1. Vì sao hai container có cùng image ID nhưng có container ID khác nhau?
-2. Vì sao cả hai container đều thấy process init là PID 1, nhưng đó không phải cùng một process?
-3. Process sleep được tạo trong A có xuất hiện trong process list của B không? Vì sao?
-4. PID namespace khác nhau có nghĩa hai container dùng kernel khác nhau không?
-5. Vì sao hostname app-a và app-b có thể khác dù cùng image?
-6. Vì sao file tạo trong /tmp của A không xuất hiện trong B?
-7. Khi nào file tạo trong container còn tồn tại sau khi container bị recreate?
-8. Điều gì thay đổi khi cùng named volume được mount vào cả A và B?
-9. Shared volume có khiến hai container nhìn thấy process hoặc memory của nhau không?
-10. Nếu cấu hình --pid=container:ns-lab-b, process list của sidecar thay đổi thế nào?
-11. Những rủi ro nào xuất hiện khi hai ứng dụng ghi đồng thời cùng một file trên volume?
-12. Trên Docker Desktop, vì sao PID host từ inspect có thể không tra cứu được trong Windows?
+1. Why do two containers have the same image ID yet different container IDs?
+2. Why do both containers see their init process as PID 1, even though it is not the same process?
+3. Does the `sleep` process created in A appear in B's process list? Why or why not?
+4. Do different PID namespaces mean the two containers use different kernels?
+5. Why can the hostnames `app-a` and `app-b` differ despite using the same image?
+6. Why does a file created in A's `/tmp` not appear in B?
+7. When does a file created inside a container persist after the container is recreated?
+8. What changes when the same named volume is mounted into both A and B?
+9. Does a shared volume make two containers see each other's processes or memory?
+10. If configured with `--pid=container:ns-lab-b`, how does the sidecar's process list change?
+11. What risks arise when two applications concurrently write to the same file on a volume?
+12. On Docker Desktop, why might the host PID from `inspect` not be lookup-able in Windows?
 
-## 15. Các tình huống mở rộng
+## 15. Extended Scenarios
 
-### 15.1. Dùng cùng image nhưng command khác nhau
+### 15.1. Using the Same Image with Different Commands
 
-Tạo hai container từ cùng image nhưng truyền command khác:
+Create two containers from the same image while passing different commands:
 
 ```bash
 docker run --rm alpine:3.20 uname -a
 docker run --rm alpine:3.20 cat /etc/alpine-release
 ```
 
-Image cung cấp filesystem và default metadata. Command khi tạo container quyết định tiến trình được chạy. Cùng image không bắt buộc cùng command, environment, hostname, network hoặc mount.
+An image provides the filesystem and default metadata. The command specified at container creation determines the process executed. Using the same image does not mandate the same command, environment, hostname, network, or mounts.
 
-### 15.2. Dùng cùng image nhưng environment khác nhau
+### 15.2. Using the Same Image with Different Environments
 
 ```bash
 docker run --rm --name env-a -e APP_MODE=blue alpine:3.20 sh -c 'echo "$APP_MODE"'
 docker run --rm --name env-b -e APP_MODE=green alpine:3.20 sh -c 'echo "$APP_MODE"'
 ```
 
-Hai container dùng cùng image nhưng nhận cấu hình riêng. Environment của một container không tự thay đổi environment của container còn lại.
+Two containers use the same image yet receive separate configurations. One container's environment does not automatically change the other container's environment.
 
-### 15.3. Dùng cùng image nhưng network namespace chung
+### 15.3. Using the Same Image with a Shared Network Namespace
 
-Có thể tạo sidecar dùng network namespace của container chính:
+You can create a sidecar that uses the main container's network namespace:
 
 ```bash
 docker run -d --name net-main alpine:3.20 sh -c 'while true; do sleep 3600; done'
 docker run --rm --network container:net-main alpine:3.20 cat /proc/net/dev
 ```
 
-Container thứ hai dùng network namespace của net-main. Vì cùng network namespace, hai process không thể bind cùng một địa chỉ/port độc lập như hai namespace riêng; port space được chia sẻ.
+The second container uses `net-main`'s network namespace. Because they share the same network namespace, two processes cannot bind independently to the same address/port as in separate namespaces; the port space is shared.
 
-Xóa container chính sau khi thử:
+Remove the main container after testing:
 
 ```bash
 docker rm -f net-main
 ```
 
-### 15.4. Phân biệt image layer với writable layer
+### 15.4. Distinguishing Image Layers from the Writable Layer
 
-Image layers là nền bất biến được dùng chung khi storage driver hỗ trợ chia sẻ layer. Writable layer là phần ghi riêng cho container. Việc cùng image ID không có nghĩa hai container cùng ghi vào một filesystem mutable.
+Image layers form an immutable base that is shared when the storage driver supports layer sharing. The writable layer is the per-container write area. Having the same image ID does not mean two containers write into the same mutable filesystem.
 
-Khi container thay đổi file ở đường dẫn không được mount, thay đổi nằm trong writable layer của chính container. Khi ghi vào volume, dữ liệu thuộc volume và có thể tồn tại độc lập với container. Khi ghi vào bind mount, dữ liệu thuộc đường dẫn host được mount.
+When a container modifies a file at an unmounted path, the change resides in that container's writable layer. When writing to a volume, data belongs to the volume and can exist independently of the container. When writing to a bind mount, data belongs to the mounted host path.
 
-## 16. Các nguyên nhân khiến kết quả lab khác dự kiến
+## 16. Reasons Lab Results May Differ from Expectations
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Hai container không có cùng ImageID | Tag thay đổi hoặc một container dùng image khác | docker inspect Image và image inspect |
-| B nhìn thấy process của A | PID namespace đang được chia sẻ hoặc process chạy với quyền đặc biệt | Kiểm tra HostConfig.PidMode và namespace inode |
-| Hai container có cùng hostname | Không đặt hostname riêng hoặc chia sẻ UTS namespace | docker inspect Config.Hostname và UTS mode |
-| IP hoặc network view không khác | Dùng host network hoặc chia sẻ network namespace | Kiểm tra NetworkMode và network namespace inode |
-| File marker xuất hiện ở cả hai | Hai container đang mount chung volume/bind mount tại đường dẫn đó | docker inspect Mounts |
-| File biến mất sau recreate | File chỉ nằm trong writable layer | Kiểm tra mount target và docker diff |
-| PID trên Windows không tồn tại | Docker daemon chạy trong Linux VM của Desktop | Dùng docker exec/top hoặc kiểm tra trong VM |
-| Namespace path không tồn tại | Kernel/runtime không expose loại namespace đó hoặc procfs hạn chế | Kiểm tra kernel và quyền truy cập |
+| Two containers do not have the same `ImageID` | Tag changed or one container used a different image | `docker inspect` `Image` and `image inspect` |
+| B sees A's processes | PID namespace is shared or process runs with special privileges | Check `HostConfig.PidMode` and namespace inode |
+| Two containers have the same hostname | Separate hostname not set or UTS namespace shared | `docker inspect` `Config.Hostname` and UTS mode |
+| IP or network view does not differ | Using host network or sharing network namespace | Check `NetworkMode` and network namespace inode |
+| Marker file appears in both | Both containers mount the same volume/bind mount at that path | `docker inspect` `Mounts` |
+| File disappears after recreate | File resided only in the writable layer | Check mount targets and `docker diff` |
+| PID does not exist on Windows | Docker daemon runs inside Desktop's Linux VM | Use `docker exec`/`top` or inspect inside the VM |
+| Namespace path does not exist | Kernel/runtime does not expose that namespace type or procfs is restricted | Check kernel and access permissions |
 
-Nếu kết quả khác dự kiến, kiểm tra cấu hình runtime thực tế bằng inspect trước khi kết luận cơ chế namespace hoạt động khác.
+If results differ from expectations, inspect the actual runtime configuration using `inspect` before concluding that namespace mechanisms behave differently.
 
-## 17. An toàn và giới hạn của bài lab
+## 17. Lab Safety and Boundaries
 
-Lab chỉ tạo container Alpine, file tạm trong container và một named volume riêng. Không mount thư mục dữ liệu ứng dụng thật hoặc volume production.
+This lab only creates Alpine containers, temporary files inside containers, and one dedicated named volume. Do not mount real application data directories or production volumes.
 
-Một số lưu ý:
+Notes:
 
-- Không dùng --privileged cho bài thực hành này.
-- Không mount toàn bộ host root filesystem vào container.
-- Không chạy container với host PID/network namespace trừ khi đang học riêng về cấu hình đó trong môi trường kiểm soát.
-- Không ghi dữ liệu thử nghiệm vào volume production.
-- Không dùng chung tên ns-lab-* hoặc ns-lab-shared với workload khác.
-- Không xóa volume nếu chưa xác nhận đúng tên và không còn dữ liệu cần giữ.
-- Không chạy process tiêu thụ CPU vô hạn; lab dùng sleep để giữ container ở trạng thái chạy.
-- Dùng quyền tối thiểu cần thiết cho các lệnh quan sát trên host.
+- Do not use `--privileged` for this lab.
+- Do not mount the entire host root filesystem into a container.
+- Do not run containers with host PID/network namespaces unless specifically studying that configuration in a controlled environment.
+- Do not write test data to production volumes.
+- Do not share `ns-lab-*` or `ns-lab-shared` names with other workloads.
+- Do not delete a volume without confirming the exact name and verifying no data needs to be kept.
+- Do not run infinite CPU-consuming processes; the lab uses `sleep` to keep containers running.
+- Use least-privilege permissions needed for host observation commands.
 
-Namespace tạo ranh giới cô lập nhưng không thay thế mọi biện pháp bảo mật. Cần kết hợp user mapping, capabilities, seccomp, LSM, cgroups, filesystem permissions và cấu hình network phù hợp.
+Namespaces establish isolation boundaries but do not replace all security measures. They must be combined with user mapping, capabilities, seccomp, LSM, cgroups, filesystem permissions, and proper network configuration.
 
-## 18. Thu dọn tài nguyên lab
+## 18. Cleaning Up Lab Resources
 
-Sau khi hoàn thành các phép so sánh, xóa đúng container đã tạo:
+After completing the comparisons, remove only the containers created for the lab:
 
 ```bash
 docker rm -f ns-lab-a ns-lab-b data-lab-a data-lab-b
 ```
 
-Xóa named volume của lab sau khi xác nhận không cần giữ dữ liệu:
+Remove the lab's named volume after confirming no data needs to be kept:
 
 ```bash
 docker volume rm ns-lab-shared
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker ps -a --filter name=ns-lab
@@ -712,39 +712,38 @@ docker ps -a --filter name=data-lab
 docker volume ls --filter name=ns-lab-shared
 ```
 
-Các lệnh kiểm tra cuối nên không còn container hoặc volume lab. Nếu một container đã được xóa ở bước thử recreate, Docker rm có thể báo không tìm thấy tên đó; kiểm tra trạng thái và chỉ tiếp tục với tài nguyên còn tồn tại.
+The final check commands should show no remaining lab containers or volumes. If a container was already removed during the recreate step, `docker rm` may report that the name was not found; check the status and proceed only with remaining resources.
 
-Không dùng docker system prune --volumes để dọn lab vì lệnh đó có thể xóa tài nguyên không thuộc bài thực hành.
+Do not use `docker system prune --volumes` to clean up the lab because that command can delete resources not belonging to this lab.
 
-## 19. Tiêu chí hoàn thành và đánh giá
+## 19. Completion Criteria and Assessment
 
-Người học hoàn thành lab khi có thể cung cấp bằng chứng và giải thích được:
+Learners complete the lab when they can provide evidence and explain:
 
-- [ ] Hai container được tạo từ cùng image ID.
-- [ ] Container ID và PID init host khác nhau.
-- [ ] Mỗi container thấy process list trong PID namespace của nó.
-- [ ] Process được tạo riêng trong A không xuất hiện trong B theo cấu hình mặc định.
-- [ ] PID namespace inode khác nhau trong cấu hình mặc định.
-- [ ] Hostname của hai container khác nhau.
-- [ ] Network namespace và mount namespace được quan sát, có giải thích theo cấu hình daemon.
-- [ ] File ghi vào writable layer của A không xuất hiện trong B.
-- [ ] File ghi vào writable layer của B không xuất hiện trong A.
-- [ ] Cả hai container đọc được file trong named volume chung.
-- [ ] Người học giải thích được volume sharing không đồng nghĩa PID/network namespace sharing.
-- [ ] Tài nguyên lab được dọn đúng phạm vi.
+- [ ] Both containers were created from the same image ID.
+- [ ] Container IDs and host init PIDs are different.
+- [ ] Each container sees the process list within its own PID namespace.
+- [ ] A process created exclusively in A does not appear in B under default configuration.
+- [ ] PID namespace inodes differ under default configuration.
+- [ ] Hostnames of the two containers differ.
+- [ ] Network namespace and mount namespace are observed and explained according to daemon configuration.
+- [ ] A file written to A's writable layer does not appear in B.
+- [ ] A file written to B's writable layer does not appear in A.
+- [ ] Both containers can read the file in the shared named volume.
+- [ ] The learner can explain that volume sharing does not equate to PID/network namespace sharing.
+- [ ] Lab resources are cleaned up within the proper scope.
 
-Thang đánh giá gợi ý:
+Suggested grading rubric:
 
-| Mức | Biểu hiện |
+| Level | Demonstrated Competency |
 |---|---|
-| Cơ bản | Tạo được hai container cùng image và xác minh image ID |
-| Đạt | So sánh được process, hostname, namespace và writable layer |
-| Tốt | Giải thích được PID host/container, volume sharing và các ngoại lệ namespace |
-| Thành thạo | Phân tích được inspect output, nhận diện cấu hình chia sẻ namespace và đề xuất thiết kế lưu trữ phù hợp |
+| Basic | Creates two containers from the same image and verifies the image ID |
+| Pass | Compares processes, hostnames, namespaces, and writable layers |
+| Good | Explains host/container PIDs, volume sharing, and namespace exceptions |
+| Proficient | Analyzes `inspect` output, identifies namespace-sharing configurations, and proposes an appropriate storage design |
 
-## 20. Kết luận
+## 20. Conclusion
 
-Hai container được tạo từ cùng image dùng chung nội dung image nền, nhưng có container identity, process tree và writable layer riêng. Các namespace như PID, mount, network, UTS và IPC tạo góc nhìn cô lập; cả hai container vẫn dùng chung kernel của host. Vì vậy, cùng image không có nghĩa hai container chia sẻ process hoặc dữ liệu ghi trong writable layer.
+Two containers created from the same image share the base image content, yet have separate container identities, process trees, and writable layers. Namespaces such as PID, mount, network, UTS, and IPC create isolated views; both containers still share the host's kernel. Therefore, using the same image does not mean two containers share processes or data written to their writable layers.
 
-Named volume tạo cơ chế chia sẻ dữ liệu có chủ đích. Khi cùng mount một volume vào hai container, dữ liệu được ghi từ container này có thể được container kia đọc, trong khi PID namespace và các ranh giới khác vẫn độc lập. Hiểu rõ phạm vi image layer, writable layer, namespace và volume giúp thiết kế container an toàn, dự đoán đúng vòng đời dữ liệu và chẩn đoán hành vi runtime chính xác.
-
+Named volumes provide an intentional data-sharing mechanism. When the same volume is mounted into two containers, data written from one container can be read by the other, while PID namespaces and other boundaries remain independent. Understanding the scope of image layers, writable layers, namespaces, and volumes helps design secure containers, predict data lifecycles accurately, and diagnose runtime behavior precisely.

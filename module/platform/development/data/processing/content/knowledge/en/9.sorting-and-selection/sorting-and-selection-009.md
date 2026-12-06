@@ -1,113 +1,113 @@
-# Chọn bản ghi đầu, cuối hoặc mới nhất theo định nghĩa rõ ràng
+# Selecting First, Last, or Latest Records by Explicit Definition
 
-## 1. Vì sao cần định nghĩa “đầu”, “cuối” và “mới nhất”?
+## 1. Why Must "First," "Last," and "Latest" Be Explicitly Defined?
 
-Trong một pipeline **DATA_PROCESSING**, nhu cầu giữ lại một bản ghi xuất hiện thường xuyên: sự kiện đầu tiên của khách hàng, lần cập nhật cuối cùng của đơn hàng, giá mới nhất của sản phẩm, hay giao dịch gần nhất trong một cửa sổ thời gian. Java Collections, Stream API và các hệ thống batch/streaming đều có công cụ hỗ trợ, nhưng việc chọn **đúng bản ghi** phụ thuộc trước hết vào định nghĩa nghiệp vụ.
+In a **DATA_PROCESSING** pipeline, the need to retain a single representative record comes up constantly: a customer's first event, an order's last update, a product's latest price, or the most recent transaction in a time window. Java Collections, the Stream API, and batch/streaming frameworks all provide supporting tools, yet choosing the **right record** depends first on business definitions.
 
-Xét các sự kiện của khách hàng A, được liệt kê theo **thứ tự một bộ đọc lần lượt trả về**:
+Consider Customer A's events listed in the **order a reader returns them sequentially**:
 
-| Vị trí đọc | ID | Thời gian sự kiện (UTC) | Thời gian nhận (UTC) | Phiên bản trạng thái |
+| Read index | ID | Event time (UTC) | Received time (UTC) | State revision |
 | ---: | --- | --- | --- | ---: |
 | 0 | `a-2` | 10:05 | 10:06 | 2 |
 | 1 | `a-1` | 10:00 | 10:07 | 1 |
 | 2 | `a-3` | 10:05 | 10:08 | 3 |
 | 3 | `a-old` | 09:59 | 10:09 | 0 |
 
-Cùng bốn bản ghi, câu trả lời có thể khác nhau:
+From those exact same four records, the answer varies:
 
-- **Đầu tiên theo thứ tự đọc:** `a-2`.
-- **Cuối cùng theo thứ tự đọc:** `a-old`.
-- **Sớm nhất theo thời gian sự kiện:** `a-old`.
-- **Mới nhất theo thời gian sự kiện**, nếu hòa thì ưu tiên phiên bản trạng thái lớn hơn: `a-3`.
-- **Nhận sau cùng:** `a-old`, nếu thời gian nhận đã được nguồn ghi nhận đáng tin cậy.
-- **Trạng thái phiên bản lớn nhất:** `a-3`.
+- **First in read order:** `a-2`.
+- **Last in read order:** `a-old`.
+- **Earliest by event time:** `a-old`.
+- **Latest by event time**, breaking ties by higher state revision: `a-3`.
+- **Received last:** `a-old`, if received time is reliably recorded by the source.
+- **Highest state revision:** `a-3`.
 
-Không thể chọn một đáp án “đúng nhất” cho mọi mục đích. Nếu đang hỏi **lần tương tác gần nhất theo thời gian sự kiện**, `a-3` là ứng viên. Nếu muốn biết **bản ghi được hệ thống nhận sau cùng**, đó là `a-old`. Nếu muốn biết **trạng thái hiện hành** của đơn hàng, một `revision` tăng đơn điệu từ nguồn có thể đáng tin cậy hơn timestamp.
+No single answer is "right" for every purpose. If asking for the **most recent interaction in event time**, `a-3` is the candidate. If asking for the **record received last by the system**, it is `a-old`. If asking for the order's **current state**, a monotonically increasing `revision` from the source can be more trustworthy than timestamps.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt thứ tự gặp trong nguồn (*encounter order*), thứ tự theo tiêu chí, thời gian sự kiện, thời gian nhận và số phiên bản.
-2. Tạo **thứ tự toàn phần** bằng khóa sắp xếp và quy tắc phá hòa (*tie-breaker*).
-3. Dùng `List`, `Comparator`, `Stream.findFirst`, `min/max`, `Collectors.toMap` để chọn một bản ghi hoặc bản ghi theo từng nhóm.
-4. Tránh nhầm lẫn khi đọc từ collection, tệp, truy vấn và nguồn sự kiện phân tán.
-5. Thiết kế lựa chọn trong batch, streaming, cửa sổ thời gian và trạng thái có thể khôi phục.
-6. Đối soát và kiểm thử kết quả khi có dữ liệu trùng, bản ghi đến muộn, timestamp bằng nhau và sự kiện xóa.
+1. Distinguish source encounter order, criterion order, event time, ingestion time, and revision number.
+2. Construct a **total order** using sort keys and tie-breakers.
+3. Use `List`, `Comparator`, `Stream.findFirst`, `min/max`, and `Collectors.toMap` to select one record overall or one per group.
+4. Avoid pitfalls when reading from collections, files, queries, and distributed event sources.
+5. Design selection in batch, streaming, time windows, and recoverable state.
+6. Reconcile and verify results with duplicates, late arrivals, equal timestamps, and delete events.
 
-## 2. Hợp đồng lựa chọn bản ghi
+## 2. The Record Selection Contract
 
-Trước khi viết `sorted()` hay `max()`, cần xác định một hợp đồng đủ rõ để người khác có thể tái hiện kết quả.
+Before writing `sorted()` or `max()`, specify a contract clear enough for someone else to reproduce the exact result.
 
-| Câu hỏi | Điều phải ghi rõ | Ví dụ |
+| Question | What must be specified | Example |
+|---|---|---|
+| Over what set? | Full source, per customer, per order, or per window? | Pick one record per `customerId` |
+| "First/last" by what? | Source order, time, or business order? | By `eventTime` |
+| What does "latest" mean? | Event time, ingest time, update time, revision, or offset? | By each order's `revision` |
+| When equal? | Deterministic, sufficiently discriminating tie-breaker | `eventTime DESC, revision DESC, eventId DESC` |
+| Missing data? | How are null timestamps, missing IDs, invalid versions handled? | Quarantine if `eventTime` is missing |
+| Duplicate records? | Does a redelivered event count as two candidates? | Deduplicate by `eventId` |
+| Deleted/updated records? | What do tombstones, updates, and stale versions mean? | Latest tombstone means the entity is deleted |
+| Termination scope? | Fixed dataset or unbounded stream? | Snapshot at 10:00 or 5-minute window |
+| Reproducibility | What metadata and rule versions must be kept? | `selectionPolicyVersion`, `snapshotId` |
+
+A **first record** can be defined when the source has a clear order. A **last record** of an endless event stream does not exist as a final output unless bounded to an interval, snapshot, or completed window.
+
+Convert vague requests like:
+
+> Pick each customer's latest order.
+
+into a verifiable contract:
+
+> In snapshot S, select one order per `customerId` by `eventTime` descending, then `orderRevision` descending, and finally `eventId` descending. Route records missing `eventTime` to the error branch; replayed messages with the same `eventId` count as one event. If two distinct records share the same state revision with conflicting content, report a conflict instead of overwriting arbitrarily.
+
+In some domains, breaking ties by `eventId` only ensures **determinism**; it does not assert that a larger ID truly occurred later. Document that boundary clearly.
+
+## 3. Easily Confused Types of Order
+
+### 3.1. Encounter Order: The Sequence Provided for Traversal
+
+Java Collections do not share one universal ordering guarantee:
+
+| Source | Ordering characteristic | Notes |
 | --- | --- | --- |
-| Chọn trên tập nào? | Toàn bộ nguồn, theo khách hàng, đơn hàng hoặc cửa sổ? | Chọn một bản ghi cho mỗi `customerId` |
-| “Đầu/cuối” theo cái gì? | Thứ tự nguồn, thời gian hay thứ tự nghiệp vụ? | Theo `eventTime` |
-| “Mới nhất” nghĩa là gì? | Event time, ingest time, update time, revision hay offset? | Theo `revision` của từng đơn |
-| Khi bằng nhau? | Trường phá hòa có thứ tự xác định và đủ phân biệt | `eventTime DESC, revision DESC, eventId DESC` |
-| Dữ liệu thiếu? | Null timestamp, thiếu ID, sai phiên bản xử lý ra sao? | Quarantine nếu thiếu `eventTime` |
-| Bản ghi trùng? | Cùng sự kiện gửi lại có được tính là hai ứng viên? | Dedup theo `eventId` |
-| Dữ liệu bị xóa/sửa? | Tombstone, bản cập nhật và phiên bản cũ có ý nghĩa gì? | Tombstone mới nhất nghĩa là đối tượng đã xóa |
-| Phạm vi kết thúc? | Tập đã cố định hay luồng không giới hạn? | Snapshot lúc 10:00 hoặc cửa sổ 5 phút |
-| Tính tái lập | Cần giữ metadata và phiên bản quy tắc gì? | `selectionPolicyVersion`, `snapshotId` |
+| `ArrayList`, `List.of(...)` | Indexed element order | `get(0)` and `get(size-1)` are meaningful when non-empty |
+| `LinkedHashSet` | Iterates in insertion order | Deduplicates via `equals/hashCode`; remove/reinsert can change order |
+| `TreeSet` | Iterates per comparator | "First" follows sort order, not insertion order |
+| `HashSet` | No guaranteed iteration order | Never infer a stable first element |
+| `HashMap` | No guaranteed key/value order | Never treat `values().stream().findFirst()` as business selection |
+| `LinkedHashMap` | Insertion order by default; optional access-order mode | Choose the right mode and avoid mutating during iteration |
+| `PriorityQueue` | `peek()` returns highest-priority item | Iterator does not traverse in priority order |
+| `Stream` from ordered source | Can preserve encounter order across many ops | `unordered()` and some sources drop order guarantees |
 
-**Một bản ghi đầu tiên** có thể được xác định khi nguồn có thứ tự rõ. **Một bản ghi cuối cùng** của luồng sự kiện không có điểm kết thúc tự nhiên sẽ chưa tồn tại dưới dạng kết quả cuối cùng, trừ khi ta giới hạn một khoảng, một snapshot hoặc một cửa sổ đã hoàn thành.
+In the Java Stream API:
 
-Tốt nhất hãy chuyển câu hỏi mơ hồ:
+- `findFirst()` returns the first element **if the Stream has an encounter order**; if unordered, any element may be chosen.
+- `findAny()` may return any element, especially in parallel runs.
+- `limit(n)` on an ordered source takes the encounter-order prefix; on an unordered source, you cannot treat it as "the first n elements" in business terms.
+- `sorted(comparator)` creates comparator order. On ordered streams, stable sorting preserves relative order of elements considered equal by the comparator; on unordered streams, that stability is not guaranteed.
 
-> Chọn đơn hàng mới nhất của từng khách hàng.
+**Do not equate `stream()` with event streaming.** Java `Stream` is an in-program traversal/processing API; it does not manage offsets, checkpoints, late events, or unbounded completion.
 
-thành hợp đồng kiểm chứng được:
+### 3.2. Temporal Orders: Event, Ingestion, and Processing Time
 
-> Trong snapshot S, chọn một đơn hàng cho từng `customerId` theo `eventTime` giảm dần, sau đó theo `orderRevision` giảm dần và cuối cùng theo `eventId` giảm dần. Loại các bản ghi không có `eventTime` vào nhánh lỗi; cùng `eventId` bị phát lại chỉ tính một sự kiện. Nếu hai bản ghi khác nhau có cùng phiên bản trạng thái mà nội dung mâu thuẫn, báo xung đột thay vì tùy ý ghi đè.
+A pipeline typically sees at least three timestamps:
 
-Trong một số nghiệp vụ, tie-breaker theo `eventId` chỉ giúp **kết quả tất định**, không khẳng định rằng ID lớn hơn thực sự xảy ra sau. Cần công bố ranh giới này.
+1. **Event time:** when the business event occurred. An event at 09:59 can arrive after an event at 10:05.
+2. **Ingest/receive time:** when the system accepted it; depends on source, network latency, and where timestamps are stamped.
+3. **Processing/decision time:** when a worker processes or acts on it; depends on load, retries, backpressure, and scheduling.
 
-## 3. Những loại thứ tự dễ nhầm lẫn
+Calling `Instant.now()` inside `map()` does not prove an event just happened, and it changes on replay. To make "last received record" reproducible, you need **durably persisted** ingestion metadata together with a tie-breaker or reliable sequence number.
 
-### 3.1. Encounter order: thứ tự nguồn cung cấp cho phép duyệt
+With `ZonedDateTime` or `LocalDateTime`, clarify timezones and repeated local hours during DST. Normalize real instants to `Instant` before comparing order whenever the source contract defines a unique instant.
 
-Java Collections không có một cam kết thứ tự chung cho mọi cấu trúc:
+### 3.3. Version and Log Position
 
-| Nguồn | Đặc tính thứ tự | Lưu ý |
-| --- | --- | --- |
-| `ArrayList`, `List.of(...)` | Có thứ tự phần tử theo chỉ số | `get(0)` và `get(size-1)` có nghĩa khi không rỗng |
-| `LinkedHashSet` | Duyệt theo thứ tự chèn | Loại trùng theo `equals/hashCode`; xóa/chèn lại có thể đổi thứ tự |
-| `TreeSet` | Duyệt theo comparator | “Đầu” theo thứ tự sắp xếp, không phải thứ tự thêm vào |
-| `HashSet` | Không cam kết thứ tự duyệt | Không suy ra phần tử đầu tiên ổn định |
-| `HashMap` | Không cam kết thứ tự key/value | Không lấy `values().stream().findFirst()` làm lựa chọn nghiệp vụ |
-| `LinkedHashMap` | Mặc định theo thứ tự chèn; có chế độ access-order | Chọn đúng chế độ và tránh thay đổi khi duyệt |
-| `PriorityQueue` | `peek()` trả về phần tử ưu tiên nhất | Iterator không duyệt theo thứ tự ưu tiên |
-| `Stream` từ nguồn có thứ tự | Có thể giữ encounter order qua nhiều thao tác | `unordered()` và một số nguồn không bảo đảm thứ tự |
+`revision` can reflect entity mutation order more accurately than event time, **provided the source guarantees** monotonically increasing, unique version numbers within that entity key.
 
-Trong Java Stream API:
+A message broker `offset` usually defines order only **within one partition**. Never compare offset 100 in partition A against offset 90 in partition B to claim A's event is newer in business time. Similarly, filenames, file modification times, and paginated query order do not create a global event order on their own.
 
-- `findFirst()` trả về phần tử đầu tiên **nếu Stream có encounter order**; nếu không có thứ tự, bất kỳ phần tử nào cũng có thể được chọn.
-- `findAny()` được phép chọn bất kỳ phần tử nào, nhất là khi xử lý song song.
-- `limit(n)` trên nguồn có thứ tự lấy tiền tố theo encounter order; với nguồn không có thứ tự, không thể suy diễn đó là “n phần tử đầu tiên” theo ý nghĩa nghiệp vụ.
-- `sorted(comparator)` tạo thứ tự theo comparator. Với ordered stream, phép sắp xếp ổn định giữ thứ tự tương đối của các phần tử comparator coi bằng nhau; với unordered stream, tính ổn định này không được bảo đảm.
+## 4. Selecting First/Last on an Ordered List
 
-**Không đồng nhất `stream()` với streaming sự kiện**. Java `Stream` là API duyệt/xử lý dữ liệu; nó không tự quản lý offset, checkpoint, late event hoặc tính hoàn tất của luồng không giới hạn.
-
-### 3.2. Thứ tự thời gian: sự kiện, nhận và xử lý
-
-Một pipeline thường có ít nhất ba mốc thời gian:
-
-1. **Event time**: thời điểm nghiệp vụ phát sinh. Một sự kiện xảy ra lúc 09:59 có thể đến sau sự kiện 10:05.
-2. **Ingest/receive time**: thời điểm hệ thống tiếp nhận; có thể phụ thuộc nguồn, độ trễ mạng và vị trí ghi timestamp.
-3. **Processing/decision time**: thời điểm worker xử lý hoặc đưa ra quyết định; phụ thuộc tải, retry, backpressure và lịch chạy.
-
-`Instant.now()` khi thực thi `map()` không chứng minh sự kiện vừa xảy ra, và sẽ thay đổi khi replay. Nếu muốn “bản ghi đến cuối” một cách tái hiện được, cần metadata tiếp nhận đã được **ghi bền vững**, cùng quy tắc phá hòa hoặc số thứ tự đáng tin cậy.
-
-Với `ZonedDateTime` hay `LocalDateTime`, phải làm rõ timezone và trường hợp giờ địa phương lặp lại do DST. Chuẩn hóa thời điểm thực sang `Instant` trước khi so thứ tự, nếu hợp đồng nguồn cho phép xác định thời điểm duy nhất.
-
-### 3.3. Version và vị trí trong log
-
-`revision` có thể phản ánh thứ tự sửa một thực thể chính xác hơn event time, **nếu nguồn bảo đảm** số phiên bản tăng đơn điệu và duy nhất trong phạm vi khóa đó.
-
-`offset` của message broker thường chỉ có ý nghĩa thứ tự **trong một partition**. Không được so offset 100 của partition A với offset 90 của partition B rồi kết luận sự kiện ở A mới hơn theo thời gian nghiệp vụ. Tương tự, tên file, thời gian sửa file và thứ tự trang truy vấn không tự tạo ra thứ tự sự kiện toàn cục.
-
-## 4. Chọn đầu/cuối trên danh sách có thứ tự
-
-Với `List` đã có thứ tự và không thay đổi trong khi xử lý, chọn phần tử đầu/cuối theo vị trí rất đơn giản:
+On a `List` that already has a defined order and does not mutate during processing, positional first/last selection is simple:
 
 ~~~java
 import java.util.List;
@@ -136,13 +136,13 @@ public class FirstLastExample {
 }
 ~~~
 
-Đây là **đầu/cuối theo vị trí trong danh sách**. Nếu danh sách chưa được sắp xếp theo thời gian, các phần tử này không nhất thiết là sớm nhất hoặc muộn nhất theo thời gian.
+These are **positional first and last in the list**. If the list is not sorted chronologically, they are not necessarily the earliest or latest in time.
 
-Khi cần chọn “cuối” của một Stream tùy ý, không nên coi `reduce((a, b) -> b)` là một hợp đồng nghiệp vụ chung, nhất là với nguồn unordered hoặc pipeline song song. Nếu nguồn cho phép truy cập chỉ số, dùng vị trí. Nếu cần thứ tự theo trường nghiệp vụ, hãy dùng comparator rõ ràng và chọn `max()`.
+When picking the "last" item of an arbitrary Stream, do not treat `reduce((a, b) -> b)` as a universal business contract, especially on unordered sources or parallel pipelines. If the source supports indexing, use position. If order is defined by business fields, use an explicit comparator and `max()`.
 
-### 4.1. Chọn đầu/cuối theo từng khóa nhưng giữ thứ tự đọc
+### 4.1. Selecting First/Last Seen per Key While Preserving Read Order
 
-Giả sử một `List<Event>` chứa các bản ghi nhiều khách hàng xen kẽ. Ta muốn **lần xuất hiện đầu** và **lần xuất hiện cuối** của từng khách hàng theo đúng thứ tự duyệt danh sách.
+Suppose a `List<Event>` interleaves records from multiple customers, and we want each customer's **first appearance** and **last appearance** in list traversal order.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -169,13 +169,13 @@ for (Event event : rows) {
 // firstSeen["A"] -> a-2; lastSeen["A"] -> a-3.
 ~~~
 
-`putIfAbsent` giữ phần tử đầu trong lần duyệt; `put` thay giá trị mỗi lần xuất hiện, nên cuối cùng là phần tử gặp sau cùng. `LinkedHashMap` giúp giữ thứ tự xuất hiện lần đầu của **khóa khi duyệt kết quả**, nhưng không có ý nghĩa rằng `lastSeen` đã được sắp xếp theo thời gian cập nhật cuối.
+`putIfAbsent` retains the first item seen; `put` overwrites on each appearance, leaving the last item encountered. `LinkedHashMap` preserves first-appearance order of **keys when iterating results**, without implying that `lastSeen` entries are sorted by last update time.
 
-Nếu dữ liệu đến từ nhiều partition và không có thứ tự tổng thể được công bố, yêu cầu “xuất hiện đầu/cuối toàn cục” chưa đủ định nghĩa để triển khai đúng.
+If data arrives across multiple partitions with no published global order, "globally first/last seen" is underspecified for reliable implementation.
 
-## 5. Chọn sớm nhất hoặc mới nhất theo comparator
+## 5. Selecting Earliest or Latest via Comparator
 
-Thay vì sắp xếp toàn bộ rồi lấy phần tử đầu/cuối, khi chỉ cần **một phần tử** có thể dùng `min(comparator)` hoặc `max(comparator)`.
+Instead of sorting everything and taking the first/last item, when only **one element** is needed, use `min(comparator)` or `max(comparator)`.
 
 ~~~java
 import java.time.Instant;
@@ -194,58 +194,58 @@ Optional<Event> earliest = events.stream().min(byEventTime);
 Optional<Event> latest = events.stream().max(byEventTime);
 ~~~
 
-Trong đoạn trên, `events` biểu thị một `List<Event>` do chương trình cung cấp. Quy tắc thực tế:
+Here `events` denotes a program-supplied `List<Event>`. Effective rules:
 
-- Ưu tiên thời gian sự kiện lớn nhất khi chọn `max`.
-- Nếu thời gian sự kiện bằng nhau, ưu tiên `revision` lớn hơn.
-- Nếu cả hai bằng nhau, ưu tiên `eventId` theo thứ tự từ điển lớn hơn.
+- `max` prioritizes the greatest event time.
+- On equal event times, higher `revision` wins.
+- If both match, lexicographically larger `eventId` wins.
 
-Điều kiện **`eventId` duy nhất và không null** cần được kiểm tra theo hợp đồng. Nếu comparator trả về 0 cho hai bản ghi khác nhau, `max()` có thể chọn một trong hai; đó không phải quyết định xác định đầy đủ trên tập dữ liệu thay đổi thứ tự.
+Ensure **`eventId` is unique and non-null** per contract. If the comparator returns 0 for two distinct records, `max()` can pick either—not fully deterministic when input order shifts.
 
-### 5.1. Thứ tự toàn phần và quy tắc phá hòa
+### 5.1. Total Order and Tie-Breaking Rules
 
-Hãy phân biệt:
+Distinguish:
 
-- **Khóa tiêu chí chính**: trường trực tiếp thể hiện yêu cầu nghiệp vụ, ví dụ `eventTime`.
-- **Tie-breaker mang ý nghĩa nghiệp vụ**: `revision`, ưu tiên loại trạng thái hoặc sequence number từ cùng một nguồn có thứ tự.
-- **Tie-breaker kỹ thuật**: `eventId` duy nhất, dùng để xác định một kết quả cuối cùng khi tiêu chí nghiệp vụ không phân biệt.
+- **Primary criterion key:** the field directly expressing the business requirement, e.g., `eventTime`.
+- **Business-meaningful tie-breaker:** `revision`, status precedence, or sequence number from the same ordered source.
+- **Technical tie-breaker:** unique `eventId`, forcing one deterministic winner when business criteria do not distinguish.
 
-Chọn ID lớn nhất theo từ điển sẽ giúp **tất định**, nhưng ID lớn hơn không mặc nhiên là sự kiện diễn ra muộn hơn. Nếu hợp đồng yêu cầu “mới nhất thực sự”, cần bổ sung metadata có thứ tự đáng tin cậy, hoặc đưa bản ghi hòa vào nhánh kiểm tra.
+Picking the lexicographically largest ID ensures **determinism**, yet a larger ID does not inherently mean the event occurred later. If the contract demands "truly latest," add reliable ordering metadata or route tied records to an inspection branch.
 
-Một comparator phù hợp để dùng cho việc chọn duy nhất nên:
+A comparator suitable for unique selection should:
 
-1. So sánh nhất quán và có tính bắc cầu.
-2. Xử lý mọi field cần thiết hoặc từ chối input thiếu trước khi chọn.
-3. Phân biệt được các ứng viên còn lại hoặc có quy tắc đối với các ứng viên không thể phân biệt.
-4. Có cùng định nghĩa ở mọi node và giữa các lần chạy.
-5. Không phụ thuộc vào thời gian hiện tại hoặc trạng thái có thể thay đổi trong lúc so sánh.
+1. Compare consistently and transitively.
+2. Handle all required fields or reject missing inputs before selection.
+3. Distinguish remaining candidates or enforce a rule for indistinguishable candidates.
+4. Be identical across every node and run.
+5. Never depend on current wall-clock time or state that mutates mid-comparison.
 
-### 5.2. Đảo chiều và vị trí null
+### 5.2. Reversing and Null Placement
 
-`Comparator.reversed()` đảo **toàn bộ thứ tự**, kể cả những chính sách `nullsFirst/nullsLast` nếu đã bọc trong comparator được đảo. Chọn vị trí null một cách tường minh và kiểm thử chiều sắp xếp thực tế.
+`Comparator.reversed()` reverses **every level**, including `nullsFirst/nullsLast` wrappers inside the reversed comparator. Specify null placement explicitly and test the resulting sort direction.
 
-Ví dụ với trường ngày tùy chọn, hai chính sách khác nhau:
+For an optional date field, consider two distinct policies:
 
-- Bản ghi thiếu `eventTime` **không đủ điều kiện** xác định “mới nhất”: đưa sang quarantine hoặc REVIEW.
-- Bản ghi thiếu `eventTime` được phép nhưng xếp sau tất cả bản ghi có thời gian: dùng comparator với `nullsLast` đúng chiều; cần giải thích vì sao được phép.
+- Records missing `eventTime` are **ineligible** to determine "latest": route to quarantine or REVIEW.
+- Records missing `eventTime` are allowed yet placed after all timed records: wrap with `nullsLast` in the proper direction and justify why they are permitted.
 
-Trong bài toán giao dịch, lựa chọn đầu tiên thường dễ kiểm chứng hơn. `null` không có nghĩa là thời gian bằng 0 hay “rất cũ” nếu hợp đồng không nói vậy.
+In transactional pipelines, the first option is usually easier to audit. `null` does not mean epoch zero or "very old" unless the contract explicitly says so.
 
-### 5.3. Chọn một phần tử hay sắp xếp toàn tập?
+### 5.3. Select One Element or Sort Everything?
 
-| Nhu cầu | Cách triển khai | Chi phí điển hình |
+| Need | Implementation | Typical cost |
 | --- | --- | --- |
-| Chọn một min/max từ `n` phần tử | `stream().min/max(comparator)` | Thời gian O(n), bộ nhớ bổ sung nhỏ |
-| Chọn k phần tử lớn nhất | Heap kích thước k hoặc top-k collector phù hợp | Thời gian O(n log k), bộ nhớ O(k) |
-| Sắp xếp toàn bộ `n` phần tử | `List.sort` hoặc `stream().sorted` | Thời gian O(n log n), cần bộ nhớ thích hợp |
-| Chọn max cho mỗi một trong k khóa | `toMap` với merge max, hoặc `groupingBy` | Thời gian O(n) trung bình, lưu O(k) ứng viên |
-| Chọn bản ghi đầu/cuối có chỉ số | `get(0)`, `get(size-1)` | O(1) với `ArrayList`, tùy triển khai `List` |
+| Pick one min/max from `n` items | `stream().min/max(comparator)` | O(n) time, minimal extra memory |
+| Pick top k largest items | K-sized heap or appropriate top-k collector | O(n log k) time, O(k) memory |
+| Sort all `n` items | `List.sort` or `stream().sorted` | O(n log n) time, appropriate buffer memory |
+| Pick max for each of k keys | `toMap` with max merge, or `groupingBy` | O(n) average time, O(k) retained candidates |
+| Pick first/last record by index | `get(0)`, `get(size-1)` | O(1) for `ArrayList`, varies by `List` implementation |
 
-Độ phức tạp là mô hình tham khảo; chi phí thật còn phụ thuộc comparator, số key, cấu trúc dữ liệu, I/O và việc xử lý phân tán. Khi chỉ cần một bản ghi mới nhất, sắp xếp toàn bộ hàng triệu bản ghi rồi lấy phần tử đầu thường không cần thiết.
+Complexities are reference models; actual cost depends on comparator work, key counts, data structures, I/O, and distributed execution. When only one latest record is needed, sorting millions of rows just to read the head is usually wasteful.
 
-## 6. Ví dụ Java 17 đầy đủ: so sánh các định nghĩa trên cùng dữ liệu
+## 6. Complete Java 17 Example: Comparing Definitions on the Same Data
 
-Ví dụ sau sử dụng bản ghi có `eventTime`, `receivedAt` và `revision`. Mọi trường so sánh đều được giả định không null; `eventId` duy nhất trong tập ví dụ.
+The example uses records with `eventTime`, `receivedAt`, and `revision`. All compared fields are assumed non-null, and `eventId` is unique in the sample set.
 
 ~~~java
 import java.time.Instant;
@@ -266,19 +266,19 @@ public class SelectingRecordsExample {
         long revision
     ) {}
 
-    // "Mới nhất theo thời gian sự kiện".
+    // "Latest by event time".
     static final Comparator<Activity> BY_EVENT_TIME =
         Comparator.comparing(Activity::eventTime)
             .thenComparingLong(Activity::revision)
             .thenComparing(Activity::eventId);
 
-    // "Nhận sau cùng" theo timestamp tiếp nhận đã ghi nhận.
+    // "Received last" by recorded ingestion timestamp.
     static final Comparator<Activity> BY_RECEIVED_TIME =
         Comparator.comparing(Activity::receivedAt)
             .thenComparing(Activity::eventId);
 
-    // "Phiên bản trạng thái lớn nhất" (chỉ hợp lệ nếu revision
-    // được nguồn bảo đảm tăng đơn điệu trong phạm vi customerId).
+    // "Highest state revision" (valid only if revision is guaranteed
+    // monotonically increasing by the source per customerId).
     static final Comparator<Activity> BY_REVISION =
         Comparator.comparingLong(Activity::revision)
             .thenComparing(Activity::eventId);
@@ -314,15 +314,15 @@ public class SelectingRecordsExample {
 
         System.out.println(rows.get(0).eventId()); // a-2
         System.out.println(rows.get(rows.size() - 1).eventId());
-        // a-old (cuối theo vị trí đọc)
+        // a-old (last by read position)
 
         System.out.println(rows.stream()
             .min(BY_EVENT_TIME).orElseThrow().eventId());
-        // a-old (sớm nhất theo eventTime)
+        // a-old (earliest by eventTime)
 
         System.out.println(rows.stream()
             .max(BY_EVENT_TIME).orElseThrow().eventId());
-        // a-3 (eventTime 10:05, thắng hòa theo revision=3)
+        // a-3 (eventTime 10:05, wins tie via revision=3)
 
         System.out.println(rows.stream()
             .max(BY_RECEIVED_TIME).orElseThrow().eventId());
@@ -339,22 +339,22 @@ public class SelectingRecordsExample {
 }
 ~~~
 
-Trong bài toán thực tế, hàm `latestPerCustomer` sẽ dùng sau bước **parse → normalize → validate → dedup**. Nếu nguồn gửi lại cùng một `eventId` với hai payload khác nhau, đó là xung đột dữ liệu cần điều tra; không nên chỉ trông chờ comparator `eventId` giải quyết.
+In production, `latestPerCustomer` runs after **parse → normalize → validate → dedup**. If the source redelivers the same `eventId` with two different payloads, that is a data conflict to investigate rather than leaving it to an `eventId` comparator.
 
-### 6.1. Tại sao chọn theo group không cần group tất cả bản ghi?
+### 6.1. Why Per-Group Selection Does Not Require Grouping All Records
 
-`Collectors.toMap(keyMapper, valueMapper, mergeFunction)` giữ một giá trị cho mỗi khóa và dùng `mergeFunction` khi gặp ứng viên mới. Hàm `BinaryOperator.maxBy(BY_EVENT_TIME)` giữ bản ghi lớn nhất theo thứ tự đã công bố.
+`Collectors.toMap(keyMapper, valueMapper, mergeFunction)` retains one value per key and invokes `mergeFunction` on new candidates. `BinaryOperator.maxBy(BY_EVENT_TIME)` retains the greatest record under the published order.
 
-Lợi ích là không cần tạo `Map<String, List<Activity>>` rồi duyệt lại từng danh sách. Tuy nhiên:
+This avoids building `Map<String, List<Activity>>` and rescanning lists. Keep in mind:
 
-- Cần bảo đảm comparator tạo kết quả tất định hoặc xử lý hòa.
-- Số khóa nhóm có thể rất lớn; bộ nhớ vẫn tăng theo **số khách hàng duy nhất**.
-- Với `parallelStream()`, merge operator phải kết hợp được một cách đúng đắn. Phép chọn max theo thứ tự toàn phần cố định là phù hợp về mặt toán học, còn xử lý các phần tử comparator coi bằng nhau có thể làm kết quả không ổn định nếu payload khác nhau.
-- `Map` trả về không cam kết thứ tự hiển thị của khóa. Nếu cần báo cáo đã sắp xếp, hãy có bước sắp xếp riêng.
+- Ensure the comparator yields deterministic outcomes or resolves ties.
+- Key cardinality can be huge; memory still grows with **unique customer count**.
+- With `parallelStream()`, the merge operator must be properly associative. Selecting `max` under a fixed total order is mathematically sound, whereas selecting arbitrarily between elements deemed equal by the comparator can produce non-deterministic results if payloads differ.
+- The returned `Map` makes no key-display order guarantee. Add an explicit sort step if an ordered report is needed.
 
-### 6.2. Cách khác: sắp xếp rồi chọn
+### 6.2. Alternative: Sort Then Pick
 
-Trong một tập nhỏ, việc sắp xếp có thể dễ đọc hơn:
+On a small set, sorting can be readable:
 
 ~~~java
 List<Activity> sorted = rows.stream()
@@ -364,20 +364,20 @@ List<Activity> sorted = rows.stream()
 Activity latest = sorted.get(0);
 ~~~
 
-Nếu `rows` rỗng, `get(0)` ném ngoại lệ; cần xử lý `Optional` hoặc kiểm tra kích thước. Ngoài ra, phép sắp xếp cả tập có chi phí cao hơn `max()` nếu chỉ cần một phần tử. Dùng `sorted()` khi **cần cả danh sách theo thứ tự**, phân trang theo thứ tự hoặc dùng thêm nhiều phần tử đứng đầu.
+If `rows` is empty, `get(0)` throws an exception; handle `Optional` or check size. Moreover, full sorting costs more than `max()` when only one item is needed. Use `sorted()` when **the entire ordered list**, ordered pagination, or multiple top entries are needed.
 
-## 7. Chọn bản ghi mới nhất theo phiên bản trạng thái
+## 7. Selecting the Latest Record by State Revision
 
-Đối với **thay đổi trạng thái** của một đơn hàng, thứ tự thời gian sự kiện và thứ tự phiên bản có thể khác nhau. Nếu nguồn phát bản ghi cập nhật v3 rồi một bản ghi v2 đến muộn, chọn theo “vừa đến” sẽ ghi đè trạng thái mới bằng dữ liệu cũ.
+For **state transitions** of an order, event time order and version order can diverge. If a source emits update v3 and a delayed v2 arrives afterward, picking by "just arrived" overwrites newer state with stale data.
 
-Giả sử mỗi thay đổi đơn hàng có:
+Suppose each order mutation has:
 
-- `orderId` là khóa thực thể.
-- `revision` tăng đơn điệu theo từng `orderId`.
-- `deleted` đánh dấu trạng thái đã xóa.
-- `eventId` để nhận diện thông điệp và khử trùng lặp.
+- `orderId` as entity key.
+- `revision` monotonically increasing per `orderId`.
+- `deleted` flagging deleted state.
+- `eventId` identifying messages for deduplication.
 
-Ta cần giữ **revision cao nhất**; nếu cùng một revision có nội dung mâu thuẫn, báo xung đột.
+We keep the **highest revision**; if the same revision arrives with conflicting contents, raise a conflict.
 
 ~~~java
 import java.util.HashMap;
@@ -407,7 +407,7 @@ public class LatestStateExample {
                 + " revision " + oldValue.revision()
             );
         }
-        return oldValue; // Cùng revision, cùng payload: retry idempotent.
+        return oldValue; // Same revision, identical payload: idempotent retry.
     }
 
     static Map<String, OrderUpdate> latest(List<OrderUpdate> rows) {
@@ -434,93 +434,93 @@ public class LatestStateExample {
 }
 ~~~
 
-**Điểm quan trọng:** để biết trạng thái hiện hành, phải chọn bản cập nhật mới nhất **trước khi** loại bỏ bản ghi `deleted=true`. Nếu lọc tombstone trước rồi mới tìm max, hệ thống có thể khôi phục nhầm một bản ghi trạng thái cũ, trong khi thực thể đã bị xóa.
+**Crucial point:** to know current state, pick the latest update **before** filtering out `deleted=true` records. Filtering tombstones first and taking max afterward can accidentally resurrect a stale status while the entity was actually deleted.
 
-Đoạn mã trên chỉ minh họa `status` dạng chuỗi; sản xuất cần schema trạng thái, quyền cập nhật và kiểm tra chuyển trạng thái hợp lệ. Đặc biệt, cùng revision nhưng payload khác nhau phải được xử lý như xung đột dữ liệu, thay vì ngầm chọn phần tử theo encounter order.
+The code above illustrates `status` as a string; production needs a state schema, update permissions, and valid-transition checks. In particular, matching revisions with differing payloads must be handled as data conflicts rather than silently picking by encounter order.
 
-### 7.1. Sự kiện nghiệp vụ khác với snapshot trạng thái
+### 7.1. Business Events Differ from State Snapshots
 
-Trong một hệ thống thanh toán, nhiều sự kiện đều hợp lệ và phải được ghi nhận: `PAYMENT_CREATED`, `PAYMENT_CAPTURED`, `PAYMENT_REFUNDED`. Chọn **một bản ghi mới nhất** để thay thế mọi sự kiện lịch sử có thể làm mất ý nghĩa kế toán.
+In a payment system, multiple events are all valid and must be recorded: `PAYMENT_CREATED`, `PAYMENT_CAPTURED`, `PAYMENT_REFUNDED`. Picking **one latest record** to replace all historical events destroys accounting semantics.
 
-Cần phân biệt:
+Distinguish:
 
-- **Event log**: lưu từng sự kiện nghiệp vụ, thường dùng cho audit, replay, tính toán các biến đổi.
-- **Latest-state projection**: hình chiếu trạng thái cuối được suy ra từ event log hoặc snapshot có revision.
-- **Latest-event query**: truy vấn chọn một sự kiện gần nhất theo tiêu chí cụ thể.
+- **Event log:** retains every business event, typically for audit, replay, and computing deltas.
+- **Latest-state projection:** current-state view derived from an event log or revisioned snapshots.
+- **Latest-event query:** a query picking one most recent event by specific criteria.
 
-Chỉ áp dụng phép chọn một bản ghi khi mục tiêu thực sự là latest-state hoặc latest-event; không dùng nó thay cho bước tổng hợp sự kiện có quy tắc cộng/trừ riêng.
+Apply single-record selection only when the true goal is latest-state or latest-event; never substitute it for event aggregations with dedicated add/subtract semantics.
 
-## 8. Xử lý trường hợp hòa và khóa thiếu
+## 8. Handling Ties and Missing Keys
 
-### 8.1. Timestamp bằng nhau không hiếm
+### 8.1. Equal Timestamps Are Common
 
-Timestamp có thể bị làm tròn đến giây hoặc mili giây. Một khách hàng có thể phát nhiều giao dịch trong cùng một đơn vị thời gian; khi đọc từ nhiều nguồn, các clock cũng có độ chính xác và độ lệch khác nhau.
+Timestamps may be truncated to seconds or milliseconds. A customer can trigger multiple transactions within the same time unit; across multiple sources, clocks also vary in precision and skew.
 
-Nếu chỉ dùng:
+If you write only:
 
 ~~~java
 Comparator<Activity> byTime =
     Comparator.comparing(Activity::eventTime);
 ~~~
 
-thì hai bản ghi cùng `eventTime` có thể bị comparator xem là bằng nhau. Tùy thứ tự duyệt và cách gom, `max(byTime)` có thể trả kết quả khác nhau. Cần công bố một **tie-breaker ổn định** hoặc trả một tập ứng viên hòa để nghiệp vụ quyết định.
+two records sharing `eventTime` compare equal. Depending on traversal and grouping, `max(byTime)` can return different winners. Publish a **stable tie-breaker** or return the tied candidate set for business resolution.
 
-Các tie-breaker có thể phù hợp, tùy hợp đồng:
+Suitable tie-breakers, depending on the contract:
 
-| Tie-breaker | Điều kiện để dùng | Giới hạn |
+| Tie-breaker | Precondition to use | Limitation |
 | --- | --- | --- |
-| `revision` | Tăng đơn điệu trong cùng thực thể | Không nhất thiết so được giữa các thực thể |
-| `sourceSequence` | Cùng nguồn/partition có thứ tự đáng tin | Không so trực tiếp across partition |
-| `eventId` | Duy nhất, ổn định | Đảm bảo tính tất định, không biểu thị độ mới |
-| `receivedAt` | Ghi bền vững khi ingest và có chính sách clock | Có thể phản ánh độ trễ thay vì thời gian xảy ra |
-| Vị trí dòng | Tập batch có thứ tự được cam kết và bất biến | Thay file/chia partition có thể làm thay đổi kết quả |
+| `revision` | Monotonically increasing within the same entity | Not necessarily comparable across entities |
+| `sourceSequence` | Same reliable ordered source/partition | Not directly comparable across partitions |
+| `eventId` | Unique, stable | Ensures determinism, does not signify recency |
+| `receivedAt` | Durably recorded at ingest with clock policy | Can reflect network lag rather than occurrence time |
+| Line position | Bounded batch with committed, immutable order | Changing files/partitions alters result |
 
-Một quy tắc chọn “ID lớn nhất” phải được trình bày như **quy tắc phá hòa**, không gán cho nó ý nghĩa “sự kiện xảy ra sau” nếu chưa có bảo đảm.
+A rule picking "largest ID" must be documented as a **tie-breaking rule**, never labeled "event occurred later" without proof.
 
-### 8.2. Khóa null và dữ liệu sai hợp đồng
+### 8.2. Null Keys and Contract Violations
 
-Bản ghi không có `customerId`, `eventTime` hoặc `revision` cần được xử lý theo hợp đồng nguồn:
+Records missing `customerId`, `eventTime`, or `revision` must follow the source contract:
 
-- **REJECTED** nếu thiếu trường bắt buộc và không thể định nghĩa thứ tự.
-- **REVIEW** nếu có thể bổ sung timestamp/khóa từ nguồn đáng tin cậy.
-- **Default** chỉ khi nghiệp vụ xác nhận ý nghĩa, ví dụ một loại sự kiện không có revision nhưng có một thứ tự nguồn riêng.
+- **REJECTED** if a mandatory field is missing and ordering cannot be defined.
+- **REVIEW** if timestamps/keys can be backfilled from a trusted source.
+- **Default** only when business logic confirms its meaning, e.g., an event type lacking revision yet carrying a dedicated source sequence.
 
-Không nên dùng `Instant.now()` làm mặc định `eventTime`, bởi kết quả “mới nhất” có thể đổi sau mỗi replay. Tương tự, tự chuyển `null` revision thành 0 có thể làm sai thứ tự nếu 0 là một phiên bản hợp lệ.
+Never default `eventTime` to `Instant.now()`, as "latest" would change on every replay. Likewise, turning a `null` revision into 0 breaks ordering if 0 is already a valid revision.
 
-### 8.3. Chuẩn hóa khóa trước khi chọn theo nhóm
+### 8.3. Normalize Keys Before Grouping Selection
 
-Nếu `customerId` đến từ nhiều nguồn với Unicode NFC/NFD khác nhau hoặc khác quy ước hoa/thường, `Collectors.toMap(Activity::customerId,...)` có thể tạo hai nhóm cho cùng khách hàng được nghiệp vụ xác nhận. Cần có **canonical key** được công bố và áp dụng ở ranh giới chuẩn hóa.
+If `customerId` arrives from multiple sources with differing Unicode NFC/NFD forms or casing conventions, `Collectors.toMap(Activity::customerId,...)` can split one business customer into two groups. Publish and enforce a **canonical key** at the normalization boundary.
 
-Nhưng không tùy tiện bỏ dấu hoặc lower-case mọi khóa vì có thể gộp hai định danh khác nhau. Việc chọn bản ghi mới nhất theo từng nhóm chỉ đúng khi **định nghĩa nhóm** cũng đúng.
+Never arbitrarily strip accents or lowercase every key, which can merge distinct identifiers. Selecting the latest record per group is only right when **group identity** is right too.
 
-## 9. Batch: cố định tập đầu vào và đối soát lựa chọn
+## 9. Batch: Pinning the Input Set and Reconciling Selection
 
-Khi xử lý batch từ file, bảng hoặc collection, cần xác định **snapshot đầu vào**. Nếu đọc file đang được ghi dở hoặc truy vấn nhiều trang trên bảng đang thay đổi, tập ứng viên có thể khác nhau giữa hai lượt chạy.
+When running batch over files, tables, or collections, fix the **input snapshot**. Reading a file still being written or paginating across a mutating table alters the candidate set across runs.
 
-Quy trình tham khảo:
+Reference flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn batch: file / query / collection"] --> B["Cố định snapshot và phạm vi"]
+    A["Batch source: file / query / collection"] --> B["Pin snapshot and scope"]
     B --> C["Parse + validate + normalize key"]
-    C --> D["Khử trùng lặp theo hợp đồng"]
-    D --> E["Chọn theo comparator + tie-break"]
-    E --> F["Đối soát và ghi kết quả"]
-    F --> G["Commit tiến độ batch"]
+    C --> D["Deduplicate per contract"]
+    D --> E["Select by comparator + tie-break"]
+    E --> F["Reconcile and write results"]
+    F --> G["Commit batch progress"]
     C --> X["Quarantine + reason"]
 ~~~
 
-Trong batch với tệp hoặc truy vấn:
+In batch jobs with files or queries:
 
-- Tệp cần quy ước commit/manifest; không suy thứ tự nghiệp vụ từ thứ tự liệt kê thư mục.
-- Truy vấn cần **`ORDER BY` đủ cột để tạo thứ tự xác định** nếu yêu cầu chọn theo thứ tự query.
-- Nếu phân trang, nên có snapshot/ranh giới và khóa phân trang duy nhất để không bỏ sót hoặc đọc lặp trong lúc dữ liệu thay đổi.
-- Nếu chọn bản ghi mới nhất tại một thời điểm, cần công bố **as-of timestamp** hoặc snapshot ID, tránh sử dụng “dữ liệu hiện tại” mơ hồ.
-- Khi tính lại, giữ cùng `selectionPolicyVersion`, schema version và thông tin nguồn.
+- Files need commit/manifest conventions; never infer business order from directory listing order.
+- Queries need **`ORDER BY` with enough columns for deterministic order** if selecting by query order.
+- When paginating, use a snapshot/boundary and unique pagination key so changing data causes no skips or duplicates.
+- When selecting the latest record as of a point in time, specify an **as-of timestamp** or snapshot ID rather than vague "current data."
+- On recomputation, retain the same `selectionPolicyVersion`, schema version, and source metadata.
 
-### 9.1. Cách làm bằng SQL
+### 9.1. SQL Approach
 
-Với bảng `events(customer_id, event_id, event_time, revision, ...)`, để chọn bản ghi mới nhất của từng khách hàng theo `event_time DESC`, `revision DESC`, `event_id DESC`, có thể dùng window function (trong hệ quản trị hỗ trợ `ROW_NUMBER`):
+Given table `events(customer_id, event_id, event_time, revision, ...)`, to pick each customer's latest record by `event_time DESC`, `revision DESC`, `event_id DESC`, use a window function (in engines supporting `ROW_NUMBER`):
 
 ~~~sql
 WITH ranked AS (
@@ -539,93 +539,93 @@ FROM ranked
 WHERE rn = 1;
 ~~~
 
-Điều kiện lọc `event_time IS NOT NULL` chỉ hợp lệ nếu **chính sách công bố loại/cách ly timestamp thiếu**; đoạn SQL chỉ minh họa phần chọn, chưa ghi dữ liệu lỗi vào quarantine. `event_id` phải ổn định và duy nhất trong phạm vi hòa nếu muốn chọn đúng một dòng tất định.
+Filtering `event_time IS NOT NULL` is valid only if **published policy excludes/quarantines missing timestamps**; the SQL snippet illustrates selection only and does not route invalid rows to quarantine. `event_id` must be stable and unique within tie scopes to pick one deterministic row.
 
-Các lỗi SQL thường gặp:
+Common SQL mistakes:
 
-- `SELECT ... LIMIT 1` không `ORDER BY`: kết quả không được bảo đảm.
-- `GROUP BY customer_id, MAX(event_time)` rồi chọn các cột khác không theo đúng hàng có timestamp đó: có thể lấy giá trị không tương ứng; cần join lại hoặc dùng window function.
-- Chỉ sắp theo `event_time DESC` khi nhiều hàng cùng timestamp: vẫn có hòa không xác định.
-- Sử dụng `ORDER BY` nhưng phân trang theo `OFFSET` trên dữ liệu thay đổi: các trang có thể trùng hoặc bỏ sót.
+- `SELECT ... LIMIT 1` without `ORDER BY`: result has no guarantee.
+- `GROUP BY customer_id, MAX(event_time)` while selecting non-grouped columns unrelated to that exact max-timestamp row: can mix values across rows; join back or use a window function.
+- Ordering only by `event_time DESC` when rows share timestamps: leaves ties non-deterministic.
+- Using `ORDER BY` with `OFFSET` pagination on changing data: pages can duplicate or miss rows.
 
-### 9.2. Chọn mới nhất rồi lọc, hay lọc rồi chọn?
+### 9.2. Select Latest Then Filter, or Filter Then Select?
 
-Thứ tự các bước thay đổi nghĩa kết quả.
+Step order changes result meaning.
 
-Ví dụ một sản phẩm có hai phiên bản:
+Suppose a product has two versions:
 
-| Revision | Trạng thái | Giá |
+| Revision | Status | Price |
 | ---: | --- | ---: |
 | 4 | ACTIVE | 100 |
 | 5 | DELETED | — |
 
-- Nếu muốn biết **sản phẩm còn hoạt động hiện tại**, phải chọn revision 5 trước, sau đó xác định rằng sản phẩm đã xóa.
-- Nếu lọc `status=ACTIVE` trước rồi chọn revision lớn nhất, sẽ thấy revision 4 và “hồi sinh” sản phẩm đã xóa.
-- Nếu bài toán thực sự là **phiên bản ACTIVE mới nhất trong lịch sử**, thì lọc ACTIVE trước khi chọn là đúng.
+- To know whether the **product is currently active**, select revision 5 first, then conclude the product is deleted.
+- Filtering `status=ACTIVE` before picking the max revision finds revision 4 and "resurrects" a deleted product.
+- If the question genuinely asks for the **latest ACTIVE version in history**, filtering ACTIVE before selecting is right.
 
-Vì vậy, trong hợp đồng cần ghi rõ chọn **trong toàn bộ lịch sử** hay **trong tập con thỏa điều kiện**.
+Thus, the contract must clarify whether selection scans **full history** or a **filtered subset**.
 
-## 10. Streaming: “cuối cùng” chỉ có ý nghĩa trong một phạm vi
+## 10. Streaming: "Last" Is Meaningful Only Within a Scope
 
-Luồng sự kiện có thể đến mãi. Một bản ghi mới nhất lúc 10:00 có thể bị thay thế lúc 10:01. Không có “bản ghi cuối cùng vĩnh viễn” của một topic đang tiếp tục phát trừ khi có tín hiệu kết thúc hợp lệ.
+Event streams can run indefinitely. A record that is latest at 10:00 may be superseded at 10:01. There is no "permanent last record" on an active topic unless a valid termination signal exists.
 
-Ba yêu cầu thường gặp:
+Three common patterns:
 
-1. **Latest-so-far**: giữ ứng viên mới nhất đã thấy tới thời điểm hiện tại, có thể cập nhật/retract khi sự kiện mới đến.
-2. **Latest trong cửa sổ**: chọn một bản ghi cho từng key và cửa sổ thời gian, công bố khi cửa sổ hoàn thành theo watermark/allowed lateness.
-3. **Trạng thái hiện hành theo revision**: dùng phiên bản trạng thái, chấp nhận sự kiện đến muộn nhưng không để revision cũ ghi đè revision mới.
+1. **Latest-so-far:** retain the latest candidate seen up to now, updating/retracting as new events arrive.
+2. **Latest within a window:** pick one record per key and time window, publishing when the window completes per watermark/allowed lateness.
+3. **Current state by revision:** use state versions, accepting late events without letting stale revisions overwrite newer ones.
 
-### 10.1. Cập nhật trạng thái theo khóa
+### 10.1. Per-Key State Updates
 
-Một bộ xử lý streaming có thể lưu:
-
-~~~text
-state[customerId] = bản ghi đã chọn + khóa so sánh + policyVersion
-~~~
-
-Khi nhận ứng viên mới:
+A streaming processor can store:
 
 ~~~text
-nếu input không hợp lệ:
-    đưa sang nhánh lỗi hoặc kiểm tra
-nếu chưa có state:
-    lưu ứng viên
-ngược lại nếu comparator(input, state) > 0:
-    thay state bằng input và phát cập nhật nếu cần
-ngược lại nếu comparator(input, state) == 0 mà payload mâu thuẫn:
-    cảnh báo hoặc cách ly theo chính sách
-ngược lại:
-    giữ state hiện tại
+state[customerId] = selected record + comparison key + policyVersion
 ~~~
 
-Đây là **ý tưởng thuật toán**, không phải API cụ thể của Kafka Streams, Flink hoặc Spark Structured Streaming. Các framework khác nhau về checkpoint, state store, transaction và cách phát thay đổi.
+Upon receiving a new candidate:
 
-Nếu dùng `maxBy(eventTime)`, một sự kiện đến muộn có timestamp nhỏ hơn sẽ không thay state; tuy nhiên nó vẫn có thể quan trọng cho audit hoặc tổng hợp khác. Đừng đồng nhất việc **không trở thành latest** với việc **được phép bỏ hoàn toàn**.
+~~~text
+if input is invalid:
+    route to error or review branch
+if state is absent:
+    store candidate
+else if comparator(input, state) > 0:
+    replace state with input and emit update if needed
+else if comparator(input, state) == 0 and payload conflicts:
+    alert or quarantine per policy
+else:
+    keep current state
+~~~
 
-### 10.2. Watermark và allowed lateness
+This is an **algorithmic outline**, not a framework-specific API for Kafka Streams, Flink, or Spark Structured Streaming. Frameworks differ in checkpoints, state stores, transactions, and changelog emission.
 
-Giả sử chọn sự kiện cuối theo `eventTime` trong cửa sổ 5 phút:
+With `maxBy(eventTime)`, a late event with a smaller timestamp does not replace state, yet it may still matter for auditing or other aggregations. Do not confuse **not becoming latest** with **safe to drop silently**.
 
-- `[10:00, 10:05)` là một cửa sổ, có cận trái gồm và cận phải không gồm.
-- Sự kiện tại 10:04:59 có thể đến worker lúc 10:07.
-- Nếu watermark chưa vượt ngưỡng hoàn tất của cửa sổ theo chính sách, sự kiện muộn vẫn có thể thay đổi ứng viên.
-- Nếu đã đóng cửa sổ, cần chính sách **cập nhật lại, phát bản sửa (retraction/upsert), lưu vào side output hoặc loại có ghi nhận**.
+### 10.2. Watermarks and Allowed Lateness
 
-Watermark không phải một timestamp được mọi nguồn cung cấp tự động. Nó là tín hiệu tiến độ thời gian sự kiện của hệ xử lý, với chiến lược cụ thể và khả năng chịu dữ liệu đến muộn. Không thể suy ra kết quả cuối của một cửa sổ chỉ từ `Instant.now()` trong Java.
+Suppose selecting the last event by `eventTime` in 5-minute windows:
 
-Nếu cần kết quả “latest-so-far” theo từng khách hàng trên luồng vô hạn, keyed state có thể tăng theo số khách hàng. Cần chính sách **TTL, dọn state và phục hồi**. TTL cũng thay đổi ngữ nghĩa: sau khi state hết hạn, sự kiện cũ đến muộn có thể trở thành “latest” sai nếu không có ranh giới phiên bản hoặc cửa sổ đủ chắc chắn.
+- `[10:00, 10:05)` is a half-open window, inclusive on the left and exclusive on the right.
+- An event at 10:04:59 may reach a worker at 10:07.
+- If the watermark has not crossed the window's completion threshold per policy, late events can still replace the candidate.
+- Once the window closes, define a policy to **re-emit updates (retraction/upsert), route to a side output, or drop with metrics**.
 
-### 10.3. Partition, thứ tự và xử lý phân tán
+A watermark is not an automatic timestamp provided by every source. It is an event-time progress signal in the processing engine with an explicit strategy and tolerance for late arrivals. Never deduce window completion from `Instant.now()` in Java.
 
-Trong broker phân partition, cần phân biệt **thứ tự trong partition** với **thứ tự giữa partition**. Nếu tất cả sự kiện của một `customerId` cùng vào một partition và nguồn bảo đảm thứ tự, có thể dùng vị trí log để suy thứ tự phát trong phạm vi đó. Nếu thay khóa partition hoặc tăng số partition làm phân bố key thay đổi, cần xem xét lại giả định.
+For "latest-so-far" per customer on an unbounded stream, keyed state grows with customer count. Define **TTL, state cleanup, and recovery**. TTL also changes semantics: after state expires, a late old event could falsely become "latest" without solid version or window boundaries.
 
-Khi cần chọn max toàn cục theo timestamp, hệ thống phân tán có thể gộp max cục bộ của từng partition **nếu comparator là một thứ tự nhất quán và đủ phá hòa**. Nhưng chọn “bản ghi cuối cùng theo thời điểm worker xử lý” không thể tái hiện chắc chắn vì các worker có lịch chạy và độ trễ khác nhau.
+### 10.3. Partitions, Ordering, and Distributed Execution
 
-### 10.4. Checkpoint, replay và idempotency
+In partitioned brokers, separate **intra-partition order** from **cross-partition order**. If all events for a `customerId` land in the same partition and the source guarantees partition order, log offset can indicate emission order within that scope. If partition keys change or partition count scales, re-evaluate that assumption.
 
-Nếu sink lưu latest-state bằng `upsert`, cần dùng khóa ổn định và quy tắc chống ghi đè bằng revision nhỏ hơn. Một thao tác upsert chỉ dựa trên “gói nào đến cuối” vẫn có thể làm trạng thái đi lùi sau retry.
+To compute global max by timestamp, distributed systems can merge per-partition local maxima **when the comparator defines a consistent order with complete tie-breaking**. However, picking "last record by worker processing time" cannot be reproduced reliably because workers differ in scheduling and lag.
 
-Ví dụ ý tưởng cập nhật có điều kiện:
+### 10.4. Checkpoints, Replay, and Idempotency
+
+If the sink persists latest-state via `upsert`, use stable keys and guard against older revisions overwriting newer ones. An upsert relying solely on "whichever packet arrives last" can regress state on retries.
+
+Conceptual conditional update:
 
 ~~~sql
 UPDATE order_state
@@ -635,47 +635,47 @@ WHERE order_id = :order_id
   AND revision < :new_revision;
 ~~~
 
-Đoạn SQL này **chỉ minh họa thao tác trên hàng đã tồn tại**. Trong hệ thống thực tế, cần xử lý trường hợp chưa có hàng, duplicate cùng revision, xung đột cùng version và transaction/cạnh tranh ghi theo cơ chế DB hỗ trợ. Có thể dùng `INSERT ... ON CONFLICT ... DO UPDATE` với điều kiện version nếu hệ quản trị hỗ trợ.
+This SQL **illustrates updating an existing row only**. Production code must handle missing rows, same-revision duplicates, same-version payload conflicts, and write concurrency/transactions per DB capabilities—such as `INSERT ... ON CONFLICT ... DO UPDATE` with a version guard where supported.
 
-Checkpoint/offset nên được commit sau khi việc ghi kết quả tương ứng bền vững theo cơ chế đã chọn. Nếu replay tạo lại cùng bản cập nhật, sink cần idempotent; nếu phiên bản mới đã ghi, replay bản cũ không được thay thế.
+Commit checkpoints/offsets only after corresponding writes are durable under the chosen guarantee. If replay regenerates the same update, the sink must be idempotent; if a newer version is already stored, replaying an older version must never overwrite it.
 
-## 11. Xử lý xóa, sửa và dữ liệu trùng
+## 11. Handling Deletes, Updates, and Duplicates
 
-### 11.1. Bản ghi xóa vẫn là ứng viên
+### 11.1. Delete Records Remain Candidates
 
-Trong CDC, sự kiện xóa có thể được biểu diễn bằng **tombstone** hoặc thao tác `DELETE`. Không nên lọc bỏ mọi sự kiện xóa trước khi tìm latest-state. Bản ghi DELETE ở revision lớn nhất có thể chứng minh thực thể **không còn tồn tại**.
+In CDC, deletes may be represented as **tombstones** or `DELETE` operations. Never strip all delete events before finding latest-state. A `DELETE` at the highest revision proves the entity **no longer exists**.
 
-Tùy nguồn, tombstone Kafka dạng `null` payload còn có tác dụng compaction khác với thông điệp thay đổi dữ liệu CDC. Cần hiểu hợp đồng log, không tự mặc định `null` là bản ghi sai định dạng.
+Depending on the source, a Kafka tombstone with `null` payload also drives log compaction differently from regular CDC change events. Understand the log contract rather than treating `null` payloads automatically as malformed records.
 
-### 11.2. Duplicate, retry và xung đột
+### 11.2. Duplicates, Retries, and Conflicts
 
-Một sự kiện có thể được gửi lại do at-least-once delivery hoặc batch rerun. Quy tắc:
+An event can be redelivered due to at-least-once delivery or batch reruns. Rules:
 
-- **Cùng eventId và cùng payload**: có thể coi là retry tương đương, không tạo thêm thay đổi.
-- **Cùng eventId nhưng payload khác**: lỗi tính toàn vẹn hoặc dữ liệu mâu thuẫn, cần ghi nhận và điều tra.
-- **Khác eventId nhưng cùng revision của cùng thực thể**: có thể là duplicate logic hoặc xung đột; phải tuân theo hợp đồng revision.
-- **Revision mới nhưng eventTime cũ**: mới theo trạng thái nhưng không mới theo thời gian sự kiện. Không trộn hai định nghĩa.
+- **Same `eventId` and same payload:** treat as an equivalent retry; make no extra change.
+- **Same `eventId` with different payload:** integrity violation or conflicting data; log and investigate.
+- **Different `eventId` with same entity revision:** logical duplicate or conflict; follow the revision contract.
+- **Newer revision with older `eventTime`:** newer in state, not newer in event occurrence time. Do not conflate the two definitions.
 
-Đừng dùng `distinct()` trên toàn bộ record nếu mục tiêu là dedup theo `eventId`: `distinct()` dựa trên `equals/hashCode` của toàn đối tượng, có thể giữ hai record khác payload nhưng cùng ID mà hợp đồng coi là xung đột.
+Never call `distinct()` over the whole record when deduplicating by `eventId`: `distinct()` uses object-wide `equals/hashCode`, retaining two records with differing payloads and identical IDs that the contract considers a conflict.
 
-### 11.3. Sửa lùi thời gian sự kiện
+### 11.3. Retroactive Event-Time Corrections
 
-Nguồn có thể phát bản hiệu chỉnh timestamp của một sự kiện sau khi báo cáo đã tính. Nếu “latest” theo `eventTime`, một lần hiệu chỉnh có thể khiến ứng viên được chọn thay đổi theo cả hai chiều. Cần thiết kế correction cho materialized view và truy vết `selectionPolicyVersion`.
+A source may emit timestamp corrections after reports have been computed. If "latest" uses `eventTime`, a correction can shift which candidate wins in either direction. Design correction handling for materialized views and trace `selectionPolicyVersion`.
 
-Không giả định việc lấy max khi ingest đủ để đảm bảo mọi báo cáo lịch sử luôn đúng. Nếu có **backfill**, sửa dữ liệu cũ và thay đổi hợp đồng, phải có khả năng tái tính trên tập nguồn đã được xác định.
+Do not assume taking max at ingest guarantees every historical report stays accurate forever. If **backfills**, historical fixes, and contract updates happen, ensure the pipeline can recompute over a defined source set.
 
-## 12. Tính đúng đắn và hiệu năng trong pipeline DATA_PROCESSING
+## 12. Correctness and Performance in DATA_PROCESSING Pipelines
 
-### 12.1. Đặt bước chọn ở đúng vị trí
+### 12.1. Place Selection at the Right Stage
 
-Một chuỗi xử lý tham khảo:
+Reference processing chain:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn: file / query / collection / event"] --> B["Parse và validate"]
+    A["Source: file / query / collection / event"] --> B["Parse and validate"]
     B --> C["Normalize ID + timestamp"]
-    C --> D["Dedup / phát hiện xung đột"]
-    D --> E["Chọn đầu, cuối, mới nhất"]
+    C --> D["Deduplicate / detect conflicts"]
+    D --> E["Select first, last, latest"]
     E --> F["Filter / join / transform"]
     F --> G["Group / aggregate / sink"]
     E --> H["Metrics + lineage"]
@@ -684,143 +684,143 @@ flowchart LR
     D --> X
 ~~~
 
-Thứ tự có thể khác tùy bài toán:
+Ordering varies by problem:
 
-- Nếu muốn **bản ghi hợp lệ mới nhất**, kiểm tra hợp lệ trước khi chọn.
-- Nếu muốn biết **trạng thái hiện tại của thực thể** có bản ghi DELETE, chọn theo revision trước rồi mới quyết định giữ hay loại.
-- Nếu muốn **giao dịch gần nhất có amount > 0**, lọc amount trước khi chọn là một phần của định nghĩa.
-- Nếu muốn **tất cả giao dịch** để tính doanh thu, chọn latest-event có thể làm mất những giao dịch hợp lệ; chỉ nên chọn trạng thái/snapshot cần thiết.
+- For **latest valid record**, validate before selecting.
+- For **current entity state** including `DELETE` events, select by revision first, then decide whether to keep or exclude.
+- For **most recent transaction with `amount > 0`**, filtering `amount` beforehand is part of the definition.
+- For **all transactions** contributing to revenue, selecting latest-event drops valid transactions; use single-record selection only for state/snapshots where needed.
 
-Thay đổi thứ tự filter/select mà không đổi mô tả nghiệp vụ rất dễ tạo lỗi khó phát hiện.
+Reordering filter and select without updating the business specification easily introduces subtle bugs.
 
-### 12.2. Ổn định khi chạy song song
+### 12.2. Safety Under Parallel Execution
 
-`parallelStream()` không phải cách bảo đảm “đầu” hay “cuối” toàn cục nếu nguồn chưa có thứ tự. Nếu cần latest-by-comparator, việc lựa chọn theo toán tử max có thể kết hợp khi:
+`parallelStream()` does not preserve global "first" or "last" when the source is unordered. For latest-by-comparator, `max` selection composes safely when:
 
-1. Mọi worker dùng cùng phiên bản comparator.
-2. Comparator có thứ tự nhất quán và xử lý hòa một cách xác định.
-3. Không có side effect phụ thuộc thứ tự duyệt.
-4. Các bản ghi bị lỗi hoặc cần review không biến mất khỏi thống kê.
+1. Every worker runs the same comparator version.
+2. The comparator has a consistent order and deterministic tie-breaker.
+3. No side effects depend on traversal order.
+4. Invalid or review-needed records are never dropped silently from metrics.
 
-Ở các nền tảng phân tán, kết quả có thể hợp nhất từ max cục bộ khi tiêu chí lựa chọn thuộc dạng gộp được. Cần chú ý dữ liệu trạng thái và checkpoint riêng của mỗi framework; Java Stream API không tự quản lý chúng.
+On distributed platforms, local maxima merge cleanly when the selection criterion is associative. Account for each framework's state storage and checkpoint semantics; the Java Stream API does not manage them.
 
-### 12.3. Kiểm soát bộ nhớ và backpressure
+### 12.3. Controlling Memory and Backpressure
 
-Một truy vấn chọn max trên `List` đã nằm trong RAM không tiết kiệm được bộ nhớ đã dùng để lưu `List`. Khi input lớn, có thể đọc từng hàng từ JDBC hoặc từng dòng từ tệp và cập nhật ứng viên đang giữ:
+Running `max` on an in-RAM `List` does not save the memory already holding that `List`. For large inputs, stream row by row from JDBC or line by line from files while updating a single retained candidate:
 
 ~~~text
 candidate = null
-for mỗi row đọc được:
+for each row read:
     validate/normalize row
-    nếu candidate chưa có hoặc compare(row, candidate) > 0:
+    if candidate is null or compare(row, candidate) > 0:
         candidate = row
 return candidate
 ~~~
 
-Để chọn theo từng key, cần một ứng viên cho mỗi key, tức bộ nhớ thường tăng theo số key; nếu cardinality lớn cần state store, sharding, spill hoặc aggregation phía database.
+Per-key selection keeps one candidate per key, so memory scales with key count; under high cardinality, use a state store, sharding, disk spill, or database-side aggregation.
 
-Khi streaming có sink chậm, giới hạn bản ghi đang xử lý, khả năng buffer, retry và lag. “Chỉ lưu một ứng viên” vẫn có thể tốn nhiều state khi có hàng triệu key hoặc khi cần giữ nhiều cửa sổ thời gian đồng thời.
+In streaming with a slow sink, bound in-flight records, buffers, retries, and lag. Even "one candidate per key" consumes significant state across millions of keys or multiple concurrent time windows.
 
-## 13. Kiểm thử định nghĩa và đối soát lựa chọn
+## 13. Testing Definitions and Reconciling Selection
 
-Kiểm thử không chỉ kiểm tra “có một bản ghi được trả về”. Cần xác minh **đúng nghĩa của thứ tự** trên các tình huống đối kháng.
+Testing must go beyond "some record was returned." Verify **the exact ordering semantics** under adversarial scenarios.
 
-| Ca kiểm thử | Đầu vào / điều kiện | Kỳ vọng |
+| Test case | Input / condition | Expectation |
 | --- | --- | --- |
-| Tập rỗng | `List.of()` | Trả `Optional.empty()` hoặc xử lý rỗng rõ ràng |
-| Một bản ghi | Chỉ có `a-1` | First, last, min và max đều chọn nó |
+| Empty set | `List.of()` | Returns `Optional.empty()` or handles empty explicitly |
+| Single record | Only `a-1` | First, last, min, and max all pick it |
 | Encounter order | `[a-2, a-1, a-3, a-old]` | First = `a-2`, last = `a-old` |
-| Event time lệch arrival | `a-old` đến sau nhưng eventTime cũ | Latest event time không chọn `a-old` |
-| Timestamp hòa | `a-2` và `a-3` cùng 10:05 | Chọn `a-3` khi tie bằng revision |
-| Không có tie-breaker | Hai bản ghi khác nhau cùng timestamp | Từ chối hoặc dùng chính sách phá hòa đã công bố |
-| Bản ghi không có `eventTime` | Null | Quarantine/REVIEW theo hợp đồng, không dùng `now()` |
-| Dữ liệu trùng | Cùng eventId gửi lại | Không tạo quyết định hoặc sink trùng ngoài chính sách |
-| Xung đột revision | Cùng orderId/revision nhưng payload khác | Phát hiện conflict, không ngẫu nhiên lấy một bản |
-| Xóa hiện hành | v4 ACTIVE, v5 DELETE | Latest-state biểu diễn deleted |
-| Trễ sự kiện | v3 đến trước v2 | State vẫn là v3 khi chọn theo revision |
-| Nhiều partition | Offset khác nhau giữa partition | Không so offset như thứ tự toàn cục |
-| Nhiều key | A và B xen kẽ | Mỗi key có ứng viên đúng |
-| Nhiều phiên bản schema | Timestamp dạng giây/mili giây | Chuẩn hóa đúng đơn vị trước comparator |
-| Database không `ORDER BY` | Query chỉ có `LIMIT 1` | Không dùng như kết quả xác định |
-| Watermark và late event | Event thuộc cửa sổ đã đóng | Correction/side output theo hợp đồng |
-| Replay batch | Cùng snapshot + policyVersion | Kết quả chọn giống nhau |
-| Đổi policy | Từ eventTime sang revision | So sánh có chủ đích và ghi version mới |
+| Event time differs from arrival | `a-old` arrives last with oldest `eventTime` | Latest event time never picks `a-old` |
+| Timestamp tie | `a-2` and `a-3` both at 10:05 | Picks `a-3` when breaking ties by revision |
+| Missing tie-breaker | Two distinct records sharing timestamp | Reject or apply published tie policy |
+| Missing `eventTime` | Null | Quarantine/REVIEW per contract; never use `now()` |
+| Duplicates | Same `eventId` redelivered | Never emits duplicate decisions or sink writes outside policy |
+| Revision conflict | Same `orderId`/revision, differing payload | Conflict detected; never picks one arbitrarily |
+| Active delete | v4 ACTIVE, v5 DELETE | Latest-state represents deleted |
+| Out-of-order events | v3 arrives before v2 | State stays at v3 when selecting by revision |
+| Multiple partitions | Differing offsets across partitions | Never compares offsets as global order |
+| Multiple keys | A and B interleaved | Each key gets its right candidate |
+| Multiple schema versions | Timestamps in seconds vs. milliseconds | Normalize to common unit before comparator |
+| Database without `ORDER BY` | Query has only `LIMIT 1` | Never relied upon as deterministic result |
+| Watermark and late event | Event belongs to closed window | Correction/side output per contract |
+| Batch replay | Same snapshot + `policyVersion` | Identical selection results |
+| Policy change | From `eventTime` to `revision` | Deliberate comparison and new version tag |
 
-### 13.1. Bất biến cần theo dõi
+### 13.1. Invariants to Monitor
 
-Nếu chọn tối đa một phần tử cho mỗi key trong tập hợp đã xác định:
+When selecting at most one element per key from a defined dataset:
 
 \[
 0 \le N_{\mathrm{selected}} \le N_{\mathrm{distinctKeys}} \le N_{\mathrm{validInput}}
 \]
 
-Nếu mọi key hợp lệ đều có ít nhất một ứng viên và không bị loại bởi quy tắc sau bước chọn, ta có:
+If every valid key has at least one candidate and none are filtered post-selection, then:
 
 \[
 N_{\mathrm{selected}} = N_{\mathrm{distinctKeys}}
 \]
 
-Với `max(comparator)`, bất biến cốt lõi là không tồn tại ứng viên hợp lệ cùng phạm vi có thứ tự **lớn hơn** bản ghi đã chọn. Nếu có bản ghi hòa nhưng payload khác nhau, cần chính sách xung đột/tie-break riêng.
+With `max(comparator)`, the core invariant is that no valid candidate in the same scope orders **greater than** the selected record. If tied records have conflicting payloads, enforce a dedicated conflict/tie policy.
 
-Nên theo dõi:
+Track:
 
 - `input_records`, `invalid_records`, `duplicate_event_ids`, `conflicting_revisions`.
 - `distinct_keys`, `selected_records`, `tie_count`, `missing_order_fields`.
 - `late_events`, `state_updates`, `state_evictions`, `watermark_lag`.
 - `replay_count`, `checkpoint_failures`, `sink_upsert_conflicts`.
-- `schemaVersion`, `selectionPolicyVersion`, `snapshotId` và nguồn/partition.
+- `schemaVersion`, `selectionPolicyVersion`, `snapshotId`, and source/partition.
 
-Metric theo số lần xử lý (*attempt*) cần tách với số sự kiện logic duy nhất để retry không làm tăng sai thống kê.
+Separate attempt-level metrics from unique logical event counts so retries do not inflate business stats.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-### Tình huống A: lần thanh toán gần nhất
+### Scenario A: Most Recent Payment
 
-Một sàn thương mại điện tử có tệp giao dịch lịch sử và sự kiện mới từ broker. Mỗi record có `paymentId`, `customerId`, `eventTime`, `receivedAt`, `amount` và `currency`. Có sự kiện đến muộn và giao dịch bị phát lại.
+An e-commerce marketplace has historical transaction files plus live broker events. Each record has `paymentId`, `customerId`, `eventTime`, `receivedAt`, `amount`, and `currency`. Late events and redelivered transactions occur.
 
-Yêu cầu:
+Tasks:
 
-1. Định nghĩa chính xác **“thanh toán gần nhất của từng khách hàng”** bằng event time.
-2. Thiết kế tie-breaker khi hai thanh toán có cùng timestamp và cách xử lý khi timestamp thiếu.
-3. Viết hàm Java chọn một bản ghi cho từng `customerId` mà không sort toàn bộ dữ liệu.
-4. Bảo đảm không trộn USD và EUR khi từ bản ghi được chọn tính thêm số tiền báo cáo.
-5. Thiết kế kiểm thử cho kết quả bất biến khi đổi thứ tự bản ghi và replay.
+1. Define **"each customer's most recent payment"** precisely using event time.
+2. Design a tie-breaker when two payments share a timestamp and specify missing-timestamp handling.
+3. Write a Java method selecting one record per `customerId` without sorting the entire dataset.
+4. Ensure USD and EUR amounts are never mixed if downstream reporting aggregates selected amounts.
+5. Design tests verifying invariance under input reordering and replay.
 
-Gợi ý: chuẩn hóa schema, timestamp và ID trước, dedup theo `paymentId`, dùng `Collectors.toMap` với phép chọn max theo comparator có tie-breaker. Nếu muốn chọn “lần thanh toán thành công gần nhất”, cần **lọc trạng thái thành công trước khi chọn**, và công bố quy tắc khi giao dịch đó bị đảo trạng thái hoặc hoàn tiền.
+Hint: normalize schema, timestamps, and IDs first; deduplicate by `paymentId`; use `Collectors.toMap` with a max selector over a tie-broken comparator. If selecting "most recent successful payment," **filter successful status before selecting**, and publish rules for reversals or refunds on that transaction.
 
-### Tình huống B: trạng thái đơn hàng hiện hành
+### Scenario B: Current Order State
 
-Nguồn CDC phát các bản ghi cho một đơn theo thứ tự nhận: revision 1 CREATED, revision 3 DELETED, revision 2 SHIPPED. Vào một thời điểm khác, revision 3 có thể được gửi lại do retry.
+A CDC source emits order updates in arrival order: revision 1 CREATED, revision 3 DELETED, revision 2 SHIPPED. Later, revision 3 may be redelivered on retry.
 
-Yêu cầu:
+Tasks:
 
-1. Chọn trạng thái hiện hành theo `revision`, bất kể thứ tự nhận.
-2. Giải thích vì sao lọc DELETE trước khi chọn là sai.
-3. Thiết kế cách nhận diện duplicate cùng revision và xung đột cùng revision khác payload.
-4. Đưa trạng thái vào sink có upsert/idempotency; mô tả checkpoint khi tiến trình dừng sau ghi.
-5. Xây dựng test cho revision đến muộn, retry và khôi phục từ state store.
+1. Select current state by `revision`, regardless of arrival order.
+2. Explain why filtering out `DELETE` before selecting is wrong.
+3. Design detection for same-revision duplicates versus same-revision conflicting payloads.
+4. Write state to an idempotent/upsert sink; describe checkpointing if the process crashes after writing.
+5. Build tests for out-of-order revisions, retries, and state-store recovery.
 
-**Kết quả tham khảo:** trạng thái cuối là **DELETED, revision 3**. Revision 2 đến muộn không được hồi sinh đơn hàng. Nếu có hai payload khác nhau cho cùng revision 3, bộ xử lý cần báo conflict theo hợp đồng.
+**Reference outcome:** final state is **DELETED, revision 3**. Late revision 2 must not resurrect the order. If two differing payloads arrive for revision 3, the processor must raise a conflict per contract.
 
-### Tình huống C: sự kiện cuối trong cửa sổ 5 phút
+### Scenario C: Last Event in a 5-Minute Window
 
-Một luồng đo nhiệt độ phát sự kiện theo `deviceId`; yêu cầu chọn phép đo mới nhất theo **event time** trong từng cửa sổ `[10:00,10:05)`, `[10:05,10:10)`, v.v.
+A temperature stream emits readings per `deviceId`; select the latest reading by **event time** in each `[10:00,10:05)`, `[10:05,10:10)`, etc. window.
 
-Hãy mô tả cách định nghĩa khóa `(deviceId, windowStart)`, chọn max với tie-breaker `measurementId`, watermark, allowed lateness và hành vi khi sự kiện đến sau khi cửa sổ được công bố. Phân biệt việc **phát kết quả tạm** với **xác nhận kết quả cuối**.
+Describe how to define the `(deviceId, windowStart)` key, select max with `measurementId` tie-breaking, configure watermarks and allowed lateness, and handle events arriving after window publication. Distinguish **provisional emissions** from **finalized results**.
 
-## 15. Checklist trước khi triển khai
+## 15. Pre-Deployment Checklist
 
-- [ ] Đã xác định chính xác tập ứng viên và phạm vi chọn: toàn bộ, theo khóa, snapshot hay cửa sổ.
-- [ ] “Đầu”, “cuối”, “mới nhất” có trường thứ tự, chiều và ý nghĩa nghiệp vụ rõ.
-- [ ] Có tie-breaker ổn định hoặc chính sách xử lý hòa/xung đột.
-- [ ] Đã xác định cách xử lý null, dữ liệu sai schema, timestamp sai đơn vị và ID trùng.
-- [ ] Đã phân biệt eventTime, receivedAt, processingTime và revision.
-- [ ] Không phụ thuộc thứ tự duyệt của HashMap/HashSet hoặc truy vấn SQL thiếu ORDER BY.
-- [ ] Dùng cùng canonical key và comparator ở mọi worker; đã đánh giá collision và partition.
-- [ ] Đã xác định lựa chọn diễn ra trước hay sau filter, tombstone, join và dedup.
-- [ ] Đã có chính sách snapshot, watermark, late event, TTL/state và replay phù hợp batch/streaming.
-- [ ] Đã kiểm soát chi phí sort, state theo key, backpressure và tải sink.
-- [ ] Đã kiểm thử những trường hợp hòa, đến muộn, dữ liệu xóa/sửa và kết quả đa partition.
-- [ ] Đã có metric đối soát, nguồn gốc quyết định và phiên bản selection policy.
+- [ ] Defined the exact candidate set and selection scope: global, per-key, snapshot, or window.
+- [ ] "First," "last," and "latest" specify sort field, direction, and business semantics.
+- [ ] Included a stable tie-breaker or tie/conflict resolution policy.
+- [ ] Specified handling for nulls, malformed schemas, mismatched timestamp units, and duplicate IDs.
+- [ ] Distinguished `eventTime`, `receivedAt`, `processingTime`, and `revision`.
+- [ ] No reliance on `HashMap`/`HashSet` iteration order or SQL queries lacking `ORDER BY`.
+- [ ] Shared canonical keys and comparator across all workers; evaluated collisions and partitioning.
+- [ ] Clarified whether selection happens before or after filters, tombstones, joins, and deduplication.
+- [ ] Established snapshot, watermark, late-event, TTL/state, and replay policies for batch/streaming.
+- [ ] Bounded sorting cost, per-key state, backpressure, and sink load.
+- [ ] Tested ties, late arrivals, deletes/updates, and multi-partition outputs.
+- [ ] Added reconciliation metrics, decision lineage, and `selectionPolicyVersion`.
 
-**Kết luận:** “Bản ghi đầu”, “bản ghi cuối” và “bản ghi mới nhất” là **ba yêu cầu có thể khác nhau**. Trong DATA_PROCESSING, việc lựa chọn đúng đòi hỏi chỉ rõ thứ tự nguồn hoặc tiêu chí nghiệp vụ, tie-breaker, phạm vi dữ liệu và hành vi khi bản ghi đến muộn hoặc bị sửa/xóa. Java Collections và Stream API cung cấp `findFirst`, `min/max`, `Comparator` và các collector để triển khai, còn batch/streaming phân tán đòi hỏi thêm snapshot, keyed state, watermark, checkpoint và idempotency để kết quả vừa đúng vừa tái hiện được.
+**Conclusion:** "First record," "last record," and "latest record" are **three potentially distinct requirements**. In DATA_PROCESSING, accurate selection requires specifying source order or business criteria, tie-breakers, data scope, and behavior under late arrivals or updates/deletes. Java Collections and the Stream API provide `findFirst`, `min/max`, `Comparator`, and collectors to implement this, while batch and distributed streaming further demand snapshots, keyed state, watermarks, checkpoints, and idempotency so outputs remain both right and reproducible.

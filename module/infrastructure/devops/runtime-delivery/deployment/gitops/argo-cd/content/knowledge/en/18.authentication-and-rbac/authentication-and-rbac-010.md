@@ -1,306 +1,306 @@
-# Luân chuyển token, thu hồi quyền và lưu bằng chứng truy cập
+# Rotating Tokens, Revoking Permissions, and Retaining Access Evidence
 
-Tạo token mới không tự làm token cũ mất hiệu lực. Xóa secret khỏi một biến CI không tự thu hồi credential tại server. Bỏ một dòng policy có thể làm mất một quyền cụ thể nhưng danh tính đó vẫn còn những quyền khác.
+Creating a new token does not invalidate an old token. Removing a secret from a CI variable does not revoke the credential on the server. Removing a policy line may remove one specific permission, yet that identity may still retain other permissions.
 
-Một quy trình hoàn chỉnh cần quản lý cả **credential**, **quyền hiệu lực** và **bằng chứng kiểm chứng**. Người vận hành phải biết token nào đang được dùng, ai chịu trách nhiệm, khi nào cần thay và làm sao chứng minh đường truy cập cũ đã bị đóng mà workflow hợp lệ vẫn hoạt động.
+A complete workflow must manage **credentials**, **effective permissions**, and **verification evidence**. Operators must know which tokens are active, who owns them, when they need replacement, and how to prove an old access path was closed while valid workflows continue working.
 
-Bài thuộc chương **Xác thực và RBAC** của module **DEVOPS_ARGO_CD**, tập trung vào token truy cập Argo CD, thu hồi quyền theo đúng lớp và lưu hồ sơ đủ để đối chiếu với hành vi GitOps thực tế.
+This lesson belongs to the **Authentication and RBAC** chapter of module **DEVOPS_ARGO_CD**, focusing on Argo CD access tokens, revoking permissions at the proper layer, and keeping records sufficient to correlate with real GitOps behavior.
 
-## 1. Phân biệt luân chuyển credential và thu hồi quyền
+## 1. Distinguish Credential Rotation from Permission Revocation
 
-| Hành động | Câu hỏi được giải quyết | Điều chưa tự giải quyết |
+| Action | Question resolved | What remains unresolved |
 |---|---|---|
-| Tạo token mới | Có credential thay thế nào? | Token cũ đã bị thu hồi chưa? |
-| Cập nhật secret CI | Workflow sẽ đọc giá trị nào? | Mọi runner/cache đã ngừng dùng bản cũ chưa? |
-| Revoke token | Credential cụ thể còn được server chấp nhận không? | Những token khác của cùng chủ thể còn quyền gì? |
-| Sửa role/policy | Chủ thể được làm action/object nào? | Credential còn hợp lệ hoặc phiên đang mở đã được xử lý chưa? |
-| Bỏ group membership | Người dùng còn nhận quyền qua nhóm đó không? | Claims/phiên cũ cập nhật theo cơ chế nào? |
-| Logout | Phiên/cấu hình đăng nhập ở đường đó được kết thúc ra sao? | Mọi phiên, token và hệ thống upstream khác đã bị thu hồi chưa? |
+| Create new token | Which replacement credential exists? | Has the old token been revoked? |
+| Update CI secret | Which value will workflows read? | Have all runners/caches stopped using the old version? |
+| Revoke token | Is a specific credential still accepted by the server? | What permissions do other tokens of the same principal hold? |
+| Edit role/policy | Which actions/objects can the principal perform? | Have active credentials or open sessions been handled? |
+| Remove group membership | Does the user still receive permissions via that group? | By what mechanism do old claims/sessions update? |
+| Logout | How is the login session/config ended on that path? | Have all sessions, tokens, and upstream systems been revoked? |
 
-Nếu cần cả thay credential và giảm quyền, ghi hai mục tiêu riêng. Khi đó kiểm chứng phải có cả token mới dùng được với quyền cần giữ và những request ngoài phạm vi bị từ chối.
+If you need both credential replacement and permission reduction, record two separate goals. Verification must then prove both that the new token works for retained permissions and that out-of-scope requests are denied.
 
-### Một kết luận mơ hồ dễ gây bỏ sót
+### An ambiguous conclusion invites oversights
 
-“Đã rotate xong” cần được diễn giải thành trạng thái cụ thể:
+"Rotation complete" should be broken down into concrete states:
 
 ```text
-Credential mới đã được cấp và đưa tới đúng consumer.
-Consumer mới chạy được bằng credential đó.
-Credential cũ đã được thu hồi và thử lại không còn dùng được.
-Quyền hiệu lực cuối cùng khớp yêu cầu.
-Bằng chứng không chứa bearer token và có thể đối chiếu lại.
+New credential issued and delivered to the right consumer.
+New consumer runs successfully using that credential.
+Old credential revoked and retries no longer work.
+Final effective permissions match requirements.
+Evidence contains no bearer tokens and is reproducible.
 ```
 
-## 2. Kiểm kê đúng loại token và nơi phát hành
+## 2. Inventory Token Types and Issuance Locations
 
-| Loại | Nơi quản lý vòng đời chính | Điều cần ghi nhận |
+| Type | Primary lifecycle management point | What to record |
 |---|---|---|
-| Project role token | Project/role và cơ chế token Argo CD | Project, role, ID/issued-at/expiry và consumer |
-| Local account API token | Tài khoản cục bộ Argo CD | Account, token ID/expiry, policy và consumer |
-| Phiên SSO/OIDC/Dex | IdP, phiên/token và xử lý của Argo CD theo cấu hình | Issuer, subject/group, thời hạn và đường logout/revocation |
-| Credential Argo CD dùng tới cluster | Cluster identity/secret/IAM theo phương án | Identity thực thi và phạm vi Kubernetes |
-| Git/Helm registry credential | Hệ thống nguồn và secret tương ứng | Nguồn, owner và đường cung cấp |
+| Project role token | Project/role and Argo CD token mechanism | Project, role, ID/issued-at/expiry, and consumer |
+| Local account API token | Argo CD local account | Account, token ID/expiry, policy, and consumer |
+| SSO/OIDC/Dex session | IdP, sessions/tokens, and Argo CD handling per config | Issuer, subject/groups, lifetime, and logout/revocation path |
+| Credential Argo CD uses toward clusters | Cluster identity/secret/IAM per option | Execution identity and Kubernetes scope |
+| Git/Helm registry credential | Source system and corresponding secret | Source, owner, and provisioning path |
 
-Bài tập trung ba dòng đầu. Đừng dùng lệnh revoke project token để suy rằng credential Kubernetes hoặc Git của controller cũng đã được thay.
+This lesson focuses on the first three rows. Do not run a project-token revocation command and assume the controller's Kubernetes or Git credentials were also rotated.
 
-### Không lẫn client secret OIDC với phiên người dùng
+### Do not confuse OIDC client secrets with user sessions
 
-Client secret giúp một client thực hiện phần giao thức phù hợp với IdP. Nó khác với bearer token của người dùng hoặc project role token.
+A client secret enables a client to perform the appropriate protocol exchange with the IdP. It differs from a user's bearer token or a project role token.
 
-Rotation client secret cần phối hợp registration tại IdP và secret/config của Argo CD/Dex. Nó không mặc định là cách thu hồi riêng một token CI hoặc một phiên người dùng.
+Rotating a client secret requires coordinating IdP registration and Argo CD/Dex secrets/config. It is not by default a way to revoke a specific CI token or a single user session.
 
-## 3. Lập sổ credential chỉ chứa metadata cần thiết
+## 3. Keep a Credential Registry Containing Only Necessary Metadata
 
-Một bản ghi có ích:
+A useful record:
 
 ```text
-Mã credential nội bộ:
+Internal credential code:
 Argo CD instance/endpoint:
-Loại credential:
-Project/role hoặc account:
-ID và issued-at theo metadata thực tế:
+Credential type:
+Project/role or account:
+ID and issued-at per actual metadata:
 Expiry:
-Owner nghiệp vụ và owner vận hành:
+Business owner and operational owner:
 Pipeline/job/consumer:
-Secret store path và phiên bản tham chiếu:
-Phạm vi action/object cần thiết:
-Ngày kiểm chứng gần nhất:
-Credential thay thế và trạng thái thu hồi:
+Secret store path and reference version:
+Required action/object scope:
+Last verification date:
+Replacement credential and revocation status:
 ```
 
-Không lưu chuỗi token vào sổ này. Không dùng vài ký tự cắt từ token làm cách chia sẻ credential trong ticket; dùng ID/metadata hoặc mã tham chiếu của secret store.
+Do not store token strings in this registry. Do not paste truncated characters of a token to identify credentials in tickets; use ID/metadata or the secret store's reference identifier.
 
-### Token và subject không phải cùng một định danh
+### Token and subject are not the same identifier
 
-Nhiều project token có thể cùng gắn một role và do đó cùng subject vai trò. Một log chỉ ghi subject chưa chắc phân biệt được token cũ với token mới.
+Multiple project tokens can belong to the same role and thus share the same role subject. A log recording only subject cannot necessarily tell an old token apart from a new one.
 
-Muốn đối chiếu consumer, kết hợp metadata credential, phiên bản secret, CI run ID và thời điểm request. Nếu hệ thống không ghi token ID cho từng request, nêu rõ giới hạn đó thay vì khẳng định đã truy ra từng token từ log.
+To trace consumers, combine credential metadata, secret version, CI run ID, and request timestamps. If the system does not log token ID per request, state that limitation rather than claiming you traced individual tokens from logs.
 
-### Quyền của role là trạng thái có thể thay đổi
+### Role permissions are mutable state
 
-Project token dùng policy của role tương ứng; thay policy có thể thay quyền của token đang còn hiệu lực. Nó không là bản chụp bất biến của quyền lúc phát hành. [Project Roles and Tokens](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-roles).
+Project tokens use the corresponding role's policies; changing policies can alter permissions of still-valid tokens. They are not immutable snapshots of permissions at issuance time. [Project Roles and Tokens](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-roles).
 
-Vì vậy, khi mở role rộng hơn, kiểm kê các token còn sống của role đó. Khi thu hẹp, kiểm chứng consumer cần tiếp tục hoạt động bằng quyền còn lại.
+Therefore, when widening a role, inventory living tokens of that role. When narrowing, verify consumers continue functioning with remaining permissions.
 
-## 4. Chọn thời hạn cùng với khả năng cấp lại
+## 4. Choose Lifetimes Alongside Re-Issuance Capability
 
-Token có thời hạn giảm thời gian một credential tồn tại mà không được xem lại. Nhưng thời hạn chỉ vận hành được khi có một đường cấp lại hợp lệ và owner theo dõi.
+Expiring tokens limit how long a credential persists without review. However, lifetimes only work operationally when a valid re-issuance path and owner tracking exist.
 
-| Workflow | Điều cần cân nhắc |
+| Workflow | Considerations |
 |---|---|
-| Job chạy thường xuyên | Tự động lấy/cấp credential theo thiết kế, thời hạn phù hợp phiên chạy |
-| Job chạy theo tháng | Không chờ đến lúc chạy mới phát hiện token đã hết hạn |
-| Tích hợp tạm thời | Thời hạn ngắn gắn với công việc và thu hồi khi kết thúc |
-| Tài khoản người dùng | Dùng cơ chế SSO/session phù hợp thay vì một token dùng chung lâu dài |
+| Frequently running job | Automatically fetch/issue credentials per design, lifetime matched to run window |
+| Monthly job | Do not wait until runtime to discover the token expired |
+| Temporary integration | Short lifetime tied to the work and revoke upon completion |
+| Human user accounts | Use appropriate SSO/session mechanisms rather than a shared long-lived token |
 
-Không đặt một con số thời hạn giống nhau cho mọi consumer mà chưa xét nhịp chạy, cách cấp lại và tác động khi lỗi.
+Do not pick one uniform expiration number for every consumer without considering run cadence, re-issuance method, and failure impact.
 
 ### Project role token
 
-Ví dụ cú pháp tạo token có thời hạn:
+Example syntax for creating an expiring token:
 
 ```bash
 argocd proj role create-token catalog-staging ci-catalog --expires-in 24h --token-only
 ```
 
-Đầu ra là credential nhạy cảm. Trong workflow thật, đưa qua đường lưu secret được quản lý, không để stdout đi vào log chung. [argocd proj role create-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_role_create-token/).
+Output is a sensitive credential. In real workflows, pass it into a managed secret store and keep stdout out of shared logs. [argocd proj role create-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_role_create-token/).
 
 ### Local account API token
 
-Ví dụ:
+Example:
 
 ```bash
 argocd account generate-token --account ci-catalog --expires-in 24h
 ```
 
-Tài khoản và policy phải được chuẩn bị trước; lệnh tạo token không tự biến account thành role giới hạn đúng một ứng dụng. CLI có lựa chọn thời hạn và ID theo phiên bản. [argocd account generate-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_generate-token/).
+The account and policies must be prepared first; generating a token does not automatically turn an account into a single-app scoped role. The CLI supports expiration and ID options depending on version. [argocd account generate-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_generate-token/).
 
-### Token ngắn hạn không tự tạo khả năng tự gia hạn
+### Short-lived tokens do not grant self-renewal
 
-Một pipeline đang có token chỉ đọc không mặc định được quyền phát hành token thay thế. Thiết kế đường cấp lại tách bạch, hoặc lựa chọn phương án danh tính tích hợp khác được nền tảng hỗ trợ khi phù hợp.
+A pipeline holding a read-only token does not by default hold permission to issue replacement tokens. Design a separate re-issuance path, or choose another platform-supported integrated identity option where appropriate.
 
-Không giải quyết bài toán cấp lại bằng cách cho mọi token CI quyền quản trị project/account.
+Do not solve re-issuance by giving every CI token project/account admin permissions.
 
-## 5. Trình tự rotation có một khoảng chuyển tiếp rõ ràng
+## 5. Rotation Sequence with a Clear Overlap Window
 
 ```mermaid
 flowchart LR
-    A[Kiểm kê T0 và consumer] --> B[Cấp T1 đúng phạm vi]
-    B --> C[Kiểm chứng T1]
-    C --> D[Cập nhật secret và chạy consumer mới]
-    D --> E[Thu hồi T0]
-    E --> F[Đối chiếu T1 thành công, T0 bị chặn]
-    F --> G[Đóng hồ sơ và xử lý bản cũ]
+    A[Inventory T0 and consumers] --> B[Issue scoped T1]
+    B --> C[Verify T1]
+    C --> D[Update secret and run new consumer]
+    D --> E[Revoke T0]
+    E --> F[Verify T1 succeeds, T0 blocked]
+    F --> G[Close record and handle old version]
 ```
 
-T0 là credential đang dùng; T1 là bản thay thế. Trong rotation định kỳ, một khoảng cùng tồn tại có thể được chủ động thiết kế để chuyển consumer. Ghi thời gian/phạm vi và tiêu chí kết thúc khoảng đó.
+T0 is the active credential; T1 is the replacement. In scheduled rotation, an overlap window may be deliberately designed to transition consumers. Document the duration/scope and criteria for closing that window.
 
-### Kiểm chứng T1 trước khi cắt T0
+### Verify T1 before cutting T0
 
-Dùng một request đọc vô hại tới đối tượng mà workflow được phép, rồi kiểm tra action/object cần thiết bằng phép hỏi quyền. Nếu cần thử operation runtime, dùng phạm vi đã được review.
+Use a harmless read request against an object the workflow is allowed to access, then check required actions/objects with permission queries. If runtime operation testing is required, use a reviewed scope.
 
-Một token đăng nhập được nhưng không đọc đúng app chưa đáp ứng nhu cầu consumer. Một token mới vô tình có quyền rộng hơn T0 cũng chưa đạt mục tiêu rotation giữ nguyên phạm vi.
+A token that logs in yet fails to read the right app does not meet consumer needs. A new token that accidentally holds broader permissions than T0 also fails the scope-preserving rotation goal.
 
-### Cập nhật consumer phải tạo một lần dùng mới
+### Consumer updates must trigger a fresh use
 
-Một job đã khởi động có thể còn giữ giá trị cũ trong môi trường. Cập nhật secret store chưa chứng minh process đó đã đọc lại secret.
+An already-running job may still hold the old value in its environment. Updating the secret store does not prove that process reloaded the secret.
 
-Kiểm chứng bằng một lần chạy mới hoặc cơ chế reload đã được xác định. Ghi CI run ID, secret version và endpoint; không ghi giá trị token vào log để chứng minh nó mới.
+Verify via a fresh run or a defined reload mechanism. Record CI run ID, secret version, and endpoint; do not print the token value to logs to prove it is new.
 
-### Sự cố lộ credential cần trình tự phù hợp với hiện trạng
+### Credential exposure incidents follow urgency over routine
 
-Nếu token bị lộ hoặc có truy cập trái ý định, kế hoạch có thể cần thu hồi ngay trước khi hoàn thành chuyển tiếp. Chốt phạm vi ảnh hưởng và đường khôi phục dịch vụ theo tình huống thật.
+If a token is exposed or unintended access occurs, plans may require immediate revocation before completing transition. Lock down blast radius and service recovery path according to the live situation.
 
-Đừng kéo dài thời gian credential nghi bị lộ còn hiệu lực chỉ để giữ một quy trình rotation định kỳ có vẻ đẹp về thứ tự.
+Do not prolong the life of a suspected compromised credential just to keep a tidy scheduled rotation sequence.
 
-## 6. Thu hồi đúng credential bằng cơ chế tương ứng
+## 6. Revoking the Right Credential with the Right Mechanism
 
 ### Project role token
 
-Cú pháp CLI được tài liệu mô tả:
+CLI syntax described in documentation:
 
 ```text
 argocd proj role delete-token PROJECT ROLE-NAME ISSUED-AT
 ```
 
-Đọc metadata của đúng token và đối số mà CLI version đang yêu cầu. Không tự thay issued-at bằng UUID vì giao diện quản lý có hiển thị cả hai loại định danh. [argocd proj role delete-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_role_delete-token/).
+Inspect metadata for the exact token and provide the argument required by your CLI version. Do not replace `issued-at` with UUID simply because management views show both identifier types. [argocd proj role delete-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_role_delete-token/).
 
-Kiểm tra token mục tiêu, thực hiện revoke và đọc lại metadata/request. Một response lệnh thành công không thay kiểm chứng sử dụng credential cũ; implementation có thể xử lý một số trường hợp mục tiêu không còn tồn tại như thao tác không lỗi. [Project token deletion implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/project/project.go).
+Inspect the target token, execute revocation, and re-read metadata/requests. A successful command response does not replace testing the old credential; implementations may treat some missing-target cases as no-op successes. [Project token deletion implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/project/project.go).
 
 ### Local account token
 
-Cú pháp khác:
+Different syntax:
 
 ```text
 argocd account delete-token --account ACCOUNT_NAME TOKEN_ID
 ```
 
-Dùng ID của token đúng account, không dùng issued-at theo thói quen từ project command. [argocd account delete-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_delete-token/).
+Use the token ID of the right account, not `issued-at` out of habit from project commands. [argocd account delete-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_delete-token/).
 
-### Không cần phá khóa ký toàn hệ thống cho một token riêng
+### Avoid breaking system-wide signing keys for one token
 
-Khi mục tiêu là thu hồi một credential, ưu tiên cơ chế đúng phạm vi. Xóa hoặc thay các key cốt lõi của bản cài mà chưa đánh giá có thể ảnh hưởng nhiều phiên/consumer không liên quan.
+When the goal is revoking a single credential, prefer scoped mechanisms. Deleting or replacing core installation keys without evaluation can disrupt unrelated sessions/consumers.
 
-Việc thay khóa ký, tắt account hoặc thu hồi toàn bộ role là những thay đổi khác, cần phạm vi và phương án phục hồi tương ứng.
+Rotating signing keys, disabling accounts, or revoking an entire role are broader changes requiring corresponding scope and recovery plans.
 
-## 7. Thu hồi quyền của người dùng hoặc tích hợp
+## 7. Revoking User or Integration Permissions
 
-Một credential có thể vẫn hợp lệ về xác thực nhưng không còn được phép sync app sau khi policy đổi. Đó là một kiểm chứng quyền, khác với chứng minh token đã bị revoke.
+A credential may remain valid for authentication yet no longer be allowed to sync an app after policies change. That is a permission check, distinct from proving a token was revoked.
 
-| Mục tiêu | Thao tác cần đánh giá | Kiểm chứng |
+| Objective | Action to evaluate | Verification |
 |---|---|---|
-| Bỏ quyền sync của một nhóm | Role/policy/group binding phù hợp | sync bị từ chối, get cần giữ vẫn hoạt động |
-| Ngừng một pipeline | Revoke credential và bỏ đường secret/cấp lại | Request cũ bị chặn, job không tự nhận token mới ngoài ý định |
-| Thu hồi toàn bộ account | Tắt/thu hồi account và các quyền/credential liên quan | Đường đăng nhập/token theo cơ chế account không còn được chấp nhận |
-| Offboarding người SSO | IdP membership/account, session và RBAC | Phiên/request mới và phiên đang tồn tại được đánh giá đúng |
+| Remove sync access for a group | Corresponding role/policy/group binding | `sync` denied, retained `get` still works |
+| Retire a pipeline | Revoke credential and remove secret/re-issuance path | Old requests blocked, job cannot unexpectedly fetch a new token |
+| Revoke an entire account | Disable/remove account and related permissions/credentials | Login/token paths for account no longer accepted |
+| Offboard an SSO user | IdP membership/account, sessions, and RBAC | Fresh sessions/requests and active sessions properly handled |
 
-### Kiểm tra tổng quyền còn lại
+### Check remaining aggregate permissions
 
-Một người có thể nhận quyền từ default, global role, project role hoặc nhiều group. Xóa một binding không tự chứng minh mọi đường quyền đã mất.
+Someone can receive permissions from default, global roles, project roles, or multiple groups. Removing one binding does not prove all permission paths are gone.
 
-Quyền mặc định có quy tắc hiệu lực riêng và không được coi là có thể thu hồi tùy ý bằng một deny thêm vào project. [RBAC Default Policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
+Default permissions follow separate effective rules and cannot be assumed to be arbitrarily revoked by adding a deny to a project. [RBAC Default Policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
 
-### Đừng dùng lỗi mạng làm bằng chứng thu hồi
+### Do not use network errors as proof of revocation
 
-Request timeout hoặc không phân giải được DNS không chứng minh credential bị chặn. Dùng cùng server/đối tượng, kiểm tra một credential hợp lệ vẫn hoạt động và đối chiếu loại lỗi cùng log phù hợp.
+Request timeouts or DNS resolution failures do not prove a credential was blocked. Against the same server/target, verify a valid credential still works and check error types alongside appropriate logs.
 
-Khi API cố ý trả lỗi ít chi tiết, lưu kết quả đúng mức quan sát được. Không tự suy ra một nguyên nhân xác thực cụ thể chỉ từ thông báo từ chối chung.
+When the API intentionally returns minimal error details, record exactly what is observed. Do not invent a specific authentication cause from a generic rejection message.
 
-## 8. Session SSO và logout theo đúng đường triển khai
+## 8. SSO Sessions and Logout Follow the Deployment Path
 
-Phiên SSO liên quan IdP, token/claims và xử lý của Argo CD/Dex theo phiên bản. Thay membership tại IdP không bảo đảm mọi phiên đã phát hành lập tức nhận claims mới.
+SSO sessions involve the IdP, tokens/claims, and Argo CD/Dex handling by version. Changing membership in the IdP does not guarantee every already-issued session immediately receives updated claims.
 
-Tài liệu hiện hành mô tả server-side revocation khi logout và trường hợp chỉ hoàn tất logout cục bộ khi server không thể truy cập. Vì vậy cần đọc kết quả thực tế, không chỉ dòng thông báo local đã logout. [Token Revocation and Session Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#token-revocation-and-session-management).
+Current documentation describes server-side revocation during logout and cases where only local logout finishes when the server is unreachable. Therefore, inspect actual outcomes, not just a local "logged out" message. [Token Revocation and Session Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#token-revocation-and-session-management).
 
-### Phân biệt những việc có thể cần làm
+### Distinguish actions that may be required
 
 ```text
-Đóng phiên/cấu hình local
-Xử lý session hoặc token trên Argo CD
-Kết thúc session upstream nếu được cấu hình
-Bỏ membership hoặc tắt account tại IdP
-Kiểm chứng quyền và các kết nối đã mở
+Close local session/config
+Handle Argo CD session or token
+Terminate upstream session if configured
+Remove membership or disable account in IdP
+Verify permissions and already-open connections
 ```
 
-Không dùng logout trên một máy làm cách thu hồi mọi project token của cùng một đội. Không dùng revoke token CI làm bằng chứng tài khoản SSO của owner đã bị vô hiệu hóa.
+Do not treat logging out on one laptop as revoking all project tokens for a team. Do not treat revoking a CI token as proof the owner's SSO account was disabled.
 
-### Request mới và operation đã chạy
+### New requests vs. already-running operations
 
-Thu hồi credential không tự hoàn tác một sync đã được server chấp nhận hoặc một thay đổi workload đã xảy ra. Cần đọc operation, resource live và những phiên/kết nối liên quan theo quy trình vận hành riêng.
+Revoking credentials does not undo a sync already accepted by the server or workload changes that already happened. Inspect operations, live resources, and active sessions/connections under separate operational procedures.
 
-Với terminal hoặc luồng đang mở, kiểm chứng hành vi kết thúc/kiểm tra lại quyền của phiên bản thật. Một phép can-i mới không mô tả đầy đủ mọi kết nối tồn tại trước đó.
+For open terminals or streams, verify termination/re-authorization behavior on your exact version. A fresh `can-i` does not describe all pre-existing connections.
 
-## 9. Bằng chứng truy cập cần nhiều nguồn
+## 9. Access Evidence Requires Multiple Sources
 
-| Nguồn | Điều có thể chứng minh | Giới hạn cần nêu |
+| Source | What it can prove | Limitations to state |
 |---|---|---|
-| Git/PR | Nội dung policy/manifest đổi, tác giả và review | Không mô tả một-một mọi request runtime |
-| IdP | Sự kiện xác thực, membership/session theo khả năng hệ thống | Chưa chứng minh action Argo CD đã được cho phép |
-| Argo CD events/logs | Request/thao tác và ngữ cảnh ứng dụng được ghi nhận | Mức trường/audit khác theo đường/version |
-| CI/job | Consumer và lần chạy, secret version tham chiếu | Không tự chứng minh server đã dùng đúng token nếu thiếu đối chiếu |
-| Proxy/ingress | Request/địa chỉ nguồn theo cấu hình logging | Cần hiểu proxy chain và trường nào đáng tin cậy |
-| Kubernetes audit | Request API xuống cluster theo identity thực thi | Có thể thấy identity controller thay vì người cuối |
-| Resource live | UID, trạng thái hoặc nội dung sau operation | Không tự kể toàn bộ lịch sử người đã yêu cầu |
+| Git/PR | Policy/manifest content changes, author, and review | Does not map one-to-one to every runtime request |
+| IdP | Authentication events, membership/sessions per system capability | Does not prove Argo CD actions were permitted |
+| Argo CD events/logs | Recorded requests/operations and app context | Field/audit granularity varies by path/version |
+| CI/job | Consumer, run instance, and referenced secret version | Does not prove server used that token without correlation |
+| Proxy/ingress | Requests/source addresses per logging config | Must understand proxy chain and which fields are trustworthy |
+| Kubernetes audit | Cluster API requests by executing identity | May show controller identity rather than end user |
+| Live resources | UID, status, or content after operation | Does not narrate the full history of who requested it |
 
-Tài liệu bảo mật Argo CD phân biệt lịch sử Git với sự kiện cluster và mô tả events/logging. [Security — Auditing and Logging](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#auditing).
+Argo CD security documentation distinguishes Git history from cluster events and describes events/logging. [Security — Auditing and Logging](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#auditing).
 
-Kubernetes audit có policy/backend và mức dữ liệu thu thập riêng. Không mặc định mọi cluster đã lưu đủ request body hay giữ log dài hạn. [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
+Kubernetes auditing has its own policies/backends and capture levels. Do not assume every cluster retains full request bodies or long-term logs. [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
 
-### Ai commit và ai sync có thể là hai người
+### Committer and syncer can be two different people
 
-Một thay đổi được merge bởi người A có thể được người B hoặc một controller đồng bộ sau đó. Khi cần xác định hành động triển khai, nối commit/revision với operation và subject liên quan.
+A change merged by person A may be synced later by person B or a controller. When attributing deployment actions, connect commit/revision to the operation and corresponding subject.
 
-Tương tự, Kubernetes audit ghi một ServiceAccount không tự quy được hành động về một người nếu nhiều request đi qua cùng controller. Cần thêm bằng chứng từ lớp Argo CD/consumer.
+Similarly, Kubernetes audit logs showing a ServiceAccount cannot attribute an action to an individual if many requests flow through the same controller. Additional evidence from the Argo CD/consumer layer is required.
 
-### Không khẳng định độ chi tiết mà hệ thống không ghi
+### Do not claim granularity the system does not record
 
-Một log mở terminal chưa chắc ghi mọi câu lệnh. Một log có subject role chưa chắc ghi token ID. Một event tạo token chưa chắc đủ chỉ ra bản secret nào đã được pipeline dùng.
+A terminal-open log may not record every command. A log showing a role subject may not record token ID. A token-creation event may not identify which secret version a pipeline used.
 
-Phân biệt thông tin quan sát trực tiếp với suy luận từ tương quan thời điểm/consumer. Ghi điều kiện của suy luận để người review hiểu độ chắc chắn.
+Separate directly observed facts from inferences drawn from timestamp/consumer correlation. State inference conditions so reviewers understand confidence levels.
 
-## 10. Lưu hồ sơ mà không biến nó thành kho credential
+## 10. Retaining Records Without Turning Them into a Credential Store
 
-Một hồ sơ rotation tối thiểu:
+A minimum rotation record:
 
 ```text
-Mã thay đổi và mục tiêu:
+Change ID and objective:
 Instance/endpoint:
-Project/role hoặc account:
-Credential T0/T1: ID/issued-at/expiry, không có bearer value:
-Owner và consumer:
-Secret version trước/sau:
-Thời điểm UTC của từng mốc:
-Request/đối tượng kiểm chứng:
-Kết quả T1 trước/sau revoke:
-Kết quả T0 trước/sau revoke:
-Bằng chứng policy và operation liên quan:
-Người thực hiện/review:
-Phần chưa được bao phủ:
+Project/role or account:
+T0/T1 credentials: ID/issued-at/expiry, no bearer values:
+Owner and consumer:
+Before/after secret versions:
+UTC timestamps for each milestone:
+Verification request/target:
+T1 results before/after revocation:
+T0 results before/after revocation:
+Related policy and operation evidence:
+Executor/reviewer:
+Uncovered areas:
 ```
 
-### Events và Pod logs không phải kho lưu dài hạn mặc định
+### Events and Pod logs are not long-term archives by default
 
-Nếu cần giữ bằng chứng lâu hơn vòng đời của events hoặc Pod, chuyển dữ liệu qua hệ thống thu thập được quản lý. Chốt retention, quyền đọc, khả năng truy xuất và bảo vệ khỏi thay đổi theo chính sách tổ chức.
+If evidence must be retained longer than event or Pod lifecycles, ship data to a managed collection system. Define retention, read access, searchability, and tamper protection per organizational policy.
 
-Không đặt một thời hạn cố định cho mọi tổ chức nếu chưa có yêu cầu. Điều cần thiết là người vận hành biết dữ liệu nào còn có thể truy xuất và ai có quyền xem.
+Do not hardcode one universal retention period across every organization without requirements. What matters is operators knowing which data remains retrievable and who can read it.
 
-### Chỉ thu thập phần cần cho mục tiêu
+### Collect only what the objective requires
 
-Ví dụ đọc events của một Application lab:
+Example reading events for a lab Application:
 
 ```bash
 kubectl get events -n argocd --field-selector involvedObject.kind=Application,involvedObject.name=rotation-demo
 ```
 
-Ghi cả thời điểm thu thập và namespace/cluster. Nếu có nhiều Application cùng tên ở các namespace, bổ sung danh tính tương ứng trong hồ sơ.
+Record collection timestamp and namespace/cluster. If multiple Applications share a name across namespaces, include the corresponding identity in the record.
 
-Khi lấy log server/proxy, dùng khoảng thời gian và nhãn đúng bản cài, kiểm tra dữ liệu nhạy cảm trước khi chuyển tới báo cáo. Không đính kèm nguyên token, authorization header, client secret hoặc payload bí mật để chứng minh truy cập.
+When pulling server/proxy logs, filter by timeframe and installation labels, and scrub sensitive data before moving into reports. Never attach raw tokens, authorization headers, client secrets, or secret payloads to prove access.
 
-## 11. Lab: luân chuyển hai project token chỉ có quyền đọc
+## 11. Lab: Rotating Two Read-Only Project Tokens
 
-Lab không cần phát hành workload production. Chuẩn bị Argo CD riêng, namespace đích `rotation-lab` đã tồn tại, repository lab và context quản trị `rotation-lab-admin` được cấp quyền phù hợp.
+The lab does not need to deploy production workloads. Prepare a dedicated Argo CD, pre-existing target namespace `rotation-lab`, lab repository, and an appropriately authorized admin context `rotation-lab-admin`.
 
-### 11.1. Project, role và Application mục tiêu
+### 11.1. Target Project, role, and Application
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -320,7 +320,7 @@ spec:
       kind: ConfigMap
   roles:
     - name: ci-reader
-      description: Chỉ đọc Application rotation-demo để kiểm chứng credential
+      description: Read-only Application rotation-demo for credential verification
       policies:
         - p, proj:rotation-lab:ci-reader, applications, get, rotation-lab/rotation-demo, allow
 ---
@@ -340,30 +340,30 @@ spec:
     namespace: rotation-lab
 ```
 
-Path ứng dụng chứa một ConfigMap tên `rotation-demo-settings`, namespace `rotation-lab`, với dữ liệu lab không nhạy cảm. Người quản trị chuẩn bị nguồn, tạo/sync baseline và ghi Application/ConfigMap hiện có.
+The application path contains a ConfigMap named `rotation-demo-settings` in namespace `rotation-lab` with non-sensitive lab data. An administrator prepares the source, creates/syncs baseline, and records the existing Application/ConfigMap.
 
-Role token trong bài chỉ đọc app, không được cấp sync hoặc quyền phát hành token thay thế. Việc cấp/revoke do danh tính quản trị lab thực hiện.
+The role token in this lesson only reads the app and is not granted sync or replacement-token issuance. Issuance/revocation is performed by the lab admin identity.
 
-### 11.2. Tạo T0 và kiểm chứng baseline
+### 11.2. Create T0 and verify baseline
 
-Trong phiên không có token CI khác ghi đè credential quản trị:
+In a session with no other CI token overriding admin credentials:
 
 ```powershell
 $labTokenT0 = argocd --argocd-context rotation-lab-admin proj role create-token `
     rotation-lab ci-reader --expires-in 30m --token-only
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($labTokenT0)) {
-    throw 'Không tạo được T0'
+    throw 'Failed to create T0'
 }
 $labTokenT0 = $labTokenT0.Trim()
 ```
 
-Không in biến token hoặc ghi transcript chứa giá trị. Đọc metadata role/token bằng đường quản trị và ghi ID, issued-at, expiry của T0.
+Do not print the token variable or capture transcripts containing its value. Read role/token metadata via admin path and record T0's ID, `issued-at`, and `expiry`.
 
-Trong lab này, giữ hai token phân biệt rõ theo metadata. Nếu CLI revoke yêu cầu issued-at, xác minh issued-at của T0/T1 đủ để chọn đúng token trước khi tiếp tục; không cấp dồn rồi suy đoán đối tượng cần thu hồi.
+In this lab, keep the two tokens clearly distinguishable in metadata. If CLI revocation requires `issued-at`, ensure T0 and T1 have distinct `issued-at` values before continuing; do not issue repeatedly and guess which target to revoke.
 
-### 11.3. Hàm thử đọc không xuất token
+### 11.3. Read-check function without printing tokens
 
-Ví dụ PowerShell chạy một request đọc bằng credential được truyền vào và khôi phục môi trường:
+PowerShell example running a read request with a passed credential and restoring the environment:
 
 ```powershell
 function Test-RotationLabRead {
@@ -391,120 +391,120 @@ function Test-RotationLabRead {
 }
 ```
 
-Dùng:
+Use:
 
 ```powershell
 Test-RotationLabRead -Bearer $labTokenT0
 ```
 
-Kết quả exit thành công là một bằng chứng request đọc tại thời điểm đó. Ghi thêm nguyên nhân lỗi đã được làm sạch khi request thất bại; đừng tự coi mọi exit khác không là revoke.
+A zero exit code is evidence of a successful read request at that moment. Also record sanitized error causes if a request fails; do not automatically assume every non-zero exit code means revocation.
 
-Context trong ví dụ chọn endpoint. Biến môi trường trong hàm cung cấp token lab; xác minh CLI không còn flag/đường credential khác ghi đè. Không dùng `--core` cho phép thử này.
+The context in the example selects the endpoint. The environment variable inside the function supplies the lab token; ensure the CLI has no overriding flags or other credential paths. Do not use `--core` for this test.
 
-### 11.4. Tạo T1 và mô phỏng chuyển consumer
+### 11.4. Create T1 and simulate consumer cutover
 
-Bằng danh tính quản trị đã khôi phục, tạo token mới có thời hạn:
+Using the restored admin identity, create a new expiring token:
 
 ```powershell
 $labTokenT1 = argocd --argocd-context rotation-lab-admin proj role create-token `
     rotation-lab ci-reader --expires-in 30m --token-only
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($labTokenT1)) {
-    throw 'Không tạo được T1'
+    throw 'Failed to create T1'
 }
 $labTokenT1 = $labTokenT1.Trim()
 Test-RotationLabRead -Bearer $labTokenT1
 ```
 
-Ghi metadata T1 và xác nhận request đọc thành công trước khi revoke T0. Đồng thời kiểm tra T0 vẫn còn hoặc đã mất hiệu lực thực tế; việc tạo T1 không được coi là bằng chứng T0 tự mất hiệu lực.
+Record T1 metadata and confirm the read request succeeds before revoking T0. Also verify T0's actual validity status; creating T1 must not be treated as proof that T0 expired automatically.
 
-Nếu có pipeline lab, đưa T1 vào secret version mới qua cơ chế được quản lý và chạy một job đọc trạng thái mới. Ghi run ID/secret version, không echo biến môi trường.
+If a lab pipeline exists, put T1 into a new secret version via managed mechanisms and run a job reading the new state. Record run ID/secret version; do not echo environment variables.
 
-Nếu chỉ thực hành trong shell, ghi rõ đó là mô phỏng consumer bằng hàm đọc, chưa kiểm chứng secret injection của một nền tảng CI.
+If practicing solely in a shell, note clearly that this simulates a consumer via the read function and does not verify a CI platform's secret injection.
 
-### 11.5. Thu hồi đúng T0
+### 11.5. Revoke exact T0
 
-Khôi phục credential quản trị, đọc lại metadata và chọn issued-at của T0 theo CLI đang dùng:
+With admin credentials restored, re-read metadata and select T0's `issued-at` per your CLI version:
 
 ```text
-argocd --argocd-context rotation-lab-admin proj role delete-token rotation-lab ci-reader ISSUED_AT_CUA_T0
+argocd --argocd-context rotation-lab-admin proj role delete-token rotation-lab ci-reader T0_ISSUED_AT
 ```
 
-Thay đối số cuối bằng giá trị thực tế và xác nhận đúng token lab. Không truyền chuỗi token vào đối số định danh.
+Replace the last argument with the actual value and confirm the exact lab token. Do not pass the token string as the identifier argument.
 
-Sau lệnh revoke, kiểm chứng cặp:
+After the revoke command, verify the pair:
 
 ```powershell
 Test-RotationLabRead -Bearer $labTokenT1
 Test-RotationLabRead -Bearer $labTokenT0
 ```
 
-Mục tiêu là T1 vẫn đọc được cùng Application/endpoint trong khi T0 không còn được chấp nhận. Đối chiếu loại lỗi và metadata/log để loại khả năng nhầm target, app bị xóa hoặc server không hoạt động.
+The goal is T1 continuing to read the same Application/endpoint while T0 is no longer accepted. Check error types and metadata/logs to rule out wrong target, deleted app, or server downtime.
 
-### 11.6. Hoàn tất hồ sơ và kết thúc lab
+### 11.6. Complete the record and finish the lab
 
-Lập bảng:
+Build the table:
 
-| Credential | Trước đổi consumer | Sau cấp T1 | Sau revoke T0 |
+| Credential | Before consumer cutover | After issuing T1 | After revoking T0 |
 |---|---|---|---|
-| T0 | Đọc được theo baseline | Kiểm chứng thực tế | Bị từ chối |
-| T1 | Chưa có | Đọc được | Vẫn đọc được |
+| T0 | Readable per baseline | Verified live | Denied |
+| T1 | Did not exist | Readable | Still readable |
 
-Đính kèm metadata, UTC timestamps, target, kết quả request và bằng chứng consumer tương ứng. Không đính kèm token.
+Attach metadata, UTC timestamps, target, request results, and corresponding consumer evidence. Do not attach tokens.
 
-Khi xong bài, revoke T1 bằng đúng metadata theo quy trình tương tự, xác nhận không còn consumer cần dùng rồi bỏ các biến:
+Upon finishing, revoke T1 using its exact metadata following the same procedure, confirm no consumer still needs it, and clear variables:
 
 ```powershell
 $labTokenT0 = $null
 $labTokenT1 = $null
 ```
 
-Bỏ biến không thay thao tác revoke đã thực hiện trên server. Dọn resource lab bằng danh tính quản trị đúng phạm vi nếu cần; không cấp thêm quyền xóa cho role reader để dọn bài.
+Clearing variables does not replace the server-side revocation operation. Clean up lab resources using a properly scoped admin identity if needed; do not grant delete permissions to the reader role just to clean up the lab.
 
-## 12. Xử lý khi rotation hoặc revoke không như dự kiến
+## 12. Handling Unexpected Rotation or Revocation Outcomes
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to inspect |
 |---|---|
-| T1 không đọc được app | Đúng endpoint, project/role/account và policy mục tiêu chưa? |
-| Secret mới đã lưu nhưng job dùng bản cũ | Process/job mới, scope biến, cache hoặc đường secret injection |
-| Revoke báo thành công mà T0 vẫn dùng được | Đúng token metadata, đúng server, credential fallback và kết quả request thật |
-| Cả T0/T1 cùng thất bại | Network, app/target, thời hạn hoặc policy chung có đổi không? |
-| T0 lỗi nhưng T1 cũng không kiểm chứng được | Chưa đủ bằng chứng kết luận rotation hoàn tất |
-| Chỉ bỏ group nhưng token CI vẫn dùng được | Token thuộc role/account nào, cơ chế revoke đã tác động đúng credential chưa? |
-| Logout local thành công khi server lỗi | Phần server-side/upstream có thật sự được hoàn tất không? |
-| Sau revoke vẫn có sync đang chạy | Operation có được chấp nhận trước mốc revoke không? |
-| Role thu hẹp nhưng chủ thể vẫn có quyền | Default/global/project/group khác còn cấp không? |
-| Credential cũ xuất hiện lại sau restore | Secret version, metadata token hoặc nguồn cấu hình cũ nào được phục hồi? |
+| T1 cannot read app | Right endpoint, project/role/account, and target policy? |
+| New secret saved yet job uses old version | Fresh process/job, variable scope, cache, or secret injection path |
+| Revoke reports success yet T0 still works | Exact token metadata, exact server, credential fallback, and real request outcome |
+| Both T0 and T1 fail | Network, app/target, expiration, or shared policy changed? |
+| T0 fails yet T1 is unverified | Insufficient evidence to conclude rotation succeeded |
+| Group removed yet CI token still works | Which role/account owns the token; did revocation hit the right credential? |
+| Local logout succeeds while server errors | Did server-side/upstream revocation actually complete? |
+| Sync still running after revocation | Was the operation accepted prior to the revocation timestamp? |
+| Role narrowed yet principal retains permissions | Still granted via default/global/project/other groups? |
+| Old credential reappears after restore | Which old secret version, token metadata, or config source was restored? |
 
-### Không rollback về credential đã bị lộ
+### Do not roll back to a compromised credential
 
-Nếu T1 lỗi trước khi cắt T0 trong rotation định kỳ, có thể giữ trạng thái chuyển tiếp theo kế hoạch và sửa nguyên nhân. Nhưng khi T0 đã bị xác định lộ hoặc cần thu hồi, không phục hồi nó chỉ để làm workflow chạy lại nhanh.
+If T1 fails before cutting T0 during scheduled rotation, you may remain in the planned overlap state and fix the cause. However, once T0 is known to be exposed or requires revocation, do not restore it just to make workflows pass quickly.
 
-Cấp credential mới đúng phạm vi và sửa đường consumer. Quyết định phục hồi dịch vụ phải giữ rõ trạng thái credential nào còn được tin cậy.
+Issue a new properly scoped credential and fix the consumer path. Service recovery decisions must keep clear which credentials remain trustworthy.
 
-## 13. Duy trì kiểm soát sau mỗi đợt thay đổi
+## 13. Maintaining Control After Every Change Cycle
 
-Một đợt rotation có thể kết thúc khi đã xác nhận:
+A rotation cycle can close once confirmed that:
 
-- Credential mới phục vụ đúng consumer với quyền cần thiết.
-- Credential cũ đã được thu hồi và request mới bằng nó bị chặn.
-- Bản secret/cấu hình cũ được xử lý theo chính sách lưu trữ tương ứng.
-- Quyền ngoài ý định không được mở rộng trong lúc khắc phục lỗi.
-- Hồ sơ có đủ metadata và liên kết tới nguồn bằng chứng còn truy xuất được.
+- The new credential serves the right consumers with required permissions.
+- The old credential is revoked and fresh requests with it are blocked.
+- Old secret versions/configs are handled per retention policy.
+- Unintended permissions were not widened while troubleshooting errors.
+- Records contain complete metadata and links to retrievable evidence sources.
 
-### Kiểm tra tính nhất quán thời gian
+### Check timestamp consistency
 
-Dùng UTC hoặc ghi rõ timezone cho các mốc phát hành, cập nhật secret, request và revoke. Khi clock lệch hoặc log tới hệ thống thu thập chậm, nêu giới hạn đó trong việc đối chiếu.
+Use UTC or state explicit timezones for issuance, secret update, request, and revocation milestones. When clocks skew or log shipping lags, note that limitation during correlation.
 
-Không tự điều chỉnh timestamp bằng cách đặt giá trị giả trong báo cáo để làm chuỗi sự kiện có vẻ khớp.
+Do not adjust timestamps by fabricating values in reports to make event timelines appear aligned.
 
-### Bảo toàn khả năng truy xuất
+### Preserve retrievability
 
-Kiểm tra quyền đọc của người review và vị trí lưu bằng chứng. Nếu dùng checksum để kiểm tra bản lưu không đổi, hiểu rằng checksum chỉ hỗ trợ kiểm tra tính toàn vẹn của bản đã lưu; nó không tự chứng minh nguồn log đã ghi đầy đủ hoặc danh tính được quy kết là đúng.
+Check reviewer read access and evidence storage locations. If using checksums to verify archived records remain unchanged, understand that checksums only check integrity of the saved copy; they do not prove the log source recorded everything or that attributed identities are accurate.
 
-Thiết kế mức lưu vết dựa trên câu hỏi tổ chức cần trả lời: ai được cấp, credential nào được dùng, hành động nào được chấp nhận và quyền cũ đã bị thu hồi ra sao.
+Design audit trails around the questions your organization needs to answer: who was granted access, which credential was used, which actions were accepted, and how old access was revoked.
 
-## 14. Kết quả cần đạt
+## 14. Target Outcomes
 
-Bạn cần phân biệt được thay token, revoke credential và thu hồi quyền; thực hiện chuyển consumer có kiểm chứng và chứng minh token cũ bị chặn mà đường hợp lệ vẫn hoạt động.
+You should be able to distinguish replacing tokens, revoking credentials, and revoking permissions; execute a verified consumer cutover; and prove old tokens are blocked while valid paths keep working.
 
-Bằng chứng tốt nối metadata credential, policy, consumer và request thực tế mà không lưu bearer token. Khi quy trình này có owner và được lặp lại theo nhịp vận hành phù hợp, quyền truy cập Argo CD trở thành một phần được quản lý rõ ràng của hệ thống GitOps.
+Good evidence connects credential metadata, policies, consumers, and actual requests without storing bearer tokens. When this workflow has clear ownership and repeats at an appropriate operational cadence, Argo CD access becomes a cleanly governed part of the GitOps system.

@@ -1,63 +1,63 @@
-# Vì sao lược đồ và định dạng lưu trữ phải thay đổi theo thời gian
+# Why Schemas and Storage Formats Must Change Over Time
 
-Dữ liệu bền vững thường sống lâu hơn phiên bản ứng dụng Java đã tạo ra nó. Một hệ thống lúc mới vận hành chỉ bán hàng bằng đồng Việt Nam có thể sau này cần nhiều đồng tiền. Một bảng lưu địa chỉ trong một chuỗi văn bản có thể không còn phù hợp khi cần lọc theo quốc gia và mã bưu chính. Một sự kiện JSON đã lưu nhiều tháng trước có thể được phát lại cho một consumer mới. Các chỉ mục, ràng buộc, hình thức nén và yêu cầu mã hóa cũng phải thay đổi theo khối lượng dữ liệu, hành vi truy vấn và quy định bảo mật.
+Persistent data usually outlives the Java application version that created it. A system that initially only sold goods in Vietnamese Dong may later need multiple currencies. A table storing addresses in a single text string may no longer suffice when filtering by country and postal code is required. A JSON event stored months ago may be replayed to a new consumer. Indexes, constraints, compression schemes, and encryption requirements must also change along with data volume, query behavior, and security regulations.
 
-**Tiến hóa dữ liệu** (*data evolution*) là việc thay đổi một cách có kiểm soát mô hình, ràng buộc và biểu diễn dữ liệu qua nhiều phiên bản hệ thống, đồng thời giữ nguyên các bất biến nghiệp vụ và khả năng đọc/ghi dữ liệu lịch sử.
+**Data evolution** is the controlled modification of data models, constraints, and representations across multiple system versions while preserving business invariants and the ability to read/write historical data.
 
-Trong bài này:
+In this lesson:
 
-- **Lược đồ (schema)** chỉ định bảng, cột, kiểu dữ liệu, khóa, ràng buộc, quan hệ và các cấu trúc mà truy vấn phụ thuộc.
-- **Định dạng lưu trữ (storage/serialization format)** xác định cách dữ liệu được mã hóa hoặc đóng gói, như JSON, Protobuf, Avro, file nhị phân, payload sự kiện, bản ghi cache và cấu trúc lưu trữ do DBMS quản lý.
-- **Hợp đồng dữ liệu (data contract)** mô tả ý nghĩa, đơn vị đo, trường bắt buộc, quyền sở hữu, bảo đảm nhất quán và yêu cầu tương thích giữa các thành phần.
+- **Schema** specifies tables, columns, data types, keys, constraints, relationships, and structures on which queries depend.
+- **Storage/serialization format** defines how data is encoded or packaged, such as JSON, Protobuf, Avro, binary files, event payloads, cache records, and DBMS-managed storage structures.
+- **Data contract** describes the meaning, units of measurement, required fields, ownership, consistency guarantees, and compatibility requirements between components.
 
-Bài thuộc chương **Tiến hóa dữ liệu** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Người học kết nối thiết kế persistence cho Java với mô hình quan hệ, truy vấn và chỉ mục, giao dịch, cô lập, bảo mật, sao lưu, tối ưu hiệu năng và vòng đời dữ liệu.
+This lesson belongs to the **Data Evolution** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Learners connect persistence design for Java with relational models, queries and indexes, transactions, isolation, security, backup, performance optimization, and data lifecycle.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích các nguyên nhân nghiệp vụ, kỹ thuật và vận hành khiến schema và format phải đổi.
-2. Phân biệt thay đổi **cấu trúc**, **ngữ nghĩa**, **kiểu dữ liệu**, **serialization** và **lưu trữ vật lý**.
-3. Phân tích khả năng tương thích giữa code cũ, code mới, dữ liệu cũ và dữ liệu mới.
-4. Lập kế hoạch **expand → deploy compatible readers/writers → backfill → verify → contract**.
-5. Viết migration theo lô có thể chạy lại, không ghi đè dữ liệu mới và có checkpoint.
-6. Thiết kế chuyển đổi event/cache/search index có version, không phá khả năng replay.
-7. Nhận diện ảnh hưởng của DDL lên khóa, transaction, chỉ mục, rollback và backup.
-8. Kiểm thử, giám sát và vận hành một thay đổi dữ liệu an toàn dưới tải thực.
+1. Explain the business, technical, and operational reasons that require schemas and formats to change.
+2. Distinguish between **structural**, **semantic**, **data type**, **serialization**, and **physical storage** changes.
+3. Analyze compatibility between old code, new code, old data, and new data.
+4. Plan **expand → deploy compatible readers/writers → backfill → verify → contract**.
+5. Write rerunnable batch migrations that do not overwrite new data and include checkpoints.
+6. Design versioned transformations for events/caches/search indexes without breaking replay capability.
+7. Identify the impact of DDL on locks, transactions, indexes, rollback, and backups.
+8. Test, monitor, and operate a data change safely under real load.
 
-## 2. Mã ứng dụng ngắn hạn; dữ liệu có vòng đời dài
+## 2. Application Code Is Short-Lived; Data Has a Long Lifecycle
 
-Một bản Java có thể được nâng cấp trong một lượt deploy, nhưng:
+A Java release can be upgraded in a single deployment, but:
 
-- Hàng trong database có thể được tạo từ nhiều năm trước.
-- Backup và transaction log có thể giữ dữ liệu theo cấu trúc cũ.
-- Một số replica, worker hoặc client mobile còn dùng phiên bản trước.
-- Event queue, cache, search index và báo cáo có thể chứa bản sao hoặc payload cũ.
-- Dữ liệu lịch sử có thể từng hợp lệ nhưng không còn phù hợp quy tắc mới.
+- Rows in the database may have been created years ago.
+- Backups and transaction logs may retain data in the old structure.
+- Some replicas, workers, or mobile clients may still use the previous version.
+- Event queues, caches, search indexes, and reports may contain old copies or payloads.
+- Historical data may have been valid once, yet no longer conforms to new rules.
 
 ~~~text
-Thời gian ------------------------------------------------------------>
+Time ----------------------------------------------------------------->
 
-Ứng dụng:  v1 --------- v2 --------- v3 --------- v4
-Dữ liệu:   |v1 records|v1 + v2 records| dữ liệu v1 vẫn có thể còn |
-Consumer:  c1 -------- c1 + c2 ---------- c2
-Event log: E(v1), E(v1), E(v2), E(v3) ... có thể được replay
-Backup:    snapshot s1        snapshot s2
+Application: v1 --------- v2 --------- v3 --------- v4
+Data:        |v1 records|v1 + v2 records| v1 data may still remain |
+Consumer:    c1 -------- c1 + c2 ---------- c2
+Event log:   E(v1), E(v1), E(v2), E(v3) ... may be replayed
+Backup:      snapshot s1        snapshot s2
 ~~~
 
-Từ đó xuất hiện ba yêu cầu:
+This gives rise to three requirements:
 
-1. **Code mới phải hiểu dữ liệu cũ:** không thể giả định mọi hàng đã được viết theo schema mới.
-2. **Code cũ và mới có thể cùng tồn tại:** rolling deployment và rollback không thể làm câu SQL cũ hỏng ngay.
-3. **Dữ liệu mới phải phù hợp với đường khôi phục:** nếu code cũ không hiểu bản ghi mới, rollback code có thể làm sai nghiệp vụ dù không có lỗi SQL.
+1. **New code must understand old data:** it cannot assume every row has already been written under the new schema.
+2. **Old and new code can coexist:** rolling deployments and rollbacks cannot immediately break old SQL statements.
+3. **New data must fit the recovery path:** if old code does not understand new records, rolling back code can cause business logic errors even without SQL errors.
 
-Một migration được đánh dấu là đã chạy trong Flyway/Liquibase **không chứng minh** mọi hàng đã được backfill; trạng thái schema và trạng thái dữ liệu là hai điều cần kiểm chứng riêng.
+A migration marked as executed in Flyway/Liquibase **does not prove** every row has been backfilled; schema state and data state are two separate things that must be verified independently.
 
-## 3. Vì sao hệ thống cần thay đổi lược đồ?
+## 3. Why Do Systems Need to Change Schemas?
 
-### 3.1. Nghiệp vụ phát triển
+### 3.1. Business Evolution
 
-Ví dụ ban đầu bảng đơn hàng chỉ lưu tổng tiền:
+For example, initially the orders table only stored the total amount:
 
 ~~~sql
 CREATE TABLE orders (
@@ -67,58 +67,58 @@ CREATE TABLE orders (
 );
 ~~~
 
-Khi mọi đơn đều là VND, ứng dụng có thể ngầm hiểu `total_amount = 250000` nghĩa là 250.000 đồng. Khi hỗ trợ USD, EUR và các loại tiền khác, chỉ giá trị `250000` không còn đủ nghĩa; cần thêm `currency` và xem lại quy tắc quy đổi, làm tròn, lập hóa đơn.
+When all orders were in VND, the application could implicitly assume `total_amount = 250000` meant 250,000 VND. When supporting USD, EUR, and other currencies, the value `250000` alone no longer has sufficient meaning; `currency` must be added and conversion, rounding, and invoicing rules must be reviewed.
 
-Các ví dụ khác:
+Other examples:
 
-- Từ một địa chỉ khách hàng sang nhiều địa chỉ giao hàng.
-- Từ một lần thanh toán sang nhiều giao dịch thanh toán và hoàn tiền.
-- Từ một trạng thái đơn giản sang lịch sử trạng thái có kiểm toán.
-- Từ ứng dụng một tenant sang nhiều tenant với quyền truy cập riêng.
-- Từ chỉ một ngôn ngữ sang nội dung đa ngôn ngữ.
+- From a single customer address to multiple shipping addresses.
+- From a single payment to multiple payment and refund transactions.
+- From a simple status to an audited status history.
+- From a single-tenant application to multi-tenant with isolated access rights.
+- From a single language to multilingual content.
 
-**Thay schema thường chỉ là một phần của thay đổi nghiệp vụ.** Nếu đã có đơn lịch sử, cần xác định ý nghĩa của từng trường cũ trước khi chuyển đổi.
+**Schema changes are usually only part of a business change.** If historical orders already exist, the meaning of each old field must be determined before converting.
 
-### 3.2. Dữ liệu tăng về kích thước và truy vấn đổi dạng
+### 3.2. Data Grows in Size and Queries Change Shape
 
-Một bảng vài nghìn hàng có thể chạy ổn khi thiếu chỉ mục. Khi có hàng trăm triệu hàng:
+A table with a few thousand rows may run fine without indexes. When there are hundreds of millions of rows:
 
-- Những câu `SELECT` quét bảng trở nên đắt.
-- Cần index theo điều kiện lọc và `ORDER BY` thực tế.
-- Có thể cần partition theo thời gian, tenant hoặc khóa phù hợp.
-- Dữ liệu cũ có thể phải lưu ở tier giá rẻ, với quy tắc truy vấn và khôi phục mới.
-- Báo cáo nặng có thể cần bảng tổng hợp, materialized view hoặc kho phân tích.
+- `SELECT` statements that scan the table become expensive.
+- Indexes tailored to actual filter predicates and `ORDER BY` clauses are needed.
+- Partitioning by time, tenant, or an appropriate key may be needed.
+- Old data may need to be stored in a cheaper tier, with new query and recovery rules.
+- Heavy reporting may require summary tables, materialized views, or an analytical warehouse.
 
-Đây là tiến hóa **cấu trúc truy cập hoặc lưu trữ**, có thể không đổi API công khai. Nhưng một chỉ mục mới cũng tốn chi phí ghi và bộ nhớ; partition không tự giải quyết mọi truy vấn chậm. Cần đo `EXPLAIN`, tải thực và chi phí vận hành trước khi đổi.
+This is an evolution of **access or storage structures**, which may not change the public API. However, a new index also incurs write and memory costs; partitioning does not automatically solve all slow queries. You must measure `EXPLAIN`, real load, and operational costs before changing.
 
-### 3.3. Cần bảo vệ dữ liệu tốt hơn
+### 3.3. Need for Stronger Data Protection
 
-Một hệ thống có thể phát hiện cột đang cho phép trạng thái không hợp lệ:
+A system may discover that columns currently permit invalid states:
 
-- Thiếu `UNIQUE` nên có khách hàng trùng mã.
-- Thiếu `FOREIGN KEY` nên tồn tại dòng con mồ côi.
-- `NULL` từng được cho phép nhưng nghiệp vụ nay bắt buộc có giá trị.
-- Kiểu `INTEGER` sắp vượt giới hạn.
-- Cột timestamp không rõ múi giờ.
-- Các thay đổi concurrent bị ghi đè do thiếu version/locking.
+- Missing `UNIQUE`, resulting in customers with duplicate codes.
+- Missing `FOREIGN KEY`, resulting in orphaned child rows.
+- `NULL` was previously allowed, but the business now requires a value.
+- An `INTEGER` type is approaching its limit.
+- A timestamp column lacks a clear time zone.
+- Concurrent changes are overwritten due to missing versioning/locking.
 
-Tăng ràng buộc database giúp bảo vệ cả các đường ghi không đi qua Java. Tuy nhiên, nếu dữ liệu hiện tại đã vi phạm ràng buộc, trước tiên phải **phát hiện và làm sạch dữ liệu**; thêm constraint trực tiếp thường thất bại hoặc gây gián đoạn.
+Strengthening database constraints helps protect even write paths that do not go through Java. However, if existing data already violates the constraints, you must first **detect and clean the data**; adding the constraint directly often fails or causes disruption.
 
-### 3.4. Tuân thủ bảo mật và vòng đời dữ liệu
+### 3.4. Security Compliance and Data Lifecycle
 
-Lúc đầu một trường có thể được lưu dạng văn bản thuần; sau đó phải được mã hóa, token hóa, giới hạn truy cập hoặc xóa theo thời hạn lưu trữ. Thay đổi này liên quan nhiều nơi:
+Initially a field might be stored in plain text; later it must be encrypted, tokenized, access-restricted, or deleted according to retention periods. This change touches many places:
 
-- Bảng chính, bản sao đọc, materialized view.
-- Log và sự kiện chứa snapshot.
-- Backup và file xuất.
-- Chỉ mục tìm kiếm và cache.
-- Quy trình rotate khóa mã hóa.
+- Main tables, read replicas, materialized views.
+- Logs and events containing snapshots.
+- Backups and export files.
+- Search indexes and caches.
+- Encryption key rotation procedures.
 
-Đổi từ `identity_number TEXT` sang giá trị mã hóa không chỉ là `ALTER COLUMN`. Cần giữ khả năng đọc dữ liệu cũ, chuyển dữ liệu theo lô, kiểm tra quyền truy cập và tránh ghi lại bản rõ trong log.
+Changing from `identity_number TEXT` to an encrypted value is not just `ALTER COLUMN`. You need to preserve the ability to read old data, convert data in batches, check access permissions, and avoid logging plaintext.
 
-### 3.5. Sửa mô hình thiết kế ban đầu
+### 3.5. Fixing Initial Design Models
 
-Một ứng dụng có thể lưu địa chỉ thành JSON:
+An application might store addresses as JSON:
 
 ~~~sql
 CREATE TABLE customer_profiles (
@@ -127,7 +127,7 @@ CREATE TABLE customer_profiles (
 );
 ~~~
 
-Nếu sau này cần quan hệ một–nhiều, kiểm tra mã vùng hoặc tìm kiếm theo thành phố, có thể tạo bảng:
+If later you need a one-to-many relationship, postal code validation, or searching by city, you can create a table:
 
 ~~~sql
 CREATE TABLE customer_addresses (
@@ -139,77 +139,77 @@ CREATE TABLE customer_addresses (
 );
 ~~~
 
-Nhưng dữ liệu JSON lịch sử có thể thiếu `city`, có nhiều địa chỉ hoặc chứa định dạng chưa chuẩn. Thao tác chuyển đổi cần logic nghiệp vụ và hàng đợi ngoại lệ; không thể chỉ copy toàn bộ JSON sang cột mới.
+However, historical JSON data might lack `city`, contain multiple addresses, or use non-standard formatting. The conversion requires business logic and an exception queue; you cannot simply copy the entire JSON into new columns.
 
-## 4. Phân biệt cấu trúc, định dạng và ngữ nghĩa
+## 4. Distinguishing Structure, Format, and Semantics
 
-| Tầng | Ví dụ thay đổi | Điều cần giữ đúng |
+| Layer | Example Change | What Must Stay Correct |
 |---|---|---|
-| **Schema logic** | Thêm cột, tách bảng, thêm FK | Hợp đồng truy vấn và bất biến |
-| **Ý nghĩa dữ liệu** | `amount` từ VND mặc định sang đa tiền tệ | Đơn vị tính, giải thích dữ liệu cũ |
-| **Kiểu dữ liệu** | `INTEGER` → `BIGINT`; `DOUBLE` → `NUMERIC` | Miền giá trị, precision, overflow |
-| **Serialization** | JSON v1 → v2, Protobuf thêm field | Khả năng đọc dữ liệu/event lịch sử |
-| **Cơ chế truy cập** | Index, partition, materialized view | Hiệu năng, khóa, chi phí ghi |
-| **Vật lý DBMS** | Nén, cấu trúc trang, file format sau nâng cấp | Khả năng backup/restore/upgrade |
-| **Mã hóa** | Đổi key, thuật toán hoặc cách lưu ciphertext | Giải mã giá trị cũ, bảo mật |
-| **Dữ liệu dẫn xuất** | Search document/cache DTO có trường mới | Đồng bộ và rebuild projection |
+| **Logical schema** | Adding columns, splitting tables, adding FK | Query contracts and invariants |
+| **Data semantics** | `amount` from default VND to multi-currency | Units, interpretation of old data |
+| **Data type** | `INTEGER` → `BIGINT`; `DOUBLE` → `NUMERIC` | Value range, precision, overflow |
+| **Serialization** | JSON v1 → v2, Protobuf adding fields | Ability to read historical data/events |
+| **Access mechanism** | Indexes, partitions, materialized views | Performance, locks, write overhead |
+| **DBMS physical layer** | Compression, page layout, file format after upgrade | Backup/restore/upgrade capability |
+| **Encryption** | Changing keys, algorithms, or ciphertext storage | Decrypting old values, security |
+| **Derived data** | Search document/cache DTO with new fields | Synchronization and projection rebuilds |
 
-### 4.1. Không đổi schema mà đổi ý nghĩa vẫn nguy hiểm
+### 4.1. Changing Semantics Without Changing Schema Is Still Dangerous
 
-Giả sử cột `amount BIGINT` trước đây lưu **đồng nhỏ nhất**, nhưng bản mới bắt đầu coi cùng số nguyên là **đơn vị tiền chính**. Database vẫn nhận giá trị hợp lệ, SQL không lỗi, nhưng nghiệp vụ tính sai theo hệ số 100 hoặc 1000.
+Suppose an `amount BIGINT` column previously stored **minor units**, but the new release begins treating the same integer as **major currency units**. The database still accepts valid values, SQL does not error, yet business calculations are wrong by a factor of 100 or 1000.
 
-**Schema validation không bắt được thay đổi ngữ nghĩa.** Cần mô tả đơn vị đo, quy tắc round, version, migration và các phép đối chiếu số liệu.
+**Schema validation cannot catch semantic changes.** Units of measure, rounding rules, versioning, migrations, and data reconciliation checks must be explicitly documented.
 
-### 4.2. Format của DBMS khác format do ứng dụng sở hữu
+### 4.2. DBMS Format Differs from Application-Owned Formats
 
-PostgreSQL hay một DBMS khác quản lý cách lưu trang, WAL và index vật lý. Ứng dụng thường không trực tiếp viết từng trang dữ liệu. Khi nâng cấp engine, phải theo quy trình vendor hỗ trợ: compatibility của file, replication, backup, extension và tooling.
+PostgreSQL or another DBMS manages page storage, WAL, and physical indexes. Applications usually do not directly write individual data pages. When upgrading the engine, vendor-supported procedures must be followed: compatibility of files, replication, backups, extensions, and tooling.
 
-Ngược lại JSON/Avro/Protobuf là những format do ứng dụng và hệ tích hợp quản lý. **Schema migration SQL** và **upgrade định dạng vật lý của engine** là hai quy trình khác nhau, dù đều ảnh hưởng dữ liệu bền vững.
+Conversely, JSON/Avro/Protobuf are formats managed by applications and integration systems. **SQL schema migration** and **engine physical format upgrades** are two different processes, even though both affect persistent data.
 
-## 5. Tương thích giữa code cũ và mới
+## 5. Compatibility Between Old and New Code
 
-Trước khi deploy, xét ma trận:
+Before deploying, examine the matrix:
 
-| Reader | Writer / dữ liệu | Câu hỏi kiểm thử |
+| Reader | Writer / Data | Test Question |
 |---|---|---|
-| v1 | v1 | Các chức năng cũ còn đúng? |
-| v2 | v1 | Reader mới có hiểu hàng lịch sử? |
-| v1 | v2 | Reader cũ có hiểu các giá trị mới trong lúc rolling deploy? |
-| v2 | v2 | Chức năng mới có đúng với schema mới? |
+| v1 | v1 | Do old features still work correctly? |
+| v2 | v1 | Does the new reader understand historical rows? |
+| v1 | v2 | Does the old reader understand new values during a rolling deploy? |
+| v2 | v2 | Do new features work correctly with the new schema? |
 
-Bổ sung một cột nullable thường dễ triển khai hơn xóa cột đang được dùng. Nhưng **thêm field JSON cũng không tự đảm bảo tương thích** nếu consumer cũ không cho phép field không biết.
+Adding a nullable column is usually easier to deploy than dropping a column still in use. However, **even adding a JSON field does not automatically guarantee compatibility** if old consumers reject unknown fields.
 
-Các thay đổi có nguy cơ phá vỡ:
+Breaking changes include:
 
-- Xóa hoặc đổi tên cột mà instance cũ còn truy vấn.
-- Siết `NOT NULL` trong khi writer cũ vẫn gửi thiếu trường.
-- Thu hẹp kiểu số và làm mất dữ liệu cũ.
-- Đổi ý nghĩa giá trị dù tên cột không đổi.
-- Đổi tên field event bắt buộc.
-- Thay enum ordinal khiến dữ liệu lưu số đổi nghĩa.
-- Đổi khóa chính trong khi cache, URL, event và bảng con còn tham chiếu khóa cũ.
+- Dropping or renaming a column that old instances still query.
+- Tightening to `NOT NULL` while old writers still omit the field.
+- Narrowing numeric types and losing old data.
+- Changing value semantics even though the column name stays the same.
+- Renaming a required event field.
+- Changing enum ordinals, causing stored numbers to change meaning.
+- Changing primary keys while caches, URLs, events, and child tables still reference the old key.
 
-Thay vì nói đơn giản “backward compatible”, hãy ghi rõ **reader phiên bản nào đọc dữ liệu writer phiên bản nào**. Thuật ngữ backward/forward compatibility có thể khác cách diễn đạt giữa công nghệ và vai trò producer/consumer.
+Instead of simply saying "backward compatible", explicitly state **which reader version reads data from which writer version**. The terms backward/forward compatibility can vary in phrasing across technologies and producer/consumer roles.
 
-## 6. Case study: thêm tiền tệ vào hệ thống chỉ xử lý VND
+## 6. Case Study: Adding Currency to a VND-Only System
 
-Giả sử bảng `orders` đang có `total_amount NUMERIC(18,2)`; tất cả hàng lịch sử và writer v1 **đã được xác minh** chỉ tạo đơn VND. Nhu cầu mới là hỗ trợ đa tiền tệ.
+Suppose the `orders` table currently has `total_amount NUMERIC(18,2)`; all historical rows and v1 writers **have been verified** to only create VND orders. The new requirement is to support multiple currencies.
 
-### 6.1. Sai lầm: sửa schema và bật tính năng ngay
+### 6.1. Mistake: Changing Schema and Enabling the Feature Immediately
 
 ~~~text
-App v1: đọc total_amount, luôn coi là VND
-App v2: đọc total_amount + currency
-DB chưa có currency -> v2 lỗi
+App v1: reads total_amount, always assumes VND
+App v2: reads total_amount + currency
+DB does not have currency yet -> v2 fails
 
-Hoặc:
-App v2 tạo USD trong khi v1 còn hoạt động.
-App v1 đọc đơn USD nhưng diễn giải là VND -> sai nghiệp vụ.
+Or:
+App v2 creates USD while v1 is still running.
+App v1 reads the USD order and interprets it as VND -> business error.
 ~~~
 
-Ngay cả khi SQL không lỗi, hệ thống đã vi phạm hợp đồng dữ liệu. Cần **gated rollout**: cấu trúc và code có thể nâng trước, hành vi tạo dữ liệu mới chỉ bật khi các consumer/reader đã sẵn sàng.
+Even when SQL does not error, the system has violated its data contract. A **gated rollout** is needed: structure and code can be upgraded first, while the behavior that generates new data is only enabled once consumers/readers are ready.
 
-### 6.2. EXPAND: thêm cột nhưng giữ tương thích
+### 6.2. EXPAND: Adding a Column While Preserving Compatibility
 
 PostgreSQL:
 
@@ -218,20 +218,20 @@ ALTER TABLE orders
 ADD COLUMN currency VARCHAR(3);
 ~~~
 
-Code cũ có thể tiếp tục đọc những cột đã biết. Code mới phải chấp nhận `currency IS NULL` ở các hàng cũ.
+Old code can continue reading the columns it already knows. New code must accept `currency IS NULL` on old rows.
 
-Nếu đã xác minh mọi writer cũ chỉ tạo đơn VND, có thể đặt default để các lệnh INSERT không cung cấp currency trong giai đoạn chuyển tiếp vẫn mang nghĩa đúng:
+If all old writers are verified to only create VND orders, a default can be set so that INSERT statements omitting `currency` during the transition phase still carry the right meaning:
 
 ~~~sql
 ALTER TABLE orders
 ALTER COLUMN currency SET DEFAULT 'VND';
 ~~~
 
-**Lưu ý:** `SET DEFAULT` không tự backfill các hàng đã tồn tại và còn null. Không áp dụng default VND nếu có bất kỳ đường ghi cũ nào có thể tạo đơn bằng loại tiền tệ khác.
+**Note:** `SET DEFAULT` does not automatically backfill existing rows that are still null. Do not apply a VND default if any legacy write path could create orders in another currency.
 
-DDL trên bảng lớn vẫn có thể đợi khóa của transaction khác; “thêm cột” không đồng nghĩa tuyệt đối không cần lập kế hoạch về lock. Cần đo theo DBMS, phiên bản và tải đang chạy.
+DDL on large tables can still wait on locks held by other transactions; "adding a column" does not mean zero lock planning is needed. Measure based on the DBMS, version, and active workload.
 
-### 6.3. Reader mới có fallback được kiểm chứng
+### 6.3. New Reader with a Verified Fallback
 
 ~~~java
 import java.math.BigDecimal;
@@ -244,7 +244,7 @@ public MonetaryAmount toMoney(ResultSet rows) throws SQLException {
     String currency = rows.getString("currency");
 
     if (currency == null) {
-        // Chỉ an toàn nếu đã xác minh đơn cũ thực sự là VND.
+        // Only safe if historical orders are verified to actually be VND.
         currency = "VND";
     }
 
@@ -255,16 +255,16 @@ public MonetaryAmount toMoney(ResultSet rows) throws SQLException {
 }
 ~~~
 
-Đây là ví dụ logic ánh xạ; `toMoney` cần đặt trong class Java thích hợp. Với tiền, dùng `BigDecimal` thay vì ép qua `double` nếu cần biểu diễn thập phân chính xác. Danh mục currency được hỗ trợ, precision, rounding và quy tắc tính tiền phải được thiết kế ở tầng nghiệp vụ.
+This is an example of mapping logic; `toMoney` needs to be placed in an appropriate Java class. For money, use `BigDecimal` rather than casting through `double` when exact decimal representation is required. Supported currencies, precision, rounding, and monetary calculation rules must be designed in the business layer.
 
-Khi còn reader v1 mặc định VND, **không cho ghi đơn USD**. Fallback không thay thế kiểm soát hành vi writer.
+While v1 readers that default to VND still exist, **do not allow writing USD orders**. A fallback does not replace controlling writer behavior.
 
-### 6.4. BACKFILL: chuyển dữ liệu lịch sử theo lô
+### 6.4. BACKFILL: Converting Historical Data in Batches
 
-Khi biết rõ toàn bộ đơn cũ là VND:
+When all old orders are known to be VND:
 
 ~~~sql
--- PostgreSQL: chạy nhiều lượt, mỗi lượt là một transaction ngắn.
+-- PostgreSQL: run multiple passes, each pass in a short transaction.
 WITH chunk AS (
     SELECT id
     FROM orders
@@ -280,20 +280,20 @@ WHERE o.id = chunk.id
 RETURNING o.id;
 ~~~
 
-Câu này chỉ cập nhật hàng còn `NULL` tại thời điểm lấy khóa. Các điểm vận hành quan trọng:
+This statement only updates rows that are still `NULL` at the time the lock is acquired. Key operational points:
 
-1. Chạy batch có giới hạn, không mặc định dùng một transaction cho hàng triệu hàng.
-2. Chỉ sửa hàng cần chuyển, tránh ghi đè currency đã được writer mới điền.
-3. Theo dõi số hàng còn thiếu, lock wait, WAL/redo, replication lag và độ trễ SQL.
-4. Dừng, retry hoặc điều chỉnh batch size khi database có dấu hiệu quá tải.
-5. Đảm bảo writer mới không còn tạo hàng null ngoài chủ ý; nếu không backfill sẽ không bao giờ hoàn tất.
-6. Quét lại những hàng bị `SKIP LOCKED` bỏ qua hoặc phát sinh trong lúc chạy.
+1. Run bounded batches; do not default to one transaction for millions of rows.
+2. Only modify rows needing conversion, avoiding overwriting a currency already populated by a new writer.
+3. Monitor remaining missing rows, lock wait, WAL/redo, replication lag, and SQL latency.
+4. Pause, retry, or adjust batch size when the database shows signs of overload.
+5. Ensure new writers no longer create unintended null rows; otherwise the backfill will never finish.
+6. Re-scan rows skipped by `SKIP LOCKED` or created during execution.
 
-Nếu dữ liệu lịch sử có bản ghi **không xác định được currency**, đừng tự điền VND chỉ để đạt số hàng null bằng 0. Đây là ngoại lệ cần đối soát và quyết định nghiệp vụ.
+If historical data contains records whose **currency cannot be determined**, do not blindly fill VND just to reach 0 null rows. This is an exception requiring reconciliation and a business decision.
 
-### 6.5. VERIFY và CONTRACT
+### 6.5. VERIFY and CONTRACT
 
-Sau khi backfill, kiểm tra:
+After backfill, check:
 
 ~~~sql
 SELECT COUNT(*) AS missing_currency
@@ -306,7 +306,7 @@ GROUP BY currency
 ORDER BY row_count DESC;
 ~~~
 
-Nếu đã xác minh các writer đều ghi hợp lệ, có thể đưa ràng buộc vào schema:
+Once all writers are verified to write valid values, constraints can be added to the schema:
 
 ~~~sql
 ALTER TABLE orders
@@ -317,89 +317,89 @@ ALTER TABLE orders
 VALIDATE CONSTRAINT orders_currency_format;
 ~~~
 
-Trong PostgreSQL, `CHECK` theo biểu thức trên không từ chối `NULL`, bởi biểu thức kiểm tra trả UNKNOWN được chấp nhận. Để thực sự bắt buộc có currency:
+In PostgreSQL, `CHECK` with the expression above does not reject `NULL`, because a check expression evaluating to UNKNOWN is accepted. To truly require `currency`:
 
 ~~~sql
 ALTER TABLE orders
 ALTER COLUMN currency SET NOT NULL;
 ~~~
 
-Bước `SET NOT NULL` có yêu cầu lock/kiểm tra dữ liệu riêng; trên bảng lớn cần đánh giá trước. `NOT VALID` là kỹ thuật PostgreSQL dùng cho một số constraint, không có nghĩa nó bỏ kiểm tra tất cả hàng mới sau khi tạo. Chỉ thêm constraint tại thời điểm reader/writer và dữ liệu lịch sử đã sẵn sàng.
+The `SET NOT NULL` step has its own lock/data-check requirements; on large tables it must be evaluated beforehand. `NOT VALID` is a PostgreSQL technique used for certain constraints; it does not mean it skips checking all new rows after creation. Only add constraints when readers/writers and historical data are ready.
 
-Khi không còn v1 hoặc consumer nào hiểu `total_amount` như VND mặc định, mới bật tính năng đa tiền tệ. Bỏ fallback/default cũ về sau là quyết định riêng, dựa trên hợp đồng với API và dữ liệu lịch sử.
+Only when no v1 instance or consumer still interprets `total_amount` as VND by default should the multi-currency feature be enabled. Removing the old fallback/default later is a separate decision based on API contracts and historical data.
 
-### 6.6. Rollback có thể trở nên nguy hiểm sau điểm bật tính năng
+### 6.6. Rollback Can Become Dangerous After Feature Activation
 
-Nếu v2 đã ghi đơn USD, đưa lại v1 mặc định mọi đơn là VND sẽ làm sai dữ liệu dù cột `total_amount` vẫn tồn tại. Vì vậy:
+If v2 has written USD orders, reverting to v1 that defaults all orders to VND will corrupt data interpretations even though the `total_amount` column still exists. Therefore:
 
-- Giữ feature flag trong giai đoạn còn khả năng rollback v1.
-- Sau khi mở tính năng, chuẩn bị đường **roll-forward** sửa v2.
-- Hoặc chỉ rollback về một phiên bản cũ đã được vá để xử lý currency mới đúng.
-- Không dùng `DROP COLUMN currency` như cách “quay về trước” sau khi dữ liệu ngoại tệ đã tồn tại.
+- Keep a feature flag during the period when rolling back to v1 is still possible.
+- After enabling the feature, prepare a **roll-forward** path to fix v2.
+- Or only roll back to an old version that has been patched to handle new currencies properly.
+- Do not use `DROP COLUMN currency` as a way to "go back" once foreign-currency data already exists.
 
-Đây là khác biệt giữa **rollback code** và **rollback ngữ nghĩa dữ liệu**.
+This is the difference between **code rollback** and **data semantics rollback**.
 
-## 7. Expand → migrate → contract cho thay đổi khác
+## 7. Expand → Migrate → Contract for Other Changes
 
 ~~~mermaid
 flowchart LR
-    A["Schema cũ"] --> B["Expand: thêm cấu trúc tương thích"]
-    B --> C["Reader/writer mới hỗ trợ cả hai dạng"]
-    C --> D["Backfill hoặc đồng bộ chuyển tiếp"]
-    D --> E["Verify invariant và ngừng writer cũ"]
-    E --> F["Contract: bỏ format/field cũ"]
+    A["Old schema"] --> B["Expand: add compatible structure"]
+    B --> C["New reader/writer supports both forms"]
+    C --> D["Backfill or forward sync"]
+    D --> E["Verify invariants and stop old writers"]
+    E --> F["Contract: remove old format/field"]
 ~~~
 
-Thay đổi từ `customers.full_name` sang `display_name` là ví dụ:
+Changing from `customers.full_name` to `display_name` is an example:
 
-1. Thêm cột `display_name` nullable.
-2. Reader mới ưu tiên cột mới, fallback cột cũ.
-3. Xác định **một cơ chế đồng bộ có thẩm quyền** trong lúc writer cũ và mới cùng tồn tại; có thể dùng một write service hoặc trigger được kiểm soát.
-4. Backfill không ghi đè thay đổi mới.
-5. Kiểm tra hai trường tương đương về ngữ nghĩa, không còn consumer cũ.
-6. Chỉ khi đó bỏ `full_name`.
+1. Add a nullable `display_name` column.
+2. New readers prefer the new column and fall back to the old column.
+3. Establish **one authoritative synchronization mechanism** while old and new writers coexist; a single write service or a controlled trigger can be used.
+4. Backfill without overwriting new changes.
+5. Verify the two fields are semantically equivalent and no old consumers remain.
+6. Only then drop `full_name`.
 
-Lệnh `ALTER TABLE ... RENAME COLUMN` trực tiếp có thể phá code cũ ngay trong rolling deploy. Nếu dual-write cả hai cột ở nhiều nơi mà không có quy tắc phân giải xung đột, cập nhật đồng thời có thể khiến hai bản sao khác nhau.
+A direct `ALTER TABLE ... RENAME COLUMN` can break old code immediately during a rolling deploy. If dual-writing both columns in multiple places without conflict resolution rules, concurrent updates can cause the two copies to diverge.
 
-### 7.1. Chuyển chuỗi địa chỉ sang bảng quan hệ
+### 7.1. Moving an Address String to a Relational Table
 
-Chuyển `orders.shipping_address_text` sang bảng địa chỉ riêng còn phức tạp hơn đổi tên cột:
+Moving `orders.shipping_address_text` to a separate address table is even more complex than renaming a column:
 
-- Chuỗi cũ có thể thiếu quốc gia, mã bưu chính hoặc có nhiều định dạng.
-- Một đơn có thể cần nhiều loại địa chỉ.
-- Cần quy định identity, khóa ngoại, unique và nguồn có thẩm quyền.
-- Backfill cần phát hiện những hàng không thể parse chắc chắn.
-- Nếu code cũ tiếp tục ghi chuỗi, dữ liệu mới phải được đồng bộ hoặc tái đọc phù hợp.
+- Old strings may lack country or postal code, or use many formats.
+- An order may need multiple address types.
+- Identity, foreign keys, uniqueness, and authoritative source must be defined.
+- Backfill must detect rows that cannot be reliably parsed.
+- If old code continues writing strings, new data must be synchronized or re-read appropriately.
 
-Không tự bịa thành phố hoặc mã bưu chính từ chuỗi lịch sử để đáp ứng constraint mới. Chấp nhận một trạng thái chuyển tiếp có kiểm soát thường tốt hơn “chuẩn hóa” sai dữ liệu.
+Do not invent cities or postal codes from historical strings just to satisfy a new constraint. Accepting a controlled transitional state is usually better than "normalizing" data incorrectly.
 
-## 8. Backfill là thao tác ghi có cạnh tranh
+## 8. Backfill Is a Contended Write Operation
 
-Backfill chạy trên database production là một **writer**: nó chịu rủi ro deadlock, lock wait, thay đổi đồng thời và mất kết nối giống như ứng dụng.
+A backfill running on a production database is a **writer**: it faces deadlock, lock wait, concurrent modification, and connection loss risks just like the application.
 
-### 8.1. Lỗi ghi đè từ snapshot cũ
+### 8.1. Overwrite Bug from Stale Snapshots
 
 ~~~text
-T1 (backfill): đọc hàng 42 ở trạng thái cũ
-T2 (API):      cập nhật hàng 42 với giá trị mới
-T1 (backfill): ghi lại dữ liệu chuyển từ snapshot cũ
+T1 (backfill): reads row 42 in old state
+T2 (API):      updates row 42 with new value
+T1 (backfill): writes converted data from stale snapshot
 
-Rủi ro: T1 ghi đè thay đổi của T2 nếu không có điều kiện bảo vệ.
+Risk: T1 overwrites T2's change if there is no guard condition.
 ~~~
 
-Các cách phòng tránh tùy quy tắc:
+Prevention approaches depending on rules:
 
-- Chỉ cập nhật khi cột đích vẫn null: `WHERE target IS NULL`.
-- Kiểm tra version: `WHERE version = :observedVersion`.
-- Tính từ cột nguồn **ngay trong SQL UPDATE** trên hàng đã khóa khi phù hợp.
-- Dùng transaction ngắn và khóa rõ ràng cho dữ liệu phải cập nhật.
-- Quy định writer mới cập nhật định dạng chuyển tiếp đúng cách.
+- Only update when target column is still null: `WHERE target IS NULL`.
+- Check version: `WHERE version = :observedVersion`.
+- Compute from source column **directly inside the SQL UPDATE** on the locked row when appropriate.
+- Use short transactions and explicit locks for data that must be updated.
+- Require new writers to update transitional formats properly.
 
-Không có một truy vấn chung giải quyết mọi race: điều quan trọng là phát biểu **bất biến migration** và kiểm chứng với lịch chạy đồng thời.
+There is no single universal query that solves every race: what matters is stating the **migration invariant** and verifying it against concurrent execution schedules.
 
-### 8.2. Idempotent batching
+### 8.2. Idempotent Batching
 
-Ví dụ chuyển sang bảng mới:
+Example of migrating to a new table:
 
 ~~~sql
 CREATE TABLE order_addresses_new (
@@ -408,7 +408,7 @@ CREATE TABLE order_addresses_new (
 );
 ~~~
 
-Một lượt chèn dữ liệu theo khoảng khóa:
+An insert pass by key range:
 
 ~~~sql
 INSERT INTO order_addresses_new (order_id, address_text)
@@ -420,48 +420,47 @@ WHERE id >= :start_id
 ON CONFLICT (order_id) DO NOTHING;
 ~~~
 
-Các tham số `:start_id`, `:end_id` dùng ký hiệu của thư viện hỗ trợ named parameters; JDBC `PreparedStatement` thuần phải thay bằng `?` và bind đúng thứ tự. `ON CONFLICT DO NOTHING` giúp tránh nhân đôi khi chạy lại nhưng **không đồng bộ thay đổi mới của hàng đã chèn**. Vấn đề catch-up cần cơ chế riêng.
+Parameters `:start_id` and `:end_id` use the notation of libraries supporting named parameters; plain JDBC `PreparedStatement` must replace them with `?` and bind in order. `ON CONFLICT DO NOTHING` prevents duplicates on rerun, but **does not sync new changes to already-inserted rows**. Catch-up requires a separate mechanism.
 
-### 8.3. Checkpoint phải tương ứng công việc đã commit
+### 8.3. Checkpoints Must Match Committed Work
 
-Nếu job ghi “đã đến ID 5000” trước khi commit batch chứa ID 4900–5000, khi crash có thể bỏ qua hàng chưa chuyển. Checkpoint cần được ghi **sau khi batch commit** hoặc được thiết kế nhất quán cùng đơn vị ghi.
+If a job records "reached ID 5000" before committing the batch containing IDs 4900–5000, a crash can skip unconverted rows. Checkpoints must be saved **after batch commit** or designed atomically with the write unit.
 
-Cần xét cả:
+Also consider:
 
-- Tạo ID mới trong lúc quét.
-- ID thấp được chèn muộn hoặc cập nhật trong lúc backfill.
-- Hàng bị bỏ qua do `SKIP LOCKED`.
-- Dữ liệu không thể chuyển vì không hợp lệ.
-- Thao tác transform không idempotent cần operation ID/ledger.
+- New IDs created during the scan.
+- Lower IDs inserted late or updated during backfill.
+- Rows skipped due to `SKIP LOCKED`.
+- Data that cannot be converted because it is invalid.
+- Non-idempotent transforms requiring an operation ID/ledger.
 
-Không dùng phân trang `OFFSET` thiếu tính ổn định trên bảng thường xuyên thay đổi để mặc định bảo đảm không bỏ sót. Keyset batching, snapshot + CDC, hoặc quét bù cần được lựa chọn theo mô hình dữ liệu thực.
+Do not rely on unstable `OFFSET` pagination on frequently changing tables to guarantee zero missed rows. Keyset batching, snapshot + CDC, or catch-up scans must be chosen based on the actual data model.
 
-### 8.4. Đánh đổi giữa một transaction lớn và nhiều batch
+### 8.4. Trade-Off Between One Large Transaction and Multiple Batches
 
-Một transaction lớn có thể đảo toàn bộ thay đổi nếu lỗi, nhưng có thể giữ khóa lâu, gây WAL lớn, tăng thời gian rollback và làm cạn connection pool. Chia thành nhiều batch giúp kiểm soát tài nguyên nhưng **không còn nguyên tử cho toàn bộ tập dữ liệu**.
+One large transaction can revert all changes on failure, but can hold locks long, generate large WAL, increase rollback time, and exhaust the connection pool. Splitting into multiple batches controls resource usage but **is no longer atomic across the entire dataset**.
 
-Vì vậy trong giai đoạn backfill một phần, code đọc/ghi phải hiểu cả hai dạng dữ liệu. Không được đặt `NOT NULL` hoặc xóa đường đọc cũ trước khi backfill hoàn tất và được xác minh.
+Therefore, during partial backfill, read/write code must understand both data forms. Do not enforce `NOT NULL` or remove old read paths before backfill completes and is verified.
 
+## 9. Changing Data Types Must Preserve Semantics and Precision
 
-## 9. Đổi kiểu dữ liệu phải giữ nguyên ý nghĩa và precision
+Changing data types can be very easy in Java code yet difficult for historical data. Distinguish **widening a value range** from **changing interpretation**.
 
-Thay đổi kiểu dữ liệu có thể rất dễ ở Java code nhưng khó ở dữ liệu lịch sử. Cần phân biệt **mở rộng miền giá trị** với **chuyển đổi cách diễn giải**.
+### 9.1. `INTEGER` to `BIGINT`
 
-### 9.1. `INTEGER` sang `BIGINT`
+When IDs or counters approach the `INTEGER` limit, migrating to `BIGINT` may be needed. However, impact extends beyond a single column:
 
-Khi ID hoặc bộ đếm tăng tới giới hạn `INTEGER`, có thể cần chuyển sang `BIGINT`. Nhưng tác động không chỉ nằm ở một cột:
+- Java `int/Integer` fields must be reviewed to use `long/Long`.
+- Foreign keys on related tables and ID-generating sequences must be compatible.
+- REST APIs, events, cache keys, and export tools may be using smaller numeric types.
+- JavaScript consumers have precision limits for integers under the `Number` representation.
+- DDL may rewrite/reindex data and acquire locks in DBMS-specific ways.
 
-- Field Java `int/Integer` phải được xem lại để dùng `long/Long`.
-- Foreign key ở các bảng liên quan và sequence sinh ID phải tương thích.
-- REST API, event, cache key và công cụ xuất dữ liệu có thể đang dùng kiểu số nhỏ.
-- Consumer JavaScript có giới hạn chính xác cho số nguyên dưới cách biểu diễn `Number`.
-- DDL có thể rewrite/index lại dữ liệu và lấy khóa theo cách riêng của DBMS.
+Changing only `orders.id` to `BIGINT` while repositories still cast to `int` does not solve overflow at the application layer.
 
-Chỉ đổi `orders.id` thành `BIGINT` mà các repository vẫn ép về `int` không giải quyết vấn đề tràn số ở lớp ứng dụng.
+### 9.2. `FLOAT/DOUBLE` to `NUMERIC/DECIMAL`
 
-### 9.2. `FLOAT/DOUBLE` sang `NUMERIC/DECIMAL`
-
-Một hệ thống tiền tệ có thể cần chuyển từ số dấu phẩy động nhị phân sang biểu diễn thập phân. Với Java:
+A monetary system may need to move from binary floating-point numbers to decimal representation. In Java:
 
 ~~~java
 import java.math.BigDecimal;
@@ -472,49 +471,49 @@ BigDecimal tax = amount.multiply(new BigDecimal("0.10"))
                        .setScale(2, RoundingMode.HALF_UP);
 ~~~
 
-Ví dụ `HALF_UP` chỉ minh họa một quy tắc làm tròn; nghiệp vụ tài chính/thuế thực tế phải định nghĩa rõ loại tiền tệ, precision, scale và rounding.
+The `HALF_UP` example only illustrates one rounding rule; real financial/tax domains must explicitly define currency, precision, scale, and rounding.
 
-Trong migration cần:
+During migration, you must:
 
-1. Kiểm tra dữ liệu cũ có sai số từ phép tính `double` hay không.
-2. Quy định cách chuyển về `NUMERIC(p,s)`, tránh làm tròn tùy tiện.
-3. So sánh tổng và chi tiết theo đơn vị tiền tệ nhất quán.
-4. Bảo vệ dữ liệu đã quyết toán hoặc đã xuất hóa đơn khỏi biến đổi không được phép.
-5. Kiểm thử dữ liệu biên, số âm, overflow và số lẻ nhiều chữ số.
+1. Check whether old data contains errors from `double` arithmetic.
+2. Specify how to convert to `NUMERIC(p,s)`, avoiding arbitrary rounding.
+3. Compare totals and line items in consistent currency units.
+4. Protect settled or invoiced data from unauthorized mutation.
+5. Test boundary values, negative numbers, overflow, and numbers with many decimal digits.
 
-Một câu `CAST` thành công không chứng minh giá trị mới giữ nguyên ý nghĩa kế toán.
+A successful `CAST` does not prove the new value preserves accounting semantics.
 
-### 9.3. Timestamp và múi giờ
+### 9.3. Timestamps and Time Zones
 
-Nếu dữ liệu cũ lưu `TIMESTAMP WITHOUT TIME ZONE`, giá trị `2026-03-01 09:00:00` có thể biểu thị giờ địa phương nhưng không chứa thông tin vùng. Khi chuyển sang kiểu biểu diễn thời điểm tuyệt đối:
+If legacy data stores `TIMESTAMP WITHOUT TIME ZONE`, a value `2026-03-01 09:00:00` may represent local time without zone metadata. When migrating to a type representing an absolute instant:
 
-- Phải biết giá trị cũ thuộc múi giờ nào.
-- Nếu hệ thống từng chạy ở nhiều vùng, có thể phải xét nguồn tạo dữ liệu.
-- Quy tắc DST có thể làm một thời điểm địa phương không tồn tại hoặc xuất hiện hai lần.
-- Java `LocalDate`, `LocalDateTime`, `Instant` và `OffsetDateTime` có ngữ nghĩa khác nhau.
-- API và DB session có thể dùng timezone mặc định khác nhau.
+- You must know which time zone the old values belong to.
+- If the system operated across regions, the origin of data creation may need to be considered.
+- DST rules can make a local time nonexistent or occur twice.
+- Java `LocalDate`, `LocalDateTime`, `Instant`, and `OffsetDateTime` have different semantics.
+- The API and DB session may use different default time zones.
 
-Không mặc định gắn UTC cho mọi timestamp lịch sử nếu không có bằng chứng; một migration như vậy có thể dịch chuyển lịch sử giao dịch nhiều giờ.
+Do not blindly attach UTC to all historical timestamps without evidence; such a migration can shift transaction history by hours.
 
-### 9.4. Unicode và collation
+### 9.4. Unicode and Collations
 
-Thay encoding, collation hoặc cách chuẩn hóa Unicode có thể ảnh hưởng tới:
+Changing encoding, collation, or Unicode normalization can affect:
 
-- So sánh tên có dấu.
-- Sắp xếp văn bản theo ngôn ngữ.
-- Unique index trên email/tên/khóa văn bản.
-- Tạo search key và index toàn văn.
-- Tính tương thích khi export/import.
+- Comparing accented names.
+- Locale-specific text sorting.
+- Unique indexes on emails/names/text keys.
+- Building search keys and full-text indexes.
+- Export/import compatibility.
 
-Một thay đổi collation có thể khiến hai giá trị trước đó được coi là khác nay trở thành tương đương theo một quy tắc mới. Cần rà soát duplicate và kiểm thử chỉ mục/ràng buộc trước khi áp dụng ở quy mô lớn.
+A collation change can cause two previously distinct values to become equivalent under a new rule. Duplicates must be audited and indexes/constraints tested before large-scale rollout.
 
-## 10. JSON, Avro, Protobuf và sự kiện bền vững phải có chiến lược versioning
+## 10. JSON, Avro, Protobuf, and Persistent Events Need a Versioning Strategy
 
-Không chỉ bảng quan hệ cần tiến hóa. Ứng dụng Java có thể ghi hàng triệu event JSON vào broker hoặc outbox; các sự kiện cũ được lưu để audit, replay, xây lại cache và projection.
+Relational tables are not the only things that evolve. A Java application may write millions of JSON events to a broker or outbox; old events are retained for audit, replay, cache rebuilding, and projections.
 
-### 10.1. Ví dụ sự kiện v1/v2
+### 10.1. V1/V2 Event Example
 
-V1 chỉ hỗ trợ một đơn vị tiền:
+V1 supports only one currency unit:
 
 ~~~json
 {
@@ -526,7 +525,7 @@ V1 chỉ hỗ trợ một đơn vị tiền:
 }
 ~~~
 
-V2 hỗ trợ nhiều loại tiền tệ:
+V2 supports multiple currencies:
 
 ~~~json
 {
@@ -539,33 +538,33 @@ V2 hỗ trợ nhiều loại tiền tệ:
 }
 ~~~
 
-Chuyển từ `totalCents` sang `totalMinorUnits` không chỉ là đổi tên field. Tên mới phải đi cùng định nghĩa **đơn vị nhỏ nhất** và cách diễn giải theo từng currency, bởi mỗi loại tiền tệ có số chữ số thập phân/quy tắc xử lý khác nhau.
+Moving from `totalCents` to `totalMinorUnits` is not just renaming a field. The new name must come with a definition of **minor unit** and interpretation per currency, because each currency has different decimal digits/handling rules.
 
-Nếu consumer v1 chỉ đọc `totalCents` và producer v2 không còn phát trường đó, consumer có thể thất bại hoặc âm thầm dùng giá trị mặc định sai. Hai event trên đều là JSON hợp lệ, nhưng chưa chắc tương thích về **hợp đồng đọc**.
+If a v1 consumer only reads `totalCents` and a v2 producer stops emitting that field, the consumer may fail or silently use an incorrect default. Both events above are valid JSON, yet not necessarily compatible in their **read contract**.
 
-### 10.2. Một số loại thay đổi cần xem xét
+### 10.2. Types of Changes to Consider
 
-| Thay đổi | Rủi ro tương thích |
+| Change | Compatibility Risk |
 |---|---|
-| Thêm field JSON tùy chọn | Consumer strict có thể từ chối field lạ |
-| Bỏ field bắt buộc | Reader cũ có thể crash hoặc dùng default không đúng |
-| Đổi tên field | Consumer cần alias, adapter hoặc nâng phiên bản |
-| String → number | Parser, validator, precision và phép ép kiểu có thể khác |
-| Bổ sung enum value | Consumer cũ cần xử lý unknown value có chủ đích |
-| Đổi field number Protobuf | Payload nhị phân cũ có thể bị diễn giải sai |
-| Thêm field Avro | Phải kiểm tra reader/writer schema và default tương ứng |
-| Thay codec nén hoặc mã hóa | Reader cần codec/key version phù hợp |
-| Thay ý nghĩa nhưng giữ kiểu | Schema validator có thể không phát hiện |
+| Add optional JSON field | Strict consumers may reject unknown fields |
+| Remove required field | Old readers may crash or use incorrect defaults |
+| Rename field | Consumers need aliases, adapters, or version bump |
+| String → number | Parsers, validators, precision, and casting may differ |
+| Add enum value | Old consumers must handle unknown values intentionally |
+| Change Protobuf field number | Old binary payloads may be misinterpreted |
+| Add Avro field | Must check reader/writer schemas and corresponding defaults |
+| Change compression or encryption codec | Readers need matching codec/key versions |
+| Change meaning while keeping type | Schema validators may not detect it |
 
-**Protobuf:** field number/tag là một phần hợp đồng nhị phân. Không nên tái sử dụng tag cũ cho field mới mang nghĩa khác; khi loại bỏ field, áp dụng quy tắc `reserved` theo công nghệ.
+**Protobuf:** field numbers/tags are part of the binary contract. Do not reuse an old tag for a new field with a different meaning; when removing fields, apply `reserved` rules per the technology.
 
-**Avro:** khả năng đọc được phụ thuộc cách ghép writer schema và reader schema, alias, default và quy tắc schema resolution. Một thay đổi chỉ nên được coi là tương thích sau khi kiểm tra chiều producer–consumer cần hỗ trợ.
+**Avro:** readability depends on matching writer schema and reader schema, aliases, defaults, and schema resolution rules. A change should only be considered compatible after checking the producer–consumer directions that must be supported.
 
-**JSON:** bản thân format không bắt consumer bỏ qua trường lạ. Các thư viện deserialize Java có thể cấu hình strict hoặc lenient, nên phải kiểm thử với cấu hình thật.
+**JSON:** the format itself does not force consumers to ignore unknown fields. Java deserialization libraries can be configured as strict or lenient, so you must test against real configurations.
 
-### 10.3. Version là hợp đồng, không chỉ metadata
+### 10.3. Version Is a Contract, Not Just Metadata
 
-Một số hệ thống dùng một field `schemaVersion` và hàm chuyển đổi rõ ràng:
+Some systems use a `schemaVersion` field and explicit conversion functions:
 
 ~~~java
 public sealed interface OrderCreatedEvent
@@ -579,25 +578,25 @@ public record OrderCreatedV2(
         implements OrderCreatedEvent {}
 ~~~
 
-Đây là ví dụ mô tả khả năng quản lý nhiều phiên bản trong Java; để chạy thực tế cần serializer và logic chuyển đổi. Có thể chuẩn hóa các version về **một model nội bộ** cho consumer, nhưng phải giữ đúng ý nghĩa lịch sử.
+This example illustrates managing multiple versions in Java; actual execution requires serializers and conversion logic. Versions can be normalized into **one internal model** for consumers, while preserving historical semantics.
 
-Nếu một record thiếu currency mà hệ thống không thể chứng minh đơn vị cũ là gì, adapter không được tự giả định một currency ngẫu nhiên.
+If a record lacks currency and the system cannot prove what the old unit was, the adapter must not guess an arbitrary currency.
 
-### 10.4. Replay khiến code mới phải hiểu format cũ
+### 10.4. Replay Forces New Code to Understand Old Formats
 
-Một consumer mới có thể được yêu cầu chạy lại sự kiện đã lưu nhiều tháng trước. Vì vậy cần giữ:
+A new consumer may be asked to replay events stored months ago. Therefore, retain:
 
-- Schema/codec đủ để đọc những version còn trong phạm vi replay.
-- Quy tắc chuyển đổi semantic giữa version cũ và model mới.
-- Cách giải mã dữ liệu được mã hóa bằng key version cũ trong giới hạn chính sách bảo mật.
-- Kiểm thử event cũ có dữ liệu hiếm hoặc thiếu field.
-- Chính sách retention và xử lý thông tin nhạy cảm trong log sự kiện.
+- Schemas/codecs sufficient to read versions still within the replay window.
+- Semantic transformation rules between old versions and the new model.
+- Means to decrypt data encrypted with old key versions within security policy limits.
+- Tests for old events containing rare data or missing fields.
+- Retention policies and handling of sensitive information in event logs.
 
-Một schema registry hoặc kiểm tra compatibility trong CI giúp phát hiện nhiều lỗi cấu trúc, nhưng **không thể thay thế kiểm thử ngữ nghĩa**. Giữ kiểu số nguyên nhưng đổi từ đồng nhỏ nhất sang đồng chính vẫn có thể làm sai số tiền.
+A schema registry or compatibility check in CI catches many structural errors, but **cannot replace semantic testing**. Keeping an integer type while switching from minor units to major units can still produce wrong monetary amounts.
 
-## 11. Cache, projection và chỉ mục tìm kiếm cũng cần tiến hóa
+## 11. Caches, Projections, and Search Indexes Also Need to Evolve
 
-Một thay đổi ở bảng nguồn có thể lan sang nhiều nơi:
+A change in a source table can ripple across many places:
 
 ~~~text
 orders in PostgreSQL
@@ -610,225 +609,225 @@ orders in PostgreSQL
     +-- export / backups
 ~~~
 
-Nếu thêm `currency` vào `orders` nhưng bỏ quên báo cáo tổng doanh thu, một câu `SUM(total_amount)` trên các loại tiền khác nhau có thể tạo con số vô nghĩa. Cache vẫn lưu object cũ có thể không deserialize với class mới. Search index vẫn có mapping cũ và không chấp nhận field mới.
+If `currency` is added to `orders` but revenue summary reports are forgotten, a `SUM(total_amount)` across different currencies can produce meaningless numbers. Caches still storing old objects may fail to deserialize with new classes. Search indexes still using old mappings may reject new fields.
 
-### 11.1. Tiến hóa read model
+### 11.1. Evolving Read Models
 
-Một cách triển khai an toàn cho projection hoặc search index:
+A safe deployment pattern for projections or search indexes:
 
-1. Tạo index/projection mới theo schema mới.
-2. Backfill từ nguồn có thẩm quyền.
-3. Bắt kịp thay đổi phát sinh trong lúc backfill bằng outbox, CDC hoặc cơ chế kiểm soát tương đương.
-4. Kiểm tra ID, số lượng, source version, checksum hoặc nội dung mẫu.
-5. Chuyển đường đọc/alias sang projection mới.
-6. Theo dõi độ trễ, lỗi mapping và tình huống dữ liệu hiếm.
-7. Chỉ dọn projection cũ sau khi không còn phụ thuộc.
+1. Create a new index/projection under the new schema.
+2. Backfill from the authoritative source.
+3. Catch up on changes occurring during backfill via outbox, CDC, or an equivalent controlled mechanism.
+4. Verify IDs, counts, source versions, checksums, or sample contents.
+5. Switch read paths/aliases to the new projection.
+6. Monitor lag, mapping errors, and rare data edge cases.
+7. Clean up the old projection only after no dependencies remain.
 
-Nếu rebuild đọc snapshot cũ mà không có bước catch-up, các thay đổi mới có thể bị **mất trên index vừa xây**, dù database nguồn vẫn đúng. Nếu event đến sai thứ tự, cần version check/idempotency ở consumer để tránh update cũ ghi đè tài liệu mới.
+If a rebuild reads an old snapshot without a catch-up step, recent changes can be **lost in the newly built index**, even though the source database is accurate. If events arrive out of order, consumer version checks/idempotency are needed to prevent old updates from overwriting newer documents.
 
-### 11.2. Dữ liệu xóa và tombstone
+### 11.2. Deleted Data and Tombstones
 
-Một event delete có thể đến trước event update cũ bị gửi lại. Nếu projection đã xóa tài liệu nhưng không giữ dấu phiên bản xóa, update cũ có thể làm tài liệu “sống lại”.
+A delete event may arrive before a redelivered old update event. If a projection deleted the document without keeping a deletion version marker, the old update can "resurrect" the document.
 
-Giải pháp có thể dùng tombstone/version, retention và cơ chế áp dụng thay đổi nguyên tử theo version của nguồn. Dọn tombstone quá sớm trong khi vẫn cho replay event cũ có thể phá khả năng chống hồi sinh.
+Solutions can use tombstones/versions, retention, and atomic version-checked updates from the source. Purging tombstones too early while still allowing old event replays can break anti-resurrection guarantees.
 
-Với dữ liệu cá nhân, retention của tombstone/outbox/log cần cân bằng với yêu cầu xóa và bảo mật; không giữ vô hạn payload nhạy cảm chỉ để dễ rebuild.
+For personal data, retention of tombstones/outbox/logs must balance deletion requirements and security; do not retain sensitive payloads indefinitely merely to ease rebuilds.
 
-### 11.3. Cache và serialized Java object
+### 11.3. Caches and Serialized Java Objects
 
-Nếu Redis cache chứa object được serialize theo tên class/field cũ, code mới có thể không đọc được. Một chiến lược là namespace key mới theo version và để cache cũ hết hạn, nhưng cần tính tới **cache stampede** khi nhiều replica cùng phải tải lại từ DB.
+If Redis caches hold objects serialized with old class/field names, new code may fail to read them. One strategy is namespacing new keys by version and letting old caches expire, while accounting for **cache stampede** when many replicas reload from the DB simultaneously.
 
-TTL không bảo đảm tương thích ngay sau deploy. Trong cửa sổ còn entry cũ, code mới phải biết xử lý hoặc chọn bỏ qua/xóa cache cũ một cách có điều tiết.
+TTL does not guarantee immediate compatibility right after deploy. During the window when old entries remain, new code must know how to handle them or selectively ignore/evict old caches in a throttled manner.
 
-## 12. Schema migration tools trong hệ sinh thái Java
+## 12. Schema Migration Tools in the Java Ecosystem
 
-**Flyway** và **Liquibase** là công cụ phổ biến để quản lý migration có thứ tự, lưu lịch sử và phối hợp triển khai. Chúng giải quyết việc **thực thi migration được kiểm soát**, không tự quyết định migration nào an toàn về nghiệp vụ.
+**Flyway** and **Liquibase** are popular tools for managing ordered migrations, storing execution history, and coordinating deployments. They solve **controlled migration execution**, not automatically determining which migration is safe for the business.
 
-Một chuỗi thay đổi điển hình:
+A typical change sequence:
 
 ~~~text
 Pull request:
-  migration EXPAND + schema/DDL review
-  cập nhật entity/repository/DTO
-  test dữ liệu lịch sử và test reader/writer cùng tồn tại
-  thiết kế backfill, metric, rollback/roll-forward
+  EXPAND migration + schema/DDL review
+  update entity/repository/DTO
+  historical data tests and coexisting reader/writer tests
+  backfill, metrics, rollback/roll-forward design
 
 Deploy:
-  chạy EXPAND trước code mới cần cột mới
-  deploy code có khả năng đọc dữ liệu cũ
-  triển khai writer mới mà vẫn giữ hợp đồng phiên bản cũ
+  run EXPAND before new code requiring new columns
+  deploy code capable of reading old data
+  deploy new writers while preserving old version contracts
   backfill + verify
-  bật tính năng mới khi đủ điều kiện
-  CONTRACT sau khi mọi consumer cũ đã rời đi
+  enable new feature when conditions are met
+  CONTRACT after all old consumers have left
 ~~~
 
-### 12.1. Không phụ thuộc ORM auto-update để di chuyển production
+### 12.1. Do Not Rely on ORM Auto-Update for Production Migrations
 
-Hibernate/JPA có thể sinh hoặc kiểm tra schema, nhưng tự thay đổi schema production có hạn chế:
+Hibernate/JPA can generate or validate schemas, but automatically altering production schemas has limitations:
 
-- Không hiểu phép chuyển đổi có ý nghĩa nghiệp vụ.
-- Không bảo đảm xử lý dữ liệu cũ bất thường.
-- Có thể chạy DDL không đúng thời điểm trong lúc nhiều instance khởi động.
-- Không quyết định batch size, lock và thời gian chạy.
-- Không tự quản lý phối hợp với consumer ngoài DB.
+- Does not understand business-meaningful data transformations.
+- Does not guarantee safe handling of anomalous historical data.
+- May run DDL at bad times when multiple instances start up.
+- Does not decide batch sizes, locks, or execution timing.
+- Does not coordinate with non-DB consumers.
 
-Nên ưu tiên migration versioned có review và ứng dụng kiểm tra mapping phù hợp; dùng chức năng tự tạo schema phù hợp hơn trong thử nghiệm hoặc môi trường được kiểm soát.
+Prefer reviewed, versioned migrations with application mapping validation; schema auto-generation is better suited for tests or controlled environments.
 
-### 12.2. DDL có thể gây khóa và không phải lệnh nào cũng chạy trong transaction
+### 12.2. DDL Can Lock and Not All Commands Run in Transactions
 
-Trong PostgreSQL, thêm index lớn đôi khi cần:
+In PostgreSQL, adding a large index sometimes requires:
 
 ~~~sql
 CREATE INDEX CONCURRENTLY idx_orders_created_at
 ON orders (created_at);
 ~~~
 
-Tùy chọn `CONCURRENTLY` giảm một số dạng blocking so với tạo index thông thường, nhưng có chi phí I/O và thời gian riêng; đặc biệt **không được chạy bên trong transaction block tường minh**. Migration tool phải được cấu hình phù hợp cho bước này.
+The `CONCURRENTLY` option reduces certain forms of blocking compared to regular index creation, but has its own I/O and duration costs; notably, **it cannot run inside an explicit transaction block**. Migration tools must be configured appropriately for this step.
 
-Cũng cần biết:
+Also keep in mind:
 
-- Một `ALTER TABLE` có thể cần lock dù chỉ thay metadata.
-- Một số phép đổi kiểu dữ liệu có thể rewrite bảng.
-- Index unique có thể thất bại nếu dữ liệu đã trùng.
-- Một bước DDL có thể làm replica lag hoặc tiêu thụ nhiều log.
-- Cú pháp và chính sách lock khác nhau giữa PostgreSQL, MySQL/InnoDB, SQL Server và Oracle.
+- An `ALTER TABLE` may require locks even if it only changes metadata.
+- Some data type changes may rewrite the table.
+- A unique index can fail if duplicate data already exists.
+- A DDL step can cause replica lag or consume substantial logs.
+- Lock syntax and policies differ across PostgreSQL, MySQL/InnoDB, SQL Server, and Oracle.
 
-Không sao chép nguyên một runbook DDL giữa các DBMS mà không đánh giá engine/phiên bản.
+Do not copy a DDL runbook verbatim across DBMSs without evaluating the engine/version.
 
-### 12.3. Chuẩn bị câu hỏi trước migration
+### 12.3. Questions to Prepare Before Migration
 
-- Lệnh có cần table rewrite hay index rebuild?
-- Chế độ khóa là gì? Có phải chờ transaction lâu?
-- Có thể đặt `lock_timeout` và `statement_timeout` phù hợp để tránh làm treo workload không?
-- Có phải chạy DDL ngoài transaction?
-- Nếu lỗi giữa chừng, migration có thể retry và trạng thái trung gian là gì?
-- Khi failover hoặc có replica lag, tác động lên ứng dụng ra sao?
-- Có rollback/roll-forward hoặc runbook khôi phục nếu phát hiện sai dữ liệu không?
+- Does the command require a table rewrite or index rebuild?
+- What is the lock mode? Could it wait behind long-running transactions?
+- Can appropriate `lock_timeout` and `statement_timeout` be set to avoid stalling workloads?
+- Must the DDL run outside a transaction?
+- If it fails mid-way, can the migration retry and what is the intermediate state?
+- During failover or replica lag, what is the impact on the application?
+- Is there a rollback/roll-forward or recovery runbook if data corruption is detected?
 
-Một migration “chạy nhanh ở máy local” không đủ bằng chứng cho production có kích thước và tải khác biệt.
+A migration that "runs fast locally" is insufficient evidence for production with different scale and load.
 
-## 13. Ranh giới transaction, isolation và writer đồng thời
+## 13. Transaction Boundaries, Isolation, and Concurrent Writers
 
-Migration có thể làm thay đổi trạng thái của nhiều hàng đang được API cập nhật. Cần thiết kế ranh giới transaction và điều kiện ghi không làm mất update.
+A migration can alter the state of many rows currently being updated by the API. Transaction boundaries and write conditions must be designed to avoid lost updates.
 
-### 13.1. Một transaction lớn hay nhiều transaction nhỏ?
+### 13.1. One Large Transaction or Many Small Transactions?
 
-Một transaction lớn có lợi thế atomicity cho toàn tập nhưng có thể giữ khóa lâu, tăng WAL/redo, tốn bộ nhớ và làm rollback chậm. Nhiều batch commit nhanh hơn về vận hành, nhưng nếu batch sau lỗi thì batch trước vẫn đã commit.
+One large transaction offers atomicity across the whole set, but can hold locks long, bloat WAL/redo, consume memory, and slow down rollbacks. Multiple small batches commit faster operationally, but if a later batch fails, earlier batches have already committed.
 
-**Hệ quả:** ứng dụng phải chấp nhận giai đoạn dữ liệu đã chuyển một phần. Reader có fallback và writer duy trì hợp đồng mới/cũ là phần của thiết kế migration, không phải giải pháp tạm tùy ý.
+**Consequence:** the application must tolerate a phase where data is partially converted. Readers with fallbacks and writers maintaining old/new contracts are part of migration design, not arbitrary temporary hacks.
 
-### 13.2. Isolation không thay thế bất biến migration
+### 13.2. Isolation Does Not Replace Migration Invariants
 
-Một transaction backfill có thể tự commit hợp lệ mà vẫn ghi đè dữ liệu mới nếu câu `UPDATE` không có điều kiện. Cần diễn đạt bất biến, ví dụ:
+A backfill transaction can commit validly yet still overwrite new data if its `UPDATE` lacks guard conditions. State the invariant, for example:
 
 ~~~text
-Nếu currency đã có giá trị hợp lệ -> backfill không sửa.
-Nếu currency NULL và đơn chắc chắn thuộc giai đoạn chỉ VND -> điền VND.
-Nếu không xác minh được currency lịch sử -> cách ly và đối soát.
+If currency already has a valid value -> backfill does not modify.
+If currency is NULL and order is definitely from the VND-only period -> fill VND.
+If historical currency cannot be verified -> isolate and reconcile.
 ~~~
 
-Từ bất biến đó mới chọn SQL, version check, locking và cách xử lý affected row count.
+From that invariant, choose the SQL, version checks, locking, and handling of affected row counts.
 
-### 13.3. Constraint là hàng rào cuối, không phải phép màu
+### 13.3. Constraints Are the Last Guardrail, Not Magic
 
-Sau khi dữ liệu hợp lệ, thêm `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK` và `NOT NULL` giúp ngăn dữ liệu mới vi phạm. Tuy nhiên:
+Once data is valid, adding `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK`, and `NOT NULL` prevents new data from violating rules. However:
 
-- Constraint không tự suy ra tiền tệ cho đơn cũ.
-- Một ràng buộc chỉ được kiểm tra/validate theo quy tắc DBMS cụ thể.
-- Dữ liệu lịch sử có thể chưa phù hợp; phải làm sạch trước.
-- Một số bất biến liên bảng cần transaction/locking hoặc thiết kế riêng.
+- Constraints do not infer currencies for old orders.
+- A constraint can only be checked/validated according to specific DBMS rules.
+- Historical data may not yet conform; it must be cleaned first.
+- Some cross-table invariants require transactions/locking or dedicated designs.
 
-Không được xem một migration DDL thành công là bằng chứng tất cả quy tắc nghiệp vụ đã đúng.
+A successful DDL migration must not be taken as proof that all business rules hold.
 
-## 14. Rollback code, roll-forward dữ liệu và backup
+## 14. Code Rollback, Data Roll-Forward, and Backups
 
-### 14.1. Rollback không phải lúc nào cũng an toàn
+### 14.1. Rollback Is Not Always Safe
 
-Thêm cột nullable thường dễ quay lại code cũ hơn so với:
+Adding a nullable column is usually easier to revert to old code than:
 
-- Bật tính năng ghi USD khi code cũ chỉ hiểu VND.
-- Xóa cột gốc sau khi đã chuyển dữ liệu.
-- Làm tròn số với precision thấp hơn, mất giá trị ban đầu.
-- Hợp nhất hai bản ghi thành một và bỏ thông tin phân biệt.
-- Mã hóa bằng khóa mà bản cũ không thể sử dụng.
+- Enabling USD writes when old code only understands VND.
+- Dropping the source column after data conversion.
+- Rounding numbers to lower precision, losing original values.
+- Merging two records into one and discarding distinguishing info.
+- Encrypting with a key the old release cannot use.
 
-Khi đã tồn tại dữ liệu mới mang ý nghĩa mà code cũ không hiểu, thường cần **roll-forward** để sửa phần mềm, hoặc một bản cũ đã được cập nhật tương thích. Không mặc định chạy `down migration` sẽ đưa toàn bộ hệ thống về trạng thái trước đó.
+Once new data exists carrying semantics that old code does not understand, **roll-forward** to fix software is usually needed, or an updated compatible old release. Do not assume running a `down migration` restores the entire system to its previous state.
 
-### 14.2. Backup cần kiểm thử khả năng restore
+### 14.2. Backups Require Restore Testing
 
-Trước migration rủi ro cao, nên có kế hoạch backup/restore phù hợp:
+Before high-risk migrations, have an appropriate backup/restore plan:
 
-- Backup có nhất quán với transaction log không?
-- RPO (mất dữ liệu cho phép) và RTO (thời gian phục hồi) là bao nhiêu?
-- Restore về snapshot cũ sẽ làm gì với các đơn hợp lệ mới tạo sau snapshot?
-- Ứng dụng, schema version và consumer có tương thích với database được restore không?
-- Backup có chứa bí mật hoặc dữ liệu cá nhân cần bảo vệ không?
+- Is the backup consistent with transaction logs?
+- What are the RPO (acceptable data loss) and RTO (recovery time)?
+- What happens to valid orders created after an old snapshot if restoring to it?
+- Are application, schema version, and consumers compatible with the restored database?
+- Do backups contain secrets or personal data requiring protection?
 
-Restore toàn database về thời điểm cũ có thể làm mất công việc kinh doanh hợp lệ. Trong nhiều tình huống, một **migration bù có kiểm toán** phù hợp hơn so với restore đè toàn bộ dữ liệu.
+Restoring the entire database to an earlier point can lose valid business activity. In many situations, an **audited compensating migration** is better suited than overwriting everything via restore.
 
-### 14.3. Phân loại tính đảo ngược
+### 14.3. Classifying Reversibility
 
-| Loại thay đổi | Ví dụ | Cách phục hồi thường cần |
+| Change Type | Example | Typical Recovery Needed |
 |---|---|---|
-| Có thể đảo khi chưa ghi mới | Thêm cột nullable chưa dùng | Rollback code hoặc bỏ cột khi đã xác minh |
-| Đảo được với dữ liệu bảo toàn | Đổi tên khi còn cả cột cũ/mới đúng | Chuyển read/write path trở lại có điều kiện |
-| Mất thông tin | Thu hẹp kiểu, làm tròn, bỏ cột gốc | Cần nguồn sao lưu hoặc xử lý bù; không tự đảo |
-| Đổi ngữ nghĩa | Bắt đầu ghi USD vào hệ chỉ VND | Roll-forward hoặc bản code cũ đã sửa tương thích |
-| Thay vật lý/engine | Upgrade storage/DB version | Quy trình backup/restore/upgrade vendor hỗ trợ |
+| Reversible before new writes | Adding an unused nullable column | Roll back code or drop column once verified |
+| Reversible with preserved data | Rename while both old/new columns are valid | Conditionally switch read/write paths back |
+| Lossy | Narrowing types, rounding, dropping source column | Requires backup source or compensating fix; not self-reversible |
+| Semantic change | Starting to write USD into a VND-only system | Roll-forward or patched compatible old code |
+| Physical/engine change | Upgrading storage/DB version | Vendor-supported backup/restore/upgrade procedures |
 
-Đánh giá “có thể rollback” ở **mức dữ liệu và nghiệp vụ**, không chỉ xem script có lệnh đảo DDL hay không.
+Evaluate "rollbackability" at the **data and business level**, not merely by whether a script has inverse DDL commands.
 
-## 15. Kiểm thử tiến hóa dữ liệu
+## 15. Testing Data Evolution
 
-Một cơ sở dữ liệu trống không thể mô phỏng đầy đủ hành vi production có dữ liệu lịch sử.
+An empty database cannot adequately simulate production behavior with historical data.
 
-### 15.1. Ma trận kiểm thử phiên bản
+### 15.1. Version Test Matrix
 
-| Trường hợp | Điều cần kiểm tra |
+| Scenario | What to Verify |
 |---|---|
-| App v1 + schema cũ | Chức năng cũ còn đúng |
-| App v1 + schema đã expand | Code cũ không lỗi khi cột mới xuất hiện |
-| App v2 + schema expand + hàng cũ | Fallback/adapter đọc đúng dữ liệu lịch sử |
-| App v1/v2 chạy song song | Không xuất hiện ghi hoặc hiểu sai ngữ nghĩa |
-| App v2 + backfill một phần | Hàng chưa/đã chuyển đều đọc đúng |
-| App v2 + schema đã contract | Không còn tham chiếu cột/format cũ |
-| Consumer cũ + event mới | Có tương thích theo hợp đồng hoặc được nâng cấp trước |
-| Consumer mới + event cũ | Có thể replay và chuyển đổi ngữ nghĩa |
-| Restore backup cũ | App/schema được đưa về trạng thái tương thích |
-| Backfill dừng rồi chạy lại | Không nhân đôi hoặc ghi đè dữ liệu mới |
+| App v1 + old schema | Old features still work |
+| App v1 + expanded schema | Old code does not fail when new columns appear |
+| App v2 + expanded schema + old rows | Fallback/adapter reads historical data properly |
+| App v1/v2 running concurrently | No erroneous writes or semantic misinterpretations occur |
+| App v2 + partial backfill | Both converted and unconverted rows read accurately |
+| App v2 + contracted schema | No references to old columns/formats remain |
+| Old consumer + new event | Compatible per contract or upgraded beforehand |
+| New consumer + old event | Can replay and transform semantics |
+| Restore old backup | App/schema brought to compatible state |
+| Backfill stopped then restarted | Does not duplicate or overwrite new data |
 
-### 15.2. Bộ dữ liệu thử có trường hợp khó
+### 15.2. Test Datasets with Difficult Cases
 
-Nên có:
+Include:
 
-- Giá trị `NULL`, chuỗi rỗng và field thiếu.
-- Số quá lớn, số thập phân nhiều chữ số, precision khác nhau.
-- Unicode, dấu tiếng Việt và những ngôn ngữ khác.
-- Ngày gần ranh giới múi giờ/DST.
-- Mã trạng thái/enum cũ, giá trị chưa biết.
-- Dữ liệu duplicate/orphan từng được hệ thống cũ chấp nhận.
-- Bản ghi thay đổi đồng thời với backfill.
-- Đơn lịch sử không thể suy ra trường mới một cách chắc chắn.
+- `NULL` values, empty strings, and missing fields.
+- Very large numbers, high-decimal numbers, varying precisions.
+- Unicode, Vietnamese diacritics, and other languages.
+- Dates near time zone/DST boundaries.
+- Legacy status/enum codes and unknown values.
+- Duplicate/orphan data previously accepted by the old system.
+- Records modified concurrently with backfill.
+- Historical orders from which new fields cannot be reliably inferred.
 
-### 15.3. Failure injection và kiểm thử đồng thời
+### 15.3. Failure Injection and Concurrency Testing
 
-Điều khiển hai session:
+Coordinate two sessions:
 
 ~~~text
-Migration: đọc hàng 42 có currency NULL
-API mới:   điền currency USD cho hàng 42
-Migration: cố backfill VND
+Migration: reads row 42 with currency NULL
+New API:   fills currency USD for row 42
+Migration: attempts to backfill VND
 
-Expected: migration không được ghi đè USD.
+Expected: migration must not overwrite USD.
 ~~~
 
-Tương tự, nên kiểm tra job crash sau commit batch nhưng trước khi ghi log, network failure quanh commit, lock timeout trong DDL, index rebuild trong lúc nguồn có cập nhật và consumer đọc event lịch sử.
+Similarly, test job crashes after batch commit but before logging, network failures around commit, DDL lock timeouts, index rebuilds during source updates, and consumers reading historical events.
 
-Kiểm thử phải xác nhận **trạng thái cuối của DB và các bất biến**, không chỉ assert rằng một mock repository đã được gọi.
+Tests must verify **final DB state and invariants**, not merely assert that a mock repository was called.
 
-### 15.4. Đối chiếu dữ liệu trước và sau
+### 15.4. Pre- and Post-Migration Data Reconciliation
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT COUNT(*) AS missing_currency
@@ -845,156 +844,156 @@ WHERE currency IS NOT NULL
   AND currency NOT IN ('VND', 'USD', 'EUR');
 ~~~
 
-Các mã currency ở ví dụ chỉ minh họa. Một phép đối chiếu số tiền phải dùng cùng currency/đơn vị và quy tắc làm tròn; không cộng đơn USD và VND thành một tổng không ghi đơn vị.
+Currency codes in the example are illustrative. Monetary reconciliation must use consistent currencies/units and rounding rules; do not sum USD and VND orders into an unlabeled total.
 
-Ngoài row count, nên có checksum, tập khóa, dữ liệu mẫu, chênh lệch phiên bản hoặc phép kiểm tổng phù hợp với loại chuyển đổi.
+Beyond row counts, include checksums, key sets, sample data, version diffs, or aggregate checks appropriate to the conversion type.
 
-## 16. Giám sát và runbook triển khai
+## 16. Monitoring and Deployment Runbooks
 
-### 16.1. Chỉ số quan trọng
+### 16.1. Key Metrics
 
-| Chỉ số | Câu hỏi |
+| Metric | Question Answered |
 |---|---|
-| Schema migration version | Schema nào đã được triển khai ở từng môi trường? |
-| Backfill remaining/completed | Bao nhiêu hàng còn cần chuyển? |
-| Backfill throughput/errors | Job chạy nhanh và ổn định không? |
-| Rows requiring manual reconciliation | Có dữ liệu lịch sử mơ hồ hoặc sai không? |
-| DDL/row lock wait | Migration có chặn request không? |
-| DB CPU/I/O/WAL/replica lag | Chi phí chuyển đổi ảnh hưởng DB ra sao? |
-| App error rate, p95/p99 | Code mới có làm lỗi/chậm hơn không? |
-| Old-format read/write count | Còn client hoặc job phụ thuộc dữ liệu cũ không? |
-| Projection/search lag | Bản sao đã bắt kịp thay đổi nguồn chưa? |
-| Event deserialization failures | Consumer còn đọc được payload lịch sử không? |
+| Schema migration version | Which schema is deployed in each environment? |
+| Backfill remaining/completed | How many rows still need conversion? |
+| Backfill throughput/errors | Is the job running fast and stably? |
+| Rows requiring manual reconciliation | Is there ambiguous or invalid historical data? |
+| DDL/row lock wait | Is the migration blocking requests? |
+| DB CPU/I/O/WAL/replica lag | How is conversion cost affecting the DB? |
+| App error rate, p95/p99 | Is new code causing more errors or latency? |
+| Old-format read/write count | Are clients or jobs still depending on old data? |
+| Projection/search lag | Have copies caught up with source changes? |
+| Event deserialization failures | Can consumers still read historical payloads? |
 
-Migration tool báo thành công mới chỉ là một mốc. Cần tiếp tục quan sát sau khi bật tính năng mới và khi các job/consumer ít chạy bắt đầu hoạt động.
+A migration tool reporting success is only one milestone. Continue observing after enabling the new feature and once infrequently running jobs/consumers execute.
 
-### 16.2. Runbook trước, trong và sau
+### 16.2. Pre-, During-, and Post-Deployment Runbook
 
-**Trước triển khai:**
+**Before deployment:**
 
-1. Ghi rõ động lực thay đổi, hợp đồng cũ/mới và bất biến.
-2. Liệt kê producer, consumer, báo cáo, cache, search, export và backup.
-3. Lập ma trận phiên bản code/schema/format và thứ tự deploy.
-4. Đo DDL lock/rewrite/index cost và dự phòng tải.
-5. Chuẩn bị metric, alert, kill switch, backfill checkpoint và kế hoạch khôi phục.
-6. Test với dữ liệu có đặc tính giống production.
+1. Document change motivation, old/new contracts, and invariants.
+2. Inventory producers, consumers, reports, caches, search, exports, and backups.
+3. Build a code/schema/format version matrix and deployment order.
+4. Measure DDL lock/rewrite/index cost and plan load headroom.
+5. Prepare metrics, alerts, kill switches, backfill checkpoints, and recovery plans.
+6. Test with data having production-like characteristics.
 
-**Trong triển khai:**
+**During deployment:**
 
-1. Chạy EXPAND trước khi code mới phụ thuộc cột mới.
-2. Deploy reader/writer tương thích và giữ feature gate khi cần.
-3. Backfill theo lô với ngưỡng tải được kiểm soát.
-4. Xử lý các hàng lỗi, theo dõi độ lệch và khôi phục job sau failure.
-5. Xác minh không còn writer/reader cũ trước khi bật hành vi mới hoặc contract.
+1. Run EXPAND before new code depends on new columns.
+2. Deploy compatible readers/writers and keep feature gates when needed.
+3. Backfill in batches under controlled load thresholds.
+4. Handle failed rows, monitor drift, and recover jobs after failures.
+5. Verify no old writers/readers remain before enabling new behavior or contracting.
 
-**Sau triển khai:**
+**After deployment:**
 
-1. Kiểm tra ràng buộc, chỉ số lỗi và data reconciliation.
-2. Kiểm tra consumer/event replay và projection.
-3. Theo dõi qua đủ chu kỳ sử dụng, kể cả job chạy theo ngày/tuần.
-4. Chỉ xóa cấu trúc cũ sau khi hết phụ thuộc và dữ liệu đã được bảo toàn.
-5. Lưu quyết định migration và ý nghĩa dữ liệu để phục vụ thay đổi tương lai.
+1. Check constraints, error metrics, and data reconciliation.
+2. Verify consumer/event replay and projections.
+3. Monitor through full operational cycles, including daily/weekly jobs.
+4. Drop old structures only after dependencies are gone and data is preserved.
+5. Record migration decisions and data semantics for future changes.
 
-## 17. Sai lầm thường gặp
+## 17. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Remedy |
 |---|---|---|
-| Sửa schema trong một deploy duy nhất | Phá các replica và job cũ | Expand–migrate–contract |
-| Code mới chỉ đọc dữ liệu mới | Không đọc được hàng lịch sử | Fallback/adapter và backfill |
-| Bật format/đơn vị mới khi reader cũ còn chạy | Sai ngữ nghĩa, đôi khi không phát sinh exception | Feature gate, ma trận compatibility |
-| Backfill ghi đè từ snapshot cũ | Mất cập nhật concurrent | SQL có điều kiện/version check |
-| Backfill mọi hàng trong một transaction | Lock/log lớn, khó phục hồi | Batch nhỏ, checkpoint, giám sát |
-| Chỉ dùng default để lấp dữ liệu không biết | Tạo dữ liệu “hợp lệ” nhưng sai | Đối soát và cách ly ngoại lệ |
-| Thấy migration version mới là đã hoàn tất | Backfill/consumer có thể chưa sẵn sàng | Theo dõi trạng thái dữ liệu riêng |
-| Tin JSON schema hợp lệ là đủ | Consumer có thể hiểu sai field | Test producer–consumer và semantic contract |
-| Tin ORM auto-update là migration production | Không kiểm soát chuyển đổi/DDL | Công cụ migration có review |
-| Quên event/cache/search | Dữ liệu dẫn xuất bị lệch | Versioning, rebuild, replay |
-| Tin down migration luôn đảo được dữ liệu | Mất thông tin đã ghi | Phân loại khả năng rollback, roll-forward |
-| Không kiểm thử restore | Backup có thể không dùng được trong tình huống thật | Rehearsal và runbook |
-| Dừng monitoring ngay sau deploy | Lỗi chỉ xuất hiện ở job/consumer chạy muộn | Quan sát nhiều chu kỳ |
+| Changing schema in a single deploy | Breaks replicas and old jobs | Expand–migrate–contract |
+| New code reads only new data | Cannot read historical rows | Fallback/adapter and backfill |
+| Enabling new format/unit while old readers run | Semantic errors, sometimes without exceptions | Feature gate, compatibility matrix |
+| Backfill overwriting from stale snapshots | Lost concurrent updates | Conditional SQL/version check |
+| Backfilling all rows in one transaction | Large locks/logs, hard to recover | Small batches, checkpoints, monitoring |
+| Using defaults to fill unknown data | Creates "valid" yet wrong data | Reconcile and isolate exceptions |
+| Treating a new migration version as complete | Backfill/consumers may not be ready | Track data state separately |
+| Trusting JSON schema validity alone | Consumers may misinterpret fields | Producer–consumer and semantic contract tests |
+| Relying on ORM auto-update for production migrations | Uncontrolled transformations/DDL | Reviewed migration tooling |
+| Forgetting events/caches/search | Derived data diverges | Versioning, rebuild, replay |
+| Assuming down migrations always reverse data | Loss of written information | Classify rollbackability, roll-forward |
+| Not testing restores | Backups may be unusable in real incidents | Rehearsal and runbook |
+| Stopping monitoring right after deploy | Bugs surface only in late-running jobs/consumers | Observe multiple cycles |
 
-## 18. Bài tập vận dụng
+## 18. Practical Exercises
 
-### Bài 1. Mã Java mới và dữ liệu cũ
+### Exercise 1. New Java Code and Old Data
 
-Một service thêm trường bắt buộc `customerType` vào entity và DB. Vì sao không thể chỉ thay class rồi deploy?
+A service adds a required `customerType` field to its entity and DB. Why can't you just change the class and deploy?
 
-**Gợi ý:** Hàng cũ còn thiếu, writer cũ còn ghi thiếu và consumer có thể chưa biết trường mới. Cần expand, reader tương thích, backfill rồi mới siết constraint.
+**Hint:** Old rows lack it, old writers omit it, and consumers may not know the new field yet. Expand, deploy compatible readers, backfill, and only then tighten constraints.
 
-### Bài 2. Thêm currency
+### Exercise 2. Adding Currency
 
-Khi nào an toàn để bắt đầu ghi đơn USD trong case study?
+When is it safe to start writing USD orders in the case study?
 
-**Gợi ý:** Khi tất cả reader/consumer liên quan đều hiểu currency và không còn đường code mặc định mọi đơn là VND; cột được thêm trước đó chưa đủ.
+**Hint:** Once all relevant readers/consumers understand `currency` and no code path defaults all orders to VND; merely having the column added earlier is not enough.
 
-### Bài 3. Backfill cạnh tranh
+### Exercise 3. Contended Backfill
 
-Job đã đọc `currency IS NULL` trước khi API ghi USD, rồi chuẩn bị ghi VND. Cần làm gì?
+A job read `currency IS NULL` right before the API wrote USD, and is about to write VND. What should be done?
 
-**Gợi ý:** `UPDATE ... WHERE currency IS NULL` hoặc optimistic version check, cùng kiểm thử hai transaction đồng thời.
+**Hint:** `UPDATE ... WHERE currency IS NULL` or optimistic version checks, along with tests for two concurrent transactions.
 
-### Bài 4. Siết ràng buộc
+### Exercise 4. Tightening Constraints
 
-Một bảng có 10.000 hàng null trong cột sắp đặt `NOT NULL`. Có thể chỉ chạy `ALTER COLUMN SET NOT NULL` không?
+A table has 10,000 null rows in a column about to be made `NOT NULL`. Can you just run `ALTER COLUMN SET NOT NULL`?
 
-**Gợi ý:** Cần xác minh dữ liệu, backfill và writer trước. Đánh giá thời gian lock/validation trên DBMS và phiên bản thật.
+**Hint:** Verify data, backfill, and writers first. Evaluate lock/validation duration on the actual DBMS and version.
 
-### Bài 5. Đổi event JSON
+### Exercise 5. Changing JSON Events
 
-Consumer cũ chỉ đọc `totalCents`, producer mới chỉ gửi `totalMinorUnits` và `currency`. Vì sao có thể hỏng dù JSON vẫn hợp lệ?
+Old consumers only read `totalCents`, while the new producer only sends `totalMinorUnits` and `currency`. Why can things break even though the JSON is valid?
 
-**Gợi ý:** Consumer không còn thấy field cũ và có thể hiểu sai đơn vị. Cần adapter/version hợp đồng và thử với cả hai phiên bản.
+**Hint:** Consumers no longer see the old field and may misinterpret units. Version/adapt the contract and test with both versions.
 
-### Bài 6. Vấn đề khi rollback
+### Exercise 6. Rollback Trouble
 
-Sau khi ghi một nghìn đơn USD, nhóm định rollback app về v1 chỉ hiểu VND. Có an toàn không?
+After writing a thousand USD orders, the team plans to roll back the app to v1 which only understands VND. Is this safe?
 
-**Gợi ý:** Không. Đây là điểm không tương thích ngữ nghĩa; cần roll-forward hoặc bản v1 đã biết xử lý currency mới.
+**Hint:** No. This is a point of semantic incompatibility; use roll-forward or a v1 build patched to handle the new currency.
 
-### Bài 7. Protobuf field tags
+### Exercise 7. Protobuf Field Tags
 
-Một field Protobuf không còn dùng; có nên tái sử dụng ngay tag number cho một ý nghĩa khác?
+A Protobuf field is no longer used; should its tag number be immediately reused for a different meaning?
 
-**Gợi ý:** Không. Payload cũ có thể bị giải mã sai; dùng cơ chế reserved field number/name.
+**Hint:** No. Old payloads could be decoded incorrectly; use `reserved` field numbers/names.
 
-### Bài 8. Backfill đã chạy xong, index chưa bắt kịp
+### Exercise 8. Backfill Finished, Index Has Not Caught Up
 
-Index mới được tạo từ snapshot trong lúc nguồn vẫn nhận cập nhật. Cần làm gì trước khi chuyển alias?
+A new index was built from a snapshot while the source kept receiving updates. What must happen before switching the alias?
 
-**Gợi ý:** Bắt kịp delta từ mốc snapshot bằng event/CDC hoặc quét bù và xác minh source version, dữ liệu và lag.
+**Hint:** Catch up on the delta since the snapshot via events/CDC or a catch-up scan, and verify source versions, data, and lag.
 
-### Bài 9. Chuyển kiểu số tiền
+### Exercise 9. Changing Monetary Types
 
-Từ `DOUBLE PRECISION` sang `NUMERIC(18,2)` có phải chỉ là đổi DDL?
+Is moving from `DOUBLE PRECISION` to `NUMERIC(18,2)` just a DDL change?
 
-**Gợi ý:** Không. Cần kiểm tra precision lịch sử, rounding, đơn vị, dữ liệu đã quyết toán và cách Java dùng `BigDecimal`.
+**Hint:** No. Check historical precision, rounding, units, settled data, and how Java uses `BigDecimal`.
 
-### Bài 10. Kế hoạch phục hồi
+### Exercise 10. Recovery Planning
 
-Một migration đã xóa cột chứa dữ liệu lịch sử không được sao chép ở đâu khác. Script down tạo lại cột đó có phục hồi được dữ liệu không?
+A migration dropped a column containing historical data not copied anywhere else. Does a down script recreating that column restore the data?
 
-**Gợi ý:** Không. Tạo lại cấu trúc không tạo lại giá trị đã mất; cần nguồn backup/đối soát hoặc giải pháp bù.
+**Hint:** No. Recreating structure does not recreate lost values; backups/reconciliation sources or compensating logic are needed.
 
-### Bài 11. Migration tool báo thành công
+### Exercise 11. Migration Tool Reports Success
 
-Flyway đã đánh dấu schema version mới, nhưng backfill còn 20% và consumer vẫn đọc format cũ. Có thể CONTRACT ngay không?
+Flyway marked the new schema version as applied, yet backfill is 20% incomplete and consumers still read the old format. Can we CONTRACT immediately?
 
-**Gợi ý:** Không. Schema version không chứng minh dữ liệu và mọi dependent system đã sẵn sàng. Chỉ contract sau khi hoàn tất điều kiện đã định.
+**Hint:** No. Schema version does not prove data and all dependent systems are ready. Contract only after defined conditions are satisfied.
 
-### Bài 12. Dữ liệu lịch sử không rõ nghĩa
+### Exercise 12. Ambiguous Historical Data
 
-Một nhóm đơn cũ có `total_amount` nhưng không có nguồn xác nhận currency. Có nên điền VND mặc định để đạt 100% backfill?
+A group of old orders has `total_amount` but no source confirming `currency`. Should VND be filled by default to reach 100% backfill?
 
-**Gợi ý:** Không. Phải phân loại, đối soát và ghi lại quyết định nghiệp vụ có thể kiểm toán; không biến giả định không chắc thành dữ liệu “hợp lệ”.
+**Hint:** No. Classify, reconcile, and record an auditable business decision; do not turn uncertain assumptions into "valid" data.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Dữ liệu sống lâu hơn mã nguồn.** Schema và format phải tiến hóa khi nghiệp vụ, quy mô, truy vấn, bảo mật và công nghệ thay đổi.
-- **Tương thích gồm cả ngữ nghĩa.** Code cũ/mới cần hiểu đúng đơn vị, trạng thái, kiểu dữ liệu và các bản ghi lịch sử, chứ không chỉ parse được cấu trúc.
-- **Thay đổi theo pha.** Expand schema, deploy reader/writer tương thích, backfill với kiểm soát cạnh tranh, verify rồi contract.
-- **Backfill là ghi dữ liệu thật.** Transaction ngắn, idempotency, checkpoint, version/condition check và reconciliation là các công cụ thiết yếu.
-- **Không dựa riêng vào tool.** Flyway/Liquibase, Hibernate và schema registry hỗ trợ kỹ thuật; tính đúng đắn phải được định nghĩa và kiểm thử.
-- **Bản sao cũng phải tiến hóa.** Cache, event, search index, báo cáo và backup cần tương thích hoặc có kế hoạch rebuild/replay.
-- **Rollback code khác rollback dữ liệu.** Khi đã ghi dữ liệu mang nghĩa mới, cần kế hoạch roll-forward và phục hồi có kiểm chứng.
+- **Data outlives code.** Schemas and formats must evolve as business rules, scale, queries, security, and technology change.
+- **Compatibility includes semantics.** Old and new code must interpret units, statuses, data types, and historical records accurately, not just parse structures.
+- **Change in phases.** Expand schema, deploy compatible readers/writers, backfill with concurrency control, verify, then contract.
+- **Backfill is real data writing.** Short transactions, idempotency, checkpoints, version/condition checks, and reconciliation are essential tools.
+- **Do not rely solely on tools.** Flyway/Liquibase, Hibernate, and schema registries provide technical mechanics; correctness must be defined and tested.
+- **Copies must evolve too.** Caches, events, search indexes, reports, and backups need compatibility or rebuild/replay plans.
+- **Code rollback differs from data rollback.** Once data carrying new semantics is written, verified roll-forward and recovery plans are needed.
 
-Một migration thành công không chỉ là chạy xong câu `ALTER TABLE`; đó là quá trình **chuyển hệ thống từ hợp đồng dữ liệu cũ sang hợp đồng mới mà không đánh mất tính đúng đắn của dữ liệu đã lưu và các thao tác đang diễn ra**. Thiết kế có tương thích, thay đổi từng bước, đối soát trên dữ liệu thật và quan sát sau triển khai giúp lớp persistence Java phát triển cùng sản phẩm thay vì trở thành điểm nghẽn khi yêu cầu thay đổi.
+A successful migration is not just finishing an `ALTER TABLE` statement; it is the process of **moving a system from an old data contract to a new contract without losing correctness of stored data or ongoing operations**. Compatibility-oriented design, incremental changes, verification on real data, and post-deployment observability allow the Java persistence layer to evolve alongside the product instead of becoming a bottleneck when requirements change.

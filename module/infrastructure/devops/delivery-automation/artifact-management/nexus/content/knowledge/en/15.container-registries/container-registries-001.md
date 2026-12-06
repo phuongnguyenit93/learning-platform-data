@@ -1,108 +1,108 @@
-# Xác định phạm vi hỗ trợ Docker và OCI theo phiên bản Nexus Repository
+# Determining Docker and OCI Support Scope by Nexus Repository Version
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Sonatype Nexus Repository** có thể lưu và phân phối container image trong chuỗi build và phát hành. Khi khảo sát một instance, câu hỏi “Nexus có hỗ trợ Docker/OCI không?” chưa đủ chính xác. Cần tách ba lớp: **Docker Registry API**, **OCI image compatibility trong Docker repository**, và **native OCI repository format**.
+**Sonatype Nexus Repository** can store and distribute container images in build and release pipelines. When inspecting an instance, asking "Does Nexus support Docker/OCI?" is not precise enough. Three layers must be separated: **Docker Registry API**, **OCI image compatibility within a Docker repository**, and **native OCI repository format**.
 
-Bài học thuộc chương **Container**; mục tiêu là xác định phạm vi hỗ trợ theo phiên bản, chọn đúng loại repository và kiểm chứng bằng client phù hợp. Nội dung gắn với nhiệm vụ vận hành Nexus: quản lý Hosted/Proxy/Group, kiểm soát quyền truy cập, định tuyến registry, lưu trữ, CI/CD, nâng cấp và xử lý sự cố.
+This lesson belongs to the **Container** chapter; the objective is to determine support scope by version, choose the right repository type, and verify with appropriate clients. The content connects to Nexus operational tasks: managing Hosted/Proxy/Group repositories, access control, registry routing, storage, CI/CD, upgrades, and troubleshooting.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định Nexus version/build, edition và deployment self-hosted hay Cloud.
-2. Phân biệt Docker Registry API, OCI image support và native OCI format; hiểu các mốc 3.71, 3.83, 3.94 và 3.99.
-3. Chọn Docker hoặc OCI Hosted/Proxy/Group theo workflow và khả năng client.
-4. Xác định routing path-based, port connector hoặc subdomain, TLS và Bearer token authentication.
-5. Kiểm tra manifest, multi-architecture image, layer và OCI artifact/referrer.
-6. Lập kế hoạch nâng cấp/migration/regression test mà không làm hỏng manifest, blob hoặc quyền truy cập.
+1. Identify the Nexus version/build, edition, and whether the deployment is self-hosted or Cloud.
+2. Distinguish between Docker Registry API, OCI image support, and the native OCI format; understand the 3.71, 3.83, 3.94, and 3.99 milestones.
+3. Choose Docker or OCI Hosted/Proxy/Group based on workflow and client capabilities.
+4. Identify path-based, connector port, or subdomain routing, TLS, and Bearer token authentication.
+5. Inspect manifests, multi-architecture images, layers, and OCI artifacts/referrers.
+6. Plan upgrades/migrations/regression tests without corrupting manifests, blobs, or access permissions.
 
-> **Mốc tài liệu:** 30/11/2026. Các ngưỡng phiên bản bên dưới dựa trên tài liệu Sonatype hiện hành tại thời điểm này. Hãy đối chiếu release notes của đúng build và edition trước khi triển khai production.
+> **Documentation baseline:** November 30, 2026. The version thresholds below are based on current Sonatype documentation at this time. Cross-check the release notes of the exact build and edition before deploying to production.
 
-## 2. Bản đồ phiên bản: Docker và OCI không phải một mốc duy nhất
+## 2. Version Map: Docker and OCI Are Not a Single Milestone
 
-| Nexus Repository | Khả năng được công bố | Cách hiểu đúng |
+| Nexus Repository | Published Capability | Correct Interpretation |
 |---|---|---|
-| Nexus Repository 3 trước 3.71 | Docker repository và Docker Registry API V1/V2 theo khả năng của bản tương ứng | Có thể quản lý Docker image; không suy ra đã hỗ trợ đầy đủ OCI image |
-| **3.71.0 trở lên** | **Docker repository hỗ trợ OCI Image Specification 1.0.0 và 1.0.1** | OCI image có thể hoạt động qua Docker repository trong giới hạn tương thích; đây chưa phải native OCI repository |
-| **3.83.0 trở lên** | **Path-based routing cho Docker repository** | Có thêm định tuyến tên repository trong path; không phải mốc bắt đầu hỗ trợ Docker |
-| **3.94.0 trở lên** | **Native OCI repository format** với Hosted, Proxy, Group | Có thể quản lý OCI images và artifact qua format OCI riêng, theo OCI Distribution Specification |
-| **3.94.0 trở lên** | OCI 1.1 Referrers API và supply-chain metadata theo tài liệu OCI | Hỗ trợ signatures, SBOM, attestations và artifact liên kết với image; cần test đúng edition/build |
-| **Từ 3.99** | Tài liệu OCI nêu OCI Group có thể được cấu hình như **writable repository** | Mốc tương lai so với dòng 3.98.x mới nhất ngày 30/11/2026; không giả định 3.94–3.98 có chức năng này |
+| Nexus Repository 3 prior to 3.71 | Docker repositories and Docker Registry API V1/V2 per the capabilities of the corresponding release | Can manage Docker images; do not infer full OCI image support |
+| **3.71.0 and later** | **Docker repositories support OCI Image Specification 1.0.0 and 1.0.1** | OCI images can work through a Docker repository within compatibility limits; this is not yet a native OCI repository |
+| **3.83.0 and later** | **Path-based routing for Docker repositories** | Adds routing by repository name in the path; this is not the milestone when Docker support began |
+| **3.94.0 and later** | **Native OCI repository format** with Hosted, Proxy, Group | Can manage OCI images and artifacts via a dedicated OCI format, following the OCI Distribution Specification |
+| **3.94.0 and later** | OCI 1.1 Referrers API and supply-chain metadata per OCI documentation | Supports signatures, SBOMs, attestations, and artifacts linked to an image; must be tested on the exact edition/build |
+| **From 3.99** | OCI documentation states an OCI Group can be configured as a **writable repository** | Future milestone relative to the latest 3.98.x line as of November 30, 2026; do not assume 3.94–3.98 has this capability |
 
-### 2.1. Ba kết luận phải ghi riêng
+### 2.1. Three Conclusions to Record Separately
 
-**A — Docker Registry API.** Nexus hỗ trợ Docker client theo Registry API V1/V2. V2 là giao thức hiện đại được Docker Hub và phần lớn registry sử dụng. V1 có thể được bật làm fallback cho một số client/search workflow cũ. Đây là khả năng của Docker repository configuration.
+**A — Docker Registry API.** Nexus supports Docker clients via Registry API V1/V2. V2 is the modern protocol used by Docker Hub and most registries. V1 can be enabled as a fallback for certain legacy client/search workflows. This is a capability of the Docker repository configuration.
 
-**B — OCI images qua Docker repository.** Tài liệu Docker Registry của Sonatype ghi Docker repositories hỗ trợ **OCI Specification 1.0.0 và 1.0.1 từ Nexus 3.71**. Đây là khả năng tương thích image manifest/media type trong Docker format. Nó **không tự cung cấp** native OCI artifact/referrer workflow.
+**B — OCI images via Docker repository.** Sonatype's Docker Registry documentation states that Docker repositories support **OCI Specification 1.0.0 and 1.0.1 starting in Nexus 3.71**. This is image manifest/media type compatibility within the Docker format. It **does not automatically provide** native OCI artifact/referrer workflows.
 
-**C — Native OCI repository.** Sonatype công bố **OCI repositories mới trong 3.94.0**. Native format triển khai OCI Distribution Specification; cho phép dùng Hosted/Proxy/Group với OCI-compatible tools và artifact ngoài image. Nếu yêu cầu lưu SBOM, signature hoặc attestation dạng OCI artifact, phải xem khả năng này thay vì chỉ dựa vào Docker format.
+**C — Native OCI repository.** Sonatype announced **new OCI repositories in 3.94.0**. The native format implements the OCI Distribution Specification; it allows using Hosted/Proxy/Group with OCI-compatible tools and non-image artifacts. If there is a requirement to store SBOMs, signatures, or attestations as OCI artifacts, this capability must be evaluated rather than relying solely on the Docker format.
 
-Nguồn đối chiếu: [Docker Registry](https://help.sonatype.com/en/docker-registry.html), [OCI Repositories](https://help.sonatype.com/en/oci-repositories.html), [Nexus 3.94.x Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-94-0-release-notes.html).
+Reference sources: [Docker Registry](https://help.sonatype.com/en/docker-registry.html), [OCI Repositories](https://help.sonatype.com/en/oci-repositories.html), [Nexus 3.94.x Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-94-0-release-notes.html).
 
-## 3. Phân biệt Docker image, OCI image và OCI artifact
+## 3. Distinguishing Docker Image, OCI Image, and OCI Artifact
 
-| Đối tượng | Chuẩn/giao thức | Ví dụ | Cách Nexus có thể quản lý |
+| Object | Standard/Protocol | Example | How Nexus Can Manage It |
 |---|---|---|---|
-| Docker image | Docker Registry HTTP API V2; Docker image manifest | Image team/api:1.2.3, config và layers | Docker Hosted/Proxy/Group |
-| OCI image | OCI Image Specification; OCI Distribution | Manifest, config, layers | Docker repository có OCI image compatibility từ 3.71; native OCI từ 3.94 |
-| OCI image index | OCI Image Index / Docker manifest list | Một tag phục vụ linux/amd64 và linux/arm64 | Kiểm tra index và từng platform |
-| OCI artifact | OCI Distribution và artifact metadata | Helm chart, SBOM, signature, attestation | Native OCI repository từ 3.94 |
-| OCI referrer | OCI 1.1 Referrers API | SBOM/signature liên kết với subject image digest | Native OCI feature; xác minh endpoint/referrer discovery |
+| Docker image | Docker Registry HTTP API V2; Docker image manifest | Image team/api:1.2.3, config, and layers | Docker Hosted/Proxy/Group |
+| OCI image | OCI Image Specification; OCI Distribution | Manifest, config, layers | Docker repository with OCI image compatibility from 3.71; native OCI from 3.94 |
+| OCI image index | OCI Image Index / Docker manifest list | One tag serving linux/amd64 and linux/arm64 | Inspect the index and each platform |
+| OCI artifact | OCI Distribution and artifact metadata | Helm chart, SBOM, signature, attestation | Native OCI repository from 3.94 |
+| OCI referrer | OCI 1.1 Referrers API | SBOM/signature linked to a subject image digest | Native OCI feature; verify endpoint/referrer discovery |
 
-Một **OCI image vẫn là container image**, nhưng một **OCI artifact không nhất thiết là image có thể chạy bằng docker run**. Ví dụ Helm chart có thể được lưu theo OCI; SBOM và attestation có thể được phát hành thành artifact liên kết với image digest; ORAS có thể push/pull artifact tổng quát theo OCI Distribution.
+An **OCI image is still a container image**, whereas an **OCI artifact is not necessarily an image runnable with docker run**. For example, a Helm chart can be stored as OCI; SBOMs and attestations can be published as artifacts linked to an image digest; ORAS can push/pull generic artifacts according to OCI Distribution.
 
-**Docker format tương thích OCI image** không có nghĩa nó hỗ trợ mọi loại OCI artifact, media type, referrer và supply-chain relationship. Khi yêu cầu vượt quá image manifest/layer cơ bản, hãy xác minh native OCI format.
+**Docker format compatibility with OCI images** does not mean it supports every type of OCI artifact, media type, referrer, and supply-chain relationship. When requirements go beyond basic image manifests/layers, verify the native OCI format.
 
-### 3.1. Từ image tag tới digest
+### 3.1. From Image Tag to Digest
 
-Tag như `team/api:1.2.3` là tham chiếu dễ đọc và có thể thay đổi nếu deployment policy cho phép. Digest như `sha256:...` nhận diện nội dung manifest theo bytes. Để kiểm chứng một bản phát hành, lưu:
+A tag such as `team/api:1.2.3` is a human-readable reference and can change if deployment policy allows it. A digest such as `sha256:...` identifies manifest content by bytes. To verify a release, record:
 
-- Registry host và image path.
-- Tag được phát hành.
-- Manifest digest và, nếu có, image index digest.
-- Platform đã kiểm thử.
-- CI build ID, commit, provenance và thời điểm publish.
+- Registry host and image path.
+- Published tag.
+- Manifest digest and, if applicable, image index digest.
+- Tested platforms.
+- CI build ID, commit, provenance, and publish timestamp.
 
-Không dùng riêng tag `latest` để chứng minh một deploy tái lập được. Với release production, ưu tiên digest đã được kiểm tra hoặc tag bất biến theo chính sách.
+Do not rely solely on the `latest` tag to prove a deployment is reproducible. For production releases, prefer a verified digest or an immutable tag enforced by policy.
 
-## 4. Ma trận phạm vi Docker và OCI theo tính năng
+## 4. Docker and OCI Scope Matrix by Feature
 
-| Tính năng | Docker repository trước 3.71 | Docker repository từ 3.71 | Native OCI từ 3.94 |
+| Feature | Docker repository prior to 3.71 | Docker repository from 3.71 | Native OCI from 3.94 |
 |---|:---:|:---:|:---:|
-| Docker Registry API V1/V2 | Có theo cấu hình | Có theo cấu hình | Dùng OCI Distribution API; client tương thích có thể tương tác |
-| Docker Hosted/Proxy/Group | Có | Có | OCI có Hosted/Proxy/Group riêng |
-| OCI image 1.0.0/1.0.1 qua Docker format | Không suy ra | **Có** | Thuộc OCI image handling |
-| Multi-architecture images | Kiểm tra theo bản/client | Hỗ trợ manifest lists theo tài liệu Docker | Hỗ trợ OCI image indexes |
-| OCI artifact không phải image | Không giả định | Không được bảo đảm chỉ bởi image compatibility | **Mục tiêu của native OCI** |
-| OCI 1.1 Referrers API | Không | Không suy ra từ Docker image support | Có theo tài liệu OCI native format |
-| SBOM/signature/attestation dạng OCI artifact | Không nên giả định | Không nên giả định | Có thể lưu và phân phối qua native OCI |
-| Podman/Helm/ORAS/Cosign/Syft/Crane/Skopeo | Kiểm tra API/format từng tool | Không suy ra hỗ trợ toàn bộ workflow | Được liệt kê là OCI-compatible tools |
-| OCI repository recipe riêng | Không | Không | **Có từ 3.94.0** |
-| OCI Group writable | Không áp dụng | Không áp dụng | Tài liệu ghi bắt đầu từ **3.99**; không áp dụng cho 3.94–3.98 |
+| Docker Registry API V1/V2 | Yes, per configuration | Yes, per configuration | Uses OCI Distribution API; compatible clients can interact |
+| Docker Hosted/Proxy/Group | Yes | Yes | OCI has dedicated Hosted/Proxy/Group |
+| OCI image 1.0.0/1.0.1 via Docker format | Do not infer | **Yes** | Covered by OCI image handling |
+| Multi-architecture images | Verify per release/client | Supports manifest lists per Docker docs | Supports OCI image indexes |
+| Non-image OCI artifacts | Do not assume | Not guaranteed by image compatibility alone | **Purpose of native OCI** |
+| OCI 1.1 Referrers API | No | Do not infer from Docker image support | Yes, per native OCI documentation |
+| SBOM/signature/attestation as OCI artifacts | Should not assume | Should not assume | Can be stored and distributed via native OCI |
+| Podman/Helm/ORAS/Cosign/Syft/Crane/Skopeo | Verify API/format per tool | Do not infer full workflow support | Listed as OCI-compatible tools |
+| Dedicated OCI repository recipe | No | No | **Yes, from 3.94.0** |
+| Writable OCI Group | Not applicable | Not applicable | Docs state starting in **3.99**; does not apply to 3.94–3.98 |
 
-Đây là ma trận **khả năng sản phẩm**, không thay cho kiểm tra instance. Một tính năng có trong release notes có thể còn phụ thuộc edition, license, Cloud/self-hosted, quyền, routing và client. Đặc biệt, không dùng khả năng OCI Group writable được nêu cho 3.99 để thiết kế production trên 3.98.x.
+This is a **product capability** matrix, not a substitute for inspecting the instance. A feature in release notes may still depend on edition, license, Cloud/self-hosted, permissions, routing, and client. In particular, do not use the writable OCI Group capability documented for 3.99 when designing production on 3.98.x.
 
-## 5. Xác định version, edition và loại deployment trước khi kết luận
+## 5. Identifying Version, Edition, and Deployment Type Before Concluding
 
-| Dữ liệu | Nơi kiểm tra | Vì sao quan trọng |
+| Data | Where to Check | Why It Matters |
 |---|---|---|
-| Nexus version/build | About/System Information hoặc trang trạng thái instance | Đối chiếu mốc 3.71, 3.83, 3.94, 3.99 |
-| Edition/license | Administration/License hoặc trang sản phẩm | OCI availability phụ thuộc edition/deployment |
-| Self-hosted hay Cloud | Hợp đồng và cấu hình instance | Cloud và self-hosted khác routing/auth |
-| Docker repositories | Repository list/API | Xác định format Docker và type hiện có |
-| OCI repositories | Create Repository/API khi version hỗ trợ | Phân biệt native OCI với Docker format |
-| Routing mode | Path, connector port, subdomain, reverse proxy | Quyết định URL client |
-| Security realms/auth | Security → Realms và repository config | Docker/OCI cần Bearer challenge/token phù hợp |
-| Client/tool versions | docker, podman, helm, oras --version | Client có thể không hỗ trợ media type/API cần dùng |
+| Nexus version/build | About/System Information or instance status page | Cross-check 3.71, 3.83, 3.94, 3.99 milestones |
+| Edition/license | Administration/License or product page | OCI availability depends on edition/deployment |
+| Self-hosted or Cloud | Contract and instance configuration | Cloud and self-hosted differ in routing/auth |
+| Docker repositories | Repository list/API | Identify Docker format and existing types |
+| OCI repositories | Create Repository/API when version supports it | Distinguish native OCI from Docker format |
+| Routing mode | Path, connector port, subdomain, reverse proxy | Determines the client URL |
+| Security realms/auth | Security → Realms and repository config | Docker/OCI require appropriate Bearer challenge/token |
+| Client/tool versions | docker, podman, helm, oras --version | Client may not support required media types/APIs |
 
-### 5.1. Kiểm tra version từ UI
+### 5.1. Checking Version from the UI
 
-Đăng nhập bằng tài khoản quản trị được ủy quyền, mở About/System Information hoặc mục version tương ứng. Tên menu có thể khác giữa Classic UI và Nexus One UI. Ghi **full build**, không chỉ ghi “Nexus 3”.
+Log in with an authorized administrator account, open About/System Information or the corresponding version section. Menu names may differ between Classic UI and Nexus One UI. Record the **full build**, not just "Nexus 3".
 
-Nexus One UI là trải nghiệm mặc định ở dòng 3.98.x, nhưng chuyển giao diện không tự đổi format repository hoặc data. Khi hướng dẫn menu cũ không giống UI mới, đối chiếu tài liệu theo release và API/Swagger trên server.
+Nexus One UI is the default experience in the 3.98.x line, but switching UIs does not automatically change repository formats or data. When older menu instructions do not match the new UI, consult the release-specific documentation and the API/Swagger on the server.
 
-### 5.2. Liệt kê repository hiện có qua REST API
+### 5.2. Listing Existing Repositories via REST API
 
-Nexus Repository 3 thường cung cấp endpoint liệt kê repository:
+Nexus Repository 3 typically provides a repository listing endpoint:
 
 ```bash
 export NEXUS_URL='https://nexus.example.internal'
@@ -114,7 +114,7 @@ curl --fail --silent --show-error \
   jq -r '.[] | [.name, .format, .type, (.online | tostring), .url] | @tsv'
 ```
 
-Đầu ra minh họa:
+Illustrative output:
 
 ```text
 docker-hosted      docker   hosted   true   https://nexus.example.internal/repository/docker-hosted/
@@ -125,53 +125,53 @@ oci-upstream       oci      proxy    true   https://nexus.example.internal/repos
 oci-all            oci      group    true   https://nexus.example.internal/repository/oci-all/
 ```
 
-Ví dụ trên không phải output của instance thật. Nếu API trả về `format=docker` và `format=oci`, đây là hai loại repository riêng. Endpoint chỉ cho biết **repository đang tồn tại**, không chứng minh toàn bộ type có thể tạo hoặc client push/pull thành công.
+The example above is not output from a live instance. If the API returns `format=docker` and `format=oci`, these are two separate repository types. The endpoint only shows **existing repositories**; it does not prove all types can be created or that client push/pull succeeds.
 
-### 5.3. Kiểm tra khả năng tạo type
+### 5.3. Checking Type Creation Capability
 
-Mở **Settings → Repositories → Create Repository**, chọn format và xem type được cung cấp. Trên bản trước 3.94, không thấy native `oci` recipe phù hợp với mốc tính năng. Trên 3.94+, nếu format không xuất hiện, kiểm tra build/edition/license, Cloud/self-hosted, privilege quản trị và UI/API đúng phiên bản.
+Open **Settings → Repositories → Create Repository**, select a format, and inspect the available types. On versions prior to 3.94, no native `oci` recipe is available matching the feature milestone. On 3.94+, if the format does not appear, check the build/edition/license, Cloud/self-hosted, admin privileges, and version-specific UI/API.
 
-Không tạo repository bằng cách giả lập payload API của bản mới trên server cũ. Dùng tài liệu Swagger của chính instance và khả năng được công bố cho build hiện tại.
+Do not create repositories by mocking API payloads from newer versions on an older server. Use the Swagger documentation of the instance itself and the published capabilities for the current build.
 
-## 6. Docker repository: Hosted, Proxy và Group
+## 6. Docker Repositories: Hosted, Proxy, and Group
 
-Docker format đã có trước mốc native OCI. Ba type phục vụ các hướng dữ liệu khác nhau:
+The Docker format existed prior to the native OCI milestone. The three types serve different data flows:
 
-| Type | Tác dụng | Ví dụ | Hành động client |
+| Type | Purpose | Example | Client Action |
 |---|---|---|---|
-| **Hosted** | Lưu image do tổ chức/CI publish | docker-releases | docker push và docker pull |
-| **Proxy** | Cache image từ registry upstream | docker-hub-proxy | docker pull; Nexus truy cập remote khi cần |
-| **Group** | Gom Hosted + Proxy thành endpoint consume | docker-public | Thường dùng docker pull |
+| **Hosted** | Stores images published by the organization/CI | docker-releases | docker push and docker pull |
+| **Proxy** | Caches images from upstream registries | docker-hub-proxy | docker pull; Nexus reaches out to remote when needed |
+| **Group** | Combines Hosted + Proxy into a single consume endpoint | docker-public | Typically used for docker pull |
 
-Hosted thường là đích publish nội bộ; Proxy cache Docker Hub, ECR hoặc registry khác; Group cung cấp URL tải chung cho developer và cluster. Đừng suy rằng Group có thể push chỉ vì nó chứa Hosted. Mô hình phổ biến là **push vào Hosted, pull qua Group**.
+Hosted is usually the internal publish target; Proxy caches Docker Hub, ECR, or other registries; Group provides a unified pull URL for developers and clusters. Do not assume a Group can accept pushes just because it contains a Hosted repository. The common pattern is **push to Hosted, pull via Group**.
 
 ### 6.1. Docker Hosted
 
-Hosted lưu image do đội phát triển hoặc pipeline tạo:
+Hosted stores images built by development teams or pipelines:
 
-1. Tạo Docker Hosted repository.
-2. Chọn blob store đủ capacity; xác định deployment policy và khả năng redeploy tag.
-3. Chọn routing mode và connector phù hợp.
-4. Cấp role push cho CI và role pull cho consumer.
-5. Thử push image canary, ghi digest, rồi pull lại bằng danh tính chỉ đọc.
+1. Create a Docker Hosted repository.
+2. Select a blob store with sufficient capacity; define deployment policy and tag redeploy behavior.
+3. Choose the appropriate routing mode and connector.
+4. Grant push role to CI and pull role to consumers.
+5. Test pushing a canary image, record the digest, then pull it back with a read-only identity.
 
-Sonatype mô tả Docker Hosted như private registry. Docker client có thể push/pull trực tiếp hoặc thông qua Docker Group. Một số cấu hình có tùy chọn **Disable redeploy** và **Allow redeploy only on latest tag**. Kiểm tra ý nghĩa chính xác trên build đang dùng; không để tag production bị ghi đè ngoài quy trình release.
+Sonatype describes Docker Hosted as a private registry. Docker clients can push/pull directly or through a Docker Group. Some configurations provide **Disable redeploy** and **Allow redeploy only on latest tag** options. Verify their exact behavior on the running build; do not let production tags be overwritten outside the release process.
 
 ### 6.2. Docker Proxy
 
-Với Docker Hub, remote storage phổ biến là:
+For Docker Hub, the common remote storage URL is:
 
 ```text
 https://registry-1.docker.io
 ```
 
-Chọn Docker index phù hợp (Use Docker Hub hoặc custom index), cấu hình remote credentials nếu upstream private và thiết lập outbound network/TLS. Proxy tới Amazon ECR hoặc registry private có yêu cầu credential riêng; tài liệu 3.94.x công bố hỗ trợ proxy private Amazon ECR bằng Docker repositories. Kiểm tra đúng feature/version thay vì sao chép cấu hình Docker Hub.
+Select the appropriate Docker index (Use Docker Hub or custom index), configure remote credentials if the upstream is private, and set up outbound network/TLS. Proxying to Amazon ECR or private registries has specific credential requirements; 3.94.x documentation announces support for proxying private Amazon ECR using Docker repositories. Verify the exact feature/version instead of copying Docker Hub settings.
 
-Proxy không biến image upstream thành artifact do tổ chức sở hữu. Khi dùng image third-party trong production, ghi lại nguồn, digest, license/security result và chính sách cập nhật.
+A proxy does not turn upstream images into organization-owned artifacts. When using third-party images in production, record the source, digest, license/security results, and update policy.
 
 ### 6.3. Docker Group
 
-Group gom nhiều member cùng Docker format:
+A Group aggregates multiple members of the same Docker format:
 
 ```text
 docker-public
@@ -179,30 +179,30 @@ docker-public
   └── docker-hub-proxy
 ```
 
-Thứ tự member có thể ảnh hưởng image trùng tên và nguồn client nhận được. Nếu Hosted và Proxy cùng chứa team/api:1.2.3, cần xác định ưu tiên và digest rõ ràng. Tránh để public upstream cung cấp cùng namespace với image nội bộ.
+Member order can affect colliding image names and which source a client receives. If both Hosted and Proxy contain team/api:1.2.3, define clear precedence and digests. Avoid letting public upstreams serve the same namespace as internal images.
 
-## 7. Docker Registry API và định tuyến
+## 7. Docker Registry API and Routing
 
-Docker client dùng Registry API qua endpoint /v2/. Docker có quy tắc tên registry, namespace và image path riêng; không thể coi đường URL Docker giống URL artifact Maven.
+Docker clients use the Registry API via the `/v2/` endpoint. Docker has its own registry host, namespace, and image path rules; Docker URLs cannot be treated like Maven artifact URLs.
 
-| Phương pháp | Cách hoạt động | Mốc/điều kiện |
+| Method | How It Works | Milestone/Condition |
 |---|---|---|
-| **Path-based routing** | Tên repository nằm trong image path | **New in 3.83.0** |
-| **Port connector** | Mỗi Docker repository/group có host port riêng | Cần connector, firewall và TLS |
-| **Subdomain routing** | Subdomain xác định repository | DNS/TLS/reverse proxy phải route đúng |
-| **Reverse proxy redirects** | Reverse proxy map hostname/path tới connector | Phải kiểm tra header, redirect và TLS |
+| **Path-based routing** | Repository name sits in the image path | **New in 3.83.0** |
+| **Port connector** | Each Docker repository/group has its own host port | Requires connector, firewall, and TLS |
+| **Subdomain routing** | Subdomain identifies the repository | DNS/TLS/reverse proxy must route properly |
+| **Reverse proxy redirects** | Reverse proxy maps hostname/path to connector | Must verify headers, redirects, and TLS |
 
-Tài liệu Sonatype ghi **Nexus Repository Cloud chỉ hỗ trợ path-based routing**; self-hosted hỗ trợ path-based, subdomain và port routing tùy cấu hình. Không copy cách định tuyến self-hosted bằng port sang Cloud.
+Sonatype documentation states that **Nexus Repository Cloud only supports path-based routing**; self-hosted supports path-based, subdomain, and port routing depending on configuration. Do not copy port-based self-hosted routing to Cloud.
 
-### 7.1. Path-based routing
+### 7.1. Path-Based Routing
 
-Ví dụ URL:
+Example URL:
 
 ```text
 registry.example.internal/repository/docker-public/team/api:1.2.3
 ```
 
-Lệnh minh họa cho instance đã bật path-based routing:
+Illustrative commands for an instance with path-based routing enabled:
 
 ```bash
 docker login registry.example.internal
@@ -211,57 +211,57 @@ docker tag local-api:1.2.3 registry.example.internal/repository/docker-hosted/te
 docker push registry.example.internal/repository/docker-hosted/team/api:1.2.3
 ```
 
-Hosted push và Group pull được thể hiện riêng. URL này không áp dụng cho mọi instance.
+Hosted push and Group pull are shown separately. This URL does not apply to every instance.
 
-### 7.2. Port connector hoặc subdomain
+### 7.2. Port Connector or Subdomain
 
-Ví dụ:
+Example:
 
 ```text
 docker-public.example.internal:18443/team/api:1.2.3
 docker-hosted.example.internal/team/api:1.2.3
 ```
 
-Khi dùng connector, Docker client thấy host và port là registry. Không thêm /repository/docker-hosted/ nếu routing mode không yêu cầu path này. Reverse proxy, certificate SAN, DNS, port exposure và WWW-Authenticate header phải nhất quán. Docker daemon có thể cache credential theo registry host/port; docker login sai hostname là nguyên nhân thường gặp của lỗi xác thực.
+When using a connector, the Docker client sees the host and port as the registry. Do not add `/repository/docker-hosted/` if the routing mode does not require this path. The reverse proxy, certificate SAN, DNS, port exposure, and `WWW-Authenticate` header must be consistent. The Docker daemon may cache credentials per registry host/port; running `docker login` against the wrong hostname is a common cause of authentication errors.
 
-### 7.3. Path routing không phải thay đổi format
+### 7.3. Path Routing Is Not a Format Change
 
-Mốc 3.83 bổ sung cách truy cập Docker repository qua path. Nó **không tạo native OCI format**, không thay thế Docker Registry API, cũng không đổi ý nghĩa Hosted/Proxy/Group. Khi chuyển từ port/subdomain sang path-based, tạo repository/Group mới hoặc cutover có kế hoạch theo hướng dẫn Sonatype; không trộn các kiểu routing trong cùng cấu hình client nếu sản phẩm không hỗ trợ.
+The 3.83 milestone adds accessing Docker repositories via path. It **does not create a native OCI format**, does not replace the Docker Registry API, and does not change the meaning of Hosted/Proxy/Group. When migrating from port/subdomain to path-based, create new repositories/Groups or plan a cutover per Sonatype guidance; do not mix routing styles in the same client configuration if the product does not support it.
 
-## 8. Docker authentication, TLS và quyền push/pull
+## 8. Docker Authentication, TLS, and Push/Pull Permissions
 
-Docker client thường thực hiện Bearer-token authentication:
+Docker clients typically perform Bearer-token authentication:
 
-1. Client gọi registry endpoint.
-2. Registry có thể trả 401 Unauthorized cùng WWW-Authenticate challenge.
-3. Client truy cập token service theo challenge và xin token scope phù hợp.
-4. Client retry request tới registry với Bearer token.
+1. The client calls a registry endpoint.
+2. The registry may return `401 Unauthorized` with a `WWW-Authenticate` challenge.
+3. The client contacts the token service per the challenge and requests a token with the appropriate scope.
+4. The client retries the request to the registry with the Bearer token.
 
-Vì vậy, **401 đầu tiên tại /v2/ có thể là challenge hợp lệ**, không phải lỗi đăng nhập cuối cùng. Dùng Docker client thật để kiểm tra; không chỉ gọi curl /v2/ rồi kết luận.
+Therefore, **an initial 401 at `/v2/` can be a valid challenge**, not a final login failure. Test with an actual Docker client; do not just run `curl /v2/` and draw conclusions.
 
-Đối với Docker repository, **Docker Bearer Token Realm** cần được enable khi sử dụng xác thực Docker client. Cấp quyền:
+For Docker repositories, the **Docker Bearer Token Realm** needs to be enabled when using Docker client authentication. Access permissions:
 
-| Vai trò | Hành động | Quyền dự kiến |
+| Role | Action | Expected Permissions |
 |---|---|---|
-| Developer/cluster | Pull image từ Group | read/browse theo repository và policy |
-| CI build | Push image vào Hosted | add/edit phù hợp trên Hosted |
-| Release bot | Publish tag release | Scoped write và policy immutability |
-| Auditor | Xem image metadata | Read-only |
-| Nexus admin | Quản trị repository/realm | Chỉ người vận hành được ủy quyền |
+| Developer/cluster | Pull images from Group | read/browse per repository and policy |
+| CI build | Push images to Hosted | appropriate add/edit on Hosted |
+| Release bot | Publish release tags | Scoped write and immutability policy |
+| Auditor | View image metadata | Read-only |
+| Nexus admin | Administer repositories/realms | Authorized operators only |
 
-Không cấp nx-admin cho mọi runner. Docker login credential phải lấy từ secret manager, không commit vào Dockerfile, compose file, shell history hoặc build log.
+Do not grant `nx-admin` to every runner. Docker login credentials must come from a secret manager, never committed to Dockerfiles, compose files, shell history, or build logs.
 
 ### 8.1. TLS
 
-- Dùng HTTPS với chứng chỉ mà Docker daemon/Podman tin cậy.
-- SAN phải khớp hostname registry và port/path route thực tế.
-- Nếu dùng private CA, phân phối CA qua cơ chế quản trị OS/container runtime; không tắt TLS validation trong production.
-- Không dựa vào --insecure-registry để bỏ qua cấu hình chứng chỉ; Sonatype cảnh báo flag này có thể gây implementation issues và không được hỗ trợ như một cách xử lý TLS.
-- Nếu reverse proxy terminate TLS, bảo đảm upstream scheme, host, forwarded headers và challenge URL đúng endpoint công khai.
+- Use HTTPS with certificates trusted by the Docker daemon/Podman.
+- SAN must match the actual registry hostname and port/path route.
+- If using a private CA, distribute the CA through OS/container runtime management; do not disable TLS validation in production.
+- Do not rely on `--insecure-registry` to bypass certificate configuration; Sonatype warns this flag can cause implementation issues and is not supported as a TLS workaround.
+- If a reverse proxy terminates TLS, ensure the upstream scheme, host, forwarded headers, and challenge URL match the public endpoint.
 
-### 8.2. Kiểm thử Docker read/write
+### 8.2. Testing Docker Read/Write
 
-Ví dụ với registry canary đã cấu hình:
+Example with a configured canary registry:
 
 ```bash
 docker login registry.example.internal
@@ -271,46 +271,46 @@ docker push registry.example.internal/repository/docker-hosted/team/cache-test:1
 docker pull registry.example.internal/repository/docker-public/team/cache-test:1.0
 ```
 
-Lệnh push chỉ chạy trên Hosted thử nghiệm được phép. Sau push, lưu digest và xác minh qua Group. Thử bằng user chỉ đọc: pull phải thành công, push phải bị từ chối.
+Run push commands only against a permitted test Hosted repository. After pushing, record the digest and verify via Group. Test with a read-only user: pull must succeed, and push must be denied.
 
-## 9. Native OCI repository từ Nexus 3.94.0
+## 9. Native OCI Repositories Starting in Nexus 3.94.0
 
-Từ **3.94.0**, Nexus bổ sung **OCI repository format riêng**. Tài liệu Sonatype mô tả việc triển khai OCI Distribution Specification và hỗ trợ Hosted/Proxy/Group cùng OCI-compatible tools như Docker, Podman, Helm, ORAS, Cosign, Syft, Crane và Skopeo.
+Starting in **3.94.0**, Nexus added a **dedicated OCI repository format**. Sonatype documentation describes implementing the OCI Distribution Specification and supporting Hosted/Proxy/Group along with OCI-compatible tools such as Docker, Podman, Helm, ORAS, Cosign, Syft, Crane, and Skopeo.
 
-Native OCI hữu ích khi nhu cầu vượt khỏi lưu image:
+Native OCI is useful when requirements go beyond storing images:
 
-- Proxy image/artifact từ OCI registry bên ngoài.
-- Hosted image/artifact do developer và CI publish.
-- Group expose nhiều Hosted/Proxy qua một endpoint.
-- Lưu Helm charts, SBOM, signature, attestation và OCI artifacts khác.
-- Hỗ trợ multi-architecture image index.
-- Referrers API giúp discover artifact gắn với subject image.
-- Tag immutability bảo vệ tag Hosted khỏi bị ghi bằng nội dung khác theo policy.
+- Proxy images/artifacts from external OCI registries.
+- Host images/artifacts published by developers and CI.
+- Group and expose multiple Hosted/Proxy repositories through one endpoint.
+- Store Helm charts, SBOMs, signatures, attestations, and other OCI artifacts.
+- Support multi-architecture image indexes.
+- Referrers API enables discovering artifacts attached to a subject image.
+- Tag immutability protects Hosted tags from being overwritten with different content by policy.
 
-### 9.1. Ba type native OCI
+### 9.1. Three Native OCI Types
 
-| Type | Vai trò | Ví dụ |
+| Type | Role | Example |
 |---|---|---|
-| **OCI Hosted** | Lưu nội dung OCI do tổ chức publish | oci-releases |
-| **OCI Proxy** | Cache từ OCI registry remote | oci-upstream |
-| **OCI Group** | Gộp Hosted và Proxy thành endpoint | oci-public |
+| **OCI Hosted** | Stores OCI content published by the organization | oci-releases |
+| **OCI Proxy** | Caches from remote OCI registries | oci-upstream |
+| **OCI Group** | Aggregates Hosted and Proxy into one endpoint | oci-public |
 
-Nexus OCI Hosted có thể áp dụng immutability cho tag. OCI Group đưa nhiều kho tới một URL; nhưng **khả năng writable OCI Group chỉ được tài liệu nêu bắt đầu ở 3.99**. Với 3.94–3.98, mô hình tiêu chuẩn vẫn là publish vào Hosted và consume qua Group. Không cấu hình CI push qua Group trên bản cũ nếu documentation không xác nhận.
+Nexus OCI Hosted can enforce immutability on tags. OCI Group brings multiple repositories to one URL; however, **writable OCI Group capability is only documented starting in 3.99**. For 3.94–3.98, the standard pattern remains publishing to Hosted and consuming via Group. Do not configure CI to push through a Group on older releases if the documentation does not confirm it.
 
-### 9.2. Edition và deployment
+### 9.2. Edition and Deployment
 
-Tài liệu OCI ghi native OCI có trong **Community và Pro self-hosted**, và Nexus Repository Cloud:
+OCI documentation notes native OCI is available in **Community and Pro self-hosted**, as well as Nexus Repository Cloud:
 
-| Triển khai | Routing | Authentication |
+| Deployment | Routing | Authentication |
 |---|---|---|
-| Self-hosted | Path-based, subdomain và port routing theo cấu hình | User token, username/password; anonymous có thể bật theo policy |
-| Nexus Repository Cloud | **Path-based routing** | **Mọi client access yêu cầu authentication** |
+| Self-hosted | Path-based, subdomain, and port routing per configuration | User token, username/password; anonymous can be enabled per policy |
+| Nexus Repository Cloud | **Path-based routing** | **All client access requires authentication** |
 
-Kiểm tra hợp đồng/edition và Create Repository trên instance thực tế, không suy từ license của một môi trường khác.
+Verify the contract/edition and Create Repository on the actual instance; do not infer from another environment's license.
 
-### 9.3. OCI Distribution và Referrers API
+### 9.3. OCI Distribution and Referrers API
 
-OCI client giao tiếp qua Distribution API, thường bắt đầu từ /v2/. OCI 1.1 Referrers API cho phép khám phá artifact liên kết với một subject digest:
+OCI clients communicate via the Distribution API, typically starting from `/v2/`. The OCI 1.1 Referrers API allows discovering artifacts linked to a subject digest:
 
 ```text
 Image subject:
@@ -322,22 +322,22 @@ Referrer artifacts:
   Attestation
 ```
 
-Referrer không thay thế image layers. Nó bổ sung artifact gắn với digest của image. Kiểm thử phải xác nhận:
+Referrers do not replace image layers. They add artifacts attached to the image digest. Testing must verify:
 
-1. Image manifest và digest có thể đọc được.
-2. Artifact referrer được publish với đúng subject digest.
-3. Client gọi referrers discovery endpoint và tìm được artifact.
-4. Signature/attestation thực sự verify được theo trust policy; việc thấy artifact trong Nexus chưa chứng minh chữ ký hợp lệ.
+1. The image manifest and digest are readable.
+2. The referrer artifact is published with the exact subject digest.
+3. The client calls the referrers discovery endpoint and finds the artifact.
+4. Signatures/attestations actually verify under the trust policy; seeing an artifact in Nexus does not prove the signature is valid.
 
-Nếu chỉ dùng Docker CLI và chạy docker pull, bạn mới kiểm tra một phần luồng image, chưa chứng minh SBOM/signature/referrer workflow.
+If you only use Docker CLI and run `docker pull`, you have only tested part of the image flow, not proven the SBOM/signature/referrer workflow.
 
-## 10. Kết nối OCI-compatible client
+## 10. Connecting OCI-Compatible Clients
 
-OCI client sử dụng registry endpoint và Bearer-token handshake. Client thường tự thực hiện challenge sau khi đăng nhập; credential được lưu trong Docker config hoặc file auth của tool. Trong runner cô lập, dùng tài khoản/token có quyền tối thiểu và không in file cấu hình auth ra log.
+OCI clients use the registry endpoint and Bearer-token handshake. Clients typically handle the challenge automatically after login; credentials are stored in the Docker config or the tool's auth file. On isolated runners, use least-privilege accounts/tokens and do not print auth config files to logs.
 
 ### 10.1. Podman
 
-Podman có thể đăng nhập và pull image từ OCI registry:
+Podman can log in and pull images from an OCI registry:
 
 ```bash
 podman login registry.example.internal
@@ -345,11 +345,11 @@ podman pull registry.example.internal/oci-public/team/api:1.2.3
 podman image inspect registry.example.internal/oci-public/team/api:1.2.3
 ```
 
-Đường dẫn chỉ là ví dụ path-based; dùng routing mode đã cấu hình. Đối với Cloud, endpoint phải là path-based và client phải xác thực. Lưu digest từ inspect để so sánh với build manifest.
+The path is a path-based example; use the configured routing mode. For Cloud, the endpoint must be path-based and the client must authenticate. Save the digest from inspect to compare with the build manifest.
 
 ### 10.2. ORAS
 
-ORAS phù hợp cho artifact OCI không nhất thiết là container image. Ví dụ:
+ORAS is suited for OCI artifacts that are not necessarily container images. Example:
 
 ```bash
 oras login registry.example.internal
@@ -359,11 +359,11 @@ oras push registry.example.internal/oci-hosted/team/release-bundle:1.0.0 \
 oras pull registry.example.internal/oci-hosted/team/release-bundle:1.0.0
 ```
 
-Đây là ví dụ concept; media type, tên artifact, quyền và CLI version phải khớp workflow. Với Nexus native OCI, xác minh Create Hosted OCI, upload/pull qua API, rồi kiểm tra asset/referrer trong UI/API thích hợp. Không kỳ vọng lệnh ORAS hoạt động đúng với Docker repository cũ chỉ vì server chấp nhận OCI image manifest.
+This is a conceptual example; media types, artifact names, permissions, and CLI versions must match the workflow. With Nexus native OCI, verify Create Hosted OCI, upload/pull via API, and then inspect assets/referrers in the appropriate UI/API. Do not expect ORAS commands to work properly with legacy Docker repositories just because the server accepts OCI image manifests.
 
-### 10.3. Helm OCI chart
+### 10.3. Helm OCI Charts
 
-Helm có thể lưu chart trong OCI registry:
+Helm can store charts in an OCI registry:
 
 ```bash
 helm registry login registry.example.internal
@@ -371,27 +371,27 @@ helm push ./payments-1.2.3.tgz oci://registry.example.internal/oci-hosted/helm
 helm pull oci://registry.example.internal/oci-public/helm/payments --version 1.2.3
 ```
 
-Tên repo/path minh họa. Chart phải được package và target namespace/path đúng quy tắc Helm OCI. Helm OCI chart là artifact OCI; không coi nó là Docker image có thể chạy.
+Repo/path names are illustrative. The chart must be packaged and the target namespace/path must follow Helm OCI rules. A Helm OCI chart is an OCI artifact; do not treat it as a runnable Docker image.
 
-### 10.4. Cosign và Syft
+### 10.4. Cosign and Syft
 
-Trong pipeline supply chain, công cụ như Cosign có thể ký image theo digest; Syft có thể tạo SBOM. Native OCI repository hỗ trợ lưu/discover supply-chain artifacts theo khả năng OCI 1.1:
+In a supply-chain pipeline, tools like Cosign can sign images by digest; Syft can generate SBOMs. Native OCI repositories support storing/discovering supply-chain artifacts per OCI 1.1 capabilities:
 
 ```bash
-# Ví dụ tạo SBOM từ image digest trong CI.
+# Example generating an SBOM from an image digest in CI.
 syft registry.example.internal/oci-public/team/api@sha256:<digest> \
   -o spdx-json=sbom.spdx.json
 
-# Ví dụ kiểm tra chữ ký theo public key/trust policy đã được phân phối.
+# Example verifying a signature against a distributed public key/trust policy.
 cosign verify --key cosign.pub \
   registry.example.internal/oci-public/team/api@sha256:<digest>
 ```
 
-Các lệnh tùy version Cosign/Syft và cấu hình keyless/key-based của tổ chức. Nếu Cosign ký/publish referrer, cần đảm bảo registry endpoint và API referrers tương thích. Một file SBOM có thể được upload như artifact, nhưng để được khám phá tự động như **referrer gắn với subject image**, phải dùng quy trình OCI referrer thích hợp. Chỉ tải được image bằng Docker không chứng minh điều đó.
+Commands depend on Cosign/Syft versions and the organization's keyless/key-based setup. If Cosign signs/publishes referrers, ensure the registry endpoint and referrers API are compatible. An SBOM file can be uploaded as an artifact, but to be automatically discovered as a **referrer attached to the subject image**, the proper OCI referrer workflow must be used. Simply being able to pull the image with Docker does not prove this.
 
-### 10.5. Skopeo và Crane
+### 10.5. Skopeo and Crane
 
-Skopeo/Crane có thể copy hoặc inspect image giữa registry. Đây là công cụ hữu ích cho migration/canary:
+Skopeo/Crane can copy or inspect images between registries. They are useful tools for migration/canary checks:
 
 ```bash
 skopeo inspect docker://registry.example.internal/oci-public/team/api:1.2.3
@@ -399,28 +399,28 @@ skopeo inspect docker://registry.example.internal/oci-public/team/api:1.2.3
 crane digest registry.example.internal/oci-public/team/api:1.2.3
 ```
 
-Kiểm tra tool version, media type và auth config. Khi chuyển image từ registry cũ sang mới, so sánh manifest digest theo đúng manifest/platform; một thao tác convert media type hoặc copy multi-arch index có thể làm digest thay đổi hợp lệ nhưng phải có biên bản.
+Check tool versions, media types, and auth config. When moving images from an old registry to a new one, compare manifest digests per manifest/platform; converting media types or copying a multi-arch index can validly change the digest, which must be documented.
 
-## 11. Kiểm tra multi-architecture image
+## 11. Inspecting Multi-Architecture Images
 
-Một image tag có thể trỏ tới manifest đơn cho một platform hoặc **manifest list/image index** chứa nhiều platform. Với Kubernetes cluster khác kiến trúc, một tag chung cần chứa manifest đúng cho từng node.
+An image tag can point to a single manifest for one platform or a **manifest list/image index** containing multiple platforms. For heterogeneous Kubernetes clusters, a shared tag needs to contain the right manifest for each node.
 
-| Thành phần | Câu hỏi kiểm tra |
+| Component | Verification Question |
 |---|---|
-| OCI index/Docker manifest list | Tag trả về index hay chỉ manifest đơn? |
-| Platform descriptor | Có linux/amd64, linux/arm64 hoặc platform tổ chức cần không? |
-| Child manifest | Mỗi platform có manifest hợp lệ không? |
-| Layer blobs | Mỗi child manifest tham chiếu layer có thể tải không? |
-| Digest | Index digest và child manifest digest có đúng với release record không? |
-| Client/runtime | Docker, Podman, containerd/CRI-O có chọn đúng platform không? |
+| OCI index/Docker manifest list | Does the tag return an index or only a single manifest? |
+| Platform descriptor | Are linux/amd64, linux/arm64, or other required platforms present? |
+| Child manifest | Does each platform have a valid manifest? |
+| Layer blobs | Can each child manifest's referenced layers be downloaded? |
+| Digest | Do the index digest and child manifest digests match the release record? |
+| Client/runtime | Do Docker, Podman, and containerd/CRI-O select the right platform? |
 
-Ví dụ inspect manifest với Docker CLI:
+Example inspecting a manifest with Docker CLI:
 
 ```bash
 docker manifest inspect registry.example.internal/repository/docker-public/team/api:1.2.3
 ```
 
-Output minh họa có thể chứa platform:
+Illustrative output may contain platforms:
 
 ```json
 {
@@ -437,23 +437,23 @@ Output minh họa có thể chứa platform:
 }
 ```
 
-Với OCI index, dùng công cụ hỗ trợ OCI để inspect tương ứng. Một pull trên máy amd64 thành công chưa chứng minh arm64 manifest và layers được cache/serve. Test tối thiểu từng platform quan trọng bằng runner hoặc builder phù hợp.
+For an OCI index, use OCI-capable tools to inspect accordingly. A successful pull on an amd64 machine does not prove arm64 manifests and layers are cached/served. Test at least each critical platform using an appropriate runner or builder.
 
-## 12. Docker và OCI repository routing: các khác biệt cần xác minh
+## 12. Docker and OCI Repository Routing: Differences to Verify
 
-| Chủ đề | Docker repository | Native OCI repository |
+| Topic | Docker Repository | Native OCI Repository |
 |---|---|---|
 | API | Docker Registry API V1/V2 | OCI Distribution Specification |
-| Image compatibility | OCI image 1.0.0/1.0.1 từ 3.71 theo Docker repository docs | OCI images trong native OCI workflow |
-| Routing | Path-based từ 3.83, port connector, subdomain trên self-hosted | Path-based, port và subdomain trên self-hosted; Cloud path-based |
-| Client | Docker CLI/daemon, một số OCI-compatible clients tùy use case | Docker, Podman, Helm, ORAS, Cosign, Syft, Crane, Skopeo |
-| Non-image artifacts | Không giả định | Helm, SBOM, signatures, attestations và artifact khác |
-| Group writable | Không giả định; phụ thuộc format/feature | Tài liệu nêu từ 3.99; kiểm tra version |
-| Auth | Docker Bearer Token Realm và registry auth flow | OCI bearer-token handshake, user token/username/password |
+| Image compatibility | OCI image 1.0.0/1.0.1 from 3.71 per Docker repository docs | OCI images in native OCI workflow |
+| Routing | Path-based from 3.83, port connector, subdomain on self-hosted | Path-based, port, and subdomain on self-hosted; Cloud path-based |
+| Clients | Docker CLI/daemon, some OCI-compatible clients depending on use case | Docker, Podman, Helm, ORAS, Cosign, Syft, Crane, Skopeo |
+| Non-image artifacts | Do not assume | Helm, SBOMs, signatures, attestations, and other artifacts |
+| Group writable | Do not assume; depends on format/feature | Docs state from 3.99; verify version |
+| Auth | Docker Bearer Token Realm and registry auth flow | OCI bearer-token handshake, user token/username/password |
 
-**Không trộn hai định tuyến một cách tùy tiện.** Một host/path có thể được reverse proxy map tới Docker Group nhưng không map tới OCI Group. Ghi rõ hostname, port, repository type và format trong tài liệu vận hành.
+**Do not mix the two routings arbitrarily.** A host/path might be mapped by a reverse proxy to a Docker Group without mapping to an OCI Group. Clearly document the hostname, port, repository type, and format in operational documentation.
 
-### 12.1. Ví dụ phân tách endpoint trong kiến trúc
+### 12.1. Example of Separating Endpoints in Architecture
 
 ```text
 Docker:
@@ -465,208 +465,208 @@ OCI:
   pull: registry.example.internal/oci-public/team/sbom:1.2.3
 ```
 
-Các URL là quy ước minh họa. URL thực tế phụ thuộc path-based/port/subdomain routing, reverse proxy và Nexus edition. Không copy path minh họa mà chưa tạo repository/connector và chưa kiểm tra endpoint.
+The URLs are illustrative conventions. Actual URLs depend on path-based/port/subdomain routing, reverse proxy, and Nexus edition. Do not copy illustrative paths without creating the repository/connector and verifying the endpoint.
 
-## 13. Migration và upgrade: tránh coi OCI native là đổi nhãn Docker
+## 13. Migration and Upgrade: Avoid Treating Native OCI as Relabeling Docker
 
-Nâng từ phiên bản cũ lên 3.94+ không tự biến Docker repository thành native OCI repository. **Docker và OCI là các format khác nhau**; migration cần xác định mục tiêu, dữ liệu, routing và consumer.
+Upgrading from an older version to 3.94+ does not automatically convert a Docker repository into a native OCI repository. **Docker and OCI are different formats**; migration requires defining goals, data, routing, and consumers.
 
-### 13.1. Khảo sát trước migration
+### 13.1. Pre-Migration Assessment
 
-1. Ghi Nexus version/build, edition, database, deployment type và topology.
-2. Liệt kê Docker Hosted/Proxy/Group, connector, remote URL, member order, blob store, permission, deployment policy và tag usage.
-3. Xác định image nào chỉ cần Docker Registry workflow; image nào cần OCI referrers/SBOM/signatures hoặc Helm OCI.
-4. Thu thập image digest, tag, manifest/index, platform và dữ liệu cần giữ.
-5. Lập danh sách consumer: Docker Engine, Kubernetes/containerd, Podman, Helm, ORAS, Cosign, scanner và mirror khác.
-6. Đọc release notes của cả bản hiện tại và bản target, phần Known Issues/Upgrade Guidance.
-7. Xác nhận edition/license và khả năng native OCI trên target.
+1. Record the Nexus version/build, edition, database, deployment type, and topology.
+2. List Docker Hosted/Proxy/Group repositories, connectors, remote URLs, member order, blob stores, permissions, deployment policies, and tag usage.
+3. Identify which images only need the Docker Registry workflow and which need OCI referrers/SBOMs/signatures or Helm OCI.
+4. Collect image digests, tags, manifests/indexes, platforms, and data to retain.
+5. Inventory consumers: Docker Engine, Kubernetes/containerd, Podman, Helm, ORAS, Cosign, scanners, and other mirrors.
+6. Read the release notes for both the current and target versions, including Known Issues/Upgrade Guidance.
+7. Confirm the edition/license and native OCI capability on the target.
 
-### 13.2. Tạo OCI repository song song trên staging
+### 13.2. Creating Parallel OCI Repositories on Staging
 
-Không ghi đè Docker Hosted/Proxy để “chuyển thành OCI”. Trên staging:
+Do not overwrite Docker Hosted/Proxy to "convert to OCI". On staging:
 
-- Tạo OCI Hosted, OCI Proxy và OCI Group theo nhu cầu.
-- Cấu hình route/TLS/auth/roles.
-- Copy một số image và artifact canary; giữ digest/manifest metadata.
-- Thử Docker/Podman pull image, Helm pull chart, ORAS pull artifact, Cosign/Syft referrer flows.
-- Kiểm tra multi-arch, signature verification và Group member order.
-- So sánh bytes, digest, metadata và quyền giữa hệ thống cũ/mới.
+- Create OCI Hosted, OCI Proxy, and OCI Group as needed.
+- Configure routes/TLS/auth/roles.
+- Copy a set of canary images and artifacts; preserve digest/manifest metadata.
+- Test Docker/Podman image pull, Helm chart pull, ORAS artifact pull, and Cosign/Syft referrer flows.
+- Verify multi-arch, signature verification, and Group member order.
+- Compare bytes, digests, metadata, and permissions between the old and new systems.
 
-Migration có thể dùng Skopeo, Crane, ORAS hoặc công cụ được hỗ trợ để copy. Xác nhận command bảo toàn manifest list/index, annotations, media type, referrers và artifact association theo yêu cầu. Một số công cụ có chế độ convert schema/media type; ghi nhận nếu digest thay đổi.
+Migration can use Skopeo, Crane, ORAS, or supported tools for copying. Confirm that the commands preserve manifest lists/indexes, annotations, media types, referrers, and artifact associations as required. Some tools have schema/media type conversion modes; record if digests change.
 
-### 13.3. Cutover và rollback
+### 13.3. Cutover and Rollback
 
-1. Chọn cửa sổ release, xác định source of truth và freeze push trong khoảng cutover nếu cần.
-2. Đồng bộ bản cuối, kiểm tra manifest/digest, tags, permissions và policy.
-3. Cập nhật Kubernetes image references, Helm registry URLs, CI push targets và client configuration.
-4. Rollout canary workloads trước, theo dõi pull latency, 401/403/404, image digest và node platform.
-5. Sau khi đạt ngưỡng, chuyển consumer theo đợt; giữ đường Docker cũ theo thời hạn đã thống nhất.
-6. Nếu rollback, trả client về endpoint cũ; không xóa OCI repository/blobs trong lúc điều tra.
+1. Choose a release window, define the source of truth, and freeze pushes during cutover if needed.
+2. Run a final sync and verify manifests/digests, tags, permissions, and policies.
+3. Update Kubernetes image references, Helm registry URLs, CI push targets, and client configurations.
+4. Roll out canary workloads first, monitoring pull latency, 401/403/404 errors, image digests, and node platforms.
+5. Once thresholds are met, migrate consumers in waves; keep the legacy Docker paths for an agreed retention period.
+6. If rolling back, point clients back to the old endpoint; do not delete OCI repositories/blobs during investigation.
 
-Nâng cấp Nexus có thể cần database migration; không hạ version bằng cách chép ngược thư mục data hoặc database. Thực hiện rollback theo tài liệu Sonatype của đúng release và bản backup nhất quán.
+Upgrading Nexus may require a database migration; do not downgrade by copying back data directories or databases. Perform rollbacks according to Sonatype documentation for the exact release and consistent backups.
 
-## 14. Kiểm thử theo phiên bản: quy trình quyết định
+## 14. Version-Based Testing: Decision Workflow
 
-| Bước | Câu hỏi | Bằng chứng |
+| Step | Question | Evidence |
 |---|---|---|
-| 1. Version | Build có phải từ 3.71, 3.83 hay 3.94 trở lên? | About/System Information và release notes |
-| 2. Edition | Có hỗ trợ feature trong license/deployment này không? | License/Feature Matrix và UI Create Repository |
-| 3. Format | Đang dùng Docker hay OCI? | Repository API/UI và format field |
-| 4. Type | Hosted, Proxy, Group có xuất hiện không? | Create Repository và repository list |
-| 5. Routing | Client URL dùng path, port hay subdomain? | Repository configuration, DNS, ingress/reverse proxy |
-| 6. Auth | Bearer challenge/token có hợp lệ không? | docker login/OCI client, realm, role |
-| 7. Protocol | API/media type/client workflow có phù hợp không? | Registry/OCI request, client output, server logs |
-| 8. Data | Digest, index, layers, referrers có nhất quán không? | Manifest inspect, digest, SBOM/signature verification |
-| 9. Policy | Tag immutability, cleanup, retention và permission đúng không? | Repository policy và negative tests |
-| 10. Release gate | Đã có consumer smoke test cho mọi platform/tool? | CI report, deployment evidence, approval |
+| 1. Version | Is the build 3.71, 3.83, or 3.94 and later? | About/System Information and release notes |
+| 2. Edition | Is the feature supported in this license/deployment? | License/Feature Matrix and Create Repository UI |
+| 3. Format | Is Docker or OCI being used? | Repository API/UI and format field |
+| 4. Type | Do Hosted, Proxy, and Group appear? | Create Repository and repository list |
+| 5. Routing | Does the client URL use path, port, or subdomain? | Repository configuration, DNS, ingress/reverse proxy |
+| 6. Auth | Is the Bearer challenge/token valid? | docker login/OCI client, realm, role |
+| 7. Protocol | Are API/media type/client workflows compatible? | Registry/OCI requests, client output, server logs |
+| 8. Data | Are digests, indexes, layers, and referrers consistent? | Manifest inspect, digest, SBOM/signature verification |
+| 9. Policy | Are tag immutability, cleanup, retention, and permissions correct? | Repository policies and negative tests |
+| 10. Release gate | Have consumer smoke tests passed for all platforms/tools? | CI reports, deployment evidence, approval |
 
-### 14.1. Bộ smoke test tối thiểu cho Docker
+### 14.1. Minimum Smoke Test Suite for Docker
 
-- Login bằng user được phép.
-- Pull một image đã cache và một image cold từ Proxy.
-- Push một image canary vào Hosted.
-- Pull canary qua Group.
-- Dùng user chỉ đọc thử push và xác nhận bị từ chối.
-- Kiểm tra digest, manifest list và platform cần thiết.
-- Test TLS, DNS, port/path route và Bearer challenge.
+- Log in with an authorized user.
+- Pull a cached image and a cold image from Proxy.
+- Push a canary image to Hosted.
+- Pull the canary through Group.
+- Attempt a push with a read-only user and confirm it is denied.
+- Verify the digest, manifest list, and required platforms.
+- Test TLS, DNS, port/path routes, and Bearer challenge.
 
-### 14.2. Bộ smoke test tối thiểu cho native OCI
+### 14.2. Minimum Smoke Test Suite for Native OCI
 
-- Tạo/kiểm tra OCI Hosted, Proxy và Group trên Nexus 3.94+.
-- Push/pull image với OCI-compatible client.
-- Push/pull một OCI artifact không phải image bằng ORAS hoặc công cụ phù hợp.
-- Kiểm tra Helm chart nếu workload cần.
-- Kiểm tra Referrers API, SBOM và signature/attestation association.
-- Verify signature theo trust policy; không chỉ đếm object.
-- Test multi-architecture image index.
-- Kiểm tra Group read path; nếu cần Group write, xác nhận bản đủ mới (mốc tài liệu 3.99).
+- Create/verify OCI Hosted, Proxy, and Group on Nexus 3.94+.
+- Push/pull an image with an OCI-compatible client.
+- Push/pull a non-image OCI artifact using ORAS or an appropriate tool.
+- Test a Helm chart if workloads require it.
+- Test the Referrers API, SBOM, and signature/attestation association.
+- Verify the signature against the trust policy; do not merely count objects.
+- Test a multi-architecture image index.
+- Verify the Group read path; if Group write is needed, confirm a sufficiently new version (3.99 documentation milestone).
 
-## 15. Chẩn đoán lỗi phổ biến
+## 15. Common Error Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Không thấy OCI format trong Create Repository | Nexus trước 3.94, edition/deployment hoặc quyền | Xác minh build, edition, release notes và admin privilege |
-| Docker pull được nhưng ORAS push artifact lỗi | Docker repository chỉ có OCI image compatibility, chưa có native OCI artifact workflow | Kiểm tra OCI format từ 3.94 và endpoint đúng |
-| OCI Group không nhận push | Version chưa có writable Group hoặc workflow không hỗ trợ | Dùng OCI Hosted; xác minh mốc 3.99 trên build tương lai |
-| Docker client trả 401 tại /v2/ | Bearer challenge hoặc auth chưa hoàn tất | Xem WWW-Authenticate, Docker Bearer Token Realm, token service và client login |
-| Push nhận 403 | Thiếu add/edit, deployment policy hoặc repository scope | Kiểm tra role trên đúng Hosted |
-| Pull nhận 404 | Sai path/route/tag, Group thiếu member hoặc tag chưa publish | Kiểm tra repository format, routing, member và manifest |
-| Pull từ Cloud qua port connector lỗi | Cloud chỉ hỗ trợ path-based routing | Chuyển endpoint sang path-based |
-| Docker login thành công nhưng push sai repo | Host/port hoặc route không trỏ đúng connector | Xác minh image reference và routing mode |
-| Multi-arch image chỉ chạy trên amd64 | Index thiếu arm64 hoặc layer/manifest platform lỗi | Inspect index và test từng architecture |
-| Image tag hiện nhưng digest sai | Mutable tag, upstream/member conflict hoặc redeploy | So manifest digest, Group order, immutability |
-| SBOM có upload nhưng không thấy qua Referrers | Artifact không được gắn subject digest đúng cách hoặc dùng Docker repo | Kiểm tra OCI 1.1 Referrers API và native OCI workflow |
-| Cosign verify thất bại | Signature không đúng digest/key/identity/trust policy | So subject digest, key/identity và provenance |
-| Docker V1 search/client lỗi | V1 fallback chưa bật hoặc client cũ | Bật V1 chỉ khi cần; ưu tiên client V2 hiện đại |
-| TLS handshake/PKIX lỗi | CA không trust, SAN sai, reverse proxy route sai | Sửa certificate chain và hostname; không bỏ TLS verify |
-| Upgrade xong Browse có image nhưng pull hỏng | Route, permissions, tag/manifest metadata hoặc format behavior đổi | Chạy Docker regression, xem release notes và server logs |
-| OCI feature có trong docs nhưng không dùng được | Chưa đúng edition/build, authentication hoặc routing | Xác minh bằng instance, không suy từ tài liệu marketing |
+| OCI format missing in Create Repository | Nexus prior to 3.94, edition/deployment, or permissions | Verify build, edition, release notes, and admin privileges |
+| Docker pull works but ORAS artifact push fails | Docker repository only has OCI image compatibility, not native OCI artifact workflows | Check native OCI format from 3.94 and the correct endpoint |
+| OCI Group rejects push | Version does not support writable Group or unsupported workflow | Use OCI Hosted; verify the 3.99 milestone on future builds |
+| Docker client returns 401 at /v2/ | Bearer challenge or incomplete authentication | Inspect WWW-Authenticate, Docker Bearer Token Realm, token service, and client login |
+| Push returns 403 | Missing add/edit privilege, deployment policy, or repository scope | Check roles on the specific Hosted repository |
+| Pull returns 404 | Wrong path/route/tag, Group missing member, or tag not published | Check repository format, routing, members, and manifest |
+| Pull from Cloud via port connector fails | Cloud only supports path-based routing | Switch the endpoint to path-based |
+| Docker login succeeds but pushes to wrong repo | Host/port or route does not point to the right connector | Verify the image reference and routing mode |
+| Multi-arch image only runs on amd64 | Index missing arm64 or platform layer/manifest error | Inspect the index and test each architecture |
+| Image tag appears but digest is wrong | Mutable tag, upstream/member conflict, or redeploy | Compare manifest digests, Group order, immutability |
+| SBOM uploaded but not visible via Referrers | Artifact not attached to subject digest properly or using Docker repo | Check OCI 1.1 Referrers API and native OCI workflow |
+| Cosign verify fails | Signature does not match digest/key/identity/trust policy | Compare subject digest, key/identity, and provenance |
+| Docker V1 search/client fails | V1 fallback not enabled or legacy client | Enable V1 only when needed; prefer modern V2 clients |
+| TLS handshake/PKIX error | Untrusted CA, wrong SAN, wrong reverse proxy route | Fix certificate chain and hostname; do not disable TLS verification |
+| After upgrade Browse shows images but pull breaks | Route, permissions, tag/manifest metadata, or format behavior changed | Run Docker regression tests, check release notes and server logs |
+| OCI feature documented but unusable | Wrong edition/build, authentication, or routing | Verify against the instance; do not infer from marketing docs |
 
-Phân biệt status: 401 đầu tiên có thể là challenge; 403 thường là permission; 404 có thể là sai path/tag; 429 có thể do rate limit; 5xx có thể là service/upstream. Ghi request ID, endpoint đã che secret, Nexus build, client version và digest. Không ghi token, Docker config auth hoặc header Authorization.
+Distinguish status codes: an initial 401 can be a challenge; 403 is usually permissions; 404 may be a wrong path/tag; 429 can be rate limiting; 5xx may be service/upstream issues. Record the request ID, secret-redacted endpoint, Nexus build, client version, and digest. Never record tokens, Docker config auth, or `Authorization` headers.
 
-## 16. Bài thực hành: chọn Docker hay native OCI
+## 16. Practical Exercise: Choosing Docker or Native OCI
 
-**Bối cảnh:** tổ chức hiện chạy Nexus 3.88.x self-hosted. Các team dùng Docker để pull image từ Docker Hub Proxy và push image vào Docker Hosted. Nhóm Platform muốn bổ sung SBOM và signature gắn với image digest, đồng thời dùng Helm chart OCI và Podman. Họ đang cân nhắc nâng cấp lên dòng 3.94+.
+**Context:** An organization currently runs self-hosted Nexus 3.88.x. Teams use Docker to pull images from Docker Hub Proxy and push images to Docker Hosted. The Platform team wants to add SBOMs and signatures attached to image digests, while using OCI Helm charts and Podman. They are considering upgrading to the 3.94+ line.
 
-### Nhiệm vụ A — xác định phạm vi phiên bản
+### Task A — Determine Version Scope
 
-1. 3.88.x có path-based routing Docker theo mốc 3.83 không?
-2. 3.88.x có hỗ trợ OCI image specification 1.0.0/1.0.1 qua Docker repository theo mốc 3.71 không?
-3. 3.88.x có native OCI repository format không?
-4. Tại sao Docker pull thành công ở 3.88.x chưa chứng minh được OCI Referrers API/SBOM workflow?
-5. Trên 3.94.x, có thể tạo OCI Hosted/Proxy/Group không?
-6. Có nên giả định OCI Group writable trên 3.98.x không?
+1. Does 3.88.x have Docker path-based routing per the 3.83 milestone?
+2. Does 3.88.x support OCI image specification 1.0.0/1.0.1 via Docker repositories per the 3.71 milestone?
+3. Does 3.88.x have the native OCI repository format?
+4. Why does a successful Docker pull on 3.88.x not prove the OCI Referrers API/SBOM workflow works?
+5. On 3.94.x, can OCI Hosted/Proxy/Group be created?
+6. Should a writable OCI Group be assumed on 3.98.x?
 
-### Nhiệm vụ B — thiết kế kiến trúc
+### Task B — Architecture Design
 
-Đề xuất:
+Proposal:
 
-- Giữ Docker Hosted/Proxy/Group cho các workload Docker hiện có trong thời gian chuyển tiếp.
-- Nâng staging lên bản hỗ trợ native OCI, sau đó tạo OCI Hosted/Proxy/Group riêng.
-- Chọn registry URL/routing phù hợp self-hosted; cấu hình TLS và Bearer token.
-- Dùng OCI Hosted cho CI push theo workflow chuẩn; Group cho consumer pull.
-- Chọn ORAS/Helm/Cosign/Syft để kiểm tra các artifact OCI, không chỉ dùng Docker CLI.
+- Keep Docker Hosted/Proxy/Group for existing Docker workloads during the transition period.
+- Upgrade staging to a release supporting native OCI, then create separate OCI Hosted/Proxy/Group repositories.
+- Choose registry URLs/routing suited to self-hosted; configure TLS and Bearer tokens.
+- Use OCI Hosted for CI pushes per standard workflow; Group for consumer pulls.
+- Use ORAS/Helm/Cosign/Syft to test OCI artifacts rather than relying solely on Docker CLI.
 
-### Nhiệm vụ C — kiểm chứng
+### Task C — Verification
 
-1. Publish một image multi-arch canary và lưu index digest.
-2. Pull bằng Docker và Podman từ Group.
-3. Publish một OCI SBOM artifact gắn với subject digest.
-4. Kiểm tra Referrers API có discover được artifact không.
-5. Verify signature theo public key/trust policy.
-6. Pull Helm chart OCI bằng Helm.
-7. Thử role âm tính: user chỉ đọc không được push.
-8. Ghi kết quả theo từng version, format và client.
+1. Publish a multi-arch canary image and record the index digest.
+2. Pull using Docker and Podman from the Group.
+3. Publish an OCI SBOM artifact attached to the subject digest.
+4. Verify whether the Referrers API discovers the artifact.
+5. Verify the signature against the public key/trust policy.
+6. Pull the OCI Helm chart using Helm.
+7. Run negative role tests: a read-only user cannot push.
+8. Record results by version, format, and client.
 
-### Nhiệm vụ D — đánh giá kết quả
+### Task D — Evaluating Results
 
-Giả sử:
+Assume:
 
-| Test | Kết quả | Kết luận |
+| Test | Result | Conclusion |
 |---|---|---|
-| Docker pull trên 3.88 | PASS | Docker workflow hiện tại hoạt động |
-| OCI image manifest qua Docker format 3.88 | PASS | Phù hợp OCI image compatibility mốc 3.71 |
-| ORAS push SBOM lên Docker Hosted 3.88 | FAIL | Không chứng minh native OCI artifact capability |
-| ORAS push/pull trên OCI Hosted 3.94 | PASS | Native OCI path hoạt động cho artifact đó |
-| OCI Group push trên 3.98 | FAIL | Không kỳ vọng writable Group trước mốc tài liệu 3.99 |
-| Cosign verify | FAIL | Cần điều tra signature/key/subject digest, không thể kết luận do repository ngay |
+| Docker pull on 3.88 | PASS | Existing Docker workflow functions |
+| OCI image manifest via Docker format 3.88 | PASS | Matches the 3.71 OCI image compatibility milestone |
+| ORAS push SBOM to Docker Hosted 3.88 | FAIL | Does not prove native OCI artifact capability |
+| ORAS push/pull on OCI Hosted 3.94 | PASS | Native OCI path works for that artifact |
+| OCI Group push on 3.98 | FAIL | Do not expect a writable Group before the 3.99 documentation milestone |
+| Cosign verify | FAIL | Requires investigating signature/key/subject digest; cannot immediately blame the repository |
 
-**Đáp án định hướng:** 3.88 có Docker API và hỗ trợ OCI image 1.0.0/1.0.1 qua Docker format; native OCI mới từ 3.94. Một test Docker pull không chứng minh OCI 1.1 Referrers/SBOM. Với 3.94–3.98, push vào OCI Hosted và pull qua Group; writable OCI Group cần xác minh từ 3.99 trở lên.
+**Reference Answer:** 3.88 has the Docker API and supports OCI image 1.0.0/1.0.1 via the Docker format; native OCI starts in 3.94. A Docker pull test does not prove OCI 1.1 Referrers/SBOM support. For 3.94–3.98, push to OCI Hosted and pull via Group; writable OCI Group requires verification from 3.99 onward.
 
-**Tiêu chí đạt:** người học nêu đúng mốc, phân biệt image compatibility với artifact/referrer support, chọn endpoint và client đúng, kiểm tra digest và quyền, có kế hoạch rollout/rollback.
+**Pass Criteria:** Learners correctly state the milestones, distinguish image compatibility from artifact/referrer support, choose the right endpoints and clients, verify digests and permissions, and establish a rollout/rollback plan.
 
-## 17. Mẫu biên bản xác định phạm vi hỗ trợ
+## 17. Support Scope Determination Report Template
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 |---|---|
-| Môi trường | Staging/Production, region/node |
+| Environment | Staging/Production, region/node |
 | Nexus version/build | Full version |
 | Edition/deployment | Community/Pro; Self-hosted/Cloud |
-| Docker format | Có/Không; Hosted/Proxy/Group khả dụng |
-| Docker API | V1/V2 config và client test |
-| OCI image qua Docker | Có/Không; kiểm tra spec/client |
-| Native OCI format | Có/Không; mốc 3.94+ |
-| OCI type | Hosted/Proxy/Group hiện có |
-| OCI Group writable | Không áp dụng / có theo build đã xác minh; không suy trước 3.99 |
-| Routing | Path/Port/Subdomain; URL đã che thông tin nhạy cảm |
-| Auth/TLS | Realm, role, certificate/CA và client login |
+| Docker format | Yes/No; available Hosted/Proxy/Group |
+| Docker API | V1/V2 config and client test |
+| OCI image via Docker | Yes/No; check spec/client |
+| Native OCI format | Yes/No; 3.94+ milestone |
+| OCI types | Existing Hosted/Proxy/Group |
+| Writable OCI Group | Not applicable / yes per verified build; do not assume prior to 3.99 |
+| Routing | Path/Port/Subdomain; URL with sensitive details redacted |
+| Auth/TLS | Realm, role, certificate/CA, and client login |
 | Image evidence | Tag, digest, manifest/index, platforms |
 | OCI artifact evidence | Media type, subject digest, referrer list, signature/SBOM |
 | Clients | Docker/Podman/Helm/ORAS/Cosign/Syft versions |
 | Regression | Pull/push, negative permissions, multi-arch, cold/warm proxy |
-| Rollback | Endpoint cũ, cutover, owner và thời hạn giữ |
-| Kết luận | Supported / Partially supported / Not supported / Not verified |
+| Rollback | Old endpoint, cutover, owner, and retention period |
+| Conclusion | Supported / Partially supported / Not supported / Not verified |
 
-### Checklist production
+### Production Checklist
 
-- [ ] Đã ghi full Nexus version/build, edition và deployment type.
-- [ ] Phân biệt Docker Registry API với OCI image compatibility và native OCI format.
-- [ ] Đối chiếu mốc 3.71, 3.83 và 3.94 với release notes của instance.
-- [ ] Không giả định native OCI Group writable trước mốc 3.99.
-- [ ] Đã xác minh Docker/OCI Hosted, Proxy, Group trong UI/API Create Repository.
-- [ ] Routing mode, hostname/port, TLS, reverse proxy và challenge URL nhất quán.
-- [ ] Docker Bearer Token Realm và OCI authentication hoạt động với role tối thiểu.
-- [ ] Push vào Hosted và pull qua Group được kiểm thử bằng client thật.
-- [ ] Multi-architecture index và từng platform được xác minh.
-- [ ] OCI artifact/referrers/SBOM/signature được test riêng nếu use case cần.
-- [ ] Signature được verify theo trust policy, không chỉ kiểm tra file tồn tại.
-- [ ] Đã xem tag immutability, retention, cleanup và backup.
-- [ ] Đã đọc Known Issues/Upgrade Guidance và có rollback/migration plan.
-- [ ] Biên bản lưu version, endpoint, digest, tool version và evidence không chứa secret.
+- [ ] Full Nexus version/build, edition, and deployment type recorded.
+- [ ] Docker Registry API distinguished from OCI image compatibility and native OCI format.
+- [ ] 3.71, 3.83, and 3.94 milestones cross-checked against the instance's release notes.
+- [ ] Native OCI Group not assumed writable prior to the 3.99 milestone.
+- [ ] Docker/OCI Hosted, Proxy, and Group verified in Create Repository UI/API.
+- [ ] Routing mode, hostname/port, TLS, reverse proxy, and challenge URL consistent.
+- [ ] Docker Bearer Token Realm and OCI authentication working with least-privilege roles.
+- [ ] Push to Hosted and pull via Group tested with real clients.
+- [ ] Multi-architecture index and each platform verified.
+- [ ] OCI artifacts/referrers/SBOM/signatures tested separately if required by the use case.
+- [ ] Signatures verified against trust policy, not just file existence checked.
+- [ ] Tag immutability, retention, cleanup, and backup reviewed.
+- [ ] Known Issues/Upgrade Guidance reviewed and rollback/migration plan prepared.
+- [ ] Report records version, endpoint, digest, tool versions, and evidence without secrets.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-1. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html): Docker Registry API V1/V2, routing, OCI image specification 1.0.0/1.0.1 trong Docker repository từ 3.71.
-2. [Sonatype — OCI Repositories](https://help.sonatype.com/en/oci-repositories.html): native OCI format, OCI Distribution, Hosted/Proxy/Group, edition, Referrers API và routing.
-3. [Sonatype — Configure OCI Repository](https://help.sonatype.com/en/configure-oci-repository.html): OCI client authentication, /v2 endpoint và Bearer handshake.
-4. [Sonatype — Create OCI Repository](https://help.sonatype.com/en/create-oci-repository.html): tạo native OCI Hosted/Proxy/Group.
-5. [Sonatype — Proxy Repository for Docker](https://help.sonatype.com/en/proxy-repository-for-docker.html): cấu hình Docker Proxy và Docker Hub upstream.
-6. [Sonatype — Hosted Repository for Docker](https://help.sonatype.com/en/hosted-repository-for-docker.html): push/pull, deployment policy và redeploy tag.
-7. [Sonatype — Grouping Docker Repositories](https://help.sonatype.com/en/grouping-docker-repositories.html): Docker Group members và endpoint.
-8. [Sonatype — Nexus Repository 3.94.x Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-94-0-release-notes.html): native OCI format, Docker management/performance và connector improvements.
-9. [Sonatype — 2026 Self-Hosted Release Notes](https://help.sonatype.com/en/nexus-repository-2026-release-notes.html): release timeline, edition và Known Issues/Upgrade Guidance.
-10. [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): registry API và referrer discovery.
-11. [OCI Image Specification](https://github.com/opencontainers/image-spec): manifest, config, layers và image index.
-12. [Docker Registry HTTP API V2](https://distribution.github.io/distribution/spec/api/): Docker Registry endpoints và authentication flow.
+1. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html): Docker Registry API V1/V2, routing, OCI image specification 1.0.0/1.0.1 in Docker repositories starting in 3.71.
+2. [Sonatype — OCI Repositories](https://help.sonatype.com/en/oci-repositories.html): native OCI format, OCI Distribution, Hosted/Proxy/Group, edition, Referrers API, and routing.
+3. [Sonatype — Configure OCI Repository](https://help.sonatype.com/en/configure-oci-repository.html): OCI client authentication, `/v2` endpoint, and Bearer handshake.
+4. [Sonatype — Create OCI Repository](https://help.sonatype.com/en/create-oci-repository.html): creating native OCI Hosted/Proxy/Group repositories.
+5. [Sonatype — Proxy Repository for Docker](https://help.sonatype.com/en/proxy-repository-for-docker.html): configuring Docker Proxy and Docker Hub upstream.
+6. [Sonatype — Hosted Repository for Docker](https://help.sonatype.com/en/hosted-repository-for-docker.html): push/pull, deployment policy, and tag redeploy.
+7. [Sonatype — Grouping Docker Repositories](https://help.sonatype.com/en/grouping-docker-repositories.html): Docker Group members and endpoint.
+8. [Sonatype — Nexus Repository 3.94.x Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-94-0-release-notes.html): native OCI format, Docker management/performance, and connector improvements.
+9. [Sonatype — 2026 Self-Hosted Release Notes](https://help.sonatype.com/en/nexus-repository-2026-release-notes.html): release timeline, edition, and Known Issues/Upgrade Guidance.
+10. [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): registry API and referrer discovery.
+11. [OCI Image Specification](https://github.com/opencontainers/image-spec): manifest, config, layers, and image index.
+12. [Docker Registry HTTP API V2](https://distribution.github.io/distribution/spec/api/): Docker Registry endpoints and authentication flow.
 
-**Ghi nhớ:** Nexus hỗ trợ Docker Registry API từ các bản Docker repository cũ; Docker repository hỗ trợ OCI image specification 1.0.0/1.0.1 từ **3.71**; path-based Docker routing xuất hiện từ **3.83**; còn **native OCI repository format bắt đầu từ 3.94** với Hosted/Proxy/Group và supply-chain artifact capabilities. Hãy ghi riêng ba kết luận này, kiểm tra edition/deployment/client/routing, và dùng đúng test Docker hoặc OCI để chứng minh phạm vi hỗ trợ trên instance thực tế.
+**Remember:** Nexus supports Docker Registry API from legacy Docker repository releases; Docker repositories support OCI image specification 1.0.0/1.0.1 starting in **3.71**; path-based Docker routing appeared in **3.83**; and **native OCI repository format starts in 3.94** with Hosted/Proxy/Group and supply-chain artifact capabilities. Record these three conclusions separately, verify edition/deployment/client/routing, and use the proper Docker or OCI tests to prove support scope on an actual instance.

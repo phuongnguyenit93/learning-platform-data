@@ -1,39 +1,39 @@
-# Phân trang với khóa tiếp tục và xử lý phản hồi từng phần
+# Pagination with Continuation Keys and Handling Partial Responses
 
-Một endpoint Java gọi DynamoDB `Query` để lấy 30 hoạt động gần nhất của người học. Lần đầu nhận 12 item, một `LastEvaluatedKey` và mã HTTP thành công. Có phải DynamoDB chỉ có 12 item? **Không.** Query có thể đã chạm ngưỡng dung lượng/trần đánh giá của một lần gọi; hoặc `FilterExpression` loại phần lớn dữ liệu sau khi đọc. Một endpoint khác gọi `BatchWriteItem` để ghi 25 sự kiện, nhận HTTP thành công nhưng `UnprocessedItems` vẫn có 4 thao tác. Có phải cả 25 sự kiện đã được lưu? **Cũng không.**
+A Java endpoint calls DynamoDB `Query` to retrieve a learner's 30 most recent activities. The first call returns 12 items, a `LastEvaluatedKey`, and an HTTP success code. Does DynamoDB only hold 12 items? **No.** The Query may have hit the per-call size/evaluation ceiling, or `FilterExpression` dropped most records post-read. Another endpoint calls `BatchWriteItem` to write 25 events, receiving HTTP success while `UnprocessedItems` still contains 4 operations. Were all 25 events saved? **No again.**
 
-Cả hai tình huống đều cần xử lý tiếp, nhưng **khác bản chất**:
+Both cases require follow-up handling, yet **their natures differ fundamentally**:
 
-- **`LastEvaluatedKey` → `ExclusiveStartKey`:** tiếp tục **duyệt** kết quả của `Query`/`Scan` ở vị trí dừng. Không phải danh sách tác vụ ghi thất bại.
-- **`UnprocessedKeys` / `UnprocessedItems`:** những đơn vị đọc/ghi trong một **batch** mà DynamoDB **chưa xử lý**, cần thử lại đúng phần còn lại theo deadline và retry policy. Không phải cursor của một truy vấn.
+- **`LastEvaluatedKey` → `ExclusiveStartKey`:** resumes **traversing** `Query`/`Scan` results from where it stopped. It is not a list of failed write operations.
+- **`UnprocessedKeys` / `UnprocessedItems`:** read/write units inside a **batch** that DynamoDB **did not process**, which must be retried for the remaining subset per deadline and retry policy. It is not a query cursor.
 
-Bài nằm trong chương **DynamoDB** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, trong bối cảnh ứng dụng Java truy cập các mô hình NoSQL gồm MongoDB (document), Redis (key–value), Cassandra (wide-column), Neo4j (graph) và đánh giá driver, đọc/ghi, chỉ mục, nhất quán, giao dịch, mở rộng và lỗi. DynamoDB là một dịch vụ key–value/document được quản lý, có các API và quota riêng. Trọng tâm bài là **AWS SDK for Java 2.x**, cách xây API phân trang có cursor an toàn, xử lý batch partial success, throttling, retry, tính đúng đắn khi dữ liệu thay đổi và quan sát vận hành.
+This lesson sits in the **DynamoDB** chapter of module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, within the context of Java applications accessing NoSQL stores—MongoDB (document), Redis (key–value), Cassandra (wide-column), Neo4j (graph)—while evaluating drivers, reads/writes, indexing, consistency, transactions, scaling, and error handling. DynamoDB is a managed key–value/document service with its own APIs and quotas. This lesson focuses on **AWS SDK for Java 2.x**, building safe cursor-based pagination APIs, handling partial batch successes, throttling, retries, correctness under concurrent mutations, and operational observability.
 
-> **Hợp đồng phải rõ:** “Một lời gọi DynamoDB thành công” **không nhất thiết** nghĩa “đã đọc hết tập kết quả” hay “mọi thành phần của batch đã xử lý”. Luôn kiểm tra **continuation key**, **unprocessed collections**, độ mới dữ liệu và khả năng lặp của thao tác.
+> **The contract must be explicit:** "A successful DynamoDB call" **does not necessarily** mean "the entire result set was read" or "every operation in the batch completed". Always check **continuation keys**, **unprocessed collections**, data freshness, and retry safety.
 
-## 1. Tình huống mẫu và mô hình khóa
+## 1. Sample Scenario and Key Model
 
-Giả sử nền tảng học tập lưu một bảng `LearningActivity` với khóa:
+Suppose the learning platform stores a `LearningActivity` table with keys:
 
-- `PK` — partition key, ví dụ `USER#u42`.
-- `SK` — sort key, ví dụ `ACT#2026-11-29T07:30:00Z#evt-900`.
-- Các thuộc tính: `tenantId`, `eventType`, `lessonId`, `state`, `payload`.
+- `PK` — partition key, e.g., `USER#u42`.
+- `SK` — sort key, e.g., `ACT#2026-11-29T07:30:00Z#evt-900`.
+- Attributes: `tenantId`, `eventType`, `lessonId`, `state`, `payload`.
 
-Một truy vấn thường gặp: “Hiển thị hoạt động của user `u42` mới nhất trước, lọc `eventType=LESSON_COMPLETED`”. Khi dữ liệu phân theo khóa `PK=USER#u42`, `Query` có thể định vị item của user đó rồi duyệt theo `SK`.
+A frequent query: "Display activities of user `u42` newest first, filtering `eventType=LESSON_COMPLETED`." When data is partitioned by `PK=USER#u42`, `Query` locates that user's items and traverses by `SK`.
 
-| Khóa | Ý nghĩa | Ví dụ |
+| Key | Meaning | Example |
 | --- | --- | --- |
-| `PK` | Phân vùng logic truy cập theo user, thực tế nên bao gồm tenant khi cần | `TENANT#t1#USER#u42` |
-| `SK` | Thứ tự truy cập và định danh item trong partition | `ACT#2026-11-29T07:30:00Z#evt-900` |
-| `eventType` | Thuộc tính phục vụ hiển thị/lọc | `LESSON_COMPLETED` |
-| `lessonId` | Mã bài học | `l03` |
-| `state` | Trạng thái nghiệp vụ | `COMPLETED` |
+| `PK` | Logical partition scope by user; include tenant in practice when needed | `TENANT#t1#USER#u42` |
+| `SK` | Access ordering and item identity within the partition | `ACT#2026-11-29T07:30:00Z#evt-900` |
+| `eventType` | Display/filter attribute | `LESSON_COMPLETED` |
+| `lessonId` | Lesson identifier | `l03` |
+| `state` | Business state | `COMPLETED` |
 
-Để hạn chế truy cập xuyên tenant, ví dụ thực hành sẽ dùng khóa `PK=TENANT#t1#USER#u42` thay vì chỉ `USER#u42`. `tenantId` phải xuất phát từ **ngữ cảnh xác thực**, không tin giá trị bất kỳ do caller yêu cầu. Một API list hoạt động có thể trả item được ủy quyền, nhưng **cursor cũng phải được ràng buộc với người dùng, tenant và truy vấn gốc**.
+To limit cross-tenant access, practical examples use `PK=TENANT#t1#USER#u42` instead of `USER#u42` alone. `tenantId` must come from the **authentication context**, never trusting arbitrary caller-supplied values. An activity listing API returns authorized items, and **the cursor itself must also bind to the user, tenant, and original query**.
 
-### 1.1. Kiểu dữ liệu của cursor không phải số trang
+### 1.1. Cursor Data Type Is Not a Page Number
 
-DynamoDB nhận vị trí tiếp tục dưới dạng **map từ tên thuộc tính khóa sang `AttributeValue`**. Ví dụ minh họa:
+DynamoDB takes continuation positions as a **map from key attribute names to `AttributeValue`**. Illustrative example:
 
 ```json
 {
@@ -42,37 +42,37 @@ DynamoDB nhận vị trí tiếp tục dưới dạng **map từ tên thuộc t�
 }
 ```
 
-Đây là hình thức DynamoDB JSON để dễ đọc; Java SDK v2 biểu diễn bằng `Map<String, AttributeValue>`. **Không** thay bằng offset `30` hoặc chỉ string của `SK` nếu bảng/index cần thêm thuộc tính khóa để tiếp tục chính xác. Cần giữ đầy đủ kiểu `S`/`N`/`B` và các thành phần khóa mà response thực trả.
+This is DynamoDB JSON for readability; Java SDK v2 represents it as `Map<String, AttributeValue>`. **Never** substitute offset `30` or only the `SK` string if the table/index needs additional key attributes to resume accurately. Preserve exact `S`/`N`/`B` types and every key component returned by the response.
 
-## 2. Ba loại API và ba hợp đồng “chưa xong”
+## 2. Three API Families and Three "Incomplete" Contracts
 
-| API | Đơn vị công việc | Phản hồi cho biết chưa hoàn tất | Gọi tiếp bằng |
+| API | Unit of Work | Response Signaling Incomplete | How to Continue |
 | --- | --- | --- | --- |
-| `Query` | Duyệt item theo partition key/sort key của table/index | `LastEvaluatedKey` không rỗng | `ExclusiveStartKey` trên **cùng query shape** |
-| `Scan` | Duyệt bảng hoặc index theo phạm vi scan | `LastEvaluatedKey` không rỗng | `ExclusiveStartKey` với cùng scan config/segment |
-| `BatchGetItem` | Đọc một tập key đã biết | `UnprocessedKeys` có key | `BatchGetItem` mới chỉ với **những key chưa xử lý** |
-| `BatchWriteItem` | Put/Delete từng item trong batch | `UnprocessedItems` có request | `BatchWriteItem` mới chỉ với **những thao tác chưa xử lý** |
+| `Query` | Traverse items by table/index partition + sort key | Non-empty `LastEvaluatedKey` | `ExclusiveStartKey` with the **same query shape** |
+| `Scan` | Traverse table or index within scan scope | Non-empty `LastEvaluatedKey` | `ExclusiveStartKey` with the same scan config/segment |
+| `BatchGetItem` | Read a set of known keys | `UnprocessedKeys` contains keys | New `BatchGetItem` with **only the unprocessed keys** |
+| `BatchWriteItem` | Put/Delete individual items in batch | `UnprocessedItems` contains requests | New `BatchWriteItem` with **only the unprocessed writes** |
 
-Cả `Query` và `Scan` có thể trả item cùng khóa tiếp tục; `BatchGetItem` thì **không có cursor trên tập kết quả** mà trả danh sách key chưa xử lý. Một batch có 100 yêu cầu đọc và một Query có 100 item kết quả là hai cơ chế khác nhau.
+Both `Query` and `Scan` return items plus a continuation key; `BatchGetItem` **has no result-set cursor**, returning a list of unread keys instead. A batch of 100 read requests and a Query returning 100 result items are distinct mechanisms.
 
-### 2.1. “Đã trả HTTP 200” chỉ là điều kiện cần
+### 2.1. "Returned HTTP 200" Is Only a Necessary Condition
 
-Đối với `Query`, response thành công có thể là **page giữa**. Đối với `BatchGetItem` và `BatchWriteItem`, API có thể trả kết quả **thành công một phần** thay vì exception khi một số đơn vị quá tải hoặc không được xử lý. Các lỗi validation, thiếu quyền, payload không hợp lệ hoặc request bị throttling toàn bộ có thể vẫn ném exception.
+For `Query`, a successful response may be an **intermediate page**. For `BatchGetItem` and `BatchWriteItem`, the API can return **partial success** rather than throwing an exception when some items throttle or remain unprocessed. Validation errors, missing permissions, invalid payloads, or full-request throttling can still throw exceptions.
 
-Không thiết kế adapter:
+Never design an adapter like:
 
 ```java
-// Sai về ngữ nghĩa nếu tưởng một call là "toàn bộ công việc".
+// Semantically broken if treating one call as "all work done".
 dynamoDbClient.query(request).items();
-// Hoặc:
-dynamoDbClient.batchWriteItem(batchRequest); // bỏ qua unprocessedItems()
+// Or:
+dynamoDbClient.batchWriteItem(batchRequest); // ignores unprocessedItems()
 ```
 
-Một adapter đúng phải trả **items và next cursor** hoặc **số thành công/chưa xử lý**, và đưa ra retry/error policy tương ứng.
+A proper adapter must return **items and next cursor** or **processed/unprocessed counts**, alongside explicit retry and error policies.
 
-## 3. `Query` phân trang theo `LastEvaluatedKey`
+## 3. `Query` Pagination via `LastEvaluatedKey`
 
-`Query` trả tối đa lượng item của một **service page khoảng 1 MB** (hoặc dừng sớm bởi `Limit`). Để đọc tiếp, lấy `LastEvaluatedKey` của page hiện tại rồi gửi nó như `ExclusiveStartKey` trong request tiếp theo, giữ nguyên các tham số xác định truy vấn.
+`Query` returns up to one **service page of roughly 1 MB** (or stops earlier due to `Limit`). To read further, take `LastEvaluatedKey` from the current page and pass it as `ExclusiveStartKey` in the next request, keeping the exact same query parameters.
 
 ```mermaid
 sequenceDiagram
@@ -84,69 +84,69 @@ sequenceDiagram
     D-->>J: Items page 2 + LastEvaluatedKey=K2
     J->>D: Query(PK=user42, ExclusiveStartKey=K2)
     D-->>J: Items page 3 + no LastEvaluatedKey
-    Note over J,D: Hết tập dữ liệu được duyệt theo query này
+    Note over J,D: Traversal complete for this query
 ```
 
-**Quy tắc chuẩn:**
+**Standard rules:**
 
-1. Gọi `Query` với `KeyConditionExpression` hợp lệ.
-2. Đọc `response.items()` của **page hiện tại**.
-3. Nếu `response.lastEvaluatedKey()` là map **không rỗng**, có thể gọi `Query` tiếp, đặt `exclusiveStartKey(lastEvaluatedKey)`.
-4. Lặp cho tới khi `LastEvaluatedKey` **vắng hoặc rỗng**, hoặc cho tới khi **ngân sách API** đã hết.
-5. Khi không còn `LastEvaluatedKey`, tập duyệt theo query hiện tại đã kết thúc **tại thời điểm thực hiện các request**.
+1. Call `Query` with a valid `KeyConditionExpression`.
+2. Read `response.items()` for the **current page**.
+3. If `response.lastEvaluatedKey()` is a **non-empty** map, you may call `Query` again setting `exclusiveStartKey(lastEvaluatedKey)`.
+4. Repeat until `LastEvaluatedKey` is **absent or empty**, or until the **API budget** is exhausted.
+5. Only when `LastEvaluatedKey` is gone has traversal for this query ended **as of the time of execution**.
 
-**Điểm dễ bỏ sót:** `LastEvaluatedKey` không rỗng **không chắc** sau nó sẽ còn item **khớp filter**. Có thể chỉ còn những item bị lọc hoặc page kế tiếp không trả item. Điều kiện chắc chắn đã tới cuối là **không còn continuation key**. Không thể đoán bằng `items.size()`, `Count` hoặc mã trạng thái.
+**Easy-to-miss trap:** a non-empty `LastEvaluatedKey` **does not guarantee** later items **match the filter**. Only filtered-out items might remain, or the next page may return zero items. Definitive completion is **the absence of a continuation key**. You cannot guess completion from `items.size()`, `Count`, or status codes.
 
-### 3.1. `ExclusiveStartKey` bỏ qua item ở ranh giới trang
+### 3.1. `ExclusiveStartKey` Skips Past the Boundary Item
 
-`LastEvaluatedKey` thể hiện vị trí **item cuối được đánh giá** ở page trước, không nhất thiết item cuối *được trả cho client* nếu có filter. `ExclusiveStartKey` bắt đầu sau vị trí đó theo semantics API, tránh gửi lại chính item biên khi dataset ổn định.
+`LastEvaluatedKey` marks the **last item evaluated** on the previous page, not necessarily the last item *returned to the client* when filtering applies. `ExclusiveStartKey` resumes immediately after that key per API semantics, avoiding re-returning the boundary item on a stable dataset.
 
-Không tự cộng chuỗi thời gian/UUID để “bước sang trang mới”: thứ tự khóa có thể gồm nhiều thành phần và các kiểu attribute khác nhau. Dùng nguyên map khóa tiếp tục mà DynamoDB trả về.
+Never increment timestamp strings or UUIDs manually to "step to the next page": keys can combine multiple components and attribute types. Reuse the exact continuation map returned by DynamoDB.
 
-### 3.2. Không dùng offset pagination như SQL
+### 3.2. No SQL-Style Offset Pagination
 
-DynamoDB `Query` không có phép `OFFSET 10000` để nhảy tới trang thứ 500 một cách tổng quát. Cursor theo vị trí khóa cho phép đi tiếp theo đường truy cập đã chọn. Nếu UI yêu cầu “tới trang 500”, cần:
+DynamoDB `Query` has no `OFFSET 10000` to jump directly to page 500. Key-based cursors step forward along the chosen access path. If a UI demands "jump to page 500", you must:
 
-- Thiết kế lưu cursor cho các mốc trang nếu nghiệp vụ thực sự cần.
-- Hoặc chuyển UX sang **Next/Load more**.
-- Hoặc dùng read model/search/analytics phù hợp nếu cần truy vấn tùy ý có nhiều sort/filter.
+- Store cursors for specific page milestones if business logic genuinely requires it.
+- Or switch UX to **Next / Load more**.
+- Or use an appropriate read model/search/analytics store for arbitrary multi-sort/multi-filter jumping.
 
-Đọc 10.000 item rồi bỏ 9.980 item đầu để giả lập offset vẫn tiêu tốn đọc/capacity và latency.
+Reading 10,000 items only to discard the first 9,980 to fake an offset still consumes read capacity and latency.
 
-## 4. Page 1 MB, `Limit` và `FilterExpression`: ba con số khác nhau
+## 4. 1 MB Page, `Limit`, and `FilterExpression`: Three Different Numbers
 
-Một `Query` hay `Scan` giới hạn khối lượng dữ liệu DynamoDB đánh giá mỗi lần theo mốc **1 MB**, hoặc ít hơn theo `Limit`. Quan trọng: `FilterExpression` áp dụng **sau khi đọc/đánh giá** tập item của page.
+A `Query` or `Scan` caps data evaluated per call at **1 MB**, or fewer items if `Limit` hits first. Crucially, `FilterExpression` applies **after reading/evaluating** the page's candidate items.
 
-Ví dụ:
+Example:
 
 ```text
 Query PK = TENANT#t1#USER#u42
 Limit = 20
 FilterExpression eventType = LESSON_COMPLETED
 
-Server đánh giá 20 item theo khóa:
-    18 item LESSON_VIEWED
-     2 item LESSON_COMPLETED
+Server evaluates 20 items by key:
+    18 items LESSON_VIEWED
+     2 items LESSON_COMPLETED
 
 Response:
     ScannedCount = 20
     Count = 2
-    Items = 2 item
-    LastEvaluatedKey = có thể có
+    Items = 2 items
+    LastEvaluatedKey = may be present
 ```
 
-| Thành phần | Ý nghĩa | Điều không nên suy ra |
+| Component | Meaning | What Not to Infer |
 | --- | --- | --- |
-| `Limit=20` | Tối đa 20 item được **đánh giá** cho lần Query trước filter/giới hạn dung lượng | Không hứa 20 item sau filter |
-| Mốc 1 MB | Trần page phía service theo dữ liệu xử lý | Không hứa một response đã hết kết quả |
-| `ScannedCount=20` | Số item được xem/đánh giá trước filter trong **page này** | Không phải tổng hàng cả bảng |
-| `Count=2` | Số item đáp ứng filter trong **page này** | Không phải số item còn ở các page sau |
-| `Items.size()=2` | Số item thực sự trả về | Không nói `LastEvaluatedKey` có hay không |
-| `LastEvaluatedKey` | Điểm tiếp tục duyệt theo khóa | Không phải một item đã thất bại để retry |
+| `Limit=20` | At most 20 items **evaluated** in this Query before filtering/byte cap | Does not promise 20 items post-filter |
+| 1 MB mark | Server-side per-page cap on processed data | Does not promise one response covers all results |
+| `ScannedCount=20` | Items examined/evaluated pre-filter in **this page** | Not total rows across the whole table |
+| `Count=2` | Items matching filter in **this page** | Not remaining items on subsequent pages |
+| `Items.size()=2` | Items actually returned | Does not say whether `LastEvaluatedKey` exists |
+| `LastEvaluatedKey` | Key-order continuation point | Not a failed item requiring retry |
 
-Mặc dù có `ScannedCount`, một `Query` với `KeyConditionExpression` theo partition key **không đồng nghĩa Scan toàn bảng**. Tên metric phản ánh số item được đánh giá trước lọc; phạm vi chính là đường `Query` theo khóa/index.
+Even though `ScannedCount` appears, a `Query` with `KeyConditionExpression` on a partition key **is not a full-table Scan**. The field name counts items evaluated pre-filter; the scope remains the key/index `Query` path.
 
-### 4.1. Có thể nhận trang rỗng nhưng chưa kết thúc
+### 4.1. Empty Pages Can Appear Before Completion
 
 ```json
 {
@@ -160,61 +160,61 @@ Mặc dù có `ScannedCount`, một `Query` với `KeyConditionExpression` theo 
 }
 ```
 
-Trang này không có item **qua filter**, nhưng 25 item đã được đánh giá; tiếp tục từ `LastEvaluatedKey` để tìm những item tiếp theo. **Không** dùng `if (items.isEmpty()) break;` vì sẽ mất dữ liệu phía sau.
+This page had no items **passing the filter**, yet 25 items were evaluated; resume from `LastEvaluatedKey` to check subsequent items. **Never** write `if (items.isEmpty()) break;`, or you silently drop trailing data.
 
-### 4.2. `FilterExpression` không phải lối tắt giảm chi phí đọc
+### 4.2. `FilterExpression` Is Not a Shortcut to Cut Read Cost
 
-Nếu muốn hiển thị activity `LESSON_COMPLETED` thường xuyên, một filter trên `eventType` có thể phải đọc hàng loạt item `LESSON_VIEWED` rồi loại. `FilterExpression` không làm giảm RCU đọc dữ liệu đã được đánh giá như một key condition chọn lọc.
+To display `LESSON_COMPLETED` activities frequently, filtering on `eventType` may read huge volumes of `LESSON_VIEWED` items only to discard them. `FilterExpression` does not lower read RCUs like a selective key condition.
 
-Thiết kế truy cập khác có thể dùng:
+Alternative access designs:
 
-- `SK` được định dạng theo event type và thời gian khi phù hợp **query quan trọng**.
-- **GSI** có partition/sort key phục vụ access pattern, chấp nhận semantics nhất quán của GSI.
-- Bảng/read model riêng theo người học + loại event + khoảng thời gian.
-- Job phân tích ngoài request path cho câu hỏi ad hoc.
+- Format `SK` by event type and time when suited to **primary queries**.
+- Add a **GSI** keyed to serve the access pattern, accepting GSI consistency semantics.
+- Maintain a dedicated table/read model by learner + event type + time window.
+- Run off-request analytics jobs for ad-hoc queries.
 
-Không tạo GSI tùy tiện: nó có chi phí ghi, dung lượng và có thể tạo hot partition, cần đo theo workload.
+Do not add GSIs casually: each adds write cost, storage, and potential hot partitions that must be measured against workload.
 
-### 4.3. `ProjectionExpression` giảm payload, không tự giảm RCU đọc item
+### 4.3. `ProjectionExpression` Shrinks Payload, Not Base-Item RCU
 
-Ví dụ chỉ trả `PK`, `SK`, `eventType`:
+Returning only `PK`, `SK`, and `eventType`:
 
 ```text
 ProjectionExpression = "PK, SK, eventType"
 ```
 
-Projection giúp giảm **bytes trả về**/chi phí map DTO, nhưng **không** làm một `Query` trên bảng dùng ít RCU hơn chỉ vì trả ít attribute, do read capacity dựa trên kích thước item được đọc (và consistency). Trên index, projected attributes/index item size có ảnh hưởng riêng, phải xem layout index. Đừng trộn “tiết kiệm network” với “giảm read capacity” của bảng.
+Projection reduces **returned bytes** and DTO mapping overhead, yet **does not** make a table `Query` consume fewer RCUs just for returning fewer attributes, because read capacity depends on read item sizes (and consistency). On indexes, projected attributes and index item sizes have their own cost impact depending on index layout. Never confuse "saving network bandwidth" with "reducing base-table read capacity".
 
-## 5. `KeyConditionExpression` và thứ tự sort key quyết định phân trang ổn định hơn
+## 5. `KeyConditionExpression` and Sort Key Order Yield Steadier Pagination
 
-Với bảng có `PK`, `SK`, ta nên dùng query có điểm neo rõ ràng:
+With `PK` and `SK`, use a query with clear anchors:
 
 ```text
 PK = TENANT#t1#USER#u42
 SK begins_with ACT#
-Order: ScanIndexForward=false  // đảo chiều sort key
+Order: ScanIndexForward=false  // reverse sort key order
 Limit: 25
 ```
 
-DynamoDB `Query` trả item theo thứ tự **sort key**. `ScanIndexForward=false` cho phép lấy theo thứ tự giảm dần trong phạm vi điều kiện; nó không phải sort theo attribute `updatedAt` bất kỳ. Nếu cần “mới nhất trước”, `SK` phải mã hóa một thứ tự tương thích, ví dụ thời gian chuẩn hóa ISO-8601 + ID phân biệt khi trùng timestamp.
+DynamoDB `Query` orders items by **sort key**. `ScanIndexForward=false` reads descending within the key condition; it does not sort by an arbitrary `updatedAt` attribute. To return "newest first", `SK` must encode a compatible order, such as normalized ISO-8601 timestamps plus a tie-breaker ID.
 
-**Cảnh báo:** ngay cả một query đã sắp theo khóa cũng không có snapshot bất biến xuyên nhiều lời gọi. Item có thể được thêm/xóa hoặc sửa khóa (thực tế là xóa/tạo lại item theo khóa mới) giữa hai page.
+**Warning:** even key-sorted queries lack an immutable snapshot across calls. Items may be added, deleted, or re-keyed (effectively deleted and recreated under a new key) between pages.
 
-### 5.1. Table, LSI và GSI khác nhau về consistency
+### 5.1. Base Table, LSI, and GSI Differ in Consistency
 
-- `Query` trên **base table** có thể yêu cầu `ConsistentRead=true` nếu nghiệp vụ cần read mạnh hơn trong phạm vi API hỗ trợ.
-- `Query` trên **local secondary index (LSI)** hỗ trợ lựa chọn strongly consistent read theo quy tắc DynamoDB.
-- `Query` trên **global secondary index (GSI)** **chỉ eventual consistency**; đặt `ConsistentRead=true` cho GSI không phải cách sửa lag index, có thể bị từ chối.
+- `Query` on a **base table** can request `ConsistentRead=true` when business rules need stronger reads within API scope.
+- `Query` on a **local secondary index (LSI)** supports strongly consistent reads per DynamoDB rules.
+- `Query` on a **global secondary index (GSI)** **supports eventual consistency only**; passing `ConsistentRead=true` to a GSI will not fix index lag and may be rejected.
 
-Một query GSI có continuation key có thể cần **thuộc tính khóa của index và base table**, vì vậy đừng tự rút gọn cursor thành hai string cột của bảng theo suy đoán. **Giữ nguyên map `LastEvaluatedKey`** và khóa nó với tên index/query shape.
+A GSI query's continuation key may carry **both index and base-table key attributes**, so never guess and trim the cursor down to two table key strings. **Preserve the full `LastEvaluatedKey` map** and bind it to the index name and query shape.
 
-### 5.2. `ConsistentRead=true` không tạo snapshot toàn hành trình
+### 5.2. `ConsistentRead=true` Does Not Create a Journey-Wide Snapshot
 
-Strongly consistent read có ý nghĩa ở từng lần đọc được DynamoDB hỗ trợ; nó **không** cung cấp một snapshot nhất quán tại thời điểm đầu tiên xuyên nhiều trang `Query` hay `Scan`. Một item vừa thêm có thể xuất hiện hoặc không xuất hiện tùy vị trí và thời điểm; item vừa xóa có thể làm tập kết quả thay đổi. Nếu nghiệp vụ đòi báo cáo cố định “đúng dữ liệu lúc 12:00”, cần thiết kế snapshot/export/versioned dataset riêng, không chỉ tăng `ConsistentRead`.
+Strongly consistent reads apply per individual DynamoDB-supported read; they **do not** establish a snapshot frozen at page 1's timestamp across multi-page `Query` or `Scan` calls. Newly inserted items may or may not appear depending on key position and timing; deleted items shift results. If business reporting demands an exact "as of 12:00" dataset, build dedicated snapshot/export/versioned datasets rather than turning on `ConsistentRead`.
 
-## 6. Java SDK 2.x: đọc đúng một trang Query
+## 6. Java SDK 2.x: Reading Exactly One `Query` Page
 
-Đoạn mã dùng `software.amazon.awssdk.services.dynamodb.DynamoDbClient`. Client được quản lý lâu dài ở tầng infrastructure (region, credentials, HTTP timeout, retry mode theo môi trường), không tạo client mới cho mỗi HTTP request.
+The snippet uses `software.amazon.awssdk.services.dynamodb.DynamoDbClient`. The client is managed as a long-lived infrastructure component (configuring region, credentials, HTTP timeouts, and retry modes per environment), never created per HTTP request.
 
 ```java
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -281,23 +281,23 @@ final class ActivityStore {
 }
 ```
 
-**Tính chất:**
+**Properties:**
 
-- Method gọi **một** `Query`, nên trả **một service page** và continuation key, không âm thầm tải hết dữ liệu.
-- `limit` đặt số item **được đánh giá** (tối đa 100 ở adapter minh họa), không bảo đảm 100 kết quả sau filter hoặc dưới 1 MB.
-- `startKey` là map `AttributeValue` **chỉ được nhận từ nguồn đã xác thực và cùng query shape**; code này ở tầng datastore, không được chuyển map thô từ HTTP vào.
-- `scanIndexForward(false)` có ý nghĩa vì bảng ví dụ có `SK`. Với query khác, phải khớp định nghĩa index.
-- `returnConsumedCapacity(TOTAL)` giúp quan sát RCU tiêu thụ, không tự giảm chi phí.
-- Nếu map `next` rỗng, hết kết quả theo hành trình truy vấn; nếu khác rỗng, client có thể yêu cầu trang tiếp.
-- Java cần DTO conversion và kiểm tra tenant/authorization riêng. Không trả `Map<String,AttributeValue>` trực tiếp trong HTTP response công khai.
+- Calls **one** `Query`, returning **one service page** and its continuation key without silently exhausting all data.
+- `limit` bounds **evaluated** items (capped at 100 in this adapter), not guaranteeing 100 post-filter results or staying below 1 MB.
+- `startKey` is an `AttributeValue` map **accepted only from verified sources sharing the same query shape**; this is datastore-layer code and must never receive raw HTTP maps.
+- `scanIndexForward(false)` works because the sample table defines `SK`. Other queries must match their index definitions.
+- `returnConsumedCapacity(TOTAL)` observes RCU usage without reducing cost.
+- An empty `next` map signals end of traversal; non-empty lets callers request the next page.
+- Java must convert items to DTOs and enforce tenant/authorization checks separately. Never return `Map<String,AttributeValue>` directly in public HTTP responses.
 
-### 6.1. Vì sao không có `offset` trong method?
+### 6.1. Why Is There No `offset` in the Method?
 
-Continuation key đóng vai trò vị trí tiếp theo trong thứ tự truy cập; một map khóa giúp DynamoDB tiếp tục mà không phải tính offset. Trong frontend, tên nên là `nextCursor` hoặc `nextToken`, không gọi `pageNumber` nếu không có cơ chế cố định nội dung các page.
+Continuation keys denote the next position in traversal order; a key map lets DynamoDB resume directly without offset scanning. In frontend APIs, name it `nextCursor` or `nextToken`, never `pageNumber` when page contents are not frozen.
 
-## 7. SDK paginator: tiện cho xử lý toàn tập, dễ gây đọc quá mức nếu dùng sai
+## 7. SDK Paginator: Handy for Full Processing, Risky If Misused
 
-AWS SDK for Java 2.x hỗ trợ paginator cho các API như `queryPaginator`:
+AWS SDK for Java 2.x includes paginators like `queryPaginator`:
 
 ```java
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
@@ -315,30 +315,30 @@ QueryRequest request = QueryRequest.builder()
     .build();
 
 for (QueryResponse servicePage : db.queryPaginator(request)) {
-    // Mỗi lần lặp có thể gọi thêm DynamoDB khi cần.
+    // Each iteration may issue another DynamoDB call as needed.
     processServicePage(servicePage);
 }
 ```
 
-`db` và `processServicePage` là các dependency/handler của ví dụ. Paginator tự lấy `LastEvaluatedKey` và dùng cho request tiếp; hữu ích cho batch job hoặc export có giới hạn rõ.
+`db` and `processServicePage` are dependencies/handlers supplied by the example caller. The paginator automatically extracts `LastEvaluatedKey` for subsequent requests—convenient for bounded batch jobs or exports.
 
-**Bẫy thường gặp:**
+**Common traps:**
 
-- `limit(50)` trên request là **giới hạn item đánh giá mỗi service page**, không phải “toàn bộ job chỉ đọc 50 item”.
-- Một vòng `for` đi hết paginator sẽ **tiếp tục gọi DynamoDB tới cuối**, có thể đọc hàng triệu item nếu partition lớn.
-- Với `FilterExpression`, nhiều service page có thể trả ít hoặc 0 item; paginator vẫn tiếp tục dựa trên continuation key.
-- `forEach`, `stream`, `items()` và paginator async có semantics tiêu thụ/backpressure riêng; đừng materialize toàn bộ kết quả chỉ để lấy vài item.
-- Nếu người dùng cần **một trang UI với next cursor**, gọi một `Query` có kiểm soát thường dễ kiểm soát **số lượt đọc** và chi phí hơn là duyệt paginator không giới hạn.
+- `limit(50)` on the request caps **items evaluated per service page**, not "the whole job reads at most 50 items".
+- A `for` loop draining the paginator **keeps calling DynamoDB until the end**, potentially reading millions of items on huge partitions.
+- With `FilterExpression`, many service pages may return few or zero items while the paginator keeps advancing via continuation keys.
+- `forEach`, `stream`, `items()`, and async paginators have their own consumption/backpressure rules; never materialize everything just to take a handful of items.
+- When users need **one UI page with a next cursor**, executing controlled individual `Query` calls keeps **read counts** and costs much more predictable than unbounded paginators.
 
-### 7.1. Async paginator không tự miễn giới hạn tải
+### 7.1. Async Paginators Do Not Automatically Limit Load
 
-`DynamoDbAsyncClient.queryPaginator(request)` cung cấp các publisher để xử lý page/item theo cơ chế bất đồng bộ. Consumer cần **giới hạn subscription, deadline, số page/row và xử lý hủy**. Không coi `async` nghĩa là ít RCU hoặc không thể tạo backlog. Một publisher bị tiêu thụ đến cuối vẫn có thể phát sinh hàng loạt API requests.
+`DynamoDbAsyncClient.queryPaginator(request)` returns publishers streaming pages/items asynchronously. Consumers must **cap subscriptions, deadlines, page/row counts, and handle cancellation**. Never assume `async` uses fewer RCUs or prevents backlogs. Consuming a publisher to completion still triggers full sequences of API requests.
 
-## 8. Cursor cho HTTP: opaque, có ràng buộc và có hạn dùng
+## 8. HTTP Cursors: Opaque, Bound, and Expiring
 
-Không nên để frontend gửi raw `LastEvaluatedKey` và tùy ý thay đổi `tenantId`, `indexName`, `FilterExpression` hoặc sort order. Cursor là **trạng thái tiếp tục của một truy vấn cụ thể**, không phải giấy phép truy cập thêm dữ liệu.
+Never let frontends pass raw `LastEvaluatedKey` maps and freely swap `tenantId`, `indexName`, `FilterExpression`, or sort order. A cursor is the **continuation state of one specific query**, not a license to explore other data.
 
-Một next-token có thể lưu, ví dụ:
+A next-token payload could store:
 
 ```json
 {
@@ -357,61 +357,61 @@ Một next-token có thể lưu, ví dụ:
 }
 ```
 
-**Đây là payload giải thích cấu trúc**, không phải token thực để dùng trong production; timestamp ví dụ chỉ có tính minh họa. Phải bảo vệ token trước thay đổi tùy tiện bằng **HMAC có kiểm tra chữ ký** hoặc **mã hóa/xác thực AEAD**, hoặc lưu state phía server và cấp ID token ngẫu nhiên khó đoán. Base64 đơn thuần **không phải bảo mật**.
+**This payload illustrates structure only**, not a production token; example timestamps are purely illustrative. Protect tokens from tampering via **signed HMAC verification** or **AEAD authenticated encryption**, or store state server-side and issue unpredictable random token IDs. Plain Base64 **provides zero security**.
 
-Một hợp đồng cursor nên có:
+A cursor contract should include:
 
-1. `version` để có thể thay đổi format.
-2. Identity/scope: tenant, principal/user, loại endpoint, quyền và policy cần thiết.
-3. Query fingerprint: partition key, index, sort order, filter, projection và các điều kiện chi phối đường truy cập.
-4. `LastEvaluatedKey` **đầy đủ kiểu AttributeValue** và không bị Java chuyển nhầm giữa string/number/binary.
-5. `issuedAt`, `expiresAt`, giới hạn TTL, và chiến lược rotation secret/key.
-6. Mức page size đã phê duyệt; nếu API cho thay đổi limit, phải định nghĩa có hợp lệ giữa các page không.
-7. Giới hạn kích thước token để chống input abuse và cơ chế báo `INVALID_CURSOR` thay vì log token nhạy cảm.
+1. `version` for format evolution.
+2. Identity/scope: tenant, principal/user, endpoint type, required permissions/policies.
+3. Query fingerprint: partition key, index, sort order, filter, projection, and path-determining parameters.
+4. Full `LastEvaluatedKey` **preserving `AttributeValue` types** without mixing strings/numbers/binaries in Java.
+5. `issuedAt`, `expiresAt`, TTL limits, and secret/key rotation strategy.
+6. Approved page size; if the API allows varying limit mid-pagination, define whether changing it across pages is valid.
+7. Token size caps against input abuse, returning `INVALID_CURSOR` without logging sensitive token contents.
 
-### 8.1. Các bước kiểm tra token trước mỗi lời gọi
+### 8.1. Verification Steps Before Every Request
 
 ```text
 HTTP GET /activities?limit=25&cursor=opaque-token
-  -> Xác thực principal + tenant từ session/token đăng nhập
-  -> Giải mã/verify MAC của cursor, check version/TTL
-  -> So khớp tenant, principal, endpoint, query fingerprint
-  -> So khớp giới hạn page-size và chính sách quyền hiện tại
-  -> Lấy full LastEvaluatedKey đã bảo vệ
-  -> Query với ExclusiveStartKey trên đúng table/index
-  -> Trả DTO + token mới (nếu còn continuation key)
+  -> Authenticate principal + tenant from login session/token
+  -> Decrypt/verify cursor MAC, check version/TTL
+  -> Match tenant, principal, endpoint, query fingerprint
+  -> Verify page-size limits and current authorization policies
+  -> Extract protected full LastEvaluatedKey
+  -> Query with ExclusiveStartKey on exact table/index
+  -> Return DTOs + new token (if continuation key remains)
 ```
 
-**Không tin cursor như dữ liệu thẩm quyền:** ngay cả token hợp lệ vẫn cần **authorization hiện tại**; quyền của một user có thể đã bị thu hồi sau khi token được phát hành. Nếu token chứa PK/ID nhạy cảm, HMAC chỉ chống sửa, **không giữ bí mật nội dung** nếu payload được base64-encoded; dùng AEAD hoặc server-side cursor state khi cần ẩn giá trị.
+**Never trust a cursor as authorization:** even a valid token still requires **current authorization checks**; a user's permissions may have been revoked after token issuance. If tokens carry sensitive PKs/IDs, HMAC stops tampering **without hiding plaintext** in Base64 payloads—use AEAD or server-side cursor storage when hiding values.
 
-### 8.2. Không sử dụng cursor của query A cho query B
+### 8.2. Never Reuse Query A's Cursor for Query B
 
-Một `LastEvaluatedKey` từ `GSI1`, `Scan` hay query có `PK=t1/u42` không thể tùy tiện dùng cho query `PK=t1/u55`. Sai query shape có thể gây lỗi validation, trả dữ liệu không mong muốn hoặc sai boundary. Client phải xem token là **opaque string**, và server phải từ chối token không khớp request hiện tại.
+A `LastEvaluatedKey` from `GSI1`, `Scan`, or `PK=t1/u42` cannot arbitrarily serve `PK=t1/u55`. Mismatched query shapes trigger validation failures, unexpected results, or broken tenant boundaries. Clients must treat tokens as **opaque strings**, and servers must reject tokens mismatching the current request.
 
-## 9. Điền đủ trang UI khi có FilterExpression mà không tạo vòng lặp vô hạn
+## 9. Filling a UI Page Under `FilterExpression` Without Infinite Loops
 
-Giả sử UI muốn tối đa **20 activity đã hoàn thành**. Một `Query` với `Limit=20` và `FilterExpression eventType=COMPLETED` có thể chỉ trả 3 item. Có thể tiếp tục đọc vài service page để cố **lấp đầy** trang UI, nhưng phải có **ngân sách**.
+Suppose the UI wants up to **20 completed activities**. A `Query` with `Limit=20` and `FilterExpression eventType=COMPLETED` might return only 3 items. You can read a few more service pages to **fill** the UI page, provided you enforce a **budget**.
 
 ```mermaid
 flowchart TD
-  A["Nhận limit UI=20 và cursor đã xác thực"] --> B["items=[]; calls=0"]
-  B --> C{"Đã đủ 20, hết cursor, hay hết budget?"}
-  C -->|Đủ/hết| Z["Trả items + cursor còn lại"]
-  C -->|Còn phép gọi| D["Query Limit <= số item còn thiếu"]
-  D --> E["Append items; cập nhật LastEvaluatedKey"]
-  E --> F["Đếm Count/ScannedCount/capacity"]
+  A["Receive UI limit=20 and verified cursor"] --> B["items=[]; calls=0"]
+  B --> C{"Have 20, cursor empty, or budget exhausted?"}
+  C -->|Done| Z["Return items + remaining cursor"]
+  C -->|Budget left| D["Query Limit <= remaining slots"]
+  D --> E["Append items; update LastEvaluatedKey"]
+  E --> F["Track Count/ScannedCount/capacity"]
   F --> C
 ```
 
-Những ràng buộc:
+Constraints:
 
-- `Query Limit` giới hạn số item **đánh giá trước filter**, nên `Limit ≤ số item UI còn thiếu` đảm bảo một service response không thể chứa nhiều hơn số slot còn trống (với query mẫu). Điều này tránh **cắt bỏ bớt item trong một service page** rồi làm mất vị trí tiếp tục.
-- Có thể xuất hiện nhiều page rỗng nhưng còn `LastEvaluatedKey`; không dừng chỉ vì response `Items` rỗng.
-- Bắt buộc có `maxServiceCalls`, `maxCapacity`, `deadline` và max response bytes. Nếu hết budget trước khi đủ 20, trả **trang ngắn + cursor** hoặc trạng thái partial có hợp đồng rõ.
-- Nếu thực sự muốn tiếp tục query sau khi page đã đủ, **không** gọi thêm rồi bỏ reply vì như vậy sẽ làm mất item đã vượt ranh giới.
-- Tránh filter tốn kém cho API nóng bằng cách mô hình lại access pattern theo key/GSI khi cần.
+- `Query Limit` caps items **evaluated pre-filter**, so setting `Limit ≤ remaining UI slots` guarantees a single service response never overflows remaining slots (for this sample query). This avoids **truncating extra items from a service page** and losing the continuation boundary past them.
+- Multiple consecutive empty pages with `LastEvaluatedKey` can occur; never stop just because `Items` is empty.
+- Enforce `maxServiceCalls`, `maxCapacity`, `deadline`, and max response bytes. When the budget runs out before 20, return a **short page + cursor** or explicit partial status per contract.
+- If you actually need to stop once full, **never** read extra items and drop the tail, because the cursor already skipped past them.
+- Avoid expensive filters on hot APIs by remodeling access paths with keys/GSIs.
 
-### 9.1. Ví dụ Java đọc nhiều service page với ngân sách
+### 9.1. Java Example Reading Multiple Service Pages Within Budget
 
 ```java
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -494,45 +494,46 @@ static FilledPage readCompletedWithinBudget(
 }
 ```
 
-Đây là **thuật toán minh họa**, chưa có deadline thời gian, HMAC cursor, đo consumed capacity, exception handling, auth hay fallback. Điểm chính là **dừng hữu hạn** và **không bỏ item**: mỗi lượt có `Limit ≤ remaining` nên không phải lấy 30 item rồi chỉ trả 20, mất 10 item cuối khi dùng continuation key đã nhảy qua chúng.
+This is an **illustrative algorithm**, omitting wall-clock deadlines, HMAC cursors, consumed capacity checks, exception handling, auth, and fallbacks. Its core points are **bounded termination** and **no dropped items**: keeping `Limit ≤ remaining` avoids fetching 30 items, returning 20, and losing the final 10 past the returned continuation key.
 
-Một API thực tế phải kiểm soát deadline từ HTTP ingress và số RCU tiêu thụ. Nếu `maxServiceCalls` đạt trước khi đủ 20 item, **không đổi kết quả thành lỗi Not Found**; trả một trang hợp lệ nhưng ngắn cùng next token, hoặc response policy cụ thể.
-## 10. Dữ liệu thay đổi giữa các trang: cursor không phải snapshot
+Production APIs must honor HTTP ingress deadlines and consumed RCU caps. If `maxServiceCalls` hits before reaching 20 items, **never convert the result into Not Found**; return a valid shorter page alongside the next token, or follow your explicit response policy.
 
-`LastEvaluatedKey` là **vị trí duyệt**, không phải ID của một phiên snapshot. Trong lúc Java đọc page 1, có thể có request khác thêm activity mới, cập nhật thuộc tính hoặc xóa item. Page 2 sau đó đọc trên trạng thái đã thay đổi.
+## 10. Data Mutating Between Pages: Cursors Are Not Snapshots
 
-Ví dụ với `ScanIndexForward=false` (mới nhất trước):
+`LastEvaluatedKey` is a **traversal position**, not a snapshot version ID. While Java reads page 1, concurrent requests can add new activities, update attributes, or delete items. Page 2 reads the updated state.
+
+Example with `ScanIndexForward=false` (newest first):
 
 ```text
-T0: page 1 trả SK=ACT#100, ACT#099, ACT#098; cursor=ACT#098.
-T1: một event mới được ghi với SK=ACT#101.
-T2: page 2 bắt đầu sau ACT#098 theo chiều giảm.
-T3: event ACT#101 không nằm trong page 2; người dùng
-    không thấy item mới trừ khi tải lại từ đầu.
+T0: page 1 returns SK=ACT#100, ACT#099, ACT#098; cursor=ACT#098.
+T1: a new event is written at SK=ACT#101.
+T2: page 2 resumes descending after ACT#098.
+T3: event ACT#101 does not appear in page 2; users
+    do not see it unless refreshing from the top.
 ```
 
-Đây có thể là hành vi mong muốn cho feed “load more”: item mới hiển thị khi refresh đầu danh sách. Nhưng nếu nghiệp vụ cần **snapshot báo cáo cố định**, đó là yêu cầu khác.
+This often matches expected "load more" feed behavior: new items appear upon refreshing the top of the list. For **fixed reporting snapshots**, however, that is a different requirement.
 
-### 10.1. Những rủi ro cần ghi trong hợp đồng
+### 10.1. Risks to Document in the Contract
 
-- Item mới có khóa xếp **trước cursor** có thể không xuất hiện ở các page kế tiếp.
-- Item bị xóa giữa hai lần query có thể vắng ở page sau.
-- Một field lọc `eventType` thay đổi có thể khiến item đi vào/ra tập kết quả.
-- Một item bị “đổi sort key” thực chất tạo/xóa item dưới khóa khác, có thể gây khó định nghĩa trùng/bỏ sót.
-- GSI cập nhật theo eventual consistency; page có thể thấy trạng thái index chưa đồng bộ với bảng.
-- Một client dùng lại cùng cursor nhiều lần có thể nhận kết quả khác nếu dữ liệu đã thay đổi.
+- New items sorted **before the cursor** will not appear on later pages.
+- Items deleted between queries can vanish from later pages.
+- Modifying a filtered field like `eventType` can move an item in or out of the result set.
+- "Changing an item's sort key" actually creates/deletes under a new key, complicating duplicate/skip definitions.
+- GSIs update under eventual consistency; pages can observe index state lagging the table.
+- Reusing the same cursor multiple times can yield different results if underlying data changed.
 
-**Không hứa** “mọi item tồn tại tại T0 sẽ được trả chính xác một lần” chỉ vì có `LastEvaluatedKey`. Nếu nghiệp vụ cần phạm vi thời gian cố định, có thể thêm **high-water mark** trong sort key/query, nhưng ngay cả mốc thời gian cũng không tự tạo snapshot đồng bộ nếu có các mutation backfill/late arrival hoặc GSI lag. Phải xác định ràng buộc ghi và sử dụng phiên dữ liệu snapshot/export phù hợp.
+**Never promise** "every item existing at T0 will be returned exactly once" solely because `LastEvaluatedKey` is used. If business rules require a fixed time boundary, add a **high-water mark** in the sort key/query, noting even timestamps cannot create synchronous snapshots under backfills, late arrivals, or GSI lag. Define write constraints and use dedicated snapshot/export datasets when needed.
 
-### 10.2. Dedupe khi tổng hợp nhiều page
+### 10.2. Deduplicating Across Multiple Pages
 
-Trong UI, có thể gộp theo **khóa item ổn định** (`PK`/`SK` hoặc event ID duy nhất) để tránh hiển thị trùng do retry/làm mới/các thay đổi dữ liệu. Nhưng dedupe ở client chỉ sửa trải nghiệm hiển thị; nó **không** chứng minh không bỏ sót item hoặc dữ liệu đã mới nhất.
+In UIs, merge by **stable item key** (`PK`/`SK` or unique event ID) to avoid duplicate display during retries, refreshes, or concurrent shifts. Still, client deduplication improves display UX only; it **does not** guarantee no items were skipped or that data is latest.
 
-Nếu cần số liệu tài chính/điểm thưởng chuẩn, không đếm số item vừa fetch qua nhiều page đang thay đổi làm số chính xác tuyệt đối. Sử dụng nguồn dữ liệu có consistency/reporting contract rõ hơn.
+For financial totals or reward points, never sum items fetched across mutating multi-page reads as exact authoritative numbers. Use sources with clear consistency/reporting contracts.
 
-## 11. `Scan` cũng phân trang nhưng có rủi ro truy cập rộng
+## 11. `Scan` Also Paginates, Yet Carries Broad-Access Risks
 
-`Scan` đọc item từ một bảng hoặc index theo cơ chế scan, hữu ích cho job backfill, kiểm tra dữ liệu hoặc export có kiểm soát. Khác với `Query` có `KeyConditionExpression` định vị partition, `Scan` có thể đọc **rất nhiều partition**, tiêu thụ capacity lớn.
+`Scan` traverses items across a table or index, useful for backfill jobs, data audits, or controlled exports. Unlike `Query`, whose `KeyConditionExpression` targets a partition, `Scan` can read **many partitions**, consuming heavy capacity.
 
 ```java
 import software.amazon.awssdk.services.dynamodb.model.ScanRequest;
@@ -551,18 +552,18 @@ var items = response.items();
 var nextKey = response.lastEvaluatedKey();
 ```
 
-`db` và `scanCursor` là các biến được cấp bởi adapter trong ví dụ. Với `Scan`:
+`db` and `scanCursor` are variables supplied by the example adapter. With `Scan`:
 
-- Một service request cũng có giới hạn **1 MB trước filter** và có thể trả `LastEvaluatedKey`.
-- Phải giữ các tham số scan tương ứng khi dùng `ExclusiveStartKey`.
-- `FilterExpression` không biến full scan thành lookup theo key và không giảm lượng đọc đã đánh giá.
-- `ScannedCount` và `Count` là **số của page hiện tại**.
-- `ConsistentRead=true` (khi áp dụng cho table/index hỗ trợ) **không tạo snapshot cô lập cho toàn scan**.
-- Trên dữ liệu lớn, tránh chạy một vòng `Scan` không giới hạn ngay trong request của người dùng. Nên có job, checkpoint, hạn mức đọc và kiến trúc phù hợp.
+- Each service call also enforces a **1 MB pre-filter cap** and may return `LastEvaluatedKey`.
+- Keep matching scan parameters when passing `ExclusiveStartKey`.
+- `FilterExpression` neither turns full scans into key lookups nor shrinks evaluated reads.
+- `ScannedCount` and `Count` belong to **the current page**.
+- `ConsistentRead=true` (where supported) **does not create snapshot isolation for the whole scan**.
+- On large datasets, avoid running unbounded `Scan` loops inside user requests. Use background jobs, checkpoints, read quotas, and suitable architecture.
 
-### 11.1. Parallel Scan có nhiều cursor độc lập
+### 11.1. Parallel Scan Uses Independent Cursors
 
-DynamoDB có khả năng **parallel scan** bằng `Segment` và `TotalSegments`. Đây không phải một query có nhiều worker dùng chung cursor. Mỗi segment là một đường scan riêng:
+DynamoDB supports **parallel scan** via `Segment` and `TotalSegments`. This is not one query with multiple workers sharing a cursor. Each segment is an independent scan stream:
 
 ```text
 TotalSegments=4
@@ -572,46 +573,46 @@ TotalSegments=4
   segment 3: startKey3 -> lastEvaluatedKey3
 ```
 
-Khi resume một segment, phải giữ **cùng Segment và TotalSegments**, sử dụng `ExclusiveStartKey` của chính segment đó. Cần checkpoint riêng, tránh nhiều worker ghi đè state và tránh tăng đồng thời quá mức gây throttling/hot partitions. Parallel scan cải thiện một số bài toán throughput nhưng tiêu thụ capacity và có thể ảnh hưởng workload online.
+When resuming a segment, preserve **the exact Segment and TotalSegments**, passing that segment's own `ExclusiveStartKey`. Checkpoint each segment separately, avoid worker state overwrites, and cap concurrency to prevent throttling/hot partitions. Parallel scan boosts throughput while consuming capacity that can affect online workloads.
 
-### 11.2. `Scan` không đảm bảo thứ tự nghiệp vụ toàn bảng
+### 11.2. `Scan` Provides No Table-Wide Business Order
 
-`Scan` không phải “`Query` của toàn bộ bảng được sắp theo `SK`”. Nếu user cần “20 activity mới nhất của tất cả user”, scan rồi sort toàn Java là access pattern khác, có thể quá đắt. Nên có GSI/read model theo tenant + ngày/bucket với sort key rõ ràng, hoặc hệ phân tích/search theo mục tiêu.
+`Scan` is not a "table-wide `Query` sorted by `SK`". If users want "20 newest activities across all users", scanning and sorting in Java is a costly mismatch. Design a tenant + day/bucket GSI or read model with explicit sort keys, or use a dedicated analytics/search store.
 
-## 12. `BatchGetItem`: phản hồi một phần bằng `UnprocessedKeys`
+## 12. `BatchGetItem`: Partial Responses via `UnprocessedKeys`
 
-Khi đã biết 30 khóa item cần lấy từ DynamoDB, `BatchGetItem` giúp yêu cầu đọc nhiều key trong một call; nó **không** chạy một truy vấn có `KeyConditionExpression` hay cung cấp sort order giữa các response.
+When 30 exact item keys are already known, `BatchGetItem` requests reading them in one call; it **does not** execute a `KeyConditionExpression` or sort responses.
 
-Theo giới hạn API DynamoDB thông dụng:
+Under common DynamoDB API limits:
 
-| Giới hạn/thuộc tính | `BatchGetItem` |
+| Limit / Property | `BatchGetItem` |
 | --- | --- |
-| Số item/key mỗi request | Tối đa **100** item |
-| Tổng kích thước dữ liệu trả về | Tối đa **16 MB** |
-| Giới hạn có thể gây partial result | Khối lượng >16 MB, quota/throughput, >1 MB cho một partition, lỗi nội bộ |
-| Kết quả thành công | `Responses`: map table → danh sách items |
-| Kết quả chưa xử lý | `UnprocessedKeys`: map table → `KeysAndAttributes` cần gửi lại |
-| Thứ tự output | **Không đảm bảo** giống thứ tự input |
-| Key không tồn tại | Không có item tương ứng trong `Responses` |
-| Read consistency | Có thể chọn `ConsistentRead` cho từng table theo API |
-| Atomicity toàn batch | **Không** có một snapshot/transaction chung cho 100 key |
+| Items/keys per request | Up to **100** items |
+| Total returned payload | Up to **16 MB** |
+| Causes of partial results | >16 MB payload, throughput/quotas, >1 MB per partition, internal limits |
+| Successful results | `Responses`: map of table → item list |
+| Unprocessed results | `UnprocessedKeys`: map of table → `KeysAndAttributes` to resend |
+| Output ordering | **Not guaranteed** to match input order |
+| Non-existent key | No entry returned in `Responses` |
+| Read consistency | `ConsistentRead` selectable per table per API |
+| Whole-batch atomicity | **No** shared snapshot/transaction across 100 keys |
 
-Ví dụ: Java yêu cầu 100 key; DynamoDB trả 73 item, `UnprocessedKeys` có 20 key; **7 key còn lại có thể không tồn tại** (giả sử không có duplicate và read responses được hiểu đúng). Không được chỉ nhìn `Responses.size()=73` rồi tự coi 27 key đều thiếu dữ liệu.
+Example: Java requests 100 keys; DynamoDB returns 73 items and 20 `UnprocessedKeys`; **the remaining 7 keys may not exist** (assuming distinct inputs and properly interpreted responses). Never look only at `Responses.size()=73` and assume 27 keys are missing data.
 
-### 12.1. Hai loại thiếu cần phân biệt
+### 12.1. Separate Two Kinds of Missing
 
-1. **Unprocessed:** DynamoDB **chưa thực hiện** lượt đọc cho một số key; phải thử lại các key đó nếu còn ngân sách.
-2. **Not found:** Sau khi tất cả key đã được xử lý, key không có item ở response tương ứng; tùy consistency và dữ liệu đồng thời, có thể xem là không thấy item tại lượt đọc đó.
+1. **Unprocessed:** DynamoDB **did not execute** reads for those keys yet; retry them while budget remains.
+2. **Not found:** After all keys are processed, absent keys lack entries in `Responses`; subject to read consistency and concurrent mutations, treat as absent at read time.
 
-Dedupe input keys và giữ mapping key → item ở Java. Đặc biệt, nếu `ProjectionExpression` bỏ `PK` hoặc `SK`, client có thể không nhận ra item thuộc request key nào. **Luôn yêu cầu đủ các thuộc tính khóa** khi cần ghép result về input.
+Deduplicate input keys and keep a key → item mapping in Java. Especially, if `ProjectionExpression` omits `PK` or `SK`, the client may be unable to match returned items back to input keys. **Always project all key attributes** when correlating responses with inputs.
 
-### 12.2. `BatchGetItem` không phải paginator của `Query`
+### 12.2. `BatchGetItem` Is Not a `Query` Paginator
 
-`UnprocessedKeys` không xác định “trang kế tiếp theo sort key”; nó xác định **những key từ chính tập đầu vào** chưa xử lý. Gửi lại `UnprocessedKeys` không làm hệ thống tự duyệt qua những activity chưa từng có trong input. Khi mục tiêu là “liệt kê activity theo user và thời gian”, dùng `Query`; khi mục tiêu là “lấy chính 80 item với ID đã biết”, dùng `BatchGetItem`.
+`UnprocessedKeys` does not mark "the next page in sort-key order"; it lists **remaining keys from your own input set** that were not processed yet. Resending `UnprocessedKeys` never discovers activities outside your original key list. For "list user activities over time", use `Query`; for "fetch these 80 exact known IDs", use `BatchGetItem`.
 
-## 13. Java SDK 2.x: retry đúng `UnprocessedKeys`, có backoff
+## 13. Java SDK 2.x: Retrying Only `UnprocessedKeys` with Backoff
 
-Đoạn code dưới trình bày vòng lặp **bounded retry** cho BatchGet. Nó giả định tập input hợp lệ, tối đa 100 keys, có một bảng và không duplicate, và được gọi trong một worker/request đã có authorization.
+The snippet below shows a **bounded retry** loop for BatchGet. It assumes validated inputs, at most 100 distinct keys on one table, and execution inside an authorized worker/request context.
 
 ```java
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -662,7 +663,7 @@ static BatchGetOutcome batchGetBounded(
         attempts++;
         response.responses().values().forEach(found::addAll);
 
-        // CHỈ gửi lại các key DynamoDB chưa xử lý.
+        // ONLY resend keys DynamoDB did not process yet.
         pending = response.unprocessedKeys();
 
         if (!pending.isEmpty() &&
@@ -690,18 +691,18 @@ static BatchGetOutcome batchGetBounded(
 }
 ```
 
-**Đọc code theo đúng ngữ nghĩa:**
+**Read semantics carefully:**
 
-- `pending` là **`UnprocessedKeys`**, không phải “toàn bộ keys chưa tìm thấy”.
-- `response.responses()` chỉ chứa item thực sự trả về; cần map vào requested key bằng đầy đủ PK/SK, không dựa vào thứ tự của list.
-- Nếu `pending` vẫn không rỗng sau `maxAttempts`/deadline, **trả trạng thái chưa hoàn thành**, không xóa pending và tuyên bố tất cả key đã được đọc.
-- `Thread.sleep` ở ví dụ áp dụng cho sync adapter và phải chạy ở nơi cho phép chặn thread. Trong reactive/async service nên dùng non-blocking scheduler và backpressure tương ứng.
-- Đây là vòng retry riêng cho **response partial success**. Nếu `db.batchGetItem(...)` **ném exception** hoặc timeout, xử lý qua policy exception/unknown outcome phù hợp; không nên mặc định retry vô hạn hay nuốt lỗi.
-- Phải theo dõi số RCU, số attempts, bảng/key nóng, và đảm bảo overall deadline đã gồm cả SDK retry bên trong và sleep của ứng dụng.
+- `pending` holds **`UnprocessedKeys`**, not "all unfound keys".
+- `response.responses()` holds only returned items; correlate them to requested keys using full PK/SK rather than list indexes.
+- If `pending` remains non-empty after `maxAttempts`/deadline, **return incomplete status**—never discard pending keys and claim all keys were read.
+- `Thread.sleep` fits synchronous adapters where blocking threads is permitted. Reactive/async services should use non-blocking schedulers and backpressure.
+- This loop handles **partial-success responses**. If `db.batchGetItem(...)` **throws an exception** or times out, apply exception/unknown-outcome policies rather than retrying infinitely or swallowing errors.
+- Monitor RCUs, attempts, hot tables/keys, and ensure the overall deadline covers internal SDK retries plus application sleep intervals.
 
-### 13.1. Không đếm thiếu bằng độ dài `Responses` trước khi kiểm tra pending
+### 13.1. Never Subtract `Responses.size()` Without Checking Pending
 
-Một batch request có 100 key, response trả 65 item và 30 `UnprocessedKeys`:
+A batch request sends 100 keys, returning 65 items and 30 `UnprocessedKeys`:
 
 ```text
 Requested  = 100
@@ -710,28 +711,28 @@ Unprocessed= 30
 Potentially not found = 5
 ```
 
-Đó là cách **phân loại trực giác** khi input là 100 key phân biệt, không phải tính toán tổng quát cho nhiều table/duplicate/projection. Muốn kết luận key nào not found, phải xác định **tập key đã xử lý nhưng không có item**, sau khi đã khử trùng input và tập hợp response theo khóa.
+This is an **intuitive breakdown** for 100 distinct keys on one table, not a universal calculation across multi-table/duplicate/projected cases. To determine which keys are not found, find the **keys processed with no returned item**, after deduplicating inputs and indexing responses by key.
 
-### 13.2. Chọn consistent read có chủ đích
+### 13.2. Request `ConsistentRead` Intentionally
 
-`KeysAndAttributes` có thể cấu hình `consistentRead(true)` cho từng table khi cần. Điều đó tăng một số bảo đảm đọc nhưng **không tạo atomic snapshot** cho BatchGet giữa nhiều item. Nếu 100 item đang đồng thời được ghi, chúng có thể phản ánh các mốc thời gian khác nhau. Khi cần một trạng thái đa-item với transaction semantics, phải xem khả năng và giới hạn của `TransactGetItems`/mô hình dữ liệu, không gắn một cờ vào BatchGet rồi suy mọi thứ được chụp cùng một lúc.
+`KeysAndAttributes` allows `consistentRead(true)` per table when needed. That raises per-item read freshness, yet **does not create an atomic snapshot** across BatchGet items. If 100 items update concurrently, returned items can reflect different instants. For transactional multi-item reads, evaluate `TransactGetItems` limits or data modeling rather than flipping a flag on BatchGet expecting a frozen snapshot.
 
-## 14. `BatchWriteItem`: thành công từng Put/Delete, không phải all-or-nothing
+## 14. `BatchWriteItem`: Per-Put/Delete Success, Not All-or-Nothing
 
-`BatchWriteItem` nhận một nhóm `PutRequest`/`DeleteRequest`. Nó hữu ích cho nhập dữ liệu hoặc ghi read model theo lô, **không phải transaction** cho toàn bộ nhóm.
+`BatchWriteItem` takes a group of `PutRequest`/`DeleteRequest` items. It excels at bulk imports or writing read models, **not whole-group transactions**.
 
-| Quy tắc | Ý nghĩa |
+| Rule | Meaning |
 | --- | --- |
-| Số thao tác trong một call | Tối đa **25** Put/Delete |
-| Kích thước toàn request | Tối đa **16 MB** theo biểu diễn request |
-| Giới hạn từng item | Tối đa **400 KB** ở dạng item lưu trữ; JSON wire representation có thể lớn hơn |
-| Update | **Không hỗ trợ UpdateItem**; Put cùng khóa có thể thay toàn item |
-| Điều kiện | Không hỗ trợ điều kiện riêng `ConditionExpression` cho từng Put/Delete trong batch |
-| Atomicity | **Từng Put/Delete riêng lẻ** có ngữ nghĩa nguyên tử; toàn batch **không** |
-| Phần chưa xử lý | `UnprocessedItems` chứa các `WriteRequest` chưa hoàn tất |
-| Retry | Gửi lại **chỉ `UnprocessedItems`** sau exponential backoff + jitter |
-| Trùng thao tác cùng item | Các trường hợp lặp Put/Delete cho cùng khóa trong một batch bị từ chối |
-| Mọi thao tác bị throttling | Có thể trả exception thay vì `UnprocessedItems` |
+| Operations per call | Up to **25** Puts/Deletes |
+| Total request size | Up to **16 MB** request representation |
+| Per-item limit | Up to **400 KB** stored item; wire JSON may be larger |
+| Updates | **No `UpdateItem`**; Put at an existing key replaces the whole item |
+| Conditions | No per-operation `ConditionExpression` inside the batch |
+| Atomicity | **Individual Put/Delete** calls are item-atomic; the batch **is not** |
+| Remaining work | `UnprocessedItems` lists uncompleted `WriteRequest` entries |
+| Retry | Resend **only `UnprocessedItems`** after exponential backoff + jitter |
+| Duplicate target item | Multiple Put/Delete requests targeting the same key in one batch are rejected |
+| Full throttling | Can throw an exception instead of returning `UnprocessedItems` |
 
 ```mermaid
 sequenceDiagram
@@ -739,27 +740,27 @@ sequenceDiagram
     participant D as DynamoDB
     W->>D: BatchWriteItem(25 Put/Delete)
     D-->>W: HTTP OK, UnprocessedItems=4
-    Note over W: 21 đã được xử lý; 4 vẫn còn
-    W->>D: Retry 4 unprocessed sau backoff
+    Note over W: 21 processed; 4 remaining
+    W->>D: Retry 4 unprocessed after backoff
     D-->>W: HTTP OK, UnprocessedItems=0
-    Note over W: Các thao tác đã được xử lý theo phản hồi quan sát
+    Note over W: Operations processed per observed responses
 ```
 
-Không nên suy từ việc response đã trả thành công rằng **25 thao tác chắc chắn đều được ghi**. Không được chỉ chờ HTTP status rồi xóa 25 event khỏi queue. Phải đọc map `UnprocessedItems`, chỉ ACK event có kết quả đủ rõ và có khả năng replay phần chưa xử lý.
+Never infer from a successful response that **all 25 writes definitely landed**. Never check HTTP status alone and delete all 25 events from a queue. Inspect `UnprocessedItems`, acknowledge only confirmed outcomes, and keep unprocessed items replayable.
 
-### 14.1. Đặc tính Put/Delete của BatchWrite
+### 14.1. `Put` and `Delete` Characteristics in `BatchWrite`
 
-- `PutRequest` với item có khóa đã tồn tại có thể **thay toàn bộ item**, làm mất property không nằm trong payload. Đây khác `UpdateItem` chỉ sửa một số attribute.
-- `DeleteRequest` xóa theo khóa, dù item có thể không tồn tại; nó không kiểm tra version trước khi xóa.
-- Nếu hai writer cập nhật cùng item trong lúc job batch replay, một Put cũ có thể ghi đè phiên bản mới hơn.
-- Vì không có điều kiện per-operation, **không** dùng BatchWrite để bảo vệ invariant CAS/unique version.
-- Một thao tác được xử lý thành công có thể đã tồn tại/trạng thái thay đổi sau đó do writer khác; cần định nghĩa idempotency theo nghiệp vụ và mốc quan sát.
+- `PutRequest` on an existing key **replaces the entire item**, losing attributes absent from the payload—unlike `UpdateItem` which modifies selected attributes.
+- `DeleteRequest` deletes by key even if absent; it checks no version before deleting.
+- If two writers touch the same item while a batch job replays, an older Put can overwrite a newer version.
+- Without per-operation conditions, **never** use BatchWrite to enforce CAS or version invariants.
+- A processed write may still be superseded immediately afterward by another writer; define business idempotency and observation points clearly.
 
-Nếu yêu cầu là “chỉ ghi progress version 8 nếu version hiện tại nhỏ hơn 8”, dùng `UpdateItem` có `ConditionExpression` phù hợp (hoặc transaction khi cần), **không** thay bằng BatchWrite cho nhanh.
+If the rule is "write progress version 8 only when current version is below 8", use conditional `UpdateItem` (or a transaction when needed)—**never** swap in BatchWrite for speed.
 
-## 15. Java SDK 2.x: retry `UnprocessedItems` có hạn mức và trạng thái còn lại
+## 15. Java SDK 2.x: Bounded Retry of `UnprocessedItems` with Remaining State
 
-Ví dụ sau giả định input đã được tách thành các batch tối đa 25 write requests hợp lệ, không chứa thao tác trùng khóa hoặc lỗi schema.
+The example assumes inputs are already split into valid chunks of at most 25 write requests without duplicate keys or schema errors.
 
 ```java
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -803,8 +804,8 @@ static BatchWriteOutcome writeWithBackoff(
         );
         attempts++;
 
-        // Không bao giờ retry toàn bộ "input" sau một response
-        // thành công một phần.
+        // Never retry the entire "input" after a
+        // partial-success response.
         pending = response.unprocessedItems();
 
         if (!pending.isEmpty() &&
@@ -830,41 +831,41 @@ static BatchWriteOutcome writeWithBackoff(
 }
 ```
 
-**Ghi nhớ:** Đoạn mã chỉ quản lý partial response được trả **hợp lệ**. Khi `db.batchWriteItem` ném `ThrottlingException`/`ProvisionedThroughputExceededException` hoặc client mất ACK, không được mặc định `pending` phản ánh tất cả thao tác chưa thực thi. Khi exception xảy ra trước khi có response xác định, **kết quả có thể chưa rõ** tùy loại lỗi và lịch sử request. Adapter cần phân loại exception, xem SDK internal retry policy và quyết định đối soát/idempotency trước khi gửi lại cả batch.
+**Remember:** this code handles **valid partial responses**. When `db.batchWriteItem` throws `ThrottlingException`/`ProvisionedThroughputExceededException` or loses the ACK, never assume `pending` represents only unexecuted writes. When an exception happens before a definitive response, **the outcome may be unknown** depending on error type and request history. Adapters must classify exceptions, account for SDK internal retries, and enforce reconciliation/idempotency before resending the whole batch.
 
-### 15.1. Phân biệt loại “chưa hoàn thành” ở tầng worker
+### 15.1. Separating "Incomplete" States in the Worker Layer
 
-Một worker tốt nên ghi trạng thái riêng:
+A sound worker tracks explicit statuses:
 
-| Trạng thái | Có bằng chứng nào? | Hành động |
+| Status | Evidence | Action |
 | --- | --- | --- |
-| `PROCESSED_ACKNOWLEDGED` | Response hợp lệ và thao tác không nằm trong `UnprocessedItems` | Đánh dấu đã xử lý theo hợp đồng batch, giữ audit/event ID |
-| `UNPROCESSED_RETRYABLE` | DynamoDB liệt kê thao tác trong `UnprocessedItems` | Retry chính thao tác đó với backoff và budget |
-| `UNKNOWN_OUTCOME` | Timeout/reset/response không nhận đủ | Không suy chưa ghi; tra cứu theo khóa/version hoặc replay idempotent |
-| `PERMANENT_REJECTED` | Lỗi schema/validation/permission | Không retry mù; sửa input hoặc cấu hình |
-| `BUDGET_EXHAUSTED` | Hết attempts/deadline nhưng còn pending | Chuyển DLQ/retry queue hoặc trả partial status rõ ràng |
+| `PROCESSED_ACKNOWLEDGED` | Valid response and item absent from `UnprocessedItems` | Mark processed per batch contract, keep audit/event ID |
+| `UNPROCESSED_RETRYABLE` | DynamoDB listed item in `UnprocessedItems` | Retry that specific item with backoff and budget |
+| `UNKNOWN_OUTCOME` | Timeout/reset/incomplete response | Never assume unwritten; look up key/version or idempotent replay |
+| `PERMANENT_REJECTED` | Schema/validation/permission error | Do not retry blindly; fix input or config |
+| `BUDGET_EXHAUSTED` | Attempts/deadline expired with pending left | Send to DLQ/retry queue or return explicit partial status |
 
-**Không gọi** `UNPROCESSED_RETRYABLE` là `NOT_FOUND`: lệnh ghi chưa được xử lý khác với một key không tồn tại. **Không gọi** `UNKNOWN_OUTCOME` là `FAILED_SURELY`: client thiếu bằng chứng về trạng thái cuối.
+**Never call** `UNPROCESSED_RETRYABLE` `NOT_FOUND`: an unprocessed write differs from a missing key. **Never call** `UNKNOWN_OUTCOME` `FAILED_SURELY`: the client lacks proof of final state.
 
-## 16. Retries sau timeout: idempotency là vấn đề khác partial response
+## 16. Post-Timeout Retries: Idempotency Differs from Partial Responses
 
-Một worker đã gửi BatchWrite, sau đó mất kết nối trước khi nhận response. Lúc này **không có `UnprocessedItems` đáng tin cậy từ lần đó**. Nếu gửi lại toàn bộ input, mỗi Put/Delete có thể chạy thêm lần nữa.
+A worker sends a BatchWrite, then loses connection before receiving a response. Now **there is no trustworthy `UnprocessedItems` list from that call**. Resending the whole input can execute every Put/Delete a second time.
 
-| Kiểu thao tác | Nếu gửi lại nguyên payload | Rủi ro |
+| Operation Type | Resending Exact Payload | Risk |
 | --- | --- | --- |
-| `GetItem`/`BatchGetItem` | Đọc lại dữ liệu | Thường không có side effect, nhưng kết quả có thể khác khi data thay đổi |
-| `PutItem` cùng PK/SK | Thay lại item | Có thể đè update mới, làm mất attribute hoặc đổi TTL/version |
-| `DeleteItem` cùng PK/SK | Xóa lại | Có thể xóa item được tạo lại sau lần xóa trước |
-| `UpdateItem ADD counter :delta` | Áp dụng cộng thêm | **Không idempotent** |
-| `UpdateItem SET state=:sameState` | Giá trị có vẻ giống | Phải xét version, concurrent writers, timestamps/TTL/side effects |
-| `ConditionExpression attribute_not_exists(PK)` | Lần hai có thể thất bại điều kiện | Cần đối soát có phải **chính request trước** đã tạo item |
-| `TransactWriteItems` với client request token | Có cơ chế idempotency theo API trong cửa sổ hỗ trợ | Kiểm tra giới hạn/version/token/payload theo tài liệu; không áp cho BatchWrite |
+| `GetItem`/`BatchGetItem` | Re-read data | Usually no write side effects, though values may differ |
+| `PutItem` same PK/SK | Replaces item again | May overwrite newer updates, drop attributes, or alter TTL/versions |
+| `DeleteItem` same PK/SK | Deletes again | May delete an item recreated since the previous delete |
+| `UpdateItem ADD counter :delta` | Adds again | **Not idempotent** |
+| `UpdateItem SET state=:sameState` | Looks identical | Must evaluate versions, concurrent writers, timestamps/TTL/side effects |
+| `ConditionExpression attribute_not_exists(PK)` | Second call may fail condition | Reconcile whether **the prior request** created the item |
+| `TransactWriteItems` with client request token | Built-in API idempotency within supported window | Verify token/payload/version limits per docs; unavailable on BatchWrite |
 
-DynamoDB có conditional write cho thao tác một item và transactions cho các invariant nhất định. **BatchWriteItem không cho phép `ConditionExpression` trên từng request**. Nếu nghiệp vụ cần chống trùng/giữ thứ tự version nghiêm ngặt, có thể chọn đường ghi chậm hơn nhưng đúng: conditional `PutItem`/`UpdateItem`, kiểm tra operation ID, hoặc transaction với điều kiện phù hợp.
+DynamoDB provides conditional writes for single items and transactions for supported multi-item invariants. **`BatchWriteItem` does not allow per-request `ConditionExpression`.** When business logic strictly requires deduplication or version ordering, choose the slower yet correct write path: conditional `PutItem`/`UpdateItem`, operation-ID checks, or transactions with matching conditions.
 
-### 16.1. Ví dụ conditional update theo version
+### 16.1. Conditional Version Update Example
 
-Giả sử một item tiến độ có `version` nguyên và worker nhận event version 8. Có thể dùng condition để chỉ ghi khi bản hiện tại cũ hơn:
+Suppose a progress item holds integer `version` and the worker receives event version 8. Use a condition to write only when current state is older:
 
 ```java
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
@@ -897,25 +898,25 @@ UpdateItemRequest request = UpdateItemRequest.builder()
 db.updateItem(request);
 ```
 
-**Semantics cần rõ:** Điều kiện cho phép tạo/update nếu chưa có version hoặc version hiện tại nhỏ hơn version incoming; các event version bằng hoặc thấp hơn sẽ bị từ chối, giúp tránh ghi lùi. Nhưng:
+**Clear semantics:** the condition permits creating/updating if version is missing or below incoming; equal or lower versions are rejected, preventing regression. Still:
 
-- `ConditionalCheckFailedException` có thể nghĩa event cũ hoặc **lần đầu đã áp dụng rồi retry**; phải đối soát theo `eventId`/payload nếu cần biết chính request nào.
-- Nếu item có cùng version nhưng payload khác, cần policy conflict/audit; đừng im lặng coi mọi equality là thành công cùng operation.
-- Dùng cùng key và version từ event gốc; không sinh version mới ở mỗi retry.
-- Lệnh chỉ minh họa, còn cần auth, deadline, retry/exception taxonomy, source of truth và schema đúng.
-- Đây là **UpdateItem có điều kiện**, không thể đưa nguyên vào `BatchWriteItem`.
+- `ConditionalCheckFailedException` can mean a stale event or **first attempt succeeded and this is a retry**; reconcile via `eventId`/payload when identifying the exact request matters.
+- If the item has the same version with a different payload, enforce conflict/audit policies; never treat every equality silently as the same operation succeeding.
+- Reuse the exact key and version from the original event; never bump versions per retry.
+- This snippet is illustrative, omitting auth, deadlines, retry/exception taxonomies, source of truth, and full schemas.
+- This is a **conditional `UpdateItem`**, which cannot be placed inside `BatchWriteItem`.
 
-### 16.2. Ranh giới nguồn chuẩn
+### 16.2. Authoritative Source Boundaries
 
-Nếu Redis chỉ cache bảng xếp hạng, MongoDB lưu hồ sơ, Cassandra lưu activity feed và Neo4j lưu gợi ý, thì một `BatchWriteItem` DynamoDB thành công **không xác nhận** các kho khác đã commit. Dùng outbox/event log bền vững, operation ID, idempotent consumer và reconciliation để đồng bộ, không dựa vào việc các lời gọi client nằm trong cùng một HTTP request.
+If Redis caches leaderboards, MongoDB stores profiles, Cassandra holds activity feeds, and Neo4j stores recommendations, a successful DynamoDB `BatchWriteItem` **never confirms** those external stores committed. Use durable outboxes/event logs, operation IDs, idempotent consumers, and reconciliation to sync across stores—never rely on putting client calls inside the same HTTP request.
 
-## 17. Retry với backoff, throttling và ngân sách request
+## 17. Backoff Retries, Throttling, and Request Budgets
 
-DynamoDB có thể throttling ở table/index/partition hoặc do giới hạn tài khoản/chế độ capacity; SDK v2 có **retry strategy nội bộ** theo cấu hình. Nếu ứng dụng có thêm vòng retry partial batch, cần tính **cả hai tầng** vào tổng deadline và số attempts.
+DynamoDB can throttle at the table, index, partition, account, or capacity-mode level; SDK v2 runs an **internal retry strategy** per configuration. When the application adds a partial-batch retry loop, account for **both layers** inside the total deadline and attempt budget.
 
-### 17.1. Exponential backoff với full jitter
+### 17.1. Exponential Backoff with Full Jitter
 
-Một cách minh họa:
+Illustration:
 
 ```text
 attempt=1, max delay=min(cap, base * 2^0)
@@ -925,144 +926,150 @@ attempt=3, max delay=min(cap, base * 2^2)
 sleep = random(0, max delay)
 ```
 
-Jitter tránh nhiều worker cùng thức dậy sau một khoảng cố định và tạo **retry storm**. Nhưng backoff không bảo đảm request sẽ thành công. Nếu partition bị hot hoặc workload tạo nhiều ghi hơn capacity, phải giảm producer rate, phân bố khóa, giới hạn concurrency hoặc thay capacity mode.
+Jitter prevents synchronized workers waking up together and triggering a **retry storm**. Backoff alone does not guarantee success. If a partition is hot or writes exceed capacity, slow down producers, distribute keys, cap concurrency, or adjust capacity modes.
 
-### 17.2. Phân loại lỗi theo ngữ nghĩa
+### 17.2. Semantic Error Classification
 
-| Tín hiệu | Diễn giải | Hành động |
+| Signal | Interpretation | Action |
 | --- | --- | --- |
-| `Query` response có `LastEvaluatedKey` | Còn vị trí để tiếp tục duyệt | Tạo cursor và đọc tiếp theo nhu cầu/budget |
-| `Query` response `Items=[]`, LEK không rỗng | Page này không trả match, **chưa hết** | Tiếp tục nếu còn ngân sách |
-| `BatchGetItem` response `UnprocessedKeys` | Key chưa được xử lý | Retry đúng key với backoff |
-| `BatchWriteItem` response `UnprocessedItems` | Put/Delete chưa được xử lý | Retry đúng operation với backoff |
-| `ProvisionedThroughputExceededException`/`ThrottlingException` | Throttling | SDK/app retry policy có giới hạn; giảm tải |
-| `ValidationException` | Request/schema sai, vượt quota định dạng | Sửa request, không retry y nguyên vô hạn |
-| `AccessDenied`/auth error | Thiếu quyền hoặc credential | Khắc phục IAM/config; không trả secret về client |
-| Mạng timeout/reset, response mất | Kết quả có thể chưa rõ | Đối soát và chỉ retry khi idempotent |
-| `ConditionalCheckFailedException` | Condition không thỏa trong một lời gọi hợp lệ | Business conflict hoặc duplicate event; đối soát ID |
-| Hết deadline nhưng còn pending | Chưa hoàn tất workload | Trả status partial/queue retry, không báo thành công toàn bộ |
+| `Query` returns `LastEvaluatedKey` | Traversal position remains | Issue cursor and continue as needed within budget |
+| `Query` returns `Items=[]`, non-empty LEK | Page yielded no matches, **not finished** | Continue while budget permits |
+| `BatchGetItem` returns `UnprocessedKeys` | Unread keys remain | Retry exact subset with backoff |
+| `BatchWriteItem` returns `UnprocessedItems` | Unprocessed Puts/Deletes remain | Retry exact subset with backoff |
+| `ProvisionedThroughputExceededException`/`ThrottlingException` | Throttling | Bounded SDK/app retry policy; shed load |
+| `ValidationException` | Invalid request/schema or format quota exceeded | Fix request, never retry unchanged infinitely |
+| `AccessDenied`/auth error | Missing permissions or invalid credentials | Fix IAM/config; never leak secrets to clients |
+| Network timeout/reset, response lost | Outcome may be unknown | Reconcile and retry only when idempotent |
+| `ConditionalCheckFailedException` | Condition failed on a valid call | Business conflict or duplicate event; reconcile IDs |
+| Deadline exhausted with pending left | Workload incomplete | Return partial status or enqueue retry, never claim full success |
 
-Dùng AWS SDK exception types và thông tin retryable/throttling tương ứng; không parse chuỗi lỗi theo một message cụ thể. Không giảm mức bảo vệ từ conditional write sang BatchWrite chỉ vì batch throughput đang thấp khi nghiệp vụ không cho phép.
+Match AWS SDK exception types and retryable/throttling metadata; never parse message strings rigidly. Never downgrade conditional writes to BatchWrite just because batch throughput looks appealing when business invariants forbid it.
 
-### 17.3. Đặt ngân sách deadline toàn hệ thống
+### 17.3. Budgeting the End-to-End Deadline
 
-Ví dụ API có deadline 1.200 ms:
+Suppose an API has a 1,200 ms deadline:
 
 ```text
-Validation, auth, encode cursor:   100 ms
+Validation, auth, cursor decode:   100 ms
 Connection/queue allowance:         50 ms
-DynamoDB và retry budget:          850 ms
+DynamoDB and retry budget:         850 ms
 DTO mapping + response:            100 ms
 Safety margin:                     100 ms
 
-Tổng:                             1200 ms
+Total:                            1200 ms
 ```
 
-Một `Query` với nhiều service pages hoặc một `BatchWriteItem` retry nhiều lần phải nằm trong phần ngân sách datastore. Không đặt per-call timeout 1 giây rồi chạy 5 calls + backoff và coi vẫn đáp ứng SLO 1,2 giây.
+Multi-page `Query` loops or multi-attempt `BatchWriteItem` retries must fit inside the datastore slice. Never configure a 1-second per-call timeout, run 5 calls + backoff, and expect to meet a 1.2-second SLO.
 
-Với background import, deadline có thể dài hơn, nhưng phải có checkpoint/quota, max in-flight, retry queue và cơ chế dừng có kiểm soát. Một request không trả đủ kết quả trước deadline không tự chứng minh có lỗi dữ liệu; phân biệt **đã đạt business limit** với **đã đến cuối tập truy vấn**.
-## 18. Capacity, chi phí và điểm nóng khi phân trang hàng loạt
+Background imports can allow longer deadlines, yet still require checkpoints/quotas, max in-flight caps, retry queues, and controlled shutdown. Returning fewer items before deadline does not automatically mean a data error; distinguish **business/budget limit reached** from **end of query reached**.
 
-Phân trang chia công việc thành nhiều call; nó không làm biến mất tổng chi phí đọc. Một `Query` trả 10 item sau filter nhưng đánh giá 1.000 item vẫn có thể tốn RCU tương ứng dữ liệu đọc. Một job `Scan` toàn bảng có thể làm tiêu thụ nhiều read capacity và ảnh hưởng latency của API online.
+## 18. Capacity, Cost, and Hotspots During Heavy Pagination
 
-### 18.1. Read capacity phụ thuộc kích thước và consistency
+Pagination splits work across calls without eliminating total read cost. A `Query` returning 10 post-filter items after evaluating 1,000 items still consumes RCUs for the data read. A full-table `Scan` job can burn read capacity and degrade online API latency.
 
-Đọc DynamoDB tính theo kích thước item và loại nhất quán. Cần phân biệt:
+### 18.1. Read Capacity Depends on Item Size and Consistency
 
-- **Số item được đánh giá** (`ScannedCount`).
-- **Số item qua filter** (`Count`).
-- **Dung lượng/capacity đã dùng** (`ConsumedCapacity` và hệ thống metrics).
-- **Bytes trả về** và chi phí mạng/serialization.
-- **Số page/call** và độ trễ p95/p99.
+DynamoDB bills reads by item size and consistency mode. Separate:
 
-Các chỉ số này không cùng đơn vị, không thay cho nhau.
+- **Evaluated item count** (`ScannedCount`).
+- **Post-filter item count** (`Count`).
+- **Consumed capacity** (`ConsumedCapacity` and service metrics).
+- **Returned bytes** and network/serialization cost.
+- **Page/call count** and p95/p99 latency.
 
-Ví dụ:
+These metrics measure different units and never substitute for one another.
 
-| Trường hợp | Trả về | Đọc/đánh giá | Tác động |
+Examples:
+
+| Scenario | Returned | Read/Evaluated | Impact |
 | --- | --- | --- | --- |
-| Query theo `PK`, không filter, 20 item nhỏ | 20 item | 20 item | Đường đọc tương đối hẹp |
-| Query `PK` + filter chọn 1/100 item | 20 item | Có thể tới hàng nghìn item qua nhiều page | RCU/latency cao |
-| Scan toàn bảng rồi filter theo tenant | 20 item | Có thể rất nhiều item của tenant khác | Tốn capacity và có nguy cơ mở rộng phạm vi đọc không phù hợp |
-| BatchGet 100 key đã biết | Tối đa 100 item | Tập key xác định; có thể partial/unprocessed | Tốt khi đã biết PK/SK, không thay cho Query |
-| BatchWrite 25 Put/Delete | 0 item data trả về | Tối đa 25 mutation; có thể partial | Tính WCU cho từng item, không atomic toàn batch |
+| `Query` by `PK`, no filter, 20 small items | 20 items | 20 items | Relatively narrow read path |
+| `Query PK` + 1/100 selective filter | 20 items | Potentially thousands across pages | High RCU and latency |
+| Full-table `Scan` filtering tenant | 20 items | Potentially huge items across other tenants | Expensive and over-broad read scope |
+| `BatchGet` 100 known keys | Up to 100 items | Exact key set; may partial/unprocess | Efficient when PK/SK known; not a Query substitute |
+| `BatchWrite` 25 Puts/Deletes | 0 returned data items | Up to 25 mutations; may partial | Bills WCU per item; not whole-batch atomic |
 
-`ReturnConsumedCapacity=TOTAL` hoặc `INDEXES` cho phép quan sát chi phí theo API khi được hỗ trợ. Chỉ số này hữu ích để kiểm tra một query sau filter có tốn nhiều read units hơn kỳ vọng, hoặc một worker batch có đang đụng partition nóng không.
+`ReturnConsumedCapacity=TOTAL` or `INDEXES` exposes per-call consumption where supported, helping spot high-cost filtered queries or batch workers hitting hot partitions.
 
-### 18.2. “Có nhiều page” không đồng nghĩa thiết kế luôn sai
+### 18.2. "Many Pages" Does Not Automatically Mean Wrong Design
 
-Một report/export hợp lệ có thể cần duyệt hàng triệu item. Vấn đề là chạy traversal không giới hạn trong HTTP request cần đáp ứng 200 ms, hoặc để job nền dùng hết capacity. Với job hợp lệ:
+A legitimate report/export may traverse millions of items. Problems occur when running unbounded traversals inside 200 ms HTTP requests or letting background jobs starve online capacity. For valid batch jobs:
 
-1. Chọn **Query** theo partition/bucket khi có access pattern phù hợp.
-2. Với Scan toàn bảng, áp **rate limiter**, checkpoint và nếu cần parallel scan theo segment đã hoạch định.
-3. Giới hạn **concurrency, số page in-flight, bytes và RCU/WCU** theo ngân sách.
-4. Có stop/resume theo cursor **đã lưu bền vững** với quyền và phiên bản schema tương thích.
-5. Xem CloudWatch metrics, throttling reasons, consumed capacity và tốc độ drain pending.
-6. Không khóa tài nguyên dịch vụ online bằng export chạy nền không có bulkhead.
+1. Prefer **`Query`** by partition/bucket when access patterns match.
+2. On full-table `Scan`, apply **rate limiters**, checkpoints, and planned parallel segments if needed.
+3. Cap **concurrency, in-flight pages, bytes, and RCU/WCU** within budget.
+4. Persist stop/resume cursors **durably** with matching permissions and schema versions.
+5. Watch CloudWatch metrics, throttling reasons, consumed capacity, and pending drain rates.
+6. Never starve online services with un-bulkheaded background exports.
 
-Một quota read/write lớn ở cấp table không đồng nghĩa mọi partition key nóng đều có thể đạt throughput đó. Key design quyết định khả năng phân phối tải; tăng retry/concurrency khi một partition đang bị throttling có thể làm tệ thêm.
+High table-level read/write quotas do not mean a single hot partition key can reach that throughput. Key design governs load spread; raising retries/concurrency against a throttled partition usually makes things worse.
 
-## 19. Observability: biết đang duyệt, đang thử lại hay bị kẹt
+## 19. Observability: Knowing Whether You Are Advancing, Retrying, or Stuck
 
-Một dashboard hữu ích phải phân biệt **khả năng tiến lên trong cursor** với **khả năng xử lý hết pending batch**:
+An effective dashboard separates **cursor progress** from **pending batch drain**:
 
-| Metric/log (nhãn có kiểm soát) | Ý nghĩa |
+| Metric/Log (Controlled Labels) | Meaning |
 | --- | --- |
-| `queryServiceCallsPerApiRequest` | Một lượt UI đã gọi bao nhiêu service pages? |
-| `lastEvaluatedKeyPresentRate` | Tần suất kết quả còn continuation |
-| `emptyPageWithCursorRate` | Filter có đang loại phần lớn item của page? |
-| `scannedCount / max(Count,1)` | Tín hiệu hiệu quả lọc trong Query/Scan |
-| `consumedCapacityUnits` | Chi phí thực của đọc/ghi theo operation/table/index |
-| `queryLatency p50/p95/p99` | Tail latency của `Query` và số lần gọi |
-| `batchGetUnprocessedKeys` | Key chưa xử lý, còn backlog |
-| `batchWriteUnprocessedItems` | Put/Delete chưa xử lý, còn backlog |
-| `retryAttempts`, `backoffMs` | Retry amplification, thời gian phải chờ |
-| `throttlingErrors` theo table/index/reason | Xác định quá tải/quota/partition |
-| `deadlineExhausted` | Bao nhiêu request/job dừng khi chưa hoàn tất? |
-| `unknownWriteOutcomes` | Bao nhiêu mutation cần đối soát? |
-| `cursorInvalid/Expired/ScopeMismatch` | Client gửi token cũ/sai hoặc có dấu hiệu abuse |
-| `readModelLagVersion` | Dữ liệu DynamoDB projection trễ so với nguồn chuẩn |
-| `pendingQueueAge` | Thời gian công việc batch chưa xử lý được giữ trong queue |
+| `queryServiceCallsPerApiRequest` | How many service pages one UI request calls |
+| `lastEvaluatedKeyPresentRate` | Frequency of results returning a continuation key |
+| `emptyPageWithCursorRate` | Whether filters drop entire pages |
+| `scannedCount / max(Count,1)` | Filter selectivity and read amplification signal |
+| `consumedCapacityUnits` | Actual read/write units by operation/table/index |
+| `queryLatency p50/p95/p99` | Tail latency across `Query` calls |
+| `batchGetUnprocessedKeys` | Unread keys / remaining backlog |
+| `batchWriteUnprocessedItems` | Unwritten Put/Delete backlog |
+| `retryAttempts`, `backoffMs` | Retry amplification and wait time |
+| `throttlingErrors` by table/index/reason | Pinpoints overload, quotas, or hot partitions |
+| `deadlineExhausted` | How many requests/jobs stopped incomplete |
+| `unknownWriteOutcomes` | How many mutations need reconciliation |
+| `cursorInvalid/Expired/ScopeMismatch` | Stale/wrong client tokens or potential tampering |
+| `readModelLagVersion` | DynamoDB projection lag behind authoritative source |
+| `pendingQueueAge` | How long unprocessed batch items wait for retry |
 
-Đừng đưa raw `PK`, `SK`, `userId`, `tenantId` hoặc cursor vào metric labels có cardinality cao hay log plaintext. Với một số trường hợp cần hỗ trợ điều tra, có thể log **request ID, tên thao tác, fingerprint query, attempt và số pending** (không log secret hoặc raw token), tuân theo chính sách dữ liệu.
+Never place raw `PK`, `SK`, `userId`, `tenantId`, or cursors in high-cardinality metric labels or plaintext logs. For troubleshooting, log **request ID, operation name, query fingerprint, attempt, and pending counts** (never secrets or raw tokens) per data policies.
 
-### 19.1. Phân biệt metric kinh doanh với metric kỹ thuật
+### 19.1. Separate Business Metrics from Technical Metrics
 
-Một response `Count=4` là 4 item của **service page** hiện tại sau filter; nó không phải “4 bài học đã hoàn thành trong toàn bộ đời user”. Muốn thống kê tổng chính xác theo nghiệp vụ, có thể cần query hết những partition phù hợp, aggregate/projection được cập nhật đúng, hoặc hệ phân tích. `ScannedCount` không phải số user duy nhất.
+A response `Count=4` means 4 items in the current **service page** after filtering—not "4 completed lessons across the user's lifetime". Accurate business totals require querying all relevant partitions, maintaining aggregates/projections, or using analytics stores. `ScannedCount` is not unique user count.
 
-## 20. Kiểm thử phân trang và phản hồi từng phần
+## 20. Testing Pagination and Partial Responses
 
-Unit test có thể kiểm tra vòng lặp cursor/pending bằng fake client hoặc stub response, nhưng vẫn cần integration test trên DynamoDB/SDK phù hợp, dữ liệu lớn và chính sách throttling. Một test “với 3 items và Limit 25” không chứng minh đúng khi một page có 1 MB hoặc một batch có partial success.
+Unit tests can exercise cursor/pending loops via fake clients or stubs, yet integration tests against DynamoDB/SDK with realistic payloads and throttling remain essential. Testing "3 items with Limit 25" never proves 1 MB pages or partial batch retries work properly.
 
-| Kịch bản | Setup | Điều phải xác nhận |
+| Scenario | Setup | What to Assert |
 | --- | --- | --- |
-| Query có 3 page | Stub `LEK K1, K2, rỗng` | Gửi đúng `ExclusiveStartKey` và dừng sau K2 |
-| Query có page rỗng | `Items=[]` nhưng `LEK` không rỗng | Không dừng sớm |
-| Page đúng `Limit` | `Items.size()==limit`, LEK rỗng | Kết thúc đúng, không ép gọi thêm |
-| `LastEvaluatedKey` không rỗng nhưng page sau rỗng cuối | Trang đầu chứa LEK | Không hứa chắc có match tiếp theo |
-| Filter chọn lọc thấp | 100 item đánh giá nhưng 2 match | Đo `Count`/`ScannedCount` và ngân sách service calls |
-| Page vượt 1 MB nếu cố đọc nhiều item | Test với item lớn | DynamoDB tự cắt page và trả LEK đúng |
-| Cursor query khác tenant | Token của t1 dùng cho t2 | Từ chối trước khi gọi DynamoDB |
-| Cursor bị sửa 1 byte | HMAC/AEAD không hợp lệ | Từ chối, không dùng key đã sửa |
-| Cursor hết hạn hoặc query fingerprint khác | Token cũ hoặc đổi index/filter | Trả lỗi cursor rõ ràng, không chạy query |
-| Dữ liệu thêm giữa page 1 và 2 | Ghi activity mới có SK phía trước cursor | Đúng hợp đồng load-more, không hứa snapshot |
-| GSI eventual consistency | Event vừa ghi vào bảng, index còn trễ | Không hứa read-your-writes trên GSI |
-| Scan có nhiều segment | Segment 0/1 có LEK riêng | Không dùng chéo continuation key |
-| BatchGet partial | 10 key, 7 item returned, 2 unprocessed | Retry đúng 2 key, key còn lại có thể not found |
-| BatchGet order khác input | Responses đảo thứ tự | Ghép qua PK/SK, không qua vị trí array |
-| BatchWrite partial | 25 operations, 4 unprocessed | Chỉ gửi lại 4, không chạy lại 21 đã acknowledged |
-| BatchWrite invalid duplicate | Hai Put cùng PK/SK trong một batch | Phân loại validation, không retry vô hạn |
-| BatchWrite throttling toàn bộ | DynamoDB trả exception | Retry theo policy có budget, không giả có `UnprocessedItems` |
-| Timeout sau `PutItem` | Response bị mất sau server xử lý | UNKNOWN_OUTCOME, không overwrite mù bản mới |
-| Conditional update version | Event v8 trước v7 | Không ghi lùi, phân biệt duplicate từ conflict |
-| Max retry budget | Pending không giảm sau N attempts | Trả partial/queue remainder và cảnh báo |
-| Retry storm | Nhiều worker gặp throttling cùng lúc | Backoff+jitter và concurrency cap hoạt động |
-| Projected attributes thiếu PK/SK | BatchGet projection không đủ khóa | Test mapping thất bại, sửa projection |
-| Cross-store source/projection | Event version 8, DynamoDB projection version 7 | Freshness/checkpoint và replay đúng |
+| 3-page Query | Stub `LEK K1, K2, empty` | Sends exact `ExclusiveStartKey` and stops after K2 |
+| Empty Query page | `Items=[]` with non-empty `LEK` | Loop does not stop early |
+| Page matches `Limit` | `Items.size()==limit`, empty LEK | Stops cleanly without extra call |
+| Non-empty LEK followed by empty final page | Page 1 has LEK | Never promises next page has matches |
+| Low-selectivity filter | 100 evaluated, 2 matched | Measures `Count`/`ScannedCount` and service call budget |
+| Page hitting 1 MB | Large items exceeding 1 MB | DynamoDB splits page and returns LEK cleanly |
+| Cross-tenant cursor | t1's token sent as t2 | Rejected before calling DynamoDB |
+| Tampered cursor (1-byte flip) | Invalid HMAC/AEAD | Rejected, tampered key never used |
+| Expired cursor or changed query fingerprint | Old token or altered index/filter | Clear cursor error, query skipped |
+| Concurrent insert between page 1 and 2 | New activity SK ahead of cursor | Follows load-more contract without promising snapshot |
+| GSI eventual consistency | Item written to table, index lags | Never promises read-your-writes on GSI |
+| Multi-segment Scan | Segment 0/1 have separate LEKs | Continuation keys never mixed across segments |
+| BatchGet partial | 10 keys, 7 items, 2 unprocessed | Retries only the 2 keys; remaining 1 may be not-found |
+| BatchGet shuffled order | Reversed response order | Correlates by PK/SK, never array index |
+| BatchGet > 100 keys | 101 keys | Client chunks instead of sending oversized request |
+| BatchWrite > 25 items | 26 WriteRequests | Client chunks cleanly |
+| Duplicate key in batch | Two Puts sharing key | Validated upfront, validation error not retried |
+| Oversized payload | Item >400 KB / request >16 MB | Fails validation, never retried endlessly |
+| Provisioned throttling | Throttled test environment | Backoff/jitter without busy loops |
+| Hot partition | Heavy writes on same PK pattern | Observes unprocessed/latency; rate limiter throttles load |
+| Retry exhaustion | Pending remains after N attempts | Returns partial/queues remainder with alert |
+| Client canceled | Thread interrupt/shutdown | Pending preserved; controlled stop |
+| Post-`PutItem` timeout | Drop response after server write | `UNKNOWN_OUTCOME`, never blindly overwrites newer state |
+| Conditional version update | Event v8 before v7 | No regression; separates duplicates from conflicts |
+| Max retry budget | Pending stalls across N attempts | Returns partial/queues remainder and alerts |
+| Retry storm | Concurrent workers hit throttling | Backoff+jitter and concurrency caps hold |
+| Projection omits PK/SK | BatchGet projection lacks full keys | Mapping fails fast; projection fixed |
+| Cross-store source/projection | Source v8, DynamoDB projection v7 | Freshness/checkpoints and replay work |
 
-### 20.1. Test tính đúng của vòng lặp phân trang
+### 20.1. Testing Pagination Loop Correctness
 
-Một fake DynamoDB service có thể trả ba response liên tiếp:
+A fake DynamoDB service returns three sequential responses:
 
 ```text
 Page 1:
@@ -1079,116 +1086,112 @@ Page 3:
   LEK={}
 ```
 
-Kết quả đúng: `[a,b,c]` khi caller cần toàn bộ và còn ngân sách; `ExclusiveStartKey` tương ứng là `K1`, `K2`. Nếu code dừng ở page 2 vì `Items.isEmpty()`, nó mất `c`. Nếu code lặp lại page 1 vì quên gắn `ExclusiveStartKey`, nó có thể lặp vô hạn hoặc tạo duplicates.
+Expected output: `[a,b,c]` when caller wants all within budget; `ExclusiveStartKey` passed as `K1`, then `K2`. Stopping on page 2 because `Items.isEmpty()` loses `c`. Repeating page 1 by forgetting `ExclusiveStartKey` loops infinitely or duplicates items.
 
-### 20.2. Test phản hồi từng phần của batch
+### 20.2. Testing Partial Batch Retries
 
 ```text
 BatchWrite request: [A,B,C,D,E]
 Response 1:
   UnprocessedItems = [B,E]
 
-Request retry:
-  [B,E] (không bao gồm A,C,D)
+Retry request:
+  [B,E] (excluding A,C,D)
 
 Response 2:
   UnprocessedItems = [E]
 
-Request retry:
+Retry request:
   [E]
 
 Response 3:
   UnprocessedItems = []
-=> Hoàn tất theo phản hồi quan sát
+=> Complete per observed responses
 ```
 
-Test phải kiểm tra **danh sách request gửi lại thực tế**, không chỉ số attempts. Nếu sau lần 3 còn `E`, adapter phải trả `stillUnprocessed=[E]` và không làm mất nó. Worker có thể giữ `E` trong retry queue bền vững và hoàn tất công việc sau, nhưng cần tránh lời hứa “đã ghi thành công mọi event” trước khi có bằng chứng.
+Tests must assert **the exact request list sent on each retry**, not merely attempt count. If `E` still remains after attempt 3, the adapter must return `stillUnprocessed=[E]` without dropping it. The worker can persist `E` in a durable retry queue to finish later, avoiding claiming "all events written" prematurely.
 
-## 21. Bài tập tình huống: dashboard tiến độ và nhập sự kiện
+## 21. Scenario Exercise: Progress Dashboard and Event Ingestion
 
-Nền tảng học tập có hai API:
+The learning platform has two APIs:
 
-**Luồng A — Dashboard:** Java đọc hoạt động của `u42` trong table `LearningActivity` theo `PK=TENANT#t1#USER#u42`, `SK` dạng timestamp + event ID, sort giảm dần. UI muốn **20 sự kiện loại `LESSON_COMPLETED`**, có nút Load more. Dữ liệu chứa nhiều `LESSON_VIEWED` nên filter giữ lại khoảng 1 trên 10.
+**Flow A — Dashboard:** Java reads `u42`'s activities in `LearningActivity` under `PK=TENANT#t1#USER#u42`, timestamp + event-ID `SK`, descending. The UI wants **20 `LESSON_COMPLETED` events** with a Load More button. Data contains many `LESSON_VIEWED` events, so filtering retains ~1 in 10.
 
-**Luồng B — Import:** Một consumer lấy 80 event từ nguồn chuẩn và dùng `BatchWriteItem` để ghi read model DynamoDB. Sau một batch 25 items, response trả `UnprocessedItems` gồm 4 PutRequests. Đôi khi consumer timeout sau khi service đã xử lý một số PutRequests. Event có `eventId` và `version`.
+**Flow B — Import:** A consumer reads 80 events from an authoritative source and uses `BatchWriteItem` to write the DynamoDB read model. After a 25-item batch, the response returns 4 PutRequests in `UnprocessedItems`. Occasionally the consumer times out after the service already processed some PutRequests. Events carry `eventId` and `version`.
 
-### 21.1. Yêu cầu về thiết kế
+### 21.1. Design Questions
 
-1. Phân biệt `Query` và `BatchGetItem`: API dashboard phải chọn cái nào, vì sao?
-2. Tại sao `Limit=20` với filter không hứa trả 20 item?
-3. Giải thích `Count=2`, `ScannedCount=20` và `LastEvaluatedKey` không rỗng cùng tồn tại.
-4. Một page `Items=[]` nhưng `LEK K2` không rỗng — Java nên làm gì?
-5. Viết method SDK v2 nhận `Map<String,AttributeValue>` và trả `items+nextKey` cho **một** Query.
-6. Vì sao một loop paginator đi hết có thể làm API Load more tốn hàng nghìn RCU?
-7. Thiết kế HTTP `nextCursor` chống sửa token, ràng buộc tenant, user, query/filter/sort/index và TTL.
-8. Nếu UI đổi filter từ `LESSON_COMPLETED` sang `LESSON_VIEWED` nhưng dùng cursor cũ, server xử lý sao?
-9. Nếu activity mới được thêm trước cursor khi user đang ở page 2, có bảo đảm user sẽ thấy nó không?
-10. Nếu nguồn đọc là GSI, có được yêu cầu strongly consistent read không?
-11. Khi `Scan` có 4 segment, tại sao mỗi segment cần checkpoint và continuation key riêng?
-12. Với 80 event, cần ít nhất bao nhiêu lời gọi BatchWrite ban đầu nếu tuân giới hạn 25 operations/request?
-13. Sau khi `BatchWriteItem` trả 4 unprocessed, có được gửi lại cả 25 không? Vì sao?
-14. Nếu response BatchWrite mất hoàn toàn, có thể dùng `UnprocessedItems` nào để xác định phần chưa ghi?
-15. Vì sao retry Put cùng khóa có thể ghi đè event có version mới hơn?
-16. Phân biệt event bị unprocessed, event chưa được tìm thấy khi BatchGet và event có unknown outcome.
-17. Với replay version 8 rồi 7, đề xuất `UpdateItem ConditionExpression` để không ghi lùi.
-18. Thiết kế retry với max attempts, full jitter, overall deadline và DLQ/retry queue.
-19. Theo dõi các metric nào để biết filter đang quét nhiều dữ liệu, batch không drain hoặc cursor bị abuse?
-20. Thiết kế 5 integration tests bao gồm page rỗng có LEK, batch partial, timeout, GSI lag và tenant isolation.
+1. Distinguish `Query` and `BatchGetItem`: which must the dashboard API pick and why?
+2. Why does `Limit=20` with a filter not guarantee returning 20 items?
+3. Explain how `Count=2`, `ScannedCount=20`, and non-empty `LastEvaluatedKey` coexist.
+4. A page has `Items=[]` while `LEK K2` is non-empty—what should Java do?
+5. Write an SDK v2 method taking `Map<String,AttributeValue>` and returning `items+nextKey` for **one** Query.
+6. Why can a draining paginator loop make the Load More API consume thousands of RCUs?
+7. Design an HTTP `nextCursor` protecting against tampering and binding tenant, user, query/filter/sort/index, and TTL.
+8. If the UI switches filter from `LESSON_COMPLETED` to `LESSON_VIEWED` while passing the old cursor, what should the server do?
+9. If a new activity is inserted ahead of the cursor while the user is on page 2, is the user guaranteed to see it?
+10. If the read target is a GSI, can you request strongly consistent reads?
+11. When `Scan` uses 4 segments, why does each segment need its own checkpoint and continuation key?
+12. With 80 events, what is the minimum initial number of BatchWrite calls respecting the 25-operations/request limit?
+13. After `BatchWriteItem` returns 4 unprocessed items, may you resend all 25? Why?
+14. If the BatchWrite response drops completely, is there an `UnprocessedItems` list telling you which items failed to write?
+15. Why can retrying a Put at the same key overwrite an event with a newer version?
+16. Distinguish unprocessed events, BatchGet not-found keys, and unknown-outcome events.
+17. With event v8 arriving before v7, propose an `UpdateItem ConditionExpression` preventing regression.
+18. Design retries with max attempts, full jitter, overall deadline, and DLQ/retry queue.
+19. Which metrics reveal filters scanning excessive data, batches failing to drain, or cursor abuse?
+20. Design 5 integration tests covering empty pages with LEK, partial batches, timeouts, GSI lag, and tenant isolation.
 
-### 21.2. Gợi ý lời giải
+### 21.2. Solution Hints
 
-- **Dashboard:** dùng `Query` theo `PK` và `SK`, giữ `LastEvaluatedKey` làm cursor. `Limit` đặt ngưỡng đánh giá trước filter; có thể cần vài service pages nhưng phải có `maxServiceCalls`, capacity và deadline.
-- **HTTP cursor:** opaque signed/encrypted, gắn tenant từ auth context, query fingerprint và TTL; không nhận map LEK thô do client tự tạo.
-- **Import:** 80 PutRequests cần ít nhất **4 batch ban đầu** (25+25+25+5), miễn payload hợp lệ và trong các quota. Với batch trả 4 unprocessed chỉ retry **4** sau backoff.
-- **Unknown outcome:** mất response không có nghĩa mọi Put chưa ghi. Nếu cần version đúng, dùng conditional `UpdateItem` hoặc transaction/mô hình event hợp lệ thay vì batch put overwrite vô điều kiện.
-- **GSI:** eventual consistency nên không hứa read-your-writes nếu projector/index còn lag. Dùng nguồn chuẩn khi nghiệp vụ yêu cầu độ mới nghiêm ngặt.
-- **Kiểm thử:** fake response cho `LEK` và `UnprocessedItems`; test trên service thật cho quota, sort key, schema/index và trường hợp dữ liệu thay đổi đồng thời.
+- **Dashboard:** use `Query` by `PK` and `SK`, keeping `LastEvaluatedKey` as the cursor. `Limit` sets the pre-filter evaluation cap; multiple service pages may be needed within `maxServiceCalls`, capacity, and deadline budgets.
+- **HTTP cursor:** opaque signed/encrypted token bound to authenticated tenant, query fingerprint, and TTL; never accept raw client-constructed LEK maps.
+- **Import:** 80 PutRequests take at least **4 initial batches** (25+25+25+5) assuming valid payloads within quotas. When 4 unprocessed return, retry **only those 4** after backoff.
+- **Unknown outcome:** lost response does not mean no Puts landed. When version integrity matters, use conditional `UpdateItem` or transactions/event-safe models instead of unconditional batch Put overwrites.
+- **GSI:** eventual consistency means no read-your-writes guarantees while projectors/indexes lag. Read the authoritative source when strict freshness is mandatory.
+- **Testing:** mock/stub responses for `LEK` and `UnprocessedItems`; test against real services for quotas, sort keys, schemas/indexes, and concurrent mutations.
 
-## 22. Checklist phát hành cho Java–DynamoDB
+## 22. Release Checklist for Java–DynamoDB
 
-1. **Mẫu truy cập:** query theo PK/SK/index hay scan toàn bảng? Có đang dùng BatchGet sai mục tiêu?
-2. **Điểm neo:** tenant và partition key được xác định từ auth context, không tin caller tự chọn?
-3. **Page semantics:** đã hiểu 1 MB/page, `Limit` trước filter và `Count`/`ScannedCount` từng lần gọi?
-4. **Continuation:** có dùng full `LastEvaluatedKey` làm `ExclusiveStartKey` và giữ đúng query shape?
-5. **Điều kiện dừng:** chỉ dừng “hết dữ liệu” khi LEK rỗng; page rỗng có LEK vẫn được xử lý?
-6. **UI limit:** có ngân sách service calls/bytes/RCU và không cắt response làm bỏ item đã duyệt?
-7. **Paginators:** có biết `limit` trong request không giới hạn tổng item auto paginator tải về?
-8. **Cursor:** opaque, có HMAC/AEAD hoặc server-state, TTL, version, scope và query fingerprint?
-9. **Dữ liệu thay đổi:** có định nghĩa snapshot/freshness và xử lý duplicates/missing khi cập nhật song song?
-10. **Index:** GSI chỉ eventual consistency; có kiểm tra query trên đúng table/index và key map?
-11. **Scan:** có tránh full scan ở request online, giới hạn parallel scan, checkpoint per segment?
-12. **BatchGet:** ≤100 keys/call, đọc `UnprocessedKeys` và map Responses theo PK/SK, không theo thứ tự?
-13. **BatchWrite:** ≤25 operations/call, ≤16 MB, không dùng để UpdateItem/conditional writes?
-14. **Partial success:** có retry **chỉ phần chưa xử lý** từ response hợp lệ?
-15. **Unknown outcome:** nếu mất reply sau write, có idempotency/operation ID/version để đối soát?
-16. **Retry:** có exponential backoff + jitter, attempts cap, deadline và tránh SDK/app double retry?
-17. **Overload:** có bulkhead, rate limiter, bounded queue và quan sát hot partition/throttling?
-18. **Consistency:** có phân biệt strong read ở base table/LSI với eventual read ở GSI?
-19. **Capacity:** có theo dõi `ConsumedCapacity` và RCU/WCU, không chỉ item trả về?
-20. **Bảo mật:** không log raw cursor, token chứa key hoặc dữ liệu người học nhạy cảm?
-21. **Kiểm thử:** có test page rỗng, LEK không bảo đảm còn match, batch partial, throttling, concurrency và timeout?
-22. **Kiến trúc:** DynamoDB có phải source of truth hay read model từ MongoDB/Redis/Cassandra/Neo4j? Có replay/đối soát?
+1. **Access pattern:** querying by PK/SK/index or scanning the table? Misusing BatchGet?
+2. **Trust anchor:** tenant and partition key derived from auth context rather than caller input?
+3. **Page semantics:** accounted for 1 MB/page, pre-filter `Limit`, and per-call `Count`/`ScannedCount`?
+4. **Continuation:** passing full `LastEvaluatedKey` into `ExclusiveStartKey` with identical query shape?
+5. **Stopping rule:** treating traversal as finished only when LEK is empty, handling empty pages with LEK?
+6. **UI limits:** bounded service calls/bytes/RCU without dropping trailing items behind a cursor?
+7. **Paginators:** aware request `limit` does not cap total items pulled by an auto-paginator?
+8. **Cursors:** opaque, HMAC/AEAD protected or server-state, TTL, version, scope, and query fingerprint?
+9. **Mutating data:** snapshot/freshness contract documented with duplicate/gap handling during concurrent writes?
+10. **Indexes:** GSIs eventual only; queries verified against right table/index and key mappings?
+11. **Scans:** avoided in online requests, parallel scans bounded, per-segment checkpoints saved?
+12. **BatchGet:** ≤100 keys/call, reads `UnprocessedKeys`, maps Responses by PK/SK rather than order?
+13. **BatchWrite:** ≤25 operations/call, ≤16 MB, never used for UpdateItem/conditional writes?
+14. **Partial success:** retries **only the unprocessed subset** from valid responses?
+15. **Unknown outcome:** on lost write replies, idempotency/operation IDs/versions reconcile state?
+16. **Retries:** exponential backoff + jitter, attempt caps, deadlines, avoiding SDK/app double retries?
+17. **Overload:** bulkheads, rate limiters, bounded queues, hot partition and throttling monitoring?
+18. **Consistency:** distinguished base-table/LSI strong reads from GSI eventual reads?
+19. **Capacity:** monitoring `ConsumedCapacity` and RCU/WCU rather than returned item count alone?
+20. **Security:** never logging raw cursors, key-bearing tokens, or sensitive learner data?
+21. **Testing:** covered empty pages, LEK not promising matches, partial batches, throttling, concurrency, and timeouts?
+22. **Architecture:** clear whether DynamoDB is source of truth or a read model from MongoDB/Redis/Cassandra/Neo4j with replay/reconciliation?
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Phân trang với khóa tiếp tục và xử lý phản hồi từng phần là hai kỹ năng bắt buộc khi tích hợp DynamoDB từ Java, nhưng không phải cùng một cơ chế.** Với `Query`/`Scan`, `LastEvaluatedKey` biểu diễn **vị trí duyệt**, phải chuyển vào `ExclusiveStartKey` và giữ đúng query shape cho trang sau. Một trang rỗng không hứa hết dữ liệu, `Limit` là số item được đánh giá trước filter, còn `LastEvaluatedKey` không rỗng không chắc còn item khớp ở phía sau.
+**Continuation-key pagination and partial-response handling are two mandatory skills for Java–DynamoDB integration, yet they are distinct mechanisms.** For `Query`/`Scan`, `LastEvaluatedKey` marks a **traversal cursor**, passed into `ExclusiveStartKey` under the exact same query shape. An empty page does not prove traversal ended, `Limit` caps items evaluated pre-filter, and a non-empty `LastEvaluatedKey` does not guarantee matching items remain ahead.
 
-Với `BatchGetItem`/`BatchWriteItem`, phản hồi thành công có thể chứa **`UnprocessedKeys`/`UnprocessedItems`**. Chỉ retry phần chưa xử lý với exponential backoff, giới hạn attempts/deadline và quan sát RCU/WCU. Nếu **mất hẳn response** sau thao tác ghi, phải phân biệt `UNKNOWN_OUTCOME` với partial response được xác nhận; không suy server đã rollback. Những ghi cần đúng phiên bản hoặc chống trùng phải dùng conditional write, operation ID, transaction hay nguồn sự kiện phù hợp — không đặt niềm tin vào BatchWrite overwrite vô điều kiện.
+For `BatchGetItem`/`BatchWriteItem`, successful responses can contain **`UnprocessedKeys`/`UnprocessedItems`**. Retry only the unprocessed subset with exponential backoff, attempt/deadline caps, and RCU/WCU monitoring. When a **response drops completely** after a write, separate `UNKNOWN_OUTCOME` from confirmed partial responses—never assume the server rolled back. Writes needing version safety or deduplication require conditional writes, operation IDs, transactions, or proper event models instead of unconditional BatchWrite overwrites.
 
-Một adapter Java–DynamoDB đáng tin cậy phải **trả đủ trạng thái tiếp tục cho caller, không làm mất phần việc chưa xử lý, không retry tạo tác dụng lặp và không tiêu hết capacity vì vòng đọc không giới hạn**. Khi kết hợp MongoDB, Redis, Cassandra và Neo4j trong module, mọi dữ liệu projection còn phải có source of truth, freshness contract và cơ chế replay/đối soát độc lập với API pagination.
+A reliable Java–DynamoDB adapter **returns full continuation state to callers, never drops unprocessed work, avoids retries causing duplicate effects, and prevents unbounded read loops from draining capacity**. Alongside MongoDB, Redis, Cassandra, and Neo4j in this module, every projection also requires a clear source of truth, freshness contract, and replay/reconciliation independent of API pagination.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - Amazon DynamoDB Developer Guide — Paginating table query results: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Query.Pagination.html
 - Amazon DynamoDB API Reference — Query, LastEvaluatedKey, Count/ScannedCount: https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html
 - Amazon DynamoDB Developer Guide — Scan: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Scan.html
-- Amazon DynamoDB API Reference — BatchGetItem, UnprocessedKeys, giới hạn 100/16 MB: https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html
-- Amazon DynamoDB API Reference — BatchWriteItem, UnprocessedItems, giới hạn 25/16 MB và retry: https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html
+- Amazon DynamoDB API Reference — BatchGetItem, UnprocessedKeys, 100/16 MB limits: https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html
+- Amazon DynamoDB API Reference — BatchWriteItem, UnprocessedItems, 25/16 MB limits and retries: https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html
 - AWS SDK for Java 2.x — Using paginated results: https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/pagination.html
 - DynamoDB Developer Guide — Programming DynamoDB with Java SDK 2.x: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ProgrammingWithJava.html
 - Amazon DynamoDB Developer Guide — Working with items and attributes: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/WorkingWithItems.html
 - DynamoDB Developer Guide — Best practices for querying and scanning: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-query-scan.html
-
-
-
-

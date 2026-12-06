@@ -1,22 +1,22 @@
-# Đọc kế hoạch thực thi để kiểm chứng giả thuyết tối ưu
+# Reading Execution Plans to Verify Optimization Hypotheses
 
-Trong ứng dụng Java, một truy vấn chậm có thể xuất phát từ nhiều nguyên nhân: thiếu chỉ mục, dùng sai thứ tự cột trong chỉ mục ghép, lọc quá nhiều bản ghi, phép nối tốn kém, thống kê dữ liệu chưa phù hợp, hoặc ứng dụng thực thi cùng một truy vấn quá nhiều lần. Việc thêm chỉ mục theo trực giác có thể không giải quyết được vấn đề, thậm chí làm tăng chi phí ghi và bảo trì dữ liệu.
+In a Java application, a slow query can stem from many causes: missing indexes, wrong column order in a composite index, filtering too many records, expensive joins, stale data statistics, or the application executing the same query too many times. Adding indexes on intuition may fail to solve the issue, and may even increase write and maintenance costs.
 
-Bài này hướng dẫn cách **đặt giả thuyết, đọc kế hoạch thực thi (execution plan), kiểm tra bằng số liệu thực tế và quyết định có nên giữ tối ưu hay không**. Ví dụ dùng cú pháp PostgreSQL; tên toán tử và cách đo đạc ở MySQL, SQL Server, Oracle có thể khác, nhưng phương pháp kiểm chứng vẫn tương tự.
+This lesson walks through how to **formulate a hypothesis, read an execution plan, verify with measured metrics, and decide whether to keep an optimization**. Examples use PostgreSQL syntax; operator names and measurement commands in MySQL, SQL Server, or Oracle may differ, though the verification methodology remains similar.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt kế hoạch dự kiến với kế hoạch đã thực thi và biết lúc nào cần dùng từng loại.
-- Đọc những thông tin quan trọng: loại quét, điều kiện dùng chỉ mục, số hàng ước lượng và thực tế, số vòng lặp, thao tác sắp xếp, số trang bộ đệm và thời gian thực thi.
-- Nêu một giả thuyết tối ưu có thể bác bỏ hoặc xác nhận bằng dữ liệu.
-- So sánh kế hoạch trước và sau khi thay đổi chỉ mục hoặc truy vấn, tránh kết luận chỉ dựa trên một lần chạy.
-- Liên hệ kết quả với ranh giới persistence của Java: truy vấn tham số hóa, phân trang, số lần truy cập cơ sở dữ liệu, thời gian phản hồi và tính đúng đắn.
+- Distinguish an estimated plan from an executed plan and know when to use each.
+- Read key information: scan type, index conditions, estimated and actual row counts, loop counts, sort operations, buffer page counts, and execution time.
+- Formulate an optimization hypothesis that can be refuted or confirmed by data.
+- Compare plans before and after index or query changes, avoiding conclusions based on a single run.
+- Connect results to the Java persistence boundary: parameterized queries, pagination, database round-trips, response time, and correctness.
 
-## 2. Bắt đầu bằng một truy vấn và một câu hỏi đo được
+## 2. Starting With One Query and a Measurable Question
 
-Giả sử dịch vụ truy xuất lịch sử đơn hàng theo khách hàng trong một tenant. Bảng có cấu trúc tối giản:
+Suppose a service fetches order history per customer within a tenant. Minimal table structure:
 
 ~~~sql
 CREATE TABLE orders (
@@ -29,7 +29,7 @@ CREATE TABLE orders (
 );
 ~~~
 
-Màn hình cần hiển thị 20 đơn đã thanh toán gần nhất, ưu tiên đơn mới hơn. Truy vấn minh họa với tham số thực tế được thay bằng giá trị thử nghiệm:
+A screen displays the 20 most recent paid orders, newest first. Illustrative query with realistic parameters substituted by test values:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -41,17 +41,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Điều kiện tenant_id là một phần của ranh giới dữ liệu nhiều tenant; không được xóa điều kiện này chỉ vì có vẻ khiến truy vấn chạy nhanh hơn. Cột id ở cuối ORDER BY giúp kết quả có thứ tự xác định khi nhiều đơn cùng created_at.
+The `tenant_id` predicate is part of the multi-tenant data boundary; never remove this predicate merely because doing so seems to make the query faster. Putting `id` at the end of `ORDER BY` gives deterministic ordering when multiple orders share `created_at`.
 
-Một giả thuyết hữu ích có đủ **triệu chứng → nguyên nhân dự đoán → can thiệp → dấu hiệu kiểm chứng**:
+A useful hypothesis has **symptom → suspected cause → intervention → verification signal**:
 
-> Truy vấn lấy 20 đơn gần nhất đang đọc rất nhiều hàng không phù hợp và phải sắp xếp trước khi trả kết quả. Nếu tạo chỉ mục ghép theo các điều kiện bằng và thứ tự sắp xếp, bộ máy có thể đọc trực tiếp các hàng phù hợp theo đúng thứ tự, giảm lượng dữ liệu phải duyệt. Giả thuyết được chấp nhận chỉ khi kế hoạch và thời gian đo thực tế xác nhận điều đó.
+> The query fetching the 20 most recent orders is reading many non-matching rows and sorting before returning results. If we create a composite index matching the equality conditions and sort order, the engine can read matching rows directly in order, reducing the amount of data scanned. The hypothesis is accepted only if actual plans and measured timings confirm it.
 
-Đặt tiêu chí trước khi sửa: chẳng hạn giảm số trang đọc, loại bỏ bước Sort lớn và cải thiện độ trễ p95 của thao tác trong ứng dụng dưới tải đại diện. Thời gian 1 truy vấn SQL không phải toàn bộ thời gian của HTTP request.
+Define criteria before making changes: for example, fewer pages read, eliminating a large `Sort`, and improving the operation's p95 latency in the application under representative load. One SQL query's duration is not the entire HTTP request duration.
 
-## 3. Ba cách xem kế hoạch thực thi trong PostgreSQL
+## 3. Three Ways to View Execution Plans in PostgreSQL
 
-### 3.1. Kế hoạch dự kiến, không chạy truy vấn
+### 3.1. Estimated Plan, Without Running the Query
 
 ~~~sql
 EXPLAIN
@@ -64,9 +64,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-EXPLAIN thông thường cho biết cách bộ tối ưu *dự định* thực thi: quét tuần tự hay chỉ mục, phép nối, sắp xếp và chi phí ước lượng. Nó phù hợp để xem sơ bộ trên dữ liệu thật khi không muốn thực thi một truy vấn nặng.
+Plain `EXPLAIN` shows how the optimizer *intends* to execute: sequential or index scan, joins, sorts, and estimated costs. It is suitable for inspecting a preliminary plan on real data without executing a heavy query.
 
-### 3.2. Kế hoạch đã chạy, có thời gian và số hàng thực tế
+### 3.2. Executed Plan, With Actual Timings and Row Counts
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -79,12 +79,12 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-- **ANALYZE** thực sự thực thi truy vấn để thu thập thời gian, số hàng và số vòng lặp. Đừng nhầm nó với lệnh ANALYZE cập nhật thống kê cho bộ lập kế hoạch.
-- **BUFFERS** bổ sung thống kê trang bộ đệm; nó giúp kiểm tra liệu truy vấn đọc nhiều trang hơn kỳ vọng hay không.
-- Với truy vấn ghi, EXPLAIN ANALYZE **cũng thực thi thay đổi dữ liệu**. Không chạy tùy tiện với INSERT, UPDATE, DELETE hoặc câu lệnh có tác dụng phụ. Ngay cả khi thử trong transaction rồi ROLLBACK, một số tác dụng bên ngoài giao dịch vẫn có thể xảy ra.
-- Ưu tiên môi trường thử nghiệm có quy mô dữ liệu, thống kê và đặc điểm tải giống sản xuất. Chạy ANALYZE trên production chỉ sau khi đã đánh giá ảnh hưởng về tải và quyền truy cập.
+- **ANALYZE** actually executes the query to collect timings, row counts, and loop counts. Do not confuse it with the standalone `ANALYZE` command that updates planner statistics.
+- **BUFFERS** adds buffer page statistics; it helps verify whether the query touches more pages than expected.
+- For write queries, `EXPLAIN ANALYZE` **also executes data modifications**. Do not run it casually on `INSERT`, `UPDATE`, `DELETE`, or statements with side effects. Even inside a transaction followed by `ROLLBACK`, some effects outside the transaction may still persist.
+- Prefer a test environment matching production data scale, statistics, and load characteristics. Run `ANALYZE` in production only after assessing load impact and permissions.
 
-Trong lúc khảo sát, có thể lấy đầu ra có cấu trúc để so sánh bằng công cụ:
+During investigation, structured output can also be captured for automated comparison:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
@@ -97,13 +97,13 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-FORMAT JSON hữu ích khi lập báo cáo tự động, nhưng định dạng văn bản dễ đọc bằng mắt hơn khi bắt đầu.
+`FORMAT JSON` is useful for automated reporting, while text format is easier to read by eye when starting out.
 
-## 4. Cách đọc một cây kế hoạch
+## 4. How to Read a Plan Tree
 
-Mỗi dòng có thụt lề là một nút trong cây thực thi. Nút con cung cấp dữ liệu cho nút cha. Khi giải thích **luồng dữ liệu**, đọc từ các lá đi lên; khi xác định **mục tiêu truy vấn**, bắt đầu từ nút gốc (ví dụ Limit) và lần theo những nút con tạo ra chi phí lớn.
+Each indented line is a node in the execution tree. Child nodes feed data to parent nodes. When explaining **data flow**, read from the leaves upward; when identifying the **query goal**, start from the root node (e.g., `Limit`) and trace down to child nodes generating major cost.
 
-Ví dụ mô phỏng một nhánh của kế hoạch:
+Simulated example of one branch of a plan:
 
 ~~~text
 Limit  (cost=101.00..101.05 rows=20 width=30)
@@ -120,56 +120,56 @@ Planning Time: 0.40 ms
 Execution Time: 18.48 ms
 ~~~
 
-Các số trên chỉ minh họa, không phải kết quả đo từ cơ sở dữ liệu của người học.
+These numbers are illustrative only, not measurements from your database.
 
-| Trường | Ý nghĩa | Cách diễn giải đúng |
+| Field | Meaning | Proper interpretation |
 |---|---|---|
-| cost=a..b | Chi phí khởi động và tổng chi phí **ước lượng**, theo đơn vị nội bộ của PostgreSQL | Không phải mili giây; dùng để hiểu lựa chọn của planner |
-| rows (ước lượng) | Số hàng planner dự đoán nút sẽ trả | Sai lệch lớn so với thực tế có thể làm chọn nhầm chiến lược |
-| width | Kích thước trung bình ước lượng của một hàng, tính theo byte | Ảnh hưởng ước tính chi phí truyền, nối, sắp xếp |
-| actual time=a..b | Thời gian thực tế đến hàng đầu tiên và đến khi nút hoàn thành, tính bằng ms; là số trung bình mỗi lần khi có nhiều loops | Không cộng thời gian các nút cha/con vì có phần thời gian chồng nhau |
-| actual rows | Số hàng thực tế trả về **trung bình mỗi lần thực thi nút** | Khi loops lớn, xét cả hai giá trị để hiểu tổng công việc |
-| loops | Số lần nút được thực thi | Một nhánh nhanh nhưng lặp lại hàng nghìn lần vẫn có thể tốn kém |
-| Filter | Điều kiện được kiểm tra sau khi lấy hàng từ đường quét hiện tại | Khác với điều kiện đã dùng để định vị trong chỉ mục |
-| Index Cond | Điều kiện dùng để thu hẹp phạm vi tìm kiếm trong chỉ mục | Thường là tín hiệu chỉ mục phù hợp với WHERE |
-| Rows Removed by Filter | Hàng bị loại bởi Filter tại nút đó | Nhiều hàng bị loại có thể gợi ý điều kiện chưa được đẩy xuống đường truy cập |
-| Buffers: shared hit/read | Số trang dữ liệu tìm thấy trong shared buffer / cần nạp vào shared buffer | hit không đồng nghĩa miễn phí; read không luôn bằng số lần đọc đĩa vật lý |
-| Planning Time / Execution Time | Thời gian lập kế hoạch / thực thi phía máy chủ | Chưa phản ánh đầy đủ truyền mạng, ánh xạ đối tượng và xử lý Java |
+| `cost=a..b` | **Estimated** startup cost and total cost, in PostgreSQL internal units | Not milliseconds; used to understand planner choices |
+| `rows` (estimated) | Number of rows the planner predicts the node will emit | Large divergence from reality can cause poor strategy choices |
+| `width` | Estimated average width of one row in bytes | Influences estimated transfer, join, and sort cost |
+| `actual time=a..b` | Actual ms to first row and to node completion; per-iteration average when `loops > 1` | Do not sum times across parent/child nodes because timings overlap |
+| `actual rows` | Actual rows returned **on average per node execution** | When `loops` is large, consider both values to understand total work |
+| `loops` | Number of times the node was executed | A fast branch repeated thousands of times can still be expensive |
+| `Filter` | Condition checked after rows are fetched from the current scan | Different from conditions used to position within an index |
+| `Index Cond` | Condition used to narrow the search range in an index | Usually indicates the index aligns with `WHERE` |
+| `Rows Removed by Filter` | Rows discarded by `Filter` at that node | Many discarded rows may suggest predicates not pushed down into the access path |
+| `Buffers: shared hit/read` | Data pages found in shared buffers / loaded into shared buffers | `hit` is not free; `read` does not always equal physical disk reads |
+| `Planning Time` / `Execution Time` | Server-side planning / execution duration | Does not fully reflect network round-trips, object mapping, or Java processing |
 
-**Lưu ý với loops:** nếu một Index Scan ghi actual rows=3 loops=1.000 thì nút này tạo khoảng 3.000 hàng qua 1.000 lần gọi. Các con số có thể làm tròn; đừng nhân hoặc cộng máy móc để ra thời gian chính xác.
+**Note on `loops`:** if an `Index Scan` reports `actual rows=3 loops=1000`, this node emitted roughly 3,000 rows across 1,000 invocations. Numbers may be rounded; do not multiply or add mechanically to reconstruct exact timings.
 
-**Lưu ý với Buffers:** số trang ghi ở nút cha thường đã bao gồm hoạt động của nút con. Không cộng các dòng Buffers trong toàn cây như thể chúng là các phần độc lập. Một trang PostgreSQL thông thường có kích thước 8 KiB nhưng không nên suy ra trực tiếp dung lượng I/O vật lý từ hit/read.
+**Note on `Buffers`:** page counts reported on a parent node generally already include child-node activity. Do not add `Buffers` lines across the whole tree as if they were independent totals. A standard PostgreSQL page is 8 KiB, yet physical disk I/O volume should not be inferred directly from `hit/read`.
 
-## 5. Nhận diện các nút quan trọng
+## 5. Identifying Key Plan Nodes
 
-| Nút kế hoạch | Nó làm gì? | Khi nào cần xem kỹ? |
+| Plan node | What does it do? | When to examine closely? |
 |---|---|---|
-| Seq Scan | Đọc tuần tự bảng | Khi điều kiện rất chọn lọc mà lại quét phần lớn bảng; tuy nhiên thường hợp lý với bảng nhỏ hoặc truy vấn trả nhiều hàng |
-| Index Scan | Tra cứu qua chỉ mục rồi có thể lấy thêm dữ liệu từ heap | Khi số bản ghi cần đọc lớn, truy cập heap ngẫu nhiên có thể đắt |
-| Index Only Scan | Lấy các cột cần thiết từ chỉ mục nếu điều kiện cho phép | Kiểm tra Heap Fetches: PostgreSQL vẫn có thể phải đọc heap để xác minh tính hiển thị MVCC |
-| Bitmap Index Scan / Bitmap Heap Scan | Gom vị trí hàng từ chỉ mục rồi đọc các trang heap liên quan | Thường hữu ích khi cần nhiều hàng phân tán; vẫn có thể tốn chi phí đọc heap |
-| Sort / Incremental Sort | Sắp xếp toàn bộ hoặc một phần dữ liệu | Kiểm tra Sort Key, Sort Method, Memory; sắp xếp ra đĩa thường đáng chú ý |
-| Nested Loop | Với mỗi hàng phía ngoài, thực thi nhánh phía trong | Xem loops của nhánh trong; rất tốt với tập nhỏ và truy cập chỉ mục hiệu quả |
-| Hash Join | Tạo bảng băm để nối hai nguồn | Kiểm tra số hàng, kích thước hash, batches và khả năng tràn bộ nhớ |
-| Merge Join | Nối hai nguồn theo thứ tự khóa | Kiểm tra nhu cầu Sort và chi phí chuẩn bị nguồn đã sắp |
-| Aggregate / HashAggregate | Gom nhóm, tính tổng hợp | Xem số nhóm, bộ nhớ và lượng hàng đầu vào |
-| Gather / Parallel Seq Scan | Kết hợp kết quả của các worker song song | Cần xem số worker thực chạy, độ lệch tải và chi phí phối hợp |
+| `Seq Scan` | Scans the table sequentially | When a highly selective predicate scans most of the table; however, often sensible for small tables or queries returning many rows |
+| `Index Scan` | Probes an index and may fetch additional data from the heap | When many records must be fetched, random heap access can be expensive |
+| `Index Only Scan` | Retrieves needed columns from the index when conditions permit | Check `Heap Fetches`: PostgreSQL may still have to read the heap to verify MVCC visibility |
+| `Bitmap Index Scan` / `Bitmap Heap Scan` | Collects row locations from index(es) and reads relevant heap pages | Often useful when many scattered rows are needed; can still incur heap read cost |
+| `Sort` / `Incremental Sort` | Sorts all or part of the data | Check `Sort Key`, `Sort Method`, `Memory`; disk spills are especially noteworthy |
+| `Nested Loop` | For each outer row, executes the inner branch | Check `loops` of the inner branch; very effective with small sets and efficient index lookups |
+| `Hash Join` | Builds a hash table to join two inputs | Check row counts, hash size, `batches`, and memory spills |
+| `Merge Join` | Joins two inputs in key order | Check whether `Sort` steps are incurred and cost of preparing sorted inputs |
+| `Aggregate` / `HashAggregate` | Groups and computes aggregates | Check group count, memory, and input row volume |
+| `Gather` / `Parallel Seq Scan` | Combines outputs from parallel workers | Check actual worker count, skew across workers, and coordination cost |
 
-Không có quy tắc “Seq Scan luôn xấu” hay “Index Scan luôn tốt”. Planner có thể chủ động quét tuần tự vì phần lớn bảng phù hợp, bảng nhỏ hoặc dùng chỉ mục còn tốn hơn.
+There is no rule that "`Seq Scan` is always bad" or "`Index Scan` is always good." The planner may intentionally choose a sequential scan because most of the table matches, the table is small, or using an index would cost more.
 
-Một số câu hỏi cần trả lời trước khi quy lỗi cho chỉ mục:
+Questions to answer before blaming missing indexes:
 
-1. Truy vấn trả ra bao nhiêu hàng, nhưng phải đọc hoặc loại bỏ bao nhiêu hàng?
-2. Có nút Sort, Hash, Materialize hoặc nhiều vòng Nested Loop bất thường không?
-3. Số hàng ước lượng và thực tế có sai lệch theo bội số lớn không?
-4. Điều kiện lọc nằm trong Index Cond hay chỉ xuất hiện ở Filter?
-5. Thời gian lớn là do đọc dữ liệu, tính toán, chờ khóa, hay thực thi cùng truy vấn nhiều lần? Kế hoạch chỉ trả lời một phần câu hỏi cuối.
+1. How many rows does the query return, versus how many must it read or discard?
+2. Are there unusual `Sort`, `Hash`, `Materialize`, or high-loop `Nested Loop` nodes?
+3. Do estimated and actual rows diverge by a large factor?
+4. Are filter predicates in `Index Cond` or only in `Filter`?
+5. Is high total latency caused by reading data, computation, lock waits, or running the same query many times? An execution plan answers only part of the last question.
 
-## 6. Tình huống thực hành: xác minh chỉ mục ghép
+## 6. Hands-on Scenario: Verifying a Composite Index
 
-### 6.1. Kế hoạch trước tối ưu
+### 6.1. Plan Before Optimization
 
-Giả định bảng orders có khoảng 1,2 triệu dòng và chưa có chỉ mục phù hợp với bộ lọc cùng thứ tự sắp xếp. EXPLAIN (ANALYZE, BUFFERS) có thể cho kết quả *giả lập* sau:
+Assume the `orders` table has around 1.2 million rows and lacks an index matching both the filters and sort order. `EXPLAIN (ANALYZE, BUFFERS)` might produce the following *simulated* output:
 
 ~~~text
 Limit  (cost=30200.00..30200.05 rows=20 width=30)
@@ -190,33 +190,33 @@ Planning Time: 0.41 ms
 Execution Time: 148.36 ms
 ~~~
 
-Phân tích theo chứng cứ:
+Evidence-based analysis:
 
-- Limit chỉ trả 20 hàng nhưng Seq Scan phải xét khoảng 1,2 triệu hàng mới tìm thấy 233 hàng hợp lệ.
-- Sort chọn 20 hàng đầu bằng top-N heapsort; phép sắp xếp bản thân không nhất thiết là điểm nghẽn chính. Phần quét bảng mới là ứng viên cần cải thiện.
-- Bộ lập kế hoạch dự đoán 186 hàng, thực tế 233 hàng: chênh lệch không quá lớn, nên ví dụ này chưa chứng minh rằng thống kê bị sai nghiêm trọng.
-- Nhiều shared read cho thấy truy vấn nạp nhiều trang vào bộ đệm. Số lần read cụ thể sẽ thay đổi theo trạng thái cache.
+- `Limit` returns only 20 rows, yet `Seq Scan` examines roughly 1.2 million rows to find 233 matching rows.
+- `Sort` picks the top 20 via top-N heapsort; the sort itself is not necessarily the main bottleneck. The table scan is the primary candidate to improve.
+- The planner estimated 186 rows, actual was 233 rows: not a huge discrepancy, so this example does not show severely broken statistics.
+- High `shared read` indicates the query loaded many pages into buffers. Exact `read` counts will change depending on cache warmth.
 
-**Giả thuyết H1:** chỉ mục bắt đầu bằng ba cột so sánh bằng (tenant_id, customer_id, status), sau đó đến cột sắp xếp (created_at DESC, id DESC), sẽ cho phép đọc một vùng chỉ mục nhỏ theo đúng thứ tự mong muốn.
+**Hypothesis H1:** a composite index beginning with the three equality columns `(tenant_id, customer_id, status)`, followed by the sort columns `(created_at DESC, id DESC)`, will allow reading a small index region in the exact desired order.
 
-### 6.2. Can thiệp có kiểm soát
+### 6.2. Controlled Intervention
 
 ~~~sql
 CREATE INDEX CONCURRENTLY idx_orders_tenant_customer_status_recent
 ON orders (tenant_id, customer_id, status, created_at DESC, id DESC);
 ~~~
 
-Thứ tự này có lý do:
+Rationale for this ordering:
 
-- tenant_id, customer_id, status là các điều kiện bằng của truy vấn được kiểm chứng.
-- created_at DESC, id DESC khớp ORDER BY, giúp bộ máy dừng sau khi lấy đủ 20 hàng nếu đường truy cập phù hợp.
-- id giúp thứ tự ổn định khi created_at bằng nhau.
+- `tenant_id`, `customer_id`, `status` are the equality predicates of the examined query.
+- `created_at DESC, id DESC` match `ORDER BY`, allowing the engine to stop after fetching 20 rows if the access path permits.
+- `id` makes ordering deterministic when `created_at` values tie.
 
-Trong PostgreSQL, CREATE INDEX CONCURRENTLY giảm mức chặn ghi của quá trình tạo chỉ mục so với cách thông thường, nhưng vẫn tiêu thụ I/O, CPU và thời gian; nó **không được chạy trong một transaction block**. Công cụ migration cần hỗ trợ bước migration không bọc giao dịch nếu sử dụng tùy chọn này. Chỉ chọn tạo chỉ mục sau khi đánh giá chi phí lưu trữ và ghi tăng thêm.
+In PostgreSQL, `CREATE INDEX CONCURRENTLY` reduces write locking during index creation compared to a normal build, yet still consumes I/O, CPU, and time; it **cannot run inside a transaction block**. Migration tools must support non-transactional migration steps when using this option. Create the index only after weighing added storage and write overhead.
 
-### 6.3. Kế hoạch sau tối ưu
+### 6.3. Plan After Optimization
 
-Chạy lại cùng câu SQL, cùng loại tham số và điều kiện tải tương đương. Kết quả *giả lập* có thể trông như sau:
+Re-run the same SQL, same parameter types, and equivalent load conditions. *Simulated* output might look like:
 
 ~~~text
 Limit  (cost=0.43..46.20 rows=20 width=30)
@@ -232,33 +232,33 @@ Planning Time: 0.22 ms
 Execution Time: 1.21 ms
 ~~~
 
-Ta quan sát được:
+Observations:
 
-- Planner chọn chỉ mục mới; điều kiện lọc chính nằm ở Index Cond.
-- Không còn nút Sort vì thứ tự từ chỉ mục phù hợp với ORDER BY.
-- Đường quét trả đủ 20 hàng rồi dừng, thay vì xét toàn bảng.
-- Số trang bộ đệm và Execution Time đều thấp hơn trong phép đo minh họa.
+- The planner selects the new index; main filter predicates appear under `Index Cond`.
+- The `Sort` node disappears because index order matches `ORDER BY`.
+- The scan stops once 20 rows are returned, instead of examining the full table.
+- Buffer page counts and `Execution Time` are lower in this illustrative measurement.
 
-Kết quả trên **phù hợp với H1**, nhưng chưa đủ để tuyên bố tốc độ tăng bao nhiêu phần trăm trên hệ thống thật: các số hoàn toàn giả lập. Cần đo lặp lại trên cơ sở dữ liệu thực, dưới dữ liệu và tải đại diện, đồng thời xác nhận kết quả trả về vẫn đúng.
+This result is **consistent with H1**, yet insufficient to claim an exact percentage speedup on a real system: the numbers are completely simulated. Repeat measurements on a real database under representative data and load, while confirming returned results remain accurate.
 
-### 6.4. Bảng đối chiếu trước – sau
+### 6.4. Before–After Comparison Table
 
-| Yếu tố kiểm chứng | Trước (minh họa) | Sau (minh họa) | Ý nghĩa |
+| Verification item | Before (illustrative) | After (illustrative) | Meaning |
 |---|---|---|---|
-| Đường truy cập | Seq Scan | Index Scan | Chỉ mục mới được planner chọn |
-| Hàng phải xét | Khoảng 1,2 triệu | Dừng ở 20 hàng hợp lệ | Giảm công việc truy xuất |
-| Sắp xếp | Sort top-N | Không có Sort riêng | Chỉ mục đáp ứng thứ tự |
-| shared hit/read | 2.400 / 9.500 | 16 / 5 | Ít truy cập trang hơn trong lần chạy mẫu |
-| Execution Time | 148,36 ms | 1,21 ms | Có tín hiệu cải thiện; phải đo lặp lại |
-| Chi phí ghi dữ liệu | Chưa có chỉ mục mới | Duy trì thêm chỉ mục khi ghi | Phải đánh đổi chi phí đọc và ghi |
+| Access path | `Seq Scan` | `Index Scan` | New index selected by planner |
+| Rows examined | ~1.2 million | Stops at 20 matching rows | Reduced retrieval work |
+| Sorting | Top-N `Sort` | No separate `Sort` | Index satisfies ordering |
+| `shared hit/read` | 2,400 / 9,500 | 16 / 5 | Fewer page accesses in sample run |
+| `Execution Time` | 148.36 ms | 1.21 ms | Signal of improvement; must measure repeatedly |
+| Write data cost | No new index yet | Extra index maintenance on writes | Must trade off read vs. write cost |
 
-Đừng suy diễn từ kế hoạch rằng chỉ mục này tối ưu cho **mọi** câu SQL trên orders. Ví dụ truy vấn thống kê tất cả đơn của một tháng hoặc lọc chỉ theo status có thể cần chiến lược khác.
+Never generalize from one plan that this index optimizes **every** SQL query on `orders`. For example, queries aggregating all orders in a month or filtering only by `status` may need a different strategy.
 
-## 7. Khi kế hoạch không xác nhận giả thuyết
+## 7. When the Plan Does Not Confirm the Hypothesis
 
-### 7.1. Có chỉ mục nhưng vẫn Seq Scan
+### 7.1. An Index Exists, Yet `Seq Scan` Still Appears
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT *
@@ -266,13 +266,13 @@ FROM orders
 WHERE status = 'PAID';
 ~~~
 
-Nếu phần lớn bảng có status = 'PAID', quét bảng có thể rẻ hơn tra cứu qua chỉ mục rồi lấy nhiều hàng từ heap. Chỉ mục ghép ở mục 6 cũng bắt đầu bằng tenant_id và customer_id nên không nhất thiết hữu ích cho truy vấn chỉ lọc status.
+If most of the table has `status = 'PAID'`, scanning the table can be cheaper than probing an index and fetching many rows from the heap. The composite index from section 6 also starts with `tenant_id` and `customer_id`, so it is not necessarily helpful for a query filtering only on `status`.
 
-Cách kiểm tra: xem tỷ lệ hàng phù hợp, khối lượng dữ liệu trả về, cột SELECT, thống kê ước lượng và Buffers. Không ép sử dụng index trước khi có bằng chứng nó nhanh hơn.
+How to check: examine the matching row ratio, returned data volume, selected columns, estimated statistics, and `Buffers`. Do not force index usage without evidence that it is faster.
 
-### 7.2. Có Index Scan nhưng lọc vẫn tốn
+### 7.2. `Index Scan` Appears, Yet Filtering Remains Expensive
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, created_at
@@ -285,23 +285,23 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Chỉ mục ở mục 6 có thể dùng ba điều kiện bằng để tìm hàng nhưng vẫn phải kiểm tra total_amount như Filter. Nếu điều kiện về giá tiền loại bỏ phần lớn đơn, bộ máy có thể quét sâu hơn trong chỉ mục mới đủ 20 hàng.
+The index from section 6 can use the three equality predicates to find rows, yet still must evaluate `total_amount` as a `Filter`. If the price predicate discards most orders, the engine may have to scan deeply through the index before collecting 20 rows.
 
-Tín hiệu cần tìm là Index Cond, Filter, Rows Removed by Filter và số hàng/quãng đọc thực tế. Có thể cân nhắc chỉ mục khác nếu mô hình truy cập lặp lại đủ phổ biến và hiệu quả ghi vẫn chấp nhận được. Tránh tạo chỉ mục mới chỉ để phản ứng với một kế hoạch đơn lẻ.
+Signals to inspect: `Index Cond`, `Filter`, `Rows Removed by Filter`, and actual scanned/read row counts. Another index may be considered if this access pattern recurs frequently enough and write overhead stays acceptable. Avoid creating a new index purely in reaction to a single plan.
 
-### 7.3. Biểu thức làm mất khả năng tận dụng chỉ mục thông thường
+### 7.3. Expressions Defeat Standard Index Usage
 
-Ví dụ lọc theo ngày:
+Example date filter:
 
 ~~~sql
--- Có thể cần tính biểu thức cho nhiều hàng.
+-- May need to evaluate the expression for many rows.
 SELECT id
 FROM orders
 WHERE tenant_id = 42
   AND created_at::date = DATE '2026-11-22';
 ~~~
 
-Nếu mục tiêu là một ngày theo múi giờ đã xác định, thường nên đưa về khoảng nửa mở:
+If the target is a calendar day in a defined time zone, converting to a half-open interval is usually better:
 
 ~~~sql
 SELECT id
@@ -311,89 +311,89 @@ WHERE tenant_id = 42
   AND created_at <  TIMESTAMPTZ '2026-11-23 00:00:00+07';
 ~~~
 
-Điều kiện khoảng thường dễ tận dụng chỉ mục B-tree trên (tenant_id, created_at). Tuy nhiên việc chuyển ngày theo múi giờ phải **giữ nguyên ý nghĩa nghiệp vụ**: phép ép kiểu trên timestamptz phụ thuộc múi giờ phiên, còn giới hạn khoảng phải được tính theo múi giờ yêu cầu và quy tắc giờ mùa hè nếu có.
+Range predicates usually leverage a B-tree index on `(tenant_id, created_at)` easily. However, time-zone conversion must **preserve business semantics**: casting `timestamptz` depends on the session time zone, whereas range bounds must be calculated per the required time zone and daylight saving rules if applicable.
 
-### 7.4. Sai lệch lớn giữa ước lượng và thực tế
+### 7.4. Large Discrepancies Between Estimated and Actual Rows
 
-Một nhánh ước lượng rows=10 nhưng thực tế rows=200000 có thể khiến planner chọn Nested Loop thay vì một chiến lược nối phù hợp hơn. Các nguyên nhân thường gặp:
+A branch estimating `rows=10` when actual is `rows=200000` can cause the planner to pick a `Nested Loop` instead of a more suitable join strategy. Common causes:
 
-- Thống kê đã cũ sau khi dữ liệu thay đổi mạnh.
-- Phân bố dữ liệu lệch, chẳng hạn vài tenant rất lớn.
-- Các cột có tương quan mà thống kê đơn cột chưa mô tả đủ.
-- Giá trị tham số truy vấn không có tính đại diện cho các lần gọi còn lại.
+- Statistics are stale after major data changes.
+- Data distribution is skewed, such as a few massive tenants.
+- Columns are correlated in ways single-column statistics fail to capture.
+- Query parameter values are unrepresentative of remaining calls.
 
-Có thể kiểm tra thời điểm cập nhật thống kê và cân nhắc chạy lệnh ANALYZE orders theo quy trình vận hành. Với truy vấn nhiều cột tương quan, PostgreSQL có khả năng thu thập thống kê mở rộng, nhưng cần chọn đúng loại và kiểm tra hiệu quả thực tế. **Cập nhật thống kê không bảo đảm planner sẽ chọn một kế hoạch nhất định.**
+Check statistics collection timestamps and consider running `ANALYZE orders` per operational procedures. For correlated multi-column queries, PostgreSQL supports extended statistics, though the right statistics type must be chosen and effectiveness verified. **Updating statistics does not guarantee the planner will choose a specific plan.**
 
-### 7.5. Join hoặc vòng lặp gây chi phí lớn
+### 7.5. Expensive Joins or Loops
 
-Một Nested Loop có Index Scan ở nhánh trong lặp 50.000 lần có thể tốn hơn dự đoán, dù mỗi lần tra cứu rất nhanh. Xem cả cardinality của nhánh ngoài và loops của nhánh trong.
+A `Nested Loop` with an inner `Index Scan` repeating 50,000 times can cost more than expected, even if each single lookup is fast. Check both outer cardinality and inner `loops`.
 
-Ngược lại, Nested Loop trên 20 khách hàng, mỗi khách có vài đơn, có thể là lựa chọn tốt nhất. Mục tiêu là phát hiện tổng công việc bất thường, không phải loại bỏ tên toán tử.
+Conversely, a `Nested Loop` over 20 customers with a few orders each may be the best choice. The goal is spotting anomalous total work, not eliminating specific operator names.
 
-### 7.6. Truy vấn SQL nhanh nhưng ứng dụng Java vẫn chậm
+### 7.6. SQL Query Is Fast, Yet the Java Application Remains Slow
 
-EXPLAIN của một câu SQL không phản ánh:
+`EXPLAIN` for a single SQL statement does not reflect:
 
-- **N+1 queries:** tầng ORM tải danh sách khách hàng rồi phát thêm một truy vấn cho mỗi khách hàng.
-- Chi phí chờ kết nối trong connection pool, mạng, ánh xạ entity và tuần tự hóa JSON.
-- Chờ khóa, giao dịch kéo dài, mức cô lập hoặc xung đột ghi.
-- Một truy vấn chạy nhanh riêng lẻ nhưng được gọi hàng nghìn lần mỗi request.
+- **N+1 queries:** the ORM loads a list of customers and then issues one extra query per customer.
+- Connection pool wait times, network latency, entity mapping, and JSON serialization.
+- Lock waits, long-running transactions, isolation levels, or write conflicts.
+- A query that runs fast individually yet is invoked thousands of times per request.
 
-Khi đó cần đối chiếu trace, số truy vấn, độ trễ p95/p99 ở ứng dụng, metrics pool và quan sát hoạt động DB. Đọc một execution plan chỉ là một phần của chẩn đoán.
+In such cases, cross-check traces, query counts, application p95/p99 latency, pool metrics, and database activity monitoring. Reading a single execution plan is only one piece of diagnosis.
 
-## 8. Một quy trình kiểm chứng có thể lặp lại
+## 8. A Repeatable Verification Process
 
-### Bước 1. Chọn đúng truy vấn gây tác động
+### Step 1. Select the Impactful Query
 
-Lấy SQL thực sự được persistence layer phát ra, kể cả điều kiện tenant, ORDER BY, LIMIT và các kiểu tham số. Xác nhận triệu chứng từ log, trace hoặc thống kê truy vấn tổng hợp; ghi rõ tần suất, độ trễ và lượng dữ liệu thực tế.
+Extract the exact SQL emitted by the persistence layer, including tenant predicates, `ORDER BY`, `LIMIT`, and parameter types. Confirm symptoms from logs, traces, or aggregated query statistics; record frequency, latency, and realistic data volume.
 
-Nếu Java dùng JPA/Hibernate, kiểm tra SQL đã tạo chứ không chỉ đọc tên phương thức repository. Cân nhắc sự khác nhau giữa truy vấn đơn lẻ và cả chuỗi truy vấn của một request.
+If Java uses JPA/Hibernate, inspect the generated SQL rather than just reading repository method names. Distinguish between a single query and the full sequence of queries executed for one request.
 
-### Bước 2. Ghi lại đường cơ sở
+### Step 2. Record the Baseline
 
-Lưu kế hoạch trước thay đổi, thông tin số hàng, loại truy cập, Index Cond/Filter, Buffers, Execution Time, quy mô bảng, môi trường và giá trị tham số đại diện. Nên đo nhiều lần vì cache nóng/lạnh, tải đồng thời và nền hệ thống có thể làm số đo thay đổi.
+Save the pre-change plan, row counts, access type, `Index Cond`/`Filter`, `Buffers`, `Execution Time`, table size, environment, and representative parameter sets. Measure multiple times since warm/cold cache, concurrent load, and background activity shift numbers.
 
-Ví dụ bảng ghi nhận:
+Example tracking table:
 
-| Thông tin | Giá trị cần lưu |
+| Item | Values to record |
 |---|---|
-| Câu SQL / nhóm request | Định danh truy vấn, đường gọi từ Java |
-| Mục tiêu | Ví dụ lấy 20 đơn gần nhất của một khách hàng |
-| Bộ tham số | Trường hợp thường gặp và trường hợp nặng |
-| Quy mô dữ liệu | Tổng hàng, tỷ lệ hàng lọc được, phân bố tenant |
-| Plan | File kế hoạch trước/sau hoặc output text/JSON |
-| Quan sát | Loại scan/join, rows, loops, filter, buffers, sort |
-| Hiệu năng | Median, p95 khi đủ số mẫu; số lần gọi, tài nguyên DB |
-| Tính đúng đắn | Tập kết quả, thứ tự, phân quyền tenant |
-| Tác động khác | Tốc độ ghi, kích thước chỉ mục, chi phí migration |
+| SQL / request group | Query identifier, call path from Java |
+| Objective | E.g., fetch 20 newest orders for a customer |
+| Parameter sets | Common cases and heavy cases |
+| Data scale | Total rows, matching ratio, tenant distribution |
+| Plan | Before/after plan files or text/JSON output |
+| Observations | Scan/join types, `rows`, `loops`, `filter`, `buffers`, `sort` |
+| Performance | Median, p95 with sufficient samples; call count, DB resources |
+| Correctness | Result set, ordering, tenant authorization |
+| Other impacts | Write speed, index size, migration cost |
 
-### Bước 3. Nêu rõ giả thuyết và tiêu chí bác bỏ
+### Step 3. State Hypothesis and Refutation Criteria Clearly
 
-Chẳng hạn: “Nếu chỉ mục ghép phù hợp, kế hoạch sẽ dùng Index Scan, không còn Sort riêng, ít page access hơn và độ trễ truy vấn giảm trong đa số lần đo”. Nếu sau khi thêm chỉ mục, plan vẫn Seq Scan hoặc độ trễ không cải thiện dưới tải đại diện, phải xem lại giả thuyết.
+For example: "With an aligned composite index, the plan will use `Index Scan`, eliminate the separate `Sort`, touch fewer pages, and lower query latency in most runs." If after adding the index the plan still uses `Seq Scan` or latency fails to improve under representative load, revisit the hypothesis.
 
-### Bước 4. Thay đổi một nguyên nhân mỗi lần
+### Step 4. Change One Variable at a Time
 
-Có thể thử viết lại điều kiện WHERE, tránh trả cột không cần thiết, điều chỉnh ORDER BY/LIMIT, thêm chỉ mục hoặc cập nhật thống kê khi có cơ sở. Thay quá nhiều yếu tố cùng lúc khiến không biết nguyên nhân cải thiện.
+You might try rewriting `WHERE` conditions, omitting unneeded columns, tuning `ORDER BY`/`LIMIT`, adding an index, or refreshing statistics when justified. Changing too many things at once obscures which change drove the improvement.
 
-### Bước 5. Đo lại cùng workload
+### Step 5. Re-Measure Under the Same Workload
 
-So sánh SQL và semantics giống nhau, dữ liệu gần tương đương, cùng tập tham số và cấu hình phù hợp. Báo cáo ít nhất tình huống thường gặp và trường hợp nhiều hàng; không chỉ chọn lần nhanh nhất. Nếu dùng prepared statement, để ý PostgreSQL có thể chọn kế hoạch generic hoặc custom tùy bối cảnh và giá trị bind.
+Compare identical SQL and semantics, comparable data, identical parameter sets, and matching configuration. Report at least typical cases and high-row-count cases—not only the fastest run. When using prepared statements, remember PostgreSQL can switch between generic and custom plans depending on context and bind values.
 
-Cần phân biệt thời gian thực thi trên máy chủ trong EXPLAIN với thời gian toàn request. Kiểm tra cả độ trễ p95, tải DB, chi phí cập nhật và dung lượng chỉ mục. Một cải thiện ở truy vấn đọc không nhất thiết tốt nếu làm đường ghi quan trọng suy giảm đáng kể.
+Distinguish server execution time in `EXPLAIN` from end-to-end request time. Inspect p95 latency, DB load, update costs, and index size as well. A read speedup is not necessarily a net win if it severely degrades a critical write path.
 
-### Bước 6. Chấp nhận, điều chỉnh hoặc quay lại
+### Step 6. Accept, Adjust, or Roll Back
 
-- **Chấp nhận** khi kế hoạch xác nhận cơ chế dự đoán, hiệu năng được cải thiện ổn định, dữ liệu trả về đúng và chi phí duy trì hợp lý.
-- **Điều chỉnh** khi kế hoạch chỉ cải thiện một nhóm tham số; đánh giá chỉ mục, thứ tự cột hoặc cách viết SQL theo phân bố thực tế.
-- **Quay lại** nếu lợi ích không đạt mục tiêu hoặc làm tăng chi phí toàn hệ thống. Ghi lại bằng chứng để tránh lặp lại phép thử thiếu hiệu quả.
+- **Accept** when the plan confirms the expected mechanism, performance improves consistently, returned data is accurate, and maintenance costs are reasonable.
+- **Adjust** when the plan improves only one subset of parameters; re-evaluate the index, column order, or SQL phrasing against real distributions.
+- **Roll back** if benefits miss targets or raise total system cost. Record the evidence to avoid repeating ineffective trials.
 
-Trong triển khai thật, việc tạo chỉ mục, thu thập thống kê và thay đổi schema cần theo quy trình migration, quan sát tải và phương án khôi phục của hệ thống.
+In production rollouts, creating indexes, collecting statistics, and altering schemas must follow the system's migration, load-monitoring, and rollback procedures.
 
-## 9. Ví dụ tích hợp với persistence trong Java
+## 9. Example Integration With Java Persistence
 
-Trong mã ứng dụng, **truy vấn được chạy bình thường phải dùng tham số hóa**. Đo plan chỉ nên là thao tác chẩn đoán có chủ đích, không thực thi EXPLAIN ANALYZE mỗi khi người dùng mở trang.
+In application code, **production queries must use parameterization**. Running plans should be a deliberate diagnostic action—never run `EXPLAIN ANALYZE` every time a user opens a page.
 
-Ví dụ dùng JDBC trên môi trường thử nghiệm:
+JDBC example in a test environment:
 
 ~~~java
 String planSql = """
@@ -423,31 +423,31 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Đoạn mã giả định dataSource đã được cấu hình và chỉ dùng trên môi trường được phép kiểm tra. Nó thực thi SELECT một lần để đo. Với bản chạy sản xuất, repository chỉ thực thi SELECT tham số hóa và chuyển kết quả sang kiểu dữ liệu phù hợp.
+This snippet assumes `dataSource` is configured and is used only in an authorized test environment. It executes the `SELECT` once for measurement. In production code, the repository runs only the parameterized `SELECT` and maps results to domain types.
 
-Khi theo dõi kế hoạch của truy vấn dùng tham số, cần dùng các bộ giá trị đại diện: một khách hàng có 5 đơn và một khách hàng có 500.000 đơn có thể dẫn tới hành vi khác nhau. Chỉ dựa trên plan của khách ít đơn sẽ bỏ sót trường hợp nặng.
+When monitoring plans for parameterized queries, test representative parameter sets: a customer with 5 orders and a customer with 500,000 orders can trigger different behavior. Relying only on plans for low-volume customers misses heavy cases.
 
-**Tại ranh giới persistence**, cần giữ nguyên các bảo đảm nghiệp vụ dù tối ưu: phân quyền theo tenant, tính đúng đắn của số tiền, thứ tự ổn định khi phân trang, semantics của thời gian, và giới hạn transaction. Không đưa SQL nối chuỗi từ dữ liệu đầu vào để tạo nhanh một câu EXPLAIN.
+**At the persistence boundary**, preserve business guarantees throughout optimization: tenant isolation, monetary accuracy, deterministic pagination ordering, temporal semantics, and transaction boundaries. Never build an `EXPLAIN` statement quickly by concatenating unvalidated input into SQL.
 
-## 10. Những hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-| Nhận định vội | Cách hiểu chính xác hơn |
+| Hasty conclusion | More accurate understanding |
 |---|---|
-| “Có Seq Scan là thiếu index.” | Seq Scan có thể tối ưu khi đọc phần lớn bảng hoặc bảng nhỏ. |
-| “cost=1000 nghĩa là chạy 1.000 ms.” | Cost là thước đo tương đối do planner ước lượng, không phải thời gian. |
-| “Đã dùng Index Scan nên truy vấn chắc nhanh.” | Có thể vẫn tốn rất nhiều heap fetch, filter hoặc loops. |
-| “Thấy Sort thì luôn phải tạo index.” | Sort nhỏ trong bộ nhớ có thể rất rẻ; cần xét tổng chi phí và workload. |
-| “Execution Time giảm ở một lần đo tức là đã tối ưu xong.” | Cache, tải, phân bố tham số và độ nhiễu đòi hỏi đo nhiều lần. |
-| “Index Only Scan sẽ không đọc heap.” | MVCC có thể buộc truy cập heap; xem Heap Fetches. |
-| “BUFFERS read chính là số lần đọc ổ đĩa.” | Read ghi nhận nạp trang vào shared buffer, có thể đến từ cache của hệ điều hành. |
-| “Chỉ cần tối ưu SQL là request Java sẽ nhanh.” | Còn N+1, pool, mạng, ORM, khóa, giao dịch và số lần gọi. |
-| “Thêm index không có tác dụng phụ.” | Index tiêu tốn lưu trữ và phải được duy trì khi dữ liệu thay đổi. |
+| "Seeing `Seq Scan` means an index is missing." | `Seq Scan` can be optimal when reading most of the table or a small table. |
+| "`cost=1000` means it runs for 1,000 ms." | Cost is a relative unit estimated by the planner, not wall-clock time. |
+| "It uses `Index Scan`, so the query must be fast." | It may still incur heavy heap fetches, filtering, or loops. |
+| "Seeing `Sort` means you always need an index." | A small in-memory sort can be very cheap; evaluate total cost and workload. |
+| "`Execution Time` dropped in one run, so optimization is done." | Caching, concurrency, parameter distributions, and noise demand repeated runs. |
+| "`Index Only Scan` never reads the heap." | MVCC may require heap checks; inspect `Heap Fetches`. |
+| "`BUFFERS read` equals physical disk reads." | `read` records loading pages into shared buffers, which may come from the OS page cache. |
+| "Optimizing SQL alone makes the Java request fast." | N+1 queries, pools, network, ORM overhead, locks, transactions, and call counts also matter. |
+| "Adding an index has no side effects." | Indexes consume storage and must be maintained whenever data changes. |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài tập A.** Bảng cấu hình có khoảng 200 hàng. Kế hoạch cho truy vấn lấy 30 hàng là Seq Scan, Execution Time 0,08 ms. Có nên lập tức thêm chỉ mục để loại bỏ Seq Scan?
+**Exercise A.** A configuration table has around 200 rows. The plan for fetching 30 rows is `Seq Scan`, Execution Time 0.08 ms. Should you immediately add an index to eliminate `Seq Scan`?
 
-**Bài tập B.** Một truy vấn nối hai bảng có đoạn kế hoạch:
+**Exercise B.** A two-table join query has this plan fragment:
 
 ~~~text
 Nested Loop  (actual time=0.2..320.0 rows=12000 loops=1)
@@ -456,28 +456,28 @@ Nested Loop  (actual time=0.2..320.0 rows=12000 loops=1)
        (actual time=0.01..0.02 rows=1 loops=12000)
 ~~~
 
-Những thông tin nào khiến bạn muốn kiểm tra nhánh Index Scan phía trong trước khi đề xuất thay đổi? Có thể khẳng định Nested Loop sai không?
+What details would you inspect on the inner `Index Scan` branch before proposing changes? Can you conclude the `Nested Loop` is wrong?
 
-**Bài tập C.** Sau khi thêm chỉ mục ghép, một lần chạy giảm từ 100 ms xuống 4 ms. Nhưng p95 của API gần như không đổi. Cần kiểm tra điều gì?
+**Exercise C.** After adding a composite index, a single query run drops from 100 ms to 4 ms. Yet API p95 hardly changes. What should be checked?
 
-### Gợi ý trả lời
+### Answer Hints
 
-**A:** Chưa có lý do. Với bảng rất nhỏ và thời gian cực thấp, Seq Scan có thể tối ưu hơn chi phí đi qua chỉ mục. Cần xét tần suất gọi, tác động thực tế và kế hoạch dưới tải tương ứng.
+**A:** No justification yet. With a tiny table and sub-millisecond runtime, `Seq Scan` can beat index traversal overhead. Evaluate call frequency, real impact, and plans under corresponding load.
 
-**B:** Nhánh trong lặp 12.000 lần, nên tổng chi phí của các lần tra cứu cần được xét. Kiểm tra số hàng ở mỗi vòng, Buffers, tỷ lệ ước lượng/thực tế và khả năng nối khác. Không thể kết luận chỉ từ tên Nested Loop; nếu mỗi vòng rất rẻ và trả ít hàng, đó vẫn có thể là chiến lược tốt.
+**B:** The inner branch loops 12,000 times, so the cumulative cost of those lookups must be examined. Check rows per loop, `Buffers`, estimated vs. actual ratios, and alternative join strategies. You cannot judge from the `Nested Loop` name alone; if each loop is very cheap and returns few rows, it may still be a solid choice.
 
-**C:** Kiểm tra liệu truy vấn đã tối ưu có nằm trên đường xử lý p95 hay không; số truy vấn mỗi request, thời gian chờ connection pool, N+1, mạng, ORM, khóa và các trường hợp tham số nặng. So sánh nhiều lần ở cùng tải và xác nhận kế hoạch được dùng trong thực tế.
+**C:** Check whether the optimized query lies on the API's p95 critical path; queries per request, connection pool wait times, N+1 queries, network, ORM overhead, locks, and heavy parameter sets. Compare repeatedly under the same load and confirm the plan actually used in production.
 
-## 12. Checklist khi đọc một kế hoạch mới
+## 12. Checklist When Reading a New Plan
 
-- [ ] Xác định SQL thực tế, mục tiêu nghiệp vụ, kiểu tham số và quy mô dữ liệu.
-- [ ] Đo baseline đủ đại diện trước khi can thiệp.
-- [ ] Đọc từ lá đến gốc để hiểu đường đi dữ liệu; kiểm tra nút tốn chi phí và số vòng lặp.
-- [ ] So sánh rows ước lượng/thực tế; xem Index Cond, Filter và Rows Removed by Filter.
-- [ ] Xem Sort, Join, Buffers, Heap Fetches và khả năng truy vấn phải đọc nhiều hàng hơn kết quả cần trả.
-- [ ] Viết giả thuyết có dấu hiệu xác nhận/bác bỏ rõ ràng.
-- [ ] Thay đổi có kiểm soát, đọc plan lại và đo lặp với nhiều nhóm tham số.
-- [ ] Kiểm chứng thứ tự, phân quyền, dữ liệu trả về và tác động lên đường ghi.
-- [ ] Đối chiếu thời gian SQL với p95 của chức năng Java; ghi lại quyết định và bằng chứng.
+- [ ] Identify actual SQL, business goal, parameter types, and data scale.
+- [ ] Capture a representative baseline before intervening.
+- [ ] Read leaf-to-root to trace data flow; examine costly nodes and loop counts.
+- [ ] Compare estimated vs. actual `rows`; inspect `Index Cond`, `Filter`, and `Rows Removed by Filter`.
+- [ ] Inspect `Sort`, `Join`, `Buffers`, `Heap Fetches`, and whether the query reads far more rows than it returns.
+- [ ] Write a hypothesis with clear confirmation/refutation signals.
+- [ ] Make controlled changes, re-read the plan, and measure repeatedly across multiple parameter sets.
+- [ ] Verify ordering, authorization, returned data, and write-path impact.
+- [ ] Reconcile SQL timing with the Java feature's p95; document the decision and evidence.
 
-**Điểm cốt lõi:** kế hoạch thực thi không phải một bảng xếp hạng để tìm tên toán tử “xấu”. Nó là bằng chứng về cách cơ sở dữ liệu truy cập, lọc, nối và sắp xếp dữ liệu. Người tối ưu giỏi dùng kế hoạch để **kiểm chứng giả thuyết**, sau đó xác nhận giá trị bằng kết quả đúng và hiệu năng đo được trên workload thực.
+**Core point:** an execution plan is not a scoreboard for spotting "bad" operator names. It is evidence of how the database accesses, filters, joins, and sorts data. Skilled optimizers use plans to **test hypotheses**, then validate value through accurate results and measured performance on real workloads.

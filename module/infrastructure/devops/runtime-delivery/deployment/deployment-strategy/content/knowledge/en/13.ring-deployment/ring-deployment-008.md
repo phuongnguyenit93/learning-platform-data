@@ -1,113 +1,113 @@
-# Quản lý quyền ngoại lệ và giới hạn thời gian tồn tại của các phiên bản
+# Managing Exception Permissions and Version Lifetimes
 
-**Chương: Triển khai theo vòng**
+**Chapter: Ring Deployment**
 
-Bài học thuộc dịch vụ `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Ring Deployment chia người dùng, tenant, thiết bị, region hoặc workload thành các vòng phát hành. Phiên bản mới được đưa vào một vòng nhỏ trước, quan sát kết quả rồi mới mở rộng sang các vòng lớn hơn. Cách triển khai này giới hạn phạm vi ảnh hưởng và cho phép phát hiện lỗi trước khi bản phát hành đến toàn bộ hệ thống.
+This lesson belongs to `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Ring Deployment partitions users, tenants, devices, regions, or workloads into release rings. A new version enters a small ring first, is observed, and only then expands to larger rings. This limits impact scope and detects defects before a release reaches the entire system.
 
-Trong thực tế, đôi khi cần ngoại lệ: một tenant phải nhận bản sửa khẩn cấp sớm hơn lịch chung, một thiết bị chưa thể nâng cấp, một region cần trì hoãn, hoặc một nhóm người dùng cần tiếp tục dùng phiên bản cũ trong thời gian chuyển đổi. Ngoại lệ không có thời hạn hoặc không có người chịu trách nhiệm sẽ làm mất ý nghĩa của các vòng phát hành. Phiên bản cũ tồn tại quá lâu cũng làm tăng chi phí hỗ trợ, bề mặt bảo mật và số tổ hợp cần kiểm thử.
+In practice, exceptions are sometimes needed: a tenant must receive an emergency fix ahead of the general schedule, a device cannot upgrade yet, a region requires deferral, or a user group needs to remain on an older version during a transition period. Unbounded exceptions without owners undermine the purpose of deployment rings. Leaving old versions alive too long also inflates support costs, security attack surface, and test matrix combinations.
 
-Bài học này hướng dẫn cấp quyền ngoại lệ có kiểm soát, đặt thời hạn tự hết hiệu lực, quản lý vòng đời phiên bản và kết thúc hỗ trợ theo cách có thể kiểm chứng.
+This lesson explains how to grant controlled exception permissions, enforce automatic expiration, manage version lifecycles, and retire support in a verifiable manner.
 
-## 1. Ring Deployment và lý do cần ngoại lệ
+## 1. Ring Deployment and Why Exceptions Arise
 
-Ring Deployment phát hành cùng một release theo các nhóm có mức độ phơi nhiễm tăng dần. Tên và số vòng tùy tổ chức, nhưng mô hình thường gặp là:
+Ring Deployment rolls out the same release to groups with progressively broader exposure. Names and ring counts vary by organization, but a typical model is:
 
-| Vòng | Nhóm nhận bản phát hành | Mục tiêu |
+| Ring | Recipient Group | Purpose |
 |---|---|---|
-| Ring 0 – Internal | Nhân viên, nhóm kiểm thử hoặc môi trường nội bộ | Kiểm tra smoke test, tích hợp và hành vi cơ bản |
-| Ring 1 – Pilot | Một số tenant, thiết bị hoặc người dùng được chọn | Xác minh trên điều kiện sử dụng gần thực tế |
-| Ring 2 – Early adoption | Nhóm lớn hơn, có đại diện cho nhiều loại traffic | Đánh giá khả năng mở rộng, độ ổn định và khác biệt theo cohort |
-| Ring 3 – General availability | Toàn bộ phạm vi đủ điều kiện | Hoàn tất phát hành rộng |
+| Ring 0 – Internal | Employees, QA teams, or internal environments | Verify smoke tests, integrations, and basic behavior |
+| Ring 1 – Pilot | Selected tenants, devices, or users | Validate under near-real-world usage conditions |
+| Ring 2 – Early adoption | Larger group representing diverse traffic types | Assess scalability, stability, and per-cohort differences |
+| Ring 3 – General availability | Full eligible scope | Complete broad release |
 
-Ring có thể được xác định theo user cohort, tenant, region, device model, cluster hoặc tỷ lệ traffic. Điều quan trọng là mỗi vòng có tiêu chí vào, tiêu chí ra, giới hạn blast radius và owner rõ ràng.
+Rings can be defined by user cohort, tenant, region, device model, cluster, or traffic percentage. Every ring must have clear entry criteria, exit criteria, blast radius limits, and an owner.
 
-Ngoại lệ thường phát sinh khi chính sách chung không đáp ứng một tình huống cụ thể:
+Exceptions typically arise when general policy cannot address a specific situation:
 
-- Một khách hàng cần bản vá bảo mật khẩn cấp trước vòng triển khai kế tiếp.
-- Một tenant cần trì hoãn vì đang chạy batch hoặc sự kiện nghiệp vụ quan trọng.
-- Một thiết bị hoặc phiên bản client chưa đáp ứng điều kiện nâng cấp.
-- Một region có dependency hoặc yêu cầu pháp lý riêng.
-- Một nhóm thử nghiệm cần được giữ ở phiên bản cũ để đối chiếu.
-- Một lỗi nghiêm trọng yêu cầu tạm dừng hoặc rút một cohort khỏi release.
+- A customer needs an urgent security patch before the next deployment ring.
+- A tenant must defer because of an active batch run or critical business event.
+- A device or client version does not yet meet upgrade prerequisites.
+- A region has distinct dependencies or regulatory requirements.
+- A test group must stay on the old version for comparison.
+- A severe bug requires pausing or removing a cohort from the release.
 
-Ngoại lệ là một quyết định có phạm vi và thời hạn. Nó phải ghi rõ ai được phép tạo, ai phê duyệt, đối tượng nào chịu tác động, điều kiện nào được bỏ qua và khi nào quyền đó hết hiệu lực.
+An exception is a scoped, time-bound decision. It must specify who can create it, who approves it, which target is affected, which conditions are bypassed, and when the permission expires.
 
-## 2. Phân loại ngoại lệ trước khi cấp quyền
+## 2. Classifying Exceptions Before Granting Permissions
 
-Không nên dùng một quyền override chung cho mọi tình huống. Phân loại ngoại lệ giúp chọn đúng người phê duyệt và điều kiện kiểm soát.
+Do not use a single blanket override permission for every scenario. Classifying exceptions helps select the right approver and controls.
 
-| Loại ngoại lệ | Ví dụ | Kiểm soát cần có |
+| Exception Type | Example | Required Controls |
 |---|---|---|
-| Accelerate | Đưa một tenant lên bản vá sớm hơn ring hiện tại | Kiểm tra tương thích, owner tenant, thời hạn và rollback |
-| Defer | Trì hoãn nâng cấp một region hoặc tenant | Lý do, ngày hết hạn, phiên bản được giữ và kế hoạch tiếp tục |
-| Pin version | Giữ một workload ở phiên bản cụ thể | Giới hạn thời gian hỗ trợ, security review và ngày gỡ pin |
-| Exclude | Tạm loại một cohort khỏi release | Điều kiện loại trừ, phạm vi, ảnh hưởng đến coverage và ngày đánh giá |
-| Emergency override | Bỏ qua một gate trong sự cố khẩn cấp | Người có thẩm quyền, lý do, guardrail thay thế và hậu kiểm |
-| Compatibility exception | Cho phép phiên bản cũ giao tiếp với API/schema mới trong thời gian chuyển đổi | Contract test, giới hạn thời gian và kế hoạch deprecation |
+| Accelerate | Move a tenant onto a patch ahead of the current ring | Compatibility check, tenant owner, expiration, and rollback plan |
+| Defer | Delay upgrading a region or tenant | Reason, expiration date, retained version, and resumption plan |
+| Pin version | Hold a workload at a specific version | Support time limit, security review, and unpin date |
+| Exclude | Temporarily exclude a cohort from a release | Exclusion criteria, scope, coverage impact, and review date |
+| Emergency override | Bypass a gate during a critical incident | Authorized role, reason, compensating guardrails, and post-incident review |
+| Compatibility exception | Allow an old version to talk to a new API/schema during transition | Contract tests, time limit, and deprecation plan |
 
-Cần phân biệt ngoại lệ **đổi thứ tự nhận release** với ngoại lệ **bỏ qua điều kiện an toàn**. Đưa một tenant vào ring sớm không nhất thiết có nghĩa được bỏ qua health check, migration check hoặc security scan. Nếu cần bỏ qua một gate, phải chỉ rõ gate đó và bằng chứng thay thế được chấp nhận.
+Distinguish exceptions that **alter release delivery order** from exceptions that **bypass safety checks**. Moving a tenant into an earlier ring does not mean skipping health checks, migration checks, or security scans. If a gate must be bypassed, specify the exact gate and accepted compensating evidence.
 
-Không cấp ngoại lệ để né một lỗi đang ảnh hưởng diện rộng. Khi guardrail thất bại, hành động đúng thường là dừng hoặc rollback release theo runbook, không mở thêm cohort bằng override.
+Never grant exceptions to route around a widespread defect. When guardrails fail, the proper response is usually halting or rolling back the release per runbook, not forcing more cohorts forward via overrides.
 
-## 3. Nguyên tắc cấp quyền ngoại lệ
+## 3. Principles for Granting Exception Permissions
 
-Mỗi ngoại lệ cần đáp ứng các nguyên tắc sau:
+Every exception should satisfy these principles:
 
-1. **Least privilege:** chỉ cấp đúng hành động cần thiết, không cấp quyền quản trị rollout toàn module nếu chỉ cần thay ring cho một tenant.
-2. **Narrow scope:** giới hạn theo release, tenant, region, device cohort hoặc workload cụ thể.
-3. **Time-bound:** có thời điểm bắt đầu và hết hạn; ngoại lệ không có expiry phải được coi là chưa hợp lệ.
-4. **Explicit approval:** xác định người yêu cầu, người phê duyệt và vai trò có quyền phê duyệt.
-5. **Reason and evidence:** ghi lý do, ticket/incident liên quan và bằng chứng hỗ trợ quyết định.
-6. **Guardrails:** nêu điều kiện vẫn bắt buộc như health, security, data compatibility hoặc capacity.
-7. **Auditable:** ghi lại ai tạo, ai thay đổi, ai phê duyệt, khi nào được áp dụng và khi nào bị thu hồi.
-8. **Reversible:** có cách gỡ ngoại lệ và đưa đối tượng trở về chính sách ring chuẩn.
-9. **Owner:** có cá nhân hoặc nhóm chịu trách nhiệm đóng ngoại lệ trước hạn.
+1. **Least privilege:** grant only the specific action needed, not system-wide rollout admin rights when only one tenant's ring needs changing.
+2. **Narrow scope:** restrict to a specific release, tenant, region, device cohort, or workload.
+3. **Time-bound:** include start and expiration timestamps; an exception without an expiry must be treated as invalid.
+4. **Explicit approval:** identify the requester, approver, and authorized approval role.
+5. **Reason and evidence:** document rationale, linked ticket/incident, and supporting evidence.
+6. **Guardrails:** specify mandatory checks that still apply, such as health, security, data compatibility, or capacity.
+7. **Auditable:** log who created, modified, approved, applied, and revoked it.
+8. **Reversible:** provide a path to remove the exception and return the target to standard ring policy.
+9. **Owner:** assign an individual or team accountable for closing the exception before expiry.
 
-Ngoại lệ chỉ nên làm thay đổi đúng phần chính sách đã được phê duyệt. Ví dụ, một exception cho phép tenant A nhận release sớm không được tự động áp dụng cho tenant B hoặc cho mọi release sau đó.
+An exception must modify only the approved slice of policy. An exception letting Tenant A receive a release early must never automatically apply to Tenant B or subsequent releases.
 
-## 4. Quy trình yêu cầu và phê duyệt ngoại lệ
+## 4. Exception Request and Approval Workflow
 
-Một quy trình có thể vận hành gồm các bước:
+An operational workflow can include these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu ngoại lệ"] --> B["Xác định loại, scope và lý do"]
-    B --> C["Đánh giá rủi ro và compatibility"]
-    C --> D{"Đủ bằng chứng và đúng thẩm quyền?"}
-    D -->|Không| E["Từ chối hoặc yêu cầu bổ sung"]
-    D -->|Có| F["Phê duyệt với expiry và guardrails"]
-    F --> G["Ghi policy và audit event"]
-    G --> H["Áp dụng exception"]
-    H --> I["Theo dõi và nhắc trước hạn"]
-    I --> J{"Đã đến hạn hoặc điều kiện kết thúc?"}
-    J -->|Chưa| I
-    J -->|Rồi| K["Thu hồi hoặc gia hạn có phê duyệt"]
-    K --> L["Xác minh trở về ring policy chuẩn"]
+    A["Exception request"] --> B["Specify type, scope, and reason"]
+    B --> C["Assess risk and compatibility"]
+    C --> D{"Sufficient evidence and proper authority?"}
+    D -->|No| E["Reject or request more info"]
+    D -->|Yes| F["Approve with expiry and guardrails"]
+    F --> G["Write policy and audit event"]
+    G --> H["Apply exception"]
+    H --> I["Monitor and remind before expiry"]
+    I --> J{"Expired or exit condition met?"}
+    J -->|No| I
+    J -->|Yes| K["Revoke or renew with approval"]
+    K --> L["Verify return to standard ring policy"]
 ~~~
 
-Thông tin tối thiểu trong một yêu cầu:
+Minimum fields in a request:
 
-| Trường | Ví dụ nội dung |
+| Field | Example Content |
 |---|---|
-| Exception ID | Mã duy nhất của ngoại lệ |
-| Release ID | Release mà ngoại lệ áp dụng |
-| Exception type | Accelerate, defer, pin, exclude hoặc emergency |
-| Target scope | Tenant, region, device cohort hoặc workload |
-| Requested action | Chuyển ring, giữ version hay bỏ qua gate cụ thể |
-| Reason | Lý do nghiệp vụ hoặc kỹ thuật |
-| Risk assessment | Tác động, blast radius và dependency |
-| Required guards | Health, security, migration, capacity hoặc smoke test |
-| Owner | Người chịu trách nhiệm |
-| Approver | Người có thẩm quyền phê duyệt |
-| Starts at / expires at | Thời điểm bắt đầu và kết thúc theo UTC |
-| Exit plan | Điều kiện và cách gỡ ngoại lệ |
-| Evidence | Ticket, incident, test result hoặc release record |
+| Exception ID | Unique identifier for the exception |
+| Release ID | Release to which the exception applies |
+| Exception type | Accelerate, defer, pin, exclude, or emergency |
+| Target scope | Tenant, region, device cohort, or workload |
+| Requested action | Change ring, hold version, or bypass a specific gate |
+| Reason | Business or technical justification |
+| Risk assessment | Impact, blast radius, and dependencies |
+| Required guards | Health, security, migration, capacity, or smoke tests |
+| Owner | Accountable person/team |
+| Approver | Authorized approver |
+| Starts at / expires at | Start and end timestamps in UTC |
+| Exit plan | Conditions and method to remove the exception |
+| Evidence | Ticket, incident, test results, or release record |
 
-Nếu ngoại lệ không có người sở hữu hoặc không có kế hoạch kết thúc, không nên tự động áp dụng. Yêu cầu cần được bổ sung thông tin hoặc từ chối theo chính sách.
+If an exception lacks an owner or exit plan, do not auto-apply it. Require additional details or reject per policy.
 
-## 5. Ví dụ hồ sơ ngoại lệ có thời hạn
+## 5. Example Time-Bound Exception Record
 
-Ví dụ dưới đây minh họa một bản ghi policy. Đây không phải schema chuẩn của Kubernetes; hệ thống quản lý release cần định nghĩa và validate schema riêng.
+The example below illustrates a policy record. It is not a standard Kubernetes schema; the release management system must define and validate its own schema.
 
 ~~~yaml
 apiVersion: delivery.example.io/v1
@@ -121,7 +121,7 @@ spec:
     tenant: tenant-a
     region: ap-southeast-1
   requestedRing: ring-2
-  reason: "Tenant cần bản vá tương thích trước lịch rollout chung"
+  reason: "Tenant requires compatibility patch ahead of general rollout"
   owner: team-customer-platform
   approver: release-manager
   startsAt: "2026-11-30T08:00:00Z"
@@ -138,131 +138,131 @@ status:
   appliedAt: "2026-11-30T08:05:00Z"
 ~~~
 
-Các trường quan trọng:
+Key fields:
 
-- `releaseID` giới hạn ngoại lệ vào một release.
-- `target` giới hạn đối tượng chịu tác động.
-- `startsAt` và `expiresAt` xác định cửa sổ hiệu lực.
-- `requiredGuards` giữ lại những điều kiện an toàn bắt buộc.
-- `owner` và `approver` phân định trách nhiệm.
-- `exit.action` nêu cách đưa đối tượng về chính sách chuẩn.
+- `releaseID` scopes the exception to one release.
+- `target` bounds affected entities.
+- `startsAt` and `expiresAt` define the validity window.
+- `requiredGuards` preserve mandatory safety checks.
+- `owner` and `approver` separate operational and approval accountability.
+- `exit.action` states how to return the target to standard policy.
 
-Không dùng tên tenant hoặc region trong quyền truy cập nếu chưa có cơ chế xác thực và kiểm tra scope ở backend. Client không được tự gửi một Exception ID rồi mặc nhiên nhận quyền bypass.
+Never trust tenant or region names in access requests without backend authentication and scope checks. Clients must never be able to submit an Exception ID and automatically gain bypass privileges.
 
-## 6. TTL của ngoại lệ và cách hết hạn an toàn
+## 6. Exception TTL and Safe Expiration
 
-TTL (Time To Live) là khoảng thời gian một ngoại lệ được phép có hiệu lực. Thời điểm hết hạn nên được lưu bằng timestamp UTC để tránh sai lệch múi giờ.
+TTL (Time To Live) is the duration an exception is allowed to remain active. Expiration timestamps should be stored in UTC to avoid timezone discrepancies.
 
-Cần phân biệt:
+Distinguish:
 
-- **Expiry time:** thời điểm quyền ngoại lệ hết hiệu lực.
-- **Maximum duration:** thời lượng tối đa mà loại ngoại lệ đó được phép tồn tại.
-- **Review date:** thời điểm phải đánh giá lại trước khi expiry đến.
-- **Renewal:** gia hạn có phê duyệt mới, không tự động kéo dài vô hạn.
+- **Expiry time:** timestamp when exception privileges end.
+- **Maximum duration:** longest lifespan permitted for that exception category.
+- **Review date:** checkpoint prior to expiry requiring re-evaluation.
+- **Renewal:** extending via fresh approval, never automatic indefinite extension.
 
-Ví dụ:
+Examples:
 
-| Loại ngoại lệ | TTL tham khảo | Điều kiện |
+| Exception Type | Reference TTL | Conditions |
 |---|---|---|
-| Accelerate cho một release | Vài giờ đến vài ngày | Chỉ áp dụng cho release và cohort đã duyệt |
-| Defer do sự kiện nghiệp vụ | Đến khi kết thúc sự kiện, có deadline tối đa | Phải có ngày bắt đầu rollout lại |
-| Pin version do tương thích | Theo cửa sổ migration đã duyệt | Phải có ngày kết thúc hỗ trợ và kế hoạch nâng cấp |
-| Emergency override | Càng ngắn càng tốt, thường theo incident window | Hậu kiểm và thu hồi ngay khi sự cố được kiểm soát |
-| Exclude để điều tra | Đến khi có kết quả điều tra hoặc deadline định trước | Không để cohort bị bỏ quên khỏi rollout |
+| Accelerate for one release | Hours to a few days | Applies only to approved release and cohort |
+| Defer due to business event | Until event ends, with a hard deadline | Must include rollout resumption date |
+| Pin version for compatibility | Aligned with approved migration window | Must include end-of-support date and upgrade plan |
+| Emergency override | As short as possible, typically incident window | Post-incident review and immediate revocation once contained |
+| Exclude for investigation | Until root cause found or preset deadline | Prevent cohort from being forgotten in rollout |
 
-Các khoảng thời gian trong bảng là gợi ý để thiết kế policy; tổ chức cần đặt giới hạn cụ thể theo mức rủi ro và quy trình phê duyệt.
+Durations in the table are policy design suggestions; organizations must set concrete limits matching their risk levels and approval workflows.
 
-### 6.1. Điều gì xảy ra khi ngoại lệ hết hạn?
+### 6.1. What Happens When an Exception Expires?
 
-Khi `now >= expiresAt`, hệ thống nên:
+When `now >= expiresAt`, the system should:
 
-1. Đánh dấu ngoại lệ Expired hoặc RevocationPending trong kho trạng thái.
-2. Ngừng áp dụng quyền bypass cho quyết định mới.
-3. Đánh giá đối tượng đang ở ring nào và phiên bản nào.
-4. Chuyển đối tượng về ring policy chuẩn hoặc tạo kế hoạch tiếp tục rollout.
-5. Gửi thông báo cho owner và ghi audit event.
-6. Xác minh policy mới đã được áp dụng và không còn cache quyết định cũ.
-7. Giữ lại lịch sử ngoại lệ để audit.
+1. Mark the exception Expired or RevocationPending in the state store.
+2. Stop honoring bypass permissions for new decisions.
+3. Evaluate which ring and version the target is currently on.
+4. Transition the target back to standard ring policy or generate a rollout continuation plan.
+5. Notify the owner and record an audit event.
+6. Confirm the updated policy has propagated and no stale cached decisions remain.
+7. Retain exception history for auditing.
 
-Không nên xóa record ngay khi hết hạn. Giữ lịch sử giúp điều tra vì sao một tenant nhận release sớm hoặc vì sao một thiết bị còn ở phiên bản cũ.
+Do not delete records upon expiration. Keeping history helps trace why a tenant received an early release or why a device remained on an older version.
 
-Nếu hệ thống không thể xác minh trạng thái sau khi expiry, nên ngừng quyền bypass mới và tạo cảnh báo cần xử lý. Không tự động xóa workload hoặc ép nâng cấp nếu điều đó có thể gây gián đoạn; hành động thực tế phải theo exit policy đã được duyệt.
+If the system cannot verify post-expiry state, revoke new bypass permissions and raise an actionable alert. Never automatically delete workloads or force disruptive upgrades if doing so risks outages; actual remediation must follow the approved exit policy.
 
-### 6.2. Gia hạn ngoại lệ
+### 6.2. Renewing Exceptions
 
-Gia hạn cần có:
+Renewals require:
 
-- Lý do mới hoặc bằng chứng cho thấy lý do cũ vẫn còn.
-- Owner xác nhận trách nhiệm.
-- Phê duyệt theo mức rủi ro.
-- TTL mới nằm trong giới hạn policy.
-- Ngày kết thúc và kế hoạch thoát rõ ràng.
+- A new justification or evidence that the original condition persists.
+- Owner confirmation of accountability.
+- Risk-appropriate approval.
+- A new TTL within policy limits.
+- An explicit end date and exit plan.
 
-Không cho phép một ngoại lệ tự gia hạn chỉ vì chưa có ai xử lý. Có thể gửi nhắc trước hạn, ví dụ 24 giờ hoặc 3 ngày tùy TTL, nhưng việc nhắc không đồng nghĩa tự động gia hạn.
+Never allow an exception to auto-renew simply because nobody acted on it. Reminders can be sent ahead of expiry, such as 24 hours or 3 days depending on TTL, but reminders do not equate to automatic renewal.
 
-## 7. Thu hồi khẩn cấp và quyền override
+## 7. Emergency Revocation and Override Permissions
 
-Ngoại lệ có thể cần thu hồi trước hạn khi:
+An exception may require early revocation when:
 
-- Release phát sinh lỗi nghiêm trọng.
-- Có lỗ hổng bảo mật mới được phát hiện.
-- Điều kiện tương thích hoặc capacity không còn đúng.
-- Người phê duyệt hoặc owner yêu cầu dừng.
-- Incident commander quyết định đóng đường bypass.
+- The release exhibits a severe bug.
+- A new security vulnerability is discovered.
+- Compatibility or capacity assumptions no longer hold.
+- The approver or owner requests a stop.
+- The incident commander closes bypass paths.
 
-Cần phân biệt hai thao tác:
+Distinguish two operations:
 
-- **Revoke exception:** bỏ quyền đặc biệt; đối tượng trở về chính sách ring bình thường.
-- **Rollback release:** chuyển workload hoặc traffic về phiên bản ổn định.
+- **Revoke exception:** remove special privileges; target reverts to normal ring policy.
+- **Rollback release:** move workloads or traffic back to a stable version.
 
-Thu hồi exception không tự động rollback release. Nếu một tenant đã nhận bản mới và bản mới gây lỗi, cần thực hiện rollback riêng theo runbook. Ngược lại, rollback release cũng không nhất thiết xóa lịch sử hoặc quyền ngoại lệ; record phải được đóng với trạng thái chính xác.
+Revoking an exception does not automatically roll back a release. If a tenant already received a faulty version, execute a separate rollback per runbook. Conversely, rolling back a release does not automatically erase history or exception records; close records accurately.
 
-Emergency override cần được giới hạn chặt:
+Emergency overrides must be tightly constrained:
 
-- Chỉ vai trò được chỉ định mới có thể thực hiện.
-- Lý do và incident ID là bắt buộc.
-- Thời hạn ngắn và có hậu kiểm.
-- Không bỏ qua kiểm tra an toàn tối thiểu như xác thực artifact, quyền truy cập hoặc bảo vệ dữ liệu.
-- Mọi thao tác được audit và có thể truy vết.
+- Only designated roles can execute them.
+- Reason and incident ID are mandatory.
+- Short expiration with mandatory post-incident review.
+- Never bypass baseline safety checks like artifact verification, access controls, or data protection.
+- Every action is audited and traceable.
 
-Không thiết kế một nút “force all” không có scope, TTL và audit. Nếu cần hành động khẩn cấp trên nhiều cohort, phải ghi rõ phạm vi và điều kiện kết thúc.
+Never build a "force all" button lacking scope, TTL, and auditing. If urgent action is needed across multiple cohorts, record explicit scope and exit conditions.
 
-## 8. Quản lý thời gian tồn tại của phiên bản
+## 8. Managing Version Lifetimes
 
-Ring Deployment không chỉ quyết định ai nhận phiên bản mới trước; nó còn cần xác định phiên bản cũ được hỗ trợ trong bao lâu.
+Ring Deployment does not just govern who gets a new version first; it must also define how long old versions remain supported.
 
-Một version có thể trải qua các trạng thái:
+A version can pass through these states:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 |---|---|---|
-| Candidate | Được chuẩn bị cho ring đầu | Kiểm tra artifact, signature, compatibility và smoke test |
-| Ring 0 | Đang dùng nội bộ | Theo dõi lỗi và xác nhận hành vi |
-| Pilot | Đang dùng ở cohort nhỏ | Đánh giá tương thích và trải nghiệm |
-| Broad rollout | Mở rộng nhiều cohort | Theo dõi guardrail theo ring |
-| Current | Phiên bản chính thức hiện tại | Nhận hỗ trợ đầy đủ |
-| Deprecated | Đã thông báo ngừng hỗ trợ | Hạn chế tạo mới, thúc đẩy nâng cấp |
-| Retired | Không còn được hỗ trợ hoặc triển khai | Ngừng phục vụ theo kế hoạch và thu hồi quyền |
-| Archived | Artifact và metadata được lưu phục vụ audit/rollback trong thời hạn | Chỉ truy cập theo quy trình |
+| Candidate | Prepared for the first ring | Verify artifacts, signatures, compatibility, and smoke tests |
+| Ring 0 | Running internally | Monitor errors and verify behavior |
+| Pilot | Running in a small cohort | Evaluate compatibility and experience |
+| Broad rollout | Expanding across cohorts | Monitor per-ring guardrails |
+| Current | Official active version | Receives full support |
+| Deprecated | End-of-support announced | Restrict new deployments, encourage upgrades |
+| Retired | No longer supported or deployed | Decommission per plan and revoke permissions |
+| Archived | Artifacts and metadata kept for audit/rollback within retention | Access via controlled process only |
 
-Cần phân biệt **version retirement** với **artifact deletion**. Một phiên bản đã retired có thể không còn được phép chạy mới, nhưng image digest và manifest vẫn cần được giữ trong thời gian retention để phục vụ điều tra, audit hoặc rollback có kiểm soát.
+Distinguish **version retirement** from **artifact deletion**. A retired version may no longer be permitted for new deployments, yet its image digest and manifest must still be retained throughout the retention window for investigations, audits, or controlled rollbacks.
 
-TTL của một ngoại lệ không giống TTL của một phiên bản. Ngoại lệ hết hạn thì quyền bypass kết thúc; phiên bản có thể tiếp tục tồn tại trong thời gian hỗ trợ đã công bố. Hai mốc thời gian này phải được quản lý riêng.
+An exception's TTL is not the same as a version's TTL. When an exception expires, bypass privileges end; a version may remain alive within its published support window. Manage these two timelines separately.
 
-## 9. Đặt support window và retirement deadline
+## 9. Setting Support Windows and Retirement Deadlines
 
-Một version policy nên quy định:
+A version policy should specify:
 
-- Ngày phát hành.
-- Ngày bắt đầu hỗ trợ.
-- Cửa sổ hỗ trợ tiêu chuẩn.
-- Ngày thông báo deprecation.
-- Ngày ngừng nhận triển khai mới.
-- Ngày kết thúc hỗ trợ bảo mật.
-- Ngày retirement.
-- Thời gian giữ artifact và release metadata.
-- Phiên bản tối thiểu được phép giao tiếp với API hoặc schema hiện tại.
+- Release date.
+- Support start date.
+- Standard support window.
+- Deprecation announcement date.
+- Freeze date for new deployments.
+- End of security support date.
+- Retirement date.
+- Artifact and release metadata retention period.
+- Minimum version allowed to communicate with current APIs or schemas.
 
-Ví dụ một chính sách minh họa:
+Illustrative policy example:
 
 ~~~yaml
 versionPolicy:
@@ -276,192 +276,192 @@ versionPolicy:
   minimumCompatibleApi: "v2"
 ~~~
 
-Các mốc trong ví dụ chỉ minh họa cấu trúc. Thời hạn thật phải dựa trên SLA, cam kết khách hàng, chu kỳ thiết bị, yêu cầu bảo mật và năng lực vận hành.
+Dates in this example only illustrate structure. Real timelines must reflect SLAs, customer commitments, device lifecycles, security requirements, and operational capacity.
 
-Không dùng ngày phát hành làm tiêu chí duy nhất để xóa một version. Cần kiểm tra còn workload, client, tenant hoặc consumer nào đang dùng phiên bản đó không.
+Never use release date alone to delete a version. Check whether any workloads, clients, tenants, or consumers still actively use that version.
 
-## 10. Tương thích phiên bản trong thời gian chuyển đổi
+## 10. Version Compatibility During Transitions
 
-Trong Ring Deployment, nhiều phiên bản có thể cùng tồn tại. Một tenant ở Ring 0 có thể chạy version mới trong khi tenant khác vẫn ở version cũ. Điều này tạo ra yêu cầu tương thích giữa:
+In Ring Deployment, multiple versions coexist. A Ring 0 tenant may run the new version while others remain on older versions. This creates compatibility requirements across:
 
-- API client và server.
-- Database schema.
-- Event/message schema.
-- Cache key và serialized state.
-- Authentication token và session.
-- Mobile/desktop client có chu kỳ cập nhật chậm.
-- Worker và scheduler chạy ở các vòng khác nhau.
+- API clients and servers.
+- Database schemas.
+- Event/message schemas.
+- Cache keys and serialized state.
+- Authentication tokens and sessions.
+- Mobile/desktop clients with slow update cycles.
+- Workers and schedulers running across different rings.
 
-### 10.1. API compatibility
+### 10.1. API Compatibility
 
-Ưu tiên thay đổi theo hướng additive:
+Favor additive changes:
 
-1. Thêm field hoặc endpoint mới mà client cũ có thể bỏ qua.
-2. Deploy server có thể hiểu cả request format cũ và mới.
-3. Mở dần client hoặc tenant vào ring mới.
-4. Theo dõi request từ version cũ.
-5. Chỉ loại bỏ field/endpoint cũ sau khi không còn consumer hợp lệ và đã hết support window.
+1. Add new fields or endpoints that old clients can ignore.
+2. Deploy servers capable of parsing both old and new request formats.
+3. Gradually move clients or tenants into the new ring.
+4. Monitor requests coming from old versions.
+5. Remove old fields/endpoints only after zero valid consumers remain and the support window ends.
 
-Không đổi nghĩa một field hiện có trong khi client cũ vẫn sử dụng. Nếu buộc phải thay đổi breaking, cần version API và lịch migration rõ ràng.
+Do not change the meaning of an existing field while old clients still rely on it. If a breaking change is unavoidable, version the API and publish a clear migration schedule.
 
-### 10.2. Database và event compatibility
+### 10.2. Database and Event Compatibility
 
-Dùng Expand–Migrate–Contract:
+Use Expand–Migrate–Contract:
 
-- Expand schema để phiên bản cũ và mới cùng hoạt động.
-- Migrate dữ liệu theo tiến trình có thể theo dõi và chạy lại an toàn.
-- Chuyển logic đọc/ghi theo từng ring.
-- Contract chỉ sau khi không còn phiên bản cũ phụ thuộc.
+- Expand schemas so old and new versions both operate.
+- Migrate data via trackable, safely re-runnable processes.
+- Switch read/write logic ring by ring.
+- Contract only once no old versions depend on legacy structures.
 
-Với event, consumer mới nên đọc được message cũ trong giai đoạn chuyển đổi. Nếu producer mới phát format mà consumer cũ không hiểu, không được mở ring có producer mới trước khi consumer compatibility được xác nhận.
+For events, new consumers should read old messages during transition. If a new producer emits a format old consumers cannot parse, never open a ring containing the new producer until consumer compatibility is verified.
 
-### 10.3. Client có vòng đời dài
+### 10.3. Long-Lived Clients
 
-Mobile app, thiết bị IoT hoặc agent cài trên máy khách có thể không cập nhật ngay. Cần:
+Mobile apps, IoT devices, or client-side agents may not update immediately. Ensure:
 
-- Ghi nhận client version trong request.
-- Theo dõi tỷ lệ hoạt động của từng version.
-- Định nghĩa minimum supported version.
-- Duy trì API compatibility trong support window.
-- Có cơ chế thông báo và nâng cấp.
-- Có kế hoạch xử lý client không thể nâng cấp do giới hạn thiết bị.
+- Client versions are logged on requests.
+- Active usage share per version is tracked.
+- Minimum supported versions are defined.
+- API compatibility holds throughout the support window.
+- Notification and upgrade mechanisms exist.
+- Plans exist for devices unable to upgrade due to hardware constraints.
 
-Không ép retired version tiếp tục truy cập nếu nó có rủi ro bảo mật nghiêm trọng. Khi phải chặn, cần đánh giá tác động khách hàng và cung cấp thông báo hoặc đường nâng cấp phù hợp.
+Do not permit retired versions to retain access if they carry critical security risks. When blocking access is necessary, assess customer impact and provide advance notice or upgrade paths.
 
-## 11. Quan sát các ngoại lệ và phiên bản còn tồn tại
+## 11. Monitoring Exceptions and Remaining Versions
 
-Dashboard Ring Deployment cần cho biết không chỉ release đang ở ring nào mà còn ai đang được miễn chính sách và phiên bản nào sắp hết hạn.
+A Ring Deployment dashboard should show not only which ring a release has reached, but also who holds policy exemptions and which versions are nearing expiration.
 
-Các chỉ số nên có:
+Recommended metrics:
 
-| Nhóm | Dữ liệu | Mục tiêu |
+| Group | Data | Objective |
 |---|---|---|
-| Ring progress | Số tenant/user/workload theo ring và version | Xác định tiến độ rollout |
-| Exception inventory | Số exception theo loại, owner, scope và expiry | Phát hiện ngoại lệ tồn tại quá lâu |
-| Expiry health | Exception sắp hết hạn, đã quá hạn hoặc chưa được xử lý | Nhắc owner và tạo escalation |
-| Version inventory | Số workload/client theo version | Tìm phiên bản cũ còn hoạt động |
-| Support deadline | Version sắp deprecated hoặc hết hỗ trợ | Lập kế hoạch nâng cấp |
-| Security posture | Version có CVE hoặc không còn security support | Ưu tiên nâng cấp/thu hồi |
-| Compatibility | Request/API/event theo version | Đánh giá khả năng bỏ hỗ trợ version cũ |
-| Rollback readiness | Artifact, manifest và stable revision còn khả dụng | Xác nhận có thể phục hồi |
+| Ring progress | Tenants/users/workloads per ring and version | Track rollout progress |
+| Exception inventory | Exceptions by type, owner, scope, and expiry | Spot overly long-lived exceptions |
+| Expiry health | Exceptions expiring soon, overdue, or unhandled | Remind owners and trigger escalation |
+| Version inventory | Workloads/clients per version | Find lingering legacy versions |
+| Support deadline | Versions nearing deprecation or end-of-support | Schedule upgrades |
+| Security posture | Versions with CVEs or past security support | Prioritize upgrades/revocations |
+| Compatibility | Requests/APIs/events by version | Assess readiness to drop old support |
+| Rollback readiness | Artifacts, manifests, and stable revisions still available | Confirm recovery capability |
 
-Mỗi log và trace liên quan đến quyết định ring nên có release ID, version, ring, exception ID (nếu có), target scope và policy revision. Không ghi dữ liệu cá nhân không cần thiết vào metrics label; dùng ID đã được kiểm soát và lưu chi tiết nhạy cảm trong hệ thống audit có phân quyền.
+Logs and traces tied to ring decisions should record release ID, version, ring, exception ID (if any), target scope, and policy revision. Avoid putting unnecessary personal data into metric labels; use controlled IDs and store sensitive details in role-restricted audit systems.
 
-Cảnh báo nên bao gồm:
+Alerts should cover:
 
-- Exception sắp hết hạn nhưng chưa có exit plan.
-- Exception đã hết hạn nhưng đối tượng vẫn đang dùng quyền bypass.
-- Version đã quá support deadline còn workload đang chạy.
-- Client version cũ vẫn tạo tỷ lệ request đáng kể.
-- Ring không tiến triển trong thời gian quy định.
-- Release có ngoại lệ nhưng thiếu approver hoặc owner.
-- Artifact cần cho rollback sắp hết retention.
+- Exceptions nearing expiration without an exit plan.
+- Expired exceptions where targets still hold bypass privileges.
+- Versions past support deadlines with active workloads.
+- Legacy client versions still generating significant request volume.
+- Rings stalled past expected timelines.
+- Releases carrying exceptions without an approver or owner.
+- Rollback-critical artifacts approaching retention expiration.
 
-## 12. Quy trình kết thúc ngoại lệ và retirement phiên bản
+## 12. Ending Exceptions and Retiring Versions
 
-### 12.1. Kết thúc một ngoại lệ
+### 12.1. Closing an Exception
 
-1. Tìm tất cả đối tượng thuộc scope exception.
-2. Kiểm tra trạng thái ring và version hiện tại.
-3. Xác định hành động kết thúc: tiếp tục rollout, quay về policy chuẩn, giữ pin theo approval mới hoặc rollback.
-4. Thu hồi quyền bypass và cập nhật exception state.
-5. Xác minh policy engine/gateway/controller đã nhận trạng thái mới.
-6. Ghi audit event, kết quả và người chịu trách nhiệm.
-7. Đóng ticket hoặc tạo follow-up nếu còn client/workload chưa hoàn tất.
+1. Locate all targets covered by the exception scope.
+2. Check current ring and version state.
+3. Determine closing action: continue rollout, return to standard policy, renew pin with fresh approval, or roll back.
+4. Revoke bypass privileges and update exception state.
+5. Verify policy engines/gateways/controllers received the updated state.
+6. Write audit event, outcome, and accountable actor.
+7. Close the ticket or open follow-ups if clients/workloads remain incomplete.
 
-### 12.2. Retire một phiên bản
+### 12.2. Retiring a Version
 
-1. Công bố deprecation và deadline cho các owner/khách hàng liên quan.
-2. Liệt kê workload, client, tenant, worker và consumer còn dùng version.
-3. Kiểm tra API, schema, event và cache compatibility.
-4. Lập lịch nâng cấp theo ring và theo mức độ quan trọng.
-5. Theo dõi tỷ lệ sử dụng version cũ và các lỗi sau nâng cấp.
-6. Ngừng tạo deployment mới từ version đã deprecated.
-7. Khi không còn consumer hợp lệ, chặn hoặc dừng version theo kế hoạch.
-8. Giữ artifact và metadata trong thời gian retention.
-9. Kết thúc hỗ trợ và đóng exception pin còn tồn tại bằng quy trình có phê duyệt.
+1. Publish deprecation notices and deadlines to relevant owners/customers.
+2. Inventory workloads, clients, tenants, workers, and consumers still on the version.
+3. Verify API, schema, event, and cache compatibility.
+4. Schedule upgrades by ring and criticality.
+5. Track legacy usage rates and post-upgrade errors.
+6. Block new deployments from deprecated versions.
+7. Once zero valid consumers remain, block or shut down the version per plan.
+8. Retain artifacts and metadata through the retention window.
+9. End support and close remaining pin exceptions through an approved process.
 
-Không xóa image hoặc release metadata trước khi hoàn tất cửa sổ rollback và retention. Nếu có yêu cầu bảo mật khẩn cấp, quy trình thu hồi có thể rút ngắn nhưng phải ghi rõ quyết định và tác động.
+Never delete images or release metadata before rollback and retention windows finish. Under urgent security demands, revocation timelines may shorten, but decisions and impact must be documented.
 
-## 13. Bài thực hành: cấp ngoại lệ có TTL và retire phiên bản cũ
+## 13. Practice Lab: Granting Time-Bound Exceptions and Retiring Old Versions
 
-Thực hiện trong lab hoặc staging với hai version của một dịch vụ và một cohort thử nghiệm.
+Perform in a lab or staging environment with two versions of a service and a test cohort.
 
-**Bước 1 – Tạo ring policy**
+**Step 1 – Create Ring Policy**
 
-- Tạo các ring Internal, Pilot, Early Adoption và General.
-- Xác định điều kiện vào/ra cho mỗi ring.
-- Gắn release ID, image digest và version.
-- Thiết lập dashboard theo ring.
+- Define Internal, Pilot, Early Adoption, and General rings.
+- Specify entry/exit criteria for each ring.
+- Attach release ID, image digest, and version.
+- Set up per-ring dashboards.
 
-**Bước 2 – Tạo ngoại lệ**
+**Step 2 – Create an Exception**
 
-- Tạo yêu cầu Accelerate cho một tenant thử nghiệm.
-- Ghi scope, reason, owner, approver và required guards.
-- Đặt startsAt và expiresAt ngắn để thử nghiệm.
-- Xác nhận người không có quyền không thể tự tạo hoặc phê duyệt exception.
+- Submit an Accelerate request for a test tenant.
+- Record scope, reason, owner, approver, and required guards.
+- Set short `startsAt` and `expiresAt` values for testing.
+- Confirm unauthorized users cannot self-create or approve exceptions.
 
-**Bước 3 – Áp dụng và quan sát**
+**Step 3 – Apply and Observe**
 
-- Áp dụng exception cho đúng tenant và release.
-- Xác minh tenant được đưa vào ring đã duyệt.
-- Kiểm tra tenant khác không bị ảnh hưởng.
-- Ghi audit event và release/version thực tế.
+- Apply the exception to the intended tenant and release.
+- Verify the tenant moves into the approved ring.
+- Confirm other tenants remain unaffected.
+- Record audit events and actual release/version state.
 
-**Bước 4 – Thử hết hạn**
+**Step 4 – Test Expiration**
 
-- Dùng đồng hồ giả lập hoặc thời gian expiry trong lab.
-- Xác nhận exception chuyển sang Expired/RevocationPending.
-- Kiểm tra quyền bypass không còn được áp dụng.
-- Xác minh tenant trở về ring policy chuẩn hoặc có kế hoạch tiếp tục rõ ràng.
-- Kiểm tra audit history vẫn được giữ.
+- Use a simulated clock or lab expiry window.
+- Confirm the exception transitions to Expired/RevocationPending.
+- Verify bypass privileges stop applying.
+- Confirm the tenant returns to standard ring policy or follows an explicit continuation plan.
+- Verify audit history remains intact.
 
-**Bước 5 – Quản lý version cũ**
+**Step 5 – Manage Old Version**
 
-- Đánh dấu version cũ Deprecated.
-- Liệt kê workload/client còn sử dụng.
-- Kiểm tra API/schema compatibility.
-- Nâng cấp theo ring.
-- Xác minh không còn consumer hợp lệ trước retirement.
+- Mark the old version Deprecated.
+- Inventory remaining workloads/clients using it.
+- Verify API/schema compatibility.
+- Upgrade ring by ring.
+- Confirm zero valid consumers remain before retirement.
 
-**Bước 6 – Kiểm tra rollback**
+**Step 6 – Verify Rollback**
 
-- Giữ artifact của stable version trong retention window.
-- Tạo lỗi có kiểm soát trên version mới.
-- Thử rollback một cohort.
-- Xác minh exception không vô tình cho phép cohort khác chạy version đã bị thu hồi.
-- Ghi lại thời gian phục hồi và trạng thái cuối.
+- Retain stable version artifacts inside the retention window.
+- Inject a controlled fault in the new version.
+- Test rolling back a cohort.
+- Verify exceptions do not accidentally allow another cohort to run a revoked version.
+- Record recovery time and final state.
 
-### Phiếu ghi nhận
+### Recording Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Evidence to Record |
 |---|---|
-| Ring policy | Tên ring, điều kiện vào/ra và owner |
-| Exception | ID, loại, release và target scope |
-| Authorization | Requester, approver và quyền được cấp |
+| Ring policy | Ring names, entry/exit conditions, and owner |
+| Exception | ID, type, release, and target scope |
+| Authorization | Requester, approver, and granted permissions |
 | TTL | StartsAt, expiresAt, review date |
-| Guardrails | Health, security, migration và smoke test |
-| Audit | Tạo, phê duyệt, áp dụng, gia hạn và thu hồi |
-| Version lifecycle | Current, Deprecated, Retired hoặc Archived |
-| Support window | Ngày kết thúc hỗ trợ và retention |
-| Compatibility | API, schema, event, cache và client |
-| Rollback | Artifact, revision, thời gian và kết quả |
-| Kết luận | Pass / Fail / Inconclusive và công việc còn lại |
+| Guardrails | Health, security, migration, and smoke tests |
+| Audit | Create, approve, apply, renew, and revoke |
+| Version lifecycle | Current, Deprecated, Retired, or Archived |
+| Support window | End-of-support date and retention |
+| Compatibility | API, schema, event, cache, and client |
+| Rollback | Artifacts, revisions, timing, and outcome |
+| Conclusion | Pass / Fail / Inconclusive and remaining work |
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-Quản lý ngoại lệ và thời gian tồn tại phiên bản được xem là có kiểm soát khi nhóm vận hành chứng minh được:
+Exception and version-lifetime management is considered controlled when operations teams demonstrate:
 
-- Mỗi ring có scope, tiêu chí vào/ra, owner và guardrails rõ ràng.
-- Mỗi exception có loại, release, target, lý do, owner và approver.
-- Quyền ngoại lệ tuân thủ least privilege và chỉ áp dụng đúng scope.
-- Mọi exception đều có expiry, review date và exit plan.
-- Hết hạn dẫn đến thu hồi quyền bypass và có xác minh trạng thái thực tế.
-- Gia hạn cần bằng chứng và phê duyệt mới.
-- Emergency override có thời hạn ngắn, audit và hậu kiểm.
-- Version có support window, deprecation deadline, retirement và artifact retention riêng.
-- API, database, event, cache và client tương thích trong giai đoạn nhiều version cùng tồn tại.
-- Không retire version khi còn consumer hợp lệ hoặc chưa xử lý rủi ro dữ liệu.
-- Dashboard và cảnh báo nhận diện exception quá hạn, version hết hỗ trợ và rollback artifact sắp hết retention.
+- Every ring has clear scope, entry/exit criteria, owner, and guardrails.
+- Every exception specifies type, release, target, reason, owner, and approver.
+- Exception permissions follow least privilege and apply strictly within scope.
+- Every exception has an expiry, review date, and exit plan.
+- Expiration triggers bypass revocation with verified live-state convergence.
+- Renewals require fresh evidence and approval.
+- Emergency overrides are short-lived, audited, and reviewed post-incident.
+- Versions maintain separate support windows, deprecation deadlines, retirement dates, and artifact retention.
+- APIs, databases, events, caches, and clients remain compatible while multiple versions coexist.
+- Versions are never retired while valid consumers remain or data risks are unresolved.
+- Dashboards and alerts surface overdue exceptions, unsupported versions, and rollback artifacts nearing retention expiry.
 
-Ring Deployment giới hạn phạm vi phát hành theo từng nhóm; exception cho phép xử lý tình huống đặc biệt nhưng phải có quyền, scope và thời hạn cụ thể. Version cũ cần được hỗ trợ trong một cửa sổ có kế hoạch rồi mới deprecate và retire. Khi hai vòng đời này được quản lý riêng và có bằng chứng audit, hệ thống có thể linh hoạt xử lý ngoại lệ mà vẫn duy trì khả năng kiểm soát, tương thích và phục hồi.
+Ring Deployment bounds release scope by group; exceptions handle special cases but must carry explicit authority, scope, and expiration. Old versions must be supported through a planned window before deprecation and retirement. Managing these two lifecycles separately with audit evidence gives teams flexibility for exceptions while maintaining control, compatibility, and recoverability.

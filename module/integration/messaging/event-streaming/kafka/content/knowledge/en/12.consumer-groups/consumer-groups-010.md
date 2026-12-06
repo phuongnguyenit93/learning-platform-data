@@ -1,23 +1,23 @@
-# Theo dõi group state, assignment và consumer lag
+# Monitoring Group State, Assignments, and Consumer Lag
 
-## Mục tiêu
+## Objectives
 
-Consumer group là đơn vị phối hợp nhiều consumer để cùng đọc một hoặc nhiều topic. Khi vận hành, chỉ biết process consumer đang chạy là chưa đủ. Cần biết group có đang ổn định không, thành viên nào đang tham gia, partition được giao cho ai, offset đã commit đến đâu và lag đang tăng hay giảm.
+A consumer group is the unit that coordinates multiple consumers reading one or more topics together. In operations, merely knowing that a consumer process is running is not enough. You need to know whether the group is stable, which members are participating, who owns which partitions, where committed offsets stand, and whether lag is rising or falling.
 
-Bài học này hướng dẫn theo dõi consumer group bằng Kafka CLI, AdminClient và JMX metrics. Sau bài học, bạn có thể:
+This lesson walks through monitoring consumer groups using the Kafka CLI, AdminClient, and JMX metrics. After this lesson, you can:
 
-- Đọc group state và nhận biết rebalance kéo dài hoặc group không có thành viên.
-- Xem member list và partition assignment để tìm consumer không nhận partition hoặc phân phối không đều.
-- Tính và diễn giải consumer lag theo từng topic-partition.
-- Phân biệt consumer lag với replica lag, processing delay và backlog nghiệp vụ.
-- Theo dõi heartbeat, poll interval, commit latency và rebalance metrics.
-- Xây dựng runbook chẩn đoán group không ổn định hoặc lag tăng liên tục.
+- Read group states and recognize prolonged rebalances or memberless groups.
+- Inspect member lists and partition assignments to spot consumers without partitions or skewed distributions.
+- Compute and interpret consumer lag per topic-partition.
+- Distinguish consumer lag from replica lag, processing delay, and business backlogs.
+- Monitor heartbeat, poll interval, commit latency, and rebalance metrics.
+- Build a runbook to diagnose unstable groups or continuously rising lag.
 
-## 1. Consumer group gồm những gì?
+## 1. What Makes Up a Consumer Group?
 
-Consumer group có một `group.id` và một tập thành viên cùng phối hợp đọc các partition. Trong một group, mỗi partition tại một thời điểm chỉ được giao cho tối đa một member. Các group có `group.id` khác nhau đọc độc lập cùng topic và có offset riêng.
+A consumer group has a `group.id` and a set of members coordinating to read partitions. Within a group, each partition is assigned to at most one member at a time. Groups with different `group.id` values read the same topic independently with their own offsets.
 
-Ví dụ topic `commerce.orders.events.v1` có sáu partition và group `order-processor` có ba consumer:
+For example, topic `commerce.orders.events.v1` has six partitions and group `order-processor` has three consumers:
 
 ```mermaid
 flowchart TB
@@ -42,26 +42,26 @@ flowchart TB
     P5 --> C3
 ```
 
-Sơ đồ chỉ minh họa một assignment có thể xảy ra. Kafka không cam kết mọi member luôn nhận đúng số partition bằng nhau; kết quả phụ thuộc assignor, số topic/partition, subscription và protocol của group.
+The diagram only illustrates one possible assignment. Kafka does not guarantee every member always receives the exact same number of partitions; the outcome depends on the assignor, topic/partition counts, subscriptions, and group protocol.
 
-Các thành phần cần theo dõi:
+Components to monitor:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Group ID | Định danh nhóm và namespace của committed offsets |
-| Group coordinator | Broker điều phối membership, heartbeat và offset commit của group |
-| Member | Một consumer đang tham gia group, có member ID, client ID và host |
-| Assignment | Tập topic-partition đang được giao cho từng member |
-| Committed offset | Vị trí tiếp theo group đã lưu cho từng topic-partition |
-| Group state | Trạng thái phối hợp hiện tại, ví dụ Stable hoặc đang rebalance |
+| Group ID | Group identifier and namespace for committed offsets |
+| Group coordinator | Broker coordinating group membership, heartbeats, and offset commits |
+| Member | A consumer currently in the group, with member ID, client ID, and host |
+| Assignment | Set of topic-partitions currently assigned to each member |
+| Committed offset | Next position saved by the group for each topic-partition |
+| Group state | Current coordination state, e.g., Stable or rebalancing |
 
-Kafka lưu committed offsets trong internal topic `__consumer_offsets`. Không cần đọc hoặc sửa trực tiếp topic này để giám sát thông thường; dùng Kafka CLI hoặc AdminClient.
+Kafka stores committed offsets in the internal `__consumer_offsets` topic. There is no need to read or edit this topic directly for routine monitoring; use the Kafka CLI or AdminClient.
 
-## 2. Kiểm tra danh sách consumer group
+## 2. Listing Consumer Groups
 
-Dùng `kafka-consumer-groups.sh` để liệt kê group đã được broker ghi nhận:
+Use `kafka-consumer-groups.sh` to list groups known to the brokers:
 
-Ví dụ dưới đây dùng Bash trên Linux/macOS. Trên Windows, dùng script tương ứng trong `bin\windows`, ví dụ `bin\windows\kafka-consumer-groups.bat` và giữ nguyên các tham số.
+The examples below use Bash on Linux/macOS. On Windows, use the corresponding script in `bin\windows`, such as `bin\windows\kafka-consumer-groups.bat`, keeping the same arguments.
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -69,9 +69,9 @@ bin/kafka-consumer-groups.sh \
   --list
 ```
 
-Danh sách này có thể chứa group hiện không có member nhưng vẫn còn committed offsets. Vì vậy, `--list` không phải danh sách process đang chạy trên máy.
+This list may include groups that currently have no active members yet still retain committed offsets. Therefore, `--list` is not a list of running processes on your machines.
 
-Để xem thông tin offset và lag của một group:
+To inspect offsets and lag for a group:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -80,7 +80,7 @@ bin/kafka-consumer-groups.sh \
   --group order-processor
 ```
 
-Nếu cluster bật SASL/SSL, thêm `--command-config client.properties` với thông tin kết nối và xác thực phù hợp:
+If the cluster uses SASL/SSL, add `--command-config client.properties` with the appropriate connection and authentication settings:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -89,9 +89,9 @@ bin/kafka-consumer-groups.sh \
   --describe --group order-processor
 ```
 
-## 3. Đọc group state
+## 3. Reading Group State
 
-Xem trạng thái group:
+Inspect the group state:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -101,38 +101,38 @@ bin/kafka-consumer-groups.sh \
   --state
 ```
 
-Output thường cho biết group ID, coordinator, assignment strategy/protocol, state và số member. Tên cột có thể khác theo phiên bản Kafka và group protocol.
+The output typically shows group ID, coordinator, assignment strategy/protocol, state, and member count. Column names may differ by Kafka version and group protocol.
 
-### 3.1. Các trạng thái thường gặp
+### 3.1. Common States
 
-Với classic consumer group protocol, các trạng thái thường thấy gồm:
+Under the classic consumer group protocol, common states include:
 
-| State | Ý nghĩa | Cách diễn giải vận hành |
+| State | Meaning | Operational interpretation |
 |---|---|---|
-| `Stable` | Group đã hoàn tất assignment và các member đang hoạt động | Trạng thái bình thường nếu lag và heartbeat cũng ổn định |
-| `PreparingRebalance` | Coordinator đang chuẩn bị một lần rebalance | Member có thể đang rời nhóm, timeout hoặc subscription thay đổi |
-| `CompletingRebalance` | Coordinator đang hoàn tất việc đồng bộ assignment | Theo dõi member không join/sync kịp hoặc rebalance bị kéo dài |
-| `Empty` | Không còn member hoạt động trong group | Có thể là consumer đã dừng; committed offsets vẫn có thể còn được giữ |
-| `Dead` | Metadata group đã bị loại bỏ | Group không còn tồn tại trong coordinator state |
-| `Unknown` | Client/tool không xác định được state | Kiểm tra broker, protocol và phiên bản CLI |
+| `Stable` | Group completed assignment and members are active | Normal state if lag and heartbeats are also steady |
+| `PreparingRebalance` | Coordinator is preparing a rebalance | Members may be leaving, timing out, or changing subscriptions |
+| `CompletingRebalance` | Coordinator is finalizing assignment synchronization | Watch for members slow to join/sync or prolonged rebalances |
+| `Empty` | No active members remain in the group | Consumers may be stopped; committed offsets may still be retained |
+| `Dead` | Group metadata has been removed | Group no longer exists in coordinator state |
+| `Unknown` | Client/tool cannot determine state | Check brokers, protocol, and CLI version |
 
-Group dùng consumer group protocol mới có thể hiển thị các state liên quan đến assignment/reconciliation như `Assigning` hoặc `Reconciling`, tùy phiên bản. Không nên áp một bảng state của classic protocol cho mọi cluster; hãy đọc state cùng `group.protocol`, broker version và CLI version.
+Groups using the new consumer group protocol may show assignment/reconciliation states such as `Assigning` or `Reconciling`, depending on version. Do not apply a classic-protocol state table blindly to every cluster; interpret state alongside `group.protocol`, broker version, and CLI version.
 
-Một lần chuyển qua `PreparingRebalance` hoặc `CompletingRebalance` không nhất thiết là sự cố. Điều đáng chú ý là group liên tục lặp qua các state này, không trở lại trạng thái ổn định hoặc có thời gian rebalance tăng bất thường.
+A single transition through `PreparingRebalance` or `CompletingRebalance` is not necessarily an incident. What warrants attention is a group cycling continuously through these states, failing to return to stable, or exhibiting abnormally long rebalance durations.
 
-### 3.2. Group Empty không đồng nghĩa mất offset
+### 3.2. An `Empty` Group Does Not Mean Offsets Are Lost
 
-Khi tất cả consumer dừng, group có thể ở trạng thái `Empty`. Committed offsets vẫn có thể tồn tại trong `__consumer_offsets` đến khi bị xóa theo chính sách retention hoặc group bị xóa. Khi member mới tham gia với cùng group ID, nó có thể tiếp tục từ committed offsets còn hợp lệ.
+When all consumers stop, a group can enter the `Empty` state. Committed offsets can still remain in `__consumer_offsets` until they expire under retention policies or the group is deleted. When a new member joins with the same group ID, it can resume from valid committed offsets.
 
-Do đó:
+Thus:
 
-- `Empty` + committed offsets tồn tại: group tạm không có member nhưng có thể tiếp tục từ vị trí cũ.
-- `Empty` + chưa có committed offset: member mới sẽ chịu ảnh hưởng của `auto.offset.reset`.
-- `Dead`: metadata group đã bị loại bỏ; không coi đây là một group đang chờ consumer quay lại.
+- `Empty` + existing committed offsets: the group temporarily has no members, yet can resume from its prior position.
+- `Empty` + no committed offsets: new members will be governed by `auto.offset.reset`.
+- `Dead`: group metadata has been removed; do not treat this as a group waiting for consumers to return.
 
-## 4. Xem member và partition assignment
+## 4. Inspecting Members and Partition Assignments
 
-Để xem member đang tham gia group:
+To list active members in a group:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -142,7 +142,7 @@ bin/kafka-consumer-groups.sh \
   --members
 ```
 
-Thêm `--verbose` để hiển thị partition assignment của từng member:
+Add `--verbose` to display each member's partition assignment:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -152,14 +152,14 @@ bin/kafka-consumer-groups.sh \
   --members --verbose
 ```
 
-Các trường thường hữu ích:
+Commonly useful fields:
 
-- `CONSUMER-ID`/member ID: định danh member trong group hiện tại.
-- `HOST`: địa chỉ máy hoặc container chạy consumer.
-- `CLIENT-ID`: tên client được cấu hình trong consumer.
-- `ASSIGNMENT`: các topic-partition member đang sở hữu.
+- `CONSUMER-ID` / member ID: member identifier in the current group.
+- `HOST`: host or container address running the consumer.
+- `CLIENT-ID`: configured client name in the consumer.
+- `ASSIGNMENT`: topic-partitions currently owned by the member.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 GROUP            CONSUMER-ID       HOST          CLIENT-ID       ASSIGNMENT
@@ -168,49 +168,49 @@ order-processor  consumer-b-...    /10.0.0.12   order-worker-2  orders-2, orders
 order-processor  consumer-c-...    /10.0.0.13   order-worker-3  orders-4, orders-5
 ```
 
-Đây chỉ là ví dụ định dạng; output thật phụ thuộc phiên bản CLI và assignor.
+This is a formatting example only; actual output depends on CLI version and assignor.
 
-### 4.1. Diễn giải assignment
+### 4.1. Interpreting Assignments
 
-Giả sử topic có sáu partition:
+Suppose a topic has six partitions:
 
-- Có ba member và sáu partition: tối đa ba member có thể nhận partition của topic này; assignment minh họa có thể chia hai partition mỗi member.
-- Có tám member và sáu partition: ít nhất hai member không nhận partition của topic này.
-- Có một member và sáu partition: member đó có thể nhận cả sáu partition, nhưng throughput bị giới hạn bởi khả năng xử lý của một consumer.
+- Three members and six partitions: up to three members can receive partitions of this topic; an illustrative assignment can give two partitions per member.
+- Eight members and six partitions: at least two members receive no partitions of this topic.
+- One member and six partitions: that member can receive all six partitions, though throughput is bounded by a single consumer's processing capacity.
 
-Với nhiều topic có số partition khác nhau, assignment tổng thể có thể không đều. Một member có thể nhận partition của nhiều topic, trong khi member khác nhận ít hơn. Hãy đọc assignment theo từng topic-partition, không chỉ so sánh số member.
+With multiple topics of varying partition counts, total assignments can look uneven. One member may receive partitions across multiple topics while another receives fewer. Read assignments per topic-partition rather than just comparing member counts.
 
-### 4.2. Assignor và rebalance
+### 4.2. Assignors and Rebalances
 
-Assignment strategy quyết định partition được phân phối thế nào. Các assignor thường gặp trong classic protocol gồm:
+The assignment strategy determines how partitions are distributed. Common assignors in the classic protocol include:
 
-| Assignor | Đặc điểm |
+| Assignor | Characteristics |
 |---|---|
-| RangeAssignor | Chia partition theo từng topic thành các dải cho member; có thể tạo phân phối không đều giữa nhiều topic |
-| RoundRobinAssignor | Phân phối lần lượt partition trên các member đủ điều kiện tham gia |
-| StickyAssignor | Cố gắng phân phối cân bằng đồng thời giảm số partition phải chuyển khi rebalance |
-| CooperativeStickyAssignor | Kết hợp sticky assignment với cooperative/incremental rebalance để giảm việc thu hồi toàn bộ partition cùng lúc |
+| RangeAssignor | Divides partitions per topic into ranges across members; can skew across multiple topics |
+| RoundRobinAssignor | Distributes partitions in round-robin order across eligible members |
+| StickyAssignor | Aims for balanced distribution while minimizing partitions moved on rebalance |
+| CooperativeStickyAssignor | Combines sticky assignment with cooperative/incremental rebalancing to avoid revoking all partitions at once |
 
-Tên assignor và khả năng sử dụng phụ thuộc protocol/client version. Với consumer group protocol mới, assignment có thể do server-side assignor điều phối; không giả định cấu hình `partition.assignment.strategy` của classic protocol vẫn quyết định toàn bộ hành vi.
+Assignor names and availability depend on protocol and client version. With the new consumer group protocol, assignments may be coordinated by a server-side assignor; do not assume classic `partition.assignment.strategy` still governs all behavior.
 
-Hai protocol thường được phân biệt như sau:
+The two protocols are commonly distinguished as follows:
 
-| Protocol | Cách phối hợp |
+| Protocol | Coordination model |
 |---|---|
-| `classic` | Consumer group leader phối hợp assignment theo assignor phía client; heartbeat/session timeout chủ yếu do client cấu hình |
-| `consumer` | Coordinator/broker điều phối assignment theo server-side assignor và consumer reconcile assignment tăng dần; heartbeat/session timeout được quản lý theo cấu hình phía broker |
+| `classic` | Consumer group leader coordinates assignment via client-side assignor; heartbeat/session timeout are primarily client-configured |
+| `consumer` | Coordinator/broker coordinates assignment via server-side assignor and consumers reconcile assignments incrementally; heartbeat/session timeout are governed by broker configs |
 
-Chỉ dùng `group.protocol=consumer` khi broker và client version hỗ trợ protocol này. Khi chuyển protocol, kiểm tra cấu hình assignor, heartbeat/session timeout và hành vi rebalance theo tài liệu của đúng release.
+Only use `group.protocol=consumer` when both broker and client versions support it. When switching protocols, verify assignor configs, heartbeat/session timeouts, and rebalance behavior against the documentation for that exact release.
 
-### 4.3. Số consumer và số partition
+### 4.3. Consumer Count vs. Partition Count
 
-Trong một group, một partition không được xử lý đồng thời bởi hai member theo assignment bình thường. Vì vậy, số partition là giới hạn trên của số consumer có thể đồng thời nhận partition của một topic. Tăng số consumer vượt số partition không tự tăng mức song song của topic đó.
+Within a group, a partition is not processed concurrently by two members under normal assignment. Thus, partition count sets an upper bound on how many consumers can simultaneously hold partitions of a single topic. Scaling consumers beyond the partition count does not increase topic-level concurrency.
 
-Trước khi tăng partition count, cân nhắc key distribution, ordering theo key, dung lượng broker và tác động đến assignment. Tăng partition có thể thay đổi mapping key-partition của một số partitioner và làm các record cùng key trong quá khứ/tương lai nằm ở partition khác nhau.
+Before increasing partition count, consider key distribution, per-key ordering, broker capacity, and assignment effects. Expanding partitions can alter key-to-partition mappings for some partitioners and place past versus future records with the same key in different partitions.
 
-## 5. Đọc consumer lag
+## 5. Reading Consumer Lag
 
-Chạy lệnh describe cơ bản:
+Run the basic describe command:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -218,20 +218,20 @@ bin/kafka-consumer-groups.sh \
   --describe --group order-processor
 ```
 
-Output thường có các cột:
+Output typically includes these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `TOPIC` | Topic đang được group đọc |
-| `PARTITION` | Partition cụ thể |
-| `CURRENT-OFFSET` | Committed offset của group, tức offset tiếp theo cần đọc |
-| `LOG-END-OFFSET` | End offset hiện tại mà tool lấy được từ broker |
-| `LAG` | Khoảng cách giữa log end offset và committed offset |
-| `CONSUMER-ID` | Member đang sở hữu partition, nếu có |
-| `HOST` | Host của member |
-| `CLIENT-ID` | Client ID của member |
+| `TOPIC` | Topic being read by the group |
+| `PARTITION` | Specific partition |
+| `CURRENT-OFFSET` | Group's committed offset, i.e., next offset to read |
+| `LOG-END-OFFSET` | Current end offset retrieved by the tool from the broker |
+| `LAG` | Distance between log end offset and committed offset |
+| `CONSUMER-ID` | Member currently owning the partition, if any |
+| `HOST` | Host of the member |
+| `CLIENT-ID` | Client ID of the member |
 
-Ví dụ:
+Example:
 
 ```text
 GROUP            TOPIC   PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
@@ -240,73 +240,73 @@ order-processor  orders  1          980             980             0
 order-processor  orders  2          700             760             60
 ```
 
-Partition 0 có lag 50 offset, partition 1 đang bắt kịp log, partition 2 có lag 60 offset. Group lag tổng theo ví dụ là 110 offset.
+Partition 0 has a lag of 50 offsets, partition 1 is caught up with the log, and partition 2 has a lag of 60 offsets. Total group lag in this example is 110 offsets.
 
-### 5.1. Công thức lag
+### 5.1. Lag Formula
 
-Với mỗi partition:
+For each partition:
 
 `lag = log-end-offset - current-offset`
 
-Ví dụ, log end offset là `1250`, committed offset là `1200`, lag là `50`. Vì committed offset là offset tiếp theo cần đọc, phép trừ cho biết khoảng offset còn lại đến end offset.
+For example, if the log end offset is `1250` and committed offset is `1200`, lag is `50`. Because committed offset represents the next offset to read, the subtraction indicates the remaining offset distance to the end of the log.
 
-Lag trong CLI là khoảng cách offset, không phải lúc nào cũng bằng số event nghiệp vụ chưa xử lý. Offset có thể có khoảng trống do compaction, transaction aborted hoặc record bị loại bỏ theo log semantics. Với topic transaction và consumer `read_committed`, consumer còn bị giới hạn bởi Last Stable Offset; log end offset và vị trí consumer có thể khác nhau trong lúc transaction chưa kết thúc.
+Lag in the CLI is an offset distance, which does not always equal the exact count of unprocessed business events. Offsets can have gaps from log compaction, aborted transactions, or records skipped by log semantics. With transactional topics and `read_committed` consumers, consumers are also bounded by the Last Stable Offset; log end offset and consumer position can differ while transactions remain open.
 
-Nếu `CURRENT-OFFSET` không tồn tại, CLI có thể hiển thị `-` và lag cũng không có giá trị để tính. Trường hợp này cần kiểm tra group đã từng commit chưa và `auto.offset.reset` sẽ áp dụng thế nào khi consumer bắt đầu.
+If `CURRENT-OFFSET` does not exist, the CLI may display `-` and lag cannot be computed. In that case, check whether the group has ever committed and how `auto.offset.reset` will apply when consumers start.
 
-### 5.2. Lag bằng 0 có nghĩa gì?
+### 5.2. What Does Zero Lag Mean?
 
-Lag bằng 0 cho biết committed offset đã ở cuối log theo mốc mà công cụ đo tại thời điểm truy vấn. Nó không chứng minh:
+Zero lag means the committed offset is at the end of the log as measured at query time. It does not prove that:
 
-- Tất cả side effect nghiệp vụ đã thành công.
-- Không có record bị bỏ qua do commit quá sớm.
-- Consumer không có queue xử lý nội bộ đang chờ.
-- Consumer sẽ tiếp tục bắt kịp khi traffic tăng.
-- Không có partition khác hoặc group khác đang lag.
+- All business side effects succeeded.
+- No records were skipped due to premature commits.
+- The consumer has no pending internal processing queue.
+- The consumer will keep up when traffic rises.
+- Other partitions or other groups are not lagging.
 
-Đặc biệt, nếu consumer commit offset trước khi xử lý xong hoặc dùng auto commit với xử lý bất đồng bộ không an toàn, lag có thể bằng 0 dù công việc nghiệp vụ vẫn còn dang dở.
+In particular, if a consumer commits offsets before finishing work or combines auto commit with unsafe asynchronous processing, lag can read 0 while business work remains incomplete.
 
-### 5.3. Lag không phải thời gian trễ
+### 5.3. Lag Is Not Time Latency
 
-Lag 10.000 offset có thể tương đương vài giây nếu topic có throughput rất cao, nhưng có thể là nhiều giờ nếu topic ít traffic. Muốn ước lượng độ trễ thời gian, kết hợp:
+A lag of 10,000 offsets might represent a few seconds on a very high-throughput topic, yet represent many hours on a low-traffic topic. To estimate time delay, combine:
 
-- Thời điểm event được tạo (`event timestamp`) và thời điểm consumer xử lý.
-- Tốc độ record vào topic và tốc độ consumer xử lý.
-- Xu hướng lag theo thời gian, không chỉ một snapshot.
-- Phân phối lag giữa các partition.
+- Event creation timestamp (`event timestamp`) and consumer processing timestamp.
+- Topic ingress rate and consumer processing rate.
+- Lag trend over time, not just a single snapshot.
+- Lag distribution across partitions.
 
-Theo dõi cả `records-lag-max` và thời gian xử lý event nếu SLA được định nghĩa bằng giây/phút.
+Monitor both `records-lag-max` and event processing time if SLAs are defined in seconds or minutes.
 
-## 6. Theo dõi group bằng Kafka CLI
+## 6. Monitoring Groups with the Kafka CLI
 
-Một bộ lệnh kiểm tra thường dùng:
+A standard set of diagnostic commands:
 
 ```bash
-# Liệt kê group
+# List groups
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --list
 
-# Xem state và coordinator
+# Inspect state and coordinator
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group order-processor --state
 
-# Xem member
+# Inspect members
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group order-processor --members
 
-# Xem assignment chi tiết
+# Inspect detailed assignments
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group order-processor --members --verbose
 
-# Xem offset và lag theo partition
+# Inspect offsets and lag per partition
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group order-processor
 ```
 
-Nếu kết quả thay đổi liên tục, chạy các lệnh vài lần cách nhau một khoảng thời gian và so sánh. Một snapshot đơn lẻ không thể cho biết lag đang tăng, giảm hay chỉ dao động trong lúc rebalance.
+If results keep changing, run the commands multiple times spaced apart and compare. A single snapshot cannot tell whether lag is growing, shrinking, or simply fluctuating during a rebalance.
 
-Không dùng `--reset-offsets` để “sửa lag” khi chưa xác định nguyên nhân. Reset offset thay đổi vị trí đọc của group và có thể khiến dữ liệu bị bỏ qua hoặc xử lý lại. Đây là thao tác thay đổi hành vi tiêu thụ, không phải lệnh giám sát.
+Never use `--reset-offsets` to "fix lag" without identifying the root cause. Resetting offsets moves the group's read position and can cause data to be skipped or reprocessed. It is an operation that alters consumption behavior, not a monitoring command.
 
-## 7. Theo dõi bằng Java AdminClient
+## 7. Monitoring with Java AdminClient
 
-Ứng dụng quản trị hoặc health dashboard có thể dùng `Admin`/`AdminClient` để lấy group description và committed offsets mà không cần tự parse output CLI.
+Administrative tools or health dashboards can use `Admin`/`AdminClient` to retrieve group descriptions and committed offsets without parsing CLI output.
 
-Ví dụ đọc state, member assignment và offsets:
+Example reading state, member assignments, and offsets:
 
 ```java
 Properties props = new Properties();
@@ -342,169 +342,169 @@ try (Admin admin = Admin.create(props)) {
 }
 ```
 
-Đoạn code minh họa API AdminClient; cần bổ sung import và cấu hình security theo ứng dụng. `partitionAssignor()` phản ánh thông tin assignor mà API cung cấp; với group protocol mới, cách diễn giải có thể khác classic assignor.
+This snippet illustrates the AdminClient API; add imports and security configs as required by your application. `partitionAssignor()` reflects assignor information provided by the API; with the new group protocol, interpretation may differ from classic assignors.
 
-Để tính lag bằng code, lấy end offset cho các partition tương ứng qua `Admin.listOffsets()` với `OffsetSpec.latest()`, sau đó so sánh với committed offsets. Khi triển khai, cần xử lý partition chưa có committed offset, topic bị xóa và lỗi authorization. Nếu cần latency nghiệp vụ, lấy thêm timestamp từ event hoặc metrics của consumer; offset distance không thay thế được event processing delay.
+To compute lag programmatically, fetch end offsets for the relevant partitions via `Admin.listOffsets()` with `OffsetSpec.latest()`, then compare them against committed offsets. In production code, handle partitions without committed offsets, deleted topics, and authorization errors. If you need business latency, extract event timestamps or consumer metrics; offset distance cannot substitute for event processing delay.
 
-## 8. Metrics cần theo dõi
+## 8. Metrics to Monitor
 
-Kafka consumer phát JMX metrics theo các nhóm như `consumer-coordinator-metrics`, `consumer-fetch-manager-metrics` và `consumer-metrics`. Tên metric cụ thể có thể thay đổi theo Kafka client version; xác minh trên đúng phiên bản đang chạy.
+Kafka consumers emit JMX metrics across groups such as `consumer-coordinator-metrics`, `consumer-fetch-manager-metrics`, and `consumer-metrics`. Exact metric names can vary by Kafka client version; verify them on the exact version running in your environment.
 
-### 8.1. Lag và fetch
+### 8.1. Lag and Fetch
 
-| Metric phổ biến | Ý nghĩa |
+| Common metric | Meaning |
 |---|---|
-| `records-lag` | Lag theo offset của từng partition được consumer theo dõi |
-| `records-lag-max` | Lag lớn nhất giữa các partition của consumer |
-| `records-consumed-rate` | Tốc độ consumer nhận record |
-| `bytes-consumed-rate` | Tốc độ byte được consumer đọc |
-| `fetch-latency-avg`, `fetch-latency-max` | Thời gian fetch response |
-| `fetch-rate` | Tốc độ fetch request |
+| `records-lag` | Offset lag per partition tracked by the consumer |
+| `records-lag-max` | Maximum lag across the consumer's partitions |
+| `records-consumed-rate` | Rate at which the consumer receives records |
+| `bytes-consumed-rate` | Byte consumption rate of the consumer |
+| `fetch-latency-avg`, `fetch-latency-max` | Fetch response duration |
+| `fetch-rate` | Rate of fetch requests |
 
-### 8.2. Group coordination và commit
+### 8.2. Group Coordination and Commits
 
-| Metric phổ biến | Ý nghĩa |
+| Common metric | Meaning |
 |---|---|
-| `assigned-partitions` | Số partition đang được giao cho consumer |
-| `heartbeat-rate` | Tốc độ gửi heartbeat |
-| `heartbeat-response-time-max` | Thời gian phản hồi heartbeat lớn nhất |
-| `last-heartbeat-seconds-ago` | Thời gian từ heartbeat gần nhất |
-| `commit-latency-avg`, `commit-latency-max` | Độ trễ commit offset |
-| `commit-rate` | Tốc độ commit offset |
-| `rebalance-total` | Tổng số lần rebalance được ghi nhận |
-| `rebalance-latency-avg`, `rebalance-latency-max` | Thời gian rebalance |
-| `time-between-poll-max` | Khoảng thời gian lớn nhất giữa các lần poll |
+| `assigned-partitions` | Number of partitions currently assigned to the consumer |
+| `heartbeat-rate` | Heartbeat send rate |
+| `heartbeat-response-time-max` | Maximum heartbeat response latency |
+| `last-heartbeat-seconds-ago` | Seconds elapsed since the last heartbeat |
+| `commit-latency-avg`, `commit-latency-max` | Offset commit latency |
+| `commit-rate` | Offset commit rate |
+| `rebalance-total` | Total number of observed rebalances |
+| `rebalance-latency-avg`, `rebalance-latency-max` | Rebalance duration |
+| `time-between-poll-max` | Maximum interval between poll calls |
 
-Không phải mọi metric đều có trên mọi phiên bản hoặc mọi group protocol. Có metric thuộc từng consumer instance, không phải một số tổng hợp duy nhất cho cả group; dashboard cần tổng hợp theo group ID và member/client ID.
+Not every metric is present in every version or every group protocol. Some metrics are per consumer instance rather than a single aggregate for the whole group; dashboards should aggregate by group ID and member/client ID.
 
-### 8.3. Kết hợp metric để tìm nguyên nhân
+### 8.3. Correlating Metrics to Find Root Causes
 
-- Lag tăng, `records-consumed-rate` thấp và fetch latency cao: kiểm tra broker, network, fetch throttling hoặc partition leader.
-- Lag tăng, fetch latency thấp nhưng processing delay cao: consumer đọc được record nhưng xử lý nghiệp vụ chậm.
-- `rebalance-total` tăng nhanh, state thường xuyên không Stable: kiểm tra poll interval, heartbeat, restart, subscription và member churn.
-- `assigned-partitions=0` trong khi group có member: kiểm tra subscription, topic metadata, assignor và số partition.
-- Commit latency cao hoặc commit rate giảm: kiểm tra coordinator, network, retry và ứng dụng commit quá thường xuyên.
-- `time-between-poll-max` gần hoặc vượt `max.poll.interval.ms`: batch xử lý quá lâu hoặc consumer thread bị block.
+- Rising lag, low `records-consumed-rate`, and high fetch latency: check brokers, network, fetch throttling, or partition leaders.
+- Rising lag, low fetch latency, yet high processing delay: the consumer is reading records but business processing is slow.
+- `rebalance-total` climbing quickly, state frequently non-Stable: check poll interval, heartbeats, restarts, subscriptions, and member churn.
+- `assigned-partitions=0` while the group has members: check subscriptions, topic metadata, assignor, and partition count.
+- High commit latency or dropping commit rate: check coordinator, network, retries, and whether the app commits overly frequently.
+- `time-between-poll-max` approaching or exceeding `max.poll.interval.ms`: batch processing is taking too long or the consumer thread is blocked.
 
-## 9. Phân biệt các loại lag
+## 9. Distinguishing Different Types of Lag
 
-Không phải mọi backlog đều là consumer lag:
+Not every backlog is Kafka consumer lag:
 
-| Loại lag | Đo lường | Nơi điều tra |
+| Lag type | What it measures | Where to investigate |
 |---|---|---|
-| Consumer lag | Log end offset so với committed offset của group | Consumer group, poll loop, processing, commit |
-| Replica lag | Follower replica so với leader | ISR, replica fetcher, broker network/disk |
-| Processing backlog | Record đã được poll nhưng còn nằm trong queue/worker chưa hoàn tất | Executor, application queue, database/API downstream |
-| Event-time delay | Thời gian từ `occurredAt` đến lúc xử lý | Timestamp event, clock sync, pipeline latency |
+| Consumer lag | Log end offset versus group committed offset | Consumer group, poll loop, processing, commits |
+| Replica lag | Follower replica versus leader | ISR, replica fetcher, broker network/disk |
+| Processing backlog | Records polled but still waiting in internal queues/workers | Executors, application queues, downstream databases/APIs |
+| Event-time delay | Time from `occurredAt` until processed | Event timestamps, clock sync, pipeline latency |
 
-Ví dụ: consumer poll record rồi enqueue vào worker pool, sau đó commit offset sớm. Kafka consumer lag có thể về 0 trong khi processing backlog vẫn tăng. Vì vậy, hệ thống production nên xuất metric queue depth và thời gian xử lý nghiệp vụ bên cạnh Kafka lag.
+For example: a consumer polls records, enqueues them into a worker pool, and commits offsets early. Kafka consumer lag can drop to 0 while the processing backlog continues growing. Therefore, production systems should expose queue depth and business processing duration metrics alongside Kafka lag.
 
-## 10. Runbook chẩn đoán consumer group
+## 10. Consumer Group Diagnostic Runbook
 
-Khi dashboard báo lag cao hoặc group không ổn định, kiểm tra theo thứ tự:
+When a dashboard alerts on high lag or group instability, check in this order:
 
-1. **Xác nhận group ID:** bảo đảm đang truy vấn đúng môi trường, cluster và `group.id`.
-2. **Kiểm tra state:** dùng `--state`; xác định group Stable, Empty hay đang rebalance.
-3. **Kiểm tra member:** dùng `--members --verbose`; xem member nào còn hoạt động, host/client ID và partition assignment.
-4. **Kiểm tra lag theo partition:** dùng `--describe`; tìm partition lag cao nhất, không chỉ nhìn tổng.
-5. **Xem xu hướng:** lặp lại truy vấn hoặc xem dashboard để biết lag tăng liên tục hay đang giảm sau burst.
-6. **Kiểm tra consumer metrics:** fetch rate, records consumed, time between poll, heartbeat, commit latency và rebalance rate.
-7. **Kiểm tra ứng dụng:** thời gian xử lý, thread pool, queue depth, database/API latency, GC pause và lỗi deserialization.
-8. **Kiểm tra broker:** request latency, network, partition leader, ISR và coordinator load.
-9. **Đánh giá capacity:** so sánh số partition, số consumer active, throughput mỗi member và key skew.
-10. **Thay đổi có kiểm soát:** tăng consumer chỉ khi còn partition để phân phối; tăng partition hoặc thay assignor cần đánh giá ordering và tác động rebalance.
+1. **Verify the group ID:** ensure you are querying the right environment, cluster, and `group.id`.
+2. **Check state:** run `--state`; determine whether the group is Stable, Empty, or rebalancing.
+3. **Check members:** run `--members --verbose`; check which members are active, host/client IDs, and partition assignments.
+4. **Check lag per partition:** run `--describe`; find the highest-lag partitions rather than looking only at totals.
+5. **Check the trend:** repeat the query or inspect dashboards to see whether lag is climbing steadily or draining after a burst.
+6. **Check consumer metrics:** fetch rate, records consumed, time between polls, heartbeats, commit latency, and rebalance rate.
+7. **Check the application:** processing time, thread pools, queue depth, database/API latency, GC pauses, and deserialization errors.
+8. **Check the brokers:** request latency, network, partition leaders, ISR, and coordinator load.
+9. **Evaluate capacity:** compare partition count, active consumers, per-member throughput, and key skew.
+10. **Make controlled changes:** add consumers only if partitions remain to distribute; expanding partitions or switching assignors requires evaluating ordering and rebalance effects.
 
-### 10.1. Group liên tục rebalance
+### 10.1. Group Rebalancing Continuously
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Consumer xử lý batch lâu hơn `max.poll.interval.ms`.
-- Consumer process restart/crash hoặc container health check liên tục kill process.
-- Heartbeat không tới coordinator do network, GC pause hoặc CPU starvation.
-- Subscription hoặc topic partition thay đổi.
-- Member dùng cấu hình group protocol/assignor không tương thích.
+- Consumers processing batches longer than `max.poll.interval.ms`.
+- Consumer processes restarting/crashing or container health checks repeatedly killing processes.
+- Heartbeats failing to reach the coordinator due to network issues, GC pauses, or CPU starvation.
+- Subscriptions or topic partitions changing.
+- Members running incompatible group protocol or assignor settings.
 
-Kiểm tra log consumer để tìm `Rebalance`, `Heartbeat`, `JoinGroup`, `SyncGroup`, `CommitFailedException` và timeout. Nếu processing chậm, giảm `max.poll.records`, tách worker có quản lý offset hoặc điều chỉnh poll interval theo thời gian xử lý thực tế.
+Inspect consumer logs for `Rebalance`, `Heartbeat`, `JoinGroup`, `SyncGroup`, `CommitFailedException`, and timeouts. If processing is slow, reduce `max.poll.records`, offload to workers with managed offsets, or adjust poll interval to real processing times.
 
-### 10.2. Lag tăng dù group Stable
+### 10.2. Lag Rising Even Though the Group Is Stable
 
-Stable chỉ nói group đã hoàn tất assignment. Lag vẫn có thể tăng nếu tốc độ event vào lớn hơn tốc độ xử lý. Kiểm tra:
+Stable only indicates the group has finished assignment. Lag can still rise if event ingress exceeds processing rate. Check:
 
-- `records-consumed-rate` có thấp hơn tốc độ produce không.
-- Có partition nóng do key skew không.
-- Consumer có đủ CPU, thread và downstream capacity không.
-- Có lỗi lặp khiến record retry hoặc xử lý lâu không.
-- Số consumer active đã đạt giới hạn partition chưa.
+- Whether `records-consumed-rate` is lower than the produce rate.
+- Whether a partition is hot due to key skew.
+- Whether consumers have enough CPU, threads, and downstream capacity.
+- Whether recurring errors cause records to retry or stall.
+- Whether active consumers have already hit the partition limit.
 
-Nếu consumer count đã bằng hoặc vượt partition count, thêm consumer không tăng song song cho topic đó. Cần tối ưu processing hoặc đánh giá partitioning/capacity.
+If consumer count already equals or exceeds partition count, adding consumers will not increase concurrency for that topic. Optimize processing or evaluate partitioning and capacity.
 
-### 10.3. Group Empty nhưng lag lớn
+### 10.3. Group Empty with Large Lag
 
-Nếu group không có member, committed offset vẫn có thể cũ trong khi producer tiếp tục ghi. Lag tăng là điều bình thường vì không có consumer đọc. Kiểm tra deployment/replica count, autoscaling, lỗi startup, cấu hình group ID và quyền truy cập topic trước khi reset offset.
+If a group has no members, committed offsets remain stale while producers keep writing. Rising lag is expected because no consumers are reading. Check deployment/replica counts, autoscaling, startup errors, group ID configuration, and topic permissions before resetting offsets.
 
-## 11. Alert và dashboard gợi ý
+## 11. Recommended Alerts and Dashboards
 
-Một dashboard hữu ích nên có:
+A useful dashboard should display:
 
-- Group state và member count.
-- Partition assignment theo member.
-- Lag hiện tại, lag lớn nhất và lag theo từng partition.
-- Lag trend theo 5 phút/15 phút/1 giờ.
-- Records consumed rate và bytes consumed rate.
-- Rebalance count/rate và rebalance latency.
-- Heartbeat age, time-between-poll và commit latency.
-- Application processing latency và worker queue depth.
+- Group state and member count.
+- Partition assignments per member.
+- Current lag, max lag, and lag per partition.
+- Lag trends over 5-minute / 15-minute / 1-hour windows.
+- Records consumed rate and bytes consumed rate.
+- Rebalance count/rate and rebalance latency.
+- Heartbeat age, time-between-poll, and commit latency.
+- Application processing latency and worker queue depth.
 
-Alert nên dựa trên ngưỡng theo SLA và thời gian duy trì, không chỉ một snapshot:
+Alerts should be based on SLA thresholds and sustained duration rather than a single snapshot:
 
-- Group production không có member trong thời gian bất thường.
-- Group không đạt Stable sau thời gian rebalance dự kiến.
-- Lag lớn hơn ngưỡng và tiếp tục tăng trong nhiều cửa sổ liên tiếp.
-- Một partition có lag vượt xa các partition còn lại (partition skew).
-- Rebalance rate hoặc commit latency tăng đột biến.
-- Processing queue depth tăng trong khi Kafka lag thấp, dấu hiệu commit trước khi xử lý xong.
+- A production group has zero members for an abnormal duration.
+- A group fails to reach Stable past expected rebalance duration.
+- Lag exceeds a threshold and keeps rising over consecutive windows.
+- One partition's lag far exceeds other partitions (partition skew).
+- Rebalance rate or commit latency spikes sharply.
+- Processing queue depth grows while Kafka lag stays low, indicating premature offset commits.
 
-Không áp một ngưỡng lag cố định cho mọi topic. Topic 100 record/giây và topic 100.000 record/giây có ý nghĩa rất khác nhau khi cùng lag 10.000 offset.
+Do not apply one fixed lag threshold to every topic. A 100 records/second topic and a 100,000 records/second topic mean very different things at 10,000 offsets of lag.
 
-## 12. Bài thực hành và tự kiểm tra
+## 12. Hands-On Practice and Self-Check
 
-### Thực hành A — Theo dõi group state và assignment
+### Lab A — Monitoring Group State and Assignments
 
-1. Tạo topic `group-monitor-lab` với sáu partition.
-2. Khởi động ba consumer cùng `group.id=group-monitor-lab`.
-3. Chạy `--describe --group group-monitor-lab --state` và ghi lại state/member count.
-4. Chạy `--members --verbose` và ghi assignment của từng member.
-5. Dừng một consumer, quan sát rebalance và assignment mới.
-6. Khởi động lại consumer, quan sát member list và state khi group ổn định.
-7. Thử chạy bảy consumer cho sáu partition và xác định member không có assignment.
+1. Create topic `group-monitor-lab` with six partitions.
+2. Start three consumers with `group.id=group-monitor-lab`.
+3. Run `--describe --group group-monitor-lab --state` and record state/member count.
+4. Run `--members --verbose` and record each member's assignment.
+5. Stop one consumer and observe the rebalance and new assignment.
+6. Restart the consumer and observe the member list and state once stabilized.
+7. Try running seven consumers for six partitions and identify the member with no assignment.
 
-### Thực hành B — Đo consumer lag
+### Lab B — Measuring Consumer Lag
 
-1. Gửi một lượng record đã biết vào mỗi partition.
-2. Khởi động consumer group và ghi committed offset/log end offset.
-3. Tạm dừng xử lý nhưng giữ consumer chạy, quan sát lag tăng.
-4. Cho consumer xử lý nhanh hơn tốc độ produce và quan sát lag giảm.
-5. Tạo một partition nóng bằng cách dùng key phân phối lệch.
-6. So sánh group lag tổng với lag lớn nhất theo partition.
+1. Produce a known number of records into each partition.
+2. Start the consumer group and record committed offsets / log end offsets.
+3. Pause processing while keeping the consumer alive, and observe lag increasing.
+4. Let consumers process faster than the produce rate and observe lag draining.
+5. Create a hot partition using skewed keys.
+6. Compare total group lag with the highest per-partition lag.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `--list` không phải danh sách consumer process đang chạy?
-2. Group state `Empty` có thể vẫn giữ committed offsets không?
-3. `PreparingRebalance` và `CompletingRebalance` cho biết điều gì?
-4. `--members --verbose` cung cấp thêm thông tin gì so với `--members`?
-5. Vì sao số consumer vượt số partition không làm tăng concurrency của topic?
-6. Công thức lag theo partition là gì? Vì sao lag không luôn bằng số event nghiệp vụ?
-7. Lag bằng 0 có chứng minh side effect đã hoàn tất không?
-8. Consumer lag khác replica lag và processing backlog như thế nào?
-9. Metric nào giúp phát hiện consumer không gọi `poll()` đủ thường xuyên?
-10. Khi group Stable nhưng lag vẫn tăng, nên kiểm tra những thành phần nào?
+1. Why is `--list` not a list of currently running consumer processes?
+2. Can a group in the `Empty` state still hold committed offsets?
+3. What do `PreparingRebalance` and `CompletingRebalance` indicate?
+4. What extra information does `--members --verbose` provide compared to `--members`?
+5. Why does having more consumers than partitions not increase concurrency for a topic?
+6. What is the per-partition lag formula? Why does lag not always equal the count of unprocessed business events?
+7. Does zero lag prove that all side effects have completed?
+8. How does consumer lag differ from replica lag and processing backlog?
+9. Which metric helps detect a consumer not calling `poll()` often enough?
+10. When a group is Stable yet lag keeps growing, which components should you check?
 
-## Kết luận
+## Conclusion
 
-Theo dõi consumer group cần kết hợp state, member assignment, committed offsets, lag và metrics của ứng dụng. Kafka CLI cho cái nhìn nhanh theo group và partition; AdminClient hỗ trợ tích hợp vào công cụ quản trị; JMX metrics cho biết xu hướng fetch, heartbeat, commit và rebalance. Lag là khoảng cách offset, không phải thước đo đầy đủ cho thời gian trễ hoặc công việc nghiệp vụ còn dang dở. Kết hợp các góc nhìn này giúp xác định đúng bottleneck và mở rộng consumer group theo số partition cùng năng lực xử lý thực tế.
+Monitoring consumer groups requires combining state, member assignments, committed offsets, lag, and application metrics. The Kafka CLI gives quick per-group and per-partition visibility; AdminClient supports integration into administrative tooling; and JMX metrics reveal trends across fetching, heartbeats, commits, and rebalances. Lag is an offset distance, not a complete measure of time latency or pending business work. Combining these views lets you pinpoint bottlenecks accurately and scale consumer groups in line with partition counts and real processing capacity.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.1 — Basic Kafka Operations: Managing Consumer Groups](https://kafka.apache.org/41/operations/basic-kafka-operations/)
 - [Apache Kafka 4.1 — KafkaConsumer API](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)

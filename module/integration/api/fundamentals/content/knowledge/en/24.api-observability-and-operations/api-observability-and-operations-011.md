@@ -1,158 +1,158 @@
-# Xác minh hợp đồng trong phát hành theo giai đoạn và khi quay lui
+# Verifying Contracts During Staged Rollouts and Rollbacks
 
-## 1. Vì sao triển khai không lỗi chưa chắc là phát hành API thành công?
+## 1. Why Does a Zero-Error Deployment Not Guarantee a Successful API Release?
 
-Một dịch vụ **Orders API** đang phục vụ hàng nghìn ứng dụng đối tác. Phiên bản đang chạy **A** chấp nhận **POST /v1/orders** và trả **201 Created** cùng tài nguyên mới. Nhóm backend triển khai phiên bản **B** theo hình thức canary: ban đầu 5% request vào B, 95% tiếp tục vào A.
+An **Orders API** serves thousands of partner applications. The running version **A** accepts **`POST /v1/orders`** and returns **`201 Created`** along with the new resource. The backend team rolls out version **B** as a canary: initially 5% of requests go to B while 95% stay on A.
 
-Phiên bản B vẫn trả HTTP 2xx, nhưng một thay đổi tưởng nhỏ đã làm hỏng client cũ: field **status** có thêm giá trị **PARTIALLY_FULFILLED**, trong khi SDK mobile cũ chỉ hiểu **CREATED**, **CONFIRMED**, **CANCELLED**. Một số client không deserialize được response, dù dashboard server cho thấy tỷ lệ 5xx gần như bằng 0.
+Version B still returns HTTP 2xx, yet a seemingly minor change breaks older clients: the **`status`** field gains a new value **`PARTIALLY_FULFILLED`**, while older mobile SDKs recognize only **`CREATED`**, **`CONFIRMED`**, and **`CANCELLED`**. Several clients fail to deserialize responses even though server dashboards show an almost-zero 5xx rate.
 
-Nhóm vận hành vội quay lưu lượng về A. Nhưng A không hiểu trạng thái mới đã được B ghi vào cơ sở dữ liệu; **rollback ứng dụng** không tự động biến dữ liệu đã ghi thành dạng cũ. Một số đơn hàng vẫn lỗi khi A đọc chúng. Đợt phát hành bị coi là không thành công, mặc dù:
+Operations hurriedly shifts traffic back to A. Yet A does not understand the new state B already wrote to the database; **rolling back the application** does not automatically transform persisted data back to the old format. Some orders still error when A reads them. The release is considered a failure, even though:
 
-- Health check vẫn xanh.
-- Deployment mới không crash.
-- Các endpoint trả response rất nhanh.
-- Mức lỗi HTTP 5xx không tăng đáng kể.
-- Công cụ triển khai báo “rollout successful” tại thời điểm chuyển traffic.
+- Health checks stayed green.
+- The new deployment never crashed.
+- Endpoints returned responses very fast.
+- HTTP 5xx rates did not rise noticeably.
+- Deployment tooling reported `"rollout successful"` at traffic cutover time.
 
-Vấn đề là **hợp đồng giao tiếp** giữa provider, consumer, dữ liệu lưu trữ và những phiên bản đang tồn tại chưa được xác minh đầy đủ **trước, trong và sau** quá trình phát hành.
+The problem is that the **communication contract** across provider, consumers, persisted data, and live versions was not fully verified **before, during, and after** the release.
 
-Bài **“Xác minh hợp đồng trong phát hành theo giai đoạn và khi quay lui”** thuộc chương **Khả năng quan sát và vận hành API** của module **INTEGRATION_API_FUNDAMENTALS**. Theo mục tiêu module, API được coi như hợp đồng giữa các hệ thống, bao gồm request-response, dữ liệu trao đổi, HTTP, lỗi, phiên bản, tính tương thích, bảo mật, độ tin cậy và hiệu năng. Bài này tập trung vào câu hỏi vận hành: **làm sao đưa một phiên bản API vào phục vụ dần dần, phát hiện sai lệch thật và có đường quay lui an toàn khi dữ liệu/consumer vẫn đang thay đổi?**
+The lesson **"Verifying Contracts During Staged Rollouts and Rollbacks"** belongs to the **API Observability and Operations** chapter of the **`INTEGRATION_API_FUNDAMENTALS`** module. Under the module's goal, an API is treated as a contract between systems, encompassing request–response, exchanged data, HTTP, errors, versioning, compatibility, security, reliability, and performance. This lesson focuses on an operational question: **how do we roll out an API version gradually, detect real contract drift, and preserve a safe rollback path while data and consumers are in motion?**
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-1. Phân biệt **deploy**, **expose traffic**, **enable behavior** và **publish contract**.
-2. Xây ma trận tương thích giữa **client cũ/mới, provider A/B, payload, state và storage**.
-3. Thiết kế các **contract verification gates** cho canary, blue-green, rolling, shadow traffic và feature flags.
-4. Kết hợp **OpenAPI/schema diff, provider conformance, consumer-driven contract verification** với kiểm tra runtime.
-5. Chọn **SLI, guardrails, segmentation, sampling, traces, logs và metrics** để phát hiện lỗi hợp đồng mà không rò dữ liệu.
-6. Chuẩn bị rollback cho cả **service code, API contract, database schema, message events, cache và background workers**.
-7. Viết runbook **pause → diagnose → shift traffic → verify → recover data/side effects → resume**.
-8. Kiểm thử failure modes như **timeout sau commit, client cũ gặp enum mới, migration không quay ngược, rollback khi retry còn đang bay**.
+1. Distinguish **deploy**, **expose traffic**, **enable behavior**, and **publish contract**.
+2. Build compatibility matrices across **old/new clients, providers A/B, payloads, states, and storage**.
+3. Design **contract verification gates** for canary, blue-green, rolling updates, shadow traffic, and feature flags.
+4. Combine **OpenAPI/schema diffs, provider conformance, and consumer-driven contract verification** with runtime checks.
+5. Select **SLIs, guardrails, segmentation, sampling, traces, logs, and metrics** to catch contract bugs without leaking data.
+6. Prepare rollbacks across **service code, API contracts, database schemas, message events, caches, and background workers**.
+7. Write runbooks following **pause → diagnose → shift traffic → verify → recover data/side effects → resume**.
+8. Test failure modes such as **timeout after commit, old clients encountering new enums, non-reversible migrations, and rollbacks while retries are in flight**.
 
-> **Nguyên tắc:** Một đợt phát hành API chỉ an toàn khi **đường tiến và đường quay lui đều được kiểm chứng đối với các consumer còn đang được hỗ trợ**. Rollback nhị phân không đồng nghĩa rollback hợp đồng, trạng thái nghiệp vụ hay tác động đã xảy ra.
+> **Principle:** An API release is safe only when **both the forward path and the rollback path are verified for all consumers still under support**. Binary rollback does not equal contract rollback, business state rollback, or undoing side effects that already happened.
 
-## 2. Hợp đồng nào cần được xác minh trong vận hành?
+## 2. Which Contracts Must Be Verified in Operations?
 
-**API contract** không chỉ là OpenAPI YAML. Đối với một operation, consumer có thể dựa vào nhiều thuộc tính:
+An **API contract** is more than OpenAPI YAML. For an operation, consumers may depend on many properties:
 
-| Thành phần | Ví dụ | Nếu thay sai khi rollout |
+| Component | Example | If changed wrongly during rollout |
 | --- | --- | --- |
-| URI và method | POST /v1/orders | 404/405 hoặc hành vi sai |
-| Request schema | externalOrderId, items | Client cũ nhận 400/422 |
-| Response schema | id, status, currency | SDK không deserialize |
-| HTTP semantics | 201 + Location khi tạo đồng bộ | Client tưởng chưa tạo hoặc xử lý nhầm |
-| Error contract | 409/422 Problem Details | Client retry sai hoặc không hiển thị được lỗi |
-| Authentication | OAuth scope orders:create | Token hợp lệ trước đó bị từ chối |
-| Authorization | tenant ownership | Rò dữ liệu hoặc 403 không mong đợi |
-| Idempotency | cùng key và intent không tạo trùng | Đơn/payment trùng khi retry |
-| Caching | ETag, Cache-Control, Vary | Response cũ hoặc lẫn dữ liệu |
-| Pagination | stable sort/cursor format | Lặp/bỏ sót items |
-| Consistency | commit rồi đọc lại | Client thấy trạng thái mâu thuẫn |
-| Async messages | OrderCreated event schema | Worker cũ không xử lý được |
-| Nonfunctional behavior | latency, quota, deadline | Client timeout dù response hợp schema |
-| Evolution policy | enum extension, deprecation | Breaking change không được nhận diện |
+| URI and method | `POST /v1/orders` | 404/405 or wrong behavior |
+| Request schema | `externalOrderId`, `items` | Old clients receive 400/422 |
+| Response schema | `id`, `status`, `currency` | SDK fails deserialization |
+| HTTP semantics | 201 + `Location` on sync create | Clients assume not created or mishandle |
+| Error contract | 409/422 Problem Details | Clients retry wrongly or fail to display error |
+| Authentication | OAuth scope `orders:create` | Previously valid tokens rejected |
+| Authorization | Tenant ownership | Data leak or unexpected 403 |
+| Idempotency | Same key and intent prevent duplicates | Duplicate orders/payments on retry |
+| Caching | `ETag`, `Cache-Control`, `Vary` | Stale responses or mixed data |
+| Pagination | Stable sort/cursor format | Duplicate or skipped items |
+| Consistency | Read-after-commit | Clients see contradictory states |
+| Async messages | `OrderCreated` event schema | Old workers fail to process |
+| Nonfunctional behavior | Latency, quotas, deadlines | Clients time out despite schema-valid response |
+| Evolution policy | Enum extensions, deprecation | Unrecognized breaking changes |
 
-**Schema validation** bắt được nhiều lỗi cấu trúc, nhưng không đủ để chứng minh các quy tắc thời gian, quyền, idempotency và consistency. Ngược lại, chỉ đo p95 latency cũng không chứng minh body/schema đúng.
+**Schema validation** catches many structural errors, yet cannot prove timing, permission, idempotency, or consistency rules. Conversely, measuring p95 latency alone does not prove bodies/schemas are right.
 
-### 2.1. Phân biệt bốn lớp bảo vệ
+### 2.1. Distinguishing Four Layers of Protection
 
 ~~~text
-Lớp 1 — Specification:
-  OpenAPI/schema là gì? Có breaking changes không?
+Layer 1 — Specification:
+  What is the OpenAPI/schema? Are there breaking changes?
 
-Lớp 2 — Implementation:
-  Server thật có trả đúng status, headers và body không?
+Layer 2 — Implementation:
+  Does the real server return the right status, headers, and body?
 
-Lớp 3 — Integration:
-  Client cũ/mới có parse, retry và xử lý error đúng không?
+Layer 3 — Integration:
+  Do old/new clients parse, retry, and handle errors properly?
 
-Lớp 4 — Operations:
-  Khi 5%→25%→100% traffic và khi quay lui,
-  behavior có còn tương thích trên mọi dữ liệu/replica/worker?
+Layer 4 — Operations:
+  During 5%→25%→100% traffic and on rollback,
+  does behavior stay compatible across all data/replicas/workers?
 ~~~
 
-Thiếu lớp 4, một bộ contract tests chạy ổn trên môi trường clean-room vẫn có thể bỏ lọt rủi ro khi **A và B chạy đồng thời trên cùng storage hoặc cùng event bus**.
+Without Layer 4, a contract test suite passing in a clean-room environment can still miss risks when **A and B run simultaneously against shared storage or the same event bus**.
 
-### 2.2. Hợp đồng vừa là giao thức vừa là cam kết vòng đời
+### 2.2. Contracts Are Both Protocol and Lifecycle Commitments
 
-Một API có thể đổi representation một cách hợp lệ ở phiên bản mới **/v2**, nhưng nếu **/v1** vẫn được cam kết hỗ trợ, việc traffic của /v1 tình cờ đi qua B và nhận response không tương thích vẫn là lỗi. Cần kiểm tra **route/version negotiation** thay vì chỉ kiểm response mẫu của endpoint mới.
+An API can validly change representations in a new **`/v2`** version, yet if **`/v1`** remains under support commitments, having `/v1` traffic accidentally hit B and receive an incompatible response is still a bug. Verify **route/version negotiation** rather than testing only sample responses on the new endpoint.
 
-## 3. Bốn trạng thái khác nhau: deploy, route, enable và publish
+## 3. Four Distinct States: Deploy, Route, Enable, and Publish
 
-Một team có thể triển khai B mà chưa gửi request nào đến B. Hoặc đã gửi 1% request nhưng tính năng mới vẫn bị tắt. Hoặc đã bật tính năng cho nội bộ, trong khi public docs vẫn mô tả A.
+A team can deploy B without sending any requests to B. Or send 1% of requests while the new feature remains disabled. Or enable it internally while public docs still describe A.
 
-| Hoạt động | Thay đổi gì? | Rủi ro tương ứng |
+| Activity | What changes? | Corresponding risk |
 | --- | --- | --- |
-| **Deploy** | Binary/container B có mặt | Migration/startup/worker side effects |
-| **Route traffic** | Một phần request đi vào B | Client nhận response B |
-| **Enable feature** | B thực thi nhánh logic mới | Dữ liệu/event mới được tạo |
-| **Publish contract** | Consumers được hứa một interface | SDK/docs và kỳ vọng thay đổi |
+| **Deploy** | Binary/container B is running | Migration/startup/worker side effects |
+| **Route traffic** | A share of requests goes to B | Clients receive B responses |
+| **Enable feature** | B runs the new logic branch | New data/events are created |
+| **Publish contract** | Consumers are promised an interface | SDKs/docs and expectations shift |
 
-Một rollout an toàn thường **tách** những hoạt động này để có thể dừng ở ranh giới rõ.
+A safe rollout generally **separates** these activities so teams can stop at crisp boundaries.
 
-### 3.1. Deploy không có traffic vẫn có thể có side effect
+### 3.1. Deploying with Zero HTTP Traffic Can Still Cause Side Effects
 
-B có thể khởi chạy **scheduler, queue consumer, migration hoặc cache warmer** ngay sau deploy; vì vậy “0% HTTP traffic đến B” **không đảm bảo B chưa ghi dữ liệu**. Cần khóa hoặc điều phối background work theo kế hoạch release.
+B might start **schedulers, queue consumers, migrations, or cache warmers** upon startup; thus "0% HTTP traffic to B" **does not guarantee B has not written data**. Lock or coordinate background work per the release plan.
 
-### 3.2. Feature flags không thay API versioning
+### 3.2. Feature Flags Do Not Replace API Versioning
 
-Một flag cho phép dùng **internal calculation** mới có thể bật/tắt mà không thay wire contract. Nhưng flag thay **required request field, response enum hoặc error semantics** có thể trở thành breaking change đối với consumer không biết flag đó. Không lấy flag làm lý do để bỏ versioning/compatibility policy.
+A flag toggling a new **internal calculation** can switch on/off without altering wire contracts. Yet a flag changing **required request fields, response enums, or error semantics** becomes a breaking change for consumers unaware of that flag. Never use flags as an excuse to bypass versioning/compatibility policies.
 
-### 3.3. Công bố spec quá sớm có thể phá client
+### 3.3. Publishing Specs Too Early Can Break Clients
 
-Nếu portal/SDK lấy OpenAPI của B khi production còn chủ yếu chạy A, client mới có thể gửi field/operation A chưa hiểu. Cần ghép **spec artifact, SDK và deployment availability** theo phiên bản/entitlement rõ ràng.
+If developer portals/SDKs pull B's OpenAPI spec while production mostly runs A, new clients may send fields/operations A does not understand. Align **spec artifacts, SDKs, and deployment availability** with clear versioning/entitlements.
 
-## 4. Mô hình tương thích N-1/N/N+1
+## 4. The N-1/N/N+1 Compatibility Model
 
-Giả sử:
+Suppose:
 
-- **P_A:** phiên bản provider hiện tại.
-- **P_B:** phiên bản provider mới/canary.
-- **C_old:** SDK/client cũ vẫn được cam kết hỗ trợ.
-- **C_new:** SDK/client mới chuẩn bị phát hành.
-- **D_old:** dữ liệu/event dạng cũ.
-- **D_new:** dữ liệu/event có thể được tạo bởi B.
+- **P_A:** current provider version.
+- **P_B:** new/canary provider version.
+- **C_old:** older SDK/client still under support commitments.
+- **C_new:** new SDK/client being released.
+- **D_old:** legacy data/event format.
+- **D_new:** data/events B may produce.
 
-Trong quá trình rollout có thể tồn tại đồng thời:
+During rollout, multiple versions can coexist simultaneously:
 
 ~~~mermaid
 flowchart LR
-    CO["Consumer cũ"] --> GW["API Gateway / Router"]
-    CN["Consumer mới"] --> GW
+    CO["Old consumer"] --> GW["API Gateway / Router"]
+    CN["New consumer"] --> GW
     GW --> PA["Provider A — stable"]
     GW --> PB["Provider B — canary"]
     PA --> DB[("Shared state / database")]
     PB --> DB
     PA --> MQ[("Queue / event stream")]
     PB --> MQ
-    MQ --> WA["Worker phiên bản cũ"]
-    MQ --> WB["Worker phiên bản mới"]
+    MQ --> WA["Old-version worker"]
+    MQ --> WB["New-version worker"]
 ~~~
 
-Điều kiện tương thích tối thiểu phải xét **mọi cạnh có thể thực sự xảy ra** trong cấu hình rollout, không chỉ C_new ↔ P_B.
+Minimum compatibility checks must cover **every edge that can actually occur** in the rollout topology, not just `C_new ↔ P_B`.
 
-### 4.1. Ma trận HTTP contracts
+### 4.1. HTTP Contract Matrix
 
-| Client | Provider A | Provider B | Ý nghĩa |
+| Client | Provider A | Provider B | Meaning |
 | --- | --- | --- | --- |
-| C_old | Phải tiếp tục đúng | **Phải đúng** nếu traffic C_old tới B | Backward compatibility |
-| C_new | **Phải đúng** nếu traffic C_new tới A | Phải đúng | Forward compatibility cho mixed routing |
-| C_old sau rollback | Phải đúng trên cả D_new đã ghi | Không còn nhận B nhưng dữ liệu vẫn có | Rollback safety |
-| C_new sau rollback | Có thể không đúng nếu dùng tính năng chỉ ở B | Chỉ còn nếu B tiếp tục route | Cần version pin/feature gating |
+| `C_old` | Must keep working | **Must work** if `C_old` traffic reaches B | Backward compatibility |
+| `C_new` | **Must work** if `C_new` traffic reaches A | Must work | Forward compatibility for mixed routing |
+| `C_old` post-rollback | Must work even on `D_new` already written | No longer hits B, yet B's data remains | Rollback safety |
+| `C_new` post-rollback | May fail if relying on B-only features | Works only if still routed to B | Requires version pinning/feature gating |
 
-**Không phải mọi cặp đều buộc hỗ trợ trong mọi thiết kế.** Nếu C_new chỉ route chắc chắn tới B bằng version/feature negotiation có kiểm thử, cặp C_new ↔ P_A có thể không được phép xuất hiện. Nhưng phải chứng minh routing, retries, failover và rollback không vô tình tạo ra cặp đó.
+**Not every cell must be supported in every design.** If `C_new` deterministically routes only to B via tested version/feature negotiation, `C_new ↔ P_A` might be disallowed. Yet you must prove routing, retries, failovers, and rollbacks never accidentally create that pairing.
 
-### 4.2. N-1 compatibility là chính sách, không phải định luật
+### 4.2. N-1 Compatibility Is a Policy, Not a Law of Nature
 
-Một sản phẩm có thể hỗ trợ ba đời mobile clients, năm đời đối tác, hoặc yêu cầu update bắt buộc. Không mặc định mọi hệ thống chỉ cần N-1. Ma trận phải dựa trên **tập clients thực tế còn được hỗ trợ**, tần suất rollout và lịch deprecation.
+A product may support three generations of mobile clients, five partner generations, or enforce mandatory updates. Never assume every system needs only N-1. Base the matrix on **the actual set of supported clients**, release cadence, and deprecation schedules.
 
-### 4.3. Consumer không chỉ là ứng dụng HTTP
+### 4.3. Consumers Are Not Only HTTP Applications
 
-**Async workers, webhook receivers, event subscribers, ETL jobs và SDKs** đều là consumer. Một rollback của producer có thể phá consumer mới; một event do B đã phát có thể tới worker cũ sau khi traffic HTTP trở về A.
+**Async workers, webhook receivers, event subscribers, ETL jobs, and SDKs** are all consumers. A producer rollback can break new consumers; an event emitted by B can reach an old worker after HTTP traffic has shifted back to A.
 
-## 5. Baseline: chụp đúng hợp đồng đang được phục vụ
+## 5. Baseline: Capturing the Exact Contract Currently Served
 
-Trước rollout, cần một **baseline có version bất biến** cho public contract và hành vi đã được cam kết.
+Before rollout, establish an **immutable versioned baseline** for the public contract and committed behavior.
 
 ~~~text
 release/
@@ -165,31 +165,31 @@ release/
   release_notes: approved
 ~~~
 
-Đây là **manifest minh họa**, không phải chuẩn cấu hình bắt buộc. Hash giúp biết spec artifact nào đã được duyệt; không nên lấy URL “latest” luôn thay đổi làm baseline duy nhất.
+This is an **illustrative manifest**, not a mandatory config format. Hashes pinpoint which spec artifact was approved; never use a mutable `"latest"` URL as your sole baseline.
 
-### 5.1. Một baseline cần gồm gì?
+### 5.1. What Should a Baseline Contain?
 
-- OpenAPI/API schema artifact đã publish.
-- Mẫu request-response và HTTP status/error catalogs.
-- Security schemes, scopes và tenant authorization expectations.
-- Client SDK versions còn hỗ trợ; consumer contract pacts nếu có.
-- Behavioral tests cho retry, idempotency, pagination, concurrency, timeout.
+- Published OpenAPI/API schema artifact.
+- Sample requests/responses and HTTP status/error catalogs.
+- Security schemes, scopes, and tenant authorization expectations.
+- Supported client SDK versions; consumer contract pacts if used.
+- Behavioral tests for retries, idempotency, pagination, concurrency, and timeouts.
 - Database/event schema compatibility promises.
-- Operational SLO/SLI, baseline traffic composition, guardrail thresholds.
-- Build/deployment identifier của A, config/flag trạng thái.
-- Quy trình rollback đã được kiểm thử, điều kiện bất khả hồi phục.
+- Operational SLOs/SLIs, baseline traffic composition, guardrail thresholds.
+- Build/deployment identifier of A and config/flag states.
+- Tested rollback procedures and irreversibility conditions.
 
-### 5.2. Không lấy toàn bộ traffic hiện tại làm chuẩn “đúng”
+### 5.2. Do Not Treat All Current Live Traffic as "Correct"
 
-Production có thể đang có một bug đã biết. Baseline là **hợp đồng được hứa và trạng thái được chấp thuận**, cộng ghi nhận những sai lệch đã biết; không tự điều chỉnh spec theo bug mà không review tác động consumer.
+Production might currently harbor a known bug. The baseline is the **promised contract and approved state**, plus documented known deviations; never silently edit the spec to match a bug without reviewing consumer impact.
 
-### 5.3. Snapshot phải mô tả hành vi ngoài schema
+### 5.3. Snapshots Must Describe Behavior Beyond Schema
 
-OpenAPI diff có thể không phát hiện thay đổi default sort, quota, retry-after, duplicate semantics hoặc latency. Bổ sung **semantic regression tests** và runbook vận hành vào release baseline.
+OpenAPI diffs can miss changes to default sorting, quotas, `Retry-After`, duplicate semantics, or latency. Add **semantic regression tests** and operational runbooks to the release baseline.
 
-## 6. Thiết kế contract verification gates
+## 6. Designing Contract Verification Gates
 
-Một cổng kiểm tra (gate) là điều kiện rõ ràng để **tiếp tục**, **giữ nguyên** hoặc **quay lui**. Không chỉ là nút “approve” của người vận hành.
+A gate is an explicit condition to **proceed**, **hold**, or **roll back**—not merely a human "approve" button.
 
 ~~~mermaid
 flowchart TD
@@ -197,76 +197,76 @@ flowchart TD
     G1 -->|Fail| STOP["Reject / redesign"]
     G1 -->|Pass| G2{"Provider+consumer tests"}
     G2 -->|Fail| STOP
-    G2 -->|Pass| PRE["Deploy B không route hoặc dark"]
+    G2 -->|Pass| PRE["Deploy B dark / zero-traffic"]
     PRE --> G3{"Smoke + migration/worker gates"}
     G3 -->|Fail| RB["Pause / rollback plan"]
-    G3 -->|Pass| C1["Canary 1-5% có guardrails"]
+    G3 -->|Pass| C1["Canary 1-5% with guardrails"]
     C1 --> G4{"Contract SLI + error + latency"}
     G4 -->|Fail| RB
-    G4 -->|Pass| C2["Tăng traffic có kiểm soát"]
-    C2 --> G5{"Ổn định qua cửa sổ quan sát"}
+    G4 -->|Pass| C2["Controlled traffic ramp"]
+    C2 --> G5{"Stable over observation window"}
     G5 -->|Fail| RB
-    G5 -->|Pass| ALL["Full rollout + hậu kiểm"]
+    G5 -->|Pass| ALL["Full rollout + post-release verification"]
 ~~~
 
-### 6.1. Gate trước merge
+### 6.1. Pre-Merge Gates
 
-- Document/spec parse và validate.
-- Lint schema, naming, security/response descriptions.
-- Breaking-change diff so với **published baseline**.
-- Examples đáp ứng schema; required/nullable/enum có tests.
-- Contract owner và consumer review khi có thay đổi public.
-- Plan migration/schema/flags/rollback có chủ.
-- Security/privacy changes được xem xét.
+- Parse and validate document/spec.
+- Lint schemas, naming, security/response descriptions.
+- Breaking-change diff against the **published baseline**.
+- Examples satisfy schemas; required/nullable/enums have tests.
+- Contract owner and consumer reviews for public changes.
+- Owned migration/schema/flag/rollback plan.
+- Security/privacy changes reviewed.
 
-### 6.2. Gate trước gửi traffic
+### 6.2. Pre-Traffic Gates
 
-- Bởi provider tests trên build B (không chỉ mock).
-- C_old ↔ P_B và các cặp hỗ trợ trong ma trận.
-- Schema expand migration đã hoàn tất và A vẫn hoạt động.
-- Workers, queue consumers, event schema registry tương thích.
-- Feature flags ở trạng thái dự kiến, chưa phát dữ liệu mà A không đọc được.
-- Readiness/healthcheck, downstream credentials/capacity đúng.
-- Canary segmentation và khả năng rollback tuyến lưu lượng sẵn sàng.
+- Provider tests run against build B (not mocks alone).
+- `C_old ↔ P_B` and all supported matrix pairs verified.
+- Expand schema migrations completed while A still operates.
+- Workers, queue consumers, and event schema registries compatible.
+- Feature flags in intended state, not yet emitting data A cannot read.
+- Readiness/healthchecks, downstream credentials/capacity verified.
+- Canary segmentation and traffic-routing rollback paths ready.
 
-### 6.3. Gate trong quá trình gửi traffic
+### 6.3. In-Flight Traffic Gates
 
-- Không có **breaking runtime contract violations**.
-- Không tăng đáng kể lỗi **parsing/deserialization phía consumer**.
-- Error rates 4xx/5xx được phân nhóm đúng nguyên nhân.
-- Latency, saturation, retries và queue lag trong ngân sách.
-- Không có vi phạm authorization, data integrity hoặc idempotency.
-- Các metrics đủ nhãn phiên bản/route/tenant cohort mà không rò PII.
+- Zero **breaking runtime contract violations**.
+- No significant rise in **consumer parsing/deserialization errors**.
+- 4xx/5xx error rates classified accurately by cause.
+- Latency, saturation, retries, and queue lag within budget.
+- Zero violations of authorization, data integrity, or idempotency.
+- Metrics carry version/route/tenant cohort labels without leaking PII.
 
-### 6.4. Gate trước full rollout và đóng đợt phát hành
+### 6.4. Pre-Full-Rollout and Release-Closure Gates
 
-- Số lượng request đủ đại diện cho các endpoint quan trọng.
-- Đã quan sát cả các client/cohort có rủi ro cao.
-- Backward/forward compatibility được chứng minh trong mixed-version window.
-- Chưa thực hiện irreversible schema migration ngoài kế hoạch.
-- Bản đã publish trên portal khớp deployment thực tế.
-- Có đánh giá hậu rollout và **rollback window** đã được định nghĩa.
+- Representative request counts across critical endpoints.
+- High-risk clients/cohorts observed.
+- Backward/forward compatibility proven during mixed-version window.
+- No unplanned irreversible schema migrations executed.
+- Portal-published spec matches live deployment.
+- Post-rollout review conducted and **rollback window** defined.
 
-## 7. Các phương thức phát hành theo giai đoạn
+## 7. Staged Release Strategies
 
-### 7.1. Rolling update
+### 7.1. Rolling Update
 
-Thay dần các instances A bằng B, khiến cùng một thời điểm có cả A và B. **Bắt buộc kiểm tra mixed-version behavior** với shared storage, cache và queue.
+Replaces A instances gradually with B, leaving both A and B live simultaneously. **Testing mixed-version behavior** against shared storage, caches, and queues is mandatory.
 
-Một API stateless cũng có thể có request đầu tới A, retry tới B; hoặc GET từ B, PATCH tiếp theo tới A. Nếu contract giữa hai phiên bản không tương thích, rolling update có thể tạo lỗi khó tái hiện.
+Even a stateless API can send an initial request to A and its retry to B, or a GET to B and the next PATCH to A. If contracts between versions are incompatible, rolling updates create hard-to-reproduce bugs.
 
-### 7.2. Blue-green
+### 7.2. Blue-Green
 
-Có hai môi trường **blue (A)** và **green (B)**. Chuyển routing khi green đạt gates; rollback bằng chuyển lại blue. Nhưng nếu cả hai dùng chung database, event bus và cache, việc chuyển route **không khôi phục trạng thái đã thay đổi**.
+Maintains **blue (A)** and **green (B)** environments. Switch routing once green passes gates; roll back by switching back to blue. Yet if both share the same database, event bus, and cache, switching routes **does not revert mutated state**.
 
-Nếu blue và green dùng database riêng, bài toán đồng bộ dữ liệu, dual writes, cutover và consistency phức tạp hơn; không nên tự suy “blue-green nghĩa là rollback không rủi ro”.
+If blue and green use separate databases, data synchronization, dual writes, cutover, and consistency become far more complex; never assume "blue-green means zero-risk rollback."
 
 ### 7.3. Canary
 
-Tuyến một tỷ lệ nhỏ traffic vào B trước khi tăng dần. Ví dụ:
+Routes a small share of traffic to B before ramping up. Example:
 
 ~~~yaml
-# Cấu hình minh họa độc lập nhà cung cấp; không phải manifest Kubernetes hợp lệ.
+# Vendor-neutral illustrative config; not a valid Kubernetes manifest.
 rollout:
   service: orders-api
   stable: A
@@ -285,58 +285,58 @@ rollout:
   on_fail: stop_and_run_rollback
 ~~~
 
-Các mức 1/5/25/50/100% chỉ là ví dụ; cần chọn theo risk, baseline volume và khả năng rollback. **Không có số phần trăm nào tự chứng minh canary an toàn**.
+Weights 1/5/25/50/100% are examples; choose based on risk, baseline volume, and rollback ability. **No percentage by itself guarantees a safe canary.**
 
-### 7.4. Feature flags / progressive exposure
+### 7.4. Feature Flags / Progressive Exposure
 
-Dùng cờ theo tenant/cohort để bật behavior B cho nhóm đã được chuẩn bị và tương thích. Tránh dùng flag thay đổi contract mà không có **version negotiation**. Khi tắt flag, cần đảm bảo dữ liệu/side effect B đã tạo vẫn xử lý được.
+Uses per-tenant/cohort flags to enable B's behavior for prepared, compatible groups. Avoid using flags to change wire contracts without **version negotiation**. When disabling a flag, ensure data/side effects already written by B remain processable.
 
-### 7.5. Dark launch / shadow traffic
+### 7.5. Dark Launch / Shadow Traffic
 
-Có thể gửi bản sao request tới B để kiểm tra behavior mà **không dùng response B cho client**. Để an toàn, shadow phải **không tạo business side effects** hoặc chạy trong môi trường cô lập (không thanh toán, không gửi email, không mutate inventory).
+Copies requests to B to inspect behavior **without returning B's responses to clients**. To stay safe, shadow traffic must **cause zero business side effects** or run isolated (no real charges, no emails, no inventory mutations).
 
-Shadow hữu ích để so **schema response, latency, error mapping** trên dữ liệu gần thực, nhưng có giới hạn:
+Shadowing is useful for comparing **response schemas, latency, and error mapping** on near-real data, yet has limits:
 
-- Response B có thể khác do state/time/IDs không deterministic.
-- Gọi downstream thật có thể gây phí hoặc mutation.
-- Dữ liệu cá nhân cần được bảo vệ.
-- Không chứng minh behavior client khi thực sự nhận response B.
-- Đọc bản sao traffic từ B có thể chịu thêm chi phí.
+- B's responses can differ due to non-deterministic state/time/IDs.
+- Calling live downstreams can incur fees or mutations.
+- Personal data must remain protected.
+- Does not verify client behavior when actually consuming B's responses.
+- Mirroring traffic adds extra resource cost.
 
-### 7.6. Các phương thức không thay thế hợp đồng
+### 7.6. Strategies Do Not Replace Contracts
 
-Canary kiểm tra **phản ứng trên lượng traffic được chọn**; blue-green giúp **chuyển tuyến nhanh**; feature flags giúp **bật/tắt behavior**; shadow giúp **quan sát không phục vụ client**. Không cách nào tự thay **schema, semantic tests và backward-compatible data evolution**.
+Canaries test **reactions on sampled traffic**; blue-green gives **fast route switching**; feature flags toggle **behavior**; shadowing lets you **observe without serving clients**. None replace **schemas, semantic tests, and backward-compatible data evolution**.
 
-## 8. Canary cohort và traffic không đồng nhất
+## 8. Canary Cohorts and Non-Uniform Traffic
 
-Một canary 5% requests thường không đại diện đầy đủ 5% **người dùng hoặc đối tác**. Nếu load balancer chọn request ngẫu nhiên, một tenant có thể chạm cả A và B trong cùng workflow.
+A 5% request canary often does not represent 5% of **users or partners**. If load balancers pick per request randomly, one tenant can hit both A and B inside the same workflow.
 
-### 8.1. Random-per-request và sticky cohort
+### 8.1. Random-Per-Request vs. Sticky Cohorts
 
-- **Random per request:** lộ vấn đề mixed-version, nhưng khó kiểm soát user journey và nhiễu khi nhìn lỗi.
-- **Stable cohort by tenant/client ID:** kiểm tra trải nghiệm end-to-end của nhóm cụ thể, dễ bật/tắt, nhưng có thể thiên lệch do cohort không đại diện.
-- **Route by API version:** hợp contract khi có version negotiation, nhưng cần kiểm tra failover/retry không phá pinned version.
+- **Random per request:** exposes mixed-version bugs, yet complicates tracing user journeys and adds noise to error rates.
+- **Stable cohort by tenant/client ID:** tests end-to-end experiences for specific groups and toggles cleanly, yet may be biased if the cohort is unrepresentative.
+- **Route by API version:** aligns with contracts when version negotiation exists, yet requires verifying failover/retries do not break pinned versions.
 
-Không đặt raw user ID, email hoặc token trong metric labels; có thể dùng **cohort ID không định danh** hoặc tags được kiểm soát.
+Never put raw user IDs, emails, or tokens into metric labels; use **non-identifying cohort IDs** or controlled tags.
 
-### 8.2. Lưu lượng ít không có nghĩa test đủ
+### 8.2. Low Traffic Does Not Mean Enough Testing
 
-Nếu endpoint hiếm chỉ nhận một request mỗi giờ, canary 1% khó kiểm tra nó. Có thể cần **synthetic contract probes** và replay có kiểm soát trong staging. Đồng thời, những route nhạy cảm như thanh toán thường cần gate chặt hơn health endpoints.
+If a rare endpoint receives one request per hour, a 1% canary barely touches it. Use **synthetic contract probes** and controlled staging replays. Meanwhile, sensitive routes like payments generally demand tighter gates than health endpoints.
 
-### 8.3. Đường dài gồm nhiều operations
+### 8.3. Multi-Operation User Journeys
 
-Một workflow có thể là:
+A workflow might run:
 
 ~~~text
 POST /v1/orders -> GET /v1/orders/{id}
    -> PATCH /v1/orders/{id} -> webhook OrderConfirmed
 ~~~
 
-Nếu POST tới B còn GET/PATCH tới A, dữ liệu mới có thể gây lỗi. Test end-to-end cần thực hiện trên **các tổ hợp route thực tế** trong giai đoạn mixed traffic, không chỉ test mỗi endpoint trên B riêng.
+If POST hits B while GET/PATCH hit A, new data can trigger failures. Run end-to-end tests across **realistic route combinations** under mixed traffic, not just isolated endpoints on B.
 
-## 9. Ví dụ Orders API: thay đổi an toàn và thay đổi nguy hiểm
+## 9. Orders API Example: Safe Changes vs. Dangerous Changes
 
-Giả sử contract A hiện tại:
+Suppose current contract A:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -346,7 +346,7 @@ Idempotency-Key: key-p42
 {"externalOrderId":"P-42","items":[{"sku":"sku_1","quantity":2}]}
 ~~~
 
-Kết quả:
+Result:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -356,80 +356,80 @@ Content-Type: application/json
 {"id":"ord_42","status":"CREATED","items":[{"sku":"sku_1","quantity":2}]}
 ~~~
 
-B có yêu cầu bổ sung **deliveryInstructions** để hiện chú thích cho kho. Cách tương đối an toàn là:
+B needs to add **`deliveryInstructions`** to display warehouse notes. A relatively safe approach:
 
-- B **vẫn nhận request A** không có deliveryInstructions.
-- B cho phép field mới **optional**, không đổi ý nghĩa field cũ.
-- Nếu response thêm optional field, phải đánh giá clients có strict JSON parsing.
-- A có thể **bỏ qua** dữ liệu mới một cách an toàn khi đọc storage, hoặc schema storage phải không lộ khác biệt gây crash.
-- Cần có migration/worker policy trước khi B bắt đầu lưu hoặc phát dữ liệu mới.
+- B **still accepts A requests** lacking `deliveryInstructions`.
+- B keeps the new field **optional**, preserving meanings of existing fields.
+- If responses add an optional field, evaluate clients using strict JSON parsing.
+- A can **safely ignore** the new field when reading storage, or storage schemas avoid exposing differences that crash A.
+- Establish migration/worker policies before B begins saving or emitting new data.
 
-### 9.1. Ví dụ breaking change vì required field
+### 9.1. Breaking Change Example: Required Field
 
-B chuyển sang yêu cầu **deliveryInstructions** bắt buộc:
+B makes **`deliveryInstructions`** mandatory:
 
 ~~~json
 {
   "externalOrderId": "P-42",
   "items": [{"sku": "sku_1", "quantity": 2}],
-  "deliveryInstructions": "Giao quầy nhận"
+  "deliveryInstructions": "Drop at receiving dock"
 }
 ~~~
 
-Các client cũ không gửi field này sẽ bị từ chối. Canary có thể phát hiện tăng 422 ở B, nhưng nếu chỉ canary các đối tác mới, lỗi với C_old có thể không xuất hiện. **Không coi “request schema hợp OpenAPI mới” là bằng chứng backward compatibility**.
+Old clients omitting this field get rejected. A canary can spot rising 422s on B, yet if only new partners are in the canary cohort, `C_old` errors remain hidden. **Never treat "request matches the new OpenAPI schema" as proof of backward compatibility.**
 
-### 9.2. Ví dụ breaking change vì status code
+### 9.2. Breaking Change Example: Status Code
 
-A trả **201 Created**; B chuyển thành **202 Accepted** để chạy async. Đây không chỉ là thêm field: client cũ có thể kỳ vọng Location chỉ tới resource đã có, trong khi B mới trả job status URL. Cần version/opt-in, mapping adapter hoặc migration có phê duyệt.
+A returns **`201 Created`**; B changes to **`202 Accepted`** for async execution. This is more than adding a field: old clients may expect `Location` to point to the created resource, whereas B now returns a job status URL. Requires versioning/opt-in, a mapping adapter, or an approved migration.
 
-### 9.3. Ví dụ breaking change vì enum
+### 9.3. Breaking Change Example: Enum
 
-A chỉ trả các trạng thái:
+A returns only:
 
 ~~~json
 {"status":"CREATED"}
 ~~~
 
-B có thể trả:
+B might return:
 
 ~~~json
 {"status":"PARTIALLY_FULFILLED"}
 ~~~
 
-Một JSON Schema enum mới có thể đúng cho B nhưng **SDK cũ dạng closed enum** không hiểu. Muốn evolvable enums, cần hợp đồng và client fallback từ trước; không thể tự tuyên bố mở rộng enum luôn non-breaking.
+A new JSON Schema enum may be valid for B while **an older SDK with a closed enum** fails. Evolvable enums require upfront contract guarantees and client fallbacks; you cannot declare enum expansion universally non-breaking.
 
-### 9.4. Ví dụ tương thích dữ liệu trong rollback
+### 9.4. Data Compatibility Example During Rollback
 
-Nếu B lưu state PARTIALLY_FULFILLED vào DB, A không đọc được, thì rollback route về A vẫn lỗi. Cần một trong các chiến lược:
+If B writes `PARTIALLY_FULFILLED` into the DB and A cannot read it, routing back to A still fails. Pick one of these strategies:
 
-1. **Chưa ghi state mới** cho tới khi rollback window hết.
-2. A đã được nâng cấp trước để **đọc và xử lý an toàn** giá trị mới mà không đổi public behavior ngoài policy.
-3. Lưu dạng trung gian tương thích và mapping khi đọc/ghi.
-4. Có kế hoạch **data repair/forward-fix** đã kiểm chứng, có audit và không làm mất nghiệp vụ.
+1. **Hold off writing the new state** until the rollback window closes.
+2. Upgrade A beforehand to **read and handle safely** the new value without breaking public behavior outside policy.
+3. Persist in a compatible intermediate representation and map on read/write.
+4. Prepare a verified **data repair/forward-fix** plan with auditing and zero business loss.
 
-Không nên tự **đổi ngược PARTIALLY_FULFILLED thành CREATED** nếu đã có giao hàng một phần thật; đó là sửa sai dữ liệu nghiệp vụ để dễ rollback code và có thể gây double shipment.
+Never blindly **revert `PARTIALLY_FULFILLED` back to `CREATED`** if partial fulfillment actually occurred; that corrupts business facts for deployment convenience and risks duplicate shipments.
 
-## 10. Phân biệt kiểm thử contract tĩnh và kiểm thử thực thi
+## 10. Distinguishing Static Contract Tests from Execution Tests
 
-### 10.1. OpenAPI diff ở trước triển khai
+### 10.1. Pre-Deployment OpenAPI Diff
 
-So public spec A với B để phát hiện:
+Compare public specs A and B to catch:
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Thêm required request property | Client cũ thiếu field |
-| Xóa operation | Caller cũ nhận 404/405 |
-| Đổi type từ string sang integer | Serialization/SDK break |
-| Thêm enum response value | Closed-enum client break |
-| Đổi 201 sang 202 | Workflow và retry khác |
-| Thay auth scope | Client cũ mất quyền |
-| Thay error code/content type | Error handler khác |
-| Thay pagination/cursor schema | Đồng bộ bỏ sót/trùng |
-| Xóa hoặc đổi required response property | Deserializer fail |
+| Adding a required request property | Old clients lack the field |
+| Removing an operation | Old callers get 404/405 |
+| Changing type from string to integer | Serialization/SDK breakage |
+| Adding a response enum value | Closed-enum clients break |
+| Changing 201 to 202 | Workflow and retries differ |
+| Changing auth scopes | Old clients lose access |
+| Changing error codes/content types | Error handlers break |
+| Changing pagination/cursor schemas | Sync skips/duplicates items |
+| Removing or changing required response properties | Deserializers fail |
 
-Một spec diff tool không tự biết mọi business semantics. Cần review **default sort, idempotency, state machine, timeouts, authorization và side effects** ngoài schema.
+Spec diff tools miss many business semantics. Manually review **default sorting, idempotency, state machines, timeouts, authorization, and side effects** beyond schemas.
 
-### 10.2. Provider contract tests trên B
+### 10.2. Provider Contract Tests Against B
 
 ~~~text
 Given C_old-compatible create-order request
@@ -447,81 +447,80 @@ When GET order
 Then cannot obtain protected resource/data
 ~~~
 
-### 10.3. Consumer verification
+### 10.3. Consumer Verification
 
-Chạy các phiên bản SDK/client còn được hỗ trợ với B, không chỉ SDK mới nhất. Provider conformance có thể PASS OpenAPI B nhưng C_old vẫn fail nếu contract thực tế trước đó không chỉ được mô tả bằng spec.
+Run all still-supported SDK/client versions against B, not just the newest SDK. Provider conformance can PASS OpenAPI B while `C_old` still fails if prior real-world behavior relied on guarantees beyond the spec.
 
-### 10.4. Runtime contract assertions
+### 10.4. Runtime Contract Assertions
 
-Trong canary, có thể đo sampling conformance: **status/Content-Type/schema field missing**, nhưng không nên log toàn body chứa PII. Có thể kiểm tra ở gateway/sidecar/test client tùy kiến trúc; cần cân nhắc overhead và mọi phiên bản schema.
+During canaries, measure sampled conformance: **status/Content-Type/missing schema fields**, without logging full PII-bearing bodies. Run checks at gateways/sidecars/test clients depending on architecture, accounting for overhead and schema versions.
 
-### 10.5. Không lấy test mock thay provider thật
+### 10.5. Never Substitute Mocks for Real Providers
 
-Mock sinh từ spec B có thể trả đúng mẫu, còn gateway B thực tế trả 422 HTML hoặc thiếu Location. Phải test **đường HTTP thật xuyên các tầng cần thiết**.
+Mocks generated from spec B return ideal samples, while B's real gateway might return 422 HTML or omit `Location`. Test the **real HTTP path across required layers**.
 
+## 11. Designing API Contract SLIs During Canaries
 
-## 11. Thiết kế SLI cho hợp đồng API khi canary
+An SLI (**Service Level Indicator**) measures live behavior. HTTP 5xx rate is a useful SLI, yet cannot determine whether a contract change broke consumers.
 
-SLI (**Service Level Indicator**) là số đo để đánh giá hành vi thực tế. Tỷ lệ HTTP 5xx là một SLI hữu ích, nhưng không đủ để xác định một thay đổi hợp đồng có phá consumer hay không.
+### 11.1. SLIs to Separate
 
-### 11.1. Các SLI nên phân biệt
-
-| Nhóm | Ví dụ | Điều nó phát hiện |
+| Group | Example | What it detects |
 | --- | --- | --- |
-| **Provider conformance** | Tỷ lệ response sai schema/status/media type | Provider lệch public spec |
-| **Consumer deserialization** | Lỗi SDK parse enum/type | Client cũ không đọc được B |
-| **Validation errors** | Tỷ lệ 400/415/422 trên request đã hợp lệ với A | Breaking input contract |
-| **Authorization** | 401/403/404 tăng có phân nhóm | Scope/tenant policy đổi |
-| **Domain conflicts** | 409/412 tăng ngoài kỳ vọng | State/precondition drift |
-| **Transport/system** | 5xx, connection reset, timeout | Availability/regression |
-| **Latency** | p50/p95/p99 theo operation | Deadline của caller |
-| **Retry amplification** | Attempts trên một logical operation | Idempotency/reliability regression |
-| **Business outcome** | Order create success/duplicate rate | Side effects sai |
-| **Event consumers** | Deserialization failures, DLQ, lag | Async contract break |
-| **Data rollback compatibility** | Count record B mà A không đọc được | Rollback safety |
-| **Security** | Denied access và suspected cross-tenant exposure | Privacy/authorization regression |
+| **Provider conformance** | Rate of responses violating schema/status/media type | Provider drifts from public spec |
+| **Consumer deserialization** | SDK enum/type parse errors | Old clients cannot read B |
+| **Validation errors** | 400/415/422 rate on requests valid under A | Breaking input contract |
+| **Authorization** | Segmented 401/403/404 spikes | Scope/tenant policy shifts |
+| **Domain conflicts** | Unexpected 409/412 growth | State/precondition drift |
+| **Transport/system** | 5xx, connection resets, timeouts | Availability/regressions |
+| **Latency** | p50/p95/p99 by operation | Caller deadlines |
+| **Retry amplification** | Attempts per logical operation | Idempotency/reliability regressions |
+| **Business outcomes** | Order create success/duplicate rates | Wrong side effects |
+| **Event consumers** | Deserialization failures, DLQ, lag | Async contract breakage |
+| **Data rollback compatibility** | Count of B records A cannot read | Rollback safety |
+| **Security** | Denied accesses and suspected cross-tenant exposure | Privacy/authorization regressions |
 
-### 11.2. Dùng denominator đúng
+### 11.2. Use the Right Denominator
 
-Tỷ lệ lỗi 422 chung có thể tăng vì B đang nhận nhiều request sai vốn đã tồn tại. Để nói “B phá request contract”, nên so theo **operation, client version, tenant cohort, request shape class** và tương quan với A, không chỉ tổng toàn dịch vụ.
+Overall 422 rates can rise simply because B happens to receive more pre-existing bad requests. To conclude "B broke the request contract," slice by **operation, client version, tenant cohort, and request shape class** and compare against control A, rather than service-wide totals.
 
-Ví dụ:
+Example:
 
 ~~~text
 request_contract_rejection_rate(B, POST /orders, old-sdk)
-  = số request old-sdk bị reject vì shape trên B
-    / tổng request old-sdk POST /orders tới B
+  = old-sdk requests rejected for shape on B
+    / total old-sdk POST /orders requests to B
 
 control:
 request_contract_rejection_rate(A, POST /orders, old-sdk)
 ~~~
 
-Chỉ so sánh hai tỷ lệ khi traffic composition đủ tương đồng, hoặc đã phân tầng/điều chỉnh cho sự khác nhau.
+Compare the two rates only when traffic composition is similar or stratified/adjusted for differences.
 
-### 11.3. Lỗi 4xx không phải lúc nào cũng do release
+### 11.3. Not Every 4xx Is Caused by the Release
 
-- Client gửi JSON lỗi có thể tạo 400 bình thường.
-- Caller nhập quantity sai có thể tạo 422 bình thường.
-- Token hết hạn có thể tạo 401 bình thường.
-- Người dùng thao tác cùng đơn có thể tạo 409/412 bình thường.
+- Clients sending malformed JSON normally trigger 400.
+- Callers passing invalid quantities normally trigger 422.
+- Expired tokens normally trigger 401.
+- Concurrent edits on the same order normally trigger 409/412.
 
-Cần **contract error code** và context đủ để phân biệt **expected rejections** với **new incompatibility**. Không tự kết luận mọi 4xx là lỗi backend hoặc bỏ qua mọi 4xx khi đánh giá rollout.
+Maintain **contract error codes** and context to distinguish **expected rejections** from **new incompatibilities**. Never treat every 4xx as a backend bug or ignore all 4xx when grading a rollout.
 
-### 11.4. Mẫu số nhỏ và kết luận quá sớm
+### 11.4. Small Denominators and Premature Conclusions
 
-Canary chỉ có 20 requests không đủ chứng minh một bug xảy ra 0,1% sẽ không xuất hiện. Một đợt traffic thấp có thể cần:
+A canary with 20 requests cannot prove a 0.1% bug will not happen. Low-traffic stages may need:
 
-- Cửa sổ quan sát dài hơn.
-- Synthetic probes chạy các operation hiếm.
-- Consumer verification ngoài traffic thực.
-- Chọn cohort rủi ro cao có kiểm soát.
-- **Manual gate** khi rủi ro business lớn mà thống kê chưa đủ.
+- Longer observation windows.
+- Synthetic probes exercising rare operations.
+- Offline consumer verification.
+- Controlled high-risk cohort selection.
+- **Manual gates** when business risk is high and statistics are insufficient.
 
-Không chọn ngưỡng phần trăm/size chỉ vì dễ cấu hình; phải gắn với **traffic volume, effect size, false-positive/false-negative cost và SLO**.
+Never pick percentage/sample thresholds just because they are easy to configure; tie them to **traffic volume, effect size, false-positive/false-negative costs, and SLOs**.
 
-## 12. Metrics và ví dụ truy vấn theo phiên bản
+## 12. Versioned Metrics and Query Examples
 
-Một bộ metrics minh họa:
+An illustrative metric set:
 
 ~~~text
 http_server_requests_total{service="orders",route="/v1/orders",method="POST",status="201",version="A"}
@@ -533,11 +532,11 @@ api_idempotency_duplicate_total{operation="create_order",version="B"}
 api_worker_message_decode_error_total{event="OrderCreated",worker_version="A"}
 ~~~
 
-Đây là **tên và nhãn giả định**, không phải metrics mặc định của mọi framework. Bộ đo thực tế phải có **ownership, cardinality budget và privacy review**.
+These are **hypothetical names and labels**, not default metrics across frameworks. Production instrumentation requires **ownership, cardinality budgets, and privacy reviews**.
 
-### 12.1. So tỷ lệ 5xx theo phiên bản
+### 12.1. Comparing 5xx Rates by Version
 
-Một truy vấn PromQL minh họa (giả sử metric tên **http_server_requests_total** và có labels như trên):
+Illustrative PromQL query (assuming **`http_server_requests_total`** exists with the labels above):
 
 ~~~promql
 sum by (version) (
@@ -559,9 +558,9 @@ clamp_min(
 )
 ~~~
 
-Phép chia theo **version** giúp xem B khác A, nhưng cần xét confidence/sample size và phân tầng traffic.
+Dividing by **`version`** compares B against A, though confidence/sample size and traffic stratification still matter.
 
-### 12.2. Tỷ lệ contract violation theo route/version
+### 12.2. Contract Violation Rate by Route/Version
 
 ~~~promql
 sum by (version, route) (
@@ -580,9 +579,9 @@ clamp_min(
 )
 ~~~
 
-Nếu sampling chỉ validate 10% response, **mẫu số phải tương ứng với số responses thực sự được kiểm tra**, hoặc metrics phải được diễn giải như tần suất observation chứ không báo “tỷ lệ mọi response”. Công thức trên minh họa khi mỗi response được kiểm tra và counter vi phạm được phát đúng một lần theo policy; không mặc định áp vào dữ liệu sampled.
+If sampling validates only 10% of responses, **the denominator must match the actually inspected responses**, or metrics must be interpreted as observation frequencies rather than claiming "fraction of all responses." The formula above illustrates 100% response validation with one violation emitted per policy; do not apply it verbatim to sampled data.
 
-### 12.3. p95 latency theo version
+### 12.3. p95 Latency by Version
 
 ~~~promql
 histogram_quantile(
@@ -596,18 +595,18 @@ histogram_quantile(
 )
 ~~~
 
-p95 có thể chịu ảnh hưởng mix request; một version có nhiều request nặng hơn sẽ có p95 cao hơn dù code không chậm hơn. Cần so trên **route, method, request size/cost class và cohort**.
+p95 is sensitive to request mix; a version receiving heavier requests shows higher p95 even if code is not slower. Compare across **route, method, request size/cost class, and cohort**.
 
-### 12.4. Các nhãn không nên dùng
+### 12.4. Labels to Avoid
 
-Tránh dùng **user_id, email, order_id, raw tenant_id, full request path, trace_id, Idempotency-Key, bearer token** làm label cho metrics. Chúng gây **cardinality explosion** và có thể rò dữ liệu. Dùng route template, status class, version, client family, cohort có giới hạn.
+Avoid **`user_id`, `email`, `order_id`, raw `tenant_id`, full request path, `trace_id`, `Idempotency-Key`, bearer tokens** as metric labels. They cause **cardinality explosions** and can leak data. Use bounded route templates, status classes, versions, client families, and cohorts.
 
-### 12.5. Ngưỡng ví dụ không phải chuẩn ngành
+### 12.5. Example Thresholds Are Not Industry Standards
 
-Một kế hoạch có thể đặt:
+A rollout plan might specify:
 
 ~~~yaml
-# Ví dụ đề xuất gate; phải hiệu chỉnh bằng baseline/SLO thực tế.
+# Proposed gate example; calibrate against real baselines and SLOs.
 guardrails:
   response_contract_violation:
     max_count: 0
@@ -622,58 +621,58 @@ guardrails:
   on_insufficient_data: pause_for_manual_review
 ~~~
 
-Một contract violation có tác động bảo mật hoặc mất dữ liệu cần **chặn ngay** dù chưa đủ samples; các ngưỡng latency/5xx tùy SLO và dữ liệu traffic. **Không sử dụng các con số minh họa như khuyến nghị mặc định**.
+A contract violation impacting security or data loss must **halt immediately** even before hitting sample minimums; latency/5xx thresholds depend on SLOs and traffic. **Never treat illustrative numbers as default recommendations.**
 
-## 13. Tracing: theo dõi một request đi qua A/B và downstream
+## 13. Tracing: Following a Request Across A/B and Downstreams
 
-Metrics cho biết xu hướng; **distributed tracing** giúp xác định một failure xảy ra ở đâu.
+Metrics show trends; **distributed tracing** pinpoints where a failure happened.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant C as Client SDK cũ
+    participant C as Old Client SDK
     participant G as Gateway
     participant B as Orders B canary
     participant DB as Database
     participant W as Worker A
     C->>G: POST /orders (traceparent)
     G->>B: Route canary + trace context
-    B->>DB: Commit order state mới
+    B->>DB: Commit new order state
     DB-->>B: Committed
-    B-->>G: 201 + JSON status mới
+    B-->>G: 201 + new JSON status
     G-->>C: 201 response
-    Note over C: SDK parse enum lỗi
+    Note over C: SDK fails parsing enum
     B-->>W: Async event v2
-    Note over W: Worker A không decode event
+    Note over W: Worker A fails decoding event
 ~~~
 
-Trên traces server, B có thể báo 201 success; lỗi deserialize xuất hiện **sau khi client nhận body**. Vì vậy cần client-side telemetry/consumer verification để phát hiện, không chỉ traces server.
+In server traces, B may report 201 success; the deserialization failure happens **after the client receives the body**. Client-side telemetry/consumer verification is therefore needed alongside server traces.
 
-### 13.1. Span attributes hữu ích
+### 13.1. Useful Span Attributes
 
-- **service.name**, **service.version** hoặc deployment revision.
+- **`service.name`**, **`service.version`**, or deployment revision.
 - HTTP method, route template, status code.
-- API/contract version được negotiation.
-- Feature flag hoặc cohort **ID không nhạy cảm**.
-- Stable operation kind, schema version của message.
-- Error category **contract_error / auth_error / timeout** thay vì raw content.
-- Trace context liên kết gateway, provider, DB và worker nếu được phép.
+- Negotiated API/contract version.
+- Feature flag or non-sensitive **cohort ID**.
+- Stable operation kind, message schema version.
+- Error category **`contract_error` / `auth_error` / `timeout`** instead of raw contents.
+- Trace context linking gateway, provider, DB, and workers where permitted.
 
-### 13.2. Correlation ID khác trace ID
+### 13.2. Correlation IDs Differ from Trace IDs
 
-Một API có thể phát **X-Request-Id** để hỗ trợ khách hàng báo lỗi; distributed tracing thường dùng **W3C Trace Context traceparent** để liên kết spans. Hai cơ chế có thể phối hợp; không giả định client biết trace nội bộ nếu chưa cho phép công bố.
+An API can emit **`X-Request-Id`** so customers can report errors; distributed tracing typically uses **W3C Trace Context `traceparent`** to link spans. Both can work together; do not assume clients understand internal trace IDs unless intentionally published.
 
-### 13.3. Khi nào không được ghi payload?
+### 13.3. When Must Payloads Never Be Logged?
 
-Không ghi full Authorization, cookies, credit card, dữ liệu đơn/địa chỉ người mua, request body hoặc response body vào trace attributes theo mặc định. Nếu cần debug schema mismatch, ghi **operationId, JSON Pointer path, violation keyword, schema version** đã sanitize.
+Never log full `Authorization` headers, cookies, credit cards, buyer details/addresses, request bodies, or response bodies into trace attributes by default. When debugging schema mismatches, log sanitized **`operationId`, JSON Pointer path, violation keyword, and schema version**.
 
-### 13.4. Một lỗi có thể đi qua nhiều services
+### 13.4. One Bug Can Span Multiple Services
 
-Nếu B tạo event schema mới mà worker A không decode được, span/metric của HTTP API có thể vẫn thành công. Cần telemetry **end-to-end đến consumer async**, không kết luận chỉ bằng request trace đầu tiên.
+If B emits a new event schema that worker A cannot decode, the HTTP API's spans and metrics may still look successful. Extend telemetry **end-to-end through async consumers**, never concluding safety from the initial HTTP trace alone.
 
-## 14. Logs: giúp chẩn đoán mà không thành rủi ro bảo mật
+## 14. Logs: Aiding Diagnosis Without Creating Security Risk
 
-Một log contract violation có cấu trúc:
+A structured contract violation log:
 
 ~~~json
 {
@@ -692,25 +691,25 @@ Một log contract violation có cấu trúc:
 }
 ~~~
 
-Đây là log mẫu **không chứa body, token hay định danh khách hàng thật**. Những identifiers trong ví dụ không được xem là tài liệu về ID thực tế của hệ thống.
+This sample log **contains no bodies, tokens, or real customer identifiers**. Identifiers in examples must never be treated as documentation of real system IDs.
 
-### 14.1. Lỗi cần có mã máy đọc được
+### 14.1. Errors Need Machine-Readable Codes
 
-Các nhóm lỗi có thể gồm:
+Error groups can include:
 
-- **REQUEST_SCHEMA_REJECTED**: input sai shape.
-- **RESPONSE_SCHEMA_VIOLATION**: provider trả output không khớp.
-- **UNDOCUMENTED_STATUS**: status không thuộc contract.
-- **ERROR_CONTENT_TYPE_MISMATCH**: 4xx/5xx sai media type.
-- **CLIENT_DESERIALIZATION_FAILURE**: SDK không hiểu response.
-- **EVENT_SCHEMA_DECODE_FAILURE**: worker không hiểu event.
-- **ROLLBACK_READ_INCOMPATIBLE**: A không đọc được dữ liệu B đã ghi.
+- **`REQUEST_SCHEMA_REJECTED`**: invalid input shape.
+- **`RESPONSE_SCHEMA_VIOLATION`**: provider returned mismatched output.
+- **`UNDOCUMENTED_STATUS`**: status outside the contract.
+- **`ERROR_CONTENT_TYPE_MISMATCH`**: wrong 4xx/5xx media type.
+- **`CLIENT_DESERIALIZATION_FAILURE`**: SDK failed to parse response.
+- **`EVENT_SCHEMA_DECODE_FAILURE`**: worker failed to parse event.
+- **`ROLLBACK_READ_INCOMPATIBLE`**: A cannot read data written by B.
 
-Từ vựng mã lỗi này chỉ là ví dụ; team cần **catalog versioned và quy tắc dedup** để metrics ổn định.
+This vocabulary is illustrative only; teams need a **versioned catalog and deduplication rules** so metrics stay stable.
 
-### 14.2. Nên ghi dữ liệu nào để điều tra?
+### 14.2. What Data Should Be Logged for Investigation?
 
-Ít nhất:
+At minimum:
 
 ~~~text
 timestamp, service, deployment/version, route, operation ID,
@@ -718,45 +717,45 @@ response status, error category, contract version,
 request/correlation ID, synthetic/cohort source, severity
 ~~~
 
-Với dữ liệu người dùng hoặc ID giao dịch, lưu ở hệ thống audit chuyên dụng theo quy định và chỉ tham chiếu có kiểm soát; không đưa trực tiếp vào labels/log công khai.
+For user data or transaction IDs, store them in dedicated compliant audit systems and reference them under access control; never put them directly into labels/public logs.
 
-### 14.3. Log volume khi canary thất bại
+### 14.3. Log Volume When a Canary Fails
 
-Một bug response schema có thể tạo một log cho mỗi request. Cần sampling/rate limiting hoặc aggregation, giữ số liệu đếm chính xác để không làm hệ thống logging quá tải. Khi sampling, **không suy count chính xác từ số log đã lưu** nếu không có counter độc lập.
+A response schema bug can emit a log per request. Use sampling/rate limiting or aggregation while keeping accurate counts so logging pipelines do not overload. When sampling, **do not infer exact counts from saved logs** without an independent counter.
 
-## 15. So canary với control: tránh kết luận sai
+## 15. Comparing Canary to Control: Avoiding False Conclusions
 
-Một rollout có thể bị dừng vì ngẫu nhiên B nhận nhiều requests nặng, trong khi A nhận các request nhẹ; hoặc canary có số lượng quá nhỏ dẫn tới không phát hiện lỗi thật.
+A rollout might be halted because B randomly received heavier requests while A got light ones, or because canary sample counts were too small to spot real bugs.
 
-### 15.1. So những đối tượng tương đương
+### 15.1. Compare Equivalent Populations
 
-Nên nhóm theo:
+Group by:
 
-- Method và route template.
+- Method and route template.
 - Client family/version.
 - API contract/feature version.
-- Request size/complexity class (không cần log payload).
-- Authenticated/anonymous traffic nếu có nghĩa.
-- Cohort/routing region/zone nếu ảnh hưởng.
-- Hình thức xử lý sync/async, trạng thái dữ liệu.
+- Request size/complexity class (without logging payloads).
+- Authenticated vs. anonymous traffic where meaningful.
+- Routing cohort/region/zone if relevant.
+- Sync vs. async execution and data states.
 
-**Không dùng tenant thô làm metric label cardinality cao**; có thể phân loại theo cohort đã duyệt.
+**Never use raw tenants as high-cardinality metric labels**; classify into approved cohorts instead.
 
-### 15.2. Những loại sai lệch mạnh khác thống kê
+### 15.2. Severe Failures Differ from Statistical Noise
 
-Một trace/probe cho thấy **P_B trả dữ liệu tenant A cho tenant B** là bằng chứng nghiêm trọng cần tạm dừng ngay. Không cần đợi p-value hay sample size 1.000. Trong khi đó, p95 tăng 5% có thể cần đánh giá thêm trước khi rollback.
+One trace/probe showing **`P_B` returned Tenant A's data to Tenant B** is critical evidence requiring an immediate pause. Never wait for p-values or 1,000 samples. Meanwhile, a 5% p95 uptick may warrant closer statistical evaluation before rolling back.
 
-### 15.3. Nhiễu ngoại sinh
+### 15.3. Exogenous Noise
 
-Một downstream payment đang chậm có thể ảnh hưởng cả A và B. So **control A** trong cùng thời gian giúp phân biệt lỗi mới do release với outage chung, nhưng nếu B gọi downstream mới thì có thể có dependency risk riêng. Luôn đặt nhận định trong causal model, không chỉ từ hai đồ thị.
+A slow downstream payment provider affects both A and B. Comparing **control A** over the same window separates release bugs from shared outages—though if B calls a new downstream, B carries distinct dependency risk. Always frame conclusions within a causal model, not just two charts side by side.
 
-### 15.4. Canary success phải có nghĩa có thể kiểm thử
+### 15.4. Canary Success Must Have Testable Meaning
 
-Không viết “không có alert trong 10 phút” là success tuyệt đối. Cần xác định **đủ requests tới những endpoints nào, từng client version nào, các semantic probes nào đã chạy và không có critical violations**.
+Never define `"no alerts for 10 minutes"` as absolute success. Specify **sufficient requests across which endpoints, which client versions, which semantic probes ran, and zero critical violations**.
 
-## 16. Thiết kế release metadata và gắn kết artifact
+## 16. Designing Release Metadata and Linking Artifacts
 
-Một release manifest minh họa:
+An illustrative release manifest:
 
 ~~~yaml
 release:
@@ -779,100 +778,100 @@ release:
     target_event_versions: [1]
 ~~~
 
-Cần phân biệt:
+Distinguish:
 
-- **Contract version**: artifact hứa với consumers.
-- **Build/deployment version**: mã nguồn thực thi.
-- **Database migration version**: storage đã có gì.
-- **Event schema version**: messages có gì.
-- **Feature flags**: behavior nào đã bật.
-- **Routing state**: ai đang nhận traffic.
+- **Contract version**: artifact promised to consumers.
+- **Build/deployment version**: executable code.
+- **Database migration version**: what storage currently holds.
+- **Event schema version**: what messages carry.
+- **Feature flags**: which behaviors are turned on.
+- **Routing state**: who receives traffic.
 
-**Không suy tất cả versions từ một chuỗi “1.8.0”**. Có thể nhiều builds tuân cùng public contract, hoặc một build hỗ trợ nhiều contract versions.
+**Never infer all versions from a single `"1.8.0"` string.** Multiple builds can implement one public contract, or one build can serve multiple contract versions.
 
-### 16.1. Gate chỉ so nếu biết version thực
+### 16.1. Gates Only Compare Meaningfully When True Versions Are Known
 
-Nếu B chạy schema 1.8 nhưng synthetic probe đang dùng 1.7, một failure cần được chẩn đoán là **backward compatibility violation**, không tự đổi probe thành 1.8 rồi cho qua.
+If B runs schema 1.8 while a synthetic probe runs 1.7, a failure must be diagnosed as a **backward-compatibility violation**, never "fixed" by updating the probe to 1.8 to turn the gate green.
 
-### 16.2. Không tin “latest” của portal
+### 16.2. Do Not Trust Portal "Latest" URLs
 
-Spec docs dùng URL latest có thể cập nhật trước backend. Mọi release/probe cần tham chiếu **immutable approved spec ID/hash** để kiểm chứng đúng lời hứa tại thời điểm đó.
+Spec docs at a `latest` URL can update ahead of the backend. Every release/probe must pin **immutable approved spec IDs/hashes** to verify exact commitments at that point in time.
 
-### 16.3. Trace release qua nhiều environments
+### 16.3. Tracing Releases Across Environments
 
-Một build có thể qua dev → staging → canary → production với config khác nhau. Cùng image không đảm bảo behavior giống nhau khi auth, feature flags, DB migration, CDN và event workers khác nhau. Gắn **config snapshot/feature-state** (không có secrets) vào release audit.
+One build may traverse dev → staging → canary → production with different configs. Identical container images do not guarantee identical behavior when auth, feature flags, DB migrations, CDNs, and event workers differ. Attach **config/feature-state snapshots** (excluding secrets) to release audits.
 
-## 17. API compatibility khi nhiều versions chạy song song
+## 17. API Compatibility While Multiple Versions Run Concurrently
 
-### 17.1. Provider phải nhận request cũ nếu client cũ vẫn được hỗ trợ
+### 17.1. Providers Must Accept Legacy Requests While Legacy Clients Are Supported
 
-Giả sử A chấp nhận:
+Suppose A accepts:
 
 ~~~json
 {"externalOrderId":"P-42","items":[{"sku":"sku_1","quantity":2}]}
 ~~~
 
-B chỉ chấp nhận:
+B requires:
 
 ~~~json
 {"externalOrderId":"P-42","items":[{"sku":"sku_1","quantity":2}],"warehouseId":"W-1"}
 ~~~
 
-và đánh dấu warehouseId required. C_old không biết field mới có thể liên tục nhận 422 khi B được canary. Muốn rollout êm, **warehouseId có thể optional, có default server-side rõ hoặc dùng /v2/opt-in**, tùy domain.
+and marks `warehouseId` required. `C_old`, unaware of the new field, repeatedly hits 422 once B enters canary. For a smooth rollout, **`warehouseId` should stay optional, use a clear server-side default, or use `/v2`/opt-in**, depending on domain semantics.
 
-### 17.2. Client mới có thể tới server cũ
+### 17.2. New Clients May Hit Old Servers
 
-Nếu C_new gửi **warehouseId** đến A, A có thể reject unknown fields. Để tránh, chỉ cho C_new bật behavior khi chắc chắn route tới B, hoặc dùng **feature negotiation/capability discovery**, compatibility adapter và fallbacks. Không chỉ nghĩ B phải backward compatible mà quên **forward request compatibility** trong mixed deployment.
+If `C_new` sends **`warehouseId`** to A, A may reject unknown fields. To prevent that, let `C_new` enable the new behavior only when guaranteed to route to B, or use **feature negotiation/capability discovery**, compatibility adapters, and fallbacks. Never think only about B's backward compatibility while forgetting **forward request compatibility** during mixed deployments.
 
-### 17.3. Query parameters, sorting và cursor
+### 17.3. Query Parameters, Sorting, and Cursors
 
-Một canary đổi default sorting của list response có thể gây duplicated/missing items qua các pages nếu page 1 đến A, page 2 đến B. Cần ổn định sorting/cursor contract; nếu cursor mã hóa schema version, A và B phải decode đúng trong giai đoạn cả hai phục vụ, hoặc router pin một phiên đọc.
+A canary changing default list sorting can produce duplicate or skipped items across pages if page 1 hits A and page 2 hits B. Keep sorting/cursor contracts stable; if cursors encode schema versions, A and B must both decode them while coexisting, or routers must pin the reading session.
 
-### 17.4. Caching và response validators
+### 17.4. Caching and Response Validators
 
-Cùng URL /v1/orders/{id} có thể bị CDN/browser cache. Nếu B đổi representation nhưng ETag hoặc **Vary**/cache keys không phản ánh variant, client có thể nhận body không phù hợp. Rollback route không tự invalidate cached B response. Cần chọn Cache-Control theo dữ liệu, plan purge khi cần và không cho shared cache rò dữ liệu tenant.
+The same `/v1/orders/{id}` URL can be cached by CDNs/browsers. If B alters the representation yet `ETag` or **`Vary`/cache keys** fail to distinguish variants, clients receive incompatible bodies. Route rollbacks do not automatically purge cached B responses. Match `Cache-Control` to data semantics, plan cache purges if needed, and prevent shared caches from leaking tenant data.
 
-### 17.5. Authn/authz tương thích
+### 17.5. Authn/Authz Compatibility
 
-B có thể thêm scope bắt buộc **orders:read:v2** khiến token cũ thiếu quyền. Canary sẽ thấy 403 tăng nhưng 5xx vẫn bằng 0. Review scopes/deprecation, khai báo security trong OpenAPI và kiểm tra tenant-level auth ngay trước release.
+B might add a mandatory scope **`orders:read:v2`**, causing existing tokens to lose access. Canary dashboards will show rising 403s while 5xx stays 0. Review scopes/deprecations, declare security in OpenAPI, and test tenant-level auth before release.
 
-### 17.6. HTTP preconditions và retries
+### 17.6. HTTP Preconditions and Retries
 
-Nếu B đổi ETag format hoặc version semantics, A cần xử lý conditional requests với validators đã phát khi client retry sau rollback. Client có thể giữ If-Match từ B, request tiếp theo vào A; nếu A coi tag không hợp lệ rồi ghi vô điều kiện là lỗi concurrency. **Validator là opaque**; server phải bảo vệ preconditions hoặc từ chối an toàn, không bỏ check.
+If B alters ETag formatting or version semantics, A must safely handle conditional requests carrying validators B issued when clients retry after rollback. A client holding `If-Match` from B may hit A next; if A treats the tag as invalid and performs an unconditional write, concurrency breaks. **Validators are opaque**; servers must enforce preconditions or reject safely, never skipping the check.
 
-## 18. Database expand–migrate–contract để hỗ trợ rollback
+## 18. Database Expand–Migrate–Contract to Support Rollbacks
 
-Đây là một trong những phần quan trọng nhất của phát hành theo giai đoạn. Nếu B yêu cầu database schema mới ngay lập tức và xóa columns A còn dùng, rollback A sẽ thất bại.
+This is one of the most critical parts of staged rollouts. If B immediately demands a new database schema and drops columns A relies on, rolling back to A fails.
 
-### 18.1. Thứ tự an toàn thường gặp
+### 18.1. Common Safe Ordering
 
 ~~~mermaid
 flowchart TD
-    A["DB schema cũ + provider A"] --> E["EXPAND: thêm khả năng lưu/đọc tương thích"]
-    E --> R["Deploy A' đọc được cả dạng cũ/mới"]
-    R --> B["Deploy B canary nhưng chưa emit dữ liệu mới không tương thích"]
-    B --> M["MIGRATE: backfill, verify, giới hạn new writes"]
-    M --> F["Enable B behavior sau khi rollback window phù hợp"]
-    F --> C["CONTRACT: dọn fields/rules cũ khi mọi consumer đã nâng"]
+    A["Old DB schema + provider A"] --> E["EXPAND: add compatible storage/read support"]
+    E --> R["Deploy A' able to read both old and new shapes"]
+    R --> B["Deploy B canary without emitting incompatible new data"]
+    B --> M["MIGRATE: backfill, verify, bound new writes"]
+    M --> F["Enable B behavior after suitable rollback window"]
+    F --> C["CONTRACT: clean up old fields/rules once all consumers upgraded"]
 ~~~
 
-Mô hình này mô tả một con đường phổ biến. Từng bước phải phù hợp DB cụ thể, zero-downtime khả năng, indexes, write load và rollback strategy.
+This model illustrates a common path. Each step must match your specific database, zero-downtime capabilities, indexes, write load, and rollback strategy.
 
-### 18.2. EXPAND: thay đổi cộng thêm
+### 18.2. EXPAND: Additive Changes
 
-Ví dụ A dùng cột **customer_note**, B muốn thêm **delivery_instructions**.
+For instance, A uses **`customer_note`**, and B wants to add **`delivery_instructions`**.
 
 ~~~sql
--- Ví dụ PostgreSQL; phải đánh giá lock/runtime trước production.
+-- PostgreSQL example; evaluate locks/runtime before production.
 ALTER TABLE orders
 ADD COLUMN delivery_instructions TEXT NULL;
 ~~~
 
-A thường vẫn hoạt động khi có thêm nullable column. Nhưng không mặc định mọi ALTER TABLE đều miễn phí hoặc zero-lock; cần đo rủi ro migration thực tế.
+A usually continues working with an added nullable column. Never assume every `ALTER TABLE` is free or zero-lock; measure real migration risks.
 
-### 18.3. DUAL READ / ADAPTER: cả hai dạng có thể được xử lý
+### 18.3. DUAL READ / ADAPTER: Both Formats Handled
 
-Trong giai đoạn chuyển đổi:
+During transition:
 
 ~~~text
 A-compatible reader:
@@ -881,73 +880,73 @@ A-compatible reader:
 
 B reader:
   prefer delivery_instructions if present
-  otherwise map from customer_note when business semantics tương đương
+  otherwise map from customer_note when business semantics match
 ~~~
 
-**Chỉ map hai field nếu ý nghĩa thật sự tương đương**. Không áp dụng coalesce tùy tiện khi một field có semantics khác hoặc null/empty/missing có nghĩa riêng.
+**Map two fields only when business semantics are genuinely equivalent.** Never coalesce blindly if fields mean different things or if null/empty/missing carry distinct meanings.
 
-### 18.4. MIGRATE: backfill không làm nghẽn production
+### 18.4. MIGRATE: Backfill Without Overloading Production
 
-Một backfill lớn có thể:
+A large backfill can:
 
-- Lock rows, tăng query latency.
-- Tạo nhiều log/replication lag.
-- Tranh chấp tài nguyên với canary.
-- Gây false positives trong 5xx/p95.
-- Kích hoạt event listeners nếu implementation sai.
+- Lock rows and raise query latency.
+- Generate heavy logs/replication lag.
+- Contend for resources with the canary.
+- Trigger false positives in 5xx/p95.
+- Fire event listeners if poorly implemented.
 
-Cần batch size, retry policy, transaction boundaries, observability và cutover criteria. Backfill phải **idempotent, resumable** và có thể dừng an toàn.
+Use batch sizing, retry policies, transaction boundaries, observability, and cutover criteria. Backfills must be **idempotent, resumable**, and safely stoppable.
 
-### 18.5. CONTRACT: chỉ xóa đường cũ khi không cần rollback về A
+### 18.5. CONTRACT: Drop Legacy Paths Only When A Rollback Is No Longer Needed
 
-Sau khi mọi client/provider/worker đã thích nghi, rollback window đã đóng và audit data/usage, mới xóa cột cũ/constraint cũ theo quy trình riêng. Nếu drop column trong lúc A vẫn có thể được rollback vào, đường quay lui không còn an toàn.
+Only after all clients/providers/workers have adapted, the rollback window has closed, and data/usage are audited should old columns/constraints be dropped via their own change process. Dropping columns while A could still be rolled back destroys the safe rollback path.
 
-### 18.6. “Down migration” không phải lúc nào cũng đúng
+### 18.6. "Down Migrations" Are Not Always Right
 
-Thực hiện migration đảo ngược có thể **làm mất dữ liệu mới hoặc phá ràng buộc nghiệp vụ**. Nhiều khi rollback đúng là **rollback binary trong khi giữ DB expanded**, hoặc **forward-fix** có kiểm soát, chứ không drop schema mới cho giống ảnh chụp cũ.
+Running reverse migrations can **delete newly created data or break business invariants**. Often the right rollback is **rolling back binaries while keeping the expanded DB**, or performing a controlled **forward-fix**, rather than dropping new schema objects to mimic an old snapshot.
 
-## 19. Data shape, enum và state-machine compatibility
+## 19. Data Shape, Enum, and State-Machine Compatibility
 
-Schema database có thể vẫn đọc được về mặt kỹ thuật nhưng domain code A không hiểu giá trị mới.
+A database schema may remain technically readable while domain code A fails to understand new values.
 
-### 19.1. Ví dụ state mới
+### 19.1. New State Example
 
 ~~~text
 A states: CREATED -> CONFIRMED -> CANCELLED
-B adds:  CREATED -> PARTIALLY_FULFILLED -> CONFIRMED
+B adds:   CREATED -> PARTIALLY_FULFILLED -> CONFIRMED
 ~~~
 
-Nếu B lưu PARTIALLY_FULFILLED rồi rollback A, A có thể:
+If B persists `PARTIALLY_FULFILLED` and traffic rolls back to A, A may:
 
-- Throw unknown enum exception.
-- Map sai thành CREATED và phát lại xử lý.
-- Không hiển thị đơn.
-- Tự chuyển trạng thái không hợp lệ.
-- Gửi webhook sai.
+- Throw an unknown enum exception.
+- Mis-map it to `CREATED` and re-run fulfillment.
+- Hide the order from UIs.
+- Trigger invalid state transitions.
+- Emit broken webhooks.
 
-### 19.2. Trước khi phát trạng thái mới
+### 19.2. Before Emitting a New State
 
-Cần:
+You must:
 
-1. Triển khai A-compatible reader hoặc feature flag bảo đảm chưa lưu state mới trong rollback window.
-2. Thử **A đọc D_new** bằng fixtures và data migration tests.
-3. Xem ảnh hưởng tới queue workers, reporting, search indexes, exports.
-4. Thử hồi phục khi rollback giữa workflow.
-5. Xác định **không thể rollback hay cần forward-fix** nếu new state đã có tác động ngoài.
+1. Deploy an A-compatible reader or feature flag ensuring no new state is written during the rollback window.
+2. Test **A reading `D_new`** with fixtures and data migration tests.
+3. Check impact on queue workers, reporting, search indexes, and exports.
+4. Test mid-workflow rollback recovery.
+5. Identify **irreversible points or forward-fix needs** once new states trigger external effects.
 
-### 19.3. Không chuyển một sự kiện đã xảy ra về trạng thái cũ chỉ để đổi code
+### 19.3. Never Revert an Occurred Event to an Old State Just to Swap Code
 
-Nếu đơn đã giao một phần, biến thành chưa giao có thể làm xuất kho trùng. **Data correctness ưu tiên hơn tiện lợi deploy**. Cần audit/event history, compensation có căn cứ hoặc sửa phần mềm cũ để xử lý state mới an toàn.
+If an order has already partially shipped, rewriting it to unshipped risks double shipments. **Data correctness outweighs deployment convenience.** Use audit/event history, justified compensation, or upgrade older software to tolerate new states safely.
 
-### 19.4. Feature flags nên chặn writer trước khi chặn reader
+### 19.4. Feature Flags Should Gate Writers Before Readers
 
-Một chiến lược triển khai hữu ích là cho mọi phiên bản có thể **đọc** dữ liệu mới trước khi cho phép B **ghi** dữ liệu mới. Sau đó mới bật writer flag từng cohort. Điều này làm đường quay lui đáng tin hơn, nhưng phải bảo đảm A được triển khai với reader mới trước.
+A useful rollout pattern lets all live versions **read** new data formats before enabling B to **write** new data formats. Only then enable writer flags cohort by cohort. This makes rollbacks far more reliable, provided A was deployed with compatible readers first.
 
-## 20. Event schemas và workers trong rollout/rollback
+## 20. Event Schemas and Workers During Rollouts/Rollbacks
 
-Một HTTP contract có thể không đổi, nhưng provider B phát một **OrderConfirmed event** có field required mới. Worker A tiêu thụ event sẽ lỗi.
+An HTTP contract may stay unchanged while provider B emits an **`OrderConfirmed` event** with a new required field. Worker A consuming that event will fail.
 
-### 20.1. Event-contract compatibility
+### 20.1. Event-Contract Compatibility
 
 ~~~json
 {
@@ -959,38 +958,38 @@ Một HTTP contract có thể không đổi, nhưng provider B phát một **Ord
 }
 ~~~
 
-B muốn thêm **warehouseId**, nên cân nhắc:
+If B wants to add **`warehouseId`**, consider:
 
-- Thêm optional field mà consumers cũ có thể bỏ qua.
-- Phát event version mới trên channel/topic có version hoặc có version negotiation.
-- Cập nhật consumers trước khi producer phát event không tương thích.
-- Giữ consumer parsing có unknown-field policy phù hợp.
-- Không đổi nghĩa của eventType giữ nguyên version.
+- Adding it as an optional field that old consumers safely ignore.
+- Publishing a new event version on a versioned channel/topic or via version negotiation.
+- Upgrading consumers before producers emit incompatible events.
+- Configuring consumer parsers with appropriate unknown-field tolerance.
+- Never changing the meaning of an `eventType` under the same version.
 
-### 20.2. Producer B dừng không xóa event B đã phát
+### 20.2. Stopping Producer B Does Not Erase Events B Already Emitted
 
-Sau rollback B → A, event mới có thể vẫn nằm trong:
+After rolling back B → A, new events may still sit in:
 
-- Queue partition.
-- Dead-letter queue.
-- Retry scheduler.
-- Outbox chưa publish.
-- External webhook delivery system.
-- Consumer lag backlog.
+- Queue partitions.
+- Dead-letter queues.
+- Retry schedulers.
+- Unpublished outboxes.
+- External webhook delivery queues.
+- Consumer lag backlogs.
 
-**Đường quay lui phải bao gồm draining, version-aware consumers, dead-letter triage và dedup**, không chỉ đổi HTTP routing.
+**Rollback paths must cover draining, version-aware consumers, dead-letter triage, and deduplication**, not just HTTP routing changes.
 
-### 20.3. Delivery semantics và duplicates
+### 20.3. Delivery Semantics and Duplicates
 
-Một consumer có thể nhận cùng event nhiều lần. Khi triển khai B và rollback, retry/resume càng dễ xảy ra duplication. Dùng **eventId/idempotent consumer** và transaction phù hợp; schema validation không ngăn double processing.
+Consumers can receive the same event multiple times. During B rollouts and rollbacks, retries and restarts increase duplication risk. Use **`eventId`/idempotent consumers** and proper transactions; schema validation alone does not prevent double processing.
 
-### 20.4. Webhook receivers là public consumers
+### 20.4. Webhook Receivers Are Public Consumers
 
-Đối tác nhận webhook có thể chưa triển khai parser cho event version mới. Nếu API provider bật một event type/status mới cho cohort bất kỳ, phải xem receiver có opt-in/versioning hoặc fallback hay không. Không dựa vào “chúng tôi đã update OpenAPI” nếu event hợp đồng thuộc **AsyncAPI/schema registry/webhook docs** riêng.
+Partners receiving webhooks may not yet handle new event version parsers. If the provider enables a new event type/status for a cohort, ensure receivers have opt-in/versioning or fallbacks. Do not rely on "we updated OpenAPI" if event contracts live in separate **AsyncAPI/schema registry/webhook docs**.
 
-### 20.5. Kiểm tra readiness của queue workers
+### 20.5. Checking Queue Worker Readiness
 
-Một deployment B có thể tạo event ngay khi worker A còn sống. Gate nên chạy test:
+A deployment of B can emit events while worker A is still live. Gates should test:
 
 ~~~text
 Given an event produced by B's enabled feature
@@ -1001,10 +1000,9 @@ Then either:
   AND rollback plan accounts for queued events already produced.
 ~~~
 
+## 21. Retries, Idempotency, and Mid-Flight Rollbacks
 
-## 21. Retry, idempotency và việc quay lui giữa chừng
-
-Một client có thể gửi POST đến B, B commit rồi mất response; client retry sau khi hệ thống đã quay traffic về A.
+A client sends POST to B, B commits yet loses the response; the client retries after traffic has already rolled back to A.
 
 ~~~mermaid
 sequenceDiagram
@@ -1027,94 +1025,94 @@ sequenceDiagram
     A-->>C: Safe duplicate response per contract
 ~~~
 
-Nếu A và B sử dụng **khác operation store/khác fingerprint algorithm/khác idempotency-key scope**, A có thể tạo **ord_43** dù cùng key. Đây là lỗi hợp đồng và side effect, không chỉ lỗi response schema.
+If A and B use **different operation stores, different payload fingerprint algorithms, or different `Idempotency-Key` scopes**, A could create **`ord_43`** despite the same key. That is a contract and side-effect failure, not merely a response schema bug.
 
-### 21.1. Idempotency behavior cần tương thích hai chiều
+### 21.1. Idempotency Behavior Must Be Bidirectionally Compatible
 
-- **Key scope**: theo tenant/principal/operation, không dùng chung ngoài dự kiến.
-- **Fingerprint**: payload tương đương được so giống nhau, kể cả optional fields mới.
-- **Retention**: bản ghi intent sống đủ lâu qua retry window và rollback.
-- **Replay outcome**: A biết phân biệt completed, in-flight, conflict và unknown.
-- **Storage atomicity**: việc ghi operation record và business mutation cần cơ chế nhất quán phù hợp.
-- **Partial completion**: retry sau network loss không tự tạo side effects mới.
+- **Key scope**: scoped by tenant/principal/operation, never colliding unexpectedly.
+- **Fingerprint**: equivalent payloads match identically, even with new optional fields.
+- **Retention**: intent records live long enough across retry windows and rollbacks.
+- **Replay outcome**: A distinguishes completed, in-flight, conflict, and unknown.
+- **Storage atomicity**: persisting operation records and business mutations uses consistent mechanisms.
+- **Partial completion**: retries after network drops never spawn new side effects.
 
-### 21.2. Không dùng mỗi HTTP 412 để kết luận request trước thất bại
+### 21.2. Do Not Use HTTP 412 Alone to Assume the Prior Request Failed
 
-Nếu B đã PATCH thành công với **If-Match: "v7"**, khi client retry tới A đang thấy v8, A có thể trả **412**. Điều đó không nói ai đã tạo v8. Cần tra cứu operation/idempotency hoặc đối soát theo business identifiers, không tự retry bằng wildcard rồi ghi đè.
+If B succeeded a PATCH with **`If-Match: "v7"`**, and the client retries to A seeing `v8`, A returns **`412`**. That does not say who created `v8`. Query operation/idempotency records or reconcile by business identifiers rather than blindly retrying with wildcards and overwriting.
 
-### 21.3. Rollback phải giữ dữ liệu để đối soát
+### 21.3. Rollbacks Must Preserve Data for Reconciliation
 
-Xóa bảng operation record “cho giống phiên bản cũ” có thể làm mất bằng chứng về request đã commit. Khi rollback, **duy trì dedup state và audit trail** là yếu tố an toàn; nếu không thể, cần dừng writes/điều tra thay vì tiếp tục tự động.
+Dropping operation record tables "to match the old version" destroys proof of committed requests. During rollbacks, **preserving dedup state and audit trails** is essential for safety; if impossible, halt writes and investigate instead of continuing automatically.
 
-### 21.4. Partial rollback và split brain
+### 21.4. Partial Rollbacks and Split Brain
 
-Khi một số pods B chưa rút khỏi traffic hoặc queue consumer B vẫn hoạt động, cả A và B có thể tạo side effects. Cần kiểm tra **actual routing weights, active replicas, worker leases/partitions và in-flight requests**, không chỉ tin dashboard deployment báo 100% A.
+While some B pods have not drained or B queue consumers remain active, both A and B can emit side effects. Verify **actual routing weights, active replicas, worker leases/partitions, and in-flight requests**, never trusting a deployment dashboard showing "100% A" blindly.
 
-## 22. Rollback không phải thao tác đảo chiều mọi thay đổi
+## 22. Rollback Is Not a Universal Undo Button
 
-Phân biệt những đích có thể phải quay lui:
+Distinguish every target that might need rollback:
 
-| Thành phần | Cách quay lui khả thi | Điều kiện/điểm nguy hiểm |
+| Component | Possible rollback mechanism | Conditions/hazards |
 | --- | --- | --- |
-| **HTTP routing** | Chuyển canary weight về 0 | Connections/in-flight requests chưa hết |
-| **Application code** | Deploy/re-route về A | A phải hiểu dữ liệu mới |
-| **Feature behavior** | Tắt flag | Data/events đã ghi vẫn còn |
-| **API spec/docs** | Giữ contract public phù hợp thực tế | Không hạ lời hứa của client đã nhận B |
-| **SDK distribution** | Dừng/phát hành bản sửa | Không thể thu hồi ngay SDK đã cài |
-| **Database schema** | Giữ expanded schema hoặc migration có kế hoạch | Drop columns/data loss/long locks |
-| **Database data** | Repair/compensation có audit | Không đảo bừa nghiệp vụ đã xảy ra |
-| **Cache/CDN** | Purge hoặc đổi key/version | Cache B có thể còn tới TTL |
-| **Queue/events** | Giữ consumer tương thích, drain/replay | Event B đã phát không thể “unpublish” |
-| **Webhook** | Dừng version mới, gửi compensation nếu domain cho phép | Receiver đã xử lý side effect |
-| **Security config** | Revoke/restore theo policy | Không khôi phục credential đã thu hồi không an toàn |
-| **Billing/payment** | Đối soát và bù trừ nghiệp vụ | Không đảo transaction bằng đổi binary |
+| **HTTP routing** | Shift canary weight to 0 | In-flight connections/requests still draining |
+| **Application code** | Deploy/re-route to A | A must understand new data |
+| **Feature behavior** | Disable flag | Already-written data/events remain |
+| **API spec/docs** | Keep public contract aligned with reality | Do not retract promises made to clients hitting B |
+| **SDK distribution** | Halt/patch distribution | Cannot immediately recall installed SDKs |
+| **Database schema** | Keep expanded schema or planned migration | Dropping columns causes data loss/long locks |
+| **Database data** | Audited repair/compensation | Never arbitrarily undo business facts |
+| **Cache/CDN** | Purge or bump key/version | B's cached items may persist until TTL |
+| **Queues/events** | Keep consumers compatible, drain/replay | Already-published B events cannot be "unpublished" |
+| **Webhooks** | Stop new version, send compensation if domain allows | Receivers already acted on side effects |
+| **Security config** | Revoke/restore per policy | Never restore compromised credentials |
+| **Billing/payments** | Reconcile and compensate via business processes | Never reverse transactions via binary rollback |
 
-### 22.1. Khi nào rollback mã là đủ?
+### 22.1. When Is Code Rollback Enough?
 
-Có thể đủ nếu B:
+It suffices only if B:
 
-- Chưa tạo side effects mới.
-- Không thay database/event representations theo cách A không hiểu.
-- Không thay public contract mà C_new đã bắt đầu dựa vào.
-- Không làm sai dữ liệu đã lưu hoặc lộ thông tin.
-- Cache và worker state còn tương thích.
+- Created no new side effects.
+- Altered no database/event representations in ways A cannot read.
+- Altered no public contracts `C_new` already started depending on.
+- Corrupted no stored data and leaked no information.
+- Left caches and worker states compatible.
 
-Nếu không, cần **rollback nhiều tầng hoặc forward-fix có kiểm soát**.
+Otherwise, perform a **multi-layer rollback or controlled forward-fix**.
 
-### 22.2. Khi nào phải chọn forward-fix?
+### 22.2. When Must You Choose Forward-Fix?
 
-Nếu B đã tạo state/event không thể đảo mà A không hiểu, hoặc rollback dẫn tới **data loss/misinterpretation**, triển khai một bản **B_hotfix** đọc/ghi an toàn có thể tốt hơn cố đưa A nguyên bản trở lại. Quyết định phải được quản trị theo severity, incident commander và data owner.
+If B produced irreversible states/events A cannot understand, or rolling back causes **data loss/misinterpretation**, shipping a **`B_hotfix`** that reads/writes safely can beat forcing original A back. Govern this decision via severity, incident commander, and data owner.
 
-**Không nên tự cố rollback database destructive** chỉ vì công cụ hỗ trợ lệnh down. An toàn dữ liệu và tính đúng nghiệp vụ luôn được ưu tiên.
+**Never run destructive database down-migrations** merely because tooling offers a `down` command. Data safety and business correctness always come first.
 
-### 22.3. Mốc không còn quay về A được
+### 22.3. Point of No Return Back to A
 
-Một mốc ví dụ:
+An illustrative timeline:
 
 ~~~text
-T0: A hoạt động, DB schema cũ
-T1: DB expanded, A vẫn hoạt động
-T2: B deployed, feature mới chưa enabled
-T3: B canary, chỉ emit dạng dữ liệu A hiểu
-T4: B enable PARTIALLY_FULFILLED writes
-T5: Không thể route về A cũ một cách an toàn nếu A không đọc D_new
-T6: Chỉ sau nâng A reader/migrate repair mới quay lui mã B được
+T0: A active, old DB schema
+T1: DB expanded, A still works
+T2: B deployed, new feature disabled
+T3: B canary, emitting only A-compatible data shapes
+T4: B enables PARTIALLY_FULFILLED writes
+T5: Unsafe to route back to old A unless A reads D_new
+T6: Rolling back B code becomes safe only after upgrading A readers / repairing data
 ~~~
 
-Ghi rõ **rollback safety boundary** trong plan. Đừng gắn nhãn “reversible rollout” nếu đã vượt T5 mà không có phương án.
+Document the **rollback safety boundary** in the release plan. Never label a rollout "reversible" past T5 without a verified data plan.
 
-## 23. Runbook dừng và quay lui khi contract gate thất bại
+## 23. Pause and Rollback Runbook When Contract Gates Fail
 
-Runbook cần được thiết kế, diễn tập và đi kèm **người ra quyết định**. Dưới đây là trình tự mẫu, không phải lệnh trực tiếp cho hạ tầng cụ thể.
+Runbooks must be designed, rehearsed, and assigned **decision makers**. Below is an illustrative sequence, not literal infrastructure commands.
 
-### 23.1. Bước 0 — Chuẩn bị trước release
+### 23.1. Step 0 — Pre-Release Preparation
 
 ~~~text
 Owner:
   on-call SRE + API owner + domain/data owner
 
 Record:
-  A/B build, contract digests, DB migration version,
+  A/B builds, contract digests, DB migration version,
   event schema versions, SDK support matrix,
   current routing weights, feature flags,
   canary guardrails, rollback target, last safe boundary
@@ -1127,64 +1125,64 @@ Verify:
   worker compatibility and queue policy
 ~~~
 
-Nếu không có bằng chứng rollback safety, **không tiến hành enable writer tạo state mới**.
+Without proof of rollback safety, **never enable writers emitting new incompatible states**.
 
-### 23.2. Bước 1 — Phát hiện và phân loại
+### 23.2. Step 1 — Detect and Triage
 
-Phân biệt:
+Separate:
 
-- **Critical:** rò dữ liệu, sai thanh toán/tồn kho, mất tính toàn vẹn, thay đổi contract khiến phần lớn clients không xử lý được.
-- **High:** parse failures tăng rõ ở một nhóm clients quan trọng; route error/latency vượt ngưỡng có tác động.
-- **Investigate:** nhiễu metrics, sample size chưa đủ, sự cố downstream chung cần đối chiếu control.
+- **Critical:** data leaks, wrong payments/inventory, integrity loss, contract changes breaking most clients.
+- **High:** parse failures jumping clearly for a key client cohort; route errors/latencies breaching impactful thresholds.
+- **Investigate:** metric noise, insufficient sample size, shared downstream outage needing control comparison.
 
-Với critical, **dừng tăng traffic ngay** và khởi động incident response, không chờ đủ sample.
+For critical issues, **halt traffic ramp immediately** and trigger incident response without waiting for more samples.
 
-### 23.3. Bước 2 — Đóng băng thay đổi để tránh nhiễu
+### 23.3. Step 2 — Freeze Changes to Eliminate Noise
 
-- Dừng tăng canary weight và các automation promotions.
-- Chặn rollout khác chạm cùng DB/event contracts nếu cần.
-- Ghi snapshots cấu hình/flags/routing, không ghi secrets.
-- Đánh giá B đã chạy workers hoặc migration nào, có state mới không.
-- Không xóa logs/audit/operation records cần phục vụ đối soát.
+- Halt canary weight increases and automated promotions.
+- Pause other rollouts touching the same DB/event contracts if needed.
+- Capture config/flag/routing snapshots without logging secrets.
+- Check which B workers or migrations ran and whether new states were written.
+- Preserve all logs/audits/operation records needed for reconciliation.
 
-### 23.4. Bước 3 — Chặn phát sinh side effects không tương thích
+### 23.4. Step 3 — Stop Incompatible Side Effects
 
-Nếu lỗi liên quan state B mới, cân nhắc **disable writer flag**, pause riêng queue consumer hoặc admission của operation nguy hiểm, sao cho không làm mất message. **Không tự tắt tất cả writes** nếu có thể gây hậu quả lớn hơn; chọn theo incident playbook và đảm bảo consistency.
+If the bug involves new B states, consider **disabling the writer flag**, pausing specific queue consumers, or gating the risky operation without dropping messages. **Never blindly shut off all writes** if that causes bigger harm; follow the incident playbook while preserving consistency.
 
-### 23.5. Bước 4 — Kiểm tra rollback preconditions
+### 23.5. Step 4 — Verify Rollback Preconditions
 
 ~~~text
 Can A handle DB current schema?        YES / NO / UNKNOWN
-Can A read all new persisted states?    YES / NO / UNKNOWN
+Can A read all new persisted states?   YES / NO / UNKNOWN
 Can A consume queued B events?         YES / NO / UNKNOWN
 Can old SDKs process responses from A? YES / NO / UNKNOWN
-Will new SDKs route to unsupported A?   YES / NO / UNKNOWN
-Are idempotency records shared?         YES / NO / UNKNOWN
-Are background jobs safe on A?          YES / NO / UNKNOWN
-Can we preserve audit/PII controls?     YES / NO / UNKNOWN
+Will new SDKs route to unsupported A?  YES / NO / UNKNOWN
+Are idempotency records shared?        YES / NO / UNKNOWN
+Are background jobs safe on A?         YES / NO / UNKNOWN
+Can we preserve audit/PII controls?    YES / NO / UNKNOWN
 ~~~
 
-Nếu có **NO/UNKNOWN** ở điểm critical, không tự kết luận binary rollback an toàn. Cần plan repair, compatible reader, isolation hoặc forward-fix.
+If any critical item is **NO/UNKNOWN**, do not assume binary rollback is safe. Plan repairs, compatible readers, isolation, or forward-fixes.
 
-### 23.6. Bước 5 — Chuyển routing/rollback code theo kế hoạch
+### 23.6. Step 5 — Shift Routing/Roll Back Code per Plan
 
-- Giảm canary traffic về 0 hoặc chuyển blue-green trở lại A.
-- Đợi/điều phối in-flight requests, giữ idempotency semantics.
-- Xác nhận routing thực tại gateway/mesh/ingress và nhiều vùng.
-- Xác nhận worker revisions/leases không tiếp tục phát dữ liệu mới ngoài policy.
-- Không chạy destructive DB down migration tự động nếu không có plan riêng.
+- Drop canary weight to 0 or switch blue-green back to A.
+- Drain/coordinate in-flight requests while preserving idempotency semantics.
+- Verify live routing at gateways/meshes/ingresses across all regions.
+- Confirm B worker revisions/leases stop emitting out-of-policy new data.
+- Never run destructive DB down-migrations automatically without a dedicated plan.
 
-### 23.7. Bước 6 — Xác minh hậu rollback
+### 23.7. Step 6 — Post-Rollback Verification
 
-Chạy bộ **minimum viable contract probes**:
+Run **minimum viable contract probes**:
 
 ~~~text
 C_old -> A:
-  POST valid request -> status/headers/body đúng
-  POST invalid request -> 4xx/error schema đúng
-  GET item -> schema/tenant auth đúng
+  POST valid request -> expected status/headers/body
+  POST invalid request -> expected 4xx/error schema
+  GET item -> accurate schema/tenant auth
   retry same Idempotency-Key -> no duplicate
-  GET item B created -> A đọc được hoặc xử lý an toàn
+  GET item B created -> A reads or handles safely
 
 Cross-system:
   worker A consumes queued events allowed by contract
@@ -1193,85 +1191,85 @@ Cross-system:
   DB/outbox/payment side effects are reconciled
 ~~~
 
-Một rollback thành công phải được **chứng minh bằng observation**, không chỉ deployment status xanh.
+A successful rollback must be **proven by observation**, not merely a green deployment badge.
 
-### 23.8. Bước 7 — Xử lý tồn đọng và hồi phục
+### 23.8. Step 7 — Drain Backlogs and Recover
 
-Nếu B tạo events/data mà A không xử lý:
+If B created events/data A cannot process:
 
-- Ghi nhận phạm vi và loại dữ liệu ảnh hưởng.
-- Phân loại cases cần repair, retry, compensation hoặc manual review.
-- Phục hồi queue/DLQ đúng dedup policy.
-- Chạy đối soát business operations và audit.
-- Không resume promotion cho tới khi nguyên nhân được khắc phục và tests mới có mặt.
+- Bound affected records and data types.
+- Classify items needing repair, retry, compensation, or manual review.
+- Drain queues/DLQs under dedup policies.
+- Reconcile business operations and audits.
+- Do not resume promotion until root cause is fixed and new tests exist.
 
-### 23.9. Bước 8 — Post-incident review
+### 23.9. Step 8 — Post-Incident Review
 
-Ghi lại:
+Document:
 
-- Thay đổi contract và điểm gate không bắt được.
-- Vì sao canary/SLI không thấy lỗi sớm.
-- Có bao nhiêu consumer versions/cohorts bị ảnh hưởng.
-- Dữ liệu/side effects phải repair.
-- Ngưỡng rollback thật và chỗ không còn reversible.
-- Test/observability/release process nào cần nâng cấp.
+- Contract change and which gate missed it.
+- Why canary/SLIs failed to catch it early.
+- How many consumer versions/cohorts were affected.
+- Data/side effects repaired.
+- Real rollback limits and irreversibility boundaries.
+- Tests/observability/release process upgrades required.
 
-## 24. Gate rollback tự động và phạm vi can thiệp
+## 24. Automated Rollback Gates and Scope of Intervention
 
-Không nên để mọi chỉ số đều tự rollback hoặc mọi lỗi đều phải chờ con người. Chọn theo severity và khả năng đảo ngược.
+Neither should every metric auto-rollback nor should every fault wait for humans. Choose by severity and reversibility.
 
-### 24.1. Auto-stop promotion
+### 24.1. Auto-Stop Promotion
 
-Có thể tự **pause canary weight promotion** khi contract violations, 5xx/latency vượt guardrail hoặc sample chưa đủ. Đây là thao tác thường ít rủi ro hơn việc đảo database.
+Automating **pausing canary weight promotion** on contract violations, guardrail 5xx/latency breaches, or insufficient samples carries far lower risk than mutating databases.
 
-### 24.2. Auto-route rollback
+### 24.2. Auto-Route Rollback
 
-Có thể tự chuyển traffic B → A **chỉ khi đã chứng minh A an toàn trên D_new và các in-flight operations**. Nếu feature mới tạo event/DB state không tương thích, automation route về A có thể khiến ảnh hưởng lan rộng.
+Auto-shifting traffic B → A is safe **only when A is already proven safe against `D_new` and in-flight operations**. If the new feature emits incompatible events/DB states, automated routing back to A can widen the outage.
 
-### 24.3. Human-in-the-loop cho data/security changes
+### 24.3. Human-in-the-Loop for Data/Security Changes
 
-Những bước như drop column, revert ledger, thay auth policies hoặc bù trừ thanh toán cần người có thẩm quyền và bằng chứng. Không thiết kế một nút “rollback all” chạy không điều kiện mọi thay đổi.
+Dropping columns, reverting ledgers, changing auth policies, or compensating payments require authorized humans and evidence. Never build an unconditional `"rollback all"` button that reverts every change blindly.
 
-### 24.4. Một decision matrix
+### 24.4. Decision Matrix
 
-| Tình huống | Phản ứng ban đầu | Cơ chế phục hồi |
+| Situation | Initial reaction | Recovery mechanism |
 | --- | --- | --- |
-| B tăng 5xx, chưa có data side effect mới | Pause, chuyển về A nếu an toàn | Route rollback + verify |
-| B trả response schema sai, old SDK crash | Stop promotion; xác định client cohort | Route rollback nếu D_new tương thích, hoặc hotfix |
-| B ghi enum state A không hiểu | Tắt writer, cô lập các requests liên quan | Compatible reader/forward-fix/repair |
-| B tạo duplicate payment | Dừng path nguy hiểm, điều tra | Business compensation và audit |
-| B lộ dữ liệu tenant | Incident security ngay lập tức | Containment, access review, purge nếu cần, recovery |
-| DB migration phá A | Không route mù về A | Fix schema/compatible build/data plan |
-| Canary chỉ có 10 requests, không thấy lỗi | Không promote tự động | Thêm probes/extend observation |
-| Lỗi downstream chung cả A/B | Triage hệ thống phụ thuộc | Capacity/failover, không quy chụp B |
-| Queue lag tăng sau B emit event mới | Pause event version rollout | Worker compat/consumer upgrade |
-| C_new gửi field A không hiểu sau rollback | Chặn flag/pin route hoặc adapter | Client/provider compatibility handling |
+| B 5xx rises, zero new data side effects | Pause, shift back to A if safe | Route rollback + verify |
+| B returns bad response schema, old SDK crashes | Stop promotion; identify client cohort | Route rollback if `D_new` compatible, or hotfix |
+| B writes enum state A cannot read | Disable writer, isolate affected requests | Compatible reader/forward-fix/repair |
+| B creates duplicate payments | Halt dangerous path, investigate | Business compensation and audit |
+| B leaks tenant data | Immediate security incident | Containment, access review, cache purge if needed, recovery |
+| DB migration breaks A | Do not route blindly back to A | Fix schema/compatible build/data plan |
+| Canary sees only 10 requests, zero errors | Do not auto-promote | Add probes/extend observation |
+| Shared downstream fails for both A and B | Triage dependency | Capacity/failover, do not blame B |
+| Queue lag spikes after B emits new event | Pause event version rollout | Worker compat/consumer upgrade |
+| `C_new` sends field A rejects post-rollback | Gate flag/pin route or adapter | Client/provider compatibility handling |
 
-## 25. Hợp đồng HTTP lỗi khi release: response errors cũng cần xác minh
+## 25. HTTP Error Contracts During Releases: Error Responses Also Need Verification
 
-Một server có thể giữ response thành công đúng nhưng trả lỗi khác đi sau deploy.
+A server can keep success responses intact yet alter error responses after deployment.
 
-### 25.1. 400, 415 và 422
+### 25.1. 400, 415, and 422
 
-- **400 Bad Request**: cú pháp/định dạng HTTP hoặc JSON parsing sai theo policy.
-- **415 Unsupported Media Type**: Content-Type của request không được hỗ trợ.
-- **422 Unprocessable Content**: nội dung hợp cú pháp nhưng không thỏa ngữ nghĩa/constraints theo convention đã công bố.
+- **`400 Bad Request`**: malformed HTTP/JSON syntax per policy.
+- **`415 Unsupported Media Type`**: unsupported request `Content-Type`.
+- **`422 Unprocessable Content`**: syntactically valid content violating semantics/constraints per published convention.
 
-Một framework mới có thể đổi 422 thành 400 hoặc trả error body khác. Đây có thể là breaking behavior nếu client xử lý theo status/code, dù request thành công vẫn không đổi.
+A framework upgrade can flip 422 to 400 or alter error bodies. That can break clients branching on status/code even when happy-path responses stay identical.
 
-### 25.2. 401/403/404 và tenant isolation
+### 25.2. 401/403/404 and Tenant Isolation
 
-Thay middleware auth có thể tạo 403 cho token cũ hoặc vô tình trả 404 khác policy. Quan trọng hơn, **không cho B trả dữ liệu của tenant khác**. Không chỉ đo “permission errors giảm”; giảm 403 bất thường có thể nghĩa là auth bị bypass.
+Changing auth middleware can reject old tokens with 403 or unintentionally return 404 contrary to policy. Even more importantly, **never let B return another tenant's data**. Never watch only "permission errors dropped"; an unusual drop in 403s can indicate bypassed auth.
 
-### 25.3. 409/412/428 và concurrency contract
+### 25.3. 409/412/428 and Concurrency Contracts
 
-Nếu B chuyển từ version guard sang update vô điều kiện, p95 có thể giảm nhưng lost updates xuất hiện. Cần test If-Match stale trả **412** và không ghi; thiếu precondition bắt buộc có thể trả **428**; business conflict dùng **409** theo contract.
+If B replaces version guards with unconditional updates, p95 might drop while lost updates appear. Test that stale `If-Match` returns **412** without writing; missing mandatory preconditions return **428**; business conflicts return **409** per contract.
 
-### 25.4. 429/503 và Retry-After
+### 25.4. 429/503 and `Retry-After`
 
-Khi gateway B giới hạn lưu lượng khác A, client có thể nhận 429/503 và cần backoff. Kiểm tra **Retry-After** nếu API hứa và error response media type, không coi mọi 429 là client bug.
+When gateway B throttles differently from A, clients receive 429/503 and must back off. Verify **`Retry-After`** if promised and error media types, rather than dismissing all 429s as client bugs.
 
-### 25.5. Problem Details không tự chứng minh logic đúng
+### 25.5. Problem Details Do Not Automatically Prove Logic Is Right
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -1280,32 +1278,32 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/invalid-order",
-  "title": "Đơn hàng không hợp lệ",
+  "title": "Invalid order",
   "status": 422,
   "code": "INVALID_QUANTITY"
 }
 ~~~
 
-Body có thể hợp **RFC 9457** nhưng vẫn sai nếu request thực tế hợp lệ theo A và B tự đổi minimum. Cần so **old contract input compatibility**, không chỉ schema lỗi.
+The body can conform to **RFC 9457** yet still be wrong if requests valid under A are rejected because B raised minimum quantities on its own. Compare **old-contract input compatibility**, not only error schema structure.
 
-## 26. Test chủ động canary/rollback thay vì chờ khách hàng lỗi
+## 26. Proactive Canary/Rollback Testing Instead of Waiting for Customer Failures
 
-### 26.1. Synthetic probes
+### 26.1. Synthetic Probes
 
-Chạy request với **test principals** trên production nếu policy cho phép hoặc staging đủ gần production:
+Run requests with **test principals** in production where policy allows, or in production-like staging:
 
-- GET schema và headers theo version.
-- POST test resource bằng namespace cách ly/idempotency-key ổn định.
-- DELETE/cleanup test resource nếu contract cho phép.
-- Negative requests: thiếu required, quantity=0, invalid token, wrong tenant.
-- Conditional GET/If-Match nếu API hỗ trợ.
-- Rollback-read probe trên record được B tạo trong môi trường thử nghiệm an toàn.
+- GET schemas and headers by version.
+- POST test resources in isolated namespaces with stable idempotency keys.
+- DELETE/clean up test resources when contracts support it.
+- Negative requests: missing required fields, `quantity=0`, invalid tokens, wrong tenant.
+- Conditional GET/`If-Match` if supported.
+- Rollback-read probes reading records B created in safe test environments.
 
-Tất cả synthetic writes phải **không ảnh hưởng nghiệp vụ khách hàng, billing, notifications hoặc outbox bên ngoài**.
+All synthetic writes must **have zero impact on customer business, billing, notifications, or external outboxes**.
 
-### 26.2. Shadow response comparison
+### 26.2. Shadow Response Comparison
 
-Có thể so responses A/B trên cùng request shadow an toàn:
+Compare A and B responses on safe shadowed requests:
 
 ~~~text
 normalize(200 A JSON):
@@ -1324,66 +1322,66 @@ compare:
   security redaction
 ~~~
 
-**Không normalize xóa đi những khác biệt có ý nghĩa** như status CREATED/CONFIRMED, total amount, currency, tenant ownership hoặc Location semantics. Không tự dùng kết quả shadow để tạo payments thật.
+**Never normalize away meaningful differences** like `CREATED`/`CONFIRMED`, total amount, currency, tenant ownership, or `Location` semantics. Never trigger real payments from shadow results.
 
-### 26.3. Request replay có giới hạn
+### 26.3. Bounded Request Replay
 
-Replay traffic có thể hữu ích khi request mẫu không đủ nhưng có rủi ro privacy/side effects. Chỉ replay **được phép, sanitized, isolated**; không dùng bearer tokens thật, dữ liệu khách hàng chưa được phép hoặc replay mutation vào production.
+Traffic replay helps when sample requests are scarce, yet carries privacy/side-effect risks. Replay only **authorized, sanitized, isolated** requests; never use live bearer tokens, unauthorized customer data, or replay mutations into production.
 
-### 26.4. Health checks chỉ là bước khởi đầu
+### 26.4. Health Checks Are Only the First Step
 
-Readiness/liveness báo service có thể phục vụ, không xác nhận response schema, rollback data compatibility hay client parser. Có thể có **business-level synthetic checks** tách khỏi health probes cơ bản để tránh tự tạo nhiều writes ngoài ý muốn.
+Readiness/liveness report whether the service can serve, not response schemas, rollback data compatibility, or client parsers. Maintain **business-level synthetic checks** separate from basic health probes to avoid creating unintended writes.
 
-## 27. Kiểm tra sau rollout 100% và deprecation
+## 27. Post-100% Rollout Checks and Deprecation
 
-### 27.1. 100% traffic không chấm dứt nghĩa vụ
+### 27.1. 100% Traffic Does Not End Obligations
 
-Sau full rollout vẫn có:
+After full rollout, you can still see:
 
-- Cached responses cũ hoặc mới ở browser/CDN.
-- Requests in flight từ A trước đó.
-- Mobile clients offline sẽ gửi request muộn.
-- Queue/backlog events thuộc schema cũ.
-- Webhook retries đến receivers phiên bản cũ.
-- API clients ở các vùng có routing/config propagating chậm.
+- Stale or new cached responses in browsers/CDNs.
+- In-flight requests originally routed to A.
+- Offline mobile clients submitting late requests.
+- Queued/backlogged events under the old schema.
+- Webhook retries targeting old-version receivers.
+- API clients in regions with slow routing/config propagation.
 
-Vì vậy cần tiếp tục theo dõi **contract SLIs và compatibility** trong cửa sổ hậu rollout.
+Continue monitoring **contract SLIs and compatibility** throughout a post-rollout observation window.
 
-### 27.2. Khi nào contract cleanup hợp lý?
+### 27.2. When Is Contract Cleanup Appropriate?
 
-Chỉ bỏ đường đọc schema cũ/field cũ khi:
+Remove old schema/field reading paths only when:
 
-1. Không còn consumer được cam kết hỗ trợ phụ thuộc vào nó.
-2. Deprecation period đã tuân theo policy.
-3. Observability xác nhận usage thực đã giảm đủ và không bị blind spot.
-4. Queue, dead-letter, scheduled jobs, backups/replays còn có cách xử lý.
-5. Rollback target không cần đọc schema cũ.
-6. Có kế hoạch data retention và audit.
+1. No supported consumer still depends on them.
+2. Deprecation period has complied with policy.
+3. Observability confirms real usage dropped sufficiently without blind spots.
+4. Queues, dead-letter queues, scheduled jobs, and backups/replays have handling paths.
+5. The rollback target no longer needs to read old schemas.
+6. Data retention and audit plans exist.
 
-### 27.3. Không “retire A” quá sớm
+### 27.3. Never "Retire A" Too Early
 
-Một phiên bản A có thể cần giữ đủ lâu để emergency rollback nhưng nếu A không được cập nhật security fixes hoặc bị lệch dữ liệu, giữ A nguyên trạng cũng rủi ro. Nên có **rollback candidate được duy trì/kiểm thử định kỳ**, không chỉ một image cũ không chạy với DB mới.
+Version A may be needed for emergency rollbacks, yet leaving A unpatched for security or out of sync with DB changes makes keeping old A risky too. Maintain a **periodically tested, kept-up-to-date rollback candidate**, not a stale image incompatible with the current DB.
 
-### 27.4. Consumer adoption không đồng nhất deployment
+### 27.4. Consumer Adoption Is Not Uniform with Deployment
 
-Tỷ lệ client version mới tăng không chứng minh mọi consumer đã dùng nó. Một số đối tác có batch jobs chạy hàng tuần/tháng, mobile clients offline hoặc SDK embedded lâu năm. Dựa vào **traffic observation + support contract + consumer inventory**, không chỉ lần truy cập trong 24 giờ.
+Rising new client version percentages do not prove every consumer upgraded. Partners run weekly/monthly batch jobs, offline mobile clients, or long-lived embedded SDKs. Rely on **traffic observation + support contracts + consumer inventories**, not merely the last 24 hours of traffic.
 
-## 28. Một release contract checklist cấp tổ chức
+## 28. Organization-Wide Release Contract Checklist
 
-Phân vai rõ để không bỏ sót nhiệm vụ:
+Assign clear roles so nothing falls through the cracks:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **API/Product owner** | Quyết định contract scope, deprecation, consumer impact |
+| **API/Product owner** | Contract scope, deprecation, consumer impact decisions |
 | **Provider engineer** | Implementation conformance, schema evolution, rollback logic |
-| **Consumer integration owner** | Xác minh SDK/client versions và acceptance |
+| **Consumer integration owner** | Verify SDK/client versions and acceptance |
 | **Security** | Auth/PII changes, secrets, data isolation |
 | **DB/data owner** | Migration compatibility, repair/backup strategy |
-| **Platform/SRE** | Progressive routing, SLI/guardrails, rollback orchestration |
-| **Event/worker owner** | Message schema, queue lag, DLQ, consumers tương thích |
-| **Incident commander** | Quyết định containment/rollback/forward-fix khi sự cố |
+| **Platform/SRE** | Progressive routing, SLIs/guardrails, rollback orchestration |
+| **Event/worker owner** | Message schemas, queue lag, DLQs, compatible consumers |
+| **Incident commander** | Containment/rollback/forward-fix calls during outages |
 
-### 28.1. Một release record cần có
+### 28.1. Required Release Record
 
 ~~~text
 [ ] Contract artifact ID/hash and previous public baseline
@@ -1400,24 +1398,23 @@ Phân vai rõ để không bỏ sót nhiệm vụ:
 [ ] Evidence of release/rollback rehearsal
 ~~~
 
-### 28.2. Thử “rollback drill” thường xuyên
+### 28.2. Rehearse "Rollback Drills" Regularly
 
-Trước production release có rủi ro cao, diễn tập trên staging có mô hình traffic/DB/event phù hợp:
+Before high-risk production releases, rehearse on production-like staging with realistic traffic/DB/event setups:
 
-- Deploy A/B cùng hoạt động.
-- Gửi request bằng C_old và C_new.
-- Cho B tạo một số dữ liệu hợp lệ trong giới hạn rollback plan.
-- Chuyển routing về A.
-- Đọc dữ liệu vừa tạo, retry operation bị mất response, xử lý worker backlog.
-- Kiểm tra cache/auth/error schemas.
-- Xác nhận không có data loss/double side effects.
+- Deploy A and B together.
+- Send requests using `C_old` and `C_new`.
+- Have B create valid data within rollback plan bounds.
+- Shift routing back to A.
+- Read newly created data, retry response-lost operations, drain worker backlogs.
+- Check caches/auth/error schemas.
+- Confirm zero data loss or duplicate side effects.
 
-Không thể khẳng định rollback an toàn chỉ vì config cho phép chuyển percentage về 0.
+Never claim rollback is safe solely because a config slider lets you set weight back to 0.
 
+## 29. OpenAPI 3.1 Example and Release Verification Workflow
 
-## 29. Ví dụ OpenAPI 3.1 và quy trình kiểm tra trong release
-
-Một phần hợp đồng Orders API có thể như sau:
+Part of the Orders API contract might look like:
 
 ~~~yaml
 openapi: 3.1.0
@@ -1565,11 +1562,11 @@ paths:
           description: Not found
 ~~~
 
-**Lưu ý:** Đây là OpenAPI minh họa cho release A, không phải đủ mọi response của hệ thống thực tế. B có thể thêm behavior nội bộ nhưng **không tự đổi các promises của /v1** khi client cũ còn được hỗ trợ.
+**Note:** This is an illustrative OpenAPI spec for release A, not every response of a production system. B may add internal behavior, yet **cannot unilaterally change `/v1` promises** while old clients remain supported.
 
-### 29.1. Contract diff khi muốn thêm trạng thái
+### 29.1. Contract Diff When Adding a Status
 
-Một PR B đề xuất:
+A PR for B proposes:
 
 ~~~diff
  status:
@@ -1578,9 +1575,9 @@ Một PR B đề xuất:
 +  enum: [CREATED, PARTIALLY_FULFILLED, CONFIRMED, CANCELLED]
 ~~~
 
-Một tool có thể cho biết schema khác, nhưng **reviewer phải xác định client nào dùng closed enum**, có fallback hay không, và state mới có được phép phát cho /v1 hay cần opt-in /v2.
+Diff tools flag the schema difference, yet **reviewers must check which clients use closed enums**, whether fallbacks exist, and whether the new state is allowed on `/v1` or requires opt-in/`/v2`.
 
-### 29.2. Provider tests trên build B
+### 29.2. Provider Tests on Build B
 
 ~~~text
 Given OpenAPI A as published contract:
@@ -1597,10 +1594,10 @@ Given B persisted data:
   A reader can safely handle it during rollback window
 ~~~
 
-### 29.3. Một CI gate độc lập công cụ
+### 29.3. A Tool-Agnostic CI Gate
 
 ~~~yaml
-# Pseudocode của pipeline phát hành, không phải manifest CI thật.
+# Release pipeline pseudocode, not a real CI manifest.
 pipeline:
   source_contract: approved/orders-api-1.8.0
   candidate_build: orders-B
@@ -1621,11 +1618,11 @@ pipeline:
     automatic_binary_rollback_only_if_data_safe: true
 ~~~
 
-Đừng coi pseudocode đã có đầy đủ điều kiện bảo mật của hệ thống cụ thể. Triển khai thực tế cần guardrails, quyền duyệt, secret management, audit và các lệnh tương ứng với công cụ đang dùng.
+Do not assume pseudocode covers all security controls for a specific system. Real pipelines require guardrails, approval permissions, secret management, audits, and tool-specific commands.
 
-### 29.4. Mẫu request manual probe
+### 29.4. Manual Probe Request Sample
 
-Trong môi trường thử nghiệm được cấp quyền và hỗ trợ route canary rõ ràng:
+In an authorized test environment with explicit canary routing support:
 
 ~~~bash
 curl -i 'https://api.example.test/v1/orders/ord_42' \
@@ -1633,245 +1630,245 @@ curl -i 'https://api.example.test/v1/orders/ord_42' \
   -H 'Accept: application/json'
 ~~~
 
-Đối chiếu:
+Cross-check:
 
-- Route/method/status trong OpenAPI đã publish.
-- ETag/Content-Type/schema Order.
-- Hệ thống có trả dữ liệu đúng tenant và cùng logic với A.
-- Nếu có header release diagnostic, không dựa vào nó như cơ chế bảo mật/routing duy nhất.
-- Backend trace phiên bản phục vụ request ở **metadata nội bộ** không chứa token.
+- Route/method/status against published OpenAPI.
+- `ETag`/`Content-Type`/`Order` schema.
+- Does the system return tenant-scoped data matching A's logic?
+- If diagnostic release headers exist, never rely on them as sole security/routing mechanisms.
+- Backend traces which version served the request in **internal metadata** without tokens.
 
-**Không suy rằng một lần curl nhận 200 là canary thành công**; cần cả negative cases, SDK compatibility và data/events rollback probes.
+**Never treat one `200` curl response as canary success**; test negative cases, SDK compatibility, and data/event rollback probes too.
 
-## 30. Ma trận 60 tình huống kiểm thử phát hành và quay lui
+## 30. Matrix of 60 Release and Rollback Verification Scenarios
 
-Ma trận dưới không phải mọi test đều chạy bằng JSON Schema validator. Nhiều mục cần test integration, data migration, client SDK, routing và quy trình on-call.
+Not all scenarios below run via JSON Schema validators. Many require integration, data migration, client SDK, routing, and on-call workflow testing.
 
-| # | Tình huống | Tiêu chí đạt |
+| # | Scenario | Passing criteria |
 | --- | --- | --- |
-| 1 | Published OpenAPI A và candidate B khác nhau | Breaking diff được phát hiện và review |
-| 2 | B thêm required request field | Client A cũ vẫn được hỗ trợ hoặc có version/opt-in |
-| 3 | B bỏ required response field | Contract gate chặn nếu phá client |
-| 4 | B đổi quantity integer thành string | Serialization/conformance fail |
-| 5 | B thêm response enum mới | C_old closed-enum compatibility được kiểm |
-| 6 | B đổi status 201 thành 202 | Workflow review và versioning phù hợp |
-| 7 | B trả 201 thiếu Location required | Provider contract fail |
-| 8 | B trả 422 HTML thay Problem JSON đã hứa | Error contract fail |
-| 9 | Gateway B đổi 429/503 response | Client error fallback/Retry-After đúng |
-| 10 | B đổi auth scope với client token cũ | Security/compatibility gate phát hiện |
-| 11 | B trả dữ liệu tenant A cho B | Critical stop; incident security |
-| 12 | B trả 403 giảm bất thường | Kiểm tra authorization không bị bypass |
-| 13 | GET từ B, PATCH tiếp theo tới A | ETag/precondition xử lý an toàn |
-| 14 | POST tạo ở B, GET ở A | A đọc đúng trạng thái và schema |
-| 15 | POST B commit rồi response mất | Retry qua A không tạo duplicate |
-| 16 | A/B dùng khác Idempotency-Key scope | Conflict/duplicate được chặn |
-| 17 | C_new gửi optional field mới tới A | Có fallback/pinning/compatibility |
-| 18 | A không biết enum B đã ghi | Rollback gate phát hiện trước enable |
-| 19 | DB expanded thêm nullable column | A vẫn hoạt động như đã chứng minh |
-| 20 | Migration drop column A cần | Rollback plan chặn destructive step |
-| 21 | Backfill chạy khi canary | Latency/locks/replication lag trong budget |
-| 22 | Backfill bị dừng rồi chạy lại | Idempotent/resumable, không corrupt |
-| 23 | B ghi data cần repair khi rollback | Repair/forward-fix có plan/audit |
-| 24 | A' reader chưa deploy hết | Không enable B writer mới |
-| 25 | B phát event v2, worker A còn sống | Decode/routing compatible |
-| 26 | B phát webhook variant mới | Receiver cũ tương thích hoặc opt-in |
-| 27 | Outbox B còn message sau rollback | Replay/drain an toàn |
-| 28 | Worker A nhận duplicate event | Consumer idempotent, không double effect |
-| 29 | Queue backlog sau canary | Lag/DLQ/error metrics trong budget |
-| 30 | Feature flag B tắt nhưng queue worker vẫn phát events | Không phát dữ liệu không tương thích |
-| 31 | Canary 1% chỉ có 10 requests | Không auto-promote khi thiếu evidence |
-| 32 | Canary route quan trọng ít traffic | Có synthetic probes/consumer tests |
-| 33 | Sticky tenant cohort không đại diện | Phân tích bias, test thêm cohorts |
-| 34 | Random per-request làm workflow đi A/B | Mixed-version journey pass |
-| 35 | B p95 tăng do traffic nặng hơn | So route/method/cohort trước kết luận |
-| 36 | B 5xx tăng thật khi A ổn | Auto-pause/rollback theo guardrail |
-| 37 | A và B cùng 5xx vì downstream | Chẩn đoán common cause |
-| 38 | HTTP 200 nhưng client parse enum lỗi | Client-side telemetry phát hiện |
-| 39 | Provider trả schema sai nhưng 5xx=0 | Contract SLI vẫn báo |
-| 40 | Response validators sampling 10% | Mẫu số/metrics không báo sai |
-| 41 | Metric labels chứa orderId/token | Privacy/cardinality review chặn |
-| 42 | Logs ghi raw PII khi schema mismatch | Redaction/test phát hiện |
-| 43 | Trace mất correlation qua gateway | End-to-end diagnostic cải thiện |
-| 44 | Canary shadow gọi payment thật | Test/cấu hình ngăn side effect |
-| 45 | Replay mutation vào production | Không được phép; replay isolated |
-| 46 | Blue-green rollback dùng chung DB | A compatibility với D_new được test |
-| 47 | Canary weight về 0 nhưng B còn in-flight requests | Drain/verify trước đóng incident |
-| 48 | API A rollback nhưng worker B vẫn sống | Worker/leases/queue state đúng |
-| 49 | CDN vẫn cache B representation sau rollback | Purge/validator/version policy đúng |
-| 50 | Client offline gửi request mới sau rollback | Version negotiation/fallback đúng |
-| 51 | C_new đã dùng feature chỉ tồn tại ở B | Rollback contract plan không bỏ client |
-| 52 | 412/428/409 bị thay cách phân loại | Error semantics được kiểm |
-| 53 | B trả 201 trước DB commit rồi crash | Persistence/unknown outcome test |
-| 54 | B rollback khi business payment đang xử lý | Operation state/compensation có đối soát |
-| 55 | B tạo PARTIALLY_FULFILLED, A đọc | Không lost state/double shipment |
-| 56 | DB down migration làm mất field mới | Phải chặn/approval, không tự xóa |
-| 57 | Release docs/spec cập nhật trước production | Version-match gate phát hiện |
-| 58 | Emergency hotfix deploy nhưng thiếu contract tests | Minimum gate/exception audit rõ |
-| 59 | Full rollout rồi consumers hàng tháng mới chạy | Hậu kiểm/deprecation bảo vệ |
-| 60 | Diễn tập rollback A/B trên staging | End-to-end tests và runbook thành công |
+| 1 | Published OpenAPI A and candidate B differ | Breaking diff detected and reviewed |
+| 2 | B adds a required request field | Legacy client A still supported or versioned/opt-in |
+| 3 | B removes a required response field | Contract gate blocks if breaking clients |
+| 4 | B changes quantity from integer to string | Serialization/conformance fails |
+| 5 | B adds a new response enum value | `C_old` closed-enum compatibility verified |
+| 6 | B changes status 201 to 202 | Workflow review and proper versioning |
+| 7 | B returns 201 missing required `Location` | Provider contract fails |
+| 8 | B returns 422 HTML instead of promised Problem JSON | Error contract fails |
+| 9 | Gateway B alters 429/503 responses | Client error fallback/`Retry-After` accurate |
+| 10 | B changes auth scopes for legacy tokens | Security/compatibility gate catches it |
+| 11 | B returns Tenant A data to B | Critical stop; security incident |
+| 12 | B 403 count drops unusually | Verify authorization was not bypassed |
+| 13 | GET from B, subsequent PATCH to A | `ETag`/preconditions handled safely |
+| 14 | POST created on B, GET on A | A reads accurate state and schema |
+| 15 | POST commits on B yet response lost | Retry via A creates no duplicate |
+| 16 | A/B use different `Idempotency-Key` scopes | Conflicts/duplicates blocked |
+| 17 | `C_new` sends new optional field to A | Fallback/pinning/compatibility present |
+| 18 | A cannot read enum B already wrote | Rollback gate catches before enable |
+| 19 | DB expanded with nullable column | A proven to keep working |
+| 20 | Migration drops column A needs | Rollback plan blocks destructive step |
+| 21 | Backfill runs during canary | Latency/locks/replication lag within budget |
+| 22 | Backfill interrupted then resumed | Idempotent/resumable, zero corruption |
+| 23 | B wrote data needing repair on rollback | Audited repair/forward-fix plan exists |
+| 24 | `A'` readers not fully deployed yet | New B writer remains disabled |
+| 25 | B emits v2 event while worker A lives | Decoding/routing compatible |
+| 26 | B emits new webhook variant | Old receivers compatible or opt-in |
+| 27 | B outbox still holds messages post-rollback | Safe replay/drain |
+| 28 | Worker A receives duplicate event | Idempotent consumer, zero double effects |
+| 29 | Queue backlog grows post-canary | Lag/DLQ/error metrics within budget |
+| 30 | B feature flag off yet queue worker emits events | Incompatible data not emitted |
+| 31 | 1% canary has only 10 requests | Auto-promote blocked for lack of evidence |
+| 32 | Critical canary route has low traffic | Synthetic probes/consumer tests cover it |
+| 33 | Sticky tenant cohort unrepresentative | Bias analyzed, extra cohorts tested |
+| 34 | Random per-request splits workflow across A/B | Mixed-version journey passes |
+| 35 | B p95 rises due to heavier traffic mix | Compared by route/method/cohort before concluding |
+| 36 | B 5xx genuinely rises while A stays steady | Auto-pause/rollback per guardrails |
+| 37 | Both A and B hit 5xx from downstream | Diagnosed as common cause |
+| 38 | HTTP 200 yet client fails parsing enum | Client-side telemetry catches it |
+| 39 | Provider returns invalid schema with 5xx=0 | Contract SLI still alerts |
+| 40 | Response validators sample 10% | Denominator/metrics do not misreport |
+| 41 | Metric labels contain `orderId`/token | Privacy/cardinality review blocks |
+| 42 | Logs record raw PII on schema mismatch | Redaction/tests catch it |
+| 43 | Trace loses correlation across gateway | End-to-end diagnostics fixed |
+| 44 | Canary shadow hits live payment | Config/tests prevent side effects |
+| 45 | Replaying mutations into production | Disallowed; replays isolated |
+| 46 | Blue-green rollback shares DB | A compatibility with `D_new` tested |
+| 47 | Canary weight at 0 yet B holds in-flight requests | Drained/verified before closing incident |
+| 48 | API A rolled back yet worker B still live | Worker/leases/queue states consistent |
+| 49 | CDN still caches B representation post-rollback | Purge/validators/version policy accurate |
+| 50 | Offline client sends new request post-rollback | Version negotiation/fallback works |
+| 51 | `C_new` already used B-only feature | Rollback contract plan avoids stranding clients |
+| 52 | 412/428/409 classification changed | Error semantics verified |
+| 53 | B returns 201 before DB commit then crashes | Persistence/unknown outcome tested |
+| 54 | B rolls back mid-payment processing | Operation state/compensation reconciled |
+| 55 | B writes `PARTIALLY_FULFILLED`, A reads | No lost state or double shipments |
+| 56 | DB down migration deletes new field | Blocked/requires approval, never auto-dropped |
+| 57 | Release docs/spec updated ahead of production | Version-match gate detects mismatch |
+| 58 | Emergency hotfix skips full contract tests | Minimum gates/exception audit clear |
+| 59 | Full rollout followed by monthly consumers | Post-release/deprecation protection |
+| 60 | A/B rollback drill on staging | End-to-end tests and runbook succeed |
 
-### 30.1. Đặt test ở tầng phù hợp
+### 30.1. Placing Tests at the Right Layer
 
 - **Static contract:** 1–10, 52, 57.
 - **Provider/consumer integration:** 11–18, 38–40, 50–51.
 - **Data and messaging:** 19–30, 53–56.
 - **Operational/observability:** 31–37, 41–49, 58–60.
 
-Phân nhóm chỉ để sắp xếp ownership. Có nhiều tình huống đòi hỏi đồng thời schema validation, security và runtime tests.
+Grouping helps assign ownership. Several scenarios require schema validation, security, and runtime tests simultaneously.
 
-### 30.2. Gắn test với release gate và severity
+### 30.2. Tying Tests to Release Gates and Severity
 
-Một test negative 422 cần chạy trong CI; một đường đọc data B bằng A cần chạy **trước writer feature**, không chỉ sau 100% rollout. Lỗi tenant isolation hoặc double payment cần escalation ngay; p95 tăng nhẹ cần đánh giá thống kê theo baseline.
+A negative 422 test belongs in CI; verifying A reads B's data must run **before enabling the writer feature**, not only after 100% rollout. Tenant isolation or double-payment bugs escalate immediately; minor p95 upticks are evaluated statistically against baselines.
 
-### 30.3. Không tạo test data gây tác động thật
+### 30.3. Never Create Test Data Causing Real Impact
 
-Synthetic orders nên được cách ly, không gửi notification, không charge payment thật, không tác động tồn kho khách hàng và có cleanup theo contract. Dữ liệu có thể định danh người dùng phải theo chính sách privacy/retention.
+Isolate synthetic orders: zero notifications, zero real charges, zero customer inventory impacts, with contract cleanup. Any personally identifiable data must follow privacy/retention policies.
 
-## 31. Case study: canary xanh, rollback đỏ
+## 31. Case Study: Green Canary, Red Rollback
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Một nền tảng tích hợp triển khai Orders B qua canary 10%. B hỗ trợ trạng thái **PARTIALLY_FULFILLED** trong DB, public response trả status đó; A chỉ hiểu CREATED, CONFIRMED và CANCELLED. Mobile SDK cũ dùng strict enum parser; worker A xử lý webhook OrderUpdated nhưng không biết trạng thái mới.
+An integration platform deploys Orders B via a 10% canary. B adds **`PARTIALLY_FULFILLED`** to the DB and returns it in public responses; A understands only `CREATED`, `CONFIRMED`, and `CANCELLED`. An old mobile SDK uses a strict enum parser; worker A handles `OrderUpdated` webhooks yet does not recognize the new state.
 
-Trong giờ đầu:
+In the first hour:
 
-- HTTP 5xx của B gần bằng 0.
-- p95 của B chỉ tăng nhẹ.
-- Trong một số requests, C_old nhận status mới rồi crash ở deserializer.
-- Worker A bắt đầu đẩy một số messages vào DLQ.
-- B đã ghi vài chục orders với state mới.
-- Pipeline tự gán “canary PASS” vì chỉ nhìn 5xx và p95.
+- B's HTTP 5xx is nearly 0.
+- B's p95 rose only slightly.
+- On several requests, `C_old` receives the new status and crashes in its deserializer.
+- Worker A begins pushing messages into the DLQ.
+- B persists dozens of orders with the new state.
+- The pipeline auto-marks `"canary PASS"` because it checked only 5xx and p95.
 
-Nhóm bật lên 50%. Lỗi consumer tăng; sau đó chuyển 100% traffic về A. Nhưng A không đọc được orders đã được B cập nhật, khiến số lượng 500/409 mới tăng sau rollback.
+The team ramps to 50%. Consumer errors jump; they shift 100% traffic back to A. Yet A fails reading orders updated by B, causing new 500/409 errors after rollback.
 
-### 31.2. Sai ở đâu?
+### 31.2. What Went Wrong?
 
-| Quyết định | Khoảng trống |
+| Decision | Gap |
 | --- | --- |
-| Chỉ đo 5xx/p95 | Không có client deserialization SLI |
-| C_old không được test với enum mới | Thiếu consumer compatibility verification |
-| Writer B được bật quá sớm | Không xác minh A đọc D_new |
-| Không kiểm queue workers A | Bỏ sót event contract |
-| Rollback route được xem là rollback toàn bộ | Bỏ qua persisted state/backlog |
-| Không có data repair plan | Khó phục hồi sau D_new |
-| Spec B được xem như thay thế ngay cho A | Không đánh giá lời hứa của /v1 |
+| Measured only 5xx/p95 | Lacked client deserialization SLI |
+| `C_old` not tested against new enum | Missing consumer compatibility verification |
+| B writer enabled too early | Never verified A reads `D_new` |
+| Ignored queue workers A | Missed event contract |
+| Treated route rollback as complete rollback | Ignored persisted state/backlog |
+| No data repair plan | Hard recovery after `D_new` |
+| Treated spec B as immediate replacement for A | Ignored `/v1` commitments |
 
-### 31.3. Đường phát hành an toàn hơn
+### 31.3. A Safer Release Path
 
-**Pha 1 — Đọc trước ghi:** triển khai code A' có thể xử lý trạng thái PARTIALLY_FULFILLED theo policy, hoặc thiết kế một version/feature negotiation giữ old clients không nhận enum mới. Cập nhật worker readers và kiểm thử với fixtures D_new.
+**Phase 1 — Read before write:** deploy `A'` able to handle `PARTIALLY_FULFILLED` per policy, or build version/feature negotiation shielding old clients from new enums. Update worker readers and test with `D_new` fixtures.
 
-**Pha 2 — Gửi traffic nhưng chưa bật state mới:** deploy B trong canary, chạy provider+consumer tests. Không tạo records mà rollback A' không hiểu.
+**Phase 2 — Route traffic without enabling new state:** deploy B in canary and run provider+consumer tests. Persist zero records that rollback `A'` cannot read.
 
-**Pha 3 — Enable từng cohort:** chỉ bật status mới cho những clients đã opt-in hoặc bảo đảm fallback. Quan sát các SLI về client parse, 4xx, event decode và business outcomes.
+**Phase 3 — Enable per cohort:** turn on the new status only for opt-in clients or those with guaranteed fallbacks. Monitor client parse, 4xx, event decode, and business outcome SLIs.
 
-**Pha 4 — Kiểm tra rollback thật:** khi tạo test orders trạng thái mới, chuyển route trở lại A' và kiểm tra đọc, retry, worker consumption. Nếu không đạt, chưa được enable rộng hơn.
+**Phase 4 — Test real rollback:** after creating test orders in the new state, shift routes back to `A'` and verify reads, retries, and worker consumption. Until this passes, block broader enablement.
 
-**Pha 5 — Cleanup:** sau khi hết rollback window và có bằng chứng không còn consumers cũ phụ thuộc, mới cân nhắc bỏ adapter/legacy event support.
+**Phase 5 — Cleanup:** only after the rollback window expires and zero legacy consumers depend on it should adapters/legacy events be retired.
 
-### 31.4. Nếu lỗi đã xảy ra thì sao?
+### 31.4. What If the Failure Already Happened?
 
-- **Stop promotion và disable new-state writers** nếu giảm được tác động.
-- Xác định các orders B đã tạo state mới.
-- Không chuyển chúng về CREATED một cách máy móc.
-- Deploy compatible reader/hotfix hoặc cô lập đường đọc không an toàn.
-- Xem lại payment/shipments/webhooks để tránh double side effects.
-- Xử lý DLQ với consumers hỗ trợ schema mới và idempotency.
-- Chạy probes trên cả orders cũ và mới, cùng old SDK.
-- Cập nhật runbook/contract gates để lần sau không lặp lại.
+- **Stop promotion and disable new-state writers** if it limits blast radius.
+- Identify orders B wrote with the new state.
+- Never mechanically flip them back to `CREATED`.
+- Deploy compatible readers/hotfixes or isolate unsafe read paths.
+- Audit payments/shipments/webhooks to prevent double side effects.
+- Drain the DLQ using schema-compatible, idempotent consumers.
+- Run probes across both old and new orders, plus old SDKs.
+- Update runbooks and contract gates so it does not recur.
 
-### 31.5. Các câu hỏi vận dụng
+### 31.5. Applied Questions
 
-1. Vì sao canary với HTTP 5xx bằng 0 vẫn có thể thất bại?
-2. Thế nào là **consumer compatibility** khác **provider conformance**?
-3. Khi rollback A, vì sao data B không tự biến mất?
-4. Kiểu enum closed làm tăng rủi ro gì?
-5. Tại sao phải triển khai reader tương thích trước writer mới?
-6. Khi B phát event v2, worker A đang backlog phải làm gì?
-7. Vì sao một client mới có thể không làm việc sau khi A được rollback?
-8. Hợp đồng nào đảm bảo retry POST không tạo duplicate qua A/B?
-9. Chỉ so p95 canary với baseline có thể mắc sai lệch thống kê nào?
-10. Khi nào forward-fix an toàn hơn binary rollback?
-11. OpenAPI diff có phát hiện hết state machine/domain semantics không?
-12. Vì sao cần tiếp tục quan sát sau 100% rollout?
+1. Why can a canary with zero HTTP 5xx still fail?
+2. How does **consumer compatibility** differ from **provider conformance**?
+3. When rolling back to A, why does B's data not vanish automatically?
+4. What risk do closed enum types increase?
+5. Why deploy compatible readers before new writers?
+6. When B emits a v2 event, what must happen to worker A's backlog?
+7. Why might a new client fail after traffic rolls back to A?
+8. Which contract ensures retried POSTs do not duplicate across A and B?
+9. What statistical bias can arise when comparing only canary p95 against baseline?
+10. When is a forward-fix safer than a binary rollback?
+11. Does an OpenAPI diff catch all state machine and domain semantics?
+12. Why keep monitoring after reaching 100% rollout?
 
-**Gợi ý:** (1) Lỗi client/schema hoặc business không hiện thành 5xx. (2) Consumer cũ đọc/viết được với B; provider conformance so implementation với spec. (3) Persisted state không quay lui theo code. (4) Unknown value làm parser fail. (5) A còn sống trong rollback window. (6) Version-aware consumer/drain/DLQ. (7) Feature chỉ có ở B; cần version negotiation. (8) Idempotency semantics + shared operation store. (9) Cohort bias/sample size/traffic mix. (10) Khi rollback mất dữ liệu/hỏng nghiệp vụ. (11) Không. (12) Late clients/caches/events.
+**Hints:** (1) Client/schema or business failures do not show as 5xx. (2) Old consumers work with B vs. implementation matching spec. (3) Persisted state does not revert with code. (4) Unknown values crash strict parsers. (5) A stays live during the rollback window. (6) Version-aware consumers/draining/DLQ. (7) B-only features; requires version negotiation. (8) Idempotency semantics + shared operation store. (9) Cohort bias/sample size/traffic mix. (10) When rollback loses data/breaks business. (11) No. (12) Late clients/caches/events.
 
-## 32. Checklist vận hành trước, trong và sau phát hành
+## 32. Operational Checklist Before, During, and After Release
 
-### 32.1. Trước triển khai
+### 32.1. Pre-Deployment
 
-1. **Public contract:** Có baseline OpenAPI/schema, semantic contracts và manifest IDs?
-2. **Compatibility:** Đã xác định C_old/C_new ↔ P_A/P_B, data/event variants còn hỗ trợ?
-3. **Spec diff:** Những required fields, enums, status, errors, scopes thay đổi đã review?
-4. **Provider tests:** B tuân API contract trước đó và mới theo policy?
-5. **Consumer tests:** SDK/client versions cũ có parse response và errors của B?
-6. **DB expand:** A còn chạy với schema expanded và D_new trong phạm vi dự kiến?
-7. **Rollback-safe boundary:** Đã nêu thời điểm B không thể quay về A nguyên bản?
-8. **Event schemas:** Worker cũ/queue lag/DLQ tương thích?
-9. **Idempotency:** Retry qua A/B có operation key/fingerprint/retention thống nhất?
-10. **Auth/caching:** Scopes, tenant isolation, ETag, CDN và cache keys đúng?
-11. **Flags:** New-state writers còn tắt trước khi đường quay lui an toàn?
-12. **Release artifact:** Server/spec/docs/SDK versions ghép đúng?
-13. **Guardrails:** Có SLI cho contract, client parse, business và reliability?
-14. **On-call:** Owner, incident commander và runbook đã được duyệt?
-15. **Rehearsal:** Có diễn tập rollback trên staging gần thực tế?
+1. **Public contract:** Have baseline OpenAPI/schemas, semantic contracts, and manifest IDs?
+2. **Compatibility:** Mapped `C_old`/`C_new ↔ P_A`/`P_B` and all supported data/event variants?
+3. **Spec diff:** Reviewed changes to required fields, enums, statuses, errors, and scopes?
+4. **Provider tests:** Does B honor both prior and new API contracts per policy?
+5. **Consumer tests:** Can old SDK/client versions parse B responses and errors?
+6. **DB expand:** Does A still run on the expanded schema and expected `D_new`?
+7. **Rollback-safe boundary:** Documented when B can no longer revert to original A?
+8. **Event schemas:** Are old workers, queue lag, and DLQs compatible?
+9. **Idempotency:** Do retries across A/B share operation keys, fingerprints, and retention?
+10. **Auth/caching:** Are scopes, tenant isolation, ETag, CDN, and cache keys accurate?
+11. **Flags:** Are new-state writers off until the rollback path is proven safe?
+12. **Release artifacts:** Do server, spec, docs, and SDK versions align?
+13. **Guardrails:** Are SLIs defined for contracts, client parsing, business, and reliability?
+14. **On-call:** Are owners, incident commander, and runbooks approved?
+15. **Rehearsal:** Conducted a rollback drill on production-like staging?
 
-### 32.2. Trong canary
+### 32.2. During Canary
 
-16. **Routing:** Actual percentage và cohort đúng như kế hoạch?
-17. **Representativeness:** Các client versions/routes rủi ro đã đủ request hay probes?
-18. **Contract errors:** Không có schema/status/media type violations ngoài policy?
-19. **Client telemetry:** Không tăng deserialization/retry lỗi ở cohort cũ?
-20. **Auth:** Không tăng sai 401/403 hoặc giảm 403 do bypass?
-21. **Business:** Không duplicate order/payment và không sai state transitions?
-22. **Capacity:** 5xx/latency/saturation/queue lag trong ngân sách?
-23. **Traces:** Có correlation qua gateway, provider, DB, worker mà không lộ PII?
-24. **Logs/metrics:** Labels cardinality thấp; không ghi token/body nhạy cảm?
-25. **Data:** Những writes B đã tạo có còn được A/worker cũ xử lý an toàn?
-26. **Gate:** Có cơ chế pause khi insufficient evidence hoặc violation?
-27. **Automation:** Auto-rollback chỉ làm việc nằm trong vùng đã chứng minh reversible?
+16. **Routing:** Do live percentages and cohorts match the plan?
+17. **Representativeness:** Have risky client versions/routes seen enough requests or probes?
+18. **Contract errors:** Zero schema/status/media-type violations beyond policy?
+19. **Client telemetry:** No rise in deserialization/retry errors in old cohorts?
+20. **Auth:** No false 401/403 spikes or suspicious 403 drops from bypasses?
+21. **Business:** Zero duplicate orders/payments and zero invalid state transitions?
+22. **Capacity:** 5xx, latency, saturation, and queue lag within budget?
+23. **Traces:** End-to-end correlation across gateway, provider, DB, and workers without PII?
+24. **Logs/metrics:** Low-cardinality labels; no tokens or sensitive bodies logged?
+25. **Data:** Can A and old workers safely handle writes B already produced?
+26. **Gates:** Mechanisms pause rollout on insufficient evidence or violations?
+27. **Automation:** Auto-rollback operates only within proven reversible bounds?
 
-### 32.3. Khi rollback
+### 32.3. During Rollback
 
-28. **Containment:** Dừng promotion/new-state writer trước khi lan rộng nếu cần?
-29. **Decision:** Đã xác định binary rollback, feature disable, repair hay forward-fix?
-30. **Data safety:** Không chạy destructive down migration thiếu đánh giá?
-31. **In-flight:** Requests/queue/webhooks đang xử lý được quản lý đúng?
-32. **Traffic:** Router/mesh/ingress thực đã trở về A theo nhiều vùng?
-33. **Operation records:** Idempotency/audit trail còn để đối soát?
-34. **Cache:** B response cũ không tiếp tục gây lỗi hoặc rò tenant?
-35. **Probes:** C_old và C_new theo routing policy, GET/POST/errors/tenant đều đạt?
-36. **Async:** DLQ/backlog/event schema có đường xử lý phù hợp?
-37. **Incident report:** Phạm vi affected records/consumers/side effects có được ghi lại?
+28. **Containment:** Stopped promotion and new-state writers before impact spread?
+29. **Decision:** Decided among binary rollback, feature disable, repair, or forward-fix?
+30. **Data safety:** Avoided unreviewed destructive down-migrations?
+31. **In-flight:** Properly drained/handled active requests, queues, and webhooks?
+32. **Traffic:** Verified routers/meshes/ingresses reverted to A across all regions?
+33. **Operation records:** Preserved idempotency/audit trails for reconciliation?
+34. **Cache:** Prevented stale B responses from causing errors or tenant leaks?
+35. **Probes:** `C_old` and `C_new` per routing policy pass GET, POST, errors, and tenant checks?
+36. **Async:** Clear handling path for DLQs, backlogs, and event schemas?
+37. **Incident report:** Documented scope of affected records, consumers, and side effects?
 
-### 32.4. Sau phát hành
+### 32.4. Post-Release
 
-38. **Observation window:** Tiếp tục quan sát late clients, queues và cache sau 100%?
-39. **Deprecation:** Chỉ gỡ backward compatibility khi hợp đồng hỗ trợ cho phép?
-40. **Data cleanup:** Contract DB schema chỉ sau rollback window/audit?
-41. **Docs:** Public portal, changelog, SDK map đúng deployment?
-42. **Learnings:** Mismatch được chuyển thành automated regression tests?
-43. **Rollback candidate:** Bản A an toàn được bảo trì đủ lâu khi cần?
-44. **SLO:** Latency, reliability, contract error metrics đánh giá bằng bằng chứng?
-45. **Ownership:** Ai duy trì dashboard, probes và plan khi release tiếp theo?
+38. **Observation window:** Monitored late clients, queues, and caches after 100%?
+39. **Deprecation:** Removed backward compatibility only when support commitments allow?
+40. **Data cleanup:** Contracted DB schema only after rollback window and audits?
+41. **Docs:** Public portal, changelog, and SDKs match live deployment?
+42. **Learnings:** Converted mismatches into automated regression tests?
+43. **Rollback candidate:** Maintained safe A build as long as needed?
+44. **SLOs:** Evaluated latency, reliability, and contract error metrics with evidence?
+45. **Ownership:** Assigned who maintains dashboards, probes, and next release plans?
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-- **Deploy thành công không đồng nghĩa API contract thành công.** Health check và 5xx có thể xanh trong khi old SDK parse lỗi hoặc dữ liệu nghiệp vụ sai.
-- **Phát hành theo giai đoạn** cần tách deploy, routing, enable feature và publish spec. Mỗi bước có gate và đường dừng riêng.
-- **Canary, blue-green, rolling, flags và shadow** giải quyết bài toán vận hành khác nhau; chúng không tự bảo đảm backward/forward compatibility.
-- **Ma trận C_old/C_new × P_A/P_B × D_old/D_new** phải phản ánh đúng những đường request/data/event có thể xảy ra khi mixed versions và rollback.
-- **Contract verification** cần OpenAPI diff, provider conformance, consumer verification, semantic tests và quan sát runtime trên phiên bản/cộng đồng thực.
-- **SLI tốt không chỉ có 5xx/p95**: còn response schema violations, client deserialize errors, 4xx drift, auth, idempotency, queue DLQ/lag và business outcomes.
-- **Traces và logs** cần ghi service/contract version, route, error category, requestId; tránh raw token, PII và high-cardinality labels.
-- **Expand–migrate–contract** là cách giúp storage tiến hóa khi A/B cùng chạy. Không drop columns hoặc thay enum mới trước khi rollback-safe reader/plan đã được xác minh.
-- **Rollback binary không rollback data/events/side effects.** Webhooks đã phát, payment đã xử lý và event backlog còn tồn tại sau khi đổi traffic.
-- **Idempotency cần xuyên suốt A/B và retry window**, đặc biệt khi response mất sau commit rồi client retry vào bản cũ.
-- **Critical contract/security violation** cần dừng promotion ngay; auto-rollback chỉ an toàn khi đã chứng minh rollback preconditions.
-- **Đường quay lui cần được thử như đường tiến**, với synthetic probes, compatible readers, in-flight requests, queue workers, cache và supported client versions.
-- **Đóng release chưa có nghĩa hết trách nhiệm**: late clients, async backlog, stale caches và deprecation tiếp tục ảnh hưởng hợp đồng.
+- **A successful deploy does not equal a valid API contract release.** Health checks and 5xx can stay green while old SDKs crash parsing responses or business data breaks.
+- **Staged rollouts** must separate deployment, routing, feature enablement, and spec publication, with clear gates and stop points at each stage.
+- **Canaries, blue-green, rolling updates, flags, and shadowing** solve different operational problems; none automatically guarantee backward or forward compatibility.
+- **The `C_old`/`C_new × P_A`/`P_B × D_old`/`D_new` matrix** must capture every request, data, and event path possible during mixed versions and rollbacks.
+- **Contract verification** combines OpenAPI diffs, provider conformance, consumer verification, semantic tests, and runtime observation across real versions and cohorts.
+- **Good SLIs go beyond 5xx/p95**: include response schema violations, client deserialization errors, 4xx drift, auth, idempotency, queue DLQ/lag, and business outcomes.
+- **Traces and logs** should capture service/contract version, route, error category, and `requestId` while avoiding raw tokens, PII, and high-cardinality labels.
+- **Expand–migrate–contract** lets storage evolve while A and B coexist. Never drop columns or emit new enums before rollback-safe readers and plans are verified.
+- **Binary rollbacks do not roll back data, events, or side effects.** Emitted webhooks, processed payments, and event backlogs remain after shifting traffic.
+- **Idempotency must span A, B, and retry windows**, especially when responses drop after commit and clients retry into the older version.
+- **Critical contract/security violations** must halt promotion immediately; auto-rollback is safe only after rollback preconditions are proven.
+- **Rollback paths must be tested as thoroughly as forward paths**, covering synthetic probes, compatible readers, in-flight requests, queue workers, caches, and supported client versions.
+- **Closing a release does not end responsibility**: late clients, async backlogs, stale caches, and deprecations continue affecting the contract.
 
-**Tài liệu chuẩn tham khảo:**
+**Reference standards:**
 
 - [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0)
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)
@@ -1883,4 +1880,4 @@ Nhóm bật lên 50%. Lỗi consumer tăng; sau đó chuyển 100% traffic về 
 - [OpenTelemetry — Concepts and Semantic Conventions](https://opentelemetry.io/docs/)
 - [Prometheus — Querying and PromQL](https://prometheus.io/docs/prometheus/latest/querying/basics/)
 
-Hợp đồng API không chỉ tồn tại ở file OpenAPI mà tồn tại **trong mọi request, response, dữ liệu đã lưu, message đã phát và client đang sử dụng**. Một rollout tốt không chỉ chứng minh phiên bản B hoạt động khi mọi thứ thuận lợi, mà còn chứng minh **khách hàng, dữ liệu và các hệ thống phụ thuộc vẫn an toàn khi chuyển dần sang B, dừng giữa chừng hoặc quay về A**.
+An API contract lives not only in an OpenAPI file, but **in every request, response, stored record, emitted message, and active client**. A sound rollout proves not only that version B works when everything goes right, but that **customers, data, and dependent systems stay safe when ramping into B, pausing mid-flight, or rolling back to A**.

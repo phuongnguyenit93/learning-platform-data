@@ -1,26 +1,26 @@
-# Xử lý Pod StatefulSet bị kẹt khi cập nhật hoặc khi node gặp sự cố
+# Handling StatefulSet Pods Stuck During Updates or Node Failures
 
-## Mục tiêu học tập
+## Learning Objectives
 
-StatefulSet quản lý các Pod **có danh tính ổn định và vòng đời có thứ tự**. Điều này rất hữu ích cho database, message broker và các hệ thống cần volume gắn với từng thành viên, nhưng cũng khiến việc khắc phục sự cố khác đáng kể so với Deployment. Một Pod chưa Ready có thể chặn cập nhật các Pod khác; một node mất liên lạc có thể khiến một Pod vừa không thể xác nhận đã dừng, vừa không thể chuyển volume an toàn sang node mới.
+StatefulSet manages Pods with **stable identity and ordered lifecycles**. This is valuable for databases, message brokers, and systems requiring volumes bound to individual members, yet it also makes troubleshooting markedly different from Deployment. One unready Pod can block updates to all other Pods; an unreachable node can leave a Pod neither confirmed stopped nor able to safely move its volume to a new node.
 
-Bài thuộc chương **StatefulSet** của lộ trình vận hành Kubernetes: từ Pod, Service, networking, storage, scheduling và RBAC đến theo dõi, cập nhật, autoscaling và xử lý sự cố theo nguyên tắc trạng thái mong muốn. Sau khi học, bạn có thể:
+This lesson belongs to the **StatefulSet** chapter of the Kubernetes operations path: from Pods, Services, networking, storage, scheduling, and RBAC to monitoring, updates, autoscaling, and desired-state troubleshooting. After studying this lesson, you will be able to:
 
-1. Giải thích vì sao thứ tự ordinal, Pod identity và PVC riêng khiến StatefulSet xử lý rollout/node failure khác Deployment.
-2. Đọc `spec.updateStrategy`, `spec.podManagementPolicy`, `status.currentRevision`, `updateRevision` và trạng thái Pod để phân biệt rollout chậm với rollout thực sự bị kẹt.
-3. Chẩn đoán Pod `Pending`, `NotReady`, `CrashLoopBackOff`, `Terminating`, `Unknown` và các lỗi attach/mount volume.
-4. Khôi phục bản cập nhật Pod template lỗi bằng cách hoàn nguyên cấu hình, rồi xử lý Pod không Ready theo đúng thứ tự, **không xóa dữ liệu**.
-5. Xây dựng quy trình xử lý node NotReady/unreachable, xác minh node cũ đã ngừng chạy (**fencing**) trước các thao tác cưỡng bức có nguy cơ tạo hai writer.
-6. Thực hành an toàn trên cluster lab có StorageClass/PVC và biết giới hạn của một lần diễn tập so với phục hồi dữ liệu production.
+1. Explain why ordinals, Pod identity, and per-Pod PVCs make StatefulSet handle rollouts and node failures differently from Deployment.
+2. Read `spec.updateStrategy`, `spec.podManagementPolicy`, `status.currentRevision`, `updateRevision`, and Pod state to distinguish a slow rollout from a genuinely stuck rollout.
+3. Diagnose `Pending`, `NotReady`, `CrashLoopBackOff`, `Terminating`, and `Unknown` Pods as well as volume attach/mount errors.
+4. Recover from a broken Pod template update by reverting configuration and handling the unready Pod in the proper order, **without deleting data**.
+5. Establish a procedure for handling `NotReady`/unreachable nodes, confirming the old node has stopped (**fencing**) before taking forced actions that risk split-brain writers.
+6. Practice safely on a lab cluster with StorageClass/PVCs and understand the limits of a drill compared to production data recovery.
 
-## 1. Điều gì khiến StatefulSet khác Deployment?
+## 1. What Makes StatefulSet Different from Deployment?
 
-StatefulSet giữ danh tính ổn định cho từng thành viên bằng **ordinal**, thường là các tên `web-0`, `web-1`, `web-2`. Khi Pod được tạo lại, tên/ordinal dự kiến được giữ nhưng **UID, node và IP có thể thay đổi**. Khi dùng `volumeClaimTemplates`, mỗi ordinal thường có một PVC riêng, chẳng hạn `data-web-0`, `data-web-1`.
+StatefulSet preserves stable identity for each member via **ordinals**, typically named `web-0`, `web-1`, `web-2`. When a Pod is recreated, its expected name/ordinal is retained, whereas **UID, node, and IP can change**. When `volumeClaimTemplates` is used, each ordinal typically has its own PVC, such as `data-web-0`, `data-web-1`.
 
 ~~~mermaid
 flowchart TD
     S["StatefulSet web<br/>replicas: 3"]
-    H["Headless Service web-hl<br/>ổn định tên DNS từng Pod"]
+    H["Headless Service web-hl<br/>stabilizes per-Pod DNS names"]
     P0["Pod web-0<br/>ordinal 0"]
     P1["Pod web-1<br/>ordinal 1"]
     P2["Pod web-2<br/>ordinal 2"]
@@ -38,63 +38,63 @@ flowchart TD
     P2 --- V2
 ~~~
 
-Điều quan trọng khi xử lý sự cố:
+Key troubleshooting facts:
 
-- **Danh tính không thay đổi chỉ vì Pod được thay thế:** `web-1` mới có thể gắn lại `data-web-1`, nhưng việc gắn thành công phụ thuộc loại volume và trạng thái node cũ.
-- **Dữ liệu không tự được sao chép giữa các ordinal:** PVC của `web-0` khác PVC của `web-1`. StatefulSet không tự triển khai replication hoặc bầu leader cho database.
-- **Thứ tự mặc định có thể chặn tiến trình:** nếu `web-2` đang được cập nhật nhưng chưa Ready, controller có thể chưa cập nhật `web-1`.
-- **Tự xóa Pod không giải quyết mọi trường hợp:** controller có thể tạo lại Pod mắc cùng lỗi; xóa cưỡng bức khi node đang partition có thể gây hai tiến trình cùng tin mình là thành viên `web-1`.
+- **Identity does not change just because a Pod is replaced:** a new `web-1` can reattach `data-web-1`, though successful attachment depends on volume type and old-node state.
+- **Data is not automatically replicated across ordinals:** `web-0`'s PVC differs from `web-1`'s PVC. StatefulSet does not implement database replication or leader election.
+- **Default ordering can block progress:** if `web-2` is updating and fails to become Ready, the controller will not update `web-1`.
+- **Simply deleting a Pod does not solve every issue:** the controller may recreate the Pod with the same error; force-deleting during a node partition can leave two processes believing they are member `web-1`.
 
-### Danh tính mạng và dữ liệu
+### Network Identity and Data
 
-Với headless Service `web-hl` trong namespace `stateful-lab`, từng Pod có thể được gọi bằng tên như:
+With headless Service `web-hl` in namespace `stateful-lab`, individual Pods can be addressed by names such as:
 
 ~~~text
 web-0.web-hl.stateful-lab.svc.cluster.local
 web-1.web-hl.stateful-lab.svc.cluster.local
 ~~~
 
-DNS có thể phụ thuộc trạng thái Ready và chính sách publish địa chỉ; tên ổn định **không đảm bảo Pod lúc nào cũng truy cập được**. IP Pod có thể thay đổi khi tái lập. Tính nhất quán dữ liệu, fencing và failover ứng dụng vẫn là trách nhiệm của phần mềm stateful/đơn vị vận hành.
+DNS may depend on Ready state and address publication policy; a stable name **does not guarantee the Pod is always reachable**. Pod IPs can change upon recreation. Data consistency, fencing, and application failover remain responsibilities of the stateful software and operations team.
 
-## 2. Vì sao Pod bị kẹt khi StatefulSet cập nhật?
+## 2. Why Do Pods Get Stuck When Updating a StatefulSet?
 
-### 2.1. RollingUpdate mặc định thực hiện theo thứ tự ngược
+### 2.1. Default `RollingUpdate` Proceeds in Reverse Ordinal Order
 
-StatefulSet thường dùng `updateStrategy.type: RollingUpdate`. Với cách cập nhật **OrderedReady** mặc định, controller bắt đầu thay thế Pod có ordinal cao nhất và chờ Pod mới **Running và Ready** (và qua `minReadySeconds` nếu được đặt), rồi mới chuyển xuống ordinal thấp hơn.
+StatefulSet normally uses `updateStrategy.type: RollingUpdate`. Under default **OrderedReady** update behavior, the controller starts by replacing the highest-ordinal Pod and waits for the new Pod to be **Running and Ready** (and past `minReadySeconds` if set) before moving to lower ordinals.
 
-Ví dụ StatefulSet có ba Pod, cập nhật từ v1 sang v2:
+Example StatefulSet with three Pods updating from v1 to v2:
 
 ~~~mermaid
 flowchart TD
-    A["web-0, web-1, web-2<br/>v1 đang Ready"]
-    B["Đổi Pod template sang v2"]
-    C["Thay web-2 -> v2<br/>chờ Ready"]
+    A["web-0, web-1, web-2<br/>v1 Ready"]
+    B["Change Pod template to v2"]
+    C["Replace web-2 -> v2<br/>wait for Ready"]
     D{"web-2 Ready?"}
-    E["Thay web-1 -> v2"]
-    F["Thay web-0 -> v2"]
-    G["Rollout hoàn tất"]
-    X["Rollout bị chặn<br/>web-1 và web-0 vẫn v1"]
+    E["Replace web-1 -> v2"]
+    F["Replace web-0 -> v2"]
+    G["Rollout complete"]
+    X["Rollout blocked<br/>web-1 and web-0 stay on v1"]
     A --> B --> C --> D
-    D -->|"Không"| X
-    D -->|"Có"| E --> F --> G
+    D -->|"No"| X
+    D -->|"Yes"| E --> F --> G
 ~~~
 
-**Thứ tự minh họa trên có thể thay đổi khi cấu hình chiến lược đặc biệt hoặc phiên bản hỗ trợ các tính năng bổ sung; cần đọc cấu hình và trạng thái thực tế.** Ở chế độ chuẩn, một Pod lỗi là đủ khiến các ordinal thấp hơn không được cập nhật.
+**The order illustrated above may vary when special strategies are configured or versions support additional features; check actual configuration and state.** In standard mode, one failing Pod is enough to keep all lower ordinals from updating.
 
-### 2.2. `podManagementPolicy` không phải nút sửa lỗi rollout
+### 2.2. `podManagementPolicy` Is Not a Rollout Fix Button
 
-Hai chính sách thường gặp:
+Two common policies:
 
-| Trường | Ý nghĩa | Cảnh báo |
+| Field | Meaning | Warning |
 |---|---|---|
-| `podManagementPolicy: OrderedReady` (mặc định) | Tạo/scale theo thứ tự ordinal và chờ điều kiện tương ứng | Pod ở ordinal thấp chưa Ready có thể chặn scale-up. |
-| `podManagementPolicy: Parallel` | Cho phép tạo hoặc xóa Pod đồng thời khi **scale** | **Không biến rolling update mặc định thành cập nhật song song**; thay policy không tự sửa một Pod mới bị lỗi. |
+| `podManagementPolicy: OrderedReady` (default) | Creates/scales in ordinal order waiting on corresponding conditions | A lower-ordinal Pod not Ready can block scale-up. |
+| `podManagementPolicy: Parallel` | Allows creating or deleting Pods concurrently during **scaling** | **Does not turn default rolling updates into parallel updates**; changing policy will not fix a broken new Pod. |
 
-Điều này quan trọng trong sự cố: nếu StatefulSet bị chặn tại `web-2` trong một lần rollout, đặt `podManagementPolicy: Parallel` không phải cách đáng tin cậy để “vượt qua” Pod lỗi.
+This matters during incidents: if a StatefulSet is blocked at `web-2` during a rollout, setting `podManagementPolicy: Parallel` is not a reliable way to "bypass" the broken Pod.
 
-### 2.3. Partition có thể khiến “không cập nhật” là đúng thiết kế
+### 2.3. `partition` Can Make "Not Updating" Intentional by Design
 
-Một cấu hình khác:
+Another configuration:
 
 ~~~yaml
 updateStrategy:
@@ -103,24 +103,24 @@ updateStrategy:
     partition: 2
 ~~~
 
-Với ordinal bắt đầu từ 0 và `replicas: 3`, các Pod ordinal **từ 2 trở lên** là đối tượng được cập nhật. `web-0` và `web-1` giữ Pod template cũ. Nếu partition lớn hơn số replica, không Pod nào được cập nhật vì chưa đạt ngưỡng ordinal.
+With 0-based ordinals and `replicas: 3`, Pods at ordinal **2 or above** are eligible for updates. `web-0` and `web-1` retain the old Pod template. If `partition` exceeds the replica count, no Pods update because none meet the ordinal threshold.
 
-Đây có thể là **canary/rollout từng phần có chủ đích**, không nhất thiết là controller bị treo. Trước khi chẩn đoán, kiểm tra `partition` và quy trình phát hành.
+This may be an **intentional canary/staged rollout**, not a hung controller. Check `partition` and release plans before diagnosing a fault.
 
-### 2.4. Chiến lược `OnDelete` cần xóa Pod có chủ đích
+### 2.4. `OnDelete` Requires Deliberate Pod Deletion
 
 ~~~yaml
 updateStrategy:
   type: OnDelete
 ~~~
 
-Với `OnDelete`, việc sửa Pod template **không tự động** thay các Pod hiện có. Pod được tạo lại với template mới khi Pod cũ bị xóa hoặc không còn. Nếu quên chiến lược này, người vận hành có thể tưởng rollout bị kẹt dù StatefulSet đang làm đúng cấu hình.
+With `OnDelete`, updating the Pod template **does not automatically** replace existing Pods. A Pod is recreated from the new template only when the old Pod is deleted or removed. Forgetting this strategy can trick operators into thinking a rollout is stuck when StatefulSet is behaving exactly as configured.
 
-Đừng xóa hàng loạt Pod stateful để ép cập nhật: phải hiểu replication, quorum và kế hoạch bảo toàn dữ liệu của ứng dụng.
+Do not mass-delete stateful Pods to force updates: account for replication, quorum, and application data preservation plans.
 
-## 3. Các trạng thái cần đọc trước khi hành động
+## 3. States to Read Before Acting
 
-Trước khi thay đổi, xác nhận context, namespace và tên StatefulSet. Với ví dụ `web` trong `stateful-lab`:
+Before making changes, confirm context, namespace, and StatefulSet name. With example `web` in `stateful-lab`:
 
 ~~~bash
 kubectl config current-context
@@ -130,25 +130,25 @@ kubectl -n stateful-lab get pods -l app=web -o wide
 kubectl -n stateful-lab get pvc
 ~~~
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Diễn giải |
+| Field | Interpretation |
 |---|---|
-| `spec.replicas` | Số thành viên StatefulSet mong muốn. |
-| `spec.template` | Pod template mà controller phải hội tụ tới theo chiến lược hiện tại. |
-| `spec.updateStrategy` | `RollingUpdate`/`OnDelete`, `partition` và các tùy chọn được hỗ trợ. |
-| `spec.podManagementPolicy` | Cách quản lý thứ tự khi scale; không nên nhầm với update strategy. |
-| `status.replicas` | Số replica controller ghi nhận. |
-| `status.readyReplicas` | Số Pod Ready theo báo cáo. |
-| `status.availableReplicas` | Số Pod đã Available (nếu phiên bản API báo trường này). |
-| `status.currentRevision` | Revision mà controller xem là revision hiện tại/cũ trong tiến trình điều phối. |
-| `status.updateRevision` | Revision của Pod template mà controller muốn triển khai. |
-| `status.currentReplicas`, `updatedReplicas` | Số Pod tương ứng các revision, nếu được báo cáo. |
-| `metadata.generation` và `status.observedGeneration` | Thế hệ khai báo và thế hệ controller đã quan sát; giúp nhận ra controller còn chưa kịp xử lý. |
+| `spec.replicas` | Desired number of StatefulSet members. |
+| `spec.template` | Pod template toward which the controller reconciles per current strategy. |
+| `spec.updateStrategy` | `RollingUpdate`/`OnDelete`, `partition`, and supported options. |
+| `spec.podManagementPolicy` | Scaling ordering mode; do not confuse with update strategy. |
+| `status.replicas` | Number of replicas observed by the controller. |
+| `status.readyReplicas` | Number of Pods reported Ready. |
+| `status.availableReplicas` | Number of Available Pods (when reported by the API version). |
+| `status.currentRevision` | Revision the controller treats as current/previous during orchestration. |
+| `status.updateRevision` | Revision of the Pod template the controller aims to deploy. |
+| `status.currentReplicas`, `updatedReplicas` | Pod counts matching each revision, when reported. |
+| `metadata.generation` and `status.observedGeneration` | Declared generation vs. generation observed by controller; spots whether the controller has not caught up yet. |
 
-Nếu `currentRevision` khác `updateRevision` và có Pod mới chưa Ready, rollout có thể đang ở trạng thái chuyển tiếp. Tuy vậy, **hai revision bằng nhau cũng chưa chứng minh ứng dụng khỏe**; phải xem số Pod Ready/Available và kiểm tra ứng dụng.
+If `currentRevision` differs from `updateRevision` and a new Pod is not Ready, a rollout may be mid-transition. Still, **matching revisions do not prove the application is healthy**; verify Ready/Available Pod counts and application checks.
 
-StatefulSet quản lý các **ControllerRevision** để lưu lịch sử Pod template. Bạn có thể dùng:
+StatefulSet manages **ControllerRevisions** to store Pod template history. You can run:
 
 ~~~bash
 kubectl -n stateful-lab rollout history statefulset/web
@@ -157,35 +157,35 @@ kubectl -n stateful-lab get pods -l app=web --show-labels
 kubectl -n stateful-lab rollout status statefulset/web --timeout=120s
 ~~~
 
-Label `controller-revision-hash` ở Pod và các ControllerRevision liên quan giúp xác định Pod nào đang mang template nào. Đừng tự sửa label hoặc xóa ControllerRevision để “đặt lại” lịch sử.
+The `controller-revision-hash` label on Pods and associated ControllerRevisions identify which template each Pod carries. Never manually edit labels or delete ControllerRevisions to "reset" history.
 
-### Phân biệt timeout của kubectl với lỗi Pod
+### Distinguish `kubectl` Timeouts from Pod Failures
 
-`kubectl rollout status ... --timeout=120s` có thể thoát khi **client đã chờ đủ thời gian**, không tự động chứng minh StatefulSet hỏng hoặc Pod không thể phục hồi. Không suy rằng StatefulSet có cùng `progressDeadlineSeconds` như Deployment: không áp dụng trường này cho StatefulSet theo cách của Deployment.
+`kubectl rollout status ... --timeout=120s` can exit simply because **the client waited up to its timeout**, which does not automatically prove the StatefulSet is broken or the Pod cannot recover. Do not assume StatefulSet shares Deployment's `progressDeadlineSeconds`: that field does not apply to StatefulSet in the same way.
 
-Muốn kết luận nguyên nhân, cần xem Pod, Events, PVC và node; đừng chỉ dựa trên dòng “timed out waiting for the condition”.
+To determine root cause, inspect Pods, Events, PVCs, and nodes rather than relying solely on "timed out waiting for the condition."
 
-## 4. Bảng nhận diện sự cố thường gặp
+## 4. Common Incident Identification Table
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng nên thu thập |
+| Symptom | Possible causes | Evidence to collect |
 |---|---|---|
-| Pod mới `Running` nhưng `Ready=False` | Readiness probe lỗi, app warm-up chậm, cấu hình sai, readiness gate | `describe pod`, app logs, Events, probe path/port, trạng thái Service. |
-| `ImagePullBackOff` / `ErrImagePull` | Tag sai, registry/TLS/DNS, imagePullSecrets lỗi | Container waiting reason và Events trên Pod. |
-| `CrashLoopBackOff` | Process thoát, thiếu config/secret, lỗi dependency hoặc OOM | `logs --previous`, `lastState`, exit code, memory limits. |
-| Pod `Pending` + `FailedScheduling` | Thiếu tài nguyên, taint, affinity, PVC chưa bind hoặc topology volume | Pod Events, PVC, node allocatable, StorageClass. |
-| Pod `ContainerCreating` kéo dài | Volume mount/attach, CNI, image pull, kubelet/runtime | `describe pod`, `describe pvc`, node Events, CSI controller. |
-| `Multi-Attach error` | Volume chưa detach khỏi node cũ, topology/access mode không cho phép mount mới | Pod/PVC/PV/VolumeAttachment và trạng thái node cũ. |
-| Pod `Terminating` rất lâu | Node unreachable, kubelet không xác nhận dừng, grace period/finalizer, volume cleanup | Node conditions, Pod deletionTimestamp/finalizers, kubelet/CSI events. |
-| Pod `Unknown` hoặc nằm trên node `NotReady` | Control plane mất tín hiệu từ kubelet, node tắt hoặc phân vùng mạng | `get nodes`, `describe node`, hạ tầng xác nhận nguồn điện và đường mạng. |
-| StatefulSet không cập nhật ordinal thấp | Pod ordinal cao chưa Ready hoặc partition chặn | `spec.updateStrategy`, ControllerRevision, Pod ở ordinal cao. |
-| Đã revert template nhưng Pod lỗi vẫn ở revision cũ | Known failure mode của OrderedReady khi Pod mới không Ready | So sánh updateRevision/currentRevision, Pod hash, Events; cân nhắc xóa **Pod lỗi** sau khi đã revert. |
-| PVC vẫn còn sau khi xóa Pod | Thông thường PVC được giữ để bảo vệ dữ liệu | `get pvc`, retention policy và reclaim policy. |
+| New Pod `Running` yet `Ready=False` | Failing readiness probe, slow app warm-up, bad config, readiness gate | `describe pod`, app logs, Events, probe path/port, Service state. |
+| `ImagePullBackOff` / `ErrImagePull` | Wrong tag, registry/TLS/DNS issue, broken `imagePullSecrets` | Container waiting reason and Pod Events. |
+| `CrashLoopBackOff` | Process exiting, missing config/secret, dependency error, or OOM | `logs --previous`, `lastState`, exit code, memory limits. |
+| Pod `Pending` + `FailedScheduling` | Insufficient resources, taints, affinity, unbound PVC, or volume topology | Pod Events, PVC, node allocatable, StorageClass. |
+| Pod prolonged `ContainerCreating` | Volume mount/attach, CNI, image pull, kubelet/runtime | `describe pod`, `describe pvc`, node Events, CSI controller. |
+| `Multi-Attach error` | Volume not detached from old node, topology/access mode forbids new mount | Pod/PVC/PV/`VolumeAttachment`, and old node status. |
+| Pod `Terminating` for very long | Node unreachable, kubelet cannot confirm stop, grace period/finalizers, volume cleanup | Node conditions, Pod `deletionTimestamp`/finalizers, kubelet/CSI events. |
+| Pod `Unknown` or on `NotReady` node | Control plane lost heartbeat from kubelet, node powered off, or network partition | `get nodes`, `describe node`, infra verification of power and network. |
+| StatefulSet not updating lower ordinals | Higher-ordinal Pod not Ready or blocked by `partition` | `spec.updateStrategy`, ControllerRevisions, higher-ordinal Pods. |
+| Reverted template yet broken Pod stays on old/broken revision | Known `OrderedReady` failure mode when a new Pod never reaches Ready | Compare `updateRevision`/`currentRevision`, Pod hash, Events; consider deleting **broken Pod** after revert. |
+| PVC remains after Pod deletion | Normally PVCs are retained to protect data | `get pvc`, retention policy, and reclaim policy. |
 
-Nếu một Pod đang Pending do **node chưa phù hợp**, sửa readiness probe thường không có tác dụng vì container còn chưa chạy. Nếu Pod NotReady do ứng dụng lỗi, xóa PVC sẽ không sửa code/config mà có thể làm mất dữ liệu.
+If a Pod is `Pending` due to **no eligible node**, editing its readiness probe has no effect because the container has not started. If a Pod is `NotReady` due to an application bug, deleting its PVC will not fix code/config and can cause data loss.
 
-## 5. Cách chẩn đoán theo chuỗi phụ thuộc
+## 5. Diagnosing Along the Dependency Chain
 
-### 5.1. Bắt đầu từ StatefulSet
+### 5.1. Start with the StatefulSet
 
 ~~~bash
 kubectl -n stateful-lab describe statefulset web
@@ -194,9 +194,9 @@ kubectl -n stateful-lab rollout history statefulset/web
 kubectl -n stateful-lab get pods -l app=web -o wide
 ~~~
 
-Xác định Pod **ordinal nào đầu tiên chưa đạt kỳ vọng**. Với RollingUpdate mặc định, thường kiểm tra ordinal cao nhất đang được cập nhật trước, không mở đầu bằng việc xóa Pod thấp nhất.
+Identify **which ordinal Pod first failed to meet expectations**. Under default `RollingUpdate`, inspect the highest ordinal currently updating first, rather than starting by deleting lower-ordinal Pods.
 
-### 5.2. Đi sâu vào Pod đang lỗi
+### 5.2. Drill into the Failing Pod
 
 ~~~bash
 kubectl -n stateful-lab describe pod web-1
@@ -204,135 +204,135 @@ kubectl -n stateful-lab get pod web-1 -o yaml
 kubectl -n stateful-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Quan sát `status.conditions`, `containerStatuses`, `initContainerStatuses`, `restartCount`, `lastState.terminated.reason` và `spec.nodeName`.
+Check `status.conditions`, `containerStatuses`, `initContainerStatuses`, `restartCount`, `lastState.terminated.reason`, and `spec.nodeName`.
 
-Nếu container từng chạy:
+If the container has started previously:
 
 ~~~bash
 kubectl -n stateful-lab logs web-1 -c nginx --tail=100
 kubectl -n stateful-lab logs web-1 -c nginx --previous --tail=100
 ~~~
 
-`--previous` chỉ hoạt động nếu có log của lần container trước còn truy cập được. Với lỗi image pull hoặc volume attach trước khi container chạy, có thể không có log ứng dụng; Events và trạng thái container mới là dữ liệu đầu tiên.
+`--previous` works only if logs from the prior container run remain accessible. For image pull or volume attach failures before container startup, application logs may not exist; Events and container waiting status come first.
 
-### 5.3. Kiểm tra PVC và node
+### 5.3. Inspect PVC and Node
 
 ~~~bash
 kubectl -n stateful-lab get pvc
 kubectl -n stateful-lab describe pvc data-web-1
 kubectl get nodes -o wide
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 ~~~
 
-Thay `TEN_NODE` bằng tên node từ `kubectl get pod -o wide`. Các thao tác này cần quyền RBAC thích hợp. Chỉ kiểm tra tài nguyên node/CSI trong phạm vi được cấp quyền; không tự cấp thêm cluster-admin để xử lý một Pod đơn lẻ.
+Replace `NODE_NAME` with the node name from `kubectl get pod -o wide`. These require appropriate RBAC permissions. Inspect node/CSI resources only within authorized scope; never grant `cluster-admin` just to troubleshoot a single Pod.
 
-Đối với StorageClass/CSI, xác định PVC đã `Bound` chưa, PV dùng access mode gì, có topology constraint nào và có thông báo attach/mount thất bại không.
+For StorageClass/CSI, verify whether the PVC is `Bound`, which access mode the PV uses, any topology constraints, and any attach/mount failure messages.
 
-## 6. Rollout bị kẹt vì Pod template mới lỗi: khôi phục như thế nào?
+## 6. Rollout Stuck Because New Pod Template Is Broken: How to Recover
 
-### 6.1. Tình huống phổ biến
+### 6.1. Common Scenario
 
-StatefulSet `web` có hai replica đã Ready ở v1. Bạn cập nhật Pod template v2 với readiness probe sai. Controller thay `web-1` trước; Pod `web-1` v2 chạy nhưng NotReady. Vì chế độ cập nhật có thứ tự, `web-0` vẫn v1. Rollout bị chặn chờ `web-1`.
+StatefulSet `web` has two Ready replicas on v1. You update the Pod template to v2 with a broken readiness probe. The controller replaces `web-1` first; `web-1` v2 runs yet stays NotReady. Because updates are ordered, `web-0` stays on v1. The rollout is blocked waiting on `web-1`.
 
-Một phản xạ dễ gặp là **đổi template v2 về v1 và chờ**. Tuy nhiên, với StatefulSet OrderedReady có một tình huống đặc biệt: sau khi revert template, controller có thể **vẫn chờ Pod lỗi theo revision cũ thành Ready**, nên bản cập nhật không tự tháo gỡ.
+An intuitive reaction is **reverting the template from v2 back to v1 and waiting**. However, with StatefulSet `OrderedReady`, a special situation occurs: after reverting the template, the controller may **still wait for the broken Pod on the bad revision to become Ready**, so the rollout does not automatically unstick itself.
 
-### 6.2. Quy trình khôi phục có kiểm soát
+### 6.2. Controlled Recovery Workflow
 
-1. **Xác định tác nhân quản lý**: manifest GitOps, Helm, operator hay lệnh thủ công; tránh vừa revert trong API vừa bị GitOps đặt lại template lỗi.
-2. **Ghi nhận trạng thái hiện tại**: StatefulSet spec/status, revision, Pod ordinal, Events và PVC. Với dịch vụ có replication, kiểm tra leader/quorum và quyền ghi dữ liệu.
-3. **Sửa nguyên nhân trong desired state**: hoàn nguyên trường Pod template lỗi về cấu hình tốt hoặc dùng `kubectl rollout undo statefulset/web` theo lịch sử phù hợp, sau khi kiểm tra bản đích.
-4. **Kiểm tra Pod lỗi vẫn tồn tại hay không**: khi controller vẫn chờ Pod không Ready ở revision lỗi, cần xử lý riêng Pod đó.
-5. **Nếu node còn khỏe, chỉ xóa Pod lỗi bằng cách thông thường** sau khi đảm bảo tác vụ không gây mất quorum, và để StatefulSet controller tái tạo đúng ordinal theo desired state đã sửa.
-6. **Quan sát lại** ControllerRevision, Pod readiness, PVC mount, trạng thái rollout và sức khỏe ứng dụng. Chỉ tiếp tục ordinal khác khi đã đủ bằng chứng.
+1. **Identify the managing actor**: GitOps manifest, Helm, operator, or manual command; avoid reverting in the API only to have GitOps reapply the broken template.
+2. **Capture current state**: StatefulSet spec/status, revisions, Pod ordinals, Events, and PVCs. For replicated services, verify leader/quorum and write status.
+3. **Fix the root cause in desired state**: revert the broken Pod template field to a known-good config or run `kubectl rollout undo statefulset/web` to an appropriate revision after inspecting the target.
+4. **Check whether the broken Pod still remains**: if the controller continues waiting on an unready Pod at the broken revision, handle that specific Pod.
+5. **If the node is healthy, perform a normal graceful delete of only the broken Pod** after confirming no quorum loss occurs, allowing the StatefulSet controller to recreate that ordinal from the corrected desired state.
+6. **Re-verify** ControllerRevision, Pod readiness, PVC mount, rollout status, and application health. Only proceed to other ordinals once evidence confirms stability.
 
-Ví dụ trong namespace lab, **sau khi đã revert spec và đã xác nhận node vẫn hoạt động**:
+Example in the lab namespace, **after reverting the spec and verifying the node is still healthy**:
 
 ~~~bash
 kubectl -n stateful-lab get statefulset web -o yaml
 kubectl -n stateful-lab get pod web-1 -o wide
 
-# Chỉ cho lab: delete thông thường, có graceful termination
+# Lab only: normal delete with graceful termination
 kubectl -n stateful-lab delete pod web-1 --wait=true
 
 kubectl -n stateful-lab get pods -l app=web -o wide
 kubectl -n stateful-lab rollout status statefulset/web --timeout=180s
 ~~~
 
-Lệnh delete thông thường **khác hoàn toàn** force delete: Kubernetes có cơ hội chấm dứt Pod qua kubelet và thực hiện unmount. Nếu node mất liên lạc và không thể xác minh Pod cũ đã dừng, **không áp dụng quy trình xóa này như thể đó chỉ là một rollout lỗi trên node khỏe**; xem mục 7.
+A normal delete is **completely different from** force delete: Kubernetes gets a chance to terminate the Pod via kubelet and unmount cleanly. If the node is unreachable and you cannot verify the old Pod stopped, **do not follow this deletion workflow as if it were merely a broken rollout on a healthy node**; see section 7.
 
-### 6.3. Vì sao xóa Pod trước khi revert có thể khiến lỗi lặp?
+### 6.3. Why Can Deleting the Pod Before Reverting Repeat the Failure?
 
-Nếu `spec.template` vẫn chứa readiness path sai hoặc image không tồn tại, controller sẽ tạo lại `web-1` từ **desired state đang lỗi**. Pod mới lại NotReady và quy trình cập nhật tiếp tục kẹt. Cần sửa nguồn cấu hình trước, rồi mới cân nhắc thay thế Pod bị chặn.
+If `spec.template` still has a wrong readiness path or missing image, the controller recreates `web-1` from the **still-broken desired state**. The new Pod again stays NotReady and the rollout remains stuck. Fix the config source first before considering replacing the blocked Pod.
 
-### 6.4. Vì sao không xóa StatefulSet/PVC để “reset”?
+### 6.4. Why Not Delete the StatefulSet/PVC to "Reset"?
 
-Xóa StatefulSet không sửa được image, readiness, dữ liệu hay topology; nó còn tác động tới ownership và vòng đời Pod/PVC. Xóa PVC có thể **xóa quyền truy cập hoặc dữ liệu thực** tùy StorageClass, CSI và reclaim policy. Đối với database, tạo Pod trắng với cùng danh tính nhưng dữ liệu khác có thể nguy hiểm hơn rollout thất bại.
+Deleting the StatefulSet does not fix an image, readiness probe, data issue, or topology constraint; it also disrupts ownership and Pod/PVC lifecycles. Deleting a PVC can **destroy access or real data** depending on StorageClass, CSI, and reclaim policy. For databases, spinning up a blank Pod with the same identity yet different data can be more dangerous than a failed rollout.
 
-## 7. Node NotReady hoặc unreachable: ưu tiên an toàn dữ liệu
+## 7. Node `NotReady` or Unreachable: Prioritize Data Safety
 
-Khi một node mất mạng, control plane **không thể khẳng định** tiến trình trên node đó đã ngừng chạy. Node có thể thật sự tắt nguồn, cũng có thể đang chạy ứng dụng và ghi vào storage nhưng mất kết nối tới API server. Đây là khác biệt cốt lõi giữa **lỗi node** và **lỗi Pod bình thường**.
+When a node loses network connectivity, the control plane **cannot confirm** whether processes on that node have stopped. The node might genuinely be powered off, or it might still be running the app and writing to storage while disconnected from the API server. This is the core distinction between a **node failure** and a **normal Pod error**.
 
 ~~~mermaid
 flowchart TD
-    A["Stateful Pod không khả dụng<br/>Node NotReady / Unreachable"]
-    B{"Node cũ có còn<br/>khả năng chạy workload/ghi dữ liệu?"}
-    C["Chưa biết hoặc còn chạy"]
-    D["Đã xác nhận dừng an toàn / fenced"]
-    E["Không force-delete<br/>không ép attach volume<br/>điều tra mạng/kubelet/ứng dụng"]
-    F["Kiểm tra PVC/PV/CSI, topology,<br/>quorum và kế hoạch failover"]
-    G["Thực hiện quy trình phục hồi<br/>theo runbook/storage admin"]
-    H["Theo dõi Pod thay thế,<br/>Ready và nhất quán dữ liệu"]
+    A["Stateful Pod unavailable<br/>Node NotReady / Unreachable"]
+    B{"Can the old node still<br/>run workloads / write data?"}
+    C["Unknown or still running"]
+    D["Confirmed safely stopped / fenced"]
+    E["Do not force-delete<br/>do not force-attach volume<br/>investigate network/kubelet/app"]
+    F["Check PVC/PV/CSI, topology,<br/>quorum, and failover plan"]
+    G["Execute recovery procedure<br/>per runbook/storage admin"]
+    H["Monitor replacement Pod,<br/>Ready state, and data consistency"]
     A --> B
-    B -->|"Chưa chắc"| C --> E
-    B -->|"Đã xác nhận"| D --> F --> G --> H
+    B -->|"Uncertain"| C --> E
+    B -->|"Confirmed"| D --> F --> G --> H
 ~~~
 
-### 7.1. Thu thập bằng chứng trước
+### 7.1. Gather Evidence First
 
 ~~~bash
 kubectl get nodes -o wide
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 kubectl -n stateful-lab get pod web-1 -o wide
 kubectl -n stateful-lab describe pod web-1
 kubectl -n stateful-lab get pvc
 kubectl -n stateful-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Hãy phân biệt:
+Distinguish:
 
-- **`NodeNotReady` hoặc `Unknown`:** trạng thái node/kubelet không đủ tin cậy. Không suy rằng máy đã tắt hoàn toàn.
-- **Pod `Terminating` trên node mất liên lạc:** yêu cầu xóa có thể đã được ghi trong API nhưng kubelet không xác nhận đã dừng tiến trình.
-- **Node đã được shutdown graceful có xác nhận:** kubelet và hạ tầng có thể ghi nhận quy trình shutdown, giúp thay thế Pod an toàn hơn.
-- **Sự cố mất nguồn hoàn toàn (non-graceful shutdown):** cần xác minh ngoài control plane hoặc cơ chế fencing độc lập, rồi dùng quy trình được quản trị viên phê duyệt.
+- **`NodeNotReady` or `Unknown`:** node/kubelet status is unreliable. Do not assume the machine is powered off.
+- **Pod `Terminating` on an unreachable node:** deletion was recorded in the API, yet kubelet has not confirmed process termination.
+- **Confirmed graceful node shutdown:** kubelet and infrastructure recorded shutdown procedures, making Pod replacement safer.
+- **Non-graceful power loss:** requires verification outside the control plane or independent fencing, followed by an admin-approved procedure.
 
-Kubernetes có các taint `node.kubernetes.io/not-ready` và `node.kubernetes.io/unreachable`, cùng cơ chế toleration/eviction. Pod thông thường được thêm các toleration mặc định khoảng **300 giây** cho những tình huống này, nhưng giá trị có thể bị override và còn tùy policy/phiên bản cluster. Không dùng mốc 300 giây như cam kết rằng Pod hoặc volume sẽ tự chuyển node chính xác ở giây thứ 300.
+Kubernetes applies `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` taints along with toleration/eviction mechanisms. Standard Pods get default tolerations of roughly **300 seconds** for these conditions, though values can be overridden and vary by policy/cluster version. Never treat 300 seconds as a guarantee that a Pod or volume will automatically move cleanly at second 300.
 
-### 7.2. Fencing là gì?
+### 7.2. What Is Fencing?
 
-**Fencing** là hành động/bằng chứng làm cho node hoặc instance cũ **không thể tiếp tục ghi** vào dữ liệu đang được dùng để phục hồi ở nơi khác. Tùy hạ tầng, nó có thể là xác nhận tắt nguồn qua hệ thống quản lý máy ảo, cách ly truy cập storage, thiết bị STONITH hoặc cơ chế khóa/leader fencing của ứng dụng.
+**Fencing** is an action or proof ensuring an old node or instance **can no longer write** to data being recovered elsewhere. Depending on infrastructure, this can be confirming power-off via a hypervisor/VM manager, revoking storage access, STONITH hardware, or application-level locking/leader fencing.
 
-Đối với workload stateful, trình tự an toàn là:
+For stateful workloads, the safe sequence is:
 
-1. Xác định Pod/ordinal, volume và node cũ.
-2. Kiểm tra tính khả dụng của node cũ bằng tín hiệu **ngoài API Kubernetes** nếu cần: console/hypervisor/BMC/storage.
-3. Xác nhận node/tiến trình cũ đã dừng hoặc bị fencing, để tránh hai writer.
-4. Kiểm tra replication/quorum và trạng thái dữ liệu theo runbook của ứng dụng.
-5. Phối hợp quản trị viên cluster/storage để thực hiện recovery cần thiết, rồi xác minh PVC được attach/mount trên node phù hợp.
-6. Chỉ tuyên bố phục hồi khi Pod mới Ready **và** ứng dụng đã kiểm tra được tính nhất quán dữ liệu.
+1. Identify the Pod/ordinal, volume, and old node.
+2. Verify old-node availability via signals **outside the Kubernetes API** if needed: console/hypervisor/BMC/storage.
+3. Confirm the old node/process has stopped or been fenced to avoid split-brain writers.
+4. Check replication/quorum and data state per the application runbook.
+5. Coordinate with cluster/storage administrators for required recovery, then verify the PVC attaches/mounts on an eligible node.
+6. Declare recovery complete only once the new Pod is Ready **and** the application has verified data consistency.
 
-**Không tự chạy `kubectl delete pod --force --grace-period=0` khi node cũ chưa được xác minh đã dừng.** Force delete có thể làm đối tượng Pod biến mất khỏi Kubernetes API trước khi tiến trình trên node cũ thực sự kết thúc. Nếu StatefulSet tạo lại cùng ordinal ở node khác, hai tiến trình có thể cùng nhận một danh tính hoặc tranh cùng dữ liệu.
+**Never run `kubectl delete pod --force --grace-period=0` before confirming the old node has stopped.** Force delete removes the Pod object from the Kubernetes API before the process on the old node actually ends. If StatefulSet recreates the same ordinal on another node, two processes can share one identity or fight over the same data.
 
-### 7.3. Node shutdown không graceful và taint out-of-service
+### 7.3. Non-Graceful Node Shutdown and `out-of-service` Taint
 
-Kubernetes có cơ chế xử lý node mất điện không graceful (trong các phiên bản hỗ trợ) với taint `node.kubernetes.io/out-of-service`. Khi điều kiện và quy trình quản trị được thỏa mãn, taint này có thể hỗ trợ xử lý Pod không còn chạy và giải phóng volume để phục hồi.
+Kubernetes offers a mechanism for non-graceful node shutdowns (in supported versions) using the `node.kubernetes.io/out-of-service` taint. When prerequisites and admin workflows are satisfied, this taint helps clean up non-running Pods and release volumes for recovery.
 
-Đây là **thao tác cấp cluster ảnh hưởng nhiều Pod/volume**, không phải mẹo sử dụng cho bất kỳ node `NotReady` nào. Chỉ quản trị viên được ủy quyền nên áp dụng theo runbook **sau khi xác nhận node đã shutdown hoặc fencing**; nếu dùng sai khi node còn hoạt động, rủi ro split-brain và mất dữ liệu tăng lên. Bài lab này không thực hiện gắn taint out-of-service hay shutdown node.
+This is a **cluster-level action affecting many Pods/volumes**, not a shortcut for every `NotReady` node. Only authorized administrators should apply it per runbook **after confirming the node is shut down or fenced**; misusing it while the node is still alive increases split-brain and data-loss risks. This lab does not apply `out-of-service` taints or shut down nodes.
 
-## 8. PVC, CSI và Multi-Attach: đọc đúng trước khi thay volume
+## 8. PVCs, CSI, and Multi-Attach: Inspect Carefully Before Replacing Volumes
 
-### 8.1. Quan hệ PVC theo ordinal
+### 8.1. Per-Ordinal PVC Relationship
 
-Một StatefulSet có `volumeClaimTemplates`:
+A StatefulSet with `volumeClaimTemplates`:
 
 ~~~yaml
 volumeClaimTemplates:
@@ -345,21 +345,21 @@ volumeClaimTemplates:
           storage: 1Gi
 ~~~
 
-thường tạo các PVC `data-web-0`, `data-web-1` khi StatefulSet tên `web` tạo Pod tương ứng. Khi `web-1` được thay thế, controller muốn sử dụng lại `data-web-1` thay vì tạo PVC có tên ngẫu nhiên.
+typically creates PVCs `data-web-0` and `data-web-1` for a StatefulSet named `web`. When `web-1` is replaced, the controller reuses `data-web-1` rather than creating a randomly named PVC.
 
-Điều này không tự bảo đảm dữ liệu an toàn trong mọi sự cố. Khả năng attach/mount phụ thuộc vào PV, CSI driver, access mode, topology và tình trạng node cũ.
+This does not automatically guarantee data safety in every failure. Attach/mount success depends on the PV, CSI driver, access mode, topology, and old-node state.
 
-### 8.2. `ReadWriteOnce` không có nghĩa “chỉ một Pod trong toàn cluster”
+### 8.2. `ReadWriteOnce` Does Not Mean "Only One Pod Cluster-Wide"
 
-| Access mode | Cách hiểu vận hành |
+| Access mode | Operational meaning |
 |---|---|
-| `ReadWriteOnce` (RWO) | Volume có thể được mount đọc-ghi bởi **một node** tại một thời điểm theo semantics của storage; nhiều Pod trên cùng node vẫn có thể cùng dùng nếu driver cho phép. |
-| `ReadWriteOncePod` (RWOP) | Giới hạn dùng volume đọc-ghi cho **một Pod trong toàn cluster** khi CSI/cluster hỗ trợ đầy đủ. |
-| `ReadOnlyMany` / `ReadWriteMany` | Các kiểu truy cập nhiều node tùy khả năng lưu trữ; không tự cung cấp transaction, locking hay replication ứng dụng. |
+| `ReadWriteOnce` (RWO) | Volume can be mounted read-write by **one node** at a time per storage semantics; multiple Pods on the same node may still share it if the driver permits. |
+| `ReadWriteOncePod` (RWOP) | Restricts read-write volume use to **one Pod cluster-wide** when fully supported by CSI/cluster. |
+| `ReadOnlyMany` / `ReadWriteMany` | Multi-node access modes per storage capabilities; do not automatically provide transactions, locking, or application replication. |
 
-Ngay cả khi có RWO/RWOP, không coi access mode là bằng chứng rằng tiến trình trên node cũ đã dừng trong một sự cố partition. Storage fencing và ứng dụng vẫn cần được xem xét.
+Even with RWO/RWOP, do not treat access modes as proof that the process on an old node stopped during a partition. Storage fencing and application safeguards must still be verified.
 
-### 8.3. Chẩn đoán lỗi attach/mount
+### 8.3. Diagnosing Attach/Mount Errors
 
 ~~~bash
 kubectl -n stateful-lab get pvc
@@ -368,61 +368,61 @@ kubectl -n stateful-lab describe pod web-1
 kubectl get storageclass
 ~~~
 
-Với quyền quản trị thích hợp có thể cần kiểm tra PV, `VolumeAttachment` và log CSI controller/node plugin. Những đối tượng đó có thể chứa thông tin hạ tầng nhạy cảm và không nhất thiết người vận hành namespace được cấp quyền đọc.
+With proper admin privileges, inspect PVs, `VolumeAttachment` objects, and CSI controller/node plugin logs. Those objects may contain sensitive infrastructure details and are not always readable by namespace-scoped operators.
 
-Các lý do thường gặp:
+Common causes:
 
-- PVC `Pending` vì không có StorageClass/provisioner hoặc topology binding phù hợp.
-- PVC đã `Bound` nhưng Pod bị `FailedMount` do node/plugin hoặc thông tin filesystem.
-- `Multi-Attach` vì volume còn gắn node cũ, trong khi node mới không được phép attach đồng thời.
-- Mount được nhưng dữ liệu cần recovery ở cấp database trước khi trở lại phục vụ.
+- PVC `Pending` due to missing StorageClass/provisioner or incompatible topology binding.
+- PVC `Bound` yet Pod hits `FailedMount` due to node/plugin or filesystem issues.
+- `Multi-Attach` because the volume remains attached to the old node while the new node cannot attach concurrently.
+- Mount succeeds yet data requires database-level recovery before serving again.
 
-Không xóa `VolumeAttachment`, finalizer, PV hoặc PVC chỉ để xóa thông báo lỗi mà không có runbook của CSI/storage provider. Việc ép detach có thể cắt I/O của tiến trình còn chạy và gây hỏng filesystem/dữ liệu.
+Never delete `VolumeAttachment` objects, finalizers, PVs, or PVCs just to clear error messages without a CSI/storage provider runbook. Forcing detachment can cut off active I/O from a running process and corrupt filesystems or data.
 
-### 8.4. Xóa Pod không mặc nhiên xóa PVC, nhưng cần đọc retention policy
+### 8.4. Deleting a Pod Does Not Default to Deleting Its PVC, Yet Always Check Retention
 
-Mặc định, PVC do `volumeClaimTemplates` tạo thường được **giữ lại** khi Pod hoặc StatefulSet bị xóa, nhằm bảo vệ dữ liệu. Một số cluster/phiên bản hỗ trợ `spec.persistentVolumeClaimRetentionPolicy` với các lựa chọn như `Retain`/`Delete` cho sự kiện scale hoặc xóa StatefulSet. Chính sách này khác với `persistentVolumeReclaimPolicy` của PV/StorageClass, vốn ảnh hưởng dữ liệu lưu trữ sau khi PVC bị xóa.
+By default, PVCs created by `volumeClaimTemplates` are **retained** when Pods or StatefulSets are deleted to protect data. Some clusters/versions support `spec.persistentVolumeClaimRetentionPolicy` with options such as `Retain`/`Delete` for scaling or StatefulSet deletion events. This policy is distinct from PV/StorageClass `persistentVolumeReclaimPolicy`, which affects underlying storage after a PVC is deleted.
 
-Trước bất kỳ thao tác scale-down, xóa StatefulSet hoặc cleanup có PVC, kiểm tra cả hai lớp chính sách và phương án backup; **không giả định tạo lại Pod là tạo lại dữ liệu đã mất**.
+Before any scale-down, StatefulSet deletion, or PVC cleanup, check both policy layers and backups; **never assume recreating a Pod recreates lost data**.
 
-## 9. Runbook ra quyết định theo tình huống
+## 9. Scenario Decision Runbooks
 
-### Tình huống A — Rollout kẹt, node và PVC vẫn khỏe
+### Scenario A — Rollout Stuck, Node and PVC Healthy
 
-1. Xem chiến lược RollingUpdate/OnDelete, partition và ordinal nào đang được thay.
-2. Xem Pod status, readiness, image pull, logs và Events.
-3. Sửa manifest/nguồn cấu hình lỗi, xác minh desired Pod template đã đổi.
-4. Nếu OrderedReady vẫn chờ Pod ở revision lỗi, xóa **chỉ Pod đó theo cách graceful**, sau khi xác nhận tác động quorum và node còn khỏe.
-5. Theo dõi Pod được tạo lại gắn đúng PVC, Ready, rồi controller mới xử lý ordinal tiếp theo.
+1. Inspect `RollingUpdate`/`OnDelete` strategy, `partition`, and which ordinal is updating.
+2. Check Pod status, readiness, image pull, logs, and Events.
+3. Fix the broken manifest/config source and confirm desired Pod template changed.
+4. If `OrderedReady` still waits on the broken-revision Pod, perform a **graceful delete of only that Pod** after checking quorum impact and confirming the node is healthy.
+5. Verify the recreated Pod attaches the right PVC, reaches Ready, and the controller advances to the next ordinal.
 
-### Tình huống B — Pod kẹt do scheduling hoặc volume
+### Scenario B — Pod Stuck Due to Scheduling or Volumes
 
-1. Xác nhận PVC `Pending` hay `Bound` và Pod đang chờ schedule hay chờ mount.
-2. Đọc Events, StorageClass, access mode, topology, node capacity/taints.
-3. Xử lý nguyên nhân hạ tầng: provisioner, quyền storage, quota, node phù hợp hoặc CSI; không sửa app probe khi container chưa chạy.
-4. Không delete PVC nhằm “thử lại”, đặc biệt với dữ liệu production.
+1. Confirm whether PVC is `Pending` or `Bound` and whether the Pod is waiting on scheduling or mounting.
+2. Read Events, StorageClass, access mode, topology, and node capacity/taints.
+3. Fix the infrastructure cause: provisioner, storage permissions, quotas, eligible nodes, or CSI; do not tweak app probes when the container hasn't started.
+4. Never delete a PVC to "retry," especially with production data.
 
-### Tình huống C — Node NotReady / mất liên lạc
+### Scenario C — Node `NotReady` / Unreachable
 
-1. Đóng băng các thao tác ép xóa/ép detach; thu thập bằng chứng Pod, node, PV và hạ tầng.
-2. Xác minh node cũ đã ngừng thực thi hoặc được fencing **bằng cơ chế tin cậy**.
-3. Kiểm tra quorum, leader, dữ liệu và khả năng mount an toàn theo runbook ứng dụng/CSI.
-4. Sau khi đã fencing, phối hợp cluster/storage admin thực hiện phục hồi.
-5. Quan sát Pod mới và thử nghiệm đọc/ghi ứng dụng theo kế hoạch, không chỉ dựa vào `Running`.
+1. Freeze forced-delete/forced-detach actions; gather Pod, node, PV, and infrastructure evidence.
+2. Verify the old node has stopped executing or been fenced **via a reliable mechanism**.
+3. Check quorum, leadership, data state, and safe mount conditions per app/CSI runbooks.
+4. Once fenced, coordinate recovery with cluster/storage admins.
+5. Monitor the new Pod and run planned application read/write checks rather than relying solely on `Running`.
 
-| Nên làm ngay | Tránh làm khi chưa có bằng chứng |
+| Do immediately | Avoid without evidence |
 |---|---|
-| `get`, `describe`, Events/log/metrics, kiểm tra revision và PVC | Xóa ngẫu nhiên các Pod có ordinal thấp hơn |
-| Xác nhận context, RBAC, storage và owner | `delete pvc` hoặc `delete pv` để “reset” |
-| Revert cấu hình lỗi ở nguồn quản lý | Patch live nhiều lần trong khi GitOps ghi lại |
-| Kiểm tra node bằng console/hypervisor khi API không chắc chắn | Force delete Pod từ node partition |
-| Phối hợp SRE/DBA/storage về quorum và fencing | Gỡ finalizer, ép detach volume khi node cũ còn khả năng ghi |
+| `get`, `describe`, Events/logs/metrics, inspect revisions and PVCs | Randomly deleting lower-ordinal Pods |
+| Verify context, RBAC, storage, and owners | `delete pvc` or `delete pv` to "reset" |
+| Revert broken config in the authoritative source | Repeated live patches while GitOps overwrites them |
+| Check node via console/hypervisor when API is uncertain | Force-deleting Pods on a partitioned node |
+| Coordinate SRE/DBA/storage on quorum and fencing | Stripping finalizers or force-detaching volumes while old node may still write |
 
-## 10. Thực hành an toàn: mô phỏng một rollout StatefulSet bị kẹt
+## 10. Safe Practice: Simulating a Stuck StatefulSet Rollout
 
-**Điều kiện:** cluster lab (kind, minikube hoặc cluster được cấp), kubeconfig đúng, có StorageClass mặc định/provisioner **hỗ trợ cấp PVC**, quyền tạo namespace, StatefulSet, Service và PVC. Bài lab không cố ý làm mất kết nối node hay can thiệp vào CSI. Nếu cluster không có dynamic provisioning phù hợp, dừng phần tạo StatefulSet và nhờ quản trị viên chuẩn bị môi trường; đừng sửa StorageClass production.
+**Prerequisites:** lab cluster (kind, minikube, or provisioned cluster), right kubeconfig, a default StorageClass/provisioner **supporting PVC provisioning**, and permissions to create namespaces, StatefulSets, Services, and PVCs. This lab does not intentionally disconnect nodes or disrupt CSI. If the cluster lacks compatible dynamic provisioning, stop before creating the StatefulSet and ask an admin to prepare the environment; never alter production StorageClasses.
 
-### Bước 1 — Kiểm tra môi trường và tạo namespace riêng
+### Step 1 — Verify Environment and Create Dedicated Namespace
 
 ~~~bash
 kubectl config current-context
@@ -434,11 +434,11 @@ kubectl auth can-i create statefulsets.apps -n stateful-lab
 kubectl auth can-i create persistentvolumeclaims -n stateful-lab
 ~~~
 
-Chỉ tiếp tục nếu context trỏ đúng cluster lab, quyền và storage đáp ứng. Nếu không có quyền tạo namespace, dùng namespace lab do quản trị viên cấp rồi sửa mọi đường dẫn `namespace` và lệnh; không dùng namespace đang có workload của người khác.
+Proceed only if context targets your lab cluster and permissions/storage are ready. If you lack permission to create namespaces, use an admin-assigned lab namespace and update all `namespace` fields and commands; never use a namespace holding someone else's workloads.
 
-### Bước 2 — Viết manifest headless Service và StatefulSet
+### Step 2 — Write Headless Service and StatefulSet Manifest
 
-Lưu vào file `web.yaml` trên máy lab:
+Save to `web.yaml` on your lab workstation:
 
 ~~~yaml
 apiVersion: v1
@@ -512,11 +512,11 @@ spec:
             storage: 1Gi
 ~~~
 
-**Giải thích:** headless Service cung cấp danh tính mạng cho từng ordinal; hai Pod `web-0` và `web-1` sử dụng hai PVC `data-web-0` và `data-web-1`. Volume mount vào `/data` nên **không che mất trang mặc định của Nginx** tại `/usr/share/nginx/html`. Readiness HTTP `/` dùng cho bài lab; trong ứng dụng stateful thật nên thiết kế endpoint health phù hợp với leader/follower, dữ liệu và khả năng phục vụ.
+**Explanation:** the headless Service provides network identity per ordinal; Pods `web-0` and `web-1` use PVCs `data-web-0` and `data-web-1`. Mounting at `/data` **does not mask Nginx's default site** at `/usr/share/nginx/html`. HTTP readiness `/` is for this lab; real stateful apps need health endpoints reflecting leader/follower roles, data sync, and serving readiness.
 
-Image tag trong bài chỉ để minh họa; production nên pin image digest/phiên bản được kiểm soát. PVC dùng StorageClass mặc định nếu cluster cung cấp; không giả định mọi cluster có provisioner.
+The image tag here is illustrative; production should pin controlled digests/versions. PVCs use the default StorageClass if provided by the cluster; do not assume every cluster has a provisioner.
 
-### Bước 3 — Apply và quan sát trạng thái ban đầu
+### Step 3 — Apply and Observe Baseline State
 
 ~~~bash
 kubectl apply --dry-run=server -f web.yaml
@@ -528,9 +528,9 @@ kubectl -n stateful-lab get pvc
 kubectl -n stateful-lab rollout status statefulset/web --timeout=180s
 ~~~
 
-`kubectl diff` trả exit code 1 khi có khác biệt là điều bình thường. Nếu Pod chưa Ready, đọc Events/PVC trước khi mô phỏng lỗi tiếp theo. Nếu StorageClass không cấp được volume, sẽ thấy PVC Pending hoặc Pod chờ volume; không nên tự kết luận Nginx lỗi.
+`kubectl diff` exiting with code 1 when differences exist is normal. If Pods fail to become Ready, inspect Events/PVCs before simulating the error next. If the StorageClass cannot provision volumes, PVCs will stay Pending or Pods will wait for volumes; do not blame Nginx.
 
-### Bước 4 — Ghi nhận danh tính và revision
+### Step 4 — Record Identities and Revisions
 
 ~~~bash
 kubectl -n stateful-lab get pods -l app=web --show-labels
@@ -541,11 +541,11 @@ kubectl -n stateful-lab get statefulset web -o yaml
 kubectl -n stateful-lab rollout history statefulset/web
 ~~~
 
-Ghi lại `currentRevision` và `updateRevision`, tên node từng Pod và trạng thái PVC. Trong cluster lab mới với template ban đầu, hai revision thường khớp sau khi Pod ổn định. Tên revision là hash/chuỗi do controller quản lý, không cần dự đoán giá trị.
+Note `currentRevision`, `updateRevision`, each Pod's node name, and PVC status. In a fresh lab cluster with the initial template, both revisions usually match once Pods settle. Revision names are controller-managed hashes/strings; do not guess their exact values.
 
-### Bước 5 — Cố ý tạo lỗi readiness ở Pod template mới
+### Step 5 — Intentionally Inject a Readiness Error in the New Pod Template
 
-**Chỉ trên lab**, sửa đường dẫn readiness thành một URL Nginx mặc định không tồn tại:
+**Lab only**: change the readiness path to a URL that does not exist in default Nginx:
 
 ~~~bash
 kubectl -n stateful-lab patch statefulset web --type=json \
@@ -556,9 +556,9 @@ kubectl -n stateful-lab get statefulset web -o yaml
 kubectl -n stateful-lab rollout status statefulset/web --timeout=40s
 ~~~
 
-Vì StatefulSet đang RollingUpdate với `partition: 0` và thứ tự mặc định, Pod `web-1` thường được thay trước. Pod mới có thể `Running` nhưng `Ready=False` vì HTTP 404; `web-0` tiếp tục template cũ. Chờ 40 giây ở CLI chỉ là **client timeout**; không kết luận controller sẽ tự rollback.
+Because StatefulSet uses `RollingUpdate` with `partition: 0` and default ordering, `web-1` is replaced first. The new Pod becomes `Running` yet `Ready=False` due to HTTP 404; `web-0` remains on the old template. The 40-second CLI wait is just a **client timeout**; do not assume the controller will auto-rollback.
 
-Quan sát:
+Inspect:
 
 ~~~bash
 kubectl -n stateful-lab describe pod web-1
@@ -568,11 +568,11 @@ kubectl -n stateful-lab get events --sort-by=.lastTimestamp
 kubectl -n stateful-lab get pvc
 ~~~
 
-Xác nhận PVC vẫn Bound và không có node failure trước khi xử lý.
+Verify PVCs remain Bound and no node failure occurred before remediating.
 
-### Bước 6 — Sửa desired state rồi giải phóng Pod bị kẹt
+### Step 6 — Fix Desired State Then Unblock the Stuck Pod
 
-Trả Pod template về readiness path đúng:
+Restore the Pod template's readiness path:
 
 ~~~bash
 kubectl -n stateful-lab patch statefulset web --type=json \
@@ -582,7 +582,7 @@ kubectl -n stateful-lab get statefulset web -o yaml
 kubectl -n stateful-lab get pod web-1 -o wide
 ~~~
 
-**Kiểm tra:** nếu `web-1` vẫn mang template lỗi và chưa Ready, controller có thể không tự thay nó vì đang chờ trạng thái Ready trước khi tiến bước. Trong cluster lab này, khi **node chứa Pod đang khỏe, không có workload dữ liệu thật và cấu hình đã sửa**, bạn có thể xóa Pod lỗi theo cách thông thường:
+**Check:** if `web-1` still carries the broken template and remains NotReady, the controller may not replace it automatically because it is waiting for Ready before progressing. In this lab cluster, when **the Pod's node is healthy, no real data workload exists, and the configuration is already fixed**, you can delete the broken Pod normally:
 
 ~~~bash
 kubectl -n stateful-lab delete pod web-1 --wait=true
@@ -591,97 +591,97 @@ kubectl -n stateful-lab rollout status statefulset/web --timeout=180s
 kubectl -n stateful-lab get pvc
 ~~~
 
-Kubelet có cơ hội chấm dứt container graceful; controller tạo lại ordinal `web-1` từ template đang mong muốn. PVC `data-web-1` **thường vẫn được giữ lại**. Nếu Pod mới chưa Ready, đọc Events/log thay vì lặp lại delete.
+Kubelet gracefully terminates the container; the controller recreates ordinal `web-1` from the corrected desired template. PVC `data-web-1` **normally remains intact**. If the new Pod still fails readiness, read Events/logs instead of repeatedly deleting.
 
-**Không thực hiện xóa Pod này khi `web-1` nằm trên node unreachable hoặc chưa được fencing**; bài lab chỉ diễn tập lỗi readiness trên node khỏe.
+**Never perform this Pod deletion if `web-1` is on an unreachable or unfenced node**; this lab only drills a readiness failure on a healthy node.
 
-### Bước 7 — Dọn dẹp cẩn trọng với PVC
+### Step 7 — Clean Up Carefully Regarding PVCs
 
-Dừng lệnh `--watch` nếu có. Kiểm tra namespace/đối tượng trước khi dọn:
+Stop any `--watch` commands. Inspect the namespace/objects before cleaning up:
 
 ~~~bash
 kubectl config current-context
 kubectl -n stateful-lab get statefulsets,pods,services,pvc
 ~~~
 
-Chỉ nếu namespace `stateful-lab` do bạn tạo riêng cho bài lab, **không chứa bất kỳ dữ liệu hoặc workload nào cần giữ**:
+Only if `stateful-lab` was created by you strictly for this lab and **contains no data or workloads to preserve**:
 
 ~~~bash
 kubectl delete namespace stateful-lab
 ~~~
 
-Xóa namespace có thể xóa cả PVC bên trong và khiến PV/dữ liệu được xử lý theo reclaim policy. **Không chạy trên production hoặc namespace có dữ liệu thật.** Nếu muốn giữ volume của lab để thử khôi phục, không xóa namespace cho tới khi đã có kế hoạch bảo toàn PVC/PV.
+Deleting the namespace deletes PVCs inside it and subjects PVs/data to reclaim policy handling. **Never run on production or any namespace holding real data.** If you want to keep lab volumes for restore practice, retain the PVCs/namespace instead of deleting them.
 
-## 11. An toàn vận hành cho database và cluster nhiều node
+## 11. Operational Safety for Real Multi-Node Databases and Clusters
 
-Khi xử lý StatefulSet thật, còn phải xét:
+When managing real StatefulSets, also account for:
 
-### 11.1. Quorum và thứ tự failover
+### 11.1. Quorum and Failover Ordering
 
-Một hệ thống phân tán có thể cần đa số thành viên đồng ý trước khi nhận ghi. Xóa Pod leader hoặc restart nhiều ordinal cùng lúc có thể làm mất quorum. **StatefulSet không hiểu logic đồng thuận của ứng dụng**; nó chỉ quản lý lifecycle theo template và ordinal.
+A distributed system often needs a majority of members to agree before accepting writes. Deleting the leader Pod or restarting multiple ordinals simultaneously can break quorum. **StatefulSet does not understand application consensus logic**; it only manages lifecycle by template and ordinal.
 
-- Đọc tài liệu/operator của database trước khi thay Pod.
-- Xác định leader, replica lag, replication health và quorum.
-- Thay **một thành viên tại một thời điểm** nếu runbook yêu cầu.
-- Không ép hai thành viên cùng phục vụ với một danh tính khi chưa chắc node cũ đã tắt.
+- Read the database/operator documentation before replacing Pods.
+- Check leader identity, replica lag, replication health, and quorum.
+- Replace **one member at a time** when required by the runbook.
+- Never allow two members to serve under one identity before confirming the old node stopped.
 
-### 11.2. PDB và thao tác bảo trì node
+### 11.2. PDBs and Node Maintenance
 
-PodDisruptionBudget có thể hạn chế một số **voluntary eviction** qua Eviction API, ví dụ khi `kubectl drain`. PDB **không phải cơ chế bảo đảm rollout StatefulSet luôn an toàn**, và không thay được kiểm tra quorum ứng dụng. Trước khi drain node chứa database, kiểm tra replication, PDB, PVC topology, số thành viên còn khỏe và khả năng reschedule.
+PodDisruptionBudgets constrain certain **voluntary evictions** via the Eviction API, such as during `kubectl drain`. PDBs **do not guarantee StatefulSet rollouts are always safe**, nor do they replace application quorum checks. Before draining a node hosting databases, check replication, PDBs, PVC topology, healthy member counts, and rescheduling feasibility.
 
-### 11.3. Chọn thời điểm và nguồn quản lý cập nhật
+### 11.3. Choosing Update Timing and Authoritative Source
 
-Nếu GitOps/Helm/operator đang quản lý StatefulSet, sửa đúng **nguồn cấu hình** rồi cho hệ thống đồng bộ. Patch trực tiếp có thể bị áp lại và tạo vòng lặp revision mới. Không scale, đổi partition, thay `updateStrategy` hay sửa Pod template trong lúc sự cố nếu chưa xác định tác nhân nào đang quản lý field.
+If GitOps/Helm/an operator manages the StatefulSet, edit the **authoritative configuration source** and let the system sync. Direct live patches can be reverted or trigger revision loops. Avoid scaling, changing partitions, altering `updateStrategy`, or editing Pod templates during an incident without confirming which controller owns those fields.
 
-### 11.4. Backups và khôi phục dữ liệu
+### 11.4. Backups and Data Recovery
 
-`rollout undo` hoặc sửa Pod template chỉ thay **mã chạy và cấu hình Pod**, không hoàn nguyên dữ liệu database. Snapshot storage cũng không luôn bảo đảm tính nhất quán ứng dụng nếu không quiesce/flush phù hợp. Với hệ thống quan trọng, cần backup đã được kiểm tra khả năng restore và quy trình phân tích dữ liệu trước khi thay thế node/volume.
+`rollout undo` or editing a Pod template only changes **code and Pod configuration**, not database contents. Storage snapshots also do not guarantee application consistency without appropriate quiesce/flush steps. For critical systems, maintain restore-tested backups and data-analysis procedures prior to replacing nodes or volumes.
 
-### 11.5. Quan sát sau khi Pod Ready
+### 11.5. Post-Ready Verification
 
-Kết thúc recovery nên kiểm tra nhiều lớp:
+After recovery, verify across multiple layers:
 
-| Lớp | Tín hiệu cần xác minh |
+| Layer | Signals to verify |
 |---|---|
-| Kubernetes API | StatefulSet desired/ready/updated replicas, revision, Pod conditions và Events. |
-| Scheduling/node | Pod trên node phù hợp, kubelet Ready, không còn lỗi node/volume. |
-| Storage | PVC Bound, mount ổn định, CSI không còn lỗi, dữ liệu đúng ordinal. |
-| Ứng dụng | Process hoạt động, leader/quorum đúng, replication theo kịp, dữ liệu nhất quán. |
-| Networking/Service | Headless DNS/EndpointSlice phù hợp, client kết nối được qua đường đi thực tế. |
-| Vận hành | Error rate, latency, backup/restore posture, alert và log sau sự cố ổn định. |
+| Kubernetes API | StatefulSet desired/ready/updated replicas, revisions, Pod conditions, and Events. |
+| Scheduling/node | Pod on an eligible node, kubelet Ready, no lingering node/volume errors. |
+| Storage | PVC Bound, stable mount, no CSI errors, data matches the ordinal. |
+| Application | Process healthy, leader/quorum intact, replication caught up, data consistent. |
+| Networking/Service | Headless DNS/EndpointSlices accurate, clients connect via real traffic paths. |
+| Operations | Error rates, latency, backup/restore posture, alerts, and post-incident logs stable. |
 
-Một Pod `Running` và `Ready=True` chỉ là **điều kiện cần**, không đủ để công bố database đã phục hồi hoàn toàn.
+A Pod showing `Running` and `Ready=True` is only a **necessary condition**, never sufficient alone to declare a database fully recovered.
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “StatefulSet giống Deployment, xóa bất kỳ Pod nào cũng được.” | Ordinal và PVC gắn với danh tính; cần xem thứ tự, quorum và tình trạng node. |
-| “Pod `web-1` thay thế có IP/UID giống Pod cũ.” | Tên/ordinal ổn định; IP và UID có thể đổi. |
-| “`podManagementPolicy: Parallel` làm RollingUpdate song song.” | Chính sách này chủ yếu ảnh hưởng thứ tự khi scale, không bỏ qua quy tắc rolling update. |
-| “Partition > 0 nghĩa là controller lỗi khi Pod nhỏ hơn không cập nhật.” | Đó có thể là canary/rollout từng phần theo thiết kế. |
-| “Revert template là Pod NotReady tự được sửa.” | Với OrderedReady, có thể phải xóa Pod lỗi sau khi desired state đã revert. |
-| “Xóa PVC giúp Pod thoát Pending an toàn.” | Có thể làm mất dữ liệu; cần xác định lỗi storage và retention trước. |
-| “Node NotReady tức là tiến trình chắc chắn đã chết.” | Node có thể còn chạy và ghi dữ liệu nhưng bị partition. |
-| “Force delete Pod chỉ là cách delete nhanh hơn.” | Force delete không xác nhận tiến trình thực sự đã dừng; có nguy cơ split-brain. |
-| “RWO bảo đảm đúng một writer ứng dụng.” | RWO giới hạn mount theo node; không phải cơ chế consensus/fencing ứng dụng. |
-| “StatefulSet tự đồng bộ dữ liệu giữa PVC.” | Dữ liệu/replication thuộc ứng dụng và storage, không phải công việc của StatefulSet. |
-| “PVC sẽ tự mất mỗi lần Pod bị xóa.” | Thông thường PVC được giữ qua việc Pod được tạo lại; phải kiểm tra retention policy. |
-| “Pod Ready là database đã an toàn.” | Cần kiểm tra tính nhất quán dữ liệu, leader/quorum, replication và client hoạt động. |
+| "StatefulSet is like Deployment; any Pod can be deleted freely." | Ordinals and PVCs bind identity; account for ordering, quorum, and node status. |
+| "A replacement `web-1` Pod keeps the same IP/UID as the old Pod." | Name/ordinal stay stable; IP and UID can change. |
+| "`podManagementPolicy: Parallel` makes `RollingUpdate` parallel." | This policy mainly governs scaling order, not rolling update rules. |
+| "`partition > 0` means the controller is broken when lower Pods don't update." | That is often intentional canary/staged rollout behavior. |
+| "Reverting the template automatically fixes an unready Pod." | Under `OrderedReady`, you may need to delete the broken Pod after reverting desired state. |
+| "Deleting a PVC safely unsticks a Pending Pod." | Can destroy data; diagnose storage errors and retention policies first. |
+| "Node `NotReady` means the process is definitely dead." | The node may still be running and writing data while partitioned. |
+| "Force-deleting a Pod is just a faster delete." | Force delete does not confirm process termination; risks split-brain. |
+| "RWO guarantees a single application writer." | RWO restricts mounts per node; it is not an application consensus/fencing mechanism. |
+| "StatefulSet automatically syncs data across PVCs." | Data/replication belong to the application and storage, not StatefulSet. |
+| "PVCs disappear every time a Pod is deleted." | PVCs are normally retained across Pod recreation; verify retention policies. |
+| "Pod Ready means the database is safe." | Verify data consistency, leader/quorum, replication, and client operations. |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. StatefulSet có `web-0`, `web-1`, `web-2` và RollingUpdate mặc định. Pod nào thường được cập nhật trước và tại sao `web-2` NotReady có thể chặn hai Pod còn lại?
-2. Khi `spec.updateStrategy.rollingUpdate.partition: 2` và replicas bằng 3, những ordinal nào nằm trong phạm vi cập nhật?
-3. Sự khác nhau giữa `podManagementPolicy: Parallel` và `updateStrategy: OnDelete` là gì?
-4. Vì sao `currentRevision` và `updateRevision` có thể khác nhau khi rollout? Chúng bằng nhau có đủ xác minh ứng dụng khỏe không?
-5. Pod cập nhật mới NotReady; bạn đã revert Pod template về bản khỏe nhưng Pod vẫn chưa được thay. Vì sao có thể xảy ra và bước nào phù hợp **nếu node vẫn khỏe**?
-6. Vì sao quy trình xóa Pod graceful sau rollback trên node khỏe **không thể** sao chép nguyên xi cho Pod ở node mất liên lạc?
-7. Trong sự cố node `NotReady`, các bằng chứng nào giúp xác minh node cũ đã dừng hoặc được fencing trước failover?
-8. Volume `ReadWriteOnce` và `ReadWriteOncePod` khác nhau ở điểm nào? Vì sao không thể chỉ dựa vào access mode để đảm bảo không có split-brain?
-9. Nếu PVC `data-web-1` vẫn Bound nhưng Pod mới báo `Multi-Attach`, bạn nên kiểm tra những đối tượng và thành phần nào trước khi hành động?
-10. Tại sao xóa namespace lab có PVC có thể tác động tới dữ liệu, ngay cả khi xóa Pod riêng lẻ trước đó không xóa PVC?
-11. `kubectl rollout status --timeout=40s` thất bại có nghĩa StatefulSet sẽ tự rollback sau 40 giây không?
-12. Với database ba node cần quorum hai, những rủi ro gì xuất hiện nếu bạn restart hoặc xóa cưỡng bức hai Pod cùng lúc?
+1. A StatefulSet has `web-0`, `web-1`, `web-2` and default `RollingUpdate`. Which Pod typically updates first, and why can `web-2` being NotReady block the other two Pods?
+2. When `spec.updateStrategy.rollingUpdate.partition: 2` and `replicas` is 3, which ordinals are in update scope?
+3. What is the difference between `podManagementPolicy: Parallel` and `updateStrategy: OnDelete`?
+4. Why can `currentRevision` and `updateRevision` differ during a rollout? When they match, is that enough to prove the app is healthy?
+5. A newly updated Pod is NotReady; you revert the Pod template to a healthy version, yet the Pod is still not replaced. Why can this happen, and what step is appropriate **if the node is healthy**?
+6. Why can the graceful Pod deletion workflow after rollback on a healthy node **not** be copied directly for a Pod on an unreachable node?
+7. During a `NotReady` node incident, what evidence verifies the old node has stopped or been fenced prior to failover?
+8. How do `ReadWriteOnce` and `ReadWriteOncePod` differ? Why can't you rely solely on access modes to prevent split-brain?
+9. If PVC `data-web-1` is Bound yet the new Pod reports `Multi-Attach`, which objects and components should you inspect before acting?
+10. Why can deleting a lab namespace with PVCs impact data, even when deleting individual Pods earlier did not delete PVCs?
+11. If `kubectl rollout status --timeout=40s` fails, does StatefulSet automatically roll back after 40 seconds?
+12. For a three-node database requiring a quorum of two, what risks arise if you restart or force-delete two Pods at the same time?
 
-**Ghi nhớ:** một Pod StatefulSet bị kẹt có thể do **Pod template, thứ tự rollout, scheduling, storage hoặc node không còn xác thực được trạng thái**. Khi cập nhật lỗi trên node khỏe, hãy sửa desired state trước rồi mới thay thế đúng Pod bị chặn. Khi node mất liên lạc, **an toàn dữ liệu và fencing phải đi trước force delete hoặc attach volume ở nơi khác**. Chỉ kết luận phục hồi khi Kubernetes, storage và ứng dụng cùng trở lại trạng thái nhất quán, có thể giám sát.
+**Takeaway:** A StatefulSet Pod can get stuck due to **Pod template, rollout ordering, scheduling, storage, or unverifiable node state**. For broken updates on healthy nodes, fix desired state first and then replace only the blocked Pod. When a node is unreachable, **data safety and fencing must precede force deletion or attaching the volume elsewhere**. Conclude recovery only when Kubernetes, storage, and the application all return to a consistent, observable state.

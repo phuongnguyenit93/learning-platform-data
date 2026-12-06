@@ -1,368 +1,368 @@
-# Quyết định tự xử lý, chuyển cấp hay tuyên bố sự cố
+# Deciding Between Self-Handling, Escalating, or Declaring an Incident
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Tiếp nhận và đánh giá
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Intake and Triage
 
-Khi một cảnh báo đã được xác minh là có triệu chứng thực tế, người trực cần quyết định cách tổ chức phản ứng. Có vấn đề có thể xử lý theo runbook trong phạm vi một dịch vụ; có vấn đề cần gọi thêm chuyên gia hoặc người có quyền; và có vấn đề đòi hỏi tuyên bố sự cố để nhiều nhóm cùng làm việc dưới một cơ chế điều phối thống nhất.
+Once an alert has been verified as a real symptom, the on-call responder must decide how to organize the response. Some issues can be handled via a runbook within a single service; some require bringing in specialists or people with higher authority; and some require declaring an incident so multiple teams can work under a unified coordination mechanism.
 
-Ba lựa chọn này liên quan nhưng không đồng nghĩa. **Tự xử lý** nói về phạm vi hành động mà người trực có thể thực hiện an toàn. **Chuyển cấp** đưa vấn đề tới người có chuyên môn, quyền hạn hoặc trách nhiệm phù hợp. **Tuyên bố sự cố** kích hoạt cơ chế phối hợp và quản trị sự cố theo chính sách của tổ chức. Một tình huống có thể cần chuyển cấp và tuyên bố sự cố cùng lúc.
+These three options are related but not identical. **Self-handling** refers to the scope of actions the responder can safely carry out on their own. **Escalating** routes the issue to someone with the right expertise, permissions, or decision authority. **Declaring an incident** activates formal incident coordination and governance under the organization's policy. A situation may require escalating and declaring an incident at the same time.
 
-Bài học thuộc năng lực quản lý sự cố dịch vụ: phát hiện, đánh giá ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Mục tiêu ở đây là chọn đúng cơ chế phản ứng dựa trên tác động, rủi ro và bằng chứng hiện có.
+This lesson sits within service incident management capabilities: detection, impact assessment, Incident Command organization, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. The objective here is choosing the right response mechanism based on impact, risk, and current evidence.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt tự xử lý, chuyển cấp kỹ thuật/vận hành và tuyên bố sự cố.
-2. Đánh giá tác động, phạm vi, xu hướng, độ bất định và rủi ro của hành động dự kiến.
-3. Áp dụng runbook và giới hạn thẩm quyền để quyết định việc nào có thể xử lý tại chỗ.
-4. Nhận biết các dấu hiệu cần gọi hỗ trợ hoặc huy động Incident Commander sớm.
-5. Tuyên bố sự cố theo tiêu chí nội bộ, cung cấp dữ kiện tối thiểu và tránh trì hoãn vì chưa biết nguyên nhân gốc rễ.
-6. Ghi lại quyết định, người chịu trách nhiệm, thời hạn xem xét lại và điều kiện chuyển sang mức phản ứng cao hơn.
+1. Distinguish between self-handling, technical/operational escalation, and incident declaration.
+2. Evaluate impact, scope, trend, uncertainty, and the risk of planned actions.
+3. Apply runbooks and authority boundaries to decide what can be handled locally.
+4. Recognize signs that require calling support or mobilizing an Incident Commander early.
+5. Declare an incident according to internal criteria, supply minimum facts, and avoid delaying due to unknown root cause.
+6. Record the decision, responsible owner, review deadline, and conditions for escalating to a higher response tier.
 
-## 2. Phân biệt ba cơ chế phản ứng
+## 2. Distinguishing Three Response Mechanisms
 
-| Cơ chế | Mục đích | Khi phù hợp | Đầu ra cần có |
+| Mechanism | Purpose | When Appropriate | Required Outputs |
 |---|---|---|---|
-| **Tự xử lý (self-handle)** | Khôi phục hoặc kiểm soát vấn đề trong phạm vi năng lực và quyền hạn hiện tại | Phạm vi hẹp, tác động thấp/đã kiểm soát, nguyên nhân hoặc quy trình quen thuộc, runbook rõ và hành động có thể đảo ngược | Owner, bước runbook, mốc kiểm tra, kết quả và điều kiện dừng |
-| **Chuyển cấp (escalate)** | Đưa vấn đề tới người có chuyên môn, quyền truy cập hoặc quyền quyết định phù hợp | Vượt khả năng người trực, cần owner khác, chưa rõ phạm vi, runbook không hiệu quả, rủi ro cao hoặc có dấu hiệu lan rộng | Người/nhóm nhận, lý do, bằng chứng, yêu cầu hỗ trợ và xác nhận tiếp nhận |
-| **Tuyên bố sự cố (declare incident)** | Kích hoạt cơ chế điều phối chính thức để phối hợp nhiều người/nhóm và quản lý tác động | Đạt tiêu chí incident của tổ chức hoặc cần một đầu mối điều phối, truyền thông và quyết định thống nhất | Incident ID, mức độ ban đầu, Incident Commander hoặc người điều phối, kênh liên lạc và nhịp cập nhật |
+| **Self-handle** | Restore or control the issue within current capability and authority | Narrow scope, low/contained impact, familiar cause or procedure, clear runbook, and reversible action | Owner, runbook step, checkpoint, outcome, and stop condition |
+| **Escalate** | Route the issue to someone with appropriate expertise, access, or decision authority | Exceeds responder's capability, needs another owner, unclear scope, runbook ineffective, high risk, or spreading signs | Receiving person/team, reason, evidence, support request, and acknowledgment |
+| **Declare incident** | Activate formal coordination to align multiple people/teams and manage impact | Meets organization's incident criteria or needs a unified point for coordination, communications, and decisions | Incident ID, initial severity, Incident Commander or coordinator, comms channel, and update cadence |
 
-**Chuyển cấp không tự động đồng nghĩa với tuyên bố sự cố.** Ví dụ, một lỗi chứng chỉ chỉ ảnh hưởng môi trường staging có thể cần đội nền tảng hỗ trợ nhưng chưa cần mở quy trình incident production. Ngược lại, một giao dịch thanh toán diện rộng có thể cần tuyên bố sự cố ngay cả khi đội trực đã xác định được service owner và đang chạy một bước runbook quen thuộc.
+**Escalating does not automatically mean declaring an incident.** For instance, a certificate error affecting only staging may require platform team support without triggering production incident procedures. Conversely, a widespread payment transaction failure may require declaring an incident even when the on-call team has already identified the service owner and is executing a familiar runbook step.
 
-**Tuyên bố sự cố không phải kết luận về nguyên nhân.** Đó là quyết định tổ chức phản ứng theo mức tác động và nhu cầu phối hợp. Có thể tuyên bố incident khi nguyên nhân chưa rõ, miễn là có cơ sở về ảnh hưởng hoặc rủi ro.
+**Declaring an incident is not a conclusion about cause.** It is an operational decision to organize response based on impact and coordination needs. An incident can be declared when the cause is still unknown, provided there is a basis in impact or risk.
 
-## 3. Nguyên tắc ra quyết định
+## 3. Decision-Making Principles
 
-### 3.1 Ưu tiên an toàn của người dùng và dữ liệu
+### 3.1 Prioritize User and Data Safety
 
-Đánh giá hành trình người dùng, dữ liệu có nguy cơ mất/sai lệch, giao dịch đang xử lý và khả năng lan rộng. Nếu có dấu hiệu xâm phạm bảo mật, lộ dữ liệu hoặc sai lệch tính toàn vẹn dữ liệu, cần kích hoạt quy trình chuyên trách tương ứng và báo người có trách nhiệm ngay. Không tự thực hiện thao tác có thể phá hủy bằng chứng hoặc làm tăng phạm vi ảnh hưởng.
+Assess user journeys, data at risk of loss or corruption, in-flight transactions, and potential spread. If there are signs of security compromise, data exposure, or data integrity violations, trigger the corresponding specialized process and notify responsible parties immediately. Do not perform actions that could destroy evidence or widen impact scope.
 
-### 3.2 Không đợi biết root cause mới huy động
+### 3.2 Do Not Wait for Root Cause Before Mobilizing
 
-Trong giai đoạn đầu, chỉ cần biết triệu chứng và tác động đủ để chọn cách phản ứng. Ví dụ, khách hàng không thể hoàn tất checkout trên production là lý do để huy động theo tiêu chí nội bộ, dù chưa biết lỗi nằm ở checkout, payment adapter hay nhà cung cấp ngoài.
+Early on, knowing the symptom and impact is enough to select the response mode. For example, customers unable to complete production checkout is grounds to mobilize under internal criteria, even before knowing whether the fault sits in checkout, the payment adapter, or an external provider.
 
-### 3.3 Chọn hành động tương xứng với bằng chứng và rủi ro
+### 3.3 Choose Actions Proportionate to Evidence and Risk
 
-Một thao tác quen thuộc vẫn có thể nguy hiểm nếu áp dụng sai cluster, sai region hoặc sai phiên bản. Đánh giá cả hậu quả nếu hành động đúng và hậu quả nếu hành động sai. Nếu thiếu thông tin cần thiết để xác định phạm vi, hãy dừng thao tác có tác động lớn và chuyển cấp.
+Even a familiar action can be dangerous if applied to the wrong cluster, region, or version. Weigh both the consequence if the action is right and the consequence if it is wrong. If information needed to confirm scope is missing, halt high-impact actions and escalate.
 
-### 3.4 Tạo đường nâng mức phản ứng rõ ràng
+### 3.4 Establish a Clear Escalation Path
 
-Tự xử lý luôn cần owner, mốc xem xét lại và điều kiện dừng. Nếu không đạt kết quả dự kiến, tác động tăng hoặc vượt thời hạn theo runbook, chuyển cấp. Không để một vấn đề ở trạng thái “đang theo dõi” vô thời hạn.
+Self-handling always needs an owner, a review milestone, and a stop condition. If expected results are not achieved, impact grows, or the runbook's time limit expires, escalate. Never leave an issue in an indefinite "monitoring" state.
 
-### 3.5 Ghi quyết định như một giả định có thể cập nhật
+### 3.5 Record Decisions as Updatable Hypotheses
 
-Mức độ ảnh hưởng và độ tin cậy thường thay đổi khi có thêm dữ liệu. Ghi rõ điều gì đã biết, điều gì đang giả định và điều kiện nào sẽ làm thay đổi quyết định. Không xem đánh giá ban đầu là cam kết cố định.
+Impact levels and confidence often shift as new data arrives. Explicitly record what is known, what is assumed, and what conditions would change the decision. Never treat an initial assessment as a fixed commitment.
 
-## 4. Các yếu tố cần cân nhắc
+## 4. Factors to Consider
 
-Dùng các yếu tố dưới đây như một khung đánh giá. Ma trận severity, ngưỡng thông báo, thời gian escalation và quyền quyết định thực tế phải theo chính sách/runbook của tổ chức.
+Use the factors below as an evaluation framework. Actual severity matrices, notification thresholds, escalation timelines, and decision authority must follow organizational policy/runbooks.
 
-| Yếu tố | Câu hỏi cần trả lời | Dấu hiệu cần nâng mức phản ứng |
+| Factor | Questions to Answer | Signs Requiring Higher Response |
 |---|---|---|
-| Ảnh hưởng người dùng | Hành trình nào hỏng? Có khách hàng thực bị chặn không? | Hành trình quan trọng không dùng được hoặc lỗi tăng nhanh |
-| Phạm vi | Một instance, một service, một region hay nhiều hệ thống? | Nhiều service/region/tenant cùng bị ảnh hưởng |
-| Mức độ nghiêm trọng | Có vi phạm SLO, mất doanh thu, mất dữ liệu hoặc rủi ro an toàn không? | Tác động nghiêm trọng hoặc có thể lan rộng |
-| Xu hướng | Tình hình ổn định, giảm hay xấu đi? | Lỗi/latency tăng liên tục, backlog tích lũy hoặc tài nguyên cạn dần |
-| Độ chắc chắn | Bằng chứng độc lập có xác nhận triệu chứng không? | Bất định cao trong khi hậu quả tiềm tàng lớn |
-| Khả năng tự xử lý | Có runbook được phê duyệt và người trực đủ năng lực không? | Không có hướng dẫn, thiếu kỹ năng hoặc cần quyền đặc biệt |
-| Khả năng đảo ngược | Có thể rollback hoặc dừng thao tác an toàn không? | Hành động khó đảo ngược hoặc có thể làm mất dữ liệu |
-| Nhu cầu phối hợp | Có cần nhiều nhóm, nhà cung cấp hoặc người quyết định không? | Nhiều nhóm cùng hành động, ưu tiên xung đột hoặc cần điều phối tập trung |
-| Tuân thủ/bảo mật | Có dấu hiệu lộ dữ liệu, truy cập trái phép hoặc nghĩa vụ báo cáo không? | Cần đội security, privacy, legal hoặc lãnh đạo tham gia theo chính sách |
+| User impact | Which journey is broken? Are real customers blocked? | Critical journey unusable or errors rising rapidly |
+| Scope | One instance, one service, one region, or multiple systems? | Multiple services/regions/tenants affected simultaneously |
+| Severity | Are SLOs breached, revenue lost, data lost, or safety at risk? | Severe impact or potential to spread |
+| Trend | Is the situation stable, improving, or worsening? | Errors/latency rising steadily, backlog growing, or resources depleting |
+| Certainty | Do independent sources confirm the symptom? | High uncertainty alongside potentially severe consequences |
+| Self-handling capability | Is there an approved runbook and is the responder capable? | Missing guidance, insufficient skills, or special access needed |
+| Reversibility | Can the action be safely rolled back or stopped? | Hard to reverse or risks data loss |
+| Coordination needs | Are multiple teams, vendors, or decision-makers needed? | Multiple teams acting concurrently, conflicting priorities, or need for central coordination |
+| Compliance/security | Signs of data exposure, unauthorized access, or reporting obligations? | Security, privacy, legal, or leadership involvement required by policy |
 
-Không cần chờ mọi ô được điền mới hành động. Nếu một dấu hiệu nghiêm trọng xuất hiện, hãy dùng quy tắc escalation tương ứng và bổ sung dữ kiện song song.
+Do not wait for every cell to be filled before acting. If a severe indicator appears, apply the corresponding escalation rule and gather remaining facts in parallel.
 
-## 5. Khung quyết định nhanh
+## 5. Rapid Decision Framework
 
 ~~~mermaid
 flowchart TD
-    A["Đã tiếp nhận và xác minh triệu chứng"] --> B["Đánh giá tác động, phạm vi, xu hướng và rủi ro"]
-    B --> C{"Có đạt tiêu chí tuyên bố incident của tổ chức?"}
-    C -- "Có" --> D["Tuyên bố incident; chỉ định điều phối và mở kênh"]
-    C -- "Chưa / chưa rõ" --> E{"Có vượt năng lực, quyền hạn hoặc cần phối hợp?"}
-    E -- "Có" --> F["Chuyển cấp tới owner / chuyên gia / on-call phù hợp"]
-    E -- "Không" --> G{"Có runbook đã duyệt và hành động rủi ro thấp?"}
-    G -- "Có" --> H["Tự xử lý có owner và timebox"]
-    G -- "Không" --> F
-    D --> I["Theo dõi tác động và đánh giá lại liên tục"]
+    A["Symptom received and verified"] --> B["Assess impact, scope, trend, and risk"]
+    B --> C{"Meets org's incident declaration criteria?"}
+    C -- "Yes" --> D["Declare incident; assign coordinator and open channel"]
+    C -- "Not yet / unclear" --> E{"Exceeds capability, authority, or needs coordination?"}
+    E -- "Yes" --> F["Escalate to appropriate owner / specialist / on-call"]
+    E -- "No" --> G{"Approved runbook and low-risk action available?"}
+    G -- "Yes" --> H["Self-handle with owner and timebox"]
+    G -- "No" --> F
+    D --> I["Monitor impact and reassess continuously"]
     F --> I
-    H --> J{"Kết quả đạt mục tiêu và tác động ổn định?"}
-    J -- "Có" --> K["Ghi kết quả, tiếp tục giám sát theo tiêu chí"]
-    J -- "Không" --> F
+    H --> J{"Goal met and impact stabilized?"}
+    J -- "Yes" --> K["Record result; continue monitoring per criteria"]
+    J -- "No" --> F
     K --> I
-    I --> L["Cập nhật severity, quyết định và người chịu trách nhiệm"]
+    I --> L["Update severity, decisions, and accountable owner"]
 ~~~
 
-Lưu ý: quyết định tuyên bố incident có thể diễn ra đồng thời với chuyển cấp. Sơ đồ thể hiện luồng suy nghĩ tối thiểu, không thay thế ma trận severity hoặc sơ đồ gọi trực của tổ chức.
+Note: incident declaration can happen simultaneously with escalation. This diagram shows a minimal reasoning flow and does not replace the organization's severity matrix or on-call rotation chart.
 
-## 6. Khi nào có thể tự xử lý?
+## 6. When Can You Self-Handle?
 
-Tự xử lý phù hợp khi tất cả điều kiện quan trọng dưới đây đều được đáp ứng:
+Self-handling is appropriate when all key conditions below are met:
 
-- Triệu chứng đã được mô tả đủ rõ và phạm vi hiện tại tương đối hẹp.
-- Tác động nằm trong ngưỡng mà runbook cho phép người trực xử lý.
-- Có runbook đã được phê duyệt, đúng service, môi trường và tình huống.
-- Người thực hiện có năng lực và quyền hạn cần thiết.
-- Bước xử lý có rủi ro được hiểu rõ, có cách xác minh kết quả và có phương án dừng/hoàn tác.
-- Có owner chịu trách nhiệm, thời hạn xem xét lại và điều kiện escalation.
-- Không có dấu hiệu buộc phải kích hoạt quy trình chuyên trách như security, privacy hoặc data integrity.
+- The symptom is clearly described and current scope is relatively narrow.
+- Impact sits within the threshold where the runbook permits on-call handling.
+- An approved runbook exists matching the exact service, environment, and scenario.
+- The responder has the required competence and authority.
+- The action's risks are understood, with clear verification checks and stop/rollback plans.
+- An accountable owner, review deadline, and escalation conditions are set.
+- No signs exist requiring specialized workflows such as security, privacy, or data integrity.
 
-### Ví dụ: một pod của dịch vụ nội bộ bị crash
+### Example: A Single Pod of an Internal Service Crashes
 
-Giả sử một replica của service báo lỗi, deployment còn đủ capacity, request success rate không đổi và runbook đã hướng dẫn cách kiểm tra pod, event và trạng thái rollout. Người trực có thể tự xử lý theo runbook: xác minh nguyên nhân restart, kiểm tra replica thay thế và theo dõi readiness cùng chỉ số dịch vụ.
+Suppose one replica of a service reports errors, the deployment still has ample capacity, request success rate is unchanged, and the runbook covers checking pods, events, and rollout status. The responder can self-handle per the runbook: verify the restart cause, check replacement replicas, and monitor readiness alongside service metrics.
 
-Việc pod chuyển sang Running chưa chứng minh vấn đề đã hết. Chỉ kết thúc bước tự xử lý khi workload ổn định, request path hoạt động và không có dấu hiệu lỗi quay lại trong khoảng quan sát mà runbook quy định. Nếu nhiều replica tiếp tục crash, capacity giảm dưới ngưỡng hoặc có dấu hiệu ảnh hưởng người dùng, cần chuyển cấp.
+A pod reaching `Running` does not prove the issue is resolved. Finish self-handling only once the workload stabilizes, request paths succeed, and no errors recur over the observation window specified in the runbook. If multiple replicas keep crashing, capacity drops below threshold, or signs of user impact appear, escalate.
 
-### Ví dụ: lỗi cấu hình đã biết và có rollback được phê duyệt
+### Example: Known Config Error with Approved Rollback
 
-Một thay đổi cấu hình mới gây lỗi cho một worker không trọng yếu. Runbook nêu rõ phiên bản cấu hình trước, cách rollback, người có quyền phê duyệt và phép kiểm tra sau rollback. Nếu phạm vi và rủi ro phù hợp, người trực được phân quyền có thể thực hiện theo quy trình.
+A recent configuration change breaks a non-critical worker. The runbook specifies the previous config version, rollback steps, approval authority, and post-rollback checks. If scope and risk align, an authorized responder can execute per procedure.
 
-Nếu rollback có thể ảnh hưởng các workload khác, gây gián đoạn dữ liệu hoặc cần phối hợp nhiều owner, hãy chuyển cấp trước khi thao tác. “Đã từng làm lần trước” không thay thế điều kiện phê duyệt và kiểm tra hiện tại.
+If rollback could affect other workloads, disrupt data, or require cross-owner coordination, escalate before acting. "We did it last time" never replaces current approval and verification requirements.
 
-### Timebox cho tự xử lý
+### Timebox for Self-Handling
 
-Timebox là giới hạn thời gian hoặc số vòng thử trước khi đánh giá lại. Lấy từ runbook, SLA vận hành hoặc chính sách trực ca; không tự đặt một con số chung cho mọi hệ thống. Nếu không có timebox được định nghĩa, người trực cần thống nhất mốc xem xét với service owner/on-call và ghi vào ticket. Mỗi vòng thử phải có mục tiêu kiểm chứng cụ thể.
+A timebox is a limit on time or retry attempts before reassessing. Take it from the runbook, operational SLA, or on-call policy; never invent one arbitrary number for every system. If no timebox is defined, agree on a review milestone with the service owner/on-call and log it in the ticket. Each attempt must have a specific verification objective.
 
-## 7. Khi nào phải chuyển cấp?
+## 7. When Must You Escalate?
 
-Chuyển cấp khi cần người có chuyên môn, quyền truy cập, quyền quyết định hoặc trách nhiệm mà người trực hiện tại không có. Những dấu hiệu thường gặp:
+Escalate whenever expertise, access, decision authority, or ownership is needed that the current responder lacks. Common signs:
 
-1. Không xác định được service owner hoặc dependency đang gây triệu chứng.
-2. Runbook không áp dụng, thiếu bước, đã lỗi thời hoặc bước được thử không đạt kết quả.
-3. Cần quyền production, quyền thay đổi mạng, database, identity, cloud hoặc nhà cung cấp ngoài phạm vi người trực.
-4. Nhiều service hoặc nhóm cùng có biểu hiện bất thường.
-5. Ảnh hưởng vượt ngưỡng vận hành, có xu hướng xấu đi hoặc không thể ước lượng an toàn.
-6. Có nguy cơ mất/sai dữ liệu, bảo mật, privacy hoặc nghĩa vụ tuân thủ.
-7. Hành động tiếp theo khó đảo ngược, có thể gây gián đoạn lớn hoặc cần quyết định trade-off.
-8. Không có owner tiếp nhận hoặc vấn đề sắp vượt thời hạn xử lý đã cam kết.
+1. Cannot identify the service owner or the dependency causing the symptom.
+2. Runbook does not apply, lacks steps, is outdated, or attempted steps did not work.
+3. Needs production privileges or network, database, identity, cloud, or vendor changes beyond responder authority.
+4. Multiple services or teams show abnormal behavior simultaneously.
+5. Impact exceeds operational thresholds, is worsening, or cannot be safely estimated.
+6. Risk of data loss/corruption, security, privacy, or compliance obligations exists.
+7. Next action is hard to reverse, risks major disruption, or involves a trade-off decision.
+8. No owner acknowledges, or the issue nears committed resolution deadlines.
 
-### Chuyển cấp đúng người
+### Escalate to the Right Person
 
-Dựa vào service catalog, ownership metadata, on-call schedule và escalation policy hiện hành. Nếu owner đầu tiên không phản hồi trong thời hạn quy định, tiếp tục theo chuỗi gọi trực. Không gửi thông tin nhạy cảm vào kênh rộng hoặc gọi một cá nhân dựa trên suy đoán về trách nhiệm.
+Rely on the service catalog, ownership metadata, on-call schedules, and current escalation policy. If the primary owner does not respond within the specified window, continue up the escalation chain. Never broadcast sensitive info in wide channels or page individuals based on guesses about responsibility.
 
-Một yêu cầu chuyển cấp tốt bao gồm:
+A strong escalation request includes:
 
-- Incident/ticket ID và thời gian bắt đầu.
-- Triệu chứng, môi trường, phạm vi và ảnh hưởng đã xác minh.
-- Metrics/logs/traces hoặc liên kết bằng chứng.
-- Những bước đã thử, kết quả và rủi ro còn lại.
-- Lý do cần người nhận hỗ trợ: chuyên môn, quyền hạn, quyết định hoặc điều phối.
-- Hành động hoặc quyết định cụ thể đang cần.
-- Người đang giữ trách nhiệm và thời điểm cập nhật tiếp.
+- Incident/ticket ID and start time.
+- Verified symptom, environment, scope, and impact.
+- Metrics/logs/traces or evidence links.
+- Steps already attempted, outcomes, and remaining risks.
+- Reason recipient support is needed: expertise, access, decision, or coordination.
+- Specific action or decision requested.
+- Current accountable owner and next update time.
 
-### Chuyển cấp không phải là “ném việc”
+### Escalating Is Not "Tossing Over the Fence"
 
-Người phát hiện vẫn giữ trách nhiệm cho tới khi người/nhóm tiếp nhận xác nhận ownership hoặc cơ chế incident chỉ định vai trò thay thế. Ghi thời gian gửi, người nhận, thời điểm xác nhận và việc cần làm tiếp. Nếu chưa có ai nhận, tiếp tục escalation theo policy và báo người điều phối.
+The detector retains ownership until the receiving person/team confirms ownership or the incident mechanism designates a replacement role. Record send time, recipient, acknowledgment time, and next steps. If no one accepts, continue escalating per policy and notify the coordinator.
 
-## 8. Khi nào cần tuyên bố sự cố?
+## 8. When Must an Incident Be Declared?
 
-Dùng tiêu chí chính thức của tổ chức. Các dấu hiệu dưới đây thường là lý do để đánh giá việc tuyên bố incident:
+Follow the organization's official criteria. The indicators below typically warrant evaluating incident declaration:
 
-- Hành trình kinh doanh hoặc dịch vụ trọng yếu bị gián đoạn đáng kể.
-- Nhiều khách hàng, tenant, region hoặc service bị ảnh hưởng.
-- SLO/availability/error budget chạm ngưỡng kích hoạt quy trình phản ứng.
-- Sự cố đang lan rộng hoặc có nguy cơ gây hậu quả nghiêm trọng nếu chậm phối hợp.
-- Cần nhiều nhóm cùng hành động, có phụ thuộc hoặc quyết định ưu tiên xung đột.
-- Cần truyền thông thống nhất tới khách hàng, lãnh đạo, bộ phận hỗ trợ hoặc đối tác.
-- Có dấu hiệu liên quan bảo mật, quyền riêng tư, dữ liệu hoặc tuân thủ cần cơ chế quản trị chuyên trách.
+- A critical business journey or service is significantly disrupted.
+- Multiple customers, tenants, regions, or services are affected.
+- SLO/availability/error budget crosses thresholds triggering response procedures.
+- Impact is spreading or risks severe consequences if coordination is delayed.
+- Multiple teams must act together, with dependencies or conflicting priority decisions.
+- Unified communications are needed for customers, leadership, support, or partners.
+- Indicators involve security, privacy, data, or compliance requiring dedicated governance.
 
-Tổ chức có thể định nghĩa ngưỡng theo số khách hàng, tỷ lệ request lỗi, thời lượng, dịch vụ criticality, doanh thu hoặc loại dữ liệu. Hãy áp dụng chính sách hiện hành; các ví dụ trong bài không phải ngưỡng mặc định.
+Organizations may define thresholds by customer count, error rate, duration, service criticality, revenue, or data class. Apply current policy; examples here are not default thresholds.
 
-### Tuyên bố sớm khi cần điều phối
+### Declare Early When Coordination Is Needed
 
-Nếu bằng chứng cho thấy ảnh hưởng nghiêm trọng hoặc có rủi ro lan rộng, đừng đợi xác định root cause hay hoàn tất phân tích mọi region. Tuyên bố incident để có người điều phối, kênh làm việc và nhịp cập nhật chung. Severity có thể đặt tạm thời và điều chỉnh khi có dữ kiện mới.
+If evidence shows severe impact or spread risk, do not wait to pinpoint root cause or analyze every region. Declare the incident to establish a coordinator, working channel, and shared update cadence. Severity can be set provisionally and adjusted as new facts arrive.
 
-Tuyên bố incident cần ghi tối thiểu:
+An incident declaration should record at minimum:
 
-- Incident ID và thời điểm tuyên bố, kèm múi giờ.
-- Tên dịch vụ/hành trình và triệu chứng quan sát được.
-- Môi trường, phạm vi đã biết và phần chưa rõ.
-- Severity ban đầu cùng căn cứ theo ma trận nội bộ.
-- Người tuyên bố và Incident Commander/người điều phối được chỉ định.
-- Kênh phối hợp, scribe nếu có và nhịp cập nhật.
-- Nhóm/owner đã được gọi và hành động tiếp theo.
+- Incident ID and declaration timestamp with timezone.
+- Affected service/journey and observed symptom.
+- Environment, known scope, and unknowns.
+- Initial severity and rationale per internal matrix.
+- Declarer and assigned Incident Commander/coordinator.
+- Coordination channel, scribe if assigned, and update cadence.
+- Paged teams/owners and next actions.
 
-Nếu quy trình yêu cầu người có thẩm quyền phê duyệt, thực hiện theo quy định đó. Trong lúc chờ, vẫn dùng cơ chế khẩn cấp đã được policy cho phép để báo động và bảo vệ người dùng.
+If procedure requires authorized approval, follow that rule. While waiting, use emergency mechanisms permitted by policy to alert and protect users.
 
-## 9. Severity, escalation và incident declaration
+## 9. Severity, Escalation, and Incident Declaration
 
-Ba khái niệm thường bị gộp nhầm:
+Three concepts are often conflated:
 
-- **Severity** mô tả mức độ nghiêm trọng của ảnh hưởng theo hệ thống phân cấp nội bộ.
-- **Escalation** là hành động đưa vấn đề tới cấp/người/nhóm khác để có hỗ trợ hoặc quyết định.
-- **Incident declaration** là kích hoạt cơ chế điều phối incident chính thức.
+- **Severity** describes the seriousness of impact under an internal classification scale.
+- **Escalation** is routing an issue to another tier/person/team for support or a decision.
+- **Incident declaration** is activating formal incident coordination governance.
 
-Một sự cố severity cao thường cần escalation và tuyên bố incident, nhưng không phải mọi escalation đều là incident. Một incident có thể được tuyên bố ở severity tạm thời rồi điều chỉnh. Một ticket severity thấp cũng có thể cần chuyển cấp vì thiếu quyền truy cập hoặc cần chuyên gia.
+A high-severity incident typically requires both escalation and declaration, yet not every escalation is an incident. An incident can be declared at provisional severity and adjusted later. A low-severity ticket can still require escalation due to missing access or specialist needs.
 
-Ví dụ ma trận minh họa (hãy thay bằng ma trận của tổ chức):
+Illustrative example matrix (replace with your organization's matrix):
 
-| Mức minh họa | Ảnh hưởng điển hình | Hướng phản ứng |
+| Illustrative Level | Typical Impact | Response Direction |
 |---|---|---|
-| **Critical** | Dịch vụ trọng yếu ngừng hoạt động diện rộng, rủi ro an toàn/dữ liệu lớn | Tuyên bố incident ngay theo policy, gọi Incident Commander và các nhóm cần thiết |
-| **High** | Nhiều khách hàng hoặc một chức năng kinh doanh quan trọng suy giảm đáng kể | Escalate nhanh; tuyên bố incident theo tiêu chí và nhu cầu điều phối |
-| **Medium** | Phạm vi hạn chế, có workaround, chưa có nguy cơ lan rộng | Owner xử lý theo runbook; chuyển cấp nếu vượt timebox hoặc phạm vi tăng |
-| **Low** | Triệu chứng nhỏ, không ảnh hưởng đáng kể, có cách xử lý chuẩn | Tự xử lý có ghi nhận và theo dõi |
+| **Critical** | Broad outage of critical service, major safety/data risk | Declare incident immediately per policy, engage Incident Commander and required teams |
+| **High** | Multiple customers or a key business function significantly degraded | Escalate rapidly; declare incident per criteria and coordination needs |
+| **Medium** | Limited scope, workaround available, no spread risk | Owner handles per runbook; escalate if timebox exceeded or scope grows |
+| **Low** | Minor symptom, no significant impact, standard fix exists | Self-handle with logging and monitoring |
 
-Không gán severity chỉ dựa trên số lượng alert hoặc mức độ bận rộn của đội. Cân nhắc mức quan trọng của hành trình, khách hàng thực tế, thời lượng, khả năng phục hồi và hậu quả nếu không hành động.
+Never assign severity based solely on alert volume or how busy the team is. Weigh journey importance, real customers impacted, duration, recoverability, and consequences of inaction.
 
-## 10. Vai trò và trách nhiệm khi chuyển sang incident response
+## 10. Roles and Responsibilities When Transitioning to Incident Response
 
-Khi tuyên bố incident, vai trò cần được chỉ định rõ theo mô hình của tổ chức. Một mô hình phổ biến gồm:
+When an incident is declared, roles should be clearly assigned under the organization's model. A common model includes:
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Điều phối tổng thể, đặt ưu tiên, phân công, quản lý quyết định và nhịp cập nhật |
-| **Technical Lead / Operations Lead** | Dẫn dắt điều tra kỹ thuật và đề xuất/điều phối biện pháp giảm thiểu |
-| **Communications Lead** | Soạn và phát thông tin đã được xác nhận tới đúng nhóm người nhận |
-| **Scribe** | Ghi timeline, quyết định, owner, hành động và bằng chứng |
-| **Service Owner / Subject Matter Expert** | Cung cấp kiến thức dịch vụ, đánh giá thay đổi và thực hiện việc thuộc quyền hạn |
-| **On-call / First Responder** | Chia sẻ bối cảnh ban đầu, bằng chứng và các bước đã thực hiện |
+| **Incident Commander (IC)** | Overall coordination, priority setting, task assignment, decision management, and update cadence |
+| **Technical Lead / Operations Lead** | Leads technical investigation and proposes/coordinates mitigations |
+| **Communications Lead** | Drafts and distributes verified updates to the right audiences |
+| **Scribe** | Records timeline, decisions, owners, actions, and evidence |
+| **Service Owner / Subject Matter Expert** | Supplies service knowledge, evaluates changes, and executes authorized actions |
+| **On-call / First Responder** | Shares initial context, evidence, and steps already taken |
 
-Với incident nhỏ, một người có thể kiêm nhiều vai trò nếu policy cho phép và tải công việc phù hợp. Với incident lớn, tách vai trò để IC không phải vừa điều phối vừa tự thu thập mọi log. Không mặc định người đầu tiên nhận alert phải là IC; chỉ định theo năng lực, quyền hạn và quy trình.
+For small incidents, one person may wear multiple hats if policy permits and workload allows. For major incidents, separate roles so the IC does not end up coordinating while pulling every log personally. Do not default to making the first responder the IC; assign based on capability, authority, and process.
 
-## 11. Ví dụ quyết định trong thực tế
+## 11. Real-World Decision Examples
 
-### Tình huống A — Một worker lỗi đơn lẻ
+### Scenario A — Single Worker Failure
 
-Một worker xử lý tác vụ nền restart. Hàng đợi vẫn giảm, không có request người dùng thất bại, các replica khác khỏe và runbook có bước kiểm tra an toàn.
+A background task worker restarts. Queue depth continues draining, no user requests fail, other replicas are healthy, and the runbook provides safe inspection steps.
 
-**Quyết định:** Tự xử lý trong phạm vi runbook. Ghi owner, kiểm tra log nguyên nhân restart, xác nhận hàng đợi và workload ổn định. Chuyển cấp nếu restart lặp lại, backlog tăng, mất message hoặc xuất hiện lỗi ở các worker khác.
+**Decision:** Self-handle within runbook scope. Record owner, check restart logs for cause, confirm queue and workload stability. Escalate if restarts repeat, backlog grows, messages are lost, or errors appear on other workers.
 
-**Vì sao:** Tác động hiện tại hạn chế, có cách xử lý chuẩn và chưa cần điều phối nhiều nhóm.
+**Why:** Current impact is bounded, a standard procedure exists, and multi-team coordination is unnecessary.
 
-### Tình huống B — Checkout lỗi tại nhiều region
+### Scenario B — Checkout Failing Across Multiple Regions
 
-Tỷ lệ checkout thất bại tăng ở nhiều region; synthetic và báo cáo hỗ trợ cùng xác nhận; traces cho thấy timeout ở một dependency dùng chung. Chưa biết dependency thuộc service nội bộ hay nhà cung cấp ngoài.
+Checkout failure rate rises across multiple regions; synthetics and support reports confirm; traces show timeouts on a shared dependency. Unclear whether the dependency is an internal service or external provider.
 
-**Quyết định:** Tuyên bố incident theo tiêu chí dịch vụ trọng yếu; chỉ định IC, gọi owner checkout và dependency, mở kênh phối hợp. Chuyển cấp song song tới đội sở hữu dependency và nhà cung cấp theo quy trình. Team kỹ thuật điều tra và đề xuất giảm thiểu trong quyền hạn.
+**Decision:** Declare incident per critical-service criteria; assign IC, page checkout and dependency owners, open coordination channel. Escalate in parallel to the dependency owner and vendor per procedure. Technical teams investigate and propose mitigations within authority.
 
-**Vì sao:** Phạm vi rộng, hành trình kinh doanh quan trọng bị ảnh hưởng và cần nhiều nhóm cùng phối hợp. Chưa biết root cause không phải lý do trì hoãn tuyên bố.
+**Why:** Broad scope, critical business journey affected, and multi-team coordination required. Unknown root cause is no reason to delay declaration.
 
-### Tình huống C — Cảnh báo có dấu hiệu sai nhưng monitoring cũng mất dữ liệu
+### Scenario C — Alert Looks False, Yet Monitoring Also Lost Data
 
-Một alert CPU ngừng firing sau khi exporter mất kết nối. Dashboard không có mẫu mới; đồng thời support nhận một báo cáo người dùng không truy cập được.
+A CPU alert stops firing after an exporter disconnects. Dashboards have no new samples; meanwhile, support receives a report that a user cannot access the service.
 
-**Quyết định:** Không tự đóng cảnh báo. Chuyển cấp cho đội observability/platform để kiểm tra pipeline, đồng thời xác minh triệu chứng qua synthetic, logs nguồn và phản hồi người dùng. Nếu phạm vi hoặc tác động đạt tiêu chí incident, tuyên bố incident trong khi tiếp tục xác minh.
+**Decision:** Do not close the alert on your own. Escalate to observability/platform to inspect the pipeline while verifying symptoms via synthetics, source logs, and user feedback. If scope or impact meets incident criteria, declare an incident while verification continues.
 
-**Vì sao:** Dữ liệu missing không chứng minh dịch vụ khỏe. Cần xử lý đồng thời rủi ro dịch vụ và khoảng trống quan sát.
+**Why:** Missing data does not prove service health. Both service risk and the observability gap must be addressed concurrently.
 
-### Tình huống D — Có thể mất tính toàn vẹn dữ liệu
+### Scenario D — Potential Data Integrity Loss
 
-Một nhóm request tạo đơn bị xử lý lặp, có dấu hiệu ghi nhận giao dịch hai lần. Chưa xác định số khách hàng và dữ liệu nào bị ảnh hưởng.
+A batch of order-creation requests was processed twice, showing signs of duplicate transaction recording. Affected customer count and data scope are unknown.
 
-**Quyết định:** Dừng các thao tác có thể làm thay đổi thêm dữ liệu nếu được runbook/ủy quyền cho phép; chuyển cấp ngay tới service owner và nhóm dữ liệu. Kích hoạt quy trình incident và quy trình security/privacy/compliance liên quan theo policy. Bảo toàn bằng chứng, ghi phạm vi chưa rõ và không tự chạy script sửa dữ liệu.
+**Decision:** Halt operations that could mutate more data if authorized by runbook/delegation; escalate immediately to service owner and data team. Trigger incident procedures and relevant security/privacy/compliance workflows per policy. Preserve evidence, record unknown scope, and do not run ad-hoc data-fix scripts.
 
-**Vì sao:** Rủi ro tính toàn vẹn dữ liệu và hậu quả giao dịch có thể lớn hơn phạm vi lỗi kỹ thuật đang quan sát.
+**Why:** Data integrity risks and transaction consequences may far exceed the currently visible technical error scope.
 
-## 12. Mẫu ghi quyết định và thông báo
+## 12. Decision and Notification Templates
 
-### Decision record
+### Decision Record
 
 ~~~yaml
 decision_id: DEC-EXAMPLE-001
 incident_id: INC-EXAMPLE-001
 timestamp: "2026-12-01T04:15:00Z"
-symptom: "Checkout production timeout tại nhiều region"
-known_impact: "Một phần request checkout thất bại; phạm vi khách hàng đang được đo"
+symptom: "Production checkout timeouts across multiple regions"
+known_impact: "Subset of checkout requests failing; customer scope being measured"
 unknowns:
-  - "Dependency gây timeout"
-  - "Tỷ lệ ảnh hưởng theo tenant"
+  - "Dependency causing timeout"
+  - "Impact rate by tenant"
 assessment:
   severity: "provisional"
-  rationale: "Hành trình quan trọng bị ảnh hưởng ở nhiều region"
+  rationale: "Critical journey affected across multiple regions"
 decision:
   self_handle: false
   escalate: true
   declare_incident: true
 owners:
-  coordinator: "Incident Commander được chỉ định"
-  technical: "On-call checkout và dependency owner"
+  coordinator: "Assigned Incident Commander"
+  technical: "Checkout on-call and dependency owner"
 next_actions:
-  - "Xác minh dependency và phân đoạn lỗi"
-  - "Đánh giá phương án giảm thiểu theo runbook"
-review_condition: "Cập nhật khi có số liệu phạm vi hoặc thay đổi tác động"
-next_update: "Theo cadence của incident"
+  - "Verify dependency and segment errors"
+  - "Evaluate mitigation options per runbook"
+review_condition: "Update once scope metrics arrive or impact shifts"
+next_update: "Per incident cadence"
 ~~~
 
-Mẫu này minh họa cấu trúc, không phải hồ sơ của một incident thật. Thay toàn bộ giá trị ví dụ bằng thông tin thực và lưu trong hệ thống được tổ chức phê duyệt.
+This template illustrates structure, not a real incident record. Replace all example values with real data and store in an organization-approved system.
 
-### Thông báo chuyển cấp
+### Escalation Notification
 
 ~~~text
-[ESCALATION] [Incident/Ticket ID] [Thời gian, múi giờ]
-Triệu chứng: [điều gì đang xảy ra]
-Ảnh hưởng đã xác minh: [hành trình, môi trường, phạm vi]
-Bằng chứng: [metric/log/trace/synthetic và liên kết]
-Đã thử: [bước runbook, kết quả]
-Cần hỗ trợ: [chuyên môn/quyền quyết định/hành động cụ thể]
-Rủi ro nếu chờ: [hậu quả đã biết hoặc giả thuyết]
-Owner hiện tại: [vai trò/người trực]
-Yêu cầu xác nhận tiếp nhận và cập nhật tiếp theo: [thời điểm]
+[ESCALATION] [Incident/Ticket ID] [Timestamp, timezone]
+Symptom: [what is happening]
+Verified impact: [journey, environment, scope]
+Evidence: [metrics/logs/traces/synthetics and links]
+Attempted: [runbook steps, outcomes]
+Support needed: [specific expertise/decision authority/action]
+Risk of waiting: [known or hypothesized consequences]
+Current owner: [role/on-call responder]
+Request acknowledgment and next update: [time]
 ~~~
 
-### Thông báo tuyên bố incident nội bộ
+### Internal Incident Declaration Notification
 
 ~~~text
-[INCIDENT DECLARED] [Incident ID] [Severity tạm thời]
-Thời điểm: [timestamp và timezone]
-Dịch vụ/hành trình: [tên]
-Triệu chứng và ảnh hưởng: [dữ kiện đã xác minh]
-Phần chưa rõ: [unknowns]
-Incident Commander: [vai trò/người được chỉ định]
-Kênh phối hợp: [kênh chính thức]
-Nhóm đang tham gia: [owners]
-Việc ưu tiên ngay: [mục tiêu điều tra/giảm thiểu]
-Cập nhật tiếp theo: [thời gian/cadence theo policy]
+[INCIDENT DECLARED] [Incident ID] [Provisional severity]
+Time: [timestamp and timezone]
+Service/journey: [name]
+Symptom and impact: [verified facts]
+Unknowns: [unknowns]
+Incident Commander: [assigned role/person]
+Coordination channel: [official channel]
+Involved teams: [owners]
+Immediate priority: [investigation/mitigation goal]
+Next update: [time/cadence per policy]
 ~~~
 
-Truyền thông tới khách hàng hoặc bên ngoài phải theo Communications Lead và chính sách thông tin của tổ chức. Không công bố suy đoán về nguyên nhân, dữ liệu khách hàng hoặc chi tiết bảo mật chưa được phê duyệt.
+Customer or external communications must go through the Communications Lead and follow the organization's communication policy. Never publish unapproved speculation on causes, customer data, or security details.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Cố tự xử lý quá lâu để tránh escalation | Mất thời gian và tăng phạm vi ảnh hưởng | Dùng timebox, stop condition và escalation policy |
-| Gọi mọi alert là incident | Gây nhiễu, mệt mỏi cảnh báo và khó ưu tiên | Dựa vào ảnh hưởng, rủi ro và tiêu chí incident |
-| Đợi root cause mới tuyên bố | Chậm điều phối khi người dùng đang bị ảnh hưởng | Tuyên bố dựa trên tác động và nhu cầu phối hợp |
-| Chuyển cấp mà không bàn giao bằng chứng | Người nhận phải dựng lại bối cảnh | Gửi symptom, timeline, links, steps tried và yêu cầu |
-| Giả định đã gửi là đã có người nhận | Không ai chịu trách nhiệm tiếp | Yêu cầu acknowledgement và tiếp tục chuỗi escalation |
-| Tuyên bố incident nhưng không có IC/kênh | Nhiều người hành động rời rạc | Chỉ định điều phối, kênh và nhịp cập nhật |
-| Thực hiện thao tác rủi ro ngoài quyền hạn | Làm nặng thêm sự cố hoặc mất dữ liệu | Kiểm tra quyền, phê duyệt, runbook và rollback |
-| Không cập nhật severity khi có dữ liệu mới | Nguồn lực bị phân bổ sai | Đánh giá lại theo các mốc và bằng chứng mới |
+| Self-handling too long to avoid escalating | Lost time and wider impact | Use timeboxes, stop conditions, and escalation policy |
+| Calling every alert an incident | Noise, alert fatigue, hard to prioritize | Base on impact, risk, and incident criteria |
+| Waiting for root cause to declare | Delayed coordination while users suffer | Declare based on impact and coordination needs |
+| Escalating without handing off evidence | Recipient must rebuild context | Send symptom, timeline, links, steps tried, and ask |
+| Assuming "sent" means someone accepted | Nobody takes next responsibility | Require acknowledgment and follow escalation chain |
+| Declaring incident without IC/channel | Scattered, uncoordinated actions | Assign coordinator, channel, and update cadence |
+| Taking risky actions beyond authority | Worsens incident or loses data | Check permissions, approvals, runbook, and rollback |
+| Not updating severity as new data arrives | Resources misallocated | Reassess at milestones with new evidence |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Một service nội bộ có một replica restart, request success rate bình thường và runbook đã có bước kiểm tra. Có cần tuyên bố incident ngay không?
+**Question 1.** An internal service has one replica restart, request success rate is normal, and the runbook has inspection steps. Must an incident be declared immediately?
 
-**Gợi ý:** Không nhất thiết. Có thể tự xử lý trong giới hạn runbook với owner và mốc đánh giá lại. Cần chuyển cấp nếu lỗi lặp lại, capacity suy giảm hoặc tác động vượt ngưỡng.
+**Suggested answer:** Not necessarily. You can self-handle within runbook limits with an owner and reassessment milestone. Escalate if errors repeat, capacity degrades, or impact crosses thresholds.
 
-**Câu 2.** Checkout production lỗi ở nhiều region, chưa biết root cause và cần đội payment cùng đội database điều tra. Bạn chọn cơ chế nào?
+**Question 2.** Production checkout is failing across multiple regions, root cause is unknown, and both payment and database teams are needed to investigate. Which mechanism do you choose?
 
-**Gợi ý:** Tuyên bố incident nếu đạt tiêu chí nội bộ, chỉ định IC và kênh phối hợp; đồng thời chuyển cấp tới các owner liên quan. Không chờ xác định nguyên nhân.
+**Suggested answer:** Declare an incident if internal criteria are met, assign an IC and coordination channel; simultaneously escalate to the relevant owners. Do not wait to pinpoint the cause.
 
-**Câu 3.** Bạn đã gửi escalation cho service owner nhưng chưa có xác nhận. Có thể kết thúc trách nhiệm của mình không?
+**Question 3.** You escalated to the service owner but received no acknowledgment yet. Can you close out your responsibility?
 
-**Gợi ý:** Không. Tiếp tục theo chuỗi escalation, ghi lại thời điểm và người nhận, thông báo điều phối nếu có. Ownership chỉ chuyển khi được xác nhận hoặc cơ chế incident chỉ định người thay thế.
+**Suggested answer:** No. Continue along the escalation chain, log timestamps and recipients, and notify the coordinator if any. Ownership transfers only upon acknowledgment or when the incident mechanism assigns a replacement.
 
-**Câu 4.** Một thao tác rollback quen thuộc có thể ảnh hưởng database migration đang chạy. Bạn có nên tự thực hiện?
+**Question 4.** A familiar rollback step could affect an in-progress database migration. Should you execute it yourself?
 
-**Gợi ý:** Không thực hiện chỉ dựa trên kinh nghiệm trước đây. Kiểm tra runbook và trạng thái migration, đánh giá khả năng đảo ngược, quyền phê duyệt và hậu quả dữ liệu; chuyển cấp cho owner có thẩm quyền nếu còn rủi ro.
+**Suggested answer:** Do not act solely on past experience. Check the runbook and migration status, evaluate reversibility, approvals, and data consequences; escalate to an authorized owner if risk remains.
 
-**Câu 5.** Có dấu hiệu giao dịch bị ghi nhận hai lần nhưng chưa biết số lượng. Có nên chờ đo xong phạm vi mới báo incident?
+**Question 5.** There are signs transactions were recorded twice, though the count is unknown. Should you wait to finish measuring scope before reporting an incident?
 
-**Gợi ý:** Không nên trì hoãn escalation và quy trình incident nếu tiêu chí về tính toàn vẹn dữ liệu đã được chạm tới. Báo rõ phạm vi chưa biết, bảo toàn bằng chứng và để nhóm có thẩm quyền quyết định biện pháp tiếp theo.
+**Suggested answer:** Do not delay escalation or incident procedures if data integrity criteria are triggered. Report the unknown scope, preserve evidence, and let authorized teams decide next steps.
 
-## 15. Checklist trước khi kết thúc triage
+## 15. Pre-Triage-Completion Checklist
 
-- [ ] Đã mô tả triệu chứng, tác động, phạm vi và mức độ chắc chắn.
-- [ ] Đã đối chiếu tiêu chí severity và incident declaration của tổ chức.
-- [ ] Đã kiểm tra runbook, năng lực, quyền hạn và rủi ro của bước tự xử lý.
-- [ ] Nếu tự xử lý: có owner, timebox, tiêu chí thành công và stop condition.
-- [ ] Nếu chuyển cấp: đã xác định đúng on-call/owner, gửi bằng chứng và yêu cầu cụ thể.
-- [ ] Đã xác nhận người nhận hoặc tiếp tục chuỗi escalation khi chưa có acknowledgement.
-- [ ] Nếu tuyên bố incident: có ID, severity tạm thời, IC, kênh phối hợp và cadence.
-- [ ] Đã gọi quy trình security/data/privacy/compliance liên quan khi có dấu hiệu cần thiết.
-- [ ] Đã ghi quyết định, căn cứ, unknowns và thời điểm đánh giá lại.
-- [ ] Đã thông báo cho các bên liên quan theo vai trò và chính sách truyền thông.
+- [ ] Symptom, impact, scope, and certainty level are described.
+- [ ] Organization's severity and incident declaration criteria are checked.
+- [ ] Runbook, capability, authority, and risks of self-handling steps are verified.
+- [ ] If self-handling: owner, timebox, success criteria, and stop condition are set.
+- [ ] If escalating: right on-call/owner identified, evidence and specific request sent.
+- [ ] Recipient acknowledged, or escalation chain continued if unacknowledged.
+- [ ] If declaring an incident: ID, provisional severity, IC, coordination channel, and cadence exist.
+- [ ] Relevant security/data/privacy/compliance workflows engaged if indicators require.
+- [ ] Decision, rationale, unknowns, and reassessment time are recorded.
+- [ ] Stakeholders notified according to role and communications policy.
 
-**Đầu ra của bước ra quyết định** là một lựa chọn phản ứng có căn cứ, người chịu trách nhiệm rõ ràng và điều kiện nâng mức minh bạch. Tự xử lý, chuyển cấp và tuyên bố incident là những cơ chế có thể kết hợp; chúng cần được điều chỉnh liên tục theo tác động thực tế và bằng chứng mới.
+**The output of the decision step** is a grounded response choice, clear accountable owner, and transparent escalation triggers. Self-handling, escalating, and declaring an incident can be combined; they must be continuously adjusted based on actual impact and emerging evidence.

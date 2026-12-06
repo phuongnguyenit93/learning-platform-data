@@ -1,60 +1,60 @@
-# Khai báo service
+# Service Definitions
 
-## Chọn image hoặc build làm nguồn tạo container
+## Choosing an Image or Build as the Source for Creating a Container
 
-Một service trong Docker Compose mô tả cách tạo và vận hành một hoặc nhiều container có cùng vai trò: ứng dụng web, API, cơ sở dữ liệu, cache hoặc worker. Để tạo container, Docker Engine cần **image**. Trong tệp Compose, bạn thường chọn **sử dụng image đã có** bằng trường **image** hoặc **tự xây dựng image từ mã nguồn** bằng trường **build**.
+A service in Docker Compose describes how to create and run one or more containers with the same role: a web application, API, database, cache, or worker. To create a container, Docker Engine needs an **image**. In a Compose file, you typically choose either to **use an existing image** via the **image** field or to **build an image from source code** via the **build** field.
 
-Lựa chọn này tác động trực tiếp đến tốc độ khởi chạy, khả năng tái tạo môi trường, cách cập nhật ứng dụng, bảo mật chuỗi cung ứng và quy trình triển khai. Đây là kỹ năng nền tảng của module **DEVOPS_DOCKER_COMPOSE**, nơi người học dùng Compose để vận hành stack nhiều container với service, network, volume, biến môi trường, healthcheck, secrets và xử lý phụ thuộc nhằm phục vụ phát triển hoặc kiểm thử tích hợp có thể tái tạo.
+This choice directly affects startup speed, environment reproducibility, how the application is updated, supply-chain security, and deployment workflows. This is a foundational skill in the **DEVOPS_DOCKER_COMPOSE** module, where learners use Compose to operate multi-container stacks with services, networks, volumes, environment variables, healthchecks, secrets, and dependency handling for reproducible development or integration testing.
 
-Bài này tập trung trả lời câu hỏi: **Khi nào nên khai báo image, khi nào dùng build, và khi nào kết hợp cả hai?** Bạn sẽ thực hành cùng một stack gồm **gateway Nginx dùng image có sẵn** và **API Python được build từ Dockerfile**.
+This lesson focuses on answering the question: **When should you declare `image`, when should you use `build`, and when should you combine both?** You will practice with a stack consisting of an **Nginx gateway using a prebuilt image** and a **Python API built from a Dockerfile**.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quan hệ **source code → Dockerfile → image → container → service**.
-2. Đọc và viết cấu hình **image**, **build.context** và **build.dockerfile** cho một service.
-3. Chọn chiến lược phù hợp cho image chính thức, image được phát hành nội bộ và ứng dụng đang phát triển.
-4. Hiểu cách Compose xử lý trường hợp **image** và **build** cùng xuất hiện, cùng vai trò của **pull_policy**.
-5. Phân biệt lệnh **pull**, **build**, **up**, **up --build** và thời điểm phải build lại khi mã nguồn thay đổi.
-6. Chẩn đoán các lỗi thường gặp: image/tag không tồn tại, registry yêu cầu đăng nhập, build context sai, không tìm thấy Dockerfile hoặc image đã build nhưng code vẫn cũ.
+1. Explain the relationship **source code → Dockerfile → image → container → service**.
+2. Read and write **image**, **build.context**, and **build.dockerfile** configurations for a service.
+3. Choose the right strategy for official images, internally released images, and applications under active development.
+4. Understand how Compose handles cases where both **image** and **build** appear together, along with the role of **pull_policy**.
+5. Distinguish **pull**, **build**, **up**, and **up --build** commands, and know when you must rebuild after source code changes.
+6. Diagnose common errors: nonexistent image/tag, registry requiring login, incorrect build context, missing Dockerfile, or a newly built image still running old code.
 
-### 2. Hiểu chính xác hai nguồn image
+### 2. Understanding the Two Image Sources Accurately
 
 ~~~mermaid
 flowchart TB
-    A["services.<name>"] --> B{"Nguồn tạo image?"}
-    B -->|"image"| C["Image local hoặc registry"]
+    A["services.<name>"] --> B{"Image source?"}
+    B -->|"image"| C["Local image or registry"]
     B -->|"build"| D["Build context + Dockerfile"]
-    D --> E["Docker build tạo image"]
-    C --> F["Docker Engine tạo container"]
+    D --> E["Docker build creates image"]
+    C --> F["Docker Engine creates container"]
     E --> F
-    F --> G["Compose quản lý service"]
+    F --> G["Compose manages service"]
 ~~~
 
-**image** và **build** đều dẫn đến kết quả cuối cùng là **một image được Docker Engine sử dụng để tạo container**, nhưng khác nhau ở chỗ image được chuẩn bị trước hay được tạo từ project.
+Both **image** and **build** lead to the same final result—**an image used by Docker Engine to create containers**—but they differ in whether the image is prepared beforehand or built from the project.
 
-| Tiêu chí | **image** | **build** |
+| Criterion | **image** | **build** |
 |---|---|---|
-| Khai báo ngắn nhất | **image: nginx:stable-alpine** | **build: ./api** |
-| Nguồn | Image đã có trong local image store hoặc có thể pull từ registry | Build context và Dockerfile |
-| Khi nào phù hợp | PostgreSQL, Redis, Nginx, image ứng dụng đã phát hành | API/worker có mã nguồn riêng, cần tạo image từ source |
-| Phụ thuộc tại máy chạy | Docker Engine và quyền truy cập image khi cần pull | Docker Engine, builder, Dockerfile, các tệp trong context và base image |
-| Khi thay mã nguồn ứng dụng | Container không tự thay đổi nếu image/tag không đổi | Phải chạy build lại để đưa mã nguồn mới vào image |
-| Trong CI/CD | Dễ triển khai image đã được build/kiểm thử và đẩy lên registry | Hữu ích ở bước build/kiểm thử trước khi phát hành |
-| Điểm cần kiểm soát | Tag, digest, nguồn registry, xác thực và cập nhật image | Build context, Dockerfile, dependency, cache, secret và kiến trúc đích |
+| Shortest declaration | **image: nginx:stable-alpine** | **build: ./api** |
+| Source | An image already in the local image store or pullable from a registry | Build context and Dockerfile |
+| When appropriate | PostgreSQL, Redis, Nginx, released application images | API/worker with its own source code, needing an image built from source |
+| Dependencies on the host running it | Docker Engine and access permissions to the image when a pull is needed | Docker Engine, builder, Dockerfile, files in the context, and the base image |
+| When application source changes | Containers do not automatically change if the image/tag stays the same | Must run a rebuild to bake the new source code into the image |
+| In CI/CD | Easy to deploy an image already built/tested and pushed to a registry | Useful in the build/test stage before release |
+| What needs control | Tag, digest, registry source, authentication, and image updates | Build context, Dockerfile, dependencies, cache, secrets, and target architecture |
 
-**Ba khái niệm không nên nhầm:**
+**Three concepts not to confuse:**
 
-- **Image** là tập lớp filesystem, metadata và thiết lập cần thiết để tạo container.
-- **Container** là một thực thể chạy từ image tại thời điểm tạo; build image mới không tự thay đổi container đang chạy.
-- **Service** là cấu hình Compose quản lý container theo một vai trò. Service còn có thể chứa cổng, network, environment, volumes, healthcheck, restart policy và dependency; không chỉ chọn image.
+- **Image**: the set of filesystem layers, metadata, and settings required to create a container.
+- **Container**: a running instance created from an image at creation time; building a new image does not automatically modify a running container.
+- **Service**: the Compose configuration that manages containers for a given role. A service can also contain ports, networks, environment variables, volumes, healthchecks, restart policies, and dependencies—not just the image choice.
 
-Một service cần có nguồn image hợp lệ. Thông thường đó là **image**, **build** hoặc cả hai khi cần kết hợp xây dựng và gắn tên phát hành. Đừng xem **image** và **build** là hai kiểu container khác nhau.
+A service needs a valid image source. Usually that is **image**, **build**, or both when you need to combine building with assigning a release name. Do not view **image** and **build** as two different types of containers.
 
-### 3. Chọn **image** khi đã có artifact đáng tin cậy
+### 3. Choosing **image** When You Already Have a Trusted Artifact
 
-Cấu hình ngắn nhất để chạy một Redis độc lập:
+The shortest configuration to run a standalone Redis instance:
 
 ~~~yaml
 services:
@@ -62,9 +62,9 @@ services:
     image: redis:7-alpine
 ~~~
 
-Tên **redis:7-alpine** gồm repository **redis** và tag **7-alpine**. Nếu image phù hợp đã có trên máy và chính sách pull cho phép sử dụng, Compose có thể dùng bản local. Nếu cần lấy từ registry, Docker sẽ tải các lớp image. Khi không ghi registry, tên image chuẩn như **redis** thường được tìm trên Docker Hub theo cấu hình Docker hiện tại.
+The name **redis:7-alpine** consists of the repository **redis** and the tag **7-alpine**. If a matching image already exists locally and the pull policy allows using it, Compose can use the local copy. If it needs to be fetched from a registry, Docker downloads the image layers. When no registry is specified, standard image names like **redis** are typically looked up on Docker Hub according to the current Docker configuration.
 
-Ví dụ khác với image ứng dụng đã được đội CI phát hành:
+Another example using an application image released by a CI team:
 
 ~~~yaml
 services:
@@ -74,20 +74,20 @@ services:
       APP_ENV: staging
 ~~~
 
-Đường dẫn **registry.example.com** chỉ là ví dụ, không phải registry công khai có sẵn image để pull. Trong thực tế, bạn phải được cấp quyền truy cập repository đó và image phải thực sự tồn tại.
+The path **registry.example.com** is only an example, not a public registry with an available image to pull. In practice, you must have access permissions to that repository and the image must actually exist.
 
-**Khi nên ưu tiên image:**
+**When to prefer `image`:**
 
-- Chạy các thành phần phổ biến đã được đóng gói: database, reverse proxy, cache, message broker.
-- Dùng image của ứng dụng đã qua pipeline build, quét bảo mật và kiểm thử để triển khai tới staging/production.
-- Muốn nhiều môi trường dùng **cùng artifact đã phát hành**, tránh mỗi máy build từ trạng thái source/dependency khác nhau.
-- Muốn giảm yêu cầu về công cụ build và source code trên máy vận hành.
+- Running common prepackaged components: databases, reverse proxies, caches, message brokers.
+- Using an application image that has passed a build, security scan, and test pipeline for deployment to staging/production.
+- Wanting multiple environments to use **the exact same released artifact**, avoiding each machine building from different source/dependency states.
+- Wanting to reduce requirements for build tools and source code on the runtime host.
 
-**Lưu ý về phiên bản:** Tag là tên tham chiếu và có thể được nhà phát hành trỏ sang nội dung khác. **latest** không có nghĩa là đã được kiểm thử tương thích với ứng dụng. Với môi trường cần độ tái tạo cao, có thể pin theo digest đã xác minh trong CI (dạng **repository@sha256:...**). Digest chứa mã băm thực tế, không phải chuỗi **...** trong ví dụ này. Pin digest giữ cố định nội dung image được tham chiếu, nhưng bạn vẫn cần quy trình cập nhật khi có bản vá bảo mật.
+**Note on versions:** A tag is a reference name and can be repointed by the publisher to different content. **latest** does not mean it has been tested for compatibility with your application. For environments requiring high reproducibility, you can pin by a digest verified in CI (in the form **repository@sha256:...**). A digest contains the actual hash, not the literal **...** string in this example. Pinning by digest keeps the referenced image content fixed, though you still need an update process when security patches arrive.
 
-### 4. Chọn **build** khi bạn sở hữu mã nguồn ứng dụng
+### 4. Choosing **build** When You Own the Application Source Code
 
-Nếu API là mã nguồn của nhóm, bạn có thể yêu cầu Compose build image từ một **Dockerfile**:
+If the API is your team's source code, you can instruct Compose to build the image from a **Dockerfile**:
 
 ~~~yaml
 services:
@@ -97,16 +97,16 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-Ở đây:
+Here:
 
-- **context: ./api** chọn thư mục chứa dữ liệu được gửi tới Docker builder.
-- **dockerfile: Dockerfile** chọn tệp Dockerfile **tính tương đối từ build context**.
-- Nếu không khai báo **dockerfile**, builder thường tìm tệp mặc định **Dockerfile** trong build context.
-- Cách viết rút gọn **build: ./api** tương đương với chọn context **./api** và Dockerfile mặc định trong bài lab này.
+- **context: ./api** selects the directory containing the data sent to the Docker builder.
+- **dockerfile: Dockerfile** selects the Dockerfile **relative to the build context**.
+- If **dockerfile** is omitted, the builder typically looks for the default **Dockerfile** inside the build context.
+- The shorthand **build: ./api** is equivalent to choosing the context **./api** and the default Dockerfile in this lab.
 
-Với tệp Compose ở thư mục gốc project, **./api** trỏ đến thư mục con **api**. Khi dùng nhiều tệp Compose bằng **-f**, đường dẫn tương đối chịu quy tắc phân giải theo tệp cấu hình cơ sở (thường là tệp đầu tiên được chỉ định), nên cần kiểm tra lại bằng **docker compose config**.
+With the Compose file at the project root, **./api** points to the **api** subdirectory. When using multiple Compose files with **-f**, relative paths follow resolution rules based on the base configuration file (usually the first file specified), so you should verify with **docker compose config**.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 project/
@@ -140,19 +140,19 @@ __pycache__/
 secrets/
 ~~~
 
-Tệp **.dockerignore** giúp loại bỏ các tệp không cần thiết khỏi build context và tránh vô tình đưa dữ liệu nhạy cảm vào quá trình build. Một điểm quan trọng: **COPY app.py .** chỉ đọc được **app.py nằm bên trong context** đã chọn. Nếu Dockerfile nằm ở **api/** với context **./api**, bạn không thể dùng **COPY ../private.txt ...** để lấy tệp tùy ý ngoài context.
+The **.dockerignore** file excludes unnecessary files from the build context and prevents accidentally sending sensitive data into the build process. An important point: **COPY app.py .** can only read **app.py located inside the chosen context**. If the Dockerfile is in **api/** with context **./api**, you cannot use **COPY ../private.txt ...** to grab arbitrary files outside the context.
 
-Khi chạy **docker compose build api**, Docker build image theo Dockerfile. Nếu service chỉ có **build** mà không khai báo **image**, Compose thường đặt tên image theo project và tên service (ví dụ **project-api**), dùng cho container của service đó. Tên cụ thể phụ thuộc project name và cấu hình Compose thực tế.
+When you run **docker compose build api**, Docker builds the image according to the Dockerfile. If a service only specifies **build** without declaring **image**, Compose typically names the image after the project and service name (for example, **project-api**) for that service's container. The exact name depends on the project name and actual Compose configuration.
 
-### 5. Bài thực hành: hai service, hai nguồn image
+### 5. Hands-on Lab: Two Services, Two Image Sources
 
-Mục tiêu: chạy một **gateway Nginx** lấy từ image có sẵn và một **API Python** tự build từ source. Khi truy cập **http://127.0.0.1:8080/**, Nginx chuyển request tới API trong network Compose. API phản hồi chuỗi được truyền qua biến môi trường.
+Goal: run an **Nginx gateway** from a prebuilt image and a **Python API** built from source. When you access **http://127.0.0.1:8080/**, Nginx forwards the request to the API over the Compose network. The API responds with a string passed via an environment variable.
 
-#### 5.1. Chuẩn bị thư mục
+#### 5.1. Prepare the Directory
 
-Bạn cần Docker Engine đang chạy, Docker Compose v2, kết nối mạng ở lần pull/build đầu, trình soạn thảo UTF-8 và cổng **8080** chưa bị ứng dụng khác chiếm.
+You need Docker Engine running, Docker Compose v2, network connectivity for the initial pull/build, a UTF-8 editor, and port **8080** free.
 
-Tạo cấu trúc:
+Create the structure:
 
 ~~~text
 image-build-lab/
@@ -165,11 +165,11 @@ image-build-lab/
     └── default.conf
 ~~~
 
-Toàn bộ lệnh Compose ở những mục tiếp theo chạy từ thư mục **image-build-lab**.
+All Compose commands in the following sections are run from the **image-build-lab** directory.
 
-#### 5.2. Tạo API Python tự build
+#### 5.2. Create the Locally Built Python API
 
-Nội dung **api/app.py**:
+Contents of **api/app.py**:
 
 ~~~python
 import os
@@ -198,7 +198,7 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Nội dung **api/Dockerfile**:
+Contents of **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -210,7 +210,7 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Nội dung **api/.dockerignore**:
+Contents of **api/.dockerignore**:
 
 ~~~text
 __pycache__/
@@ -221,11 +221,11 @@ __pycache__/
 secrets/
 ~~~
 
-API sử dụng hoàn toàn thư viện chuẩn Python, không cần cài thêm package. Điều này giúp bài lab tập trung vào **cách chọn nguồn image**. Lệnh **EXPOSE 8000** mô tả cổng trong image, không tự publish cổng này ra host.
+The API uses only the Python standard library and requires no extra packages. This keeps the lab focused on **how to choose an image source**. The **EXPOSE 8000** instruction documents the port inside the image; it does not automatically publish this port to the host.
 
-#### 5.3. Tạo cấu hình reverse proxy cho Nginx
+#### 5.3. Create the Nginx Reverse Proxy Configuration
 
-Nội dung **nginx/default.conf**:
+Contents of **nginx/default.conf**:
 
 ~~~nginx
 server {
@@ -239,9 +239,9 @@ server {
 }
 ~~~
 
-Nginx được cấu hình gọi **api:8000**. Tên **api** là tên service được Docker DNS phân giải trong network Compose; không cần cố định IP của container API. Tệp **default.conf** sẽ được **bind mount** vào container Nginx, không cần tự build image Nginx chỉ để thay một tệp cấu hình ở bài này.
+Nginx is configured to call **api:8000**. The name **api** is the service name resolved by Docker DNS inside the Compose network; there is no need to hardcode the API container's IP. The **default.conf** file will be **bind-mounted** into the Nginx container, so there is no need to build a custom Nginx image just to replace a single config file in this lab.
 
-#### 5.4. Khai báo hai service trong compose.yaml
+#### 5.4. Declare Both Services in compose.yaml
 
 ~~~yaml
 name: image-build-lab
@@ -282,23 +282,23 @@ networks:
   backend:
 ~~~
 
-So sánh hai service:
+Comparing the two services:
 
-| Thuộc tính | **api** | **gateway** |
+| Property | **api** | **gateway** |
 |---|---|---|
-| **Nguồn tạo image** | **build** từ **./api/Dockerfile** | **image: nginx:stable-alpine** |
-| **Vì sao chọn nguồn này?** | Có mã nguồn API riêng của nhóm cần đóng gói | Dùng server Nginx đã được phát hành |
-| **Mã/config thay đổi thế nào?** | Sửa **app.py**, rồi build lại image | Sửa **nginx/default.conf** qua bind mount; tạo lại/reload container tùy thay đổi |
-| **Truy cập mạng** | Nghe cổng 8000 trong network **backend** | Gọi **api:8000**, publish cổng 8080 của host |
-| **Phụ thuộc khởi động** | Có healthcheck GET **/health** | Chờ **api** đạt **service_healthy** |
+| **Image source** | **build** from **./api/Dockerfile** | **image: nginx:stable-alpine** |
+| **Why choose this source?** | Has the team's own API source code to package | Uses a pre-released Nginx server |
+| **How are code/config changes applied?** | Edit **app.py**, then rebuild the image | Edit **nginx/default.conf** via bind mount; recreate/reload the container depending on the change |
+| **Network access** | Listens on port 8000 on the **backend** network | Calls **api:8000**, publishes host port 8080 |
+| **Startup dependency** | Has a GET **/health** healthcheck | Waits for **api** to reach **service_healthy** |
 
-Cả hai tham gia network **backend**, vì thế Nginx có thể kết nối API theo tên service. **api** không có **ports** do máy host chỉ cần truy cập gateway; container trong cùng network vẫn có thể gọi cổng **8000** của API. **depends_on** giúp chờ lúc khởi tạo nhưng không thay cơ chế chịu lỗi, retry và khôi phục kết nối khi API gián đoạn ở runtime.
+Both join the **backend** network, so Nginx can reach the API by service name. **api** has no **ports** because the host only needs to access the gateway; containers on the same network can still reach port **8000** on the API. **depends_on** helps wait during initialization, but it does not replace fault tolerance, retries, and connection recovery if the API is interrupted at runtime.
 
-**Lưu ý:** Tag **nginx:stable-alpine** là tag có thể thay đổi theo lần phát hành. Bài lab dùng tag này để đơn giản; môi trường CI/production nên có chính sách pin phiên bản/digest, quét image và kiểm thử sau khi cập nhật.
+**Note:** The tag **nginx:stable-alpine** can change across releases. This lab uses this tag for simplicity; CI/production environments should have policies for pinning versions/digests, scanning images, and testing after updates.
 
-#### 5.5. Kiểm tra và khởi động
+#### 5.5. Validate and Start
 
-Mở terminal ở thư mục chứa **compose.yaml**, chạy:
+Open a terminal in the directory containing **compose.yaml** and run:
 
 ~~~bash
 docker compose version
@@ -311,70 +311,70 @@ docker compose ps
 docker compose images
 ~~~
 
-Ý nghĩa theo thứ tự:
+Meaning in order:
 
-1. **version** xác nhận có Compose plugin.
-2. **config --quiet** kiểm tra YAML và Compose schema; chưa tạo image hoặc container.
-3. **config --services** liệt kê **api**, **gateway**.
-4. **build api** tạo image local cho API từ Dockerfile.
-5. **pull gateway** lấy image Nginx mà service gateway khai báo (có thể bỏ bước tách này vì **up** thường kéo image cần thiết).
-6. **up -d** tạo network và container, chạy service ở chế độ nền.
-7. **ps** hiển thị trạng thái service/container.
-8. **images** hiển thị các image mà container của project đang dùng sau khi đã tạo.
+1. **version** confirms the Compose plugin is available.
+2. **config --quiet** validates YAML and the Compose schema; it does not create images or containers yet.
+3. **config --services** lists **api**, **gateway**.
+4. **build api** builds the local image for the API from its Dockerfile.
+5. **pull gateway** fetches the Nginx image declared by the gateway service (this separate step can be skipped since **up** usually pulls required images).
+6. **up -d** creates the network and containers and runs the services in the background.
+7. **ps** displays service/container status.
+8. **images** displays the images used by the project's containers after creation.
 
-Bạn cũng có thể thực hiện thao tác build và khởi chạy bằng một lệnh:
+You can also combine building and starting in one command:
 
 ~~~bash
 docker compose up -d --build
 ~~~
 
-Tùy trạng thái local/registry và chính sách pull, Compose có thể pull image cho **gateway** khi cần. Nếu cổng 8080 còn trống, truy cập API qua Nginx bằng:
+Depending on local/registry state and pull policy, Compose may pull the image for **gateway** when needed. If port 8080 is free, access the API through Nginx with:
 
 ~~~bash
 curl http://127.0.0.1:8080/
 ~~~
 
-Trên Windows PowerShell, dùng **curl.exe** nếu **curl** trỏ tới lệnh khác. Kết quả mong đợi:
+On Windows PowerShell, use **curl.exe** if **curl** is an alias to another command. Expected output:
 
 ~~~text
 Hello from locally built API
 ~~~
 
-Kiểm tra trực tiếp từ bên trong container API:
+Verify directly from inside the API container:
 
 ~~~bash
 docker compose exec api python -c "import socket; print(socket.gethostbyname('gateway'))"
 ~~~
 
-Lệnh này cho thấy tên service **gateway** được phân giải thành địa chỉ mạng nội bộ. Không hardcode địa chỉ IP hiển thị trong cấu hình.
+This command shows that the service name **gateway** resolves to an internal network address. Do not hardcode the displayed IP address in configuration.
 
-#### 5.6. Thay source để thấy vì sao cần build lại
+#### 5.6. Modify the Source to See Why Rebuilding Is Needed
 
-Đổi giá trị phản hồi mặc định trong **api/app.py**, chẳng hạn **Hello from API** thành **API version 2**, đồng thời tạm xóa **APP_MESSAGE** trong **compose.yaml** để endpoint **/** sử dụng chuỗi mặc định trong code. Sau đó chạy:
+Change the default response string in **api/app.py**, for example from **Hello from API** to **API version 2**, and temporarily remove **APP_MESSAGE** in **compose.yaml** so the **/** endpoint uses the default string in the code. Then run:
 
 ~~~bash
 docker compose up -d --build
 curl http://127.0.0.1:8080/
 ~~~
 
-Kỳ vọng: nhận **API version 2**. Thay **app.py** mà chỉ **restart** container từ image cũ sẽ không đưa mã nguồn mới vào image, bởi Dockerfile dùng **COPY app.py .** khi build. Nếu bạn chỉ sửa **APP_MESSAGE** trong Compose, một lệnh **docker compose up -d** có thể tạo lại container theo cấu hình mới mà không cần build lại image vì mã nguồn không đổi.
+Expected result: receive **API version 2**. Changing **app.py** and only running **restart** on the container from the old image will not bring the new source code into the image, because the Dockerfile uses **COPY app.py .** during build. If you only edit **APP_MESSAGE** in Compose, running **docker compose up -d** can recreate the container with the new configuration without rebuilding the image because the source code did not change.
 
-**Mục đích của hai thao tác khác nhau:**
+**Different purposes of the two operations:**
 
-- **Build lại** khi thay đổi Dockerfile, source code hoặc các tệp được đóng gói vào image.
-- **Recreate/reconfigure container** khi chỉ thay đổi cấu hình runtime như environment, ports hoặc volume mounts; Compose sẽ phát hiện thay đổi khi chạy **up**, nhưng không tự biến nội dung một bind mount thành layer image mới.
+- **Rebuild** when changing the Dockerfile, source code, or files packaged into the image.
+- **Recreate/reconfigure the container** when only changing runtime configuration such as environment variables, ports, or volume mounts; Compose detects these changes when running **up**, but it will not turn bind-mounted content into a new image layer.
 
-Để kết thúc bài lab:
+To finish the lab:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này xóa container và network thuộc project; image đã pull/build vẫn có thể nằm trong local image store. Trong bài lab không khai báo named volume dữ liệu. Với project khác, **down** mặc định giữ named volume; **down -v** có thể xóa dữ liệu và không nên dùng để khắc phục lỗi image/build một cách tùy tiện.
+This command removes the project's containers and network; pulled/built images may remain in the local image store. No named data volume is declared in this lab. In other projects, **down** preserves named volumes by default; **down -v** can delete data and should not be used indiscriminately to fix image/build errors.
 
-### 6. Khi khai báo cả **image** và **build** trong một service
+### 6. Declaring Both **image** and **build** in a Single Service
 
-Hai trường này có thể tồn tại **đồng thời**. Ví dụ nhóm muốn build ứng dụng từ source và gắn tên image để đẩy lên registry sau khi kiểm thử:
+These two fields can exist **simultaneously**. For example, a team wants to build the application from source and tag the image to push to a registry after testing:
 
 ~~~yaml
 services:
@@ -386,25 +386,25 @@ services:
     pull_policy: build
 ~~~
 
-Vai trò của từng phần:
+Role of each part:
 
-- **build** mô tả **cách tạo** image.
-- **image** mô tả **tên/tag** của image mà service sử dụng, giúp việc lưu, kiểm tra và phát hành artifact thuận tiện hơn.
-- **pull_policy: build** yêu cầu Compose build image từ source cho service này thay vì ưu tiên dùng image đã pull. Cần sử dụng phiên bản Compose có hỗ trợ giá trị chính sách đó.
+- **build** describes **how to create** the image.
+- **image** describes the **name/tag** of the image that the service uses, making it easier to store, inspect, and release the artifact.
+- **pull_policy: build** instructs Compose to build the image from source for this service instead of preferring a pulled image. You need a Compose version that supports this policy value.
 
-Nếu **image** và **build** cùng có mặt nhưng không đặt **pull_policy**, hành vi lựa chọn giữa pull và build phụ thuộc quy tắc của Compose Build Specification: Compose có thể **thử pull image trước**, rồi build nếu image không tìm được ở registry hoặc local theo điều kiện áp dụng. Vì thế, **không nên mặc định rằng cứ có build là Compose luôn build mới trong mọi lệnh**. Muốn chủ động build lại khi làm bài lab, dùng **docker compose build** hoặc **docker compose up --build**. Trong pipeline, xác định rõ **pull_policy**, phiên bản plugin và chiến lược artifact.
+If both **image** and **build** are present without setting **pull_policy**, choosing between pulling and building follows the rules of the Compose Build Specification: Compose may **try pulling the image first**, then build if the image cannot be found in the registry or locally under applicable conditions. Therefore, **do not assume that having `build` means Compose always builds fresh on every command**. To force a rebuild during the lab, use **docker compose build** or **docker compose up --build**. In pipelines, specify **pull_policy**, plugin version, and artifact strategy explicitly.
 
-Một workflow thường gặp:
+A common workflow:
 
 ~~~mermaid
 flowchart LR
-    A["Mã nguồn + Dockerfile"] --> B["CI build và test"]
-    B --> C["Gắn tag / digest"]
-    C --> D["Đẩy image lên registry"]
-    D --> E["Môi trường staging/production dùng image"]
+    A["Source code + Dockerfile"] --> B["CI builds and tests"]
+    B --> C["Tag / digest"]
+    C --> D["Push image to registry"]
+    D --> E["Staging/production environments use image"]
 ~~~
 
-Trên máy build hoặc trong CI, có thể khai báo cả **build** và **image**. Trên môi trường triển khai, đội vận hành có thể dùng **chỉ image** đã phát hành, ví dụ:
+On a build machine or in CI, both **build** and **image** can be declared. In deployment environments, operations teams can use **only the released `image`**, for example:
 
 ~~~yaml
 services:
@@ -412,23 +412,23 @@ services:
     image: registry.example.com/team/orders-api:1.4.2
 ~~~
 
-Đoạn trên là ví dụ cấu trúc, không phải lệnh triển khai được ngay nếu registry/tên image không tồn tại. Để push image, cần đăng nhập registry, quyền ghi repository, tên/tag rõ ràng và quy trình kiểm thử/quét bảo mật phù hợp.
+The snippet above is a structural example, not an immediately deployable command if the registry/image name does not exist. Pushing an image requires registry login, repository write permissions, a clear name/tag, and appropriate testing/security scanning procedures.
 
-### 7. Những tùy chọn build cần hiểu khi mở rộng
+### 7. Build Options to Understand When Scaling Up
 
-Cấu hình **build** có thể chứa nhiều tùy chọn ngoài context và Dockerfile. Đừng thêm hàng loạt thuộc tính khi chưa có nhu cầu; mỗi thuộc tính mới ảnh hưởng tính tái tạo và thời gian build.
+The **build** configuration can include many options beyond context and Dockerfile. Do not add a slew of attributes unnecessarily; each new attribute affects reproducibility and build time.
 
-| Thuộc tính | Công dụng | Điều cần nhớ |
+| Attribute | Purpose | Key takeaway |
 |---|---|---|
-| **build.context** | Xác định tệp gửi đến builder | **COPY** chỉ truy cập tài nguyên nằm trong context; quản lý bằng **.dockerignore** |
-| **build.dockerfile** | Chọn Dockerfile khác mặc định | Đường dẫn tương đối được hiểu từ build context |
-| **build.args** | Truyền build arguments cho Dockerfile | Không dùng làm nơi chứa mật khẩu/token |
-| **build.target** | Chọn stage đích trong Dockerfile nhiều stage | Tên phải khớp **AS <stage>** trong Dockerfile |
-| **build.cache_from / cache_to** | Khai báo nguồn/đích build cache | Cần kiểm tra hỗ trợ của builder và phiên bản Compose |
-| **build.platforms** | Chọn kiến trúc/nền tảng image đích | Cần builder hỗ trợ kiến trúc tương ứng |
-| **build.secrets** | Cấp secret tại thời điểm build khi dùng cơ chế secret mount | Phân biệt secret lúc build với secret được mount khi container chạy |
+| **build.context** | Specifies files sent to the builder | **COPY** only accesses resources inside the context; manage with **.dockerignore** |
+| **build.dockerfile** | Selects a non-default Dockerfile | Relative paths are resolved from the build context |
+| **build.args** | Passes build arguments to the Dockerfile | Do not use for passwords/tokens |
+| **build.target** | Selects the target stage in a multi-stage Dockerfile | Name must match **AS <stage>** in the Dockerfile |
+| **build.cache_from / cache_to** | Declares build cache sources/destinations | Verify builder and Compose version support |
+| **build.platforms** | Selects target image architecture/platform | Requires builder support for the corresponding architecture |
+| **build.secrets** | Supplies secrets at build time using secret mounts | Distinguish build-time secrets from runtime mounted secrets |
 
-Ví dụ dùng **args** cho giá trị **không nhạy cảm**:
+Example using **args** for a **non-sensitive** value:
 
 ~~~yaml
 services:
@@ -439,9 +439,9 @@ services:
         BUILD_LABEL: dev
 ~~~
 
-Muốn sử dụng **BUILD_LABEL** trong Dockerfile, cần khai báo **ARG BUILD_LABEL** ở phạm vi thích hợp. Build arguments không phải phương thức bảo vệ bí mật; nhiều giá trị có thể lộ qua metadata/cache/lịch sử build hoặc log. Đối với secret thực sự cần khi build, dùng cơ chế **BuildKit secret mounts** hoặc phương án quản lý bí mật tương đương. Biến môi trường runtime phải khai báo dưới **services.api.environment**, không tự động xuất hiện chỉ vì đã có **build.args**.
+To use **BUILD_LABEL** in the Dockerfile, declare **ARG BUILD_LABEL** in the appropriate scope. Build arguments are not a secret-protection mechanism; many values can leak through metadata/cache/build history or logs. For actual secrets needed during build, use **BuildKit secret mounts** or an equivalent secret-management mechanism. Runtime environment variables must be declared under **services.api.environment**; they do not automatically appear just because they are in **build.args**.
 
-Ví dụ Dockerfile nhiều stage:
+Example multi-stage Dockerfile:
 
 ~~~dockerfile
 FROM python:3.12-slim AS base
@@ -456,7 +456,7 @@ ENV APP_MODE=production
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Nếu chọn **target: runtime** thì builder sử dụng stage có tên **runtime**:
+If you select **target: runtime**, the builder uses the stage named **runtime**:
 
 ~~~yaml
 services:
@@ -466,79 +466,79 @@ services:
       target: runtime
 ~~~
 
-Đoạn nhiều stage trên minh họa cấu trúc; muốn chạy ngay cần có **app.py** đúng như bài lab và quyết định cách dùng biến **APP_MODE**. Tính năng nhiều stage giúp tạo image cuối gọn hơn khi một stage build phụ thuộc nặng; không mặc nhiên an toàn hay tối ưu nếu Dockerfile không được thiết kế phù hợp.
+The multi-stage snippet above illustrates structure; to run it directly, you need **app.py** matching the lab and must decide how to use the **APP_MODE** variable. Multi-stage builds help produce a slimmer final image when a build stage has heavy dependencies; they are not inherently secure or optimal if the Dockerfile is poorly designed.
 
-### 8. Chọn nguồn image theo từng loại môi trường
+### 8. Choosing an Image Source by Environment Type
 
-| Tình huống | Phương án thường phù hợp | Lý do |
+| Situation | Typically suitable option | Reason |
 |---|---|---|
-| Dùng Redis/PostgreSQL/Nginx có sẵn | **image** với tag/digest được kiểm soát | Không cần tự viết Dockerfile cho sản phẩm đã đóng gói |
-| Nhóm đang phát triển API từ source | **build** từ thư mục source | Dễ kiểm tra thay đổi code trong môi trường local |
-| CI cần build, test rồi đẩy artifact | **build + image** có chính sách rõ ràng | Build từ source và gắn tên artifact để publish |
-| Staging/production dùng artifact đã qua kiểm thử | **image** đã phát hành; ưu tiên digest khi cần cố định | Các máy dùng cùng image, giảm sai khác do rebuild |
-| Cần tùy chỉnh image cơ sở bằng package hoặc code mới | **build** với Dockerfile | Kiểm soát rõ nội dung mới được thêm vào image |
-| Chỉ đổi file config của image có sẵn | Cân nhắc **image + bind mount/config** trong môi trường phù hợp | Có thể không cần build image chỉ để sửa một tệp runtime |
+| Using prebuilt Redis/PostgreSQL/Nginx | **image** with controlled tag/digest | No need to write a custom Dockerfile for packaged software |
+| Team developing an API from source | **build** from the source directory | Easy to verify code changes locally |
+| CI needs to build, test, then push an artifact | **build + image** with a clear policy | Builds from source and names the artifact for publishing |
+| Staging/production using a tested artifact | Released **image**; prefer digest when immutability is needed | Machines run the exact same image, reducing rebuild drift |
+| Need to customize a base image with new packages or code | **build** with a Dockerfile | Clear control over new content added to the image |
+| Only changing a config file of a prebuilt image | Consider **image + bind mount/config** in suitable environments | May not need to build a new image just to edit one runtime file |
 
-Không có lựa chọn đúng tuyệt đối cho mọi service. Một stack thường kết hợp cả hai: **api** hoặc **worker** tự build; **database** và **reverse proxy** lấy image đã phát hành. Điểm cốt lõi là nguồn image phải **rõ ràng, kiểm soát được phiên bản và lặp lại được kết quả**.
+There is no single absolute choice for every service. A stack typically combines both: **api** or **worker** built locally; **database** and **reverse proxy** pulled from released images. The core point is that the image source must be **explicit, version-controlled, and reproducible**.
 
-### 9. Phân biệt lệnh thao tác với image và container
+### 9. Distinguishing Commands for Images vs. Containers
 
-| Lệnh | Tác động chính | Dùng khi |
+| Command | Primary effect | When to use |
 |---|---|---|
-| **docker compose config --quiet** | Kiểm tra cấu hình Compose; không tạo image/container | Trước khi build hoặc chạy |
-| **docker compose pull gateway** | Tải image tham chiếu bởi service **gateway** | Cần cập nhật/lấy image có sẵn |
-| **docker compose build api** | Build image service **api** từ source | Dockerfile/source thay đổi hoặc cần artifact mới |
-| **docker compose build --no-cache api** | Build lại không dùng cache build cho các bước được kiểm soát | Điều tra cache build gây kết quả sai; có thể tốn thời gian |
-| **docker compose up -d** | Tạo/khởi chạy/recreate container khi cần | Dùng image đã có và áp dụng cấu hình runtime |
-| **docker compose up -d --build** | Chủ động build các service có cấu hình build trước khi chạy | Muốn cập nhật code được COPY vào image |
-| **docker compose restart api** | Restart container hiện tại, không rebuild image hay áp dụng mọi thay đổi Compose | Chỉ cần khởi động lại tiến trình với cấu hình container hiện có |
-| **docker compose images** | Liệt kê image gắn với container của project đã tạo | Kiểm tra image đang được sử dụng |
-| **docker compose down** | Xóa container và network của project | Kết thúc lab, giữ image/volume mặc định |
+| **docker compose config --quiet** | Validates Compose config; creates no images/containers | Before building or running |
+| **docker compose pull gateway** | Downloads the image referenced by service **gateway** | When updating/fetching a prebuilt image |
+| **docker compose build api** | Builds the **api** service image from source | When Dockerfile/source changes or a fresh artifact is needed |
+| **docker compose build --no-cache api** | Rebuilds without using build cache for controlled steps | Investigating build cache causing wrong results; can be slow |
+| **docker compose up -d** | Creates/starts/recreates containers when needed | Using existing images and applying runtime configuration |
+| **docker compose up -d --build** | Explicitly builds services with `build` config before starting | When updating code copied into the image |
+| **docker compose restart api** | Restarts the existing container; does not rebuild the image or apply all Compose changes | Only needing to restart the process with existing container config |
+| **docker compose images** | Lists images attached to created containers of the project | Checking which images are currently in use |
+| **docker compose down** | Removes project containers and networks | Ending the lab while keeping images/volumes by default |
 
-Một câu hỏi thường gặp: **Sửa app.py xong, chạy restart có đủ không?** Không nếu source được **COPY** vào image lúc build. **restart** chỉ khởi động lại container hiện có; cần build image mới và tạo lại container để dùng nội dung mới. Ngược lại, nếu source đang được bind mount trong môi trường phát triển, việc thấy code mới còn phụ thuộc cơ chế reload của ứng dụng — đó là hành vi runtime, không phải build image.
+A common question: **After editing `app.py`, is running `restart` enough?** Not if the source was **COPY**'d into the image at build time. **restart** only restarts the existing container; you must build a new image and recreate the container to use the new content. Conversely, if source is bind-mounted in development, seeing new code depends on the application's reload mechanism—that is runtime behavior, not image building.
 
-### 10. Các lỗi thường gặp và cách khoanh vùng
+### 10. Common Errors and How to Isolate Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra, xử lý |
+| Symptom | Common cause | How to check and fix |
 |---|---|---|
-| **pull access denied** hoặc **repository does not exist** | Sai tên image, registry cần đăng nhập, thiếu quyền | Kiểm tra tên/tag; đăng nhập registry và xác minh quyền truy cập |
-| **manifest unknown** | Registry không có tag/digest tương ứng | Kiểm tra danh sách tag/digest hợp lệ; sửa tham chiếu image |
-| **no matching manifest for ... platform** | Image không hỗ trợ kiến trúc máy/target | Kiểm tra **platform**, kiến trúc image, builder và tag |
-| **failed to read dockerfile** hoặc **Dockerfile not found** | **build.context** hoặc **build.dockerfile** sai đường dẫn | Kiểm tra cấu trúc thư mục và đường dẫn tương đối |
-| **COPY failed**, **not found in build context** | Tệp ngoài context, bị **.dockerignore** loại hoặc đường dẫn COPY sai | So cấu hình context, Dockerfile và .dockerignore |
-| **unexpected EOF** hoặc lỗi tải image | Lỗi kết nối mạng/registry hoặc tải layer bị gián đoạn | Thử lại sau khi kiểm tra mạng, proxy, quyền registry |
-| Container chạy code cũ | Source thay đổi nhưng image/container chưa được làm mới | **docker compose up -d --build api**; kiểm tra image/tag và logs |
-| **port is already allocated** | Cổng host 8080 đang bị chiếm | Đổi mapping host thành cổng trống hoặc dừng tiến trình chiếm cổng |
-| Gateway không gọi được **api:8000** | API chưa sẵn sàng hoặc khác network/hostname | **docker compose ps**, **logs**, kiểm tra **backend** và service **api** |
-| **Additional property build is not allowed** | Đặt **build** sai vị trí hoặc phiên bản công cụ không hiểu cấu trúc | Kiểm tra cấu trúc **services.<service>.build** và **docker compose version** |
-| Build có secret bị lộ | Đưa credential vào **ARG**, **ENV**, lệnh **RUN** hoặc context | Loại secret khỏi layer/log/cache; dùng build secret mount và rotate credential khi cần |
+| **pull access denied** or **repository does not exist** | Wrong image name, registry requires login, missing permissions | Check name/tag; log in to the registry and verify access permissions |
+| **manifest unknown** | Registry lacks the corresponding tag/digest | Check valid tags/digests; fix the image reference |
+| **no matching manifest for ... platform** | Image does not support host/target architecture | Check **platform**, image architecture, builder, and tag |
+| **failed to read dockerfile** or **Dockerfile not found** | Wrong **build.context** or **build.dockerfile** path | Check directory layout and relative paths |
+| **COPY failed**, **not found in build context** | File outside context, excluded by **.dockerignore**, or wrong COPY path | Compare context config, Dockerfile, and .dockerignore |
+| **unexpected EOF** or image download error | Network/registry connection issue or interrupted layer download | Retry after checking network, proxy, and registry permissions |
+| Container runs old code | Source changed but image/container not refreshed | **docker compose up -d --build api**; inspect image/tag and logs |
+| **port is already allocated** | Host port 8080 is already in use | Change host port mapping to a free port or stop the occupying process |
+| Gateway cannot reach **api:8000** | API not ready yet or different network/hostname | **docker compose ps**, **logs**, check **backend** and service **api** |
+| **Additional property build is not allowed** | **build** placed at wrong indentation/level or tool version lacks schema support | Check **services.<service>.build** structure and **docker compose version** |
+| Secret leaked during build | Credential placed in **ARG**, **ENV**, **RUN** command, or context | Remove secret from layers/logs/cache; use build secret mount and rotate credentials as needed |
 
-Các lỗi này rơi vào ba giai đoạn khác nhau:
+These errors fall into three different stages:
 
-1. **Đọc Compose:** **docker compose config --quiet**, kiểm tra khóa, kiểu và đường dẫn.
-2. **Pull/build image:** xem thông báo của **docker compose pull** hoặc **docker compose build**, tập trung registry, Dockerfile, context, cache và quyền.
-3. **Chạy container:** **docker compose ps**, **docker compose logs**, cổng host, healthcheck và network.
+1. **Compose parsing:** **docker compose config --quiet**, checking keys, types, and paths.
+2. **Image pull/build:** inspect output from **docker compose pull** or **docker compose build**, focusing on registry, Dockerfile, context, cache, and permissions.
+3. **Container runtime:** **docker compose ps**, **docker compose logs**, host ports, healthchecks, and networking.
 
-Ví dụ, **config --quiet** thành công không chứng minh image đã tồn tại trên registry hoặc Dockerfile build được. Tương tự, build thành công không đảm bảo container khởi động hay ứng dụng sẵn sàng.
+For example, **config --quiet** succeeding does not prove the image exists in the registry or that the Dockerfile builds. Similarly, a successful build does not guarantee the container starts or the application is ready.
 
-### 11. Kiểm soát chất lượng và khả năng tái tạo
+### 11. Quality Control and Reproducibility
 
-Trong bài lab, **python:3.12-slim** và **nginx:stable-alpine** giúp bắt đầu nhanh. Đối với hệ thống cần tái tạo nghiêm ngặt, cần bổ sung:
+In the lab, **python:3.12-slim** and **nginx:stable-alpine** help you get started quickly. For systems requiring strict reproducibility, add:
 
-- **Pin image nguồn:** xác định phiên bản hoặc digest base image/ứng dụng, theo dõi và cập nhật có kiểm thử.
-- **Khóa dependency:** khai báo phiên bản package trong ứng dụng và kiểm soát cách giải dependency; tag base image không tự khóa thư viện của app.
-- **Giảm build context:** dùng **.dockerignore** để không gửi repository rộng, file tạm, credential hoặc dữ liệu không liên quan.
-- **Không đóng gói secret vào image:** không dùng **COPY** secret, không hardcode password vào Dockerfile/source, không xem **ARG** là cơ chế lưu secret.
-- **Phân biệt build-time và runtime:** **build.args** phục vụ quá trình tạo image, **environment** cung cấp cấu hình tiến trình container, **secrets** dùng cơ chế cấp dữ liệu nhạy cảm theo nhu cầu.
-- **Kiểm thử đúng artifact:** image được đẩy lên registry phải là image đã qua kiểm thử; chạy lại build không kiểm soát ở môi trường khác có thể tạo artifact khác.
-- **Quản lý dữ liệu:** thay image/container không tự bảo vệ được dữ liệu ứng dụng; các service có trạng thái cần volume, backup/restore và quy trình migration độc lập.
-- **Quan sát trạng thái chạy:** healthcheck, log, restart policy và timeout giúp xác định lỗi runtime; chúng không sửa được Dockerfile hay image tag sai.
+- **Pin source images:** specify base/application image versions or digests, and track and test updates.
+- **Lock dependencies:** declare package versions in the application and control dependency resolution; a base image tag alone does not lock app libraries.
+- **Minimize build context:** use **.dockerignore** to avoid sending large repositories, temp files, credentials, or unrelated data.
+- **Do not bake secrets into images:** do not **COPY** secrets, hardcode passwords in Dockerfiles/source, or treat **ARG** as a secret store.
+- **Separate build-time and runtime:** **build.args** serves image creation, **environment** supplies container process config, and **secrets** provides sensitive data on demand.
+- **Test the exact artifact:** the image pushed to the registry must be the image that passed tests; uncontrolled rebuilds in another environment can produce a different artifact.
+- **Manage data:** swapping images/containers does not automatically protect application data; stateful services need volumes, backup/restore, and independent migration procedures.
+- **Observe runtime state:** healthchecks, logs, restart policies, and timeouts help pinpoint runtime errors; they cannot fix a broken Dockerfile or wrong image tag.
 
-Nếu triển khai trên CI hoặc máy khác, cần cân nhắc phiên bản Compose plugin, Docker builder, quyền registry, kiến trúc CPU và đường dẫn bind mount. Cùng một **compose.yaml** sẽ dễ tái tạo hơn khi nguồn image và đầu vào build được xác định rõ.
+When deploying in CI or on another host, account for the Compose plugin version, Docker builder, registry permissions, CPU architecture, and bind-mount paths. The same **compose.yaml** becomes far more reproducible when image sources and build inputs are clearly defined.
 
-### 12. Bài tập thực hành có đáp án kỳ vọng
+### 12. Practice Exercises with Expected Answers
 
-**Bài A — Phân loại nguồn image.** Với các cấu hình dưới đây, cho biết service nào lấy image có sẵn, service nào build tại máy, service nào vừa build vừa đặt tên image:
+**Exercise A — Classify image sources.** Given the configuration below, identify which service uses a prebuilt image, which builds locally, and which both builds and names the image:
 
 ~~~yaml
 services:
@@ -555,9 +555,9 @@ services:
     pull_policy: build
 ~~~
 
-Đáp án: **db** dùng image; **worker** dùng build; **api** có **build** để tạo image và **image** làm tên/tag, với **pull_policy: build** để ưu tiên build theo chính sách được khai báo. Các thư mục **./worker**, **./api** phải thực sự có Dockerfile tương ứng để cấu hình này build được; registry là địa chỉ ví dụ.
+Answer: **db** uses `image`; **worker** uses `build`; **api** has **build** to create the image and **image** as the name/tag, with **pull_policy: build** to prefer building according to the declared policy. The **./worker** and **./api** directories must actually contain corresponding Dockerfiles for this configuration to build; the registry is an example address.
 
-**Bài B — Đổi cấu hình từ image sang build.** Một service **api** đang dùng **image: company/api:dev**. Bạn được giao mã nguồn và Dockerfile ở **./api**. Hãy đổi cấu hình để API được build local, rồi mô tả hai lệnh kiểm tra cần thiết. Đáp án mẫu:
+**Exercise B — Switch config from image to build.** An **api** service currently uses **image: company/api:dev**. You are given source code and a Dockerfile in **./api**. Update the configuration so the API builds locally, and describe the two verification commands needed. Sample answer:
 
 ~~~yaml
 services:
@@ -567,23 +567,23 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-Kiểm tra bằng **docker compose config --quiet** và **docker compose build api**; muốn chạy tiếp dùng **docker compose up -d**. Để image build được, Dockerfile và mọi tệp được COPY phải nằm trong context tương ứng.
+Verify with **docker compose config --quiet** and **docker compose build api**; then start with **docker compose up -d**. For the image to build, the Dockerfile and all copied files must reside inside the corresponding context.
 
-**Bài C — Tìm lỗi path.** Cấu trúc thư mục là **project/api/Dockerfile**, **project/api/app.py**, nhưng file Compose ghi **build.context: ./src**. Hãy dự đoán lỗi và sửa. Đáp án: nếu **src** không tồn tại hoặc không có tệp Dockerfile phù hợp, build thất bại; sửa thành **context: ./api**, hoặc tổ chức lại Dockerfile/context theo cấu trúc thực tế.
+**Exercise C — Find the path error.** The directory layout is **project/api/Dockerfile** and **project/api/app.py**, but the Compose file specifies **build.context: ./src**. Predict the error and fix it. Answer: if **src** does not exist or lacks a matching Dockerfile, the build fails; change it to **context: ./api**, or reorganize the Dockerfile/context to match the actual layout.
 
-**Bài D — Phân biệt restart và rebuild.** Thực hành với stack **image-build-lab**: sửa **app.py**, dùng **docker compose restart api** và quan sát; sau đó dùng **docker compose up -d --build api**, kiểm tra lại qua gateway. Nếu giá trị **APP_MESSAGE** còn ghi đè phản hồi, xóa hoặc thay nó theo yêu cầu ở mục 5.6. Giải thích vì sao chỉ thao tác thứ hai đưa mã nguồn mới được COPY vào image.
+**Exercise D — Distinguish restart vs. rebuild.** Practice on the **image-build-lab** stack: edit **app.py**, run **docker compose restart api** and observe; then run **docker compose up -d --build api**, and check again through the gateway. If **APP_MESSAGE** still overrides the response, remove or change it per section 5.6. Explain why only the second operation gets the newly copied source code into the image.
 
-**Bài E — Quyết định theo môi trường.** Bạn có image API đã được pipeline CI kiểm thử và publish dưới digest xác định. Ở môi trường staging, nên chọn **image** hay **build**? Đáp án gợi ý: dùng **image** đã phát hành để tái sử dụng đúng artifact được kiểm thử; chỉ build ở staging nếu quy trình có nhu cầu cụ thể và đã kiểm soát các đầu vào tạo image.
+**Exercise E — Decide by environment.** You have an API image tested and published by a CI pipeline under a fixed digest. In staging, should you choose **image** or **build**? Suggested answer: use the released **image** to reuse the exact tested artifact; only build in staging if the workflow specifically requires it and build inputs are controlled.
 
-### 13. Checklist tự đánh giá
+### 13. Self-Assessment Checklist
 
-- [ ] Chỉ ra được trong **compose.yaml** service nào dùng **image**, service nào dùng **build**.
-- [ ] Giải thích được Dockerfile nằm ở đâu và **build.context** ảnh hưởng **COPY** như thế nào.
-- [ ] Chạy được **docker compose config --quiet**, **build**, **pull**, **up**, **ps**, **images** trên lab.
-- [ ] Truy cập **http://127.0.0.1:8080/** và nhận phản hồi đi qua Nginx tới API đã tự build.
-- [ ] Sửa mã nguồn API và làm mới image/container bằng lệnh phù hợp.
-- [ ] Nêu được vai trò của **image** khi đồng thời khai báo **build**, cùng ảnh hưởng của **pull_policy**.
-- [ ] Nhận biết và sửa được lỗi sai tên image, sai Dockerfile/context hoặc ứng dụng chạy code cũ.
-- [ ] Giải thích được vì sao cần quản lý tag/digest, build context và thông tin nhạy cảm.
+- [ ] Can identify in **compose.yaml** which services use **image** and which use **build**.
+- [ ] Can explain where the Dockerfile lives and how **build.context** affects **COPY**.
+- [ ] Can run **docker compose config --quiet**, **build**, **pull**, **up**, **ps**, and **images** in the lab.
+- [ ] Can access **http://127.0.0.1:8080/** and receive a response routed through Nginx to the locally built API.
+- [ ] Can edit the API source code and refresh the image/container using the appropriate command.
+- [ ] Can state the role of **image** when **build** is also declared, along with the effect of **pull_policy**.
+- [ ] Can recognize and fix wrong image names, wrong Dockerfile/context paths, or an app running stale code.
+- [ ] Can explain why tags/digests, build context, and sensitive data must be managed carefully.
 
-**Kết quả mong đợi:** Bạn có thể chọn nguồn tạo container cho từng service trong một stack Compose với lý do rõ ràng: dùng **image** để tái sử dụng artifact có sẵn, dùng **build** khi cần tạo artifact từ source, hoặc kết hợp cả hai với chính sách pull/build xác định. Đây là nền tảng để xây dựng stack nhiều container có thể tái tạo, kiểm thử và vận hành an toàn hơn.
+**Expected outcome:** You can choose the container creation source for each service in a Compose stack with clear reasoning: use **image** to reuse existing artifacts, use **build** when creating artifacts from source, or combine both with an explicit pull/build policy. This is the foundation for building multi-container stacks that are reproducible, testable, and safer to operate.

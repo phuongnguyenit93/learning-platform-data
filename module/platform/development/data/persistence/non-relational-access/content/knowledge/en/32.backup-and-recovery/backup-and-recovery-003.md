@@ -1,173 +1,173 @@
-# Sao lưu vật lý, xuất dữ liệu logic và giới hạn của từng lựa chọn
+# Physical Backups, Logical Exports, and Limitations of Each Option
 
-## 1. Vì sao phải phân biệt hai hình thức bảo vệ dữ liệu?
+## 1. Why Distinguish Between These Two Data Protection Forms?
 
-Một hệ thống Java có thể đọc và ghi NoSQL ổn định trong nhiều tháng nhưng vẫn không thể khôi phục được sau sự cố: bản sao lưu quá cũ, file được sao chép khi đang thay đổi, export thiếu index, hoặc bản phục hồi không tương thích với phiên bản database. Vì vậy, **có file sao lưu** và **có khả năng phục hồi đáp ứng yêu cầu nghiệp vụ** là hai điều khác nhau.
+A Java system may read and write NoSQL steadily for months yet still fail to recover after an incident: backups are too old, files were copied while mutating, exports lack indexes, or restored copies are incompatible with the database version. Therefore, **having backup files** and **having the ability to recover to meet business requirements** are two different things.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Cả bốn hệ đều có lựa chọn sao lưu ở dạng gần với cách engine lưu trữ và lựa chọn xuất dữ liệu theo cấu trúc logic. Tuy nhiên, tên lệnh như `dump`, `snapshot` hay `export` **không thống nhất về ý nghĩa** giữa các sản phẩm.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). All four systems offer backup options close to how the engine stores data and export options following logical structures. However, command names like `dump`, `snapshot`, or `export` **do not share uniform meanings** across products.
 
-Câu hỏi cần trả lời trước khi chọn cách sao lưu:
+Questions to answer before choosing a backup method:
 
-- Phải khôi phục **toàn bộ database** sau sự cố phần cứng, hay chỉ chuyển **một tập dữ liệu** sang hệ thống khác?
-- Chấp nhận mất tối đa bao nhiêu dữ liệu và dừng dịch vụ tối đa bao lâu?
-- Trong lúc tạo backup, ứng dụng có tiếp tục ghi không? Các bản ghi có phải tương ứng **cùng một thời điểm nhất quán**?
-- Cần khôi phục index, constraint, user/role, TTL, transaction log, topology, key/partition và metadata nào?
-- Bản sao được chứng minh là **khôi phục được** bằng cách nào?
+- Do you need to restore the **entire database** after hardware loss, or migrate **a subset of data** to another system?
+- What is the maximum acceptable data loss and maximum acceptable downtime?
+- While taking the backup, does the application continue writing? Must records reflect **a single consistent point in time**?
+- Which indexes, constraints, users/roles, TTLs, transaction logs, topology, keys/partitions, and metadata must be restored?
+- How is the copy proven **restorable**?
 
-Mục tiêu của bài là hiểu cơ chế, giới hạn và quy trình kiểm chứng để không nhầm một file xuất dữ liệu hợp lệ về cú pháp với một kế hoạch phục hồi đầy đủ.
+This lesson aims to explain the mechanisms, limits, and verification workflows so you do not confuse a syntactically valid export file with a complete recovery plan.
 
-## 2. Khái niệm: sao lưu vật lý và xuất dữ liệu logic
+## 2. Concepts: Physical Backup and Logical Export
 
-### 2.1. Sao lưu vật lý (physical backup)
+### 2.1. Physical Backup
 
-Sao lưu vật lý bảo vệ **biểu diễn lưu trữ mà engine sử dụng**, hoặc một ảnh chụp dữ liệu từ cơ chế snapshot/backup gốc của database. Tùy sản phẩm, dữ liệu có thể là file dữ liệu, SSTable, RDB, transaction log hoặc một archive định dạng nội bộ.
+A physical backup preserves **the storage representation used by the engine**, or a data image created via the database's native snapshot/backup mechanism. Depending on the product, this may include data files, SSTables, RDB files, transaction logs, or an internal archive format.
 
-Ví dụ:
+Examples:
 
-- Snapshot storage/filesystem được thực hiện theo quy trình nhất quán với MongoDB.
-- RDB snapshot của Redis.
-- Snapshot SSTable bằng `nodetool snapshot` trong Cassandra.
-- Backup/archive database theo công cụ quản trị Neo4j.
+- Storage/filesystem snapshots taken using a MongoDB-consistent procedure.
+- Redis RDB snapshots.
+- SSTable snapshots taken with `nodetool snapshot` in Cassandra.
+- Database backups/archives created with Neo4j administrative tools.
 
-Sao lưu vật lý thường phù hợp khi cần khôi phục **khối dữ liệu lớn** với độ trung thực của cấu trúc engine. Tuy nhiên, nó hay phụ thuộc **phiên bản, cấu hình engine, topology và quy trình restore chính xác**. Không được tùy tiện sao chép các file đang bị engine cập nhật rồi cho rằng đó là một backup nhất quán.
+Physical backups usually suit restoring **large data volumes** with high fidelity to engine structures. However, they often depend tightly on **engine version, configuration, topology, and exact restore procedures**. Never arbitrarily copy files actively updated by the engine and assume they form a consistent backup.
 
-### 2.2. Xuất dữ liệu logic (logical export)
+### 2.2. Logical Export
 
-Xuất logic lấy dữ liệu theo **khái niệm mà ứng dụng hoặc database hiểu**: document BSON/Extended JSON, record CSV/JSON, hàng theo partition, node/relationship, câu lệnh dựng lại dữ liệu hoặc lệnh import.
+Logical export extracts data according to **concepts understood by the application or database**: BSON/Extended JSON documents, CSV/JSON records, partitioned rows, nodes/relationships, reconstruction statements, or import commands.
 
-Ví dụ:
+Examples:
 
-- `mongodump` tạo bản dump BSON theo collection, là **logical database dump**, dù file đầu ra ở dạng nhị phân.
-- `mongoexport` xuất JSON/CSV phù hợp cho trao đổi hoặc xử lý dữ liệu.
-- `SCAN` + đọc key/type/value/TTL từ Redis để xây dựng bản export chọn lọc.
-- `dsbulk unload` hoặc xuất CQL/CSV từ Cassandra.
-- Cypher/CSV hoặc công cụ export logic của Neo4j để tái tạo node, relationship và thuộc tính.
+- `mongodump` creates a BSON dump per collection—a **logical database dump**, even though its output is binary.
+- `mongoexport` exports JSON/CSV suitable for data exchange or processing.
+- `SCAN` + reading key/type/value/TTL from Redis to build a selective export.
+- `dsbulk unload` or CQL/CSV exports from Cassandra.
+- Cypher/CSV or Neo4j logical export tools to recreate nodes, relationships, and properties.
 
-Logical export thuận tiện để **chọn lọc, chuyển đổi, chia sẻ dữ liệu, đổi schema hoặc di chuyển giữa các hệ thống**. Đổi lại, nó thường cần nhiều CPU/serialization, có thể chạy lâu và không tự bảo toàn mọi metadata, transaction, quyền truy cập hoặc tính nhất quán giữa các bước.
+Logical exports are convenient for **filtering, transforming, sharing data, changing schemas, or migrating across systems**. In return, they often consume significant CPU/serialization, can run slowly, and do not automatically preserve all metadata, transactions, permissions, or cross-step consistency.
 
-**Lưu ý về tên gọi:** `neo4j-admin database dump` là archive database theo định dạng gốc phục vụ sao lưu/di chuyển ở cấp database, **không phải** logical export bằng CSV/Cypher chỉ vì có chữ `dump`. Ngược lại, `mongodump` là dump ở mức logic, không phải bản sao file WiredTiger.
+**Naming note:** `neo4j-admin database dump` produces a native-format database archive for database-level backup/migration; it is **not** a CSV/Cypher logical export just because it contains the word `dump`. Conversely, `mongodump` is a logical-level dump, not a copy of WiredTiger data files.
 
-### 2.3. Bảng đối chiếu
+### 2.3. Comparison Table
 
-| Tiêu chí | Sao lưu vật lý/engine-native | Xuất logic |
+| Criterion | Physical / Engine-Native Backup | Logical Export |
 |---|---|---|
-| Đơn vị sao lưu | File lưu trữ, SSTable, snapshot, backup archive và log | Document, row, key, node/relationship, bản ghi theo schema |
-| Mục tiêu thường gặp | Khôi phục hệ thống hoặc database lớn | Chuyển dữ liệu, lọc tập con, nâng cấp/đổi mô hình |
-| Mức độ phụ thuộc phiên bản | Có thể cao; phải kiểm tra ma trận tương thích | Thường linh hoạt hơn nếu format và kiểu dữ liệu chuẩn hóa |
-| Tính nhất quán | Phụ thuộc điểm snapshot và log đi kèm | Phụ thuộc transaction/ảnh chụp và cách export |
-| Index, constraint, user, role | Có thể có dữ liệu nội bộ; metadata/topology vẫn cần xử lý | Thường phải xuất và tái tạo riêng; một số công cụ hỗ trợ metadata |
-| Tốc độ tạo/restore | Có thể hiệu quả với lượng dữ liệu lớn | Có thể tốn scan, serialize, import, rebuild index |
-| Chọn lọc theo tenant/bản ghi | Thường hạn chế | Thường thuận tiện hơn |
-| Kiểm tra nội dung bằng công cụ ngoài | Khó hơn do định dạng nội bộ | Dễ phân tích hơn nhưng phải xử lý encoding/type |
-| Rủi ro nổi bật | Copy file không đồng bộ, không tương thích engine | Thiếu schema/kiểu/quan hệ, export không đồng thời nhất quán |
+| Backup unit | Storage files, SSTables, snapshots, backup archives, and logs | Documents, rows, keys, nodes/relationships, schema records |
+| Common goal | Full system or large database recovery | Data migration, subset filtering, model upgrades/changes |
+| Version dependency | Can be high; must verify compatibility matrix | Usually more flexible if formats and types are standardized |
+| Consistency | Depends on snapshot point and accompanying logs | Depends on transaction/snapshot mode and export method |
+| Indexes, constraints, users, roles | May include internal data; metadata/topology still require handling | Usually must be exported and recreated separately; some tools include metadata |
+| Create/restore speed | Can be efficient for large volumes | Can incur heavy scans, serialization, imports, and index rebuilds |
+| Filtering by tenant/record | Usually limited | Usually more convenient |
+| Inspecting contents externally | Harder due to internal formats | Easier to inspect, though encoding/types must be handled |
+| Key risks | Unsynchronized file copies, engine incompatibility | Missing schemas/types/relationships, non-simultaneous exports |
 
-Không áp dụng bảng như một định luật tuyệt đối: công cụ do nhà cung cấp hỗ trợ có thể kết hợp cả snapshot lẫn log, có tính năng chuyển đổi hoặc xuất metadata. **Phải xác nhận tính năng theo phiên bản, edition, deployment mode và dịch vụ managed** của hệ đang dùng.
+Do not treat the table as an absolute law: vendor-supported tools may combine snapshots with logs, offer transformations, or export metadata. **Verify capabilities for the exact version, edition, deployment mode, and managed service** in use.
 
-## 3. Mục tiêu phục hồi: RPO, RTO và phạm vi dữ liệu
+## 3. Recovery Objectives: RPO, RTO, and Data Scope
 
-**RPO (Recovery Point Objective)** là khoảng mất dữ liệu tối đa mà nghiệp vụ chấp nhận, tính từ thời điểm sự cố đến điểm dữ liệu có thể khôi phục.
+**RPO (Recovery Point Objective)** is the maximum data loss accepted by the business, measured from incident time to the recoverable data point.
 
-**RTO (Recovery Time Objective)** là khoảng thời gian tối đa để khôi phục khả năng phục vụ theo yêu cầu. RTO bao gồm phát hiện sự cố, chuẩn bị môi trường, chép và phục hồi dữ liệu, kiểm tra, chuyển traffic và xử lý dữ liệu tồn đọng.
+**RTO (Recovery Time Objective)** is the maximum time allowed to restore required service capability. RTO spans incident detection, environment preparation, copying and restoring data, verification, traffic switching, and backlog processing.
 
-Ví dụ giả định:
+Hypothetical examples:
 
-| Nhu cầu | RPO | RTO | Hàm ý |
+| Need | RPO | RTO | Implication |
 |---|---:|---:|---|
-| Cache được tái tạo từ nguồn chuẩn | Có thể chấp nhận mất toàn bộ cache | 15 phút | Có thể tái tạo từ MongoDB hoặc nguồn chuẩn, không cần backup đầy đủ Redis |
-| Feed gợi ý có thể xây dựng lại | 24 giờ | 4 giờ | Export định kỳ có thể đủ nếu rebuild được |
-| Đơn hàng đã xác nhận thanh toán | 5 phút | 30 phút | Cần backup gần thời gian thực/log và quy trình restore đã đo |
-| Audit bất biến bắt buộc lưu | Theo yêu cầu nghiệp vụ/pháp lý | Theo cam kết phục vụ | Phải chứng minh giữ đầy đủ bản ghi, thời gian, nguồn gốc và quyền truy cập |
+| Cache rebuildable from canonical source | Can tolerate losing entire cache | 15 minutes | Can rebuild from MongoDB or canonical source; full Redis backup unnecessary |
+| Rebuildable recommendation feed | 24 hours | 4 hours | Periodic exports may suffice if rebuildable |
+| Confirmed paid orders | 5 minutes | 30 minutes | Needs near-real-time backup/logs and a measured restore procedure |
+| Mandatory immutable audit trail | Per business/legal requirements | Per service commitment | Must prove complete record retention, timestamps, provenance, and access control |
 
-Các ngưỡng chỉ để minh họa. **Backup mỗi 24 giờ** thường không đáp ứng RPO 5 phút. Snapshot hàng giờ kết hợp transaction log/PITR có thể đáp ứng RPO ngắn hơn, nhưng chỉ khi log được lưu đầy đủ, liên tục và đã kiểm tra khả năng replay.
+Thresholds are illustrative only. **24-hour backups** generally cannot meet a 5-minute RPO. Hourly snapshots combined with transaction logs/PITR can achieve shorter RPOs, but only if logs are captured completely, continuously, and tested for replayability.
 
 ```text
-Điểm thời gian:
-t0 = backup toàn phần thành công
-t1 = log đã lưu liên tục đến t1
-t2 = xảy ra sự cố (t2 > t1)
+Timeline:
+t0 = successful full backup
+t1 = logs continuously archived up to t1
+t2 = incident occurs (t2 > t1)
 
-Điểm có thể phục hồi tốt nhất ≈ t1, nếu có đủ backup + log hợp lệ
-RPO thực tế tại sự cố ≈ t2 - t1
+Best recoverable point ≈ t1, provided valid backup + logs exist
+Actual RPO at incident ≈ t2 - t1
 ```
 
-Một backup file có timestamp mới không chắc đã chứa các giao dịch vừa được xác nhận nếu có replication lag, export kéo dài hoặc log chưa được lưu bền vững. Cần đo **điểm dữ liệu thực sự khôi phục được**, không chỉ đo thời điểm file được tạo.
+A backup file with a recent timestamp does not necessarily hold recently acknowledged transactions if replication lag, long export runs, or unpersisted logs occurred. Measure the **actual recoverable data point**, not merely file creation time.
 
-### 3.1. Sao lưu không thay thế replication
+### 3.1. Backups Do Not Replace Replication
 
-- **Replication** giúp hệ thống tiếp tục hoạt động khi một nút gặp sự cố, nhưng thao tác xóa nhầm, dữ liệu sai hoặc một phần corruption có thể được nhân bản sang các replica.
-- **Backup** cung cấp điểm phục hồi độc lập theo thời gian, nhưng khôi phục có thể mất nhiều phút hoặc giờ.
-- **PITR (Point-in-Time Recovery)** bổ sung khả năng đưa dữ liệu về một điểm thời gian hoặc một vị trí log được hỗ trợ, nhưng yêu cầu snapshot gốc và chuỗi log đầy đủ.
+- **Replication** keeps the system running when a node fails, but accidental deletions, bad data, or certain corruptions can replicate across copies.
+- **Backup** provides an independent time-based recovery point, though restoration can take minutes or hours.
+- **PITR (Point-in-Time Recovery)** adds the ability to restore data to a supported timestamp or log position, requiring a base snapshot and a complete log chain.
 
-Đối với ứng dụng Java truy cập NoSQL, một kết nối tự failover thành công **không chứng minh có thể phục hồi dữ liệu đã bị xóa hoặc ghi sai**.
+For Java applications accessing NoSQL, successful automatic connection failover **does not prove deleted or miswritten data can be recovered**.
 
-## 4. Tính nhất quán của bản sao: ba mức cần phân biệt
+## 4. Copy Consistency: Three Levels to Distinguish
 
-| Mức | Ý nghĩa | Giới hạn |
+| Level | Meaning | Limitations |
 |---|---|---|
-| **Crash-consistent** | Dữ liệu tương đương trạng thái trên đĩa khi máy mất điện; database có thể cần crash recovery | Không nhất thiết giữ toàn bộ thao tác đa hệ thống ở một mốc nghiệp vụ |
-| **Database-consistent** | Database có snapshot/backup và log đủ để mở lại ở trạng thái hợp lệ theo quy tắc engine | Không đồng nghĩa nhiều database khác nhau có cùng một thời điểm |
-| **Application-consistent** | Các thành phần cùng phản ánh một mốc nghiệp vụ hợp lệ: ví dụ đơn hàng, payment và event/outbox đồng bộ | Thường cần phối hợp ứng dụng, timestamp/watermark hoặc quy trình dừng ghi |
+| **Crash-consistent** | Data matches disk state during sudden power loss; database may need crash recovery on startup | Does not necessarily preserve multi-system business transactions completed at one point |
+| **Database-consistent** | Database has snapshots/backups and logs sufficient to reopen validly under engine rules | Does not imply multiple distinct databases share the same timestamp |
+| **Application-consistent** | Components collectively reflect a valid business cut: e.g., orders, payments, and outbox/events aligned | Often requires application coordination, timestamps/watermarks, or write pauses |
 
-Nếu hệ thống có MongoDB giữ đơn hàng, Redis cache trạng thái và Neo4j chứa quan hệ gợi ý, ba bản sao riêng lẻ lấy vào ba thời điểm khác nhau có thể đều hợp lệ về mặt database nhưng **không tương ứng một trạng thái ứng dụng duy nhất**.
+If a system keeps orders in MongoDB, cached state in Redis, and recommendation links in Neo4j, three separate backups taken at three different times might each be database-valid yet **fail to represent any single coherent application state**.
 
 ```mermaid
 flowchart LR
-    A[Đặt RPO/RTO và phạm vi] --> B[Chọn snapshot/export và log]
-    B --> C[Chụp dữ liệu + metadata]
-    C --> D[Kiểm tra backup artifact]
-    D --> E[Lưu độc lập, mã hóa, retention]
-    E --> F[Khôi phục vào môi trường cô lập]
-    F --> G[Kiểm chứng dữ liệu và nghiệp vụ]
-    G --> H{Đạt RPO/RTO?}
-    H -- Có --> I[Chấp nhận chiến lược]
-    H -- Không --> J[Điều chỉnh, chạy lại phép thử]
+    A[Set RPO/RTO and scope] --> B[Choose snapshot/export and logs]
+    B --> C[Capture data + metadata]
+    C --> D[Verify backup artifacts]
+    D --> E[Store independently, encrypt, retain]
+    E --> F[Restore to isolated environment]
+    F --> G[Verify data and business logic]
+    G --> H{Meets RPO/RTO?}
+    H -- Yes --> I[Accept strategy]
+    H -- No --> J[Adjust and re-test]
     J --> B
 ```
 
-### 4.1. Khi có ghi đồng thời
+### 4.1. Under Concurrent Writes
 
-Trong khi export chạy, bản ghi A có thể được đọc trước lúc cập nhật, còn bản ghi B được đọc sau cập nhật. Export có thể gồm các dữ liệu **chưa từng tồn tại cùng lúc**. Thêm `sort` hoặc tăng `batchSize` **không tự biến một cursor bình thường thành snapshot nhất quán**.
+While an export runs, record A might be read before an update while record B is read after an update. The export can contain combinations **that never existed simultaneously**. Adding `sort` or raising `batchSize` **does not turn an ordinary cursor into a consistent snapshot**.
 
-Để tránh sai lệch, cần chọn cơ chế có khả năng bảo đảm:
+To prevent skew, pick a mechanism capable of guaranteeing:
 
-1. Snapshot/transaction read được database hỗ trợ trong phạm vi cần thiết.
-2. Công cụ backup trực tuyến có log và quy tắc kết thúc tại một điểm nhất quán.
-3. Cửa sổ dừng ghi hoặc đưa ứng dụng về chế độ read-only có kiểm soát.
-4. Cơ chế chụp ứng dụng riêng: watermark, event log, bảng phiên bản hoặc hệ thống nguồn chuẩn, nếu được thiết kế đúng.
+1. Database-supported snapshot/transaction reads over the required scope.
+2. Online backup tools with logs and rules to finalize at a consistent point.
+3. A controlled write-pause window or read-only mode.
+4. Application-level capture: watermarks, event logs, version tables, or an authoritative source system, if properly engineered.
 
-Không tự suy rằng snapshot ở từng node **cùng thời điểm** chỉ vì tất cả lệnh được chạy trong một script.
+Never assume per-node snapshots share the **same point in time** merely because all commands were launched from a single script.
 
-## 5. Cần sao lưu những gì ngoài bản ghi?
+## 5. What Must Be Backed Up Besides Records?
 
-Một kế hoạch phục hồi đầy đủ phải có **data manifest** đi kèm. Tối thiểu xác định:
+A complete recovery plan needs an accompanying **data manifest**. Specify at minimum:
 
-| Thành phần | Ví dụ | Rủi ro nếu bỏ sót |
+| Component | Example | Risk if Omitted |
 |---|---|---|
-| Bản ghi chính | Order, user, product, graph node/edge | Thiếu dữ liệu nghiệp vụ |
-| Schema và định nghĩa kiểu | Cassandra keyspace/table/UDT; Neo4j constraint | Import không tương thích |
-| Index và constraint | MongoDB compound index; Neo4j uniqueness constraint | Đọc chậm, tạo trùng ID |
-| Quyền và danh tính | DB users, roles, ACL, secret reference | Ứng dụng không truy cập được hoặc quyền sai |
-| Metadata định tuyến | Cluster/shard/slot/replication config cần thiết | Key được định tuyến sai hoặc node không tham gia được |
-| TTL, expire và thời gian ghi | Redis TTL, Cassandra TTL/writetime | Dữ liệu đã hết hạn bị sống lại hoặc hết hạn sai |
-| Log phục hồi | Oplog, WAL/AOF, commitlog, transaction log tùy engine | Không replay đến mục tiêu PITR |
-| Phiên bản/định dạng | DB version, edition, storage format, driver | Restore không mở được |
-| Công thức tạo lại derived data | Cache, search index, graph projection | Không biết thành phần nào có thể rebuild |
-| Kết quả đối soát | Record counts theo partition, checksum, checkpoint nghiệp vụ | Không phát hiện mất dữ liệu âm thầm |
+| Primary records | Orders, users, products, graph nodes/edges | Missing business data |
+| Schemas and type definitions | Cassandra keyspace/table/UDT; Neo4j constraints | Incompatible imports |
+| Indexes and constraints | MongoDB compound index; Neo4j uniqueness constraint | Slow reads, duplicate IDs |
+| Permissions and identities | DB users, roles, ACLs, secret references | App cannot connect or receives wrong privileges |
+| Routing metadata | Required cluster/shard/slot/replication configs | Keys misrouted or nodes unable to rejoin |
+| TTL, expiry, and write times | Redis TTL, Cassandra TTL/writetime | Expired records resurrect or expire wrongly |
+| Recovery logs | Oplog, WAL/AOF, commitlog, transaction log per engine | Cannot replay to PITR target |
+| Versions/formats | DB version, edition, storage format, drivers | Restored files cannot open |
+| Derived-data rebuild recipes | Caches, search indexes, graph projections | Unknown which components are rebuildable |
+| Reconciliation figures | Record counts per partition, checksums, business checkpoints | Silent data loss goes undetected |
 
-Có những metadata được công cụ chuyên dụng lưu tự động, có những phần cần **script riêng**. Hãy ghi rõ công cụ nào giữ gì và đưa kiểm thử tương ứng vào quy trình restore.
+Specialized tools save some metadata automatically, while other parts require **custom scripts**. Document which tool preserves what and verify each item in restore testing.
 
-## 6. MongoDB: physical snapshot, BSON dump và JSON/CSV export
+## 6. MongoDB: Physical Snapshots, BSON Dumps, and JSON/CSV Exports
 
-### 6.1. Các lựa chọn
+### 6.1. Options
 
-| Lựa chọn | Bản chất | Khi phù hợp | Giới hạn đáng chú ý |
+| Option | Nature | When Appropriate | Notable Limitations |
 |---|---|---|---|
-| Storage/filesystem snapshot theo hướng dẫn của MongoDB hoặc nền tảng managed | Sao lưu ở mức lưu trữ | Database lớn; cần restore nguyên hệ với hiệu năng tốt | Phải đảm bảo journal/files nhất quán và tương thích; sharded cluster cần phối hợp |
-| Backup managed/PITR có oplog | Kết hợp snapshot và log theo dịch vụ | RPO ngắn, cần khôi phục theo mốc hỗ trợ | Phụ thuộc edition/dịch vụ, lưu log, chi phí, phạm vi |
-| `mongodump` → `mongorestore` | Logical BSON dump | Di chuyển collection/database; bản sao logical có độ trung thực kiểu BSON | Có thể không nhất quán khi ghi đang chạy nếu không dùng cơ chế phù hợp |
-| `mongoexport` → `mongoimport` | Logical JSON/CSV | Tích hợp dữ liệu, trao đổi với hệ khác | Không tự mang index/role/đầy đủ metadata; CSV có thể mất cấu trúc và kiểu |
+| Storage/filesystem snapshot per MongoDB or managed platform guide | Storage-level backup | Large databases; need full-system restore with strong performance | Must keep journal/files consistent and compatible; sharded clusters need coordination |
+| Managed backup/PITR with oplog | Combines snapshots and logs per service | Short RPO, need recovery to supported points | Depends on edition/service, log retention, cost, scope |
+| `mongodump` → `mongorestore` | Logical BSON dump | Migrating collections/databases; logical copy with BSON type fidelity | Can be inconsistent during active writes without appropriate options |
+| `mongoexport` → `mongoimport` | Logical JSON/CSV | Data integration, exchanging with external systems | Does not carry indexes/roles/full metadata; CSV can lose structure and types |
 
-Ví dụ lệnh minh họa tạo BSON archive từ một database có credential lấy từ môi trường đã cấu hình:
+Illustrative command creating a BSON archive from a database using credentials from the configured environment:
 
 ```bash
 mongodump --uri="$MONGODB_URI" \
@@ -176,7 +176,7 @@ mongodump --uri="$MONGODB_URI" \
   --gzip
 ```
 
-Khôi phục **trong môi trường thử nghiệm biệt lập** bằng công cụ tương thích:
+Restoring **into an isolated test environment** using a compatible tool:
 
 ```bash
 mongorestore --uri="$RESTORE_MONGODB_URI" \
@@ -184,51 +184,51 @@ mongorestore --uri="$RESTORE_MONGODB_URI" \
   --gzip
 ```
 
-Lệnh trên là ví dụ, không tự có bảo đảm snapshot nhất quán khi source đang ghi. Khi có nhiều database/collection cần đồng bộ tại một mốc, phải chọn quy trình backup nhất quán phù hợp topology. `mongodump --oplog` và `mongorestore --oplogReplay` có điều kiện áp dụng cho replica set và yêu cầu quy trình đầy đủ; **không áp dụng tùy tiện** cho dump chọn lọc hoặc sharded cluster để tuyên bố point-in-time consistency.
+The commands above are examples and do not automatically ensure a consistent snapshot while the source accepts writes. When multiple databases/collections must align at one point, use a topology-appropriate consistent backup procedure. `mongodump --oplog` and `mongorestore --oplogReplay` have applicability conditions for replica sets and require a full procedure; **never apply them arbitrarily** to selective dumps or sharded clusters to claim point-in-time consistency.
 
-Đặc biệt với MongoDB sharding, từng shard và metadata cấu hình phải phù hợp. Snapshot độc lập trên một shard rồi ghép với shard khác không có mốc chung có thể khiến dữ liệu logic và thông tin định tuyến không nhất quán. Với Atlas/managed service, ưu tiên quy trình sao lưu được dịch vụ hỗ trợ cho cả cluster.
+Especially with MongoDB sharding, each shard and config metadata must align. Independent snapshots of individual shards combined without a common point can leave logical data inconsistent with routing metadata. On Atlas or managed services, prefer cluster-wide backup workflows supported by the provider.
 
-### 6.2. Khác nhau giữa `mongodump` và `mongoexport`
+### 6.2. Differences Between `mongodump` and `mongoexport`
 
-`mongodump` dùng BSON có thể giữ kiểu MongoDB tốt hơn JSON/CSV phổ thông và công cụ dump/restore có thể lưu một phần metadata như định nghĩa index. Điều đó **không đồng nghĩa toàn bộ user/role, cấu hình cluster, secret hoặc mọi tài nguyên ngoài database đều được tự động phục hồi**.
+`mongodump` uses BSON, preserving MongoDB types better than plain JSON/CSV, and dump/restore tools can preserve certain metadata such as index definitions. That **does not mean all users/roles, cluster configs, secrets, or external resources are automatically restored**.
 
-`mongoexport` hữu ích khi muốn lấy danh sách đơn hàng đã lọc sang hệ phân tích. Nhưng cần xét:
+`mongoexport` helps pull filtered order lists for analytics. However, account for:
 
-- `ObjectId`, `Date`, `Decimal128`, binary và các kiểu mở rộng khi chuyển sang JSON/CSV.
-- Lồng nhau, array và khác biệt null/missing field.
-- Collation/index/validation rule không nằm trong dữ liệu row được xuất.
-- Export dài có thể đọc record ở các thời điểm khác nhau; không tự là snapshot.
-- Import vào database đang có dữ liệu có thể gây duplicate hoặc ghi đè ngoài ý muốn.
+- `ObjectId`, `Date`, `Decimal128`, binary, and extended types when converted to JSON/CSV.
+- Nesting, arrays, and null vs. missing-field distinctions.
+- Collations/indexes/validation rules not stored in exported row values.
+- Long exports reading records from different points in time; not a snapshot.
+- Importing into an existing database risking duplicates or unintended overwrites.
 
-**Tình huống:** mất storage của toàn bộ MongoDB cluster. Dùng một file `mongoexport` chứa mỗi collection `orders` không đủ để khôi phục đầy đủ một hệ thống có nhiều collection, unique index, role, transaction và liên kết dữ liệu. Cần backup và runbook bao phủ toàn bộ phạm vi.
+**Scenario:** storage for the entire MongoDB cluster is lost. A single `mongoexport` file containing only the `orders` collection cannot fully restore a system with multiple collections, unique indexes, roles, transactions, and linked records. Backups and runbooks must cover the entire scope.
 
-### 6.3. Phép kiểm tra sau restore
+### 6.3. Post-Restore Verification Checks
 
-Sau khi restore, xác minh các mẫu cụ thể:
+After restoring, check concrete samples:
 
-1. Collection, số document theo customer/tenant và bản ghi đầu/cuối theo mốc thời gian.
-2. Index, unique constraint và validator trên collection.
-3. Kiểu dữ liệu: ObjectId, Decimal128, Date, binary/array.
-4. Ghi và đọc thực tế từ Java với read/write concern đúng hợp đồng.
-5. Nếu có PITR, đối chiếu transaction hoặc event ID quanh mốc khôi phục.
+1. Collections, document counts by customer/tenant, and boundary records near start/end timestamps.
+2. Indexes, unique constraints, and collection validators.
+3. Data types: ObjectId, Decimal128, Date, binary/arrays.
+4. Actual Java reads and writes using the contractual read/write concerns.
+5. If PITR was used, reconcile transaction or event IDs around the recovery point.
 
-## 7. Redis: RDB, AOF và export theo key
+## 7. Redis: RDB, AOF, and Key-Level Exports
 
-### 7.1. RDB và AOF không mang cùng ý nghĩa
+### 7.1. RDB and AOF Have Different Semantics
 
-**RDB** lưu ảnh chụp dataset theo định dạng Redis-native tại thời điểm snapshot. RDB thường dùng để khởi động/khôi phục nhanh một tập dữ liệu đã được chụp, nhưng mọi ghi xảy ra sau điểm snapshot có thể không nằm trong file đó.
+**RDB** saves a Redis-native dataset snapshot at capture time. RDB is often used for fast startups/restores of a captured dataset, but any writes after the snapshot point may be absent from that file.
 
-**AOF (Append Only File)** ghi lại các thao tác thay đổi trạng thái theo cấu hình persistence. RPO phụ thuộc chế độ fsync, quá trình rewrite và khả năng lưu trữ file AOF hợp lệ; không suy rằng mọi lệnh đã được client nhận ACK đều luôn bền vững trong mọi cấu hình.
+**AOF (Append Only File)** logs state-changing operations per persistence configuration. RPO depends on fsync mode, rewrite behavior, and storing valid AOF files; do not assume every client-acknowledged command is durable under every configuration.
 
-Các lưu ý:
+Key notes:
 
-- Redis có thể được cấu hình chỉ RDB, chỉ AOF, kết hợp cả hai, hoặc không có persistence.
-- Bản Redis hiện đại có thể dùng **multi-part AOF**, gồm manifest, base và incremental files; phải sao lưu **bộ file nhất quán** theo quy trình được hỗ trợ.
-- Không sao chép file AOF/RDB đang thay đổi bằng thao tác copy tùy ý rồi coi đó là backup hợp lệ.
-- Một node sống lại từ RDB không tự chứng minh tất cả lần ghi gần nhất đã được giữ.
-- Redis replication có thể có độ trễ và không thay thế lịch sử backup để xử lý thao tác xóa nhầm.
+- Redis can be configured with RDB only, AOF only, both combined, or no persistence.
+- Modern Redis versions can use **multi-part AOF**, consisting of a manifest, base, and incremental files; you must back up a **consistent file set** via a supported workflow.
+- Never arbitrarily copy live mutating AOF/RDB files and treat them as valid backups.
+- A node restarting from RDB does not automatically prove recent writes were retained.
+- Redis replication can lag and does not replace backup history for recovering from accidental deletions.
 
-Ví dụ kiểm tra trạng thái persistence qua CLI trong môi trường quản trị có quyền:
+Example checking persistence state via CLI in an authorized admin environment:
 
 ```bash
 redis-cli INFO persistence
@@ -236,71 +236,71 @@ redis-cli BGSAVE
 redis-cli LASTSAVE
 ```
 
-`BGSAVE` tạo snapshot ở phía Redis khi điều kiện cho phép; cần kiểm tra trạng thái thành công, vị trí lưu, lỗi I/O và việc sao chép artifact ra kho độc lập. Không chạy lệnh này trong mỗi request hay health check của ứng dụng Java.
+`BGSAVE` creates a snapshot on the Redis side when conditions permit; verify success status, file location, I/O errors, and shipping the artifact to an independent store. Never execute this command per request or inside Java application health checks.
 
-### 7.2. Redis Cluster: một file chưa đủ cho mọi hash slot
+### 7.2. Redis Cluster: One File Does Not Cover All Hash Slots
 
-Trong Redis Cluster, mỗi primary nắm giữ một tập hash slot. Một RDB từ **một node** chỉ chứa phần dữ liệu mà node đó đang giữ; nó không phải backup toàn bộ cluster.
+In Redis Cluster, each primary owns a subset of hash slots. An RDB from **one node** holds only the data owned by that node; it is not a cluster-wide backup.
 
-Runbook cần ghi lại:
+The runbook must record:
 
-- Danh sách primary, slot ownership, replica và trạng thái failover tại thời điểm backup.
-- Bản sao dữ liệu của mọi slot cùng phương pháp khôi phục hợp lệ cho topology mới.
-- RDB/AOF và các thay đổi xảy ra trong khoảng chụp nhiều nút; kiểm tra tính nhất quán nếu ứng dụng yêu cầu.
-- Mapping key namespace, các cấu hình hỗ trợ persistence, ACL và module/extension liên quan.
+- List of primaries, slot ownership, replicas, and failover state at backup time.
+- Data copies covering every slot along with a valid restore method for the new topology.
+- RDB/AOF files and changes occurring across multi-node capture windows; check consistency if required by the application.
+- Key namespace mappings, persistence configs, ACLs, and relevant modules/extensions.
 
-Redis Cluster không cung cấp một lệnh `BGSAVE` đơn lẻ tạo **global transactional snapshot** của toàn bộ cluster.
+Redis Cluster does not provide a single `BGSAVE` command that produces a **global transactional snapshot** across the entire cluster.
 
-### 7.3. Khi nào nên xuất key theo logic?
+### 7.3. When to Export Keys Logically
 
-Có thể xuất một nhóm key để chuyển môi trường hoặc phục vụ kiểm tra bằng cách lặp `SCAN`, đọc `TYPE`, giá trị và `PTTL`, rồi dựng lại kiểu tương ứng. Nhưng cần đặc biệt cẩn trọng:
+You can export a group of keys for environment migration or inspection by iterating `SCAN`, reading `TYPE`, value, and `PTTL`, and reconstructing corresponding types. Be especially careful:
 
-| Dạng dữ liệu | Điều có thể mất khi export đơn giản |
+| Data Type | What Naive Exports Can Lose |
 |---|---|
-| String | Encoding và kiểu binary, thời hạn sống |
-| Hash | Tất cả field, giá trị binary và TTL cấp key |
-| List/set/zset | Thứ tự list, score của zset, toàn bộ member |
-| Stream | Entry ID, consumer group, pending entries và metadata liên quan |
-| RedisJSON/module khác | Định dạng và metadata đặc thù module |
-| Key có TTL | Thời gian còn lại khi import, khác biệt thời điểm xuất/khôi phục |
+| String | Encoding and binary representations, expiration time |
+| Hash | All fields, binary values, and key-level TTL |
+| List/Set/ZSet | List order, ZSet scores, full membership |
+| Stream | Entry IDs, consumer groups, pending entries, and related metadata |
+| RedisJSON/other modules | Module-specific formats and metadata |
+| Keys with TTL | Remaining time at import, time skew between export and restore |
 
-`SCAN` không chụp snapshot giao dịch: khi tập key thay đổi, kết quả có thể lặp hoặc bỏ sót key theo điều kiện duyệt. Một vòng `SCAN` trả hết key tại một thời điểm gần đúng **không bảo đảm** có cùng trạng thái như một RDB nhất quán. `DUMP`/`RESTORE` có thể bảo toàn biểu diễn tuần tự hóa của một key trong các điều kiện tương thích, nhưng vẫn cần quản lý TTL, tương thích phiên bản và tập key đồng thời.
+`SCAN` does not capture a transactional snapshot: while keys mutate, iteration can produce duplicates or miss keys. One full `SCAN` pass returns keys over an approximate window and **does not guarantee** the same state as a consistent RDB. `DUMP`/`RESTORE` can preserve serialized key representations under compatible conditions, yet still requires managing TTLs, version compatibility, and concurrent key mutations.
 
-Nếu Redis chỉ là cache và dữ liệu có thể tái tạo từ MongoDB/Cassandra, đôi khi khôi phục bằng **cache warm-up** an toàn hơn cố gắng sao lưu mọi key ngắn hạn. Quyết định phải dựa trên yêu cầu latency và tốc độ xây dựng lại dữ liệu.
+If Redis is purely a cache reconstructible from MongoDB/Cassandra, recovering via **cache warm-up** is often safer than attempting to back up ephemeral keys. Base the decision on latency requirements and rebuild speed.
 
-## 8. Cassandra: snapshot SSTable, commitlog và logical unload
+## 8. Cassandra: SSTable Snapshots, Commitlogs, and Logical Unloads
 
-### 8.1. Snapshot ở mức node
+### 8.1. Node-Level Snapshots
 
-Cassandra dùng các SSTable bất biến để lưu dữ liệu trên disk. Lệnh `nodetool snapshot` tạo snapshot local (thường dùng hard link đến SSTable) của những keyspace/table được chọn. Đây là **cơ chế gần với dữ liệu vật lý** và có thể hiệu quả cho database lớn.
+Cassandra stores data on disk in immutable SSTables. `nodetool snapshot` creates local snapshots (typically via hard links to SSTables) for selected keyspaces/tables. This is a **mechanism close to physical storage** and can be efficient for large databases.
 
 ```bash
 nodetool snapshot -t before_migration orders_ks
 ```
 
-Lệnh minh họa chỉ chạy trên node mà `nodetool` kết nối; tạo snapshot local không phải backup toàn cluster. Cần copy snapshot sang kho bền vững và tạo quy trình đầy đủ trên những node thích hợp theo topology, không chỉ giữ hard link trên cùng ổ đĩa. Lưu ý snapshot local có thể phụ thuộc vào dung lượng đĩa sẵn có trong quá trình compaction và thay đổi dữ liệu sau đó.
+This illustrative command runs only on the node `nodetool` connects to; taking a local snapshot is not a cluster-wide backup. Copy snapshots to durable storage and run a complete workflow across topology-appropriate nodes rather than leaving hard links on the same disk. Note that local snapshots can affect available disk space during subsequent compactions and data mutations.
 
-Để phục hồi, không chỉ copy SSTable vào một thư mục tùy ý. Tùy trường hợp phải chọn cơ chế chính thức như `sstableloader`, quy trình khôi phục SSTable và `nodetool refresh` theo phiên bản, đồng thời xét token ownership, data directory, schema và sự khác biệt topology.
+To restore, do not merely copy SSTables into an arbitrary directory. Depending on the case, choose official mechanisms such as `sstableloader`, version-appropriate SSTable restore and `nodetool refresh` procedures, accounting for token ownership, data directories, schemas, and topology differences.
 
-### 8.2. PITR cần log và lịch sử phù hợp
+### 8.2. PITR Requires Appropriate Logs and History
 
-Các SSTable ở snapshot chỉ thể hiện dữ liệu đến một mốc nhất định. Để phục hồi thay đổi sau mốc đó, có thể cần **commitlog archiving** hoặc chiến lược log được Cassandra triển khai và vận hành hỗ trợ. Không thể tái tạo mọi lần ghi sau snapshot chỉ bằng cách giữ snapshot SSTable.
+SSTables in a snapshot represent data only up to a specific point. Recovering mutations after that point may require **commitlog archiving** or log strategies supported by your Cassandra deployment and operations. You cannot reconstruct all post-snapshot writes using SSTable snapshots alone.
 
-Cần đánh giá:
+Evaluate:
 
-- Snapshot toàn phần và bản sao SSTable tăng dần có cùng chuỗi phụ thuộc.
-- Commitlog có được archive liên tục, có mất đoạn nào và có thể replay đúng thứ tự không.
-- Schema/keyspace/table, user-defined type, permissions và cấu hình replication được lưu riêng.
-- TTL, tombstone, timestamp ghi, counter/LWT và trạng thái replica tác động thế nào khi restore.
-- Nạp dữ liệu sang topology mới với số token, số replica và phân bố partition khác.
+- Whether full snapshots and incremental SSTable copies belong to the same dependency chain.
+- Whether commitlogs are archived continuously without gaps and can be replayed in order.
+- Whether schemas/keyspaces/tables, user-defined types, permissions, and replication configs are backed up separately.
+- How TTLs, tombstones, write timestamps, counters/LWT, and replica states behave during restore.
+- Loading data into a new topology with different token counts, replica counts, and partition distributions.
 
-**Sao lưu từng node ở các thời điểm không đồng nhất không tự tạo một cluster-wide snapshot giao dịch.** Với RF>1, nhiều bản sao có thể giữ các trạng thái khác nhau của cùng partition tại thời điểm chụp, nhất là khi có ghi đang diễn ra. Khi khôi phục cần có chiến lược reconciliation/repair và tiêu chí nhất quán được kiểm chứng.
+**Taking snapshots per node at uncoordinated times does not automatically create a cluster-wide transactional snapshot.** With RF > 1, different replicas can hold different states of the same partition during capture, especially under concurrent writes. Recovery requires a reconciliation/repair strategy and verified consistency criteria.
 
-### 8.3. Logical unload cho CSV/JSON/CQL
+### 8.3. Logical Unload to CSV/JSON/CQL
 
-Công cụ kiểu `dsbulk unload`, `cqlsh COPY TO` (trong trường hợp phù hợp) hoặc một chương trình Java dùng CQL để đọc theo partition cho phép xuất dữ liệu thành CSV/JSON/record.
+Tools like `dsbulk unload`, `cqlsh COPY TO` (where appropriate), or a Java CQL program reading by partition can export data into CSV/JSON/records.
 
-Ví dụ câu truy vấn CQL phục vụ export **một partition**:
+Example CQL query for exporting **one partition**:
 
 ```sql
 SELECT order_id, created_at, status, total_amount
@@ -308,33 +308,33 @@ FROM orders_by_customer
 WHERE customer_id = ?;
 ```
 
-Nhưng logical export quy mô lớn cần lưu ý:
+For large-scale logical exports, note:
 
-1. CQL không hỗ trợ tùy ý quét toàn bộ cluster với hiệu năng tốt như scan row-store; token range, paging, phân phối partition và mức nhất quán cần được thiết kế.
-2. `SELECT` thông thường không tự tạo một ảnh chụp nhất quán cho toàn bộ keyspace trong lúc ghi thay đổi.
-3. CSV thường không bảo toàn đầy đủ `writetime`, TTL còn lại, tombstone, metadata của collection/counter hay semantics của update.
-4. Restore bằng `INSERT` có thể tạo timestamp mới và ảnh hưởng xung đột/TTL so với dữ liệu ban đầu.
-5. Schema, secondary index, UDT và quyền truy cập thường cần export/tạo lại riêng.
+1. CQL does not perform arbitrary full-cluster scans as efficiently as traditional row stores; token ranges, paging, partition distribution, and consistency levels must be engineered.
+2. Ordinary `SELECT` queries do not create a keyspace-wide consistent snapshot during live writes.
+3. CSV typically does not fully preserve `writetime`, remaining TTL, tombstones, collection/counter metadata, or update semantics.
+4. Restoring via `INSERT` can generate new timestamps and alter conflict resolution or TTL compared to original data.
+5. Schemas, secondary indexes, UDTs, and permissions usually need separate export/recreation.
 
-Một file CSV chứa các giá trị nhìn thấy tại thời điểm unload có thể phù hợp cho báo cáo hoặc di chuyển dữ liệu chọn lọc, nhưng không nên coi đó là **bản sao vật lý có thể phục hồi chính xác trạng thái storage**.
+A CSV containing values visible at unload time can suit reporting or selective data migration, but should not be treated as a **physical copy capable of restoring exact storage state**.
 
-## 9. Neo4j: native backup/dump khác với export đồ thị
+## 9. Neo4j: Native Backup/Dump vs. Graph Export
 
-### 9.1. Sao lưu database gốc
+### 9.1. Native Database Backup
 
-Neo4j có các công cụ quản trị để tạo backup ở cấp database và tạo dump/archive phục vụ lưu trữ hoặc di chuyển. Tính năng online backup, cú pháp công cụ và sự hỗ trợ cluster phụ thuộc **edition và phiên bản Neo4j**; cần đối chiếu tài liệu sản phẩm đúng môi trường đang chạy.
+Neo4j provides administrative tools to take database-level backups and create dumps/archives for retention or migration. Online backup capability, command syntax, and cluster support depend on **Neo4j edition and version**; consult documentation matching the running environment.
 
-Điểm cần phân biệt:
+Distinctions to make:
 
-- **Native backup** bảo vệ trạng thái database theo định dạng và quy trình công cụ hỗ trợ; có thể sử dụng transaction logs/chain backup tùy phiên bản.
-- **Database dump** của công cụ quản trị là archive ở mức database, thường dùng trong quy trình offline/không có giao dịch đang chạy theo yêu cầu công cụ; đây **không phải** một CSV logical export.
-- **Cypher/CSV export** diễn đạt node, relationship và thuộc tính để tái tạo bằng truy vấn/import. Đây mới là lựa chọn logic thuận tiện khi biến đổi mô hình hoặc tích hợp dữ liệu.
+- **Native backup** protects database state using tool-supported formats and procedures; may leverage transaction logs/backup chains depending on version.
+- **Database dump** from admin tools is a database-level archive, often used offline/without active transactions per tool requirements; it is **not** a CSV logical export.
+- **Cypher/CSV export** expresses nodes, relationships, and properties for query/import reconstruction. This is the convenient logical option when transforming models or integrating data.
 
-Không nhầm việc có thể mở lại một archive Neo4j với việc đã khôi phục đầy đủ **toàn bộ DBMS**: còn database names, users, roles, permissions, constraints, indexes, config, aliases và thành phần ngoài database.
+Do not confuse reopening a Neo4j archive with restoring the **entire DBMS**: database names, users, roles, privileges, constraints, indexes, configs, aliases, and components outside the database still need attention.
 
-### 9.2. Các giới hạn khi xuất Cypher/CSV
+### 9.2. Limitations of Cypher/CSV Exports
 
-Một đồ thị gồm `(:User)-[:BOUGHT]->(:Product)` có thể được xuất thành hai bảng node và một bảng relationship. Để import lại chính xác, cần có khóa nghiệp vụ duy nhất để nối quan hệ:
+A graph of `(:User)-[:BOUGHT]->(:Product)` can be exported as two node tables and one relationship table. To re-import accurately, unique business keys are needed to link relationships:
 
 ```cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
@@ -344,7 +344,7 @@ CREATE CONSTRAINT product_id_unique IF NOT EXISTS
 FOR (p:Product) REQUIRE p.productId IS UNIQUE;
 ```
 
-Ví dụ CSV logic:
+Logical CSV example:
 
 ```text
 users.csv:      userId,name
@@ -352,20 +352,20 @@ products.csv:   productId,title
 bought.csv:     userId,productId,purchasedAt
 ```
 
-Khi import:
+When importing:
 
-1. Tạo constraints/index phù hợp trước hoặc theo kế hoạch nhập có kiểm soát.
-2. Nhập node với khóa ổn định, kiểm tra trùng.
-3. Nhập relationship sau khi node hai đầu tồn tại; kiểm tra relationship không bị nhân bản.
-4. Giữ chính xác kiểu thuộc tính như date/time, point, array, decimal representation theo kiểu dữ liệu Neo4j hỗ trợ.
-5. Kiểm tra count node/relationship **theo loại và theo khóa nghiệp vụ**, không chỉ tổng count chung.
-6. Kiểm thử truy vấn graph đại diện, bao gồm các đường đi có nhiều quan hệ.
+1. Create appropriate constraints/indexes beforehand or per a controlled import plan.
+2. Import nodes with stable keys and check for duplicates.
+3. Import relationships after endpoint nodes exist; verify relationships are not duplicated.
+4. Preserve property types accurately—dates/times, points, arrays, and decimal representations per Neo4j data types.
+5. Check node/relationship counts **by label/type and business key**, not just overall totals.
+6. Test representative graph queries, including multi-hop paths.
 
-Một logical export không tự giữ **Neo4j internal node ID** ổn định qua restore/import; ứng dụng Java không nên sử dụng internal ID như khóa nghiệp vụ xuyên môi trường. Nếu một số lệnh Cypher trong file import được chạy nhiều lần, kết quả có thể sinh duplicate trừ khi có constraint và chiến lược idempotency phù hợp.
+A logical export does not preserve stable **Neo4j internal node IDs** across restore/import; Java applications must never use internal IDs as cross-environment business keys. If Cypher statements in an import script run repeatedly, duplicates can be created unless constraints and idempotency strategies are in place.
 
-### 9.3. Phục hồi graph trong ứng dụng Java
+### 9.3. Graph Verification in Java Applications
 
-Với Neo4j Java Driver, sau khi restore/import cần chạy truy vấn kiểm tra **theo khóa ứng dụng** thay vì chỉ kiểm tra connection:
+With the Neo4j Java Driver, run verification queries **by application keys** post-restore/import rather than checking connectivity alone:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -380,29 +380,29 @@ try (var session = driver.session(
         "MATCH (p:Product) RETURN count(p) AS total"
     ).single().get("total").asLong();
 
-    // Đối chiếu total với manifest theo phạm vi database đã export.
+    // Compare total against manifest for the exported database scope.
     System.out.println("Restored products: " + total);
 }
 ```
 
-Count chỉ là phép kiểm tra sơ bộ. Cần kiểm tra cả tính toàn vẹn relationship, constraints và nghiệp vụ cần thiết. Với cluster, kiểm tra routing cho read/write sau khi restore.
+Counts are only a preliminary check. Verify relationship integrity, constraints, and required business queries. In a cluster, verify read/write routing post-restore.
 
-## 10. Bảng lựa chọn theo bốn hệ NoSQL
+## 10. Selection Matrix Across the Four NoSQL Systems
 
-| Hệ | Phương án gần mức vật lý/native | Xuất logic | Điểm giới hạn quyết định |
+| System | Physical/Native-Level Option | Logical Export | Decisive Limiting Factors |
 |---|---|---|---|
-| **MongoDB** | Storage snapshot và công cụ managed backup/PITR | `mongodump` (BSON), `mongoexport` (JSON/CSV) | Chụp nhất quán khi ghi, shard/replica set, oplog, index/role |
-| **Redis** | RDB, AOF và backup managed theo topology | Xuất key/type/value/TTL hoặc `DUMP` từng key | Multi-part AOF, toàn bộ hash slot, TTL và loại dữ liệu |
-| **Cassandra** | SSTable snapshot/backup, commitlog archiving | CQL/CSV/DSBulk | Per-node snapshot, replication/CL, TTL/tombstone, token ranges |
-| **Neo4j** | Native backup hoặc database dump/archive | Cypher/CSV, công cụ export logic được hỗ trợ | Edition/version, cluster, relationship, constraint và identity |
+| **MongoDB** | Storage snapshots and managed backup/PITR tools | `mongodump` (BSON), `mongoexport` (JSON/CSV) | Consistent capture under writes, shard/replica set scope, oplog, indexes/roles |
+| **Redis** | RDB, AOF, and topology-aware managed backups | Key/type/value/TTL export or per-key `DUMP` | Multi-part AOF, full hash-slot coverage, TTLs, and data types |
+| **Cassandra** | SSTable snapshots/backups, commitlog archiving | CQL/CSV/DSBulk | Per-node snapshots, replication/CL, TTL/tombstones, token ranges |
+| **Neo4j** | Native backup or database dump/archive | Cypher/CSV, supported logical export tools | Edition/version, cluster support, relationships, constraints, and identity |
 
-Một chiến lược thường dùng là **native/physical backup cho disaster recovery**, cùng **logical export cho nhu cầu chuyển đổi/chọn lọc dữ liệu**. Nhưng kết luận chỉ có giá trị khi các bài restore thử đã đạt RPO/RTO và kiểm chứng mức nhất quán cần thiết.
+A common strategy uses **native/physical backups for disaster recovery** alongside **logical exports for data transformation/filtering**. However, conclusions only hold once test restores meet RPO/RTO and verify required consistency levels.
 
-## 11. Vai trò của Java: xuất dữ liệu chọn lọc và đối soát
+## 11. Role of Java: Selective Data Export and Reconciliation
 
-Driver Java phục vụ truy vấn/ghi dữ liệu, nhưng **không mặc nhiên thay thế công cụ sao lưu native**. Nếu nghiệp vụ cần export một tập document theo tenant, Java có thể tạo file logic; file này cần được gắn nhãn là **export**, không tự nhận là full backup.
+Java drivers handle queries and writes, yet **do not replace native backup tools**. If the business needs a tenant-scoped document export, Java can produce a logical file; label it clearly as an **export**, never a full backup.
 
-Ví dụ export MongoDB sang **JSON Lines** với Extended JSON để biểu diễn rõ kiểu BSON:
+Example exporting MongoDB to **JSON Lines** using Extended JSON to preserve BSON types explicitly:
 
 ```java
 import static com.mongodb.client.model.Filters.eq;
@@ -419,8 +419,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// orders: MongoCollection<Document> đã được khởi tạo.
-// Chỉ xuất một tập con nghiệp vụ phục vụ di chuyển dữ liệu.
+// orders: an initialized MongoCollection<Document>.
+// Exports only a business subset for data migration.
 JsonWriterSettings jsonSettings = JsonWriterSettings.builder()
     .outputMode(JsonMode.EXTENDED)
     .build();
@@ -441,20 +441,20 @@ try (BufferedWriter writer =
 }
 ```
 
-Giới hạn của ví dụ:
+Limitations of this example:
 
-- Cursor chạy trong lúc ghi thay đổi **không phải snapshot**; có thể xuất dữ liệu qua nhiều thời điểm.
-- Export chỉ gồm document theo tenant; không có index, collection validator, quyền, cấu hình cluster hay các collection liên quan.
-- JSON Lines chứa dữ liệu nhạy cảm nếu document có thông tin người dùng; phải xử lý mã hóa, ACL và retention.
-- Không có checkpoint, checksum manifest, retry/resume hoặc xác minh độ đầy đủ. Với dataset lớn, phải thiết kế batch, bộ nhớ, timeout, retry và điểm tiếp tục không trùng.
-- Import Extended JSON cần parser nhận đúng kiểu và schema; không tự động import được như một snapshot engine-native.
-- File write thành công chưa chứng minh có thể restore; cần thử bằng code import/truy vấn độc lập.
+- A cursor iterating while writes occur **is not a snapshot**; it can export records from multiple points in time.
+- The export contains only documents for one tenant; it excludes indexes, collection validators, permissions, cluster configs, and related collections.
+- JSON Lines contains sensitive data if documents hold user details; apply encryption, ACLs, and retention controls.
+- There is no checkpointing, checksum manifest, retry/resume, or completeness verification. For large datasets, design batching, memory bounds, timeouts, retries, and deduplicated resume points.
+- Importing Extended JSON requires parsers handling types and schemas properly; it does not auto-import like an engine-native snapshot.
+- File write success does not prove restorability; validate with independent import/query tests.
 
-Nếu Java cần xuất nhiều collection theo cùng một nghiệp vụ, hãy chọn **snapshot/transaction strategy** phù hợp và lưu **manifest** chứa phạm vi, filter, time window, row count và checksum. Chỉ lưu timestamp tạo file là chưa đủ để chứng minh tính nhất quán.
+If Java must export multiple collections within one business scope, adopt an appropriate **snapshot/transaction strategy** and save a **manifest** containing scope, filters, time windows, row counts, and checksums. Recording only file creation time is insufficient to prove consistency.
 
-### 11.1. Đối soát có ý nghĩa sau restore
+### 11.1. Meaningful Post-Restore Reconciliation
 
-Định nghĩa một nhóm phép kiểm tra quan trọng hơn `PING`:
+Define a verification suite stronger than `PING`:
 
 ```text
 assert database_connects()
@@ -467,11 +467,11 @@ assert graphRelationshipsHaveRequiredEndpoints()
 assert consistencyAndTTLBehaviorMatchContract()
 ```
 
-Đây là **pseudocode** của kế hoạch verification. Các assertion thực tế được triển khai bằng driver và công cụ của từng database, chạy trong môi trường khôi phục được cô lập. Các phép ghi thử phải dùng dữ liệu test và được cleanup an toàn.
+This is **pseudocode** for a verification plan. Actual assertions are implemented via each database's driver and tools inside an isolated recovery environment. Test writes must use test data and clean up safely.
 
-## 12. Hệ thống nhiều kho dữ liệu: bảo vệ mối quan hệ giữa chúng
+## 12. Multi-Datastore Systems: Protecting Cross-Store Relationships
 
-Giả sử luồng Java:
+Suppose a Java flow does the following:
 
 ```mermaid
 sequenceDiagram
@@ -480,38 +480,38 @@ sequenceDiagram
     participant R as Redis
     participant C as Cassandra
     participant N as Neo4j
-    API->>M: Ghi đơn hàng gốc
-    API->>C: Ghi lịch sử trạng thái / event
-    API->>R: Cập nhật cache tra cứu
-    API->>N: Cập nhật quan hệ gợi ý
+    API->>M: Write origin order
+    API->>C: Write status history / event
+    API->>R: Update lookup cache
+    API->>N: Update recommendation links
 ```
 
-Nếu MongoDB khôi phục đến 10:00, Cassandra đến 10:05, Redis đến 09:55 và Neo4j đến 10:10, cả bốn bản sao có thể **hợp lệ riêng lẻ** nhưng các view không tương ứng nhau.
+If MongoDB restores to 10:00, Cassandra to 10:05, Redis to 09:55, and Neo4j to 10:10, all four copies may be **individually valid** while their views disagree.
 
-Để quyết định đúng:
+To decide properly:
 
-1. Chọn **source of truth** cho mỗi loại dữ liệu; ví dụ MongoDB giữ đơn hàng, Cassandra giữ event history, Redis/Neo4j là read model có thể tái tạo.
-2. Định nghĩa mốc phục hồi nghiệp vụ bằng **event ID, transaction ID, sequence hoặc watermark** có thể so sánh giữa các store, nếu kiến trúc đã có.
-3. Với dữ liệu phái sinh, cân nhắc **rebuild/replay** từ nguồn chuẩn thay vì restore một bản snapshot không đồng bộ.
-4. Dùng outbox/CDC có thể kiểm soát checkpoint và idempotency để áp dụng lại các event còn thiếu.
-5. Đưa dữ liệu từ backup qua **validation và reconciliation** trước khi mở ghi bình thường.
-6. Ghi rõ phần dữ liệu **không thể bảo đảm atomic** giữa nhiều store nếu chưa có giao thức giao dịch liên hệ tương ứng.
+1. Designate a **source of truth** per data category—for instance, MongoDB for orders, Cassandra for event history, and Redis/Neo4j as rebuildable read models.
+2. Define a business recovery milestone using comparable **event IDs, transaction IDs, sequences, or watermarks** across stores where supported by architecture.
+3. For derived data, consider **rebuilding/replaying** from the canonical source instead of restoring an unsynchronized snapshot.
+4. Use outbox/CDC with controllable checkpoints and idempotency to reapply missing events.
+5. Pass restored data through **validation and reconciliation** before reopening normal writes.
+6. Document which data **cannot be guaranteed atomic** across multiple stores without an explicit cross-system protocol.
 
-**Không có giao dịch phân tán xuyên các hệ NoSQL chỉ vì chúng cùng được gọi trong một Java method.** Kế hoạch khôi phục cần chấp nhận và xử lý khả năng một bước đã ghi thành công còn bước tiếp theo chưa chạy.
+**There is no distributed transaction across NoSQL systems simply because they are invoked in one Java method.** The recovery plan must anticipate and handle cases where one write succeeded and the next never ran.
 
-## 13. Quy trình backup và restore kiểm chứng được
+## 13. A Verifiable Backup and Restore Process
 
-### 13.1. Trước khi sao lưu
+### 13.1. Before Backing Up
 
-- Ghi tên database/cluster, topology, edition/version, dung lượng thực, cơ chế replication và consistency.
-- Xác định RPO/RTO cho từng chức năng và cách xử lý dữ liệu phái sinh.
-- Chọn giải pháp native/physical hoặc export logic theo đúng mục tiêu.
-- Ghi mốc dữ liệu có ý nghĩa: log position, checkpoint, last event ID hoặc mốc snapshot được công cụ hỗ trợ.
-- Chuẩn bị không gian lưu, quyền hạn tối thiểu, khóa mã hóa, retention và vị trí kho backup ngoài failure domain nguồn.
+- Record database/cluster names, topology, edition/version, actual size, replication mechanism, and consistency policies.
+- Define RPO/RTO per function and handling for derived data.
+- Select native/physical or logical export tailored to the objective.
+- Capture meaningful data markers: log positions, checkpoints, last event IDs, or tool-supported snapshot points.
+- Prepare storage space, least-privilege access, encryption keys, retention, and backup locations outside the source failure domain.
 
-### 13.2. Tạo và kiểm tra artifact
+### 13.2. Creating and Checking Artifacts
 
-Mỗi job nên tạo **manifest** riêng:
+Every job should generate its own **manifest**:
 
 ```yaml
 backupId: orders-20261129-0001
@@ -536,129 +536,129 @@ verification:
   restoreTest: pending
 ```
 
-Manifest trên **chỉ là ví dụ dữ liệu**, không phải metadata do `mongodump` tự sinh, và giá trị `checksum` phải được tính thật ở hệ thống triển khai. Trường `consistentPoint` tuyệt đối không được tự điền "transactionally consistent" nếu không có cơ chế hỗ trợ.
+This manifest is **merely an example data structure**, not metadata automatically produced by `mongodump`, and `checksum` must be computed in the real deployment. Never write "transactionally consistent" into `consistentPoint` without a supporting mechanism.
 
-Sau khi backup:
+After backup:
 
-1. Kiểm tra job kết thúc thành công và kích thước artifact nằm trong ngưỡng hợp lý.
-2. Tính checksum/checksum theo từng phần và đối chiếu khi chuyển sang kho khác.
-3. Kiểm tra manifest đầy đủ, không lộ credential/secret trong log.
-4. Giữ nhiều thế hệ backup phù hợp với retention; kiểm tra khả năng chống xóa sửa nhầm (immutable/object lock khi được hỗ trợ).
-5. Gắn báo động nếu backup trễ, dung lượng bất thường, log chain bị hở hoặc chưa có bản restore thử thành công gần đây.
+1. Confirm job completion and reasonable artifact size.
+2. Compute checksums (and per-part checksums) and verify after transferring to another repository.
+3. Verify manifest completeness and ensure no credentials/secrets leak into logs.
+4. Retain multiple backup generations per retention policy; verify anti-tamper protections (immutable/object lock where supported).
+5. Alert on delayed backups, abnormal sizes, log-chain gaps, or lack of recent successful test restores.
 
-**Checksum chỉ phát hiện file thay đổi/lỗi lưu trữ**, không chứng minh database sau restore đúng nội dung nghiệp vụ.
+**Checksums only detect storage changes/corruption**, not business validity of the restored database.
 
-### 13.3. Khôi phục trên môi trường cô lập
+### 13.3. Restoring in an Isolated Environment
 
-1. Tạo môi trường trống phù hợp phiên bản/edition và topology theo quy trình của database.
-2. Khôi phục schema/config/roles đúng thứ tự và nguyên tắc quyền hạn tối thiểu.
-3. Restore dữ liệu, replay log/PITR nếu được hỗ trợ và được yêu cầu.
-4. Rebuild index/constraint hoặc kiểm chứng metadata có sẵn.
-5. Chạy kiểm tra checksum, count theo nhóm, khóa duy nhất, TTL và test đọc/ghi đại diện.
-6. Kiểm tra các dịch vụ Java kết nối, transaction/consistency, cache rebuild hoặc event replay.
-7. Đo thời gian từ bắt đầu đến **API đáp ứng SLO**; con số này mới phản ánh RTO thực nghiệm.
+1. Provision a blank environment matching version/edition and topology per database procedure.
+2. Restore schemas/configs/roles in the right order under least privilege.
+3. Restore data, replay logs/PITR if supported and required.
+4. Rebuild indexes/constraints or verify existing metadata.
+5. Run checksum, grouped count, uniqueness, TTL, and representative read/write tests.
+6. Verify Java service connectivity, transactions/consistency, cache rebuilds, or event replay.
+7. Measure elapsed time from start until **APIs meet SLOs**; that figure reflects empirical RTO.
 
-Không khôi phục đè lên môi trường production chỉ để kiểm tra backup. Kiểm tra bằng database độc lập giúp phát hiện lỗi mà không ảnh hưởng hệ đang phục vụ.
+Never overwrite production just to test a backup. Testing with an isolated database catches errors without disrupting live service.
 
-### 13.4. Khi sự cố thật xảy ra
+### 13.4. During a Real Incident
 
-Trong runbook cần có người chịu trách nhiệm, quyết định đóng băng ghi, cách chặn clients cũ, điểm phục hồi được phê duyệt, cách chuyển DNS/connection string, rollback/rollforward và điều kiện mở traffic. Cần nhận biết **split-brain ở cấp ứng dụng**: không để client ghi vào cả cụm cũ và cụm phục hồi khi chưa có kế hoạch hòa giải dữ liệu.
+Runbooks must specify the decision owner, write-freeze decision, blocking old clients, approved recovery point, DNS/connection-string cutover, rollback/rollforward plans, and criteria to open traffic. Recognize **application-level split-brain**: never let clients write to both the old cluster and the restored cluster without a reconciliation plan.
 
-## 14. Các giới hạn phổ biến và cách phát hiện
+## 14. Common Limitations and How to Detect Them
 
-| Sai lầm | Hậu quả | Kiểm tra hoặc khắc phục |
+| Mistake | Consequence | Check or Mitigation |
 |---|---|---|
-| Dùng file logical export để tuyên bố có full disaster-recovery backup | Thiếu schema, index, quyền, log hoặc một phần dữ liệu | Kiểm tra scope/manifest, restore toàn bộ ứng dụng |
-| Copy data directory khi DB đang ghi | File và journal có thể không đồng bộ | Dùng cơ chế snapshot/backup được engine hỗ trợ |
-| Chỉ backup một Redis Cluster node | Mất dữ liệu của các hash slot khác | Kiểm chứng phạm vi slot và bộ artifact toàn cluster |
-| Chỉ chạy `nodetool snapshot` trên một Cassandra node | Không thể kết luận có đủ dữ liệu để khôi phục cluster | Lập kế hoạch theo node/replica/topology |
-| Coi `neo4j-admin database dump` là CSV portable | Không hiểu đúng định dạng/archive native | Chọn CSV/Cypher khi cần export logic |
-| Coi `mongodump` là file WiredTiger copy | Chọn sai công cụ/giới hạn tương thích | Phân biệt BSON logical dump với storage snapshot |
-| Xuất CSV mà bỏ TTL/timestamp/tombstone | Restore làm đổi semantics dữ liệu | Đối chiếu thời hạn và lịch sử ghi, chọn format phù hợp |
-| Không bảo vệ backup bằng mã hóa, IAM và retention | Rò rỉ hoặc mất khả năng phục hồi khi bị tấn công | Kho độc lập, encryption, least privilege, immutable retention |
-| Không có đầy đủ log cho PITR | Không khôi phục đến mốc yêu cầu | Kiểm tra chuỗi log bằng restore rehearsal |
-| Chỉ kiểm tra backup job "SUCCESS" | File có nhưng không mở được hoặc thiếu dữ liệu | Restore drill định kỳ và test từ Java |
-| Restore xong chỉ kiểm tra `PING` | Lỗi index/quyền/consistency bị bỏ sót | Kiểm thử endpoint và bất biến nghiệp vụ |
-| Khôi phục vào topology khác không có kế hoạch | Mismatch shard, token/replica hoặc routing | Phân tích compatibility và test chuyển đổi |
-| Một store được restore mới hơn source of truth | Cache/graph hiện trạng thái chưa tồn tại ở nguồn | Rebuild/reconcile từ nguồn chuẩn và event sequence |
+| Calling a logical export a full disaster-recovery backup | Missing schemas, indexes, permissions, logs, or partial data | Check scope/manifest, run full-app restore |
+| Copying data directory while DB is writing | Files and journals out of sync | Use engine-supported snapshot/backup mechanisms |
+| Backing up only one Redis Cluster node | Loss of keys in other hash slots | Verify slot coverage and cluster-wide artifact set |
+| Running `nodetool snapshot` on a single Cassandra node | Insufficient data to restore the cluster | Plan across nodes/replicas/topology |
+| Treating `neo4j-admin database dump` as portable CSV | Misunderstanding native archive format | Use CSV/Cypher when logical export is needed |
+| Treating `mongodump` as a WiredTiger file copy | Wrong tooling/compatibility expectations | Distinguish BSON logical dumps from storage snapshots |
+| Exporting CSV without TTL/timestamps/tombstones | Restore alters data semantics | Verify expirations and write history; pick an appropriate format |
+| Failing to protect backups with encryption, IAM, and retention | Data breach or loss of recoverability during an attack | Independent repo, encryption, least privilege, immutable retention |
+| Incomplete logs for PITR | Unable to recover to required timestamp | Verify log chains via restore rehearsals |
+| Checking only "SUCCESS" backup job status | File exists yet cannot open or lacks data | Periodic restore drills and Java tests |
+| Checking only `PING` after restore | Misses index/permission/consistency bugs | Test endpoints and business invariants |
+| Restoring into a different topology without a plan | Mismatched shards, tokens/replicas, or routing | Analyze compatibility and test transitions |
+| Restoring one store newer than the source of truth | Caches/graphs show state absent from origin | Rebuild/reconcile from canonical source and event sequences |
 
-## 15. Chọn phương án theo tình huống
+## 15. Choosing an Approach by Scenario
 
-| Tình huống | Phương án bắt đầu đánh giá | Điều bắt buộc xác minh |
+| Scenario | Approach to Evaluate First | Mandatory Verification |
 |---|---|---|
-| MongoDB nhiều TB, yêu cầu RTO ngắn | Native/managed snapshot + PITR nếu hỗ trợ | Tốc độ restore thực tế, shard consistency, oplog coverage |
-| Export 10.000 document phục vụ đối tác | Logical BSON/JSON/CSV theo schema hợp đồng | Mask dữ liệu, kiểu BSON, quyền, đối soát record |
-| Redis làm cache có thể tái tạo | Rebuild từ nguồn chuẩn, có thể không cần full backup | Thời gian cache warm-up và tải đột biến |
-| Redis giữ dữ liệu nghiệp vụ quan trọng | RDB/AOF đúng cấu hình, backup toàn topology | RPO thực tế, TTL, durability, cluster slot |
-| Cassandra lưu lịch sử ghi lớn | Snapshot SSTable + log/incremental strategy | Schema, topology, replica, PITR và thời gian restore |
-| Di chuyển một tập dữ liệu Cassandra | Logical unload/import có kiểm soát | Partition ranges, paging, TTL/writetime, consistency |
-| Cần phục hồi toàn bộ Neo4j nhanh | Native database backup/dump phù hợp edition/version | Cấu trúc graph, metadata, indexes, restore compatibility |
-| Chỉ chuyển graph sang môi trường phân tích | Cypher/CSV logic | Node/relationship identity, constraints, kiểu thuộc tính |
-| Nhiều database phục vụ một nghiệp vụ | Kết hợp backup gốc + event/rebuild reconciliation | Mốc ứng dụng nhất quán, outbox/CDC, chống ghi trùng |
+| Multi-TB MongoDB needing short RTO | Native/managed snapshot + PITR if supported | Actual restore speed, shard consistency, oplog coverage |
+| Export 10,000 documents for a partner | Logical BSON/JSON/CSV per contract schema | Data masking, BSON types, permissions, record reconciliation |
+| Redis as a regenerable cache | Rebuild from canonical source, possibly without full backup | Cache warm-up duration and burst load |
+| Redis holding critical business data | Properly configured RDB/AOF, topology-wide backup | Actual RPO, TTL, durability, cluster slots |
+| Cassandra storing large write history | SSTable snapshots + log/incremental strategy | Schema, topology, replicas, PITR, and restore duration |
+| Migrating a Cassandra dataset | Controlled logical unload/import | Partition ranges, paging, TTL/writetime, consistency |
+| Need fast full Neo4j recovery | Native database backup/dump per edition/version | Graph structure, metadata, indexes, restore compatibility |
+| Moving graph only to analytics | Logical Cypher/CSV | Node/relationship identity, constraints, property types |
+| Multiple databases serving one workflow | Origin backups + event/rebuild reconciliation | Consistent app milestone, outbox/CDC, duplicate prevention |
 
-Không chọn chỉ vì “file nhỏ” hoặc “lệnh chạy nhanh”. Cần tính **chi phí toàn chu kỳ**: backup, chuyển lưu trữ, retention, kiểm chứng, restore, rebuild, downtime và vận hành khi có lỗi.
+Do not choose merely because "the file is small" or "the command runs fast." Calculate **full-lifecycle cost**: backup, storage transfer, retention, verification, restore, rebuild, downtime, and failure operations.
 
-## 16. Bài thực hành: thiết kế chiến lược cho Order Service
+## 16. Practical Exercise: Designing a Strategy for Order Service
 
-**Bối cảnh:** Một ứng dụng Java sử dụng MongoDB làm nguồn dữ liệu đơn hàng; Redis lưu cache sản phẩm; Cassandra lưu sự kiện thay đổi trạng thái; Neo4j lưu graph quan hệ mua hàng. MongoDB có đơn hàng với `orderId` duy nhất và `createdAt`; mỗi sự kiện có `eventId` bất biến.
+**Context:** a Java application uses MongoDB as the order source of truth, Redis for product caching, Cassandra for status-change events, and Neo4j for purchase relationship graphs. MongoDB stores orders with unique `orderId` and `createdAt`; each event has an immutable `eventId`.
 
-Yêu cầu nghiệp vụ minh họa:
+Illustrative business requirements:
 
-- Đơn hàng: RPO không quá 5 phút, RTO tối đa 45 phút.
-- Lịch sử sự kiện: không mất các event đã xác nhận theo chính sách riêng.
-- Cache Redis và graph gợi ý: có thể tái tạo lại trong tối đa 2 giờ.
-- Không để cùng `orderId` được khôi phục thành hai đơn hàng khác nhau.
+- Orders: RPO ≤ 5 minutes, RTO ≤ 45 minutes.
+- Event history: zero loss of acknowledged events per dedicated policy.
+- Redis cache and recommendation graph: rebuildable within 2 hours max.
+- Never allow the same `orderId` to be restored as two separate orders.
 
-### 16.1. Thiết kế
+### 16.1. Design
 
-1. Xác định source of truth và thứ tự khôi phục: MongoDB, Cassandra event history, Redis cache, Neo4j graph.
-2. Chọn backup native và log phù hợp cho dữ liệu gốc; logical export để chuyển dataset chọn lọc khi có yêu cầu.
-3. Viết manifest chứa version, topology, phạm vi, thời điểm, mốc log/event, checksum và restore test.
-4. Đặt lịch backup và thời hạn giữ backup đáp ứng RPO; chỉ ra tại sao snapshot định kỳ đơn thuần có thể không đủ 5 phút.
-5. Thiết kế khôi phục Redis/Neo4j từ source of truth và replay event có deduplication.
-6. Xác định phép thử Java sau restore: truy vấn đơn hàng theo ID, kiểm tra unique, event ID, thao tác ghi thử và latency.
+1. Identify sources of truth and recovery order: MongoDB, Cassandra event history, Redis cache, Neo4j graph.
+2. Select native backups and logs for origin data; logical exports for selective dataset transfers when requested.
+3. Author a manifest recording versions, topology, scope, timestamps, log/event markers, checksums, and restore tests.
+4. Set backup schedules and retention meeting RPO; explain why periodic snapshots alone may fail a 5-minute goal.
+5. Design Redis/Neo4j recovery from the source of truth and deduplicated event replay.
+6. Define post-restore Java tests: order lookup by ID, uniqueness check, event ID check, test writes, and latency.
 
-### 16.2. Thực nghiệm
+### 16.2. Experiment
 
-Tạo một môi trường test có tối thiểu 100.000 đơn hàng, nhiều status/event và một số document chứa kiểu `Date`, `ObjectId`, `Decimal128`. Với từng chiến lược:
+Build a test environment with at least 100,000 orders, multiple statuses/events, and documents containing `Date`, `ObjectId`, and `Decimal128`. For each strategy:
 
-1. Chụp backup, ghi mốc và checksum.
-2. Ghi thêm 10 đơn mới sau snapshot, đổi trạng thái 5 đơn, xóa có kiểm soát 2 đơn.
-3. Khôi phục vào cụm test độc lập ở mốc xác định.
-4. Dùng API Java và truy vấn trực tiếp đối chiếu tập `orderId`, event ID, status và index/constraint.
-5. Đo thời gian phát hiện, chuẩn bị, restore, index rebuild và mở lại API; tính RPO/RTO **thực tế**.
-6. Đối với logical export, ghi rõ trường nào không thể phục hồi được (schema/index/TTL/log/metadata) và bổ sung quy trình nếu cần.
+1. Capture backup, record markers and checksums.
+2. Write 10 new orders after snapshot, update statuses on 5 orders, and perform controlled deletes on 2 orders.
+3. Restore into an isolated test cluster at a defined point.
+4. Use Java APIs and direct queries to reconcile `orderId` sets, event IDs, statuses, and indexes/constraints.
+5. Measure detection, prep, restore, index rebuild, and API reopening times; compute **actual** RPO/RTO.
+6. For logical exports, document which aspects could not be restored (schemas/indexes/TTLs/logs/metadata) and add supplemental procedures if needed.
 
-### 16.3. Câu hỏi phân tích
+### 16.3. Analysis Questions
 
-- Vì sao `mongoexport` có đủ 100.000 dòng vẫn chưa đủ chứng minh full restore?
-- Nếu Redis đang dùng multi-part AOF, backup một file AOF base có đầy đủ ghi gần nhất không?
-- Vì sao snapshot Cassandra từ hai replica ở hai thời điểm khác nhau chưa bảo đảm một mốc giao dịch của toàn cluster?
-- Nếu graph Neo4j được rebuild, internal ID thay đổi có làm hỏng liên kết từ Java không? Thiết kế khóa nào giúp tránh lỗi?
-- Khi MongoDB khôi phục về 10:00 nhưng Cassandra chứa event đến 10:02, làm thế nào đối soát mà không áp dụng cùng event hai lần?
-- Nếu job báo SUCCESS nhưng restore mất 3 giờ so với RTO 45 phút, chiến lược có đạt yêu cầu không?
+- Why does `mongoexport` containing all 100,000 rows not prove a full restore?
+- If Redis uses multi-part AOF, does backing up only the base AOF file preserve the latest writes?
+- Why do Cassandra snapshots from two replicas at different times fail to guarantee a cluster-wide transactional cut?
+- If a Neo4j graph is rebuilt, do changing internal IDs break links from Java? What key design avoids this bug?
+- When MongoDB restores to 10:00 while Cassandra holds events up to 10:02, how do you reconcile without applying the same event twice?
+- If a backup job reports SUCCESS yet restoring takes 3 hours against a 45-minute RTO, does the strategy meet requirements?
 
-**Tiêu chí nghiệm thu:** Có runbook, manifest, backup artifacts, môi trường restore cô lập, kết quả đối soát và số đo RPO/RTO. Việc chọn physical/native hay logical phải được giải thích dựa trên khả năng khôi phục **đúng dữ liệu và đúng thời hạn**, không dựa trên tên công cụ.
+**Acceptance criteria:** runbook, manifest, backup artifacts, isolated restore environment, reconciliation results, and measured RPO/RTO metrics. Choosing physical/native vs. logical must be justified by the ability to restore **accurate data on time**, not by tool names.
 
-## 17. Checklist trước khi đưa vào vận hành
+## 17. Pre-Production Checklist
 
-- [ ] Đã phân biệt mục tiêu disaster recovery với export/migration.
-- [ ] RPO, RTO và phạm vi dữ liệu được xác nhận cho từng chức năng.
-- [ ] Cơ chế consistency khi backup có ghi đồng thời được mô tả chính xác.
-- [ ] Đã đánh giá replication, topology, shard/slot/partition và metadata cần giữ.
-- [ ] Schema, index, constraint, user/role, TTL và transaction log có kế hoạch riêng.
-- [ ] Phiên bản database/edition/driver và định dạng backup tương thích với đích restore.
-- [ ] Backup nằm ngoài failure domain, được mã hóa, phân quyền và có retention.
-- [ ] Có checksum/manifest, cảnh báo khi job lỗi hoặc chuỗi log bị hở.
-- [ ] Có runbook restore, cutover và tránh ghi song song vào hai cụm.
-- [ ] Restore drill chạy định kỳ trên môi trường cô lập và có bản ghi kết quả.
-- [ ] Có kiểm chứng business ID, quan hệ dữ liệu, dữ liệu kiểu đặc thù và Java API.
-- [ ] Đã đo thời gian phục hồi đến khi endpoint thực sự đáp ứng hợp đồng.
-- [ ] Phần derived data (cache, graph/read model) có cơ chế rebuild/reconcile rõ.
-- [ ] Kết luận không tuyên bố snapshot nhất quán hoặc PITR khi chưa có bằng chứng.
+- [ ] Disaster recovery objectives distinguished from export/migration.
+- [ ] RPO, RTO, and data scope confirmed per function.
+- [ ] Consistency behavior during concurrent-write backups accurately documented.
+- [ ] Replication, topology, shards/slots/partitions, and required metadata evaluated.
+- [ ] Dedicated plans exist for schemas, indexes, constraints, users/roles, TTLs, and transaction logs.
+- [ ] Database/edition/driver versions and backup formats compatible with restore targets.
+- [ ] Backups stored outside the failure domain, encrypted, access-controlled, and retained per policy.
+- [ ] Checksums/manifests in place, with alerts for job failures or log-chain gaps.
+- [ ] Restore, cutover, and split-brain prevention runbooks prepared.
+- [ ] Periodic restore drills executed in isolated environments with recorded results.
+- [ ] Business IDs, relationships, special data types, and Java APIs verified.
+- [ ] Recovery duration measured until endpoints truly fulfill their contract.
+- [ ] Derived data (caches, graphs/read models) have clear rebuild/reconciliation workflows.
+- [ ] No consistent snapshot or PITR claims made without verified evidence.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Sao lưu vật lý/native** thường có ưu thế khi cần đưa một database lớn trở lại hoạt động theo cơ chế lưu trữ gốc; **xuất logic** thuận lợi khi cần lọc, chuyển đổi hoặc di chuyển dữ liệu theo schema. Cả hai đều có thể thất bại nếu không xử lý tính nhất quán, log, metadata, topology hoặc compatibility.
+**Physical/native backups** generally excel at bringing large databases back online using native storage structures; **logical exports** excel at filtering, transforming, or migrating schema-level data. Both can fail if consistency, logs, metadata, topology, or compatibility are neglected.
 
-Với ứng dụng Java sử dụng MongoDB, Redis, Cassandra và Neo4j, hãy thiết kế kế hoạch theo **RPO/RTO, source of truth và bất biến nghiệp vụ**, rồi chứng minh bằng một lần khôi phục thật trong môi trường cô lập. Chỉ khi đó file sao lưu mới mang lại giá trị phục hồi có thể kiểm chứng.
+For Java applications using MongoDB, Redis, Cassandra, and Neo4j, build your plan around **RPO/RTO, sources of truth, and business invariants**, then prove it with real restores in an isolated environment. Only then do backup files deliver verifiable recovery value.

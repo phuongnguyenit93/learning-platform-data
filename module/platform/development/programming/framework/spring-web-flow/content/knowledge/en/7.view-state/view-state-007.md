@@ -1,27 +1,27 @@
-# Xử lý nhiều sự kiện trên cùng một màn hình
+# Handling Multiple Events on the Same Screen
 
-Trong **Spring Web Flow (SWF)**, một `view-state` không chỉ phục vụ một nút Tiếp tục. Cùng một màn hình có thể nhận nhiều sự kiện: tìm kiếm, lọc, sắp xếp, chuyển trang, đặt lại bộ lọc, xem chi tiết hoặc hủy. Mỗi thao tác được gửi thành một **event**; flow xác định transition phù hợp dựa trên state hiện tại.
+In **Spring Web Flow (SWF)**, a `view-state` is not limited to a single Next button. The same screen can receive multiple events: search, filter, sort, paginate, reset filters, view details, or cancel. Each action is sent as an **event**; the flow selects the matching transition based on the current state.
 
-Bài thuộc chương **View-state** của module `SPRING_WEB_FLOW`. Ta sẽ xây dựng một màn hình tìm kiếm danh mục có nhiều nút thao tác. Một số event chỉ cập nhật dữ liệu và render lại một phần màn hình; một số event điều hướng sang view-state khác. Qua ví dụ này, bạn sẽ biết cách đặt tên event, gửi event từ nhiều nút trong cùng form, dùng nhiều form trên một view, điều khiển binding/validation theo từng event, và kiểm thử toàn bộ đường đi.
+This lesson belongs to the **View-state** chapter of the `SPRING_WEB_FLOW` module. We will build a catalog search screen with multiple action buttons. Some events only update data and re-render part of the screen; others navigate to another view-state. Through this example, you will learn how to name events, send events from multiple buttons in the same form, use multiple forms on one view, control binding/validation per event, and test every path.
 
-Ví dụ sử dụng **Java 17, Spring Framework 6.x, Spring Web Flow 3.x, Spring MVC và Thymeleaf**. Cú pháp event decoding phụ thuộc view technology; phần HTML bên dưới minh họa cách tích hợp Spring MVC/Thymeleaf. Với JSP, FreeMarker hoặc JSF, cơ chế tạo event có thể khác nhưng flow definition vẫn có thể dùng nhiều transition trong cùng `view-state`.
+The examples use **Java 17, Spring Framework 6.x, Spring Web Flow 3.x, Spring MVC, and Thymeleaf**. Event-decoding syntax depends on the view technology; the HTML snippets below illustrate Spring MVC/Thymeleaf integration. With JSP, FreeMarker, or JSF, event-firing syntax may differ, while flow definitions can still declare multiple transitions inside the same `view-state`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một `view-state` có thể xử lý nhiều event khác nhau.
-2. Phân biệt event điều hướng sang state khác với event xử lý ngay tại màn hình.
-3. Gửi event từ nhiều nút submit bằng tên `_eventId_<eventId>`.
-4. Chọn giữa named submit button, hidden `_eventId` và link phát event.
-5. Viết nhiều transition cục bộ trong một `view-state`.
-6. Dùng transition không có `to` để giữ nguyên state và render lại view.
-7. Cập nhật một hoặc nhiều fragment sau event Ajax.
-8. Điều khiển binding và validation theo từng event bằng `bind` và `validate`.
-9. Kết hợp `on-render`, `viewScope` và `flowScope` để duy trì dữ liệu.
-10. Kiểm thử từng event, dữ liệu postback và trạng thái sau khi xử lý.
+1. Explain why a single `view-state` can handle multiple distinct events.
+2. Distinguish events that navigate to another state from events handled directly on the same screen.
+3. Send events from multiple submit buttons using the `_eventId_<eventId>` naming convention.
+4. Choose between named submit buttons, a hidden `_eventId` input, and event-emitting links.
+5. Write multiple local transitions inside one `view-state`.
+6. Use transitions without `to` to stay in the current state and re-render the view.
+7. Update one or more fragments after an Ajax event.
+8. Control binding and validation per event via `bind` and `validate`.
+9. Combine `on-render`, `viewScope`, and `flowScope` to maintain data.
+10. Test individual events, postback data, and resulting states.
 
-Kết quả mong đợi:
+Expected outcome:
 
 ~~~mermaid
 flowchart TD
@@ -30,20 +30,20 @@ flowchart TD
     A --> D["previousPage"]
     A --> E["reset"]
     A --> F["openItem"]
-    B --> G["Render lại kết quả, vẫn ở search"]
+    B --> G["Re-render results, stay in search"]
     C --> G
     D --> G
     E --> G
     F --> H["view-state: details"]
 ~~~
 
-Năm event cùng xuất phát từ một màn hình, nhưng chỉ `openItem` rời `search`. Bốn event còn lại thao tác trên dữ liệu hiển thị và giữ người dùng ở cùng view-state.
+Five events originate from one screen, yet only `openItem` leaves `search`. The other four operate on displayed data and keep the user in the same view-state.
 
-## 2. Một view-state có thể nhận nhiều event
+## 2. One `view-state` Can Receive Many Events
 
-`view-state` định nghĩa một bước hiển thị giao diện và chờ request tiếp theo. Khi người dùng tương tác, view gửi event về flow. Một state có thể khai báo **một hoặc nhiều phần tử `transition`**, mỗi transition nhận diện event bằng thuộc tính `on`.
+`view-state` defines a step that renders UI and waits for the next request. When the user interacts, the view emits an event back to the flow. A state can declare **one or more `transition` elements**, each matching an event via its `on` attribute.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <view-state id="search" view="catalog/search">
@@ -55,168 +55,168 @@ Ví dụ:
 </view-state>
 ~~~
 
-| Event | Transition | Kết quả |
+| Event | Transition | Result |
 | --- | --- | --- |
-| `filter` | Không có `to` | Xử lý và render lại màn hình tìm kiếm |
-| `nextPage` | Không có `to` | Hiển thị trang kết quả tiếp theo |
-| `previousPage` | Không có `to` | Hiển thị trang kết quả trước |
-| `reset` | Không có `to` | Xóa điều kiện lọc và render lại |
-| `openItem` | `to="details"` | Rời màn hình tìm kiếm để xem chi tiết |
+| `filter` | No `to` | Processes and re-renders the search screen |
+| `nextPage` | No `to` | Displays the next page of results |
+| `previousPage` | No `to` | Displays the previous page of results |
+| `reset` | No `to` | Clears search criteria and re-renders |
+| `openItem` | `to="details"` | Leaves the search screen to view details |
 
-Điểm cần nhớ:
+Points to remember:
 
-- `on` là **tên event** mà view gửi.
-- `to` là **ID state đích** trong flow.
-- Transition không có `to` là event handler, không làm flow chuyển sang state khác.
-- Mỗi transition chỉ được xét khi flow đang ở state chứa transition đó, trừ những transition được khai báo ở cấp global.
+- `on` is the **event name** sent by the view.
+- `to` is the **target state ID** in the flow.
+- A transition without `to` is an event handler that does not move the flow to another state.
+- Each transition is evaluated only while the flow is in that state, except transitions declared at the global level.
 
-Một view có nhiều event không có nghĩa mỗi nút cần một controller riêng. Flow definition giữ các quy tắc điều hướng tập trung, còn view chỉ phát tín hiệu người dùng vừa chọn.
+A view having many events does not mean each button needs its own controller. The flow definition keeps navigation rules centralized, while the view simply signals what the user chose.
 
-## 3. Chọn event name rõ nghĩa
+## 3. Choosing Clear Event Names
 
-Event ID là giao ước giữa view và flow XML. Nên đặt tên ngắn, thể hiện hành động và giữ ổn định:
+Event IDs are the contract between views and flow XML. Use short, action-oriented, stable names:
 
-| Hành động trên giao diện | Event ID gợi ý |
+| UI action | Suggested event ID |
 | --- | --- |
-| Áp dụng điều kiện tìm kiếm | `filter` |
-| Chuyển trang kế | `nextPage` |
-| Quay về trang trước | `previousPage` |
-| Xóa điều kiện tìm kiếm | `reset` |
-| Mở một dòng kết quả | `openItem` |
-| Quay lại danh sách | `back` |
-| Xác nhận lựa chọn | `confirm` |
-| Đóng màn hình | `close` |
+| Apply search filters | `filter` |
+| Go to next page | `nextPage` |
+| Go to previous page | `previousPage` |
+| Clear search filters | `reset` |
+| Open a result row | `openItem` |
+| Return to list | `back` |
+| Confirm selection | `confirm` |
+| Close screen | `close` |
 
-Không dùng tên state làm event nếu hai khái niệm có ý nghĩa khác nhau. Ví dụ `details` là state đích, còn `openItem` là event người dùng phát ra để yêu cầu mở state đó.
+Do not use state names as events when the two concepts mean different things. For example, `details` is the target state, while `openItem` is the event emitted by the user to request opening that state.
 
-Tên event nên:
+Event names should:
 
-- Dùng quy ước nhất quán, chẳng hạn camelCase.
-- Mô tả hành động thay vì vị trí của nút.
-- Không chứa dữ liệu do người dùng nhập.
-- Không trùng với tên field form theo cách gây khó đọc request.
-- Không dùng một event chung `submit` cho mọi nút nếu mỗi nút có ý nghĩa nghiệp vụ khác nhau.
+- Follow a consistent convention, such as camelCase.
+- Describe the action rather than a button's layout position.
+- Never contain user-entered data.
+- Avoid colliding with form field names in ways that obscure requests.
+- Avoid reusing a generic `submit` event for every button when buttons carry distinct business meanings.
 
-## 4. Gửi nhiều event từ cùng một HTML form
+## 4. Sending Multiple Events from the Same HTML Form
 
-Với view Spring MVC, Web Flow hỗ trợ named submit button. Mỗi nút có tên bắt đầu bằng `_eventId_`; phần còn lại của tên là event ID.
+With Spring MVC views, Web Flow supports named submit buttons. Each button has a name starting with `_eventId_`; the remainder of the name is the event ID.
 
 ~~~html
 <form method="post"
       th:action="${flowExecutionUrl}"
       th:object="${criteria}">
 
-    <label for="keyword">Từ khóa</label>
+    <label for="keyword">Keyword</label>
     <input id="keyword" type="search" th:field="*{keyword}">
 
-    <label for="category">Danh mục</label>
+    <label for="category">Category</label>
     <select id="category" th:field="*{category}">
-        <option value="">Tất cả</option>
-        <option value="BOOK">Sách</option>
-        <option value="COURSE">Khóa học</option>
+        <option value="">All</option>
+        <option value="BOOK">Book</option>
+        <option value="COURSE">Course</option>
     </select>
 
     <button type="submit" name="_eventId_filter" value="filter">
-        Áp dụng
+        Apply
     </button>
     <button type="submit" name="_eventId_nextPage" value="nextPage">
-        Trang sau
+        Next Page
     </button>
     <button type="submit" name="_eventId_previousPage" value="previousPage">
-        Trang trước
+        Previous Page
     </button>
     <button type="submit" name="_eventId_reset" value="reset"
             formnovalidate>
-        Đặt lại
+        Reset
     </button>
 </form>
 ~~~
 
-Khi người dùng bấm **Áp dụng**, trình duyệt gửi tham số có tên `_eventId_filter`; Web Flow giải mã event ID thành `filter`. Nếu bấm **Trang sau**, event gửi lên là `nextPage`.
+When the user clicks **Apply**, the browser submits a parameter named `_eventId_filter`; Web Flow decodes the event ID as `filter`. Clicking **Next Page** sends `nextPage`.
 
-Chỉ submit button được nhấn mới gửi tên/value của nó. Vì vậy, nhiều nút có thể cùng nằm trong một form và cùng dùng một execution URL.
+Only the clicked submit button sends its name/value. Therefore, multiple buttons can share a single form and a single execution URL.
 
-### 4.1. Event ID lấy từ tên, không lấy từ value
+### 4.1. Event ID Comes from the Name, Not the Value
 
-Với:
+With:
 
 ~~~html
 <button type="submit" name="_eventId_filter" value="filter">
-    Áp dụng
+    Apply
 </button>
 ~~~
 
-Event ID là `filter`, được suy ra từ phần sau `_eventId_` trong **tên parameter**. `value="filter"` giúp HTML rõ ràng nhưng không phải nguồn chính để xác định event trong cách decoding này.
+The event ID is `filter`, derived from the suffix after `_eventId_` in the **parameter name**. `value="filter"` makes the HTML clearer, but it is not the primary source for determining the event in this decoding mode.
 
-### 4.2. Nút không phải submit sẽ không phát event theo cách này
+### 4.2. Non-Submit Buttons Do Not Emit Events This Way
 
 ~~~html
-<!-- Nút này không gửi form -->
-<button type="button" name="_eventId_filter">Áp dụng</button>
+<!-- This button does not submit the form -->
+<button type="button" name="_eventId_filter">Apply</button>
 ~~~
 
-`type="button"` chỉ là nút giao diện. Nó không gửi request và không tạo event Web Flow nếu không có JavaScript/Ajax riêng thực hiện request. Nếu muốn dùng cơ chế form chuẩn, hãy dùng `type="submit"`.
+`type="button"` is merely a UI button. It does not send a request or emit a Web Flow event unless custom JavaScript/Ajax sends the request. To use the standard form mechanism, use `type="submit"`.
 
-### 4.3. Không đặt hidden _eventId cố định cùng named button
+### 4.3. Do Not Mix a Fixed Hidden `_eventId` with Named Buttons
 
-Có một cách khác là hidden field:
+Another approach is a hidden field:
 
 ~~~html
 <input type="hidden" name="_eventId" value="filter">
 ~~~
 
-Spring MVC view decoding tìm parameter `_eventId` trước; nếu không có mới tìm parameter bắt đầu bằng `_eventId_`. Vì vậy, nếu form có hidden `_eventId=filter` và đồng thời có named button `_eventId_reset`, hidden field có thể khiến request luôn được giải mã thành `filter`.
+Spring MVC view decoding checks for the `_eventId` parameter first; only if absent does it look for parameters starting with `_eventId_`. Consequently, if a form has a hidden `_eventId=filter` alongside a named button `_eventId_reset`, the hidden field can force every request to decode as `filter`.
 
-**Chọn một cách phát event cho mỗi form.** Với form nhiều nút, dùng named submit button. Với form chỉ có một event, hidden `_eventId` có thể phù hợp.
+**Pick one event-signaling mechanism per form.** Use named submit buttons for multi-button forms; a hidden `_eventId` fits forms with only one event.
 
-## 5. Dùng nhiều form độc lập trên cùng view
+## 5. Using Multiple Independent Forms on the Same View
 
-Không phải mọi thao tác đều cần chung một form. Ví dụ trang danh sách có:
+Not every action has to share one form. For example, a list page might have:
 
-- Một form lọc danh sách.
-- Một form riêng cho từng dòng để mở chi tiết.
-- Một form riêng để xuất dữ liệu.
+- One form to filter the list.
+- A separate form per row to open details.
+- A separate form to export data.
 
-Mỗi form có thể gửi một event riêng:
+Each form can send its own event:
 
 ~~~html
 <form method="post" th:action="${flowExecutionUrl}"
       th:object="${criteria}">
     <input type="search" th:field="*{keyword}">
-    <button type="submit" name="_eventId_filter">Tìm</button>
+    <button type="submit" name="_eventId_filter">Search</button>
 </form>
 
 <div id="resultsPanel">
     <article th:each="item : ${results}">
-        <h2 th:text="${item.name}">Tên mặt hàng</h2>
+        <h2 th:text="${item.name}">Item Name</h2>
         <form method="post" th:action="${flowExecutionUrl}">
             <input type="hidden" name="itemId" th:value="${item.id}">
             <button type="submit" name="_eventId_openItem">
-                Xem chi tiết
+                View Details
             </button>
         </form>
     </article>
 </div>
 ~~~
 
-Ở ví dụ này, form lọc gửi dữ liệu `criteria`; form dòng kết quả gửi `itemId` và event `openItem`. Transition `openItem` có thể đặt `bind="false"` nếu không muốn request của form dòng kết quả bind lại model tìm kiếm.
+In this example, the filter form submits `criteria` data; the row form submits `itemId` and the `openItem` event. The `openItem` transition can set `bind="false"` so the row form's request does not re-bind the search model.
 
-Không lồng form HTML bên trong form khác. Nếu cần một nút thao tác trên mỗi dòng, hãy dùng form riêng hoặc cơ chế HTML `form` attribute với ID form phù hợp.
+Never nest an HTML form inside another form. If you need an action button per row, use separate forms or the HTML `form` attribute referencing an appropriate form ID.
 
-## 6. Ví dụ hoàn chỉnh: màn hình tìm kiếm có năm event
+## 6. Complete Example: Search Screen with Five Events
 
-Ta tạo một flow danh mục:
+Let us create a catalog flow:
 
-1. Người dùng mở màn hình tìm kiếm.
-2. Nhập từ khóa/danh mục rồi bấm Áp dụng.
-3. Bấm Trang sau hoặc Trang trước để thay đổi trang kết quả.
-4. Bấm Đặt lại để xóa điều kiện tìm kiếm.
-5. Bấm Xem chi tiết ở một dòng để chuyển sang màn hình chi tiết.
-6. Từ chi tiết, bấm Quay lại để về tìm kiếm.
+1. User opens the search screen.
+2. Enters keyword/category and clicks Apply.
+3. Clicks Next Page or Previous Page to change result pages.
+4. Clicks Reset to clear search criteria.
+5. Clicks View Details on a row to move to the details screen.
+6. From details, clicks Back to return to search.
 
 ### 6.1. Flow XML
 
-Tạo `src/main/resources/flows/catalog/catalog-flow.xml`:
+Create `src/main/resources/flows/catalog/catalog-flow.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -245,30 +245,30 @@ Tạo `src/main/resources/flows/catalog/catalog-flow.xml`:
                       result="viewScope.results"/>
         </on-render>
 
-        <!-- Event 1: bind và validate điều kiện tìm kiếm -->
+        <!-- Event 1: bind and validate search criteria -->
         <transition on="filter">
             <render fragments="searchSummary,resultsPanel,pager"/>
         </transition>
 
-        <!-- Event 2: giữ binding nhưng bỏ validation -->
+        <!-- Event 2: keep binding, skip validation -->
         <transition on="nextPage" validate="false">
             <evaluate expression="criteria.nextPage()"/>
             <render fragments="resultsPanel,pager"/>
         </transition>
 
-        <!-- Event 3: giữ binding nhưng bỏ validation -->
+        <!-- Event 3: keep binding, skip validation -->
         <transition on="previousPage" validate="false">
             <evaluate expression="criteria.previousPage()"/>
             <render fragments="resultsPanel,pager"/>
         </transition>
 
-        <!-- Event 4: không bind dữ liệu form cũ -->
+        <!-- Event 4: do not bind old form data -->
         <transition on="reset" bind="false">
             <evaluate expression="criteria.reset()"/>
             <render fragments="searchForm,searchSummary,resultsPanel,pager"/>
         </transition>
 
-        <!-- Event 5: rời màn hình tìm kiếm để xem chi tiết -->
+        <!-- Event 5: leave search screen to view details -->
         <transition on="openItem" to="details" bind="false">
             <evaluate expression="catalogService.findById(requestParameters.itemId)"
                       result="flowScope.selectedItem"/>
@@ -281,11 +281,11 @@ Tạo `src/main/resources/flows/catalog/catalog-flow.xml`:
 </flow>
 ~~~
 
-Các transition `filter`, `nextPage`, `previousPage`, `reset` không có `to`, nên chúng xử lý event trong state `search` và render lại view/fragment. Transition `openItem` có `to="details"`, nên flow rời `search` và chuyển sang state chi tiết.
+The `filter`, `nextPage`, `previousPage`, and `reset` transitions have no `to`, so they handle events inside `search` and re-render the view/fragments. The `openItem` transition has `to="details"`, so the flow exits `search` and moves to the details state.
 
-`criteria` là flow variable, sống qua các state trong cùng flow execution. `viewScope.results` chứa dữ liệu kết quả cho view hiện tại và được cập nhật trong mỗi lần render. Khi người dùng quay lại `search`, `on-render` truy vấn lại dữ liệu theo `criteria` hiện tại.
+`criteria` is a flow variable, living across states in the same flow execution. `viewScope.results` holds result data for the active view and refreshes on each render. When the user returns to `search`, `on-render` re-queries data using the current `criteria`.
 
-### 6.2. Model tìm kiếm
+### 6.2. Search Model
 
 ~~~java
 package com.example.catalog;
@@ -331,68 +331,68 @@ public class SearchCriteria implements Serializable {
 }
 ~~~
 
-Đây là model minh họa. Trong ứng dụng thật, server vẫn phải kiểm tra page/pageSize và giới hạn truy vấn. Không tin các giá trị hidden field hoặc input từ client chỉ vì binder đã chuyển chúng vào model.
+This is an illustrative model. In a real application, the server must still validate `page`/`pageSize` and constrain queries. Never trust hidden field values or client inputs simply because the binder populated the model.
 
-### 6.3. View tìm kiếm với các event
+### 6.3. Search View with Events
 
-Tạo `templates/catalog/search.html`:
+Create `templates/catalog/search.html`:
 
 ~~~html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Tìm kiếm danh mục</title>
+    <title>Catalog Search</title>
 </head>
 <body>
-    <h1>Tìm kiếm danh mục</h1>
+    <h1>Catalog Search</h1>
 
     <form id="searchForm" method="post"
           th:action="${flowExecutionUrl}"
           th:object="${criteria}">
-        <label for="keyword">Từ khóa</label>
+        <label for="keyword">Keyword</label>
         <input id="keyword" type="search" th:field="*{keyword}">
 
-        <label for="category">Danh mục</label>
+        <label for="category">Category</label>
         <select id="category" th:field="*{category}">
-            <option value="">Tất cả</option>
-            <option value="BOOK">Sách</option>
-            <option value="COURSE">Khóa học</option>
+            <option value="">All</option>
+            <option value="BOOK">Book</option>
+            <option value="COURSE">Course</option>
         </select>
 
-        <button type="submit" name="_eventId_filter">Áp dụng</button>
+        <button type="submit" name="_eventId_filter">Apply</button>
         <button type="submit" name="_eventId_reset"
-                formnovalidate>Đặt lại</button>
+                formnovalidate>Reset</button>
     </form>
 
     <section id="searchSummary">
-        <p>Danh sách kết quả phù hợp.</p>
+        <p>Matching results list.</p>
     </section>
 
     <section id="resultsPanel">
         <article th:each="item : ${results}">
-            <h2 th:text="${item.name}">Tên mặt hàng</h2>
-            <p th:text="${item.description}">Mô tả</p>
+            <h2 th:text="${item.name}">Item Name</h2>
+            <p th:text="${item.description}">Description</p>
 
             <form method="post" th:action="${flowExecutionUrl}">
                 <input type="hidden" name="itemId" th:value="${item.id}">
                 <button type="submit" name="_eventId_openItem">
-                    Xem chi tiết
+                    View Details
                 </button>
             </form>
         </article>
     </section>
 
-    <nav id="pager" aria-label="Phân trang">
+    <nav id="pager" aria-label="Pagination">
         <form method="post" th:action="${flowExecutionUrl}"
               th:object="${criteria}">
             <button type="submit" name="_eventId_previousPage"
                     th:disabled="*{page == 0}">
-                Trang trước
+                Previous Page
             </button>
             <span th:text="*{page + 1}">1</span>
             <button type="submit" name="_eventId_nextPage">
-                Trang sau
+                Next Page
             </button>
         </form>
     </nav>
@@ -400,49 +400,49 @@ Tạo `templates/catalog/search.html`:
 </html>
 ~~~
 
-Trong ví dụ này, `results` được đưa vào view scope bởi `on-render`. `criteria` là flow variable nên form lọc và form phân trang đều có thể đọc model. Mỗi form có event riêng; form chi tiết gửi thêm `itemId`.
+In this example, `results` is placed in view scope by `on-render`. `criteria` is a flow variable, so both the filter form and pagination form can read the model. Each form has its own event; the details form also submits `itemId`.
 
-Nếu Spring Security bật CSRF, mỗi POST form cần token hợp lệ. Tích hợp Thymeleaf/Spring Security có thể tự chèn token khi dùng `th:action`; hãy kiểm tra HTML cuối cùng thay vì giả định token luôn có mặt.
+If Spring Security CSRF protection is enabled, every POST form needs a valid token. Thymeleaf/Spring Security integration can auto-inject the token when using `th:action`; inspect the rendered HTML instead of assuming the token is always present.
 
-### 6.4. View chi tiết
+### 6.4. Details View
 
-Tạo `templates/catalog/details.html`:
+Create `templates/catalog/details.html`:
 
 ~~~html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Chi tiết</title>
+    <title>Details</title>
 </head>
 <body>
-    <h1 th:text="${selectedItem.name}">Tên mặt hàng</h1>
-    <p th:text="${selectedItem.description}">Mô tả chi tiết</p>
+    <h1 th:text="${selectedItem.name}">Item Name</h1>
+    <p th:text="${selectedItem.description}">Detailed description</p>
 
     <form method="post" th:action="${flowExecutionUrl}">
-        <button type="submit" name="_eventId_back">Quay lại kết quả</button>
+        <button type="submit" name="_eventId_back">Back to Results</button>
     </form>
 </body>
 </html>
 ~~~
 
-Flow variable `selectedItem` được tạo khi event `openItem` chạy. Trong ứng dụng thật, `catalogService.findById` phải kiểm tra bản ghi tồn tại và người dùng có quyền xem bản ghi đó.
+The flow variable `selectedItem` is populated when the `openItem` event runs. In a real application, `catalogService.findById` must verify that the record exists and the user is authorized to view it.
 
-## 7. Transition có target và event handler không có target
+## 7. Targeted Transitions vs. Targetless Event Handlers
 
-Hai loại transition có ý nghĩa khác nhau:
+The two transition types have distinct meanings:
 
-| Đặc điểm | Có `to` | Không có `to` |
+| Characteristic | With `to` | Without `to` |
 | --- | --- | --- |
-| Có chuyển state? | Có | Không |
-| View-state hiện tại | Bị rời | Được giữ |
-| ViewScope | Bị hủy khi rời state | Tiếp tục tồn tại |
-| Render | View của state đích | View hiện tại hoặc fragment |
-| Ví dụ | `openItem` → `details` | `nextPage`, `reset` |
+| Changes state? | Yes | No |
+| Current view-state | Exited | Retained |
+| `viewScope` | Destroyed upon exit | Continues to live |
+| Render | Target state's view | Current view or fragments |
+| Example | `openItem` → `details` | `nextPage`, `reset` |
 
-### 7.1. Event handler
+### 7.1. Event Handlers
 
-Một transition không có target được gọi là **event handler**:
+A transition without a target is called an **event handler**:
 
 ~~~xml
 <transition on="nextPage">
@@ -450,28 +450,28 @@ Một transition không có target được gọi là **event handler**:
 </transition>
 ~~~
 
-Event handler thực thi action rồi render lại view hiện tại. Nếu không khai báo `<render fragments="..."/>`, view hiện tại được render lại theo cơ chế view integration.
+An event handler executes its actions and then re-renders the current view. If `<render fragments="..."/>` is omitted, the current view is re-rendered according to your view integration setup.
 
-### 7.2. Khi nào nên giữ nguyên state?
+### 7.2. When Should You Stay in the Same State?
 
-Dùng event handler khi hành động chỉ thay đổi dữ liệu trong cùng màn hình:
+Use an event handler when the action only modifies data on the same screen:
 
-- Lọc kết quả.
-- Chuyển trang.
-- Sắp xếp danh sách.
-- Mở/đóng phần nội dung mở rộng.
-- Tính lại tổng tiền hoặc bản xem trước.
-- Xóa bộ lọc và hiển thị kết quả mặc định.
+- Filtering results.
+- Paginating.
+- Sorting lists.
+- Expanding/collapsing sections.
+- Recalculating totals or previews.
+- Clearing filters and displaying default results.
 
-Nếu hành động cần một màn hình mới, một quy trình xử lý riêng hoặc kết thúc flow, hãy dùng transition có target.
+If an action requires a new screen, a dedicated processing flow, or ending the flow, use a targeted transition.
 
-### 7.3. Không dùng self-transition chỉ để render lại
+### 7.3. Do Not Use a Self-Transition Just to Re-Render
 
-Có thể khai báo transition trỏ về chính state hiện tại, nhưng điều này khác event handler không target: flow rời state rồi vào lại state. ViewScope và lifecycle `on-entry`/`on-render` có thể bị chạy lại theo vòng đời vào state. Nếu chỉ cần cập nhật một phần nội dung, event handler không target thường thể hiện đúng ý định hơn.
+You can declare a transition pointing back to the current state itself, but that behaves differently from a targetless event handler: the flow exits and re-enters the state. `viewScope` and `on-entry`/`on-render` lifecycles can re-run per state entry. If you only need to update part of the page, a targetless event handler usually expresses the intent more cleanly.
 
-## 8. Render fragment sau một event
+## 8. Rendering Fragments After an Event
 
-Khi một event chỉ thay đổi một vùng của màn hình, có thể dùng `<render>` để yêu cầu Web Flow render một hoặc nhiều fragment:
+When an event only changes part of a screen, `<render>` asks Web Flow to render one or more fragments:
 
 ~~~xml
 <transition on="nextPage" validate="false">
@@ -480,48 +480,48 @@ Khi một event chỉ thay đổi một vùng của màn hình, có thể dùng 
 </transition>
 ~~~
 
-`fragments` tham chiếu ID phần tử trong view:
+`fragments` references element IDs in the view:
 
 ~~~html
 <section id="resultsPanel">
-    <!-- Kết quả tìm kiếm -->
+    <!-- Search results -->
 </section>
 
 <nav id="pager">
-    <!-- Điều khiển phân trang -->
+    <!-- Pagination controls -->
 </nav>
 ~~~
 
-Tên fragment phải khớp ID trong template. Có thể liệt kê nhiều ID, phân tách bằng dấu phẩy. Cơ chế này thường được dùng với Ajax để chỉ cập nhật vùng cần thiết.
+Fragment names must match IDs in the template. Multiple IDs can be listed, separated by commas. This mechanism is typically paired with Ajax to update only the needed regions.
 
-### 8.1. Event Ajax và event submit thông thường
+### 8.1. Ajax Events vs. Regular Submit Events
 
-- Với request Ajax được tích hợp đúng, Web Flow có thể trả phần fragment được yêu cầu để client cập nhật.
-- Với request không phải Ajax, flow có thể render lại view hiện tại theo cơ chế redirect/render của cấu hình.
-- Thêm `<render>` vào XML không tự tạo JavaScript hoặc tự biến một nút thành Ajax request.
+- With properly integrated Ajax requests, Web Flow can return only the requested fragments for the client to update.
+- With non-Ajax requests, the flow can re-render the current view according to the configured redirect/render behavior.
+- Adding `<render>` in XML does not generate JavaScript or automatically turn a button into an Ajax request.
 
-Hãy xác minh Ajax handler/view factory của dự án. Nếu đang dùng Thymeleaf, JSP hoặc JSF, cách đánh dấu request Ajax và cách trích fragment có thể khác nhau.
+Verify your project's Ajax handler and view factory. Marking Ajax requests and extracting fragments differ across Thymeleaf, JSP, and JSF.
 
-### 8.2. On-render chạy lại khi fragment được render
+### 8.2. `on-render` Re-Runs When Fragments Are Rendered
 
-`on-render` được thực thi ở lần render ban đầu và những lần render tiếp theo, bao gồm refresh/partial re-render. Vì vậy:
+`on-render` runs on the initial render and subsequent renders, including refreshes and partial re-renders. Therefore:
 
-- Có thể đặt truy vấn đọc dữ liệu và cập nhật `viewScope`.
-- Không nên đặt thao tác ghi, gửi email, trừ tiền hoặc tạo đơn hàng vào `on-render`.
-- Action render nên an toàn khi chạy nhiều lần.
-- Nếu dữ liệu đã được tính trong transition, cân nhắc lưu kết quả vào scope để tránh truy vấn trùng không cần thiết.
+- You can put read queries and `viewScope` updates there.
+- You should not put writes, sending emails, charging payments, or creating orders in `on-render`.
+- Render actions should be safe to run repeatedly.
+- If data was already computed inside a transition, consider storing it in scope to avoid duplicate queries.
 
-## 9. Điều khiển binding và validation theo từng nút
+## 9. Controlling Binding and Validation Per Button
 
-Khi `view-state` khai báo `model`, Web Flow bind dữ liệu form vào model khi nhận view event. Sau binding, validation được chạy nếu được bật và có validator tương ứng. Mỗi transition có thể thay đổi hai bước này.
+When a `view-state` declares `model`, Web Flow binds form data into the model when receiving a view event. After binding, validation runs if enabled and a matching validator exists. Each transition can override these two steps.
 
-| Cấu hình | Binding | Validation | Trường hợp dùng |
+| Configuration | Binding | Validation | Use case |
 | --- | --- | --- | --- |
-| Mặc định | Có | Có | Áp dụng bộ lọc hoặc tiếp tục với dữ liệu nhập |
-| `bind="false"` | Không | Không | Reset/hủy mà không nhận dữ liệu form hiện tại |
-| `validate="false"` | Có | Không | Phân trang hoặc quay lại, vẫn giữ dữ liệu đã nhập |
+| Default | Yes | Yes | Applying filters or continuing with entered input |
+| `bind="false"` | No | No | Reset/cancel without capturing current form input |
+| `validate="false"` | Yes | No | Pagination or going back while preserving entered data |
 
-### 9.1. Filter: bind và validate bình thường
+### 9.1. Filter: Normal Binding and Validation
 
 ~~~xml
 <transition on="filter">
@@ -529,9 +529,9 @@ Khi `view-state` khai báo `model`, Web Flow bind dữ liệu form vào model kh
 </transition>
 ~~~
 
-Event `filter` cần nhận các field từ form, bind vào `criteria` rồi kiểm tra dữ liệu. Nếu binding/validation thất bại, Web Flow render lại view để người dùng sửa.
+The `filter` event reads fields from the form, binds them to `criteria`, and validates the input. If binding/validation fails, Web Flow re-renders the view so the user can fix errors.
 
-### 9.2. Phân trang: bind nhưng bỏ validation
+### 9.2. Pagination: Bind Without Validation
 
 ~~~xml
 <transition on="nextPage" validate="false">
@@ -540,9 +540,9 @@ Event `filter` cần nhận các field từ form, bind vào `criteria` rồi ki�
 </transition>
 ~~~
 
-Người dùng có thể đang nhập từ khóa chưa hoàn chỉnh nhưng vẫn muốn bấm trang kế hoặc quay lại. `validate="false"` bỏ validation cho event này, trong khi dữ liệu form vẫn được bind.
+Users might be in the middle of typing an incomplete keyword and still want to go to the next page or go back. `validate="false"` skips validation for this event while still binding form inputs.
 
-### 9.3. Reset: bỏ binding và validation
+### 9.3. Reset: Skip Both Binding and Validation
 
 ~~~xml
 <transition on="reset" bind="false">
@@ -551,13 +551,13 @@ Người dùng có thể đang nhập từ khóa chưa hoàn chỉnh nhưng vẫ
 </transition>
 ~~~
 
-Nếu không dùng `bind="false"`, các giá trị người dùng vừa nhập có thể được bind trước khi action reset chạy. Với một nút reset có ý nghĩa bỏ toàn bộ dữ liệu form, bỏ binding giúp hành vi rõ ràng hơn.
+Without `bind="false"`, values the user just typed could be bound before the reset action runs. For a reset button meant to discard current form input, skipping binding makes the behavior clearer.
 
-### 9.4. Chỉ cho phép bind field cần thiết
+### 9.4. Allowlist Only Necessary Fields for Binding
 
-Nếu không khai báo `<binder>`, các public property của model có thể đủ điều kiện binding. Trong màn hình có nhiều event, điều này đặc biệt đáng chú ý vì mọi event có binding đều có thể nhận request parameters.
+If `<binder>` is omitted, public properties of the model may be eligible for binding. On a multi-event screen, this matters especially because any event with binding enabled can receive request parameters.
 
-Hãy khai báo danh sách property cho phép:
+Declare the allowed property list:
 
 ~~~xml
 <view-state id="search" model="criteria">
@@ -570,19 +570,19 @@ Hãy khai báo danh sách property cho phép:
 </view-state>
 ~~~
 
-Không đưa `ownerId`, `role`, `price`, `approved` hoặc các field đặc quyền vào model form chỉ để tiện hiển thị. `bind="false"`/`validate="false"` không thay thế authorization hay kiểm tra dữ liệu ở service.
+Do not add `ownerId`, `role`, `price`, `approved`, or privileged fields to a form model just for display convenience. `bind="false"`/`validate="false"` do not replace authorization or service-layer validation.
 
-## 10. Transition action và thứ tự thực thi
+## 10. Transition Actions and Execution Order
 
-Một transition có thể chứa một hoặc nhiều action trước khi hoàn tất. Action có thể:
+A transition can contain one or more actions before completing. An action can:
 
-- Cập nhật model hoặc criteria.
-- Gọi service đọc dữ liệu.
-- Kiểm tra điều kiện nghiệp vụ.
-- Thêm message vào `messageContext`.
-- Trả kết quả cho phép hoặc ngăn transition tiếp tục.
+- Update the model or criteria.
+- Call a service to read data.
+- Check business preconditions.
+- Add messages to `messageContext`.
+- Return a result allowing or blocking the transition.
 
-Ví dụ event xác nhận một lựa chọn:
+Example confirmation event for a selection:
 
 ~~~xml
 <transition on="confirm" to="completed">
@@ -591,7 +591,7 @@ Ví dụ event xác nhận một lựa chọn:
 </transition>
 ~~~
 
-Một phương thức Java trả `boolean` có thể điều khiển việc transition có tiếp tục hay không:
+A Java method returning `boolean` can control whether the transition continues:
 
 ~~~java
 public boolean confirmSelection(
@@ -600,7 +600,7 @@ public boolean confirmSelection(
     if (!selectionIsStillAvailable(criteria)) {
         messages.addMessage(new MessageBuilder()
             .error()
-            .defaultText("Lựa chọn không còn khả dụng. Hãy chọn lại.")
+            .defaultText("Selection is no longer available. Please choose again.")
             .build());
         return false;
     }
@@ -608,19 +608,19 @@ public boolean confirmSelection(
 }
 ~~~
 
-`true` cho phép transition chạy; `false` ngăn việc rời view-state và view được render lại. Với phương thức trả `String`, các kết quả `success`, `yes` hoặc `true` cho phép transition; giá trị khác ngăn transition.
+`true` lets the transition run; `false` prevents leaving the view-state and re-renders the view. For methods returning `String`, outcomes `success`, `yes`, or `true` allow the transition; other values halt it.
 
-### 10.1. Nhiều action có thứ tự
+### 10.1. Sequential Multiple Actions
 
-Nếu transition khai báo nhiều action, chúng được thực thi theo thứ tự. Nếu một action trả kết quả lỗi, các action còn lại trong chuỗi không được chạy. Khi cần bảo đảm nhiều bước luôn được điều phối cùng nhau, hãy gom chúng vào một method facade thay vì chia thành nhiều action độc lập.
+If a transition declares multiple actions, they run in order. If an action returns an error outcome, remaining actions in the chain do not execute. When multiple steps must always be coordinated together, combine them into one facade method instead of splitting them into separate actions.
 
-### 10.2. Tránh side effect trong event handler có thể lặp
+### 10.2. Avoid Side Effects in Repeatable Event Handlers
 
-Các event `filter`, `nextPage`, `previousPage`, `reset` có thể được gửi lại do refresh, retry hoặc người dùng bấm liên tục. Hãy giữ chúng ở mức cập nhật tiêu chí và đọc dữ liệu. Với thao tác ghi như tạo đơn hàng, thanh toán hoặc gửi thông báo, cần transaction và idempotency ở service/database.
+`filter`, `nextPage`, `previousPage`, and `reset` events can be re-sent on refresh, retry, or rapid clicks. Keep them limited to updating criteria and reading data. For writes such as creating orders, charging payments, or sending notifications, enforce transactions and idempotency in the service/database layer.
 
-## 11. Global transitions khi event dùng chung nhiều màn hình
+## 11. Global Transitions When Events Are Shared Across Screens
 
-Nếu một event có cùng ý nghĩa ở mọi view, có thể khai báo `global-transitions`:
+If an event has the exact same meaning on every view, declare `global-transitions`:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -642,71 +642,71 @@ Nếu một event có cùng ý nghĩa ở mọi view, có thể khai báo `globa
 </flow>
 ~~~
 
-Global transition thường dùng cho menu chung như trợ giúp hoặc đăng xuất. Không dùng global transition chỉ vì hai màn hình có nút cùng tên. Nếu `cancel` ở màn hình tìm kiếm có nghĩa đóng flow, nhưng `cancel` ở màn hình xác nhận có nghĩa quay lại sửa, hãy khai báo transition cục bộ để thể hiện đúng ngữ nghĩa.
+Global transitions are typically used for shared menu actions like help or logout. Do not use a global transition merely because two screens share a button label. If `cancel` on the search screen means closing the flow, whereas `cancel` on the confirmation screen means going back to edit, declare local transitions to express the exact semantics.
 
-Một global transition trong flow chỉ điều hướng flow; nó không tự thay thế logout của Spring Security hoặc xóa session.
+A global transition inside a flow only routes within the flow; it does not automatically replace Spring Security logout or clear the HTTP session.
 
-## 12. ViewScope và FlowScope khi một màn hình có nhiều event
+## 12. `viewScope` and `flowScope` on a Multi-Event Screen
 
-Một view-state tạo `viewScope` khi được vào và hủy scope đó khi rời state. Scope này phù hợp với dữ liệu phục vụ nhiều request trong cùng màn hình, đặc biệt là Ajax.
+A `view-state` creates `viewScope` upon entry and destroys it upon exit. This scope fits data serving multiple requests on the same screen, especially Ajax updates.
 
-| Scope | Vòng đời | Ví dụ |
+| Scope | Lifetime | Example |
 | --- | --- | --- |
-| `requestScope` | Một request | Thông tin tạm cho lần render |
-| `viewScope` | Trong một view-state | Kết quả hiển thị, dữ liệu phụ của fragment |
-| `flowScope` | Trong một flow execution | Tiêu chí tìm kiếm cần giữ khi mở chi tiết rồi quay lại |
-| `conversationScope` | Qua flow cha/subflow liên quan | Dữ liệu chia sẻ trong một quy trình lớn |
+| `requestScope` | Single request | Temporary info for one render |
+| `viewScope` | Within one view-state | Display results, auxiliary fragment data |
+| `flowScope` | Within one flow execution | Search criteria kept when opening details and returning |
+| `conversationScope` | Across related parent/subflows | Data shared within a larger workflow |
 
-Trong ví dụ:
+In our example:
 
-- `criteria` nằm ở flow scope để giữ từ khóa/danh mục khi rời `search` sang `details`.
-- `viewScope.results` chứa dữ liệu kết quả cho view hiện tại và được cập nhật trong mỗi lần render.
-- `on-render` tải lại `results` theo `criteria` sau mỗi event giữ nguyên view-state.
+- `criteria` lives in flow scope to preserve keyword/category when moving from `search` to `details`.
+- `viewScope.results` holds result data for the active view and refreshes on every render.
+- `on-render` reloads `results` based on `criteria` after each event that remains in the view-state.
 
-Nếu khai báo `criteria` bên trong `view-state` bằng `<var>`, nó sẽ sống theo view-state và bị hủy khi chuyển sang state khác. Hãy chọn scope theo vòng đời dữ liệu, không chỉ theo vị trí code.
+If `criteria` is declared inside `view-state` using `<var>`, it lives only for that view-state and is discarded upon transitioning to another state. Choose scope by data lifetime, not just code placement.
 
-## 13. Lỗi thường gặp khi xử lý nhiều event
+## 13. Common Mistakes When Handling Multiple Events
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Bấm nút nhưng không có event | Nút `type="button"` hoặc không submit form | Dùng submit button hoặc Ajax request phát event đúng |
-| Luôn chạy cùng một event dù bấm nút khác | Có hidden `_eventId` cố định trong form | Chọn một cách phát event; bỏ hidden field khi dùng named buttons |
-| Event không khớp transition | Tên `_eventId_...` khác `on="..."` | So khớp chính tả và chữ hoa/thường |
-| Event được gửi nhưng không xử lý | State hiện tại không có transition tương ứng | Kiểm tra state và global-transitions |
-| Bấm phân trang nhưng bị validation chặn | Transition chưa đặt `validate="false"` | Bỏ validation cho event phân trang nếu phù hợp |
-| Reset vẫn giữ dữ liệu vừa nhập | Binding xảy ra trước action reset | Dùng `bind="false"` cho event reset |
-| Mở chi tiết làm mất filter | Criteria nằm trong viewScope | Chuyển criteria sang flowScope |
-| Ajax trả về cả trang | Request không được nhận diện là Ajax hoặc fragment chưa cấu hình | Kiểm tra AjaxHandler/view factory và ID fragment |
-| Fragment không cập nhật | ID trong `render fragments` không khớp HTML | Kiểm tra ID chính xác |
-| Truy vấn chạy quá nhiều lần | `on-render` chạy lại mỗi lần render | Giữ action render chỉ đọc và tối ưu truy vấn |
-| Một event ghi dữ liệu hai lần | Side effect không idempotent | Bảo vệ ở service/database |
-| Field ngoài ý muốn bị bind | Không giới hạn binder | Khai báo allow-list property |
-| Transition action sau không chạy | Action trước trả error result | Kiểm tra thứ tự và gom logic vào facade |
-| Nút bị disabled nhưng request vẫn gửi được | Chỉ dựa vào trạng thái UI | Kiểm tra lại điều kiện ở server |
+| Clicking button emits no event | Button is `type="button"` or does not submit form | Use a submit button or an Ajax request emitting the event |
+| Always runs the same event regardless of button | Fixed hidden `_eventId` in the form | Pick one mechanism; remove hidden field when using named buttons |
+| Event does not match transition | `_eventId_...` differs from `on="..."` | Match spelling and case exactly |
+| Event sent but ignored | Current state lacks a matching transition | Check current state and `global-transitions` |
+| Pagination blocked by validation | Transition lacks `validate="false"` | Disable validation on pagination if appropriate |
+| Reset still keeps newly typed values | Binding ran before the reset action | Add `bind="false"` to reset |
+| Opening details loses filters | Criteria stored in `viewScope` | Move criteria to `flowScope` |
+| Ajax returns the full page | Request not recognized as Ajax or fragments not configured | Check `AjaxHandler`/view factory and fragment IDs |
+| Fragment fails to update | ID in `render fragments` mismatches HTML | Verify exact element IDs |
+| Queries run too often | `on-render` re-runs on every render | Keep render actions read-only and optimize queries |
+| One event writes data twice | Non-idempotent side effect | Guard in service/database |
+| Unintended field gets bound | Binder not restricted | Declare property allowlist |
+| Later transition action does not run | Earlier action returned an error outcome | Check order and group logic in a facade |
+| Disabled button still triggers request | Relying only on UI state | Re-verify preconditions on the server |
 
-### 13.1. Chẩn đoán theo thứ tự
+### 13.1. Step-by-Step Diagnosis Order
 
-Khi một nút không tạo hành vi mong đợi:
+When a button does not produce the expected behavior:
 
-1. Kiểm tra nút có thật sự gửi request hay không.
-2. Xem request parameter có `_eventId` hoặc `_eventId_<name>` hay không.
-3. Xác nhận view technology giải mã event theo đúng quy ước.
-4. Xác định flow đang ở state nào.
-5. Kiểm tra state đó có transition `on` khớp event không.
-6. Kiểm tra binding và validation có lỗi không.
-7. Kiểm tra transition action có trả kết quả ngăn việc tiếp tục không.
-8. Nếu state giữ nguyên, kiểm tra `render` và fragment ID.
-9. Nếu state đổi, kiểm tra view của state đích và URL execution.
+1. Check whether the button actually sends an HTTP request.
+2. Inspect request parameters for `_eventId` or `_eventId_<name>`.
+3. Confirm the view technology decodes events using the expected convention.
+4. Determine which state the flow is currently in.
+5. Check whether that state has a transition whose `on` matches the event.
+6. Check for binding or validation errors.
+7. Check whether a transition action returned an outcome preventing continuation.
+8. If the state stayed the same, inspect `render` and fragment IDs.
+9. If the state changed, inspect the target state's view and execution URL.
 
-Không sửa template trước khi xác nhận event đã được Web Flow nhận đúng.
+Do not edit templates before confirming the event was received properly by Web Flow.
 
-## 14. Kiểm thử nhiều event trên cùng view-state
+## 14. Testing Multiple Events on the Same `view-state`
 
-Spring Web Flow cung cấp `AbstractXmlFlowExecutionTests` để kiểm tra flow XML. Có thể dùng `MockExternalContext#setEventId(...)` để phát event và xác nhận state sau khi flow tiếp tục.
+Spring Web Flow provides `AbstractXmlFlowExecutionTests` to test flow XML. You can use `MockExternalContext#setEventId(...)` to fire events and assert the state after the flow resumes.
 
-### 14.1. Test event giữ nguyên state
+### 14.1. Testing an Event That Stays in the Same State
 
-Ví dụ khung test:
+Test skeleton example:
 
 ~~~java
 public void testNextPageKeepsSearchState() {
@@ -722,9 +722,9 @@ public void testNextPageKeepsSearchState() {
 }
 ~~~
 
-Test này xác nhận `nextPage` là event handler không target. Có thể bổ sung assertion cho `criteria.page` tăng lên và service search được gọi với page mới.
+This test verifies that `nextPage` is a targetless event handler. You can add assertions verifying `criteria.page` incremented and the search service was called with the new page.
 
-### 14.2. Test event điều hướng sang state khác
+### 14.2. Testing an Event That Navigates to Another State
 
 ~~~java
 public void testOpenItemGoesToDetails() {
@@ -739,130 +739,130 @@ public void testOpenItemGoesToDetails() {
 }
 ~~~
 
-Đây là minh họa cho event có target. Trong test thực tế, đăng ký stub `catalogService` trong flow builder context để cung cấp item có ID tương ứng.
+This illustrates a targeted event. In a real test, register a stub `catalogService` in the flow builder context to supply the item with that ID.
 
-### 14.3. Ma trận test
+### 14.3. Test Matrix
 
-| ID | State | Event | Kết quả cần xác minh |
+| ID | State | Event | Verification target |
 | --- | --- | --- | --- |
-| V01 | Start | Mở flow | Vào `search`, render kết quả ban đầu |
-| V02 | search | `filter` | Bind model, validate, render kết quả |
-| V03 | search | `nextPage` | Tăng page, vẫn ở search |
-| V04 | search | `previousPage` | Giảm page, không nhỏ hơn 0 |
-| V05 | search | `reset` | Bỏ binding, reset criteria, render lại |
-| V06 | search | `openItem` | Chuyển sang details |
-| V07 | details | `back` | Trở lại search, giữ criteria |
-| V08 | search | Event không tồn tại | Không chuyển state ngoài ý muốn |
-| V09 | search | `filter` với dữ liệu sai | Render lỗi, không dùng kết quả sai |
-| V10 | search | `nextPage` với field chưa hoàn chỉnh | Bỏ validation nhưng vẫn bind |
-| V11 | search | `reset` khi form chưa hợp lệ | Reset vẫn chạy nếu bind=false |
-| V12 | search | `filter` gửi hai lần | Không tạo side effect ghi trùng |
-| V13 | search | Ajax `nextPage` | Chỉ cập nhật fragment yêu cầu |
-| V14 | search | Fragment ID sai | Test phát hiện vùng không được render |
-| V15 | search | Hidden `_eventId` và named button cùng tồn tại | Xác định event decoding thực tế, loại cấu hình xung đột |
-| V16 | details | Global event `help` | Global transition hoạt động |
-| V17 | search | Field ngoài binder | Không bind property ngoài allow-list |
-| V18 | search | `on-render` chạy lại | Dữ liệu view được tải đúng và không phát sinh side effect |
+| V01 | Start | Open flow | Enters `search`, renders initial results |
+| V02 | search | `filter` | Binds model, validates, renders results |
+| V03 | search | `nextPage` | Increments page, stays in `search` |
+| V04 | search | `previousPage` | Decrements page, never below 0 |
+| V05 | search | `reset` | Skips binding, resets criteria, re-renders |
+| V06 | search | `openItem` | Transitions to `details` |
+| V07 | details | `back` | Returns to `search`, keeps criteria |
+| V08 | search | Unknown event | Does not transition unexpectedly |
+| V09 | search | `filter` with invalid data | Renders errors, does not use invalid criteria |
+| V10 | search | `nextPage` with incomplete field | Skips validation while still binding |
+| V11 | search | `reset` on invalid form | Reset still runs when `bind=false` |
+| V12 | search | `filter` sent twice | Produces no duplicate write side effects |
+| V13 | search | Ajax `nextPage` | Updates only requested fragments |
+| V14 | search | Wrong fragment ID | Test detects missing fragment update |
+| V15 | search | Both hidden `_eventId` and named button present | Verify actual event decoding and eliminate conflict |
+| V16 | details | Global event `help` | Global transition works |
+| V17 | search | Field outside binder | Non-allowlisted properties remain unbound |
+| V18 | search | `on-render` re-runs | View data loads properly without side effects |
 
-### 14.4. Kiểm thử flow và kiểm thử HTTP khác nhau
+### 14.4. Flow Tests vs. HTTP Tests
 
-Flow test kiểm tra state machine và event handling. Để xác nhận trình duyệt/Thymeleaf gửi đúng tham số, cần thêm MVC/HTTP integration test:
+Flow tests verify the state machine and event handling. To confirm the browser/Thymeleaf template sends the right parameters, add MVC/HTTP integration tests:
 
-- GET start URL và kiểm tra view được render.
-- Kiểm tra HTML có đúng named button và action URL.
-- POST từng nút và kiểm tra event được giải mã đúng.
-- Nếu bật CSRF, gửi token hợp lệ trong test.
-- Kiểm tra fragment response với Ajax handler thực tế.
-- Kiểm tra dữ liệu form và message sau validation.
+- GET the start URL and check the rendered view.
+- Verify HTML contains the right named buttons and action URL.
+- POST each button and verify the decoded event.
+- If CSRF is enabled, submit a valid token in tests.
+- Check fragment responses with the real Ajax handler.
+- Check preserved form inputs and validation messages.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài A — thêm nút sắp xếp
+### Exercise A — Add Sort Buttons
 
-Thêm nút “Giá tăng dần” và “Giá giảm dần” trên cùng màn hình. Phát event `sortAscending` và `sortDescending`, khai báo hai transition không có `to`, cập nhật `criteria.sort` rồi render lại `resultsPanel`.
+Add "Price Ascending" and "Price Descending" buttons on the same screen. Emit `sortAscending` and `sortDescending`, declare two transitions without `to`, update `criteria.sort`, and re-render `resultsPanel`.
 
-**Đạt khi:** cả hai nút giữ nguyên state search và kết quả có thứ tự đúng.
+**Done when:** both buttons stay in `search` and results appear in the right order.
 
-### Bài B — thêm event xóa từ khóa
+### Exercise B — Add a Clear Keyword Event
 
-Thêm nút “Xóa từ khóa” dùng event `clearKeyword`. Dùng `validate="false"` nếu muốn bind dữ liệu khác nhưng bỏ validation, hoặc `bind="false"` nếu muốn bỏ toàn bộ dữ liệu postback rồi xóa keyword bằng action. Giải thích lựa chọn.
+Add a "Clear Keyword" button using `clearKeyword`. Use `validate="false"` if you want to bind other fields while skipping validation, or `bind="false"` if you want to ignore postback data and clear the keyword via action. Explain your choice.
 
-**Đạt khi:** các field còn lại có hành vi đúng với ý định của người dùng.
+**Done when:** remaining fields behave according to user intent.
 
-### Bài C — hai form trên một view
+### Exercise C — Two Forms on One View
 
-Giữ form lọc riêng và thêm form cho mỗi dòng kết quả để mở chi tiết. Xác minh request của form dòng không vô tình bind lại model tìm kiếm.
+Keep the filter form separate and add a form on each result row to open details. Verify that submitting a row form does not accidentally re-bind the search model.
 
-**Đạt khi:** event `openItem` nhận đúng ID và criteria vẫn được giữ.
+**Done when:** `openItem` receives the right ID and `criteria` remains intact.
 
-### Bài D — fragment Ajax
+### Exercise D — Ajax Fragments
 
-Chuyển phân trang sang Ajax. Transition `nextPage` không có target, gọi action tăng trang và render `resultsPanel,pager`. Xác minh phần header/layout bên ngoài không bị thay thế.
+Switch pagination to Ajax. The targetless `nextPage` transition invokes the page-increment action and renders `resultsPanel,pager`. Verify the outer header/layout is not replaced.
 
-**Đạt khi:** flow vẫn ở state search và chỉ các fragment được yêu cầu cập nhật.
+**Done when:** the flow stays in `search` and only the requested fragments update.
 
-### Bài E — kiểm thử event name
+### Exercise E — Verify Event Names
 
-Đổi tên button `_eventId_filter` thành `_eventId_applyFilter` nhưng chưa đổi XML. Quan sát request và lỗi. Sau đó đồng bộ `on="applyFilter"` và test lại.
+Rename button `_eventId_filter` to `_eventId_applyFilter` without updating XML yet. Observe the request and error. Then align `on="applyFilter"` and re-test.
 
-**Đạt khi:** giải thích được vì sao event name phải khớp transition.
+**Done when:** you can explain why event names must match transitions.
 
-### Bài F — validation riêng cho từng event
+### Exercise F — Per-Event Validation
 
-Thêm validator cho `filter`, nhưng cho phép `nextPage` bỏ validation. Kiểm tra trường hợp người dùng đang nhập từ khóa chưa hoàn chỉnh và vẫn bấm trang kế.
+Add a validator for `filter`, while letting `nextPage` skip validation. Test when a user has typed an incomplete keyword and clicks Next Page.
 
-**Đạt khi:** binding/validation đúng theo từng transition, không bỏ qua validation cho event cần kiểm tra dữ liệu.
+**Done when:** binding/validation follow each transition, without disabling validation for events that require checks.
 
-## 16. Checklist khi thiết kế một view có nhiều event
+## 16. Checklist When Designing a Multi-Event View
 
-- [ ] Mỗi nút có event ID rõ nghĩa và ổn định.
-- [ ] Named submit button dùng đúng prefix `_eventId_`.
-- [ ] Form nhiều nút không có hidden `_eventId` cố định gây ghi đè event.
-- [ ] Mỗi form dùng đúng `flowExecutionUrl`.
-- [ ] Không lồng các HTML form.
-- [ ] Mọi event được khai báo ở state hiện tại hoặc global-transitions.
-- [ ] Event giữ nguyên màn hình dùng transition không target.
-- [ ] Event điều hướng dùng target state hợp lệ.
-- [ ] Binding/validation được chọn riêng theo ý nghĩa từng nút.
-- [ ] Binder giới hạn property được phép cập nhật.
-- [ ] ViewScope và FlowScope đúng vòng đời dữ liệu.
-- [ ] `on-render` chỉ làm công việc an toàn khi render nhiều lần.
-- [ ] Fragment ID trong XML khớp ID trong template.
-- [ ] Ajax integration được cấu hình và kiểm thử thực tế.
-- [ ] Transition action có thứ tự rõ và xử lý error result.
-- [ ] Side effect được bảo vệ bằng transaction/idempotency.
-- [ ] Server kiểm tra quyền và dữ liệu, không dựa vào việc ẩn nút.
-- [ ] Có test cho tất cả event, nhánh lỗi và request HTTP thực tế.
+- [ ] Every button has a clear, stable event ID.
+- [ ] Named submit buttons use the `_eventId_` prefix properly.
+- [ ] Multi-button forms do not include a fixed hidden `_eventId` that overrides events.
+- [ ] Every form posts to `flowExecutionUrl`.
+- [ ] No nested HTML forms.
+- [ ] Every event is declared in the current state or `global-transitions`.
+- [ ] In-screen events use targetless transitions.
+- [ ] Navigating events point to valid target states.
+- [ ] Binding/validation settings are chosen per button intent.
+- [ ] Binder restricts updatable properties.
+- [ ] `viewScope` and `flowScope` match data lifetimes.
+- [ ] `on-render` performs only operations safe for repeated renders.
+- [ ] Fragment IDs in XML match template IDs.
+- [ ] Ajax integration is configured and tested end-to-end.
+- [ ] Transition actions have clear ordering and error handling.
+- [ ] Side effects are protected by transactions and idempotency.
+- [ ] Server checks permissions and data rather than relying on hidden/disabled buttons.
+- [ ] Tests cover all events, error branches, and real HTTP requests.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. Một view-state có thể có bao nhiêu transition?** Có thể có nhiều transition, mỗi transition xử lý một event khác nhau.
+**1. How many transitions can a `view-state` have?** It can have multiple transitions, each handling a different event.
 
-**2. Named button gửi event bằng cách nào?** Web Flow tìm request parameter có tên bắt đầu bằng `_eventId_` và dùng phần còn lại làm event ID.
+**2. How does a named button send an event?** Web Flow looks for a request parameter starting with `_eventId_` and uses the remainder as the event ID.
 
-**3. Khi nào dùng hidden `_eventId`?** Khi form chỉ phát một event; tránh kết hợp nó với named buttons trong cùng form.
+**3. When should you use a hidden `_eventId`?** When a form emits only a single event; avoid combining it with named buttons in the same form.
 
-**4. Transition không có `to` làm gì?** Xử lý event nhưng giữ nguyên state, sau đó render lại view hoặc fragment.
+**4. What does a transition without `to` do?** Handles the event while staying in the same state, then re-renders the view or fragments.
 
-**5. `render fragments` nhận giá trị gì?** ID của phần tử trong view cần cập nhật; có thể có nhiều ID phân tách bằng dấu phẩy.
+**5. What value does `render fragments` take?** Element IDs in the view to update; multiple IDs can be comma-separated.
 
-**6. `bind=false` khác `validate=false` thế nào?** `bind=false` bỏ binding và validation; `validate=false` vẫn bind nhưng bỏ validation.
+**6. How does `bind="false"` differ from `validate="false"`?** `bind="false"` skips both binding and validation; `validate="false"` still binds while skipping validation.
 
-**7. `on-render` có chạy lại khi render fragment không?** Có; render actions được gọi ở lần render ban đầu và các lần refresh/partial re-render.
+**7. Does `on-render` run again when rendering fragments?** Yes; render actions execute on initial render as well as refreshes and partial re-renders.
 
-**8. Khi nào dùng flowScope thay viewScope?** Khi dữ liệu cần tồn tại qua nhiều view-state; viewScope bị hủy khi rời view-state.
+**8. When should you use `flowScope` instead of `viewScope`?** When data must survive across multiple view-states; `viewScope` is destroyed when leaving the view-state.
 
-**9. Global transition phù hợp với event nào?** Event có cùng ý nghĩa trên mọi view, như help hoặc logout.
+**9. Which events fit global transitions?** Events with the exact same meaning across every view, such as help or logout.
 
-**10. Vì sao không đặt thao tác ghi trong on-render?** Vì render có thể chạy nhiều lần do refresh/Ajax, dễ lặp side effect.
+**10. Why should write operations not go into `on-render`?** Because rendering can execute repeatedly due to refreshes or Ajax, easily duplicating side effects.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-1. [Spring Web Flow 3.0.2 Reference — Defining View Transitions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — transition actions, global transitions, event handlers và fragment rendering.
-2. [Spring Web Flow 3.0.2 Reference — Signaling an Event from a View](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — named HTML button, hidden event parameter và link event.
-3. [Spring Web Flow 3.0.2 Reference — Binding to a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — view-to-model binding và validation lifecycle.
-4. [Spring Web Flow 3.0.2 Reference — Suppressing Binding and Validation](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `bind="false"` và `validate="false"`.
-5. [Spring Web Flow 3.0.2 Reference — View Scope](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — vòng đời viewScope và biến trong view-state.
-6. [Spring Web Flow 3.0.2 Reference — Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `AbstractXmlFlowExecutionTests`, `MockExternalContext` và kiểm thử event.
+1. [Spring Web Flow 3.0.2 Reference — Defining View Transitions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — transition actions, global transitions, event handlers, and fragment rendering.
+2. [Spring Web Flow 3.0.2 Reference — Signaling an Event from a View](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — named HTML buttons, hidden event parameters, and link events.
+3. [Spring Web Flow 3.0.2 Reference — Binding to a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — view-to-model binding and validation lifecycle.
+4. [Spring Web Flow 3.0.2 Reference — Suppressing Binding and Validation](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `bind="false"` and `validate="false"`.
+5. [Spring Web Flow 3.0.2 Reference — View Scope](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `viewScope` lifecycle and variables inside `view-state`.
+6. [Spring Web Flow 3.0.2 Reference — Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `AbstractXmlFlowExecutionTests`, `MockExternalContext`, and testing events.
 
-**Điểm cần nhớ:** Một `view-state` có thể nhận nhiều event từ nhiều nút hoặc nhiều form. Transition có `to` điều hướng sang state khác; transition không có `to` xử lý event ngay tại màn hình và có thể render lại một hoặc nhiều fragment. Chọn đúng event ID, binding/validation, scope và render lifecycle sẽ giúp một màn hình xử lý nhiều thao tác mà vẫn giữ flow dễ hiểu và dễ kiểm thử.
+**Key takeaway:** A single `view-state` can receive multiple events from multiple buttons or multiple forms. A transition with `to` navigates to another state; a transition without `to` handles the event right on the screen and can re-render one or more fragments. Choosing the right event IDs, binding/validation settings, scopes, and render lifecycle lets one screen handle many actions while keeping the flow clear and testable.

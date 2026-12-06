@@ -1,52 +1,52 @@
-# Kiểm chứng thứ tự và bản ghi trùng trong thời gian rebalance
+# Verifying Ordering and Duplicate Records During Rebalance
 
-Kafka giữ thứ tự record trong từng partition theo offset. Khi consumer group rebalance, quyền sở hữu partition được chuyển từ consumer này sang consumer khác; consumer mới tiếp tục đọc từ offset đã commit gần nhất. Nếu consumer cũ đã thực hiện tác động nghiệp vụ nhưng chưa commit offset trước khi mất partition, consumer mới có thể đọc lại record đó. Đây là nguyên nhân phổ biến tạo bản ghi xử lý trùng trong mô hình at-least-once.
+Kafka guarantees record ordering within each partition by offset. When a consumer group rebalances, partition ownership transfers from one consumer to another; the new consumer resumes reading from the most recently committed offset. If the old consumer applied business effects without committing offsets before losing the partition, the new consumer may re-read that record. This is a common cause of duplicate processing under at-least-once semantics.
 
-Rebalance tự nó không đảo thứ tự record trong log partition. Hiện tượng nhìn thấy record hoàn tất sai thứ tự thường xuất phát từ việc ứng dụng xử lý bất đồng bộ nhiều record cùng partition, để tác vụ cũ tiếp tục chạy sau khi partition đã bị revoke, hoặc commit offset vượt qua record chưa xử lý xong. Vì vậy, khi kiểm chứng cần theo dõi đồng thời `eventId`, sequence nghiệp vụ, partition, offset, consumer ID, thời điểm xử lý và committed offset.
+Rebalancing itself does not reorder records in the partition log. Observed out-of-order completion typically stems from the application processing multiple records of the same partition asynchronously, allowing stale tasks to continue running after partition revocation, or committing offsets past unfinished records. Therefore, verification requires simultaneously tracking `eventId`, business sequence, partition, offset, consumer ID, processing timestamps, and committed offsets.
 
-Bài này xây dựng một kịch bản Java/Kafka để tạo rebalance có chủ đích, ghi log vòng đời partition, phát hiện duplicate bằng `eventId`, kiểm tra ordering theo key và phân tích cửa sổ giữa xử lý nghiệp vụ với commit offset. Nội dung áp dụng cho hệ thống KAFKA dùng Java/Spring Kafka, nơi consumer cần duy trì tính đúng đắn khi scale in/out, restart hoặc gặp lỗi đột ngột.
+This article builds a Java/Kafka scenario to induce intentional rebalances, log partition lifecycle events, detect duplicates via `eventId`, verify per-key ordering, and analyze the window between business processing and offset commits. The material applies to KAFKA systems using Java/Spring Kafka where consumers must maintain correctness during scale-in/out, restarts, or sudden failures.
 
-## 1. Rebalance ảnh hưởng đến quyền sở hữu partition
+## 1. How Rebalancing Affects Partition Ownership
 
-Một consumer group chia các partition của topic cho các consumer member. Trong cùng một group, tại một thời điểm, một partition chỉ được gán cho tối đa một member theo assignment hiện hành. Khi thành viên tham gia/rời group, subscription thay đổi hoặc coordinator phát hiện member không còn hoạt động, group có thể rebalance để phân phối lại partition.
+A consumer group divides topic partitions among its consumer members. Within the same group, at any moment, a partition is assigned to at most one member under the active assignment. When members join/leave the group, subscriptions change, or the coordinator detects an inactive member, the group may rebalance to redistribute partitions.
 
-Quá trình tổng quát:
+General sequence:
 
-1. Group coordinator phát hiện cần thay đổi assignment.
-2. Consumer cũ nhận thông báo revoke đối với partition sẽ được thu hồi (phạm vi revoke phụ thuộc assignor).
-3. Consumer cũ nên hoàn tất công việc đang xử lý an toàn và commit offset của những record đã xử lý thành công.
-4. Group tạo assignment mới và thông báo partition được giao cho consumer mới.
-5. Consumer mới đọc tiếp từ committed offset của group; nếu record đã xử lý nhưng offset chưa commit, record có thể được giao lại.
+1. The group coordinator detects an assignment change is needed.
+2. The old consumer receives a revocation notice for partitions being taken away (revocation scope depends on the assignor).
+3. The old consumer should safely finish in-flight work and commit offsets of successfully processed records.
+4. The group generates a new assignment and notifies the new consumer of assigned partitions.
+5. The new consumer resumes from the group's committed offset; if records were processed without committing offsets, those records may be redelivered.
 
 ```mermaid
 sequenceDiagram
     participant C1 as Consumer A
     participant K as Kafka / Group coordinator
     participant C2 as Consumer B
-    C1->>K: Poll và xử lý partition P0
-    Note over C1: Xử lý record offset 120
+    C1->>K: Poll and process partition P0
+    Note over C1: Process record offset 120
     K-->>C1: Rebalance, revoke P0
-    C1->>K: Commit next offset 121 (nếu xử lý đã xong)
+    C1->>K: Commit next offset 121 (if processing finished)
     K-->>C2: Assign P0
-    C2->>K: Fetch từ committed offset
-    K-->>C2: Record tiếp theo từ offset 121
+    C2->>K: Fetch from committed offset
+    K-->>C2: Next record starting at offset 121
 ```
 
-Nếu bước commit không xảy ra, Consumer B có thể nhận lại offset 120. Điều này không có nghĩa Kafka đã ghi hai bản sao của record trong log; đây là một lần giao hoặc xử lý lại cùng một record. Phân biệt `duplicate record in Kafka log` với `duplicate processing` là điều quan trọng khi điều tra.
+If the commit step does not happen, Consumer B may re-receive offset 120. This does not mean Kafka wrote two copies of the record in the log; it is a redelivery or re-execution of the same record. Distinguishing a `duplicate record in Kafka log` from `duplicate processing` is essential during investigations.
 
-## 2. Ordering được bảo đảm ở phạm vi nào?
+## 2. At What Scope Is Ordering Guaranteed?
 
-Kafka bảo đảm thứ tự đọc trong một partition theo offset. Mỗi partition là một log có thứ tự. Kafka không cung cấp thứ tự tổng thể giữa các partition của cùng topic.
+Kafka guarantees read order within a single partition by offset. Each partition is an ordered log. Kafka does not provide global ordering across partitions of the same topic.
 
-| Phạm vi | Bảo đảm / giới hạn |
+| Scope | Guarantee / Limitation |
 |---|---|
-| Một partition | Record được lưu và fetch theo thứ tự offset |
-| Cùng key với partitioner ổn định | Thường được định tuyến vào cùng partition, do đó có thể giữ thứ tự theo key |
-| Nhiều key ở nhiều partition | Không có thứ tự tổng thể giữa các partition |
-| Nhiều consumer xử lý song song | Thứ tự hoàn tất tác vụ có thể khác thứ tự record được poll nếu ứng dụng tự tạo concurrency |
-| Rebalance | Không tự đảo thứ tự log, nhưng có thể giao lại record chưa commit và làm hai tác vụ cũ/mới chồng lấn nếu ứng dụng không dừng in-flight work |
+| Single partition | Records are stored and fetched in offset order |
+| Same key with stable partitioner | Routed to the same partition, thus preserving per-key ordering |
+| Multiple keys across partitions | No global ordering across partitions |
+| Concurrent multi-consumer processing | Task completion order may differ from polled order if the application introduces concurrency |
+| Rebalance | Does not reorder log entries, yet can redeliver uncommitted records and overlap old/new tasks if the application fails to stop in-flight work |
 
-Ví dụ producer gửi các thay đổi của một đơn hàng với key `orderId=ORD-1001`:
+For example, a producer sends order state changes with key `orderId=ORD-1001`:
 
 | Sequence | Key | Value | Partition |
 |---:|---|---|---:|
@@ -55,32 +55,32 @@ Ví dụ producer gửi các thay đổi của một đơn hàng với key `orde
 | 3 | `ORD-1001` | `PACKED` | 2 |
 | 4 | `ORD-1001` | `SHIPPED` | 2 |
 
-Nếu producer dùng cùng key và partition mapping không thay đổi, các event này được ghi vào cùng partition. Consumer có thể xác nhận thứ tự bằng offset và sequence. Nếu producer không đặt key hoặc dùng key thay đổi, event của cùng đơn hàng có thể đi đến partition khác nhau và không có ordering liên partition.
+If the producer uses the same key and partition mapping does not change, these events are written to the same partition. Consumers can verify order using offsets and sequences. If the producer omits keys or changes keys, events for the same order can land in different partitions and lose cross-partition ordering.
 
-Lưu ý khi tăng số partition: với partitioner mặc định, thay đổi số partition có thể làm key được định tuyến đến partition khác trong các lần gửi sau. Nếu cần ordering dài hạn theo thực thể qua các lần thay đổi topology, phải có kế hoạch partitioning và migration phù hợp, không chỉ dựa vào key một cách mặc định.
+Note on increasing partition counts: with the default partitioner, changing the partition count can route keys to different partitions for subsequent sends. If long-term per-entity ordering across topology changes is required, design an explicit partitioning and migration plan rather than relying implicitly on keys.
 
-## 3. Phân biệt duplicate do rebalance với duplicate do producer
+## 3. Distinguishing Rebalance Duplicates from Producer Duplicates
 
-Một `eventId` xuất hiện nhiều lần trong log Kafka và một `eventId` được consumer xử lý nhiều lần là hai hiện tượng khác nhau.
+An `eventId` appearing multiple times in the Kafka log and an `eventId` being processed multiple times by consumers are two distinct phenomena.
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| Cùng `eventId` có nhiều offset trong log | Producer gửi lại ở tầng ứng dụng, retry không idempotent hoặc upstream phát lại | Đọc log theo partition, so sánh offset và timestamp của eventId |
-| Cùng `eventId`, cùng partition/offset được log xử lý nhiều lần | Consumer đọc lại sau khi offset chưa commit hoặc log xử lý bị ghi lặp | So sánh log consumer với committed offset và các mốc revoke/assign |
-| Hai consumer ghi nhận cùng event gần nhau | Consumer cũ tiếp tục xử lý async sau revoke trong khi consumer mới đọc lại từ committed offset | Log consumer ID, generation/assignment, task start/end và offset commit |
-| Event hoàn tất theo sequence 2 rồi sequence 1 | Xử lý song song không tuần tự trong cùng partition hoặc tác vụ cũ chồng lấn sau rebalance | So sánh thứ tự poll, start/end processing và sequence theo key |
+| Same `eventId` at multiple offsets in the log | Application-layer producer resends, non-idempotent retries, or upstream replay | Read log by partition; compare offsets and timestamps of the eventId |
+| Same `eventId`, same partition/offset logged as processed multiple times | Consumer re-read after uncommitted offset or duplicate processing logs | Compare consumer logs against committed offsets and revoke/assign timestamps |
+| Two consumers record the same event closely together | Old consumer kept processing asynchronously after revocation while new consumer re-read from committed offset | Log consumer ID, generation/assignment, task start/end, and offset commits |
+| Events finish as sequence 2 then sequence 1 | Non-sequential parallel processing within the same partition or overlapping old tasks post-rebalance | Compare poll order, processing start/end, and per-key sequences |
 
-Producer idempotence (`enable.idempotence=true`) giúp Kafka nhận biết retry protocol của cùng producer session để tránh duplicate do retry ở tầng producer trong các điều kiện được hỗ trợ. Nó không ngăn consumer xử lý lại record khi offset chưa được commit. Consumer vẫn cần commit đúng thời điểm và xử lý nghiệp vụ idempotent nếu không thể giao dịch nguyên tử giữa Kafka offset và hệ thống ngoài.
+Producer idempotence (`enable.idempotence=true`) helps Kafka recognize protocol retries within the same producer session to avoid producer-layer retry duplicates under supported conditions. It does not prevent consumers from reprocessing records when offsets go uncommitted. Consumers still need timely commits and idempotent business processing when Kafka offsets cannot commit atomically with external systems.
 
-## 4. Tạo dữ liệu kiểm chứng có eventId và sequence
+## 4. Generating Verification Data with eventId and sequence
 
-Mỗi event cần có ba thông tin:
+Each event should carry three fields:
 
-- `eventId`: UUID duy nhất cho từng lần phát sinh event, dùng phát hiện cùng event được xử lý nhiều lần.
-- `orderId`: key ổn định, dùng giữ các event của cùng đơn hàng trong cùng partition.
-- `sequence`: số tăng dần theo từng `orderId`, dùng phát hiện sai thứ tự nghiệp vụ.
+- `eventId`: unique UUID per event emission, used to detect when the same event is processed multiple times.
+- `orderId`: stable key, keeping events of the same order in the same partition.
+- `sequence`: monotonically increasing number per `orderId`, used to detect business out-of-order execution.
 
-Mô hình event:
+Event model:
 
 ```java
 package com.example.kafkalab.event;
@@ -97,7 +97,7 @@ public record OrderLifecycleEvent(
 }
 ```
 
-Producer dùng `orderId` làm key và bật idempotence:
+Producer using `orderId` as the key with idempotence enabled:
 
 ```java
 import com.example.kafkalab.event.OrderLifecycleEvent;
@@ -155,13 +155,13 @@ producer.flush();
 producer.close();
 ```
 
-Đoạn mã cần các import tương ứng từ `java.util`, `java.time`, Jackson và Kafka Producer API. Trong project thực tế, quản lý producer bằng try-with-resources hoặc lifecycle của ứng dụng; ví dụ trên gọi `flush()` trước khi đóng để chờ các lần gửi đã xếp hàng được hoàn tất.
+The snippet requires the corresponding imports from `java.util`, `java.time`, Jackson, and the Kafka Producer API. In real projects, manage producers via try-with-resources or application lifecycle; the example calls `flush()` before closing to wait for queued sends to complete.
 
-Với thử nghiệm nhiều đơn hàng, tạo một bộ đếm sequence riêng cho mỗi `orderId`. Không dùng một sequence toàn cục rồi so sánh giữa các partition, vì thứ tự tổng thể giữa partition không được Kafka bảo đảm.
+When testing multiple orders, maintain a separate sequence counter per `orderId`. Do not use a single global sequence across partitions, as cross-partition global ordering is not guaranteed by Kafka.
 
-## 5. Chuẩn bị topic và consumer group thử nghiệm
+## 5. Preparing the Test Topic and Consumer Group
 
-Tạo topic ba partition, replication factor phù hợp với số broker lab:
+Create a three-partition topic with a replication factor matching your lab broker count:
 
 ```bash
 kafka-topics.sh \
@@ -172,11 +172,11 @@ kafka-topics.sh \
   --replication-factor 1
 ```
 
-Nếu cluster có ít nhất ba broker và cần kiểm chứng replication cùng rebalance, có thể dùng replication factor ba. Với lab một broker, replication factor một chỉ đủ kiểm tra consumer group và ordering, không kiểm tra broker failure.
+If the cluster has at least three brokers and you need to verify replication alongside rebalances, use a replication factor of three. On a single-broker lab, replication factor one suffices to test consumer groups and ordering, not broker failures.
 
-Consumer dùng chung group ID, ví dụ `order-lifecycle-audit`. Bắt đầu với một consumer để nó nhận cả ba partition. Sau đó khởi động consumer thứ hai với cùng group ID để kích hoạt rebalance và phân phối lại partition. Dừng consumer thứ hai rồi khởi động lại cũng tạo các lần chuyển assignment khác nhau.
+Consumers share a common group ID, e.g., `order-lifecycle-audit`. Start with one consumer so it receives all three partitions. Then start a second consumer with the same group ID to trigger a rebalance and partition redistribution. Stopping and restarting the second consumer creates additional assignment handovers.
 
-Kiểm tra assignment và trạng thái group:
+Check assignments and group state:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -185,11 +185,11 @@ kafka-consumer-groups.sh \
   --group order-lifecycle-audit
 ```
 
-Lệnh cho biết member, client ID, partition assignment, current offset, log end offset và lag. Thực hiện lệnh trong khi hai consumer đang chạy và sau khi rebalance ổn định để đối chiếu member sở hữu từng partition.
+This command reports members, client IDs, partition assignments, current offsets, log end offsets, and lag. Run it while two consumers are active and after rebalances settle to verify which member owns each partition.
 
-## 6. Consumer Java ghi nhận revoke, assign và commit
+## 6. Java Consumer Recording Revoke, Assign, and Commit
 
-Consumer mẫu xử lý record tuần tự trên consumer thread, tắt auto commit và lưu next offset sau mỗi record thành công. Khi partition bị revoke, consumer commit offset cuối cùng đã xử lý thành công của chính các partition đó. Khi partition đã bị mất quyền sở hữu (`onPartitionsLost`), consumer không cố commit offset cũ.
+The sample consumer processes records sequentially on the consumer thread, disables auto-commit, and saves the next offset after each successful record. When partitions are revoked, the consumer commits the last successfully processed offset for only those partitions. When partitions have already lost ownership (`onPartitionsLost`), the consumer does not attempt to commit old offsets.
 
 ```java
 package com.example.kafkalab.consumer;
@@ -345,13 +345,13 @@ public class RebalanceAuditConsumer {
 }
 ```
 
-Ví dụ giả định xử lý nghiệp vụ đồng bộ trong consumer thread. `nextOffsets` chỉ được cập nhật sau khi xử lý thành công; offset commit là `record.offset() + 1` vì Kafka lưu vị trí kế tiếp cần đọc. Khi một partition bị revoke, callback chỉ commit các offset đã xử lý của partition đó. Với cooperative rebalance, callback có thể chỉ nhận một phần partition bị thu hồi, vì vậy không xóa trạng thái của những partition vẫn được giữ.
+The example assumes synchronous business processing on the consumer thread. `nextOffsets` is updated only after processing succeeds; the committed offset is `record.offset() + 1` because Kafka stores the next position to read. When a partition is revoked, the callback commits offsets only for that partition. With cooperative rebalance, the callback may receive only a subset of revoked partitions, so do not clear state for partitions still retained.
 
-`onPartitionsLost` được gọi trong những tình huống consumer không còn bảo đảm quyền sở hữu partition. Khi đã mất quyền sở hữu, không nên cố commit trạng thái cũ. API này có trong các phiên bản Kafka client hiện đại; nếu dùng client cũ hơn, cần kiểm tra phiên bản và áp dụng callback phù hợp.
+`onPartitionsLost` is invoked in situations where the consumer no longer has guaranteed partition ownership. Once ownership is lost, do not attempt to commit old state. This API is available in modern Kafka client versions; if using an older client, check your version and apply appropriate callbacks.
 
-### 6.1. Ghi nhận rebalance bằng Spring Kafka
+### 6.1. Recording Rebalances with Spring Kafka
 
-Với `@KafkaListener`, có thể gắn `ConsumerAwareRebalanceListener` vào listener container để ghi nhận các giai đoạn trước commit, sau commit, assign và lost. Ví dụ cấu hình listener container:
+With `@KafkaListener`, you can attach a `ConsumerAwareRebalanceListener` to the listener container to log pre-commit, post-commit, assign, and lost phases. Listener container configuration example:
 
 ```java
 import org.apache.kafka.clients.consumer.Consumer;
@@ -409,7 +409,7 @@ public class RebalanceListenerConfiguration {
 }
 ```
 
-Gắn factory vào listener:
+Attaching the factory to the listener:
 
 ```java
 @KafkaListener(
@@ -417,25 +417,25 @@ Gắn factory vào listener:
         groupId = "order-lifecycle-audit",
         containerFactory = "auditContainerFactory")
 public void onMessage(String payload) {
-    // Xử lý đồng bộ và idempotent theo eventId.
+    // Process synchronously and idempotently by eventId.
 }
 ```
 
-Với `AckMode.RECORD`, container xác nhận offset sau khi listener xử lý thành công từng record. `onPartitionsRevokedBeforeCommit` và `onPartitionsRevokedAfterCommit` giúp quan sát thời điểm trước/sau lần commit khi partition được thu hồi. Không cần tự commit lại trong callback nếu container đã quản lý acknowledgement; hãy cấu hình ack mode rõ ràng và xác minh hành vi với phiên bản Spring Kafka đang dùng. Dù dùng `RECORD`, crash sau side effect nhưng trước khi commit vẫn có thể tạo replay, vì vậy consumer vẫn cần idempotency.
+With `AckMode.RECORD`, the container acknowledges the offset after the listener successfully processes each record. `onPartitionsRevokedBeforeCommit` and `onPartitionsRevokedAfterCommit` reveal the pre- and post-commit points when partitions are revoked. You do not need to commit manually inside the callback if the container already manages acknowledgements; configure the ack mode explicitly and verify behavior with your Spring Kafka version. Even with `RECORD`, crashing after a side effect but before committing can still cause replay, so consumers still require idempotency.
 
-Trong ứng dụng thật, nên xử lý `CommitFailedException` và lỗi khi commit trong callback theo chính sách vận hành. Không được tiếp tục giả định offset đã commit nếu commit thất bại. Consumer mới có thể đọc lại record chưa được xác nhận.
+In real applications, handle `CommitFailedException` and commit errors inside callbacks according to operational policy. Never continue assuming offsets are committed if the commit failed. The new consumer may re-read unconfirmed records.
 
-## 7. Vì sao xử lý xong nhưng chưa commit tạo duplicate?
+## 7. Why Completing Processing Without Committing Creates Duplicates
 
-Giả sử consumer A đọc record offset 120:
+Suppose consumer A reads record offset 120:
 
-1. Consumer A gọi database và cập nhật đơn hàng thành `PAID`.
-2. Database commit thành công.
-3. Trước khi consumer A commit Kafka offset 121, tiến trình bị kill hoặc partition bị revoke.
-4. Consumer B được gán partition và đọc từ committed offset gần nhất là 120.
-5. Consumer B thực hiện lại cập nhật `PAID` cho cùng event.
+1. Consumer A calls the database and updates the order to `PAID`.
+2. The database transaction commits successfully.
+3. Before consumer A commits Kafka offset 121, the process is killed or the partition is revoked.
+4. Consumer B is assigned the partition and reads from the latest committed offset, 120.
+5. Consumer B repeats the `PAID` update for the same event.
 
-Kafka đang cung cấp at-least-once: record chưa được commit có thể được giao lại. Nếu thao tác database không idempotent, ví dụ cộng tiền vào số dư mà không kiểm tra `eventId`, tác động nghiệp vụ có thể bị nhân đôi.
+Kafka provides at-least-once delivery: uncommitted records can be redelivered. If the database operation is not idempotent—for instance, crediting a balance without checking `eventId`—the business effect can be applied twice.
 
 ```mermaid
 sequenceDiagram
@@ -445,57 +445,57 @@ sequenceDiagram
     participant B as Consumer B
     A->>K: Fetch offset 120
     A->>DB: Apply event 120
-    DB-->>A: Commit thành công
-    Note over A,K: A bị dừng trước khi commit offset 121
+    DB-->>A: Commit succeeds
+    Note over A,K: A stops before committing offset 121
     K-->>B: Reassign partition
-    B->>K: Fetch từ offset đã commit 120
-    K-->>B: Gửi lại offset 120
-    B->>DB: Apply event 120 lần nữa
+    B->>K: Fetch from committed offset 120
+    K-->>B: Redeliver offset 120
+    B->>DB: Apply event 120 again
 ```
 
-Nếu consumer commit offset 121 trước khi cập nhật database, sự cố ở khoảng giữa commit và database write có thể làm mất tác động nghiệp vụ: Kafka sẽ không giao lại record 120 dù database chưa được cập nhật. Vì vậy, với tác động ngoài Kafka, thứ tự thường là xử lý nghiệp vụ thành công rồi mới commit offset, kết hợp idempotency để chịu được replay.
+If the consumer commits offset 121 before updating the database, a failure between commit and database write can lose the business effect: Kafka will not redeliver record 120 even though the database was never updated. Therefore, for external side effects, the standard order is to complete business processing first and then commit offsets, combined with idempotency to tolerate replay.
 
-## 8. Đo duplicate và ordering từ log
+## 8. Measuring Duplicates and Ordering from Logs
 
-Để kiểm chứng, thu thập tối thiểu các trường:
+For verification, collect at least these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `eventId` | Nhận diện cùng một event được xử lý nhiều lần |
-| `orderId` | Nhóm event thuộc cùng thực thể và key Kafka |
-| `sequence` | Phát hiện sai thứ tự nghiệp vụ theo orderId |
-| `topic`, `partition`, `offset` | Xác định vị trí record trong log |
-| `consumerId` | Biết member nào đã xử lý record |
-| `processStart`, `processEnd` | Nhận biết tác vụ cũ/mới có chồng lấn và thứ tự hoàn tất |
-| `commitOffset` | Xác định vị trí đã được group xác nhận |
-| `rebalanceEvent` | Liên kết revoke/assign/lost với thời điểm xử lý |
+| `eventId` | Identify the same event being processed multiple times |
+| `orderId` | Group events belonging to the same entity and Kafka key |
+| `sequence` | Detect out-of-order business execution per `orderId` |
+| `topic`, `partition`, `offset` | Pinpoint record position in the log |
+| `consumerId` | Identify which member processed the record |
+| `processStart`, `processEnd` | Detect overlapping old/new tasks and completion order |
+| `commitOffset` | Identify the position confirmed by the group |
+| `rebalanceEvent` | Correlate revoke/assign/lost with processing timestamps |
 
-Các phép kiểm tra:
+Checks to run:
 
-1. **Duplicate processing:** nhóm log theo `eventId`; nếu cùng eventId có nhiều lần `PROCESS_DONE`, consumer đã xử lý lặp.
-2. **Duplicate trong log:** nhóm record Kafka theo `eventId`; nếu cùng eventId có nhiều offset, producer/upstream đã ghi nhiều record.
-3. **Ordering trong partition:** sắp theo offset và kiểm tra sequence của cùng key tăng theo quy tắc nghiệp vụ.
-4. **Ordering hoàn tất:** sắp theo `processEnd`; nếu sequence sau hoàn tất trước sequence trước, ứng dụng đã tạo xử lý song song hoặc tác vụ chồng lấn.
-5. **Replay sau rebalance:** tìm eventId được xử lý bởi consumer A trước revoke và bởi consumer B sau assign, rồi so sánh offset commit tại thời điểm chuyển giao.
-6. **Missing event:** so sánh tập eventId producer đã nhận ack thành công với tập eventId consumer đã xử lý sau khi lag về 0.
+1. **Duplicate processing:** group logs by `eventId`; if the same `eventId` has multiple `PROCESS_DONE` entries, the consumer processed it repeatedly.
+2. **Duplicates in log:** group Kafka records by `eventId`; if the same `eventId` appears at multiple offsets, the producer/upstream wrote multiple records.
+3. **In-partition ordering:** sort by offset and verify sequences for the same key increase according to business rules.
+4. **Completion ordering:** sort by `processEnd`; if a later sequence finishes before an earlier sequence, the application introduced parallel processing or overlapping stale tasks.
+5. **Post-rebalance replay:** find `eventId`s processed by consumer A before revoke and by consumer B after assign, then compare the committed offset at handover time.
+6. **Missing events:** compare the set of `eventId`s successfully acknowledged by the producer against the set of `eventId`s processed by consumers once lag reaches 0.
 
-Không kết luận mất dữ liệu chỉ từ sequence bị nhảy. Producer có thể không phát một sequence, hoặc event bị gửi thất bại. Tập đối chiếu chuẩn phải là các eventId đã được producer xác nhận thành công, hoặc một manifest dữ liệu thử nghiệm đã biết trước.
+Do not conclude data loss solely from a gap in sequence numbers. The producer may have skipped emitting a sequence, or an event send may have failed. The ground-truth baseline must be the `eventId`s acknowledged by the producer or a known test data manifest.
 
-## 9. Tạo rebalance có chủ đích trong lab
+## 9. Inducing Intentional Rebalances in the Lab
 
-Chạy thử theo trình tự:
+Run the experiment in this sequence:
 
-1. Tạo topic `order-lifecycle-lab` với ba partition và phát 100 event cho cùng `orderId=ORD-1001`, sequence từ 1 đến 100.
-2. Khởi động Consumer A với group `order-lifecycle-audit`; xác nhận A nhận các partition và bắt đầu xử lý.
-3. Tăng thời gian xử lý có kiểm soát, ví dụ 200 ms mỗi record, để dễ quan sát revoke/assign và consumer lag.
-4. Trong khi A đang xử lý, khởi động Consumer B với cùng group ID. Quan sát callback `onPartitionsRevoked` và `onPartitionsAssigned`.
-5. Dừng Consumer B một cách graceful, rồi khởi động lại. Quan sát các lần phân phối lại.
-6. Lặp lại thử nghiệm bằng cách dừng cưỡng bức một consumer trong lab để mô phỏng mất tiến trình trước khi commit. Nếu chạy bằng Docker Compose, dùng `docker compose kill <consumer-service>`; nếu chạy tiến trình Java trực tiếp trên Windows, có thể dùng `Stop-Process -Id <pid> -Force`.
-7. Đối chiếu eventId, sequence, offset, consumerId và committed offset sau khi group ổn định.
+1. Create topic `order-lifecycle-lab` with three partitions and produce 100 events for the same `orderId=ORD-1001`, sequences 1 through 100.
+2. Start Consumer A in group `order-lifecycle-audit`; verify A receives all partitions and begins processing.
+3. Add a controlled processing delay, e.g., 200 ms per record, to easily observe revoke/assign and consumer lag.
+4. While A is processing, start Consumer B with the same group ID. Observe `onPartitionsRevoked` and `onPartitionsAssigned` callbacks.
+5. Stop Consumer B gracefully, then restart it. Observe the reassignments.
+6. Repeat the test by forcibly killing a consumer in the lab to simulate process loss before commit. When running with Docker Compose, use `docker compose kill <consumer-service>`; when running Java processes directly on Windows, use `Stop-Process -Id <pid> -Force`.
+7. Correlate `eventId`, sequence, offset, `consumerId`, and committed offsets once the group stabilizes.
 
-Để tạo cửa sổ duplicate có chủ đích, thêm một khoảng chờ chỉ trong lab sau khi tác động nghiệp vụ đã hoàn tất nhưng trước lần commit offset kế tiếp. Dừng consumer trong khoảng chờ này. Khi consumer khác nhận partition, record chưa commit sẽ được đọc lại. Không dùng kỹ thuật này trên hệ thống production.
+To create an intentional duplicate window, add a wait—only in the lab—after the business effect finishes and before the next offset commit. Kill the consumer during that window. When another consumer picks up the partition, the uncommitted record will be re-read. Never use this technique in production systems.
 
-Có thể theo dõi group trong lúc thử nghiệm:
+You can monitor the group during the experiment:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -504,53 +504,53 @@ kafka-consumer-groups.sh \
   --group order-lifecycle-audit
 ```
 
-Sau khi mọi consumer đã ổn định, đợi consumer lag về 0 rồi xuất log xử lý để phân tích. Nếu dùng console consumer, nhớ dùng group ID riêng cho lần audit hoặc không thay đổi committed offset của group đang được thử nghiệm.
+Once all consumers stabilize, wait for consumer lag to reach 0 and export processing logs for analysis. If using a console consumer, use a separate group ID for auditing so you do not alter committed offsets of the group under test.
 
-## 10. Eager và cooperative rebalance
+## 10. Eager and Cooperative Rebalance
 
-Hai kiểu phân phối ảnh hưởng đến số partition bị thu hồi trong một lần rebalance:
+The two distribution styles affect how many partitions are revoked during a rebalance:
 
-| Kiểu | Hành vi | Tác động quan sát |
+| Style | Behavior | Observed Impact |
 |---|---|---|
-| Eager | Thu hồi toàn bộ assignment hiện tại rồi tạo assignment mới | Có thể tạo khoảng dừng rộng hơn vì nhiều partition được revoke cùng lúc |
-| Cooperative/incremental | Chỉ thu hồi những partition cần chuyển; partition không đổi có thể tiếp tục được giữ | Giảm gián đoạn và lượng partition phải chuyển trong mỗi vòng |
+| Eager | Revokes the entire current assignment then creates a new assignment | Can cause wider pauses because many partitions are revoked at once |
+| Cooperative/incremental | Revokes only partitions needing transfer; unchanged partitions can remain held | Reduces disruption and the volume of partitions moved per round |
 
-Cooperative rebalance không loại bỏ khả năng replay hoặc duplicate. Partition được chuyển vẫn cần xử lý revoke, commit offset và assignment đúng cách. Ứng dụng cũng không nên giả định callback revoke luôn chứa toàn bộ partition; với incremental cooperative assignor, chỉ một tập con có thể được revoke ở một vòng.
+Cooperative rebalance does not eliminate replay or duplicates. Transferred partitions still require proper revocation, offset commits, and assignment handling. Applications must also never assume the revoke callback always contains all partitions; with an incremental cooperative assignor, only a subset may be revoked in a given round.
 
-Với Kafka client hỗ trợ, có thể cấu hình cooperative sticky assignor:
+With supporting Kafka clients, you can configure the cooperative sticky assignor:
 
 ```java
 properties.put(ConsumerConfig.PARTITION_ASSIGNMENT_STRATEGY_CONFIG,
         "org.apache.kafka.clients.consumer.CooperativeStickyAssignor");
 ```
 
-Hãy xác nhận tất cả consumer trong group có cấu hình assignor tương thích trước khi triển khai. Thay đổi assignor cần được rollout theo kế hoạch để tránh các member không tương thích gây rebalance lặp.
+Verify that all consumers in the group have compatible assignor configurations before deploying. Assignor changes should be rolled out methodically to avoid incompatible members causing repeated rebalances.
 
-Static membership qua `group.instance.id` có thể giảm rebalance khi instance restart ngắn hạn và quay lại với cùng identity. Tuy nhiên, nó không đảm bảo không có duplicate; member bị mất có thể giữ slot cho đến khi session timeout và tác động thay đổi tùy cấu hình. Không tái sử dụng cùng `group.instance.id` cho hai tiến trình chạy đồng thời.
+Static membership via `group.instance.id` can reduce rebalances when an instance restarts briefly and returns with the same identity. However, it does not guarantee zero duplicates; lost members may hold slots until the session timeout expires, and behavior varies by configuration. Never reuse the same `group.instance.id` across two concurrently running processes.
 
-## 11. Giữ thứ tự khi xử lý bất đồng bộ
+## 11. Preserving Order During Asynchronous Processing
 
-Kafka giao record theo thứ tự trong partition, nhưng ứng dụng có thể phá thứ tự nếu gửi mỗi record vào worker pool không có cơ chế tuần tự. Ví dụ:
+Kafka delivers records in order within a partition, yet an application can break ordering if it dispatches each record to a worker pool without serialization guarantees. For example:
 
-- Offset 10 bắt đầu xử lý và mất 2 giây.
-- Offset 11 bắt đầu sau đó nhưng chỉ mất 100 ms.
-- Worker hoàn tất offset 11 trước offset 10.
+- Offset 10 starts processing and takes 2 seconds.
+- Offset 11 starts afterward and takes only 100 ms.
+- Workers complete offset 11 before offset 10.
 
-Thứ tự fetch vẫn là 10 rồi 11, nhưng thứ tự side effect là 11 rồi 10. Rebalance có thể làm tình huống phức tạp hơn nếu worker của consumer cũ tiếp tục chạy sau khi partition đã được giao cho consumer mới.
+Fetch order remains 10 then 11, yet side-effect order becomes 11 then 10. Rebalancing can worsen this if workers on the old consumer keep running after the partition has been assigned to a new consumer.
 
-Các nguyên tắc:
+Guidelines:
 
-- Nếu cần ordering nghiêm ngặt theo partition, xử lý tuần tự trên consumer thread hoặc dùng một hàng đợi/worker tuần tự cho mỗi partition.
-- Nếu xử lý song song theo key, bảo đảm cùng key luôn đi qua cùng lane/worker và các event của key được xử lý theo thứ tự.
-- Không commit offset vượt qua record chưa hoàn tất ở phía trước trong thứ tự của partition.
-- Khi revoke, ngừng nhận việc mới cho partition, chờ hoặc hủy tác vụ in-flight theo timeout, rồi commit chỉ những record đã hoàn tất an toàn.
-- Nếu không thể dừng side effect đã chạy ở worker cũ, dùng idempotency key và fencing/version check tại hệ thống đích để ngăn tác vụ stale ghi đè trạng thái mới.
+- If strict per-partition ordering is required, process sequentially on the consumer thread or use one sequential queue/worker per partition.
+- If processing in parallel by key, ensure the same key always routes to the same lane/worker and events per key execute in order.
+- Never commit offsets past an unfinished earlier record in partition order.
+- On revocation, stop accepting new work for the partition, wait for or cancel in-flight tasks with a timeout, then commit only safely completed records.
+- If already-started side effects in old workers cannot be stopped, enforce idempotency keys and fencing/version checks at the target system so stale tasks cannot overwrite newer state.
 
-Với worker pool, theo dõi từng record và chỉ tiến committed offset đến vị trí kế tiếp sau chuỗi record đã hoàn tất liên tục theo thứ tự giao. Không chỉ lấy offset lớn nhất đã xong: nếu offset 11 xong nhưng offset 10 còn chạy, commit 12 sẽ bỏ qua offset 10 khi khởi động lại. Khi log có khoảng trống offset do compaction hoặc control record, “liên tục” ở đây là thứ tự record được consumer giao, không phải mọi số nguyên offset đều phải tồn tại.
+With a worker pool, track individual records and advance the committed offset only to the position immediately following the contiguously completed sequence in delivery order. Never just commit the highest completed offset: if offset 11 finishes while offset 10 is still running, committing 12 will skip offset 10 upon restart. When logs have offset gaps due to compaction or control records, "contiguous" refers to the sequence of records delivered to the consumer, not every integer offset needing to exist.
 
-## 12. Idempotency để xử lý replay an toàn
+## 12. Idempotency for Safe Replay Handling
 
-Với tác động database, một mẫu phổ biến là lưu `eventId` trong bảng inbox có unique constraint cùng transaction với thay đổi nghiệp vụ:
+For database side effects, a common pattern stores `eventId` in an inbox table with a unique constraint inside the same transaction as the business update:
 
 ```sql
 CREATE TABLE processed_events (
@@ -559,16 +559,16 @@ CREATE TABLE processed_events (
 );
 ```
 
-Trong một transaction database:
+Inside a database transaction:
 
-1. Thử insert `eventId` vào `processed_events`.
-2. Nếu insert thành công, thực hiện cập nhật nghiệp vụ và commit transaction.
-3. Nếu unique constraint báo event đã tồn tại, bỏ qua tác động lặp và xem xử lý trước đó là đã hoàn tất.
-4. Sau khi transaction database thành công, consumer commit Kafka offset.
+1. Attempt to insert `eventId` into `processed_events`.
+2. If insertion succeeds, perform the business update and commit the transaction.
+3. If the unique constraint reports the event already exists, skip the duplicate mutation and treat the previous execution as completed.
+4. After the database transaction succeeds, the consumer commits the Kafka offset.
 
-Nếu tiến trình dừng sau database commit nhưng trước Kafka offset commit, Kafka giao lại record; unique constraint phát hiện `eventId` đã xử lý và ngăn side effect bị áp dụng lần hai. Nếu insert và side effect không nằm trong cùng database transaction, cửa sổ lỗi vẫn tồn tại và phải được xử lý bằng thiết kế phù hợp.
+If the process stops after the database commit but before the Kafka offset commit, Kafka redelivers the record; the unique constraint catches the already-processed `eventId` and prevents the side effect from applying twice. If the insert and side effect are not in the same database transaction, a failure window still exists and must be handled by proper design.
 
-Đối với cập nhật trạng thái theo sequence, có thể dùng optimistic condition để chỉ nhận phiên bản mới hơn:
+For sequence-based state updates, an optimistic condition can accept only newer versions:
 
 ```sql
 UPDATE orders
@@ -578,72 +578,72 @@ WHERE order_id = :order_id
   AND last_sequence < :sequence;
 ```
 
-Điều kiện sequence giúp một event cũ đến trễ không ghi đè trạng thái mới. Tuy nhiên, cần kiểm tra số dòng được cập nhật và xử lý trường hợp sequence bị thiếu theo quy tắc nghiệp vụ.
+The sequence condition prevents a late older event from overwriting newer state. However, check the updated row count and handle missing sequences according to business rules.
 
-## 13. Exactly-once và giới hạn với hệ thống ngoài Kafka
+## 13. Exactly-Once and Limits with Systems Outside Kafka
 
-Kafka transactions có thể hỗ trợ luồng consume-transform-produce exactly-once khi consumer đọc record, producer ghi output và offset đầu vào được gửi vào cùng transaction bằng `sendOffsetsToTransaction`. Consumer phía sau dùng `isolation.level=read_committed` để chỉ đọc các transaction đã commit.
+Kafka transactions can support exactly-once consume-transform-produce flows when a consumer reads records, a producer writes outputs, and input offsets are included in the same transaction via `sendOffsetsToTransaction`. Downstream consumers set `isolation.level=read_committed` to read only committed transactions.
 
-Điều này bảo vệ tính nguyên tử của các thao tác Kafka-to-Kafka trong phạm vi transaction. Nó không tự biến một lần gọi database, REST API hoặc gửi email thành một phần của Kafka transaction. Với hệ thống ngoài Kafka, cần inbox/outbox, idempotency key, transactional integration hoặc cơ chế bù trừ phù hợp.
+This protects the atomicity of Kafka-to-Kafka operations within the transaction scope. It does not automatically turn a database call, REST API call, or email send into part of a Kafka transaction. For systems outside Kafka, you still need inbox/outbox, idempotency keys, transactional integration, or compensating mechanisms.
 
-Không nhầm ba khái niệm:
+Do not confuse these concepts:
 
-| Cơ chế | Giải quyết vấn đề |
+| Mechanism | Problem Solved |
 |---|---|
-| Producer idempotence | Retry gửi record của producer không tạo duplicate protocol trong phạm vi producer session được hỗ trợ |
-| Consumer offset commit | Xác nhận vị trí group đã xử lý; commit muộn có thể dẫn đến replay |
-| Consumer idempotent/business inbox | Ngăn side effect nghiệp vụ bị áp dụng nhiều lần khi record được giao lại |
-| Kafka transaction | Gộp output Kafka và offset input thành một đơn vị commit nguyên tử trong luồng Kafka-to-Kafka |
+| Producer idempotence | Producer send retries do not create protocol duplicates within supported producer sessions |
+| Consumer offset commit | Confirms group processing position; late commits can lead to replay |
+| Consumer idempotent/business inbox | Prevents business side effects from applying multiple times when records are redelivered |
+| Kafka transaction | Combines Kafka output and input offsets into one atomic commit unit in Kafka-to-Kafka pipelines |
 
-## 14. Checklist phân tích kết quả
+## 14. Result Analysis Checklist
 
-Sau mỗi lần thử, lập bảng theo dõi:
+After each test run, compile a tracking table:
 
-| Chỉ số | Kết quả cần ghi |
+| Metric | Result to Record |
 |---|---|
-| Rebalance start/end | Thời điểm bắt đầu và hoàn tất rebalance |
-| Revoke/assign/lost | Consumer ID và tập partition tương ứng |
-| Assignment owner | Consumer đang sở hữu từng partition trước/sau rebalance |
-| Last committed offset | Offset đã commit trước khi partition chuyển giao |
-| Last processed offset | Offset cuối đã hoàn tất xử lý nghiệp vụ |
-| Duplicate processing count | Số eventId có nhiều lần xử lý hoàn tất |
-| Duplicate log count | Số eventId có nhiều record/offset trong Kafka |
-| Sequence violation | Số lần sequence theo orderId hoàn tất sai thứ tự hoặc có khoảng trống cần điều tra |
-| Consumer lag | Lag trong rebalance và sau khi group ổn định |
-| Recovery time | Thời gian từ khi thay đổi member đến khi consumer xử lý ổn định |
+| Rebalance start/end | Start and completion timestamps of rebalances |
+| Revoke/assign/lost | Consumer ID and corresponding partition sets |
+| Assignment owner | Consumer owning each partition before/after rebalance |
+| Last committed offset | Offset committed prior to partition handover |
+| Last processed offset | Last offset that completed business processing |
+| Duplicate processing count | Number of `eventId`s with multiple completed executions |
+| Duplicate log count | Number of `eventId`s with multiple records/offsets in Kafka |
+| Sequence violations | Number of per-`orderId` sequences completing out of order or with gaps needing investigation |
+| Consumer lag | Lag during rebalance and after the group stabilizes |
+| Recovery time | Time from member change until consumers process steadily |
 
-Kết quả đúng kỳ vọng cho một consumer xử lý đồng bộ, commit sau xử lý:
+Expected results for a consumer processing synchronously with post-processing commits:
 
-- Offset trong cùng partition được xử lý theo thứ tự tăng dần.
-- Rebalance graceful commit các record đã hoàn tất trước revoke; consumer mới tiếp tục từ offset kế tiếp.
-- Nếu kill consumer sau side effect nhưng trước commit, có thể thấy duplicate processing của cùng eventId.
-- Sau khi group ổn định và consumer lag về 0, tất cả event đã được producer xác nhận phải có trong tập dữ liệu đã xử lý, có thể có lần xử lý lặp tùy cửa sổ commit.
-- Không có ordering tổng thể giữa các partition; chỉ kiểm tra sequence theo key/partition.
+- Offsets within the same partition are processed in ascending order.
+- Graceful rebalances commit completed records prior to revocation; the new consumer resumes from the next offset.
+- Killing a consumer after a side effect but before commit may yield duplicate processing for the same `eventId`.
+- Once the group stabilizes and consumer lag hits 0, every producer-acknowledged event must be present in the processed dataset, possibly with duplicate executions depending on the commit window.
+- There is no cross-partition global order; verify sequences only per key/partition.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remediation |
 |---|---|---|
-| Duplicate xuất hiện sau rebalance | Side effect xong nhưng offset chưa commit | Dùng idempotency key/inbox và commit sau xử lý |
-| Mất event sau restart | Commit offset trước khi side effect hoàn tất | Chỉ commit sau khi xử lý thành công |
-| Sequence hoàn tất sai thứ tự | Worker pool xử lý record cùng partition không tuần tự | Tuần tự hóa theo partition hoặc key; chỉ commit contiguous completion |
-| Consumer cũ và mới cùng ghi database | Worker cũ không dừng sau revoke | Drain/cancel in-flight task và dùng fencing/version check |
-| Commit thất bại trong revoke callback | Consumer đã mất quyền sở hữu, coordinator thay đổi generation hoặc broker không sẵn sàng | Không giả định commit thành công; để consumer mới replay và xử lý idempotent |
-| Rebalance lặp liên tục | Poll chậm, session timeout, network lỗi hoặc member khởi động/dừng liên tục | Kiểm tra `max.poll.interval.ms`, heartbeat, log và deployment |
-| Cooperative assignor vẫn có duplicate | Cooperative giảm phạm vi chuyển partition nhưng không thay đổi semantics commit | Giữ revoke handling và idempotency như bình thường |
-| Cùng key xuất hiện ở nhiều partition | Key/partitioner thay đổi hoặc số partition được mở rộng | Kiểm tra partition mapping và kế hoạch migration |
+| Duplicates appear after rebalance | Side effect succeeded but offset was uncommitted | Use idempotency keys/inbox and commit after processing |
+| Events lost after restart | Offset committed before side effect finished | Commit only after processing succeeds |
+| Sequences finish out of order | Worker pool processes same-partition records non-sequentially | Serialize by partition or key; commit only contiguous completions |
+| Old and new consumers write DB together | Old workers did not stop after revocation | Drain/cancel in-flight tasks and enforce fencing/version checks |
+| Commit fails inside revoke callback | Consumer lost ownership, coordinator bumped generation, or broker unavailable | Do not assume commit succeeded; let new consumer replay and process idempotently |
+| Continuous rebalance loops | Slow polls, session timeouts, network errors, or flapping members | Check `max.poll.interval.ms`, heartbeats, logs, and deployments |
+| Cooperative assignor still produces duplicates | Cooperative narrows partition moves without changing commit semantics | Keep proper revoke handling and idempotency as usual |
+| Same key appears in multiple partitions | Key/partitioner changed or partition count expanded | Inspect partition mappings and migration plan |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-| Khái niệm | Điều cần nhớ |
+| Concept | What to Remember |
 |---|---|
-| Ordering | Kafka giữ thứ tự theo offset trong từng partition |
-| Rebalance | Chuyển quyền sở hữu partition giữa consumer member |
-| Duplicate processing | Record chưa commit có thể được giao lại sau khi partition chuyển consumer |
-| `onPartitionsRevoked` | Cơ hội hoàn tất công việc và commit offset đã xử lý của partition bị thu hồi |
-| `onPartitionsLost` | Partition đã mất quyền sở hữu; không commit trạng thái cũ |
-| Cooperative rebalance | Chỉ chuyển partition cần thiết, nhưng không loại bỏ replay/duplicate |
-| Idempotency | Bảo vệ side effect khi cùng event được xử lý lại |
-| Contiguous commit | Chỉ commit qua các record đã hoàn tất theo thứ tự của partition |
+| Ordering | Kafka preserves order by offset within each partition |
+| Rebalance | Transfers partition ownership across consumer members |
+| Duplicate processing | Uncommitted records can be redelivered after a partition moves consumers |
+| `onPartitionsRevoked` | Opportunity to finish work and commit processed offsets for revoked partitions |
+| `onPartitionsLost` | Partition ownership is already lost; do not commit old state |
+| Cooperative rebalance | Transfers only necessary partitions, but does not eliminate replay/duplicates |
+| Idempotency | Protects side effects when the same event is reprocessed |
+| Contiguous commit | Commit only past records completed in partition order |
 
-Để kiểm chứng đúng trong thời gian rebalance, hãy ghi `eventId`, key, sequence, partition, offset, consumer ID và committed offset. Rebalance có thể khiến record chưa commit được giao lại; xử lý bất đồng bộ hoặc worker cũ còn chạy có thể tạo sai thứ tự side effect. Giữ xử lý tuần tự theo partition/key khi cần ordering, commit sau khi hoàn tất, và làm tác động nghiệp vụ idempotent để hệ thống chịu được replay.
+To verify behavior accurately during rebalances, log `eventId`, key, sequence, partition, offset, consumer ID, and committed offsets. Rebalances can cause uncommitted records to be redelivered; asynchronous processing or lingering old workers can produce out-of-order side effects. Keep processing sequential per partition/key when ordering is required, commit after completion, and make business mutations idempotent so the system tolerates replay.

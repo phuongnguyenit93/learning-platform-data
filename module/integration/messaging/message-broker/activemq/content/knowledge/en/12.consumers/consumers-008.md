@@ -1,68 +1,68 @@
-# Dừng nhận, hoàn tất phần đang xử lý và đóng consumer an toàn
+# Stopping Reception, Finishing In-Flight Work, and Closing Consumers Safely
 
-> **Chương:** Consumer  
-> **Phạm vi:** Java/JMS với Apache ActiveMQ Artemis và ActiveMQ Classic. Bài tập trung vào *graceful shutdown* của consumer chạy độc lập, bao gồm synchronous `receive()`, asynchronous `MessageListener`, transaction/acknowledgment và tác động của broker redelivery.
+> **Chapter:** Consumer  
+> **Scope:** Java/JMS with Apache ActiveMQ Artemis and ActiveMQ Classic. Focuses on *graceful shutdown* of standalone consumers, including synchronous `receive()`, asynchronous `MessageListener`, transactions/acknowledgment, and broker redelivery effects.
 
-## 1. Tình huống: nhận SIGTERM khi đang xử lý đơn hàng
+## 1. Scenario: Receiving SIGTERM While Processing an Order
 
-Một worker `fulfillment-worker` đang tiêu thụ queue `shutdown.jobs`. Mỗi message yêu cầu gọi hệ thống kho và cập nhật cơ sở dữ liệu trong 3–20 giây. Khi triển khai phiên bản mới, bộ điều phối gửi tín hiệu dừng tiến trình. Nếu worker đóng kết nối ngay, tác vụ đang chạy có thể bị ngắt sau khi DB đã commit nhưng trước khi JMS xác nhận; broker sẽ giao lại và có thể tạo vận đơn hai lần. Nếu worker tiếp tục nhận vô hạn thì lần triển khai không bao giờ dừng hoàn toàn.
+A `fulfillment-worker` service is consuming from the `shutdown.jobs` queue. Each message requires calling a warehouse system and updating a database over 3–20 seconds. During a new deployment, the orchestrator sends a stop signal to the process. If the worker closes its connection immediately, an active job may be cut off after DB commit but before JMS confirmation; the broker will redeliver it and potentially create a duplicate shipment. If the worker keeps receiving indefinitely, the rollout never finishes cleanly.
 
-Vì vậy, yêu cầu shutdown là:
+Therefore, shutdown requirements are:
 
-1. **Ngừng bắt đầu công việc mới.** Sau khi nhận yêu cầu dừng, worker không lấy thêm job từ queue; job được broker hoặc worker khác xử lý sau.
-2. **Cho phép tác vụ đang chạy hoàn tất trong hạn mức thời gian.** Nếu đã nhận job và bắt đầu thực hiện, xử lý xong rồi `commit()`/ACK đúng cách.
-3. **Trả lại các message chưa xử lý.** Nếu nhận thêm message đúng lúc tín hiệu dừng nhưng chưa khởi động nghiệp vụ, `rollback()` trong transacted session thay vì âm thầm ACK.
-4. **Đóng consumer, session và connection sau bước drain.** Giải phóng tài nguyên client và trả những delivery chưa commit về cơ chế redelivery của broker.
-5. **Giữ giới hạn shutdown hữu hạn.** Nếu DB/API ngoài bị treo, không thể chờ mãi; cần timeout, readiness và grace period của tiến trình, đồng thời thiết kế handler idempotent.
+1. **Stop starting new work.** Upon receiving a stop request, the worker takes no more jobs from the queue; remaining jobs wait for other workers or later restart.
+2. **Allow in-progress tasks to finish within a time budget.** If a job has already been received and started, finish it and `commit()`/ACK properly.
+3. **Return unprocessed messages.** If a message was just received right as the stop signal arrived before business logic began, `rollback()` in a transacted session instead of silently ACKing.
+4. **Close consumer, session, and connection after draining.** Release client resources and return uncommitted deliveries to the broker's redelivery mechanism.
+5. **Enforce a finite shutdown deadline.** If an external DB/API hangs, you cannot wait forever; configure timeouts, readiness, and process grace periods alongside idempotent handlers.
 
-**Graceful shutdown không bảo đảm exactly-once ở cấp nghiệp vụ.** Nó giảm khả năng công việc bị ngắt giữa chừng; vẫn phải chấp nhận redelivery khi broker/client mất kết nối hoặc khi tiến trình bị dừng cưỡng bức.
+**Graceful shutdown does not guarantee business-level exactly-once.** It reduces mid-work interruptions; you must still tolerate redeliveries when broker/client connectivity drops or processes are forcibly killed.
 
 ~~~mermaid
 flowchart LR
-    R[RUNNING: nhận job] -->|SIGTERM / yêu cầu dừng| Q[QUIESCING: không nhận job mới]
-    Q -->|Có job đang xử lý| D[DRAINING: hoàn tất tác vụ]
-    Q -->|Không có job đang xử lý| C[CLOSING]
-    D -->|Nghiệp vụ thành công| A[Commit JMS / ACK]
-    D -->|Không thể hoàn tất| B[Rollback / redelivery]
+    R[RUNNING: receiving jobs] -->|SIGTERM / stop request| Q[QUIESCING: stop taking new jobs]
+    Q -->|Job in progress| D[DRAINING: complete task]
+    Q -->|No job in progress| C[CLOSING]
+    D -->|Business succeeds| A[Commit JMS / ACK]
+    D -->|Cannot complete| B[Rollback / redelivery]
     A --> C
     B --> C
-    C --> X[CLOSED: giải phóng consumer/session/connection]
+    C --> X[CLOSED: release consumer/session/connection]
 ~~~
 
-Lưu ý `rollback()` không tự chạy bù tác vụ đã ghi ngoài JMS. Cụ thể, nếu HTTP gửi email thành công nhưng JMS rollback, lần giao lại vẫn có nguy cơ gửi email lần hai. Phần idempotency ở cuối bài giải quyết giới hạn đó.
+Note that `rollback()` does not automatically compensate actions already written outside JMS. Specifically, if an HTTP email call succeeded and JMS rolls back, redelivery still risks sending the email twice. The idempotency section at the end addresses that limit.
 
-## 2. Những phương thức JMS dễ nhầm trong shutdown
+## 2. Easily Confused JMS Methods During Shutdown
 
-Giả sử ứng dụng có các đối tượng `Connection`, `Session` và `MessageConsumer` theo JMS truyền thống, hoặc `JMSContext` và `JMSConsumer` theo Jakarta Messaging.
+Suppose an application holds `Connection`, `Session`, and `MessageConsumer` in classic JMS, or `JMSContext` and `JMSConsumer` in Jakarta Messaging.
 
-| Thao tác | Tác động chính | Điều **không** được suy ra |
+| Operation | Primary effect | What **must not** be inferred |
 |---|---|---|
-| Đặt cờ `stopRequested=true` trong ứng dụng | Worker chủ động không gọi `receive()` ở vòng tiếp theo | Broker chưa tự đóng consumer hoặc thu hồi message đã nhận |
-| `Connection.stop()` hoặc `JMSContext.stop()` | Tạm dừng **delivery của các consumer dùng cùng connection**; chờ các `MessageListener` đang chạy hoàn tất rồi mới trả về | Không đóng connection, không commit/ACK transaction, không xóa queue |
-| `MessageConsumer.close()` / `JMSConsumer.close()` | Đóng **consumer này**; nếu có `receive()` hoặc listener đang thực thi ở thread khác thì thao tác close phải chờ phù hợp với đặc tả | Không bảo đảm side effect ngoài JMS đã hoàn tất |
-| `Session.commit()` / `JMSContext.commit()` | Commit transaction JMS: xác nhận các message đã tiêu thụ trong transaction và hoàn tất các lệnh gửi thuộc transaction đó | Không commit luôn DB transaction bên ngoài nếu không có cơ chế phối hợp |
-| `Session.rollback()` / `JMSContext.rollback()` | Hủy transaction JMS hiện tại; message đã nhận mà chưa commit đủ điều kiện giao lại theo policy | Không đảo ngược email, HTTP request hoặc DB commit trước đó |
-| `Session.close()` | Đóng session/consumer của session; **rollback** transaction local đang mở | Không tự commit một transaction chưa commit |
-| `Connection.close()` / `JMSContext.close()` | Chấm dứt tài nguyên JMS, chờ các callback/receive liên quan kết thúc theo hợp đồng API; transaction local chưa commit được rollback | Không tương đương “xử lý tất cả job đang treo thành công” |
+| Set application flag `stopRequested=true` | Worker proactively stops calling `receive()` on next loop iteration | Broker has not yet closed the consumer or reclaimed already-received messages |
+| `Connection.stop()` or `JMSContext.stop()` | Pauses **delivery for consumers sharing the connection**; waits for active `MessageListener`s to finish before returning | Does not close connection, commit/ACK transactions, or delete queues |
+| `MessageConsumer.close()` / `JMSConsumer.close()` | Closes **this consumer**; if `receive()` or a listener is executing on another thread, close must wait per spec | Does not guarantee external side effects outside JMS succeeded |
+| `Session.commit()` / `JMSContext.commit()` | Commits the JMS transaction: confirms consumed messages and finalizes sends in that transaction | Does not commit external DB transactions without an integration mechanism |
+| `Session.rollback()` / `JMSContext.rollback()` | Aborts current JMS transaction; uncommitted received messages become eligible for redelivery per policy | Does not undo prior emails, HTTP requests, or DB commits |
+| `Session.close()` | Closes the session and its consumers; **rolls back** open local transactions | Does not auto-commit an uncommitted transaction |
+| `Connection.close()` / `JMSContext.close()` | Tears down JMS resources, waits for related callbacks/receives per API contract; uncommitted local transactions roll back | Not equivalent to "all hanging jobs succeeded" |
 
-Hai điểm của chuẩn Jakarta Messaging đặc biệt quan trọng:
+Two points from the Jakarta Messaging spec are especially important:
 
-- `Connection.stop()` **không trả về trước khi các listener hiện tại trả về**. Trong thời gian đó, callback đang chạy vẫn có quyền sử dụng các chức năng connection/session của nó để hoàn tất xử lý. Một `receive(timeout)` trên connection đã stop vẫn có thể hết timeout và trả về `null`.
-- `Session.close()` và `JMSContext.close()` **không auto-commit** transaction còn dở. Với session `CLIENT_ACKNOWLEDGE`, việc close connection cũng không ép ACK các message chưa xác nhận.
+- `Connection.stop()` **does not return before current listeners return**. Meanwhile, active callbacks remain allowed to use their connection/session features to finish processing. A `receive(timeout)` on a stopped connection can still time out and return `null`.
+- `Session.close()` and `JMSContext.close()` **do not auto-commit** incomplete transactions. With `CLIENT_ACKNOWLEDGE` sessions, closing the connection also does not force-ACK unacknowledged messages.
 
-### Tránh gọi stop/close từ chính `onMessage()`
+### Avoid Calling stop/close from Inside `onMessage()`
 
-Một `MessageListener` không nên gọi `connection.stop()`, `connection.close()`, `session.close()`, `context.stop()` hoặc `context.close()` trên các đối tượng chứa chính callback ấy. Jakarta Messaging cho phép các implementation hoặc ném `IllegalStateException`/`IllegalStateRuntimeException` hoặc thực hiện hành vi dừng/đóng nhất định, nên mã như vậy **không portable**. Trong một số mô hình cũ, nó còn có nguy cơ chờ vòng và deadlock.
+A `MessageListener` should not call `connection.stop()`, `connection.close()`, `session.close()`, `context.stop()`, or `context.close()` on the objects hosting that callback itself. Jakarta Messaging allows implementations either to throw `IllegalStateException`/`IllegalStateRuntimeException` or perform specific stop/close actions, making such code **non-portable**. In some older models, it also risks circular waiting and deadlock.
 
-Ngoại lệ theo đặc tả: callback **được phép** đóng chính `MessageConsumer`/`JMSConsumer` của nó. Tuy vậy, để dễ kiểm soát shutdown toàn worker, bài này dùng **luồng điều phối riêng** để yêu cầu dừng, còn callback tự kết thúc xử lý.
+Spec exception: a callback **is permitted** to close its own `MessageConsumer`/`JMSConsumer`. Even so, to manage worker-wide shutdown cleanly, this article uses a **separate orchestrator thread** to request stopping while the callback simply finishes its work.
 
-**Không gọi đồng thời các phương thức session tùy ý từ nhiều thread.** `Session`/`JMSContext` thông thường có giới hạn sử dụng theo một thread; ứng dụng nên để thread đang sở hữu session thực hiện `receive`, `commit`, `rollback`. Việc `close` được cho phép đồng thời trong một số tình huống không biến mọi thao tác của session thành thread-safe.
+**Do not call arbitrary session methods concurrently from multiple threads.** `Session`/`JMSContext` normally restricts usage to one thread; keep `receive`, `commit`, and `rollback` on the session-owning thread. The fact that `close` is permitted concurrently in some cases does not make all session operations thread-safe.
 
-## 3. Chọn chiến lược theo cách nhận message
+## 3. Choosing a Strategy by Message Reception Style
 
-### 3.1. Consumer nhận đồng bộ bằng `receive(timeout)`
+### 3.1. Synchronous Consumer Using `receive(timeout)`
 
-Đây là đường đi dễ kiểm soát nhất cho một worker:
+This is the easiest path to control for a worker:
 
 ~~~text
 while (!stopRequested) {
@@ -70,12 +70,12 @@ while (!stopRequested) {
     if (message == null) continue;
 
     if (stopRequested) {
-        session.rollback();   // Vừa nhận nhưng chưa xử lý: trả lại.
+        session.rollback();   // Just received, not yet processed: return it.
         break;
     }
 
-    processBusiness(message); // Hoàn tất hoặc lỗi có kiểm soát.
-    session.commit();         // Chỉ sau khi nghiệp vụ thành công.
+    processBusiness(message); // Complete or fail cleanly.
+    session.commit();         // Only after business logic succeeds.
 }
 
 consumer.close();
@@ -83,13 +83,13 @@ session.close();
 connection.close();
 ~~~
 
-Một callback shutdown hook **chỉ đặt cờ dừng**. Worker thực hiện mọi thao tác JMS theo thứ tự trong chính thread của nó. Lựa chọn `receive(500)` thay vì `receive()` vô hạn cho phép quan sát tín hiệu dừng nhanh ngay cả khi queue đang rỗng; khoảng 500 ms là con số ví dụ, cần cân bằng độ trễ shutdown và overhead thực tế.
+A shutdown hook callback **only sets the stop flag**. The worker executes all JMS calls sequentially on its own thread. Choosing `receive(500)` over infinite `receive()` lets the worker spot stop signals quickly even when the queue is empty; 500 ms is an example value balancing shutdown latency against polling overhead.
 
-**Cửa sổ race:** nếu lệnh `receive()` vừa trả về một message đúng lúc tín hiệu dừng xuất hiện, kiểm tra lại `stopRequested` **sau receive**. Nếu chưa bắt đầu nghiệp vụ, rollback message đó và thoát; nếu đã bắt đầu, cố gắng hoàn tất message rồi commit trong hạn mức.
+**Race window:** if `receive()` returns a message right as the stop signal arrives, check `stopRequested` again **after receive**. If business work hasn't started, roll back that message and exit; if it has started, try to finish and commit within the budget.
 
-### 3.2. Consumer bất đồng bộ dùng `MessageListener`
+### 3.2. Asynchronous Consumer Using `MessageListener`
 
-Với `consumer.setMessageListener(listener)`, thread do provider gọi `onMessage()`. Nếu gọi `Connection.stop()` từ **luồng điều phối khác**, provider phải đợi những callback đang chạy trả về; các callback đó vẫn phải thực hiện `commit()` hoặc `rollback()` trước khi trả về.
+With `consumer.setMessageListener(listener)`, a provider-managed thread invokes `onMessage()`. Calling `Connection.stop()` from **another orchestrator thread** forces the provider to wait for active callbacks to return; those callbacks must still `commit()` or `rollback()` before returning.
 
 ~~~mermaid
 sequenceDiagram
@@ -99,34 +99,34 @@ sequenceDiagram
     participant L as onMessage()
     participant D as Business DB
     O->>M: SIGTERM
-    M->>J: stop() từ luồng điều phối
-    Note over J: Không phát callback mới
-    L->>D: Hoàn tất xử lý hiện tại
+    M->>J: stop() from orchestrator thread
+    Note over J: No new callbacks dispatched
+    L->>D: Finish current processing
     D-->>L: Commit DB
     L->>J: JMS session.commit()
-    L-->>J: onMessage() trả về
-    J-->>M: stop() trả về
+    L-->>J: onMessage() returns
+    J-->>M: stop() returns
     M->>J: close consumer/session/connection
 ~~~
 
-**Cẩn thận với xử lý bất đồng bộ bên trong callback:** Nếu `onMessage()` chỉ `executor.submit(job)` rồi trả về ngay, `Connection.stop()` có thể trả về khi job trong executor **vẫn đang chạy**. Khi ấy phải tự quản lý `inFlight`, drain executor có timeout và ràng buộc ACK với kết quả xử lý. Với `Session` không thread-safe, không được tùy tiện gọi `session.commit()` từ task trong executor khác.
+**Beware async offloading inside callbacks:** if `onMessage()` just runs `executor.submit(job)` and returns immediately, `Connection.stop()` may return while the executor job **is still running**. You would then have to track `inFlight` yourself, drain the executor with a timeout, and tie ACK to job completion. Because `Session` is not thread-safe, never arbitrarily call `session.commit()` from another executor task.
 
-### 3.3. Chọn ACK mode cho phép drain có ý nghĩa
+### 3.3. Choosing an ACK Mode That Enables Meaningful Draining
 
-| Chế độ | Thời điểm acknowledgment | Phù hợp khi shutdown? |
+| Mode | When acknowledgment occurs | Suitable for shutdown? |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` + synchronous receive | Provider tự xác nhận khi `receive()` trả message thành công theo JMS | **Không phù hợp** nếu nghiệp vụ chỉ bắt đầu xử lý sau `receive()` và cần rollback khi lỗi |
-| `AUTO_ACKNOWLEDGE` + MessageListener | Provider tự xác nhận khi `onMessage()` trả về thành công | Có thể dùng cho handler ngắn, nhưng thiếu điểm commit tường minh của nghiệp vụ ngoài JMS |
-| `CLIENT_ACKNOWLEDGE` | Code gọi `message.acknowledge()`; thao tác có thể ACK **mọi message đã nhận trong cùng session** | Cần kiểm soát số message unacked; không hiểu lầm ACK riêng message hiện tại |
-| `SESSION_TRANSACTED` | Code gọi `commit()`/`rollback()` sau mỗi đơn vị việc JMS | **Được dùng trong bài lab**, vì ranh giới hoàn tất dễ kiểm chứng |
+| `AUTO_ACKNOWLEDGE` + synchronous receive | Provider auto-acks when `receive()` returns the message per JMS | **Unsuitable** if business logic runs after `receive()` and needs rollback on failure |
+| `AUTO_ACKNOWLEDGE` + MessageListener | Provider auto-acks when `onMessage()` returns normally | Usable for short handlers, though lacks explicit commit point for external work |
+| `CLIENT_ACKNOWLEDGE` | Code calls `message.acknowledge()`; can ACK **all messages received in the same session** | Requires controlling unacked counts; do not assume it ACKs only the current message |
+| `SESSION_TRANSACTED` | Code calls `commit()`/`rollback()` per JMS unit of work | **Used in this lab**, because completion boundaries are explicit and verifiable |
 
-Đối với shutdown cần chờ một message xử lý xong rồi xác nhận, transacted session là lựa chọn rõ ràng. Tuy nhiên transaction JMS chỉ bao trùm **các thao tác JMS thuộc session**, trừ khi ứng dụng được cấu hình phối hợp transaction với tài nguyên khác bằng cơ chế phù hợp. Đừng đặt DB commit và JMS commit vào cùng một lời gọi rồi giả định chúng nguyên tử.
+For shutdowns that wait for a message to finish processing before confirming, a transacted session is clear. However, JMS transactions only cover **JMS operations on that session**, unless your app coordinates external resources via an appropriate mechanism. Never put a DB commit and JMS commit next to each other assuming they are atomic.
 
-## 4. Chuẩn bị broker và message thử nghiệm
+## 4. Preparing the Broker and Test Messages
 
-Ví dụ dùng một broker **ActiveMQ Artemis** local, acceptor CORE ở `tcp://127.0.0.1:61616`. Dùng một queue anycast tồn tại trước khi producer phát message.
+Examples use a local **ActiveMQ Artemis** broker with a CORE acceptor at `tcp://127.0.0.1:61616` and an anycast queue created before producers send.
 
-Trong `ARTEMIS_INSTANCE/etc/broker.xml`, đặt cấu hình sau **bên trong section `<addresses>` đã có**:
+In `ARTEMIS_INSTANCE/etc/broker.xml`, place this **inside the existing `<addresses>` section**:
 
 ~~~xml
 <address name="shutdown.jobs">
@@ -138,9 +138,9 @@ Trong `ARTEMIS_INSTANCE/etc/broker.xml`, đặt cấu hình sau **bên trong sec
 </address>
 ~~~
 
-Chỉ thêm nếu chưa có address/queue cùng tên, giữ nguyên các phần cấu hình broker khác. User thực hành cần quyền `send` cho producer và `consume` cho consumer trên address này; có thể dùng tài khoản lab được cấp quyền tương ứng.
+Only add if no address/queue with that name exists; preserve all other broker settings. The lab user needs `send` permission for the producer and `consume` for the consumer on this address; use an appropriately authorized lab account.
 
-Ví dụ chính sách redelivery đặt trong `<address-settings>` hiện có nếu muốn quan sát retry:
+Example redelivery policy inside the existing `<address-settings>` if you want to observe retries:
 
 ~~~xml
 <address-setting match="shutdown.jobs">
@@ -150,15 +150,15 @@ Ví dụ chính sách redelivery đặt trong `<address-settings>` hiện có n�
 </address-setting>
 ~~~
 
-`DLQ` phải được khai báo hoặc được broker cấp phát theo cấu hình cụ thể. Không mặc định mọi instance đều có sẵn queue này; kiểm tra trước khi dùng. Các chính sách khác như TTL, expiry và địa chỉ không có consumer cũng ảnh hưởng số message tồn.
+`DLQ` must be declared or provisioned per your broker configuration. Do not assume every instance predefines this queue; verify before using. Other policies like TTL, expiry, and dead addresses also affect message retention.
 
-**Phân biệt broker:** ActiveMQ Classic sử dụng cơ chế và cấu hình destination/redelivery khác Artemis. Mẫu `broker.xml` ở trên là **riêng Artemis**; thuật toán graceful shutdown dùng các API JMS tiêu chuẩn nên có thể áp dụng sang Classic sau khi thay ConnectionFactory, namespace và cấu hình broker cho đúng bản đang chạy.
+**Broker distinction:** ActiveMQ Classic uses different destination/redelivery configurations than Artemis. The `broker.xml` snippet above is **Artemis-specific**; the graceful shutdown logic uses standard JMS APIs and transfers to Classic once you update the `ConnectionFactory`, namespace, and broker configuration for your running version.
 
-## 5. Mã Java hoàn chỉnh: graceful shutdown cho synchronous consumer
+## 5. Complete Java Code: Graceful Shutdown for Synchronous Consumers
 
-### 5.1. Điều kiện chạy
+### 5.1. Prerequisites
 
-Ví dụ dùng Java 17, Artemis Jakarta Messaging client và tài khoản có quyền consume. Trong `pom.xml` của một dự án thực hành riêng:
+Uses Java 17, Artemis Jakarta Messaging client, and an account with consume permission. In `pom.xml` of a separate practice project:
 
 ~~~xml
 <properties>
@@ -174,11 +174,11 @@ Ví dụ dùng Java 17, Artemis Jakarta Messaging client và tài khoản có qu
 </dependencies>
 ~~~
 
-Phiên bản client ở đây là **ví dụ đã công bố** để minh họa một bộ dependency; khi chạy thực tế phải kiểm tra tương thích Java, broker và namespace API. Nếu ứng dụng dùng `javax.jms.*`, chọn dòng client tương ứng; đừng trộn với `jakarta.jms.*`.
+The client version here is a **published example** illustrating a dependency set; verify Java, broker, and API namespace compatibility in real runs. If your app uses `javax.jms.*`, pick the corresponding client line; do not mix with `jakarta.jms.*`.
 
-Cung cấp `ARTEMIS_USER` và `ARTEMIS_PASSWORD` qua environment của tiến trình. Đặt password thực tế trong secret/configuration của môi trường, không ghi thẳng vào mã nguồn.
+Supply `ARTEMIS_USER` and `ARTEMIS_PASSWORD` via process environment variables. Store real passwords in environment secrets/configs, never directly in source code.
 
-### 5.2. Consumer có cờ dừng, transaction và shutdown hook
+### 5.2. Consumer with Stop Flag, Transactions, and Shutdown Hook
 
 ~~~java
 import jakarta.jms.JMSConsumer;
@@ -202,19 +202,19 @@ public final class GracefulOrderConsumer {
         Thread worker = new Thread(
             () -> runWorker(stopRequested), "jms-consumer-worker");
 
-        // Hook không gọi JMSContext.close()/stop() trên thread worker.
-        // Nó chỉ ra tín hiệu dừng và đợi worker tự hoàn tất.
+        // Hook does not call JMSContext.close()/stop() on the worker thread.
+        // It only sets the stop signal and waits for the worker to finish.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            System.out.println("[shutdown] yêu cầu ngừng nhận job");
+            System.out.println("[shutdown] requesting stop accepting jobs");
             stopRequested.set(true);
             try {
                 worker.join(SHUTDOWN_WAIT_MS);
                 if (worker.isAlive()) {
                     System.err.println(
-                        "[shutdown] quá hạn drain, tiến trình sắp thoát; "
-                        + "message chưa commit có thể được giao lại");
+                        "[shutdown] drain timed out, process exiting; "
+                        + "uncommitted messages may be redelivered");
                 } else {
-                    System.out.println("[shutdown] worker đã đóng JMS");
+                    System.out.println("[shutdown] worker closed JMS");
                 }
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
@@ -240,24 +240,24 @@ public final class GracefulOrderConsumer {
             JMSConsumer consumer = context.createConsumer(queue);
             context.start();
 
-            System.out.println("[worker] bắt đầu nhận message");
+            System.out.println("[worker] started receiving messages");
             while (!stopRequested.get()) {
                 Message message = consumer.receive(POLL_MS);
                 if (message == null) {
-                    continue; // Hết timeout; quay lại kiểm tra cờ dừng.
+                    continue; // Timed out; loop back to check stop flag.
                 }
 
                 if (stopRequested.get()) {
-                    // Race: message vừa được nhận, nghiệp vụ chưa bắt đầu.
+                    // Race: message just received, business logic not started.
                     context.rollback();
                     System.out.println(
-                        "[worker] trả message chưa xử lý về queue");
+                        "[worker] returned unprocessed message to queue");
                     break;
                 }
 
                 try {
-                    process(message);  // Có timeout nghiệp vụ thực tế.
-                    context.commit();  // ACK message trong JMS transaction.
+                    process(message);  // Has real business timeouts.
+                    context.commit();  // ACK message in JMS transaction.
 
                     System.out.println("[worker] committed "
                         + message.getStringProperty("eventId"));
@@ -272,71 +272,71 @@ public final class GracefulOrderConsumer {
                         Thread.currentThread().interrupt();
                     }
                     System.err.println(
-                        "[worker] lỗi, đã thử rollback: " + failure);
+                        "[worker] error, attempted rollback: " + failure);
 
-                    // Dừng demo để tránh lặp nhanh một poison message.
-                    // Production cần retry/backoff/DLQ và chính sách alert.
+                    // Stop demo to avoid tight-looping a poison message.
+                    // Production needs retry/backoff/DLQ and alerting policy.
                     break;
                 }
             }
 
-            // Chỉ có thread worker thao tác JMSContext và consumer.
-            // Không còn nghiệp vụ đang xử lý tại thời điểm này.
+            // Only the worker thread touches JMSContext and consumer.
+            // No business logic is still executing at this point.
             context.stop();
             consumer.close();
-            System.out.println("[worker] consumer đã đóng an toàn");
+            System.out.println("[worker] consumer closed safely");
         } catch (Exception failure) {
-            // Nếu kết nối lỗi khi stop/close, provider sẽ quyết định
-            // redelivery các message chưa được commit.
-            System.err.println("[worker] JMS bị lỗi: " + failure);
+            // If connection fails during stop/close, provider decides
+            // redelivery of uncommitted messages.
+            System.err.println("[worker] JMS error: " + failure);
         }
     }
 
     private static void process(Message message) throws Exception {
         if (!(message instanceof TextMessage text)) {
             throw new IllegalArgumentException(
-                "Bài lab chỉ chấp nhận TextMessage");
+                "Lab only accepts TextMessage");
         }
 
         String eventId = text.getStringProperty("eventId");
         System.out.println(
-            "[business] bắt đầu eventId=" + eventId
+            "[business] starting eventId=" + eventId
             + ", body=" + text.getText());
 
-        // Giả lập một tác vụ 3 giây. Hệ thống thật cần timeout
-        // HTTP/DB riêng, idempotency và quản lý lỗi có kiểm soát.
+        // Simulate a 3-second task. Real systems need explicit
+        // HTTP/DB timeouts, idempotency, and controlled error handling.
         Thread.sleep(3_000);
 
-        System.out.println("[business] hoàn tất eventId=" + eventId);
+        System.out.println("[business] finished eventId=" + eventId);
     }
 
     private static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + key);
+            throw new IllegalStateException("Missing variable " + key);
         }
         return value;
     }
 }
 ~~~
 
-### 5.3. Tại sao thiết kế này xử lý được ba thời điểm dừng?
+### 5.3. Why Does This Design Handle All Three Stop Timings?
 
-| Khi tín hiệu dừng xuất hiện | Điều worker thực hiện |
+| When stop signal arrives | What the worker does |
 |---|---|
-| Đang đợi trong `receive(500)` | Chờ timeout/nhận message, kiểm tra cờ, không bắt đầu việc mới |
-| `receive()` vừa trả message nhưng chưa vào `process()` | `rollback()` rồi thoát vòng lặp; message có thể được giao lại |
-| Đã ở trong `process()` | Hoàn tất xử lý, gọi `commit()`; sau đó nhận ra cờ dừng và đóng JMS |
+| Waiting inside `receive(500)` | Waits for timeout/message, checks flag, starts no new work |
+| `receive()` just returned a message before entering `process()` | `rollback()` then exits loop; message is eligible for redelivery |
+| Already inside `process()` | Finishes processing, calls `commit()`; then sees stop flag and closes JMS |
 
-**Quan sát code:** cờ dừng được kiểm tra trước vòng lặp và sau khi `receive` trả về. Khi tín hiệu dừng đến **trong `process()`**, hook **không interrupt worker**; worker được tiếp tục để commit. Chính sách dừng hữu hạn được giới hạn bằng `SHUTDOWN_WAIT_MS` và timeout của các I/O thực tế.
+**Code observation:** the stop flag is checked before the loop and right after `receive` returns. When the stop signal arrives **during `process()`**, the hook **does not interrupt the worker**; the worker proceeds to commit. Bounded shutdown is enforced by `SHUTDOWN_WAIT_MS` and real I/O timeouts.
 
-Mã trên dành cho **một worker / một session**. Nếu cần xử lý nhiều job song song, tạo nhiều worker độc lập có session/context riêng và chờ tất cả hoàn tất. Không chia sẻ một `JMSContext` giữa các worker thread.
+This code is for **one worker / one session**. To process multiple jobs concurrently, create multiple independent workers with their own sessions/contexts and wait for all to finish. Never share one `JMSContext` across worker threads.
 
-**Lưu ý quan trọng về thời hạn:** Nếu shutdown hook đợi 35 giây nhưng công việc ngoài JMS treo vô hạn, khi hook kết thúc JVM có thể bị hệ điều hành/bộ điều phối kết thúc trước lúc context kịp close. Message chưa commit phải được phép redelivery. Không ghi nhận “shutdown thành công hoàn toàn” chỉ vì hook đã trả về.
+**Important deadline note:** if the shutdown hook waits 35 seconds while external work hangs indefinitely, once the hook finishes the JVM may be killed by the OS/orchestrator before the context closes. Uncommitted messages must remain eligible for redelivery. Never report "shutdown fully succeeded" simply because the hook returned.
 
-### 5.4. Producer để tạo dữ liệu thử nghiệm
+### 5.4. Producer to Generate Test Data
 
-Chạy chương trình sender sau khi broker và queue đã sẵn sàng. Nó gửi 5 message persistent trong một JMS transaction:
+Run the sender program after the broker and queue are ready. It sends 5 persistent messages in a single JMS transaction:
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -351,7 +351,7 @@ public final class GracefulTestPublisher {
         String password = System.getenv("ARTEMIS_PASSWORD");
         if (user == null || user.isBlank()
                 || password == null || password.isBlank()) {
-            throw new IllegalStateException("Thiếu tài khoản Artemis");
+            throw new IllegalStateException("Missing Artemis credentials");
         }
 
         ActiveMQConnectionFactory factory =
@@ -371,64 +371,64 @@ public final class GracefulTestPublisher {
                     .send(queue, message);
             }
             context.commit();
-            System.out.println("Đã publish 5 message.");
+            System.out.println("Published 5 messages.");
         }
     }
 }
 ~~~
 
-Ở đây `eventId` cố định chỉ phục vụ bài lab. Trong hệ thống thật, nó phải được cấp một lần cho **cùng một sự kiện nghiệp vụ**, giữ nguyên khi gửi lại sau timeout và được consumer dùng để chống xử lý trùng.
+Here `eventId` is fixed for lab simplicity. In real systems, it must be assigned once per **business event**, kept identical across timeout retries, and used by consumers for deduplication.
 
-## 6. Thực hành SIGTERM: dừng nhận nhưng vẫn hoàn tất job đang chạy
+## 6. SIGTERM Practice: Stop Receiving While Finishing In-Flight Jobs
 
-### 6.1. Kiểm chứng lần chạy bình thường
+### 6.1. Verifying a Normal Run
 
-1. Dùng Artemis Console xác nhận queue `shutdown.jobs` đang rỗng và không có consumer khác.
-2. Chạy `GracefulTestPublisher` một lần. Queue có 5 message nếu đã commit và chưa ai consume.
-3. Khởi động `GracefulOrderConsumer` trong một terminal.
-4. Quan sát cặp log `[business] bắt đầu` → `[business] hoàn tất` → `[worker] committed` cho từng message; mỗi job giả lập mất khoảng 3 giây.
-5. Để worker nhận hết năm message và quan sát queue count về 0; sau đó yêu cầu dừng.
+1. Use Artemis Console to confirm `shutdown.jobs` is empty with no other consumers.
+2. Run `GracefulTestPublisher` once. The queue holds 5 messages once committed if no one else consumes them.
+3. Start `GracefulOrderConsumer` in a terminal.
+4. Watch the log sequence `[business] starting` → `[business] finished` → `[worker] committed` for each message; each simulated job takes ~3 seconds.
+5. Let the worker consume all five messages and observe the queue count drop to 0; then request shutdown.
 
-Kết quả mong đợi: worker không cần tạo message mới khi shutdown; `context.stop()` và `consumer.close()` được chạy sau cùng, connection/session đóng bởi `try-with-resources`.
+Expected result: the worker creates no new messages on shutdown; `context.stop()` and `consumer.close()` run at the end, and connection/session close via `try-with-resources`.
 
-### 6.2. Kiểm chứng dừng khi đang xử lý
+### 6.2. Verifying Shutdown Mid-Processing
 
-1. Làm queue trở lại trạng thái rỗng; chạy publisher để tạo 5 message.
-2. Bật consumer, chờ log bắt đầu xử lý một message.
-3. Yêu cầu dừng tiến trình: trên Linux/macOS có thể gửi `SIGTERM` bằng công cụ điều phối hoặc lệnh `kill -TERM <pid>`; trong terminal tương tác có thể dùng Ctrl+C. Trên Windows, Ctrl+C trong console có thể kích hoạt shutdown hook; việc “End task” cưỡng bức không nhất thiết chạy hook.
-4. Theo dõi: hook in `yêu cầu ngừng nhận job`, message đang chạy tiếp tục `hoàn tất` và `committed`, sau đó worker đóng consumer.
-5. Mở lại consumer để xử lý message còn nằm trong queue.
+1. Empty the queue again; run the publisher to enqueue 5 messages.
+2. Start the consumer and wait until logs show a message started processing.
+3. Request process termination: on Linux/macOS send `SIGTERM` via orchestrator or `kill -TERM <pid>`; in an interactive terminal use Ctrl+C. On Windows, Ctrl+C in a console can trigger shutdown hooks; forceful "End task" does not necessarily run hooks.
+4. Observe: the hook prints `requesting stop accepting jobs`, the active message continues to `finished` and `committed`, and then the worker closes the consumer.
+5. Restart the consumer to process remaining messages sitting in the queue.
 
-Ví dụ trình tự log khả dĩ:
+Example plausible log sequence:
 
 ~~~text
-[worker] bắt đầu nhận message
-[business] bắt đầu eventId=shutdown-lab-1
-[shutdown] yêu cầu ngừng nhận job
-[business] hoàn tất eventId=shutdown-lab-1
+[worker] started receiving messages
+[business] starting eventId=shutdown-lab-1
+[shutdown] requesting stop accepting jobs
+[business] finished eventId=shutdown-lab-1
 [worker] committed shutdown-lab-1
-[worker] consumer đã đóng an toàn
-[shutdown] worker đã đóng JMS
+[worker] consumer closed safely
+[shutdown] worker closed JMS
 ~~~
 
-Không yêu cầu **đúng một message** được commit trước shutdown ở mọi lần chạy: thời điểm gửi SIGTERM, prefetch và tốc độ xử lý có thể khác nhau. Kết quả cần kiểm là *không có job mới được chủ ý bắt đầu sau khi cờ dừng đã được quan sát; job đang xử lý có commit hoặc rollback rõ ràng; message còn lại không bị mất*.
+Do not require **exactly one message** to commit before shutdown on every run: SIGTERM timing, prefetch, and processing speed vary. What to verify is *no new job is intentionally started after the stop flag is observed; any in-flight job explicitly commits or rolls back; remaining messages are not lost*.
 
-### 6.3. Các phép thử lỗi quan trọng
+### 6.3. Key Failure Tests
 
-| Phép thử | Điều cần quan sát | Diễn giải |
+| Test | What to observe | Interpretation |
 |---|---|---|
-| Dừng khi queue trống | Worker thoát sau thời gian poll; không treo ở `receive()` vô hạn | Cờ dừng có hiệu lực |
-| Dừng lúc job đang chạy | Job hoàn tất rồi JMS commit trước close | Drain hoạt động |
-| Tạo exception trong `process()` | JMS rollback; message đủ điều kiện redelivery theo policy | Không ACK nhầm job lỗi |
-| Dừng cưỡng bức, hook không kịp chạy | Broker phát hiện session/connection mất; message chưa commit có thể được giao lại | Graceful shutdown **không thay thế** idempotency |
-| Giảm grace period ngắn hơn thời gian xử lý | Worker có nguy cơ bị kill trước commit | Cần điều chỉnh timeout I/O và thời hạn dừng |
-| Hai consumer cạnh tranh cùng queue | Consumer mới có thể xử lý phần backlog còn lại | Queue tiếp tục phục vụ sau khi một instance dừng |
+| Stop on empty queue | Worker exits after poll timeout; does not hang in infinite `receive()` | Stop flag works |
+| Stop while job running | Job finishes and JMS commits before close | Drain works |
+| Throw exception in `process()` | JMS rolls back; message eligible for redelivery per policy | Does not falsely ACK failed jobs |
+| Forced kill, hook cannot run | Broker detects lost session/connection; uncommitted message can be redelivered | Graceful shutdown **does not replace** idempotency |
+| Reduce grace period shorter than job duration | Worker risks being killed before commit | Adjust I/O timeouts and stop deadline |
+| Two competing consumers on same queue | Surviving consumer handles remaining backlog | Queue stays served after one instance stops |
 
-Đo thêm `delivering count` hoặc số message unacknowledged bên broker nếu công cụ quản trị có hỗ trợ; queue depth một mình có thể khiến bạn nhầm message đang **in-flight** với message đã ACK.
+Also inspect `delivering count` or unacknowledged messages on the broker if supported by admin tools; queue depth alone can trick you into confusing **in-flight** messages with ACKed messages.
 
-## 7. Consumer callback: dừng an toàn với `MessageListener`
+## 7. Callback Consumers: Stopping Safely with `MessageListener`
 
-Với ứng dụng dùng JMS API truyền thống, ví dụ theo một luồng listener:
+For applications using the classic JMS API, an example single-listener flow:
 
 ~~~java
 Connection connection = factory.createConnection(user, password);
@@ -439,8 +439,8 @@ MessageConsumer consumer = session.createConsumer(queue);
 
 consumer.setMessageListener(message -> {
     try {
-        processBusiness(message); // Chạy đồng bộ ngay trong onMessage.
-        session.commit();         // ACK ngay khi tác vụ hoàn tất.
+        processBusiness(message); // Runs synchronously inside onMessage.
+        session.commit();         // ACK right after task succeeds.
     } catch (Exception failure) {
         try {
             session.rollback();
@@ -453,77 +453,77 @@ consumer.setMessageListener(message -> {
 connection.start();
 ~~~
 
-Đoạn trên là **mẫu logic đặt trong một lớp có các hàm `processBusiness` và `logFailure`**, không phải chương trình độc lập có thể biên dịch ngay. Tạo các đối tượng bằng client phù hợp với `jakarta.jms.*` hoặc `javax.jms.*`; listener chỉ dùng **session của chính nó**, không giao `Session` sang các thread khác.
+This snippet is a **logic pattern placed inside a class defining `processBusiness` and `logFailure`**, not a standalone compilable program. Create objects using the client matching `jakarta.jms.*` or `javax.jms.*`; the listener uses **only its own session**, never handing the `Session` off to other threads.
 
-Khi cần shutdown, **luồng điều phối** — không phải `onMessage()` — gọi:
+When shutdown is needed, the **orchestrator thread**—never `onMessage()`—calls:
 
 ~~~java
-// Phải chạy từ thread điều phối lifecycle bên ngoài callback.
-connection.stop();   // Đợi mọi onMessage đang chạy kết thúc.
-consumer.close();    // Đóng consumer sau khi đã tạm dừng delivery.
-session.close();     // Không còn transaction chưa commit.
-connection.close();  // Giải phóng socket và tài nguyên provider.
+// Must run from the lifecycle orchestrator thread outside the callback.
+connection.stop();   // Wait for all running onMessage calls to finish.
+consumer.close();    // Close consumer after delivery is paused.
+session.close();     // No uncommitted transactions remain.
+connection.close();  // Release sockets and provider resources.
 ~~~
 
-Nếu callback cần thời gian 20 giây, `connection.stop()` có thể chờ tới khi callback trả về. Nếu callback đã xử lý DB thành công nhưng `session.commit()` lỗi, catch cần rollback nếu còn khả thi và **không đánh dấu job thành công**; message vẫn có thể bị giao lại.
+If a callback takes 20 seconds, `connection.stop()` can wait until the callback returns. If the callback updated the DB successfully yet `session.commit()` fails, the catch block should roll back if possible and **not mark the job successful**; the message can still be redelivered.
 
-**Vấn đề định nghĩa “in-flight”:** Với JMS listener, hợp đồng `stop()` chờ tới lúc `onMessage()` trả về. Nếu callback dispatch sang thread pool rồi trả về ngay, điều phối phải **tự** chờ pool drain và xây dựng quy tắc xác nhận an toàn; không thể dựa một mình vào `connection.stop()`. Cách dễ an toàn là callback xử lý và commit **đồng bộ trong chính thread của listener**, hoặc sử dụng listener container/framework đã giải quyết vòng đời session và acknowledgment.
+**Defining "in-flight":** for a JMS listener, the `stop()` contract waits until `onMessage()` returns. If the callback submits work to a thread pool and returns immediately, the orchestrator must **independently** drain that pool and enforce safe confirmation rules; you cannot rely on `connection.stop()` alone. The simplest safe approach is processing and committing **synchronously on the listener thread**, or using a framework/listener container that manages session lifecycles and acknowledgment.
 
-### Những thao tác cần tránh
+### Operations to Avoid
 
 ~~~java
 consumer.setMessageListener(message -> {
-    // KHÔNG làm như sau:
-    // connection.stop();  // Có thể lỗi hoặc gây hành vi không portable.
-    // session.close();    // Không portable từ chính listener.
-    // connection.close(); // Không portable từ chính listener.
+    // DO NOT do the following:
+    // connection.stop();  // Can fail or cause non-portable behavior.
+    // session.close();    // Non-portable from inside the listener itself.
+    // connection.close(); // Non-portable from inside the listener itself.
 });
 ~~~
 
-Cũng không nên dùng `setMessageListener(null)` tùy tiện khi listener đang xử lý; đặc tả không bảo đảm mọi hành vi khi thay listener đồng thời. Nếu cần dừng một consumer, hãy dùng lifecycle rõ ràng, và gọi `close`/`stop` ở thời điểm thích hợp.
+Also avoid arbitrarily calling `setMessageListener(null)` while a listener is active; the spec does not guarantee behavior when swapping listeners concurrently. To stop a consumer, use an explicit lifecycle and call `close`/`stop` at the proper time.
 
-## 8. Liên hệ với ActiveMQ Artemis, Classic và consumer buffer
+## 8. Relation to ActiveMQ Artemis, Classic, and Consumer Buffers
 
-Khi broker gửi message, client có thể **nhận trước/prefetch** để tăng throughput. Vì vậy không được suy rằng “worker chưa gọi `process()`” thì message chắc chắn vẫn ở trạng thái ready trên broker.
+When a broker dispatches messages, clients may **pre-receive/prefetch** them to raise throughput. Thus, never assume "the worker hasn't called `process()` yet" means the message is still sitting ready on the broker.
 
-- **ActiveMQ Artemis:** client có consumer window/credit và khả năng buffering. Một số message có thể đang được broker ghi nhận là *delivering*, dù ứng dụng chưa xử lý xong. Nếu session đóng mà chưa ACK/commit, các message đó đủ điều kiện quay lại queue theo cơ chế của broker.
-- **ActiveMQ Classic:** client có chính sách prefetch, redelivery và failover riêng. Có thể có message đã dispatch tới consumer trước khi shutdown. Cần đo `in-flight` và kiểm tra chính sách redelivery của đúng phiên bản.
-- **Cả hai:** graceful close của một consumer queue **không xóa queue** và không xóa backlog đã lưu. Với **durable topic subscription**, đóng consumer không tương đương gọi `unsubscribe()`; durable subscription vẫn tồn tại khi không có subscriber online, theo chính sách broker.
+- **ActiveMQ Artemis:** clients use consumer windows/credits and buffering. Messages may be recorded by the broker as *delivering* even before the app finishes processing. If a session closes without ACK/commit, those messages become eligible to return to the queue per broker mechanics.
+- **ActiveMQ Classic:** clients have their own prefetch, redelivery, and failover policies. Messages may already be dispatched to the consumer before shutdown. Measure `in-flight` and verify the redelivery policy for your exact version.
+- **Both:** gracefully closing a queue consumer **does not delete the queue** and does not erase stored backlog. For a **durable topic subscription**, closing a consumer is not equivalent to calling `unsubscribe()`; the durable subscription persists while no subscriber is online, per broker policy.
 
-Nếu mục tiêu là giảm “message đang được giữ ở client”, có thể thử các thiết lập consumer window/prefetch của provider trong môi trường tải thật. Tuy nhiên hạ prefetch có thể giảm throughput đáng kể; không cần thay chúng để triển khai cơ chế stop–drain–commit–close đúng.
+If the goal is reducing "messages buffered at the client", you can test provider consumer window/prefetch settings under realistic load. However, lowering prefetch can markedly reduce throughput; you do not need to change it just to implement proper stop–drain–commit–close logic.
 
-## 9. Deadline shutdown và hành vi khi vượt hạn
+## 9. Shutdown Deadlines and Behavior When Exceeded
 
-Một consumer ngoài đời thường được dừng bởi systemd, Docker hoặc Kubernetes. Bộ điều phối thường cho tiến trình một **khoảng grace period**, rồi có thể dừng cưỡng bức. Ví dụ:
+Real-world consumers are usually stopped by systemd, Docker, or Kubernetes. The orchestrator grants the process a **grace period**, after which it can force-kill. For example:
 
 ~~~yaml
-# Mảnh cấu hình Pod/Deployment; đặt trong spec.template.spec phù hợp.
+# Pod/Deployment snippet; place inside appropriate spec.template.spec.
 terminationGracePeriodSeconds: 45
 ~~~
 
-Giả sử:
+Suppose:
 
-- Một job có timeout ở tầng HTTP/DB tối đa **20 giây**.
-- Poll `receive(500)` có độ trễ kiểm tra cờ tối đa cỡ **0,5 giây** nếu không lỗi.
-- Shutdown hook chờ worker tối đa **35 giây**.
-- Grace period của orchestrator là **45 giây** để còn khoảng dự phòng.
+- A job has a maximum HTTP/DB timeout of **20 seconds**.
+- Polling with `receive(500)` adds at most **~0.5 seconds** of flag-check latency when idle.
+- The shutdown hook waits for the worker up to **35 seconds**.
+- The orchestrator's grace period is **45 seconds**, leaving a buffer.
 
-Đây là ngân sách **minh họa**, phải đo từ percentile xử lý thực tế. Nếu job có thể chạy 3 phút, một grace period 45 giây không đủ để luôn hoàn tất; cần chia nhỏ job, checkpoint, timeout/cancellation hoặc chính sách broker redelivery phù hợp.
+This is an **illustrative** budget—measure it from real processing percentiles. If a job can run 3 minutes, a 45-second grace period will not always let it finish; split jobs, checkpoint, add timeouts/cancellation, or tune broker redelivery policy.
 
-**Lưu ý về SIGTERM và readiness:** trước khi drain, ứng dụng nên ngừng nhận yêu cầu hoặc job mới theo lifecycle của nó. Với consumer polling, cờ dừng có hiệu lực sau vòng lặp/poll; với listener, dùng phương thức `stop()` của connection từ thread điều phối. Nếu triển khai dùng Spring JMS, Quarkus hoặc application server, ưu tiên lifecycle listener container do framework quản lý và kiểm chứng `stop/close/ack` thực tế. Không tự đóng một `JMSContext` được container inject nếu Jakarta EE quản lý vòng đời nó.
+**Note on SIGTERM and readiness:** before draining, the application should stop accepting new requests or jobs per its lifecycle. For polling consumers, the stop flag takes effect at the loop/poll boundary; for listeners, call `connection.stop()` from the orchestrator thread. In Spring JMS, Quarkus, or application servers, prefer framework-managed listener container lifecycles and verify `stop/close/ack` behavior in practice. Never manually close a container-injected `JMSContext` if Jakarta EE manages its lifecycle.
 
-Khi quá deadline:
+When the deadline is exceeded:
 
-1. Ghi nhận timeout và state của job đang chạy, nếu còn có thể.
-2. Đừng ACK/commit cho job chưa đạt điều kiện nghiệp vụ.
-3. Để broker phục hồi message khi session/connection mất; xử lý duplicate theo `eventId`.
-4. Không dùng `Thread.stop()` hoặc tự động “ACK tất cả cho nhanh” chỉ để tiến trình tắt đúng giờ.
+1. Log the timeout and active job state, if still possible.
+2. Never ACK/commit a job that hasn't met its business completion criteria.
+3. Let the broker recover the message once session/connection drops; handle duplicates via `eventId`.
+4. Never call `Thread.stop()` or blindly "ACK everything quickly" just to make the process exit on time.
 
-Shutdown hook không thể bảo đảm chạy khi bị `SIGKILL`, kernel panic, mất điện hoặc JVM crash. Đây là lý do hệ thống vẫn cần persistence, redelivery và idempotency bên cạnh graceful shutdown.
+Shutdown hooks are never guaranteed to run on `SIGKILL`, kernel panics, power loss, or JVM crashes. That is why systems still require persistence, redelivery, and idempotency alongside graceful shutdown.
 
-## 10. Idempotency và transaction khi message được giao lại
+## 10. Idempotency and Transactions When Messages Are Redelivered
 
-Một trường hợp mất kết nối:
+A connection-loss scenario:
 
 ~~~mermaid
 sequenceDiagram
@@ -531,25 +531,25 @@ sequenceDiagram
     participant C as Consumer
     participant D as Business DB
     B->>C: Job eventId=E-100
-    C->>D: INSERT/UPDATE nghiệp vụ
-    D-->>C: DB commit thành công
-    Note over C: JVM chết trước JMS commit
-    B->>C: Redelivery E-100
-    C->>D: Kiểm tra E-100 đã xử lý
-    D-->>C: Bỏ qua side effect trùng
+    C->>D: INSERT/UPDATE business state
+    D-->>C: DB commit succeeds
+    Note over C: JVM dies before JMS commit
+    B->>C: Redeliver E-100
+    C->>D: Check E-100 already processed
+    D-->>C: Skip duplicate side effect
     C->>B: JMS commit
 ~~~
 
-Nếu công việc cập nhật DB, một mẫu phổ biến:
+When jobs update a DB, a common pattern is:
 
 ~~~sql
 BEGIN;
 
--- Cần ràng buộc UNIQUE trên (consumer_name, event_id).
+-- Requires a UNIQUE constraint on (consumer_name, event_id).
 INSERT INTO processed_messages (consumer_name, event_id)
 VALUES ('fulfillment-worker', 'E-100');
 
--- Cùng DB transaction, chỉ cập nhật khi chưa xử lý event.
+-- Same DB transaction; update only if event was not yet processed.
 UPDATE orders
 SET status = 'READY_FOR_SHIPPING'
 WHERE order_id = 'ORD-100'
@@ -558,55 +558,55 @@ WHERE order_id = 'ORD-100'
 COMMIT;
 ~~~
 
-Nếu lần redelivery gặp lỗi unique, handler phân loại đó là **event đã xử lý**, không chạy lại side effect rồi vẫn hoàn tất JMS transaction. Bắt buộc thao tác chống trùng và nghiệp vụ được điều phối trong **cùng transaction DB**; mô hình “`SELECT` thấy chưa có rồi `INSERT` sau” không đủ nếu nhiều replica chạy đồng thời.
+If redelivery hits a unique-constraint violation, the handler classifies it as an **already-processed event**, skips re-running the side effect, and still completes the JMS transaction. Deduplication and business mutations must share **the same DB transaction**; a "`SELECT` if absent then `INSERT`" pattern fails when multiple replicas run concurrently.
 
-Với API ngoài như gửi email hoặc tạo vận đơn, cần thêm idempotency key do downstream hỗ trợ, hoặc outbox/saga phù hợp. JMS transaction không làm email đã gửi được “rollback” nếu message phải giao lại.
+For external APIs like sending emails or creating shipments, add downstream-supported idempotency keys, or use an outbox/saga pattern. A JMS transaction cannot "roll back" an email already sent if the message is redelivered.
 
-## 11. Checklist quan sát và lỗi thường gặp
+## 11. Observability Checklist and Common Errors
 
-| Hiện tượng | Nguyên nhân cần xem | Cách khắc phục |
+| Symptom | Cause to check | Fix |
 |---|---|---|
-| Shutdown không thoát khi queue rỗng | Dùng `receive()` chờ vô hạn, không có cơ chế wake-up | Poll `receive(timeout)` hoặc lifecycle stop/close có kiểm soát |
-| Consumer thoát nhưng job đang chạy bị mất tác động | ACK trước khi xử lý, hoặc tiến trình bị kill giữa tác vụ | Đổi ranh giới ACK/transaction, tăng grace period, idempotency |
-| `Connection.stop()` mất nhiều giây | `MessageListener` đang xử lý, stop **chờ listener trở về** | Đặt timeout cho tác vụ, đo thời gian drain |
-| Stop được nhưng broker còn nhiều message `delivering` | Prefetch/client buffer, transaction chưa commit | Kiểm tra consumer window/prefetch và trạng thái session; không kết luận mất message |
-| `Session.close()` làm message quay lại | Transaction chưa commit nên close rollback | Commit sau xử lý thành công; rollback có chủ đích khi lỗi |
-| Stop được nhưng app chưa tắt | `stop()` chỉ **tạm dừng delivery**, connection/session vẫn mở | Đóng consumer/session/connection theo thứ tự sau drain |
-| Hook bị timeout | I/O downstream treo hoặc job dài hơn budget | Cấu hình timeout/cancellation, giảm kích thước job, tăng grace period phù hợp |
-| Một event được xử lý hai lần sau restart | DB commit trước JMS ACK; broker redelivery | Unique idempotency key và side effect an toàn |
-| Gọi `connection.close()` trong `onMessage()` báo lỗi | Không portable theo đặc tả | Dời shutdown về thread quản lý lifecycle |
-| Queue trống nhưng DLQ tăng | Poison message retry đến giới hạn, chuyển dead-letter | Điều tra nguyên nhân, dùng replay có kiểm soát |
-| Hai message được ACK chung ngoài ý định | Dùng `CLIENT_ACKNOWLEDGE` với nhiều delivery trong một session | Tách session hoặc dùng transaction JMS rõ ràng |
+| Shutdown hangs on empty queue | Using blocking `receive()` with no wake-up mechanism | Poll with `receive(timeout)` or controlled stop/close lifecycle |
+| Consumer exits, yet active job loses work | ACKed before processing, or killed mid-task | Move ACK/transaction boundary, increase grace period, add idempotency |
+| `Connection.stop()` takes many seconds | `MessageListener` still running; stop **waits for listener return** | Add task timeouts, measure drain duration |
+| Stop finishes, yet broker still shows `delivering` | Prefetch/client buffer, uncommitted transactions | Inspect consumer window/prefetch and session state; do not assume lost messages |
+| `Session.close()` returns messages to queue | Uncommitted transaction rolled back on close | Commit after successful work; roll back intentionally on error |
+| Stop finishes, yet app stays alive | `stop()` only **pauses delivery**; connection/session remain open | Close consumer/session/connection in order after drain |
+| Hook times out | Downstream I/O hung or job exceeds budget | Configure timeouts/cancellation, shrink jobs, tune grace period |
+| Event processed twice after restart | DB committed before JMS ACK; broker redelivered | Unique idempotency key and safe side effects |
+| Calling `connection.close()` inside `onMessage()` throws | Non-portable per spec | Move shutdown to lifecycle management thread |
+| Queue empty while DLQ grows | Poison message hit max retries and moved to dead-letter | Investigate root cause; use controlled replay |
+| Two messages ACKed together unintentionally | `CLIENT_ACKNOWLEDGE` across multiple deliveries in one session | Separate sessions or use explicit JMS transactions |
 
-### Nên theo dõi những chỉ số nào?
+### Which Metrics Should You Track?
 
-- **In-flight/processing count** trong ứng dụng, thời gian xử lý job và số transaction JMS commit/rollback.
-- **Queue ready/delivering count**, consumer count, redelivery count, DLQ growth và tuổi message cũ nhất.
-- **Shutdown requested timestamp**, thời gian drain, số shutdown thành công và số lần vượt deadline.
-- **Idempotency duplicate-detected count**, số side effect không thể khôi phục và lỗi của DB/API downstream.
+- **In-flight/processing count** inside the app, job processing latency, and JMS commit/rollback counts.
+- **Queue ready/delivering counts**, consumer count, redelivery count, DLQ growth, and oldest message age.
+- **Shutdown requested timestamp**, drain duration, clean shutdown count, and deadline-exceeded count.
+- **Idempotency duplicate-detected count**, unrecoverable side effects, and downstream DB/API errors.
 
-Không tuyên bố shutdown an toàn chỉ vì process exit code bằng 0; kiểm tra broker backlog, unacknowledged delivery, tác vụ dở dang và side effect thực tế.
+Never declare shutdown safe merely because the process exited with code 0; check broker backlogs, unacknowledged deliveries, unfinished tasks, and real side effects.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Consumer có `AUTO_ACKNOWLEDGE` và gọi synchronous `receive()` rồi mất 10 giây xử lý DB. Nếu tiến trình chết ở giây thứ 5, rủi ro gì khiến job không được giao lại?
-2. Tại sao `Connection.stop()` khác `Connection.close()`? `stop()` có tự commit transaction JMS chưa xong không?
-3. Hãy giải thích vì sao shutdown hook trong ví dụ **chỉ đặt cờ** và gọi `join()` thay vì tự gọi `context.close()` từ thread của hook.
-4. Khi SIGTERM đến trong lúc `process()` đã bắt đầu, khi nào nên `commit()` và khi nào nên `rollback()`?
-5. Với ba `MessageListener` đang chạy trên các session khác nhau nhưng dùng cùng connection, điều gì xảy ra khi thread điều phối gọi `connection.stop()`?
-6. Nếu `onMessage()` gửi job vào một executor rồi trả về ngay, `Connection.stop()` đã đủ để bảo đảm job của executor hoàn tất chưa?
-7. Broker Artemis báo `delivering count = 8` ngay trước khi một consumer đóng. Điều đó có nghĩa cả tám message đã được ứng dụng ACK chưa?
-8. Vì sao tăng `terminationGracePeriodSeconds` lên 120 giây vẫn không thay thế idempotency nếu DB commit xong rồi JMS commit thất bại?
+1. A consumer uses `AUTO_ACKNOWLEDGE`, calls synchronous `receive()`, and spends 10 seconds updating the DB. If the process dies at second 5, what risk prevents the job from being redelivered?
+2. How does `Connection.stop()` differ from `Connection.close()`? Does `stop()` auto-commit open JMS transactions?
+3. Explain why the shutdown hook in the example **only sets a flag** and calls `join()` instead of calling `context.close()` directly from the hook thread.
+4. When SIGTERM arrives after `process()` has started, when should you `commit()` and when should you `rollback()`?
+5. With three `MessageListener`s running on different sessions sharing one connection, what happens when the orchestrator calls `connection.stop()`?
+6. If `onMessage()` submits a job to an executor and returns immediately, is `Connection.stop()` enough to ensure the executor's job completes?
+7. An Artemis broker reports `delivering count = 8` right before a consumer closes. Does that mean the app already ACKed all eight messages?
+8. Why doesn't raising `terminationGracePeriodSeconds` to 120 seconds eliminate the need for idempotency if DB commit succeeds and JMS commit fails?
 
-**Đáp án gợi ý:** (1) synchronous `AUTO_ACKNOWLEDGE` có thể ACK khi `receive()` trả về nên side effect bị thiếu; (2) stop tạm dừng delivery, không đóng/commit; (3) tránh thao tác đồng thời trên session/context và bảo đảm worker tự xử lý/commit; (4) xử lý thành công thì commit, thất bại hoặc chưa bắt đầu thì rollback; (5) stop chờ các listener đang chạy hoàn tất; (6) chưa, phải drain executor và quản lý ACK; (7) chưa, có thể chỉ ở client buffer/in-flight; (8) crash và mất kết nối vẫn có thể tạo duplicate, cần khóa nghiệp vụ.
+**Suggested answers:** (1) synchronous `AUTO_ACKNOWLEDGE` can ACK when `receive()` returns, losing the side effect; (2) `stop` pauses delivery without closing/committing; (3) avoids concurrent calls on session/context and ensures the worker handles/commits itself; (4) commit on success, roll back on failure or if work hasn't started; (5) `stop` waits for all executing listeners to finish; (6) no—you must drain the executor and manage ACKs; (7) no—they may just be in client buffers/in-flight; (8) crashes and disconnects can still cause duplicates, requiring business keys.
 
-## 13. Tài liệu chuẩn để đối chiếu
+## 13. Standard Reference Documentation
 
-- [Jakarta Messaging — Connection API](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/jms/connection): ý nghĩa `stop()`, `close()` và các ràng buộc với callback.
-- [Jakarta Messaging — JMSContext API](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/jms/jmscontext): `stop()`, `close()`, transaction/rollback và hạn chế của context do container quản lý.
-- [Jakarta Messaging — Session API](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/jms/session): thread confinement, `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, `commit()`/`rollback()` và `close()`.
-- [Jakarta Messaging — MessageConsumer API](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/jms/messageconsumer): cách `close()` tương tác với `receive()` và `MessageListener`.
-- [ActiveMQ Artemis — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages): delayed redelivery, max delivery attempts và DLQ.
-- [ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): queue/address định tuyến và các loại routing.
+- [Jakarta Messaging — Connection API](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/jms/connection): semantics of `stop()`, `close()`, and callback constraints.
+- [Jakarta Messaging — JMSContext API](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/jms/jmscontext): `stop()`, `close()`, transactions/rollback, and container-managed context limits.
+- [Jakarta Messaging — Session API](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/jms/session): thread confinement, `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, `commit()`/`rollback()`, and `close()`.
+- [Jakarta Messaging — MessageConsumer API](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/jms/messageconsumer): how `close()` interacts with `receive()` and `MessageListener`.
+- [ActiveMQ Artemis — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages): delayed redelivery, max delivery attempts, and DLQ.
+- [ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): queue/address routing and routing types.
 
-**Kết luận:** Dừng consumer an toàn là một **quy trình có trạng thái**, không phải một lời gọi `close()` đơn lẻ: *ngừng nhận → hoàn tất hoặc rollback job đang xử lý → commit/ACK đúng ranh giới → đóng consumer/session/connection → kiểm tra backlog/redelivery*. Với polling consumer, một cờ dừng và `receive(timeout)` giúp giữ mọi thao tác JMS trong một thread; với listener, thread điều phối gọi `stop()` và chờ callback hoàn tất. Ở cả ActiveMQ Classic và Artemis, cần kết hợp deadline, redelivery và idempotency để đối phó những lần dừng cưỡng bức ngoài kiểm soát.
+**Conclusion:** Safe consumer shutdown is a **stateful procedure**, not a single `close()` call: *stop receiving → finish or roll back active jobs → ACK/commit at the right boundary → close consumer/session/connection → verify backlog/redelivery*. For polling consumers, a stop flag and `receive(timeout)` keep all JMS calls on one thread; for listeners, an orchestrator thread calls `stop()` and waits for callbacks to complete. Across both ActiveMQ Classic and Artemis, combine deadlines, redelivery, and idempotency to survive forced terminations beyond your control.

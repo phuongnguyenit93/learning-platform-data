@@ -1,20 +1,20 @@
-# Giới hạn build context bằng tệp dockerignore
+# Restricting the Build Context with .dockerignore
 
-Khi build image, Docker cần một build context: tập hợp dữ liệu mà builder được phép tham chiếu trong quá trình tạo image. Với build context là một thư mục cục bộ, Docker gửi nội dung cần thiết của thư mục đó đến builder; các chỉ thị như COPY, ADD và một số kiểu RUN mount có thể đọc dữ liệu từ context. Nếu thư mục chứa mã nguồn, dependency đã cài, file log, thư mục build cũ, dữ liệu cá nhân hoặc bí mật, việc gửi toàn bộ context sẽ làm tăng thời gian truyền, mở rộng phạm vi dữ liệu được cung cấp cho builder và có thể khiến cache kém ổn định.
+When building an image, Docker needs a build context: the set of data the builder is allowed to reference while creating the image. When the build context is a local directory, Docker sends the required contents of that directory to the builder; instructions such as `COPY`, `ADD`, and certain types of `RUN` mounts can read data from the context. If the directory contains source code, installed dependencies, log files, old build directories, personal data, or secrets, sending the entire context increases transfer time, expands the scope of data exposed to the builder, and can make caching less stable.
 
-Tệp **.dockerignore** xác định những đường dẫn cần loại khỏi build context. Một tệp ignore được tổ chức tốt giúp context nhỏ hơn, build nhanh hơn, giảm khả năng vô tình đưa dữ liệu không cần thiết vào quá trình build và làm cho các bước COPY có đầu vào rõ ràng hơn.
+The **.dockerignore** file specifies which paths to exclude from the build context. A well-organized ignore file makes the context smaller, builds faster, reduces the chance of accidentally introducing unnecessary data into the build process, and gives `COPY` steps clearer inputs.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Giới hạn build context là một bước quan trọng trong tối ưu image, cache và chuỗi cung ứng phần mềm.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; and practice building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. Restricting the build context is an important step in optimizing images, caching, and the software supply chain.
 
-## 1. Build context là gì?
+## 1. What Is the Build Context?
 
-Build context là tập hợp file và thư mục mà lệnh build cung cấp cho builder. Với lệnh:
+The build context is the set of files and directories that the build command provides to the builder. With the command:
 
 ~~~bash
 docker build -t example/orders:1.0 .
 ~~~
 
-Dấu chấm cuối lệnh chỉ thư mục hiện tại làm build context. Dockerfile có thể tham chiếu các file trong context bằng COPY hoặc ADD, ví dụ:
+The dot at the end specifies the current directory as the build context. The Dockerfile can reference files in the context using `COPY` or `ADD`, for example:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -23,69 +23,69 @@ COPY build/libs/orders.jar app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Trong ví dụ, đường dẫn nguồn build/libs/orders.jar được tính tương đối từ gốc build context. Nếu file không nằm trong context hoặc đã bị loại bởi .dockerignore, bước COPY sẽ không tìm thấy file.
+In the example, the source path `build/libs/orders.jar` is resolved relative to the root of the build context. If the file is not in the context or has been excluded by `.dockerignore`, the `COPY` step will not find the file.
 
-Build context không đồng nghĩa với thư mục chứa Dockerfile. Tham số cuối của lệnh build xác định context; tùy chọn -f chỉ định Dockerfile. Ví dụ:
+The build context is not synonymous with the directory containing the Dockerfile. The last argument of the build command determines the context; the `-f` option specifies the Dockerfile. For example:
 
 ~~~bash
 docker build -f docker/production.Dockerfile -t example/orders:1.0 .
 ~~~
 
-Lệnh trên dùng Dockerfile trong thư mục docker nhưng build context vẫn là thư mục hiện tại. Vì vậy, .dockerignore ở gốc context điều khiển các file được gửi từ thư mục hiện tại.
+The command above uses the Dockerfile inside the `docker` directory, but the build context is still the current directory. Therefore, `.dockerignore` at the root of the context controls which files are sent from the current directory.
 
-### 1.1. Builder cần context để làm gì?
+### 1.1. Why Does the Builder Need the Context?
 
-Builder sử dụng context cho các thao tác cần đọc file đầu vào:
+The builder uses the context for operations that need to read input files:
 
-- COPY lấy file hoặc thư mục từ context vào filesystem của stage.
-- ADD có thể lấy file từ context và có thêm một số hành vi riêng như giải nén archive cục bộ.
-- RUN với bind mount của BuildKit có thể mount dữ liệu từ context vào môi trường chạy lệnh build.
-- Các công cụ build trong Dockerfile có thể đọc source, manifest dependency, lockfile và tài nguyên được COPY vào stage.
+- `COPY` copies files or directories from the context into the stage's filesystem.
+- `ADD` can fetch files from the context and has some additional behaviors such as extracting local archives.
+- `RUN` with a BuildKit bind mount can mount data from the context into the build command's execution environment.
+- Build tools inside the Dockerfile can read source code, dependency manifests, lockfiles, and resources copied into the stage.
 
-Builder cũng cần nhận biết đầu vào để tính cache cho những bước phụ thuộc vào chúng. Context càng lớn thì việc chuẩn bị, truyền và xử lý dữ liệu càng có thể tốn thời gian và tài nguyên.
+The builder also needs to identify inputs to compute cache keys for steps that depend on them. The larger the context, the more time and resources preparing, transferring, and processing the data can take.
 
-### 1.2. Context không phải nội dung cuối cùng của image
+### 1.2. Context Is Not the Final Image Content
 
-Không phải mọi file trong context đều tự động trở thành một phần của image. File chỉ được đưa vào filesystem của image khi Dockerfile hoặc quy trình build sử dụng nó, chẳng hạn qua COPY, ADD hoặc đầu ra của một lệnh RUN. Tuy nhiên, file vẫn có thể được gửi đến builder ngay cả khi cuối cùng không được copy vào image.
+Not every file in the context automatically becomes part of the image. A file is only placed into the image filesystem when the Dockerfile or build process uses it, such as via `COPY`, `ADD`, or the output of a `RUN` command. However, a file may still be sent to the builder even if it is never copied into the image.
 
-Do đó, giảm context có hai lợi ích khác nhau:
+Therefore, reducing the context has two distinct benefits:
 
-1. Giảm lượng dữ liệu builder cần tiếp nhận và xử lý.
-2. Giảm nguy cơ một bước build vô tình đọc, copy hoặc ghi lại file không liên quan.
+1. Reduces the amount of data the builder has to receive and process.
+2. Reduces the risk of a build step accidentally reading, copying, or recording unrelated files.
 
-## 2. Tệp .dockerignore hoạt động như thế nào?
+## 2. How Does .dockerignore Work?
 
-Tệp .dockerignore đặt tại gốc build context. Mỗi dòng khai báo một pattern dùng để loại một đường dẫn khỏi context. Docker đọc tệp này trước khi gửi context đến builder và áp dụng các quy tắc loại trừ cùng ngoại lệ.
+The `.dockerignore` file is placed at the root of the build context. Each line declares a pattern used to exclude a path from the context. Docker reads this file before sending the context to the builder and applies the exclusion rules and exceptions.
 
-Ví dụ một dự án Node.js:
+Example for a Node.js project:
 
 ~~~text
-# Thư mục phụ thuộc được cài trên máy phát triển
+# Dependencies installed on the developer machine
 node_modules
 **/node_modules
 
-# Kết quả build và kiểm thử
+# Build and test outputs
 dist
 coverage
 .nyc_output
 
-# Metadata Git và file tạm
+# Git metadata and temporary files
 .git
 **/.git
 *.log
 
-# File môi trường và khóa riêng
+# Environment files and private keys
 .env
 .env.*
 *.pem
 *.key
 ~~~
 
-Trong ví dụ, builder không nhận các thư mục dependency đã cài cục bộ, kết quả build cũ, dữ liệu coverage, log, thư mục Git và các file môi trường nhạy cảm. Dockerfile vẫn có thể chạy npm ci trong quá trình build để cài dependency cần thiết từ lockfile được giữ lại trong context.
+In the example, the builder does not receive locally installed dependency directories, old build outputs, coverage data, logs, the Git directory, or sensitive environment files. The Dockerfile can still run `npm ci` during the build to install required dependencies from the lockfile retained in the context.
 
-### 2.1. Vị trí và tên tệp
+### 2.1. File Location and Name
 
-Với build context là thư mục cục bộ, tệp ignore mặc định có tên chính xác **.dockerignore** và nằm ở gốc thư mục context:
+When the build context is a local directory, the default ignore file is named exactly **.dockerignore** and sits at the root of the context directory:
 
 ~~~text
 orders-service/
@@ -97,15 +97,15 @@ orders-service/
 └── test/
 ~~~
 
-Không đặt .dockerignore trong thư mục con với kỳ vọng nó chỉ áp dụng cho thư mục con đó. Docker đọc tệp ignore tại gốc context. Các pattern trong tệp được diễn giải tương đối với gốc context.
+Do not place `.dockerignore` inside a subdirectory expecting it to apply only to that subdirectory. Docker reads the ignore file at the root of the context. Patterns in the file are interpreted relative to the context root.
 
-Nếu dùng Git repository hoặc archive làm context, quy tắc vị trí được áp dụng theo gốc context mà builder nhận được. Hãy kiểm tra cấu trúc context thực tế thay vì giả định vị trí làm việc của terminal luôn là gốc.
+If using a Git repository or an archive as the context, the location rule applies relative to the context root that the builder receives. Check the actual context structure rather than assuming the terminal working directory is always the root.
 
-### 2.2. Tệp ignore riêng cho từng Dockerfile
+### 2.2. Per-Dockerfile Ignore Files
 
-Khi dự án có nhiều Dockerfile với nhu cầu đầu vào khác nhau, có thể tạo tệp ignore riêng cho từng Dockerfile. Tên tệp được tạo bằng cách nối hậu tố .dockerignore vào tên Dockerfile và đặt cạnh Dockerfile đó.
+When a project has multiple Dockerfiles with different input requirements, you can create a dedicated ignore file for each Dockerfile. The filename is formed by appending the `.dockerignore` suffix to the Dockerfile name and placing it next to that Dockerfile.
 
-Ví dụ:
+Example:
 
 ~~~text
 project/
@@ -119,36 +119,36 @@ project/
     └── release.Dockerfile.dockerignore
 ~~~
 
-Khi build bằng một Dockerfile có tệp ignore tương ứng, tệp ignore riêng đó được ưu tiên và dùng thay cho .dockerignore ở gốc context. Ví dụ, build với tùy chọn -f docker/release.Dockerfile sẽ dùng docker/release.Dockerfile.dockerignore nếu tệp này tồn tại. Nó không chỉ bổ sung các dòng vào tệp ignore gốc.
+When building with a Dockerfile that has a corresponding ignore file, that dedicated ignore file takes precedence and is used instead of `.dockerignore` at the context root. For example, building with `-f docker/release.Dockerfile` uses `docker/release.Dockerfile.dockerignore` if it exists. It does not merely append lines to the root ignore file.
 
-Điều này hữu ích khi:
+This is useful when:
 
-- Build runtime image chỉ cần source và artifact sản xuất.
-- Build lint hoặc test cần thêm thư mục test, fixture và cấu hình kiểm tra.
-- Build tài liệu cần các file Markdown và công cụ sinh tài liệu nhưng không cần dependency runtime.
+- Building a runtime image that only needs production source and artifacts.
+- Building lint or test targets that also need test directories, fixtures, and check configurations.
+- Building documentation that needs Markdown files and doc generation tools without runtime dependencies.
 
-Vì tệp ignore riêng có thể thay thế quy tắc chung, hãy bảo đảm nó vẫn loại những dữ liệu nhạy cảm hoặc không cần thiết đối với Dockerfile đó.
+Because a dedicated ignore file can replace the general rules, ensure it still excludes sensitive or unnecessary data for that Dockerfile.
 
-## 3. Cú pháp pattern trong .dockerignore
+## 3. Pattern Syntax in .dockerignore
 
-Mỗi dòng không trống thường là một pattern. Docker chuẩn hóa đường dẫn, loại bỏ dấu chấm và dấu gạch chéo đầu/cuối theo quy tắc của nó, rồi so khớp đường dẫn tương đối với gốc context.
+Each non-empty line is typically a pattern. Docker normalizes paths, strips leading/trailing dots and slashes according to its rules, and matches paths relative to the context root.
 
-Một số dạng pattern thường dùng:
+Common pattern forms:
 
-| Pattern | Ý nghĩa khái quát |
+| Pattern | General Meaning |
 |---|---|
-| node_modules | Loại đường dẫn khớp tên node_modules theo quy tắc pattern |
-| *.log | Loại file có tên kết thúc bằng .log ở phạm vi khớp |
-| temp/ | Dấu gạch chéo cuối không tạo ra một ngữ nghĩa riêng; pattern được chuẩn hóa |
-| **/*.tmp | Loại file .tmp ở nhiều cấp thư mục |
-| build | Loại đường dẫn có tên build theo quy tắc so khớp |
-| !README.md | Ngoại lệ: giữ lại README.md nếu pattern này là quy tắc cuối cùng khớp với nó |
+| node_modules | Excludes paths matching the name `node_modules` per pattern rules |
+| *.log | Excludes files ending with `.log` in the matching scope |
+| temp/ | Trailing slash does not create a distinct semantic; the pattern is normalized |
+| **/*.tmp | Excludes `.tmp` files across multiple directory levels |
+| build | Excludes paths named `build` per matching rules |
+| !README.md | Exception: retains `README.md` if this pattern is the last rule matching it |
 
-Docker dùng quy tắc so khớp dựa trên kiểu pattern của Go, cùng phần mở rộng ** để khớp qua nhiều cấp thư mục. Dấu ** có thể đại diện cho không hoặc nhiều thư mục. Dấu * khớp một phần tên trong một thành phần đường dẫn; ? khớp một ký tự; các lớp ký tự trong ngoặc vuông có thể được dùng theo cú pháp pattern tương ứng.
+Docker uses matching rules based on Go-style patterns, with the `**` extension to match across multiple directory levels. `**` can represent zero or more directories. `*` matches a partial name within a path component; `?` matches a single character; character classes in square brackets can be used according to the corresponding pattern syntax.
 
-### 3.1. Pattern theo đường dẫn tương đối
+### 3.1. Relative Path Patterns
 
-Các pattern được xét từ gốc context, không phải từ thư mục chứa Dockerfile. Ví dụ:
+Patterns are evaluated from the context root, not from the directory containing the Dockerfile. For example:
 
 ~~~text
 logs/
@@ -156,13 +156,13 @@ src/generated/
 config/local.yaml
 ~~~
 
-Các dòng trên loại thư mục logs, thư mục src/generated và file config/local.yaml trong context. Nếu dự án có nhiều thư mục con cùng tên cần loại, dùng pattern phù hợp như **/logs hoặc **/node_modules.
+The lines above exclude the `logs` directory, the `src/generated` directory, and the file `config/local.yaml` in the context. If the project has multiple subdirectories with the same name to exclude, use an appropriate pattern such as `**/logs` or `**/node_modules`.
 
-Dấu gạch chéo đầu hoặc cuối thường được chuẩn hóa và không tạo thêm ý nghĩa đặc biệt. Việc viết logs, /logs hoặc logs/ vì thế không phải ba phạm vi khác nhau theo cách hiểu của nhiều hệ thống ignore khác.
+Leading or trailing slashes are usually normalized and do not add special meaning. Writing `logs`, `/logs`, or `logs/` is therefore not three different scopes as in many other ignore systems.
 
-### 3.2. Dùng ** để khớp nhiều cấp thư mục
+### 3.2. Using ** to Match Multiple Directory Levels
 
-Pattern ** hữu ích khi tên thư mục hoặc file có thể xuất hiện ở nhiều vị trí:
+The `**` pattern is useful when a directory or file name can appear in multiple locations:
 
 ~~~text
 **/node_modules
@@ -172,46 +172,46 @@ Pattern ** hữu ích khi tên thư mục hoặc file có thể xuất hiện �
 **/target
 ~~~
 
-Ví dụ, **/__pycache__ giúp loại thư mục cache Python ở gốc hoặc trong các package con. **/*.pyc loại file bytecode ở nhiều cấp thư mục.
+For example, `**/__pycache__` excludes Python cache directories at the root or inside subpackages. `**/*.pyc` excludes bytecode files across multiple directory levels.
 
-### 3.3. Dòng chú thích và dòng trống
+### 3.3. Comment Lines and Blank Lines
 
-Dòng trống không tạo pattern. Dòng bắt đầu bằng dấu # ở cột đầu tiên được xem là chú thích:
+Blank lines do not create patterns. Lines starting with `#` in the first column are treated as comments:
 
 ~~~text
-# Dependencies cài cục bộ
+# Locally installed dependencies
 node_modules
 
-# Kết quả kiểm thử
+# Test outputs
 coverage
 *.log
 ~~~
 
-Nên nhóm pattern theo mục đích để người bảo trì hiểu vì sao một đường dẫn bị loại. Với pattern quan trọng, có thể ghi chú về việc build có phụ thuộc vào file đó hay không.
+Group patterns by purpose so maintainers understand why a path is excluded. For critical patterns, note whether the build depends on that file or not.
 
-## 4. Ngoại lệ bằng dấu chấm than và thứ tự quy tắc
+## 4. Exceptions with Exclamation Marks and Rule Ordering
 
-Dấu ! ở đầu pattern dùng để đưa một đường dẫn trở lại context sau khi đã bị loại bởi pattern trước đó. Quy tắc được xét theo thứ tự từ trên xuống; pattern cuối cùng khớp với một đường dẫn quyết định đường dẫn đó bị loại hay được giữ.
+A leading `!` re-includes a path into the context after it was excluded by an earlier pattern. Rules are evaluated from top to bottom; the last pattern that matches a path decides whether it is excluded or kept.
 
-Ví dụ:
+Example:
 
 ~~~text
 *.md
 !README.md
 ~~~
 
-Hai dòng này loại các file Markdown nhưng giữ lại README.md. Nếu đảo thứ tự:
+These two lines exclude Markdown files while keeping `README.md`. If the order is reversed:
 
 ~~~text
 !README.md
 *.md
 ~~~
 
-thì pattern cuối *.md lại loại README.md. Vì vậy, các ngoại lệ cần đặt sau pattern loại trừ mà chúng muốn ghi đè.
+then the final `*.md` pattern excludes `README.md` again. Therefore, exceptions must be placed after the exclusion pattern they are meant to override.
 
-### 4.1. Giữ lại một số file trong thư mục bị loại
+### 4.1. Keeping Specific Files Inside an Excluded Directory
 
-Giả sử muốn loại toàn bộ thư mục docs nhưng vẫn giữ hướng dẫn dành cho build:
+Suppose you want to exclude the entire `docs` directory while still keeping a build guide:
 
 ~~~text
 docs/**
@@ -219,21 +219,21 @@ docs/**
 !docs/build-guide.md
 ~~~
 
-Khi cần giữ một file nằm bên trong thư mục bị loại, có thể phải đưa cả thư mục cha trở lại trước khi đưa file con vào. Nếu thư mục cha vẫn bị loại, builder có thể không duyệt đến đường dẫn con để áp dụng ngoại lệ theo cách mong muốn. Hãy kiểm tra kết quả bằng một build thử nghiệm và quan sát các file mà Dockerfile có thể COPY.
+When you need to keep a file located inside an excluded directory, you may have to re-include the parent directory before re-including the child file. If the parent directory remains excluded, the builder may not traverse into child paths to apply the exception as expected. Verify the result with a test build and observe which files the Dockerfile can `COPY`.
 
-### 4.2. Cẩn thận với pattern phủ rộng
+### 4.2. Be Careful with Broad Patterns
 
-Các pattern như *, ** hoặc *.json có thể loại nhầm Dockerfile, lockfile, manifest dependency, chứng thư công khai hoặc file cấu hình cần thiết cho build. Một context quá nhỏ khiến COPY thất bại hoặc build tạo ra image thiếu tài nguyên.
+Patterns like `*`, `**`, or `*.json` can accidentally exclude the Dockerfile, lockfiles, dependency manifests, public certificates, or configuration files required for the build. An overly narrow context causes `COPY` to fail or produces an image missing resources.
 
-Nên bắt đầu từ các thư mục và file chắc chắn không cần thiết như .git, node_modules, thư mục output cũ, coverage, log và file tạm. Sau đó thêm pattern theo nhu cầu cụ thể. Không dùng pattern phủ rộng rồi cố gắng đưa lại từng file nếu danh sách ngoại lệ khó kiểm soát.
+Start with directories and files that are definitely unnecessary such as `.git`, `node_modules`, old output directories, `coverage`, logs, and temporary files. Then add patterns for specific needs. Do not use a catch-all pattern and try to re-include individual files if the exception list becomes hard to manage.
 
-## 5. Xây dựng .dockerignore theo loại dự án
+## 5. Building .dockerignore by Project Type
 
-Không có một tệp ignore dùng tốt cho mọi dự án. Hãy xác định Dockerfile cần những đầu vào nào, sau đó loại phần còn lại một cách có chủ đích.
+There is no single ignore file that works well for every project. Identify which inputs the Dockerfile needs, then intentionally exclude the rest.
 
-### 5.1. Dự án Java với Maven hoặc Gradle
+### 5.1. Java Projects with Maven or Gradle
 
-Ví dụ:
+Example:
 
 ~~~text
 .git
@@ -246,9 +246,9 @@ Ví dụ:
 .vscode
 ~~~
 
-Các thư mục target và build thường chứa kết quả biên dịch cục bộ. Nếu Dockerfile thực hiện build bên trong image từ source code, có thể loại chúng để tránh gửi artifact cũ. Nếu Dockerfile dùng COPY target/app.jar, không được loại target chứa JAR cần copy. Khi đó, hãy giữ artifact cần thiết hoặc thiết kế Dockerfile để lấy artifact từ build stage hay context chuyên biệt.
+The `target` and `build` directories typically hold local compilation outputs. If the Dockerfile builds inside the image from source code, you can exclude them to avoid sending old artifacts. If the Dockerfile uses `COPY target/app.jar`, you must not exclude the `target` directory containing the JAR to be copied. In that case, keep the required artifact or design the Dockerfile to produce the artifact in a build stage or dedicated context.
 
-### 5.2. Dự án Node.js
+### 5.2. Node.js Projects
 
 ~~~text
 .git
@@ -264,9 +264,9 @@ coverage
 !.env.example
 ~~~
 
-Lockfile như package-lock.json, pnpm-lock.yaml hoặc yarn.lock thường cần được giữ để cài dependency có thể tái lập. Không loại lockfile nếu Dockerfile dùng nó trong bước cài package. Ví dụ trên giữ lại .env.example để mô tả tên biến cấu hình nhưng loại file môi trường thực tế.
+Lockfiles such as `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock` generally need to be kept for reproducible dependency installation. Do not exclude the lockfile if the Dockerfile uses it in the package installation step. The example above keeps `.env.example` to document configuration variable names while excluding actual environment files.
 
-### 5.3. Dự án Python
+### 5.3. Python Projects
 
 ~~~text
 .git
@@ -286,11 +286,11 @@ build
 .env.*
 ~~~
 
-Nếu Dockerfile cần cài package từ thư mục source hoặc file cấu hình build như pyproject.toml, requirements.txt và lockfile, hãy giữ chúng trong context. Không loại toàn bộ file ẩn một cách máy móc vì một số công cụ cần cấu hình nằm trong các file đó.
+If the Dockerfile needs to install packages from a source directory or build configuration files such as `pyproject.toml`, `requirements.txt`, and lockfiles, keep them in the context. Do not blindly exclude all hidden files because some tools rely on configurations stored in hidden files.
 
-### 5.4. File nhạy cảm và dữ liệu cục bộ
+### 5.4. Sensitive Files and Local Data
 
-Các file có thể chứa credential hoặc dữ liệu cá nhân cần được xem xét đặc biệt:
+Files that may contain credentials or personal data require special attention:
 
 ~~~text
 .env
@@ -306,13 +306,13 @@ secrets/
 *.pfx
 ~~~
 
-Chỉ giữ lại file mẫu không chứa bí mật nếu cần cho build hoặc tài liệu. Tên file không bảo đảm nội dung an toàn: một file JSON, YAML hoặc cấu hình tưởng như thông thường vẫn có thể chứa token, mật khẩu hay khóa riêng.
+Only retain sample files that contain no secrets if needed for the build or documentation. A filename does not guarantee safe contents: an ordinary-looking JSON, YAML, or configuration file can still contain tokens, passwords, or private keys.
 
-## 6. .dockerignore ảnh hưởng đến COPY, ADD và RUN mount
+## 6. How .dockerignore Affects COPY, ADD, and RUN Mounts
 
-Dockerfile chỉ có thể truy cập file từ build context nếu file đó được cung cấp cho builder. Nếu .dockerignore loại một file, COPY hoặc ADD không thể dùng file đó từ context.
+A Dockerfile can only access files from the build context if those files are provided to the builder. If `.dockerignore` excludes a file, `COPY` or `ADD` cannot use that file from the context.
 
-Ví dụ:
+Example:
 
 ~~~text
 # .dockerignore
@@ -325,26 +325,26 @@ WORKDIR /app
 COPY build/libs/orders.jar app.jar
 ~~~
 
-Build sẽ thất bại nếu JAR nằm trong thư mục build đã bị loại. Cần chọn một trong các cách:
+The build will fail if the JAR sits inside the excluded `build` directory. You must choose one of these approaches:
 
-- Không loại artifact cần thiết khỏi context.
-- Tạo artifact trong một build stage từ source code đã được giữ lại.
-- Dùng named context hoặc một context riêng chứa artifact.
-- Thay đổi đường dẫn COPY để khớp với cấu trúc context thực tế.
+- Do not exclude the required artifact from the context.
+- Produce the artifact in a build stage from retained source code.
+- Use a named context or a separate context containing the artifact.
+- Change the `COPY` path to match the actual context structure.
 
-BuildKit RUN bind mount cũng chỉ có thể đọc dữ liệu được cung cấp trong context hoặc stage tương ứng. Nếu pattern ignore loại file nguồn, mount sẽ không thể truy cập file đó.
+BuildKit `RUN` bind mounts can also only read data provided in the corresponding context or stage. If an ignore pattern excludes a source file, the mount will not be able to access that file.
 
-### 6.1. Dockerfile và .dockerignore có được đưa vào image không?
+### 6.1. Are Dockerfile and .dockerignore Included in the Image?
 
-Dockerfile và tệp .dockerignore được builder sử dụng cho quá trình build. Tuy nhiên, Docker không cho phép dùng COPY hoặc ADD để đưa chính các file điều khiển này từ context vào image theo cách thông thường. Chúng vẫn có thể được builder nhận để thực hiện build; điều đó không có nghĩa chúng tự động xuất hiện trong filesystem của image.
+The Dockerfile and `.dockerignore` file are used by the builder for the build process. However, Docker does not allow using `COPY` or `ADD` to pull these control files themselves from the context into the image in the normal way. They may still be received by the builder to perform the build; that does not mean they automatically appear in the image's filesystem.
 
-Nếu cần lưu lại thông tin build, hãy tạo metadata hoặc artifact có chủ đích, chẳng hạn label, provenance hoặc file phiên bản không chứa dữ liệu nhạy cảm.
+If you need to record build information, intentionally generate metadata or an artifact, such as labels, provenance, or a version file containing no sensitive data.
 
-### 6.2. .dockerignore không thay thế secret mount
+### 6.2. .dockerignore Does Not Replace Secret Mounts
 
-Loại file .env hoặc private key khỏi context là một lớp phòng ngừa hữu ích. Nhưng khi build cần truy cập package registry riêng, Git server hoặc dịch vụ yêu cầu credential, không nên đưa secret vào context rồi COPY hoặc ARG để sử dụng.
+Excluding `.env` files or private keys from the context is a useful precaution. However, when a build needs access to a private package registry, Git server, or authenticated service, do not place secrets in the context and `COPY` or pass them via `ARG`.
 
-Với BuildKit, dùng secret mount:
+With BuildKit, use a secret mount:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -354,108 +354,108 @@ COPY requirements.txt .
 RUN --mount=type=secret,id=pip_conf,target=/etc/pip.conf pip install -r requirements.txt
 ~~~
 
-Truyền secret khi build:
+Pass the secret during the build:
 
 ~~~bash
 docker build --secret id=pip_conf,src=./pip.conf -t example/private-app:1.0 .
 ~~~
 
-Secret được cung cấp tạm thời cho bước RUN thay vì được đóng gói vào layer. Tuy vậy, lệnh build vẫn có thể làm lộ secret nếu in nội dung ra log hoặc sao chép nó vào filesystem được commit. Cần kiểm soát cả cách sử dụng secret lẫn quyền truy cập builder và log.
+The secret is provided temporarily to the `RUN` step rather than baked into a layer. Even so, the build command can still leak the secret if it prints the contents to logs or copies it into the committed filesystem. Control both how the secret is used and access to the builder and logs.
 
-## 7. .dockerignore và .gitignore khác nhau
+## 7. .dockerignore and .gitignore Are Different
 
-.gitignore điều khiển những file Git không theo dõi trong working tree. .dockerignore điều khiển dữ liệu được loại khỏi build context. Hai tệp có mục đích gần nhau nhưng không phải cùng một định dạng và không tự động kế thừa quy tắc của nhau.
+`.gitignore` controls which files Git leaves untracked in the working tree. `.dockerignore` controls which data is excluded from the build context. The two files have similar purposes but do not share the same format and do not automatically inherit each other's rules.
 
-Một số khác biệt cần nhớ:
+Key differences to remember:
 
-- Docker có quy tắc chuẩn hóa pattern và hỗ trợ ** theo đặc tả ignore của Docker.
-- Docker hỗ trợ ngoại lệ bằng ! và áp dụng quy tắc cuối cùng khớp với đường dẫn.
-- .gitignore có quy tắc riêng về pattern, thư mục và thứ tự xử lý.
-- File bị Git bỏ qua vẫn có thể được gửi vào Docker context nếu .dockerignore không loại nó.
-- File được Git theo dõi vẫn có thể bị loại khỏi Docker context bằng .dockerignore.
+- Docker has its own pattern normalization rules and supports `**` per the Docker ignore specification.
+- Docker supports exceptions via `!` and applies the last rule matching a path.
+- `.gitignore` has its own rules for patterns, directories, and evaluation order.
+- A file ignored by Git can still be sent to the Docker context if `.dockerignore` does not exclude it.
+- A file tracked by Git can still be excluded from the Docker context via `.dockerignore`.
 
-Không nên copy nguyên .gitignore sang .dockerignore mà không rà soát. Hãy xem Dockerfile cần những file nào và xây dựng danh sách ignore riêng.
+Do not copy `.gitignore` verbatim into `.dockerignore` without reviewing it. Inspect which files the Dockerfile needs and build a separate ignore list.
 
-## 8. Đo và kiểm tra hiệu quả của .dockerignore
+## 8. Measuring and Verifying .dockerignore Effectiveness
 
-Một tệp ignore tốt cần được xác minh bằng build thực tế. Có thể bật log tiến trình rõ hơn:
+A good ignore file must be verified with an actual build. You can enable clearer progress logs:
 
 ~~~bash
 docker buildx build --progress=plain -t example/orders:dev .
 ~~~
 
-Trong log BuildKit, quan sát bước truyền build context. Dung lượng được báo cáo có thể cho thấy context đã giảm sau khi thêm .dockerignore. Chi tiết log và cách hiển thị phụ thuộc builder cùng phiên bản công cụ.
+In the BuildKit log, observe the build context transfer step. The reported size can show whether the context shrank after adding `.dockerignore`. Log details and display depend on the builder and tool version.
 
-Có thể so sánh hai lần build:
+You can compare two builds:
 
-1. Build trước khi có .dockerignore và ghi nhận dung lượng context được truyền.
-2. Thêm các pattern đã xác định là không cần thiết.
-3. Build lại với cùng Dockerfile, cùng context và cùng builder.
-4. So sánh dữ liệu truyền, thời gian build và các bước cache.
-5. Xác nhận COPY, ADD và các bước RUN mount vẫn nhận đủ đầu vào cần thiết.
+1. Build before adding `.dockerignore` and note the context size transferred.
+2. Add patterns identified as unnecessary.
+3. Rebuild with the same Dockerfile, context, and builder.
+4. Compare transferred data, build time, and cache steps.
+5. Confirm `COPY`, `ADD`, and `RUN` mount steps still receive all necessary inputs.
 
-Không dùng riêng lệnh du -sh . để khẳng định dung lượng context Docker gửi. Lệnh du đo thư mục trên filesystem và không áp dụng quy tắc .dockerignore. Nó hữu ích để quan sát dung lượng thư mục tổng thể, nhưng không thay thế số liệu từ log build.
+Do not use `du -sh .` alone to claim the size of the context Docker sends. `du` measures the directory on the filesystem and does not apply `.dockerignore` rules. It is useful for observing overall directory size, but does not replace metrics from build logs.
 
-### 8.1. Kiểm tra khi COPY thất bại
+### 8.1. Checking When COPY Fails
 
-Nếu build báo không tìm thấy file ở bước COPY:
+If the build reports a missing file at a `COPY` step:
 
-- Kiểm tra tham số context ở cuối lệnh build.
-- Kiểm tra đường dẫn nguồn COPY được tính từ gốc context.
-- Kiểm tra pattern trong .dockerignore và thứ tự ngoại lệ.
-- Kiểm tra có tệp ignore riêng cho Dockerfile đang được dùng hay không.
-- Kiểm tra chữ hoa/chữ thường của tên file trên hệ thống phân biệt chữ hoa và chữ thường.
-- Xác nhận file thực sự tồn tại trong context tại thời điểm build.
+- Check the context argument at the end of the build command.
+- Check that the `COPY` source path is relative to the context root.
+- Check patterns in `.dockerignore` and the order of exceptions.
+- Check whether a per-Dockerfile ignore file is being used.
+- Check filename capitalization on case-sensitive systems.
+- Confirm the file actually exists in the context at build time.
 
-Không nên xóa toàn bộ .dockerignore như giải pháp đầu tiên. Hãy xác định đúng pattern đang loại file và điều chỉnh ngoại lệ nhỏ nhất cần thiết.
+Do not delete the entire `.dockerignore` as a first resort. Identify the exact pattern excluding the file and make the smallest exception needed.
 
-## 9. Ảnh hưởng đến cache và hiệu năng build
+## 9. Impact on Cache and Build Performance
 
-Context nhỏ giúp giảm lượng dữ liệu cần chuẩn bị và truyền, đặc biệt khi dùng remote builder hoặc CI runner ở máy khác. Nó cũng giúp giảm nhiễu trong quy trình build và làm rõ tập đầu vào mà Dockerfile có thể sử dụng.
+A small context reduces the data that must be prepared and transferred, especially when using a remote builder or a CI runner on another machine. It also reduces noise in the build process and clarifies the set of inputs available to the Dockerfile.
 
-Ví dụ, nếu Dockerfile dùng:
+For example, if the Dockerfile uses:
 
 ~~~dockerfile
 COPY . .
 RUN npm ci --omit=dev
 ~~~
 
-thì mọi file không bị ignore có thể được đưa vào filesystem của stage. Khi log, coverage, thư mục IDE hoặc dependency cục bộ thay đổi, chúng có thể làm đầu vào COPY thay đổi và khiến các bước sau phải chạy lại. Loại các file không liên quan bằng .dockerignore giúp đầu vào COPY ổn định hơn.
+then every non-ignored file can be brought into the stage's filesystem. When logs, coverage, IDE folders, or local dependencies change, they can alter the `COPY` input and force subsequent steps to rerun. Excluding unrelated files with `.dockerignore` keeps `COPY` inputs more stable.
 
-Tuy nhiên, không phải mọi thay đổi ở bất kỳ file nào trong context đều luôn làm mất toàn bộ cache. Builder có thể tính cache dựa trên những file mà một bước sử dụng và các đặc tính của bước đó. Hiệu quả cụ thể phụ thuộc builder, chỉ thị Dockerfile và phạm vi file được tham chiếu. .dockerignore giúp giảm đầu vào và tránh các file không cần thiết tham gia vào build.
+However, not every change to any file in the context always invalidates the entire cache. The builder can compute cache based on the files a step uses and the properties of that step. Exact effectiveness depends on the builder, Dockerfile instructions, and scope of referenced files. `.dockerignore` helps reduce inputs and keeps unnecessary files out of the build.
 
-### 9.1. Giảm dữ liệu truyền đến remote builder
+### 9.1. Reducing Data Transferred to a Remote Builder
 
-Khi build trên máy từ xa hoặc dịch vụ build, context cần được chuyển tới môi trường builder theo cơ chế của công cụ. Một thư mục node_modules lớn, thư mục .git hoặc artifact cũ có thể làm tăng dữ liệu truyền và thời gian chuẩn bị.
+When building on a remote machine or build service, the context must be transferred to the builder environment according to the tool's mechanism. A large `node_modules` directory, `.git` directory, or old artifacts can increase transferred data and preparation time.
 
-Loại các đường dẫn đó giúp:
+Excluding those paths helps:
 
-- Giảm lượng dữ liệu phải truyền qua mạng.
-- Giảm thời gian builder chuẩn bị đầu vào.
-- Hạn chế dữ liệu cá nhân hoặc file cục bộ được cung cấp cho hệ thống build.
-- Giảm khả năng một file ngoài phạm vi ứng dụng bị copy nhầm vào image.
+- Reduce the amount of data sent over the network.
+- Reduce the time the builder spends preparing inputs.
+- Limit personal data or local files exposed to the build system.
+- Reduce the chance of an out-of-scope file being copied into the image by mistake.
 
-### 9.2. Không loại file chỉ để giảm context nếu build cần chúng
+### 9.2. Do Not Exclude Files Just to Shrink Context If the Build Needs Them
 
-Một pattern ignore quá rộng có thể khiến build không tái lập hoặc tạo image thiếu file. Ví dụ, loại toàn bộ thư mục config có thể làm ứng dụng thiếu schema, template hoặc tài nguyên cần thiết. Loại lockfile có thể làm dependency được cài không ổn định. Loại thư mục chứa artifact khi Dockerfile COPY artifact từ đó sẽ khiến build thất bại.
+An overly broad ignore pattern can make builds non-reproducible or produce an image missing files. For example, excluding the entire `config` directory might leave the application without schemas, templates, or required resources. Excluding lockfiles can lead to unstable dependency installation. Excluding an artifact directory when the Dockerfile copies artifacts from it will break the build.
 
-Hãy coi Dockerfile và .dockerignore là hai phần của cùng một hợp đồng build. Khi sửa một bên, cần xác minh các đầu vào bên kia vẫn phù hợp.
+Treat the Dockerfile and `.dockerignore` as two halves of the same build contract. When changing one side, verify that the inputs on the other side still align.
 
-## 10. Quy trình tạo và duy trì .dockerignore
+## 10. Workflow for Creating and Maintaining .dockerignore
 
-Có thể áp dụng quy trình sau cho mỗi dịch vụ:
+You can apply the following workflow for each service:
 
-1. Xác định build context và Dockerfile đang được dùng; ghi rõ đường dẫn context ở cuối lệnh build.
-2. Liệt kê các file Dockerfile thực sự cần: source, manifest, lockfile, cấu hình build và artifact.
-3. Xác định dữ liệu không cần cho build như .git, dependency cài cục bộ, output cũ, coverage, log, cache IDE và file tạm.
-4. Xác định dữ liệu nhạy cảm như .env, private key, credential và file backup; loại chúng khỏi context.
-5. Viết pattern trong .dockerignore ở gốc context; dùng ngoại lệ có thứ tự khi cần giữ một số file.
-6. Nếu có nhiều Dockerfile, cân nhắc tệp ignore riêng cho từng Dockerfile và kiểm tra rằng nó vẫn loại các dữ liệu không được phép.
-7. Build bằng log chi tiết, kiểm tra dung lượng context và xác nhận mọi bước COPY, ADD, RUN mount thành công.
-8. Thử build từ môi trường sạch hoặc CI để phát hiện phụ thuộc vô tình vào file chỉ có trên máy phát triển.
-9. Cập nhật .dockerignore khi cấu trúc source, Dockerfile hoặc quy trình build thay đổi.
+1. Identify the build context and Dockerfile in use; specify the context path clearly at the end of the build command.
+2. List the files the Dockerfile actually needs: source, manifests, lockfiles, build configuration, and artifacts.
+3. Identify data not needed for the build such as `.git`, locally installed dependencies, old outputs, coverage, logs, IDE caches, and temporary files.
+4. Identify sensitive data such as `.env`, private keys, credentials, and backup files; exclude them from the context.
+5. Write patterns in `.dockerignore` at the context root; use ordered exceptions when certain files must be kept.
+6. If there are multiple Dockerfiles, consider per-Dockerfile ignore files and verify they still exclude disallowed data.
+7. Build with detailed logs, check context size, and confirm all `COPY`, `ADD`, and `RUN` mount steps succeed.
+8. Test building from a clean environment or CI to catch accidental reliance on files present only on a developer machine.
+9. Update `.dockerignore` whenever source structure, the Dockerfile, or the build process changes.
 
-Một ví dụ tệp ignore cơ sở cho dịch vụ ứng dụng:
+Example baseline ignore file for an application service:
 
 ~~~text
 # Version control
@@ -486,35 +486,35 @@ target
 credentials/
 ~~~
 
-Đây chỉ là điểm bắt đầu. Nếu Dockerfile cần một thư mục hoặc file đang bị loại, phải sửa pattern hoặc thiết kế lại build context để cung cấp đúng đầu vào. Không giữ nguyên danh sách mẫu mà không đối chiếu với dự án.
+This is only a starting point. If the Dockerfile needs a directory or file currently excluded, adjust the pattern or redesign the build context to supply the right inputs. Do not keep the sample list as-is without checking it against the project.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-**“.dockerignore giống .gitignore.”** Hai tệp có mục đích và quy tắc pattern riêng. Docker không tự áp dụng nội dung .gitignore.
+**".dockerignore is the same as .gitignore."** The two files have separate purposes and pattern rules. Docker does not automatically apply `.gitignore` contents.
 
-**“Build context chính là thư mục chứa Dockerfile.”** Context được xác định bởi tham số cuối của lệnh build. Dockerfile có thể được chỉ định bằng tùy chọn -f ở vị trí khác.
+**"The build context is the directory containing the Dockerfile."** The context is defined by the last argument of the build command. The Dockerfile can be specified elsewhere using `-f`.
 
-**“File không được COPY vào image thì không cần ignore.”** File vẫn có thể được gửi đến builder và làm tăng context hoặc mở rộng dữ liệu được cung cấp cho build.
+**"Files not copied into the image do not need to be ignored."** Files can still be sent to the builder, increasing the context or expanding the data exposed to the build.
 
-**“Thêm .dockerignore chỉ làm image nhỏ hơn.”** Nó chủ yếu giới hạn context; image chỉ nhỏ đi khi các file bị loại trước đó thực sự được đưa vào image hoặc ảnh hưởng đến đầu ra build.
+**"Adding .dockerignore only makes the image smaller."** It primarily limits the context; the image only becomes smaller if the excluded files were previously being copied into the image or affecting build outputs.
 
-**“Có thể loại toàn bộ thư mục build.”** Nếu Dockerfile cần artifact trong thư mục đó, COPY sẽ thất bại. Cần xác định artifact được tạo ở đâu và giữ đúng đầu vào.
+**"You can exclude the entire build directory."** If the Dockerfile needs artifacts inside that directory, `COPY` will fail. Determine where artifacts are created and keep the proper inputs.
 
-**“Pattern ! luôn đưa file con trở lại.”** Ngoại lệ phụ thuộc thứ tự và thư mục cha. Khi cần, đưa thư mục cha trở lại trước rồi mới đưa file con vào.
+**"A ! pattern always brings child files back."** Exceptions depend on order and parent directories. When needed, re-include the parent directory before re-including the child file.
 
-**“.dockerignore là cơ chế bảo vệ secret đầy đủ.”** Nó giảm khả năng gửi nhầm file, nhưng secret cần cho build nên được cung cấp qua secret mount và được kiểm soát trong lệnh build, log và artifact.
+**".dockerignore is a complete secret protection mechanism."** It reduces the risk of sending files by mistake, but secrets needed for the build should be provided via secret mounts and controlled in build commands, logs, and artifacts.
 
-## 12. Checklist trước khi đưa Dockerfile vào CI
+## 12. Checklist Before Putting a Dockerfile into CI
 
-- Context ở cuối lệnh build trỏ đến đúng thư mục và có phạm vi nhỏ nhất phù hợp.
-- .dockerignore nằm ở gốc context và được quản lý cùng source code.
-- Các thư mục lớn nhưng không cần thiết như .git, node_modules, output cũ, coverage và cache cục bộ đã được xem xét.
-- File môi trường, credential, private key, backup và dữ liệu cá nhân không nằm trong context.
-- Lockfile, manifest dependency, source, cấu hình build và artifact cần thiết vẫn được giữ.
-- Pattern phủ rộng và ngoại lệ ! đã được kiểm tra theo thứ tự.
-- Tệp ignore riêng cho Dockerfile, nếu có, không bỏ sót quy tắc bảo vệ cần thiết.
-- Build thử thành công từ môi trường sạch và trên builder CI.
-- Log build cho thấy context được truyền ở mức hợp lý.
-- Secret cần cho build được cung cấp bằng cơ chế phù hợp, không đưa vào context hoặc layer.
+- The context at the end of the build command points to the right directory and has the smallest appropriate scope.
+- `.dockerignore` sits at the context root and is managed alongside source code.
+- Large unnecessary directories such as `.git`, `node_modules`, old outputs, coverage, and local caches have been reviewed.
+- Environment files, credentials, private keys, backups, and personal data are not in the context.
+- Lockfiles, dependency manifests, source code, build configs, and required artifacts remain included.
+- Broad patterns and `!` exceptions have been verified in order.
+- Per-Dockerfile ignore files, if present, do not omit necessary protection rules.
+- Test builds succeed from a clean environment and on CI builders.
+- Build logs show a reasonable context transfer size.
+- Secrets needed for the build are provided through an appropriate mechanism, never placed in the context or layers.
 
-.dockerignore là một phần của thiết kế build, không chỉ là danh sách file rác. Khi xác định đúng build context, loại dữ liệu không cần thiết và kiểm tra các ngoại lệ, nhóm phát triển giảm dữ liệu truyền, tăng tính ổn định của cache và hạn chế nguy cơ đưa file cục bộ hoặc bí mật vào quy trình build. Duy trì tệp này cùng Dockerfile giúp quy trình tạo image dễ hiểu, dễ tái lập và an toàn hơn.
+`.dockerignore` is part of build design, not just a junk-file list. By defining the right build context, excluding unnecessary data, and checking exceptions, development teams reduce data transfer, improve cache stability, and limit the risk of leaking local files or secrets into the build pipeline. Maintaining this file alongside the Dockerfile makes image creation easier to understand, more reproducible, and safer.

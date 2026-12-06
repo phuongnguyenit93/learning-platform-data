@@ -1,38 +1,38 @@
-# Bulk write có thứ tự hoặc không có thứ tự và lỗi từng phần
+# Ordered vs. Unordered Bulk Writes and Partial Failures
 
-## 1. Tại sao bulk write cần một hợp đồng kết quả riêng?
+## 1. Why Do Bulk Writes Need Their Own Result Contract?
 
-Trong ứng dụng Java dùng MongoDB, một chức năng thường muốn chèn, cập nhật hoặc xóa hàng chục đến hàng nghìn tài liệu trong một lần gọi driver. Ví dụ dịch vụ đồng bộ danh mục nhận bốn sản phẩm:
+In a Java application using MongoDB, a feature often wants to insert, update, or delete tens to thousands of documents in a single driver call. For example, a catalog sync service receives four products:
 
 ```text
-Vị trí đầu vào   Thao tác            ID       Điều kiện
-0               INSERT             P-101    Chưa có trong MongoDB
-1               INSERT             P-102    Đã tồn tại (trùng _id)
-2               INSERT             P-103    Chưa có trong MongoDB
-3               INSERT             P-104    Chưa có trong MongoDB
+Input index   Operation   ID      Condition
+0             INSERT      P-101   Not in MongoDB yet
+1             INSERT      P-102   Already exists (duplicate _id)
+2             INSERT      P-103   Not in MongoDB yet
+3             INSERT      P-104   Not in MongoDB yet
 ```
 
-Nếu lần chèn thứ hai bị lỗi khóa trùng, điều gì xảy ra với các thao tác còn lại? Câu trả lời phụ thuộc `ordered`:
+If the second insert fails with a duplicate key error, what happens to the remaining operations? The answer depends on `ordered`:
 
-- **`ordered(true)`:** MongoDB thực hiện các thao tác theo thứ tự được yêu cầu và dừng khi gặp lỗi ghi đầu tiên được báo. Trong kịch bản đơn giản này, P-101 có thể được chèn, P-102 bị từ chối, còn P-103/P-104 chưa được thực thi.
-- **`ordered(false)`:** MongoDB có thể thực hiện các thao tác theo thứ tự khác và **tiếp tục thử các thao tác khác** khi một thao tác gặp lỗi. Trong kịch bản thông thường, P-101, P-103, P-104 có thể được chèn dù P-102 thất bại. **Không được suy ra thứ tự thực thi hoặc thứ tự thắng** giữa các thao tác xung đột trong cùng lô.
+- **`ordered(true)`:** MongoDB executes operations in the requested order and stops at the first reported write error. In this simple scenario, P-101 may be inserted, P-102 rejected, and P-103/P-104 never attempted.
+- **`ordered(false)`:** MongoDB may execute operations in another order and **continues attempting the remaining operations** when one fails. In normal scenarios, P-101, P-103, and P-104 can be inserted even though P-102 failed. **Never assume execution order or winning order** among conflicting operations in the same batch.
 
-Cả hai chế độ **không tự tạo một giao dịch nguyên tử cho toàn lô**. Nếu vài thao tác đã áp dụng rồi một thao tác lỗi, các thay đổi trước đó không tự rollback.
+Neither mode **creates an atomic transaction across the whole batch**. If earlier operations were applied before an error occurred, prior changes are not rolled back automatically.
 
-Bài học thuộc chương **Truy vấn MongoDB** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Trong bối cảnh Java truy cập document, key–value, wide-column và graph (MongoDB, Redis, Cassandra, Neo4j), bài này tập trung vào **MongoDB Java Sync Driver `bulkWrite`**, cách diễn giải kết quả và lỗi từng phần.
+This lesson belongs to the **MongoDB Queries** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. Within the context of Java accessing document, key–value, wide-column, and graph stores (MongoDB, Redis, Cassandra, Neo4j), this lesson focuses on the **MongoDB Java Sync Driver `bulkWrite`**, interpreting results, and handling partial failures.
 
-Mục tiêu:
+Objectives:
 
-1. Tạo một danh sách `WriteModel<T>` gồm insert, update, replace và delete.
-2. Hiểu chính xác tác động của `BulkWriteOptions.ordered(true/false)`.
-3. Phân biệt lỗi **từng thao tác**, **write concern**, **transport/timeout** và **không match điều kiện**.
-4. Đối chiếu lỗi theo **operation index**, không đoán từ số đếm tổng hợp.
-5. Thiết kế xử lý một phần thành công, retry, idempotency và transaction khi cần nguyên tử.
-6. Chọn chunk size, write concern, giới hạn concurrency và test những tình huống nhiều lỗi.
+1. Construct a `WriteModel<T>` list mixing inserts, updates, replaces, and deletes.
+2. Understand the exact effects of `BulkWriteOptions.ordered(true/false)`.
+3. Distinguish **per-operation errors**, **write concern errors**, **transport/timeout failures**, and **unmatched filters**.
+4. Map errors by **operation index**, rather than guessing from summary counts.
+5. Design partial-success handling, retries, idempotency, and transactions when atomicity is required.
+6. Choose chunk sizes, write concerns, concurrency bounds, and test multi-failure scenarios.
 
-## 2. Bulk write thực sự gom những gì?
+## 2. What Does Bulk Write Actually Batch?
 
-MongoDB Java Sync Driver cung cấp API ở cấp collection:
+The MongoDB Java Sync Driver exposes the collection-level API:
 
 ```java
 BulkWriteResult result = collection.bulkWrite(
@@ -41,34 +41,34 @@ BulkWriteResult result = collection.bulkWrite(
 );
 ```
 
-`WriteModel<Document>` là **mô tả một thao tác** chứ không phải kết quả. Những nhóm phổ biến:
+`WriteModel<Document>` is a **write operation specification**, not a result. Common types:
 
-| Write model | Ý nghĩa | Kết quả cần kiểm tra |
+| Write model | Meaning | Result fields to check |
 | --- | --- | --- |
-| `InsertOneModel<T>` | Thêm một document mới | Có lỗi duplicate/validation hay không; số inserted |
-| `UpdateOneModel<T>` | Cập nhật một document khớp filter | Matched, modified; upsert nếu bật |
-| `UpdateManyModel<T>` | Cập nhật nhiều document khớp filter | Số matched/modified là tổng của nhiều document |
-| `ReplaceOneModel<T>` | Thay nội dung của một document khớp filter | Matched/modified, upsert |
-| `DeleteOneModel<T>` | Xóa tối đa một document | Số deleted |
-| `DeleteManyModel<T>` | Xóa tất cả document khớp filter | Tổng số deleted |
+| `InsertOneModel<T>` | Insert one new document | Duplicate/validation errors; inserted count |
+| `UpdateOneModel<T>` | Update one document matching filter | Matched, modified; upsert if enabled |
+| `UpdateManyModel<T>` | Update all documents matching filter | Matched/modified totals span multiple documents |
+| `ReplaceOneModel<T>` | Replace contents of one matching document | Matched/modified, upsert |
+| `DeleteOneModel<T>` | Delete at most one document | Deleted count |
+| `DeleteManyModel<T>` | Delete all documents matching filter | Total deleted count |
 
-Ví dụ một lô pha trộn:
+Example mixed batch:
 
 ```java
 List<WriteModel<Document>> operations = List.of(
     new InsertOneModel<>(
         new Document("_id", "P-101")
-            .append("name", "Áo navy")
+            .append("name", "Navy Shirt")
             .append("version", 1L)
     ),
     new UpdateOneModel<>(
         Filters.eq("_id", "P-102"),
-        Updates.set("name", "Áo đen")
+        Updates.set("name", "Black Shirt")
     ),
     new ReplaceOneModel<>(
         Filters.eq("_id", "P-103"),
         new Document("_id", "P-103")
-            .append("name", "Áo trắng")
+            .append("name", "White Shirt")
             .append("version", 2L)
     ),
     new DeleteOneModel<>(
@@ -82,20 +82,20 @@ BulkWriteResult result = products.bulkWrite(
 );
 ```
 
-Đây là ví dụ API, không phải chương trình tự chạy: `products` là `MongoCollection<Document>` đã được khởi tạo và những import đến từ `com.mongodb.client.model.*`, `com.mongodb.bulk.*` và `org.bson.Document`.
+This is an API snippet, not a standalone program: `products` is an initialized `MongoCollection<Document>` and imports come from `com.mongodb.client.model.*`, `com.mongodb.bulk.*`, and `org.bson.Document`.
 
-**Chú ý:** bulk write không phải cơ chế “đọc nhiều khóa” và không thay thế multi-document transaction. Nó gom **các yêu cầu ghi** để giảm round trip/chi phí điều phối theo khả năng driver và server.
+**Note:** bulk write is not a multi-key read mechanism and does not replace multi-document transactions. It batches **write requests** to cut network round-trips and coordination overhead within driver and server capabilities.
 
-## 3. `ordered(true)`: giữ thứ tự, dừng tại lỗi ghi đầu tiên
+## 3. `ordered(true)`: Preserves Order, Stops at First Write Error
 
-`ordered(true)` là lựa chọn mặc định của `BulkWriteOptions` khi không đổi cấu hình.
+`ordered(true)` is the default of `BulkWriteOptions` when unchanged.
 
-Xét một lô insert vào collection có unique `_id`:
+Consider inserting a batch into a collection with unique `_id`:
 
 ```text
-Input theo thứ tự:
+Ordered inputs:
 [0] insert P-101
-[1] insert P-102  <- P-102 đã tồn tại
+[1] insert P-102  <- P-102 already exists
 [2] insert P-103
 [3] insert P-104
 
@@ -106,45 +106,45 @@ Ordered = true:
 [3] NOT_ATTEMPTED
 ```
 
-Khi MongoDB báo lỗi ghi ở vị trí 1, các vị trí sau không được tiếp tục trong **luồng ordered được xử lý bình thường**. Những thao tác đã thành công trước đó **vẫn có thể đã được commit** và không tự bị thu hồi.
+When MongoDB reports a write error at index 1, trailing positions are skipped in **normal ordered execution**. Operations that already succeeded **remain committed** and are not undone.
 
-### 3.1. Minh họa bằng sơ đồ
+### 3.1. Flow Diagram
 
 ```mermaid
 flowchart TD
-    S["Bắt đầu ordered bulk"] --> A["[0] INSERT P-101"]
-    A -->|Thành công| B["[1] INSERT P-102"]
-    B -->|Duplicate key| E["Báo lỗi tại index 1"]
-    E --> N["[2], [3]: không được thử"]
-    N --> R["Không rollback [0]"]
+    S["Start ordered bulk"] --> A["[0] INSERT P-101"]
+    A -->|Success| B["[1] INSERT P-102"]
+    B -->|Duplicate key| E["Report error at index 1"]
+    E --> N["[2], [3]: not attempted"]
+    N --> R["[0] is not rolled back"]
 ```
 
-Sơ đồ giả định server xử lý đến lỗi write đã biết, có kết quả acknowledgement đủ để phân loại. **Nếu xảy ra mất kết nối hoặc lỗi write concern**, ứng dụng không được dùng sơ đồ này để suy ra mọi vị trí đã/ chưa commit.
+This diagram assumes the server processed up to a known write error with sufficient acknowledgment to classify outcomes. **If connection loss or a write concern error occurs**, never use this diagram to infer which positions committed or did not commit.
 
-### 3.2. Khi nào dùng ordered?
+### 3.2. When to Use Ordered
 
-Hữu ích khi:
+Useful when:
 
-- Các thao tác có **phụ thuộc thứ tự** mà chúng vẫn nằm trong phạm vi một lô MongoDB.
-- Lỗi đầu tiên khiến việc tiếp tục gửi những thao tác sau không còn ý nghĩa.
-- Cần một **prefix** được thử lần lượt, dễ phân tích trong tình huống lỗi ghi được server báo rõ.
-- Lô có các bước như tạo tài liệu A rồi cập nhật A, và thứ tự đó là một phần ý định.
+- Operations have **order dependencies** within a single MongoDB batch.
+- A first failure makes continuing later operations pointless.
+- You want a sequential **prefix** attempted cleanly so deterministic write errors are easy to reason about.
+- A batch creates document A and then updates A, and that order is intentional.
 
-Nhưng nếu yêu cầu “hoặc tất cả cùng thành công, hoặc tất cả không thay đổi”, **ordered không đủ**. Cần transaction phù hợp hoặc thay đổi mô hình dữ liệu.
+Still, when business rules demand "all succeed or none change", **`ordered` is insufficient**. Use an appropriate transaction or redesign the data model.
 
-### 3.3. Không lạm dụng ordered như một transaction
+### 3.3. Do Not Abuse Ordered as a Transaction
 
 ```text
-[0] Giảm stock 10 -> 9        APPLIED
-[1] Tạo reservation           DUPLICATE_KEY
-[2] Ghi ledger                NOT_ATTEMPTED
+[0] Decrement stock 10 -> 9     APPLIED
+[1] Create reservation          DUPLICATE_KEY
+[2] Write ledger                NOT_ATTEMPTED
 ```
 
-Kết quả có thể tồn kho đã bị giảm nhưng reservation không được tạo. Nếu tất cả ba bước phải bảo toàn bất biến cùng nhau, cần transaction và thiết kế idempotency, không chỉ `ordered(true)`.
+Stock can end up decremented while the reservation was never created. If all three steps must uphold a joint invariant, use a transaction and idempotency design, not merely `ordered(true)`.
 
-## 4. `ordered(false)`: thử tiếp, không hứa thứ tự thực thi
+## 4. `ordered(false)`: Continues Past Errors, No Execution Order Promise
 
-Khi thiết lập:
+Setting unordered mode:
 
 ```java
 BulkWriteOptions options =
@@ -153,76 +153,76 @@ BulkWriteOptions options =
 products.bulkWrite(operations, options);
 ```
 
-MongoDB/driver có thể **sắp xếp hoặc nhóm thao tác nhằm tối ưu thực thi**. Không xây logic dựa trên thứ tự nguyên bản giữa những thao tác không phụ thuộc nhau.
+MongoDB/the driver can **reorder or group operations to optimize execution**. Never build logic relying on original input order among independent operations.
 
-Với ví dụ P-101 đến P-104:
+With the P-101 through P-104 example:
 
 ```text
 Input:
-[0] INSERT P-101  (hợp lệ)
-[1] INSERT P-102  (trùng _id)
-[2] INSERT P-103  (hợp lệ)
-[3] INSERT P-104  (hợp lệ)
+[0] INSERT P-101  (valid)
+[1] INSERT P-102  (duplicate _id)
+[2] INSERT P-103  (valid)
+[3] INSERT P-104  (valid)
 
-Với ordered(false):
+With ordered(false):
 [0] APPLIED
 [1] WRITE_ERROR
 [2] APPLIED
 [3] APPLIED
 ```
 
-Bảng trạng thái minh họa **kết quả có thể đạt được** khi không có lỗi khác; không phải thứ tự thời gian MongoDB bắt buộc thực thi.
+This status list shows **achievable outcomes** when no infrastructure errors intervene, not a mandated chronological execution sequence.
 
-### 4.1. Khi nào unordered hợp lý?
+### 4.1. When Unordered Makes Sense
 
-- Các thao tác **độc lập**, không dựa vào kết quả hoặc thứ tự của nhau.
-- Mong muốn tiếp tục xử lý phần lớn dữ liệu dù một vài bản ghi sai.
-- Chấp nhận báo cáo **partial success** và có cơ chế xử lý lại từng thao tác lỗi.
-- Dùng trong đồng bộ snapshot, nạp dữ liệu, tạo tài liệu với ID xác định, backfill có kiểm soát.
+- Operations are **independent** and do not depend on each other's outcomes or order.
+- You want most valid records processed even if a few fail.
+- **Partial success** reporting is acceptable and failed operations can be handled individually later.
+- Snapshot syncs, data ingestion, creating documents with deterministic IDs, and controlled backfills.
 
-Không nên dùng unordered nếu:
+Avoid unordered when:
 
-- Hai thao tác của cùng một tài liệu cần chạy theo thứ tự.
-- Một thao tác tạo dữ liệu mà thao tác sau phải đọc/cập nhật dựa trên kết quả vừa tạo.
-- Nghiệp vụ cần một chuỗi trạng thái đúng thứ tự trên cùng khóa.
-- Muốn thay thế transaction để bảo đảm tính nguyên tử.
+- Two operations target the same document in a required sequence.
+- One operation creates data that a later operation reads or updates.
+- Business rules require a strict state transition sequence on the same key.
+- You are trying to substitute for transactional atomicity.
 
-### 4.2. Trùng khóa trong cùng unordered batch
+### 4.2. Duplicate Keys Within the Same Unordered Batch
 
-Ví dụ:
+Example:
 
 ```text
 [0] INSERT {_id:"P-9", name:"A"}
 [1] INSERT {_id:"P-9", name:"B"}
 ```
 
-Với unique `_id`, chỉ một insert có thể được áp dụng. Trong unordered mode, **không hứa trước document “A” hay “B” thắng** chỉ dựa trên vị trí đầu vào. Nếu business muốn A thắng trước B, hãy từ chối trùng ID hoặc chạy một workflow ordered/transaction phù hợp.
+With unique `_id`, at most one insert can succeed. In unordered mode, **there is no guarantee whether "A" or "B" wins** based on input position. If business rules require A to win over B, reject duplicate IDs upfront or use an ordered/transactional workflow.
 
-### 4.3. Unordered không có nghĩa bỏ qua lỗi
+### 4.3. Unordered Does Not Mean Ignoring Errors
 
-`ordered(false)` không phải lựa chọn “bỏ qua exception và luôn trả thành công”. Driver vẫn có thể báo `MongoBulkWriteException` chứa danh sách write errors và kết quả tổng hợp từ những thao tác khác đã được thử.
+`ordered(false)` does not suppress exceptions or always succeed. The driver still throws `MongoBulkWriteException` containing the list of write errors alongside summary counts for the remaining attempted operations.
 
-Ứng dụng phải xử lý lỗi, đối soát số lượng và quyết định có chấp nhận partial success hay không.
+Applications must handle the exception, reconcile counts, and decide whether partial success is acceptable.
 
-## 5. So sánh ordered và unordered theo ngữ nghĩa
+## 5. Semantic Comparison: Ordered vs. Unordered
 
-| Khía cạnh | `ordered(true)` | `ordered(false)` |
+| Aspect | `ordered(true)` | `ordered(false)` |
 | --- | --- | --- |
-| Giá trị mặc định | Có | Không |
-| Thứ tự xử lý | Thực hiện theo thứ tự chỉ định | Có thể sắp xếp/nhóm lại, không dựa vào thứ tự |
-| Khi có write error | Dừng các thao tác còn lại theo luồng ordered | Tiếp tục thử thao tác khác trong phạm vi được hỗ trợ |
-| Thao tác đã commit trước lỗi | Không tự rollback | Không tự rollback |
-| Dữ liệu phụ thuộc thứ tự | Có thể phù hợp hơn, nhưng không nguyên tử | Không phù hợp khi phụ thuộc thứ tự |
-| Lô gồm thao tác độc lập | Có thể dùng nhưng dừng sớm | Thường phù hợp hơn nếu cần tận dụng partial success |
-| Kết quả từng thao tác | Không tự có đầy đủ | Không tự có đầy đủ |
-| Transaction toàn lô | **Không** | **Không** |
-| Sau network timeout | Có thể không rõ đã commit tới đâu | Có thể không rõ đã commit những gì |
+| Default setting | Yes | No |
+| Execution order | Executed in specified order | May be reordered/regrouped; no order guarantee |
+| On write error | Stops remaining operations in normal ordered flow | Continues trying remaining operations where supported |
+| Writes committed before error | Not automatically rolled back | Not automatically rolled back |
+| Order-dependent operations | Better fit, though still non-atomic | Unsuitable for order dependencies |
+| Batch of independent writes | Works, yet stops early on first error | Usually better when leveraging partial success |
+| Per-operation outcomes | Not returned automatically in full | Not returned automatically in full |
+| Batch-wide transaction | **No** | **No** |
+| After network timeout | Ambiguous how far commits progressed | Ambiguous which writes committed |
 
-“Thứ tự” trong bulk là **ràng buộc thực thi giữa các model**, không phải thứ tự trả các document trong một truy vấn `find`.
+"Ordering" in bulk writes is an **execution constraint across write models**, unrelated to result ordering in a `find` query.
 
-## 6. Java Sync Driver: thiết lập bulk write có chủ đích
+## 6. Java Sync Driver: Configuring Bulk Writes Deliberately
 
-Giả sử hệ nhận danh sách sản phẩm và muốn thêm tất cả sản phẩm mới, giữ `_id` dạng String theo schema collection.
+Suppose a service receives a list of products and wants to insert all new items using String `_id`s matching the collection schema.
 
 ```java
 import com.mongodb.MongoBulkWriteException;
@@ -253,9 +253,9 @@ static List<WriteModel<Document>> buildInsertOperations(
 record ProductInput(String id, String name) {}
 ```
 
-Ứng dụng kiểm tra đầu vào (ID, duplicate, độ dài string, quyền theo tenant) **trước** khi tạo operations. Một thao tác `InsertOneModel` thất bại do duplicate key không giống đầu vào bị null gây lỗi serialization; từng loại lỗi có cơ chế phân loại riêng.
+Validate inputs (IDs, duplicates, string lengths, tenant permissions) **before** constructing operations. An `InsertOneModel` failing with duplicate key differs from a null input causing a serialization crash; each failure class needs distinct handling.
 
-Gọi `bulkWrite`:
+Executing `bulkWrite`:
 
 ```java
 static BulkWriteResult executeBulk(
@@ -270,11 +270,11 @@ static BulkWriteResult executeBulk(
 }
 ```
 
-Nếu bất kỳ write error nào được driver báo, lời gọi có thể **ném exception** thay vì trả `BulkWriteResult` qua dòng `return`. Code gọi phải xử lý ngoại lệ, không được coi “không có return” là “không thao tác nào đã chạy”.
+If any write error is reported, the call **throws an exception** instead of returning `BulkWriteResult` normally. Callers must catch and inspect exceptions—never assume "no return value" means "nothing ran".
 
-### 6.1. Kiểm tra write concern trước khi dùng số đếm
+### 6.1. Verify Write Concern Before Reading Counts
 
-`BulkWriteResult` chứa số đếm đáng tin theo **mức acknowledgement được cấu hình**, khi `wasAcknowledged() == true`.
+`BulkWriteResult` counts are reliable according to **the configured acknowledgment level** only when `wasAcknowledged() == true`.
 
 ```java
 BulkWriteResult result = executeBulk(
@@ -298,43 +298,43 @@ System.out.printf(
 );
 ```
 
-Với **unacknowledged write concern** như `w:0`, không được dùng các getter số đếm như có phản hồi đầy đủ của server; một số API sẽ từ chối truy cập số đếm. Nếu workflow cần đối chiếu từng item và retry có bằng chứng, **unacknowledged writes thường không phù hợp**.
+With **unacknowledged write concern** like `w:0`, counts cannot be relied on as server confirmation; getter methods throw exceptions. When workflows need per-item reconciliation and evidence-backed retries, **unacknowledged writes are unsuitable**.
 
-## 7. `BulkWriteResult` là kết quả tổng hợp, không phải danh sách từng dòng
+## 7. `BulkWriteResult` Is an Aggregate Summary, Not a Per-Item Log
 
-Một result thành công có thể chứa:
+A successful result can contain:
 
-- `getInsertedCount()`: số document được chèn.
-- `getMatchedCount()`: số document match với các update/replace đã tính.
-- `getModifiedCount()`: số document thực sự được thay đổi theo ngữ nghĩa của server/driver khi khả dụng.
-- `getDeletedCount()`: số document bị xóa.
-- `getUpserts()`: danh sách những thao tác thực hiện upsert, gồm index operation và ID được tạo/khớp theo kết quả.
-- `wasAcknowledged()`: kết quả có được server xác nhận hay không.
+- `getInsertedCount()`: documents inserted.
+- `getMatchedCount()`: documents matched by update/replace operations.
+- `getModifiedCount()`: documents actually modified per server/driver semantics where available.
+- `getDeletedCount()`: documents deleted.
+- `getUpserts()`: list of operations that triggered an upsert, with operation index and created/matched ID.
+- `wasAcknowledged()`: whether the server acknowledged the write.
 
-**Không có một `getOutcomes()` tự động gồm tất cả item [0..N-1] với trạng thái APPLIED/CONFLICT/NOT_FOUND.**
+**There is no built-in `getOutcomes()` listing `[0..N-1]` with `APPLIED`/`CONFLICT`/`NOT_FOUND` statuses.**
 
-### 7.1. `matchedCount` khác `modifiedCount`
+### 7.1. `matchedCount` Differs from `modifiedCount`
 
-Giả sử tài liệu đã có:
+Suppose the document already holds:
 
 ```javascript
-{ _id: "P-101", name: "Áo navy", version: NumberLong("7") }
+{ _id: "P-101", name: "Navy Shirt", version: NumberLong("7") }
 ```
 
-Thực hiện:
+Execute:
 
 ```java
 new UpdateOneModel<Document>(
     Filters.eq("_id", "P-101"),
-    Updates.set("name", "Áo navy")
+    Updates.set("name", "Navy Shirt")
 );
 ```
 
-Điều kiện có thể match một document nhưng dữ liệu vẫn như cũ. Khi đó `matchedCount` có thể tăng còn `modifiedCount` không tăng.
+The filter matches a document whose field already holds that value. `matchedCount` increments while `modifiedCount` does not.
 
-Không suy ra `modifiedCount == 0` nghĩa là thao tác lỗi. Cũng không suy ra `matchedCount < operations.size()` có bấy nhiêu **write error**, bởi `UpdateOneModel` không match không nhất thiết là exception.
+Never treat `modifiedCount == 0` as a failure. Likewise, never assume `matchedCount < operations.size()` implies that many **write errors**, because an `UpdateOneModel` matching zero documents is not an exception.
 
-### 7.2. Cập nhật không match là kết quả nghiệp vụ, không phải write error
+### 7.2. An Unmatched Update Is a Business Outcome, Not a Write Error
 
 ```java
 new UpdateOneModel<Document>(
@@ -343,29 +343,29 @@ new UpdateOneModel<Document>(
         Filters.eq("version", 7L)
     ),
     Updates.combine(
-        Updates.set("name", "Áo đen"),
+        Updates.set("name", "Black Shirt"),
         Updates.inc("version", 1L)
     )
 );
 ```
 
-Nếu version đang là 8, filter không khớp. MongoDB có thể coi đây là update hợp lệ với **0 document matched**, không sinh `BulkWriteError`.
+If version is currently 8, the filter matches nothing. MongoDB treats this as a valid update with **0 documents matched**, raising no `BulkWriteError`.
 
-Kết quả tổng của lô 100 update không cho biết request nào có version conflict. Nếu cần **kết quả chính xác theo từng item**, ứng dụng phải thiết kế bổ sung: lệnh có phản hồi riêng, kiểm chứng lại với operation ID/version hoặc đổi cách thực thi. Không được dùng `bulkWrite` như CAS có phản hồi chi tiết sẵn.
+Summary counts from 100 updates cannot tell you *which* requests suffered version conflicts. When you need **exact per-item outcomes**, add dedicated mechanisms: individual operations returning results, verification via operation ID/version, or changing execution strategy. Do not treat `bulkWrite` as a per-item CAS API.
 
-### 7.3. `upsert` và chỉ số operation
+### 7.3. `upsert` and Operation Indices
 
-Ví dụ:
+Example:
 
 ```java
 WriteModel<Document> op = new UpdateOneModel<>(
     Filters.eq("_id", "P-900"),
-    Updates.set("name", "Áo mới"),
+    Updates.set("name", "New Shirt"),
     new UpdateOptions().upsert(true)
 );
 ```
 
-Khi không có tài liệu và server tạo mới, `getUpserts()` có thể cung cấp chỉ số thao tác cùng `_id` đã upsert:
+When no document matches and the server inserts one, `getUpserts()` supplies the operation index and upserted `_id`:
 
 ```java
 for (BulkWriteUpsert upsert : result.getUpserts()) {
@@ -375,17 +375,17 @@ for (BulkWriteUpsert upsert : result.getUpserts()) {
 }
 ```
 
-Những chỉ số này hữu ích để map kết quả trở lại request. Chúng **chỉ liệt kê upserts**, không tự liệt kê mọi update thành công.
+These indices help map results back to requests. They **only list upserts**, not ordinary matched updates.
 
-## 8. Bắt `MongoBulkWriteException` và đọc lỗi theo chỉ số
+## 8. Catching `MongoBulkWriteException` and Reading Per-Index Errors
 
-Trong Java Sync Driver, ngoại lệ dành cho bulk write có thể chứa:
+In the Java Sync Driver, a bulk write exception can expose:
 
-- `getWriteErrors()`: danh sách các lỗi ghi tại từng **operation index**.
-- `getWriteConcernError()`: lỗi liên quan xác nhận ghi ở cấp write concern nếu có.
-- `getWriteResult()`: thông tin tổng hợp về các thao tác mà driver có thể báo trong trường hợp lỗi.
+- `getWriteErrors()`: list of write errors keyed by **operation index**.
+- `getWriteConcernError()`: write concern acknowledgment failure, if any.
+- `getWriteResult()`: aggregate summary of operations the driver can report despite errors.
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -416,13 +416,13 @@ try {
 }
 ```
 
-`logBulkSummary` là hàm tiện ích do ứng dụng định nghĩa; ví dụ không hoàn chỉnh về logging/exception mapping.
+`logBulkSummary` is an application helper; this snippet is incomplete regarding full logging and exception mapping.
 
-**Không log toàn bộ thông báo lỗi database ra client**; thông báo duplicate key có thể chứa thông tin chỉ mục hoặc dữ liệu nhạy cảm. Đối với API công khai, map error code thành mã nghiệp vụ an toàn.
+**Never leak raw database error messages to clients**; duplicate key messages can reveal index names or sensitive values. On public APIs, map error codes to safe domain error codes.
 
-### 8.1. Lỗi 11000: duplicate key
+### 8.1. Error 11000: Duplicate Key
 
-Một trường hợp thường gặp là mã lỗi MongoDB **11000** cho duplicate key:
+A common case is MongoDB error code **11000** for duplicate keys:
 
 ```text
 BulkWriteError {
@@ -432,18 +432,18 @@ BulkWriteError {
 }
 ```
 
-Nếu đây là một insert với `_id` đã tồn tại hoặc một unique index khác bị vi phạm, server từ chối thao tác đó. Nhưng **duplicate key chưa chắc là một lỗi có thể bỏ qua**:
+If an insert violates `_id` or another unique index, the server rejects that operation. Still, **duplicate key is not automatically safe to ignore**:
 
-- Nếu record cũ giống nội dung mới theo **cùng operation ID**, có thể là một lần xử lý lặp hợp lệ sau retry, cần đối soát.
-- Nếu record cũ thuộc một ý định khác, có thể là conflict thật.
-- Nếu duplicate do **unique email** hoặc unique key nghiệp vụ, đó có thể là vi phạm domain.
-- Nếu một lô unordered chứa hai insert cùng ID nhưng payload khác nhau, không được tùy tiện báo cả hai thành công.
+- If the existing record matches the new payload under **the same operation ID**, it may be a valid retry duplicate requiring reconciliation.
+- If the existing record came from a different intent, it is a genuine conflict.
+- If the duplicate came from a **unique email** or business key, it may be a domain validation failure.
+- If an unordered batch contained two inserts with the same ID and different payloads, never report both as succeeded.
 
-Cần xác định **unique constraint nào** gây lỗi và đối chiếu business intent trước khi phân loại.
+Identify **which unique constraint** failed and verify business intent before classifying.
 
-### 8.2. Chỉ số lỗi gắn với operation, không phải ID
+### 8.2. Error Indices Refer to Operations, Not Product IDs
 
-Nếu list có:
+Given list:
 
 ```text
 [0] Update P-101
@@ -452,11 +452,11 @@ Nếu list có:
 [3] Insert P-103
 ```
 
-`error.index=2` nói về **Delete P-101 ở vị trí 2**, không phải “sản phẩm có ID 2”. Hai thao tác cùng ID có vị trí khác nhau. Giữ metadata theo từng operation ngay từ lúc tạo list.
+`error.index=2` refers to **Delete P-101 at position 2**, not "product ID 2". Multiple operations on the same ID have distinct indices. Preserve per-operation metadata when constructing the list.
 
-## 9. Giữ mapping giữa đầu vào, operation và lỗi
+## 9. Preserving Mapping Between Inputs, Operations, and Errors
 
-Một hợp đồng đơn giản:
+A clean contract:
 
 ```java
 public record BulkItemRequest(
@@ -484,7 +484,7 @@ public record BulkItemResult(
 ) {}
 ```
 
-Trong adapter, giữ một list `requests` và một list `operations` cùng index, **hoặc** lưu ánh xạ rõ:
+In the adapter, keep `requests` and `operations` aligned index-for-index, **or** maintain an explicit map:
 
 ```java
 List<BulkItemRequest> requests = ...;
@@ -492,7 +492,7 @@ List<WriteModel<Document>> operations = new ArrayList<>();
 List<Integer> operationToRequestIndex = new ArrayList<>();
 
 for (BulkItemRequest req : requests) {
-    // Giả định đã validate và mỗi thao tác là insert.
+    // Assume validated and each operation is an insert.
     operations.add(
         new InsertOneModel<>(
             new Document("_id", req.productId())
@@ -504,7 +504,7 @@ for (BulkItemRequest req : requests) {
 }
 ```
 
-Khi driver báo lỗi ở `error.getIndex() == i`, tìm:
+When the driver reports an error at `error.getIndex() == i`, resolve:
 
 ```java
 int originalIndex = operationToRequestIndex.get(i);
@@ -514,105 +514,105 @@ BulkItemRequest sourceRequest = requests.stream()
     .orElseThrow();
 ```
 
-Trong production nên dùng `Map<Integer, BulkItemRequest>` để tra nhanh và kiểm tra `requestIndex` không trùng; ví dụ này cho thấy **chỉ số driver phải được map về chỉ số của request gốc**.
+In production, use a `Map<Integer, BulkItemRequest>` for O(1) lookup and verify `requestIndex` uniqueness; the key point is **mapping the driver's index back to the original request index**.
 
-### 9.1. Nếu bỏ qua input sai trước khi tạo operations
+### 9.1. When Invalid Inputs Are Filtered Out Before Building Operations
 
-Ví dụ input:
+Example input:
 
 ```text
 Input:
-[0] P-101 hợp lệ
-[1] ID rỗng -> REJECTED trước gửi
-[2] P-103 hợp lệ
+[0] P-101 valid
+[1] Empty ID -> REJECTED pre-send
+[2] P-103 valid
 
-Operation list đã gửi:
+Sent operation list:
 [0] P-101 (inputIndex 0)
 [1] P-103 (inputIndex 2)
 ```
 
-Nếu MongoDB báo `error.index=1` thì lỗi thuộc **inputIndex=2**, không phải inputIndex=1. Đừng dùng phép cộng đơn giản hoặc dựa vào thứ tự đầu vào sau khi đã filter/deduplicate.
+If MongoDB reports `error.index=1`, the failure belongs to **`inputIndex=2`**, not `inputIndex=1`. Never use naive arithmetic or assume indices match after filtering or deduplication.
 
-### 9.2. Nếu driver chia lô lớn thành nhiều batch vật lý
+### 9.2. When the Driver Splits Large Batches into Physical Commands
 
-MongoDB driver có thể tự chia một `bulkWrite` logic thành nhiều nhóm lệnh theo giới hạn batch/message/server. Giới hạn cụ thể phụ thuộc server/driver và kích thước dữ liệu.
+The MongoDB driver may split a logical `bulkWrite` into multiple wire batches per server/driver batch limits and BSON sizes. Exact limits depend on server/driver versions and document sizes.
 
-Ứng dụng vẫn nên duy trì mapping cho **danh sách `WriteModel` logic được gửi**, không tự giả định “batch thứ hai bắt đầu ở index 1000”. Nếu **chính application** chia thành chunk rồi gọi `bulkWrite` nhiều lần, `error.getIndex()` liên hệ với **list operations của lần gọi chunk đó**; phải map từ chunk index về original request index.
+The application should track mapping against **the logical `WriteModel` list passed to `bulkWrite`**, rather than guessing "batch two starts at index 1000". When **the application itself** splits into chunks and calls `bulkWrite` repeatedly, `error.getIndex()` is relative to **that chunk's operations list**; map from chunk index back to original request index.
 
 ```text
 API originalIndex -> appChunkIndex -> operationIndexInChunk
 ```
 
-Giữ đủ ba cấp định danh khi cần tracing và retry chính xác.
+Keep all three identifiers when tracing and retrying precisely.
 
-## 10. Phân biệt lỗi ghi theo item, lỗi write concern và lỗi transport
+## 10. Distinguishing Item Write Errors, Write Concern Errors, and Transport Errors
 
-Đây là trọng tâm khi xử lý **partial failure**.
+This is the core of **partial failure** handling.
 
-| Loại tình huống | Bằng chứng nhận được | Điều không được tự kết luận |
+| Situation | Observed evidence | What NOT to conclude |
 | --- | --- | --- |
-| **Write error cụ thể** (ví dụ duplicate key) | Mã lỗi + index thao tác bị từ chối | Cả lô rollback |
-| **Ordered dừng tại write error** | Lỗi ở một vị trí, các lệnh sau không được thử trong diễn tiến ordered thông thường | Các lệnh trước bị rollback |
-| **Unordered có write errors** | Các item bị từ chối; những item khác có thể đã được thực thi | Mọi item không nằm trong error list đều có kết quả business giống nhau |
-| **Write concern error** | Mức xác nhận ghi yêu cầu chưa được thỏa theo phản hồi | Tất cả thao tác chưa ghi |
-| **Network timeout / connection lost** | Client không nhận được kết quả chắc chắn | Toàn bộ thao tác thất bại |
-| **Validation trước khi gửi** | Đã biết operation chưa được gửi | Đây là write error của server |
-| **Update không match** | Không có document đạt filter | MongoDB bắt buộc ném write error |
+| **Specific write error** (e.g., duplicate key) | Error code + index of rejected operation | That the whole batch rolled back |
+| **Ordered stops at write error** | Error at one position; trailing commands skipped in normal ordered flow | That earlier commands rolled back |
+| **Unordered with write errors** | Rejected items listed; other items may have executed | That all non-errored items share identical business outcomes |
+| **Write concern error** | Requested replication/journal ack unmet per response | That no operations were written |
+| **Network timeout / connection lost** | Client lacks definitive acknowledgment | That all operations failed |
+| **Pre-send validation** | Operation confirmed never sent | That this is a server write error |
+| **Unmatched update** | Zero documents matched filter | That MongoDB must throw a write error |
 
-### 10.1. Write error xác định và commit chưa rõ khác nhau
+### 10.1. Deterministic Write Error vs. Ambiguous Commit
 
-Một duplicate key error được server trả tại `index=1` cho phép kết luận thao tác index 1 không được áp dụng dưới dạng insert mới theo lệnh đó.
+A duplicate key error returned by the server at `index=1` proves operation 1 did not insert a new document under that command.
 
-Ngược lại, nếu sau khi gửi lô client bị mất kết nối, lô có thể:
+Conversely, if the connection drops after sending the batch, the batch may have:
 
-- Chưa được server nhận.
-- Được nhận và áp dụng một phần.
-- Được áp dụng đủ nhưng response bị mất.
-- Có nhiều nhóm lệnh vật lý được xử lý khác nhau.
+- Never reached the server.
+- Been received and partially applied.
+- Been fully applied with the response lost.
+- Had multiple physical sub-batches handled differently.
 
-Trong tình huống này **không thể mặc định một index không có error là APPLIED** nếu không có kết quả acknowledged thích hợp.
+Here, **you cannot assume an index absent from errors is `APPLIED`** without proper acknowledgment evidence.
 
-### 10.2. Không dùng `MongoBulkWriteException` làm cơ chế duy nhất
+### 10.2. Do Not Rely Exclusively on `MongoBulkWriteException`
 
-Một số failure có thể đi vào các exception hoặc nhãn lỗi khác của MongoDB driver thay vì một `MongoBulkWriteException` có đầy đủ `getWriteErrors()`. Cần có đường xử lý `MongoException`/transport, phân loại trước-gửi hoặc sau-gửi theo bằng chứng thực tế và giữ trạng thái `UNKNOWN` cho những thao tác chưa thể xác minh.
+Other failures raise different driver exception classes or error labels rather than a `MongoBulkWriteException` populated with `getWriteErrors()`. Handle `MongoException`/transport errors separately, classify pre-send vs. post-send failures from evidence, and mark unverified operations `UNKNOWN`.
 
 ```java
 try {
     return products.bulkWrite(operations, options);
 } catch (MongoBulkWriteException ex) {
-    // Có thể có per-item errors + partial summary.
+    // May contain per-item errors + partial summary.
     throw ex;
 } catch (MongoException ex) {
-    // Không tự coi toàn lô chưa được áp dụng.
+    // Do not assume the entire batch went unapplied.
     throw ex;
 }
 ```
 
-Đoạn này chỉ minh họa **hai hướng phân loại**, không phải handler sản xuất. Adapter sản xuất cần trả báo cáo hoặc exception nghiệp vụ có đủ operation ID, trạng thái và cách đối soát.
+This merely illustrates **two exception branches**, not a production handler. A production adapter must emit a structured report or domain exception carrying operation IDs, statuses, and reconciliation hooks.
 
-## 11. Diễn giải các trạng thái theo input trong lô insert-only
+## 11. Interpreting Per-Input Statuses in Insert-Only Batches
 
-Có thể thiết kế một adapter nhận **chỉ insert**, không upsert và không duplicate input ID. Khi có ACK đầy đủ và không có write concern/transport error:
+An adapter designed specifically for **insert-only** batches (no upserts, no duplicate input IDs) can reason tightly when fully acknowledged without write concern or transport errors:
 
-- Kết quả thành công `BulkWriteResult` cho insert-only với `insertedCount == số operations`: có bằng chứng tất cả đã áp dụng theo mức write concern.
-- Nếu **ordered** và có một write error tại index `k`: các item trước `k` đã được thử theo thứ tự, `k` bị lỗi, item sau chưa được thử trong luồng xử lý bình thường.
-- Nếu **unordered** và driver đã xử lý hoàn tất, write errors có index rõ và không có write concern uncertainty: các insert không bị lỗi có thể được xem là thành công theo mức ACK đã xác định, nhưng cần kiểm tra kết quả tổng hợp đúng với số thao tác dự kiến.
-- Nếu có write concern/transport uncertainty: cần `UNKNOWN` cho các item chưa có bằng chứng, dù có thể có một số lỗi write quyết định đã được biết.
+- Successful `BulkWriteResult` with `insertedCount == operations.size()`: evidence all inserts applied under the configured write concern.
+- If **ordered** and a write error occurs at index `k`: items before `k` were attempted in order, `k` failed, and trailing items were not attempted in normal execution.
+- If **unordered**, execution completed, write errors carry clear indices, and no write concern uncertainty exists: non-errored inserts succeeded per configured ACK, provided total counts reconcile cleanly with expected operations.
+- On write concern or transport uncertainty: mark unverified items `UNKNOWN`, even if some deterministic write errors are known.
 
-### 11.1. Bảng minh họa
+### 11.1. Illustrative Table
 
-| Input index | Product ID | Ordered khi lỗi ở index 1 | Unordered không lỗi hạ tầng |
+| Input index | Product ID | Ordered with error at index 1 | Unordered without infra error |
 | ---: | --- | --- | --- |
 | 0 | P-101 | APPLIED | APPLIED |
 | 1 | P-102 | WRITE_ERROR (duplicate) | WRITE_ERROR (duplicate) |
 | 2 | P-103 | NOT_ATTEMPTED | APPLIED |
 | 3 | P-104 | NOT_ATTEMPTED | APPLIED |
 
-Đây là ví dụ **insert-only**, có acknowledgment, không có network/write concern error và không có thay đổi từ writer khác gây xung đột ngoài giả định. Không áp dụng quy tắc suy ra thành công này cho lô trộn update/delete có kết quả **zero matched**.
+This assumes **insert-only**, full acknowledgment, no network/write concern errors, and no concurrent conflicting writers. Never apply this inference to mixed update/delete batches where operations can result in **zero matched**.
 
-### 11.2. Kiểm tra số đếm trước khi phân loại
+### 11.2. Verify Counts Before Classifying
 
-Với unordered insert-only:
+For unordered insert-only:
 
 ```text
 operations.size() = 4
@@ -621,15 +621,15 @@ partialResult.insertedCount = 3
 writeConcernError = none
 ```
 
-Bằng chứng khớp ba lần insert thành công và một duplicate. Nếu `insertedCount` thấp hơn số dự kiến mà không có giải thích hợp lệ, **không tự gán phần thiếu là APPLIED**; báo lỗi đối chiếu hoặc giữ trạng thái chưa xác định theo contract.
+The numbers align: three inserts succeeded and one hit a duplicate. If `insertedCount` falls short without an explanation, **never mark the unaccounted items `APPLIED`**; raise a reconciliation error or leave them unknown per contract.
 
-### 11.3. Tại sao không khẳng định “mọi item trước index lỗi đều đã được lưu bền tuyệt đối”?
+### 11.3. Why Not Claim "Every Item Before the Error Index Is Permanently Durable"?
 
-Mức durability tùy **write concern, journal và replication**. Một ACK từ server theo `w:1` có ý nghĩa khác `w:"majority"`; sau failover, rủi ro mất/rollback có thể khác. Vì vậy dùng từ **APPLIED theo mức ACK đã cam kết**, không suy ra mọi backup/replica đều lưu vĩnh viễn.
+Durability depends on **write concern, journaling, and replication**. An ACK under `w:1` means something different from `w:"majority"`; during failover, rollback exposure differs. Always qualify status as **APPLIED under the configured ACK**, never assuming permanent survival across every replica and backup.
 
-## 12. Một bộ phân loại lỗi chỉ dành cho insert-only minh họa
+## 12. An Illustrative Classifier Strictly for Insert-Only Batches
 
-Đoạn sau tập trung vào việc **không bỏ sót chỉ số lỗi**. Nó không phải implementation đầy đủ để khôi phục network timeout.
+This code focuses on **never losing error indices**. It is not a complete network-timeout recovery engine.
 
 ```java
 static Map<Integer, Integer> writeErrorCodes(
@@ -658,7 +658,7 @@ static Map<Integer, Integer> writeErrorCodes(
 }
 ```
 
-Tiếp theo là bước suy luận được phép **chỉ khi đã kiểm tra** ordered mode, result acknowledged, không có write concern error và các điều kiện khác của insert-only:
+Next, classification is valid **only after verifying** ordered mode, acknowledged results, zero write concern errors, and insert-only preconditions:
 
 ```java
 static ItemOutcome classifyInsertOnly(
@@ -686,17 +686,17 @@ static ItemOutcome classifyInsertOnly(
         }
     }
 
-    // Chỉ hợp lệ nếu đã đối chiếu result count/ACK với
-    // tất cả insert-only operations được server xử lý.
+    // Valid ONLY after reconciling result counts/ACK against
+    // all server-processed insert-only operations.
     return ItemOutcome.APPLIED;
 }
 ```
 
-**Quan trọng:** `acknowledgedWithoutConcernError` trong ví dụ **chưa đủ là bằng chứng độc lập**. Caller phải thêm bước xác minh toàn bộ result counts và trạng thái hoàn tất theo contract; nếu có gap, phân loại `UNKNOWN` hoặc báo lỗi đối soát. Không copy hàm như một thuật toán generic cho mọi mixed bulk.
+**Important:** `acknowledgedWithoutConcernError` alone is **insufficient proof**. Callers must reconcile total result counts and completion state per contract; on any gap, classify `UNKNOWN` or raise a reconciliation failure. Never copy this as a generic classifier for mixed bulk writes.
 
-## 13. Lô có update/replace/delete: số đếm tổng không xác định từng outcome
+## 13. Batches with Update/Replace/Delete: Summary Counts Cannot Pinpoint Individual Outcomes
 
-Giả sử ba update:
+Suppose three updates run:
 
 ```text
 [0] UPDATE P-1 WHERE version=2
@@ -704,18 +704,18 @@ Giả sử ba update:
 [2] UPDATE P-3 WHERE version=4
 ```
 
-`BulkWriteResult.getMatchedCount() == 2` nói rằng tổng có hai document match, **không nói được P-1, P-2 hay P-3 là item nào không match**.
+`BulkWriteResult.getMatchedCount() == 2` tells you two documents matched in total, **never whether P-1, P-2, or P-3 missed**.
 
-Tương tự:
+Similarly:
 
-- `modifiedCount=1` không nói được chỉ số nào tạo thay đổi.
-- `deletedCount=2` trong hai hoặc ba `DeleteOneModel` không cho biết item nào không tìm thấy.
-- `UpdateManyModel` có thể match hàng trăm document trong một operation.
-- `upserts` có danh sách index nhưng **không bao trùm các thao tác update match thông thường**.
+- `modifiedCount=1` does not identify which operation changed a document.
+- `deletedCount=2` across three `DeleteOneModel` operations does not say which document was missing.
+- `UpdateManyModel` can match hundreds of documents in a single operation.
+- `upserts` lists indices only for upserts, **not regular matched updates**.
 
-### 13.1. Không map theo thứ tự giả định
+### 13.1. Never Map by Assumed Position
 
-Một lỗi:
+A buggy loop:
 
 ```java
 int matched = result.getMatchedCount();
@@ -725,28 +725,28 @@ for (int i = 0; i < matched; i++) {
 }
 ```
 
-Mã này sai vì matched là **số lượng**, không phải danh sách chỉ số thành công. Nó có thể báo một request không match là APPLIED và ngược lại.
+This is broken because `matched` is a **count**, not a prefix of winning indices. It can mark an unmatched request `APPLIED` and vice versa.
 
-### 13.2. Nếu cần kết quả từng request, chọn phương án nào?
+### 13.2. Alternatives When Per-Request Outcomes Are Required
 
-| Nhu cầu | Phương án đáng cân nhắc | Đánh đổi |
+| Requirement | Option to consider | Trade-off |
 | --- | --- | --- |
-| Bulk insert độc lập với `_id` xác định | `bulkWrite` + error indices + aggregate count | Xử lý duplicate/timeout, đối soát |
-| Bulk update không cần biết item nào no-op | `bulkWrite` và summary tổng | Không có phản hồi per-item đầy đủ |
-| CAS version cho từng sản phẩm, cần conflict từng item | Các `updateOne`/`findOneAndUpdate` riêng với concurrency giới hạn, hoặc thiết kế kết quả theo operation ID | Nhiều round trip, cần throttle |
-| Cập nhật một aggregate có bất biến nhiều field | Một atomic update một document | Giới hạn phạm vi một document |
-| Cập nhật nhiều document tất-cả-hoặc-không | MongoDB transaction | Chi phí transaction, yêu cầu topology phù hợp |
-| Theo dõi chính xác từng intent trên lô lớn | Operation record/outbox, version/idempotency và đối soát | Tăng mô hình dữ liệu, vận hành |
+| Independent bulk inserts with deterministic `_id` | `bulkWrite` + error indices + aggregate count | Duplicate/timeout handling, reconciliation |
+| Bulk updates not needing per-item no-op visibility | `bulkWrite` + aggregate summary | Lacks full per-item breakdown |
+| Per-product version CAS needing per-item conflict status | Individual `updateOne`/`findOneAndUpdate` calls with bounded concurrency, or operation-ID tracking | More round-trips, needs throttling |
+| Multi-field invariant on one aggregate | Single-document atomic update | Scoped to one document |
+| All-or-nothing across multiple documents | MongoDB transaction | Transaction overhead, topology requirements |
+| Exact intent tracking across huge batches | Operation ledger/outbox, versioning/idempotency, and reconciliation | Extra data modeling and operational work |
 
-Bulk không nhất thiết là lựa chọn tối ưu khi nghiệp vụ đòi **mỗi update có một kết quả compare-and-set riêng**.
+Bulk writes are not automatically the right tool when business rules require **distinct compare-and-set outcomes per update**.
 
-### 13.3. Không dùng readback thiếu bằng chứng để khẳng định request của mình đã commit
+### 13.3. Never Use Unverified Readbacks to Claim Your Request Committed
 
-Nếu sau timeout đọc lại thấy `name="Áo navy"`, điều đó chưa chứng minh **request nào** đã đổi tên. Một writer khác có thể ghi cùng giá trị. Nếu cần chứng minh, hãy lưu `operationId`/version hoặc operation record trong ranh giới nguyên tử phù hợp.
+If a readback after a timeout shows `name="Navy Shirt"`, that does not prove **your** request wrote it—another concurrent writer may have written the same value. When proof is needed, record an `operationId`, `version`, or operation log entry inside an atomic boundary.
 
-## 14. Write concern: “đã gửi” khác “đã được xác nhận”
+## 14. Write Concern: "Sent" Differs from "Acknowledged"
 
-Một collection MongoDB có thể được cấu hình write concern:
+A MongoDB collection can configure write concern:
 
 ```java
 MongoCollection<Document> majorityProducts =
@@ -760,37 +760,37 @@ BulkWriteResult result = majorityProducts.bulkWrite(
 );
 ```
 
-`WriteConcern.MAJORITY` thể hiện mong muốn mức acknowledgment majority theo điều kiện của MongoDB. Nó có thể tăng độ bền/khả năng chịu failover theo ngữ nghĩa triển khai, nhưng không khiến lô bulk tự nguyên tử.
+`WriteConcern.MAJORITY` requests majority acknowledgment per MongoDB rules. It improves durability and failover resilience per deployment semantics, yet does not make a bulk batch transactional.
 
-Các mức/tùy chọn cần kiểm tra:
+Options to verify:
 
-- `w:1`: primary hoặc thành viên thích hợp xác nhận theo semantics của write concern.
-- `w:"majority"`: đòi mức acknowledgment theo phần lớn thành viên đủ điều kiện.
-- Tùy chọn journal `j` và write concern timeout `wtimeout`, theo triển khai.
-- `w:0`: không đợi acknowledgment phù hợp để biết kết quả từng thao tác.
+- `w:1`: primary or eligible member acknowledges per write-concern semantics.
+- `w:"majority"`: requires acknowledgment from a majority of eligible voting members.
+- Journal flag `j` and timeout `wtimeout` per deployment policy.
+- `w:0`: unacknowledged; insufficient to know per-operation outcomes.
 
-### 14.1. Lỗi write concern không đồng nghĩa tất cả ghi thất bại
+### 14.1. A Write Concern Error Does Not Mean All Writes Failed
 
-Một `writeConcernError` thường nói **mức xác nhận mong muốn không được thỏa** trong điều kiện thực thi, không chứng minh server đã rollback hoặc chưa cập nhật document.
+A `writeConcernError` states that **the requested acknowledgment level was not satisfied** under execution conditions—not that the server rolled back or skipped writing documents.
 
-Nếu client cần xử lý chính xác từng item, có thể giữ `UNKNOWN` cho những thao tác không có bằng chứng quyết định, rồi đối soát qua operation ID hoặc trạng thái nguồn.
+When exact per-item tracking matters, keep affected unverified items as `UNKNOWN`, then reconcile via operation IDs or authoritative state.
 
-### 14.2. Retry sau write concern timeout cần cẩn trọng
+### 14.2. Retrying After a Write Concern Timeout Requires Care
 
 ```text
-Client gửi bulk insert
-Primary có thể đã áp dụng 10 documents
-Write concern majority chưa được đáp ứng đúng hạn
-Client nhận write concern error
+Client sends bulk insert
+Primary may have applied 10 documents
+Majority write concern times out
+Client receives write concern error
 ```
 
-Nếu application gửi lại toàn bộ lô với **ID mới**, có thể tạo bản ghi trùng về nghiệp vụ. Nếu gửi lại cùng `_id`, có thể nhận duplicate key vì một số insert đầu đã thành công — phải kiểm tra xem bản ghi là kết quả của cùng ý định hay xung đột với người khác.
+If the application retries the batch with **fresh IDs**, it can create duplicate business entities. Retrying with identical `_id`s can trigger duplicate keys because initial inserts already succeeded—check whether existing records match the same intent or reflect a conflict.
 
-Không coi duplicate key sau retry như một bằng chứng phổ quát rằng request ban đầu đã hoàn tất toàn bộ.
+Never treat duplicate keys on retry as universal proof that the original batch completed completely.
 
-## 15. Network timeout và `UNKNOWN`: trạng thái khó nhất
+## 15. Network Timeouts and `UNKNOWN`: The Hardest State
 
-Một lần `bulkWrite` có thể bị mất kết nối sau khi server đã áp dụng một phần hoặc toàn bộ operations.
+A `bulkWrite` can lose its connection after the server already applied part or all of the operations.
 
 ```mermaid
 sequenceDiagram
@@ -798,22 +798,22 @@ sequenceDiagram
     participant Driver as MongoDB Driver
     participant Server as MongoDB
     App->>Driver: bulkWrite([op0, op1, op2])
-    Driver->>Server: Gửi batch
-    Server->>Server: Có thể áp dụng op0 và op1
-    Server--xDriver: Phản hồi bị mất / mạng lỗi
-    Driver-->>App: MongoException hoặc timeout
-    Note over App,Server: Không suy ra op0/op1/op2 đã commit ra sao
+    Driver->>Server: Send batch
+    Server->>Server: May apply op0 and op1
+    Server--xDriver: Response lost / network error
+    Driver-->>App: MongoException or timeout
+    Note over App,Server: Cannot infer commit status of op0/op1/op2
 ```
 
-Với lỗi transport chưa có kết quả chi tiết, cần phân biệt:
+For transport errors lacking detailed results, distinguish:
 
-1. **Không gửi được và có bằng chứng chắc chắn server chưa nhận:** có thể retry theo chính sách phù hợp.
-2. **Đã gửi hoặc không biết đã gửi:** kết quả có thể là `UNKNOWN`.
-3. **Có response write error cho index cụ thể:** có bằng chứng thao tác đó bị từ chối.
-4. **Có ACK rõ ràng:** có thể báo `APPLIED` theo mức acknowledgement của cấu hình.
-5. **Có write concern error:** một phần server đã xử lý nhưng mức ACK chưa đạt; không suy đoán toàn lô chưa ghi.
+1. **Failed before send with proof the server never received it:** safe to retry per policy.
+2. **Sent or unknown whether sent:** outcomes may be `UNKNOWN`.
+3. **Specific write error returned for an index:** proof that operation was rejected.
+4. **Clear ACK received:** can report `APPLIED` under the configured acknowledgment level.
+5. **Write concern error returned:** server may have applied operations without reaching requested ACK; never assume nothing wrote.
 
-### 15.1. Không bọc `bulkWrite` bằng retry mọi `MongoException`
+### 15.1. Never Wrap `bulkWrite` in a Blind Retry Loop for All `MongoException`s
 
 Anti-pattern:
 
@@ -823,58 +823,58 @@ for (int attempt = 0; attempt < 3; attempt++) {
         products.bulkWrite(buildNewRandomIds(), options);
         break;
     } catch (MongoException ignored) {
-        // NGUY HIỂM: gửi lại toàn lô với ID khác
+        // DANGEROUS: resends whole batch with fresh IDs
     }
 }
 ```
 
-Mã trên có thể nhân đôi dữ liệu vì:
+This duplicates data because:
 
-- ID khác giữa attempts.
-- Ghi có thể đã commit trước timeout.
-- Không phân biệt lỗi validation, duplicate, không có primary hoặc write concern.
-- Driver có thể đã có **retryable writes** nội bộ cho thao tác đủ điều kiện; application retry chồng làm tăng số lần gửi.
+- IDs change between attempts.
+- Writes may have committed before the timeout.
+- It blurs validation errors, duplicates, missing primary, and write concern errors.
+- The driver may already perform internal **retryable writes** for eligible operations; outer retries multiply load.
 
-Nếu thao tác phải retry ở application, cần operation ID cố định, phân loại lỗi, per-item reconciliation và deadline tổng.
+If the application must retry, use deterministic operation IDs, error classification, per-item reconciliation, and an overall deadline.
 
-## 16. Retryable writes của driver khác retry nguyên workflow
+## 16. Driver Retryable Writes Differ from Workflow Retries
 
-MongoDB Driver có cơ chế retryable writes cho **các lệnh/điều kiện đủ hỗ trợ**, tùy deployment, session, topology và loại write. Không phải mọi bulk đều retry được toàn bộ một cách an toàn; ví dụ các thao tác `UpdateManyModel` hoặc `DeleteManyModel` có điều kiện riêng so với single-document writes.
+The MongoDB driver supports retryable writes for **eligible commands and conditions**, depending on deployment, sessions, topology, and write type. Not every bulk write is safely retryable end-to-end; e.g., `UpdateManyModel` and `DeleteManyModel` differ from single-document writes.
 
-Cần xác định:
+Verify:
 
-- Driver version và MongoDB server deployment.
-- `retryWrites` đang bật hay tắt.
-- Loại `WriteModel` trong lô có đủ điều kiện hay không.
-- Write concern có acknowledged không.
-- Đơn vị retry là một lệnh nội bộ hay cả ý định nghiệp vụ.
-- Có driver transaction callback hoặc Spring Retry bên ngoài đang thử lại nữa không.
+- Driver version and MongoDB deployment topology.
+- Whether `retryWrites` is enabled.
+- Which `WriteModel` types in the batch qualify.
+- Whether write concern is acknowledged.
+- Whether the retry unit is an internal wire command or a business intent.
+- Whether driver transaction callbacks or external Spring Retry wrappers stack retries.
 
-### 16.1. Ngữ nghĩa của insert với ID ổn định
+### 16.1. Insert Semantics with Deterministic IDs
 
-Nếu mỗi `InsertOneModel` dùng một `_id` xác định cho **một ý định** và retry cùng ID, unique index có thể ngăn insert trùng. Nhưng:
+When each `InsertOneModel` uses a deterministic `_id` for **one intent** and retries with that ID, unique indexes prevent duplicate inserts. Yet:
 
-- Duplicate key trả về sau retry không chứng minh payload của document đã tồn tại là của mình.
-- Một request mới nhưng vô tình dùng cùng ID có thể là conflict thật.
-- Ghi các document khác nhau trong lô vẫn có thể hoàn tất một phần.
-- Nếu insert cần tạo event/charge bên ngoài, unique `_id` chưa đủ bảo đảm đúng một lần cho các side effects đó.
+- A duplicate key returned on retry does not prove the stored document's payload is yours.
+- Another new request accidentally reusing that ID is a real conflict.
+- Other documents in the batch may still have completed only partially.
+- If inserts trigger external events or charges, unique `_id` alone does not make external side effects exactly-once.
 
-Với ingest đáng tin cậy, dùng **request/operation ID** để phân biệt một intent với các intent khác và lưu kết quả theo cách có thể đối soát.
+For reliable ingestion, attach a **request/operation ID** distinguishing intents and record outcomes for reconciliation.
 
-### 16.2. Idempotency cho update và delete
+### 16.2. Idempotency for Updates and Deletes
 
-- `$set` cùng giá trị trên cùng document **có thể** idempotent về trạng thái đơn lẻ, nhưng một retry muộn có thể ghi đè cập nhật của request khác.
-- `$inc` không idempotent nếu gửi lại như một intent mới.
-- `DeleteOneModel` trên cùng `_id` có thể xóa 0 document khi retry, nhưng nếu document đã được tạo lại với ID cũ giữa hai attempts, retry muộn có thể xóa bản mới.
-- CAS có filter `version` tránh double-apply theo version, nhưng timeout sau lần thành công rồi retry cho kết quả **no match**, không tự chứng minh ai đã commit lần đầu.
+- `$set` to the same values on one document **may** be state-idempotent alone, yet a late retry can overwrite another request's newer update.
+- `$inc` is not idempotent if re-executed as a fresh intent.
+- `DeleteOneModel` on `_id` may delete 0 documents on retry, yet if a document is recreated with the same ID between attempts, a late retry deletes the new record.
+- Version-filtered CAS prevents double-application for a given version, yet a timeout after success leaves a retry returning **no match**, without proving which caller won first.
 
-Vì vậy **idempotency phụ thuộc ý định và tính đồng thời**, không chỉ phụ thuộc tên operator.
+Thus **idempotency depends on intent and concurrency**, not solely on operator name.
 
-## 17. Transaction khi muốn nguyên tử nhiều tài liệu
+## 17. Transactions When Multi-Document Atomicity Is Required
 
-MongoDB hỗ trợ multi-document transactions trên topology/phiên bản phù hợp. Khi nghiệp vụ yêu cầu toàn bộ một tập thay đổi phải commit cùng nhau, có thể dùng `ClientSession` và transaction thay vì chỉ `ordered(true)`.
+MongoDB supports multi-document transactions on eligible topologies and versions. When business rules require a set of edits to commit atomically, use `ClientSession` and transactions rather than relying on `ordered(true)`.
 
-Ví dụ Java Sync Driver:
+Java Sync Driver example:
 
 ```java
 try (ClientSession session = mongoClient.startSession()) {
@@ -896,35 +896,35 @@ try (ClientSession session = mongoClient.startSession()) {
 }
 ```
 
-Đây là ví dụ các operation MongoDB cùng transaction. Điều kiện cần:
+This illustrates MongoDB operations sharing one transaction. Prerequisites:
 
-- Collection và deployment hỗ trợ transaction theo cấu hình.
-- `auditId` hoặc event ID có semantics tránh duplicate khi retry callback.
-- **Không gửi email, gọi thanh toán hoặc cập nhật Redis/Neo4j** như side effect trong callback.
-- Hiểu rằng `withTransaction` có thể retry callback hoặc commit khi gặp các nhãn lỗi/điều kiện phù hợp theo driver.
-- Khi transaction abort đúng ngữ nghĩa, những thay đổi của transaction không commit; **khác** bulk không transaction.
+- Collections and deployment support transactions per configuration.
+- `auditId` or event ID semantics handle duplicate prevention if the callback retries.
+- **Never send emails, charge payments, or mutate Redis/Neo4j** as side effects inside the callback.
+- Understand that `withTransaction` can retry the callback or commit upon eligible error labels per driver rules.
+- When a transaction aborts properly, its writes do not commit—**unlike** non-transactional bulk writes.
 
-### 17.1. `ordered(false)` trong transaction có thay thế rollback không?
+### 17.1. Does `ordered(false)` Inside a Transaction Replace Rollback?
 
-Không. Trong transaction, tính atomic đến từ **transaction**, không phải từ `ordered(false)`. Nếu bulk có write error, cần xử lý transaction theo đúng quy tắc driver, thường abort/thất bại transaction thay vì đơn giản “bỏ qua lỗi rồi commit phần còn lại”.
+No. Inside a transaction, atomicity comes from **the transaction**, not `ordered(false)`. If a bulk write errors inside a transaction, follow driver transaction rules—typically aborting/failing the transaction rather than "ignoring errors and committing the rest".
 
-Không thiết kế xử lý partial success trong cùng transaction như khi chạy lô không transaction trừ khi đã hiểu rõ hành vi được hỗ trợ và các lựa chọn nghiệp vụ.
+Never design non-transactional partial-success handling inside a transaction unless you fully understand supported behavior and business requirements.
 
-### 17.2. Transaction đắt hơn và có giới hạn
+### 17.2. Transactions Are Costlier and Bounded
 
-Transaction nhiều tài liệu có chi phí giữ tài nguyên/lock, thời gian, memory và giới hạn vận hành. Với ingest hàng triệu tài liệu **độc lập**, việc yêu cầu một transaction khổng lồ có thể là lựa chọn sai. Chia batch, dùng operation ID và checkpoint/recovery thường phù hợp hơn nếu chỉ cần eventual completion.
+Multi-document transactions incur lock/resource retention, runtime, memory, and operational limits. For ingesting millions of **independent** records, one giant transaction is usually wrong. Bounded chunks, operation IDs, and checkpoint/recovery fit better when eventual completion suffices.
 
-## 18. Đối chiếu và khôi phục kết quả từng phần
+## 18. Reconciling and Recovering Partial Results
 
-Một hệ thống ingest lớn nên phân biệt:
+A large ingestion system should distinguish:
 
-- **Batch ID**: danh tính toàn bộ tập công việc.
-- **Operation ID**: danh tính một intent ghi.
-- **Input index**: vị trí đầu vào để trả kết quả cho caller.
-- **Mongo operation index**: vị trí `WriteModel` trong mỗi lời gọi `bulkWrite`.
-- **Item status**: đã áp dụng, bị từ chối, chưa thử, chưa match hoặc chưa rõ.
+- **Batch ID**: identity of the overall job/request.
+- **Operation ID**: identity of one write intent.
+- **Input index**: position in the caller's input list for response reporting.
+- **Mongo operation index**: `WriteModel` index within a single `bulkWrite` call.
+- **Item status**: applied, rejected, not attempted, unmatched, or unknown.
 
-Một lược đồ minh họa:
+Illustrative schema:
 
 ```json
 {
@@ -959,9 +959,9 @@ Một lược đồ minh họa:
 }
 ```
 
-Đây là một response **ordered** trong kịch bản có lỗi ở index 1 và có bằng chứng thực thi thích hợp. Với unordered, hai vị trí cuối có thể là `APPLIED`; với timeout không rõ, chúng có thể là `UNKNOWN`.
+This shows an **ordered** response when index 1 fails with sufficient execution evidence. In unordered mode, the last two could be `APPLIED`; on an ambiguous timeout, they could be `UNKNOWN`.
 
-### 18.1. Đề xuất sơ đồ trạng thái
+### 18.1. Suggested State Machine
 
 ```mermaid
 flowchart TD
@@ -978,129 +978,129 @@ flowchart TD
     N --> D
 ```
 
-Lưu `PENDING` và `SUBMITTED` trong job ledger hoặc queue có bền vững khi cần phục hồi sau crash. Không đánh dấu hoàn tất chỉ vì futures phía Java đã được tạo.
+Persist `PENDING` and `SUBMITTED` in a durable job ledger or queue when crash recovery is needed. Never mark completion just because Java futures were created.
 
-### 18.2. Một cách xây idempotent import
+### 18.2. Building an Idempotent Import Flow
 
-Giả sử nhập sản phẩm mới theo `sourceRecordId` ổn định:
+Suppose new products are imported by stable `sourceRecordId`:
 
-1. Validate input và gắn `operationId = importJobId + ":" + sourceRecordId`.
-2. Dùng `_id` hoặc unique business key xác định, không tạo random ID mỗi retry.
-3. Trước lần retry, kiểm tra bản ghi nguồn có ghi `operationId`/hash payload tương ứng hay không.
-4. Với insert đã tồn tại vì **cùng intent và cùng payload**, trả kết quả đã xác nhận theo contract.
-5. Với ID trùng nhưng payload khác, trả conflict.
-6. Retry chỉ item chưa hoàn tất an toàn, có backoff và giới hạn số lần.
-7. Có checkpoint và đối soát cuối job; không gửi lại cả batch đã có một phần commit.
+1. Validate inputs and assign `operationId = importJobId + ":" + sourceRecordId`.
+2. Use a deterministic `_id` or unique business key—never generate random IDs on retry.
+3. Before retrying, inspect whether the target record holds the matching `operationId`/payload hash.
+4. For inserts already present with **the same intent and payload**, return confirmed status per contract.
+5. For duplicate IDs with differing payloads, report conflict.
+6. Safely retry only incomplete items with bounded backoff and max attempts.
+7. Maintain checkpoints and end-of-job reconciliation; never replay an entire partially committed batch blindly.
 
-Nếu cần cập nhật cùng document nhiều lần, chọn workflow/version CAS thay vì coi bulk insert là giải pháp tổng quát.
+When updating the same document repeatedly, use version-checked CAS workflows rather than treating bulk insert as a general-purpose solution.
 
-## 19. Chunking và giới hạn batch: cùng một API nhưng nhiều lệnh vật lý
+## 19. Chunking and Batch Limits: One API Call, Multiple Physical Commands
 
-Một bulk logic lớn có thể vượt giới hạn:
+A large logical batch can exceed limits on:
 
-- Số lượng thao tác trong batch do server/driver cho phép.
-- Kích thước BSON document.
-- Kích thước message/command.
-- Tài nguyên bộ nhớ client và server.
-- Thời gian chạy và timeout của môi trường.
-- Tải trên một shard/cluster node.
+- Maximum operations per batch allowed by server/driver.
+- BSON document sizes.
+- Wire message/command sizes.
+- Client and server memory.
+- Environment execution times and timeouts.
+- Load on a single shard/cluster node.
 
-MongoDB driver có thể tự chia nhóm lệnh phù hợp với giới hạn. Ở tầng ứng dụng cũng có thể chủ động chia chunk để kiểm soát memory, retries, checkpoint và progress.
+The MongoDB driver automatically splits oversized logical batches into compliant wire batches. Applications can also chunk explicitly to bound memory, retries, checkpoints, and progress tracking.
 
-### 19.1. Chunking với mapping nguyên bản
+### 19.1. Chunking with Original Index Mapping
 
 ```text
 Original requests:  [0 .. 999]
 App chunk A:        original [0 .. 199]
 App chunk B:        original [200 .. 399]
 ...
-Mongo error index:  17 trong chunk B
-Original index:     mapping của B[17], thông thường 217
+Mongo error index:  17 in chunk B
+Original index:     mapping of B[17], typically 217
 ```
 
-**Không suy ra 217 bằng phép nhân cố định** nếu chunk đã lọc request sai, deduplicate hoặc reorder. Giữ `List<OriginalRequest> chunkRequests` tương ứng `List<WriteModel> chunkOperations` rồi truy ngược bằng index thật.
+**Never compute 217 by fixed multiplication** if chunks filtered invalid requests, deduplicated, or reordered items. Keep `List<OriginalRequest> chunkRequests` alongside `List<WriteModel> chunkOperations` and resolve via exact mapping.
 
-### 19.2. Tính số chunk
+### 19.2. Computing Chunk Counts
 
-Nếu có 4.200 operations và chủ động chia mỗi chunk tối đa 200:
+With 4,200 operations chunked at max 200 per chunk:
 
 \[
-\left\lceil \frac{4200}{200} \right\rceil = 21\ \text{chunk}
+\left\lceil \frac{4200}{200} \right\rceil = 21\ \text{chunks}
 \]
 
-Nếu chạy 21 chunk đồng thời, từng chunk có rủi ro lỗi/timeout riêng; **ordered(true) trong mỗi chunk không bảo đảm thứ tự giữa các chunk** khi thực thi song song.
+If 21 chunks execute concurrently, each chunk carries its own failure/timeout risk; **`ordered(true)` inside one chunk never orders execution across parallel chunks**.
 
-Khi thao tác cần thứ tự toàn job, phải serialize các chunk hoặc thay mô hình xử lý. Đừng suy từ `ordered(true)` cục bộ ra thứ tự tổng thể xuyên nhiều `bulkWrite` chạy đồng thời.
+When job-wide ordering is required, run chunks sequentially or change the processing model. Never extrapolate local `ordered(true)` into global ordering across concurrent `bulkWrite` calls.
 
-### 19.3. Bộ nhớ ứng dụng
+### 19.3. Application Memory
 
-Đừng tạo trước vài triệu `Document` và `WriteModel` rồi đưa vào một list khổng lồ. Một pipeline đọc input theo trang, validate, chia chunk và ghi có kiểm soát sẽ tránh quá nhiều object Java, GC pressure và quá tải connection pool.
+Never materialize millions of `Document` and `WriteModel` instances into one giant list upfront. A pipeline reading inputs page-by-page, validating, chunking, and writing under concurrency bounds avoids heap bloat, GC pauses, and connection pool exhaustion.
 
-## 20. Sharding: thứ tự, phân bố và hot shard
+## 20. Sharding: Ordering, Distribution, and Hot Shards
 
-Khi collection được sharded, một bulk có thể tác động tới nhiều shard. Tối ưu unordered có thể đem lại lợi ích throughput trong những workload độc lập, nhưng không có một quy tắc “unordered luôn nhanh hơn ordered” cho mọi topology.
+On sharded collections, a bulk batch can hit multiple shards. Unordered execution can improve throughput for independent workloads, yet there is no universal rule that "unordered is always faster than ordered" on every topology.
 
-Cần cân nhắc:
+Consider:
 
-- Filter của update/delete có đủ thông tin định tuyến hiệu quả theo shard key hay không.
-- Chèn có tạo hot shard do khóa tăng dần hoặc phân bố sai không.
-- Mỗi operation có thể yêu cầu index/unique constraint phù hợp.
-- Transaction xuyên shard tăng chi phí và có giới hạn.
-- Retry, chunking và kết quả lỗi phải được đối chiếu ngay cả khi mong muốn một batch logic.
+- Whether update/delete filters contain enough shard-key fields for targeted routing.
+- Whether inserts create hot shards via monotonically increasing keys or skewed distributions.
+- Whether each operation's required indexes and unique constraints exist.
+- Cross-shard transaction costs and restrictions.
+- Reconciling retries, chunks, and errors even when the caller views the job as one logical batch.
 
-Với sharded collection, **quy tắc uniqueness và việc nhắm đến một shard** có các điều kiện riêng theo thiết kế shard key/MongoDB version. Không giả định một unique index tùy ý được phép trên mọi sharded deployment.
+In sharded collections, **uniqueness enforcement and single-shard targeting** follow rules governed by the shard key and MongoDB version. Never assume arbitrary unique indexes work on every sharded deployment.
 
-### 20.1. Chọn ordered vì dependency, không phải vì “an toàn hơn mọi mặt”
+### 20.1. Choose Ordered for Dependencies, Not Because It Feels "Safer Overall"
 
-Ordered dễ suy luận thứ tự các model trong một bulk, nhưng vẫn có partial success khi lỗi. Nếu cần atomicity, hãy chọn transaction. Nếu item độc lập và cần throughput, unordered thường là hướng hợp lý để benchmark.
+Ordered clarifies model sequence within one batch, yet still allows partial success on error. When atomicity is needed, choose transactions. When items are independent and throughput matters, unordered is typically worth benchmarking first.
 
-### 20.2. Nên benchmark gì?
+### 20.2. What to Benchmark and Monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `bulk.items.total` | Số operations logic đầu vào |
-| `bulk.items.applied` | Số có bằng chứng thành công theo contract |
-| `bulk.items.write_error` | Số lỗi ghi xác định |
-| `bulk.items.unknown` | Kết quả chưa đối soát |
-| `bulk.duration.p95/p99` | Latency ở cấp lời gọi |
-| `bulk.throughput.ops_per_second` | Số operation hoàn tất có thể đo |
-| `bulk.retry.count` | Retry đang giúp hay khuếch đại tải |
-| `bulk.chunk.count` | Số chunk và size thực tế |
-| Pool wait / server CPU / disk IOPS | Nơi đang nghẽn |
-| Duplicate key rate | Nguồn input hoặc concurrency có vấn đề |
+| `bulk.items.total` | Logical input operations |
+| `bulk.items.applied` | Operations confirmed applied per contract |
+| `bulk.items.write_error` | Deterministic write failures |
+| `bulk.items.unknown` | Unreconciled outcomes |
+| `bulk.duration.p95/p99` | Call-level latency |
+| `bulk.throughput.ops_per_second` | Measured completed operations per second |
+| `bulk.retry.count` | Whether retries help or amplify load |
+| `bulk.chunk.count` | Chunk counts and actual sizes |
+| Pool wait / server CPU / disk IOPS | Where bottlenecks form |
+| Duplicate key rate | Input quality or concurrency issues |
 
-Không ghi operation ID làm **metric label** có cardinality không giới hạn; sử dụng trace/log bảo vệ phù hợp khi cần đối soát một intent cụ thể.
+Never put operation IDs into **metric labels** due to unbounded cardinality; use guarded traces/logs when reconciling individual intents.
 
-## 21. Thiết kế API: trả partial success có ích thay vì “500”
+## 21. API Design: Return Useful Partial Success Instead of "500"
 
-Một HTTP API nhận bulk import cần quy định khi nào đã hoàn tất và cách nhận kết quả:
+An HTTP bulk-import API must define completion semantics and result retrieval:
 
-- `COMPLETED`: mọi item có kết quả xác minh.
-- `PARTIAL`: có cả item áp dụng và item lỗi theo bằng chứng.
-- `PENDING_RECONCILIATION`: còn `UNKNOWN`, cần xử lý bất đồng bộ.
-- `REJECTED`: validation thất bại trước khi gửi, tùy chính sách toàn request.
+- `COMPLETED`: every item has a verified outcome.
+- `PARTIAL`: verified mix of applied and errored items.
+- `PENDING_RECONCILIATION`: `UNKNOWN` items remain, requiring async resolution.
+- `REJECTED`: pre-send validation failed, per whole-request policy.
 
-Có thể dùng response chứa `batchId` và `items` như mục 18. Không nhất thiết dùng một status HTTP riêng cho mỗi item; HTTP chỉ bao bọc kết quả toàn request. Mã HTTP `200` hoặc `202` có thể phù hợp tùy việc thực thi đồng bộ/bất đồng bộ; `500` không nên là cách duy nhất thông báo partial success đã được lưu.
+Return `batchId` and `items` as in Section 18. Do not try to map per-item HTTP status codes; HTTP wraps the overall request outcome. HTTP `200` or `202` can fit synchronous vs. asynchronous execution; `500` should not be the sole way to report partially saved batches.
 
-### 21.1. Một số nguyên tắc hợp đồng
+### 21.1. Key Contract Principles
 
-1. Mỗi input phải có đúng một outcome nếu API hứa per-input reporting.
-2. Có `operationId` để retry/đối soát, không chỉ `productId`.
-3. Bảo toàn `requestIndex` khi chia chunk.
-4. Không báo thành công cho unknown outcomes.
-5. Phân biệt `WRITE_ERROR` và `NO_MATCH/CONFLICT`.
-6. Không cho phép một lần retry gửi lại toàn bộ batch nếu các item khác đã commit mà thiếu idempotency.
-7. Cung cấp endpoint tra `batchId`/progress nếu xử lý bất đồng bộ kéo dài.
+1. Every input receives exactly one outcome if the API promises per-input reporting.
+2. Include `operationId` for retries/reconciliation, not only `productId`.
+3. Preserve `requestIndex` across chunking.
+4. Never report success for unknown outcomes.
+5. Distinguish `WRITE_ERROR` from `NO_MATCH/CONFLICT`.
+6. Never let a retry replay the whole batch when some items already committed without idempotency.
+7. Provide a `batchId`/progress lookup endpoint for long async jobs.
 
-### 21.2. Việc bảo mật khi trả kết quả từng item
+### 21.2. Security in Per-Item Reporting
 
-Không trả nguyên message của `MongoBulkWriteException` ra response, nhất là những field/index có thể chứa email, tên hoặc định danh thuộc tenant khác. Trả một `safeErrorCode` ổn định, ví dụ `DUPLICATE_KEY` hoặc `VALIDATION_FAILED`, và chỉ chia sẻ thông tin chi tiết khi đã qua kiểm tra quyền.
+Never echo raw `MongoBulkWriteException` messages in API responses—index details or values can leak emails, names, or other tenants' identifiers. Return stable `safeErrorCode` values such as `DUPLICATE_KEY` or `VALIDATION_FAILED`, exposing details only to authorized callers.
 
-## 22. Hai loại lỗi dễ bị đánh đồng: duplicate và CAS conflict
+## 22. Two Error Classes Easily Confused: Duplicates vs. CAS Conflicts
 
-Giả sử hai yêu cầu cùng tạo một sản phẩm `P-101`; một insert thành công, một insert nhận duplicate key. Đây là **uniqueness conflict**.
+Suppose two requests try to create `P-101`; one succeeds and the other hits duplicate key. That is a **uniqueness conflict**.
 
-Ngược lại, nếu hai yêu cầu cập nhật cùng một document bằng `expectedVersion=7`:
+Conversely, suppose two requests update the same document with `expectedVersion=7`:
 
 ```java
 UpdateOneModel<Document> cas = new UpdateOneModel<>(
@@ -1109,46 +1109,31 @@ UpdateOneModel<Document> cas = new UpdateOneModel<>(
         Filters.eq("version", 7L)
     ),
     Updates.combine(
-        Updates.set("name", "Áo navy"),
+        Updates.set("name", "Navy Shirt"),
         Updates.inc("version", 1L)
     )
 );
 ```
 
-Một request có thể match và tăng version; request còn lại **matchCount=0**, thường **không tạo duplicate key error** hay `BulkWriteError`.
+One request matches and increments version; the second gets **`matchedCount=0`**, which generally **does not produce a duplicate key error or `BulkWriteError`**.
 
-Hai trường hợp cần chiến lược báo lỗi khác nhau:
+The two require different handling:
 
-| Vấn đề | Phản hồi kho | Cần ứng dụng làm gì? |
+| Issue | Store feedback | Application action |
 | --- | --- | --- |
-| Insert vi phạm `_id`/unique index | Write error (thường code 11000) | Xác định xung đột hay retry cùng intent |
-| CAS không match version | Matched count không tăng (trong summary) | Nếu cần per-item, dùng operation-level result hoặc đối soát |
-| Update một giá trị như cũ | Có thể matched nhưng không modified | Không coi là lỗi |
-| Upsert tạo mới | Có upsert index/ID trong result | Map đúng operation index |
-| Timeout sau gửi | Trạng thái có thể chưa rõ | Operation ID, idempotency, readback có bằng chứng |
+| Insert violates `_id`/unique index | Write error (typically code 11000) | Determine conflict vs. same-intent retry |
+| CAS misses version | Matched count doesn't increment (in summary) | If per-item needed, use operation-level commands or reconcile |
+| Update writes identical value | Matched but unmodified | Do not treat as an error |
+| Upsert creates document | Upsert index/ID present in result | Map back to operation index |
+| Timeout after send | Outcome potentially unknown | Operation ID, idempotency, evidence-backed readback |
 
-Với nhiều CAS độc lập cần phản hồi cho từng cái, dùng **nhiều lệnh có kết quả riêng với concurrency giới hạn** có thể tốt hơn dùng bulk một lần rồi tìm cách đoán từ summary.
+For many independent CAS updates needing per-item outcomes, **bounded-concurrency individual commands returning per-command results** often beats running one bulk call and guessing from summary counts.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài tập A: ordered insert có duplicate
+### Exercise A: Ordered Insert with Duplicate
 
-Collection ban đầu có document `_id=P-2`. Input gồm:
-
-```text
-[0] INSERT P-1
-[1] INSERT P-2
-[2] INSERT P-3
-[3] INSERT P-4
-```
-
-**Câu hỏi:** với `ordered(true)` và nhận write error index 1, không có write concern/transport error, mô tả kết quả. Nếu gọi lại toàn bộ bằng ID khác để “sửa lỗi”, có thể gặp gì?
-
-**Gợi ý:** P-1 đã được chèn theo mức ACK, P-2 bị duplicate, P-3 và P-4 không được thử. Gửi lại với ID khác có thể tạo trùng thực thể nghiệp vụ; cần xử lý đúng từng item.
-
-### Bài tập B: unordered có hai duplicate
-
-Collection đã có P-2, P-4:
+Collection initially contains `_id=P-2`. Input:
 
 ```text
 [0] INSERT P-1
@@ -1157,13 +1142,28 @@ Collection đã có P-2, P-4:
 [3] INSERT P-4
 ```
 
-Lô `ordered(false)` trả lỗi ở index 1 và 3, result `insertedCount=2`.
+**Question:** With `ordered(true)` and a write error at index 1 (no write concern or transport errors), describe the outcome. What happens if you retry the whole batch with new IDs to "fix the error"?
 
-**Câu hỏi:** nếu không có lỗi khác và ACK đủ, phân loại bốn item ra sao?
+**Hint:** P-1 inserted per ACK, P-2 rejected as duplicate, P-3 and P-4 never attempted. Retrying with new IDs risks creating duplicate business entities; handle each item explicitly.
 
-**Gợi ý:** P-1 và P-3 APPLIED; P-2 và P-4 WRITE_ERROR. Không được kết luận P-1 thực thi trước P-3.
+### Exercise B: Unordered with Two Duplicates
 
-### Bài tập C: mixed bulk
+Collection already holds P-2 and P-4:
+
+```text
+[0] INSERT P-1
+[1] INSERT P-2
+[2] INSERT P-3
+[3] INSERT P-4
+```
+
+`ordered(false)` batch reports errors at indices 1 and 3, `insertedCount=2`.
+
+**Question:** Assuming full ACK and no infrastructure errors, how are the four items classified?
+
+**Hint:** P-1 and P-3 `APPLIED`; P-2 and P-4 `WRITE_ERROR`. Do not conclude P-1 ran before P-3.
+
+### Exercise C: Mixed Bulk
 
 Input:
 
@@ -1173,71 +1173,71 @@ Input:
 [2] UPDATE P-3 WHERE version=3
 ```
 
-Result có `matchedCount=2` và `modifiedCount=2`, không có write errors.
+Result has `matchedCount=2`, `modifiedCount=2`, zero write errors.
 
-**Câu hỏi:** xác định chính xác P-1/P-2/P-3 nào conflict được không? Vì sao?
+**Question:** Can you tell whether P-1, P-2, or P-3 conflicted? Why?
 
-**Gợi ý:** không. Tổng matched=2 không chứa danh sách index từng update. Nếu API hứa per-item CAS outcome, đổi cơ chế thực thi hoặc thêm operation record/đối soát có bằng chứng.
+**Hint:** No. Total `matched=2` lacks per-update indices. If the API promises per-item CAS outcomes, switch execution mechanism or add operation records/reconciliation.
 
-### Bài tập D: chunk mapping
+### Exercise D: Chunk Mapping
 
-Original input indices 0..6, nhưng index 2 bị validation reject. Adapter tạo các operation tương ứng input [0,1,3,4,5,6], chia chunk đầu [0,1,3], chunk sau [4,5,6]. Chunk đầu trả error index 2.
+Original input indices `0..6`, where index 2 fails pre-send validation. The adapter creates operations for inputs `[0,1,3,4,5,6]`, splits chunk 1 `[0,1,3]` and chunk 2 `[4,5,6]`. Chunk 1 returns error index 2.
 
-**Câu hỏi:** lỗi thuộc original input index nào?
+**Question:** Which original input index failed?
 
-**Gợi ý:** original index **3**, không phải 2. Chỉ số lỗi gắn với operation list đã gửi cho lời gọi chunk đó.
+**Hint:** Original index **3**, not 2. Error indices refer to the operation list sent in that chunk call.
 
-### Bài tập E: write concern timeout
+### Exercise E: Write Concern Timeout
 
-Ứng dụng gửi 50 insert với `WriteConcern.MAJORITY`, driver báo write concern error. Application chưa có thông tin từng item chắc chắn.
+Application sends 50 inserts with `WriteConcern.MAJORITY`; the driver reports a write concern error. Per-item status is uncertain.
 
-**Câu hỏi:** có được trả toàn bộ `FAILED` rồi tự retry bằng ID mới không?
+**Question:** Can you return `FAILED` for all 50 and automatically retry with fresh IDs?
 
-**Gợi ý:** không; primary có thể đã áp dụng một số hoặc tất cả. Giữ trạng thái chưa xác định cho item thiếu bằng chứng, dùng ID/operation ID ổn định, tra nguồn và retry có kiểm soát.
+**Hint:** No; the primary may have applied some or all of them. Mark unverified items `UNKNOWN`, use stable IDs/`operationId`s, inspect authoritative state, and retry safely.
 
-### Bài tập F: transaction nhiều tài liệu
+### Exercise F: Multi-Document Transaction
 
-Một nghiệp vụ cần trừ stock ở tài liệu sản phẩm, tạo reservation và ghi outbox event. Nó dùng `ordered(true)`, nhưng insert reservation bị duplicate.
+A flow decrements product stock, inserts a reservation, and writes an outbox event. It uses `ordered(true)`, and the reservation insert hits a duplicate key error.
 
-**Câu hỏi:** rủi ro gì còn lại? Có thể dùng `ClientSession.withTransaction` thế nào?
+**Question:** What risk remains? How would `ClientSession.withTransaction` apply?
 
-**Gợi ý:** bulk ordered không rollback stock đã giảm. Đưa các thay đổi thuộc MongoDB vào cùng transaction phù hợp, bảo đảm điều kiện tồn kho/idempotency và không phát external side effects bên trong callback retryable.
+**Hint:** Ordered bulk does not roll back the decremented stock. Wrap MongoDB edits in a transaction, enforce stock/idempotency predicates, and keep external side effects out of retryable transaction callbacks.
 
-### Bài tập G: chọn ordered hay unordered
+### Exercise G: Choosing Ordered vs. Unordered
 
-Một job đồng bộ 100.000 hồ sơ độc lập, mỗi hồ sơ có `sourceId` ổn định, các hồ sơ không phụ thuộc nhau. Một số hồ sơ có dữ liệu sai hoặc trùng key.
+A sync job ingests 100,000 independent profiles, each with a stable `sourceId` and no cross-item dependencies. Some records have bad data or duplicate keys.
 
-**Yêu cầu:** chọn chế độ, chunk policy, response contract và phương án đối soát.
+**Requirements:** Choose mode, chunk policy, response contract, and reconciliation plan.
 
-**Gợi ý:** `ordered(false)` thường phù hợp để tiếp tục các item hợp lệ; chia chunk có giới hạn, lưu mapping/operation ID và danh sách lỗi từng item, không lặp toàn batch khi một phần đã áp dụng. Kiểm tra write concern, throughput, memory và test kịch bản timeout sau gửi.
+**Hint:** `ordered(false)` fits continuing past invalid records; use bounded chunks, preserve operation IDs and per-item errors, and never replay partially committed batches blindly. Monitor write concern, throughput, memory, and post-send timeouts.
 
-## 24. Ma trận kiểm thử integration với MongoDB thật
+## 24. Integration Test Matrix Against Real MongoDB
 
-Một implementation tốt cần các test ngoài unit test.
+A solid implementation requires integration tests beyond unit tests:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Ordered insert, unique violation ở index 1 | Index 0 áp dụng; index 1 lỗi; các index sau không được thử |
-| Unordered insert, một hoặc nhiều duplicate | Những insert độc lập khác vẫn được thử |
-| Unordered có hai insert trùng cùng ID nhưng khác payload | Không phụ thuộc “input đầu luôn thắng” |
-| Mixed bulk update có zero matches | Không báo write error cho no-match theo API thường |
-| Matched nhưng không modified | Không coi là failure |
-| `upsert(true)` | Mapping `getUpserts()` về đúng original index |
-| Duplicate unique index ngoài `_id` | Không đồng nhất với retry cùng operation ID |
-| Input bị filter trước khi gửi | Error index ánh xạ đúng original index |
-| Application chia chunk | Không lặp/mất input index |
-| Bulk vượt batch limit vật lý | Không sai mapping khi driver chia nhóm |
-| Timeout sau một phần commit | Không báo tất cả thất bại; đối soát |
-| Write concern timeout | Phân loại `UNKNOWN` đúng |
-| Validation document sai | Báo mã lỗi thích hợp, không retry mù |
-| Transaction gặp bulk error | Kiểm tra rollback/abort theo contract |
-| Retry callback transaction | Không gửi email/event ngoài transaction hai lần |
-| Nhiều writer cùng CAS version | Không gán `APPLIED` chỉ từ matchedCount tổng |
-| `w:0` | Không dùng số đếm như acknowledged result |
+| Ordered insert, unique violation at index 1 | Index 0 applied; index 1 errored; trailing indices not attempted |
+| Unordered insert, one or more duplicates | Remaining independent inserts still attempted |
+| Unordered with two colliding IDs and different payloads | Never rely on "first input always wins" |
+| Mixed bulk update with zero matches | No write error thrown for unmatched filters per standard API |
+| Matched but unmodified | Never treated as failure |
+| `upsert(true)` | Map `getUpserts()` back to exact original index |
+| Duplicate on non-`_id` unique index | Never conflate with same-`operationId` retry |
+| Inputs filtered pre-send | Error indices still resolve to original indices |
+| Application-level chunking | No skipped or duplicated input indices |
+| Batch exceeding wire batch limit | Driver splitting preserves logical index mapping |
+| Timeout after partial commit | Never mark all failed; reconcile |
+| Write concern timeout | Classify `UNKNOWN` accurately |
+| Document validation failure | Surface right error code; no blind retries |
+| Transaction hitting bulk error | Verify rollback/abort per contract |
+| Retried transaction callback | Never emit external emails/events twice |
+| Concurrent writers racing on CAS version | Never mark `APPLIED` from total `matchedCount` alone |
+| `w:0` | Refuse to treat counts as acknowledged outcomes |
 
-### 24.1. Unit test mapping lỗi theo index
+### 24.1. Unit Testing Error Index Mapping
 
-Có thể tách hàm xử lý mapping thành pure function để kiểm tra mà không cần MongoDB:
+Extract mapping logic into a pure function testable without MongoDB:
 
 ```java
 @Test
@@ -1252,9 +1252,9 @@ void mapsChunkOperationIndexToOriginalIndex() {
 }
 ```
 
-Đây là test nhỏ nhưng tránh một bug nghiêm trọng: trả duplicate error cho sai người/ID khi adapter đã bỏ qua một input.
+This tiny test prevents a severe bug: attributing a duplicate error to the wrong user or ID after pre-send filtering.
 
-### 24.2. Test kịch bản hai chế độ
+### 24.2. Testing Both Modes
 
 ```java
 @Test
@@ -1283,54 +1283,54 @@ void unorderedContinuesAfterDuplicate() {
 }
 ```
 
-`testCollection()` là helper do test setup cung cấp, cần tách collection cho từng lần chạy. Ví dụ giả định không có lỗi môi trường và có unique `_id` như MongoDB mặc định.
+`testCollection()` is a setup helper providing an isolated collection per test run. This assumes no environment failures and MongoDB's default unique `_id`.
 
-### 24.3. Test failover và partial response
+### 24.3. Testing Failover and Partial Responses
 
-Chỉ mock exception sau lời gọi không đủ để chứng minh trạng thái sau khi **server đã áp dụng rồi response mất**. Trong môi trường integration phù hợp, dùng failpoint/network fault injection để tạo:
+Mocking an exception after a call cannot prove system state when **the server applied writes and the response was lost**. In suitable integration environments, use failpoints or network fault injection to simulate:
 
-1. Lỗi trước khi gửi lệnh.
-2. Lỗi sau khi server áp dụng một số operations.
-3. Lỗi ở pha write concern acknowledgement.
-4. Failover/stepdown giữa các nhóm lệnh.
-5. Retry tự động ở driver và retry bổ sung ở application nếu có.
+1. Failure before sending the command.
+2. Failure after the server applies some operations.
+3. Failure during write concern acknowledgment.
+4. Primary stepdown/failover between physical batches.
+5. Driver automatic retries stacked with application retries if any.
 
-Ghi trace operation ID và kiểm tra số document thực tế, không chỉ test rằng Java bắt được exception.
+Trace operation IDs and assert actual stored documents rather than merely asserting Java caught an exception.
 
-## 25. Checklist review code bulk write
+## 25. Bulk Write Code Review Checklist
 
-Trước khi merge, hãy trả lời:
+Before merging, verify:
 
-1. **Bulk này gồm những loại model nào?** Insert, update, replace, delete, updateMany?
-2. **Item có độc lập không?** Nếu không, có cần ordered hoặc transaction?
-3. **Chế độ `ordered` có được nêu rõ?** Nếu bỏ trống, đã biết default?
-4. **Các thao tác cùng ID có thể xuất hiện nhiều lần không?** Nếu có, thứ tự có ý nghĩa gì?
-5. **Có yêu cầu atomicity toàn lô không?** Nếu có, bulk không transaction là chưa đủ.
-6. **Write concern nào đang dùng?** Có acknowledgment đủ để đối soát?
-7. **Ứng dụng có bắt `MongoBulkWriteException` không?** Có kiểm tra `getWriteErrors()`, `getWriteConcernError()` và summary?
-8. **Error index được map về input gốc ra sao?** Có filter/chunk/reorder?
-9. **Không match có bị coi nhầm write error không?** `matchedCount` chỉ là tổng.
-10. **`modifiedCount` có bị dùng để suy luận item nào thành công không?**
-11. **Upsert index được map đúng không?** Có xử lý upsert ID?
-12. **Transport/timeout có trạng thái `UNKNOWN` không?**
-13. **Retry có idempotency key/operation ID ổn định không?** Có giới hạn deadline/backoff?
-14. **Driver retry, Spring Retry hoặc gateway có lồng nhau không?**
-15. **Lô có được chia theo kích thước/byte và kiểm soát concurrency không?**
-16. **Unique index, validation và quyền theo tenant đã kiểm tra trước gửi chưa?**
-17. **Có log mã lỗi an toàn và metrics per-item không?**
-18. **Có integration test ordered/unordered, duplicate, write concern và failover không?**
-19. **Có phân biệt “nguồn đã commit” với “Redis/Cassandra/Neo4j đã đồng bộ” không?**
-20. **Có cơ chế checkpoint/đối soát cho lô không thể hoàn tất ngay không?**
+1. **Which `WriteModel` types are in this batch?** Insert, update, replace, delete, `updateMany`?
+2. **Are items independent?** If not, is ordered or a transaction required?
+3. **Is `ordered` explicit?** If omitted, is the default understood?
+4. **Can multiple operations target the same ID?** If so, what ordering invariants apply?
+5. **Is batch-wide atomicity required?** If so, non-transactional bulk writes are insufficient.
+6. **Which write concern is configured?** Is acknowledgment sufficient to reconcile?
+7. **Does code catch `MongoBulkWriteException`?** Does it inspect `getWriteErrors()`, `getWriteConcernError()`, and summary?
+8. **How do error indices map back to original inputs?** Even after filtering, chunking, or reordering?
+9. **Are unmatched updates confused with write errors?** `matchedCount` is only an aggregate total.
+10. **Is `modifiedCount` misused to infer which items succeeded?**
+11. **Are upsert indices mapped properly?** Are upserted IDs handled?
+12. **Do transport/timeout failures produce `UNKNOWN`?**
+13. **Do retries carry stable idempotency keys/`operationId`s?** With bounded deadlines and backoff?
+14. **Are driver retries, Spring Retry, or gateway retries accidentally nested?**
+15. **Are batches chunked by count/bytes with bounded concurrency?**
+16. **Are unique indexes, validation, and tenant permissions checked pre-send?**
+17. **Are error codes logged safely alongside per-item metrics?**
+18. **Are there integration tests for ordered/unordered, duplicates, write concern, and failover?**
+19. **Do statuses distinguish "source committed" from "Redis/Cassandra/Neo4j synced"?**
+20. **Are checkpoints and reconciliation in place for batches that cannot finish immediately?**
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- **`ordered(true)`** thực hiện thao tác theo thứ tự và dừng tại write error đầu tiên trong luồng xử lý bình thường; thay đổi trước lỗi **không tự rollback**.
-- **`ordered(false)`** tiếp tục cố gắng các thao tác khác và có thể đổi thứ tự thực thi; chỉ dùng khi các thao tác không phụ thuộc thứ tự.
-- **Bulk không mặc nhiên là transaction.** Muốn all-or-nothing cho nhiều document, dùng transaction MongoDB phù hợp và cân nhắc chi phí.
-- **`BulkWriteResult` là kết quả tổng hợp.** Inserted/matched/modified/deleted counts không tự chỉ ra mọi item thành công hay conflict.
-- **`MongoBulkWriteException` mang write errors theo operation index**, có thể có write concern error và kết quả tổng hợp; phải giữ mapping về original request index.
-- **Update/replace không match không nhất thiết là write error.** Không suy luận `NO_MATCH` từng item từ matchedCount tổng.
-- **Write concern timeout hoặc network timeout không chứng minh thao tác chưa commit.** Dùng `UNKNOWN`, operation ID, idempotency và reconciliation.
-- **Không retry mù toàn lô** sau khi một phần đã áp dụng, nhất là khi ID được tạo lại hoặc operation không idempotent.
-- **Chia chunk có giới hạn**, kiểm soát concurrency, hiểu driver batching và giữ mapping từ mỗi error về đúng input.
-- **Chọn ordered/unordered theo phụ thuộc nghiệp vụ, không chỉ theo tốc độ.** Benchmark và kiểm thử tình huống duplicate, partial failure, failover trên topology triển khai.
+- **`ordered(true)`** executes sequentially and stops at the first write error under normal flow; changes prior to the error **do not roll back**.
+- **`ordered(false)`** continues attempting remaining operations and may reorder execution; use only when operations are order-independent.
+- **Bulk writes are not transactions.** For all-or-nothing across multiple documents, use MongoDB transactions and weigh their cost.
+- **`BulkWriteResult` is an aggregate summary.** Inserted/matched/modified/deleted counts never identify individual successes or conflicts.
+- **`MongoBulkWriteException` carries per-index write errors**, optional write concern errors, and partial summaries; always maintain mapping to original request indices.
+- **Unmatched updates/replaces are not write errors.** Never infer per-item `NO_MATCH` from aggregate `matchedCount`.
+- **Write concern timeouts and network timeouts never prove nothing committed.** Use `UNKNOWN`, operation IDs, idempotency, and reconciliation.
+- **Never blindly retry an entire batch** after partial application, especially if generating fresh IDs or running non-idempotent operators.
+- **Chunk with bounds**, limit concurrency, understand driver batch splitting, and map every error back to its input.
+- **Pick ordered/unordered by business dependencies, not speed alone.** Benchmark and test duplicates, partial failures, and failovers on target topologies.

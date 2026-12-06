@@ -1,73 +1,73 @@
-# Tạo thông điệp, gửi dữ liệu và chờ phản hồi
+# Constructing the Message, Sending Data, and Waiting for the Response
 
-Trong **hành trình yêu cầu** (request lifecycle), việc phân giải DNS, mở TCP hoặc QUIC và hoàn tất TLS mới chỉ chuẩn bị **đường giao tiếp**. Client còn phải tạo **HTTP request hợp lệ** từ URL, method, headers và body; gửi dữ liệu theo đúng HTTP version; sau đó chờ, nhận và xử lý HTTP response.
+In the **request lifecycle**, resolving DNS, opening TCP or QUIC, and completing TLS only prepare **the communication channel**. The client must still construct a **valid HTTP request** from the URL, method, headers, and body; send the data according to the right HTTP version; and then wait for, receive, and process the HTTP response.
 
-Bài này nằm trong chương **Hành trình yêu cầu** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Trọng tâm là quá trình **tạo thông điệp → gửi dữ liệu → chờ phản hồi** trên giao tiếp client–server, kết nối các khái niệm URL, method, status code, headers, body, giao thức, cache, redirect, content negotiation và lỗi truyền tải.
+This lesson belongs to the **Request Lifecycle** chapter of module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. The focus is the **construct message → send data → wait for response** process in client–server communication, connecting URLs, methods, status codes, headers, bodies, protocols, caching, redirects, content negotiation, and transport errors.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Tạo request đúng từ URL và nhu cầu nghiệp vụ, phân biệt `Host`, `:authority`, `Accept`, `Content-Type` và request body.
-- Giải thích khác biệt giữa **HTTP/1.1 text framing** và **HTTP/2/3 HEADERS/DATA frames**.
-- Phân biệt “client đã ghi dữ liệu”, “server đã nhận”, “đã có status/headers” và “đã đọc hết response body”.
-- Chẩn đoán **timeout, buffering, backpressure, informational response, redirect, cache và retry/idempotency** theo từng giai đoạn.
-- Thực hành đọc dấu vết bằng `curl` và `java.net.http.HttpClient`.
+- Construct a proper request from a URL and business needs, distinguishing `Host`, `:authority`, `Accept`, `Content-Type`, and the request body.
+- Explain the difference between **HTTP/1.1 text framing** and **HTTP/2/3 HEADERS/DATA frames**.
+- Distinguish between “client wrote the data”, “server received it”, “status/headers arrived”, and “response body completely read”.
+- Diagnose **timeouts, buffering, backpressure, informational responses, redirects, caching, and retries/idempotency** stage by stage.
+- Practice reading traces using `curl` and `java.net.http.HttpClient`.
 
-## 1. Bức tranh chung của hành trình
+## 1. Big picture of the journey
 
-Giả sử ứng dụng cần tạo đơn hàng:
+Suppose the application needs to create an order:
 
 ```text
 POST https://api.example.com/v1/orders?source=web
 Body: {"sku":"A-17","quantity":2}
 ```
 
-Client không gửi nguyên chuỗi trên theo một định dạng giống nhau ở mọi HTTP version. Nó tạo các thành phần logic rồi chuyển cho giao thức phù hợp.
+The client does not transmit the string above verbatim in the same format across every HTTP version. It constructs the logical components and hands them to the appropriate protocol.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng: URL, method, dữ liệu"] --> B["Chuẩn hóa URL, headers, body"]
-    B --> C{"Có cached response hợp lệ không?"}
-    C -- "Có" --> X["Trả kết quả từ cache theo chính sách"]
-    C -- "Không" --> D["Lấy connection hiện có hoặc mở mới"]
-    D --> E["Encode request theo HTTP/1.1, HTTP/2 hoặc HTTP/3"]
-    E --> F["Gửi headers và body qua transport"]
-    F --> G{"Lỗi gửi hoặc hết thời gian chờ?"}
-    G -- "Có" --> Y["Báo lỗi, đánh giá nguy cơ request đã được xử lý"]
-    G -- "Không" --> H["Nhận 1xx nếu có và response cuối"]
-    H --> I["Đọc response body đến điểm kết thúc"]
-    I --> J["Diễn giải status, headers, body và chính sách ứng dụng"]
+    A["Application: URL, method, data"] --> B["Normalize URL, headers, body"]
+    B --> C{"Valid cached response available?"}
+    C -- "Yes" --> X["Return result from cache per policy"]
+    C -- "No" --> D["Acquire existing connection or open new one"]
+    D --> E["Encode request per HTTP/1.1, HTTP/2, or HTTP/3"]
+    E --> F["Send headers and body over transport"]
+    F --> G{"Send error or wait timeout?"}
+    G -- "Yes" --> Y["Report error, assess risk that request was processed"]
+    G -- "No" --> H["Receive 1xx if any and final response"]
+    H --> I["Read response body to end marker"]
+    I --> J["Interpret status, headers, body, and app policy"]
 ```
 
-Sơ đồ là mô hình phổ biến, **không phải trình tự cứng nhắc**. Server có thể xử lý request và gửi response **khi client chưa upload xong**; HTTP/2/3 multiplex nhiều stream trên một connection; browser cũng có thể trả tài nguyên từ cache hoặc service worker mà không phát sinh request mạng.
+This diagram is a common model, **not a rigid sequence**. The server may process the request and send a response **before the client finishes uploading**; HTTP/2/3 multiplexes multiple streams on a single connection; a browser may also serve a resource from cache or a service worker without generating a network request.
 
-**Client gọi `send()` thành công không đồng nghĩa server đã đọc hoặc xử lý request.** Ngược lại, client timeout khi chờ response **không chứng minh** server chưa thực hiện thao tác. Hai điều này đặc biệt quan trọng với POST tạo đơn hàng hoặc thanh toán.
+**A client calling `send()` successfully does not mean the server has read or processed the request.** Conversely, a client timing out while waiting for a response **does not prove** the server did not execute the operation. Both points are especially critical for order-creation or payment POSTs.
 
-## 2. Phân tích URL thành request target
+## 2. Parsing the URL into a request target
 
-Ví dụ:
+Example:
 
 ```text
 https://api.example.com:8443/v1/orders?source=web#summary
 scheme  hostname         port path        query      fragment
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `https` | Yêu cầu đường giao tiếp bảo vệ bằng TLS, trên TCP hoặc QUIC khi phù hợp. |
-| `api.example.com` | Tên origin logic, tham gia xác thực chứng chỉ và authority HTTP. |
-| `8443` | Cổng được chỉ rõ của origin, khác cổng mặc định HTTPS 443. |
-| `/v1/orders` | Path tài nguyên ở HTTP. |
-| `source=web` | Query string của request target. |
-| `summary` | Fragment thuộc client; **không được gửi trong HTTP request**. |
+| `https` | Requires a TLS-protected communication channel, over TCP or QUIC as appropriate. |
+| `api.example.com` | Logical origin name, participating in certificate validation and HTTP authority. |
+| `8443` | Explicitly specified port of the origin, different from default HTTPS port 443. |
+| `/v1/orders` | Resource path in HTTP. |
+| `source=web` | Query string of the request target. |
+| `summary` | Client-side fragment; **not sent in the HTTP request**. |
 
-Với một kết nối HTTP/1.1 trực tiếp đến origin, request-line dùng **origin-form**:
+For a direct HTTP/1.1 connection to the origin, the request-line uses **origin-form**:
 
 ```http
 POST /v1/orders?source=web HTTP/1.1
 Host: api.example.com:8443
 ```
 
-Với HTTP/2 và HTTP/3, client dùng **pseudo-headers**, không có request-line trên wire:
+For HTTP/2 and HTTP/3, the client uses **pseudo-headers**, with no request-line on the wire:
 
 ```text
 :method: POST
@@ -76,86 +76,86 @@ Với HTTP/2 và HTTP/3, client dùng **pseudo-headers**, không có request-lin
 :path: /v1/orders?source=web
 ```
 
-Khi client nói chuyện với forward proxy HTTP/1.1, request-target có thể là **absolute-form** (chứa cả URI), còn `CONNECT` dùng hình thức đích phù hợp của tunnel. Vì vậy đừng giả định request-line HTTP/1.1 luôn có duy nhất path.
+When a client talks to an HTTP/1.1 forward proxy, the request-target may be in **absolute-form** (containing the full URI), while `CONNECT` uses the tunnel's appropriate target form. Therefore, never assume an HTTP/1.1 request-line always contains only the path.
 
-### 2.1. Encode path/query đúng cách
+### 2.1. Percent-encoding path/query properly
 
-Giá trị query động phải được **percent-encode theo ngữ cảnh**. Ví dụ chuỗi tìm kiếm `áo xanh & trắng` có thể thành:
+Dynamic query values must be **percent-encoded in context**. For example, the search string `áo xanh & trắng` can become:
 
 ```text
 ?q=%C3%A1o%20xanh%20%26%20tr%E1%BA%AFng
 ```
 
-Không tự nối các giá trị chưa encode chứa `&`, `#` hoặc `?` vào URL, vì chúng có thể thay đổi cấu trúc target. Với dữ liệu `application/x-www-form-urlencoded`, dấu cách có thể dùng `+` theo quy tắc riêng. Nên dùng URI builder/encoder đúng phần cần mã hóa, **không percent-encode toàn bộ URL như một giá trị đơn lẻ**.
+Do not concatenate unencoded values containing `&`, `#`, or `?` directly into a URL, as they can alter the target structure. For `application/x-www-form-urlencoded` data, spaces may use `+` per its own rules. Use a URI builder/encoder on the exact component being encoded; **do not percent-encode an entire URL as a single value**.
 
-## 3. Chọn method theo ngữ nghĩa HTTP
+## 3. Choosing the method according to HTTP semantics
 
-| Method | Ý định thông thường | Đặc tính cần lưu ý khi gửi/retry |
+| Method | Typical intent | Characteristics to note when sending/retrying |
 | --- | --- | --- |
-| `GET` | Lấy representation. | Safe, idempotent; thường không gửi request body. |
-| `HEAD` | Lấy metadata như GET nhưng không nhận message body. | Safe và idempotent. |
-| `POST` | Đưa dữ liệu để server xử lý theo tài nguyên. | Có thể thay đổi trạng thái; **không mặc định idempotent**. |
-| `PUT` | Tạo/thay thế trạng thái tại tài nguyên đích. | Idempotent về hiệu ứng dự định. |
-| `PATCH` | Áp dụng cập nhật một phần. | Không mặc định idempotent. |
-| `DELETE` | Xóa liên kết/tài nguyên theo ngữ nghĩa. | Idempotent về hiệu ứng dự định; các response có thể khác nhau. |
-| `OPTIONS` | Hỏi tùy chọn giao tiếp. | Thường xuất hiện trong CORS preflight. |
+| `GET` | Retrieve a representation. | Safe, idempotent; usually does not send a request body. |
+| `HEAD` | Retrieve metadata like GET but without receiving a message body. | Safe and idempotent. |
+| `POST` | Submit data for the server to process according to the resource. | Can change state; **not idempotent by default**. |
+| `PUT` | Create/replace state at the target resource. | Idempotent in intended effect. |
+| `PATCH` | Apply a partial update. | Not idempotent by default. |
+| `DELETE` | Delete the association/resource semantically. | Idempotent in intended effect; responses may vary. |
+| `OPTIONS` | Query communication options. | Commonly appears in CORS preflight. |
 
-“Safe” nghĩa là client không yêu cầu thay đổi trạng thái có ý nghĩa của tài nguyên; server vẫn có thể ghi log/metrics. “Idempotent” nghĩa là lặp cùng request có **hiệu ứng dự định** giống một lần, **không có nghĩa response/status lần nào cũng giống nhau**. Với POST, nếu API hỗ trợ **idempotency key**, client có thể dùng cơ chế đó để retry an toàn hơn; bản thân một header tùy ý không làm server trở nên idempotent.
+“Safe” means the client is not requesting a meaningful state change to the resource; the server may still record logs/metrics. “Idempotent” means repeating the same request has the **same intended effect** as sending it once, **not that the response/status is identical every time**. For POST, if the API supports an **idempotency key**, the client can use that mechanism to retry more safely; an arbitrary header by itself does not make the server idempotent.
 
-## 4. Tạo HTTP headers
+## 4. Constructing HTTP headers
 
-Headers mô tả representation, danh tính origin, xác thực và các điều kiện trao đổi. Chúng phải khớp body thực tế.
+Headers describe the representation, origin identity, authentication, and exchange conditions. They must match the actual body.
 
-| Header/trường | Ví dụ | Ý nghĩa |
+| Header/field | Example | Meaning |
 | --- | --- | --- |
-| `Host` / `:authority` | `api.example.com` | Định danh HTTP authority; `Host` cho HTTP/1.1, `:authority` cho h2/h3. |
-| `Accept` | `application/json` | Media type response mà client muốn nhận. |
-| `Accept-Language` | `vi` | Ngôn ngữ ưu tiên của response. |
-| `Accept-Encoding` | `gzip, br` | Content coding mà client chấp nhận giải mã. |
-| `Content-Type` | `application/json` | Kiểu dữ liệu **request body** đang gửi. |
-| `Content-Encoding` | `gzip` | Request representation được mã hóa/nén bằng content coding nào. |
-| `Authorization` | `Bearer …` | Thông tin xác thực; không ghi ra log công khai. |
-| `Cookie` | `session=…` | Trạng thái phiên theo chính sách cookie. |
-| `If-None-Match` | `"v42"` | Điều kiện validate cache. |
-| `If-Match` | `"v42"` | Tiền điều kiện thường dùng để cập nhật có kiểm soát. |
-| `Idempotency-Key` | `order-req-001` | Quy ước hỗ trợ retry khi **API/server có triển khai cơ chế này**. |
+| `Host` / `:authority` | `api.example.com` | Identifies the HTTP authority; `Host` for HTTP/1.1, `:authority` for h2/h3. |
+| `Accept` | `application/json` | Media type the client wants to receive in the response. |
+| `Accept-Language` | `vi` | Preferred language for the response. |
+| `Accept-Encoding` | `gzip, br` | Content codings the client accepts and can decode. |
+| `Content-Type` | `application/json` | Media type of the **request body** being sent. |
+| `Content-Encoding` | `gzip` | Which content coding was used to encode/compress the request representation. |
+| `Authorization` | `Bearer …` | Authentication credentials; do not write to public logs. |
+| `Cookie` | `session=…` | Session state per cookie policy. |
+| `If-None-Match` | `"v42"` | Condition for cache validation. |
+| `If-Match` | `"v42"` | Precondition commonly used for controlled updates. |
+| `Idempotency-Key` | `order-req-001` | Convention supporting retries when **the API/server implements this mechanism**. |
 
-**`Accept` khác `Content-Type`:** `Accept` nói về **response mong muốn**, `Content-Type` nói về **request content**. Server có thể trả `406 Not Acceptable` khi không chọn được response representation chấp nhận được, hoặc `415 Unsupported Media Type` khi không hỗ trợ media type/content coding của request.
+**`Accept` differs from `Content-Type`:** `Accept` specifies the **desired response**, while `Content-Type` describes the **request content**. The server may return `406 Not Acceptable` if no acceptable response representation can be selected, or `415 Unsupported Media Type` if the request's media type/content coding is unsupported.
 
-**Quy tắc theo giao thức:**
+**Protocol-specific rules:**
 
-- HTTP/1.1 dùng request-line, header fields dạng văn bản và quy tắc framing; `Host` phải đúng theo đích.
-- HTTP/2/3 dùng pseudo-headers và binary framing. Tên field trên wire được dùng dạng lowercase; một HTTP/1.1 request không thể chép nguyên byte sang h2/h3.
-- Các header **hop-by-hop** như `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding` không được gửi nguyên kiểu HTTP/1.1 trên HTTP/2/3; có quy tắc đặc biệt và ngoại lệ hạn chế như `TE: trailers` trong HTTP/2.
-- `Content-Length` là **độ dài body tính theo byte** nếu được khai báo; các thư viện HTTP thường quản lý nó và những trường transport khác.
+- HTTP/1.1 uses a text request-line, header fields, and framing rules; `Host` must match the target.
+- HTTP/2/3 uses pseudo-headers and binary framing. Field names on the wire are lowercase; an HTTP/1.1 request cannot be copied byte-for-byte into h2/h3.
+- **Hop-by-hop** headers such as `Connection`, `Keep-Alive`, `Proxy-Connection`, and `Transfer-Encoding` must not be sent verbatim in HTTP/1.1 style over HTTP/2/3; special rules and narrow exceptions like `TE: trailers` apply in HTTP/2.
+- `Content-Length` is the **body length in bytes** when declared; HTTP libraries usually manage it and other transport fields.
 
-`Authorization`, `Cookie`, API key, thông tin khách hàng trong URL/query hoặc body đều có thể nhạy cảm. Khi chia sẻ log request, cần loại bỏ thông tin này.
+`Authorization`, `Cookie`, API keys, and customer info in URLs/queries or bodies can all be sensitive. Strip these before sharing request logs.
 
-## 5. Chuẩn bị body, encoding và message framing
+## 5. Preparing the body, encoding, and message framing
 
-Request body có thể là JSON, form, file, multipart hoặc dữ liệu streaming. Một GET thông thường không có body; POST/PUT/PATCH thường mang dữ liệu theo hợp đồng API.
+The request body may be JSON, form data, a file, multipart, or streaming data. A standard GET has no body; POST/PUT/PATCH typically carry payload data per the API contract.
 
-Giả sử body JSON:
+Suppose the JSON body is:
 
 ```json
 {"sku":"A-17","quantity":2}
 ```
 
-Khi mã hóa UTF-8, JSON ASCII này dài **27 byte**. Với chuỗi có tiếng Việt, số ký tự và số byte UTF-8 có thể khác nhau: **`Content-Length` tính bằng byte sau khi encode, không phải `String.length()` của Java**. Hãy để HTTP client quản lý framing hoặc tính độ dài từ byte thật.
+When UTF-8 encoded, this ASCII JSON is **27 bytes** long. For strings containing Vietnamese text, character count and UTF-8 byte count can differ: **`Content-Length` counts bytes after encoding, not Java's `String.length()`**. Let the HTTP client manage framing or compute length from the actual bytes.
 
-| Trường/cơ chế | Vai trò |
+| Field/mechanism | Role |
 | --- | --- |
-| `Content-Type: application/json` | Body là JSON representation. |
-| `Content-Type: text/plain; charset=utf-8` | Body là text với charset phù hợp. |
-| `Content-Encoding: gzip` | Representation đã được nén bằng gzip (content coding). |
-| `Transfer-Encoding: chunked` | **HTTP/1.1 framing** cho message body chưa biết trước độ dài; không phải nén. |
-| `Content-Length: 27` | Số byte content body khi được xác định hợp lệ. |
+| `Content-Type: application/json` | The body is a JSON representation. |
+| `Content-Type: text/plain; charset=utf-8` | The body is text with the appropriate charset. |
+| `Content-Encoding: gzip` | The representation has been compressed with gzip (content coding). |
+| `Transfer-Encoding: chunked` | **HTTP/1.1 framing** for a message body whose length is not known upfront; not compression. |
+| `Content-Length: 27` | Number of content bytes in the body when validly specified. |
 
-**`Content-Encoding` khác `Transfer-Encoding`:** cái đầu biến đổi representation, cái sau là cách đóng khung message trong HTTP/1.1. HTTP/2 và HTTP/3 không dùng `Transfer-Encoding: chunked` như HTTP/1.1 dù vẫn có thể có content được nén bằng gzip/br.
+**`Content-Encoding` differs from `Transfer-Encoding`:** the former transforms the representation, while the latter frames the message in HTTP/1.1. HTTP/2 and HTTP/3 do not use `Transfer-Encoding: chunked` like HTTP/1.1 even though content can still be compressed with gzip/br.
 
-### 5.1. HTTP/1.1: body có độ dài xác định
+### 5.1. HTTP/1.1: known-length body
 
-Một HTTP/1.1 request mẫu qua kết nối trực tiếp:
+A sample HTTP/1.1 request over a direct connection:
 
 ```http
 POST /v1/orders?source=web HTTP/1.1
@@ -167,9 +167,9 @@ Content-Length: 27
 {"sku":"A-17","quantity":2}
 ```
 
-Trong thông điệp thực, header lines kết thúc bởi **CRLF**, có một dòng trống giữa headers và body. `Content-Length: 27` chỉ **27 byte JSON**, không bao gồm các byte phân cách headers. TCP là luồng byte, nên không được suy một lần `send()` là một HTTP message hoặc một TCP segment.
+In the real message, header lines end with **CRLF**, with a blank line separating headers and body. `Content-Length: 27` counts only the **27 JSON bytes**, excluding the header separator bytes. TCP is a byte stream, so never infer that one `send()` call equals one HTTP message or one TCP segment.
 
-Khi body chưa biết độ dài từ đầu, client HTTP/1.1 có thể dùng **chunked framing** nếu phù hợp:
+When the body length is unknown upfront, an HTTP/1.1 client can use **chunked framing** if appropriate:
 
 ```http
 POST /upload HTTP/1.1
@@ -185,13 +185,13 @@ hello
 
 ```
 
-Ví dụ hiển thị các dòng theo cách dễ đọc; chunked framing thực tế yêu cầu CRLF đúng cú pháp. `5` và `6` là độ dài chunk **theo hexadecimal**, tính bằng byte; `0` kết thúc chuỗi chunks. Nếu có trailers, chúng xuất hiện sau zero-size chunk theo cấu trúc giao thức.
+The example displays lines for readability; real chunked framing requires exact CRLF syntax. `5` and `6` are chunk lengths **in hexadecimal**, counting bytes; `0` terminates the chunk sequence. If trailers are present, they follow the zero-size chunk per protocol structure.
 
-**Không tạo `Content-Length` và `Transfer-Encoding` mâu thuẫn.** Một message thiếu ranh giới nhất quán có thể gây lỗi đọc, giữ nhầm byte cho request kế tiếp hoặc lỗi bảo mật như request smuggling qua proxy.
+**Never emit conflicting `Content-Length` and `Transfer-Encoding`.** A message without consistent boundaries can cause read errors, bleed bytes into the next request, or create security vulnerabilities like request smuggling across proxies.
 
-### 5.2. HTTP/2 và HTTP/3: HEADERS/DATA frames
+### 5.2. HTTP/2 and HTTP/3: HEADERS/DATA frames
 
-Request POST tương đương về mặt logic:
+The logically equivalent POST request:
 
 ```text
 :method: POST
@@ -205,53 +205,53 @@ DATA: {"sku":"A-17","quantity":2}
 END_OF_REQUEST_STREAM
 ```
 
-Đây **không phải raw bytes** gửi trên wire. HTTP/2 dùng **HPACK** để nén headers, `HEADERS`/`DATA` frames trên stream, kết thúc bằng `END_STREAM` khi phù hợp. HTTP/3 dùng **QPACK** và các HTTP/3 frames trên QUIC request stream; kết thúc phần request bằng **QUIC stream FIN**. Body vẫn là byte JSON logic tương ứng, nhưng framing, bảo mật và transport khác nhau.
+These are **not raw bytes** sent on the wire. HTTP/2 uses **HPACK** to compress headers and `HEADERS`/`DATA` frames on a stream, ending with `END_STREAM` when appropriate. HTTP/3 uses **QPACK** and HTTP/3 frames on a QUIC request stream, ending the request side with a **QUIC stream FIN**. The body remains the same logical JSON bytes, while framing, security, and transport differ.
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Request start | Request-line và header text | Pseudo-headers trong binary frames | Pseudo-headers trong HTTP/3 frames |
-| Header compression | Không có cơ chế nén header HTTP/1.1 mặc định | HPACK | QPACK |
-| Body framing | `Content-Length`, chunked hoặc cách framing hợp lệ khác | `DATA` frames + `END_STREAM` | `DATA` frames + QUIC FIN |
-| Đồng thời trên một connection | Thông thường tuần tự, pipelining ít dùng | Multiplex nhiều HTTP/2 streams | Multiplex nhiều QUIC streams |
-| Transport của kết nối | TCP | TCP | QUIC/UDP |
-| Method và status semantics | Giống nhau | Giống nhau | Giống nhau |
+| Request start | Text request-line and headers | Pseudo-headers in binary frames | Pseudo-headers in HTTP/3 frames |
+| Header compression | No default HTTP/1.1 header compression | HPACK | QPACK |
+| Body framing | `Content-Length`, chunked, or other valid framing | `DATA` frames + `END_STREAM` | `DATA` frames + QUIC FIN |
+| Concurrency on one connection | Usually sequential; pipelining rarely used | Multiplexes multiple HTTP/2 streams | Multiplexes multiple QUIC streams |
+| Connection transport | TCP | TCP | QUIC/UDP |
+| Method and status semantics | Same | Same | Same |
 
-Body của `GET` không có ngữ nghĩa chung được chuẩn HTTP định nghĩa. Đừng gắn body vào GET chỉ vì thư viện cho phép: nhiều server/proxy bỏ qua hoặc từ chối. Với `DELETE` cũng không có ngữ nghĩa chung cho request content; chỉ dùng khi hợp đồng API và các thành phần trung gian đã được thiết kế để hỗ trợ.
+A `GET` body has no generally defined semantics in the HTTP specification. Do not attach a body to GET merely because a library allows it: many servers/proxies ignore or reject it. `DELETE` also has no universal semantics for request content; use it only when the API contract and intermediaries are designed to support it.
 
-## 6. “Gửi dữ liệu” là một quá trình, không phải một sự kiện duy nhất
+## 6. “Sending data” is a process, not a single event
 
-Hãy phân biệt ba mốc:
+Distinguish three milestones:
 
-1. **Ứng dụng tạo/ghi request:** dữ liệu có thể chỉ được giao cho buffer của HTTP client.
-2. **Transport gửi dữ liệu:** byte có thể bị tách thành TCP segments/TLS records, hoặc QUIC packets trên UDP; có thể phải chờ cơ chế flow/congestion control.
-3. **Server nhận và xử lý:** proxy, gateway, server socket và application handler có thể buffer/đọc các phần vào những thời điểm khác nhau.
+1. **Application creates/writes request:** data may only have been handed to the HTTP client's buffer.
+2. **Transport sends data:** bytes may be split into TCP segments/TLS records, or QUIC packets over UDP; sending may wait on flow/congestion control.
+3. **Server receives and processes:** proxies, gateways, server sockets, and application handlers may buffer or read parts at different times.
 
-Một lần gọi hàm ghi thành công chỉ nói rằng client chấp nhận dữ liệu theo API của nó, **không bảo đảm server đã xử lý request**. Ngược lại, khi response không đến đúng hạn, server có thể đã hoàn tất thao tác và chỉ bị mất response trên đường về.
+A successful write call only means the client accepted the data under its API; **it does not guarantee the server processed the request**. Conversely, when a response does not arrive on time, the server may have completed the operation and only the response was lost on the return path.
 
-### 6.1. Buffering, streaming, flow control và backpressure
+### 6.1. Buffering, streaming, flow control, and backpressure
 
-Client có thể buffer toàn bộ body trong RAM rồi gửi, hoặc **stream** từ file/producer từng phần. Streaming thường hữu ích cho file lớn, nhưng cần tôn trọng tốc độ truyền:
+The client may buffer the entire body in RAM before sending, or **stream** from a file/producer in chunks. Streaming helps for large files, but it must respect transmission speed:
 
-- **TCP:** send buffer, receiver window và congestion control có thể làm phía gửi chờ.
-- **HTTP/2:** flow control ở mức stream và connection; còn chịu hành vi của TCP phía dưới.
-- **HTTP/3:** QUIC stream/connection flow control, congestion control và tình trạng đường UDP.
-- **Proxy/server:** có thể buffer request, kiểm tra trước khi chuyển tiếp, giới hạn body hoặc từ chối sớm bằng `413 Content Too Large`.
+- **TCP:** send buffers, receiver windows, and congestion control can make the sender wait.
+- **HTTP/2:** stream-level and connection-level flow control; also subject to underlying TCP behavior.
+- **HTTP/3:** QUIC stream/connection flow control, congestion control, and UDP path conditions.
+- **Proxy/server:** may buffer the request, inspect before forwarding, enforce body limits, or reject early with `413 Content Too Large`.
 
-**Backpressure** nghĩa là bên tạo dữ liệu cần giảm tốc hoặc chờ khi bên truyền/nhận không theo kịp. Không đọc file vài GB và dồn vào hàng đợi vô hạn khi network/receiver đang chậm. Một request upload có thể gửi body đồng thời với việc server chuẩn bị response; không luôn có ranh giới “upload xong thì server mới bắt đầu xử lý”.
+**Backpressure** means the data producer slows down or waits when the sender/receiver cannot keep up. Do not read a multi-GB file into an unbounded queue when the network/receiver is slow. An upload request can send body bytes concurrently with the server preparing a response; there is not always a strict boundary where “upload finishes before the server starts processing”.
 
-### 6.2. Server có thể trả response sớm
+### 6.2. The server can return a response early
 
-Server có thể thấy headers và quyết định từ chối trước khi nhận toàn bộ body, chẳng hạn:
+The server can inspect headers and decide to reject before receiving the full body, such as:
 
-- `401 Unauthorized` vì thiếu/không hợp lệ thông tin xác thực.
-- `413 Content Too Large` khi kích thước body vượt giới hạn.
-- `417 Expectation Failed` với một kỳ vọng request không được đáp ứng.
+- `401 Unauthorized` for missing/invalid credentials.
+- `413 Content Too Large` when body size exceeds the limit.
+- `417 Expectation Failed` when a request expectation cannot be met.
 
-Client cần xử lý khả năng **response xuất hiện khi body còn đang gửi**. Hủy một request stream không nhất thiết đóng toàn bộ HTTP/2/3 connection. Không tiếp tục upload vô hạn chỉ vì producer bên ứng dụng vẫn tạo dữ liệu.
+The client must handle the possibility of a **response arriving while the body is still being sent**. Canceling one request stream does not necessarily close the entire HTTP/2/3 connection. Do not keep uploading endlessly merely because the application producer still generates data.
 
 ### 6.3. `Expect: 100-continue` (HTTP/1.1)
 
-Để tránh gửi ngay body lớn, HTTP/1.1 client có thể gửi headers:
+To avoid immediately sending a large body, an HTTP/1.1 client can send headers first:
 
 ```http
 POST /upload HTTP/1.1
@@ -262,93 +262,93 @@ Expect: 100-continue
 
 ```
 
-Sau đó server có thể gửi `100 Continue` để client tiếp tục upload, hoặc một response cuối để từ chối sớm:
+The server may then send `100 Continue` for the client to proceed with uploading, or a final response rejecting early:
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/1.1 client
     participant S as HTTP/1.1 server
     C->>S: Headers + Expect: 100-continue
-    alt Server cho phép tiếp tục
+    alt Server allows proceeding
         S-->>C: HTTP/1.1 100 Continue
         C->>S: Upload body
         S-->>C: HTTP/1.1 201 Created
-    else Server từ chối sớm
+    else Server rejects early
         S-->>C: HTTP/1.1 401 / 413 (final response)
-        Note left of C: Có thể không gửi hết body
+        Note left of C: May skip sending remaining body
     end
 ```
 
-**`100 Continue` là informational (1xx), không phải kết quả cuối.** Client có thể có thời hạn chờ riêng rồi quyết định gửi body nếu chưa nhận `100` theo chính sách/giao thức phù hợp. HTTP/2/3 cũng có khái niệm response 1xx, nhưng dùng frames/streams riêng; không ghép nguyên raw text của HTTP/1.1 vào HTTP/2/3.
+**`100 Continue` is informational (1xx), not a final result.** The client may have its own wait timeout and decide to send the body if `100` has not arrived, per applicable policy/protocol. HTTP/2/3 also supports 1xx responses using their own frames/streams; do not inject raw HTTP/1.1 text into HTTP/2/3.
 
-## 7. “Chờ phản hồi” là chờ giai đoạn nào?
+## 7. “Waiting for response” is waiting for which stage?
 
-Một lời gọi có nhiều mốc:
+A call has many milestones:
 
 ```text
 start
-  [DNS nếu cần] [chờ connection pool]
-    [connect TCP/QUIC] [TLS/ALPN]
-      [gửi request headers/body]
-        [server/proxy nhận và xử lý]
-          [nhận 1xx nếu có]
-          [nhận status + response headers]
-            [đọc response body hoàn tất]
-              [decode/parse trả kết quả ứng dụng]
+  [DNS if needed] [wait for connection pool]
+    [TCP/QUIC connect] [TLS/ALPN]
+      [send request headers/body]
+        [server/proxy receives and processes]
+          [receive 1xx if any]
+          [receive status + response headers]
+            [finish reading response body]
+              [decode/parse and return application result]
 ```
 
-Những đoạn có thể **chồng lấp**, ví dụ upload request và nhận response headers. Các công cụ có thể đo mốc **tích lũy** theo định nghĩa riêng; không được cộng tất cả mốc tích lũy để tính total latency.
+Segments can **overlap**, such as uploading the request and receiving response headers. Tools may measure **cumulative** milestones according to their own definitions; do not add all cumulative milestones together to compute total latency.
 
-| Loại timeout/giới hạn | Giai đoạn |
+| Timeout/limit type | Stage |
 | --- | --- |
-| DNS timeout | Chờ resolver trả kết quả nếu cần phân giải. |
-| Pool acquisition timeout | Chờ một connection hoặc slot phù hợp trong pool. |
-| Connect timeout | Mở TCP hoặc QUIC connection tới endpoint. |
-| TLS/handshake timeout | Thiết lập/xác thực bảo mật và giao thức ứng dụng. |
-| Write/upload timeout | Chờ gửi request headers/body. |
-| Response/first-byte timeout | Chờ response đầu tiên theo định nghĩa công cụ. |
-| Read/idle timeout | Chờ thêm dữ liệu trong khi đọc body. |
-| Overall/request deadline | Giới hạn tổng thời gian lời gọi. |
+| DNS timeout | Waiting for the resolver to return a result if resolution is needed. |
+| Pool acquisition timeout | Waiting for an eligible connection or slot in the pool. |
+| Connect timeout | Opening a TCP or QUIC connection to the endpoint. |
+| TLS/handshake timeout | Establishing/verifying security and application protocol. |
+| Write/upload timeout | Waiting to send request headers/body. |
+| Response/first-byte timeout | Waiting for the first response per the tool's definition. |
+| Read/idle timeout | Waiting for additional data while reading the body. |
+| Overall/request deadline | Limit on the total duration of the call. |
 
-Tên và cách tính các loại timeout **phụ thuộc HTTP client**. Một read/idle timeout không phải luôn là total timeout: server gửi từng chunk nhỏ đều đặn vẫn có thể giữ kết nối rất lâu mà không vượt idle timeout.
+Names and calculation of timeouts **depend on the HTTP client**. A read/idle timeout is not always a total timeout: a server steadily sending small chunks can keep a connection alive for a long time without tripping an idle timeout.
 
-**TTFB** thường là thời gian tới byte response đầu tiên từ mốc đo của công cụ, có thể bao gồm DNS, handshake, upload và xử lý server. **TTFB khác thời gian tải xong response body.** Trong HTTP/2/3, API có thể báo mốc nhận response headers thay cho byte raw trên wire; cần xem định nghĩa trước khi so sánh.
+**TTFB** is usually the time until the first response byte from the tool's starting mark, potentially including DNS, handshake, upload, and server processing. **TTFB differs from the time to finish downloading the response body.** In HTTP/2/3, an API may report when response headers arrive rather than a raw wire byte; check the definition before comparing.
 
-### 7.1. Response 1xx và response cuối
+### 7.1. 1xx responses and the final response
 
-Server có thể gửi thông tin trước response cuối:
+The server may send informational responses before the final response:
 
-- `100 Continue`: tiếp tục gửi request body trong cơ chế `Expect`.
-- `103 Early Hints`: gợi ý sớm tài nguyên liên quan; **không** phải response cuối.
-- `101 Switching Protocols`: dùng trong một số cơ chế HTTP/1.1 Upgrade.
+- `100 Continue`: proceed with sending the request body under the `Expect` mechanism.
+- `103 Early Hints`: early hints for related resources; **not** a final response.
+- `101 Switching Protocols`: used in certain HTTP/1.1 Upgrade mechanisms.
 
-Client phải tiếp tục chờ **final response** hợp lệ (thường status 2xx/3xx/4xx/5xx). Đã nhận status cuối như `200` vẫn chưa chứng minh body hoàn tất; mất kết nối khi tải file có thể khiến body thiếu dữ liệu.
+The client must continue waiting for a valid **final response** (typically status 2xx/3xx/4xx/5xx). Receiving a final status such as `200` still does not prove the body is complete; losing the connection while downloading a file can leave the body incomplete.
 
-### 7.2. Kết thúc response body theo đúng protocol
+### 7.2. Ending the response body per protocol
 
-| Tình huống | Điểm hoàn tất thông điệp |
+| Situation | Message completion point |
 | --- | --- |
-| HTTP/1.1 với `Content-Length` | Đọc đủ số byte content được chỉ định hợp lệ. |
-| HTTP/1.1 với chunked framing | Nhận zero-size chunk và trailers nếu có đúng cú pháp. |
-| HTTP/1.1 response framing bằng connection close | Kết nối kết thúc theo quy tắc áp dụng. |
-| HTTP/2 | Nhận `END_STREAM` trên stream tương ứng. |
-| HTTP/3 | Nhận FIN kết thúc phía nhận của QUIC request stream. |
-| `HEAD`, `1xx`, `204`, `304` | Theo quy tắc HTTP **không có message body**. |
+| HTTP/1.1 with `Content-Length` | Read the exact number of validly specified content bytes. |
+| HTTP/1.1 with chunked framing | Receive the zero-size chunk and any trailers with valid syntax. |
+| HTTP/1.1 close-delimited response framing | Connection closes per applicable rules. |
+| HTTP/2 | Receive `END_STREAM` on the corresponding stream. |
+| HTTP/3 | Receive FIN closing the server's sending side of the QUIC request stream. |
+| `HEAD`, `1xx`, `204`, `304` | By HTTP rules, **carry no message body**. |
 
-Một số response không có body như HEAD/304 vẫn có thể chứa metadata liên quan `Content-Length` theo điều kiện cụ thể; **không dùng giá trị đó để cố đọc số byte body không tồn tại**. `206 Partial Content` có body là phần representation theo `Range`/`Content-Range`, không phải mặc nhiên là download lỗi.
+Certain bodyless responses like HEAD/304 may still carry `Content-Length` metadata under specific conditions; **do not use that value to attempt reading nonexistent body bytes**. `206 Partial Content` has a body containing part of the representation per `Range`/`Content-Range`, and is not inherently a failed download.
 
-Với response lớn, cần dùng streaming reader hoặc file handler thay vì nạp toàn bộ vào RAM; đóng/cancel luồng khi không dùng tiếp để giải phóng tài nguyên connection pool.
+For large responses, use a streaming reader or file handler instead of loading everything into RAM; close/cancel the stream when no longer needed to release connection pool resources.
 
-## 8. Diễn giải response: status, headers và body
+## 8. Interpreting the response: status, headers, and body
 
-Sau khi nhận **response cuối** và đủ dữ liệu cần thiết, client lần lượt:
+After receiving the **final response** and sufficient data, the client proceeds in order:
 
-1. **Đọc status:** `2xx` biểu thị thành công theo từng ngữ nghĩa, `3xx` liên quan redirect/cache, `4xx` liên quan yêu cầu/client, `5xx` liên quan lỗi dịch vụ/gateway.
-2. **Đọc headers:** `Content-Type` cho biết media type, `Content-Encoding` cho biết content coding, `Cache-Control`/`ETag` hướng dẫn cache, `Location` liên quan redirect/tài nguyên mới, `Retry-After` có thể hướng dẫn retry.
-3. **Đọc và giải mã body:** đợi hết body theo framing, giải content coding nếu cần và parse theo media type/hợp đồng API.
-4. **Áp chính sách ứng dụng:** kiểm tra lỗi nghiệp vụ, ghi trace, cache, redirect hoặc retry an toàn.
+1. **Read status:** `2xx` indicates success per semantics, `3xx` relates to redirects/cache, `4xx` relates to request/client issues, `5xx` relates to service/gateway errors.
+2. **Read headers:** `Content-Type` indicates media type, `Content-Encoding` indicates content coding, `Cache-Control`/`ETag` guide caching, `Location` relates to redirects/new resources, and `Retry-After` may guide retries.
+3. **Read and decode body:** wait for the full body per framing, decode content coding if needed, and parse per media type/API contract.
+4. **Apply application policy:** check business errors, record traces, cache, redirect, or retry safely.
 
-Ví dụ minh họa một response tạo đơn hàng:
+Illustrative order-creation response:
 
 ```http
 HTTP/1.1 201 Created
@@ -359,17 +359,17 @@ Cache-Control: no-store
 {"id":42,"status":"created"}
 ```
 
-Ví dụ lược bỏ một số trường **framing** để tập trung vào ngữ nghĩa: raw HTTP/1.1 cần xác định điểm kết thúc body hợp lệ qua `Content-Length`, chunked encoding hoặc quy tắc kết thúc connection tương ứng.
+The example omits some **framing** fields to focus on semantics: raw HTTP/1.1 needs valid body termination via `Content-Length`, chunked encoding, or corresponding connection close rules.
 
-### 8.1. Content negotiation tác động tới response
+### 8.1. Content negotiation affects the response
 
-`Accept: application/json` nói client muốn JSON; `Accept-Language: vi` thể hiện ngôn ngữ ưu tiên; `Accept-Encoding: gzip` báo client chấp nhận content coding gzip. Khi server thay đổi representation theo các header đó, response có thể cần `Vary` để cache phân biệt biến thể.
+`Accept: application/json` says the client wants JSON; `Accept-Language: vi` expresses preferred language; `Accept-Encoding: gzip` says the client accepts gzip content coding. When the server varies the representation based on these headers, the response may need `Vary` so caches distinguish variants.
 
-Server có thể trả `406 Not Acceptable` nếu không cung cấp được một response representation phù hợp, hoặc `415 Unsupported Media Type` nếu request content không được hỗ trợ. **HPACK/QPACK nén headers HTTP/2/3 khác gzip/br nén representation.**
+The server may return `406 Not Acceptable` if it cannot provide a matching response representation, or `415 Unsupported Media Type` if the request content is unsupported. **HPACK/QPACK header compression in HTTP/2/3 differs from gzip/br representation compression.**
 
-### 8.2. Conditional request và cache
+### 8.2. Conditional requests and caching
 
-Nếu có cached response còn fresh, client/browser/proxy có thể không gửi request tới origin. Khi cần revalidation, client có thể gửi:
+If a fresh cached response exists, the client/browser/proxy may avoid sending a request to the origin. When revalidation is needed, the client can send:
 
 ```http
 GET /catalog HTTP/1.1
@@ -378,71 +378,71 @@ If-None-Match: "catalog-v7"
 
 ```
 
-Nếu representation chưa thay đổi và điều kiện phù hợp, server trả **`304 Not Modified`** mà không có response body. Client/cache kết hợp metadata response với representation đã lưu theo quy tắc cache. **`304` không phải lỗi mạng và cũng không mang JSON body mới.**
+If the representation has not changed and the condition matches, the server returns **`304 Not Modified`** with no response body. The client/cache combines the response metadata with the stored representation per cache rules. **`304` is neither a network error nor does it carry a new JSON body.**
 
-### 8.3. Redirect có thể tạo thêm request
+### 8.3. Redirects can generate additional requests
 
-Khi nhận `301`, `302`, `303`, `307` hoặc `308` kèm `Location`, HTTP client có thể theo URL mới nếu được cấu hình:
+Upon receiving `301`, `302`, `303`, `307`, or `308` with `Location`, the HTTP client may follow the new URL if configured:
 
-- Redirect sang **origin khác** có thể cần DNS, TCP/QUIC, TLS và kiểm tra chứng chỉ mới.
-- `307`/`308` giữ method và body theo ngữ nghĩa redirect; `303` thường khiến client dùng GET.
-- `301`/`302` có lịch sử xử lý POST thành GET trong một số client; không quy tất cả redirect có cùng chính sách.
-- Khi đổi origin, không chuyển tiếp `Authorization`, cookie hay dữ liệu nhạy cảm vô điều kiện.
+- Redirecting to a **different origin** may require new DNS, TCP/QUIC, TLS, and certificate validation.
+- `307`/`308` preserve the method and body per redirect semantics; `303` typically causes the client to use GET.
+- `301`/`302` have a history of converting POST to GET in some clients; do not assume all redirects share the same policy.
+- When changing origin, do not unconditionally forward `Authorization`, cookies, or sensitive data.
 
-Redirect là **trao đổi HTTP khác theo URL đích**, không phải kết nối đang dùng tự thay đổi hostname.
+A redirect is **another HTTP exchange to the target URL**, not the existing connection magically changing its hostname.
 
-## 9. Lỗi gửi/chờ phản hồi và quyết định retry
+## 9. Errors during sending/waiting and retry decisions
 
-Phân biệt **response lỗi** với **không nhận được HTTP response**:
+Distinguish an **error response** from **receiving no HTTP response**:
 
-| Quan sát | Kết luận có thể xác nhận | Điều chưa biết |
+| Observation | Confirmed conclusion | What remains unknown |
 | --- | --- | --- |
-| DNS không tìm được host | Chưa có địa chỉ đích thích hợp | Server đã trả `404` |
-| TCP/QUIC connect timeout | Chưa hoàn tất kết nối transport đúng hạn | App server đã xử lý |
-| TLS certificate error | Không hoàn tất HTTPS có xác thực hợp lệ | Origin đã trả HTTP status |
-| Write/upload lỗi | Client không hoàn tất việc gửi theo quan sát | Server chắc chắn chưa thấy byte nào |
-| Read timeout sau POST | Client chưa nhận response đúng hạn | Server chắc chắn chưa xử lý |
-| Nhận `HTTP 503` | Một thành phần HTTP đã gửi response lỗi | Toàn bộ đường mạng đều hỏng |
-| Nhận `200` nhưng body bị cắt | Headers/status đã đến, body chưa hoàn tất | File đã tải đầy đủ |
+| DNS cannot find host | No suitable target address yet | Server returned `404` |
+| TCP/QUIC connect timeout | Transport connection did not finish in time | App server processed it |
+| TLS certificate error | HTTPS failed valid authentication | Origin returned an HTTP status |
+| Write/upload error | Client did not finish sending as observed | Server definitely saw zero bytes |
+| Read timeout after POST | Client did not receive response in time | Server definitely did not process it |
+| Received `HTTP 503` | An HTTP component sent an error response | Entire network path is broken |
+| Received `200` but body truncated | Headers/status arrived, body incomplete | File downloaded completely |
 
-### 9.1. Timeout không đồng nghĩa rollback
+### 9.1. A timeout does not mean rollback
 
-Client gửi `POST /payments`, server xử lý thành công nhưng response bị mất. Client timeout và gửi POST lần nữa có thể tạo **giao dịch trùng**.
+The client sends `POST /payments`; the server processes it successfully, but the response is lost. The client times out and sends POST again, potentially creating a **duplicate transaction**.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Payment API
     C->>S: POST /payments (Idempotency-Key: abc123)
-    S->>S: Tạo hoặc tra cứu kết quả theo hợp đồng API
-    Note over C,S: Response đầu tiên có thể bị mất
+    S->>S: Create or look up result per API contract
+    Note over C,S: First response may be lost
     C--xS: Client read timeout
-    Note left of C: Chưa biết chắc giao dịch đã thành công hay chưa
-    C->>S: Retry cùng dữ liệu và key theo API
-    S-->>C: Trả kết quả đã ghi nhận
+    Note left of C: Uncertain whether transaction succeeded
+    C->>S: Retry same data and key per API
+    S-->>C: Return recorded result
 ```
 
-Sơ đồ giả định **server thực hiện idempotency key đúng hợp đồng**; tự thêm một header bất kỳ không đảm bảo an toàn retry. Nếu API không có cơ chế chống trùng, cần truy vấn trạng thái hoặc định danh giao dịch theo cách được thiết kế.
+This diagram assumes **the server implements the idempotency key per contract**; simply adding an arbitrary header does not make retries safe. If the API lacks deduplication, query the transaction status or identifier via the designed mechanism.
 
-### 9.2. Nguyên tắc retry
+### 9.2. Retry principles
 
-- `GET`/`HEAD` thường có thể retry khi có lỗi transport tạm thời, nhưng phải tôn trọng thời hạn, rate limits và hợp đồng dữ liệu.
-- `PUT`/`DELETE` idempotent về hiệu ứng dự định, dù response có thể khác; cần chú ý concurrency và điều kiện như `If-Match`.
-- `POST`/`PATCH` thường cần cơ chế retry an toàn được API công bố: idempotency key, transaction ID hoặc semantics rõ ràng.
-- `429`/`503` có thể kèm `Retry-After`; áp dụng backoff, jitter, giới hạn số lần và tổng deadline.
-- Hủy request hoặc đóng socket theo khả năng client **không đảm bảo backend rollback** tác vụ đã xử lý.
+- `GET`/`HEAD` can usually be retried on transient transport errors, while respecting deadlines, rate limits, and data contracts.
+- `PUT`/`DELETE` are idempotent in intended effect even if responses differ; pay attention to concurrency and preconditions such as `If-Match`.
+- `POST`/`PATCH` typically need an API-published safe retry mechanism: idempotency key, transaction ID, or explicit semantics.
+- `429`/`503` may carry `Retry-After`; apply backoff, jitter, retry limits, and an overall deadline.
+- Canceling a request or closing a socket on the client **does not guarantee the backend rolls back** an operation already processed.
 
-## 10. Thực hành quan sát request–response bằng curl
+## 10. Hands-on observing request–response with curl
 
-Dùng `example.com` để quan sát GET. Đây là tên miền dành cho tài liệu; HTTP version, TLS và response có thể thay đổi theo client, mạng và thời điểm.
+Use `example.com` to observe GET. It is reserved for documentation; HTTP version, TLS, and response may vary by client, network, and time.
 
 **Windows PowerShell:**
 
 ```powershell
-# Xem kết nối/TLS, request và response headers
+# Inspect connection/TLS, request and response headers
 curl.exe -v -H "Accept: text/html" https://example.com/
 
-# Đo các mốc tích lũy, xem status và HTTP version
+# Measure cumulative milestones, view status and HTTP version
 curl.exe -sS -o NUL -w 'status=%{http_code} version=%{http_version} connect=%{time_connect} first_byte=%{time_starttransfer} total=%{time_total}\n' https://example.com/
 ```
 
@@ -456,16 +456,16 @@ curl -sS -o /dev/null \
   https://example.com/
 ```
 
-Đọc log theo thứ tự:
+Read logs in order:
 
-1. `Trying …`/`Connected …` cho biết đích kết nối; nếu có proxy, có thể là địa chỉ proxy thay vì origin.
-2. TLS/ALPN và HTTP version cho biết giao thức được chọn. Log verbose hiển thị header dạng dễ đọc; với HTTP/2/3, đây **không phải raw binary frames trên wire**.
-3. `time_connect`, `time_starttransfer`, `time_total` là các mốc **tích lũy**, không cộng chúng để tính tổng.
-4. Khi chia sẻ log, loại bỏ bearer token, cookie, API key và thông tin cá nhân trong URL, headers hoặc body.
+1. `Trying …`/`Connected …` indicates the connection target; if behind a proxy, it may be the proxy address rather than the origin.
+2. TLS/ALPN and HTTP version show the chosen protocol. Verbose logs show readable headers; for HTTP/2/3, these are **not raw binary frames on the wire**.
+3. `time_connect`, `time_starttransfer`, and `time_total` are **cumulative** milestones; do not sum them.
+4. Before sharing logs, remove bearer tokens, cookies, API keys, and personal data from URLs, headers, or bodies.
 
-### 10.1. POST JSON tới server local giả định
+### 10.1. POST JSON to a hypothetical local server
 
-Ví dụ này cần server local xử lý `POST /v1/orders` trên port 8080.
+This example requires a local server handling `POST /v1/orders` on port 8080.
 
 **Windows PowerShell:**
 
@@ -482,23 +482,23 @@ curl -v http://localhost:8080/v1/orders \
   --data-binary '{"sku":"A-17","quantity":2}'
 ```
 
-`--data-binary` thường khiến curl gửi POST nếu không chỉ định method khác. Với **Windows PowerShell 5.1**, việc truyền dấu nháy kép trong JSON tới native executable có thể phụ thuộc escaping; nếu body bị sai, ghi JSON UTF-8 vào file rồi dùng `--data-binary @order.json`. Dùng `curl.exe` để tránh alias `curl` trong một số bản PowerShell.
+`--data-binary` normally causes curl to send POST unless another method is specified. On **Windows PowerShell 5.1**, passing double quotes inside JSON to a native executable can depend on escaping; if the body gets mangled, write UTF-8 JSON to a file and use `--data-binary @order.json`. Use `curl.exe` to avoid the `curl` alias in some PowerShell versions.
 
-Nếu server local chưa chạy, lỗi kết nối là điều bình thường, **không có HTTP status**. Khi có server, đối chiếu method, body thực nhận, byte length, Content-Type và status/header/body trả về.
+If the local server is not running, a connection error is expected, with **no HTTP status**. When the server is running, compare the method, actual received body, byte length, Content-Type, and returned status/headers/body.
 
-### 10.2. Quan sát upload lớn
+### 10.2. Observing large uploads
 
-Với endpoint lab **được phép thử**, có thể upload file:
+With an **authorized lab endpoint**, you can upload a file:
 
 ```bash
 curl -v -T ./sample.bin https://upload.example.invalid/files/sample.bin
 ```
 
-`upload.example.invalid` là hostname cố ý không hoạt động để làm ví dụ; thay bằng endpoint kiểm thử thật trước khi chạy. `-T` thường sử dụng PUT. Thanh tiến trình upload đạt 100% **không bảo đảm backend xử lý nghiệp vụ thành công**; còn cần final response.
+`upload.example.invalid` is an intentionally non-working example hostname; replace it with a real test endpoint before running. `-T` usually uses PUT. The upload progress bar reaching 100% **does not guarantee backend business processing succeeded**; you still need the final response.
 
-## 11. Thực hành Java HTTP Client
+## 11. Hands-on Java HTTP Client
 
-Từ **Java 11**, `java.net.http.HttpClient` quản lý kết nối, TLS và framing. Ví dụ GET sau đọc status, HTTP version thực tế và body:
+Since **Java 11**, `java.net.http.HttpClient` manages connections, TLS, and framing. The following GET example reads status, actual HTTP version, and body:
 
 ```java
 import java.net.URI;
@@ -533,15 +533,15 @@ public class RequestLifecycleDemo {
 }
 ```
 
-**Diễn giải:**
+**Explanation:**
 
-- `HttpRequest` mô tả method/target/headers/body; thư viện HTTP chịu trách nhiệm encode thành framing hợp lệ.
-- `HttpClient.Version.HTTP_2` là **phiên bản ưu tiên**; nếu server không hỗ trợ, kết nối có thể dùng HTTP/1.1. Xem `response.version()` để biết giao thức thực tế.
-- `client.send(...)` chặn luồng gọi đến khi nhận hết body theo `BodyHandler` đã chọn hoặc gặp lỗi. Nếu connect/TLS/transport lỗi trước response, không có HTTP status.
-- `BodyHandlers.ofString()` phù hợp với body nhỏ; file lớn nên cân nhắc `ofFile()` hoặc streaming handler.
-- `connectTimeout` và `request.timeout` có phạm vi khác nhau; connection được tái sử dụng không phải connect lại.
+- `HttpRequest` describes method/target/headers/body; the HTTP library handles encoding into valid framing.
+- `HttpClient.Version.HTTP_2` is a **preferred version**; if the server does not support it, the connection may use HTTP/1.1. Check `response.version()` for the actual protocol.
+- `client.send(...)` blocks the calling thread until the full body is received per the chosen `BodyHandler` or an error occurs. If connect/TLS/transport fails before a response, there is no HTTP status.
+- `BodyHandlers.ofString()` suits small bodies; for large files, consider `ofFile()` or a streaming handler.
+- `connectTimeout` and `request.timeout` have different scopes; reused connections do not connect again.
 
-Tạo POST JSON cho server local giả định:
+Creating a JSON POST to a hypothetical local server:
 
 ```java
 String json = "{\"sku\":\"A-17\",\"quantity\":2}";
@@ -558,9 +558,9 @@ HttpResponse<String> result =
         client.send(post, HttpResponse.BodyHandlers.ofString());
 ```
 
-Ở đây `client` là biến `HttpClient` đã tạo. `BodyPublishers.ofString` tạo nội dung cần gửi, thư viện quản lý framing. Trong môi trường production, thêm authorization, tracing, idempotency key theo **hợp đồng API**, không giả định server hiểu mọi header tùy ý.
+Here `client` is the `HttpClient` variable created above. `BodyPublishers.ofString` produces the content to send while the library manages framing. In production, add authorization, tracing, and idempotency keys per the **API contract**; do not assume the server understands arbitrary headers.
 
-API bất đồng bộ:
+Asynchronous API:
 
 ```java
 client.sendAsync(post, HttpResponse.BodyHandlers.ofString())
@@ -572,78 +572,78 @@ client.sendAsync(post, HttpResponse.BodyHandlers.ofString())
         });
 ```
 
-`sendAsync` trả về `CompletableFuture`, tránh chặn luồng gọi trong khi chờ. Ứng dụng vẫn phải quản lý vòng đời future, deadline, lỗi và thời điểm kết thúc chương trình. **Hủy future không đồng nghĩa server rollback** request đã được nhận và xử lý.
+`sendAsync` returns a `CompletableFuture`, avoiding blocking the calling thread while waiting. The application must still manage the future's lifecycle, deadlines, errors, and program termination timing. **Canceling the future does not mean the server rolls back** a request already received and processed.
 
-## 12. Bài tập phân tích
+## 12. Analysis exercises
 
-### Tình huống 1: `Content-Length` và Unicode
+### Scenario 1: `Content-Length` and Unicode
 
-Client đặt `Content-Length` bằng `String.length()` cho JSON UTF-8 chứa tiếng Việt. Server báo đọc thiếu byte hoặc message framing error.
+A client sets `Content-Length` to `String.length()` for UTF-8 JSON containing Vietnamese text. The server reports missing bytes or a message framing error.
 
-**Đáp án:** `Content-Length` là độ dài **byte đã encode**, khác số ký tự hoặc Java UTF-16 code units. Để thư viện HTTP tự quản lý độ dài hoặc tính từ byte array thực sự sẽ gửi.
+**Answer:** `Content-Length` is the length in **encoded bytes**, which differs from character count or Java UTF-16 code units. Let the HTTP library manage the length or compute it from the actual byte array being sent.
 
-### Tình huống 2: POST bị read timeout
+### Scenario 2: POST hits read timeout
 
-Client POST tạo đơn hàng, không nhận response kịp thời nên POST lại; hệ thống tạo hai đơn.
+A client POSTs to create an order, does not receive a response in time, and POSTs again; the system creates two orders.
 
-**Đáp án:** Timeout chỉ cho biết client không nhận response đúng hạn, **không chứng minh server chưa xử lý**. Cần idempotency key được server hỗ trợ hoặc API tra cứu trạng thái giao dịch trước khi retry.
+**Answer:** A timeout only tells the client it did not receive a response on time; **it does not prove the server did not process the request**. A server-supported idempotency key or a transaction status lookup API is needed before retrying.
 
-### Tình huống 3: HTTP/2 gửi hai GET đồng thời
+### Scenario 3: HTTP/2 sends two concurrent GETs
 
-Hai request dùng stream 1 và stream 3 trên cùng HTTP/2 connection.
+Two requests use stream 1 and stream 3 on the same HTTP/2 connection.
 
-**Đáp án:** HTTP/2 multiplex; không có nghĩa mỗi stream cần một TCP/TLS handshake riêng. Hai response có thể hoàn thành khác thứ tự.
+**Answer:** HTTP/2 multiplexes; this does not mean each stream needs its own TCP/TLS handshake. The two responses can complete out of order.
 
-### Tình huống 4: `100 Continue` bị hiểu nhầm là thành công
+### Scenario 4: `100 Continue` mistaken for success
 
-Client gửi `Expect: 100-continue`, nhận `100 Continue` rồi coi upload thành công.
+A client sends `Expect: 100-continue`, receives `100 Continue`, and considers the upload successful.
 
-**Đáp án:** `100` là **informational response**, không phải kết quả cuối. Client còn cần gửi body theo chính sách và nhận final response như `201` hoặc `4xx`.
+**Answer:** `100` is an **informational response**, not the final result. The client still needs to send the body per policy and receive a final response such as `201` or `4xx`.
 
-### Tình huống 5: Conditional GET trả `304`
+### Scenario 5: Conditional GET returns `304`
 
-Client có cached representation, gửi `If-None-Match` và nhận `304 Not Modified` với body rỗng.
+A client has a cached representation, sends `If-None-Match`, and receives `304 Not Modified` with an empty body.
 
-**Đáp án:** Đây là cache validation hợp lệ. Client/cache dùng representation đã lưu theo quy tắc, không cố parse body `304` thành JSON mới.
+**Answer:** This is valid cache validation. The client/cache uses the stored representation per rules and does not try to parse the `304` body as new JSON.
 
-### Tình huống 6: Response `200` nhưng body bị cắt
+### Scenario 6: `200` response with truncated body
 
-Client nhận `200 OK` và `Content-Length`, nhưng kết nối đứt trước khi nhận đủ byte.
+A client receives `200 OK` and `Content-Length`, but the connection drops before all bytes arrive.
 
-**Đáp án:** HTTP headers đã đến, song representation **chưa hoàn tất**. Client phải phát hiện truncated download, không đánh dấu file thành công chỉ nhờ status `200`.
+**Answer:** HTTP headers arrived, yet the representation **is incomplete**. The client must detect the truncated download and must not mark the file successful solely based on status `200`.
 
-### Tình huống 7: HTTP/3 POST gặp lỗi transport và retry bằng HTTP/2
+### Scenario 7: HTTP/3 POST hits transport error and retries over HTTP/2
 
-Sau khi gửi POST trên QUIC, client không biết server đã nhận hay chưa. Client muốn retry bằng HTTP/2.
+After sending POST over QUIC, the client does not know whether the server received it. The client wants to retry over HTTP/2.
 
-**Đáp án:** Đổi transport không xóa **rủi ro lặp thao tác thay đổi trạng thái**. Quyết định retry cần dựa vào method, idempotency, transaction identifier và hợp đồng API.
+**Answer:** Switching transports does not eliminate **the risk of repeating a state-changing operation**. The retry decision must rely on method, idempotency, transaction identifiers, and the API contract.
 
-### Tình huống 8: Request không thấy trong server log nhưng client thấy `503`
+### Scenario 8: Request missing in server logs while client sees `503`
 
-Một hệ thống có CDN/reverse proxy phía trước. Client nhận HTTP `503`, nhưng ứng dụng origin không ghi log request tương ứng.
+A system has a CDN/reverse proxy in front. The client receives HTTP `503`, but the origin application logs no corresponding request.
 
-**Đáp án:** Gateway/proxy có thể tự tạo HTTP response trước khi chuyển tiếp request tới origin. Cần kiểm tra log/tracing tại từng hop, không quy mọi HTTP status cho ứng dụng phía sau.
+**Answer:** A gateway/proxy can generate an HTTP response itself before forwarding the request to the origin. Inspect logs/tracing at each hop rather than attributing every HTTP status to the backend application.
 
-## 13. Checklist khi đọc một trace request–response
+## 13. Checklist when reading a request–response trace
 
-1. **Ứng dụng định gọi gì?** URL, method, query, body, content type và các header quan trọng?
-2. **Request đi qua đường nào?** Origin hay proxy; HTTP/1.1, h2, h3; connection mới hay tái sử dụng?
-3. **Framing đã đúng chưa?** Host/authority, byte length, content encoding, kết thúc body/stream?
-4. **Đã gửi đến đâu?** Request mới nằm trong buffer client, đã gửi headers, đang upload hay server đang xử lý?
-5. **Đang chờ mốc nào?** Pool/connect/TLS/write/first byte/headers/đọc hết body hay parse?
-6. **Đã có HTTP response chưa?** 1xx hay final status, body đầy đủ, có intermediary tạo response không?
-7. **Bước tiếp theo là gì?** Cache validation, redirect, retry an toàn, xử lý lỗi nghiệp vụ hay trả kết quả?
-8. **Có đủ bằng chứng không?** Timeline, HTTP version, request ID, log proxy/server và redaction secrets?
+1. **What did the application intend to call?** URL, method, query, body, content type, and key headers?
+2. **Which path did the request take?** Direct to origin or proxy; HTTP/1.1, h2, h3; new or reused connection?
+3. **Was framing valid?** Host/authority, byte length, content encoding, body/stream termination?
+4. **How far was it sent?** Still in client buffer, headers sent, uploading, or server processing?
+5. **Which milestone is it waiting on?** Pool/connect/TLS/write/first byte/headers/body completion or parsing?
+6. **Is there an HTTP response yet?** 1xx or final status, complete body, did an intermediary generate the response?
+7. **What is the next step?** Cache validation, redirect, safe retry, business error handling, or returning the result?
+8. **Is there sufficient evidence?** Timeline, HTTP version, request ID, proxy/server logs, and redaction of secrets?
 
-## 14. Những điểm cần nhớ
+## 14. Key takeaways
 
-- **HTTP request gồm method, request target, headers và body tùy chọn.** Fragment của URL không được gửi; `Accept` diễn tả response mong muốn, `Content-Type` mô tả request body.
-- **Framing phụ thuộc giao thức:** HTTP/1.1 sử dụng request-line, headers và độ dài/chunked; HTTP/2/3 dùng pseudo-headers và HEADERS/DATA frames trên stream.
-- **`Content-Length` đếm byte**, khác số ký tự Unicode; `Content-Encoding` khác `Transfer-Encoding`.
-- **Gửi request chịu buffering, flow control và backpressure.** Client ghi dữ liệu thành công chưa chứng minh server xử lý xong.
-- **Chờ response có nhiều mốc:** connect, TLS, upload, first byte, headers và hết body; timeout cần được hiểu theo giai đoạn.
-- **HTTP status khác lỗi transport:** `304`, `413`, `429`, `503` là HTTP responses; connect/TLS/read timeout có thể không có status.
-- **Retry và redirect cần theo đúng ngữ nghĩa method và hợp đồng API**; một timeout không chứng minh thao tác server chưa diễn ra.
-- **HTTP/1.1, HTTP/2 và HTTP/3 thay đổi cách truyền**, nhưng không đổi ý nghĩa HTTP của method, status code, headers, body, cache và redirect.
+- **An HTTP request consists of method, request target, headers, and an optional body.** URL fragments are not sent; `Accept` expresses desired response format, while `Content-Type` describes the request body.
+- **Framing depends on protocol:** HTTP/1.1 uses text request-line, headers, and length/chunked; HTTP/2/3 uses pseudo-headers and HEADERS/DATA frames on streams.
+- **`Content-Length` counts bytes**, not Unicode character count; `Content-Encoding` differs from `Transfer-Encoding`.
+- **Sending a request is subject to buffering, flow control, and backpressure.** A client writing data successfully does not prove the server finished processing.
+- **Waiting for a response has multiple milestones:** connect, TLS, upload, first byte, headers, and body completion; timeouts must be understood by stage.
+- **HTTP statuses differ from transport errors:** `304`, `413`, `429`, and `503` are HTTP responses; connect/TLS/read timeouts may have no status.
+- **Retries and redirects must follow method semantics and API contracts**; a timeout does not prove the server operation did not happen.
+- **HTTP/1.1, HTTP/2, and HTTP/3 change how messages are carried**, but do not change the HTTP semantics of methods, status codes, headers, bodies, caching, and redirects.
 
-Khi theo dõi được tiến trình **tạo thông điệp → gửi qua kết nối phù hợp → nhận status/headers → đọc đủ response body → xử lý theo ngữ nghĩa HTTP**, bạn có thể phân biệt lỗi request framing, nghẽn truyền tải, timeout, cache/redirect và phản hồi nghiệp vụ trong giao tiếp client–server.
+By following the progression **construct message → send over appropriate connection → receive status/headers → read complete response body → process per HTTP semantics**, you can distinguish request framing bugs, transport bottlenecks, timeouts, caching/redirects, and business responses in client–server communication.

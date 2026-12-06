@@ -1,81 +1,81 @@
-# Xử lý lỗi API giới hạn tần suất, timeout và tính nhất quán cuối cùng
+# Handling API Rate Limiting, Timeouts, and Eventual Consistency Errors
 
-Khi Terraform tạo hoặc cập nhật hạ tầng, provider gửi yêu cầu đến API của nền tảng đám mây hoặc dịch vụ bên ngoài. Những yêu cầu này có thể bị từ chối do vượt giới hạn tần suất, hết thời gian chờ, hoặc đọc được dữ liệu cũ trong lúc hệ thống đang đồng bộ thay đổi. Vì vậy, một lần `terraform apply` thất bại chưa chắc có nghĩa là tài nguyên chưa được tạo; ngược lại, một lần apply thành công cũng không bảo đảm mọi API đọc liên quan đã nhìn thấy trạng thái mới ngay lập tức.
+When Terraform creates or updates infrastructure, providers send requests to cloud platform APIs or external services. These requests can fail due to rate limits, timeouts, or reading stale data while the system is synchronizing changes. Consequently, a failed `terraform apply` does not necessarily mean the resource was not created; conversely, a successful apply does not guarantee every related read API immediately observes the new state.
 
-Trong module Terraform, khả năng chẩn đoán các tình huống này giúp người vận hành phân biệt lỗi tạm thời với lỗi cấu hình, đặt giới hạn chờ phù hợp và khôi phục state an toàn. Cần xem xét cả vòng đời của tài nguyên, cơ chế retry của provider, mức độ song song của một lần apply và các pipeline khác cùng sử dụng API.
+In Terraform modules, being able to diagnose these scenarios helps operators distinguish transient errors from configuration errors, set appropriate wait limits, and recover state safely. One must consider the resource lifecycle, provider retry mechanisms, parallelism during an apply, and other pipelines sharing the same API.
 
-## 1. Hiểu ba nhóm sự cố thường gặp
+## 1. Understanding the three common incident groups
 
-### Giới hạn tần suất API
+### API rate limiting
 
-Nhà cung cấp dịch vụ thường giới hạn số yêu cầu trong một khoảng thời gian hoặc số thao tác đồng thời. Giới hạn có thể áp dụng theo tài khoản, project, tenant, vùng, loại API, người dùng hoặc token. Khi vượt ngưỡng, API có thể trả về HTTP `429 Too Many Requests`, đôi khi kèm header `Retry-After`. Một số nền tảng dùng mã lỗi riêng hoặc trả về `403` hay `503` cho tình huống throttling, vì vậy cần đọc cả mã lỗi và nội dung phản hồi.
+Service providers typically limit the number of requests within a time window or the number of concurrent operations. Limits may apply per account, project, tenant, region, API type, user, or token. When thresholds are exceeded, the API may return HTTP `429 Too Many Requests`, sometimes accompanied by a `Retry-After` header. Some platforms use proprietary error codes or return `403` or `503` for throttling, so both the error code and response body should be read.
 
-Terraform xây dựng đồ thị phụ thuộc và có thể thực hiện nhiều thao tác độc lập đồng thời. Nếu một module tạo hàng trăm resource, các request được gửi dồn dập có thể vượt quota dù từng resource riêng lẻ hợp lệ. Những pipeline khác hoặc người vận hành chạy cùng lúc cũng có thể tiêu thụ chung quota.
+Terraform builds a dependency graph and can execute multiple independent operations in parallel. If a module creates hundreds of resources, bursts of requests can exceed quotas even when each individual resource is valid. Other concurrent pipelines or operators can also consume the same shared quota.
 
-### Timeout
+### Timeouts
 
-Timeout xảy ra khi một bước không hoàn tất trong thời gian cho phép. Có thể API không phản hồi, kết nối mạng bị gián đoạn, dịch vụ nền tảng đang xử lý lâu, hoặc Terraform không nhận được kết quả cuối cùng trước giới hạn của provider hay pipeline.
+Timeouts occur when a step does not finish within the allowed time. The API may be unresponsive, the network connection interrupted, the platform service taking longer to process, or Terraform failing to receive the final result before the provider or pipeline limit expires.
 
-Điểm cần chú ý là timeout không chứng minh thao tác phía máy chủ đã thất bại. Ví dụ, API đã nhận yêu cầu tạo database và bắt đầu xử lý, nhưng phản hồi bị mất trên đường truyền. Terraform nhìn thấy timeout trong khi database vẫn có thể được tạo thành công sau đó. Chạy lại ngay mà không kiểm tra có thể tạo thao tác trùng hoặc gây xung đột tên.
+Importantly, a timeout does not prove the server-side operation failed. For example, the API may have received a database creation request and begun processing, while the response was lost in transit. Terraform sees a timeout even though the database may still be created successfully afterward. Re-running immediately without checking can trigger duplicate operations or name conflicts.
 
-### Tính nhất quán cuối cùng
+### Eventual consistency
 
-Một số hệ thống phân tán cập nhật dữ liệu qua nhiều thành phần. Sau khi API ghi trả về thành công, một API đọc khác có thể chưa thấy thay đổi ngay lập tức. Đây là tính nhất quán cuối cùng (eventual consistency): các bản sao hoặc chỉ mục sẽ hội tụ về cùng trạng thái sau một khoảng thời gian.
+Some distributed systems propagate updates across multiple components. After a write API returns success, another read API may not immediately see the change. This is eventual consistency: replicas or indexes converge to the same state after a delay.
 
-Ví dụ, Terraform tạo một IAM role thành công, nhưng truy vấn danh sách role hoặc một dịch vụ khác sử dụng role đó chưa nhìn thấy đối tượng mới. Một data source đọc ngay sau thao tác tạo có thể nhận lỗi không tìm thấy, dù tài nguyên đã tồn tại. Đây có thể là độ trễ lan truyền dữ liệu, không phải dependency bị thiếu.
+For example, Terraform successfully creates an IAM role, yet listing roles or another service referencing that role does not see the new object yet. A data source reading immediately after creation may receive a not-found error even though the resource exists. This can be propagation delay rather than a missing dependency.
 
-| Nhóm sự cố | Dấu hiệu thường thấy | Câu hỏi chẩn đoán đầu tiên |
+| Incident group | Common signs | First diagnostic question |
 | --- | --- | --- |
-| Rate limit / throttling | `429`, `TooManyRequests`, `Throttling`, `Rate exceeded` hoặc thông báo tương đương | Có bao nhiêu request đồng thời và những tiến trình nào đang dùng chung quota? |
-| Timeout | `context deadline exceeded`, request timeout, polling timeout hoặc mất kết nối | Request đã đến dịch vụ chưa và thao tác phía máy chủ có thể vẫn đang chạy không? |
-| Eventual consistency | Tạo thành công nhưng lần đọc kế tiếp trả `NotFound`, dữ liệu cũ hoặc trạng thái chưa sẵn sàng | API đọc có độ trễ lan truyền và provider có cơ chế chờ trạng thái không? |
+| Rate limit / throttling | `429`, `TooManyRequests`, `Throttling`, `Rate exceeded`, or equivalent | How many concurrent requests are running and which processes share the quota? |
+| Timeout | `context deadline exceeded`, request timeout, polling timeout, or dropped connection | Did the request reach the service and could the server-side operation still be running? |
+| Eventual consistency | Creation succeeds but subsequent read returns `NotFound`, stale data, or unready state | Does the read API have propagation delay and does the provider have a state waiter? |
 
-Các thông báo chỉ là dấu hiệu để định hướng. Hãy kiểm tra mã lỗi cụ thể của dịch vụ, request ID, thời điểm xảy ra và log của provider trước khi kết luận nguyên nhân.
+Messages are only directional indicators. Check the service's specific error code, request ID, timestamp, and provider logs before concluding the cause.
 
-## 2. Giảm áp lực lên API khi Terraform chạy song song
+## 2. Reducing API pressure during parallel Terraform runs
 
-Terraform mặc định có thể thực hiện tối đa 10 thao tác trong đồ thị cùng lúc. Có thể giảm số thao tác đồng thời bằng tùy chọn `-parallelism`:
+By default, Terraform can execute up to 10 graph operations concurrently. You can reduce concurrency with the `-parallelism` flag:
 
 ```bash
 terraform plan -out=tfplan
 terraform apply -parallelism=4 tfplan
 ```
 
-Giảm từ mức mặc định xuống 4 giúp phân tán tải trong một lần apply. Đây là biện pháp vận hành hữu ích khi API có quota thấp hoặc module tạo nhiều tài nguyên độc lập. Hãy thử với một giá trị nhỏ, quan sát tỷ lệ throttling và thời gian triển khai, rồi điều chỉnh dần.
+Reducing from the default down to 4 spreads out load during an apply. This is a useful operational measure when APIs have low quotas or modules create many independent resources. Test with a small value, observe throttling rates and deployment duration, and adjust incrementally.
 
-`-parallelism` giới hạn số graph operation đang chạy đồng thời trong tiến trình Terraform đó. Nó không đặt giới hạn chính xác cho số HTTP request mà một provider phát ra bên trong một operation, cũng không kiểm soát các pipeline khác. Nếu nhiều workspace hoặc nhóm dùng chung quota, cần phối hợp giới hạn concurrency ở CI/CD, lịch triển khai hoặc cơ chế điều phối của tổ chức.
+`-parallelism` limits the number of concurrent graph operations within that Terraform process. It does not set an exact limit on the number of HTTP requests a provider emits inside a single operation, nor does it control other pipelines. If multiple workspaces or teams share a quota, coordinate concurrency limits in CI/CD, deployment schedules, or organizational orchestration.
 
-State lock cũng không phải bộ giới hạn tần suất API. Khóa state ngăn nhiều tiến trình cùng sửa một state được bảo vệ tại một thời điểm; các state khác nhau vẫn có thể gửi request đồng thời đến cùng API. Vì vậy, một hệ thống có khóa state đúng vẫn có thể bị throttling.
+State locking is also not an API rate limiter. State locks prevent multiple processes from modifying a single protected state simultaneously; different states can still send concurrent requests to the same API. Thus, a system with proper state locking can still hit throttling.
 
-Trước khi giảm song song, xem xét cấu trúc module và quan hệ phụ thuộc. Không thêm `depends_on` tùy tiện chỉ để tuần tự hóa toàn bộ hệ thống: điều đó làm mất khả năng chạy song song, kéo dài thời gian apply và che khuất quan hệ thực giữa các tài nguyên. Dùng `-parallelism` hoặc concurrency control ở pipeline để giới hạn tải có chủ đích.
+Before reducing parallelism, review module structure and dependencies. Do not add `depends_on` arbitrarily just to serialize everything: that eliminates parallelism, lengthens apply duration, and obscures true resource relationships. Use `-parallelism` or pipeline concurrency controls to intentionally throttle load.
 
-## 3. Retry, backoff và cách phân loại lỗi
+## 3. Retries, backoff, and error classification
 
-Retry phù hợp với lỗi tạm thời mà thao tác có thể thử lại an toàn. Cơ chế phổ biến là exponential backoff: tăng dần thời gian chờ sau mỗi lần thất bại, thường thêm jitter (độ lệch ngẫu nhiên) để nhiều client không cùng gửi lại vào một thời điểm. Nếu phản hồi có `Retry-After`, client nên tôn trọng hướng dẫn đó trong giới hạn chính sách của mình.
+Retries suit transient errors where an operation can be safely retried. A common mechanism is exponential backoff: progressively increasing wait times after each failure, often adding jitter (random variation) so multiple clients do not retry at the exact same instant. If the response includes `Retry-After`, the client should respect that guidance within policy limits.
 
-| Loại phản hồi | Cách xử lý thường phù hợp |
+| Response type | Generally appropriate handling |
 | --- | --- |
-| `429` hoặc mã throttling của nhà cung cấp | Chờ theo `Retry-After` nếu có; retry với backoff và giới hạn số lần thử |
-| `408`, lỗi kết nối tạm thời hoặc một số lỗi `5xx` | Có thể retry có giới hạn nếu thao tác an toàn và provider xác định đây là lỗi tạm thời |
-| `400` do cấu hình hoặc tham số sai | Sửa đầu vào; retry cùng request thường không giải quyết được |
-| `401` hoặc `403` do xác thực và quyền | Kiểm tra credential, identity, policy và phạm vi quyền; không lặp vô hạn |
-| `404` ngay sau thao tác tạo | Xác minh độ trễ nhất quán cuối cùng và hành vi API; không mặc định mọi `404` đều là lỗi tạm thời |
-| Xung đột tên hoặc tài nguyên đã tồn tại | Đối chiếu tài nguyên từ xa với state; xác định cần import, sửa cấu hình hay xử lý xung đột |
+| `429` or provider throttling code | Wait per `Retry-After` if present; retry with backoff and bounded attempts |
+| `408`, transient connection errors, or certain `5xx` | May retry with bounds if the operation is safe and provider treats it as transient |
+| `400` from invalid configuration or parameters | Fix inputs; retrying the same request usually will not resolve it |
+| `401` or `403` from auth and permissions | Check credentials, identity, policies, and permission scope; do not loop indefinitely |
+| `404` immediately after creation | Verify eventual consistency delay and API behavior; do not assume every `404` is transient |
+| Name conflict or resource already exists | Reconcile remote resource with state; decide whether to import, fix config, or resolve conflict |
 
-Provider Terraform thường có cơ chế retry và polling riêng. Cách cấu hình, loại lỗi được retry, thời gian chờ và số lần thử phụ thuộc vào từng provider và từng resource. Hãy đọc tài liệu của đúng phiên bản provider đang khóa trong `required_providers` và kiểm tra changelog khi nâng phiên bản. Không giả định một thuộc tính retry có tên giống nhau tồn tại ở mọi provider.
+Terraform providers typically have their own retry and polling mechanisms. How they are configured, which errors are retried, wait durations, and attempt counts depend on each provider and resource. Read the documentation for the exact provider version locked in `required_providers` and check changelogs on upgrades. Do not assume a similarly named retry attribute exists across all providers.
 
-Không nên bọc mọi lệnh Terraform trong một vòng lặp retry vô hạn. Nếu lỗi là sai quyền hoặc cấu hình, chạy lại chỉ tạo thêm tải và làm chậm chẩn đoán. Nếu API đã tạo tài nguyên nhưng phản hồi bị mất, retry ở tầng lệnh có thể tạo ra tình huống trùng lặp. Cần để provider xử lý retry cho request mà nó hiểu được, còn người vận hành đánh giá lại trạng thái sau lỗi không rõ kết quả.
+Do not wrap every Terraform command in an infinite retry loop. If the error is wrong permissions or configuration, re-running only adds load and slows diagnosis. If the API already created the resource but the response was lost, command-level retries can create duplicates. Let the provider handle retries for requests it understands, while operators re-evaluate state after uncertain failures.
 
-## 4. Đặt timeout đúng tầng
+## 4. Setting timeouts at the right layer
 
-Timeout có nhiều tầng và mỗi tầng kiểm soát một phần khác nhau:
+Timeouts exist at multiple layers, each controlling a different part:
 
-1. **Timeout kết nối hoặc request:** giới hạn thời gian mở kết nối hoặc chờ một phản hồi API. Thường được quản lý bởi SDK hoặc cấu hình provider.
-2. **Timeout thao tác resource:** giới hạn tổng thời gian tạo, cập nhật hoặc xóa một resource, có thể bao gồm polling đến khi dịch vụ báo trạng thái hoàn tất.
-3. **Timeout của pipeline:** giới hạn thời gian job CI/CD hoặc phiên chạy Terraform được phép tồn tại.
-4. **Timeout chờ khóa state:** giới hạn thời gian chờ lấy state lock; không kéo dài request API hay thời gian tạo resource.
+1. **Connection or request timeout:** limits time to open a connection or wait for a single API response. Typically managed by the SDK or provider configuration.
+2. **Resource operation timeout:** limits total time to create, update, or delete a resource, potentially including polling until the service reports completion.
+3. **Pipeline timeout:** limits how long a CI/CD job or Terraform run is allowed to live.
+4. **State lock wait timeout:** limits time spent waiting to acquire the state lock; does not extend API requests or resource creation time.
 
-Một số resource hỗ trợ block `timeouts`. Ví dụ dưới đây dùng `aws_instance`, resource có hỗ trợ các giới hạn create, update và delete:
+Some resources support a `timeouts` block. The example below uses `aws_instance`, a resource supporting create, update, and delete limits:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -90,19 +90,19 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Block này cho provider thêm thời gian hoàn tất thao tác resource. Nó không tự sửa lỗi mạng, không tăng quota API và không bảo đảm dịch vụ sẽ thành công sau 30 phút. Hỗ trợ `timeouts` và các thao tác được phép đặt thời gian chờ là đặc điểm của từng resource; nếu schema của resource không hỗ trợ block đó, Terraform sẽ báo lỗi cấu hình. Luôn kiểm tra tài liệu resource của phiên bản provider đang dùng.
+This block gives the provider extra time to finish the resource operation. It does not fix network errors, increase API quotas, or guarantee the service will succeed after 30 minutes. Support for `timeouts` and configurable operations is specific to each resource; if a resource schema does not support that block, Terraform will report a configuration error. Always check the resource documentation for the provider version in use.
 
-`-lock-timeout=5m` chỉ điều khiển thời gian Terraform chờ lấy state lock:
+`-lock-timeout=5m` only controls how long Terraform waits to acquire a state lock:
 
 ```bash
 terraform apply -lock-timeout=5m
 ```
 
-Không tăng `-lock-timeout` để xử lý throttling hoặc timeout từ API. Tương tự, tăng timeout của resource không giúp ích khi credential sai hoặc API liên tục từ chối vì vượt quota. Chọn đúng tầng giúp giới hạn chờ có ý nghĩa và làm log dễ phân tích hơn.
+Do not increase `-lock-timeout` to handle API throttling or timeouts. Likewise, increasing resource timeouts does not help when credentials are wrong or the API keeps rejecting due to quota limits. Choosing the right layer makes wait limits meaningful and logs easier to analyze.
 
-## 5. Xử lý eventual consistency trong đồ thị Terraform
+## 5. Handling eventual consistency in the Terraform graph
 
-Terraform dùng dependency graph để quyết định thứ tự thao tác. Tham chiếu trực tiếp thuộc tính resource thường tạo dependency ngầm:
+Terraform uses a dependency graph to determine operation order. Direct references to resource attributes usually create implicit dependencies:
 
 ```hcl
 resource "aws_iam_role" "app" {
@@ -116,9 +116,9 @@ resource "aws_iam_instance_profile" "app" {
 }
 ```
 
-Trong ví dụ, tham chiếu `aws_iam_role.app.name` khiến Terraform tạo role trước instance profile. Tuy nhiên, dependency chỉ bảo đảm thứ tự thao tác theo đồ thị; nó không buộc mọi API đọc ở mọi thành phần của nền tảng phải nhìn thấy thay đổi ngay sau khi API tạo trả về.
+In this example, referencing `aws_iam_role.app.name` causes Terraform to create the role before the instance profile. However, a dependency only guarantees operation ordering in the graph; it does not force every read API across all platform components to see the change immediately after the create API returns.
 
-Nếu một resource phụ thuộc vào tài nguyên khác nhưng không có tham chiếu trực tiếp để thể hiện quan hệ đó, có thể dùng `depends_on`:
+If a resource depends on another resource without a direct reference expressing that relationship, `depends_on` can be used:
 
 ```hcl
 resource "aws_iam_role_policy_attachment" "app" {
@@ -130,14 +130,14 @@ resource "aws_iam_instance_profile" "app" {
   name = "app-runtime"
   role = aws_iam_role.app.name
 
-  # Chỉ thêm khi còn một quan hệ phụ thuộc thực sự chưa được biểu diễn.
+  # Only add when a real dependency is not already expressed.
   depends_on = [aws_iam_role_policy_attachment.app]
 }
 ```
 
-`depends_on` bổ sung thứ tự trong graph. Nó không phải lệnh chờ API đồng bộ và không làm tăng độ tin cậy của một endpoint đọc. Nếu API cần thời gian lan truyền, hãy kiểm tra provider có polling hoặc retry phù hợp không; nếu provider chưa xử lý tình huống đó, cân nhắc một bước chờ có giới hạn như giải pháp tạm thời.
+`depends_on` adds ordering in the graph. It is not a command to wait for API synchronization and does not make a read endpoint more reliable. If the API needs propagation time, check whether the provider has appropriate polling or retries; if the provider does not handle that scenario yet, consider a bounded wait step as a temporary workaround.
 
-Trong một số trường hợp, resource `time_sleep` của HashiCorp Time provider có thể tạo khoảng chờ tường minh:
+In some cases, the `time_sleep` resource from the HashiCorp Time provider can create an explicit wait interval:
 
 ```hcl
 resource "time_sleep" "wait_for_role" {
@@ -153,36 +153,36 @@ resource "aws_iam_instance_profile" "app" {
 }
 ```
 
-Khoảng chờ cố định chỉ là biện pháp dự phòng. Nếu hệ thống đồng bộ trong 2 giây, 20 giây gây chậm không cần thiết; nếu hệ thống cần 45 giây, 20 giây vẫn chưa đủ. Ưu tiên cơ chế waiter/polling dựa trên trạng thái thực tế do provider cung cấp. Chỉ dùng `time_sleep` khi đã xác nhận lỗi do độ trễ lan truyền, chọn khoảng chờ có giới hạn, và ghi rõ lý do trong cấu hình để có thể xem xét lại.
+A fixed delay is only a fallback measure. If the system synchronizes in 2 seconds, 20 seconds causes unnecessary slowdowns; if the system takes 45 seconds, 20 seconds is still insufficient. Prefer state-based waiter/polling mechanisms provided by the provider. Only use `time_sleep` after confirming the error is caused by propagation delay, pick a bounded wait duration, and document the reason in configuration so it can be revisited.
 
-Data source cũng cần được xem xét theo thời điểm đọc. Terraform có thể đọc data source trong giai đoạn plan nếu các đầu vào đã biết, hoặc trì hoãn đến apply nếu nó phụ thuộc vào giá trị chỉ có sau khi tạo resource. Nếu API đọc chưa thấy đối tượng mới, data source có thể thất bại dù dependency graph đúng. Hãy xác định data source được đọc ở giai đoạn nào, đầu vào nào chưa biết và API nào đang trả dữ liệu cũ.
+Data sources should also be evaluated by when they are read. Terraform can read a data source during `plan` if inputs are already known, or defer until `apply` if it depends on values only available after resource creation. If the read API has not yet seen the new object, the data source may fail even when the dependency graph is correct. Identify which phase reads the data source, which inputs are unknown, and which API is returning stale data.
 
-## 6. Khôi phục sau timeout hoặc apply thất bại
+## 6. Recovering after a timeout or failed apply
 
-Khi apply thất bại giữa một thao tác API, trước hết cần xác định trạng thái thực tế của tài nguyên từ phía nhà cung cấp. Đừng mặc định Terraform đã không tạo gì chỉ vì terminal báo timeout. Thực hiện quy trình sau:
+When apply fails during an API operation, first determine the actual state of the resource on the provider side. Do not assume Terraform created nothing simply because the terminal reported a timeout. Follow this workflow:
 
-1. Ghi lại địa chỉ resource trong Terraform, thời điểm lỗi, thông báo lỗi, request ID và thao tác đang chạy.
-2. Kiểm tra console, API hoặc công cụ CLI của nhà cung cấp để biết thao tác đã hoàn tất, đang chạy hay đã thất bại.
-3. Đọc log provider và log dịch vụ theo request ID; phân biệt lỗi throttling, timeout mạng, lỗi xác thực và lỗi lan truyền trạng thái.
-4. Chạy một plan mới để xem Terraform hiện quan sát được gì. Đọc kỹ các hành động create, update, replace và delete trước khi apply lại.
-5. Nếu tài nguyên đã tồn tại từ xa nhưng chưa được quản lý trong state, xác minh đúng ID và địa chỉ resource rồi import theo quy trình của module.
-6. Nếu thao tác vẫn đang chạy, chờ trạng thái ổn định và refresh/plan lại trước khi quyết định bước tiếp theo.
+1. Record the Terraform resource address, error timestamp, error message, request ID, and running operation.
+2. Check the provider's console, API, or CLI tools to see whether the operation completed, is still running, or failed.
+3. Read provider and service logs by request ID; distinguish throttling, network timeouts, auth errors, and state propagation errors.
+4. Run a new plan to see what Terraform currently observes. Carefully read create, update, replace, and delete actions before re-applying.
+5. If the resource already exists remotely but is not yet managed in state, verify the exact ID and resource address, then import it per the module's workflow.
+6. If the operation is still running, wait for a stable state and refresh/re-plan before deciding the next step.
 
-Ví dụ, nếu API tạo một security group nhưng phản hồi bị mất, state có thể chưa ghi nhận ID của security group đó. Một lần apply tiếp theo có thể thử tạo lại và gặp lỗi trùng tên. Khi đó cần đối chiếu tài nguyên từ xa, cấu hình và state; nếu đối tượng đúng là tài nguyên cần quản lý, import nó vào địa chỉ Terraform thích hợp trước khi tiếp tục.
+For example, if the API creates a security group but the response is lost, state may not record that security group's ID. A subsequent apply might try creating it again and hit a duplicate name error. In that case, reconcile the remote resource, configuration, and state; if the object is indeed the resource to be managed, import it into the appropriate Terraform address before continuing.
 
-Không chỉnh sửa trực tiếp file state để tự thêm ID, và không dùng `terraform state rm` như cách chữa lỗi chung. Những thao tác state có thể làm Terraform mất liên kết với tài nguyên thật hoặc dẫn đến tạo/xóa ngoài ý muốn. Hãy dùng quy trình import và state management được kiểm soát, sao lưu state theo chính sách của nhóm và xem xét plan sau mỗi thay đổi.
+Do not directly edit the state file to manually insert IDs, and do not use `terraform state rm` as a generic error fix. Such state operations can cause Terraform to lose track of real resources or lead to unintended creation/deletion. Use controlled import and state management procedures, back up state per team policy, and review the plan after every change.
 
-Khi cần đồng bộ lại thông tin đã có từ API, có thể dùng refresh-only plan để xem các thay đổi bên ngoài ảnh hưởng đến state như thế nào:
+When needing to resynchronize existing information from the API, a refresh-only plan can show how external changes affect state:
 
 ```bash
 terraform plan -refresh-only
 ```
 
-Chỉ áp dụng refresh-only sau khi đã hiểu các thay đổi được đề xuất. Refresh cập nhật góc nhìn của Terraform về tài nguyên từ xa; nó không sửa cấu hình sai, không làm API hội tụ nhanh hơn và không thay thế bước import khi một resource chưa có trong state.
+Only apply refresh-only after understanding the proposed changes. Refresh updates Terraform's view of remote resources; it does not fix misconfiguration, does not make APIs converge faster, and does not replace importing when a resource is missing from state.
 
-## 7. Thu thập log và dấu vết chẩn đoán
+## 7. Collecting logs and diagnostic traces
 
-Khi lỗi khó tái hiện, bật log Terraform trong một lần chạy có kiểm soát. Ví dụ trên shell kiểu POSIX:
+When an error is hard to reproduce, enable Terraform logs during a controlled run. Example on a POSIX-style shell:
 
 ```bash
 export TF_LOG=DEBUG
@@ -190,7 +190,7 @@ export TF_LOG_PATH=./terraform-debug.log
 terraform apply -parallelism=4
 ```
 
-Trong PowerShell, thiết lập biến môi trường cho phiên hiện tại như sau:
+In PowerShell, set environment variables for the current session as follows:
 
 ```powershell
 $env:TF_LOG = "DEBUG"
@@ -198,46 +198,46 @@ $env:TF_LOG_PATH = ".\terraform-debug.log"
 terraform apply -parallelism=4
 ```
 
-Log chi tiết có thể chứa URL endpoint, tên tài nguyên, dữ liệu request hoặc thông tin nhạy cảm tùy provider. Hạn chế người có quyền truy cập, rà soát và che credential/token trước khi chia sẻ, rồi tắt biến log sau khi điều tra. Không đưa file log thô vào issue công khai hoặc kho mã nguồn.
+Detailed logs may contain endpoint URLs, resource names, request payloads, or sensitive information depending on the provider. Restrict access, review and mask credentials/tokens before sharing, and unset log variables after investigating. Do not commit raw log files into public issues or source repositories.
 
-Khi ghi nhận sự cố, nên lưu các thông tin sau:
+When documenting an incident, save the following details:
 
-- Phiên bản Terraform CLI và phiên bản provider đã khóa.
-- Workspace, account/project, region và địa chỉ resource liên quan.
-- Thời điểm bắt đầu, thời điểm lỗi, thời gian thao tác đã chạy.
-- Mã HTTP hoặc mã lỗi riêng của dịch vụ, request/correlation ID và thông báo đã được làm sạch bí mật.
-- Giá trị `-parallelism`, số pipeline triển khai đồng thời và thay đổi gần nhất trong module.
-- Trạng thái tài nguyên ở phía dịch vụ và kết quả plan sau sự cố.
+- Terraform CLI version and locked provider versions.
+- Workspace, account/project, region, and relevant resource addresses.
+- Start time, error time, and operation elapsed time.
+- HTTP code or service-specific error code, request/correlation ID, and secret-scrubbed messages.
+- `-parallelism` value, number of concurrent deployment pipelines, and recent module changes.
+- Resource state on the service side and post-incident plan results.
 
-Những dữ liệu này giúp so sánh sự cố giữa các lần chạy và xác định liệu giới hạn quota, thời gian xử lý hay độ trễ đồng bộ có thay đổi theo tải hay không.
+This data helps compare incidents across runs and determine whether quota limits, processing times, or synchronization delays vary with load.
 
-## 8. Quy trình phòng ngừa và vận hành
+## 8. Preventive and operational practices
 
-Một quy trình triển khai có kiểm soát nên kết hợp các biện pháp sau:
+A controlled deployment process should combine the following measures:
 
-| Khu vực | Thực hành đề xuất | Kết quả cần quan sát |
+| Area | Recommended practice | Observable outcome |
 | --- | --- | --- |
-| Thiết kế module | Khai báo dependency qua tham chiếu; tránh tạo quá nhiều resource không cần thiết | Đồ thị dễ hiểu, ít request thừa |
-| Tải API | Chọn `-parallelism` phù hợp; điều phối concurrency giữa pipeline dùng chung quota | Tỷ lệ throttling giảm mà thời gian triển khai vẫn chấp nhận được |
-| Retry | Dùng retry/backoff có giới hạn theo hướng dẫn provider; tôn trọng `Retry-After` khi có | Lỗi tạm thời được phục hồi mà không retry vô hạn |
-| Timeout | Đặt timeout resource theo thời gian xử lý thực tế; giữ timeout pipeline đủ rộng | Thao tác có thời gian hoàn tất hợp lý và kết thúc rõ ràng khi vượt giới hạn |
-| Eventual consistency | Ưu tiên waiter/polling theo trạng thái; dùng khoảng chờ cố định chỉ khi có căn cứ | Resource phụ thuộc chỉ tiếp tục khi điều kiện cần đã đạt |
-| Khôi phục | Đối chiếu API với state trước khi chạy lại; import tài nguyên đã tồn tại nếu phù hợp | Không tạo trùng hoặc làm mất quản lý tài nguyên |
-| Quan sát | Lưu request ID, provider version, thời điểm và log đã làm sạch | Có đủ dấu vết để tìm nguyên nhân và so sánh các lần chạy |
+| Module design | Declare dependencies via references; avoid creating unnecessary resources | Clear graph, fewer redundant requests |
+| API load | Choose appropriate `-parallelism`; coordinate concurrency across pipelines sharing quota | Throttling rate drops while deployment time remains acceptable |
+| Retry | Use bounded retry/backoff per provider guidance; respect `Retry-After` when present | Transient errors recover without infinite retries |
+| Timeout | Set resource timeouts to match actual processing times; keep pipeline timeouts wide enough | Operations have reasonable completion windows and terminate cleanly when exceeded |
+| Eventual consistency | Prefer state-based waiters/polling; use fixed delays only when justified | Dependent resources proceed only once prerequisites are met |
+| Recovery | Reconcile API with state before re-running; import existing resources when appropriate | No duplicate creation or lost resource management |
+| Observability | Save request IDs, provider versions, timestamps, and scrubbed logs | Sufficient trace to find root causes and compare runs |
 
-Trước mỗi thay đổi lớn, tạo plan và xem xét số lượng thao tác, các resource bị thay thế và các dependency. Khi một lần apply gặp lỗi API, xác định loại lỗi và trạng thái từ xa trước khi quyết định retry. Sau khi khôi phục, theo dõi các lần chạy tiếp theo để biết biện pháp giảm song song, timeout hoặc waiter có thực sự giải quyết nguyên nhân hay chỉ trì hoãn biểu hiện.
+Before any major change, generate a plan and inspect the number of operations, replaced resources, and dependencies. When an apply hits an API error, identify the error category and remote status before deciding to retry. After recovery, monitor subsequent runs to see whether lowering parallelism, adjusting timeouts, or adding waiters actually solved the cause or merely delayed the symptoms.
 
-## 9. Bài tập tình huống
+## 9. Scenario exercise
 
-Một pipeline triển khai 80 resource độc lập vào cùng một project. Apply thường thất bại với thông báo throttling khi chạy vào giờ cao điểm. Một nhóm khác cũng triển khai vào project đó. Trong một lần chạy khác, Terraform báo timeout khi tạo một role; sau đó API đọc trả về `NotFound`, nhưng vài chục giây sau role xuất hiện trong console.
+A pipeline deploys 80 independent resources into the same project. Apply frequently fails with throttling messages during peak hours. Another team also deploys into that project. In another run, Terraform reports a timeout while creating a role; immediately afterward, a read API returns `NotFound`, yet tens of seconds later the role appears in the console.
 
-Hãy phân tích và đề xuất cách xử lý:
+Analyze and propose a handling plan:
 
-1. Những bằng chứng nào giúp xác nhận lỗi đầu tiên là giới hạn tần suất thay vì lỗi cấu hình?
-2. Bạn sẽ thử mức `-parallelism` nào trước, và đo lường những chỉ số nào để chọn giá trị tiếp theo?
-3. Vì sao chỉ giảm song song của pipeline hiện tại có thể chưa giải quyết hết vấn đề khi nhóm khác vẫn triển khai?
-4. Với lần tạo role bị timeout, cần kiểm tra những gì trước khi chạy apply lại?
-5. `depends_on` có bảo đảm API đọc nhìn thấy role ngay sau khi tạo không? Hãy giải thích và nêu cách xử lý phù hợp nếu provider chưa có waiter cần thiết.
-6. Khi nào nên import tài nguyên vào state, và vì sao không nên sửa state bằng tay?
+1. What evidence helps confirm the first error is rate limiting rather than a configuration error?
+2. Which `-parallelism` level would you test first, and which metrics would you measure to choose the next value?
+3. Why might reducing parallelism in the current pipeline alone not fully solve the issue while another team is still deploying?
+4. For the timed-out role creation, what needs to be checked before re-running apply?
+5. Does `depends_on` guarantee the read API sees the role immediately after creation? Explain and state an appropriate workaround if the provider lacks the needed waiter.
+6. When should a resource be imported into state, and why should state not be edited manually?
 
-Một phương án tốt phải giải quyết cả tải API, thời gian chờ, độ trễ đồng bộ và trạng thái quản lý tài nguyên. Không có một giá trị timeout hoặc `-parallelism` phù hợp cho mọi hệ thống; các giá trị cần dựa trên quota, thời gian xử lý thực tế, số pipeline dùng chung và hành vi của provider.
+A sound plan must address API load, wait times, synchronization delays, and resource management state. No single timeout or `-parallelism` value fits every system; values should be grounded in quotas, actual processing times, shared pipelines, and provider behavior.

@@ -1,22 +1,22 @@
-# Quản lý phụ thuộc và thứ tự phân tích tài nguyên
+# Managing Dependencies and Resource Parsing Order
 
-Khi một mapper include fragment của mapper khác hoặc tham chiếu resultMap dùng chung, việc đặt đúng `refid` mới giải quyết một phần vấn đề. Tài nguyên chứa định nghĩa còn phải được nạp vào đúng cấu hình, các định danh phải khớp và những phụ thuộc cần phân giải phải có mặt khi MyBatis hoàn thiện statement.
+When a mapper includes a fragment from another mapper or references a shared resultMap, setting the right `refid` solves only part of the problem. The resource containing the definition must also be loaded into the right configuration, identifiers must match, and required dependencies must be present when MyBatis finalizes the statements.
 
-Trong chương **Tái sử dụng SQL** của MYBATIS, quản lý phụ thuộc giúp việc chia sẻ fragment giữ được tính rõ ràng khi ứng dụng có nhiều XML, nhiều module hoặc nhiều SqlSessionFactory. MyBatis vẫn cho phép chủ động viết SQL và ánh xạ dữ liệu Java; quá trình nạp cấu hình là bước nối những định nghĩa đó thành các mapper có thể thực thi.
+In the **Reusable SQL** chapter of MYBATIS, dependency management keeps fragment sharing clear when an application has multiple XMLs, multiple modules, or multiple `SqlSessionFactory` instances. MyBatis still lets you write SQL actively and map Java data; configuration loading is the step that connects those definitions into executable mappers.
 
-Bài học dùng ba tài nguyên: một nơi định nghĩa SQL/resultMap chung, một mapper đọc sản phẩm và một mapper báo cáo. Ví dụ SQL phù hợp PostgreSQL. Các đường dẫn tài nguyên được trình bày là cấu trúc minh họa cho ứng dụng, không phải yêu cầu đọc hoặc tạo file ngoài bài học.
+This lesson uses three resources: one defining shared SQL/resultMaps, one product read mapper, and one report mapper. SQL examples suit PostgreSQL. Resource paths are presented as illustrative application structure, not instructions to read or create files outside the lesson.
 
-## 1. Một tham chiếu tạo ra phụ thuộc gì?
+## 1. What dependencies does a reference create?
 
-Giả sử:
+Suppose:
 
 ```xml
 <include refid="example.shared.ProductSql.visibleProductQuery"/>
 ```
 
-Statement đang sử dụng phụ thuộc vào một fragment có định danh đầy đủ đó. Fragment lại có thể include những fragment khác.
+The calling statement depends on a fragment with that full identifier. The fragment in turn may include other fragments.
 
-Một đồ thị đơn giản:
+A simple graph:
 
 ```text
 ProductReadMapper.xml
@@ -29,25 +29,25 @@ ProductReportMapper.xml
     → ProductSql.productViewMap
 ```
 
-Mũi tên biểu diễn “cần định nghĩa này để xây dựng hoặc sử dụng cấu hình”, không phải một truy vấn SQL phụ chạy cho mỗi hàng.
+Arrows mean "requires this definition to build or use the configuration," not an extra SQL query running per row.
 
-Các loại phụ thuộc khác nhau gồm:
+Different dependency types include:
 
-| Tham chiếu | Phụ thuộc cần xem xét |
+| Reference | Dependency to examine |
 |---|---|
-| `include refid` | Fragment sql được đăng ký đúng định danh |
-| `resultMap="..."` | ResultMap đích có trong cấu hình |
-| `extends="..."` | ResultMap nền có thể phân giải |
-| `association/collection select="..."` | Statement lấy quan hệ tồn tại và nhận đúng tham số |
-| `type`, `resultType`, `javaType` | Lớp hoặc bí danh kiểu Java có thể phân giải |
-| `typeHandler` | Handler có thể được tạo và đăng ký phù hợp |
-| `cache-ref` nếu sử dụng | Namespace cache được tham chiếu có cấu hình tương ứng |
+| `include refid` | SQL fragment registered under the exact identifier |
+| `resultMap="..."` | Target ResultMap exists in the configuration |
+| `extends="..."` | Base ResultMap can be resolved |
+| `association/collection select="..."` | Statement fetching the relationship exists and accepts the right parameters |
+| `type`, `resultType`, `javaType` | Java class or type alias can be resolved |
+| `typeHandler` | Handler can be instantiated and registered appropriately |
+| `cache-ref` if used | Referenced cache namespace has a corresponding configuration |
 
-Không phải mọi loại đều được tra cứu ở cùng một thời điểm. Vì vậy cần phân biệt lỗi nạp cấu hình với lỗi chỉ xuất hiện khi statement hoặc quan hệ thực sự được dùng.
+Not every type is looked up at the same time. Therefore, distinguish configuration loading errors from errors that appear only when a statement or relationship is actually used.
 
-## 2. Phân biệt đường dẫn tài nguyên, namespace và ID
+## 2. Distinguishing resource paths, namespaces, and IDs
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 src/main/resources/
@@ -56,69 +56,69 @@ src/main/resources/
     mybatis/report/ProductReportMapper.xml
 ```
 
-Có thể khai báo:
+You can declare:
 
 ```text
-Namespace chung: example.shared.ProductSql
-Fragment:       visibleProductQuery
-Tên đầy đủ:     example.shared.ProductSql.visibleProductQuery
+Shared namespace: example.shared.ProductSql
+Fragment:         visibleProductQuery
+Full name:        example.shared.ProductSql.visibleProductQuery
 ```
 
-Ba loại tên có nhiệm vụ riêng:
+Three kinds of names have distinct roles:
 
-| Loại | Ví dụ | Được dùng ở đâu? |
+| Kind | Example | Where is it used? |
 |---|---|---|
-| Đường dẫn classpath | `mybatis/shared/ProductSql.xml` | Cấu hình nạp tài nguyên |
-| Namespace | `example.shared.ProductSql` | Không gian đăng ký định nghĩa |
-| ID cục bộ | `visibleProductQuery` | Tên fragment trong namespace |
-| Định danh đầy đủ | `example.shared.ProductSql.visibleProductQuery` | Tham chiếu từ namespace khác |
+| Classpath path | `mybatis/shared/ProductSql.xml` | Resource loading configuration |
+| Namespace | `example.shared.ProductSql` | Definition registration space |
+| Local ID | `visibleProductQuery` | Fragment name within the namespace |
+| Full identifier | `example.shared.ProductSql.visibleProductQuery` | Referencing from another namespace |
 
-`refid` không phải đường dẫn file. Đổi tên file không tự sửa namespace, và đổi namespace không tự cập nhật những refid đầy đủ đã được ghi ở nơi khác.
+`refid` is not a file path. Renaming a file does not automatically update the namespace, and renaming a namespace does not automatically update full refids written elsewhere.
 
-Với cấu trúc resources minh họa, đường dẫn runtime thường không bao gồm phần `src/main/resources/`. Đây là thư mục nguồn để đóng gói, còn cấu hình MyBatis cần chỉ đúng tài nguyên trên classpath của ứng dụng.
+With the illustrative resources structure, runtime paths normally omit the `src/main/resources/` prefix. That is the source directory for packaging, whereas MyBatis configuration must point to the resource on the application classpath.
 
-## 3. Có bốn bước cần giữ riêng
+## 3. Four steps to keep distinct
 
 ```text
-Phát hiện tài nguyên
-    → mở và phân tích XML
-    → đăng ký các định nghĩa
-    → phân giải phụ thuộc, hoàn thiện statement
+Discover resources
+    → open and parse XML
+    → register definitions
+    → resolve dependencies, finalize statements
 ```
 
-Một file tồn tại trong source không chứng minh nó có trong bản đóng gói. Một tài nguyên có trong JAR cũng chưa chứng minh pattern nạp mapper của ứng dụng đã chọn nó.
+A file existing in source does not prove it is inside the packaged artifact. A resource being in the JAR does not prove the application's mapper-loading pattern selected it.
 
-Tương tự, XML đọc được chưa có nghĩa mọi tham chiếu đều có định nghĩa phù hợp trong cùng cấu hình. Và một cấu hình hoàn thiện chưa chứng minh SQL có cú pháp đúng với cơ sở dữ liệu hoặc mọi tham số runtime đều được cung cấp đúng.
+Likewise, readable XML does not mean every reference has a matching definition in the same configuration. And a finalized configuration does not prove the SQL syntax is valid for the database or that all runtime parameters are passed properly.
 
-| Bước | Ví dụ lỗi |
+| Step | Example failure |
 |---|---|
-| Phát hiện | Pattern không bao gồm thư mục shared |
-| Phân tích XML | XML không hợp lệ hoặc tên lớp không phân giải được |
-| Đăng ký | Trùng định danh giữa các tài nguyên |
-| Phân giải | Include hoặc resultMap trỏ tới tên chưa tồn tại |
-| Thực thi sau đó | Sai tên tham số, alias SQL hoặc kiểu dữ liệu thực tế |
+| Discovery | Pattern omits the shared directory |
+| XML parsing | Invalid XML or unresolvable class name |
+| Registration | Duplicate identifier across resources |
+| Resolution | Include or resultMap points to a non-existent name |
+| Later execution | Wrong parameter name, SQL alias, or actual data type |
 
-Việc chẩn đoán nên xác định đang thất bại ở bước nào trước khi đổi thứ tự file.
+Diagnosis should identify which step is failing before reordering files.
 
-## 4. MyBatis có cơ chế xử lý một số phụ thuộc đến sau
+## 4. MyBatis has a mechanism to handle some out-of-order dependencies
 
-Không nên mô tả MyBatis như một bộ đọc chỉ xử lý từng dòng một lần rồi từ chối mọi tham chiếu nằm ở tài nguyên đến sau.
+Do not describe MyBatis as a strictly single-pass reader that rejects any reference located in a later resource.
 
-Trong quá trình dựng cấu hình, MyBatis có thể giữ lại một số cấu phần chưa hoàn thiện vì thiếu phụ thuộc, chẳng hạn một statement chưa phân giải được fragment include hoặc một resultMap còn thiếu định nghĩa nền. Khi có thêm tài nguyên và ở các bước hoàn thiện cấu hình, những phần này có thể được thử phân giải lại.
+During configuration building, MyBatis can hold aside certain incomplete components due to missing dependencies—such as a statement whose include fragment is not yet resolved or a resultMap missing a base definition. As more resources arrive and during configuration completion steps, these parts can be retried for resolution.
 
-Điều này cho phép nhiều trường hợp tham chiếu chéo hoạt động dù tài nguyên sử dụng được phát hiện trước tài nguyên cung cấp.
+This allows many cross-reference cases to work even when a consuming resource is discovered before the providing resource.
 
-Tuy nhiên, cơ chế đó không:
+However, that mechanism does not:
 
-- Tự quét toàn bộ classpath để tìm một XML bất kỳ chưa được cấu hình nạp.
-- Tự đoán namespace hoặc sửa refid viết sai.
-- Chia sẻ định nghĩa giữa hai Configuration độc lập.
-- Làm một tên lớp hoặc bí danh kiểu chưa hợp lệ tự trở thành đúng.
-- Cung cấp điểm dừng cho một vòng include.
+- Automatically scan the entire classpath to find an arbitrary unconfigured XML.
+- Guess namespaces or fix misspelled refids.
+- Share definitions between two independent `Configuration` instances.
+- Make an invalid class name or type alias valid.
+- Provide a stopping condition for an include cycle.
 
-Không nên dựa vào cách đổi tên file thành `00-Shared.xml` như lời giải mặc định cho mọi lỗi tham chiếu. Trước hết phải xác định định nghĩa có thực sự được đăng ký với đúng tên hay không.
+Do not rely on renaming a file to `00-Shared.xml` as the default fix for every reference error. First verify whether the definition is actually registered under the exact name.
 
-## 5. Ví dụ dữ liệu và kiểu kết quả
+## 5. Example data and result type
 
 ### 5.1. Schema
 
@@ -179,11 +179,11 @@ public class ProductView {
 }
 ```
 
-Ví dụ dùng tên lớp đầy đủ trong XML để hợp đồng không phụ thuộc thêm một bí danh kiểu tự đặt. Nếu dùng type alias trong ứng dụng, việc đăng ký alias trở thành một phần cấu hình cần quản lý trước khi giải quyết tên kiểu.
+The example uses fully qualified class names in XML so the contract does not depend on custom type aliases. If type aliases are used in an application, alias registration becomes part of the configuration that must be managed before resolving type names.
 
-## 6. Tài nguyên cung cấp SQL chung
+## 6. Resource providing shared SQL
 
-Nội dung minh họa của `mybatis/shared/ProductSql.xml`:
+Illustrative content of `mybatis/shared/ProductSql.xml`:
 
 ```xml
 <mapper namespace="example.shared.ProductSql">
@@ -216,23 +216,23 @@ Nội dung minh họa của `mybatis/shared/ProductSql.xml`:
 </mapper>
 ```
 
-Các XML mapper có thể sử dụng khai báo XML/DOCTYPE chuẩn tương ứng khi được đặt trong ứng dụng. Phần trên tập trung vào các định nghĩa bên trong mapper.
+Mapper XMLs can use standard XML/DOCTYPE declarations when placed in an application. The snippet above focuses on the definitions inside the mapper.
 
-Namespace dùng chung này cung cấp fragment và resultMap. Nó không bắt buộc phải có một interface Java cùng tên nếu được dùng như tài nguyên cấu hình XML thuần, không phải một mapper interface để gọi phương thức.
+This shared namespace provides fragments and a resultMap. It does not require a Java interface of the same name if used as a pure XML configuration resource rather than a callable mapper interface.
 
-Các nested include đều dùng định danh đầy đủ để giữ đích tham chiếu rõ khi fragment ngoài được sử dụng từ namespace khác.
+All nested includes use full identifiers to keep reference targets clear when the outer fragment is used from another namespace.
 
-Hợp đồng của `visibleProductQuery` gồm:
+The contract of `visibleProductQuery` includes:
 
-- SQL dùng alias p.
-- Caller cung cấp tenantId.
-- Projection trả ba nhãn mà productViewMap mong đợi.
-- Fragment đã có SELECT, FROM và WHERE.
-- Caller muốn bổ sung bộ lọc phải nối thêm điều kiện đúng vị trí.
+- SQL uses alias `p`.
+- Caller provides `tenantId`.
+- Projection returns the three labels expected by `productViewMap`.
+- Fragment already contains SELECT, FROM, and WHERE.
+- Callers wanting to add filters must append conditions at the right position.
 
-## 7. Hai tài nguyên sử dụng định nghĩa chung
+## 7. Two resources using shared definitions
 
-### 7.1. Mapper đọc theo ID
+### 7.1. Read-by-ID mapper
 
 Interface:
 
@@ -249,7 +249,7 @@ public interface ProductReadMapper {
 }
 ```
 
-Nội dung minh họa của `mybatis/product/ProductReadMapper.xml`:
+Illustrative content of `mybatis/product/ProductReadMapper.xml`:
 
 ```xml
 <mapper namespace="example.products.ProductReadMapper">
@@ -261,7 +261,7 @@ Nội dung minh họa của `mybatis/product/ProductReadMapper.xml`:
 </mapper>
 ```
 
-### 7.2. Mapper báo cáo theo giá tối thiểu
+### 7.2. Minimum-price report mapper
 
 Interface:
 
@@ -281,7 +281,7 @@ public interface ProductReportMapper {
 }
 ```
 
-Nội dung minh họa của `mybatis/report/ProductReportMapper.xml`:
+Illustrative content of `mybatis/report/ProductReportMapper.xml`:
 
 ```xml
 <mapper namespace="example.reports.ProductReportMapper">
@@ -294,13 +294,13 @@ Nội dung minh họa của `mybatis/report/ProductReportMapper.xml`:
 </mapper>
 ```
 
-Mapper báo cáo cần minPrice không NULL theo hợp đồng của ví dụ. Đây là dữ liệu runtime; MyBatis không cần có một giá trị minPrice cụ thể lúc đọc tài nguyên XML.
+The report mapper requires a non-NULL `minPrice` per the example's contract. That is runtime data; MyBatis does not need a concrete `minPrice` value when reading the XML resource.
 
-Cả hai mapper phụ thuộc vào ProductSql, còn ProductSql không include ngược statement của hai mapper. Hướng phụ thuộc này giúp nhóm cấu hình dễ phân tích hơn.
+Both mappers depend on `ProductSql`, while `ProductSql` does not include statements from either mapper back. This dependency direction makes the configuration group easier to analyze.
 
-## 8. Đăng ký đầy đủ tài nguyên trong MyBatis thuần
+## 8. Registering all resources in plain MyBatis
 
-Trong phần `mappers` của một cấu hình MyBatis hợp lệ, có thể liệt kê rõ:
+In the `mappers` section of a valid MyBatis configuration, resources can be listed explicitly:
 
 ```xml
 <mappers>
@@ -310,50 +310,50 @@ Trong phần `mappers` của một cấu hình MyBatis hợp lệ, có thể li�
 </mappers>
 ```
 
-Đây là đoạn cấu hình tài nguyên, đặt trong cấu hình ứng dụng đã có môi trường và data source phù hợp.
+This is the resource configuration snippet, placed inside an application configuration that already has an appropriate environment and data source.
 
-Đặt tài nguyên cung cấp trước các tài nguyên sử dụng làm danh sách dễ đọc và thể hiện hướng phụ thuộc. Nhưng sự rõ ràng này không nên được hiểu thành kết luận rằng mọi trường hợp thứ tự ngược đều không được MyBatis hỗ trợ.
+Putting providing resources before consuming resources makes the list easy to read and expresses dependency direction. However, that clarity should not be mistaken for a conclusion that MyBatis never supports the reverse order.
 
-Điều kiện cơ bản là tất cả định nghĩa cần thiết được nạp vào cùng Configuration và có thể phân giải khi các statement được hoàn thiện.
+The fundamental requirement is that all needed definitions are loaded into the same `Configuration` and can resolve when statements are finalized.
 
-### Không đăng ký resource bằng namespace
+### Do not register a resource by namespace
 
-Ví dụ:
+For example:
 
 ```xml
 <mapper resource="example.shared.ProductSql"/>
 ```
 
-không tự trỏ tới file ProductSql.xml theo namespace. `resource` là đường dẫn tài nguyên classpath. Namespace chỉ được biết khi XML tương ứng được mở và phân tích.
+does not automatically locate `ProductSql.xml` by namespace. `resource` is a classpath resource path. The namespace is only known once the corresponding XML is opened and parsed.
 
-### Không coi source path là classpath path
+### Do not treat a source path as a classpath path
 
-Đường dẫn `src/main/resources/mybatis/shared/ProductSql.xml` thể hiện vị trí trong source tree. Sau đóng gói, phần cần tìm trên classpath thường là `mybatis/shared/ProductSql.xml` trong ví dụ này.
+`src/main/resources/mybatis/shared/ProductSql.xml` shows the location in the source tree. After packaging, what needs to be located on the classpath is typically `mybatis/shared/ProductSql.xml` in this example.
 
-Một ứng dụng chạy được từ IDE nhưng lỗi trong JAR cần được xem lại tài nguyên đóng gói và cách phát hiện, không chỉ thứ tự tên file trong source.
+An application that works from an IDE but fails in a JAR requires inspecting packaged resources and discovery, not just source filename ordering.
 
-## 9. Khi tích hợp Spring Boot và MyBatis-Spring
+## 9. When integrating Spring Boot and MyBatis-Spring
 
-Trong một cấu hình dùng MyBatis Spring Boot Starter, ứng dụng có thể chọn tài nguyên XML bằng một pattern phù hợp, chẳng hạn:
+In a configuration using MyBatis Spring Boot Starter, the application can select XML resources using an appropriate pattern, for example:
 
 ```yaml
 mybatis:
   mapper-locations: classpath*:mybatis/**/*.xml
 ```
 
-Pattern minh họa bao gồm cả thư mục shared, product và report của ví dụ. Nó phải phù hợp cấu trúc tài nguyên thật của ứng dụng; không coi một pattern sao chép từ nơi khác là bằng chứng mọi XML cần thiết đã được nạp.
+The illustrative pattern covers the `shared`, `product`, and `report` directories of the example. It must match the application's actual resource layout; do not treat a pattern copied from elsewhere as proof that every needed XML has been loaded.
 
-Cần phân biệt:
+Distinguish:
 
-| Cấu hình | Phạm vi công việc |
+| Configuration | Scope of work |
 |---|---|
-| Quét mapper interface | Tìm và đăng ký các interface Java để tạo bean mapper |
-| Chọn mapper XML | Tìm các tài nguyên định nghĩa SQL/resultMap |
-| Chọn SqlSessionFactory cho mapper | Xác định Configuration và data source mà mapper sử dụng |
+| Scan mapper interfaces | Finds and registers Java interfaces to create mapper beans |
+| Select mapper XMLs | Finds resources defining SQL/resultMaps |
+| Choose SqlSessionFactory for mappers | Determines which Configuration and data source the mapper uses |
 
-Một số cách đăng ký có thể tự tìm XML tương ứng với interface theo quy ước, nhưng không nên dựa vào điều đó để mặc định tài nguyên shared ở một thư mục khác đã được tìm thấy.
+Some registration methods can automatically find XML matching an interface by convention, but do not rely on that to assume a shared resource in another directory was found.
 
-Nếu ứng dụng có nhiều factory, có thể cần chỉ rõ mapper thuộc factory nào. Ví dụ annotation minh họa cho một cấu hình đã có bean `catalogSqlSessionFactory`:
+If the application has multiple factories, you may need to specify which factory a mapper belongs to. Illustrative annotation for a configuration that already has bean `catalogSqlSessionFactory`:
 
 ```java
 @org.mybatis.spring.annotation.MapperScan(
@@ -362,67 +362,67 @@ Nếu ứng dụng có nhiều factory, có thể cần chỉ rõ mapper thuộc
 )
 ```
 
-Các XML của cả consumer lẫn provider phải được cấp cho chính factory đó. Chỉ scan interface đúng package chưa giải quyết việc factory thiếu fragment.
+XMLs for both consumers and providers must be supplied to that exact factory. Scanning interfaces in the right packages alone does not fix a factory missing fragments.
 
-## 10. Mỗi Configuration có tập định nghĩa riêng
+## 10. Each Configuration has its own definition set
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
 ```text
 catalogSqlSessionFactory
 reportingSqlSessionFactory
 ```
 
-Nếu ProductSql.xml chỉ được nạp vào catalogSqlSessionFactory, một statement thuộc reportingSqlSessionFactory không tự dùng được fragment đó bằng cách ghi refid đầy đủ.
+If `ProductSql.xml` is loaded only into `catalogSqlSessionFactory`, a statement belonging to `reportingSqlSessionFactory` cannot automatically use that fragment by writing the full refid.
 
-Tên đầy đủ chỉ giải quyết định danh trong phạm vi cấu hình; nó không chuyển định nghĩa giữa các factory.
+The full name only resolves identifiers within a configuration's scope; it does not transfer definitions across factories.
 
-| Tình huống | Điều cần bảo đảm |
+| Scenario | What to ensure |
 |---|---|
-| Một factory, nhiều mapper XML | Tất cả tài nguyên liên quan được nạp vào cấu hình chung |
-| Hai factory cùng cần fragment | Mỗi cấu hình được cấp các định nghĩa cần dùng |
-| Hai factory dùng DTO khác nhau | Mapping từng cấu hình phù hợp kiểu Java và SQL của nó |
-| Mapper bean nối nhầm factory | Sửa việc liên kết mapper/factory, không chỉ đổi tên refid |
+| One factory, multiple mapper XMLs | All related resources are loaded into the shared configuration |
+| Two factories both need fragments | Each configuration is supplied the definitions it needs |
+| Two factories use different DTOs | Each configuration's mapping matches its Java types and SQL |
+| Mapper bean wired to the wrong factory | Fix the mapper/factory binding, not just the refid name |
 
-Dùng chung một data source cũng không tự có nghĩa hai Configuration dùng chung registry fragment. Ngược lại, việc copy cùng fragment vào hai cấu hình cần có chủ đích để tránh chúng thay đổi lệch nhau qua thời gian.
+Sharing a data source does not automatically mean two `Configuration` instances share a fragment registry. Conversely, copying the same fragment into two configurations must be intentional so they do not drift apart over time.
 
-## 11. Thứ tự phân tích không chỉ là thứ tự dòng XML
+## 11. Parsing order is not just XML line order
 
-Trong một mapper, MyBatis xử lý các nhóm định nghĩa của cấu hình, không đơn giản coi mọi phần tử như lệnh chạy lần lượt trong một script SQL.
+Within a mapper, MyBatis processes configuration definition groups rather than simply treating every element like sequential commands in a SQL script.
 
-Đặt resultMap và sql trước những statement sử dụng chúng là quy ước giúp người đọc dễ hiểu. Nó không nên trở thành cách suy luận duy nhất về việc tham chiếu nào đã có mặt.
+Placing `resultMap` and `sql` before the statements that use them is a convention that helps readers understand the file. It should not become the sole way of reasoning about which references are already present.
 
-Giữa nhiều tài nguyên, thứ tự phát hiện từ pattern có thể chịu ảnh hưởng môi trường, classpath hoặc cách đóng gói. Không nên dựa vào việc máy cá nhân tình cờ liệt kê Shared trước Report để xem cấu hình phụ thuộc đã được quản lý đúng.
+Across multiple resources, discovery order from a pattern can depend on environment, classpath, or packaging. Do not rely on a local machine happening to list `Shared` before `Report` as proof that dependency configuration is properly managed.
 
-Một thiết kế rõ thường có:
+A clean design usually has:
 
-- Danh sách hoặc phạm vi tài nguyên được nạp có thể giải thích được.
-- Định danh namespace đầy đủ ở chỗ chia sẻ liên mapper.
-- Hướng phụ thuộc đơn giản.
-- Bước xác nhận các statement cần dùng đã hoàn thiện sau khi nạp tài nguyên.
+- An explainable list or scope of loaded resources.
+- Full namespace identifiers for cross-mapper sharing.
+- Simple dependency direction.
+- A verification step confirming needed statements finalize after loading resources.
 
-Nếu một thay đổi thứ tự làm lỗi biến mất, đó là thông tin chẩn đoán cần phân tích, chưa phải bằng chứng tên file là nguyên nhân gốc.
+If changing file order makes an error vanish, that is diagnostic information to analyze, not proof that the filename was the root cause.
 
-## 12. Tham chiếu trì hoãn có giới hạn và thời điểm lỗi khác nhau
+## 12. Deferred references have limits and errors surface at different times
 
-Có thể phân biệt những nhóm sau:
+You can distinguish the following groups:
 
-| Phụ thuộc | Thời điểm cần quan sát |
+| Dependency | When to observe |
 |---|---|
-| Include và resultMap cần để xây dựng statement | Khi dựng hoặc hoàn thiện mapped statement; có thể có bước thử lại phần chưa hoàn thiện |
-| ResultMap nền qua extends | Khi xây dựng cấu hình mapping và phân giải phần còn thiếu |
-| Tên lớp, type alias hoặc handler không hợp lệ | Có thể thất bại ngay khi định nghĩa đó được xử lý |
-| Tên tham số trong `#{...}` hoặc OGNL | Có thể chỉ lỗi với một lời gọi runtime tương ứng |
-| Statement lấy quan hệ qua nested select | Cần được kiểm tra khi quan hệ đó được phân giải hoặc tải, không mặc định mọi lỗi đã bị phát hiện ở cùng thời điểm đọc XML |
-| Alias, tên cột và cú pháp SQL theo hệ quản trị | Khi SQL được cơ sở dữ liệu xử lý |
+| Include and resultMap needed to build a statement | When building or finalizing mapped statements; incomplete items may be retried |
+| Base ResultMap via `extends` | When building mapping configuration and resolving missing parts |
+| Invalid class name, type alias, or handler | May fail immediately when that definition is processed |
+| Parameter name in `#{...}` or OGNL | May only fail on a corresponding runtime call |
+| Statement fetching relationships via nested select | Must be checked when that relationship is resolved or loaded; do not assume all errors were caught at XML parse time |
+| SQL aliases, column names, and dialect syntax | When SQL is processed by the database |
 
-Vì vậy, “ứng dụng đã tạo được factory” không phải tiêu chí duy nhất để chứng minh mọi luồng mapper hợp lệ. Một mapper ít được gọi hoặc một quan hệ lazy chưa được truy cập có thể giữ lỗi đến muộn.
+Therefore, "the application managed to create the factory" is not the sole criterion proving every mapper flow is valid. A rarely called mapper or an unaccessed lazy relationship can defer an error until later.
 
-Ngược lại, một thông báo thiếu định nghĩa xuất hiện trong giai đoạn hoàn thiện không tự chứng minh rằng phải bắt provider đứng trước consumer bằng tên file. Cần kiểm tra provider có được nạp, tên có đúng và cấu hình có cùng phạm vi hay không.
+Conversely, a missing-definition error surfacing during finalization does not prove you must force the provider ahead of the consumer by filename. Check whether the provider was loaded, the name is exact, and the configuration scope matches.
 
-## 13. Xác nhận các statement cần thiết sau khi dựng cấu hình
+## 13. Validating required statements after building configuration
 
-Một bước xác nhận cấu hình có thể yêu cầu những mapped statement quan trọng tồn tại trong factory đã xây dựng:
+A configuration-validation step can request critical mapped statements to ensure they exist in the built factory:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -436,102 +436,102 @@ configuration.getMappedStatement(
 );
 ```
 
-Việc tra cứu mapped statement theo cơ chế thông thường của MyBatis có thể kéo theo các bước hoàn thiện phần cấu hình đang chờ phân giải. Nó giúp đưa một số lỗi phụ thuộc ra trước khi request nghiệp vụ đầu tiên dùng statement đó.
+Looking up a mapped statement through MyBatis's normal mechanism can trigger completion steps for pending configuration parts. It helps surface certain dependency errors before the first business request uses that statement.
 
-Đoạn mã không thực hiện hai SELECT sản phẩm. Nó đang kiểm tra các định nghĩa cấu hình cần dùng.
+This snippet does not execute two product SELECTs. It checks the required configuration definitions.
 
-Giới hạn của bước này cũng cần rõ:
+The limits of this step should also be clear:
 
-- Không chứng minh mọi biểu thức động đều nhận đầu vào đúng.
-- Không kiểm tra toàn bộ cú pháp SQL theo cơ sở dữ liệu đang chạy.
-- Không chứng minh một câu JOIN hoặc bộ lọc đúng nghiệp vụ.
-- Không thay thế việc đi qua các nhánh quan hệ cần dùng trong một luồng tích hợp.
+- It does not prove every dynamic expression receives valid inputs.
+- It does not validate full SQL syntax against the running database.
+- It does not prove a JOIN or filter is business-accurate.
+- It does not replace exercising needed relationship branches in an integration flow.
 
-Một cơ chế khởi tạo sớm của framework có thể hỗ trợ mục tiêu phát hiện cấu hình lỗi trước khi nhận request. Cần xác định chính framework và phiên bản đang dùng thực hiện bước nào thay vì mặc định mọi ứng dụng Spring Boot đều kiểm tra mọi phụ thuộc theo cùng cách.
+An eager initialization mechanism in a framework can support the goal of catching misconfigurations before serving requests. Determine what the specific framework and version in use actually check rather than assuming all Spring Boot applications validate all dependencies the same way.
 
-## 14. Tránh trùng tài nguyên và trùng định danh
+## 14. Avoiding duplicate resources and duplicate identifiers
 
-MyBatis có cơ chế theo dõi tài nguyên đã nạp trong các luồng đăng ký được hỗ trợ. Điều đó không có nghĩa mọi cách liệt kê trùng hoặc mọi bản sao XML trên classpath đều được hợp nhất đúng ý định.
+MyBatis tracks loaded resources in supported registration flows. That does not mean every duplicate listing or duplicate XML copy on the classpath merges as intended.
 
-Các tình huống cần xem xét:
+Situations to watch for:
 
-- Một mapper XML bị đóng gói thành hai bản khác nhau trong các module/JAR.
-- Một pattern rộng chọn thêm tài nguyên cũ không còn phù hợp.
-- Một statement vừa được khai báo bằng annotation vừa được khai báo trong XML với cùng định danh ngoài ý định.
-- Hai file dùng cùng namespace và cùng ID cho những định nghĩa đáng lẽ khác nhau.
-- Một tài nguyên bị tiếp cận bằng các cách đăng ký không nhất quán.
+- A mapper XML packaged into two different versions across modules/JARs.
+- A broad pattern picking up old resources that are no longer valid.
+- A statement unintentionally declared via both annotations and XML with the same identifier.
+- Two files using the same namespace and ID for definitions meant to be distinct.
+- A resource accessed via inconsistent registration paths.
 
-Định danh đầy đủ như:
+A full identifier such as:
 
 ```text
 example.products.ProductReadMapper.findById
 ```
 
-cần có một nghĩa rõ trong cấu hình đang xét. Không giải quyết lỗi trùng bằng cách đổi ngẫu nhiên ID mà không cập nhật những nơi tham chiếu và phương thức interface.
+needs a single clear meaning in the configuration under consideration. Do not resolve duplicate errors by randomly renaming IDs without updating references and interface methods.
 
-Với các biến thể có `databaseId`, còn phải kiểm tra định nghĩa phù hợp với databaseId đang được chọn. File được nạp không tự chứng minh mọi biến thể bên trong đều được đăng ký như nhau.
+For variants using `databaseId`, also check definitions matching the active `databaseId`. A loaded file does not automatically guarantee all variants inside are registered identically.
 
-## 15. Vòng phụ thuộc và cách tổ chức lại
+## 15. Dependency cycles and reorganization
 
-Một vòng include:
+An include cycle:
 
 ```text
 ProductColumns → ReportColumns → ProductColumns
 ```
 
-không tạo ra một câu truy vấn đệ quy có điều kiện dừng. Nó là một vòng mở rộng cấu hình và cần được loại bỏ.
+does not create a recursive query with a termination condition. It is a configuration expansion loop and must be eliminated.
 
-Tương tự, resultMap A extends B và B extends A không tạo một nền kế thừa có thể phân giải bình thường.
+Similarly, resultMap A extends B and B extends A does not form a normally resolvable inheritance base.
 
-Có thể tổ chức lại theo hướng:
+You can reorganize along this direction:
 
 ```text
-Các cấu phần dùng chung nhỏ, ổn định
+Small, stable shared components
     ↑
-Các mapper của tính năng
+Feature mappers
     ↑
-Các mapper hoặc projection báo cáo cần dùng
+Report mappers or projections that consume them
 ```
 
-Ở đây mũi tên hướng từ nơi dùng tới nơi cung cấp. Provider chung nên chứa những định nghĩa có hợp đồng ổn định, không include ngược các statement đặc thù của consumer.
+Here arrows point from consumer to provider. Shared providers should contain definitions with stable contracts, not include business-specific consumer statements back.
 
-Không phải mọi quan hệ dữ liệu hai chiều đều là vòng tài nguyên cần loại bỏ. Một nested result mô tả quan hệ đối tượng và một vòng include là hai cơ chế khác nhau. Cần phân loại đúng trước khi đổi cấu trúc.
+Not every bidirectional data relationship is a resource cycle to eliminate. A nested result describing object relationships and an include cycle are two different mechanisms. Classify accurately before restructuring.
 
-## 16. Quy trình chẩn đoán lỗi phụ thuộc
+## 16. Dependency troubleshooting workflow
 
-### Xác định định danh đầy đủ đang thiếu
+### Identify the missing full identifier
 
-Từ thông báo lỗi, lấy tên như:
+From the error message, extract the name such as:
 
 ```text
 example.shared.ProductSql.visibleProductQuery
 ```
 
-Đối chiếu namespace và ID thật trong tài nguyên được dự định cung cấp. Phân biệt sai tên fragment với sai đường dẫn nạp XML.
+Compare against the actual namespace and ID in the intended providing resource. Distinguish a wrong fragment name from a wrong XML load path.
 
-### Xác định factory đang sử dụng
+### Identify which factory is in use
 
-Mapper lỗi thuộc bean nào, nối với SqlSessionFactory nào và Configuration đó được cấp những tài nguyên nào? Không chỉ nhìn một file cấu hình chung khi ứng dụng có nhiều factory.
+Which bean does the failing mapper belong to, which `SqlSessionFactory` is it wired to, and which resources are supplied to that `Configuration`? Do not inspect only one general config file when the application has multiple factories.
 
-### Xác định tài nguyên có được tìm và đóng gói không
+### Check whether the resource is found and packaged
 
-Xem phạm vi mapper locations hoặc danh sách resource. Một thay đổi di chuyển XML sang thư mục mới có thể làm provider rơi khỏi pattern dù refid vẫn đúng.
+Inspect mapper-locations scope or resource lists. A change moving XML into a new directory can drop the provider out of the pattern even though the refid remains right.
 
-### Đọc chuỗi phụ thuộc sâu hơn
+### Read deeper down the dependency chain
 
-Fragment ngoài tồn tại nhưng nested include bên trong có thể thiếu hoặc trỏ sai namespace. Tên đầy đủ ở từng cạnh giúp xác định đích mà không phải suy từ tên file.
+An outer fragment may exist while a nested include inside it is missing or points to the wrong namespace. Full names at each edge help identify targets without guessing from filenames.
 
-### Kiểm tra kiểu, biến cấu hình và định nghĩa trùng
+### Check types, configuration variables, and duplicate definitions
 
-Nếu lỗi thật sự là type alias, property dùng khi mở rộng include hoặc một key trùng, đổi thứ tự XML có thể không giải quyết. Cần sửa đúng lớp cấu hình.
+If the true error is a type alias, a property used during include expansion, or a duplicate key, changing XML order may not fix it. Fix the right configuration layer.
 
-### Phân biệt lỗi runtime
+### Distinguish runtime errors
 
-Nếu statement đã hoàn thiện nhưng lúc gọi mới báo không có tenantId, đó là hợp đồng tham số. Nếu cơ sở dữ liệu báo alias p không tồn tại, đó là SQL cuối. Hai lỗi này khác lỗi không tìm được fragment.
+If the statement finalized yet fails at call time reporting missing `tenantId`, that is a parameter contract issue. If the database reports alias `p` does not exist, that is final SQL. Both differ from a fragment-not-found error.
 
-## 17. Gọi hai mapper dùng cùng provider
+## 17. Calling two mappers using the same provider
 
-Đoạn mã sau giả định các tài nguyên đã được đăng ký trong một factory:
+The snippet below assumes the resources are registered in a single factory:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -556,21 +556,21 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Theo dữ liệu mẫu, báo cáo giá tối thiểu của tenant 1 chỉ có sản phẩm 102. Định nghĩa chung giữ điều kiện không deleted và tenant cho cả hai mapper.
+With the sample data, the minimum-price report for tenant 1 includes only product 102. The shared definition enforces the non-deleted and tenant conditions for both mappers.
 
-Hai lời gọi thực thi hai statement. Những include bên trong mỗi statement không tạo thêm các truy vấn riêng chỉ vì chúng đến từ một tài nguyên XML khác.
+The two calls execute two statements. Includes inside each statement do not create additional separate queries merely because they come from another XML resource.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-Với cấu trúc minh họa:
+Using the illustrative structure:
 
-1. Vẽ đồ thị từ hai consumer tới fragment ngoài, các fragment con và resultMap dùng chung.
-2. Xác định đường dẫn classpath, namespace và ID đầy đủ của từng định nghĩa; phân biệt chúng trong cấu hình nạp và refid.
-3. Nạp đủ ba tài nguyên vào một factory và yêu cầu các mapped statement cần dùng được phân giải.
-4. Trong một cấu hình thực hành riêng, bỏ provider khỏi danh sách tài nguyên; xác định vì sao cơ chế thử phân giải lại không thể tự tìm một file chưa được nạp.
-5. Thay thứ tự consumer/provider trong danh sách thực hành và quan sát quá trình hoàn thiện mà không kết luận chỉ từ tên file.
-6. Thiết kế hai factory, chỉ ra những định nghĩa mỗi Configuration phải có trước khi mapper tương ứng sử dụng được.
-7. Phân loại ba lỗi giả định: sai refid, thiếu tham số tenantId và sai alias SQL; xác định giai đoạn cần chẩn đoán của từng lỗi.
-8. Tổ chức lại một vòng include thành các fragment nền không phụ thuộc ngược vào consumer.
+1. Draw the graph from both consumers to the outer fragment, inner fragments, and shared resultMap.
+2. Identify classpath path, namespace, and full ID of each definition; distinguish them in loading configuration and refids.
+3. Load all three resources into one factory and require the needed mapped statements to resolve.
+4. In a separate practice configuration, remove the provider from the resource list; explain why the retry resolution mechanism cannot automatically locate an unloaded file.
+5. Swap consumer/provider order in the practice list and observe finalization without drawing conclusions solely from filenames.
+6. Design two factories, indicating which definitions each `Configuration` must contain before its corresponding mappers can be used.
+7. Classify three hypothetical errors: wrong refid, missing `tenantId` parameter, and wrong SQL alias; determine the diagnostic phase for each.
+8. Reorganize an include cycle into base fragments that do not depend back on consumers.
 
-Quản lý thứ tự phân tích tốt bắt đầu từ tập tài nguyên được nạp, định danh và phạm vi Configuration rõ ràng. Cơ chế phân giải trì hoãn hỗ trợ nhiều tham chiếu đến sau, còn đồ thị phụ thuộc có chủ đích giúp ứng dụng không dựa vào một thứ tự phát hiện file tình cờ để hoạt động đúng.
+Good parsing-order management begins with clear loaded resource sets, identifiers, and `Configuration` scope. Deferred resolution supports many out-of-order references, while an intentional dependency graph keeps the application from relying on accidental file discovery order to work properly.

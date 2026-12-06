@@ -1,77 +1,77 @@
-# Đánh giá ranh giới tin cậy của lookup, template và plugin trong Ansible
+# Evaluating Trust Boundaries of Lookups, Templates, and Plugins in Ansible
 
-Ansible thường được xem là công cụ “chạy YAML”, nhưng một playbook không chỉ chứa dữ liệu tĩnh. Khi Ansible xử lý inventory, biến, biểu thức Jinja2, `lookup`, filter và các plugin, một phần logic được **thực thi ngay trên máy điều khiển (controller)** hoặc trong **Execution Environment (EE)** của hệ thống tự động hóa. Một biến xuất phát từ pull request, một template được tải từ repository chưa kiểm duyệt hoặc một collection không rõ nguồn gốc có thể đi qua ranh giới giữa **dữ liệu không tin cậy** và **mã có quyền truy cập tài nguyên nhạy cảm**.
+Ansible is often thought of as a tool that "runs YAML," but a playbook does not contain only static data. When Ansible processes inventories, variables, Jinja2 expressions, `lookup` calls, filters, and plugins, part of that logic **executes directly on the control node (controller)** or inside the automation system's **Execution Environment (EE)**. A variable coming from a pull request, a template loaded from an unvetted repository, or a collection from an untrusted source can cross the boundary between **untrusted data** and **code with access to sensitive resources**.
 
-Chẳng hạn, người vận hành dùng Ansible Vault để bảo vệ mật khẩu production nhưng chạy playbook được sửa bởi người không có quyền production. Nếu playbook có thể gọi lookup/plugin tùy ý trong job đang giữ credential production, việc không cho người sửa playbook xem trực tiếp mật khẩu **không đủ** để tạo ranh giới an toàn. Tương tự, một tên file template được ghép từ dữ liệu bên ngoài hoặc một lệnh shell được dựng từ biến inventory có thể làm thay đổi phạm vi dữ liệu được đọc hoặc lệnh được thực thi.
+For instance, suppose an operator uses Ansible Vault to protect a production password, yet runs a playbook modified by someone without production privileges. If that playbook can call arbitrary lookups or plugins in a job holding production credentials, simply hiding the password from the playbook author is **not enough** to establish a security boundary. Likewise, a template filename built from external data or a shell command assembled from inventory variables can alter what data gets read or which commands get executed.
 
-Bài học thuộc chương **Bảo mật** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Nội dung dựa trên kiến thức về inventory, kết nối, playbook, module, Jinja2, roles, collections, Vault và vận hành nhiều máy. Mục tiêu là đánh giá **ai kiểm soát từng đầu vào, đoạn mã nào được chạy ở đâu, mã đó có quyền gì và dữ liệu nhạy cảm có thể đi đến đâu**.
+This lesson belongs to the **Security** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. It builds on inventory, connections, playbooks, modules, Jinja2, roles, collections, Vault, and multi-host operations. The goal is to evaluate **who controls each input, what code runs where, what permissions that code holds, and where sensitive data can flow**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu đầu vào, biểu thức Jinja2, template, lookup, filter và plugin thực thi.
-- Vẽ luồng dữ liệu từ inventory/SCM/API tới controller, managed node, logs và file đích.
-- Giải thích vì sao lookup `file`, `env` và đặc biệt `pipe` phải được đánh giá theo quyền của controller/EE.
-- Nhận diện rủi ro khi tên template, đường dẫn, host pattern, lệnh hoặc tên plugin bị điều khiển bởi nguồn không tin cậy.
-- Thiết kế các biện pháp như allowlist, cấu trúc dữ liệu cố định, `command.argv`, `!unsafe`, `no_log`, phân quyền và kiểm duyệt dependencies.
-- Xác định giới hạn của Ansible Vault, `--check`, YAML lint và FQCN đối với bảo mật.
+- Distinguish input data, Jinja2 expressions, templates, lookups, filters, and executable plugins.
+- Trace data flows from inventory/SCM/APIs to the controller, managed nodes, logs, and target files.
+- Explain why `file`, `env`, and especially `pipe` lookups must be evaluated under the controller/EE's privileges.
+- Identify risks when template names, file paths, host patterns, commands, or plugin names are controlled by untrusted sources.
+- Design safeguards such as allowlists, fixed data structures, `command.argv`, `!unsafe`, `no_log`, authorization boundaries, and dependency vetting.
+- Define the limits of Ansible Vault, `--check`, YAML linting, and FQCNs with respect to security.
 
-## 1. Ranh giới tin cậy là gì?
+## 1. What Is a Trust Boundary?
 
-**Ranh giới tin cậy (trust boundary)** là nơi dữ liệu hoặc mã từ một bên có mức quyền thấp hơn được đưa vào một thành phần có mức quyền cao hơn. Câu hỏi không đơn giản là “đầu vào có hợp lệ về YAML không?”, mà là “đầu vào này có thể khiến hệ thống thực hiện một hành vi mà chủ sở hữu quyền cao hơn không chủ đích cho phép không?”.
+A **trust boundary** is where data or code from a lower-privilege party enters a component operating at a higher privilege level. The question is not simply "is the input valid YAML?"—it is "can this input cause the system to perform an action that the higher-privilege owner did not intentionally authorize?"
 
-Trong Ansible, ví dụ về ranh giới:
+Examples of trust boundaries in Ansible:
 
-- Nội dung của pull request từ cộng tác viên đi vào playbook do runner production thực thi.
-- Biến inventory lấy từ cloud tags hoặc CMDB đi vào Jinja2 và tạo đường dẫn file/lệnh.
-- Tên file được người dùng nhập đi vào `lookup('file', ...)` trên controller.
-- Một collection được tải từ registry đi vào **plugin search path** của EE có quyền tiếp cận credentials.
-- Giá trị bí mật được giải mã từ Vault đi vào một template, module, callback hoặc CI log.
+- Contents of a contributor pull request entering a playbook executed by a production runner.
+- Inventory variables sourced from cloud tags or a CMDB entering Jinja2 and constructing file paths or commands.
+- A user-supplied filename passed into `lookup('file', ...)` on the controller.
+- A collection downloaded from a registry entering the **plugin search path** of an EE that has credential access.
+- A secret decrypted from Vault flowing into a template, module, callback, or CI log.
 
 ```mermaid
 flowchart LR
-    U["Nguồn đầu vào<br/>SCM, inventory, API, survey, extra vars"] --> V["Biến + biểu thức Jinja2"]
+    U["Input sources<br/>SCM, inventory, API, survey, extra vars"] --> V["Variables + Jinja2 expressions"]
     V --> L["Lookup / filter / template / plugin"]
-    E["Controller / Execution Environment<br/>file, env, token, SSH key, quyền mạng"] --> L
-    L --> A["Task / module / kết nối"]
+    E["Controller / Execution Environment<br/>files, env, tokens, SSH keys, network rights"] --> L
+    L --> A["Task / module / connection"]
     A --> H["Managed hosts"]
-    A --> O["Stdout, callback, log, artifact"]
+    A --> O["Stdout, callbacks, logs, artifacts"]
     L --> O
 ```
 
-Sơ đồ không khẳng định mọi plugin đều có cùng hành vi. Nó cho thấy nơi phải kiểm soát **mã được chạy và dữ liệu được đọc**. Đối với một task dùng plugin trên controller, mức quyền của plugin phụ thuộc vào môi trường thực thi và credential được cấp cho job; nó không được giới hạn tự động theo mức quyền của người đã cung cấp một biến.
+The diagram does not claim every plugin behaves identically. It highlights where **executed code and readable data** must be controlled. For a task using a plugin on the controller, the plugin's privilege level depends on the execution environment and credentials granted to the job; it is not automatically restricted to the privilege level of whoever supplied a variable.
 
-### Bốn câu hỏi khi phân tích một biểu thức
+### Four questions when analyzing an expression
 
-1. **Ai kiểm soát nó?** Người sửa được Git? Người đặt `-e`? Nguồn cloud tag? Một service account? Người duyệt release?
-2. **Nó được diễn giải như thế nào?** Là một chuỗi dữ liệu thuần, biểu thức Jinja2, đường dẫn, tên plugin, lệnh shell hay nội dung YAML mà Ansible sẽ parse?
-3. **Nó chạy ở đâu, với quyền gì?** Controller/EE, managed node, bộ điều khiển cloud API hay tiến trình ngoài Ansible?
-4. **Hậu quả có thể quan sát được?** Đọc file trên controller, thay đổi host, rò rỉ vào log, gọi API bên ngoài hay ghi đè cấu hình?
+1. **Who controls it?** Someone with Git write access? Whoever sets `-e`? Cloud tag sources? A service account? A release approver?
+2. **How is it interpreted?** As a plain data string, a Jinja2 expression, a path, a plugin name, a shell command, or YAML content that Ansible will parse?
+3. **Where does it run, and with what privileges?** Controller/EE, managed node, cloud API controller, or a process outside Ansible?
+4. **What are the observable consequences?** Reading controller files, modifying hosts, leaking into logs, calling external APIs, or overwriting configurations?
 
-Không thể trả lời đầy đủ bằng việc chỉ nhìn file playbook. Cần biết ai được sửa repository, job chạy dưới danh tính nào, các collection được nạp từ đâu và hệ thống nào giữ bí mật.
+You cannot answer these fully just by reading the playbook file. You must know who can edit the repository, which identity runs the job, where collections are loaded from, and what system holds secrets.
 
-## 2. Phân loại nguồn dữ liệu theo độ tin cậy
+## 2. Classifying Data Sources by Trust Level
 
-| Nguồn đầu vào | Ví dụ | Có thể tin cậy đến đâu? |
+| Input Source | Example | How Much Can It Be Trusted? |
 | --- | --- | --- |
-| Mã playbook/role trên branch được bảo vệ | `roles/web/tasks/main.yml` đã review | Chỉ tin trong phạm vi quy trình review và quyền sửa branch thực sự được cưỡng chế. |
-| Inventory lưu trong SCM | Tên host, biến `app_port`, `profile` | Có thể bị sửa qua PR; cần kiểm tra đầu vào ngay cả khi YAML hợp lệ. |
-| Dynamic inventory từ cloud API | Tags, hostnames, metadata | Cloud account có thể có nhiều người/quy trình sửa tags; không coi tags là mã tin cậy. |
-| Extra vars hoặc AWX survey | `deployment_env`, `config_profile` | Người có quyền launch có thể kiểm soát giá trị; không mặc định được quyền chọn đường dẫn/plugin tùy ý. |
-| Bí mật do Vault/secret manager cấp | `db_password`, token API | Giá trị được xác thực/cấp phát theo chính sách, nhưng vẫn phải bảo vệ cách sử dụng và đầu ra. |
-| Template từ collection bên thứ ba | `.j2`, filter plugin, lookup plugin | Là mã hoặc dữ liệu có thể được diễn giải; cần kiểm duyệt nguồn và phiên bản. |
-| Giá trị trả về từ một task | `register`, output của command/API | Có thể chứa dữ liệu bên ngoài, nội dung không kiểm soát hoặc secret; không tự “sạch” chỉ vì ở trong biến Ansible. |
+| Playbook/role code on a protected branch | Reviewed `roles/web/tasks/main.yml` | Trusted only to the extent that review workflows and branch write restrictions are actually enforced. |
+| Inventory stored in SCM | Hostnames, `app_port`, `profile` vars | May be modified via PRs; validate inputs even when YAML is valid. |
+| Dynamic inventory from cloud APIs | Tags, hostnames, metadata | Multiple users or processes may edit cloud tags; never treat tags as trusted code. |
+| Extra vars or AWX surveys | `deployment_env`, `config_profile` | Whoever has launch permissions controls values; should not arbitrarily pick paths or plugins. |
+| Secrets supplied by Vault/secret manager | `db_password`, API tokens | Values are authenticated/issued per policy, yet their usage and outputs must still be protected. |
+| Templates from third-party collections | `.j2`, filter plugins, lookup plugins | Executable code or interpretable data; requires source and version vetting. |
+| Values returned from tasks | `register`, command/API output | May contain external data, uncontrolled strings, or secrets; not automatically "clean" just because it is in an Ansible variable. |
 
-**Đặc biệt:** mức độ tin cậy không chỉ phụ thuộc nơi lưu. Một file YAML có mặt trong repository nội bộ vẫn có thể do PR chưa review tạo ra. Ngược lại, một giá trị từ API đáng tin về danh tính vẫn có thể chứa ký tự đặc biệt hoặc không đáp ứng hợp đồng dữ liệu của task.
+**Key point:** trust depends on more than storage location. A YAML file inside an internal repository could still originate from an unreviewed PR. Conversely, a value from an identity-verified API might still contain special characters or violate the task's data contract.
 
-## 3. Lookup chạy ở đâu và có quyền gì?
+## 3. Where Do Lookups Run and What Privileges Do They Have?
 
-Lookup plugin được dùng trong biểu thức Jinja2 để lấy dữ liệu từ nguồn bên ngoài biểu thức. Các lookup thường được **thực thi trên controller** (hoặc môi trường EE nơi Ansible đang chạy), không phải trên managed host như một module Linux thông thường.
+Lookup plugins are used inside Jinja2 expressions to fetch data from external sources. Lookups normally **execute on the controller** (or inside the EE where Ansible is running), not on the managed host like a typical Linux module.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
-- name: Minh họa lookup chạy ở phía controller
+- name: Illustrate a lookup running on the controller side
   hosts: localhost
   connection: local
   gather_facts: false
@@ -79,66 +79,66 @@ Ví dụ:
     sample_path: "{{ playbook_dir }}/data/message.txt"
 
   tasks:
-    - name: Đọc tệp ở phía controller bằng lookup
+    - name: Read a controller-side file with lookup
       ansible.builtin.set_fact:
         sample_text: "{{ lookup('ansible.builtin.file', sample_path) }}"
 
-    - name: Chỉ thông báo số ký tự, không in dữ liệu nguồn
+    - name: Report only character count without printing source data
       ansible.builtin.debug:
-        msg: "Đã đọc {{ sample_text | length }} ký tự từ dữ liệu lab."
+        msg: "Read {{ sample_text | length }} characters from lab data."
 ```
 
-Playbook giả định `data/message.txt` đã được tạo tại thư mục bên cạnh playbook. Dù `hosts` đổi thành một máy từ xa, `lookup('ansible.builtin.file', ...)` vẫn đọc **đường dẫn trên controller/EE**. Nó không tương đương với module `ansible.builtin.slurp` hoặc một task đọc file trên managed node.
+The playbook assumes `data/message.txt` has already been created next to the playbook. Even if `hosts` were changed to a remote machine, `lookup('ansible.builtin.file', ...)` would still read a **path on the controller/EE**. It is not equivalent to the `ansible.builtin.slurp` module or a task reading files on the managed node.
 
-### Một số lookup thường gặp
+### Some common lookups
 
-| Lookup | Nguồn dữ liệu hoặc tác động | Ranh giới cần xem |
+| Lookup | Data Source or Effect | Boundary to Inspect |
 | --- | --- | --- |
-| `ansible.builtin.file` | Đọc nội dung file trên controller | Đường dẫn có bị điều khiển từ biến không? File có chứa bí mật? |
-| `ansible.builtin.env` | Đọc biến môi trường của tiến trình Ansible | EE/runner đang chứa credentials hoặc metadata gì? |
-| `ansible.builtin.pipe` | Thực thi lệnh và lấy output ở phía controller | Chuỗi lệnh được dựng từ nguồn nào, có ký tự shell hoặc tác động phụ không? |
-| `ansible.builtin.password` | Có thể quản lý mật khẩu được sinh/lưu trong file cục bộ | File đầu ra nằm đâu, ai đọc được, có được dọn đúng không? |
-| Lookup của collection khác | API, secret store, file hoặc dịch vụ tùy plugin | Mã plugin và phạm vi credential được cấp có được kiểm duyệt không? |
+| `ansible.builtin.file` | Reads file contents on the controller | Is the path controlled by a variable? Does the file hold secrets? |
+| `ansible.builtin.env` | Reads environment variables of the Ansible process | What credentials or metadata exist in the EE/runner? |
+| `ansible.builtin.pipe` | Executes a command and captures output on the controller | Where is the command string built from; are there shell chars or side effects? |
+| `ansible.builtin.password` | May manage passwords generated/saved in a local file | Where is the output file located, who can read it, and is it cleaned up? |
+| Collection lookups | APIs, secret stores, files, or plugin-specific services | Are the plugin code and granted credential scopes vetted? |
 
-Không nên dựa vào tên “lookup” để kết luận nó là thao tác **chỉ đọc**. Một lookup/plugin có thể thực thi mã, gọi mạng hoặc có tác động phụ tùy cách triển khai. Nếu collection chứa plugin tùy biến, mã của plugin cần được xem như một phần của cơ sở mã tin cậy.
+Never assume from the name "lookup" that an operation is **read-only**. Depending on implementation, a lookup/plugin can execute code, make network calls, or produce side effects. If a collection ships custom plugins, plugin code must be treated as part of the trusted codebase.
 
-### 3.1. Nguy cơ với `env`
+### 3.1. Risks with `env`
 
-Ví dụ đọc biến không nhạy cảm:
+Example reading a non-sensitive variable:
 
 ```yaml
-- name: Đọc nhãn môi trường được runner cấp
+- name: Read an environment label supplied by the runner
   ansible.builtin.debug:
     msg: >-
-      Nhãn build: {{
+      Build label: {{
         lookup('ansible.builtin.env', 'BUILD_LABEL', default='local')
       }}
 ```
 
-Giá trị trả về nằm trong môi trường của **controller/EE**, không phải biến môi trường của dịch vụ đang chạy trên managed host. Nếu job được cấp token hoặc mật khẩu qua environment, lookup/plugin chạy trong cùng phạm vi có thể có cơ hội đọc những biến mà tiến trình được phép truy cập.
+The returned value comes from the **controller/EE's** environment, not environment variables of services running on managed hosts. If a job is given tokens or passwords via environment variables, lookups or plugins executing in the same scope can read whatever variables the process can access.
 
-Không in `env` vô chọn lọc, không đưa secret vào debug và không đặt tất cả credentials của mọi môi trường chung một runner rồi chỉ dựa vào một nhãn `deployment_env`.
+Do not dump `env` indiscriminately, never print secrets in debug output, and do not place credentials for all environments on a single shared runner relying solely on a `deployment_env` label.
 
-### 3.2. Nguy cơ với `pipe`
+### 3.2. Risks with `pipe`
 
-Biểu thức sau minh họa một anti-pattern:
+The following expression illustrates an anti-pattern:
 
 ```yaml
-# KHÔNG dùng mô hình này với giá trị do người dùng kiểm soát.
+# DO NOT use this pattern with user-controlled values.
 report: "{{ lookup('ansible.builtin.pipe', 'some-tool --name ' ~ report_name) }}"
 ```
 
-Nếu `report_name` đến từ survey, dynamic inventory hoặc một nguồn chưa được kiểm tra, nó có thể làm thay đổi cách chuỗi lệnh được xử lý. Đặc biệt, `pipe` thực thi lệnh **trên controller**, nơi có thể có quyền/credential nhạy cảm hơn nhiều managed node. Đưa chuỗi từ nguồn không tin cậy thẳng vào lệnh là một nguy cơ **command injection**.
+If `report_name` comes from a survey, dynamic inventory, or unvalidated source, it can alter how the command string is parsed. Worse, `pipe` executes commands **on the controller**, which often holds far more sensitive credentials and permissions than many managed nodes. Concatenating untrusted input directly into a command creates a **command injection** risk.
 
-**Cách xử lý ưu tiên:** không dùng `pipe` cho tác vụ có thể thực hiện bằng module khai báo trạng thái, lookup chuyên biệt với tham số tách biệt hoặc một bước đã được thiết kế để không diễn giải input thành lệnh. Nếu bắt buộc gọi chương trình, hãy xác định trước danh sách thao tác cho phép, kiểm tra kiểu dữ liệu, tránh shell và dùng tham số tách biệt khi công cụ hỗ trợ.
+**Preferred handling:** do not use `pipe` for tasks achievable with a declarative module, a specialized lookup with separated parameters, or a step designed not to interpret input as commands. If invoking an external program is unavoidable, predefine an allowlist of operations, validate types, avoid shells, and pass separated arguments when supported.
 
-Không coi thao tác `| quote` đơn lẻ là cơ chế bảo mật hoàn chỉnh cho mọi chuỗi lệnh. Nó hỗ trợ quoting đối số trong những trường hợp phù hợp, nhưng không sửa được thiết kế cho phép người dùng chọn chương trình, shell snippet hoặc tùy ý thao tác trên controller.
+Do not treat `| quote` alone as a complete security control for arbitrary command strings. It quotes arguments properly in suitable contexts, but cannot fix designs that let users choose programs, shell snippets, or arbitrary controller operations.
 
-## 4. Jinja2 template không tự biến dữ liệu lạ thành đáng tin cậy
+## 4. Jinja2 Templates Do Not Turn Untrusted Data into Trusted Data
 
-Jinja2 được dùng để thay biến trong YAML, kết xuất file cấu hình và xử lý biểu thức. Trong Ansible, nhiều giá trị như `{{ app_port }}`, `{{ lookup(...) }}` hay `{{ hostvars[...] }}` được đánh giá khi task chuẩn bị tham số. Template `.j2` thường được **render ở phía controller**, sau đó nội dung được chuyển đến đích theo module hoặc action tương ứng.
+Jinja2 is used to substitute variables in YAML, render configuration files, and evaluate expressions. In Ansible, values like `{{ app_port }}`, `{{ lookup(...) }}`, or `{{ hostvars[...] }}` are evaluated as task arguments are prepared. `.j2` templates are normally **rendered on the controller**, after which contents are sent to targets by the corresponding module or action.
 
-Ví dụ template thông thường:
+Example of a standard template:
 
 **`templates/service.conf.j2`**
 
@@ -148,40 +148,40 @@ port={{ service_port }}
 log_level={{ service_log_level }}
 ```
 
-Nếu `service_port` hay `service_log_level` đến từ nguồn không tin cậy, không nên đưa thẳng vào file cấu hình rồi giả định ứng dụng sẽ từ chối đầu vào không hợp lệ. Jinja2 chỉ chuyển dữ liệu thành văn bản; **nó không tự kiểm tra hợp đồng của ứng dụng đích**.
+If `service_port` or `service_log_level` comes from an untrusted source, do not inject it straight into a config file assuming the application will reject invalid input. Jinja2 simply turns data into text; **it does not validate the target application's contract**.
 
-### 4.1. Đầu vào chưa kiểm tra có thể thay đổi cấu trúc file
+### 4.1. Unchecked input can alter file structure
 
-Giả sử ứng dụng dùng định dạng `key=value`. Biến `service_log_level` nhận một chuỗi có ký tự xuống dòng. Khi render, giá trị có thể tạo thêm dòng cấu hình ngoài ý định. Đây không nhất thiết là lỗ hổng của Jinja2, mà là việc không xác định **ngữ pháp dữ liệu đầu vào** trước khi đưa nó vào ngôn ngữ cấu hình khác.
+Suppose an application uses a `key=value` format. The `service_log_level` variable receives a string containing a newline character. Upon rendering, that value can inject unintended configuration lines. This is not necessarily a bug in Jinja2—it is a failure to enforce the **input data grammar** before inserting data into another configuration language.
 
-Ưu tiên:
+Prefer:
 
-1. Kiểm tra `service_log_level` thuộc allowlist như `debug`, `info`, `warn`, `error`.
-2. Kiểm tra port là số nguyên trong khoảng được phép.
-3. Sử dụng bộ sinh cấu hình/module chuyên biệt nếu có, thay vì tự ghép văn bản phức tạp.
-4. Khi tạo JSON, dùng `to_json` hoặc `to_nice_json` trên cấu trúc dữ liệu phù hợp thay vì ghép dấu ngoặc và dấu nháy thủ công.
-5. Khi đưa dữ liệu vào shell, tránh shell hoặc dùng `argv`, không nhầm escaping của JSON với escaping của shell.
+1. Validating `service_log_level` against an allowlist such as `debug`, `info`, `warn`, `error`.
+2. Validating ports as integers within an allowed range.
+3. Using dedicated configuration generators/modules when available instead of manual string assembly.
+4. When generating JSON, using `to_json` or `to_nice_json` on proper data structures instead of concatenating brackets and quotes manually.
+5. When passing data to commands, avoiding shells or using `argv`, and never confusing JSON escaping with shell escaping.
 
-Ví dụ kiểm tra đầu vào trong playbook:
+Example of validating input in a playbook:
 
 ```yaml
 ---
-- name: Kiểm tra biến cấu hình trước khi tạo file
+- name: Validate configuration variables before creating file
   hosts: app
   gather_facts: false
 
   pre_tasks:
-    - name: Ràng buộc giá trị đầu vào
+    - name: Constrain input values
       ansible.builtin.assert:
         that:
           - service_log_level in ['debug', 'info', 'warn', 'error']
           - service_port is integer
           - service_port >= 1024
           - service_port <= 65535
-        fail_msg: "Cấu hình dịch vụ không thỏa hợp đồng đầu vào."
+        fail_msg: "Service configuration violates input contract."
 
   tasks:
-    - name: Triển khai cấu hình qua template
+    - name: Deploy configuration via template
       ansible.builtin.template:
         src: service.conf.j2
         dest: /etc/example-app/service.conf
@@ -191,23 +191,23 @@ Ví dụ kiểm tra đầu vào trong playbook:
       become: true
 ```
 
-Đây là ví dụ khái niệm; `service_port is integer` chỉ thành công nếu biến thực sự có kiểu số nguyên, không phải chuỗi `"8080"`. Nếu nguồn inventory cung cấp chuỗi, cần chuyển đổi **có kiểm tra** theo hợp đồng, tránh dùng phép ép kiểu che đầu vào sai. Trong production nên xác minh thêm sự hiện diện của biến, file đích, cú pháp ứng dụng và readiness sau thay đổi.
+This is a conceptual example; `service_port is integer` succeeds only if the variable actually has an integer type, not the string `"8080"`. If an inventory source supplies strings, perform **validated conversion** per contract rather than blind type casts that mask malformed inputs. In production, also verify variable presence, target file state, application syntax, and post-change readiness.
 
-### 4.2. Template path cũng là một đầu vào nhạy cảm
+### 4.2. Template paths are also sensitive inputs
 
 Anti-pattern:
 
 ```yaml
-# Không cho người dùng tự chọn đường dẫn template tùy ý.
-- name: Tạo cấu hình
+# Do not let users choose arbitrary template paths.
+- name: Create configuration
   ansible.builtin.template:
     src: "{{ requested_template }}"
     dest: /etc/example-app/service.conf
 ```
 
-Nếu `requested_template` do người gọi job hoặc dữ liệu inventory điều khiển, phạm vi tệp template được chọn có thể vượt khỏi thiết kế mong muốn, tùy đường tìm kiếm và cách xử lý đường dẫn. Đừng cho rằng chỉ vì tên cuối có `.j2` thì nội dung được bảo đảm an toàn.
+If `requested_template` is controlled by the job caller or inventory data, the chosen template file may fall outside the intended design depending on search paths and path resolution. Never assume that ending with `.j2` guarantees safe contents.
 
-Cách tốt hơn là **chỉ cho chọn một nhãn trong allowlist**, sau đó ánh xạ tới tệp template do repository tin cậy quản lý:
+A better approach is to **allow selecting only a label from an allowlist**, then map it to a template file managed in a trusted repository:
 
 ```yaml
 vars:
@@ -216,13 +216,13 @@ vars:
     hardened: service-hardened.conf.j2
 
 tasks:
-  - name: Chỉ nhận profile đã phê duyệt
+  - name: Accept only approved profiles
     ansible.builtin.assert:
       that:
         - selected_profile is defined
         - selected_profile in ['baseline', 'hardened']
 
-  - name: Tạo cấu hình từ template trong allowlist
+  - name: Create configuration from allowlisted template
     ansible.builtin.template:
       src: "{{ config_profiles[selected_profile] }}"
       dest: /etc/example-app/service.conf
@@ -230,181 +230,181 @@ tasks:
     become: true
 ```
 
-Tuy nhiên, **allowlist bên trong playbook chỉ có ý nghĩa nếu người cấp biến không đồng thời được sửa chính playbook/role hoặc `config_profiles`**. Với job production, kiểm soát Git branch, Job Template, surveys/extra vars và quyền cập nhật Project là một phần của cùng ranh giới.
+However, **an allowlist inside a playbook is only meaningful if the party supplying variables cannot also modify the playbook/role or `config_profiles`**. For production jobs, controls on Git branches, Job Templates, surveys/extra vars, and Project update rights are all part of the same boundary.
 
-### 4.3. Tên file và đích ghi cần được kiểm soát riêng
+### 4.3. Filenames and write destinations must be controlled separately
 
-Một template được chọn an toàn vẫn có thể gây hại nếu `dest` ghép từ biến ngoài:
+Even a safely chosen template can cause harm if `dest` is constructed from an external variable:
 
 ```yaml
-# Không đưa đường dẫn tùy ý từ survey thẳng vào đích ghi.
+# Do not pass arbitrary paths from surveys straight into dest.
 dest: "{{ user_selected_destination }}"
 ```
 
-Nếu playbook chạy `become: true`, khả năng ghi phụ thuộc quyền nâng cấp trên managed node. Đường dẫn do người dùng cung cấp có thể khiến tệp bị ghi ra khỏi thư mục ứng dụng được phép. Hãy dùng đích cố định hoặc chỉ ánh xạ nhãn đã duyệt tới **đường dẫn cụ thể**; tránh cho người dùng tự quyết định cả nguồn template lẫn đích ghi.
+If the playbook runs with `become: true`, write capability depends on escalated rights on the managed node. A user-supplied path could write files outside the permitted application directory. Use a fixed destination or map approved labels only to **specific destinations**; avoid letting users decide both template source and write destination.
 
-## 5. Biểu thức Jinja2 trong dữ liệu không tin cậy
+## 5. Jinja2 Expressions Inside Untrusted Data
 
-Một chuỗi chứa ký tự `{{ ... }}` có thể là **văn bản người dùng muốn lưu nguyên vẹn**, nhưng cũng có hình dạng của một biểu thức Jinja2. Cần phân biệt rõ **mã template mà nhà phát triển chủ động viết** và **văn bản người dùng cung cấp**.
+A string containing `{{ ... }}` may be **literal text a user intends to store verbatim**, yet it shares the syntax of a Jinja2 expression. Clearly distinguish **template code intentionally written by developers** from **user-supplied text**.
 
-Ví dụ dữ liệu chỉ nên được lưu theo nghĩa đen:
+Example of data that must be preserved literally:
 
 ```yaml
 ---
-help_text: !unsafe "Ví dụ cú pháp: {{ name }}"
+help_text: !unsafe "Syntax example: {{ name }}"
 ```
 
-Tag YAML `!unsafe` là một cơ chế Ansible hỗ trợ để đánh dấu giá trị **không nên bị templating trong một số luồng xử lý biến của Ansible**. Nó có ích khi người dùng thực sự muốn giữ chuỗi có dấu `{{ }}` dưới dạng nguyên văn.
+The YAML tag `!unsafe` is an Ansible-supported mechanism to mark values that **should not undergo templating in certain Ansible variable processing flows**. It helps when you genuinely want strings containing `{{ }}` kept verbatim.
 
-Nhưng cần hiểu đúng:
+Understand its limits accurately:
 
-- `!unsafe` **không phải** một sandbox hay hệ thống phân quyền.
-- Nó **không** biến một file template `.j2` không tin cậy thành an toàn.
-- Nó **không** ngăn một plugin tùy biến đọc secrets nếu plugin đó đã được cho thực thi.
-- Nó **không** thay thế validation khi đưa chuỗi sang cú pháp ứng dụng, SQL, shell hoặc định dạng cấu hình khác.
-- Nếu người dùng được sửa cả cách giá trị được sử dụng, họ có thể tìm đường khác để gây tác động.
+- `!unsafe` is **not** a sandbox or authorization system.
+- It **does not** make an untrusted `.j2` template file safe.
+- It **does not** stop a custom plugin from reading secrets if that plugin is allowed to run.
+- It **does not** replace validation when passing strings into application syntax, SQL, shells, or other config formats.
+- If users can also edit how the value is consumed, they can find another route to cause impact.
 
-Không dựa vào việc Ansible có hoặc không đánh giá lại một chuỗi trong mọi trường hợp để chứng minh bảo mật. Hành vi templating còn phụ thuộc loại biến, cách truyền dữ liệu, plugin và phiên bản. Cách bền vững là **không cho nguồn không tin cậy điều khiển mã template được thực thi**, đồng thời kiểm tra dữ liệu trước khi đưa vào các cú pháp khác.
+Do not rely on whether Ansible re-evaluates a string in every edge case to prove security. Templating behavior also depends on variable type, data passing paths, plugins, and versions. The durable approach is to **never let untrusted sources control executed template code**, while validating data before passing it to other syntaxes.
 
-### Jinja2 `raw` cũng không phải biện pháp phân quyền
+### Jinja2 `raw` is also not an authorization boundary
 
-Trong file `.j2`, có thể dùng:
+Inside a `.j2` file, you can use:
 
 ```jinja2
 {% raw %}
-Ví dụ cho người đọc: {{ user_name }}
+Example for readers: {{ user_name }}
 {% endraw %}
 ```
 
-`raw` nói với Jinja2 không diễn giải biểu thức nằm trong đoạn đó của **template tin cậy**. Nó không cho phép bạn an toàn nạp một template hoàn toàn do người khác viết để thực thi trong job giữ credential production.
+`raw` tells Jinja2 not to interpret expressions within that block of a **trusted template**. It does not allow you to safely load an entire template written by someone else and execute it in a job holding production credentials.
 
-## 6. Plugin là mã thực thi, không đơn thuần là dữ liệu
+## 6. Plugins Are Executable Code, Not Mere Data
 
-Trong hệ sinh thái Ansible, nhiều loại plugin có thể được nạp trong quá trình xử lý playbook:
+Across the Ansible ecosystem, many plugin types can be loaded during playbook execution:
 
-| Loại | Vai trò thường gặp | Điều cần đánh giá |
+| Type | Common Role | What to Evaluate |
 | --- | --- | --- |
-| **Lookup plugin** | Đọc file, môi trường, secret/API hoặc thực hiện thao tác khác từ biểu thức | Quyền trên controller/EE, dữ liệu ngoài, tác động phụ |
-| **Filter/test plugin** | Xử lý dữ liệu Jinja2 | Là mã Python được nạp; không mặc định vô hại |
-| **Action plugin** | Điều phối logic ở phía controller cho task | Quyền truy cập file, secrets, kết nối, tham số |
-| **Connection plugin** | Thiết lập cách trao đổi với managed host | Danh tính, khóa, host verification, đích kết nối |
-| **Inventory plugin** | Tạo host/group từ nguồn tĩnh/động | Query cloud, nguồn API, tên host và biến bị điều khiển |
-| **Vars plugin** | Bổ sung nguồn biến cho playbook | Nguồn dữ liệu, precedence, khả năng ghi đè |
-| **Callback plugin** | Ghi nhận/trình bày kết quả job | Secrets trong output, điểm đến log/telemetry |
-| **Module bên thứ ba** | Quản lý tài nguyên trên host/API | Nơi thực thi module, phạm vi thay đổi, nguồn package |
+| **Lookup plugin** | Reads files, env, secrets/APIs, or runs other actions from expressions | Privileges on controller/EE, external data, side effects |
+| **Filter/test plugin** | Processes Jinja2 data | Loaded Python code; not harmless by default |
+| **Action plugin** | Coordinates controller-side logic for tasks | File access, secrets, connections, parameters |
+| **Connection plugin** | Establishes communication with managed hosts | Identity, keys, host verification, target destinations |
+| **Inventory plugin** | Generates hosts/groups from static/dynamic sources | Cloud queries, API sources, controlled hostnames and vars |
+| **Vars plugin** | Supplies additional variable sources to playbooks | Data origins, precedence, override potential |
+| **Callback plugin** | Records/displays job results | Secrets in output, log/telemetry destinations |
+| **Third-party module** | Manages resources on hosts/APIs | Where module executes, change scope, package origin |
 
-Không phải mọi thành phần này đều chạy ở cùng nơi: nhiều module Linux chạy trên managed node, còn lookup/filter/action và phần điều phối plugin thường chạy trên controller/EE. Các thiết bị mạng và module cloud có mô hình thực thi khác. **Muốn biết tác động phải tra chính module/plugin và môi trường được sử dụng**, không chỉ dựa vào tên module.
+Not all of these run in the same place: many Linux modules execute on managed nodes, while lookups, filters, action plugins, and plugin orchestration typically run on the controller/EE. Network devices and cloud modules have different execution models. **To know the impact, inspect the specific module/plugin and runtime environment**, not just the module name.
 
-### 6.1. Rủi ro chuỗi cung ứng collections
+### 6.1. Supply chain risks in collections
 
-Ví dụ playbook dùng:
+Example playbook usage:
 
 ```yaml
-- name: Thao tác bằng module thuộc collection ngoài
+- name: Operate via a module from an external collection
   acme.platform.configure_service:
     name: example
     state: present
 ```
 
-Tên `acme.platform.configure_service` là minh họa. Vì collection chứa mã, việc cài collection mới hoặc nâng phiên bản mà không kiểm tra có thể khiến job thực thi một implementation khác. Trên controller/EE có secrets và network access, một plugin độc hại hoặc bị xâm phạm có thể tạo ra hậu quả lớn.
+The name `acme.platform.configure_service` is illustrative. Because collections contain executable code, installing a new collection or upgrading without review can cause jobs to run a different implementation. On a controller/EE holding secrets and network access, a malicious or compromised plugin can have major consequences.
 
-Biện pháp:
+Safeguards:
 
-1. Chỉ dùng collection từ nguồn được phép, xác minh publisher và cơ chế phân phối theo chính sách.
-2. **Pin phiên bản** dependency và Execution Environment; review thay đổi dependency như thay đổi source code.
-3. Kiểm soát `ANSIBLE_COLLECTIONS_PATH`, plugin paths, `ansible.cfg` và các đường tìm kiếm để tránh nạp mã từ vị trí không được phê duyệt.
-4. Dùng FQCN để giảm nhầm tên module/plugin, nhưng **FQCN không bảo đảm nội dung mã của collection đáng tin**.
-5. Kiểm soát quyền sửa artifact, image registry, runner và cách build EE; kiểm tra provenance/scan theo khả năng tổ chức.
-6. Không cấp credential production cho workflow chạy mã pull request chưa được kiểm duyệt.
+1. Use collections only from approved sources, verifying publishers and distribution channels per policy.
+2. **Pin versions** of dependencies and Execution Environments; review dependency changes like source code changes.
+3. Control `ANSIBLE_COLLECTIONS_PATH`, plugin paths, `ansible.cfg`, and search paths so code is not loaded from unapproved locations.
+4. Use FQCNs to reduce module/plugin name collisions, recognizing **FQCNs do not guarantee a collection's code is trustworthy**.
+5. Control write permissions on artifacts, image registries, runners, and EE builds; inspect provenance/scans per organizational capability.
+6. Never supply production credentials to workflows running unreviewed pull request code.
 
-### 6.2. Plugin path là một ranh giới kỹ thuật
+### 6.2. Plugin paths are a technical boundary
 
-Ansible có nhiều cách phát hiện plugins/collections, bao gồm đường dẫn cấu hình và môi trường. Nếu một thư mục do người ít quyền ghi được nhưng lại nằm trong plugin search path của job production, họ có thể có cơ hội đưa mã vào quá trình thực thi.
+Ansible discovers plugins/collections through multiple mechanisms, including configured paths and environment variables. If a directory writable by a low-privilege user sits on a production job's plugin search path, that user may be able to inject code into execution.
 
-Vì vậy kiểm tra không chỉ `requirements.yml`, mà cả:
+Therefore check not only `requirements.yml`, but also:
 
-- `ansible.cfg` được job sử dụng có xuất xứ tin cậy không?
-- Có biến môi trường hoặc đường dẫn plugin nào bị người gọi job ghi đè không?
-- Execution Environment có được build/push từ pipeline được kiểm duyệt không?
-- Workspace chứa plugin hoặc collection có bị chia sẻ với job không tin cậy không?
-- Cùng một FQCN có thể được nạp từ nguồn cũ hoặc sai nơi trong runner không?
+- Does the `ansible.cfg` used by the job come from a trusted origin?
+- Can environment variables or plugin paths be overridden by the job caller?
+- Was the Execution Environment built/pushed by a vetted pipeline?
+- Is a workspace holding plugins or collections shared with untrusted jobs?
+- Could the same FQCN be loaded from an older or wrong location on the runner?
 
-Một job báo `ansible --version` đúng không chứng minh plugin search paths an toàn. Cần kiểm tra cấu hình hiệu lực và provenance của artifact thực thi.
+A job reporting the expected `ansible --version` does not prove plugin search paths are secure. Inspect the effective configuration and execution artifact provenance.
 
-## 7. Phân biệt quyền của người cung cấp dữ liệu và quyền của job
+## 7. Separating Data Provider Permissions from Job Permissions
 
-Trường hợp rất quan trọng trong CI/CD và AWX/Controller:
+A critical scenario in CI/CD and AWX/Controller:
 
 ```text
-Người A: được mở pull request, không có quyền production
-Người B: có quyền phê duyệt merge hoặc release
-Job prod: có Machine credential, Vault password hoặc cloud token
+Person A: allowed to open pull requests, no production privileges
+Person B: allowed to approve merges or releases
+Prod job: holds Machine credential, Vault password, or cloud token
 ```
 
-Nếu workflow production lấy playbook/template/plugin trực tiếp từ PR của A rồi chạy với secrets của job, người A có thể gây ảnh hưởng vượt quyền thông qua **mã được chạy**, dù họ không được xem trực tiếp secret trên giao diện CI.
+If a production workflow pulls playbooks, templates, or plugins directly from Person A's PR and runs them with the job's secrets, Person A can exceed their privileges through **executed code**, even without directly viewing secrets in the CI UI.
 
 ```mermaid
 flowchart TD
-    PR["PR / dependency chưa tin cậy"] --> REV{"Review, policy và phiên bản cố định?"}
-    REV -->|Không| TEST["Chạy thử cô lập, không cấp secrets prod"]
-    REV -->|Có| MAIN["Artifact hoặc commit đã duyệt"]
-    MAIN --> APPROVE{"Cổng phê duyệt production"}
-    APPROVE -->|Đạt| PROD["Runner / EE có quyền production"]
-    PROD --> JOB["Thực thi playbook + plugin"]
+    PR["Untrusted PR / dependency"] --> REV{"Reviewed, policy-compliant, pinned?"}
+    REV -->|No| TEST["Test isolated, no prod secrets granted"]
+    REV -->|Yes| MAIN["Approved artifact or commit"]
+    MAIN --> APPROVE{"Production approval gate"}
+    APPROVE -->|Pass| PROD["Runner / EE with production rights"]
+    PROD --> JOB["Execute playbook + plugins"]
 ```
 
-**Nguyên tắc:** kiểm soát **mã được phép chạy** và **dữ liệu được phép truyền vào mã đó**. Chỉ ẩn password khỏi người sửa code là chưa đủ nếu họ có thể làm job được cấp quyền chạy logic không được duyệt.
+**Principle:** control both **which code is allowed to run** and **which data is allowed into that code**. Simply hiding passwords from code authors achieves little separation if they can make a privileged job run unapproved logic.
 
-### Quyền cần giới hạn theo chức năng
+### Permissions to restrict by role
 
-| Danh tính hoặc đối tượng | Quyền nên xem xét | Rủi ro nếu quá rộng |
+| Identity or Object | Permissions to Review | Risk if Too Broad |
 | --- | --- | --- |
-| Người sửa playbook/role | Quyền mở PR, review, merge | Có thể đưa logic chạy với quyền prod |
-| Người sửa inventory/survey | Chọn host, profile, cấu hình cho phép | Có thể mở rộng đích hoặc điều khiển template path |
-| Người sửa CI workflow | Thay bước job/EE/credential injection | Có thể làm lộ secrets hoặc bỏ qua gate |
-| AWX Job Template editor | Thay Project/Inventory/extra vars/credentials tùy permission | Dẫn job có quyền cao chạy trên đích ngoài phạm vi |
-| Runner/Execution Environment | File, env, network, process, token | Một plugin có thể lợi dụng quyền runner |
-| Managed host user/become | Quyền đọc/ghi trên máy đích | Task nhập sai dữ liệu có thể ghi file quan trọng |
+| Playbook/role editor | PR creation, review, merge rights | Can introduce logic running with prod privileges |
+| Inventory/survey editor | Selecting allowed hosts, profiles, settings | Can expand targets or manipulate template paths |
+| CI workflow editor | Modifying job steps/EE/credential injection | Can expose secrets or bypass gates |
+| AWX Job Template editor | Changing Project/Inventory/extra vars/credentials per role | Can direct a privileged job at out-of-scope targets |
+| Runner/Execution Environment | Files, env, network, processes, tokens | Plugins can abuse runner privileges |
+| Managed host user/become | Read/write rights on target machines | Misdirected tasks can overwrite critical files |
 
-Trong thiết kế mạnh, job dev không được nhận prod secrets; production release phải được gắn commit/collection/EE đã kiểm thử và phê duyệt, đồng thời quyền sửa Job Template không được rộng tới mức vô hiệu hóa chính quy trình phê duyệt.
+In a robust design, dev jobs never receive prod secrets; production releases pin tested and approved commits/collections/EEs, and Job Template edit rights are never broad enough to bypass the approval workflow itself.
 
-## 8. Phân biệt lookup với module chạy trên managed host
+## 8. Distinguishing Lookups from Modules Running on Managed Hosts
 
-Một lỗi tư duy phổ biến là “Ansible đang chạy `hosts: web` nên mọi file và lệnh đều được thực thi trên `web`”. Thực tế cần xét **task cụ thể**.
+A common misconception is "Ansible is running `hosts: web`, so every file and command executes on `web`." In reality, you must examine **each specific task**.
 
 ```yaml
 ---
-- name: So sánh nơi thực thi
+- name: Compare execution locations
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: Đọc file trên controller
+    - name: Read file on controller
       ansible.builtin.set_fact:
         controller_content: >-
           {{ lookup('ansible.builtin.file', playbook_dir ~ '/data/banner.txt') }}
 
-    - name: Kiểm tra file trên managed host
+    - name: Inspect file on managed host
       ansible.builtin.stat:
         path: /etc/example-app/banner.txt
       register: remote_file
 
-    - name: Thông báo kết quả không chứa nội dung file
+    - name: Report result without file contents
       ansible.builtin.debug:
         msg: >-
-          Dữ liệu controller có {{ controller_content | length }} ký tự;
-          file trên host tồn tại: {{ remote_file.stat.exists }}
+          Controller data has {{ controller_content | length }} characters;
+          host file exists: {{ remote_file.stat.exists }}
 ```
 
-Điều kiện của ví dụ: `data/banner.txt` nằm cạnh playbook trên controller, và inventory có group `web` được phép kiểm tra. File lookup **không** tự truy cập `/etc/example-app/banner.txt` của host; task `stat` mới kiểm tra file trên host. `set_fact` lưu một bản của nội dung lookup trong biến host tương ứng; tránh đặt secret vào đó nếu không có chính sách về lưu giữ và log.
+Prerequisites for this example: `data/banner.txt` sits next to the playbook on the controller, and the inventory contains a `web` group authorized for inspection. The file lookup does **not** touch `/etc/example-app/banner.txt` on the host; the `stat` task inspects the remote host file. `set_fact` stores a copy of the lookup's contents in the corresponding host's variables; avoid storing secrets there without retention and logging policies.
 
-Trong một số job, Ansible có thể đánh giá lookup theo từng host trong lúc templating, và plugin được thực thi trong quá trình đó. Không suy ra rằng lookup chỉ chạy một lần cho cả playbook, hay chắc chắn có cache. Nếu lookup có tác động phụ hoặc gọi API tốn phí, thiết kế cách lấy và phân phối dữ liệu rõ ràng.
+In some jobs, Ansible evaluates lookups per host during templating, executing the plugin each time. Never assume a lookup runs only once per playbook or is guaranteed to be cached. If a lookup has side effects or calls costly APIs, design data fetching and distribution explicitly.
 
-## 9. Lab an toàn: dùng allowlist, template và lookup trên localhost
+## 9. Safe Lab: Using Allowlists, Templates, and Lookups on Localhost
 
-Để quan sát ranh giới mà không cần SSH, root hay dữ liệu thật, ta tạo một dự án lab **riêng**, chỉ viết vào thư mục `.trust-boundary-lab` cạnh playbook. Mục tiêu là từ một input `selected_profile` chọn **một trong hai template tin cậy**; một lookup chỉ đọc dữ liệu lab cố định.
+To observe boundaries without requiring SSH, root, or real data, create a **dedicated** lab project that writes only to a `.trust-boundary-lab` directory beside the playbook. The goal is to select **one of two trusted templates** from a `selected_profile` input; a lookup reads only fixed lab data.
 
-### 9.1. Cấu trúc
+### 9.1. Structure
 
 ```text
 ansible-trust-lab/
@@ -419,7 +419,7 @@ ansible-trust-lab/
 **`data/banner.txt`**
 
 ```text
-Mẫu dữ liệu lab không chứa bí mật.
+Sample lab data without secrets.
 ```
 
 **`templates/config-baseline.j2`**
@@ -440,7 +440,7 @@ banner={{ safe_banner }}
 
 ```yaml
 ---
-- name: Ví dụ kiểm soát ranh giới dữ liệu và template
+- name: Example controlling data and template boundaries
   hosts: localhost
   connection: local
   gather_facts: false
@@ -454,34 +454,34 @@ banner={{ safe_banner }}
     lab_banner_path: "{{ playbook_dir }}/data/banner.txt"
 
   tasks:
-    - name: Ràng buộc lựa chọn profile theo allowlist
+    - name: Constrain profile selection via allowlist
       ansible.builtin.assert:
         that:
           - selected_profile in ['baseline', 'hardened']
-        fail_msg: "selected_profile phải thuộc allowlist."
+        fail_msg: "selected_profile must belong to the allowlist."
 
-    - name: Đọc tệp dữ liệu do project tin cậy quản lý
+    - name: Read data file managed by trusted project
       ansible.builtin.set_fact:
         safe_banner: "{{ lookup('ansible.builtin.file', lab_banner_path) }}"
 
-    - name: Chuẩn bị thư mục đầu ra riêng cho lab
+    - name: Prepare dedicated output directory for lab
       ansible.builtin.file:
         path: "{{ sandbox_dir }}"
         state: directory
         mode: "0700"
 
-    - name: Tạo file từ template đã được chọn trong allowlist
+    - name: Generate file from allowlist-selected template
       ansible.builtin.template:
         src: "{{ allowed_profiles[selected_profile] }}"
         dest: "{{ sandbox_dir }}/service.conf"
         mode: "0600"
 
-    - name: Kiểm tra file đã tồn tại với quyền thích hợp
+    - name: Verify file exists with expected permissions
       ansible.builtin.stat:
         path: "{{ sandbox_dir }}/service.conf"
       register: generated_config
 
-    - name: Xác minh hậu điều kiện của bài lab
+    - name: Verify lab postconditions
       ansible.builtin.assert:
         that:
           - generated_config.stat.exists
@@ -489,62 +489,62 @@ banner={{ safe_banner }}
           - generated_config.stat.mode == '0600'
 ```
 
-`src` nhận tệp **được ánh xạ từ allowlist**, không nhận đường dẫn tùy ý của người chạy. `dest` là đường dẫn cố định dưới workspace lab. `lookup('file')` chỉ đọc `data/banner.txt` do dự án kiểm soát. Bài lab không có secrets hay quyền nâng cấp.
+`src` receives a file **mapped from an allowlist**, never an arbitrary path from the caller. `dest` is a fixed path inside the lab workspace. `lookup('file')` reads only `data/banner.txt` controlled by the project. The lab uses neither secrets nor privilege escalation.
 
-**Lưu ý quan trọng về nguồn biến:** `selected_profile` được khai báo trong `vars`, trong khi Ansible có quy tắc ưu tiên biến phức tạp và một số nguồn như extra vars có độ ưu tiên cao. Người chạy có thể thử ghi đè `selected_profile` bằng `-e`. Tính an toàn trong ví dụ đến từ **phép kiểm allowlist và không cho input tự chọn path**, không phải từ giả định khai báo dưới `vars` là bất biến. Trong hệ thống thật, người có quyền sửa toàn bộ playbook còn có thể sửa chính `allowed_profiles`, nên cần bảo vệ source code.
+**Important note on variable sources:** `selected_profile` is declared in `vars`, while Ansible has complex variable precedence rules where sources like extra vars hold higher priority. A caller can override `selected_profile` via `-e`. Safety in this example comes from **the allowlist assertion and preventing input from choosing paths**, not from assuming `vars` declarations are immutable. In a real system, anyone who can edit the entire playbook can also edit `allowed_profiles`, so source code must be protected.
 
-### 9.3. Chạy kiểm tra
+### 9.3. Running checks
 
 ```bash
-# Kiểm tra cú pháp, không ghi ra host
+# Syntax check, no host writes
 ansible-playbook -i localhost, safe.yml --syntax-check
 
-# Chọn profile hợp lệ
+# Choose a valid profile
 ansible-playbook -i localhost, safe.yml -e selected_profile=baseline
 
-# Thử profile hợp lệ còn lại
+# Try the other valid profile
 ansible-playbook -i localhost, safe.yml -e selected_profile=hardened
 
-# Thử giá trị ngoài allowlist: playbook phải dừng trước task tạo file
+# Try a value outside the allowlist: playbook must stop before creating files
 ansible-playbook -i localhost, safe.yml -e selected_profile=unknown
 ```
 
-Sau hai lần chạy hợp lệ, xem nội dung `.trust-boundary-lab/service.conf` nếu muốn. Với lần chạy có `unknown`, task `assert` phải thất bại và các task sau không được chạy; **tệp từ những lần chạy hợp lệ trước đó vẫn có thể tồn tại**, không nên nhầm việc file còn tồn tại với việc task tạo file đã chạy trong lần không hợp lệ.
+After the two valid runs, inspect `.trust-boundary-lab/service.conf` if desired. For the `unknown` run, the `assert` task must fail and subsequent tasks must not execute; **the file from earlier valid runs may still exist on disk**, so do not confuse its presence with the file-creation task having run during the invalid execution.
 
-Chỉ dùng thư mục test được kiểm soát và dữ liệu giả. Nếu muốn dọn artifact, xóa riêng `.trust-boundary-lab` sau khi xác định đúng đường dẫn; không dùng task xóa đệ quy trên đường dẫn có thể bị ghi đè từ đầu vào không tin cậy.
+Use only controlled test directories and synthetic data. When cleaning artifacts, delete only `.trust-boundary-lab` after verifying the exact path; never run recursive deletion tasks on paths modifiable by untrusted input.
 
-### Bài lab này chứng minh gì và không chứng minh gì?
+### What does this lab prove and not prove?
 
-**Chứng minh được:** selected profile nằm trong danh sách cho phép, template source không lấy trực tiếp đường dẫn do người dùng cung cấp, quyền file đầu ra được kiểm tra và lookup đọc file controller.
+**Proved:** the selected profile belongs to an allowed list, the template source is not taken directly from a user-supplied path, output file permissions are checked, and the lookup reads a controller file.
 
-**Chưa chứng minh được:** plugin/collection chưa được kiểm toán có an toàn không; pipeline có bảo vệ Git không; không ai khác có quyền sửa workspace không; dữ liệu ứng dụng có an toàn trong mọi định dạng không; job production có quyền tối thiểu không. Đó là các tầng cần kiểm tra riêng.
+**Not proved:** whether unaudited plugins/collections are safe; whether the pipeline protects Git; whether others have workspace write access; whether application data is safe across all formats; or whether production jobs follow least privilege. Those are separate layers requiring independent verification.
 
-## 10. Khi cần chạy lệnh: tránh shell nếu có thể
+## 10. When Commands Must Run: Avoid Shells Whenever Possible
 
-Một task dùng `ansible.builtin.shell` với nội dung ghép chuỗi từ input chưa kiểm tra có thể dẫn đến command injection trên **managed host**. Một lookup `pipe` với chuỗi tương tự lại có thể thực thi trên **controller**. Cả hai đều cần thiết kế phòng vệ, nhưng phạm vi ảnh hưởng khác nhau.
+A task using `ansible.builtin.shell` built by concatenating unchecked input can cause command injection on **managed hosts**. A `pipe` lookup with a similar string can execute on the **controller**. Both require defensive design, though their blast radii differ.
 
-Ví dụ **không khuyến nghị**:
+**Not recommended** example:
 
 ```yaml
-# Anti-pattern: đối số được ghép vào shell command.
-- name: Kiểm tra file theo input chưa tin cậy
+# Anti-pattern: argument concatenated into a shell command.
+- name: Check file using untrusted input
   ansible.builtin.shell: "test -f {{ user_path }}"
   changed_when: false
 ```
 
-Giải pháp tốt nhất khi chỉ cần biết file có tồn tại là module `stat`:
+The best solution when you only need to check file existence is the `stat` module:
 
 ```yaml
-- name: Kiểm tra file cụ thể mà role sở hữu
+- name: Check specific file owned by role
   ansible.builtin.stat:
     path: /etc/example-app/service.conf
   register: service_conf
 ```
 
-Nếu bắt buộc gọi chương trình ngoài, có thể sử dụng `ansible.builtin.command` với `argv` để truyền các tham số **tách biệt**, không thông qua shell:
+If calling an external program is unavoidable, use `ansible.builtin.command` with `argv` to pass arguments **separately**, bypassing the shell:
 
 ```yaml
-- name: Gọi chương trình với đối số đã kiểm tra
+- name: Invoke program with validated arguments
   ansible.builtin.command:
     argv:
       - /usr/bin/stat
@@ -553,11 +553,11 @@ Nếu bắt buộc gọi chương trình ngoài, có thể sử dụng `ansible.
   changed_when: false
 ```
 
-Tuy nhiên, dùng `argv` chỉ loại bỏ lớp diễn giải của shell; nó không chứng minh **đường dẫn, hành động và chương trình được chọn** đã được cấp phép. Một chương trình vẫn có thể diễn giải input thành option hoặc cú pháp riêng. Với đường dẫn do người dùng điều khiển, hãy giới hạn vùng file được phép và kiểm tra input thay vì chỉ dựa vào quoting.
+However, `argv` only removes shell interpretation; it does not prove that **the path, action, and selected program** are authorized. A program may still interpret input as flags or special syntax. For user-controlled paths, restrict allowed directories and validate inputs rather than relying solely on quoting.
 
-## 11. Secrets, Vault và việc rò rỉ qua template hoặc callback
+## 11. Secrets, Vault, and Leakage via Templates or Callbacks
 
-Ansible Vault bảo vệ **nội dung đã mã hóa khi lưu trữ**. Khi playbook cần dùng mật khẩu DB trong template, Ansible phải giải mã giá trị đó:
+Ansible Vault protects **encrypted contents at rest**. When a playbook needs a DB password inside a template, Ansible must decrypt that value:
 
 ```jinja2
 # templates/app.env.j2
@@ -568,7 +568,7 @@ APP_DB_PASSWORD={{ app_db_password }}
 Task:
 
 ```yaml
-- name: Tạo tệp cấu hình có bí mật trên managed host
+- name: Create config file containing secrets on managed host
   ansible.builtin.template:
     src: app.env.j2
     dest: /etc/example-app/app.env
@@ -580,158 +580,158 @@ Task:
   diff: false
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-- Nội dung có thể là bản rõ trên controller trong quá trình render và ở **file đích trên managed host**.
-- `no_log: true` hạn chế đầu ra nhạy cảm của task trong cơ chế log thông thường; nó **không mã hóa file đích** và không phải lớp bảo vệ tuyệt đối trước plugin/tiến trình độc hại.
-- `diff: false` giảm nguy cơ in thay đổi bí mật khi chạy `--diff`.
-- Quyền file `0600` hạn chế người đọc file nếu mô hình user phù hợp; phải xác định ứng dụng có quyền đọc cần thiết.
-- Callback hoặc logger bên ngoài có thể có cơ chế ghi dữ liệu riêng; cần kiểm duyệt và giới hạn quyền của chúng.
+- Contents can exist in plaintext on the controller during rendering and in the **target file on the managed host**.
+- `no_log: true` restricts sensitive task output in standard logging mechanisms; it **does not encrypt the target file** and is not an absolute defense against malicious plugins or processes.
+- `diff: false` reduces the risk of printing secret changes when running `--diff`.
+- `0600` file permissions restrict readers when the user model is appropriate; verify the application actually has the read access it needs.
+- Callbacks or external loggers may record data independently; vet and restrict their privileges.
 
-### Plugin độc hại có thể làm gì?
+### What can a malicious plugin do?
 
-Một plugin được nạp và cho chạy với quyền của controller/EE có thể có cơ hội truy cập file, biến môi trường hoặc kết nối mạng mà tiến trình được phép dùng. Không phải cứ gọi `lookup` là plugin độc hại, nhưng **việc nạp mã không tin cậy vào job đang giữ prod secrets là vượt ranh giới tin cậy**.
+A plugin loaded and executed under the controller/EE's privileges can access files, environment variables, or network connections permitted to that process. Calling `lookup` does not make a plugin malicious, but **loading untrusted code into a job holding prod secrets crosses a trust boundary**.
 
-Vì thế phải đồng thời bảo vệ:
+Therefore, protect all layers simultaneously:
 
-1. **Nguồn mã:** playbook, roles, templates, collections, `ansible.cfg`, plugin paths.
-2. **Môi trường:** runner/EE được cô lập, không chứa bí mật của môi trường không liên quan.
-3. **Đầu vào:** inventory, extra vars, surveys, API data có validation phù hợp.
-4. **Đầu ra:** stdout, callback, artifacts, file đích và backup.
-5. **Quyền triển khai:** ai được launch job, sửa workflow, gắn credential hoặc đổi inventory.
+1. **Code sources:** playbooks, roles, templates, collections, `ansible.cfg`, plugin paths.
+2. **Environment:** isolated runners/EEs containing no secrets from unrelated environments.
+3. **Inputs:** inventory, extra vars, surveys, and API data with proper validation.
+4. **Outputs:** stdout, callbacks, artifacts, destination files, and backups.
+5. **Deployment rights:** who can launch jobs, edit workflows, attach credentials, or change inventories.
 
-## 12. Chuỗi cung ứng và CI: khi nào một PR được phép dùng secrets?
+## 12. Supply Chain and CI: When May a PR Use Secrets?
 
-Giả sử nhóm dùng GitHub Actions hoặc AWX Controller. Một PR từ nhánh không tin cậy có thể thay đổi:
+Suppose a team uses GitHub Actions or AWX Controller. A PR from an untrusted branch can modify:
 
 - `roles/example/tasks/main.yml`
 - `templates/app.env.j2`
-- `requirements.yml` thêm một collection mới
-- `ansible.cfg` hoặc đường dẫn plugin
-- script sinh inventory hoặc bước workflow triển khai
+- `requirements.yml` adding a new collection
+- `ansible.cfg` or plugin paths
+- inventory generator scripts or deployment workflow steps
 
-Không nên chạy phiên bản PR đó trong job đã được cấp mật khẩu Vault production, SSH key prod hay cloud token mạnh. Việc “chỉ chạy `--syntax-check`” hoặc “chỉ chạy Molecule” cũng có thể liên quan đến việc Ansible nạp plugin/config tùy quá trình, nên các công việc đối với mã chưa tin cậy cần chạy trong môi trường **không được cấp prod secrets**, với quyền file/mạng giới hạn.
+Never run that PR revision in a job granted production Vault passwords, prod SSH keys, or powerful cloud tokens. Even "just running `--syntax-check`" or "just running Molecule" can cause Ansible to load plugins or configs depending on the workflow, so checks on untrusted code must execute in an environment **without prod secrets** and with restricted filesystem and network access.
 
-Quy trình đề xuất:
+Recommended workflow:
 
 ```mermaid
 flowchart TD
-    A["PR / input ngoài vùng tin cậy"] --> B["Lint, test, review trong runner cô lập"]
-    B --> C{"Mã, template, dependencies đạt?"}
-    C -->|Không| X["Từ chối hoặc sửa"]
-    C -->|Có| D["Merge vào branch được bảo vệ"]
+    A["PR / input outside trust zone"] --> B["Lint, test, review in isolated runner"]
+    B --> C{"Code, templates, dependencies pass?"}
+    C -->|No| X["Reject or fix"]
+    C -->|Yes| D["Merge to protected branch"]
     D --> E["Build/pin Execution Environment + collections"]
-    E --> F["Phê duyệt release, inventory, đích và artifact"]
-    F --> G["Job prod nhận riêng credentials cần thiết"]
-    G --> H["Canary, health checks, rollout và audit"]
+    E --> F["Approve release, inventory, targets, and artifacts"]
+    F --> G["Prod job receives only required credentials"]
+    G --> H["Canary, health checks, rollout, and audit"]
 ```
 
-**Điểm kiểm soát quan trọng:** quyền của người sửa workflow và người có thể gắn secrets vào job cũng cần được bảo vệ. Cấm người xem secret trực tiếp nhưng cho họ toàn quyền sửa mã được job production chạy thì không tạo được phân tách tin cậy đáng kể.
+**Critical control point:** permissions of workflow editors and anyone able to attach secrets to jobs must also be protected. Forbidding users from viewing secrets directly while letting them edit code run by production jobs creates no meaningful trust separation.
 
-### Checklist review dependency mới
+### New dependency review checklist
 
-| Câu hỏi | Hướng đánh giá |
+| Question | Evaluation Guidance |
 | --- | --- |
-| Collection/plugin có thực sự cần? | Ưu tiên `ansible.builtin` hoặc dependency đã duyệt khi đáp ứng yêu cầu. |
-| Ai phát hành và nguồn ở đâu? | Xác minh nguồn và quy trình phát hành phù hợp. |
-| Phiên bản có cố định? | Pin version, kiểm tra thay đổi khi nâng cấp. |
-| Plugin chạy ở đâu? | Controller/EE hay managed node/API; có thể đọc secrets nào? |
-| Có tác động phụ không? | Ghi file, network call, sửa resource, callback đưa dữ liệu đi nơi khác. |
-| Có thể chọn plugin bằng dữ liệu người dùng? | Không cho nguồn thấp quyền điều khiển plugin name/path trực tiếp. |
-| EE có nhiều quyền hơn nhu cầu? | Tách dev/staging/prod, giới hạn IAM, SSH và egress. |
-| Có test và log đủ an toàn? | Test logic bằng dữ liệu giả, không xuất secrets vào artifact. |
+| Is the collection/plugin really needed? | Prefer `ansible.builtin` or already-approved dependencies when sufficient. |
+| Who publishes it and where is the source? | Verify origin and release process per policy. |
+| Is the version pinned? | Pin exact versions and inspect diffs when upgrading. |
+| Where does the plugin run? | Controller/EE vs. managed node/API; which secrets can it read? |
+| Does it have side effects? | File writes, network calls, resource modifications, callbacks exfiltrating data. |
+| Can user data choose the plugin? | Never let low-privilege inputs control plugin names or paths directly. |
+| Does the EE hold excessive privileges? | Separate dev/staging/prod; restrict IAM, SSH, and egress. |
+| Are tests and logs safe? | Test logic with synthetic data; never emit secrets into artifacts. |
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Sai lầm | Rủi ro | Phương án tốt hơn |
+| Mistake | Risk | Better Alternative |
 | --- | --- | --- |
-| “YAML hợp lệ nên dữ liệu an toàn” | YAML vẫn chứa string dùng làm lệnh/path/biểu thức | Validate hợp đồng dữ liệu và nơi tiêu thụ. |
-| Cho survey chọn `template_src` hoặc `dest` tùy ý | Người gọi có thể hướng đọc/ghi ngoài phạm vi role | Dùng profile allowlist ánh xạ nguồn/đích cố định. |
-| Nối biến vào `shell` hoặc `lookup('pipe')` | Command injection trên host hoặc controller | Dùng module chuyên biệt, `command.argv`, kiểm tra đối số. |
-| In tất cả `hostvars` hoặc environment để debug | Có thể lộ secrets hoặc metadata nhạy cảm | In trường ít nhạy cảm, dùng `no_log` phù hợp. |
-| Coi Ansible Vault là sandbox của plugin | Plugin chạy sau giải mã có thể thấy dữ liệu theo quyền job | Bảo vệ mã nguồn/plugin và quyền EE. |
-| Dùng `!unsafe` để “tin cậy hóa” template bên ngoài | Vẫn là mã không được duyệt nếu nạp template/plugin đó | Không cho template/collection không tin cậy chạy trong job có secrets. |
-| Chỉ pin FQCN, không kiểm tra nguồn collection | Cùng tên không chứng minh mã được phát hành an toàn | Pin artifact/version/provenance và bảo vệ paths. |
-| Chạy PR không review trên runner có prod credentials | Mã không tin cậy chạy ở quyền cao | Tách runner test và runner release, bảo vệ approvals. |
-| Tắt host-key verification để chạy nhanh | Tăng nguy cơ kết nối tới đích không đúng | Quản lý SSH host keys theo chính sách. |
-| Cho extra vars tùy ý ghi đè biến điều khiển bảo mật | Người gọi có thể nới phạm vi nguồn/đích | Cố định cấu hình nhạy cảm trong mã được bảo vệ; giới hạn input. |
-| Tin `--check` hoặc lint là bài kiểm tra an ninh đầy đủ | Không đánh giá được toàn bộ tác động runtime/plugin | Review threat model, kiểm thử môi trường và quyền thật. |
-| Bật `--diff` cho file có secret | Bản rõ có thể đi vào CI output | Dùng `diff: false`, `no_log: true` và log policy. |
+| "Valid YAML means safe data" | YAML strings can still act as commands/paths/expressions | Validate the data contract and where it is consumed. |
+| Letting surveys choose arbitrary `template_src` or `dest` | Callers can direct reads/writes outside role scope | Use a profile allowlist mapping fixed sources/destinations. |
+| Concatenating vars into `shell` or `lookup('pipe')` | Command injection on host or controller | Use dedicated modules, `command.argv`, and validate arguments. |
+| Printing all `hostvars` or env vars to debug | Can leak secrets or sensitive metadata | Print only low-sensitivity fields; apply `no_log` appropriately. |
+| Treating Ansible Vault as a plugin sandbox | Plugins running after decryption see data under job rights | Protect source code/plugins and EE privileges. |
+| Using `!unsafe` to "make external templates trusted" | Loading that template/plugin still runs unapproved code | Never run untrusted templates/collections in jobs holding secrets. |
+| Pinning only FQCN without checking collection origin | Matching names do not prove safe code publication | Pin artifacts/versions/provenance and lock down paths. |
+| Running unreviewed PRs on runners with prod credentials | Untrusted code runs with high privileges | Separate test runners and release runners; protect approvals. |
+| Disabling host-key verification for speed | Increases risk of connecting to wrong destinations | Manage SSH host keys per policy. |
+| Letting extra vars freely override security-control vars | Callers can widen source/destination scopes | Fix sensitive config in protected code; constrain inputs. |
+| Trusting `--check` or lint as a complete security test | Cannot evaluate all runtime/plugin effects | Review threat model, test real environments and privileges. |
+| Enabling `--diff` on files containing secrets | Plaintext can enter CI output | Use `diff: false`, `no_log: true`, and logging policies. |
 
-## 14. Quy trình đánh giá ranh giới tin cậy cho một role
+## 14. Trust-Boundary Review Process for a Role
 
-Khi review role mới hoặc một collection được đưa vào CI, hãy đi theo trình tự:
+When reviewing a new role or adding a collection to CI, follow this sequence:
 
-1. **Liệt kê entry points:** `vars`, `group_vars`, `host_vars`, `extra vars`, survey, dynamic inventory, API, file bên ngoài.
-2. **Đánh dấu nơi diễn giải:** `lookup`, `query`, `filter`, `.j2`, `include_tasks`, `template src`, `shell`, `command`, `uri`, callback và các plugin đặc thù.
-3. **Phân loại đầu vào:** do code tin cậy sở hữu, do người dùng nhập, do API bên ngoài trả về hay là secret được cấp phát.
-4. **Xác định nơi thực thi:** controller/EE, managed host, dịch vụ cloud hoặc thiết bị mạng; nắm quyền filesystem, network, process và credential ở mỗi nơi.
-5. **Khoanh phạm vi dữ liệu:** allowlist giá trị, host group, profile, path và module; tránh input tùy ý chọn file/lệnh/plugin.
-6. **Kiểm tra outputs và side effects:** stdout, log CI, callback, file render, file tạm, backup, tác động lên host.
-7. **Kiểm tra nguồn plugin/dependencies:** pin versions và kiểm tra môi trường load plugin; FQCN chỉ giúp định danh, không phải giấy chứng nhận an toàn.
-8. **Thử tình huống lỗi:** input ngoài allowlist, giá trị thiếu, dấu xuống dòng, đường dẫn sai, plugin không có quyền, secret không được cấp.
-9. **Kiểm tra phân quyền thực:** ai sửa được Project, Job Template, runner, inventory, EE, credentials; đảm bảo PR không tin cậy không chạy với production secrets.
-10. **Lưu bằng chứng và chủ sở hữu:** người phê duyệt, release/commit, phiên bản collection, scope host, job run và kết quả test, không kèm bí mật bản rõ.
+1. **List entry points:** `vars`, `group_vars`, `host_vars`, `extra vars`, surveys, dynamic inventory, APIs, external files.
+2. **Mark interpretation points:** `lookup`, `query`, `filter`, `.j2`, `include_tasks`, `template src`, `shell`, `command`, `uri`, callbacks, and custom plugins.
+3. **Classify inputs:** owned by trusted code, user-entered, returned by external APIs, or issued secrets.
+4. **Determine execution locations:** controller/EE, managed host, cloud service, or network device; identify filesystem, network, process, and credential privileges at each location.
+5. **Constrain data scopes:** allowlist values, host groups, profiles, paths, and modules; prevent arbitrary input from picking files/commands/plugins.
+6. **Inspect outputs and side effects:** stdout, CI logs, callbacks, rendered files, temp files, backups, and host impact.
+7. **Verify plugin/dependency origins:** pin versions and protect plugin loading paths; FQCNs identify names, not security certification.
+8. **Test failure cases:** out-of-allowlist inputs, missing values, newlines, bad paths, unprivileged plugins, missing secrets.
+9. **Audit actual authorization:** who can edit Projects, Job Templates, runners, inventories, EEs, and credentials; verify untrusted PRs never run with production secrets.
+10. **Record evidence and ownership:** approver, release/commit, collection versions, host scope, job runs, and test results—without plaintext secrets.
 
-### Mẫu threat model ngắn
+### Short threat-model template
 
-| Nguồn | Biểu thức/tác vụ | Chạy ở đâu | Quyền liên quan | Kiểm soát chính |
+| Source | Expression / Task | Runs Where | Related Privileges | Primary Control |
 | --- | --- | --- | --- | --- |
-| Inventory từ SCM | `selected_profile` → template src | Controller render, host nhận file | Read repo, write file đích | Allowlist và branch review |
-| AWX survey | Đầu vào đường dẫn | Controller/host tùy task | Quyền job và `become` | Không cho path tùy ý; mapping cố định |
-| File trên controller | `lookup('file')` | Controller/EE | Filesystem của runner | Đường dẫn cố định và permission |
-| Environment của job | `lookup('env')` | Controller/EE | Secrets/environment cấp cho job | Secrets tối thiểu, tách runner |
-| Chuỗi lệnh | `lookup('pipe')` | Controller/EE | Process/network/file | Tránh shell, không ghép input |
-| Collection mới | Filter/action/lookup plugin | Controller/EE hoặc theo plugin | Mã và credentials job | Pin/review/provenance |
-| Vault value | Jinja2 `template` | Render trên controller, file trên host | Vault key, file đích, logs | `no_log`, `diff: false`, quyền file |
+| Inventory from SCM | `selected_profile` → template src | Controller renders, host receives file | Repo read, target file write | Allowlist and branch review |
+| AWX survey | Path input | Controller/host depending on task | Job rights and `become` | Disallow arbitrary paths; fixed mapping |
+| File on controller | `lookup('file')` | Controller/EE | Runner filesystem | Fixed paths and permissions |
+| Job environment | `lookup('env')` | Controller/EE | Secrets/env granted to job | Minimal secrets, separate runners |
+| Command string | `lookup('pipe')` | Controller/EE | Process/network/file | Avoid shell, never concatenate input |
+| New collection | Filter/action/lookup plugin | Controller/EE or per plugin | Job code and credentials | Pin/review/provenance |
+| Vault value | Jinja2 `template` | Rendered on controller, file on host | Vault key, target file, logs | `no_log`, `diff: false`, file permissions |
 
-## 15. Câu hỏi và bài tập tự kiểm tra
+## 15. Self-Check Questions and Exercises
 
-**Câu 1.** Trong playbook có `hosts: db` và `lookup('ansible.builtin.file', '/path/to/data')`. File được đọc trên máy database hay trên controller?
+**Q1.** A playbook specifies `hosts: db` and `lookup('ansible.builtin.file', '/path/to/data')`. Is the file read on the database host or on the controller?
 
-> **Trả lời:** Lookup file đọc từ phía controller/EE theo đường dẫn mà job thấy. Muốn đọc file trên máy database, cần dùng module thực thi trên managed node như `slurp` hoặc một thao tác phù hợp.
+> **Answer:** The file lookup reads from the controller/EE side along the path visible to the job. To read a file on the database host, use a module that executes on the managed node, such as `slurp` or an appropriate remote action.
 
-**Câu 2.** Người vận hành mã hóa `db_password` bằng Vault. Một PR chưa review được phép thêm filter plugin và chạy trong job có Vault credential production. Có ranh giới tin cậy bị vượt qua không?
+**Q2.** An operator encrypts `db_password` with Vault. An unreviewed PR is allowed to add a filter plugin and run in a job holding the production Vault credential. Has a trust boundary been crossed?
 
-> **Trả lời:** Có. Mã plugin không tin cậy được chạy trong môi trường có khả năng tiếp cận dữ liệu nhạy cảm sau giải mã. Cần chạy PR trong môi trường cô lập không có production secrets và chỉ phát hành mã đã review.
+> **Answer:** Yes. Untrusted plugin code is executing in an environment capable of accessing decrypted sensitive data. Run PRs in an isolated environment without production secrets and release only reviewed code.
 
-**Câu 3.** Một AWX survey cho phép người dùng nhập `template_src` rồi Job Template dùng biến đó làm `src`. Làm sao hạn chế phạm vi?
+**Q3.** An AWX survey lets users enter `template_src` and the Job Template uses that variable as `src`. How should scope be restricted?
 
-> **Trả lời:** Không cho nhập path tùy ý. Survey chỉ nhận nhãn trong allowlist, ví dụ `baseline` hoặc `hardened`; playbook ánh xạ nhãn sang template cố định trong mã được bảo vệ.
+> **Answer:** Disallow arbitrary path input. Have the survey accept only an allowlisted label such as `baseline` or `hardened`; the playbook maps that label to a fixed template in protected code.
 
-**Câu 4.** Vì sao `no_log: true` không đủ nếu người ít quyền có thể sửa toàn bộ playbook đang chạy dưới Machine/Vault credential production?
+**Q4.** Why is `no_log: true` insufficient if a low-privilege user can edit an entire playbook running under production Machine/Vault credentials?
 
-> **Trả lời:** Vì người đó có thể thay đổi cách dùng bí mật hoặc thêm task/plugin khác. `no_log` chỉ hạn chế một phần đầu ra của task đã đánh dấu, không phải cơ chế ngăn mã không tin cậy chạy.
+> **Answer:** Because that user can change how secrets are used or add other tasks/plugins. `no_log` only suppresses part of the marked task's output; it does not prevent untrusted code from executing.
 
-**Câu 5.** `!unsafe` có công dụng gì? Nó có làm file `.j2` do bên ngoài gửi trở thành an toàn không?
+**Q5.** What does `!unsafe` do? Does it make an externally submitted `.j2` file safe?
 
-> **Trả lời:** `!unsafe` giúp giữ một số chuỗi biến ở dạng literal thay vì bị Ansible templating. Nó không sandbox template/plugin và không thay thế kiểm duyệt nguồn mã.
+> **Answer:** `!unsafe` keeps certain variable strings literal rather than having Ansible template them. It does not sandbox templates or plugins and does not replace source code review.
 
-**Câu 6.** Một role ghép `user_path` vào `ansible.builtin.shell`. Thay bằng `ansible.builtin.command.argv` đã đủ chưa?
+**Q6.** A role concatenates `user_path` into `ansible.builtin.shell`. Is switching to `ansible.builtin.command.argv` enough?
 
-> **Trả lời:** `argv` giúp tránh diễn giải shell, nhưng vẫn cần kiểm tra rằng chương trình, các đối số và đường dẫn nằm trong phạm vi được phép. Nếu chỉ kiểm tra file, ưu tiên module `stat`.
+> **Answer:** `argv` prevents shell interpretation, yet you must still validate that the program, arguments, and paths lie within permitted bounds. When only checking a file, prefer the `stat` module.
 
-**Câu 7.** Collection được gọi bằng FQCN và đã khai báo phiên bản. Có cần bảo vệ đường dẫn plugin/Execution Environment không?
+**Q7.** A collection is invoked by FQCN with a declared version. Do you still need to protect plugin paths and the Execution Environment?
 
-> **Trả lời:** Có. FQCN và version chỉ giúp định danh; vẫn cần bảo vệ nguồn artifact, dependency, EE, `ansible.cfg`, plugin search path và quyền cập nhật chúng.
+> **Answer:** Yes. FQCN and version only provide identification; you still must protect artifact origins, dependencies, the EE, `ansible.cfg`, plugin search paths, and write permissions on them.
 
-**Câu 8.** Một callback plugin ghi toàn bộ kết quả task vào hệ thống log bên ngoài. Vì sao phải review cả callback, dù role chính chỉ cài package?
+**Q8.** A callback plugin writes full task results to an external log system. Why must the callback also be reviewed even if the main role only installs packages?
 
-> **Trả lời:** Callback có thể tiếp nhận dữ liệu task và gửi sang nơi khác; kết quả task đôi khi chứa tham số hoặc thông tin nhạy cảm. Nơi nhận, quyền và chính sách lưu giữ logs là một ranh giới tin cậy riêng.
+> **Answer:** Callbacks receive task data and ship it elsewhere; task results sometimes contain parameters or sensitive details. The destination, access permissions, and log retention policy constitute a separate trust boundary.
 
-**Câu 9.** Dynamic inventory lấy `Role` từ cloud tag rồi dùng giá trị này chọn tên plugin hoặc tệp template tùy ý. Điểm rủi ro ở đâu?
+**Q9.** Dynamic inventory reads a `Role` cloud tag and uses it to pick an arbitrary plugin name or template file. Where is the risk?
 
-> **Trả lời:** Người sửa tag có thể tác động đến quyết định thực thi có quyền cao hơn. Tag nên được coi là dữ liệu và được ánh xạ qua allowlist hoặc mapping tin cậy trước khi dùng chọn hành vi.
+> **Answer:** Anyone able to edit tags can influence higher-privilege execution decisions. Tags must be treated as untrusted data and mapped through an allowlist or trusted lookup table before selecting behavior.
 
-## 16. Những nguyên tắc cần ghi nhớ
+## 16. Principles to Remember
 
-1. **Không đồng nhất dữ liệu và mã:** YAML, inventory và template có thể chứa biểu thức được diễn giải trong quá trình Ansible chạy.
-2. **Lookup và nhiều plugin chạy ở controller/EE:** file, biến môi trường, mạng và credentials ở đó là tài sản phải bảo vệ.
-3. **Nguồn không tin cậy chỉ nên chọn dữ liệu trong hợp đồng đã duyệt**, không chọn lệnh, file, template path, plugin hay credential tùy ý.
-4. **Jinja2 không thay hệ thống validation:** kiểm tra kiểu, allowlist, cấu trúc và escaping cho đúng định dạng đầu ra.
-5. **`!unsafe`, FQCN, `no_log` và Vault là các lớp hỗ trợ có phạm vi giới hạn**, không phải sandbox hoặc IAM.
-6. **An toàn của plugin phụ thuộc chuỗi cung ứng:** source code, version, môi trường thực thi, plugin paths và quyền sửa artifacts đều cần review.
-7. **Bảo vệ CI/AWX từ mã nguồn đến credential:** không cho pull request chưa được tin cậy chạy trong môi trường có quyền production.
-8. **Luôn xét cả đầu ra và tác động phụ:** log, callback, diff, file tạm, host đích và hệ thống bên ngoài đều có thể nhận dữ liệu sau khi giải mã.
+1. **Never equate data with code:** YAML, inventories, and templates can contain expressions interpreted while Ansible runs.
+2. **Lookups and many plugins run on the controller/EE:** files, environment variables, networks, and credentials there are assets to protect.
+3. **Untrusted sources should only choose values within an approved contract**, never arbitrary commands, files, template paths, plugins, or credentials.
+4. **Jinja2 does not replace validation:** check types, allowlists, structure, and escaping tailored to each output format.
+5. **`!unsafe`, FQCNs, `no_log`, and Vault are bounded supporting controls**, not sandboxes or IAM systems.
+6. **Plugin security depends on the supply chain:** source code, versions, execution environments, plugin paths, and artifact write rights all need review.
+7. **Protect CI/AWX from source to credentials:** never let untrusted pull requests run inside environments with production privileges.
+8. **Always consider outputs and side effects:** logs, callbacks, diffs, temp files, target hosts, and external systems can all receive data after decryption.
 
-Tài liệu tham khảo: [Ansible — Lookups](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_lookups.html), [Ansible — Working with plugins](https://docs.ansible.com/ansible/latest/plugins/plugins.html), [Ansible — Templating with Jinja2](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_templating.html), [Ansible — Advanced playbook syntax](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_advanced_syntax.html), [Ansible — Protecting sensitive data with Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html), [Ansible — Variable precedence](https://docs.ansible.com/ansible/latest/reference_appendices/general_precedence.html).
+References: [Ansible — Lookups](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_lookups.html), [Ansible — Working with plugins](https://docs.ansible.com/ansible/latest/plugins/plugins.html), [Ansible — Templating with Jinja2](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_templating.html), [Ansible — Advanced playbook syntax](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_advanced_syntax.html), [Ansible — Protecting sensitive data with Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html), [Ansible — Variable precedence](https://docs.ansible.com/ansible/latest/reference_appendices/general_precedence.html).

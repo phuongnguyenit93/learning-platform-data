@@ -1,44 +1,44 @@
-# Quản lý cache khi triển khai hoặc thay đổi dữ liệu ngoài ứng dụng
+# Managing Caches During Deployments or External Data Changes
 
-Trong ứng dụng dùng Java Persistence API (JPA), cache giúp giảm truy vấn, giảm độ trễ và tiết kiệm tài nguyên cơ sở dữ liệu. Tuy nhiên, cache có thể trở thành nguồn **dữ liệu cũ (stale data)** khi bản ghi được cập nhật không thông qua luồng JPA thông thường: script SQL chạy trong lúc triển khai, Flyway/Liquibase data migration, công cụ quản trị database, ETL/CDC, job JDBC, microservice khác, bulk UPDATE hoặc một quá trình nhập dữ liệu định kỳ.
+In applications using Java Persistence API (JPA), caching reduces queries, lowers latency, and saves database resources. However, caches can become a source of **stale data** whenever records are updated outside the normal JPA flow: SQL scripts run during deployment, Flyway/Liquibase data migrations, database admin tools, ETL/CDC, JDBC jobs, other microservices, bulk UPDATEs, or periodic data imports.
 
-Xét ví dụ vận hành:
+Consider an operational example:
 
 ```text
-10:00  Node A đọc Product#42, price=100000 VND.
-       Product#42 có thể được lưu trong L2 cache.
-10:05  Nhóm vận hành chạy SQL:
+10:00  Node A reads Product#42, price=100000 VND.
+       Product#42 may be stored in the L2 cache.
+10:05  Operations team runs SQL:
        UPDATE products SET price=120000 WHERE id=42;
-10:06  Node B đọc Product#42 qua JPA.
-       Nếu cache chưa được invalidated, node B
-       có thể vẫn thấy price=100000.
-10:07  Người dùng đặt hàng theo giá cũ.
+10:06  Node B reads Product#42 via JPA.
+       If the cache was not invalidated, node B
+       may still see price=100000.
+10:07  Users place orders at the old price.
 ```
 
-Câu SQL đúng và đã `COMMIT` không bảo đảm mọi lớp cache trong ứng dụng đã được làm mới. Ngược lại, gọi `clear()` trên một `EntityManager` cũng không nhất thiết xóa shared cache của toàn hệ thống. Muốn vận hành an toàn, ta phải nhận diện **loại cache**, **ai sở hữu cache**, **đường ghi dữ liệu nào được quan sát**, **những nút ứng dụng nào còn chạy** và **mức nhất quán mà nghiệp vụ cần**.
+A valid, `COMMIT`ted SQL statement does not guarantee every cache tier in the application has been refreshed. Conversely, calling `clear()` on a single `EntityManager` does not necessarily clear shared caches across the entire system. To operate safely, we must identify **the cache type**, **who owns the cache**, **which write paths are observed**, **which application nodes are still running**, and **the level of consistency the business requires**.
 
-Bài **“Quản lý cache khi triển khai hoặc thay đổi dữ liệu ngoài ứng dụng”** thuộc chương **“Vận hành và di trú”** của module **Data Persistence Relational Access ORM JPA**. Bài tập trung vào chiến lược cache invalidation, triển khai nhiều node và rolling deployments, migrations/backfills, dữ liệu thay đổi bằng SQL/JDBC/ETL, phối hợp sự kiện sau commit, optimistic locking, bảo mật multi-tenant, kiểm thử thực tế và runbook xử lý sự cố.
+This lesson, **"Managing Caches During Deployments or External Data Changes"**, belongs to the **"Operations and Migration"** chapter of the **Data Persistence Relational Access ORM JPA** module. It focuses on cache invalidation strategies, multi-node and rolling deployments, migrations/backfills, data changes via SQL/JDBC/ETL, post-commit event coordination, optimistic locking, multi-tenant security, realistic testing, and incident runbooks.
 
-> **Nguyên tắc trọng tâm:** Cache không phải nguồn dữ liệu có thẩm quyền. Đọc nhanh nhưng sai có thể nguy hiểm hơn đọc chậm mà đúng, đặc biệt đối với số dư, quyền truy cập, giá, trạng thái đơn hàng hoặc tồn kho.
+> **Core principle:** Caches are not authoritative sources of data. Fast but wrong reads can be more dangerous than slow but accurate ones—especially for account balances, access permissions, prices, order statuses, or inventory.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Giải thích sự khác nhau giữa **L1 persistence context**, **JPA L2 shared cache**, **Hibernate query cache**, **Spring Cache/Redis** và **cache phía client/CDN**.
-2. Xác định một thay đổi từ SQL, JDBC, migration hoặc service khác có thể khiến cache nào lỗi thời.
-3. Phân biệt **evict**, **refresh**, **clear**, **invalidate**, **expire**, **namespace/version** và **bypass cache**.
-4. Dùng `EntityManager.refresh()`, `EntityManager.clear()` và `EntityManagerFactory.getCache()` đúng phạm vi.
-5. Hiểu tại sao `@Version` không tự invalidate cache khi external SQL không cập nhật đúng version.
-6. Đưa ra chiến lược cho **data migration, rolling deploy, batch import, CDC pipeline và sửa dữ liệu khẩn cấp**.
-7. Thiết kế invalidate **sau commit** và đánh giá điểm yếu của cơ chế chỉ phát sự kiện best-effort.
-8. Giữ tenant/authorization boundaries trong các cache keys, evictions và messages.
-9. Xử lý race giữa reader/writer/invalidation và giữa node cũ/node mới khi triển khai.
-10. Kiểm thử cache bằng database thực, nhiều EntityManager và nhiều application instances, có observability và fallback.
+1. Explain the differences between the **L1 persistence context**, **JPA L2 shared cache**, **Hibernate query cache**, **Spring Cache/Redis**, and **client/CDN caches**.
+2. Identify which caches can go stale from a change made by SQL, JDBC, migrations, or another service.
+3. Distinguish **evict**, **refresh**, **clear**, **invalidate**, **expire**, **namespace/version**, and **bypass cache**.
+4. Use `EntityManager.refresh()`, `EntityManager.clear()`, and `EntityManagerFactory.getCache()` within their proper scopes.
+5. Understand why `@Version` does not automatically invalidate caches when external SQL fails to update the version properly.
+6. Formulate strategies for **data migrations, rolling deploys, batch imports, CDC pipelines, and emergency data fixes**.
+7. Design **post-commit** invalidation and evaluate weaknesses of best-effort event-only mechanisms.
+8. Enforce tenant/authorization boundaries in cache keys, evictions, and messages.
+9. Handle races between readers/writers/invalidation and between old/new nodes during deployments.
+10. Test caching with real databases, multiple EntityManagers, and multiple application instances, with observability and fallbacks.
 
-## 2. Mô hình dữ liệu xuyên suốt
+## 2. Walkthrough Data Model
 
-Giả sử có một hệ thống bán hàng nhiều tenant, lưu sản phẩm, giá và trạng thái kinh doanh.
+Suppose we have a multi-tenant sales system storing products, prices, and commercial statuses.
 
 ```java
 package example.catalog;
@@ -105,30 +105,30 @@ enum ProductStatus {
 }
 ```
 
-Ứng dụng có thể dùng entity này trong:
+The application may use this entity across:
 
-- Trang danh mục: đọc `displayName`, `price`, `status`.
-- Checkout: xác định price snapshot và kiểm tra trạng thái bán.
-- Admin panel: cập nhật giá qua `@Transactional` service.
-- External ERP: nhập bảng giá qua JDBC/staging tables.
-- Flyway migration: sửa tên trạng thái hoặc chuẩn hóa giá.
+- Catalog page: reading `displayName`, `price`, `status`.
+- Checkout: capturing price snapshots and verifying sellable status.
+- Admin panel: updating prices via `@Transactional` services.
+- External ERP: importing price sheets via JDBC/staging tables.
+- Flyway migrations: renaming statuses or normalizing prices.
 
-Các đường ghi đó **không mặc nhiên thông báo cho cùng một hệ thống cache**.
+These write paths **do not inherently notify the same caching system**.
 
-### 2.1. Một thay đổi được “nhìn thấy” hay chưa?
+### 2.1. Has a Change Become "Visible" Yet?
 
-Đối với mỗi read, cần phân biệt:
+For every read, distinguish:
 
-1. Database transaction đã commit thay đổi chưa?
-2. Read query đến **primary hay read replica**?
-3. Có persistence context đang giữ entity đã đọc trước đó không?
-4. Có shared L2 cache đang giữ state cũ không?
-5. Có Hibernate query results cache hoặc framework/application cache giữ response cũ không?
-6. HTTP/CDN/browser cache có giữ response cũ không?
+1. Has the database transaction committed the change?
+2. Does the read query hit **primary or a read replica**?
+3. Is there a persistence context holding an already-loaded entity?
+4. Is there a shared L2 cache holding old state?
+5. Is there a Hibernate query results cache or framework/application cache holding old responses?
+6. Does an HTTP/CDN/browser cache hold an old response?
 
-Chỉ kiểm tra một tầng không đủ chứng minh toàn hệ thống đã thấy dữ liệu mới.
+Checking only one layer is insufficient to prove the entire system sees new data.
 
-## 3. Sơ đồ các lớp dữ liệu và cache
+## 3. Diagram of Data and Cache Layers
 
 ```text
 Browser / Mobile App
@@ -163,33 +163,33 @@ External writers:
           v
        Database
           |
-          ?    Cache invalidation không tự xảy ra
-          v    trên mọi tầng / mọi node
+          ?    Cache invalidation does not happen automatically
+          v    across all layers / all nodes
      Application caches
 ```
 
-### 3.1. Bảng phân loại
+### 3.1. Classification Table
 
-| Tầng | Phạm vi thông thường | Cơ chế làm mới | Đặc điểm cần nhớ |
+| Layer | Typical Scope | Refresh Mechanism | Key Traits to Remember |
 |---|---|---|---|
-| JPA L1 | Một `EntityManager` | `refresh`, `detach`, `clear`, đóng EM | Identity map luôn có cho managed entities; không phải tùy chọn tắt như shared cache |
-| JPA L2 | Chia sẻ trong một persistence unit/EMF, tùy provider/cache config | `Cache.evict(...)`, `evictAll()`, provider API | Không mặc định đồng bộ với writer ngoài ứng dụng |
-| Hibernate query cache | Query results/IDs/scalar values theo provider | Provider-specific invalidation/region eviction | Không nằm trong API portable `jakarta.persistence.Cache` |
-| Spring Cache/Redis | Method results/read-model objects, có thể nhiều nodes | `@CacheEvict`, key/version, TTL, explicit delete | Không tự mất khi JPA L2 evict |
-| HTTP/CDN/browser | Response theo URL/headers/keys | Cache-Control, ETag, surrogate purge | Không phụ thuộc trực tiếp persistence context |
-| Read replica | Bản sao DB, không phải Java cache | Replication catches up / route primary | Dữ liệu cũ dù tất cả JPA caches đã clear |
+| JPA L1 | Single `EntityManager` | `refresh`, `detach`, `clear`, close EM | Identity map is always present for managed entities; not toggleable like shared cache |
+| JPA L2 | Shared within a persistence unit/EMF, depends on provider/cache config | `Cache.evict(...)`, `evictAll()`, provider API | Not synchronized by default with external writers |
+| Hibernate query cache | Query results/IDs/scalars per provider | Provider-specific invalidation/region eviction | Outside the portable `jakarta.persistence.Cache` API |
+| Spring Cache/Redis | Method results/read-model objects, potentially multi-node | `@CacheEvict`, key/version, TTL, explicit delete | Not cleared automatically when JPA L2 evicts |
+| HTTP/CDN/browser | Responses by URL/headers/keys | `Cache-Control`, `ETag`, surrogate purge | Independent of the persistence context |
+| Read replica | DB copy, not a Java cache | Replication catches up / route primary | Returns old data even if all JPA caches are cleared |
 
-### 3.2. Không nhầm “L1 cache” với Redis
+### 3.2. Do Not Confuse "L1 Cache" with Redis
 
-L1 ở đây là persistence context của JPA, bảo đảm identity nhất quán cho cùng persistent identity trong một EntityManager. Redis là store độc lập, có thể cache DTO/method responses. Cách invalidation của hai lớp **khác nhau hoàn toàn**.
+L1 here is JPA's persistence context, guaranteeing consistent identity for the same persistent identity within one `EntityManager`. Redis is an independent store that may cache DTOs/method responses. Invalidation mechanisms for the two layers **are completely different**.
 
-### 3.3. Không có “một lệnh clear mọi cache”
+### 3.3. There Is No "Single Command to Clear Every Cache"
 
-`em.clear()` không xóa Redis, query cache hoặc mọi L2 entries. `emf.getCache().evictAll()` không xóa managed objects trong EntityManagers đang mở, không mặc nhiên xóa Hibernate query regions, Spring Cache hay CDN. Một runbook phải liệt kê từng tier có khả năng trả dữ liệu cũ.
+`em.clear()` does not clear Redis, query caches, or L2 entries. `emf.getCache().evictAll()` does not clear managed objects in open `EntityManager`s, nor does it automatically clear Hibernate query regions, Spring Cache, or CDNs. A runbook must list every tier capable of returning stale data.
 
-## 4. L1 persistence context: cache của một EntityManager
+## 4. L1 Persistence Context: Cache of a Single `EntityManager`
 
-Một EntityManager giữ managed entity instances trong identity map.
+An `EntityManager` holds managed entity instances in its identity map.
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -202,27 +202,27 @@ try {
 }
 ```
 
-Lần `find` thứ hai có thể trả cùng object mà không phát SQL. Nếu một DBA cập nhật row trong DB giữa hai lần `find`, object đang managed **không tự thay field**.
+The second `find` can return the exact same object without issuing SQL. If a DBA updates the DB row between the two `find` calls, the managed object **does not automatically update its fields**.
 
-### 4.1. Kịch bản stale state
+### 4.1. Stale State Scenario
 
 ```text
 EntityManager A:
   find Product#42 -> price=100000
 
-SQL bên ngoài:
+External SQL:
   UPDATE products SET price=120000 WHERE id=42;
   COMMIT;
 
 EntityManager A:
-  find Product#42 -> vẫn cùng instance, price=100000
+  find Product#42 -> still same instance, price=100000
 ```
 
-Đây là hành vi identity map, không nhất thiết là bug của provider.
+This is identity map behavior, not a provider bug.
 
 ### 4.2. `refresh()`
 
-Nếu cần cập nhật state từ database:
+To reload state from the database:
 
 ```java
 Product product = em.find(Product.class, 42L);
@@ -230,17 +230,17 @@ em.refresh(product);
 BigDecimal refreshedPrice = product.getPrice();
 ```
 
-`refresh` yêu cầu nạp lại persistent state cho managed entity. Cần thực hiện trong context/lifecycle/transaction và DB isolation phù hợp; **không có nghĩa vượt qua snapshot isolation**. Nếu transaction giữ snapshot REPEATABLE READ, refresh có thể không nhìn thấy commit mới từ transaction khác theo semantics DB.
+`refresh` reloads persistent state for a managed entity. It must run within an appropriate context/lifecycle/transaction and DB isolation; **it does not bypass snapshot isolation**. If a transaction holds a `REPEATABLE READ` snapshot, `refresh` may still not observe commits from other transactions per DB semantics.
 
-### 4.3. `refresh` có thể làm mất local edits chưa flush
+### 4.3. `refresh` Can Lose Unflushed Local Edits
 
 ```java
 Product product = em.find(Product.class, 42L);
 product.changePrice(new BigDecimal("150000"));
-em.refresh(product); // Local pending change có thể bị ghi đè!
+em.refresh(product); // Local pending change may be overwritten!
 ```
 
-Không dùng `refresh` vô điều kiện ở giữa command đang sửa entity. Chỉ refresh khi chấp nhận hủy/đồng bộ state theo policy rõ.
+Never call `refresh` unconditionally mid-command while mutating an entity. Refresh only when discarding/syncing local state matches an explicit policy.
 
 ### 4.4. `clear()`
 
@@ -249,43 +249,43 @@ em.clear();
 Product reloaded = em.find(Product.class, 42L);
 ```
 
-`clear` detach **tất cả** managed entities của EM hiện tại. Lần `find` tiếp theo sẽ không dùng identity map cũ, nhưng **vẫn có thể đọc L2 cache** nếu shared cache cho phép.
+`clear` detaches **all** managed entities in the current EM. The next `find` bypasses the old identity map, yet **may still read from the L2 cache** if shared caching allows it.
 
-### 4.5. `clear` không phải phép “discard an toàn”
+### 4.5. `clear` Is Not a "Safe Discard"
 
-Nếu EM đang có pending entity changes chưa flush, `clear` có thể bỏ những thay đổi chưa đồng bộ. Đừng gọi trong active transaction chỉ để “xóa cache” mà không xem tác động lên unit of work. Có thể dùng transaction boundary mới hoặc xử lý flush trước khi clear **chỉ nếu business commit semantics cho phép**.
+If the EM holds unflushed pending entity changes, `clear` drops unsynchronized changes. Do not call it inside an active transaction merely to "clear cache" without considering its impact on the unit of work. Use a new transaction boundary or flush prior to clearing **only if business commit semantics allow**.
 
 ### 4.6. `detach(entity)`
 
-`em.detach(product)` chỉ detach entity cụ thể khỏi context. Khi cần làm mới đúng một entity mà muốn tránh detach toàn context, cân nhắc refresh hoặc detach rồi load lại; lưu ý cascade DETACH, pending changes và L2 cache.
+`em.detach(product)` detaches only a specific entity from the context. When refreshing a single entity without detaching the entire context, consider `refresh` or detaching and reloading; mind `DETACH` cascades, pending changes, and L2 cache.
 
-### 4.7. EntityManager vòng đời dài tăng rủi ro stale
+### 4.7. Long-Lived `EntityManager`s Increase Stale Risk
 
-Extended persistence contexts hoặc tự giữ EntityManager lâu qua nhiều tác vụ khiến cached state tồn tại lâu. Với request-per-transaction setup, một EM thường ngắn đời hơn, nhưng vẫn có stale reads **ngay trong cùng request/transaction** nếu external write xảy ra giữa các reads.
+Extended persistence contexts or manually holding an `EntityManager` across multiple tasks keeps cached state alive longer. With request-per-transaction setups, EMs are shorter-lived, though stale reads can still happen **within the same request/transaction** if external writes occur between reads.
 
-### 4.8. Spring `@PersistenceContext` proxy
+### 4.8. Spring `@PersistenceContext` Proxy
 
-Một Spring-managed injected EntityManager thường là proxy được bind vào transaction/current context; gọi `clear` trên proxy có thể ảnh hưởng tất cả managed entities trong transaction hiện tại. Không nghĩ nó chỉ clear một repository method hoặc một Product.
+A Spring-managed injected `EntityManager` is typically a proxy bound to the current transaction/context; calling `clear` on the proxy can affect all managed entities in the current transaction. Do not assume it clears only one repository method or one `Product`.
 
-## 5. JPA shared second-level cache
+## 5. JPA Shared Second-Level Cache
 
-Shared L2 cache giúp nhiều EntityManagers giảm số lần đọc database cho entity data đủ điều kiện. Nó là **tính năng tùy cấu hình/provider**, không nên giả định mọi ứng dụng JPA đều bật.
+The shared L2 cache helps multiple `EntityManager`s reduce database reads for eligible entity data. It is a **configurable/provider-dependent feature**; do not assume every JPA app enables it.
 
-### 5.1. Các chế độ shared cache
+### 5.1. Shared Cache Modes
 
-Jakarta Persistence định nghĩa `SharedCacheMode` với các giá trị phổ biến:
+Jakarta Persistence defines `SharedCacheMode` with standard values:
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 |---|---|
-| `ALL` | Cho cache tất cả entity types theo policy |
-| `NONE` | Không dùng shared entity cache |
-| `ENABLE_SELECTIVE` | Chỉ cache các entity types được đánh dấu cacheable |
-| `DISABLE_SELECTIVE` | Cache theo mặc định, trừ entity types được tắt |
-| `UNSPECIFIED` | Provider quyết định |
+| `ALL` | Cache all entity types per policy |
+| `NONE` | Disable shared entity cache |
+| `ENABLE_SELECTIVE` | Cache only entity types marked cacheable |
+| `DISABLE_SELECTIVE` | Cache by default except types marked disabled |
+| `UNSPECIFIED` | Provider decides |
 
-Chi tiết và mức hỗ trợ thực tế phụ thuộc provider. Các annotations `@Cacheable(true)`/`@Cacheable(false)` tương tác với mode đang dùng.
+Exact details and actual support depend on the provider. `@Cacheable(true)`/`@Cacheable(false)` annotations interact with the configured mode.
 
-### 5.2. Ví dụ cấu hình
+### 5.2. Configuration Example
 
 ```xml
 <persistence-unit name="catalogPU">
@@ -298,36 +298,36 @@ Chi tiết và mức hỗ trợ thực tế phụ thuộc provider. Các annotat
 @Entity
 @Cacheable(true)
 public class ProductCategory {
-    // Reference data ít thay đổi.
+    // Low-churn reference data.
 }
 ```
 
-Trong Hibernate, để L2 cache thực sự hoạt động còn cần cache region factory/provider phù hợp và các cấu hình cụ thể. Chỉ có `@Cacheable(true)` chưa bảo đảm node đã có một shared clustered cache.
+In Hibernate, enabling L2 caching also requires an appropriate cache region factory/provider and specific settings. Having `@Cacheable(true)` alone does not guarantee nodes have a shared clustered cache.
 
-### 5.3. L2 cache scope không đương nhiên là cluster-wide
+### 5.3. L2 Cache Scope Is Not Inherently Cluster-Wide
 
-Một node có thể giữ cache trong RAM cục bộ, trong khi node khác có cache riêng. Nếu muốn cluster coherence, cần một cache provider/configuration hỗ trợ invalidation/replication phù hợp hoặc cơ chế event/broadcast. `EntityManagerFactory.getCache()` được gọi trên node A không mặc nhiên xóa L2 cache của node B.
+One node may hold cache in local RAM while another holds its own separate cache. Achieving cluster coherence requires a cache provider/config supporting invalidation/replication or an event/broadcast mechanism. Calling `EntityManagerFactory.getCache()` on node A does not automatically evict node B's L2 cache.
 
-### 5.4. Phân biệt entity cache và collection cache
+### 5.4. Distinguishing Entity Cache from Collection Cache
 
-Cache state của `Product` không đồng nghĩa cache mọi `@OneToMany` associations. Hibernate có collection cache regions riêng tùy mapping/config. Khi SQL bên ngoài thêm một child row, cần xét **collection membership/query results**, không chỉ entity data.
+Caching `Product` state does not automatically cache `@OneToMany` associations. Hibernate has separate collection cache regions depending on mapping/config. When external SQL inserts a child row, inspect **collection memberships/query results**, not only entity data.
 
-### 5.5. Cache cho dữ liệu ít thay đổi
+### 5.5. Cache Low-Churn Data
 
-Danh sách quốc gia, loại sản phẩm hoặc metadata immutable thường phù hợp cache hơn số dư tài khoản, inventory hoặc quyền truy cập cần strong freshness. Quyết định dựa trên business staleness tolerance, không chỉ query frequency.
+Country lists, product categories, or immutable metadata suit caching far better than account balances, inventory, or access permissions requiring strong freshness. Decide based on business staleness tolerance, not query frequency alone.
 
-### 5.6. Hình thức eviction portable
+### 5.6. Portable Eviction Form
 
 ```java
 Cache cache = emf.getCache();
 cache.evict(Product.class, 42L);
 ```
 
-`evict` yêu cầu loại **một entity instance** với primary key khỏi shared cache theo JPA. Cần xác nhận physical cache backend/provider thực sự nhận lệnh, và nhớ rằng nó không clear L1 của EMs đang active.
+`evict` requests removing **one entity instance** by primary key from the JPA shared cache. Verify that the physical cache backend/provider honors the command, and remember it does not clear L1 in active EMs.
 
-## 6. Các thao tác `jakarta.persistence.Cache` chuẩn
+## 6. Standard `jakarta.persistence.Cache` Operations
 
-Jakarta Persistence cung cấp interface `Cache` thông qua `EntityManagerFactory.getCache()`.
+Jakarta Persistence exposes the `Cache` interface via `EntityManagerFactory.getCache()`.
 
 ```java
 import jakarta.persistence.Cache;
@@ -361,35 +361,35 @@ public class CatalogCacheAdmin {
 
 ### 6.1. `evict(Class, primaryKey)`
 
-Phù hợp khi một script hoặc service ngoài JPA đã thay đúng Product#42 và ta biết ID. Scope hẹp giúp giảm cache miss sau invalidation. Nhưng nếu thay child collection hoặc query result, chỉ evict Product entity có thể chưa đủ.
+Suited when an external script or service modified specifically `Product#42` and the ID is known. Narrow scope reduces post-invalidation misses. Still, if child collections or query results changed, evicting only the `Product` entity may fall short.
 
 ### 6.2. `evict(Class)`
 
-Loại shared-cache instances của một entity type. Hữu ích khi data migration đổi hàng nghìn rows và không thể liệt kê IDs một cách đáng tin. Đổi lại có thể tạo thác cache misses vào DB; cần tính traffic và kế hoạch warmup nếu phù hợp.
+Evicts shared-cache instances of one entity type. Useful when a data migration updates thousands of rows and enumerating IDs reliably is impractical. Trade-off: it can trigger a storm of DB cache misses; plan for traffic and warmup where appropriate.
 
 ### 6.3. `evictAll()`
 
-Loại shared cache data trên persistence unit tương ứng. Đây là **biện pháp tương đối mạnh**, thường dùng cho runbook triển khai toàn cục nếu vùng cache không thể xác định. Nó không tự invalidates application DTO caches, query regions, L1 contexts, replicas hay các EMFs/node khác nếu cache chưa được chia sẻ/coordinated.
+Clears shared cache data for the corresponding persistence unit. This is a **heavy-handed measure**, typically used in global deployment runbooks when affected regions cannot be pinpointed. It does not automatically invalidate application DTO caches, query regions, L1 contexts, replicas, or other EMFs/nodes if caches are unshared/uncoordinated.
 
-### 6.4. `contains(Class, id)` không phải kiểm tra data freshness
+### 6.4. `contains(Class, id)` Is Not a Data Freshness Check
 
-`contains` có thể cho biết cache provider đang chứa entity instance theo API semantics, nhưng:
+`contains` reports whether the cache provider holds an entry per API semantics, yet:
 
-- Có entry không có nghĩa entry **mới**.
-- Không có entry không đảm bảo read sẽ từ primary DB (có thể L1/query cache/replica).
-- Không phải công cụ validate dữ liệu giữa node A và B.
+- Presence does not mean the entry is **fresh**.
+- Absence does not guarantee reads hit the primary DB (could hit L1/query cache/replica).
+- It is not a tool to validate data consistency between node A and node B.
 
-### 6.5. `evict` không phải một database transaction
+### 6.5. `evict` Is Not a Database Transaction
 
-Lệnh cache eviction thường không tham gia cùng atomic transaction như SQL UPDATE một cách mặc định. Trong khoảng giữa DB commit và cache invalidate, reads có thể thấy dữ liệu cũ. Phần điều phối phía sau sẽ xử lý trade-off này.
+Cache eviction commands do not normally participate in the same atomic transaction as an SQL `UPDATE` by default. Between DB commit and cache invalidation, reads may observe stale data. Later sections address this trade-off.
 
-### 6.6. Evict đúng persistence unit
+### 6.6. Evict the Right Persistence Unit
 
-Ứng dụng có nhiều `EntityManagerFactory` cho nhiều datasources/persistence units cần gọi đúng factory. Evict ở PU cho catalog không làm mới cache của PU cho billing nếu đó là các cache khác nhau.
+Applications with multiple `EntityManagerFactory` instances for separate datasources/persistence units must invoke the right factory. Evicting in the catalog PU does not refresh the billing PU's cache when they are distinct caches.
 
-## 7. Cache retrieve/store modes theo từng thao tác
+## 7. Per-Operation Cache Retrieve/Store Modes
 
-JPA chuẩn có cache modes để yêu cầu provider tương tác với shared cache như thế nào.
+Standard JPA provides cache modes to instruct the provider how to interact with the shared cache.
 
 ### 7.1. `CacheRetrieveMode.BYPASS`
 
@@ -404,7 +404,7 @@ Product product = em.find(
 );
 ```
 
-Ý định là **bỏ qua L2 cache** khi retrieve theo mode. Tuy nhiên nếu `Product#42` đã managed trong L1 của **chính EM**, `find` vẫn có thể trả managed instance đó. Muốn một DB read mới, dùng EM mới hoặc xử lý `refresh`/detach/clear phù hợp, và xét isolation.
+The intent is to **bypass L2 cache** on retrieval. However, if `Product#42` is already managed in **the same EM's** L1 context, `find` may still return that managed instance. For a fresh DB read, use a new EM or handle `refresh`/detach/clear appropriately, while accounting for isolation.
 
 ### 7.2. `CacheStoreMode.BYPASS`
 
@@ -421,44 +421,44 @@ Product product = em.find(
 );
 ```
 
-Mục tiêu là tránh đọc và tránh populate/update shared L2 cache cho thao tác đó theo JPA cache-mode contract; behavior/provider support cần được kiểm chứng trên stack thực.
+The goal is avoiding both reading from and populating/updating the shared L2 cache for that operation per JPA cache-mode contract; verify exact provider behavior/support on your real stack.
 
 ### 7.3. `CacheStoreMode.REFRESH`
 
-`CacheStoreMode.REFRESH` yêu cầu refresh shared cache state cho result theo contract của JPA, nhưng không thay thế database isolation semantics và không tự invalidate mọi related query/application caches. Chỉ sử dụng sau khi hiểu provider hiện hành.
+`CacheStoreMode.REFRESH` requests refreshing shared cache state for results per JPA contract, yet does not replace database isolation semantics and does not invalidate related query/application caches automatically. Use only after verifying your current provider.
 
-### 7.4. Không dùng bypass làm “global cure”
+### 7.4. Do Not Use Bypass as a "Global Cure"
 
-Một endpoint cực kỳ nhạy cảm có thể cần read-from-primary, bypass L2 và dùng transaction phù hợp. Nhưng bật bypass trên mọi query sẽ giảm lợi ích cache, tăng DB load và vẫn không sửa L1 stale state ở nơi khác.
+An ultra-sensitive endpoint may require reading from primary, bypassing L2, and running in an appropriate transaction. Turning bypass on for every query destroys caching benefits, spikes DB load, and still fails to fix L1 stale state elsewhere.
 
-### 7.5. Đọc có tính nhất quán mạnh
+### 7.5. Strong-Consistency Reads
 
-Với kiểm tra quyền/tồn kho/số dư, có thể chọn query trực tiếp primary, transaction/locking/optimistic protocol phù hợp thay vì tin vào cache eventual-consistent. **Bypass cache không tự khóa row** và không ngăn writer khác cập nhật ngay sau đọc.
+For permission/inventory/balance checks, prefer querying primary directly with appropriate transactions/locking/optimistic protocols rather than relying on an eventually consistent cache. **Bypassing cache does not lock rows** and does not stop another writer from updating right after the read.
 
-## 8. Hibernate cache regions và query cache
+## 8. Hibernate Cache Regions and Query Cache
 
-Hibernate là một JPA provider phổ biến, bổ sung API và khái niệm cache riêng. Không coi toàn bộ API Hibernate là portable Jakarta Persistence.
+Hibernate is a popular JPA provider adding proprietary cache APIs and concepts. Never treat all Hibernate APIs as portable Jakarta Persistence.
 
-### 8.1. Entity cache region
+### 8.1. Entity Cache Regions
 
-Entity type có thể được lưu trong một region và chịu concurrency strategy như read-only, read-write hoặc nonstrict-read-write tùy provider/cache configuration. Chọn strategy theo tính thay đổi dữ liệu và consistency requirements.
+An entity type can reside in a region with a concurrency strategy such as read-only, read-write, or nonstrict-read-write depending on provider/cache config. Pick strategies based on data mutability and consistency requirements.
 
-Một entity mutable nhưng có external writers nên được xem xét rất cẩn thận trước khi bật L2 cache: Hibernate có thể quản lý những thay đổi **đi qua Hibernate**, trong khi writer SQL khác không thông báo cache.
+A mutable entity with external writers warrants extreme caution before enabling L2 caching: Hibernate tracks changes **flowing through Hibernate**, whereas external SQL writers do not notify the cache.
 
-### 8.2. Collection region
+### 8.2. Collection Regions
 
-Ví dụ `Category.products` có collection caching. SQL import thêm Product#99 vào category:
+Suppose `Category.products` uses collection caching. An SQL import adds `Product#99` to a category:
 
 ```sql
 INSERT INTO products (id, category_id, ...)
 VALUES (99, 5, ...);
 ```
 
-Ngay cả khi evict Product#99, collection cache của Category#5 có thể vẫn giữ danh sách membership cũ. Cần invalidation vùng/collection phù hợp theo Hibernate API/configuration, hoặc tắt collection cache cho dữ liệu được sửa liên tục từ bên ngoài.
+Even if `Product#99` is evicted, `Category#5`'s collection cache may still hold the old membership list. Invalidate the relevant region/collection using Hibernate APIs/configuration, or disable collection caching for externally modified data.
 
-### 8.3. Query cache là cache **kết quả truy vấn**
+### 8.3. Query Cache Caches **Query Results**
 
-Ví dụ query:
+Example query:
 
 ```java
 List<Product> products = em.createQuery(
@@ -472,19 +472,19 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-HQL/JPQL query caching qua Hibernate không được kích hoạt chỉ vì có L2 cache; nó cần provider configuration và opt-in thích hợp. Kết quả query có thể lưu identifiers/scalars và dựa vào invalidation timestamps/spaces, tùy Hibernate version/query type. **Không phải cứ evict Product#42 là mọi cached query results có Product#42 tự hết stale**.
+HQL/JPQL query caching in Hibernate is not enabled merely by having an L2 cache; it requires provider configuration and explicit opt-in. Cached query results may store identifiers/scalars and rely on invalidation timestamps/query spaces depending on Hibernate version/query type. **Evicting `Product#42` does not automatically purge all cached query results referencing `Product#42`.**
 
-### 8.4. Thay đổi ngoài Hibernate gây “unknown change”
+### 8.4. External Changes Cause "Unknown Changes"
 
-Hibernate có thể biết query spaces/tables bị ảnh hưởng khi chính nó chạy DML và invalidation mechanism được cấu hình. Nhưng SQL bên ngoài process hoặc external JDBC connection không phát thông tin đó vào Hibernate. Query cache có thể tiếp tục trả list IDs/aggregate results cũ cho đến khi bị invalidate/expire.
+Hibernate knows affected query spaces/tables when it executes DML itself and invalidation is configured. Out-of-process SQL or external JDBC connections do not emit those signals into Hibernate. The query cache may keep returning stale ID lists or aggregates until invalidated or expired.
 
-### 8.5. Native SQL và synchronized query spaces
+### 8.5. Native SQL and Synchronized Query Spaces
 
-Với Hibernate, một số native queries có API khai báo synchronized query spaces/entities để phối hợp flush/query invalidation khi chạy **qua Hibernate**. Cách hỗ trợ khác theo version/query API. Nó **không** biến SQL script chạy từ DBA tool thành một sự kiện mà Hibernate tự thấy.
+In Hibernate, certain native queries support APIs to declare synchronized query spaces/entities to coordinate flushing/query invalidation when executed **via Hibernate**. Support varies by version/query API. It **does not** turn an SQL script run from a DBA tool into an event Hibernate detects automatically.
 
-### 8.6. Evict Hibernate-specific regions
+### 8.6. Evicting Hibernate-Specific Regions
 
-Tùy Hibernate version, `SessionFactory.getCache()` có các phương thức quản lý entity/collection/query regions như `evictEntityData`, `evictCollectionData`, `evictQueryRegions`. Ví dụ khái niệm:
+Depending on Hibernate version, `SessionFactory.getCache()` offers methods for entity/collection/query regions such as `evictEntityData`, `evictCollectionData`, and `evictQueryRegions`. Conceptual example:
 
 ```java
 SessionFactory sf =
@@ -494,19 +494,19 @@ sf.getCache().evictEntityData(Product.class);
 sf.getCache().evictQueryRegions();
 ```
 
-**Kiểm tra chính xác method names/signatures/version** trên Hibernate đang dùng, nhất là collection region management. API này provider-specific, không thay vì `EntityManagerFactory.getCache()` trong code portable.
+**Verify exact method names, signatures, and versions** on your Hibernate release, especially for collection region management. This API is provider-specific and does not replace `EntityManagerFactory.getCache()` in portable code.
 
-### 8.7. Không xóa query cache timestamps lung tung
+### 8.7. Never Randomly Delete Query Cache Timestamps
 
-Trong một số cấu hình Hibernate, cập nhật thời gian invalidation cho query spaces là cơ chế giúp nhận diện stale result sets. Clear một phần regions không đúng thứ tự hoặc giữ query results lâu hơn metadata invalidation có thể gây incoherence. Dùng provider-supported eviction/region lifecycle thay vì trực tiếp sửa backend keys không hiểu cấu trúc.
+In some Hibernate setups, update timestamps for query spaces are how stale result sets are detected. Clearing partial regions out of order or retaining query results longer than invalidation metadata can cause incoherence. Use provider-supported eviction/region lifecycles rather than mutating raw backend keys whose internal layout you do not control.
 
-### 8.8. Query cache cho aggregate reports
+### 8.8. Query Cache for Aggregate Reports
 
-Một query `select count(p)` hoặc `sum(...)` có thể lưu scalar result. External INSERT/UPDATE/DELETE có thể khiến aggregate **sai** dù không có một entity cache entry cụ thể cần evict. Phải invalidate **result sets / report cache** theo query dependencies hoặc dùng TTL/refresh/read model phù hợp.
+A `select count(p)` or `sum(...)` query may cache scalar results. External `INSERT`/`UPDATE`/`DELETE` statements can make aggregates **wrong** even without any specific entity cache entry to evict. Invalidate **result sets / report caches** by query dependencies, or use appropriate TTLs/refreshes/read models.
 
-## 9. Spring Cache, Caffeine và Redis là một lớp riêng
+## 9. Spring Cache, Caffeine, and Redis Are a Separate Layer
 
-Một service có thể có:
+A service might have:
 
 ```java
 @Cacheable(
@@ -522,20 +522,20 @@ public ProductView getProduct(
 }
 ```
 
-Nếu Redis/Caffeine còn giữ `ProductView(price=100000)`, gọi `emf.getCache().evict(Product.class,42L)` **không xóa ProductView đó**.
+If Redis/Caffeine still holds `ProductView(price=100000)`, calling `emf.getCache().evict(Product.class, 42L)` **does not remove that `ProductView`**.
 
-### 9.1. Cache key là một phần data security
+### 9.1. Cache Keys Are Part of Data Security
 
-Key ví dụ:
+Example keys:
 
 ```text
 productDetails:TENANT_A:42
 productDetails:TENANT_B:42
 ```
 
-Nếu bỏ tenant khi ID chỉ unique theo tenant, app có thể trả dữ liệu tenant A cho tenant B. Với per-user permissions, key hoặc cache boundary còn có thể cần permission scope/role/version hoặc tránh cache response nhạy cảm.
+Omitting the tenant when IDs are only tenant-unique can leak Tenant A's data to Tenant B. For per-user permissions, keys or cache boundaries may also need permission scopes/roles/versions, or sensitive responses should not be cached at all.
 
-### 9.2. @CacheEvict
+### 9.2. `@CacheEvict`
 
 ```java
 @CacheEvict(
@@ -548,47 +548,47 @@ public void invalidateProductView(
 }
 ```
 
-Lưu ý Spring Cache annotations được áp qua proxy trong cấu hình thông thường; self-invocation có thể bypass advice. Phải xác minh cache manager và phạm vi Redis/Caffeine đang dùng.
+Note that Spring Cache annotations normally apply via proxies; self-invocation can bypass advice. Verify the active cache manager and Redis/Caffeine scope.
 
-### 9.3. TTL không phải strong consistency
+### 9.3. TTL Is Not Strong Consistency
 
-TTL 5 phút giới hạn thời gian stale **nếu cache và backend hoạt động như dự kiến**, nhưng không bảo đảm user đọc ngay sau commit thấy state mới. Với thay đổi quyền/giá thanh toán/lock trạng thái, 5 phút stale có thể không chấp nhận được.
+A 5-minute TTL bounds staleness **if cache and backend work as expected**, yet never guarantees users reading right after a commit see the new state. For permission changes, checkout prices, or lock states, 5 minutes of staleness may be unacceptable.
 
-### 9.4. Per-node Caffeine khác shared Redis
+### 9.4. Per-Node Caffeine Differs from Shared Redis
 
-Evict key trong local cache ở node A không tự clear node B. Redis là store dùng chung có thể đơn giản hóa eviction giữa nodes, nhưng còn near-cache/local-cache, replica lag và race khi writers repopulate. Hãy xác định topology thật.
+Evicting a key from local cache on node A does not clear node B. Redis as a shared store simplifies cross-node eviction, yet near-caches/local caches, replica lag, and repopulation races can still occur. Verify your real topology.
 
-### 9.5. TTL stampede
+### 9.5. TTL Stampedes
 
-Evict hàng loạt keys ngay sau deploy có thể khiến hàng nghìn requests đồng thời đánh DB. Có thể dùng staggered TTL, request coalescing/single-flight, bounded warmup và traffic throttling. Không hy sinh correctness chỉ vì muốn giữ cache hit cao.
+Evicting massive key sets right after deployment can send thousands of simultaneous requests to the DB. Use staggered TTLs, request coalescing/single-flight, bounded warmups, and traffic throttling. Never sacrifice correctness just to keep cache hit rates high.
 
-### 9.6. Cache của HTML/API/gateway
+### 9.6. HTML/API/Gateway Caches
 
-Ngay cả khi service trả DTO mới, CDN/browser có thể giữ ETag/Cache-Control response cũ. Điều này đòi hỏi HTTP cache policies và surrogate key purge hoặc versioned URLs cho nội dung tương ứng; không thuộc `jakarta.persistence.Cache`.
+Even when the service returns fresh DTOs, CDNs/browsers may hold stale `ETag`/`Cache-Control` responses. That requires HTTP cache policies plus surrogate key purges or versioned URLs for corresponding content—outside `jakarta.persistence.Cache`.
 
-## 10. Những đường ghi dữ liệu ngoài ứng dụng
+## 10. Write Paths Outside the Application
 
-| Nguồn thay đổi | Ví dụ | Loại cache có thể không được biết |
+| Change Source | Example | Caches Potentially Unaware |
 |---|---|---|
-| DBA chạy SQL | UPDATE Product.price | L1/L2/query/application/CDN |
-| Flyway/Liquibase data migration | Backfill status, đổi enum values | Các caches có state/serialized schema cũ |
-| JDBC batch job | Cập nhật 500.000 stock rows | L2/query/DTO caches |
-| Stored procedure | Cập nhật discount, status | Các vùng không được ORM theo dõi đầy đủ |
-| Microservice khác dùng chung DB | Giá từ ERP service | Cache của service hiện tại |
-| ETL/CDC sink | Apply dữ liệu đã transform | Cache consumers chưa nhận invalidation |
-| Manual repair | Sửa record bị lỗi | Cache + audit/reconciliation |
-| Bulk JPQL UPDATE/DELETE | `executeUpdate` | L1 và có thể những cache layers khác |
-| Native SQL qua JPA | UPDATE tùy ý | Tùy provider synchronization/regions |
-| DB trigger | Tự cập nhật field liên quan | Cache entries của các rows/bảng phát sinh |
-| Restore từ backup | Thay cả tập dữ liệu | Toàn bộ cache namespace có thể sai |
+| DBA running SQL | UPDATE `Product.price` | L1/L2/query/application/CDN |
+| Flyway/Liquibase data migration | Backfill status, alter enum values | Caches holding old state/serialized schemas |
+| JDBC batch job | Update 500,000 stock rows | L2/query/DTO caches |
+| Stored procedure | Update discounts, statuses | Regions not fully tracked by ORM |
+| Another microservice sharing DB | Prices from ERP service | Current service's caches |
+| ETL/CDC sink | Apply transformed data | Cache consumers missing invalidation |
+| Manual repair | Fix broken record | Caches + audit/reconciliation |
+| Bulk JPQL `UPDATE`/`DELETE` | `executeUpdate` | L1 and potentially other cache layers |
+| Native SQL via JPA | Arbitrary `UPDATE` | Depends on provider synchronization/regions |
+| DB trigger | Auto-update related fields | Cache entries for affected rows/tables |
+| Backup restore | Replace entire dataset | Entire cache namespace may be invalid |
 
-### 10.1. “Không đi qua JPA” là dấu hiệu cần review
+### 10.1. "Not Going Through JPA" Is a Red Flag Requiring Review
 
-Không phải external change nào cũng bắt buộc flush toàn cache. Nhưng **bất kỳ writer không tham gia invalidation protocol** đều có thể phá giả định rằng cache phản ánh DB mới nhất.
+Not every external change demands flushing all caches. However, **any writer not participating in the invalidation protocol** can break the assumption that caches reflect the latest DB state.
 
-### 10.2. Bulk JPQL không đồng nghĩa ordinary entity update
+### 10.2. Bulk JPQL Is Not Ordinary Entity Updating
 
-Ví dụ:
+Example:
 
 ```java
 int changed = em.createQuery(
@@ -602,17 +602,17 @@ int changed = em.createQuery(
   .executeUpdate();
 ```
 
-Bulk DML bypass per-entity dirty checking/lifecycle callbacks, và managed entities đang ở L1 có thể stale. Provider có thể invalidate một số shared regions khi chính nó chạy bulk operation, nhưng không tự xử lý mọi Spring Cache/Redis/CDN cache. Không dựa vào hành vi không kiểm chứng.
+Bulk DML bypasses per-entity dirty checking/lifecycle callbacks, leaving L1 managed entities stale. Providers may invalidate certain shared regions when running bulk operations themselves, yet never automatically update Spring Cache/Redis/CDN caches. Do not rely on unverified behavior.
 
-### 10.3. DB trigger tạo dữ liệu mới ngoài ORM expectation
+### 10.3. DB Triggers Creating Data Outside ORM Expectations
 
-Một update Price có thể kích hoạt trigger ghi `price_history` hoặc thay `price_effective_at`. Ngay cả nếu Product#42 được evict, các báo cáo/collections cache liên quan cũng cần xem xét. Hãy lập bảng dependencies từ **source tables → cache keys/regions**.
+Updating `Price` may fire a trigger writing `price_history` or modifying `price_effective_at`. Even if `Product#42` is evicted, related reports/collection caches must also be reviewed. Map dependencies from **source tables → cache keys/regions**.
 
-## 11. Vì sao `@Version` không tự giải quyết cache stale?
+## 11. Why `@Version` Does Not Automatically Solve Stale Caches
 
-`@Version` phục vụ **optimistic concurrency** cho những đường ghi tuân thủ JPA/provider protocol. Nó không phải một cơ chế pub/sub invalidation tới mọi node.
+`@Version` provides **optimistic concurrency** for writes adhering to the JPA/provider protocol. It is not a pub/sub invalidation mechanism across nodes.
 
-### 11.1. External SQL không tăng version
+### 11.1. External SQL Does Not Increment Version
 
 ```sql
 UPDATE products
@@ -620,11 +620,11 @@ SET price = 120000
 WHERE id = 42;
 ```
 
-Giả sử trước đó DB `version=7`. Sau SQL trên, version vẫn 7 nếu không có trigger hoặc explicit update. Một EM khác giữ entity version=7 có thể tạo write mới với version predicate vẫn khớp và ghi đè một số giá trị từ state cũ tùy mapping/provider SQL.
+Suppose DB `version=7` beforehand. Afterward, version stays 7 unless a trigger or explicit update increments it. Another EM holding `version=7` can issue a new write whose version predicate still matches and overwrite fields from stale state depending on mapping/provider SQL.
 
-### 11.2. External writer tăng version
+### 11.2. External Writers Incrementing Version
 
-Với numeric version và một update phù hợp:
+With a numeric version and a guarded update:
 
 ```sql
 UPDATE products
@@ -635,24 +635,24 @@ WHERE id = 42
   AND tenant_id = 'TENANT_A';
 ```
 
-Điều này giúp **các stale managed writers** phát hiện version mismatch khi update cùng entity. Nhưng một L2 cache đã lưu price=100000/version=7 vẫn có thể được trả cho một reader nếu không có cache invalidation/coherence mechanism; `@Version` không tự query DB để so version mỗi lần cache hit.
+This helps **stale managed writers** detect version mismatches when updating the same entity. Still, an L2 cache storing `price=100000`/`version=7` can continue serving readers without cache invalidation/coherence; `@Version` does not query the DB on every cache hit to verify versions.
 
-### 11.3. DB trigger bảo vệ version nhưng cần phù hợp mapping
+### 11.3. DB Triggers Protecting Versions Must Match Mappings
 
-Có thể dùng trigger để bump version khi có writers ngoài JPA, nhưng phải phối hợp với Hibernate/JPA version increment để tránh double increment, bất đồng timing/result version và optimistic conflicts giả. Không áp trigger máy móc khi ứng dụng cũng tự tăng version.
+Triggers can bump versions for non-JPA writers, but they must coordinate with Hibernate/JPA version increments to prevent double increments, version-result mismatches, and spurious optimistic conflicts. Never apply triggers blindly when the app also increments versions.
 
-### 11.4. Business data và concurrency guard là hai việc khác nhau
+### 11.4. Business Data Freshness and Concurrency Guards Are Separate Concerns
 
-- **Version check**: chống ghi stale state trong cạnh tranh.
-- **Cache invalidation**: giúp reads tránh dữ liệu cũ.
-- **Authorization**: xác định caller có quyền đổi Price/status.
-- **DB constraints**: đảm bảo state hợp lệ.
+- **Version checks**: prevent writing stale state under contention.
+- **Cache invalidation**: keep reads from seeing old data.
+- **Authorization**: verify caller permissions to modify prices/statuses.
+- **DB constraints**: enforce valid state.
 
-Một cơ chế không thay thế ba cơ chế còn lại.
+One mechanism does not replace the other three.
 
-### 11.5. External writers cần tham gia protocol
+### 11.5. External Writers Must Participate in the Protocol
 
-Viết **data modification contract** cho mọi source:
+Document a **data modification contract** for every source:
 
 ```text
 Modify source rows using approved SQL/transaction
@@ -664,11 +664,11 @@ Evict related caches
 Verify freshness/functional result
 ```
 
-Với hệ thống đòi strong consistency, một event eventual-consistent có thể vẫn chưa đủ; phần sau trình bày những lựa chọn nghiêm ngặt hơn.
+For systems demanding strong consistency, an eventually consistent event may still fall short; later sections present stricter options.
 
-## 12. Khi nào nên invalidate: trước, trong hay sau commit?
+## 12. When to Invalidate: Before, During, or After Commit?
 
-Giả sử app sử dụng Redis cache `productDetails:TENANT_A:42` và muốn đổi giá:
+Suppose the app uses Redis key `productDetails:TENANT_A:42` and updates a price:
 
 ```text
 BEGIN;
@@ -677,60 +677,60 @@ COMMIT;
 DELETE cache key;
 ```
 
-Ngay cả quy trình có thứ tự này vẫn có một **cửa sổ stale** sau COMMIT trước DELETE. Việc chạy DELETE trước COMMIT cũng có race khác.
+Even this ordered sequence has a **stale window** after `COMMIT` before `DELETE`. Running `DELETE` before `COMMIT` introduces a different race.
 
-### 12.1. Evict trước commit
+### 12.1. Evicting Before Commit
 
 ```text
 Writer W: DELETE cache(key)
 Reader R: cache miss
-Reader R: SELECT DB -> old price=100000 (W chưa commit)
+Reader R: SELECT DB -> old price=100000 (W not yet committed)
 Reader R: populate cache(old)
 Writer W: COMMIT new price=120000
 
-=> Cache giữ old price.
+=> Cache holds old price.
 ```
 
-**Evict trước commit không phải luôn an toàn** vì reader khác có thể repopulate dữ liệu cũ trong lúc transaction chưa commit.
+**Evicting before commit is not always safe** because another reader can repopulate old data before the transaction commits.
 
-### 12.2. Evict sau commit
+### 12.2. Evicting After Commit
 
 ```text
 Writer W: COMMIT new price
-Reader R: cache hit old price trong vài milliseconds
+Reader R: cache hit old price for a few milliseconds
 Writer W: DELETE cache(key)
-Reader tiếp: miss -> DB new price
+Next reader: miss -> DB new price
 ```
 
-Sau commit hợp lý hơn với eventual consistency, nhưng vẫn có một khoảng trễ và một race nếu reader có DB query cũ đang chạy rồi populate cache **sau eviction**.
+Post-commit aligns better with eventual consistency, though a brief lag remains plus a race if an in-flight reader running an old DB query populates the cache **after eviction**.
 
-### 12.3. Invalidation sau rollback
+### 12.3. Invalidation After Rollback
 
-Nếu SQL UPDATE rollback nhưng cache bị evict, hệ thống không sai dữ liệu nếu đọc DB source tiếp, nhưng có unnecessary cache miss và có thể gây cache stampede. Với side effects khác (query region purge, materialized summary refresh), thời điểm rollback có thể gây hệ quả khó hiểu. Chọn policy rõ.
+If an SQL `UPDATE` rolls back yet the cache is evicted, subsequent reads hitting the DB remain accurate, though unnecessary misses occur and may trigger cache stampedes. For broader side effects (query region purges, materialized summary refreshes), rollback timing can cause confusing behavior. Define an explicit policy.
 
-### 12.4. Giao thức đơn giản không mang nghĩa linearizability
+### 12.4. Simple Protocols Do Not Mean Linearizability
 
-Không được tuyên bố:
+Never claim:
 
-> “Có `@TransactionalEventListener(AFTER_COMMIT)` nên mọi read sau commit đều thấy dữ liệu mới.”
+> "We have `@TransactionalEventListener(AFTER_COMMIT)` so every read after commit sees fresh data."
 
-Event listener có thể chạy sau commit nhưng trên node khác vẫn có delivery latency; reader có thể đang giữ L1 state hoặc cache old result; replica cũng có thể chưa catch up.
+The listener runs after commit, yet other nodes see delivery latency; readers may hold L1 state or stale query results; and replicas may still lag.
 
-### 12.5. Chọn consistency contract
+### 12.5. Choosing a Consistency Contract
 
-| Requirement | Ví dụ | Hướng tiếp cận |
+| Requirement | Example | Approach |
 |---|---|---|
-| Eventual, stale tối đa 1 phút | Catalog preview | TTL + after-commit invalidation, monitoring |
-| Read-your-writes | Admin sửa giá rồi refresh ngay | Bypass/refresh/read primary và version-aware response cho chính user |
-| Strict checkout price | Tính tiền phải đúng giá tại thời điểm xác nhận | Transaction/snapshot/revalidation, giá khóa theo order policy, không tin DTO cache |
-| Strong permission revocation | Thu hồi quyền truy cập | Không chỉ cache TTL; kiểm tra authoritative permission/version hoặc invalidate đồng bộ có fence |
-| Auditable billing | Ledger report | Committed immutable source/snapshot, query/database consistency |
+| Eventual, stale up to 1 min | Catalog preview | TTL + after-commit invalidation, monitoring |
+| Read-your-writes | Admin edits price then refreshes immediately | Bypass/refresh/primary read and version-aware response for that user |
+| Strict checkout price | Billing must match confirmed price | Transaction/snapshot/revalidation, locked price per order policy, never trust DTO cache |
+| Strong permission revocation | Revoking access | Never rely on cache TTL alone; check authoritative permission/version or fenced sync invalidation |
+| Auditable billing | Ledger reports | Committed immutable source/snapshots, query/database consistency |
 
-Điểm quan trọng: “Làm mới cache” và “bảo đảm đúng lúc nào” không cùng một bài toán. Chọn cách dựa trên SLO/consistency requirements.
+Key point: "Refreshing cache" and "guaranteeing correctness at a point in time" are distinct problems. Choose approaches based on SLOs and consistency requirements.
 
-## 13. Spring event listener sau commit
+## 13. Spring Post-Commit Event Listeners
 
-Một pattern đơn giản cho **cập nhật qua ứng dụng**:
+A simple pattern for **in-app updates**:
 
 ```java
 public record ProductChanged(
@@ -790,15 +790,15 @@ public class ProductCacheListener {
 }
 ```
 
-### 13.1. Đây là pattern minh họa, không phải production solution hoàn chỉnh
+### 13.1. Illustrative Pattern, Not a Complete Production Solution
 
-Trong ví dụ, event chỉ chứa entity ID vì phục vụ eviction đơn thuần. Nếu version là một phần cache consistency protocol, phải lấy **committed correct version** (hoặc ghi outbox với version được xác định chính xác), không gửi version placeholder: version mới có thể chưa được biết khi event được phát trước flush.
+Here the event carries only the entity ID for simple eviction. If version is part of the cache consistency protocol, obtain the **accurately committed version** (or write an outbox record with the resolved version), rather than sending a placeholder version before flush.
 
-### 13.2. Tại sao `AFTER_COMMIT`?
+### 13.2. Why `AFTER_COMMIT`?
 
-Listener chỉ tiến hành eviction khi transaction được đánh dấu đã commit, tránh invalidate vì update đã rollback. Tuy nhiên không nên giả định listener delivery durable.
+The listener evicts only once the transaction is marked committed, avoiding invalidation on rolled-back updates. Still, never assume in-process listener delivery is durable.
 
-### 13.3. Process crash giữa commit và listener
+### 13.3. Process Crash Between Commit and Listener
 
 ```text
 DB commit successful
@@ -806,25 +806,25 @@ JVM process crashes
 AFTER_COMMIT listener did not evict Redis
 ```
 
-Cache có thể stale cho đến TTL/manual purge. Event cùng process là tiện lợi nhưng **không thay một durable change feed/outbox** khi consistency yêu cầu cao.
+The cache stays stale until TTL or manual purge. In-process events are convenient yet **do not replace a durable change feed/outbox** when consistency requirements are high.
 
-### 13.4. Listener error không rollback committed transaction
+### 13.4. Listener Failure Does Not Roll Back a Committed Transaction
 
-Nếu eviction Redis lỗi sau DB commit, rollback DB **không còn khả thi** chỉ vì after-commit action fail. Cần retry/alert/repair flow. Đừng trả lời user “đã rollback update” nếu dữ liệu đã committed.
+If Redis eviction fails after DB commit, rolling back the DB is **no longer possible** merely because an after-commit action failed. Use retries/alerts/repair flows. Never report "update rolled back" to users when the data actually committed.
 
-### 13.5. Node-local cache
+### 13.5. Node-Local Caches
 
-`@TransactionalEventListener` chạy ở process hiện tại. Nếu node B có Caffeine local cache riêng, nó không được evict trừ khi có broadcast/durable event hoặc topology shared cache phù hợp.
+`@TransactionalEventListener` runs in the current process. If node B keeps its own Caffeine local cache, it is not evicted without broadcast/durable events or a shared cache topology.
 
-### 13.6. Version event và transaction timing
+### 13.6. Event Versions and Transaction Timing
 
-Nếu cần version trong event, một cách là flush để provider assign new numeric version trước khi ghi durable outbox record, nhưng flush có thể ném constraint errors và vẫn chưa commit. Cần write model/outbox schema chính xác, không giả định setter đã tăng version.
+If events need the new version, one approach is flushing so the provider assigns the new numeric version before writing a durable outbox record, bearing in mind flush can still fail on constraints before commit. Design write models/outbox schemas accurately instead of assuming setters bumped versions.
 
-## 14. Transactional outbox: invalidation bền vững hơn
+## 14. Transactional Outbox: More Durable Invalidation
 
-Một integration pattern là ghi một row outbox **trong cùng database transaction** với thay đổi business data, rồi relay worker gửi event sau commit.
+An integration pattern writes an outbox row **within the same database transaction** as the business data change, and a relay worker emits the event post-commit.
 
-### 14.1. Schema minh họa
+### 14.1. Illustrative Schema
 
 ```sql
 CREATE TABLE cache_invalidation_outbox (
@@ -838,9 +838,9 @@ CREATE TABLE cache_invalidation_outbox (
 );
 ```
 
-Nếu identifier type không phải BIGINT, chọn kiểu phù hợp. `aggregate_type`/`change_type` cần vocabulary được version hóa; các hệ thống có thể dùng JSON payload kèm version và event trace ID.
+If identifiers are not `BIGINT`, use the matching type. `aggregate_type`/`change_type` need versioned vocabularies; systems may use JSON payloads with versions and event trace IDs.
 
-### 14.2. Trong một transaction
+### 14.2. Inside One Transaction
 
 ```text
 BEGIN
@@ -850,7 +850,7 @@ BEGIN
 COMMIT
 ```
 
-Nếu transaction rollback, cả Product update và outbox row rollback. Nếu commit thành công nhưng process chết, outbox row **vẫn tồn tại** để relay xử lý sau.
+If the transaction rolls back, both the `Product` update and the outbox row roll back. If commit succeeds and the process crashes, the outbox row **persists** for the relay to process afterward.
 
 ### 14.3. Relay
 
@@ -870,57 +870,57 @@ evict Product entity/query/DTO regions or keys
 record delivery / ack / retry
 ```
 
-### 14.4. At-least-once delivery
+### 14.4. At-Least-Once Delivery
 
-Outbox relays có thể publish event hơn một lần (crash sau publish trước marking). Eviction là hành động thường idempotent khi xóa cùng key nhiều lần, nhưng nếu event làm **rebuild/prewarm** hoặc cập nhật version counters, phải thiết kế idempotency/ordering.
+Outbox relays can publish an event more than once (e.g., crashing after publishing before marking published). Eviction is generally idempotent when deleting the same key repeatedly, yet if events **rebuild/prewarm** caches or bump counters, design idempotency and ordering carefully.
 
-### 14.5. Event-ordering
+### 14.5. Event Ordering
 
 ```text
 Product#42 version 7 -> version 8
 Product#42 version 8 -> version 9
 ```
 
-Nếu subscriber nhận event version 9 trước version 8, một “write cache payload” ngây thơ có thể ghi lại state cũ. Ưu tiên **invalidation thay payload** hoặc compare-and-set theo monotonic version/source commit sequence. Event version phải có nghĩa thống nhất và đáng tin.
+If a subscriber receives version 9 before version 8, naive "write payload to cache" logic can overwrite newer state with older state. Prefer **invalidation over payload writes**, or compare-and-set using monotonic versions/source commit sequences. Event versions must carry consistent, trustworthy meaning.
 
-### 14.6. Lost messages và replay
+### 14.6. Lost Messages and Replay
 
-Outbox giúp khôi phục từ relay downtime nếu retention/ack protocol đúng. Theo dõi event age, retry count, dead-letter queue và thời gian chậm nhất giữa DB commit và cache invalidation. Có runbook replay theo sequence/event ID.
+Outboxes enable recovery from relay downtime given proper retention/ack protocols. Monitor event age, retry counts, dead-letter queues, and worst-case lag between DB commit and cache invalidation. Maintain replay runbooks by sequence/event ID.
 
-### 14.7. Outbox không tự giải quyết cửa sổ stale
+### 14.7. Outboxes Do Not Automatically Eliminate the Stale Window
 
-Relay có thể trễ vài giây; trong khoảng đó cache cũ vẫn tồn tại. Nếu requirement đòi “sau commit, mọi node luôn thấy state mới”, cần giao thức mạnh hơn hoặc bypass cache cho operations nhạy cảm. Outbox là **durability/invalidation propagation mechanism**, không tự là distributed transaction với cache.
+Relays can lag by seconds; during that gap, old cache entries persist. If requirements demand "after commit, every node sees fresh state immediately," use stricter protocols or bypass caches on sensitive operations. An outbox is a **durability/propagation mechanism**, not a distributed transaction with the cache.
 
-### 14.8. External writers phải ghi outbox hoặc CDC source
+### 14.8. External Writers Must Write Outbox Rows or Have CDC Coverage
 
-Script SQL ngoài application nếu chỉ UPDATE products mà không ghi outbox và không có CDC coverage thì relay không biết có change. Quy ước migration/ETL phải ghi sự kiện thích hợp hoặc thực hiện invalidation theo runbook.
+An external SQL script running `UPDATE products` without inserting into the outbox or having CDC coverage leaves the relay unaware of the change. Migration/ETL conventions must emit appropriate events or trigger invalidation per runbook.
 
-## 15. CDC: phát hiện thay đổi database không đi qua JPA
+## 15. CDC: Detecting Database Changes Outside JPA
 
-Change Data Capture có thể trích thay đổi từ database log (ví dụ PostgreSQL WAL logical decoding hoặc hệ tương đương) và phát events tới subscribers.
+Change Data Capture extracts committed changes from database logs (e.g., PostgreSQL WAL logical decoding or equivalents) and emits events to subscribers.
 
-### 15.1. Khi CDC hữu ích
+### 15.1. When CDC Is Useful
 
-- ERP hoặc legacy service ghi cùng database.
-- DBA sửa dữ liệu trực tiếp.
-- Batch import/ETL không gọi application API.
-- Nhiều services cần đồng bộ read models/cache.
-- Muốn rebuild state dựa trên committed row changes.
+- ERPs or legacy services writing to the same database.
+- DBAs repairing data directly.
+- Batch imports/ETLs bypassing application APIs.
+- Multiple services synchronizing read models/caches.
+- Rebuilding state from committed row changes.
 
-### 15.2. CDC có biết toàn bộ business meaning không?
+### 15.2. Does CDC Understand All Business Meaning?
 
-Một row update `price=120000` nói có thay đổi cột Price, nhưng không nhất thiết biết:
+A row update `price=120000` signals a `Price` change, yet does not inherently know:
 
-- Tenant permissions của caller.
-- Có cần invalidate product list pages, price filters hay recommendations không?
-- Có tính lại product search index không?
-- Có business event nào như `PriceApproved` không?
+- The caller's tenant permissions.
+- Whether product listing pages, price filters, or recommendations need invalidation.
+- Whether the search index must recompute.
+- Whether a domain event like `PriceApproved` occurred.
 
-CDC là **nguồn tín hiệu dữ liệu thay đổi**, còn dependency mapping/invalidation decisions thuộc hệ thống.
+CDC is a **source of data-change signals**; dependency mapping and invalidation decisions belong to the system.
 
-### 15.3. CDC lag
+### 15.3. CDC Lag
 
-Lưu ý:
+Keep in mind:
 
 ```text
 DB commit at T0
@@ -929,23 +929,23 @@ Kafka/event bus delivers at T0+1s
 Subscriber invalidates at T0+2s
 ```
 
-Trong 2 giây đó, cached reads có thể stale. Đặt freshness budget và monitor end-to-end lag.
+During those 2 seconds, cached reads can be stale. Define freshness budgets and monitor end-to-end lag.
 
-### 15.4. Thứ tự và duplicate events
+### 15.4. Ordering and Duplicate Events
 
-Partition/consumer nhóm theo entity key nếu cần ordering. Một số pipelines có at-least-once delivery, replay hoặc reorder; eviction thường dễ xử lý hơn cache-put event payload nhưng vẫn cần version/fencing nếu có concurrent fills.
+Partition/group consumers by entity key when ordering matters. Pipelines often exhibit at-least-once delivery, replays, or reordering; eviction is easier to handle safely than cache-put payloads, yet concurrent fills still require versioning/fencing.
 
-### 15.5. CDC và migration lớn
+### 15.5. CDC and Large Migrations
 
-Một backfill cập nhật 50 triệu rows có thể phát 50 triệu CDC events, quá tải cache invalidation workers. Có thể chọn invalidation theo region/namespace ở cấp migration, điều tiết CDC hoặc chiến lược bulk snapshot; phải giữ continuity/offset và không âm thầm mất các change events quan trọng.
+A backfill updating 50 million rows can emit 50 million CDC events, overwhelming cache invalidation workers. Opt for region/namespace invalidation at the migration level, CDC throttling, or bulk snapshot strategies; preserve continuity/offsets without silently dropping critical change events.
 
-### 15.6. Không nhầm CDC với database backup
+### 15.6. Do Not Confuse CDC with Database Backups
 
-CDC không tự thay backup, PITR/reconciliation và idempotent recovery. Một cached read-model có thể được rebuild từ primary source nếu changelog đầy đủ và consistency policy cho phép.
+CDC does not replace backups, PITR/reconciliation, and idempotent recovery. A cached read model can be rebuilt from the primary source if changelogs are complete and consistency policies permit.
 
-## 16. Race giữa read miss và invalidate: stale repopulation
+## 16. Read-Miss vs. Invalidate Race: Stale Repopulation
 
-Ngay cả khi eviction xảy ra **sau commit**, một reader query kéo dài có thể repopulate cache bằng old data sau eviction.
+Even when eviction occurs **after commit**, a long-running reader query can repopulate the cache with old data after eviction.
 
 ### 16.1. Timeline
 
@@ -959,33 +959,33 @@ T5 Reader R: PUT price=100000 into cache
 T6 Reader S: cache hit price=100000
 ```
 
-**Delete-after-commit chưa loại bỏ mọi race** khi cache-aside writers/populators không có coordination.
+**Delete-after-commit does not eliminate every race** when cache-aside populators lack coordination.
 
-### 16.2. Phiên bản cache key (generation/epoch)
+### 16.2. Versioned Cache Keys (Generation/Epoch)
 
-Một cách giảm race là namespace theo generation:
+One way to reduce races is generation-based namespacing:
 
 ```text
 catalog:v12:TENANT_A:42
 catalog:v13:TENANT_A:42
 ```
 
-Sau cutover, readers dùng `v13`; một reader cũ populate `v12` không làm bẩn `v13`. Tuy nhiên phải bảo đảm consumers chỉ đọc generation mới sau switch và old node không còn phục vụ requests trên namespace cũ khi correctness yêu cầu.
+After cutover, readers use `v13`; an old reader populating `v12` cannot pollute `v13`. Ensure consumers read only the new generation post-switch and old nodes no longer serve requests on the old namespace when correctness demands it.
 
-### 16.3. Version-aware cache write
+### 16.3. Version-Aware Cache Writes
 
-Nếu cache entry mang `sourceVersion`, có thể dùng atomic compare-and-set:
+If cache entries carry `sourceVersion`, atomic compare-and-set can help:
 
 ```text
 put(newEntry) only when
     newEntry.version >= cachedEntry.version
 ```
 
-Cần atomicity ở cache backend. Nhưng với **external writes không tăng version**, so version không phát hiện old data. Versioning protocol phải được thực thi bởi mọi writers.
+This requires backend atomicity. Still, with **external writes failing to increment versions**, comparing versions misses stale data. All writers must uphold the versioning protocol.
 
-### 16.4. Invalidate with generation token
+### 16.4. Invalidating with Generation Tokens
 
-Một key có generation counter:
+A key carries a generation counter:
 
 ```text
 generation(TENANT_A:42) = 20
@@ -995,19 +995,19 @@ reader finishes old DB query
 reader sees generation != 20 -> discards old fill
 ```
 
-Đây là mô hình fencing; triển khai thực phải bảo đảm đọc/ghi generation và cache value tương ứng một cách atomic hoặc có guard/check lặp cần thiết, nếu không vẫn tồn tại race giữa kiểm tra generation và write.
+This is a fencing model; real implementations must ensure generation and cache value reads/writes are atomic or properly guarded/rechecked, otherwise races remain between checking generation and writing.
 
-### 16.5. Cache-aside không tự cung cấp strict consistency
+### 16.5. Cache-Aside Does Not Provide Strict Consistency
 
-Nếu dữ liệu là giá checkout hay quyền mới thu hồi, cân nhắc transaction-primary reads/locking/version checks thay vì cố biến mọi application cache thành linearizable store. Không dùng stale cache như authoritative decision source.
+For checkout prices or recently revoked permissions, use primary-DB transactions, locks, or version checks rather than forcing application caches into linearizable stores. Never use stale caches as authoritative decision sources.
 
-### 16.6. Nếu dùng TTL, ghi rõ giới hạn
+### 16.6. When Using TTLs, Document Their Limits
 
-TTL giới hạn tuổi từ lần cache fill theo policy, không thể bảo đảm **mọi read sau một DB commit** mới ngay. Nếu cache entry bị repopulate cũ sau eviction, nó có thể sống thêm cả một TTL.
+TTLs bound age since the last cache fill per policy; they cannot guarantee **every read after a DB commit** is fresh immediately. If an entry is repopulated with stale data after eviction, it can survive for an entire TTL period.
 
-## 17. Cache key và invalidation dependency graph
+## 17. Cache Keys and Invalidation Dependency Graphs
 
-Một Product có thể xuất hiện trong nhiều cache keys:
+One `Product` can appear across many cache keys:
 
 ```text
 productDetails:tenantA:42
@@ -1019,47 +1019,47 @@ productPriceAggregate:tenantA
 promotionEligibleProducts:tenantA
 ```
 
-Thay `price` có thể ảnh hưởng:
+Changing `price` can affect:
 
 - Product detail cache.
-- Các trang list sort theo price.
-- Search/filter results theo price.
+- Price-sorted list pages.
+- Price-filtered search/filter results.
 - Discount eligibility.
-- Promotion aggregate.
+- Promotion aggregates.
 - Report totals.
 
-### 17.1. Evict một entity không đủ
+### 17.1. Evicting One Entity Is Not Enough
 
-`emf.getCache().evict(Product.class,42L)` chỉ nhắm shared entity cache. Nếu productList là Spring Cache/Redis một serialized DTO list, list vẫn giữ price cũ. Nếu query filter theo price, item mới có thể phải xuất hiện/biến mất ở cached result set.
+`emf.getCache().evict(Product.class, 42L)` targets only the shared entity cache. If `productList` is a Spring Cache/Redis serialized DTO list, the list retains the old price. If queries filter by price, an item might need to appear in or disappear from cached result sets.
 
-### 17.2. Lập dependency map
+### 17.2. Building a Dependency Map
 
-| Source table/field | L2 entity | Collection | Query regions | Application cache |
+| Source Table/Field | L2 Entity | Collection | Query Regions | Application Cache |
 |---|---|---|---|---|
-| `products.price` | Product#id | Có thể category/product list nếu contains embedded projection | Price/filter/sort queries | Details, search, reports |
-| `products.status` | Product#id | Category active memberships | Active product queries | Menus, listing |
-| `products.category_id` | Product#id | Old và new category collections | Category queries | Category pages |
-| `inventory.quantity` | Inventory#id | Có thể không | Availability queries | Stock badges |
-| `user_roles` links | User/Role tùy mapping | User.roles membership | Permission lookup queries | Authorization cache |
+| `products.price` | `Product#id` | Possibly category/product lists if embedding projections | Price/filter/sort queries | Details, search, reports |
+| `products.status` | `Product#id` | Category active memberships | Active product queries | Menus, listings |
+| `products.category_id` | `Product#id` | Old and new category collections | Category queries | Category pages |
+| `inventory.quantity` | `Inventory#id` | Usually not | Availability queries | Stock badges |
+| `user_roles` links | User/Role per mapping | `User.roles` membership | Permission lookup queries | Authorization cache |
 
 ### 17.3. Granularity
 
-- **ID eviction** khi biết chính xác ID và dependent keys.
-- **Region/type eviction** khi thay số lượng lớn hoặc dependency khó liệt kê.
-- **Namespace version bump** khi release thay cách giải nghĩa dữ liệu/cache schema.
-- **Disable/bypass** khi không thể bảo đảm correctness trong maintenance window.
+- **ID eviction** when exact IDs and dependent keys are known.
+- **Region/type eviction** when changing huge sets or hard-to-enumerate dependencies.
+- **Namespace version bump** when a release alters data interpretation/cache schemas.
+- **Disable/bypass** when correctness cannot be guaranteed during maintenance windows.
 
-### 17.4. Không dùng wildcard key scan bừa bãi
+### 17.4. Never Use Wildcard Key Scans Carelessly
 
-Redis `KEYS prefix*` trên dataset lớn có thể block/đắt và tạo load. Chọn keyed indexes/set membership, `SCAN` có kiểm soát, prefix generation hoặc direct cache region operations; xem version/backend semantics. Dùng TTL để tự dọn old generations theo retention plan.
+Redis `KEYS prefix*` on large datasets can block or overload the store. Prefer keyed indexes/set memberships, controlled `SCAN`, generation prefixes, or direct cache region operations; verify backend/version semantics. Use TTLs to clean up old generations per retention plans.
 
-### 17.5. Caching paginated/sorted lists
+### 17.5. Caching Paginated/Sorted Lists
 
-Evict chỉ `page=1` không đủ khi đổi price/status làm thứ tự hoặc membership thay đổi; một item có thể dịch từ page 2 sang page 1. Những list results có invalidation dependency rộng thường phù hợp TTL ngắn, key theo catalog generation hoặc summary/read model rõ.
+Evicting only `page=1` fails when price/status changes shift sort order or membership; an item may move from page 2 to page 1. List results with wide invalidation dependencies usually suit short TTLs, catalog-generation keys, or explicit summaries/read models.
 
-## 18. Triển khai nhiều instance: local cache và distributed cache
+## 18. Multi-Instance Deployments: Local vs. Distributed Caches
 
-Một hệ thống có ba pods:
+A system with three pods:
 
 ```text
 Pod A: L2 local Product#42 price=100000
@@ -1069,61 +1069,61 @@ Pod C: L2 local Product#42 price=100000
 DB: Product#42 price=120000 after migration
 ```
 
-Gọi `evict` trên pod A chỉ bảo đảm theo scope của cache provider trên pod A. Nếu B/C có local caches độc lập, users đi vào B/C vẫn có thể thấy old price.
+Calling `evict` on pod A applies only within pod A's cache scope. If B/C keep independent local caches, users routed to B/C still see the old price.
 
-### 18.1. Kiểm tra topology
+### 18.1. Inspect Topology
 
-Hỏi:
+Ask:
 
-1. Cache dùng shared Redis/Infinispan/Hazelcast hay local Ehcache/Caffeine?
-2. L2 có clustering/invalidation protocol hay mỗi JVM tự giữ region?
-3. Query result caches có dùng same backing store không?
-4. Spring Cache và Hibernate L2 dùng **cùng Redis cluster** hay là hai logical caches khác?
-5. Có near-cache ở từng pod không?
-6. Có pods cũ, scheduled jobs, background consumers đang giữ cùng vùng cache không?
+1. Does caching use shared Redis/Infinispan/Hazelcast or local Ehcache/Caffeine?
+2. Does L2 have a clustering/invalidation protocol, or does each JVM keep private regions?
+3. Do query result caches share the same backing store?
+4. Do Spring Cache and Hibernate L2 use **the same Redis cluster** or two distinct logical caches?
+5. Are there per-pod near-caches?
+6. Are old pods, scheduled jobs, or background consumers sharing the same cache space?
 
-### 18.2. Broadcast invalidation
+### 18.2. Broadcast Invalidation
 
-Một pattern:
+A pattern:
 
 ```text
 Change committed -> event bus
-                  -> Pod A evict relevant L2 / local cache
-                  -> Pod B evict relevant L2 / local cache
-                  -> Pod C evict relevant L2 / local cache
+                  -> Pod A evicts relevant L2 / local cache
+                  -> Pod B evicts relevant L2 / local cache
+                  -> Pod C evicts relevant L2 / local cache
                   -> Redis delete/epoch bump if applicable
 ```
 
-Nếu event chỉ đến “một subscriber trong consumer group”, **không phải tất cả pods** sẽ nhận. Phải thiết kế semantics broadcast hay dùng shared central generation/expiration sao cho mọi readers đều bị ảnh hưởng.
+If an event goes to "only one subscriber in a consumer group," **not all pods** receive it. Design broadcast semantics or shared central generations/expirations affecting all readers.
 
-### 18.3. Một node tạm offline
+### 18.3. A Node Temporarily Offline
 
-Node B không nhận event vì restart. Khi trở lại, nó có thể giữ local cache cũ nếu restart không clear state hoặc cache được persisted. Cần replay theo offset/epoch, TTL/namespace version hoặc node startup validation trước khi phục vụ requests.
+Node B missed events while restarting. Upon returning, it may serve stale local caches if restarts do not clear state or caches are persisted to disk. Use offset/epoch replay, TTL/namespace versioning, or startup validation before serving traffic.
 
-### 18.4. Không phụ thuộc ephemeral process lifecycle nếu cache persistent
+### 18.4. Do Not Rely on Ephemeral Process Lifecycles for Persistent Caches
 
-Khởi động lại JVM có thể xóa L1/local memory cache, nhưng **không** xóa Redis/distributed store hay persisted cache files. “Restart app để clear cache” chỉ đúng cho một số layers/topologies.
+Restarting a JVM clears L1/in-memory local caches, yet **does not** clear Redis/distributed stores or persisted cache files. "Restart the app to clear the cache" holds true only for specific layers/topologies.
 
-### 18.5. Instance identity và rolling deployments
+### 18.5. Instance Identity and Rolling Deployments
 
-Khi deploy từng pod, một số pods đang chạy release cũ, số khác chạy release mới. Nếu chung cache namespace nhưng serialization/entity shape thay đổi, cả hai có thể đọc/ghi incompatible cache entries. Điều này cần kế hoạch riêng ở các phần tiếp theo.
+During rolling pod updates, some pods run the old release while others run the new release. If they share a cache namespace while serialization or entity shapes changed, both may read/write incompatible cache entries. Plan this explicitly in the following sections.
 
-## 19. Rolling deployment: khi phiên bản cũ và mới cùng chạy
+## 19. Rolling Deployments: When Old and New Versions Coexist
 
-Một rolling deployment:
+A rolling deployment:
 
 ```text
-Time T0: Node A/B/C đều chạy release v1.
-Time T1: Node A chạy release v2; B/C vẫn v1.
-Time T2: Node B chạy v2; C vẫn v1.
-Time T3: Node C chạy v2.
+Time T0: Nodes A/B/C all run release v1.
+Time T1: Node A runs release v2; B/C remain v1.
+Time T2: Node B runs v2; C remains v1.
+Time T3: Node C runs v2.
 ```
 
-Trong lúc chuyển đổi, cả v1 và v2 có thể đồng thời đọc/ghi chung DB/cache.
+During transition, both v1 and v2 read/write the shared DB and caches concurrently.
 
-### 19.1. Thay đổi Java entity shape
+### 19.1. Changing Java Entity Shapes
 
-Giả sử v1 cache `ProductView`:
+Suppose v1 caches `ProductView`:
 
 ```json
 {
@@ -1133,7 +1133,7 @@ Giả sử v1 cache `ProductView`:
 }
 ```
 
-v2 thêm:
+v2 adds fields:
 
 ```json
 {
@@ -1145,43 +1145,43 @@ v2 thêm:
 }
 ```
 
-Nếu v2 deserialize dữ liệu Redis v1 vào new DTO mà không có backward-compatible schema, có thể thiếu currency/availability, lỗi deserialize hoặc sử dụng default sai. Ngược lại v1 có thể đọc v2 payload rồi fail vì unknown fields.
+If v2 deserializes v1 Redis data into the new DTO without a backward-compatible schema, it may lack currency/availability, fail deserialization, or inject wrong defaults. Conversely, v1 reading a v2 payload may fail on unknown fields.
 
-### 19.2. Cache schema versioning
+### 19.2. Cache Schema Versioning
 
-Một phương án:
+One approach:
 
 ```text
 catalog:productView:schema-v1:TENANT_A:42
 catalog:productView:schema-v2:TENANT_A:42
 ```
 
-Các releases có cache representation khác nhau không chia sẻ key. Điều này giảm rủi ro serialization compatibility, nhưng **vẫn cần xử lý invalidation/freshness** cho cả hai namespaces trong giai đoạn coexistence.
+Releases with differing cache representations do not share keys. This reduces serialization incompatibility, though **invalidation/freshness must still cover both namespaces** during coexistence.
 
-### 19.3. Cache schema version khác source-data version
+### 19.3. Cache Schema Version Differs from Source-Data Version
 
-- **Schema version**: format của cached value.
-- **Data version**: committed version của một Product row.
+- **Schema version**: format of the cached value.
+- **Data version**: committed version of a `Product` row.
 - **Release version**: application build/deployment artifact.
-- **Generation/epoch**: namespace mà readers đang dùng.
+- **Generation/epoch**: namespace currently active for readers.
 
-Không nên lấy một số `v2` chung cho tất cả mà không biết nó đại diện cái gì.
+Never reuse one generic `v2` label across all of them without knowing what it represents.
 
-### 19.4. Old node có thể repopulate cache cũ
+### 19.4. Old Nodes Can Repopulate Old Caches
 
-Nếu chạy lệnh evict trong lúc node v1 còn phục vụ, node đó có thể nạp lại old-format key hoặc old-data snapshot. Sau khi evict, phải bảo đảm:
+Evicting while v1 nodes remain live allows them to re-populate old-format keys or stale snapshots. After eviction, ensure either:
 
-- Old readers không còn được route nếu migration cần cutover.
-- Hoặc old/new reader protocols đều tương thích và invalidation áp đủ hai phiên bản.
-- Hoặc mỗi release dùng namespace riêng và có kế hoạch draining.
+- Old readers receive no traffic when migration requires cutover.
+- Or old/new reader protocols are compatible and invalidation hits both versions.
+- Or each release uses its own namespace with a draining plan.
 
-### 19.5. Blue-green deployment
+### 19.5. Blue-Green Deployments
 
-Blue-green giúp tách traffic giữa hai fleets, nhưng nếu dùng chung DB và cache thì không tự bảo đảm data consistency. Cần xem cache namespace, data migrations, in-flight requests và rollback behavior trước khi chuyển traffic.
+Blue-green separates traffic between two fleets, yet sharing one DB and cache does not automatically guarantee data consistency. Review cache namespaces, data migrations, in-flight requests, and rollback behavior before switching traffic.
 
-### 19.6. Traffic draining
+### 19.6. Traffic Draining
 
-Khi release có thay đổi cache semantics, một sequence khả thi:
+When a release changes cache semantics, a viable sequence is:
 
 ```text
 Deploy compatible new version
@@ -1193,59 +1193,59 @@ Route traffic to compatible readers
 Observe and retire old generation
 ```
 
-Đây là phương án tham khảo; thứ tự cụ thể phụ thuộc việc old version có đọc/ghi được cả old/new schema trong window hay không.
+This is a reference sequence; exact ordering depends on whether old versions can read/write both old and new schemas during the overlap window.
 
-## 20. Expand–migrate–contract và cache compatibility
+## 20. Expand–Migrate–Contract and Cache Compatibility
 
-Một deployment an toàn thường tách việc thay schema thành các pha:
+Safe deployments typically split schema changes into phases:
 
-1. **Expand:** bổ sung schema mà code cũ vẫn chạy được.
-2. **Migrate/backfill:** chuyển dữ liệu hoặc điền dữ liệu mới.
-3. **Switch reads/writes:** ứng dụng bắt đầu dùng representation mới khi dữ liệu đủ.
-4. **Contract:** chỉ xóa schema cũ khi không còn code cũ phụ thuộc.
+1. **Expand:** add schema structures while old code continues running.
+2. **Migrate/backfill:** convert or populate new data.
+3. **Switch reads/writes:** application begins using the new representation once data is ready.
+4. **Contract:** drop legacy schema only once no old code depends on it.
 
-Cache cũng cần theo từng pha.
+Caches must follow these same phases.
 
-### 20.1. Ví dụ đổi `price` thành `base_price` + `currency_code`
+### 20.1. Example: Splitting `price` into `base_price` + `currency_code`
 
-Schema cũ:
+Old schema:
 
 ```text
 products.price
 ```
 
-Schema mới:
+New schema:
 
 ```text
 products.base_price
 products.currency_code
 ```
 
-Nếu lập tức drop `price` và deploy v2 trước khi mọi node v1 ngừng, v1 có thể fail. Nếu chỉ đổi cache key mà DB values chưa backfill, v2 có thể cache null/incorrect representation.
+Dropping `price` immediately and deploying v2 before v1 nodes stop breaks v1. Switching cache keys before DB backfill finishes causes v2 to cache nulls or wrong values.
 
 ### 20.2. Expand
 
-Migration tạo columns mới nullable/compatible, chưa bỏ price. Code mới có thể dual-read hoặc fallback theo strategy. Tránh vô tình chuyển old cached value thiếu currency thành “0 VND” không có căn cứ.
+Migration creates new nullable/compatible columns while keeping `price`. New code can dual-read or fall back per strategy. Avoid silently turning an old cached value missing currency into `"0 VND"` without justification.
 
 ### 20.3. Backfill
 
-Script SQL điền `base_price`/`currency_code` theo domain mapping. Nếu v2 cache values trong lúc backfill mới làm một phần, có thể lưu mixed snapshots; chọn generation cutover, maintenance read-mode hoặc dual-read logic có validation.
+SQL scripts populate `base_price`/`currency_code` via domain mappings. If v2 caches values mid-backfill, mixed snapshots may be stored; choose generation cutovers, maintenance read modes, or validated dual-read logic.
 
 ### 20.4. Switch
 
-Khi dữ liệu mới đầy đủ và code mới được triển khai, route read path sang new fields. Invalidate entity/query/application cache entries liên quan hoặc dùng new generation được populating từ committed new state.
+Once new data is complete and new code is deployed, route reads to the new fields. Invalidate affected entity/query/application cache entries or activate a new generation populated from committed new state.
 
 ### 20.5. Contract
 
-Sau khi xác nhận không còn node/consumer cũ, bỏ old column và old cache namespace theo retention. Không xóa old data/cache trước khi đã quyết định rollback plan.
+After verifying no old nodes/consumers remain, remove the old column and old cache namespace per retention policy. Never drop old data/caches before confirming rollback plans.
 
-### 20.6. Câu hỏi quan trọng
+### 20.6. Crucial Question
 
-Nếu rollback code v2 về v1 sau khi DB/data đã được thay đổi, v1 có còn hiểu representation/database mới không? Một cache flush không sửa được schema incompatibility hoặc mất dữ liệu. Rollback phải được xem là phần của migration design.
+If rolling back code from v2 to v1 after DB/data changes, can v1 still interpret the new representation/database? A cache flush cannot fix schema incompatibility or lost data. Rollback must be designed into the migration itself.
 
-## 21. Data migration thay hàng loạt rows
+## 21. Data Migrations Modifying Large Row Sets
 
-Một migration có thể đổi 200.000 sản phẩm:
+A migration may update 200,000 products:
 
 ```sql
 UPDATE products
@@ -1253,9 +1253,9 @@ SET status = 'DISCONTINUED'
 WHERE status = 'LEGACY';
 ```
 
-Sau commit, mọi Product entries có status cũ đều có nguy cơ stale.
+After commit, every cached `Product` entry carrying the old status is potentially stale.
 
-### 21.1. Đếm và xác nhận scope trước thay đổi
+### 21.1. Count and Confirm Scope Before Mutating
 
 ```sql
 SELECT COUNT(*)
@@ -1263,11 +1263,11 @@ FROM products
 WHERE status = 'LEGACY';
 ```
 
-Ghi tenant filters/cutoff/affected IDs, preview số lượng và rollback/recovery plan. Những bước này bảo vệ dữ liệu gốc; cache invalidation chỉ là một bước sau migration.
+Record tenant filters/cutoffs/affected IDs, preview counts, and prepare rollback/recovery plans. These safeguard source data; cache invalidation is only one step post-migration.
 
-### 21.2. Nếu ít rows
+### 21.2. Small Row Counts
 
-Ghi danh sách IDs affected trong migration/log an toàn, rồi:
+Capture affected IDs in a safe migration log, then:
 
 ```java
 for (Long id : changedIds) {
@@ -1275,26 +1275,26 @@ for (Long id : changedIds) {
 }
 ```
 
-Cùng lúc invalidate dependent Spring/Redis query/list keys. Nếu chạy trong một node với local caches, phải truyền event đến các nodes khác.
+Simultaneously invalidate dependent Spring/Redis query/list keys. If running with node-local caches, broadcast events to all other nodes.
 
-### 21.3. Nếu nhiều rows
+### 21.3. Large Row Counts
 
-Evict từng ID có thể tốn nhiều request tới distributed backend. Có thể:
+Per-ID eviction can flood the distributed backend. Alternatives:
 
-- Evict toàn entity region.
-- Bump logical catalog generation.
-- Đóng cửa read cache trong maintenance window.
-- Tạo build/read-model snapshot mới rồi cutover.
+- Evict the entire entity region.
+- Bump the logical catalog generation.
+- Disable read caching during a maintenance window.
+- Build a new read-model snapshot and cut over.
 
-Chọn theo mức chấp nhận stale data và chi phí cache stampede.
+Choose based on staleness tolerance and cache-stampede cost.
 
-### 21.4. Không evict trước khi data migration commit toàn bộ
+### 21.4. Never Evict Before Multi-Batch Migration Commits Fully
 
-Nếu migration dùng nhiều transactions/batches, có thể chưa có một “toàn bộ đã commit” duy nhất. Cần định nghĩa whether read path được chấp nhận thấy trạng thái mixed, hoặc tạm vô hiệu hóa caching/traffic trong khi backfill.
+If a migration spans multiple transactions/batches, there is no single atomic commit point. Define whether reads may observe mixed states, or temporarily disable caching/traffic during backfill.
 
-### 21.5. Batches và watermark
+### 21.5. Batches and Watermarks
 
-Với 10 triệu rows:
+With 10 million rows:
 
 ```text
 Batch 1 (ids 1..10000)   COMMIT
@@ -1303,33 +1303,33 @@ Batch 2 (ids 10001..20000) COMMIT
 Final validation and cutover
 ```
 
-Nếu dashboard vẫn phục vụ live reads, phải biết một request có thể thấy một số rows migrated và số khác chưa. Dùng migration state/watermark hoặc dual-read compatible schema nếu mixed state có thể tồn tại.
+If dashboards remain live, requests may observe some migrated rows alongside unmigrated ones. Use migration states/watermarks or dual-read compatible schemas when mixed states can exist.
 
-### 21.6. Data backfill không bảo đảm query cache chính xác
+### 21.6. Data Backfills Do Not Guarantee Accurate Query Caches
 
-Nếu query cache lưu `count(status='LEGACY')`, việc evict Product entity region có thể chưa loại cached aggregate result. Phải tính query-result invalidation trong runbook.
+If a query cache holds `count(status='LEGACY')`, evicting the `Product` entity region may leave cached aggregate results intact. Include query-result invalidation in the runbook.
 
-### 21.7. DB trigger ảnh hưởng các bảng khác
+### 21.7. DB Triggers Affecting Other Tables
 
-Migration cập nhật Products có thể kích hoạt trigger làm update CategorySummary. Cache dependencies phải bao gồm các side-effect tables.
+A migration updating `Products` may trigger updates to `CategorySummary`. Cache dependencies must include side-effect tables.
 
-### 21.8. Throttling sau invalidate
+### 21.8. Post-Invalidation Throttling
 
-Một full-region eviction khi traffic cao có thể gây:
+A full-region eviction under heavy traffic can trigger:
 
-- Cache hit rate giảm đột ngột.
-- DB CPU/I/O tăng.
-- Throttled connection pool.
-- Tail latency tăng.
+- Sudden cache hit rate drops.
+- DB CPU/I/O spikes.
+- Throttled connection pools.
+- Tail latency spikes.
 - Request timeouts.
 
-Có thể dùng rate limits, staggered warmup và cache generation prepopulation, nhưng không prewarm dữ liệu chưa commit.
+Use rate limits, staggered warmups, and cache-generation prepopulation—never prewarm from uncommitted data.
 
-## 22. Thay đổi reference data và enum values
+## 22. Changing Reference Data and Enum Values
 
-Reference tables thường được cache lâu vì ít thay đổi. Nhưng migration thay enum/lookup data có thể tác động **business semantics** sâu hơn giá trị cũ.
+Reference tables are often cached long-term due to low churn. Yet migrations altering enum/lookup values affect **business semantics** deeper than raw column values.
 
-### 22.1. Ví dụ thay status
+### 22.1. Example: Renaming a Status
 
 v1:
 
@@ -1347,68 +1347,68 @@ enum ProductStatus {
 }
 ```
 
-Nếu DB được migrate `LEGACY -> DISCONTINUED` trong lúc node v1 còn đọc, v1 có thể throw khi map enum string mà nó không biết.
+If the DB migrates `LEGACY -> DISCONTINUED` while v1 nodes still read, v1 can throw exceptions trying to map an unknown enum string.
 
-### 22.2. Evict cache không giải quyết incompatibility
+### 22.2. Cache Eviction Does Not Fix Incompatibility
 
-Khi node v1 không hiểu `DISCONTINUED`, đọc trực tiếp DB sau eviction **cũng sẽ lỗi**. Cần release compatibility strategy:
+When v1 does not recognize `DISCONTINUED`, reading directly from the DB after eviction **still fails**. Use a release compatibility strategy:
 
-- Deploy readers chấp nhận cả old/new values trước khi đổi DB.
-- Hoặc tạm không route old nodes trong migration.
-- Hoặc dùng converter/dual-field compatibility phù hợp.
+- Deploy readers accepting both old and new values before altering the DB.
+- Or drain/stop routing to old nodes during migration.
+- Or apply converters/dual-field compatibility appropriately.
 
-### 22.3. Cached reference data có thể bị stale lâu
+### 22.3. Cached Reference Data Can Stay Stale Long-Term
 
-Một lookup list `shippingMethods` cached “vĩnh viễn” có thể không thấy method mới. Ngay cả khi không có JPA L2, application cache/CDN có thể giữ list. Đặt explicit invalidation theo lifecycle của reference data.
+A `shippingMethods` lookup cached "forever" may miss newly added methods. Even without JPA L2, application caches/CDNs can hold the list. Tie explicit invalidation to the reference data lifecycle.
 
-### 22.4. Đổi ý nghĩa của cùng một mã
+### 22.4. Changing the Meaning of an Existing Code
 
-Nếu `status='ACTIVE'` giữ nguyên string nhưng behavior nghiệp vụ đổi từ “visible” sang “sellable”, old cache entries vẫn map được nhưng cho quyết định sai. Dùng semantic version của rules/read model, không chỉ schema/JSON version.
+If `status='ACTIVE'` keeps the same string while business semantics shift from "visible" to "sellable," old cache entries still deserialize yet yield wrong decisions. Use semantic versioning for rules/read models, not just schema/JSON versions.
 
-## 23. Thay đổi bên ngoài khi ứng dụng vẫn phục vụ lưu lượng
+## 23. External Changes While the Application Serves Live Traffic
 
-Có ba hướng vận hành:
+Three operational approaches:
 
-### 23.1. Online, eventual consistency
+### 23.1. Online, Eventual Consistency
 
-Cho external writer commit, phát change events, subscriber evict và chấp nhận stale trong freshness budget. Phù hợp catalog preview hoặc analytics có as-of watermark, **không** tự phù hợp với checkout/security decisions.
+Let external writers commit, emit change events, let subscribers evict, and accept staleness within a freshness budget. Suited for catalog previews or analytics with as-of watermarks—**not** automatically suited for checkout or security decisions.
 
-### 23.2. Online nhưng bảo vệ đường quyết định quan trọng
+### 23.2. Online While Protecting Critical Decision Paths
 
-Cho catalogs cache stale trong một thời gian ngắn, nhưng checkout đọc/revalidate authoritative Product/Price/Inventory trong transaction ở primary DB và lưu price snapshot đúng domain policy.
+Allow brief catalog cache staleness, while checkout reads/revalidates authoritative Product/Price/Inventory inside a primary-DB transaction and records a price snapshot per domain policy.
 
-### 23.3. Maintenance/cutover window
+### 23.3. Maintenance/Cutover Window
 
-Nếu data transformation không backward compatible hoặc không chấp nhận mixed states:
+When data transformations are not backward-compatible or mixed states are unacceptable:
 
-1. Ngừng/giảm traffic của những endpoints liên quan.
+1. Stop/drain traffic on affected endpoints.
 2. Drain in-flight writes.
-3. Commit migration và validate data.
-4. Invalidate/switch cache generation.
-5. Khởi động compatible readers/writers.
-6. Mở traffic và monitor.
+3. Commit migration and validate data.
+4. Invalidate/switch cache generations.
+5. Boot compatible readers/writers.
+6. Re-open traffic and monitor.
 
-### 23.4. Không dựa vào read-only banner để chặn mọi writes
+### 23.4. Never Rely on a Read-Only UI Banner to Block All Writes
 
-Một banner frontend không ngăn direct API calls, background jobs, consumers hoặc service-to-service writers. Maintenance gate phải enforce ở server/routing/DB permissions phù hợp.
+A frontend banner does not stop direct API calls, background jobs, consumers, or service-to-service writers. Enforce maintenance gates at server/routing/DB permission layers.
 
-### 23.5. Đóng cache không có nghĩa đóng mọi traffic
+### 23.5. Disabling Caches Does Not Halt Traffic
 
-Có thể tạm bypass cache cho riêng Product reads trong thời gian backfill, nhưng nếu DB không chịu được traffic gốc, lại cần rate limits hoặc maintenance mode. Tính capacity trước.
+You can temporarily bypass caching for `Product` reads during backfill, yet if the DB cannot absorb raw traffic, rate limits or maintenance mode are still needed. Calculate capacity beforehand.
 
-## 24. Runbook khi DBA sửa dữ liệu khẩn cấp
+## 24. Runbook for Emergency DBA Data Fixes
 
-Giả sử phải sửa giá sai Product#42 mà không có thời gian triển khai code.
+Suppose a wrong price on `Product#42` must be fixed without time for a code deployment.
 
-### 24.1. Trước khi sửa
+### 24.1. Before Modifying
 
-- Xác định tenant, business key, PK và tất cả cached representations liên quan.
-- Đọc row hiện tại, version, updated_at, status và các FK/reference cần thiết.
-- Xác nhận người phê duyệt, ticket/correlation ID, mức ảnh hưởng và lịch thao tác.
-- Xác nhận các app nodes, cache backends, read replicas và maintenance restrictions.
-- Chọn cách rollback/reverse operation và cách đo success.
+- Identify tenant, business key, PK, and all related cached representations.
+- Read current row, `version`, `updated_at`, `status`, and relevant FKs/references.
+- Confirm approver, ticket/correlation ID, blast radius, and execution window.
+- Inventory active app nodes, cache backends, read replicas, and maintenance constraints.
+- Define rollback/reversal steps and success criteria.
 
-### 24.2. Mẫu SQL sửa có guard
+### 24.2. Guarded SQL Repair Template
 
 ```sql
 BEGIN;
@@ -1421,40 +1421,40 @@ WHERE id = 42
   AND tenant_id = 'TENANT_A'
   AND version = 7;
 
--- Kiểm tra affected rows == 1 theo client/DB tooling.
--- Nếu không đúng, ROLLBACK và điều tra; không COMMIT bừa.
+-- Verify affected rows == 1 in client/DB tooling.
+-- Otherwise ROLLBACK and investigate; never COMMIT blindly.
 
 COMMIT;
 ```
 
-SQL minh họa cho một **numeric @Version** protocol. Nếu production có DB triggers/version management khác, phải theo thiết kế thực tế; không tự increment trùng. Không dùng raw ad-hoc SQL mà thiếu scope/approval trên production.
+This SQL illustrates a **numeric `@Version`** protocol. If production uses DB triggers or different version management, follow the actual design without double-incrementing. Never run un-scoped, unapproved ad-hoc SQL in production.
 
-### 24.3. Sau commit
+### 24.3. Post-Commit
 
-1. Ghi committed version/price và affected row count.
-2. Phát/ghi durable invalidation cho Product#42 và dependent caches.
-3. Xác nhận tất cả nodes/cache regions được bao phủ hoặc chuyển generation.
-4. Chờ replica/source watermark nếu read path dùng replica.
-5. Truy vấn bằng DB primary và qua read API với các node routes đại diện.
-6. Monitor cache hit rate, stale-read metrics, DB load và errors.
-7. Ghi audit operation/correction result, không đóng ticket chỉ vì SQL commit.
+1. Record committed version/price and affected row count.
+2. Emit/record durable invalidation for `Product#42` and dependent caches.
+3. Confirm all nodes/cache regions are covered or generation switched.
+4. Wait for replica/source watermarks if reads hit replicas.
+5. Query primary DB and read APIs across representative node routes.
+6. Monitor cache hit rates, stale-read metrics, DB load, and errors.
+7. Log audit results; do not close the ticket merely because SQL committed.
 
-### 24.4. Nếu invalidate thất bại
+### 24.4. If Invalidation Fails
 
-Không rollback DB một cách tùy tiện chỉ vì Redis lỗi **sau** commit. Chọn:
+Do not arbitrarily roll back the DB simply because Redis failed **after** commit. Instead:
 
 - Retry durable invalidation.
-- Temporarily bypass affected cache/read path.
-- Evict broader region/generation với thông báo vận hành.
-- Giới hạn hoặc disable affected endpoint nếu consistency bắt buộc.
+- Temporarily bypass affected caches/read paths.
+- Evict broader regions/generations with operational notice.
+- Throttle or disable affected endpoints if strict consistency is mandatory.
 
-### 24.5. Không gọi `evictAll()` như phản xạ đầu tiên
+### 24.5. Never Call `evictAll()` as a Knee-Jerk Reflex
 
-Một Product#42 thay đổi mà xóa toàn L2 của 100 triệu objects có thể làm hệ thống quá tải. Ưu tiên targeted invalidation khi biết dependencies; dùng broader flush khi impact không xác định hoặc cần force clean toàn hệ.
+Flushing an entire L2 cache of 100 million objects for one `Product#42` edit can overload the system. Prefer targeted invalidation when dependencies are known; use broader flushes only when impact is unknown or a full clean slate is required.
 
-### 24.6. Runbook có tiêu chí hoàn thành
+### 24.6. Runbook with Explicit Completion Criteria
 
-Ví dụ:
+Example:
 
 ```text
 DB row Product#42 price=120000, version=8
@@ -1466,13 +1466,13 @@ No unexpected DB overload
 Audit ticket captures correction and verification
 ```
 
-Nếu một tiêu chí chưa đạt, chưa thể tuyên bố sửa dữ liệu đã được phản ánh trên mọi read path.
+Until every criterion passes, do not declare the data fix reflected across all read paths.
 
-## 25. Restore backup và thay đổi tập dữ liệu trên diện rộng
+## 25. Backup Restores and Broad Dataset Replacements
 
-Database restore/PITR/clone có thể làm **toàn bộ cache generation không còn phù hợp**, thậm chí khi row IDs/version trùng với trước restore.
+Database restores/PITR/cloning can invalidate **an entire cache generation**, even when row IDs and versions match pre-restore values.
 
-### 25.1. Trường hợp nguy hiểm
+### 25.1. Dangerous Scenario
 
 ```text
 Before restore:
@@ -1485,99 +1485,99 @@ Restore DB to older snapshot:
 Cache still holds post-restore state.
 ```
 
-Nếu cache có persisted keys/Redis namespace cũ, application sau restart có thể tiếp tục đọc dữ liệu không tồn tại trong DB restored.
+If caches hold persisted keys or an old Redis namespace, the restarted app may serve data nonexistent in the restored DB.
 
-### 25.2. Release/generation không được suy duy nhất từ numeric row version
+### 25.2. Generations Must Not Depend Solely on Numeric Row Versions
 
-Sau restore, version có thể **quay lùi**. Một cache compare-and-set “chỉ nhận version lớn hơn” có thể bác đúng restored state. Cần **database incarnation/restore epoch** hoặc toàn namespace invalidation khi point-in-time restore.
+After restore, row versions can **move backward**. A version-aware cache write accepting only higher versions may reject valid restored state. Use a **database incarnation/restore epoch** or full namespace invalidation upon point-in-time restores.
 
-### 25.3. Quy trình
+### 25.3. Procedure
 
-- Không route traffic tới DB restored cho tới khi data/cache topology được đồng bộ.
-- Bump global cache generation/database incarnation ID.
-- Evict/bypass old cache namespaces; purge incompatible query/application cache results.
-- Kiểm tra node startup không còn dùng stale persisted local cache.
-- Verify sample business IDs và aggregate row counts.
-- Mở traffic có giám sát và rollback plan.
+- Block traffic to the restored DB until data and cache topology align.
+- Bump global cache generation / database incarnation ID.
+- Evict/bypass old cache namespaces; purge incompatible query/application results.
+- Verify restarting nodes drop any persisted stale local caches.
+- Verify sample business IDs and aggregate row counts.
+- Re-open traffic with monitoring and a rollback plan.
 
-### 25.4. Không quên search index và derived stores
+### 25.4. Do Not Forget Search Indexes and Derived Stores
 
-Elasticsearch/OpenSearch, materialized views, analytics warehouse và application cache có thể phản ánh trạng thái **trước restore**. Đó là derived state cần rebuild/reconcile, không chỉ một key Redis.
+Elasticsearch/OpenSearch, materialized views, analytics warehouses, and application caches may still reflect **pre-restore** state. These derived stores must be rebuilt/reconciled—not just one Redis key.
 
-## 26. Cache và read replica: hai nguồn stale khác nhau
+## 26. Caches and Read Replicas: Two Distinct Sources of Staleness
 
-Một report có thể đọc dữ liệu cũ dù ứng dụng đã invalidate mọi cache.
+A report can return old data even after all application caches are invalidated.
 
 ```text
-T0: DBA commit price=120000 on primary.
+T0: DBA commits price=120000 on primary.
 T1: All local/L2/Redis caches evicted.
 T2: API cache miss, SELECT from read replica.
 T3: Replica still at price=100000.
-T4: API repopulates cache price=100000.
+T4: API repopulates cache with price=100000.
 T5: Replication catches up to price=120000.
 ```
 
-Khi cache fill từ replica đang trễ, stale state có thể sống tiếp sau khi replica bắt kịp.
+When caches fill from a lagging replica, stale state can outlive replication catch-up.
 
-### 26.1. Ngăn repopulation từ stale replica
+### 26.1. Preventing Repopulation from Stale Replicas
 
-Một số lựa chọn:
+Options:
 
-- Khi đổi dữ liệu nhạy cảm, route read/refresh tới **primary** cho đến khi replica đạt commit watermark.
-- Không populate shared cache từ replica nếu source freshness chưa đạt yêu cầu.
-- Dùng replica lag monitoring, LSN/GTID/watermark protocol tùy DB, không tự đoán từ thời gian system clock.
-- Sau catch-up, invalidate lần nữa các derived keys có thể đã bị fill bằng old state.
+- After sensitive updates, route reads/refreshes to **primary** until replicas reach the commit watermark.
+- Never populate shared caches from a replica failing source freshness checks.
+- Track replica lag via DB LSN/GTID/watermarks rather than guessing with system clocks.
+- After catch-up, re-invalidate derived keys that might have been filled with stale state.
 
-### 26.2. Primary read chưa đủ nếu L1 giữ object cũ
+### 26.2. Primary Reads Do Not Suffice If L1 Holds Old Objects
 
-EntityManager đang có Product#42 ở L1 có thể trả cached state ngay cả khi connection đã route primary. Cần transaction/context strategy phù hợp.
+An `EntityManager` holding `Product#42` in L1 returns its managed copy even when connections route to primary. Use appropriate transaction/context lifecycles.
 
-### 26.3. Replica freshness contract
+### 26.3. Replica Freshness Contracts
 
-Cho dashboard chấp nhận 30 giây lag, expose `dataAsOf`/watermark có căn cứ từ replica/pipeline. Với checkout hoặc permission revocation, route critical decision queries tới authoritative source theo policy.
+For dashboards tolerating 30-second lag, expose grounded `dataAsOf`/watermark metadata from the replica/pipeline. For checkout or permission revocation, route critical decision queries to the authoritative source per policy.
 
-### 26.4. TTL không cần bằng replica lag
+### 26.4. TTL Need Not Equal Replica Lag
 
-TTL 5 giây với replica trễ 10 giây có thể khiến cache liên tục lấy dữ liệu cũ. Freshness policy phải xét **source freshness**, không chỉ cache item age.
+A 5-second TTL paired with a 10-second replica lag causes repeated stale cache fills. Freshness policies must account for **source freshness**, not only cache entry age.
 
-### 26.5. Cross-node consistency
+### 26.5. Cross-Node Consistency
 
-Node A route primary, node B route replica và cùng ghi Redis cache sẽ có incoherence nếu B stale repopulates value. Chỉ các readers có nguồn đủ mới được phép fill shared authoritative read cache, hoặc dùng version fencing.
+Node A routing to primary and node B routing to a replica while sharing a Redis cache creates incoherence if B repopulates stale values. Allow only readers backed by sufficiently fresh sources to fill authoritative shared caches, or enforce version fencing.
 
-## 27. Multi-tenancy và cache isolation
+## 27. Multi-Tenancy and Cache Isolation
 
-Trong multi-tenant systems, stale cache không chỉ là lỗi hiển thị mà còn có thể là **rò dữ liệu**.
+In multi-tenant systems, stale or mis-scoped caches cause not just display bugs, but **data leaks**.
 
-### 27.1. Shared-table tenancy
+### 27.1. Shared-Table Tenancy
 
-Nếu products có `tenant_id`, một service query phải scope:
+If `products` carries `tenant_id`, service queries must scope by tenant:
 
 ```java
 Optional<Product> findByIdAndTenantId(
     Long productId, String tenantId);
 ```
 
-Application cache key phải phản ánh tenant:
+Application cache keys must include the tenant:
 
 ```text
 productDetails:{tenantId}:{productId}
 ```
 
-### 27.2. Tenant không chỉ là tham số từ client
+### 27.2. Tenants Are Not Arbitrary Client Parameters
 
-Lấy tenant scope từ authenticated principal/authorized delegation. Nếu client được tự cung cấp `tenantId` bất kỳ vào cache key, có thể dẫn tới cross-tenant cache probing hoặc insecure direct object reference.
+Derive tenant scope from authenticated principals/authorized delegations. Allowing clients to supply arbitrary `tenantId` values into cache keys opens cross-tenant probing or insecure direct object references.
 
-### 27.3. JPA L2 tenant handling
+### 27.3. JPA L2 Tenant Handling
 
-Một provider có multitenancy support có thể encode tenant identifier trong cache key; không tự kết luận L2 cache luôn trộn tenant chỉ vì PK trùng. Tuy nhiên phải test provider version/config và custom cache integration để đảm bảo không có cross-tenant entry collision.
+A provider with multi-tenancy support may encode tenant identifiers inside cache keys; do not assume L2 always mixes tenants purely because PKs collide. Still, test your exact provider version/config and custom cache integration to confirm zero cross-tenant collisions.
 
-### 27.4. Eviction tenant-specific
+### 27.4. Tenant-Specific Eviction
 
-`emf.getCache().evict(Product.class, 42L)` dùng entity type+ID API tiêu chuẩn, không nhận tenant argument. Trong một persistence unit multi-tenant với composite keys hoặc provider-specific tenant-aware cache, phạm vi hành vi eviction cần kiểm tra rõ. Khi eviction phải chính xác theo tenant, cân nhắc provider-supported API, proper tenant context hoặc region-level invalidation nếu không thể định tuyến an toàn; không tự dựng bare ID key cho internal Hibernate cache.
+`emf.getCache().evict(Product.class, 42L)` uses the standard entity type+ID API with no tenant parameter. In a multi-tenant persistence unit with composite keys or provider-specific tenant-aware caches, verify eviction scope explicitly. When eviction must be tenant-accurate, use provider-supported APIs, proper tenant context, or region-level invalidation if safe routing cannot be guaranteed; never construct raw bare-ID keys for internal Hibernate caches yourself.
 
-### 27.5. Authorization cache nguy hiểm hơn catalog cache
+### 27.5. Authorization Caches Are Far Riskier Than Catalog Caches
 
-Ví dụ user bị thu hồi quyền ADMIN nhưng local role cache vẫn giữ permission:
+Suppose a user's `ADMIN` role is revoked while a local role cache retains the permission:
 
 ```text
 Database: user role=USER
@@ -1585,19 +1585,19 @@ Cache: user role=ADMIN
 API: authorization based on cached role -> accepts forbidden action
 ```
 
-Với permission revocation, cần consistency protocol mạnh: authoritative decision path, centralized session/token versioning, synchronous revocation or short-lived credentials theo threat model; không coi TTL dài như policy đủ an toàn.
+Permission revocation demands strong consistency protocols: authoritative decision paths, centralized session/token versioning, synchronous revocation, or short-lived credentials matching the threat model—never treat long TTLs as secure.
 
-### 27.6. Row-level security và bypass writers
+### 27.6. Row-Level Security and Bypass Writers
 
-Database RLS, Hibernate filters hoặc @TenantId có thể hạn chế một số queries/writers, nhưng cache application tự dựng có thể bypass scope nếu key sai. Test read/write/eviction trên toàn bộ data boundaries.
+Database RLS, Hibernate filters, or `@TenantId` restrict certain queries/writers, yet homegrown application caches can bypass scoping if keys are misdesigned. Test reads/writes/evictions across every data boundary.
 
-### 27.7. Cache poisoning từ negative lookup
+### 27.7. Cache Poisoning via Negative Lookups
 
-Nếu `productDetails:TENANT_A:42` bị cache `NOT_FOUND` trong khi Product#42 được tạo từ external writer, API có thể tiếp tục trả 404. Negative caching cần TTL phù hợp và invalidation trên INSERT, không chỉ UPDATE/DELETE.
+If `productDetails:TENANT_A:42` caches `NOT_FOUND` while an external writer creates `Product#42`, the API keeps returning 404. Negative caching requires bounded TTLs and invalidation on `INSERT`, not just `UPDATE`/`DELETE`.
 
-## 28. Negative caching và dữ liệu mới
+## 28. Negative Caching and Newly Created Data
 
-Không có Product#99 tại T0:
+`Product#99` does not exist at T0:
 
 ```text
 T0 API GET Product#99 -> DB no row -> cache NOT_FOUND.
@@ -1605,31 +1605,31 @@ T1 ERP creates Product#99 -> COMMIT.
 T2 API GET Product#99 -> cached NOT_FOUND -> 404.
 ```
 
-### 28.1. Cache negative results có lý do
+### 28.1. Cache Negative Results Deliberately
 
-Nó giảm tải DB cho IDs không tồn tại hoặc abuse traffic. Nhưng external INSERT/RESTORE phải invalidates negative entry.
+Negative caching shields the DB from repeated lookups on missing IDs or abuse traffic. External `INSERT`/`RESTORE` operations must invalidate negative entries.
 
-### 28.2. Cache key cần chứa permissions
+### 28.2. Cache Keys Must Reflect Permissions
 
-Không cache một response “not found” do caller A thiếu quyền dưới key dùng chung cho caller B có quyền. Có thể tách 403/404-hiding semantics khỏi raw entity existence cache.
+Never cache a "not found" response caused by caller A lacking permissions under a key shared with authorized caller B. Separate 403/404-hiding semantics from raw entity existence caches.
 
-### 28.3. Không giữ NOT_FOUND vĩnh viễn
+### 28.3. Never Keep `NOT_FOUND` Forever
 
-Nếu IDs có thể được tạo sau đó hoặc nghiệp vụ cho phép restore, đặt TTL ngắn và invalidation khi create/restore event.
+When IDs can be created later or soft-deleted items restored, enforce short TTLs and invalidate on create/restore events.
 
 ### 28.4. Tombstones
 
-Soft-deleted product có thể được cache như tombstone. Khi restore, invalidates tombstone và list/search results. Nếu id reuse xảy ra, cache generation/DB incarnation cũng cần xét.
+Soft-deleted products may be cached as tombstones. On restore, invalidate tombstones alongside list/search results. If ID reuse occurs, also factor in cache generations/DB incarnations.
 
-### 28.5. Deletes và stale references
+### 28.5. Deletes and Stale References
 
-Khi external SQL xóa Product#42, cache entity/detail/list/collection có thể giữ bản ghi “ma”. Với FK cascades, xóa một parent có thể ảnh hưởng hàng nghìn children, cần invalidate **các entity types liên quan**, không chỉ một ID.
+When external SQL deletes `Product#42`, entity/detail/list/collection caches may retain "ghost" records. With FK cascades, deleting one parent can remove thousands of children, requiring invalidation across **all affected entity types**, not just a single ID.
 
-## 29. Collection và relationship caches sau external SQL
+## 29. Collection and Relationship Caches After External SQL
 
-Không phải mọi thay đổi là update một scalar column.
+Not all changes merely update a scalar column.
 
-### 29.1. Chuyển sản phẩm sang category khác
+### 29.1. Moving a Product to Another Category
 
 ```sql
 UPDATE products
@@ -1639,84 +1639,84 @@ WHERE id = 42
   AND category_id = 5;
 ```
 
-Sau commit, cần xem:
+Post-commit, examine:
 
-- Product#42 entity data.
-- Category#5 products collection (mất một item).
-- Category#7 products collection (thêm item).
-- Cached category listing/count/search results.
+- `Product#42` entity data.
+- `Category#5` products collection (lost an item).
+- `Category#7` products collection (gained an item).
+- Cached category listings/counts/search results.
 - Any derived materialized views.
 
-### 29.2. Không chỉ evict category 7
+### 29.2. Do Not Evict Only Category 7
 
-Cache old category 5 vẫn có thể hiển thị Product#42; new category 7 có thể thiếu. Invalidation dependency graph phải xét **old parent và new parent**, nên change event có thể cần old/new category IDs.
+Old category 5's cache may still display `Product#42`, while new category 7 lacks it. The invalidation dependency graph must cover **both old and new parents**, meaning change events may need both old and new category IDs.
 
-### 29.3. Join-table changes
+### 29.3. Join-Table Changes
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 INSERT INTO product_tags (product_id, tag_id)
 VALUES (42, 9);
 ```
 
-Nếu Hibernate cache `Product.tags` collection, entity Product#42 data region eviction có thể chưa clear cached association membership. Cần provider collection eviction hoặc broader region action.
+If Hibernate caches the `Product.tags` collection, evicting `Product#42`'s entity data region may leave cached association memberships stale. Use provider collection eviction or broader region actions.
 
 ### 29.4. `@ElementCollection`
 
-External SQL sửa `product_attributes` collection table: entity root field data có thể không đủ thể hiện changes; kiểm tra collection cache regions và projection/results caches.
+External SQL modifying a `product_attributes` collection table may leave root entity data looking unchanged; inspect collection cache regions and projection/result caches.
 
-### 29.5. Database ON DELETE CASCADE
+### 29.5. Database `ON DELETE CASCADE`
 
-External DELETE parent có thể xóa child rows do FK. JPA không chạy per-entity callbacks và cache provider không có cơ sở biết danh sách child IDs qua SQL ngoài process. Có thể cần region-wide eviction hoặc change capture đầy đủ trên child table.
+An external parent `DELETE` can remove child rows via FK cascades. JPA runs no per-entity callbacks and cache providers have no way of knowing deleted child IDs from out-of-process SQL. Region-wide eviction or comprehensive CDC coverage on child tables may be required.
 
-### 29.6. Read models theo relationship count
+### 29.6. Relationship-Count Read Models
 
-Nếu cached `productCountByCategory`, chuyển một product phải giảm count old category và tăng count new category. Evict Product entity đơn lẻ không sửa hai cached aggregates.
+If caching `productCountByCategory`, moving a product must decrement the old category count and increment the new category count. Evicting the single `Product` entity will not fix those two cached aggregates.
 
-## 30. Query cache và pagination sau data migration
+## 30. Query Caches and Pagination After Data Migrations
 
-Một API list active products:
+An active-products listing API:
 
 ```java
 Page<ProductListRow> findActiveProducts(
     String tenantId, Pageable pageable);
 ```
 
-List result phụ thuộc vào:
+List outputs depend on:
 
-- Row membership theo status/tenant.
-- Sort by name/price/updatedAt.
+- Row membership by status/tenant.
+- Sorting by name/price/updatedAt.
 - Pagination offsets/cursors.
-- Total count.
+- Total counts.
 
-Nếu migration đổi status của 20.000 products, cached pages/counts có thể sai theo nhiều cách.
+If a migration flips the status of 20,000 products, cached pages/counts break in multiple ways.
 
-### 30.1. Page membership thay đổi
+### 30.1. Page Membership Changes
 
-Product#42 từ ACTIVE thành DISCONTINUED phải biến mất khỏi mọi list active. Nếu cache chỉ evict Product#42 nhưng page chứa ID 42 vẫn được cached, API có thể vẫn trả nó hoặc trả thiếu một item ở trang phù hợp.
+`Product#42` transitioning from `ACTIVE` to `DISCONTINUED` must vanish from all active listings. Evicting only `Product#42` while pages containing ID 42 remain cached causes the API to keep returning it or return short pages.
 
-### 30.2. Sorting thay đổi
+### 30.2. Sorting Changes
 
-Giá Product#42 từ 100000 thành 120000 có thể chuyển vị trí giữa page 1 và page 2 nếu sort theo price. Invalidate một page không đủ khi item dịch qua page boundaries.
+Changing `Product#42`'s price from 100000 to 120000 can shift its position between page 1 and page 2 when sorted by price. Invalidating a single page fails whenever items cross page boundaries.
 
-### 30.3. Count query cache
+### 30.3. Count Query Caches
 
-`COUNT(status='ACTIVE')` cần refresh khi UPDATE/INSERT/DELETE thay status; không có entity nào để identify cho scalar query result. Invalidate query/report region hoặc cache key phụ thuộc toàn dataset.
+`COUNT(status='ACTIVE')` requires refreshing on any `UPDATE`/`INSERT`/`DELETE` altering status; there is no single entity ID for scalar query results. Invalidate query/report regions or cache keys tied to the entire dataset.
 
-### 30.4. Cursor vs snapshot
+### 30.4. Cursors vs. Snapshots
 
-Nếu user đang phân trang list trong lúc backfill, cả offset và keyset có thể có biến động do data thay đổi. Khi report cần tái lập/consistency, dùng snapshot/version/watermark; không kỳ vọng cache invalidate tạo snapshot coherence.
+If users paginate lists during a live backfill, both offset and keyset pagination fluctuate as data changes. When reports require reproducibility/consistency, use snapshots/versions/watermarks rather than expecting cache invalidation to create snapshot coherence.
 
-### 30.5. Cache definitions là một phần của API contract
+### 30.5. Cache Keys Are Part of the API Contract
 
-List cache key cần bao gồm tenant, filters, sort, page/size, permissions, currency, locale và schema/version nếu chúng ảnh hưởng output. Thiếu một dimension có thể cho ra dữ liệu không tương ứng request.
+List cache keys must include tenant, filters, sort, page/size, permissions, currency, locale, and schema/version whenever they affect output. Missing a single dimension can serve another request's view.
 
-## 31. Cache stampede sau triển khai
+## 31. Post-Deployment Cache Stampedes
 
-Full cache eviction có thể tạo một lượng lớn cache misses cùng lúc.
+Full cache eviction can unleash massive simultaneous cache misses.
 
-### 31.1. Kịch bản
+### 31.1. Scenario
 
 ```text
 Before: 99% requests hit Redis
@@ -1724,59 +1724,59 @@ Deploy: FLUSH all Product caches
 Next second: 5,000 requests miss simultaneously
 DB: 5,000 expensive SELECTs/joins
 Pool: saturated
-Latency: p99 increases
+Latency: p99 spikes
 ```
 
-### 31.2. Biện pháp
+### 31.2. Mitigations
 
-- Chỉ evict changed IDs/regions cần thiết.
-- Bump namespace và warm một tập keys phổ biến từ **committed correct source** trước traffic cutover.
-- Request coalescing/single-flight cho cùng key.
-- Stagger cache expiration và dùng jitter TTL.
+- Evict only affected IDs/regions when possible.
+- Bump namespaces and prewarm popular keys from the **committed correct source** before traffic cutover.
+- Coalesce/single-flight concurrent requests for the same key.
+- Stagger expirations with jittered TTLs.
 - Rate-limit expensive report/rebuild queries.
-- Autoscale reads hoặc tạm tăng DB capacity có kế hoạch.
-- Theo dõi pool, DB CPU, cache hit/miss, error rates.
+- Autoscale reads or temporarily provision extra DB capacity.
+- Monitor pools, DB CPU, cache hits/misses, and error rates.
 
-### 31.3. Không “stale-while-revalidate” cho mọi dữ liệu
+### 31.3. Do Not Apply "Stale-While-Revalidate" Everywhere
 
-Stale-while-revalidate phù hợp với nội dung ít rủi ro như product preview, nhưng có thể không phù hợp với permission revocation, active bank balance hoặc checkout price. Mọi lớp stale-serving phải dựa trên business consistency contract.
+Stale-while-revalidate fits low-risk content like product previews, yet is unsafe for permission revocation, live bank balances, or checkout pricing. Every stale-serving layer must obey the business consistency contract.
 
-### 31.4. Prewarm có thể tạo dữ liệu sai
+### 31.4. Prewarming Can Seed Bad Data
 
-Warmup từ replica chưa catch up hoặc từ DB khi migration chưa xong có thể chứa old/mixed state. Kiểm tra source watermark/data version trước khi populate generation mới.
+Warming caches from a lagging replica or an in-progress migration populates old or mixed state. Verify source watermarks/data versions before filling a new generation.
 
-### 31.5. Cache không phải giải pháp chữa SQL chậm
+### 31.5. Caches Do Not Fix Slow SQL
 
-Nếu cache flush gây DB collapse, cần đo query/index/pagination/capacity và giảm read cost, không chỉ kéo TTL vô hạn để che performance issue.
+If flushing the cache collapses the DB, inspect query plans, indexes, pagination, and capacity to cut read costs instead of stretching TTLs indefinitely to hide performance debt.
 
-## 32. Metrics và observability
+## 32. Metrics and Observability
 
-Một cache invalidation protocol cần **quan sát được**.
+A cache invalidation protocol must be **observable**.
 
-### 32.1. Metrics nên có
+### 32.1. Recommended Metrics
 
-| Metric | Câu hỏi trả lời |
+| Metric | Question Answered |
 |---|---|
-| L1/L2 cache hit/miss | Request thực sự được cache phục vụ bao nhiêu? |
-| Region size/eviction count | Có đúng region được evict không? |
-| Query-cache hit/miss/stale signals | Query result còn dùng cache không? |
-| Redis key eviction/error/latency | Delete/bump generation có thành công không? |
-| Event delivery lag | Sau DB commit bao lâu invalidation được áp? |
-| Outbox oldest pending age | Có event bị kẹt/replay chưa? |
-| CDC consumer lag | Có change outside app chưa được xử lý? |
-| Replica apply lag/watermark | Reader nguồn có mới chưa? |
-| Cache generation mismatch | Node nào đang phục vụ namespace cũ? |
-| DB QPS/pool wait/CPU | Cache purge có gây thác misses không? |
-| Stale-read audit sampling | Dữ liệu API khác authoritative DB bao nhiêu? |
-| Error rate/p95/p99 | Người dùng có bị ảnh hưởng khi invalidation không? |
+| L1/L2 cache hit/miss | How many requests are actually served by cache? |
+| Region size/eviction count | Are the right regions being evicted? |
+| Query-cache hit/miss/stale signals | Are query results still hitting stale caches? |
+| Redis key eviction/error/latency | Are deletes/generation bumps succeeding? |
+| Event delivery lag | How long after DB commit is invalidation applied? |
+| Outbox oldest pending age | Are events stuck or awaiting replay? |
+| CDC consumer lag | Are external changes still unprocessed? |
+| Replica apply lag/watermark | Is the read source caught up? |
+| Cache generation mismatch | Which nodes still serve old namespaces? |
+| DB QPS/pool wait/CPU | Did cache purging cause a miss storm? |
+| Stale-read audit sampling | How often do API reads diverge from authoritative DB? |
+| Error rate/p95/p99 | Are users impacted during invalidation? |
 
 ### 32.2. Hibernate Statistics
 
-Hibernate có metrics/statistics cho second-level cache/query cache khi được bật; tên counter/API và overhead phụ thuộc version/provider. Trong production nên thiết lập sampling/configuration phù hợp, không log toàn bộ dữ liệu chi tiết gây overhead.
+Hibernate provides second-level/query cache metrics/statistics when enabled; counter names, APIs, and overhead vary by version/provider. In production, configure appropriate sampling rather than heavy detailed logging.
 
-### 32.3. Correlation ID
+### 32.3. Correlation IDs
 
-Mỗi change event nên có:
+Each change event should carry:
 
 ```text
 eventId
@@ -1788,90 +1788,90 @@ sourceService/migrationId
 traceId
 ```
 
-Thông tin cần tối thiểu đủ truy vết; tránh đưa full PII/secrets vào log/event.
+Keep payloads minimal for traceability; avoid embedding full PII or secrets in logs/events.
 
-### 32.4. Alert theo freshness budget
+### 32.4. Alert on Freshness Budgets
 
-Nếu quy định “Catalog cache stale tối đa 30 giây”, alert khi outbox/CDC invalidation lag hoặc stale-read sampling vượt giới hạn. Không chỉ cảnh báo khi Redis down; cache có thể online nhưng stale.
+If policy states "Catalog cache stale at most 30 seconds," alert when outbox/CDC invalidation lag or stale-read sampling breaches that budget. Do not alert only when Redis is down; caches can be online while serving stale data.
 
-### 32.5. Không suy cache freshness chỉ từ hit rate
+### 32.5. Never Infer Cache Freshness from Hit Rate Alone
 
-99% hit rate có thể là 99% câu trả lời **cũ** sau migration. Hit rate là performance metric, không phải correctness metric.
+A 99% hit rate after a migration can mean 99% **stale** answers. Hit rate is a performance metric, not a correctness metric.
 
-### 32.6. Đo business discrepancy
+### 32.6. Measuring Business Discrepancies
 
-Đối chiếu một tập sample IDs hoặc aggregates giữa authoritative DB và API/read models, có tenant/category/version dimensions, vừa phát hiện stale data vừa phát hiện transform/migration logic sai.
+Compare sample IDs or aggregates between the authoritative DB and API/read models across tenant/category/version dimensions to catch both stale data and buggy transform/migration logic.
 
-## 33. Test môi trường: database, EMF, L2 và Redis thật
+## 33. Environment Testing: Real Databases, EMFs, L2, and Redis
 
-Một unit test mock cache không chứng minh provider invalidation semantics hoặc race với external SQL. Cần integration tests theo lớp.
+Unit tests mocking caches prove neither provider invalidation semantics nor races with external SQL. Layer-specific integration tests are required.
 
-### 33.1. Test L1
+### 33.1. Testing L1
 
-1. Tạo Product price=100000 và commit.
-2. EM A `find` Product#42.
-3. External JDBC connection UPDATE price=120000 + COMMIT.
-4. EM A `find` lại, quan sát managed state cũ.
-5. `refresh` hoặc tạo EM mới/bypass L2 phù hợp; assert read phản ánh DB theo isolation.
+1. Create `Product` with `price=100000` and commit.
+2. EM A `find`s `Product#42`.
+3. External JDBC connection `UPDATE`s `price=120000` + `COMMIT`.
+4. EM A `find`s again, observing stale managed state.
+5. `refresh` or open a new EM/bypass L2 as appropriate; assert read reflects DB per isolation.
 
-### 33.2. Test L2
+### 33.2. Testing L2
 
-1. Bật L2 với provider/cache region thực.
-2. EM A load Product, close.
-3. External JDBC UPDATE + COMMIT.
-4. EM B load Product; xác nhận setup có cache hit (nếu test nhằm chứng minh stale).
-5. Evict Product ID trong correct EMF/cache region.
-6. EM C load Product và xác nhận fresh value.
+1. Enable L2 with a real provider/cache region.
+2. EM A loads `Product`, closes.
+3. External JDBC `UPDATE` + `COMMIT`.
+4. EM B loads `Product`; verify setup hits cache (if proving staleness).
+5. Evict `Product` ID in the right EMF/cache region.
+6. EM C loads `Product` and asserts fresh value.
 
-Không ép test phải thấy stale khi L2/provider không bật hoặc query không cacheable; mục tiêu là kiểm tra **cấu hình đang dùng**.
+Do not force a test to observe staleness when L2/provider is off or the query isn't cacheable; test **your actual configuration**.
 
-### 33.3. Test query cache
+### 33.3. Testing Query Cache
 
-1. Cache một query count/list có provider support.
-2. External SQL thay status/insert/delete.
-3. Kiểm tra query result old (nếu cache hit theo config).
-4. Invalidate query region/query-dependent cache.
-5. Chạy lại và assert result đúng.
+1. Cache a provider-supported count/list query.
+2. External SQL changes status/inserts/deletes.
+3. Check old query result (if cached per config).
+4. Invalidate query region/query-dependent caches.
+5. Re-run and assert accurate result.
 
-### 33.4. Test Spring Cache/Redis
+### 33.4. Testing Spring Cache/Redis
 
-1. Gọi API để populate `productDetails:tenant:id`.
-2. Thay row bằng external JDBC.
+1. Call API to populate `productDetails:tenant:id`.
+2. Modify row via external JDBC.
 3. Trigger invalidation event.
-4. Assert key bị xóa/generation tăng và API trả new value.
-5. Chạy test với hai app instances hoặc hai local cache managers nếu topology cần.
+4. Assert key deleted/generation bumped and API returns new value.
+5. Run with two app instances or two local cache managers if topology requires.
 
-### 33.5. Test source replica
+### 33.5. Testing Replica Sources
 
-Nếu production reads qua replica, integration test cần kiểm tra phản ứng khi replication lag: không populate shared cache từ stale replica khi policy cấm, hoặc as-of/TTL minh bạch nếu eventual consistency cho phép.
+If production reads from replicas, integration tests should verify behavior under replication lag: never populate shared caches from stale replicas when forbidden by policy, or verify explicit as-of/TTL behavior where eventual consistency applies.
 
-### 33.6. Test rollback
+### 33.6. Testing Rollback
 
-External writer UPDATE rồi ROLLBACK; cache không được claim có new committed value. Nếu có event, nó không được trở thành durable committed change event. Assert DB and cache/response outcomes.
+External writer `UPDATE`s then `ROLLBACK`s; caches must never claim the uncommitted value. Any pending event must not become a durable committed change event. Assert both DB and cache/response outcomes.
 
-### 33.7. Test transaction liveness
+### 33.7. Testing Transaction Liveness
 
-Nếu EM A vẫn đang trong REPEATABLE READ transaction, sau external COMMIT, `refresh` có thể không thấy change như application kỳ vọng. Test riêng snapshot isolation so với L1/L2 stale behavior.
+If EM A remains inside a `REPEATABLE READ` transaction, `refresh` after an external `COMMIT` may still not see the change as expected. Test snapshot isolation separately from L1/L2 staleness.
 
-### 33.8. Test teardown
+### 33.8. Test Teardown
 
-Reset DB/cache namespace được cô lập cho test, không xóa Redis production keys. Chờ worker events complete và close EM/DataSource resources; tránh asynchronous invalidation từ test trước ảnh hưởng test sau.
+Isolate DB/cache namespaces per test—never flush production Redis keys. Await async worker completion and close EM/DataSource resources so leftover async invalidations do not bleed into subsequent tests.
 
-## 34. Ví dụ integration test: thay đổi bằng JDBC bên ngoài JPA
+## 34. Integration Test Example: JDBC Changes Outside JPA
 
-Đây là cách minh họa sự khác nhau giữa state trong EM và dữ liệu committed trong DB.
+This illustrates the gap between EM state and committed DB data.
 
 ### 34.1. Setup
 
-Giả định:
+Assumptions:
 
-- JUnit Jupiter và Spring Test hoặc bootstrap JPA thủ công.
-- Một PostgreSQL test instance được cấu hình cùng migrations như deployment.
-- Product#42 đã được seed và commit với price=100000.
-- `EntityManagerFactory`/`DataSource` đã được thiết lập.
-- Test method không bị bọc một transaction rollback vô tình giữ fixture chưa commit.
+- JUnit Jupiter and Spring Test or manual JPA bootstrap.
+- A PostgreSQL test instance configured with deployment migrations.
+- `Product#42` seeded and committed with `price=100000`.
+- `EntityManagerFactory`/`DataSource` configured.
+- The test method is not wrapped in an auto-rolling-back test transaction hiding uncommitted fixtures.
 
-### 34.2. Dùng một JDBC connection độc lập
+### 34.2. Using an Independent JDBC Connection
 
 ```java
 void externalSqlPriceChange(
@@ -1907,9 +1907,9 @@ void externalSqlPriceChange(
 }
 ```
 
-Đây là **test helper** cho direct JDBC; production writer phải thêm tenant/authorization predicate, version protocol, affected-row safeguards, audit/outbox theo requirement. Code đặt catch kiểu `Exception` với method khai báo `throws SQLException` cần điều chỉnh exception contract khi triển khai (ví dụ catch SQLException và RuntimeException riêng); mục đích ở đây là minh họa một JDBC connection/commit tách khỏi JPA.
+This is a **test helper** for direct JDBC; production writers must add tenant/authorization predicates, version checks, affected-row guards, and auditing/outboxes per requirements. Align catch blocks with method exception signatures in real code; the focus here is illustrating a JDBC connection/commit independent of JPA.
 
-### 34.3. Kiểm tra L1 stale
+### 34.3. Checking L1 Staleness
 
 ```java
 @Test
@@ -1944,11 +1944,11 @@ void managedEntityDoesNotAutoRefreshAfterExternalSql()
 }
 ```
 
-Test này giả định không có enclosing repeatable-read snapshot ngăn fresh visibility và không có trigger/transaction side effect khác. Nếu có, phải điều chỉnh transaction/context setup và ghi rõ expected result. Đây là **test-case minh họa**, không phải lời hứa rằng `refresh` luôn xuyên mọi DB snapshot.
+This test assumes no enclosing repeatable-read snapshot blocks fresh visibility and no triggers interfere. Otherwise adjust transaction/context setup and assert accordingly. This is an **illustrative test case**, not a guarantee that `refresh` penetrates every DB snapshot.
 
-### 34.4. Kiểm tra L2 với fresh EM
+### 34.4. Checking L2 with a Fresh EM
 
-Nếu L2 bật:
+When L2 is enabled:
 
 ```java
 EntityManager a = emf.createEntityManager();
@@ -1977,15 +1977,15 @@ try {
 }
 ```
 
-Không nên dùng `emf.getCache().contains()` làm bằng chứng query đã thật sự hit L2; kiểm tra Hibernate cache statistics/SQL logs trong test có mục đích đó.
+Do not treat `emf.getCache().contains()` as proof that a query hit L2; inspect Hibernate cache statistics/SQL logs in tests targeting that verification.
 
-### 34.5. Vì sao test không phải một unit test?
+### 34.5. Why This Is Not a Unit Test
 
-Nó cần database/connection/transaction thật, cache provider behavior thật và second-level cache config tương ứng. Mock `Cache.evict` chỉ chứng minh method được gọi, không chứng minh stale state biến mất.
+It requires real databases/connections/transactions, real cache provider behavior, and matching second-level cache configurations. Mocking `Cache.evict` proves only that a method was called, not that stale state vanished.
 
-## 35. Kiểm thử transaction và invalidation race
+## 35. Testing Transaction and Invalidation Races
 
-Một test có hai transactions:
+A test with two transactions:
 
 ```text
 Reader R: begin, SELECT old price, block before cache PUT
@@ -1995,9 +1995,9 @@ Reader R: complete cache PUT of old price
 Reader S: GET cached Product -> ?
 ```
 
-### 35.1. Kịch bản deterministic
+### 35.1. Deterministic Scenario
 
-Dùng `CountDownLatch`:
+Using `CountDownLatch`:
 
 ```java
 CountDownLatch readerFetchedOld =
@@ -2028,33 +2028,33 @@ writerUpdateCommitAndEvict();
 allowReaderToPopulate.countDown();
 ```
 
-Cuối cùng assert source DB mới nhưng naive cache có thể giữ old; sau đó bật generation/version-fence strategy và assert old fill bị bỏ qua.
+Finally assert DB holds the new value while a naive cache holds stale state; then enable generation/version-fencing and assert the stale fill is discarded.
 
-### 35.2. Đặt event markers đúng chỗ
+### 35.2. Place Latch Markers Accurately
 
-`readerFetchedOld.countDown()` phải phát **sau khi reader có dữ liệu cũ**, không trước SQL. `writerUpdateCommitAndEvict()` chỉ return sau DB commit và thực hiện invalidate theo designed protocol.
+Call `readerFetchedOld.countDown()` **after the reader holds old data**, not before the SQL query. `writerUpdateCommitAndEvict()` returns only after DB commit and executing invalidation per protocol.
 
-### 35.3. Không dùng `Thread.sleep`
+### 35.3. Never Use `Thread.sleep`
 
-Sleep 100ms không bảo đảm reader đã query old snapshot hay writer đã commit. Timed latches giúp test chứng minh đúng ordering thay vì hy vọng scheduler.
+Sleeping 100 ms does not guarantee the reader queried the old snapshot or the writer committed. Timed latches prove exact ordering instead of relying on scheduler luck.
 
-### 35.4. Test race nhiều node
+### 35.4. Multi-Node Race Tests
 
-Nếu có pod local caches, thử:
+With pod-local caches, test:
 
-- Node A old local cache, node B old local cache.
+- Node A holds old local cache, node B holds old local cache.
 - External DB change commits.
-- Invalidation delivered to A nhưng B chưa nhận.
-- B request phải đi vào safe path hoặc chấp nhận stale theo contract.
-- Khi B replay event/epoch check, phải thấy new data.
+- Invalidation reaches A while B has not received it yet.
+- Requests to B take safe paths or observe bounded staleness per contract.
+- Once B replays the event/checks epochs, it serves new data.
 
-### 35.5. Test event lost/delayed
+### 35.5. Testing Lost/Delayed Events
 
-Simulate event bus outage sau committed change. Với outbox durable, relay có thể resume và invalidate; nếu consistency bắt buộc, endpoint có thể bypass affected cache trong outage. Test recovery và lag alert, không chỉ happy-path publish.
+Simulate an event bus outage right after a committed change. With a durable outbox, the relay resumes and invalidates; when strict consistency is required, endpoints bypass affected caches during outages. Test recovery and lag alerts, not just happy-path publishing.
 
-## 36. Kiểm thử rolling deployment cache compatibility
+## 36. Testing Rolling Deployment Cache Compatibility
 
-Khi cache payload format đổi:
+When cache payload formats change:
 
 ```text
 Release v1 -> Redis key schema-v1
@@ -2063,29 +2063,29 @@ Release v2 -> Redis key schema-v2
 
 Test:
 
-1. v1 app instance tạo cached data v1.
-2. v2 app instance đọc cùng DB, không deserialize nhầm v1 object nếu không compatible.
-3. v2 tạo v2 cached data.
-4. Cả v1 và v2 vẫn chạy trong coexistence window.
-5. External writer đổi Product#42; invalidation protocol áp đúng cả generations hoặc cutover strategy.
-6. Sau route switch, v2 trả state mới.
-7. Rollback simulation không đòi đọc cache payload mà v1 không hiểu.
+1. v1 app instance writes v1 cached data.
+2. v2 app instance reads the same DB without mis-deserializing incompatible v1 objects.
+3. v2 writes v2 cached data.
+4. Both v1 and v2 run concurrently during the coexistence window.
+5. External writer updates `Product#42`; invalidation covers both generations or executes cutover cleanly.
+6. After route switch, v2 returns new state.
+7. Rollback simulation never forces v1 to read v2 cache payloads it cannot parse.
 
-### 36.1. Vì sao không kiểm thử chỉ trên một process?
+### 36.1. Why Not Test Only in One Process?
 
-Trong một process, class definitions không dễ mô phỏng hai different deployed releases chạy đồng thời. Dùng integration environment với hai app builds/containers hoặc dedicated compatibility contract tests cho serializer/cache key formats.
+A single JVM cannot easily emulate two distinct deployed release classpaths coexisting simultaneously. Use integration environments running two builds/containers or dedicated serializer/cache-key contract tests.
 
-### 36.2. Chữ “version” có bốn nghĩa
+### 36.2. Four Meanings of "Version"
 
-Test cần phân biệt release version, schema version, entity `@Version` và cache namespace epoch. Một mismatch có thể xảy ra dù entity version không đổi.
+Tests must distinguish release version, schema version, entity `@Version`, and cache namespace epoch. Mismatches can arise even when entity versions stay unchanged.
 
 ### 36.3. Rollback
 
-Đánh giá rollback v2→v1 sau khi đã migrate DB. Nếu DB có enum mới mà v1 không parse được, cache purge không giải quyết; cần compatible readers hoặc formal rollback migration plan.
+Evaluate rolling back v2→v1 after DB migration. If the DB holds a new enum value v1 cannot parse, purging caches will not fix it; compatible readers or formal rollback migrations are required.
 
-### 36.4. Deploy validation
+### 36.4. Deployment Validation
 
-Release gate có thể kiểm tra:
+A release gate can verify:
 
 ```text
 All active nodes understand new DB values
@@ -2096,42 +2096,42 @@ No abnormal cache miss storm/DB overload
 Rollback/read compatibility documented
 ```
 
-## 37. Không phải dữ liệu nào cũng nên cache
+## 37. Not All Data Belongs in a Cache
 
-Cache có chi phí consistency. Trước khi bật L2/Redis, cần cân nhắc:
+Caching carries consistency costs. Before enabling L2/Redis, evaluate:
 
-| Dữ liệu | Có nên cache? | Lưu ý |
+| Data | Should Cache? | Notes |
 |---|---|---|
-| Quốc gia, đơn vị đo ít đổi | Thường có thể | Invalidate khi metadata migration |
-| Product category name | Có thể | TTL/evict khi admin hoặc import sửa |
-| Product price cho browsing | Có thể, có freshness budget | Checkout cần price source/revalidation policy riêng |
-| Inventory availability | Rất thận trọng | Cache chỉ để hiển thị, không làm source quyết định trừ tồn kho |
-| User role/permissions | Cực kỳ thận trọng | Revocation consistency, scope và authorization |
-| Account balance | Cực kỳ thận trọng | Không dùng stale cache cho transfer authorization |
-| Audit ledger | Có thể cache immutable views nếu phù hợp | Không bỏ qua append/adjustment read requirements |
-| Long-running report | Snapshot/materialized view thường hợp lý | As-of/version và reconciliation |
+| Countries, low-churn units | Usually yes | Invalidate on metadata migrations |
+| Product category names | Yes | TTL/evict when admin or imports edit |
+| Product prices for browsing | Yes, with freshness budget | Checkout needs dedicated authoritative price/revalidation policy |
+| Inventory availability | Very cautiously | Display only; never authoritative for stock deduction |
+| User roles/permissions | Extremely cautiously | Revocation consistency, scoping, and authorization |
+| Account balances | Extremely cautiously | Never use stale caches for transfer authorization |
+| Audit ledgers | Immutable views if appropriate | Do not skip append/adjustment read requirements |
+| Long-running reports | Snapshots/materialized views fit well | As-of/versions and reconciliation |
 
-### 37.1. Đừng bật L2 chỉ vì query nhiều
+### 37.1. Never Enable L2 Merely Because a Query Runs Often
 
-Một entity frequently updated bởi nhiều external writers có invalidation cost cao. Khi invalidation không đáng tin, tắt L2 cho entity ấy có thể **an toàn và đơn giản hơn** so với nỗ lực sửa stale cache bằng TTL dài.
+An entity frequently mutated by uncontrolled external writers carries steep invalidation costs. When invalidation is unreliable, disabling L2 for that entity is often **safer and simpler** than fighting stale caches with long TTLs.
 
-### 37.2. Đừng cài cache ở mọi tầng
+### 37.2. Never Cache Redundantly at Every Tier
 
-Nếu Spring Cache, Hibernate L2, query cache và CDN đều giữ cùng một dữ liệu nhưng không có dependency map, mọi migration phải invalidate bốn lần. Chọn một tầng cache có semantics rõ có thể tốt hơn nhiều tiers khó kiểm soát.
+If Spring Cache, Hibernate L2, query cache, and CDN all hold identical data without a dependency map, every migration must invalidate four layers. Choosing one cache tier with clear semantics beats multiple uncoordinated tiers.
 
-### 37.3. Cache immutable data
+### 37.3. Caching Immutable Data
 
-Data versioned theo immutable IDs/content hashes có thể dễ cache lâu hơn vì version mới tạo key mới, không sửa key cũ. Nhưng nếu tham chiếu “current version” cũng được cache, key current pointer vẫn phải invalidate khi release đổi.
+Data versioned by immutable IDs/content hashes caches safely longer because new versions create new keys instead of mutating old ones. Still, if a "current version" pointer is cached, invalidate that pointer on release changes.
 
-### 37.4. Security-critical paths
+### 37.4. Security-Critical Paths
 
-Với permission/financial decisions, ưu tiên authoritative reads hoặc cache protocol có chứng minh consistency. Nếu không thể chứng minh, **bypass hoặc disable cache** trên đường quyết định quan trọng.
+For permission and financial decisions, favor authoritative reads or provably consistent cache protocols. Otherwise, **bypass or disable caching** on critical decision paths.
 
-## 38. Incident: giá đã sửa nhưng API vẫn trả giá cũ
+## 38. Incident: Price Updated Yet API Still Returns Old Price
 
-### 38.1. Triệu chứng
+### 38.1. Symptoms
 
-DB primary:
+Primary DB:
 
 ```text
 Product#42 price = 120000, version=8
@@ -2149,32 +2149,32 @@ API node B:
 {"id":42,"price":100000}
 ```
 
-### 38.2. Điều tra theo tầng
+### 38.2. Layered Investigation
 
-1. Kiểm tra node B response thực đến từ local application cache hay repository.
-2. Kiểm tra Redis key/namespace/version (không log sensitive values).
-3. Kiểm tra Hibernate L2/query-cache hit counters trên node B.
-4. Xác nhận EM mới/transaction mới hay extended L1 context.
-5. Xác nhận B route primary hay replica.
-6. Kiểm tra outbox/CDC event cho Product#42 và delivery tới B.
-7. Kiểm tra rolling deployment, schema/cache generation mismatch.
+1. Check whether node B's response came from a local app cache or repository.
+2. Inspect Redis keys/namespaces/versions (without logging sensitive values).
+3. Check Hibernate L2/query-cache hit counters on node B.
+4. Confirm whether node B used a fresh EM/transaction or an extended L1 context.
+5. Verify whether node B routed to primary or a replica.
+6. Check outbox/CDC events for `Product#42` and delivery to B.
+7. Check rolling deployment status and schema/cache generation mismatches.
 
-### 38.3. Khắc phục tạm thời
+### 38.3. Temporary Mitigation
 
-Nếu sự cố ảnh hưởng price checkout:
+If checkout pricing is impacted:
 
-- Chặn hoặc bypass stale cache trong authoritative checkout path.
-- Ép DB primary/current transaction validation.
-- Targeted invalidate key + entity/query regions trên các nodes, theo provider topology.
-- Nếu không xác định dependency, dùng broader cache generation reset có capacity plan.
+- Disable or bypass stale caches on the authoritative checkout path.
+- Force DB primary/current-transaction validation.
+- Perform targeted key + entity/query region invalidation across nodes per provider topology.
+- If dependencies are unclear, perform a broader cache generation reset with a capacity plan.
 
-### 38.4. Khắc phục lâu dài
+### 38.4. Permanent Fix
 
-Lập dependency map, bắt external writers đi qua outbox/CDC hoặc runbook, monitor propagation lag, thêm integration test hai nodes và data migration rehearsal.
+Build dependency maps, route external writers through outbox/CDC or documented runbooks, monitor propagation lag, and add two-node integration tests plus data migration rehearsals.
 
-### 38.5. Hậu kiểm
+### 38.5. Postmortem Verification
 
-Không ghi kết luận “cache đã được clear” mà không chỉ rõ:
+Never close with "cache cleared" without specifying:
 
 ```text
 Cache tier
@@ -2186,11 +2186,11 @@ Verification query
 User-visible recovery time
 ```
 
-## 39. Incident: rollback release không đọc được cached values
+## 39. Incident: Rolled-Back Release Cannot Read Cached Values
 
-### 39.1. Triệu chứng
+### 39.1. Symptoms
 
-v2 serializer ghi một DTO field enum mới vào Redis. Sau rollback ứng dụng v1:
+v2 serializer wrote a new DTO enum field into Redis. After rolling back to v1:
 
 ```text
 IllegalArgumentException: Unknown enum value
@@ -2198,26 +2198,26 @@ JsonMappingException: Cannot deserialize ...
 ClassCastException / serialVersionUID mismatch
 ```
 
-### 39.2. Không giải quyết bằng JPA `clear`
+### 39.2. Not Solved by JPA `clear`
 
-Lỗi ở Redis serialized payload và Java application DTO schema; xóa L1 context không liên quan.
+The mismatch sits in Redis serialized payloads and Java DTO schemas; clearing L1 contexts is unrelated.
 
-### 39.3. Cách xử lý
+### 39.3. Remediation
 
-- Đưa v1 vào read path chỉ với compatible cache namespace, hoặc bypass incompatible cache.
-- Purge version-specific DTO keys, không tùy tiện flush Redis toàn tổ chức.
-- Đảm bảo DB schema/data vẫn tương thích với v1; nếu không, khôi phục compatible reader/deploy strategy.
-- Monitor cache misses/DB load khi fallback.
+- Route v1 reads exclusively to a compatible cache namespace, or bypass incompatible caches.
+- Purge version-specific DTO keys rather than indiscriminately flushing organization-wide Redis.
+- Verify DB schema/data remain compatible with v1; otherwise restore compatible readers/deploy strategies.
+- Monitor cache misses and DB load during fallback.
 
-### 39.4. Phòng ngừa
+### 39.4. Prevention
 
-Serialization contract tests, versioned cache keys, expand–migrate–contract, backwards compatibility hoặc zero-downtime release protocol.
+Serialization contract tests, versioned cache keys, expand–migrate–contract, backward compatibility, or zero-downtime release protocols.
 
-## 40. Incident: CDC backlog sau migration lớn
+## 40. Incident: CDC Backlog After a Large Migration
 
-### 40.1. Triệu chứng
+### 40.1. Symptoms
 
-Data backfill update 10 triệu products, CDC queue tăng mạnh:
+A data backfill updates 10 million products and the CDC queue spikes:
 
 ```text
 Commit completed
@@ -2226,252 +2226,252 @@ Redis invalidation delayed: hours
 API still serving cached status values
 ```
 
-### 40.2. Phân loại rủi ro
+### 40.2. Risk Triage
 
-Nếu cached status chỉ hiển thị ít quan trọng, có thể chấp nhận lag với banner/as-of watermark. Nếu status quyết định quyền bán hoặc chính sách compliance, phải bypass/block affected read path, không chờ queue tự đuổi kịp trong im lặng.
+If cached statuses are low-risk display hints, lag may be tolerable with an as-of indicator. If status governs sellability or compliance policy, bypass/block affected read paths instead of silently waiting hours for the queue to drain.
 
-### 40.3. Khắc phục
+### 40.3. Remediation
 
-- Tạm chuyển read path sang authoritative source hoặc new generation.
-- Nếu change scope rộng, invalidate region/namespace theo migration checkpoint thay vì gửi delete cho từng ID.
-- Giữ CDC offsets đúng, không bỏ sự kiện mà các consumers khác cần.
-- Throttle backfill/worker concurrency theo DB/queue capacity.
-- Xác minh các events đến trễ không làm ghi stale payload vào cache generation mới.
+- Temporarily switch reads to authoritative sources or a new generation.
+- For broad changes, invalidate regions/namespaces per migration checkpoint rather than firing per-ID deletes.
+- Preserve CDC offsets without dropping events needed by other consumers.
+- Throttle backfill/worker concurrency to fit DB/queue capacity.
+- Ensure delayed events cannot overwrite newer cache generations with stale payloads.
 
-### 40.4. Hậu kiểm
+### 40.4. Postmortem
 
-Mỗi data migration lớn cần **cache impact estimate** và **event-volume estimate** cùng data/DB risk plan.
+Every large data migration requires a **cache impact estimate** and **event-volume estimate** alongside its data/DB risk plan.
 
-## 41. Các anti-pattern thường gặp
+## 41. Common Anti-Patterns
 
-### 41.1. “SQL đã COMMIT nên mọi client thấy dữ liệu mới”
+### 41.1. "SQL `COMMIT`ted so every client sees new data"
 
-Sai vì L1, L2, query/application caches, CDN và replica đều có thể giữ state cũ. Chứng minh từng read path theo freshness contract.
+False because L1, L2, query/app caches, CDNs, and replicas can retain old state. Verify each read path per freshness contract.
 
-### 41.2. Gọi `EntityManager.clear()` để xóa toàn hệ thống
+### 41.2. Calling `EntityManager.clear()` to Wipe System Caches
 
-`clear` chỉ detach managed state của **một EntityManager**. Nó không purge L2/Redis/query regions và có thể bỏ pending changes chưa flush.
+`clear` detaches managed state for **a single `EntityManager`**. It does not purge L2/Redis/query regions and may drop unflushed changes.
 
-### 41.3. Gọi `getCache().evictAll()` rồi tuyên bố Redis đã mới
+### 41.3. Calling `getCache().evictAll()` and Claiming Redis Is Fresh
 
-JPA shared `Cache` không phải Spring CacheManager. Phải invalidates DTO/application cache độc lập.
+JPA's shared `Cache` is not Spring `CacheManager`. DTO/application caches must be invalidated separately.
 
-### 41.4. Evict trên một pod khi còn nhiều local caches
+### 41.4. Evicting on One Pod When Local Caches Exist Elsewhere
 
-Node B/C có thể giữ L2/Caffeine data cũ. Phải dùng cluster cache coherence, broadcast hoặc generation mechanism phù hợp.
+Nodes B/C retain stale L2/Caffeine data. Use cluster cache coherence, broadcasts, or generation mechanisms.
 
-### 41.5. Dùng TTL để thay quyền cập nhật ngay
+### 41.5. Relying on TTL for Immediate Revocation
 
-TTL 5 phút không phù hợp nếu user vừa bị thu hồi quyền phải mất hiệu lực ngay. Dùng authoritative/security revocation protocol.
+A 5-minute TTL fails when revoked user access must take effect immediately. Use authoritative/security revocation protocols.
 
-### 41.6. Evict trước transaction commit
+### 41.6. Evicting Before Transaction Commit
 
-Reader khác có thể miss cache, đọc DB old state và repopulate cache cũ trước commit. Chọn after-commit với awareness về residual race.
+Concurrent readers can miss the cache, read old DB state, and repopulate stale entries before commit. Prefer post-commit invalidation while accounting for residual races.
 
-### 41.7. Tin rằng after-commit listener là durable event
+### 41.7. Assuming After-Commit Listeners Are Durable Events
 
-JVM có thể chết sau DB commit nhưng trước eviction. Dùng durable outbox/CDC khi yêu cầu recoverable invalidation.
+The JVM can crash between DB commit and listener execution. Use durable outboxes/CDC when recoverable invalidation is required.
 
-### 41.8. Tin rằng outbox bằng strong consistency
+### 41.8. Equating Outbox with Strong Consistency
 
-Outbox có delivery latency và không chặn stale reads trong window trước subscriber invalidation. Chọn consistency contract trung thực.
+Outboxes incur delivery latency and do not prevent stale reads prior to subscriber invalidation. Choose honest consistency contracts.
 
-### 41.9. Cho cached reader populate từ replica chưa bắt kịp
+### 41.9. Letting Cached Readers Populate from Lagging Replicas
 
-Cache có thể bị nạp lại state cũ **sau khi đã evict**. Bảo vệ bằng source watermark/primary reads/fencing.
+Caches can refill with old state **after eviction**. Guard with source watermarks, primary reads, or fencing.
 
-### 41.10. Bỏ tenant khỏi key
+### 41.10. Omitting Tenant from Keys
 
-`productDetails:42` không đủ nếu ID chỉ unique trong tenant hoặc response phụ thuộc tenant. Dùng scoping đúng cả cache read và invalidation.
+`productDetails:42` fails when IDs are unique only per tenant or responses vary by tenant. Enforce scoping on both reads and invalidations.
 
-### 41.11. Không invalidate negative cache khi INSERT/RESTORE
+### 41.11. Failing to Invalidate Negative Caches on `INSERT`/`RESTORE`
 
-API tiếp tục trả 404 dù row đã tồn tại. Negative cache là cache cần maintenance như positive entries.
+APIs keep returning 404 after rows exist. Negative caches require maintenance just like positive entries.
 
-### 41.12. Chỉ evict entity khi parent-child relationship thay đổi
+### 41.12. Evicting Only the Entity When Parent-Child Links Change
 
-Collection/query caches có thể giữ old membership. Invalidate old/new parent collection regions và derived lists khi cần.
+Collection/query caches retain stale memberships. Invalidate both old and new parent collection regions and derived lists.
 
-### 41.13. Chỉ evict product detail khi đổi status
+### 41.13. Evicting Only Product Details on Status Changes
 
-Active list/search pages, counts và reports vẫn stale. Lập dependency map cho cache keys và source tables.
+Active list/search pages, counts, and reports stay stale. Map cache keys against source table dependencies.
 
-### 41.14. Bỏ qua `@Version` trên external SQL
+### 41.14. Ignoring `@Version` in External SQL
 
-Stale managed writers có thể ghi đè external change nếu version protocol không được giữ. Nếu tăng version, vẫn phải invalidate readers.
+Stale managed writers can overwrite external changes if the version protocol is broken. Even when versions increment, readers still need cache invalidation.
 
-### 41.15. DB trigger tăng version mà không kiểm tra tương thích JPA
+### 41.15. Trigger-Bumping Versions Without Checking JPA Compatibility
 
-Có thể double increment hoặc ORM nhận version không như kỳ vọng. Version management phải có single documented protocol và integration tests.
+Can cause double increments or broken optimistic checks. Version management needs one documented protocol tested with integrations.
 
-### 41.16. Coi `@Cacheable(true)` là đủ để cache chạy cluster-wide
+### 41.16. Treating `@Cacheable(true)` as Sufficient for Clustered Caching
 
-Còn cache provider/region configuration, backend topology và invalidation consistency. Annotation không tự dựng distributed cache.
+Cache provider/region configs, backend topology, and invalidation coherence are still required. An annotation alone does not build a distributed cache.
 
-### 41.17. Xóa Redis `KEYS *` trong production vì một Product
+### 41.17. Running Redis `KEYS *` in Production for One Product
 
-Rủi ro block/load, xóa dữ liệu của các domains khác và cache stampede. Dùng exact keys, provider APIs, SCAN có kiểm soát hoặc generation key.
+Risks blocking Redis, impacting unrelated domains, and triggering stampedes. Use exact keys, provider APIs, controlled `SCAN`, or generation keys.
 
-### 41.18. Cache entire JPA entity qua JSON serialization
+### 41.18. Caching Entire JPA Entities via JSON Serialization
 
-Có thể kéo lazy proxies/association graphs, lộ fields và sinh incompatible cached payload giữa releases. Với application cache, ưu tiên stable DTO/read model và schema-versioned serializer.
+Can pull lazy proxies/association graphs, leak fields, and produce incompatible payloads across releases. Prefer stable DTOs/read models with schema-versioned serializers.
 
-### 41.19. Dùng một namespace cho incompatible DTO releases
+### 41.19. Sharing One Namespace Across Incompatible DTO Releases
 
-Rolling deployment có thể gây deserialize exceptions hoặc dữ liệu thiếu fields. Version hóa cache representation hoặc giữ backward compatibility.
+Rolling deployments trigger deserialization failures or missing fields. Version cache representations or maintain backward compatibility.
 
-### 41.20. Invalidate trước khi old nodes ngừng repopulate
+### 41.20. Invalidating Before Old Nodes Stop Repopulating
 
-Old app có thể ghi old cache state/format sau purge. Cần drain/fence/namespace cutover.
+Old nodes can write stale formats/states after purging. Drain, fence, or use namespace cutovers.
 
-### 41.21. Prewarm từ source chưa commit hoặc replica stale
+### 41.21. Prewarming from Uncommitted Sources or Stale Replicas
 
-Generation mới sẽ chứa dữ liệu cũ/mixed. Check committed state và source watermark trước warmup.
+New generations immediately hold stale or mixed state. Verify committed state and source watermarks before warming.
 
-### 41.22. Cho migration update 10 triệu rows mà không dự đoán CDC volume
+### 41.22. Updating 10 Million Rows Without Estimating CDC Volume
 
-Event consumers/cache invalidation có thể lag hàng giờ. Lập batch/lag/region-invalidation plan.
+Event consumers/cache invalidators may lag for hours. Plan batching, lag controls, and region-level invalidation.
 
-### 41.23. Bỏ qua rollback compatibility
+### 41.23. Ignoring Rollback Compatibility
 
-DB schema/enum đã đổi có thể khiến old release fail, dù cache được xóa hoàn toàn. Expand–migrate–contract và release rollbacks phải tính cả source data.
+Altered DB schemas/enums can break old releases even if caches are completely cleared. Expand–migrate–contract and rollbacks must cover source data.
 
-### 41.24. Nghĩ restart JVM đồng nghĩa flush mọi cache
+### 41.24. Assuming JVM Restart Flushes Every Cache
 
-Persistent Redis, distributed regions, browser cache và search index vẫn có thể giữ old state.
+Persistent Redis, distributed regions, browser caches, and search indexes survive restarts.
 
-### 41.25. Đọc lại bằng cùng EM rồi coi là verification
+### 41.25. Re-Reading with the Same EM as Verification
 
-L1 có thể trả cùng managed instance. Dùng fresh transaction/context, bypass shared cache hoặc direct JDBC khi xác minh authoritative DB state.
+L1 returns the cached managed instance. Use fresh transactions/contexts, bypass shared caches, or direct JDBC to verify authoritative DB state.
 
-### 41.26. Không ghi nhận dữ liệu trước/sau khi thao tác khẩn cấp
+### 41.26. Failing to Log Before/After State in Emergency Fixes
 
-Không có baseline, version, affected rows, event ID hay audit, rất khó chứng minh migration thành công và rollback thế nào.
+Without baselines, versions, affected row counts, event IDs, and audits, proving success or executing rollbacks becomes guesswork.
 
-### 41.27. Dùng full cache flush ngay giờ cao điểm
+### 41.27. Full Cache Flushes During Peak Traffic
 
-Có thể gây DB miss storm. Lên capacity/throttling/warmup plan, targeted eviction nếu có thể.
+Triggers DB miss storms. Plan capacity, throttling, warmup, and targeted eviction wherever possible.
 
-### 41.28. Chỉ đo hit rate
+### 41.28. Measuring Hit Rate Only
 
-Cache hit cao có thể đang phục vụ stale state. Cần freshness/reconciliation metrics.
+High hit rates can mean fast stale reads. Pair with freshness and reconciliation metrics.
 
-### 41.29. Giữ stale search indexes sau restore DB
+### 41.29. Leaving Stale Search Indexes After DB Restore
 
-Cache generation có thể mới, nhưng Elasticsearch/materialized views vẫn phản ánh snapshot trước restore. Derived stores phải được rebuild/reconciled.
+Cache generations may advance while Elasticsearch/materialized views still reflect pre-restore snapshots. Rebuild/reconcile all derived stores.
 
-### 41.30. Dùng test H2/mock Cache rồi suy production PostgreSQL/Redis đúng
+### 41.30. Testing H2/Mock Caches and Assuming Production PostgreSQL/Redis Works
 
-L1/L2/driver/cluster/replica/race semantics phụ thuộc môi trường. Có integration tests với stack đủ gần production.
+L1/L2/driver/cluster/replica/race semantics are environment-dependent. Run integration tests against a sufficiently production-like stack.
 
-## 42. Bảng quyết định chiến lược cache
+## 42. Cache Strategy Decision Table
 
-| Tình huống | Điểm khởi đầu hợp lý | Phạm vi cần kiểm tra |
+| Scenario | Reasonable Starting Point | Scope to Verify |
 |---|---|---|
-| Một Product thay đổi qua JPA service | After-commit targeted eviction | L2, product DTO, list/query deps, nodes |
-| DBA sửa một Product bằng SQL | Guarded SQL + version protocol + explicit invalidation | All caches, replica, audit |
-| JDBC import vài nghìn products | Durable change events/batch invalidation | IDs, query/list caches, throughput |
-| Backfill hàng triệu rows | Region/epoch cutover, maintenance or compatible live migration | CDC lag, mixed state, stampede |
-| Enum/status migration | Compatible code rollout trước data change | Old nodes, serializers, cache schema |
-| New DTO fields trong rolling deploy | Versioned cache schema keys | v1/v2 coexistence, rollback |
-| Local L2 cache nhiều pods | Broadcast/cluster coherence/disable cache | Message delivery to all nodes |
+| Single `Product` changed via JPA service | After-commit targeted eviction | L2, product DTO, list/query deps, nodes |
+| DBA fixes one `Product` via SQL | Guarded SQL + version protocol + explicit invalidation | All caches, replicas, audit |
+| JDBC import of a few thousand products | Durable change events/batch invalidation | IDs, query/list caches, throughput |
+| Backfill of millions of rows | Region/epoch cutover, maintenance, or compatible live migration | CDC lag, mixed state, stampedes |
+| Enum/status migration | Compatible code rollout prior to data change | Old nodes, serializers, cache schemas |
+| New DTO fields during rolling deploy | Versioned cache schema keys | v1/v2 coexistence, rollback |
+| Local L2 cache across multiple pods | Broadcast/cluster coherence/disable cache | Message delivery to all nodes |
 | Redis product DTO cache | Targeted key eviction/namespace bump | Tenant-scoped keys, list pages |
 | Critical stock/permission query | Primary authoritative read + lock/version protocol | L1, L2 bypass, transactional decisions |
-| Long-running analytics | Snapshot/read model with as-of | Refresh watermark, reconciliation |
+| Long-running analytics | Snapshot/read model with as-of | Refresh watermarks, reconciliation |
 | Read replica lag | Wait for commit watermark or route primary | Stale repopulation, source freshness |
 | External restore/PITR | New database incarnation/cache epoch | Full derived state, backward compatibility |
-| Query cache aggregate stale | Provider query-region eviction/recompute | Scalar/list results, source tables |
-| Negative cache stale 404 | Invalidate on insert/restore, short TTL | Existence and authorization scopes |
+| Stale aggregate query cache | Provider query-region eviction/recomputation | Scalar/list results, source tables |
+| Stale 404 negative cache | Invalidate on insert/restore, short TTL | Existence and authorization scopes |
 | Redis outage during invalidation | Durable retry + temporary bypass/disable | Cache downtime behavior, alerts |
-| High cache miss after eviction | Controlled prewarm, load shedding | DB capacity, p95 latency |
+| High misses after eviction | Controlled prewarm, load shedding | DB capacity, p95 latency |
 
-### 42.1. Câu hỏi dẫn đường
+### 42.1. Guiding Questions
 
-Trước khi bật/giữ cache cho dữ liệu có external writers:
+Before enabling or retaining caching on data with external writers:
 
-1. Ai là source of truth?
-2. Những writers nào thay source đó?
-3. Writer nào có gửi invalidation signal?
-4. Cache nằm ở tier nào, node nào và region nào?
-5. Cache key có tenant/permissions/schema/generation không?
-6. Tối đa cho phép dữ liệu stale bao lâu?
-7. Có thể có reader đã query old state rồi fill cache sau eviction không?
-8. External changes có bump version và giữ optimistic locking contract không?
-9. Mỗi backfill/release cần invalidate theo ID, region hay toàn namespace?
-10. Có kiểm chứng DB/source watermark và sample API results không?
-11. Event có durable/replay/idempotent không?
-12. Nếu invalidation không hoạt động, hệ thống degrade an toàn bằng cách nào?
+1. Who is the source of truth?
+2. Which writers modify that source?
+3. Which writers emit invalidation signals?
+4. Which tiers, nodes, and regions hold cached copies?
+5. Do cache keys include tenant/permissions/schema/generation?
+6. What is the maximum tolerable staleness?
+7. Can an in-flight reader query old state and refill the cache after eviction?
+8. Do external changes bump versions and uphold optimistic locking contracts?
+9. Should each backfill/release invalidate by ID, region, or full namespace?
+10. Are DB/source watermarks and sample API outputs verified?
+11. Are events durable, replayable, and idempotent?
+12. When invalidation fails, how does the system degrade safely?
 
-### 42.2. Không có một giải pháp cache tốt nhất cho mọi thứ
+### 42.2. No Single Cache Strategy Fits Everything
 
-Catalog page có thể chấp nhận TTL 30 giây; checkout price cần revalidation; role revocation đòi security-specific protocol; restore database cần whole-generation invalidation. Thiết kế theo **ngữ nghĩa dữ liệu**, không chỉ theo cache engine.
+Catalog pages can accept 30-second TTLs; checkout pricing requires revalidation; role revocation requires security-specific protocols; database restores require whole-generation invalidation. Design around **data semantics**, not just the cache engine.
 
-## 43. Kế hoạch triển khai migration có cache: mẫu làm việc
+## 43. Working Template: Deploying a Cache-Aware Migration
 
-### 43.1. Trước triển khai
+### 43.1. Pre-Deployment
 
-1. Ghi rõ schema/data change, impacted tables/fields, estimated affected rows.
-2. Liệt kê JPA entities/collections/query regions và application/cache keys phụ thuộc.
-3. Đánh giá migrations có backward-compatible với old nodes không.
-4. Xác định cache serialization format đổi hay chỉ value đổi.
-5. Chọn generation/eviction/durable event strategy.
-6. Đặt consistency SLA cho từng read path.
-7. Đo event volume, backfill duration, Redis/DB capacity.
-8. Chuẩn bị rollback/restore và cache incarnation plan.
-9. Rehearse trên test/staging DB với traffic và cached entries đại diện.
-10. Thống nhất owner/approval/runbook/observability.
+1. Document schema/data changes, affected tables/fields, and estimated row counts.
+2. List dependent JPA entities/collections/query regions and application/cache keys.
+3. Assess whether migrations are backward-compatible with old nodes.
+4. Determine whether cache serialization formats change or only values change.
+5. Select generation/eviction/durable event strategies.
+6. Set consistency SLAs per read path.
+7. Estimate event volume, backfill duration, and Redis/DB capacity.
+8. Prepare rollback/restore and cache incarnation plans.
+9. Rehearse on test/staging DB with representative traffic and cached entries.
+10. Align owners, approvals, runbooks, and observability.
 
-### 43.2. Trong triển khai
+### 43.2. During Deployment
 
-1. Deploy compatible readers/writers hoặc đưa system vào maintenance gate phù hợp.
-2. Xác nhận tất cả nodes đang chạy được phép đọc format/data states sắp xuất hiện.
-3. Chạy migration theo batches/transaction checkpoints.
-4. Theo dõi affected rows, DB locks, replica lag, outbox/CDC lag.
-5. Giữ nguồn event/invalidation không bị mất.
-6. Không switch new cache generation khi source còn chưa đủ/committed.
-7. Quiesce old nodes nếu cần tránh old-format repopulation.
-8. Commit final data version và verify authoritative source.
-9. Invalidate region/keys hoặc switch generation đúng scope.
-10. Route traffic/canary và kiểm tra production-like API responses.
+1. Deploy compatible readers/writers or engage an appropriate maintenance gate.
+2. Confirm all running nodes can read upcoming data formats/states.
+3. Execute migrations in batches/transaction checkpoints.
+4. Monitor affected rows, DB locks, replica lag, and outbox/CDC lag.
+5. Prevent loss of event/invalidation sources.
+6. Never switch to a new cache generation while sources remain incomplete/uncommitted.
+7. Quiesce old nodes if needed to prevent old-format repopulation.
+8. Commit final data versions and verify the authoritative source.
+9. Invalidate scoped regions/keys or switch generations.
+10. Route canary traffic and verify production-like API responses.
 
-### 43.3. Sau triển khai
+### 43.3. Post-Deployment
 
-1. So source DB values với results qua từng read path.
-2. Xác nhận cache event lag đã nằm trong SLA.
-3. Theo dõi cache misses, DB CPU/QPS/pool wait, p95/p99 latency.
-4. Kiểm tra tenant isolation và authorization-critical endpoints.
-5. Xác nhận negative caches, list pages, aggregates, collections đã được cập nhật.
-6. Quét sample stale records và ghi metrics.
-7. Chỉ contract old schema/cache generation sau khi old consumers đã ngừng.
-8. Ghi audit/report release version, migration ID, event/epoch IDs.
-9. Tạo follow-up cho các lệch dữ liệu hoặc cache keys chưa hết TTL.
-10. Test hoặc chứng minh rollback route nếu còn yêu cầu.
+1. Compare primary DB values against outputs across every read path.
+2. Confirm cache event lag sits within SLA.
+3. Monitor cache misses, DB CPU/QPS/pool waits, and p95/p99 latency.
+4. Verify tenant isolation and authorization-critical endpoints.
+5. Confirm negative caches, list pages, aggregates, and collections are updated.
+6. Sample-scan for stale records and record metrics.
+7. Contract old schemas/cache generations only after old consumers exit.
+8. Record release versions, migration IDs, and event/epoch IDs for audit.
+9. Track follow-ups for residual mismatches or unexpired TTL keys.
+10. Test or validate rollback routes if still required.
 
-### 43.4. Nếu không xác định được cache dependencies
+### 43.4. When Cache Dependencies Are Unknown
 
-Không chọn evict ngẫu nhiên một entity class và hi vọng đủ. Tạm bypass affected cache, giới hạn traffic nếu cần, hoặc dùng scoped region/global epoch reset theo runbook và đo DB capacity. Sau sự cố, bổ sung dependency map và automation invalidation.
+Do not guess-evict a single entity class and hope for the best. Temporarily bypass affected caches, rate-limit traffic if needed, or trigger scoped region/global epoch resets per runbook alongside capacity planning. Afterward, update dependency maps and invalidation automation.
 
-## 44. An toàn vận hành, quyền và audit
+## 44. Operational Safety, Privileges, and Auditing
 
-### 44.1. Cache clear là thao tác vận hành nhạy cảm
+### 44.1. Cache Clearing Is a Sensitive Operation
 
-`evictAll()` hoặc Redis namespace bump trên production có thể ảnh hưởng nhiều tenants và gây tải lớn. Endpoint admin thực hiện flush cache cần authentication, authorization, change approval, rate limit, audit và cấm raw arbitrary cache commands từ public API.
+`evictAll()` or production Redis namespace bumps can impact many tenants and trigger heavy load. Admin endpoints exposing cache flushes require authentication, authorization, change approvals, rate limits, auditing, and must forbid arbitrary raw cache commands from public APIs.
 
-### 44.2. Không expose internal cache keys
+### 44.2. Never Expose Internal Cache Keys
 
-Cache keys có thể chứa tenant/user/resource IDs hoặc pattern internal. Không trả toàn bộ key listing cho client không được phép; tránh tạo primitive cho cache enumeration hoặc invalidation DoS.
+Cache keys may reveal tenant/user/resource IDs or internal patterns. Never return raw key listings to unauthorized clients to prevent cache enumeration or invalidation DoS.
 
-### 44.3. Sensitive data trong cached values
+### 44.3. Sensitive Data in Cached Values
 
-Product preview cache ít nhạy cảm hơn user session/role/payment DTOs. Dữ liệu nhạy cảm cần encryption/access control/retention policy của backend cache, không chỉ TTL.
+Product preview caches are far less sensitive than user session/role/payment DTOs. Sensitive data requires encryption, access controls, and retention policies at the cache backend—not merely TTLs.
 
-### 44.4. Invalidation events phải trusted
+### 44.4. Invalidation Events Must Be Trusted
 
-Nếu client có thể gửi fake `ProductChanged(tenant=B,id=42)` vào event bus, họ có thể gây cache eviction storm hoặc kích hoạt logic sai. Authenticate event producers, validate event schema/scope và giới hạn consumer actions.
+If a client can inject fake `ProductChanged(tenant=B, id=42)` events onto the bus, they can trigger eviction storms or corrupt flows. Authenticate producers, validate event schemas/scopes, and constrain consumer actions.
 
-### 44.5. Audit
+### 44.5. Auditing
 
-Ghi:
+Record:
 
 ```text
 who/what triggered invalidation
@@ -2483,21 +2483,21 @@ outcome/error/retry
 verification evidence
 ```
 
-Không log full financial/PII payload hoặc credentials.
+Never log full financial/PII payloads or credentials.
 
-### 44.6. Operational dry run
+### 44.6. Operational Dry Runs
 
-Với migration thay nhiều rows, có thể chạy dry-run query để đếm affected IDs/regions và ước lượng invalidation load. Tránh chạy DML rồi ROLLBACK như “dry run” trên production nếu triggers/external effects hoặc locks gây tác động; dùng controlled staging/query-plan paths.
+For multi-row migrations, run read-only dry-run queries to count affected IDs/regions and estimate invalidation load. Avoid running DML followed by `ROLLBACK` as a production "dry run" if triggers/locks/side effects cause impact; use staging or query-plan checks instead.
 
-### 44.7. Cảnh báo runbook
+### 44.7. Runbook Warning
 
-Nếu script database commit thành công nhưng invalidate thất bại, báo **PARTIAL_OPERATIONAL_COMPLETION** chứ không nói source change rollback. Tiếp tục retry/disable read cache và cập nhật incident status.
+If a DB script commits successfully while invalidation fails, report **`PARTIAL_OPERATIONAL_COMPLETION`** rather than claiming the source change rolled back. Continue retrying or disable read caching and update incident status.
 
-## 45. Bài tập thực hành
+## 45. Practice Exercises
 
-### Bài 1 — Phân loại cache
+### Exercise 1 — Classifying Caches
 
-Ứng dụng có:
+An app has:
 
 ```text
 EntityManager request scope
@@ -2507,577 +2507,577 @@ Spring @Cacheable ProductView in Redis
 Browser cached GET /products/42
 ```
 
-DB Product#42 đổi giá. Hãy lập bảng loại cache nào có thể stale và thao tác làm mới tương ứng. Giải thích vì sao không có một `em.clear()` duy nhất giải quyết tất cả.
+`Product#42`'s price changes in the DB. Build a table showing which caches can go stale and how to refresh each. Explain why a single `em.clear()` does not solve all of them.
 
-### Bài 2 — L1 stale state
+### Exercise 2 — L1 Stale State
 
-Tạo `EntityManager` A, đọc Product#42. Bằng JDBC connection B update/commit price. A `find` lại. Giải thích identity map, sau đó dùng `refresh` trong transaction/isolation phù hợp để đọc giá mới.
+Create `EntityManager` A and read `Product#42`. On JDBC connection B, update/commit the price. Call `find` again on A. Explain the identity map, then use `refresh` in an appropriate transaction/isolation to observe the new price.
 
-### Bài 3 — Pending changes và clear
+### Exercise 3 — Pending Changes and `clear`
 
-Trong một EM đang có `product.changePrice(...)` chưa flush, gọi `em.clear()`. Điều gì có thể xảy ra với local change? Đề xuất cách xác nhận application không mất dữ liệu khi clear.
+Inside an EM holding an unflushed `product.changePrice(...)`, call `em.clear()`. What can happen to the local change? Propose how to verify the application does not lose data when clearing.
 
-### Bài 4 — L2 eviction đúng một entity
+### Exercise 4 — Single-Entity L2 Eviction
 
-Viết hàm Java gọi:
+Write a Java method calling:
 
 ```java
 emf.getCache().evict(Product.class, productId);
 ```
 
-Sau đó dùng EM khác đọc Product. Giải thích vì sao cùng EM đã load trước có thể vẫn stale.
+Then read `Product` using another EM. Explain why an earlier EM that already loaded it may still stay stale.
 
-### Bài 5 — Region-level eviction
+### Exercise 5 — Region-Level Eviction
 
-Migration cập nhật 500.000 Product rows mà không lưu chính xác IDs. So sánh `evict(Product.class)`, `evictAll()` và catalog cache generation bump. Chọn phương án giảm tác động các cache domain khác.
+A migration updates 500,000 `Product` rows without saving exact IDs. Compare `evict(Product.class)`, `evictAll()`, and bumping a catalog cache generation. Pick the option minimizing collateral impact on other cache domains.
 
-### Bài 6 — `contains` không chứng minh dữ liệu mới
+### Exercise 6 — `contains` Does Not Prove Freshness
 
-`Cache.contains(Product.class,42L)` trả true. Nó cho biết điều gì, và những kết luận nào **không** thể rút ra về price freshness?
+`Cache.contains(Product.class, 42L)` returns true. What does this tell you, and what conclusions **cannot** be drawn about price freshness?
 
-### Bài 7 — Bypass L2
+### Exercise 7 — Bypassing L2
 
-Viết JPA `find` với `jakarta.persistence.cache.retrieveMode=BYPASS`. Nếu entity đã managed trong L1 của cùng EM, có chắc query DB xảy ra không? Thiết kế test phân biệt.
+Write a JPA `find` with `jakarta.persistence.cache.retrieveMode=BYPASS`. If the entity is already managed in the same EM's L1, is a DB query guaranteed? Design a test differentiating both cases.
 
-### Bài 8 — Query cache aggregate
+### Exercise 8 — Aggregate Query Cache
 
-Một query cached `count(Product where status=ACTIVE)` trả 200. SQL bên ngoài đổi 30 rows sang DISCONTINUED và commit. Thiết kế invalidation cho query region, không chỉ Product entity instances.
+A cached query `count(Product where status=ACTIVE)` returns 200. External SQL flips 30 rows to `DISCONTINUED` and commits. Design invalidation for the query region, not just `Product` entity instances.
 
-### Bài 9 — Collection membership
+### Exercise 9 — Collection Membership
 
-SQL chuyển Product#42 từ Category#5 sang Category#7. Liệt kê entity, old/new collection và query/DTO caches phải xem xét. Viết một test hai categories sau commit.
+SQL moves `Product#42` from `Category#5` to `Category#7`. List entity, old/new collection, and query/DTO caches requiring attention. Write a post-commit test checking both categories.
 
-### Bài 10 — Application cache không bị JPA evict
+### Exercise 10 — App Cache Untouched by JPA Evict
 
-`@Cacheable(productDetails)` lưu `ProductView` vào Redis. Gọi JPA `evict(Product.class,42L)` rồi request vẫn trả old price. Viết invalidation bằng Spring CacheManager với tenant-scoped key.
+`@Cacheable(productDetails)` caches `ProductView` in Redis. Calling JPA `evict(Product.class, 42L)` still returns the old price on API requests. Implement invalidation via Spring `CacheManager` using a tenant-scoped key.
 
-### Bài 11 — Tenant key
+### Exercise 11 — Tenant Keys
 
-Hai tenants có cùng `productId=42`. Thiết kế cache keys tránh trộn và test request tenant A không đọc cache của tenant B, ngay cả sau invalidate/reload.
+Two tenants share `productId=42`. Design cache keys preventing collisions and write a test verifying Tenant A never reads Tenant B's cache even after invalidation/reload.
 
-### Bài 12 — Evict trước commit
+### Exercise 12 — Evicting Before Commit
 
-Viết timeline có writer evict trước commit và reader repopulate old data. Giải thích vì sao cách này không bảo đảm consistency sau commit.
+Draw a timeline where a writer evicts before commit and a reader repopulates stale data. Explain why this fails to guarantee post-commit consistency.
 
-### Bài 13 — Evict sau commit
+### Exercise 13 — Evicting After Commit
 
-Viết timeline cache hit old data trong cửa sổ DB commit→evict. Định nghĩa freshness SLA của product browsing, và nêu khi nào cần authoritative read.
+Draw a timeline showing a stale cache hit during the DB commit→evict window. Define a freshness SLA for product browsing, and state when authoritative reads are required.
 
-### Bài 14 — Stale repopulation race
+### Exercise 14 — Stale Repopulation Race
 
-Dùng `CountDownLatch` ép:
+Use `CountDownLatch` to force:
 
 ```text
-Reader fetch old DB state
-Writer commit + evict
-Reader cache-put old state
+Reader fetches old DB state
+Writer commits + evicts
+Reader cache-puts old state
 ```
 
-Viết test chứng minh naive cache-aside sai, sau đó thêm generation token hoặc version-aware fencing.
+Write a test proving naive cache-aside fails, then add generation tokens or version-aware fencing.
 
-### Bài 15 — L2 local nhiều pods
+### Exercise 15 — Local L2 Across Multiple Pods
 
-Có pods A, B, C với local L2 caches. Một DBA UPDATE Product#42. Gọi `evict` trên A. Vì sao B/C vẫn có thể stale? Đề xuất broadcast/event replay/region approach.
+Pods A, B, and C each keep local L2 caches. A DBA updates `Product#42`. `evict` runs on A. Why can B/C remain stale? Propose a broadcast/event replay/region approach.
 
-### Bài 16 — Event không đến node offline
+### Exercise 16 — Missed Events on an Offline Node
 
-Node B offline khi nhận ProductChanged event, sau đó khởi động lại với persisted local cache. Thiết kế startup epoch check, replay hoặc TTL/namespace strategy.
+Node B goes offline while `ProductChanged` fires, then restarts with a persisted local cache. Design startup epoch checks, replay, or TTL/namespace strategies.
 
-### Bài 17 — Transactional event listener
+### Exercise 17 — Transactional Event Listeners
 
-Viết `@TransactionalEventListener(AFTER_COMMIT)` xóa Redis ProductView. Test rollback transaction không xóa cache theo event success path. Giải thích hạn chế process crash giữa DB commit và listener.
+Write `@TransactionalEventListener(AFTER_COMMIT)` deleting Redis `ProductView`. Test that transaction rollback does not trigger cache deletion on the success path. Explain the crash risk between DB commit and listener execution.
 
-### Bài 18 — Transactional outbox
+### Exercise 18 — Transactional Outbox
 
-Thiết kế schema outbox, ghi ProductChanged event trong cùng transaction với UPDATE, relay sau commit và retry khi Redis down. Test event không mất khi process crash sau commit.
+Design an outbox schema, insert `ProductChanged` in the same transaction as `UPDATE`, relay post-commit, and retry when Redis is down. Test zero event loss on process crash post-commit.
 
-### Bài 19 — Out-of-order events
+### Exercise 19 — Out-of-Order Events
 
-Product version 8 và 9 phát events nhưng subscriber nhận v9 trước v8. Nếu subscriber cache-put payload thay vì evict, có thể xảy ra gì? Thiết kế CAS/sourceVersion protocol.
+`Product` versions 8 and 9 emit events, yet a subscriber receives v9 before v8. If the subscriber cache-puts payloads instead of evicting, what goes wrong? Design a CAS/`sourceVersion` protocol.
 
-### Bài 20 — CDC external writer
+### Exercise 20 — CDC for External Writers
 
-ERP dùng JDBC UPDATE Products mỗi giờ. Thiết kế pipeline CDC/consumer invalidate caches, xử lý duplicate delivery, lag, tenant scoping và metrics.
+An ERP runs JDBC `UPDATE Products` hourly. Design a CDC/consumer cache invalidation pipeline handling duplicate delivery, lag, tenant scoping, and metrics.
 
-### Bài 21 — Backfill 10 triệu rows
+### Exercise 21 — Backfilling 10 Million Rows
 
-Một migration cần UPDATE 10 triệu rows. Dự báo CDC event volume, DB load, cache misses. So sánh per-ID invalidation với bulk generation cutover, có runbook rollback.
+A migration must `UPDATE` 10 million rows. Estimate CDC event volume, DB load, and cache misses. Compare per-ID invalidation vs. bulk generation cutover with a rollback runbook.
 
-### Bài 22 — Rolling deploy payload schema
+### Exercise 22 — Rolling Deploy Payload Schemas
 
-v1 `ProductView(id,price,status)`; v2 thêm `currency`. Thiết kế cache schema keys để v1/v2 cùng chạy mà không deserialize sai và cách invalidation trong coexistence window.
+v1 uses `ProductView(id, price, status)`; v2 adds `currency`. Design cache schema keys letting v1/v2 coexist without deserialization failures plus invalidation during coexistence.
 
-### Bài 23 — Expand–migrate–contract
+### Exercise 23 — Expand–Migrate–Contract
 
-Đổi `products.price` thành `base_price` và `currency_code`. Viết bốn pha schema/data/reader cutover cùng kế hoạch cache generation/old node draining.
+Split `products.price` into `base_price` and `currency_code`. Outline the four schema/data/reader cutover phases alongside cache generation and old-node draining plans.
 
-### Bài 24 — Enum migration
+### Exercise 24 — Enum Migration
 
-v1 Java enum có LEGACY, v2 có DISCONTINUED. SQL đổi DB values. Vì sao evict cache không làm v1 đọc được new value? Đề xuất release ordering.
+v1 Java enum has `LEGACY`; v2 has `DISCONTINUED`. SQL converts DB values. Why does cache eviction fail to make v1 read the new value? Propose a release ordering.
 
-### Bài 25 — Read replica stale fill
+### Exercise 25 — Stale Fills from Read Replicas
 
-Primary đã commit price mới, replica trễ 3 giây, cache được evict sau commit. Reader tải old price từ replica và repopulate Redis. Thiết kế routing/watermark để tránh stale fill.
+Primary commits a new price, replica lags 3 seconds, cache evicts post-commit, and a reader loads the old price from the replica and refills Redis. Design routing/watermarks to prevent stale fills.
 
-### Bài 26 — Negative cache
+### Exercise 26 — Negative Caching
 
-API cache NOT_FOUND cho Product#99. External INSERT tạo Product#99. Thiết kế invalidation trên create/restore và test GET từ 404 thành 200 đúng SLA.
+The API caches `NOT_FOUND` for `Product#99`. An external `INSERT` creates `Product#99`. Design create/restore invalidation and test GET transitioning from 404 to 200 within SLA.
 
-### Bài 27 — Soft delete và list cache
+### Exercise 27 — Soft Deletes and List Caches
 
-Product#42 được soft delete qua JDBC. Những cached pages/counts/negative entries nào cần thay đổi? Nếu restore, cách xử lý cache khác gì DELETE vật lý?
+`Product#42` is soft-deleted via JDBC. Which cached pages/counts/negative entries must change? On restore, how does cache handling differ from physical `DELETE`?
 
-### Bài 28 — DB restore
+### Exercise 28 — DB Restore
 
-DB được restore từ snapshot cũ, Product version quay từ 9 về 7. Tại sao version-aware cache write chỉ nhận version lớn hơn có thể sai? Thiết kế database incarnation/epoch reset.
+A DB restores from an older snapshot, rolling `Product` version back from 9 to 7. Why can version-aware writes accepting only higher versions fail? Design a database incarnation/epoch reset.
 
-### Bài 29 — Runbook sửa giá
+### Exercise 29 — Price-Fix Runbook
 
-Viết thao tác có scope `tenantId+id+expectedVersion`, kiểm tra affected rows, commit, publish durable invalidation, verify qua DB primary/API nodes và audit ticket.
+Write an operation scoped to `tenantId+id+expectedVersion`, checking affected rows, committing, publishing durable invalidation, verifying via primary DB/API nodes, and auditing the ticket.
 
-### Bài 30 — Permission revocation
+### Exercise 30 — Permission Revocation
 
-User bị thu hồi ADMIN role nhưng cache quyền còn giữ 5 phút. Nêu vì sao TTL không đủ với strict revocation và thiết kế authoritative permission/session-version protocol.
+A user loses the `ADMIN` role while a permission cache retains it for 5 minutes. Explain why TTL fails strict revocation and design an authoritative permission/session-version protocol.
 
-### Bài 31 — Lock/counter cache trên critical path
+### Exercise 31 — Lock/Counter Caches on Critical Paths
 
-Checkout đọc Product price từ Redis và stock từ local cache. Hãy quyết định fields nào chỉ dùng để hiển thị, fields nào phải validate bằng transaction primary/locking hoặc conditional UPDATE.
+Checkout reads `Product` price from Redis and stock from local cache. Decide which fields are display-only and which must be validated via primary transactions/locks or conditional `UPDATE`s.
 
-### Bài 32 — Cache stampede
+### Exercise 32 — Cache Stampede
 
-`evictAll()` khiến 5.000 requests đồng thời miss, DB pool cạn. Thiết kế targeted purge, prewarm, jitter TTL, request coalescing và load shedding; xác định metrics cần monitor.
+`evictAll()` causes 5,000 concurrent misses, exhausting the DB pool. Design targeted purges, prewarming, jittered TTLs, request coalescing, and load shedding; specify metrics to monitor.
 
-### Bài 33 — Query cache pagination
+### Exercise 33 — Query Cache Pagination
 
-User xem list ACTIVE sort by price với 20 products/page. Migration đổi giá/status của Product#42. Vì sao chỉ evict page chứa Product#42 có thể sai? Thiết kế query/list namespace generation.
+Users browse `ACTIVE` lists sorted by price at 20 products/page. A migration alters `Product#42`'s price/status. Why is evicting only the page containing `Product#42` wrong? Design query/list namespace generations.
 
-### Bài 34 — Tạo test multi-instance
+### Exercise 34 — Multi-Instance Test
 
-Hai app instances dùng Redis chung nhưng Caffeine/L2 local riêng. Seed DB, warm cache ở cả A/B, external SQL UPDATE, phát event, kiểm tra cả hai nodes trả price mới. Thêm case event delivery delayed.
+Two app instances share Redis while keeping separate Caffeine/L2 local caches. Seed DB, warm caches on both A and B, run external SQL `UPDATE`, emit events, and assert both nodes return the new price. Add a delayed-delivery case.
 
-### Bài 35 — Đo freshness
+### Exercise 35 — Measuring Freshness
 
-Đặt SLO “99.9% catalog changes reflected trong 30s”. Chọn metrics outbox age, CDC lag, cache generation, primary/API sample diff, replica watermark và incident alerts.
+Set an SLO of "99.9% of catalog changes reflected within 30s." Select metrics for outbox age, CDC lag, cache generations, primary/API sample diffs, replica watermarks, and incident alerts.
 
-### Bài 36 — Audit cache maintenance
+### Exercise 36 — Auditing Cache Maintenance
 
-Một endpoint admin có quyền reset catalog cache. Thiết kế authentication/authorization, rate limit, scoped key/region whitelist, audit trail và cách giảm cache stampede.
+An admin endpoint can reset catalog caches. Design authentication/authorization, rate limits, scoped key/region allowlists, audit trails, and stampede mitigation.
 
-### Bài 37 — Release rollback
+### Exercise 37 — Release Rollback
 
-Release v2 đã migrate DB values và viết cache schema-v2, nhưng cần rollback về v1. Thiết kế compatibility check và chỉ ra trường hợp không thể rollback code đơn thuần.
+Release v2 migrated DB values and wrote `schema-v2` caches, yet must roll back to v1. Design compatibility checks and identify cases where code-only rollback is impossible.
 
-### Bài 38 — Sửa dữ liệu qua stored procedure
+### Exercise 38 — Updates via Stored Procedure
 
-Stored procedure update Product, CategorySummary và PriceHistory trong cùng DB transaction. Lập dependency map và event payload, tránh chỉ invalidate Product entity.
+A stored procedure updates `Product`, `CategorySummary`, and `PriceHistory` in one DB transaction. Build a dependency map and event payload avoiding single-entity invalidation only.
 
-### Bài 39 — Test integrity khi event bus lỗi
+### Exercise 39 — Testing Integrity on Event Bus Failure
 
-Product update commit thành công nhưng relay Redis eviction fail. Assert event còn pending, retry/replay thành công, DB không bị rollback sai và endpoint nhạy cảm có safe fallback.
+A `Product` update commits while the Redis eviction relay fails. Assert the event stays pending, retries/replays succeed, the DB is not erroneously rolled back, and sensitive endpoints fall back safely.
 
-### Bài 40 — Thiết kế toàn hệ thống
+### Exercise 40 — End-to-End System Design
 
-Cho dự án có Product/Inventory/UserRole, PostgreSQL primary + replica, Hibernate L2 local, Spring Redis cache, Flyway và ERP JDBC import. Thiết kế cache policy theo data criticality, invalidation dependencies, external writers protocol, rolling deploy/backfill/restore runbooks và integration tests chứng minh correctness.
+Given `Product`/`Inventory`/`UserRole`, PostgreSQL primary + replica, local Hibernate L2, Spring Redis cache, Flyway, and ERP JDBC imports: design cache policies by data criticality, invalidation dependencies, external writer protocols, rolling deploy/backfill/restore runbooks, and integration tests proving correctness.
 
-## 46. Câu hỏi tự kiểm tra
+## 46. Self-Check Questions
 
-**1. Cache có phải nguồn dữ liệu có thẩm quyền không?**
+**1. Is a cache an authoritative data source?**
 
-Không. Database/committed source-of-truth là nơi xác định state theo domain; cache là bản sao/derived state phục vụ reads.
+No. The database/committed source of truth defines domain state; caches are copies/derived state for reads.
 
-**2. Vì sao external SQL UPDATE có thể làm JPA đọc dữ liệu cũ?**
+**2. Why can an external SQL `UPDATE` cause JPA to read stale data?**
 
-SQL ngoài process không tự invalidate L1, L2, query cache và application caches đang giữ state cũ.
+Out-of-process SQL does not automatically invalidate L1, L2, query caches, or application caches holding old state.
 
-**3. JPA L1 cache nằm ở đâu?**
+**3. Where does JPA's L1 cache live?**
 
-Trong persistence context của từng EntityManager.
+Inside each `EntityManager`'s persistence context.
 
-**4. Hai `em.find` trên cùng PK trong một EM có thể trả cùng object không?**
+**4. Can two `em.find` calls for the same PK within one EM return the exact same object?**
 
-Có. Identity map của persistence context bảo đảm quản lý một persistent identity theo JPA semantics.
+Yes. The persistence context's identity map enforces single-instance identity per JPA semantics.
 
-**5. `EntityManager.clear()` có xóa L2 cache không?**
+**5. Does `EntityManager.clear()` clear the L2 cache?**
 
-Không. Nó detach managed entities trong một EM; shared cache là lớp khác.
+No. It detaches managed entities in one EM; shared cache is a separate tier.
 
-**6. `em.clear()` có thể làm mất gì?**
+**6. What can `em.clear()` lose?**
 
-Pending managed changes chưa flush có thể bị bỏ, nên không gọi tùy tiện giữa transaction.
+Unflushed pending managed changes can be dropped, so never invoke it arbitrarily mid-transaction.
 
-**7. `em.refresh(entity)` làm gì?**
+**7. What does `em.refresh(entity)` do?**
 
-Yêu cầu reload persistent state cho managed entity theo DB transaction/isolation; có thể ghi đè local unflushed edits.
+Reloads persistent state for a managed entity per DB transaction/isolation; it can overwrite local unflushed edits.
 
-**8. `refresh` có vượt mọi isolation snapshot không?**
+**8. Does `refresh` bypass snapshot isolation?**
 
-Không. Database isolation/snapshot visibility vẫn áp dụng.
+No. Database isolation/snapshot visibility rules still apply.
 
-**9. `em.detach(entity)` khác `clear` thế nào?**
+**9. How does `em.detach(entity)` differ from `clear`?**
 
-Detach nhắm entity (có cascade implications) còn clear detach toàn bộ managed state của EM.
+Detach targets one entity (with cascade implications), whereas clear detaches all managed state in the EM.
 
-**10. EntityManagerFactory L2 cache có luôn bật không?**
+**10. Is `EntityManagerFactory` L2 caching always enabled?**
 
-Không. Phụ thuộc `SharedCacheMode`, entity cacheability và provider/cache backend configuration.
+No. It depends on `SharedCacheMode`, entity cacheability, and provider/backend config.
 
-**11. `@Cacheable(true)` có tự tạo Redis distributed cache không?**
+**11. Does `@Cacheable(true)` automatically create a Redis distributed cache?**
 
-Không. Đây là JPA cache metadata; cache provider/topology phải được cấu hình.
+No. It is JPA cache metadata; cache provider and topology must be configured explicitly.
 
-**12. `SharedCacheMode.ENABLE_SELECTIVE` có ý nghĩa gì?**
+**12. What does `SharedCacheMode.ENABLE_SELECTIVE` mean?**
 
-Shared caching được chọn cho entity types đánh dấu cacheable theo JPA/provider rules.
+Shared caching is enabled selectively for entity types marked cacheable per JPA/provider rules.
 
-**13. `emf.getCache().evict(Product.class,42L)` có mục đích gì?**
+**13. What is the purpose of `emf.getCache().evict(Product.class, 42L)`?**
 
-Yêu cầu loại entry của Product#42 khỏi shared JPA cache trong scope persistence unit/provider.
+Requests removing `Product#42` from the shared JPA cache within that persistence unit/provider scope.
 
-**14. `emf.getCache().evict(Product.class)` khác evict một ID thế nào?**
+**14. How does `emf.getCache().evict(Product.class)` differ from single-ID eviction?**
 
-Nó loại các instances của entity type đó trong shared cache, phạm vi rộng hơn.
+It evicts all instances of that entity type from the shared cache—broader scope.
 
-**15. `evictAll()` có xóa Redis, browser cache và mọi active L1 không?**
+**15. Does `evictAll()` clear Redis, browser caches, and all active L1 contexts?**
 
-Không. Nó chỉ thao tác trên JPA shared cache theo contract.
+No. It operates strictly on the JPA shared cache per contract.
 
-**16. `Cache.contains` có chứng minh cache entry mới không?**
+**16. Does `Cache.contains` prove an entry is fresh?**
 
-Không. Nó không kiểm chứng dữ liệu so với database hiện tại.
+No. It does not validate data against the current database state.
 
-**17. JPA `CacheRetrieveMode.BYPASS` có bỏ qua L1 managed entity không?**
+**17. Does JPA `CacheRetrieveMode.BYPASS` skip L1 managed entities?**
 
-Không nên giả định; bypass chủ yếu nhắm shared cache, còn L1 identity map có thể trả entity đã managed.
+Do not assume so; bypass targets the shared cache, while L1's identity map can still return managed instances.
 
-**18. Hibernate query cache có là API portable JPA không?**
+**18. Is Hibernate's query cache a portable JPA API?**
 
-Không. Đây là tính năng provider-specific.
+No. It is a provider-specific feature.
 
-**19. Hibernate query cache có chỉ cache entities giống L2 không?**
+**19. Does Hibernate's query cache store only entities like L2?**
 
-Không. Nó có thể cache query results/IDs/scalars theo provider/version.
+No. It can cache query results/IDs/scalars depending on provider/version.
 
-**20. Vì sao external SQL có thể làm `COUNT` query cache sai?**
+**20. Why can external SQL break a cached `COUNT` query?**
 
-Aggregate result không được recompute/invalidate khi source tables đổi ngoài invalidation protocol.
+Aggregate results are not recomputed/invalidated when source tables change outside the invalidation protocol.
 
-**21. Collection cache có giống entity cache không?**
+**21. Are collection caches identical to entity caches?**
 
-Không hoàn toàn. Associations/collection memberships có thể ở regions riêng và cần invalidation độc lập.
+Not quite. Associations/collection memberships can reside in separate regions needing independent invalidation.
 
-**22. Đổi Category của Product cần xem caches nào?**
+**22. Moving a `Product`'s category affects which caches?**
 
-Product entity, old/new category collection memberships, queries/lists và DTO read models liên quan.
+The `Product` entity, old and new category collection memberships, related queries/lists, and DTO read models.
 
-**23. Spring `@Cacheable` thuộc JPA L2 không?**
+**23. Is Spring `@Cacheable` part of JPA L2?**
 
-Không. Đó là application cache abstraction, có thể dùng Redis/Caffeine tùy CacheManager.
+No. It is an application-layer cache abstraction backed by Redis/Caffeine/etc. per `CacheManager`.
 
-**24. Xóa JPA L2 Product#42 có xóa Spring Redis ProductView không?**
+**24. Does evicting `Product#42` from JPA L2 delete `ProductView` in Spring Redis?**
 
-Không mặc định; cần invalidate cache riêng.
+Not by default; the application cache must be invalidated separately.
 
-**25. Local Caffeine cache ở pod A có tự xóa cache pod B không?**
+**25. Does clearing local Caffeine cache on pod A clear pod B?**
 
-Không, trừ khi có coherence/broadcast protocol riêng.
+No, unless a dedicated coherence/broadcast protocol is present.
 
-**26. Redis shared cache có giải quyết mọi stale data không?**
+**26. Does a shared Redis cache solve every stale-data problem?**
 
-Không. L1/L2 local caches, query cache, read replicas, stale repopulation và serialization compatibility vẫn có thể gây lỗi.
+No. L1/L2 local caches, query caches, read replicas, stale repopulation, and serialization compatibility still matter.
 
-**27. Vì sao cache key thường cần tenant ID?**
+**27. Why do cache keys typically need a tenant ID?**
 
-Để tách data scope, tránh collisions/cross-tenant data leakage và match authorization context.
+To isolate data scope, prevent collisions/cross-tenant leaks, and match authorization contexts.
 
-**28. Tenant ID từ request có được tin ngay để tạo cache key không?**
+**28. Should a `tenantId` from a request be trusted blindly in cache keys?**
 
-Không; phải xác minh authorized tenant scope.
+No; verify the authorized tenant scope first.
 
-**29. Negative caching là gì?**
+**29. What is negative caching?**
 
-Cache kết quả “không tồn tại/không tìm thấy” để giảm repeated misses.
+Caching "not found / nonexistent" results to absorb repeated misses.
 
-**30. External INSERT có thể làm negative cache sai thế nào?**
+**30. How can an external `INSERT` break negative caching?**
 
-Key còn `NOT_FOUND` khiến API trả 404 dù database đã có row mới.
+The cached `NOT_FOUND` key keeps returning 404 even after the DB row exists.
 
-**31. `@Version` có tự invalidates L2 trên mọi external SQL UPDATE không?**
+**31. Does `@Version` automatically invalidate L2 on every external SQL `UPDATE`?**
 
-Không. Nó chủ yếu bảo vệ optimistic writes khi external writer tuân version protocol; invalidation là việc riêng.
+No. It primarily protects optimistic writes when external writers follow the version protocol; invalidation is separate.
 
-**32. Nếu external writer không bump version có rủi ro gì?**
+**32. What is the risk if an external writer skips bumping the version?**
 
-Một stale managed writer có thể không phát hiện thay đổi ngoài ứng dụng và ghi đè state cũ tùy mapping/update strategy.
+Stale managed writers can miss the external change and overwrite newer state depending on mapping/update SQL.
 
-**33. Tăng version bằng SQL có đủ bảo đảm mọi cached reads mới không?**
+**33. Does bumping version via SQL guarantee cached reads are fresh?**
 
-Không. Cache vẫn có thể trả version/price cũ cho đến khi invalidated/bypassed.
+No. Caches can still return old versions/prices until invalidated or bypassed.
 
-**34. Vì sao trigger bump version cần thiết kế cẩn thận?**
+**34. Why must version-bumping DB triggers be designed carefully?**
 
-Có thể xung đột với JPA provider version management, gây double increment hoặc incorrect optimistic checks.
+They can clash with JPA provider version management, causing double increments or false optimistic failures.
 
-**35. Vì sao không evict trước commit?**
+**35. Why avoid evicting before commit?**
 
-Reader khác có thể miss cache, đọc DB old state và repopulate nó trước khi writer commit.
+Concurrent readers can miss cache, read old DB state, and repopulate stale entries before the writer commits.
 
-**36. Evict sau commit có hoàn toàn loại cửa sổ stale không?**
+**36. Does post-commit eviction completely eliminate stale windows?**
 
-Không. Còn latency và race reader đã fetch old state rồi populate cache sau eviction.
+No. Delivery latency and races with in-flight readers populating stale data post-eviction still exist.
 
-**37. `@TransactionalEventListener(AFTER_COMMIT)` giúp gì?**
+**37. What does `@TransactionalEventListener(AFTER_COMMIT)` provide?**
 
-Chạy handler sau transaction commit phase theo Spring semantics, thích hợp cho best-effort post-commit invalidation.
+Runs a handler after the transaction commit phase per Spring semantics, suited for best-effort post-commit invalidation.
 
-**38. AFTER_COMMIT listener có durable qua process crash không?**
+**38. Do `AFTER_COMMIT` listeners survive process crashes?**
 
-Không; nếu process chết sau DB commit trước listener, eviction có thể bị bỏ sót.
+No; if the process dies between DB commit and listener execution, eviction is lost.
 
-**39. Transactional outbox giải quyết điểm yếu nào?**
+**39. What weakness does a transactional outbox solve?**
 
-Ghi change event trong cùng DB transaction với business update để relay có thể retry sau crash.
+Persists change events in the same DB transaction as business updates so a relay can retry after crashes.
 
-**40. Outbox có tự bảo đảm strong consistency giữa DB và Redis không?**
+**40. Does an outbox guarantee strong consistency between DB and Redis?**
 
-Không. Delivery/invalidation có thể trễ dù event durable.
+No. Delivery/invalidation still lags asynchronously even though the event is durable.
 
-**41. Vì sao outbox events có thể bị gửi trùng?**
+**41. Why can outbox events be delivered twice?**
 
-At-least-once delivery, crash sau publish nhưng trước ack/mark-published; consumers cần idempotency.
+At-least-once delivery—crashing after publishing before marking published; consumers require idempotency.
 
-**42. Vì sao event ordering quan trọng khi cache-put payload?**
+**42. Why does event ordering matter when cache-putting payloads?**
 
-Event cũ đến sau event mới có thể overwrite fresh entry nếu không có version/fencing guard.
+An older delayed event arriving after a newer one can overwrite fresh entries without version/fencing guards.
 
-**43. CDC là gì?**
+**43. What is CDC?**
 
-Change Data Capture thu committed database changes qua log hoặc cơ chế tương tự để phát tới downstream systems.
+Change Data Capture extracts committed database changes via transaction logs or equivalents for downstream systems.
 
-**44. CDC có tự hiểu business dependencies của cache không?**
+**44. Does CDC automatically know cache business dependencies?**
 
-Không. It reports source changes; application phải map tới affected keys/regions/read models.
+No. It reports source changes; the application maps them to affected keys/regions/read models.
 
-**45. CDC lag tác động cache ra sao?**
+**45. How does CDC lag affect caching?**
 
-Cache invalidation xảy ra trễ so với DB commit, làm kéo dài stale window.
+Cache invalidation happens later than DB commit, widening the staleness window.
 
-**46. Versioned namespace giúp gì trong rolling deploy?**
+**46. How do versioned namespaces help during rolling deploys?**
 
-Tách cached payload formats/generations để old/new release không đọc nhầm incompatible representations.
+They isolate cached payload formats/generations so old and new releases do not misread incompatible formats.
 
-**47. Schema version và entity version có phải một không?**
+**47. Are schema version and entity version the same thing?**
 
-Không. Một cái định nghĩa format cached object, cái kia định nghĩa row concurrency state.
+No. One defines cached object format; the other tracks row concurrency state.
 
-**48. Vì sao cần drain old nodes trước một cache cutover nghiêm ngặt?**
+**48. Why drain old nodes before a strict cache cutover?**
 
-Old readers/writers có thể repopulate cache cũ hoặc dùng format/source semantics không còn đúng.
+Old readers/writers may repopulate legacy caches or rely on obsolete formats/source semantics.
 
-**49. Expand–migrate–contract giúp gì?**
+**49. What does expand–migrate–contract accomplish?**
 
-Giữ compatibility trong zero-downtime schema/data migrations và tránh release cũ bị hỏng khi new schema xuất hiện.
+Preserves compatibility during zero-downtime schema/data migrations so older releases do not break on new schemas.
 
-**50. Evict cache có giải quyết old code không biết new enum value không?**
+**50. Does cache eviction fix old code unable to read a new enum value?**
 
-Không. Code/schema compatibility phải được xử lý ở application/deployment.
+No. Code/schema compatibility must be handled at the application and deployment layers.
 
-**51. Vì sao prewarm cache sau migration cần kiểm tra source watermark?**
+**51. Why verify source watermarks before prewarming caches post-migration?**
 
-Nếu nạp từ replica trễ hoặc dữ liệu migration chưa commit đầy đủ, new cache generation có thể chứa old/mixed state.
+Reading from a lagging replica or mid-migration DB fills the new cache generation with old or mixed state.
 
-**52. Vì sao read replica có thể repopulate old cache sau eviction?**
+**52. Why can a read replica refill stale cache after eviction?**
 
-Replica chưa apply DB change, cache-miss reader lấy old row từ replica rồi ghi lại vào cache.
+The replica lacks the committed change, so a cache-missing reader loads the old row from the replica and caches it.
 
-**53. Cache entry TTL 30 giây có bảo đảm đọc sau commit mới ngay không?**
+**53. Does a 30-second cache TTL guarantee fresh post-commit reads?**
 
-Không. TTL chỉ giới hạn tuổi cache theo policy, không tạo read-after-write linearizability.
+No. TTL bounds cache age per policy without providing read-after-write linearizability.
 
-**54. Restore DB có thể làm `@Version` giảm không?**
+**54. Can a DB restore decrease `@Version`?**
 
-Có. Restored snapshot có thể có version nhỏ hơn state cache từng biết.
+Yes. Restored snapshots can hold lower versions than cached entries previously recorded.
 
-**55. Vì sao cần database incarnation/cache epoch sau restore?**
+**55. Why use database incarnations/cache epochs after a restore?**
 
-Để nhận diện cache keys thuộc DB snapshot cũ và tránh giữ state từ một lịch sử dữ liệu đã bị thay thế.
+To distinguish keys from an older DB history and prevent serving state from a superseded timeline.
 
-**56. Redis `KEYS *` có nên là thao tác purge mặc định không?**
+**56. Should Redis `KEYS *` be a standard production purge command?**
 
-Không. Nó có thể gây load và phạm vi xóa quá rộng; dùng targeted eviction/namespace strategies.
+No. It risks blocking/overloading Redis and over-purging; prefer targeted eviction or namespace strategies.
 
-**57. Cache hit rate cao có chứng minh correctness không?**
+**57. Does a high cache hit rate prove correctness?**
 
-Không. Cache có thể hit dữ liệu cũ rất nhanh.
+No. A cache can hit stale data very fast.
 
-**58. Metric nào giúp đo độ trễ invalidation?**
+**58. What metric measures invalidation delay?**
 
-Khoảng thời gian từ DB commit/source watermark tới lúc cache key/region/generation được cập nhật trên read paths.
+Elapsed time from DB commit/source watermark until cache keys/regions/generations reflect updates on read paths.
 
-**59. Vì sao query list phân trang khó invalidate hơn entity detail?**
+**59. Why are paginated list queries harder to invalidate than single entity details?**
 
-Status/price/sort changes làm thay membership, thứ tự, page boundaries và total count của nhiều pages.
+Status/price/sort updates shift membership, ordering, page boundaries, and total counts across many pages.
 
-**60. Data migration lớn có thể gây cache stampede không?**
+**60. Can large data migrations cause cache stampedes?**
 
-Có. Evict diện rộng làm miss rate tăng và DB/pool quá tải nếu không có traffic/warmup plan.
+Yes. Broad evictions spike miss rates and overload DBs/pools without traffic/warmup planning.
 
-**61. Có nên cache inventory value để quyết định checkout trừ hàng không?**
+**61. Should inventory caches drive checkout stock deduction?**
 
-Không nếu cache stale có thể gây oversell; cần authoritative concurrency protocol trên DB hoặc một cơ chế nhất quán đã được chứng minh.
+No if stale reads risk overselling; use an authoritative DB concurrency protocol or proven consistent mechanism.
 
-**62. Cache quyền ADMIN bị stale sau thu hồi quyền có rủi ro gì?**
+**62. What risk comes from a stale `ADMIN` permission cache after revocation?**
 
-Privilege remains effective ngoài ý muốn; cần revocation consistency policy mạnh hơn TTL dài.
+Privileges remain usable unintentionally; use stronger revocation consistency than long TTLs.
 
-**63. Test external SQL thay entity cần kiểm tra gì?**
+**63. What must tests verify when external SQL modifies entities?**
 
-DB committed state, L1/L2/query/application cache responses và targeted eviction/bypass path, không chỉ SQL rowcount.
+Committed DB state, L1/L2/query/app cache responses, and targeted eviction/bypass paths—not just SQL row counts.
 
-**64. Test multi-node khác single-node ở điểm nào?**
+**64. How do multi-node tests differ from single-node tests?**
 
-Nó kiểm tra invalidation distribution/cluster coherence, local near-caches, node downtime/replay và release coexistence.
+They test cluster invalidation distribution, local near-caches, offline-node replay, and release coexistence.
 
-**65. Khi cache invalidation thất bại sau DB commit, có rollback DB được không?**
+**65. If cache invalidation fails post-commit, can you roll back the DB?**
 
-Không chỉ vì cache thất bại; transaction DB đã commit. Cần retry/repair/bypass và ghi operational incident.
+Not merely for cache failure; the DB transaction already committed. Retry/repair/bypass and log an operational incident.
 
-**66. Khi nào tắt cache là quyết định hợp lý?**
+**66. When is disabling caching the right call?**
 
-Khi data đổi thường xuyên bởi uncontrolled external writers, business cần strong freshness hoặc chi phí coherence vượt lợi ích.
+When data mutates rapidly via uncontrolled external writers, strong freshness is required, or coherence cost outweighs gains.
 
-**67. Có phải mọi data cache cần cùng SLA không?**
+**67. Must every cached dataset share the same SLA?**
 
-Không. Product preview, permissions, financial decisions và analytics có consistency/freshness requirements khác nhau.
+No. Product previews, permissions, financial decisions, and analytics have distinct consistency/freshness needs.
 
-**68. Vì sao event consumer cần authenticate producer?**
+**68. Why must event consumers authenticate producers?**
 
-Ngăn fake invalidation events/cache DoS hoặc thay đổi scope của tenants khác.
+To prevent spoofed invalidation events, eviction DoS, or cross-tenant interference.
 
-**69. Một migration được coi hoàn tất khi SQL COMMIT thành công chưa?**
+**69. Is a migration complete as soon as SQL `COMMIT` succeeds?**
 
-Chưa chắc. Cần kiểm tra data correctness, cache propagation, replica/derived state, app compatibility và SLO.
+Not necessarily. Verify data accuracy, cache propagation, replicas/derived stores, app compatibility, and SLOs.
 
-**70. Nguyên tắc vận hành quan trọng nhất?**
+**70. Most important operational rule?**
 
-**Mỗi thay đổi ngoài ứng dụng cần có kế hoạch làm mới đúng cache layers, đúng nodes, sau commit, có kiểm chứng freshness và fallback an toàn nếu invalidation trễ hoặc thất bại.**
+**Every external data change requires a plan to refresh the right cache tiers, across the right nodes, after commit, with freshness verification and safe fallbacks if invalidation lags or fails.**
 
-## 47. Checklist vận hành JPA cache khi thay đổi dữ liệu
+## 47. Operational Checklist for JPA Caches During Data Changes
 
-### 47.1. Xác định dữ liệu và nguồn thay đổi
+### 47.1. Identify Data and Change Sources
 
-1. Dữ liệu nào được thay? Entity/ID, table/column, associations, aggregate dependencies?
-2. Source of truth là primary database, ledger hay một hệ thống khác?
-3. Writer là JPA service, bulk JPQL, JDBC, ETL, DBA SQL, CDC sink hay DB trigger?
-4. Thao tác có tenant/owner/authorization scope đúng không?
-5. Có bao nhiêu rows và những IDs nào affected?
-6. Transaction đã commit chưa? Có deferred constraints/rollback risk không?
-7. `@Version`/audit/updatedAt protocol có được external writer tuân thủ không?
-8. Trigger/FK cascades có thay các bảng/relationships khác không?
-9. Data change có tương thích code/schema/cache format đang chạy không?
-10. Có rollback, restore và snapshot incarnation strategy không?
+1. Which data changed? Entities/IDs, tables/columns, associations, aggregate dependencies?
+2. Is the source of truth the primary database, a ledger, or another system?
+3. Is the writer a JPA service, bulk JPQL, JDBC, ETL, DBA SQL, CDC sink, or DB trigger?
+4. Does the operation carry proper tenant/owner/authorization scoping?
+5. How many rows and which IDs are affected?
+6. Has the transaction committed? Are there deferred constraints or rollback risks?
+7. Did the external writer uphold `@Version`/audit/`updatedAt` protocols?
+8. Do triggers/FK cascades alter additional tables/relationships?
+9. Is the data change compatible with currently running code/schemas/cache formats?
+10. Are rollback, restore, and snapshot incarnation strategies defined?
 
-### 47.2. Lập bản đồ cache
+### 47.2. Map Cache Topology
 
-11. Có active EntityManagers/extended contexts giữ L1 stale state không?
-12. JPA L2 có được bật không, entity types nào cacheable?
-13. Có collection regions/relationships bị ảnh hưởng không?
-14. Có Hibernate query cache hoặc cached scalar aggregates không?
-15. Có Spring Redis/Caffeine/Guava cache chứa DTO/method result không?
-16. Có negative cache (NOT_FOUND), list page, search/filter/sort caches không?
-17. HTTP/CDN/browser cache có giữ response cũ không?
-18. Node nào có local cache, node nào dùng shared backend?
-19. Key/region có tenant, permissions, currency, locale, schema/epoch dimensions đúng không?
-20. Có read replica hoặc derived store có lag khác cache không?
+11. Do active `EntityManager`s/extended contexts hold stale L1 state?
+12. Is JPA L2 enabled, and which entity types are cacheable?
+13. Are collection regions/relationships impacted?
+14. Is Hibernate query cache or scalar aggregate caching active?
+15. Do Spring Redis/Caffeine/Guava caches hold DTOs or method results?
+16. Are negative caches (`NOT_FOUND`), list pages, or search/filter/sort caches present?
+17. Do HTTP/CDN/browser caches retain old responses?
+18. Which nodes hold local caches vs. shared backends?
+19. Do keys/regions include tenant, permissions, currency, locale, schema/epoch dimensions?
+20. Do read replicas or derived stores lag differently from caches?
 
-### 47.3. Chọn protocol invalidation
+### 47.3. Select Invalidation Protocol
 
-21. Có thể evict theo chính xác entity ID không?
-22. Có cần invalidate old/new parent collections hoặc child entity regions không?
-23. Có cần clear query/report regions hoặc application list keys không?
-24. Nếu nhiều rows, region eviction hay namespace epoch hợp lý hơn per-ID events không?
-25. Eviction có xảy ra sau committed change theo policy không?
-26. Có durable outbox/CDC nếu external writers/after-commit crashes là rủi ro không?
-27. Các events có được gửi tới **mọi** local cache nodes cần nhận không?
-28. Event consumer có idempotency, ordering hoặc version fencing khi cần không?
-29. Có stale repopulation race giữa old reader và eviction không?
-30. Nếu Redis/event bus lỗi, read path sẽ bypass, degrade hay chấp nhận stale theo SLA?
+21. Can exact entity IDs be evicted?
+22. Must old/new parent collections or child entity regions be invalidated?
+23. Must query/report regions or application list keys be cleared?
+24. For large row sets, are region eviction or namespace epochs better than per-ID events?
+25. Does eviction occur post-commit per policy?
+26. Are durable outboxes/CDC in place if external writers or after-commit crashes are risks?
+27. Do events reach **all** nodes holding local caches?
+28. Do consumers handle idempotency, ordering, or version fencing where needed?
+29. Is there a stale repopulation race between old readers and eviction?
+30. If Redis/event bus fails, do read paths bypass, degrade, or tolerate staleness per SLA?
 
-### 47.4. Triển khai và di trú
+### 47.4. Deploy and Migrate
 
-31. Old/new releases có đọc được cả old/new DB values trong overlap window không?
-32. Cache serializers/DTO formats có backward/forward compatibility không?
-33. Có dùng schema-versioned keys hay release namespaces khi cần không?
-34. Old nodes đã drain hoặc được fence khỏi new generation chưa?
-35. Backfill có thể tạo mixed states và dữ liệu partial-commit không?
-36. CDC/outbox có đủ capacity cho migration event volume không?
-37. Cache warmup source đã commit và replica đạt watermark chưa?
-38. Sau full eviction, DB/pool chịu được cache stampede không?
-39. Read-critical endpoints có authoritative source/transactional revalidation không?
-40. Restore/PITR có bump database incarnation/cache epoch không?
+31. Can old and new releases read both old and new DB values during the overlap window?
+32. Are cache serializers/DTO formats backward- and forward-compatible?
+33. Are schema-versioned keys or release namespaces used where required?
+34. Have old nodes drained or been fenced off from the new generation?
+35. Can backfills produce mixed states and partial commits?
+36. Do CDC/outboxes have capacity for migration event bursts?
+37. Have cache warmup sources committed and replicas passed watermarks?
+38. After broad eviction, can the DB/pool absorb miss stampedes?
+39. Do read-critical endpoints revalidate against authoritative sources/transactions?
+40. Do restores/PITR bump database incarnations/cache epochs?
 
-### 47.5. Kiểm thử và xác nhận
+### 47.5. Test and Verify
 
-41. L1 stale/read-after-refresh test đã chạy với transaction isolation rõ chưa?
-42. L2 eviction test có cache provider thật, EM mới và correct region không?
-43. Query cache aggregate/list test có external INSERT/UPDATE/DELETE không?
-44. Redis/local cache multi-node test có event loss/delay case không?
-45. Stale repopulation race và generation fencing đã được kiểm tra chưa?
-46. Tenant authorization/negative cache correctness tests có đủ không?
-47. Migration compatibility và code rollback simulation đã có chưa?
-48. Primary DB versus API response diff đã được kiểm tra qua nhiều nodes chưa?
-49. Replica/outbox/CDC lag và cache invalidation completion nằm trong freshness SLO chưa?
-50. Error rates, cache misses, DB CPU/pool wait, p95/p99 latency có bất thường không?
+41. Have L1 stale/read-after-refresh tests run under explicit transaction isolation?
+42. Have L2 eviction tests run with real cache providers, fresh EMs, and exact regions?
+43. Have query cache aggregate/list tests covered external `INSERT`/`UPDATE`/`DELETE`?
+44. Have multi-node Redis/local cache tests covered lost/delayed events?
+45. Have stale repopulation races and generation fencing been tested?
+46. Are tenant authorization and negative cache correctness tests sufficient?
+47. Have migration compatibility and code rollback simulations run?
+48. Have primary DB vs. API response diffs been verified across multiple nodes?
+49. Are replica/outbox/CDC lag and invalidation completion within freshness SLOs?
+50. Are error rates, cache misses, DB CPU/pool waits, and p95/p99 latency normal?
 
-### 47.6. Kết thúc và audit
+### 47.6. Close and Audit
 
-51. Migration/runbook ghi actor, ticket, affected IDs, version, commit marker chưa?
-52. Invalidation sự kiện/key/region/generation có log/ack/retry evidence chưa?
-53. Có proof rằng old cache payloads không còn được đọc qua active traffic paths không?
-54. Có xác nhận không còn old nodes dùng cache format incompatible không?
-55. Có alert nếu event lag hoặc stale-read sample vượt ngưỡng không?
-56. Có kế hoạch xóa old generations/keys sau retention không?
-57. Có tách success của DB modification khỏi success của cache invalidation không?
-58. Nếu mới hoàn tất một phần, incident status có phản ánh đúng không?
-59. Có follow-up sửa dependency graph/invalidation automation nếu runbook thủ công gây lỗi không?
-60. Có tài liệu hóa consistency/freshness contract cho những người vận hành và phát triển không?
+51. Does the migration/runbook log actor, ticket, affected IDs, version, and commit markers?
+52. Is there log/ack/retry evidence for invalidation events/keys/regions/generations?
+53. Is there proof old cache payloads are no longer read on active traffic paths?
+54. Confirmed no old nodes remain using incompatible cache formats?
+55. Are alerts active if event lag or stale-read sampling crosses thresholds?
+56. Is there a cleanup plan for old generations/keys post-retention?
+57. Is DB modification success tracked separately from cache invalidation success?
+58. If partially completed, does incident status reflect that accurately?
+59. Are follow-ups logged to automate dependency maps/invalidation if manual steps erred?
+60. Are consistency/freshness contracts documented for operators and developers?
 
-## 48. Tài liệu tham khảo khi áp dụng vào dự án
+## 48. References for Project Implementation
 
-Cần đối chiếu cách triển khai cụ thể với phiên bản của JPA provider và hạ tầng:
+Cross-check exact implementation details against your JPA provider and infrastructure versions:
 
-- [Jakarta Persistence specifications](https://jakarta.ee/specifications/persistence/): persistence context, `Cache`, `SharedCacheMode`, `CacheRetrieveMode`, `CacheStoreMode` và locking semantics.
+- [Jakarta Persistence specifications](https://jakarta.ee/specifications/persistence/): persistence context, `Cache`, `SharedCacheMode`, `CacheRetrieveMode`, `CacheStoreMode`, and locking semantics.
 - [Jakarta Persistence API documentation](https://jakarta.ee/specifications/persistence/): `EntityManager.refresh`, `clear`, `detach`, `EntityManagerFactory.getCache`.
-- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html): L2 cache, collection/query cache regions, cache concurrency strategies, provider-specific eviction và statistics.
-- [Spring Framework Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html): `@Cacheable`, `@CacheEvict`, CacheManager, proxy behavior.
-- [Spring Framework Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và transaction phases.
-- [PostgreSQL Documentation](https://www.postgresql.org/docs/current/): transactions, snapshots, replication, WAL, maintenance SQL và monitoring.
+- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html): L2 cache, collection/query cache regions, cache concurrency strategies, provider-specific eviction, and statistics.
+- [Spring Framework Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html): `@Cacheable`, `@CacheEvict`, `CacheManager`, proxy behavior.
+- [Spring Framework Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and transaction phases.
+- [PostgreSQL Documentation](https://www.postgresql.org/docs/current/): transactions, snapshots, replication, WAL, maintenance SQL, and monitoring.
 - [Redis Documentation](https://redis.io/docs/latest/): key expiry, eviction, operational commands, distributed cache concerns.
 
-Các đường dẫn là điểm tra cứu chính thức; cần sử dụng tài liệu đúng major versions đang chạy. Đặc biệt, **Hibernate APIs và cache implementation details có thể thay đổi giữa các versions**, còn Jakarta Persistence API chuẩn không quy định toàn bộ cluster eviction/query-region semantics.
+These links serve as official lookup points; verify against the exact major versions running in your stack. Specifically, **Hibernate APIs and cache implementation details change across versions**, while standard Jakarta Persistence APIs do not mandate cluster eviction or query-region semantics.
 
-## 49. Tổng kết
+## 49. Summary
 
-Khi triển khai hoặc thay đổi dữ liệu bên ngoài ứng dụng, vấn đề thực sự không chỉ là “xóa cache” mà là **đảm bảo mọi nơi đọc dữ liệu đều hiểu đúng một trạng thái committed, tương thích với phiên bản ứng dụng và phù hợp độ mới cần thiết**.
+During deployments or external data modifications, the real problem is not simply "clearing the cache," but **ensuring every read path interprets a single committed state accurately, compatibly with the active app version, and within required freshness bounds**.
 
-Những nguyên tắc cần ghi nhớ:
+Principles to remember:
 
-1. **Phân biệt từng cache tier:** L1 nằm trong mỗi EntityManager; shared L2 có phạm vi persistence unit/cache provider; Hibernate query cache, Spring Cache/Redis, HTTP/CDN và replica là các hệ riêng.
-2. **Không dùng `clear()` thay `evictAll()` hoặc ngược lại.** Mỗi API chỉ tác động một scope; clear còn có thể làm mất pending changes chưa flush.
-3. **`@Version` không tự invalidate cache.** External writers phải giữ optimistic concurrency protocol nếu cần, đồng thời cache layers phải được cập nhật/bỏ qua.
-4. **Cache invalidation cần dependency map.** Đổi giá/trạng thái/association có thể ảnh hưởng entity, collection membership, query results, sorted pages, counts và DTO caches.
-5. **Evict sau commit vẫn có cửa sổ stale và stale repopulation race.** Giao thức eventual-consistent phải ghi rõ SLA; dữ liệu critical có thể cần authoritative reads, locking, version fences hoặc generation protocol.
-6. **After-commit listener không durable qua crash.** Transactional outbox/CDC giúp recover/replay, nhưng không tự cung cấp strong consistency nếu delivery còn asynchronous.
-7. **Multi-node cache cần broadcast hoặc shared coherence.** Evict trên một JVM không tự xóa caches của mọi pods.
-8. **Rolling deployment cần compatibility:** data/schema values, cache payload format, old/new nodes, rollback, epoch namespacing và out-of-order events.
-9. **Migration lớn cần kế hoạch cache impact:** batch windows, mixed state, query-region invalidation, CDC lag, stampede, warmup và verified source watermark.
-10. **Read replica có thể làm cache mới lại trở thành cũ.** Không populate shared cache từ source replica chưa đạt freshness yêu cầu của nghiệp vụ.
-11. **Restore database cần reset data incarnation.** Không chỉ dựa vào monotonic per-row version nếu version có thể quay lùi sau PITR.
-12. **Bảo vệ tenant và permissions trong cache key/invalidation.** Cache stale hoặc trộn keys có thể dẫn đến data leak và privilege escalation.
-13. **Đo cả correctness lẫn performance:** cache hit rate, lag, stale-sampling, DB primary/API diff, error rates, DB load và latency.
-14. **Với dữ liệu quá nhạy cảm, không cache vẫn có thể là thiết kế tốt.** Một cache không có invalidation protocol đáng tin có thể gây rủi ro cao hơn lợi ích độ trễ.
-15. **Runbook chỉ hoàn tất sau khi verified state đã xuất hiện trên read paths phù hợp**, không phải ngay sau câu SQL COMMIT hoặc một lệnh Redis DEL.
+1. **Distinguish every cache tier:** L1 lives in each `EntityManager`; shared L2 is scoped to persistence units/cache providers; Hibernate query caches, Spring Cache/Redis, HTTP/CDNs, and replicas are separate systems.
+2. **Never confuse `clear()` with `evictAll()` or vice versa.** Each API acts on a distinct scope; `clear` can also drop unflushed changes.
+3. **`@Version` does not automatically invalidate caches.** External writers must uphold optimistic concurrency protocols if required while cache layers are independently updated or bypassed.
+4. **Cache invalidation requires a dependency map.** Changing prices, statuses, or associations affects entities, collection memberships, query results, sorted pages, counts, and DTO caches.
+5. **Post-commit eviction still has a stale window and repopulation races.** Eventually consistent protocols need explicit SLAs; critical data may need authoritative reads, locks, version fences, or generation protocols.
+6. **After-commit listeners do not survive crashes.** Transactional outboxes/CDC enable recovery/replay, yet do not guarantee strong consistency while delivery remains asynchronous.
+7. **Multi-node caches require broadcasts or shared coherence.** Evicting in one JVM does not clear caches on other pods.
+8. **Rolling deployments demand compatibility:** data/schema values, cache payload formats, old/new nodes, rollbacks, epoch namespacing, and out-of-order events.
+9. **Large migrations need cache impact plans:** batch windows, mixed states, query-region invalidation, CDC lag, stampedes, warmups, and verified source watermarks.
+10. **Read replicas can turn fresh caches stale again.** Never populate shared caches from replicas below business freshness requirements.
+11. **Database restores must reset data incarnations.** Never rely solely on monotonic per-row versions if PITR can roll versions backward.
+12. **Protect tenants and permissions in cache keys and invalidations.** Stale or colliding keys risk data leaks and privilege escalation.
+13. **Measure both correctness and performance:** cache hit rates, lag, stale-read sampling, primary DB/API diffs, error rates, DB load, and latency.
+14. **For overly sensitive data, skipping caching can be the best design.** A cache lacking reliable invalidation carries higher risk than its latency gain justifies.
+15. **A runbook completes only after verified state reaches the appropriate read paths**, not immediately after SQL `COMMIT` or a Redis `DEL`.
 
-### 49.1. Quy trình thực hành có thể áp dụng
+### 49.1. Practical Operational Workflow
 
 ```text
 Data change request / deployment
@@ -3122,12 +3122,12 @@ Data change request / deployment
      Audit and close operational change
 ```
 
-### 49.2. Ba câu hỏi quyết định
+### 49.2. Three Decision Questions
 
-**Câu 1 — Cache nào có thể còn giữ dữ liệu cũ?** Đừng chỉ nghĩ đến một EntityManager; hãy liệt kê shared cache, query results, Redis, node-local state, browser và replicas.
+**Question 1 — Which caches could still hold old data?** Look beyond a single `EntityManager`; list shared caches, query results, Redis, node-local state, browsers, and replicas.
 
-**Câu 2 — Khi nào các reader được phép thấy dữ liệu cũ?** Nếu không có câu trả lời rõ, chưa có consistency contract. Với giá checkout, quyền và số dư, thường phải kiểm tra authoritative state ngay trong quyết định nghiệp vụ.
+**Question 2 — When are readers allowed to see old data?** Without a clear answer, you lack a consistency contract. For checkout prices, permissions, and balances, verify authoritative state directly inside the business decision.
 
-**Câu 3 — Nếu một invalidation event bị trễ hoặc mất thì hệ thống làm gì?** Cần durability/retry/epoch/fallback và quan sát được mức stale, không dựa vào hi vọng message sẽ luôn đến đúng lúc.
+**Question 3 — What does the system do if an invalidation event is delayed or lost?** Rely on durability, retries, epochs, fallbacks, and staleness observability—never hope messages always arrive on time.
 
-> **Quy tắc vận hành:** *Mỗi thay đổi dữ liệu bên ngoài JPA cần một phương án đồng bộ read paths, không chỉ một câu SQL. Một cache entry chỉ đáng tin khi nguồn, phiên bản, phạm vi và độ mới của nó phù hợp với quyết định nghiệp vụ đang được thực hiện.*
+> **Operational rule:** *Every data change outside JPA needs a plan to synchronize read paths, not just an SQL statement. A cache entry is trustworthy only when its source, version, scope, and freshness match the business decision being made.*

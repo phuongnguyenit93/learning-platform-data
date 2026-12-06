@@ -1,32 +1,32 @@
-# Kiểm tra thuộc tính nhạy cảm và dữ liệu có thể xuất hiện trong tệp plan
+# Inspecting Sensitive Attributes and Data That Can Appear in Plan Files
 
-Terraform plan là một bản ghi chi tiết về thay đổi dự kiến của hạ tầng. Ngoài địa chỉ resource và các thao tác tạo, cập nhật, thay thế hoặc hủy, plan còn có thể chứa giá trị biến đầu vào, thuộc tính resource, kết quả data source và dữ liệu đã đọc từ state. Trong số đó có thể có mật khẩu, token, private key, connection string, thông tin định danh hoặc cấu hình nội bộ.
+A Terraform plan is a detailed record of intended infrastructure changes. Beyond resource addresses and create, update, replace, or destroy operations, a plan can also contain input variable values, resource attributes, data source results, and data read from state. This can include passwords, tokens, private keys, connection strings, identity details, or internal configurations.
 
-Đánh dấu dữ liệu bằng `sensitive = true` giúp Terraform hạn chế hiển thị giá trị trong một số đầu ra CLI, nhưng không tự mã hóa dữ liệu và không loại bỏ nó khỏi state hoặc saved plan. Người review cần hiểu nơi dữ liệu được lưu, cách giá trị được che trong giao diện, những lệnh có thể hiển thị lại dữ liệu và cách bảo vệ artifact trong CI/CD.
+Marking data with `sensitive = true` instructs Terraform to restrict displaying the value in certain CLI outputs, but it does not encrypt the data and does not remove it from state or a saved plan. Reviewers need to understand where data is stored, how values are masked in interfaces, which commands can expose the data again, and how to protect artifacts in CI/CD.
 
-Trong module Terraform, provider, resource, backend và pipeline cùng tham gia vào vòng đời dữ liệu. Vì vậy, bảo vệ plan cần kết hợp phân loại dữ liệu, đánh dấu sensitive đúng chỗ, dùng ephemeral hoặc write-only khi phù hợp, giới hạn quyền đọc state/plan, bảo vệ log và kiểm soát thời gian lưu artifact.
+In a Terraform module, providers, resources, backends, and pipelines all participate in the data lifecycle. Therefore, protecting plans requires combining data classification, proper `sensitive` markings, using ephemeral or write-only arguments where appropriate, restricting read access to state/plans, protecting logs, and controlling artifact retention.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Xác định các nguồn dữ liệu nhạy cảm có thể đi vào plan và state.
-- Giải thích khác biệt giữa che hiển thị bằng `sensitive` và không lưu giá trị bằng `ephemeral` hoặc write-only arguments.
-- Nhận biết rủi ro khi dùng `terraform show -json`, state commands và log CI/CD.
-- Thiết kế biến và output nhạy cảm đúng cách.
-- Bảo vệ saved plan, state, artifact, log và môi trường chạy Terraform.
-- Thực hiện review plan theo checklist bảo mật trước khi apply.
+- Identify sources of sensitive data that can enter plans and state.
+- Explain the difference between masking display with `sensitive` and avoiding persistence with `ephemeral` or write-only arguments.
+- Recognize risks when using `terraform show -json`, state commands, and CI/CD logs.
+- Design sensitive variables and outputs properly.
+- Protect saved plans, state, artifacts, logs, and Terraform execution environments.
+- Conduct plan reviews using a security checklist before applying.
 
-## 1. Những dữ liệu nào có thể xuất hiện trong plan?
+## 1. What Data Can Appear in a Plan?
 
-Plan có thể mang theo nhiều loại dữ liệu hơn phần diff mà người review nhìn thấy trên terminal. Các nguồn thường gặp gồm:
+A plan can carry more types of data than the diff visible to a reviewer in the terminal. Common sources include:
 
-- Giá trị biến đầu vào được truyền qua `-var`, `-var-file`, biến môi trường hoặc nguồn khác.
-- Thuộc tính resource được cấu hình, ví dụ mật khẩu database, token bootstrap hoặc connection string.
-- Thuộc tính resource hiện có được đọc từ state để Terraform so sánh.
-- Kết quả data source, kể cả dữ liệu lấy từ secret manager hoặc API bên ngoài.
-- Giá trị local, output và biểu thức được tính từ các đầu vào khác.
-- Cấu hình module, provider và thông tin liên quan đến tài nguyên mà Terraform quản lý.
+- Input variable values passed via `-var`, `-var-file`, environment variables, or other sources.
+- Configured resource attributes, such as database passwords, bootstrap tokens, or connection strings.
+- Existing resource attributes read from state for Terraform to compare.
+- Data source results, including data fetched from a secret manager or external API.
+- Local values, outputs, and expressions computed from other inputs.
+- Module and provider configurations and details related to resources Terraform manages.
 
-Ví dụ, một cấu hình database có thể nhận mật khẩu từ biến:
+For example, a database configuration may receive a password from a variable:
 
 ```hcl
 variable "database_password" {
@@ -44,29 +44,29 @@ resource "aws_db_instance" "application" {
 }
 ```
 
-Mật khẩu là dữ liệu cần bảo vệ. Terraform có thể cần giá trị đó để lập kế hoạch và gửi yêu cầu đến provider. Việc biến được đánh dấu sensitive giúp che giá trị trong đầu ra phù hợp, nhưng plan hoặc state vẫn có thể lưu giá trị để Terraform tiếp tục quản lý resource.
+A password is data that needs protection. Terraform may need that value to plan and send requests to the provider. Marking the variable sensitive masks the value in supported outputs, but the plan or state may still store the value so Terraform can continue managing the resource.
 
-### Các loại dữ liệu cần phân loại
+### Data Categories to Classify
 
-| Nhóm dữ liệu | Ví dụ | Rủi ro khi lộ |
+| Data Category | Examples | Risk If Exposed |
 | --- | --- | --- |
-| Bí mật xác thực | Password, API token, private key, client secret | Người khác có thể truy cập dịch vụ hoặc mạo danh workload. |
-| Thông tin kết nối | Connection string, endpoint nội bộ, tên database, port | Có thể tiết lộ cấu trúc hệ thống và đường truy cập. |
-| Dữ liệu định danh | Account ID, project ID, ARN, tên người dùng | Hỗ trợ lập bản đồ hạ tầng hoặc nhắm mục tiêu tấn công. |
-| Cấu hình bảo mật | CIDR allowlist, policy, role mapping, security group rule | Có thể tiết lộ ranh giới mạng và quyền truy cập. |
-| Dữ liệu ứng dụng | Tên tenant, metadata khách hàng, tham số vận hành | Có thể chứa dữ liệu nội bộ hoặc thông tin cá nhân. |
+| Authentication secrets | Passwords, API tokens, private keys, client secrets | Others can access services or impersonate workloads. |
+| Connection details | Connection strings, internal endpoints, database names, ports | Can reveal system architecture and access paths. |
+| Identity data | Account IDs, project IDs, ARNs, usernames | Aids infrastructure mapping or targeted attacks. |
+| Security configuration | CIDR allowlists, policies, role mappings, security group rules | Can reveal network boundaries and access permissions. |
+| Application data | Tenant names, customer metadata, operational parameters | May contain internal data or personal information. |
 
-Không phải mọi giá trị trong bảng đều là bí mật theo cùng mức độ. Hãy phân loại theo chính sách dữ liệu của tổ chức và hậu quả thực tế nếu bị lộ. Một giá trị không phải password vẫn có thể cần hạn chế truy cập.
+Not every value in the table is a secret to the same degree. Classify according to your organization's data policies and the real consequences of exposure. A value that is not a password may still require restricted access.
 
-## 2. `sensitive = true` che hiển thị, không mã hóa dữ liệu
+## 2. `sensitive = true` Masks Display; It Does Not Encrypt Data
 
-Trong Terraform, thuộc tính `sensitive` đánh dấu một giá trị là nhạy cảm. Terraform dùng dấu đánh dấu này để hạn chế hiển thị giá trị trong đầu ra CLI và một số giao diện. Giá trị có thể được truyền qua biểu thức và resource, nhưng nhãn sensitive thường được lan truyền theo các phép tính sử dụng giá trị đó.
+In Terraform, the `sensitive` attribute marks a value as sensitive. Terraform uses this marker to limit displaying the value in CLI output and certain interfaces. The value can still pass through expressions and resources, and the sensitive label generally propagates through computations that use that value.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "database_password" {
-  description = "Mật khẩu database do hệ thống bí mật cấp"
+  description = "Database password provided by the secret system"
   type        = string
   sensitive   = true
 }
@@ -77,21 +77,21 @@ output "database_password" {
 }
 ```
 
-Khi chạy plan hoặc xem output theo cách thông thường, Terraform có thể hiển thị giá trị đã được che thay vì in mật khẩu ra terminal.
+When running plan or viewing outputs normally, Terraform can display a masked value instead of printing the password to the terminal.
 
-Điều này không có nghĩa:
+This does not mean:
 
-- Giá trị được mã hóa trong file plan.
-- Giá trị không được lưu trong state.
-- Giá trị bị loại khỏi saved plan.
-- Người có quyền đọc state hoặc plan không thể khôi phục giá trị.
-- Provider, API, shell, log hoặc công cụ CI không thể nhìn thấy giá trị.
+- The value is encrypted inside the plan file.
+- The value is omitted from state.
+- The value is stripped from the saved plan.
+- Someone with read access to state or the plan cannot recover the value.
+- Providers, APIs, shells, logs, or CI tools cannot see the value.
 
-`sensitive` là cơ chế kiểm soát hiển thị trong Terraform. Mã hóa khi lưu, phân quyền đọc, quản lý artifact và bảo vệ log vẫn phải được thực hiện ở các lớp tương ứng.
+`sensitive` is a display-control mechanism inside Terraform. Encryption at rest, read access control, artifact management, and log protection must still be implemented at their respective layers.
 
-### Sensitive có thể lan truyền qua biểu thức
+### Sensitivity Can Propagate Through Expressions
 
-Nếu một biểu thức sử dụng giá trị sensitive, kết quả có thể cũng được đánh dấu sensitive. Ví dụ:
+If an expression uses a sensitive value, the result may also be marked sensitive. Example:
 
 ```hcl
 locals {
@@ -104,116 +104,116 @@ output "database_url" {
 }
 ```
 
-Connection string chứa mật khẩu nên cần được xử lý như dữ liệu nhạy cảm. Tránh đưa nó vào output không sensitive, tag, tên resource, diagnostic hoặc thông báo CI.
+A connection string contains a password and must be treated as sensitive data. Avoid placing it in non-sensitive outputs, tags, resource names, diagnostics, or CI notifications.
 
-Không nên gọi `nonsensitive()` chỉ để làm plan dễ đọc. Hàm này gỡ nhãn sensitive khỏi giá trị; nếu giá trị thật sự bí mật, thao tác đó có thể khiến Terraform hiển thị nó.
+Do not call `nonsensitive()` just to make a plan easier to read. This function strips the sensitive marker from a value; if the value is genuinely secret, doing so may cause Terraform to display it.
 
 ```hcl
-# Không nên gỡ nhãn nếu giá trị vẫn là bí mật
+# Do not strip the label if the value is still a secret
 output "password_for_debug" {
   value = nonsensitive(var.database_password)
 }
 ```
 
-Chỉ dùng `nonsensitive()` khi đã chứng minh giá trị được trích xuất không còn nhạy cảm, chẳng hạn một trạng thái boolean tổng hợp không tiết lộ bí mật gốc. Cần review ngữ cảnh và dữ liệu đầu ra, không dựa vào tên output.
+Only use `nonsensitive()` when you have proven the extracted value is no longer sensitive, such as an aggregated boolean status that does not reveal the underlying secret. Review the context and output data rather than relying on the output name.
 
-## 3. Biến nhạy cảm và cách truyền giá trị
+## 3. Sensitive Variables and How Values Are Passed
 
-Khai báo `sensitive = true` cho input variable là cách thể hiện rõ ràng rằng giá trị đầu vào cần được che trong các đầu ra Terraform hỗ trợ.
+Declaring `sensitive = true` on an input variable clearly expresses that the input value must be masked in supported Terraform outputs.
 
 ```hcl
 variable "api_token" {
-  description = "Token do secret manager hoặc CI cấp"
+  description = "Token supplied by secret manager or CI"
   type        = string
   sensitive   = true
 }
 ```
 
-Có thể truyền giá trị qua `TF_VAR_api_token`, tệp biến được bảo vệ hoặc cơ chế tích hợp secret manager của pipeline. Tránh ghi bí mật trực tiếp vào file `.tf`, file `.tfvars` được commit, lệnh shell có thể lưu vào history hoặc comment trong pull request.
+Values can be passed via `TF_VAR_api_token`, protected variable files, or a pipeline's secret manager integration. Avoid writing secrets directly into `.tf` files, committed `.tfvars` files, shell commands saved to history, or pull request comments.
 
-### Tệp tfvars có bí mật
+### tfvars Files Containing Secrets
 
-Nếu quy trình buộc phải dùng tệp biến chứa secret, cần:
+If a workflow requires a variable file containing secrets, you must:
 
-- Đặt tệp ngoài repository hoặc trong vùng lưu trữ có kiểm soát quyền.
-- Thêm quy tắc ignore phù hợp nếu tệp có thể xuất hiện trong thư mục làm việc.
-- Không đính kèm tệp vào ticket, chat, email hoặc artifact công khai.
-- Cấp quyền đọc tối thiểu cho người và job cần chạy Terraform.
-- Hạn chế thời gian tồn tại và xóa tệp theo chính sách bảo mật của môi trường.
+- Place the file outside the repository or in access-controlled storage.
+- Add appropriate ignore rules if the file might appear in the working directory.
+- Never attach the file to tickets, chats, emails, or public artifacts.
+- Grant minimum read permissions to people and jobs that need to run Terraform.
+- Limit lifetime and delete the file according to the environment's security policy.
 
-Ví dụ một tệp biến chỉ nên chứa các giá trị không nhạy cảm có thể commit:
+Example of a variable file that should contain only non-sensitive values safe to commit:
 
 ```hcl
 environment = "production"
 region      = "ap-southeast-1"
 ```
 
-Secret nên được cấp từ nguồn quản lý bí mật khi chạy pipeline. Nếu pipeline ghi secret ra file tạm, file đó cần được bảo vệ như một credential và không được đưa vào artifact thông thường.
+Secrets should be supplied from a secret management source at pipeline runtime. If a pipeline writes secrets to a temporary file, treat that file as a credential and exclude it from regular artifacts.
 
-### Tránh để secret xuất hiện trong command line
+### Avoid Exposing Secrets on the Command Line
 
-Ví dụ sau có nguy cơ để lộ giá trị trong shell history hoặc process list:
+The following example risks exposing the value in shell history or process lists:
 
 ```bash
 terraform plan -var="api_token=very-secret-value"
 ```
 
-Ưu tiên cơ chế cấp secret thông qua secret store, biến môi trường được bảo vệ hoặc tích hợp workload identity. Tuy nhiên, biến môi trường cũng có thể bị đọc bởi tiến trình hoặc người có quyền phù hợp trên runner; cần bảo vệ runner và không bật debug tracing tùy tiện.
+Prefer supplying secrets through a secret store, protected environment variables, or workload identity integrations. However, environment variables can also be read by processes or users with sufficient privileges on the runner; secure the runner and do not enable debug tracing casually.
 
-## 4. Saved plan có thể chứa dữ liệu nhạy cảm ở dạng đọc được
+## 4. Saved Plans Can Contain Sensitive Data in Readable Form
 
-Khi dùng `terraform plan -out=FILE`, Terraform lưu kế hoạch vào một file nhị phân. File này không phải một bản báo cáo đã được làm sạch. Nó có thể chứa cấu hình, giá trị biến, dữ liệu state và các giá trị nhạy cảm cần thiết để thực hiện kế hoạch.
+When using `terraform plan -out=FILE`, Terraform writes the plan to a binary file. This file is not a sanitized report. It can contain configuration, variable values, state data, and sensitive values needed to execute the plan.
 
-Ví dụ:
+Example:
 
 ```bash
 terraform plan -var-file="production.tfvars" -out=production.tfplan
 ```
 
-Lệnh trên tạo saved plan. Người có quyền đọc file có thể trích xuất thông tin từ đó bằng công cụ phù hợp, kể cả những giá trị terminal đã che trong lúc plan.
+This command creates a saved plan. Anyone with read access to the file can extract information from it using appropriate tools, including values the terminal masked during planning.
 
-Không nên:
+Do not:
 
-- Commit `production.tfplan` vào Git.
-- Đính kèm file plan vào issue hoặc pull request công khai.
-- Lưu plan vào thư mục artifact mà toàn bộ nhân viên hoặc project đều có thể đọc.
-- Gửi plan qua kênh chat hoặc email không được phê duyệt.
-- Giữ plan lâu hơn thời gian cần thiết cho quy trình review và apply.
+- Commit `production.tfplan` to Git.
+- Attach plan files to public issues or pull requests.
+- Store plans in an artifact directory readable by all employees or across projects.
+- Send plans through unapproved chat or email channels.
+- Retain plans longer than required for the review and apply workflow.
 
-Saved plan nên được coi là một artifact nhạy cảm tương đương state nếu nó có thể chứa cùng dữ liệu bí mật.
+A saved plan should be treated as a sensitive artifact equivalent to state if it can contain the same secret data.
 
-### `terraform show` và JSON plan
+### `terraform show` and JSON Plans
 
-Có thể xem saved plan bằng:
+You can inspect a saved plan with:
 
 ```bash
 terraform show production.tfplan
 ```
 
-Đầu ra dạng người đọc có thể che các giá trị được đánh dấu sensitive. Tuy nhiên, không nên xem đó là bảo đảm rằng mọi đường hiển thị đều an toàn.
+Human-readable output may mask values marked sensitive. However, do not treat that as a guarantee that every display path is safe.
 
-Đặc biệt, lệnh:
+In particular, the command:
 
 ```bash
 terraform show -json production.tfplan
 ```
 
-trả về cấu trúc JSON phục vụ công cụ tự động. JSON có thể chứa giá trị thực của các thuộc tính sensitive cùng metadata đánh dấu độ nhạy. Nếu chuyển JSON vào file, log, hệ thống phân tích hoặc pull request, các giá trị có thể bị lộ.
+returns a JSON structure intended for automation tools. JSON can contain the actual values of sensitive attributes alongside sensitivity metadata. Passing JSON into files, logs, analytics systems, or pull requests can expose those values.
 
-Ví dụ pipeline không an toàn:
+Insecure pipeline example:
 
 ```bash
 terraform show -json production.tfplan > plan.json
 cat plan.json
 ```
 
-Việc in toàn bộ JSON ra log có thể làm lộ dữ liệu. Nếu bắt buộc cần JSON cho policy engine, hãy chạy trong runner được bảo vệ, chỉ trích xuất trường đã được phê duyệt, không in payload thô và xóa artifact theo chính sách.
+Printing the entire JSON to logs can leak data. If JSON is strictly required for a policy engine, run it inside a protected runner, extract only approved fields, never print raw payloads, and delete the artifact according to policy.
 
-## 5. State cũng chứa dữ liệu nhạy cảm
+## 5. State Also Contains Sensitive Data
 
-Terraform state ghi nhận các thuộc tính resource và thông tin cần thiết để quản lý hạ tầng. Nếu provider trả về một secret hoặc cấu hình nhạy cảm và resource lưu nó trong state, giá trị có thể tồn tại ở đó dù biến hoặc output đã được đánh dấu sensitive.
+Terraform state records resource attributes and information needed to manage infrastructure. If a provider returns a secret or sensitive configuration and the resource stores it in state, the value can exist there even when variables or outputs are marked sensitive.
 
-Các lệnh sau có thể hiển thị dữ liệu state:
+The following commands can display state data:
 
 ```bash
 terraform state pull
@@ -222,108 +222,108 @@ terraform show
 terraform output -json
 ```
 
-Đầu ra có thể khác nhau theo lệnh, resource schema và phiên bản Terraform. Hãy xem các lệnh truy xuất state hoặc output là thao tác cần quyền truy cập phù hợp, không chạy rồi gửi kết quả thô vào log hoặc ticket.
+Output may vary by command, resource schema, and Terraform version. Treat commands that retrieve state or outputs as operations requiring appropriate authorization—do not run them and paste raw output into logs or tickets.
 
-### Bảo vệ backend
+### Securing the Backend
 
-Với remote backend, cần xác minh:
+For remote backends, verify:
 
-- Mã hóa dữ liệu khi lưu theo khả năng và cấu hình của backend.
-- TLS khi truyền dữ liệu.
-- Quyền đọc/ghi state theo nguyên tắc tối thiểu.
-- Phân tách state theo môi trường hoặc phạm vi quản lý phù hợp.
-- State locking để hạn chế thao tác đồng thời.
-- Versioning, audit log và khả năng khôi phục theo chính sách vận hành.
-- Quy trình thu hồi quyền khi nhân sự hoặc runner không còn cần truy cập.
+- Encryption at rest according to backend capabilities and configuration.
+- TLS for data in transit.
+- Least-privilege read/write permissions for state.
+- State separation by environment or appropriate management boundary.
+- State locking to prevent concurrent operations.
+- Versioning, audit logging, and recovery capability per operational policy.
+- Access revocation procedures when personnel or runners no longer need access.
 
-Không nên giả định rằng dùng remote backend tự động bảo vệ state. Cần kiểm tra cấu hình mã hóa, IAM hoặc ACL, network boundary và chính sách retention thực tế của dịch vụ backend.
+Do not assume using a remote backend automatically secures state. Verify actual encryption settings, IAM or ACLs, network boundaries, and retention policies of the backend service.
 
-### Quyền đọc state cần được giới hạn
+### State Read Access Should Be Restricted
 
-Người chỉ cần xem plan summary có thể không cần quyền đọc raw state. Tách vai trò đọc plan, phê duyệt và thực hiện apply nếu quy trình hỗ trợ. Đặc biệt hạn chế quyền tải state hoặc truy vấn output sensitive.
+Users who only need to view a plan summary may not need permission to read raw state. Separate roles for reading plans, approving, and executing applies when your workflow supports it. Especially restrict permissions to download state or query sensitive outputs.
 
-## 6. Ephemeral values: tránh lưu một số giá trị vào plan và state
+## 6. Ephemeral Values: Avoiding Storing Certain Values in Plans and State
 
-Trong các phiên bản Terraform hỗ trợ ephemeral values (Terraform 1.10 trở lên), một số input variable, ephemeral resource và ngữ cảnh đặc biệt có thể mang dữ liệu tạm thời mà Terraform không ghi vào state hoặc saved plan. Đây là công cụ hữu ích cho credential ngắn hạn, token bootstrap hoặc dữ liệu chỉ cần trong lúc thực hiện một thao tác.
+In Terraform versions supporting ephemeral values (Terraform 1.10 and later), certain input variables, ephemeral resources, and special contexts can carry temporary data that Terraform does not write to state or saved plans. This is useful for short-lived credentials, bootstrap tokens, or data needed only while performing an operation.
 
-Ví dụ khai báo ephemeral input variable:
+Example of declaring an ephemeral input variable:
 
 ```hcl
 variable "bootstrap_token" {
-  description = "Token tạm thời dùng trong quá trình bootstrap"
+  description = "Temporary token used during bootstrap"
   type        = string
   sensitive   = true
   ephemeral   = true
 }
 ```
 
-`sensitive` và `ephemeral` giải quyết hai vấn đề khác nhau:
+`sensitive` and `ephemeral` solve two different problems:
 
-- `sensitive = true` yêu cầu Terraform hạn chế hiển thị giá trị trong đầu ra hỗ trợ.
-- `ephemeral = true` yêu cầu Terraform không lưu giá trị đó trong plan hoặc state.
+- `sensitive = true` tells Terraform to restrict displaying the value in supported outputs.
+- `ephemeral = true` tells Terraform not to store the value in plans or state.
 
-Một ephemeral value chỉ được dùng trong các ngữ cảnh Terraform cho phép giá trị tạm thời, chẳng hạn một số provider configuration, provisioner connection hoặc write-only arguments được hỗ trợ. Không thể dùng ephemeral value tùy ý ở mọi thuộc tính resource, vì Terraform cần lưu một số giá trị để lập kế hoạch và quản lý vòng đời.
+An ephemeral value can only be used in contexts where Terraform permits temporary values, such as certain provider configurations, provisioner connections, or supported write-only arguments. Ephemeral values cannot be used arbitrarily in any resource attribute, because Terraform must store certain values to plan and manage lifecycles.
 
-Ví dụ dưới đây chỉ minh họa cách truyền token vào một ngữ cảnh tạm thời được hỗ trợ; tên thuộc tính write-only phải được xác minh theo resource và provider cụ thể:
+The example below illustrates passing a token into a supported temporary context; actual write-only attribute names must be verified against the specific resource and provider:
 
 ```hcl
 resource "example_service" "application" {
   name = var.service_name
 
-  # secret_token_wo là ví dụ về write-only argument;
-  # chỉ dùng nếu resource/provider thực tế hỗ trợ thuộc tính này.
+  # secret_token_wo is an example of a write-only argument;
+  # use only if the actual resource/provider supports this attribute.
   secret_token_wo = var.bootstrap_token
 }
 ```
 
-Không được đổi tên thuộc tính trong ví dụ minh họa thành một thuộc tính thực tế nếu provider không cung cấp nó. Cần đọc schema và tài liệu provider của resource đang sử dụng.
+Do not rename an attribute in an illustrative example into a real attribute unless the provider supplies it. Read the schema and provider documentation for the resource in use.
 
-### Ephemeral không loại bỏ mọi rủi ro lộ bí mật
+### Ephemeral Does Not Eliminate Every Secret Exposure Risk
 
-Ephemeral chỉ giới hạn việc Terraform lưu giá trị trong plan/state. Giá trị vẫn phải đi qua tiến trình Terraform, provider hoặc API đích để hoàn thành thao tác. Nó vẫn có thể bị lộ nếu:
+Ephemeral only limits Terraform from saving the value in plans/state. The value still passes through the Terraform process, provider, or target API to complete the operation. It can still be exposed if:
 
-- Pipeline in biến môi trường hoặc command line.
-- Debug log của Terraform/provider ghi payload.
-- Provisioner hoặc script ghi token ra stdout/stderr.
-- API đích lưu secret theo cách riêng.
-- Runner bị xâm nhập hoặc có tiến trình khác đọc được bộ nhớ.
+- The pipeline prints environment variables or command lines.
+- Terraform/provider debug logs record payloads.
+- Provisioners or scripts write tokens to stdout/stderr.
+- The target API stores secrets in its own way.
+- The runner is compromised or another process can read memory.
 
-Vì vậy, hãy kết hợp ephemeral với credential ngắn hạn, quyền tối thiểu, runner bảo vệ tốt và kiểm soát log.
+Therefore, combine ephemeral values with short-lived credentials, least privilege, hardened runners, and log controls.
 
-## 7. Write-only arguments trong provider
+## 7. Write-Only Arguments in Providers
 
-Một số resource/provider hỗ trợ thuộc tính write-only, thường có hậu tố như `_wo` theo thiết kế schema của provider. Terraform có thể gửi giá trị tới API mà không lưu lại giá trị đó trong state hoặc plan theo cơ chế write-only được hỗ trợ. Khả năng này phụ thuộc vào phiên bản Terraform và việc resource/provider có triển khai đúng thuộc tính write-only.
+Some resources/providers support write-only attributes, often suffixed like `_wo` per provider schema design. Terraform can send the value to the API without persisting it in state or plans under supported write-only semantics. This capability depends on the Terraform version and whether the resource/provider implements proper write-only attributes.
 
-Terraform hỗ trợ write-only resource arguments từ phiên bản 1.11 trở lên. Provider cũng phải khai báo thuộc tính phù hợp; chỉ đổi tên thuộc tính thành `_wo` không làm cho một trường bình thường trở thành write-only.
+Terraform supports write-only resource arguments starting in version 1.11. The provider must also declare the appropriate attribute; simply renaming a field to `_wo` does not turn an ordinary field into a write-only one.
 
-Ví dụ minh họa tổng quát:
+General illustrative example:
 
 ```hcl
 resource "example_database" "application" {
-  name     = var.database_name
+  name        = var.database_name
   password_wo = var.database_password
 
-  # Một số provider yêu cầu version hoặc revision counter
-  # để biểu thị lúc giá trị write-only được cập nhật.
+  # Some providers require a version or revision counter
+  # to indicate when the write-only value is updated.
   password_wo_version = var.password_revision
 }
 ```
 
-Tên `password_wo` và `password_wo_version` trong ví dụ phụ thuộc vào schema của provider giả định. Khi triển khai thật, hãy kiểm tra tên thuộc tính, quy tắc cập nhật và giới hạn phiên bản trong tài liệu provider. Nếu resource không hỗ trợ write-only argument, Terraform có thể cần lưu giá trị bình thường vào state.
+The names `password_wo` and `password_wo_version` in the example depend on the hypothetical provider's schema. In real implementations, verify attribute names, update rules, and version constraints in the provider documentation. If a resource does not support a write-only argument, Terraform may need to store the regular value in state.
 
-### So sánh ba cơ chế
+### Comparing the Three Mechanisms
 
-| Cơ chế | Che trong đầu ra CLI? | Không lưu trong plan/state? | Điều kiện |
+| Mechanism | Masked in CLI Output? | Omitted from Plan/State? | Requirements |
 | --- | --- | --- | --- |
-| `sensitive = true` | Có, trong các đầu ra Terraform hỗ trợ | Không | Đánh dấu biến/output/giá trị nhạy cảm. |
-| `ephemeral = true` | Không thay thế vai trò của sensitive; nên kết hợp khi cần che | Có, với giá trị ephemeral được dùng đúng ngữ cảnh | Terraform 1.10+ và chỉ dùng trong ngữ cảnh cho phép. |
-| Write-only argument | Giá trị không được lưu như thuộc tính thông thường; vẫn cần bảo vệ log và môi trường | Có, theo semantics của thuộc tính write-only được provider hỗ trợ | Terraform 1.11+ và provider/resource hỗ trợ argument. |
+| `sensitive = true` | Yes, in supported Terraform outputs | No | Mark sensitive variables/outputs/values. |
+| `ephemeral = true` | Does not replace `sensitive`; combine when masking is needed | Yes, when ephemeral values are used in allowed contexts | Terraform 1.10+ and used only in allowed contexts. |
+| Write-only argument | Value is not stored like a normal attribute; still protect logs and environment | Yes, per semantics of provider-supported write-only attributes | Terraform 1.11+ and provider/resource supports the argument. |
 
-Nếu một giá trị cần được che và không được lưu, có thể cần cả `sensitive` lẫn `ephemeral` tùy trường hợp. Hãy kiểm tra giới hạn của provider và phiên bản Terraform trước khi thiết kế.
+If a value must be both masked and unstored, you may need both `sensitive` and `ephemeral` depending on the case. Check provider and Terraform version constraints before designing.
 
-## 8. Output nhạy cảm và các lệnh truy xuất
+## 8. Sensitive Outputs and Retrieval Commands
 
-Output có thể được đánh dấu sensitive:
+Outputs can be marked sensitive:
 
 ```hcl
 output "database_connection_string" {
@@ -332,58 +332,58 @@ output "database_connection_string" {
 }
 ```
 
-Khi chạy `terraform output` theo cách thông thường, Terraform che giá trị sensitive. Nhưng người có quyền trên state vẫn có thể truy xuất dữ liệu qua các lệnh hoặc giao diện khác.
+When running `terraform output` normally, Terraform masks sensitive values. However, someone with permissions on state can still retrieve the data through other commands or interfaces.
 
-Ví dụ:
+Examples:
 
 ```bash
-# Liệt kê output theo cách thông thường
+# List outputs normally
 terraform output
 
-# JSON có thể bao gồm giá trị sensitive ở dạng rõ
+# JSON may include sensitive values in plaintext
 terraform output -json
 
-# Lấy giá trị raw của một output cụ thể
+# Retrieve the raw value of a specific output
 terraform output -raw database_connection_string
 ```
 
-Các lệnh `-json` và `-raw` có thể hiển thị giá trị thật. Chỉ dùng khi người chạy có quyền cần thiết, terminal và log được bảo vệ, và kết quả không bị gửi vào kênh chia sẻ rộng.
+The `-json` and `-raw` flags can display actual values. Use them only when the caller has required permissions, terminals and logs are protected, and results are not sent to broadly shared channels.
 
-Đừng tạo output sensitive chỉ để thuận tiện cho pipeline nếu pipeline không cần đọc bí mật. Khi có thể, hãy để ứng dụng lấy secret trực tiếp từ secret manager bằng workload identity thay vì chuyển secret qua Terraform output.
+Do not create sensitive outputs just for pipeline convenience if the pipeline does not need to read secrets. Where possible, let applications fetch secrets directly from a secret manager using workload identity rather than passing secrets through Terraform outputs.
 
-## 9. Bảo vệ log, debug và artifact CI/CD
+## 9. Protecting Logs, Debug Output, and CI/CD Artifacts
 
-CI/CD thường là nơi plan, JSON, state và log được tạo rồi lưu dưới dạng artifact. Quyền truy cập pipeline có thể rộng hơn quyền truy cập backend, vì vậy cần thiết kế riêng cho từng loại dữ liệu.
+CI/CD is often where plans, JSON, state, and logs are created and stored as artifacts. Pipeline access permissions may be broader than backend permissions, so each data type must be designed for separately.
 
-### Rủi ro trong log
+### Risks in Logs
 
-Các nguồn có thể làm lộ secret:
+Sources that can leak secrets:
 
-- In biến môi trường hoặc toàn bộ tệp `.tfvars`.
-- Dùng `set -x` trong shell khiến lệnh có tham số bí mật được in ra.
-- In `terraform show -json` hoặc `terraform output -json` ra log.
-- Bật `TF_LOG=TRACE` hoặc debug provider trong job production mà không kiểm soát nội dung.
-- Script tự tạo thông báo lỗi có chứa request body hoặc giá trị biến.
-- Upload thư mục làm việc chứa plan, state local, file secret hoặc crash log.
+- Printing environment variables or entire `.tfvars` files.
+- Using `set -x` in shells, causing commands with secret parameters to be printed.
+- Printing `terraform show -json` or `terraform output -json` to logs.
+- Enabling `TF_LOG=TRACE` or provider debugging in production jobs without controlling contents.
+- Custom script error messages containing request bodies or variable values.
+- Uploading a working directory containing plans, local state, secret files, or crash logs.
 
-Không bật debug logging rộng trong pipeline production trừ khi có quy trình điều tra được kiểm soát. Nếu buộc phải bật, giới hạn người đọc, thời gian lưu, phạm vi log và xóa dữ liệu theo quy trình bảo mật.
+Do not enable broad debug logging in production pipelines unless under a controlled investigation workflow. If forced to enable it, limit readers, retention, and log scope, and purge data according to security procedures.
 
-### Rủi ro trong artifact
+### Risks in Artifacts
 
-Artifact cần được phân loại theo nội dung. Saved plan, JSON plan, state backup, file biến bí mật và log debug nên được coi là dữ liệu nhạy cảm. Artifact chỉ chứa summary đã được làm sạch có thể có mức truy cập rộng hơn nếu chính sách tổ chức cho phép.
+Artifacts must be classified by content. Saved plans, JSON plans, state backups, secret variable files, and debug logs should be treated as sensitive data. Artifacts containing only sanitized summaries may have broader access if organizational policy permits.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ upload artifact mà bước tiếp theo thực sự cần.
-- Dùng artifact store riêng, mã hóa khi lưu và truyền.
-- Giới hạn quyền tải và quyền chia sẻ.
-- Đặt thời hạn lưu ngắn nhất phù hợp với quy trình phê duyệt.
-- Không đưa artifact Terraform vào cache công khai.
-- Dùng runner tạm thời hoặc dọn workspace sau job.
-- Không đưa state hoặc plan vào container image hay build output dùng chung.
-- Theo dõi quyền truy cập và sự kiện tải artifact.
+- Upload only artifacts that subsequent steps genuinely need.
+- Use private artifact stores encrypted at rest and in transit.
+- Restrict download and sharing permissions.
+- Set the shortest retention period compatible with the approval workflow.
+- Do not place Terraform artifacts in public caches.
+- Use ephemeral runners or clean up workspaces after jobs.
+- Do not embed state or plans into container images or shared build outputs.
+- Monitor access permissions and artifact download events.
 
-### Ví dụ `.gitignore`
+### Example `.gitignore`
 
 ```gitignore
 # Terraform working directory
@@ -406,54 +406,54 @@ crash.*.log
 *.private.tfvars
 ```
 
-Đây là ví dụ khởi đầu, cần điều chỉnh theo quy ước repository. Không nên ignore toàn bộ `*.tfvars` nếu dự án cần commit các file biến không nhạy cảm được review. `.terraform.lock.hcl` thường cần được commit để khóa phiên bản provider và checksum; file này không phải nơi lưu secret thông thường.
+This is a starting example and should be adapted to repository conventions. Do not ignore all `*.tfvars` if the project needs to commit reviewed non-sensitive variable files. `.terraform.lock.hcl` normally needs to be committed to lock provider versions and checksums; it is not a typical place for secrets.
 
-## 10. Bảo vệ plan khi dùng policy engine hoặc JSON
+## 10. Protecting Plans When Using a Policy Engine or JSON
 
-Một số pipeline phân tích plan JSON để kiểm tra policy, ví dụ chặn việc mở cổng quản trị công khai hoặc yêu cầu tag. Cách làm này hữu ích nhưng plan JSON có thể chứa dữ liệu nhạy cảm.
+Some pipelines analyze plan JSON to enforce policies, such as blocking public admin ports or requiring tags. This practice is useful, but plan JSON can contain sensitive data.
 
-Quy trình nên:
+The workflow should:
 
-1. Tạo saved plan trong runner có quyền phù hợp.
-2. Chuyển đổi sang JSON trong vùng làm việc bảo vệ.
-3. Đưa JSON vào policy engine nội bộ với quyền truy cập hạn chế.
-4. Chỉ xuất kết quả policy và các trường cần thiết đã được làm sạch.
-5. Không in toàn bộ JSON vào log.
-6. Xóa file JSON và plan theo retention của pipeline sau khi bước cần dùng hoàn tất.
+1. Generate the saved plan in a runner with appropriate permissions.
+2. Convert to JSON inside a protected workspace.
+3. Feed JSON into an internal policy engine with restricted access.
+4. Output only policy results and necessary sanitized fields.
+5. Never print the full JSON to logs.
+6. Delete JSON and plan files per pipeline retention once required steps finish.
 
-Nếu policy chỉ cần biết resource nào thay đổi, không nên xuất toàn bộ giá trị thuộc tính. Hãy trích xuất địa chỉ, action và metadata tối thiểu. Tuy nhiên, ngay cả địa chỉ resource hoặc tên nội bộ cũng có thể nhạy cảm trong một số tổ chức; cần áp dụng phân loại dữ liệu trước khi chia sẻ.
+If a policy only needs to know which resources changed, do not export full attribute values. Extract addresses, actions, and minimal metadata. However, even resource addresses or internal names can be sensitive in some organizations; apply data classification before sharing.
 
-## 11. Quy trình review thuộc tính nhạy cảm trong plan
+## 11. Workflow for Reviewing Sensitive Attributes in a Plan
 
-Khi nhận một plan để review, không chỉ kiểm tra resource action. Hãy tìm các trường có thể chứa secret hoặc dữ liệu nội bộ.
+When receiving a plan to review, do not check only resource actions. Look for fields that could contain secrets or internal data.
 
-### Bước 1: Lập danh mục đầu vào nhạy cảm
+### Step 1: Inventory Sensitive Inputs
 
-Đối chiếu input variables, provider configuration, data source và resource arguments. Tìm các giá trị như password, token, secret, private key, certificate, connection string, client secret và các trường tùy chỉnh theo ứng dụng.
+Cross-check input variables, provider configurations, data sources, and resource arguments. Look for values such as passwords, tokens, secrets, private keys, certificates, connection strings, client secrets, and application-specific custom fields.
 
-### Bước 2: Kiểm tra đánh dấu sensitive
+### Step 2: Verify `sensitive` Markings
 
-Xác nhận biến và output chứa bí mật được đánh dấu `sensitive = true`. Kiểm tra giá trị tổng hợp qua local hoặc module output có tiếp tục được đánh dấu không. Nếu thấy `nonsensitive()`, yêu cầu lý do rõ ràng và xác minh kết quả không còn bí mật.
+Confirm variables and outputs containing secrets are marked `sensitive = true`. Check whether derived values through locals or module outputs remain marked. If `nonsensitive()` appears, require a clear rationale and verify the result no longer contains secrets.
 
-### Bước 3: Kiểm tra nơi lưu
+### Step 3: Check Storage Locations
 
-Xác định dữ liệu có được ghi vào state hoặc saved plan không. Nếu giá trị không cần lưu, đánh giá khả năng dùng ephemeral input/resource hoặc write-only argument được provider hỗ trợ.
+Determine whether data is written to state or saved plans. If a value does not need persistence, evaluate using ephemeral inputs/resources or provider-supported write-only arguments.
 
-### Bước 4: Kiểm tra các lệnh và giao diện xuất dữ liệu
+### Step 4: Inspect Data-Exporting Commands and Interfaces
 
-Rà soát `terraform show -json`, `terraform output -json`, `terraform output -raw`, `terraform state pull`, `terraform state show` và các bước script có thể in dữ liệu ra log.
+Audit `terraform show -json`, `terraform output -json`, `terraform output -raw`, `terraform state pull`, `terraform state show`, and script steps that might print data to logs.
 
-### Bước 5: Kiểm tra nơi lưu artifact
+### Step 5: Check Artifact Storage
 
-Xác nhận backend state, artifact store, log retention, quyền tải file, mã hóa và quy trình xóa. Không để plan hoặc state ở nơi công khai hay cache dùng chung.
+Verify the state backend, artifact store, log retention, download permissions, encryption, and deletion procedures. Never leave plans or state in public locations or shared caches.
 
-### Bước 6: Kiểm tra runner và credential
+### Step 6: Check Runners and Credentials
 
-Đảm bảo runner có quyền tối thiểu, không dùng debug tracing không cần thiết, secret không xuất hiện trong command line, workspace được dọn dẹp và credential có vòng đời phù hợp.
+Ensure runners use least privilege, unnecessary debug tracing is disabled, secrets do not appear on command lines, workspaces are cleaned up, and credentials have appropriate lifetimes.
 
-## 12. Ví dụ thực hành: cấp secret và review plan an toàn
+## 12. Practical Example: Supplying Secrets and Reviewing Plans Safely
 
-Giả sử một module cần tạo database. Mật khẩu được cấp từ hệ thống bí mật của pipeline thông qua biến môi trường. Biến và output đều được đánh dấu sensitive.
+Suppose a module needs to create a database. The password is supplied from the pipeline's secret system via an environment variable. Both the variable and output considerations are handled with sensitivity in mind.
 
 **variables.tf**
 
@@ -485,60 +485,60 @@ output "database_endpoint" {
 }
 ```
 
-Pipeline lấy secret từ secret manager rồi cấp cho Terraform qua môi trường chạy đã được bảo vệ. Ví dụ lệnh plan không đưa giá trị secret vào tham số command line:
+The pipeline retrieves the secret from the secret manager and passes it to Terraform via a protected execution environment. Example plan command without putting the secret value into command-line arguments:
 
 ```bash
 terraform plan -input=false -out=production.tfplan
 ```
 
-Trong môi trường chạy, `TF_VAR_database_password` được thiết lập từ secret store. Không in biến đó ra log. Sau khi plan, pipeline lưu `production.tfplan` trong artifact store có quyền hạn chế và thời gian lưu phù hợp. Người review xem summary đã được làm sạch hoặc dùng giao diện được bảo vệ.
+In the execution environment, `TF_VAR_database_password` is set from the secret store. Do not print that variable to logs. After planning, the pipeline stores `production.tfplan` in an artifact store with restricted permissions and appropriate retention. Reviewers inspect a sanitized summary or use a protected interface.
 
-Nếu resource/provider hỗ trợ write-only password argument và phiên bản Terraform tương thích, hãy đánh giá dùng thuộc tính đó để tránh lưu password vào state/plan. Nếu không hỗ trợ, cần chấp nhận rằng giá trị có thể được lưu trong state/plan và bảo vệ hai loại artifact này như secret.
+If the resource/provider supports a write-only password argument and the Terraform version is compatible, evaluate using that attribute to avoid storing the password in state/plans. If unsupported, accept that the value may be stored in state/plans and protect both artifacts like secrets.
 
-Ví dụ trên không chứng minh password sẽ không xuất hiện trong state. `sensitive = true` chỉ che hiển thị. Hãy kiểm tra schema provider, state thực tế trong môi trường thử nghiệm và chính sách backend trước khi quyết định cách triển khai production.
+The example above does not prove the password will not appear in state. `sensitive = true` only masks display. Check the provider schema, actual state in a test environment, and backend policies before deciding on production deployment.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Mistakes and Remediation
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Plan hiển thị `sensitive value` nhưng file plan vẫn cần bảo vệ | Sensitive chỉ che hiển thị, saved plan có thể giữ giá trị thật. | Bảo vệ file plan như secret, giới hạn quyền đọc và thời gian lưu. |
-| `terraform show -json` làm lộ password | JSON phục vụ tự động hóa có thể chứa giá trị sensitive ở dạng rõ. | Không in JSON thô; xử lý trong vùng bảo vệ và chỉ xuất trường đã làm sạch. |
-| Output sensitive bị lộ trong pipeline | Dùng `terraform output -raw` hoặc `-json` và ghi kết quả vào log. | Giới hạn lệnh truy xuất, bảo vệ log và không đọc output nếu không cần. |
-| Secret xuất hiện trong Git | File `.tfvars`, plan hoặc state local bị commit. | Thu hồi/rotate secret, xóa artifact khỏi lịch sử theo quy trình, bổ sung ignore và secret scanning. |
-| State có password dù biến đã sensitive | Resource/provider lưu thuộc tính vào state; sensitive không loại bỏ persistence. | Bảo vệ backend; cân nhắc ephemeral/write-only nếu được hỗ trợ. |
-| Ephemeral value báo lỗi vị trí sử dụng | Giá trị được tham chiếu ngoài ngữ cảnh ephemeral được phép. | Chuyển giá trị sang provider config, provisioner connection hoặc write-only argument phù hợp; kiểm tra phiên bản. |
-| Provider không nhận thuộc tính `_wo` | Resource/provider hiện tại không hỗ trợ write-only argument hoặc tên trường sai. | Kiểm tra schema và tài liệu provider; không tự đặt tên thuộc tính. |
-| Debug log chứa token | `TF_LOG`, shell tracing hoặc provider logging in payload. | Tắt debug sau điều tra, giới hạn log, rotate secret nếu đã lộ và bảo vệ runner. |
-| Artifact plan được chia sẻ quá rộng | Artifact store dùng quyền mặc định cho toàn project hoặc repository. | Tách vùng lưu, giới hạn reader và áp dụng retention ngắn. |
+| Plan displays `sensitive value` yet plan file still needs protection | Sensitive only masks display; saved plans may retain actual values. | Protect plan files like secrets; restrict read access and retention. |
+| `terraform show -json` exposes password | JSON for automation may contain sensitive values in plaintext. | Never print raw JSON; process in protected zones and emit only sanitized fields. |
+| Sensitive output leaked in pipeline | Using `terraform output -raw` or `-json` and writing results to logs. | Restrict retrieval commands, protect logs, and avoid reading outputs unnecessarily. |
+| Secret appears in Git | `.tfvars`, plan, or local state file committed. | Revoke/rotate secret, purge artifact from history per policy, add ignore rules and secret scanning. |
+| State contains password despite sensitive variable | Resource/provider persists attribute in state; sensitive does not remove persistence. | Protect backend; consider ephemeral/write-only if supported. |
+| Ephemeral value errors on usage location | Value referenced outside allowed ephemeral contexts. | Move value to provider config, provisioner connection, or supported write-only argument; check version. |
+| Provider rejects `_wo` attribute | Current resource/provider does not support write-only argument or field name is wrong. | Check provider schema and documentation; do not invent attribute names. |
+| Debug logs contain tokens | `TF_LOG`, shell tracing, or provider logging prints payloads. | Disable debug after investigation, restrict logs, rotate exposed secrets, and harden runners. |
+| Plan artifact shared too broadly | Artifact store uses default permissions for entire project or repository. | Isolate storage, restrict readers, and enforce short retention. |
 
-## 14. Checklist bảo vệ plan và state
+## 14. Plan and State Protection Checklist
 
-Trước khi tạo plan:
+Before generating a plan:
 
-- Đã xác định các input, data source và resource argument có thể chứa bí mật chưa?
-- Biến và output nhạy cảm đã được đánh dấu `sensitive` chưa?
-- Có giá trị nào được gỡ nhãn bằng `nonsensitive()` không? Nếu có, lý do đã được xác minh chưa?
-- Có thể dùng ephemeral hoặc write-only argument để tránh lưu dữ liệu không cần thiết không?
-- Secret được cấp từ nguồn bảo mật thay vì hard-code hoặc ghi trên command line chưa?
-- Runner có quyền tối thiểu và không bật debug tracing không cần thiết không?
+- Have inputs, data sources, and resource arguments that may contain secrets been identified?
+- Are sensitive variables and outputs marked `sensitive`?
+- Were any values unmarked with `nonsensitive()`? If so, was the reason verified?
+- Can ephemeral or write-only arguments be used to avoid unnecessary persistence?
+- Are secrets supplied from a secure source rather than hardcoded or passed on the command line?
+- Does the runner have least privilege without unnecessary debug tracing enabled?
 
-Khi review plan:
+During plan review:
 
-- Người review có đang xem đúng môi trường và đúng artifact không?
-- Có `terraform show -json` hoặc lệnh output nào ghi dữ liệu rõ ra log không?
-- Các trường sensitive có được che trong giao diện review không?
-- Plan có được coi là dữ liệu nhạy cảm dù terminal hiển thị dấu che không?
-- State và plan được lưu trong nơi có mã hóa, quyền truy cập và audit phù hợp không?
-- Policy engine chỉ nhận trường cần thiết và không lưu JSON thô lâu hơn cần thiết không?
+- Is the reviewer looking at the right environment and the right artifact?
+- Do any `terraform show -json` or output commands write plaintext data to logs?
+- Are sensitive fields masked in the review interface?
+- Is the plan treated as sensitive data even if the terminal displays masked markers?
+- Are state and plans stored with appropriate encryption, access controls, and auditing?
+- Does the policy engine receive only required fields and avoid retaining raw JSON longer than needed?
 
-Sau khi review/apply:
+After review/apply:
 
-- Artifact plan và file tạm có được lưu đúng retention hoặc xóa khỏi workspace không?
-- Log không chứa token, password hoặc payload bí mật không?
-- Credential ngắn hạn đã hết hạn hoặc được thu hồi theo quy trình chưa?
-- Nếu secret bị lộ, đã có quy trình rotate/revoke và điều tra chưa?
-- Quyền truy cập state/artifact có được thu hẹp sau khi hoàn thành triển khai không?
+- Are plan artifacts and temporary files retained per policy or deleted from the workspace?
+- Are logs free of tokens, passwords, or secret payloads?
+- Have short-lived credentials expired or been revoked per procedure?
+- If a secret was exposed, have rotation/revocation and investigation procedures been executed?
+- Are state/artifact access permissions tightened once deployment finishes?
 
-## Kết luận
+## Conclusion
 
-Plan và state có thể chứa dữ liệu nhạy cảm ngay cả khi Terraform đã che giá trị trên terminal. `sensitive` kiểm soát hiển thị; nó không mã hóa hoặc ngăn lưu dữ liệu. Ephemeral values và write-only arguments có thể giảm dữ liệu được ghi vào plan/state khi phiên bản Terraform và provider hỗ trợ, nhưng vẫn cần bảo vệ tiến trình, API, runner và log. Hãy xem saved plan, JSON plan, state và artifact CI/CD là dữ liệu cần kiểm soát truy cập, mã hóa, audit và giới hạn thời gian lưu trước khi đưa thay đổi hạ tầng vào production.
+Plans and state can contain sensitive data even when Terraform masks values in the terminal. `sensitive` controls display; it does not encrypt or prevent data storage. Ephemeral values and write-only arguments can reduce data written to plans/state when supported by the Terraform version and provider, though processes, APIs, runners, and logs still require protection. Treat saved plans, JSON plans, state, and CI/CD artifacts as data requiring access control, encryption, auditing, and retention limits before promoting infrastructure changes to production.

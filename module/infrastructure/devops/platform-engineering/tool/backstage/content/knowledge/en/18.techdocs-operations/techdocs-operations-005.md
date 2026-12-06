@@ -1,22 +1,22 @@
-# Quản lý cache, cập nhật nội dung và dữ liệu không còn sử dụng
+# Managing Cache, Content Updates, and Unused Data
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ cho lập trình viên. Khi tài liệu đã được build và publish, đội Platform cần bảo đảm người đọc nhận được bản mới nhất, backend phản hồi nhanh và storage không tích lũy vô hạn những site đã lỗi thời.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service developer experience. Once documentation is built and published, the Platform team must ensure readers receive the latest version, the backend responds quickly, and storage does not accumulate obsolete sites indefinitely.
 
-Vận hành TechDocs có ba nhóm công việc:
+TechDocs operations fall into three areas:
 
-- **Cache:** lưu tạm static assets để giảm thời gian đọc và tải storage.
-- **Cập nhật nội dung:** phát hiện thay đổi trong source, generate lại site và publish phiên bản mới.
-- **Dọn dữ liệu:** loại bỏ file cũ không còn thuộc bản site hiện tại và site của entity đã ngừng sử dụng.
+- **Cache:** temporarily storing static assets to reduce read latency and storage load.
+- **Content updates:** detecting changes in source, regenerating the site, and publishing the new version.
+- **Data cleanup:** removing stale files that no longer belong to the current site and sites of decommissioned entities.
 
-Ba nhóm này liên quan nhưng không đồng nhất. Xóa cache không tạo ra bản tài liệu mới; publish site mới không tự động xử lý mọi site mồ côi; xóa entity khỏi Catalog cũng không nên được xem là bằng chứng rằng object storage đã được dọn.
+These three areas are related but distinct. Clearing cache does not create a new documentation build; publishing a new site does not automatically clean up orphaned sites; removing an entity from the Catalog should not be taken as proof that object storage has been cleaned up.
 
-Sau bài học, người học có thể phân biệt các lớp cache, cấu hình TTL/read timeout, thiết kế pipeline cập nhật, xử lý stale assets, lập quy trình cleanup site mồ côi và kiểm soát quyền storage.
+After this lesson, learners can distinguish cache layers, configure TTL/read timeout, design update pipelines, handle stale assets, establish orphan-site cleanup procedures, and control storage permissions.
 
-## 2. Nhìn toàn bộ vòng đời của một TechDocs site
+## 2. Viewing the Full Lifecycle of a TechDocs Site
 
-Một site được nhận diện bởi entity trong Catalog, thường dùng bộ ba namespace/kind/name làm storage key. Source documentation được prepare, generator tạo static files, publisher lưu site, rồi TechDocs backend phục vụ các file cho người đọc.
+A site is identified by an entity in the Catalog, typically using the `namespace/kind/name` triplet as its storage key. Documentation source is prepared, the generator produces static files, the publisher stores the site, and the TechDocs backend serves those files to readers.
 
 ~~~mermaid
 flowchart TD
@@ -38,31 +38,31 @@ flowchart TD
   Cleanup --> Storage
 ~~~
 
-Trong mô hình Recommended, CI/CD generate và publish site; TechDocs backend chủ yếu đọc site từ publisher. Trong mô hình Basic, backend có thể thực hiện build khi xử lý yêu cầu TechDocs. Dù dùng mô hình nào, publisher vẫn là nơi lưu static files được phục vụ cho người đọc.
+In the Recommended model, CI/CD generates and publishes the site; the TechDocs backend primarily reads the site from the publisher. In the Basic model, the backend may perform builds when handling TechDocs requests. Regardless of model, the publisher remains the store for the static files served to readers.
 
-TechDocs site gồm HTML, CSS, hình ảnh, tài nguyên tĩnh và metadata cần cho việc render. Storage lưu nội dung đã generate; không phải mỗi lần người dùng mở một trang thì MkDocs lại build riêng trang đó.
+A TechDocs site consists of HTML, CSS, images, static assets, and metadata required for rendering. Storage holds already-generated content; MkDocs does not rebuild an individual page every time a user opens it.
 
-## 3. Phân biệt các lớp cache
+## 3. Distinguishing Cache Layers
 
-| Lớp | Nội dung | Mục đích | Cách cập nhật |
+| Layer | Contents | Purpose | How updated |
 | --- | --- | --- | --- |
-| **Generated site storage** | Site tĩnh đã publish và metadata build | Nguồn nội dung canonical để TechDocs backend đọc | Generate rồi publish lại |
-| **TechDocs backend cache** | Static assets backend lấy từ publisher | Giảm độ trễ khi đọc object storage bên ngoài | TTL và cơ chế invalidation của TechDocs |
-| **Frontend/browser cache** | Tài nguyên trình duyệt giữ theo cơ chế HTTP/browser | Giảm tải khi người dùng mở lại trang | Theo response/cache policy và cơ chế frontend |
-| **CDN/reverse proxy cache** | Response hoặc static assets được proxy lưu | Giảm latency ở lớp mạng | Theo cấu hình CDN/proxy của tổ chức |
-| **Search index** | Nội dung đã được Search collator lập chỉ mục | Tìm kiếm tài liệu | Theo lịch hoặc quy trình reindex |
+| **Generated site storage** | Published static site and build metadata | Canonical content source read by TechDocs backend | Regenerate and republish |
+| **TechDocs backend cache** | Static assets fetched by backend from publisher | Reduce latency when reading external object storage | TTL and TechDocs invalidation mechanism |
+| **Frontend/browser cache** | Resources retained by browser via HTTP/browser mechanisms | Reduce load when users revisit pages | Per response/cache policy and frontend behavior |
+| **CDN/reverse proxy cache** | Responses or static assets stored by proxies | Reduce latency at the network layer | Per organization's CDN/proxy configuration |
+| **Search index** | Content indexed by the Search collator | Documentation search | Per schedule or reindex procedure |
 
-Generated site storage và backend cache là hai lớp khác nhau. Publisher lưu bản site đã publish; backend cache giữ bản sao để tăng tốc truy xuất. Search index cũng là dữ liệu dẫn xuất riêng, không phải một phần của publisher.
+Generated site storage and backend cache are two separate layers. The publisher holds the published site; backend cache holds a copy to accelerate retrieval. The search index is also separate derived data, not part of the publisher.
 
-Không nên xóa toàn bộ cache mỗi khi một repository có commit mới. TechDocs có metadata build để nhận biết phiên bản site; frontend có thể so sánh thời điểm build trong metadata đã cache với metadata canonical trong storage và tự invalidation khi phát hiện bản mới.
+Do not wipe the entire cache on every new repository commit. TechDocs tracks build metadata to identify site versions; the frontend can compare the build timestamp in cached metadata against canonical metadata in storage and automatically invalidate when a new version is detected.
 
-## 4. Cấu hình TechDocs backend cache
+## 4. Configuring TechDocs Backend Cache
 
-### 4.1. Điều kiện sử dụng
+### 4.1. Prerequisites
 
-Tài liệu Backstage khuyến nghị cấu hình `techdocs.cache` khi dùng **external publisher** như GCS, S3 hoặc Azure Blob Storage. Cần có `backend.cache` được cấu hình với một cache store hợp lệ. Chỉ thêm `techdocs.cache.ttl` mà backend chưa có cache store phù hợp sẽ không tạo ra một cache backend hoàn chỉnh.
+Backstage documentation recommends configuring `techdocs.cache` when using an **external publisher** such as GCS, S3, or Azure Blob Storage. `backend.cache` must be configured with a valid cache store. Simply adding `techdocs.cache.ttl` without an underlying backend cache store will not provide a complete backend cache.
 
-Ví dụ phần cấu hình TechDocs:
+Example TechDocs configuration snippet:
 
 ~~~yaml
 techdocs:
@@ -77,13 +77,13 @@ techdocs:
     readTimeout: 1000
 ~~~
 
-Trong ví dụ, `ttl` là thời gian cache static asset tính bằng milliseconds; 3.600.000 milliseconds tương đương một giờ. `readTimeout` là thời gian tối đa backend chờ cache trả kết quả trước khi tiếp tục như thể cache miss.
+In this example, `ttl` is the static asset cache duration in milliseconds; 3,600,000 milliseconds equals one hour. `readTimeout` is the maximum time the backend waits for the cache to return a result before proceeding as a cache miss.
 
-Đồng thời, cấu hình `backend.cache` theo cache store được triển khai trong ứng dụng, ví dụ một cache dùng chung cho các backend replica. Cấu hình store cụ thể phụ thuộc phiên bản Backstage và hạ tầng của tổ chức; không nên sao chép cấu hình Redis hoặc memory store từ ứng dụng khác khi chưa kiểm tra schema và package tương ứng.
+At the same time, configure `backend.cache` according to the cache store deployed in the application, such as a shared cache across backend replicas. Specific store configuration depends on the Backstage version and your organization's infrastructure; do not copy Redis or memory store config from another app without checking the corresponding schema and packages.
 
 ### 4.2. TTL
 
-`techdocs.cache.ttl` xác định số milliseconds một static asset được giữ trong cache. Khi metadata trong cache có thời điểm build khác metadata canonical ở publisher, frontend có thể nhận biết nội dung đã thay đổi và invalidation bản cache cũ.
+`techdocs.cache.ttl` specifies how many milliseconds a static asset is retained in cache. When cached metadata has a different build timestamp than canonical metadata in the publisher, the frontend can detect that content has changed and invalidate the stale cache entry.
 
 ~~~yaml
 techdocs:
@@ -91,13 +91,13 @@ techdocs:
     ttl: 86400000
 ~~~
 
-Giá trị trên tương đương 24 giờ. TTL dài có thể giảm số lần đọc storage; cơ chế so sánh build time giúp phát hiện bản site mới mà không phải đặt TTL cực ngắn chỉ để tránh nội dung cũ.
+The value above equals 24 hours. A long TTL can reduce storage reads; the build-time comparison mechanism helps detect new site versions without requiring an ultra-short TTL just to avoid stale content.
 
-Chọn TTL dựa trên tần suất cập nhật tài liệu, độ trễ publisher, mức độ chia sẻ cache giữa các backend replica, yêu cầu freshness của runbook và chi phí request/dung lượng cache. Không có một TTL phù hợp cho mọi loại tài liệu.
+Choose TTL based on documentation update frequency, publisher latency, cache sharing across backend replicas, runbook freshness requirements, and request/cache storage costs. No single TTL fits all documentation types.
 
-### 4.3. Read timeout
+### 4.3. Read Timeout
 
-`techdocs.cache.readTimeout` quy định thời gian backend chờ cache phản hồi. Giá trị mặc định theo tài liệu cấu hình là 1000 milliseconds.
+`techdocs.cache.readTimeout` specifies how long the backend waits for the cache to respond. The default value in the configuration documentation is 1000 milliseconds.
 
 ~~~yaml
 techdocs:
@@ -106,21 +106,21 @@ techdocs:
     readTimeout: 500
 ~~~
 
-Nếu cache store không phản hồi trong thời gian này, backend tiếp tục như thể object không có trong cache và có thể lấy nội dung từ publisher canonical. Timeout không phải thời gian chờ build tài liệu và cũng không phải TTL.
+If the cache store does not respond within this duration, the backend proceeds as if the object were absent from cache and can fetch content from the canonical publisher. Timeout is neither documentation build timeout nor TTL.
 
-Giảm timeout quá thấp có thể khiến cache hit bị coi là miss khi hệ thống đang tải cao. Tăng timeout quá cao có thể làm request người dùng chậm khi cache store gặp sự cố. Theo dõi latency thực tế trước khi điều chỉnh.
+Setting timeout too low can cause cache hits to be treated as misses under heavy load. Setting timeout too high can slow user requests when the cache store has an outage. Measure actual latency before tuning.
 
-### 4.4. Cache chỉ là bản sao có thể tái tạo
+### 4.4. Cache Is Only a Reproducible Copy
 
-Publisher là nguồn static site canonical. Backend cache có thể được làm mới hoặc xây dựng lại từ publisher. Không dùng cache backend làm nơi lưu duy nhất của tài liệu và không xóa publisher storage khi muốn xử lý một lỗi cache.
+The publisher is the canonical static site source. Backend cache can be refreshed or rebuilt from the publisher. Never treat backend cache as the sole store for documentation, and never delete publisher storage to resolve a cache issue.
 
-Trong môi trường nhiều replica, cache store dùng chung giúp các instance có hành vi nhất quán hơn. Nếu mỗi replica có cache memory độc lập, các instance có thể có cache hit/miss và độ mới khác nhau; hãy hiểu rõ topology cache trước khi triển khai.
+In multi-replica environments, a shared cache store gives instances more consistent behavior. If each replica maintains an independent in-memory cache, instances may exhibit differing hit/miss rates and freshness; understand your cache topology before deploying.
 
-## 5. Cập nhật nội dung trong Basic và Recommended setup
+## 5. Content Updates in Basic and Recommended Setups
 
-### 5.1. Basic: backend local builder
+### 5.1. Basic: Backend Local Builder
 
-Với `techdocs.builder: 'local'`, TechDocs backend có thể prepare source, generate và publish khi người dùng mở site hoặc khi luồng đồng bộ được gọi theo cơ chế của phiên bản đang chạy.
+With `techdocs.builder: 'local'`, the TechDocs backend can prepare source, generate, and publish when a user opens the site or when synchronization flows are invoked according to the running version's mechanism.
 
 ~~~yaml
 techdocs:
@@ -131,20 +131,20 @@ techdocs:
     type: 'local'
 ~~~
 
-Luồng vận hành:
+Operational flow:
 
-1. Owner cập nhật Markdown, `mkdocs.yml` hoặc tài nguyên docs trong repository.
-2. Thay đổi được commit và đưa vào source location của entity.
-3. Khi TechDocs backend xử lý site theo local builder, backend prepare source và kiểm tra/build theo build strategy.
-4. Generator tạo static site mới.
-5. Publisher lưu site và metadata build.
-6. Reader nhận nội dung mới theo cơ chế freshness/invalidation.
+1. Owner updates Markdown, `mkdocs.yml`, or docs assets in the repository.
+2. Changes are committed and available at the entity's source location.
+3. When TechDocs backend processes the site via the local builder, it prepares source and checks/builds per the build strategy.
+4. Generator produces the new static site.
+5. Publisher stores the site and build metadata.
+6. Reader receives updated content per freshness/invalidation mechanisms.
 
-Local builder thuận tiện cho phát triển và thử nghiệm. Trong production nhiều repository hoặc nhiều backend replica, CI/CD external builder thường dễ kiểm soát hơn về tài nguyên, dependency và thời điểm phát hành.
+The local builder is convenient for development and experimentation. In production with many repositories or multiple backend replicas, a CI/CD external builder is usually easier to control for resources, dependencies, and release timing.
 
-### 5.2. Recommended: external builder và CI/CD
+### 5.2. Recommended: External Builder and CI/CD
 
-Với `techdocs.builder: 'external'`, backend giả định CI/CD đã generate và publish site. Backend chỉ đọc nội dung trong publisher; mở trang hoặc nhấn Refresh trong Reader không thể tạo một bản build mới nếu pipeline chưa chạy.
+With `techdocs.builder: 'external'`, the backend assumes CI/CD has already generated and published the site. The backend only reads content from the publisher; opening the page or clicking Refresh in Reader cannot produce a new build if the pipeline has not run.
 
 ~~~yaml
 techdocs:
@@ -156,316 +156,316 @@ techdocs:
       region: ap-southeast-1
 ~~~
 
-Pipeline nên kích hoạt khi tài liệu hoặc cấu hình build thay đổi, ví dụ `docs/**`, `mkdocs.yml`, file ảnh và file include mà tài liệu sử dụng. Không nhất thiết build lại khi source code không liên quan tới docs thay đổi, nếu quy tắc path filter của repository cho phép.
+The pipeline should trigger when documentation or build configuration changes, such as `docs/**`, `mkdocs.yml`, image files, and included files used by docs. Rebuilding is unnecessary when source code unrelated to docs changes, if repository path-filter rules allow skipping it.
 
-### 5.3. Generate và publish bằng TechDocs CLI
+### 5.3. Generating and Publishing with TechDocs CLI
 
 ~~~sh
 npx @techdocs/cli generate --no-docker --source-dir . --output-dir ./site
 npx @techdocs/cli publish --publisher-type awsS3 --storage-name backstage-techdocs --entity commerce/Component/payments-api --directory ./site --skip-if-unchanged
 ~~~
 
-Pipeline phải checkout đúng source, cài engine/plugin tương thích và cấp credential cho publisher. Entity triplet cần khớp namespace/kind/name trong Catalog. Ví dụ trên dùng `commerce/Component/payments-api`.
+The pipeline must check out the right source, install compatible engine/plugins, and provide publisher credentials. The entity triplet must match `namespace/kind/name` in the Catalog. The example above uses `commerce/Component/payments-api`.
 
-Lệnh `generate` tính content hash (ETag) của site được tạo. Khi `publish` có `--skip-if-unchanged`, CLI so sánh ETag với phiên bản đã publish và bỏ qua upload nếu nội dung không đổi. Nhờ vậy pipeline vẫn có thể chạy theo commit mà không phải upload lại toàn bộ site nếu kết quả build giống hệt.
+`generate` computes a content hash (ETag) for the generated site. When `publish` includes `--skip-if-unchanged`, the CLI compares the ETag against the published version and skips uploading if content is unchanged. This allows pipelines to run on commits without re-uploading the entire site if build outputs are identical.
 
-### 5.4. Quy trình cập nhật có kiểm soát
+### 5.4. Controlled Update Workflow
 
-Một pipeline production nên checkout commit cần phát hành, cài dependency theo lockfile hoặc image generator đã khóa phiên bản, generate site, kiểm tra build và metadata, publish lên đúng entity triplet, ghi lại commit SHA/pipeline run/thời điểm publish, rồi xác minh trang TechDocs.
+A production pipeline should check out the release commit, install dependencies from a lockfile or pinned generator image, generate the site, validate build output and metadata, publish to the exact entity triplet, record commit SHA/pipeline run/publish timestamp, and verify the TechDocs page.
 
-Chỉ publish khi bước generate thành công. Nếu build lỗi, giữ bản site thành công gần nhất trong storage và báo trạng thái pipeline; không thay thế nội dung tốt bằng một bản build dở dang.
+Publish only when generation succeeds. If the build fails, preserve the last successful site in storage and report pipeline status; never replace valid content with a broken partial build.
 
-## 6. Stale assets khi publish lại
+## 6. Stale Assets During Republishing
 
-Một site mới có thể không còn một số file tồn tại ở bản trước, ví dụ đổi tên `deployment.md` thành `release.md`, xóa hình ảnh không còn được dùng, bỏ trang khỏi navigation hoặc thay đổi cấu trúc tài liệu khiến asset cũ không còn được tham chiếu.
+A new site may no longer contain files present in an earlier version—for instance, renaming `deployment.md` to `release.md`, deleting unused images, removing pages from navigation, or restructuring docs so old assets are no longer referenced.
 
-Khi publish phiên bản mới, publisher cần dọn những object cũ không còn thuộc site hiện tại. Nếu chỉ upload file mới mà không xóa file cũ, object storage có thể tích lũy tài nguyên không còn được tham chiếu.
+When publishing a new version, the publisher must clean up old objects that no longer belong to the current site. Uploading new files without deleting old ones allows object storage to accumulate unreferenced assets.
 
-### Quyền S3 liên quan
+### Relevant S3 Permissions
 
-Theo tài liệu TechDocs về AWS S3, identity ghi/publish cần tối thiểu các quyền phù hợp cho:
+Per TechDocs AWS S3 documentation, the write/publish identity requires appropriate minimum permissions for:
 
-| IAM action | Mục đích |
+| IAM action | Purpose |
 | --- | --- |
-| `s3:ListBucket` | Đọc metadata/list object trong bucket |
+| `s3:ListBucket` | Read object metadata/listings in the bucket |
 | `s3:PutObject` | Upload static files |
-| `s3:DeleteObject` | Xóa object cũ khi publish lại |
-| `s3:DeleteObjectVersion` | Xóa phiên bản object cũ khi bucket có versioning và publisher cần dọn stale content |
+| `s3:DeleteObject` | Delete old objects when republishing |
+| `s3:DeleteObjectVersion` | Delete old object versions when bucket versioning is enabled and the publisher cleans up stale content |
 
-Identity chỉ đọc của TechDocs backend thường cần `s3:ListBucket` và `s3:GetObject`. Tách identity CI publisher có quyền ghi/xóa khỏi backend reader có quyền đọc giúp giảm phạm vi ảnh hưởng nếu credential bị lộ.
+The TechDocs backend's read-only identity typically needs `s3:ListBucket` and `s3:GetObject`. Separating the CI publisher identity with write/delete permissions from the backend reader identity with read-only permissions reduces blast radius if credentials are exposed.
 
-Không cấp quyền delete cho mọi service chỉ để sửa một lỗi 404. Trước tiên xác định publisher có thực sự cần dọn stale assets trong luồng publish và giới hạn IAM resource tới bucket/prefix TechDocs.
+Do not grant delete permissions to every service just to fix a 404 error. First determine whether the publisher actually needs to clean stale assets in the publish flow, and restrict IAM resources to the TechDocs bucket/prefix.
 
-### Bucket versioning và retention
+### Bucket Versioning and Retention
 
-Nếu S3 bật versioning, xóa object hiện tại có thể tạo delete marker trong khi các object version cũ vẫn còn được giữ. Quy trình cleanup cần hiểu rõ versioning, retention và yêu cầu khôi phục trước khi xóa phiên bản cũ.
+If S3 versioning is enabled, deleting a current object may create a delete marker while older object versions remain stored. Cleanup procedures must account for versioning, retention, and recovery requirements before purging older versions.
 
-Có thể dùng lifecycle policy của object storage để quản lý noncurrent versions theo thời hạn lưu trữ đã được tổ chức phê duyệt. Không đặt lifecycle quá ngắn khiến rollback hoặc điều tra sự cố không còn dữ liệu cần thiết.
+Object storage lifecycle policies can manage noncurrent versions according to organization-approved retention periods. Do not set lifecycles too short, or rollbacks and incident investigations may lack needed data.
 
-## 7. Refresh và kiểm tra nội dung mới
+## 7. Refresh and Verifying New Content
 
-TechDocs có metadata build đi cùng static site. Khi Reader nhận thấy thời điểm build của metadata đang cache khác với metadata canonical trong storage, frontend có thể phát hiện site đã stale và cung cấp thao tác Refresh để tải nội dung mới.
+TechDocs stores build metadata alongside the static site. When the Reader detects that cached metadata's build timestamp differs from canonical metadata in storage, the frontend can identify the site as stale and offer a Refresh action to load the new content.
 
-Refresh trong Reader và rebuild là hai thao tác khác nhau:
+Refreshing in the Reader and rebuilding are two distinct operations:
 
-- **Refresh Reader:** tải lại nội dung đang xem sau khi có bản publish mới.
-- **Generate:** chạy engine để tạo static site từ source.
-- **Publish:** ghi site mới vào publisher storage.
+- **Refresh Reader:** reloads the currently viewed content after a new publish.
+- **Generate:** runs the engine to build the static site from source.
+- **Publish:** writes the new site to publisher storage.
 
-Với external builder, người dùng nhấn Refresh không thay thế pipeline generate/publish. Nếu CI chưa chạy hoặc publish thất bại, Reader không thể tự tạo ra phiên bản mới.
+With the external builder, clicking Refresh does not replace the generate/publish pipeline. If CI has not run or publishing failed, the Reader cannot produce a new version on its own.
 
-Quy trình xác minh sau một lần cập nhật:
+Verification checklist after an update:
 
-1. Xác nhận commit chứa thay đổi docs đã vào branch được pipeline theo dõi.
-2. Kiểm tra pipeline đã chạy đúng repository và entity.
-3. Kiểm tra bước generate và publish đều thành công.
-4. Kiểm tra `techdocs_metadata.json` hoặc metadata build tương ứng trong site đã publish.
-5. Mở entity page và dùng Refresh nếu Reader đang hiển thị phiên bản cũ.
-6. Mở trực tiếp trang vừa sửa, kiểm tra hình ảnh, link nội bộ và navigation.
+1. Confirm the commit containing docs changes landed on the branch tracked by the pipeline.
+2. Confirm the pipeline ran for the right repository and entity.
+3. Confirm both `generate` and `publish` steps succeeded.
+4. Check `techdocs_metadata.json` or corresponding build metadata in the published site.
+5. Open the entity page and use Refresh if the Reader displays an older version.
+6. Navigate directly to the edited page and verify images, internal links, and navigation.
 
-Không xóa cache thủ công trước mỗi lần refresh. Nếu metadata canonical đã đổi nhưng Reader vẫn hiển thị cũ, mới điều tra cache store, proxy/CDN và response headers.
+Do not manually purge cache before every refresh. Only if canonical metadata changed while the Reader continues serving stale content should you investigate the cache store, proxy/CDN, and response headers.
 
-## 8. Phân biệt cache TechDocs với cache CDN/browser
+## 8. Distinguishing TechDocs Cache from CDN/Browser Cache
 
-`techdocs.cache` cấu hình cache ở backend TechDocs. CDN, reverse proxy và browser có cache policy riêng. Cơ chế so sánh build metadata của TechDocs không nhất thiết điều khiển mọi cache do hạ tầng mạng của tổ chức quản lý.
+`techdocs.cache` configures caching in the TechDocs backend. CDNs, reverse proxies, and browsers maintain their own cache policies. TechDocs's build metadata comparison mechanism does not necessarily govern caches managed by your organization's network infrastructure.
 
-Khi có CDN hoặc reverse proxy, xác định endpoint nào đang được cache, kiểm tra cache key có chứa entity triplet và asset path phù hợp không, bảo đảm metadata dùng để nhận biết bản build không bị giữ lâu hơn chính sách mong muốn, và cân nhắc purge theo entity path sau publish nếu CDN không tự revalidate theo cơ chế phù hợp.
+When a CDN or reverse proxy is present, identify which endpoints are cached, verify cache keys include the entity triplet and appropriate asset paths, ensure metadata used to detect new builds is not retained longer than desired policy, and consider entity-path purging after publish if the CDN does not revalidate appropriately.
 
-Không purge toàn bộ CDN cho mỗi thay đổi nhỏ nếu có thể giới hạn theo entity. Khi người dùng thấy trang mới nhưng ảnh cũ, hoặc ngược lại, hãy kiểm tra từng lớp cache riêng thay vì kết luận publisher không cập nhật.
+Do not purge the entire CDN for every minor change if purging can be scoped by entity. When users see new pages with old images—or vice versa—inspect each cache layer individually rather than concluding the publisher failed to update.
 
-## 9. Site không còn được sử dụng và dữ liệu mồ côi
+## 9. Unused Sites and Orphaned Data
 
-Một site có thể không còn cần thiết khi Component đã retire và entity bị unregister khỏi Catalog, repository bị archive/xóa, tài liệu chuyển sang entity khác, entity đổi namespace/kind/name hoặc site thử nghiệm hết thời hạn lưu giữ.
+A site may no longer be needed when a Component is retired and unregistered from the Catalog, a repository is archived/deleted, documentation moves to another entity, an entity changes `namespace/kind/name`, or a test site reaches its retention limit.
 
-Catalog inventory và publisher storage là hai nguồn dữ liệu khác nhau. Khi entity bị gỡ khỏi Catalog, không nên giả định các object đã publish trong GCS/S3/Azure/local filesystem tự động được xóa. Hãy có quy trình cleanup riêng để tránh object mồ côi và tránh xóa nhầm site còn được tham chiếu.
+Catalog inventory and publisher storage are two separate data stores. When an entity is removed from the Catalog, do not assume published objects in GCS/S3/Azure/local filesystem are deleted automatically. Maintain a dedicated cleanup process to avoid orphaned objects while preventing accidental deletion of still-referenced sites.
 
-### 9.1. Xác định storage key
+### 9.1. Identifying the Storage Key
 
-Mỗi site gắn với entity triplet:
+Each site corresponds to an entity triplet:
 
 ~~~text
 <namespace>/<kind>/<name>/
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 commerce/component/payments-api/
 ~~~
 
-Định dạng đường dẫn thực tế phụ thuộc phiên bản TechDocs. Các phiên bản mới hỗ trợ đường dẫn entity triplet không phân biệt hoa thường; các hệ thống nâng cấp từ phiên bản cũ có thể còn object theo định dạng case-sensitive. Không xóa prefix dựa trên suy đoán; kiểm tra version và cấu hình `legacyUseCaseSensitiveTripletPaths` trước.
+Actual path format depends on the TechDocs version. Newer versions support case-insensitive entity triplet paths; systems upgraded from older versions may retain objects in case-sensitive format. Never delete prefixes based on guesswork; check the version and `legacyUseCaseSensitiveTripletPaths` configuration first.
 
-### 9.2. Quy trình dọn site mồ côi
+### 9.2. Orphan Site Cleanup Procedure
 
-Một quy trình an toàn có thể chia thành các bước:
+A safe procedure can be divided into steps:
 
-1. **Inventory:** lấy danh sách entity đang tồn tại và entity có TechDocs reference.
-2. **Candidate discovery:** liệt kê các site triplet trong storage và so sánh với inventory.
-3. **Owner validation:** kiểm tra entity đã retire/unregister thật, không phải tạm thời lỗi ingestion hoặc đổi namespace.
-4. **Grace period:** đánh dấu candidate và chờ thời hạn lưu giữ trước khi xóa.
-5. **Dry run:** liệt kê chính xác prefix/object, dung lượng và số lượng file sẽ bị xóa.
-6. **Approval:** yêu cầu owner hoặc Platform xác nhận theo chính sách tổ chức.
-7. **Backup/archive:** giữ bản snapshot nếu retention hoặc audit yêu cầu.
-8. **Delete:** xóa đúng entity prefix qua API/storage tooling của provider.
-9. **Verify:** kiểm tra object đã biến mất và TechDocs không còn trả site cũ.
-10. **Search cleanup:** kiểm tra TechDocs search index và chạy lại indexing theo lịch/cơ chế được cấu hình nếu cần.
+1. **Inventory:** retrieve the list of existing entities and entities with TechDocs references.
+2. **Candidate discovery:** list site triplets in storage and compare against the inventory.
+3. **Owner validation:** confirm the entity is genuinely retired/unregistered, not suffering a temporary ingestion error or namespace move.
+4. **Grace period:** mark candidates and wait through a retention window before deleting.
+5. **Dry run:** list exact prefixes/objects, byte size, and file counts to be deleted.
+6. **Approval:** require owner or Platform sign-off per organizational policy.
+7. **Backup/archive:** retain a snapshot if required by retention or audit policy.
+8. **Delete:** remove the exact entity prefix via the provider's API/storage tooling.
+9. **Verify:** confirm objects are gone and TechDocs no longer serves the old site.
+10. **Search cleanup:** check the TechDocs search index and re-run indexing per the configured schedule/mechanism if needed.
 
 ~~~mermaid
 flowchart TD
   Inventory["Catalog entity inventory"]
   Storage["Publisher storage inventory"]
-  Compare["So sánh entity triplet"]
+  Compare["Compare entity triplets"]
   Candidate["Orphan candidate"]
-  Owner["Xác nhận owner / trạng thái retire"]
+  Owner["Confirm owner / retire status"]
   Wait["Grace period + dry run"]
-  Approve{"Được duyệt xóa?"}
-  Archive["Archive / backup nếu cần"]
-  Delete["Delete đúng entity prefix"]
-  Verify["Verify storage, Reader và Search"]
-  Keep["Giữ site và rà soát lại"]
+  Approve{"Approved for deletion?"}
+  Archive["Archive / backup if needed"]
+  Delete["Delete exact entity prefix"]
+  Verify["Verify storage, Reader, and Search"]
+  Keep["Keep site and re-evaluate"]
   Inventory --> Compare
   Storage --> Compare
   Compare --> Candidate --> Owner --> Wait --> Approve
-  Approve -->|Có| Archive --> Delete --> Verify
-  Approve -->|Không| Keep
+  Approve -->|Yes| Archive --> Delete --> Verify
+  Approve -->|No| Keep
 ~~~
 
-Không dùng một thao tác xóa đệ quy trên toàn bucket để dọn một entity. Luôn xác định chính xác namespace/kind/name và giới hạn thao tác ở prefix của site được phê duyệt.
+Never run a bucket-wide recursive deletion to clean up one entity. Always determine the exact `namespace/kind/name` and limit operations to the approved site's prefix.
 
-### 9.3. Dọn site cũ khi entity đổi tên
+### 9.3. Cleaning Up Old Sites When Entities Are Renamed
 
-Nếu entity được đổi tên hoặc namespace, Catalog có thể xem đó là một entity reference khác. Pipeline mới publish site dưới triplet mới, còn object của triplet cũ có thể vẫn nằm trong storage.
+If an entity is renamed or changes namespace, the Catalog treats it as a different entity reference. The new pipeline publishes the site under the new triplet, while objects for the old triplet may remain in storage.
 
-Xác định entity cũ và entity mới; xác nhận tài liệu đã được publish và đọc thành công tại triplet mới; cập nhật link/relation; giữ site cũ trong grace period để hỗ trợ rollback; sau khi owner xác nhận, dọn prefix cũ và kiểm tra Search.
+Identify both the old and new entities; verify documentation is published and readable under the new triplet; update links/relations; retain the old site during a grace period to support rollback; once owner confirms, clean up the old prefix and check Search.
 
-Không xóa prefix cũ ngay sau lần publish đầu tiên ở entity mới; trước hết phải xác minh site mới có đầy đủ nội dung và người dùng đã chuyển sang đường dẫn mới.
+Do not delete the old prefix immediately after the first publish under the new entity; first verify the new site has complete content and users have transitioned to the new path.
 
-## 10. CLI cleanup và migration: dùng đúng mục đích
+## 10. CLI Cleanup and Migration: Using Each Command for Its Intended Purpose
 
-TechDocs CLI cung cấp các lệnh như `generate`, `publish`, `serve` và `migrate`. Không nên nhầm lệnh migration với lệnh dọn mọi site đã retire.
+TechDocs CLI provides commands such as `generate`, `publish`, `serve`, and `migrate`. Do not confuse the migration command with a general cleanup command for retired sites.
 
-### 10.1. Tùy chọn --skip-if-unchanged
+### 10.1. The `--skip-if-unchanged` Option
 
-Tùy chọn này dùng khi publish để bỏ qua upload nếu content hash/ETag của site được generate không thay đổi so với phiên bản đã publish:
+This option is used during publish to skip uploading if the generated site's content hash/ETag matches the already published version:
 
 ~~~sh
 npx @techdocs/cli generate --no-docker
 npx @techdocs/cli publish --publisher-type awsS3 --storage-name backstage-techdocs --entity commerce/Component/payments-api --skip-if-unchanged
 ~~~
 
-Đây là tối ưu publish, không phải cleanup orphan site. Khi nội dung thay đổi, CLI publish site mới; publisher cần quyền xóa stale assets theo provider.
+This is a publish optimization, not orphan-site cleanup. When content changes, the CLI publishes the new site; the publisher needs stale-asset deletion permissions per provider.
 
-### 10.2. migrate --removeOriginal
+### 10.2. `migrate --removeOriginal`
 
-Lệnh migrate được dùng cho một trường hợp cụ thể: chuyển các object TechDocs cũ có entity triplet phân biệt hoa thường sang đường dẫn lowercase của các phiên bản mới.
+The `migrate` command serves one specific use case: migrating legacy TechDocs objects stored with case-sensitive entity triplets to the lowercase paths used in newer versions.
 
 ~~~sh
 npx @techdocs/cli migrate --publisher-type awsS3 --storage-name backstage-techdocs --verbose
 ~~~
 
-Sau khi xác minh site mới hoạt động và Backstage đã được nâng cấp phù hợp, có thể chạy lại với tùy chọn `--removeOriginal` để loại bỏ object ở đường dẫn cũ:
+After verifying the new sites work and Backstage is upgraded accordingly, you can re-run with `--removeOriginal` to remove objects at the legacy paths:
 
 ~~~sh
 npx @techdocs/cli migrate --publisher-type awsS3 --storage-name backstage-techdocs --removeOriginal --verbose
 ~~~
 
-`--removeOriginal` là thao tác xóa dữ liệu cũ, cần backup, kiểm tra version, xác minh quyền và thực hiện có kiểm soát. Nó không phải lệnh xóa site TechDocs bất kỳ khi entity bị unregister.
+`--removeOriginal` deletes old data and requires backups, version checks, permission verification, and controlled execution. It is not a generic command to delete any arbitrary TechDocs site when an entity is unregistered.
 
-### 10.3. Cleanup tổng quát
+### 10.3. General Cleanup
 
-Không có một lệnh `techdocs-cli delete` tổng quát được mô tả trong CLI reference để tự động tìm mọi entity đã retire và dọn site. Với cleanup thông thường, dùng quy trình inventory/dry-run/approval và công cụ quản lý object của publisher tương ứng, hoặc xây dựng job nội bộ có kiểm soát.
+The CLI reference does not describe a generic `techdocs-cli delete` command to automatically discover all retired entities and clean up sites. For routine cleanup, use an inventory/dry-run/approval workflow with your publisher's object management tools, or build a controlled internal job.
 
-Nếu dùng custom cleanup job, chỉ nhận danh sách entity đã được xác minh, chuẩn hóa entity triplet theo phiên bản TechDocs, chỉ xóa prefix được tạo từ entity reference đã xác thực, có chế độ dry-run mặc định, ghi audit log và giới hạn số object/xóa mỗi lần.
+If building a custom cleanup job, accept only verified entity lists, normalize entity triplets according to the TechDocs version, delete only prefixes constructed from validated entity references, default to dry-run mode, emit audit logs, and cap objects/deletions per run.
 
-## 11. Search index và dữ liệu dẫn xuất
+## 11. Search Index and Derived Data
 
-Nếu Backstage Search có TechDocs collator, nội dung TechDocs được lập chỉ mục để người dùng tìm kiếm. Đây là dữ liệu dẫn xuất khác với site trong publisher.
+If Backstage Search includes the TechDocs collator, TechDocs content is indexed for search. This is derived data distinct from the site in publisher storage.
 
-Khi cập nhật hoặc xóa site, kiểm tra lịch chạy TechDocs search collator, xác nhận nội dung mới được index sau khi publish, và xác minh kết quả tìm kiếm cũ không còn xuất hiện sau lần indexing phù hợp. Nếu Search có backend hoặc scheduler tùy chỉnh, theo dõi trạng thái task và lỗi indexing riêng.
+When updating or deleting a site, check the TechDocs search collator schedule, confirm new content gets indexed after publishing, and verify old search results disappear after the corresponding indexing cycle. If Search uses a custom backend or scheduler, monitor task status and indexing errors separately.
 
-Không xóa search index để sửa lỗi Reader đang đọc site cũ; trước tiên kiểm tra publisher, metadata build và backend cache. Ngược lại, xóa object storage không đảm bảo mọi kết quả tìm kiếm đã được loại bỏ ngay tại thời điểm đó.
+Do not delete the search index to fix Reader displaying an old site; first check the publisher, build metadata, and backend cache. Conversely, deleting objects from storage does not guarantee all search results vanish at that exact moment.
 
-## 12. Bảo mật và quyền khi publish/cleanup
+## 12. Security and Permissions During Publish/Cleanup
 
-| Principal | Quyền thường cần | Không nên mặc định có |
+| Principal | Typically required permissions | Should not have by default |
 | --- | --- | --- |
-| CI publisher | Đọc source, generate, list và ghi object; xóa stale object khi republish nếu publisher yêu cầu | Xóa toàn bộ bucket hoặc quản trị cloud account |
-| TechDocs backend reader | Đọc metadata và static assets từ publisher | Ghi/xóa object trong mô hình external builder |
-| Cleanup job | List và xóa đúng prefix đã được duyệt | Quyền xóa toàn bộ storage |
-| Developer/owner | Cập nhật docs source qua SCM workflow | Credential cloud storage trực tiếp |
+| CI publisher | Read source, generate, list, and write objects; delete stale objects on republish if publisher requires it | Delete entire bucket or administer cloud account |
+| TechDocs backend reader | Read metadata and static assets from publisher | Write/delete objects under external builder model |
+| Cleanup job | List and delete only approved prefixes | Delete entire storage |
+| Developer/owner | Update docs source via SCM workflow | Direct cloud storage credentials |
 
-Với AWS S3, tài liệu TechDocs nêu rõ quyền `DeleteObject` và `DeleteObjectVersion` phục vụ việc xóa stale content trong quá trình republish. Với các provider khác, cấp quyền delete tương ứng cho identity publisher/cleanup theo đúng container/bucket và chính sách của provider.
+For AWS S3, TechDocs documentation explicitly lists `DeleteObject` and `DeleteObjectVersion` permissions for removing stale content during republishes. For other providers, grant equivalent delete permissions to the publisher/cleanup identity scoped to the target container/bucket and provider policy.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng IAM role/workload identity hoặc secret manager thay cho access key tĩnh khi có thể.
-- Tách reader, publisher và cleanup identity.
-- Hạn chế scope theo bucket/prefix và môi trường.
-- Bật audit log cho thao tác xóa object.
-- Dùng object versioning/backup/retention nếu cần khả năng phục hồi.
-- Không dùng cache invalidation như một cơ chế kiểm soát quyền truy cập.
+- Use IAM roles/workload identity or a secret manager instead of static access keys wherever possible.
+- Separate reader, publisher, and cleanup identities.
+- Restrict scope by bucket/prefix and environment.
+- Enable audit logging for object deletions.
+- Use object versioning/backup/retention if recovery capability is required.
+- Do not treat cache invalidation as an access-control mechanism.
 
-## 13. Giám sát freshness, cache và storage
+## 13. Monitoring Freshness, Cache, and Storage
 
-| Chỉ số | Ý nghĩa | Tín hiệu cần điều tra |
+| Metric | Meaning | Signal requiring investigation |
 | --- | --- | --- |
-| Thời điểm publish cuối cùng theo entity | Độ mới của site | Entity production lâu không publish |
-| Tuổi bản build | Thời gian từ lần generate thành công gần nhất | Runbook cũ hơn ngưỡng vận hành |
-| Tỷ lệ pipeline generate thành công | Độ ổn định của build | Tăng lỗi MkDocs/plugin |
-| Tỷ lệ publish thành công | Khả năng cập nhật storage | AccessDenied, timeout, quota |
-| Cache hit ratio và latency | Hiệu quả cache backend | Cache miss hoặc read timeout tăng |
-| Publisher read latency | Thời gian backend lấy asset | Storage/network chậm |
-| Số object và dung lượng theo entity | Quy mô storage | Tăng bất thường hoặc site mồ côi |
-| Số orphan candidates | Dữ liệu có thể cần cleanup | Tăng liên tục theo thời gian |
-| TechDocs search indexing lag | Độ mới của dữ liệu tìm kiếm | Search trả nội dung cũ |
+| Last publish timestamp per entity | Site freshness | Production entity unpublished for too long |
+| Build age | Time since last successful generation | Runbook older than operational threshold |
+| Generate pipeline success rate | Build stability | Spike in MkDocs/plugin failures |
+| Publish success rate | Ability to update storage | `AccessDenied`, timeouts, quotas |
+| Cache hit ratio and latency | Backend cache effectiveness | Rising cache misses or read timeouts |
+| Publisher read latency | Time for backend to fetch assets | Slow storage/network |
+| Object count and size per entity | Storage footprint | Abnormal growth or orphaned sites |
+| Orphan candidate count | Data potentially needing cleanup | Continuous upward trend over time |
+| TechDocs search indexing lag | Freshness of search results | Search returning stale content |
 
-Nên phân loại theo entity owner, namespace, môi trường và mức độ quan trọng. Một trang tài liệu onboarding ít thay đổi không cần cùng ngưỡng freshness với runbook xử lý sự cố production.
+Categorize by entity owner, namespace, environment, and criticality. A rarely changing onboarding doc does not require the same freshness threshold as a production incident runbook.
 
-### Quy tắc freshness tham khảo
+### Reference Freshness Rules
 
-- Tài liệu production critical: có owner và thời điểm review định kỳ.
-- Runbook: review sau thay đổi vận hành hoặc incident lớn.
-- Tài liệu development: cập nhật cùng pull request thay đổi API/config.
-- Tài liệu thử nghiệm: có ngày hết hạn và quy trình archive.
+- Production-critical documentation: assigned owner and scheduled review cadence.
+- Runbooks: reviewed after operational changes or major incidents.
+- Development documentation: updated in the same pull request as API/config changes.
+- Experimental documentation: has an expiration date and archival procedure.
 
-Đây là chính sách nội bộ cần thống nhất với service owner; TechDocs không tự xác định nội dung nào đã lỗi thời về mặt nghiệp vụ chỉ dựa trên thời gian.
+These are internal policies to agree upon with service owners; TechDocs does not automatically determine which content is business-obsolete based solely on age.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Người dùng vẫn thấy trang cũ sau commit | Pipeline chưa publish hoặc Reader đang dùng cache cũ | Kiểm tra pipeline, metadata build và Refresh |
-| Refresh không làm nội dung mới xuất hiện | Bản mới chưa được generate/publish | Kiểm tra CI khi dùng external builder |
-| Cache luôn miss | Backend cache store không cấu hình/không hoạt động hoặc key không ổn định | Kiểm tra `backend.cache`, log và cache topology |
-| Request chậm khi cache lỗi | Read timeout quá cao hoặc cache service không phản hồi | Đo latency và điều chỉnh `readTimeout` |
-| Cache cũ không được invalidation | Metadata canonical không đổi hoặc proxy/CDN cache độc lập | Kiểm tra metadata build và từng lớp cache |
-| Publish thất bại khi xóa file cũ | CI identity thiếu quyền delete | Kiểm tra quyền DeleteObject/DeleteObjectVersion hoặc quyền tương ứng |
-| Site mới có trang nhưng thiếu ảnh | Asset path hoặc publish không đầy đủ | Kiểm tra generate output, storage prefix và publish logs |
-| Storage tăng dù site đã cập nhật | Stale assets, object versions hoặc orphan site | Kiểm tra versioning, quyền delete và inventory |
-| Entity đã xóa nhưng object vẫn còn | Catalog và publisher storage được quản lý riêng | Đưa entity vào cleanup inventory |
-| Site mới sau rename nhưng site cũ còn tồn tại | Triplet cũ chưa được cleanup | Chờ grace period, xác minh site mới rồi dọn prefix cũ |
-| Search vẫn trả tài liệu cũ | TechDocs collator chưa index lại | Kiểm tra scheduler và lần indexing gần nhất |
-| migrate --removeOriginal báo AccessDenied | Identity thiếu quyền đọc/copy/delete theo migration | Cấp quyền migration có phạm vi giới hạn và chạy quy trình backup phù hợp |
+| Users still see old page after commit | Pipeline has not published or Reader is using stale cache | Check pipeline, build metadata, and Refresh |
+| Refresh does not bring in new content | New version has not been generated/published | Check CI when using external builder |
+| Cache always misses | Backend cache store misconfigured/down or unstable keys | Check `backend.cache`, logs, and cache topology |
+| Slow requests when cache fails | `readTimeout` too high or cache service unresponsive | Measure latency and tune `readTimeout` |
+| Stale cache does not invalidate | Canonical metadata unchanged or independent proxy/CDN cache | Inspect build metadata and each cache layer |
+| Publish fails deleting old files | CI identity lacks delete permissions | Check `DeleteObject`/`DeleteObjectVersion` or equivalent permissions |
+| New site has pages but misses images | Asset paths or incomplete publish | Check generate output, storage prefix, and publish logs |
+| Storage grows even as sites update | Stale assets, object versions, or orphan sites | Check versioning, delete permissions, and inventory |
+| Entity deleted but objects remain | Catalog and publisher storage are managed separately | Add entity to cleanup inventory |
+| New site after rename, old site still exists | Old triplet not cleaned up yet | Wait grace period, verify new site, then clean old prefix |
+| Search still returns old docs | TechDocs collator has not reindexed | Check scheduler and last indexing run |
+| `migrate --removeOriginal` reports `AccessDenied` | Identity lacks read/copy/delete permissions for migration | Grant scoped migration permissions and follow backup procedures |
 
-### Quy trình chẩn đoán nhanh
+### Quick Diagnostic Sequence
 
-1. Xác định entity triplet và source commit.
-2. Kiểm tra local builder hay external builder.
-3. Xác nhận lần generate/publish mới nhất.
-4. So sánh metadata build trong publisher với metadata Reader đang dùng.
-5. Kiểm tra backend cache và `readTimeout`.
-6. Nếu có CDN/proxy, kiểm tra cache riêng của lớp đó.
-7. Xác minh storage object và quyền reader/publisher.
-8. Kiểm tra TechDocs search index nếu chỉ kết quả tìm kiếm bị cũ.
+1. Identify the entity triplet and source commit.
+2. Check whether local builder or external builder is active.
+3. Confirm the latest generate/publish run.
+4. Compare build metadata in the publisher with the metadata Reader receives.
+5. Check backend cache and `readTimeout`.
+6. If a CDN/proxy exists, inspect that layer's cache independently.
+7. Verify storage objects and reader/publisher permissions.
+8. Check the TechDocs search index if only search results are stale.
 
-Không xóa bucket, cache store hoặc toàn bộ search index chỉ vì một entity đang hiển thị bản cũ. Xác định lớp nào đang giữ nội dung sai trước khi thực hiện thao tác có ảnh hưởng rộng.
+Never delete a bucket, cache store, or entire search index just because one entity shows stale content. Identify which layer holds the wrong content before performing broad operations.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-**Tình huống:** DEVOPS_BACKSTAGE có 120 Component dùng external builder và AWS S3 publisher. Các nhóm báo rằng đôi lúc TechDocs vẫn hiển thị nội dung cũ sau khi merge pull request. Bucket cũng tăng dung lượng dù nhiều Component đã retire.
+**Scenario:** **DEVOPS_BACKSTAGE** has 120 Components using the external builder and AWS S3 publisher. Teams report that TechDocs occasionally still shows stale content after pull requests merge. The bucket is also growing in size even though several Components have been retired.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân biệt publisher storage, backend cache, browser/CDN cache và Search index.
-2. Cấu hình `techdocs.cache.ttl` và `readTimeout`; giải thích vì sao phải có `backend.cache`.
-3. Thiết kế workflow chỉ chạy khi `docs/**`, `mkdocs.yml` hoặc asset tài liệu thay đổi.
-4. Dùng `techdocs-cli generate` và `publish --skip-if-unchanged`.
-5. Xác định metadata build và cách Reader nhận biết nội dung stale.
-6. Thiết kế kiểm tra sau publish và quy trình dùng Refresh.
-7. Xác định IAM permission cần cho reader, publisher và stale object cleanup.
-8. Tạo inventory so sánh entity đang tồn tại với storage triplet.
-9. Thiết kế dry-run, grace period, approval và cleanup job cho orphan sites.
-10. Giải thích vì sao `migrate --removeOriginal` chỉ dùng trong migration case-sensitive triplet.
-11. Kiểm tra Search index sau khi publish hoặc dọn một site.
-12. Xây dashboard freshness, cache latency, publish failures và storage growth.
+1. Distinguish publisher storage, backend cache, browser/CDN cache, and Search index.
+2. Configure `techdocs.cache.ttl` and `readTimeout`; explain why `backend.cache` is required.
+3. Design a workflow that runs only when `docs/**`, `mkdocs.yml`, or documentation assets change.
+4. Use `techdocs-cli generate` and `publish --skip-if-unchanged`.
+5. Identify build metadata and how the Reader detects stale content.
+6. Design post-publish checks and a Refresh procedure.
+7. Identify IAM permissions needed for reader, publisher, and stale object cleanup.
+8. Build an inventory comparing existing entities with storage triplets.
+9. Design dry-run, grace period, approval, and cleanup jobs for orphan sites.
+10. Explain why `migrate --removeOriginal` is used only for case-sensitive triplet migration.
+11. Verify the Search index after publishing or cleaning up a site.
+12. Build a dashboard for freshness, cache latency, publish failures, and storage growth.
 
-**Tiêu chí hoàn thành:** Người học xác định đúng nguyên nhân nội dung cũ; pipeline tạo và publish đúng site; cache invalidation hoạt động; stale assets được dọn khi republish; orphan cleanup có kiểm soát và audit; dữ liệu còn cần giữ được bảo vệ theo retention.
+**Completion criteria:** Learners correctly diagnose causes of stale content; pipelines generate and publish sites accurately; cache invalidation functions; stale assets are cleaned on republish; orphan cleanup is controlled and audited; data requiring retention remains protected.
 
-## 16. Checklist trước production
+## 16. Pre-Production Checklist
 
-- [ ] Đã phân biệt publisher storage với backend cache.
-- [ ] `techdocs.cache` chỉ được bật khi dùng external publisher phù hợp.
-- [ ] `backend.cache` có cache store hợp lệ và được giám sát.
-- [ ] TTL và read timeout được chọn dựa trên latency/freshness thực tế.
-- [ ] Pipeline generate/publish chạy khi docs source thay đổi.
-- [ ] Có kiểm tra build trước khi publish.
-- [ ] Có dùng `--skip-if-unchanged` khi phù hợp.
-- [ ] Publisher có quyền xóa stale assets cần thiết.
-- [ ] Reader identity chỉ có quyền đọc storage trong mô hình external.
-- [ ] Browser/CDN cache được xem là lớp độc lập nếu có sử dụng.
-- [ ] Có kiểm tra thời điểm build và xác minh sau publish.
-- [ ] Có inventory entity triplet và publisher site.
-- [ ] Cleanup có dry-run, owner validation, grace period và approval.
-- [ ] Có backup/retention và audit log cho thao tác xóa.
-- [ ] Không dùng `migrate --removeOriginal` như lệnh cleanup tổng quát.
-- [ ] Search index được kiểm tra sau cập nhật hoặc cleanup.
-- [ ] Có dashboard freshness, cache, publish và storage growth.
+- [ ] Publisher storage and backend cache are clearly distinguished.
+- [ ] `techdocs.cache` is enabled only with an appropriate external publisher.
+- [ ] `backend.cache` has a valid, monitored cache store.
+- [ ] TTL and read timeout are chosen based on real latency/freshness metrics.
+- [ ] Generate/publish pipelines run when docs sources change.
+- [ ] Build validation occurs before publishing.
+- [ ] `--skip-if-unchanged` is used where appropriate.
+- [ ] Publisher has permissions to delete stale assets as needed.
+- [ ] Reader identity has read-only storage access in the external model.
+- [ ] Browser/CDN caches are treated as independent layers if used.
+- [ ] Build timestamps and post-publish verification checks are in place.
+- [ ] Inventory tracks entity triplets and publisher sites.
+- [ ] Cleanup includes dry-run, owner validation, grace period, and approval.
+- [ ] Backup/retention and audit logging exist for delete operations.
+- [ ] `migrate --removeOriginal` is not used as a general cleanup command.
+- [ ] Search index is checked after updates or cleanups.
+- [ ] Dashboards track freshness, cache, publish, and storage growth.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Cache giúp TechDocs đọc static assets nhanh hơn; pipeline generate/publish mới là nơi tạo phiên bản tài liệu mới. Với external publisher, `techdocs.cache` cần một `backend.cache` store hợp lệ; TTL tính bằng milliseconds và frontend dùng metadata build để phát hiện cache stale. Khi publish lại, publisher cần quyền dọn stale assets của site cũ. Site của entity đã retire là một vấn đề cleanup riêng: hãy so sánh Catalog inventory với storage, xác minh owner, chờ grace period, dry-run, backup và xóa đúng entity prefix. Tách rõ cache, publish và cleanup giúp DEVOPS_BACKSTAGE giữ tài liệu mới, giảm chi phí storage và tránh mất dữ liệu còn cần thiết.
+Caching helps TechDocs read static assets faster; the generate/publish pipeline is what produces new documentation versions. With external publishers, `techdocs.cache` requires a valid `backend.cache` store; TTL is specified in milliseconds and the frontend uses build metadata to detect stale cache entries. On republish, the publisher needs permissions to clean stale assets from the old site. Sites for retired entities are a separate cleanup concern: compare Catalog inventory with storage, verify with owners, wait through a grace period, dry-run, back up, and delete the exact entity prefix. Separating caching, publishing, and cleanup keeps documentation fresh in **DEVOPS_BACKSTAGE**, reduces storage costs, and prevents accidental loss of needed data.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — TechDocs Configuration Options](https://backstage.io/docs/features/techdocs/configuration/)
 - [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/)

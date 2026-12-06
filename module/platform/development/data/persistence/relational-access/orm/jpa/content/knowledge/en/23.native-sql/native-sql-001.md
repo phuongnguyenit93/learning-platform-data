@@ -1,12 +1,12 @@
-# Khi nào cần truy vấn SQL trực tiếp qua JPA
+# When to Query SQL Directly via JPA
 
-## 1. Vì sao có Native SQL khi đã có JPQL?
+## 1. Why Does Native SQL Exist When JPQL Already Exists?
 
-Jakarta Persistence (JPA) cho phép truy vấn dữ liệu qua **JPQL** và **Criteria API**: chúng làm việc với tên entity, thuộc tính Java, quan hệ và kiểu dữ liệu trong mô hình ánh xạ. Provider, ví dụ Hibernate hoặc EclipseLink, dịch truy vấn đó sang SQL phù hợp với hệ quản trị cơ sở dữ liệu (DBMS).
+Jakarta Persistence (JPA) allows querying data through **JPQL** and **Criteria API**: they work with entity names, Java properties, relationships, and data types in the mapping model. The provider, such as Hibernate or EclipseLink, translates that query into SQL suitable for the database management system (DBMS).
 
-Tuy nhiên, có những tình huống sử dụng trực tiếp **SQL của database** mang lại lợi ích rõ rệt: biểu thức phân tích phức tạp, recursive CTE, khả năng riêng của PostgreSQL/Oracle/SQL Server, truy vấn JSON, tìm kiếm toàn văn, gợi ý optimizer, báo cáo nhiều cấp tổng hợp, hoặc cập nhật hàng loạt tối ưu cho dữ liệu lớn.
+However, there are situations where using **database SQL** directly brings clear benefits: complex analytical expressions, recursive CTEs, PostgreSQL/Oracle/SQL Server-specific capabilities, JSON queries, full-text search, optimizer hints, multi-level aggregation reports, or bulk updates optimized for large datasets.
 
-JPA cung cấp **Native SQL Query** để vẫn dùng cơ sở hạ tầng EntityManager nhưng chủ động viết SQL:
+JPA provides **Native SQL Query** so that applications can still use the EntityManager infrastructure while proactively writing SQL:
 
 ~~~java
 List<?> rows = em.createNativeQuery(
@@ -14,33 +14,33 @@ List<?> rows = em.createNativeQuery(
 ).getResultList();
 ~~~
 
-Điểm khác biệt:
+Key differences:
 
-- **JPQL** dùng tên entity và property, ví dụ **select p from Product p where p.status = :status**.
-- **Native SQL** dùng **tên bảng, cột, biểu thức và cú pháp thật của DB**, ví dụ **select * from products where status = 'ACTIVE'**.
-- **Native SQL vẫn chạy qua EntityManager**, có thể tham gia transaction JPA/JTA; nhưng provider không thể tự suy luận mọi đặc điểm của SQL thủ công như với JPQL.
+- **JPQL** uses entity and property names, for example **select p from Product p where p.status = :status**.
+- **Native SQL** uses **actual DB table names, columns, expressions, and syntax**, for example **select * from products where status = 'ACTIVE'**.
+- **Native SQL still runs through EntityManager** and can participate in JPA/JTA transactions; however, the provider cannot automatically infer all characteristics of handwritten SQL as it can with JPQL.
 
-> Nguyên tắc lựa chọn: **dùng JPQL/Criteria cho bài toán JPA diễn đạt tốt và đủ nhanh; chọn Native SQL khi có một yêu cầu cụ thể về ngữ nghĩa SQL, khả năng DBMS, tối ưu hóa hoặc tích hợp mà JPQL không thể diễn đạt một cách phù hợp, dễ bảo trì và đã được kiểm chứng.**
+> Selection principle: **use JPQL/Criteria for problems that JPA expresses well and runs fast enough; choose Native SQL when there is a specific requirement for SQL semantics, DBMS capabilities, optimization, or integration that JPQL cannot express in a suitable, maintainable, and verified way.**
 
-Không nên mặc định Native SQL luôn nhanh hơn JPQL. Một câu JPQL đơn giản có thể tạo SQL rất tốt, còn một native query viết kém có thể full table scan, sort hàng triệu bản ghi hoặc tạo N+1 ở tầng ứng dụng.
+Do not assume Native SQL is always faster than JPQL. A simple JPQL query can generate very good SQL, whereas a poorly written native query can perform a full table scan, sort millions of rows, or cause N+1 queries at the application layer.
 
-## 2. Ba tầng cần phân biệt
+## 2. Three Layers to Distinguish
 
 ~~~text
-Ứng dụng Java
+Java Application
     |
     +-- JPQL / Criteria API
     |       |
-    |       +-- JPA provider dịch entity/attribute -> SQL
+    |       +-- JPA provider translates entity/attribute -> SQL
     |
-    +-- Native SQL qua EntityManager
+    +-- Native SQL via EntityManager
     |       |
-    |       +-- Lập trình viên viết SQL bảng/cột trực tiếp
-    |       +-- Provider bind parameters, chạy query, ánh xạ kết quả
+    |       +-- Developer writes table/column SQL directly
+    |       +-- Provider binds parameters, runs query, maps results
     |
-    +-- JDBC hoặc công cụ SQL chuyên dụng
+    +-- JDBC or specialized SQL tools
             |
-            +-- Lập trình viên điều khiển SQL/ResultSet sâu hơn
+            +-- Developer controls SQL/ResultSet more deeply
     |
     v
 Database driver / connection / transaction
@@ -49,9 +49,9 @@ Database driver / connection / transaction
 PostgreSQL / MySQL / Oracle / SQL Server / ...
 ~~~
 
-**Native SQL qua JPA không phải là JDBC thuần.** EntityManager vẫn quản lý kết nối và transaction theo cấu hình persistence unit, cung cấp API query và có thể ánh xạ kết quả thành entity hoặc DTO. Nhưng vì SQL được viết bằng tay, **tính di động giữa DBMS giảm**, đặc biệt khi dùng cú pháp riêng như PostgreSQL JSONB, DISTINCT ON, INSERT ... ON CONFLICT hoặc SQL Server APPLY.
+**Native SQL via JPA is not pure JDBC.** EntityManager still manages connections and transactions according to the persistence unit configuration, provides the query API, and can map results to entities or DTOs. However, because SQL is written by hand, **portability across DBMSs decreases**, especially when using dialect-specific syntax such as PostgreSQL JSONB, DISTINCT ON, INSERT ... ON CONFLICT, or SQL Server APPLY.
 
-### 2.1. Không trộn tên entity với tên bảng
+### 2.1. Do Not Mix Entity Names with Table Names
 
 JPQL:
 
@@ -61,7 +61,7 @@ from Product p
 where p.price >= :minimumPrice
 ~~~
 
-Native SQL, giả định PostgreSQL:
+Native SQL, assuming PostgreSQL:
 
 ~~~sql
 select p.id, p.sku, p.name, p.price, p.status
@@ -69,11 +69,11 @@ from products p
 where p.price >= ?
 ~~~
 
-**Product** là tên entity; **products** là tên bảng. **p.price** trông giống nhau trong hai ngôn ngữ chỉ vì cách đặt tên trùng hợp. Nếu entity có **@Column(name = "unit_price")**, JPQL vẫn chọn **p.price**, còn SQL phải dùng **p.unit_price**.
+**Product** is the entity name; **products** is the table name. **p.price** looks the same in both languages only because of coincidental naming. If the entity has **@Column(name = "unit_price")**, JPQL still selects **p.price**, while SQL must use **p.unit_price**.
 
-## 3. Mô hình ví dụ
+## 3. Example Model
 
-Giả sử hệ thống bán hàng có bảng **customers**, **orders** và **order_lines**. Một customer có nhiều order; một order có nhiều line.
+Suppose a sales system has tables **customers**, **orders**, and **order_lines**. One customer has many orders; one order has many lines.
 
 ~~~text
 Customer                         PurchaseOrder
@@ -95,7 +95,7 @@ region                          order_number
                                 line_amount
 ~~~
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 create table customers (
@@ -127,7 +127,7 @@ create index ix_orders_customer_date
 create index ix_order_lines_order_id on order_lines(order_id);
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 package com.example.sales.model;
@@ -236,21 +236,21 @@ public enum OrderStatus {
 }
 ~~~
 
-Các class dùng làm nền cho ví dụ truy vấn, không phải toàn bộ ứng dụng; constructor nghiệp vụ, validation, quyền truy cập và transaction service được bổ sung trong dự án thực tế. Với SQL native, tên bảng và cột ở DDL là **hợp đồng vật lý** mà câu truy vấn phụ thuộc.
+These classes serve as a foundation for query examples, not a complete application; business constructors, validation, access control, and service transactions are added in real projects. With native SQL, the table and column names in DDL are the **physical contract** on which the query depends.
 
-## 4. Quy tắc ra quyết định: trước tiên thử JPQL
+## 4. Decision Rule: Try JPQL First
 
-Một yêu cầu thường **không cần native SQL** nếu:
+A requirement usually **does not need native SQL** if:
 
-- Chỉ lấy entity theo ID, điều kiện field hoặc association.
-- Cần JOIN giữa entity, lọc, sắp xếp, phân trang thông thường.
-- Cần DTO constructor expression với những scalar có thể chọn bằng JPQL.
-- Cần count/sum/avg hoặc GROUP BY đơn giản.
-- Muốn tận dụng tính di động và tên property Java.
-- Cần entity managed để sửa theo dirty checking, optimistic locking và cascade.
-- Query có hiệu năng tốt sau khi chọn projection, fetch plan và index phù hợp.
+- It only fetches entities by ID, field conditions, or associations.
+- It needs JOINs between entities, filtering, sorting, and standard pagination.
+- It needs a DTO constructor expression with scalars that can be selected via JPQL.
+- It needs count/sum/avg or simple GROUP BY.
+- It wants to leverage portability and Java property names.
+- It needs managed entities to modify using dirty checking, optimistic locking, and cascade.
+- The query has good performance after choosing an appropriate projection, fetch plan, and index.
 
-Ví dụ báo cáo số order theo customer có thể viết JPQL:
+For example, a report of order counts per customer can be written in JPQL:
 
 ~~~jpql
 select new com.example.sales.dto.CustomerOrderCount(
@@ -261,43 +261,43 @@ left join c.orders o
 group by c.id, c.name
 ~~~
 
-Query này giả định Customer có mapping **@OneToMany(mappedBy="customer")** tên orders. Không cần SQL trực tiếp chỉ vì có JOIN và GROUP BY.
+This query assumes Customer has a **@OneToMany(mappedBy="customer")** mapping named orders. Direct SQL is not needed just because there is a JOIN and GROUP BY.
 
-### 4.1. Dấu hiệu Native SQL có giá trị thực sự
+### 4.1. Signs That Native SQL Has Real Value
 
-Ngược lại, cân nhắc Native SQL khi:
+Conversely, consider Native SQL when:
 
-1. **Ngữ nghĩa DBMS cần thiết nhưng JPQL chuẩn không biểu diễn đủ rõ**, ví dụ recursive hierarchy query, window function chuyên sâu, pivot, LATERAL join hoặc tập hợp từ JSON.
-2. **Cần khai thác khả năng riêng của hệ quản trị**, như full-text search có ranking, PostGIS, JSONB, SQL Server temporal tables, optimizer hints hay toán tử đặc biệt.
-3. **Đã đo được SQL provider sinh không phù hợp** với một hot path và có native query khác hiệu quả hơn mà vẫn giữ đúng kết quả.
-4. **Có báo cáo nhiều tầng, aggregate phức tạp**, cần CTE, window, grouping sets hoặc cấu trúc khó viết bằng JPQL hiện có.
-5. **Cần một thao tác DML theo lô hoặc upsert có tính nguyên tử của DBMS**, và chấp nhận tự quản lý khác biệt với JPA lifecycle.
-6. **Cần tích hợp schema di sản**, view/materialized view hoặc một câu SQL có sẵn, đã được tối ưu và bảo trì bởi DBA.
-7. **Yêu cầu đặc biệt về concurrency/locking**, ví dụ lấy task tiếp theo bằng cú pháp SKIP LOCKED được DB hỗ trợ.
+1. **DBMS semantics are required that standard JPQL cannot express clearly enough**, such as recursive hierarchy queries, advanced window functions, pivot, LATERAL joins, or sets extracted from JSON.
+2. **Database-specific capabilities need to be leveraged**, such as full-text search with ranking, PostGIS, JSONB, SQL Server temporal tables, optimizer hints, or special operators.
+3. **Provider-generated SQL has been measured to be unsuitable** on a hot path and a different native query is more efficient while preserving exact results.
+4. **There are multi-level reports and complex aggregates**, needing CTEs, window functions, grouping sets, or structures difficult to write in existing JPQL.
+5. **An atomic DBMS batch DML or upsert operation is needed**, and managing differences from the JPA lifecycle manually is acceptable.
+6. **Integration with a legacy schema is required**, views/materialized views, or an existing SQL query already optimized and maintained by a DBA.
+7. **Special concurrency/locking requirements exist**, such as claiming the next task using DB-supported SKIP LOCKED syntax.
 
-Các khả năng JPQL/HQL thay đổi theo **phiên bản đặc tả và provider**. Có tính năng mà SQL cổ điển cần native nhưng Hibernate HQL phiên bản mới đã hỗ trợ phần nào. Vì vậy kết luận đúng là “**JPQL/provider hiện tại không đáp ứng phù hợp**”, không phải khẳng định mọi JPQL ở mọi phiên bản đều không làm được.
+JPQL/HQL capabilities evolve by **specification and provider version**. There are features that traditionally required native SQL but newer Hibernate HQL versions partially support. Therefore, the accurate conclusion is “**current JPQL/provider does not adequately meet the requirement**”, rather than claiming all JPQL in every version cannot do it.
 
-### 4.2. Bảng lựa chọn theo nhu cầu
+### 4.2. Selection Table by Requirement
 
-| Nhu cầu | Lựa chọn ưu tiên | Khi nào chuyển sang Native SQL? |
+| Requirement | Preferred Choice | When to Switch to Native SQL? |
 |---|---|---|
-| CRUD entity theo khóa | EntityManager / repository | Hầu như không cần |
-| Danh sách có vài field | JPQL SELECT NEW DTO | Khi cần biểu thức/DB operator chưa hỗ trợ |
-| JOIN quan hệ đơn giản | JPQL hoặc Criteria | Chỉ khi SQL thủ công đo tốt hơn rõ rệt |
-| Thống kê count/sum/group by | JPQL | Khi cần CTE/window/rollup/pivot chuyên sâu |
-| Tìm kiếm full-text | Tùy DB/search engine | Khi cần ranking/lexeme/index riêng DB |
-| Truy vấn JSONB | Có thể dùng FUNCTION nếu phù hợp | Khi cần toán tử và index JSONB đặc thù |
-| Báo cáo có nhiều cấp tổng hợp | JPQL nếu dễ diễn đạt | Native CTE/window khi hiệu quả hoặc rõ hơn |
-| Cập nhật hàng loạt | JPQL bulk DML trước | Native UPDATE FROM, UPSERT, RETURNING... |
-| Xử lý hàng đợi cạnh tranh | Transaction/locking API chuẩn nếu đủ | SKIP LOCKED, NOWAIT, RETURNING theo DB |
-| SQL đã được DBA chuẩn hóa | JPQL nếu chuyển đổi hợp lý | Có thể giữ native để đúng execution plan |
-| Thao tác SQL rất đặc biệt | JPA Native SQL/JDBC | JDBC hoặc jOOQ nếu truy vấn vượt khả năng JPA |
+| Entity CRUD by key | EntityManager / repository | Almost never needed |
+| List with a few fields | JPQL SELECT NEW DTO | When needing unsupported DB expressions/operators |
+| Simple relationship JOIN | JPQL or Criteria | Only when handwritten SQL measures significantly better |
+| count/sum/group by statistics | JPQL | When needing advanced CTE/window/rollup/pivot |
+| Full-text search | Depends on DB/search engine | When needing DB-specific ranking/lexeme/index |
+| JSONB queries | Can use FUNCTION if suitable | When needing specific JSONB operators and indexes |
+| Multi-level aggregation reports | JPQL if easy to express | Native CTE/window when more efficient or clearer |
+| Bulk updates | JPQL bulk DML first | Native UPDATE FROM, UPSERT, RETURNING... |
+| Concurrent queue processing | Standard transaction/locking API if sufficient | DB-specific SKIP LOCKED, NOWAIT, RETURNING |
+| DBA-standardized SQL | JPQL if conversion makes sense | Can keep native to preserve exact execution plan |
+| Very specialized SQL operations | JPA Native SQL/JDBC | JDBC or jOOQ if queries exceed JPA capabilities |
 
-**Chi phí của Native SQL cần được tính cùng lợi ích**, không chỉ dựa trên số milliseconds của một lần chạy ở môi trường dev.
+**The cost of Native SQL must be weighed alongside its benefits**, not solely based on millisecond timing from a single run in a dev environment.
 
-## 5. API Native SQL cơ bản của JPA
+## 5. Basic JPA Native SQL API
 
-EntityManager có các API phổ biến:
+EntityManager has common APIs:
 
 ~~~java
 Query query = em.createNativeQuery(sql);
@@ -305,17 +305,17 @@ Query entityQuery = em.createNativeQuery(sql, PurchaseOrder.class);
 Query mappedQuery = em.createNativeQuery(sql, "OrderSummaryMapping");
 ~~~
 
-Trong đó:
+Where:
 
-- **createNativeQuery(String sql)**: thực thi SQL native, kết quả scalar hoặc mảng object khi SELECT nhiều cột, tùy metadata và JDBC/provider.
-- **createNativeQuery(String sql, Class resultClass)**: cho phép ánh xạ result phù hợp với entity class hay dạng result class được provider hỗ trợ.
-- **createNativeQuery(String sql, String resultSetMapping)**: dùng tên **@SqlResultSetMapping** đã khai báo để ánh xạ kết quả.
-- **getResultList()**: lấy nhiều hàng.
-- **getSingleResult()**: lấy một kết quả; xử lý trường hợp không có hoặc nhiều kết quả theo semantics JPA.
-- **executeUpdate()**: chạy native DML phù hợp và trả số hàng bị ảnh hưởng khi có thể xác định.
-- **setFirstResult()/setMaxResults()**: phân trang query, provider chuyển thành SQL theo dialect/capability.
+- **createNativeQuery(String sql)**: executes native SQL, returning a scalar or object array when selecting multiple columns, depending on metadata and JDBC/provider.
+- **createNativeQuery(String sql, Class resultClass)**: allows mapping results to an entity class or a provider-supported result class.
+- **createNativeQuery(String sql, String resultSetMapping)**: uses the declared **@SqlResultSetMapping** name to map results.
+- **getResultList()**: retrieves multiple rows.
+- **getSingleResult()**: retrieves a single result; handles no-result or multiple-result cases according to JPA semantics.
+- **executeUpdate()**: runs suitable native DML and returns the number of affected rows when determinable.
+- **setFirstResult()/setMaxResults()**: paginates the query, which the provider translates into SQL according to dialect/capability.
 
-### 5.1. Chọn một cột scalar
+### 5.1. Selecting a Single Scalar Column
 
 ~~~java
 Number count = (Number) em.createNativeQuery(
@@ -325,11 +325,11 @@ Number count = (Number) em.createNativeQuery(
 long totalOrders = count.longValue();
 ~~~
 
-Sử dụng **Number** thay vì ép trực tiếp thành Long là cách phòng thủ thực dụng với SQL native, vì kiểu Java JDBC trả về có thể là Long, BigInteger, BigDecimal hoặc kiểu số khác theo DBMS/provider. Với giá trị có thể quá lớn, cần kiểm tra overflow trước khi chuyển về long; **Number.longValue()** có thể mất thông tin nếu kết quả vượt miền biểu diễn.
+Using **Number** instead of casting directly to Long is a practical defensive approach with native SQL, because the Java type returned by JDBC may be Long, BigInteger, BigDecimal, or another numeric type depending on the DBMS/provider. For values that could be very large, check for overflow before converting to long; **Number.longValue()** can lose information if the result exceeds the representable range.
 
-Với JPQL **count(o)**, kết quả chuẩn là Long. **Đừng mặc định cùng quy tắc kiểu kết quả áp dụng cho mọi native SQL count(*)**.
+With JPQL **count(o)**, the standard result is Long. **Do not assume the same result type rule applies to every native SQL count(*)**.
 
-### 5.2. Chọn nhiều cột scalar
+### 5.2. Selecting Multiple Scalar Columns
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -351,11 +351,11 @@ for (Object[] row : rows) {
 }
 ~~~
 
-Ví dụ dùng Java text blocks (Java 15+). Nếu chỉ SELECT đúng một cột, kết quả thường là danh sách các scalar chứ không phải Object[] một phần tử. Không viết code ép cứng Object[] cho mọi native query.
+The example uses Java text blocks (Java 15+). If selecting exactly one column, the result is usually a list of scalars rather than a single-element Object[]. Do not hardcode Object[] casting for every native query.
 
-### 5.3. Param binding an toàn
+### 5.3. Safe Parameter Binding
 
-Ví dụ với một tham số vị trí trong native SQL:
+Example with one positional parameter in native SQL:
 
 ~~~java
 Query q = em.createNativeQuery(
@@ -366,14 +366,14 @@ q.setParameter(1, customerId);
 List<?> rows = q.getResultList();
 ~~~
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Sử dụng **bind parameter**, không ghép trực tiếp dữ liệu của user vào SQL string.
-- Khi cần tính portable cao cho native query, ưu tiên **positional parameters** theo cú pháp/provider được hỗ trợ; JPA không bảo đảm named parameters trong native SQL giống JPQL.
-- Hỗ trợ placeholder và chi tiết binding (kể cả collection parameter, temporal types hoặc kiểu JSON) phụ thuộc provider/dialect.
-- SQL identifier (tên bảng, cột, ORDER BY direction) **không thể thay thế bằng parameter bind thông thường**.
+- Use **bind parameters**; do not concatenate user data directly into the SQL string.
+- When high portability is needed for native queries, prefer **positional parameters** according to supported syntax/provider; JPA does not guarantee named parameters in native SQL behave identically to JPQL.
+- Placeholder support and binding details (including collection parameters, temporal types, or JSON types) depend on the provider/dialect.
+- SQL identifiers (table names, column names, ORDER BY direction) **cannot be replaced by ordinary parameter binding**.
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ~~~java
 String sql =
@@ -381,17 +381,17 @@ String sql =
     userInput + "'";
 ~~~
 
-Đây là điểm mở ra SQL injection và còn có thể làm hỏng cú pháp với dấu nháy. Dùng bind values; riêng phần cấu trúc query động phải được whitelist.
+This opens up SQL injection and can also break syntax with quotes. Bind values; any dynamic query structure parts must be whitelisted.
 
-### 5.4. Positional và named parameters: tính portable
+### 5.4. Positional and Named Parameters: Portability
 
-JPQL chuẩn dùng **:name** hoặc **?1**. SQL native sử dụng cú pháp parameter do API JPA/provider xử lý và database có thể có toán tử đặc thù chứa dấu hỏi, ví dụ JSON trong PostgreSQL. Khi một provider hỗ trợ **:customerId** trong native SQL, đó là tiện ích đáng dùng trong project đã khóa provider, nhưng **không mặc định mọi JPA provider đều hỗ trợ cùng cách**.
+Standard JPQL uses **:name** or **?1**. Native SQL uses parameter syntax processed by the JPA API/provider, and databases may have specific operators containing question marks, such as JSON operators in PostgreSQL. When a provider supports **:customerId** in native SQL, it is a convenient feature in a provider-locked project, but **do not assume every JPA provider supports it the same way**.
 
-Với các toán tử dùng dấu hỏi như PostgreSQL JSONB **?**, parser binding có thể nhận nhầm là placeholder. Có thể cần cú pháp thay thế như hàm DB tương đương, escape provider-specific hoặc một thư viện SQL có API bind riêng. Hãy kiểm thử câu SQL thật trên tổ hợp provider và dialect của dự án.
+For operators using question marks like PostgreSQL JSONB **?**, the binding parser might mistake them for placeholders. Alternative syntax such as an equivalent DB function, provider-specific escaping, or an SQL library with its own bind API may be required. Test the actual SQL on the project's provider and dialect combination.
 
-## 6. Khi cần ánh xạ kết quả thành managed entity
+## 6. When Results Need to Be Mapped to Managed Entities
 
-Một native query có thể trả về entity thay vì Object[]:
+A native query can return entities instead of Object[]:
 
 ~~~java
 List<PurchaseOrder> orders = em.createNativeQuery(
@@ -406,24 +406,24 @@ List<PurchaseOrder> orders = em.createNativeQuery(
  .getResultList();
 ~~~
 
-Ở đây **PurchaseOrder** là một entity đã ánh xạ tới bảng orders; provider dùng result set để dựng/truy xuất những entity tương ứng.
+Here **PurchaseOrder** is an entity mapped to the orders table; the provider uses the result set to construct/retrieve the corresponding entities.
 
-### 6.1. Entity result cần đủ dữ liệu ánh xạ
+### 6.1. Entity Results Need Sufficient Mapping Data
 
-Nếu mapping của PurchaseOrder có **id**, **order_number**, **customer_id**, **placed_at**, **status** và **version**, hãy bảo đảm native SELECT trả các cột cần thiết để provider tạo một entity hợp lệ.
+If PurchaseOrder's mapping has **id**, **order_number**, **customer_id**, **placed_at**, **status**, and **version**, ensure the native SELECT returns the necessary columns for the provider to build a valid entity.
 
-Ví dụ thiếu cột:
+Example missing columns:
 
 ~~~sql
 select id, order_number
 from orders
 ~~~
 
-không phải một result set đầy đủ cho entity PurchaseOrder có nhiều mapped columns. Provider có thể ném lỗi khi hydrate, hoặc đưa ra hành vi không portable. Đối với entity result, cách rõ ràng là chọn toàn bộ những cột được yêu cầu theo mapping, cùng column aliases phù hợp. **Không dùng native entity result như một cách ép partial entity mà vẫn mong nó hoạt động như fully managed entity.**
+is not a complete result set for a PurchaseOrder entity with multiple mapped columns. The provider may throw an error during hydration or exhibit non-portable behavior. For entity results, the clear approach is selecting all columns required by the mapping, with appropriate column aliases. **Do not use native entity results as a way to force a partial entity while expecting it to behave like a fully managed entity.**
 
-### 6.2. Tránh SELECT * khi JOIN nhiều bảng
+### 6.2. Avoid SELECT * When Joining Multiple Tables
 
-Nếu:
+If:
 
 ~~~sql
 select *
@@ -431,7 +431,7 @@ from orders o
 join customers c on c.id = o.customer_id
 ~~~
 
-result set có thể chứa hai cột tên **id**, nhiều cột trùng tên khác, khiến mapping dựa vào aliases bị mơ hồ. Với entity PurchaseOrder:
+the result set may contain two columns named **id** and other duplicate column names, making alias-based mapping ambiguous. For the PurchaseOrder entity:
 
 ~~~sql
 select o.*
@@ -439,11 +439,11 @@ from orders o
 join customers c on c.id = o.customer_id
 ~~~
 
-có thể giảm va chạm tên cột. Khi ánh xạ nhiều entities hoặc DTO phức tạp, đặt alias tường minh và dùng **@SqlResultSetMapping** khi cần.
+can reduce column name collisions. When mapping multiple entities or complex DTOs, define explicit aliases and use **@SqlResultSetMapping** when needed.
 
-### 6.3. Native entity result vẫn là entity managed
+### 6.3. Native Entity Results Are Still Managed Entities
 
-Nếu EntityManager đang mở và query trả PurchaseOrder dưới dạng entity:
+If EntityManager is open and the query returns PurchaseOrder as an entity:
 
 ~~~java
 PurchaseOrder order = em.createNativeQuery(
@@ -453,24 +453,24 @@ PurchaseOrder order = em.createNativeQuery(
  .getSingleResult();
 ~~~
 
-object **order** có thể được quản lý trong persistence context giống các entity được load bằng find/JPQL. Thay đổi trạng thái entity trong transaction hợp lệ có thể được dirty checking và flush. Native query **không tự biến entity thành DTO hoặc read-only snapshot**.
+the **order** object can be managed in the persistence context just like entities loaded via find/JPQL. Changes to entity state within a valid transaction can be dirty-checked and flushed. A native query **does not automatically turn an entity into a DTO or read-only snapshot**.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-- Nếu ứng dụng chỉ cần số liệu báo cáo, một **scalar/DTO projection** thường thích hợp hơn tải managed entities hàng loạt.
-- Nếu entity cùng ID đã được quản lý trong persistence context, query không nhất thiết overwrite mọi field của instance đó bằng dữ liệu DB mới; identity map và trạng thái managed vẫn có vai trò. Khi cần lấy lại dữ liệu từ DB, xem **refresh**, clear, hoặc lựa chọn projection phù hợp.
+- If the application only needs report metrics, a **scalar/DTO projection** is usually better suited than loading managed entities in bulk.
+- If an entity with the same ID is already managed in the persistence context, the query does not necessarily overwrite every field of that instance with fresh DB data; the identity map and managed state still apply. To fetch fresh data from the DB, look at **refresh**, clear, or an appropriate projection.
 
-### 6.4. Kế thừa và discriminator
+### 6.4. Inheritance and Discriminators
 
-Nếu entity thuộc một hierarchy **SINGLE_TABLE/JOINED/TABLE_PER_CLASS**, native result có thể cần discriminator và những cột tương ứng để provider xác định subtype. Không mặc định **select base columns** là đủ để hydrate mọi subtype. Kiểm tra yêu cầu của JPA provider với strategy cụ thể.
+If the entity belongs to a **SINGLE_TABLE/JOINED/TABLE_PER_CLASS** hierarchy, the native result may need a discriminator and corresponding columns for the provider to determine the subtype. Do not assume **select base columns** is sufficient to hydrate every subtype. Check the JPA provider's requirements for the specific strategy.
 
-Nếu báo cáo chỉ cần ID và status, scalar DTO dễ kiểm soát hơn ánh xạ cả một hierarchy entity qua SQL tùy chỉnh.
+If a report only needs ID and status, a scalar DTO is easier to control than mapping an entire entity hierarchy through custom SQL.
 
-## 7. Ánh xạ Native SQL thành DTO bằng @SqlResultSetMapping
+## 7. Mapping Native SQL to DTOs with @SqlResultSetMapping
 
-Phần lớn report native **không cần managed entity**. Khi cần kết quả có kiểu rõ, JPA cung cấp **@SqlResultSetMapping** và **@ConstructorResult**.
+Most native reports **do not need managed entities**. When typed results are needed, JPA provides **@SqlResultSetMapping** and **@ConstructorResult**.
 
-Định nghĩa DTO:
+Define the DTO:
 
 ~~~java
 package com.example.sales.dto;
@@ -487,7 +487,7 @@ public record OrderListRow(
 ) {}
 ~~~
 
-Trong một entity thuộc persistence unit, khai báo mapping:
+On an entity belonging to the persistence unit, declare the mapping:
 
 ~~~java
 import jakarta.persistence.ColumnResult;
@@ -510,11 +510,11 @@ import jakarta.persistence.SqlResultSetMapping;
 )
 @Entity
 public class PurchaseOrder {
-    // Các field JPA khác như mục 3.
+    // Other JPA fields as in section 3.
 }
 ~~~
 
-Đây là **minh họa thêm annotation lên PurchaseOrder đã có**, không tạo thêm một entity trùng tên/package trong project thật. ConstructorResult có thể được khai báo tại class entity hoặc mapped superclass theo API/version phù hợp; mapping name phải duy nhất trong phạm vi persistence unit.
+This **illustrates adding annotations to the existing PurchaseOrder**, rather than creating a duplicate entity with the same name/package in a real project. ConstructorResult can be declared on an entity class or mapped superclass according to the appropriate API/version; the mapping name must be unique within the persistence unit.
 
 Query:
 
@@ -539,9 +539,9 @@ List<OrderListRow> result = em.createNativeQuery(
 ).getResultList();
 ~~~
 
-**Cần đặc biệt chú ý kiểu timestamp:** JDBC driver và JPA provider có thể trả timestamp with time zone dưới dạng OffsetDateTime, Timestamp hoặc kiểu khác; việc yêu cầu Instant.class trong **@ColumnResult** không được mọi dialect/provider tự chuyển như nhau. Trong môi trường cần portability, có thể chọn một kiểu mà provider xác nhận hỗ trợ hoặc chuyển từ scalar/DTO trung gian. Không coi ví dụ type conversion này là hợp đồng chung cho mọi DBMS.
+**Pay special attention to timestamp types:** JDBC drivers and JPA providers may return timestamp with time zone as OffsetDateTime, Timestamp, or another type; requesting Instant.class in **@ColumnResult** is not automatically converted the same way across all dialects/providers. In environments requiring portability, choose a type confirmed to be supported by the provider or convert from an intermediate scalar/DTO. Do not treat this type conversion example as a universal contract across all DBMSs.
 
-### 7.1. Vì sao alias phải khớp?
+### 7.1. Why Must Aliases Match?
 
 ~~~sql
 o.id as order_id,
@@ -549,22 +549,22 @@ o.order_number as order_no,
 ...
 ~~~
 
-tương ứng:
+corresponds to:
 
 ~~~java
 @ColumnResult(name = "order_id", type = Long.class)
 @ColumnResult(name = "order_no", type = String.class)
 ~~~
 
-Nếu đổi alias SQL nhưng không đổi @ColumnResult, provider không tìm đúng cột kết quả. Đổi thứ tự @ColumnResult cũng có thể làm constructor nhận sai dữ liệu, vì **constructor parameters được truyền theo thứ tự đã khai báo trong mapping**.
+If you change the SQL alias without updating @ColumnResult, the provider will not find the right result column. Changing the order of @ColumnResult entries can also pass the wrong data to the constructor, because **constructor parameters are passed in the order declared in the mapping**.
 
-### 7.2. DTO constructor không phải entity lifecycle
+### 7.2. DTO Constructors Have No Entity Lifecycle
 
-Một **OrderListRow** được khởi tạo bởi ConstructorResult không tự trở thành managed entity. Thay đổi các property DTO (nếu là class mutable) không làm database được cập nhật qua dirty checking. Muốn sửa Order, load **PurchaseOrder managed** theo ID trong transaction rồi thực hiện nghiệp vụ.
+An **OrderListRow** instantiated by ConstructorResult does not become a managed entity. Modifying DTO properties (if it is a mutable class) will not update the database via dirty checking. To modify an Order, load the **managed PurchaseOrder** by ID inside a transaction and execute business logic.
 
-### 7.3. @EntityResult và @FieldResult
+### 7.3. @EntityResult and @FieldResult
 
-JPA còn hỗ trợ **@EntityResult** để ánh xạ native result thành entity, và **@FieldResult** để xác định cột kết quả ứng với một property khi aliases phức tạp:
+JPA also supports **@EntityResult** to map native results to entities, and **@FieldResult** to specify which result column corresponds to a property when aliases are complex:
 
 ~~~java
 @SqlResultSetMapping(
@@ -583,11 +583,11 @@ JPA còn hỗ trợ **@EntityResult** để ánh xạ native result thành entit
 )
 ~~~
 
-Ví dụ có ý định mô tả mapping aliases; ánh xạ association qua @FieldResult và mapping thừa kế có yêu cầu khác nhau giữa đặc tả/provider và trường hợp cụ thể, nên cần kiểm thử kết quả với metadata thực. Để giảm rủi ro, ưu tiên **entity mapping đơn giản với đầy đủ cột**, hoặc DTO/scalars cho report JOIN phức tạp.
+This example is meant to illustrate alias mapping; mapping associations via @FieldResult and inheritance mapping have different requirements across specifications/providers and specific cases, so verify results with actual metadata. To reduce risk, prefer **simple entity mapping with full columns**, or DTOs/scalars for complex JOIN reports.
 
 ### 7.4. NamedNativeQuery
 
-SQL có thể được khai báo dưới dạng named query để tập trung định nghĩa:
+SQL can be declared as a named query to centralize definitions:
 
 ~~~java
 @NamedNativeQuery(
@@ -602,11 +602,11 @@ SQL có thể được khai báo dưới dạng named query để tập trung đ
 )
 @Entity
 public class PurchaseOrder {
-    // Mapping như mục 3.
+    // Mapping as in section 3.
 }
 ~~~
 
-và gọi:
+and invoked:
 
 ~~~java
 List<PurchaseOrder> orders = em.createNamedQuery(
@@ -616,11 +616,11 @@ List<PurchaseOrder> orders = em.createNamedQuery(
  .getResultList();
 ~~~
 
-NamedNativeQuery hữu ích khi query dùng lại nhiều nơi hoặc cần khai báo mapping tập trung. Nó **không tự chuẩn hóa cú pháp SQL** để chạy trên nhiều DBMS.
+NamedNativeQuery is useful when a query is reused in multiple places or needs centralized mapping declarations. It **does not automatically standardize SQL syntax** to run across multiple DBMSs.
 
-## 8. Trường hợp 1: Recursive CTE để duyệt dữ liệu phân cấp
+## 8. Case 1: Recursive CTE for Traversing Hierarchical Data
 
-Một bảng category lưu cấu trúc cha–con:
+A category table stores a parent–child structure:
 
 ~~~sql
 create table categories_tree (
@@ -630,9 +630,9 @@ create table categories_tree (
 );
 ~~~
 
-Nhu cầu: lấy **toàn bộ descendants của một category**, bất kể cây sâu bao nhiêu cấp, kèm depth.
+Requirement: retrieve **all descendants of a category**, regardless of tree depth, along with depth.
 
-PostgreSQL hỗ trợ **WITH RECURSIVE**:
+PostgreSQL supports **WITH RECURSIVE**:
 
 ~~~sql
 with recursive subtree as (
@@ -652,7 +652,7 @@ from subtree
 order by depth, id;
 ~~~
 
-Trong JPA:
+In JPA:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -677,36 +677,36 @@ List<Object[]> rows = em.createNativeQuery(
  .getResultList();
 ~~~
 
-**Vì sao đáng cân nhắc Native SQL?** Ứng dụng có thể lấy toàn bộ subtree trong một câu SQL thay vì lặp qua nhiều cấp, mỗi cấp lại query DB. Những bản JPQL/provider không hỗ trợ recursive queries đầy đủ sẽ khó diễn đạt thuật toán tương đương.
+**Why consider Native SQL?** The application can fetch the entire subtree in one SQL query instead of iterating level by level, querying the DB at each level. JPQL/provider versions without full recursive query support struggle to express an equivalent algorithm.
 
-### 8.1. Cẩn thận với chu trình
+### 8.1. Beware of Cycles
 
-Nếu dữ liệu hỏng tạo chu trình A → B → C → A, truy vấn recursive UNION ALL có thể lặp vô hạn hoặc đạt giới hạn resource. Cần:
+If corrupted data creates a cycle A → B → C → A, a recursive UNION ALL query may loop indefinitely or hit resource limits. You need:
 
-- Ràng buộc domain ngăn parent cycle ngay khi ghi.
-- Có thể giới hạn depth khi phù hợp.
-- Sử dụng cơ chế phát hiện cycle hoặc mảng path mà DBMS hỗ trợ.
-- Giới hạn tài nguyên/query timeout và benchmark trên dữ liệu lớn.
+- Domain constraints preventing parent cycles at write time.
+- Depth limits where appropriate.
+- DBMS-supported cycle detection mechanisms or path arrays.
+- Resource limits/query timeouts and benchmarking on large datasets.
 
-Không copy recursive query vào production mà không xác định **điều kiện dừng**.
+Do not copy a recursive query into production without defining **termination conditions**.
 
-### 8.2. Trường hợp không nên dùng recursive CTE
+### 8.2. Cases Where Recursive CTE Should Not Be Used
 
-Nếu Category chỉ có tối đa hai cấp và không cần truy vấn arbitrary depth, JPQL JOIN đơn giản hoặc một query ID danh mục theo schema cụ thể có thể dễ bảo trì hơn. Khả năng viết CTE không đồng nghĩa mọi truy vấn phân cấp đều cần CTE.
+If Category has at most two levels and arbitrary depth queries are not needed, a simple JPQL JOIN or a schema-specific category ID query can be easier to maintain. Being able to write a CTE does not mean every hierarchical query needs a CTE.
 
-## 9. Trường hợp 2: Window function cho bảng xếp hạng
+## 9. Case 2: Window Functions for Rankings
 
-Nhu cầu: **lấy ba đơn hàng gần nhất của từng khách hàng**, không phải ba đơn hàng gần nhất của toàn hệ thống.
+Requirement: **retrieve the three most recent orders for each customer**, not the three most recent orders across the entire system.
 
-Nếu dùng:
+If you use:
 
 ~~~jpql
 select o from PurchaseOrder o order by o.placedAt desc
 ~~~
 
-rồi **setMaxResults(3)**, chỉ có ba Order của toàn tập, không phải ba Order cho mỗi Customer.
+followed by **setMaxResults(3)**, you only get three Orders for the entire set, not three Orders per Customer.
 
-Trong PostgreSQL và nhiều DBMS hiện đại, dùng **ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)**:
+In PostgreSQL and many modern DBMSs, use **ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)**:
 
 ~~~sql
 select *
@@ -727,14 +727,14 @@ where ranked.row_no <= 3
 order by ranked.customer_id, ranked.row_no;
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **PARTITION BY customer_id** chia thứ hạng theo khách hàng.
-- **ORDER BY placed_at DESC, id DESC** xác định thứ tự mới nhất, dùng id làm khóa phụ khi cùng thời gian.
-- **ROW_NUMBER()** đánh số từ 1 trong mỗi partition.
-- Query ngoài lọc **row_no <= 3**.
+- **PARTITION BY customer_id** partitions rankings by customer.
+- **ORDER BY placed_at DESC, id DESC** determines newest-first order, using id as a tie-breaker for identical timestamps.
+- **ROW_NUMBER()** numbers rows starting from 1 within each partition.
+- The outer query filters **row_no <= 3**.
 
-Trong JPA:
+In JPA:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -757,27 +757,27 @@ List<Object[]> rows = em.createNativeQuery(
  .getResultList();
 ~~~
 
-**Khi cần native:** một số JPA provider hoặc phiên bản HQL có thể hỗ trợ window functions, nhưng nếu JPQL chuẩn hiện tại trong dự án không diễn đạt tốt yêu cầu hoặc SQL native đã được kiểm chứng, câu SQL trực tiếp là lựa chọn rõ ràng.
+**When native is needed:** some JPA providers or HQL versions may support window functions, but if standard JPQL currently in the project does not express the requirement well or native SQL is already verified, direct SQL is the clear choice.
 
-### 9.1. ROW_NUMBER, RANK và DENSE_RANK
+### 9.1. ROW_NUMBER, RANK, and DENSE_RANK
 
-| Hàm | Khi có hai hàng đồng hạng | Phù hợp |
+| Function | When Two Rows Tie | Suitable For |
 |---|---|---|
-| **ROW_NUMBER()** | Vẫn cho số thứ tự khác nhau | Top N hàng chính xác theo thứ tự ổn định |
-| **RANK()** | Hai hàng cùng hạng; hạng sau có khoảng trống | Bảng xếp hạng cuộc thi có đồng hạng |
-| **DENSE_RANK()** | Hai hàng cùng hạng; hạng sau liên tiếp | Tìm top N cấp độ giá trị |
+| **ROW_NUMBER()** | Still assigns distinct sequential numbers | Exact top N rows in a deterministic order |
+| **RANK()** | Tied rows share rank; next rank has a gap | Competition leaderboards with ties |
+| **DENSE_RANK()** | Tied rows share rank; next rank is consecutive | Finding top N value tiers |
 
-Nếu yêu cầu top N **khách hàng theo tổng doanh thu**, cần tổng hợp doanh thu theo customer trước, rồi sử dụng RANK/ROW_NUMBER trên kết quả aggregate. Không dùng window function khi chỉ cần **order by ... limit** của toàn bảng.
+If the requirement is top N **customers by total revenue**, aggregate revenue per customer first, then apply RANK/ROW_NUMBER on the aggregated result. Do not use window functions when a table-wide **order by ... limit** suffices.
 
-### 9.2. Index hỗ trợ nhưng không thay thuật toán
+### 9.2. Indexes Help but Do Not Replace Algorithms
 
-Index trên **orders(customer_id, placed_at DESC, id DESC)** có thể hỗ trợ những kiểu truy cập và sort nhất định. Tuy vậy, window query vẫn có thể phải xử lý nhiều hàng trong từng partition. Hãy đo execution plan và số hàng thực, không cho rằng có index là query top N luôn O(N) nhỏ.
+An index on **orders(customer_id, placed_at DESC, id DESC)** can assist certain access and sort patterns. Nevertheless, a window query may still process many rows within each partition. Measure the execution plan and actual row counts rather than assuming an index makes every top-N query small O(N).
 
-## 10. Trường hợp 3: Báo cáo nhiều bước với CTE
+## 10. Case 3: Multi-Step Reports with CTEs
 
-Giả sử cần **tổng doanh thu theo tháng và region**, rồi chỉ lấy các region đóng góp trên ngưỡng.
+Suppose you need **total revenue by month and region**, then select only regions contributing above a threshold.
 
-Một truy vấn PostgreSQL minh họa:
+An illustrative PostgreSQL query:
 
 ~~~sql
 with paid_order_amount as (
@@ -803,11 +803,11 @@ where revenue >= ?
 order by month_start desc, revenue desc;
 ~~~
 
-**Điểm quan trọng:** hai tầng CTE có ý nghĩa khi logic nghiệp vụ cần tách **amount per order** khỏi **aggregate per region/month**. Không nhất thiết mọi truy vấn SUM cần CTE; một GROUP BY đơn giản của JPQL cũng có thể đáp ứng nhiều báo cáo.
+**Key point:** two CTE layers make sense when business logic needs to separate **amount per order** from **aggregate per region/month**. Not every SUM query requires a CTE; a simple JPQL GROUP BY can satisfy many reports.
 
-### 10.1. CTE làm SQL dễ đọc nhưng không luôn nhanh hơn
+### 10.1. CTEs Improve Readability but Are Not Always Faster
 
-CTE là một công cụ cấu trúc query. Tùy PostgreSQL version, optimizer có thể inline hoặc materialize CTE theo điều kiện. Một CTE bị materialize không cần thiết có thể gây tốn bộ nhớ/IO. Hãy so sánh với query tương đương và đo:
+A CTE is a query structuring tool. Depending on PostgreSQL version, the optimizer may inline or materialize CTEs conditionally. An unnecessarily materialized CTE can consume memory/IO. Compare with an equivalent query and measure:
 
 ~~~sql
 explain (analyze, buffers)
@@ -815,11 +815,11 @@ with ...
 select ...;
 ~~~
 
-Trong môi trường production, không chạy EXPLAIN ANALYZE cho query nặng mà không có kiểm soát; bản thân câu SELECT sẽ thực thi.
+In production environments, do not run EXPLAIN ANALYZE on heavy queries without control; the SELECT statement itself will execute.
 
-### 10.2. Lựa chọn DTO cho báo cáo
+### 10.2. Choosing DTOs for Reports
 
-Kết quả report có thể ánh xạ thành DTO:
+Report results can be mapped to a DTO:
 
 ~~~java
 public record MonthlyRevenue(
@@ -829,15 +829,15 @@ public record MonthlyRevenue(
 ) {}
 ~~~
 
-Trên PostgreSQL **date_trunc** trả timestamp/timestamptz, không nhất thiết map thẳng sang LocalDate. Nếu muốn LocalDate, có thể **cast sang date** trong SQL hoặc dùng type conversion được kiểm thử. Với native query, không tự giả định các JDBC driver trả cùng kiểu cho date/time.
+In PostgreSQL **date_trunc** returns timestamp/timestamptz, which does not necessarily map directly to LocalDate. If LocalDate is desired, **cast to date** in SQL or use tested type conversion. With native queries, do not assume JDBC drivers return the same types for date/time.
 
-Một DTO report thường hợp lý hơn EntityResult vì các hàng tổng hợp **không tương ứng một entity riêng có primary key**.
+A report DTO is usually more appropriate than EntityResult because aggregated rows **do not correspond to an individual entity with a primary key**.
 
-## 11. Trường hợp 4: JSON, tìm kiếm toàn văn và extension của DB
+## 11. Case 4: JSON, Full-Text Search, and DB Extensions
 
-### 11.1. JSONB PostgreSQL
+### 11.1. PostgreSQL JSONB
 
-Giả sử bảng products có cột **attributes jsonb**:
+Suppose a products table has an **attributes jsonb** column:
 
 ~~~sql
 create table products_json (
@@ -847,7 +847,7 @@ create table products_json (
 );
 ~~~
 
-Ví dụ attributes:
+Example attributes:
 
 ~~~json
 {
@@ -857,7 +857,7 @@ Ví dụ attributes:
 }
 ~~~
 
-Truy vấn theo thuộc tính:
+Querying by attribute:
 
 ~~~sql
 select id, name
@@ -865,7 +865,7 @@ from products_json
 where attributes ->> 'color' = ?;
 ~~~
 
-Hoặc dùng phép kiểm tra JSON containment:
+Or using JSON containment check:
 
 ~~~sql
 select id, name
@@ -873,22 +873,22 @@ from products_json
 where attributes @> cast(? as jsonb);
 ~~~
 
-với parameter được bind là một chuỗi JSON hợp lệ như **{"wireless":true}**, không ghép trực tiếp input vào SQL.
+where the bound parameter is a valid JSON string such as **{"wireless":true}**, never concatenating input directly into SQL.
 
-Đây là trường hợp native có lợi khi ứng dụng cần tận dụng **toán tử JSONB, function và index GIN** riêng PostgreSQL. Nhưng nếu JPA provider đang dùng đã có mapping JSON và hỗ trợ truy vấn tương ứng qua function/JPQL extension, nên so sánh khả năng bảo trì trước khi chọn native.
+This is where native SQL is beneficial when the application needs PostgreSQL-specific **JSONB operators, functions, and GIN indexes**. However, if the current JPA provider already supports JSON mapping and equivalent querying via functions/JPQL extensions, compare maintainability before choosing native.
 
-Ví dụ index:
+Index example:
 
 ~~~sql
 create index ix_products_json_attrs
 on products_json using gin (attributes);
 ~~~
 
-**Không có nghĩa mọi điều kiện JSONB sẽ dùng index GIN này.** Với điều kiện **attributes ->> 'color' = ?**, có thể cần expression index thích hợp; với containment **@>**, GIN thường có khả năng hỗ trợ tùy operator class và phân bố dữ liệu.
+**This does not mean every JSONB condition will use this GIN index.** For **attributes ->> 'color' = ?**, a suitable expression index may be needed; for containment **@>**, GIN typically provides support depending on operator class and data distribution.
 
-### 11.2. Full-text search với ranking
+### 11.2. Full-Text Search with Ranking
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 select
@@ -904,20 +904,20 @@ where to_tsvector('simple', p.name)
 order by rank_score desc, p.id;
 ~~~
 
-Đây là một **use case khác với LIKE '%keyword%'**:
+This is a **different use case from LIKE '%keyword%'**:
 
-- Tìm từ/ngữ nghĩa lexeme theo cấu hình tokenizer.
-- Có thể xếp hạng relevance.
-- Có thể tận dụng index tương ứng trên tsvector.
-- Có cú pháp và chiến lược riêng của DBMS.
+- Searches lexemes/semantics based on tokenizer configuration.
+- Supports relevance ranking.
+- Can leverage corresponding tsvector indexes.
+- Uses DBMS-specific syntax and strategies.
 
-Trong ví dụ dùng **hai dấu ?**, đặt cùng searchTerm ở parameter 1 và 2. **Không nối searchTerm trực tiếp vào chuỗi SQL**.
+In the example using **two ? markers**, bind the same searchTerm at parameters 1 and 2. **Do not concatenate searchTerm directly into the SQL string**.
 
-Lưu ý cấu hình **'simple'** không phải tokenizer tốt cho mọi ngôn ngữ, đặc biệt nội dung tiếng Việt; cần kiểm tra yêu cầu tìm kiếm, normalization, accents và công cụ search phù hợp. Với nhu cầu search lớn, một search engine chuyên dụng đôi khi phù hợp hơn SQL native.
+Note that the **'simple'** configuration is not a good tokenizer for every language, especially Vietnamese content; evaluate search requirements, normalization, accents, and appropriate search tooling. For large-scale search needs, a dedicated search engine is sometimes a better fit than native SQL.
 
 ### 11.3. Geospatial/PostGIS
 
-Một hệ thống có tọa độ và vùng địa lý có thể cần PostGIS:
+A system dealing with coordinates and geographic regions may need PostGIS:
 
 ~~~sql
 select store_id
@@ -929,13 +929,13 @@ where ST_DWithin(
 );
 ~~~
 
-Ví dụ là cú pháp đặc thù PostGIS; thứ tự kinh độ/vĩ độ, SRID, kiểu geography/geometry, đơn vị khoảng cách và spatial index phải được xác định đúng trong thiết kế thật.
+The example uses PostGIS-specific syntax; longitude/latitude order, SRID, geography/geometry type, distance units, and spatial indexes must be properly specified in the actual design.
 
-**Khi SQL native hợp lý:** khi muốn dùng hàm và kiểu dữ liệu địa lý mà JPQL/provider không diễn đạt tiện hoặc portable. Tuy nhiên, nếu Hibernate Spatial hoặc thư viện ORM đang dùng hỗ trợ những hàm đó an toàn, có thể không cần tự viết native query.
+**When native SQL makes sense:** when using geographic functions and types that JPQL/provider cannot express conveniently or portably. However, if Hibernate Spatial or the ORM library in use safely supports those functions, writing native queries manually may not be necessary.
 
-## 12. Trường hợp 5: UPDATE, DELETE và UPSERT hàng loạt
+## 12. Case 5: Bulk UPDATE, DELETE, and UPSERT
 
-JPA cho phép JPQL bulk UPDATE/DELETE:
+JPA allows JPQL bulk UPDATE/DELETE:
 
 ~~~jpql
 update PurchaseOrder o
@@ -943,18 +943,18 @@ set o.status = :newStatus
 where o.status = :oldStatus
 ~~~
 
-Vì vậy **bulk DML đơn giản không phải lý do bắt buộc dùng SQL native**. Native DML trở nên hữu ích nếu cần:
+Therefore **simple bulk DML is not a mandatory reason for native SQL**. Native DML becomes useful if you need:
 
-- **UPDATE ... FROM** với JOIN tới một bảng tổng hợp hoặc staging table.
-- **INSERT ... SELECT** chuyển nhiều hàng giữa bảng.
-- **UPSERT** theo unique key bằng cú pháp riêng DBMS.
-- **RETURNING** để lấy giá trị đã thay đổi trong một statement, nếu provider/API xử lý phù hợp.
-- **MERGE** theo semantics DBMS.
-- Các hint, partition hoặc thao tác nạp dữ liệu đặc thù.
+- **UPDATE ... FROM** joining to an aggregation or staging table.
+- **INSERT ... SELECT** transferring many rows between tables.
+- **UPSERT** by unique key using DBMS-specific syntax.
+- **RETURNING** to retrieve modified values in a single statement, if handled suitably by the provider/API.
+- **MERGE** according to DBMS semantics.
+- Specific hints, partitions, or data loading operations.
 
-### 12.1. UPDATE ... FROM PostgreSQL
+### 12.1. PostgreSQL UPDATE ... FROM
 
-Ví dụ cần cập nhật trạng thái order dựa trên bảng import đã được xác nhận:
+For example, updating order status based on an approved import table:
 
 ~~~sql
 update orders o
@@ -965,7 +965,7 @@ where r.order_id = o.id
   and o.status = 'DRAFT';
 ~~~
 
-Với JPA:
+With JPA:
 
 ~~~java
 int updated = em.createNativeQuery(
@@ -980,13 +980,13 @@ int updated = em.createNativeQuery(
 ).executeUpdate();
 ~~~
 
-**Cần transaction đang hoạt động.** Trong RESOURCE_LOCAL có thể dùng EntityTransaction; trong JTA/Spring dùng transaction manager phù hợp. Không sử dụng native UPDATE như một phép “chỉ đọc”.
+**An active transaction is required.** In RESOURCE_LOCAL you can use EntityTransaction; in JTA/Spring use the appropriate transaction manager. Do not treat a native UPDATE as a “read-only” operation.
 
-**Quan trọng:** câu native SQL trên không tự cập nhật **@Version** của các PurchaseOrder đã thay đổi và không gọi các entity lifecycle callback như @PreUpdate/@PostUpdate cho từng hàng. Nếu model dùng optimistic locking, query bulk phải chủ động xử lý version/condition hoặc được kiểm soát để tránh phá vỡ invariant.
+**Important:** the native SQL above does not automatically update **@Version** on modified PurchaseOrders and does not invoke entity lifecycle callbacks like @PreUpdate/@PostUpdate per row. If the model uses optimistic locking, bulk queries must actively manage version/conditions or be controlled to avoid breaking invariants.
 
-### 12.2. UPSERT với PostgreSQL ON CONFLICT
+### 12.2. UPSERT with PostgreSQL ON CONFLICT
 
-Một bảng tổng hợp doanh thu có unique key:
+A revenue summary table with a unique key:
 
 ~~~sql
 create table customer_month_totals (
@@ -1008,19 +1008,19 @@ on conflict (customer_id, month_start)
 do update set amount = excluded.amount;
 ~~~
 
-Ứng dụng có thể gửi statement này trong transaction thông qua createNativeQuery(...).executeUpdate(). Câu lệnh có đặc tính “**insert hoặc update theo conflict key**” dưới một statement được database phối hợp về concurrency.
+The application can send this statement inside a transaction via createNativeQuery(...).executeUpdate(). The statement performs “**insert or update by conflict key**” within a single statement coordinated by the database for concurrency.
 
-Nhưng phải phân biệt:
+However, distinguish:
 
-- **ON CONFLICT** là cú pháp PostgreSQL, không phải JPQL chuẩn.
-- **MySQL** có ON DUPLICATE KEY UPDATE với semantics khác.
-- **SQL Server/Oracle** có MERGE hoặc phương án riêng; behavior dưới concurrency cần kiểm chứng.
-- Nếu nghiệp vụ là “cộng dồn amount” thay vì “ghi đè amount”, công thức DO UPDATE phải thay đổi và tính idempotency phù hợp.
-- Việc nhận giá trị RETURNING qua JPA có thể phụ thuộc phương thức query và provider; không mặc định executeUpdate() luôn trả result set.
+- **ON CONFLICT** is PostgreSQL syntax, not standard JPQL.
+- **MySQL** has ON DUPLICATE KEY UPDATE with different semantics.
+- **SQL Server/Oracle** have MERGE or their own approaches; behavior under concurrency must be verified.
+- If business logic is “accumulate amount” rather than “overwrite amount”, the DO UPDATE formula must change along with appropriate idempotency handling.
+- Receiving RETURNING values through JPA may depend on query method and provider; do not assume executeUpdate() always returns a result set.
 
 ### 12.3. INSERT ... SELECT
 
-Ví dụ chép dữ liệu đã hoàn tất từ staging sang bảng chính:
+For example, copying completed data from staging into a main table:
 
 ~~~sql
 insert into archived_orders (order_id, order_number, archived_at)
@@ -1030,23 +1030,23 @@ where o.status = 'CANCELLED'
   and o.placed_at < ?;
 ~~~
 
-Native SQL hữu ích nếu cần **chuyển hàng loạt dữ liệu trong DB** mà không materialize từng entity trong JVM. Tuy nhiên cần xét trùng khóa, retry/idempotency, trigger, audit và ranh giới transaction.
+Native SQL is useful when needing to **move data in bulk inside the DB** without materializing every entity in the JVM. However, consider key collisions, retry/idempotency, triggers, auditing, and transaction boundaries.
 
-### 12.4. Không lạm dụng bulk UPDATE khi domain có lifecycle
+### 12.4. Do Not Abuse Bulk UPDATE When Domain Has Lifecycle
 
-Nếu khi hủy Order ứng dụng cần:
+If cancelling an Order requires:
 
-- Kiểm tra quyền truy cập và trạng thái từng Order.
-- Gọi domain method cancel() với invariants.
-- Phát domain event/transactional outbox.
-- Tăng version.
-- Cascade tới dependent entities.
+- Checking access rights and the status of each Order.
+- Calling a cancel() domain method with invariants.
+- Publishing a domain event/transactional outbox.
+- Incrementing version.
+- Cascading to dependent entities.
 
-thì một native UPDATE tất cả hàng **không thay thế đầy đủ** quy trình JPA managed entity. Có thể dùng Native SQL trong một quy trình migration/batch được phê duyệt, nhưng phải thiết kế các hệ quả riêng thay vì bỏ qua chúng.
+then a native UPDATE across all rows **does not fully replace** the JPA managed entity workflow. Native SQL can be used in an approved migration/batch process, but its side effects must be explicitly designed rather than ignored.
 
-## 13. Trường hợp 6: lấy công việc bằng SKIP LOCKED
+## 13. Case 6: Claiming Jobs with SKIP LOCKED
 
-Một hệ thống có bảng background_jobs:
+A system has a background_jobs table:
 
 ~~~sql
 create table background_jobs (
@@ -1057,9 +1057,9 @@ create table background_jobs (
 );
 ~~~
 
-Nhiều worker đồng thời muốn nhận job chưa xử lý. Nếu mọi worker SELECT cùng hàng rồi mới UPDATE, có thể xảy ra race condition.
+Multiple concurrent workers want to claim unprocessed jobs. If all workers SELECT the same row before updating, a race condition can occur.
 
-PostgreSQL hỗ trợ:
+PostgreSQL supports:
 
 ~~~sql
 select id
@@ -1071,25 +1071,25 @@ for update skip locked
 limit 10;
 ~~~
 
-**FOR UPDATE SKIP LOCKED** có thể bỏ qua các hàng đang được transaction khác khóa, giúp nhiều worker lấy các nhóm hàng khác nhau mà ít chờ hơn.
+**FOR UPDATE SKIP LOCKED** can skip rows currently locked by another transaction, helping multiple workers pick up distinct batches of rows with less contention.
 
-### 13.1. Những điều kiện để đúng
+### 13.1. Conditions for Correctness
 
-- SELECT cần chạy trong transaction thật; lock chỉ hữu ích nếu được giữ qua bước đánh dấu nhận việc.
-- Worker phải cập nhật job thành **CLAIMED/RUNNING** hoặc trạng thái phù hợp trước commit.
-- Phải xử lý crash/retry/timeout và idempotency; job có thể được chạy lại do failure.
-- SKIP LOCKED có semantics khác nhau giữa DBMS và có thể dẫn tới **starvation** của một số job.
-- Không dùng query này như bảng xếp hạng nhất quán tuyệt đối vì tập hàng trả về cố ý bỏ qua những hàng bị lock.
+- SELECT must run inside a real transaction; locks are only useful if held through the job-claiming update step.
+- The worker must update the job to **CLAIMED/RUNNING** or an appropriate status before committing.
+- Crash/retry/timeout and idempotency must be handled; a job may be re-executed due to failure.
+- SKIP LOCKED has varying semantics across DBMSs and can lead to **starvation** of certain jobs.
+- Do not treat this query as a strictly consistent leaderboard because the returned set intentionally omits locked rows.
 
-### 13.2. Vì sao Native SQL?
+### 13.2. Why Native SQL?
 
-JPA cung cấp lock modes như **PESSIMISTIC_WRITE** và timeout hints, nhưng khả năng thể hiện đúng **SKIP LOCKED + LIMIT + ORDER BY** theo DBMS/provider không luôn portable. Nếu hệ thống cần semantics DB cụ thể, một native query kiểm chứng được có thể rõ ràng hơn.
+JPA provides lock modes like **PESSIMISTIC_WRITE** and timeout hints, but accurately expressing **SKIP LOCKED + LIMIT + ORDER BY** across DBMSs/providers is not always portable. If the system relies on specific DB semantics, a verified native query can be clearer.
 
-Nếu ứng dụng chỉ cần khóa một entity theo ID, **EntityManager.lock()** hoặc **find(..., LockModeType.PESSIMISTIC_WRITE)** thường đủ; không cần native SQL chỉ vì có concurrency.
+If the application only needs to lock a single entity by ID, **EntityManager.lock()** or **find(..., LockModeType.PESSIMISTIC_WRITE)** is usually enough; native SQL is not needed just because concurrency exists.
 
-## 14. Trường hợp 7: view, materialized view và schema legacy
+## 14. Case 7: Views, Materialized Views, and Legacy Schemas
 
-Giả sử một hệ thống đã có view báo cáo:
+Suppose a system already has a reporting view:
 
 ~~~sql
 create view sales_order_summary as
@@ -1104,7 +1104,7 @@ left join order_lines l on l.order_id = o.id
 group by o.id, o.order_number, c.region;
 ~~~
 
-Native SQL có thể:
+Native SQL can:
 
 ~~~java
 List<?> summaries = em.createNativeQuery(
@@ -1118,82 +1118,82 @@ List<?> summaries = em.createNativeQuery(
  .getResultList();
 ~~~
 
-Khi view có **khóa duy nhất ổn định** và semantics phù hợp, một số ứng dụng ánh xạ read-only entity lên view. Nhưng:
+When a view has a **stable unique key** and appropriate semantics, some applications map a read-only entity onto the view. However:
 
-- JPA @Entity vẫn yêu cầu identity phù hợp, không dùng row_number thay đổi giữa các lần chạy như khóa nếu muốn entity identity ổn định.
-- View tổng hợp có thể không cập nhật được; không nên thử persist/merge/remove như với bảng writable thông thường.
-- Materialized view có thể có độ trễ refresh, nên dữ liệu không nhất thiết real-time.
-- Quyền SELECT và plan trên view có thể khác query trực tiếp, tùy DBMS.
+- JPA @Entity still requires proper identity; do not use a row_number that changes between runs as a key if stable entity identity is expected.
+- Aggregated views may not be updatable; do not attempt persist/merge/remove as with ordinary writable tables.
+- Materialized views may have refresh lag, so data is not necessarily real-time.
+- SELECT privileges and execution plans on views can differ from direct queries, depending on the DBMS.
 
-### 14.1. Khi nào dùng repository native SQL cho legacy?
+### 14.1. When to Use a Native SQL Repository for Legacy?
 
-Nếu schema di sản có tên cột đặc biệt, stored function hoặc chuỗi JOIN đã được DBA duy trì, đôi khi native SQL giúp tích hợp nhanh mà không buộc phải tạo một entity graph phức tạp. Nhưng không nên biến mọi truy vấn legacy thành chuỗi SQL lặp trong nhiều service. Hãy gom chúng trong repository/DAO có tên nghiệp vụ và kiểm thử contract riêng.
+If a legacy schema has unusual column names, stored functions, or JOIN chains maintained by DBAs, native SQL sometimes enables rapid integration without forcing a complex entity graph. However, do not turn every legacy query into duplicated SQL strings scattered across multiple services. Consolidate them in repositories/DAOs with business-oriented names and dedicated contract tests.
 
-### 14.2. Stored procedure là lựa chọn khác
+### 14.2. Stored Procedures Are Another Option
 
-Nếu logic nằm trong stored procedure, JPA có API **createStoredProcedureQuery()**:
+If logic resides in a stored procedure, JPA has the **createStoredProcedureQuery()** API:
 
 ~~~java
 StoredProcedureQuery proc =
     em.createStoredProcedureQuery("recalculate_monthly_sales");
 ~~~
 
-Việc đăng ký tham số IN/OUT, REF_CURSOR và cách nhận result phụ thuộc procedure và DBMS. Không nhất thiết gọi **createNativeQuery("CALL ...")** cho mọi stored procedure; dùng API dành riêng khi nó hỗ trợ đúng use case.
+Registering IN/OUT parameters, REF_CURSORs, and receiving results depends on the procedure and DBMS. Calling **createNativeQuery("CALL ...")** is not necessary for every stored procedure; use the dedicated API when it fits the use case.
 
-## 15. Tại sao Native SQL không phải lựa chọn mặc định?
+## 15. Why Native SQL Is Not the Default Choice
 
-### 15.1. Giảm tính di động giữa database
+### 15.1. Reduced Database Portability
 
-| Cú pháp hoặc chức năng | Ví dụ DBMS | Rủi ro khi chuyển DB |
+| Syntax or Feature | Example DBMS | Migration Risk When Switching DB |
 |---|---|---|
-| **ON CONFLICT DO UPDATE** | PostgreSQL | Cần viết lại cho MySQL/Oracle/SQL Server |
-| **DISTINCT ON** | PostgreSQL | Không portable như SELECT DISTINCT chuẩn |
-| **JSONB @>** | PostgreSQL | Kiểu dữ liệu/toán tử khác ở DB khác |
-| **ILIKE** | PostgreSQL | Phải thay đổi cách so khớp case-insensitive |
-| **TOP** | SQL Server | Khác LIMIT/FETCH |
-| **CONNECT BY** | Oracle | Khác WITH RECURSIVE |
-| **SKIP LOCKED** | Có trên nhiều DB | Cú pháp và semantics chi tiết khác |
-| **Optimizer hint** | Oracle/MySQL/SQL Server/... | Tính năng và hiệu lực phụ thuộc optimizer |
+| **ON CONFLICT DO UPDATE** | PostgreSQL | Must rewrite for MySQL/Oracle/SQL Server |
+| **DISTINCT ON** | PostgreSQL | Not portable like standard SELECT DISTINCT |
+| **JSONB @>** | PostgreSQL | Different data types/operators in other DBs |
+| **ILIKE** | PostgreSQL | Must change case-insensitive matching approach |
+| **TOP** | SQL Server | Differs from LIMIT/FETCH |
+| **CONNECT BY** | Oracle | Differs from WITH RECURSIVE |
+| **SKIP LOCKED** | Available on multiple DBs | Detailed syntax and semantics differ |
+| **Optimizer hints** | Oracle/MySQL/SQL Server/... | Capabilities and effectiveness depend on optimizer |
 
-Ngay cả cú pháp trông tương tự nhau như **LIMIT/OFFSET**, **boolean**, **timestamp**, **upsert** và **quoted identifier** cũng có khác biệt giữa DBMS/dialect.
+Even seemingly similar syntax like **LIMIT/OFFSET**, **boolean**, **timestamp**, **upsert**, and **quoted identifiers** have differences across DBMSs/dialects.
 
-Nếu ứng dụng có yêu cầu bắt buộc chạy trên nhiều DBMS, cần xem:
+If the application must run on multiple DBMSs, evaluate:
 
-- JPQL/Criteria có thể diễn đạt yêu cầu không?
-- Có thể dùng FUNCTION portable/extension với dialected implementations không?
-- Có đáng tạo một interface repository và nhiều SQL implementations theo dialect không?
-- Chi phí kiểm thử chéo DBMS có chấp nhận được không?
+- Can JPQL/Criteria express the requirement?
+- Can portable FUNCTIONs/extensions with dialect implementations be used?
+- Is it worthwhile to create a repository interface with multiple dialect-specific SQL implementations?
+- Is the cross-DBMS testing cost acceptable?
 
-### 15.2. Phụ thuộc tên bảng/cột vật lý
+### 15.2. Dependency on Physical Table/Column Names
 
-Nếu rename **orders.order_number** thành **orders.external_ref**, Native SQL dùng order_number phải được cập nhật. Với JPQL, có thể giữ tên Java **orderNumber** và chỉ đổi **@Column(name=...)**, nên các JPQL dựa trên property đó ít bị ảnh hưởng hơn.
+If **orders.order_number** is renamed to **orders.external_ref**, Native SQL using order_number must be updated. With JPQL, the Java name **orderNumber** can be kept and only **@Column(name=...)** changed, leaving JPQL queries based on that property less affected.
 
-Schema migration và code deploy phải được phối hợp, đặc biệt khi nhiều phiên bản ứng dụng chạy song song. Một native query cũ có thể thất bại ngay sau DDL rename.
+Schema migrations and code deployments must be coordinated, especially when multiple application versions run concurrently. An older native query can fail immediately after a DDL rename.
 
-### 15.3. Dễ bỏ qua entity lifecycle
+### 15.3. Easy to Bypass Entity Lifecycle
 
-Một Native SQL:
+A Native SQL statement:
 
 ~~~sql
 delete from orders where id = ?;
 ~~~
 
-không giống:
+is not the same as:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
 em.remove(order);
 ~~~
 
-Native DELETE không tự thực hiện **CascadeType.REMOVE**, **orphanRemoval**, entity callbacks, Bean Validation hay optimistic-locking semantics giống xóa managed entity thông thường. DB constraints vẫn áp dụng, nhưng DB không biết mọi invariant Java.
+Native DELETE does not automatically execute **CascadeType.REMOVE**, **orphanRemoval**, entity callbacks, Bean Validation, or optimistic-locking semantics like removing a managed entity normally does. DB constraints still apply, but the DB does not know all Java invariants.
 
-Nếu cần xóa hàng loạt qua SQL, phải xác định cách xử lý các dependent tables, version, audit và cache. Không tắt constraint chỉ để statement chạy thành công.
+If bulk deletion via SQL is needed, determine how dependent tables, versions, auditing, and caches will be handled. Do not disable constraints just to make a statement succeed.
 
-### 15.4. Mã khó bảo trì nếu phân tán
+### 15.4. Code Becomes Hard to Maintain If Scattered
 
-Một anti-pattern là viết cùng một truy vấn 300 dòng rải rác ở controller, service, scheduled job và repository. Khi schema thay đổi, đội phát triển không biết có bao nhiêu bản cần sửa.
+An anti-pattern is duplicating the same 300-line query across controllers, services, scheduled jobs, and repositories. When the schema changes, the development team does not know how many copies need updating.
 
-Ưu tiên:
+Prefer:
 
 ~~~text
 Controller
@@ -1204,31 +1204,31 @@ Application service
     v
 ReportingRepository
     |
-    +-- Native SQL định nghĩa tập trung
-    +-- DTO mapping tập trung
-    +-- Integration tests theo report
+    +-- Centralized Native SQL definitions
+    +-- Centralized DTO mapping
+    +-- Per-report integration tests
 ~~~
 
-Tách câu SQL theo use case, đặt tên method theo nghiệp vụ, lưu query trong một vị trí có thể kiểm soát và test. **Không nhất thiết giấu mọi SQL vào một abstraction phức tạp**, nhưng tránh để application layer phụ thuộc trực tiếp vào từng cột schema.
+Separate SQL by use case, name methods by business purpose, and store queries in a controllable, testable location. **You do not necessarily need to hide every SQL query behind a complex abstraction**, but avoid letting the application layer depend directly on individual schema columns.
 
-## 16. Flush, transaction và consistency khi kết hợp JPA + Native SQL
+## 16. Flush, Transactions, and Consistency When Combining JPA + Native SQL
 
-Native SQL đi qua EntityManager vẫn có thể chạy trong cùng transaction database của JPA, nhưng **không mặc định nó thấy tất cả thay đổi Java chưa được flush**.
+Native SQL routed through EntityManager can still run in the same JPA database transaction, **but it does not automatically see all unflushed Java changes**.
 
-### 16.1. Pending changes trong persistence context
+### 16.1. Pending Changes in the Persistence Context
 
-Giả sử trong transaction:
+Suppose inside a transaction:
 
 ~~~java
 PurchaseOrder managed = em.find(PurchaseOrder.class, orderId);
-managed.changeStatus(OrderStatus.PAID); // Giả định method nghiệp vụ.
+managed.changeStatus(OrderStatus.PAID); // Assumed business method.
 
 Object count = em.createNativeQuery(
     "select count(*) from orders where status = 'PAID'"
 ).getSingleResult();
 ~~~
 
-Provider có thể chưa phát UPDATE trước native SELECT, tùy flush mode, JPA API, khả năng nhận biết bảng truy vấn và implementation. Khi native query **phụ thuộc trực tiếp vào pending state**, một cách diễn đạt rõ là:
+The provider may not yet have issued the UPDATE before the native SELECT, depending on flush mode, JPA API, query table awareness, and implementation. When a native query **depends directly on pending state**, an explicit way to express it is:
 
 ~~~java
 managed.changeStatus(OrderStatus.PAID);
@@ -1239,17 +1239,17 @@ Number count = (Number) em.createNativeQuery(
 ).getSingleResult();
 ~~~
 
-**em.flush() không commit transaction**. Nó đồng bộ SQL thích hợp vào DB trong transaction hiện tại. Nếu transaction sau đó rollback, DML chưa commit được hoàn tác theo ngữ nghĩa DB.
+**em.flush() does not commit the transaction**. It synchronizes the appropriate SQL to the DB within the current transaction. If the transaction later rolls back, uncommitted DML is undone according to DB semantics.
 
-### 16.2. Native SQL DML làm managed entities bị stale
+### 16.2. Native SQL DML Makes Managed Entities Stale
 
-Nếu ProductOrder #100 đã được load:
+If PurchaseOrder #100 was already loaded:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 ~~~
 
-rồi ứng dụng chạy:
+and then the application runs:
 
 ~~~java
 em.createNativeQuery(
@@ -1258,36 +1258,36 @@ em.createNativeQuery(
  .executeUpdate();
 ~~~
 
-object **order** trong persistence context có thể vẫn mang **status cũ**. Provider không tự cập nhật mọi managed object chỉ vì một câu SQL thủ công vừa ghi vào bảng tương ứng.
+the **order** object in the persistence context may still hold the **old status**. The provider does not automatically update every managed object simply because a manual SQL statement wrote to the corresponding table.
 
-Các lựa chọn:
+Options:
 
-- **em.refresh(order)** sau native DML để đọc lại dữ liệu DB nếu mapping và transaction cho phép.
-- **em.clear()** để detach toàn bộ context rồi load lại khi cần; cẩn thận vì các thay đổi chưa flush sẽ không được tự bảo toàn.
-- Tách một transaction/batch chỉ dùng native SQL và tránh giữ managed entities của những hàng bị thay đổi.
-- Thiết kế query trực tiếp có version predicate và tăng version đúng nếu đang áp dụng optimistic locking.
+- **em.refresh(order)** after native DML to re-read DB data if mapping and transaction permit.
+- **em.clear()** to detach the entire context and reload when needed; be careful because unflushed changes will not be preserved automatically.
+- Isolate a transaction/batch using only native SQL and avoid holding managed entities for modified rows.
+- Design direct queries with a version predicate and increment version properly if optimistic locking is applied.
 
-**Đừng dùng clear() vô điều kiện sau native DML** nếu trong context còn thay đổi quan trọng chưa flush. Cần quyết định thứ tự explicit flush → native SQL → refresh/clear.
+**Do not call clear() unconditionally after native DML** if important unflushed changes remain in the context. Decide the order explicitly: flush → native SQL → refresh/clear.
 
-### 16.3. Một transaction không đồng nghĩa một EntityManager context
+### 16.3. One Transaction Does Not Equal One EntityManager Context
 
-Trong ứng dụng JTA, hai EntityManager hoặc một JDBC connection riêng có thể tham gia transaction khác nhau nếu cấu hình không đúng. Một native query trên connection không enlisted vào cùng JTA transaction có thể không thấy các DML chưa commit do isolation.
+In a JTA application, two EntityManagers or a separate JDBC connection may participate in different transactions if misconfigured. A native query on a connection not enlisted in the same JTA transaction may not see uncommitted DML due to isolation.
 
-Kiểm tra:
+Check:
 
-1. Native SQL có chạy qua **cùng EntityManager/transaction manager** với các thay đổi entity không?
-2. Context có joined JTA nếu dùng **UNSYNCHRONIZED** không?
-3. Có flush những thay đổi cần thiết không?
-4. JDBC connection/datasource có enlisted vào đúng transaction không?
-5. Isolation level là READ COMMITTED, REPEATABLE READ hay chế độ khác?
+1. Does Native SQL run through the **same EntityManager/transaction manager** as entity changes?
+2. Has the context joined JTA if using **UNSYNCHRONIZED**?
+3. Have necessary changes been flushed?
+4. Is the JDBC connection/datasource enlisted in the right transaction?
+5. Is the isolation level READ COMMITTED, REPEATABLE READ, or another mode?
 
-Flush không phải cách “công bố dữ liệu” cho mọi connection. Transaction khác thường không được thấy dữ liệu chưa commit trong READ COMMITTED.
+Flush is not a way to “publish data” to all connections. Other transactions normally cannot see uncommitted data under READ COMMITTED.
 
-### 16.4. TransactionRequiredException khi ghi
+### 16.4. TransactionRequiredException on Writes
 
-Native INSERT/UPDATE/DELETE phải được thực thi trong transaction phù hợp. Nếu ứng dụng gọi **executeUpdate()** cho thao tác ghi trong điều kiện không có transaction cần thiết, JPA có thể ném **TransactionRequiredException**.
+Native INSERT/UPDATE/DELETE must be executed inside an appropriate transaction. If the application calls **executeUpdate()** for a write operation without a required transaction, JPA may throw **TransactionRequiredException**.
 
-Với RESOURCE_LOCAL:
+With RESOURCE_LOCAL:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -1305,30 +1305,30 @@ try {
 }
 ~~~
 
-Với JTA/Spring, để container hoặc framework quản lý begin/commit/rollback; không gọi em.getTransaction() trên một JTA EntityManager.
+With JTA/Spring, let the container or framework manage begin/commit/rollback; do not call em.getTransaction() on a JTA EntityManager.
 
-### 16.5. Lock được giữ sau SQL trước commit
+### 16.5. Locks Are Held After SQL Until Commit
 
-Một UPDATE native phát trong transaction có thể lấy row lock rồi giữ đến commit. Nếu transaction còn gọi API mạng hoặc xử lý lâu, những transaction khác có thể chờ. Nên giữ transaction ngắn, xác định lượng row bị ghi, có điều kiện WHERE chọn lọc và kiểm tra transaction timeout/deadlock strategy.
+A native UPDATE issued inside a transaction may acquire row locks and hold them until commit. If the transaction also makes network API calls or performs long processing, other transactions may wait. Keep transactions short, bound the number of rows written, use selective WHERE clauses, and review transaction timeout/deadlock strategies.
 
-## 17. Bảo toàn optimistic locking khi dùng native DML
+## 17. Preserving Optimistic Locking When Using Native DML
 
-Entity có **@Version**:
+An entity has **@Version**:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Khi cập nhật managed entity, provider có thể sinh SQL với điều kiện **version hiện tại** và tăng version phù hợp. Nhưng native SQL:
+When updating a managed entity, the provider can generate SQL checking the **current version** and incrementing it appropriately. However, native SQL:
 
 ~~~sql
 update orders set status = 'PAID' where id = ?;
 ~~~
 
-thường **không tự giữ optimistic locking semantics** của JPA.
+generally **does not automatically preserve JPA's optimistic locking semantics**.
 
-Một câu SQL có kiểm tra version thủ công:
+An SQL statement with manual version checking:
 
 ~~~sql
 update orders
@@ -1336,7 +1336,7 @@ set status = ?, version = version + 1
 where id = ? and version = ?;
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 int updated = em.createNativeQuery(
@@ -1357,31 +1357,31 @@ if (updated != 1) {
 }
 ~~~
 
-Đây là chiến lược **compare-and-set** theo version, không phải bản sao tự động đầy đủ của locking JPA. Vẫn cần xem:
+This is a **compare-and-set** strategy by version, not a complete automatic replica of JPA locking. You still need to consider:
 
-- Có trigger hoặc các bảng phụ cần cập nhật không?
-- Có cần phân biệt “not found” với “version conflict” không?
-- Có managed entity nào của cùng order trong context đang stale không?
-- Có cần @PreUpdate callbacks, audit hoặc domain events không?
-- Có phiên bản version type khác long/integer không?
-- Có đồng bộ second-level cache hoặc invalidation phù hợp không?
+- Are there triggers or secondary tables that need updating?
+- Do you need to distinguish “not found” from “version conflict”?
+- Is there a stale managed entity of the same order in the context?
+- Are @PreUpdate callbacks, auditing, or domain events needed?
+- Is there a version type other than long/integer?
+- Is second-level cache synchronization or invalidation handled properly?
 
-Khi logic cập nhật một entity phức tạp và phụ thuộc callbacks/cascade, **ưu tiên dùng managed entity** thay vì cố mô phỏng toàn bộ lifecycle bằng SQL thủ công.
+When updating an entity involves complex logic and relies on callbacks/cascades, **prefer using managed entities** rather than trying to replicate the entire lifecycle in manual SQL.
 
-## 18. SQL injection và an toàn khi cho phép lọc/sắp xếp động
+## 18. SQL Injection and Safety When Allowing Dynamic Filtering/Sorting
 
-Đây là rủi ro đặc biệt quan trọng khi viết SQL native bằng chuỗi Java.
+This is an especially critical risk when building native SQL with Java strings.
 
-### 18.1. Bind value, không nối input
+### 18.1. Bind Values, Do Not Concatenate Input
 
-Không làm:
+Do not do:
 
 ~~~java
 String sql = "select * from orders where order_number = '" +
              requestedNumber + "'";
 ~~~
 
-Thay bằng:
+Replace with:
 
 ~~~java
 List<?> rows = em.createNativeQuery(
@@ -1390,11 +1390,11 @@ List<?> rows = em.createNativeQuery(
  .getResultList();
 ~~~
 
-Bind parameters cho **giá trị**, bao gồm ID, trạng thái, ngày tháng, chuỗi tìm kiếm và ngưỡng số. Đừng tự escape dấu nháy rồi tin rằng đó là cơ chế an toàn đầy đủ.
+Bind parameters for **values**, including IDs, statuses, dates, search strings, and numeric thresholds. Do not escape quotes manually and assume that provides complete security.
 
-### 18.2. ORDER BY là identifier, không phải value
+### 18.2. ORDER BY Is an Identifier, Not a Value
 
-Sai:
+Wrong:
 
 ~~~java
 String sql =
@@ -1402,13 +1402,13 @@ String sql =
     clientSort;
 ~~~
 
-Không thể đơn giản thay tên cột bằng:
+You cannot simply replace a column name with:
 
 ~~~sql
 order by ?
 ~~~
 
-vì placeholder biểu thị **giá trị** được bind chứ không phải tên cột SQL. Hãy dùng allowlist:
+because a placeholder represents a bound **value** rather than an SQL column name. Use an allowlist:
 
 ~~~java
 String sortColumn = switch (requestedSortField) {
@@ -1425,28 +1425,28 @@ String sql = "select id, order_number from orders " +
              "order by " + sortColumn + " " + sortDirection + ", id ASC";
 ~~~
 
-Ở đây mọi SQL identifier được lấy từ **hằng số do developer kiểm soát**, không từ chuỗi tự do của client. Với ứng dụng đa tenant dùng schema/table động, không nhét tenant name vào SQL identifier trực tiếp; ưu tiên cấu hình multi-tenancy được kiểm soát hoặc whitelist/mapping chặt chẽ.
+Here every SQL identifier comes from **developer-controlled constants**, not arbitrary client strings. For multi-tenant apps using dynamic schemas/tables, do not inject tenant names directly into SQL identifiers; prefer controlled multi-tenancy configuration or strict whitelisting/mapping.
 
-### 18.3. Tham số danh sách IN
+### 18.3. IN List Parameters
 
-Một số provider hỗ trợ bind **Collection** trong native SQL cho IN (:ids), nhưng đó không nhất thiết là cơ chế portable của JPA:
+Some providers support binding a **Collection** in native SQL for IN (:ids), but this is not necessarily a portable JPA mechanism:
 
 ~~~sql
 where id in (?)
 ~~~
 
-Một placeholder JDBC đại diện **một parameter**, không mặc định là danh sách SQL nhiều phần tử. Nếu cần query IDs động:
+One JDBC placeholder represents **one parameter**, not a multi-element SQL list by default. If querying dynamic IDs is needed:
 
-- Dùng JPQL **IN :ids** khi truy vấn tương đương không cần native.
-- Dùng API mở rộng của provider có hỗ trợ collection native parameters.
-- Tạo đúng số placeholders bằng một **query builder có kiểm soát** và bind từng value.
-- Dùng **array parameter / ANY / temporary table** khi DB và driver hỗ trợ.
+- Use JPQL **IN :ids** when the equivalent query does not require native SQL.
+- Use provider extension APIs that support collection native parameters.
+- Generate the exact number of placeholders via a **controlled query builder** and bind each value.
+- Use **array parameters / ANY / temporary tables** when supported by the DB and driver.
 
-Đặc biệt, danh sách rỗng cần xử lý riêng; **IN ()** có thể là SQL không hợp lệ. Với nhiều nghìn ID, một giant IN clause cũng có thể ảnh hưởng plan và giới hạn tham số DB.
+In particular, empty lists require special handling; **IN ()** can be invalid SQL. With thousands of IDs, a giant IN clause can also affect query plans and DB parameter limits.
 
-### 18.4. Quyền truy cập dữ liệu không tự có nhờ query DTO
+### 18.4. Data Access Control Does Not Come Automatically from DTO Queries
 
-Một query trả **chỉ ID và số tiền** vẫn có thể vi phạm bảo mật nếu thiếu điều kiện tenant/user:
+A query returning **only IDs and amounts** can still violate security if missing tenant/user conditions:
 
 ~~~sql
 select id, order_number
@@ -1454,21 +1454,21 @@ from orders
 where customer_id = ?;
 ~~~
 
-Service phải xác định customerId thuộc phạm vi người dùng hiện tại hoặc ràng buộc thêm tenant/organization theo domain. Không xem việc trả ít cột là một cơ chế authorization.
+The service must verify customerId belongs to the current user's scope or enforce tenant/organization constraints per domain rules. Do not treat returning fewer columns as an authorization mechanism.
 
-### 18.5. Native SQL và SQL logging
+### 18.5. Native SQL and SQL Logging
 
-Không ghi đầy đủ parameter nhạy cảm vào application log khi debug. Query có thể chứa thông tin cá nhân, mã token, giá trị tài chính hoặc dữ liệu nội bộ. Hãy dùng logging phù hợp cho môi trường và che thông tin theo chính sách.
+Do not log full sensitive parameters into application logs during debugging. Queries may contain personal data, tokens, financial values, or internal data. Use environment-appropriate logging and mask data according to policy.
 
-## 19. Hiệu năng: khi nào Native SQL thực sự đáng giá?
+## 19. Performance: When Is Native SQL Truly Worth It?
 
-Việc dùng SQL trực tiếp được biện minh tốt nhất bằng **một nhu cầu có thể đo được**, không phải cảm giác rằng “SQL tay chắc chắn nhanh hơn ORM”.
+Using direct SQL is best justified by **a measurable need**, not a gut feeling that “handwritten SQL is always faster than ORM”.
 
-### 19.1. Benchmark hai truy vấn cùng ngữ nghĩa
+### 19.1. Benchmarking Two Semantically Equivalent Queries
 
-Giả sử yêu cầu là lấy 50 đơn hàng mới nhất, có ID, số đơn, tên khách và tổng tiền. Nếu so sánh:
+Suppose the requirement is to fetch the 50 newest orders with ID, order number, customer name, and total amount. If you compare:
 
-**Phiên bản A:**
+**Version A:**
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1476,10 +1476,10 @@ List<PurchaseOrder> orders = em.createQuery(
     PurchaseOrder.class
 ).getResultList();
 
-// Sau đó truy cập customer và lines trong vòng lặp.
+// Then accessing customer and lines inside a loop.
 ~~~
 
-với **phiên bản B**:
+against **Version B**:
 
 ~~~sql
 select ...
@@ -1491,27 +1491,27 @@ order by ...
 limit 50;
 ~~~
 
-thì B có thể nhanh hơn rất nhiều. Nhưng phép đo này **chưa chứng minh Native SQL tốt hơn JPQL**, vì A đang tải entity và có thể tạo N+1, không chọn lọc số cột hoặc phân trang.
+then B may be vastly faster. However, this measurement **does not prove Native SQL is better than JPQL**, because A loads full entities and may cause N+1 queries without column selection or pagination.
 
-Một phép so sánh công bằng cần có **phiên bản JPQL DTO/aggregate với kết quả tương đương**, có fetch plan và pagination hợp lý, rồi đo với native SQL tối ưu. Đôi khi JPQL mới là đủ, không cần giảm portability.
+A fair comparison requires an **equivalent JPQL DTO/aggregate version with identical results**, proper fetch plan and pagination, measured against optimized native SQL. Sometimes JPQL is sufficient without sacrificing portability.
 
-### 19.2. Các chỉ số nên thu thập
+### 19.2. Metrics to Collect
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Latency p50/p95/p99** | Tốc độ phổ biến và các request chậm |
-| **Số câu SQL** | Truy vấn gốc hay có N+1? |
-| **Rows scanned / returned** | DB có đọc nhiều hàng hơn số trả về không? |
-| **Buffers / physical reads** | I/O thực tế, cache hit và trang dữ liệu |
-| **Sort/hash memory** | Query có tràn bộ nhớ tạm ra disk không? |
-| **CPU DB** | Window/aggregation/function có quá tốn CPU không? |
-| **Network bytes** | Truyền bao nhiêu dữ liệu giữa DB và ứng dụng? |
-| **Entity/DTO allocations** | Heap, GC và chi phí materialization |
-| **Lock waits** | Transaction có chờ khóa hoặc deadlock không? |
-| **Write throughput** | Với UPDATE/UPSERT hàng loạt, số rows/s |
-| **Plan stability** | Dữ liệu/parameter khác nhau có làm plan thay đổi mạnh? |
+| **Latency p50/p95/p99** | Typical speed and slow tail requests |
+| **Number of SQL statements** | Single query or N+1? |
+| **Rows scanned / returned** | Does the DB read far more rows than it returns? |
+| **Buffers / physical reads** | Actual I/O, cache hits, and data pages |
+| **Sort/hash memory** | Does the query spill temporary memory to disk? |
+| **DB CPU** | Are window/aggregation/functions overly CPU-intensive? |
+| **Network bytes** | How much data is transferred between DB and application? |
+| **Entity/DTO allocations** | Heap, GC, and materialization cost |
+| **Lock waits** | Do transactions wait on locks or hit deadlocks? |
+| **Write throughput** | For bulk UPDATE/UPSERT, rows/s |
+| **Plan stability** | Do varying data/parameters cause drastic plan shifts? |
 
-Đặc biệt, query báo cáo có thể chạy nhanh trên dữ liệu thử rất nhỏ nhưng chậm khi table lên hàng chục triệu rows. Cần dữ liệu có phân bố representative: customer lớn/nhỏ, order lines nhiều/ít, thời gian, trạng thái, region và giá trị NULL.
+In particular, a report query may run fast on tiny test data yet crawl when tables reach tens of millions of rows. Representative data distributions are needed: large/small customers, many/few order lines, dates, statuses, regions, and NULL values.
 
 ### 19.3. EXPLAIN / EXPLAIN ANALYZE
 
@@ -1526,22 +1526,22 @@ order by o.placed_at desc, o.id desc
 limit 50;
 ~~~
 
-Quan sát:
+Observe:
 
-- **Index Scan / Bitmap Scan / Sequential Scan:** DB chọn đường truy cập nào.
-- **Rows (estimated vs actual):** optimizer có dự đoán đúng số hàng không.
-- **Sort / WindowAgg / HashAggregate:** thao tác nào chiếm thời gian.
-- **Nested Loop / Hash Join / Merge Join:** loại JOIN có hợp với cardinality không.
-- **Buffers:** đã đọc/đụng bao nhiêu page.
-- **Execution time:** thời gian server thực thi, không bao gồm toàn bộ chi phí mapping/HTTP của ứng dụng.
+- **Index Scan / Bitmap Scan / Sequential Scan:** which access path the DB chooses.
+- **Rows (estimated vs actual):** whether the optimizer estimates row counts accurately.
+- **Sort / WindowAgg / HashAggregate:** which operations consume time.
+- **Nested Loop / Hash Join / Merge Join:** whether join types suit the cardinality.
+- **Buffers:** how many pages were read/touched.
+- **Execution time:** server execution time, excluding full application mapping/HTTP overhead.
 
-Không có toán tử nào luôn xấu. Ví dụ sequential scan là hợp lý khi cần phần lớn bảng, còn nested loop có thể rất hiệu quả khi chỉ lấy vài hàng bằng index.
+No operator is inherently bad. For example, a sequential scan is sensible when reading most of a table, while a nested loop can be very efficient when fetching a few rows via an index.
 
-**EXPLAIN ANALYZE có thực thi query**. Với UPDATE/DELETE, lệnh giải thích có thể thực sự thay đổi dữ liệu; dùng staging hoặc transaction rollback theo cơ chế DB và có kế hoạch bảo vệ dữ liệu.
+**EXPLAIN ANALYZE executes the query**. For UPDATE/DELETE, the analyze command can actually modify data; use staging or rollback transactions per DB mechanisms with data safeguards.
 
-### 19.4. Index phù hợp trước khi thay ngôn ngữ truy vấn
+### 19.4. Proper Indexes Before Changing Query Language
 
-Nếu JPQL sinh SQL:
+If JPQL generates SQL:
 
 ~~~sql
 select ...
@@ -1551,27 +1551,27 @@ order by placed_at desc, id desc
 limit 20;
 ~~~
 
-thì index **(customer_id, placed_at DESC, id DESC)** có thể giúp rõ rệt. Đổi SELECT đó sang native SQL mà không có index có thể không cải thiện gì.
+then an index on **(customer_id, placed_at DESC, id DESC)** can help noticeably. Switching that SELECT to native SQL without an index may improve nothing.
 
-Tương tự, với JSONB hoặc full-text, lợi ích thường đến từ **operator + index specialized**, không chỉ từ chữ Native SQL. Một câu query native dùng phép toán không có index thích hợp vẫn có thể quét cả bảng.
+Similarly, with JSONB or full-text, benefits usually come from **operators + specialized indexes**, not merely from the label Native SQL. A native query using operators without a suitable index can still scan the entire table.
 
-### 19.5. Cần chú ý caching và flush
+### 19.5. Mind Caching and Flush
 
-Entity query có thể hưởng lợi từ persistence context và second-level cache tùy mapping/provider. DTO query có thể không được cache theo entity identity. Native query cũng có thể khiến provider phải đồng bộ pending changes trước SELECT hoặc chạy query trực tiếp; tùy API/provider mà flush behavior khác.
+Entity queries can benefit from the persistence context and second-level cache depending on mapping/provider. DTO queries may not be cached by entity identity. Native queries may also force the provider to synchronize pending changes before SELECT or execute directly; flush behavior varies by API/provider.
 
-Khi đo, hãy ghi rõ:
+When measuring, specify clearly:
 
-- Query chạy lần đầu hay lặp lại trong cùng EntityManager?
-- Có transaction đọc/ghi và pending changes không?
-- Cache DB đang ấm hay lạnh?
-- Có query cache hay second-level cache riêng?
-- Native DML có cần clear/refresh và chi phí đó đã tính chưa?
+- Is the query running for the first time or repeatedly in the same EntityManager?
+- Is there a read/write transaction and pending changes?
+- Is the DB cache warm or cold?
+- Is there a separate query cache or second-level cache?
+- Does native DML require clear/refresh, and has that cost been counted?
 
-Không so sánh một query đã cache với một query chưa cache rồi kết luận cú pháp SQL là nguyên nhân.
+Do not compare a cached query against an uncached query and blame SQL syntax for the difference.
 
-## 20. Lựa chọn kiến trúc: Native SQL trong repository
+## 20. Architectural Choice: Native SQL in Repositories
 
-Một codebase ổn định thường che chi tiết SQL cụ thể sau một interface có ngữ nghĩa nghiệp vụ.
+A stable codebase usually hides specific SQL details behind an interface with business semantics.
 
 ~~~java
 package com.example.sales.repository;
@@ -1589,7 +1589,7 @@ public interface SalesReportRepository {
 }
 ~~~
 
-Implementation dùng EntityManager:
+Implementation using EntityManager:
 
 ~~~java
 package com.example.sales.repository;
@@ -1639,15 +1639,15 @@ public class NativeSalesReportRepository
 }
 ~~~
 
-Các chú ý:
+Notes:
 
-- **Instant binding** và timestamp mapping cần được xác nhận theo provider/dialect; một số nơi cần OffsetDateTime/Timestamp hoặc chuyển kiểu được kiểm thử.
-- Truy vấn chỉ trả DTO và không cần tất cả managed entity.
-- Giới hạn số hàng được validate ở repository/service, tránh request yêu cầu hàng triệu kết quả.
-- Query được tập trung ở một implementation, có thể đổi cách ánh xạ mà không sửa controller.
-- Nếu service đang dùng tenant scope, phải bổ sung điều kiện tenant/authorization theo model thật.
+- **Instant binding** and timestamp mapping must be verified by provider/dialect; some setups require OffsetDateTime/Timestamp or tested type conversion.
+- The query returns only DTOs and does not need full managed entities.
+- Row limits are validated at the repository/service layer, preventing requests for millions of results.
+- The query is centralized in one implementation, allowing mapping changes without touching the controller.
+- If the service uses tenant scoping, tenant/authorization conditions must be added according to the real model.
 
-Với Spring:
+With Spring:
 
 ~~~java
 @Repository
@@ -1658,11 +1658,11 @@ public class NativeSalesReportRepository implements SalesReportRepository {
 }
 ~~~
 
-**@Repository** là annotation của Spring, không phải JPA. Với Jakarta EE có thể dùng CDI bean thích hợp. Trong dự án thực, tránh định nghĩa cùng class hai lần; đoạn cuối chỉ minh họa annotation cần bổ sung.
+**@Repository** is a Spring annotation, not JPA. With Jakarta EE, an appropriate CDI bean can be used. In a real project, avoid defining the same class twice; the final snippet only illustrates the annotation to add.
 
-### 20.1. Đặt tên method theo kết quả, không theo công nghệ
+### 20.1. Name Methods After Outcomes, Not Technology
 
-Ưu tiên:
+Prefer:
 
 ~~~text
 findTopOrdersPerCustomer()
@@ -1671,7 +1671,7 @@ claimReadyJobs()
 searchProductsByText()
 ~~~
 
-thay vì:
+instead of:
 
 ~~~text
 runNativeSql1()
@@ -1679,11 +1679,11 @@ querySqlSpecial()
 executeSomething()
 ~~~
 
-Tên nghiệp vụ làm rõ contract, còn việc dùng Native SQL là chi tiết implementation có thể thay đổi sau này.
+Business names clarify the contract, while using Native SQL is an implementation detail that can change later.
 
-### 20.2. Tách SQL theo DBMS nếu cần
+### 20.2. Separate SQL by DBMS If Necessary
 
-Nếu sản phẩm hỗ trợ hai database:
+If the product supports two databases:
 
 ~~~text
 SalesReportRepository
@@ -1691,58 +1691,58 @@ SalesReportRepository
   └── SqlServerSalesReportRepository
 ~~~
 
-Mỗi implementation có thể dùng cú pháp tối ưu riêng nhưng cùng trả một DTO contract. Như vậy sự không portable được **cô lập**, không lan khắp application code.
+Each implementation can use optimized dialect-specific syntax while returning the same DTO contract. Thus non-portability is **isolated**, not spread across application code.
 
-Nhưng nếu dự án đã xác định chỉ dùng PostgreSQL, không cần dựng abstraction phức tạp chỉ để phòng trường hợp tưởng tượng sẽ đổi DB. Nên có một chiến lược cân bằng giữa tính di động mong muốn và độ phức tạp hiện tại.
+However, if the project is committed solely to PostgreSQL, do not build complex abstractions just to hedge against an imaginary DB switch. Maintain a balanced strategy between desired portability and current complexity.
 
-## 21. Native SQL hay JDBC, jOOQ, Spring JdbcTemplate?
+## 21. Native SQL vs. JDBC, jOOQ, or Spring JdbcTemplate?
 
-Native SQL qua EntityManager không phải công cụ duy nhất cho SQL trực tiếp:
+Native SQL through EntityManager is not the only tool for direct SQL:
 
-| Công cụ | Mạnh ở đâu | Giới hạn/cân nhắc |
+| Tool | Strengths | Limitations/Considerations |
 |---|---|---|
-| **JPQL / Criteria** | Entity-centric, portable, tận dụng mapping | Một số SQL features khó diễn đạt |
-| **JPA Native SQL** | SQL DB-specific nhưng vẫn qua EntityManager/JPA transaction | Mapping result phức tạp, quản lý cache/context phải cẩn thận |
-| **JDBC** | Kiểm soát PreparedStatement, ResultSet, batching/driver | Nhiều mã quản lý resource và mapping thủ công |
-| **Spring JdbcTemplate** | Giảm boilerplate JDBC trong Spring | Không tự có entity lifecycle của JPA |
-| **jOOQ** | DSL SQL có kiểu và nhiều khả năng DBMS | Thêm thư viện/cách quản lý schema, licensing/tính năng tùy edition |
-| **Stored procedure** | Đặt logic gần database, có thể tối ưu nhiều bước | Khó chuyển DB, cần versioning và quan sát lỗi |
-| **Search/analytics engine** | Full-text, ranking, phân tích dữ liệu lớn theo thiết kế chuyên dụng | Đồng bộ dữ liệu và vận hành hệ thống mới |
+| **JPQL / Criteria** | Entity-centric, portable, leverages mapping | Some SQL features hard to express |
+| **JPA Native SQL** | DB-specific SQL while staying inside EntityManager/JPA transactions | Complex result mapping, careful cache/context management required |
+| **JDBC** | Control over PreparedStatement, ResultSet, batching/driver | Boilerplate resource management and manual mapping |
+| **Spring JdbcTemplate** | Reduces JDBC boilerplate in Spring | No built-in JPA entity lifecycle |
+| **jOOQ** | Typed SQL DSL and extensive DBMS capabilities | Additional library/schema management, edition-dependent licensing/features |
+| **Stored procedures** | Places logic close to database, can optimize multi-step flows | Hard to migrate DBs, requires versioning and error observability |
+| **Search/analytics engines** | Full-text, ranking, large-scale analytics by dedicated design | Data synchronization and operating a new system |
 
-**JPA Native SQL hợp lý** khi ứng dụng đã dùng EntityManager và chỉ có một nhóm query cần SQL thủ công. Nếu phần lớn hệ thống là báo cáo và SQL phức tạp, một SQL-centric tool có thể dễ bảo trì hơn việc cố nhét toàn bộ logic vào JPA.
+**JPA Native SQL makes sense** when the application already uses EntityManager and only a subset of queries need manual SQL. If most of the system consists of reporting and complex SQL, an SQL-centric tool may be easier to maintain than forcing everything into JPA.
 
-### 21.1. Không tự tạo JDBC connection ngoài transaction
+### 21.1. Do Not Open Separate JDBC Connections Outside the Transaction
 
-Một native query qua EntityManager thường sử dụng resource/transaction do provider quản lý. Nếu chuyển sang JDBC trực tiếp, phải bảo đảm connection được lấy từ datasource và enlisted vào transaction thích hợp. Không tự mở một connection khác rồi giả định nó thấy mọi thay đổi chưa commit trong EntityManager.
+A native query via EntityManager typically uses resources/transactions managed by the provider. If switching to direct JDBC, ensure connections are acquired from the datasource and enlisted in the proper transaction. Do not open another connection and assume it sees uncommitted changes in EntityManager.
 
-### 21.2. Không cần dùng native cho mọi thao tác DML
+### 21.2. No Need to Use Native for Every DML Operation
 
-Để cập nhật một Product có @Version, validation và domain events, **managed entity** thường phù hợp hơn. Chọn jOOQ/JdbcTemplate/Native SQL cho mọi update có thể khiến ứng dụng phải tự triển khai lại các quy tắc entity lifecycle và optimistic locking.
+To update a Product with @Version, validation, and domain events, a **managed entity** is usually more suitable. Choosing jOOQ/JdbcTemplate/Native SQL for every update may force the application to reimplement entity lifecycle rules and optimistic locking.
 
-## 22. Kiểm thử Native SQL trên database thật
+## 22. Testing Native SQL Against a Real Database
 
-Native SQL bị ràng buộc với **schema vật lý, dialect, JDBC types, indexes và runtime behavior**, nên kiểm thử tích hợp là tối quan trọng.
+Native SQL is bound to **physical schema, dialect, JDBC types, indexes, and runtime behavior**, making integration testing critical.
 
-### 22.1. Unit test không thay thế integration test
+### 22.1. Unit Tests Do Not Replace Integration Tests
 
-Một unit test mock EntityManager và verify createNativeQuery() đã được gọi có thể giúp kiểm tra flow service nhưng **không xác nhận SQL hợp lệ** trên database.
+A unit test mocking EntityManager and verifying createNativeQuery() was called can test service flow, **but does not verify valid SQL** on the database.
 
-Integration test nên có:
+Integration tests should include:
 
-1. DBMS/version tương đương production, ví dụ PostgreSQL test container nếu production là PostgreSQL.
-2. Migration schema giống deploy thật.
-3. Dữ liệu fixture gồm trường hợp thường gặp và edge cases.
-4. Transaction setup/rollback/cleanup đúng.
-5. Assertion về **giá trị và kiểu kết quả**, không chỉ query không ném exception.
-6. Assertion về số hàng bị ảnh hưởng với native DML.
-7. Trường hợp concurrency khi query dùng locking/upsert.
+1. DBMS/version matching production, such as a PostgreSQL test container if production uses PostgreSQL.
+2. Schema migrations matching real deployment.
+3. Fixture data covering common cases and edge cases.
+4. Proper transaction setup/rollback/cleanup.
+5. Assertions on **result values and types**, not merely that the query throws no exception.
+6. Assertions on affected row counts for native DML.
+7. Concurrency cases when queries use locking/upsert.
 
-### 22.2. Ví dụ test scalar result
+### 22.2. Example Scalar Result Test
 
 ~~~java
 @Test
 void countOrdersReturnsExpectedNumber() {
-    // Fixture đã có đúng ba orders trong database test.
+    // Fixture already has exactly three orders in the test database.
     Number count = (Number) em.createNativeQuery(
         "select count(*) from orders"
     ).getSingleResult();
@@ -1751,9 +1751,9 @@ void countOrdersReturnsExpectedNumber() {
 }
 ~~~
 
-Test giả định JUnit 5, EntityManager được test setup quản lý và database test đã được cô lập, không chứa dữ liệu của test khác.
+The test assumes JUnit 5, EntityManager managed by test setup, and an isolated test database free of data from other tests.
 
-### 22.3. Ví dụ test DTO mapping
+### 22.3. Example DTO Mapping Test
 
 ~~~java
 @Test
@@ -1783,11 +1783,11 @@ void orderReportHasCustomerAndAmount() {
 }
 ~~~
 
-Ở đây **@SuppressWarnings** gắn vào biến cục bộ là Java annotation hợp lệ với phạm vi phù hợp, nhưng cách provider trả kiểu danh sách từ createNativeQuery vẫn cần cast do API không luôn typed. Test thật nên assert thêm **BigDecimal total**, **Instant/date conversion** và trường hợp order không có lines.
+Here **@SuppressWarnings** on a local variable is a valid Java annotation with appropriate scope, though how the provider returns the list type from createNativeQuery still requires casting because the API is not always typed. Real tests should also assert **BigDecimal total**, **Instant/date conversion**, and orders without lines.
 
-### 22.4. Test Native DML và persistence context
+### 22.4. Testing Native DML and the Persistence Context
 
-Một test quan trọng:
+An important test:
 
 ~~~java
 PurchaseOrder managed = em.find(PurchaseOrder.class, orderId);
@@ -1797,64 +1797,64 @@ em.createNativeQuery(
 ).setParameter(1, orderId)
  .executeUpdate();
 
-// Không khẳng định managed.getStatus() đã là CANCELLED.
+// Do not assert managed.getStatus() is already CANCELLED.
 em.refresh(managed);
 assertEquals(OrderStatus.CANCELLED, managed.getStatus());
 ~~~
 
-Thực hiện trong transaction thích hợp. Trước native update, không nên có dirty state của cùng entity có nguy cơ ghi đè sau đó. Sau test, rollback/cleanup phù hợp để không ảnh hưởng các case tiếp theo.
+Execute within an appropriate transaction. Before the native update, there should be no dirty state on the same entity that risks overwriting changes later. Afterward, roll back/clean up properly so subsequent cases are unaffected.
 
-### 22.5. Test cạnh tranh cho UPSERT/SKIP LOCKED
+### 22.5. Concurrency Tests for UPSERT/SKIP LOCKED
 
-Một test chỉ dùng một EntityManager và một transaction **không chứng minh** UPSERT hay locking hoạt động an toàn dưới cạnh tranh.
+A test using a single EntityManager and a single transaction **does not prove** UPSERT or locking works safely under concurrency.
 
-Đối với query nhận job:
+For job-claiming queries:
 
-- Mở hai transactions trên hai connections độc lập.
-- Transaction T1 khóa một nhóm job.
-- T2 chạy SKIP LOCKED và xác nhận không nhận lại job đang bị khóa.
-- Kiểm tra trạng thái sau commit/rollback.
-- Thêm timeout để tránh test treo nếu behavior khác kỳ vọng.
+- Open two transactions on two independent connections.
+- Transaction T1 locks a group of jobs.
+- T2 runs SKIP LOCKED and verifies it does not receive any locked jobs.
+- Check states after commit/rollback.
+- Add timeouts to prevent hanging tests if behavior differs from expectations.
 
-Đối với UPSERT:
+For UPSERT:
 
-- Dùng nhiều transaction chèn/cập nhật cùng unique key.
-- Xác nhận không tạo duplicate row.
-- Kiểm tra semantics ghi đè hay cộng dồn có đúng yêu cầu khi concurrency.
+- Use multiple transactions inserting/updating the same unique key.
+- Verify no duplicate rows are created.
+- Check whether overwrite or accumulation semantics match requirements under concurrency.
 
-Đừng chạy load test kiểu này trên production database với dữ liệu thật.
+Do not run this kind of load test against a production database with real data.
 
-## 23. Những lỗi thường gặp khi chuyển từ JPQL sang Native SQL
+## 23. Common Mistakes When Switching from JPQL to Native SQL
 
-### 23.1. Dùng tên entity thay cho tên bảng
+### 23.1. Using Entity Name Instead of Table Name
 
 ~~~sql
 select * from PurchaseOrder
 ~~~
 
-Trong JPQL **PurchaseOrder** là entity; SQL thật ở ví dụ phải truy vấn **orders**. Không phải DB nào cũng có bảng tên PurchaseOrder.
+In JPQL **PurchaseOrder** is the entity; actual SQL in the example must query **orders**. Not every DB has a table named PurchaseOrder.
 
-### 23.2. Dùng tên property thay tên cột vật lý
+### 23.2. Using Property Name Instead of Physical Column Name
 
 ~~~sql
 select orderNumber from orders
 ~~~
 
-Trong schema, cột là **order_number**, không phải orderNumber. Cần đối chiếu DDL và @Column/@JoinColumn.
+In the schema, the column is **order_number**, not orderNumber. Check DDL and @Column/@JoinColumn.
 
-### 23.3. Thiếu cột khi ánh xạ entity result
+### 23.3. Missing Columns When Mapping Entity Results
 
 ~~~sql
 select id, order_number from orders
 ~~~
 
-không đủ để provider hydrate entity PurchaseOrder đầy đủ theo mapping có status, version, customer_id và placed_at. Nếu chỉ cần hai trường, dùng scalar/DTO, đừng ánh xạ partial result vào managed entity.
+is insufficient for the provider to hydrate a complete PurchaseOrder entity per a mapping containing status, version, customer_id, and placed_at. If only two fields are needed, use scalar/DTO; do not map partial results into managed entities.
 
-### 23.4. SELECT * qua JOIN có tên cột trùng
+### 23.4. SELECT * Across JOINs with Duplicate Column Names
 
-SELECT * FROM orders JOIN customers tạo nhiều id, gây mapping ambiguity. Chỉ chọn cột cần thiết, alias tường minh, hoặc chọn o.* khi resultClass là PurchaseOrder.
+SELECT * FROM orders JOIN customers creates multiple id columns, causing mapping ambiguity. Select only required columns, use explicit aliases, or select o.* when resultClass is PurchaseOrder.
 
-### 23.5. Ép native COUNT trực tiếp về Long
+### 23.5. Casting Native COUNT Directly to Long
 
 ~~~java
 Long total = (Long) em.createNativeQuery(
@@ -1862,159 +1862,159 @@ Long total = (Long) em.createNativeQuery(
 ).getSingleResult();
 ~~~
 
-có thể gặp ClassCastException tùy JDBC type/provider. Nhận **Number** rồi chuyển có kiểm soát.
+can hit ClassCastException depending on JDBC type/provider. Receive **Number** and convert in a controlled manner.
 
-### 23.6. Dùng :name và tưởng mọi provider đều hỗ trợ
+### 23.6. Using :name and Assuming All Providers Support It
 
-Named parameter rất phổ biến trong Hibernate native queries, nhưng tính portable của native SQL parameter binding không giống JPQL. Nếu dự án có nhiều provider, dùng hình thức đã được chuẩn và runtime xác nhận.
+Named parameters are common in Hibernate native queries, but native SQL parameter binding portability is not identical to JPQL. If the project spans multiple providers, use forms confirmed by the standard and runtime.
 
-### 23.7. Ghép input vào WHERE hoặc ORDER BY
+### 23.7. Concatenating Input into WHERE or ORDER BY
 
-Value phải bind; identifier/sort direction phải chọn từ whitelist. Một query “chỉ SELECT” vẫn có thể bị SQL injection và gây lộ dữ liệu hoặc làm hệ thống tốn tài nguyên.
+Values must be bound; identifiers/sort directions must be chosen from a whitelist. A “SELECT-only” query can still suffer SQL injection and leak data or exhaust system resources.
 
-### 23.8. Native UPDATE mà quên EntityManager đang giữ entity cũ
+### 23.8. Running Native UPDATE While Forgetting EntityManager Holds Stale Entities
 
-Native DML không tự làm object managed đang có được refresh. Nếu không clear/refresh đúng lúc, code Java có thể đọc state cũ hoặc ghi đè bằng flush sau.
+Native DML does not automatically refresh existing managed objects. Without timely clear/refresh, Java code may read stale state or overwrite changes on a subsequent flush.
 
-### 23.9. Native DML không tự gọi lifecycle callbacks
+### 23.9. Native DML Does Not Automatically Trigger Lifecycle Callbacks
 
-Không kỳ vọng @PreUpdate/@PostUpdate, @PreRemove/@PostRemove, cascade/orphanRemoval và Bean Validation được áp dụng giống khi thao tác từng entity. Database constraints vẫn bảo vệ dữ liệu nhưng không thay thế toàn bộ business invariants.
+Do not expect @PreUpdate/@PostUpdate, @PreRemove/@PostRemove, cascade/orphanRemoval, and Bean Validation to apply as when manipulating individual entities. Database constraints still protect data, but do not replace all business invariants.
 
-### 23.10. Quên @Version trong SQL bulk
+### 23.10. Forgetting @Version in Bulk SQL
 
-Native UPDATE không tự tăng version theo JPA optimistic locking. Nếu không xử lý, transaction khác có thể không phát hiện một số xung đột. Sử dụng version predicate và increment khi phù hợp, hoặc quay lại managed entity.
+Native UPDATE does not automatically increment version for JPA optimistic locking. If unhandled, concurrent transactions may miss conflicts. Use a version predicate and increment where appropriate, or fall back to managed entities.
 
-### 23.11. Nhầm flush với commit
+### 23.11. Confusing Flush with Commit
 
-Gọi em.flush() trước native SQL giúp đồng bộ pending changes trong cùng transaction, **không xác nhận chúng đã commit**. Rollback vẫn có thể hoàn tác DML và transaction khác chưa chắc thấy thay đổi theo isolation.
+Calling em.flush() before native SQL synchronizes pending changes within the same transaction; **it does not confirm they are committed**. A rollback can still undo DML, and other transactions may not see changes depending on isolation.
 
-### 23.12. SQL tốt trên H2 nhưng thất bại trên PostgreSQL
+### 23.12. SQL Works on H2 but Fails on PostgreSQL
 
-H2 có parser, types, optimizer và khả năng tương thích khác DBMS đích. Native CTE/window/JSON/upsert rất dễ phụ thuộc dialect. Test trên đúng DBMS/version production hoặc test container tương đương.
+H2 differs in parser, types, optimizer, and compatibility from the target DBMS. Native CTE/window/JSON/upsert queries easily depend on dialect. Test on the exact production DBMS/version or an equivalent test container.
 
-### 23.13. Sai kiểu timestamp, UUID, JSON hoặc array
+### 23.13. Incorrect Timestamp, UUID, JSON, or Array Types
 
-JDBC driver có thể trả Timestamp, OffsetDateTime, PGobject hoặc dạng array khác mong đợi. **@ColumnResult(type=...) không làm mọi phép chuyển đổi tự động portable**. Kiểm tra mapping và converter theo provider/dialect.
+JDBC drivers may return Timestamp, OffsetDateTime, PGobject, or unexpected array forms. **@ColumnResult(type=...) does not make every conversion automatically portable**. Check mappings and converters per provider/dialect.
 
-### 23.14. JOIN nhiều collection làm tổng bị nhân đôi
+### 23.14. Joining Multiple Collections Doubles Totals
 
-Nếu join order_lines với promotions theo hai quan hệ một-nhiều, **sum(line_amount)** có thể bị nhân theo số promotions. Vấn đề nằm ở cardinality JOIN, không phải JPA hay Native SQL tự làm sai phép cộng. Cần aggregate trước hoặc tách query.
+If joining order_lines with promotions across two one-to-many relationships, **sum(line_amount)** can be multiplied by the number of promotions. The issue lies in JOIN cardinality, not JPA or Native SQL miscalculating addition. Aggregate beforehand or split queries.
 
-### 23.15. Recursive CTE chạy mãi khi dữ liệu có cycle
+### 23.15. Recursive CTE Loops Forever When Data Has Cycles
 
-Nếu hierarchy parent_id có chu trình, UNION ALL recursion có thể không dừng đúng. Cần ràng buộc dữ liệu, cycle detection hoặc độ sâu tối đa phù hợp.
+If the parent_id hierarchy contains a cycle, UNION ALL recursion may fail to terminate properly. Data constraints, cycle detection, or appropriate maximum depth limits are required.
 
-### 23.16. JOIN/CTE/window chạy chậm dù chỉ trả vài dòng
+### 23.16. JOIN/CTE/Window Runs Slowly Despite Returning Few Rows
 
-SQL có thể quét, sort và aggregate rất nhiều rows trước LIMIT. Hãy xem EXPLAIN, indexes và điều kiện pushdown, không chỉ nhìn result size.
+SQL may scan, sort, and aggregate huge row counts before LIMIT. Inspect EXPLAIN, indexes, and predicate pushdown, not just the result size.
 
-### 23.17. Phân trang sau JOIN làm sai đơn vị page
+### 23.17. Paginating After a JOIN Distorts Page Units
 
-Một order có 10 lines sẽ tạo 10 hàng khi JOIN. LIMIT 20 trên kết quả phẳng không có nghĩa lấy 20 orders. Nếu API phân trang Orders, cần page root IDs trước rồi lấy lines/aggregate phù hợp.
+One order with 10 lines produces 10 rows when joined. LIMIT 20 on the flattened result does not mean 20 orders. If the API paginates Orders, page root IDs first, then fetch lines/aggregates accordingly.
 
-### 23.18. Native DELETE vướng FK
+### 23.18. Native DELETE Hits FK Constraints
 
-Một SQL DELETE parent có thể bị FK chặn vì provider không áp dụng cascade REMOVE của entity mapping. Cần chọn lộ trình xóa theo business lifecycle hoặc DB cascade được thiết kế rõ, không tắt constraint vô điều kiện.
+A SQL DELETE on a parent may be blocked by an FK because the provider does not apply entity mapping cascade REMOVE. Choose a deletion path following the business lifecycle or explicitly designed DB cascades; do not disable constraints unconditionally.
 
-### 23.19. ResultSet mapping bị sai alias
+### 23.19. ResultSet Mapping Uses Wrong Alias
 
-SQL đổi alias **total_amount** thành **amount**, nhưng @ColumnResult vẫn khai báo total_amount. Query có thể ném lỗi hoặc mapping sai. Test phải kiểm tra alias và chữ ký constructor.
+SQL changes alias **total_amount** to **amount**, while @ColumnResult still declares total_amount. The query may throw an error or map incorrectly. Tests must verify aliases and constructor signatures.
 
-### 23.20. Dùng native vì nghĩ nó luôn nhanh hơn
+### 23.20. Using Native Because of Assuming It Is Always Faster
 
-Nếu JPQL DTO sinh cùng hình dạng SQL và có index tốt, native query có thể không đem lại lợi ích. Đừng đánh đổi portability và vòng đời entity nếu không có yêu cầu hoặc phép đo thực.
+If a JPQL DTO generates the same SQL shape with good indexes, a native query may offer no benefit. Do not trade away portability and entity lifecycle without a real requirement or measurement.
 
-## 24. Tình huống quyết định theo yêu cầu sản phẩm
+## 24. Decision Scenarios by Product Requirement
 
-### 24.1. Màn hình CRUD sản phẩm
+### 24.1. Product CRUD Screen
 
-Yêu cầu: hiển thị 20 Product có status ACTIVE, phân trang theo price và cho phép sửa Product đã chọn.
+Requirement: display 20 ACTIVE Products, paginated by price, allowing edits to a selected Product.
 
-**Đề xuất:** dùng **JPQL DTO** cho danh sách và **managed Product** cho thao tác sửa. Native SQL chỉ có ích nếu SQL provider sinh có vấn đề cụ thể đã đo được hoặc cần operator DB riêng.
+**Recommendation:** use **JPQL DTO** for the list and **managed Product** for editing. Native SQL is only useful if provider-generated SQL has a specific measured problem or needs DB-specific operators.
 
-**Lý do:** filter, order, DTO và update entity đều nằm trong khả năng bình thường của JPA. Dùng SQL native từ đầu làm tăng phụ thuộc tên cột mà chưa giải quyết vấn đề đặc biệt nào.
+**Reason:** filtering, sorting, DTOs, and entity updates are standard JPA strengths. Using native SQL from the start increases column-name coupling without solving any special problem.
 
-### 24.2. Báo cáo ba đơn hàng gần nhất cho mỗi khách hàng
+### 24.2. Report of Three Latest Orders per Customer
 
-Yêu cầu: top 3 **theo từng Customer**, không phải top 3 toàn hệ.
+Requirement: top 3 **per Customer**, not top 3 system-wide.
 
-**Đề xuất:** xem JPQL/HQL version hiện tại có hỗ trợ window function/subquery thích hợp không. Nếu không hoặc query trở nên phức tạp, dùng **Native SQL ROW_NUMBER() OVER (PARTITION BY customer_id ...)**.
+**Recommendation:** check if the current JPQL/HQL version supports window functions/subqueries appropriately. If not, or if the query becomes convoluted, use **Native SQL ROW_NUMBER() OVER (PARTITION BY customer_id ...)**.
 
-**Lý do:** đây là một truy vấn phân tích theo partition, không thể giải quyết bằng setMaxResults(3) của toàn query.
+**Reason:** this is a partitioned analytical query, which cannot be solved with query-wide setMaxResults(3).
 
-### 24.3. Tìm descendants của một category sâu bất kỳ
+### 24.3. Finding Descendants of an Arbitrary-Depth Category
 
-Yêu cầu: cây danh mục có thể sâu 10–30 cấp, cần lấy tất cả descendants trong một request.
+Requirement: category tree may be 10–30 levels deep; all descendants are needed in one request.
 
-**Đề xuất:** **recursive CTE** là ứng viên mạnh nếu DB hỗ trợ. So sánh với phương án mô hình hóa closure table/materialized path khi truy vấn hierarchy có tần suất rất cao.
+**Recommendation:** **recursive CTE** is a strong candidate if supported by the DB. Compare against modeling closure tables/materialized paths when hierarchy queries occur at very high frequency.
 
-**Lý do:** lặp nhiều lần em.find()/JPQL theo từng cấp tạo nhiều round-trip và có thể gây N+1; recursive SQL diễn đạt trực tiếp quan hệ liên tiếp.
+**Reason:** looping em.find()/JPQL per level incurs multiple round-trips and can cause N+1; recursive SQL expresses transitive relationships directly.
 
-### 24.4. Tìm kiếm nội dung có relevance và ngôn ngữ
+### 24.4. Content Search with Relevance and Language Support
 
-Yêu cầu: tìm kiếm 10.000.000 bài viết, ranking theo full-text và highlight.
+Requirement: search 10,000,000 articles with full-text ranking and highlighting.
 
-**Đề xuất:** xem full-text capability của DB với index specialized, hoặc search engine độc lập nếu quy mô/chức năng yêu cầu. Native SQL giúp sử dụng các operator/function riêng DB khi phù hợp.
+**Recommendation:** evaluate DB full-text capabilities with specialized indexes, or an independent search engine if scale/features demand it. Native SQL allows using DB-specific operators/functions where appropriate.
 
-**Lý do:** LIKE trên tên bài viết không tương đương truy vấn full-text có stemming/ranking. Tuy nhiên cần cân nhắc đặc điểm ngôn ngữ tiếng Việt và indexing thực.
+**Reason:** LIKE on article titles is not equivalent to full-text search with stemming/ranking. However, Vietnamese language characteristics and actual indexing must be weighed.
 
-### 24.5. Cập nhật một Order có validation và event
+### 24.5. Updating an Order with Validation and Events
 
-Yêu cầu: Order chỉ được hủy khi chưa giao hàng, phải tăng @Version, ghi audit và phát event sau commit.
+Requirement: an Order can only be cancelled before shipping, must increment @Version, record an audit, and emit an event after commit.
 
-**Đề xuất:** ưu tiên **load managed Order rồi gọi domain method** trong transaction; không dùng Native UPDATE chỉ vì nó ít dòng Java.
+**Recommendation:** prefer **loading the managed Order and calling its domain method** inside a transaction; do not use Native UPDATE merely because it takes fewer lines of Java.
 
-**Lý do:** Native UPDATE bỏ qua nhiều lifecycle behaviors. Nếu dùng batch native cho yêu cầu lớn, phải thiết kế lại toàn bộ invariants/audit/version/outbox.
+**Reason:** Native UPDATE bypasses many lifecycle behaviors. If batch native SQL is used for large volumes, all invariants/auditing/versioning/outbox logic must be redesigned manually.
 
-### 24.6. Import 2 triệu dòng từ staging
+### 24.6. Importing 2 Million Rows from Staging
 
-Yêu cầu: nạp hàng loạt vào bảng nghiệp vụ, deduplicate theo unique key, không cần materialize từng entity vào JVM.
+Requirement: bulk load into a business table, deduplicate by unique key, without materializing every entity in the JVM.
 
-**Đề xuất:** xem **INSERT ... SELECT**, MERGE/UPSERT hoặc cơ chế bulk load của DB, kết hợp transaction và kiểm soát idempotency.
+**Recommendation:** consider **INSERT ... SELECT**, MERGE/UPSERT, or DB bulk load mechanisms, combined with transactions and idempotency controls.
 
-**Lý do:** gọi em.persist cho hai triệu object có thể tốn memory và round-trip; database có những công cụ set-based hiệu quả hơn. Nhưng không bỏ qua validation, constraints và reconciliation.
+**Reason:** calling em.persist for two million objects can exhaust memory and round-trips; databases provide more efficient set-based tools. However, do not skip validation, constraints, and reconciliation.
 
-### 24.7. Hai backend database khác nhau
+### 24.7. Two Different Database Backends
 
-Yêu cầu: sản phẩm buộc chạy trên PostgreSQL và Oracle mà không duy trì hai code paths.
+Requirement: the product must run on both PostgreSQL and Oracle without maintaining two code paths.
 
-**Đề xuất:** ưu tiên JPQL/Criteria hoặc những khả năng portable. Nếu buộc native, cô lập query vào một interface với implementation cho từng dialect và test chéo.
+**Recommendation:** prefer JPQL/Criteria or portable capabilities. If forced to use native SQL, isolate queries behind an interface with per-dialect implementations and cross-test.
 
-**Lý do:** câu native chỉ phụ thuộc SQL chuẩn ở mức đơn giản có thể chạy cả hai, nhưng recursive syntax, JSON, upsert, timestamp và pagination đều dễ khác nhau.
+**Reason:** simple standard-SQL native queries may run on both, but recursive syntax, JSON, upsert, timestamps, and pagination easily diverge.
 
-### 24.8. Claim job giữa nhiều worker
+### 24.8. Claiming Jobs Across Multiple Workers
 
-Yêu cầu: 10 worker lấy job sẵn sàng từ cùng một DB mà không cùng nhận một job.
+Requirement: 10 workers pick up ready jobs from the same DB without claiming the same job.
 
-**Đề xuất:** cân nhắc transaction + pessimistic lock của JPA nếu đủ. Khi cần semantics **SKIP LOCKED/RETURNING**, native SQL với retry/idempotency có thể phù hợp hơn.
+**Recommendation:** consider JPA transactions + pessimistic locks if sufficient. When **SKIP LOCKED/RETURNING** semantics are needed, native SQL with retry/idempotency may fit better.
 
-**Lý do:** yêu cầu concurrency và lock semantics cụ thể; không chỉ là SELECT danh sách thông thường.
+**Reason:** specific concurrency and lock semantics are required, not just an ordinary list SELECT.
 
-### 24.9. Lấy dữ liệu từ view của hệ thống cũ
+### 24.9. Reading Data from a Legacy System View
 
-Yêu cầu: legacy DB có view đã định nghĩa logic nhiều bảng và được dùng bởi nhiều ứng dụng.
+Requirement: a legacy DB has a view defining multi-table logic used by several applications.
 
-**Đề xuất:** Native SQL từ view hoặc mapping read-only entity lên view khi có ID ổn định và được phép.
+**Recommendation:** Native SQL from the view, or mapping a read-only entity to the view when a stable ID exists and is permitted.
 
-**Lý do:** giữ hợp đồng SQL đã được DBA quản trị có thể giảm duplication, nhưng vẫn cần quản lý schema migration, privileges và version của view.
+**Reason:** keeping a DBA-managed SQL contract reduces duplication, though schema migrations, privileges, and view versions still require management.
 
-### 24.10. Truy vấn entity theo primary key
+### 24.10. Querying an Entity by Primary Key
 
-Yêu cầu: lấy Order #100 và sửa status.
+Requirement: fetch Order #100 and update its status.
 
-**Đề xuất:** **em.find(PurchaseOrder.class, 100L)** hoặc repository tương đương, không cần native.
+**Recommendation:** **em.find(PurchaseOrder.class, 100L)** or an equivalent repository method; no native SQL needed.
 
-**Lý do:** identity map, managed entity, optimistic locking và lifecycle đã được ORM giải quyết tốt. Dùng SQL native cho một lookup ID đơn giản thường chỉ tăng rủi ro.
+**Reason:** identity map, managed entities, optimistic locking, and lifecycle are already well handled by ORM. Using native SQL for a simple ID lookup typically only increases risk.
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-### Bài 1: Chọn JPQL hay Native SQL
+### Exercise 1: Choosing JPQL or Native SQL
 
-Yêu cầu: tìm tất cả Order có status PAID và placedAt trong một khoảng thời gian, sắp xếp theo thời gian mới nhất.
+Requirement: find all Orders with status PAID and placedAt within a time range, sorted newest first.
 
-**Câu hỏi:** Có lý do bắt buộc Native SQL không?
+**Question:** Is there a compelling reason for Native SQL?
 
-**Gợi ý:** Không. Đây là lọc/sort thông thường:
+**Hint:** No. This is standard filtering/sorting:
 
 ~~~jpql
 select o
@@ -2025,17 +2025,17 @@ where o.status = :status
 order by o.placedAt desc, o.id desc
 ~~~
 
-JPQL hoặc DTO projection là lựa chọn mặc định hợp lý.
+JPQL or DTO projection is the sensible default choice.
 
-### Bài 2: Top N cho mỗi khách hàng
+### Exercise 2: Top N per Customer
 
-Yêu cầu: mỗi customer chỉ lấy 2 đơn có placedAt mới nhất.
+Requirement: retrieve only the 2 most recent orders (by placedAt) for each customer.
 
-**Câu hỏi:** Vì sao **setMaxResults(2)** không đủ?
+**Question:** Why is **setMaxResults(2)** insufficient?
 
-**Gợi ý:** Nó giới hạn **toàn tập kết quả** xuống hai hàng, không giới hạn **mỗi group customer**. Có thể dùng ROW_NUMBER() OVER(PARTITION BY customer_id ORDER BY placed_at DESC, id DESC) trong native SQL khi provider không hỗ trợ diễn đạt phù hợp.
+**Hint:** It limits the **entire result set** to two rows, not **per customer group**. You can use ROW_NUMBER() OVER(PARTITION BY customer_id ORDER BY placed_at DESC, id DESC) in native SQL when the provider does not support a suitable expression.
 
-### Bài 3: Scalar COUNT và Java type
+### Exercise 3: Scalar COUNT and Java Type
 
 ~~~java
 Long n = (Long) em.createNativeQuery(
@@ -2043,11 +2043,11 @@ Long n = (Long) em.createNativeQuery(
 ).getSingleResult();
 ~~~
 
-**Câu hỏi:** Có chắc code portable không?
+**Question:** Is this code guaranteed to be portable?
 
-**Gợi ý:** Không. JDBC/provider có thể trả một kiểu Number khác Long. Đọc Number rồi convert có kiểm soát; với count rất lớn cần kiểm tra overflow.
+**Hint:** No. JDBC/provider may return a Number type other than Long. Read as Number and convert in a controlled manner; for very large counts, check for overflow.
 
-### Bài 4: Result entity thiếu cột
+### Exercise 4: Entity Result Missing Columns
 
 ~~~java
 em.createNativeQuery(
@@ -2056,11 +2056,11 @@ em.createNativeQuery(
 );
 ~~~
 
-**Câu hỏi:** Có nên dùng kiểu result này để lấy tóm tắt hai field không?
+**Question:** Should this result style be used to fetch a two-field summary?
 
-**Gợi ý:** Không. PurchaseOrder còn các mapped fields khác. Dùng DTO/scalar result, hoặc SELECT đầy đủ các cột cần cho entity result nếu thực sự cần managed entity.
+**Hint:** No. PurchaseOrder has other mapped fields. Use a DTO/scalar result, or SELECT all columns needed for an entity result if a managed entity is genuinely required.
 
-### Bài 5: Native query JOIN và alias
+### Exercise 5: Native Query JOIN and Aliases
 
 ~~~sql
 select *
@@ -2068,11 +2068,11 @@ from orders o
 join customers c on c.id = o.customer_id;
 ~~~
 
-**Câu hỏi:** Rủi ro gì khi ánh xạ entity result?
+**Question:** What is the risk when mapping an entity result?
 
-**Gợi ý:** Hai bảng đều có **id** và những cột có tên trùng. Chọn o.* cho PurchaseOrder result, hoặc alias rõ rồi dùng SqlResultSetMapping.
+**Hint:** Both tables have **id** and duplicate column names. Select o.* for a PurchaseOrder result, or alias explicitly and use SqlResultSetMapping.
 
-### Bài 6: Query parameter an toàn
+### Exercise 6: Safe Query Parameters
 
 Code:
 
@@ -2081,9 +2081,9 @@ String sql = "select * from orders where order_number = '" +
              input + "'";
 ~~~
 
-**Yêu cầu:** sửa.
+**Task:** fix it.
 
-**Gợi ý:**
+**Hint:**
 
 ~~~java
 Query q = em.createNativeQuery(
@@ -2092,17 +2092,17 @@ Query q = em.createNativeQuery(
 q.setParameter(1, input);
 ~~~
 
-Bind values thay vì nối trực tiếp; kiểm tra quyền truy cập Order sau khi đọc.
+Bind values instead of concatenating directly; check Order access permissions after reading.
 
-### Bài 7: Dynamic ORDER BY
+### Exercise 7: Dynamic ORDER BY
 
-API nhận **sortField** từ client. Developer nối thẳng sortField vào ORDER BY SQL.
+An API receives **sortField** from the client. A developer concatenates sortField directly into SQL ORDER BY.
 
-**Câu hỏi:** Vì sao không thể chỉ bind sortField như value?
+**Question:** Why can't sortField simply be bound as a value?
 
-**Gợi ý:** Identifier SQL không được thay bằng một bind value thông thường. Dùng allowlist **date → placed_at, number → order_number, default → id**, và allowlist direction ASC/DESC.
+**Hint:** SQL identifiers cannot be replaced by an ordinary bound value. Use an allowlist **date → placed_at, number → order_number, default → id**, and an allowlist for direction ASC/DESC.
 
-### Bài 8: SQL native cập nhật dữ liệu đang managed
+### Exercise 8: Native SQL Updating Managed Data
 
 ~~~java
 PurchaseOrder o = em.find(PurchaseOrder.class, id);
@@ -2112,161 +2112,161 @@ em.createNativeQuery(
  .executeUpdate();
 ~~~
 
-**Câu hỏi:** Có chắc **o.getStatus() == PAID** ngay sau đó?
+**Question:** Is **o.getStatus() == PAID** guaranteed immediately afterward?
 
-**Gợi ý:** Không. Native DML không tự đồng bộ managed entity. Cần quản lý pending state, refresh/clear phù hợp và tính đến version.
+**Hint:** No. Native DML does not automatically synchronize managed entities. Manage pending state, refresh/clear appropriately, and account for version.
 
-### Bài 9: Tăng version
+### Exercise 9: Incrementing Version
 
-Order có @Version long version=4. Native UPDATE chỉ set status.
+An Order has @Version long version=4. Native UPDATE only sets status.
 
-**Câu hỏi:** Điều gì có thể bị phá vỡ?
+**Question:** What can break?
 
-**Gợi ý:** Optimistic locking có thể không phát hiện thay đổi vì version không tăng. Nếu buộc native, dùng WHERE version=? và SET version=version+1 theo semantics domain, đồng thời xử lý managed entity stale và audit.
+**Hint:** Optimistic locking may fail to detect changes because version was not incremented. If forced to use native SQL, use WHERE version=? and SET version=version+1 per domain semantics, while handling stale managed entities and auditing.
 
-### Bài 10: CTE recursive có cycle
+### Exercise 10: Recursive CTE with Cycles
 
-Bảng category cha–con do dữ liệu lỗi tạo A→B→C→A.
+A parent–child category table has corrupted data creating A→B→C→A.
 
-**Câu hỏi:** Recursive UNION ALL có thể gặp vấn đề gì?
+**Question:** What issue can recursive UNION ALL encounter?
 
-**Gợi ý:** Lặp lại cùng nhóm rows cho tới khi DB giới hạn hoặc quá tải. Cần ngăn cycle ở write path, kiểm tra visited path hoặc cơ chế CYCLE/độ sâu tùy DB.
+**Hint:** Repeating the same set of rows until DB limits or overload occur. Prevent cycles on the write path, track visited paths, or use DB-specific CYCLE/depth mechanisms.
 
-### Bài 11: JSONB index
+### Exercise 11: JSONB Index
 
-Native query lọc **attributes ->> 'color' = 'black'**, nhưng một GIN index chung trên attributes không được optimizer dùng.
+A native query filters **attributes ->> 'color' = 'black'**, yet a general GIN index on attributes is not used by the optimizer.
 
-**Câu hỏi:** Có phải native query sai?
+**Question:** Is the native query wrong?
 
-**Gợi ý:** Không nhất thiết. Index phải phù hợp operator. Có thể cân nhắc expression index trên **(attributes ->> 'color')**, index operator class khác hoặc truy vấn theo containment @> khi semantics tương đương.
+**Hint:** Not necessarily. The index must match the operator. Consider an expression index on **(attributes ->> 'color')**, another index operator class, or a containment query @> when semantics are equivalent.
 
-### Bài 12: Full-text search
+### Exercise 12: Full-Text Search
 
-Ứng dụng dùng LIKE '%java%' để tìm 10 triệu bài có ranking.
+An application uses LIKE '%java%' to search 10 million articles with ranking.
 
-**Câu hỏi:** Những giới hạn của LIKE là gì?
+**Question:** What are the limitations of LIKE?
 
-**Gợi ý:** Không có ranking/lexical analysis đầy đủ, có thể khó dùng index B-tree cho leading wildcard. Native full-text DB operator hoặc search engine có thể phù hợp nếu requirement thực sự cần.
+**Hint:** No ranking or full lexical analysis, and a leading wildcard struggles to use standard B-tree indexes. Native DB full-text operators or a search engine may be appropriate if requirements truly demand it.
 
-### Bài 13: UPSERT và duplicate retry
+### Exercise 13: UPSERT and Duplicate Retries
 
-Một job gửi cùng kết quả doanh thu tháng hai lần do retry. Câu SQL dùng ON CONFLICT DO UPDATE nhưng UPDATE đặt amount = amount + excluded.amount.
+A job sends the same monthly revenue result twice due to a retry. The SQL uses ON CONFLICT DO UPDATE with UPDATE setting amount = amount + excluded.amount.
 
-**Câu hỏi:** Kết quả có còn idempotent không?
+**Question:** Is the result still idempotent?
 
-**Gợi ý:** Không; retry có thể cộng đôi. Cần thiết kế event/process ID deduplication, hoặc ghi đè snapshot total theo công thức nghiệp vụ phù hợp. Upsert chỉ giúp tránh trùng hàng theo unique key, không tự đảm bảo toàn bộ operation idempotent.
+**Hint:** No; a retry can double-count. Design event/process ID deduplication, or overwrite a snapshot total per suitable business formulas. Upsert only prevents duplicate rows by unique key; it does not automatically make the entire operation idempotent.
 
-### Bài 14: Cascade
+### Exercise 14: Cascade
 
-Order có nhiều OrderLine với CascadeType.REMOVE ở Java. Team chạy:
+Order has many OrderLines with CascadeType.REMOVE in Java. The team runs:
 
 ~~~sql
 delete from orders where id = ?;
 ~~~
 
-**Câu hỏi:** Các OrderLine có tự được JPA cascade REMOVE không?
+**Question:** Are OrderLines automatically cascade-removed by JPA?
 
-**Gợi ý:** Không. Native DELETE không gọi em.remove(order), nên JPA lifecycle cascade không tự chạy. DB có thể từ chối vì FK hoặc xóa theo ON DELETE CASCADE nếu đã cấu hình; phải xác định cơ chế mong muốn.
+**Hint:** No. Native DELETE does not call em.remove(order), so JPA lifecycle cascade does not run automatically. The DB may reject due to FK or delete via ON DELETE CASCADE if configured; determine the intended mechanism.
 
-### Bài 15: Flush trước native SELECT
+### Exercise 15: Flush Before Native SELECT
 
-Trong cùng transaction, code sửa Product.price của managed entity rồi chạy native SELECT tính SUM(price) từ bảng products.
+Within the same transaction, code modifies Product.price on a managed entity and then runs a native SELECT calculating SUM(price) from the products table.
 
-**Câu hỏi:** Tại sao kết quả native có thể không như trạng thái Java?
+**Question:** Why might the native result not match Java state?
 
-**Gợi ý:** UPDATE có thể chưa được flush. Nếu SQL cần thấy pending changes, gọi em.flush() trong transaction đã tham gia trước SELECT; vẫn chưa có commit.
+**Hint:** The UPDATE may not be flushed yet. If SQL must see pending changes, call em.flush() within the joined transaction before SELECT; still uncommitted.
 
-### Bài 16: Kiểm tra báo cáo GROUP BY
+### Exercise 16: Verifying GROUP BY Reports
 
-Một report JOIN OrderLine và Promotion vào cùng Order rồi SUM(lineAmount). Với 3 lines và 2 promotions, tổng gấp đôi.
+A report joins OrderLine and Promotion onto the same Order and runs SUM(lineAmount). With 3 lines and 2 promotions, the total doubles.
 
-**Câu hỏi:** Vấn đề do Native SQL hay do cardinality?
+**Question:** Is the problem caused by Native SQL or cardinality?
 
-**Gợi ý:** Do quan hệ JOIN nhân số hàng. Aggregate lines trước khi join promotions hoặc tách hai query/CTE. SUM(DISTINCT lineAmount) không luôn đúng khi có hai line hợp lệ cùng giá.
+**Hint:** By JOIN relationship row multiplication. Aggregate lines before joining promotions or split into two queries/CTEs. SUM(DISTINCT lineAmount) is not always right when two valid lines share the same price.
 
-### Bài 17: Chọn tool
+### Exercise 17: Choosing Tools
 
-Một ứng dụng có 90% workload là SQL analytics nhiều CTE/window, chỉ 10% CRUD entity.
+An application's workload is 90% SQL analytics with heavy CTEs/window functions and only 10% entity CRUD.
 
-**Câu hỏi:** Có nhất thiết dùng EntityManager Native SQL cho mọi truy vấn?
+**Question:** Is EntityManager Native SQL mandatory for every query?
 
-**Gợi ý:** Không. Cân nhắc một SQL-centric tool như jOOQ/JdbcTemplate/JDBC cho analytics, giữ JPA cho entity domain nếu vẫn có lợi. Chọn theo khả năng mapping, transaction và đội ngũ.
+**Hint:** No. Consider an SQL-centric tool like jOOQ/JdbcTemplate/JDBC for analytics, keeping JPA for the entity domain if still beneficial. Choose based on mapping needs, transactions, and team expertise.
 
-### Bài 18: Tính di động
+### Exercise 18: Portability
 
-Dự án viết ON CONFLICT cho PostgreSQL rồi chuyển sang SQL Server.
+A project writes ON CONFLICT for PostgreSQL and later migrates to SQL Server.
 
-**Câu hỏi:** Có thể giữ nguyên query không?
+**Question:** Can the query be kept unchanged?
 
-**Gợi ý:** Không. Cần phương án upsert tương ứng với semantics và concurrency của SQL Server, cũng như integration tests riêng. Đặt query trong repository abstraction sẽ giúp cô lập khác biệt.
+**Hint:** No. An equivalent upsert approach matching SQL Server's semantics and concurrency is needed, along with dedicated integration tests. Placing queries behind a repository abstraction helps isolate differences.
 
-### Bài 19: Phân trang báo cáo
+### Exercise 19: Report Pagination
 
-Một query SELECT Order JOIN OrderLine trả về hàng theo từng line. API dùng LIMIT 20 rồi group thành OrderDetail.
+A query SELECT Order JOIN OrderLine returns one row per line. The API uses LIMIT 20 and then groups into OrderDetail.
 
-**Câu hỏi:** Vì sao trang có thể chỉ chứa 2 Order?
+**Question:** Why might a page contain only 2 Orders?
 
-**Gợi ý:** 20 hàng JOIN có thể thuộc 2 Order, không phải 20 orders. Page root IDs/header trước, sau đó query lines của root IDs đã chọn.
+**Hint:** 20 joined rows may belong to 2 Orders, not 20 orders. Page root IDs/headers first, then query lines for the selected root IDs.
 
-### Bài 20: Test hiệu năng
+### Exercise 20: Performance Testing
 
-Team thấy native query chạy 20 ms còn JPQL entity query chạy 150 ms trên một bộ dữ liệu.
+A team observes a native query taking 20 ms while a JPQL entity query takes 150 ms on a dataset.
 
-**Câu hỏi:** Có thể kết luận native luôn tốt hơn?
+**Question:** Can they conclude native is always better?
 
-**Gợi ý:** Chưa. Kiểm tra entity query có N+1, fetch nhiều cột, thiếu pagination hoặc không dùng DTO không. So sánh cùng dữ liệu, kết quả, index, cache, transaction và các chỉ số p95/p99.
+**Hint:** Not yet. Check whether the entity query suffers from N+1, fetches too many columns, lacks pagination, or skips DTOs. Compare equivalent data, results, indexes, caching, transactions, and p95/p99 metrics.
 
-## 26. Checklist trước khi quyết định triển khai Native SQL
+## 26. Checklist Before Deciding to Implement Native SQL
 
-1. **Yêu cầu thật sự là gì?** Lấy entity để ghi, lấy report scalar, top-N-per-group, hierarchy hay batch DML?
-2. **Đã thử JPQL/Criteria/DTO projection chưa?** Có phiên bản tương đương dễ đọc và đủ nhanh không?
-3. **Tính năng DBMS nào là bắt buộc?** CTE, window, JSON, full-text, spatial, hints, UPSERT hay locking?
-4. **Production DBMS/dialect/version đã xác định chưa?** Query có phải chạy trên nhiều DB không?
-5. **SQL có đúng schema vật lý không?** Tên bảng, tên cột, alias, join keys, NULL, index.
-6. **Dữ liệu kết quả cần ánh xạ ra gì?** Entity đầy đủ, DTO, Object[], Number, @ConstructorResult?
-7. **Có kiểm tra kiểu JDBC và nullability?** COUNT, timestamp, BigDecimal, JSON, UUID, enum.
-8. **Có bind mọi giá trị input không?** Identifier/sort có whitelist?
-9. **Có ràng buộc tenant/authorization không?** Native SQL không tự bảo vệ mọi row.
-10. **Có transaction và flush đúng không?** Pending entity changes có phải được đồng bộ trước native read?
-11. **Native DML có ảnh hưởng managed entities không?** Cần refresh/clear, version handling, callbacks, cascade?
-12. **Kết quả có bị nhân hàng do JOIN không?** GROUP BY, DISTINCT, EXISTS và SUM đã đúng?
-13. **Có kiểm soát pagination và giới hạn response không?** Phân trang root hay hàng join?
-14. **Đã xem execution plan, index và workload thực tế chưa?** Không chỉ đo một lần trên dev.
-15. **Đã có integration tests trên DB giống production chưa?** Query/DTO/transaction/concurrency.
-16. **SQL đã được cô lập trong repository phù hợp chưa?** Tránh phân tán query phụ thuộc schema.
-17. **Có kế hoạch migration và rollback không?** Native query có thể hỏng khi rename cột hoặc thay schema.
-18. **Lợi ích có lớn hơn chi phí bảo trì không?** Nếu không, quay lại JPQL/Criteria.
+1. **What is the actual requirement?** Fetching entities to write, scalar reports, top-N-per-group, hierarchies, or batch DML?
+2. **Have JPQL/Criteria/DTO projections been tried?** Is an equivalent version readable and fast enough?
+3. **Which DBMS features are mandatory?** CTEs, window functions, JSON, full-text, spatial, hints, UPSERT, or locking?
+4. **Are production DBMS/dialect/version finalized?** Must the query run on multiple DBs?
+5. **Does the SQL match the physical schema?** Table names, column names, aliases, join keys, NULLs, indexes.
+6. **How must results be mapped?** Full entities, DTOs, Object[], Number, @ConstructorResult?
+7. **Have JDBC types and nullability been checked?** COUNT, timestamps, BigDecimal, JSON, UUID, enums.
+8. **Are all input values bound?** Are identifiers/sorts whitelisted?
+9. **Are tenant/authorization constraints enforced?** Native SQL does not automatically protect every row.
+10. **Are transactions and flushes correct?** Must pending entity changes be synchronized before native reads?
+11. **Does native DML affect managed entities?** Are refresh/clear, version handling, callbacks, and cascades needed?
+12. **Could results be multiplied by JOINs?** Are GROUP BY, DISTINCT, EXISTS, and SUM correct?
+13. **Are pagination and response limits controlled?** Paginating root entities or joined rows?
+14. **Have execution plans, indexes, and realistic workloads been reviewed?** Not just a single dev run.
+15. **Are there integration tests on a production-like DB?** Query/DTO/transaction/concurrency.
+16. **Is SQL isolated inside an appropriate repository?** Avoid scattering schema-coupled queries.
+17. **Is there a migration and rollback plan?** Native queries can break upon column renames or schema changes.
+18. **Do the benefits outweigh maintenance costs?** If not, revert to JPQL/Criteria.
 
-## 27. Bảng ghi nhớ
+## 27. Reference Table
 
-| Tình huống | Có cần Native SQL? | Ghi chú |
+| Situation | Is Native SQL Needed? | Notes |
 |---|---|---|
-| Tìm entity theo ID | Thường **không** | em.find/repository |
-| Danh sách product có filter/sort/pagination | Thường **không** | JPQL DTO |
-| Count/SUM/GROUP BY đơn giản | Thường **không** | JPQL aggregate |
-| Recursive hierarchy sâu tùy ý | **Có thể** | Recursive CTE hoặc mô hình dữ liệu khác |
-| Top N rows per group | **Có thể** | Window function |
-| JSONB containment / PostGIS | **Thường hữu ích** | DB-specific operators/index |
-| Full-text relevance score | **Có thể** | Chọn DB FTS hoặc search engine |
-| UPSERT/UPDATE FROM/INSERT SELECT phức tạp | **Có thể** | Bảo vệ constraints, version, idempotency |
-| Claim jobs với SKIP LOCKED | **Có thể** | Transaction và concurrency testing |
-| Legacy/materialized view | **Có thể** | Quản lý schema và freshness |
-| Sửa một managed Order với lifecycle | Thường **không** | Dùng domain method và JPA |
-| SQL handwritten nhưng không có benchmark | **Chưa đủ lý do** | Đo JPQL tương đương |
-| Ứng dụng bắt buộc multi-DB portable | **Cân nhắc kỹ** | Cô lập dialect-specific logic |
+| Find entity by ID | Usually **no** | em.find/repository |
+| Filtered/sorted/paginated product list | Usually **no** | JPQL DTO |
+| Simple Count/SUM/GROUP BY | Usually **no** | JPQL aggregate |
+| Arbitrary-depth recursive hierarchy | **Maybe** | Recursive CTE or alternative data model |
+| Top N rows per group | **Maybe** | Window function |
+| JSONB containment / PostGIS | **Often useful** | DB-specific operators/indexes |
+| Full-text relevance scoring | **Maybe** | Choose DB FTS or search engine |
+| Complex UPSERT/UPDATE FROM/INSERT SELECT | **Maybe** | Guard constraints, version, idempotency |
+| Claim jobs with SKIP LOCKED | **Maybe** | Transaction and concurrency testing |
+| Legacy/materialized views | **Maybe** | Manage schema and freshness |
+| Modify a managed Order with lifecycle | Usually **no** | Use domain methods and JPA |
+| Handwritten SQL without benchmarks | **Not justified** | Measure equivalent JPQL |
+| App requires multi-DB portability | **Weigh carefully** | Isolate dialect-specific logic |
 
-## 28. Kết luận
+## 28. Conclusion
 
-**Native SQL qua JPA là một công cụ có chủ đích, không phải lối đi mặc định cho mọi truy vấn.** Nó đặc biệt hữu ích khi ứng dụng cần khả năng SQL của DBMS mà JPQL/Criteria trong hệ thống hiện tại không diễn đạt tốt, hoặc khi một câu SQL trực tiếp đã được **chứng minh** đáp ứng đúng nghiệp vụ với hiệu năng hoặc tính đơn giản vận hành vượt trội.
+**Native SQL via JPA is a purposeful tool, not the default path for every query.** It is particularly valuable when the application requires DBMS SQL capabilities that JPQL/Criteria in the current stack cannot express well, or when direct SQL has been **proven** to satisfy business requirements with superior performance or operational simplicity.
 
-Các lý do thuyết phục gồm **recursive CTE**, **window functions**, **JSON/full-text/spatial operators**, **upsert và set-based DML**, **locking đặc thù**, cùng các báo cáo nhiều tầng trên view hoặc schema legacy. Ngược lại, **CRUD entity**, lọc/sắp xếp cơ bản, DTO projection và aggregate thông thường vẫn nên bắt đầu từ JPQL/Criteria.
+Compelling reasons include **recursive CTEs**, **window functions**, **JSON/full-text/spatial operators**, **upserts and set-based DML**, **specialized locking**, and multi-level reports over views or legacy schemas. Conversely, **entity CRUD**, basic filtering/sorting, DTO projections, and ordinary aggregates should still start with JPQL/Criteria.
 
-Khi quyết định dùng Native SQL:
+When deciding to use Native SQL:
 
-- Dùng **createNativeQuery()** với tham số được bind; không nối dữ liệu user vào SQL.
-- Chọn ánh xạ **scalar/DTO** cho report và **entity result đầy đủ** khi cần managed entity.
-- Quản lý rõ **flush, transaction, optimistic locking, cascade, callbacks và persistence context**; native DML không tự đồng bộ entity đang managed.
-- Cô lập SQL theo repository/use case, có **integration tests trên DBMS thực** và quan sát execution plan.
-- Đo chi phí end-to-end và so sánh với **JPQL tương đương đã tối ưu**, không so với một truy vấn entity bị N+1 hoặc lấy thừa dữ liệu.
+- Use **createNativeQuery()** with bound parameters; never concatenate user data into SQL.
+- Choose **scalar/DTO** mapping for reports and **complete entity results** when managed entities are needed.
+- Explicitly manage **flush, transactions, optimistic locking, cascades, callbacks, and the persistence context**; native DML does not automatically synchronize managed entities.
+- Isolate SQL by repository/use case, maintain **integration tests on a real DBMS**, and inspect execution plans.
+- Measure end-to-end costs and compare against **optimized equivalent JPQL**, not against an entity query suffering from N+1 or fetching excessive data.
 
-Quyết định đúng là quyết định cân bằng giữa **ngữ nghĩa dữ liệu**, **hiệu năng**, **bảo mật**, **tính di động** và **chi phí bảo trì**. Native SQL có giá trị khi nó giải quyết một giới hạn cụ thể mà các công cụ JPA mức cao hơn không xử lý đủ tốt trong bối cảnh hệ thống của bạn.
+The right decision balances **data semantics**, **performance**, **security**, **portability**, and **maintenance cost**. Native SQL adds value when it solves a concrete limitation that higher-level JPA tools cannot handle adequately in your system's context.

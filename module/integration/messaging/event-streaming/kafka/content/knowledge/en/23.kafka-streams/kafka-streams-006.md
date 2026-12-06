@@ -1,12 +1,12 @@
-# Nhánh xử lý, gộp luồng và ghi sang topic đích
+# Branching, Merging Streams, and Writing to Target Topics
 
-Kafka Streams cung cấp DSL để xây dựng topology xử lý dữ liệu ngay trong ứng dụng Java. Một topology thường đọc record từ một hoặc nhiều input topic, lọc hoặc biến đổi dữ liệu, định tuyến record theo điều kiện, kết hợp nhiều luồng rồi ghi kết quả sang output topic. Ba thao tác quan trọng trong kiểu xử lý này là branch, merge và sink.
+Kafka Streams provides a DSL for building data processing topologies directly inside Java applications. A topology typically reads records from one or more input topics, filters or transforms data, routes records conditionally, combines multiple streams, and writes results to output topics. Three key operations in this pattern are branch, merge, and sink.
 
-Branch tách một stream thành nhiều nhánh dựa trên predicate. Merge hợp nhất nhiều KStream có cùng kiểu key/value thành một KStream. Sink ghi stream hiện tại vào một Kafka topic. Hiểu đúng semantics của từng thao tác giúp tránh lỗi như record đi vào nhiều nhánh ngoài ý muốn, nhầm merge với join, giả định có thứ tự toàn cục hoặc ghi output bằng Serdes không tương thích.
+Branch splits one stream into multiple branches based on predicates. Merge combines multiple KStreams of matching key/value types into a single KStream. Sink writes the current stream to a Kafka topic. Understanding each operation's exact semantics helps avoid bugs such as records entering unintended branches, confusing merge with join, assuming global ordering, or writing output with incompatible Serdes.
 
-## 1. Vị trí của branch, merge và sink trong topology
+## 1. Role of Branch, Merge, and Sink in a Topology
 
-Một pipeline định tuyến đơn hàng có thể đọc topic orders.events, phân loại event theo loại, gộp các loại event cần xử lý chung rồi ghi ra topic orders.lifecycle:
+An order routing pipeline can read the orders.events topic, classify events by type, merge event types needing shared processing, and write to orders.lifecycle:
 
 ~~~mermaid
 flowchart LR
@@ -22,20 +22,20 @@ flowchart LR
     F --> J[Sink: orders.unhandled]
 ~~~
 
-| Thao tác | Input | Output | Mục đích |
+| Operation | Input | Output | Purpose |
 |---|---|---|---|
-| branch/split | Một KStream | Nhiều KStream | Định tuyến record theo predicate |
-| filter/filterNot | Một KStream | Một KStream con | Giữ record thỏa điều kiện |
-| merge | Hai KStream trở lên | Một KStream | Hợp nhất các record thành một luồng |
-| to | Một KStream | Kafka topic | Ghi record ra topic đích |
+| branch/split | One KStream | Multiple KStreams | Route records by predicate |
+| filter/filterNot | One KStream | One child KStream | Keep records matching condition |
+| merge | Two or more KStreams | One KStream | Combine records into a single stream |
+| to | One KStream | Kafka topic | Write records to a target topic |
 
-Các thao tác này thuộc Kafka Streams DSL. Chúng mô tả topology xử lý; khi ứng dụng chạy, Kafka Streams tạo source, processor, repartition và sink nodes tương ứng.
+These operations belong to the Kafka Streams DSL. They describe the processing topology; at runtime, Kafka Streams creates the corresponding source, processor, repartition, and sink nodes.
 
-## 2. Tạo input KStream
+## 2. Creating an Input KStream
 
-KStream là abstraction cho một luồng record key/value. Mỗi record là một sự kiện hoặc một lần cập nhật, khác với KTable vốn biểu diễn trạng thái mới nhất theo key.
+KStream is the abstraction for a stream of key/value records. Each record is an event or an update, unlike KTable which represents the latest state by key.
 
-Ví dụ định nghĩa event:
+Example event definition:
 
 ~~~java
 public record OrderEvent(
@@ -48,7 +48,7 @@ public record OrderEvent(
 ) {}
 ~~~
 
-Tạo stream từ input topic:
+Create the stream from an input topic:
 
 ~~~java
 StreamsBuilder builder = new StreamsBuilder();
@@ -59,15 +59,15 @@ KStream<String, OrderEvent> orders = builder.stream(
 );
 ~~~
 
-Key thường là orderId hoặc aggregate ID để các event cùng đơn hàng được đưa vào cùng partition theo partitioning strategy hiện tại. Value là OrderEvent đã deserialize. Nếu event dùng Avro hoặc Protobuf, hãy dùng Serde tương ứng và bảo đảm schema contract tương thích với producer.
+The key is typically orderId or aggregate ID so events for the same order route to the same partition under the current partitioning strategy. The value is the deserialized OrderEvent. If events use Avro or Protobuf, use matching Serdes and ensure schema contracts are compatible with producers.
 
-Input topic cần tồn tại hoặc được provisioning theo quy trình nền tảng. Không nên phụ thuộc auto topic creation trong production vì số partition, replication factor và retention cần được quyết định rõ.
+Input topics should already exist or be provisioned through platform processes. Do not rely on auto topic creation in production because partition counts, replication factors, and retention must be explicitly decided.
 
-## 3. Branch: định tuyến record theo điều kiện
+## 3. Branch: Routing Records Conditionally
 
-Branch tách stream đầu vào thành các nhánh. Với API hiện đại của Kafka Streams DSL, dùng split() kết hợp branch() và defaultBranch(). Mỗi predicate được xét theo thứ tự khai báo; một record được đưa vào nhánh đầu tiên có predicate trả về true. Sau khi khớp, record không tiếp tục xét các nhánh phía sau.
+Branch splits an input stream into sub-streams. With the modern Kafka Streams DSL API, use split() combined with branch() and defaultBranch(). Predicates are evaluated in declaration order; a record goes to the first branch whose predicate returns true. Once matched, the record is not tested against later branches.
 
-Ví dụ:
+Example:
 
 ~~~java
 Map<String, KStream<String, OrderEvent>> branches = orders
@@ -85,9 +85,9 @@ Map<String, KStream<String, OrderEvent>> branches = orders
     .defaultBranch(Branched.as("other"));
 ~~~
 
-Với prefix orders- và nhãn nhánh created, cancelled, other, map kết quả chứa các stream theo tên tương ứng như orders-created, orders-cancelled và orders-other.
+With prefix orders- and branch labels created, cancelled, and other, the resulting map contains streams named orders-created, orders-cancelled, and orders-other respectively.
 
-Ghi mỗi nhánh sang topic riêng:
+Write each branch to its own topic:
 
 ~~~java
 branches.get("orders-created").to(
@@ -106,34 +106,34 @@ branches.get("orders-other").to(
 );
 ~~~
 
-### Thứ tự predicate ảnh hưởng kết quả
+### Predicate Order Affects Results
 
-Giả sử có hai predicate:
+Suppose there are two predicates:
 
-1. Event có type CREATED.
-2. Event có amount lớn hơn 1.000.000.
+1. Event has type CREATED.
+2. Event has amount greater than 1,000,000.
 
-Một event CREATED có amount 2.000.000 sẽ vào nhánh CREATED nếu predicate đó đứng trước. Nó không đồng thời vào nhánh amount lớn. Nếu nghiệp vụ cần một record đi vào nhiều output độc lập, hãy dùng nhiều filter/branch path hoặc fan-out tường minh thay vì dựa vào split semantics.
+A CREATED event with amount 2,000,000 enters the CREATED branch if that predicate comes first. It does not also enter the high-amount branch. If business logic requires a record to go to multiple independent outputs, use separate filter/branch paths or explicit fan-out rather than relying on split semantics.
 
-### defaultBranch và record không khớp
+### defaultBranch and Unmatched Records
 
-Nếu không khai báo defaultBranch, record không khớp predicate nào sẽ không xuất hiện trong các nhánh được tạo. Điều này có thể là chủ ý, nhưng cũng có thể làm rơi dữ liệu khỏi topology mà không có nơi quan sát.
+If defaultBranch is omitted, records matching no predicate do not appear in any generated branch. This may be intentional, or it may silently drop data out of the topology without observability.
 
-Trong pipeline quan trọng, nên có nhánh default để ghi event không nhận diện vào topic quarantine/unhandled hoặc phát metric. Đừng tự động coi event lạ là lỗi dữ liệu; nó có thể là event type mới đang được rollout.
+In critical pipelines, include a default branch to write unrecognized events to a quarantine/unhandled topic or emit metrics. Do not automatically treat unknown events as bad data; they may be new event types currently rolling out.
 
-### Predicate cần an toàn và xác định
+### Predicates Must Be Safe and Deterministic
 
-- Kiểm tra null trước khi đọc field nếu topic có thể chứa tombstone hoặc value null.
-- Không gọi database/HTTP service bên trong predicate.
-- Không tạo side effect trong predicate.
-- Không dùng thời gian hiện tại hoặc random value làm điều kiện routing nếu cần kết quả tái lập.
-- Giữ điều kiện đơn giản, có unit test cho boundary values và unknown enum.
+- Check for null before reading fields if topics may contain tombstones or null values.
+- Do not call databases/HTTP services inside predicates.
+- Do not trigger side effects inside predicates.
+- Do not use current wall-clock time or random values for routing if reproducibility is needed.
+- Keep conditions simple and unit-test boundary values and unknown enums.
 
-Branch là phép định tuyến trong topology, không phải một cơ chế gọi service bên ngoài.
+Branching is topology routing, not a mechanism for calling external services.
 
-## 4. split/branch khác filter như thế nào?
+## 4. How split/branch Differs from filter
 
-Filter giữ lại record thỏa predicate trong một stream duy nhất. Split/branch tạo nhiều stream con theo thứ tự predicate.
+Filter retains records satisfying a predicate in a single stream. Split/branch creates multiple sub-streams evaluated in predicate order.
 
 ~~~java
 KStream<String, OrderEvent> highValueOrders =
@@ -145,13 +145,13 @@ KStream<String, OrderEvent> regularOrders =
         event != null && event.amount() < 1_000_000);
 ~~~
 
-Ví dụ trên tạo hai topology path riêng. Cùng một input stream có thể được tham chiếu nhiều lần; Kafka Streams sẽ xây dựng graph xử lý phù hợp. Filter phù hợp khi chỉ cần một tập con. Split phù hợp khi muốn phân loại thành các nhánh loại trừ nhau và quản lý chúng bằng một map.
+The example above creates two separate topology paths. The same input stream can be referenced multiple times; Kafka Streams builds the appropriate processing graph. Filter fits when you only need a subset. Split fits when classifying into mutually exclusive branches and managing them as a map.
 
-Trong Kafka Streams 2.8 trở lên, API split/Branched cung cấp cách khai báo tên nhánh rõ ràng. API branch() cũ trên KStream đã bị deprecated trong các phiên bản hiện đại; khi viết topology mới, ưu tiên split().branch().defaultBranch() và đối chiếu phiên bản thư viện của dự án.
+In Kafka Streams 2.8 and later, the split/Branched API provides clean branch naming. The older branch() method on KStream is deprecated in modern versions; when writing new topologies, prefer split().branch().defaultBranch() and check your project's library version.
 
-## 5. Merge: hợp nhất nhiều KStream
+## 5. Merge: Combining Multiple KStreams
 
-Merge kết hợp record của hai KStream thành một KStream. Ví dụ, stream đơn hàng mới và stream đơn hàng bị hủy đều có cùng kiểu key/value, ta có thể hợp nhất để xử lý chung:
+Merge combines records from two KStreams into one KStream. For instance, if the created-orders stream and cancelled-orders stream share the same key/value types, they can be merged for shared downstream processing:
 
 ~~~java
 KStream<String, OrderEvent> created =
@@ -175,48 +175,48 @@ lifecycle.to(
 );
 ~~~
 
-Merge giữ nguyên record key/value và đưa record từ các input stream vào cùng downstream path. Nó không tự join hai record có cùng key, không loại duplicate và không sắp xếp lại record theo timestamp.
+Merge preserves record keys/values and feeds records from the input streams into the same downstream path. It does not join two records with the same key, deduplicate records, or sort records by timestamp.
 
-### Merge không phải join
+### Merge Is Not a Join
 
-| Đặc điểm | merge | join |
+| Characteristic | merge | join |
 |---|---|---|
-| Mục tiêu | Hợp nhất các record thành một stream | Kết hợp dữ liệu liên quan từ hai luồng/table |
-| Cần key giống nhau? | Hai stream phải có kiểu key tương thích; không cần key value phải trùng nhau | Thường cần key để ghép record |
-| Chờ record từ input còn lại? | Không | Có thể cần window hoặc state tùy loại join |
-| Tạo output | Mỗi record đầu vào tiếp tục đi qua stream hợp nhất | Output được tạo từ cặp/quan hệ record theo semantics join |
-| Deduplicate | Không | Không tự động deduplicate theo business ID |
+| Purpose | Combines records into one stream | Combines related data from two streams/tables |
+| Needs matching keys? | Streams need compatible key types; key values do not have to match | Typically requires keys to pair records |
+| Waits for other input? | No | May require windows or state depending on join type |
+| Output creation | Each input record continues through the merged stream | Output is created from paired/matched records per join semantics |
+| Deduplication | No | Does not automatically deduplicate by business ID |
 
-Nếu cần kết hợp thông tin customer với order theo customerId, hãy xem xét KStream-KStream, KStream-KTable hoặc KTable-KTable join. Merge chỉ phù hợp khi hai luồng là các nguồn record có cùng schema/ý nghĩa xử lý sau đó.
+If you need to combine customer details with orders by customerId, consider KStream-KStream, KStream-KTable, or KTable-KTable joins. Merge is only appropriate when two streams are sources of records sharing downstream schema/processing meaning.
 
-## 6. Merge không tạo thứ tự toàn cục
+## 6. Merge Does Not Create Global Ordering
 
-Kafka bảo đảm thứ tự trong một partition. Merge không thiết lập thứ tự tổng thể giữa các input topic hoặc partition.
+Kafka guarantees order within a single partition. Merge does not establish overall ordering across input topics or partitions.
 
-Ví dụ:
+Example:
 
-- Topic orders.created có record A lúc 10:00.
-- Topic orders.cancelled có record B lúc 10:01.
-- Hai topic có partition và consumer task khác nhau.
+- Topic orders.created has record A at 10:00.
+- Topic orders.cancelled has record B at 10:01.
+- The two topics have different partitions and consumer tasks.
 
-KStream.merge() không cam kết output luôn theo timestamp A rồi B. Thứ tự quan sát được phụ thuộc lịch poll, partition assignment, task scheduling và tốc độ xử lý. Không dùng merge để tạo timeline toàn cục.
+KStream.merge() does not promise output ordered by timestamp A then B. Observed order depends on poll schedules, partition assignment, task scheduling, and processing speeds. Do not use merge to build a global timeline.
 
-Nếu nghiệp vụ cần thứ tự theo orderId:
+If business logic needs ordering per orderId:
 
-- Dùng orderId làm key ở mọi nguồn liên quan.
-- Bảo đảm partitioning strategy tương thích.
-- Dùng sequence/version nghiệp vụ để phát hiện event cũ hoặc thiếu.
-- Nếu các event đến từ nhiều topic, thiết kế downstream để xử lý event theo version thay vì dựa vào timestamp đến.
+- Use orderId as the key on all related sources.
+- Ensure compatible partitioning strategies.
+- Use a business sequence/version to detect stale or missing events.
+- If events arrive from multiple topics, design downstream to handle events by version rather than arrival timestamp.
 
-Nếu cần thứ tự theo transaction hoặc event time toàn cục, phải thiết kế cơ chế buffering/watermark hoặc một nguồn event được tuần tự hóa theo đúng aggregate. Merge đơn thuần không cung cấp điều đó.
+If transactional or global event-time ordering is required, design buffering/watermarking or a single event source serialized per aggregate. Plain merge does not provide that.
 
-## 7. Key, partition và repartition sau khi merge
+## 7. Keys, Partitions, and Repartitioning After Merge
 
-Merge không tự thay đổi key và không tự đảm bảo hai stream có cùng key được đưa vào cùng partition. Nếu hai input topic được tạo với partition count hoặc partitioner khác nhau, các record cùng key có thể nằm ở partition index khác nhau.
+Merge does not alter keys and does not guarantee that records with the same key from two streams land on the same partition. If two input topics were created with different partition counts or partitioners, records with identical keys may reside on different partition indices.
 
-Điều này đặc biệt quan trọng khi sau merge có stateful operation như groupByKey, aggregate, count hoặc join. Kafka Streams cần đảm bảo record có cùng key được xử lý cùng task/store partition. Một số operation theo key có thể tạo repartition topic nội bộ tự động; ứng dụng cũng có thể yêu cầu repartition rõ ràng.
+This matters especially when merge is followed by stateful operations such as groupByKey, aggregate, count, or join. Kafka Streams needs records with the same key to be processed by the same task/store partition. Some key-based operations automatically generate internal repartition topics; applications can also request repartitioning explicitly.
 
-Ví dụ đổi key sang customerId rồi nhóm theo customer:
+Example changing key to customerId then grouping by customer:
 
 ~~~java
 KStream<String, OrderEvent> byCustomer = lifecycle
@@ -229,23 +229,23 @@ KStream<String, OrderEvent> byCustomer = lifecycle
     );
 ~~~
 
-Đoạn code giả định OrderEvent có customerId. Repartition ghi record qua topic nội bộ để phân phối lại theo key mới. Việc này tốn network, disk và serialization; chỉ làm khi semantics downstream cần key mới hoặc DSL yêu cầu repartition cho stateful operation.
+This snippet assumes OrderEvent has customerId. Repartition writes records through an internal topic to redistribute by the new key. This consumes network, disk, and serialization resources; only do it when downstream semantics need the new key or the DSL requires repartitioning for stateful operations.
 
-### Khi nào cần repartition?
+### When Is Repartitioning Needed?
 
-| Tình huống | Có cần xem xét repartition? |
+| Scenario | Consider Repartitioning? |
 |---|---|
-| Chỉ merge rồi ghi output, không đổi key | Thường không cần |
-| Merge các stream có cùng key semantics và partitioning | Có thể xử lý tiếp trực tiếp; vẫn cần kiểm tra topology |
-| selectKey/groupBy theo key mới | Cần repartition trước stateful aggregation/join nếu key distribution chưa được đảm bảo |
-| Thay partition count của topic nguồn | Đánh giá lại key-to-partition mapping và ordering |
-| Hai nguồn có partitioner khác nhau | Kiểm tra trước stateful operation theo key |
+| Merge then sink directly without changing keys | Usually not needed |
+| Merge streams with identical key semantics and partitioning | Can process directly; still inspect topology |
+| selectKey/groupBy on a new key | Repartition needed before stateful aggregation/join if key distribution is not guaranteed |
+| Source topic partition count changed | Re-evaluate key-to-partition mapping and ordering |
+| Two sources use different partitioners | Check before key-based stateful operations |
 
-Không tăng partition count hoặc đổi partitioner như một thao tác tuning vô hại. Thay đổi có thể làm cùng key đi sang partition khác trong các record mới, ảnh hưởng ordering và state.
+Do not treat increasing partition counts or changing partitioners as a harmless tuning tweak. Changes can route new records for the same key to different partitions, affecting ordering and state.
 
-## 8. Ghi stream sang output topic bằng to()
+## 8. Writing a Stream to an Output Topic with to()
 
-to() là sink operation trong KStream DSL. Nó ghi key/value của stream vào topic đích bằng serializer được chỉ định qua Produced hoặc cấu hình mặc định.
+to() is a sink operation in the KStream DSL. It writes the stream's keys/values to a target topic using serializers specified via Produced or default configuration.
 
 ~~~java
 lifecycle.to(
@@ -257,7 +257,7 @@ lifecycle.to(
 );
 ~~~
 
-Một stream có thể được ghi vào nhiều topic bằng cách gắn nhiều sink path. Nếu cần biến đổi khác nhau cho từng output, tạo các path riêng bằng filter/map/branch rồi gọi to() ở mỗi path.
+One stream can be written to multiple topics by attaching multiple sink paths. If different transformations are needed per output, create separate paths via filter/map/branch and call to() on each path.
 
 ~~~java
 KStream<String, OrderEvent> normalized =
@@ -275,33 +275,33 @@ normalized.filter((key, event) -> event.amount() > 0)
     );
 ~~~
 
-Trong ví dụ, hai sink nhận các path có chủ đích. Record có thể được ghi vào cả hai output vì topology có hai nhánh tiêu thụ cùng normalized stream.
+In this example, two sinks receive intentional paths. A record can be written to both outputs because the topology has two branches consuming the same normalized stream.
 
-### Chọn key và value Serde
+### Choosing Key and Value Serdes
 
-Serde là cặp serializer/deserializer. Output Serde phải tương thích với định dạng mà consumer đích mong đợi:
+A Serde pairs a serializer and deserializer. Output Serdes must be compatible with the format expected by target consumers:
 
-- String key dùng Serdes.String().
-- JSON có thể dùng custom JSON Serde hoặc serializer phù hợp.
-- Avro/Protobuf dùng Serde tích hợp Schema Registry theo cấu hình.
-- Byte array dùng Serdes.ByteArray() khi payload đã được encode thành bytes.
+- String keys use Serdes.String().
+- JSON can use a custom JSON Serde or matching serializer.
+- Avro/Protobuf use Serdes integrated with Schema Registry as configured.
+- Byte arrays use Serdes.ByteArray() when payloads are already encoded as bytes.
 
-Nếu output key/value Serde không đúng, lỗi có thể xảy ra khi serialize record ở sink. Hãy kiểm thử bằng consumer thật hoặc TopologyTestDriver với đúng Serde.
+If output key/value Serdes are wrong, failures can occur when serializing records at the sink. Test with a real consumer or TopologyTestDriver using exact Serdes.
 
-### Topic đích và partition count
+### Target Topics and Partition Counts
 
-Output topic nên được tạo trước với:
+Output topics should be pre-created with:
 
-- Partition count phù hợp throughput và mức song song downstream.
-- Replication factor phù hợp độ bền.
-- Cleanup policy phù hợp: delete cho event history hoặc compact cho trạng thái mới nhất theo key.
-- Retention, ACL và schema compatibility được xác định.
+- Partition counts suited to throughput and downstream parallelism.
+- Replication factors suited to durability.
+- Cleanup policies matching usage: delete for event history or compact for latest state per key.
+- Defined retention, ACLs, and schema compatibility.
 
-Kafka Streams không nên được xem là công cụ tự thiết kế toàn bộ topic policy. Provisioning topic bằng Kafka Admin/CI/CD giúp kiểm soát cấu hình. Auto topic creation có thể tạo topic với partition/replication mặc định không phù hợp.
+Kafka Streams should not be relied upon to design all topic policies itself. Provisioning topics via Kafka Admin/CI/CD maintains configuration control. Auto topic creation can create topics with unsuitable default partitions/replication.
 
-## 9. Ví dụ hoàn chỉnh: branch, merge và sink
+## 9. Complete Example: Branch, Merge, and Sink
 
-Ví dụ định tuyến CREATED và CANCELLED vào các topic riêng, sau đó gộp hai nhánh để ghi một lifecycle topic. Các event khác được chuyển vào topic unhandled:
+Example routing CREATED and CANCELLED to separate topics, then merging those two branches to write a lifecycle topic. Other events go to an unhandled topic:
 
 ~~~java
 public class OrderRoutingTopology {
@@ -363,20 +363,20 @@ public class OrderRoutingTopology {
 }
 ~~~
 
-Topology trên tạo bốn sink topic:
+This topology writes to four sink topics:
 
-| Output topic | Nội dung |
+| Output Topic | Content |
 |---|---|
-| orders.created | Event CREATED |
-| orders.cancelled | Event CANCELLED |
-| orders.unhandled | Event không khớp hai predicate |
-| orders.lifecycle | Hợp nhất CREATED và CANCELLED |
+| orders.created | CREATED events |
+| orders.cancelled | CANCELLED events |
+| orders.unhandled | Events matching neither predicate |
+| orders.lifecycle | Merged CREATED and CANCELLED |
 
-Một event CREATED được ghi vào cả orders.created và orders.lifecycle. Đây là fan-out có chủ đích: branch stream có thể nối tới nhiều downstream node. Nó không phải duplicate do retry.
+A CREATED event is written to both orders.created and orders.lifecycle. This is intentional fan-out: branch streams can connect to multiple downstream nodes. It is not a retry duplicate.
 
-## 10. Đặt tên topology và quan sát processor
+## 10. Naming Topology Nodes and Observing Processors
 
-Named.as() và Branched.as() giúp topology dễ đọc và giảm tên node tự sinh khó hiểu. Có thể đặt tên sink bằng Produced.withName() nếu API phiên bản đang dùng hỗ trợ.
+Named.as() and Branched.as() make topologies easier to read and reduce cryptic auto-generated node names. Sinks can be named with Produced.withName() if supported by your API version.
 
 ~~~java
 created.to(
@@ -388,20 +388,20 @@ created.to(
 );
 ~~~
 
-Sau khi build topology, có thể xem mô tả:
+After building the topology, print its description:
 
 ~~~java
 Topology topology = OrderRoutingTopology.build(orderEventSerde);
 System.out.println(topology.describe());
 ~~~
 
-Topology description giúp kiểm tra source, processor, repartition và sink nodes. Trong production, nên lưu topology description/log ở startup để hỗ trợ đối chiếu khi thay đổi code.
+The topology description lets you inspect source, processor, repartition, and sink nodes. In production, store or log the topology description at startup to aid comparison across code changes.
 
-## 11. Spring Boot tích hợp Kafka Streams
+## 11. Spring Boot Integration with Kafka Streams
 
-Spring Kafka hỗ trợ Kafka Streams thông qua StreamsBuilderFactoryBean và annotation @EnableKafkaStreams. Spring Boot có thể cấu hình bootstrap server và application ID bằng properties.
+Spring Kafka supports Kafka Streams via StreamsBuilderFactoryBean and the @EnableKafkaStreams annotation. Spring Boot can configure bootstrap servers and application ID via properties.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -414,7 +414,7 @@ spring:
         default.key.serde: org.apache.kafka.common.serialization.Serdes$StringSerde
 ~~~
 
-Khai báo topology bean:
+Declaring a topology bean:
 
 ~~~java
 @Configuration
@@ -462,45 +462,45 @@ public class OrderStreamsConfiguration {
 }
 ~~~
 
-Ví dụ cấu hình tập trung vào cách khai báo topology; bean return type và cách expose stream có thể thay đổi theo cách tổ chức ứng dụng. Không khai báo hai topology trùng nhau cho cùng application ID. Nếu dùng Spring Boot, hãy kiểm tra đúng dependency kafka-streams và spring-kafka version tương thích.
+This configuration example focuses on topology declaration; bean return types and stream exposure can vary by application structure. Do not declare two overlapping topologies under the same application ID. When using Spring Boot, verify compatible kafka-streams and spring-kafka versions.
 
-Kafka Streams application ID vừa là định danh ứng dụng vừa được dùng làm consumer group ID và prefix cho internal resources. Mỗi topology logic độc lập cần application ID riêng; các instance của cùng một topology dùng chung application ID để chia task.
+A Kafka Streams application ID acts as both the application identifier, consumer group ID, and prefix for internal resources. Each independent logical topology needs its own application ID; instances of the same topology share an application ID to split tasks.
 
-## 12. Processing guarantee và ghi output
+## 12. Processing Guarantees and Output Writes
 
-Branch, merge và sink đều có thể chạy với processing guarantee mặc định at-least-once hoặc exactly-once tùy cấu hình Kafka Streams.
+Branch, merge, and sink can all run under default at-least-once or exactly-once processing guarantees depending on Kafka Streams configuration.
 
 ~~~properties
 processing.guarantee=exactly_once_v2
 ~~~
 
-Exactly-once v2 dùng Kafka transaction để kết hợp output records, state store changelog và input offsets trong phạm vi Kafka Streams. Nó không tự bảo vệ database hoặc HTTP API được gọi từ custom processor. Tránh gọi side effect ngoài Kafka trong predicate/map/processor nếu không có idempotency hoặc outbox boundary riêng.
+Exactly-once v2 uses Kafka transactions to combine output records, state store changelogs, and input offsets within Kafka Streams' scope. It does not automatically protect databases or HTTP APIs called from custom processors. Avoid external side effects inside predicates/mappers/processors unless separate idempotency or outbox boundaries exist.
 
-Để exactly-once hoạt động, cluster cần cấu hình replication và transaction phù hợp, bao gồm replication factor của internal topics. Cần kiểm tra broker version, min.insync.replicas và khả năng ghi transaction. Nếu transaction abort, downstream dùng read_committed để chỉ thấy output đã commit.
+For exactly-once to work, the cluster needs suitable replication and transaction settings, including replication factor for internal topics. Check broker version, min.insync.replicas, and transactional write capability. If a transaction aborts, downstream consumers using read_committed see only committed outputs.
 
-Branch/merge không tự tạo exactly-once. Guarantee đến từ Kafka Streams processing configuration và cách ứng dụng thực hiện side effect.
+Branch/merge do not create exactly-once themselves. The guarantee comes from Kafka Streams processing configuration and how the application handles side effects.
 
-## 13. Xử lý lỗi deserialize và record không hợp lệ
+## 13. Handling Deserialization Errors and Invalid Records
 
-Branch chỉ hoạt động sau khi record đã được deserialize thành key/value. Nếu deserializer lỗi, predicate không nhận được event để phân loại. Cần cấu hình DeserializationExceptionHandler phù hợp và có chiến lược quarantine/DLQ theo phiên bản Kafka Streams.
+Branch only runs after records have been deserialized into keys/values. If the deserializer fails, predicates never receive the event to classify. Configure an appropriate DeserializationExceptionHandler and a quarantine/DLQ strategy per your Kafka Streams version.
 
-Các trường hợp nên tách biệt:
+Cases to separate:
 
-| Trường hợp | Cách xử lý |
+| Case | How to Handle |
 |---|---|
-| Payload không parse được | Deserialization exception handler hoặc raw-byte ingress topic |
-| Event parse được nhưng thiếu field bắt buộc | Validation branch hoặc side output/quarantine |
-| Event type chưa biết | Default branch và metric/schema rollout |
-| Business rule không hợp lệ | Nhánh reject/quarantine có reason code |
-| Lỗi tạm thời downstream | Retry/backoff hoặc pause/backpressure theo topology design |
+| Unparseable payload | Deserialization exception handler or raw-byte ingress topic |
+| Parseable event missing required fields | Validation branch or side output/quarantine |
+| Unknown event type | Default branch and metrics/schema rollout |
+| Business rule violation | Reject/quarantine branch with reason code |
+| Transient downstream failure | Retry/backoff or pause/backpressure per topology design |
 
-Không đưa mọi event không nhận diện vào cùng một nhánh rồi bỏ qua. Nên ghi lý do, source topic/partition/offset, event ID và schema version nếu có để điều tra.
+Do not dump all unrecognized events into one branch and ignore them. Record reasons, source topic/partition/offset, event ID, and schema version if present for investigation.
 
-Nếu cấu hình LogAndContinueExceptionHandler, record deserialize lỗi có thể bị bỏ qua khỏi topology sau khi ghi log; đây là lựa chọn có thể làm mất xử lý. Chỉ dùng khi dữ liệu lỗi được chấp nhận bỏ qua hoặc đã có cơ chế lưu raw payload riêng. Với dữ liệu quan trọng, cân nhắc handler đưa lỗi vào luồng phục hồi hoặc giữ raw bytes trước khi parse.
+If LogAndContinueExceptionHandler is configured, records failing deserialization may be skipped from the topology after logging; this option can lose processing for bad records. Use it only when malformed data is acceptable to skip or raw payloads are already captured separately. For critical data, consider handlers routing errors to a recovery stream or ingesting raw bytes before parsing.
 
-## 14. Branching với tombstone và null value
+## 14. Branching with Tombstones and Null Values
 
-Với compacted topic, record có key và value null có thể là tombstone. Nếu predicate gọi event.type() mà không kiểm tra null, topology có thể ném NullPointerException.
+With compacted topics, records having a key and a null value may be tombstones. If a predicate calls event.type() without null checks, the topology can throw a NullPointerException.
 
 ~~~java
 KStream<String, OrderEvent> nonNullEvents =
@@ -510,44 +510,44 @@ KStream<String, OrderEvent> nullValues =
     orders.filter((key, event) -> event == null);
 ~~~
 
-Nếu tombstone có ý nghĩa xóa trạng thái, không được lọc bỏ nó trước khi xử lý state. Ví dụ KTable materialization có semantics riêng cho null value; với KStream, tombstone vẫn là record value null và logic phải quyết định rõ.
+If tombstones represent state deletions, do not filter them out before state processing. For example, KTable materialization has dedicated semantics for null values; in KStream, tombstones are simply null-value records and logic must decide explicitly.
 
-Nếu branch null sang quarantine, cần bảo đảm output Serde chấp nhận null value và key vẫn được giữ để downstream biết entity nào bị xóa.
+If routing nulls to quarantine, make sure output Serdes accept null values and keys remain preserved so downstream knows which entity was deleted.
 
-## 15. Partitioning và output topic
+## 15. Partitioning and Output Topics
 
-Sink topic có partition count riêng. Producer của Kafka Streams ghi record theo key và partitioner của output topic. Nếu key không null, partition thường được xác định từ serialized key và partition count; nếu key null, partitioner có thể chọn partition theo cơ chế khác.
+Sink topics have their own partition counts. Kafka Streams producers write records using keys and the output topic's partitioner. If the key is non-null, the partition is typically determined from serialized key bytes and partition count; if the key is null, the partitioner selects a partition by another mechanism.
 
-Để duy trì ordering theo aggregate:
+To preserve per-aggregate ordering:
 
-- Giữ key ổn định từ source tới sink nếu key đó là aggregate ID.
-- Khi đổi key, hiểu rằng repartitioning có thể làm đổi partition.
-- Không kỳ vọng merge giữ thứ tự toàn cục.
-- Tạo output topic với partition count phù hợp và thống nhất với downstream.
-- Nếu nhiều input topic có cùng entity nhưng key/partitioning khác nhau, chuẩn hóa trước stateful operation.
+- Keep keys stable from source to sink if the key is an aggregate ID.
+- When changing keys, understand that repartitioning may change partitions.
+- Do not expect merge to preserve global order.
+- Pre-create output topics with suitable partition counts aligned with downstream.
+- If multiple input topics share an entity with differing keys/partitioning, normalize before stateful operations.
 
-Tăng partition count có thể thay đổi kết quả key-to-partition mapping đối với record mới. Điều này có thể làm event cũ và mới của cùng key nằm ở partition khác nhau. Hãy có kế hoạch migration nếu ordering theo key là yêu cầu nghiệp vụ.
+Increasing partition count can change key-to-partition mapping for new records. This can place older and newer events for the same key in different partitions. Plan a migration if key-based ordering is a business invariant.
 
-## 16. Tên topic và ACL cho Kafka Streams
+## 16. Topic Names and ACLs for Kafka Streams
 
-Kafka Streams cần quyền đọc input topics, ghi output topics và quản lý internal topics theo application ID. Internal topics có thể gồm repartition topics và changelog topics cho state stores.
+Kafka Streams needs permissions to read input topics, write output topics, and manage internal topics scoped by application ID. Internal topics can include repartition topics and changelog topics for state stores.
 
-| Resource | Quyền thường cần |
+| Resource | Typically Required Permissions |
 |---|---|
-| Input topic | READ và DESCRIBE |
-| Output topic | WRITE và DESCRIBE |
-| Consumer group theo application.id | READ |
-| Repartition topic nội bộ | READ/WRITE và DESCRIBE |
-| Changelog topic nội bộ | READ/WRITE và DESCRIBE |
-| Cluster | Các quyền metadata/transaction cần thiết theo cấu hình và version |
+| Input topic | READ and DESCRIBE |
+| Output topic | WRITE and DESCRIBE |
+| Consumer group by application.id | READ |
+| Internal repartition topic | READ/WRITE and DESCRIBE |
+| Internal changelog topic | READ/WRITE and DESCRIBE |
+| Cluster | Required metadata/transaction permissions per configuration and version |
 
-Không cấp quyền quản trị toàn cluster cho Streams application chỉ để ghi sink topic. Dùng ACL theo prefix application ID cho internal topics và quyền cụ thể cho input/output topic.
+Do not grant cluster-wide admin rights to a Streams application just to write to sink topics. Use ACLs prefixed by application ID for internal topics and specific permissions for input/output topics.
 
-Nếu dùng exactly_once_v2, transactional producer cần quyền transaction ID phù hợp và cluster-level idempotent write theo ACL policy của Kafka version. Kiểm tra authorization error trong broker log để cấp đúng resource/operation.
+If using exactly_once_v2, transactional producers need matching transactional ID permissions and cluster-level idempotent write permissions per your Kafka version's ACL policy. Check authorization errors in broker logs to grant exact resource/operation rights.
 
-## 17. Kiểm thử branch, merge và sink với TopologyTestDriver
+## 17. Testing Branch, Merge, and Sink with TopologyTestDriver
 
-TopologyTestDriver cho phép kiểm thử DSL mà không cần broker thật. Có thể tạo input topic, ghi record, đọc output topic và xác minh routing.
+TopologyTestDriver lets you test the DSL without a real broker. Tests can create input topics, pipe records, read output topics, and verify routing.
 
 ~~~java
 Properties props = new Properties();
@@ -583,97 +583,97 @@ try (TopologyTestDriver driver =
 }
 ~~~
 
-Ví dụ giả định đã có orderEventSerde và test framework JUnit. Nên kiểm thử:
+This example assumes orderEventSerde and JUnit are configured. You should test:
 
-- Mỗi event type chỉ vào nhánh đầu tiên khớp.
-- Event không khớp đi vào default branch.
-- Null/tombstone được xử lý đúng.
-- Merge đưa record từ cả hai input tới output.
-- Merge không làm mất hoặc tự deduplicate record.
-- Output key/value được serialize đúng.
-- Repartition sau đổi key tạo kết quả aggregation đúng.
-- Unknown event type được quan sát hoặc quarantine.
+- Each event type enters only the first matching branch.
+- Unmatched events enter the default branch.
+- Nulls/tombstones are handled properly.
+- Merge forwards records from both inputs to output.
+- Merge neither drops nor deduplicates records.
+- Output keys/values serialize properly.
+- Repartitioning after key changes yields accurate aggregations.
+- Unknown event types are observed or quarantined.
 
-TopologyTestDriver kiểm tra logic topology trong process. Vẫn cần integration test với Kafka broker để kiểm tra ACL, topic configuration, Serde/schema registry, transaction và rebalance thực tế.
+TopologyTestDriver verifies topology logic in-process. Integration tests with a Kafka broker are still needed to verify ACLs, topic configs, Serde/schema registry, transactions, and real rebalances.
 
-## 18. Monitoring và troubleshooting
+## 18. Monitoring and Troubleshooting
 
-Các tín hiệu quan trọng:
+Key signals:
 
-| Tín hiệu | Cần quan sát |
+| Signal | What to Observe |
 |---|---|
-| Input records per topic/partition | Nguồn có phát dữ liệu đều không |
-| Branch count theo nhánh | Predicate có phân loại đúng và default branch có tăng bất thường không |
-| Unhandled/quarantine rate | Event type/schema mới hoặc dữ liệu lỗi có tăng không |
-| Output throughput | Sink có ghi đủ dữ liệu không |
-| Consumer lag/application lag | Streams application có tụt lại không |
-| Repartition topic traffic | Đổi key có tạo network/disk overhead lớn không |
-| Serialization error | Serde có tương thích với input/output schema không |
-| Task/stream thread state | Có thread hoặc task bị chết không |
-| Transaction abort rate | Exactly-once transaction có lỗi hoặc timeout không |
-| Output partition skew | Một key/partition có gây hot spot không |
+| Input records per topic/partition | Whether sources emit data evenly |
+| Branch count per branch | Whether predicates classify properly and if default branch spikes unexpectedly |
+| Unhandled/quarantine rate | Whether unknown event types/schemas or bad data are increasing |
+| Output throughput | Whether sinks write expected volume |
+| Consumer lag / application lag | Whether the Streams application is falling behind |
+| Repartition topic traffic | Whether key changes cause heavy network/disk overhead |
+| Serialization errors | Whether Serdes match input/output schemas |
+| Task/stream thread state | Whether any thread or task has died |
+| Transaction abort rate | Whether exactly-once transactions fail or time out |
+| Output partition skew | Whether one key/partition creates a hot spot |
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không có record ở output | Predicate không khớp, không có default branch hoặc sink sai topic | Kiểm tra branch count và topology description |
-| Event vào nhánh không mong muốn | Predicate rộng đứng trước predicate cụ thể | Sắp xếp lại predicate và thêm test overlap |
-| Một event xuất hiện ở nhiều topic | Có nhiều sink path/fan-out | Xác minh đây là chủ đích hay cấu hình nhầm |
-| Merge output không theo timestamp | Merge không bảo đảm thứ tự toàn cục | Dùng sequence/event-time strategy nếu cần |
-| State aggregation sai sau merge | Key/partitioning không đồng nhất | Re-key/repartition và kiểm tra topology |
-| Sink serialize thất bại | Output Serde hoặc schema không tương thích | Kiểm tra Produced Serde và registry |
-| Task restart liên tục | Deserialization, processor exception, broker hoặc transaction error | Kiểm tra Streams logs, handler và broker authorization |
-| Default branch tăng mạnh | Producer phát event type mới hoặc schema rollout | Kiểm tra producer version và contract |
+| No records in output | Predicate mismatch, missing default branch, or wrong sink topic | Check branch counts and topology description |
+| Event routed to unexpected branch | Broad predicate precedes specific predicate | Reorder predicates and add overlap tests |
+| Same event appears in multiple topics | Multiple sink paths / fan-out | Confirm whether intentional or misconfigured |
+| Merged output not ordered by timestamp | Merge does not guarantee global order | Use sequence/event-time strategy if needed |
+| State aggregation wrong after merge | Inconsistent keys/partitioning | Re-key/repartition and inspect topology |
+| Sink serialization failure | Output Serde or schema incompatible | Check Produced Serde and registry |
+| Tasks restarting repeatedly | Deserialization, processor exception, broker or transaction error | Check Streams logs, handlers, and broker authorization |
+| Default branch spiking | Producer emitting new event type or schema rollout | Check producer version and contract |
 
-## 19. Bài thực hành: định tuyến và hợp nhất order events
+## 19. Practice Lab: Routing and Merging Order Events
 
-Tạo ba input topic hoặc một input topic orders.events có event type CREATED, CANCELLED và UPDATED.
+Create three input topics or a single orders.events topic containing CREATED, CANCELLED, and UPDATED event types.
 
-1. Tạo topology đọc orders.events bằng String key và OrderEvent value Serde.
-2. Dùng split/branch để tách CREATED, CANCELLED và default.
-3. Ghi từng nhánh vào topic riêng và xác minh output.
-4. Gộp CREATED và CANCELLED bằng merge rồi ghi orders.lifecycle.
-5. Gửi event UPDATED và xác minh nó chỉ vào default topic.
-6. Đổi thứ tự predicate để tạo một event khớp hai điều kiện; xác minh nhánh đầu tiên thắng.
-7. Tạo hai input KStream cùng kiểu rồi merge; kiểm tra record từ cả hai nguồn.
-8. Gửi hai record cùng key từ hai topic và quan sát merge không join, không sort theo timestamp.
-9. selectKey sang customerId, repartition rồi groupByKey/count; xác minh aggregation theo customer.
-10. Kiểm thử null value/tombstone và event type không biết.
-11. Dùng TopologyTestDriver kiểm tra output key/value và default branch.
-12. Chạy integration test với broker, kiểm tra ACL, output partitioning và processing guarantee.
+1. Build a topology reading orders.events with String key and OrderEvent value Serdes.
+2. Use split/branch to separate CREATED, CANCELLED, and default.
+3. Write each branch to its own topic and verify outputs.
+4. Merge CREATED and CANCELLED via merge and write orders.lifecycle.
+5. Send an UPDATED event and confirm it goes only to the default topic.
+6. Reorder predicates so an event matches two conditions; verify the first branch wins.
+7. Create two input KStreams of the same type and merge them; check records from both sources.
+8. Send two records with the same key from two topics and observe merge neither joins nor sorts by timestamp.
+9. selectKey to customerId, repartition, then groupByKey/count; verify per-customer aggregation.
+10. Test null values/tombstones and unknown event types.
+11. Use TopologyTestDriver to verify output keys/values and the default branch.
+12. Run integration tests against a broker to verify ACLs, output partitioning, and processing guarantees.
 
-Chỉ thử nghiệm trên môi trường lab. Không đổi partition count hoặc ACL của topic production trong bài thực hành.
+Experiment only in a lab environment. Do not alter partition counts or ACLs on production topics during the lab.
 
-## 20. Checklist khi thiết kế topology
+## 20. Topology Design Checklist
 
-- Xác định event type và điều kiện của từng branch.
-- Sắp xếp predicate từ cụ thể tới tổng quát.
-- Có default branch hoặc chủ đích loại bỏ record không khớp.
-- Xử lý null/tombstone trước khi truy cập field.
-- Không đặt side effect bên ngoài trong predicate hoặc mapper.
-- Dùng merge chỉ khi các stream có key/value semantics tương thích.
-- Không nhầm merge với join hoặc deduplication.
-- Không giả định merge tạo thứ tự toàn cục.
-- Giữ key theo aggregate nếu cần ordering.
-- Repartition khi đổi key trước stateful operation nếu partitioning chưa được đảm bảo.
-- Chọn output topic, partition count, replication, retention và cleanup policy trước deployment.
-- Cấu hình Produced Serde đúng schema của sink.
-- Cấp ACL riêng cho input, output và internal topics.
-- Chọn processing guarantee phù hợp và hiểu transaction boundary.
-- Test branch overlap, default branch, merge, null, Serde và repartition.
-- Theo dõi branch distribution, sink throughput, lag và transaction errors.
+- Identify event types and conditions for each branch.
+- Order predicates from specific to general.
+- Include a default branch or intentionally drop unmatched records.
+- Handle nulls/tombstones before reading fields.
+- Keep external side effects out of predicates and mappers.
+- Use merge only when streams have compatible key/value semantics.
+- Do not confuse merge with join or deduplication.
+- Do not assume merge creates global ordering.
+- Keep keys aligned with aggregates if ordering is needed.
+- Repartition after changing keys before stateful operations unless partitioning is already guaranteed.
+- Choose output topics, partition counts, replication, retention, and cleanup policies before deployment.
+- Configure Produced Serdes matching the sink schema.
+- Grant dedicated ACLs for input, output, and internal topics.
+- Choose a suitable processing guarantee and understand transaction boundaries.
+- Test branch overlap, default branch, merge, nulls, Serdes, and repartitioning.
+- Monitor branch distributions, sink throughput, lag, and transaction errors.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-- **Branch phát một record vào mọi nhánh khớp:** split/branch xét theo thứ tự và đưa record vào nhánh đầu tiên khớp.
-- **Không cần default branch:** record không khớp có thể biến mất khỏi các output path.
-- **Merge là join:** merge chỉ hợp nhất record, không ghép hai record theo key.
-- **Merge tự loại duplicate:** record lặp từ hai nguồn vẫn có thể xuất hiện nhiều lần.
-- **Merge sắp xếp theo timestamp:** không có thứ tự toàn cục giữa các input partition/topic.
-- **Hai stream cùng key chắc chắn cùng partition:** partitioner và partition count có thể khác nhau.
-- **Đổi key không ảnh hưởng state:** stateful operation cần repartition theo key mới.
-- **to() tự tạo topic đúng cấu hình:** topic nên được provisioning với partition/replication/retention phù hợp.
-- **Output Serde có thể dùng bất kỳ:** sink serializer phải khớp định dạng downstream mong đợi.
-- **Exactly-once bao gồm HTTP/database side effect:** guarantee của Kafka Streams chỉ bao trùm các thao tác Kafka trong transaction boundary.
-- **Branch xử lý được deserialization exception:** lỗi deserialize xảy ra trước khi predicate nhận được typed record.
+- **Branch sends a record to all matching branches:** split/branch evaluates in order and puts the record into the first matching branch.
+- **Default branch is unnecessary:** unmatched records can disappear from output paths.
+- **Merge is a join:** merge only combines streams; it does not pair records by key.
+- **Merge automatically deduplicates:** duplicate records from two sources can still appear multiple times.
+- **Merge sorts by timestamp:** there is no global ordering across input partitions/topics.
+- **Two streams with the same key always share partitions:** partitioners and partition counts may differ.
+- **Changing keys has no effect on state:** stateful operations require repartitioning by the new key.
+- **to() auto-creates properly configured topics:** topics should be provisioned with suitable partitions/replication/retention.
+- **Any output Serde works:** sink serializers must match the format expected downstream.
+- **Exactly-once includes HTTP/database side effects:** Kafka Streams guarantees cover Kafka operations within the transaction boundary only.
+- **Branch handles deserialization exceptions:** deserialization errors happen before predicates receive typed records.
 
-Branch, merge và sink là các khối nền tảng để xây dựng topology định tuyến trong Kafka Streams. Branch phân loại record theo predicate có thứ tự; merge hợp nhất nhiều luồng mà không join, deduplicate hay sắp xếp toàn cục; to ghi record ra output topic với key/value Serde và topic policy đã chọn. Khi kết hợp chúng, cần giữ đúng semantics của key, partition, ordering, null/tombstone và processing guarantee để pipeline có thể kiểm thử và vận hành ổn định.
+Branch, merge, and sink are foundational building blocks for routing topologies in Kafka Streams. Branch classifies records using ordered predicates; merge combines multiple streams without joining, deduplicating, or global sorting; to writes records to output topics with chosen key/value Serdes and topic policies. When combining them, preserve key, partition, ordering, null/tombstone, and processing guarantee semantics so pipelines remain testable and operationally stable.

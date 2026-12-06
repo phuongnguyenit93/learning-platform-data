@@ -1,290 +1,290 @@
-# Phân biệt tự khởi động lại container, tạo Pod thay thế và tự động mở rộng
+# Distinguishing Container Restarts, Pod Replacement, and Horizontal Autoscaling
 
-Giả sử một ứng dụng web chạy trên Kubernetes và đang có ba Pod phục vụ người dùng. Trong một buổi vận hành, đội kỹ thuật gặp ba tình huống:
+Suppose a web application runs on Kubernetes with three Pods serving users. During operations, the engineering team encounters three situations:
 
-1. Tiến trình web trong một container bị lỗi rồi tự chạy lại, trong khi tên Pod vẫn giữ nguyên.
-2. Một Pod bị xóa; ít lâu sau xuất hiện Pod khác có tên và địa chỉ IP mới.
-3. Lưu lượng truy cập tăng; hệ thống chủ động tăng số Pod từ ba lên năm, dù không Pod nào bị lỗi.
+1. The web process inside one container crashes and restarts automatically while the Pod name stays unchanged.
+2. A Pod is deleted; shortly after, another Pod appears with a new name and IP address.
+3. Traffic increases; the system proactively increases Pod count from three to five, even though no Pod crashed.
 
-Cả ba đều có thể khiến danh sách container đang chạy thay đổi, nhưng **nguyên nhân, thành phần điều khiển và kết quả mong muốn hoàn toàn khác nhau**. Nếu coi tất cả là “Kubernetes tự khởi động lại”, chúng ta sẽ khó xác định đúng lỗi, chọn cách khắc phục hoặc đánh giá khả năng chịu tải.
+All three can alter the list of running containers, yet their **causes, controlling components, and intended outcomes are completely different**. If we lump them all together as “Kubernetes restarted it,” it becomes difficult to pinpoint root causes, choose fixes, or assess capacity.
 
-Bài này thuộc chương **Tổng quan Kubernetes**. Nó kết nối tư duy **trạng thái mong muốn** với cách Kubernetes vận hành container, Pod và workload trên cluster. Những khác biệt này là nền tảng để học Deployment, Service, scheduling, networking, lưu trữ, giám sát, RBAC và autoscaling, cũng như để triển khai và khắc phục sự cố an toàn.
+This lesson belongs to the **Kubernetes Overview** chapter. It connects **desired-state** thinking with how Kubernetes operates containers, Pods, and workloads across a cluster. These distinctions form the basis for studying Deployments, Services, scheduling, networking, storage, monitoring, RBAC, and autoscaling—and for deploying and troubleshooting safely.
 
-## 1. Ba cơ chế nhìn nhanh
+## 1. The Three Mechanisms at a Glance
 
-| Cơ chế | Mục tiêu | Thành phần quyết định/chủ trì | Thứ thay đổi chính |
+| Mechanism | Goal | Responsible/orchestrating component | Primary thing that changes |
 | --- | --- | --- | --- |
-| **Khởi động lại container** | Khôi phục tiến trình trong Pod hiện tại | `kubelet` trên node, theo `restartPolicy` và kết quả probe | **Container instance** được tạo lại; Pod thường vẫn có cùng tên và UID |
-| **Tạo Pod thay thế** | Duy trì tập Pod mà workload controller yêu cầu | `ReplicaSet`, thường do `Deployment` quản lý; scheduler và kubelet phối hợp | **Pod mới** có UID mới; số replica mong muốn thường không đổi |
-| **Tự động mở rộng ngang** | Thay đổi năng lực phục vụ theo chỉ số | **Horizontal Pod Autoscaler (HPA)** điều chỉnh số replica của workload | **Số replica mong muốn** tăng hoặc giảm; controller tạo/xóa Pod tương ứng |
+| **Container restart** | Recover a process inside the existing Pod | `kubelet` on the node, per `restartPolicy` and probe results | **Container instance** is recreated; the Pod usually keeps its name and UID |
+| **Pod replacement** | Maintain the Pod set requested by a workload controller | `ReplicaSet`, usually managed by `Deployment`; scheduler and kubelet coordinate | A **new Pod** with a new UID; desired replica count usually stays unchanged |
+| **Horizontal autoscaling** | Adjust serving capacity based on metrics | **Horizontal Pod Autoscaler (HPA)** modifies the workload's replica count | **Desired replica count** increases or decreases; controllers create/delete Pods accordingly |
 
-Ba cơ chế là các **vòng điều khiển khác nhau**, nhưng có thể xảy ra đồng thời. Chẳng hạn HPA tăng số replica trong lúc kubelet đang khởi động lại container lỗi của một Pod khác. Kubernetes không có một thao tác “tự chữa lành mọi thứ”; mỗi thành phần chịu trách nhiệm một cấp độ trạng thái.
+These three mechanisms are **separate control loops**, though they can run concurrently. For example, HPA might increase replicas while kubelet is restarting a crashing container in another Pod. Kubernetes does not have one monolithic “self-heal everything” operation; each component owns a specific layer of state.
 
-### Ba câu hỏi chẩn đoán nhanh
+### Three quick diagnostic questions
 
-- **Tên và UID Pod có giữ nguyên, chỉ `RESTARTS` tăng?** Trước hết kiểm tra việc khởi động lại container.
-- **Pod cũ biến mất và Pod mới có UID khác, tổng số replica mong muốn vẫn vậy?** Trước hết kiểm tra controller đang thay thế Pod và lý do Pod cũ kết thúc.
-- **Số replica mong muốn thay đổi theo tải/metrics?** Kiểm tra HPA, workload scale target và khả năng cấp phát tài nguyên cho Pod mới.
+- **Do Pod name and UID remain unchanged while only `RESTARTS` increases?** Inspect container restarts first.
+- **Did an old Pod disappear and a new Pod appear with a different UID while desired replicas stayed unchanged?** Inspect the controller replacing the Pod and why the old Pod terminated.
+- **Did desired replica count change with load/metrics?** Inspect HPA, the workload scale target, and resource capacity for new Pods.
 
-Đừng dựa riêng vào tên hiển thị `STATUS` của `kubectl get pods`. Ví dụ, `CrashLoopBackOff` là trạng thái chờ/nhãn lý do ở cấp container được tổng hợp vào bảng hiển thị; **Pod phase** trong API vẫn có thể là `Running`.
+Do not rely solely on the `STATUS` display column of `kubectl get pods`. For example, `CrashLoopBackOff` is a container-level waiting/reason state aggregated into that display table; the **Pod phase** in the API may still be `Running`.
 
-## 2. Lớp thứ nhất: khởi động lại container trong cùng Pod
+## 2. First Layer: Container Restarts Inside the Same Pod
 
-### 2.1. Ai thực hiện và khi nào?
+### 2.1. Who performs it and when?
 
-**Pod** là đơn vị triển khai và lập lịch nhỏ nhất. Một Pod có thể chứa một hoặc nhiều container cùng chia sẻ mạng của Pod và những volume được khai báo dùng chung. **Kubelet** là tác nhân trên node giám sát Pod được giao chạy tại node đó. Khi container dừng, kubelet dựa vào `restartPolicy` của Pod để quyết định có khởi chạy container instance khác hay không.
+A **Pod** is the smallest deployable and schedulable unit. A Pod can contain one or more containers sharing the Pod's network and declared shared volumes. **Kubelet** is the node agent monitoring Pods assigned to that node. When a container exits, kubelet checks the Pod's `restartPolicy` to decide whether to launch a fresh container instance.
 
-Các giá trị `restartPolicy` của Pod đối với container ứng dụng thông thường:
+Possible Pod `restartPolicy` values for standard application containers:
 
-| Giá trị | Hành vi cơ bản | Tình huống thường gặp |
+| Value | Basic behavior | Common use cases |
 | --- | --- | --- |
-| `Always` | Khởi động lại container sau khi nó kết thúc, kể cả khi exit code là 0 | Pod thuộc Deployment, ReplicaSet, StatefulSet |
-| `OnFailure` | Chỉ khởi động lại khi container kết thúc không thành công | Một số workload chạy công việc có điểm kết thúc, ví dụ Job |
-| `Never` | Không khởi động lại container đã kết thúc | Công việc cần ghi nhận kết quả một lần |
+| `Always` | Restarts the container after it exits, even if exit code is 0 | Pods owned by Deployment, ReplicaSet, StatefulSet |
+| `OnFailure` | Only restarts if the container exits with a non-zero status | Finite workloads that complete tasks, such as Jobs |
+| `Never` | Never restarts an exited container | One-off tasks whose result needs recording once |
 
-Nếu không khai báo, giá trị mặc định ở cấp Pod là `Always`. **Deployment yêu cầu Pod template có `restartPolicy: Always`**; việc đặt `OnFailure` hoặc `Never` cho mẫu Pod của Deployment không hợp lệ. Không nên thay đổi restart policy để che giấu lỗi ứng dụng liên tục.
+If omitted, the Pod-level default is `Always`. **Deployments require their Pod template to use `restartPolicy: Always`**; setting `OnFailure` or `Never` in a Deployment Pod template is invalid. Do not tweak restart policies to hide recurring application crashes.
 
-Minh họa một Pod có container web:
+Illustration of a Pod containing a web container:
 
 ~~~text
 Node A
 └── Pod web-abc (UID: P1, IP: 10.x.x.8)
-    ├── Container instance C1: tiến trình lỗi
-    └── Container instance C2: kubelet tạo để chạy lại
+    ├── Container instance C1: process crashed
+    └── Container instance C2: created by kubelet to restart
 
-Sau khởi động lại thông thường:
-  Pod UID: P1 (không đổi)
-  Pod được gán Node A (không đổi)
+After a typical restart:
+  Pod UID: P1 (unchanged)
+  Pod assigned to Node A (unchanged)
   Container ID: C1 → C2
-  restartCount: tăng
+  restartCount: incremented
 ~~~
 
-Trong lần khởi động lại container thông thường, Pod vẫn giữ UID, tên và node đã được gán; IP của Pod thường giữ nguyên khi sandbox mạng còn tồn tại. **Không được giả định IP luôn bất biến trong mọi tình huống lỗi mạng/sandbox**. Dữ liệu chỉ nằm trong lớp filesystem ghi được của container trước đó thường không tồn tại trong instance mới; `emptyDir` vẫn tồn tại xuyên qua các lần restart container trong **cùng** Pod, nhưng bị xóa khi Pod bị loại bỏ khỏi node.
+During a normal container restart, the Pod retains its UID, name, and assigned node; the Pod IP usually stays intact while the network sandbox remains. **Never assume Pod IP is guaranteed immutable across every network/sandbox failure.** Data written solely to the previous container's writable layer generally does not persist into the new instance; `emptyDir` survives container restarts inside the **same** Pod, but is deleted when the Pod is removed from the node.
 
-### 2.2. Restart do tiến trình kết thúc, không phải lúc nào cũng do lỗi
+### 2.2. Restarts occur when processes exit—not always due to errors
 
-Với `Always`, một tiến trình PID 1 thoát với mã 0 vẫn có thể được khởi động lại. Ví dụ, chạy lệnh kết thúc tiến trình chính trong container có thể làm kubelet tạo lại container, dù không có liveness probe thất bại. Ngược lại, với `OnFailure`, exit code 0 không dẫn đến restart theo policy cơ bản.
+With `Always`, a PID 1 process exiting with code 0 still gets restarted. For example, running a command that stops the main process inside a container can cause kubelet to recreate the container even without a failing liveness probe. Conversely, with `OnFailure`, exit code 0 does not trigger a restart under basic policy.
 
-Kubernetes dùng **exponential backoff** khi container liên tục lỗi: các lần thử lại được giãn cách tăng dần, thay vì khởi động ngay liên tục. Khi đó `kubectl get pods` có thể hiển thị `CrashLoopBackOff`. Đây là **dấu hiệu của vòng lặp lỗi**, không phải kết luận về nguyên nhân; cần xem exit code, log, sự kiện, cấu hình và probe.
+Kubernetes applies **exponential backoff** when containers fail repeatedly: retry delays grow progressively instead of restarting nonstop immediately. At that point `kubectl get pods` may display `CrashLoopBackOff`. This is a **symptom of a crash loop**, not a diagnosis of root cause; check exit codes, logs, events, configuration, and probes.
 
-Một container restart nhiều lần có thể do:
+A container may restart repeatedly because:
 
-- Ứng dụng crash vì lỗi code hoặc cấu hình.
-- Bị hệ thống kết thúc do vượt giới hạn bộ nhớ (`OOMKilled`).
-- Tiến trình chính kết thúc sau khi làm xong việc nhưng lại nằm trong Pod có `Always`.
-- Kubelet quyết định restart vì **liveness probe** hoặc **startup probe** thất bại quá ngưỡng.
-- Container runtime hoặc các thành phần liên quan gặp sự cố.
+- The application crashes due to code bugs or misconfiguration.
+- The kernel terminates it for exceeding memory limits (`OOMKilled`).
+- The main process finishes its work and exits inside a Pod configured with `Always`.
+- Kubelet restarts it because a **liveness probe** or **startup probe** failed past its threshold.
+- The container runtime or related node components hit an issue.
 
-Kubelet cố khôi phục tiến trình, nhưng không sửa được cấu hình sai, dữ liệu hỏng, lỗi phụ thuộc hay tài nguyên thiếu kéo dài.
+Kubelet tries to recover the process, yet cannot fix invalid configurations, corrupted data, broken dependencies, or persistent resource shortages.
 
-### 2.3. Readiness, liveness và startup probe khác nhau thế nào?
+### 2.3. How readiness, liveness, and startup probes differ
 
-Health check không chỉ là “ứng dụng có trả về HTTP 200 hay không”. Mỗi loại probe trả lời một câu hỏi riêng:
+Health checks are not simply “does the app return HTTP 200?” Each probe answers a distinct question:
 
-| Probe | Câu hỏi | Khi liên tục thất bại |
+| Probe | Question answered | When failing repeatedly |
 | --- | --- | --- |
-| **Liveness** | Container còn hoạt động theo trạng thái có thể phục hồi bằng restart không? | Kubelet có thể kết thúc rồi khởi động lại container theo restart policy |
-| **Readiness** | Container hiện **có sẵn sàng nhận lưu lượng** từ Service không? | Pod bị đánh dấu không ready; thường không được dùng làm endpoint phục vụ mới của Service, **không trực tiếp restart container** |
-| **Startup** | Ứng dụng khởi động xong chưa? | Khi thất bại quá ngưỡng, kubelet có thể restart container; trong lúc startup probe chưa thành công, liveness/readiness probe chưa chạy |
+| **Liveness** | Is the container still healthy in a state where restarting isn't needed? | Kubelet may terminate and restart the container per restart policy |
+| **Readiness** | Is the container currently **ready to receive traffic** from a Service? | Pod is marked unready; excluded from serving new Service endpoints, **does not directly restart the container** |
+| **Startup** | Has the application finished starting up? | Once threshold is exceeded, kubelet may restart the container; while startup probe hasn't succeeded, liveness/readiness probes do not run |
 
-**Ví dụ thực tế:** API cần 40 giây để nạp cache sau khi chạy. Nếu liveness probe được cấu hình bắt đầu sau 5 giây với ngưỡng quá thấp, kubelet có thể restart liên tục trước khi API kịp sẵn sàng. Nên thiết kế startup probe phù hợp thời gian khởi động, readiness probe phản ánh khả năng phục vụ, và liveness probe chỉ phát hiện tình huống restart thật sự có ích.
+**Practical example:** An API needs 40 seconds to warm its cache after startup. If a liveness probe is configured to start after 5 seconds with a low failure threshold, kubelet may restart it continuously before the API ever initializes. Design startup probes for initialization duration, readiness probes to reflect serving ability, and liveness probes only for states where restarting genuinely helps.
 
-Đặc biệt, không nên để liveness probe thất bại chỉ vì cơ sở dữ liệu tạm thời không truy cập được: việc restart tất cả replica API có thể làm sự cố chung nghiêm trọng hơn. Readiness có thể thể hiện ứng dụng chưa sẵn sàng nhận yêu cầu, trong khi liveness vẫn thành công.
+Specifically, never let a liveness probe fail merely because a database is temporarily unreachable: restarting every API replica can worsen a shared outage. Readiness can signal that the app should stop taking requests while liveness continues passing.
 
-### 2.4. Khi nào restart là không đủ?
+### 2.4. When restarting is not enough
 
-Kubelet chỉ có thể xử lý container của **Pod đã được gán trên node mà nó quản lý**. Nếu cả node bị tắt hoặc không kết nối được, kubelet ở node đó không thể thay thế container để phục vụ người dùng. Nếu file cấu hình ứng dụng sai, việc restart container vẫn đọc cấu hình sai. Nếu Pod không có đủ tài nguyên, container mới có thể tiếp tục OOM hoặc bị CPU throttling.
+Kubelet can only act on containers in **Pods assigned to the node it manages**. If the entire node powers off or disconnects, kubelet on that node cannot restart containers to serve users. If a config file is wrong, restarted containers simply reload the same broken config. If the Pod lacks resources, new containers may keep hitting OOM or CPU throttling.
 
-Kết luận ở lớp này: **restart là một biện pháp phục hồi tiến trình tại chỗ**, không phải chuyển Pod sang máy khác, cũng không làm tăng số replica.
+Takeaway at this layer: **restarting is an in-place process recovery mechanism**, not moving a Pod to another machine and not increasing replica count.
 
-## 3. Lớp thứ hai: thay Pod bằng một Pod mới
+## 3. Second Layer: Replacing a Pod with a New Pod
 
-### 3.1. Pod là đơn vị có danh tính và nơi chạy cụ thể
+### 3.1. A Pod has a specific identity and placement
 
-Khi scheduler gán Pod cho một node, Pod đó không được “di chuyển trực tiếp” sang node khác. Nếu cần chạy workload ở vị trí khác, Kubernetes tạo **Pod mới**, có UID và thường có IP mới. Một Pod được tạo thủ công mà không có controller quản lý sẽ **không tự động được tái tạo** sau khi bị xóa chỉ vì trước đó nó từng tồn tại.
+Once the scheduler binds a Pod to a node, that Pod is never “live-migrated” to another node. To run the workload elsewhere, Kubernetes creates a **new Pod** with a new UID and usually a new IP. A standalone Pod created manually without a managing controller will **not automatically be recreated** after deletion simply because it existed earlier.
 
-Với workload do Deployment quản lý, chuỗi quan hệ là:
+For Deployment-managed workloads, the relationship chain is:
 
 ~~~mermaid
 flowchart TD
     D["Deployment<br/>replicas: 3"] --> R["ReplicaSet"]
-    R -- "duy trì số lượng" --> P1["Pod P1"]
-    R -- "duy trì số lượng" --> P2["Pod P2"]
-    R -- "duy trì số lượng" --> P3["Pod P3"]
-    P2 -- "bị xóa / kết thúc" --> X["ReplicaSet quan sát thiếu Pod"]
-    X --> P4["Tạo Pod P4 (UID mới)"]
-    P4 --> S["Scheduler chọn node"]
-    S --> K["Kubelet chạy container của Pod mới"]
+    R -- "maintains count" --> P1["Pod P1"]
+    R -- "maintains count" --> P2["Pod P2"]
+    R -- "maintains count" --> P3["Pod P3"]
+    P2 -- "deleted / terminated" --> X["ReplicaSet observes missing Pod"]
+    X --> P4["Creates Pod P4 (new UID)"]
+    P4 --> S["Scheduler picks node"]
+    S --> K["Kubelet runs new Pod's containers"]
 ~~~
 
-Controller liên tục so sánh số Pod thực tế với `replicas` mong muốn. Khi một Pod biến mất khỏi tập Pod phù hợp và đủ điều kiện tính, ReplicaSet tạo Pod mới để bù lại. Nếu Pod cũ đã kết thúc hoặc bị evict, Pod thay thế thường có tên khác; sau đó scheduler chọn node đủ điều kiện.
+Controllers continuously compare actual Pod count against desired `replicas`. When a Pod disappears from the eligible matching set, the ReplicaSet creates a new Pod to compensate. If the old Pod terminated or was evicted, the replacement usually gets a different name; the scheduler then chooses an eligible node.
 
-**Điều cần quan sát:** số replica mong muốn vẫn có thể là 3, nhưng danh tính một Pod đã thay đổi từ `P2` thành `P4`. Các trường hợp tạo Pod mới không đồng nghĩa tăng năng lực:
+**Observation:** desired replicas can remain 3 while one Pod's identity changes from `P2` to `P4`. Cases that create new Pods without increasing capacity include:
 
-- Xóa một Pod thử nghiệm: controller tạo Pod bù số lượng.
-- Pod bị evict hoặc một node gặp sự cố: sau quy trình phát hiện/xử lý lỗi node, controller có thể tạo Pod thay thế.
-- Thay đổi Pod template của Deployment (ví dụ đổi image, biến môi trường hoặc chạy `kubectl rollout restart`): Deployment thực hiện rollout, tạo Pod với template/revision mới và dần thay Pod cũ.
+- Deleting a test Pod: controller creates a Pod to restore count.
+- A Pod is evicted or a node fails: after failure detection and handling, the controller can create a replacement Pod.
+- Updating the Deployment's Pod template (e.g., changing image, env vars, or running `kubectl rollout restart`): Deployment performs a rollout, creating Pods with the new template/revision and gradually replacing old ones.
 
-Khi xảy ra node failure, việc Pod cũ bị đánh dấu không sẵn sàng, bị xử lý bởi node controller và thay thế có thể **mất thời gian**. Tốc độ phụ thuộc tình trạng cluster, taint/toleration, cấu hình eviction, số lượng node khỏe và dung lượng còn lại. Kubernetes **không bảo đảm chuyển workload sang node khác ngay lập tức**.
+During a node failure, marking the old Pod unavailable, processing it via the node controller, and replacing it can **take time**. Speed depends on cluster state, taints/tolerations, eviction timeouts, healthy node count, and remaining capacity. Kubernetes **does not guarantee instantaneous failover to another node**.
 
-### 3.2. Khác biệt quan trọng so với restart container
+### 3.2. Key differences compared to container restarts
 
-| Điều cần theo dõi | Restart container trong Pod | Controller tạo Pod thay thế |
+| Aspect to observe | Container restart in Pod | Controller creates replacement Pod |
 | --- | --- | --- |
-| Pod name và Pod UID | Thông thường giữ nguyên | UID luôn mới; tên thường mới |
-| Container ID | Mới | Mới |
-| `restartCount` | Tăng ở Pod hiện tại | Pod mới thường bắt đầu từ 0; có thể tăng nếu container mới lỗi |
-| Node | Giữ node đang chạy Pod | Có thể giữ cùng node hoặc sang node khác |
-| Pod IP | Thường giữ nếu sandbox còn nguyên | Phân bổ cho Pod mới, không dựa vào IP cũ |
-| `emptyDir` | Còn dữ liệu trong vòng đời Pod | Dữ liệu của Pod cũ không đi sang Pod mới |
-| Replica mong muốn | Không đổi | Thường không đổi khi chỉ bù Pod thiếu |
-| Phụ trách | Kubelet | Workload controller tạo Pod, scheduler và kubelet đưa Pod mới vào chạy |
+| Pod name and Pod UID | Usually unchanged | UID is always new; name is usually new |
+| Container ID | New | New |
+| `restartCount` | Increments on current Pod | New Pod usually starts at 0; may increment if new container fails |
+| Node | Stays on current node | May land on the same node or a different node |
+| Pod IP | Usually retained if sandbox stays intact | Allocated to new Pod; do not rely on old IP |
+| `emptyDir` | Data persists across Pod lifetime | Data from old Pod does not carry over to new Pod |
+| Desired replicas | Unchanged | Usually unchanged when only replacing a missing Pod |
+| Owner | Kubelet | Workload controller creates Pod; scheduler and kubelet start it |
 
-**Lưu ý:** dữ liệu trên PVC có thể tồn tại độc lập với Pod nếu storage và lifecycle được cấu hình phù hợp. Tuy nhiên, gắn lại volume trên node khác còn phụ thuộc access mode, driver và hạ tầng lưu trữ. Không nên coi việc thay Pod là tự động sao chép hoặc đồng bộ dữ liệu.
+**Note:** data on a PVC can survive independently of a Pod if storage and lifecycle are properly configured. However, reattaching a volume on another node depends on access modes, drivers, and storage infrastructure. Never equate Pod replacement with automatic data replication or synchronization.
 
-### 3.3. Deployment, ReplicaSet và Service không cùng một trách nhiệm
+### 3.3. Deployment, ReplicaSet, and Service have separate responsibilities
 
-Deployment quản lý chiến lược cập nhật và số bản sao của một workload thường là stateless; ReplicaSet duy trì tập Pod theo selector và Pod template. **Service** cung cấp tên và điểm truy cập ổn định đến các Pod có nhãn phù hợp, qua các endpoint được cập nhật khi Pod được tạo, xóa hoặc thay đổi readiness.
+Deployment manages update strategies and replica counts for typically stateless workloads; ReplicaSet maintains the Pod set matching a selector and Pod template. **Service** provides a stable name and access point to Pods with matching labels via endpoints updated as Pods are created, deleted, or change readiness.
 
 ~~~text
 Client → Service "web" → Pod A (ready)
                         → Pod B (ready)
                         → Pod C (ready)
 
-Pod B bị xóa:
+Pod B is deleted:
 Client → Service "web" → Pod A (ready)
                         → Pod C (ready)
-               ReplicaSet tạo Pod D
-               Pod D ready → Service có thể đưa D vào danh sách endpoint
+               ReplicaSet creates Pod D
+               Pod D ready → Service can add D to endpoint list
 ~~~
 
-Khi một Pod chưa ready, nó thường chưa được sử dụng để phục vụ kết nối mới qua Service thông thường; các kết nối đang tồn tại có thể có hành vi khác nhau theo giao thức và data plane. **Service không tạo Pod và cũng không tự tăng replica**. Nó giúp ứng dụng gọi bằng tên ổn định mà không cần biết Pod mới có IP nào.
+When a Pod is unready, it is normally excluded from serving new connections through a standard Service; existing connections may behave differently depending on protocol and data plane. **Services do not create Pods and do not scale replicas.** They let callers use a stable name without tracking replacement Pod IPs.
 
-### 3.4. Nhiều replica nhưng cùng một node vẫn có rủi ro
+### 3.4. Multiple replicas on one node still carry risk
 
-Nếu ba Pod cùng nằm trên một node, sự cố node có thể làm mất cả ba Pod. Scheduler **không mặc định cam kết** mỗi replica ở một node riêng. Để tăng tính sẵn sàng, cần cân nhắc:
+If all three Pods sit on one node, a failure on that node takes down all three. The scheduler **does not guarantee by default** placing each replica on a separate node. To improve availability, consider:
 
-- Số node đủ năng lực và mức phân bố trên node/zone.
-- `topologySpreadConstraints` hoặc pod anti-affinity để định hướng hoặc ràng buộc nơi chạy.
-- Requests tài nguyên phù hợp để scheduler tìm được node cho Pod mới.
-- PodDisruptionBudget cho một số tình huống gián đoạn **có chủ đích** (ví dụ drain); PDB không thể ngăn mọi sự cố node bất ngờ.
-- Readiness probe, graceful shutdown, khả năng chịu lỗi của Service và hệ thống phụ thuộc.
+- Sufficient node capacity and spread across nodes/zones.
+- `topologySpreadConstraints` or pod anti-affinity to prefer or enforce placement spread.
+- Reasonable resource requests so the scheduler can place new Pods.
+- PodDisruptionBudgets for **voluntary** disruptions (such as node drains); PDBs cannot prevent unexpected node crashes.
+- Readiness probes, graceful shutdown, and fault tolerance in the Service and downstream dependencies.
 
-Tạo Pod thay thế giúp duy trì trạng thái mong muốn, nhưng **không tự chứng minh hệ thống có sẵn sàng cao**. Độ sẵn sàng còn phụ thuộc việc replica còn lại có thể xử lý tải và các phụ thuộc chung có hoạt động hay không.
+Pod replacement maintains desired state, yet **does not by itself prove high availability**. Real availability depends on whether remaining replicas can absorb traffic and whether shared dependencies stay healthy.
 
-## 4. Lớp thứ ba: tự động mở rộng theo tải bằng HPA
+## 4. Third Layer: Horizontal Autoscaling with HPA
 
-### 4.1. HPA thay đổi trạng thái mong muốn
+### 4.1. HPA modifies desired state
 
-**Horizontal Pod Autoscaler (HPA)** là một controller quyết định **nên có bao nhiêu Pod replica** dựa trên metrics đã cấu hình. HPA thường nhắm đến một Deployment hoặc StatefulSet có hỗ trợ scale subresource; nó không cần một Pod phải crash mới hoạt động.
+**Horizontal Pod Autoscaler (HPA)** is a controller that decides **how many Pod replicas should exist** based on configured metrics. HPA typically targets a Deployment or StatefulSet exposing the scale subresource; it does not wait for Pods to crash to act.
 
 ~~~mermaid
 flowchart LR
-    M["Nguồn metrics<br/>CPU / memory / custom"] --> H["HPA Controller"]
-    H -- "ghi scale target" --> D["Deployment<br/>replicas: 3 → 5"]
+    M["Metrics source<br/>CPU / memory / custom"] --> H["HPA Controller"]
+    H -- "writes scale target" --> D["Deployment<br/>replicas: 3 → 5"]
     D --> R["ReplicaSet"]
-    R --> P["Tạo thêm 2 Pod"]
-    P --> N["Scheduler xếp Pod<br/>trên node đủ điều kiện"]
-    N --> E["Pod ready → Service endpoint"]
+    R --> P["Creates 2 more Pods"]
+    P --> N["Scheduler places Pods<br/>on eligible nodes"]
+    N --> E["Pods ready → Service endpoints"]
 ~~~
 
-Đường đi thường gặp với CPU:
+Typical CPU-based flow:
 
-1. Metrics Server hoặc một nguồn metrics tương ứng cung cấp số đo.
-2. HPA lấy chỉ số sử dụng thực tế và đối chiếu với mục tiêu.
-3. HPA tính số replica đề xuất, tuân theo giới hạn `minReplicas`, `maxReplicas` và các quy tắc ổn định/tốc độ thay đổi.
-4. HPA cập nhật scale subresource của Deployment.
-5. ReplicaSet tạo hoặc giảm Pod để khớp số replica mong muốn mới.
+1. Metrics Server or an appropriate metrics source provides measurements.
+2. HPA reads actual usage and compares it against the target.
+3. HPA computes a recommended replica count, bounded by `minReplicas`, `maxReplicas`, and stabilization/scaling-rate policies.
+4. HPA updates the Deployment's scale subresource.
+5. ReplicaSet creates or removes Pods to match the new desired replica count.
 
-Vì vậy, **HPA trực tiếp điều chỉnh số replica**, còn **Deployment/ReplicaSet thực sự tạo/xóa Pod**. HPA không tự mở CPU/RAM cho một container đang chạy và không tự thêm node mới.
+Thus, **HPA directly adjusts the replica count**, while **Deployment/ReplicaSet actually creates or deletes Pods**. HPA does not add CPU/RAM to running containers and does not provision new nodes.
 
-### 4.2. Ví dụ tính replica theo CPU
+### 4.2. Example CPU-based replica calculation
 
-Với HPA dùng CPU utilization, một cách hình dung công thức cốt lõi là:
+For HPA targeting CPU utilization, a conceptual formula is:
 
 \[
-\text{replica đề xuất} =
+\text{desiredReplicas} =
 \left\lceil
-\text{replica hiện tại} \times
-\frac{\text{CPU utilization hiện tại}}{\text{CPU utilization mục tiêu}}
+\text{currentReplicas} \times
+\frac{\text{current CPU utilization}}{\text{target CPU utilization}}
 \right\rceil
 \]
 
-Giả sử có **3 replica**, CPU trung bình theo metric HPA là **80% so với CPU request**, mục tiêu là **50%**:
+Suppose there are **3 replicas**, average CPU per HPA metrics is **80% of CPU request**, and the target is **50%**:
 
 \[
 \left\lceil 3 \times \frac{80}{50} \right\rceil
-= \left\lceil 4{,}8 \right\rceil = 5
+= \left\lceil 4.8 \right\rceil = 5
 \]
 
-HPA có thể đề xuất tăng lên **5 replica**, nếu không vượt `maxReplicas` và thỏa các chính sách áp dụng. Đây là mô hình để hiểu cơ chế; controller thực tế còn xét thời gian chờ, tolerance, missing metrics, trạng thái Pod chưa sẵn sàng và chính sách scale up/down.
+HPA may propose scaling to **5 replicas**, provided it stays within `maxReplicas` and satisfies stabilization policies. This is a simplified model to grasp the mechanism; the actual controller also considers cooldowns, tolerance bands, missing metrics, unready Pods, and scale-up/down policies.
 
-**CPU utilization 80%** trong ví dụ là tỷ lệ CPU đang dùng so với **CPU request**, **không phải** 80% tổng CPU của node và cũng không phải 80% CPU limit. Nếu container không có CPU request thích hợp, HPA dựa trên resource utilization có thể không xác định được tỷ lệ để quyết định scale.
+**80% CPU utilization** in this example is current CPU usage relative to the **CPU request**, **not** 80% of total node CPU and not 80% of CPU limit. If containers lack appropriate CPU requests, utilization-based HPA cannot compute a ratio to scale on.
 
-### 4.3. Autoscaling không phải tăng Pod vô hạn
+### 4.3. Autoscaling does not scale Pods infinitely
 
-| Giới hạn hoặc điều kiện | Tác động |
+| Limit or condition | Impact |
 | --- | --- |
-| Thiếu Metrics Server/adapter tương ứng | HPA có thể hiển thị metrics `<unknown>` và không tính được scale như dự kiến |
-| Không có CPU requests phù hợp | CPU utilization target không tính được chính xác cho các Pod/container liên quan |
-| Đạt `maxReplicas` | HPA không tăng quá ngưỡng đã khai báo dù tải vẫn cao |
-| Node không còn đủ tài nguyên | HPA tăng desired replica nhưng Pod mới có thể `Pending` |
-| Workload khởi động chậm | Pod mới cần pull image, startup, readiness rồi mới phục vụ |
-| Database, cache, mạng hoặc quota là nút thắt | Thêm replica ứng dụng có thể không cải thiện latency, thậm chí tăng tải lên phụ thuộc |
-| Dữ liệu/phiên chỉ nằm trong RAM của Pod | Scale down hoặc phân phối request sang Pod khác có thể gây mất phiên hoặc hành vi sai |
+| Missing Metrics Server / adapter | HPA may show `<unknown>` metrics and fail to calculate scaling as expected |
+| Missing appropriate CPU requests | Utilization targets cannot be calculated accurately for the relevant Pods/containers |
+| Reached `maxReplicas` | HPA will not scale beyond the declared cap even under continued high load |
+| Nodes out of capacity | HPA raises desired replicas, yet new Pods may sit in `Pending` |
+| Slow-starting workload | New Pods must pull images, initialize, and pass readiness before serving |
+| Database, cache, network, or quota bottleneck | Adding app replicas may not improve latency and can even increase downstream pressure |
+| Session/state kept only in Pod RAM | Scaling down or routing requests across Pods can drop sessions or break state |
 
-Khái niệm liên quan nhưng **không trùng HPA**:
+Related concepts **not identical to HPA**:
 
-- **Vertical Pod Autoscaler (VPA):** đề xuất hoặc điều chỉnh CPU/memory requests cho workload theo cơ chế và cấu hình riêng; thường việc thay đổi tài nguyên có thể cần tạo lại Pod tùy chế độ và khả năng cluster.
-- **Cluster Autoscaler** hoặc giải pháp tự động cấp node tương đương: tăng/giảm **số node** để đáp ứng nhu cầu lập lịch; chỉ hoạt động khi hạ tầng được tích hợp và cấu hình phù hợp.
-- **Manual scaling:** người vận hành gọi `kubectl scale` để đặt replica cố định. Đây là thay đổi chủ động bằng tay, không phải HPA phản ứng theo metrics.
+- **Vertical Pod Autoscaler (VPA):** recommends or adjusts CPU/memory requests for workloads under separate rules and config; changing resources often requires recreating Pods depending on mode and cluster support.
+- **Cluster Autoscaler** or equivalent node provisioning tool: adds/removes **nodes** to satisfy pending scheduling demand; only works when infrastructure integration is configured.
+- **Manual scaling:** operator invokes `kubectl scale` to set a fixed replica count. This is an explicit manual change, not metric-driven HPA reaction.
 
-HPA tăng desired replica không đồng nghĩa Pod mới lập tức chạy. Có thể HPA đang hoạt động đúng mà Deployment vẫn thiếu replica ready vì scheduler không tìm thấy node thích hợp.
+HPA raising desired replicas does not mean new Pods run immediately. HPA may be functioning properly while the Deployment remains short on ready replicas because the scheduler finds no eligible node.
 
-## 5. Ba vòng điều khiển phối hợp ra sao?
+## 5. How Do the Three Control Loops Interact?
 
-Một ví dụ thực tế giúp tránh nhầm đối tượng:
+A practical example avoids confusing objects:
 
 ~~~text
-Trạng thái lúc đầu:
+Initial state:
   Deployment replicas=3
   Pod A: ready
   Pod B: ready
   Pod C: ready
 
-Sự kiện 1: container trong Pod A crash
-  → kubelet restart container của Pod A
-  → Pod A giữ UID, RESTARTS tăng
-  → replicas mong muốn vẫn là 3
+Event 1: container in Pod A crashes
+  → kubelet restarts Pod A's container
+  → Pod A keeps UID, RESTARTS increments
+  → desired replicas remains 3
 
-Sự kiện 2: Pod B bị xóa
-  → ReplicaSet tạo Pod D để bù
-  → Pod D có UID mới, scheduler chọn node
-  → replicas mong muốn vẫn là 3
+Event 2: Pod B is deleted
+  → ReplicaSet creates Pod D to compensate
+  → Pod D has a new UID, scheduler picks a node
+  → desired replicas remains 3
 
-Sự kiện 3: CPU tăng vượt mục tiêu
-  → HPA đặt replicas mong muốn = 5
-  → ReplicaSet tạo thêm Pod E và Pod F
-  → khi đủ điều kiện, Deployment có 5 Pod ready
+Event 3: CPU rises above target
+  → HPA sets desired replicas = 5
+  → ReplicaSet creates Pod E and Pod F
+  → once eligible, Deployment has 5 ready Pods
 ~~~
 
-Trong thực tế, thứ tự và thời gian xuất hiện của các Pod phụ thuộc health check, scheduling và mạng. Để truy tìm nguyên nhân, quan sát **ai đã thay đổi cái gì**:
+In reality, the order and timing of Pods appearing depend on health checks, scheduling, and networking. To trace causes, observe **who changed what**:
 
-| Chỉ báo | Khả năng cao nhất | Điều cần xác nhận |
+| Indicator | Most likely mechanism | What to verify |
 | --- | --- | --- |
-| Một Pod giữ UID, `RESTARTS` tăng | Kubelet restart container | `lastState`, reason, exit code, probes, logs |
-| Một Pod cũ bị xóa, Pod mới có UID mới; Deployment `spec.replicas` không đổi | ReplicaSet thay Pod | Pod events, ReplicaSet/Deployment events, node status |
-| `Deployment.spec.replicas` biến động trong phạm vi HPA | HPA scale | HPA events, target/current metrics, scale policies |
-| Số Pod mới được tạo nhưng đều `Pending` | Scheduler chưa đặt được Pod | Requests, quota, node capacity, taints, affinity/topology |
-| Pod `Running` nhưng Service không nhận lưu lượng | Pod chưa ready hoặc selector/endpoint sai | Readiness, nhãn, Service, EndpointSlice |
+| Pod keeps UID, `RESTARTS` increases | Kubelet restarted container | `lastState`, reason, exit code, probes, logs |
+| Old Pod deleted, new Pod has new UID; Deployment `spec.replicas` unchanged | ReplicaSet replaced Pod | Pod events, ReplicaSet/Deployment events, node status |
+| `Deployment.spec.replicas` fluctuates within HPA bounds | HPA scaled workload | HPA events, target/current metrics, scaling policies |
+| New Pods created but all `Pending` | Scheduler unable to place Pods | Requests, quotas, node capacity, taints, affinity/topology |
+| Pod `Running` yet Service receives no traffic | Pod unready or selector/endpoint mismatch | Readiness, labels, Service, EndpointSlice |
 
-**Hai cơ chế đầu có tính phục hồi; cơ chế thứ ba có tính thích nghi với nhu cầu.** Chúng cùng đóng góp vào độ tin cậy, nhưng không thay thế nhau: HPA không sửa bug làm crash, việc restart container không giúp xử lý tải vượt năng lực, và thay Pod trên node duy nhất không bảo vệ được khi node đó sập.
+**The first two mechanisms are reactive recovery; the third adapts to demand.** All three contribute to reliability, yet cannot substitute for one another: HPA does not fix crash bugs, container restarts do not absorb excess load, and replacing Pods on a single node gives no protection if that node fails.
 
-## 6. Thực hành trên một namespace thử nghiệm
+## 6. Hands-On in a Test Namespace
 
-Phần này dùng **cùng một Deployment NGINX** để lần lượt quan sát restart container, thay Pod và thay số replica. Cần có `kubectl`, quyền tạo namespace và workload trong cluster thử nghiệm. Để thấy Pod chạy trên nhiều máy, cluster phải có nhiều node đủ điều kiện; với một node vẫn thực hành được sự khác biệt giữa ba cơ chế.
+This section uses **the same NGINX Deployment** to sequentially observe container restarts, Pod replacement, and replica scaling. You need `kubectl` and permissions to create namespaces and workloads in a test cluster. To observe Pods running across multiple machines, the cluster needs multiple eligible nodes; a single-node cluster still suffices to see the difference among the three mechanisms.
 
-### 6.1. Chuẩn bị và kiểm tra context
+### 6.1. Preparation and context check
 
 ~~~bash
 kubectl config current-context
@@ -292,9 +292,9 @@ kubectl get nodes -o wide
 kubectl create namespace demo-recovery
 ~~~
 
-Hãy chắc chắn context đang trỏ vào cluster thử nghiệm. Lệnh tạo namespace chỉ nên thực hiện một lần; nếu namespace `demo-recovery` đã tồn tại và chứa tài nguyên của người khác, hãy chọn namespace thử nghiệm khác do bạn kiểm soát.
+Verify your context points to a test cluster. Create the namespace only once; if `demo-recovery` already exists and holds someone else's resources, pick a different test namespace you control.
 
-Tạo file `web-demo.yaml` trên máy đang dùng `kubectl`:
+Create `web-demo.yaml` on the machine running `kubectl`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -351,15 +351,15 @@ spec:
       targetPort: 80
 ~~~
 
-Giải thích:
+Explanation:
 
-- `replicas: 2` đặt số Pod mong muốn ban đầu.
-- `restartPolicy: Always` quy định container được restart khi kết thúc; đây là lựa chọn phù hợp và bắt buộc cho Deployment.
-- `readinessProbe` kiểm tra điều kiện đưa Pod vào Service endpoints; `livenessProbe` cho phép kubelet restart container nếu kiểm tra lỗi kéo dài.
-- `requests.cpu: 100m` cho scheduler một yêu cầu CPU và giúp HPA có mẫu số khi tính CPU utilization.
-- Service `web-demo` chọn Pod có nhãn `app: web-demo`, bất kể tên và IP Pod thay đổi.
+- `replicas: 2` sets the initial desired Pod count.
+- `restartPolicy: Always` instructs kubelet to restart exited containers; this is appropriate and required for Deployments.
+- `readinessProbe` gates adding the Pod to Service endpoints; `livenessProbe` allows kubelet to restart the container if checks fail persistently.
+- `requests.cpu: 100m` gives the scheduler a CPU request and gives HPA a denominator when calculating CPU utilization.
+- Service `web-demo` selects Pods carrying label `app: web-demo`, regardless of changing Pod names and IPs.
 
-Áp dụng manifest:
+Apply the manifest:
 
 ~~~bash
 kubectl -n demo-recovery apply -f web-demo.yaml
@@ -368,11 +368,11 @@ kubectl -n demo-recovery get deployments,replicasets,pods,services -o wide
 kubectl -n demo-recovery get pods -l app=web-demo -o wide
 ~~~
 
-Kết quả mong đợi: Deployment có **2 replica ready**, hai Pod có tên do ReplicaSet tạo và Service có `CLUSTER-IP`. Nếu Pod chưa ready, kiểm tra Events hoặc `kubectl describe pod` trước khi thử gây lỗi.
+Expected result: Deployment shows **2 ready replicas**, two ReplicaSet-generated Pods, and a Service with a `CLUSTER-IP`. If Pods aren't ready yet, inspect Events or `kubectl describe pod` before triggering failures.
 
-### 6.2. Thí nghiệm A: restart container, giữ nguyên Pod
+### 6.2. Experiment A: restart a container while keeping the Pod
 
-Từ kết quả `get pods`, chọn **một tên Pod thực tế** thay cho `POD_NAME` ở các lệnh bên dưới. Ghi lại UID, restart count, IP và node:
+From `get pods`, pick **one actual Pod name** and substitute it for `POD_NAME` below. Record its UID, restart count, IP, and node:
 
 ~~~bash
 kubectl -n demo-recovery get pod POD_NAME -o wide
@@ -380,13 +380,13 @@ kubectl -n demo-recovery get pod POD_NAME -o jsonpath='{.metadata.uid}{"\n"}{.st
 kubectl -n demo-recovery describe pod POD_NAME
 ~~~
 
-Trong image NGINX mẫu, NGINX master chạy dưới PID 1. Có thể yêu cầu tiến trình chính dừng để thấy kubelet thực hiện restart theo `Always`:
+In the sample NGINX image, the NGINX master process runs as PID 1. You can terminate the main process to watch kubelet restart it under `Always`:
 
 ~~~bash
 kubectl -n demo-recovery exec POD_NAME -c web -- sh -c 'kill -TERM 1'
 ~~~
 
-Lệnh `exec` có thể trả thông báo mất kết nối hoặc tiến trình bị kết thúc khi container dừng; đây là kết quả có thể gặp trong thí nghiệm. Chờ kubelet khởi chạy lại container rồi đọc trạng thái:
+`exec` may return a disconnect error or process termination message when the container stops; this is expected in this experiment. Wait for kubelet to restart the container, then read status:
 
 ~~~bash
 kubectl -n demo-recovery get pod POD_NAME -o wide
@@ -395,36 +395,36 @@ kubectl -n demo-recovery describe pod POD_NAME
 kubectl -n demo-recovery logs POD_NAME -c web --previous
 ~~~
 
-**Kỳ vọng:** tên và UID Pod không đổi; restart count của container `web` tăng lên. `describe` có thể hiển thị `Last State: Terminated` và thông tin exit code. `logs --previous` đọc log của container instance trước trong Pod nếu runtime vẫn lưu.
+**Expected:** Pod name and UID remain unchanged; `restartCount` for container `web` increments. `describe` can show `Last State: Terminated` and exit code details. `logs --previous` reads logs from the previous container instance in that Pod if still retained by the runtime.
 
-Nếu command bị chặn vì policy bảo mật hoặc image sử dụng PID 1 khác, không cố gây lỗi trên cluster dùng chung; chỉ cần xem một Pod đang có restart count tăng để đối chiếu UID và Events. Đây là thao tác cố ý làm gián đoạn **một** replica, nên chỉ thực hiện trong namespace thử nghiệm.
+If `exec` is blocked by security policies or your image uses a different PID 1, do not force failures on a shared cluster; simply inspect an existing Pod with an incremented restart count to compare UID and Events. This intentionally disrupts **one** replica, so only perform it in a test namespace.
 
-### 6.3. Thí nghiệm B: xóa Pod và quan sát controller tạo Pod mới
+### 6.3. Experiment B: delete a Pod and observe controller replacement
 
-Lấy danh sách Pod sau thí nghiệm A; chọn tên một Pod và ghi lại UID, node:
+List Pods after Experiment A; pick a Pod name and note its UID and node:
 
 ~~~bash
 kubectl -n demo-recovery get pods -l app=web-demo -o wide
 kubectl -n demo-recovery delete pod POD_NAME
-kubectl -n demo-recovery get pods -l app=web-demo -o wide
+kubectl -n demo-recovery get pods -l app=web-demo -w
 kubectl -n demo-recovery get replicaset
 kubectl -n demo-recovery describe deployment web-demo
 ~~~
 
-Đối chiếu:
+Compare:
 
-- Pod bị xóa không còn; ReplicaSet sẽ tạo một **Pod mới** với UID mới để giữ tổng số replica mong muốn là 2.
-- Pod mới thường được khởi tạo với restart count bằng 0. Nếu nó gặp lỗi trong lúc chạy, con số này vẫn có thể tăng.
-- Tên node của Pod mới có thể khác hoặc trùng node cũ tùy scheduler và tài nguyên.
-- `kubectl get deployment` vẫn cho thấy `spec.replicas = 2` vì đây là thao tác **thay thế**, không phải autoscale.
+- The deleted Pod is gone; ReplicaSet creates a **new Pod** with a new UID to keep desired replicas at 2.
+- The new Pod typically initializes with restart count 0. If it errors during runtime, that count may still rise.
+- The new Pod's node may match or differ from the previous node depending on the scheduler and capacity.
+- `kubectl get deployment` still shows `spec.replicas = 2` because this is **replacement**, not autoscaling.
 
-Nếu Pod mới chưa lên `Running/Ready`, kiểm tra Pod `Pending`, pull image, scheduling constraints, node capacity và các Events. Không phải cứ có ReplicaSet là luôn có node phù hợp để chạy.
+If the new Pod fails to reach `Running/Ready`, check for `Pending` Pods, image pull errors, scheduling constraints, node capacity, and Events. Having a ReplicaSet does not guarantee an eligible node exists to run the replacement.
 
-**Thử thêm:** chạy `kubectl -n demo-recovery rollout restart deployment/web-demo`. Lệnh này chủ động kích hoạt rollout bằng cách thay đổi Pod template của Deployment; vì vậy nó tạo **Pod mới** thay thế Pod cũ theo chiến lược rollout, chứ không đơn thuần restart container bên trong các Pod cũ. Có thể xem tiến độ bằng `kubectl -n demo-recovery rollout status deployment/web-demo`.
+**Extra check:** run `kubectl -n demo-recovery rollout restart deployment/web-demo`. This proactively triggers a rollout by modifying the Deployment's Pod template; hence it creates **new Pods** replacing old ones per the rollout strategy, rather than merely restarting containers inside existing Pods. Watch progress with `kubectl -n demo-recovery rollout status deployment/web-demo`.
 
-### 6.4. Thí nghiệm C: thay đổi số Pod và cấu hình HPA
+### 6.4. Experiment C: change replica count and configure HPA
 
-Trước hết, scale thủ công để thấy sự khác biệt:
+First, scale manually to observe the distinction:
 
 ~~~bash
 kubectl -n demo-recovery scale deployment/web-demo --replicas=3
@@ -433,9 +433,9 @@ kubectl -n demo-recovery get deployment web-demo
 kubectl -n demo-recovery get pods -l app=web-demo -o wide
 ~~~
 
-Số replica mong muốn đã đổi từ 2 sang 3 do **người vận hành**; ReplicaSet tạo thêm một Pod. Đây chưa phải autoscaling.
+Desired replicas changed from 2 to 3 via **operator action**; ReplicaSet creates an extra Pod. This is not autoscaling yet.
 
-Tiếp theo, tạo file `web-hpa.yaml`:
+Next, create `web-hpa.yaml`:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -458,7 +458,7 @@ spec:
           averageUtilization: 60
 ~~~
 
-Áp dụng và kiểm tra:
+Apply and inspect:
 
 ~~~bash
 kubectl -n demo-recovery apply -f web-hpa.yaml
@@ -467,9 +467,9 @@ kubectl -n demo-recovery describe hpa web-demo
 kubectl -n demo-recovery get deployment web-demo
 ~~~
 
-**Yêu cầu:** cluster phải có metrics CPU khả dụng, thường do Metrics Server cung cấp. Nếu cột TARGETS là `<unknown>/60%` hoặc Events báo không lấy được metrics, HPA không có đủ thông tin để đưa ra quyết định như kỳ vọng. Điều này không chứng tỏ Deployment hoặc kubelet bị lỗi.
+**Requirement:** the cluster must have CPU metrics available, typically supplied by Metrics Server. If the TARGETS column reads `<unknown>/60%` or Events report failure fetching metrics, HPA lacks sufficient data to make scaling decisions. This does not imply the Deployment or kubelet is broken.
 
-Ngay cả khi metrics hoạt động, NGINX phục vụ trang tĩnh khi rảnh thường dùng rất ít CPU; **không thể mặc định kỳ vọng HPA sẽ tăng Pod**. Với công cụ tải phù hợp trong môi trường thử nghiệm, chỉ tăng workload có kiểm soát và quan sát CPU metrics, desired replicas, số Pod ready:
+Even when metrics work, idle static NGINX consumes minimal CPU; **do not expect HPA to scale up automatically**. With a suitable load-generation tool in a test environment, generate controlled load and observe CPU metrics, desired replicas, and ready Pod count:
 
 ~~~bash
 kubectl -n demo-recovery get hpa
@@ -479,123 +479,123 @@ kubectl -n demo-recovery get pods -l app=web-demo -o wide
 kubectl -n demo-recovery get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu HPA tăng `desiredReplicas` nhưng Pod mới vẫn `Pending`, nguyên nhân có thể là **scheduler không đủ tài nguyên**. HPA không tự tạo node; muốn bổ sung node tự động phải có cơ chế node autoscaling/cấp phát hạ tầng được cấu hình riêng.
+If HPA increases `desiredReplicas` yet new Pods sit in `Pending`, the root cause may be **insufficient scheduler capacity**. HPA does not add nodes automatically; provisioning nodes requires a separate configured node autoscaler/infrastructure mechanism.
 
-**Lưu ý cấu hình:** tệp `web-demo.yaml` vẫn chứa `replicas: 2`. Khi HPA quản lý số replica, không nên có một tiến trình áp dụng lại tệp này liên tục và tranh chấp trường `replicas` với HPA. Trong quy trình khai báo/GitOps, hãy xác định rõ nguồn sở hữu trường scale và điều chỉnh manifest cho phù hợp.
+**Configuration note:** `web-demo.yaml` still declares `replicas: 2`. While HPA manages replica count, avoid having an automated process repeatedly reapply that file and fight HPA over the `replicas` field. In declarative/GitOps workflows, clarify ownership of the scale field and adjust manifests accordingly.
 
-### 6.5. Dọn tài nguyên thí nghiệm
+### 6.5. Clean up lab resources
 
-Sau khi kết thúc và xác minh namespace chỉ chứa tài nguyên thử nghiệm của bạn:
+Once finished and you have verified the namespace holds only your test resources:
 
 ~~~bash
 kubectl delete namespace demo-recovery
 ~~~
 
-Thao tác này xóa tài nguyên trong namespace `demo-recovery`. Không dùng nó cho namespace chứa workload đang được người khác sử dụng.
+This deletes resources in the `demo-recovery` namespace. Never run it against a namespace holding workloads used by others.
 
-## 7. Tình huống chẩn đoán: chọn đúng cơ chế, đúng bước xử lý
+## 7. Diagnostic Scenarios: Picking the Right Mechanism and Next Step
 
-### Tình huống 1: container restart liên tục
+### Scenario 1: container restarts repeatedly
 
-**Dấu hiệu:** một Pod có `RESTARTS` tăng từ 0 lên 20, trạng thái bảng là `CrashLoopBackOff`.
+**Symptom:** a Pod's `RESTARTS` rises from 0 to 20, showing `CrashLoopBackOff`.
 
-1. Dùng `kubectl describe pod POD_NAME` để đọc `Last State`, exit code, `Reason` và sự kiện.
-2. Dùng `kubectl logs POD_NAME -c CONTAINER_NAME --previous` để xem log container trước khi restart.
-3. Kiểm tra cấu hình, biến môi trường, Secret/ConfigMap, memory limit, endpoint probe và các phụ thuộc.
-4. Chỉ thay probe hoặc giới hạn tài nguyên khi số liệu chứng minh nguyên nhân; **scale thêm replica không sửa nguyên nhân crash**.
+1. Run `kubectl describe pod POD_NAME` to check `Last State`, exit code, `Reason`, and events.
+2. Run `kubectl logs POD_NAME -c CONTAINER_NAME --previous` to inspect logs before restart.
+3. Inspect config, environment variables, Secret/ConfigMap, memory limits, probe endpoints, and dependencies.
+4. Only adjust probes or resource limits when measurements support the cause; **scaling up replicas does not fix crash bugs**.
 
-Nếu Pod vẫn có cùng UID, đây trước hết là sự cố ở lớp container/kubelet. Nếu controller thay toàn bộ Pod vì một rollout, cần kiểm tra thêm thay đổi Pod template.
+If the Pod retains the same UID, this is primarily a container/kubelet-layer failure. If a controller replaces the entire Pod due to a rollout, also inspect Pod template changes.
 
-### Tình huống 2: Pod cũ biến mất, Pod mới `Pending`
+### Scenario 2: old Pod vanished, new Pod is `Pending`
 
-**Dấu hiệu:** Deployment vẫn yêu cầu 3 replica; Pod thay thế xuất hiện nhưng không có node được gán.
+**Symptom:** Deployment still targets 3 replicas; a replacement Pod appears yet receives no node assignment.
 
-1. Đọc `kubectl describe pod NEW_POD_NAME` và sự kiện `FailedScheduling` nếu có.
-2. Xem CPU/memory requests, node taints, node affinity, topology constraints, namespace quota.
-3. Xác minh cluster còn node khỏe và đủ năng lực; việc tăng replica hoặc tạo Pod thay thế **không vượt qua giới hạn tài nguyên**.
-4. Sửa điều kiện lập lịch hoặc cung cấp thêm tài nguyên/node theo quy trình vận hành.
+1. Read `kubectl describe pod NEW_POD_NAME` and any `FailedScheduling` events.
+2. Check CPU/memory requests, node taints, node affinity, topology constraints, and namespace quotas.
+3. Verify the cluster has healthy nodes with capacity; scaling replicas or creating replacement Pods **cannot bypass resource constraints**.
+4. Adjust scheduling conditions or add resources/nodes per operational procedures.
 
-Không nên chỉ restart các container đang chạy khi Pod mới chưa từng được scheduler gán node.
+Do not restart healthy running containers when a newly created Pod has never been scheduled onto a node.
 
-### Tình huống 3: HPA báo tăng số replica, dịch vụ vẫn chậm
+### Scenario 3: HPA reports higher replicas, service remains slow
 
-**Dấu hiệu:** HPA muốn 8 replica thay vì 4, nhưng response time vẫn cao.
+**Symptom:** HPA requests 8 replicas instead of 4, yet response times stay high.
 
-1. Kiểm tra `kubectl get hpa` và `kubectl describe hpa` để hiểu metrics dẫn đến scale.
-2. So sánh **desired, current và ready replicas** trong Deployment.
-3. Kiểm tra Pod mới có `Pending` hoặc `NotReady` hay không; nếu có, tìm nguyên nhân scheduling/probe.
-4. Đo độ trễ database, cache, network, băng thông, connection pool và mức tải thực tế mỗi Pod.
-5. Xác định bottleneck có nằm ngoài các web Pod không. Nếu có, tăng thêm replica có thể làm tăng áp lực lên database.
+1. Run `kubectl get hpa` and `kubectl describe hpa` to check which metrics triggered scaling.
+2. Compare **desired, current, and ready replicas** on the Deployment.
+3. Check whether new Pods are `Pending` or `NotReady`; if so, investigate scheduling or probes.
+4. Measure latency on the database, cache, network, bandwidth, connection pools, and per-Pod load.
+5. Determine whether the bottleneck lies outside the web Pods. If so, adding replicas can overload the database further.
 
-HPA được thiết kế để điều chỉnh quy mô, không đảm bảo SLA latency nếu metric chọn không phản ánh đúng nút thắt của hệ thống.
+HPA adjusts scale; it cannot guarantee latency SLAs if the chosen metric does not reflect the true system bottleneck.
 
-### Tình huống 4: xóa Pod rồi vẫn mất dịch vụ
+### Scenario 4: deleting a Pod still causes downtime
 
-**Dấu hiệu:** sau khi xóa một Pod, ứng dụng không còn truy cập được trong một khoảng thời gian.
+**Symptom:** after deleting one Pod, the application becomes unreachable for some time.
 
-Có thể cluster chỉ có một replica; Pod mới cần pull image rồi khởi động. Nếu có nhiều replica nhưng chúng cùng node, cùng phụ thuộc một database, hoặc readiness chưa đúng, ứng dụng vẫn có thể gián đoạn. Xem số replica **ready**, phân bố node, endpoints và thời gian shutdown/startup. Thêm PodDisruptionBudget cho bảo trì có chủ đích, điều chỉnh chiến lược rolling update, và sử dụng health check đúng ngữ nghĩa; các biện pháp này **không thay thế** kiến trúc chịu lỗi tổng thể.
+The cluster may have only one replica, requiring the new Pod to pull the image and start. Or there may be multiple replicas running on the same node, sharing one failing database, or failing readiness, still causing downtime. Check **ready** replica count, node spread, endpoints, and startup/shutdown durations. Add a PodDisruptionBudget for voluntary maintenance, tune rolling update strategies, and configure meaningful health checks; these measures **do not replace** an overall fault-tolerant architecture.
 
-## 8. Lệnh quan sát theo từng lớp
+## 8. Layer-by-Layer Observation Commands
 
-Trong một sự cố, thay vì chạy ngẫu nhiên nhiều lệnh, hãy quan sát từ controller tới workload rồi node/mạng:
+During an incident, rather than running commands randomly, inspect from controller down to workload and node/networking:
 
-| Cần biết | Lệnh gợi ý | Vì sao hữu ích |
+| What you need to know | Suggested command | Why it helps |
 | --- | --- | --- |
-| Deployment muốn bao nhiêu replica, có bao nhiêu replica ready | `kubectl -n demo-recovery get deployment web-demo` | Phân biệt thay số lượng mong muốn với tiến độ tạo/ready |
-| ReplicaSet nào đang tạo Pod | `kubectl -n demo-recovery get rs` | Kiểm tra revision và số Pod theo ReplicaSet |
-| Pod chạy ở node nào, restart mấy lần | `kubectl -n demo-recovery get pods -o wide` | Nhận diện Pod mới, phân bố node và restart |
-| Pod UID và trạng thái container | `kubectl -n demo-recovery describe pod POD_NAME` | Kiểm tra identity, last state, probes, events |
-| Lý do crash trước đó | `kubectl -n demo-recovery logs POD_NAME --previous` | Xem log instance container trước trong cùng Pod |
-| HPA dựa trên metric nào | `kubectl -n demo-recovery describe hpa web-demo` | Xem current/target metric, desired replica, Events |
-| Các sự kiện gần đây | `kubectl -n demo-recovery get events --sort-by=.lastTimestamp` | Đối chiếu thời điểm failure, scheduling, rollout |
-| Service tìm những Pod nào | `kubectl -n demo-recovery get endpointslices -l kubernetes.io/service-name=web-demo` | Kiểm tra danh sách endpoint của Service |
+| How many replicas Deployment wants and how many are ready | `kubectl -n demo-recovery get deployment web-demo` | Distinguishes desired changes from creation/readiness progress |
+| Which ReplicaSet is creating Pods | `kubectl -n demo-recovery get rs` | Checks revisions and Pod counts per ReplicaSet |
+| Which node Pods run on and restart counts | `kubectl -n demo-recovery get pods -o wide` | Identifies newly created Pods, node distribution, and restarts |
+| Pod UID and container state | `kubectl -n demo-recovery describe pod POD_NAME` | Checks identity, last state, probes, and events |
+| Why the previous container crashed | `kubectl -n demo-recovery logs POD_NAME --previous` | Views logs from the prior container instance in the same Pod |
+| Which metrics HPA acts on | `kubectl -n demo-recovery describe hpa web-demo` | Checks current/target metrics, desired replicas, and Events |
+| Recent events | `kubectl -n demo-recovery get events --sort-by=.lastTimestamp` | Correlates failure, scheduling, and rollout timing |
+| Which Pods the Service targets | `kubectl -n demo-recovery get endpointslices -l kubernetes.io/service-name=web-demo` | Verifies the Service's endpoint list |
 
-Đối với sự cố node, bổ sung `kubectl get nodes -o wide` và `kubectl describe node NODE_NAME` (nếu được cấp RBAC). Với cluster có nhiều namespace hoặc workload, dùng selector/namespace rõ ràng để tránh kết luận nhầm Pod không liên quan.
+For node issues, add `kubectl get nodes -o wide` and `kubectl describe node NODE_NAME` (if RBAC permits). In clusters with multiple namespaces or workloads, always pass explicit selectors/namespaces to avoid misinterpreting unrelated Pods.
 
-## 9. Những hiểu lầm phổ biến
+## 9. Common Misconceptions
 
-**“Pod tự restart.”** Cách diễn đạt này thường thiếu chính xác. Kubelet có thể restart **container bên trong Pod**; controller có thể tạo **Pod mới**. Hai hành động cần phân biệt bằng UID, restart count và Events.
+**“The Pod restarted itself.”** This phrasing is imprecise. Kubelet restarts **containers inside a Pod**; controllers create **new Pods**. Distinguish them via UID, restart count, and Events.
 
-**“CrashLoopBackOff nghĩa là Kubernetes đã bỏ cuộc.”** Thông thường kubelet vẫn đang thử lại theo backoff. Cần sửa nguyên nhân tiến trình không chạy ổn định; backoff chỉ kiểm soát nhịp retry.
+**“CrashLoopBackOff means Kubernetes gave up.”** Typically kubelet keeps retrying with backoff. Fix the root cause preventing the process from staying up; backoff only throttles retry frequency.
 
-**“Readiness probe lỗi thì container bị restart.”** Readiness ảnh hưởng khả năng phục vụ qua endpoint; liveness hoặc startup probe mới có thể dẫn đến restart khi thất bại theo ngưỡng.
+**“A failed readiness probe restarts the container.”** Readiness governs traffic serving through endpoints; liveness or startup probes trigger restarts when thresholds fail.
 
-**“Xóa Pod là chuyển Pod sang node khác.”** Pod bị xóa không tự di chuyển. Khi workload controller cần bù replica, Pod **khác** được tạo và được scheduler xếp node; có thể vẫn cùng node cũ.
+**“Deleting a Pod moves it to another node.”** A deleted Pod never migrates. When a workload controller restores replica count, a **different** Pod is created and scheduled—potentially onto the exact same node.
 
-**“HPA tạo node mới khi thiếu tài nguyên.”** HPA điều chỉnh số replica của workload. Việc cấp node mới thuộc một lớp autoscaling hạ tầng riêng nếu cluster có cấu hình.
+**“HPA creates new nodes when resources run low.”** HPA adjusts workload replica counts. Provisioning new nodes belongs to a separate infrastructure autoscaling layer if configured.
 
-**“Có ba Pod tức là chịu được hỏng một node.”** Chỉ đúng khi có đủ bản sao sẵn sàng trên các failure domain thích hợp, các thành phần mạng và phụ thuộc còn hoạt động, đồng thời lượng tải còn lại nằm trong khả năng xử lý.
+**“Having three Pods guarantees tolerating one node failure.”** Only true if enough ready replicas sit across distinct failure domains, networking and dependencies remain intact, and surviving replicas can carry the remaining load.
 
-**“`kubectl rollout restart` restart container giống liveness probe.”** `rollout restart` kích hoạt thay đổi Pod template và quá trình rollout tạo Pod mới; liveness probe gây restart container trong Pod hiện tại.
+**“`kubectl rollout restart` restarts containers just like a liveness probe.”** `rollout restart` mutates the Pod template to trigger a rollout creating new Pods; liveness probes restart containers inside existing Pods.
 
-**“HPA luôn nâng hiệu năng.”** HPA chỉ có thể cải thiện nếu bottleneck được giải quyết bằng tăng số instance, có tài nguyên cấp phát và metric phản ánh tải cần xử lý.
+**“HPA always improves performance.”** HPA helps only if the bottleneck is resolved by adding instances, capacity exists to schedule them, and metrics accurately reflect incoming load.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. Một Deployment có 3 replica. Pod `api-1` có UID không đổi nhưng restart count tăng từ 0 lên 4. Bộ phận nào đang thực hiện hành động chính? Bạn cần xem trường/trạng thái nào để tìm nguyên nhân?
-2. Một node mất điện. Hai Pod của cùng Deployment trước đó nằm trên node này. Giải thích vì sao kubelet tại node đó không thể “restart” container để phục vụ người dùng, và điều kiện để Pod thay thế chạy trên node khác.
-3. HPA đặt số replica từ 4 lên 7. Vào `kubectl get pods` chỉ thấy 4 Pod ready và 3 Pod `Pending`. HPA có nhất thiết bị lỗi không? Bạn kiểm tra scheduler và tài nguyên thế nào?
-4. Một ứng dụng có liveness probe gọi trực tiếp tới database. Khi database chập chờn, mọi replica liên tục restart. Hãy đề xuất sự khác biệt hợp lý giữa endpoint liveness và readiness.
-5. Vì sao dữ liệu trong `emptyDir` có thể còn sau container restart nhưng mất khi Pod bị thay thế? Nếu cần lưu dữ liệu lâu dài, những yêu cầu lưu trữ nào phải đánh giá?
-6. Một Service dùng selector `app: api`, nhưng các Pod vừa rollout mang nhãn `app: api-v2`. Deployment vẫn báo đủ replica ready. Vì sao client không vào được ứng dụng và lỗi này thuộc lớp nào?
-7. Với 3 Pod đang sử dụng trung bình 80% CPU request, HPA đặt mục tiêu 50%, công thức cơ bản đề xuất bao nhiêu replica? Tại sao con số thực tế có thể khác?
+1. A Deployment has 3 replicas. Pod `api-1` keeps the same UID while its restart count rises from 0 to 4. Which component is taking the primary action? Which fields/states should you inspect to find the cause?
+2. A node loses power. Two Pods from the same Deployment were running on it. Explain why kubelet on that node cannot “restart” containers to serve users, and what conditions are required for replacement Pods to run on other nodes.
+3. HPA increases replicas from 4 to 7. Running `kubectl get pods` shows 4 Ready Pods and 3 `Pending` Pods. Is HPA necessarily broken? How do you inspect scheduler and capacity state?
+4. An application has a liveness probe hitting the database directly. When the database blips, every replica restarts continuously. Propose a sensible separation between liveness and readiness endpoints.
+5. Why can data in `emptyDir` survive a container restart yet vanish when the Pod is replaced? If durable storage is needed, what storage requirements must be evaluated?
+6. A Service uses selector `app: api`, while newly rolled-out Pods carry `app: api-v2`. Deployment still reports all replicas ready. Why can't clients reach the application, and which layer owns this error?
+7. With 3 Pods averaging 80% of their CPU request and an HPA target of 50%, how many replicas does the basic formula propose? Why might the real number differ?
 
-### Gợi ý đối chiếu sau khi làm bài
+### Suggested answers for review
 
-- Câu 1: kubelet/container restart; xem `Last State`, `Reason`, `Exit Code`, probe, `--previous` log và Events.
-- Câu 2: node không hoạt động nên không còn kubelet phục vụ tại chỗ; controller cần phát hiện/mất Pod và tạo Pod mới, scheduler cần node khác đủ điều kiện và dung lượng.
-- Câu 3: HPA có thể đã scale đúng; Pod `Pending` cần điều tra `FailedScheduling`, requests, taints, quota, affinity và node capacity.
-- Câu 4: liveness kiểm tra trạng thái tiến trình có thể khắc phục bằng restart; readiness quyết định có nên đưa yêu cầu mới đến Pod khi phụ thuộc chưa sẵn sàng.
-- Câu 5: `emptyDir` gắn vòng đời Pod; muốn lưu bền vững cần PV/PVC, storage class/driver, access mode, backup và nhất quán dữ liệu phù hợp.
-- Câu 6: Service không có endpoint khớp selector, dù Deployment quản lý đủ Pod; sửa selector/labels với cùng quy ước.
-- Câu 7: `ceil(3 × 80 / 50) = 5` theo công thức đơn giản; thực tế phụ thuộc metrics, tolerance, min/max, policy và trạng thái Pod.
+- Question 1: kubelet/container restart; inspect `Last State`, `Reason`, `Exit Code`, probes, `--previous` logs, and Events.
+- Question 2: the node is down so local kubelet cannot serve; controllers must detect/replace missing Pods and create new ones, and the scheduler needs other eligible nodes with sufficient capacity.
+- Question 3: HPA may have scaled properly; inspect `Pending` Pods for `FailedScheduling`, requests, taints, quotas, affinity, and node capacity.
+- Question 4: liveness checks process health recoverable by restarting; readiness decides whether new requests should route to the Pod when dependencies are unavailable.
+- Question 5: `emptyDir` is bound to Pod lifecycle; durable persistence requires PV/PVC, storage class/driver, access modes, backups, and suitable data consistency.
+- Question 6: Service has no endpoints matching its selector even though Deployment manages healthy Pods; align selector/labels consistently.
+- Question 7: `ceil(3 × 80 / 50) = 5` by the basic formula; actual behavior depends on metrics, tolerance, min/max bounds, policies, and Pod states.
 
-## Tổng kết
+## Summary
 
-Hãy luôn nhìn ba cấp độ trạng thái:
+Always view three distinct levels of state:
 
-1. **Container:** kubelet restart tiến trình trong **cùng Pod** theo policy và probe; thường thấy restart count tăng.
-2. **Pod:** Deployment/ReplicaSet duy trì **số Pod mong muốn**; khi cần thay thế, chúng tạo **Pod UID mới** rồi scheduler/kubelet đưa Pod vào hoạt động.
-3. **Replica count:** HPA điều chỉnh **số Pod mong muốn theo metrics**; workload controller mới thực hiện tạo/giảm Pod.
+1. **Container:** kubelet restarts processes inside the **same Pod** per policy and probes; restart count typically increments.
+2. **Pod:** Deployment/ReplicaSet maintains **desired Pod count**; when replacement is needed, they create a **new Pod UID** and scheduler/kubelet bring it up.
+3. **Replica count:** HPA adjusts **desired Pod count based on metrics**; workload controllers create or remove Pods.
 
-Ba vòng điều khiển giúp Kubernetes tiến gần trạng thái mong muốn và đáp ứng thay đổi tải, nhưng kết quả còn phụ thuộc sức khỏe node, lịch chạy, mạng, tài nguyên, Service, dữ liệu và thiết kế ứng dụng. Khi vận hành, cần kết hợp **Pod UID, restart count, desired/ready replicas, Events, probe và metrics** để xác định đúng cơ chế đang hoạt động trước khi sửa lỗi.
+These three control loops move Kubernetes closer to desired state and adapt to changing load, yet outcomes still depend on node health, scheduling, networking, resources, Services, data, and application design. During operations, combine **Pod UID, restart count, desired/ready replicas, Events, probes, and metrics** to identify the active mechanism before intervening.

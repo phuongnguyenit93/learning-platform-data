@@ -1,149 +1,149 @@
-# Kiểm kê connection, channel, consumer và tài nguyên không còn dùng trong RabbitMQ
+# Inventorying Connections, Channels, Consumers, and Unused Resources in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-RabbitMQ có thể vận hành ổn định trong nhiều tháng nhưng vẫn tích lũy **connections, channels, consumers, queues, exchanges, bindings, policies hoặc runtime parameters** không còn phù hợp với hệ thống hiện tại. Những tài nguyên bị bỏ quên làm tăng chi phí bộ nhớ, file descriptor, metadata, đo lường và lưu trữ. Ngược lại, xóa nhầm một queue tưởng không dùng có thể làm mất backlog nghiệp vụ, dead-letter messages hoặc phá vỡ một batch job chỉ chạy mỗi tuần.
+RabbitMQ can run stably for months while still accumulating **connections, channels, consumers, queues, exchanges, bindings, policies, or runtime parameters** that no longer match the current system. Forgotten resources increase memory, file descriptor, metadata, telemetry, and storage overhead. Conversely, mistakenly deleting a queue that appears unused can discard business backlog, lose dead-letter messages, or break a batch job that only runs weekly.
 
-Bài thuộc chương **Vận hành và nâng cấp** của module RabbitMQ. Bối cảnh là hệ thống nhắn tin bất đồng bộ có exchange, queue, binding, routing, publisher Java/Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queues, bảo mật và cluster.
+This lesson belongs to the **Operations and Upgrades** chapter of the RabbitMQ module. The context is an asynchronous messaging system featuring exchanges, queues, bindings, routing, Java/Spring AMQP publishers, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, security, and clustering.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập **inventory theo node, virtual host, ứng dụng và owner** cho connections, channels, consumers, queues và các tài nguyên liên quan.
-2. Dùng **RabbitMQ CLI, Management UI/HTTP API và Prometheus** để đo số lượng, trạng thái, hoạt động và churn; không nhầm snapshot với lịch sử.
-3. Xác định dấu hiệu **connection/channel leak**, consumer bị mất, backlog bị bỏ quên và tài nguyên có vẻ không còn dùng.
-4. Phân biệt tài nguyên **thực sự dư thừa** với queue dự phòng, DLQ/retry, reply queue, durable subscription, federation/shovel, stream hoặc tác vụ định kỳ.
-5. Thực hiện quy trình **owner review → đánh dấu ứng viên → quan sát → thay đổi có kiểm soát → xác minh → đóng ticket**, không xóa tự động dựa trên một metric.
-6. Giảm inventory drift trong Java/Spring AMQP bằng connection name, connection/channel reuse, topology ownership và lifecycle cleanup.
+1. Build an **inventory by node, virtual host, application, and owner** for connections, channels, consumers, queues, and related resources.
+2. Use **RabbitMQ CLI, Management UI/HTTP API, and Prometheus** to measure counts, states, activity, and churn without mistaking a snapshot for history.
+3. Identify signs of **connection/channel leaks**, missing consumers, abandoned backlog, and apparently unused resources.
+4. Distinguish **genuinely redundant** resources from standby queues, DLQs/retry queues, reply queues, durable subscriptions, federation/shovel links, streams, or scheduled jobs.
+5. Follow the **owner review → candidate tagging → observation → controlled change → verification → ticket closure** workflow, avoiding automated deletion based on a single metric.
+6. Reduce inventory drift in Java/Spring AMQP through connection naming, connection/channel reuse, topology ownership, and lifecycle cleanup.
 
-> **Phiên bản:** Lệnh và API minh họa theo tài liệu RabbitMQ 4.x (tham chiếu 4.4). Trường của CLI/API, metrics và plugin có thể khác theo phiên bản, loại queue hoặc protocol. Ví dụ đều giả định có quyền vận hành thích hợp; **không có lệnh xóa nào cần thực thi trong lúc học**. STEP này tập trung vào kiểm kê và bảo trì an toàn, không thay thế quy trình change management của production.
+> **Version note:** Commands and APIs are illustrated according to RabbitMQ 4.x documentation (referencing 4.4). CLI/API fields, metrics, and plugins may vary by version, queue type, or protocol. Examples assume appropriate operational permissions; **no deletion commands need to be executed while studying**. This step focuses on safe inventory and maintenance and does not replace production change management procedures.
 
-## 1. Vì sao phải kiểm kê định kỳ?
+## 1. Why conduct periodic inventories?
 
 ```text
-                      Ứng dụng / client fleet
-              +---------------------------------+
-              | orders-api   billing-worker     |
-              | cron job     web gateway        |
-              | RPC client   MQTT/STOMP device  |
-              +---------------------------------+
-                     | TCP/TLS connections
-                     v
-                 RabbitMQ cluster
-          +---------------+----------------+
-          | Node A        | Node B         | Node C
-          | connections   | connections    | connections
-          | channels      | channels       | channels
-          +---------------+----------------+
-                    | RabbitMQ vhosts
-               +----+------------------+
-               | orders-prod           |
-               | Exchange -> Bindings  |
-               | Queue -> Consumers    |
-               | Retry / DLQ / RPC     |
-               +-----------------------+
-                    |
-              Inventory / đối soát
-                    |
-             owner + evidence + risk
-                    |
-            KEEP / INVESTIGATE / RETIRE
+                       Application / client fleet
+               +---------------------------------+
+               | orders-api   billing-worker     |
+               | cron job     web gateway        |
+               | RPC client   MQTT/STOMP device  |
+               +---------------------------------+
+                      | TCP/TLS connections
+                      v
+                  RabbitMQ cluster
+           +---------------+----------------+
+           | Node A        | Node B         | Node C
+           | connections   | connections    | connections
+           | channels      | channels       | channels
+           +---------------+----------------+
+                     | RabbitMQ vhosts
+                +----+------------------+
+                | orders-prod           |
+                | Exchange -> Bindings  |
+                | Queue -> Consumers    |
+                | Retry / DLQ / RPC     |
+                +-----------------------+
+                     |
+               Inventory / reconciliation
+                     |
+              owner + evidence + risk
+                     |
+             KEEP / INVESTIGATE / RETIRE
 ```
 
-Một cuộc kiểm kê tốt trả lời bốn câu hỏi khác nhau:
+A good inventory answers four distinct questions:
 
-| Câu hỏi | Dữ liệu cần có | Nếu bỏ qua |
+| Question | Required data | If skipped |
 | --- | --- | --- |
-| **Đang tồn tại tài nguyên gì?** | Node, vhost, connection, channel, consumer, topology, runtime parameters | Dễ bỏ sót queue/connection ở node hoặc vhost khác |
-| **Ai sở hữu và ai dùng?** | Service, pod/host, account, connection name, deployment, data owner | Dễ xóa nhầm queue nghiệp vụ không có consumer tại thời điểm chụp |
-| **Tài nguyên hoạt động ra sao?** | Rates theo cửa sổ, queue depth/bytes, redelivery, history churn, last deployment | Dễ nhầm kết nối idle hợp lệ với leak và queue scheduled với orphan |
-| **Có thể nghỉ hưu an toàn không?** | Chính sách lưu dữ liệu, queue type, bindings, publishers, DLQ/replay, approvals | Xóa nhầm message hoặc phá vỡ routing và SLO |
+| **What resources currently exist?** | Node, vhost, connection, channel, consumer, topology, runtime parameters | Easy to miss queues/connections on other nodes or vhosts |
+| **Who owns and uses them?** | Service, pod/host, account, connection name, deployment, data owner | Easy to delete a business queue that simply had no consumer at snapshot time |
+| **How are the resources behaving?** | Windowed rates, queue depth/bytes, redelivery, churn history, last deployment | Easy to mistake a valid idle connection for a leak or a scheduled queue for an orphan |
+| **Can they be safely retired?** | Data retention policy, queue type, bindings, publishers, DLQ/replay, approvals | Accidental message deletion or broken routing and SLOs |
 
-**Không có consumer** không đồng nghĩa **queue không được sử dụng**. Queue durable có thể cố ý giữ message khi consumer offline, phục vụ replay, điều tra lỗi, hoặc được batch processor đọc theo lịch. Tương tự, một connection `running` ít traffic có thể là connection pool dự phòng; một channel không có consumer có thể đang publish.
+**Zero consumers** does not mean a **queue is unused**. A durable queue may intentionally retain messages while consumers are offline, support replay, serve error investigation, or be read by a scheduled batch processor. Similarly, a `running` connection with low traffic may be a standby connection pool, and a channel without consumers may be publishing.
 
-### 1.1. Phạm vi quản lý phải gồm cả tài nguyên không trực tiếp nhìn thấy từ ứng dụng
+### 1.1. Scope must include resources not directly visible from the application
 
-- Connections và channels của AMQP 0-9-1.
-- Consumer registrations (`basic.consume`) và prefetch, manual/auto ack.
-- Queues: classic, quorum, streams; ready, unacked, bytes và trạng thái replica.
-- Exchanges và bindings, bao gồm DLX, alternate exchanges, exchange-to-exchange bindings.
-- Temporary/exclusive/auto-delete queues, RPC reply và queue do plugin tạo.
-- Vhost, users, permissions, policies, operator policies và runtime parameters.
-- Federation upstream/link, shovel và stream protocol clients nếu plugin có sử dụng.
-- Tác vụ ngoài RabbitMQ: publisher outbox, consumer deployments, cron, service discovery, IaC, alerting.
+- AMQP 0-9-1 connections and channels.
+- Consumer registrations (`basic.consume`), prefetch, and manual/auto ack.
+- Queues: classic, quorum, streams; ready, unacked, bytes, and replica state.
+- Exchanges and bindings, including DLX, alternate exchanges, and exchange-to-exchange bindings.
+- Temporary/exclusive/auto-delete queues, RPC reply queues, and plugin-created queues.
+- Vhosts, users, permissions, policies, operator policies, and runtime parameters.
+- Federation upstreams/links, shovels, and stream protocol clients if plugins are used.
+- Jobs outside RabbitMQ: publisher outboxes, consumer deployments, cron jobs, service discovery, IaC, and alerting.
 
-Nội dung inventory phải là **ảnh chụp có thời gian, cluster, node/vhost và version**; không ghi "đã kiểm kê" mà không biết lúc nào và trên hệ thống nào.
+Inventory records must be **snapshots stamped with time, cluster, node/vhost, and version**; never record "inventoried" without knowing when and on which system.
 
-## 2. Chọn đơn vị kiểm kê đúng: node, vhost, cluster và giao thức
+## 2. Choosing the right inventory unit: node, vhost, cluster, and protocol
 
-| Đối tượng | Phạm vi hợp lý | Điểm dễ nhầm |
+| Object | Proper scope | Common pitfalls |
 | --- | --- | --- |
-| **TCP connection** | Một connection kết thúc ở **một RabbitMQ node**, thuộc một vhost/user/protocol | Chỉ kiểm tra node A sẽ không thấy connections nối B/C |
-| **Channel** | Thuộc **một AMQP connection**; nhiều channels trên một connection | Không lấy tổng message để suy số channels; channel count theo concurrency |
-| **Consumer registration** | Subscription trên queue qua một channel/vhost | Không có consumer tại thời điểm snapshot chưa chứng minh không dùng lâu dài |
-| **Queue/exchange/binding** | Metadata của **một vhost** trong cluster | Không có queue cùng tên ở vhost khác, dù tên chuỗi trùng nhau |
-| **Quorum replica / stream replica** | Replica set riêng, đặt trên nhiều node | Một queue có thể có leader ở A, replicas ở B/C; không gọi follower là queue rác |
-| **Policy, users, permissions** | Vhost/cluster theo loại cấu hình | Một policy regex có thể còn ảnh hưởng resource dù trông không ai gọi trực tiếp |
-| **Management HTTP API** | Tổng hợp từ các node trong cluster nếu plugin/connection hoạt động | Khác `rabbitmqctl list_connections` chỉ nhìn connection của node đích |
-| **Stream, MQTT, STOMP** | Plugin/protocol riêng, kết hợp Management/API phù hợp | AMQP CLI có thể không liệt kê toàn bộ non-AMQP connections |
+| **TCP connection** | A connection terminates at **one RabbitMQ node**, belonging to one vhost/user/protocol | Inspecting only node A misses connections attached to B/C |
+| **Channel** | Belongs to **one AMQP connection**; multiple channels per connection | Do not infer channel counts from message totals; channel count scales with concurrency |
+| **Consumer registration** | Subscription on a queue over a channel/vhost | Zero consumers in a point-in-time snapshot does not prove long-term disuse |
+| **Queue/exchange/binding** | Metadata scoped to **one vhost** in the cluster | A string-matching queue name in another vhost is a separate resource |
+| **Quorum replica / stream replica** | Dedicated replica set placed across multiple nodes | A queue may have its leader on A and replicas on B/C; never call followers junk queues |
+| **Policy, users, permissions** | Vhost/cluster depending on configuration type | A regex policy may still govern resources even if nothing appears to reference it directly |
+| **Management HTTP API** | Aggregates across cluster nodes when plugins/connections are healthy | Unlike `rabbitmqctl list_connections`, which inspects only the target node |
+| **Stream, MQTT, STOMP** | Protocol/plugin-specific; pair with appropriate Management/API endpoints | AMQP CLI tools may not list all non-AMQP connections |
 
-**Đặc biệt:** `rabbitmqctl list_connections` chủ yếu liệt kê TCP AMQP connections **ở node đang được hỏi**; Management `GET /api/connections` có thể bao gồm non-AMQP connections nhưng một số trường AMQP không áp dụng. Stream protocol có Management endpoints riêng khi plugin tương ứng được bật.
+**Specifically:** `rabbitmqctl list_connections` mainly lists TCP AMQP connections **on the queried node**; Management `GET /api/connections` can include non-AMQP connections, though some AMQP fields do not apply. The Stream protocol exposes dedicated Management endpoints when its corresponding plugin is enabled.
 
-### 2.1. Thứ tự kiểm kê nhiều node
+### 2.1. Multi-node inventory order
 
-Trong cluster ba node `rabbit@rmq-a`, `rabbit@rmq-b`, `rabbit@rmq-c`:
+In a three-node cluster `rabbit@rmq-a`, `rabbit@rmq-b`, `rabbit@rmq-c`:
 
-1. Kiểm tra cluster status và nodes running.
-2. Lấy snapshots connection/channel **từng node**, không dùng một node làm đại diện.
-3. Lấy consumers/queues theo từng vhost với đúng API/CLI.
-4. Ghép owner từ client-provided connection name, user, peer host, pod metadata và deployment.
-5. Dùng Prometheus từ **cả ba node** để phân tích lịch sử/những node vừa restart.
-6. Kiểm tra plugin-specific connections nếu có MQTT/STOMP/Stream/Federation/Shovel.
+1. Check cluster status and running nodes.
+2. Capture connection/channel snapshots **per node**, never using one node as a proxy for all.
+3. Query consumers/queues per vhost using the appropriate API/CLI.
+4. Correlate owners via client-provided connection name, user, peer host, pod metadata, and deployment.
+5. Collect Prometheus metrics from **all three nodes** to analyze history and recent node restarts.
+6. Check plugin-specific connections if using MQTT/STOMP/Stream/Federation/Shovel.
 
-Không bắt đầu cleanup nếu cluster có network partition, node offline hoặc các API responses bị thiếu: inventory có thể **không đầy đủ**.
+Do not begin cleanup while the cluster has a network partition, offline nodes, or incomplete API responses: the inventory may be **incomplete**.
 
-## 3. Kiểm kê connections: ai nối đến node nào?
+## 3. Inventorying connections: who connects to which node?
 
-### 3.1. Những trường nên thu thập
+### 3.1. Key fields to collect
 
-| Trường | Vì sao quan trọng |
+| Field | Why it matters |
 | --- | --- |
-| `name` | Tên kết nối broker báo cáo, thường là cặp địa chỉ/port TCP; dùng để tra cứu connection cụ thể |
-| `user`, `vhost` | Xác thực và phạm vi quyền, ghép với owner |
-| `peer_host`, `peer_port` | IP/host của ứng dụng hoặc proxy; không đủ để kết luận owner khi có NAT |
-| `host`, `port` | Địa chỉ/listener phía RabbitMQ node |
-| `state` | `running`, `flow`, `blocking`, `blocked`, `closing`, ... |
-| `channels` | Số AMQP channels trên connection |
-| `connected_at` | Thời điểm kết nối; giúp phân biệt long-lived với vừa mới reconnect |
-| `ssl`, `ssl_protocol` | Kiểm tra mức sử dụng TLS của client khi trường này áp dụng |
-| `client_properties` | Metadata phía client, có thể chứa `connection_name` do ứng dụng đặt để ghép với service; cần lọc secret |
-| Receive/send counters | Hoạt động tổng lượng; phải lấy chênh lệch qua thời gian để thành rate |
+| `name` | Connection identifier reported by the broker, usually TCP host/port pair; used to look up a specific connection |
+| `user`, `vhost` | Authentication identity and permission scope for owner matching |
+| `peer_host`, `peer_port` | IP/host of application or proxy; insufficient alone to identify owner behind NAT |
+| `host`, `port` | RabbitMQ node listener address |
+| `state` | `running`, `flow`, `blocking`, `blocked`, `closing`, etc. |
+| `channels` | Number of AMQP channels on the connection |
+| `connected_at` | Connection timestamp; helps distinguish long-lived connections from recent reconnects |
+| `ssl`, `ssl_protocol` | Verifies client TLS usage where applicable |
+| `client_properties` | Client metadata that may hold application-set `connection_name` for service mapping; filter secrets |
+| Receive/send counters | Cumulative throughput; take deltas over time to compute rates |
 
-**Connection đang `running` không chứng minh business events vẫn được xử lý.** Một producer có thể đang idle theo lịch; một consumer có thể có connection sống nhưng queue không có consumer đăng ký.
+**A connection in `running` state does not prove business events are still being processed.** A producer may be idle on a schedule; a consumer may hold an open connection without registering a consumer on the queue.
 
-### 3.2. CLI read-only trên từng node
+### 3.2. Read-only CLI checks per node
 
 ```bash
-# Kiểm tra cluster trước khi đọc snapshots
+# Check cluster health before taking snapshots
 rabbitmqctl -n rabbit@rmq-a cluster_status
 
-# Snapshot các AMQP TCP connections trên node A
+# Snapshot AMQP TCP connections on node A
 rabbitmqctl -n rabbit@rmq-a list_connections \
   name user vhost peer_host peer_port state channels connected_at ssl
 
-# Node B và C cũng phải được kiểm tra
+# Nodes B and C must also be inspected
 rabbitmqctl -n rabbit@rmq-b list_connections \
   name user vhost peer_host state channels
 
 rabbitmqctl -n rabbit@rmq-c list_connections \
   name user vhost peer_host state channels
 
-# Mẫu kiểm tra các connections có nhiều channels
+# Example check for connections holding many channels
 rabbitmqctl -n rabbit@rmq-a list_connections name channels
 ```
 
-Các lệnh trên là **read-only**; chúng cần Erlang cookie/CLI auth phù hợp và quyền kết nối đến đúng node. Không chạy lệnh thiếu `-n` rồi tưởng toàn cluster đã được kiểm kê: nó thường chỉ truy vấn local/default target.
+These commands are **read-only**; they require matching Erlang cookie/CLI authentication and permissions to reach the target node. Never run commands without `-n` assuming the entire cluster has been inventoried: that typically queries only the local/default target.
 
-Ví dụ kết quả giản lược:
+Simplified example output:
 
 ```text
 name                                  user            vhost         state   channels
@@ -152,11 +152,11 @@ name                                  user            vhost         state   chan
 10.0.3.14:54323 -> 10.0.1.5:5672   old_rpc         orders-prod   running 120
 ```
 
-Các giá trị `name` trong ví dụ là **địa chỉ kết nối TCP**, không phải tên tùy chỉnh `orders-api/instance-3`. Tên do ứng dụng đặt thường nằm trong metadata như `client_properties.connection_name` và xuất hiện ở Management UI/server logs. Kết hợp trường này với user/peer host và pod/container metadata để xác định owner; không phỏng đoán một IP NAT là một service duy nhất. Nếu cần xem `client_properties` bằng CLI, kiểm tra nội dung nhạy cảm trước khi lưu hoặc chia sẻ output.
+The `name` values above are **TCP connection addresses**, not a custom name like `orders-api/instance-3`. Application-set names typically reside in metadata such as `client_properties.connection_name` and appear in the Management UI/server logs. Combine that field with user/peer host and pod/container metadata to determine the owner; never assume a NAT IP maps to a single service. If inspecting `client_properties` via CLI, check for sensitive content before saving or sharing output.
 
-### 3.3. Connection name có ích nhưng không phải danh tính bảo mật
+### 3.3. Connection names help observability, not security identity
 
-RabbitMQ Java Client có thể đặt client-provided connection name:
+RabbitMQ Java Client can set a client-provided connection name:
 
 ```java
 import com.rabbitmq.client.Connection;
@@ -172,27 +172,27 @@ Connection connection = factory.newConnection(
     "orders-api/publisher/instance-3");
 ```
 
-Đây là fragment minh họa vòng đời connection, không phải chương trình hoàn chỉnh; production cần try/finally/shutdown, TLS và multi-node failover. Tên connection chỉ để observability; **không dùng làm cơ chế xác thực hoặc phân quyền** và không đưa token, tên khách hàng hay mật khẩu vào tên.
+This is a connection lifecycle snippet, not a complete program; production requires try/finally/shutdown, TLS, and multi-node failover. The connection name is strictly for observability; **never use it for authentication or authorization**, and never embed tokens, customer names, or passwords in it.
 
-Với Spring AMQP, sử dụng cơ chế đặt connection name của `CachingConnectionFactory`/`ConnectionNameStrategy` tùy version, đồng thời thêm service name/instance/role vào monitoring metadata.
+With Spring AMQP, configure connection naming via `CachingConnectionFactory`/`ConnectionNameStrategy` depending on version, and include service name/instance/role in monitoring metadata.
 
-## 4. Kiểm kê channels: phát hiện churn và channels bị giữ lâu
+## 4. Inventorying channels: detecting churn and long-held channels
 
-### 4.1. Channel thuộc về connection
+### 4.1. Channels belong to a connection
 
-Một AMQP connection có thể mở nhiều logical channels; mỗi channel có state về publisher confirms, consumers, unacknowledged deliveries, prefetch và transactions. Tạo/đóng channel vẫn có overhead dù rẻ hơn TCP connection.
+One AMQP connection can open multiple logical channels; each channel maintains state for publisher confirms, consumers, unacknowledged deliveries, prefetch, and transactions. Opening/closing channels still incurs overhead despite being cheaper than TCP connections.
 
-Các trường quan sát có giá trị:
+Useful fields to inspect:
 
-- `connection` và `number`: channel thuộc connection nào, ID trong connection.
-- `user`, `vhost`: phạm vi và quyền.
-- `consumer_count`: có bao nhiêu consumers sử dụng channel.
-- `messages_unacknowledged`: deliveries chưa được broker ghi nhận ack.
-- `messages_unconfirmed`: publisher confirms đang pending.
-- `prefetch_count`: giới hạn in-flight được thiết lập.
-- `confirm` hoặc `transactional`: mode của channel.
+- `connection` and `number`: parent connection and channel ID within that connection.
+- `user`, `vhost`: scope and authorization.
+- `consumer_count`: how many consumers use the channel.
+- `messages_unacknowledged`: deliveries not yet acknowledged to the broker.
+- `messages_unconfirmed`: pending publisher confirms.
+- `prefetch_count`: configured in-flight delivery limit.
+- `confirm` or `transactional`: channel mode.
 
-### 4.2. CLI kiểm kê channels theo node
+### 4.2. CLI channel inventory per node
 
 ```bash
 rabbitmqctl -n rabbit@rmq-a list_channels \
@@ -206,7 +206,7 @@ rabbitmqctl -n rabbit@rmq-c list_channels \
   connection number consumer_count messages_unacknowledged
 ```
 
-Ví dụ:
+Example:
 
 ```text
 connection (Erlang PID)     number consumer_count messages_unacknowledged
@@ -217,59 +217,59 @@ connection (Erlang PID)     number consumer_count messages_unacknowledged
 ...
 ```
 
-Trường `connection` của `rabbitmqctl list_channels` là **Erlang connection process ID**, không phải client-provided connection name; cần ghép với thông tin connection để xác định app. **Không xóa channel chỉ vì `consumer_count = 0`**: channel có thể là publisher dùng publisher confirms. Nếu channels tăng liên tục trên một connection trong khi số worker/requests không tăng, đây mới là dấu hiệu đáng nghi.
+The `connection` column in `rabbitmqctl list_channels` is an **Erlang connection process ID**, not the client-provided connection name; correlate it with connection records to identify the app. **Never close or delete a channel solely because `consumer_count = 0`**: it may be a publisher channel using publisher confirms. Suspect a leak when channels keep climbing on a connection while worker/request counts remain flat.
 
-### 4.3. Ba kiểu đồ thị cần phân biệt
+### 4.3. Three chart patterns to distinguish
 
-| Dạng đồ thị | Diễn giải có thể | Cách kiểm chứng |
+| Chart pattern | Possible interpretation | How to verify |
 | --- | --- | --- |
-| `opened/s` cao và `closed/s` cao, active thấp | **Channel churn**: channel tạo/đóng liên tục | Kiểm tra `createChannel()` trong hot path, cache Spring không đủ |
-| `opened/s > closed/s` kéo dài, active tăng | Có thể **leak**, hoặc rollout/concurrency được tăng có chủ đích | Đối chiếu số pods/workers, connection owner, build version |
-| Active channels cao nhưng ổn định | Có thể hoàn toàn bình thường: nhiều consumers hoặc publishers song song | So sánh concurrency, ack/s, FD/RAM, channel max |
+| High `opened/s` and high `closed/s`, low active | **Channel churn**: channels constantly opened and closed | Check `createChannel()` in hot paths, insufficient Spring channel cache |
+| Sustained `opened/s > closed/s`, rising active | Possible **leak**, or intentional rollout/concurrency increase | Cross-check pod/worker count, connection owner, build version |
+| High yet steady active channels | Can be completely normal: many concurrent consumers or publishers | Compare concurrency, ack/s, FD/RAM, channel max |
 
-RabbitMQ documentation xem churn trên khoảng **100 connection/channel opens hoặc closes/giây kéo dài** là tín hiệu nên điều tra cho nhiều hệ thống, **không phải giới hạn hoặc SLO cố định**. Nên so sánh tốc độ churn với message/s và profile ứng dụng.
+RabbitMQ documentation treats sustained churn above roughly **100 connection/channel opens or closes/second** as a signal worth investigating in many systems, **not a hard limit or fixed SLO**. Compare churn rates against messages/s and application profile.
 
-### 4.4. Tránh tạo lỗi mới trong lúc điều tra
+### 4.4. Avoid creating new faults during investigation
 
-Không tự **đóng channel đang giữ `messages_unacknowledged`** để giải phóng tài nguyên. Khi channel/connection chết, message chưa ack có thể được requeue và giao lại, gây redelivery/duplicate business actions. Với publisher channel, confirm chưa rõ kết quả có thể khiến outbox retry tạo bản sao.
+Do not **close a channel holding `messages_unacknowledged`** just to free resources. When a channel/connection closes, unacked messages can be requeued and redelivered, causing redelivery/duplicate business actions. On a publisher channel, unresolved confirms can cause outbox retries to produce duplicates.
 
-Đầu tiên sửa application lifecycle, scale/redeploy có kiểm soát, sau đó quan sát churn giảm; thao tác close connection bằng Management API là **hành động gây gián đoạn**, cần owner approval.
+Fix application lifecycle issues and scale/redeploy cleanly first, then observe churn drop; closing connections via the Management API is a **disruptive action** requiring owner approval.
 
-## 5. Kiểm kê consumers: sự hiện diện, prefetch và sự ổn định
+## 5. Inventorying consumers: presence, prefetch, and stability
 
-### 5.1. Consumer không giống connection
+### 5.1. Consumers are not connections
 
-`basic.consume` đăng ký một consumer trên một queue; một connection có thể có nhiều channels và một channel có thể chứa nhiều consumers. Queue `consumers = 0` nhưng có connection đến broker từ ứng dụng **không** chứng minh listener đang hoạt động.
+`basic.consume` registers a consumer on a queue; one connection can hold multiple channels and one channel can host multiple consumers. Having `consumers = 0` on a queue while an application still holds an open broker connection **does not** prove listeners are active.
 
-Thông tin cần kiểm kê:
+Fields to inventory:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Queue/vhost | Consumer đang đọc queue nào |
-| Consumer tag | Định danh subscription trong phạm vi channel |
-| Channel/connection | Gắn consumer với app/instance thực |
-| Ack required | `auto_ack` hay manual acknowledgements |
-| Prefetch | Số message có thể in-flight; `0` có thể biểu diễn không giới hạn |
-| Consumer count | Có bao nhiêu subscriptions đang online |
-| Ack/deliver/redelivery rates | Hoạt động thật, có xử lý hay retry loop |
-| Unacked và oldest event age | Backlog công việc/latency từ góc nhìn nghiệp vụ |
+| Queue/vhost | Which queue the consumer reads from |
+| Consumer tag | Subscription identifier scoped to the channel |
+| Channel/connection | Links consumer to actual app/instance |
+| Ack required | `auto_ack` vs. manual acknowledgements |
+| Prefetch | Max in-flight messages; `0` may denote unlimited |
+| Consumer count | How many subscriptions are online |
+| Ack/deliver/redelivery rates | Real activity vs. retry loops |
+| Unacked and oldest event age | Work backlog and latency from a business perspective |
 
-### 5.2. CLI và API
+### 5.2. CLI and API
 
 ```bash
-# Với AMQP 0-9-1 consumers của vhost orders-prod
+# AMQP 0-9-1 consumers in vhost orders-prod
 rabbitmqctl -p orders-prod list_consumers
 
-# Queue totals để ghép consumer count với backlog
+# Queue totals to match consumer count with backlog
 rabbitmqctl -p orders-prod list_queues \
   name type state consumers messages_ready messages_unacknowledged
 
-# Theo dõi channels có nhiều consumers hoặc đang giữ unacked
+# Inspect channels hosting multiple consumers or holding unacked messages
 rabbitmqctl -n rabbit@rmq-a list_channels \
   connection consumer_count messages_unacknowledged
 ```
 
-RabbitMQ Management API hỗ trợ:
+The RabbitMQ Management API provides:
 
 ```http
 GET /api/consumers
@@ -278,81 +278,81 @@ GET /api/queues/orders-prod/orders.created.q
 GET /api/channels
 ```
 
-Với stream protocol, không suy mọi stream consumer hiện trong AMQP `list_consumers`; kiểm tra plugin/API riêng như `/api/stream/consumers/{vhost}` khi `rabbitmq_stream_management` được bật.
+For the stream protocol, do not assume every stream consumer appears in AMQP `list_consumers`; check dedicated plugin/API endpoints such as `/api/stream/consumers/{vhost}` when `rabbitmq_stream_management` is enabled.
 
-### 5.3. Các tình huống không có consumer mà **không được xóa queue**
+### 5.3. Zero-consumer situations where you MUST NOT delete the queue
 
-- Consumer là **batch/cron** chạy 01:00 mỗi đêm hoặc chỉ ngày cuối tháng.
-- Queue là **DLQ**, chờ điều tra thủ công rồi replay, không có consumer thường trực.
-- Queue dùng **quorum/stream** để lưu dữ liệu cần phục hồi; consumer đang tạm dừng theo runbook.
-- Ứng dụng đang rolling deploy, consumer kết nối lại sau failover.
-- Một queue là nguồn cho **Federation/Shovel** hoặc integration bridge, dùng cách consume khác client AMQP trực tiếp.
-- Queue tạm/session dùng trong RPC hoặc plugin, có lifecycle riêng.
-- Một queue mới được tạo trước khi launch ứng dụng và sẽ có consumer vào ngày triển khai.
+- The consumer is a **batch/cron job** running nightly at 01:00 or only at month-end.
+- The queue is a **DLQ** awaiting manual investigation and replay, with no permanent consumer.
+- A **quorum/stream** queue retains data needed for recovery while consumers are intentionally paused per runbook.
+- The application is undergoing a rolling deploy and consumers are reconnecting after failover.
+- A queue sources a **Federation/Shovel** link or integration bridge consuming differently from direct AMQP clients.
+- Temporary/session queues used for RPC or plugins with their own lifecycle.
+- A newly provisioned queue created ahead of an application launch before deployment day.
 
-Vì vậy, `consumers = 0` là **ứng viên điều tra**, không phải mệnh lệnh `delete_queue`.
+Hence `consumers = 0` is an **investigation candidate**, never a command to run `delete_queue`.
 
-## 6. Kiểm kê queue, exchange, binding và những tài nguyên liên quan
+## 6. Inventorying queues, exchanges, bindings, and related resources
 
-### 6.1. Snapshot queues phải có cả dữ liệu và trạng thái
+### 6.1. Queue snapshots must include both data and state
 
-Các trường tối thiểu:
+Minimum fields:
 
 ```bash
 rabbitmqctl -p orders-prod list_queues \
   name type state durable auto_delete exclusive \
   consumers messages_ready messages_unacknowledged message_bytes policy
 
-# Chỉ durable queues đang offline (leader không available)
+# Offline durable queues only (leader unavailable)
 rabbitmqctl -p orders-prod list_queues --offline name type state
 
-# Xem exchanges và bindings tại đúng vhost
+# Inspect exchanges and bindings in the target vhost
 rabbitmqctl -p orders-prod list_exchanges \
   name type durable auto_delete internal policy
 
 rabbitmqctl -p orders-prod list_bindings
 ```
 
-Nếu phiên bản hoặc queue type không hỗ trợ một trường nào đó, kiểm tra help/docs và thay bằng API thay vì gán mặc định giá trị 0. Trong trường hợp queue offline, nhiều metric có thể **không khả dụng**; không đưa các queue đó vào danh sách rác chỉ vì trạng thái hiện tại thiếu số liệu.
+If a broker version or queue type does not support a column, check help/docs and fall back to the API instead of assuming 0. For offline queues, many metrics may be **unavailable**; never classify them as junk merely because current stats are missing.
 
-Ví dụ:
+Example:
 
-| Queue | Type | Consumers | Ready | Unacked | Đánh giá sơ bộ |
+| Queue | Type | Consumers | Ready | Unacked | Initial assessment |
 | --- | --- | ---: | ---: | ---: | --- |
-| `orders.created.q` | quorum | 8 | 1.200 | 40 | Đang hoạt động |
-| `orders.created.dlq` | quorum | 0 | 95 | 0 | Có backlog cần điều tra, **không xóa** |
-| `billing-month-end.q` | quorum | 0 | 0 | 0 | Có thể là batch hàng tháng, kiểm tra lịch |
-| `reply.aa9f...` | classic | 0 | 0 | 0 | Có thể là reply queue orphan; kiểm tra owner/expiry |
-| `retired-service.events.q` | classic | 0 | 0 | 0 | Ứng viên retirement sau khi xác nhận deployment đã ngừng |
+| `orders.created.q` | quorum | 8 | 1,200 | 40 | Active |
+| `orders.created.dlq` | quorum | 0 | 95 | 0 | Has backlog needing investigation, **do not delete** |
+| `billing-month-end.q` | quorum | 0 | 0 | 0 | Possibly monthly batch, check schedule |
+| `reply.aa9f...` | classic | 0 | 0 | 0 | Possibly orphaned reply queue; check owner/expiry |
+| `retired-service.events.q` | classic | 0 | 0 | 0 | Retirement candidate after confirming deployment shutdown |
 
-**Queue bytes không chỉ là payload:** `message_bytes` thường phản ánh message bodies, không toàn bộ WAL/segment, headers, replica disk overhead. Khi quyết định capacity saving, đối chiếu disk metrics và queue type thực tế.
+**Queue bytes reflect more than payloads:** `message_bytes` typically reflects message bodies rather than total WAL/segment files, headers, or replica disk overhead. When estimating capacity savings, correlate actual per-node disk metrics and queue types.
 
-### 6.2. Exchange không có binding chưa chắc là vô dụng
+### 6.2. An exchange without bindings is not necessarily useless
 
-Một exchange có thể vẫn:
+An exchange may still:
 
-- Được producer publish nhưng message bị unroutable (một lỗi routing đang cần sửa).
-- Được dùng qua alternate exchange, exchange-to-exchange bindings hoặc topology đang thay đổi.
-- Là nơi ứng dụng mới sẽ bind queue khi release.
-- Thuộc plugin/internal topology hoặc exchange mặc định (`""`, `amq.*`).
+- Receive producer publishes that become unroutable (an active routing bug needing a fix).
+- Be used via alternate exchanges, exchange-to-exchange bindings, or topology under migration.
+- Be pre-provisioned for a new application release to bind queues to.
+- Belong to plugin/internal topology or default exchanges (`""`, `amq.*`).
 
-**Không xóa exchange hệ thống hay exchange không có consumer** theo một regex rộng. Exchange không trực tiếp có consumer; phải kiểm kê **bindings và publish activity** rồi ghép với owner.
+**Never delete system exchanges or exchanges with no consumers** via a broad regex. Exchanges never have consumers directly; inventory **bindings and publish activity** and match with an owner.
 
-### 6.3. DLX, retry queue và poison messages cần đánh dấu đặc biệt
+### 6.3. DLX, retry queues, and poison messages require special flagging
 
-Một queue có `consumers = 0` và `messages > 0` thường là dấu hiệu cần **khôi phục consumer hoặc xử lý DLQ**, không phải queue nên xóa. Xóa queue làm mất message chưa được xử lý. Purge xóa ready messages và cũng có thể phá hoại khả năng replay.
+A queue with `consumers = 0` and `messages > 0` usually signals a need to **restore consumers or triage DLQ items**, not a candidate for deletion. Deleting a queue drops unprocessed messages. Purging removes ready messages and can also destroy replay capability.
 
-Cần hỏi:
+Ask:
 
-1. Queue này được khai báo bởi service nào?
-2. DLX/routing key của queue gốc có chuyển message sang đây không?
-3. Tồn tại retention/TTL/chính sách xử lý poison message nào?
-4. Thời điểm message cuối cùng vào queue và giá trị nghiệp vụ ra sao?
-5. Có yêu cầu audit, reconciliation hoặc manual recovery không?
+1. Which service declared this queue?
+2. Do any source queues route here via DLX/routing keys?
+3. What TTL, retention, and poison-message policies apply?
+4. When did the last message arrive, and what is its business value?
+5. Are audit, reconciliation, or manual recovery required?
 
-Quorum queue có thể có leader/replica trên nhiều node. **Không dùng trạng thái follower không có consumer** làm lý do xóa replica hay shrink quorum; thao tác membership thuộc runbook cluster riêng.
+Quorum queues host leaders and replicas across multiple nodes. **Never use an idle follower without direct consumers** as justification to delete replicas or shrink quorum; membership changes belong to a dedicated cluster runbook.
 
-### 6.4. Vhost và quyền truy cập cũng cần inventory
+### 6.4. Vhosts and access permissions also need inventory
 
 ```bash
 rabbitmqctl list_vhosts
@@ -363,61 +363,61 @@ rabbitmqctl -p orders-prod list_policies
 rabbitmqctl -p orders-prod list_parameters
 ```
 
-Tài khoản không có connection hôm nay có thể là **service account dự phòng** hoặc chỉ dùng trong job định kỳ. Runtime parameters có thể chứa **upstream URIs với credentials**, nên chỉ lưu bản redacted trong báo cáo. Không đưa toàn bộ `list_parameters`/definitions export vào chat, ticket công khai hoặc repository.
+An account without active connections today may be a **standby service account** or used only by periodic jobs. Runtime parameters can contain **upstream URIs with credentials**, so store only redacted versions in reports. Never paste full `list_parameters` or definitions exports into chat, public tickets, or repositories.
 
-## 7. Management UI/HTTP API: kiểm kê có lọc và phân trang
+## 7. Management UI/HTTP API: filtered and paginated inventory
 
-Management plugin `rabbitmq_management` cho phép truy cập cluster-level data từ một node Management khỏe và tổng hợp số liệu từ các node khác. API HTTP thích hợp để điều tra/tạo snapshots thưa, còn Prometheus phù hợp lịch sử dài hạn.
+The `rabbitmq_management` plugin exposes cluster-level data from any healthy Management node, aggregating metrics from peers. The HTTP API works well for ad-hoc investigations and sparse snapshots, whereas Prometheus suits long-term time series.
 
-### 7.1. Các endpoints quan trọng
+### 7.1. Key endpoints
 
-| Endpoint | Phạm vi |
+| Endpoint | Scope |
 | --- | --- |
-| `GET /api/connections` | Connections toàn cluster, có pagination |
-| `GET /api/vhosts/{vhost}/connections` | Connections trong một vhost |
-| `GET /api/channels` | Channels toàn cluster, có pagination |
-| `GET /api/vhosts/{vhost}/channels` | Channels theo vhost |
-| `GET /api/consumers/{vhost}` | Consumers của vhost |
-| `GET /api/queues` | Danh sách queues, bản rút gọn |
-| `GET /api/queues/{vhost}` | Queue details trong một vhost |
-| `GET /api/queues/{vhost}/{queue}` | Một queue cụ thể |
-| `GET /api/exchanges/{vhost}` | Exchanges trong vhost |
-| `GET /api/bindings` | Bindings, cần phân trang/lọc hợp lý |
-| `GET /api/definitions/{vhost}` | Export topology definitions của vhost, **không có messages** |
-| `GET /api/parameters` | Runtime params; có thể chứa secret |
-| `GET /api/federation-links` | Link Federation nếu dùng plugin |
-| `GET /api/stream/connections/{vhost}` | Stream clients nếu plugin management hỗ trợ |
+| `GET /api/connections` | Cluster-wide connections, paginated |
+| `GET /api/vhosts/{vhost}/connections` | Connections within one vhost |
+| `GET /api/channels` | Cluster-wide channels, paginated |
+| `GET /api/vhosts/{vhost}/channels` | Channels per vhost |
+| `GET /api/consumers/{vhost}` | Consumers in a vhost |
+| `GET /api/queues` | Queue list, summary |
+| `GET /api/queues/{vhost}` | Queue details in a vhost |
+| `GET /api/queues/{vhost}/{queue}` | Single specific queue |
+| `GET /api/exchanges/{vhost}` | Exchanges in a vhost |
+| `GET /api/bindings` | Bindings; paginate/filter appropriately |
+| `GET /api/definitions/{vhost}` | Exports vhost topology definitions, **contains no messages** |
+| `GET /api/parameters` | Runtime parameters; may contain secrets |
+| `GET /api/federation-links` | Federation links if plugin enabled |
+| `GET /api/stream/connections/{vhost}` | Stream clients if supported by management plugin |
 
-**URL phải percent-encode vhost và resource name.** Vhost mặc định `/` phải được mã hóa là `%2F`. Không truyền chuỗi chưa escape vào path HTTP API.
+**URL paths must percent-encode vhosts and resource names.** The default vhost `/` must be encoded as `%2F`. Never pass unescaped strings into HTTP API paths.
 
-### 7.2. Ví dụ đọc API bằng credential đã được bảo vệ
+### 7.2. Reading the API with protected credentials
 
-Ví dụ dùng Bash trên máy quản trị, với tài khoản **monitoring/management có quyền tối thiểu** và một file `.netrc` đã có quyền đọc hạn chế. Không ghi username/password thật trong tài liệu:
+Example using Bash on an admin workstation with a **least-privilege monitoring/management account** and a restricted-permission `.netrc` file. Never place real usernames/passwords in docs:
 
 ```bash
-# Ví dụ: API đã có HTTPS và được phép truy cập.
+# Example: API uses HTTPS and authorized network access.
 API="https://rmq-mgmt.internal:15671"
 NETRC="/secure/path/rabbitmq-monitor.netrc"
 
-# Lấy trang đầu 100 connections, không tải tất cả trong một request.
+# Fetch the first page of 100 connections rather than pulling everything in one request.
 curl --fail --silent --show-error \
   --netrc-file "$NETRC" \
   "$API/api/connections?page=1&page_size=100&pagination=true"
 
-# Vhost orders-prod: dùng API endpoint theo vhost
+# Vhost orders-prod: use the vhost-scoped endpoint
 curl --fail --silent --show-error \
   --netrc-file "$NETRC" \
   "$API/api/vhosts/orders-prod/channels?page=1&page_size=100&pagination=true"
 
-# Queue list bản rút gọn: giảm tải Management API trên cluster lớn
+# Compact queue list: reduces Management API load on large clusters
 curl --fail --silent --show-error \
   --netrc-file "$NETRC" \
   "$API/api/queues?page=1&page_size=100&pagination=true&disable_stats=true&enable_queue_totals=true"
 ```
 
-RabbitMQ HTTP API có pagination với `page`, `page_size` (mặc định 100, tối đa 500) và các bộ lọc. **Đọc hết các trang theo metadata phân trang** nếu mục tiêu là inventory toàn cluster; **đừng chỉ lưu page 1 rồi kết luận không còn queue khác**.
+The RabbitMQ HTTP API supports pagination with `page`, `page_size` (default 100, maximum 500), and filters. **Iterate through all pages per pagination metadata** for a full cluster inventory; **do not read only page 1 and conclude no other queues exist**.
 
-Nếu có kết quả dạng object với trường `items`, có thể dùng `jq`:
+When the response wraps results in an `items` field, `jq` can extract fields:
 
 ```bash
 curl --fail --silent --show-error \
@@ -427,41 +427,41 @@ curl --fail --silent --show-error \
       (.client_properties.connection_name // "")] | @tsv'
 ```
 
-**Chú ý:** pagination response shape và các trường cần được kiểm tra theo API version/đối tượng; ví dụ `jq` dùng cấu trúc phân trang có `items`. `client_properties.connection_name` là tùy chọn, khác trường `name` định danh TCP connection trong API. Không dùng `.items[]?` để "im lặng bỏ qua" nếu response không đúng schema. Khi thiếu trường hoặc lỗi HTTP, đánh dấu snapshot **incomplete**.
+**Note:** Verify pagination response shapes and field names against your API version/object type; the `jq` snippet assumes an `items` wrapper. `client_properties.connection_name` is optional and differs from the `name` field identifying the TCP connection. Avoid `.items[]?` to silently ignore schema mismatches; mark the snapshot **incomplete** on missing fields or HTTP errors.
 
-### 7.3. Vì sao không nên gọi API danh sách dày đặc?
+### 7.3. Why avoid polling list endpoints aggressively?
 
-Trên cluster có hàng chục nghìn connections/queues/channels, việc liên tục gọi `GET /api/connections`, `/api/channels`, `/api/queues/detailed` hoặc `/api/definitions` không phân trang tạo JSON lớn, làm tăng tải CPU/băng thông lên chính broker đang được giám sát.
+On clusters with tens of thousands of connections, queues, or channels, repeatedly calling unpaginated `GET /api/connections`, `/api/channels`, `/api/queues/detailed`, or `/api/definitions` produces huge JSON payloads and adds CPU/bandwidth load onto the very broker being monitored.
 
-Thực hành:
+Practices:
 
-- Inventory chụp 1–2 lần theo runbook thay vì polling toàn bộ mỗi vài giây.
-- Dùng endpoint **một resource** khi đã biết name/vhost.
-- Sử dụng pagination `page_size=100` và giới hạn số lượng/trường trả về nếu API hỗ trợ.
-- Giám sát lịch sử bằng `rabbitmq_prometheus` thay vì liên tục export Management objects.
-- Phân biệt endpoint bị timeout vì broker quá tải với kết quả “không có đối tượng”.
+- Take inventory snapshots once or twice per runbook instead of polling full lists every few seconds.
+- Query **single-resource** endpoints when vhost and name are known.
+- Use `page_size=100` and limit returned fields/stats where supported.
+- Track historical trends with `rabbitmq_prometheus` instead of continuously exporting Management objects.
+- Distinguish an endpoint timing out due to broker overload from "zero objects exist".
 
-### 7.4. Definitions export để đối soát, không phải backup message
+### 7.4. Definitions export is for reconciliation, not message backup
 
-`GET /api/definitions` hoặc `/api/definitions/{vhost}` cho biết exchanges, queues, bindings, users/permissions và policies/parameters tùy phạm vi. Nó **không export message contents**.
+`GET /api/definitions` or `/api/definitions/{vhost}` reports exchanges, queues, bindings, users/permissions, and policies/parameters according to scope. It **does not export message contents**.
 
-Không sử dụng definitions export như giải pháp khôi phục backlog sau khi xóa nhầm queue. Runtime parameters và user information trong export có thể **nhạy cảm**, phải đặt storage encryption, access controls và retention của artefact inventory.
+Never treat a definitions export as a way to recover backlog after accidentally deleting a queue. Runtime parameters and user entries in exports can be **sensitive**, requiring storage encryption, access controls, and retention policies for inventory artifacts.
 
-## 8. Prometheus: lịch sử và churn, không phải chỉ snapshot
+## 8. Prometheus: history and churn, not just snapshots
 
-### 8.1. Scrape từng node và chọn metric families
+### 8.1. Scrape every node and select metric families
 
-RabbitMQ có plugin `rabbitmq_prometheus` với cổng mặc định `15692`. Scrape **từng node**, không chỉ một load balancer, vì connection/channel churn và RAM/FD là chỉ số **node-local**.
+RabbitMQ ships `rabbitmq_prometheus` on default port `15692`. Scrape **every node**, not just behind a load balancer, because connection/channel churn and RAM/FD metrics are **node-local**.
 
 ```bash
 rabbitmq-plugins enable rabbitmq_prometheus
 rabbitmq-diagnostics listeners
 
-# Snapshot đầu ra metric trên node có quyền truy cập
+# Quick metric snapshot from an authorized host
 curl --fail --silent http://rmq-a.internal:15692/metrics | head
 ```
 
-Endpoint `/metrics/detailed` hỗ trợ chọn metric families, tránh response của mọi queue/connection. Ví dụ:
+The `/metrics/detailed` endpoint lets you select metric families to avoid exporting per-object series for every queue/connection:
 
 ```text
 /metrics/detailed?family=connection_churn_metrics
@@ -469,51 +469,51 @@ Endpoint `/metrics/detailed` hỗ trợ chọn metric families, tránh response 
 /metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&vhost=orders-prod
 ```
 
-Metric từ `/metrics/detailed` dùng tiền tố **`rabbitmq_detailed_`**; đừng dùng query của `/metrics` rồi chờ cùng tên xuất hiện.
+Metrics from `/metrics/detailed` use the **`rabbitmq_detailed_`** prefix; do not query `/metrics` names expecting identical names there.
 
-### 8.2. Metrics chính thức cho churn
+### 8.2. Official churn metrics
 
-RabbitMQ 4.4 tài liệu hóa nhóm `connection_churn_metrics`:
+RabbitMQ 4.4 documents the `connection_churn_metrics` family:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `rabbitmq_detailed_connections_opened_total` | Counter connections mở |
-| `rabbitmq_detailed_connections_closed_total` | Counter connections đóng |
-| `rabbitmq_detailed_channels_opened_total` | Counter channels mở |
-| `rabbitmq_detailed_channels_closed_total` | Counter channels đóng |
-| `rabbitmq_detailed_queues_declared_total` | Counter queue declarations |
-| `rabbitmq_detailed_queues_created_total` | Counter queue creations |
-| `rabbitmq_detailed_queues_deleted_total` | Counter queue deletions |
+| `rabbitmq_detailed_connections_opened_total` | Counter of connections opened |
+| `rabbitmq_detailed_connections_closed_total` | Counter of connections closed |
+| `rabbitmq_detailed_channels_opened_total` | Counter of channels opened |
+| `rabbitmq_detailed_channels_closed_total` | Counter of channels closed |
+| `rabbitmq_detailed_queues_declared_total` | Counter of queue declarations |
+| `rabbitmq_detailed_queues_created_total` | Counter of queue creations |
+| `rabbitmq_detailed_queues_deleted_total` | Counter of queue deletions |
 
-**Cực kỳ quan trọng:** `queues_declared_total` và `queues_created_total` khác nhau. Một ứng dụng gọi `queueDeclare` cùng tên ở mỗi request có thể làm **declaration rate** cao nhưng không tăng số lượng queue; một ứng dụng tạo queue theo request ID làm **created rate** cao.
+**Crucial distinction:** `queues_declared_total` differs from `queues_created_total`. An app calling `queueDeclare` with the same name on every request drives a high **declaration rate** without increasing queue count; an app creating queues per request ID drives a high **creation rate**.
 
-PromQL minh họa (khi scrape đúng `connection_churn_metrics`):
+Illustrative PromQL (when scraping `connection_churn_metrics`):
 
 ```promql
-# Connections mở mỗi giây, từng node
+# Connections opened per second, per node
 rate(rabbitmq_detailed_connections_opened_total[5m])
 
-# Channels đóng mỗi giây, từng node
+# Channels closed per second, per node
 rate(rabbitmq_detailed_channels_closed_total[5m])
 
-# Queue mới được tạo mỗi giây
+# New queues created per second
 rate(rabbitmq_detailed_queues_created_total[5m])
 
-# Queue declarations nhưng có thể không tạo mới
+# Queue declarations (may not create new queues)
 rate(rabbitmq_detailed_queues_declared_total[5m])
 ```
 
-Counters có thể reset sau node restart, cần dùng `rate`/`increase` phù hợp và liên kết với uptime/deployment. Đừng lấy chênh lệch trực tiếp qua restart rồi gọi đó là lượng tài nguyên bị đóng đột ngột.
+Counters reset on node restarts, so use `rate`/`increase` appropriately and correlate with uptime/deployments. Never subtract raw counter values across a restart and report it as a sudden mass resource drop.
 
-### 8.3. Metric cho consumers và backlog
+### 8.3. Metrics for consumers and backlog
 
-Tài liệu `/metrics/detailed` có nhóm `queue_consumer_count`:
+`/metrics/detailed` includes the `queue_consumer_count` family:
 
 ```text
 rabbitmq_detailed_queue_consumers
 ```
 
-và `queue_coarse_metrics` chứa số message ready/unacked/total. Tên metric và labels phải kiểm tra trên endpoint đang chạy; tham khảo:
+and `queue_coarse_metrics` exposes ready/unacked/total message counts. Verify exact metric names and labels on your running endpoint:
 
 ```promql
 rabbitmq_detailed_queue_consumers{
@@ -522,98 +522,98 @@ rabbitmq_detailed_queue_consumers{
 }
 ```
 
-**Cảnh báo:** một consumer bị biến mất trong vài phút có thể do deploy hoặc failover; nên kết hợp expected consumer count của deployment, queue backlog growth, ack rate và thời điểm maintenance. Không auto-delete một queue dựa trên Prometheus `queue_consumers == 0`.
+**Warning:** a consumer can disappear for several minutes during a deployment or failover; always correlate with expected deployment replica counts, queue backlog growth, ack rates, and maintenance windows. Never auto-delete a queue solely because Prometheus reports `queue_consumers == 0`.
 
-### 8.4. Tạo dashboard kiểm kê theo nhóm
+### 8.4. Building a grouped inventory dashboard
 
 ```text
 RabbitMQ Resource Inventory Dashboard
 ├── Per-node connections active, opened/s, closed/s
 ├── Per-node channels active, opened/s, closed/s
-├── Per-vhost queue counts và queue type distribution
+├── Per-vhost queue counts and queue type distribution
 ├── Per-queue consumer count, ready/unacked, ack rate, age
 ├── Queue declared/s, created/s, deleted/s
-├── Quorum leader/member health và stream state
+├── Quorum leader/member health and stream state
 ├── Node memory/disk/FD/CPU, resource alarms
-├── Federation/Shovel link status (nếu dùng)
+├── Federation/Shovel link status (if used)
 └── Application owner map: service, deployment, queue names
 ```
 
-Đây là dashboard phục vụ **ra quyết định**, không phải script tự xóa. Một queue không xuất hiện trong metrics do scrape bị thiếu hoặc exporter không bật family phù hợp **không** phải bằng chứng queue không còn tồn tại.
+This dashboard supports **human decision-making**, not automated deletion scripts. A queue absent from metrics because of a missed scrape or disabled exporter family is **not** proof the queue no longer exists.
 
-## 9. Phân loại ứng viên "không còn dùng" thay vì dọn theo số 0
+## 9. Classifying "unused" candidates instead of purging on zeros
 
-### 9.1. Các dấu hiệu chỉ đủ để đưa vào danh sách xem xét
+### 9.1. Signals that only justify adding an item to the review list
 
-| Dấu hiệu | Giả thuyết | Phải kiểm chứng thêm |
+| Signal | Hypothesis | Must verify further |
 | --- | --- | --- |
-| Connection còn mở, gần như không send/receive | Idle pool hoặc ứng dụng treo | Thời gian, heartbeat, logs, scheduled jobs |
-| Connection/channel opened/s và closed/s cùng cao | Churn do request-per-connection/channel | Code client, deploy/pool/cache, connection names |
-| Channel count tăng không ngừng | Leak hoặc concurrency tăng | Number of pods, workload, cache settings |
-| Queue `consumers = 0` trong nhiều giờ | App không chạy hoặc queue ít dùng | Cron, DLQ, retention, producer route |
-| Queue `messages_ready = 0` và no consumers | Queue có thể rảnh | Publish history, future release, owner, dependencies |
-| Exchange không có current binding | Có thể unused | Alternate exchange, pending integration, publish history |
-| Queue tên `reply.<UUID>` tồn tại lâu | RPC queue không được cleanup | Exclusive/auto-delete, connection owner, x-expires |
-| Có orphan policy/upstream parameter | Config drift | Regex match, federation links, shovel, operator-managed |
-| User không có connections | Account dư thừa | Scheduled jobs, standby, external integrations |
-| Queue/stream offline | **Sự cố cần khôi phục**, không phải unused | Cluster/quorum, node failure, persistence |
+| Open connection, near-zero send/receive | Idle pool or hung application | Duration, heartbeat, logs, scheduled jobs |
+| High connection/channel `opened/s` and `closed/s` | Per-request connection/channel churn | Client code, deploy/pool/cache, connection names |
+| Steadily growing channel count | Leak or rising concurrency | Pod count, workload, cache settings |
+| Queue `consumers = 0` for hours | App down or low-frequency queue | Cron, DLQ, retention, producer routes |
+| Queue `messages_ready = 0` and no consumers | Possibly idle queue | Publish history, upcoming release, owner, dependencies |
+| Exchange with no current bindings | Possibly unused | Alternate exchange, pending integration, publish history |
+| Long-lived `reply.<UUID>` queue | Uncleaned RPC queue | Exclusive/auto-delete flags, connection owner, `x-expires` |
+| Orphaned policy/upstream parameter | Config drift | Regex matches, federation links, shovels, operator-managed |
+| User with zero active connections | Unused account | Scheduled jobs, standby, external integrations |
+| Offline queue/stream | **Incident needing recovery**, not unused | Cluster/quorum, node failure, persistence |
 
-**Tư duy đúng:** `candidate != approved_to_delete`. Ít nhất hai giai đoạn quan sát, bao gồm chu kỳ batch/seasonality, và owner xác nhận trước retirement.
+**Right mindset:** `candidate != approved_to_delete`. Require at least two observation windows covering batch/seasonal cycles plus owner confirmation before retirement.
 
-### 9.2. Nhãn phân loại gợi ý
+### 9.2. Suggested classification tags
 
 ```text
 KEEP
-  Có owner, traffic thực hoặc vai trò dữ liệu được xác minh.
+  Verified owner, real traffic, or required data retention role.
 
 INVESTIGATE
-  Thiếu owner / không có traffic đủ dài / có dấu hiệu orphan.
+  Missing owner / prolonged inactivity / suspected orphan.
 
 DRAIN_AND_RETIRE
-  Owner xác nhận ngừng dùng, không còn consumer/publisher,
-  không còn message cần xử lý, đã có rollback plan.
+  Owner confirmed retirement, no consumers/publishers remain,
+  no unprocessed messages remain, rollback plan documented.
 
 BLOCKED
-  Queue có backlog/DLQ, replica không khỏe, có policy liên quan
-  hoặc còn producer/consumer mà chưa được xác minh.
+  Queue holds backlog/DLQ, unhealthy replicas, active policies,
+  or unverified producers/consumers.
 ```
 
-Một queue `quorum` không có consumer nhưng giữ message để reconciliation phải đặt `KEEP` hoặc `BLOCKED` chứ không phải retired chỉ vì chưa có người đang consume.
+A `quorum` queue with no active consumers yet holding messages for reconciliation belongs under `KEEP` or `BLOCKED`, never retired solely because nobody is currently consuming.
 
-## 10. Liên kết inventory với owner, deployment và thay đổi kiến trúc
+## 10. Linking inventory to owners, deployments, and architecture changes
 
-RabbitMQ không tự biết sơ đồ trách nhiệm nghiệp vụ. Để kiểm kê có thể bảo trì, ứng dụng cần cung cấp **metadata để ghép**:
+RabbitMQ does not automatically know business ownership. To keep inventories maintainable, applications should provide **correlatable metadata**:
 
-- `serviceName`, `environment`, `teamOwner` trong catalog/IaC của tổ chức.
-- Connection name: `orders-api/publisher/pod-3`; không chứa secret/PII.
-- RabbitMQ vhost/user riêng cho ứng dụng/nhóm tin cậy khi hợp lý.
-- Queue/exchange/binding definitions trong Spring `@Bean`, Helm/Operator hoặc provisioning IaC.
-- Runbooks: retention policy, DLX, replay strategy, traffic schedule, owner approval.
-- Deployment history, feature flags và khách hàng/integration còn sử dụng.
-- Kiểm tra **publishers**: có service nào vẫn phát vào exchange dù không còn consumer không?
+- `serviceName`, `environment`, `teamOwner` in your organization's catalog/IaC.
+- Connection name: `orders-api/publisher/pod-3`; never include secrets/PII.
+- Dedicated RabbitMQ vhost/user per application or trust boundary where appropriate.
+- Queue/exchange/binding definitions in Spring `@Bean`, Helm/Operator, or provisioning IaC.
+- Runbooks: retention policy, DLX, replay strategy, traffic schedule, and owner approval.
+- Deployment history, feature flags, and active clients/integrations.
+- **Publisher checks:** is any service still publishing to an exchange even without active consumers?
 
-### 10.1. Mẫu inventory có thể lưu thành bảng
+### 10.1. Sample tabular inventory record
 
-| Cột | Ví dụ | Ý nghĩa |
+| Column | Example | Meaning |
 | --- | --- | --- |
-| Snapshot timestamp | `2026-11-28T07:00:00Z` | Thời điểm đo |
-| Cluster / env | `rmq-orders-prod` | Tránh nhầm staging/production |
+| Snapshot timestamp | `2026-11-28T07:00:00Z` | Measurement time |
+| Cluster / env | `rmq-orders-prod` | Prevents confusing staging/production |
 | Vhost | `orders-prod` | Namespace |
 | Resource kind | `queue` | Queue/connection/channel/consumer/exchange/... |
-| Name | `orders.created.dlq` | Tên thực |
-| Owner / service | `payments-platform` | Người duyệt quyết định |
-| Queue type / attributes | `quorum, durable` | Rủi ro lưu trữ/quorum |
+| Name | `orders.created.dlq` | Actual name |
+| Owner / service | `payments-platform` | Approving decision owner |
+| Queue type / attributes | `quorum, durable` | Storage/quorum risk |
 | Current state | `consumers=0, messages=95` | Snapshot |
-| Historical activity | `DLQ +20/24h` | Bằng chứng |
-| Dependencies | `orders.created.q -> DLX` | Không xóa nhầm |
-| Decision | `BLOCKED` | Kết luận |
-| Review date / ticket | `review-2026-12-05` | Theo dõi thay đổi |
+| Historical activity | `DLQ +20/24h` | Evidence |
+| Dependencies | `orders.created.q -> DLX` | Prevents accidental deletion |
+| Decision | `BLOCKED` | Conclusion |
+| Review date / ticket | `review-2026-12-05` | Change tracking |
 
-Để giảm công sức, có thể tự động **thu thập danh sách và gợi ý ứng viên**, nhưng **không auto-execute DELETE**. Cần timestamp, nguồn dữ liệu, độ đầy đủ và chênh lệch qua các lần kiểm kê.
+To reduce toil, automate **collection and candidate suggestions**, never **auto-execute DELETE**. Always include timestamp, data source, completeness status, and diffs across inventory runs.
 
-### 10.2. Cách phát hiện ownership drift sau nâng cấp
+### 10.2. Detecting ownership drift after upgrades
 
-Sau khi đổi service name, vhost hoặc queue naming convention, hãy đối chiếu topology đang chạy với infrastructure definitions mong đợi:
+After changing service names, vhosts, or queue naming conventions, compare running topology against expected infrastructure definitions:
 
 ```text
 EXPECTED (IaC/source)
@@ -625,144 +625,144 @@ OBSERVED (RabbitMQ)
   orders.events -> legacy.orders.q   ?
   orders.created.q --DLX--> orders.failed.x -> orders.created.dlq
 
-=> legacy.orders.q là ứng viên điều tra; không xóa nếu còn producer/consumer
-   hoặc lưu message cần xử lý.
+=> legacy.orders.q is an investigation candidate; do not delete while
+   producers/consumers remain or messages still need processing.
 ```
 
-Metadata **không có trong IaC** có thể là dynamic queue hợp lệ, plugin-owned hoặc emergency resource. Đối soát cần allowlist/lifecycle category thay vì coi mọi resource ngoài Git là sai.
+Metadata **absent from IaC** may represent valid dynamic queues, plugin-owned resources, or emergency objects. Reconciliation needs allowlists and lifecycle categories rather than assuming anything outside Git is invalid.
 
-## 11. Quy trình dọn tài nguyên an toàn trong production
+## 11. Safe production resource cleanup workflow
 
-### 11.1. Giai đoạn 0 — Đặt quyền và phạm vi
+### 11.1. Phase 0 — Scope and authorization
 
-- Chọn đúng cluster, vhost, resource name và owner; tránh lệnh `-p /` hoặc endpoint encoded sai.
-- Chỉ dùng tài khoản **monitoring read-only** khi thu thập; cần quyền riêng và approval cho mutation.
-- Kiểm tra cluster không mất quorum, không network partition và không có resource alarm khiến metrics sai lệch.
-- Giới hạn cleanup trong maintenance/change window; chuẩn bị rollback/recreation topology và kế hoạch data recovery.
-- Export definitions (sau khi kiểm soát secrets) để tham khảo topology, **không** coi đó là backup message.
+- Verify exact cluster, vhost, resource name, and owner; avoid mistyped `-p /` commands or mis-encoded endpoints.
+- Use **read-only monitoring** accounts during collection; require separate elevated permissions and approval for mutations.
+- Confirm the cluster has quorum, no network partitions, and no resource alarms distorting metrics.
+- Restrict cleanup to a maintenance/change window; prepare topology recreation rollback and data recovery plans.
+- Export definitions (with secrets controlled) for topology reference, **never** as a message backup.
 
-### 11.2. Giai đoạn 1 — Thu thập bằng chứng theo chu kỳ
+### 11.2. Phase 1 — Collect periodic evidence
 
-Ví dụ quy định nội bộ:
+Example internal policy:
 
-1. Chụp số queue/consumers/messages/rates tại T0.
-2. Theo dõi ít nhất một chu kỳ nghiệp vụ (bao gồm cron/batch, weekend/month-end nếu có).
-3. Xác nhận không còn publisher mới, consumer, retry/DLX routes, Federation/Shovel dependencies.
-4. Kiểm tra số liệu ở **tất cả nodes**, không có node/API bị missing trong khoảng quan sát.
-5. Gửi danh sách ứng viên cho owner và người chịu trách nhiệm dữ liệu.
+1. Capture queue/consumer/message/rate snapshots at T0.
+2. Observe across at least one full business cycle (including cron/batch, weekend, or month-end runs).
+3. Verify zero active publishers, consumers, retry/DLX routes, or Federation/Shovel dependencies remain.
+4. Check metrics across **all nodes**, ensuring no node or API call failed during observation.
+5. Submit the candidate list to the resource owner and data steward.
 
-Khoảng thời gian quan sát **không có một giá trị chuẩn chung**: queue batch cuối tháng có thể cần theo dõi hơn 30 ngày, trong khi reply queue tạm có lifecycle tính phút. Lựa chọn dựa trên business lifecycle.
+There is **no single universal observation window**: a month-end batch queue may need 30+ days of observation, whereas a temporary reply queue lives for minutes. Choose based on business lifecycle.
 
-### 11.3. Giai đoạn 2 — Tách traffic trước khi xóa topology
+### 11.3. Phase 2 — Drain and decouple traffic before topology deletion
 
-Một phương án an toàn với queue business cũ:
+Safe sequence for retiring a business queue:
 
-1. Gỡ routing/binding hoặc chuyển publisher sang queue mới theo migration plan, **tránh tạo thêm message mới** vào queue cũ.
-2. Cho consumer xử lý hết backlog, hoặc chuyển/replay theo runbook đã được duyệt.
-3. Đối soát event IDs và trạng thái nghiệp vụ.
-4. Đợi `messages_ready = 0` **và** `messages_unacknowledged = 0` trong cửa sổ quan sát hợp lý.
-5. Xác nhận queue không còn consumers, publisher routes, retry/DLX sources và owner chấp thuận.
-6. Chỉ sau đó mới thực hiện thao tác retire; **không purge như cách dọn gọn**.
+1. Remove routing/bindings or switch publishers to the new queue per migration plan, **stopping new messages from entering the old queue**.
+2. Let consumers drain remaining backlog, or move/replay messages per an approved runbook.
+3. Reconcile event IDs and business state.
+4. Wait for steady `messages_ready = 0` **and** `messages_unacknowledged = 0` over an appropriate window.
+5. Confirm no remaining consumers, publisher routes, retry/DLX sources, and obtain owner approval.
+6. Only then execute retirement; **never use `purge` as a shortcut to clean up**.
 
-Thứ tự migration thay đổi theo topology; nếu queue được dùng để retry/DLQ, phải xử lý policy và dữ liệu trước khi gỡ binding. Đừng để một producer tiếp tục publish message vào exchange nhưng không còn queue match; cần theo dõi `mandatory/basic.return`, alternate exchange và publisher confirms.
+Migration order varies with topology; if a queue participates in retry/DLQ flows, resolve policies and stored payloads before removing bindings. Never leave a producer publishing to an exchange with no matching queues; monitor `mandatory/basic.return`, alternate exchanges, and publisher confirms.
 
-### 11.4. Giai đoạn 3 — Conditional deletion và giới hạn của nó
+### 11.4. Phase 3 — Conditional deletion and its limitations
 
-RabbitMQ Management HTTP API hỗ trợ xóa queue có điều kiện:
+The RabbitMQ Management HTTP API supports conditional queue deletion:
 
 ```http
 DELETE /api/queues/{vhost}/{name}?if-empty=true&if-unused=true
 ```
 
-`if-empty` kiểm tra queue trống; `if-unused` kiểm tra không có consumer. Đây là **hàng rào kỹ thuật bổ sung**, không thay thế owner approval, dữ liệu lịch sử hay kiểm tra publisher routing.
+`if-empty` requires the queue to have no ready messages; `if-unused` requires zero consumers. These are **extra technical guardrails**, not replacements for owner approval, historical analysis, or publisher route checks.
 
-**Cảnh báo quan trọng:**
+**Important warnings:**
 
-- `messages = 0` ở một thời điểm không chứng minh sau đó không có message mới. Có **race** giữa lúc kiểm tra và thao tác xóa.
-- Producer vẫn có thể khai báo lại queue nếu application auto declaration đang bật; việc xóa không giải quyết configuration drift.
-- Xóa queue tác động đến bindings và topology, có thể gây unroutable messages ngay cả khi queue trống.
-- Delete trên quorum queue/stream có thể xóa dữ liệu/replica state trên nhiều node; không xem là thao tác "free RAM" nhẹ nhàng.
-- API trả lỗi hoặc resource đã biến mất phải được xử lý minh bạch trong change log, không bỏ qua bằng retries hàng loạt.
+- `messages = 0` at one instant does not prevent a message arriving moments later; a **race condition** exists between inspection and deletion.
+- Producers can immediately redeclare the queue if auto-declaration is active; deleting on the broker does not fix configuration drift.
+- Deleting a queue alters bindings and topology, potentially causing unroutable messages even when the queue was empty.
+- Deleting quorum queues or streams removes replicated data/state across multiple nodes; never treat it as a lightweight "free RAM" operation.
+- Any API error or missing-resource response must be surfaced clearly in change logs, never swallowed by blind retry loops.
 
-Trong tài liệu này **không cung cấp lệnh curl DELETE có thể copy chạy ngay** để giảm nguy cơ vô tình xóa. Quy trình thực hiện phải dùng công cụ change được duyệt, xác minh resource ID/vhost/owner và yêu cầu review của người vận hành.
+This guide **intentionally omits copy-pasteable `curl DELETE` commands** to reduce accidental deletion risk. Execution must go through approved change tooling with explicit resource ID/vhost/owner checks and operator review.
 
-### 11.5. Giai đoạn 4 — Verify và rollback
+### 11.5. Phase 4 — Verify and rollback
 
-Sau thao tác:
+After the change:
 
-- Kiểm tra queue/binding/exchange dự kiến đã thay đổi, không đụng resource khác.
-- Quan sát publisher returns, confirms nack/timeout, consumer reconnect, DLQ/retry, business lag.
-- Xác nhận vhost/users/policies không bị xóa nhầm.
-- Nếu phát hiện producer còn dùng queue, rollback **routing/topology** có thể thực hiện, nhưng **message đã bị xóa không tự quay trở lại** chỉ bằng import definitions.
-- Lưu biên bản thay đổi: ticket, approval, snapshot, hành động, kết quả, owner và bài học.
+- Verify only intended queues/bindings/exchanges changed and no unrelated resources were touched.
+- Watch publisher returns, confirm nacks/timeouts, consumer reconnects, DLQ/retries, and business lag.
+- Confirm vhosts/users/policies were not accidentally removed.
+- If a producer turns out to still need the queue, **routing/topology** can be rolled back, whereas **deleted messages do not return** by re-importing definitions alone.
+- Record change evidence: ticket, approval, snapshots, actions, outcomes, owner, and lessons learned.
 
-**Không gộp purge/delete queue, xóa user, xóa vhost và xóa policy trong một thao tác rộng**. Retire từng phần để cô lập tác động và có thể dừng sớm.
+**Never batch queue purges/deletions, user deletions, vhost deletions, and policy deletions into one sweeping change.** Retire incrementally to isolate blast radius and allow early abort.
 
-## 12. Queue tự hết hạn, auto-delete và exclusive: không dùng sai mục đích
+## 12. Expiring queues, auto-delete, and exclusive: avoid misuse
 
-### 12.1. Queue TTL khác message TTL
+### 12.1. Queue TTL differs from message TTL
 
-| Cơ chế | Điều gì hết hạn? | Phù hợp | Rủi ro |
+| Mechanism | What expires? | Suitable for | Risk |
 | --- | --- | --- | --- |
-| **Message TTL** `message-ttl` | Message nằm quá thời gian được phép trong queue | Event quá hạn, retry queue | Message hết hạn có thể mất hoặc DLX, không chứng minh business đã xử lý |
-| **Queue TTL** `expires`/`x-expires` | **Queue** không được sử dụng trong khoảng thời gian chỉ định | Reply/temp queues không cần tồn tại lâu | Xóa toàn bộ queue và message nếu cấu hình sai |
-| **`auto_delete=true`** | Queue sau khi đã có consumer, rồi consumer cuối cùng bị hủy/ngừng | Subscription tạm | Không phù hợp lưu backlog qua consumer offline |
-| **`exclusive=true`** | Queue thuộc một connection, bị xóa khi connection đóng | Reply/session queue riêng | Không phù hợp cho nhiều consumer/services |
-| **Durable business queue** | Không tự hết hạn nếu không cấu hình | Đơn hàng, DLQ, workflow | Cần lifecycle có owner, không dựa vào consumer count |
+| **Message TTL** `message-ttl` | Messages exceeding allowed queue age | Expiring events, retry queues | Expired messages drop or go to DLX without proving business completion |
+| **Queue TTL** `expires`/`x-expires` | **The queue itself** after unused period | Short-lived reply/temp queues | Deletes the entire queue and all its messages if misconfigured |
+| **`auto_delete=true`** | Queue deleted after having at least one consumer and the last one disconnects | Ephemeral subscriptions | Unsuitable for holding backlog across consumer restarts |
+| **`exclusive=true`** | Queue scoped to one connection, deleted when connection closes | Per-connection reply/session queues | Unsuitable for shared consumers/services |
+| **Durable business queue** | Never auto-expires unless configured | Orders, DLQs, workflows | Needs explicit owner lifecycle, never driven by consumer count |
 
-RabbitMQ queue TTL xét "unused" dựa trên không có consumers, không được redeclare gần đây và không có `basic.get` trong khoảng thời gian quy định. Nó **không** có nghĩa "queue không có message". Theo tài liệu, queue TTL thường phù hợp **transient classic queues**, và **streams không hỗ trợ queue expiration**.
+RabbitMQ Queue TTL defines "unused" as having no consumers, no recent redeclarations, and no `basic.get` calls during the period—it does **not** mean "the queue has zero messages". Per docs, Queue TTL typically suits **transient classic queues**, and **streams do not support queue expiration**.
 
-### 12.2. Chỉ áp dụng `expires` cho nhóm tạm đã kiểm soát
+### 12.2. Scope `expires` strictly to controlled temporary namespaces
 
-Ví dụ **chỉ để thử trên staging**, policy queue TTL cho namespace reply queues có owner rõ ràng:
+Example **strictly for staging testing**: a Queue TTL policy scoped to clearly owned temporary reply queues:
 
 ```bash
-# TÁC ĐỘNG: policy này có thể làm các queue khớp regex tự bị xóa.
-# Chỉ chạy trong STAGING với xác nhận của owner.
+# IMPACT: this policy can automatically delete matching queues.
+# Run ONLY in STAGING with owner confirmation.
 rabbitmqctl -p lab-vhost set_policy \
   expire-temp-replies '^reply\.temp\.' \
   '{"expires":1800000}' \
   --priority 10 --apply-to queues
 ```
 
-`1800000` là **30 phút tính bằng millisecond**. Queue đang không được sử dụng đủ lâu có thể bị xóa; không bảo đảm RabbitMQ xóa đúng ngay mili-giây hết hạn. **Không đặt policy regex `.*`** trên vhost production vì có thể xóa cả durable queues/DLQs. Nếu resource đã có TTL/DLX policy khác, cần kiểm tra chính sách có hiệu lực và priority; RabbitMQ thường không hợp nhất nhiều user policies một cách tùy ý.
+`1800000` is **30 minutes in milliseconds**. Idle unused queues become eligible for deletion, though exact millisecond-precise removal is not guaranteed. **Never apply a `.*` regex policy** in production vhosts, or you risk deleting durable queues and DLQs. When other TTL/DLX policies exist, verify effective policy precedence; RabbitMQ generally does not merge arbitrary user policies together.
 
-### 12.3. RPC: giảm queue churn ngay từ thiết kế
+### 12.3. RPC: curb queue churn by design
 
-Một ứng dụng RPC tạo một exclusive reply queue mỗi HTTP request có thể tạo nhiều queue tạm thời, đặc biệt khi request timeout và cleanup lỗi. Cân nhắc:
+An RPC application creating a new exclusive reply queue per HTTP request generates heavy queue churn, especially when requests time out and leak cleanup. Consider:
 
-- **Direct Reply-To (`amq.rabbitmq.reply-to`)** nếu chấp nhận reply **at-most-once** và requester cần retry/idempotency.
-- Một reply queue tái sử dụng cho mỗi requester instance nếu business cần buffer.
-- Queue tạm có server-generated name và expiry/lifecycle rõ.
-- Giới hạn số RPC requests đồng thời, pending correlation IDs và client timeouts.
+- **Direct Reply-To (`amq.rabbitmq.reply-to`)** if **at-most-once** replies are acceptable and callers handle retries/idempotency.
+- One reusable reply queue per requester instance when durable buffering is needed.
+- Server-named temporary queues with explicit expiry and bounded lifecycle.
+- Bounding concurrent RPC requests, pending correlation IDs, and client timeouts.
 
-Không chuyển sang Direct Reply-To nếu yêu cầu nghiệp vụ đòi giữ reply bền qua mất connection. Quy trình inventory phải hiểu **ngữ nghĩa**, không đơn thuần giảm số queue.
+Do not switch to Direct Reply-To if business requirements demand durable replies across connection drops. Inventory hygiene must respect **semantics**, not chase lower queue counts blindly.
 
-## 13. Java/Spring AMQP: phòng ngừa orphan resources và leak
+## 13. Java/Spring AMQP: preventing orphaned resources and leaks
 
-### 13.1. Connection/channel được reuse, topology khai báo ở startup
+### 13.1. Reuse connections/channels and declare topology at startup
 
-Các anti-pattern cần tìm trong ứng dụng:
+Anti-pattern to look for in application code:
 
 ```java
-// ANTI-PATTERN: nếu chạy trong mỗi message/HTTP request:
+// ANTI-PATTERN: if executed per message or HTTP request:
 Connection c = factory.newConnection();
 Channel ch = c.createChannel();
 ch.queueDeclare("orders.created.q", true, false, false, null);
 ch.basicPublish("orders.events", "orders.created", null, payload);
-// Dù có close ở cuối, per-message overhead rất lớn.
+// Even when closed afterward, per-message overhead is severe.
 ```
 
-**Tối ưu thiết kế:**
+**Design improvements:**
 
-- `ConnectionFactory` thuộc application lifecycle, kết nối dài hạn hoặc cache phù hợp.
-- Channel theo worker hoặc qua Spring `CachingConnectionFactory`; **không chia sẻ một Java `Channel` cho nhiều threads publish đồng thời**.
-- Queue/exchange/binding được khai báo lúc startup/provisioning, không tạo cho mỗi event.
-- RabbitTemplate là bean được inject, không khởi tạo mỗi HTTP request.
-- Publisher confirms và manual consumer acknowledgements vẫn bắt buộc theo yêu cầu reliability.
-- Nếu ứng dụng reconnect, kiểm tra topology recovery không tạo consumer trùng hoặc queue động ngoài dự kiến.
+- Tie `ConnectionFactory` to application lifecycle with long-lived connections or appropriate pooling.
+- Allocate channels per worker or via Spring `CachingConnectionFactory`; **never share one Java `Channel` concurrently across multiple publishing threads**.
+- Declare queues/exchanges/bindings at startup/provisioning, not per event.
+- Inject `RabbitTemplate` as a singleton/managed bean rather than constructing it per HTTP request.
+- Keep publisher confirms and manual consumer acknowledgements enabled per reliability requirements.
+- On reconnect, verify topology recovery does not register duplicate consumers or unexpected dynamic queues.
 
-### 13.2. Mẫu topology Spring AMQP có owner
+### 13.2. Owned Spring AMQP topology example
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -797,35 +797,35 @@ class OrdersAmqpTopology {
 }
 ```
 
-Khi retire, phải **sửa/xóa topology bean và config của service owner** trước hoặc cùng lúc thay đổi broker; nếu không, Spring RabbitAdmin có thể **redeclare** queue khi application restart/reconnect. Không xóa queue trên broker rồi bỏ nguyên code khai báo.
+When retiring a queue, **update or remove the owner service's topology beans and config** before or alongside broker cleanup; otherwise Spring `RabbitAdmin` can **redeclare** the queue when the app restarts or reconnects. Never delete a queue on the broker while leaving its declaration beans active in code.
 
-Với queue type `quorum`, application phải quan tâm replica/quorum membership; không chuyển queue qua `classic` bằng cách redeclare cùng tên trong release mới.
+For `quorum` queues, applications must respect replica/quorum membership; never attempt to convert a queue to `classic` by redeclaring the same name in a new release.
 
-### 13.3. Định danh service và theo dõi leak sau triển khai
+### 13.3. Service naming and post-deploy leak monitoring
 
-Gắn tên connection theo `service/role/instance`, chọn vhost/user có owner rõ. Theo dõi:
+Set connection names as `service/role/instance` and assign clear vhost/user ownership. Monitor:
 
 ```text
-Kỳ vọng:
-  5 pods × 2 connections/pod ≈ 10 connections ổn định
-  5 pods × 8 concurrent channels/pod ≈ 40 channels hoạt động
+Expected:
+  5 pods x 2 connections/pod ~= 10 steady connections
+  5 pods x 8 concurrent channels/pod ~= 40 active channels
 
-Quan sát:
-  connections tăng từ 10 -> 300 sau mỗi deploy
-  channels tăng nhưng throughput không đổi
-  channel opened/s >> channel closed/s trong nhiều giờ
+Observed:
+  connections climb from 10 -> 300 after each deploy
+  channels rise while throughput stays flat
+  channel opened/s >> channel closed/s for hours
 
-=> Có thể là leak hoặc recovery loop; kiểm tra app lifecycle,
-   không xóa nhầm resources để che dấu hiệu.
+=> Likely leak or recovery loop; inspect application lifecycle,
+   never delete resources just to mask symptoms.
 ```
 
-Spring `CachingConnectionFactory` có `channelCacheSize`: khi không đặt `channelCheckoutTimeout > 0`, đây chủ yếu là số **idle cached channels**, không phải hard cap tổng channel. Nếu timeout lớn hơn 0, nó có thể là giới hạn checkout. Đối chiếu phiên bản Spring AMQP đang dùng để không tinh chỉnh sai dẫn đến timeout.
+In Spring `CachingConnectionFactory`, when `channelCheckoutTimeout` is not > 0, `channelCacheSize` sets the number of **idle cached channels**, not a hard cap on total channels. When `channelCheckoutTimeout > 0`, it bounds checkout concurrency. Check your Spring AMQP version docs so misconfiguration does not cause unexpected timeouts.
 
-## 14. Runbook: điều tra một queue nghi orphan
+## 14. Runbook: investigating a suspected orphaned queue
 
-**Tình huống:** staging/production có queue `legacy.orders.q`, không có consumer, không có message hiện tại, có vẻ xuất hiện từ phiên bản ứng dụng cũ.
+**Scenario:** Staging/production shows `legacy.orders.q` with zero consumers and zero current messages, seemingly left over from an older app release.
 
-### Bước 1 — Snapshot toàn cảnh
+### Step 1 — Full snapshot
 
 ```bash
 rabbitmqctl -p orders-prod list_queues \
@@ -839,150 +839,150 @@ rabbitmq-diagnostics alarms
 rabbitmqctl cluster_status
 ```
 
-**Tạm thời kết luận:** đây là **ứng viên** vì hiện không có consumers/messages; **chưa có bằng chứng không còn publisher hoặc batch user**.
+**Provisional conclusion:** this is a **candidate** because it currently shows zero consumers/messages; **it does not yet prove no publishers or batch jobs use it**.
 
-### Bước 2 — Tìm mọi đường message liên quan
+### Step 2 — Trace all related message paths
 
-- Có binding nào từ `orders.events` hoặc alternate exchange tới `legacy.orders.q` không?
-- Queue có phải DLQ/backup/retry target của hệ thống cũ không?
-- Có stream/federation/shovel bridge kéo từ queue đó không?
-- Source code/config/IaC nào còn khai báo queue này khi startup?
-- Có user service nào còn quyền và các scheduled jobs chưa được kiểm kê?
+- Are there bindings from `orders.events` or an alternate exchange to `legacy.orders.q`?
+- Is the queue a DLQ, backup, or retry target for an older workflow?
+- Does any stream/federation/shovel bridge pull from it?
+- Does any application codebase/config/IaC still declare this queue at startup?
+- Do any service accounts or uninventoried cron jobs still hold permissions?
 
-### Bước 3 — Quan sát qua đủ chu kỳ
+### Step 3 — Observe across sufficient cycles
 
-Theo dõi trong thời gian phù hợp (ví dụ một chu kỳ batch), bao gồm queue publish/deliver/ack history, application logs và deployments. Đánh dấu inventory với timestamp và owner. Nếu không có metric vì exporter thiếu, báo **evidence incomplete**, không suy ra zero traffic.
+Monitor over an appropriate business period (such as a full batch cycle), checking publish/deliver/ack history, application logs, and deployments. Stamp the inventory with timestamp and owner. If exporter metrics are unavailable, mark **evidence incomplete** instead of inferring zero traffic.
 
-### Bước 4 — Chốt owner và kế hoạch xử lý
+### Step 4 — Confirm owner and execution plan
 
-Nếu owner xác nhận retire:
+If the owner approves retirement:
 
-1. Ngừng publisher/route vào queue cũ và cập nhật app topology definitions.
-2. Kiểm tra lại queue empty/unacked zero và không có business state phải replay.
-3. Dọn binding/resource qua change được duyệt, có kiểm soát điều kiện delete.
-4. Theo dõi sau thay đổi và đối soát publisher returns/unroutable messages.
-5. Giữ ticket/rollback topology và bản export definitions được bảo vệ.
+1. Stop publishers/routes targeting the old queue and update app topology definitions.
+2. Re-verify empty ready/unacked counts and ensure no business state requires replay.
+3. Remove bindings/resources through an approved change using conditional checks.
+4. Monitor post-change metrics and reconcile publisher returns/unroutable messages.
+5. Archive the change ticket, topology rollback steps, and protected definitions export.
 
-Nếu owner không xác định hoặc queue có dữ liệu cần giữ: **không xóa**; đánh dấu `INVESTIGATE` hoặc `BLOCKED`, escalation.
+If the owner cannot be identified or the queue holds retained data: **do not delete**; label `INVESTIGATE` or `BLOCKED` and escalate.
 
-### Bước 5 — Đánh giá kết quả
+### Step 5 — Verify outcome
 
-| Trước cleanup | Sau cleanup kỳ vọng |
+| Before cleanup | Expected after cleanup |
 | --- | --- |
-| Queue vẫn tồn tại, consumer=0 | Resource không còn nếu owner đã duyệt |
-| App có code tạo queue cũ | App config đã bỏ declaration/binding tương ứng |
-| Binding route còn chỉ tới queue cũ | Routing đã chuyển theo kế hoạch; không mất sự kiện |
-| Inventory chưa có owner | Owner/chủ dữ liệu được ghi nhận |
-| Không có rollback plan | Có cách recreate topology và kế hoạch phục hồi dữ liệu từ nguồn độc lập nếu cần |
+| Queue still exists, `consumer=0` | Resource removed only after owner sign-off |
+| App code still declares old queue | App config removed corresponding declaration/binding |
+| Bindings still route to old queue | Routing switched per plan; no lost events |
+| Inventory lacked owner | Owner and data steward recorded |
+| No rollback plan | Recreation steps and independent data replay plan verified |
 
-Thành công không được đo chỉ bằng `queue_count giảm` mà còn bằng **message flow và nghiệp vụ không bị ảnh hưởng**.
+Success is measured not just by `queue_count` dropping, but by **uninterrupted message flows and intact business state**.
 
-## 15. Bảng đối chiếu nhanh các tình huống vận hành
+## 15. Quick operational reference table
 
-| Hiện tượng | Đừng kết luận vội | Hành động hợp lý |
+| Symptom | Do not jump to conclusion | Rational action |
 | --- | --- | --- |
-| Nhiều TCP connections đến node A | Connection leak | So với số app replicas, MQTT clients, pools và churn |
-| Không có consumers lúc 02:00 | Queue không dùng | Kiểm tra cron/batch, DLQ, standby và event schedule |
-| Queue có 0 messages | Có thể xóa | Kiểm tra publishers, bindings, DLX, owner và lịch sử |
-| Queue `state = down` | Queue rác | Phục hồi node/replica/leader trước |
-| Channel `consumer_count = 0` | Channel rác | Có thể là publisher confirm channel |
-| `queues_declared_total` tăng nhanh | Nhiều queue mới | Kiểm tra `queues_created_total`; có thể chỉ redeclare |
-| CPU/FD cao khi connection count ít | Chắc broker bị lỗi | Churn cao có thể tiêu tốn TCP/TLS/OS resources |
-| Một vhost ít traffic | Xóa vhost | Kiểm tra user/permissions, scheduled integrations và queue data |
-| Exchange không có binding | Không dùng | Kiểm tra route history, alternate exchange và release đang chuẩn bị |
-| Definitions export thành công | Đã backup data | Export chỉ topology; **không chứa messages** |
-| Auto-delete queue vẫn tồn tại | Plugin bị lỗi | Kiểm tra đã từng có consumer và lifecycle thật; cân nhắc queue TTL phù hợp |
-| Sau cleanup queue quay lại | RabbitMQ tự lỗi | Spring RabbitAdmin/Java topology recovery/IaC vẫn redeclare |
-| API trả danh sách trống | Cluster hết tài nguyên | Kiểm tra vhost URL encoding, pagination, permission và node availability |
+| Many TCP connections on node A | Connection leak | Compare against app replicas, MQTT clients, pools, and churn |
+| Zero consumers at 02:00 | Unused queue | Check cron/batch jobs, DLQs, standby workflows, and schedules |
+| Queue has 0 messages | Safe to delete | Check publishers, bindings, DLX, owner, and history |
+| Queue `state = down` | Junk queue | Recover node/replica/leader first |
+| Channel `consumer_count = 0` | Junk channel | May be a publisher confirm channel |
+| `queues_declared_total` climbing fast | Many new queues created | Check `queues_created_total`; may simply be repeated redeclarations |
+| High CPU/FD with low active connections | Broker bug | High churn can exhaust TCP/TLS/OS resources |
+| Low-traffic vhost | Delete vhost | Check users/permissions, scheduled integrations, and retained queues |
+| Exchange without bindings | Unused | Check route history, alternate exchanges, and upcoming releases |
+| Definitions export succeeded | Data backed up | Export covers topology only; **contains no messages** |
+| Auto-delete queue still exists | Plugin bug | Check whether it ever had a consumer and verify lifecycle/Queue TTL |
+| Deleted queue reappears | RabbitMQ bug | Spring `RabbitAdmin`, Java topology recovery, or IaC is redeclaring it |
+| API returns empty list | Cluster out of resources | Check vhost URL encoding, pagination, permissions, and node health |
 
-## 16. Thực hành staging và câu hỏi kiểm tra
+## 16. Staging lab and self-check questions
 
-### 16.1. Bài thực hành có thể lặp lại
+### 16.1. Repeatable staging exercise
 
-Tạo một môi trường staging riêng với:
+Set up an isolated staging environment with:
 
-- Một exchange `lab.events` và hai queues `lab.active.q`, `lab.batch.q`.
-- Consumer Spring AMQP chạy liên tục ở queue active; batch consumer chỉ chạy khi chủ động bật.
-- Một publisher dùng `RabbitTemplate` và publisher confirms.
-- Một reply/temp queue được tạo bởi RPC lab với lifecycle phù hợp.
-- Prometheus plugin `connection_churn_metrics`, `queue_coarse_metrics` và `queue_consumer_count` được scrape từng node.
+- Exchange `lab.events` and two queues: `lab.active.q`, `lab.batch.q`.
+- Continuous Spring AMQP consumer on the active queue; batch consumer launched manually on demand.
+- A publisher using `RabbitTemplate` with publisher confirms.
+- A temporary/reply queue created by an RPC lab with a clear lifecycle.
+- Prometheus scraping `connection_churn_metrics`, `queue_coarse_metrics`, and `queue_consumer_count` per node.
 
-**Bước thực hiện:**
+**Procedure:**
 
-1. Thu thập baseline bằng `list_connections`, `list_channels`, `list_consumers` và `list_queues`.
-2. Tạo một publisher Java dùng connection/channel reuse; đo opened/s và closed/s ở trạng thái ổn định.
-3. Trong lab nhỏ, cố ý chạy code tạo connection/channel per message để thấy churn tăng, rồi dừng workload và kiểm tra tài nguyên quay về baseline.
-4. Tắt batch consumer; quan sát `lab.batch.q` có `consumers=0` nhưng **không** gọi nó là orphan.
-5. Chạy batch consumer, kiểm tra message được xử lý và ack, chứng minh snapshot ban đầu không đủ để xóa queue.
-6. Tạo queue tạm có `x-expires` hợp lý rồi kiểm tra nó bị cleanup sau khi thực sự không dùng, không đụng queue durable.
-7. Điền inventory với owner/decision/evidence, thực hiện review cleanup trên **staging**, verify message flow sau thay đổi.
+1. Collect a baseline using `list_connections`, `list_channels`, `list_consumers`, and `list_queues`.
+2. Run a Java publisher reusing connections/channels; observe steady `opened/s` and `closed/s`.
+3. In a small isolated test, intentionally create a connection/channel per message to observe rising churn, then stop the workload and confirm return to baseline.
+4. Stop the batch consumer; observe `lab.batch.q` with `consumers=0` yet **do not** classify it as an orphan.
+5. Start the batch consumer, confirm messages drain and ACK, proving a single snapshot is insufficient for deletion.
+6. Create a temporary queue with an appropriate `x-expires` and verify cleanup after inactivity without touching durable queues.
+7. Populate the inventory table with owner/decision/evidence, perform a reviewed cleanup in **staging**, and verify end-to-end message flow afterward.
 
-**Tiêu chí đạt:** snapshot đầy đủ theo vhost/node, Prometheus churn được giải thích, không có queue business bị xóa nhầm, thay đổi có owner và dấu vết kiểm chứng.
+**Pass criteria:** complete snapshot across vhosts/nodes, Prometheus churn accurately explained, no business queue mistakenly deleted, changes backed by owner approval and verification logs.
 
-### 16.2. Câu hỏi tự kiểm tra
+### 16.2. Self-check questions
 
-**Câu 1.** `rabbitmqctl list_connections` chạy trên node A có đủ để biết mọi connection của cluster ba node không?
+**Q1.** Does running `rabbitmqctl list_connections` on node A show every connection in a three-node cluster?
 
-> **Không.** Đây là danh sách của node được hỏi. Kiểm tra A/B/C hoặc dùng Management API cluster-level, phân biệt non-AMQP/stream protocol theo plugin.
+> **No.** It queries the target node only. Check A/B/C individually or use the cluster-level Management API, keeping non-AMQP/stream protocols separate per plugin.
 
-**Câu 2.** Queue `orders.created.dlq` có 95 messages, `consumers=0`. Có nên xóa để giảm queue count?
+**Q2.** Queue `orders.created.dlq` holds 95 messages and `consumers=0`. Should it be deleted to reduce queue count?
 
-> **Không.** Đây có thể là DLQ chứa dữ liệu cần điều tra/replay; cần owner, retention và kế hoạch xử lý message.
+> **No.** It may be a DLQ holding payloads needing investigation or replay; verify owner, retention, and triage plan.
 
-**Câu 3.** Connection count trung bình chỉ 10 nhưng `connections_opened/s=1.000` và `connections_closed/s=1.000`. Điều gì đáng nghi?
+**Q3.** Average active connections is only 10, yet `connections_opened/s = 1,000` and `connections_closed/s = 1,000`. What is suspicious?
 
-> **High connection churn**, có thể có code tạo connection ngắn hạn trên hot path; đừng chỉ nhìn active count thấp để kết luận khỏe.
+> **High connection churn**, likely caused by short-lived connections created on a hot path; never judge health by low active counts alone.
 
-**Câu 4.** `channels_opened/s` tăng, `consumer_count=0` trên phần lớn channels. Có thể đóng hết không?
+**Q4.** `channels_opened/s` is rising and `consumer_count = 0` on most channels. Can you close all of them?
 
-> **Không.** Đó có thể là publisher channels. Kiểm tra confirm mode, pending/unconfirmed messages, owner và churn/leak trước.
+> **No.** They may be publisher channels. Check confirm mode, pending/unconfirmed messages, owners, and churn/leak patterns first.
 
-**Câu 5.** Metric `rabbitmq_detailed_queues_declared_total` tăng nhưng `...queues_created_total` không tăng đáng kể. Vì sao?
+**Q5.** `rabbitmq_detailed_queues_declared_total` rises rapidly while `...queues_created_total` stays flat. Why?
 
-> Có thể ứng dụng redeclare queue đã tồn tại liên tục. Declaration hợp lệ không tự tạo thêm queue, nhưng vẫn tốn thao tác metadata/protocol.
+> The application is likely redeclaring an already-existing queue repeatedly. Idempotent declarations do not create new queues, yet still consume metadata/protocol overhead.
 
-**Câu 6.** Queue trống và không có consumer. `DELETE ...?if-empty=true&if-unused=true` đã đủ đảm bảo không ảnh hưởng gì chưa?
+**Q6.** A queue is empty and has zero consumers. Is `DELETE ...?if-empty=true&if-unused=true` sufficient to guarantee zero impact?
 
-> **Chưa.** Producer có thể publish tới queue sau snapshot; binding/producer vẫn phụ thuộc. Phải xác nhận owner, routing, lịch sử và migration trước khi xóa.
+> **Not yet.** A producer could publish right after the snapshot, and bindings/producers may still depend on it. Confirm owner, routing, history, and migration first.
 
-**Câu 7.** Queue TTL `expires` có giống message TTL `message-ttl` không?
+**Q7.** Is Queue TTL `expires` the same as Message TTL `message-ttl`?
 
-> **Không.** `expires` có thể xóa chính queue khi không được sử dụng đủ lâu; message TTL chỉ làm message hết hạn theo thời gian giữ trong queue.
+> **No.** `expires` can delete the queue itself after being unused for that duration; Message TTL only expires individual messages inside the queue.
 
-**Câu 8.** Sau khi xóa queue cũ, Spring service restart và queue xuất hiện lại. Nguyên nhân khả dĩ?
+**Q8.** After deleting an old queue, a Spring service restarts and the queue reappears. What is the likely cause?
 
-> Topology bean, `RabbitAdmin`, Java topology recovery hoặc IaC còn khai báo queue. Phải retire ở **source of truth** trước khi xóa trên broker.
+> Topology beans, `RabbitAdmin`, Java topology recovery, or IaC still declare the queue. Retire it in the **source of truth** before removing it on the broker.
 
-**Câu 9.** Có thể dùng `GET /api/definitions` để backup message đã nằm trong queue trước khi xóa không?
+**Q9.** Can `GET /api/definitions` back up messages sitting in a queue before deletion?
 
-> **Không.** Definitions export là topology/config, không chứa message bodies/backlog.
+> **No.** Definitions exports capture topology/config only and contain no message bodies or backlog.
 
-**Câu 10.** Queue `state=down` và `messages=0` vì leader node offline. Có được gắn nhãn unused không?
+**Q10.** A queue shows `state = down` and `messages = 0` because its leader node is offline. Can it be tagged unused?
 
-> **Không.** Số liệu có thể không khả dụng vì queue offline. Cần phục hồi node/quorum và kiểm tra inventory lại.
+> **No.** Stats can be unavailable while offline. Recover the node/quorum first and re-inventory.
 
-**Câu 11.** Tại sao `rabbitmq_detailed_queue_consumers=0` không đủ để xóa queue?
+**Q11.** Why is `rabbitmq_detailed_queue_consumers = 0` insufficient to delete a queue?
 
-> Consumer có thể chạy theo lịch; queue có thể là DLQ/retry, standby hoặc stream topology có lifecycle riêng. Cần lịch sử hoạt động và owner xác nhận.
+> Consumers may run on a schedule, or the queue may be a DLQ/retry queue, standby queue, or stream topology with its own lifecycle. Activity history and owner approval are required.
 
-**Câu 12.** Vì sao không nên scrape `/api/queues/detailed` mỗi vài giây trên một cluster rất lớn?
+**Q12.** Why shouldn't you scrape `/api/queues/detailed` every few seconds on a very large cluster?
 
-> Response chứa nhiều thông tin per-object, tốn CPU/băng thông. Dùng Prometheus cho time series, API có pagination/filter để chụp inventory thưa.
+> Responses carry large per-object payloads and consume heavy CPU/bandwidth. Use Prometheus for time series and paginated/filtered Management API calls for sparse inventories.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): chiến lược quan sát broker/node, Management API và phương pháp xác định anti-pattern.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): broker/node observability strategy, Management API, and anti-pattern detection.
 - [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): connection lifetime, connection churn, client names, memory/FD implications.
-- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel ownership, churn, leaks, state và CLI inspection.
-- [RabbitMQ — rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_connections`, `list_channels`, `list_consumers`, `list_queues`, `list_exchanges`, `list_bindings` và queue filters.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): paginated inventory endpoints, conditional deletion và definitions export.
-- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): cluster-level Management UI/API, quyền và monitoring overhead.
-- [RabbitMQ — Monitoring with Prometheus/Grafana](https://www.rabbitmq.com/docs/prometheus): metric families `connection_churn_metrics`, `queue_consumer_count` và `/metrics/detailed`.
-- [RabbitMQ — TTL and Expiration](https://www.rabbitmq.com/docs/ttl): queue expiration vs message expiration, `x-expires` và chính sách cleanup.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable/exclusive/auto-delete, property equivalence, server-named queues và quorum.
-- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): RPC reply queues và giới hạn của pseudo-queue.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): priority, queue TTL, operator policies và cấu hình có hiệu lực.
-- [Spring AMQP — Connections](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, quản lý channel và Spring RabbitAdmin.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): an toàn dữ liệu khi channel/connection bị đóng hoặc message redelivery.
+- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel ownership, churn, leaks, state, and CLI inspection.
+- [RabbitMQ — rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_connections`, `list_channels`, `list_consumers`, `list_queues`, `list_exchanges`, `list_bindings`, and queue filters.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): paginated inventory endpoints, conditional deletion, and definitions export.
+- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): cluster-level Management UI/API, permissions, and monitoring overhead.
+- [RabbitMQ — Monitoring with Prometheus/Grafana](https://www.rabbitmq.com/docs/prometheus): `connection_churn_metrics`, `queue_consumer_count`, and `/metrics/detailed`.
+- [RabbitMQ — TTL and Expiration](https://www.rabbitmq.com/docs/ttl): queue expiration vs. message expiration, `x-expires`, and cleanup policies.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable/exclusive/auto-delete, property equivalence, server-named queues, and quorum.
+- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): RPC reply queues and pseudo-queue limitations.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): priority, queue TTL, operator policies, and effective configuration.
+- [Spring AMQP — Connections](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, channel management, and Spring RabbitAdmin.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): data safety when channels/connections close or messages redeliver.
 
-**Ghi nhớ:** **kiểm kê** là bước tạo bằng chứng, không phải lệnh xóa. Connection/channel cần được xem theo **node và churn**; consumers/queues cần được xem theo **vhost, lịch nghiệp vụ và dữ liệu tồn đọng**; exchanges/bindings/policies cần được đối chiếu với **owner và topology nguồn**. Chỉ retire tài nguyên khi mọi phụ thuộc đã được xác minh, message được xử lý hoặc lưu theo kế hoạch, có approval và đã kiểm chứng rollback.
+**Remember:** **inventory** builds evidence, not deletion commands. Connections/channels must be inspected by **node and churn**; consumers/queues by **vhost, business schedule, and retained data**; exchanges/bindings/policies by **owner and source-of-truth topology**. Retire a resource only after all dependencies are verified, messages are drained or preserved per plan, approval is granted, and rollback has been validated.

@@ -1,14 +1,14 @@
-# Tùy biến tạo đối tượng bằng ObjectFactory
+# Customizing Object Creation with ObjectFactory
 
-Khi đọc kết quả truy vấn, MyBatis cần tạo đối tượng Java trước khi gán các giá trị từ cột vào thuộc tính hoặc tập hợp các phần tử vào collection. `ObjectFactory` là điểm mở rộng phụ trách bước khởi tạo đó.
+When reading query results, MyBatis must instantiate Java objects before assigning column values to properties or gathering elements into collections. `ObjectFactory` is the extension point responsible for that instantiation step.
 
-Trong phần lớn ứng dụng, factory mặc định đã đủ: tạo DTO bằng constructor phù hợp, tạo `ArrayList` cho `List`, rồi để cơ chế ánh xạ tiếp tục làm việc. Chỉ nên thay factory khi có một quy tắc khởi tạo dùng chung mà cấu hình `resultMap`, constructor hoặc thiết kế DTO chưa diễn đạt phù hợp.
+In most applications, the default factory is sufficient: instantiating DTOs with an appropriate constructor, creating `ArrayList` for `List`, and letting the mapping mechanism proceed. Only replace the factory when there is a shared instantiation rule that `resultMap` configuration, constructors, or DTO design cannot express cleanly.
 
-Bài này trình bày phạm vi của `ObjectFactory`, cách mở rộng `DefaultObjectFactory`, giữ đúng constructor arguments và collection, cùng cách đăng ký và kiểm thử trong ứng dụng MyBatis hoặc Spring Boot.
+This lesson covers the scope of `ObjectFactory`, extending `DefaultObjectFactory`, preserving constructor arguments and collections, and registering and testing in a MyBatis or Spring Boot application.
 
-## 1. Tạo đối tượng khác với ánh xạ dữ liệu
+## 1. Object Creation Differs from Data Mapping
 
-Xét truy vấn:
+Consider the query:
 
 ```sql
 SELECT id, order_code
@@ -16,7 +16,7 @@ FROM purchase_order
 WHERE id = #{id}
 ```
 
-Và kiểu kết quả:
+And the result type:
 
 ```java
 public class OrderView {
@@ -44,40 +44,40 @@ public class OrderView {
 }
 ```
 
-Với mapping theo thuộc tính, có thể hình dung luồng đơn giản:
+With property-based mapping, the simple flow looks like:
 
 ```text
 ResultSet
-  -> MyBatis xác định kiểu kết quả
-  -> ObjectFactory tạo OrderView
-  -> MyBatis đọc cột bằng TypeHandler phù hợp
-  -> MyBatis gán id và orderCode
-  -> đưa đối tượng vào kết quả
+  -> MyBatis determines result type
+  -> ObjectFactory instantiates OrderView
+  -> MyBatis reads columns via matching TypeHandlers
+  -> MyBatis sets id and orderCode
+  -> places object into result
 ```
 
-`ObjectFactory` trả lời câu hỏi “tạo một đối tượng thuộc kiểu này như thế nào?”. Nó không tự quyết định `order_code` ánh xạ tới thuộc tính nào, không bind `#{id}` và không chọn TypeHandler cho cột.
+`ObjectFactory` answers the question “how do I create an instance of this type?”. It does not decide which property `order_code` maps to, does not bind `#{id}`, and does not select the TypeHandler for a column.
 
-Với mapping qua constructor, MyBatis đọc các giá trị cần thiết rồi truyền kiểu và giá trị constructor arguments cho factory. Luồng khởi tạo khác đi, nhưng trách nhiệm của factory vẫn là tạo đối tượng từ yêu cầu đã nhận.
+With constructor mapping, MyBatis reads the needed values first and passes the type and constructor arguments to the factory. The initialization flow changes, yet the factory's responsibility remains instantiating the object from the request it receives.
 
-## 2. Phân biệt với các điểm mở rộng khác
+## 2. Distinguishing from Other Extension Points
 
-| Nhu cầu | Công cụ phù hợp để xem xét trước |
+| Requirement | Tool worth checking first |
 |---|---|
-| Ánh xạ tên cột sang thuộc tính | `resultMap`, alias SQL hoặc cấu hình ánh xạ tên |
-| Chuyển giá trị JDBC thành một kiểu Java | `TypeHandler` |
-| Chọn constructor và ánh xạ tham số constructor | `<constructor>` trong `resultMap` hoặc cấu hình constructor mapping phù hợp |
-| Tùy biến cách truy cập thuộc tính của đối tượng đặc biệt | `ObjectWrapperFactory` và `ObjectWrapper` |
-| Chặn một số hoạt động thực thi MyBatis | Plugin `Interceptor` |
-| Tùy biến cách khởi tạo DTO/collection | `ObjectFactory` |
-| Cấp repository hoặc service cho nghiệp vụ | Cơ chế dependency injection của ứng dụng |
+| Mapping column names to properties | `resultMap`, SQL aliases, or name-mapping settings |
+| Converting a JDBC value to a Java type | `TypeHandler` |
+| Choosing a constructor and mapping constructor arguments | `<constructor>` in `resultMap` or suitable constructor mapping settings |
+| Customizing property access of specialized objects | `ObjectWrapperFactory` and `ObjectWrapper` |
+| Intercepting MyBatis execution activities | `Interceptor` plugin |
+| Customizing DTO/collection instantiation | `ObjectFactory` |
+| Providing repositories or services for business logic | Application dependency injection mechanism |
 
-Nếu `orderCode` đang bị `null` do tên cột không khớp, thêm `ObjectFactory` không sửa được nguyên nhân. Nếu một cột JSON cần chuyển thành cấu trúc Java, `TypeHandler` thường là đúng tầng hơn.
+If `orderCode` is `null` due to mismatched column names, adding an `ObjectFactory` will not fix the root cause. If a JSON column needs conversion into a Java structure, `TypeHandler` is usually the proper layer.
 
-Phân biệt này giúp tránh đưa SQL, truy cập database hoặc logic nghiệp vụ vào một factory vốn được gọi ở nhiều đường xử lý nội bộ.
+Drawing this distinction prevents placing SQL, database access, or business logic inside a factory that gets invoked along many internal processing paths.
 
-## 3. Hợp đồng của ObjectFactory
+## 3. The `ObjectFactory` Contract
 
-Các phương thức chính của hợp đồng là:
+The core methods of the contract are:
 
 ```java
 void setProperties(Properties properties);
@@ -93,30 +93,30 @@ void setProperties(Properties properties);
 <T> boolean isCollection(Class<T> type);
 ```
 
-| Phương thức | Trách nhiệm |
+| Method | Responsibility |
 |---|---|
-| `setProperties` | Nhận cấu hình cho factory qua cơ chế hỗ trợ thuộc tính |
-| `create(type)` | Tạo đối tượng khi lời gọi không truyền constructor arguments tường minh |
-| `create(type, types, args)` | Tạo đối tượng với kiểu và giá trị constructor arguments đã xác định |
-| `isCollection(type)` | Cho MyBatis biết kiểu có được xử lý như collection hay không |
+| `setProperties` | Receives configuration for the factory via properties support |
+| `create(type)` | Instantiates an object when the call passes no explicit constructor arguments |
+| `create(type, types, args)` | Instantiates an object with resolved constructor argument types and values |
+| `isCollection(type)` | Tells MyBatis whether the type should be treated as a collection |
 
-Factory không nhận `ResultSet`, tên cột, statement ID, `SqlSession` hoặc `BoundSql` trong các phương thức này. Không thiết kế một quy tắc dựa vào “cột hiện tại” hoặc “mapper hiện tại” rồi giả định factory có sẵn những thông tin đó.
+The factory does not receive `ResultSet`, column names, statement ID, `SqlSession`, or `BoundSql` in these methods. Never design a rule based on “current column” or “current mapper” assuming the factory has that information.
 
-Kiểu trả về phải tương thích với `type` mà MyBatis yêu cầu. Khi được yêu cầu tạo `OrderView`, trả một đối tượng không liên quan rồi ép kiểu sẽ làm lỗi xuất hiện ở factory hoặc ở bước xử lý tiếp theo.
+The return type must be compatible with the `type` requested by MyBatis. Returning an unrelated object when asked to create `OrderView` will fail either inside the factory or at subsequent mapping steps.
 
-## 4. Vì sao nên kế thừa DefaultObjectFactory?
+## 4. Why Extend `DefaultObjectFactory`?
 
-`DefaultObjectFactory` đã xử lý những công việc thường gặp:
+`DefaultObjectFactory` already handles common tasks:
 
-- Chọn lớp triển khai cho một số interface quen thuộc.
-- Tìm constructor theo yêu cầu khởi tạo.
-- Truyền constructor arguments cho constructor đó.
-- Xử lý việc truy cập constructor theo cơ chế reflection và quyền truy cập của môi trường chạy.
-- Nhận diện các kiểu triển khai `Collection` theo hành vi mặc định.
+- Selecting concrete implementation classes for familiar interfaces.
+- Locating constructors matching instantiation requests.
+- Passing constructor arguments to that constructor.
+- Handling constructor accessibility via reflection and runtime access rules.
+- Recognizing `Collection` implementation types per default behavior.
 
-Một số lựa chọn triển khai mặc định đáng biết:
+Notable default implementation choices:
 
-| Kiểu được yêu cầu | Lớp triển khai mặc định thường dùng |
+| Requested type | Typical default concrete class |
 |---|---|
 | `List` | `ArrayList` |
 | `Collection` | `ArrayList` |
@@ -124,17 +124,17 @@ Một số lựa chọn triển khai mặc định đáng biết:
 | `Set` | `HashSet` |
 | `SortedSet` | `TreeSet` |
 
-Đây không phải cơ chế tự tìm mọi implementation trong classpath. Một interface nghiệp vụ như `OrderProjection` không tự được ánh xạ sang `DefaultOrderProjection` chỉ vì hai kiểu cùng tồn tại.
+This is not a general classpath scanner for arbitrary implementations. A business interface such as `OrderProjection` is not automatically mapped to `DefaultOrderProjection` simply because both types exist.
 
-Nếu chỉ cần bổ sung một hành vi nhỏ, kế thừa factory mặc định và chuyển tiếp phần còn lại bằng `super.create(...)` thường an toàn hơn tự viết toàn bộ reflection.
+When only a small behavior addition is needed, extending the default factory and delegating the rest via `super.create(...)` is usually safer than rewriting all reflection logic yourself.
 
-Việc kế thừa cũng không loại bỏ mọi ràng buộc constructor. Module Java, quyền truy cập và constructor thực tế vẫn phải cho phép MyBatis khởi tạo đối tượng.
+Extending it also does not remove constructor constraints. Java modules, visibility rules, and actual constructors must still permit MyBatis to instantiate the object.
 
-## 5. Ví dụ: đặt metadata mặc định cho một nhóm DTO
+## 5. Example: Setting Default Metadata for a Group of DTOs
 
-Giả sử ứng dụng muốn đối tượng `OrderView` do MyBatis tạo có một nhãn kỹ thuật `creationSource`. Nhãn này chỉ mô tả đường khởi tạo, không phải dữ liệu nghiệp vụ hay bằng chứng audit từ database.
+Suppose an application wants `OrderView` objects created by MyBatis to carry a technical tag `creationSource`. This tag only describes the instantiation path, not business data or database audit evidence.
 
-### 5.1. DTO có cả constructor rỗng và constructor nhận dữ liệu
+### 5.1. DTO with Both a No-Arg Constructor and a Data Constructor
 
 ```java
 package example.mybatis.model;
@@ -178,7 +178,7 @@ public class OrderView {
 }
 ```
 
-### 5.2. Factory mở rộng
+### 5.2. Extended Factory
 
 ```java
 package example.mybatis.factory;
@@ -192,7 +192,7 @@ import org.apache.ibatis.reflection.factory.DefaultObjectFactory;
 public final class OrderViewObjectFactory extends DefaultObjectFactory {
     private static final long serialVersionUID = 1L;
 
-    // Thiết lập lúc khởi tạo cấu hình; không đổi theo request.
+    // Configured during startup; does not change per request.
     private String creationSource = "mybatis";
 
     @Override
@@ -204,7 +204,7 @@ public final class OrderViewObjectFactory extends DefaultObjectFactory {
         ).trim();
         if (configuredSource.isEmpty()) {
             throw new IllegalArgumentException(
-                "creationSource không được rỗng"
+                "creationSource cannot be empty"
             );
         }
         creationSource = configuredSource;
@@ -230,15 +230,15 @@ public final class OrderViewObjectFactory extends DefaultObjectFactory {
 }
 ```
 
-Trong `DefaultObjectFactory`, đường `create(type)` chuyển tiếp sang overload có constructor arguments. Vì vậy, ở ví dụ này chỉ cần override overload ba tham số để bổ sung hành vi cho cả hai cách gọi.
+In `DefaultObjectFactory`, `create(type)` delegates to the overload accepting constructor arguments. Thus, in this example overriding only the three-parameter overload adds the behavior for both call paths.
 
-Điểm quan trọng là factory luôn chuyển tiếp nguyên `constructorArgTypes` và `constructorArgs`. Nó không thay một yêu cầu gọi constructor có tham số thành lời gọi constructor rỗng.
+Crucially, the factory always forwards `constructorArgTypes` and `constructorArgs` intact. It never turns a parameterized constructor request into a no-arg constructor call.
 
-Điều kiện `instanceof OrderView` áp dụng cả với lớp con của `OrderView`. Nếu chỉ muốn đúng một kiểu, có thể kiểm tra `type == OrderView.class` theo chính sách cụ thể. Chọn phạm vi có chủ đích thay vì để điều kiện mở rộng ngoài ý muốn.
+The `instanceof OrderView` check applies to subclasses of `OrderView` as well. If you want strictly one type, check `type == OrderView.class` per your specific policy. Choose scope deliberately rather than letting conditions expand unintentionally.
 
-Factory cũng có thể được gọi để tạo list hoặc map. Với các kiểu đó, nhánh `OrderView` không chạy và hành vi mặc định được giữ nguyên.
+The factory can also be called to create lists or maps. For those types, the `OrderView` branch does not execute and default behavior is preserved.
 
-### 5.3. Result map theo thuộc tính
+### 5.3. Property-Based Result Map
 
 ```xml
 <resultMap id="orderViewMap"
@@ -255,15 +255,15 @@ Factory cũng có thể được gọi để tạo list hoặc map. Với các k
 </select>
 ```
 
-Ở đây, MyBatis tạo đối tượng, factory đặt `creationSource`, rồi mapper gán hai thuộc tính dữ liệu đã khai báo. `creationSource` không được ánh xạ từ kết quả SQL.
+Here, MyBatis instantiates the object, the factory sets `creationSource`, and the mapper assigns the two declared data properties. `creationSource` is not mapped from SQL results.
 
-Nếu một mapping khác chủ động gán `creationSource`, hoặc auto-mapping tìm thấy cột tương ứng, giá trị sau đó có thể ghi đè giá trị do factory đặt. Giá trị khởi tạo không có ưu tiên cao hơn result mapping.
+If another mapping explicitly assigns `creationSource`, or auto-mapping finds a matching column, the later value can overwrite the factory-set value. Initial values do not take precedence over result mapping.
 
-Không dùng cách đặt mặc định này để thay thế điều kiện tenant, kiểm soát truy cập hoặc dữ liệu audit đáng tin cậy. Đó là những yêu cầu cần nguồn dữ liệu và vòng đời rõ ràng hơn một nhãn trên DTO.
+Do not use such default setting as a substitute for tenant filters, access controls, or trustworthy audit data. Those requirements demand data sources and lifecycles clearer than a tag on a DTO.
 
-## 6. Giữ đúng đường tạo đối tượng qua constructor
+## 6. Preserving Constructor Instantiation Paths
 
-Có thể ánh xạ chính DTO trên bằng constructor:
+The same DTO can be mapped by constructor:
 
 ```xml
 <resultMap id="orderViewConstructorMap"
@@ -283,7 +283,7 @@ Có thể ánh xạ chính DTO trên bằng constructor:
 </select>
 ```
 
-Với cấu hình này, factory nhận yêu cầu tương ứng về mặt ý nghĩa:
+With this configuration, the factory receives an equivalent request:
 
 ```java
 create(
@@ -293,24 +293,24 @@ create(
 );
 ```
 
-Kết quả được tạo bằng constructor `OrderView(Long, String)`, rồi factory bổ sung `creationSource`.
+The instance is created using `OrderView(Long, String)`, and then the factory attaches `creationSource`.
 
-Không viết factory như sau:
+Do not write a factory like this:
 
 ```java
-// Sai: làm mất yêu cầu constructor mà MyBatis đã xác định.
+// Wrong: drops the constructor requirement determined by MyBatis.
 return super.create(type, null, null);
 ```
 
-Đoạn đó có thể hoạt động trong một bài kiểm tra chỉ dùng DTO có constructor rỗng, nhưng làm hỏng DTO bất biến hoặc mapper đã khai báo constructor mapping.
+That snippet might pass in a test using only DTOs with no-arg constructors, yet it breaks immutable DTOs or mappers declaring constructor mappings.
 
-Kiểu của constructor cũng cần chính xác. `Long.class` và `long.class` là hai kiểu reflection khác nhau; không mặc định chúng luôn thay thế được nhau khi tìm constructor theo chữ ký. Khi dùng kiểu nguyên thủy trong mapping, chọn khai báo `javaType` tương ứng chính xác, chẳng hạn alias `_long` cho `long`.
+Constructor types must also be exact. `Long.class` and `long.class` are different reflection types; do not assume they are interchangeable when looking up constructors by signature. When using primitive types in mapping, select the matching `javaType` declaration accurately, such as the `_long` alias for `long`.
 
-Các giá trị `null` càng làm việc giữ danh sách kiểu quan trọng: chỉ nhìn `constructorArgs` không đủ để suy ra kiểu của một đối số đang `null`.
+`null` values make preserving the type list even more critical: inspecting `constructorArgs` alone cannot determine the type of an argument that happens to be `null`.
 
-## 7. Đối tượng bất biến: bắt đầu từ mapping constructor
+## 7. Immutable Objects: Start with Constructor Mapping
 
-Với một kiểu bất biến:
+For an immutable type:
 
 ```java
 public final class OrderSnapshot {
@@ -332,19 +332,19 @@ public final class OrderSnapshot {
 }
 ```
 
-Giải pháp đầu tiên là cấu hình constructor mapping phù hợp, không phải thêm factory để cố tạo một đối tượng rỗng rồi gán vào field `final`.
+The first solution is configuring proper constructor mapping, not adding a factory to construct an empty instance and reflectively mutate `final` fields.
 
-Factory không tự có các giá trị của hàng dữ liệu nếu MyBatis chưa cung cấp chúng qua constructor arguments. Nó cũng không bổ sung được một tham số nghiệp vụ bắt buộc chỉ bằng việc biết `Class<T>`.
+A factory does not possess row column values unless MyBatis supplies them through constructor arguments. Nor can it fabricate a mandatory business argument knowing only `Class<T>`.
 
-Nếu cần dùng static factory hoặc builder, phải thiết kế rõ cách chuyển yêu cầu khởi tạo của MyBatis sang cách tạo đó, phạm vi kiểu được hỗ trợ và hành vi với mọi constructor mapping liên quan. Với DTO đơn giản, constructor tường minh thường dễ đọc và kiểm thử hơn.
+If static factories or builders are required, explicitly design how MyBatis instantiation requests translate into that creation pattern, the supported type scope, and behavior across relevant constructor mappings. For simple DTOs, explicit constructors are usually easier to read and test.
 
-Các kiểu record hoặc DTO nhiều constructor cũng cần kiểm tra quy tắc chọn constructor theo phiên bản và cấu hình MyBatis đang dùng. Không coi việc cài `ObjectFactory` là cách tự động giải quyết mọi trường hợp constructor mapping.
+Records or multi-constructor DTOs also require checking constructor selection rules against your MyBatis version and settings. Do not treat installing an `ObjectFactory` as a way to automatically solve every constructor mapping case.
 
-## 8. Tùy biến implementation của collection
+## 8. Customizing Collection Implementations
 
-Một nhu cầu khác là muốn những nơi yêu cầu `Set` sử dụng `LinkedHashSet` để giữ thứ tự chèn, thay vì hành vi mặc định của `HashSet`.
+Another common need is having requests for `Set` use `LinkedHashSet` to preserve insertion order instead of the default `HashSet` behavior.
 
-Có thể mở rộng điểm chọn implementation trong factory mặc định:
+You can override the implementation resolution hook in the default factory:
 
 ```java
 package example.mybatis.factory;
@@ -367,24 +367,24 @@ public final class StableSetObjectFactory extends DefaultObjectFactory {
 }
 ```
 
-Đặc điểm của cách này:
+Characteristics of this approach:
 
-- Chỉ thay trường hợp yêu cầu đúng interface `Set`.
-- Không ép mọi collection thành `LinkedHashSet`.
-- Không đổi một yêu cầu tạo `TreeSet`, `List` hoặc lớp collection cụ thể thành kiểu không tương thích.
-- Giữ các đường constructor và nhận diện collection còn lại theo factory mặc định.
+- Replaces only exact requests for the `Set` interface.
+- Does not force all collections to become `LinkedHashSet`.
+- Does not turn requests for `TreeSet`, `List`, or concrete collection classes into incompatible types.
+- Preserves remaining constructor paths and collection detection from the default factory.
 
-Thứ tự chèn chỉ giữ thứ tự phần tử MyBatis đưa vào collection. Nếu cần thứ tự ổn định từ database, truy vấn vẫn cần `ORDER BY` phù hợp. `LinkedHashSet` không tạo ra một thứ tự nghiệp vụ mà SQL chưa quy định.
+Insertion order only preserves the order in which MyBatis adds elements to the collection. If deterministic ordering from the database is needed, the query still needs an appropriate `ORDER BY`. `LinkedHashSet` does not create a business ordering that SQL did not specify.
 
-Set vẫn loại phần tử trùng theo `equals` và `hashCode`. Vì vậy, đổi implementation không sửa được lỗi định nghĩa equality của DTO.
+Sets still deduplicate elements using `equals` and `hashCode`. Thus, swapping implementations does not fix broken DTO equality definitions.
 
-Nếu cần cả metadata của `OrderView` và lựa chọn `LinkedHashSet`, phải gộp hai hành vi vào một implementation hoặc một thiết kế ủy quyền có chủ đích. Một `Configuration` giữ một `ObjectFactory`; đây không phải danh sách plugin để đăng ký nối tiếp nhiều factory độc lập.
+If both `OrderView` metadata and `LinkedHashSet` selection are required, combine both behaviors into one implementation or a deliberate delegation design. One `Configuration` holds one `ObjectFactory`; this is not a plugin list where multiple independent factories are registered in sequence.
 
-## 9. Vì sao isCollection quan trọng?
+## 9. Why `isCollection` Matters
 
-MyBatis dùng thông tin collection ở nhiều đường xử lý, chẳng hạn nhận diện kiểu trả về nhiều phần tử hoặc khởi tạo thuộc tính collection của kết quả lồng nhau.
+MyBatis uses collection information across many processing paths, such as recognizing multi-element return types or initializing collection properties on nested results.
 
-Ví dụ:
+Example:
 
 ```java
 public interface OrderMapper {
@@ -392,21 +392,21 @@ public interface OrderMapper {
 }
 ```
 
-Việc trả `Set` có thể cần một bước chuyển kết quả nhiều phần tử sang kiểu collection được khai báo. Các nested collection trong `resultMap` cũng có nhu cầu tạo và bổ sung phần tử.
+Returning a `Set` may require converting multi-element results into the declared collection type. Nested collections in `resultMap` also need to instantiate and append elements.
 
-Nếu tự triển khai `ObjectFactory` rồi luôn trả `false` từ `isCollection`, MyBatis có thể không nhận diện đúng các kiểu mà ứng dụng muốn xử lý như collection.
+If you implement `ObjectFactory` from scratch and always return `false` from `isCollection`, MyBatis may fail to recognize types the application expects to treat as collections.
 
-Ngược lại, trả `true` cho một lớp bất kỳ không biến lớp đó thành collection đầy đủ. Các thao tác thêm phần tử, truy cập thông qua `MetaObject` và những đường xử lý liên quan vẫn phải được hỗ trợ.
+Conversely, returning `true` for an arbitrary class does not turn that class into a full collection. Element addition, access via `MetaObject`, and related processing paths must still be supported.
 
-Do đó:
+Therefore:
 
-- Khi chỉ bổ sung khởi tạo cho DTO hoặc đổi implementation của `Set`, thường giữ `isCollection` của `DefaultObjectFactory`.
-- Khi hỗ trợ một cấu trúc dữ liệu đặc biệt, kiểm tra đồng thời cơ chế khởi tạo, nhận diện collection và truy cập/thêm phần tử.
-- Không xử lý `Map` như một `Collection` chỉ vì cả hai đều chứa nhiều giá trị; MyBatis có các contract khác nhau cho chúng.
+- When only augmenting DTO creation or swapping the `Set` implementation, usually keep `isCollection` from `DefaultObjectFactory`.
+- When supporting a custom data structure, verify instantiation, collection recognition, and element access/addition together.
+- Do not treat `Map` as a `Collection` simply because both hold multiple values; MyBatis has separate contracts for them.
 
-## 10. Ánh xạ interface nghiệp vụ cần thiết kế đầy đủ
+## 10. Mapping Business Interfaces Requires Complete Design
 
-Giả sử có:
+Suppose you have:
 
 ```java
 public interface OrderProjection {
@@ -415,22 +415,22 @@ public interface OrderProjection {
 }
 ```
 
-Và `DefaultOrderProjection` là lớp triển khai. Factory có thể được mở rộng để chọn implementation tương thích, nhưng tạo được đối tượng mới chỉ là một phần yêu cầu.
+And `DefaultOrderProjection` is the concrete implementation. A factory can be extended to pick a compatible implementation, yet creating a new instance is only part of the requirement.
 
-Cần xác định thêm:
+You must also clarify:
 
-1. MyBatis dùng kiểu nào để suy luận thuộc tính, setter hoặc constructor trước và sau khởi tạo?
-2. Interface và implementation có đủ hợp đồng để mapping đã khai báo hoạt động không?
-3. Constructor arguments dành cho kiểu yêu cầu có phù hợp implementation không?
-4. Khi có lazy loading hoặc proxy khác, các ràng buộc kiểu còn được đáp ứng không?
+1. Which type does MyBatis use to infer properties, setters, or constructors before and after instantiation?
+2. Do the interface and implementation expose enough contract for the declared mapping to work?
+3. Do constructor arguments intended for the requested type match the implementation?
+4. When lazy loading or other proxies are involved, are type constraints still satisfied?
 
-Nếu không có yêu cầu mạnh phải giữ result type là interface, đặt `resultMap` trỏ thẳng tới DTO triển khai thường dễ hiểu hơn. Không giả định chỉ override `resolveInterface` là mọi trường hợp mapping interface sẽ tự hoạt động.
+Unless there is a strong requirement to keep the result type as an interface, pointing `resultMap` directly to the concrete DTO is usually clearer. Do not assume overriding `resolveInterface` alone makes all interface mappings work automatically.
 
-Tương tự, trả một lớp con thay cho lớp được yêu cầu phải giữ tương thích kiểu, constructor và hành vi thuộc tính. Factory không phải nơi tùy ý thay mô hình dữ liệu mà mapper đang dựa vào.
+Similarly, returning a subclass in place of the requested class must preserve type compatibility, constructors, and property behavior. A factory is not the place to arbitrarily reshape the data model the mapper expects.
 
-## 11. Đăng ký bằng cấu hình XML
+## 11. Registering via XML Configuration
 
-Đặt `objectFactory` trong vị trí phù hợp của cấu hình MyBatis:
+Place `objectFactory` in the proper position within MyBatis configuration:
 
 ```xml
 <configuration>
@@ -444,21 +444,21 @@ Tương tự, trả một lớp con thay cho lớp được yêu cầu phải gi
     <property name="creationSource" value="order-query"/>
   </objectFactory>
 
-  <!-- environments, mappers và các phần khác theo cấu hình ứng dụng -->
+  <!-- environments, mappers, and other sections per application configuration -->
 </configuration>
 ```
 
-Đây là phần cấu hình minh họa cho factory; ứng dụng vẫn cần môi trường kết nối và mapper hợp lệ. Nếu dùng XML cấu hình theo DTD của MyBatis, thứ tự các phần tử phải tuân theo cấu trúc được hỗ trợ.
+This snippet illustrates factory configuration; the application still needs valid connection environments and mappers. When using XML validated against the MyBatis DTD, element ordering must follow the supported schema.
 
-Cơ chế cấu hình XML sẽ khởi tạo factory và truyền các property tương ứng. Vì vậy, class cần đáp ứng cách khởi tạo của cơ chế này, thường là có constructor không tham số có thể truy cập.
+The XML configuration loader instantiates the factory and passes the corresponding properties. Therefore, the class must satisfy that instantiation mechanism, typically by having an accessible no-arg constructor.
 
-Thuộc tính `creationSource` trong ví dụ là quy ước của factory do ứng dụng viết, không phải một setting có sẵn của MyBatis.
+The `creationSource` property in the example is a convention of the application-written factory, not a built-in MyBatis setting.
 
-## 12. Đăng ký bằng Java và khi tích hợp Spring Boot
+## 12. Registering in Java and Spring Boot Integrations
 
-### 12.1. Cấu hình Java
+### 12.1. Java Configuration
 
-Nếu ứng dụng xây `Configuration` trực tiếp, hãy tạo và cấu hình factory trước khi xây `SqlSessionFactory`:
+If the application builds `Configuration` directly, create and configure the factory before building `SqlSessionFactory`:
 
 ```java
 Properties properties = new Properties();
@@ -467,7 +467,7 @@ properties.setProperty("creationSource", "order-query");
 OrderViewObjectFactory objectFactory = new OrderViewObjectFactory();
 objectFactory.setProperties(properties);
 
-// environment đã chứa DataSource và TransactionFactory phù hợp.
+// environment already contains an appropriate DataSource and TransactionFactory.
 Configuration configuration = new Configuration(environment);
 configuration.setObjectFactory(objectFactory);
 configuration.addMapper(OrderMapper.class);
@@ -476,22 +476,22 @@ SqlSessionFactory sqlSessionFactory =
     new SqlSessionFactoryBuilder().build(configuration);
 ```
 
-Khi tự tạo instance bằng Java, không có lý do để cho rằng property sẽ tự đến `setProperties`. Đoạn khởi tạo ứng dụng phải cung cấp chúng như ví dụ hoặc qua API cấu hình riêng do factory thiết kế.
+When instantiating manually in Java, there is no reason to expect properties to reach `setProperties` automatically. Application startup code must supply them as shown or via a dedicated configuration API designed on the factory.
 
-Cài factory trước khi các thành phần sử dụng cấu hình được khởi tạo và trước khi factory phục vụ session. Không thay `ObjectFactory` giữa các request để đổi hành vi theo người dùng.
+Install the factory before configuration-dependent components initialize and before the factory serves sessions. Never swap `ObjectFactory` between requests to vary behavior per user.
 
-### 12.2. MyBatis-Spring và Spring Boot
+### 12.2. MyBatis-Spring and Spring Boot
 
-Nếu ứng dụng cấu hình `SqlSessionFactoryBean` trực tiếp, bean đó có điểm đặt factory:
+If the application configures `SqlSessionFactoryBean` directly, that bean provides a factory setter:
 
 ```java
-// Một phần của cấu hình factory đã có DataSource và mapper resources.
+// Part of factory configuration that already has DataSource and mapper resources.
 factoryBean.setObjectFactory(objectFactory);
 ```
 
-Đối với cấu hình tự động trong Spring Boot, cần dùng điểm tùy biến mà integration và phiên bản ứng dụng hỗ trợ, hoặc dùng cấu hình XML được integration nạp. Một bean `ObjectFactory` được khai báo trong Spring chỉ có tác dụng khi quá trình xây `SqlSessionFactory` thật sự sử dụng bean đó.
+For auto-configuration in Spring Boot, use the customization hook supported by your integration and version, or use XML configuration loaded by the integration. Declaring an `ObjectFactory` Spring bean takes effect only when the `SqlSessionFactory` build process actually consumes that bean.
 
-Không tạo thêm một `SqlSessionFactory` chỉ để thử factory mà quên mapper đang gắn với factory cũ. Hãy kiểm tra cấu hình cuối:
+Do not build an extra `SqlSessionFactory` just to test the factory while leaving mappers attached to the old factory. Inspect the final configuration:
 
 ```java
 ObjectFactory actualFactory =
@@ -500,67 +500,67 @@ ObjectFactory actualFactory =
 System.out.println(actualFactory.getClass().getName());
 ```
 
-Với nhiều datasource/factory, kiểm tra từng factory. `ObjectFactory` thuộc `Configuration`, không tự lan sang mọi nguồn dữ liệu trong ứng dụng.
+With multiple datasources/factories, check each factory individually. `ObjectFactory` belongs to `Configuration` and does not propagate automatically across all data sources in the application.
 
-## 13. ObjectFactory không phải bộ lấy bean nghiệp vụ
+## 13. `ObjectFactory` Is Not a Business Bean Locator
 
-Một cách triển khai dễ gây lỗi là:
+An error-prone implementation looks like:
 
 ```java
-// Không dùng như quy tắc chung để tạo đối tượng kết quả.
+// Do not use as a general rule for creating result objects.
 return applicationContext.getBean(type);
 ```
 
-Nếu bean của kiểu đó có scope singleton, nhiều hàng có thể nhận cùng một instance. Mapping hàng sau ghi đè thuộc tính của hàng trước; danh sách kết quả có thể chứa nhiều tham chiếu tới cùng đối tượng đã bị thay đổi.
+If that type's bean has singleton scope, multiple rows may receive the same instance. Mapping a later row overwrites the earlier row's properties; the resulting list can contain multiple references to the same mutated object.
 
-Ngay cả với prototype bean, vẫn cần giải quyết constructor arguments từ MyBatis, phạm vi kiểu được phép lấy bean, chi phí tạo bean và vòng đời tài nguyên. Đưa DI vào factory không tự biến entity/DTO thành service được thiết kế đúng.
+Even with prototype beans, you still have to handle constructor arguments from MyBatis, allowed bean-lookup types, bean instantiation overhead, and resource lifecycles. Putting DI into the factory does not automatically turn entities/DTOs into well-designed services.
 
-Có thể để chính instance `ObjectFactory` được Spring quản lý nhằm nhận cấu hình hoặc một phụ thuộc nhẹ phù hợp. Điều đó khác với việc yêu cầu mọi đối tượng kết quả của SQL đều là bean Spring.
+You can let the `ObjectFactory` instance itself be Spring-managed to receive configuration or an appropriate lightweight dependency. That differs from requiring every SQL result object to be a Spring bean.
 
-Đối tượng kết quả nên mang dữ liệu của lần ánh xạ. Không tiêm repository hoặc gọi service từ constructor DTO chỉ vì factory có khả năng truy cập container.
+Result objects should carry mapped query data. Never inject repositories or call services from a DTO constructor just because the factory has container access.
 
-## 14. Vòng đời, đồng thời và trạng thái dùng chung
+## 14. Lifecycle, Concurrency, and Shared State
 
-Một `ObjectFactory` trong `Configuration` có thể được nhiều session và nhiều thread sử dụng. Thiết kế an toàn thường có:
+One `ObjectFactory` inside `Configuration` can be used concurrently by many sessions and threads. A safe design typically ensures:
 
-- Cấu hình được xác định lúc khởi tạo và không thay theo request.
-- Dữ liệu của một lần tạo nằm trong biến cục bộ.
-- Mỗi yêu cầu tạo DTO thông thường nhận một instance mới.
-- Không lưu `ResultSet`, `Connection`, tenant hiện tại hoặc đối tượng đang được ánh xạ vào field dùng chung.
+- Configuration is determined at startup and does not vary per request.
+- Per-creation data lives in local variables.
+- Each standard DTO creation request returns a fresh instance.
+- No `ResultSet`, `Connection`, current tenant, or object being mapped is stored in shared fields.
 
-Không cache một instance DTO rồi trả lại cho những lần `create` tiếp theo để giảm cấp phát. DTO có thể đang được mapper gán thuộc tính; chia sẻ nó tạo lỗi trộn dữ liệu và race condition.
+Do not cache a DTO instance and return it on subsequent `create` calls to reduce allocations. A DTO may be mutated during mapper property assignment; sharing it causes cross-row data corruption and race conditions.
 
-Đối với list, set hoặc map kết quả, việc trả một collection mutable dùng chung cũng gây lỗi tương tự. Trạng thái của truy vấn trước có thể xuất hiện trong kết quả truy vấn sau.
+For result lists, sets, or maps, returning a shared mutable collection causes the same bug. State from a previous query can show up in results of the next query.
 
-Nếu cần đếm số lần tạo cho mục đích đo đạc, phải dùng cơ chế an toàn luồng và hiểu đúng ý nghĩa số đo. Số lần gọi factory không bằng số hàng database hoặc số entity nghiệp vụ: có thể có collection được tạo, parent được gộp trong nested mapping, đối tượng bị loại sau xử lý hoặc đường trả về scalar không cần tạo DTO.
+If you need to count instantiations for instrumentation, use a thread-safe mechanism and understand what the count means. Factory invocation counts do not equal database row counts or business entity counts: collections may be created, parents may merge across nested mappings, objects may be discarded after processing, or scalar return paths may not instantiate DTOs.
 
-## 15. Những việc không nên làm trong create
+## 15. What Not to Do Inside `create`
 
-### 15.1. Không truy vấn database để bổ sung dữ liệu
+### 15.1. Do Not Query the Database to Enrich Data
 
-Nếu mỗi lần tạo `OrderView` lại gọi mapper lấy cấu hình, luồng có thể gây N+1, gọi lồng hoặc đệ quy khi mapper phụ lại cần factory tạo kết quả.
+If creating each `OrderView` calls a mapper to fetch configuration, the flow can trigger N+1 queries, nested calls, or infinite recursion when the secondary mapper also needs the factory to create its results.
 
-Những truy vấn phụ đó còn làm rối giao dịch và kéo dài thời gian mapping. Nếu dữ liệu bổ sung thuộc kết quả, đưa nó vào truy vấn, mapping quan hệ hoặc tầng service với kế hoạch truy cập dữ liệu rõ ràng.
+Those secondary queries also complicate transactions and slow down mapping. If extra data belongs in the result, fetch it in the query, relationship mappings, or the service layer with an explicit data-access plan.
 
-### 15.2. Không sở hữu transaction hoặc connection
+### 15.2. Do Not Own Transactions or Connections
 
-Factory không nhận quyền commit, rollback hoặc đóng connection. Nó không phải ranh giới giao dịch. Một đối tượng được tạo thành công không có nghĩa truy vấn, service hoặc giao dịch đã thành công.
+The factory has no authority to commit, roll back, or close connections. It is not a transaction boundary. Successfully creating an object does not mean the query, service, or transaction succeeded.
 
-### 15.3. Không coi constructor là nơi xử lý nghiệp vụ
+### 15.3. Do Not Treat Constructors as Business-Logic Handlers
 
-Constructor có thể kiểm tra invariant của kiểu dữ liệu, nhưng không nên gửi email, phát sự kiện ra ngoài hoặc ghi audit chỉ vì một hàng được đọc từ database.
+A constructor may enforce type invariants, yet it should not send emails, emit external events, or write audit records merely because a row was read from the database.
 
-MyBatis có thể khởi tạo đối tượng ở những đường nội bộ không tương ứng một đối một với kết quả cuối. Side effect trong quá trình tạo làm việc đọc dữ liệu khó dự đoán và khó kiểm thử.
+MyBatis can instantiate objects along internal paths that do not map one-to-one with final results. Side effects during instantiation make data reads unpredictable and hard to test.
 
-### 15.4. Không sửa dữ liệu dùng chung của cấu hình
+### 15.4. Do Not Mutate Shared Configuration Data
 
-Factory không nên thay `MappedStatement`, result map hoặc các thiết lập global theo kiểu đang tạo. Những cấu trúc cấu hình đó phục vụ nhiều lời gọi, trong khi một lần tạo đối tượng chỉ nên giải quyết yêu cầu khởi tạo hiện tại.
+The factory should not alter `MappedStatement`, result maps, or global settings based on the type being created. Those configuration structures serve many callers, whereas a single instantiation call should only fulfill the current creation request.
 
-## 16. Kiểm thử factory theo hai mức
+## 16. Testing the Factory at Two Levels
 
-### 16.1. Kiểm thử khởi tạo độc lập
+### 16.1. Standalone Instantiation Tests
 
-Với factory ví dụ, có thể xác nhận:
+For the example factory, you can verify:
 
 ```java
 OrderViewObjectFactory factory = new OrderViewObjectFactory();
@@ -571,9 +571,9 @@ factory.setProperties(properties);
 OrderView first = factory.create(OrderView.class);
 OrderView second = factory.create(OrderView.class);
 
-// Kiểm tra bằng assertion của framework kiểm thử đang dùng:
-// first khác tham chiếu second.
-// Cả hai có creationSource = "test-mybatis".
+// Assert using your test framework:
+// first is a distinct reference from second.
+// Both have creationSource = "test-mybatis".
 
 OrderView constructorCreated = factory.create(
     OrderView.class,
@@ -586,48 +586,48 @@ OrderView constructorCreated = factory.create(
 // constructorCreated.creationSource = "test-mybatis".
 ```
 
-Cũng cần kiểm tra một kiểu ngoài phạm vi, chẳng hạn `List.class`, để chứng minh factory vẫn giữ hành vi mặc định. Với factory tùy biến Set, kiểm tra kiểu trả về, thứ tự chèn và việc không thay đổi yêu cầu tạo `List` hoặc collection cụ thể khác.
+Also test an out-of-scope type such as `List.class` to prove the factory keeps default behavior. For the custom `Set` factory, verify return type, insertion order, and that requests for `List` or concrete collections remain unchanged.
 
-Dùng trường hợp constructor argument chứa `null` để xác nhận factory không tự suy kiểu từ giá trị rồi làm hỏng yêu cầu constructor ban đầu.
+Include a test case where constructor arguments contain `null` to verify the factory does not infer types from values and break the original constructor request.
 
-### 16.2. Kiểm thử với mapper thật
+### 16.2. Testing with a Real Mapper
 
-Khởi tạo `SqlSessionFactory` thật cùng database kiểm thử phù hợp và chạy mapper. Các điểm cần đối chiếu:
+Initialize a real `SqlSessionFactory` with a suitable test database and execute mappers. Points to verify:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to confirm |
 |---|---|
-| Mapping theo setter | Dữ liệu cột đúng và metadata khởi tạo còn đúng theo mapping |
-| Mapping theo constructor | Constructor arguments được giữ nguyên |
-| Nhiều hàng | Các DTO có tham chiếu độc lập, không bị ghi đè chéo |
-| Nested collection | Parent/child và collection được tạo đúng |
-| Kiểu scalar | Không giả định factory DTO được gọi cho mọi giá trị trả về |
-| Kiểu trả về Set | Implementation và equality cho kết quả đúng như thiết kế |
-| Kiểu ngoài phạm vi tùy biến | Hành vi mặc định không bị phá |
-| Lỗi constructor | Lỗi lộ rõ, không bị đổi thành kết quả null ngoài ý muốn |
-| Nhiều thread | Không trộn dữ liệu hoặc cấu hình theo request |
-| Nhiều factory | Chỉ factory được cấu hình sử dụng implementation mong muốn |
+| Setter-based mapping | Column data is accurate and initialization metadata matches mapping |
+| Constructor-based mapping | Constructor arguments are preserved |
+| Multiple rows | DTOs are independent references with no cross-row overwrites |
+| Nested collections | Parent/child objects and collections are instantiated properly |
+| Scalar types | Do not assume the DTO factory runs for every return type |
+| Set return types | Implementation and equality yield the designed results |
+| Out-of-scope types | Default behavior is intact |
+| Constructor failures | Failures surface clearly instead of silently turning into null |
+| Concurrency | No mixing of data or per-request settings |
+| Multiple factories | Only the configured factory uses the intended implementation |
 
-Nếu ứng dụng dùng lazy loading, cursor hoặc các kiểu kết quả đặc biệt, bổ sung đường kiểm thử tương ứng. Tạo được DTO trực tiếp trong unit test chưa chứng minh toàn bộ quá trình ánh xạ và vòng đời kết quả đều đúng.
+If the application uses lazy loading, cursors, or special result types, add corresponding test paths. Creating a DTO directly in a unit test does not prove the entire mapping and result lifecycle works.
 
-## 17. Chẩn đoán lỗi thường gặp
+## 17. Diagnosing Common Failures
 
-| Biểu hiện | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 |---|---|
-| Factory tùy biến không được gọi | Đăng ký nhầm factory, XML không được nạp hoặc đường kết quả không cần tạo DTO đó |
-| Thiếu constructor rỗng | Mapping đang yêu cầu tạo không tham số trong khi kiểu chỉ có constructor có tham số |
-| Không tìm thấy constructor có tham số | Sai danh sách kiểu, nhầm primitive/wrapper hoặc factory bỏ qua constructor arguments |
-| Thuộc tính vẫn null | Mapping/TypeHandler sai, không phải chỉ do khởi tạo |
-| Giá trị mặc định bị đổi | Result mapping hoặc auto-mapping gán lại thuộc tính sau khi tạo |
-| Nhiều phần tử có cùng dữ liệu cuối | Factory trả lại cùng một instance mutable hoặc singleton bean |
-| Nested collection không hoạt động | `isCollection`, implementation hoặc cơ chế thêm phần tử không phù hợp |
-| Tạo interface bị lỗi | Chưa có implementation được chọn hoặc mapping không đáp ứng hợp đồng của interface |
-| Lỗi chỉ xuất hiện đồng thời | Field dùng chung chứa trạng thái từng lời gọi |
-| Đọc dữ liệu rất chậm | Constructor/factory làm IO, gọi mapper hoặc thực hiện công việc nặng |
+| Custom factory is not called | Registered on wrong factory, XML not loaded, or result path does not instantiate that DTO |
+| Missing no-arg constructor | Mapping requests no-arg creation while type only has parameterized constructors |
+| Parameterized constructor not found | Wrong type list, primitive/wrapper mismatch, or factory drops constructor arguments |
+| Properties stay null | Wrong mapping/`TypeHandler`, not strictly instantiation |
+| Default values overwritten | Result mapping or auto-mapping reassigns property after instantiation |
+| Multiple elements share identical final data | Factory returns the same mutable instance or singleton bean |
+| Nested collections fail | `isCollection`, concrete class, or element addition mechanism is incompatible |
+| Instantiating interface fails | No implementation selected or mapping fails interface contract |
+| Failure appears only under concurrency | Shared fields hold per-call state |
+| Data reads become very slow | Constructor/factory performs I/O, calls mappers, or does heavy work |
 
-Khi điều tra, bắt đầu bằng lớp factory thực tế trong `Configuration`, kiểu mà `create` nhận và hai danh sách constructor arguments. Không log toàn bộ giá trị constructor nếu chúng có dữ liệu nhạy cảm; tên kiểu và thông tin vị trí thường đã đủ để khoanh vùng chữ ký không khớp.
+When investigating, start with the actual factory class in `Configuration`, the type received by `create`, and both constructor argument lists. Do not log full constructor argument values if they contain sensitive data; type names and positions are usually enough to isolate signature mismatches.
 
-## 18. Cách chọn một giải pháp vừa đủ
+## 18. Choosing an Appropriately Sized Solution
 
-Dùng factory mặc định khi DTO và collection đã có cách khởi tạo bình thường. Dùng constructor mapping cho đối tượng bất biến. Dùng TypeHandler cho chuyển đổi giá trị cột. Chỉ mở rộng `ObjectFactory` khi vấn đề thật sự nằm ở cách tạo đối tượng.
+Use the default factory when DTOs and collections instantiate normally. Use constructor mapping for immutable objects. Use `TypeHandler` for column value conversions. Extend `ObjectFactory` only when the problem genuinely lies in how objects are instantiated.
 
-Khi cần mở rộng, bắt đầu từ `DefaultObjectFactory`, giới hạn đúng nhóm kiểu, giữ nguyên constructor arguments và chuyển tiếp những trường hợp còn lại. Cấu hình một lần trước khi phục vụ session, kiểm tra bằng mapper thật và giữ bước tạo đối tượng gọn, không có side effect nghiệp vụ.
+When extending, start from `DefaultObjectFactory`, scope to the exact type group, preserve constructor arguments, and delegate the rest. Configure once before serving sessions, test with real mappers, and keep instantiation concise without business side effects.

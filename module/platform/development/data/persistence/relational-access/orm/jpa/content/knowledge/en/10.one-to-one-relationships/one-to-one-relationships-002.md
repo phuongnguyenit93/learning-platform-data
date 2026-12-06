@@ -1,37 +1,37 @@
-# Lựa chọn phía sở hữu cho quan hệ hai hướng
+# Choosing the Owning Side for Bidirectional Relationships
 
-Trong JPA, quan hệ một-một (`@OneToOne`) biểu diễn việc một entity liên kết với tối đa một entity khác ở phía đối diện. Ví dụ, một `Account` có thể có một `AccountProfile`, và một `AccountProfile` thuộc về đúng một `Account`. Khi mô hình Java cần điều hướng từ **cả hai phía**, ta sử dụng **quan hệ hai hướng** (*bidirectional association*).
+In JPA, a one-to-one relationship (`@OneToOne`) represents an entity associating with at most one other entity on the opposite side. For example, an `Account` can have one `AccountProfile`, and an `AccountProfile` belongs to exactly one `Account`. When the Java model needs navigation from **both sides**, we use a **bidirectional association**.
 
-Vấn đề quan trọng nhất không phải là viết hai annotation `@OneToOne`. JPA yêu cầu xác định **một phía sở hữu quan hệ** (*owning side*) và **một phía nghịch** (*inverse/non-owning side*). Phía sở hữu quyết định mapping của quan hệ ở database; phía nghịch tham chiếu ngược đến thuộc tính trên phía sở hữu bằng `mappedBy`. Nếu chọn sai hoặc cấu hình hai phía không nhất quán, ứng dụng có thể tạo dư khóa ngoại, đọc dữ liệu không đúng, phát sinh lỗi khi lưu hoặc tưởng đã cập nhật quan hệ nhưng cơ sở dữ liệu không thay đổi.
+The most important point is not simply writing two `@OneToOne` annotations. JPA requires designating **one owning side** and **one inverse (non-owning) side**. The owning side determines the relationship mapping in the database; the inverse side references back to the property on the owning side using `mappedBy`. If chosen poorly or configured inconsistently across both sides, the application may create redundant foreign keys, read incorrect data, throw errors on save, or appear to have updated the relationship while the database remains unchanged.
 
-Bài học này đi từ thiết kế bảng tới code entity, sau đó so sánh các phương án chọn owning side, giải thích cách đồng bộ object graph, cascade, transaction, lazy loading và trường hợp dùng chung khóa chính (`@MapsId`).
+This lesson moves from table design to entity code, then compares approaches for choosing the owning side, explains how to synchronize the object graph, cascades, transactions, lazy loading, and the shared primary key case (`@MapsId`).
 
-## 1. Hiểu đúng “phía sở hữu” trong JPA
+## 1. Properly Understanding the "Owning Side" in JPA
 
-Giả sử hai đối tượng Java:
+Consider two Java objects:
 
 ```java
 account.getProfile();
 profile.getAccount();
 ```
 
-Hai lời gọi trên cùng diễn đạt **một quan hệ nghiệp vụ**. Ở database quan hệ có thể được lưu bằng một cột khóa ngoại duy nhất, ví dụ `account_profiles.account_id` trỏ tới `accounts.id`. Vì vậy, JPA cần biết mapping nào là nguồn xác định quan hệ để tạo và cập nhật cột khóa ngoại.
+Both calls express **a single business relationship**. In the database, the relationship can be stored using a single foreign key column, such as `account_profiles.account_id` pointing to `accounts.id`. Therefore, JPA needs to know which mapping is the authoritative source defining the relationship so it can create and update the foreign key column.
 
-**Phía sở hữu** là phía mà JPA sử dụng để quản lý mapping quan hệ. Với quan hệ một-một sử dụng foreign key trực tiếp, đó thường là entity có bảng **chứa cột foreign key**. Phía sở hữu có `@JoinColumn` hoặc khai báo `@JoinTable`, còn **phía nghịch** có `@OneToOne(mappedBy = "...")`.
+The **owning side** is the side JPA uses to manage the relationship mapping. For a one-to-one relationship using a direct foreign key, this is usually the entity whose table **contains the foreign key column**. The owning side has `@JoinColumn` or declares `@JoinTable`, while the **inverse side** has `@OneToOne(mappedBy = "...")`.
 
-| Khái niệm | Ý nghĩa | Dấu hiệu trong mapping |
+| Concept | Meaning | Mapping Indicator |
 |---|---|---|
-| **Owning side** | Phía định nghĩa mapping vật lý dùng để lưu liên kết | `@OneToOne` với `@JoinColumn`/`@JoinTable`, không có `mappedBy` |
-| **Inverse side** | Phía điều hướng ngược qua cùng một quan hệ | `@OneToOne(mappedBy = "tênThuộcTính")` |
-| **Foreign key** | Cột database tham chiếu hàng ở bảng khác | Ví dụ `account_profiles.account_id` |
-| **Uniqueness constraint** | Ràng buộc mỗi hàng cha được tham chiếu tối đa một lần | `UNIQUE(account_id)` hoặc cột đó là PK |
-| **Logical owner/aggregate root** | Đối tượng nghiệp vụ quản lý vòng đời hoặc hành vi của đối tượng khác | Không nhất thiết trùng với owning side của JPA |
+| **Owning side** | The side defining the physical mapping used to store the link | `@OneToOne` with `@JoinColumn`/`@JoinTable`, no `mappedBy` |
+| **Inverse side** | The side navigating back across the same relationship | `@OneToOne(mappedBy = "propertyName")` |
+| **Foreign key** | Database column referencing a row in another table | E.g., `account_profiles.account_id` |
+| **Uniqueness constraint** | Constraint ensuring each parent row is referenced at most once | `UNIQUE(account_id)` or that column being the PK |
+| **Logical owner/aggregate root** | Business object managing the lifecycle or behavior of another object | Does not necessarily coincide with JPA's owning side |
 
-Điều cần ghi nhớ: **“sở hữu” trong `@OneToOne` là khái niệm ánh xạ ORM**, không phải quyền sở hữu đối tượng theo nghĩa Java, không phải người có quyền sửa dữ liệu, cũng không bắt buộc là aggregate root trong Domain-Driven Design (DDD).
+Keep in mind: **"ownership" in `@OneToOne` is an ORM mapping concept**, not object ownership in the Java sense, not who has permission to edit data, and not necessarily the aggregate root in Domain-Driven Design (DDD).
 
-Ví dụ, `Account` có thể là aggregate root và chịu trách nhiệm tạo/xóa `AccountProfile`, trong khi phía owning side về JPA là `AccountProfile.account` vì khóa ngoại nằm trên bảng `account_profiles`.
+For example, `Account` may be the aggregate root responsible for creating/deleting `AccountProfile`, while the JPA owning side is `AccountProfile.account` because the foreign key resides on the `account_profiles` table.
 
-### Một quan hệ, hai hướng điều hướng
+### One Relationship, Two Navigation Directions
 
 ```mermaid
 flowchart LR
@@ -42,16 +42,16 @@ flowchart LR
     A -->|"profile; inverse: mappedBy=account"| B
     B -->|"account; owning: JoinColumn"| A
     C -. "1 : 0..1" .- D
-    D -->|"account_id tham chiếu id"| C
+    D -->|"account_id references id"| C
 ```
 
-Sơ đồ có hai hướng truy cập trong Java, nhưng chỉ một cột `account_id` trong database lưu quan hệ. `mappedBy` chính là thông tin để provider hiểu hai hướng Java cùng chỉ đến **một** liên kết.
+The diagram shows two access directions in Java, but only a single `account_id` column in the database stores the relationship. `mappedBy` is the piece of information telling the provider that both Java directions point to the **same** association.
 
-## 2. Trước khi viết annotation: xác định bảng nào chứa foreign key
+## 2. Before Writing Annotations: Determine Which Table Holds the Foreign Key
 
-Đối với quan hệ một-một giữa hai bảng `accounts` và `account_profiles`, có hai phương án foreign key trực tiếp thường gặp.
+For a one-to-one relationship between `accounts` and `account_profiles`, there are two common direct foreign key options.
 
-### Phương án A: foreign key nằm trong bảng profile
+### Option A: Foreign Key Resides in the Profile Table
 
 ```sql
 CREATE TABLE accounts (
@@ -68,17 +68,17 @@ CREATE TABLE account_profiles (
 );
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Mỗi profile bắt buộc có account vì `account_id NOT NULL`.
-- Một account có **tối đa một profile** vì `UNIQUE(account_id)`.
-- Một account **có thể chưa có profile**; database không bắt buộc phải tồn tại một hàng profile cho mọi account.
-- Phía owning side JPA thường là `AccountProfile.account`.
-- Phía `Account.profile` là inverse side.
+- Every profile must have an account because `account_id NOT NULL`.
+- An account has **at most one profile** because of `UNIQUE(account_id)`.
+- An account **may not have a profile yet**; the database does not require a profile row to exist for every account.
+- The JPA owning side is typically `AccountProfile.account`.
+- `Account.profile` is the inverse side.
 
-Đây là lựa chọn tự nhiên khi profile là dữ liệu **bổ sung, phụ thuộc vào account** và được tạo sau account.
+This is a natural choice when profile is **supplementary data dependent on account** and is created after the account.
 
-### Phương án B: foreign key nằm trong bảng account
+### Option B: Foreign Key Resides in the Account Table
 
 ```sql
 CREATE TABLE account_profiles (
@@ -95,31 +95,31 @@ CREATE TABLE accounts (
 );
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Account có thể không có profile vì `profile_id` cho phép `NULL`.
-- Không thể có hai account cùng tham chiếu một profile vì `UNIQUE(profile_id)` đối với các giá trị khác `NULL`.
-- Phía owning side JPA là `Account.profile`.
-- Phía `AccountProfile.account` là inverse side.
+- An account may have no profile because `profile_id` allows `NULL`.
+- Two accounts cannot reference the same profile due to `UNIQUE(profile_id)` for non-`NULL` values.
+- The JPA owning side is `Account.profile`.
+- `AccountProfile.account` is the inverse side.
 
-Mô hình này phù hợp khi khóa ngoại phía account phản ánh đúng schema sẵn có hoặc ngữ nghĩa nghiệp vụ. Tuy nhiên, nếu profile được tạo như phần mở rộng của account và luôn yêu cầu account tồn tại, việc đặt FK ở profile thường thuận tiện hơn.
+This model is suitable when the foreign key on the account side reflects an existing schema or business semantics. However, if the profile is created as an extension of the account and always requires an account to exist, placing the FK on the profile is usually more convenient.
 
-### Không thể chọn phía sở hữu chỉ theo tên class
+### You Cannot Choose the Owning Side by Class Name Alone
 
-Không có quy tắc chung rằng class được gọi là “cha”, “chủ” hoặc “được tạo trước” luôn phải là owning side. Hãy xét:
+There is no universal rule that a class called "parent", "owner", or "created first" must always be the owning side. Consider:
 
-1. **Cột foreign key đã nằm ở bảng nào?** Nếu database tồn tại, mapping nên phản ánh đúng schema.
-2. **Phía nào có thể tồn tại độc lập?** Nếu profile không tồn tại khi thiếu account, FK ở profile biểu đạt tính phụ thuộc rõ ràng.
-3. **Phía nào là optional?** Việc FK cho phép `NULL` và có ràng buộc `NOT NULL` cần khớp yêu cầu.
-4. **Entity nào được tạo trước và vòng đời thế nào?** Tránh tạo vòng phụ thuộc khó chèn dữ liệu hoặc quản lý cascade.
-5. **Có muốn dùng shared primary key?** Trường hợp này thường chọn entity phụ thuộc làm owning side với `@MapsId`.
-6. **Có bảng liên kết sẵn không?** Một số schema dùng `@JoinTable`; lúc đó owning side được khai báo ở phía định nghĩa join table.
+1. **Which table already has the foreign key column?** If the database exists, the mapping should faithfully reflect the schema.
+2. **Which side can exist independently?** If a profile cannot exist without an account, placing the FK on profile expresses that dependency clearly.
+3. **Which side is optional?** Whether the FK allows `NULL` or has a `NOT NULL` constraint must match requirements.
+4. **Which entity is created first and what is its lifecycle?** Avoid creating circular dependencies that make inserting data or managing cascades difficult.
+5. **Do you want a shared primary key?** This case typically picks the dependent entity as the owning side with `@MapsId`.
+6. **Is there an existing join table?** Some schemas use `@JoinTable`; in that case, the owning side is declared on the side defining the join table.
 
-## 3. Ví dụ đầy đủ: `AccountProfile` là phía sở hữu
+## 3. Complete Example: `AccountProfile` as the Owning Side
 
-Ta chọn Phương án A: bảng `account_profiles` chứa `account_id`. Một account có tối đa một profile, còn profile bắt buộc liên kết với một account.
+We choose Option A: the `account_profiles` table contains `account_id`. An account has at most one profile, while a profile must link to an account.
 
-### 3.1. Entity `Account`: phía nghịch với `mappedBy`
+### 3.1. The `Account` Entity: Inverse Side with `mappedBy`
 
 ```java
 package example.domain;
@@ -194,16 +194,16 @@ public class Account {
 }
 ```
 
-Phía inverse có các điểm quan trọng:
+The inverse side has key points:
 
-- `mappedBy = "account"` trỏ đến **tên field `account` của `AccountProfile`**, không phải cột `account_id`.
-- Không đặt `@JoinColumn` trên field `Account.profile` trong mô hình hai hướng này.
-- `cascade = CascadeType.ALL` và `orphanRemoval = true` thể hiện **quyết định về vòng đời**: account quản lý việc persist, merge, remove profile và xóa profile khi tách ra khỏi quan hệ theo quy tắc orphan removal.
-- Cascade và orphan removal có thể khai báo ở phía nghịch khi phù hợp; chúng **không biến phía nghịch thành owning side**.
+- `mappedBy = "account"` points to the **`account` field name on `AccountProfile`**, not the `account_id` column.
+- Do not put `@JoinColumn` on the `Account.profile` field in this bidirectional model.
+- `cascade = CascadeType.ALL` and `orphanRemoval = true` represent a **lifecycle decision**: account manages persisting, merging, and removing the profile, and deletes the profile when detached from the relationship under orphan removal rules.
+- Cascade and orphan removal can be declared on the inverse side when appropriate; they **do not turn the inverse side into the owning side**.
 
-Các helper `attachProfile` và `removeProfile` kiểm soát trường hợp nghiệp vụ để tránh gắn một profile vào nhiều account và giữ hai tham chiếu Java nhất quán.
+The `attachProfile` and `removeProfile` helpers enforce business invariants to prevent attaching a single profile to multiple accounts and to keep both Java references consistent.
 
-### 3.2. Entity `AccountProfile`: phía sở hữu với `@JoinColumn`
+### 3.2. The `AccountProfile` Entity: Owning Side with `@JoinColumn`
 
 ```java
 package example.domain;
@@ -271,21 +271,21 @@ public class AccountProfile {
 }
 ```
 
-**Đọc mapping theo database:**
+**Reading the mapping from the database perspective:**
 
-- `AccountProfile.account` được đánh dấu `@OneToOne` và **không có `mappedBy`**: đây là owning side.
-- `@JoinColumn(name = "account_id")` đặt cột foreign key ở bảng `account_profiles`.
-- `referencedColumnName = "id"` trỏ đến `accounts.id`. Nếu tham chiếu khóa chính và không có yêu cầu tên đặc biệt, phần này thường có thể bỏ.
-- `unique = true` diễn đạt ràng buộc một-một ở cột FK khi schema được sinh. Trong production, hãy bảo đảm database có `UNIQUE` thật sự.
-- `optional = false` cho biết profile phải có account, kết hợp `nullable = false` và `NOT NULL` ở schema.
+- `AccountProfile.account` is annotated with `@OneToOne` and **has no `mappedBy`**: this is the owning side.
+- `@JoinColumn(name = "account_id")` places the foreign key column on the `account_profiles` table.
+- `referencedColumnName = "id"` points to `accounts.id`. If referencing the primary key and there is no special naming requirement, this attribute can usually be omitted.
+- `unique = true` expresses the one-to-one constraint on the FK column during schema generation. In production, ensure the database actually has a `UNIQUE` constraint.
+- `optional = false` indicates that a profile must have an account, combined with `nullable = false` and `NOT NULL` in the schema.
 
-Trong ví dụ, phương thức package-private `detachFrom` có thể đặt `account = null` tạm thời trong object graph khi xóa profile khỏi parent. Vì `orphanRemoval = true`, provider sẽ xử lý **xóa entity phụ thuộc**, không dùng trạng thái null đó để cố lưu một profile độc lập vi phạm `NOT NULL`. Helper này dành cho luồng remove, không phải một API cho phép chuyển profile sang account khác mà vẫn giữ nguyên row.
+In the example, the package-private `detachFrom` method may temporarily set `account = null` in the object graph when removing the profile from its parent. Because `orphanRemoval = true`, the provider will handle **deleting the dependent entity**, rather than using that null state to try saving a standalone profile violating `NOT NULL`. This helper is meant for the removal flow, not as an API to transfer a profile to another account while keeping the same row.
 
-### 3.3. Vì sao không đặt `mappedBy` ở cả hai phía?
+### 3.3. Why Not Put `mappedBy` on Both Sides?
 
-Hai bên cùng `mappedBy` sẽ không có bên nào chịu trách nhiệm mapping vật lý. Ngược lại, nếu cả hai cùng đặt `@JoinColumn` riêng mà không dùng `mappedBy`, provider có thể xem đó là **hai association độc lập** và tạo hai khóa ngoại.
+Putting `mappedBy` on both sides leaves neither side responsible for the physical mapping. Conversely, if both sides declare their own `@JoinColumn` without using `mappedBy`, the provider may treat them as **two independent associations** and create two foreign keys.
 
-Mô hình đúng:
+Correct model:
 
 ```java
 // Account — inverse
@@ -298,7 +298,7 @@ private AccountProfile profile;
 private Account account;
 ```
 
-Mô hình sai thường gặp:
+Common incorrect model:
 
 ```java
 // Account
@@ -312,11 +312,11 @@ private AccountProfile profile;
 private Account account;
 ```
 
-Đây không tự động là “một quan hệ hai hướng”: JPA thấy hai mapping sở hữu độc lập, với hai cột FK khác nhau. Dữ liệu có thể mâu thuẫn: `accounts.profile_id` chỉ một profile, nhưng `account_profiles.account_id` chỉ một account khác.
+This does not automatically become "one bidirectional relationship": JPA sees two independent owning mappings with two different FK columns. Data can become contradictory: `accounts.profile_id` pointing to one profile, while `account_profiles.account_id` points to a different account.
 
-## 4. `mappedBy` trỏ đến thuộc tính nào?
+## 4. Which Property Does `mappedBy` Point To?
 
-Giả sử phía sở hữu khai báo:
+Suppose the owning side declares:
 
 ```java
 @OneToOne
@@ -324,97 +324,97 @@ Giả sử phía sở hữu khai báo:
 private Account ownerAccount;
 ```
 
-Phía nghịch phải dùng:
+The inverse side must use:
 
 ```java
 @OneToOne(mappedBy = "ownerAccount")
 private AccountProfile profile;
 ```
 
-**Không dùng**:
+**Do not use**:
 
 ```java
-@OneToOne(mappedBy = "owner_account_id") // Sai: đây là tên cột SQL.
+@OneToOne(mappedBy = "owner_account_id") // Wrong: this is the SQL column name.
 private AccountProfile profile;
 ```
 
-`mappedBy` luôn nói đến **tên thuộc tính quan hệ Java ở phía owning side**. Nếu phía owning dùng property access, tên tham chiếu là tên persistent property; chẳng hạn `getOwnerAccount()` tương ứng property `ownerAccount`.
+`mappedBy` always refers to the **Java relationship property name on the owning side**. If the owning side uses property access, the referenced name is the persistent property name; for instance, `getOwnerAccount()` corresponds to property `ownerAccount`.
 
-### Một vài cách kiểm tra bằng suy luận mapping
+### Quick Ways to Verify by Reasoning About the Mapping
 
-| Câu hỏi | Cách xác định |
+| Question | How to Determine |
 |---|---|
-| Thuộc tính nào chứa `@JoinColumn`? | Thường là owning side đối với FK mapping |
-| Thuộc tính nào chứa `mappedBy`? | Inverse side |
-| Giá trị `mappedBy` là tên gì? | Tên field/property quan hệ ở owning side |
-| Nếu đổi tên field `ownerAccount`? | Cập nhật `mappedBy = "ownerAccount"` ở phía inverse |
-| Nếu đổi tên cột `owner_account_id`? | Cập nhật `@JoinColumn(name = ...)`; `mappedBy` vẫn trỏ tới tên Java |
-| Database có hai FK ngược nhau? | Xem lại có đang ánh xạ nhầm hai quan hệ độc lập không |
+| Which property has `@JoinColumn`? | Usually the owning side for FK mapping |
+| Which property has `mappedBy`? | The inverse side |
+| What name is the value of `mappedBy`? | The relationship field/property name on the owning side |
+| What if field `ownerAccount` is renamed? | Update `mappedBy = "ownerAccount"` on the inverse side |
+| What if column `owner_account_id` is renamed? | Update `@JoinColumn(name = ...)`; `mappedBy` still points to the Java name |
+| Does the database have two opposing FKs? | Review whether two independent relationships were mistakenly mapped |
 
-JPA có thể phát hiện `mappedBy` sai trong lúc khởi tạo metadata hoặc truy cập persistence unit; dạng lỗi và thông báo cụ thể tùy provider.
+JPA may detect an invalid `mappedBy` during metadata initialization or persistence unit startup; the exact error type and message depend on the provider.
 
-## 5. Cập nhật quan hệ: owning side quyết định dữ liệu được ghi
+## 5. Updating the Relationship: The Owning Side Determines What Gets Written
 
-JPA quản lý quan hệ trong database dựa trên mapping phía sở hữu. Vì vậy, **chỉ sửa field inverse** không phải một cách cập nhật quan hệ đáng tin cậy.
+JPA manages the relationship in the database based on the owning side mapping. Therefore, **modifying only the inverse field** is not a reliable way to update the relationship.
 
-Ví dụ:
-
-```java
-Account account = em.find(Account.class, accountId);
-AccountProfile profile = new AccountProfile("Minh");
-
-// Giả sử ứng dụng chỉ gán account.profile = profile.
-// profile.account vẫn null.
-```
-
-Khi provider chuẩn bị `INSERT` profile, trường `account_id` lấy từ `profile.account`. Nếu chưa thiết lập owning side, cột FK có thể null và vi phạm constraint hoặc quan hệ không được ghi như mong đợi.
-
-Đặt cả hai hướng cùng lúc:
+Example:
 
 ```java
 Account account = em.find(Account.class, accountId);
 AccountProfile profile = new AccountProfile("Minh");
 
-account.attachProfile(profile); // Helper cập nhật hai phía.
-// CascadeType.ALL từ account.profile có thể persist profile khi phù hợp.
+// Suppose the application only sets account.profile = profile.
+// profile.account is still null.
 ```
 
-Nếu muốn code rõ ràng hơn, có thể gọi `em.persist(profile)` khi profile đã được gắn association. Nhưng không cần persist lại `account` đã managed, và không được coi cascade là tự động tồn tại nếu mapping không khai báo nó.
+When the provider prepares to `INSERT` the profile, the `account_id` value comes from `profile.account`. If the owning side has not been set, the FK column may be null and violate constraints, or the relationship may not be persisted as expected.
 
-### Phân biệt object graph và database foreign key
+Set both directions together:
 
-Trên Java heap, quan hệ được biểu diễn bằng **hai tham chiếu**:
+```java
+Account account = em.find(Account.class, accountId);
+AccountProfile profile = new AccountProfile("Minh");
+
+account.attachProfile(profile); // Helper updates both sides.
+// CascadeType.ALL from account.profile can persist profile when appropriate.
+```
+
+If you want more explicit code, you can call `em.persist(profile)` once the profile is attached to the association. However, there is no need to re-persist an already managed `account`, and cascade must not be assumed to exist automatically if the mapping does not declare it.
+
+### Distinguishing the Object Graph from the Database Foreign Key
+
+On the Java heap, the relationship is represented by **two references**:
 
 ```text
 Account.profile --------> AccountProfile
 Account <-------- AccountProfile.account
 ```
 
-Ở database, chỉ cần:
+In the database, only one is needed:
 
 ```text
 account_profiles.account_id ---> accounts.id
 ```
 
-JPA **không tự bảo đảm** rằng khi ta gán field Java phía owning, field inverse trong memory sẽ luôn lập tức được cập nhật (và ngược lại). Provider quản lý persistence nhưng việc giữ hai hướng của object graph đồng nhất là trách nhiệm của code ứng dụng.
+JPA **does not guarantee** that assigning the owning Java field will immediately update the inverse field in memory (or vice versa). The provider manages persistence, while keeping both sides of the object graph consistent in memory is the responsibility of application code.
 
-### Vì sao helper method đáng dùng?
+### Why Helper Methods Are Worth Using
 
-Helper giúp gom các thao tác có thứ tự:
+A helper groups sequential steps together:
 
-1. Kiểm tra tính hợp lệ và cardinality của quan hệ.
-2. Đặt tham chiếu trên phía owning.
-3. Đặt tham chiếu inverse.
-4. Nếu có đối tượng cũ, xử lý tháo liên kết/xóa theo quy tắc nghiệp vụ.
-5. Bảo đảm code ngoài không được tạo một trạng thái Java mâu thuẫn.
+1. Validate constraints and relationship cardinality.
+2. Set the reference on the owning side.
+3. Set the inverse reference.
+4. If an old object exists, handle unlinking/deletion according to business rules.
+5. Ensure external code cannot produce an inconsistent Java state.
 
-Một helper không thể thay thế unique constraint ở database; vẫn phải chấp nhận việc hai transaction song song có thể tranh nhau gán profile cho cùng account, và database/locking sẽ bảo vệ tính duy nhất.
+A helper cannot replace a database unique constraint; you must still account for two concurrent transactions competing to assign a profile to the same account, where database constraints/locking will protect uniqueness.
 
-## 6. Lưu và xóa quan hệ trong transaction
+## 6. Saving and Deleting Relationships in a Transaction
 
-### 6.1. Tạo account cùng profile
+### 6.1. Creating an Account Together with Its Profile
 
-Với hai entity như phần 3, có cascade từ `Account.profile`:
+With the two entities from Section 3, cascading from `Account.profile`:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -437,68 +437,68 @@ try {
 }
 ```
 
-Vì `cascade = CascadeType.ALL` trên quan hệ `Account.profile`, yêu cầu persist account có thể lan sang profile. Provider phải có ID của account để ghi cột `account_profiles.account_id`. Với `GenerationType.IDENTITY`, lệnh `INSERT` account có thể chạy sớm để lấy khóa; thứ tự thực thi và số lượng statement phụ thuộc provider.
+Because `cascade = CascadeType.ALL` is on `Account.profile`, persisting account can propagate to profile. The provider must obtain the account's ID to write the `account_profiles.account_id` column. With `GenerationType.IDENTITY`, the account `INSERT` may execute early to acquire the key; execution order and statement count depend on the provider.
 
-Nếu bỏ cascade, ta có thể:
+Without cascade, you can do:
 
 ```java
 em.persist(account);
 em.persist(profile);
 ```
 
-Điều kiện quan trọng vẫn là **`profile.account` phải trỏ tới account đúng**. Annotation `mappedBy` không làm Hibernate/EclipseLink tự suy ra liên kết từ một object graph chỉ cập nhật phía inverse.
+The critical requirement remains that **`profile.account` must point to the right account**. The `mappedBy` annotation does not make Hibernate/EclipseLink infer the link from an object graph that only updated the inverse side.
 
-### 6.2. Xóa profile nhưng giữ account
+### 6.2. Deleting the Profile While Keeping the Account
 
-Nếu phía `Account.profile` có `orphanRemoval = true`:
+If `Account.profile` has `orphanRemoval = true`:
 
 ```java
 Account account = em.find(Account.class, accountId);
 account.removeProfile();
-// Khi đồng bộ trong transaction, provider xử lý xóa profile mồ côi.
+// When synchronized within the transaction, the provider handles deleting the orphaned profile.
 ```
 
-Đây là lựa chọn nghiệp vụ: profile phụ thuộc hoàn toàn vào account. Nếu profile là dữ liệu độc lập hoặc được phép chuyển sang account khác, `orphanRemoval = true` có thể gây xóa không mong muốn.
+This is a business choice: profile depends completely on account. If profile is independent data or allowed to move to another account, `orphanRemoval = true` can cause unwanted deletions.
 
-Nếu **không bật orphan removal**, chỉ bỏ một phía của quan hệ chưa đủ để xóa bản ghi profile. Với `account_id NOT NULL`, muốn profile không còn thuộc account cũ, ứng dụng phải lựa chọn: **xóa profile**, **chuyển nó sang account khác theo nghiệp vụ**, hoặc **đổi schema để cho phép một profile không có account**. Không thể mong JPA lưu thành công một row mà `account_id` bắt buộc nhưng đang null.
+If **orphan removal is not enabled**, clearing one side of the relationship is not enough to delete the profile record. With `account_id NOT NULL`, to stop a profile from belonging to its old account, the application must choose: **delete the profile**, **move it to another account per business logic**, or **change the schema to allow a profile without an account**. You cannot expect JPA to successfully save a row whose mandatory `account_id` is null.
 
-### 6.3. Xóa account và profile
+### 6.3. Deleting Both Account and Profile
 
-`CascadeType.REMOVE` (bao gồm trong `CascadeType.ALL`) có thể làm lệnh remove account lan sang profile:
+`CascadeType.REMOVE` (included in `CascadeType.ALL`) can propagate removing the account to the profile:
 
 ```java
 Account account = em.find(Account.class, accountId);
 em.remove(account);
 ```
 
-JPA provider sắp xếp các thao tác cần thiết để tuân thủ khóa ngoại trong phạm vi có thể. Nếu database cũng có `ON DELETE CASCADE`, đó là cơ chế riêng ở tầng DB, không đồng nghĩa với cấu hình cascade của JPA. Khi bật cả hai cần hiểu cách provider thực hiện lệnh xóa và trạng thái persistence context.
+The JPA provider orders the necessary operations to respect foreign keys as far as possible. If the database also has `ON DELETE CASCADE`, that is a separate DB-level mechanism, not equivalent to JPA cascade configuration. When enabling both, understand how the provider executes deletes and manages persistence context state.
 
-### 6.4. Thay một profile bằng profile khác
+### 6.4. Replacing One Profile with Another
 
-Với một-một phụ thuộc hoàn toàn và unique FK, việc thay profile cũ có thể tạo tình huống hai hàng profile tạm thời cùng tham chiếu một account nếu provider `INSERT` profile mới trước `DELETE` profile cũ. Khi đó, database báo vi phạm `UNIQUE(account_id)`.
+With a fully dependent one-to-one and a unique FK, replacing the old profile can cause two profile rows to temporarily reference the same account if the provider executes `INSERT` for the new profile before `DELETE` for the old profile. In that case, the database reports a `UNIQUE(account_id)` violation.
 
-Một cách xử lý có chủ đích:
+One deliberate way to handle this:
 
 ```java
 em.getTransaction().begin();
 
 Account account = em.find(Account.class, accountId);
 account.removeProfile();
-em.flush(); // Đưa thao tác xóa profile cũ tới database trong transaction.
+em.flush(); // Push the old profile deletion to the database within the transaction.
 
 account.attachProfile(new AccountProfile("New profile"));
-// Cần persist profile mới theo mapping/cascade và trạng thái managed.
+// Need to persist the new profile according to mapping/cascade and managed state.
 
 em.getTransaction().commit();
 ```
 
-Không xem `flush()` là commit: toàn bộ việc xóa và tạo mới vẫn có thể rollback. Trong một số trường hợp, **cập nhật chính profile đang managed** phù hợp hơn tạo hàng mới. Việc thêm flush ở đây chỉ có ý nghĩa khi yêu cầu và schema thực sự đòi hỏi thứ tự xử lý; không gọi flush vô điều kiện trong mọi thao tác.
+Do not mistake `flush()` for commit: both deletion and creation can still be rolled back together. In some cases, **updating the already managed profile in place** is better than creating a new row. Adding flush here only makes sense when requirements and the schema genuinely demand execution ordering; do not call flush unconditionally in every operation.
 
-## 7. `@OneToOne` và ràng buộc uniqueness ở database
+## 7. `@OneToOne` and Database Uniqueness Constraints
 
-Điều gì khiến một quan hệ khác `@ManyToOne`? Với foreign key trực tiếp, yếu tố quyết định ở database là **không có hai hàng owner cùng trỏ tới một hàng được tham chiếu**.
+What makes a relationship different from `@ManyToOne`? With a direct foreign key, the decisive factor in the database is that **no two owner rows point to the same referenced row**.
 
-### 7.1. FK chưa unique chỉ đảm bảo nhiều-một
+### 7.1. A Non-Unique FK Only Guarantees Many-to-One
 
 ```sql
 CREATE TABLE account_profiles (
@@ -508,25 +508,25 @@ CREATE TABLE account_profiles (
 );
 ```
 
-Schema này cho phép:
+This schema allows:
 
 ```text
 profile 201 -> account 10
 profile 202 -> account 10
 ```
 
-Nó biểu diễn **nhiều profile cho một account**, dù Java gắn `@OneToOne`. Nếu muốn đúng quan hệ một-một, cần thêm uniqueness:
+It represents **many profiles for one account**, even though Java has `@OneToOne`. To have a true one-to-one relationship, add uniqueness:
 
 ```sql
 ALTER TABLE account_profiles
 ADD CONSTRAINT uq_profile_account UNIQUE (account_id);
 ```
 
-Không thể chỉ dựa vào cú pháp annotation để coi database hiện hữu đã được sửa schema; khi dùng migration thủ công, phải khai báo constraint.
+You cannot rely on annotation syntax alone to assume an existing database has had its schema updated; when using manual migrations, you must declare the constraint.
 
-### 7.2. `optional = false` và `nullable = false`
+### 7.2. `optional = false` and `nullable = false`
 
-Hai khai báo thường đi cùng nhau nhưng không có cùng phạm vi:
+These two declarations often appear together, but they do not have the same scope:
 
 ```java
 @OneToOne(optional = false)
@@ -534,25 +534,25 @@ Hai khai báo thường đi cùng nhau nhưng không có cùng phạm vi:
 private Account account;
 ```
 
-- `optional = false` diễn đạt tính bắt buộc của association trong mô hình JPA.
-- `nullable = false` mô tả tính không-null của cột join khi tạo schema.
-- `unique = true` mô tả yêu cầu không có hai owner cùng tham chiếu một account.
-- Constraint `NOT NULL`, `UNIQUE`, `FOREIGN KEY` trên database là lớp bảo vệ thực thi cuối cùng, kể cả với script SQL ngoài JPA.
+- `optional = false` expresses that the association is mandatory in the JPA model.
+- `nullable = false` describes non-nullability of the join column when generating the schema.
+- `unique = true` describes the requirement that no two owners reference the same account.
+- Database `NOT NULL`, `UNIQUE`, and `FOREIGN KEY` constraints are the final enforcement layer, including for SQL scripts outside JPA.
 
-Với một account có thể không có profile, `Account.profile` ở phía inverse có thể null; điều này **không mâu thuẫn** với `AccountProfile.account` bắt buộc ở phía owning. Hai nhận định là khác nhau: “profile luôn có account” và “account luôn có profile”.
+When an account can exist without a profile, `Account.profile` on the inverse side can be null; this **does not contradict** `AccountProfile.account` being mandatory on the owning side. These are two different statements: "a profile always has an account" and "an account always has a profile."
 
-### 7.3. Optional và giá trị NULL
+### 7.3. Optional Relationships and NULL Values
 
-Trong một số hệ CSDL, unique constraint cho phép nhiều hàng có `NULL` ở cột FK; cách xử lý `NULL` có khác biệt giữa các database. Nếu chủ sở hữu quan hệ được phép thiếu target, cần xem lại semantics của `UNIQUE` và nullable trong schema cụ thể.
+In some DBMSs, a unique constraint allows multiple rows with `NULL` in the FK column; how `NULL` is handled differs across databases. If the relationship owner is allowed to lack a target, review the semantics of `UNIQUE` and nullability in your specific schema.
 
-Đừng dùng cùng một schema cho mọi database mà không kiểm tra yêu cầu uniqueness với các giá trị `NULL`.
+Do not apply the exact same schema across every database without checking uniqueness requirements for `NULL` values.
 
-## 8. Khi nào chọn `Account` làm phía sở hữu?
+## 8. When to Choose `Account` as the Owning Side?
 
-Không phải lúc nào phía “phụ thuộc” cũng nhất thiết chứa foreign key. Nếu schema lưu `accounts.profile_id`, mapping phải phản ánh đúng:
+The "dependent" side does not always have to contain the foreign key. If the schema stores `accounts.profile_id`, the mapping must reflect it accurately:
 
 ```java
-// Account: owning side, bảng accounts có cột profile_id.
+// Account: owning side, accounts table has profile_id column.
 @Entity
 public class Account {
     @Id
@@ -580,24 +580,24 @@ public class AccountProfile {
 }
 ```
 
-Trong phương án này:
+In this approach:
 
-- Database có khóa ngoại `accounts.profile_id` tham chiếu `account_profiles.id`.
-- `Account.profile` quản lý giá trị FK vì nó là phía owning.
-- `AccountProfile.account` là inverse với `mappedBy = "profile"`.
-- Khóa ngoại có `UNIQUE` để không cho hai account trỏ cùng một profile.
+- The database has foreign key `accounts.profile_id` referencing `account_profiles.id`.
+- `Account.profile` manages the FK value because it is the owning side.
+- `AccountProfile.account` is the inverse side with `mappedBy = "profile"`.
+- The foreign key has `UNIQUE` to prevent two accounts from pointing to the same profile.
 
-Chọn phương án này khi nó phù hợp với database và vòng đời đã định. Nếu một account có thể tồn tại trước profile, `profile_id` nullable có thể hữu ích. Nếu profile luôn phải có account và không được tồn tại độc lập, FK ở profile hoặc shared primary key thường biểu đạt ràng buộc rõ hơn.
+Choose this option when it aligns with the database and defined lifecycle. If an account can exist before its profile, a nullable `profile_id` can be useful. If a profile must always have an account and must not exist independently, placing the FK on profile or using a shared primary key usually expresses the constraint more clearly.
 
-### Vấn đề khi muốn cả hai bên đều bắt buộc
+### The Problem When Making Both Sides Mandatory
 
-Nếu cả `accounts.profile_id NOT NULL` và `account_profiles.account_id NOT NULL` cùng tồn tại, hai bảng có thể tạo vòng phụ thuộc foreign key khiến việc insert phức tạp (nhất là khi constraint không được defer). Điều này thường là dấu hiệu đã mô hình hóa **hai FK không cần thiết** cho một quan hệ hai hướng. Ưu tiên một nguồn FK nhất quán, hoặc xem xét shared primary key nếu đúng ngữ nghĩa.
+If both `accounts.profile_id NOT NULL` and `account_profiles.account_id NOT NULL` coexist, the two tables can form a circular foreign key dependency that complicates inserts (especially when constraints are not deferred). This is usually a sign that **two unnecessary FKs** were modeled for a single bidirectional relationship. Prefer one consistent FK source, or consider a shared primary key if semantically accurate.
 
-## 9. Khóa chính chia sẻ: phía phụ thuộc sở hữu với `@MapsId`
+## 9. Shared Primary Key: Dependent Side Owning with `@MapsId`
 
-Một biến thể rất thường gặp của quan hệ một-một là **shared primary key**: khóa chính của entity phụ thuộc đồng thời là khóa ngoại đến entity chủ.
+A very common variation of one-to-one is the **shared primary key**: the dependent entity's primary key is simultaneously a foreign key to the principal entity.
 
-Ví dụ:
+Example:
 
 ```text
 accounts
@@ -608,11 +608,11 @@ account_profiles
   FOREIGN KEY(account_id) REFERENCES accounts(id)
 ```
 
-Không có `account_profiles.id` độc lập và cũng không có hai giá trị khóa. Mỗi profile dùng cùng một ID với account của nó.
+There is no independent `account_profiles.id` and no two separate key values. Each profile uses the same ID as its account.
 
-### 9.1. Mapping với `@MapsId`
+### 9.1. Mapping with `@MapsId`
 
-Phía account:
+Account side:
 
 ```java
 @Entity
@@ -630,11 +630,11 @@ public class Account {
 
     protected Account() {}
 
-    // Constructors, getters, helper...
+    // Constructors, getters, helpers...
 }
 ```
 
-Phía profile:
+Profile side:
 
 ```java
 @Entity
@@ -663,9 +663,9 @@ public class AccountProfile {
 }
 ```
 
-`@MapsId` nói với provider rằng **`AccountProfile.id` được dẫn xuất từ `Account.id` thông qua association `account`**. Phía owning vẫn là `AccountProfile.account`; phía inverse là `Account.profile` với `mappedBy`.
+`@MapsId` tells the provider that **`AccountProfile.id` is derived from `Account.id` through the `account` association**. The owning side remains `AccountProfile.account`; the inverse side is `Account.profile` with `mappedBy`.
 
-### 9.2. Lược đồ shared PK
+### 9.2. Shared PK Schema
 
 ```sql
 CREATE TABLE accounts (
@@ -681,38 +681,38 @@ CREATE TABLE account_profiles (
 );
 ```
 
-Vì `account_id` vừa là PK vừa là FK, bản thân ràng buộc primary key đã bảo đảm unique và non-null. Không cần thêm `UNIQUE(account_id)` trùng ý nghĩa. Profile cũng không nên có `@GeneratedValue` riêng: ID của nó đến từ account.
+Because `account_id` is both PK and FK, the primary key constraint itself already guarantees uniqueness and non-nullability. There is no need to add a redundant `UNIQUE(account_id)`. The profile should also not have its own `@GeneratedValue`: its ID comes from the account.
 
-### 9.3. Vì sao shared PK đáng cân nhắc?
+### 9.3. Why Is Shared PK Worth Considering?
 
-Ưu điểm:
+Advantages:
 
-- Thể hiện quan hệ phụ thuộc mạnh và một-một ở cấp schema.
-- Không cần thêm `profile.id` và `account_id` độc lập để biểu diễn cùng mối liên hệ.
-- Tính duy nhất tự nhiên nhờ PK và kiểm tra tồn tại nhờ FK.
-- Tìm profile theo ID của account trở nên trực tiếp.
+- Expresses a strong dependent relationship and one-to-one at the schema level.
+- Eliminates having both `profile.id` and an independent `account_id` to represent the same link.
+- Natural uniqueness via the PK and existence check via the FK.
+- Looking up a profile by account ID becomes direct.
 
-Đánh đổi:
+Trade-offs:
 
-- Profile khó tách khỏi account hoặc chuyển sang account khác mà không thay khóa chính.
-- Không phù hợp nếu profile cần identity/vòng đời độc lập.
-- Cần để ý quá trình tạo account trước khi provider có ID.
-- Không thể dùng một ID generator riêng trên profile.
+- Difficult to detach a profile from an account or transfer it to another account without changing the primary key.
+- Unsuitable if profile needs an independent identity or lifecycle.
+- Requires care so the account is created before the provider needs its ID.
+- Cannot use a separate ID generator on profile.
 
-### 9.4. `@MapsId` khác `mappedBy`
+### 9.4. `@MapsId` vs. `mappedBy`
 
-Hai annotation có tên dễ gây nhầm nhưng giải quyết hai bài toán khác:
+These two annotations have easily confused names, yet solve two different problems:
 
-| Annotation | Đặt ở đâu? | Ý nghĩa |
+| Annotation | Where Is It Placed? | Meaning |
 |---|---|---|
-| `mappedBy = "account"` | Inverse side `Account.profile` | Nói rằng mapping quan hệ được sở hữu bởi `AccountProfile.account` |
-| `@MapsId` | Owning association `AccountProfile.account` | Nói rằng khóa chính profile được lấy từ ID của account |
+| `mappedBy = "account"` | Inverse side `Account.profile` | States that the relationship mapping is owned by `AccountProfile.account` |
+| `@MapsId` | Owning association `AccountProfile.account` | States that the profile's primary key is derived from the account's ID |
 
-Chúng có thể dùng đồng thời trong shared primary key một-một. `mappedBy` không sinh khóa; `@MapsId` không tự tạo liên kết hai chiều trong Java.
+They can be used together in a shared primary key one-to-one. `mappedBy` does not generate keys; `@MapsId` does not automatically create bidirectional references in Java.
 
-## 10. Quan hệ một-một bằng join table
+## 10. One-to-One via a Join Table
 
-Một số schema cũ hoặc mô hình đặc biệt lưu quan hệ trong bảng thứ ba:
+Some legacy schemas or special models store the relationship in a third table:
 
 ```text
 accounts(id PK)
@@ -720,7 +720,7 @@ account_profiles(id PK)
 account_profile_links(account_id UNIQUE, profile_id UNIQUE)
 ```
 
-Khi đó, phía sở hữu có thể dùng `@JoinTable`:
+In this case, the owning side can use `@JoinTable`:
 
 ```java
 // Account: owning side.
@@ -739,13 +739,13 @@ private AccountProfile profile;
 private Account account;
 ```
 
-Trong trường hợp này, owning side là nơi định nghĩa **join table**, không nhất thiết là class có cột FK nằm trực tiếp trong bảng entity của nó. Hai cột join table phải được ràng buộc phù hợp để giữ cardinality một-một.
+In this case, the owning side is the side defining the **join table**, not necessarily a class whose own entity table directly holds an FK column. Both join table columns must be constrained appropriately to preserve one-to-one cardinality.
 
-Mô hình join table mang thêm một bảng và có thể cần thêm JOIN khi truy vấn. Hãy dùng nếu schema hoặc nghiệp vụ đòi hỏi; với quan hệ đơn giản, foreign key trực tiếp hoặc shared primary key thường dễ quản lý hơn.
+A join table model introduces an extra table and may require additional JOINs when querying. Use it when the schema or business demands it; for simple relationships, a direct foreign key or shared primary key is usually easier to manage.
 
-## 11. Lazy loading: sự khác nhau giữa phía owning và inverse
+## 11. Lazy Loading: Differences Between the Owning and Inverse Sides
 
-`@OneToOne` có mặc định **`FetchType.EAGER`** theo JPA. Khi muốn trì hoãn tải dữ liệu, ứng dụng có thể yêu cầu `LAZY`:
+`@OneToOne` defaults to **`FetchType.EAGER`** in JPA. To defer loading data, the application can request `LAZY`:
 
 ```java
 // Owning side
@@ -760,19 +760,19 @@ private Account account;
 private AccountProfile profile;
 ```
 
-Tuy nhiên, với JPA, `LAZY` ở những quan hệ to-one là **gợi ý cho provider**. Provider có thể cần truy vấn để quyết định phía inverse có entity liên kết hay không, nhất là khi FK nằm trong bảng ở phía đối diện. Vì vậy, một số phiên bản/cấu hình Hibernate hoặc EclipseLink có thể phát sinh truy vấn bổ sung mặc dù phía inverse khai báo `LAZY`. Bytecode enhancement, proxy và kiểu shared primary key có thể ảnh hưởng.
+However, in JPA, `LAZY` on to-one relationships is a **hint to the provider**. The provider may need to issue a query to decide whether the inverse side has a linked entity, especially when the FK resides in the table on the opposite side. Consequently, some Hibernate or EclipseLink versions/configurations may emit extra queries even when the inverse side declares `LAZY`. Bytecode enhancement, proxies, and shared primary key styles can influence this.
 
-### Vì sao phía owning đôi khi dễ lazy hơn?
+### Why Is the Owning Side Sometimes Easier to Lazy-Load?
 
-Nếu đang tải `AccountProfile`, hàng của nó có `account_id`. Provider biết ID của account liên quan mà không nhất thiết truy vấn ngay bảng `accounts`; có thể cung cấp proxy cho account khi cơ chế cho phép.
+When loading `AccountProfile`, its row already contains `account_id`. The provider knows the related account's ID without necessarily querying the `accounts` table right away; it can supply a proxy for the account when mechanisms allow.
 
-Nếu đang tải `Account` trong mô hình FK nằm ở `account_profiles`, hàng của `accounts` không cho biết profile có tồn tại hay không. Để trả về `null` chính xác hoặc đối tượng đại diện, provider có thể cần kiểm tra bảng profile.
+When loading `Account` in a model where the FK sits in `account_profiles`, the `accounts` row does not indicate whether a profile exists. To accurately return `null` or a proxy object, the provider may need to check the profile table.
 
-Điều này **không biến phía owning thành lựa chọn tự động nhanh hơn trong mọi tình huống**. Việc chọn FK còn phụ thuộc schema, vòng đời và ràng buộc. Sau khi chốt mô hình, kiểm tra SQL thực tế và dùng fetch strategy phù hợp.
+This **does not automatically make the owning side faster in every situation**. Choosing where to place the FK also depends on schema, lifecycle, and constraints. Once the model is finalized, inspect actual SQL and choose an appropriate fetch strategy.
 
-### N+1 query với phía inverse
+### N+1 Queries on the Inverse Side
 
-Giả sử lấy 100 account rồi gọi `getProfile()` cho từng account:
+Suppose you fetch 100 accounts and call `getProfile()` for each account:
 
 ```java
 List<Account> accounts = em.createQuery(
@@ -786,7 +786,7 @@ for (Account account : accounts) {
 }
 ```
 
-Provider có thể phát sinh thêm nhiều truy vấn nếu profile chưa được tải. Nếu nghiệp vụ yêu cầu đọc profile cùng account, có thể dùng JPQL fetch join:
+The provider may issue many additional queries if the profiles are not yet loaded. If the business requires reading profiles along with accounts, you can use a JPQL fetch join:
 
 ```java
 List<Account> accounts = em.createQuery(
@@ -796,77 +796,77 @@ List<Account> accounts = em.createQuery(
     .getResultList();
 ```
 
-`LEFT JOIN FETCH` giữ cả account chưa có profile. Nếu dùng `INNER JOIN FETCH`, những account không có profile có thể bị loại khỏi kết quả.
+`LEFT JOIN FETCH` preserves accounts that have no profile. If `INNER JOIN FETCH` is used, accounts without profiles may be excluded from the results.
 
-Lưu ý: cách fetch association có thể làm thay đổi SQL, kích thước kết quả và hiệu năng; với nhiều quan hệ collection khác nhau, cần cân nhắc phân trang, DTO projection hoặc entity graph phù hợp.
+Note: how associations are fetched can change SQL, result set size, and performance; with multiple different collection relationships, consider pagination, DTO projections, or appropriate entity graphs.
 
-## 12. Owning side và thứ tự SQL trong lúc flush
+## 12. Owning Side and SQL Ordering During Flush
 
-Một transaction có thể cần thực hiện nhiều câu `INSERT` và `DELETE`. Với FK từ profile đến account:
+A transaction may need to execute multiple `INSERT` and `DELETE` statements. With an FK from profile to account:
 
 ```text
 Persist Account + AccountProfile
-  1. Phải có account row hợp lệ
-  2. Profile row tham chiếu account_id
+  1. Must have a valid account row
+  2. Profile row references account_id
 
 Delete Account + AccountProfile
-  1. Phải giải quyết profile row đang tham chiếu account
-  2. Sau đó mới xóa account row (nếu FK không cascade tại DB)
+  1. Must resolve the profile row referencing account
+  2. Then delete the account row (if FK does not cascade in DB)
 ```
 
-Provider thường sắp xếp SQL sao cho phù hợp ràng buộc database, nhưng thứ tự flush thực tế còn phụ thuộc chiến lược sinh khóa, batching, provider và dependency graph. Annotation `mappedBy` **không phải chỉ dẫn thứ tự SQL**. Cascade cũng không đồng nghĩa đảm bảo mọi ràng buộc sẽ tự giải quyết nếu object graph hoặc schema được thiết kế mâu thuẫn.
+Providers generally order SQL to satisfy database constraints, but actual flush order also depends on key generation strategy, batching, provider, and dependency graphs. The `mappedBy` annotation **is not an SQL ordering directive**. Cascade also does not guarantee all constraints will resolve automatically if the object graph or schema is designed inconsistently.
 
-### `flush()` khác `commit()`
+### `flush()` vs. `commit()`
 
-`em.flush()` yêu cầu đồng bộ state của persistence context xuống database trong transaction. `commit()` xác nhận transaction. Khi xử lý một-một có unique FK, `flush` đôi khi hữu ích để buộc `DELETE` hoặc `UPDATE` chạy trước bước tạo liên kết mới; nhưng transaction vẫn có thể rollback.
+`em.flush()` asks to synchronize persistence context state to the database within the transaction. `commit()` finalizes the transaction. When handling a one-to-one with a unique FK, `flush` is sometimes helpful to force a `DELETE` or `UPDATE` to run before creating a new link; yet the transaction can still roll back.
 
-Không giải quyết lỗi unique constraint chỉ bằng việc “gọi commit sớm” nếu nghiệp vụ cần tính nguyên tử; hãy xem lại thiết kế thao tác và thứ tự đồng bộ.
+Do not resolve unique constraint errors by "calling commit early" if the business requires atomicity; instead, review the operation design and synchronization order.
 
-### Đồng thời hai transaction gắn profile cho cùng account
+### Two Concurrent Transactions Attaching a Profile to the Same Account
 
-Giả sử T1 và T2 cùng kiểm tra account chưa có profile, sau đó đều tạo `AccountProfile(account)`. Cả hai có thể vượt qua kiểm tra trong bộ nhớ và cùng định INSERT. Cuối cùng, database `UNIQUE(account_id)` chỉ cho phép tối đa một row.
+Suppose T1 and T2 both check that an account has no profile, and then both create `AccountProfile(account)`. Both can pass the in-memory check and attempt to INSERT. Ultimately, the database `UNIQUE(account_id)` permits at most one row.
 
-Đây là minh họa vì sao **unique constraint vẫn bắt buộc**, ngay cả khi ứng dụng có helper kiểm tra `account.getProfile() == null`. Với những nghiệp vụ cần điều phối tốt hơn, có thể dùng optimistic locking, pessimistic locking hoặc retry/handling khi gặp constraint violation theo transaction policy.
+This illustrates why **the unique constraint remains mandatory**, even when the application has a helper checking `account.getProfile() == null`. For workflows needing better coordination, use optimistic locking, pessimistic locking, or retry/handling on constraint violation per transaction policy.
 
-## 13. Quy tắc chọn phía sở hữu trong các tình huống thực tế
+## 13. Rules for Choosing the Owning Side in Practical Scenarios
 
-### 13.1. Account và profile
+### 13.1. Account and Profile
 
-**Bối cảnh:** profile là thông tin bổ sung, chỉ tồn tại khi có account; account có thể chưa có profile.
+**Context:** profile is supplementary information that exists only when an account exists; an account may not yet have a profile.
 
-Phương án gợi ý:
+Suggested approach:
 
-- `account_profiles.account_id` là FK, `NOT NULL UNIQUE`.
-- `AccountProfile.account` là owning side.
-- `Account.profile` khai báo `mappedBy = "account"`.
-- Nếu profile sống hoàn toàn theo account, cascade từ account sang profile có thể phù hợp.
+- `account_profiles.account_id` is an FK, `NOT NULL UNIQUE`.
+- `AccountProfile.account` is the owning side.
+- `Account.profile` declares `mappedBy = "account"`.
+- If profile lives strictly with account, cascading from account to profile may fit.
 
-Mô hình này giảm việc thêm cột nullable trên bảng `accounts` và thể hiện tính phụ thuộc ngay trong schema.
+This model avoids adding nullable columns to the `accounts` table and expresses the dependency directly in the schema.
 
-### 13.2. Employee và ParkingSpace
+### 13.2. Employee and ParkingSpace
 
-**Bối cảnh:** mỗi nhân viên có thể được cấp một chỗ đỗ; một chỗ đỗ không được cấp cho nhiều nhân viên cùng lúc, nhưng bãi đỗ có thể tồn tại trước nhân viên.
+**Context:** each employee may be assigned a parking space; a parking space cannot be assigned to multiple employees at once, but parking spaces can exist before employees.
 
-Nếu bảng `employees` chứa `parking_space_id`:
+If the `employees` table holds `parking_space_id`:
 
 ```java
-// Employee sở hữu quan hệ vì FK nằm trong employees.
+// Employee owns the relationship because the FK resides in employees.
 @OneToOne
 @JoinColumn(name = "parking_space_id", unique = true)
 private ParkingSpace parkingSpace;
 ```
 
 ```java
-// ParkingSpace là phía nghịch.
+// ParkingSpace is the inverse side.
 @OneToOne(mappedBy = "parkingSpace")
 private Employee employee;
 ```
 
-Ở đây, `ParkingSpace` có vòng đời độc lập; không nên cấu hình `CascadeType.REMOVE` từ employee sang parking space, vì nghỉ việc không có nghĩa xóa chỗ đỗ khỏi hệ thống.
+Here, `ParkingSpace` has an independent lifecycle; do not configure `CascadeType.REMOVE` from employee to parking space, because leaving a job does not mean deleting the parking space from the system.
 
-### 13.3. Order và PaymentDetail
+### 13.3. Order and PaymentDetail
 
-**Bối cảnh:** một đơn hàng có tối đa một bản ghi chi tiết thanh toán trong một thiết kế đã xác nhận. Nếu payment detail phải sử dụng cùng ID của order, có thể dùng shared primary key:
+**Context:** an order has at most one payment detail record in a confirmed design. If the payment detail must use the same ID as the order, a shared primary key can be used:
 
 ```java
 // PaymentDetail: owning side.
@@ -885,58 +885,58 @@ private PurchaseOrder order;
 private PaymentDetail paymentDetail;
 ```
 
-Nhưng trong thực tế một order có thể có **nhiều lần thanh toán, nhiều attempt hoặc refund**. Khi đó one-to-one có thể không đúng cardinality; nên thiết kế `@OneToMany` hoặc các entity giao dịch riêng. Không để tên “PaymentDetail” quyết định mapping thay cho quy tắc nghiệp vụ.
+However, in practice an order might have **multiple payments, multiple attempts, or refunds**. In that case, one-to-one may be the wrong cardinality; design `@OneToMany` or separate transaction entities instead. Do not let the name "PaymentDetail" dictate the mapping over business rules.
 
-### 13.4. Schema hiện hữu có FK ngược hướng mong muốn
+### 13.4. Existing Schema with the FK in the Opposite Direction
 
-Khi làm việc với database legacy, đổi owning side về mặt Java mà không đổi cột FK sẽ khiến mapping sai. Có hai lựa chọn rõ ràng:
+When working with a legacy database, changing the owning side in Java without changing the FK column breaks the mapping. There are two clear options:
 
-1. Giữ vị trí foreign key của schema và ánh xạ owning side tương ứng, cho dù class owning không phải aggregate root.
-2. Thay đổi schema bằng migration có kiểm soát, sau đó cập nhật entity mapping, dữ liệu và constraint.
+1. Keep the schema's foreign key placement and map the owning side accordingly, even if the owning class is not the aggregate root.
+2. Change the schema via a controlled migration, then update entity mappings, data, and constraints.
 
-Không thể chỉ hoán đổi `mappedBy` giữa hai field rồi giả định dữ liệu trong bảng tự chuyển từ `account_profiles.account_id` sang `accounts.profile_id`.
+You cannot simply swap `mappedBy` between two fields and expect table data to move from `account_profiles.account_id` to `accounts.profile_id`.
 
-## 14. Các sai lầm phổ biến và cách nhận diện
+## 14. Common Mistakes and How to Spot Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng giải quyết |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Provider báo `mappedBy` không hợp lệ | Giá trị `mappedBy` không phải tên field/property association phía owning | Đối chiếu tên Java chính xác |
-| Có hai cột FK hoặc hai quan hệ trong schema | Cả hai phía đều khai báo mapping sở hữu riêng | Chọn một owning side; phía kia dùng `mappedBy` |
-| `account.getProfile()` có giá trị trong RAM nhưng database không lưu FK | Code chỉ cập nhật inverse side | Đồng bộ field owning `profile.account` và inverse |
-| Vi phạm `NOT NULL` ở FK | Owning association chưa được gán hoặc gán sai thứ tự | Thiết lập quan hệ qua helper, persist đúng entity |
-| Vi phạm `UNIQUE(account_id)` | Hai profile cùng trỏ một account hoặc thứ tự thay profile cũ/mới gây xung đột | Kiểm tra nghiệp vụ, xử lý replace, transaction và constraint |
-| Hai account cùng gắn một profile | Thiếu unique constraint ở database hoặc schema sai | Đặt `UNIQUE` cho FK, đối chiếu mapping |
-| Persist account không tạo profile | Thiếu `CascadeType.PERSIST` khi muốn lưu qua account | Khai báo cascade phù hợp hoặc persist profile rõ ràng |
-| Xóa account nhưng profile còn FK | Cascade remove/database delete policy không tương ứng | Chọn vòng đời xóa rõ ràng, bảo đảm referential integrity |
-| Xóa profile bằng cách `account.profile = null` nhưng row không mất | Không dùng `orphanRemoval` và không gọi remove | Chọn orphanRemoval hoặc xóa profile chủ động |
-| `LAZY` trên inverse vẫn truy vấn phụ | Provider cần xác định entity liên kết có tồn tại hay không | Phân tích SQL, enhancement, entity graph/fetch join |
-| `@MapsId` nhưng profile ID bị cấp độc lập | Sai thiết kế shared primary key | Bỏ generator bên dependent và dùng khóa từ principal |
-| Data không nhất quán sau thao tác thay profile | Chỉ cập nhật một hướng của object graph, hoặc FK không đúng phía | Dùng helper giữ hai phía đồng bộ |
+| Provider reports invalid `mappedBy` | Value of `mappedBy` is not the association field/property name on the owning side | Verify the exact Java name |
+| Two FK columns or two relationships appear in schema | Both sides declare independent owning mappings | Pick one owning side; the other uses `mappedBy` |
+| `account.getProfile()` has a value in RAM but DB doesn't save FK | Code only updated the inverse side | Sync both the owning field `profile.account` and inverse |
+| `NOT NULL` violation on FK | Owning association was not set or set in wrong order | Establish link via helper, persist the right entity |
+| `UNIQUE(account_id)` violation | Two profiles point to one account, or replace order of old/new profile causes conflict | Check business rules, handle replacement, transaction, and constraints |
+| Two accounts attach to the same profile | Missing unique constraint in DB or wrong schema | Add `UNIQUE` to FK, verify mapping |
+| Persisting account doesn't create profile | Missing `CascadeType.PERSIST` when intending to save via account | Declare appropriate cascade or persist profile explicitly |
+| Deleting account fails due to profile FK | Remove cascade / DB delete policy does not align | Choose explicit delete lifecycle, ensure referential integrity |
+| Removing profile via `account.profile = null` leaves row intact | Neither `orphanRemoval` nor explicit remove was used | Choose orphanRemoval or remove profile explicitly |
+| `LAZY` on inverse side still runs extra queries | Provider must check whether linked entity exists | Inspect SQL, enhancement, entity graph/fetch join |
+| `@MapsId` yet profile ID is generated independently | Incorrect shared primary key design | Remove generator on dependent side and take key from principal |
+| Data inconsistency after replacing profile | Only one direction of object graph updated, or FK on wrong side | Use helper to keep both sides synchronized |
 
-### Sai 1: `mappedBy` trỏ tới tên cột
+### Mistake 1: `mappedBy` Pointing to a Column Name
 
 ```java
-// Sai:
+// Wrong:
 @OneToOne(mappedBy = "account_id")
 private AccountProfile profile;
 
-// Đúng nếu phía sở hữu có field 'account':
+// Right if owning side has field 'account':
 @OneToOne(mappedBy = "account")
 private AccountProfile profile;
 ```
 
-### Sai 2: đặt `@JoinColumn` trên phía inverse
+### Mistake 2: Placing `@JoinColumn` on the Inverse Side
 
 ```java
-// Không nhất quán:
+// Inconsistent:
 @OneToOne(mappedBy = "account")
 @JoinColumn(name = "profile_id")
 private AccountProfile profile;
 ```
 
-Phía inverse đã nói mapping được khai báo ở `AccountProfile.account`; thêm `@JoinColumn` ở đây gây mâu thuẫn về trách nhiệm sở hữu quan hệ.
+The inverse side already states that the mapping is declared on `AccountProfile.account`; adding `@JoinColumn` here creates a contradiction over relationship ownership.
 
-### Sai 3: thiếu unique constraint
+### Mistake 3: Missing Unique Constraint
 
 ```java
 @OneToOne
@@ -944,98 +944,98 @@ Phía inverse đã nói mapping được khai báo ở `AccountProfile.account`;
 private Account account;
 ```
 
-Annotation `@OneToOne` thể hiện ngữ nghĩa JPA, nhưng khi dùng một schema đã tồn tại, cần xác nhận `account_id` thực sự có unique constraint. Nếu thiếu, database có thể chứa nhiều profile của một account, khiến runtime gặp các trường hợp không phù hợp cardinality.
+The `@OneToOne` annotation conveys JPA semantics, but when using an existing schema, verify that `account_id` actually has a unique constraint. Without it, the database could hold multiple profiles for one account, leading to runtime situations incompatible with the cardinality.
 
-### Sai 4: chỉ đổi phía inverse
-
-```java
-// Mô tả trường hợp lỗi:
-account.profile = profile; // profile.account vẫn null.
-```
-
-Đúng là thiết lập cả hai hướng:
+### Mistake 4: Updating Only the Inverse Side
 
 ```java
-account.attachProfile(profile); // Cập nhật account.profile và profile.account.
+// Illustration of the bug:
+account.profile = profile; // profile.account is still null.
 ```
 
-### Sai 5: coi cascade là định nghĩa ownership
+The right way is setting both directions:
+
+```java
+account.attachProfile(profile); // Updates account.profile and profile.account.
+```
+
+### Mistake 5: Treating Cascade as Ownership Definition
 
 ```java
 @OneToOne(mappedBy = "account", cascade = CascadeType.ALL)
 private AccountProfile profile;
 ```
 
-Account vẫn là **inverse side** vì có `mappedBy`. Cascade có thể dùng để lan truyền thao tác persistence từ account tới profile nhưng không di chuyển `@JoinColumn` từ bảng profile sang bảng account.
+Account is still the **inverse side** because of `mappedBy`. Cascade can propagate persistence actions from account to profile, but it does not move `@JoinColumn` from the profile table to the account table.
 
-### Sai 6: tự đổi khóa khi dùng shared PK
+### Mistake 6: Changing the Key Directly When Using Shared PK
 
-Với `@MapsId`, thay `profile.account` sau khi profile đã persistent có thể đồng nghĩa thay primary key của profile. JPA không bảo đảm portable cho việc thay định danh entity đã lưu. Nếu quan hệ cần thay chủ thường xuyên, cân nhắc khóa chính độc lập và FK unique thay vì shared primary key.
+With `@MapsId`, changing `profile.account` after the profile is persistent can amount to changing the profile's primary key. JPA does not guarantee portable support for changing the identifier of an already saved entity. If the relationship needs frequent owner changes, consider an independent primary key and a unique FK instead of a shared primary key.
 
-## 15. Di chuyển owning side khi thay đổi schema
+## 15. Migrating the Owning Side When Changing the Schema
 
-Giả sử phiên bản cũ có `accounts.profile_id`, nhưng thiết kế mới muốn chuyển sang `account_profiles.account_id`. Đây là **thay đổi dữ liệu quan hệ**, không phải chỉnh sửa annotation đơn thuần.
+Suppose an older version had `accounts.profile_id`, but the new design wants to move to `account_profiles.account_id`. This is a **relational data change**, not a simple annotation edit.
 
-Một lộ trình khái quát:
+An outline roadmap:
 
-1. **Xác định cardinality và dữ liệu hiện tại:** tìm bản ghi không có profile, profile được chia sẻ, FK sai hoặc duplicate.
-2. **Thêm cột mới** `account_profiles.account_id` và các index cần thiết theo khả năng migration.
-3. **Backfill** thông tin quan hệ bằng cách lấy `accounts.id` từ dữ liệu FK cũ. Nếu phát hiện nhiều account trỏ cùng profile, phải giải quyết trước khi áp dụng `UNIQUE` mới.
-4. **Đặt constraint** FK và uniqueness đúng mô hình, xử lý `NULL` theo yêu cầu nghiệp vụ.
-5. **Cập nhật mapping JPA:** phía `AccountProfile.account` thành owning với `@JoinColumn(name = "account_id")`; phía `Account.profile` dùng `mappedBy = "account"`.
-6. **Điều phối triển khai** để phiên bản ứng dụng cũ và mới không cùng ghi theo hai nguồn dữ liệu mâu thuẫn; nếu cần rolling deployment, thiết kế giai đoạn tương thích và đồng bộ hai chiều ở database/application có kiểm soát.
-7. **Loại bỏ cột FK cũ** sau khi chắc chắn toàn bộ ứng dụng dùng schema mới và dữ liệu đã được chuyển đúng.
+1. **Assess current cardinality and data:** find records without profiles, shared profiles, invalid FKs, or duplicates.
+2. **Add the new column** `account_profiles.account_id` and needed indexes according to migration capabilities.
+3. **Backfill** link information by copying `accounts.id` from the old FK data. If multiple accounts point to the same profile, resolve them before applying the new `UNIQUE` constraint.
+4. **Apply FK and uniqueness constraints** matching the model, handling `NULL` per business rules.
+5. **Update JPA mappings:** `AccountProfile.account` becomes owning with `@JoinColumn(name = "account_id")`; `Account.profile` uses `mappedBy = "account"`.
+6. **Coordinate deployment** so old and new application versions do not concurrently write conflicting sources of truth; if rolling deployment is required, design a compatibility phase with controlled dual-sync in database/application.
+7. **Drop the old FK column** after confirming all applications use the new schema and data has been migrated properly.
 
-Trong môi trường production, không nên tự để `hibernate.hbm2ddl.auto=update` hoặc một cơ chế tự cập nhật schema đơn giản giải quyết di chuyển FK phức tạp mà không có kế hoạch migration. Trạng thái dữ liệu và tính tương thích khi triển khai nhiều phiên bản mới là phần khó nhất.
+In production environments, do not rely on `hibernate.hbm2ddl.auto=update` or simple auto-DDL tools to handle complex FK migrations without a migration plan. Data state and multi-version deployment compatibility are the hardest parts.
 
-### Khi nào không nên di chuyển owning side?
+### When Should You Not Migrate the Owning Side?
 
-Nếu schema hiện hữu đã phản ánh chính xác quan hệ, không có vấn đề hiệu năng hoặc tính nhất quán và ứng dụng chỉ muốn đổi cấu trúc source code cho “dễ đọc”, việc migration có thể không mang lại lợi ích đủ lớn. Trong JPA, owning side là chi tiết mapping; một aggregate root không nhất thiết phải đứng ở phía owning.
+If the existing schema already accurately reflects the relationship, has no performance or consistency issues, and the application merely wants to tweak source code structure for "readability," a migration may not deliver enough benefit. In JPA, the owning side is a mapping detail; an aggregate root does not have to sit on the owning side.
 
-## 16. Bài tập thực hành: chọn owning side trước khi viết code
+## 16. Practice Exercises: Choosing the Owning Side Before Coding
 
-### Bài tập A: Customer và LoyaltyCard
+### Exercise A: Customer and LoyaltyCard
 
-Yêu cầu:
+Requirements:
 
-- Mỗi customer có tối đa một loyalty card.
-- Card bắt buộc thuộc một customer.
-- Customer có thể được tạo trước card.
-- Card không thể được chuyển sang customer khác sau khi phát hành.
+- Each customer has at most one loyalty card.
+- A card must belong to a customer.
+- A customer can be created before a card.
+- A card cannot be transferred to another customer after issuance.
 
-Hãy đề xuất schema và mapping.
+Propose a schema and mapping.
 
-**Hướng giải thích:** `loyalty_cards.customer_id NOT NULL UNIQUE` là một lựa chọn phù hợp. `LoyaltyCard.customer` là owning side với `@JoinColumn`; `Customer.loyaltyCard` là inverse với `mappedBy = "customer"`. Nếu card chia sẻ ID của customer và không có identity riêng, có thể cân nhắc `@MapsId`.
+**Suggested explanation:** `loyalty_cards.customer_id NOT NULL UNIQUE` is a fitting choice. `LoyaltyCard.customer` is the owning side with `@JoinColumn`; `Customer.loyaltyCard` is the inverse side with `mappedBy = "customer"`. If the card shares the customer's ID and has no separate identity, `@MapsId` can be considered.
 
-### Bài tập B: Employee và ParkingSpace
+### Exercise B: Employee and ParkingSpace
 
-Yêu cầu:
+Requirements:
 
-- Chỗ đỗ tồn tại độc lập với nhân viên.
-- Một nhân viên có thể được cấp một chỗ.
-- Hai nhân viên không được cùng giữ một chỗ ở một thời điểm.
-- Khi xóa nhân viên, không được xóa chỗ đỗ.
+- Parking spaces exist independently of employees.
+- An employee may be assigned a spot.
+- Two employees cannot hold the same spot at the same time.
+- Deleting an employee must not delete the parking spot.
 
-**Hướng giải thích:** Với `employees.parking_space_id` là FK unique có thể null, phía owning là `Employee.parkingSpace`. `ParkingSpace.employee` dùng `mappedBy = "parkingSpace"`. Không dùng cascade remove sang `ParkingSpace` chỉ vì quan hệ một-một.
+**Suggested explanation:** With `employees.parking_space_id` as a nullable unique FK, the owning side is `Employee.parkingSpace`. `ParkingSpace.employee` uses `mappedBy = "parkingSpace"`. Do not use remove cascade toward `ParkingSpace` just because it is a one-to-one relationship.
 
-### Bài tập C: Account và AccountSettings dùng shared PK
+### Exercise C: Account and AccountSettings Using Shared PK
 
-Yêu cầu:
+Requirements:
 
 ```text
 accounts(id PK, email)
 account_settings(account_id PK/FK -> accounts.id, theme)
 ```
 
-Hãy thiết kế:
+Design:
 
-1. `Account` có `@Id` được sinh độc lập.
-2. `AccountSettings` có `@Id Long id`, `@OneToOne @MapsId @JoinColumn(name = "account_id")`.
-3. `Account.settings` dùng `@OneToOne(mappedBy = "account")`.
-4. Helper tạo settings phải cập nhật cả `account.settings` và `settings.account`.
-5. Xác định cascade nào phù hợp và quy tắc xóa khi account bị xóa.
+1. `Account` has an independently generated `@Id`.
+2. `AccountSettings` has `@Id Long id`, `@OneToOne @MapsId @JoinColumn(name = "account_id")`.
+3. `Account.settings` uses `@OneToOne(mappedBy = "account")`.
+4. The helper creating settings must update both `account.settings` and `settings.account`.
+5. Decide which cascades fit and the deletion rule when an account is deleted.
 
-### Bài tập D: tìm lỗi trong quan hệ hai hướng
+### Exercise D: Find the Bug in a Bidirectional Relationship
 
 ```java
 class User {
@@ -1051,70 +1051,70 @@ class Profile {
 }
 ```
 
-**Câu hỏi:** Đây có thật sự là một association hai hướng thống nhất không?
+**Question:** Is this truly a single unified bidirectional association?
 
-**Giải thích:** Chưa. Hai field sở hữu hai FK khác nhau. Hãy quyết định FK nào là nguồn lưu quan hệ, giữ `@JoinColumn` ở phía owning và dùng `mappedBy` ở phía còn lại. Đồng thời bảo đảm unique constraint cho FK và viết helper đồng bộ hai tham chiếu.
+**Explanation:** Not yet. The two fields own two different FKs. Decide which FK is the source of truth for the relationship, keep `@JoinColumn` on the owning side, and use `mappedBy` on the other side. Also ensure a unique constraint on the FK and write helpers synchronizing both references.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. Đặc điểm xác định owning side trong một-một dùng FK là gì?**
+**1. What characterizes the owning side in an FK-based one-to-one relationship?**
 
-Thường là phía có bảng chứa foreign key và khai báo `@JoinColumn`, không có `mappedBy`. Phía inverse khai báo `mappedBy`.
+Usually the side whose table holds the foreign key and declares `@JoinColumn`, without `mappedBy`. The inverse side declares `mappedBy`.
 
-**2. `mappedBy = "account"` trỏ đến tên cột `account_id` hay field `account`?**
+**2. Does `mappedBy = "account"` point to the `account_id` column name or the `account` field?**
 
-Nó trỏ đến **tên thuộc tính Java** của association ở phía owning, trong ví dụ là `AccountProfile.account`.
+It points to the **Java property name** of the association on the owning side, which is `AccountProfile.account` in the example.
 
-**3. Có thể đặt `CascadeType.ALL` ở inverse side không?**
+**3. Can `CascadeType.ALL` be placed on the inverse side?**
 
-Có thể khi phù hợp với vòng đời. Cascade điều phối hành động persistence, không quyết định bên nào sở hữu FK.
+Yes, when appropriate for the lifecycle. Cascade coordinates persistence actions; it does not decide which side owns the FK.
 
-**4. Nếu chỉ gán `Account.profile` thì database có chắc lưu `account_profiles.account_id` không?**
+**4. If only `Account.profile` is assigned, is the database guaranteed to save `account_profiles.account_id`?**
 
-Không. Phía owning `AccountProfile.account` phải được thiết lập đúng; code cần đồng bộ cả hai hướng của object graph.
+No. The owning side `AccountProfile.account` must be set properly; code should synchronize both directions of the object graph.
 
-**5. Một-một có cần `UNIQUE` trên foreign key không?**
+**5. Does one-to-one require `UNIQUE` on the foreign key?**
 
-Với FK trực tiếp, cần ràng buộc uniqueness tương ứng để database không cho hai hàng owner trỏ tới một target. Với shared PK, khóa chính tự bảo đảm uniqueness.
+With a direct FK, an appropriate uniqueness constraint is required so the database does not allow two owner rows to point to one target. With a shared PK, the primary key itself guarantees uniqueness.
 
-**6. Một profile bắt buộc có account, account có nhất thiết phải có profile không?**
+**6. If a profile must have an account, must an account necessarily have a profile?**
 
-Không. `AccountProfile.account` có thể `optional = false` và FK `NOT NULL`, trong khi `Account.profile` vẫn là nullable/optional.
+No. `AccountProfile.account` can be `optional = false` and the FK `NOT NULL`, while `Account.profile` remains nullable/optional.
 
-**7. Shared primary key dùng `@MapsId` thì owning side là ai?**
+**7. In a shared primary key using `@MapsId`, which side is the owning side?**
 
-Thông thường phía entity phụ thuộc có `@OneToOne @MapsId @JoinColumn`, ví dụ `AccountProfile.account`. Phía `Account.profile` dùng `mappedBy`.
+Typically the dependent entity side with `@OneToOne @MapsId @JoinColumn`, such as `AccountProfile.account`. The `Account.profile` side uses `mappedBy`.
 
-**8. `@MapsId` và `mappedBy` khác nhau ra sao?**
+**8. How do `@MapsId` and `mappedBy` differ?**
 
-`@MapsId` nói về ID của dependent lấy từ association; `mappedBy` xác định chiều nghịch của cùng một quan hệ hai hướng.
+`@MapsId` specifies that the dependent's ID is derived from the association; `mappedBy` identifies the inverse side of the same bidirectional relationship.
 
-**9. Vì sao `FetchType.LAZY` ở inverse one-to-one có thể không trì hoãn truy vấn?**
+**9. Why might `FetchType.LAZY` on an inverse one-to-one fail to defer queries?**
 
-Vì hàng phía inverse có thể không chứa foreign key để biết target có tồn tại; provider đôi khi cần truy vấn bổ sung hoặc kỹ thuật enhancement.
+Because the inverse row may not contain a foreign key indicating whether the target exists; the provider sometimes needs an extra query or enhancement techniques.
 
-**10. Nếu chuyển FK từ profile sang account, chỉ đổi annotation là đủ không?**
+**10. If moving the FK from profile to account, is changing annotations alone enough?**
 
-Không. Phải thay schema/migration, chuyển dữ liệu và áp dụng FK/unique constraints theo hướng mới.
+No. You must alter the schema/migration, migrate data, and apply FK/unique constraints in the new direction.
 
-**11. Có thể dùng `@JoinTable` cho một-một hai hướng không?**
+**11. Can `@JoinTable` be used for a bidirectional one-to-one?**
 
-Có. Owning side định nghĩa `@JoinTable`, phía kia dùng `mappedBy`. Cần constraint trên join table để giữ cardinality một-một.
+Yes. The owning side defines `@JoinTable`, and the other side uses `mappedBy`. Constraints on the join table are required to maintain one-to-one cardinality.
 
-**12. Vì sao không nên dùng `CascadeType.REMOVE` từ Employee tới ParkingSpace?**
+**12. Why should you avoid `CascadeType.REMOVE` from Employee to ParkingSpace?**
 
-Vì parking space là resource có vòng đời độc lập; xóa employee không đồng nghĩa xóa resource đó.
+Because parking space is a resource with an independent lifecycle; deleting an employee does not mean deleting that resource.
 
-## 18. Tóm tắt những nguyên tắc quyết định
+## 18. Summary of Decision Principles
 
-Khi thiết kế quan hệ một-một hai hướng, hãy bắt đầu từ **quy tắc nghiệp vụ và schema quan hệ**:
+When designing a bidirectional one-to-one relationship, start from **business rules and relational schema**:
 
-1. Quyết định bảng nào chứa foreign key (hoặc có dùng shared primary key/join table không).
-2. Đặt `@OneToOne` với `@JoinColumn`/`@JoinTable` và các ràng buộc thích hợp tại **owning side**.
-3. Đặt `@OneToOne(mappedBy = "tênThuộcTínhOwning")` tại **inverse side**.
-4. Bảo đảm uniqueness, nullability và foreign-key constraints ở database phản ánh cardinality thật sự.
-5. Dùng helper method để cập nhật **cả hai hướng trong Java**, vì JPA không tự giữ object graph luôn nhất quán.
-6. Xác định cascade và `orphanRemoval` theo **vòng đời nghiệp vụ**, độc lập với việc chọn owning side.
-7. Đánh giá fetching, transaction, concurrency và migration theo schema/provider thực tế.
+1. Decide which table holds the foreign key (or whether to use a shared primary key/join table).
+2. Place `@OneToOne` with `@JoinColumn`/`@JoinTable` and appropriate constraints on the **owning side**.
+3. Place `@OneToOne(mappedBy = "owningPropertyName")` on the **inverse side**.
+4. Ensure uniqueness, nullability, and foreign-key constraints in the database reflect true cardinality.
+5. Use helper methods to update **both directions in Java**, since JPA does not automatically keep the object graph consistent.
+6. Determine cascade and `orphanRemoval` based on **business lifecycle**, independent of choosing the owning side.
+7. Evaluate fetching, transactions, concurrency, and migrations according to the actual schema/provider.
 
-**Ý chính cần nhớ:** Trong JPA, owning side là phía chịu trách nhiệm **lưu liên kết quan hệ**, còn inverse side cung cấp **đường điều hướng ngược**. Với một-một hai hướng, việc chọn đúng phía sở hữu ngay từ lúc thiết kế giúp tránh hai khóa ngoại cạnh tranh, đảm bảo cập nhật đúng cột, duy trì cardinality và giữ mô hình Java phù hợp với dữ liệu quan hệ.
+**Key point to remember:** In JPA, the owning side is the side responsible for **persisting the relationship link**, while the inverse side provides **reverse navigation**. For a bidirectional one-to-one, choosing the right owning side at design time prevents competing foreign keys, ensures the right column gets updated, maintains cardinality, and keeps the Java model aligned with relational data.

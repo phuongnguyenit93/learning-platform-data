@@ -1,38 +1,38 @@
-# Không để tuần tự hóa, debugger, log hoặc toString vô tình tải cả đồ thị
+# Preventing Serialization, Debuggers, Logs, or toString from Inadvertently Loading the Entire Graph
 
-## 1. Vì sao một dòng log có thể phát ra hàng chục câu SQL?
+## 1. Why Can One Log Line Emit Dozens of SQL Statements?
 
-Hibernate ORM thường dùng lazy loading để chỉ tải association khi ứng dụng thực sự cần dữ liệu. Một entity có thể chứa proxy hoặc persistent collection thay vì toàn bộ object graph ngay khi được truy vấn.
+Hibernate ORM typically uses lazy loading so associations are loaded only when the application genuinely needs the data. An entity may hold proxies or persistent collections instead of the entire object graph immediately upon querying.
 
-Ví dụ:
+Example:
 
 ```java
 Department department = session.find(Department.class, 10L);
 
-// Collection employees có thể vẫn chưa được khởi tạo.
+// The employees collection may still be uninitialized.
 log.debug("Department: {}", department);
 ```
 
-Nếu `Department.toString()` duyệt qua `employees`, dòng log có thể khởi tạo collection. Nếu mỗi Employee lại tham chiếu Department, Project hoặc Task, việc in object có thể tiếp tục đi sâu vào graph.
+If `Department.toString()` iterates `employees`, the log line can initialize the collection. If each Employee in turn references Department, Project, or Task, printing the object can continue traversing deeper into the graph.
 
-Những tác nhân tưởng như chỉ để quan sát dữ liệu cũng có thể kích hoạt getter:
+Actors that seem purely observational can also invoke getters:
 
-- Java serialization hoặc serializer JSON.
-- Jackson khi chuyển entity thành response.
-- Debugger hiển thị object, mở cây thuộc tính hoặc evaluate expression.
-- Logger định dạng message và gọi `toString()`.
-- Lombok tạo `toString()`, `equals()` hoặc `hashCode()` từ các field.
-- IDE, template engine hoặc thư viện mapping tự introspect bean.
+- Java serialization or JSON serializers.
+- Jackson converting an entity into a response.
+- A debugger displaying an object, expanding property trees, or evaluating expressions.
+- A logger formatting messages and calling `toString()`.
+- Lombok generating `toString()`, `equals()`, or `hashCode()` from fields.
+- IDEs, template engines, or mapping libraries auto-introspecting beans.
 
-Hệ quả có thể là N+1 SELECT, tải cả đồ thị, `LazyInitializationException`, `StackOverflowError`, tăng bộ nhớ/độ trễ và lộ dữ liệu trong log hoặc JSON.
+Consequences can include N+1 SELECTs, loading the entire graph, `LazyInitializationException`, `StackOverflowError`, increased memory/latency, and data leaks in logs or JSON.
 
-Mục tiêu là giữ việc quan sát entity **không làm thay đổi hành vi tải dữ liệu ngoài ý muốn**. Cần hiểu proxy và enhancement hoạt động ra sao, những thao tác nào kích hoạt lazy loading, cách thiết kế toString/logging/DTO và cách kiểm chứng SQL thực tế.
+The goal is to ensure observing an entity **does not unintentionally alter data-loading behavior**. You need to understand how proxies and enhancement work, which operations trigger lazy loading, how to design `toString`/logging/DTOs, and how to verify actual SQL.
 
-## 2. Lazy proxy và persistent collection hoạt động thế nào?
+## 2. How Do Lazy Proxies and Persistent Collections Work?
 
-### 2.1. Proxy cho association to-one
+### 2.1. Proxies for To-One Associations
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -48,34 +48,34 @@ public class Employee {
 }
 ```
 
-Khi tải Employee, Hibernate có thể gán một proxy cho Department. Proxy giữ định danh cần thiết và trì hoãn việc tải state của Department đến khi ứng dụng truy cập thuộc tính cần dữ liệu.
+When loading Employee, Hibernate can assign a proxy to Department. The proxy holds the needed identifier and defers loading Department's state until the application accesses an attribute needing data.
 
 ```text
-Employee#501 được tải
+Employee#501 loaded
         |
         +-- id = 501
         +-- fullName = "An"
         +-- department = proxy Department#10
                                   |
-                                  | truy cập thuộc tính cần initialize
+                                  | access attribute needing initialization
                                   v
                            SELECT departments ...
 ```
 
-Không phải mọi method gọi trên proxy đều nhất thiết khởi tạo target. Một số thao tác lấy identifier có thể được Hibernate xử lý mà không tải toàn bộ entity, tùy proxy, access strategy và phiên bản. **Không giả định getter ID luôn miễn phí SQL nếu chưa kiểm chứng mapping cụ thể.**
+Not every method called on a proxy necessarily initializes the target. Certain operations retrieving the identifier can be served by Hibernate without loading the whole entity, depending on proxy, access strategy, and version. **Do not assume ID getters are always SQL-free without verifying the specific mapping.**
 
-### 2.2. Persistent collection cho to-many
+### 2.2. Persistent Collections for To-Many
 
-Với:
+With:
 
 ```java
 @OneToMany(mappedBy = "department", fetch = FetchType.LAZY)
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Hibernate thường quản lý collection bằng một wrapper như persistent collection. Wrapper theo dõi trạng thái initialized và phối hợp tải dữ liệu khi collection được truy cập.
+Hibernate typically manages the collection via a wrapper such as a persistent collection. The wrapper tracks initialized state and coordinates loading data when the collection is accessed.
 
-Những thao tác thường làm collection khởi tạo:
+Operations that usually initialize the collection:
 
 ```java
 department.getEmployees().size();
@@ -85,23 +85,23 @@ department.getEmployees().get(0);
 department.getEmployees().stream().count();
 ```
 
-Chi tiết có thể khác với extra-lazy collection hoặc mapping cụ thể. Quy tắc thực tế: khi cần nội dung collection, Hibernate thường phải tải collection hoặc thực hiện truy vấn tương ứng.
+Details may differ for extra-lazy collections or specific mappings. Practical rule: when collection contents are needed, Hibernate typically must load the collection or execute an equivalent query.
 
-### 2.3. Bytecode enhancement và lazy attribute
+### 2.3. Bytecode Enhancement and Lazy Attributes
 
-Hibernate có thể dùng bytecode enhancement để chèn logic theo dõi field access, dirty tracking và lazy attribute loading. Với enhancement, một số thuộc tính lazy có thể được nạp khi field được truy cập mà không cần proxy subclass theo cách truyền thống.
+Hibernate can use bytecode enhancement to inject logic tracking field access, dirty tracking, and lazy attribute loading. With enhancement, certain lazy attributes can be loaded when fields are accessed without needing traditional subclass proxies.
 
-Enhancement không làm serializer, debugger hay logger trở nên vô hại. Khi công cụ đọc thuộc tính được intercept, Hibernate vẫn có thể thực hiện load. Proxy và enhancement khác nhau ở cách phát hiện access, nhưng **việc quan sát giá trị lazy vẫn có thể kích hoạt database I/O**.
+Enhancement does not render serializers, debuggers, or loggers harmless. When a tool reads an intercepted attribute, Hibernate can still execute a load. Proxies and enhancement differ in how access is detected, yet **observing lazy values can still trigger database I/O**.
 
-### 2.4. LAZY không phải cam kết “không có SQL”
+### 2.4. LAZY Is Not a "Zero SQL" Guarantee
 
-`FetchType.LAZY` cho phép provider trì hoãn việc nạp dữ liệu. Nó không có nghĩa getter không bao giờ phát SQL, collection có thể được đọc sau khi Session đóng, serializer sẽ bỏ qua association, hay debugger có thể mở object graph mà không tác động Hibernate.
+`FetchType.LAZY` permits the provider to defer loading data. It does not mean getters never emit SQL, collections can be read after the Session closes, serializers will skip associations, or debuggers can expand object graphs without affecting Hibernate.
 
-Hãy coi proxy và persistent collection là **đối tượng có hành vi**, không phải POJO đã chứa sẵn toàn bộ dữ liệu.
+Treat proxies and persistent collections as **objects with behavior**, not POJOs already holding all data.
 
-## 3. Đồ thị entity hai chiều có thể tự gọi đệ quy
+## 3. Bidirectional Entity Graphs Can Recurse on Themselves
 
-Ví dụ Department:
+Department example:
 
 ```java
 @Entity
@@ -147,7 +147,7 @@ public class Employee {
 }
 ```
 
-Khi gọi `System.out.println(department)`, chuỗi lời gọi có thể thành:
+When calling `System.out.println(department)`, the call chain can become:
 
 ```text
 Department.toString()
@@ -158,13 +158,13 @@ Department.toString()
                   -> ...
 ```
 
-Ngoài việc khởi tạo collection, chuỗi này có thể lặp vô hạn và gây `StackOverflowError`. Nếu proxy gọi getter dẫn tới truy vấn, việc in object còn có thể kéo theo SQL.
+Beyond initializing collections, this chain can loop infinitely and throw `StackOverflowError`. If proxies invoke getters leading to queries, printing the object can also drag along SQL.
 
-**Không đưa association hai chiều vào `toString()` của entity.** Một cách an toàn hơn là chỉ hiển thị identifier và vài scalar field có ý nghĩa.
+**Do not include bidirectional associations in an entity's `toString()`.** A safer approach is displaying only the identifier and a few meaningful scalar fields.
 
-## 4. Thiết kế toString() an toàn cho entity
+## 4. Designing a Safe toString() for Entities
 
-`toString()` dành cho entity thường phục vụ log/debug ngắn gọn, không phải xuất toàn bộ object graph.
+An entity `toString()` typically serves concise logging/debugging, not exporting the entire object graph.
 
 ```java
 @Entity
@@ -189,28 +189,28 @@ public class Department {
 }
 ```
 
-Ví dụ chỉ sử dụng scalar field trên instance. Nó không gọi getter của association, không duyệt collection và không phụ thuộc Session còn mở.
+The example uses only scalar fields on the instance. It does not invoke association getters, iterate collections, or depend on an open Session.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ đưa vào `toString()` scalar field nhỏ, không nhạy cảm và không lazy.
-- Không đưa collection, to-one association hoặc entity tham chiếu vào chuỗi.
-- Không gọi method tiện ích có thể duyệt graph.
-- Tránh in BLOB, JSON document hoặc text dài.
-- Không in password, token, secret, payment data hoặc dữ liệu cá nhân không cần thiết.
-- Không giả định identifier luôn có; entity transient có thể chưa được gán ID.
+- Include only small, non-sensitive, non-lazy scalar fields in `toString()`.
+- Do not include collections, to-one associations, or referenced entities in the string.
+- Do not call utility methods that may traverse the graph.
+- Avoid printing BLOBs, JSON documents, or long text.
+- Do not print passwords, tokens, secrets, payment data, or unnecessary personal data.
+- Do not assume the identifier is always present; transient entities may not have an assigned ID yet.
 
-### Có nên gọi getter ID trong toString()?
+### Should You Call the ID Getter Inside toString()?
 
-Với nhiều mapping, identifier có thể lấy từ proxy mà không initialize target, nhưng hành vi phụ thuộc proxy, access strategy và provider. Nếu cần bảo đảm `toString()` không phát SQL, hãy dùng cách biểu diễn identifier đã được kiểm chứng với mapping/version thực tế. Không truy cập association chỉ để in tên entity liên quan.
+With many mappings, the identifier can be read from a proxy without initializing the target, yet behavior depends on proxy, access strategy, and provider. If you need to ensure `toString()` emits no SQL, use an identifier representation verified against your actual mapping/version. Do not access associations merely to print a related entity's name.
 
-## 5. Lombok @Data và @ToString có thể vô tình duyệt association
+## 5. Lombok @Data and @ToString Can Inadvertently Traverse Associations
 
-`@Data` thường tạo getter/setter, `toString()`, `equals()`, `hashCode()` và constructor theo quy tắc Lombok. Các method sinh có thể bao gồm association fields. Nếu entity có collection lazy hoặc quan hệ hai chiều, gọi chúng có thể initialize association, truy cập proxy hoặc đệ quy.
+`@Data` typically generates getters/setters, `toString()`, `equals()`, `hashCode()`, and constructors per Lombok rules. Generated methods may include association fields. If an entity has lazy collections or bidirectional relationships, calling them can initialize associations, access proxies, or recurse.
 
-Không nên đặt `@Data` mặc định lên entity Hibernate.
+Do not place `@Data` by default on Hibernate entities.
 
-### 5.1. Dùng explicit inclusion cho toString
+### 5.1. Use Explicit Inclusion for toString
 
 ```java
 import lombok.ToString;
@@ -234,17 +234,17 @@ public class Department {
 }
 ```
 
-`onlyExplicitlyIncluded = true` chỉ đưa field/method có `@ToString.Include` vào chuỗi. Đây là allow-list rõ ràng hơn so với include tất cả rồi nhớ exclude từng association.
+`onlyExplicitlyIncluded = true` puts only fields/methods annotated with `@ToString.Include` into the string. This is a clearer allow-list than including everything and remembering to exclude each association.
 
-Một cách khác là `@ToString.Exclude` trên association, nhưng explicit inclusion thường dễ kiểm soát khi entity có nhiều field.
+Another approach is `@ToString.Exclude` on associations, though explicit inclusion is usually easier to control when an entity has many fields.
 
-### 5.2. @EqualsAndHashCode cũng cần cẩn thận
+### 5.2. Be Careful with @EqualsAndHashCode as Well
 
-`equals()` và `hashCode()` có thể được gọi khi thêm entity vào `HashSet`, dùng làm key `HashMap`, so sánh entity hoặc framework kiểm tra equality. Nếu method sinh tự động duyệt association, nó có thể initialize lazy state hoặc gây vòng lặp.
+`equals()` and `hashCode()` can be called when adding entities to a `HashSet`, using them as `HashMap` keys, comparing entities, or when frameworks check equality. If auto-generated methods traverse associations, they can initialize lazy state or cause loops.
 
-Hash code cũng nguy hiểm nếu field tham gia hash thay đổi sau khi object đã nằm trong hash collection. Hãy xác định equality strategy phù hợp entity identity; không dùng toàn bộ quan hệ làm equality chỉ vì Lombok có thể sinh code.
+Hash codes are also dangerous if fields participating in hashing change after the object is placed in a hash collection. Define an equality strategy fitting entity identity; do not use entire relationships for equality just because Lombok can generate the code.
 
-### 5.3. Một cấu hình Lombok thận trọng
+### 5.3. A Cautious Lombok Configuration
 
 ```java
 @Getter
@@ -267,44 +267,44 @@ public class Department {
 }
 ```
 
-Đây chỉ là ví dụ allow-list field, **không phải equality strategy phổ quát**. Với ID generated, hai entity transient có `id = null` có thể bị coi bằng nhau nếu chỉ so sánh ID đơn giản. Cần thiết kế equals/hashCode phù hợp vòng đời transient/managed/detached và proxy semantics; nhiều dự án tự viết method để kiểm soát các trường hợp này.
+This is merely an allow-list field example, **not a universal equality strategy**. With generated IDs, two transient entities with `id = null` may be treated as equal under simple ID comparison. Design `equals`/`hashCode` for transient/managed/detached lifecycles and proxy semantics; many projects hand-write these methods to control these edge cases.
 
-## 6. Logging: phân biệt lazy initialization và eager argument evaluation
+## 6. Logging: Distinguishing Lazy Initialization and Eager Argument Evaluation
 
-Logging có hai thời điểm đáng chú ý:
+Logging has two noteworthy moments:
 
-1. Java đánh giá biểu thức truyền vào logger.
-2. Logging framework định dạng message và gọi `toString()` nếu cần.
+1. Java evaluates expressions passed to the logger.
+2. The logging framework formats the message and calls `toString()` if needed.
 
-### 6.1. String concatenation luôn được đánh giá trước
+### 6.1. String Concatenation Always Evaluates First
 
 ```java
 log.debug("Department: " + department);
 ```
 
-Java phải tạo chuỗi trước khi gọi `debug()`. Vì vậy `department.toString()` có thể được gọi **ngay cả khi DEBUG đang tắt**.
+Java must construct the string before calling `debug()`. Therefore `department.toString()` can be called **even when DEBUG is disabled**.
 
-### 6.2. Parameterized logging trì hoãn định dạng khi level tắt
+### 6.2. Parameterized Logging Defers Formatting When the Level Is Off
 
 ```java
 log.debug("Department: {}", department);
 ```
 
-Với SLF4J và backend tương thích, nếu DEBUG bị tắt, logger thường không định dạng message và không gọi `toString()` của argument. Điều này tránh chi phí định dạng.
+With SLF4J and compatible backends, if DEBUG is disabled, the logger usually skips formatting the message and avoids calling `toString()` on arguments. This avoids formatting overhead.
 
-Nhưng khi DEBUG bật, logger sẽ cần biểu diễn object và có thể gọi `toString()`. Nếu method này duyệt association, lazy loading vẫn xảy ra.
+Yet when DEBUG is enabled, the logger needs an object representation and can call `toString()`. If that method traverses associations, lazy loading still occurs.
 
-### 6.3. Argument expression vẫn chạy ngay
+### 6.3. Argument Expressions Still Run Immediately
 
 ```java
 log.debug("Employee count: {}", department.getEmployees().size());
 ```
 
-Dù DEBUG tắt, Java vẫn phải tính `department.getEmployees().size()` trước khi gọi logger. Collection có thể được khởi tạo và SQL có thể chạy.
+Even with DEBUG disabled, Java must still evaluate `department.getEmployees().size()` before calling the logger. The collection can be initialized and SQL can run.
 
-Parameterized logging **không trì hoãn việc đánh giá mọi biểu thức Java**. Nó chỉ giúp trì hoãn phần định dạng message khi logger không bật level.
+Parameterized logging **does not defer evaluating arbitrary Java expressions**. It only defers message formatting when the logger level is disabled.
 
-### 6.4. Logging an toàn hơn
+### 6.4. Safer Logging
 
 ```java
 log.debug(
@@ -314,43 +314,43 @@ log.debug(
 );
 ```
 
-Ưu tiên scalar value đã có sẵn từ command, DTO hoặc projection. Tránh truyền entity graph vào logger nếu không kiểm soát được `toString()`.
+Prefer scalar values already available from commands, DTOs, or projections. Avoid passing entity graphs to loggers if `toString()` is not controlled.
 
-Một số logging API hỗ trợ supplier/lambda để trì hoãn tạo message. Supplier chỉ trì hoãn code nằm trong lambda; nếu code đó truy cập association thì lazy loading vẫn xảy ra khi lambda được thực thi.
+Some logging APIs support suppliers/lambdas to defer message creation. A supplier only defers code inside the lambda; if that code accesses associations, lazy loading still occurs when the lambda runs.
 
-## 7. Debugger có thể gọi getter mà lập trình viên không chủ ý
+## 7. Debuggers Can Invoke Getters Without Developer Intent
 
-Nhiều IDE có tính năng tự hiển thị object:
+Many IDEs have automatic object-display features:
 
-- Evaluate `toString()` để hiện object trong Variables.
-- Tự gọi getter để tạo bean/property view.
-- Render collection bằng cách gọi size hoặc iterator.
-- Mở rộng node association trong object tree.
-- Thực thi watch expression.
+- Evaluating `toString()` to show objects in Variables.
+- Automatically calling getters to build bean/property views.
+- Rendering collections by calling `size` or `iterator`.
+- Expanding association nodes in object trees.
+- Evaluating watch expressions.
 
-Nếu debugger tự gọi `department.getEmployees()`, Hibernate có thể khởi tạo collection. Khi mở rộng node Employee, debugger lại hiển thị Department, tạo chuỗi truy cập sâu hơn.
+If the debugger automatically calls `department.getEmployees()`, Hibernate can initialize the collection. Expanding an Employee node shows Department again, creating a deeper access chain.
 
-Dấu hiệu:
+Signs:
 
-- Ứng dụng chạy bình thường khi không attach debugger nhưng chậm khi debug.
-- SQL xuất hiện ngay sau khi mở rộng object trong Variables.
-- Collection chuyển từ uninitialized sang initialized sau khi inspect.
-- `LazyInitializationException` xuất hiện khi IDE gọi getter trên detached proxy.
+- The application runs normally without a debugger attached, yet slows down while debugging.
+- SQL appears right after expanding an object in Variables.
+- A collection flips from uninitialized to initialized after inspection.
+- `LazyInitializationException` appears when the IDE calls a getter on a detached proxy.
 
-Giảm tác động:
+Mitigation:
 
-- Tắt tùy chọn tự gọi `toString()` hoặc tự evaluate property/getter nếu IDE hỗ trợ.
-- Không mở rộng association lazy khi chỉ cần scalar field.
-- Dùng watch expression chỉ đọc ID hoặc field đã biết là loaded.
-- Không gọi `getEmployees().size()` trong Evaluate chỉ để “xem thử”.
-- Khi cần xem dữ liệu, viết query/DTO debug có phạm vi rõ ràng trong transaction.
-- Dùng SQL log để nhận biết query phát sinh lúc inspect.
+- Disable automatic `toString()` or automatic property/getter evaluation if the IDE supports it.
+- Do not expand lazy associations when only scalar fields are needed.
+- Use watch expressions reading only IDs or fields already known to be loaded.
+- Do not call `getEmployees().size()` in Evaluate just "to peek."
+- When data inspection is needed, write a narrowly scoped debug query/DTO inside the transaction.
+- Use SQL logs to spot queries emitted during inspection.
 
-Tên setting cụ thể thay đổi theo IntelliJ IDEA, Eclipse, VS Code và plugin debugger. Nguyên tắc là kiểm soát **automatic property evaluation** và tránh mở rộng lazy object graph ngoài ý muốn.
+Exact setting names vary across IntelliJ IDEA, Eclipse, VS Code, and debugger plugins. The principle is controlling **automatic property evaluation** and avoiding unintentional expansion of lazy object graphs.
 
-## 8. Java serialization: entity không phải wire format
+## 8. Java Serialization: Entities Are Not a Wire Format
 
-Java serialization dùng object graph traversal để ghi trạng thái đối tượng vào stream. Nếu entity tham chiếu collection, collection tham chiếu child, child lại tham chiếu parent, serializer có thể đi qua toàn bộ graph.
+Java serialization uses object graph traversal to write object state to a stream. If an entity references a collection, the collection references children, and children reference the parent back, the serializer can walk the entire graph.
 
 ```java
 try (ObjectOutputStream out =
@@ -359,35 +359,35 @@ try (ObjectOutputStream out =
 }
 ```
 
-Hành vi phụ thuộc entity/association có implement `Serializable` hay không, Hibernate proxy/persistent collection version, collection đã initialize chưa, Session còn mở hay đã đóng và custom serialization hooks.
+Behavior depends on whether entities/associations implement `Serializable`, Hibernate proxy/persistent collection versions, whether collections are initialized, whether the Session is open or closed, and custom serialization hooks.
 
-### Proxy detached và collection lazy
+### Detached Proxies and Lazy Collections
 
 ```java
 Department department;
 
 try (Session session = sessionFactory.openSession()) {
     department = session.find(Department.class, 10L);
-    // Không truy cập employees.
+    // Do not access employees.
 }
 
-// Session đã đóng.
+// Session is closed.
 serialize(department);
 ```
 
-Nếu serialization cố đọc collection chưa khởi tạo, Hibernate không thể tự chạy SELECT bằng Session đã đóng. Tùy proxy/collection và cơ chế serialization, thao tác có thể ném `LazyInitializationException` hoặc exception khác, ghi một biểu diễn proxy/initializer chưa có dữ liệu association, hoặc thất bại vì một thành phần không serializable. Hành vi có thể khác giữa các phiên bản.
+If serialization tries to read an uninitialized collection, Hibernate cannot run a SELECT on its own using the closed Session. Depending on proxies/collections and serialization mechanics, the operation may throw `LazyInitializationException` or another exception, serialize a proxy/initializer representation lacking association data, or fail due to a non-serializable component. Behavior can differ across versions.
 
-**Không dựa vào serialization nội bộ của proxy để trao đổi dữ liệu giữa service/process.** Java serialization của entity Hibernate không phải hợp đồng API ổn định.
+**Do not rely on internal proxy serialization to exchange data between services/processes.** Java serialization of Hibernate entities is not a stable API contract.
 
-### Vì sao không chỉ giữ Session mở trong lúc serialize?
+### Why Not Simply Keep the Session Open During Serialization?
 
-Giữ Session mở có thể khiến serialization thành công bằng cách lazy-load toàn bộ graph, nhưng có thể tạo N+1, tải dữ liệu ngoài nhu cầu, kéo dài transaction/connection và phơi bày field nội bộ. Giải pháp tốt hơn là chuyển entity sang DTO trong transaction có fetch plan rõ ràng.
+Keeping the Session open might allow serialization to succeed by lazy-loading the entire graph, yet can generate N+1, load unneeded data, hold transactions/connections longer, and expose internal fields. A better solution is mapping entities to DTOs inside a transaction with a clear fetch plan.
 
-## 9. JSON serialization và Jackson: getter là đường vào lazy loading
+## 9. JSON Serialization and Jackson: Getters Are Entry Points to Lazy Loading
 
-Jackson thường introspect bean properties và gọi getter để tạo JSON. Nếu getter trả proxy/collection lazy, serializer có thể duyệt tiếp vào object đó.
+Jackson typically introspects bean properties and calls getters to produce JSON. If a getter returns a lazy proxy/collection, the serializer can traverse further into that object.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @GetMapping("/departments/{id}")
@@ -396,7 +396,7 @@ public Department getDepartment(@PathVariable Long id) {
 }
 ```
 
-Khi Spring/Jackson serialize kết quả, graph có thể bị duyệt:
+When Spring/Jackson serializes the result, the graph can be traversed:
 
 ```text
 Department
@@ -407,7 +407,7 @@ Department
                   -> ...
 ```
 
-Rủi ro gồm lazy loading khi serialize, N+1, vòng lặp JSON, LazyInitializationException và trả quá nhiều dữ liệu không thuộc hợp đồng API.
+Risks include lazy loading during serialization, N+1, JSON cycles, LazyInitializationException, and returning excessive data outside the API contract.
 
 ### 9.1. @JsonIgnore
 
@@ -417,9 +417,9 @@ Rủi ro gồm lazy loading khi serialize, N+1, vòng lặp JSON, LazyInitializa
 private List<Employee> employees = new ArrayList<>();
 ```
 
-`@JsonIgnore` hướng Jackson bỏ qua property này. Nhưng nó không đổi fetch strategy Hibernate, không biến entity thành DTO và không ảnh hưởng debugger/logger/serializer khác. Nếu API cần employees, hãy định nghĩa response model phù hợp.
+`@JsonIgnore` instructs Jackson to skip this property. Yet it does not change Hibernate's fetch strategy, does not turn the entity into a DTO, and does not affect debuggers/loggers/other serializers. If the API needs employees, define an appropriate response model.
 
-### 9.2. @JsonManagedReference và @JsonBackReference
+### 9.2. @JsonManagedReference and @JsonBackReference
 
 ```java
 public class Department {
@@ -433,40 +433,40 @@ public class Employee {
 }
 ```
 
-Các annotation này có thể ngăn vòng lặp serialization theo cấu hình thích hợp. Tuy nhiên, **ngăn vòng lặp không đồng nghĩa ngăn lazy loading**: Jackson vẫn có thể duyệt employees và tải collection.
+These annotations can prevent serialization loops under suitable configuration. However, **preventing loops does not mean preventing lazy loading**: Jackson can still traverse `employees` and load the collection.
 
 ### 9.3. @JsonIdentityInfo
 
-Jackson có thể dùng object identity để biểu diễn tham chiếu lặp thay vì serialize cùng object vô hạn. Cách này giải quyết một phần biểu diễn cycle, nhưng không tự bảo đảm Hibernate association không được initialize.
+Jackson can use object identity to represent repeated references rather than serializing the same object infinitely. This partially addresses cycle representation, yet does not itself guarantee Hibernate associations will not be initialized.
 
-**Giải quyết vòng tham chiếu JSON và kiểm soát fetch plan là hai vấn đề riêng.**
+**Solving JSON circular references and controlling fetch plans are two separate concerns.**
 
-## 10. Hibernate module cho Jackson không thay thế DTO
+## 10. Hibernate Module for Jackson Does Not Replace DTOs
 
-Jackson có module tích hợp Hibernate theo phiên bản (ví dụ module dành cho Hibernate 6). Module có thể hiểu proxy/persistent collection và cung cấp tùy chọn serialize proxy chưa khởi tạo theo cách phù hợp.
+Jackson has versioned Hibernate integration modules (for instance, a module for Hibernate 6). The module understands proxies/persistent collections and offers options to serialize uninitialized proxies accordingly.
 
-Một số tùy chọn có thể ảnh hưởng:
+Some options can affect:
 
-- Có ép tải lazy property khi serialize hay không.
-- Có serialize identifier của proxy chưa initialize hay không.
-- Cách xử lý persistent collection và Hibernate proxy.
-- Cách xử lý entity đã detached.
+- Whether to force-load lazy properties during serialization.
+- Whether to serialize identifiers of uninitialized proxies.
+- How persistent collections and Hibernate proxies are handled.
+- How detached entities are handled.
 
-Tên class/package và tùy chọn thay đổi theo phiên bản Jackson Hibernate module; chọn module khớp Hibernate major version.
+Class/package names and options vary across Jackson Hibernate module versions; choose the module matching your Hibernate major version.
 
-### Cẩn thận với FORCE_LAZY_LOADING
+### Be Careful with FORCE_LAZY_LOADING
 
-Nếu cấu hình buộc module tải lazy property trong serialization, serializer có thể phát SQL và tải graph. Điều này biến quá trình render response thành nơi thực hiện truy vấn ngầm.
+If configured to force loading lazy properties during serialization, the serializer can emit SQL and load the graph. This turns response rendering into a source of implicit queries.
 
-Không bật force lazy loading chỉ để tránh lỗi detached proxy mà không đo số query và phạm vi dữ liệu.
+Do not enable force lazy loading just to avoid detached proxy errors without measuring query counts and data scope.
 
-### Serialize identifier thay vì tải proxy
+### Serializing Identifiers Instead of Loading Proxies
 
-Một số cấu hình module có thể biểu diễn proxy chưa initialize bằng identifier. Điều này hữu ích trong một số response, nhưng cấu trúc JSON có thể khác entity đã initialize; không bảo đảm mọi association được biểu diễn đồng nhất; không thay thế DTO và không giải quyết field nhạy cảm.
+Some module configurations can represent an uninitialized proxy by its identifier. This helps in certain responses, yet the JSON structure can differ from an initialized entity; does not guarantee all associations are represented uniformly; does not replace DTOs; and does not address sensitive fields.
 
-## 11. DTO là ranh giới an toàn giữa entity và API
+## 11. DTOs Are a Safe Boundary Between Entities and APIs
 
-Một cách chắc chắn để serializer không đi qua entity graph là **không trả entity Hibernate trực tiếp ra ngoài service/controller**.
+A reliable way to stop serializers from walking entity graphs is **never returning Hibernate entities directly outside services/controllers**.
 
 Entity:
 
@@ -499,7 +499,7 @@ public record EmployeeSummary(
 ) {}
 ```
 
-Map trong transaction:
+Mapping inside the transaction:
 
 ```java
 @Transactional(readOnly = true)
@@ -524,17 +524,17 @@ public DepartmentResponse getDepartment(long id) {
 }
 ```
 
-Ví dụ cố ý truy cập collection trong transaction. Fetch plan phải phù hợp số Department/Employee; nếu chỉ một Department, JOIN fetch hoặc entity graph có thể hợp lý. Nếu nhiều Department, BATCH/SUBSELECT hoặc DTO projection có thể tốt hơn.
+The example intentionally accesses the collection inside the transaction. The fetch plan must match the number of Departments/Employees; if only one Department, JOIN fetch or entity graph may be reasonable. If many Departments, BATCH/SUBSELECT or DTO projection may be better.
 
-Khi method trả về, response chỉ chứa scalar và DTO Java thông thường. Jackson không còn cần đi qua Hibernate proxy để tạo JSON.
+When the method returns, the response holds only scalars and plain Java DTOs. Jackson no longer has to walk through Hibernate proxies to build JSON.
 
-### DTO không tự làm query nhanh
+### DTOs Do Not Automatically Make Queries Fast
 
-Nếu mapper gọi getter trên collection LAZY của 100 entity, vẫn có thể tạo N+1 trước khi DTO được tạo. DTO bảo vệ **ranh giới serialization**, nhưng cần fetch plan đúng ở tầng đọc dữ liệu.
+If a mapper invokes getters on a LAZY collection across 100 entities, it can still produce N+1 before the DTO is constructed. DTOs protect the **serialization boundary**, yet still need the right fetch plan in the data-reading layer.
 
-## 12. DTO projection trực tiếp từ query
+## 12. Direct DTO Projections from Queries
 
-Nếu API chỉ cần một số field, có thể tránh hydrate entity graph:
+If an API only needs a few fields, you can avoid hydrating an entity graph:
 
 ```java
 public record DepartmentRow(
@@ -554,11 +554,11 @@ List<DepartmentRow> rows = entityManager.createQuery(
 ).getResultList();
 ```
 
-Projection trả dữ liệu cần thiết, không mang collection lazy của entity ra ngoài. Nếu cần employee summary, có thể viết query riêng lấy employee rows cho tập department IDs, DTO query có join/aggregate hoặc chia batch theo ID.
+The projection returns only needed data and carries no lazy entity collections outward. If employee summaries are needed, you can write a separate query fetching employee rows for the set of department IDs, a DTO query with join/aggregate, or batch by ID.
 
-## 13. Explicit fetch plan: chỉ tải thứ API thực sự cần
+## 13. Explicit Fetch Plans: Load Only What the API Truly Needs
 
-### 13.1. JOIN FETCH cho một owner
+### 13.1. JOIN FETCH for One Owner
 
 ```java
 Department department = entityManager.createQuery(
@@ -572,7 +572,7 @@ Department department = entityManager.createQuery(
 .getSingleResult();
 ```
 
-Phù hợp khi một Department và collection cần được tải cùng nhau. Cần lưu ý số lượng child và các collection khác.
+Fits when one Department and its collection need to be loaded together. Watch child counts and other collections.
 
 ### 13.2. EntityGraph
 
@@ -588,33 +588,33 @@ Department department = entityManager.find(
 );
 ```
 
-EntityGraph biểu đạt association cần fetch theo use case. Provider quyết định SQL shape; không giả định EntityGraph luôn tương đương JOIN FETCH.
+EntityGraph expresses associations to fetch per use case. The provider decides the SQL shape; do not assume EntityGraph is always equivalent to JOIN FETCH.
 
-### 13.3. Batch/subselect cho nhiều owner
+### 13.3. Batch/Subselect for Multiple Owners
 
-Nếu trang cần collection của nhiều owner, cân nhắc `@BatchSize` hoặc `@Fetch(FetchMode.SUBSELECT)` khi nhóm owner và tỷ lệ collection cần dùng phù hợp. Nếu chỉ cần subset field, DTO projection thường rõ ràng hơn.
+If a page needs collections for many owners, consider `@BatchSize` or `@Fetch(FetchMode.SUBSELECT)` when the owner group size and proportion of used collections fit. If only a subset of fields is needed, DTO projections are usually clearer.
 
-### 13.4. Không dùng EAGER để chữa lỗi serialize
+### 13.4. Do Not Use EAGER to Fix Serialization Errors
 
-Đổi collection sang EAGER có thể làm graph lớn hơn được tải trong nhiều use case, tăng query và memory. Chọn fetch plan ở query/service boundary, không biến mọi association thành eager chỉ để Jackson không gặp lazy proxy.
+Changing a collection to EAGER can load larger graphs in many use cases, increasing queries and memory. Choose fetch plans at the query/service boundary; do not turn every association eager just so Jackson avoids lazy proxies.
 
-## 14. Không dùng OSIV như cách bảo đảm serialize an toàn
+## 14. Do Not Use OSIV as a Way to Make Serialization Safe
 
-Open Session in View (OSIV) có thể giữ Session mở trong suốt request web. Điều đó khiến lazy getter trong lúc Jackson serialize có thể truy cập database.
+Open Session in View (OSIV) can keep the Session open throughout a web request. That allows lazy getters during Jackson serialization to query the database.
 
-Nhưng OSIV không làm serialization miễn phí:
+Yet OSIV does not make serialization free:
 
-- SQL có thể phát ở giai đoạn render response.
-- N+1 khó phát hiện hơn vì không nằm trong service method.
-- Transaction nghiệp vụ có thể đã kết thúc nhưng Session vẫn mở.
-- Response latency phụ thuộc truy vấn phát sinh khi serialize.
-- Dữ liệu có thể được đọc ở thời điểm khác với các bước nghiệp vụ trước đó.
+- SQL can be emitted during response rendering.
+- N+1 becomes harder to detect because it sits outside service methods.
+- The business transaction may have ended while the Session remains open.
+- Response latency depends on queries emitted during serialization.
+- Data can be read at a different point in time from earlier business steps.
 
-OSIV là lựa chọn kiến trúc có trade-off, không phải giải pháp cho việc trả entity trực tiếp. DTO và fetch plan rõ ràng giúp kiểm soát API tốt hơn.
+OSIV is an architectural choice with trade-offs, not a solution for returning entities directly. DTOs and explicit fetch plans give better API control.
 
-## 15. Serialization có thể làm lộ dữ liệu không nên công khai
+## 15. Serialization Can Expose Data That Should Not Be Public
 
-Entity thường có field phục vụ persistence:
+Entities often hold persistence-oriented fields:
 
 ```java
 @Entity
@@ -630,15 +630,15 @@ public class UserAccount {
 }
 ```
 
-Trả entity này trực tiếp từ controller có nguy cơ serialize password hash, reset token, login sessions hoặc field audit không thuộc quyền caller.
+Returning this entity directly from a controller risks serializing `passwordHash`, `resetToken`, `loginSessions`, or audit fields outside the caller's permissions.
 
-`@JsonIgnore` có thể giảm nguy cơ ở một property, nhưng allow-list DTO an toàn hơn vì response chỉ chứa những field được thiết kế để công khai.
+`@JsonIgnore` can reduce risk on one property, yet an allow-list DTO is safer because the response contains only fields designed to be exposed.
 
-**Không dùng entity làm hợp đồng API chỉ vì Jackson có thể serialize nó.** Schema database và schema response có vòng đời, quyền truy cập và yêu cầu tương thích khác nhau.
+**Do not use entities as API contracts just because Jackson can serialize them.** Database schemas and response schemas have different lifecycles, access rights, and compatibility requirements.
 
-## 16. equals() và hashCode() cũng có thể tải graph
+## 16. equals() and hashCode() Can Also Load the Graph
 
-Không chỉ `toString()` mới nguy hiểm:
+It is not only `toString()` that is dangerous:
 
 ```java
 @Override
@@ -653,41 +653,41 @@ public boolean equals(Object other) {
 }
 ```
 
-So sánh hai collection có thể khởi tạo collection lazy, so sánh từng Employee, truy cập Department ngược lại và tạo recursion hoặc query phát sinh.
+Comparing two collections can initialize lazy collections, compare each Employee, access Department back, and cause recursion or extra queries.
 
-`hashCode()` cũng nguy hiểm nếu dùng association/collection. Khi entity là key trong HashMap/HashSet, một thao tác tưởng như thuần Java có thể kích hoạt lazy loading.
+`hashCode()` is also risky if it uses associations/collections. When an entity is a key in a HashMap/HashSet, a seemingly pure Java operation can trigger lazy loading.
 
-Nguyên tắc:
+Principles:
 
-- Tránh dùng association và collection trong equals/hashCode.
-- Chọn identity strategy phù hợp entity lifecycle.
-- Cẩn thận với ID generated chưa có ở trạng thái transient.
-- Cẩn thận với proxy subclass và cách so sánh class.
-- Không để field mutable tham gia hash code khi entity đang ở trong hash collection.
-- Kiểm thử equality giữa proxy, managed, detached và transient entity.
+- Avoid associations and collections in `equals`/`hashCode`.
+- Choose an identity strategy matching the entity lifecycle.
+- Be careful with generated IDs absent in transient state.
+- Be careful with proxy subclasses and class comparison.
+- Do not let mutable fields participate in hash codes while the entity sits in a hash collection.
+- Test equality across proxy, managed, detached, and transient entities.
 
-Không có một đoạn equals/hashCode đơn giản đúng cho mọi entity. Với nhiều ứng dụng, dùng business key bất biến có uniqueness thật hoặc một chiến lược ID có xử lý transient rõ ràng.
+There is no single simple `equals`/`hashCode` snippet correct for every entity. Many applications use an immutable business key with true uniqueness, or an ID strategy that explicitly handles transient state.
 
-## 17. Các công cụ khác cũng có thể introspect entity
+## 17. Other Tools Can Also Introspect Entities
 
-Ngoài Jackson và debugger, các thư viện sau có thể gọi getter hoặc duyệt field:
+Beyond Jackson and debuggers, these libraries can call getters or traverse fields:
 
-- Bean introspection và expression language.
-- Template engine khi render object.
-- Mapping framework như ModelMapper hoặc bean copier.
-- Validation framework khi đọc property.
-- JSON/XML serializers khác.
-- Snapshot/testing assertion library.
-- Audit/change tracking utility.
-- IDE-generated watches hoặc auto display.
+- Bean introspection and expression languages.
+- Template engines rendering objects.
+- Mapping frameworks such as ModelMapper or bean copiers.
+- Validation frameworks reading properties.
+- Other JSON/XML serializers.
+- Snapshot/testing assertion libraries.
+- Audit/change tracking utilities.
+- IDE-generated watches or auto-displays.
 
-Hãy tìm các dấu hiệu: thư viện nhận entity thay vì DTO; tự khám phá properties; gọi getter/iterator/toString; getter có thể kích hoạt lazy load; SQL phát sinh tại thời điểm gọi thư viện chứ không phải query chính.
+Look for warning signs: a library accepts an entity instead of a DTO; automatically discovers properties; invokes getters/iterators/`toString`; getters can trigger lazy loads; SQL fires during the library call rather than the main query.
 
-Nếu mapper tự động copy mọi field, giới hạn mapping theo allow-list hoặc map thủ công sang DTO. Không cho thư viện khám phá toàn bộ entity graph mặc định.
+If a mapper auto-copies all fields, restrict mapping via allow-lists or map manually to DTOs. Do not let libraries explore the whole entity graph by default.
 
-## 18. Cách kiểm tra một thao tác có khởi tạo lazy state hay không
+## 18. How to Check Whether an Operation Initialized Lazy State
 
-Hibernate cung cấp helper:
+Hibernate provides a helper:
 
 ```java
 import org.hibernate.Hibernate;
@@ -696,9 +696,9 @@ boolean initialized =
     Hibernate.isInitialized(department.getEmployees());
 ```
 
-`Hibernate.isInitialized(...)` cho biết proxy/collection đã initialized hay chưa. Nó hữu ích trong test và chẩn đoán. Tuy nhiên, biểu thức `department.getEmployees()` vẫn gọi getter; với một số mapping/bytecode enhancement, cần chú ý cách lấy reference. Helper này không thay thế SQL monitoring.
+`Hibernate.isInitialized(...)` indicates whether a proxy/collection is initialized. It is useful in tests and diagnostics. However, the expression `department.getEmployees()` still invokes the getter; with certain mappings/bytecode enhancement, pay attention to how references are obtained. This helper does not replace SQL monitoring.
 
-Jakarta Persistence cũng có:
+Jakarta Persistence also has:
 
 ```java
 boolean loaded = entityManagerFactory
@@ -706,42 +706,42 @@ boolean loaded = entityManagerFactory
     .isLoaded(department, "employees");
 ```
 
-`PersistenceUnitUtil.isLoaded(entity, attributeName)` là API kiểm tra trạng thái loaded theo hợp đồng JPA. Không dùng `getEmployees().size()` để “kiểm tra đã load chưa”, vì chính thao tác ấy có thể khởi tạo collection.
+`PersistenceUnitUtil.isLoaded(entity, attributeName)` is the API for checking loaded state per the JPA contract. Do not use `getEmployees().size()` to "check whether loaded," since that operation itself can initialize the collection.
 
-### SQL log
+### SQL Logs
 
-Trong ứng dụng Spring Boot với Hibernate 6:
+In a Spring Boot app with Hibernate 6:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Bật tạm thời ở môi trường kiểm thử. Bind parameter logs có thể chứa dữ liệu nhạy cảm.
+Enable temporarily in test environments. Bind parameter logs can contain sensitive data.
 
 ### Hibernate Statistics
 
-Có thể bật statistics:
+Statistics can be enabled:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Sau đó dùng `SessionFactory.getStatistics()` để xem số entity/collection fetch và query execution theo phiên bản. Statistics có phạm vi và overhead riêng; trong test nên reset hoặc cô lập số đo giữa các kịch bản.
+Then use `SessionFactory.getStatistics()` to view entity/collection fetch counts and query executions depending on version. Statistics have their own scope and overhead; in tests, reset or isolate counts between scenarios.
 
 ### StatementInspector
 
-Hibernate cung cấp `org.hibernate.resource.jdbc.spi.StatementInspector` để quan sát SQL statement trước khi gửi JDBC. Đây là hook hữu ích trong integration test, nhưng chỉ đếm SQL không đủ xác định statement do serializer hay service phát. Có thể kết hợp correlation ID, thread context và thời điểm thực thi.
+Hibernate provides `org.hibernate.resource.jdbc.spi.StatementInspector` to observe SQL statements before they hit JDBC. This is a helpful hook in integration tests, though counting SQL alone is insufficient to tell whether a statement came from the serializer or the service. Combine with correlation IDs, thread context, and execution timing.
 
-## 19. Kiểm thử: serialize không được tạo thêm SQL ngoài dự kiến
+## 19. Testing: Serialization Must Not Emit Unexpected SQL
 
-Một test hữu ích tách ba pha:
+A useful test separates three phases:
 
-1. Tải entity theo fetch plan đã định.
-2. Chụp số SQL hoặc trạng thái collection.
-3. Serialize DTO/response và xác nhận không phát query ngoài dự kiến.
+1. Load entities per the defined fetch plan.
+2. Snapshot SQL count or collection state.
+3. Serialize DTO/response and assert no unexpected queries were emitted.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 DepartmentResponse response =
@@ -758,32 +758,32 @@ long afterSerialization =
 assertEquals(beforeSerialization, afterSerialization);
 ```
 
-Ví dụ cần điều chỉnh cho test environment: Statistics là bộ đếm cấp SessionFactory, có thể bị nhiễu nếu test chạy song song; cần reset/cô lập và không chạy query khác giữa hai mốc.
+This example needs adjustment for the test environment: Statistics is a SessionFactory-level counter and can suffer interference if tests run in parallel; reset/isolate it and execute no other queries between the two checkpoints.
 
-Nếu dự án có lý do phải serialize entity, viết test riêng với đúng ObjectMapper/module production:
+If a project has a reason to serialize an entity, write a dedicated test with the exact production ObjectMapper/modules:
 
-- Đảm bảo có lazy association chưa initialize.
-- Ghi nhận số SQL trước serialization.
-- Serialize và kiểm tra SQL phát sinh.
-- Kiểm tra JSON không chứa field nhạy cảm.
-- Thử association hai chiều để phát hiện recursion.
-- Thử detached entity để thấy hành vi khi Session đóng.
+- Ensure uninitialized lazy associations exist.
+- Record SQL count before serialization.
+- Serialize and inspect emitted SQL.
+- Verify JSON contains no sensitive fields.
+- Test bidirectional associations to catch recursion.
+- Test detached entities to observe behavior when the Session is closed.
 
-### Kiểm tra debugger
+### Checking Debuggers
 
-Debugger khó tự động hóa hơn. Trong môi trường phát triển, tắt auto toString/getter evaluation, so sánh SQL khi không inspect và khi mở node collection, không thêm watch expression có tác dụng phụ và dùng DTO/query debug riêng khi cần xem association.
+Debuggers are harder to automate. In development, disable automatic `toString`/getter evaluation, compare SQL without inspection versus expanding collection nodes, avoid watch expressions with side effects, and use dedicated debug DTOs/queries when inspecting associations.
 
-## 20. Mẫu triển khai service an toàn
+## 20. Safe Service Implementation Pattern
 
-Một service đọc dữ liệu có thể:
+A read service can:
 
-1. Chọn fetch plan.
-2. Tải entity/association trong transaction.
-3. Chuyển sang DTO với allow-list field.
-4. Trả DTO ra controller.
-5. Để Jackson serialize DTO thuần Java.
+1. Choose a fetch plan.
+2. Load entities/associations inside the transaction.
+3. Convert to a DTO with allow-listed fields.
+4. Return the DTO to the controller.
+5. Let Jackson serialize plain Java DTOs.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -825,7 +825,7 @@ public class DepartmentQueryService {
 }
 ```
 
-Đây là ví dụ cho một Department và collection cần dùng ngay. Nếu collection có thể rất lớn, đừng join fetch toàn bộ; hãy phân trang Employee bằng query riêng và trả DTO phù hợp.
+This example fits one Department and a collection needed immediately. If the collection can be very large, do not join fetch all of it; paginate Employees in a separate query and return an appropriate DTO.
 
 Controller:
 
@@ -847,19 +847,19 @@ public class DepartmentController {
 }
 ```
 
-Controller không nhận entity Hibernate; response model đã được tạo trong service. Serializer không cần gọi getter trên proxy hoặc collection wrapper.
+The controller receives no Hibernate entities; the response model was already created in the service. The serializer does not need to call getters on proxies or collection wrappers.
 
-## 21. Cẩn thận với logging trong exception handler
+## 21. Be Careful with Logging in Exception Handlers
 
-Khi bắt lỗi, nhiều ứng dụng ghi:
+When catching errors, many applications log:
 
 ```java
 log.error("Failed to process department: {}", department, ex);
 ```
 
-Nếu log level bật và `toString()` duyệt association, error handling có thể tạo thêm SQL ngay sau lỗi chính. Nếu transaction đã rollback hoặc Session đóng, logger thậm chí có thể gây thêm LazyInitializationException/exception phụ.
+If the log level is enabled and `toString()` traverses associations, error handling can generate more SQL right after the main error. If the transaction rolled back or the Session closed, the logger can even cause a secondary LazyInitializationException/exception.
 
-Nên ghi:
+Instead, log:
 
 ```java
 log.error(
@@ -870,15 +870,15 @@ log.error(
 );
 ```
 
-Giữ log exception và correlation ID; không cần serialize entity graph để điều tra.
+Keep logging the exception and correlation IDs; there is no need to serialize entity graphs for investigation.
 
-## 22. Tránh đưa entity vào message queue hoặc distributed cache
+## 22. Avoid Putting Entities into Message Queues or Distributed Caches
 
-Java serialization của entity có thể gắn với Hibernate proxy/initializer, persistent collection wrapper, lazy attribute interceptor, entity class/version và association graph lớn.
+Java serialization of an entity can tie into Hibernate proxies/initializers, persistent collection wrappers, lazy attribute interceptors, entity classes/versions, and large association graphs.
 
-Đưa object đó vào message broker hoặc distributed cache làm producer/consumer phụ thuộc chi tiết ORM, classpath và version. Consumer không có Session của producer để lazy-load.
+Putting that object into a message broker or distributed cache couples producers/consumers to ORM details, classpaths, and versions. Consumers lack the producer's Session to lazy-load.
 
-Thay vào đó, định nghĩa message contract:
+Instead, define a message contract:
 
 ```java
 public record DepartmentChangedEvent(
@@ -889,141 +889,141 @@ public record DepartmentChangedEvent(
 ) {}
 ```
 
-Message nên chứa identifier và dữ liệu cần thiết theo hợp đồng sự kiện. Nếu consumer cần thêm thông tin, nó tải theo service/database riêng và có xử lý version/idempotency phù hợp.
+Messages should contain identifiers and data required by the event contract. If a consumer needs more information, it loads via its own service/database with proper version/idempotency handling.
 
-## 23. Những hiểu nhầm thường gặp
+## 23. Common Misconceptions
 
-### “LAZY nghĩa là serializer sẽ bỏ qua association”
+### "LAZY means the serializer will skip the association"
 
-Không. Serializer có thể gọi getter và khởi tạo lazy association.
+No. Serializers can invoke getters and initialize lazy associations.
 
-### “Jackson chỉ đọc field nên không gọi Hibernate”
+### "Jackson only reads fields so it will not call Hibernate"
 
-Không thể mặc định. Jackson có nhiều cách introspect; getter/field visibility và module/configuration quyết định hành vi. Dù đọc field trực tiếp, không nên coi đây là cách bảo đảm an toàn cho entity graph.
+Do not assume that. Jackson has multiple ways to introspect; getter/field visibility and modules/configuration dictate behavior. Even if reading fields directly, do not treat it as a safety guarantee for entity graphs.
 
-### “@JsonIgnore sửa được N+1”
+### "@JsonIgnore fixes N+1"
 
-Nó có thể loại một property khỏi JSON nhưng không sửa fetch plan chung, logging/debugger hoặc các đường truy cập khác.
+It can exclude one property from JSON, yet does not fix the overall fetch plan, logging/debuggers, or other access paths.
 
-### “@JsonManagedReference giải quyết lazy loading”
+### "@JsonManagedReference solves lazy loading"
 
-Không. Nó giúp quản lý tham chiếu vòng trong JSON, không ngăn association được truy cập.
+No. It helps manage circular references in JSON, not prevent associations from being accessed.
 
-### “Parameterized logging không thể gây lazy loading”
+### "Parameterized logging cannot trigger lazy loading"
 
-Không. Nó tránh định dạng khi level tắt, nhưng khi level bật có thể gọi toString; argument expression cũng luôn được đánh giá trước.
+No. It avoids formatting when the level is off, yet when enabled it can call `toString`; argument expressions also always evaluate upfront.
 
-### “Debugger chỉ hiển thị dữ liệu đã có”
+### "The debugger only displays data already present"
 
-Không. IDE có thể gọi getter/toString hoặc duyệt collection khi render object.
+No. The IDE can call getters/`toString` or iterate collections when rendering objects.
 
-### “Lombok @Data an toàn cho mọi entity”
+### "Lombok @Data is safe for every entity"
 
-Không. Các method sinh tự động có thể duyệt mọi field, kể cả lazy association và quan hệ hai chiều.
+No. Auto-generated methods can traverse every field, including lazy associations and bidirectional relationships.
 
-### “Giữ Session mở là giải pháp tốt nhất”
+### "Keeping the Session open is the best solution"
 
-Không. Nó có thể biến serialization thành nguồn phát query không kiểm soát, tăng N+1 và giữ tài nguyên lâu hơn.
+No. It can turn serialization into a source of uncontrolled queries, increase N+1, and hold resources longer.
 
-### “DTO tự động loại bỏ N+1”
+### "DTOs automatically eliminate N+1"
 
-Không. Mapper có thể gọi collection lazy và phát N+1 trước khi tạo DTO. DTO cần đi cùng fetch plan phù hợp.
+No. Mappers can invoke lazy collections and emit N+1 before creating DTOs. DTOs need an accompanying fetch plan.
 
-### “Nếu object serialize được thì có thể dùng làm API”
+### "If an object is serializable, it can serve as an API"
 
-Không. Serializable không đồng nghĩa schema ổn định, an toàn hoặc phù hợp để công khai.
+No. Serializable does not mean the schema is stable, safe, or suitable for exposure.
 
-## 24. Quy trình điều tra khi log/serialize làm tải cả graph
+## 24. Investigation Process When Logs/Serialization Load the Whole Graph
 
-Khi thấy SQL phát sinh lúc log, debug hoặc serialize:
+When SQL fires during logging, debugging, or serialization:
 
-1. **Xác định điểm kích hoạt.** Logger gọi `toString()`, Jackson gọi getter, debugger evaluate property hay mapper duyệt graph?
-2. **Xác định association lazy.** Proxy to-one, persistent collection hay lazy basic attribute nào được khởi tạo?
-3. **Đọc SQL log.** Một query hay chuỗi N+1? Query phát sinh trong service, serialization hay exception handler?
-4. **Kiểm tra vòng quan hệ.** Có parent-child tham chiếu hai chiều khiến toString/serializer đệ quy không?
-5. **Kiểm tra code sinh tự động.** Lombok `@Data`, `@ToString`, `@EqualsAndHashCode` có bao gồm association không?
-6. **Kiểm tra Session scope.** Collection được truy cập khi Session mở hay sau khi detach/close?
-7. **Chọn response/log shape.** DTO allow-list hoặc scalar IDs có đủ không?
-8. **Chọn fetch plan.** JOIN, EntityGraph, BATCH, SUBSELECT hay projection theo use case?
-9. **Đo lại số query và dữ liệu.** Không chỉ xác nhận exception biến mất.
-10. **Thêm regression test.** Serialize/log response không được tạo SQL ngoài dự kiến và không lộ dữ liệu nhạy cảm.
+1. **Identify the trigger.** Logger calling `toString()`, Jackson calling getters, debugger evaluating properties, or mapper traversing graph?
+2. **Identify the lazy association.** Which to-one proxy, persistent collection, or lazy basic attribute was initialized?
+3. **Read SQL logs.** One query or an N+1 sequence? Did queries fire in service, serialization, or exception handling?
+4. **Check relationship cycles.** Is there bidirectional parent-child causing `toString`/serializer recursion?
+5. **Check auto-generated code.** Do Lombok `@Data`, `@ToString`, or `@EqualsAndHashCode` include associations?
+6. **Check Session scope.** Was the collection accessed while the Session was open or after detach/close?
+7. **Choose response/log shape.** Are allow-listed DTOs or scalar IDs sufficient?
+8. **Choose fetch plan.** JOIN, EntityGraph, BATCH, SUBSELECT, or projection per use case?
+9. **Re-measure query count and data.** Do not verify only that exceptions disappeared.
+10. **Add regression tests.** Serializing/logging responses must emit no unexpected SQL and expose no sensitive data.
 
-## 25. Bài thực hành: tìm một dòng log gây N+1
+## 25. Hands-On Exercise: Finding a Log Line That Causes N+1
 
-Tạo Department có nhiều Employee, mapping employees LAZY.
+Create a Department with many Employees, mapping `employees` as LAZY.
 
-### Phần A — toString nguy hiểm
+### Part A — Dangerous toString
 
-1. Viết `Department.toString()` in cả employees.
-2. Tải 20 Department trong một Session.
-3. Gọi `log.debug("Departments: {}", departments)` khi DEBUG bật.
-4. Quan sát SQL và số collection được khởi tạo.
-5. Thử tắt DEBUG và so sánh với `log.debug("Departments: " + departments)`.
+1. Write `Department.toString()` printing `employees` as well.
+2. Load 20 Departments in one Session.
+3. Call `log.debug("Departments: {}", departments)` with DEBUG enabled.
+4. Observe SQL and how many collections initialize.
+5. Disable DEBUG and compare with `log.debug("Departments: " + departments)`.
 
-Mục tiêu: phân biệt parameterized logging với string concatenation và nhận ra `toString()` có thể duyệt graph.
+Goal: distinguish parameterized logging from string concatenation and recognize that `toString()` can traverse the graph.
 
-### Phần B — Debugger
+### Part B — Debugger
 
-1. Đặt breakpoint sau query Department.
-2. Quan sát SQL trước khi inspect.
-3. Mở rộng `employees` trong Variables.
-4. Quan sát SQL phát sinh.
-5. Tắt automatic toString/property evaluation và lặp lại.
+1. Set a breakpoint after querying Departments.
+2. Observe SQL before inspecting.
+3. Expand `employees` in Variables.
+4. Observe emitted SQL.
+5. Disable automatic `toString`/property evaluation and repeat.
 
-### Phần C — Jackson
+### Part C — Jackson
 
-1. Trả trực tiếp entity Department từ controller test.
-2. Dùng ObjectMapper production để serialize.
-3. Kiểm tra SQL, recursion và LazyInitializationException.
-4. Thêm DTO response và map trong transaction.
-5. Xác nhận serialize DTO không phát thêm SQL.
+1. Return the Department entity directly from a test controller.
+2. Use the production ObjectMapper to serialize.
+3. Check SQL, recursion, and LazyInitializationException.
+4. Add a DTO response and map inside the transaction.
+5. Confirm serializing the DTO emits no additional SQL.
 
-### Phần D — Lombok
+### Part D — Lombok
 
-1. Thêm `@Data` vào một entity hai chiều.
-2. Gọi `toString()`, `equals()` và `hashCode()`.
-3. Quan sát lazy initialization/recursion.
-4. Chuyển sang explicit inclusion và equality strategy phù hợp.
+1. Add `@Data` to a bidirectional entity.
+2. Call `toString()`, `equals()`, and `hashCode()`.
+3. Observe lazy initialization/recursion.
+4. Switch to explicit inclusion and an appropriate equality strategy.
 
-### Phần E — Detached entity
+### Part E — Detached Entity
 
-1. Tải Department nhưng không initialize employees.
-2. Đóng Session.
-3. Thử serialize.
-4. Ghi nhận hành vi theo Hibernate/Jackson module đang dùng.
-5. Chuyển sang DTO được tạo trong transaction và so sánh.
+1. Load Department without initializing `employees`.
+2. Close the Session.
+3. Attempt to serialize.
+4. Note behavior per the active Hibernate/Jackson module.
+5. Switch to a DTO created inside the transaction and compare.
 
-## 26. Checklist thiết kế an toàn
+## 26. Safe Design Checklist
 
-| Vị trí | Nên làm | Tránh |
+| Location | Do | Avoid |
 |---|---|---|
-| Entity `toString()` | ID và scalar field nhỏ, không nhạy cảm | Collection/to-one association |
-| Lombok | Getter/setter chọn lọc, explicit include/exclude | `@Data` mặc định trên entity graph |
-| equals/hashCode | Identity strategy rõ ràng, không duyệt association | So sánh collection hoặc entity graph |
-| Logging | ID, business key, correlation ID, scalar đã có | Truyền entity graph hoặc gọi getter lazy trong argument |
-| Debugger | Xem scalar/ID, tắt auto evaluation nếu cần | Mở rộng toàn bộ association lazy |
-| Java serialization | Dùng DTO/message contract | Dùng Hibernate entity/proxy làm wire format |
-| Jackson | Serialize DTO allow-list | Trả entity graph trực tiếp |
-| Fetch plan | Query/EntityGraph/BATCH/SUBSELECT theo use case | Đổi mọi association sang EAGER |
-| Session | Map DTO khi context còn hợp lệ | Trông chờ lazy loading sau khi Session đóng |
-| Kiểm thử | Đếm SQL, kiểm tra initialized state và field response | Chỉ kiểm tra JSON “có kết quả” |
+| Entity `toString()` | ID and small, non-sensitive scalar fields | Collections/to-one associations |
+| Lombok | Selective getters/setters, explicit include/exclude | Default `@Data` on entity graphs |
+| equals/hashCode | Clear identity strategy without traversing associations | Comparing collections or entity graphs |
+| Logging | ID, business key, correlation ID, existing scalars | Passing entity graphs or calling lazy getters in arguments |
+| Debugger | Inspect scalars/IDs, disable auto evaluation if needed | Expanding all lazy associations |
+| Java serialization | Use DTOs/message contracts | Using Hibernate entities/proxies as wire format |
+| Jackson | Serialize allow-list DTOs | Returning entity graphs directly |
+| Fetch plan | Query/EntityGraph/BATCH/SUBSELECT per use case | Converting every association to EAGER |
+| Session | Map DTOs while context is valid | Relying on lazy loading after Session close |
+| Testing | Count SQL, check initialized state and response fields | Checking only that JSON "returned something" |
 
-## 27. Nguyên tắc cần ghi nhớ
+## 27. Principles to Remember
 
-1. **Hibernate proxy và persistent collection là các object có hành vi**, có thể tải dữ liệu khi getter/iterator/size hoặc thao tác tương ứng được gọi.
-2. **Bytecode enhancement không loại bỏ rủi ro lazy loading do quan sát.** Field access có thể được intercept và kích hoạt tải thuộc tính.
-3. **Không đưa association vào toString() của entity.** Graph hai chiều có thể vừa tạo N+1 vừa đệ quy vô hạn.
-4. **Tránh @Data mặc định trên entity.** Kiểm soát riêng toString, equals và hashCode; exclude association một cách tường minh.
-5. **Parameterized logging chỉ trì hoãn formatting**, không trì hoãn argument expression; khi DEBUG bật, logger vẫn có thể gọi toString.
-6. **Debugger có thể tự gọi getter/toString hoặc duyệt collection.** Kiểm soát auto evaluation và dùng scalar watch expressions.
-7. **Java serialization và JSON serialization không phải fetch strategy.** Chúng có thể duyệt object graph và khởi tạo lazy state.
-8. **@JsonIgnore/back-reference xử lý cách biểu diễn JSON**, không thay thế fetch plan và không bảo vệ mọi đường truy cập.
-9. **DTO allow-list là ranh giới API rõ ràng**, nhưng cần map với fetch plan phù hợp để tránh N+1 ngay trong service.
-10. **Kiểm chứng bằng SQL log, statistics và integration test.** Một thao tác log/serialize an toàn phải không tạo query ngoài dự kiến và không làm lộ dữ liệu.
+1. **Hibernate proxies and persistent collections are objects with behavior**, capable of loading data when getters/iterators/size or corresponding operations are called.
+2. **Bytecode enhancement does not eliminate lazy-loading risks from observation.** Field accesses can be intercepted and trigger attribute loading.
+3. **Do not include associations in an entity's `toString()`.** Bidirectional graphs can cause both N+1 and infinite recursion.
+4. **Avoid default `@Data` on entities.** Control `toString`, `equals`, and `hashCode` separately; explicitly exclude associations.
+5. **Parameterized logging only defers formatting**, not argument expressions; when DEBUG is enabled, loggers can still call `toString`.
+6. **Debuggers can automatically call getters/`toString` or iterate collections.** Control auto evaluation and use scalar watch expressions.
+7. **Java serialization and JSON serialization are not fetch strategies.** They can traverse object graphs and initialize lazy state.
+8. **`@JsonIgnore`/back-references handle JSON representation**, not replace fetch plans or protect all access paths.
+9. **Allow-list DTOs are a clear API boundary**, yet must be mapped with a suitable fetch plan to avoid N+1 inside the service.
+10. **Verify with SQL logs, statistics, and integration tests.** Safe logging/serialization must emit no unexpected queries and expose no data leaks.
 
-Khi một thao tác tưởng như chỉ để xem object lại khiến Hibernate tải nhiều dữ liệu, hãy lần theo chuỗi **công cụ quan sát → getter/toString/property traversal → proxy/collection initialization → SQL**. Thiết kế entity gọn, DTO rõ ràng và fetch plan có chủ đích sẽ giữ cho log, debugger và serialization không trở thành một truy vấn database ẩn.
+When an operation meant purely to inspect an object causes Hibernate to load excessive data, trace the chain **observation tool → getter/`toString`/property traversal → proxy/collection initialization → SQL**. Lean entity design, clear DTOs, and intentional fetch plans keep logs, debuggers, and serialization from turning into hidden database queries.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Hibernate ORM User Guide — Bytecode enhancement](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#BytecodeEnhancement)
 - [Hibernate ORM User Guide — Fetching](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#fetching)
